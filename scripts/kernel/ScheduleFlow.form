@@ -1,0 +1,428 @@
+import Words
+
+# Snapshot private state before publishing the leader's shared suffix.
+def Plan_taskSave (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (getFS : (V -> R) -> R)
+    (getGS : (V -> R) -> R)
+    (saveFP : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (tls signals thread frame : V) : R :=
+  read64 thread (lit 0x10) (fun (leader : V) =>
+  getFS (fun (fs : V) => store thread (lit 0x50) fs (
+  getGS (fun (gs : V) => store thread (lit 0x58) gs (
+  copy (plus thread (lit 0x80)) tls (lit 0x40) (fun (a : V) =>
+  copy (plus thread (lit 0xc0)) signals (lit 0x40) (fun (b : V) =>
+  copy (plus thread (lit 0x100)) frame (lit 0xb0) (fun (c : V) =>
+  saveFP (plus thread (lit 0x200)) (fun (d : V) =>
+  publish leader (fun (e : V) => ret (lit 0x0)))))))))))
+
+# Skip the private signal prefix and the namespace fields preceding cwd.
+def Plan_taskPublish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (path : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (heap ns signals files leader : V) : R :=
+  copy (plus leader (lit 0x400)) heap (lit 0x18) (fun (a : V) =>
+  copy (plus leader (lit 0x418)) (plus ns (lit 0x18)) (lit 0x10) (fun (b : V) =>
+  path (fun (exe : V) => store leader (lit 0x428) exe (
+  copy (plus leader (lit 0x800)) (plus signals (lit 0x40)) (lit 0x800) (fun (c : V) =>
+  copy (plus leader (lit 0x1000)) files (lit 0x1000) (fun (d : V) => ret (lit 0x0)))))))
+
+# A shared root skips only the switch, never restoration of the two snapshots.
+def Plan_taskRestore (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP : V -> (V -> R) -> R)
+    (currentRoot : (V -> R) -> R)
+    (setFS : V -> (V -> R) -> R)
+    (setGS : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (tasks tls signals heap ns arena files thread frame : V) : R :=
+  store tasks (lit 0x8) thread (
+  read64 thread (lit 0x10) (fun (leader : V) =>
+  read64 leader (lit 0x18) (fun (root : V) =>
+  currentRoot (fun (current : V) =>
+    let resume :=
+      read64 thread (lit 0x50) (fun (fs : V) => setFS fs (fun (a : V) =>
+      read64 thread (lit 0x58) (fun (gs : V) => setGS gs (fun (b : V) =>
+      copy tls (plus thread (lit 0x80)) (lit 0x40) (fun (c : V) =>
+      copy signals (plus thread (lit 0xc0)) (lit 0x40) (fun (d : V) =>
+      copy frame (plus thread (lit 0x100)) (lit 0xb0) (fun (e : V) =>
+      loadFP (plus thread (lit 0x200)) (fun (f : V) =>
+      copy heap (plus leader (lit 0x400)) (lit 0x18) (fun (h : V) =>
+      copy (plus ns (lit 0x18)) (plus leader (lit 0x418)) (lit 0x10) (fun (i : V) =>
+      read64 leader (lit 0x428) (fun (exe : V) => store arena (lit 0x28) exe (
+      copy (plus signals (lit 0x40)) (plus leader (lit 0x800)) (lit 0x800) (fun (j : V) =>
+      copy files (plus leader (lit 0x1000)) (lit 0x1000) (fun (k : V) =>
+      ret (lit 0x0)))))))))))))));
+    eq root current resume (switchRoot root (fun (ignored : V) => resume))))))
+
+# Return only heap metadata. Sever both links before making the lender runnable.
+def Plan_taskReleaseVfork (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (heap leader : V) : R :=
+  let z := lit 0x0;
+  read64 leader (lit 0x30) (fun (waiter : V) =>
+    eq waiter z (ret z) (
+      read64 waiter (lit 0x10) (fun (lender : V) =>
+      copy (plus lender (lit 0x400)) heap (lit 0x18) (fun (ignored : V) =>
+      store leader (lit 0x30) z (store lender (lit 0x448) z (
+      store waiter z (lit 0x1) (ret (lit 0x1))))))))
+
+# Retries retain the original deadline. Overflow selects the last unsigned tick.
+def Plan_kSleep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (clock : (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (ticks : V) : R :=
+  let z := lit 0x0;
+  self (fun (thread : V) => read64 thread (lit 0x38) (fun (deadline : V) =>
+  clock (fun (now : V) =>
+    let checkTime := fun (due : V) => lt now due (ret (lit 0xfffffffffffff000)) (ret z);
+    let arm := fun (due : V) => store thread (lit 0x38) due (checkTime due);
+    let proposed := plus now ticks;
+    eq deadline z (lt proposed now (arm (lit 0xffffffffffffffff)) (arm proposed))
+      (checkTime deadline))))
+
+# Neither a restored frame nor a pending retry receives a result in RAX.
+def Plan_taskComplete (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pipe : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (frame result : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  self (fun (thread : V) =>
+    let ready := store thread z one (store thread (lit 0x38) z (ret z));
+    let report := store frame (lit 0x70) result ready;
+    eq result (lit 0xffffffffffffefff) (ret one) (
+    eq result (lit 0xffffffffffffeffe) ready (
+    eq result (lit 0xfffffffffffff000) (store thread z (lit 0x2) (ret one)) (
+    eq result (lit 0xffffffffffffffe0) (pipe frame (fun (ignored : V) => report)) report))))
+
+# Only an individual exit attempts robust cleanup and a checked child_tid wake.
+def Plan_taskRetire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sweepFiles : V -> (V -> R) -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (exitKernel : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (robust : (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (dropSpace : V -> (V -> R) -> R)
+    (alone : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (canAccess : V -> V -> V -> (V -> R) -> R)
+    (jalone : V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (tls boot status wholeGroup : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  self (fun (thread : V) => read64 thread (lit 0x10) (fun (leader : V) =>
+  read64 leader (lit 0x8) (fun (pid : V) =>
+    let finish := jalone thread leader pid status;
+    eq wholeGroup z
+      (robust (fun (a : V) => read64 tls z (fun (tid : V) =>
+        eq tid z finish (canAccess tid (lit 0x4) one (fun (ok : V) =>
+          eq ok z finish (write32 tid z z (
+            wake leader tid one (lit 0xffffffff) (fun (b : V) => finish))))))))
+      (jgroup leader pid status))))
+
+# A non-last leader remains as the group's owner even after losing its thread.
+def Plan_taskRetire_alone (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sweepFiles : V -> (V -> R) -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (exitKernel : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (robust : (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (dropSpace : V -> (V -> R) -> R)
+    (alone : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (canAccess : V -> V -> V -> (V -> R) -> R)
+    (jalone : V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (tls boot thread leader pid status : V) : R :=
+  let z := lit 0x0;
+  let schedule := ret (lit 0xffffffffffffefff);
+  alone leader (fun (last : V) => eq last z
+    (publish leader (fun (a : V) => eq leader thread
+      (store leader z (lit 0x5) (store leader (lit 0x28) status schedule))
+      (store thread z z schedule)))
+    (jgroup leader pid status))
+
+# One file sweep per group. Switch away before dropping an owned root.
+def Plan_taskRetire_group (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sweepFiles : V -> (V -> R) -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (exitKernel : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (robust : (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (dropSpace : V -> (V -> R) -> R)
+    (alone : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (canAccess : V -> V -> V -> (V -> R) -> R)
+    (jalone : V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (tls boot leader pid status : V) : R :=
+  let z := lit 0x0;
+  sweepFiles z (fun (a : V) => release leader (fun (borrowed : V) =>
+  read64 leader (lit 0x18) (fun (root : V) => switchRoot boot (fun (b : V) =>
+    let detached := store leader (lit 0x18) z (store leader (lit 0x28) status (
+      store leader z (lit 0x4) (notify leader status (fun (c : V) =>
+        jscan leader pid status z))));
+    eq borrowed z (dropSpace root (fun (d : V) => detached)) detached))))
+
+# Clear sibling slots, but reparent only surviving child leaders.
+def Plan_taskRetire_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sweepFiles : V -> (V -> R) -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (exitKernel : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (robust : (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (dropSpace : V -> (V -> R) -> R)
+    (alone : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (canAccess : V -> V -> V -> (V -> R) -> R)
+    (jalone : V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (tls boot leader pid status index : V) : R :=
+  let z := lit 0x0;
+  let advance := jnext leader pid status index;
+  slot index (fun (other : V) => eq other leader advance (
+  read64 other z (fun (state : V) => eq state z advance (
+  read64 other (lit 0x10) (fun (owner : V) =>
+    eq owner leader (store other z z advance) (
+    eq owner other (read64 other (lit 0x20) (fun (parent : V) =>
+      eq parent pid (store other (lit 0x20) (lit 0x1) advance) advance)) advance))))))
+
+# Only init ends the run. A low seven-bit signal takes priority over exit code.
+def Plan_taskRetire_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (sweepFiles : V -> (V -> R) -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (exitKernel : V -> (V -> R) -> R)
+    (switchRoot : V -> (V -> R) -> R)
+    (robust : (V -> R) -> R)
+    (notify : V -> V -> (V -> R) -> R)
+    (dropSpace : V -> (V -> R) -> R)
+    (alone : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (publish : V -> (V -> R) -> R)
+    (release : V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (canAccess : V -> V -> V -> (V -> R) -> R)
+    (jalone : V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (tls boot leader pid status index : V) : R :=
+  let nextIndex := plus index (lit 0x1);
+  let signal := band status (lit 0x7f);
+  let halt := fun (code : V) => exitKernel code (fun (a : V) => ret (lit 0x0));
+  lt nextIndex (lit 0x40) (jscan leader pid status nextIndex) (
+    eq pid (lit 0x1)
+      (eq signal (lit 0x0) (halt (shr status (lit 0x8))) (halt (plus signal (lit 0x80))))
+      (ret (lit 0xffffffffffffefff)))
+
+# Never overwrite an empty slot or a dead owner's shared state.
+def Plan_taskSchedule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (poll : V -> (V -> R) -> R)
+    (budget : (V -> R) -> R)
+    (idle : (V -> R) -> R)
+    (clock : (V -> R) -> R)
+    (syscall : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (restore : V -> V -> (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (jsweep : V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (jactive : V -> V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (tasks frame : V) : R :=
+  let z := lit 0x0;
+  self (fun (thread : V) => read64 tasks z (fun (base : V) =>
+  quot (sat thread base) (lit 0x2000) (fun (index : V) =>
+  read64 thread z (fun (state : V) =>
+    let beginPass := jsweep frame index;
+    eq state z beginPass (eq state (lit 0x4) beginPass (eq state (lit 0x5) beginPass
+      (save thread frame (fun (a : V) => beginPass))))))))
+
+# One clock sample and alarm poll per pass, not per candidate.
+def Plan_taskSchedule_sweep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (poll : V -> (V -> R) -> R)
+    (budget : (V -> R) -> R)
+    (idle : (V -> R) -> R)
+    (clock : (V -> R) -> R)
+    (syscall : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (restore : V -> V -> (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (jsweep : V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (jactive : V -> V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (tasks frame index : V) : R :=
+  clock (fun (now : V) => poll now (fun (a : V) => jnext frame index (lit 0x40) now))
+
+# An expired futex gets -ETIMEDOUT in the saved frame before eligibility checks.
+def Plan_taskSchedule_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (poll : V -> (V -> R) -> R)
+    (budget : (V -> R) -> R)
+    (idle : (V -> R) -> R)
+    (clock : (V -> R) -> R)
+    (syscall : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (restore : V -> V -> (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (jsweep : V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (jactive : V -> V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (tasks frame previous remaining now : V) : R :=
+  let z := lit 0x0;
+  let run := lit 0x1;
+  let index := band (plus previous run) (lit 0x3f);
+  let skip := jskip frame index remaining now;
+  slot index (fun (thread : V) => read64 thread z (fun (state : V) =>
+    let candidate := jactive frame index remaining now thread;
+    let timeout := store thread z run (store thread (lit 0x38) z (
+      store thread (lit 0x170) (wrap z (lit 0x6e)) (candidate run)));
+    eq state run (candidate state) (eq state (lit 0x2) (candidate state) (
+      eq state (lit 0x3) (read64 thread (lit 0x38) (fun (due : V) =>
+        eq due z skip (lt now due skip timeout))) skip))))
+
+# A stopped group or outstanding borrower vetoes even a runnable thread.
+def Plan_taskSchedule_active (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (poll : V -> (V -> R) -> R)
+    (budget : (V -> R) -> R)
+    (idle : (V -> R) -> R)
+    (clock : (V -> R) -> R)
+    (syscall : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (restore : V -> V -> (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (jsweep : V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (jactive : V -> V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (tasks frame index remaining now thread state : V) : R :=
+  let z := lit 0x0;
+  let skip := jskip frame index remaining now;
+  read64 thread (lit 0x10) (fun (leader : V) =>
+  read64 leader (lit 0x448) (fun (borrower : V) => eq borrower z
+    (read64 leader (lit 0x440) (fun (stopped : V) => eq stopped z
+      (restore thread frame (fun (a : V) => eq state (lit 0x1) (ret z) (
+        syscall frame (fun (value : V) => complete frame value (fun (again : V) =>
+          eq again z (ret z) (save thread frame (fun (b : V) => skip))))))) skip)) skip))
+
+# Exhaustion idles once and checks budget before sampling the clock again.
+def Plan_taskSchedule_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (poll : V -> (V -> R) -> R)
+    (budget : (V -> R) -> R)
+    (idle : (V -> R) -> R)
+    (clock : (V -> R) -> R)
+    (syscall : V -> (V -> R) -> R)
+    (slot : V -> (V -> R) -> R)
+    (complete : V -> V -> (V -> R) -> R)
+    (restore : V -> V -> (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R)
+    (self : (V -> R) -> R)
+    (jsweep : V -> V -> R)
+    (jnext : V -> V -> V -> V -> R)
+    (jactive : V -> V -> V -> V -> V -> V -> R)
+    (jskip : V -> V -> V -> V -> R)
+    (tasks frame index remaining now : V) : R :=
+  let left := sat remaining (lit 0x1);
+  eq left (lit 0x0)
+    (idle (fun (a : V) => budget (fun (b : V) => jsweep frame index)))
+    (jnext frame index left now)

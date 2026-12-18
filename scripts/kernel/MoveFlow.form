@@ -1,0 +1,152 @@
+import Words
+
+# Reject invalid flags and empty ranges before the cap and alignment checks.
+# Only the fixed path needs the fifth argument.
+def Plan_moveCall
+    (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let oom := ret (wrap z (lit 0xc));
+  let cap := lit 0x40000000;
+  read64 frame (lit 0x48) (fun (src : V) =>
+  read64 frame (lit 0x50) (fun (before : V) =>
+  read64 frame (lit 0x58) (fun (after : V) =>
+  read64 frame (lit 0x28) (fun (flags : V) =>
+    let validate := roundUp before (fun (old : V) => roundUp after (fun (size : V) =>
+      bound src old (fun (limit : V) => eq limit z (ret (wrap z (lit 0xe)))
+        (jscan frame src old size flags limit src (lit 0x8)))));
+    lt (lit 0x3) flags invalid (eq flags (lit 0x2) invalid
+      (eq before z invalid (eq after z invalid
+        (lt cap before oom (lt cap after oom
+          (eq (band src (lit 0xfff)) z validate invalid))))))))))
+
+# Demand markers and resident anonymous pages must agree on decoded rights.
+# Eight denotes no prior sample. Ignore only Accessed and Dirty on reconstruction.
+def Plan_moveCall_scan
+    (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (frame src old size flags limit pos prior : V) : R :=
+  let z := lit 0x0;
+  let fault := ret (wrap z (lit 0xe));
+  walk pos z (fun (slot : V) => lt slot (lit 0xffff800000000000) fault
+    (read64 slot z (fun (bits : V) => decode bits (fun (rights : V) =>
+      let accept := jfirst frame src old size flags limit pos rights;
+      let uniform := eq prior (lit 0x8) accept (eq prior rights accept fault);
+      let marker := eq (band bits (lit 0x1ff)) (lit 0x4) uniform fault;
+      let phys := band bits (lit 0x000ffffffffff000);
+      let canonical := entry phys rights (fun (expected : V) =>
+        eq (band bits (lit 0xffffffffffffff9f)) expected uniform fault);
+      let resident := eq (band bits (lit 0x0010000000000100)) z
+        (lt phys (lit 0x400000) fault (lt phys (lit 0xc0000000) canonical fault))
+        (ret (wrap z (lit 0x5f)));
+      allowed rights (fun (ok : V) => eq ok z fault
+        (lt bits (lit 0x1000) marker resident))))))
+
+# After the final validated page, fixed placement requires disjoint, vacant space.
+# Ordinary growth tries the adjacent suffix before considering relocation.
+def Plan_moveCall_first
+    (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (frame src old size flags limit pos rights : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let oom := ret (wrap z (lit 0xc));
+  let reserveAt := fun (dst : V) => jreserve src old size dst rights;
+  let fixed := read64 frame (lit 0x38) (fun (dst : V) =>
+    let vacant := used dst size (fun (busy : V) =>
+      eq busy z (reserveAt dst) (ret (wrap z (lit 0x5f))));
+    eq (band dst (lit 0xfff)) z
+      (bound dst size (fun (stop : V) => eq stop z invalid
+        (lt dst limit (lt src stop invalid vacant) vacant))) invalid);
+  let stay := ret src;
+  let shrink := release (plus src size) (sat old size) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) stay);
+  let relocate := place z size (fun (dst : V) => eq dst z oom (reserveAt dst));
+  let grow := demand limit (sat size old) rights z (fun (ok : V) =>
+    eq ok z (eq flags z oom relocate) stay);
+  let next := plus pos (lit 0x1000);
+  lt next limit (jscan frame src old size flags limit next rights)
+    (eq flags (lit 0x3) fixed (eq size old stay (lt size old shrink grow)))
+
+# Failure returns ENOMEM without starting transfer. Any reservation rollback
+# is internal to demand. Success commits exactly the shorter length.
+def Plan_moveCall_reserve
+    (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (src old size dst rights : V) : R :=
+  let z := lit 0x0;
+  let commit := fun (keep : V) => jtransfer src old size dst keep z;
+  demand dst size rights z (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xc))) (lt old size (commit old) (commit size)))
+
+# Both walks rely on serialized mappings. Clear before publishing the original
+# bits, flush after the last page, then drop any excess without testing its reply.
+def Plan_moveCall_transfer
+    (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp decode : V -> (V -> R) -> R)
+    (entry bound walk : V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release used : V -> V -> (V -> R) -> R)
+    (jscan jfirst : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> R)
+    (jtransfer : V -> V -> V -> V -> V -> V -> R)
+    (src old size dst keep pos : V) : R :=
+  let z := lit 0x0;
+  let next := plus pos (lit 0x1000);
+  let finish := flush (fun (ignored : V) => lt size old
+    (release (plus src size) (sat old size) (fun (reply : V) => ret dst)) (ret dst));
+  walk (plus src pos) z (fun (source : V) =>
+    walk (plus dst pos) z (fun (target : V) =>
+      read64 source z (fun (bits : V) => store source z z (store target z bits
+        (lt next keep (jtransfer src old size dst keep next) finish)))))

@@ -265,7 +265,12 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentChargeTicket',
               'FormLang.Architecture.ServiceResidentGatePreserve',
               'FormLang.Architecture.ServiceResidentFrontRing',
-              'FormLang.Architecture.ServiceResidentEnrollSpill']
+              'FormLang.Architecture.ServiceResidentEnrollSpill',
+              # Local sharing alone overflows on a relation telescope.
+              'FormLang.Architecture.ServiceResidentRepeatBounds',
+              'FormLang.Architecture.ServiceResidentCirculateChannels',
+              'FormLang.Architecture.ServiceResidentNotifySlice',
+              'FormLang.Architecture.ServiceResidentResponsiveFirstBill']
 
 
 def migration_tools(work, modules):
@@ -625,6 +630,30 @@ def shared_address_control(work):
     raise AssertionError('accepted the neighbouring cell in extend')
 
 
+def shared_premise_control(work):
+    # Both operands are bound outside two successive premises. Replace the
+    # left operand only in the first, leaving the second and proof intact.
+    src = work/'FormLang.Architecture.ServiceResidentResponsiveFirstBill'/'Part000000.form'
+    data = src.read_bytes()
+    pair = re.search(rb'let (r\d+):=[^;]+;let (r\d+):=[^;]+;'
+                     rb'\(forall\(\w+:[^,;]*? (\1) \2\)[^,;]*,'
+                     rb'\(forall\(\w+:[^,;]*?\b\1\b[^,;]*?\b\2\b', data)
+    if not pair or pair.start() >= data.index(b':= (fun'):
+        raise AssertionError('expected shared operands across bill premises')
+    source, output = work/'WrongPremise.form', work/'PriorPremise.bin'
+    source.write_bytes(data[:pair.start(3)] + pair[2] + data[pair.end(3):])
+    prior = src.with_suffix('.bin').read_bytes()
+    output.write_bytes(prior)
+    try:
+        emitted(source, output)
+    except subprocess.CalledProcessError as ex:
+        if (ex.returncode == 1 and ex.stderr == b'declaration M_T0_1 failed type checking\n'
+                and output.read_bytes() == prior):
+            return
+        raise
+    raise AssertionError('accepted a changed shared bill premise')
+
+
 def migration_controls(work, env):
     # Check the published examples before any of the mutation and repacking tests.
     for stem, module in PORT_ROOTS.items():
@@ -638,6 +667,7 @@ def migration_controls(work, env):
     clock_minor_control(work)
     compact_control(work)
     shared_address_control(work)
+    shared_premise_control(work)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
         raise AssertionError('missing constructor discrimination case')
@@ -797,7 +827,7 @@ def ports(work, args):
         publication_control(work, accepted)
         migration_controls(work, env)
         print('PASS: single and batch publication, bundle and frame boundaries, interfaces, wrong index, '
-              'missing successor, shifted offset, wrong minor, shared address and changed proofs')
+              'missing successor, shifted offset, wrong minor, shared address, shared premise and changed proofs')
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
           f'{sum(x for x, _ in accepted.values())} theorems, '
           f'{sum(y for _, y in accepted.values())} typed parameters')
@@ -886,16 +916,20 @@ def architecture_witnesses(model):
     # Native checking validates profile syntax, signatures and closure pins.
     # Independently account for every local witness, never a trusted entry.
     profile = model.read_bytes().decode('ascii').splitlines()
-    if not profile or profile[0] != 'architecture 1':
-        raise ValueError('missing kernel architecture header')
+    version = 2 if model == SYSTEM/'Architecture.form' else 1
+    if not profile or profile[0] != f'architecture {version}':
+        raise ValueError(f'{model}: expected architecture {version}')
     witnesses = {}
     module = None
-    prefixes = {'proc': 'ArchProc_', 'law': 'ArchLaw_', 'result': 'ArchResult_'}
+    prefixes = {'proc': 'ArchProc_', 'law': 'ArchLaw_', 'result': 'ArchResult_',
+                'flow': 'ArchFlow_'}
     for line in profile[1:]:
         kind, name, *args = line.split(' ')
         if kind == 'module' and name not in witnesses:
             module = name
             witnesses[module] = Counter()
+        elif module and kind == 'cut':
+            witnesses[module][f'ArchFlow_{name}_{args[0]}'] += 1
         elif module and kind in prefixes:
             witnesses[module][prefixes[kind] + name] += 1
             if kind == 'proc' and '/' in args[1]:
@@ -952,7 +986,7 @@ def hosted(work, modules):
             commits = (op for op, _ in struct.iter_unpack('<2Q', data[8:]) if op in (7, 8))
             actual = Counter()
             for name, op in zip(names, commits, strict=True):
-                if name.startswith(('ArchProc_', 'ArchLocal_', 'ArchLaw_', 'ArchResult_')):
+                if name.startswith(('ArchProc_', 'ArchLocal_', 'ArchLaw_', 'ArchResult_', 'ArchFlow_')):
                     if op != 8:
                         raise ValueError(f'{path}: {name} is not a theorem')
                     actual[name] += 1

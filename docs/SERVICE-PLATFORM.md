@@ -130,6 +130,10 @@ cycles or optimality against other machines or binaries.
 
 ## Physical release blockers
 
+The [XPS verification map](XPS-VERIFICATION.md#separate-decision-physical-service)
+separates software work from the physical evidence needed for each row.
+These blockers concern the paired guest, not the returning EFI probe.
+
 `service-xps388h-v1` targets correct results, retirement and isolation for a
 pair. It references Intel SDM rev. 093 volumes 2 and 3A, GNU Multiboot
 0.6.96 sections 3.1 and 3.2 and TI PC16550D SNLS378C. Neither the inventory nor the

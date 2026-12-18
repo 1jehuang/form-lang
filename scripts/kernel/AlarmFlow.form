@@ -1,0 +1,178 @@
+import Words
+
+def Plan_alarmReset (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (clear : V -> V -> (V -> R) -> R) (group : V) : R :=
+  clear (plus group (lit 0x470)) (sat (lit 0x4a0) (lit 0x470))
+    (fun (ignored : V) => ret (lit 0x0))
+
+# Reject malformed fields before either saturation test.
+def Plan_alarmParse (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (ptr : V) : R :=
+  let second := lit 0xf4240;
+  let ceiling := lit 0x20c49ba5e353f7;
+  let bad := ret (lit 0xffffffffffffffff);
+  read64 ptr (lit 0x0) (fun (secs : V) =>
+    read64 ptr (lit 0x8) (fun (micros : V) =>
+      let total := plus (mul secs second) micros;
+      lt (lit 0x7fffffffffffffff) secs bad
+        (lt micros second
+          (lt (lit 0x225c17d04) secs (ret ceiling)
+            (lt ceiling total (ret ceiling) (ret total))) bad)))
+
+def Plan_alarmWrite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (ptr value : V) : R :=
+  let second := lit 0xf4240;
+  quot value second (fun (secs : V) =>
+    rem value second (fun (micros : V) =>
+      store ptr (lit 0x0) secs (store ptr (lit 0x8) micros (ret (lit 0x0)))))
+
+# alarm always uses wall time. Both CPU timers sample the same group counter.
+def Plan_alarmCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (validClock cpuClock parse : V -> (V -> R) -> R)
+    (put : V -> V -> (V -> R) -> R) (ticks self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (snapshot arm : V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  read64 frame (lit 0x70) (fun (op : V) =>
+    read64 frame (lit 0x48) (fun (arg : V) =>
+      let which := band arg (lit 0xffffffff);
+      let sample := snapshot frame op which;
+      self (fun (task : V) => read64 task (lit 0x10) (fun (group : V) =>
+        let wall := ticks (fun (t : V) => sample (plus group (lit 0x470)) t);
+        let cpu := read64 group (lit 0x438) (fun (t : V) =>
+          eq which (lit 0x1) (sample (plus group (lit 0x480)) t)
+            (sample (plus group (lit 0x490)) t));
+        eq op (lit 0x25) wall
+          (validClock which (fun (ok : V) => eq ok z (ret (wrap z (lit 0x16)))
+            (cpuClock which (fun (useCpu : V) => eq useCpu z wall cpu))))))))
+
+def Plan_alarmCall_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (validClock cpuClock parse : V -> (V -> R) -> R)
+    (put : V -> V -> (V -> R) -> R) (ticks self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (snapshot arm : V -> V -> V -> V -> V -> R)
+    (frame op which bank tick : V) : R :=
+  let z := lit 0x0;
+  let second := lit 0xf4240;
+  let now := mul tick (lit 0x2710);
+  let fault := ret (wrap z (lit 0xe));
+  let invalid := ret (wrap z (lit 0x16));
+  read64 bank z (fun (due : V) =>
+    let left := sat due now;
+    read64 bank (lit 0x8) (fun (interval : V) =>
+      # Report pending time rounded to seconds, with a minimum of one if positive.
+      let report := quot left second (fun (secs : V) => rem left second (fun (part : V) =>
+        let answer := fun (n : V) => ret (band n (lit 0xffffffff));
+        let up := answer (plus secs (lit 0x1));
+        eq left z (answer secs) (eq secs z up (lt part (lit 0x7a120) (answer secs) up))));
+      let replace := fun (deadline : V) => store bank z deadline (store bank (lit 0x8) z report);
+      let delay := mul which second;
+      let alarm := eq delay z (replace delay) (replace (plus delay now));
+      # Copy the old pair only after parsing both inputs, even when buffers alias.
+      let copyOld := fun (dst : V) (commit : R) =>
+        userOk dst (lit 0x20) (lit 0x1) (fun (ok : V) => eq ok z fault
+          (put dst interval (fun (a : V) => put (plus dst (lit 0x10)) left (fun (b : V) =>
+            eq op (lit 0x24) (ret z) commit))));
+      let prior := fun (period next : V) =>
+        let commit := arm which bank now next period;
+        read64 frame (lit 0x58) (fun (dst : V) => eq dst z commit (copyOld dst commit));
+      let checked := fun (ptr : V) (k : V -> R) => parse ptr (fun (v : V) =>
+        lt (lit 0x20c49ba5e353f7) v invalid (k v));
+      eq op (lit 0x25) alarm (read64 frame (lit 0x50) (fun (src : V) =>
+        let install := eq src z (prior z z)
+          (userOk src (lit 0x20) z (fun (ok : V) => eq ok z fault
+            (checked src (fun (period : V) => checked (plus src (lit 0x10)) (prior period)))));
+        eq op (lit 0x24) (copyOld src (arm which bank now z z))
+          (eq op (lit 0x26) install invalid)))))
+
+# Disarming clears the period for the wall timer only.
+def Plan_alarmCall_arm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (validClock cpuClock parse : V -> (V -> R) -> R)
+    (put : V -> V -> (V -> R) -> R) (ticks self : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (snapshot arm : V -> V -> V -> V -> V -> R)
+    (which bank now delay period : V) : R :=
+  let z := lit 0x0;
+  let publish := fun (deadline repeatUs : V) =>
+    store bank z deadline (store bank (lit 0x8) repeatUs (ret z));
+  let deadline := plus delay now;
+  let cap := lit 0x20c49ba5e353f7;
+  eq delay z (eq which z (publish delay z) (publish delay period))
+    (lt cap deadline (publish cap period) (publish deadline period))
+
+# One delivery per expired timer. Rearm on the old phase before notifying.
+def Plan_alarmDue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (notify : V -> V -> (V -> R) -> R) (group bank now sig : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let deliver := fun (deadline : V) =>
+    store bank z deadline (notify group sig (fun (ignored : V) => done));
+  read64 bank z (fun (due : V) => eq due z done (lt now due done
+    (read64 bank (lit 0x8) (fun (period : V) => eq period z (deliver z)
+      (rem (sat now due) period (fun (phase : V) =>
+        let next := plus now (sat period phase);
+        let cap := lit 0x20c49ba5e353f7;
+        lt cap next (deliver cap) (deliver next)))))))
+
+def Plan_alarmPoll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (due : V -> V -> V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (walk : V -> V -> R) (lastPtr : V)
+    (tick : V) : R :=
+  let z := lit 0x0;
+  read64 lastPtr z (fun (seen : V) => eq tick seen (ret z)
+    (store lastPtr z tick (walk (mul tick (lit 0x2710)) z)))
+
+# Only active leaders own a bank. Sample CPU time after real-time delivery.
+def Plan_alarmPoll_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (due : V -> V -> V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (walk : V -> V -> R) (lastPtr : V)
+    (now i : V) : R :=
+  let z := lit 0x0;
+  let next := plus i (lit 0x1);
+  let advance := lt next (lit 0x40) (walk now next) (ret z);
+  taskAt i (fun (group : V) =>
+    let check := fun (offset : V) => due group (plus group offset);
+    let scan := check (lit 0x470) now (lit 0xe) (fun (a : V) =>
+      read64 group (lit 0x438) (fun (ticks : V) =>
+        let cpu := mul ticks (lit 0x2710);
+        check (lit 0x480) cpu (lit 0x1a) (fun (b : V) =>
+          check (lit 0x490) cpu (lit 0x1b) (fun (c : V) => advance))));
+    read64 group z (fun (state : V) => eq state z advance (eq state (lit 0x4) advance
+      (read64 group (lit 0x10) (fun (leader : V) => eq group leader scan advance)))))

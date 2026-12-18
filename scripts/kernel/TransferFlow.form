@@ -1,0 +1,173 @@
+import Words
+
+# Even a passing access mask cannot authorize supervisor mutation of pinned data.
+def TransferGate (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (mode bits : V) (accept reject : R) : R :=
+  lt mode (lit 0x2) accept (eq (band bits (lit 0x20000000000000)) (lit 0x0) accept reject)
+
+def Plan_pgBytes (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> V -> (V -> R) -> R) (bound walk : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (rights : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (transfer : V -> V -> V -> V -> R)
+    (va src count mode : V) : R :=
+  let beginScan := fun (limit mask : V) =>
+    scan va src count mode limit mask (band va (lit 0xfffffffffffff000));
+  eq count (lit 0x0) (ret (lit 0x1))
+    (bound va count (fun (limit : V) =>
+      eq limit (lit 0x0) (ret (lit 0x0))
+        (lt mode (lit 0x2)
+          (eq mode (lit 0x0) (beginScan limit (lit 0x5)) (beginScan limit (lit 0x7)))
+          (beginScan limit (lit 0x4)))))
+
+def Plan_pgBytes_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> V -> (V -> R) -> R) (bound walk : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (rights : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (transfer : V -> V -> V -> V -> R)
+    (va src count mode limit mask pos : V) : R :=
+  let bad := ret (lit 0x0);
+  let checkBits := rights va src count mode limit mask pos;
+  lt pos limit
+    (walk pos (lit 0x0) (fun (slot : V) =>
+      lt slot (lit 0xffff800000000000) bad
+        (read64 slot (lit 0x0) (fun (bits : V) =>
+          lt bits (lit 0x1000)
+            (eq (band bits (lit 0x100)) (lit 0x0)
+              (eq mode (lit 0x3) (checkBits bits)
+                (lt mode (lit 0x2)
+                  (fill pos slot bits (plus (shl mode (lit 0x1)) (lit 0x4)) (fun (ok : V) =>
+                    eq ok (lit 0x0) bad (read64 slot (lit 0x0) (fun (b : V) => checkBits b)))) bad)) bad)
+            (checkBits bits)))))
+    (lt mode (lit 0x2) (ret (lit 0x1)) (transfer va src count mode))
+
+def Plan_pgBytes_rights (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> V -> (V -> R) -> R) (bound walk : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (rights : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (transfer : V -> V -> V -> V -> R)
+    (va src count mode limit mask pos bits : V) : R :=
+  let bad := ret (lit 0x0);
+  TransferGate V R lit eq lt band mode bits
+    (eq (band bits mask) mask (scan va src count mode limit mask (plus pos (lit 0x1000))) bad) bad
+
+# A skipped reservation consumes destination bytes but not source bytes.
+
+def Plan_pgBytes_transfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> V -> (V -> R) -> R) (bound walk : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (rights : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (transfer : V -> V -> V -> V -> R)
+    (va src count mode : V) : R :=
+  walk va (lit 0x0) (fun (slot : V) => read64 slot (lit 0x0) (fun (bits : V) =>
+    let offset := band va (lit 0xfff);
+    let room := sat (lit 0x1000) offset;
+    let dst := plus (plus (band bits (lit 0xffffffffff000)) (lit 0xffff800000000000)) offset;
+    let chunk := fun (n : V) =>
+      let next := fun (source : V) =>
+        eq (sat count n) (lit 0x0) (ret (lit 0x1)) (transfer (plus va n) source (sat count n) mode);
+      lt bits (lit 0x1000) (next src)
+        (eq mode (lit 0x3) (zero dst n (fun (ignored : V) => next src))
+          (copy dst src n (fun (ignored : V) => next (plus src n))));
+    lt count room (chunk count) (chunk room)))
+
+def Plan_vmDemand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (publish : V -> V -> V -> (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (edit : V -> V -> V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (bound walk : V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> V -> V -> R)
+    (fit : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (start count perms replace : V) : R :=
+  let bad := ret (lit 0x0);
+  lt (lit 0x1) replace bad
+    (eq replace (lit 0x0)
+      (bound start count (fun (limit : V) => eq limit (lit 0x0) bad
+        (eq (band start (lit 0xfff)) (lit 0x0)
+          (allowed perms (fun (ok : V) => eq ok (lit 0x0) bad
+            (fresh perms (fun (marker : V) =>
+              span start count marker (lit 0x1) start (shr (plus count (lit 0xfff)) (lit 0xc)))))) bad)))
+      (edit start count perms (lit 0x6) (fun (ok : V) => ret ok)))
+
+def Plan_vmDemand_span (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (publish : V -> V -> V -> (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (edit : V -> V -> V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (bound walk : V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> V -> V -> R)
+    (fit : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (start count marker phase va words : V) : R :=
+  walk va phase (fun (slot : V) =>
+    let room := sat (lit 0x200) (band (shr va (lit 0xc)) (lit 0x1ff));
+    let run := fit start count marker phase va words slot;
+    lt slot (lit 0xffff800000000000) (ret (lit 0x0)) (lt words room (run words) (run room)))
+
+# Restart at the original range only after the last vacancy check.
+
+def Plan_vmDemand_fit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (flush : (V -> R) -> R)
+    (publish : V -> V -> V -> (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (edit : V -> V -> V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (bound walk : V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> V -> V -> R)
+    (fit : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (start count marker phase va words slot n : V) : R :=
+  let left := sat words n;
+  let advance := eq left (lit 0x0)
+    (eq phase (lit 0x0) (flush (fun (ignored : V) => ret (lit 0x1)))
+      (span start count marker (lit 0x0) start (shr (plus count (lit 0xfff)) (lit 0xc))))
+    (span start count marker phase (plus va (shl n (lit 0xc))) left);
+  eq phase (lit 0x0) (publish slot marker n (fun (ignored : V) => advance))
+    (vacant slot n (fun (ok : V) => eq ok (lit 0x0) (ret (lit 0x0)) advance))
+
+# Assume only the two local comparisons select their negative branches.
+# No interpretation of the ordinary rights path (accept) is required.
+def TransferReject (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (P : R -> Prop) (y n : R), P n -> P (test y n)
+
+def BorrowedTransferDenied : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R) (band : V -> V -> V) (mode bits : V)
+    (supervisor : TransferReject R (lt mode (lit 0x2)))
+    (borrowed : TransferReject R (eq (band bits (lit 0x20000000000000)) (lit 0x0)))
+    (accept reject : R) (P : R -> Prop) (h : P reject),
+  P (TransferGate V R lit eq lt band mode bits accept reject)
+
+theorem borrowedTransferDenied : BorrowedTransferDenied := fun (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R) (band : V -> V -> V) (mode bits : V)
+    (supervisor : TransferReject R (lt mode (lit 0x2)))
+    (borrowed : TransferReject R (eq (band bits (lit 0x20000000000000)) (lit 0x0)))
+    (accept reject : R) (P : R -> Prop) (h : P reject) =>
+  supervisor P accept (eq (band bits (lit 0x20000000000000)) (lit 0x0) accept reject)
+    (borrowed P accept reject h)

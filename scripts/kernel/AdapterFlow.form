@@ -1,0 +1,214 @@
+import Words
+
+# Only the exact boot record and NUL-terminated FormKVM1 enable bursts.
+# A mismatch leaves the existing mode untouched.
+def Plan_selectTransport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode info : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let direct := lit 0xffff800000000000;
+  let record := plus info direct;
+  let loader := lit 0x9200;
+  let namePtr := plus direct loader;
+  eq info (lit 0x9000)
+    (read32 record z (fun (flags : V) =>
+      eq flags (lit 0x209)
+        (read32 record (lit 0x40) (fun (ptr : V) =>
+          eq ptr loader
+            (read64 namePtr z (fun (magic : V) =>
+              eq magic (lit 0x314d564b6d726f46)
+                (read8 namePtr (lit 0x8) (fun (endByte : V) =>
+                  eq endByte z (write8 mode z (lit 0x1) done) done)) done)) done)) done)) done
+
+# Publish the burst only after both header fields and the payload.
+def Plan_emitBytes (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R)
+    (debug copyBytes : V -> V -> V -> (V -> R) -> R)
+    (mode slot tag src count : V) : R :=
+  let z := lit 0x0;
+  let finish := fun (ignored : V) => ret z;
+  read8 mode z (fun (enabled : V) =>
+    eq enabled z (debug tag src count finish)
+      (write8 slot z tag
+        (write16 slot (lit 0x1) count
+          (copyBytes (plus slot (lit 0x3)) src count (fun (copied : V) =>
+            burst slot finish)))))
+
+def Plan_kPuts (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R) (scan : V -> R) (ptr : V) : R :=
+  scan ptr
+
+def Plan_kPuts_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R) (scan : V -> R) (ptr : V) : R :=
+  let z := lit 0x0;
+  read8 ptr z (fun (ch : V) =>
+    eq ch z (ret z) (put ch (fun (sent : V) => scan (plus ptr (lit 0x1)))))
+
+# Suppress leading zeroes only. Even zero must emit the low nibble.
+def Plan_kHex (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R)
+    (seek : V -> V -> V -> R) (emit : V -> V -> V -> V -> R)
+    (table value : V) : R :=
+  put (lit 0x30) (fun (prefix : V) =>
+    put (lit 0x78) (fun (marker : V) => seek table value (lit 0x3c)))
+
+def Plan_kHex_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R)
+    (seek : V -> V -> V -> R) (emit : V -> V -> V -> V -> R)
+    (table digits value shift : V) : R :=
+  let part := band (shr value shift) (lit 0xf);
+  let start := emit digits value shift part;
+  eq part (lit 0x0)
+    (eq shift (lit 0x0) start (seek digits value (sat shift (lit 0x4)))) start
+
+def Plan_kHex_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R)
+    (seek : V -> V -> V -> R) (emit : V -> V -> V -> V -> R)
+    (table digits value shift part : V) : R :=
+  let z := lit 0x0;
+  let next := sat shift (lit 0x4);
+  read8 (plus digits part) z (fun (digit : V) =>
+    put digit (fun (sent : V) =>
+      eq shift z (put (lit 0x20) (fun (space : V) => ret z))
+        (emit digits value next (band (shr value next) (lit 0xf)))))
+
+def Plan_kMemory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arenaBase : V) : R :=
+  read64 arenaBase (lit 0x8) (fun (limit : V) => ret limit)
+
+def Plan_kAvailable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arenaBase : V) : R :=
+  read64 arenaBase (lit 0x0) (fun (cursor : V) =>
+    read64 arenaBase (lit 0x8) (fun (limit : V) => ret (sat limit cursor)))
+
+# Check both requested and rounded sizes before committing the cursor.
+# Zeroing uses the direct mapping, not the physical cursor.
+def Plan_kAlloc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> (V -> R) -> R) (arenaBase requested : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let rounded := band (plus requested (lit 0xfff)) (lit 0xfffffffffffff000);
+  eq requested z fail
+    (read64 arenaBase z (fun (cursor : V) =>
+      read64 arenaBase (lit 0x8) (fun (limit : V) =>
+        let room := sat limit cursor;
+        let ptr := plus cursor (lit 0xffff800000000000);
+        lt room requested fail (lt room rounded fail
+          (write64 arenaBase z (plus cursor rounded)
+            (clear ptr rounded (fun (cleared : V) => ret ptr)))))))
+
+# Validate one page fragment at a time. Failure returns zero without
+# undoing earlier copies. Successful lengths include the terminator.
+def Plan_userText (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> R) (copy : V -> V -> V -> V -> V -> R)
+    (src dst cap : V) : R :=
+  page src dst cap (lit 0x0)
+
+def Plan_userText_page (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> R) (copy : V -> V -> V -> V -> V -> R)
+    (src dst cap used : V) : R :=
+  let z := lit 0x0;
+  let left := sat (lit 0x1000) (band src (lit 0xfff));
+  let validate := fun (size : V) =>
+    probe src size z (fun (ok : V) => eq ok z (ret z) (copy src dst cap used size));
+  eq cap z (ret z) (lt cap left (validate cap) (validate left))
+
+def Plan_userText_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> R) (copy : V -> V -> V -> V -> V -> R)
+    (src dst cap used chunk : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let length := plus used one;
+  let remaining := sat chunk one;
+  let nextSrc := plus src one;
+  let nextDst := plus dst one;
+  let space := sat cap one;
+  read8 src z (fun (ch : V) =>
+    write8 dst z ch (eq ch z (ret length)
+      (eq remaining z (page nextSrc nextDst space length)
+        (copy nextSrc nextDst space length remaining))))
+
+def Plan_kTicks (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arenaBase : V) : R :=
+  read64 arenaBase (lit 0x20) (fun (ticks : V) => ret ticks)
+
+def Plan_execPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arenaBase : V) : R :=
+  read64 arenaBase (lit 0x28) (fun (path : V) => ret path)
+
+# Print and halt with the same low byte. Model even a returning halt.
+def Plan_kExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (halt hex puts put : V -> (V -> R) -> R) (message status : V) : R :=
+  let code := band status (lit 0xff);
+  let newline := put (lit 0xa);
+  newline (fun (before : V) =>
+    puts message (fun (label : V) =>
+      hex code (fun (shown : V) =>
+        newline (fun (after : V) => halt code (fun (ignored : V) => ret (lit 0x0))))))

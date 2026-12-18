@@ -1,0 +1,201 @@
+import Words
+
+# The physical header must fit below 3 GiB before selecting a transport.
+def Plan_kernelStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stack : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fds fs argv env : (V -> R) -> R) (image : V -> V -> (V -> R) -> R)
+    (enter halt puts : V -> (V -> R) -> R) (rights : (V -> R) -> R)
+    (load : V -> V -> (V -> R) -> R) (memoryInit put script transport : V -> (V -> R) -> R)
+    (makeFrame : V -> V -> (V -> R) -> R) (tasks clock : (V -> R) -> R)
+    (jmemory : V -> V -> V -> R) (jalloc : V -> V -> V -> V -> V -> R)
+    (banner setup arena objectError args context stackError frame mbi : V) : R :=
+  let z := lit 0x0;
+  let nl := lit 0xa;
+  let reject := puts setup (fun (a : V) => put nl (fun (b : V) =>
+    halt (lit 0x7e) (fun (c : V) => ret z)));
+  let info := plus mbi (lit 0xffff800000000000);
+  let cap := lit 0xc0000000;
+  let admit := jmemory setup info;
+  let inspect := transport mbi (fun (selected : V) =>
+    read32 info z (fun (flags : V) =>
+      eq (band flags (lit 0x9)) (lit 0x9)
+        (read32 info (lit 0x8) (fun (upper : V) =>
+          let bytes := shl (plus upper (lit 0x400)) (lit 0xa);
+          lt cap bytes (admit cap) (admit bytes))) reject));
+  puts banner (fun (a : V) => put nl (fun (b : V) =>
+    eq mbi z reject (lt (lit 0xbfffffe0) mbi reject inspect)))
+
+# Require one nonempty module in RAM. Start allocation on a page boundary
+# beyond both the module and the low 4 MiB reserved for the supervisor.
+def Plan_kernelStart_memory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stack : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fds fs argv env : (V -> R) -> R) (image : V -> V -> (V -> R) -> R)
+    (enter halt puts : V -> (V -> R) -> R) (rights : (V -> R) -> R)
+    (load : V -> V -> (V -> R) -> R) (memoryInit put script transport : V -> (V -> R) -> R)
+    (makeFrame : V -> V -> (V -> R) -> R) (tasks clock : (V -> R) -> R)
+    (jmemory : V -> V -> V -> R) (jalloc : V -> V -> V -> V -> V -> R)
+    (banner setup arena objectError args context stackError frame msg info bytes : V) : R :=
+  let z := lit 0x0;
+  let reject := puts msg (fun (a : V) => put (lit 0xa) (fun (b : V) =>
+    halt (lit 0x7e) (fun (c : V) => ret z)));
+  let mask := lit 0xfffffffffffff000;
+  let limit := band bytes mask;
+  let floor := lit 0x400000;
+  let checkModule := fun (table : V) =>
+    let base := plus table (lit 0xffff800000000000);
+    read32 base z (fun (lo : V) => read32 base (lit 0x4) (fun (hi : V) =>
+      let next := band (plus hi (lit 0xfff)) mask;
+      let reserve := jalloc msg limit lo hi;
+      let valid := lt next floor (reserve floor) (reserve next);
+      lt lo (lit 0x100000) reject (lt lo hi (lt limit hi reject valid) reject)));
+  lt floor limit
+    (read32 info (lit 0x14) (fun (count : V) => eq count (lit 0x1)
+      (read32 info (lit 0x18) (fun (table : V) =>
+        lt limit (plus table (lit 0x10)) reject (checkModule table))) reject)) reject
+
+# Script resolution can replace path, argv and argc. Keep the original environment.
+# Even an unexpected return from enter follows the stack failure path.
+def Plan_kernelStart_alloc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stack : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (fds fs argv env : (V -> R) -> R) (image : V -> V -> (V -> R) -> R)
+    (enter halt puts : V -> (V -> R) -> R) (rights : (V -> R) -> R)
+    (load : V -> V -> (V -> R) -> R) (memoryInit put script transport : V -> (V -> R) -> R)
+    (makeFrame : V -> V -> (V -> R) -> R) (tasks clock : (V -> R) -> R)
+    (jmemory : V -> V -> V -> R) (jalloc : V -> V -> V -> V -> V -> R)
+    (banner setup arena objectError args context stackError frame msg limit lo hi cursor : V) : R :=
+  let z := lit 0x0;
+  let reject := fun (reason : V) => puts reason (fun (a : V) =>
+    put (lit 0xa) (fun (b : V) => halt (lit 0x7e) (fun (c : V) => ret z)));
+  let invalid := reject msg;
+  let badSetup := reject setup;
+  let badImage := reject objectError;
+  let badStack := reject stackError;
+  let requireOk := fun (failure success : R) (ok : V) => eq ok z failure success;
+  let launch := makeFrame frame context (fun (saved : V) =>
+    clock (fun (ready : V) => enter frame (fun (unexpected : V) => badStack)));
+  let execute := fun (ep ec path av ac : V) =>
+    let prepare := read64 context (lit 0x28) (fun (heap : V) =>
+      memoryInit heap (requireOk badImage
+        (stack context av ac ep ec (requireOk badStack launch))));
+    write64 arena (lit 0x28) path
+      (tasks (requireOk badSetup (rights (requireOk badSetup
+        (load path context (requireOk badImage prepare))))));
+  let resolve := fun (ac ec av ep path : V) =>
+    let reload := read64 args z (fun (target : V) =>
+      read64 args (lit 0x8) (fun (vec : V) => read64 args (lit 0x10) (execute ep ec target vec)));
+    let request := write64 args z path (write64 args (lit 0x8) av
+      (write64 args (lit 0x10) ac (write64 args (lit 0x18) ep (write64 args (lit 0x20) ec
+        (script args (fun (status : V) => eq status z reload badImage))))));
+    write64 arena (lit 0x28) path (fs (requireOk invalid (fds (requireOk invalid request))));
+  let base := plus lo (lit 0xffff800000000000);
+  let configure := fun (ac ec budget logging : V) =>
+    write64 arena (lit 0x10) budget (write64 arena (lit 0x18) logging
+      (argv (fun (av : V) => env (fun (ep : V) => read64 av z (resolve ac ec av ep)))));
+  let metadata := read64 base (lit 0x18) (fun (ac : V) =>
+    read64 base (lit 0x20) (fun (ec : V) => read64 base (lit 0x28) (fun (budget : V) =>
+      read64 base (lit 0x30) (configure ac ec budget))));
+  write64 arena z cursor (write64 arena (lit 0x8) limit
+    (rights (requireOk invalid (image base (sat hi lo) (requireOk invalid metadata)))))
+
+# Equality exhausts the budget, including a zero limit.
+def Plan_kCheckBudget (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (halt puts put : V -> (V -> R) -> R) (arena timeout : V) : R :=
+  let done := ret (lit 0x0);
+  let expire := puts timeout (fun (a : V) => put (lit 0xa) (fun (b : V) =>
+    halt (lit 0x7c) (fun (c : V) => done)));
+  read64 arena (lit 0x20) (fun (ticks : V) =>
+    read64 arena (lit 0x10) (fun (limit : V) => lt ticks limit done expire))
+
+def Plan_kernelTrap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (jswitch : V -> R) (arena trace signals fatal frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let resume := ret z;
+  let reschedule := jswitch frame;
+  let decide := fun (status : V) => eq status z resume reschedule;
+  let pending := read64 signals (lit 0x8) (fun (mask : V) =>
+    eq mask z resume (dispatch frame decide));
+  # Logging uses the pre-call flag even after syscall effects.
+  let invoke := fun (logging : V) =>
+    let run := syscall frame (fun (result : V) =>
+      let complete := finish frame result (fun (status : V) => eq status z pending reschedule);
+      eq logging z complete (put (lit 0x3d) (fun (a : V) => hex result (fun (b : V) =>
+        put (lit 0xa) (fun (c : V) => complete)))));
+    let show := fun (offset : V) (next : R) => read64 frame offset (fun (value : V) =>
+      hex value (fun (printed : V) => next));
+    eq logging z run (puts trace (fun (printed : V) =>
+      show (lit 0x70) (show (lit 0x48) (show (lit 0x50) (show (lit 0x58) run)))));
+  # Charge global time before testing the budget, then charge thread and group.
+  let charge := fun (base offset : V) (next : R) => read64 base offset (fun (ticks : V) =>
+    write64 base offset (plus ticks one) next);
+  let tick := charge arena (lit 0x20) (budget (fun (checked : V) => self (fun (task : V) =>
+    charge task (lit 0x1b0) (read64 task (lit 0x10) (fun (group : V) =>
+      charge group (lit 0x438) reschedule)))));
+  let deliver := fun (number code address : V) => signal frame number code address decide;
+  let userFault := fun (vector ip address : V) =>
+    let segv := lit 0xb;
+    let debug := deliver (lit 0x5) one ip;
+    let other := eq vector (lit 0x11) (deliver (lit 0x7) one ip) (deliver segv (lit 0x80) z);
+    let exception := eq vector (lit 0x6) (deliver (lit 0x4) (lit 0x2) ip)
+      (eq vector z (deliver (lit 0x8) one ip)
+        (eq vector one debug (eq vector (lit 0x3) debug other)));
+    # A page bus error retains the raw reread error, not the protection bit alone.
+    let paging := read64 frame (lit 0x80) (fun (raw : V) =>
+      page address raw (fun (action : V) =>
+        let classify := deliver segv (plus (band raw one) one) address;
+        eq action one resume (eq action (lit 0x7) (deliver (lit 0x7) raw address)
+          (eq action (lit 0x2) (deliver segv (lit 0x2) address) classify))));
+    eq vector (lit 0xe) paging exception;
+  read64 frame (lit 0x78) (fun (vector : V) => read64 frame (lit 0x90) (fun (cs : V) =>
+    let user := lit 0x23;
+    let failed := read64 frame (lit 0x80) (fun (error : V) =>
+      read64 frame (lit 0x88) (fun (ip : V) => cr2 (fun (address : V) =>
+        let emit := fun (value : V) (next : R) => hex value (fun (printed : V) => next);
+        let stop := put (lit 0xa) (fun (a : V) => halt (lit 0x7d) (fun (b : V) => resume));
+        let report := puts fatal (fun (a : V) =>
+          emit vector (emit error (emit ip (emit address stop))));
+        eq cs user (userFault vector ip address) report)));
+    eq cs user (eq vector (lit 0x20) tick
+      (eq vector (lit 0x100) (read64 arena (lit 0x18) invoke) failed)) failed))
+
+# Recheck pending signals after every switch, including one requested by dispatch.
+def Plan_kernelTrap_switch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (jswitch : V -> R) (arena trace signals fatal frame : V) : R :=
+  let z := lit 0x0;
+  let resume := ret z;
+  schedule frame (fun (scheduled : V) => read64 signals (lit 0x8) (fun (mask : V) =>
+    eq mask z resume (dispatch frame (fun (status : V) => eq status z resume (jswitch frame)))))

@@ -1,0 +1,196 @@
+import Words
+
+# Reserve a descriptor number before searching the 256 three-word records.
+def Plan_timerCreate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry freeFd : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (records flags : V) : R :=
+  freeFd (lit 0x0) (fun (fd : V) =>
+    lt (lit 0xff) fd (ret fd) (scan flags fd records (plus records (lit 0x1800))))
+
+# Failed installation must not publish the record or mark it live.
+def Plan_timerCreate_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry freeFd : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (records flags fd slot limit : V) : R :=
+  let z := lit 0x0;
+  let next := plus slot (lit 0x18);
+  let occupied := lt next limit (scan flags fd next limit) (ret (wrap z (lit 0x17)));
+  let claim := install fd z (bor flags (lit 0x2)) (lit 0xa) (fun (result : V) =>
+    let done := ret result;
+    lt (lit 0xff) result done (entry fd (fun (desc : V) =>
+      write64 desc (lit 0x8) slot (write64 slot z (lit 0x1)
+        (write64 slot (lit 0x8) z (write64 slot (lit 0x10) z done))))));
+  read64 slot z (fun (live : V) => eq live z claim occupied)
+
+def Plan_timerClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (slot : V) => write64 slot z z (ret z))
+
+# Last whole 10 ms tick representable as signed nanoseconds.
+def Plan_timerNow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clock : (V -> R) -> R) : R :=
+  clock (fun (ticks : V) => lt (lit 0xd6bf94d5e5) ticks
+    (ret (lit 0x7fffffffffffffff)) (ret (mul ticks (lit 0x989680))))
+
+def Plan_timerReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clock : (V -> R) -> R) (desc : V) : R :=
+  let no := ret (lit 0x0);
+  read64 desc (lit 0x8) (fun (slot : V) =>
+    read64 slot (lit 0x8) (fun (due : V) =>
+      eq due (lit 0x0) no (clock (fun (now : V) => lt now due no (ret (lit 0x1))))))
+
+# A successful copy consumes all pending expirations, retaining the original phase.
+def Plan_timerIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clock : (V -> R) -> R) (access : V -> V -> V -> (V -> R) -> R)
+    (desc buf count writing : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let invalid := ret (wrap z (lit 0x16));
+  let wait := read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb))));
+  let consume := fun (slot due now : V) =>
+    let deliver := fun (n next : V) => write64 buf z n (write64 slot word next (ret word));
+    access buf word one (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+      (read64 slot (lit 0x10) (fun (period : V) =>
+        eq period z (deliver one z) (quot (sat now due) period (fun (elapsed : V) =>
+          let n := plus elapsed one;
+          deliver n (plus due (mul n period)))))));
+  eq writing z (lt count word invalid
+    (read64 desc word (fun (slot : V) => read64 slot word (fun (due : V) =>
+      eq due z wait (clock (fun (now : V) => lt now due wait (consume slot due now))))))) invalid
+
+# Distinguish malformed fields from valid durations beyond the signed ceiling.
+def Plan_timerParse (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ptr : V) : R :=
+  let ceiling := lit 0x7fffffffffffffff;
+  let second := lit 0x3b9aca00;
+  let bad := ret (lit 0xffffffffffffffff);
+  let cap := ret ceiling;
+  read64 ptr (lit 0x0) (fun (sec : V) => read64 ptr (lit 0x8) (fun (ns : V) =>
+    let total := plus (mul sec second) ns;
+    lt ceiling sec bad (lt ns second
+      (lt (lit 0x225c17d04) sec cap (lt ceiling total cap (ret total))) bad)))
+
+# An overdue periodic timer reports time to the next boundary, without consuming it.
+def Plan_timerSnapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot now dest : V) : R :=
+  let z := lit 0x0;
+  let second := lit 0x3b9aca00;
+  let pair := fun (duration lo hi : V) (rest : R) =>
+    quot duration second (fun (sec : V) => rem duration second (fun (ns : V) =>
+      write64 dest lo sec (write64 dest hi ns rest)));
+  read64 slot (lit 0x8) (fun (due : V) => read64 slot (lit 0x10) (fun (period : V) =>
+    let emit := fun (left : V) => pair period z (lit 0x8)
+      (pair left (lit 0x10) (lit 0x18) (ret z));
+    let direct := emit (sat due now);
+    let periodic := rem (sat now due) period (fun (phase : V) => emit (sat period phase));
+    eq due z direct (lt now due direct (eq period z direct periodic))))
+
+# Only create interprets the first argument as a clock id. Preserve full RSI for get.
+def Plan_timerCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry create : V -> (V -> R) -> R) (clock : (V -> R) -> R)
+    (parse : V -> (V -> R) -> R) (report access : V -> V -> V -> (V -> R) -> R)
+    (lookup snapshot : V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  read64 frame (lit 0x70) (fun (op : V) => read64 frame (lit 0x48) (fun (arg : V) =>
+    read64 frame (lit 0x50) (fun (buf : V) =>
+      let id := band arg (lit 0xffffffff);
+      let flags := band buf (lit 0xffffffff);
+      let existing := lookup frame op id buf flags;
+      let openTimer := eq id (lit 0x1)
+        (eq (band flags (lit 0xfff7f7ff)) z (create flags (fun (fd : V) => ret fd)) invalid)
+        invalid;
+      eq op (lit 0x11b) openTimer (eq op (lit 0x11e) existing
+        (eq op (lit 0x11f) existing (ret (wrap z (lit 0x26))))))))
+
+# Validate both input timespecs before touching old-value output, even on disarm.
+def Plan_timerCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry create : V -> (V -> R) -> R) (clock : (V -> R) -> R)
+    (parse : V -> (V -> R) -> R) (report access : V -> V -> V -> (V -> R) -> R)
+    (lookup snapshot : V -> V -> V -> V -> V -> R)
+    (frame op fd buf flags : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ceiling := lit 0x7fffffffffffffff;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let request := fun (slot now : V) =>
+    let getTime := access buf (lit 0x20) one (fun (ok : V) =>
+      eq ok z fault (report slot now buf (fun (ignored : V) => ret z)));
+    let schedule := fun (dest period due : V) =>
+      let save := fun (deadline : V) => snapshot slot now dest deadline period;
+      let relative := plus due now;
+      let unchanged := save due;
+      lt ceiling period invalid (lt ceiling due invalid
+        (eq flags one unchanged (eq due z unchanged
+          (lt ceiling relative (save ceiling) (save relative)))));
+    let setTime := read64 frame (lit 0x58) (fun (src : V) =>
+      read64 frame (lit 0x28) (fun (dest : V) =>
+        access src (lit 0x20) z (fun (ok : V) => eq ok z fault
+          (parse src (fun (period : V) => parse (plus src (lit 0x10)) (schedule dest period))))));
+    eq op (lit 0x11f) getTime (lt one flags invalid setTime);
+  entry fd (fun (desc : V) => eq desc z (ret (wrap z (lit 0x9)))
+    (read64 desc (lit 0x18) (fun (kind : V) => eq kind (lit 0xa)
+      (read64 desc (lit 0x8) (fun (slot : V) => clock (request slot))) invalid)))
+
+# Optional old-value copy precedes both record writes. Fault leaves the timer intact.
+def Plan_timerCall_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry create : V -> (V -> R) -> R) (clock : (V -> R) -> R)
+    (parse : V -> (V -> R) -> R) (report access : V -> V -> V -> (V -> R) -> R)
+    (lookup snapshot : V -> V -> V -> V -> V -> R)
+    (slot now dest deadline period : V) : R :=
+  let z := lit 0x0;
+  let arm := write64 slot (lit 0x8) deadline (write64 slot (lit 0x10) period (ret z));
+  eq dest z arm (access dest (lit 0x20) (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (report slot now dest (fun (ignored : V) => arm))))

@@ -1,0 +1,77 @@
+import Words
+
+# Single CPU with interrupts disabled. This fixes the order of effects,
+# not the isolation or infallibility of the handlers themselves.
+def Plan_replaceCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 get : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 put : V -> V -> V -> R -> R)
+    (stack : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (capture : V -> V -> V -> (V -> R) -> R)
+    (sweep : V -> (V -> R) -> R) (root : (V -> R) -> R)
+    (switchTo : V -> (V -> R) -> R)
+    (clearBytes loadImage : V -> V -> (V -> R) -> R)
+    (initMemory : V -> (V -> R) -> R) (robust : (V -> R) -> R)
+    (resolveScript : V -> (V -> R) -> R) (signals : (V -> R) -> R)
+    (releaseSpace : V -> (V -> R) -> R) (allocate resetTask : (V -> R) -> R)
+    (setFrame : V -> V -> (V -> R) -> R)
+    (setName releaseParent : V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (solo : V -> (V -> R) -> R)
+    (info ctx arena frame : V) : R :=
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let noMemory := wrap zero (lit 0xc);
+  let install := fun (path : V) =>
+    get ctx (lit 0x28) (fun (heap : V) =>
+    initMemory heap (fun (initialized : V) =>
+    put arena (lit 0x28) path (
+    signals (fun (reset : V) =>
+    resetTask (fun (cleared : V) =>
+    setName path (fun (named : V) =>
+    sweep one (fun (closed : V) =>
+    setFrame frame ctx (fun (ready : V) => ret zero))))))));
+  # Robust cleanup needs the old mappings. Publish the new root and exec
+  # marker before retiring the old space, which a vfork parent may own.
+  let commit := fun (leader old fresh path : V) =>
+    let finish := install path;
+    switchTo old (fun (restored : V) =>
+    robust (fun (cleaned : V) =>
+    switchTo fresh (fun (active : V) =>
+    releaseParent leader (fun (shared : V) =>
+    put leader (lit 0x18) fresh (put leader (lit 0x468) one (
+      eq shared zero (releaseSpace old (fun (released : V) => finish)) finish))))));
+  # No publication until both stages succeed. On either failure switch
+  # away from the candidate before freeing it, preserving the stage errno.
+  let prepare := fun (leader path argv argc env envc : V) =>
+    clearBytes ctx (lit 0x50) (fun (blank : V) =>
+    root (fun (old : V) =>
+    allocate (fun (fresh : V) =>
+      let abort := fun (err : V) =>
+        switchTo old (fun (restored : V) =>
+        releaseSpace fresh (fun (released : V) => ret err));
+      eq fresh zero (ret noMemory)
+        (switchTo fresh (fun (active : V) =>
+         loadImage path ctx (fun (loaded : V) =>
+           eq loaded one
+             (stack ctx argv argc env envc (fun (built : V) =>
+               eq built one (commit leader old fresh path) (abort noMemory)))
+             (abort (wrap zero (lit 0x8)))))))));
+  # Script resolution may rewrite the captured vectors and executable.
+  let resolved := fun (leader : V) =>
+    get info zero (fun (path : V) =>
+    get info (lit 0x8) (fun (argv : V) =>
+    get info (lit 0x10) (fun (argc : V) =>
+    get info (lit 0x18) (fun (env : V) =>
+    get info (lit 0x20) (fun (envc : V) => prepare leader path argv argc env envc)))));
+  let request := fun (leader : V) =>
+    get frame (lit 0x48) (fun (filename : V) =>
+    get frame (lit 0x50) (fun (args : V) =>
+    get frame (lit 0x58) (fun (environment : V) =>
+    capture filename args environment (fun (err : V) =>
+      eq err zero (resolveScript info (fun (status : V) =>
+        eq status zero (resolved leader) (ret status))) (ret err)))));
+  current (fun (self : V) =>
+  get self (lit 0x10) (fun (leader : V) =>
+  solo leader (fun (alone : V) =>
+    eq alone one (request leader) (ret (wrap zero (lit 0x10))))))

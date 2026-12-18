@@ -13,6 +13,195 @@ def declarations(text):
     return sum(line.lstrip().startswith(('theorem ', 'def ')) for line in text.splitlines())
 
 
+def flow_cases(case, start, header):
+    # Profile order differs from execution order for both calls and addresses.
+    source = 'import Words\n' + header + '''space src 16
+space dst 16
+proc move x y
+local p q saved z
+p = addr src
+q = addr dst
+saved = load16 p 2
+z = x + 7
+call first z y
+z = call second saved x
+if z >= y goto skip
+store32 q z 4
+return saved
+skip:
+return x
+end
+
+def Route (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (g f : V -> V -> (V -> R) -> R) (out inp a b : V) : R :=
+  read16 inp (lit 0x2) (fun (old : V) =>
+    f (plus a (lit 0x7)) b (fun (unused : V) =>
+      g old a (fun (v : V) =>
+        lt v b (write32 out (lit 0x4) v (ret old)) (ret a))))
+'''
+    row = 'flow move Route dst src\n'
+    profile = (start + 'proc move 2 rwa-- second first\n' + row +
+               'module B -\nproc first 2 -----\nproc second 2 -----\n')
+    failed = b'declaration ArchFlow_move failed type checking'
+    for mode in ('--check', '--proof-frame', '--assembly'):
+        case(source, profile, mode)
+        case(source.replace('first z y', 'first y z'), profile, mode, reject=failed)
+
+    renamed = source.replace('saved', 'lit').replace('skip', 'done')
+    case(renamed.replace('z = x + 7', 'z = 0x7\nz = x + z'), profile)
+    for old, new in [('x + 7', 'x + 8'), ('x + 7', 'x * 7'), ('load16', 'load8'),
+                     ('store32', 'store64'), ('q z 4', 'q z 8'), ('q z 4', 'p z 4'),
+                     ('z >= y', 'y >= z'), ('z >= y', 'z == y'), ('return x', 'return y'),
+                     ('return saved', 'return z'), ('lt v b', 'eq v b'),
+                     ('call first z y\nz = call second', 'call second z y\nz = call first')]:
+        case(source.replace(old, new), profile, '--check', reject=failed)
+    case(source, profile.replace('dst src', 'src dst'), '--check', reject=failed)
+    for bad in ('flow move', 'flow  move Route dst src', 'flow absent Route dst src',
+                'flow move Route dst dst', row.strip() + '\n' + row.strip(),
+                'flow move ArchBody_move dst src'):
+        case(source, profile.replace(row, bad + '\n'), '--check', reject=True)
+    for prefix in ('ArchSig_', 'ArchBody_', 'ArchFlow_'):
+        case(source.replace('Route', prefix + 'move'), profile.replace('Route', prefix + 'move'),
+             '--check', reject=True)
+    loop = source.replace('if z', 'again:\nif z').replace('skip:\nreturn x', 'skip:\ngoto again')
+    case(loop, profile, '--check', reject=True)
+    cut_cases(case, start, header)
+
+
+def cut_cases(case, start, header):
+    # Entry falls through. Backedges pass the *new* x and y; the call
+    # reads the old x even though it assigns to x. The done edge exits.
+    run = 'import Words\n' + header + '''const last 18446744073709551615
+proc run x y
+again:
+if y == 0 goto done
+x = call tick x y last 3 4 5
+y = y - 1
+goto again
+done:
+return x
+end
+'''
+    operators = '''(V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)'''
+    args = operators + '''
+    (tick : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (next : V -> V -> R) (a b : V) : R :='''
+    run += f'''def Enter {args} next a b
+def Step {args}
+  eq b (n 0x0) (ret a) (tick a b (n 0xffffffffffffffff) (n 0x3) (n 0x4) (n 0x5)
+    (fun (value : V) => next value (sat b (n 0x1))))
+'''
+    cut = 'cut run again Step x y\n'
+    first = 'flow run Enter\n'
+    profile = start + 'proc run 2 ----- tick\n' + first + cut + 'module B -\nproc tick 6 -----\n'
+    fail = b'declaration ArchFlow_run_again failed type checking'
+    for mode in ('--check', '--proof-frame', '--assembly'):
+        case(run, profile, mode)
+        case(run.replace('y - 1', 'y -% 1'), profile, mode, reject=fail)
+    for old, new in [('x y last 3 4 5', 'x y last 3 5 4'), ('== 0', '!= 0'),
+                     ('return x', 'return y'), ('09551615', '09551614'),
+                     ('next value', 'next a')]:
+        case(run.replace(old, new), profile, '--check', reject=fail)
+    case(run, profile.replace('Step x y', 'Step y x'), '--check',
+         reject=b'declaration ArchFlow_run failed type checking')
+    for bad in ('', cut + cut, 'cut run again Step x\n', 'cut run again Step x x\n',
+                'cut run again Step x z\n', 'cut run nope Step x y\n',
+                'cut run again ArchBody_run_again x y\n'):
+        case(run, profile.replace(cut, bad), '--check', reject=True)
+    case(run, profile.replace(first + cut, cut + first), '--check', reject=True)
+    case(run.replace('return x', 'return x\nnever:\ngoto never'), profile, '--check', reject=True)
+
+    # Even if the builder has accepted a new profile digest, both the
+    # caller AND its dependency must still have declared behavior. A
+    # module's own lowering checks that its evidence is actually true.
+    peer = ('import Words\n' + header + 'const unit 1\nproc tick a b c d e f\nreturn f\nend\n'
+            + f'def Last {operators} (a b c d e f : V) : R := ret f\n')
+    words = (ROOT/'scripts/kernel/Words.form').read_bytes()
+
+    def stamp(name, text):
+        return sha256(f'{name}\0{text}\0Words\0'.encode() + words + b'\0').hexdigest()
+
+    a, b = stamp('A', run), stamp('B', peer)
+    sealed = (profile.replace('architecture 1', 'architecture 2')
+              .replace('module A -', f'module A {a}').replace('module B -', f'module B {b}')
+              .replace('-----', '-----/-----') + 'flow tick Last\n')
+    for name, text in [('A', run), ('B', peer)]:
+        pin = sha256(sealed.encode()).hexdigest() + ' A B'
+        case(text, sealed, '--proof-frame', name=name, pin=pin)
+        for skip in (first + cut, 'flow tick Last\n', '-----/'):
+            reduced = sealed.replace(skip, '')
+            for mode in ('--check', '--assembly', '--proof-frame'):
+                case(text, reduced, mode, name=name,
+                     pin=sha256(reduced.encode()).hexdigest() + ' A B',
+                     reject=b'architecture 2 requires')
+    for bad in (sealed.replace(a, '-'), sealed.replace(b, '-'),
+                sealed.replace('architecture 2', 'architecture 20'),
+                sealed.replace('architecture 2', 'architecture 3')):
+        case(run, bad, '--check', reject=True)
+    stale = peer.replace('return f', 'return e')
+    case(stale, sealed.replace(b, stamp('B', stale)), '--proof-frame', name='B',
+         reject=b'declaration ArchFlow_tick failed type checking')
+
+    # The build pins the required dialect as well as the profile digest.
+    # A v1 profile with an updated hash and no dependency model still
+    # checks as a partial project, but cannot be submitted as complete.
+    def request(profile):
+        return '2:' + sha256(profile.encode()).hexdigest() + ' A B'
+
+    downgraded = sealed.replace('architecture 2', 'architecture 1').replace('flow tick Last\n', '')
+    case(peer, downgraded, name='B', pin=request(downgraded)[2:])
+    for mode in ('--check', '--assembly', '--proof-frame'):
+        case(peer, sealed, mode, name='B', pin=request(sealed))
+        case(peer, downgraded, mode, name='B', pin=request(downgraded),
+             reject=b'architecture 2 requires')
+    for prefix in ('1:', '02:', '3:', '2::'):
+        case(run, sealed, '--check', pin=prefix + request(sealed)[2:], reject=True)
+
+    # Neither order of trust/proc rows can authorize a raw sibling in a
+    # modeled module. Check this also from an *unmodified* caller.
+    mixed = peer.replace('proc tick', 'machine .text\nmachine fk_0_extra:\nmachine ret\nproc tick')
+    for before in (True, False):
+        plan = sealed.replace(b, stamp('B', mixed))
+        trust = 'trust extra 0\n'
+        plan = plan.replace('proc tick', trust + 'proc tick') if before else plan + trust
+        case(mixed, plan.replace('architecture 2', 'architecture 1'), name='B')
+        case(mixed, plan, name='B', pin=request(plan), reject=b'architecture 2 requires')
+        case(run, plan, '--proof-frame', pin=request(plan), reject=b'architecture 2 requires')
+
+    # Two cuts, one carrying no slots. The else edge enters a second cut
+    # even when the first edge has bound the live-in under a local name.
+    zero = 'import Words\n' + header + '''const unit 1
+proc once x
+local v
+if x == 0 goto reset
+v = x
+goto out
+reset:
+v = unit
+out:
+return v
+end
+'''
+    args = operators + ' (clear : R) (exit : V -> R)'
+    zero += f'''def Begin {args} (a : V) : R := eq a (n 0x0) clear (exit a)
+def Reset {args} : R := exit (n 0x1)
+def End {args} (v : V) : R := ret v
+'''
+    plan = start + 'proc once 1 -----\nflow once Begin\ncut once reset Reset\ncut once out End v\n'
+    case(zero, plan)
+    case(zero.replace('v = unit', 'v = x'), plan, '--check', reject=True)
+    case(zero.replace('v = unit', 'v = 0'), plan, '--check',
+         reject=b'declaration ArchFlow_once_reset failed type checking')
+
+
 def architecture_cases(tmp):
     model, out = tmp/'Model.form', tmp/'artifact'
     header = 'system implements Model\n'
@@ -66,6 +255,7 @@ def architecture_cases(tmp):
          reject=b'declaration ArchLocal_bar failed type checking')
 
     (tmp/'Words.form').write_bytes((ROOT/'scripts/kernel/Words.form').read_bytes())
+    flow_cases(case, start, header)
     # Reflected words are the entire program; no placeholder data or proc.
     words = 'import Words\n' + header
     results = start
@@ -77,6 +267,11 @@ def architecture_cases(tmp):
         results += f'proc pick{n} {n} -----/-----\nresult pick{n} spec{n} eqn{n}\n'
     words += 'theorem other (a b : W64) : WSame a a := by rfl\n'
     case(words, results)
+    word_hash = digest(f'A\0{words}\0Words\0' + (tmp/'Words.form').read_text() + '\0')
+    strict = results.replace(start, f'architecture 2\nmodule A {word_hash}\n')
+    case(words, strict)
+    case(words, strict.replace('result pick1 spec1 eqn1\n', ''), reject=b'architecture 2 requires')
+    case(words, results + 'flow pick1 spec1\n', reject=True)
     case(words, results.replace('eqn2', 'other'),
          reject=b'declaration ArchResult_pick2 failed type checking')
     case(words.replace('return b', 'return a'), results, reject=True)
@@ -134,6 +329,8 @@ def architecture_cases(tmp):
     trusted = start + 'trust raw 1\nproc wrap 1 rwadm raw\n'
     bound = trusted.replace('A -', 'A ' + digest(f'A\0{raw}\0'))
     case(raw, bound, pin=digest(bound))
+    raw_flow = bound + 'flow raw Route\n'
+    case(raw, raw_flow, pin=digest(raw_flow), reject=True)
     for wrong in ('fk_0_raw', 'fk_1_other', 'raw'):
         mismatch = raw.replace('fk_1_raw', wrong)
         case(mismatch, trusted.replace('A -', 'A ' + digest(f'A\0{mismatch}\0')), reject=True)

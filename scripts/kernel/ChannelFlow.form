@@ -1,0 +1,273 @@
+import Words
+
+# Only stream and sequenced packets survive flag removal. Validate the output
+# before searching for two distinct descriptors in increasing order.
+def Plan_localPair (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (fdEntry fdFree : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jInit : V -> V -> V -> V -> V -> V -> R)
+    (pool domain rawStyle protocol output : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let flags := band rawStyle (lit 0x80800);
+  let style := bxor rawStyle flags;
+  let limit := lit 0x100;
+  let full := ret (wrap z (lit 0x18));
+  let reserve := userOk output (lit 0x8) one (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe)))
+      (fdFree z (fun (a : V) => lt a limit
+        (fdFree (plus a one) (fun (b : V) => lt b limit
+          (jScan pool limit a b style (bor flags (lit 0x2)) output) full)) full)));
+  eq domain one
+    (eq protocol z
+      (eq style one reserve (eq style (lit 0x5) reserve (ret (wrap z (lit 0x16)))))
+      (ret (wrap z (lit 0x5d))))
+    (ret (wrap z (lit 0x61)))
+
+# An existing allocation is reusable only when both live types vanish.
+def Plan_localPair_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (fdEntry fdFree : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jInit : V -> V -> V -> V -> V -> V -> R)
+    (pool slot remaining a b style flags output : V) : R :=
+  let z := lit 0x0;
+  let exhausted := ret (wrap z (lit 0x69));
+  let accept := fun (p : V) => jInit p a b style flags output;
+  let fresh := alloc (lit 0x20080) (fun (p : V) =>
+    eq p z exhausted (write64 slot z p (accept p)));
+  let left := sat remaining (lit 0x1);
+  let advance := eq left z exhausted
+    (jScan (plus slot (lit 0x8)) left a b style flags output);
+  read64 slot z (fun (p : V) => eq p z fresh
+    (read64 p (lit 0x30) (fun (first : V) =>
+     read64 p (lit 0x70) (fun (second : V) =>
+       eq (bor first second) z (accept p) advance))))
+
+# Cross-link headers and give each its own ring. Publish only after both
+# installs succeed. The second failure releases the first descriptor.
+def Plan_localPair_init (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (fdEntry fdFree : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> R)
+    (jInit : V -> V -> V -> V -> V -> V -> R)
+    (pool p a b style flags output : V) : R :=
+  let z := lit 0x0;
+  let q := plus p (lit 0x40);
+  let ring := plus p (lit 0x80);
+  let publish := write32 output z a (write32 output (lit 0x4) b (ret z));
+  let attach := fun (fd endpoint : V) (next : R) =>
+    fdEntry fd (fun (entry : V) => write64 entry (lit 0x8) endpoint
+      (write64 endpoint (lit 0x30) style next));
+  let second := install b z flags (lit 0x9) (fun (result : V) =>
+    eq result b (attach b q publish) (assign a z z (fun (ignored : V) => ret result)));
+  let first := install a z flags (lit 0x9) (fun (result : V) =>
+    eq result a (attach a p second) (ret result));
+  clear p (lit 0x80) (fun (ignored : V) =>
+    write64 p z q (write64 q z p
+      (write64 p (lit 0x38) ring (write64 q (lit 0x38) (plus ring (lit 0x10000)) first))))
+
+# Terminal directions remain ready regardless of queue occupancy.
+def Plan_localReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (p : V) => read64 p z (fun (q : V) =>
+  read64 p (lit 0x18) (fun (state : V) =>
+    let writable := fun (mask : V) =>
+      let yes := ret (bor mask (lit 0x4));
+      eq (band state (lit 0x2)) z
+        (read64 q (lit 0x10) (fun (used : V) => eq used (lit 0x10000) (ret mask) yes)) yes;
+    let readable := fun (mask : V) => eq (band state (lit 0x1)) z
+      (read64 p (lit 0x10) (fun (used : V) =>
+        eq used z (writable mask) (writable (bor mask (lit 0x1)))))
+      (writable (bor mask (lit 0x2001)));
+    eq state (lit 0x3) (readable (lit 0x10)) (readable z))))
+
+# No generation changes on repeated shutdown. Reaching full shutdown
+# wakes readers even when the only newly stopped direction was writing.
+def Plan_localStop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p bits : V) : R :=
+  let done := ret (lit 0x0);
+  let bump := fun (offset : V) (next : R) => read64 p offset (fun (gen : V) =>
+    write64 p offset (plus gen (lit 0x1)) next);
+  read64 p (lit 0x18) (fun (old : V) =>
+    let state := bor old bits;
+    let delta := bxor state old;
+    let writer := bump (lit 0x28) done;
+    let reader := bump (lit 0x20) (eq delta (lit 0x1) done writer);
+    eq state old done (write64 p (lit 0x18) state
+      (eq state (lit 0x3) reader (eq delta (lit 0x2) writer reader))))
+
+def Plan_localShutdown (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stop : V -> V -> (V -> R) -> R)
+    (p bits : V) : R :=
+  let z := lit 0x0;
+  let both := lit 0x3;
+  read64 p z (fun (peer : V) =>
+    let mirror := fun (other : V) => stop p bits (fun (a : V) =>
+      stop peer other (fun (b : V) => ret z));
+    eq bits both (mirror both) (mirror (sat both bits)))
+
+def Plan_localClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (shutdown : V -> V -> (V -> R) -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (p : V) => shutdown p (lit 0x3) (fun (ignored : V) =>
+    write64 p (lit 0x30) z (ret z)))
+
+def Plan_localPacket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (jLength : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jPreflight : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jWalk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc vec slots writing opts : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (p : V) => read64 p z (fun (q : V) =>
+    read64 p (lit 0x18) (fun (state : V) => jLength desc vec slots writing opts p q state z z)))
+
+# Nonblocking at either level selects EAGAIN instead of the retry sentinel.
+def ChannelWait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R) (desc opts : V) : R :=
+  let z := lit 0x0;
+  let again := ret (wrap z (lit 0xb));
+  eq (band opts (lit 0x40)) z (read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) again)) again
+
+# Stop accumulating at capacity but still reject every negative count.
+def Plan_localPacket_length (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (jLength : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jPreflight : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jWalk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc vec slots writing opts p q state i total : V) : R :=
+  let z := lit 0x0;
+  let cap := lit 0x10000;
+  let next := fun (size : V) => jLength desc vec slots writing opts p q state
+    (plus i (lit 0x1)) size;
+  let measure := read64 (plus (mul i (lit 0x10)) vec) (lit 0x8) (fun (count : V) =>
+    lt count (lit 0x8000000000000000)
+      (lt total cap (next (plus total count)) (next total)) (ret (wrap z (lit 0x16))));
+  let check := jPreflight desc vec writing opts p q total;
+  let empty := eq (band state (lit 0x1)) z
+    (ChannelWait V R lit ret eq wrap band read64 desc opts) (ret z);
+  let receive := read64 p (lit 0x10) (fun (used : V) => eq used z empty
+    (read64 p (lit 0x8) (fun (head : V) => read64 p (lit 0x38) (fun (base : V) =>
+      read32 (plus base head) z (check used head base)))));
+  let append := read64 q (lit 0x10) (fun (used : V) => read64 q (lit 0x8) (fun (head : V) =>
+    rem (plus head used) cap (fun (tail : V) => read64 q (lit 0x38) (fun (base : V) =>
+      check used tail base total))));
+  let send := eq (band state (lit 0x2)) z
+    (lt (lit 0xfffc) total (ret (wrap z (lit 0x5a))) append) (ret (wrap z (lit 0x20)));
+  eq i slots (eq writing z receive send) measure
+
+# Reserve a padded record, but transfer only the unpadded prefix that fits.
+def Plan_localPacket_preflight (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (jLength : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jPreflight : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jWalk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc vec writing opts p q total used head base len : V) : R :=
+  let z := lit 0x0;
+  let cap := lit 0x10000;
+  let span := band (plus len (lit 0x7)) (lit 0x1fffc);
+  let start := fun (size : V) => rem (plus head (lit 0x4)) cap
+    (fun (pos : V) => jWalk vec writing opts p q size used head base len span pos z z);
+  let ready := lt len total (start len) (start total);
+  eq writing z ready (lt cap (plus used span)
+    (ChannelWait V R lit ret eq wrap band read64 desc opts) ready)
+
+# Commit only at the copy frontier. PEEK preserves the record, while TRUNC
+# reports its original length independently of how much was copied.
+def Plan_localPacket_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (jLength : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jPreflight : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jWalk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (vec writing opts p q total used head base len span pos i copied : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x10000;
+  let bump := fun (offset result : V) => read64 q offset (fun (gen : V) =>
+    write64 q offset (plus gen one) (ret result));
+  let publish := write32 (plus base head) z len (write64 q (lit 0x10) (plus used span)
+    (eq used z (bump (lit 0x20) total) (ret total)));
+  let consume := fun (result : V) => eq (band opts (lit 0x2)) z
+    (rem (plus head span) cap (fun (newHead : V) => write64 p (lit 0x8) newHead
+      (write64 p (lit 0x10) (sat used span) (bump (lit 0x28) result)))) (ret result);
+  let drain := eq (band opts (lit 0x20)) z (consume total) (consume len);
+  let next := fun (cursor amount : V) =>
+    jWalk vec writing opts p q total used head base len span cursor (plus i one) amount;
+  let item := plus (mul i (lit 0x10)) vec;
+  let transfer := read64 item (lit 0x8) (fun (count : V) => read64 item z (fun (ptr : V) =>
+    let validate := fun (part : V) => userOk ptr part (bxor writing one) (fun (ok : V) =>
+      let advance := rem (plus pos part) cap (fun (cursor : V) => next cursor (plus copied part));
+      let split := fun (first : V) =>
+        let rest := sat part first;
+        let ring := plus base pos;
+        let tail := plus ptr first;
+        let chunks := fun (dst src dstTail srcTail : V) => copy dst src first (fun (a : V) =>
+          eq rest z advance (copy dstTail srcTail rest (fun (b : V) => advance)));
+        eq writing z (chunks ptr ring tail base) (chunks ring ptr base tail);
+      let room := sat cap pos;
+      eq ok z (ret (wrap z (lit 0xe))) (lt part room (split part) (split room)));
+    let needed := sat total copied;
+    eq count z (next pos copied) (lt count needed (validate count) (validate needed))));
+  eq copied total (eq writing z drain publish) transfer

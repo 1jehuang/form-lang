@@ -1,0 +1,302 @@
+import Words
+
+# Only newly set shutdown bits advance the corresponding generation.
+def Plan_flowMark (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (socket bits : V) : R :=
+  let z := lit 0x0;
+  read64 socket (lit 0x48) (fun (old : V) =>
+    let flags := bor old bits;
+    let changed := bxor flags old;
+    let notify := fun (mask offset : V) (next : R) =>
+      eq (band changed mask) z next
+        (read64 socket offset (fun (gen : V) => write64 socket offset (plus gen (lit 0x1)) next));
+    write64 socket (lit 0x48) flags
+      (notify (lit 0x5) (lit 0x20) (notify (lit 0xa) (lit 0x28) (ret z))))
+
+# Notify before breaking either link.
+def Plan_flowGone (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mark : V -> V -> (V -> R) -> R) (socket : V) : R :=
+  let z := lit 0x0;
+  let link := lit 0x8;
+  read64 socket link (fun (peer : V) => eq peer z (ret z)
+    (mark peer (lit 0xc) (fun (ignored : V) =>
+      write64 peer link z (write64 socket link z (ret z)))))
+
+# A write that would fail immediately is still ready. Only a live full peer waits.
+def Plan_flowReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  let readable := lit 0x41;
+  read64 desc (lit 0x8) (fun (socket : V) =>
+  read64 socket z (fun (state : V) =>
+    let listener := read64 socket (lit 0x60) (fun (pending : V) =>
+      eq pending z (ret z) (ret readable));
+    let connected := read64 socket (lit 0x8) (fun (peer : V) =>
+      read64 socket (lit 0x48) (fun (flags : V) =>
+        let closed := band flags (lit 0xa);
+        let output := fun (mask : V) =>
+          let ready := ret (bor mask (lit 0x104));
+          eq closed z (eq peer z ready (read64 peer (lit 0x40) (fun (used : V) =>
+            eq used (lit 0x10000) (ret mask) ready))) ready;
+        let eof := lit 0x2041;
+        eq (band flags (lit 0x5)) z
+          (read64 socket (lit 0x40) (fun (used : V) => eq used z (output z) (output readable)))
+          (eq closed z (output eof) (output (bor eof (lit 0x10))))));
+    eq state (lit 0x2) listener (eq state (lit 0x3) connected (ret (lit 0x114)))))
+
+def Plan_flowIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (desc buf count writing : V) : R :=
+  transfer desc buf count writing (lit 0x0) (fun (rc : V) => ret rc)
+
+# Select the receiving queue. Empty reads honor EOF, even without a peer.
+def Plan_flowTransfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSplit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jCopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (signals : V) (desc buf count writing msg : V) : R :=
+  let z := lit 0x0;
+  let cap := lit 0x10000;
+  let fail := fun (errno : V) => ret (wrap z errno);
+  let pipe := fail (lit 0x20);
+  let broken := eq (band msg (lit 0x4000)) z
+    (read64 signals (lit 0x1c0) (fun (action : V) => eq action (lit 0x1) pipe
+      (read64 signals (lit 0x8) (fun (pending : V) =>
+        write64 signals (lit 0x8) (bor pending (lit 0x1000)) pipe)))) pipe;
+  let again := fail (lit 0xb);
+  let wait := read64 desc (lit 0x10) (fun (mode : V) =>
+    eq (band mode (lit 0x800)) z
+      (eq (band msg (lit 0x40)) z (ret (lit 0xfffffffffffff000)) again) again);
+  read64 desc (lit 0x8) (fun (socket : V) =>
+  read64 socket z (fun (state : V) =>
+    let connected := read64 socket (lit 0x8) (fun (peer : V) =>
+      read64 socket (lit 0x48) (fun (flags : V) =>
+        let bounded := fun (queue pos used limit : V) =>
+          let proceed := fun (n : V) => jCheck queue peer pos used buf n writing msg;
+          lt limit count (proceed limit) (proceed count);
+        let receive := eq count z (ret z) (read64 socket (lit 0x40) (fun (used : V) =>
+          eq used z (eq (band flags (lit 0x5)) z wait (ret z))
+            (read64 socket (lit 0x38) (fun (head : V) => bounded socket head used used))));
+        let enqueue := read64 peer (lit 0x40) (fun (used : V) =>
+          let room := sat cap used;
+          eq room z wait (read64 peer (lit 0x38) (fun (head : V) =>
+            rem (plus head used) cap (fun (tail : V) => bounded peer tail used room))));
+        let send := eq (band flags (lit 0xa)) z
+          (eq peer z broken (eq count z (ret z) enqueue)) broken;
+        eq writing z receive send));
+    eq state (lit 0x3) connected (eq writing z (fail (lit 0x6b)) broken)))
+
+# Validate only the bounded interval before allocating storage.
+def Plan_flowTransfer_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSplit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jCopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (signals : V) (queue peer pos used buf n writing msg : V) : R :=
+  let z := lit 0x0;
+  let slot := lit 0x30;
+  let proceed := fun (ring : V) => jSplit queue peer pos used buf n writing msg ring;
+  let fresh := alloc (lit 0x10000) (fun (ring : V) =>
+    eq ring z (ret (wrap z (lit 0x69))) (write64 queue slot ring (proceed ring)));
+  userOk buf n (sat (lit 0x1) writing) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe)))
+      (read64 queue slot (fun (ring : V) => eq ring z fresh (proceed ring))))
+
+def Plan_flowTransfer_split (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSplit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jCopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (signals : V) (queue peer pos used buf n writing msg ring : V) : R :=
+  let span := sat (lit 0x10000) pos;
+  let proceed := fun (first : V) => jCopy queue peer pos used buf n writing msg ring first;
+  lt n span (proceed n) (proceed span)
+
+# Publish after both copies. Peeking skips consumption and the full-to-writable wakeup.
+def Plan_flowTransfer_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSplit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jCopy : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (signals : V) (queue peer pos used buf n writing msg ring first : V) : R :=
+  let z := lit 0x0;
+  let cap := lit 0x10000;
+  let done := ret n;
+  let bump := fun (socket offset : V) => read64 socket offset (fun (gen : V) =>
+    write64 socket offset (plus gen (lit 0x1)) done);
+  let publish := write64 queue (lit 0x40) (plus used n) (bump queue (lit 0x20));
+  let wake := eq used cap (eq peer z done (bump peer (lit 0x28))) done;
+  let consume := eq (band msg (lit 0x2)) z
+    (rem (plus pos n) cap (fun (head : V) =>
+      write64 queue (lit 0x38) head (write64 queue (lit 0x40) (sat used n) wake))) done;
+  let rest := sat n first;
+  let move := fun (dst src dstTail srcTail : V) (finish : R) =>
+    copyBytes dst src first (fun (ignored : V) => eq rest z finish
+      (copyBytes dstTail srcTail rest (fun (ignoredTail : V) => finish)));
+  let ptr := plus ring pos;
+  let tail := plus buf first;
+  eq writing z (move buf ptr tail ring consume) (move ptr buf ring tail publish)
+
+# Only sendto, recvfrom and shutdown reach descriptor lookup.
+def Plan_flowCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R) (mark : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jLookup : V -> V -> R)
+    (jRead : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jEmit : V -> V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  read64 frame (lit 0x70) (fun (nr : V) =>
+    let dispatch := jLookup frame nr;
+    eq nr (lit 0x2c) dispatch (eq nr (lit 0x2d) dispatch
+      (eq nr (lit 0x30) dispatch (ret (wrap (lit 0x0) (lit 0x26))))))
+
+def Plan_flowCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R) (mark : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jLookup : V -> V -> R)
+    (jRead : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jEmit : V -> V -> V -> V -> V -> V -> R)
+    (frame nr : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let fail := fun (errno : V) => ret (wrap z errno);
+  let invalid := fail (lit 0x16);
+  let fault := fail (lit 0xe);
+  let mismatch := fail (lit 0x6a);
+  let register := fun (offset : V) => read64 frame offset;
+  let shutdown := fun (socket : V) => register (lit 0x50) (fun (how : V) =>
+    let bits := plus (low how) one;
+    let notify := mark socket bits (fun (ignored : V) =>
+      read64 socket (lit 0x8) (fun (peer : V) =>
+        let success := ret z;
+        let mirror := fun (side flag : V) (next : R) =>
+          eq (band bits side) z next (mark peer flag (fun (ack : V) => next));
+        eq peer z success (mirror one (lit 0x8) (mirror two (lit 0x4) success))));
+    lt two (low how) invalid (read64 socket z (fun (state : V) =>
+      eq state (lit 0x3) notify (fail (lit 0x6b)))));
+  # An explicit nonempty destination must match both loopback and the connected port.
+  let destination := fun (socket addr len : V) (send : R) =>
+    let ports := read8 addr two (fun (hi : V) => read8 addr (lit 0x3) (fun (lo : V) =>
+      read64 socket (lit 0x18) (fun (port : V) =>
+        eq port (bor (shl hi (lit 0x8)) lo) send mismatch)));
+    let address := read32 addr (lit 0x4) (fun (ip : V) =>
+      eq ip (lit 0x100007f) ports mismatch);
+    let family := read16 addr z (fun (kind : V) => eq kind two address mismatch);
+    let size := low len;
+    let inspect := userOk addr size z (fun (ok : V) =>
+      eq ok z fault (lt size (lit 0x10) invalid family));
+    eq addr z send (lt (lit 0x80) size invalid (eq size z send inspect));
+  # Snapshot the output capacity before transfer, including when the buffers overlap.
+  let capacity := fun (addr len : V) (receive : V -> R) =>
+    let check := fun (size : V) => eq size z (receive size)
+      (userOk addr size one (fun (ok : V) => eq ok z fault (receive size)));
+    let full := lit 0x10;
+    let snapshot := read32 len z (fun (size : V) =>
+      lt (lit 0x7fffffff) size invalid (lt full size (check full) (check size)));
+    let validate := fun (mode : V) (next : R) =>
+      userOk len (lit 0x4) mode (fun (ok : V) => eq ok z fault next);
+    eq addr z (receive z) (validate z (validate one snapshot));
+  let exchange := fun (desc socket : V) =>
+    register (lit 0x50) (fun (buf : V) => register (lit 0x58) (fun (n : V) =>
+    register (lit 0x28) (fun (flags : V) => register (lit 0x38) (fun (addr : V) =>
+    register (lit 0x30) (fun (len : V) =>
+      let msg := low flags;
+      let allowed := fun (mask : V) (next : R) =>
+        eq (band msg mask) msg next (fail (lit 0x5f));
+      let send := transfer desc buf n one msg (fun (rc : V) => ret rc);
+      let receive := fun (size : V) => jRead desc socket buf n msg addr len size;
+      eq nr (lit 0x2d) (allowed (lit 0x4042) (capacity addr len receive))
+        (allowed (lit 0x4040) (destination socket addr len send)))))));
+  register (lit 0x48) (fun (fd : V) => fdEntry (low fd) (fun (desc : V) =>
+    let dispatch := read64 desc (lit 0x8) (fun (socket : V) =>
+      eq nr (lit 0x30) (shutdown socket) (exchange desc socket));
+    eq desc z (fail (lit 0x9)) (read64 desc (lit 0x18) (fun (kind : V) =>
+      eq kind (lit 0xb) dispatch (fail (lit 0x58))))))
+
+# Only successful receives with a requested address expose the peer.
+def Plan_flowCall_read (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R) (mark : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jLookup : V -> V -> R)
+    (jRead : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jEmit : V -> V -> V -> V -> V -> V -> R)
+    (desc socket buf n msg addr len size : V) : R :=
+  let z := lit 0x0;
+  transfer desc buf n z msg (fun (rc : V) =>
+    let report := read64 socket (lit 0x18) (fun (port : V) =>
+      let hi := shl (shr port (lit 0x8)) (lit 0x10);
+      let lo := shl (band port (lit 0xff)) (lit 0x18);
+      let packed := bor (bor hi lo) (lit 0x0100007f00000002);
+      jEmit addr len size packed z rc);
+    lt (lit 0x10000) rc (ret rc) (eq addr z (ret rc) report))
+
+# Emit a bounded prefix but always report the full sockaddr length.
+def Plan_flowCall_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R) (mark : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jLookup : V -> V -> R)
+    (jRead : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jEmit : V -> V -> V -> V -> V -> V -> R)
+    (addr len size packed index rc : V) : R :=
+  let z := lit 0x0;
+  let next := jEmit addr len size (shr packed (lit 0x8)) (plus index (lit 0x1)) rc;
+  eq index size (write32 len z (lit 0x10) (ret rc)) (write8 (plus addr index) z packed next)

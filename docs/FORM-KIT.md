@@ -16,9 +16,9 @@ bare-metal RV64 ELF respectively. A program without proofs can still compile.
 
 ## Language version and release
 
-Beside `form-0.2.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+Beside `form-0.3.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.2.0. This version adds an explicit
+`./form --version` reports Form 0.3.0. This version adds an explicit
 third-argument memory base for x86-64 leaves. For example:
 
 ```sh
@@ -52,7 +52,9 @@ inputs modulo 2^64. `exact_row` fails because it also checks operand order.
 
 ## Require an architecture check
 
-For x86-64 assembly, try this as `A.form`:
+A read permission cannot tell a load from the wrong address. Form 0.2.0
+can require a model of the load as well. Save the next two blocks exactly,
+using LF line endings and a final LF. First, `A.form`:
 
 ```text
 system implements Model
@@ -61,26 +63,43 @@ local x
 x = load64 p 0
 return x
 end
+
+def W64 : Type1 := forall (X : Type),
+  (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) ->
+  (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> X -> X -> X
+
+def ReadPlan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V) : R := read64 p (lit 0x0) (fun (word : V) => ret word)
 ```
 
-Put the following in `Model.form` beside it. End each line with LF:
+Then `Model.form` beside it:
 
 ```text
-architecture 1
-module A -
+architecture 2
+module A 02d89624431ac22ae13de11297bf9d2b28e134d06e57193ec67bc4423a9cb40a
 proc readSlot 1 r----/r----
+flow readSlot ReadPlan
 ```
 
-`./form --assembly A.form A.s` checks both the direct and total effects of
-`readSlot`. Change `r----/r----` to `-----/r----`. A read is still allowed through
-a callee, but not directly. Now `ArchLocal_readSlot` fails and the old assembly
-stays intact. `--check` and `--proof-frame` enforce the same requirement.
+```sh
+./form --assembly --architecture '2:3f8b4744d2eb333b56da929ad123348785ca22407f5d9e8bcf6250cd502f1189 A' A.form A.s
+```
 
-The example uses an unpinned profile. A builder must pin the reviewed
-profile and sources with `--architecture` to prevent dropping the requirement.
-Plain `system` assembly does not require it. The trace theorem in
-`FormLang/Authority.form` assumes each allowed operation preserves the
-chosen invariant; it does not prove pointer validity or x86 execution.
+The builder pins the profile version, SHA-256 of `Model.form` and ordered
+module names. For this single module with no imports, the profile pins the
+SHA-256 of the byte `A`, NUL, all of `A.form` and NUL. Use the same pin with
+`--check` or `--proof-frame`. Plain `system` with no pin is not protected.
+
+Change `load64 p 0` to `load64 p 8`. The snapshot now fails. Even if you
+update **both** hashes in a test copy, the load still has permission to
+read but fails `ArchFlow_readSlot`: `ReadPlan` requires offset zero. Neither
+failure replaces `A.s`. Review the implementation and its model before
+changing pins. This checks the source computation for arbitrary operations,
+not that the pointer is valid or that the emitted x86 instructions are correct.
 
 ## Rebuild and verify
 

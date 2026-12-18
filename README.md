@@ -23,7 +23,7 @@ The compiler’s main job is to check the mathematics. Most `.form` files in the
 
 ## Quickstart
 
-The checkout builds **Form 0.2.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). For the previous release on **Linux x86-64**, download the [Form 0.1.0 development kit](https://github.com/1jehuang/form-lang/releases/tag/v0.1.0) and `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+The checkout builds **Form 0.3.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). For the previous release on **Linux x86-64**, download the [Form 0.2.0 development kit](https://github.com/1jehuang/form-lang/releases/tag/v0.2.0) and `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
 Here’s a program and a proof about it:
 
@@ -75,7 +75,7 @@ Addition commutes, so `sum` still holds. But `exact_row` compares the expected i
 
 The [register copy proof](FormLang/ReflectedCopy.form#L5-L22) connects all three representations to a mathematical model of execution. This prevents the code and the model from silently drifting apart: if you change the implementation but keep the same theorem, you must still prove that the new code satisfies it.
 
-Proofs are optional. Each guarantee depends on what the theorem states and assumes.
+Ordinary programs can omit proofs. A builder can instead [require an architecture](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture) that specifies what each procedure must prove. Each guarantee depends on what the theorem states and assumes.
 
 ## What does a snapshot cost?
 
@@ -112,7 +112,9 @@ scripts/kernel/build.sh form-kernel
 .lake/serverless/form-kernel --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
 ```
 
-The builder requires all 41 supervisor modules to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). To inspect one module, run `./form --check scripts/kernel/Pages.form` in the full checkout. Both the effects of each procedure and the results of its ten reflected page helpers are checked. This is not a proof of every syscall or of the emitted x86 code.
+The builder requires all 41 supervisor modules to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each of the 270 procedures needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
+
+This checks source behavior up to a return or loop boundary, not every syscall guarantee, termination or the emitted x86. The 26 raw machine interfaces in `Entry.form` remain trusted.
 
 The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. The ABI is partial and this is not a production isolation boundary.
 

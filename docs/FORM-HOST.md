@@ -9,11 +9,11 @@ tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
 
 ```text
-Form 0.2.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+Form 0.3.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
 This checkout adds the runtime-base ABI. The previous release remains at
-annotated tag `v0.1.0`. Neither version certifies a kernel, host build or
+annotated tag `v0.2.0`. Neither version certifies a kernel, host build or
 real hardware. Pin the compiler independently.
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
@@ -22,7 +22,7 @@ compatible fixes. Never replace released bytes.
 From a trusted, clean checkout of the reviewed commit, run
 `scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
 parent for the destination. Only after two archives match does it retain
-`form-0.2.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`form-0.3.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
 `sha256sum -c SHA256SUMS` checks integrity, not authenticity.
 
 ## Choose an output
@@ -39,11 +39,18 @@ parent for the destination. Only after two archives match does it retain
 
 [Architecture checks](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
 run automatically on `system implements Model` for `--check`, `--proof-frame`
-and `--assembly`. A builder can also require the profile, its digest and
-its full ordered module list: `./form --check --architecture "$pin A B" A.form`.
-Repeat for each linked root. This refuses missing markers and changed
-imports, unlike a plain development build. The [kernel builder](RESIDENT.md#what-the-builder-requires)
-uses this form on every assembly input.
+and `--assembly`. A builder can also require a strict profile, its SHA-256
+(`pin`) and the full ordered module list:
+`./form --check --architecture "2:$pin A B" A.form`. Repeat for each linked
+root. A missing marker, stale import or downgrade to a partial v1 profile
+now stops the build. The [kernel builder](RESIDENT.md#what-the-builder-requires)
+requires this on every assembly input. The [kit example](FORM-KIT.md#require-an-architecture-check)
+shows how a changed load fails even when both hashes are updated.
+
+For existing partial projects, `architecture 1` and unprefixed pins are
+still supported. Version 2 requires both effect bounds plus a `flow` or
+`result` model for every regular procedure. Put raw interfaces in separate
+modules with explicit `trust` declarations and required laws.
 
 Use `--reference FILE` on ordinary builds for the same whole-file check.
 A successful build **can replace an output**. For fresh-only exports and
