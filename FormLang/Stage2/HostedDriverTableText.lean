@@ -117,23 +117,28 @@ private theorem entry_sound {rs index id value} (hit : entry rs index id value =
 
 def elfText : List Nat := [101,108,102]
 def bytesText : List Nat := [98,121,116,101,115,41]
+def carveText := "FormLang/KernelCarve.form".toList.map Char.toNat
+def arg3Text := "arg3".toList.map Char.toNat
 
 structure Literal (xs : List Nat) (rs : List Row) : Prop where
   exactWords : xs = raw rs
   ordered : Ordered 0 rs
-  count : rs.length = 658
-  size : xs.length = 26456
+  count : rs.length = 716
+  size : xs.length = 28297
   small : ∀ x ∈ raw rs, x ≤ 127
   offset : (raw (rs.take 12)).length = 153
   suffix : Identifies rs 12 13 (Artifact.codes ProofInbox.suffix)
   elf : Identifies rs 9 10 elfText
   bytes : Identifies rs 108 141 bytesText
+  carve : Identifies rs 265 299 carveText
+  arg3 : Identifies rs 500 708 arg3Text
 
 private def check (xs : List Char) : Bool :=
-  (readRows 658 0 xs).any fun rs =>
-    xs.length == 26456 && (raw (rs.take 12)).length == 153 &&
+  (readRows 716 0 xs).any fun rs =>
+    xs.length == 28297 && (raw (rs.take 12)).length == 153 &&
     entry rs 12 13 (Artifact.codes ProofInbox.suffix) &&
-    entry rs 9 10 elfText && entry rs 108 141 bytesText
+    entry rs 9 10 elfText && entry rs 108 141 bytesText &&
+    entry rs 265 299 carveText && entry rs 500 708 arg3Text
 
 private theorem check_sound {s : String} (ok : check s.toList = true) :
     ∃ rs, Literal (LinuxSeed.resourceWords s) rs := by
@@ -144,12 +149,12 @@ private theorem check_sound {s : String} (ok : check s.toList = true) :
     intro c hc
     exact small c.toNat (eq ▸ List.mem_map_of_mem hc)
   simp only [Bool.and_eq_true,beq_iff_eq] at good
-  obtain ⟨⟨⟨⟨size,offset⟩,suffix⟩,elf⟩,bytes⟩ := good
+  obtain ⟨⟨⟨⟨⟨⟨size,offset⟩,suffix⟩,elf⟩,bytes⟩,carve⟩,arg3⟩ := good
   rw [resource,ascii bound]
   exact ⟨rs,eq,ordered,count,(List.length_map _).trans size,small,offset,
-    entry_sound suffix,entry_sound elf,entry_sound bytes⟩
+    entry_sound suffix,entry_sound elf,entry_sound bytes,entry_sound carve,entry_sound arg3⟩
 
--- The only closed computation traverses 26456 characters and checks each
+-- The only closed computation traverses 28297 characters and checks each
 -- header against the preceding ID. No RAM states or ID pairs are enumerated.
 set_option maxRecDepth 65536 in
 set_option maxHeartbeats 4000000 in
@@ -159,7 +164,7 @@ private theorem checked : check LinuxSeed.hostText.toList = true := by
 
 theorem literal : ∃ rs, Literal codes rs := check_sound checked
 
-theorem codes_length : codes.length = 26456 := by
+theorem codes_length : codes.length = 28297 := by
   obtain ⟨_,h⟩ := literal
   exact h.size
 
