@@ -1,0 +1,66 @@
+import Leaves
+
+# Address an input slot by subtracting one from the output selector.
+# Each zero propagates the borrow. Mask underflow separately.
+def leafDiff (X : Type) (bit borrow : X -> X -> X) (l h : X) : X :=
+  borrow (bit l h) (bit h l)
+def leafBorrow (X : Type) (bit borrow : X -> X -> X) (l h : X) : X :=
+  bit (borrow l h) l
+
+def leafPrev (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (leafDiff X a (leafBorrow X b (leafBorrow X c (leafBorrow X d (leafBorrow X e (leafBorrow X f (wHi X)))))))
+    (leafDiff X b (leafBorrow X c (leafBorrow X d (leafBorrow X e (leafBorrow X f (wHi X))))))
+    (leafDiff X c (leafBorrow X d (leafBorrow X e (leafBorrow X f (wHi X)))))
+    (leafDiff X d (leafBorrow X e (leafBorrow X f (wHi X))))
+    (leafDiff X e (leafBorrow X f (wHi X))) (leafDiff X f (wHi X)) t n
+
+# Subtract eight more by decrementing the high three selectors.
+# Retain all 55 surviving input bits, even for malformed permissions.
+def leafByte (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (leafDiff X a (leafBorrow X b (leafBorrow X c (wHi X))))
+    (leafDiff X b (leafBorrow X c (wHi X))) (leafDiff X c (wHi X)) d e f t n
+def leafRights (p : W64) : W64 := wAnd 0xfffffffffffffe00 (leafByte (leafPrev p))
+
+def leafSlot0 (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (wLo X) (wLo X) (wLo X) (wLo X) (wLo X) (wLo X) t n
+def leafSlot1 (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (wLo X) (wLo X) (wLo X) (wLo X) (wLo X) (wHi X) t n
+def leafSlot2 (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (wLo X) (wLo X) (wLo X) (wLo X) (wHi X) (wLo X) t n
+def leafSlot9 (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (wLo X) (wLo X) (wHi X) (wLo X) (wLo X) (wHi X) t n
+def leafSlot10 (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (wLo X) (wLo X) (wHi X) (wLo X) (wHi X) (wLo X) t n
+def leafSlot11 (p : W64) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  p X (wLo X) (wLo X) (wHi X) (wLo X) (wHi X) (wHi X) t n
+
+# Present if R, W or X. Write follows W. NX complements X.
+def leafAccess (p : W64) : W64 :=
+  wOr (wAnd 0x1 (wOr (leafSlot0 p) (wOr (leafSlot1 p) (leafSlot2 p))))
+    (wOr (wAnd 0x2 p) (wAnd 0x8000000000000000 (wFlip (leafSlot2 p))))
+
+def Spec_pgFresh (perms : W64) : W64 := wOr 0x4 (leafRights perms)
+def Spec_pgBus (perms : W64) : W64 := wOr 0x104 (leafRights perms)
+def Spec_pgDecode (bits : W64) : W64 :=
+  wOr (wAnd 0x1 (leafSlot9 bits))
+    (wOr (wAnd 0x2 (leafSlot10 bits)) (wAnd 0x4 (leafSlot11 bits)))
+def Spec_pgJoined (bits perms : W64) : W64 := wOr perms (Spec_pgDecode bits)
+def Spec_pgEntry (phys perms : W64) : W64 :=
+  wOr (wOr (leafAccess perms) (Spec_pgFresh perms)) phys
+def Spec_pgChange (bits perms : W64) : W64 := wOr (leafRights perms) (wAnd 0x1ff bits)
+def Spec_pgReset (bits : W64) : W64 := Spec_pgFresh (Spec_pgDecode bits)
+def Spec_pgFileEntry (phys perms : W64) : W64 := wOr 0x0010000000000000 (Spec_pgEntry phys perms)
+def Spec_pgViewEntry (phys perms : W64) : W64 := wOr 0x0030000000000000 (Spec_pgEntry phys perms)
+def Spec_pgPublish (phys perms prior : W64) : W64 :=
+  wOr (wAnd 0x0010000000000000 prior) (Spec_pgEntry phys perms)
+
+theorem Result_pgFresh (perms : W64) : WSame (pgFresh perms) (Spec_pgFresh perms) := by rfl
+theorem Result_pgBus (perms : W64) : WSame (pgBus perms) (Spec_pgBus perms) := by rfl
+theorem Result_pgDecode (bits : W64) : WSame (pgDecode bits) (Spec_pgDecode bits) := by rfl
+theorem Result_pgJoined (bits perms : W64) : WSame (pgJoined bits perms) (Spec_pgJoined bits perms) := by rfl
+theorem Result_pgEntry (phys perms : W64) : WSame (pgEntry phys perms) (Spec_pgEntry phys perms) := by rfl
+theorem Result_pgChange (bits perms : W64) : WSame (pgChange bits perms) (Spec_pgChange bits perms) := by rfl
+theorem Result_pgReset (bits : W64) : WSame (pgReset bits) (Spec_pgReset bits) := by rfl
+theorem Result_pgFileEntry (phys perms : W64) : WSame (pgFileEntry phys perms) (Spec_pgFileEntry phys perms) := by rfl
+theorem Result_pgViewEntry (phys perms : W64) : WSame (pgViewEntry phys perms) (Spec_pgViewEntry phys perms) := by rfl
+theorem Result_pgPublish (phys perms prior : W64) : WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl
