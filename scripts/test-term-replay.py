@@ -270,7 +270,13 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentRepeatBounds',
               'FormLang.Architecture.ServiceResidentCirculateChannels',
               'FormLang.Architecture.ServiceResidentNotifySlice',
-              'FormLang.Architecture.ServiceResidentResponsiveFirstBill']
+              'FormLang.Architecture.ServiceResidentResponsiveFirstBill',
+              # Keep machine-image execution, bulk-copy optimality and mailbox
+              # recovery in the builder-free gate, not just the Sys survey.
+              'FormLang.Sys.KImage',
+              'FormLang.Sys.Lower',
+              'FormLang.Sys.KServiceAckWire',
+              'FormLang.Sys.KServiceMailboxCancel']
 
 
 def migration_tools(work, modules):
@@ -605,6 +611,39 @@ def clock_minor_control(work):
     raise AssertionError('accepted zero instead of clock equality evidence')
 
 
+def reject_edit(src, source, data, theorem):
+    """A type error in the intended theorem must preserve the prior frame."""
+    source.write_bytes(data)
+    output = source.with_suffix('.bin')
+    prior = src.with_suffix('.bin').read_bytes()
+    output.write_bytes(prior)
+    try:
+        emitted(source, output)
+    except subprocess.CalledProcessError as ex:
+        if (ex.returncode == 1 and ex.stderr == b'declaration '+theorem+b' failed type checking\n'
+                and output.read_bytes() == prior):
+            return
+        raise
+    raise AssertionError(f'accepted {source.name}')
+
+
+def image_fetch_control(work):
+    # Keep the supplied image and theorem fixed. Instantiate fetchW_load at
+    # zero rather than OUT in just one proof step, still a Nat argument.
+    src = work/'FormLang.Sys.KImage'/'Part000000.form'
+    data = src.read_bytes()
+    record = data.split(b'# FormLang.Sys.KImage.execution\n')[1].split(b'\n# FormLang.')[0]
+    header, proof = record.split(b':= (fun')
+    ids = {name: var for var, name in re.findall(rb'(?m)^# (d[0-9]+) (\S+)$', header)}
+    fetch, base, zero = (ids[x] for x in (b'FormLang.Isa.fetchW_load', b'FormLang.SelfHost.OUT', b'nat:0'))
+    call = b'('+fetch+b' x0 '+base+b' '
+    if proof.count(call) != 1:
+        raise AssertionError('expected one fetchW_load from OUT')
+    changed = proof.replace(call, b'('+fetch+b' x0 '+zero+b' ')
+    theorem = header.split(b'\ntheorem ')[1].split()[0]
+    reject_edit(src, work/'WrongFetch.form', data.replace(record, header+b':= (fun'+changed, 1), theorem)
+
+
 def shared_address_control(work):
     # Keep the statement and types fixed; change a single address inside a
     # shared subterm of the compact Refill.extend proof, not its telescope.
@@ -616,18 +655,7 @@ def shared_address_control(work):
     changed, count = re.subn(use, lambda m: m[1]+new, proof)
     if count != 1:
         raise AssertionError('expected a unique shared address in extend')
-    source, output = work/'WrongCell.form', work/'Prior.bin'
-    source.write_bytes(header+b':= (fun'+changed)
-    prior = src.with_suffix('.bin').read_bytes()
-    output.write_bytes(prior)
-    try:
-        emitted(source, output)
-    except subprocess.CalledProcessError as ex:
-        if (ex.returncode == 1 and ex.stderr == b'declaration M_T1_extend failed type checking\n'
-                and output.read_bytes() == prior):
-            return
-        raise
-    raise AssertionError('accepted the neighbouring cell in extend')
+    reject_edit(src, work/'WrongCell.form', header+b':= (fun'+changed, b'M_T1_extend')
 
 
 def shared_premise_control(work):
@@ -640,18 +668,8 @@ def shared_premise_control(work):
                      rb'\(forall\(\w+:[^,;]*?\b\1\b[^,;]*?\b\2\b', data)
     if not pair or pair.start() >= data.index(b':= (fun'):
         raise AssertionError('expected shared operands across bill premises')
-    source, output = work/'WrongPremise.form', work/'PriorPremise.bin'
-    source.write_bytes(data[:pair.start(3)] + pair[2] + data[pair.end(3):])
-    prior = src.with_suffix('.bin').read_bytes()
-    output.write_bytes(prior)
-    try:
-        emitted(source, output)
-    except subprocess.CalledProcessError as ex:
-        if (ex.returncode == 1 and ex.stderr == b'declaration M_T0_1 failed type checking\n'
-                and output.read_bytes() == prior):
-            return
-        raise
-    raise AssertionError('accepted a changed shared bill premise')
+    changed = data[:pair.start(3)] + pair[2] + data[pair.end(3):]
+    reject_edit(src, work/'WrongPremise.form', changed, b'M_T0_1')
 
 
 def expression_budget_control(work, env):
@@ -691,6 +709,7 @@ def migration_controls(work, env):
     compact_control(work)
     shared_address_control(work)
     shared_premise_control(work)
+    image_fetch_control(work)
     expression_budget_control(work, env)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
@@ -851,7 +870,7 @@ def ports(work, args):
         publication_control(work, accepted)
         migration_controls(work, env)
         print('PASS: single and batch publication, bundle and frame boundaries, interfaces, wrong index, '
-              'missing successor, shifted offset, wrong minor, shared address, shared premise and changed proofs')
+              'missing successor, shifted offset, wrong minor, shared address, shared premise, wrong fetch base and changed proofs')
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
           f'{sum(x for x, _ in accepted.values())} theorems, '
           f'{sum(y for _, y in accepted.values())} typed parameters')
