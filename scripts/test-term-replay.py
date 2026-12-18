@@ -2,7 +2,7 @@
 
 The RV64 parser must agree byte-for-byte with the Python syntax oracle. Lean
 gets only those raw bytes, never source names, inferred types or verdicts.
-The separate --port/--ports/--sweep bridge compares rechecked witnesses to
+The separate --port/--ports/--sweep/--sweep-sys bridge compares rechecked witnesses to
 trusted compiled Lean declarations. Neither path is used by a native build.
 """
 import argparse
@@ -275,7 +275,8 @@ def migration_tools(work, modules):
         path = native.ROOT.joinpath(*name.split('.')).with_suffix('.lean')
         if not path.is_file():
             raise FileNotFoundError(path)
-    env = dict(os.environ, LEAN_NUM_THREADS='3')
+    env = os.environ.copy()
+    env.setdefault('LEAN_NUM_THREADS', '3')
     # Rebuild the referenced modules, not a possibly stale olean inventory.
     with tempfile.TemporaryFile(dir=work) as log:
         r = subprocess.run(['lake', 'build', *modules], cwd=native.ROOT, env=env,
@@ -745,10 +746,12 @@ def publication_control(work, accepted):
 
 
 def ports(work, args):
-    sweep = bool(args.sweep)
-    destination = args.sweep.absolute() if isinstance(args.sweep, Path) else None
+    survey = args.sweep or args.sweep_sys
+    sweep = bool(survey)
+    destination = survey.absolute() if isinstance(survey, Path) else None
     if sweep:
-        tracked = subprocess.check_output(['git', 'ls-files', 'FormLang/Architecture/ServiceResident*.lean'],
+        pattern = 'FormLang/Sys/*.lean' if args.sweep_sys else 'FormLang/Architecture/ServiceResident*.lean'
+        tracked = subprocess.check_output(['git', 'ls-files', pattern],
                                            cwd=native.ROOT, text=True).splitlines()
         modules = [path[:-5].replace('/', '.') for path in tracked]
     elif args.port:
@@ -765,14 +768,16 @@ def ports(work, args):
     accepted, rejected = {}, {}
     # Keep each extraction process inside the same resource guard as the
     # supported single-inventory invocation, including its bounded retry.
-    batch_size = 128
+    # Sys contains particularly large compiled witnesses. Survey it in
+    # smaller sequential batches, still reimporting each match in isolation.
+    batch_size = 24 if args.sweep_sys else 128
 
     def replay(start):
         batch = modules[start:start+batch_size]
         return start, batch, migrate(work, env, batch, sweep)
 
     starts = range(0, len(modules), batch_size)
-    for start, batch, (good, errors) in ordered_jobs(replay, starts, 3 if sweep else 1):
+    for start, batch, (good, errors) in ordered_jobs(replay, starts, 3 if args.sweep else 1):
         if not sweep and errors:
             raise ValueError(errors)
         accepted.update(good)
@@ -1201,9 +1206,11 @@ if __name__ == '__main__':
     mode.add_argument('--ports', action='store_true', help='run compiled proof migration controls')
     mode.add_argument('--sweep', nargs='?', const=True, type=Path, metavar='NEW_DIRECTORY',
                       help='report all resident outcomes; optionally publish matched inventories by module')
+    mode.add_argument('--sweep-sys', nargs='?', const=True, type=Path, metavar='NEW_DIRECTORY',
+                      help='report all tracked Sys outcomes; optionally publish matched inventories by module')
     args = cli.parse_args()
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-        if args.port or args.ports or args.sweep:
+        if args.port or args.ports or args.sweep or args.sweep_sys:
             try:
                 ports(Path(tmp).resolve(), args)
             except (ValueError, FileExistsError, FileNotFoundError) as ex:
