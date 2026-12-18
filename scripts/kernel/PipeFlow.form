@@ -1,0 +1,165 @@
+import Words
+
+# flow pipeCall Plan_pipeCall pipePool
+# flow pipeClose Plan_pipeClose pipePool
+# flow pipeReady Plan_pipeReady
+# flow pipeIO Plan_pipeIO
+# cut pipeIO transfer Plan_pipeIO_transfer p buf writing head used pos n
+
+def Plan_pipeCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (entry free : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R) (valid : V -> V -> V -> (V -> R) -> R)
+    (pool frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let limit := lit 0x100;
+  let error := fun (code : V) => ret (wrap z code);
+  # The user pair is published only after both installs. A failed second
+  # install drops the reader through normal descriptor assignment.
+  let connect := fun (flags out rd wr p : V) =>
+    install rd z flags (lit 0x5) (fun (rc : V) =>
+      lt rc limit
+        (entry rd (fun (reader : V) =>
+          write64 reader (lit 0x8) p (
+          read64 p z (fun (next : V) =>
+          write64 pool z next (
+          write64 p z z (
+          write64 p (lit 0x8) z (
+          write64 p (lit 0x10) one (
+          write64 p (lit 0x18) z (
+          install wr z (bor flags one) (lit 0x6) (fun (status : V) =>
+            lt status limit
+              (entry wr (fun (writer : V) =>
+                write64 writer (lit 0x8) p (
+                write64 p (lit 0x18) one (
+                write32 out z rd (write32 out (lit 0x4) wr (ret z))))))
+              (assign rd z z (fun (ignored : V) => ret status))))))))))))
+        (ret rc));
+  let create := fun (flags : V) =>
+    read64 frame (lit 0x48) (fun (out : V) =>
+    valid out (lit 0x8) one (fun (ok : V) =>
+      eq ok z (error (lit 0xe)) (
+      free z (fun (rd : V) =>
+        lt rd limit
+          (free (plus rd one) (fun (wr : V) =>
+            lt wr limit
+              (read64 pool z (fun (first : V) =>
+                let attach := connect flags out rd wr;
+                eq first z
+                  (alloc (lit 0x10020) (fun (fresh : V) =>
+                    eq fresh z (error (lit 0xc)) (write64 pool z fresh (attach fresh))))
+                  (attach first)))
+              (ret wr)))
+          (ret rd)))));
+  # pipe2 accepts only NONBLOCK and CLOEXEC in the low word.
+  read64 frame (lit 0x70) (fun (nr : V) =>
+    eq nr (lit 0x16) (create z)
+      (eq nr (lit 0x125)
+        (read64 frame (lit 0x50) (fun (raw : V) =>
+          let flags := band raw (lit 0xffffffff);
+          eq (band flags (lit 0x80800)) flags (create flags) (error (lit 0x16))))
+        (error (lit 0x26))))
+
+def Plan_pipeClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pool desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (p : V) =>
+  read64 desc (lit 0x18) (fun (kind : V) =>
+    # Only the last endpoint may repurpose the head as a free-list link.
+    let closeEnd := fun (own other : V) =>
+      write64 p own z (read64 p other (fun (live : V) =>
+        eq live z
+          (read64 pool z (fun (next : V) => write64 p z next (write64 pool z p (ret z))))
+          (ret z)));
+    eq kind (lit 0x6) (closeEnd (lit 0x18) (lit 0x10)) (closeEnd (lit 0x10) (lit 0x18))))
+
+def Plan_pipeReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V) : R :=
+  let z := lit 0x0;
+  read64 desc (lit 0x8) (fun (p : V) =>
+  read64 desc (lit 0x18) (fun (kind : V) =>
+  read64 p (lit 0x8) (fun (used : V) =>
+    # Peer loss and data/space availability contribute independently.
+    let poll := fun (peer lost boundary ready : V) =>
+      read64 p peer (fun (live : V) =>
+        let report := fun (mask : V) =>
+          eq used boundary (ret mask) (ret (bor mask ready));
+        eq live z (report lost) (report z));
+    eq kind (lit 0x6)
+      (poll (lit 0x10) (lit 0x8) (lit 0x10000) (lit 0x104))
+      (poll (lit 0x18) (lit 0x10) z (lit 0x41)))))
+
+def Plan_pipeIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing : V) : R :=
+  let z := lit 0x0;
+  let size := lit 0x10000;
+  let error := fun (code : V) => ret (wrap z code);
+  let wait := read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) (error (lit 0xb)));
+  read64 desc (lit 0x18) (fun (kind : V) =>
+    eq kind (plus (lit 0x5) writing)
+      (eq count z (ret z) (
+       read64 desc (lit 0x8) (fun (p : V) =>
+       read64 p z (fun (head : V) =>
+       read64 p (lit 0x8) (fun (used : V) =>
+         let move := transfer p buf writing head used;
+         let consume := eq used z
+           (read64 p (lit 0x18) (fun (writer : V) => eq writer z (ret z) wait))
+           (lt used count (move head used) (move head count));
+         # Short writes are allowed only for requests larger than PIPE_BUF.
+         let append := read64 p (lit 0x10) (fun (reader : V) =>
+           let room := sat size used;
+           eq reader z (error (lit 0x20)) (eq room z wait (
+             rem (plus head used) size (fun (pos : V) =>
+               lt room count (lt (lit 0x1000) count (move pos room) wait)
+                 (move pos count)))));
+         eq writing z consume append)))))
+      (error (lit 0x9)))
+
+def Plan_pipeIO_transfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy valid : V -> V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> V -> V -> R)
+    (p buf writing head used pos n : V) : R :=
+  let z := lit 0x0;
+  let size := lit 0x10000;
+  let ring := plus p (lit 0x20);
+  let start := plus ring pos;
+  # Validate the entire prefix before either copy. Publish occupancy last.
+  let publish := fun (amount : V) => write64 p (lit 0x8) amount (ret n);
+  let consume := rem (plus head n) size (fun (next : V) =>
+    write64 p z next (publish (sat used n)));
+  let split := fun (first : V) =>
+    let rest := sat n first;
+    let tail := plus buf first;
+    let pieces := fun (dst src dstTail srcTail : V) (done : R) =>
+      copy dst src first (fun (ignored : V) =>
+        eq rest z done (copy dstTail srcTail rest (fun (ignoredTail : V) => done)));
+    eq writing z (pieces buf start tail ring consume)
+      (pieces start buf ring tail (publish (plus used n)));
+  valid buf n (sat (lit 0x1) writing) (fun (ok : V) =>
+    let contiguous := sat size pos;
+    eq ok z (ret (wrap z (lit 0xe))) (lt n contiguous (split n) (split contiguous)))
