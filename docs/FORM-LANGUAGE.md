@@ -123,6 +123,78 @@ a procedure. Every path from entry to a local read must assign it first:
 `if p == 0 goto done` before the load and `done:` before the return would
 fail. So would replacing the load with `x = x + 1`. Arguments start assigned.
 
+### Checking a system against an architecture
+
+Plain `system` is for development assembly only. To require checks, make
+`system implements Model` the first program line (literal single spaces).
+All three commands below automatically load the sibling `Model.form`.
+Save this complete example as `A.form`:
+
+```text
+system implements Model
+proc readSlot p
+local x
+x = load64 p 0
+return x
+end
+theorem Keep : forall (P : Prop), P -> P by term fun (P : Prop) (h : P) => h
+```
+
+`Model.form` (ASCII, one space between fields, final LF, no blanks or comments):
+
+```text
+architecture 1
+module A -
+proc readSlot 1 r----
+law Keep : forall (P : Prop), P -> P
+```
+
+```sh
+./form --check A.form
+./form --proof-frame A.form A.bin
+./form --assembly A.form A.s
+```
+
+Each mode checks the original and generated declarations together in one
+term job before publishing output. `--proof-frame` exports the checked term
+actions, not a proof of the assembly. Change `r----` to `-----` and even
+frame export fails with `declaration ArchProc_readSlot failed type checking`.
+
+After `architecture 1`, each `module STEM HASH` starts a source module with
+at least one `proc` or `law`. Use globally unique names. Checking one root
+checks its contributions against the shared table. The builder checks every root.
+
+* `proc NAME ARITY MASK [CALLEE ...]` gives the exact signature and immediate
+  call set, including generated procedures. List each callee once in any order,
+  regardless of call count. The five positions `rwadm` allow loads, stores,
+  `addr`, division or remainder, and raw machine code respectively. Replace
+  absent permissions with `-`. The bound includes callees' declared bounds.
+* `trust NAME ARITY` requires an actual `machine fk_<arity>_<name>:` entry
+  and a closure hash. Raw entries require explicit trust and count as `rwadm`.
+  All raw instructions in that source remain trusted, not just the labels.
+* `law NAME : TYPE` generates `theorem ArchLaw_NAME : (TYPE) by term NAME`.
+  Supply the proof yourself. There is no proof search or added axiom. Here
+  `Keep` proves only logical identity, not what `readSlot` returns.
+
+`HASH` is SHA-256 of the resolver snapshot: concatenate stem, NUL, raw file
+bytes, NUL for the root first, then imports in resolver request order.
+For this example hash `b'A\0' + raw + b'\0'`. Only unpinned modules without
+machine code may use `-`. To pin, replace `-` with that digest first, then
+independently record the SHA-256 of the exact profile bytes (64 lowercase
+hex digits). `./form --check --architecture "$pin A" A.form` also compares
+the complete ordered module inventory, as the production builder does.
+Use `"$pin"` alone to omit that comparison. This modifier requires a matching
+`implements` profile and closure hashes throughout. It rejects plain systems,
+non-systems and incompatible flags. Hashes bind bytes, not behavior.
+
+**What `ArchProc_NAME` proves.** For any state model and five step relations,
+if each permitted relation preserves an invariant (`ArchSafe`), every finite
+trace of the procedure's classified effects (`ArchTrace`) preserves it from
+any state satisfying it (`ArchGuard`, in `FormLang/Authority.form`). This
+does not prove termination or that execution matches the model. The spec,
+template classification, machine bodies, checker, code generator, tools,
+link semantics and hardware remain trust boundaries.
+
 ## Dispatch by numeric key
 
 Use `dispatch` to share a 9-bit lookup between proofs and system procedures.
