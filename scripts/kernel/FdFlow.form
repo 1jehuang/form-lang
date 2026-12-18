@@ -1,0 +1,236 @@
+import Words
+
+# flow fdControl Plan_fdControl
+# flow fdMode Plan_fdMode nsState
+# flow fdRange Plan_fdRange
+# cut fdRange loop Plan_fdRange_loop first last mark
+# flow fdCall Plan_fdCall
+# cut fdCall lookup Plan_fdCall_lookup op num b c d
+
+# dup2 permits identity. dup3 requires a distinct target and at most O_CLOEXEC.
+def Plan_fdControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (freeSlot : V -> (V -> R) -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (recordLock : V -> V -> V -> (V -> R) -> R)
+    (num desc op raw value : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let limit := lit 0x100;
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let arg := low raw;
+  let invalid := ret (wrap z (lit 0x16));
+  let finish := fun (x : V) => ret x;
+  let replace := fun (clo : V) =>
+    lt arg limit (assign arg desc clo finish) (ret (wrap z (lit 0x9)));
+  let duplicate := fun (start clo : V) =>
+    lt (low start) limit (freeSlot (low start) (fun (target : V) =>
+      lt target limit (assign target desc clo finish) (ret target))) invalid;
+  let dupThree := eq arg num invalid (eq (low value) z (replace z)
+    (eq (low value) (lit 0x80000) (replace one) invalid));
+  # F_SETFL replaces only append and nonblocking on the shared description.
+  let setFlags := eq (band value (lit 0xffee63fc)) z
+    (read64 desc (lit 0x10) (fun (old : V) =>
+      let flags := bor (band old (lit 0xfffff3ff)) (band value (lit 0xc00));
+      write64 desc (lit 0x10) flags (ret z))) invalid;
+  let locks := lt arg (lit 0x5) invalid
+    (lt (lit 0x7) arg invalid (recordLock desc arg value finish));
+  eq op (lit 0x20) (duplicate z z)
+    (eq op (lit 0x21) (eq arg num (ret num) (replace z))
+    (eq op (lit 0x124) dupThree (slotOf num (fun (slot : V) =>
+      eq arg z (duplicate value z)
+        (eq arg (lit 0x406) (duplicate value one)
+        (eq arg one (read64 slot (lit 0x8) finish)
+        (eq arg (lit 0x2) (write64 slot (lit 0x8) (band value one) (ret z))
+        (eq arg (lit 0x3) (read64 desc (lit 0x10) finish)
+        (eq arg (lit 0x4) setFlags locks)))))))))
+
+# Only nodes newer than the archive boundary may change permissions.
+def Plan_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (fsNode : V -> (V -> R) -> R)
+    (fsPath : V -> V -> V -> (V -> R) -> R)
+    (ns op dir path mode : V) : R :=
+  let z := lit 0x0;
+  let denied := ret (wrap z (lit 0x1e));
+  let change := fun (node perms : V) =>
+    read64 ns (lit 0x28) (fun (boundary : V) =>
+    read64 node (lit 0x28) (fun (identity : V) =>
+    lt boundary identity (read64 node (lit 0x20) (fun (old : V) =>
+      let updated := bor (band perms (lit 0x1ff)) (band old (lit 0xf000));
+      write64 node (lit 0x20) updated (ret z))) denied));
+  let resolve := fun (base name perms : V) =>
+    fsPath base name z (fun (p : V) => eq p z
+      (read64 ns (lit 0x40) (fun (err : V) => ret (wrap z err)))
+      (fsNode p (fun (node : V) => eq node z
+        (ret (wrap z (lit 0x2))) (change node perms))));
+  eq op (lit 0x5b)
+    (entry dir (fun (desc : V) => eq desc z (ret (wrap z (lit 0x9)))
+      (read64 desc z (fun (node : V) => eq node z denied (change node path)))))
+    (eq op (lit 0x10c) (resolve dir path mode) (resolve (lit 0xffffff9c) dir path))
+
+# UNSHARE checks the leader before visiting even an empty range of slots.
+def Plan_fdRange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (taskAlone : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (visit : V -> V -> V -> R)
+    (first last flags : V) : R :=
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let z := lit 0x0;
+  let bits := low flags;
+  let invalid := ret (wrap z (lit 0x16));
+  let start := visit (low first) (low last) (band bits (lit 0x4));
+  let privateTable := taskSelf (fun (task : V) =>
+    read64 task (lit 0x10) (fun (leader : V) =>
+    taskAlone leader (fun (alone : V) => eq alone z (ret (wrap z (lit 0x5f))) start)));
+  eq (band bits (lit 0xfffffff9)) z
+    (lt (low last) (low first) invalid (eq (band bits (lit 0x2)) z start privateTable)) invalid
+
+# Inclusive upper bound. Marking a slot must not drop the description or its locks.
+def Plan_fdRange_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (taskAlone : V -> (V -> R) -> R)
+    (taskSelf : (V -> R) -> R)
+    (visit : V -> V -> V -> R)
+    (first last mark : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := visit (plus first one) last mark;
+  let inspect := slotOf first (fun (slot : V) =>
+    read64 slot z (fun (desc : V) => eq desc z next
+      (eq mark z (assign first z z (fun (ignored : V) => next))
+        (write64 slot (lit 0x8) one next))));
+  lt first (lit 0x100) (lt last first (ret z) inspect) (ret z)
+
+# Read rax, rdi, rsi, rdx, r10. Keep full-width path pointers, narrow fd numbers.
+def Plan_fdCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (entry : V -> (V -> R) -> R)
+    (ioFile : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (changeMode : V -> V -> V -> V -> (V -> R) -> R)
+    (openFile : V -> V -> V -> V -> (V -> R) -> R)
+    (closeRange : V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (inputSize : (V -> R) -> R)
+    (localQueued : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (dispatch : V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  read64 frame (lit 0x70) (fun (op : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (b : V) =>
+  read64 frame (lit 0x58) (fun (c : V) =>
+  read64 frame (lit 0x28) (fun (d : V) =>
+    let num := band a (lit 0xffffffff);
+    let finish := fun (x : V) => ret x;
+    let cwd := lit 0xffffff9c;
+    let mode := changeMode op a b c finish;
+    let lookup := dispatch op num b c d;
+    let accept := fun (n : W64) (rest : R) => eq op (lit n) lookup rest;
+    let unsupported := ret (wrap (lit 0x0) (lit 0x26));
+    let controls := accept 0x20 (accept 0x21 (accept 0x48 (accept 0x4a
+      (accept 0x4b (accept 0x4d (accept 0x124 unsupported))))));
+    let io := accept 0x8 (accept 0x10 (accept 0x11 (accept 0x12
+      (accept 0x13 (accept 0x14 controls)))));
+    eq op (lit 0x1b4) (closeRange num b c finish)
+      (eq op (lit 0x2) (openFile cwd a b c finish)
+      (eq op (lit 0x55) (openFile cwd a (lit 0x241) b finish)
+      (eq op (lit 0x101) (openFile num b c d finish)
+      (eq op (lit 0x5a) mode (eq op (lit 0x5b) mode (eq op (lit 0x10c) mode
+        (lt (lit 0x3) op io lookup))))))))))))
+
+def Plan_fdCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (control : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (entry : V -> (V -> R) -> R)
+    (ioFile : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (changeMode : V -> V -> V -> V -> (V -> R) -> R)
+    (openFile : V -> V -> V -> V -> (V -> R) -> R)
+    (closeRange : V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (inputSize : (V -> R) -> R)
+    (localQueued : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (dispatch : V -> V -> V -> V -> V -> R)
+    (op num b c d : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let sign := lit 0x8000000000000000;
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let finish := fun (x : V) => ret x;
+  let invalid := ret (wrap z (lit 0x16));
+  let pipeErr := ret (wrap z (lit 0x1d));
+  let notty := ret (wrap z (lit 0x19));
+  let fault := ret (wrap z (lit 0xe));
+  entry num (fun (desc : V) => eq desc z (ret (wrap z (lit 0x9)))
+    (read64 desc z (fun (node : V) =>
+    read64 desc (lit 0x18) (fun (kind : V) =>
+      let sync := eq node z invalid (ret z);
+      let resizeFile := lt b sign (eq node z invalid
+        (read64 node (lit 0x8) (fun (data : V) => eq data z invalid
+          (read64 desc (lit 0x10) (fun (flags : V) =>
+            eq (band flags (lit 0x3)) z invalid (resize node b finish)))))) invalid;
+      # Relative seeks add the signed delta before testing the result's sign.
+      let position := fun (pos : V) => lt pos sign
+        (write64 desc (lit 0x8) pos (ret pos)) invalid;
+      let relative := fun (base : V) => position (plus base b);
+      let regular := eq (low c) z (position b)
+        (eq (low c) one (read64 desc (lit 0x8) relative)
+        (eq (low c) (lit 0x2) (read64 node (lit 0x10) relative) invalid));
+      let seek := lt kind (lit 0x5) (eq kind one pipeErr
+        (eq kind (lit 0x2) pipeErr (eq kind z regular (ret z)))) pipeErr;
+      # FIONREAD writes to user memory. FIONBIO reads from it instead.
+      let publish := fun (count : V) => userOk c (lit 0x4) one (fun (ok : V) =>
+        eq ok z fault (write32 c z count (ret z)));
+      let remaining := fun (size : V) => read64 desc (lit 0x8) (fun (cursor : V) =>
+        publish (sat size cursor));
+      let fileBytes := read64 node (lit 0x8) (fun (data : V) =>
+        eq data z notty (read64 node (lit 0x10) remaining));
+      let buffered := read64 desc (lit 0x8) (fun (p : V) => read64 p (lit 0x8) publish);
+      let queued := read64 desc (lit 0x8) (fun (p : V) => localQueued p publish);
+      let available := eq kind one (inputSize remaining) (eq kind z fileBytes
+        (eq kind (lit 0x5) buffered (eq kind (lit 0x6) buffered
+        (eq kind (lit 0x9) queued notty))));
+      let nonblocking := userOk c (lit 0x4) z (fun (ok : V) => eq ok z fault
+        (read32 c z (fun (requested : V) => read64 desc (lit 0x10) (fun (flags : V) =>
+          let cleared := band flags (lit 0xfffffffffffff7ff);
+          let update := fun (bits : V) => write64 desc (lit 0x10) bits (ret z);
+          eq requested z (update cleared) (update (bor cleared (lit 0x800)))))));
+      let cmd := low b;
+      let clo := slotOf num (fun (slot : V) => write64 slot (lit 0x8) (band cmd one) (ret z));
+      let ioctl := eq cmd (lit 0x5421) nonblocking (eq cmd (lit 0x5450) clo
+        (eq cmd (lit 0x5451) clo (eq cmd (lit 0x541b) available notty)));
+      eq op (lit 0x3) (assign num z z (fun (ignored : V) => ret z))
+        (eq op (lit 0x8) seek (eq op (lit 0x10) ioctl
+        (eq op (lit 0x4a) sync (eq op (lit 0x4b) sync (eq op (lit 0x4d) resizeFile
+        (lt op (lit 0x20) (ioFile desc op b c d finish) (control num desc op b c finish)))))))))))
