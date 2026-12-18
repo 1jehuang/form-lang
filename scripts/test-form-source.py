@@ -59,6 +59,33 @@ def architecture_cases(tmp):
     row = 'proc foo 1 r---- bar\n'
     profile = start + row + law + 'module B -\nproc bar 1 r----\n'
     case(callee, profile, name='B')
+    split = start + 'proc foo 1 -----/r---- bar\n' + law + 'module B -\nproc bar 1 r----/r----\n'
+    case(caller, split)
+    case(callee, split, name='B')
+    case(callee, split.replace('r----/', '-----/'), name='B',
+         reject=b'declaration ArchLocal_bar failed type checking')
+
+    (tmp/'Words.form').write_bytes((ROOT/'scripts/kernel/Words.form').read_bytes())
+    words = 'import Words\n' + header + 'const dummy 1\n'
+    results = start
+    for n in range(1, 7):
+        args = ' '.join('abcdef'[:n])
+        words += (f'word pick{n} {args} where return {args[-1]}\n'
+                  f'def spec{n} ({args} : W64) : W64 := {args[-1]}\n'
+                  f'theorem eqn{n} ({args} : W64) : WSame (pick{n} {args}) (spec{n} {args}) := by rfl\n')
+        results += f'proc pick{n} {n} -----/-----\nresult pick{n} spec{n} eqn{n}\n'
+    words += 'theorem other (a b : W64) : WSame a a := by rfl\n'
+    case(words, results)
+    case(words, results.replace('eqn2', 'other'),
+         reject=b'declaration ArchResult_pick2 failed type checking')
+    case(words.replace('return b', 'return a'), results, reject=True)
+    case(words, results.replace('result pick2 spec2 eqn2\n', ''), reject=True)
+    case(words, results + 'result absent spec2 eqn2\n', reject=True)
+    ordinary = words.replace(header, header + 'proc plain x\nreturn x\nend\n')
+    regular = results + 'proc plain 1 -----/-----\n'
+    case(ordinary, regular)
+    case(ordinary, regular + 'result plain spec1 eqn1\n', reject=True)
+
     for mode in ('--assembly', '--proof-frame', '--check'):
         case(caller, profile, mode)
         case(caller, profile.replace('foo 1 r', 'foo 1 -'), mode,
