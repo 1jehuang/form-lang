@@ -2,10 +2,12 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
 from objects import ROOT, build_leaf, references
+from form_objects import checked_fixture
 from kernel_artifacts import prove
 
 
@@ -70,6 +72,27 @@ class LeafTests(unittest.TestCase):
             prove(self.work, {'reset': bytes(9 * 32 - 1)})
         with self.assertRaisesRegex(RuntimeError, 'kernel image contract failed'):
             prove(self.work, {'reset': bytes(9 * 32)})
+
+    def test_same_object_wrong_isa(self):
+        # Either unpinned virtual destination takes the first free home.
+        # Even full ELF equality therefore need not imply ISA equality.
+        with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+            work = Path(tmp)
+            ref = work / 'reference'
+            ref.mkdir()
+            path = work / 'sample.form'
+            path.write_text('L 6 9\n')
+            obj = ref / 'sample.o'
+            subprocess.run(['./form', '--object', 'sample', path, obj], cwd=ROOT, check=True)
+            subprocess.run(['./form', '--kind', 'form', path, ref / 'sample.bin'], cwd=ROOT, check=True)
+            path.write_text('L 7 9\n')
+            subprocess.run(['./form', '--object', 'sample', '--reference', obj, path, work / 'other.o'],
+                           cwd=ROOT, check=True)
+            self.assertEqual((work / 'other.o').read_bytes(), obj.read_bytes())
+            with self.assertRaisesRegex(RuntimeError, 'ISA check failed'):
+                checked_fixture(work, 'sample', path)
+            self.assertFalse((work / 'sample.o').exists())
+            self.assertFalse((work / 'sample.bin').exists())
 
     def test_not_just_text(self):
         self.ref.write_bytes(self.expected[:-1] + bytes([self.expected[-1] ^ 1]))
