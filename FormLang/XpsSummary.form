@@ -1,0 +1,134 @@
+import XpsSelector
+
+# A scan returns the least page and population, NOT a contiguous extent.
+# Absence implies the zero pair, and a nonempty result has a member at s.
+def XEmpty (P : XSet) (s n : Count) : Prop :=
+  Both (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone))
+def XPresent (P : XSet) (s n : Count) : Prop := Both (LtN zeroN n) (P s)
+structure XSummary (P : XSet) (s n : Count) : Prop where
+  first : IsCount s; count : IsCount n; card : XCard P n;
+  least : XAfter s P; cases : XEither (XEmpty P s n) (XPresent P s n)
+
+theorem xNoPages (P : XSet) (empty : XSubset P xNone) : XSummary P zeroN zeroN :=
+  XSummary_mk P zeroN zeroN is_zero is_zero
+    (XCard_same xNone P zeroN (fun (p : Count) (hp : IsCount p) (v : VoidP) => v (P p)) empty XCard_empty)
+    (fun (p : Count) (hp : IsCount p) (mem : P p) => nat_zero_le p hp)
+    (xInL (XEmpty P zeroN zeroN) (XPresent P zeroN zeroN)
+      (both_intro (EqN zeroN zeroN) (Both (EqN zeroN zeroN) (XSubset P xNone)) (nat_refl zeroN)
+        (both_intro (EqN zeroN zeroN) (XSubset P xNone) (nat_refl zeroN) empty)))
+
+theorem xHit {P : XSet} {s n : Count} (r : XSummary P s n) (pos : LtN zeroN n) : P s :=
+  XSummary_cases P s n r (P s)
+    (fun (e : XEmpty P s n) => nat_not_succ_le_zero zeroN
+      (both_left (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone)) e (LeN 1) pos) (P s))
+    (both_right (LtN zeroN n) (P s))
+
+theorem xMiss {P : XSet} {s n : Count} (r : XSummary P s n) (eq : EqN n zeroN) :
+    Both (EqN s zeroN) (XSubset P xNone) :=
+  XSummary_cases P s n r (Both (EqN s zeroN) (XSubset P xNone))
+    (both_right (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone)))
+    (fun (h : XPresent P s n) => nat_not_succ_le_zero zeroN
+      (eq (LeN 1) (both_left (LtN zeroN n) (P s) h)) (Both (EqN s zeroN) (XSubset P xNone)))
+
+theorem xZeroLeaf (P : XSet) (s n : Count) (out : XSelected P s n)
+    (into : XSubset P (xSpan s n)) (z : EqN n zeroN) : XEmpty P s n :=
+  both_intro (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone)) z
+    (both_intro (EqN s zeroN) (XSubset P xNone) (XSelected_canonical P s n out z)
+      (fun (p : Count) (hp : IsCount p) (h : P p) => xNoRange s s (nat_le_refl s) p hp
+        (z (fun (v : Count) => xSpan s v p) (into p hp h))))
+
+theorem xFromLeaf {P : XSet} {s n : Count} (out : XSelected P s n) : XSummary P s n := by
+  have hs : IsCount s := XSelected_first P s n out;
+  have hn : IsCount n := XSelected_count P s n out;
+  have into : XSubset P (xSpan s n) := both_left (XSubset P (xSpan s n))
+    (XSubset (xSpan s n) P) (XSelected_exact P s n out);
+  have back : XSubset (xSpan s n) P := both_right (XSubset P (xSpan s n))
+    (XSubset (xSpan s n) P) (XSelected_exact P s n out);
+  exact XSummary_mk P s n hs hn (xSelectedCard P s n out)
+    (fun (p : Count) (hp : IsCount p) (h : P p) => @xRangeLow s (addN s n) p (into p hp h))
+    (nat_le_cases zeroN n hn (XEither (XEmpty P s n) (XPresent P s n))
+    (fun (e : EqN zeroN n) =>
+      xInL (XEmpty P s n) (XPresent P s n) (xZeroLeaf P s n out into (nat_symm zeroN n e)))
+    (fun (pos : LtN zeroN n) => xInR (XEmpty P s n) (XPresent P s n)
+      (both_intro (LtN zeroN n) (P s) pos (back s hs
+        (@xRangeMake s (addN s n) s (nat_le_refl s)
+          (nat_add_succ s zeroN hs (fun (v : Count) => LeN v (addN s n))
+            (nat_add_le_add_left 1 n s hs pos)))))))
+
+theorem xEmptyAs {P Q : XSet} {s n : Count} (back : XSubset Q P) (e : XEmpty P s n) : XEmpty Q s n := by
+  have miss : Both (EqN s zeroN) (XSubset P xNone) := both_right (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone)) e;
+  exact both_intro (EqN n zeroN) (Both (EqN s zeroN) (XSubset Q xNone))
+    (both_left (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone)) e)
+    (both_intro (EqN s zeroN) (XSubset Q xNone) (both_left (EqN s zeroN) (XSubset P xNone) miss)
+      (fun (p : Count) (hp : IsCount p) (h : Q p) => both_right (EqN s zeroN) (XSubset P xNone) miss p hp (back p hp h)))
+
+theorem xSummaryAs {P Q : XSet} {s n : Count} (into : XSubset P Q) (back : XSubset Q P)
+    (r : XSummary P s n) : XSummary Q s n := by
+  have hs : IsCount s := XSummary_first P s n r;
+  exact XSummary_mk Q s n hs (XSummary_count P s n r)
+    (XCard_same P Q n into back (XSummary_card P s n r))
+    (fun (p : Count) (hp : IsCount p) (h : Q p) => XSummary_least P s n r p hp (back p hp h))
+    (XSummary_cases P s n r (XEither (XEmpty Q s n) (XPresent Q s n))
+      (fun (e : XEmpty P s n) => xInL (XEmpty Q s n) (XPresent Q s n) (xEmptyAs back e))
+      (fun (h : XPresent P s n) => xInR (XEmpty Q s n) (XPresent Q s n)
+        (both_intro (LtN zeroN n) (Q s) (both_left (LtN zeroN n) (P s) h)
+          (into s hs (both_right (LtN zeroN n) (P s) h)))))
+
+# Retain the prior result even if a physically present descriptor is
+# reserved, runtime or outside the cut.
+theorem xSkip {P Q : XSet} {s n : Count} (empty : XSubset P xNone) (r : XSummary Q s n) :
+    XSummary (xUnion P Q) s n :=
+  @xSummaryAs Q (xUnion P Q) s n (fun (p : Count) (hp : IsCount p) => xInR (P p) (Q p))
+    (fun (p : Count) (hp : IsCount p) (h : xUnion P Q p) =>
+      h (Q p) (fun (m : P p) => empty p hp m (Q p)) (fun (q : Q p) => q)) r
+
+theorem xLower {P : XSet} {s t : Count} (le : LeN t s) (h : XAfter s P) : XAfter t P :=
+  fun (p : Count) (hp : IsCount p) (mem : P p) => nat_le_trans t s p le (h p hp mem)
+theorem xLowerJoin {P Q : XSet} {s : Count} (h : XAfter s P) (g : XAfter s Q) : XAfter s (xUnion P Q) :=
+  fun (p : Count) (hp : IsCount p) (mem : xUnion P Q p) => mem (LeN s p) (h p hp) (g p hp)
+
+theorem xAddPages {P Q : XSet} {s n t m u : Count} (l : XSummary P s n) (r : XSummary Q t m)
+    (sep : XApart P Q) (pos : LtN zeroN n) (hu : IsCount u)
+    (min : XAfter u (xUnion P Q)) (mem : xUnion P Q u) :
+    XSummary (xUnion P Q) u (addN n m) := by
+  have hn : IsCount n := XSummary_count P s n l;
+  have hm : IsCount m := XSummary_count Q t m r;
+  have live : LtN zeroN (addN n m) := nat_le_trans 1 n (addN n m) pos (nat_le_add_right n m hn hm);
+  exact XSummary_mk (xUnion P Q) u (addN n m) hu (is_add n m hn hm)
+    (xJoin P n (XSummary_card P s n l) Q m (XSummary_card Q t m r) sep) min
+    (xInR (XEmpty (xUnion P Q) u (addN n m)) (XPresent (xUnion P Q) u (addN n m))
+      (both_intro (LtN zeroN (addN n m)) (xUnion P Q u) live mem))
+
+# The caller compares the stored minimum, not its count. In a positive
+# window (here, page 256 and up) the two zero tests agree.
+theorem xNoSentinel {P : XSet} {s n : Count} (r : XSummary P s n) (above : XAfter 1 P)
+    (eq : EqN s zeroN) : EqN n zeroN :=
+  XSummary_cases P s n r (EqN n zeroN)
+    (both_left (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone)))
+    (fun (hit : XPresent P s n) => nat_not_succ_le_zero zeroN (eq (LeN 1)
+      (above s (XSummary_first P s n r) (both_right (LtN zeroN n) (P s) hit))) (EqN n zeroN))
+
+theorem xLiveMinimum {P : XSet} {s n : Count} (r : XSummary P s n)
+    (ne : EqN s zeroN -> VoidP) : P s :=
+  XSummary_cases P s n r (P s)
+    (fun (e : XEmpty P s n) => ne (both_left (EqN s zeroN) (XSubset P xNone)
+      (both_right (EqN n zeroN) (Both (EqN s zeroN) (XSubset P xNone)) e)) (P s))
+    (both_right (LtN zeroN n) (P s))
+
+theorem xKeepOld {P Q : XSet} {s n t m : Count} (l : XSummary P s n) (r : XSummary Q t m)
+    (sep : XApart P Q) (pos : LtN zeroN n) (nz : EqN t zeroN -> VoidP) (le : LeN t s) :
+    XSummary (xUnion P Q) t (addN n m) :=
+  xAddPages l r sep pos (XSummary_first Q t m r)
+    (xLowerJoin (xLower le (XSummary_least P s n l)) (XSummary_least Q t m r))
+    (xInR (P t) (Q t) (xLiveMinimum r nz))
+
+theorem xSaveNew {P Q : XSet} {s n t m : Count} (l : XSummary P s n) (r : XSummary Q t m)
+    (sep : XApart P Q) (pos : LtN zeroN n) (after : XAfter s Q) :
+    XSummary (xUnion P Q) s (addN n m) :=
+  xAddPages l r sep pos (XSummary_first P s n l)
+    (xLowerJoin (XSummary_least P s n l) after) (xInL (P s) (Q s) (xHit l pos))
+
+theorem xReplaceZero {Q : XSet} {t m : Count} (r : XSummary Q t m)
+    (above : XAfter 1 Q) (e : EqN t zeroN) (s : Count) : XAfter s Q :=
+  fun (p : Count) (hp : IsCount p) (h : Q p) =>
+    both_right (EqN t zeroN) (XSubset Q xNone) (xMiss r (xNoSentinel r above e)) p hp h (LeN s p)
