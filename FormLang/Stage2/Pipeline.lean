@@ -65,35 +65,30 @@ theorem stage1_with_length (s : Stmt) (st : MSt) (hin : At st.mem IN (ser s)) :
   · lsimp; rw [hm1]; exact hin
   · lsimp; omega
   · lsimp; omega
-  intro st2 _ h9 hat hm2 hR2
-  simp only [lrun, execB, li, addI, subI, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at h9 hat hm2
+  intro st2 _ h9 hat _ hR2
+  -- Use the actual copy base (r20) and stack base (r9) throughout the invariant.
   have e20 := hR2 20 (by decide) (by decide) (by decide) (by decide) (by decide)
-  simp only [lrun, execB, li, addI, subI, upd_apply, Nat.reduceEqDiff, ↓reduceIte] at e20
-  rw [h1, h2] at e20 h9 hat hm2
+  simp only [lrun, execB, li, addI, subI, upd_apply, Nat.reduceEqDiff, ↓reduceIte,
+    Nat.add_zero] at h9 hat e20
+  rw [← e20] at h9 hat
+  have bound : OUT + (assemble (compile s)).length ≤ st2.regs 20 := by
+    rw [e20, h2, assemble_length]; omega
   apply Runs.seq; apply Runs.lf rfl
-  apply loop_with_length (c := ⟨st2.mem, IN + (ser s).length + OUT + 4 * (compile s).length,
-    IN + (ser s).length + OUT + 4 * (compile s).length + (ser s).length,
-    assemble (compile s)⟩) (n := sz s)
-  refine ⟨[.comp (IN + (ser s).length + OUT + 4 * (compile s).length) s], [], by simp [wtW, Item.wt],
-    ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, by simp [Item.out], ?_⟩
-  all_goals try dsimp only
-  · lsimp; omega
-  · lsimp; simp only [List.length_cons, List.length_nil]; omega
+  apply loop_with_length (c := ⟨st2.mem, st2.regs 20, st2.regs 9, assemble (compile s)⟩) (n := sz s)
+  refine ⟨[.comp (st2.regs 20) s], [], by simp [wtW, Item.wt],
+    ⟨rfl, rfl, ?_, ?_, rfl, At_nil _ _, bound, ?_, Nat.zero_le _⟩, ?_, by simp [Item.out], ?_⟩
   · simp only [stk_cons, stk_nil, List.nil_append, Item.enc, At_cons, At_nil, and_true]
-    lsimp; ifs; simp; omega
-  · intro x hx1 hx2
-    lsimp; rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
-  · lsimp; simp only [List.length_nil]; omega
-  · simp [At]
-  · rw [assemble_length]; omega
-  · omega
-  · simp
+    lsimp; simp [Nat.add_assoc]
+  · intro x _ hx
+    lsimp
+    simp [Nat.add_assoc, Nat.ne_of_lt hx, Nat.ne_of_lt (Nat.lt_add_right 1 hx),
+      Nat.ne_of_lt (Nat.lt_add_right 2 hx)]
+  · rw [h9]; exact Nat.le_add_right _ _
   · intro a s2 h
     simp only [List.mem_singleton, Item.comp.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    dsimp only
-    exact ⟨At_eq hat (by omega), by omega, by omega⟩
-  · lsimp; simp only [List.length_cons, List.length_nil]; omega
+    exact ⟨hat, Nat.le_refl _, Nat.le_of_eq h9.symm⟩
+  · exact Nat.add_sub_cancel_left (st2.regs 9) 3
 
 /-- Text through the final host-visible end-pointer store, in Form semantics. -/
 theorem pipeline_with_length (cs : List Nat) (s : Stmt) (hp : parse cs = some s)
