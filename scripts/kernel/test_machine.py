@@ -843,6 +843,21 @@ class FormApplications(unittest.TestCase):
             (b'pgBytes_transfer', b'src = src + chunk', b'src = src + count'),
         ])
 
+    def test_syscall_requires_flow(self):
+        self._check_flows('Linux', [
+            (b'linuxCall', b'n = load64 frame Frame_rax', b'n = load64 frame Frame_rdi'),
+            (b'linuxCall', b'Gate_pollCall goto pollCall', b'Gate_pipeCall goto pollCall'),
+            (b'linuxCall', b'0 -% 38', b'0 -% 22'),
+            (b'linuxCall', b'call userOk ptr 8 1', b'call userOk ptr 8 0'),
+        ])
+        self._check_flows('Memory', [
+            (b'memCall', b'Frame_r10', b'Frame_rcx'),
+            (b'memCall', b'call memMap a n p flags fd off', b'call memMap a n p flags off fd'),
+            (b'memCall_range', b't = call PageAllowed p', b't = call PageAllowed a'),
+            (b'memPlace_scan', b'budget = budget - n', b'budget = budget + n'),
+            (b'memBreak', b'store64 s target 8', b'store64 s target 16'),
+        ])
+
     def _check_flows(self, module, cases):
         baseline = self._valid_frame(module)
         source = self.cwd / (module + '.form')
