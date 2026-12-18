@@ -1,5 +1,5 @@
 import TailLaw
-import PageMasks
+import LeafGuard
 import RunLaw
 
 system
@@ -100,25 +100,6 @@ bad:
 return 0
 end
 
-# Software bits 9..11 retain requested permissions. U marks owned
-# leaves even when P is clear for PROT_NONE. W or X implies read.
-proc pgEntry phys perms
-local bits tmp
-bits = perms << Pte_rights
-bits = bits | phys
-bits = bits | Pte_user_mask
-if perms == 0 goto nx
-bits = bits | Pte_present_mask
-tmp = perms & 2
-bits = bits | tmp
-tmp = perms & 4
-if tmp != 0 goto done
-nx:
-bits = bits | Pte_nx_mask
-done:
-return bits
-end
-
 # Access rules shared by demand-zero and beyond-EOF reservations.
 # In particular, a denied access signals SEGV, not BUS.
 proc pgPermitted perms error
@@ -207,8 +188,7 @@ ok = start & 4095
 if ok != 0 goto bad
 ok = call PageAllowed perms
 if ok == 0 goto bad
-marker = perms << Pte_rights
-marker = marker | Pte_user_mask
+marker = call pgFresh perms
 phase = 1
 restart:
 va = start
@@ -337,8 +317,7 @@ goto reserve
 ready:
 src = src + share
 share = start + share
-marker = perms << Pte_rights
-marker = marker | pgPast
+marker = call pgBus perms
 va = start
 pool = 0
 span:
@@ -462,8 +441,7 @@ union:
 # permissions must satisfy the same policy as a fresh mapping.
 tmp = bits & Pte_past_mask
 if tmp != 0 goto abort
-prior = bits >> Pte_rights
-prior = prior & 7
+prior = call pgDecode bits
 tmp = prior | perms
 tmp = call PageAllowed tmp
 if tmp == 0 goto abort
@@ -520,8 +498,7 @@ if mode == pgRelease goto remove
 if mode == pgReplace goto reservation
 merged = perms
 if mode == pgProtect goto protect
-prior = bits >> Pte_rights
-prior = prior & 7
+prior = call pgDecode bits
 merged = perms | prior
 if bits < 4096 goto install
 tmp = bits & Pte_borrow_mask
@@ -559,14 +536,11 @@ goto advance
 protectMarker:
 # Only a replacement may clear beyond-EOF. mprotect changes access
 # rights, never the classification that determines the fault.
-tmp = bits & pgMarker
-prior = perms << Pte_rights
-tmp = prior | tmp
+tmp = call pgChange bits perms
 store64 slot tmp
 goto advance
 reservation:
-tmp = perms << Pte_rights
-tmp = tmp | Pte_user_mask
+tmp = call pgFresh perms
 store64 slot tmp
 goto oldFrame
 remove:
@@ -700,8 +674,7 @@ bits = load64 slot
 if bits < 4096 goto skip
 frame = bits & Pte_frame_mask
 frame = frame + pgBase
-flags = bits & Pte_rights_mask
-flags = flags | Pte_user_mask
+flags = call pgReset bits
 store64 slot flags
 store64 frame pool
 pool = frame

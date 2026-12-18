@@ -188,7 +188,7 @@ mask emission, the procedure, or a device's interpretation of those bits.
 
 ### Checking a mask and using it in code
 
-Before `system`, write one top-level declaration per line: `mask Name 0x...`
+In a declaration file, write one mask per line: `mask Name 0x...`
 or `mask Name Left op Right`, with `&` (AND), `|` (OR) or `^` (XOR).
 Each operand must be a 64-bit hex literal, an earlier `bitlayout` field's
 `_mask`, or an earlier `mask`. Decimal literals, ordinary `const` and `def`
@@ -239,8 +239,13 @@ and does not verify the backend, emitted instructions or CPU behavior.
 
 ### Pure word functions
 
-Before `system`, use `word` to describe a logical `W64` function and a
-system procedure with the same steps. Try this standalone sibling of
+Use `word` to describe a logical `W64` function and a system procedure
+with the same steps. Import the file from one system module to emit the
+procedure there. As with `mask`, in a single file the `system` block
+comes **first**, followed by the declarations. For example, the system
+block can call a function defined by a later `word` line.
+
+Try this standalone sibling of
 `PageMasks.form` (do not also import `Leaves`):
 
 ```text

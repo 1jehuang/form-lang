@@ -1,0 +1,81 @@
+import PageMasks
+import WordLaw
+
+# Three raw protection bits: R (0), W (1), X (2). The caller checks
+# PageAllowed and supplies a page-aligned physical address. Bits 9..11
+# retain the request even when P=0. An x86 W or X page implies read.
+word pgFresh perms where
+  rights = perms << Pte_rights;
+  marker = Pte_user_mask | rights;
+  return marker
+word pgBus perms where
+  rights = perms << Pte_rights;
+  marker = pgPast | rights;
+  return marker
+word pgDecode bits where
+  field = bits >> Pte_rights;
+  prot = 0x7 & field;
+  return prot
+word pgEntry phys perms where
+  rights = perms << Pte_rights;
+  upper = perms >> 1;
+  execbit = perms >> 2;
+  lower = perms | upper;
+  any = lower | execbit;
+  present = Pte_present_mask & any;
+  writebit = Pte_write_mask & perms;
+  notexec = 0x1 ^ execbit;
+  nxbit = notexec << Pte_nx;
+  access = present | writebit;
+  flags = access | nxbit;
+  fields = flags | rights;
+  user = Pte_user_mask | fields;
+  leaf = user | phys;
+  return leaf
+
+# Read-after-write is modulo the three rights bits. These identities
+# quantify over arbitrary input words, not just eight test constants.
+theorem freshDecode (p : W64) : WSame (pgDecode (pgFresh p)) (wAnd 0x7 p) := by rfl
+theorem busDecode (p : W64) : WSame (pgDecode (pgBus p)) (wAnd 0x7 p) := by rfl
+theorem freshKey (p : W64) : WSame (wAnd pgMarker (pgFresh p)) Pte_user_mask := by rfl
+theorem busKey (p : W64) : WSame (wAnd pgMarker (pgBus p)) pgPast := by rfl
+theorem entryDecode (x p : W64) : WSame (pgDecode (pgEntry (wAnd Pte_frame_mask x) p)) (wAnd 0x7 p) := by rfl
+theorem entryFrame (x p : W64) :
+  WSame (wAnd Pte_frame_mask (pgEntry (wAnd Pte_frame_mask x) (wAnd 0x7 p))) (wAnd Pte_frame_mask x) := by rfl
+
+# The flags ORed into any frame by each of the eight encodings.
+# Admission is a distinct question: 6 and 7 are not PageAllowed.
+theorem entry0 (x : W64) : WSame (pgEntry x 0x0) (wOr 0x8000000000000004 x) := by rfl
+theorem entry1 (x : W64) : WSame (pgEntry x 0x1) (wOr 0x8000000000000205 x) := by rfl
+theorem entry2 (x : W64) : WSame (pgEntry x 0x2) (wOr 0x8000000000000407 x) := by rfl
+theorem entry3 (x : W64) : WSame (pgEntry x 0x3) (wOr 0x8000000000000607 x) := by rfl
+theorem entry4 (x : W64) : WSame (pgEntry x 0x4) (wOr 0x0000000000000805 x) := by rfl
+theorem entry5 (x : W64) : WSame (pgEntry x 0x5) (wOr 0x0000000000000a05 x) := by rfl
+theorem entry6 (x : W64) : WSame (pgEntry x 0x6) (wOr 0x0000000000000c07 x) := by rfl
+theorem entry7 (x : W64) : WSame (pgEntry x 0x7) (wOr 0x0000000000000e07 x) := by rfl
+
+word pgChange bits perms where
+  key = pgMarker & bits;
+  rights = perms << Pte_rights;
+  marker = rights | key;
+  return marker
+word pgReset bits where
+  rights = Pte_rights_mask & bits;
+  marker = Pte_user_mask | rights;
+  return marker
+
+# Reprotection never changes a reservation into a past-EOF marker or
+# vice versa. Anonymous discard drops the entire frame and other flags.
+theorem freshChange (a b : W64) : WSame (pgChange (pgFresh a) b) (pgFresh b) := by rfl
+theorem busChange (a b : W64) : WSame (pgChange (pgBus a) b) (pgBus b) := by rfl
+theorem resetFresh (bits : W64) : WSame (pgReset bits) (pgFresh (pgDecode bits)) := by rfl
+theorem resetRetains (x p : W64) :
+  WSame (pgReset (pgEntry (wAnd Pte_frame_mask x) p)) (pgFresh (wAnd 0x7 p)) := by rfl
+
+# Observe bit 8 (001000). The beyond-EOF key cannot pass the demand
+# fill test, whatever rights are stored alongside it.
+theorem pgNoPastFill (p : W64) (h : WSame (wAnd pgMarker (pgBus p)) Pte_user_mask) (Q : Prop) : Q :=
+  wReadSame (wAnd pgMarker (pgBus p)) Pte_user_mask h Prop
+    (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop) (wLo Prop) (wLo Prop)
+    (wPickLo Prop) (wPickLo Prop) (wPickHi Prop) (wPickLo Prop) (wPickLo Prop) (wPickLo Prop)
+    (Q -> Q) Q (fun (a : Prop) => a) (fun (q : Q) => q)
