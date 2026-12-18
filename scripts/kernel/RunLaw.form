@@ -1,0 +1,41 @@
+import Charges
+
+# kPrefix: positive initial count, trusted readable u64 range, serialized,
+# DF clear, fixed target, faithful comparisons and register operations,
+# mathematical counts without wrap. Not a CPU or memory refinement.
+# Build backwards: last equal exhausts, first mismatch stops immediately
+# with r untouched words (generated from zero). Only equals can precede it.
+# Indices: initial, equal prefix, comparisons, raw RCX, corrected RCX.
+inductive RunTrace : Count -> Count -> Count -> Count -> Count -> Prop where
+  | last : RunTrace 1 1 1 0 0
+  | miss (r : Count) (tail : TickSum 0 r r) : RunTrace (tick r) 0 1 r (tick r)
+  | equal (n p c r s : Count) (h : RunTrace n p c r s) : RunTrace (tick n) (tick p) (tick c) r s
+
+# No skip: exhausted exactly at the prefix or inspected just one more
+# word, which is still the first word of the corrected remainder.
+inductive RunBoundary : Count -> Count -> Count -> Count -> Prop where
+  | exhausted (p : Count) : RunBoundary p p 0 0
+  | stopped (p r : Count) : RunBoundary p (tick p) r (tick r)
+
+def RunAdvance (p c r s : Count) : Prop := RunBoundary (tick p) (tick c) r s
+theorem RunPrepend (a b x y : Count) (h : RunBoundary a b x y) : RunAdvance a b x y :=
+  by induction h using RunBoundary RunAdvance with
+    | exhausted p => RunBoundary_exhausted (tick p)
+    | stopped p r => RunBoundary_stopped (tick p) r
+
+structure RunFacts (n p c r s : Count) : Prop where
+  returned : TickSum p s n; consumed : TickSum c r n; noSkip : RunBoundary p c r s
+
+theorem RunInvariant (a b d x y : Count) (h : RunTrace a b d x y) : RunFacts a b d x y :=
+  by induction h using RunTrace RunFacts with
+    | last => RunFacts_mk 1 1 1 0 0 (TickSum_left 0 0 0 TickSum_empty) (TickSum_left 0 0 0 TickSum_empty) (RunBoundary_exhausted 1)
+    | miss r tail => RunFacts_mk (tick r) 0 1 r (tick r) (TickSum_right 0 r r tail) (TickSum_left 0 r r tail) (RunBoundary_stopped 0 r)
+    | equal n p c r s ih => RunFacts_mk (tick n) (tick p) (tick c) r s
+        (TickSum_left p s n (RunFacts_returned n p c r s ih))
+        (TickSum_left c r n (RunFacts_consumed n p c r s ih))
+        (RunPrepend p c r s (RunFacts_noSkip n p c r s ih))
+
+theorem RunExact : RunTrace 2 2 2 0 0 := RunTrace_equal 1 1 1 0 0 RunTrace_last
+theorem RunPartial : RunTrace 3 1 2 1 2 :=
+  RunTrace_equal 2 0 1 1 2 (RunTrace_miss 1 (TickSum_right 0 0 0 TickSum_empty))
+theorem RunFinalMiss : RunTrace 1 0 1 0 1 := RunTrace_miss 0 TickSum_empty
