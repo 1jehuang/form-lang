@@ -32,20 +32,16 @@ structure Channel where
 
 def addr (d : Channel) := rec d.reader + 4*d.n
 
-private def mark (d : Channel) (v : Nat) : Sys Unit := do
-  store (← imm (addr d)) (← imm v)
+private def mark (d : Channel) (v : Nat) : Stmt :=
+  .seq (.seq (.basic (.li 16 (addr d))) (.basic (.li 17 v))) (.basic (.st 16 17))
 
-def send (d : Channel) : Sys Unit := do
-  KPipe.send
-  ifZero (arg 3) (pure ()) (emit (gen (mark d 1)))
+def send (d : Channel) : Stmt := .seq KPipe.send (.ifz 3 .skip (mark d 1))
+def receive (d : Channel) : Stmt := .seq KPipe.receive (.ifz 3 (mark d 0) .skip)
 
-def receive (d : Channel) : Sys Unit := do
-  KPipe.receive
-  ifZero (arg 3) (emit (gen (mark d 0))) (pure ())
+def Ran (p : Stmt) (s t : MSt) : Prop :=
+  ∃ c, Eval p s t c ∧ Steps (compile p) 0 s (compile p).length t c
 
-def Ran (p : Sys Unit) (s t : MSt) : Prop :=
-  ∃ c, Eval (gen p) s t c ∧ Steps (compile (gen p)) 0 s (compile (gen p)).length t c
-
+private theorem ran {p s t c} (e : Eval p s t c) : Ran p s t := ⟨_, e, compile_run e⟩
 
 def Args (d : Channel) (s : MSt) := s.regs 0 = d.base ∧ s.regs 1 = d.cap
 
@@ -89,15 +85,15 @@ private theorem preserve {u : MSt} {ys : List Nat} {h : Nat}
   · obtain ⟨i,lt,cur⟩ := inv.current
     exact ⟨i,lt,(fr _ (.inl (by omega)) (by omega)).trans cur⟩
 
-private def marked (d : Channel) (v : Nat) (u : MSt) := srun (gen (mark d v)) u
+private def marked (d : Channel) (v : Nat) (u : MSt) := srun (mark d v) u
 
 private theorem marked_mem (d : Channel) (v : Nat) (u : MSt) :
     (marked d v u).mem = upd u.mem (addr d) v := rfl
 
-private theorem send_code (d : Channel) : gen (send d) =
-    .seq (gen KPipe.send) (.ifz 3 (.asm []) (gen (mark d 1))) := rfl
-private theorem recv_code (d : Channel) : gen (receive d) =
-    .seq (gen KPipe.receive) (.ifz 3 (gen (mark d 0)) (.asm [])) := rfl
+private theorem send_code (d : Channel) : send d =
+    .seq KPipe.send (.ifz 3 .skip (mark d 1)) := rfl
+private theorem recv_code (d : Channel) : receive d =
+    .seq KPipe.receive (.ifz 3 (mark d 0) .skip) := rfl
 
 /-- Successful enqueue publishes readiness, including when the reader was asleep. -/
 theorem enqueue (a : Args d s) (inv : Safe d s.mem xs) (space : xs.length < d.cap) :
@@ -109,10 +105,8 @@ theorem enqueue (a : Args d s) (inv : Safe d s.mem xs) (space : xs.length < d.ca
   rw [a.1,a.2] at fifo iso
   have set : (marked d 1 u).mem (addr d) = 1 := by simp [marked_mem, upd]
   refine ⟨marked d 1 u, ?_, ok, set, preserve inv fifo iso ?_ (by intro; rw [set]; decide)⟩
-  · unfold Ran; rw [send_code]
-    have ev := Eval.seq e (Eval.ifz_nz (s := .asm []) (show u.regs 3 ≠ 0 by omega)
-      (straight_eval (gen (mark d 1)) rfl u))
-    exact ⟨_,ev,compile_run ev⟩
+  · rw [send_code]
+    exact ran (.seq e (.ifz_nz (by omega) (straight_eval _ rfl u)))
   · intro j ne; simp [marked_mem, upd, ne]
 
 /-- Full sends cannot spuriously change any flag. -/
@@ -121,8 +115,8 @@ theorem full (a : Args d s) (inv : Safe d s.mem xs) (no : d.cap ≤ xs.length) :
   obtain ⟨_,r⟩ := inv.fifo
   obtain ⟨u,e,z,m,_⟩ := KPipe.send_full s (by rw [a.1,a.2,r.count]; exact no)
   refine ⟨u,?_,z,m⟩
-  unfold Ran; rw [send_code]
-  exact ⟨_,.seq e (.ifz_z z (.asm .refl)),compile_run (.seq e (.ifz_z z (.asm .refl)))⟩
+  rw [send_code]
+  exact ran (.seq e (.ifz_z z (eval_skip u)))
 
 /-- Empty check and sleep belong to one syscall. No other word changes. -/
 theorem block (a : Args d s) (inv : Safe d s.mem []) :
@@ -131,9 +125,8 @@ theorem block (a : Args d s) (inv : Safe d s.mem []) :
   obtain ⟨_,r⟩ := inv.fifo
   obtain ⟨u,e,z,m,_,_,old⟩ := KPipe.receive_empty s (by rw [a.1,r.count]; rfl)
   refine ⟨marked d 0 u,?_,z,old,by rw [marked_mem,m],?_⟩
-  · unfold Ran; rw [recv_code]
-    exact ⟨_,.seq e (.ifz_z z (straight_eval _ rfl u)),
-      compile_run (.seq e (.ifz_z z (straight_eval _ rfl u)))⟩
+  · rw [recv_code]
+    exact ran (.seq e (.ifz_z z (straight_eval _ rfl u)))
   · rw [← m] at r
     exact (preserve inv r (by intro j _; rw [m])
       (by intro j ne; simp [marked_mem, upd, ne]) (by simp)).1
@@ -149,8 +142,8 @@ theorem dequeue {x : Nat} (a : Args d s) (inv : Safe d s.mem (x :: xs)) :
   have same := iso _ (.inl (layout d).2)
   have nz : u.regs 3 ≠ 0 := by omega
   refine ⟨u,?_,ok,out,same,preserve inv fifo iso (fun _ _ => rfl) ?_⟩
-  · unfold Ran; rw [recv_code]
-    exact ⟨_,.seq e (.ifz_nz nz (.asm .refl)),compile_run (.seq e (.ifz_nz nz (.asm .refl)))⟩
+  · rw [recv_code]
+    exact ran (.seq e (.ifz_nz nz (eval_skip u)))
   · intro _; rw [same]; exact inv.awake (by simp)
 
 def SchedArgs (d : Channel) (s : MSt) := s.regs 0 = d.n ∧ s.regs 1 = 4*d.n
@@ -189,13 +182,13 @@ next call starts with precisely the previous memory. Scheduling is optional. -/
 inductive Trace (d : Channel) (initial : Nat → Nat) : (Nat → Nat) → Prop where
   | start : Trace d initial initial
   | put {s t : MSt} {c} : Trace d initial s.mem → Args d s →
-      Eval (gen (send d)) s t c → Trace d initial t.mem
+      Eval (send d) s t c → Trace d initial t.mem
   | get {s t : MSt} {c} : Trace d initial s.mem → Args d s →
-      Eval (gen (receive d)) s t c → Trace d initial t.mem
+      Eval (receive d) s t c → Trace d initial t.mem
   | pick {s t : MSt} {c} : Trace d initial s.mem → SchedArgs d s →
       Eval KReady.schedule s t c → Trace d initial t.mem
 
-private theorem agrees {p : Sys Unit} {u : MSt} {c} (e : Eval (gen p) s t c)
+private theorem agrees {p : Stmt} {u : MSt} {c} (e : Eval p s t c)
     (run : Ran p s u) : t = u := by
   obtain ⟨_,ev,_⟩ := run
   exact (Eval.det e ev).1
@@ -249,29 +242,18 @@ theorem initial_safe : Safe channel initial.mem [] := by
   have : i = 0 ∨ i = 1 ∨ i = 2 := by omega
   rcases this with rfl | rfl | rfl <;> rfl
 
-def pipeArgs : Sys Unit := do
-  setImm (arg 0) channel.base
-  setImm (arg 1) channel.cap
+def pipeArgs : Stmt := .seq (.basic (.li 0 channel.base)) (.basic (.li 1 channel.cap))
 
-def pick : Sys Unit := do
-  setImm (arg 0) channel.n
-  setImm (arg 1) (4*channel.n)
-  emit KReady.schedule
+def pick : Stmt :=
+  .seq (.seq (.basic (.li 0 channel.n)) (.basic (.li 1 (4*channel.n)))) KReady.schedule
 
-def program : Sys Unit := do
-  pipeArgs
-  receive channel
-  pick
-  setImm (arg 6) CUR
-  emit (.basic (.ld 6 6)) -- save CUR after scheduling away from the reader
-  pipeArgs
-  setImm (arg 2) 42
-  send channel
-  pick
-  pipeArgs
-  receive channel
+def program : Stmt :=
+  [pipeArgs, receive channel, pick,
+   .basic (.li 6 CUR), .basic (.ld 6 6), -- save CUR after scheduling away from the reader
+   pipeArgs, .basic (.li 2 42), send channel, pick,
+   pipeArgs, receive channel].foldr .seq .skip
 
-#guard ((run program initial 128).map fun (u,_) =>
+#guard ((exec 128 program initial).map fun (u,_) =>
   (u.regs 6,u.mem CUR,u.regs 3,u.regs 4,u.mem 100,u.mem 80)) == some (64,68,1,42,0,1)
 
 end Sample
