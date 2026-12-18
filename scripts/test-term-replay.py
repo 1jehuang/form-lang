@@ -276,7 +276,14 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KImage',
               'FormLang.Sys.Lower',
               'FormLang.Sys.KServiceAckWire',
-              'FormLang.Sys.KServiceMailboxCancel']
+              'FormLang.Sys.KServiceMailboxCancel',
+              # Require every theorem, including the loop, frame and exact-cost
+              # witnesses for these kernel leaves and both boot plan families.
+              'FormLang.Sys.KScrub',
+              'FormLang.Sys.KReady',
+              'FormLang.Sys.KCarve',
+              'FormLang.Architecture.BootDispatch',
+              'FormLang.Architecture.BootCarve']
 
 
 def migration_tools(work, modules):
@@ -644,6 +651,26 @@ def image_fetch_control(work):
     reject_edit(src, work/'WrongFetch.form', data.replace(record, header+b':= (fun'+changed, 1), theorem)
 
 
+def ready_load_control(work):
+    # A blocked probe reads both the link and the flag. On the idle branch
+    # instantiate probe_count n with one load, not two. Keep the goal intact.
+    src = work/'FormLang.Sys.KReady'/'Part000005.form'
+    data = src.read_bytes()
+    header, rest = data.split(b':= (fun', 1)
+    if not header.splitlines()[0].endswith(b'.KReady.scan_spec'):
+        raise AssertionError('expected the scheduler scan proof')
+    proof = rest.split(b'\n# ', 1)[0]
+    probes = re.findall(rb'(?m)^# (d\d+) lemma:\S+\.KReady\.probe_count$', header)
+    nums = {n: d for d, n in re.findall(rb'(?m)^# (d\d+) nat:(\d+)$', header)}
+    # Only the idle recurrence uses n directly, rather than a distance k - (d+1).
+    use = rb'(\((?:' + b'|'.join(probes) + rb') x\d+ )' + nums[b'2'] + rb'\)'
+    changed, count = re.subn(use, rb'\1'+nums[b'1']+b')', proof)
+    if count != 1:
+        raise AssertionError('expected one idle load recurrence')
+    theorem = header.split(b'\ntheorem ')[1].split()[0]
+    reject_edit(src, work/'WrongLoads.form', data.replace(proof, changed, 1), theorem)
+
+
 def shared_address_control(work):
     # Keep the statement and types fixed; change a single address inside a
     # shared subterm of the compact Refill.extend proof, not its telescope.
@@ -710,6 +737,7 @@ def migration_controls(work, env):
     shared_address_control(work)
     shared_premise_control(work)
     image_fetch_control(work)
+    ready_load_control(work)
     expression_budget_control(work, env)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
@@ -909,7 +937,7 @@ def ports(work, args):
         migration_controls(work, env)
         print('PASS: complete inventories, single and batch publication, bundle and frame boundaries, '
               'interfaces, wrong index, missing successor, shifted offset, wrong minor, shared address, '
-              'shared premise, wrong fetch base and changed proofs')
+              'shared premise, wrong fetch base, wrong probe loads and changed proofs')
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
           f'{sum(x for x, _ in accepted.values())} theorems, '
           f'{sum(y for _, y in accepted.values())} typed parameters')
