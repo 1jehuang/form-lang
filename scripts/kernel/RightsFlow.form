@@ -1,0 +1,113 @@
+import Words
+
+# flow rightsTable Plan_rightsTable __fk_rw
+# flow kRights Plan_kRights __fk_ro __fk_rw
+# cut kRights walk Plan_kRights_walk root limit ro rw
+# cut kRights small Plan_kRights_small map phys ptr ro rw
+# cut kRights huge Plan_kRights_huge phys ptr
+
+# Ignore accessed/dirty only. Removing the required flags must leave an
+# aligned address in [floor, limit) before conversion to the direct map.
+def Plan_rightsTable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (floor entry flags limit : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let page := bxor (band entry (lit 0xffffffffffffff9f)) flags;
+  eq (band page (lit 0xfff)) z
+    (lt page floor bad
+      (lt page limit (ret (plus (lit 0xffff800000000000) page)) bad)) bad
+
+# Only roots outside the bootstrap window require a memory query.
+def Plan_kRights (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (ro rw : V) : R :=
+  getRoot (fun (raw : V) =>
+    let root := band raw (lit 0xfffffffffffff000);
+    let window := lit 0x400000;
+    lt root window (walk root window ro rw)
+      (memory (fun (limit : V) =>
+        lt (lit 0xc0000000) limit (ret (lit 0x0)) (walk root limit ro rw))))
+
+# Validate the user path and supervisor alias. Three consecutive directories
+# cover the direct map. Its first two PTs must match the low alias, with NX.
+def Plan_kRights_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr root limit ro rw : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let user := lit 0x7;
+  let supervisor := lit 0x3;
+  let nx := lit 0x8000000000000003;
+  let window := lit 0x400000;
+  let required := fun (p : V) (thenDo : V -> R) => eq p z bad (thenDo p);
+  let child := fun (base offset flags bound : V) (thenDo : V -> R) =>
+    read64 base offset (fun (entry : V) => table entry flags bound thenDo);
+  let matches := fun (base offset flags target : V) (rest : R) =>
+    child base offset flags window (fun (p : V) => eq p target rest bad);
+  let page := lit 0x1000;
+  let second := lit 0x8;
+  table root z limit (fun (r : V) => required r (fun (top : V) =>
+  child top z user limit (fun (a : V) => required a (fun (low : V) =>
+  child low z user limit (fun (b : V) => required b (fun (dir : V) =>
+  child top (lit 0x800) supervisor window (fun (c : V) => required c (fun (high : V) =>
+  child high z supervisor window (fun (d : V) => required d (fun (direct : V) =>
+  matches high second supervisor (plus direct page) (
+  matches high (lit 0x10) supervisor (plus direct (lit 0x2000)) (
+  child dir z supervisor window (fun (e : V) => required e (fun (leaves : V) =>
+    let other := plus leaves page;
+    matches dir second supervisor other
+      (matches direct z nx leaves
+        (matches direct second nx other (small direct z leaves ro rw)))))))))))))))))
+
+# The first MiB and read-only data are NX. Only text is executable.
+# Advance past the two PT pointers when switching to large pages.
+def Plan_kRights_small (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr direct phys ptr ro rw : V) : R :=
+  let next := plus phys (lit 0x1000);
+  let advance := lt next (lit 0x400000)
+    (small direct next (plus ptr (lit 0x8)) ro rw)
+    (huge next (plus direct (lit 0x10)));
+  let check := fun (flags : V) => read64 ptr (lit 0x0) (fun (entry : V) =>
+    eq (band entry (lit 0xffffffffffffff9f)) (bor phys flags) advance (ret (lit 0x0)));
+  let data := check (lit 0x8000000000000001);
+  lt phys (lit 0x100000) data
+    (lt phys rw (lt phys ro (check (lit 0x1)) data) (check (lit 0x8000000000000003)))
+
+# Require writable NX large pages through the 3 GiB boundary.
+def Plan_kRights_huge (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (memory getRoot : (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> R) (small : V -> V -> V -> V -> V -> R)
+    (huge : V -> V -> R)
+    (roAddr rwAddr phys ptr : V) : R :=
+  let next := plus phys (lit 0x200000);
+  let advance := lt next (lit 0xc0000000) (huge next (plus ptr (lit 0x8))) (ret (lit 0x1));
+  read64 ptr (lit 0x0) (fun (entry : V) =>
+    eq (band entry (lit 0xffffffffffffff9f)) (bor phys (lit 0x8000000000000083))
+      advance (ret (lit 0x0)))
