@@ -347,6 +347,37 @@ an abstract join. It assumes `imax x zero = zero`, and for positive `y`,
 required only for a positive final operand. Only `w` needs a proof that it
 is zero or positive. This proves the conditional law, not the checker implementation.
 
+### Omitting arguments in native Form
+
+Put implicit binders first. You can group them as `{A B : Type} {x y : A}`,
+but cannot add one after an explicit binder. A call inserts holes for the
+leading implicit arguments. Use `@name` on a global to supply them yourself:
+
+```text
+def uid {A : Sort{u}} (x : A) : A := x
+def use (A : Type) (x : A) : A := uid.{1} x
+def manual (A : Type) (x : A) : A := @uid.{1} A x
+```
+
+Both calls specify the universe. Only the first infers the carrier from
+`x : A`. The names `@image`, `@payload` and `@source` remain reserved.
+
+For a named declaration or typed local, an unbound `_` can stand for a
+whole argument. If `_` is already in scope, it still names that variable.
+
+```text
+theorem keep (P : Prop) (h : P) : P := h
+theorem again (Q : Prop) (e : Q) : Q := keep _ e
+```
+
+Here the later explicit argument `e` has declared type `Q`, so matching
+the domain `P` of `h` against `Q` fills the hole with `Q`. For both kinds
+of holes, Form matches application syntax first-order, without unfolding,
+conversion or general unification. Evidence must be a later explicit name,
+not an application or the expected result type. Unsolved holes fail, and
+ordinary checking still rejects wrong arguments. This native syntax adds
+no kernel operations or axioms and does not extend `--port`.
+
 ### Explicit scripts
 
 ```text
@@ -481,18 +512,21 @@ not the original evidence. Keep its name or choose a fresh one absent from
 the family declaration and theorem parameters. Avoid repeated names within
 a case, shadowing the motive, or hiding globals used by the family.
 
-In a branch, `ih.field` applies `M_field` to the recursive argument's
-indices and then `ih`, not to the constructor's result indices. For example,
-the `leader` branch of `everyPrefix` in [Charges.form](../scripts/kernel/Charges.form)
-used to pass `(Accurate_own a b g c r ih)` and `(Accurate_children a b g c r ih)`.
-With `Accurate` as the motive, write:
+At the head of a branch proof, `.mk` applies `M_mk` to the original
+constructor's **result indices** before the supplied fields. In contrast,
+`ih.field` applies `M_field` to the **recursive argument's indices** and
+then `ih`. Compare the two in `everyPrefix` from [Charges.form](../scripts/kernel/Charges.form):
 
 ```text
 | leader a b g c r ih =>
-  Accurate_mk (tick a) b (tick g) c r (TickSum_left a b g ih.own) ih.children
+  .mk (TickSum_left a b g ih.own) ih.children
 ```
 
-Use one unspaced dot on a recursive hypothesis of this branch only. Keep
+Here `.mk` supplies `Accurate_mk (tick a) b (tick g) c r`, while `ih.own`
+means `Accurate_own a b g c r ih`. Use a host supporting branch-head `.mk`
+for `Charges`, `Deferred`, `RunLaw`, `TailLaw` and `WireLaws` in `scripts/kernel`.
+
+For projection, use one unspaced dot on a recursive hypothesis of this branch only. Keep
 the projector name free and avoid rebinding the hypothesis or names in its
 indices. An earlier typed binder in the branch can block projection even
 after its scope ends.
