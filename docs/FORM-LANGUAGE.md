@@ -84,6 +84,22 @@ keys in 0–63. It generates `PageAllowed_Key`, a membership proposition
 inputs ≥64. [Permissions.form](../scripts/kernel/Permissions.form) proves
 members cannot request both write and execute, and the converse below eight.
 
+```text
+policy Parent where 0; 1; 3
+policy Child within Parent where 0; 3
+```
+
+Use distinct uppercase-initial names. The child keeps its own procedure and
+witnesses and adds this checked theorem:
+
+```text
+theorem Child_within (n : Child_Key) (h : Child n) : Parent n := h Parent Parent_0 Parent_3
+```
+
+The proof uses the previously declared parent proposition and one witness
+per child key. A missing witness rejects the declaration. This checks logical
+inclusion through that API, not the behavior of arbitrary executable code.
+
 Pass up to six arguments (`x = call readValue p`). Declare locals before
 statements, with at most 120 slots including arguments. The native frame
 reserves exactly 8 bytes per slot rounded up in total to a multiple of 16,
@@ -418,6 +434,22 @@ recursive argument becomes a hypothesis of `M` at that argument's indices,
 not the original evidence. Keep its name or choose a fresh one absent from
 the family declaration and theorem parameters. Avoid repeated names within
 a case, shadowing the motive, or hiding globals used by the family.
+
+In a branch, `ih.field` applies `M_field` to the recursive argument's
+indices and then `ih`, not to the constructor's result indices. For example,
+the `leader` branch of `everyPrefix` in [Charges.form](../scripts/kernel/Charges.form)
+used to pass `(Accurate_own a b g c r ih)` and `(Accurate_children a b g c r ih)`.
+With `Accurate` as the motive, write:
+
+```text
+| leader a b g c r ih =>
+  Accurate_mk (tick a) b (tick g) c r (TickSum_left a b g ih.own) ih.children
+```
+
+Use one unspaced dot on a recursive hypothesis of this branch only. Keep
+the projector name free and avoid rebinding the hypothesis or names in its
+indices. An earlier typed binder in the branch can block projection even
+after its scope ends.
 
 Use the manual fold for a computed scrutinee or an inline motive. Neither
 form proves that actual machine transitions follow the modeled constructors.
