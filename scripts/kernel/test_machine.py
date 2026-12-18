@@ -776,6 +776,38 @@ class FormApplications(unittest.TestCase):
         self.cwd = Path(tmp.name)
         self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
+    def test_host_builder_requires_architecture(self):
+        marker = b'system implements Architecture\n'
+        cases = [
+            ('Entry', lambda raw: raw.replace(marker, b'system\n', 1), b'required system architecture'),
+            ('Frame', lambda raw: raw + b'# stale import\n', b'architecture source closure differs'),
+            ('Architecture', lambda raw: raw + b'law Extra : True\n', b'architecture profile or pin'),
+        ]
+        for stem, mutate, diagnostic in cases:
+            with self.subTest(stem=stem):
+                work = self.cwd / stem
+                src = work / 'src'
+                src.mkdir(parents=True)
+                for path in Path(__file__).resolve().parent.glob('*.form'):
+                    shutil.copyfile(path, src / path.name)
+                target = src / f'{stem}.form'
+                original = target.read_bytes()
+                changed = mutate(original)
+                self.assertNotEqual(changed, original)
+                target.write_bytes(changed)
+                image = work / 'form-kernel.elf'
+                if stem != 'Entry':
+                    image.write_bytes(b'prior image')
+                result = subprocess.run([FormKernel.artifacts / 'Build', machine.ROOT / 'form', src],
+                                        cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertFalse((work / 'kernel').exists())
+                if stem == 'Entry':
+                    self.assertFalse(image.exists())
+                else:
+                    self.assertEqual(image.read_bytes(), b'prior image')
+
     def elf(self, guest, host=None):
         self.args.extend(['--elf', guest, host or guest])
 
