@@ -140,10 +140,13 @@ not the Lean environment. The longer limits allow for the full collection:
    theorems. An oversized declaration first gets shorter local names and
    less whitespace. If needed, it shares repeated subterms using
    [transparent lets](FORM-LANGUAGE.md#explicit-scripts). A final retry
-   can share operands across successive premises and the conclusion. Every
-   variable must be in scope at the insertion point. The printer compares the
-   actual bytes, not just hashes, and retains the source and dependency
-   names in comments. [The driver](../scripts/test-term-replay.py) packs
+   can share operands across successive premises and the conclusion. The
+   printer counts uses **after** sharing larger terms: a subterm used only
+   once in a shared value no longer gets its own binding. This saves parser
+   actions without changing the expanded proof. Variables must be in scope at
+   the insertion point. The printer compares bytes, not just hashes, and keeps
+   source and dependency names in comments.
+   [The driver](../scripts/test-term-replay.py) packs
    whole declarations into parts. The installed `--proof-frame` checker
    must accept the generalized theorems.
 4. Lean replays each part in an empty environment. The adapter compares
@@ -156,8 +159,8 @@ not the Lean environment. The longer limits allow for the full collection:
 
 ### Coverage and limits
 
-`python3 -Bu scripts/test-term-replay.py --ports` checks 52 selected
-modules (544 theorem entries, 20,805 typed parameter occurrences), both
+`python3 -Bu scripts/test-term-replay.py --ports` checks 54 selected
+modules (558 theorem entries, 22,536 typed parameter occurrences), both
 checked-in examples, single and batch publication and negative controls.
 For example, Form rejects a lookup operation substituted for indexing
 evidence, a shifted offset in
@@ -169,31 +172,39 @@ and zero substituted for a branch proof in
 It also rejects changing a shared operand in just one of two successive
 [premises](../FormLang/Architecture/ServiceResidentResponsiveFirstBill.lean).
 
-With the [printer](../scripts/PortProof.form) at `79549136`, the survey
-matched **1,301 of 2,267** module inventories. It retained all 1,252 matches
-from 0.1.0, adding 49 complete inventories and 416 theorem entries. Counts
+The `CirculateChannels` and `NotifySlice` cases originally exceeded the
+524,288 parser-action limit even though their expanded proofs fit. Removing
+single-use aliases let both complete inventories pass the same checks.
+
+With the [printer](../scripts/PortProof.form) at `0638b900`, the survey
+matched **1,307 of 2,267** module inventories. It retained all 1,252 matches
+from 0.1.0, adding 55 complete inventories and 450 theorem entries. Counts
 are per compiled module: generated names can occur in several module tables.
 
 | Count | All surveyed modules | Complete matches |
 | --- | ---: | ---: |
-| Theorem entries, including private and generated | 19,237 | 8,037 |
-| Distinct theorem names | 17,182 | 7,976 |
+| Theorem entries, including private and generated | 19,237 | 8,071 |
+| Distinct theorem names | 17,182 | 8,010 |
 
-The matched entries used 429,326 typed parameter occurrences. The
-[batch publisher](../scripts/test-term-replay.py) emitted 2,124 source files
-(165,090,353 bytes); 215 use generated `let` bindings. The one-guest command
-above reported all 8,037 theorem checks in order, without a Lean installation
-inside the guest.
+The matched entries used 433,423 typed parameter occurrences. The
+[batch publisher](../scripts/test-term-replay.py) emitted 2,137 source files
+(166,371,595 bytes); 226 use generated `let` bindings. We reused the compiled
+inputs from the survey, ran the updated printer on all 1,693 extracted
+packets, and repeated the Lean comparison for every changed or newly
+accepted inventory. All 2,137 published parts passed a fresh Linux check.
 
-In a separate comparison on [Form Kernel](RESIDENT.md#linux-applications)
-at `ef27d762`, each of 2,124 `--proof-frame` outputs matched Linux byte
-for byte on KVM (320 jobs; 1,556,977,312 bytes). This is agreement on
-those inputs, not a proof of hardware correctness or equivalence between
-proof kernels.
+The one-guest command above reported all 8,071 theorem checks in order,
+without a Lean installation inside the guest. In a separate comparison on
+[Form Kernel](RESIDENT.md#linux-applications) at `ef27d762`, each published
+`--proof-frame` output matched Linux byte for byte on KVM and QEMU TCG
+(1,599,860,920 bytes in total per backend). We reused comparisons for
+1,620 byte-identical parts with matching source and frame digests, rerunning
+both backends on the remaining 517. This is agreement on these inputs, not
+a proof of hardware correctness or equivalence between proof kernels.
 
-The other 966 modules stopped at an expression budget (541), native Form
-check (313), unsupported packet or size limit (57), no theorems (24),
-reference resource limit (20), conversion budget (9) or term syntax (2).
+The other 960 modules stopped at an expression budget (541), native Form
+check (315), unsupported packet or size limit (51), no theorems (24),
+reference resource limit (20) or conversion budget (9).
 These are the **first failures per module**, not a count of false theorems.
 
 The [fixed service contract](../FormLang/Architecture/ServiceResident.lean)
