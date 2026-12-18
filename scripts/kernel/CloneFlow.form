@@ -1,0 +1,213 @@
+import Words
+
+# flow cloneCall Plan_cloneCall
+# cut cloneCall validate Plan_cloneCall_validate frame flags stack tls pt ct policy parent leader
+# cut cloneCall reserve Plan_cloneCall_reserve frame flags stack tls pt ct policy parent leader
+# cut cloneCall snapshot Plan_cloneCall_snapshot frame flags stack tls pt ct policy parent leader child old root tid
+# cut cloneCall group Plan_cloneCall_group frame flags pt ct policy parent leader child old root tid
+# cut cloneCall publish Plan_cloneCall_publish frame flags pt ct policy parent leader child old root tid
+
+# Only fork bypasses the outstanding-loan check. Both thread policies require a stack.
+def Plan_cloneCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let decode := fun (flags stack : V) =>
+    let policy := bxor flags (band flags (lit 0x1380000));
+    self (fun (parent : V) => read64 parent (lit 0x10) (fun (leader : V) =>
+      let accept := jvalidate frame flags stack z z z policy parent leader;
+      let thread := eq stack z invalid accept;
+      eq policy (lit 0x11) accept
+        (read64 leader (lit 0x30) (fun (loan : V) =>
+          eq loan z
+            (eq policy (lit 0x4111) accept
+              (eq policy (lit 0x50f00) thread (eq policy (lit 0x10f00) thread invalid)))
+            invalid))));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+    eq nr (lit 0x39) (decode (lit 0x11) z)
+      (eq nr (lit 0x3a) (decode (lit 0x4111) z)
+        (eq nr (lit 0x38)
+          (read64 frame (lit 0x48) (fun (flags : V) => read64 frame (lit 0x50) (decode flags)))
+          (ret (wrap z (lit 0x26))))))
+
+# Probe the byte below a nonzero stack and each requested TID word before reservation.
+def Plan_cloneCall_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags stack tls pt ct policy parent leader : V) : R :=
+  let z := lit 0x0;
+  let fault := ret (wrap z (lit 0xe));
+  let ceiling := lit 0x800000000000;
+  let one := lit 0x1;
+  let probe := fun (mask offset fallback : V) (k : V -> R) =>
+    eq (band flags mask) z (k fallback)
+      (read64 frame offset (fun (ptr : V) => writable ptr (lit 0x4) one
+        (fun (ok : V) => eq ok z fault (k ptr))));
+  let pointers := fun (base : V) =>
+    probe (lit 0x100000) (lit 0x58) pt (fun (p : V) =>
+      probe (lit 0x1200000) (lit 0x28) ct (fun (c : V) =>
+        jreserve frame flags stack base p c policy parent leader));
+  let checkBase := eq (band flags (lit 0x80000)) z (pointers tls)
+    (read64 frame (lit 0x38) (fun (base : V) =>
+      lt base ceiling (pointers base) (ret (wrap z (lit 0x16)))));
+  eq stack z checkBase
+    (lt stack ceiling
+      (writable (sat stack one) one one (fun (ok : V) => eq ok z fault checkBase)) fault)
+
+# Restore the old mapping before testing the child probe. Only private roots need unwind.
+def Plan_cloneCall_reserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags stack tls pt ct policy parent leader : V) : R :=
+  let z := lit 0x0;
+  let again := ret (wrap z (lit 0xb));
+  let fork := lit 0x11;
+  vacant (fun (child : V) => eq child z again
+    (read64 leader (lit 0x18) (fun (old : V) =>
+      let assign := fun (root : V) => nextTid (fun (tid : V) =>
+        eq tid z (eq policy fork (release root (fun (unused : V) => again)) again)
+          (jsnapshot frame flags stack tls pt ct policy parent leader child old root tid));
+      eq policy fork
+        (cloneSpace (fun (root : V) =>
+          let commit := assign root;
+          let abort := release root (fun (unused : V) => ret (wrap z (lit 0xe)));
+          eq root z (ret (wrap z (lit 0xc)))
+            (eq (band flags (lit 0x1000000)) z commit
+              (switchTo root (fun (a : V) => writable ct (lit 0x4) (lit 0x1) (fun (ok : V) =>
+                switchTo old (fun (b : V) => eq ok z abort commit)))))))
+        (assign old))))
+
+# Save before copying. Optional overrides follow the reset of inherited per-task state.
+def Plan_cloneCall_snapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags stack tls pt ct policy parent leader child old root tid : V) : R :=
+  let z := lit 0x0;
+  let joinGroup := jgroup frame flags pt ct policy parent leader child old root tid;
+  let clearTid := eq (band flags (lit 0x200000)) z joinGroup (put child (lit 0x80) ct joinGroup);
+  let setBase := eq (band flags (lit 0x80000)) z clearTid (put child (lit 0x50) tls clearTid);
+  let overrides := eq stack z setBase (put child (lit 0x1a0) stack setBase);
+  let clear := fun (offset : V) => put child offset z;
+  let reset := clear (lit 0x1b0) (clear (lit 0x80) (clear (lit 0x88)
+    (clear (lit 0xc8) (clear (lit 0x170) overrides))));
+  let inheritRange := fun (offset size : V) (rest : R) =>
+    copy (plus child offset) (plus parent offset) size (fun (unused : V) => rest);
+  save parent frame (fun (a : V) => zero child (lit 0x2000) (fun (b : V) =>
+    put child (lit 0x8) tid
+      (inheritRange (lit 0x50) (lit 0x10) (inheritRange (lit 0x68) (lit 0x10)
+        (inheritRange (lit 0x80) (lit 0x380) reset)))))
+
+# Threads join the leader. Both process policies inherit group state but not accounting or alarms.
+def Plan_cloneCall_group (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags pt ct policy parent leader child old root tid : V) : R :=
+  let z := lit 0x0;
+  let ready := jpublish frame flags pt ct policy parent leader child old root tid;
+  let fieldAt := put child;
+  let thread := fieldAt (lit 0x10) leader (fieldAt (lit 0xd0) z
+    (fieldAt (lit 0xd8) (lit 0x2) (fieldAt (lit 0xe0) z ready)));
+  let files := inherit (plus child (lit 0x1000)) (fun (unused : V) => ready);
+  let jobs := resetAlarm child (fun (unused : V) => fieldAt (lit 0x468) z files);
+  let fresh := fieldAt (lit 0x438) z (fieldAt (lit 0x440) z
+    (fieldAt (lit 0x448) z (fieldAt (lit 0x450) z jobs)));
+  let groupBase := fun (task : V) => plus task (lit 0x400);
+  let process := fieldAt (lit 0x10) child (fieldAt (lit 0x18) root
+    (read64 leader (lit 0x8) (fun (pid : V) => fieldAt (lit 0x20) pid
+      (copy (groupBase child) (groupBase leader) (lit 0x1c00) (fun (unused : V) => fresh)))));
+  eq policy (lit 0x11) process (eq policy (lit 0x4111) process thread)
+
+# Publish child TID before parent TID and runnable state. Vfork blocks the actual caller.
+def Plan_cloneCall_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 put32 put : V -> V -> V -> R -> R)
+    (resetAlarm inherit : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (switchTo : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (cloneSpace : (V -> R) -> R)
+    (release : V -> (V -> R) -> R) (nextTid : (V -> R) -> R)
+    (save : V -> V -> (V -> R) -> R) (self vacant : (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jreserve : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsnapshot : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jgroup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (frame flags pt ct policy parent leader child old root tid : V) : R :=
+  let z := lit 0x0;
+  let suspend := put child (lit 0x30) parent (put leader (lit 0x448) child
+    (put frame (lit 0x70) tid (put parent (lit 0x170) tid
+      (put parent z (lit 0x6) (ret (lit 0xffffffffffffefff))))));
+  let runnable := put child z (lit 0x1) (eq policy (lit 0x4111) suspend (ret tid));
+  let notify := eq pt z runnable (put32 pt z tid runnable);
+  let remote := switchTo root (fun (a : V) =>
+    put32 ct z tid (switchTo old (fun (b : V) => notify)));
+  eq (band flags (lit 0x1000000)) z notify (eq root old (put32 ct z tid notify) remote)
