@@ -1566,11 +1566,13 @@ goto after_atom
 # Infer missing application arguments before recording the global. A 9
 # is a private placeholder, not an action accepted by either kernel.
 # Resolve only variables of a domain pattern against the declared type of
-# a later, named argument. No reduction or proof search. Repeated uses,
+# a later name or typed application. No proof search. Repeated uses,
 # non-pattern parts and the complete application are checked by term.form.
 # Index each completed action by its first word. Index old declarations
 # lazily, at most once; the current one can move when holes expand.
 infer:
+[4883] = 14100000
+base = 1048577
 pc = [4887]
 [4887] = [heap]
 start = 0
@@ -1586,13 +1588,13 @@ if ch == 4 goto infer_close
 if ch != 5 goto infer_store
 infer_close:
 slot = [pc + 9999998]
-if slot < 1048581 goto invalid
+if slot < base + 4 goto invalid
 if [slot - 2] != 3 goto invalid
 slot = [slot + 9999996]
 goto infer_store
 infer_app:
 slot = [pc + 9999998]
-if slot < 1048579 goto invalid
+if slot < base + 2 goto invalid
 slot = [slot + 9999998]
 goto infer_store
 infer_sort:
@@ -1604,7 +1606,7 @@ slot = start
 if [pc + 1] != 1063 goto infer_store
 start = 0
 infer_store:
-if slot < 1048577 goto invalid
+if slot < base goto invalid
 if slot > pc goto invalid
 [pc + 10000000] = slot
 pc = pc + 2
@@ -1614,6 +1616,7 @@ goto infer_index
 # to each application index counts still missing direct arguments on its
 # left spine. Match only on named heads with explicit product types.
 infer_scan:
+if base == 140001 goto evidence_ready
 pc = [heap]
 width = 0
 infer_step:
@@ -1639,6 +1642,7 @@ width = width - 1
 goto infer_next
 infer_later:
 if app == 0 goto infer_next
+if [pc - 2] == 6 goto evidence
 val = [pc - 1]
 if [pc - 2] == 2 goto infer_global
 if [pc - 2] != 1 goto infer_update
@@ -1653,6 +1657,82 @@ spaced = 0
 val = val + val
 val = val + val
 start = [10000001 + val + val] - 2
+goto infer_spine
+
+# Use a typed application as evidence too. Collect its arguments in
+# de Bruijn order. Stop at a named head or the typed identity inserted
+# for an explicit universe instance, as in infer_peel. No search for
+# the type of a computed function, conversion, or kernel shortcut.
+evidence:
+tmp = pc - 2
+if [tmp + 10000001] != 0 goto infer_update
+[4862] = 0
+spaced = 0
+evidence_peel:
+if [tmp] != 6 goto evidence_head
+if [4885] == 0 goto invalid
+[4885] = [4885] - 1
+key = [tmp + 9999998] - 2
+if [key] != 5 goto evidence_arg
+if key < 1048583 goto invalid
+if [key - 2] != 1 goto evidence_arg
+if [key - 1] != 1 goto evidence_arg
+if [key - 4] != 3 goto evidence_arg
+key = key - 6
+goto evidence_type
+evidence_arg:
+if [4862] >= 1536 goto deep
+[4862] = [4862] + 1
+[87000 + [4862]] = tmp - 2
+tmp = key
+goto evidence_peel
+evidence_head:
+val = [tmp + 1]
+if [tmp] == 2 goto evidence_global
+if [tmp] != 1 goto infer_update
+if val > width goto invalid
+spaced = val
+key = [70000 + width - val]
+goto evidence_type
+evidence_global:
+if val == 0 goto invalid
+if val > globals goto invalid
+val = val + val
+val = val + val
+key = [10000001 + val + val] - 2
+evidence_type:
+val = [4862]
+evidence_body:
+if val == 0 goto evidence_result
+if [key] != 4 goto infer_update
+key = key - 2
+val = val - 1
+goto evidence_body
+evidence_result:
+# A scratch term, indexed just like a declaration. Its index at
+# 10140001 is above the last global row (10131079).
+[4863] = 140001
+[4864] = 524000
+tag = 0
+goto instantiate
+evidence_index:
+[4875] = pc
+[4876] = out
+[4877] = slot
+pc = 140001
+base = pc
+out = [4863]
+start = 0
+goto infer_index
+evidence_ready:
+if start != 0 goto invalid
+start = out - 2
+pc = [4875]
+out = [4876]
+slot = [4877]
+spaced = 0
+goto infer_spine
+
 infer_spine:
 # Endpoints in reverse order, so de Bruijn index j selects argument j.
 base = 1
@@ -1736,9 +1816,22 @@ if val >= base goto infer_resume
 slot = [72000 + val]
 if [slot] != 9 goto infer_resume
 if [slot + 1] != 0 goto infer_resume
-[slot + 1] = start
-[slot + 10000001] = spaced
-[slot + 14000000] = tag
+# Materialize this solution once, in the context of its use. A later
+# application can contain it as an inferred argument, or in a local
+# type. The solution bank holds no holes and never points forward.
+[4860] = key
+[4861] = start
+[4862] = 0
+[4863] = [4883]
+[4864] = 15148576
+key = start
+goto instantiate
+infer_solved:
+[slot + 1] = [4883]
+[slot + 10000001] = [4863]
+[4883] = [4863]
+key = [4860]
+start = [4861]
 app = app - 1
 if app == 0 goto infer_update
 infer_resume:
@@ -1754,12 +1847,97 @@ infer_next:
 pc = pc + 2
 goto infer_step
 
-# Copy via a disjoint staging bank below guest word 14100000. The drop
-# count for a hole is at p+14000000 (last possible cell 16097151).
-# Local types are outside their binders. Lift over them and newer binders,
-# leaving internal binders alone. Local types can themselves contain
-# inferred arguments. Reuse their already expanded spans in staging,
-# not the old placeholder, and never copy a forward reference.
+# Copy the span ending at key. With an application, substitute its
+# [4862] arguments simultaneously into the product result. When solving
+# a hole, instead drop tag matching binders (reject escaping variables).
+# In both cases lift other free variables by spaced. Only one argument
+# and one already solved subterm per span can be active at a time.
+instantiate:
+start = [key + 10000000]
+[4865] = 0
+[4866] = 0
+[4867] = 0
+[4869] = 0
+inst_step:
+if [4885] == 0 goto invalid
+[4885] = [4885] - 1
+ch = [start]
+val = [start + 1]
+if ch == 9 goto inst_hole
+if ch == 3 goto inst_open
+if ch == 4 goto inst_close
+if ch == 5 goto inst_close
+if ch != 1 goto inst_store
+if val <= [4865] goto inst_store
+if [4869] != 0 goto inst_lift
+if val <= [4865] + [4862] goto inst_arg
+if val <= [4865] + tag goto invalid
+val = val - [4862] - tag
+inst_lift:
+val = val + spaced
+goto inst_store
+inst_open:
+[4865] = [4865] + 1
+goto inst_store
+inst_close:
+if [4865] == 0 goto invalid
+[4865] = [4865] - 1
+inst_store:
+if [4863] + 2 > [4864] goto invalid
+[[4863]] = ch
+[[4863] + 1] = val
+[4863] = [4863] + 2
+inst_next:
+if start == key goto inst_end
+start = start + 2
+goto inst_step
+inst_hole:
+if [4866] != 0 goto invalid
+if val < 14100000 goto invalid
+[4866] = start
+[4867] = key
+key = [start + 10000001] - 2
+if key < val goto invalid
+if key >= [4883] goto invalid
+start = val
+goto inst_step
+inst_arg:
+[4869] = start
+[4870] = key
+[4871] = spaced
+[4872] = [4865]
+[4873] = [4866]
+[4874] = [4867]
+spaced = [4865]
+val = val - spaced
+key = [87000 + val]
+start = [key + 10000000]
+[4865] = 0
+[4866] = 0
+goto inst_step
+inst_end:
+if [4866] == 0 goto inst_return
+start = [4866]
+key = [4867]
+[4866] = 0
+goto inst_next
+inst_return:
+if [4865] != 0 goto invalid
+if [4869] == 0 goto inst_done
+start = [4869]
+key = [4870]
+spaced = [4871]
+[4865] = [4872]
+[4866] = [4873]
+[4867] = [4874]
+[4869] = 0
+goto inst_next
+inst_done:
+if [4864] == 524000 goto evidence_index
+goto infer_solved
+
+# Publish only ordinary actions via a disjoint staging bank ending
+# below 14100000. Count expanded solutions against the full frame cap.
 infer_output:
 if width != 0 goto invalid
 pc = [heap]
@@ -1770,56 +1948,24 @@ if pc == out goto infer_done
 if pc != base goto infer_atom
 [heap + 1] = slot
 infer_atom:
-tmp = [pc + 10000001]
-[pc + 10000001] = slot
 start = pc
 key = pc
-spaced = 0
-tag = 0
 if [pc] != 9 goto infer_put
-key = [pc + 1]
-if key < 1048577 goto invalid
-if key >= pc goto invalid
-spaced = tmp
-tag = [pc + 14000000]
-start = [key + 10000000]
-if key < [heap] goto infer_copy
-if start < [heap] goto invalid
-start = [start + 10000001] + 12000000
-key = [key + 10000003] + 11999998
+start = [pc + 1]
+key = [pc + 10000001] - 2
+if start < 14100000 goto invalid
 if start > key goto invalid
-if key >= slot + 12000000 goto invalid
-infer_copy:
-ch = [start]
-if ch == 9 goto invalid
-if ch == 3 goto infer_open
-if ch == 4 goto infer_end
-if ch == 5 goto infer_end
-goto infer_put
-infer_open:
-width = width + 1
-goto infer_put
-infer_end:
-if width == 0 goto invalid
-width = width - 1
+if key >= [4883] goto invalid
 infer_put:
 if slot >= 1048577 + budget + budget goto invalid
-val = [start + 1]
-if [start] != 1 goto infer_write
-if val <= width goto infer_write
-# Do not let an argument local to the matched function type escape.
-if val <= width + tag goto invalid
-val = val - tag + spaced
-infer_write:
 [slot + 12000000] = [start]
-[slot + 12000001] = val
+[slot + 12000001] = [start + 1]
 slot = slot + 2
 if start == key goto infer_moved
 start = start + 2
 n = n + 1
-goto infer_copy
+goto infer_put
 infer_moved:
-if width != 0 goto invalid
 pc = pc + 2
 goto infer_emit
 infer_done:
