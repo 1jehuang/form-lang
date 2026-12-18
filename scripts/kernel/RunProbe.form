@@ -1,0 +1,133 @@
+system
+# Linux x86-64, 4 KiB pages. Only a few pages of the reservation are used.
+const SIZE 12582912
+const PRIVATE_ANON_NORESERVE 0x4022
+const ENOMEM_NEG 0xfffffffffffffff4
+space scratch 16
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+# Four arguments plus fd=-1 and offset=0 for anonymous mmap.
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine mov $-1, %r8
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+# Two groups four MiB apart. Back slots 0,1,257,510,511,512 only.
+# Phase 0 seeds, 1 checks inheritance, 2 checks discard of [1,511)
+# and writes child values, 3 checks those writes, 4 checks the parent. Leave 509 and 513
+# untouched until after discard or until the parent resumes.
+proc islands first phase
+local base i off p expected r
+base = first
+group:
+i = 0
+slot:
+off = i * 4096
+p = base + off
+expected = p
+if phase == 3 goto changed
+if i == 509 goto fresh
+if i == 513 goto fresh
+if phase == 0 goto seed
+if phase != 2 goto check
+if i == 0 goto check
+if i >= 511 goto check
+goto zero
+fresh:
+if phase == 0 goto advance
+if phase == 1 goto advance
+zero:
+expected = 0
+goto check
+changed:
+expected = p + 17
+check:
+r = load64 p
+if r != expected goto fail
+if phase != 2 goto advance
+expected = p + 17
+seed:
+store64 p expected
+advance:
+i = i + 1
+if i != 2 goto next
+i = 257
+next:
+if i != 258 goto visit
+i = 509
+visit:
+if i <= 513 goto slot
+if base != first goto ok
+base = first + 4194304
+goto group
+ok:
+return 0
+fail:
+return 1
+end
+
+proc probe
+local base first second start hole pid buf r
+base = call raw 9 0 SIZE 3 PRIVATE_ANON_NORESERVE
+if base >= 0xfffffffffffff001 goto fail
+first = base + 2097151
+first = first & 0xffffffffffe00000
+second = first + 4194304
+r = call islands first 0
+if r != 0 goto fail
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto fail
+buf = addr scratch
+store32 buf 1
+r = call raw 61 pid buf 0 0
+if r != pid goto fail
+r = load32 buf
+if r != 0 goto fail
+r = call islands first 4
+if r != 0 goto fail
+# Untouched fifth table. No assumption about partial discard on error.
+start = first + 8388608
+hole = start + 1048576
+r = call raw 11 hole 4096 0 0
+if r != 0 goto fail
+r = call raw 28 start 2097152 4 0
+if r != ENOMEM_NEG goto fail
+r = call raw 11 base SIZE 0 0
+if r != 0 goto fail
+# Little-endian "FORM RUN PASS\n".
+store64 buf 0x4e5552204d524f46
+store64 buf 0x0a5353415020 8
+r = call raw 1 1 buf 14 0
+if r != 14 goto fail
+return 0
+child:
+r = call islands first 1
+if r != 0 goto fail
+start = first + 4096
+r = call raw 28 start 2088960 4 0
+if r != 0 goto fail
+start = second + 4096
+r = call raw 28 start 2088960 4 0
+if r != 0 goto fail
+r = call islands first 2
+if r != 0 goto fail
+r = call islands first 3
+if r != 0 goto fail
+return 0
+fail:
+return 1
+end
