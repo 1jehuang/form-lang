@@ -153,6 +153,7 @@ private structure Context where
   args : Array Dependency := #[]
   ids : Std.HashMap Expr Nat := {}
   remaining : Nat := 65536
+  extraBeta : Nat := 0
 
 private abbrev Choices := Std.HashSet Expr
 
@@ -305,13 +306,17 @@ private def reduceCase? (env : Environment) (e : Expr)
 -- Seek only a bounded constructor head, never a general WHNF. Split the
 -- remaining allowance between the scrutinee and its branch. Only unfold
 -- small natural literals into zero/succ for pattern matching.
-private def expose? (env : Environment) (e : Expr) (fuel : Nat) :
+private def expose? (env : Environment) (extraBeta : Nat) (e : Expr) (fuel : Nat) :
     Option (ConstructorVal × Array Expr) := do
   let fuel+1 := fuel | none
   let t := e.consumeMData.headBeta
+  -- Iota can expose another lambda applied to a field. Charge each
+  -- additional head reduction against the same constructor search.
+  if extraBeta > 0 && t.isHeadBetaTarget then
+    return ← expose? env (extraBeta-1) t fuel
   let head := t.getAppFn
   if let .letE _ _ v b _ := head then
-    return ← expose? env (mkAppN (b.instantiate1 v) t.getAppArgs) fuel
+    return ← expose? env extraBeta (mkAppN (b.instantiate1 v) t.getAppArgs) fuel
   if head.isLit || head.isConstOf ``OfNat.ofNat then
     let n ← smallNat? env t
     guard (n ≤ 64)
@@ -321,19 +326,20 @@ private def expose? (env : Environment) (e : Expr) (fuel : Nat) :
     if let some (.ctorInfo c) := env.find? name then
       guard (!c.isUnsafe && t.getAppNumArgs == c.numParams + c.numFields)
       return (c, t.getAppArgs)
-    if let some b := compareLit? env t then return ← expose? env b fuel
-    if let some body := delta? env head then return ← expose? env (mkAppN body t.getAppArgs) fuel
-  let step ← reduceCase? env t fun s => expose? env s (fuel/2)
-  expose? env step (fuel/2)
+    if let some b := compareLit? env t then return ← expose? env extraBeta b fuel
+    if let some body := delta? env head then return ← expose? env extraBeta (mkAppN body t.getAppArgs) fuel
+  let step ← reduceCase? env t fun s => expose? env extraBeta s (fuel/2)
+  expose? env extraBeta step (fuel/2)
 
-private def constructor? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) := do
+private def constructor? (env : Environment) (e : Expr) (extraBeta : Nat := 0) :
+    Option (ConstructorVal × Array Expr) := do
   if let some c := rawCtor? env ((compareLit? env e).getD e) then return c
   -- Each nested case halves the remaining allowance; allow up to seven
   -- such splits through record and decision projections.
-  expose? env e 254
+  expose? env extraBeta e 254
 
-private def compute? (env : Environment) (e : Expr) : Option Expr := do
-  return (← reduceCase? env e (constructor? env)).headBeta
+private def compute? (env : Environment) (e : Expr) (extraBeta : Nat) : Option Expr := do
+  return (← reduceCase? env e (fun obj => constructor? env obj extraBeta)).headBeta
 
 -- To express the branch types of a dependent elimination, specialize the
 -- recursor to its parameters and motives only. Its cases and major premise
@@ -349,6 +355,29 @@ private def bindPrefix (scope : Array Expr) (e : Expr) : Expr × Array Expr := I
     else fn := fn.lowerLooseBVars 1 1
   return (fn, args.reverse)
 
+-- Cap the number of successors introduced for a single symbolic sum.
+private def offsetLimit := 32
+
+-- For an all-Nat data telescope keep the variable coordinates generic,
+-- even when the known offset comes last (as in add_assoc n m 1).
+-- Never replace a whole lemma application by a proof of the target.
+private def offsetLemma? (env : Environment) (type : Expr) (e : Expr) :
+    Option (Expr × Array Expr × Expr × Array Expr) := do
+  let args := e.getAppArgs
+  guard (args.size ≥ 2 && args.size ≤ 8 && !e.appArg!.hasLooseBVars)
+  let k ← smallNat? env e.appArg!
+  guard (k ≤ offsetLimit)
+  let mut t := type
+  for _ in [:args.size] do
+    guard (t.isForall && t.bindingDomain!.isConstOf ``Nat)
+    t := t.bindingBody!
+  let xs := args.pop
+  let vars := xs.mapIdx (fun i _ => mkBVar (xs.size-1-i))
+  let body := mkApp (mkAppN e.getAppFn vars) e.appArg!
+  let f := xs.foldr (fun _ b => mkLambda `arg .default (mkConst ``Nat) b) body
+  let ty ← (Kernel.check env {} f).toOption
+  return (f, #[], ty, xs)
+
 -- Some theorems interleave data (class instances, indices) with proof
 -- premises. Lambda-lift across the proofs instead of specializing them.
 -- At least one actual argument remains and every possible proof is kept.
@@ -356,6 +385,7 @@ private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) 
     Option (Expr × Array Expr × Expr × Array Expr) := do
   let .const name us := e.getAppFn | none
   let some (.thmInfo t) := env.find? name | none
+  if let some op := offsetLemma? env t.type e then return op
   let (outer, xs) := locals scope
   let mut ctx := outer
   let mut type := t.type.instantiateLevelParams t.levelParams us
@@ -592,10 +622,11 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
       if let some x := listStep? env e then return ← visit scope x
       if let some k := smallNat? env e then return ← visit #[] (mkRawNatLit k)
       if e.isAppOfArity ``Nat.add 2 then
-        match smallNat? env e.appArg! with
-        | some 0 => return ← visit scope e.appFn!.appArg!
-        | some 1 => return ← visit scope (mkApp (mkConst ``Nat.succ) e.appFn!.appArg!)
-        | _ => pure ()
+        if let some k := smallNat? env e.appArg! then
+          if k ≤ offsetLimit then
+            let mut t := e.appFn!.appArg!
+            for _ in [:k] do t := mkApp (mkConst ``Nat.succ) t
+            return ← visit scope t
     else
       if let some d := delta? env head then
         if let some x := literalDecision? env e then return ← visit #[] x
@@ -605,7 +636,7 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
       if let some (fn, args, type, rest) := specializeData? env scope e then
         let f ← param fn type s!"lemma:{token head.constName!.toString}"
         return mkAppN (mkAppN f args) (← rest.mapM (visit scope))
-  if let some x := compute? env e then return ← visit scope x
+  if let some x := compute? env e (← get).extraBeta then return ← visit scope x
   if e.isHeadBetaTarget then return ← visit scope e.headBeta
   if let .const n _ := head then
     if let some (.recInfo r) := env.find? n then
@@ -710,7 +741,8 @@ private def reopen (ctx : LocalContext) (e : Expr) : LocalContext × Expr := Id.
       fresh := fresh.push (mkFVar id)
   return (out, e.replaceFVars old fresh)
 
-private def needed (env : Environment) (r : Root) (unfolds : Choices) : List Expr := Id.run do
+-- None: no mismatch. Some []: mismatch with no further definition to try.
+private def needed (env : Environment) (r : Root) (unfolds : Choices) : Option (List Expr) := Id.run do
   let rec inspect (fuel : Nat) (ex : Kernel.Exception) : List Expr := match ex with
     | .appTypeMismatch _ ctx app fn arg =>
       let ty := (Kernel.whnf env ctx fn).toOption.getD fn
@@ -742,14 +774,14 @@ private def needed (env : Environment) (r : Root) (unfolds : Choices) : List Exp
     | _ => []
   let mut ctx : LocalContext := {}
   for d in r.args, i in [:r.args.size] do
-    if let .error ex := Kernel.check env ctx d.domain then return inspect 16 ex
+    if let .error ex := Kernel.check env ctx d.domain then return some (inspect 16 ex)
     ctx := ctx.mkLocalDecl (varId i) `d d.domain
-  if let .error ex := Kernel.check env ctx r.goal then return inspect 16 ex
+  if let .error ex := Kernel.check env ctx r.goal then return some (inspect 16 ex)
   match Kernel.check env ctx r.proof with
-  | .error ex => return inspect 16 ex
+  | .error ex => return some (inspect 16 ex)
   | .ok ty =>
-    if let .ok true := Kernel.isDefEq env ctx ty r.goal then return []
-    return heads env ctx r.args ty r.goal
+    if let .ok true := Kernel.isDefEq env ctx ty r.goal then return none
+    return some (heads env ctx r.args ty r.goal)
 
 private partial def packet (e : Expr) : Except String String := do
   match e with
@@ -768,19 +800,30 @@ private def encode (env : Environment) (t : TheoremVal) (i : Nat) : Except Strin
   let subst := fun (e : Expr) => e.instantiateLevelParams t.levelParams (names.map Level.param)
   let t := {t with type := subst t.type, value := subst t.value, levelParams := names}
   let mut unfolds : Choices := {}
+  let mut extraBeta := 0
   for _ in [:40] do
-    let (goal, st) ← translate env t.name unfolds #[] t.type {}
+    let (goal, st) ← translate env t.name unfolds #[] t.type { extraBeta }
     let (proof, st) ← translate env t.name unfolds #[] t.value st
     let r : Root := ⟨t, st.args, goal, proof, ""⟩
-    let ds := needed env r unfolds
-    if ds.all (unfolds.contains ·) then
-      let last := String.ofList (t.name.toString.toList.reverse.takeWhile
-        (fun c => c.toNat < 128 && c.isAlphanum)).reverse
-      let ident := s!"T{i}_" ++ (last.take 32).toString
-      let mut text := s!"theorem {ident} {token t.name.toString} {st.args.size}\n"
-      for dep in st.args do text := text ++ s!"dep {dep.description} {← packet dep.domain}\n"
-      return { r with text := text ++ s!"target {← packet goal}\nproof {← packet proof}\nend\n" }
-    for d in ds do unfolds := unfolds.insert d
+    if let some ds := needed env r unfolds then
+      if ds.any (!unfolds.contains ·) then
+        for d in ds do unfolds := unfolds.insert d
+        continue
+      -- A stuck elimination can need more than one head beta step. Only
+      -- look further on a mismatch, not in an already valid telescope:
+      -- eager reduction can expand a compact recursive proof enormously.
+      -- This spends one of the same 40 attempts and keeps prior choices.
+      if extraBeta == 0 then
+        extraBeta := 3
+        continue
+    -- Extraction is structural. Even if the search got stuck, acceptance
+    -- still requires a native verdict, exact replay and specialization.
+    let last := String.ofList (t.name.toString.toList.reverse.takeWhile
+      (fun c => c.toNat < 128 && c.isAlphanum)).reverse
+    let ident := s!"T{i}_" ++ (last.take 32).toString
+    let mut text := s!"theorem {ident} {token t.name.toString} {st.args.size}\n"
+    for dep in st.args do text := text ++ s!"dep {dep.description} {← packet dep.domain}\n"
+    return { r with text := text ++ s!"target {← packet goal}\nproof {← packet proof}\nend\n" }
   throw "conversion budget"
 
 -- Compare the *open* translated syntax, including the actual witness and

@@ -214,6 +214,11 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentSubmitDecode',
               'FormLang.Architecture.ServiceResidentEnrollDecode',
               'FormLang.Architecture.ServiceResidentEchoDecode',
+              # Nested eliminations need another head step, but eagerly
+              # taking it also exhausts the budget for RosterCover.
+              'FormLang.Architecture.ServiceResidentHelloSegments',
+              'FormLang.Architecture.ServiceResidentAdvancePath',
+              'FormLang.Architecture.ServiceResidentRosterCover',
               'FormLang.Architecture.ServiceResidentRosterContinuity',
               'FormLang.Architecture.ServiceResidentAdvanceWindow',
               'FormLang.Architecture.ServiceResidentFulfillDelivery',
@@ -531,7 +536,7 @@ def ports(work, args):
             stage.rename(destination)
     elif not sweep:
         migration_controls(work, env)
-        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index and changed proofs')
+        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index, shifted offset and changed proofs')
     else:
         print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
