@@ -220,6 +220,9 @@ escape a simple equality check.
 
 ## Remaining boundary
 
+See the [verification map](XPS-VERIFICATION.md) for the next proof,
+separate OS and EFI contracts, and where to stop before physical testing.
+
 The next software gap is to show that the **linked x86 scan loops and
 failure paths** implement the guarded trace and buffer rules. Byte equality
 is not that proof. Table validation, CRC and formatting loops, actual
