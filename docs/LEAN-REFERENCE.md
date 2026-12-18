@@ -65,7 +65,28 @@ cmp "$out/agenda/Part000000.form" FormLang/ResidentAgenda.form
 Use a **new** output directory in an existing, stable private parent. The
 driver builds the selected module and checks every part before publishing
 the Form sources together. It refuses an existing destination or a partial
-inventory. Larger modules can produce multiple `Part*.form` files.
+inventory. The number in each `Part*.form` filename is the zero-based
+index of its first theorem, **not** the part number. For example:
+
+```sh
+out=$(mktemp -d)
+python3 -Bu scripts/test-term-replay.py --port FormLang.Architecture.ServiceResidentEnrollDecode "$out/enroll"
+for src in "$out/enroll"/Part*.form; do ./form --check "$src" || exit 1; done
+```
+
+At `16b5dfa0` this produced `Part000000.form` (58 theorems) and
+`Part000058.form` (25), with 1,927 typed parameter occurrences in all.
+One example in the second part is [`decode_width`](../FormLang/Architecture/ServiceResidentEnrollDecode.lean):
+if decoding succeeds, the instruction consumes at least one byte, at most
+12 and no more than the input length. The two proof frames totaled
+1,263,376 bytes and matched byte for byte on Linux and under both
+[Form Kernel backends](RESIDENT.md#linux-applications). After building the
+launcher, run the same checks in a disposable guest without Lean:
+
+```sh
+.lake/serverless/form-kernel --file /form ./form --tree /proofs "$out/enroll" \
+  -- /bin/sh -ec 'for p in /proofs/Part*.form; do /form --check "$p"; done'
+```
 
 What a successful port means:
 
@@ -76,7 +97,10 @@ What a successful port means:
    can include constants, literals, projections and specialized eliminators.
    It can expose definitions, reduce constructor cases, list operations
    and literal decisions, and specialize data arguments while retaining
-   proof premises. It does not replay tactics or port all implementations.
+   proof premises. For example, it can specialize a trailing offset
+   `k` from 0 to 32 in a lemma applied to two to eight natural numbers,
+   leaving the other coordinates generic. It can then reduce `n + k` to
+   `k` successors of `n`. It does not replay tactics or port all implementations.
 2. [PortProof.form](../scripts/PortProof.form) turns the PF1 packet into
    ordinary Form declarations. [The driver](../scripts/test-term-replay.py)
    groups complete declarations into parts and calls the installed compiler's
@@ -89,27 +113,40 @@ What a successful port means:
    This last step requires the trusted source environment. A standalone
    Form check alone cannot establish the connection to that environment.
 
-Use `python3 -Bu scripts/test-term-replay.py --ports` for selected complete
-modules, byte-for-byte regeneration and negative controls. For example,
+`python3 -Bu scripts/test-term-replay.py --ports` checks 26 selected
+modules (365 theorems at `16b5dfa0`), byte-for-byte regeneration of both
+checked-in examples and negative controls. For example,
 replacing the lawful indexing witness with the lookup operation still
 produces syntactically valid source, but Form rejects `M_T1_atIndex`.
+In [`Burst.unroll`](../FormLang/Architecture/ServiceResidentBurstLine.lean),
+incrementing a cancellation argument also leaves a well-formed natural
+number, but the resulting proof fails type checking.
+
 `--sweep` reports successes **and refusals** for tracked
 `FormLang/Architecture/ServiceResident*.lean` files; it does not publish
 sources. A successful sweep exit means the survey finished, not that every
 module passed.
 
-At `e737cdef` the sweep matched **494 of 2,267** inventories (2,252 theorems,
-71,987 typed parameter occurrences), including all 411 matches at `372c8499`.
-The other 1,773 stopped at an expression budget (806), native Form check
-(604), conversion budget (251), packet limit or unsupported form (86), no
-theorem declarations (24) or reference resource limit (2). These are first
+At `16b5dfa0` the sweep matched **547 of 2,267** inventories (2,997
+theorems, 93,281 typed parameter occurrences). It retained all 494
+matches at `e737cdef` and added 53 modules containing 745 theorems.
+This compares complete theorem inventories, not identical generalized
+interfaces: `PacketResult` and `WeaveTimeout` each gained one parameter.
+
+The other 1,720 stopped at an expression budget (859), native Form check
+(481), conversion budget (253), packet limit or unsupported form (99), no
+theorem declarations (24) or reference resource limit (4). These are first
 failures per module, not counts of false theorems.
 
 Extraction admits up to four universes and 1,024 dependencies per
 theorem, 40 conversion attempts and 65,536 expression visits per attempt.
 The bundle has an 8 MiB input limit, 128 KiB per generated source and 16 MiB
-framed output limit. Both kernels still enforce their own limits. This is
-**not** a general Lean importer or proof of language inclusion.
+framed output limit. Both kernels still enforce their own limits. For
+example, [AbortBudget](../FormLang/Architecture/ServiceResidentAbortBudget.lean)
+builds in Lean, but its translation failed Form type checking and `--port`
+left no output directory. There are also [differences in universe
+conversion](FORM-KERNEL.md#native-term-extensions). This is **not** a
+general Lean importer or proof of language inclusion.
 
 ## Costs and refinement
 

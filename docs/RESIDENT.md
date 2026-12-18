@@ -123,9 +123,23 @@ The KVM guest returned the same proof frames as Linux (49,000 bytes for
 `XpsTiming`, 206,504 for `ResidentAgenda`). With an incorrect indexing
 witness the guest rejected the proof and preserved the last good frame.
 
+Both TCG and KVM also returned the same 1,345,320-byte proof frame as
+Linux for [the kernel's own page code](../scripts/kernel/Pages.form).
+The test changes publication to keep the borrowed tag instead of the file
+tag. On both backends Form rejected `pgPublishedFields` and left the
+previous frame intact.
+
 Jcode imports/exports disposable memories and runs a real shell tool to
 compile, link and execute a Form program. The [two-turn provider](../scripts/kernel/ToolService.form)
 is a deterministic loopback fixture, **not** model inference or a remote API.
+It sends the final reply only after the shell reports a successful build
+and the expected [probe](../scripts/kernel/Probe.form) output. The test
+also changes that output and checks that no reply is accepted. To run
+just this case with KVM and an installed `~/.local/bin/jcode`:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormApplications.test_jcode_tool)
+```
 
 The [dispatch compiler](FORM-LANGUAGE.md#dispatch-by-numeric-key) produces a
 bounded 512-entry lookup and a logical classifier from the same declaration.
