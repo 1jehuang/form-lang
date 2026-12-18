@@ -1041,15 +1041,30 @@ private partial def packet (e : Expr) : Except String String := do
 
 -- The first pass preserves compact, already accepted interfaces. Only a
 -- failed conversion search justifies restarting with premise alignment.
-private def search (env : Environment) (t : TheoremVal) (align : Bool) (compact : Bool := false) :
+private def search (env : Environment) (t : TheoremVal) (align : Bool) :
     Except String (Root × Bool) := do
   let mut unfolds : Choices := {}
   let mut extraBeta := 0
   let mut spines := false
+  let mut compact := false
   let mut proposals : Proposals := {}
-  for _ in [:40] do
-    let (goal, st) ← translate env t.name unfolds #[] 0 t.type { extraBeta, proposals, align, spines, compact }
-    let (proof, st) ← translate env t.name unfolds #[] 0 t.value st
+  let attempts := 40
+  for i in [:attempts] do
+    let attempt : Except String (Expr × Expr × Context) := do
+      let (goal, st) ← translate env t.name unfolds #[] 0 t.type { extraBeta, proposals, align, spines, compact }
+      let (proof, st) ← translate env t.name unfolds #[] 0 t.value st
+      return (goal, proof, st)
+    -- Existing aligned interfaces can already fit after the unaligned pass
+    -- runs out. Change data representation only if alignment itself fails.
+    -- Recompute unfolding choices, not the attempt or proposal allowance.
+    if let .error "expression budget" := attempt then
+      if align && !compact && i+1 < attempts then
+        compact := true
+        unfolds := {}
+        extraBeta := 0
+        spines := false
+        continue
+    let (goal, proof, st) ← attempt
     proposals := st.proposals
     let r : Root := ⟨t, st.args, goal, proof, ""⟩
     if let some ds := needed env r unfolds align then
@@ -1084,10 +1099,7 @@ private def encode (env : Environment) (t : TheoremVal) (i : Nat) : Except Strin
   let t := {t with type := subst t.type, value := subst t.value, levelParams := names}
   let r ← match search env t false with
     | .ok (r, true) => pure r
-    -- Spend the same aligned retry on compact data only if the first pass
-    -- ran out of visits. Ordinary conversion retries keep their interfaces.
-    | .error "expression budget" => (search env t true (compact := true)).map Prod.fst
-    | .ok (_, false) | .error "conversion budget" =>
+    | .ok (_, false) | .error "conversion budget" | .error "expression budget" =>
       (search env t true).map Prod.fst
     | .error err => throw err
   -- Extraction is structural. Even if the search got stuck, acceptance
