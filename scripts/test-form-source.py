@@ -88,6 +88,9 @@ def architecture_cases(tmp):
     pin = digest(pinned)
     assembly = case(imported, pinned, pin=pin)
     case(callee, pinned, name='B', pin=pin)
+    assert case(imported, pinned, pin=pin + ' A B') == assembly
+    for plan in (' B A', ' A', ' A B C', ' A A', ' A B '):
+        case(imported, pinned, pin=pin + plan, reject=True)
     case(imported, partial, pin=digest(partial), reject=True)
     for bad in ('0' * 64, pin.upper(), pin[:-1]):
         case(imported, pinned, pin=bad, reject=True)
@@ -98,11 +101,14 @@ def architecture_cases(tmp):
     assert case(imported, profile) == assembly
     case(imported, pinned, pin=pin, reject=True)
 
-    machine = 'machine .text\nmachine raw:\nmachine ret\n'
+    machine = 'machine .text\nmachine fk_1_raw:\nmachine ret\n'
     raw = header + machine + 'proc wrap x\ncall raw x\nreturn x\nend\n'
     trusted = start + 'trust raw 1\nproc wrap 1 rwadm raw\n'
     bound = trusted.replace('A -', 'A ' + digest(f'A\0{raw}\0'))
     case(raw, bound, pin=digest(bound))
+    for wrong in ('fk_0_raw', 'fk_1_other', 'raw'):
+        mismatch = raw.replace('fk_1_raw', wrong)
+        case(mismatch, trusted.replace('A -', 'A ' + digest(f'A\0{mismatch}\0')), reject=True)
     without = raw.replace(machine, '')
     case(without, trusted.replace('A -', 'A ' + digest(f'A\0{without}\0')), reject=True)
     case(raw, trusted, reject=True)
