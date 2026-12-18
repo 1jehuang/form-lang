@@ -450,11 +450,32 @@ private def proofHead (env : Environment) (info : ConstantInfo) (align : Bool) :
   while t.isForall do t := t.bindingBody!
   return t.isProp
 
+-- In a projection law such as nsm_get n cost resource, fixing n and cost
+-- loses the constructor needed to compute the resource case. Instead keep
+-- n as the argument. The caller has checked every earlier domain is data;
+-- the final index must itself be a nullary constructor of a non-Prop type.
+private def indexedLemma? (env : Environment) (type e : Expr) (args : Array Expr) :
+    Option (Expr × Array Expr × Expr × Array Expr) := do
+  guard (args.size ≥ 2 && args.size ≤ 8 && args[0]!.isBVar && type.isForall &&
+    type.bindingDomain!.isConstOf ``Nat)
+  let fixed := args.extract 1 args.size
+  guard (fixed.all (!·.hasLooseBVars))
+  let (ctor, _) ← rawCtor? env e.appArg!
+  guard (ctor.numParams == 0 && ctor.numFields == 0)
+  let some (.inductInfo ind) := env.find? ctor.induct | none
+  let .sort u := ind.type | none
+  guard u.isNeverZero
+  let body := mkAppN (mkApp e.getAppFn (mkBVar 0)) fixed
+  let fn := mkLambda `n .default (mkConst ``Nat) body
+  let ty ← (Kernel.check env {} fn).toOption
+  return (fn, #[], ty, #[args[0]!])
+
 -- Some introductions interleave data (class instances, indices) with proof
 -- premises. Lambda-lift across the proofs instead of specializing them.
 -- At least one actual argument remains and every possible proof is kept.
-private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) (align spines : Bool) :
+private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) (s : Context) :
     Option (Expr × Array Expr × Expr × Array Expr) := do
+  let align := s.align
   let .const name us := e.getAppFn | none
   let t ← env.find? name
   guard (proofHead env t align)
@@ -497,7 +518,9 @@ private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) 
   -- Fix only the last coordinate of a data telescope. If earlier
   -- arguments include proofs, align their domains with the actual data.
   if ps.isEmpty then
-    if let some op := offsetLemma? env signature e align spines then return op
+    if let some op := offsetLemma? env signature e align s.spines then return op
+    if s.compact && cut.1 + 1 == args.size then
+      if let some op := indexedLemma? env signature e args then return op
   let (n, count) := cut
   guard (n != 0)
   let rest := args.extract n args.size
@@ -842,7 +865,7 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
               return ← visit scope x
           return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
         return ← visit scope (mkAppN d e.getAppArgs).headBeta
-      if let some (fn, args, type, rest) := specializeData? env scope e (← get).align (← get).spines then
+      if let some (fn, args, type, rest) := specializeData? env scope e (← get) then
         let type ← alignPremises env scope fn type args rest
         let f ← param fn type s!"lemma:{token head.constName!.toString}"
         return mkAppN (mkAppN f args) (← rest.mapM (visit scope))
@@ -1031,7 +1054,11 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) (compact 
     let r : Root := ⟨t, st.args, goal, proof, ""⟩
     if let some ds := needed env r unfolds align then
       if ds.any (!unfolds.contains ·) then
-        for d in ds do unfolds := unfolds.insert d
+        -- A projection can compute to a sum. Try that definition before
+        -- expanding every small offset on the other side of the mismatch.
+        let first := if compact then ds.filter (!·.isConstOf ``Nat.add) else ds
+        let next := if first.any (!unfolds.contains ·) then first else ds
+        for d in next do unfolds := unfolds.insert d
         continue
       -- A stuck elimination can need more than one head beta step. Only
       -- look further on a mismatch, not in an already valid telescope:
