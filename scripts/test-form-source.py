@@ -548,8 +548,7 @@ theorem shadow (A : Type) (F : A -> Prop) (x : A) (e : F x) (x : A) (P : Prop) (
     explicit = explicit.replace('(e : F x) (x : A)', '(e : F x) (unused : A)').replace('f _ e', 'f x e')
     assert native(inferred, '--proof-frame') == native(explicit, '--proof-frame')
     for bad in ('def bad (A : Type) {x : A} : A := x',
-                'theorem bad (P : Prop) : P -> P := keep _',
-                'theorem bad (P : Prop) (e : P) : P := keep _ (keep P e)'):
+                'theorem bad (P : Prop) : P -> P := keep _'):
         native(inferred + bad, '--proof-frame', error='invalid term syntax')
     for bad in ('{}', '{A : Type)'):
         native(inferred + f'def bad {bad} (x : A) : A := x', '--proof-frame', error='expected Sys program')
@@ -565,6 +564,18 @@ theorem twice (A : Type) (x y : A) (h : Rel x y) (P : Prop) : Rel x y := have k 
         expanded = expanded.replace('Rel ' + var, 'Rel A ' + var)
     expanded = expanded.replace('invert h', 'invert A x y h').replace('invert k', 'invert A y x k')
     assert native(rel, '--proof-frame') == native(expanded, '--proof-frame')
+    double = rel + 'theorem chain (A : Type) (x y : A) (h : Rel x y) : Rel x y := invert (invert h)'
+    assert native(double, '--proof-frame') == native(double.replace(
+        'invert (invert h)', '@invert A y x (@invert A x y h)'), '--proof-frame')
+    nested = """theorem nested (P : Prop) (e : P) : P := keep _ (keep P e)
+def twiceUid (A : Type) (x : A) : A := uid.{1} (uid.{1} x)
+def dep (A : Type) (P : A -> Type) (f : forall (a : A), P a) (x y : A) : P x := uid.{1} (f x)
+"""
+    spelled = nested.replace('keep _', 'keep P').replace(
+        'uid.{1} (uid.{1} x)', '@uid.{1} A (@uid.{1} A x)').replace(
+        'uid.{1} (f x)', '@uid.{1} (P x) (f x)')
+    assert native(inferred + nested, '--proof-frame') == native(inferred + spelled, '--proof-frame')
+    native(inferred + nested.replace('P x :=', 'P y :='), '--proof-frame', error='dep failed type checking')
 
     wrap = 'def wrap {A B : Type} (f : A -> B) (x : A) : B := f x\n'
     first = 'def first {A : Type} (f : forall (B : Type), B -> A) (x : A) : A := f A x\n'
@@ -579,6 +590,8 @@ def firstUse (C : Type) (f : forall (T : Type), T -> C) (x : C) : C := first f x
     for escape in (first + 'def escape (C : Type) (f : forall (T : Type), T -> T) (x : C) : C := first f x',
                    wrap + 'def escape (A : Type) (f : forall (a : A), forall (P : A -> Type), P a) (x : A) : A := wrap f x'):
         native(escape, '--proof-frame', error='invalid term syntax')
+    native(first + 'def escape (C : Type) (g : C -> forall (T : Type), T -> T) (x : C) : C := first (g x) x',
+           '--proof-frame', error='invalid term syntax')
 
     implicit_uid = 'def uid {A : Sort{u}} (x : A) : A := x\n'
     (tmp/'Implicit.form').write_text(implicit_uid)
@@ -632,6 +645,13 @@ theorem both (P Q : Prop) (f : P → Q) (g : Q → P) : P ↔ Q := @Iff.intro P 
     for line in connectives.splitlines():
         assert converted.count(' '.join(line.split()[:2]) + ' ') == 1, line
     check(converted)
+    ordinary = connectives.replace('@And.intro Q P', 'And.intro').replace(
+        '@And.right P Q', 'And.right').replace('@And.left P Q', 'And.left').replace(
+        '@And.left Q R', 'And.left').replace('@And.right P (Q ∧ R)', 'And.right').replace(
+        '@True.intro', 'True.intro')
+    for head in ('Iff.mp', 'Iff.mpr', 'Iff.intro'):
+        ordinary = ordinary.replace(f'@{head} P Q', head)
+    assert native(native(ordinary, '--port').decode(), '--proof-frame') == native(converted, '--proof-frame')
     native(connectives.replace('@And.right', '@And.left'), '--port', error='swap failed type checking')
     native(connectives.replace('P ∨ Q', 'P ∨'), '--port', error='invalid term syntax')
 
@@ -678,7 +698,10 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
     permissions = (kernel/'Permissions.form').read_text()
     native(permissions, '--proof-frame')
     for extra in ('6', '7', '6; 7'):
-        native(permissions.replace('; 5\n', f'; 5; {extra}\n', 1), '--proof-frame',
+        widened = permissions.replace('; 5\n', f'; 5; {extra}\n', 1)
+        native(widened, '--proof-frame', error='invalid or excessive structured proof script')
+        keys = extra.replace(';', '')
+        native(widened.replace('| 4 5 =>', f'| 4 5 {keys} =>'), '--proof-frame',
                error='PermSafe failed type checking')
 
     scoped = ('namespace Kernel.Frame\nsection Fields\n/-- endpoint equality -/\n'
@@ -1052,6 +1075,14 @@ inductive Trail : Count -> Prop where
     (tmp/'Modes.form').write_text(pol)
     check('import Modes\ntheorem top : Modes 63 := Modes_63', imported=5)
     check(pol + 'theorem miss : Modes 62 := Modes_63', 'miss failed type checking')
+    grouped = ('theorem group (f : forall (x : Modes_Key), Modes x) '
+               '(n : Modes_Key) (h : Modes n) : Modes n := '
+               'by finite_cases h using Modes (Modes) with | 0 3 => f ? | 63 => f 63')
+    direct = grouped.split('by finite_cases')[0] + 'h Modes (f 0) (f 3) (f 63)'
+    assert native('import Modes\n' + grouped, '--proof-frame') == native(pol + direct, '--proof-frame')
+    for keys in ('0 2', '0', '3 0', '0 03'):
+        native('import Modes\n' + grouped.replace('0 3 =>', keys + ' =>'), '--proof-frame', error=script_error)
+    native(pol + grouped.replace('f ?', 'f 0'), '--proof-frame', error='group failed type checking')
     for keys in ('3; 2', '0; 0', '1;', '01', '64', '2; 3x', ';', '1;;2',
                  ';'.join(map(str, range(17)))):
         native(f'policy Modes where {keys}\n' + access, '--assembly',
