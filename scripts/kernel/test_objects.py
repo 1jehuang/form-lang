@@ -9,6 +9,7 @@ import unittest
 from objects import ROOT, build_leaf, references
 from form_objects import checked_fixture
 from kernel_artifacts import prove
+from serverless.objects import main as build_guest
 
 
 class LeafTests(unittest.TestCase):
@@ -39,6 +40,15 @@ class LeafTests(unittest.TestCase):
         self.assertEqual(self.out.read_bytes(), self.expected)
         with self.assertRaises(FileExistsError):
             self.build()
+
+    def test_guest_requires_fresh_directory(self):
+        with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+            work = Path(tmp)
+            extra = work / 'kadmission_9_0_extra.o'
+            extra.write_bytes(b'not a linker input')
+            with self.assertRaisesRegex(FileExistsError, 'empty private SERVICE'):
+                build_guest(work)
+            self.assertEqual(list(work.iterdir()), [extra])
 
     def test_missing_source(self):
         self.source.unlink()

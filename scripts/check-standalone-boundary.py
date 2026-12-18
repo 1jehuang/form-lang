@@ -6,7 +6,6 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import sqlite3
 import struct
 import subprocess
@@ -16,7 +15,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / 'scripts/serverless'
-BOOT = ROOT / 'scripts/formboot'
 sys.path.insert(0, str(SERVICE))
 import ingress
 import paired
@@ -31,16 +29,6 @@ def link(directory):
     # Only the guest link steps of serverless.sh. No shared library or VM test.
     subprocess.run([sys.executable, '-B', 'scripts/serverless/objects.py', directory],
                    cwd=ROOT, check=True)
-    shutil.copy(SERVICE/'lifecycle.inc', directory)
-    shutil.copy(SERVICE/'payload.inc', directory/'fixture.inc')
-    shutil.copy(directory/'invoke.o', directory/'payload.o')
-    subprocess.run(['as', '--64', '--defsym', 'SERVICE=1', '-I', BOOT, '-o', 'boot.o', BOOT/'boot.S'],
-                   cwd=directory, check=True)
-    quota = sorted(p.name for p in directory.glob('kadmission_*_0_*.o'))
-    subprocess.run(['ld', '-m', 'elf_x86_64', '-z', 'max-page-size=4096', '-T', BOOT/'kernel.ld',
-                    '-o', 'kernel', 'boot.o', 'dispatch.o', 'reset.o', 'payload.o', *quota],
-                   cwd=directory, check=True)
-    subprocess.run(['objcopy', '-O', 'elf32-i386', 'kernel', 'paired.elf'], cwd=directory, check=True)
     return directory/'paired.elf'
 
 
