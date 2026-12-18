@@ -572,6 +572,47 @@ class FormKernel(unittest.TestCase):
                    machine.ROOT / 'form', '--file', '/prog.form', machine.ROOT / 'scripts/kernel/Probe.form',
                    '--', '/usr/bin/make', recipe, 'build', memory=512, output=b'FORM PROBE PASS\n')
 
+    def test_project(self):
+        """Explicit tree inputs are byte snapshots, not host mounts or guest commands."""
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            root = Path(tmp)
+            a, b = root / 'sources', root / 'tools'
+            (a / 'src').mkdir(parents=True)
+            b.mkdir()
+            probe = a / 'src' / 'main unit.form'
+            shutil.copyfile(machine.ROOT / 'scripts/kernel/Probe.form', probe)
+            original = probe.read_bytes()
+            (a / 'empty').write_bytes(b'')
+            shutil.copyfile(self.artifacts / 'Probe', b / 'probe')
+            trees = ('--tree', '/demo', a, '--tree', '/tools', b)
+            self.guest(*trees, '--', '/tools/probe', output=b'FORM PROBE PASS\n')
+            recipe = ('--eval=build:;@test -f /demo/empty && test ! -s /demo/empty && form --assembly '
+                      '"/demo/src/main unit.form" /tmp/p.s >/tmp/log && as -o /tmp/p.o /tmp/p.s '
+                      '&& ld -o /tmp/p /tmp/p.o && /tmp/p '
+                      '&& ! (echo changed >"/demo/src/main unit.form") 2>/dev/null')
+            self.guest(*trees, '--elf', '/bin/sh', '/bin/sh', '--elf', '/usr/bin/as', '/usr/bin/as',
+                       '--elf', '/usr/bin/ld', '/usr/bin/ld', '--file', '/usr/bin/form', machine.ROOT / 'form',
+                       '--', '/usr/bin/make', recipe, 'build', memory=512, output=b'FORM PROBE PASS\n')
+            self.assertEqual(probe.read_bytes(), original)
+            (root / 'link').symlink_to(a, target_is_directory=True)
+            (root / 'none').mkdir()
+            (root / 'hidden').mkdir()
+            (root / 'hidden/.x').touch()
+            (root / 'linked').mkdir()
+            (root / 'linked/x').symlink_to(probe)
+            (root / 'pipes').mkdir()
+            os.mkfifo(root / 'pipes/in')
+            for options in [('--tree', '/', a), ('--tree', '/bad/../prefix', a),
+                            ('--tree', '/demo', b / 'probe'), ('--tree', '/demo', root / 'none'),
+                            ('--tree', '/demo', root / 'hidden'), ('--tree', '/demo', root / 'linked'),
+                            ('--tree', '/demo', root / 'link'), ('--tree', '/demo', root / 'pipes'),
+                            (*trees, '--file', '/demo/empty', probe), (*trees, '--tree', '/demo', a)]:
+                with self.subTest(options=options):
+                    result = self.execute(self.artifacts / 'form-kernel', self.backend, *options,
+                                          '--', '/usr/bin/echo', 'unexpected')
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (1, b'', b'form-kernel: invalid arguments or bindings (see --help)\n'))
+
     def test_rejections(self):
         probe = self.artifacts / 'Probe'
         image = bytearray(probe.read_bytes())
@@ -695,9 +736,12 @@ class FormApplications(unittest.TestCase):
         for name in ['/bin/sh', '/usr/bin/as', '/usr/bin/ld', '/usr/bin/objcopy', '/usr/bin/cat']:
             self.elf(name)
         for rel, base in [('bootstrap', root / 'bootstrap'), ('src', root / 'scripts/kernel')]:
+            inputs = self.cwd / rel
+            inputs.mkdir()
             for source in sorted(base.glob('*.form')):
-                self.data(f'/{rel}/{source.name}', source)
-        self.data('/bootstrap/host.txt', root / 'bootstrap/host.txt')
+                shutil.copyfile(source, inputs / source.name)
+            self.args.extend(['--tree', '/' + rel, inputs])
+        shutil.copyfile(root / 'bootstrap/host.txt', self.cwd / 'bootstrap/host.txt')
         # Supply neither the host builder nor the linked image to the VM. A
         # wrong generation must not be able to copy the expected outputs.
         script = '''

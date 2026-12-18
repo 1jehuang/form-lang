@@ -20,12 +20,13 @@ machine mov %r8, %rax
 machine syscall
 machine ret
 
-string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] -- /guest/exe [args...]"
+string runUsage "usage: form-kernel [--tcg|--kvm] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--env NAME=value] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
 string runError "form-kernel: cannot prepare or launch guest"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
 string runEnd "--"
 string runDir "--dir"
+string runTree "--tree"
 string runFile "--file"
 string runElf "--elf"
 string runTicks "--ticks"
@@ -52,7 +53,7 @@ space runKernel 4128
 space runFd 48
 space runNumbers 128
 space runEnvironment 8192
-# 8192 explicit bindings, each a pointer into argv plus an ELF flag.
+# 8192 explicit bindings, each an argv slot and a kind (raw, ELF or tree).
 space runBindings 131072
 # 5 header words, 2048 vector entries and 8192 pairs.
 space runPack 147496
@@ -185,9 +186,16 @@ host = load64 p
 elf = load64 p 8
 guest = load64 host
 host = load64 host 8
+if elf == 2 goto tree
 rc = call bindFile guest host elf
 if rc == 0 goto bad
 rc = call sameName guest exe
+goto next
+tree:
+rc = call treeBind guest host exe
+if rc == 0 goto bad
+rc = rc - 1
+next:
 found = found | rc
 p = p + 16
 count = count - 1
@@ -205,7 +213,7 @@ return 0
 end
 
 proc runMain count args
-local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base n exe seen wall report cap
+local slot opt key rc ticks trace memory accel envc bindings p a b elf mode argsLeft table numbers base seen wall report cap
 slot = args + 8
 if count != 2 goto init
 opt = load64 slot
@@ -285,6 +293,10 @@ if rc == 0 goto bad
 key = addr runDir
 rc = call sameName opt key
 if rc != 0 goto directory
+key = addr runTree
+rc = call sameName opt key
+elf = 2
+if rc != 0 goto file
 key = addr runElf
 elf = call sameName opt key
 if elf != 0 goto file
@@ -376,7 +388,6 @@ if count == 0 goto bad
 if count > 1024 goto bad
 rc = call wireSet report cap
 if rc != 1 goto bad
-exe = load64 slot
 base = addr runPack
 store64 base ticks 8
 store64 base trace 16
@@ -403,13 +414,7 @@ slot = slot + 8
 table = table + 8
 envc = envc - 1
 if envc != 0 goto copyEnv
-n = call runResolve exe bindings table
-if n == 0 goto bad
-count = table - base
-count = count / 8
-n = n * 2
-count = count + n
-rc = call runLaunch count base accel memory wall
+rc = call runLaunch table base accel memory wall bindings
 return rc
 bad:
 key = addr runBad
@@ -498,14 +503,14 @@ store64 cmd 0 192
 return cmd
 end
 
-proc runLaunch count base accel memory wall
-local kernel fd saved rc result p cmd pid owner signals
+proc runLaunch table base accel memory wall bindings
+local kernel fd saved rc result p cmd pid owner signals count exe n
 kernel = call runSibling
 if kernel == 0 goto fail
 # close_range: do not carry unrelated descriptors into the emulator.
 rc = call runSys 3 4294967295 0 0 436
 if rc != 0 goto fail
-# Both packing (including blocked input) and execution are guarded.
+# Guard directory traversal, ELF resolution, packing and execution.
 # Inherited SIG_IGN on SIGCHLD would let the kernel auto-reap our child.
 # Install the default before fork. No unrelated waiters, threads or pids.
 signals = addr runSignals
@@ -527,6 +532,15 @@ rc = call runSys 13 signals 0 8 13
 if rc != 0 goto childFail
 rc = call runSys 2 signals 0 8 14
 if rc != 0 goto childFail
+# The first guest argument follows five header words. Resolve all files
+# here, after the parent installed its reaper and the child shed host fds.
+exe = load64 base 40
+n = call runResolve exe bindings table
+if n == 0 goto bad
+count = table - base
+count = count / 8
+n = n * 2
+count = count + n
 # Default to a direct hardware VM when available. Explicit --kvm never
 # silently changes emulator or retries a failed job. One child, one boot.
 if accel == 2 goto direct
@@ -557,6 +571,10 @@ rc = call relayStart cmd
 return rc
 direct:
 rc = call vmBoot kernel memory count base
+return rc
+bad:
+p = addr runBad
+rc = call complain p
 return rc
 childFail:
 return 126

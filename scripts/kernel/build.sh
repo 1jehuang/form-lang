@@ -52,6 +52,7 @@ build_abi() (
   assemble Pack
   assemble Run
   assemble Bind
+  assemble Tree
   assemble Watch
   assemble Monitor
   assemble Rtc
@@ -63,7 +64,7 @@ build_abi() (
   objcopy --redefine-sym _start=sealStart Seal.o SealLib.o
   ld -z noexecstack -o pack Pack.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
-  ld -z noexecstack -o form-kernel Run.o Bind.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o SealLib.o PackLib.o
+  ld -z noexecstack -o form-kernel Run.o Bind.o Tree.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o SealLib.o PackLib.o
   for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench; do
     assemble "$name"
     ld -z noexecstack -o "$name" "$name.o"
