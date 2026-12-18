@@ -207,7 +207,6 @@ copy of `scripts/kernel/Words.form` beside this new `A.form`:
 ```text
 import Words
 system implements Model
-const dummy 1
 word f x where
   return x
 def spec (x : W64) : W64 := x

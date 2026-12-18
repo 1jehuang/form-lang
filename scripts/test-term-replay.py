@@ -881,14 +881,16 @@ def architecture_witnesses():
         raise ValueError('missing kernel architecture header')
     witnesses = {}
     module = None
-    prefixes = {'proc': 'ArchProc_', 'law': 'ArchLaw_'}
+    prefixes = {'proc': 'ArchProc_', 'law': 'ArchLaw_', 'result': 'ArchResult_'}
     for line in profile[1:]:
-        kind, name, *_ = line.split(' ')
+        kind, name, *args = line.split(' ')
         if kind == 'module' and name not in witnesses:
             module = name
             witnesses[module] = Counter()
         elif module and kind in prefixes:
             witnesses[module][prefixes[kind] + name] += 1
+            if kind == 'proc' and '/' in args[1]:
+                witnesses[module]['ArchLocal_' + name] += 1
         elif not module or kind != 'trust':
             raise ValueError(f'unexpected architecture record: {line!r}')
     if not witnesses or not all(witnesses.values()):
@@ -913,7 +915,7 @@ def hosted(work, modules):
     if marked != witnesses.keys():
         raise ValueError(f'kernel architecture inventory mismatch: {sorted(marked ^ witnesses.keys())}')
     if not {'Frame', 'Charges', 'Pages', 'Pte', 'PageMasks', 'WordProbe', 'Words', 'WordLaw',
-            'Leaves', 'LeafGuard', 'LeafProbe', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
+            'Leaves', 'LeafGuard', 'LeafResults', 'LeafProbe', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
         raise ValueError('missing system proof roots')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
              native.ROOT/'examples/conversion.form', *kernel, native.ROOT/'scripts/LevelLaw.form',
@@ -929,7 +931,7 @@ def hosted(work, modules):
             commits = (op for op, _ in struct.iter_unpack('<2Q', data[8:]) if op in (7, 8))
             actual = Counter()
             for name, op in zip(names, commits, strict=True):
-                if name.startswith(('ArchProc_', 'ArchLaw_')):
+                if name.startswith(('ArchProc_', 'ArchLocal_', 'ArchLaw_', 'ArchResult_')):
                     if op != 8:
                         raise ValueError(f'{path}: {name} is not a theorem')
                     actual[name] += 1

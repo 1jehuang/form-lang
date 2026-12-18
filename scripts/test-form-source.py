@@ -66,7 +66,8 @@ def architecture_cases(tmp):
          reject=b'declaration ArchLocal_bar failed type checking')
 
     (tmp/'Words.form').write_bytes((ROOT/'scripts/kernel/Words.form').read_bytes())
-    words = 'import Words\n' + header + 'const dummy 1\n'
+    # Reflected words are the entire program; no placeholder data or proc.
+    words = 'import Words\n' + header
     results = start
     for n in range(1, 7):
         args = ' '.join('abcdef'[:n])
