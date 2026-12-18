@@ -34,12 +34,10 @@ private def gate : List Nat → Stmt
   | r :: rs => .ifz r (gate rs) (.basic (.li 16 0))
 private def flags := [16,17,18,19,20,21,5]
 
-def clone (cap : Nat) : Sys Exp := do
-  emit (checks cap)
-  emit (gate flags)
-  return arg 16
+/-- Statement witness for `scripts/kclone/Clone.form.in`. The result is in r16. -/
+def clone (cap : Nat) : Stmt := .seq (checks cap) (gate flags)
 
-abbrev code (cap : Nat) := compile (gen (clone cap))
+abbrev code (cap : Nat) := compile (clone cap)
 
 private def clear (s : MSt) : List Nat → Prop
   | [] => True
@@ -49,7 +47,8 @@ private theorem checked (cap : Nat) (s : MSt) :
     let t := srun (checks cap) s
     t.mem = s.mem ∧ t.regs 0 = s.regs 0 ∧ t.regs 1 = s.regs 1 ∧ t.regs 2 = s.regs 2 ∧
       (clear t flags ↔ accepts cap s) := by
-  simp [checks, srun, execB, upd, flags, clear, accepts, Valid]
+  simp [checks, srun, execB, upd, flags, clear, accepts, Valid,
+    Nat.sub_sub_eq_min, Nat.min_eq_zero_iff, Nat.sub_eq_zero_iff_le]
   omega
 
 private theorem pass (s t : MSt) (rs : List Nat) (h : clear s rs)
@@ -79,15 +78,14 @@ def Result (cap : Nat) (s t : MSt) : Prop :=
     (∀ j, ¬ (s.regs 0 ≤ j ∧ j < s.regs 0 + s.regs 2) → t.mem j = s.mem j)) ∨
   (¬ accepts cap s ∧ t.regs 16 = 0 ∧ t.mem = s.mem)
 
-theorem total (cap : Nat) (s : MSt) :
-    ∃ t c, Steps (code cap) 0 s (code cap).length t c ∧ Result cap s t := by
+theorem clone_spec (cap : Nat) (s : MSt) :
+    ∃ t c, Eval (clone cap) s t c ∧ Result cap s t := by
   let u := srun (checks cap) s
   obtain ⟨m,d,b,n,ok⟩ := checked cap s
   have pre := straight_eval (checks cap) rfl s
   suffices ∃ t c, Eval (gate flags) u t c ∧ Result cap s t by
     obtain ⟨t,c,e,p⟩ := this
-    have run : Eval (gen (clone cap)) s t (scost (checks cap) + c) := .seq pre e
-    exact ⟨_,_,sys_correct _ run,p⟩
+    exact ⟨_,_,.seq pre e,p⟩
   by_cases h : accepts cap s
   · have dis : KSnapshot.Disj (s.regs 1) (s.regs 0) (s.regs 2) := by
       unfold accepts Valid at h
@@ -102,6 +100,11 @@ theorem total (cap : Nat) (s : MSt) :
   · obtain ⟨t,c,e,z,f,_⟩ := reject u flags (mt ok.mp h)
     exact ⟨t,c,e,.inr ⟨h,z,f.trans m⟩⟩
 
+theorem total (cap : Nat) (s : MSt) :
+    ∃ t c, Steps (code cap) 0 s (code cap).length t c ∧ Result cap s t := by
+  obtain ⟨t,c,e,h⟩ := clone_spec cap s
+  exact ⟨t,c,compile_run e,h⟩
+
 theorem contract {cap s t c} (run : Steps (code cap) 0 s (code cap).length t c) :
     Result cap s t := by
   obtain ⟨u,d,e,h⟩ := total cap s
@@ -113,9 +116,9 @@ theorem no_access {cap s t c} (run : Steps (code cap) 0 s (code cap).length t c)
     (bad : ¬ accepts cap s) : c.get .load = 0 ∧ c.get .store = 0 := by
   obtain ⟨_,_,_,_,ok⟩ := checked cap s
   obtain ⟨u,b,e,_,_,l,w⟩ := reject _ flags (mt ok.mp bad)
-  have ev : Eval (gen (clone cap)) s u (scost (checks cap) + b) :=
+  have ev : Eval (clone cap) s u (scost (checks cap) + b) :=
     .seq (straight_eval _ rfl s) e
-  obtain ⟨rfl,rfl⟩ := Steps.det (by simp [fetch]) run (sys_correct _ ev)
+  obtain ⟨rfl,rfl⟩ := machine_eq_source ev run
   change 0 + b.get .load = 0 ∧ 0 + b.get .store = 0
   omega
 
