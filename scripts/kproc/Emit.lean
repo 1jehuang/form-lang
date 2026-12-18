@@ -1,11 +1,9 @@
 import FormLang.Sys.KProcess
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 open FormLang Isa Sys.KProcess
 
-private def writeObj (dir name : String) (ops : List Instr) : IO Unit := do
-  match Backend.X64.object name ops 0x10000000 with
-  | .ok bytes => IO.FS.writeBinFile (dir ++ "/" ++ name ++ ".o") bytes
-  | .error e => throw (IO.userError e)
+private def writeObj (dir name : String) (ops : List Instr) : IO Unit :=
+  Backend.X64.writeReference dir name ops 0x10000000
 
 def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "expected output directory")

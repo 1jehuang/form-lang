@@ -1,5 +1,5 @@
 import FormLang.Sys.KPacket
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 open FormLang Isa Sys.KPacket Backend.X64
 
 private def forward : Channel :=
@@ -7,10 +7,8 @@ private def forward : Channel :=
 private def reverse : Channel :=
   ⟨⟨3, 4096-257, 257, by decide⟩, ⟨1, 4096-257, 257, by decide⟩, by decide⟩
 
-private def writeObj (dir sym : String) (gp : Nat) (c : List Instr) : IO Unit := do
-  match object sym c gp with
-  | .ok bytes => IO.FS.writeBinFile (dir ++ "/" ++ sym ++ ".o") bytes
-  | .error e => throw (IO.userError e)
+private def writeObj (dir sym : String) (gp : Nat) (c : List Instr) : IO Unit :=
+  Backend.X64.writeReference dir sym c gp
 
 def main (args : List String) : IO Unit := do
   let [dir,raw] := args | throw (IO.userError "expected directory and arena GP")

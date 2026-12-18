@@ -1,5 +1,5 @@
 import FormLang.Sys.KJournal
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 open FormLang Isa Sys.KJournal Backend.X64
 
 #print axioms compiled_prefix
@@ -17,10 +17,8 @@ def symbol : Phase → String
 def main (args : List String) : IO Unit := do
   let [dir, raw] := args | throw (IO.userError "expected directory and GP")
   let some gp := raw.toNat? | throw (IO.userError "invalid GP")
-  let save := fun (sym : String) (prog : List Instr) => do
-    match object sym prog gp with
-    | .ok bytes => IO.FS.writeBinFile (dir ++ "/" ++ sym ++ ".o") bytes
-    | .error e => throw (IO.userError e)
+  let save := fun (sym : String) (prog : List Instr) =>
+    Backend.X64.writeReference dir sym prog gp
   for p in transaction do save (symbol p) (code p)
   for (name, ps) in [("transaction", transaction), ("recovery", recovery)] do
     IO.FS.writeFile (dir ++ "/" ++ name) (String.intercalate " " (ps.map symbol))

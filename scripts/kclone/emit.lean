@@ -1,11 +1,9 @@
 import FormLang.Sys.KClone
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 open FormLang Isa Sys.KClone Backend.X64
 
-private def writeObj (dir sym : String) (gp : Nat) (ops : List Instr) : IO Unit := do
-  match object sym ops gp with
-  | .ok bytes => IO.FS.writeBinFile (dir ++ "/" ++ sym ++ ".o") bytes
-  | .error msg => throw (IO.userError msg)
+private def writeObj (dir sym : String) (gp : Nat) (ops : List Instr) : IO Unit :=
+  Backend.X64.writeReference dir sym ops gp
 
 def main (args : List String) : IO Unit := do
   let dir :: base :: words :: opts := args | throw (IO.userError "DIR GP WORDS [test]")

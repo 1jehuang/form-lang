@@ -18,7 +18,7 @@ scripts/check-resident.sh
 log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-service.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
 lake build FormLang.Backend.X64DistanceResume FormLang.Backend.X64Bitset \
-    FormLang.Sys.KReservation FormLang.Sys.KBuffer >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
+    FormLang.Sys.KReservation FormLang.Sys.KBuffer FormLang.Backend.X64Reference >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/kdistance/Check.lean
 python3 scripts/kbuffer/check.py
 scripts/kprocess/check.sh

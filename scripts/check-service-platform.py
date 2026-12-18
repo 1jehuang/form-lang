@@ -36,7 +36,7 @@ SNAPSHOT = {
     'scripts/service-platform/sample.py': '0a2fad82ea3712dcd9227401a49920c209d41567b963e84206046d8239489d8c',
     'scripts/kernel/objects.py': 'ed68e612a64e88cd3ca93da1dbb0c3f127b693af8813ae673c5b3ce4c1fd375d',
     'scripts/kernel_artifacts.py': 'c5b7468819ca546dc28589f33aa073d19ed8421c84c9773f82d9bb0270c55f80',
-    'scripts/form_objects.py': '80b7ea1de68572624a851fc13056026d991ac8a28e6c4e10caafd8730dfed170',
+    'scripts/form_objects.py': 'f479b8a6411042823e929bb5c4b5e628519867a48cfac7bf51ba547ae28e8679',
     'FormLang/KernelReset.form': 'dc87468ebadda682d8df65e18b25dd8b4f29199aed62f1d2e2cc986c26fc4435',
     'FormLang/KernelInvoke.form': '6c162dd8ca7f50ebd1460bd1f3956e6f0a15a41984cf4fc469743485b987d356',
     'scripts/service-platform/sample.c': 'b60462d471fc079d474cfc043916cb6accad642e5d2066808e34f5e8572422a4',

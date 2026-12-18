@@ -6,7 +6,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from form_objects import ROOT, checked_object
+from form_objects import ROOT, checked_fixture
 
 USER = 'form_copy_from_user'
 
@@ -53,7 +53,7 @@ def assemble_user(directory, name, source):
 
 def build(directory, symbols):
     for symbol in symbols:
-        checked_object(directory, symbol, HERE / f'{symbol}.form')
+        checked_fixture(directory, symbol, HERE / f'{symbol}.form')
 
     # The pinned compiler's --object wraps a Sys body and emits no fixups.
     # Assemble the bare leaf instead. Mutate the *source*, never the ELF.

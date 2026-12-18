@@ -13,7 +13,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from form_objects import checked_source
+from form_objects import checked_mutants, checked_source
 
 ROW = 272
 SIZE = ROW * 65536
@@ -26,8 +26,8 @@ JOBS = {0: 'first', 1: 'second', 15: 'guarded', 65535: 'last_job'}
 def build(d, gp):
     lib = ROOT / '.lake/build/lib/lean'
     if not all((lib / 'FormLang' / name).is_file() for name in
-               ('Sys/ByteMem.olean', 'Backend/X64.olean')):
-        raise SystemExit('Build FormLang.Sys.ByteMem and FormLang.Backend.X64 locally first')
+               ('Sys/ByteMem.olean', 'Backend/X64Reference.olean')):
+        raise SystemExit('Build FormLang.Sys.ByteMem and FormLang.Backend.X64Reference locally first')
     env = dict(os.environ, LEAN_PATH=f'{d}:{lib}', TMPDIR=str(d))
     out = d / 'FormLang/Sys/KBuffer.olean'
     out.parent.mkdir(parents=True)
@@ -48,8 +48,10 @@ def build(d, gp):
         source = template.format(held=held, free=held + 1, payload=ROW * job + 16)
         checked_source(d, symbol, source, base=gp)
         objects.append(d / f'{symbol}.o')
-    # The two corrupt ISA programs are negative controls, never normal leaves.
-    objects.extend([reference / 'overrun.o', reference / 'no_refund.o'])
+    objects.extend(checked_mutants(d, 'first', {
+        'overrun': ('L 19 256', 'L 19 257'),
+        'no_refund': ('T 19 20', 'L 20 0'),
+    }, base=gp))
     subprocess.run(['cc', '-shared', '-Wl,-z,noexecstack', '-o', 'buffer.so',
                     *objects], cwd=d, env=env, check=True)
     return C.CDLL(str(d / 'buffer.so'))

@@ -13,6 +13,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+from form_objects import checked_mutants
 from kpacket.objects import checked_packet
 
 PAGE = 4096
@@ -24,7 +25,7 @@ ROUTES = (FORWARD, REVERSE, ('small_src', *FORWARD[1:3], 13), ('small_dst', *FOR
 
 def build(d, gp):
     lib = ROOT / '.lake/build/lib/lean'
-    for name in ('Sys/ByteMem', 'Backend/X64'):
+    for name in ('Sys/ByteMem', 'Backend/X64Reference'):
         if not (lib / f'FormLang/{name}.olean').is_file():
             raise SystemExit(f'missing local build of {name}')
     env = dict(os.environ, LEAN_PATH=f'{d}:{lib}', TMPDIR=str(d))
@@ -43,10 +44,14 @@ def build(d, gp):
     for route in ROUTES:
         checked_packet(d, *route, base=gp)
         objects.append(d / f'{route[0]}.o')
-    # Only these deliberate ISA mutations bypass the Form compiler.
-    mutants = ('ignore_send', 'ignore_receive', 'ignore_truncation',
-               'wrong_owner', 'short_copy', 'stray_read')
-    objects.extend(reference / f'{name}.o' for name in mutants)
+    objects.extend(checked_mutants(d, 'forward_packet', {
+        'ignore_send': ('M 18 17 2', 'L 18 0'),
+        'ignore_receive': ('M 18 17 3', 'L 18 0'),
+        'ignore_truncation': ('M 18 0 1', 'L 18 0'),
+        'wrong_owner': (f'L 21 {FORWARD[2]}', 'L 21 4096'),
+        'short_copy': ('M 0 0 17', 'L 0 0'),
+        'stray_read': ('M 19 1 0', 'A 1 8 19 2 0'),
+    }, base=gp))
     subprocess.run(['cc', '-shared', '-Wl,-z,noexecstack', '-o', 'packet.so',
                     *objects], cwd=d, env=env, check=True)
     return C.CDLL(str(d / 'packet.so'))

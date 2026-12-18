@@ -1,5 +1,5 @@
 import FormLang.Sys.KOwnedMap
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 open FormLang Sys.KOwnedMap
 
 #print axioms total
@@ -18,6 +18,4 @@ def main (args : List String) : IO Unit := do
   for i in List.finRange 4 do
     for put in [true,false] do
       let sym := (if put then "issue" else "revoke") ++ toString i.val
-      match Backend.X64.object sym (code i put) 0x10000000 with
-      | .ok bytes => IO.FS.writeBinFile (dir ++ "/" ++ sym ++ ".o") bytes
-      | .error msg => throw (IO.userError msg)
+      Backend.X64.writeReference dir sym (code i put) 0x10000000

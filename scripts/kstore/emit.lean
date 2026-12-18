@@ -1,14 +1,12 @@
 import FormLang.Sys.KStore
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 open FormLang Isa Sys.KStore Backend.X64
 
 def main (args : List String) : IO Unit := do
   let [dir, raw] := args | throw (IO.userError "expected output directory and GP")
   let some gp := raw.toNat? | throw (IO.userError "bad GP")
-  let save := fun (sym : String) (program : List Instr) => do
-    match object sym program gp with
-    | .ok bytes => IO.FS.writeBinFile (dir ++ "/" ++ sym ++ ".o") bytes
-    | .error e => throw (IO.userError e)
+  let save := fun (sym : String) (program : List Instr) =>
+    Backend.X64.writeReference dir sym program gp
   let partialGrant := code ⟨1, 13, true⟩
   save "ks_first" (code ⟨0, 64, true⟩)
   save "ks_short" partialGrant

@@ -5,6 +5,24 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _checked(directory: Path, name: str, source: Path, kind: str, *args: str) -> str:
+    if Path(name).name != name:
+        raise ValueError(f'invalid output name: {name!r}')
+    output = directory.absolute() / name
+    reference = output.parent / 'reference' / name
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    subprocess.run(['sha256sum', '--check', '--status', 'bootstrap/form.sha256'], cwd=ROOT, check=True)
+    result = subprocess.run(['./form', *args, '--reference', reference, source.absolute(), output],
+                            cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        tail = '\n'.join(result.stdout.splitlines()[-10:])
+        raise RuntimeError(f'{name}: Form {kind} check failed\n{tail}')
+    if output.read_bytes() != reference.read_bytes():
+        raise ValueError(f'{name}: {kind} differs from reference')
+    return result.stdout
+
+
 def checked_object(directory: Path, symbol: str, source: Path, *, base: int | str = 0,
                    returns: str | None = None, name: str | None = None) -> str:
     """Require equality of the whole relocatable, including ABI and ELF metadata.
@@ -16,29 +34,42 @@ def checked_object(directory: Path, symbol: str, source: Path, *, base: int | st
     leaf = name or symbol
     if not leaf or Path(leaf).name != leaf:
         raise ValueError(f'invalid leaf name: {leaf!r}')
-    output = directory.absolute() / f'{leaf}.o'
-    reference = output.parent / 'reference' / output.name
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(output)
-    subprocess.run(['sha256sum', '--check', '--status', 'bootstrap/form.sha256'], cwd=ROOT, check=True)
-    args = ['./form', '--object', symbol, '--base', str(base)]
+    args = ['--object', symbol, '--base', str(base)]
     if returns is not None:
         args.extend(['--return', returns])
-    result = subprocess.run([*args, '--reference', reference, source.absolute(), output],
-                            cwd=ROOT, stdout=subprocess.PIPE, text=True)
-    if result.returncode:
-        raise RuntimeError(f'{symbol}: Form object check failed\n' + '\n'.join(result.stdout.splitlines()[-10:]))
-    if output.read_bytes() != reference.read_bytes():
-        raise ValueError(f'{symbol}: object differs from reference')
-    return result.stdout
+    return _checked(directory, f'{leaf}.o', source, 'object', *args)
 
 
-def checked_source(directory: Path, symbol: str, text: str, *, base: int | str = 0,
-                   returns: str | None = None) -> str:
+def checked_fixture(directory: Path, symbol: str, source: Path, *, base: int = 0) -> str:
+    """Require the canonical ISA as well as the ELF for a standard fixture."""
+    if not symbol.isascii() or not symbol.isidentifier():
+        raise ValueError(f'invalid symbol: {symbol!r}')
+    _checked(directory, f'{symbol}.bin', source, 'ISA', '--kind', 'form')
+    return checked_object(directory, symbol, source, base=base)
+
+
+def specialize(directory: Path, symbol: str, text: str) -> Path:
     """Materialize a specialized Form template next to its checked object."""
     if not symbol.isascii() or not symbol.isidentifier():
         raise ValueError(f'invalid symbol: {symbol!r}')
     source = directory / f'{symbol}.form'
     with source.open('x', encoding='ascii') as stream:
         stream.write(text)
-    return checked_object(directory, symbol, source, base=base, returns=returns)
+    return source
+
+
+def checked_source(directory: Path, symbol: str, text: str, *, base: int = 0) -> str:
+    return checked_fixture(directory, symbol, specialize(directory, symbol, text), base=base)
+
+
+def checked_mutants(directory: Path, original: str, edits: dict[str, tuple[str, str]],
+                    *, base: int) -> list[Path]:
+    """Independently reproduce one-instruction faults from a checked fixture."""
+    text = (directory / f'{original}.form').read_text(encoding='ascii')
+    objects = []
+    for symbol, (before, after) in edits.items():
+        if text.count(before) != 1 or before == after:
+            raise ValueError(f'{symbol}: expected one distinct mutation of {before}')
+        checked_source(directory, symbol, text.replace(before, after), base=base)
+        objects.append(directory / f'{symbol}.o')
+    return objects

@@ -1,11 +1,9 @@
 import FormLang.Sys.KBuffer
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 open FormLang Isa Sys.KBuffer Backend.X64
 
-private def emitObj (dir sym : String) (gp : Nat) (c : List Instr) : IO Unit := do
-  match object sym c gp with
-  | .ok bytes => IO.FS.writeBinFile (dir ++ "/" ++ sym ++ ".o") bytes
-  | .error e => throw (IO.userError e)
+private def emitObj (dir sym : String) (gp : Nat) (c : List Instr) : IO Unit :=
+  Backend.X64.writeReference dir sym c gp
 
 def main (args : List String) : IO Unit := do
   let [dir, raw] := args | throw (IO.userError "directory and GP required")

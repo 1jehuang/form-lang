@@ -1,4 +1,4 @@
-import FormLang.Backend.X64
+import FormLang.Backend.X64Reference
 import FormLang.Backend.X64Sys
 
 /-!
@@ -81,8 +81,8 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun tmp => do
     [("form_desc_write", compile descW)]
   IO.FS.createDir (tmp / "reference")
   let refs ← leaves.mapM fun (sym, code) => do
-    let ref ← IO.ofExcept (object sym code)
-    IO.FS.writeBinFile (tmp / "reference" / s!"{sym}.o") ref
+    writeReference (tmp / "reference") sym code
+    let ref ← IO.FS.readBinFile (tmp / "reference" / s!"{sym}.o")
     return (sym, ref)
   discard <| IO.Process.run {cmd := "python3", args :=
     #["-B", "scripts/x64/emit.py", tmp.toString] ++ (leaves.map Prod.fst).toArray}

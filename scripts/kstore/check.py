@@ -12,6 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
+from form_objects import checked_mutants
 from kstore.objects import checked_store
 
 SIZE = 256 * 64 * 8
@@ -27,7 +28,7 @@ class Reply(C.Structure):
 
 def build(d, gp):
     lib = ROOT / '.lake/build/lib/lean'
-    for dep in ['Sys/Exec', 'Backend/X64']:
+    for dep in ['Sys/Exec', 'Backend/X64Reference']:
         if not (lib / 'FormLang' / (dep + '.olean')).is_file():
             raise SystemExit(f'Need local compiled FormLang/{dep}')
     # Overlay only our new module, without touching shared Lake outputs.
@@ -47,8 +48,12 @@ def build(d, gp):
     for name, grant in CAPS.items():
         checked_store(d, 'ks_' + name, *grant, base=gp)
         objects.append(d / f'ks_{name}.o')
-    # Only the deliberately corrupted ISA controls come from Lean.
-    objects.extend(reference / f'ks_{name}.o' for name in ('owner', 'limit', 'peer', 'drop'))
+    objects.extend(checked_mutants(d, 'ks_short', {
+        'ks_owner': ('M 20 18 0', 'L 20 0'),
+        'ks_limit': ('L 18 13', 'L 18 14'),
+        'ks_peer': ('L 18 64', 'L 18 0'),
+        'ks_drop': ('T 18 3', 'L 18 0'),
+    }, base=gp))
     subprocess.run(['cc', '-shared', '-Wl,-z,noexecstack', '-o', 'store.so',
                     *objects], cwd=d, env=env, check=True)
     return C.CDLL(str(d / 'store.so'))

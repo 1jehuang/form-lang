@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-process.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-lake build FormLang.Sys.KOwnedMap FormLang.Sys.KPartition FormLang.Backend.X64ServiceWire FormLang.Sys.KSerial FormLang.Sys.KJournal FormLang.Sys.KProcess FormLang.Sys.KBootQuota FormLang.Sys.KClone FormLang.Sys.KPacket FormLang.Sys.KStore FormLang.Backend.X64 FormLang.Backend.X64DispatchPlans >/dev/null
+lake build FormLang.Sys.KOwnedMap FormLang.Sys.KPartition FormLang.Backend.X64ServiceWire FormLang.Sys.KSerial FormLang.Sys.KJournal FormLang.Sys.KProcess FormLang.Sys.KBootQuota FormLang.Sys.KClone FormLang.Sys.KPacket FormLang.Sys.KStore FormLang.Backend.X64Reference FormLang.Backend.X64DispatchPlans >/dev/null
 lake env lean scripts/kprocess/Audit.lean
 python3 -B scripts/kernel/objects.py "$d" Dispatch
 lake env lean --run scripts/kprocess/Emit.lean "$d/reference"

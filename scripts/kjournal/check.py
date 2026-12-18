@@ -13,7 +13,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from form_objects import checked_source
+from form_objects import checked_mutants, checked_source
 from kstore.objects import checked_store
 
 WORDS = 256 * 64
@@ -60,8 +60,10 @@ def build(d, gp):
         checked_source(d, symbol, source, base=gp)
     checked_store(d, 'ks_write', 255, 64, True, base=gp)
     objects = [d / f'{name}.o' for name in tx + ['ks_write']]
-    # Keep the two intentionally faulty replay implementations as controls.
-    objects.extend([reference / 'kj_drop.o', reference / 'kj_wrong.o'])
+    objects.extend(checked_mutants(d, 'kj_replay', {
+        'kj_drop': ('T 19 21', 'L 19 0'),
+        'kj_wrong': ('R 19 18', 'L 19 1'),
+    }, base=gp))
     subprocess.run(['cc', '-shared', '-Wl,-z,noexecstack', '-o', 'journal.so',
                     *objects], cwd=d, env=env, check=True)
     return C.CDLL(str(d / 'journal.so')), tx, rec
