@@ -1,0 +1,87 @@
+import Words
+
+# Page edits: merge, release, protect, and invert the vacant-range probe.
+def Plan_vmMerge (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (edit : V -> V -> V -> V -> (V -> R) -> R) (start count perms : V) : R :=
+  edit start count perms (lit 0x2) (fun (v : V) => ret v)
+
+def Plan_vmFree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (edit : V -> V -> V -> V -> (V -> R) -> R) (start count : V) : R :=
+  edit start count (lit 0x0) (lit 0x4) (fun (v : V) => ret v)
+
+def Plan_vmProtect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (edit : V -> V -> V -> V -> (V -> R) -> R) (start count perms : V) : R :=
+  edit start count perms (lit 0x3) (fun (v : V) => ret v)
+
+def Plan_vmUsed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (edit : V -> V -> V -> V -> (V -> R) -> R) (start count : V) : R :=
+  edit start count (lit 0x0) (lit 0x5) (fun (v : V) => ret (sat (lit 0x1) v))
+
+# Only modes 0 and 1 are user checks. Copy and zero have dedicated modes.
+def Plan_userOk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bytes : V -> V -> V -> V -> (V -> R) -> R) (va count writing : V) : R :=
+  lt (lit 0x1) writing (ret (lit 0x0))
+    (bytes va (lit 0x0) count writing (fun (v : V) => ret v))
+
+def Plan_vmCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bytes : V -> V -> V -> V -> (V -> R) -> R) (va src count : V) : R :=
+  lt (sat (lit 0xffffffffffffffff) src) count (ret (lit 0x0))
+    (bytes va src count (lit 0x2) (fun (v : V) => ret v))
+
+def Plan_vmZero (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bytes : V -> V -> V -> V -> (V -> R) -> R) (va count : V) : R :=
+  bytes va (lit 0x0) count (lit 0x3) (fun (v : V) => ret v)
+
+# If this comparison selects rejection, no assumption on bytes is needed.
+def BufferRejects : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bytes : V -> V -> V -> V -> (V -> R) -> R) (va count writing : V)
+    (P : R -> Prop),
+    (forall (yes no : R), P yes -> P (lt (lit 0x1) writing yes no)) ->
+    P (ret (lit 0x0)) ->
+    P (Plan_userOk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bytes va count writing)
+
+theorem bufferRejects : BufferRejects :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bytes : V -> V -> V -> V -> (V -> R) -> R) (va count writing : V)
+    (P : R -> Prop)
+    (reject : forall (yes no : R), P yes -> P (lt (lit 0x1) writing yes no))
+    (zero : P (ret (lit 0x0))) =>
+  reject (ret (lit 0x0)) (bytes va (lit 0x0) count writing (fun (v : V) => ret v)) zero
