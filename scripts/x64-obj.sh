@@ -1,38 +1,57 @@
 #!/usr/bin/env bash
-# Emit form_bulk_copy.o, form_frame_zero.o form_desc_write.o and form_copy_from_user.o from the verified x86-64 backend, check the ELF with
-# readelf/objdump, link it into a C harness and run the differential test.
+# From the project root, build all Form candidates against private Lean
+# references (Python 3, pinned ./form and GNU binutils), then exercise the
+# published objects and the two intentionally broken user-copy tables.
 set -euo pipefail
+export LC_ALL=C
 O=${1:-${TMPDIR:-/tmp}/formlang-x64}
-lake build x64obj >/dev/null
+src=$(dirname "$0")/x64
 lake exe x64obj "$O"
-readelf -h "$O/form_bulk_copy.o" | grep -q 'REL (Relocatable file)'
-objdump -d "$O/form_bulk_copy.o" > "$O/form_bulk_copy.dis"
-! grep -q '(bad)' "$O/form_bulk_copy.dis"
-cc -O2 -Wall -o "$O/harness" "$(dirname "$0")/x64/harness.c" "$O/form_bulk_copy.o"
-"$O/harness"
-readelf -h "$O/form_frame_zero.o" | grep -q 'REL (Relocatable file)'
-objdump -d "$O/form_frame_zero.o" > "$O/form_frame_zero.dis"
-! grep -q '(bad)' "$O/form_frame_zero.dis"
-cc -O2 -Wall -o "$O/harness_zero" "$(dirname "$0")/x64/harness_zero.c" "$O/form_frame_zero.o"
-"$O/harness_zero"
-readelf -h "$O/form_desc_write.o" | grep -q 'REL (Relocatable file)'
-objdump -d "$O/form_desc_write.o" > "$O/form_desc_write.dis"
-! grep -q '(bad)' "$O/form_desc_write.dis"
-cc -O2 -Wall -o "$O/harness_desc" "$(dirname "$0")/x64/harness_desc.c" "$O/form_desc_write.o"
-"$O/harness_desc"
-# G6: copy_from_user leaf with an __ex_table fixup entry (two R_X86_64_PC32 relocations).
-U="$O/form_copy_from_user.o"
-readelf -h "$U" | grep -q 'REL (Relocatable file)'
-readelf -r "$U" | grep -c 'R_X86_64_PC32 .* \.text + ' | grep -qx 2
-objdump -d "$U" > "$O/form_copy_from_user.dis"
-! grep -q '(bad)' "$O/form_copy_from_user.dis"
-cc -O2 -Wall -o "$O/harness_uc" "$(dirname "$0")/x64/harness_uc.c" "$U"
-"$O/harness_uc"
-# Mutants must be rejected: no table (unhandled fault, exit 3), landing on ret (wrong count).
+
+# Require exactly the relative user-load and landing fields when present.
+# readelf prints the addends in hexadecimal. No leaf has code relocations.
+check_elf() {
+  local name=$1 expected='' actual
+  readelf -h "$O/$name.o" | grep -F 'REL (Relocatable file)' >/dev/null
+  objdump -d "$O/$name.o" > "$O/$name.dis"
+  if grep -Fq '(bad)' "$O/$name.dis"; then
+    echo "$name: invalid instruction" >&2
+    exit 1
+  fi
+  if [[ $# == 2 ]]; then
+    expected="'.rela__ex_table'
+0000000000000000 R_X86_64_PC32 .text + 1d
+0000000000000004 R_X86_64_PC32 .text + $2"
+  fi
+  actual=$(readelf -Wr "$O/$name.o" | awk '
+    /^Relocation section/ {print $3}
+    $3 ~ /^R_/ {print $1, $3, $5, $6, $7}')
+  if [[ $actual != "$expected" ]]; then
+    echo "$name: unexpected relocations: $actual" >&2
+    exit 1
+  fi
+}
+check_elf form_bulk_copy
+check_elf form_frame_zero
+check_elf form_desc_write
+check_elf form_copy_from_user 33
+check_elf form_copy_from_user_mut_notable
+check_elf form_copy_from_user_mut_land 36
+
+run_harness() {
+  cc -O2 -Wall -o "$O/$1" "$src/$1.c" "$O/$2.o"
+  "$O/$1"
+}
+run_harness harness form_bulk_copy
+run_harness harness_zero form_frame_zero
+run_harness harness_desc form_desc_write
+run_harness harness_uc form_copy_from_user
+
+# No table must fault without recovery. Landing on ret must return a wrong count.
 for m in notable land; do
-  cc -O2 -Wall -o "$O/harness_uc_$m" "$(dirname "$0")/x64/harness_uc.c" "$O/form_copy_from_user_mut_$m.o"
+  cc -O2 -Wall -o "$O/harness_uc_$m" "$src/harness_uc.c" "$O/form_copy_from_user_mut_$m.o"
   rc=0; "$O/harness_uc_$m" >/dev/null 2>&1 || rc=$?
-  want=$([ $m = notable ] && echo 3 || echo 1)
-  [ $rc = "$want" ] || { echo "mutant $m: exit $rc, expected $want"; exit 1; }
+  if [[ $m == notable ]]; then want=3; else want=1; fi
+  [[ $rc == "$want" ]] || { echo "mutant $m: exit $rc, expected $want" >&2; exit 1; }
   echo "mutant $m killed (exit $rc)"
 done

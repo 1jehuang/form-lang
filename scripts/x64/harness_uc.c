@@ -45,10 +45,13 @@ int main(void) {
   sigaction(SIGSEGV, &sa, 0);
   long ne = __stop___ex_table - __start___ex_table;
   if (ne > 1) { puts("expected one fixup entry"); return 1; }
-  const struct ex *e = __start___ex_table;
-  const uint8_t *ip = (const uint8_t *)((uintptr_t)&e->insn + e->insn);
-  if (ne == 1 && ((uintptr_t)ip - (uintptr_t)form_copy_from_user != 0x1d || ip[0] != 0x48 || ip[1] != 0x8b || ip[2] != 0x06)) {
-    puts("fixup insn is not the user load mov rax,[rsi]"); return 1;
+  /* The no-table mutant must reach the user load without reading an absent entry. */
+  if (ne == 1) {
+    const struct ex *e = __start___ex_table;
+    const uint8_t *ip = (const uint8_t *)((uintptr_t)&e->insn + e->insn);
+    if ((uintptr_t)ip - (uintptr_t)form_copy_from_user != 0x1d || ip[0] != 0x48 || ip[1] != 0x8b || ip[2] != 0x06) {
+      puts("fixup insn is not the user load mov rax,[rsi]"); return 1;
+    }
   }
   /* src: pages 0,1 readable, page 2 PROT_NONE, page 3 readable */
   uint64_t *src = mmap(0, 4 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
