@@ -124,6 +124,22 @@ needed. Bit positions carry no load/store width check. A proof about the
 reflected intervals can establish disjointness, but does not itself verify
 mask emission, the procedure, or a device's interpretation of those bits.
 
+After `system`, combine two masks with `const NAME A | B` (OR), `A & B`
+(AND) or `A ^ B` (XOR). Each operand must be an unsigned 64-bit decimal or
+hex literal or an earlier global constant without a width. Locals and
+width-checked offsets are not allowed. Name intermediate results instead
+of chaining operators:
+
+```text
+const PtePresent 1
+const PteWrite 0x2
+const PteFlags PtePresent | PteWrite
+const PteReadOnly PteFlags ^ PteWrite
+```
+
+The result has no width annotation and accepts none. It expands as `0x`
+plus 16 lowercase hex digits (`0x0000000000000003` for `PteFlags`).
+
 ## Four-lane integer SIMD
 
 Declare vectors just after registers. Each operation acts on four unsigned
