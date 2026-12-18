@@ -1,23 +1,24 @@
 import TailLaw
+import Pte
 
 system
 # Single CPU, serialized edits. Low boot ancestors must be private to
 # the low half, with supervisor-only identity leaves. NXE required.
 const pgBase 0xffff800000000000
 const pgTop 0x800000000000
-const pgMask 0xffffffffff000
-const pgNX 0x8000000000000000
-# PTE bit 52 is ignored by the four-level walker, outside pgMask.
-const pgFile 0x10000000000000
-# Bit 53 marks an immutable full boot-module page, never on pgPool.
-# Ignored high bits 52 and 53, no protection keys, current CR3 only.
-const pgBorrow 0x20000000000000
-# Nonpresent, user-owned virtual reservation with NO physical frame.
-# Distinct from both zero (a hole) and a protected backed leaf: all
-# allocatable frames are at or above 4 MiB. Never follow this as PA 0.
-const pgBlank 4
-# Bit 8 is software-only when P=0. U + bit 8 cannot be filled.
-const pgPast 260
+# Non-leaf bit 7 is PS. Require P=1, PS=0, NX=0 when descending.
+const pgNoWalk Pte_nx_mask | Pte_attr_mask
+const pgCheckWalk pgNoWalk | Pte_present_mask
+const pgUserRead Pte_present_mask | Pte_user_mask
+const pgUserWrite pgUserRead | Pte_write_mask
+# Bits 52 and 53 are ignored by this four-level walker (no protection
+# keys). A borrowed full boot-module page must never enter pgPool.
+# Nonpresent markers have U but no frame. They differ from zero (a hole)
+# and protected backed leaves (all allocatable frames are above 4 MiB).
+# Bit 8 is software-only when P=0. U + bit 8 cannot be demand-filled.
+const pgPast Pte_user_mask | Pte_past_mask
+const pgFileOrPast Pte_file_mask | Pte_past_mask
+const pgMarker 4095 ^ Pte_rights_mask
 const pgMerge 2
 const pgProtect 3
 const pgRelease 4
@@ -57,7 +58,7 @@ end
 proc pgWalk va create
 local phys shift index slot bits flags frame span restricted
 phys = call kRoot
-phys = phys & pgMask
+phys = phys & Pte_frame_mask
 shift = 39
 restricted = 0
 step:
@@ -70,14 +71,14 @@ slot = slot + index
 if shift == 12 goto leaf
 bits = load64 slot
 if bits == 0 goto missing
-flags = bits & 0x8000000000000081
-if flags != 1 goto bad
-flags = bits & 7
-if flags == 7 goto descend
+flags = bits & pgCheckWalk
+if flags != Pte_present_mask goto bad
+flags = bits & pgUserWrite
+if flags == pgUserWrite goto descend
 span = va >> shift
 if span != 0 goto bad
 if create == 0 goto restrictPath
-bits = bits | 7
+bits = bits | pgUserWrite
 store64 slot bits
 goto descend
 restrictPath:
@@ -88,10 +89,10 @@ if create == 0 goto absent
 frame = call pgTake
 if frame == 0 goto bad
 bits = frame - pgBase
-bits = bits | 7
+bits = bits | pgUserWrite
 store64 slot bits
 descend:
-phys = bits & pgMask
+phys = bits & Pte_frame_mask
 shift = shift - 9
 goto step
 absent:
@@ -110,17 +111,17 @@ end
 # leaves even when P is clear for PROT_NONE. W or X implies read.
 proc pgEntry phys perms
 local bits tmp
-bits = perms << 9
+bits = perms << Pte_rights
 bits = bits | phys
-bits = bits | 4
+bits = bits | Pte_user_mask
 if perms == 0 goto nx
-bits = bits | 1
+bits = bits | Pte_present_mask
 tmp = perms & 2
 bits = bits | tmp
 tmp = perms & 4
 if tmp != 0 goto done
 nx:
-bits = bits | pgNX
+bits = bits | Pte_nx_mask
 done:
 return bits
 end
@@ -152,9 +153,9 @@ end
 proc pgFill va slot bits error
 local perms ok phys
 if bits >= 4096 goto bad
-ok = bits & 511
-if ok != pgBlank goto bad
-perms = bits >> 9
+ok = bits & pgMarker
+if ok != Pte_user_mask goto bad
+perms = bits >> Pte_rights
 ok = call pgPermitted perms error
 if ok == 0 goto bad
 phys = call pgTake
@@ -180,9 +181,9 @@ if ok == 0 goto bad
 slot = call pgWalk va 0
 if slot < pgBase goto bad
 bits = load64 slot
-ok = bits & 4
+ok = bits & Pte_user_mask
 if ok == 0 goto bad
-ok = bits & 256
+ok = bits & Pte_past_mask
 if ok != 0 goto eof
 ok = call pgFill va slot bits error
 if ok == 0 goto denied
@@ -190,7 +191,7 @@ return 1
 denied:
 return 2
 eof:
-bits = bits >> 9
+bits = bits >> Pte_rights
 ok = call pgPermitted bits error
 if ok == 0 goto denied
 return 7
@@ -213,8 +214,8 @@ ok = start & 4095
 if ok != 0 goto bad
 ok = call PageAllowed perms
 if ok == 0 goto bad
-marker = perms << 9
-marker = marker | pgBlank
+marker = perms << Pte_rights
+marker = marker | Pte_user_mask
 phase = 1
 restart:
 va = start
@@ -295,8 +296,8 @@ if count > room goto checkTables
 share = count & 0xfffffffffffff000
 phys = src - pgBase
 borrowed = call pgEntry phys perms
-borrowed = borrowed | pgFile
-borrowed = borrowed | pgBorrow
+borrowed = borrowed | Pte_file_mask
+borrowed = borrowed | Pte_borrow_mask
 checkTables:
 va = start
 # Only empty tables can be linked until the entire range is validated.
@@ -318,7 +319,7 @@ goto checked
 inspect:
 prior = load64 slot
 if prior == 0 goto pass
-ok = prior & 4
+ok = prior & Pte_user_mask
 if ok == 0 goto bad
 pass:
 slot = slot + 8
@@ -343,7 +344,7 @@ goto reserve
 ready:
 src = src + share
 share = start + share
-marker = perms << 9
+marker = perms << Pte_rights
 marker = marker | pgPast
 va = start
 pool = 0
@@ -356,9 +357,9 @@ bound = limit
 emit:
 prior = load64 slot
 if prior < 4096 goto put
-flag = prior & pgBorrow
+flag = prior & Pte_borrow_mask
 if flag != 0 goto put
-frame = prior & pgMask
+frame = prior & Pte_frame_mask
 frame = frame + pgBase
 store64 frame pool
 pool = frame
@@ -378,7 +379,7 @@ pending = pending - n
 src = src + n
 phys = frame - pgBase
 bits = call pgEntry phys perms
-bits = bits | pgFile
+bits = bits | Pte_file_mask
 goto publish
 view:
 bits = borrowed
@@ -453,12 +454,12 @@ goto scan
 inspect:
 bits = load64 slot
 if bits == 0 goto empty
-tmp = bits & 4
+tmp = bits & Pte_user_mask
 if tmp == 0 goto abort
 if mode == pgMerge goto union
 if mode != pgProtect goto next
 # A writable upgrade cannot keep a borrowed mapping.
-tmp = bits & pgBorrow
+tmp = bits & Pte_borrow_mask
 if tmp == 0 goto next
 tmp = perms & 2
 if tmp == 0 goto next
@@ -466,15 +467,15 @@ goto allocate
 union:
 # Shared ELF pages are private, never beyond EOF. Their merged
 # permissions must satisfy the same policy as a fresh mapping.
-tmp = bits & 256
+tmp = bits & Pte_past_mask
 if tmp != 0 goto abort
-prior = bits >> 9
+prior = bits >> Pte_rights
 prior = prior & 7
 tmp = prior | perms
 tmp = call PageAllowed tmp
 if tmp == 0 goto abort
 if bits < 4096 goto allocate
-tmp = bits & pgBorrow
+tmp = bits & Pte_borrow_mask
 if tmp == 0 goto next
 goto allocate
 hole:
@@ -521,27 +522,27 @@ if bound <= limit goto emit
 bound = limit
 emit:
 bits = load64 slot
-phys = bits & pgMask
+phys = bits & Pte_frame_mask
 if mode == pgRelease goto remove
 if mode == pgReplace goto reservation
 merged = perms
 if mode == pgProtect goto protect
-prior = bits >> 9
+prior = bits >> Pte_rights
 prior = prior & 7
 merged = perms | prior
 if bits < 4096 goto install
-tmp = bits & pgBorrow
+tmp = bits & Pte_borrow_mask
 if tmp != 0 goto detach
 goto publish
 protect:
 if bits < 4096 goto protectMarker
-tmp = bits & pgBorrow
+tmp = bits & Pte_borrow_mask
 if tmp == 0 goto publish
 tmp = perms & 2
 if tmp != 0 goto detach
 bits = call pgEntry phys perms
-bits = bits | pgFile
-bits = bits | pgBorrow
+bits = bits | Pte_file_mask
+bits = bits | Pte_borrow_mask
 store64 slot bits
 goto advance
 detach:
@@ -557,7 +558,7 @@ pool = load64 frame
 store64 frame 0
 phys = frame - pgBase
 publish:
-tmp = bits & pgFile
+tmp = bits & Pte_file_mask
 bits = call pgEntry phys merged
 bits = bits | tmp
 store64 slot bits
@@ -565,21 +566,21 @@ goto advance
 protectMarker:
 # Only a replacement may clear beyond-EOF. mprotect changes access
 # rights, never the classification that determines the fault.
-tmp = bits & 511
-prior = perms << 9
+tmp = bits & pgMarker
+prior = perms << Pte_rights
 tmp = prior | tmp
 store64 slot tmp
 goto advance
 reservation:
-tmp = perms << 9
-tmp = tmp | pgBlank
+tmp = perms << Pte_rights
+tmp = tmp | Pte_user_mask
 store64 slot tmp
 goto oldFrame
 remove:
 store64 slot 0
 oldFrame:
 if bits < 4096 goto advance
-tmp = bits & pgBorrow
+tmp = bits & Pte_borrow_mask
 if tmp != 0 goto advance
 frame = pgBase + phys
 store64 frame pool
@@ -631,9 +632,9 @@ slot = call pgWalk va 0
 if slot < pgBase goto fail
 bits = load64 slot
 if bits < 4096 goto fail
-t = bits & 4
+t = bits & Pte_user_mask
 if t != 4 goto fail
-bits = bits | pgFile
+bits = bits | Pte_file_mask
 store64 slot bits
 va = va + 4096
 if va < limit goto mark
@@ -666,9 +667,9 @@ if endPage <= limit goto check
 endPage = limit
 check:
 bits = load64 slot
-flags = bits & 4
+flags = bits & Pte_user_mask
 if flags == 0 goto gap
-flags = bits & 0x10000000000100
+flags = bits & pgFileOrPast
 if flags != 0 goto file
 if bits < 4096 goto next
 if first != 0 goto record
@@ -693,10 +694,10 @@ endPage = last
 drop:
 bits = load64 slot
 if bits < 4096 goto skip
-frame = bits & pgMask
+frame = bits & Pte_frame_mask
 frame = frame + pgBase
-flags = bits & 0xe00
-flags = flags | pgBlank
+flags = bits & Pte_rights_mask
+flags = flags | Pte_user_mask
 store64 slot flags
 store64 frame pool
 pool = frame
@@ -736,11 +737,11 @@ local limit pos slot bits mask flags frame offset chunk
 if count == 0 goto ok
 limit = call pgLimit va count
 if limit == 0 goto bad
-mask = 4
+mask = Pte_user_mask
 if mode >= 2 goto check
-mask = 5
+mask = pgUserRead
 if mode == 0 goto check
-mask = 7
+mask = pgUserWrite
 check:
 pos = va & 0xfffffffffffff000
 scan:
@@ -749,7 +750,7 @@ slot = call pgWalk pos 0
 if slot < pgBase goto bad
 bits = load64 slot
 if bits >= 4096 goto rights
-flags = bits & 256
+flags = bits & Pte_past_mask
 if flags != 0 goto bad
 if mode == 3 goto rights
 if mode >= 2 goto bad
@@ -762,7 +763,7 @@ bits = load64 slot
 rights:
 # A supervisor copy or zero must never touch the pinned archive.
 if mode < 2 goto ordinary
-flags = bits & pgBorrow
+flags = bits & Pte_borrow_mask
 if flags != 0 goto bad
 ordinary:
 flags = bits & mask
@@ -781,7 +782,7 @@ chunk = count
 ready:
 # Zeroing part of an unmaterialized all-zero reservation is a no-op.
 if bits < 4096 goto advance
-frame = bits & pgMask
+frame = bits & Pte_frame_mask
 frame = frame + pgBase
 frame = frame + offset
 if mode == 3 goto zeroPage

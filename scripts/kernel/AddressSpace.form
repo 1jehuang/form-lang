@@ -1,10 +1,14 @@
+import Pte
+
 system
 # Serialized, trusted Pages.form trees. Nonzero user leaves own a frame
 # even when nonpresent, except reservations (anonymous and EOF) and pinned
 # read-only boot-module views (software bit 53).
 # First two identity directory entries point to supervisor-owned shared PTs.
 const spBase 0xffff800000000000
-const spMask 0xffffffffff000
+const spFlags Pte_frame_mask ^ 0xffffffffffffffff
+const spRead Pte_user_mask | Pte_present_mask
+const spWritable spRead | Pte_write_mask
 
 proc spPut page
 local pool head
@@ -45,7 +49,7 @@ goto advance
 owned:
 if level != 1 goto backed
 if bits < 4096 goto share
-flags = bits & 0x20000000000000
+flags = bits & Pte_borrow_mask
 if flags == 0 goto backed
 share:
 # Both classes transfer by value; no reference survives boot or allows
@@ -55,15 +59,15 @@ slot = dst + off
 store64 slot bits
 goto advance
 backed:
-child = bits & spMask
+child = bits & Pte_frame_mask
 child = child + spBase
 copy = 0
 if dst == 0 goto visit
 copy = call pgTake
 if copy == 0 goto fail
-flags = bits & 0xfff0000000000fff
+flags = bits & spFlags
 if fresh == 0 goto link
-flags = 7
+flags = spWritable
 link:
 bits = copy - spBase
 bits = bits | flags
@@ -104,7 +108,7 @@ if physRoot >= 0xc0000000 goto bad
 rem = physRoot & 4095
 if rem != 0 goto bad
 active = call kRoot
-active = active & spMask
+active = active & Pte_frame_mask
 if active == physRoot goto bad
 root = spBase + physRoot
 call spWalk root 0 4 1 0
@@ -116,7 +120,7 @@ end
 proc spBuild fresh
 local src dst high ok phys
 src = call kRoot
-src = src & spMask
+src = src & Pte_frame_mask
 src = src + spBase
 dst = call pgTake
 if dst == 0 goto bad
