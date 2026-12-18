@@ -311,6 +311,27 @@ procedure call in system code. For a borrowed file mapping, see
 `pgFileEntry`, which calls `pgEntry`, then adds the borrow bit to the
 file-tagged entry.
 
+The same file separates merging rights from deciding whether to allow them:
+
+```text
+word pgJoined bits perms where
+  old = call pgDecode bits;
+  merged = perms | old;
+  return merged
+```
+
+For a shared ELF page, `pgEdit` in [Pages.form](../scripts/kernel/Pages.form)
+checks `PageAllowed` on the union, not just `perms`. The serialized edit
+reads the same leaf rights at commit, so it can recompute `pgJoined bits perms`
+for `pgPublish`. With a masked frame, `pgJoinDecode` states exactly what
+the pure decoder reads back, even for arbitrary input words:
+
+```text
+theorem pgJoinDecode (x bits perms : W64) :
+  WSame (pgDecode (pgPublish (wAnd Pte_frame_mask x) (pgJoined bits perms) bits))
+        (wAnd 0x7 (pgJoined bits perms)) := by rfl
+```
+
 At concrete selector index `j`, a left shift by `k` reads input bit
 `j - k`, a right shift reads `j + k`, and an out-of-range read gives zero.
 Thus `freshDecode` recovers the low three bits for every input word at
@@ -560,6 +581,13 @@ returns the outer `x`. Replacing the body with `fun (x : A) => x` fails
 because `y` is unused. This can shorten repeated `bitSplit` selectors as in
 [`wReadPack`](../scripts/kernel/WordLaw.form), but materializing the value
 and every copy counts against the term budget. It does not promise less work.
+
+In a parenthesized result type, the nested `:=` binds the alias. The
+`:=` after `)` starts the definition body, where `R` is no longer in scope:
+
+```text
+def result (A : Type) (x : A) : (let R := A; R) := x
+```
 
 `theorem keepLast (P : Prop) (h : P) : P := by assumption` uses the final
 header binder with matching atomic goal, not a search. For a leading
