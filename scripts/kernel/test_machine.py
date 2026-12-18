@@ -462,6 +462,7 @@ class FormKernel(unittest.TestCase):
                             ('ReturnProbe', 'RETURN'),
                             ('GuardProbe', 'GUARD'),
                             ('PolicyProbe', 'POLICY'),
+                            ('RouteProbe', 'ROUTE'),
                             ('RollbackProbe', 'ROLLBACK'),
                             ('CloseProbe', 'CLOSE'),
                             ('AccountProbe', 'ACCOUNT'),
