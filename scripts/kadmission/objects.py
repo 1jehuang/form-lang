@@ -11,7 +11,7 @@ TENANTS = 65536
 
 
 def tenant_id(text: str) -> int:
-    # Like emit.lean, accept decimal naturals, not signs or digit separators.
+    # Restrict input to ASCII digits before normalizing symbol names.
     if not text.isascii() or not text.isdecimal():
         raise argparse.ArgumentTypeError('invalid tenant')
     digits = text.lstrip('0') or '0'
