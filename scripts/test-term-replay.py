@@ -26,8 +26,10 @@ COMPILER = native.ROOT/'bootstrap/native.elf'
 LIBRARY = native.ROOT/'FormLang'
 FORM = native.ROOT/'form'
 SYSTEM = native.ROOT/'scripts/kernel'
+PORT_ROOTS = {'XpsTiming': 'FormLang.Hardware.TimingBoundary',
+              'ResidentAgenda': 'FormLang.Architecture.ServiceResidentAdvanceAgenda'}
 HOSTED = {'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
-          'KernelReady', 'KernelReset', 'KernelThreads'}
+          'KernelReady', 'KernelReset', 'KernelThreads', *PORT_ROOTS}
 
 
 @dataclass
@@ -205,7 +207,7 @@ def emitted(path, output):
 
 # The migration API is reference-only. Oleans and the checkout must be trusted;
 # the installed compiler itself never reads a Lean environment or PF1 packet.
-PORT_CASES = ['FormLang.Hardware.TimingBoundary',
+PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentAdvancePlan',
               'FormLang.Architecture.ServiceResidentBurstRun',
               'FormLang.Architecture.ServiceResidentRosterContinuity',
@@ -218,7 +220,6 @@ PORT_CASES = ['FormLang.Hardware.TimingBoundary',
               'FormLang.Architecture.ServiceResidentDoneDefs',
               'FormLang.Architecture.ServiceResidentRefusalSource',
               'FormLang.Architecture.ServiceResidentAdvanceDrained',
-              'FormLang.Architecture.ServiceResidentAdvanceAgenda',
               'FormLang.Architecture.ServiceResidentAdvanceExterior',
               'FormLang.Architecture.ServiceResidentRawIndex',
               'FormLang.Architecture.ServiceResidentBurstCompare',
@@ -378,7 +379,7 @@ def migrate(work, env, modules):
 
 
 def index_evidence_control(work):
-    raw = (work/'FormLang.Architecture.ServiceResidentAdvanceAgenda'/'packet').read_bytes()
+    raw = (work/PORT_ROOTS['ResidentAgenda']/'packet').read_bytes()
     second = raw.split(b'\ntheorem ', 3)[2]
     header, proof = second.split(b'\nproof ')
     deps = re.findall(rb'(?m)^dep (\S+) ', header)
@@ -404,11 +405,17 @@ def index_evidence_control(work):
 
 
 def migration_controls(work, env):
+    # Check the published examples before any of the mutation and repacking tests.
+    for stem, module in PORT_ROOTS.items():
+        parts = list((work/module).glob('*.form'))
+        source = LIBRARY/f'{stem}.form'
+        if len(parts) != 1 or parts[0].read_bytes() != source.read_bytes():
+            raise AssertionError(f'regenerate {source.name} from {module}')
     index_evidence_control(work)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
         raise AssertionError('missing constructor discrimination case')
-    name = PORT_CASES[0]
+    name = PORT_ROOTS['XpsTiming']
     directory = work/name
     raw = (directory/'packet').read_bytes()
     for bad in (raw[:-4], raw+b'\0', raw + raw[4:], raw.replace(b'proof ', b'proof c 1025 ', 1)):
@@ -492,7 +499,7 @@ def ports(work, args):
             stage.rename(destination)
     elif not sweep:
         migration_controls(work, env)
-        print('PASS: bundle boundaries, multi-frame inventory, interface and changed-proof controls')
+        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index and changed proofs')
     else:
         print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
