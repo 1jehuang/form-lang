@@ -181,6 +181,33 @@ def byte_guest(root):
     print('PASS: exact byte quote action limits, one-action and in-fold overflow in both modes')
 
 
+def depth_limits(root):
+    # The recursive Python oracle and the pinned core stop at 128. For
+    # the live parser's deeper inputs, construct the action bytes directly.
+    # These are parser-only controls, not claims that Prop Prop typechecks.
+    pair = struct.Struct('<QQ').pack
+    prop, bind = pair(0, 0), pair(3, 0)
+    (root/'core').mkdir()
+    for rule, limit in (('core/parse', 128), ('parse', 1536)):
+        guest = native.kernel(rule, COMPILER, root)
+        for n in sorted({128, 129, limit, limit+1}):
+            for body, actions in (
+                (b'Prop -> '*n + b'Prop', (prop + bind)*n + prop + pair(4, 0)*n),
+                (b'Prop '*n + b'Prop', prop + (prop + pair(6, 0))*n),
+                (b'('*n + b'Prop' + b')'*n, prop),
+                (b'fun ' + b'(x : Prop) '*n + b'=> x', (prop + bind)*n + pair(1, 1) + pair(5, 0)*n),
+            ):
+                request = native.widen(b'def x : Type := ' + body) + bytes(24)
+                result = native.stage(guest, request, native.SERIAL, 2*native.MAX_TEXT+1)
+                if n > limit:
+                    assert result == (1, 4, b''), (rule, n, body[:20])
+                else:
+                    code = pair(0, 1) + actions + pair(7, 0)
+                    frame = struct.pack('<Q', len(code)//16) + code
+                    assert result == (1, 0, frame), (rule, n, body[:20])
+    print('PASS: exact core (128) and live (1536) depth limits and rejection without a partial frame')
+
+
 def test(root):
     def parse(source):
         return native.parse_terms(source, COMPILER, root, [])
@@ -204,10 +231,7 @@ def test(root):
                  b'def Prop : Type := Prop', b'def x : Type01 := Prop',
                  b'def x : Type31 := Prop', b'def x : Type := Prop(Prop)',
                  b'def x : Type := fun (a : Type), a', b'def x : Type := Prop\ndef x : Type := Prop',
-                 b'def x : Type := (fun (a : Type) => a) a', b'def x : Type := Prop @',
-                 b'def x : Type := ' + b'Prop -> '*129 + b'Prop',
-                 b'def x : Type := ' + b'Prop '*129 + b'Prop',
-                 b'def x : Type := ' + b'(' * 129 + b'Prop' + b')' * 129):
+                 b'def x : Type := (fun (a : Type) => a) a', b'def x : Type := Prop @'):
         try:
             parse(line)
         except ValueError as error:
@@ -215,6 +239,7 @@ def test(root):
         else:
             raise AssertionError(f'unexpectedly parsed {line[:70]!r}')
     print('PASS: native parser matches reference bytes and rejects malformed terms')
+    depth_limits(root)
     reflection(root)
     byte_reflection(root)
     byte_guest(root)
