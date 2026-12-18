@@ -157,11 +157,12 @@ private structure Context where
   -- A dependency may be used at multiple convertible source signatures.
   ids : Std.HashMap (Expr × Expr) Nat := {}
   align : Bool := false
+  compact : Bool := false
   proposals : Proposals := {}
-  -- The closed application cache is local to one choice of unfoldings.
+  -- The application cache is local to one choice of unfoldings.
   -- Bound both actual translation work and visits as if every use were fresh.
   remaining : Nat := 65536
-  applications : Std.HashMap Expr (Expr × Nat) := {}
+  applications : Std.HashMap (Nat × Expr) (Expr × Nat) := {}
   expanded : Nat := 0
   weight : Nat := 0
   extraBeta : Nat := 0
@@ -226,16 +227,27 @@ private def rawCtor? (env : Environment) (e : Expr) : Option (ConstructorVal × 
     x := mkAppN body x.getAppArgs
   none
 
--- Recognize the built-in Nat operations, not arbitrary overloads. This
+-- Recognize only the built-in instances, not arbitrary overloads. This
 -- also avoids copying instance dictionaries into every lifted equality.
-private def natOp? (x : Expr) : Option Expr := do
+private def arithmeticOp? (x : Expr) (ints : Bool := false) : Option Expr := do
   guard (x.getAppNumArgs == 6)
   let .const name _ := x.getAppFn | none
   let inst := x.getAppPrefix 4 |>.appArg!
-  for (op, cls, impl, normalized) in [(``HAdd.hAdd, ``instHAdd, ``instAddNat, ``Nat.add),
-      (``HMul.hMul, ``instHMul, ``instMulNat, ``Nat.mul), (``HSub.hSub, ``instHSub, ``instSubNat, ``Nat.sub)] do
-    if op == name && inst.isAppOfArity cls 2 && inst.appArg!.isConstOf impl then
-      return mkApp2 (mkConst normalized) x.appFn!.appArg! x.appArg!
+  for (op, cls, nat, nOp, int, iOp) in [(``HAdd.hAdd, ``instHAdd, ``instAddNat, ``Nat.add, ``Int.instAdd, ``Int.add),
+      (``HMul.hMul, ``instHMul, ``instMulNat, ``Nat.mul, ``Int.instMul, ``Int.mul),
+      (``HSub.hSub, ``instHSub, ``instSubNat, ``Nat.sub, ``Int.instSub, ``Int.sub)] do
+    if op == name && inst.isAppOfArity cls 2 then
+      let impl := inst.appArg!
+      guard (impl.isConstOf nat || (ints && impl.isConstOf int))
+      return mkApp2 (mkConst (if impl.isConstOf nat then nOp else iOp)) x.appFn!.appArg! x.appArg!
+  none
+
+private def intCast? (x : Expr) : Option Expr := do
+  if x.isAppOfArity ``Nat.cast 3 && x.appFn!.appArg!.isConstOf ``instNatCastInt then
+    return mkApp (mkConst ``Int.ofNat) x.appArg!
+  if x.isAppOfArity ``OfNat.ofNat 3 && x.appArg!.isAppOfArity ``instOfNat 1 &&
+      x.appArg!.appArg! == x.appFn!.appArg! then
+    return mkApp (mkConst ``Int.ofNat) x.appFn!.appArg!
   none
 
 -- Literal comparisons, constructor discriminators, and small bitwise
@@ -278,7 +290,7 @@ private def smallNat? (env : Environment) (e : Expr) (fuel : Nat := 10) : Option
     let .lam _ ty body _ ← delta? env x.getAppFn | none
     guard (ty.isConstOf ``Nat)
     return ← smallNat? env (body.instantiate1 x.appArg!) fuel
-  if let some op := natOp? x then return ← smallNat? env op fuel
+  if let some op := arithmeticOp? x then return ← smallNat? env op fuel
   guard (x.getAppNumArgs == 2 && [``Nat.land, ``Nat.lor, ``Nat.xor, ``Nat.shiftRight, ``Nat.shiftLeft,
     ``Nat.add, ``Nat.sub, ``Nat.mul].contains name)
   let a ← smallNat? env x.appFn!.appArg! fuel
@@ -755,7 +767,7 @@ private def alignPremises (env : Environment) (scope : Array Expr) (fn type : Ex
 -- translation is expressed as open syntax with one fresh variable per slot;
 -- only the emitter below assigns PF1 tokens to these variables.
 private partial def translate (env : Environment) (root : Name) (unfolds : Choices)
-    (scope : Array Expr) (e : Expr) : StateT Context (Except String) Expr := do
+    (scope : Array Expr) (binder : Nat) (e : Expr) : StateT Context (Except String) Expr := do
   let n := (← get).remaining
   if n == 0 then throw "expression budget"
   modify fun s => {s with remaining := n-1}
@@ -763,18 +775,21 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
     if (← get).expanded + cost > 131072 then throw "expression budget"
     modify fun s => {s with expanded := s.expanded + cost, weight := s.weight + cost}
   charge 1
-  let visit := fun (ctx : Array Expr) (x : Expr) => do
-    -- Long proofs repeat the same closed machine terms under different
-    -- binders. Never reuse open syntax across contexts, even at equal depth.
-    if !(← get).align || !x.isApp || x.hasLooseBVars || x.getAppNumArgs < 2 then
-      return ← translate env root unfolds ctx x
-    if let some (value, cost) := (← get).applications[x]? then
+  let cached := fun (ctx : Array Expr) (id : Nat) (x : Expr) => do
+    if !(← get).align || !x.isApp || (x.hasLooseBVars && !(← get).compact) || x.getAppNumArgs < 2 then
+      return ← translate env root unfolds ctx id x
+    let key := (if x.hasLooseBVars then id else 0, x)
+    if let some (value, cost) := (← get).applications[key]? then
       charge cost
       return value
     let before := (← get).weight
-    let value ← translate env root unfolds ctx x
-    modify fun s => {s with applications := s.applications.insert x (value, s.weight - before)}
+    let value ← translate env root unfolds ctx id x
+    modify fun s => {s with applications := s.applications.insert key (value, s.weight - before)}
     return value
+  -- Each binder consumes a distinct nonzero visit ticket n. Reuse open
+  -- syntax only inside that binder, never in a sibling at the same depth.
+  let visit := fun (ctx : Array Expr) => cached ctx (if ctx.isEmpty then 0 else binder)
+  let under := fun (a : Expr) => cached (scope.push a) n
   let param := fun (arg : Expr) (type : Expr) (description : String) => do
     if let some i := (← get).ids[(arg, type)]? then return mkFVar (varId i)
     -- A new domain is emitted only once, not on each use of the
@@ -793,7 +808,19 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
     if e.isConstOf ``Nat.zero then return ← visit #[] (mkRawNatLit 0)
     if e.isAppOfArity ``OfNat.ofNat 3 then
       if let some k := smallNat? env e then return ← visit #[] (mkRawNatLit k)
-    if let some op := natOp? e then return ← visit scope op
+    if let some op := arithmeticOp? e (← get).compact then return ← visit scope op
+    if (← get).compact then
+      if let some x := intCast? e then return ← visit scope x
+      -- Omega repeats long lists of casts. Lift just the typed constructor
+      -- prefix; both the natural and the tail remain ordinary arguments.
+      if e.isAppOfArity ``List.cons 2 && e.appFn!.appArg!.isConstOf ``Int then
+        let x := (intCast? e.appArg!).getD e.appArg!
+        if x.isAppOfArity ``Int.ofNat 1 then
+          let body := mkApp e.appFn! (mkApp (mkConst ``Int.ofNat) (mkBVar 0))
+          let fn := mkLambda `n .default (mkConst ``Nat) body
+          let ty ← ofExcept (checked (Kernel.check env {} fn))
+          let f ← param fn ty "List.cons:Int.ofNat"
+          return mkApp f (← visit scope x.appArg!)
     if (← get).spines then
       if let some x := offsetStep? env e true then return ← visit scope x
   if let some b := compareLit? env e then return ← visit #[] b
@@ -841,7 +868,7 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
   match e with
   | .mdata _ t => visit scope t
   | .letE _ a v b true =>
-    let fn := mkLambda `x .default (← visit scope a) (← visit (scope.push a) b)
+    let fn := mkLambda `x .default (← visit scope a) (← under a b)
     return mkApp fn (← visit scope v)
   | .letE _ _ v b false => visit scope (b.instantiate1 v)
   | .sort u => return mkSort u.normalize
@@ -852,8 +879,8 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
       let m ← visit scope motive
       return mkAppN (mkApp2 elim m f) (← x.consumeMData.getAppArgs.mapM (visit scope))
     return mkApp (← visit scope f) (← visit scope x)
-  | .lam _ a b _ => return mkLambda `x .default (← visit scope a) (← visit (scope.push a) b)
-  | .forallE _ a b _ => return mkForall `x .default (← visit scope a) (← visit (scope.push a) b)
+  | .lam _ a b _ => return mkLambda `x .default (← visit scope a) (← under a b)
+  | .forallE _ a b _ => return mkForall `x .default (← visit scope a) (← under a b)
   | .mvar .. | .fvar .. => throw "open expression"
   | .proj name idx x =>
     let (fn, params) ← ofExcept (liftProjection env scope name idx x)
@@ -991,15 +1018,15 @@ private partial def packet (e : Expr) : Except String String := do
 
 -- The first pass preserves compact, already accepted interfaces. Only a
 -- failed conversion search justifies restarting with premise alignment.
-private def search (env : Environment) (t : TheoremVal) (align : Bool) :
+private def search (env : Environment) (t : TheoremVal) (align : Bool) (compact : Bool := false) :
     Except String (Root × Bool) := do
   let mut unfolds : Choices := {}
   let mut extraBeta := 0
   let mut spines := false
   let mut proposals : Proposals := {}
   for _ in [:40] do
-    let (goal, st) ← translate env t.name unfolds #[] t.type { extraBeta, proposals, align, spines }
-    let (proof, st) ← translate env t.name unfolds #[] t.value st
+    let (goal, st) ← translate env t.name unfolds #[] 0 t.type { extraBeta, proposals, align, spines, compact }
+    let (proof, st) ← translate env t.name unfolds #[] 0 t.value st
     proposals := st.proposals
     let r : Root := ⟨t, st.args, goal, proof, ""⟩
     if let some ds := needed env r unfolds align then
@@ -1030,7 +1057,10 @@ private def encode (env : Environment) (t : TheoremVal) (i : Nat) : Except Strin
   let t := {t with type := subst t.type, value := subst t.value, levelParams := names}
   let r ← match search env t false with
     | .ok (r, true) => pure r
-    | .ok (_, false) | .error "conversion budget" | .error "expression budget" =>
+    -- Spend the same aligned retry on compact data only if the first pass
+    -- ran out of visits. Ordinary conversion retries keep their interfaces.
+    | .error "expression budget" => (search env t true (compact := true)).map Prod.fst
+    | .ok (_, false) | .error "conversion budget" =>
       (search env t true).map Prod.fst
     | .error err => throw err
   -- Extraction is structural. Even if the search got stuck, acceptance
