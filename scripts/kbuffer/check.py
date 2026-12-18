@@ -7,14 +7,20 @@ import random
 import resource
 import struct
 import subprocess
+import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from form_objects import checked_source
+
 ROW = 272
 SIZE = ROW * 65536
 MAX = (1 << 64) - 1
 PAGE = mmap.PAGESIZE
 U = C.c_uint64
+JOBS = {0: 'first', 1: 'second', 15: 'guarded', 65535: 'last_job'}
 
 
 def build(d, gp):
@@ -30,11 +36,22 @@ def build(d, gp):
         for entry in (lib / folder).iterdir():
             if entry.name != "Sys" and not entry.name.startswith("KBuffer."):
                 (d / folder / entry.name).symlink_to(entry)
+    reference = d / 'reference'
+    reference.mkdir()
     for opts in (['-o', out, 'FormLang/Sys/KBuffer.lean'],
-                 ['--run', 'scripts/kbuffer/emit.lean', d, str(gp)]):
+                 ['--run', 'scripts/kbuffer/emit.lean', reference, str(gp)]):
         subprocess.run(['lean', *opts], cwd=ROOT, env=env, check=True)
+    template = (HERE / 'Buffer.form.in').read_text()
+    objects = []
+    for job, symbol in JOBS.items():
+        held = ROW * job // 8
+        source = template.format(held=held, free=held + 1, payload=ROW * job + 16)
+        checked_source(d, symbol, source, base=gp)
+        objects.append(d / f'{symbol}.o')
+    # The two corrupt ISA programs are negative controls, never normal leaves.
+    objects.extend([reference / 'overrun.o', reference / 'no_refund.o'])
     subprocess.run(['cc', '-shared', '-Wl,-z,noexecstack', '-o', 'buffer.so',
-                    *sorted(d.glob('*.o'))], cwd=d, env=env, check=True)
+                    *objects], cwd=d, env=env, check=True)
     return C.CDLL(str(d / 'buffer.so'))
 
 
@@ -78,7 +95,7 @@ def test(lib, arena):
 
     def call(i, op, off, v, symbol=None):
         nonlocal calls
-        fn = getattr(lib, symbol or {0: 'first', 1: 'second', 65535: 'last_job'}[i])
+        fn = getattr(lib, symbol or JOBS[i])
         fn.argtypes = [U, U, U]
         fn.restype = U
         p = slots[i]
