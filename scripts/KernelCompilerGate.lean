@@ -3,7 +3,6 @@ import FormLang.Architecture.KernelCompiler
 open FormLang Isa Sys KCapstone2 Stage2 SelfHost Architecture.KernelCompiler
 
 private def handler := kcall2 1024 128 16
-private def source := toText handler ++ "\n"
 private def bytes : ByteArray := ⟨((assemble (compile handler)).flatMap fun n =>
   (List.range 8).map fun k => UInt8.ofNat (n / 256^k)).toArray⟩
 
@@ -24,8 +23,8 @@ private def selftest : IO Unit := do
 def main (args : List String) : IO Unit := do
   match args with
   | ["source", path] =>
-    require ((Front.parseString source).map ser == some (ser handler)) "source roundtrip failed"
-    IO.FS.writeFile path source
+    let source ← IO.FS.readFile path
+    require ((Front.parseString source).map ser == some (ser handler)) "wrong handler source"
   | ["check", path] =>
     let b ← IO.FS.readBinFile path
     if h : acceptBytes 1024 128 16 b = true then

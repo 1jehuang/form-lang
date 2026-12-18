@@ -5,12 +5,12 @@ import time
 import sys
 from pathlib import Path
 
-# Sys generators and hand-written executable Stmt definitions. Excludes
-# proof-only decompositions of their code and boot orchestration.
+# Reference statements only. Excludes the maintained Form sources and
+# boot orchestration. All definitions that contribute to a statement count.
 features = {
-    'KCarve': {'carve'},
-    'KReady': {'schedule'},
-    'KPipe': {'checkSend', 'checkRecv', 'transfer', 'finish', 'accept', 'send', 'receive'},
+    'KCarve': {'checkCode', 'commitCode', 'yesCode', 'noCode', 'carve'},
+    'KReady': {'setup', 'probe', 'accept', 'scan', 'schedule'},
+    'KPipe': {'checkSend', 'checkRecv', 'transfer', 'finish', 'wrap', 'body', 'send', 'receive'},
     'KMap': {'check', 'writePte', 'code', 'mapCode', 'unmapCode'},
 }
 
@@ -36,7 +36,7 @@ def counts(path, runtime):
     return lines
 
 
-print('feature,implementation_lines,spec_proof_support_lines,warm_check_ms')
+print('feature,reference_statement_lines,spec_proof_support_lines,warm_check_ms')
 for name, defs in features.items():
     path = Path('FormLang/Sys') / (name + '.lean')
     start = time.monotonic()

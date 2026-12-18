@@ -5,11 +5,10 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-kernel.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 scripts/rv64-qemu.sh "$out/rv64"
-lake build FormLang.Sys.KImage FormLang.Architecture.PairedImage FormLang.Architecture.Counterexample FormLang.Backend.X64DispatchPlans FormLang.Sys.KCarveX64 FormLang.Sys.KAccess FormLang.Sys.KTrace FormLang.Sys.KAdmissionX64 FormLang.Sys.KBootPages FormLang.Sys.KWake >/dev/null
+lake build FormLang.Architecture.KernelCompiler FormLang.Architecture.PairedImage FormLang.Architecture.Counterexample FormLang.Backend.X64DispatchPlans FormLang.Sys.KCarveX64 FormLang.Sys.KAccess FormLang.Sys.KTrace FormLang.Sys.KAdmissionX64 FormLang.Sys.KBootPages FormLang.Sys.KWake >/dev/null
 python3 scripts/formrace/audit.py
 scripts/bootstrap.sh "$out/compiler"
-lake env lean --run scripts/formrace/Handler.lean source "$out/handler.txt"
-scripts/compile-image.sh "$out/handler.txt" "$out/handler.bin" "$out/compiler/native3.elf"
+bash scripts/formrace/handler.sh "$out"
 lake env lean --run scripts/formrace/Handler.lean check "$out/handler.bin"
 head -c -1 "$out/handler.bin" > "$out/truncated.bin"
 if lake env lean --run scripts/formrace/Handler.lean check "$out/truncated.bin" >"$out/control" 2>&1; then

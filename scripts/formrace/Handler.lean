@@ -3,7 +3,6 @@ import FormLang.Backend.Rv64
 open FormLang Isa Sys Syscall KCapstone KCapstone2 Stage2 SelfHost
 
 private def handler := kcall2 1024 128 16
-private def text := toText handler ++ "\n"
 private def image := assemble (compile handler)
 
 /-- Run the bytes, not the source interpreter. -/
@@ -45,9 +44,5 @@ private def probe (b : ByteArray) : IO Unit := do
 
 def main (args : List String) : IO Unit := do
   match args with
-  | ["source", path] =>
-    unless (Front.parseString text).map ser == some (ser handler) do
-      throw (IO.userError "handler frontend mismatch")
-    IO.FS.writeFile path text
   | ["check", path] => probe (← IO.FS.readBinFile path)
-  | _ => throw (IO.userError "expected source|check and path")
+  | _ => throw (IO.userError "expected check and path")
