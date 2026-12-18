@@ -6,10 +6,17 @@ space ceiling 8
 space total 8
 space input 8388609
 space symbols 4194304
-# At most 3:1 contraction: x10..x25 become one byte, and each
-# punctuation or keyword retains at least one byte per two spaces.
+# Unabbreviated text is bounded independently of the 128 KiB published
+# source. Every span below owns a distinct pair of parentheses, so even
+# two bytes per span suffice to bound the 32-byte records at 196608.
 space output 393216
 space used 8
+space spans 6291456
+space nextSpan 8
+# One word per source byte. First relocates compacted endpoints, then
+# maps eligible starts to canonical spans. Hashes never establish equality.
+space offsets 3145728
+space buckets 1048576
 machine .text
 machine .globl _start
 machine _start:
@@ -185,15 +192,19 @@ call fail
 return 0
 end
 
-proc decimal n
+proc decimal n publish
 local q r
 q = n / 10
 if q == 0 goto digit
-call decimal q
+call decimal q publish
 digit:
 r = n % 10
 r = r + 48
+if publish != 0 goto append
 call putByte r
+return 0
+append:
+call appendByte r
 return 0
 end
 
@@ -330,9 +341,32 @@ call fail
 return 0
 end
 
+# Each binder of the leading telescope starts fresh in its domain and
+# body (fence=256). The first application opens one sharing region. Its
+# header precedes whole candidate subexpressions in child-first order.
+proc span lo
+local a p limit
+p = addr nextSpan
+a = load64 p
+limit = addr spans
+limit = limit + 6291456
+if a >= limit goto bad
+store64 a lo PFSpan_lo
+store64 a 0 PFSpan_refs
+store64 a 0 PFSpan_alias
+limit = a + PFSpan_size
+store64 p limit
+return a
+bad:
+call fail
+return 0
+end
+
 # Only flatten applications in function position, never in argument position.
-proc expr deps scope fuel head
-local p op c n s
+# Return the lowest level mentioned at or above the region's fence, or
+# 256 for none. Levels below the fence are in scope at the insertion site.
+proc expr deps scope fuel head fence
+local p op c n s lo hi left right region row
 if fuel == 0 goto bad
 fuel = fuel - 1
 p = call token
@@ -343,6 +377,9 @@ if op == 117 goto symbolic
 if op == 115 goto sort
 if op == 98 goto bound
 if op == 99 goto external
+p = addr used
+lo = load64 p
+region = 0
 if op == 97 goto app
 s = addr piText
 if op == 112 goto binder
@@ -350,30 +387,58 @@ s = addr funText
 if op != 102 goto bad
 binder:
 call put s
-call decimal scope
+call decimal scope 0
 s = addr colonText
 call put s
-call expr deps scope fuel 0
+left = call expr deps scope fuel 0 fence
 s = addr commaText
 if op == 112 goto body
 s = addr arrowText
 body:
 call put s
 scope = scope + 1
-call expr deps scope fuel 0
+right = call expr deps scope fuel 0 fence
+scope = scope - 1
 goto close
 app:
+if fence != 256 goto nested
+region = call span lo
+fence = scope
+nested:
 if head != 0 goto chain
 call putByte 40
 chain:
-call expr deps scope fuel 1
+left = call expr deps scope fuel 1 fence
 call putByte 32
-call expr deps scope fuel 0
-if head != 0 goto done
+right = call expr deps scope fuel 0 fence
+if head != 0 goto minimum
 close:
 call putByte 41
+if fence == 256 goto done
+p = addr used
+hi = load64 p
+if region == 0 goto candidate
+store64 region hi PFSpan_hi
+p = addr nextSpan
+p = load64 p
+store64 region p PFSpan_refs
+goto done
+candidate:
+# A reference in [fence,scope) would escape if moved. Higher levels
+# are bound inside this subterm. Keep only entire parenthesized terms.
+if left < scope goto minimum
+if right < scope goto minimum
+n = hi - lo
+if n < 24 goto minimum
+row = call span lo
+store64 row hi PFSpan_hi
+minimum:
+if left < right goto first
+return right
+first:
+return left
 done:
-return 0
+return 256
 symbolic:
 # At most seven bytes per node, with one instruction reserved for Sort.
 p = call boundedToken 1785
@@ -386,7 +451,7 @@ s = addr sortOpen
 call put s
 call put p
 call putByte 125
-return 0
+return 256
 sort:
 n = call number 32
 s = addr propText
@@ -398,19 +463,21 @@ n = n - 1
 goto digits
 plain:
 call put s
-return 0
+return 256
 bound:
 n = call number scope
 n = scope - n
 n = n - 1
 call putByte 120
-goto digits
+call decimal n 0
+if n < fence goto done
+return n
 external:
 n = call number deps
 call putByte 100
 digits:
-call decimal n
-return 0
+call decimal n 0
+return 256
 bad:
 call fail
 return 0
@@ -427,15 +494,28 @@ string param " (d"
 string assignText " := "
 string depText " d"
 
+proc cell p
+local base
+base = addr output
+p = p - base
+p = p * 8
+base = addr offsets
+p = p + base
+return p
+end
+
 # Only the generated theorem suffix, never input names or comments.
 # Preserve application separators. Drop spaces around : , => and
 # between forall/fun and their binder. Uppercase locals cannot collide
 # with dN dependencies, x26 onward, or M_ theorem names.
 proc compact p limit
-local c next prev n q
+local c next prev n q dst index
 prev = 0
+dst = p
 loop:
 if p == limit goto done
+index = call cell p
+store64 index dst
 c = load8 p
 p = p + 1
 if c == 120 goto localName
@@ -468,15 +548,235 @@ if q == p goto emit
 c = n + 65
 p = q
 emit:
-call appendByte c
+store8 dst c
+dst = dst + 1
 prev = c
+goto loop
+done:
+return dst
+end
+
+proc clearTable p bytes
+local last
+last = p + bytes
+loop:
+if p == last goto done
+store64 p 0
+p = p + 8
 goto loop
 done:
 return 0
 end
 
+# One canonical record per byte-identical spelling in this region only.
+# A collision may lose a compression opportunity, never a proof token.
+proc record row group
+local a b p n key c slots place rep i limit q
+p = load64 row PFSpan_lo
+b = load64 row PFSpan_hi
+n = b - p
+if n < 24 goto done
+a = p
+key = 0
+hash:
+c = load8 a
+key = key * 131
+key = key + c
+a = a + 1
+if a < b goto hash
+slots = addr buckets
+limit = 4
+probe:
+key = key & 131071
+place = key * 8
+place = slots + place
+rep = load64 place
+if rep < group goto fresh
+q = load64 rep PFSpan_lo
+c = load64 rep PFSpan_hi
+c = c - q
+if c != n goto collision
+a = p
+compare:
+c = load8 a
+i = load8 q
+if c != i goto collision
+a = a + 1
+q = q + 1
+if a < b goto compare
+goto found
+collision:
+key = key + 1
+limit = limit - 1
+if limit != 0 goto probe
+return 0
+fresh:
+store64 place row
+rep = row
+found:
+c = load64 rep PFSpan_refs
+c = c + 1
+store64 rep c PFSpan_refs
+place = call cell p
+store64 place rep
+done:
+return 0
+end
+
+# Render a span using only previously installed abbreviations. In probe
+# mode count a name as at least two bytes (r1 .. r128) and stop once
+# the residual text after substituting children is at least 24 bytes.
+proc render p stop probe
+local link rep id a n c seen
+seen = 0
+loop:
+if probe == 0 goto next
+if seen >= 24 goto large
+next:
+if p == stop goto done
+link = call cell p
+rep = load64 link
+if rep == 0 goto literal
+id = load64 rep PFSpan_alias
+if id == 0 goto literal
+a = load64 rep PFSpan_lo
+n = load64 rep PFSpan_hi
+n = n - a
+p = p + n
+if p > stop goto bad
+seen = seen + 2
+if probe != 0 goto loop
+call appendByte 114
+call decimal id 1
+goto loop
+literal:
+c = load8 p
+p = p + 1
+seen = seen + 1
+if probe != 0 goto loop
+call appendByte c
+goto loop
+large:
+return 1
+done:
+return 0
+bad:
+call fail
+return 0
+end
+
+string shareText "let r"
+# No generated binder, dependency or theorem name starts with r. Only
+# install a name after its value has been copied. Even a candidate inside
+# another shared subterm remains used in that outer abbreviation's value.
+proc abbreviate group last
+local row lo hi n ok id p
+row = group + PFSpan_size
+collect:
+if row == last goto begin
+call record row group
+row = row + PFSpan_size
+goto collect
+begin:
+id = 0
+row = group + PFSpan_size
+loop:
+if row == last goto body
+n = load64 row PFSpan_refs
+if n < 2 goto next
+lo = load64 row PFSpan_lo
+hi = load64 row PFSpan_hi
+ok = call render lo hi 1
+if ok == 0 goto next
+if id != 0 goto binding
+call appendByte 40
+binding:
+id = id + 1
+p = addr shareText
+call comment p
+call decimal id 1
+call appendByte 58
+call appendByte 61
+call render lo hi 0
+call appendByte 59
+store64 row id PFSpan_alias
+if id >= 128 goto body
+next:
+row = row + PFSpan_size
+goto loop
+body:
+lo = load64 group PFSpan_lo
+hi = load64 group PFSpan_hi
+call render lo hi 0
+if id == 0 goto done
+call appendByte 41
+done:
+return hi
+end
+
+proc copyBytes p stop
+local c
+loop:
+if p == stop goto done
+c = load8 p
+call appendByte c
+p = p + 1
+goto loop
+done:
+return 0
+end
+
+# Only reached when both the ordinary and compact spellings overflow.
+# Relocate each recorded endpoint through the compacting pass, then reuse
+# that byte map for subterm references. Endpoints are on `(` and after
+# `)`, never on skipped local digits or past the final newline. Regions
+# are disjoint, in order.
+proc share p stop
+local row last base pos q limit
+base = addr output
+row = addr spans
+limit = addr nextSpan
+limit = load64 limit
+relocate:
+if row == limit goto reset
+pos = load64 row PFSpan_lo
+pos = base + pos
+q = call cell pos
+q = load64 q
+store64 row q PFSpan_lo
+pos = load64 row PFSpan_hi
+pos = base + pos
+q = call cell pos
+q = load64 q
+store64 row q PFSpan_hi
+row = row + PFSpan_size
+goto relocate
+reset:
+row = addr buckets
+call clearTable row 1048576
+row = addr offsets
+q = stop - base
+q = q * 8
+call clearTable row q
+row = addr spans
+loop:
+if row == limit goto tail
+last = load64 row PFSpan_refs
+pos = load64 row PFSpan_lo
+call copyBytes p pos
+p = call abbreviate row last
+row = last
+goto loop
+tail:
+call copyBytes p stop
+return 0
+end
+
 proc declaration start
 local s p n i a len c suffix limit remaining
+a = addr nextSpan
+p = addr spans
+store64 a p
 s = addr theoremWord
 call need s
 s = addr title
@@ -505,7 +805,7 @@ a = addr used
 p = load64 a
 s = addr output
 p = p + s
-call decimal i
+call decimal i 0
 len = load64 a
 len = len + s
 copyId:
@@ -519,7 +819,7 @@ call comment p
 call appendByte 10
 s = addr colonText
 call put s
-call expr i 0 256 0
+call expr i 0 256 0 256
 call putByte 41
 i = i + 1
 goto loop
@@ -528,12 +828,12 @@ s = addr targetWord
 call need s
 s = addr colonText
 call put s
-call expr n 0 256 0
+call expr n 0 256 0 256
 s = addr proofWord
 call need s
 s = addr assignText
 call put s
-call expr n 0 256 0
+call expr n 0 256 0 256
 s = addr endWord
 call need s
 call putByte 10
@@ -548,16 +848,14 @@ a = addr total
 c = load64 a
 remaining = remaining - c
 if len <= remaining goto copy
-len = suffix
+s = p + suffix
+limit = call compact s limit
+len = limit - p
+if len <= remaining goto copy
+call share p limit
+return 0
 copy:
-c = load8 p
-call appendByte c
-p = p + 1
-len = len - 1
-if len != 0 goto copy
-if p == limit goto done
-call compact p limit
-done:
+call copyBytes p limit
 return 0
 end
 string bundleFlag "--bundle"
@@ -661,3 +959,5 @@ bad:
 call fail
 return 0
 end
+
+layout PFSpan where lo : 8; hi : 8; refs : 8; alias : 8

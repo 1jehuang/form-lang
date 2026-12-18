@@ -208,6 +208,7 @@ def emitted(path, output):
 # The migration API is reference-only. Oleans and the checkout must be trusted;
 # the installed compiler itself never reads a Lean environment or PF1 packet.
 PORT_CASES = [*PORT_ROOTS.values(),
+              'FormLang.Architecture.ServiceResident',
               'FormLang.Architecture.ServiceResidentRefillExtend',
               'FormLang.Architecture.ServiceResidentAdvancePlan',
               'FormLang.Architecture.ServiceResidentBurstRun',
@@ -544,6 +545,31 @@ def clock_minor_control(work):
     raise AssertionError('accepted zero instead of clock equality evidence')
 
 
+def shared_address_control(work):
+    # Keep the statement and types fixed; change a single address inside a
+    # shared subterm of the compact Refill.extend proof, not its telescope.
+    src = work/'FormLang.Architecture.ServiceResidentRefillExtend'/'Part000001.form'
+    header, proof = src.read_bytes().split(b':= (fun')
+    ids = {name: var for var, name in re.findall(rb'(?m)^# (d[0-9]+) (nat:[0-9]+)$', header)}
+    old, new = (ids[f'nat:{a}'.encode()] for a in (0x11b400, 0x11b408))
+    use = rb'(let r[0-9]+:=[^;]*?\b)' + old + rb'\b'
+    changed, count = re.subn(use, lambda m: m[1]+new, proof)
+    if count != 1:
+        raise AssertionError('expected a unique shared address in extend')
+    source, output = work/'WrongCell.form', work/'Prior.bin'
+    source.write_bytes(header+b':= (fun'+changed)
+    prior = src.with_suffix('.bin').read_bytes()
+    output.write_bytes(prior)
+    try:
+        emitted(source, output)
+    except subprocess.CalledProcessError as ex:
+        if (ex.returncode == 1 and ex.stderr == b'declaration M_T1_extend failed type checking\n'
+                and output.read_bytes() == prior):
+            return
+        raise
+    raise AssertionError('accepted the neighbouring cell in extend')
+
+
 def migration_controls(work, env):
     # Check the published examples before any of the mutation and repacking tests.
     for stem, module in PORT_ROOTS.items():
@@ -555,6 +581,7 @@ def migration_controls(work, env):
     offset_control(work)
     clock_minor_control(work)
     compact_control(work)
+    shared_address_control(work)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
         raise AssertionError('missing constructor discrimination case')
@@ -645,7 +672,8 @@ def ports(work, args):
             stage.rename(destination)
     elif not sweep:
         migration_controls(work, env)
-        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index, shifted offset, wrong minor and changed proofs')
+        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index, '
+              'shifted offset, wrong minor, shared address and changed proofs')
     else:
         print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
