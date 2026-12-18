@@ -115,8 +115,19 @@ including unmapped numbers. The guest runs that probe against the executable
 classifier and also tests out-of-range words. These checks can catch drift;
 they are not a proof that the emitted table or handler code refines the model.
 
-Checked interfaces include [page policy](../scripts/kernel/Permissions.form),
-[PTE bit ranges](../scripts/kernel/Pte.form), [deferred fills](../scripts/kernel/Deferred.form),
+For page tables, the [bit ranges](../scripts/kernel/Pte.form) determine the
+[masks](../scripts/kernel/PageMasks.form). Six [pure word functions](FORM-LANGUAGE.md#pure-word-functions)
+in [Leaves](../scripts/kernel/Leaves.form) define the entry encoder, rights
+decoder, demand-zero and past-EOF markers, protection changes and reset.
+The page walker calls these same definitions. In the word model,
+[LeafWriteNX](../scripts/kernel/LeafGuard.form) proves that for every masked
+frame and every key admitted by the [page policy](../scripts/kernel/Permissions.form),
+a writable entry has the no-execute bit set. Grouped `finite_cases` branches
+must cover the policy in order. [LeafProbe](../scripts/kernel/LeafProbe.form)
+exercises the executable functions on all eight raw protection values,
+including the two excluded by policy.
+
+Other checked interfaces include [deferred fills](../scripts/kernel/Deferred.form),
 [accounting](../scripts/kernel/Charges.form), [interval timers](../scripts/kernel/AlarmLaw.form)
 and [output ordering](../scripts/kernel/BurstLaw.form). Policy and layout
 sources produce proof definitions alongside executable constants or membership
@@ -134,16 +145,16 @@ taskset -c 3 python3 -B scripts/kernel/test_machine.py --benchmark 24
 Choose an available CPU on other machines. The harness records affinity,
 kernel version, hashes and quartiles. It alternates Linux and direct KVM,
 checks exact program output and times the same tools and source. One run
-at `de2e14ac` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
+at `14905521` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
 `7.3.6-arch1-2`, logical CPU 3:
 
 | Median | Linux | Form Kernel (KVM) |
 | --- | ---: | ---: |
-| Counter loop, TSC ticks/iteration | 6.85 | 6.89 |
+| Counter loop, TSC ticks/iteration | 6.85 | 6.86 |
 | Integer mix, TSC ticks/iteration | 6.59 | 6.60 |
-| `getpid` loop, TSC ticks/iteration | 351.77 | 157.97 |
-| Warm Make → Form → as → ld → run, million TSC ticks | 30.16 | 16.74 |
-| Eight builds including launch and teardown, ms | 61.89 | 56.22 |
+| `getpid` loop, TSC ticks/iteration | 351.19 | 161.42 |
+| Warm Make → Form → as → ld → run, million TSC ticks | 30.05 | 16.79 |
+| Eight builds including launch and teardown, ms | 62.16 | 57.59 |
 
 24 launch pairs, 216 timed loop blocks and 168 timed builds per side. Wall
 time includes the warmup build. Linux uses the host filesystem; the VM uses
