@@ -1,0 +1,103 @@
+import Leaves
+system
+space output 16
+string passed "FORM LEAF PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %rax, %rdi
+machine mov $60, %eax
+machine syscall
+machine ud2
+machine fk_1_emit:
+machine mov %rdi, %rsi
+machine mov $1, %edi
+machine mov $15, %edx
+machine mov $1, %eax
+machine syscall
+machine ret
+
+proc probe
+local perms rights policy phys expect bits v i p msg
+# Encoding only, not admission. Enumerate policy independently of pgEntry.
+perms = 0
+rights = 0
+permission:
+policy = 0x8000000000000004
+if perms == 0 goto markers
+policy = 0x8000000000000005
+if perms == 1 goto markers
+policy = 0x8000000000000007
+if perms < 4 goto markers
+policy = 5
+if perms < 6 goto markers
+policy = 7
+markers:
+expect = rights + 4
+bits = call pgFresh perms
+if bits != expect goto fail
+v = call pgDecode bits
+if v != perms goto fail
+expect = rights + 0x104
+bits = call pgBus perms
+if bits != expect goto fail
+v = call pgDecode bits
+if v != perms goto fail
+
+# Empty, each frame bit, then the full 40-bit frame field.
+policy = policy + rights
+phys = 0
+frame:
+expect = policy | phys
+bits = call pgEntry phys perms
+if bits != expect goto fail
+v = call pgDecode bits
+if v != perms goto fail
+if phys == 0x000ffffffffff000 goto next_perm
+if phys == 0 goto first
+phys = phys + phys
+if phys != 0x0010000000000000 goto frame
+phys = 0x000ffffffffff000
+goto frame
+first:
+phys = 4096
+goto frame
+next_perm:
+rights = rights + 512
+perms = perms + 1
+if perms < 8 goto permission
+
+# Only positions 9, 10 and 11 contribute to the decoded value.
+i = 0
+bits = 1
+single:
+expect = 0
+if i != 9 goto second
+expect = 1
+second:
+if i != 10 goto third
+expect = 2
+third:
+if i != 11 goto check
+expect = 4
+check:
+v = call pgDecode bits
+if v != expect goto fail
+bits = bits + bits
+i = i + 1
+if i < 64 goto single
+p = addr output
+msg = addr passed
+v = load64 msg
+store64 p v
+v = load64 msg 6
+store64 p v 6
+store8 p 10 14
+v = call emit p
+if v != 15 goto fail
+return 0
+fail:
+return 1
+end
