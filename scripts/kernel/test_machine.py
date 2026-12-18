@@ -496,16 +496,19 @@ class FormKernel(unittest.TestCase):
             src.mkdir()
             for source in kernel.glob('*.form'):
                 shutil.copyfile(source, src / source.name)
-            leaves = (src / 'Leaves.form').read_bytes()
             mutations = (
-                ('pgPublishedFields', b'filetag = Pte_file_mask & prior;', b'filetag = Pte_borrow_mask & prior;'),
-                ('pgJoinedRights', b'merged = perms | old;', b'merged = perms & old;'),
+                ('Leaves', 'pgPublishedFields', b'filetag = Pte_file_mask & prior;',
+                 b'filetag = Pte_borrow_mask & prior;'),
+                ('Leaves', 'pgJoinedRights', b'merged = perms | old;', b'merged = perms & old;'),
+                # Claim that joining W (row 2) and X (column 4) produces just W.
+                ('LeafGuard', 'LeafPairCases', b'k2 k3 k2 k3 k6 k7', b'k2 k3 k2 k3 k2 k7'),
             )
             script = '/form --proof-frame /src/Pages.form frame >&2\n'
-            for name, old, new in mutations:
-                self.assertEqual(leaves.count(old), 1)
+            for module, name, old, new in mutations:
+                source = (src / f'{module}.form').read_bytes()
+                self.assertEqual(source.count(old), 1)
                 bad = src / f'{name}.form'
-                bad.write_bytes(leaves.replace(old, new))
+                bad.write_bytes(source.replace(old, new))
                 result = subprocess.run([compiler, '--proof-frame', bad, frame], cwd=tmp,
                                         capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 1)
@@ -518,7 +521,7 @@ class FormKernel(unittest.TestCase):
                                   '--elf', '/usr/bin/cat', '/usr/bin/cat', '--elf', '/bin/sh', '/bin/sh',
                                   '--', '/bin/sh', '-ec', script)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
-            for name, _, _ in mutations:
+            for _, name, _, _ in mutations:
                 self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
             self.assertTrue(result.stdout == expected, 'guest Pages frame mismatch')
 

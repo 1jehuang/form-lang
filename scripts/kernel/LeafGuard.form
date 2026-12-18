@@ -91,3 +91,83 @@ theorem LeafJoinDataKey : WSame (pgJoined (pgFresh 0x1) 0x2) (LeafKey 3) := by r
 theorem LeafJoinData (x : W64) :
     LeafEntrySafe (pgPublish (wAnd Pte_frame_mask x) (pgJoined (pgFresh 0x1) 0x2) (pgFresh 0x1)) :=
   LeafJoinSafe x (pgFresh 0x1) 0x2 3 PageAllowed_3 LeafJoinDataKey
+
+# Constructive preflight for two admitted segments. A positive result
+# contains a matching key and the safety of the published leaf. A negative
+# result exhibits W and X together and rules out every admitted key.
+def LeafOnKey (p : W64) (Q : Prop) : Prop :=
+  forall (n : PageAllowed_Key), PageAllowed n -> WSame p (LeafKey n) -> Q
+def LeafVerdict (x old p : W64) : Prop :=
+  let leaf := pgPublish (wAnd Pte_frame_mask x) p old;
+  forall (Q : Prop), LeafOnKey p (LeafEntrySafe leaf -> Q) ->
+    (LeafWrite leaf -> LeafExec leaf -> LeafOnKey p PermOff -> Q) -> Q
+
+theorem LeafAdmit (x old : W64) (n : PageAllowed_Key) (ok : PageAllowed n) :
+    LeafVerdict x old (LeafKey n) :=
+  let p := LeafKey n;
+  let leaf := pgPublish (wAnd Pte_frame_mask x) p old;
+  fun (Q : Prop) (yes : LeafOnKey p (LeafEntrySafe leaf -> Q))
+      (no : LeafWrite leaf -> LeafExec leaf -> LeafOnKey p PermOff -> Q) =>
+    yes n ok (wSelf p) (LeafPublishSafe x old n ok)
+
+theorem LeafDeny (x old req : W64)
+    (w : LeafWrite (pgPublish (wAnd Pte_frame_mask x) (pgJoined old req) old))
+    (e : LeafExec (pgPublish (wAnd Pte_frame_mask x) (pgJoined old req) old)) :
+    LeafVerdict x old (pgJoined old req) :=
+  let p := pgJoined old req;
+  let leaf := pgPublish (wAnd Pte_frame_mask x) p old;
+  fun (Q : Prop) (yes : LeafOnKey p (LeafEntrySafe leaf -> Q))
+      (no : LeafWrite leaf -> LeafExec leaf -> LeafOnKey p PermOff -> Q) =>
+    no w e (fun (n : PageAllowed_Key) (ok : PageAllowed n) (same : WSame p (LeafKey n)) =>
+      LeafJoinSafe x old req n ok same w e)
+
+def LeafPair (old after : W64) (a b : PageAllowed_Key) : Prop :=
+  LeafVerdict after old (wOr (LeafKey b) (wPack (wAnd 0x7 (LeafKey a))))
+
+# Rows are the old rights, columns are the request. Both eliminations
+# are indexed by policy membership. All 36 cells typecheck against
+# the word union, including the conflicts at keys 6 and 7.
+theorem LeafPairCases (old after : W64) (a b : PageAllowed_Key)
+    (left : PageAllowed a) (right : PageAllowed b) : LeafPair old after a b :=
+  let k0 := LeafAdmit after old 0 PageAllowed_0;
+  let k1 := LeafAdmit after old 1 PageAllowed_1;
+  let k2 := LeafAdmit after old 2 PageAllowed_2;
+  let k3 := LeafAdmit after old 3 PageAllowed_3;
+  let k4 := LeafAdmit after old 4 PageAllowed_4;
+  let k5 := LeafAdmit after old 5 PageAllowed_5;
+  let k6 := LeafDeny after (pgFresh 0x2) 0x4 PermSet PermSet;
+  let k7 := LeafDeny after (pgFresh 0x3) 0x4 PermSet PermSet;
+  left (fun (i : PageAllowed_Key) => LeafPair old after i b)
+    (right (LeafPair old after 0) k0 k1 k2 k3 k4 k5)
+    (right (LeafPair old after 1) k1 k1 k3 k3 k5 k5)
+    (right (LeafPair old after 2) k2 k3 k2 k3 k6 k7)
+    (right (LeafPair old after 3) k3 k3 k3 k3 k7 k7)
+    (right (LeafPair old after 4) k4 k5 k6 k7 k4 k5)
+    (right (LeafPair old after 5) k5 k5 k7 k7 k5 k5)
+
+# Unpack the old key only through observable positions. The caller does
+# not need to know the outcome of the join or supply a matching result.
+theorem LeafJoinCases (old after : W64) (a b : PageAllowed_Key)
+    (left : PageAllowed a) (right : PageAllowed b)
+    (decoded : WSame (pgDecode old) (wAnd 0x7 (LeafKey a))) :
+    LeafVerdict after old (pgJoined old (LeafKey b)) :=
+  let P := fun (q : W64) => LeafVerdict after old (wOr (LeafKey b) q);
+  let target := P (wPack (pgDecode old));
+  decoded (fun (q : W64) => P q -> target) (fun (t : target) => t)
+    (LeafPairCases old after a b left right)
+
+theorem LeafEntryJoin (before after : W64) (a b : PageAllowed_Key)
+    (left : PageAllowed a) (right : PageAllowed b) :
+    (let old := pgEntry (wAnd Pte_frame_mask before) (LeafKey a);
+     LeafVerdict after old (pgJoined old (LeafKey b))) :=
+  LeafJoinCases (pgEntry (wAnd Pte_frame_mask before) (LeafKey a)) after a b left right
+    (entryDecode before (LeafKey a))
+
+# Neither ownership bit affects decoding. The new frame may differ
+# from the old one when the borrowed page must be detached.
+theorem LeafViewJoin (before after : W64) (a b : PageAllowed_Key)
+    (left : ViewRights a) (right : PageAllowed b) :
+    (let old := pgViewEntry (wAnd Pte_frame_mask before) (LeafKey a);
+     LeafVerdict after old (pgJoined old (LeafKey b))) :=
+  LeafJoinCases (pgViewEntry (wAnd Pte_frame_mask before) (LeafKey a)) after a b
+    (ViewAllowed a left) right (entryDecode before (LeafKey a))
