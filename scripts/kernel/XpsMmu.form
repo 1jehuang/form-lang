@@ -1,0 +1,143 @@
+import LeafGuard
+
+# Low half of 48-bit linear addresses, ordinary 4 KiB leaves, 46-bit
+# physical addresses, NX enabled, no memory-key/encryption bits. This is
+# a software page-table projection, not a claim about active CR3 or CR4.
+# The harness checks the widths against CPUID. Reject, never truncate,
+# misaligned frame input or input with high bits set.
+bitlayout XpsLow where displacement : 12; pt : 9; pd : 9; pdpt : 9; root : 9; high : 16
+bitlayout XpsBus where offset : 12; frame : 34; reserved : 6; software : 11; nx : 1
+mask XpsBadFrame XpsBus_frame_mask ^ 0xffffffffffffffff
+mask XpsBadLinear 0xffff800000000000
+mask XpsLowBits XpsBadLinear ^ 0xffffffffffffffff
+mask XpsPaBits XpsBus_frame_mask | XpsBus_offset_mask
+
+theorem xpsFrameMask : WSame XpsBus_frame_mask 0x00003ffffffff000 := by rfl
+theorem xpsReservedMask : WSame XpsBus_reserved_mask 0x000fc00000000000 := by rfl
+theorem xpsHardwareBits : WSame XpsPaBits 0x00003fffffffffff := by rfl
+theorem xpsUserLimit : WSame XpsLowBits 0x00007fffffffffff := by rfl
+theorem xpsFramePartition (p : W64) :
+  WSame (wOr (wAnd XpsBadFrame p) (wAnd XpsBus_frame_mask p)) p := by rfl
+
+# Offsets are in bytes within one page of 512 little-endian 8-byte slots.
+word xpsRootSlot v where
+  shifted = v >> 36;
+  index = 0xff8 & shifted;
+  return index
+word xpsPdptSlot v where
+  shifted = v >> 27;
+  index = 0xff8 & shifted;
+  return index
+word xpsPdSlot v where
+  shifted = v >> 18;
+  index = 0xff8 & shifted;
+  return index
+word xpsPtSlot v where
+  shifted = v >> 9;
+  index = 0xff8 & shifted;
+  return index
+word xpsRebuild v where
+  r = call xpsRootSlot v;
+  a = call xpsPdptSlot v;
+  b = call xpsPdSlot v;
+  c = call xpsPtSlot v;
+  root = r << 36;
+  pdpt = a << 27;
+  pd = b << 18;
+  pt = c << 9;
+  tail = XpsLow_displacement_mask & v;
+  upper = root | pdpt;
+  lower = pd | pt;
+  page = upper | lower;
+  addr = page | tail;
+  return addr
+word xpsTarget leaf v where
+  phys = XpsBus_frame_mask & leaf;
+  off = XpsLow_displacement_mask & v;
+  addr = phys | off;
+  return addr
+
+# Exact round trip on all 48 selected bits, no omission or duplication.
+theorem xpsReconstruct (v : W64) : WSame (xpsRebuild v) (wAnd 0x0000ffffffffffff v) := by rfl
+theorem xpsRootOffset (v : W64) : WSame (wAnd 0xfffffffffffff007 (xpsRootSlot v)) 0x0 := by rfl
+theorem xpsPdptOffset (v : W64) : WSame (wAnd 0xfffffffffffff007 (xpsPdptSlot v)) 0x0 := by rfl
+theorem xpsPdOffset (v : W64) : WSame (wAnd 0xfffffffffffff007 (xpsPdSlot v)) 0x0 := by rfl
+theorem xpsPtOffset (v : W64) : WSame (wAnd 0xfffffffffffff007 (xpsPtSlot v)) 0x0 := by rfl
+theorem xpsTargetWidth (leaf v : W64) : WSame (wAnd 0xffffc00000000000 (xpsTarget leaf v)) 0x0 := by rfl
+theorem xpsTargetOffset (leaf v : W64) :
+  WSame (wAnd 0xfff (xpsTarget leaf v)) (wAnd 0xfff v) := by rfl
+
+# The actual Form Kernel pgEntry. The 52-bit nominal field is not the
+# machine's address width. The top six frame bits must be zero here.
+word xpsLeaf p key where
+  frame = XpsBus_frame_mask & p;
+  rights = 0x7 & key;
+  result = call pgEntry frame rights;
+  return result
+theorem xpsLeafFrame (p k : W64) :
+  WSame (wAnd Pte_frame_mask (xpsLeaf p k)) (wAnd XpsBus_frame_mask p) := by rfl
+theorem xpsLeafReserved (p k : W64) :
+  WSame (wAnd XpsBus_reserved_mask (xpsLeaf p k)) 0x0 := by rfl
+theorem xpsLeafRights (p k : W64) : WSame (pgDecode (xpsLeaf p k)) (wAnd 0x7 k) := by rfl
+theorem xpsReadAfterPublish (p k v : W64) :
+  WSame (xpsTarget (xpsLeaf p k) v) (wOr (wAnd XpsBus_frame_mask p) (wAnd 0xfff v)) := by rfl
+
+def XpsWriteNX (p : W64) (n : PageAllowed_Key) : Prop :=
+  LeafWrite (xpsLeaf p (LeafKey n)) -> LeafNX (xpsLeaf p (LeafKey n))
+def XpsWriteNXCase (p : W64) (n : PageAllowed_Key) : Prop := PageAllowed n -> XpsWriteNX p n
+theorem xpsWriteNXCase (p : W64) (n : PageAllowed_Key) (ok : PageAllowed n) :
+    XpsWriteNXCase p n := by finite_cases ok using PageAllowed (XpsWriteNXCase p) with
+  | 0 1 2 3 4 5 => LeafWriteNX (wAnd XpsBus_frame_mask p) ?
+theorem xpsWriteNX (p : W64) (n : PageAllowed_Key) (ok : PageAllowed n) :
+    XpsWriteNX p n := xpsWriteNXCase p n ok ok
+
+def XpsExclusive (p : W64) (n : PageAllowed_Key) : Prop :=
+  LeafEntrySafe (xpsLeaf p (LeafKey n))
+def XpsExclusiveCase (p : W64) (n : PageAllowed_Key) : Prop := PageAllowed n -> XpsExclusive p n
+theorem xpsExclusiveCase (p : W64) (n : PageAllowed_Key) (ok : PageAllowed n) :
+    XpsExclusiveCase p n := by finite_cases ok using PageAllowed (XpsExclusiveCase p) with
+  | 0 1 2 3 4 5 => LeafSafe (wAnd XpsBus_frame_mask p) ?
+theorem xpsExclusive (p : W64) (n : PageAllowed_Key) (ok : PageAllowed n) :
+    XpsExclusive p n := xpsExclusiveCase p n ok ok
+
+# Reject bad frames, missing P/U, or a writable executable alias in a
+# supplied leaf, even when it wasn't constructed by xpsPublish. The WX
+# restriction here is additional *software* policy, not an x86 fault.
+word xpsFaultBits leaf where
+  missing = 0x5 ^ leaf;
+  access = pgUserRead & missing;
+  high = XpsBus_reserved_mask & leaf;
+  nx = leaf >> 62;
+  allow = 0x2 ^ nx;
+  write = Pte_write_mask & leaf;
+  wx = write & allow;
+  refused = access | high;
+  result = refused | wx;
+  return result
+policy XpsPresent within PageAllowed where 1; 2; 3; 4; 5
+def XpsHit (p : W64) (key : XpsPresent_Key) : Prop :=
+  WSame (xpsFaultBits (xpsLeaf p (LeafKey key))) 0x0
+theorem xpsPublishedHit (p : W64) (key : XpsPresent_Key) (ok : XpsPresent key) : XpsHit p key :=
+  by finite_cases ok using XpsPresent (XpsHit p) with
+  | 1 2 3 4 5 => wSelf 0x0
+theorem xpsUnmapped (p : W64) : WSame (xpsFaultBits (xpsLeaf p 0x0)) 0x1 := by rfl
+theorem xpsWriteExec (p : W64) : WSame (xpsFaultBits (xpsLeaf p 0x6)) 0x2 := by rfl
+theorem xpsAllRights (p : W64) : WSame (xpsFaultBits (xpsLeaf p 0x7)) 0x2 := by rfl
+theorem xpsHighRejected (p : W64) :
+  WSame (wAnd XpsBus_reserved_mask (xpsFaultBits p)) (wAnd XpsBus_reserved_mask p) := by rfl
+
+# Called only after xpsFaultBits = 0. x86 user write and execute pages
+# are also readable in this projection. Do not claim execute-only memory.
+word xpsGrants leaf where
+  nx = leaf >> 61;
+  x = 0x4 ^ nx;
+  exec = 0x4 & x;
+  write = 0x2 & leaf;
+  both = exec | write;
+  grants = 0x1 | both;
+  return grants
+def XpsEffective (p : W64) (key : XpsPresent_Key) : Prop :=
+  WSame (xpsGrants (xpsLeaf p (LeafKey key))) (wOr 0x1 (LeafKey key))
+theorem xpsEffective (p : W64) (key : XpsPresent_Key) (ok : XpsPresent key) : XpsEffective p key :=
+  by finite_cases ok using XpsPresent (XpsEffective p) with
+  | 1 2 3 4 5 => wSelf (wOr 0x1 (LeafKey ?))

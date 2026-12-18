@@ -203,9 +203,71 @@ def cpu_check(d):
                 feature_keys=128, vpaddq_calls=calls, form_attested=True)
 
 
+def translation_check(d):
+    # Private synthetic page tables, not actual CR3, mappings or MMIO.
+    lib = shared(d, 'XpsWalk')
+    publish, walk = word(lib, 'xpsPublish', 2), word(lib, 'xpsWalk', 3)
+    repair = word(lib, 'xpsRebuild')
+    tables = (U64 * (512 * 4))()
+    arena = c.addressof(tables)
+    top = (1 << 46) - 4096
+    offsets = [word(lib, f'xps{level}Slot') for level in ('Root', 'Pdpt', 'Pd', 'Pt')]
+    shifts = (39, 30, 21, 12)
+    for shift, slot in zip(shifts, offsets):
+        for index in range(512):
+            va = index << shift
+            require(slot(va) == index * 8 and repair(va) == va, 'page index mismatch')
+    for bad in [1, 4095, 4097, 1 << 46, 1 << 51, 1 << 63, INVALID]:
+        require(publish(bad, 1) == INVALID, 'accepted out-of-range or unaligned frame')
+    for bad in [6, 7, 8, 64, 1 << 32, INVALID]:
+        require(publish(4096, bad) == INVALID, 'accepted invalid permission')
+    calls = 0
+    def expect(va, op, pa):
+        nonlocal calls
+        require(walk(arena, va, op) == pa, 'unexpected page result')
+        calls += 1
+    for va in [0, 4095, 4096, 0x123456789abc, (1 << 47) - 1]:
+        indices = [i * 512 + ((va >> shift) & 511) for i, shift in enumerate(shifts)]
+        for i, idx in enumerate(indices[:3], 1):
+            tables[idx] = i * 4096 + 7
+        leaf = indices[3]
+        for frame in (0, 0x100000, top):
+            for key in range(6):
+                flags = 4 | (key << 9) | (key & 2) | int(key != 0) | (0 if key & 4 else 1 << 63)
+                tables[leaf] = publish(frame, key)
+                require(tables[leaf] == frame | flags, 'wrong kernel entry')
+                for op in (0, 1, 2, 3, 4, 8, INVALID):
+                    ok = key and op in (1, 2, 4) and (key | 1) & op
+                    expect(va, op, frame + va % 4096 if ok else INVALID)
+        for idx in indices[:3]:
+            saved = tables[idx]
+            for bad in (0, saved | 128, saved ^ 2, saved ^ 4, INVALID):
+                tables[idx] = bad
+                expect(va, 1, INVALID)
+            tables[idx] = saved
+        for bad in (0, 1, 4, 7, INVALID, *(5 | (1 << n) for n in range(46, 52))):
+            tables[leaf] = bad
+            expect(va, 1, INVALID)
+        tables[leaf] = publish(top, 5)
+        before = bytes(tables)
+        for offset in range(4096):
+            expect((va & ~4095) | offset, 4, top | offset)
+        for high in (1 << 47, 1 << 48, 1 << 63):
+            expect(va | high, 1, INVALID)
+        require(bytes(tables) == before, 'walk mutated its input')
+        for idx in indices:
+            tables[idx] = 0
+        expect(va, 1, INVALID)
+    return dict(slot_tests=4 * 512, private_walks=calls, active_tables=False)
+
+
+def check(d):
+    return dict(cpu=cpu_check(d), paging=translation_check(d))
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='xps-hardware-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-        print(json.dumps(cpu_check(Path(tmp).resolve()), indent=2))
+        print(json.dumps(check(Path(tmp).resolve()), indent=2))
 
 
 if __name__ == '__main__':
