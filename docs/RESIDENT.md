@@ -177,20 +177,21 @@ taskset -c 3 python3 -B scripts/kernel/test_machine.py --benchmark 24
 Choose an available CPU on other machines. The harness records affinity,
 kernel version, hashes and quartiles. It alternates Linux and direct KVM,
 checks exact program output and times the same tools and source. One run
-at `aab99201` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
+at `cce6c3ee` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
 `7.3.6-arch1-2`, logical CPU 3:
 
 | Median | Linux | Form Kernel (KVM) |
 | --- | ---: | ---: |
-| Counter loop, TSC ticks/iteration | 6.85 | 6.86 |
+| Counter loop, TSC ticks/iteration | 6.85 | 6.85 |
 | Integer mix, TSC ticks/iteration | 6.59 | 6.60 |
-| `getpid` loop, TSC ticks/iteration | 352.28 | 161.72 |
-| Warm Make → Form → as → ld → run, million TSC ticks | 30.91 | 17.21 |
-| Eight builds including launch and teardown, ms | 62.88 | 55.68 |
+| `getpid` loop, TSC ticks/iteration | 350.65 | 160.72 |
+| Warm Make → Form → as → ld → run, million TSC ticks | 30.11 | 16.94 |
+| Eight builds including launch and teardown, ms | 61.98 | 56.75 |
 
 24 launch pairs, 216 timed loop blocks and 168 timed builds per side. Wall
 time includes the warmup build. The median for the eight-build job was
-11.5% lower under KVM; the two compute loops were nearly unchanged.
+8.4% lower under KVM; the two compute loops were nearly unchanged.
+An earlier run at `aab99201` measured 62.88 vs 55.68 ms for the same job.
 Linux uses the host filesystem; the VM uses
 disposable RAM files and a narrower ABI. This does not equate durability or
 establish a universal speedup. TSC ticks are not core cycles. Remeasure your
