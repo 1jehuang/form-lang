@@ -274,7 +274,11 @@ word pgDecode bits where
   field = bits >> Pte_rights;
   prot = 0x7 & field;
   return prot
-theorem freshDecode (p : W64) : WSame (pgDecode (pgFresh p)) (wAnd 0x7 p) := by rfl
+word pgRoundTrip perms where
+  entry = call pgFresh perms;
+  bits = call pgDecode entry;
+  return bits
+theorem freshDecode (p : W64) : WSame (pgRoundTrip p) (wAnd 0x7 p) := by rfl
 ```
 
 Write `word Name arg ... where`, zero to 32 single-assignment bindings,
@@ -292,6 +296,20 @@ Function names cannot start with `fk_`.
 * `name = value << count;` and `name = value >> count;` take a fixed
   decimal count from 0 to 63 without leading zeros, or a `bitlayout`
   field offset such as `Pte_rights`, not its `_mask`.
+* `name = call F value ...;` counts as one of the 32 bindings. Supply
+  exactly the one to six data values `F` expects, using the same operands
+  as for `&`. Only an earlier `word` declaration (including an imported
+  one) can be called, not the current function, a later function, a
+  `proc`, policy, mask, `def` or global. A parameter or earlier binding
+  named `F` hides the function. The new binding takes effect **after**
+  the call, so `F = call F x;` can use the still-visible function.
+  `call` is contextual, not a reserved identifier.
+
+Each call becomes ordinary function application in logic and a SysV
+procedure call in system code. For a borrowed file mapping, see
+`pgViewEntry` in [Leaves.form](../scripts/kernel/Leaves.form): it calls
+`pgFileEntry`, which calls `pgEntry`, then adds the borrow bit to the
+file-tagged entry.
 
 At concrete selector index `j`, a left shift by `k` reads input bit
 `j - k`, a right shift reads `j + k`, and an out-of-range read gives zero.
@@ -715,6 +733,10 @@ hypothesis. To prove a fold invariant, choose the predicate
 comes with no validity proof. This encoding adds no runtime datatype.
 
 ### Porting explicit terms
+
+For tactic-heavy modules, [port a theorem inventory](LEAN-REFERENCE.md#port-a-theorem-inventory)
+from elaborated proofs instead. See the reproducible
+[ResidentAgenda port](../FormLang/ResidentAgenda.form).
 
 `./form --port Keep.lean Keep.form` translates a standalone file of explicit
 `def` and `theorem` declarations and checks the result as Form. Start each
