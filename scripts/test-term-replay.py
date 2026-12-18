@@ -217,7 +217,13 @@ PORT_CASES = ['FormLang.Hardware.TimingBoundary',
               'FormLang.Architecture.ServiceResidentEchoShape',
               'FormLang.Architecture.ServiceResidentDoneDefs',
               'FormLang.Architecture.ServiceResidentRefusalSource',
-              'FormLang.Architecture.ServiceResidentAdvanceDrained']
+              'FormLang.Architecture.ServiceResidentAdvanceDrained',
+              'FormLang.Architecture.ServiceResidentAdvanceAgenda',
+              'FormLang.Architecture.ServiceResidentAdvanceExterior',
+              'FormLang.Architecture.ServiceResidentRawIndex',
+              'FormLang.Architecture.ServiceResidentBurstCompare',
+              'FormLang.Architecture.ServiceResidentSharedDefs',
+              'FormLang.Architecture.ServiceResidentAbortPartial']
 
 
 def migration_tools(work, modules):
@@ -371,7 +377,34 @@ def migrate(work, env, modules):
     return good, errors
 
 
+def index_evidence_control(work):
+    raw = (work/'FormLang.Architecture.ServiceResidentAdvanceAgenda'/'packet').read_bytes()
+    second = raw.split(b'\ntheorem ', 3)[2]
+    header, proof = second.split(b'\nproof ')
+    deps = re.findall(rb'(?m)^dep (\S+) ', header)
+    lawful = deps.index(b'List.instLawfulGetElemNatLtLength@0')
+    lookup = deps.index(b'List.instGetElem?NatLtLength@0')
+    # The lifted getElem?_neg takes explicit lawfulness evidence, not just lookup.
+    witness = f' c {lawful} '.encode()
+    if proof.count(witness) != 1:
+        raise AssertionError('expected one explicit lawful index witness')
+    changed = proof.replace(witness, f' c {lookup} '.encode())
+    parts = packets(work, raw.replace(second, header+b'\nproof '+changed, 1))
+    if parts is None:
+        raise AssertionError('wrong index evidence must reach native checking')
+    source = work/'WrongIndex.form'
+    source.write_bytes(parts[1])
+    try:
+        emitted(source, source.with_suffix('.bin'))
+    except subprocess.CalledProcessError as ex:
+        if ex.returncode == 1 and b'failed type checking' in ex.stderr:
+            return
+        raise
+    raise AssertionError('accepted wrong lawful index evidence')
+
+
 def migration_controls(work, env):
+    index_evidence_control(work)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
         raise AssertionError('missing constructor discrimination case')
