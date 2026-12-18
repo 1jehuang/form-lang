@@ -265,6 +265,8 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentEnrollSpill',
               # Local sharing alone overflows on a relation telescope.
               'FormLang.Architecture.ServiceResidentRepeatBounds',
+              'FormLang.Architecture.ServiceResidentCirculateChannels',
+              'FormLang.Architecture.ServiceResidentNotifySlice',
               'FormLang.Architecture.ServiceResidentResponsiveFirstBill']
 
 
