@@ -62,9 +62,13 @@ bootstrap use new paths. See [self-hosting and audit](#reproduce-a-checkout),
 `./form --object SYMBOL [--base WORD|arg3] [--return R[,S]] [--reference FILE] SOURCE.form OUTPUT.o`
 checks the source and emits an x86-64 ELF relocatable. An optional reference
 must match the **entire object** before publication. Return values are virtual
-registers, not argument positions. A single result goes to RAX, two to RAX
-and RDX. The caller must ensure results are defined on every exit, provide
-valid code, stack and memory, and account for native word sizes and alignment.
+registers, not argument positions. A single result can name any used register
+and goes to RAX. A pair must name **distinct, used** registers from r0 through
+r5, in order for RAX and RDX. With `--base arg3` the choices for a pair are
+r0, r1, r3, r4 and r5. For example, r16 is valid alone but not in `--return 4,16`.
+The compiler checks for mentions, not definite assignment. The caller must
+ensure results are defined on every exit, provide valid code, stack and
+memory, and account for native word sizes and alignment.
 
 * No base option means zero. A decimal base is a 64-bit byte address loaded
   into the memory-base register. A word index `i` denotes address `base + 8*i`.

@@ -1556,6 +1556,13 @@ inductive Trail : Count -> Prop where
         native(body + '\n', *dynamic, error=conflict)
     native('L 2 0\n', *dynamic, '--return', '2', error=conflict)
     native(load, *dynamic, '--return', '2', error='used return register')
+    # A used high register can return alone, not as either half of a pair.
+    pair = 'S L 4 9 S L 5 3 L 16 7\n'
+    native(pair, *dynamic, '--return', '16')
+    for returns in ('4,5', '5,4'):
+        native(pair, *dynamic, '--return', returns)
+    for returns in ('4,16', '16,4', '4,4', '4,3', '2,4', '4,2'):
+        native(pair, *dynamic, '--return', returns, error='used return register')
     # Immediate/padded fields may still be 2. Eleven usable homes, no spill.
     full = 'S ' * 10 + ' '.join(f'L {r} 2' for r in [0, 1, *range(3, 12)])
     native(full + '\n', *dynamic, '--return', '0,1')
