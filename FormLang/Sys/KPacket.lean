@@ -71,12 +71,10 @@ private def deliver : Stmt :=
 private def check : Stmt :=
   .ifz 0 .skip (.ifz 17 (.ifz 18 (.ifz 19 deliver .skip) .skip) .skip)
 
-def transfer (p : Channel) : Sys Exp := do
-  emit (setup p)
-  emit check
-  return arg 16
+/-- Statement witness for `scripts/kpacket/Packet.form.in`. The result is in r16. -/
+def transfer (p : Channel) : Stmt := .seq (setup p) check
 
-abbrev code (p : Channel) := compile (gen (transfer p))
+abbrev code (p : Channel) := compile (transfer p)
 
 /-- A rejected call cannot even load and discard a byte. -/
 def Safe (p : Channel) (s : MSt) : Basic → MSt → Prop
@@ -150,7 +148,7 @@ private theorem step {p s m} (ok : Valid p s) (wf : WF m) (k : Nat) (t : MSt)
 private def pass (t : MSt) := t.regs 0 ≠ 0 ∧ t.regs 17 = 0 ∧ t.regs 18 = 0 ∧ t.regs 19 = 0
 
 private theorem validation (p : Channel) (s : MSt) : pass (srun (setup p) s) ↔ Valid p s := by
-  simp [pass,setup,srun,execB,upd,Valid]
+  simp [pass,setup,srun,execB,upd,Valid,Nat.sub_sub_eq_min,Nat.sub_eq_zero_iff_le,Nat.le_min]
   omega
 
 private theorem reject {p s t} (bad : ¬ pass t) : ∃ c, GEval (Safe p s) check t t c := by
@@ -170,10 +168,9 @@ private theorem empty (p : Channel) (m : Bytes) : copied p m 0 = m := by
 
 /-- Total execution, including failed calls, with a guard at every executed basic. -/
 theorem transfer_run (p : Channel) (s : MSt) {m : Bytes} (wf : WF m) (view : s.mem = wordView m) :
-    ∃ t c, GEval (Safe p s) (gen (transfer p)) s t c ∧ t.regs 16 = count p s ∧
+    ∃ t c, GEval (Safe p s) (transfer p) s t c ∧ t.regs 16 = count p s ∧
       t.mem = wordView (copied p m (count p s)) := by
   have pre := gstraight (g := Safe p s) (setup p) s (by simp [setup,GOk,Safe])
-  change ∃ t c, GEval _ (.seq (setup p) check) s t c ∧ _
   by_cases ok : Valid p s
   · obtain ⟨a,b,d,e⟩ := (validation p s).mpr ok
     let u := execB (.li 17 1) (execB (.add 16 0 16) (srun (setup p) s))
@@ -192,14 +189,14 @@ theorem transfer_run (p : Channel) (s : MSt) {m : Bytes} (wf : WF m) (view : s.m
 theorem terminates (p : Channel) (s : MSt) {m} (wf : WF m) (view : s.mem = wordView m) :
     ∃ t c, Steps (code p) 0 s (code p).length t c := by
   obtain ⟨_,_,h,_⟩ := transfer_run p s wf view
-  exact ⟨_,_,sys_correct _ h.eval⟩
+  exact ⟨_,_,compile_run h.eval⟩
 
 theorem contract {p s t c m} (run : Steps (code p) 0 s (code p).length t c)
     (wf : WF m) (view : s.mem = wordView m) :
-    GEval (Safe p s) (gen (transfer p)) s t c ∧ t.regs 16 = count p s ∧
+    GEval (Safe p s) (transfer p) s t c ∧ t.regs 16 = count p s ∧
       t.mem = wordView (copied p m (count p s)) := by
   obtain ⟨_,_,e,h⟩ := transfer_run p s wf view
-  obtain ⟨rfl,rfl⟩ := Steps.det (by simp [fetch]) run (sys_correct _ e.eval)
+  obtain ⟨rfl,rfl⟩ := machine_eq_source e.eval run
   exact ⟨e,h⟩
 
 theorem no_partial {p s t c m} (run : Steps (code p) 0 s (code p).length t c)
@@ -243,7 +240,7 @@ def Confined (p : Channel) (s : MSt) : Basic → MSt → Prop
 
 theorem confinement {p s t c m} (run : Steps (code p) 0 s (code p).length t c)
     (wf : WF m) (view : s.mem = wordView m) :
-    GEval (Confined p s) (gen (transfer p)) s t c := by
+    GEval (Confined p s) (transfer p) s t c := by
   apply GEval.mono _ (contract run wf view).1
   intro b u h
   cases b <;> try exact h

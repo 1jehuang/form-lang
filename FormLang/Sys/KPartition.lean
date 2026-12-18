@@ -123,7 +123,7 @@ def Guard (a : Call l) : Basic → MSt → Prop
   | _, _ => True
 
 theorem guarded {a : Call l} {m t c} (run : Runs a m t c) (wf : WF m) :
-    GEval (Guard a) (gen (transfer a.channel)) (start a m) t c := by
+    GEval (Guard a) (transfer a.channel) (start a m) t c := by
   apply GEval.mono _ (contract run wf rfl).1
   intro b u h
   cases b <;> try exact h
