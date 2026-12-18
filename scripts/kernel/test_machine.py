@@ -780,6 +780,61 @@ ld -o /tmp/app /tmp/a.o
         out = self.launch('/bin/sh', '-c', 'cc -O2 -Wall -Werror /demo.c -o /tmp/demo && /tmp/demo')
         self.assertIn('GUEST C 385', out.splitlines())
 
+    def test_ninja_cpp(self):
+        """Two independent compilations, a link, exception unwinding and an incremental check."""
+        lib, gcc = self.toolchain()
+        self.elf(gcc/'cc1plus')
+        self.elf('/usr/bin/g++')
+        self.elf('/usr/bin/ninja')
+        self.data('/usr/include/stdc-predef.h')
+        for path in (lib/'libgcc_s.so.1', lib/'libatomic.so.1', gcc/'libatomic.so',
+                     gcc/'libatomic_asneeded.so', gcc/'libstdc++.so', lib/'libstdc++.so.6', lib/'libm.so.6'):
+            if path.is_file():
+                self.data(path)
+        files = {
+            'main.cpp': ('extern "C" int puts(const char*); int answer();\n'
+                         'int main(){try {throw answer();}catch(int x){if(x!=55)return 1;} '
+                         'puts("GUEST CXX 55");}\n'),
+            'sum.cpp': ('template<int N>struct Sum {static constexpr int value=N+Sum<N-1>::value;};\n'
+                        'template<> struct Sum<0> {static constexpr int value=0;};\n'
+                        'int answer(){return Sum<10>::value;}\n'),
+            'build.ninja': ('rule cc\n  command = g++ -O2 -Wall -Werror -c $in -o $out\n'
+                            'rule link\n  command = g++ $in -o $out\n'
+                            'build main.o: cc /main.cpp\nbuild sum.o: cc /sum.cpp\n'
+                            'build run: link main.o sum.o\n'),
+        }
+        for name, text in files.items():
+            path = self.cwd / name
+            path.write_text(text)
+            self.data('/' + name, path)
+        build = 'ninja -f /build.ninja -j2'
+        lines = self.launch('/bin/sh', '-c', f'cd /tmp && {build} && ./run && {build}').splitlines()
+        self.assertEqual(lines[-2:], ['GUEST CXX 55', 'ninja: no work to do.'])
+
+    def test_sqlite(self):
+        """Commit, roll back a change, close the process and reopen from a second process."""
+        self.elf('/bin/sh')
+        self.elf('/usr/bin/sqlite3')
+        self.args.remove('--report')
+        sql = b'''PRAGMA journal_mode=DELETE;
+PRAGMA synchronous=FULL;
+CREATE TABLE t(id INTEGER PRIMARY KEY, n TEXT UNIQUE);
+BEGIN IMMEDIATE;
+WITH RECURSIVE a(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM a WHERE i<512)
+INSERT INTO t SELECT i, printf('row-%06d',i) FROM a;
+COMMIT;
+BEGIN;
+UPDATE t SET n=n||'!';
+ROLLBACK;
+'''
+        check = 'SELECT count(*),sum(id),min(n),max(n) FROM t; PRAGMA integrity_check;'
+        cmd = f'sqlite3 -batch -bail /tmp/t.db && sqlite3 -batch -bail /tmp/t.db "{check}"'
+        result = subprocess.run([*self.args, '--stdin', '--', '/bin/sh', '-c', cmd],
+                                cwd=self.cwd, env={'PATH': '/usr/bin:/bin'}, input=sql,
+                                capture_output=True, timeout=45)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b'delete\n512|131328|row-000001|row-000512\nok\n', b''))
+
     def test_cargo_offline(self):
         lib, _ = self.toolchain()
         self.elf('/usr/bin/rustc')
