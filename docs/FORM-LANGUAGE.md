@@ -84,6 +84,21 @@ keys in 0–63. It generates `PageAllowed_Key`, a membership proposition
 inputs ≥64. [Permissions.form](../scripts/kernel/Permissions.form) proves
 members cannot request both write and execute, and the converse below eight.
 
+Use `finite_cases` to apply a membership proof to a motive and one
+proof per policy key. Cover each key exactly once. A grouped branch
+expands separately for each listed key, replacing `?` with that key:
+
+```text
+policy Bit where 0; 1
+def Same (n : Bit_Key) : Prop := Bit n -> Bit n
+theorem reuse (n : Bit_Key) (h : Bit n) : Same n := by finite_cases h using Bit (Same) with
+  | 0 1 => fun (p : Bit ?) => p
+```
+
+See `PermSafe` in [Permissions](../scripts/kernel/Permissions.form) and
+`LeafFlags` and `LeafWriteNX` in [LeafGuard](../scripts/kernel/LeafGuard.form)
+for grouped proofs and motives with parameters.
+
 ```text
 policy Parent where 0; 1; 3
 policy Child within Parent where 0; 3
@@ -474,8 +489,16 @@ theorem again (Q : Prop) (e : Q) : Q := keep _ e
 Here the later explicit argument `e` has declared type `Q`, so matching
 the domain `P` of `h` against `Q` fills the hole with `Q`. For both kinds
 of holes, Form matches application syntax first-order, without unfolding,
-conversion or general unification. Evidence must be a later explicit name,
-not an application or the expected result type. When matching under function binders, Form shifts references back to
+conversion or general unification. Evidence comes from later explicit
+arguments, never the expected result. A name or a nested application
+headed by a named local, global or universe specialization can supply it.
+For example, `keep _ (keep Q e)` works because substituting `Q` and `e`
+into the inner declaration gives result type `Q`. Each application step
+needs a syntactically visible Pi binder. This path accepts at most 1536
+actual arguments and requires a materialized result under 192000 actions.
+Ordinary action and matching work limits still apply.
+
+When matching under function binders, Form shifts references back to
 the call site. A solution cannot refer to a binder local to the matched
 type. Unsolved holes fail, and ordinary checking still rejects wrong
 arguments. No hole becomes an assumption or a new kernel operation.
@@ -483,9 +506,7 @@ arguments. No hole becomes an assumption or a new kernel operation.
 In the kernel examples, [`everyPrefix h`](../scripts/kernel/Samples.form)
 and [`wireInvariant p`](../scripts/kernel/WireLaws.form) recover indices
 from the types of `h` and `p`. [BurstLaw](../scripts/kernel/BurstLaw.form)
-uses `@wireInvariant` to give the indices explicitly when the proof is
-an application. Its `burstTags` calls specify universe levels but infer
-`S` and `V` from named arguments.
+infers the indices of `wireInvariant` from nested `WirePrefix_data` calls.
 
 ### Explicit scripts
 
@@ -744,7 +765,11 @@ theorem both (P Q : Prop) (f : P → Q) (g : Q → P) : P ↔ Q := @Iff.intro P 
 
 The bridge supplies Form definitions. Other explicit heads include
 `@True.intro`, `@False.elim`, `@And.intro`, `@And.left`, `@And.right`,
-`@Or.inr`, `@Iff.mp` and `@Iff.mpr`. Do not rely on implicit inference.
+`@Or.inr`, `@Iff.mp` and `@Iff.mpr`. For `h : P ∧ Q`, you can also
+write `And.intro (And.right h) (And.left h)` to prove `Q ∧ P`.
+Ordinary `Iff.intro`, `Iff.mp` and `Iff.mpr` likewise generate two
+proposition holes. Do not mix these generated holes with a standalone
+source `_` in the same file. `True.intro` needs no holes.
 
 For a constructive existential, give one typed witness binder per `∃` and
 pass the carrier and predicate explicitly to the proof heads. Port these
