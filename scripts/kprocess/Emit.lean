@@ -23,7 +23,7 @@ def main (args : List String) : IO Unit := do
   emitOne dir "send_child" (KPacket.code channel)
   for (name, op) in [("stage", KProcess.Op.stage), ("finish", .finish), ("exit", .exit), ("reap", .reap)] do
     emitOne dir ("proc_" ++ name) (KProcess.code 1 op) 0x1b0000
-  emitOne dir "proc_ready" (compile (gen (KProcess.eligible 1))) 0x1b0000
+  emitOne dir "proc_ready" (compile (KProcess.eligible 1)) 0x1b0000
   emitOne dir "frame_parent" (KOwnedMap.code 0 true) 0x1c0000
   emitOne dir "frame_child" (KOwnedMap.code 1 true) 0x1c0000
   emitOne dir "frame_drop" (KOwnedMap.code 1 false) 0x1c0000

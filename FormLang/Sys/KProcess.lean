@@ -69,7 +69,7 @@ private def setup (d : Nat) : Stmt :=
   .seq (.basic (.li 2 8)) (.basic (.li 3 (d+8)))
 
 private def finish (i : Slot) : Stmt :=
-  .seq (setup (dst i)) <| .seq (.asm (KClone.code 168)) <|
+  .seq (setup (dst i)) <| .seq (KClone.clone 168) <|
   .ifz 16 (put (base i+1) 0) (.seq (put (base i+1) 2) (put (base i) 1))
 
 private def action (i : Slot) : Op → Stmt
@@ -78,17 +78,15 @@ private def action (i : Slot) : Op → Stmt
   | .exit => retire (base i)
   | .reap => collect (base i)
 
-def process (i : Slot) (o : Op) : Sys Exp := do
-  emit (guardCode (base i) o)
-  emit (gate (action i o) [17,18,19,20,21])
-  return arg 16
+/-- Statement witness for `scripts/kproc/Guard.form.in` with its selected action. -/
+def process (i : Slot) (o : Op) : Stmt :=
+  .seq (guardCode (base i) o) (gate (action i o) [17,18,19,20,21])
 
-abbrev code (i : Slot) (o : Op) := compile (gen (process i o))
+abbrev code (i : Slot) (o : Op) := compile (process i o)
 
-def eligible (i : Slot) : Sys Exp := do
-  emit (.basic (.li 17 (base i)))
-  emit (.basic (.ld 16 17))
-  return arg 16
+/-- Statement witness for `scripts/kproc/Ready.form.in`. -/
+def eligible (i : Slot) : Stmt :=
+  .seq (.basic (.li 17 (base i))) (.basic (.ld 16 17))
 
 /-- Complete memory result, including the frame outside the copied image. -/
 def Copied (i : Slot) (m n : Mem) : Prop :=
@@ -112,7 +110,7 @@ def Result (i : Slot) (o : Op) (s t : MSt) : Prop :=
 private theorem finish_spec (i : Slot) (s : MSt) :
     ∃ t c, Eval (finish i) s t c ∧ Effect i .finish s.mem (s.regs 0) (s.regs 1) (t.regs 16) t.mem := by
   let u := srun (setup (dst i)) s
-  obtain ⟨v,c,e,res⟩ := KClone.total 168 u
+  obtain ⟨v,c,e,res⟩ := KClone.clone_spec 168 u
   have pre := straight_eval (setup (dst i)) rfl s
   have d : dst i + 8 ≤ 168 := by unfold dst; omega
   have ok : KClone.accepts 168 u ↔ 136 ≤ s.regs 1 ∧ s.regs 1 ≤ dst i := by
@@ -121,11 +119,11 @@ private theorem finish_spec (i : Slot) (s : MSt) :
     omega
   rcases res with ⟨h,r,copy,frame⟩ | ⟨h,r,f⟩
   · have cp : Copied i s.mem v.mem := ⟨copy,frame⟩
-    refine ⟨_,_,.seq pre (.seq (.asm e) (.ifz_nz (by omega : v.regs 16 ≠ 0)
+    refine ⟨_,_,.seq pre (.seq e (.ifz_nz (by omega : v.regs 16 ≠ 0)
       (straight_eval (.seq (put (base i+1) 2) (put (base i) 1)) rfl v))),
       .inl ⟨(ok.mp h).1,(ok.mp h).2,?_,v.mem,cp,rfl⟩⟩
     exact r
-  · refine ⟨_,_,.seq pre (.seq (.asm e) (.ifz_z r (straight_eval (put (base i+1) 0) rfl v))),
+  · refine ⟨_,_,.seq pre (.seq e (.ifz_z r (straight_eval (put (base i+1) 0) rfl v))),
       .inr ⟨mt ok.mpr h,r,?_⟩⟩
     change upd v.mem _ _ = _
     rw [f]; rfl
@@ -159,8 +157,8 @@ private theorem denied (p : Stmt) (s : MSt) (rs : List Nat) (h : ¬ clear s rs) 
       exact ⟨_,.ifz_z z e⟩
     · exact ⟨_,.ifz_nz z .basic⟩
 
-theorem total (i : Slot) (o : Op) (s : MSt) :
-    ∃ t c, Steps (code i o) 0 s (code i o).length t c ∧ Result i o s t := by
+theorem process_spec (i : Slot) (o : Op) (s : MSt) :
+    ∃ t c, Eval (process i o) s t c ∧ Result i o s t := by
   let u := srun (guardCode (base i) o) s
   have pre := straight_eval (guardCode (base i) o) rfl s
   have ok : clear u [17,18,19,20,21] ↔ Allowed i o s := by
@@ -169,11 +167,14 @@ theorem total (i : Slot) (o : Op) (s : MSt) :
   by_cases h : Allowed i o s
   · obtain ⟨t,c,e,res⟩ := act i o u
     obtain ⟨b,g⟩ := gated _ _ _ _ (ok.mpr h) e
-    have run : Eval (gen (process i o)) s t (scost (guardCode (base i) o) + b) := .seq pre g
-    exact ⟨_,_,sys_correct _ run,.inl ⟨h,res⟩⟩
+    exact ⟨_,_,.seq pre g,.inl ⟨h,res⟩⟩
   · obtain ⟨b,g⟩ := denied (action i o) _ _ (mt ok.mp h)
-    have run : Eval (gen (process i o)) s (execB (.li 16 0) u) (scost (guardCode (base i) o) + b) := .seq pre g
-    exact ⟨_,_,sys_correct _ run,.inr ⟨h,rfl,rfl⟩⟩
+    exact ⟨_,_,.seq pre g,.inr ⟨h,rfl,rfl⟩⟩
+
+theorem total (i : Slot) (o : Op) (s : MSt) :
+    ∃ t c, Steps (code i o) 0 s (code i o).length t c ∧ Result i o s t := by
+  obtain ⟨t,c,e,h⟩ := process_spec i o s
+  exact ⟨t,c,compile_run e,h⟩
 
 theorem contract {i o s t c} (e : Steps (code i o) 0 s (code i o).length t c) : Result i o s t := by
   obtain ⟨_,_,run,h⟩ := total i o s
@@ -313,10 +314,10 @@ theorem reuse {i s t u v o c d} (inv : Valid s.mem)
   · contradiction
 
 theorem eligible_spec (i : Slot) (s : MSt) (inv : Valid s.mem) :
-    let C := compile (gen (eligible i))
+    let C := compile (eligible i)
     ∃ t c, Steps C 0 s C.length t c ∧ t.mem = s.mem ∧
       (t.regs 16 ≠ 0 ↔ s.mem (base i+1) = 2) := by
-  exact ⟨_,_,sys_correct (eligible i) (straight_eval _ rfl s),rfl,(inv i).2.2⟩
+  exact ⟨_,_,compile_run (straight_eval (eligible i) rfl s),rfl,(inv i).2.2⟩
 
 theorem links {i o s t} (h : Result i o s t) (hr : Kernel.Ring 4 s.mem) :
     Kernel.Ring 4 t.mem ∧ t.mem Kernel.CUR = s.mem Kernel.CUR := by
