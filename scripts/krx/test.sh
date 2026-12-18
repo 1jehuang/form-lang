@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-d=$(mktemp -d "$PWD/scripts/krx/.build.XXXXXXXX")
-trap 'rm -rf "$d"' EXIT
-cp -as "$PWD/.lake/build/lib/lean/FormLang" "$d/"
-rm -f "$d/FormLang/Sys/KSerialRx.olean"
-lake env lean -o "$d/FormLang/Sys/KSerialRx.olean" FormLang/Sys/KSerialRx.lean
-lake env bash -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run scripts/krx/Test.lean "$1"' _ "$d"
+d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/krx.XXXXXXXX")
+trap 'rm -rf -- "$d"' EXIT
+scripts/kserial/build.sh "$d" tx
+scripts/kserial/build.sh "$d" rx
 python3 scripts/krx/test.py "$d"
+# test.py leaves the injected line-error image in the private directory.
+if lake env lean --run scripts/krx/Test.lean "$d/rx.bin" >"$d/refusal" 2>&1 ||
+    ! grep -Fq 'Form RX image differs from KSerialRx.Target.image' "$d/refusal"; then
+    cat "$d/refusal" >&2
+    echo 'expected RX image mismatch for the line-error mutant' >&2
+    exit 1
+fi
+echo 'PASS: Form RX oracle rejected the injected line error'

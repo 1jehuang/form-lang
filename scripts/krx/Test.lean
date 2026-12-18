@@ -40,8 +40,9 @@ def probe (v : Nat) : Bool :=
 #print axioms Target.decoded
 
 def main (args : List String) : IO Unit := do
-  let [dir] := args | throw (IO.userError "expected output directory")
-  for (name,image) in [("rx",Target.image),("tx",KSerial.Target.image)] do
-    match image with
-    | .ok bs => IO.FS.writeBinFile (dir ++ "/" ++ name ++ ".bin") ⟨bs.toArray⟩
-    | .error msg => throw (IO.userError msg)
+  let [path] := args | throw (IO.userError "expected Form RX image path")
+  let expected ← IO.ofExcept Target.image
+  let actual ← IO.FS.readBinFile path
+  unless actual.data == expected.toArray do
+    throw (IO.userError "Form RX image differs from KSerialRx.Target.image")
+  IO.println s!"RX: all {actual.size} Form bytes match KSerialRx.Target.image"

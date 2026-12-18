@@ -52,13 +52,16 @@ def delayed (last : Nat) : Bool :=
 #guard match invoke 0xff 0 with | .ret false => true | _ => false
 
 #print axioms FormLang.Sys.KSerial.transmit
+#print axioms FormLang.Sys.KSerial.generated
 #print axioms FormLang.Sys.KSerial.Target.decoded
 #print axioms FormLang.Sys.KSerial.checked
 #print axioms FormLang.Sys.KSerial.ports
 #print axioms FormLang.Sys.KSerial.Target.emitted
 
 def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "expected output path")
-  match Target.image with
-  | .ok bs => IO.FS.writeBinFile path ⟨bs.toArray⟩
-  | .error msg => throw (IO.userError msg)
+  let [path] := args | throw (IO.userError "expected Form TX image path")
+  let expected ← IO.ofExcept Target.image
+  let actual ← IO.FS.readBinFile path
+  unless actual.data == expected.toArray do
+    throw (IO.userError "Form TX image differs from KSerial.Target.image")
+  IO.println s!"TX: all {actual.size} Form bytes match KSerial.Target.image"
