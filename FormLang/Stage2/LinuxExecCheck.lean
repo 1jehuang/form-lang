@@ -108,7 +108,7 @@ private def calls (rom : Array UInt8) (m : LinuxSeed.Module) (start : Nat) : IO 
 def main : IO Unit := do
   let rom := (← IO.FS.readBinFile "form").data
   let bs := rom.toList
-  unless verify bs do throw (IO.userError "source verification failed")
+  unless LinuxSeed.Live.verify bs do throw (IO.userError "live source verification failed")
   let some b := decode bs | throw (IO.userError "Linux seed rejected")
   let table := readTable (unpack bs)
   let mut records := 0
@@ -132,5 +132,5 @@ def main : IO Unit := do
     unless decide (fetch bs ip = some .ret) do throw (IO.userError "missing RET")
     calls rom m start
   let changed := bs.set (2560+3) 0
-  if verify changed || (decode changed).isSome then throw (IO.userError "changed opcode accepted")
+  if LinuxSeed.Live.verify changed || (decode changed).isSome then throw (IO.userError "changed opcode accepted")
   IO.println s!"PASS live Linux guests: {records} records, {insns} ops, guards, arithmetic, prefixes, calls 7/13/15/19, mutation"

@@ -92,10 +92,10 @@ private def faults (program : Option Code) : IO Unit := do
 def main : IO Unit := do
   let seed := (← IO.FS.readBinFile "form").data.toList
   let program := image seed
-  unless LinuxSeed.verify seed && program == some code do
+  unless LinuxSeed.Live.verify seed && program == some code do
     throw (IO.userError "live seed failed verification or transfer decode")
   let changed := seed.set 0x238 0
-  if LinuxSeed.verify changed || image changed == program then
+  if LinuxSeed.Live.verify changed || image changed == program then
     throw (IO.userError "changed LODSQ was accepted")
   roundtrip program 1 [0,255,128,17,0,254,3,5,35] 0x227 0x232
   roundtrip program 1 [7,6,5,4,3,2,1,0] 0x227 0x232
