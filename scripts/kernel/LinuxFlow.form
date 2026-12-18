@@ -1,0 +1,97 @@
+import Words
+# flow linuxCall Plan_linuxCall tlsState
+
+# Both register setters require a low-half address. No assumption about
+# what the setter does is needed on the permission-error path.
+def LinuxSetBase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (setBase : V -> (V -> R) -> R) (ptr : V) : R :=
+  lt ptr (lit 0x800000000000)
+    (setBase ptr (fun (ignored : V) => ret (lit 0x0)))
+    (ret (wrap (lit 0x0) (lit 0x1)))
+
+theorem linuxBaseDenied (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (setBase : V -> (V -> R) -> R) (ptr : V)
+    (P : R -> Prop)
+    (high : forall (y n : R), P n -> P (lt ptr (lit 0x800000000000) y n))
+    (denied : P (ret (wrap (lit 0x0) (lit 0x1)))) :
+    P (LinuxSetBase V R lit ret lt wrap setBase ptr) :=
+  high (setBase ptr (fun (ignored : V) => ret (lit 0x0)))
+    (ret (wrap (lit 0x0) (lit 0x1))) denied
+
+def Plan_linuxCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (gate alarm clone event fd flock meta futex identity : V -> (V -> R) -> R)
+    (getFS getGS : (V -> R) -> R)
+    (setFS setGS links localSocket loopSocket memory options pipe platform poll
+      replace robustGet signal request stat storage : V -> (V -> R) -> R)
+    (pid : (V -> R) -> R) (retire : V -> V -> (V -> R) -> R)
+    (self tid : (V -> R) -> R) (timer : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (waitChild : V -> (V -> R) -> R)
+    (tls frame : V) : R :=
+  let z := lit 0x0;
+  let done := fun (v : V) => ret v;
+  let fail := fun (code : V) => ret (wrap z code);
+  let invalid := fail (lit 0x16);
+  let arg1 := read64 frame (lit 0x48);
+  let arg2 := read64 frame (lit 0x50);
+  let delegate := fun (h : V -> (V -> R) -> R) => h frame done;
+  # GET_GS observes FS first too. Neither read precedes write validation.
+  let arch := arg1 (fun (command : V) => arg2 (fun (ptr : V) =>
+    let publish := fun (base : V) => store ptr z base (ret z);
+    let fetch := userOk ptr (lit 0x8) (lit 0x1) (fun (ok : V) =>
+      eq ok z (fail (lit 0xe)) (getFS (fun (fs : V) =>
+        eq command (lit 0x1004) (getGS publish) (publish fs))));
+    eq command (lit 0x1003) fetch
+      (eq command (lit 0x1004) fetch
+        (eq command (lit 0x1001) (LinuxSetBase V R lit ret lt wrap setGS ptr)
+          (eq command (lit 0x1002) (LinuxSetBase V R lit ret lt wrap setFS ptr) invalid)))));
+  let clearTid := arg1 (fun (ptr : V) => store tls z ptr (tid done));
+  let robustList := arg2 (fun (size : V) => eq size (lit 0x18)
+    (arg1 (fun (ptr : V) => store tls (lit 0x8) ptr (ret z))) invalid);
+  let parent := self (fun (task : V) => read64 task (lit 0x10)
+    (fun (owner : V) => read64 owner (lit 0x20) done));
+  # Gate consumes saved RAX, not a truncated index. Exit needs the raw
+  # number as well as the low status byte from RDI.
+  read64 frame (lit 0x70) (fun (number : V) => gate number (fun (tag : V) =>
+    let exitTask := arg1 (fun (status : V) =>
+      retire (shl (band status (lit 0xff)) (lit 0x8)) (sat number (lit 0x3c)) done);
+    let route := fun (key : W64) (action otherwise : R) => eq tag (lit key) action otherwise;
+    let tail := route 0x1e (delegate storage)
+      (route 0x1f (delegate identity)
+      (route 0x20 (delegate timer)
+      (route 0x21 (delegate loopSocket)
+      (route 0x22 (delegate options) (fail (lit 0x26))))));
+    let special := route 0x18 arch
+      (route 0x19 clearTid
+      (route 0x1a robustList
+      (route 0x1b (store frame (lit 0x70) z (ret (lit 0xffffffffffffefff)))
+      (route 0x1c parent
+      (route 0x1d (ret (lit 0x3e8)) tail)))));
+    let services := route 0xe (delegate alarm)
+      (route 0xf (delegate futex)
+      (route 0x10 (delegate clone)
+      (route 0x11 (delegate replace)
+      (route 0x12 (delegate waitChild)
+      (route 0x13 (delegate memory)
+      (route 0x14 (delegate stat)
+      (route 0x15 (delegate links)
+      (route 0x16 (delegate meta)
+      (route 0x17 (delegate platform) special)))))))));
+    route 0x1 (pid done)
+      (route 0x2 (tid done)
+      (route 0x3 (delegate fd)
+      (route 0x4 exitTask
+      (route 0x5 (delegate localSocket)
+      (route 0x6 (delegate request)
+      (route 0x7 (delegate robustGet)
+      (route 0x8 (delegate flock)
+      (route 0x9 (delegate signal)
+      (route 0xa (delegate poll)
+      (route 0xb (delegate pipe)
+      (route 0xc (delegate event)
+      (route 0xd (ret (lit 0xfffffffffffff000)) services))))))))))))))
