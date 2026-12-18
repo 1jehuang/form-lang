@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shutil
 import struct
 import subprocess as sp
 import sys
@@ -21,12 +22,13 @@ from native import BANNER, HERE, require
 
 ROOT = HERE.parents[1]
 FORM = ROOT / 'form'
+EVENT = '545943c172466268d7617750414b6ddd1646f0c9eb60d46450e603290f323f96 Handoff'
 FIRMWARE = '0f92d7d0f624f4ba2be5a1f31e476b478a7bbb8bab506200208b8348ef4c0afa Probe Map'
 OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 
 
 def run(cwd, *cmd, timeout=90):
-    p = sp.run(cmd, cwd=cwd, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=timeout)
+    p = sp.run(cmd, cwd=cwd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=timeout)
     if p.returncode:
         raise RuntimeError(f'{cmd} failed ({p.returncode}): {p.stdout[-2048:].decode(errors="replace")}')
     return p.stdout
@@ -149,6 +151,78 @@ def build(d):
     return image, text, dict(spans, form_page=len(leaf))
 
 
+def kernel_build(d):
+    # Use the real pinned supervisor builder in a private tree. Do not
+    # replace the developer's .lake/serverless publications or reuse an
+    # unchecked launcher. Only trusted .form inputs and a pinned host.
+    root = d / 'guest'
+    src = root / 'scripts/kernel'
+    src.mkdir(parents=True)
+    (root / 'bootstrap').mkdir()
+    shutil.copy(FORM, root)
+    shutil.copy(ROOT / 'bootstrap/form.sha256', root / 'bootstrap')
+    shutil.copy(hardware.KERNEL / 'build.sh', src)
+    for path in hardware.KERNEL.glob('*.form'):
+        shutil.copyfile(path, src / path.name)
+    run(root, 'bash', 'scripts/kernel/build.sh', 'form-kernel', timeout=420)
+    return root / '.lake/serverless'
+
+
+def check_jump(code, start, target):
+    require(len(code) == 5 and code[0] == 0xe9 and
+            start + 5 + struct.unpack_from('<i', code, 1)[0] == target,
+            'event relay does not jump to the linked mapSummary')
+
+
+def handoff(d, text, portable):
+    # Same Map.o and page.o. Probe.o stays in the link to preserve all
+    # displacements. Only the scan is called here, never the EFI entry.
+    run(d, FORM, '--assembly', '--architecture', EVENT, HERE / 'Handoff.form', 'Handoff.s')
+    run(d, 'as', '--64', '-o', 'Handoff.o', 'Handoff.s')
+    run(d, 'ld', '-z', 'noexecstack', '-T', HERE / 'twin.ld', 'Probe.o', 'Map.o', 'page.o',
+        'Handoff.o', '-o', 'relay')
+    app = d / 'relay'
+    require(section(d, app, '.formcode') == text, 'guest firmware code differs')
+    symbols = run(d, 'nm', '--defined-only', app).decode().splitlines()
+    syms = {n: int(a, 16) for a, _, n in (line.split() for line in symbols)}
+    start, target = syms['fk_4_osScan'], syms['fk_4_mapSummary']
+    require(0 <= target - syms['efi_main'] < len(text) and target == syms['mapSummary'],
+            'unexpected guest scan entry')
+    code = section(d, app, '.text')
+    offset = start - syms['_start']
+    jump = code[offset:offset+5]
+    check_jump(jump, start, target)
+    require_rejection(check_jump, jump, start, target + 1, label='shifted OS scan target')
+
+    pkg = kernel_build(d)
+    launcher = pkg / 'form-kernel'
+    files = (app, launcher, pkg / 'form-kernel.elf', pkg / 'Probe')
+    hashes = [digest(path.read_bytes()) for path in files]
+    rows = snapshot.public_rows()
+    data = native.pack(rows[::-1], 48)
+    word = (4 << 32) | 256
+    require(native.reference(rows) == word and len(data) == 240, 'public fixture drift')
+    cases = [(data, 0, struct.pack('<Q', word)), (data[:-1], 2, b''), (data[:48] * 5, 3, b''),
+             (native.pack([(0, p, n, 0) for _, p, n, _ in rows], 48), 4, b'')]
+    backends = ['linux', 'tcg'] if portable else ['linux', 'kvm', 'tcg']
+    for backend in backends:
+        cwd = d / ('run-' + backend)
+        cwd.mkdir()
+        prefix = [] if backend == 'linux' else [launcher, '--' + backend, '--stdin', '--']
+        for payload, status, output in cases:
+            p = sp.run([*prefix, app], cwd=cwd, input=payload, capture_output=True, timeout=60)
+            require((p.returncode, p.stdout, p.stderr) == (status, output, b''),
+                    f'{backend}: expected handoff status {status}, got {p.returncode}, {len(p.stdout)} bytes')
+        # The repository's standard unprivileged ABI regression includes
+        # a two-page boundary, eventfd, poll, private fork and a pipe.
+        probe = [] if backend == 'linux' else [launcher, '--' + backend, '--']
+        require(run(cwd, *probe, pkg / 'Probe') == b'FORM PROBE PASS\n', 'ABI probe failed: ' + backend)
+    require(hashes == [digest(path.read_bytes()) for path in files], 'guest artifacts changed')
+    return dict(architecture=EVENT, backends=backends, public_only=True, shared_bytes=len(text),
+                relay_cases=len(cases) * len(backends), abi_checks=len(backends),
+                relay_sha256=hashes[0], kernel_sha256=hashes[2], abi_sha256=hashes[3])
+
+
 def media(d, image):
     # mtools operates only on a new regular file in the private directory.
     with (d / 'probe.fat').open('xb') as f:
@@ -240,6 +314,7 @@ def check(d, portable):
         confirm_snapshot(rows, word)
         evidence['xps'] = dict(report, kernel_confirmed_snapshot=True, form_snapshot=receipt,
                                hardware=hardware.check(d))
+    evidence['handoff'] = handoff(d, text, portable)
     boots = []
     for accel in (['tcg'] if portable else ['kvm', 'tcg']):
         with ThreadPoolExecutor(max_workers=2) as pool:

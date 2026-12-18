@@ -167,13 +167,16 @@ def buffer_layout():
             require(p.returncode == expect and msg in p.stdout, 'descriptor access proof mismatch')
 
 
-def controls():
-    buffer_layout()
+def public_rows():
     # Below, at, across, and above both cuts. The non-RAM row lies in
     # the middle of the window. The last interval ends exactly at 2^46.
-    rows = [(7, 0, LO-1, 0), (7, (LO-1)*4096, 3, 0), (0, (LO+2)*4096, 1, 0),
+    return [(7, 0, LO-1, 0), (7, (LO-1)*4096, 3, 0), (0, (LO+2)*4096, 1, 0),
             (7, (HI-2)*4096, 3, 0), (7, (TOP-1)*4096, 1, 0)]
-    good = certificate(rows, (4 << 32) | LO)
+
+
+def controls():
+    buffer_layout()
+    good = certificate(public_rows(), (4 << 32) | LO)
     verify(good)
     verify(certificate([(7, 0, TOP, 0)], ((HI-LO) << 32) | LO))
     verify(certificate([(7, 0, LO, 0), (7, HI*4096, 1, 0)], 0))

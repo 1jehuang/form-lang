@@ -909,7 +909,7 @@ def hosted(work, modules):
     # Key by full path: the Linux application and firmware roots both
     # contain a Probe.form, and their architecture obligations differ.
     models = (SYSTEM/'Architecture.form', SYSTEM/'XpsHardware.form',
-              XPS/'XpsFirmware.form', XPS/'XpsDevices.form')
+              XPS/'XpsFirmware.form', XPS/'XpsDevices.form', XPS/'XpsEvent.form')
     witnesses, owners = {}, {}
     for model in models:
         for name, expected in architecture_witnesses(model).items():
