@@ -4,6 +4,7 @@
 The one Git adapter selects a commit. All calls to the extracted executable
 use an empty environment, and the tests never extract unverified paths.
 """
+import argparse
 from hashlib import sha256
 import io
 import os
@@ -148,6 +149,7 @@ def unpack(archive, kit, expected):
             target.write_bytes(expected[name])
             target.chmod(item.mode)
     print(f'PASS committed snapshot: {len(expected)} files, {len(data)} bytes, {sha256(data).hexdigest()}', flush=True)
+    return data
 
 
 def cold_controls(work, kit, entries, names):
@@ -301,7 +303,58 @@ def refuse(kit, work):
     print('PASS no-clobber, missing root, changed registry/proof, wrong host, stale manifest, bad proof and cleanup', flush=True)
 
 
+def identity(host, stdout):
+    rows = [line for line in host.split(b'\n') if line.startswith(b'015')]
+    number = rb'(?:0|[1-9][0-9]*)'
+    match = re.fullmatch(rb'015 Form (' + rb'\.'.join([number]*3) +
+                         rb') \(Linux x86-64 host, RV64 development compiler and x86-64 SysV objects\)',
+                         rows[0]) if len(rows) == 1 else None
+    if not match or stdout != rows[0][4:] + b'\n':
+        raise AssertionError(('invalid or inconsistent kit version', rows, stdout))
+    return match[1].decode('ascii')
+
+
+def require_new(dest):
+    try:
+        dest.lstat()
+    except FileNotFoundError:
+        return
+    raise FileExistsError(dest)
+
+
+def publish(dest, version, data):
+    # Stage beside the destination under a stable, private parent.
+    name = f'form-{version}-linux-x86_64.tar.gz'
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        stage = Path(tmp)
+        (stage/name).write_bytes(data)
+        (stage/'SHA256SUMS').write_bytes(f'{sha256(data).hexdigest()}  {name}\n'.encode('ascii'))
+        require_new(dest)
+        stage.rename(dest)
+
+
+def distribution_controls(work):
+    row = b'015 Form 0.1.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)\n'
+    for host in (b'', row + row, row.replace(b'0.1.0', b'01.2.3'), row.replace(b'.0 ', b' ')):
+        try:
+            identity(host, host[4:])
+        except AssertionError:
+            continue
+        raise AssertionError('accepted invalid version')
+    dest = work/'occupied'
+    dest.mkdir()
+    link = work/'dangling'
+    link.symlink_to('absent')
+    for path in (dest, link):
+        try:
+            publish(path, '0.1.0', b'test')
+        except FileExistsError:
+            continue
+        raise AssertionError('replaced existing destination')
+
+
 def test(work):
+    distribution_controls(work)
     fixed_controls()
     archive = work/'committed kit.tar.gz'
     log = subprocess.check_output([ROOT/'scripts/package-form.sh', archive], cwd=work, text=True)
@@ -311,7 +364,13 @@ def test(work):
     print('Testing commit', match[1], flush=True)
     entries, cold = snapshot(match[1])
     kit = work/'unpacked'
-    unpack(archive, kit, entries)
+    data = unpack(archive, kit, entries)
+    result = subprocess.run(['./form', '--version'], cwd=kit, env={}, capture_output=True,
+                            check=True, timeout=90)
+    if result.stderr:
+        raise AssertionError(result.stderr)
+    version = identity(entries['bootstrap/host.txt'], result.stdout)
+    print(f'version={version} tag=v{version} commit={match[1]}', flush=True)
     cold_controls(work, kit, entries, cold)
     run(kit, '--snapshot', '../reviewed')
     if (work/'reviewed').read_bytes() != entries['KIT.sha256']:
@@ -324,14 +383,24 @@ def test(work):
         try:
             codec_controls(work, kit, match[1])
             refuse(copy, work)
-            if repack.wait(timeout=1200) or (work/'repacked').read_bytes() != archive.read_bytes():
+            if (repack.wait(timeout=1200) or (work/'repacked').read_bytes() != data or
+                    archive.read_bytes() != data):
                 raise AssertionError('standalone republication changed bytes')
         finally:
             if repack.poll() is None:
                 repack.kill()
     print('PASS empty-environment Form-only republication, byte identical')
+    return version, data
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument('--dist', type=Path, metavar='NEW_DIRECTORY',
+                        help='retain validated kit and SHA256SUMS under a private parent')
+    dist = parser.parse_args().dist
+    if dist is not None:
+        require_new(dist)
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-        test(Path(tmp).resolve())
+        version, data = test(Path(tmp).resolve())
+    if dist is not None:
+        publish(dist, version, data)
