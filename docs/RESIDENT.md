@@ -88,6 +88,11 @@ bounds allow all five, but direct bounds still apply. These checks do not
 verify the emitted x86, profile, checker, lowering, builder, assembler,
 linker or hardware.
 
+For 0.2.0 we checked all **1,144 required witnesses** with the same
+`--architecture` argument on Linux and inside fresh KVM and QEMU TCG
+guests. All 41 `--proof-frame` outputs (78,318,936 bytes in link order)
+matched byte for byte. This tests reproducibility, not the trust assumptions.
+
 To review a change, run `./form --check scripts/kernel/Pages.form` (or the
 affected root). Inspect the code, dependency changes and required laws
 before accepting a new closure digest. Update the reviewed

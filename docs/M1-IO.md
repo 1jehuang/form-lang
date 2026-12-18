@@ -239,10 +239,10 @@ nor proves that some limit always suffices.
   bound and closure below each bound under dependent sums and power sets.
   `CardinalCuts.sizes_iff` characterizes this construction's size parameter.
   Neither existence of this hierarchy nor unconditional consistency follows.
-  Observed term replay for Form 0.1.0: 9,020 explicit declarations (4,768
+  Observed term replay for Form 0.2.0: 9,020 explicit declarations (4,768
   theorems) in 521 FormLang modules, excluding non-term claims. A separate
-  hosted pass covered 102 roots (94 distinct frames), checking the exact
-  architecture witness inventory and replaying the terms in Lean. This
+  hosted pass covered 160 roots (152 distinct frames), checking the exact
+  v2 architecture witness inventory and replaying the terms in Lean. This
   does not establish that the classifier describes every x86 behavior or
   that [universe conversions](FORM-KERNEL.md#native-term-extensions) agree.
   On the common grammar, eight positive captures

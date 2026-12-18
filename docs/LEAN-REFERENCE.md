@@ -139,8 +139,9 @@ not the Lean environment. The longer limits allow for the full collection:
 3. [PortProof.form](../scripts/PortProof.form) renders ordinary Form
    theorems. An oversized declaration first gets shorter local names and
    less whitespace. If needed, it shares repeated subterms using
-   [transparent lets](FORM-LANGUAGE.md#explicit-scripts). Every variable
-   must be in scope at the insertion point. The printer compares the
+   [transparent lets](FORM-LANGUAGE.md#explicit-scripts). A final retry
+   can share operands across successive premises and the conclusion. Every
+   variable must be in scope at the insertion point. The printer compares the
    actual bytes, not just hashes, and retains the source and dependency
    names in comments. [The driver](../scripts/test-term-replay.py) packs
    whole declarations into parts. The installed `--proof-frame` checker
@@ -155,8 +156,8 @@ not the Lean environment. The longer limits allow for the full collection:
 
 ### Coverage and limits
 
-`python3 -Bu scripts/test-term-replay.py --ports` checks 50 selected
-modules (539 theorem entries, 20,128 typed parameter occurrences), both
+`python3 -Bu scripts/test-term-replay.py --ports` checks 52 selected
+modules (544 theorem entries, 20,805 typed parameter occurrences), both
 checked-in examples, single and batch publication and negative controls.
 For example, Form rejects a lookup operation substituted for indexing
 evidence, a shifted offset in
@@ -165,32 +166,35 @@ a missing successor in
 [`Block.atIndex`](../FormLang/Architecture/ServiceResidentAdvanceBlocks.lean)
 and zero substituted for a branch proof in
 [`Abort.clock`](../FormLang/Architecture/ServiceResidentAbortBudget.lean).
+It also rejects changing a shared operand in just one of two successive
+[premises](../FormLang/Architecture/ServiceResidentResponsiveFirstBill.lean).
 
-With the translator at `fe42da8f`, the sweep matched **1,252 of 2,267**
-module inventories. All 547 matches at `16b5dfa0` survived. The 705 new
-matches contributed 4,624 more theorem entries. Counts are per compiled
-module: a generated theorem can occur in several module tables.
+With the [printer](../scripts/PortProof.form) at `79549136`, the survey
+matched **1,301 of 2,267** module inventories. It retained all 1,252 matches
+from 0.1.0, adding 49 complete inventories and 416 theorem entries. Counts
+are per compiled module: generated names can occur in several module tables.
 
 | Count | All surveyed modules | Complete matches |
 | --- | ---: | ---: |
-| Theorem entries, including private and generated | 19,237 | 7,621 |
-| Distinct theorem names | 17,182 | 7,562 |
+| Theorem entries, including private and generated | 19,237 | 8,037 |
+| Distinct theorem names | 17,182 | 7,976 |
 
-The matched entries used 384,908 typed parameter occurrences. The
-[batch publisher](../scripts/test-term-replay.py) at `19070915` emitted
-1,906 source files (143,845,716 bytes); 124 use generated `let` bindings.
-The one-guest command above reported all 7,621 theorem checks in order.
+The matched entries used 429,326 typed parameter occurrences. The
+[batch publisher](../scripts/test-term-replay.py) emitted 2,124 source files
+(165,090,353 bytes); 215 use generated `let` bindings. The one-guest command
+above reported all 8,037 theorem checks in order, without a Lean installation
+inside the guest.
 
-In a separate test with [Form Kernel](RESIDENT.md#linux-applications) at
-`30efcdb1`, KVM and TCG each ran 251 jobs. On both backends **all 1,906**
-`--proof-frame` outputs matched Linux byte for byte (1,241,482,096 bytes
-per backend). This is agreement on those specific inputs, not a proof of
-hardware correctness or equivalence between proof kernels.
+In a separate comparison on [Form Kernel](RESIDENT.md#linux-applications)
+at `ef27d762`, each of 2,124 `--proof-frame` outputs matched Linux byte
+for byte on KVM (320 jobs; 1,556,977,312 bytes). This is agreement on
+those inputs, not a proof of hardware correctness or equivalence between
+proof kernels.
 
-The other 1,015 modules stopped at an expression budget (541), native
-Form check (291), unsupported packet or size limit (131), no theorems (24),
-reference resource limit (19) or conversion budget (9). These are the
-**first failures per module**, not a count of false theorems.
+The other 966 modules stopped at an expression budget (541), native Form
+check (313), unsupported packet or size limit (57), no theorems (24),
+reference resource limit (20), conversion budget (9) or term syntax (2).
+These are the **first failures per module**, not a count of false theorems.
 
 The [fixed service contract](../FormLang/Architecture/ServiceResident.lean)
 now ports in five parts (26 theorem entries). This models the serial
