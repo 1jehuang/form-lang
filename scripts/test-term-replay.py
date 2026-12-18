@@ -233,6 +233,8 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentRawIndex',
               'FormLang.Architecture.ServiceResidentBurstCompare',
               'FormLang.Architecture.ServiceResidentSharedDefs',
+              'FormLang.Architecture.ServiceResidentDeclineView',
+              'FormLang.Architecture.ServiceResidentGateRounds',
               'FormLang.Architecture.ServiceResidentAbortPartial']
 
 
@@ -440,6 +442,41 @@ def offset_control(work):
     raise AssertionError('accepted wrong cancellation argument')
 
 
+def compact_control(work):
+    # Only dependency comments grow. Apply identity to the outermost local
+    # across both the single-letter and numbered binder ranges.
+    def packet(padding):
+        width, extra = divmod(padding, 256)
+        deps = []
+        for i in range(256):
+            level = b'u max(u,imax(v,w))' if i == 0 else b's 0'
+            name = f'D{i}'.encode() + b'X' * (width + (i < extra))
+            deps.append(b'dep ' + name + b' ' + level + b'\n')
+        return (b'PF1\ntheorem T orig 256\n' + b''.join(deps) +
+                b'target ' + b'p c 1 ' * 60 + b'c 1\nproof ' + b'f c 1 ' * 60 +
+                b'a f c 1 b 0 b 59 end\n')
+
+    def frame(stem, data):
+        source = work/f'{stem}.form'
+        source.write_bytes(data)
+        return emitted(source, source.with_suffix('.bin'))[0]
+
+    short, = packets(work, packet(0))
+    # Probe inside the compact window, then fill the remaining byte budget.
+    padding = 479 * 256
+    probe, = packets(work, packet(padding))
+    if len(short) + padding <= native.MAX_TEXT:
+        raise AssertionError('padding no longer forces compaction')
+    padding += native.MAX_TEXT - len(probe)
+    exact = packet(padding)
+    full, = packets(work, exact)
+    if len(full) != native.MAX_TEXT or frame('Short', short) != frame('Compact', full):
+        raise AssertionError('compact boundary changed the term frame')
+    for bad in (packet(padding + 1), exact + b'garbage', exact + b'\ntheorem U orig 0 target'):
+        if packets(work, bad) is not None:
+            raise AssertionError('published invalid compact bundle')
+
+
 def migration_controls(work, env):
     # Check the published examples before any of the mutation and repacking tests.
     for stem, module in PORT_ROOTS.items():
@@ -449,6 +486,7 @@ def migration_controls(work, env):
             raise AssertionError(f'regenerate {source.name} from {module}')
     index_evidence_control(work)
     offset_control(work)
+    compact_control(work)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
         raise AssertionError('missing constructor discrimination case')
