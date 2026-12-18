@@ -1,4 +1,4 @@
-import FormLang.Sys.Examples
+import FormLang.Sys.Exec
 import FormLang.Ledger
 
 /-!
@@ -11,7 +11,7 @@ write; the device sees the ordered trace of such writes.
   source instructions, in order, one for one. So MMIO writes are never
   reordered, merged, duplicated or dropped on the way to the machine.
 * `mmioTrace`: the device-visible write trace of a run.
-* `putc`: a UART transmit in `Sys`; its trace is exactly one write of the byte,
+* `putc`: a UART transmit statement; its trace is exactly one write of the byte,
   at exact cost.
 * Device behaviour (what the UART does with a write) is hardware, not proof: it
   enters as a named ledger `Assumption`, and `putc_claim` is a ledgered `Claim`
@@ -21,7 +21,7 @@ write; the device sees the ordered trace of such writes.
 set_option linter.deprecated false
 
 namespace FormLang.Sys.Mmio
-open Isa Sys
+open Isa
 
 /-- Instructions of straight-line code, in program order. -/
 def basics : Stmt → List Basic
@@ -68,21 +68,19 @@ def Device.run (dev : Device) (d : dev.D) (tr : List (Nat × Nat)) : dev.D := tr
 
 def UART : Window := ⟨0x1000, 1⟩
 
-/-- Transmit byte `c`. -/
-def putc (c : Nat) : Sys Unit := do
-  let a ← imm UART.base
-  let v ← imm c
-  store a v
+/-- Transmit byte `c` using registers 16 (address) and 17 (value). -/
+def putc (c : Nat) : Stmt :=
+  .seq (.seq (.basic (.li 16 UART.base)) (.basic (.li 17 c))) (.basic (.st 16 17))
 
-theorem putc_cost (c : Nat) : costOf (putc c) = mk 3 0 1 0 0 := by simp_cost
+theorem putc_cost (c : Nat) : scost (putc c) = mk 3 0 1 0 0 := by simp_cost
 
 theorem putc_code (c : Nat) :
-    gen (putc c) = .seq (.seq (.basic (.li 16 UART.base)) (.basic (.li 17 c))) (.basic (.st 16 17)) :=
+    putc c = .seq (.seq (.basic (.li 16 UART.base)) (.basic (.li 17 c))) (.basic (.st 16 17)) :=
   rfl
 
 /-- **Exactly one device write**, of byte `c`, from every state. -/
 theorem putc_trace (c : Nat) (st : MSt) :
-    mmioTrace UART (basics (gen (putc c))) st = [(UART.base, c)] := by
+    mmioTrace UART (basics (putc c)) st = [(UART.base, c)] := by
   simp [putc_code, basics, mmioTrace, execB, upd, Window.mem, UART]
 
 /-- The UART model: its state is the transmitted byte stream. -/
@@ -96,7 +94,7 @@ def uartAssumption (hw : List (Nat × Nat) → List Nat) : Assumption :=
 *assuming* the UART contract; the assumption is named in the claim's ledger. -/
 def putc_claim (hw : List (Nat × Nat) → List Nat) (c : Nat) (st : MSt) : Claim where
   ledger := [uartAssumption hw]
-  concl := hw (mmioTrace UART (basics (gen (putc c))) st) = [c]
+  concl := hw (mmioTrace UART (basics (putc c)) st) = [c]
   proof := fun h => by
     have := h _ (List.mem_singleton.mpr rfl)
     simp only [uartAssumption] at this

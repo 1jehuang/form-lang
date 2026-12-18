@@ -1,8 +1,7 @@
-import FormLang.Sys.Core
 import FormLang.Sys.Tlb
 
 /-!
-# Trap entry/exit and context switch in `Sys`, with exact cost
+# Trap entry/exit and context switch with exact cost
 
 Registers `0 .. k-1` are the user context; register `S ≥ k` is the kernel
 scratch register (on RISC-V: the one swapped through `sscratch`). A context
@@ -20,13 +19,13 @@ frame is `k` consecutive words at `fr`.
   context is loaded, the old one is saved. Exact cost `mk (4k+1) k k 0 1`.
   The fence is the one `Tlb.fence_necessary` proves cannot be dropped when the
   address space changes; `switch_tlb_flushed` shows it leaves the TLB empty.
-* `sys_switch`: the same, as a `Sys` program, carried to the ISA at exact cost.
+* `sys_switch`: the compiled switch runs on the ISA at that exact cost.
 -/
 
 set_option linter.deprecated false
 
 namespace FormLang.Sys.Trap
-open Isa Sys
+open Isa
 
 def save (fr S : Nat) : Nat → Stmt
   | 0 => .skip
@@ -140,28 +139,29 @@ cached, so the next context cannot use a stale translation (cf.
 theorem switch_tlb_flushed (ptb : Nat) (t : Tlb.TSt) (v : Nat) :
     (Tlb.execT ptb .fence t).1.tlb v = none := rfl
 
-/-! ## As `Sys` programs -/
+/-! ## Trap and context switch entry points -/
 
-def trapEntry (fr S k : Nat) : Sys Unit := emit (save fr S k)
-def trapExit (fr S k : Nat) : Sys Unit := emit (restore fr S k)
-def ctxSwitch (a b S k : Nat) : Sys Unit := emit (switch a b S k)
+def trapEntry (fr S k : Nat) : Stmt := save fr S k
+def trapExit (fr S k : Nat) : Stmt := restore fr S k
+def ctxSwitch (a b S k : Nat) : Stmt := switch a b S k
 
-theorem trapEntry_cost (fr S k : Nat) : costOf (trapEntry fr S k) = mk (2 * k) 0 k 0 :=
+theorem trapEntry_cost (fr S k : Nat) : scost (trapEntry fr S k) = mk (2 * k) 0 k 0 :=
   save_cost fr S k
-theorem trapExit_cost (fr S k : Nat) : costOf (trapExit fr S k) = mk (2 * k) k 0 0 :=
+theorem trapExit_cost (fr S k : Nat) : scost (trapExit fr S k) = mk (2 * k) k 0 0 :=
   restore_cost fr S k
-theorem ctxSwitch_cost (a b S k : Nat) : costOf (ctxSwitch a b S k) = mk (4 * k + 1) k k 0 1 :=
+theorem ctxSwitch_cost (a b S k : Nat) : scost (ctxSwitch a b S k) = mk (4 * k + 1) k k 0 1 :=
   switch_cost a b S k
 
 /-- **On the ISA.** The compiled context switch runs from every state to the
 switched state at exactly `mk (4k+1) k k 0 1`. -/
 theorem sys_switch (a b S k : Nat) (st : MSt) :
-    Steps (compile (gen (ctxSwitch a b S k))) 0 st (compile (gen (ctxSwitch a b S k))).length
+    Steps (compile (ctxSwitch a b S k)) 0 st (compile (ctxSwitch a b S k)).length
       (srun (switch a b S k) st) (mk (4 * k + 1) k k 0 1) := by
-  rw [← ctxSwitch_cost]; exact sys_straight (ctxSwitch a b S k) (switch_straight a b S k) st
+  rw [← ctxSwitch_cost]
+  exact compile_run (straight_eval (ctxSwitch a b S k) (switch_straight a b S k) st)
 
 /-- Example: a 31-register RISC-V-sized context costs 125 instructions, 31
 loads, 31 stores and one flush. -/
-example : costOf (ctxSwitch 0x8000 0x9000 31 31) = mk 125 31 31 0 1 := ctxSwitch_cost ..
+example : scost (ctxSwitch 0x8000 0x9000 31 31) = mk 125 31 31 0 1 := ctxSwitch_cost ..
 
 end FormLang.Sys.Trap

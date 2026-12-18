@@ -5,7 +5,7 @@ import FormLang.Sys.Tlb
 
 `Sys/Tlb` fixes a one-level table at a constant base. Here the table is
 **two-level** and its root lives in a machine register (`rootReg`, the
-analogue of `satp`/`cr3`), so switching address spaces is ordinary `Sys` code:
+analogue of `satp`/`cr3`), so switching address spaces is ordinary ISA code:
 a register write followed by a fence.
 
 * `walk m v`: root `regs rootReg`; level 1 entry `mem (root + v / F)` is the
@@ -17,7 +17,7 @@ a register write followed by a fence.
 * `agree_step`, `coh_step`, `coh_fence`, `fenced_sound`: with a coherent TLB
   the machine equals the always-walk reference; coherence survives safe steps;
   if every unsafe step is immediately fenced the whole program is exact.
-* `switchRoot`: `rootReg := e; fence`. `switch_sound`: from any coherent
+* `switchRoot`: `rootReg := regs k; fence`. `switch_sound`: from any coherent
   state it ends coherent with the new root and has exact cost.
 * `tlb_persists`, `switch_stale`: without the fence a cached translation of
   the old address space survives the switch, so loads read the previous
@@ -28,10 +28,10 @@ a register write followed by a fence.
 set_option linter.deprecated false
 
 namespace FormLang.Sys.PageTable
-open Isa Sys Mmio
+open Isa Mmio
 abbrev TSt := Tlb.TSt
 
-/-- Register holding the page-table root. Below the `gen` fresh base (16). -/
+/-- Register holding the page-table root, distinct from scratch register 16. -/
 abbrev rootReg : Nat := 15
 /-- Fan-out of each table level. -/
 abbrev F : Nat := 16
@@ -208,29 +208,26 @@ theorem runR_append (as bs : List Basic) (m : MSt) :
   | nil => rfl
   | cons a as ih => simp only [List.cons_append, runR]; exact ih _
 
-/-! ## `switchRoot` in `Sys` -/
+/-! ## Switching address spaces -/
 
-/-- Switch address space: `rootReg := e`, then flush the TLB. -/
-def switchRoot (e : Exp) : Sys Unit := do
-  let z ← imm 0
-  emit (.basic (.add rootReg e.reg z.reg))
-  fence
+/-- Copy register `k` to `rootReg` using r16 as scratch, then flush the TLB. -/
+def switchRoot (k : Nat) : Stmt :=
+  .seq (.seq (.basic (.li 16 0)) (.basic (.add rootReg k 16))) (.basic .fence)
 
 /-- The same with an immediate root. -/
-def switchRootImm (n : Nat) : Sys Unit := do
-  emit (.basic (.li rootReg n))
-  fence
+def switchRootImm (n : Nat) : Stmt :=
+  .seq (.basic (.li rootReg n)) (.basic .fence)
 
 theorem switchRoot_code (k : Nat) :
-    basics (gen (switchRoot (arg k))) = [.li 16 0, .add rootReg k 16, .fence] := rfl
+    basics (switchRoot k) = [.li 16 0, .add rootReg k 16, .fence] := rfl
 
 /-- **`switchRoot` is sound.** From any coherent state (and reading the new
 root from register `k ≠ 16`), the TLB machine ends coherent, agrees with the
 reference, has `rootReg` set to the new root, and costs exactly three
 instructions and one flush. -/
 theorem switch_sound (k : Nat) (hk : k ≠ 16) (t : TSt) (h : Coh t) :
-    let r := runT (basics (gen (switchRoot (arg k)))) t
-    Coh r.1 ∧ r.1.m = runR (basics (gen (switchRoot (arg k)))) t.m ∧
+    let r := runT (basics (switchRoot k)) t
+    Coh r.1 ∧ r.1.m = runR (basics (switchRoot k)) t.m ∧
       r.1.m.regs rootReg = t.m.regs k ∧ r.2 = mk 3 0 0 0 1 := by
   rw [switchRoot_code]
   have hf : FencedOK [.li 16 0, .add rootReg k 16, .fence] t.m :=
@@ -297,27 +294,27 @@ theorem st2_coh : Coh st2 := by
   · cases h
 
 /-- B's code: switch to root 2000, then load virtual word 0. -/
-def procB (fenced : Bool) : List Basic := basics (gen (do
-  if fenced then switchRootImm 2000 else emit (.basic (.li rootReg 2000))
-  let z ← imm 0
-  let _ ← load z
-  pure ()))
+def procB (fenced : Bool) : Stmt :=
+  let setRoot := if fenced then switchRootImm 2000 else .basic (.li rootReg 2000)
+  .seq (.seq setRoot (.basic (.li 16 0))) (.basic (.ld 17 16))
 
 /-- **Leak.** Without the fence, B reads A's secret 42; the architecture says 7. -/
 theorem leak_witness :
-    (runT (procB false) st2).1.m.regs 17 = 42 ∧ (runR (procB false) st2.m).regs 17 = 7 := by
+    (runT (basics (procB false)) st2).1.m.regs 17 = 42 ∧
+    (runR (basics (procB false)) st2.m).regs 17 = 7 := by
   constructor <;> rfl
 
 /-- **Isolation.** With `switchRoot`, B reads its own word 7. -/
 theorem isolated_witness :
-    (runT (procB true) st2).1.m.regs 17 = 7 ∧ (runR (procB true) st2.m).regs 17 = 7 := by
+    (runT (basics (procB true)) st2).1.m.regs 17 = 7 ∧
+    (runR (basics (procB true)) st2.m).regs 17 = 7 := by
   constructor <;> rfl
 
 /-- Isolation holds for B's program in general by `fenced_sound`, not just by
 evaluation. -/
 theorem isolated_general :
-    (runT (procB true) st2).1.m = runR (procB true) st2.m := by
-  have e : procB true = [.li rootReg 2000, .fence, .li 16 0, .ld 17 16] := rfl
+    (runT (basics (procB true)) st2).1.m = runR (basics (procB true)) st2.m := by
+  have e : basics (procB true) = [.li rootReg 2000, .fence, .li 16 0, .ld 17 16] := rfl
   rw [e]
   refine (fenced_sound _ st2 st2_coh ?_).1
   simp only [FencedOK]
@@ -325,7 +322,7 @@ theorem isolated_general :
 
 /-- **Exact cost** of the fenced switch plus first access: four instructions,
 one data load plus a two-load walk (the flush made it miss), one flush. -/
-theorem isolated_cost : (runT (procB true) st2).2 = mk 4 3 0 0 1 := by
+theorem isolated_cost : (runT (basics (procB true)) st2).2 = mk 4 3 0 0 1 := by
   apply cost_ext <;> rfl
 
 end FormLang.Sys.PageTable

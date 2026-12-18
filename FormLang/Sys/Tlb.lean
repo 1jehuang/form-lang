@@ -19,15 +19,15 @@ table at `ptb` (virtual word `v` maps to physical word `mem (ptb + v)`), and a
 * `tlb_persists`, `fence_necessary`: **necessity.** Without a fence, a cached
   translation survives any code at all, so after a remap every later access
   through the old mapping hits the stale physical word. `stale_witness` is a
-  concrete `Sys` program where the result is wrong.
-* `fenced_witness`, `fenced_cost`: the fenced `Sys` remap is correct, with exact
+  concrete program where the result is wrong.
+* `fenced_witness`, `fenced_cost`: the fenced remap is correct, with exact
   cost on the TLB machine (page walks counted as loads).
 -/
 
 set_option linter.deprecated false
 
 namespace FormLang.Sys.Tlb
-open Isa Sys Mmio
+open Isa Mmio
 
 /-- Machine state with a TLB: virtual page `v` ↦ cached physical word. -/
 structure TSt where
@@ -222,7 +222,7 @@ theorem fence_necessary (ptb : Nat) (bs : List Basic) (t : TSt) {v pa rd ra : Na
   have hp := tlb_persists ptb bs t hf hv
   simp only [runT, execT, xl, hr, hp, upd, if_pos]
 
-/-! ## In `Sys` -/
+/-! ## Remapping a page -/
 
 /-- The concrete start: page table with `v = 0` mapped to word
 `100` (contents 7), word `200` holds 9, page table at `ptb = 1000` lives at
@@ -233,15 +233,11 @@ def st0 : TSt :=
       if a = 100 then 7 else if a = 200 then 9 else 0⟩,
    fun u => if u = 0 then some 100 else none⟩
 
-/-- The `Sys` remap of page `0` to word `200`: its PTE is at virtual `1000`. -/
-def remapCode (fenced : Bool) : List Basic := basics (gen (do
-  let pte ← imm 1000
-  let n ← imm 200
-  store pte n
-  if fenced then fence
-  let z ← imm 0
-  let _ ← load z
-  pure ()))
+/-- Remap page `0` to word `200` via its PTE at virtual `1000`, then read it into r19. -/
+def remapCode (fenced : Bool) : Stmt :=
+  let write := Stmt.seq (.seq (.basic (.li 16 1000)) (.basic (.li 17 200))) (.basic (.st 16 17))
+  let update := if fenced then .seq write (.basic .fence) else write
+  .seq (.seq update (.basic (.li 18 0))) (.basic (.ld 19 18))
 
 theorem st0_coh : Coh 1000 st0 := by
   intro u pa h; simp only [st0] at h; split at h
@@ -251,20 +247,20 @@ theorem st0_coh : Coh 1000 st0 := by
 /-- **Concrete stale read.** Without the fence the program reads 7 (old word
 100); the architecture says 9 (new word 200). -/
 theorem stale_witness :
-    (runT 1000 (remapCode false) st0).1.m.regs 19 = 7 ∧
-    (runR 1000 (remapCode false) st0.m).regs 19 = 9 := by
+    (runT 1000 (basics (remapCode false)) st0).1.m.regs 19 = 7 ∧
+    (runR 1000 (basics (remapCode false)) st0.m).regs 19 = 9 := by
   constructor <;> rfl
 
 /-- **With the fence** the TLB machine gives the architectural answer 9. -/
 theorem fenced_witness :
-    (runT 1000 (remapCode true) st0).1.m.regs 19 = 9 ∧
-    (runR 1000 (remapCode true) st0.m).regs 19 = 9 := by
+    (runT 1000 (basics (remapCode true)) st0).1.m.regs 19 = 9 ∧
+    (runR 1000 (basics (remapCode true)) st0.m).regs 19 = 9 := by
   constructor <;> rfl
 
 /-- **Exact cost on the TLB machine** of the fenced remap: 6 instructions, one
 data load plus two page walks (PTE page `1000` and page `0` both miss after the
 flush), one store, one flush. -/
-theorem fenced_cost : (runT 1000 (remapCode true) st0).2 = mk 6 3 1 0 1 := by
+theorem fenced_cost : (runT 1000 (basics (remapCode true)) st0).2 = mk 6 3 1 0 1 := by
   apply cost_ext <;> rfl
 
 end FormLang.Sys.Tlb
