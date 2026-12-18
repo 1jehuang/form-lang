@@ -906,7 +906,7 @@ def architecture_witnesses():
     # Native checking validates profile syntax, signatures and closure pins.
     # Independently account for every local witness, never a trusted entry.
     profile = (SYSTEM/'Architecture.form').read_bytes().decode('ascii').splitlines()
-    if not profile or profile[0] != 'architecture 1':
+    if not profile or profile[0] != 'architecture 2':
         raise ValueError('missing kernel architecture header')
     witnesses = {}
     module = None
