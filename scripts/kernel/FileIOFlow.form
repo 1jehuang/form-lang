@@ -1,0 +1,450 @@
+import Words
+
+# flow fdOpen Plan_fdOpen fdNullPath fdRandomPath nsState
+# cut fdOpen lookup Plan_fdOpen_lookup num canon flags mode
+# cut fdOpen existing Plan_fdOpen_existing num node flags kind
+# cut fdOpen regular Plan_fdOpen_regular num node flags kind
+# flow fdTransfer Plan_fdTransfer
+# cut fdTransfer start Plan_fdTransfer_start desc buf count writing pos kind node off
+# cut fdTransfer source Plan_fdTransfer_source desc buf count pos off data size
+# cut fdTransfer checksize Plan_fdTransfer_checksize desc buf count pos off node data size
+# cut fdTransfer validate Plan_fdTransfer_validate desc buf count pos off node data size
+# flow fdIO Plan_fdIO fdStore
+# cut fdIO bounds Plan_fdIO_bounds desc op buf count pos writing
+# cut fdIO dispatch Plan_fdIO_dispatch desc op buf count pos writing kind limit
+# cut fdIO check Plan_fdIO_check desc vec base len writing limit
+# cut fdIO again Plan_fdIO_again desc vec len writing limit pos total
+
+# Reject unsupported flag combinations before reserving a number or resolving a path.
+def Plan_fdOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (freeSlot : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (resize create : V -> V -> (V -> R) -> R)
+    (noFollow : V -> V -> V -> (V -> R) -> R)
+    (findNode : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R)
+    (samePath : V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> R)
+    (jexisting : V -> V -> V -> V -> R)
+    (jregular : V -> V -> V -> V -> R)
+    (fdNullPath fdRandomPath nsState : V)
+    (dir path flags mode : V) : R :=
+  let z := lit 0x0;
+  let f := band flags (lit 0xffffffff);
+  let invalid := ret (wrap z (lit 0x16));
+  eq (band f (lit 0x3)) (lit 0x3) invalid
+    (eq (band f (lit 0xffe4603c)) z
+      (eq (band f (lit 0x10040)) (lit 0x10040) invalid
+        (freeSlot z (fun (slot : V) =>
+          let inspect := fun (p : V) => jlookup slot p f mode;
+          let guarded := noFollow dir path z inspect;
+          lt slot (lit 0x100)
+            (eq (band f (lit 0xc0)) (lit 0xc0) guarded
+              (eq (band f (lit 0x20000)) z (resolve dir path z inspect) guarded))
+            (ret slot))))
+      invalid)
+
+# Device paths take precedence over node existence. Creation forces regular mode.
+def Plan_fdOpen_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (freeSlot : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (resize create : V -> V -> (V -> R) -> R)
+    (noFollow : V -> V -> V -> (V -> R) -> R)
+    (findNode : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R)
+    (samePath : V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> R)
+    (jexisting : V -> V -> V -> V -> R)
+    (jregular : V -> V -> V -> V -> R)
+    (fdNullPath fdRandomPath nsState : V)
+    (num canon flags mode : V) : R :=
+  let z := lit 0x0;
+  let device := fun (tag : V) =>
+    eq (band flags (lit 0x10000)) z (jexisting num z flags tag) (ret (wrap z (lit 0x14)));
+  let missing := eq (band flags (lit 0x40)) z (ret (wrap z (lit 0x2)))
+    (create canon (bor (band mode (lit 0x1ff)) (lit 0x8000)) (fun (fresh : V) =>
+      eq fresh z (ret (wrap z (lit 0xd))) (jregular num fresh flags z)));
+  eq canon z
+    (read64 nsState (lit 0x40) (fun (err : V) => ret (wrap z err)))
+    (findNode canon (fun (node : V) =>
+      samePath canon fdNullPath (fun (isNull : V) =>
+        eq isNull z
+          (samePath canon fdRandomPath (fun (random : V) =>
+            eq random z (eq node z missing (jexisting num node flags z)) (device (lit 0x4))))
+          (device (lit 0x3)))))
+
+# Exclusive creation rejects devices too. Only ordinary nodes require mode inspection.
+def Plan_fdOpen_existing (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (freeSlot : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (resize create : V -> V -> (V -> R) -> R)
+    (noFollow : V -> V -> V -> (V -> R) -> R)
+    (findNode : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R)
+    (samePath : V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> R)
+    (jexisting : V -> V -> V -> V -> R)
+    (jregular : V -> V -> V -> V -> R)
+    (fdNullPath fdRandomPath nsState : V)
+    (num node flags kind : V) : R :=
+  let z := lit 0x0;
+  let publish := install num node flags kind (fun (fd : V) => ret fd);
+  let directory := eq (band flags (lit 0x243)) z publish (ret (wrap z (lit 0x15)));
+  eq (band flags (lit 0xc0)) (lit 0xc0) (ret (wrap z (lit 0x11)))
+    (eq kind z
+      (read64 node (lit 0x20) (fun (mode : V) =>
+        eq (band mode (lit 0xf000)) (lit 0xa000) (ret (wrap z (lit 0x28)))
+          (read64 node (lit 0x8) (fun (data : V) =>
+            eq data z directory (jregular num node flags kind)))))
+      publish)
+
+# Check writability before truncation and publish only after successful resize.
+def Plan_fdOpen_regular (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (freeSlot : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (resize create : V -> V -> (V -> R) -> R)
+    (noFollow : V -> V -> V -> (V -> R) -> R)
+    (findNode : V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R)
+    (samePath : V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> R)
+    (jexisting : V -> V -> V -> V -> R)
+    (jregular : V -> V -> V -> V -> R)
+    (fdNullPath fdRandomPath nsState : V)
+    (num node flags kind : V) : R :=
+  let z := lit 0x0;
+  let publish := install num node flags kind (fun (fd : V) => ret fd);
+  eq (band flags (lit 0x10000)) z
+    (eq (band flags (lit 0x203)) z publish
+      (read64 node (lit 0x18) (fun (writable : V) =>
+        eq writable z (ret (wrap z (lit 0x1e)))
+          (eq (band flags (lit 0x200)) z publish
+            (resize node z (fun (err : V) => eq err z publish (ret err)))))))
+    (ret (wrap z (lit 0x14)))
+
+# Implicit offsets come from the description. Positioned stream requests fail early.
+def Plan_fdTransfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (loopback : V -> V -> V -> V -> (V -> R) -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (image imageSize : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (stream pipe clock : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jstart : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecksize : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing pos : V) : R :=
+  read64 desc (lit 0x18) (fun (kind : V) =>
+    read64 desc (lit 0x0) (fun (node : V) =>
+      let beginIO := fun (offset : V) => jstart desc buf count writing pos kind node offset;
+      let unseekable := ret (wrap (lit 0x0) (lit 0x1d));
+      lt pos (lit 0x8000000000000000)
+        (lt kind (lit 0x5)
+          (eq kind (lit 0x1) unseekable (eq kind (lit 0x2) unseekable (beginIO pos)))
+          unseekable)
+        (read64 desc (lit 0x8) beginIO)))
+
+# Special endpoints dispatch even for empty requests. Append selects EOF before clipping.
+def Plan_fdTransfer_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (loopback : V -> V -> V -> V -> (V -> R) -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (image imageSize : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (stream pipe clock : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jstart : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecksize : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count writing pos kind node off : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let eof := ret z;
+  let done := ret count;
+  let fault := ret (wrap z (lit 0xe));
+  let unsupported := ret (wrap z (lit 0x5f));
+  let send := valid buf count z (fun (ok : V) =>
+    eq ok z fault (eq kind (lit 0x3) done (eq kind (lit 0x2)
+      (lt (lit 0x4000) count unsupported
+        (channel off (fun (allowed : V) => eq allowed z unsupported
+          (emit off buf count (fun (ignored : V) => done)))))
+      unsupported)));
+  let random := valid buf count one (fun (ok : V) =>
+    eq ok z fault (entropy buf count (fun (got : V) =>
+      eq got z (ret (wrap z (lit 0x5))) done)));
+  let stdin := imageSize (fun (size : V) => image (fun (data : V) =>
+    jsource desc buf count pos off data size));
+  let simple := eq count z eof (eq writing z
+    (eq kind one stdin (eq kind (lit 0x4) random eof)) send);
+  let route := fun (handler : V -> V -> V -> V -> (V -> R) -> R) =>
+    handler desc buf count writing (fun (answer : V) => ret answer);
+  let device := eq kind (lit 0xb) (route loopback)
+    (eq kind (lit 0xa) (route clock)
+      (eq kind (lit 0x9) (route stream)
+        (lt kind (lit 0x7) (lt kind (lit 0x5) simple (route pipe)) (route event))));
+  eq kind z
+    (read64 node (lit 0x8) (fun (data : V) =>
+      eq data z (ret (wrap z (lit 0x15))) (eq count z eof
+        (read64 node (lit 0x10) (fun (size : V) =>
+          let output := fun (atByte : V) => jchecksize desc buf count pos atByte node data size;
+          eq writing z (jsource desc buf count pos off data size)
+            (read64 desc (lit 0x10) (fun (flags : V) =>
+              eq (band flags (lit 0x400)) z (output off) (output size))))))))
+    device
+
+# Clamp to available bytes before checking the destination. Advance only after copying.
+def Plan_fdTransfer_source (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (loopback : V -> V -> V -> V -> (V -> R) -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (image imageSize : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (stream pipe clock : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jstart : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecksize : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count pos off data size : V) : R :=
+  let z := lit 0x0;
+  let receive := fun (n : V) => valid buf n (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe)))
+      (copy buf (plus data off) n (fun (ignored : V) =>
+        lt pos (lit 0x8000000000000000) (ret n)
+          (write64 desc (lit 0x8) (plus off n) (ret n)))));
+  let available := sat size off;
+  lt off size (lt available count (receive available) (receive count)) (ret z)
+
+# A start beyond capacity is an error, a crossing write is short.
+def Plan_fdTransfer_checksize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (loopback : V -> V -> V -> V -> (V -> R) -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (image imageSize : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (stream pipe clock : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jstart : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecksize : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count pos off node data size : V) : R :=
+  let limit := lit 0x4000000;
+  let room := sat limit off;
+  let check := fun (n : V) => jvalidate desc buf n pos off node data size;
+  lt off limit (lt room count (check room) (check count)) (ret (wrap (lit 0x0) (lit 0x1b)))
+
+# Validate before growth. Reload the possibly relocated backing store after growth.
+def Plan_fdTransfer_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (channel : V -> (V -> R) -> R)
+    (emit : V -> V -> V -> (V -> R) -> R)
+    (event : V -> V -> V -> V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (loopback : V -> V -> V -> V -> (V -> R) -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (image imageSize : (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (stream pipe clock : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jstart : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecksize : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (desc buf count pos off node data size : V) : R :=
+  let z := lit 0x0;
+  let next := plus off count;
+  let put := fun (base : V) => copy (plus base off) buf count (fun (ignored : V) =>
+    lt pos (lit 0x8000000000000000) (ret count)
+      (write64 desc (lit 0x8) next (ret count)));
+  valid buf count z (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe)))
+      (lt size next
+        (resize node next (fun (err : V) =>
+          eq err z (read64 node (lit 0x8) put) (ret err)))
+        (put data)))
+
+# Classify direction and reject incompatible descriptor access before touching buffers.
+def Plan_fdIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jbounds : V -> V -> V -> V -> V -> V -> R)
+    (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jagain : V -> V -> V -> V -> V -> V -> V -> R)
+    (fdStore : V)
+    (desc op buf count pos : V) : R :=
+  read64 desc (lit 0x10) (fun (flags : V) =>
+    let access := band flags (lit 0x3);
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret (wrap z (lit 0x9));
+    let output := eq access z bad (jbounds desc op buf count pos one);
+    let input := eq access one bad (jbounds desc op buf count pos z);
+    eq op one output (eq op (lit 0x12) output (eq op (lit 0x14) output input)))
+
+# Regular files, payload output and other endpoints have distinct byte budgets.
+def Plan_fdIO_bounds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jbounds : V -> V -> V -> V -> V -> V -> R)
+    (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jagain : V -> V -> V -> V -> V -> V -> V -> R)
+    (fdStore : V)
+    (desc op buf count pos writing : V) : R :=
+  read64 desc (lit 0x18) (fun (kind : V) =>
+    let budget := fun (n : V) => jdispatch desc op buf count pos writing kind n;
+    eq kind (lit 0x0) (budget (lit 0x4000000))
+      (eq kind (lit 0x2) (budget (lit 0x4000)) (budget (lit 0x100000))))
+
+# Snapshot vectors before any aliasing read. Packet sockets consume the snapshot whole.
+def Plan_fdIO_dispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jbounds : V -> V -> V -> V -> V -> V -> R)
+    (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jagain : V -> V -> V -> V -> V -> V -> V -> R)
+    (fdStore : V)
+    (desc op buf count pos writing kind limit : V) : R :=
+  let z := lit 0x0;
+  let sign := lit 0x8000000000000000;
+  let invalid := ret (wrap z (lit 0x16));
+  let finish := fun (answer : V) => ret answer;
+  let scalar := fun (offset : V) =>
+    let single := fun (n : V) => transfer desc buf n writing offset finish;
+    lt count sign (lt limit count (single limit) (single count)) invalid;
+  let positioned := lt pos sign (scalar pos) invalid;
+  let bytes := mul count (lit 0x10);
+  let snapshot := plus fdStore (lit 0x3800);
+  let scan := jcheck desc snapshot snapshot (plus snapshot bytes) writing limit;
+  let localCase := read64 desc (lit 0x8) (fun (socket : V) =>
+    read64 socket (lit 0x30) (fun (style : V) =>
+      eq style (lit 0x1) scan (packet desc snapshot count writing z finish)));
+  let vector := lt (lit 0x400) count invalid (eq count z (ret z)
+    (valid buf bytes z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+      (copy snapshot buf bytes (fun (ignored : V) => eq kind (lit 0x9) localCase scan)))));
+  eq op (lit 0x13) vector (eq op (lit 0x14) vector
+    (eq op (lit 0x11) positioned (eq op (lit 0x12) positioned (scalar (wrap z (lit 0x1))))))
+
+# All lengths must pass before the first transfer. Here len denotes the end address.
+def Plan_fdIO_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jbounds : V -> V -> V -> V -> V -> V -> R)
+    (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jagain : V -> V -> V -> V -> V -> V -> V -> R)
+    (fdStore : V)
+    (desc vec base len writing limit : V) : R :=
+  let z := lit 0x0;
+  let next := plus base (lit 0x10);
+  read64 base (lit 0x8) (fun (n : V) =>
+    lt n (lit 0x8000000000000000)
+      (lt next len (jcheck desc vec next len writing limit)
+        (jagain desc vec len writing limit (wrap z (lit 0x1)) z))
+      (ret (wrap z (lit 0x16))))
+
+# Short transfers stop the walk. A later error cannot erase earlier progress.
+def Plan_fdIO_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (jbounds : V -> V -> V -> V -> V -> V -> R)
+    (jdispatch : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jagain : V -> V -> V -> V -> V -> V -> V -> R)
+    (fdStore : V)
+    (desc vec len writing limit pos total : V) : R :=
+  let remaining := sat limit total;
+  let next := plus vec (lit 0x10);
+  read64 vec (lit 0x0) (fun (base : V) =>
+    read64 vec (lit 0x8) (fun (requested : V) =>
+      let part := fun (n : V) => transfer desc base n writing pos (fun (result : V) =>
+        let sum := plus total result;
+        let done := ret sum;
+        let more := lt next len (jagain desc next len writing limit pos sum) done;
+        lt result (lit 0x8000000000000000)
+          (lt result n done (eq sum limit done more))
+          (eq total (lit 0x0) (ret result) (ret total)));
+      lt requested remaining (part requested) (part remaining)))
