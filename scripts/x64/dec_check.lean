@@ -54,11 +54,8 @@ def render (pc n : Nat) : XInstr → String
 
 def regs : List Nat := List.range 16
 
-open FormLang.Sys FormLang.Isa in
-def fenced := lowerA (compile (gen (do
-  store (arg 0) (arg 1)
-  fence
-  load (arg 2))))
+open FormLang.Isa in
+def fenced := lowerA (compile (.seq (.seq (.basic (.st 0 1)) (.basic .fence)) (.basic (.ld 16 2))))
 
 -- Check placement as well as the mnemonic and byte length checked by objdump.
 example : fenced = .ok [.leaS T GP 7, .st T 6, .mfence, .leaS T GP 2, .ld 0 T, .ret] := rfl

@@ -42,7 +42,7 @@ private structure FrameLeaf where
   code : List Instr
 
 private def frameLeaves : List FrameLeaf :=
-  [⟨"form_bulk_copy", ["dst_w", "src_w", "n"], compile (gen Examples.bulkCopy)⟩,
+  [⟨"form_bulk_copy", ["dst_w", "src_w", "n"], compile Examples.bulkCopy⟩,
    ⟨"form_frame_zero", ["dst_w"], compile ByteMem.frameZeroW⟩]
 
 private def frameBindings : String :=

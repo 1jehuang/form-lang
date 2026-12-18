@@ -14,19 +14,11 @@ candidate, not a change to the admitted executable or its digest.
 namespace FormLang.Backend.X64.BitsetPlan
 open Isa Sys Sys.ByteMem KBitset KInvoke
 
-def count : Sys Unit := do
-  setImm (arg 4) 1
-  setImm (arg 5) 0
-  whileNz (arg 2) do
-    let bit ← load (arg 1)
-    setAdd (arg 5) (arg 5) bit
-    setAdd (arg 1) (arg 1) (arg 4)
-    setSub (arg 2) (arg 2) (arg 4)
-
 private def setup : Stmt := .seq (.basic (.li 4 1)) (.basic (.li 5 0))
 private def body : Stmt := .seq (.seq (.seq (.basic (.ld 16 1)) (.basic (.add 5 5 16)))
   (.basic (.add 1 1 4))) (.basic (.sub 2 2 4))
-private theorem shape : gen count = .seq setup (.whilenz 2 body) := rfl
+def count : Stmt := .seq setup (.whilenz 2 body)
+private theorem shape : count = .seq setup (.whilenz 2 body) := rfl
 
 def price (l : Nat) := mk (2+6*l+1) l 0 (2*l+1) 0
 
@@ -69,7 +61,7 @@ private theorem advance {E p bs m k s} (inv : Inv p bs m (k+1) s)
 private theorem run {E s bits p owner epoch}
     (h : Loaded (request owner epoch bits) p s) (fits : bits.length < 256)
     (span : ∀ j, j < bits.length → Win E (p+j)) :
-    ∃ u, GEval (SafeG E) (gen count) s u (price bits.length) ∧
+    ∃ u, GEval (SafeG E) count s u (price bits.length) ∧
       u.mem = s.mem ∧ u.regs 4 = 1 ∧ u.regs 5 = bits.count true := by
   have len : s.regs 2 = bits.length := by simpa [request,encode] using h.len
   have data : Span p bits s.mem := by simpa [Span,request,encode] using h.own
@@ -87,17 +79,17 @@ private theorem run {E s bits p owner epoch}
   exact ⟨u,.seq (gstraight _ _ (by simp [GOk,setup,SafeG,Safe])) loop,fin.mem,fin.status,
     by simpa [List.length_eq_zero_iff.mp empty] using total⟩
 
-def image := (lowerA (compile (gen count))).toOption.getD []
-theorem lower : lowerA (compile (gen count)) = .ok image := rfl
+def image := (lowerA (compile count)).toOption.getD []
+theorem lower : lowerA (compile count) = .ok image := rfl
 
 theorem execute {E s bits p owner epoch x}
     (h : Loaded (request owner epoch bits) p s) (fits : bits.length < 256)
     (span : ∀ j, j < bits.length → Win E (p+j)) (rel : Rel E s x) :
-    ∃ u v, Steps (compile (gen count)) 0 s (compile (gen count)).length u (price bits.length) ∧
+    ∃ u v, Steps (compile count) 0 s (compile count).length u (price bits.length) ∧
       XSteps image 0 x 14 v (4+12*bits.length) ∧ fetchX image 14 = some .ret ∧
       Rel E u v ∧ u.mem = s.mem ∧ v.r 8 = 1 ∧ v.r 9 = bits.count true := by
   obtain ⟨u,e,mem,ok,val⟩ := run h fits span
-  have isa := sys_correct count e.eval
+  have isa := compile_run e.eval
   have l := lower
   rw [shape] at e l
   obtain ⟨k,hk,v,path,rep,stop⟩ := x64_run_loop rfl rfl l e rel

@@ -240,7 +240,7 @@ theorem bx64_correct {E : Env} {p : BStmt} {s : Stmt} (hp : raise p = some s) {P
 /-! ## The G4 leaves -/
 
 theorem frameZero8_lowers : ∃ P, lowerA (compile frameZeroW) = .ok P := ⟨_, rfl⟩
-theorem bulkCopy8_lowers : ∃ P, lowerA (compile (gen Examples.bulkCopy)) = .ok P := ⟨_, rfl⟩
+theorem bulkCopy8_lowers : ∃ P, lowerA (compile Examples.bulkCopy) = .ok P := ⟨_, rfl⟩
 
 theorem win_succ {E : Env} {a : Nat} (h : Win E a) : a + 1 < W := by
   obtain ⟨_, h2, _⟩ := h; omega
@@ -299,7 +299,7 @@ theorem bulkCopy_safe (E : Env) (st : MSt) (hdis : st.regs 1 + st.regs 2 ≤ st.
       st.regs 0 + st.regs 2 ≤ st.regs 1)
     (hw : ∀ i, i < st.regs 2 → Win E (st.regs 0 + i) ∧ Win E (st.regs 1 + i))
     (hr : ∀ r, r ≤ 2 → st.regs r < W) (hm64 : ∀ a, st.mem a < 2 ^ 64) :
-    ∃ st', GEval (fun b s => Fit64 b s ∧ SafeG E b s) (gen Examples.bulkCopy) st st' (Examples.bulkCost (st.regs 2)) ∧
+    ∃ st', GEval (fun b s => Fit64 b s ∧ SafeG E b s) Examples.bulkCopy st st' (Examples.bulkCost (st.regs 2)) ∧
       ∀ j, st'.mem j = if st.regs 0 ≤ j ∧ j < st.regs 0 + st.regs 2
         then st.mem (st.regs 1 + (j - st.regs 0)) else st.mem j := by
   generalize hn : st.regs 2 = n at hdis hw ⊢
@@ -335,17 +335,17 @@ to its `ret` and represents the copied state; with any well-formed byte state
 representing `st`, `bulkCopy8` reaches the matching byte state at exactly
 `bulkCost n`. -/
 theorem bulkCopy8_x64 {E : Env} {P : List XInstr}
-    (hP : lowerA (compile (gen Examples.bulkCopy)) = .ok P) (st : MSt)
+    (hP : lowerA (compile Examples.bulkCopy) = .ok P) (st : MSt)
     (hdis : st.regs 1 + st.regs 2 ≤ st.regs 0 ∨ st.regs 0 + st.regs 2 ≤ st.regs 1)
     (hw : ∀ i, i < st.regs 2 → Win E (st.regs 0 + i) ∧ Win E (st.regs 1 + i))
     {t : XSt} (hR : Rel E st t) {b : BSt} (hb : BRel st b) :
     ∃ st', (∀ j, st'.mem j = if st.regs 0 ≤ j ∧ j < st.regs 0 + st.regs 2
         then st.mem (st.regs 1 + (j - st.regs 0)) else st.mem j) ∧
       (∃ b', BEval bulkCopy8 b b' (Examples.bulkCost (st.regs 2)) ∧ BRel st' b') ∧
-      ∃ t', XSteps P 0 t (start (compile (gen Examples.bulkCopy))
-          (compile (gen Examples.bulkCopy)).length) t' (14 * st.regs 2 + 7) ∧ Rel E st' t' ∧
-        fetchX P (start (compile (gen Examples.bulkCopy))
-          (compile (gen Examples.bulkCopy)).length) = some .ret := by
+      ∃ t', XSteps P 0 t (start (compile Examples.bulkCopy)
+          (compile Examples.bulkCopy).length) t' (14 * st.regs 2 + 7) ∧ Rel E st' t' ∧
+        fetchX P (start (compile Examples.bulkCopy)
+          (compile Examples.bulkCopy).length) = some .ret := by
   have hr : ∀ r, r ≤ 2 → st.regs r < W := fun r hr => by
     rcases (show r = 0 ∨ r = 1 ∨ r = 2 by omega) with rfl | rfl | rfl <;>
       exact hR.word _ _ rfl

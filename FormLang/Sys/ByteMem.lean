@@ -1,4 +1,4 @@
-import FormLang.Sys.Examples
+import FormLang.Sys.BulkCopy
 
 /-!
 # Byte-addressed `Sys` memory with access widths and alignment (gap G10)
@@ -14,7 +14,7 @@ import FormLang.Sys.Examples
 * `lower`: word programs (`Stmt` without inline `asm`) become byte programs by
   turning every word `ld`/`st` into a 64-bit access with scale 8, so word `a`
   is the 8-byte stride `[8a, 8a+8)`. Lowered accesses are always aligned.
-* `bulkCopy8 = lower (gen bulkCopy)`. `bulkCopy8_spec`: byte-exact copy of
+* `bulkCopy8 = lower bulkCopy`. `bulkCopy8_spec`: byte-exact copy of
   `8n` bytes at exactly the word cost `bulkCost n`. `bulkCopy8_words`: the
   64-bit word view satisfies the same postcondition as `bulkCopy_spec`.
 * `frameZero`: zeroes 4096 bytes with 512 aligned 64-bit stores.
@@ -408,7 +408,7 @@ def prelude8 : BStmt :=
 def bulkCopy8 : BStmt := .seq prelude8 (.whilenz 18 body8)
 
 /-- `bulkCopy8` is exactly the lowering of the emitted `bulkCopy` code. -/
-theorem lower_bulkCopy : lower (gen Examples.bulkCopy) = some bulkCopy8 := by
+theorem lower_bulkCopy : lower Examples.bulkCopy = some bulkCopy8 := by
   rw [Examples.bulkCopy_code]; rfl
 
 theorem bscost_body8 : bscost body8 = scost Examples.body := rfl
@@ -918,10 +918,10 @@ theorem bcompile_correct {p : BStmt} {s : Stmt} (hp : raise p = some s) {st st' 
       Steps (compile s) 0 st (compile s).length st' c :=
   ⟨by simp [bcompile, hp], lower_sim h (lower_raise hp) hb, compile_run h.eval⟩
 
-theorem raise_bulkCopy8 : raise bulkCopy8 = some (gen Examples.bulkCopy) := by
+theorem raise_bulkCopy8 : raise bulkCopy8 = some Examples.bulkCopy := by
   rw [Examples.bulkCopy_code]; rfl
 
-theorem bcompile_bulkCopy8 : bcompile bulkCopy8 = some (compile (gen Examples.bulkCopy)) := by
+theorem bcompile_bulkCopy8 : bcompile bulkCopy8 = some (compile Examples.bulkCopy) := by
   simp [bcompile, raise_bulkCopy8]
 
 /-! ## `frameZero8`: the frame zero as a lowered word program

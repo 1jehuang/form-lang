@@ -1,4 +1,4 @@
-import FormLang.Sys.Kernel
+import FormLang.Sys.BulkCopy
 
 /-!
 # Snapshots for kernel tenants: freeze, thaw, fork
@@ -34,7 +34,7 @@ def Disj (b s n : Nat) : Prop := b + n ≤ s ∨ s + n ≤ b
 /-- **Freeze.** `r0 = s` (snapshot), `r1 = b` (region), `r2 = n`. -/
 theorem freeze_spec (st : MSt) (s b n : Nat) (h0 : st.regs 0 = s) (h1 : st.regs 1 = b)
     (h2 : st.regs 2 = n) (hd : Disj b s n) :
-    ∃ st', Eval (gen freeze) st st' (bulkCost n) ∧
+    ∃ st', Eval freeze st st' (bulkCost n) ∧
       (∀ k, k < n → st'.mem (s + k) = st.mem (b + k)) ∧
       (∀ j, ¬ (s ≤ j ∧ j < s + n) → st'.mem j = st.mem j) := by
   obtain ⟨st', he, hm⟩ := bulkCopy_spec st (by rw [h0, h1, h2]; unfold Disj at hd; omega)
@@ -45,7 +45,7 @@ theorem freeze_spec (st : MSt) (s b n : Nat) (h0 : st.regs 0 = s) (h1 : st.regs 
 
 /-- Freeze, on the ISA, with exact cost. -/
 theorem freeze_isa (st : MSt) (hd : Disj (st.regs 1) (st.regs 0) (st.regs 2)) :
-    ∃ st', Steps (compile (gen freeze)) 0 st (compile (gen freeze)).length st'
+    ∃ st', Steps (compile freeze) 0 st (compile freeze).length st'
       (mk (5 + 7 * st.regs 2 + 1) (st.regs 2) (st.regs 2) (2 * st.regs 2 + 1) 0) :=
   bulkCopy_isa st (by unfold Disj at hd; omega)
 
@@ -54,11 +54,11 @@ into `st1`; the tenant then runs, changing only its region `[b, b+n)`, giving
 `st2` (whose registers are set up for thaw: `r0 = b`, `r1 = s`, `r2 = n`).
 Thawing gives `st3`, which equals `st0` on every word outside `[s, s+n)`. -/
 theorem freeze_thaw (st0 st1 st2 : MSt) (s b n : Nat) (c : Cost Res) (hd : Disj b s n)
-    (hf : Eval (gen freeze) st0 st1 c) (h0 : st0.regs 0 = s) (h1 : st0.regs 1 = b)
+    (hf : Eval freeze st0 st1 c) (h0 : st0.regs 0 = s) (h1 : st0.regs 1 = b)
     (h2 : st0.regs 2 = n)
     (hrun : ∀ j, ¬ (b ≤ j ∧ j < b + n) → st2.mem j = st1.mem j)
     (g0 : st2.regs 0 = b) (g1 : st2.regs 1 = s) (g2 : st2.regs 2 = n) :
-    ∃ st3, Eval (gen thaw) st2 st3 (bulkCost n) ∧
+    ∃ st3, Eval thaw st2 st3 (bulkCost n) ∧
       ∀ j, ¬ (s ≤ j ∧ j < s + n) → st3.mem j = st0.mem j := by
   -- the freeze result is determined: reuse `bulkCopy_spec` and determinism of `Eval`
   obtain ⟨st1', he1, hm1⟩ := bulkCopy_spec st0 (by rw [h0, h1, h2]; unfold Disj at hd; omega)
@@ -81,7 +81,7 @@ theorem freeze_thaw (st0 st1 st2 : MSt) (s b n : Nat) (c : Cost Res) (hd : Disj 
 child block above the parent region (as `tAlloc` guarantees when `hp ≥ b + n`). -/
 theorem fork_spec (st : MSt) (p b n : Nat) (h0 : st.regs 0 = p) (h1 : st.regs 1 = b)
     (h2 : st.regs 2 = n) (hp : b + n ≤ p) :
-    ∃ st', Eval (gen fork) st st' (bulkCost n) ∧
+    ∃ st', Eval fork st st' (bulkCost n) ∧
       (∀ k, k < n → st'.mem (p + k) = st'.mem (b + k)) ∧
       (∀ k, k < n → st'.mem (b + k) = st.mem (b + k)) ∧
       (∀ j, ¬ (p ≤ j ∧ j < p + n) → st'.mem j = st.mem j) := by

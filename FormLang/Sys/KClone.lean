@@ -28,7 +28,7 @@ private def checks (cap : Nat) : Stmt :=
   .seq (.basic (.sub 4 4 0)) <|
   .seq (.basic (.sub 5 3 4)) (.basic (.sub 5 3 5))
 
-private def copy : Stmt := .seq (gen bulkCopy) (.basic (.li 16 1))
+private def copy : Stmt := .seq bulkCopy (.basic (.li 16 1))
 private def gate : List Nat → Stmt
   | [] => copy
   | r :: rs => .ifz r (gate rs) (.basic (.li 16 0))

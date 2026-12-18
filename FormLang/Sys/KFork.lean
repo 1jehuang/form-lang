@@ -23,29 +23,18 @@ the block fits. The flag is left in `r24` (`0` = success).
 set_option linter.deprecated false
 
 namespace FormLang.Sys.KFork
-open Isa Sys Examples Kernel
-
-/-- Checked per-tenant bump allocation (record pointer in `r0`). -/
-def tAllocChk (n : Nat) : Sys Exp := do
-  let o ← imm 2
-  let a ← add (arg 0) o
-  let p ← load a
-  let k ← imm n
-  let q ← add p k
-  let o1 ← imm 1
-  let la ← add (arg 0) o1
-  let lim ← load la
-  let d ← sub q lim
-  ifZero d (store a q) (pure ())
-  return p
+open Isa Examples
 
 def pre (n : Nat) : Stmt :=
   .seq (.seq (.seq (.seq (.seq (.seq (.seq (.seq (.basic (.li 16 2)) (.basic (.add 17 0 16)))
     (.basic (.ld 18 17))) (.basic (.li 19 n))) (.basic (.add 20 18 19))) (.basic (.li 21 1)))
     (.basic (.add 22 0 21))) (.basic (.ld 23 22))) (.basic (.sub 24 20 23))
 
+/-- Record pointer in r0, old heap pointer in r18, overflow in r24. -/
+def tAllocChk (n : Nat) : Stmt := .seq (pre n) (.ifz 24 (.basic (.st 17 20)) .skip)
+
 theorem tAllocChk_code (n : Nat) :
-    gen (tAllocChk n) = .seq (pre n) (.ifz 24 (.basic (.st 17 20)) (.asm [])) := rfl
+    tAllocChk n = .seq (pre n) (.ifz 24 (.basic (.st 17 20)) (.asm [])) := rfl
 
 theorem skip_eval (st : MSt) : Eval (.asm []) st st 0 := .asm .refl
 
@@ -69,7 +58,7 @@ theorem failCost_eq : failCost = mk 11 2 0 2 0 := by apply cost_ext <;> rfl
 /-- **Success.** -/
 theorem tAllocChk_ok (n : Nat) (st : MSt)
     (hfit : st.mem (st.regs 0 + 2) + n ≤ st.mem (st.regs 0 + 1)) :
-    ∃ st', Eval (gen (tAllocChk n)) st st' okCost ∧
+    ∃ st', Eval (tAllocChk n) st st' okCost ∧
       st'.regs 24 = 0 ∧ st'.regs 0 = st.regs 0 ∧ st'.regs 18 = st.mem (st.regs 0 + 2) ∧
       st'.mem (st.regs 0 + 2) = st.mem (st.regs 0 + 2) + n ∧
       (∀ j, j ≠ st.regs 0 + 2 → st'.mem j = st.mem j) := by
@@ -85,7 +74,7 @@ theorem tAllocChk_ok (n : Nat) (st : MSt)
 /-- **Failure.** Memory untouched, nonzero flag. -/
 theorem tAllocChk_fail (n : Nat) (st : MSt)
     (hov : st.mem (st.regs 0 + 1) < st.mem (st.regs 0 + 2) + n) :
-    ∃ st', Eval (gen (tAllocChk n)) st st' failCost ∧
+    ∃ st', Eval (tAllocChk n) st st' failCost ∧
       st'.regs 24 ≠ 0 ∧ st'.regs 0 = st.regs 0 ∧ st'.mem = st.mem := by
   obtain ⟨hm, h0, -, -, -, h24⟩ := pre_run n st
   have hnz : (srun (pre n) st).regs 24 ≠ 0 := by rw [h24]; omega
@@ -97,7 +86,7 @@ theorem tAllocChk_fail (n : Nat) (st : MSt)
 block lies in the tenant's region and `base`, `limit` are unchanged. -/
 theorem tAllocChk_in_bounds (n : Nat) (st st' : MSt) (c : Cost Res)
     (hb : st.mem (st.regs 0) ≤ st.mem (st.regs 0 + 2))
-    (he : Eval (gen (tAllocChk n)) st st' c) (hok : st'.regs 24 = 0) :
+    (he : Eval (tAllocChk n) st st' c) (hok : st'.regs 24 = 0) :
     st.mem (st.regs 0) ≤ st'.regs 18 ∧ st'.regs 18 + n ≤ st.mem (st.regs 0 + 1) ∧
       st'.mem (st.regs 0) = st.mem (st.regs 0) ∧ st'.mem (st.regs 0 + 1) = st.mem (st.regs 0 + 1) := by
   by_cases hfit : st.mem (st.regs 0 + 2) + n ≤ st.mem (st.regs 0 + 1)
@@ -115,7 +104,7 @@ def setup (n : Nat) : Stmt :=
   .seq (.seq (.seq (.basic (.ld 1 0)) (.basic (.li 2 n))) (.basic (.li 25 0))) (.basic (.add 0 18 25))
 
 def forkProg (n : Nat) : Stmt :=
-  .seq (gen (tAllocChk n)) (.ifz 24 (.seq (setup n) (gen bulkCopy)) (.asm []))
+  .seq (tAllocChk n) (.ifz 24 (.seq (setup n) bulkCopy) (.asm []))
 
 def setupCost : Cost Res := mk 4 1 0 0 0
 
