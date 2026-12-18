@@ -17,6 +17,7 @@ pc = 524288
 tok = 2300000
 heap = 4700004
 [4700000] = 0
+[4901] = 0
 [4914] = 0
 [4916] = 0
 [4917] = 0
@@ -50,6 +51,7 @@ if ch == 47 goto conjunction
 if ch == 92 goto disjunction
 if ch == 60 goto equivalence
 if ch == 126 goto negation
+if ch == 46 goto instance_dot
 if ch == 45 goto arrow
 if ch == 61 goto maps
 if ch == 95 goto identifier
@@ -200,6 +202,30 @@ goto emit_token
 # including the implicit Type successor and the closing Sort action.
 # Reuse the later reflection bit bank for pending operators. A negative
 # phase is unnecessary: 13/14 await a comma, 23/24 await a close.
+# Earlier global followed immediately by .{level,...}. The opening
+# token and each nonfinal comma are 26, the final close is 27. Reuse
+# the ordinary postfix level lexer without a trailing Sort per argument.
+instance_dot:
+if spaced != 0 goto invalid
+if tok == 2300000 goto invalid
+if [tok - 3] != 1 goto invalid
+if pc + 2 > 524288 + budget goto invalid
+if [pc + 1] != 123 goto invalid
+[4901] = 1
+pc = pc + 1
+instance_next:
+[tok] = 26
+[tok + 1] = 0
+[tok + 2] = 0
+tok = tok + 3
+width = 2
+goto universe
+instance_end:
+if [pc] == 44 goto instance_next
+if [pc] != 125 goto invalid
+tag = 27
+val = 0
+goto punctuation
 universe_type:
 width = 1
 universe:
@@ -295,8 +321,9 @@ pc = pc + 1
 slot = slot - 1
 goto level_operator
 level_end:
-if [pc] != 125 goto invalid
 if base != 1 goto invalid
+if width == 2 goto instance_end
+if [pc] != 125 goto invalid
 if width == 0 goto level_sort
 width = 0
 tag = 12
@@ -500,8 +527,11 @@ scope = 50000
 out = 1048577
 n = 0
 peak = 0
+heap = 10000000
 declaration:
 if globals >= 16384 goto invalid
+heap = heap + 8
+[heap] = out
 decl = [tok]
 if decl == 7 goto header
 if decl != 8 goto invalid
@@ -662,7 +692,120 @@ global:
 tag = 2
 val = [val + 3]
 if val == 0 goto unknown
+if [tok + 3] == 26 goto instance
 goto write_atom
+
+# One argument per free level, in u,v,w,z order omitting unused names.
+# The substitution is simultaneous, including under local scopes. Record
+# each operand's postfix tokens; there can be no accidental variable capture.
+instance:
+base = val + val
+base = base + base
+base = 10000000 + base + base
+if [base + 3] == 0 goto invalid
+tok = tok + 6
+key = 0
+instance_arg:
+[56000 + key] = 0
+if [base + 4 + key] == 0 goto instance_skip
+if [tok - 3] != 26 goto invalid
+[56000 + key] = tok
+instance_scan:
+if [tok] < 20 goto invalid
+if [tok] > 24 goto instance_done
+tok = tok + 3
+goto instance_scan
+instance_done:
+tok = tok + 3
+instance_skip:
+key = key + 1
+if key < 4 goto instance_arg
+if [tok - 3] != 27 goto invalid
+
+# Expand a closed global (T, v) to (fun (x : T) => x) v at the requested
+# levels, not just v. Each original declaration and each specialization
+# thus goes through the unchanged kernel. Earlier polymorphic references
+# use the same substitution. Monomorphic globals stay ordinary references.
+# Only strictly earlier spans can be replayed. Two scratch words per
+# nesting level, bounded independently of the ordinary action limit.
+start = 60000
+pc = 0
+instance_enter:
+if start >= 63072 goto deep
+[start] = pc
+[start + 1] = base
+start = start + 2
+pc = [base]
+instance_copy:
+if pc == [base + 2] goto instance_leave
+if pc != [base + 1] goto instance_action
+if n + 3 > budget goto invalid
+[out] = 3
+[out + 1] = 0
+[out + 2] = 1
+[out + 3] = 1
+[out + 4] = 5
+[out + 5] = 0
+out = out + 6
+n = n + 3
+instance_action:
+tag = [pc]
+val = [pc + 1]
+pc = pc + 2
+if tag == 2 goto instance_global
+if tag != 0 goto instance_put
+if val < 1056 goto instance_put
+if val >= 1060 goto instance_put
+slot = [56000 + val - 1056]
+if slot == 0 goto invalid
+instance_level:
+if [slot] >= 26 goto instance_copy
+if n >= budget goto invalid
+[out] = 0
+ch = [slot]
+key = ch + 1038
+if ch == 20 goto instance_constant
+if ch != 21 goto instance_write
+key = [slot + 1] + 1056
+goto instance_write
+instance_constant:
+key = [slot + 1] + 1024
+instance_write:
+[out + 1] = key
+out = out + 2
+n = n + 1
+slot = slot + 3
+goto instance_level
+instance_global:
+slot = val + val
+slot = slot + slot
+slot = 10000000 + slot + slot
+if slot >= base goto invalid
+if [slot + 3] == 0 goto instance_put
+base = slot
+goto instance_enter
+instance_put:
+if n >= budget goto invalid
+[out] = tag
+[out + 1] = val
+out = out + 2
+n = n + 1
+goto instance_copy
+instance_leave:
+if n >= budget goto invalid
+[out] = 6
+[out + 1] = 0
+out = out + 2
+n = n + 1
+start = start - 2
+pc = [start]
+if start == 60000 goto instance_return
+base = [start - 1]
+goto instance_copy
+instance_return:
+tmp = 0
+goto after_atom
+
 # Only the level lexer creates these runs. Replay lifts op 1 alone.
 symbolic:
 if n >= budget goto invalid
@@ -922,6 +1065,7 @@ goto witness
 def_value:
 if [tok] != 61 goto invalid
 witness:
+[heap + 1] = out
 [stack] = 2
 stack = stack + 4
 tok = tok + 3
@@ -931,6 +1075,46 @@ if [tok] == 0 goto commit
 if [tok] != 10 goto invalid
 commit:
 if n >= budget goto invalid
+# Rows above the reflection inputs: (start, witness, end, nonempty,
+# uses u,v,w,z). Include transitive uses from both type and value. A
+# previously expanded instance already contains its substituted levels.
+if [4901] == 0 goto ordinary_commit
+[heap + 2] = out
+[heap + 3] = 0
+[heap + 4] = 0
+[heap + 5] = 0
+[heap + 6] = 0
+[heap + 7] = 0
+pc = [heap]
+usage:
+if pc >= out goto ordinary_commit
+tag = [pc]
+val = [pc + 1]
+pc = pc + 2
+if tag == 2 goto usage_copy
+if tag != 0 goto usage
+if val < 1056 goto usage
+if val >= 1060 goto usage
+[heap + 3] = 1
+[heap + val - 1052] = 1
+goto usage
+usage_copy:
+if val == 0 goto invalid
+if val > globals goto invalid
+slot = val + val
+slot = slot + slot
+slot = 10000000 + slot + slot
+if [slot + 3] == 0 goto usage
+[heap + 3] = 1
+key = 4
+usage_union:
+if [slot + key] == 0 goto usage_skip
+[heap + key] = 1
+usage_skip:
+key = key + 1
+if key < 8 goto usage_union
+goto usage
+ordinary_commit:
 [out] = decl
 [out + 1] = 0
 out = out + 2
