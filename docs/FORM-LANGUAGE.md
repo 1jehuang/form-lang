@@ -168,7 +168,11 @@ checks its contributions against the shared table. The builder checks every root
   call set, including generated procedures. List each callee once in any order,
   regardless of call count. The five positions `rwadm` allow loads, stores,
   `addr`, division or remainder, and raw machine code respectively. Replace
-  absent permissions with `-`. The bound includes callees' declared bounds.
+  absent permissions with `-`. A single mask bounds total effects, including
+  callees' declared bounds. Write `DIRECT/TOTAL` to also check the procedure's
+  own templates (`ArchLocal_NAME`). For example, `-----/r----` lets a wrapper
+  call `readSlot` but not load directly. `ArchProc_NAME` still checks the total.
+  The production kernel profile requires both masks for every regular procedure.
 * `trust NAME ARITY` requires an actual `machine fk_<arity>_<name>:` entry
   and a closure hash. Raw entries require explicit trust and count as `rwadm`.
   All raw instructions in that source remain trusted, not just the labels.
@@ -194,6 +198,40 @@ any state satisfying it (`ArchGuard`, in `FormLang/Authority.form`). This
 does not prove termination or that execution matches the model. The spec,
 template classification, machine bodies, checker, code generator, tools,
 link semantics and hardware remain trust boundaries.
+
+**Proving a word's result.** Every reflected `word` in the root or its imports
+needs both a pure `proc` entry and a `result` entry in the root's module.
+Ordinary procedures cannot have `result` entries. For a first proof, put a
+copy of `scripts/kernel/Words.form` beside this new `A.form`:
+
+```text
+import Words
+system implements Model
+const dummy 1
+word f x where
+  return x
+def spec (x : W64) : W64 := x
+theorem eqn (x : W64) : WSame (f x) (spec x) := by rfl
+```
+
+Use this `Model.form`:
+
+```text
+architecture 1
+module A -
+proc f 1 -----/-----
+result f spec eqn
+```
+
+Run `./form --check A.form`. Alongside `ArchProc_f` and `ArchLocal_f`, look
+for `ArchResult_f`. It uses the named proof `eqn` to show that `f` agrees
+with `spec` for every input (one to six `W64` arguments). `WSame` compares
+packed words: every property of `wPack (f x)` must hold for `wPack (spec x)`.
+Here both functions return `x`, so `rfl` suffices. This proves a result about
+the reflected definition, not end-to-end correctness of the emitted x86.
+
+Delete `result f spec eqn` and the check fails even though `eqn` is still
+in the source. The profile must name the witness, and its type must match.
 
 ## Dispatch by numeric key
 
