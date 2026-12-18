@@ -351,7 +351,8 @@ is zero or positive. This proves the conditional law, not the checker implementa
 
 Put implicit binders first. You can group them as `{A B : Type} {x y : A}`,
 but cannot add one after an explicit binder. A call inserts holes for the
-leading implicit arguments. Use `@name` on a global to supply them yourself:
+leading implicit arguments. Use `@name` on an unshadowed global with implicit parameters, including
+an imported one, to supply them yourself for that call:
 
 ```text
 def uid {A : Sort{u}} (x : A) : A := x
@@ -374,9 +375,17 @@ Here the later explicit argument `e` has declared type `Q`, so matching
 the domain `P` of `h` against `Q` fills the hole with `Q`. For both kinds
 of holes, Form matches application syntax first-order, without unfolding,
 conversion or general unification. Evidence must be a later explicit name,
-not an application or the expected result type. Unsolved holes fail, and
-ordinary checking still rejects wrong arguments. This native syntax adds
-no kernel operations or axioms and does not extend `--port`.
+not an application or the expected result type. When matching under function binders, Form shifts references back to
+the call site. A solution cannot refer to a binder local to the matched
+type. Unsolved holes fail, and ordinary checking still rejects wrong
+arguments. No hole becomes an assumption or a new kernel operation.
+
+In the kernel examples, [`everyPrefix h`](../scripts/kernel/Samples.form)
+and [`wireInvariant p`](../scripts/kernel/WireLaws.form) recover indices
+from the types of `h` and `p`. [BurstLaw](../scripts/kernel/BurstLaw.form)
+uses `@wireInvariant` to give the indices explicitly when the proof is
+an application. Its `burstTags` calls specify universe levels but infer
+`S` and `V` from named arguments.
 
 ### Explicit scripts
 
@@ -678,8 +687,19 @@ through later domains. Put equality hypotheses on the declaration itself.
 `end` restores the previous variables. Open namespaces before declarations
 and close them at the end. Sections scope variables, but namespaces and
 `private` do not qualify or hide output names. Choose distinct names.
-This is not Lean elaboration. Imports, axioms and implicit binders remain
-outside the bridge.
+For a standalone example with implicit parameters, port these together:
+
+```text
+def fst {A B : Type} (x : A) (y : B) : A := x
+def both (A B : Type) (x : A) (y : B) : A := fst x y
+```
+
+`--port` preserves leading implicit groups on declarations, explicit
+calls such as `@fst A B x y`, and whole argument holes such as `keep _ e`
+from [the native example](#omitting-arguments-in-native-form). Form checks
+the translated calls using the same named evidence rule. Do not put an
+implicit group after an explicit one or use `_` as an arbitrary Lean
+metavariable. Imports and axioms remain outside the bridge.
 
 ### Exporting a term frame
 
