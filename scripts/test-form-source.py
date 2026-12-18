@@ -366,6 +366,59 @@ def num : Sort{2} := Type{0}""", published
     native(levels + 'def bad (A : Sort u) : Sort v := A\n', '--port',
            error='bad failed type checking')
 
+    port_sample = """universe u v
+def uid (A : Sort u) (x : A) : A := x
+def use (P : Prop) (h : P) : P := uid.{0} P h
+def self (A : Type) (x : A) : A := uid.{1} A x
+def nested (A : Sort (max u (v + 1))) (x : A) : A := uid.{(max u (v + 1))} A x
+"""
+    port_pair = """universe u v
+def fst (A : Sort u) (B : Sort v) (x : A) : A := x
+def checkPair (A : Sort u) (B : Type v) (x : A) : A := fst.{u, (v + 1)} A B x
+"""
+    for text, expected in ((port_sample, ['uid.{0}', 'uid.{1}', 'uid.{max(u,succ(v))}']),
+                           (port_pair, ['fst.{u,succ(v)}'])):
+        result = native(text, '--port').decode()
+        assert [token for token in result.split() if '.{' in token] == expected, result
+        check(result)
+    for bad in ('uid.{0,}', 'uid.{w}', 'uid.{0'):
+        native(port_sample.replace('uid.{0}', bad), '--port', error='explicit Lean declarations')
+    native(port_sample.replace('uid.{0}', 'uid.{1}'), '--port', error='use failed type checking')
+    native(port_pair.replace('u, (v + 1)', 'u'), '--port', error='invalid term syntax')
+
+    uid = 'def uid (A : Sort{u}) (x : A) : A := x\n'
+    library = uid + """def fst (A : Sort{u}) (B : Sort{v}) (x : A) : A := x
+def mono (P : Prop) : Prop := P
+theorem keepAt (A : Sort{z}) (x : A) (P : A -> Prop) (h : P x) : mono (P x) := h
+def reverse (A : Sort{z}) (B : Sort{v}) (x : A) : A := fst.{z,v} A B x
+def indirect (P : Prop) : Prop := (fun (F : Sort{w} -> Sort{w}) => P) (fun (X : Sort{w}) => X)
+def relay (P : Prop) : Prop := indirect P
+"""
+    calls = """def swap (A : Sort{v}) (B : Sort{u}) (x : A) : A := fst.{v,u} A B x
+def ordered (A : Type) (B : Prop) (x : A) : A := reverse.{0,1} A B x
+theorem useKeep (A : Type) (x : A) (P : A -> Prop) (h : P x) : relay.{1} (P (uid.{1} A x)) := keepAt.{1} A x P h
+def local (P : Prop) (uid : P) : P := uid
+"""
+    (tmp/'Specialize.form').write_text(library)
+    check('import Specialize\n' + calls, imported=declarations(library))
+    assert native('import Specialize\n' + calls, '--proof-frame') == native(library + calls, '--proof-frame')
+    for bad in ('uid.{}', 'uid.{1,0}', 'uid.{1,}', 'uid.{1', 'uid.{1}}', 'uid .{1}',
+                'uid.{max(u,v}', 'fst.{1}', 'mono.{1}', 'relay.{1,0}'):
+        native(library + f'def bad (A : Type) (x : A) : A := {bad} A x\n',
+               '--proof-frame', error='invalid term syntax')
+    check(uid + 'def bad (uid : Prop) : Prop := uid.{1} Prop uid', 'invalid term syntax')
+    wrong = uid + 'def bad (A : Type) (x : A) : A := uid.{0} A x\n'
+    native(wrong, '--proof-frame', error='bad failed type checking')
+    run('P 1 2 3\n' + wrong, 'bad failed type checking')
+
+    # Each specialization doubles the occurrences of u in the original sort.
+    chain = 'def D0 (A : Sort{u}) : Sort{u} := A\n'
+    for i in range(7):
+        chain += f'def D{i+1} (A : Sort{{u}}) : Sort{{u}} := D{i}.{{max(u,u)}} A\n'
+    check(chain)
+    native(chain + 'def D8 (A : Sort{u}) : Sort{u} := D7.{max(u,u)} A\n',
+           '--proof-frame', error='D8 failed type checking')
+
     universal = '''def U (A : Sort{u}) (x : A) : A := x
 def Higher (A : Type{u}) : Sort{succ(u)} := A
 def Product (A : Sort{u}) (B : Sort{v}) : Sort{imax(u,v)} := A -> B
