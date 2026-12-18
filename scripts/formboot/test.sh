@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 src=$PWD/scripts/formboot
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/formboot-test.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-lake build FormLang.Sys.KCarveX64
+lake build FormLang.Sys.KCarveX64 FormLang.Architecture.BootDispatch FormLang.Backend.X64
 python3 -B scripts/kernel/objects.py "$d" Carve Dispatch >"$d/axioms"
 mv "$d/carve.o" "$d/payload.o"
 for name in Architecture.BootCarve.{unique,comparison,allocator_exact} Sys.KCarve.selected_code; do

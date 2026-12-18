@@ -7,7 +7,8 @@ O=${1:-${TMPDIR:-/tmp}/formlang-x64dec}
 mkdir -p "$O"
 cd "$ROOT"
 lake build FormLang.Backend.X64Enc >/dev/null
-(cd "$O" && lake --dir "$ROOT" env lean --run "$ROOT/scripts/x64/dec_check.lean")
+# Run inside the pinned project even when the output lives outside it.
+lake env lean --run scripts/x64/dec_check.lean "$O"
 objdump -D -b binary -m i386:x86-64 -M intel "$O/blob.bin" \
   | awk -F'\t' '/^ *[0-9a-f]+:\t/ && NF >= 3 { print $3 }' \
   | sed -e 's/  */ /g' -e 's/ *$//' -e 's/^rex //' > "$O/got.txt"

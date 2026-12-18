@@ -71,7 +71,8 @@ def forms : List (XInstr × Int) :=
   [(.ret, 0), (.jz 0, 0), (.jz 0, -6), (.jz 0, 1000), (.jz 0, -(2 ^ 31)), (.jz 0, 2 ^ 31 - 1),
     (.jmp 0, 0), (.jmp 0, -5), (.jmp 0, 77777), (.jmp 0, -(2 ^ 31)), (.jmp 0, 2 ^ 31 - 1)]
 
-def main : IO UInt32 := do
+def main (args : List String) : IO UInt32 := do
+  let dir : System.FilePath := args.headD "."
   let mut blob : Array UInt8 := #[]
   let mut lines : Array String := #[]
   let mut bad := 0
@@ -86,7 +87,7 @@ def main : IO UInt32 := do
         lines := lines.push (render pc n d)
       | none => IO.eprintln s!"dec rejected {repr i}"; bad := bad + 1
       blob := blob ++ bs.toArray
-  IO.FS.writeBinFile "blob.bin" ⟨blob⟩
-  IO.FS.writeFile "expect.txt" ("\n".intercalate lines.toList ++ "\n")
+  IO.FS.writeBinFile (dir / "blob.bin") ⟨blob⟩
+  IO.FS.writeFile (dir / "expect.txt") ("\n".intercalate lines.toList ++ "\n")
   IO.println s!"{lines.size} instructions, {blob.size} bytes"
   return if bad == 0 then 0 else 1
