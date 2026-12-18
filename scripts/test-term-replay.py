@@ -543,9 +543,10 @@ def migrated(work):
 def hosted(work, modules):
     # Include every proof-bearing kernel root and its actual imports. Do not
     # silently omit new layout and policy consumers as the kernel evolves.
-    terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy|dispatch)[ \t]+')
+    terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy|dispatch|mask(?![ \t]+=))[ \t]+')
     kernel = [p for p in sorted(SYSTEM.glob('*.form')) if terms.search(native.sibling(p, native.MAX_TEXT))]
-    if not {'Frame', 'Charges', 'Pages', 'Pte', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
+    if not {'Frame', 'Charges', 'Pages', 'Pte', 'PageMasks', 'WordProbe', 'Words', 'WordLaw',
+            'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
         raise ValueError('missing system proof roots')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
              native.ROOT/'examples/conversion.form', *kernel, native.ROOT/'scripts/LevelLaw.form',

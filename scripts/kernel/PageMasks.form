@@ -1,0 +1,50 @@
+import Pte
+import WordLaw
+
+# Non-leaf bit 7 is PS. The walk requires P=1, PS=NX=0.
+mask pgNoWalk Pte_nx_mask | Pte_attr_mask
+mask pgCheckWalk pgNoWalk | Pte_present_mask
+mask pgUserRead Pte_present_mask | Pte_user_mask
+mask pgUserWrite pgUserRead | Pte_write_mask
+
+# Non-present markers use bit 8 to distinguish a page past EOF from
+# a demand-zero reservation. Strip only bits 9..11 in the low twelve.
+mask pgPast Pte_user_mask | Pte_past_mask
+mask pgFileOrPast Pte_file_mask | Pte_past_mask
+mask pgMarker 0x0fff ^ Pte_rights_mask
+
+# Pin all 64 observable bits, including the unused positions. These
+# claims check the logical values, not the assembler or the MMU.
+theorem pgNoWalkBits : WSame pgNoWalk 0x8000000000000080 := wSelf 0x8000000000000080
+theorem pgCheckWalkBits : WSame pgCheckWalk 0x8000000000000081 := wSelf 0x8000000000000081
+theorem pgUserReadBits : WSame pgUserRead 0x5 := wSelf 0x5
+theorem pgUserWriteBits : WSame pgUserWrite 0x7 := wSelf 0x7
+theorem pgPastBits : WSame pgPast 0x104 := wSelf 0x104
+theorem pgFileOrPastBits : WSame pgFileOrPast 0x0010000000000100 := wSelf 0x0010000000000100
+theorem pgMarkerBits : WSame pgMarker 0x1ff := wSelf 0x1ff
+theorem Pte_frame_maskBits : WSame Pte_frame_mask 0x000ffffffffff000 := wSelf 0x000ffffffffff000
+theorem Pte_rights_maskBits : WSame Pte_rights_mask 0xe00 := wSelf 0xe00
+theorem Pte_file_maskBits : WSame Pte_file_mask 0x0010000000000000 := wSelf 0x0010000000000000
+theorem Pte_borrow_maskBits : WSame Pte_borrow_mask 0x0020000000000000 := wSelf 0x0020000000000000
+
+# A rights update touches no frame bits. Splitting and recombining by
+# that mask preserves all selector reads, even for an unknown word.
+theorem pgRightsSeparate (w : W64) :
+    WSame (wAnd Pte_rights_mask (wAnd Pte_frame_mask w)) 0x0 := wSelf 0x0
+theorem pgRightsSplit (w : W64) :
+    WSame (wOr (wAnd Pte_rights_mask w) (wAnd (wFlip Pte_rights_mask) w)) w := wSelf w
+
+def pgReserved (p : W64) : W64 := wOr Pte_user_mask (wAnd Pte_rights_mask p)
+def pgBeyond (p : W64) : W64 := wOr pgPast (wAnd Pte_rights_mask p)
+theorem pgReservedKey (p : W64) :
+    WSame (wAnd pgMarker (pgReserved p)) Pte_user_mask := wSelf Pte_user_mask
+theorem pgBeyondKey (p : W64) :
+    WSame (wAnd pgMarker (pgBeyond p)) pgPast := wSelf pgPast
+
+# Observe bit 8 (001000). The beyond-EOF key cannot pass the demand
+# fill test, whatever rights are stored alongside it.
+theorem pgNoPastFill (p : W64) (h : WSame (wAnd pgMarker (pgBeyond p)) Pte_user_mask) (Q : Prop) : Q :=
+  wReadSame (wAnd pgMarker (pgBeyond p)) Pte_user_mask h Prop
+    (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop) (wLo Prop) (wLo Prop)
+    (wPickLo Prop) (wPickLo Prop) (wPickHi Prop) (wPickLo Prop) (wPickLo Prop) (wPickLo Prop)
+    (Q -> Q) Q (fun (a : Prop) => a) (fun (q : Q) => q)
