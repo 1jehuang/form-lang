@@ -76,8 +76,8 @@ private theorem read_write {f : Nat → Nat} {k v : Nat} : upd f k v k = v :=
 private theorem read_other {f : Nat → Nat} {k v i : Nat} (ne : i ≠ k) : upd f k v i = f i :=
   ite_eq_right ne
 
-theorem carve_fit (s : MSt) (d : Separate s) (fit : s.regs 2 ≤ remaining s) :
-    ∃ t, Eval carve s t hitCost ∧ Preserved s t ∧ Success s t := by
+/-- Both load placements produce this state when the allocation fits. -/
+def committed (s : MSt) : MSt :=
   let checked := upd (upd s.regs 16 (remaining s)) 17 (s.regs 2 - remaining s)
   let cursor := upd (upd checked 18 (start s)) 18 (start s + s.regs 2)
   let regs := upd (upd cursor 16 (remaining s - s.regs 2)) 17 1
@@ -85,23 +85,32 @@ theorem carve_fit (s : MSt) (d : Separate s) (fit : s.regs 2 ≤ remaining s) :
   let advanced := upd out (s.regs 0) (start s + s.regs 2)
   let rest := upd advanced (s.regs 1) (remaining s - s.regs 2)
   let mem := upd rest (s.regs 4) 1
-  have hz : checked 17 = 0 := read_write.trans (Nat.sub_eq_zero_of_le fit)
-  refine ⟨⟨regs, mem⟩, ?_, ?_, ?_⟩
-  · apply eval_at_cost
-    · apply Eval.seq (check_eval s)
-      apply Eval.ifz_z hz
-      repeat' first | apply Eval.seq | exact Eval.basic
-    · simp_cost
+  ⟨regs, mem⟩
+
+theorem committed_spec (s : MSt) (d : Separate s) :
+    Preserved s (committed s) ∧ Success s (committed s) := by
+  constructor
   · intro i hi
     obtain ⟨h16, h17, h18⟩ := outside_scratch hi
-    simp only [regs, cursor, checked, read_other h16, read_other h17, read_other h18]
-  · dsimp only [Success, mem, rest, advanced, out]
+    simp only [committed, read_other h16, read_other h17, read_other h18]
+  · dsimp only [Success, committed]
     refine ⟨?_, read_write, ?_, ?_, ?_⟩
     · rw [read_other d.oflag, read_other d.ro.symm, read_other d.so.symm, read_write]
     · rw [read_other d.sf, read_other d.sr, read_write]
     · rw [read_other d.rf, read_write]
     · intro j h0 h1 h3 h4
       rw [read_other h4, read_other h1, read_other h0, read_other h3]
+
+theorem carve_fit (s : MSt) (d : Separate s) (fit : s.regs 2 ≤ remaining s) :
+    ∃ t, Eval carve s t hitCost ∧ Preserved s t ∧ Success s t := by
+  let checked := upd (upd s.regs 16 (remaining s)) 17 (s.regs 2 - remaining s)
+  have hz : checked 17 = 0 := read_write.trans (Nat.sub_eq_zero_of_le fit)
+  refine ⟨committed s, ?_, committed_spec s d⟩
+  apply eval_at_cost
+  · apply Eval.seq (check_eval s)
+    apply Eval.ifz_z hz
+    repeat' first | apply Eval.seq | exact Eval.basic
+  · simp_cost
 
 theorem carve_miss (s : MSt) (miss : remaining s < s.regs 2) :
     ∃ t, Eval carve s t missCost ∧ Preserved s t ∧ Failure s t := by

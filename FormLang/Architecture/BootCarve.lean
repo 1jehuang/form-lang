@@ -31,31 +31,33 @@ def price : Plan → Bool → Cost Res
   | .guarded, false => missCost
   | .eager, false => mk 7 2 1 2 0
 
+private theorem eager_eval (s : MSt) (fit : Bool) (d : Separate s)
+    (ha : decide (s.regs 2 ≤ remaining s) = fit) :
+    ∃ t c, Eval (program .eager) s t c ∧ spec.next s fit t c ∧ c = price .eager fit := by
+  let checked := upd (upd s.regs 16 (remaining s)) 17 (s.regs 2 - remaining s)
+  let loaded := upd checked 18 (start s)
+  have pre : Eval (.seq checkCode (.basic (.ld 18 0))) s ⟨loaded, s.mem⟩
+      (scost checkCode + bcost (.ld 18 0)) := .seq (.seq .basic .basic) .basic
+  cases fit
+  · have miss := Nat.lt_of_not_ge (of_decide_eq_false ha)
+    have hn : loaded 17 ≠ 0 := Nat.ne_of_gt (Nat.sub_pos_of_lt miss)
+    refine ⟨⟨upd loaded 17 0, upd s.mem (s.regs 4) 0⟩, _,
+      .seq pre (.ifz_nz hn (.seq .basic .basic)), ⟨?_, rfl⟩, by simp_cost⟩
+    intro i hi
+    have outside : i ≠ 16 ∧ i ≠ 17 ∧ i ≠ 18 := by
+      refine ⟨?_, ?_, ?_⟩ <;> rintro rfl <;> revert hi <;> decide
+    simp only [loaded, checked, upd, outside.1, outside.2.1, outside.2.2, ite_false]
+  · have hz : loaded 17 = 0 := Nat.sub_eq_zero_of_le (of_decide_eq_true ha)
+    exact ⟨committed s, _, .seq pre (.ifz_z hz
+      (.seq (.seq (.seq (.seq (.seq (.seq .basic .basic) .basic) .basic) .basic) .basic) .basic)),
+      committed_spec s d, by simp_cost⟩
+
 private theorem evaluate (p : Plan) (s : MSt) (fit : Bool)
     (d : Separate s) (ha : spec.enabled s fit) :
     ∃ t c, Eval (program p) s t c ∧ spec.next s fit t c ∧ c = price p fit := by
   change decide (s.regs 2 ≤ remaining s) = fit at ha
   cases p
-  · let pre : Stmt := .seq (.seq (.basic (.ld 16 1)) (.basic (.sub 17 2 16))) (.basic (.ld 18 0))
-    have check : (srun pre s).regs 17 = s.regs 2 - remaining s := rfl
-    have run := straight_eval pre rfl s
-    cases fit
-    · have hn : (srun pre s).regs 17 ≠ 0 := by
-        rw [check]; exact Nat.ne_of_gt (Nat.sub_pos_of_lt (Nat.lt_of_not_ge (of_decide_eq_false ha)))
-      refine ⟨_, _, .seq run (.ifz_nz hn (.seq .basic .basic)), ⟨?_, rfl⟩, by apply cost_ext <;> rfl⟩
-      intro i hi
-      simp [pre, srun, execB, upd, show i ≠ 16 by omega, show i ≠ 17 by omega,
-        show i ≠ 18 by omega]
-    · have hz := check.trans (Nat.sub_eq_zero_of_le (of_decide_eq_true ha))
-      refine ⟨_, _, .seq run (.ifz_z hz (.seq (.seq (.seq (.seq (.seq (.seq .basic .basic)
-        .basic) .basic) .basic) .basic) .basic)), ⟨?_, ?_⟩, by apply cost_ext <;> rfl⟩
-      · intro i hi
-        simp [pre, srun, execB, upd, show i ≠ 16 by omega, show i ≠ 17 by omega,
-          show i ≠ 18 by omega]
-      · simp [Success, start, remaining, pre, srun, execB, upd, d.sr, d.sf, d.rf,
-          d.oflag, Ne.symm d.so, Ne.symm d.ro]
-        intro j h0 h1 h3 h4
-        simp [h0, h1, h3, h4]
+  · exact eager_eval s fit d ha
   · cases fit
     · obtain ⟨t, he, hn⟩ := carve_miss s (Nat.lt_of_not_ge (of_decide_eq_false ha))
       exact ⟨t, _, he, hn, rfl⟩
