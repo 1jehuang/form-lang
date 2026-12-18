@@ -184,17 +184,91 @@ private def delta? (env : Environment) (e : Expr) : Option Expr := do
 
 private def varId (i : Nat) : FVarId := ⟨.num `arg i⟩
 
--- Reify a primitive projection as a closed function of the record parameters
--- and the record. Its type is checked in the original environment. No Form
--- projection rule or untyped choice of a result type is required.
-private def liftProjection (env : Environment) (scope : Array Expr) (name : Name)
-    (idx : Nat) (x : Expr) : Except String (Expr × Array Expr) := do
+-- Re-open the *source* context before reducing an application. Free-variable
+-- ids here are disjoint from the abstract interface and are removed again
+-- before translation. All reduction is in the checked original environment.
+private def locals (scope : Array Expr) : LocalContext × Array Expr := Id.run do
   let mut ctx : LocalContext := {}
   let mut xs := #[]
   for domain in scope, i in [:scope.size] do
     let v : FVarId := ⟨.num `local i⟩
     ctx := ctx.mkLocalDecl v v.name (domain.instantiateRev xs)
     xs := xs.push (mkFVar v)
+  return (ctx, xs)
+
+-- Look through only a bounded chain of head definitions to expose a
+-- constructor. In particular, never normalize an arithmetic function just
+-- to decide whether it computes. The native typecheck and subsequent
+-- specialization are still required for every output of this adapter.
+private def constructor? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) := do
+  let mut x := e
+  for _ in [:8] do
+    x := x.consumeMData.headBeta
+    let head := x.getAppFn
+    let .const n _ := head | failure
+    if let some (.ctorInfo c) := env.find? n then
+      guard (!c.isUnsafe && x.getAppNumArgs == c.numParams + c.numFields)
+      return (c, x.getAppArgs)
+    let body ← delta? env head
+    x := mkAppN body x.getAppArgs
+  none
+
+private def compute? (env : Environment) (e : Expr) : Option Expr := do
+  let head := e.getAppFn
+  if let .proj name idx obj := head then
+    let (c, fields) ← constructor? env obj
+    guard (c.induct == name && idx < c.numFields)
+    return (mkAppN fields[c.numParams + idx]! e.getAppArgs).headBeta
+  let .const n ls := head | none
+  let some (.recInfo r) := env.find? n | none
+  guard (!r.isUnsafe && e.getAppNumArgs > r.getMajorIdx)
+  let args := e.getAppArgs
+  let (c, fields) ← constructor? env args[r.getMajorIdx]!
+  let rule ← r.rules.find? (·.ctor == c.name)
+  guard (rule.nfields == c.numFields)
+  let f := rule.rhs.instantiateLevelParams r.levelParams ls
+  let x := mkAppN f (args.extract 0 (r.numParams + r.numMotives + r.numMinors))
+  let y := mkAppN x (fields.extract c.numParams fields.size)
+  return (mkAppN y (args.extract (r.getMajorIdx+1) args.size)).headBeta
+
+-- To express the branch types of a dependent elimination, specialize the
+-- recursor to its parameters and motives only. Its cases and major premise
+-- remain ordinary arguments supplied and checked by the translated term.
+private def bindPrefix (scope : Array Expr) (e : Expr) : Expr × Array Expr := Id.run do
+  let mut fn := e
+  let mut args := #[]
+  for j in [:scope.size] do
+    if !fn.hasLooseBVars then break
+    if fn.hasLooseBVar 0 then
+      fn := mkLambda `x .default scope[scope.size-1-j]! fn
+      args := args.push (mkBVar j)
+    else fn := fn.lowerLooseBVars 1 1
+  return (fn, args.reverse)
+
+-- A polymorphic library lemma may state a premise in terms of an instance
+-- argument (e.g. a decision projected from a class). If abstracting that
+-- projection blocked conversion, specialize its *data* prefix. Never consume
+-- a proof premise, and leave at least the final argument in the witness.
+private def dataPrefix (env : Environment) (scope : Array Expr) (e : Expr) : Nat := Id.run do
+  let .const name us := e.getAppFn | return 0
+  let some (.thmInfo t) := env.find? name | return 0
+  let (ctx, xs) := locals scope
+  let mut type := t.type.instantiateLevelParams t.levelParams us
+  let args := e.getAppArgs
+  for i in [:args.size-1] do
+    let .ok (.forallE _ a b _) := Kernel.whnf env ctx type | return i
+    let .ok sort := Kernel.check env ctx a | return i
+    let .ok (.sort u) := Kernel.whnf env ctx sort | return i
+    if !u.isNeverZero then return i
+    type := b.instantiate1 (args[i]!.instantiateRev xs)
+  return args.size-1
+
+-- Reify a primitive projection as a closed function of the record parameters
+-- and the record. Its type is checked in the original environment. No Form
+-- projection rule or untyped choice of a result type is required.
+private def liftProjection (env : Environment) (scope : Array Expr) (name : Name)
+    (idx : Nat) (x : Expr) : Except String (Expr × Array Expr) := do
+  let (ctx, xs) := locals scope
   let ty ← checked (Kernel.check env ctx (x.instantiateRev xs))
   let ty ← checked (Kernel.whnf env ctx ty)
   let .const n us := ty.getAppFn | throw "unknown projection type"
@@ -213,6 +287,73 @@ private def liftProjection (env : Environment) (scope : Array Expr) (name : Name
   for d in domains.reverse do fn := mkLambda `p .default d fn
   return (fn, (ty.abstract xs).getAppArgs)
 
+-- Keep motives generic when the same definition is used both at concrete
+-- arguments and in the type of a library lemma. Abstracting the two after
+-- beta-reduction would give unrelated recursor parameters.
+private def carriesMotive (e : Expr) : Bool := Id.run do
+  let mut body := e
+  while body.isLambda do body := body.bindingBody!
+  let some m := body.getAppArgs[0]? | return false
+  return m.isLambda && m.hasLooseBVars && m.bindingBody!.isForall && m.bindingBody!.hasLooseBVar 0
+
+-- A hypothesis quantified over a record can be specialized to independent
+-- fields without losing projection beta. Abstract a *general* elimination
+-- lemma here, not the specialized hypothesis or any proof of the target.
+-- Check its implementation and type in the original environment first.
+private def recordElim? (env : Environment) (scope : Array Expr) (h x : Expr) :
+    Option (Expr × Expr × Expr × String) := do
+  guard h.isBVar
+  let .const name us := x.getAppFn | none
+  let some (.ctorInfo c) := env.find? name | none
+  let some (.inductInfo info) := env.find? c.induct | none
+  let n := c.numFields
+  guard (!info.isUnsafe && !c.isUnsafe && info.ctors.length == 1 && info.numIndices == 0 &&
+    c.numParams == 0 && n > 0 && n ≤ 16 && x.getAppNumArgs == n)
+  let mut fields := #[]
+  let mut pi := c.type.instantiateLevelParams c.levelParams us
+  for _ in [:n] do
+    guard (pi.isForall && !pi.bindingDomain!.hasLooseBVars)
+    fields := fields.push pi.bindingDomain!
+    pi := pi.bindingBody!
+  let (ctx, xs) := locals scope
+  let ty ← (Kernel.check env ctx (h.instantiateRev xs)).toOption
+  let ty ← (Kernel.whnf env ctx ty).toOption
+  guard ty.isForall
+  guard (← (Kernel.isDefEq env ctx ty.bindingDomain! pi).toOption)
+  let sort ← (Kernel.check env ctx ty).toOption
+  guard (← (Kernel.isDefEq env ctx sort (mkSort Level.zero)).toOption)
+  let vars := fields.mapIdx (fun i _ => mkBVar (n-1-i))
+  let ps := fields.mapIdx (fun i _ => Expr.proj c.induct i (mkBVar 0))
+  let pis := fun (body : Expr) => fields.foldr (fun d b => mkForall `x .default d b) body
+  let lams := fun (body : Expr) => fields.foldr (fun d b => mkLambda `x .default d b) body
+  let pTy := pis (mkSort Level.zero)
+  let hTy := mkForall `w .default pi (mkAppN (mkBVar 1) ps)
+  let ctor := mkAppN x.getAppFn vars
+  let impl := mkLambda `p .default pTy (mkLambda `h .default hTy (lams (mkApp (mkBVar n) ctor)))
+  let type := mkForall `p .default pTy (mkForall `h .default hTy (pis (mkAppN (mkBVar (n+1)) vars)))
+  let actual ← (Kernel.check env {} impl).toOption
+  guard (← (Kernel.isDefEq env {} actual type).toOption)
+  let body := (ty.abstract xs).bindingBody!.liftLooseBVars 1 n
+  return (impl, type, lams (body.instantiate1 ctor), token c.induct.toString)
+
+-- In particular, never call whnf on an arbitrary small closed expression:
+-- it can hide an unbounded computation or an entire executable image.
+-- Permit a decision on two explicit natural literals with standard instances.
+private def literalDecision (e : Expr) : Bool := Id.run do
+  unless e.isAppOfArity ``Decidable.decide 2 do return false
+  let d := e.appArg!
+  unless d.isAppOfArity ``Nat.decLe 2 || d.isAppOfArity ``Nat.decLt 2 || d.isAppOfArity ``Nat.decEq 2 do
+    return false
+  for a in d.getAppArgs do
+    let mut x := a
+    if a.isAppOfArity ``OfNat.ofNat 3 then
+      unless a.appArg!.isAppOfArity ``instOfNatNat 1 do return false
+      x := a.appFn!.appArg!
+      unless a.appArg!.appArg! == x do return false
+    let .lit (.natVal k) := x | return false
+    if k > 65535 then return false
+  return true
+
 -- Keep constants opaque unless conversion actually needs a definition. The
 -- translation is expressed as open syntax with one fresh variable per slot;
 -- only the emitter below assigns PF1 tokens to these variables.
@@ -229,12 +370,49 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
     if i ≥ 1024 then throw "too many external dependencies"
     modify fun s => {s with ids := s.ids.insert arg i, args := s.args.push ⟨arg, domain, description⟩}
     return mkFVar (varId i)
+  let head := e.getAppFn
+  if e.isApp && unfolds.contains head then
+    if let some d := delta? env head then
+      if !e.hasLooseBVars && literalDecision e then
+        if let .ok x := Kernel.whnf env {} e then
+          if x.isConstOf ``Bool.true || x.isConstOf ``Bool.false then return ← visit #[] x
+      if carriesMotive d then
+        return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
+      return ← visit scope (mkAppN d e.getAppArgs).headBeta
+    let n := dataPrefix env scope e
+    if n != 0 then
+      let (fn, args) := bindPrefix scope (e.getAppPrefix n)
+      let type ← ofExcept (checked (Kernel.check env {} fn))
+      let f ← param fn type s!"lemma:{token head.constName!.toString}"
+      let rest := e.getAppArgs.extract n e.getAppNumArgs
+      return mkAppN (mkAppN f args) (← rest.mapM (visit scope))
+  if let some x := compute? env e then return ← visit scope x
+  if e.isHeadBetaTarget then return ← visit scope e.headBeta
+  if let .const n _ := head then
+    if let some (.recInfo r) := env.find? n then
+      if e.getAppNumArgs == r.numParams + r.numMotives &&
+          -- A constant motive needs no iota reduction in the branch types.
+          -- Preserve common eliminators across their different use sites.
+          (e.getAppArgs.extract r.numParams e.getAppNumArgs).any (fun m =>
+            r.numIndices != 0 || !m.isLambda || m.bindingBody!.headBeta.hasLooseBVar 0) then
+        let (fn, args) := bindPrefix scope e
+        let type ← ofExcept (checked (Kernel.check env {} fn))
+        let f ← param fn type s!"rec:{token n.toString}"
+        return mkAppN f args
   match e with
   | .mdata _ t => visit scope t
-  | .letE _ _ v b _ => visit scope (b.instantiate1 v)
+  | .letE _ a v b true =>
+    let fn := mkLambda `x .default (← visit scope a) (← visit (scope.push a) b)
+    return mkApp fn (← visit scope v)
+  | .letE _ _ v b false => visit scope (b.instantiate1 v)
   | .sort u => return mkSort u.normalize
   | .bvar _ => return e
-  | .app f x => return mkApp (← visit scope f) (← visit scope x)
+  | .app f x =>
+    if let some (impl, type, motive, name) := recordElim? env scope f x.consumeMData then
+      let elim ← param impl type s!"record:{name}"
+      let m ← visit scope motive
+      return mkAppN (mkApp2 elim m f) (← x.consumeMData.getAppArgs.mapM (visit scope))
+    return mkApp (← visit scope f) (← visit scope x)
   | .lam _ a b _ => return mkLambda `x .default (← visit scope a) (← visit (scope.push a) b)
   | .forallE _ a b _ => return mkForall `x .default (← visit scope a) (← visit (scope.push a) b)
   | .mvar .. | .fvar .. => throw "open expression"
@@ -246,8 +424,7 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
   | .const name ls =>
     if name == root then throw "circular reference"
     if unfolds.contains e then
-      let some d := delta? env e | throw "missing definition"
-      return ← visit #[] d
+      if let some d := delta? env e then return ← visit #[] d
     let some ci := env.find? name | throw s!"missing {name}"
     if ci.isUnsafe || ls.length != ci.levelParams.length then throw s!"unsafe or malformed {name}"
     let us ← ls.mapM (fun u => ofExcept (level u.normalize))
@@ -291,9 +468,15 @@ private partial def heads (env : Environment) (ctx : LocalContext) (args : Array
 
 private def needed (env : Environment) (r : Root) : List Expr := Id.run do
   let inspect := fun (ex : Kernel.Exception) => match ex with
-    | .appTypeMismatch _ ctx _ fn arg =>
+    | .appTypeMismatch _ ctx app fn arg =>
       let ty := (Kernel.whnf env ctx fn).toOption.getD fn
-      if ty.isForall then heads env ctx r.args ty.bindingDomain! arg else []
+      let ds := if ty.isForall then heads env ctx r.args ty.bindingDomain! arg else []
+      if !ds.isEmpty then ds else Id.run do
+        let .fvar ⟨.num `arg i⟩ := app.getAppFn | return []
+        let some dep := r.args[i]? | return []
+        let .const n _ := dep.arg | return []
+        let some (.thmInfo _) := env.find? n | return []
+        return [dep.arg]
     | .funExpected _ ctx (.app f _) =>
       let ty := (Kernel.check env ctx f).toOption.getD f
       heads env ctx r.args ty (mkSort 0)
@@ -334,7 +517,7 @@ private def encode (env : Environment) (t : TheoremVal) (i : Nat) : Except Strin
     let (proof, st) ← translate env t.name unfolds #[] t.value st
     let r : Root := ⟨t, st.args, goal, proof, ""⟩
     let ds := needed env r
-    if ds.isEmpty then
+    if ds.all (unfolds.contains ·) then
       let last := String.ofList (t.name.toString.toList.reverse.takeWhile
         (fun c => c.toNat < 128 && c.isAlphanum)).reverse
       let ident := s!"T{i}_" ++ (last.take 32).toString
@@ -364,12 +547,16 @@ private def specialize (env : Environment) (r : Root) (decl : ConstantInfo) : Ex
   unless goal.instantiateRev xs == r.goal do throw "different statement"
   unless proof.instantiateRev xs == r.proof do throw "different witness"
   let applied := mkAppN witness (r.args.map (·.arg))
-  let inferred ← checked (Kernel.check env {} applied)
-  unless ← checked (Kernel.isDefEq env {} inferred r.decl.type) do throw "specialization type"
+  -- Ask the kernel to add a fresh theorem of the exact source type. Unlike
+  -- a raw isDefEq call this also bounds work unfolding source definitions.
+  -- Each submission is independent: discard the resulting environment.
+  let result := Declaration.thmDecl {
+    name := .num r.decl.name 0, levelParams := r.decl.levelParams,
+    type := r.decl.type, value := applied }
+  let _ ← checked (env.addDeclCore 2000000 8192 result none (doCheck := true))
+  return ()
 
-private def port (empty : Environment) (mod : Name) (frame : Option String) : IO UInt32 := do
-  initSearchPath (← findSysroot)
-  let env ← importModules #[{module := mod}] {}
+private def extract (env : Environment) (mod : Name) : IO (Array Root × String) := do
   let some idx := env.getModuleIdx? mod | throw (IO.userError "missing module")
   let mut roots := #[]
   let mut wire := "PF1\n"
@@ -380,22 +567,69 @@ private def port (empty : Environment) (mod : Name) (frame : Option String) : IO
       | .ok r =>
         roots := roots.push r
         wire := wire ++ r.text
-        if wire.utf8ByteSize > 1048576 then throw (IO.userError "module too large")
+        if wire.utf8ByteSize > 8388608 then throw (IO.userError "module too large")
       | .error e => throw (IO.userError s!"{n}: {e}")
   if roots.isEmpty then throw (IO.userError "no theorems")
-  let some path := frame | IO.print wire; return 0
-  match replay empty (← IO.FS.readBinFile path) with
-  | .error (i, msg) => throw (IO.userError s!"reject {i} {msg}")
-  | .ok (count, proofs, native) =>
-    unless count == roots.size && proofs == count do throw (IO.userError "different inventory")
-    let mut deps := 0
-    for root in roots, i in [:roots.size] do
-      let some row := native.find? (globalName (i+1)) | throw (IO.userError "missing replay")
-      if let .error err := specialize env root row then
-        throw (IO.userError s!"{root.decl.name}: {err}")
-      deps := deps + root.args.size
-    IO.println s!"matched {count} theorems {deps} typed parameters {mod}"
-    return 0
+  return (roots, wire)
+
+-- Each segment starts with a fresh, empty environment. No proper prefix,
+-- duplicate, reordered or unverified tail can complete a module.
+private def matchFrames (env empty : Environment) (roots : Array Root)
+    (paths : Array System.FilePath) : IO Nat := do
+  let mut next := 0
+  let mut deps := 0
+  for path in paths do
+    match replay empty (← IO.FS.readBinFile path) with
+    | .error (i, msg) => throw (IO.userError s!"reject {i} {msg}")
+    | .ok (count, proofs, native) =>
+      unless count > 0 && proofs == count && next + count ≤ roots.size do
+        throw (IO.userError "different inventory")
+      for i in [:count] do
+        let some root := roots[next]? | throw (IO.userError "missing theorem")
+        let some row := native.find? (globalName (i+1)) | throw (IO.userError "missing replay")
+        if let .error err := specialize env root row then
+          throw (IO.userError s!"{root.decl.name}: {err}")
+        deps := deps + root.args.size
+        next := next + 1
+  unless next == roots.size do throw (IO.userError "different inventory")
+  return deps
+
+private def port (empty : Environment) (mod : Name) (frames : List String) : IO UInt32 := do
+  initSearchPath (← findSysroot)
+  let env ← importModules #[{module := mod}] {}
+  let (roots, wire) ← extract env mod
+  if frames.isEmpty then IO.print wire; return 0
+  let deps ← matchFrames env empty roots (frames.toArray.map System.FilePath.mk)
+  IO.println s!"matched {roots.size} theorems {deps} typed parameters {mod}"
+  return 0
+
+-- Amortize loading a trusted, pinned set of oleans. The driver supplies
+-- empty private per-module directories; it never publishes on any error.
+private def batch (empty : Environment) (base : System.FilePath) (modules : List String)
+    (checking : Bool) : IO UInt32 := do
+  unless !modules.isEmpty && modules.all (fun s => s.startsWith "FormLang." &&
+      s.toName.toString == s && s.toList.all (fun c => c.isAlphanum || c == '.' || c == '_')) do
+    throw (IO.userError "invalid export inventory")
+  initSearchPath (← findSysroot)
+  let env ← importModules (modules.toArray.map fun s => {module := s.toName}) {}
+  let mut status : UInt32 := 0
+  for name in modules do
+    try
+      let dir := base / name
+      let (roots, wire) ← extract env name.toName
+      if checking then
+        let paths := (← dir.readDir).filterMap fun f =>
+          if f.path.extension == some "bin" then some f.path else none
+        let deps ← matchFrames env empty roots (paths.qsort (fun p q => p.toString < q.toString))
+        IO.println s!"matched {name} {roots.size} {deps}"
+      else
+        IO.FS.withFile (dir / "packet") .writeNew (fun h => h.putStr wire)
+        IO.println s!"extracted {name} {roots.size}"
+    catch ex =>
+      IO.println s!"error {name} {(toString ex).replace "\n" " "}"
+      status := 1
+    (← IO.getStdout).flush
+  return status
 
 end TermReplay
 
@@ -403,8 +637,12 @@ end TermReplay
 def main (paths : List String) : IO UInt32 := do
   if paths.isEmpty then throw (IO.userError "usage: lean --run scripts/TermReplay.lean FRAME ...")
   let empty ← mkEmptyEnvironment 0
-  if let ["--extract", mod] := paths then return ← TermReplay.port empty mod.toName none
-  if let ["--match", mod, frame] := paths then return ← TermReplay.port empty mod.toName (some frame)
+  if let ["--extract", mod] := paths then return ← TermReplay.port empty mod.toName []
+  if let "--match" :: mod :: frame :: rest := paths then
+    return ← TermReplay.port empty mod.toName (frame :: rest)
+  if let mode :: dir :: modules := paths then
+    if mode == "--extract-many" || mode == "--match-many" then
+      return ← TermReplay.batch empty dir modules (mode == "--match-many")
   let mut status := 0
   for path in paths do
     match TermReplay.replay empty (← IO.FS.readBinFile path) with

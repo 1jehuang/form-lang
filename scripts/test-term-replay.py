@@ -2,8 +2,12 @@
 
 The RV64 parser must agree byte-for-byte with the Python syntax oracle. Lean
 gets only those raw bytes, never source names, inferred types or verdicts.
-This reference-only check needs QEMU and the pinned Lean toolchain.
+The separate --port/--ports/--sweep bridge compares rechecked witnesses to
+trusted compiled Lean declarations. Neither path is used by a native build.
 """
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 import importlib
@@ -172,7 +176,7 @@ def parsed(*lines):
 def emitted(path, output):
     with tempfile.TemporaryFile(dir=output.parent) as log:
         subprocess.run([FORM, '--proof-frame', path, output], cwd=native.ROOT,
-                       stdout=log, check=True, timeout=60)
+                       stdout=log, stderr=subprocess.PIPE, check=True, timeout=60)
         if log.tell() > native.MAX_ACTIONS * 16:
             raise ValueError(f'{path}: oversized checker transcript')
         log.seek(0)
@@ -197,6 +201,251 @@ def emitted(path, output):
     if not proofs or not len(commits) == len(names) == len(set(names)) <= 16384:
         raise ValueError(f'{path}: inconsistent declaration or theorem count')
     return data, f'ok {len(names)} {proofs}', names
+
+
+# The migration API is reference-only. Oleans and the checkout must be trusted;
+# the installed compiler itself never reads a Lean environment or PF1 packet.
+PORT_CASES = ['FormLang.Hardware.TimingBoundary',
+              'FormLang.Architecture.ServiceResidentAdvancePlan',
+              'FormLang.Architecture.ServiceResidentBurstRun',
+              'FormLang.Architecture.ServiceResidentRosterContinuity',
+              'FormLang.Architecture.ServiceResidentAdvanceWindow']
+
+
+def migration_tools(work, modules):
+    for name in modules:
+        if not re.fullmatch(r'FormLang(?:\.[A-Za-z_][A-Za-z_0-9]*)+', name):
+            raise ValueError(f'invalid module: {name}')
+        path = native.ROOT.joinpath(*name.split('.')).with_suffix('.lean')
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    env = dict(os.environ, LEAN_NUM_THREADS='3')
+    # Rebuild the referenced modules, not a possibly stale olean inventory.
+    with tempfile.TemporaryFile(dir=work) as log:
+        r = subprocess.run(['lake', 'build', *modules], cwd=native.ROOT, env=env,
+                           stdout=log, stderr=subprocess.STDOUT, timeout=3600)
+        if r.returncode:
+            log.seek(max(0, log.tell()-3000))
+            raise RuntimeError(log.read().decode(errors='replace'))
+    for cmd in ([FORM, '--assembly', 'scripts/PortProof.form', work/'port.s'],
+                ['as', '--64', '-o', work/'port.o', work/'port.s'],
+                ['ld', '-z', 'noexecstack', '-o', work/'port', work/'port.o'],
+                ['lean', '-c', work/'ref.c', 'scripts/TermReplay.lean'],
+                ['leanc', '-O2', '-o', work/'ref', work/'ref.c']):
+        subprocess.run(cmd, cwd=native.ROOT, env=env, check=True, stdout=subprocess.DEVNULL, timeout=120)
+    env['LEAN_PATH'] = subprocess.check_output(['lake', 'env', 'printenv', 'LEAN_PATH'],
+                                               cwd=native.ROOT, env=env, text=True, timeout=30).strip()
+    return env
+
+
+def reference(work, env, modules, checking):
+    if not modules:
+        return {}, {}
+    mode = '--match-many' if checking else '--extract-many'
+    cmd = [work/'ref', mode, work, *modules]
+    # A short expression may hide a very large reduction in the reference
+    # kernel. Bound actual RAM, not the virtual address range of mapped oleans.
+    with subprocess.Popen(cmd, cwd=native.ROOT, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            for _ in range(600):
+                try:
+                    out, err = proc.communicate(timeout=1)
+                    break
+                except subprocess.TimeoutExpired as ex:
+                    if proc.poll() is not None:
+                        continue
+                    resident = int(Path(f'/proc/{proc.pid}/statm').read_text().split()[1])
+                    if resident * os.sysconf('SC_PAGE_SIZE') > 8*1024**3:
+                        done = len((ex.output or b'').splitlines())
+                        raise RuntimeError(f'{mode} exceeded 8 GiB after {done}: {modules[done:done+1]}')
+            else:
+                raise subprocess.TimeoutExpired(cmd, 600)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    result = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    lines = result.stdout.splitlines()
+    if result.returncode not in (0, 1) or result.stderr or len(lines) != len(modules):
+        raise RuntimeError((mode, result.returncode, result.stderr[-500:], lines[-1:]))
+    good, errors = {}, {}
+    for name, line in zip(modules, lines):
+        verdict, module, record = line.split(' ', 2)
+        if name != module:
+            raise ValueError(line)
+        if verdict == 'error':
+            errors[name] = record
+        elif verdict == ('matched' if checking else 'extracted'):
+            numbers = tuple(map(int, record.split()))
+            if len(numbers) != 1 + checking or numbers[0] < 1:
+                raise ValueError(line)
+            good[name] = numbers
+        else:
+            raise ValueError(line)
+    if result.returncode != bool(errors):
+        raise RuntimeError('inconsistent adapter exit')
+    return good, errors
+
+
+def packets(work, raw):
+    r = subprocess.run([work/'port', '--bundle'], input=raw, capture_output=True, timeout=20)
+    if r.returncode == 1 and not r.stdout and not r.stderr:
+        return None
+    if r.returncode or r.stderr or not 8 < len(r.stdout) <= 16*1024*1024:
+        raise RuntimeError(('invalid bundle publication', r.returncode, r.stderr[:200]))
+    parts = []
+    offset = 0
+    while offset < len(r.stdout):
+        length, = struct.unpack_from('<Q', r.stdout, offset)
+        offset += 8
+        if not 0 < length <= native.MAX_TEXT or offset+length > len(r.stdout):
+            raise ValueError('invalid bundle boundary')
+        parts.append(r.stdout[offset:offset+length])
+        offset += length
+    if len(parts) != raw.count(b'\ntheorem '):
+        raise ValueError('lost declaration')
+    return parts
+
+
+def build_proofs(work, name, expected, limit=native.MAX_TEXT):
+    directory = work/name
+    raw = (directory/'packet').read_bytes()
+    parts = packets(work, raw)
+    if parts is None:
+        return 'unsupported packet'
+    names = ['M_'+n.decode() for n in re.findall(rb'(?m)^theorem (\w+) ', raw)]
+    if len(names) != expected or len(set(names)) != expected:
+        raise ValueError('invalid extracted inventory')
+    # Every declaration is closed, including its typed parameters. Greedily
+    # pack complete declarations; never drop a large or rejected declaration.
+    i = 0
+    while i < len(parts):
+        end, size = i+1, len(parts[i])
+        while end < len(parts) and size+len(parts[end]) <= limit:
+            size += len(parts[end])
+            end += 1
+        source = directory/f'Part{i:06}.form'
+        source.write_bytes(b''.join(parts[i:end]))
+        try:
+            _, verdict, received = emitted(source, source.with_suffix('.bin'))
+        except subprocess.CalledProcessError as ex:
+            if ex.returncode != 1 or not ex.stderr:
+                raise
+            return ('failed Form check' if b'failed type checking' in ex.stderr else
+                    'form: '+ex.stderr.decode(errors='replace')[:150].strip())
+        if received != names[i:end] or verdict != f'ok {end-i} {end-i}':
+            raise ValueError('different native inventory')
+        i = end
+    return None
+
+
+def migrate(work, env, modules):
+    for name in modules:
+        (work/name).mkdir()
+    extracted, errors = reference(work, env, modules, False)
+    with ThreadPoolExecutor(4) as pool:
+        jobs = {m: pool.submit(build_proofs, work, m, n) for m, (n,) in extracted.items()}
+        for name, job in jobs.items():
+            if reason := job.result():
+                errors[name] = reason
+    good, failed = reference(work, env, [m for m in extracted if m not in errors], True)
+    errors.update(failed)
+    if set(good) | set(errors) != set(modules) or any(n != extracted[m][0] for m, (n, _) in good.items()):
+        raise ValueError('incomplete replay')
+    return good, errors
+
+
+def migration_controls(work, env):
+    name = PORT_CASES[0]
+    directory = work/name
+    raw = (directory/'packet').read_bytes()
+    for bad in (raw[:-4], raw+b'\0', raw + raw[4:], raw.replace(b'proof ', b'proof c 1025 ', 1)):
+        if packets(work, bad) is not None:
+            raise AssertionError('accepted malformed bundle')
+    normal = packets(work, raw)
+    legacy = subprocess.check_output([work/'port'], input=raw, timeout=20)
+    if b''.join(normal) != legacy:
+        raise AssertionError('bundle changed the proof source')
+    # Force the two theorems into separate replay environments.
+    def matches(why=''):
+        ok, errors = reference(work, env, [name], True)
+        if why and why in errors.get(name, ''):
+            return
+        if not why and ok.get(name, (0,))[0] == 2:
+            return
+        raise AssertionError((why, ok, errors))
+
+    if build_proofs(work, name, 2, 1):
+        raise AssertionError('could not split proof module')
+    matches()
+    first, last = sorted(directory.glob('*.bin'))
+    saved = last.read_bytes()
+    last.unlink()
+    matches('different inventory')
+    last.write_bytes(saved)
+    first.write_bytes(saved)
+    matches('different interface')
+    # Wrap a witness in an identity redex. Both kernels still check this
+    # proof of exactly the same proposition; the syntax comparison must fail.
+    target = raw.split(b'\ntarget ', 1)[1].split(b'\n', 1)[0]
+    changed = raw.replace(b'\nproof ', b'\nproof a f '+target+b' b 0 ', 1)
+    (directory/'packet').write_bytes(changed)
+    if build_proofs(work, name, 2, 1):
+        raise AssertionError('mutation was not well typed')
+    matches('different witness')
+
+
+def ports(work, args):
+    sweep = args.sweep
+    if sweep:
+        tracked = subprocess.check_output(['git', 'ls-files', 'FormLang/Architecture/ServiceResident*.lean'],
+                                           cwd=native.ROOT, text=True).splitlines()
+        modules = [path[:-5].replace('/', '.') for path in tracked]
+    elif args.port:
+        name, output = args.port
+        modules = [name]
+        destination = Path(output).absolute()
+        if os.path.lexists(destination) or not destination.parent.is_dir():
+            raise ValueError('expected a new output directory in an existing parent')
+    else:
+        modules = PORT_CASES
+    if not modules or len(set(modules)) != len(modules):
+        raise ValueError('empty or duplicate inventory')
+    env = migration_tools(work, modules)
+    accepted, rejected = {}, {}
+    for start in range(0, len(modules), 256):
+        batch = modules[start:start+256]
+        good, errors = migrate(work, env, batch)
+        if not sweep and errors:
+            raise ValueError(errors)
+        accepted.update(good)
+        rejected.update(errors)
+        if sweep:
+            for name in batch:
+                if name in errors:
+                    print('reject', name, errors[name])
+                else:
+                    print('match', name, *good[name])
+            print(f'Processed {start+len(batch)}/{len(modules)}', flush=True)
+    if args.port:
+        # Publish only checked source files, in a single rename in a trusted
+        # parent. No raw packets, binary frames, or partial theorem set escape.
+        with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+            stage = Path(tmp)/'verified'
+            stage.mkdir()
+            for path in (work/name).glob('*.form'):
+                (stage/path.name).write_bytes(path.read_bytes())
+            if os.path.lexists(destination):
+                raise FileExistsError(destination)
+            stage.rename(destination)
+    elif not sweep:
+        migration_controls(work, env)
+        print('PASS: bundle boundaries, multi-frame inventory, interface and changed-proof controls')
+    else:
+        print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
+    print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
+          f'{sum(x for x, _ in accepted.values())} theorems, '
+          f'{sum(y for _, y in accepted.values())} typed parameters')
 
 
 def migrated(work):
@@ -281,7 +530,8 @@ def hosted(work, modules):
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
              native.ROOT/'examples/conversion.form', SYSTEM/'Frame.form', SYSTEM/'Permissions.form',
              SYSTEM/'Logic.form', SYSTEM/'Charges.form', SYSTEM/'Samples.form', SYSTEM/'Deferred.form',
-             SYSTEM/'Views.form', SYSTEM/'WireTags.form', *importers, *migrated(work)]
+             SYSTEM/'Views.form', SYSTEM/'WireTags.form', native.ROOT/'scripts/LevelLaw.form',
+             LIBRARY/'XpsBounds.form', *importers, *migrated(work)]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]
     eq = modules['Equality'].terms
@@ -463,5 +713,18 @@ def test(work):
 
 
 if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument('--port', nargs=2, metavar=('MODULE', 'NEW_DIRECTORY'),
+                      help='publish a complete rechecked FormLang theorem inventory')
+    mode.add_argument('--ports', action='store_true', help='run compiled proof migration controls')
+    mode.add_argument('--sweep', action='store_true', help='report all resident module outcomes')
+    args = cli.parse_args()
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-        test(Path(tmp).resolve())
+        if args.port or args.ports or args.sweep:
+            try:
+                ports(Path(tmp).resolve(), args)
+            except (ValueError, FileExistsError, FileNotFoundError) as ex:
+                cli.exit(1, f'proof migration refused: {ex}\n')
+        else:
+            test(Path(tmp).resolve())
