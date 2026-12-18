@@ -42,7 +42,31 @@ def bits(v):
     return expr
 
 
-def certificate(rows, word):
+def reply_bits(reply):
+    require(len(reply) == 8, 'expected one eight-byte event response')
+    # Re-encode the actual little-endian byte sequence independently of
+    # the scan fields. Three high zero bits align with 35-digit receipts.
+    expr = 'xPad3'
+    for byte in reversed(reply):
+        for bit in f'{byte:08b}':
+            expr = f'({"xO" if bit == "1" else "xE"} {expr})'
+    return expr
+
+
+def readback(table, limit, first, total, word, reply):
+    count = word >> 32
+    require(count > 0, 'an empty result is not a counter handoff')
+    joined = f'(XJoin_start {total})'
+    for bit in f'{word & 0xffffffff:032b}':
+        joined = f'(xj{bit} {joined})'
+    return [f'def response : XBits := {reply_bits(reply)}',
+            f'theorem encoded : XJoin {total} xBase32 {first} response := {joined}',
+            f'theorem nonempty : XFact (XBPos {total}) := {positive(count)}',
+            f'theorem delivered : XFact (XReceived {table} {limit} {first} {total} response) := '
+            f'pageReadback (XPacket_make {table} {limit} {first} {total} response measured nonempty encoded)']
+
+
+def certificate(rows, word, reply=None):
     require(rows and len(rows) <= 1024 and 0 <= word < INVALID, 'invalid observation')
     defs, steps, names = [], [], {}
 
@@ -92,8 +116,10 @@ def certificate(rows, word):
     for k, base, n, _ in reversed(rows):
         original = f'(xCons {k} {bits(base // 4096)} {bits(n)} {original})'
     observed = f'XConfirmed {original} {bits(rows[0][1] // 4096)} {bits(word & 0xffffffff)} {bits(word >> 32)}'
-    return '\n'.join(['import XpsSnapshot', *defs, *steps,
-                      f'theorem measured : XFact ({observed}) := xReceipt {proof}', ''])
+    steps.append(f'theorem measured : XFact ({observed}) := xReceipt {proof}')
+    if reply is not None:
+        steps.extend(readback(table, name(lower), name(word & 0xffffffff), name(word >> 32), word, reply))
+    return '\n'.join(['import XpsSnapshot', *defs, *steps, ''])
 
 
 def dependencies(d, stem='XpsSnapshot'):
@@ -113,12 +139,11 @@ def verify(source, reject=None, reference=None):
         d = Path(tmp).resolve()
         path = d / 'Observed.form'
         if reference is None:
-            dependencies(d)
+            dependencies(d, 'XpsReply' if reject == 'encoded' else 'XpsSnapshot')
             cmd = ['--check', path]
         else:
-            # One native job checks pageMeasured and the exact concrete
-            # premise it requires. Reassemble the reflected program including
-            # the new proof, and compare all object bytes to the reference.
+            # Check the scan, supplied reply and program in the same job.
+            # Reassemble with the concrete proofs and compare all bytes.
             dependencies(d, 'XpsPage')
             root = (d / 'XpsPage.form').read_text()
             header, body = source.split('\n', 1)
@@ -130,8 +155,10 @@ def verify(source, reject=None, reference=None):
         run = sp.run([ROOT / 'form', *cmd], cwd=d, env={'PATH': ''},
                      stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
         if reference is not None:
-            require(run.returncode == 0 and b'checked pageMeasured by term\n' in run.stdout
-                    and b'checked pageDelivered by term\n' in run.stdout
+            checked = set(run.stdout.splitlines())
+            require(run.returncode == 0 and all(f'checked {name} by term'.encode() in checked
+                    for name in ('pageMeasured', 'pageDelivered', 'pageReadback', 'xReadbackSound',
+                                 'encoded', 'nonempty', 'delivered'))
                     and output.read_bytes() == reference.read_bytes(), 'measured program or proof differs')
     if reject:
         require(run.returncode == 1 and f'declaration {reject} failed type checking'.encode() in run.stdout,
@@ -141,12 +168,19 @@ def verify(source, reject=None, reference=None):
                 'native Form could not confirm the complete normalized snapshot')
 
 
-def confirm(rows, word, reference):
-    verify(certificate(rows, word), reference=reference)
+def confirm(rows, word, reply, reference):
+    verify(certificate(rows, word, reply), reference=reference)
     verify(certificate(rows, word ^ 1), 'measured')
     verify(certificate(rows, word ^ (1 << 32)), 'measured')
+    # Keep the original scan receipt. Only change one bit in the response.
+    # The join must fail on its own, before the program-specific consumer.
+    for index, mask in [(0, 1), (7, 128)]:
+        altered = bytearray(reply)
+        altered[index] ^= mask
+        source = certificate(rows, word, altered).split('theorem nonempty :')[0]
+        verify(source.replace('import XpsSnapshot', 'import XpsReply'), 'encoded')
     return dict(ordered_rows=len(rows), result_fields=2, altered_results_rejected=2,
-                checked_with_image=True)
+                response_bits=64, altered_replies_rejected=2, checked_with_image=True)
 
 
 def buffer_layout():

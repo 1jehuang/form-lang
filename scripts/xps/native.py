@@ -129,7 +129,7 @@ class Probe:
         buffer = c.create_string_buffer(data)
         actual = self.summary(buffer, len(data), stride, 1)
         require(actual == expected and buffer.raw == data + b'\0',
-                f'map mismatch: {len(rows)} records {stride=} {expected=:#x} {actual=:#x}')
+                f'map mismatch: {len(rows)} records {stride=}')
         if expected == INVALID:
             self.call(data, stride=stride, result=ERR + 33)
         else:

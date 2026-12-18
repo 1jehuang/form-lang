@@ -22,7 +22,7 @@ from native import BANNER, HERE, require
 
 ROOT = HERE.parents[1]
 FORM = ROOT / 'form'
-EVENT = '545943c172466268d7617750414b6ddd1646f0c9eb60d46450e603290f323f96 Handoff'
+EVENT = 'f4f200a7fa9ffc8283ceb7493feeede06a75adf5ed82878e9290830ba403c2b6 Handoff'
 FIRMWARE = '0f92d7d0f624f4ba2be5a1f31e476b478a7bbb8bab506200208b8348ef4c0afa Probe Map'
 OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 
@@ -174,7 +174,7 @@ def check_jump(code, start, target):
             'event relay does not jump to the linked mapSummary')
 
 
-def handoff(d, text, portable):
+def link_relay(d, text):
     # Same Map.o and page.o. Probe.o stays in the link to preserve all
     # displacements. Only the scan is called here, never the EFI entry.
     run(d, FORM, '--assembly', '--architecture', EVENT, HERE / 'Handoff.form', 'Handoff.s')
@@ -193,6 +193,26 @@ def handoff(d, text, portable):
     jump = code[offset:offset+5]
     check_jump(jump, start, target)
     require_rejection(check_jump, jump, start, target + 1, label='shifted OS scan target')
+    return app
+
+
+def frame(data):
+    return struct.pack('<Q', len(data)) + data
+
+
+def host_readback(app, rows, word):
+    # Private snapshot: direct Linux execution only, no launcher, no file
+    # redirects, no raw response in logs. Scan the exact witnessed order.
+    data = native.pack(rows[::-1], 48)
+    p = sp.run([app], cwd=app.parent, input=frame(data), capture_output=True, timeout=60)
+    require(p.returncode == 0 and not p.stderr and p.stdout == struct.pack('<Q', word),
+            'host event response differs from the native scan')
+    return snapshot.confirm(rows, word, p.stdout, app.parent / 'reference.o')
+
+
+def handoff(d, app, text, portable):
+    # This function has no private input. Only these public bytes can be
+    # passed through --stdin, even in the full XPS run.
 
     pkg = kernel_build(d)
     launcher = pkg / 'form-kernel'
@@ -202,8 +222,14 @@ def handoff(d, text, portable):
     data = native.pack(rows[::-1], 48)
     word = (4 << 32) | 256
     require(native.reference(rows) == word and len(data) == 240, 'public fixture drift')
-    cases = [(data, 0, struct.pack('<Q', word)), (data[:-1], 2, b''), (data[:48] * 5, 3, b''),
-             (native.pack([(0, p, n, 0) for _, p, n, _ in rows], 48), 4, b'')]
+    full = [(7, n * 4096, 1, 0) for n in range(256, 256 + 1024)]
+    hit = frame(data)
+    cases = [(hit, 0, struct.pack('<Q', word)),
+             (frame(native.pack(full, 48)), 0, struct.pack('<Q', native.reference(full))),
+             (hit[:7], 2, b''), (frame(b''), 2, b''), (hit[:-1], 2, b''),
+             (hit + b'!', 2, b''), (struct.pack('<Q', 49153), 2, b''),
+             (frame(data[:-1]), 3, b''), (frame(data[:48] * 5), 3, b''),
+             (frame(native.pack([(0, p, n, 0) for _, p, n, _ in rows], 48)), 4, b'')]
     backends = ['linux', 'tcg'] if portable else ['linux', 'kvm', 'tcg']
     for backend in backends:
         cwd = d / ('run-' + backend)
@@ -218,7 +244,7 @@ def handoff(d, text, portable):
         probe = [] if backend == 'linux' else [launcher, '--' + backend, '--']
         require(run(cwd, *probe, pkg / 'Probe') == b'FORM PROBE PASS\n', 'ABI probe failed: ' + backend)
     require(hashes == [digest(path.read_bytes()) for path in files], 'guest artifacts changed')
-    return dict(architecture=EVENT, backends=backends, public_only=True, shared_bytes=len(text),
+    return dict(architecture=EVENT, backends=backends, guests_public_only=True, shared_bytes=len(text),
                 relay_cases=len(cases) * len(backends), abi_checks=len(backends),
                 relay_sha256=hashes[0], kernel_sha256=hashes[2], abi_sha256=hashes[3])
 
@@ -300,6 +326,7 @@ def check(d, portable):
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
     image, text, spans = build(d)
     media(d, image)
+    app = link_relay(d, text)
     evidence = dict(architecture=FIRMWARE, efi_sha256=digest(image), text_sha256=digest(text),
                     text_bytes=len(text), lean_span_bytes=spans, ovmf_sha256=firmware_hash,
                     form_sha256=form_hash, physical_boot=False, snapshot_controls=snapshot.controls())
@@ -308,13 +335,15 @@ def check(d, portable):
         probe.controls()
         probe.check_text()
         evidence['portable_fixture_entries'] = probe.calls
+        rows = snapshot.public_rows()
+        evidence['portable_readback'] = host_readback(app, rows, native.reference(rows))
     else:
         report, rows, word = native.check(d, text)
-        receipt = snapshot.confirm(rows, word, d / 'reference.o')
+        receipt = host_readback(app, rows, word)
         confirm_snapshot(rows, word)
         evidence['xps'] = dict(report, kernel_confirmed_snapshot=True, form_snapshot=receipt,
                                hardware=hardware.check(d))
-    evidence['handoff'] = handoff(d, text, portable)
+    evidence['handoff'] = handoff(d, app, text, portable)
     boots = []
     for accel in (['tcg'] if portable else ['kvm', 'tcg']):
         with ThreadPoolExecutor(max_workers=2) as pool:
