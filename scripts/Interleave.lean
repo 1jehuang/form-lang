@@ -2,17 +2,15 @@ import Lean
 import FormLang.Architecture.Interleave
 
 namespace FormLang.Architecture.Concurrent.Interleave.Regression
-open Isa Sys Counterexample
+open Isa Counterexample
 
 /-- Argument zero points to the shared word. Argument one is the increment.
 Allocate distinct temporaries, so this is not a scratch-register collision. -/
-def increment : Sys Unit := do
-  let x ← load (arg 0)
-  setAdd x x (arg 1)
-  store (arg 0) x
+def increment (k : Nat) : Stmt :=
+  .seq (.seq (.basic (.ld k 0)) (.basic (.add k k 1))) (.basic (.st 0 k))
 
-def lhs := compile (gen increment 16)
-def rhs := compile (gen increment 17)
+def lhs := compile (increment 16)
+def rhs := compile (increment 17)
 def start : State := ⟨0, 0, ⟨fun r => r, fun _ => 0⟩⟩
 def bad (s : MSt) := decide (s.mem 0 ≠ 2)
 def race (n : Nat) := search (edges lhs rhs) (violation lhs rhs bad) n start
@@ -33,14 +31,12 @@ theorem lost : ∃ t a b, Finish lhs rhs start t a b ∧ bad t = true ∧
 
 /-- No serial execution in either order loses an increment. -/
 theorem serial (i j : Nat) (u t : MSt) (a b : Cost Res)
-    (l : Steps (compile (gen increment (16+i))) 0 start.machine 3 u a)
-    (r : Steps (compile (gen increment (16+j))) 0 u 3 t b) : bad t = false := by
-  have run (n : Nat) (s : MSt) := compile_run (straight_eval (gen increment (16+n)) rfl s)
+    (l : Steps (compile (increment (16+i))) 0 start.machine 3 u a)
+    (r : Steps (compile (increment (16+j))) 0 u 3 t b) : bad t = false := by
+  have run (n : Nat) (s : MSt) := compile_run (straight_eval (increment (16+n)) rfl s)
   obtain ⟨rfl,_⟩ := Steps.det (fetch_end _) (run i start.machine) l
   obtain ⟨rfl,_⟩ := Steps.det (fetch_end _) (run j _) r
-  let body (k : Nat) := Stmt.seq (.seq (.basic (.ld k 0)) (.basic (.add k k 1))) (.basic (.st 0 k))
-  change decide ((srun (body (16+j)) (srun (body (16+i)) start.machine)).mem 0 ≠ 2) = false
-  simp [body, start, srun, execB, upd, show 0 ≠ 16+i by omega,
+  simp [bad, increment, start, srun, execB, upd, show 0 ≠ 16+i by omega,
     show 1 ≠ 16+i by omega, show 0 ≠ 16+j by omega]
 
 theorem incompatible : ¬ Movers lhs rhs := by
@@ -51,17 +47,16 @@ theorem incompatible : ¬ Movers lhs rhs := by
 
 /-- Distinct accumulators with a common read-only delta are safe even if
 both left instructions are interrupted by right instructions. -/
-def twice (r : Nat) : Sys Unit := do
-  setAdd (arg r) (arg r) (arg 2)
-  setAdd (arg r) (arg r) (arg 2)
+def twice (r : Nat) : Stmt :=
+  .seq (.basic (.add r r 2)) (.basic (.add r r 2))
 
-private theorem fetched {r p i} (h : fetch (compile (gen (twice r))) p = some i) :
+private theorem fetched {r p i} (h : fetch (compile (twice r)) p = some i) :
     i = .basic (.add r r 2) := by
   have mem := fetch_mem h
   change i ∈ [Instr.basic (.add r r 2), .basic (.add r r 2)] at mem
   simpa using mem
 
-theorem independent : Movers (compile (gen (twice 0))) (compile (gen (twice 1))) := by
+theorem independent : Movers (compile (twice 0)) (compile (twice 1)) := by
   intro p q i j s q' u b p' t a fi fj right left
   obtain rfl := fetched fi
   obtain rfl := fetched fj
