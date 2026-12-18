@@ -255,7 +255,13 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentAdvanceDistance',
               'FormLang.Architecture.ServiceResidentEnrollImmediate',
               'FormLang.Architecture.ServiceResidentNonceReady',
-              'FormLang.Architecture.ServiceResidentReclaimRun']
+              'FormLang.Architecture.ServiceResidentReclaimRun',
+              # Closed applications repeat under different binders; require
+              # both native proof frames and single-module specialization.
+              'FormLang.Architecture.ServiceResidentChargeTicket',
+              'FormLang.Architecture.ServiceResidentGatePreserve',
+              'FormLang.Architecture.ServiceResidentFrontRing',
+              'FormLang.Architecture.ServiceResidentEnrollSpill']
 
 
 def migration_tools(work, modules):
@@ -722,7 +728,7 @@ def ports(work, args):
     elif not sweep:
         migration_controls(work, env)
         print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index, '
-              'shifted offset, wrong minor, shared address and changed proofs')
+              'missing successor, shifted offset, wrong minor, shared address and changed proofs')
     else:
         print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '

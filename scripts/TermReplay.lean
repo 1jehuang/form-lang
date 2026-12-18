@@ -158,8 +158,14 @@ private structure Context where
   ids : Std.HashMap (Expr × Expr) Nat := {}
   align : Bool := false
   proposals : Proposals := {}
+  -- The closed application cache is local to one choice of unfoldings.
+  -- Bound both actual translation work and visits as if every use were fresh.
   remaining : Nat := 65536
+  applications : Std.HashMap Expr (Expr × Nat) := {}
+  expanded : Nat := 0
+  weight : Nat := 0
   extraBeta : Nat := 0
+  spines : Bool := false
 
 private abbrev Choices := Std.HashSet Expr
 
@@ -373,20 +379,33 @@ private def bindPrefix (scope : Array Expr) (e : Expr) : Expr × Array Expr := I
     else fn := fn.lowerLooseBVars 1 1
   return (fn, args.reverse)
 
+-- Peel one successor for indexing or offsets. Match the standard instance,
+-- never a potentially overloaded HAdd.
+private def predecessor? (env : Environment) (x : Expr) : Option Expr := do
+  let x := x.consumeMData.headBeta
+  if x.isAppOfArity ``Nat.succ 1 then return x.appArg!
+  if x.isAppOfArity ``HAdd.hAdd 6 then
+    let inst := x.getAppPrefix 4 |>.appArg!
+    guard (inst.isAppOfArity ``instHAdd 2 && inst.appArg!.isConstOf ``instAddNat)
+    guard ((smallNat? env x.appArg!) == some 1)
+    return x.appFn!.appArg!
+  if x.isAppOfArity ``Nat.add 2 && (smallNat? env x.appArg!) == some 1 then return x.appFn!.appArg!
+  let n ← smallNat? env x
+  guard (n != 0)
+  return mkRawNatLit (n-1)
+
 -- Cap the number of successors introduced for a single symbolic sum.
 private def offsetLimit := 32
 
 -- Keep the other coordinates generic for a fixed trailing offset (as in
 -- add_assoc n m 1). On retry they may also have dependent, non-Nat types.
 -- Never replace a whole lemma application by a proof of the target.
-private def offsetLemma? (env : Environment) (type : Expr) (e : Expr) (align : Bool) :
+private def offsetLemma? (env : Environment) (type : Expr) (e : Expr) (align spines : Bool) :
     Option (Expr × Array Expr × Expr × Array Expr) := do
   let args := e.getAppArgs
-  guard (args.size ≥ 2 && args.size ≤ 8 && !e.appArg!.hasLooseBVars)
-  let k ← smallNat? env e.appArg!
-  guard (k ≤ offsetLimit)
+  guard (args.size ≥ 2 && args.size ≤ 8)
   let mut t := type
-  let xs := args.pop
+  let mut xs := args.pop
   let mut domains := #[]
   for _ in [:xs.size] do
     guard (t.isForall && (align || t.bindingDomain!.isConstOf ``Nat))
@@ -394,7 +413,17 @@ private def offsetLemma? (env : Environment) (type : Expr) (e : Expr) (align : B
     t := t.bindingBody!
   guard (t.isForall && t.bindingDomain!.isConstOf ``Nat)
   let vars := xs.mapIdx (fun i _ => mkBVar (xs.size-1-i))
-  let body := mkApp (mkAppN e.getAppFn vars) e.appArg!
+  let mut body := mkAppN e.getAppFn vars
+  if !e.appArg!.hasLooseBVars && (smallNat? env e.appArg!).any (· ≤ offsetLimit) then
+    body := mkApp body e.appArg!
+  else
+    -- For a symbolic successor, specialize only its shape. For example,
+    -- use (fun m i => f m (succ i)) on m and i, not the result of f.
+    guard (spines && e.appArg!.hasLooseBVars)
+    let p ← predecessor? env e.appArg!
+    body := mkApp (body.liftLooseBVars 0 1) (mkApp (mkConst ``Nat.succ) (mkBVar 0))
+    xs := xs.push p
+    domains := domains.push (mkConst ``Nat)
   let f := domains.foldr (fun d b => mkLambda `arg .default d b) body
   let ty ← (Kernel.check env {} f).toOption
   return (f, #[], ty, xs)
@@ -412,7 +441,7 @@ private def proofHead (env : Environment) (info : ConstantInfo) (align : Bool) :
 -- Some introductions interleave data (class instances, indices) with proof
 -- premises. Lambda-lift across the proofs instead of specializing them.
 -- At least one actual argument remains and every possible proof is kept.
-private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) (align : Bool) :
+private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) (align spines : Bool) :
     Option (Expr × Array Expr × Expr × Array Expr) := do
   let .const name us := e.getAppFn | none
   let t ← env.find? name
@@ -456,7 +485,7 @@ private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) 
   -- Fix only the last coordinate of a data telescope. If earlier
   -- arguments include proofs, align their domains with the actual data.
   if ps.isEmpty then
-    if let some op := offsetLemma? env signature e align then return op
+    if let some op := offsetLemma? env signature e align spines then return op
   let (n, count) := cut
   guard (n != 0)
   let rest := args.extract n args.size
@@ -570,21 +599,6 @@ private def literalDecision? (env : Environment) (e : Expr) : Option Expr := do
             else if name == ``Nat.decLt || name == ``Int.decLt then decide (a < b) else a == b
   return mkConst (if ok then ``Bool.true else ``Bool.false)
 
--- Peel one successor for drop or indexing. Match the standard instance,
--- never a potentially overloaded HAdd.
-private def predecessor? (env : Environment) (x : Expr) : Option Expr := do
-  let x := x.consumeMData.headBeta
-  if x.isAppOfArity ``Nat.succ 1 then return x.appArg!
-  if x.isAppOfArity ``HAdd.hAdd 6 then
-    let inst := x.getAppPrefix 4 |>.appArg!
-    guard (inst.isAppOfArity ``instHAdd 2 && inst.appArg!.isConstOf ``instAddNat)
-    guard ((smallNat? env x.appArg!) == some 1)
-    return x.appFn!.appArg!
-  if x.isAppOfArity ``Nat.add 2 && (smallNat? env x.appArg!) == some 1 then return x.appFn!.appArg!
-  let n ← smallNat? env x
-  guard (n != 0)
-  return mkRawNatLit (n-1)
-
 -- When an application cannot compute, retain its generic typed head. In
 -- particular, never expand a symbolic bit operation into its full recursor.
 private def keepData (name : Name) : Bool :=
@@ -625,6 +639,22 @@ private def listStep? (env : Environment) (e : Expr) : Option Expr := do
   guard (c.name == ``List.cons)
   if smallNat? env e.appArg! == some 0 then return mkApp2 (mkConst ``Option.some ls) ty fields[1]!
   return mkApp2 pre fields[2]! (← predecessor? env e.appArg!)
+
+-- When even the aligned argument types disagree, a symbolic offset can
+-- block conversion: m + succ i must have the same shape as succ (m + i).
+-- Peel just one constructor at a time. Keep the variable as a parameter.
+private def offsetStep? (env : Environment) (e : Expr) (spines : Bool) : Option Expr := do
+  guard (e.isAppOfArity ``Nat.add 2)
+  let y := e.appArg!
+  if let some k := smallNat? env y then
+    guard (k ≤ offsetLimit)
+    let mut t := e.appFn!.appArg!
+    for _ in [:k] do t := mkApp (mkConst ``Nat.succ) t
+    return t
+  guard spines
+  if y.isAppOfArity ``List.length 2 then
+    return mkApp e.appFn! (← listStep? env y)
+  return mkApp (mkConst ``Nat.succ) (mkApp e.appFn! (← predecessor? env y))
 
 -- The dependent branches of dite need a shared motive for symbolic
 -- conditions. Only specialize it when the actual decider exposes a Boolean.
@@ -729,10 +759,29 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
   let n := (← get).remaining
   if n == 0 then throw "expression budget"
   modify fun s => {s with remaining := n-1}
-  let visit := translate env root unfolds
+  let charge := fun (cost : Nat) => do
+    if (← get).expanded + cost > 131072 then throw "expression budget"
+    modify fun s => {s with expanded := s.expanded + cost, weight := s.weight + cost}
+  charge 1
+  let visit := fun (ctx : Array Expr) (x : Expr) => do
+    -- Long proofs repeat the same closed machine terms under different
+    -- binders. Never reuse open syntax across contexts, even at equal depth.
+    if !(← get).align || !x.isApp || x.hasLooseBVars || x.getAppNumArgs < 2 then
+      return ← translate env root unfolds ctx x
+    if let some (value, cost) := (← get).applications[x]? then
+      charge cost
+      return value
+    let before := (← get).weight
+    let value ← translate env root unfolds ctx x
+    modify fun s => {s with applications := s.applications.insert x (value, s.weight - before)}
+    return value
   let param := fun (arg : Expr) (type : Expr) (description : String) => do
     if let some i := (← get).ids[(arg, type)]? then return mkFVar (varId i)
+    -- A new domain is emitted only once, not on each use of the
+    -- application that introduced it. Keep its charge in expanded.
+    let before := (← get).weight
     let domain ← visit #[] type
+    modify fun s => {s with weight := before}
     let i := (← get).args.size
     if i ≥ 1024 then throw "too many external dependencies"
     modify fun s => {s with ids := s.ids.insert (arg, type) i, args := s.args.push ⟨arg, domain, description⟩}
@@ -745,24 +794,22 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
     if e.isAppOfArity ``OfNat.ofNat 3 then
       if let some k := smallNat? env e then return ← visit #[] (mkRawNatLit k)
     if let some op := natOp? e then return ← visit scope op
+    if (← get).spines then
+      if let some x := offsetStep? env e true then return ← visit scope x
   if let some b := compareLit? env e then return ← visit #[] b
   if e.isApp && head.isConst && unfolds.contains head then
     if keepData head.constName! then
       if let some x := listStep? env e then return ← visit scope x
       if let some k := smallNat? env e then return ← visit #[] (mkRawNatLit k)
-      if e.isAppOfArity ``Nat.add 2 then
-        if let some k := smallNat? env e.appArg! then
-          if k ≤ offsetLimit then
-            let mut t := e.appFn!.appArg!
-            for _ in [:k] do t := mkApp (mkConst ``Nat.succ) t
-            return ← visit scope t
+      if !(← get).spines then
+        if let some x := offsetStep? env e false then return ← visit scope x
     else
       if let some d := delta? env head then
         if let some x := literalDecision? env e then return ← visit #[] x
         if carriesMotive d && !knownDecision env e then
           return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
         return ← visit scope (mkAppN d e.getAppArgs).headBeta
-      if let some (fn, args, type, rest) := specializeData? env scope e (← get).align then
+      if let some (fn, args, type, rest) := specializeData? env scope e (← get).align (← get).spines then
         let type ← alignPremises env scope fn type args rest
         let f ← param fn type s!"lemma:{token head.constName!.toString}"
         return mkAppN (mkAppN f args) (← rest.mapM (visit scope))
@@ -942,9 +989,10 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
     Except String (Root × Bool) := do
   let mut unfolds : Choices := {}
   let mut extraBeta := 0
+  let mut spines := false
   let mut proposals : Proposals := {}
   for _ in [:40] do
-    let (goal, st) ← translate env t.name unfolds #[] t.type { extraBeta, proposals, align }
+    let (goal, st) ← translate env t.name unfolds #[] t.type { extraBeta, proposals, align, spines }
     let (proof, st) ← translate env t.name unfolds #[] t.value st
     proposals := st.proposals
     let r : Root := ⟨t, st.args, goal, proof, ""⟩
@@ -958,6 +1006,11 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
       -- This spends one of this pass’s 40 attempts and keeps prior choices.
       if extraBeta == 0 then
         extraBeta := 3
+        continue
+      -- Try matching symbolic offsets only after the cheaper attempts,
+      -- still within the same bounded loop.
+      if align && !spines then
+        spines := true
         continue
       return (r, false)
     return (r, true)
