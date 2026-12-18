@@ -48,18 +48,22 @@ def build_leaf(directory, stem, source):
     print(f'PASS: {stem} Form object and {claim}')
 
 
+def build_leaves(directory, leaves):
+    references(directory.absolute(), leaves)
+    sources = {}
+    for stem in leaves:
+        source = ROOT / 'FormLang' / f'Kernel{stem}.form'
+        build_leaf(directory, stem, source)
+        sources[stem.lower()] = source
+    return sources
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
     parser.add_argument('leaves', nargs='+', choices=LEAVES)
     args = parser.parse_args()
-    references(args.directory.absolute(), args.leaves)
-    sources = {}
-    for stem in args.leaves:
-        source = ROOT / 'FormLang' / f'Kernel{stem}.form'
-        build_leaf(args.directory, stem, source)
-        sources[stem.lower()] = source
-    check_artifacts(args.directory, sources)
+    check_artifacts(args.directory, build_leaves(args.directory, args.leaves))
 
 
 if __name__ == '__main__':

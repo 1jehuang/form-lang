@@ -33,11 +33,12 @@ def checked_object(directory: Path, symbol: str, source: Path, *, base: int | st
     return result.stdout
 
 
-def checked_source(directory: Path, symbol: str, text: str, *, base: int | str = 0) -> str:
+def checked_source(directory: Path, symbol: str, text: str, *, base: int | str = 0,
+                   returns: str | None = None) -> str:
     """Materialize a specialized Form template next to its checked object."""
     if not symbol.isascii() or not symbol.isidentifier():
         raise ValueError(f'invalid symbol: {symbol!r}')
     source = directory / f'{symbol}.form'
     with source.open('x', encoding='ascii') as stream:
         stream.write(text)
-    return checked_object(directory, symbol, source, base=base)
+    return checked_object(directory, symbol, source, base=base, returns=returns)

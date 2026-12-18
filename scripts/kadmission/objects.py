@@ -6,6 +6,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from form_objects import checked_source
+from kernel_artifacts import check_artifacts
 
 TENANTS = 65536
 
@@ -20,7 +21,10 @@ def tenant_id(text: str) -> int:
     return int(digits)
 
 
-def build_slot(directory: Path, template: str, tenant: int, slot: int) -> None:
+def build_slot(directory: Path, template: str, tenant: int, slot: int) -> dict[str, Path]:
+    if tenant not in range(TENANTS) or slot not in (0, 1):
+        raise ValueError('invalid tenant or slot')
+    sources = {}
     # After the four-word kernel records, each row holds a capacity and
     # two (phase, epoch, charge) triples. All offsets count words.
     owner = 64 + 4 * tenant
@@ -36,7 +40,9 @@ def build_slot(directory: Path, template: str, tenant: int, slot: int) -> None:
             before=before, after=(before + 1) % 3, epoch_step=int(op == 'finish'),
             expected_charge_reg=18 if op == 'reserve' else 1,
             new_charge_reg=18 if op == 'finish' else 1)
-        checked_source(directory, symbol, source, base='arg3')
+        checked_source(directory, symbol, source, base='arg3', returns='16')
+        sources[symbol] = directory / f'{symbol}.form'
+    return sources
 
 
 def main() -> None:
@@ -45,9 +51,11 @@ def main() -> None:
     parser.add_argument('tenants', type=tenant_id, metavar='TENANT', nargs='+')
     args = parser.parse_args()
     template = (HERE / 'transition.form.in').read_text(encoding='ascii')
+    sources = {}
     for tenant in dict.fromkeys(args.tenants):
         for slot in (0, 1):
-            build_slot(args.directory, template, tenant, slot)
+            sources.update(build_slot(args.directory, template, tenant, slot))
+    check_artifacts(args.directory, sources)
 
 
 if __name__ == '__main__':
