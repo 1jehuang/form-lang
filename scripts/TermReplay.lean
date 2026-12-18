@@ -228,6 +228,10 @@ private def smallNat? (env : Environment) (e : Expr) (fuel : Nat := 6) : Option 
     guard (k < 2^64 && x.appArg!.isAppOfArity ``instOfNatNat 1 && x.appArg!.appArg! == x.appFn!.appArg!)
     return k
   let .const name _ := x.getAppFn | none
+  if x.isConstOf ``Nat.zero then return 0
+  if x.isConst then
+    let body ← delta? env x
+    return ← smallNat? env body fuel
   if let .str family "ctorIdx" := name then
     guard x.isApp
     let (c, _) ← rawCtor? env x.appArg!
@@ -257,34 +261,71 @@ private def smallNat? (env : Environment) (e : Expr) (fuel : Nat := 6) : Option 
   guard (k < 2^64)
   return k
 
-private def compareNat? (env : Environment) (e : Expr) : Option Expr := do
+private def compareLit? (env : Environment) (e : Expr) : Option Expr := do
   let x := e.consumeMData.headBeta
+  if x.isAppOfArity ``Bool.beq 2 then
+    let (a, _) ← rawCtor? env x.appFn!.appArg!
+    let (b, _) ← rawCtor? env x.appArg!
+    guard (a.induct == ``Bool && b.induct == ``Bool)
+    return mkConst (if a.cidx == b.cidx then ``Bool.true else ``Bool.false)
   guard (x.isAppOfArity ``Nat.beq 2 || x.isAppOfArity ``Nat.ble 2)
   let a ← smallNat? env x.appFn!.appArg!
   let b ← smallNat? env x.appArg!
   let result := if x.isAppOf ``Nat.beq then a == b else decide (a ≤ b)
   return mkConst (if result then ``Bool.true else ``Bool.false)
 
-private def constructor? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) :=
-  rawCtor? env ((compareNat? env e).getD e)
-
-private def compute? (env : Environment) (e : Expr) : Option Expr := do
+-- Apply a single primitive projection or recursor rule, keeping arguments
+-- after the major premise (for example, a function-valued motive). The
+-- caller controls how far to look for the scrutinee constructor.
+private def reduceCase? (env : Environment) (e : Expr)
+    (findCtor : Expr → Option (ConstructorVal × Array Expr)) : Option Expr := do
   let head := e.getAppFn
   if let .proj name idx obj := head then
-    let (c, fields) ← constructor? env obj
+    let (c, fields) ← findCtor obj
     guard (c.induct == name && idx < c.numFields)
-    return (mkAppN fields[c.numParams + idx]! e.getAppArgs).headBeta
+    return mkAppN fields[c.numParams + idx]! e.getAppArgs
   let .const n ls := head | none
   let some (.recInfo r) := env.find? n | none
-  guard (!r.isUnsafe && e.getAppNumArgs > r.getMajorIdx)
+  guard (!r.isUnsafe && ls.length == r.levelParams.length && e.getAppNumArgs > r.getMajorIdx)
   let args := e.getAppArgs
-  let (c, fields) ← constructor? env args[r.getMajorIdx]!
+  let (c, fields) ← findCtor args[r.getMajorIdx]!
   let rule ← r.rules.find? (·.ctor == c.name)
   guard (rule.nfields == c.numFields)
   let f := rule.rhs.instantiateLevelParams r.levelParams ls
   let x := mkAppN f (args.extract 0 (r.numParams + r.numMotives + r.numMinors))
   let y := mkAppN x (fields.extract c.numParams fields.size)
-  return (mkAppN y (args.extract (r.getMajorIdx+1) args.size)).headBeta
+  return mkAppN y (args.extract (r.getMajorIdx+1) args.size)
+
+-- Seek only a bounded constructor head, never a general WHNF. Split the
+-- remaining allowance between the scrutinee and its branch. Only unfold
+-- small natural literals into zero/succ for pattern matching.
+private def expose? (env : Environment) (e : Expr) (fuel : Nat) :
+    Option (ConstructorVal × Array Expr) := do
+  let fuel+1 := fuel | none
+  let t := e.consumeMData.headBeta
+  let head := t.getAppFn
+  if let .letE _ _ v b _ := head then
+    return ← expose? env (mkAppN (b.instantiate1 v) t.getAppArgs) fuel
+  if head.isLit || head.isConstOf ``OfNat.ofNat then
+    let n ← smallNat? env t
+    guard (n ≤ 64)
+    let some (.ctorInfo c) := env.find? (if n == 0 then ``Nat.zero else ``Nat.succ) | none
+    return (c, if n == 0 then #[] else #[mkRawNatLit (n-1)])
+  if let .const name _ := head then
+    if let some (.ctorInfo c) := env.find? name then
+      guard (!c.isUnsafe && t.getAppNumArgs == c.numParams + c.numFields)
+      return (c, t.getAppArgs)
+    if let some b := compareLit? env t then return ← expose? env b fuel
+    if let some body := delta? env head then return ← expose? env (mkAppN body t.getAppArgs) fuel
+  let step ← reduceCase? env t fun s => expose? env s (fuel/2)
+  expose? env step (fuel/2)
+
+private def constructor? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) := do
+  if let some c := rawCtor? env ((compareLit? env e).getD e) then return c
+  expose? env e 62
+
+private def compute? (env : Environment) (e : Expr) : Option Expr := do
+  return (← reduceCase? env e (constructor? env)).headBeta
 
 -- To express the branch types of a dependent elimination, specialize the
 -- recursor to its parameters and motives only. Its cases and major premise
@@ -434,7 +475,7 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
     modify fun s => {s with ids := s.ids.insert arg i, args := s.args.push ⟨arg, domain, description⟩}
     return mkFVar (varId i)
   let head := e.getAppFn
-  if let some b := compareNat? env e then return ← visit #[] b
+  if let some b := compareLit? env e then return ← visit #[] b
   if e.isApp && unfolds.contains head then
     if let some d := delta? env head then
       if let some x := literalDecision? env e then return ← visit #[] x
@@ -540,8 +581,12 @@ private def needed (env : Environment) (r : Root) : List Expr := Id.run do
           let .fvar ⟨.num `arg i⟩ := use.getAppFn | none
           let dep ← r.args[i]?
           let .const n _ := dep.arg | none
-          let some (.thmInfo _) := env.find? n | none
-          return dep.arg
+          match env.find? n with
+          | some (.thmInfo _) => return dep.arg
+          | some (.defnInfo d) =>
+            guard (d.safety == .safe)
+            return dep.arg
+          | _ => none
     | .funExpected _ ctx (.app f _) =>
       let ty := (Kernel.check env ctx f).toOption.getD f
       heads env ctx r.args ty (mkSort 0)

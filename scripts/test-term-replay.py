@@ -213,7 +213,11 @@ PORT_CASES = ['FormLang.Hardware.TimingBoundary',
               'FormLang.Architecture.ServiceResidentFulfillDelivery',
               'FormLang.Architecture.ServiceResidentCharge',
               'FormLang.Architecture.ServiceResidentInterruptIndex',
-              'FormLang.Architecture.ServiceResidentEnrollDelayed']
+              'FormLang.Architecture.ServiceResidentEnrollDelayed',
+              'FormLang.Architecture.ServiceResidentEchoShape',
+              'FormLang.Architecture.ServiceResidentDoneDefs',
+              'FormLang.Architecture.ServiceResidentRefusalSource',
+              'FormLang.Architecture.ServiceResidentAdvanceDrained']
 
 
 def migration_tools(work, modules):
@@ -352,12 +356,14 @@ def migrate(work, env, modules):
         for name, job in jobs.items():
             if reason := job.result():
                 errors[name] = reason
-    # Limit accumulation of resource charges within one reference process.
-    # Still enforce the same memory and per-specialization kernel budgets.
-    ready = [m for m in extracted if m not in errors]
+    # Lean charges earlier work in the same process against its kernel
+    # heartbeat budget. Use the single-module --port environment to match
+    # each inventory, independent of sweep order. Keep the resource limits.
     good = {}
-    for start in range(0, len(ready), 16):
-        accepted, failed = reference(work, env, ready[start:start+16], True)
+    for name in extracted:
+        if name in errors:
+            continue
+        accepted, failed = reference(work, env, [name], True)
         good.update(accepted)
         errors.update(failed)
     if set(good) | set(errors) != set(modules) or any(n != extracted[m][0] for m, (n, _) in good.items()):
@@ -537,9 +543,9 @@ def migrated(work):
 def hosted(work, modules):
     # Include every proof-bearing kernel root and its actual imports. Do not
     # silently omit new layout and policy consumers as the kernel evolves.
-    terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy)[ \t]+')
+    terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy|dispatch)[ \t]+')
     kernel = [p for p in sorted(SYSTEM.glob('*.form')) if terms.search(native.sibling(p, native.MAX_TEXT))]
-    if not {'Frame', 'Charges', 'Pages', 'Pte', 'RunLaw'} <= {p.stem for p in kernel}:
+    if not {'Frame', 'Charges', 'Pages', 'Pte', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
         raise ValueError('missing system proof roots')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
              native.ROOT/'examples/conversion.form', *kernel, native.ROOT/'scripts/LevelLaw.form',
