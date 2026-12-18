@@ -556,6 +556,57 @@ theorem shadow (A : Type) (F : A -> Prop) (x : A) (e : F x) (x : A) (P : Prop) (
     native(inferred + 'def bad (A B : Type) (x : A) (y : B) : A := @pair _ A x y',
            '--proof-frame', error='bad failed type checking')
 
+    rel = """def Rel {A : Type} (x y : A) : Prop := forall (P : A -> Prop), P x -> P y
+theorem invert {A : Type} {x y : A} (h : Rel x y) : Rel y x := h (fun (z : A) => Rel z x) (fun (P : A -> Prop) (hx : P x) => hx)
+theorem twice (A : Type) (x y : A) (h : Rel x y) (P : Prop) : Rel x y := have k : Rel y x := invert h; invert k
+"""
+    expanded = rel.replace('{A : Type}', '(A : Type)').replace('{x y : A}', '(x y : A)')
+    for var in 'xyz':
+        expanded = expanded.replace('Rel ' + var, 'Rel A ' + var)
+    expanded = expanded.replace('invert h', 'invert A x y h').replace('invert k', 'invert A y x k')
+    assert native(rel, '--proof-frame') == native(expanded, '--proof-frame')
+
+    wrap = 'def wrap {A B : Type} (f : A -> B) (x : A) : B := f x\n'
+    first = 'def first {A : Type} (f : forall (B : Type), B -> A) (x : A) : A := f A x\n'
+    functions = wrap + first + """def use (X Y : Type) (f : X -> Y) (x : X) : Y := wrap f x
+def call (X : Type) (f : X -> X -> X) (x : X) : X -> X := wrap f x
+def firstUse (C : Type) (f : forall (T : Type), T -> C) (x : C) : C := first f x
+"""
+    expanded = functions.replace('wrap f x', '@wrap X Y f x', 1).replace('wrap f x', '@wrap X (X -> X) f x')
+    expanded = expanded.replace('first f x', '@first C f x')
+    assert native(functions, '--proof-frame') == native(expanded, '--proof-frame')
+    # Neither T nor a may escape the Pi binder inside the type of f.
+    for escape in (first + 'def escape (C : Type) (f : forall (T : Type), T -> T) (x : C) : C := first f x',
+                   wrap + 'def escape (A : Type) (f : forall (a : A), forall (P : A -> Type), P a) (x : A) : A := wrap f x'):
+        native(escape, '--proof-frame', error='invalid term syntax')
+
+    uid = 'def uid {A : Sort{u}} (x : A) : A := x\n'
+    (tmp/'Implicit.form').write_text(uid)
+    over = 'def over (A : Type) (x : A) : A := @uid.{1} A x\n'
+    assert native('import Implicit\n' + over, '--proof-frame') == native(
+        uid + over.replace('@uid.{1} A x', 'uid.{1} x'), '--proof-frame')
+
+    port = """universe u
+def uid {A : Sort u} (x : A) : A := x
+def use (A : Type) (x : A) : A := uid.{1} x
+def over (A : Type) (x : A) : A := @uid.{1} A x
+theorem keep (P : Prop) (h : P) : P := h
+theorem again (Q : Prop) (e : Q) : Q := keep _ e
+def fst {A B : Type} (x : A) (y : B) : A := x
+def both (A B : Type) (x : A) (y : B) : A := fst x y
+"""
+    translated = native(port, '--port').decode()
+    assert translated.strip() == """def uid { A : Sort{u} } ( x : A ) : A := x
+def use ( A : Type ) ( x : A ) : A := uid.{1} x
+def over ( A : Type ) ( x : A ) : A := @uid.{1} A x
+theorem keep ( P : Prop ) ( h : P ) : P := h
+theorem again ( Q : Prop ) ( e : Q ) : Q := keep _ e
+def fst { A B : Type } ( x : A ) ( y : B ) : A := x
+def both ( A B : Type ) ( x : A ) ( y : B ) : A := fst x y""", translated
+    native(port.replace('@uid.{1}', '@uid.{0}'), '--port', error='over failed type checking')
+    native(port.replace('keep _ e', 'keep _'), '--port', error='invalid term syntax')
+    native(port.replace('{A : Sort u}', '{A : Sort u)'), '--port', error='explicit Lean declarations')
+
     logic = (kernel/'Logic.form').read_text() + '\n'
     formula = 'def formula (P Q R : Prop) : Prop := '
     infix = r'~P /\ Q /\ R \/ P -> Q <-> R <-> P'
