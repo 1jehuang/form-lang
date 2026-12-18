@@ -55,6 +55,8 @@ open FormLang
 #print axioms FormLang.Sys.Tso.Control.run_invariant
 #print axioms FormLang.Stage2.SysCompiler.compiler_gen
 #print axioms FormLang.Stage2.pipeline_code
+#print axioms FormLang.Stage2.pipeline_gen
+#print axioms FormLang.Architecture.KernelLeaf.Leaf.check
 #print axioms FormLang.Architecture.BootProgress.Execution.safe_input
 #print axioms FormLang.Architecture.BootProgress.Execution.safe_output
 #print axioms FormLang.Architecture.BootProgress.Execution.peer_selected

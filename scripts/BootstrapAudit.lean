@@ -11,7 +11,7 @@ import FormLang.Sys.Examples
 -- M1 evidence roots, including their transitive dependencies (not a text search).
 open Lean FormLang in
 run_meta do
-  for n in #[``Stage2.SysCompiler.compiler_gen, ``Stage2.pipeline_code,
+  for n in #[``Stage2.SysCompiler.compiler_gen, ``Stage2.pipeline_gen, ``Stage2.pipeline_code,
              ``Stage2.PrefixCheck.records_iff, ``Stage2.PrefixCheck.checked, ``Stage2.PrefixCheck.collision,
              ``Stage2.pipeline_prefix_agreement, ``Stage2.pipeline_reject_suffix,
              ``Stage2.pipeline_reject_trailing, ``Stage2.SysValidate.guard_spec,

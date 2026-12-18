@@ -16,6 +16,8 @@ the proofs, not whether the machine satisfies their premises. -/
 open Lean in
 run_meta do
   let env ← getEnv
+  if env.header.moduleNames.contains `FormLang.Sys.Core then
+    throwError "resident proof closure imported the retired kernel builder"
   let families := #[ (`FormLang.Architecture, "ServiceResident"), (`FormLang.Sys, "KReady"),
     (`FormLang.Sys, "KResident"), (`FormLang.Sys, "KServiceRecovery") ]
   let mut modules : NameSet := {}
