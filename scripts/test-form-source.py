@@ -518,9 +518,43 @@ theorem one : Steps 1 := Steps_next Steps_start
             native(steps.replace(site, site[:-1] + bad), '--proof-frame',
                    error='invalid or excessive indexed proposition')
     charges = (kernel/'Charges.form').read_text()
-    native(charges, '--proof-frame')
+    charge_frame = native(charges, '--proof-frame')
+    leader = '.mk (TickSum_left'
+    assert leader in charges and '| leader a b g c r ih' in charges
+    assert native(charges.replace(leader, 'Accurate_mk (tick a) b (tick g) c r (TickSum_left', 1),
+                  '--proof-frame') == charge_frame
+    # Recursive premise indices are not the constructor result indices.
+    native(charges.replace(leader, 'Accurate_mk a b g c r (TickSum_left', 1),
+           '--proof-frame', error='everyPrefix failed type checking')
+    native(charges.replace('| leader a b g c r ih', '| leader b a g c r ih', 1),
+           '--proof-frame', error='invalid or excessive structured proof')
     native(charges.replace('start : Charges 0', 'start : Charges 1', 1), '--proof-frame',
            error='everyPrefix failed type checking')
+
+    inferred = """def uid {A : Sort{u}} (x : A) : A := x
+def use (A : Type) (x : A) : A := uid.{1} x
+def pair {A B : Type} (x : A) (y : B) : A := x
+def pick (A B : Type) (x : A) (y : B) : A := pair x y
+theorem keep (P : Prop) (h : P) : P := h
+theorem again (Q : Prop) (e : Q) : Q := keep _ e
+theorem both {A : Type} {x y : A} (a : A) (R : A -> A -> Prop) (e : R x y) : R x y := e
+theorem indices (A : Type) (x y : A) (R : A -> A -> Prop) (e : R x y) : R x y := both x R e
+theorem shifted (Q : Prop) (e : forall (P : Prop), P -> Q) (k : forall (R : Prop), R -> R) : forall (P : Prop), P -> Q := k _ e
+theorem shadow (A : Type) (F : A -> Prop) (x : A) (e : F x) (x : A) (P : Prop) (f : forall (z : A), F z -> P) : P := f _ e
+"""
+    explicit = inferred.replace('uid.{1} x', '@uid.{1} A x').replace('pair x y', '@pair A B x y')
+    explicit = explicit.replace('both x R e', '@both A x y x R e')
+    explicit = explicit.replace('keep _ e', 'keep Q e').replace('k _ e', 'k (forall (P : Prop), P -> Q) e')
+    explicit = explicit.replace('(e : F x) (x : A)', '(e : F x) (unused : A)').replace('f _ e', 'f x e')
+    assert native(inferred, '--proof-frame') == native(explicit, '--proof-frame')
+    for bad in ('def bad (A : Type) {x : A} : A := x',
+                'theorem bad (P : Prop) : P -> P := keep _',
+                'theorem bad (P : Prop) (e : P) : P := keep _ (keep P e)'):
+        native(inferred + bad, '--proof-frame', error='invalid term syntax')
+    for bad in ('{}', '{A : Type)'):
+        native(inferred + f'def bad {bad} (x : A) : A := x', '--proof-frame', error='expected Sys program')
+    native(inferred + 'def bad (A B : Type) (x : A) (y : B) : A := @pair _ A x y',
+           '--proof-frame', error='bad failed type checking')
 
     logic = (kernel/'Logic.form').read_text() + '\n'
     formula = 'def formula (P Q R : Prop) : Prop := '
