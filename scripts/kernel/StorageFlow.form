@@ -1,0 +1,183 @@
+import Words
+
+# flow storageCall Plan_storageCall nsState
+# flow storageSlot Plan_storageSlot
+# flow storageCopy Plan_storageCopy
+# cut storageCopy bounded Plan_storageCopy_bounded src dst p q x y n
+# cut storageCopy chunk Plan_storageCopy_chunk src dst p q x y n
+
+# Both lookup modes report the same allocator and namespace counters.
+def Plan_storageCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup resolve : V -> (V -> R) -> R)
+    (pathAt : V -> V -> V -> (V -> R) -> R)
+    (available memory : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (copyRange : V -> (V -> R) -> R)
+    (permit : V -> V -> V -> (V -> R) -> R) (ns frame : V) : R :=
+  let z := lit 0x0;
+  let reject := fun (code : V) => ret (wrap z code);
+  let unsupported := reject (lit 0x26);
+  read64 frame (lit 0x70) (fun (op : V) =>
+  eq op (lit 0x146) (copyRange frame (fun (result : V) => ret result)) (
+  read64 frame (lit 0x48) (fun (arg : V) =>
+  read64 frame (lit 0x50) (fun (buf : V) =>
+  let put := write64 buf;
+  let length := lit 0x78;
+  let capacity := lit 0x10000;
+  let pages := fun (bytes : V) => shr bytes (lit 0xc);
+  let report :=
+    permit buf length (lit 0x1) (fun (ok : V) =>
+    eq ok z (reject (lit 0xe)) (
+    clear buf length (fun (ignored : V) =>
+    put z (lit 0x1021994) (
+    put (lit 0x8) (lit 0x1000) (
+    memory (fun (total : V) =>
+    put (lit 0x10) (pages total) (
+    available (fun (free : V) =>
+    put (lit 0x18) (pages free) (
+    put (lit 0x20) (pages free) (
+    put (lit 0x28) capacity (
+    read64 ns (lit 0x8) (fun (used : V) =>
+    put (lit 0x30) (sat capacity used) (
+    put (lit 0x38) (lit 0x1) (
+    put (lit 0x40) (lit 0xff) (
+    put (lit 0x48) (lit 0x1000) (
+    put (lit 0x50) (lit 0x20) (ret z)))))))))))))))));
+  eq op (lit 0x8a)
+    (lookup (band arg (lit 0xffffffff)) (fun (desc : V) =>
+     eq desc z (reject (lit 0x9)) (
+     read64 desc z (fun (node : V) => eq node z unsupported report))))
+    (eq op (lit 0x89)
+      (pathAt (lit 0xffffff9c) arg z (fun (path : V) =>
+       read64 ns (lit 0x40) (fun (reason : V) =>
+       eq path z (reject reason) (
+       resolve path (fun (node : V) => eq node z (reject (lit 0x2)) report)))))
+      unsupported)))))
+
+# Only implicit offsets bypass user checks. Explicit positions are in/out.
+def Plan_storageSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (permit : V -> V -> V -> (V -> R) -> R) (desc ptr : V) : R :=
+  let z := lit 0x0;
+  let width := lit 0x8;
+  let check := fun (mode : V) (next : R) =>
+    permit ptr width mode (fun (ok : V) => eq ok z (ret z) next);
+  eq ptr z (ret (plus desc width)) (check z (check (lit 0x1) (ret ptr)))
+
+# Validate both descriptors before consuming offsets. Directory errors take
+# precedence over other kind mismatches. The first clamp is to source EOF.
+def Plan_storageCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (slot : V -> V -> (V -> R) -> R)
+    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let low := fun (v : V) => band v (lit 0xffffffff);
+  let reject := fun (code : V) => ret (wrap z code);
+  let invalid := reject (lit 0x16);
+  let badFd := reject (lit 0x9);
+  let directory := reject (lit 0x15);
+  let fault := reject (lit 0xe);
+  let kind := fun (mode : V) => band mode (lit 0xf000);
+  let regular := lit 0x8000;
+  let maxOffset := lit 0x7fffffffffffffff;
+  read64 frame (lit 0x30) (fun (flags : V) =>
+  eq (low flags) z (
+  read64 frame (lit 0x48) (fun (inFd : V) =>
+  read64 frame (lit 0x58) (fun (outFd : V) =>
+  lookup (low inFd) (fun (a : V) =>
+  lookup (low outFd) (fun (b : V) =>
+  eq a z badFd (eq b z badFd (
+  read64 a (lit 0x10) (fun (inFlags : V) =>
+  let accessIn := band inFlags (lit 0x200003);
+  eq accessIn (lit 0x1) badFd (lt (lit 0x2) accessIn badFd (
+  read64 b (lit 0x10) (fun (outFlags : V) =>
+  let accessOut := band outFlags (lit 0x200403);
+  eq accessOut z badFd (lt (lit 0x2) accessOut badFd (
+  read64 a (lit 0x18) (fun (specialIn : V) => eq specialIn z (
+  read64 b (lit 0x18) (fun (specialOut : V) => eq specialOut z (
+  read64 a z (fun (src : V) => read64 b z (fun (dst : V) =>
+  eq src z invalid (eq dst z invalid (
+  read64 src (lit 0x20) (fun (inMode : V) =>
+  read64 dst (lit 0x20) (fun (outMode : V) =>
+  eq (kind inMode) (lit 0x4000) directory (
+  eq (kind outMode) (lit 0x4000) directory (
+  eq (kind inMode) regular (eq (kind outMode) regular (
+  read64 dst (lit 0x18) (fun (writable : V) =>
+  eq writable z (reject (lit 0x1e)) (
+  read64 frame (lit 0x50) (fun (inPtr : V) =>
+  read64 frame (lit 0x28) (fun (outPtr : V) =>
+  slot a inPtr (fun (p : V) => slot b outPtr (fun (q : V) =>
+  eq p z fault (eq q z fault (
+  read64 p z (fun (x : V) => read64 q z (fun (y : V) =>
+  read64 frame (lit 0x38) (fun (count : V) =>
+  lt maxOffset x invalid (lt maxOffset y invalid (lt maxOffset count invalid (
+  read64 src (lit 0x10) (fun (size : V) =>
+  let remaining := sat size x;
+  let accept := bounded src dst p q x y;
+  lt remaining count (accept remaining) (accept count))))))))))))))))
+  ) invalid) invalid))))))))) invalid)) invalid)))))))))))))) invalid)
+
+# EOF wins over a full destination. Test the entire file-bounded interval
+# for same-node overlap, allowing adjacent ranges in either direction.
+def Plan_storageCopy_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (slot : V -> V -> (V -> R) -> R)
+    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst p q x y count : V) : R :=
+  let z := lit 0x0;
+  let room := sat (lit 0x4000000) y;
+  let reject := fun (code : V) => ret (wrap z code);
+  let disjoint := fun (n : V) =>
+    let proceed := chunk src dst p q x y n;
+    eq src dst
+      (lt y (plus x n) (lt x (plus y n) (reject (lit 0x16)) proceed) proceed)
+      proceed;
+  eq count z (ret z) (eq room z (reject (lit 0x1b))
+    (lt room count (disjoint room) (disjoint count)))
+
+# Cap scheduling at one MiB. Reload both data pointers after any growth:
+# even the source may have moved. Commit positions only after the copy.
+def Plan_storageCopy_chunk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (slot : V -> V -> (V -> R) -> R)
+    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst p q x y count : V) : R :=
+  let cap := lit 0x100000;
+  let z := lit 0x0;
+  let run := fun (n : V) =>
+    read64 dst (lit 0x10) (fun (size : V) =>
+    let finish := plus y n;
+    let transfer :=
+      read64 src (lit 0x8) (fun (fromBase : V) =>
+      read64 dst (lit 0x8) (fun (toBase : V) =>
+      moveBytes (plus toBase y) (plus fromBase x) n (fun (ignored : V) =>
+      write64 p z (plus x n) (write64 q z finish (ret n)))));
+    lt size finish
+      (resize dst finish (fun (status : V) => eq status z transfer (ret status)))
+      transfer);
+  lt cap count (run cap) (run count)
