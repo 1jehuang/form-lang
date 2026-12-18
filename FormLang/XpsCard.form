@@ -1,0 +1,110 @@
+import Arithmetic
+
+# A count of distinct generated pages. Cardinality is constructed one fresh
+# page at a time. Extensional changes of representation on actual naturals
+# do not cost an axiom about function equality or arbitrary Church values.
+def XSet : Type2 := Count -> Prop
+def XEither (A B : Prop) : Prop := forall (Z : Prop), (A -> Z) -> (B -> Z) -> Z
+theorem xInL (A B : Prop) (a : A) : XEither A B := fun (Z : Prop) (l : A -> Z) (r : B -> Z) => l a
+theorem xInR (A B : Prop) (b : B) : XEither A B := fun (Z : Prop) (l : A -> Z) (r : B -> Z) => r b
+def xNone (p : Count) : Prop := VoidP
+def xUnion (P Q : XSet) (p : Count) : Prop := XEither (P p) (Q p)
+def XSubset (P Q : XSet) : Prop := forall (p : Count), IsCount p -> P p -> Q p
+def XAfter (a : Count) (P : XSet) : Prop := forall (p : Count), IsCount p -> P p -> LeN a p
+def xRange (a b p : Count) : Prop := Both (LeN a p) (LtN p b)
+def xSpan (a n : Count) : XSet := xRange a (addN a n)
+
+def XFresh (P : XSet) (p : Count) : Prop := P p -> VoidP
+inductive XCard : XSet -> Count -> Prop where
+  | empty : XCard xNone zeroN
+  | extend (P : XSet) (n p : Count) (hp : IsCount p) (fresh : XFresh P p)
+      (prev : XCard P n) : XCard (xUnion (EqN p) P) (succN n)
+  | same (P Q : XSet) (n : Count) (f : XSubset P Q) (g : XSubset Q P)
+      (prev : XCard P n) : XCard Q n
+
+theorem xLeWeak {a b : Count} (h : LtN a b) : LeN a b :=
+  nat_le_trans a (succN a) b (nat_le_step a a (nat_le_refl a)) h
+theorem xRangeLow {a b p : Count} (h : xRange a b p) : LeN a p := both_left (LeN a p) (LtN p b) h
+theorem xRangeHigh {a b p : Count} (h : xRange a b p) : LtN p b := both_right (LeN a p) (LtN p b) h
+theorem xRangeMake {a b p : Count} (l : LeN a p) (r : LtN p b) : xRange a b p :=
+  both_intro (LeN a p) (LtN p b) l r
+
+theorem xNoRange (a b : Count) (h : LeN b a) : XSubset (xRange a b) xNone :=
+  fun (p : Count) (hp : IsCount p) (mem : xRange a b p) =>
+    nat_lt_irrefl p hp (nat_le_trans (succN p) b p (xRangeHigh mem) (nat_le_trans b a p h (xRangeLow mem)))
+
+theorem xRangeMore (a b : Count) (h : LeN a b) :
+    XSubset (xUnion (EqN b) (xRange a b)) (xRange a (succN b)) :=
+  fun (p : Count) (hp : IsCount p) (mem : xUnion (EqN b) (xRange a b) p) =>
+    mem (xRange a (succN b) p)
+      (fun (eq : EqN b p) => eq (xRange a (succN b))
+        (@xRangeMake a (succN b) b h (nat_le_refl (succN b))))
+      (fun (r : xRange a b p) => @xRangeMake a (succN b) p (xRangeLow r)
+        (nat_le_step (succN p) b (xRangeHigh r)))
+
+theorem xRangeLess (a b : Count) (hb : IsCount b) :
+    XSubset (xRange a (succN b)) (xUnion (EqN b) (xRange a b)) :=
+  fun (p : Count) (hp : IsCount p) (mem : xRange a (succN b) p) =>
+    nat_le_cases p b (nat_le_of_succ_le_succ p b hp hb (xRangeHigh mem))
+      (xUnion (EqN b) (xRange a b) p)
+      (fun (eq : EqN p b) => xInL (EqN b p) (xRange a b p) (nat_symm p b eq))
+      (fun (lt : LtN p b) => xInR (EqN b p) (xRange a b p) (xRangeMake (xRangeLow mem) lt))
+
+theorem xRangeCard (a : Count) (ha : IsCount a) (n : Count) (hn : IsCount n) :
+    XCard (xSpan a n) n :=
+  count_ind (fun (i : Count) => XCard (xSpan a i) i)
+    (XCard_same xNone (xSpan a zeroN) zeroN
+      (fun (p : Count) (hp : IsCount p) (abs : VoidP) => abs (xSpan a zeroN p))
+      (xNoRange a a (nat_le_refl a)) XCard_empty)
+    (fun (i : Count) (hi : IsCount i) (ih : XCard (xSpan a i) i) =>
+      have endOk : IsCount (addN a i) := is_add a i ha hi;
+      nat_symm (addN a (succN i)) (succN (addN a i)) (nat_add_succ a i ha)
+        (fun (top : Count) => XCard (xRange a top) (succN i))
+        (XCard_same (xUnion (EqN (addN a i)) (xSpan a i)) (xRange a (succN (addN a i))) (succN i)
+          (xRangeMore a (addN a i) (nat_le_add_right a i ha hi)) (xRangeLess a (addN a i) endOk)
+          (XCard_extend (xSpan a i) i (addN a i) endOk
+            (fun (h : xRange a (addN a i) (addN a i)) => nat_lt_irrefl (addN a i) endOk (xRangeHigh h)) ih))) n hn
+
+# Adding populations requires actual disjointness, not just the sum of
+# the descriptor lengths. This works even for unsorted disjoint inputs.
+def XApart (P Q : XSet) : Prop := forall (p : Count), IsCount p -> P p -> Q p -> VoidP
+def XJoinable (P : XSet) (n : Count) : Prop := forall (Q : XSet) (m : Count),
+  XCard Q m -> XApart P Q -> XCard (xUnion P Q) (addN n m)
+
+theorem xChangeSet (P Q R : XSet) (e : XSubset P Q) : XSubset (xUnion P R) (xUnion Q R) :=
+  fun (p : Count) (hp : IsCount p) (h : xUnion P R p) =>
+    h (xUnion Q R p) (fun (s : P p) => xInL (Q p) (R p) (e p hp s)) (xInR (Q p) (R p))
+
+theorem xJoinBase : XJoinable xNone zeroN :=
+  fun (Q : XSet) (m : Count) (h : XCard Q m) (apart : XApart xNone Q) =>
+    XCard_same Q (xUnion xNone Q) m
+      (fun (p : Count) (hp : IsCount p) => xInR VoidP (Q p))
+      (fun (p : Count) (hp : IsCount p) (mem : xUnion xNone Q p) =>
+        mem (Q p) (fun (v : VoidP) => v (Q p)) (fun (q : Q p) => q)) h
+
+theorem xJoinExtend (P : XSet) (n p : Count) (hp : IsCount p) (fresh : XFresh P p)
+    (ih : XJoinable P n) : XJoinable (xUnion (EqN p) P) (succN n) :=
+  fun (Q : XSet) (m : Count) (hq : XCard Q m) (apart : XApart (xUnion (EqN p) P) Q) =>
+    have sep : XApart P Q := fun (i : Count) (hi : IsCount i) (x : P i) =>
+      apart i hi (xInR (EqN p i) (P i) x);
+    have absent : XFresh Q p := apart p hp (xInL (EqN p p) (P p) (nat_refl p));
+    have extended : XCard (xUnion (EqN p) (xUnion P Q)) (succN (addN n m)) :=
+      XCard_extend (xUnion P Q) (addN n m) p hp
+        (fun (mem : xUnion P Q p) => mem VoidP fresh absent) (ih Q m hq sep);
+    XCard_same (xUnion (EqN p) (xUnion P Q)) (xUnion (xUnion (EqN p) P) Q) (succN (addN n m))
+      (fun (i : Count) (hi : IsCount i) (mem : xUnion (EqN p) (xUnion P Q) i)
+        (Z : Prop) (l : xUnion (EqN p) P i -> Z) (r : Q i -> Z) =>
+        mem Z (fun (e : EqN p i) => l (xInL (EqN p i) (P i) e))
+          (fun (s : xUnion P Q i) => s Z (fun (pi : P i) => l (xInR (EqN p i) (P i) pi)) r))
+      (fun (i : Count) (hi : IsCount i) (mem : xUnion (xUnion (EqN p) P) Q i)
+        (Z : Prop) (l : EqN p i -> Z) (r : xUnion P Q i -> Z) =>
+        mem Z (fun (s : xUnion (EqN p) P i) => s Z l (fun (pi : P i) => r (xInL (P i) (Q i) pi)))
+          (fun (qi : Q i) => r (xInR (P i) (Q i) qi))) extended
+
+theorem xJoinSame (P Q : XSet) (n : Count) (f : XSubset P Q) (g : XSubset Q P)
+    (ih : XJoinable P n) : XJoinable Q n :=
+  fun (R : XSet) (m : Count) (hr : XCard R m) (apart : XApart Q R) =>
+    XCard_same (xUnion P R) (xUnion Q R) (addN n m) (xChangeSet P Q R f) (xChangeSet Q P R g)
+      (ih R m hr (fun (i : Count) (hi : IsCount i) (x : P i) => apart i hi (f i hi x)))
+theorem xJoin (P : XSet) (n : Count) (h : XCard P n) : XJoinable P n :=
+  h XJoinable xJoinBase xJoinExtend xJoinSame

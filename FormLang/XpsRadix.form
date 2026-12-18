@@ -1,0 +1,175 @@
+import Arithmetic
+
+# Native certificates for counts with large binary representations. Never
+# normalize millions of successor applications. Keep the doubling operation
+# under a binder, with a witnessed law. The relation below is checked, not
+# an oracle for the generator's integer arithmetic.
+def XShift : Type2 := Count -> Count
+def XDouble (d : XShift) : Prop := forall (n : Count), IsCount n -> EqN (addN n n) (d n)
+def xTwice (n : Count) : Count := addN n n
+theorem xDouble : XDouble xTwice := fun (n : Count) (h : IsCount n) => nat_refl (addN n n)
+
+def XBits : Type2 := XShift -> Count
+def xZ (d : XShift) : Count := zeroN
+def xE (a : XBits) (d : XShift) : Count := d (a d)
+def xO (a : XBits) (d : XShift) : Count := succN (d (a d))
+def xId (n : Count) : Count := n
+def xInc (s : XShift) (n : Count) : Count := succN (s n)
+def xMove (s : XShift) (n : Count) : Count := s (succN n)
+
+# a + b with an incoming carry. At the intermediate step k can add two
+# or three before bits are transferred into the operands.
+structure XSum (a b c : Count) (k : XShift) : Prop where
+  left : IsCount a; right : IsCount b; total : IsCount c;
+  eq : EqN (k (addN a b)) c
+
+def XPlus (a b c : XBits) (k : XShift) : Prop :=
+  forall (d : XShift), XDouble d -> XSum (a d) (b d) (c d) k
+
+theorem xTwiceCount (d : XShift) (law : XDouble d) (a : Count) (ha : IsCount a) : IsCount (d a) :=
+  law a ha IsCount (is_add a a ha ha)
+
+theorem xDistribute (d : XShift) (law : XDouble d) (a b : Count) (ha : IsCount a) (hb : IsCount b) :
+    EqN (addN (d a) (d b)) (addN (addN a b) (addN a b)) :=
+  law a ha (fun (x : Count) => EqN (addN x (d b)) (addN (addN a b) (addN a b)))
+    (law b hb (fun (y : Count) => EqN (addN (addN a a) y) (addN (addN a b) (addN a b)))
+      (nat_add_shuffle a a b b ha hb))
+
+theorem xExpandCarry (s : Count) (hs : IsCount s) :
+    EqN (succN (succN (addN s s))) (addN (succN s) (succN s)) :=
+  nat_congr succN (succN (addN s s)) (addN s (succN s))
+    (nat_symm (addN s (succN s)) (succN (addN s s)) (nat_add_succ s s hs))
+
+theorem xDoubleSum (d : XShift) (law : XDouble d) (a b c : Count) (k s : XShift)
+    (expand : forall (n : Count), IsCount n -> EqN (s (addN n n)) (addN (k n) (k n)))
+    (h : XSum a b c k) : XSum (d a) (d b) (d c) s := by
+  have ha : IsCount a := XSum_left a b c k h;
+  have hb : IsCount b := XSum_right a b c k h;
+  have hc : IsCount c := XSum_total a b c k h;
+  have sum : EqN (addN (d a) (d b)) (addN (addN a b) (addN a b)) := xDistribute d law a b ha hb;
+  have eq : EqN (s (addN (d a) (d b))) (addN (k (addN a b)) (k (addN a b))) :=
+    nat_trans (s (addN (d a) (d b))) (s (addN (addN a b) (addN a b)))
+      (addN (k (addN a b)) (k (addN a b)))
+      (nat_congr s (addN (d a) (d b)) (addN (addN a b) (addN a b)) sum)
+      (expand (addN a b) (is_add a b ha hb));
+  exact XSum_mk (d a) (d b) (d c) s (xTwiceCount d law a ha) (xTwiceCount d law b hb)
+    (xTwiceCount d law c hc)
+    (nat_trans (s (addN (d a) (d b))) (addN c c) (d c)
+      (XSum_eq a b c k h (fun (n : Count) => EqN (s (addN (d a) (d b))) (addN n n)) eq)
+      (law c hc))
+
+theorem xMoveLeft {a b c : Count} {s : XShift} (h : XSum a b c (xMove s)) :
+    XSum (succN a) b c s :=
+  XSum_mk (succN a) b c s (is_succ a (XSum_left a b c (xMove s) h))
+    (XSum_right a b c (xMove s) h) (XSum_total a b c (xMove s) h) (XSum_eq a b c (xMove s) h)
+
+theorem xMoveRight {a b c : Count} {s : XShift} (h : XSum a b c (xMove s)) :
+    XSum a (succN b) c s := by
+  have ha : IsCount a := XSum_left a b c (xMove s) h;
+  exact XSum_mk a (succN b) c s ha (is_succ b (XSum_right a b c (xMove s) h))
+    (XSum_total a b c (xMove s) h)
+    (nat_trans (s (addN a (succN b))) (s (succN (addN a b))) c
+      (nat_congr s (addN a (succN b)) (succN (addN a b)) (nat_add_succ a b ha))
+      (XSum_eq a b c (xMove s) h))
+
+theorem xPlusOne {a b c : Count} {s : XShift} (h : XSum a b c s) :
+    XSum a b (succN c) (xInc s) :=
+  XSum_mk a b (succN c) (xInc s) (XSum_left a b c s h) (XSum_right a b c s h)
+    (is_succ c (XSum_total a b c s h)) (nat_congr succN (s (addN a b)) c (XSum_eq a b c s h))
+
+theorem xStart : XPlus xZ xZ xZ xId :=
+  fun (d : XShift) (law : XDouble d) => XSum_mk zeroN zeroN zeroN xId is_zero is_zero is_zero (nat_refl zeroN)
+
+def xPair (n : Count) : Count := succN (succN n)
+theorem xScale0 {a b c : XBits} (h : XPlus a b c xId) (d : XShift) (law : XDouble d) :
+    XSum (xE a d) (xE b d) (xE c d) xId :=
+  xDoubleSum d law (a d) (b d) (c d) xId xId (fun (n : Count) (hn : IsCount n) => nat_refl (addN n n)) (h d law)
+theorem xScale1 {a b c : XBits} (h : XPlus a b c succN) (d : XShift) (law : XDouble d) :
+    XSum (xE a d) (xE b d) (xE c d) xPair :=
+  xDoubleSum d law (a d) (b d) (c d) succN xPair xExpandCarry (h d law)
+
+# xyz is the next bit of the left operand, right operand and carry-in.
+# Each theorem checks its high-prefix equation and produces the next
+# equation. Carry-out is required from the prefix, not thrown away.
+theorem xBit000 {a b c : XBits} (h : XPlus a b c xId) :
+    XPlus (xE a) (xE b) (xE c) xId :=
+  fun (d : XShift) (law : XDouble d) => xScale0 h d law
+theorem xBit001 {a b c : XBits} (h : XPlus a b c xId) :
+    XPlus (xE a) (xE b) (xO c) succN :=
+  fun (d : XShift) (law : XDouble d) => xPlusOne (xScale0 h d law)
+theorem xBit010 {a b c : XBits} (h : XPlus a b c xId) :
+    XPlus (xE a) (xO b) (xO c) xId :=
+  fun (d : XShift) (law : XDouble d) => @xMoveRight (xE a d) (xE b d) (xO c d) xId (xPlusOne (xScale0 h d law))
+theorem xBit011 {a b c : XBits} (h : XPlus a b c succN) :
+    XPlus (xE a) (xO b) (xE c) succN :=
+  fun (d : XShift) (law : XDouble d) => @xMoveRight (xE a d) (xE b d) (xE c d) succN (xScale1 h d law)
+theorem xBit100 {a b c : XBits} (h : XPlus a b c xId) :
+    XPlus (xO a) (xE b) (xO c) xId :=
+  fun (d : XShift) (law : XDouble d) => @xMoveLeft (xE a d) (xE b d) (xO c d) xId
+    (xPlusOne (xScale0 h d law))
+theorem xBit101 {a b c : XBits} (h : XPlus a b c succN) :
+    XPlus (xO a) (xE b) (xE c) succN :=
+  fun (d : XShift) (law : XDouble d) => @xMoveLeft (xE a d) (xE b d) (xE c d) succN
+    (xScale1 h d law)
+theorem xBit110 {a b c : XBits} (h : XPlus a b c succN) :
+    XPlus (xO a) (xO b) (xE c) xId :=
+  fun (d : XShift) (law : XDouble d) => @xMoveLeft (xE a d) (xO b d) (xE c d) xId
+    (@xMoveRight (xE a d) (xE b d) (xE c d) succN (xScale1 h d law))
+theorem xBit111 {a b c : XBits} (h : XPlus a b c succN) :
+    XPlus (xO a) (xO b) (xO c) succN :=
+  fun (d : XShift) (law : XDouble d) => @xMoveLeft (xE a d) (xO b d) (xO c d) succN
+    (@xMoveRight (xE a d) (xE b d) (xO c d) xPair (xPlusOne (xScale1 h d law)))
+
+theorem xLe {a b c : Count} (h : XSum a b c xId) : LeN a c :=
+  XSum_eq a b c xId h (LeN a) (nat_le_add_right a b (XSum_left a b c xId h) (XSum_right a b c xId h))
+theorem xLt {a b c : Count} (h : XSum a b c succN) : LtN a c :=
+  XSum_eq a b c succN h (LeN (succN a)) (nat_succ_le_succ a (addN a b)
+    (nat_le_add_right a b (XSum_left a b c succN h) (XSum_right a b c succN h)))
+
+# 5 + 3 = 8, 7 < 8. The leading zeros set a common width.
+theorem xFiveThree : XPlus (xO (xE (xO (xE xZ)))) (xO (xO (xE (xE xZ)))) (xE (xE (xE (xO xZ)))) xId :=
+  xBit110 (xBit011 (xBit101 (xBit001 xStart)))
+theorem xSevenLtEight : LtN 7 8 := @xLt 7 0 8 (xBit101 (xBit101 (xBit101 (xBit001 xStart))) xTwice xDouble)
+
+# A certificate is a linear proof tree. Its eliminator keeps digit
+# construction separate from numeric interpretation: eagerly normalizing
+# each intermediate arithmetic proof would duplicate its predecessors.
+inductive XDigits : XBits -> XBits -> XBits -> XShift -> Prop where
+  | start : XDigits xZ xZ xZ xId
+  | b000 (a b c : XBits) (h : XDigits a b c xId) : XDigits (xE a) (xE b) (xE c) xId
+  | b001 (a b c : XBits) (h : XDigits a b c xId) : XDigits (xE a) (xE b) (xO c) succN
+  | b010 (a b c : XBits) (h : XDigits a b c xId) : XDigits (xE a) (xO b) (xO c) xId
+  | b011 (a b c : XBits) (h : XDigits a b c succN) : XDigits (xE a) (xO b) (xE c) succN
+  | b100 (a b c : XBits) (h : XDigits a b c xId) : XDigits (xO a) (xE b) (xO c) xId
+  | b101 (a b c : XBits) (h : XDigits a b c succN) : XDigits (xO a) (xE b) (xE c) succN
+  | b110 (a b c : XBits) (h : XDigits a b c succN) : XDigits (xO a) (xO b) (xE c) xId
+  | b111 (a b c : XBits) (h : XDigits a b c succN) : XDigits (xO a) (xO b) (xO c) succN
+
+theorem xDigitSound (x y z : XBits) (k : XShift) (p : XDigits x y z k) : XPlus x y z k := by
+  induction p using XDigits XPlus with
+  | start => xStart
+  | b000 a b c ih => xBit000 ih
+  | b001 a b c ih => xBit001 ih
+  | b010 a b c ih => xBit010 ih
+  | b011 a b c ih => xBit011 ih
+  | b100 a b c ih => xBit100 ih
+  | b101 a b c ih => xBit101 ih
+  | b110 a b c ih => xBit110 ih
+  | b111 a b c ih => xBit111 ih
+
+theorem xb000 {a b c : XBits} (h : XDigits a b c xId) :
+    XDigits (xE a) (xE b) (xE c) xId := XDigits_b000 a b c h
+theorem xb001 {a b c : XBits} (h : XDigits a b c xId) :
+    XDigits (xE a) (xE b) (xO c) succN := XDigits_b001 a b c h
+theorem xb010 {a b c : XBits} (h : XDigits a b c xId) :
+    XDigits (xE a) (xO b) (xO c) xId := XDigits_b010 a b c h
+theorem xb011 {a b c : XBits} (h : XDigits a b c succN) :
+    XDigits (xE a) (xO b) (xE c) succN := XDigits_b011 a b c h
+theorem xb100 {a b c : XBits} (h : XDigits a b c xId) :
+    XDigits (xO a) (xE b) (xO c) xId := XDigits_b100 a b c h
+theorem xb101 {a b c : XBits} (h : XDigits a b c succN) :
+    XDigits (xO a) (xE b) (xE c) succN := XDigits_b101 a b c h
+theorem xb110 {a b c : XBits} (h : XDigits a b c succN) :
+    XDigits (xO a) (xO b) (xE c) xId := XDigits_b110 a b c h
+theorem xb111 {a b c : XBits} (h : XDigits a b c succN) :
+    XDigits (xO a) (xO b) (xO c) succN := XDigits_b111 a b c h
