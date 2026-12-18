@@ -675,8 +675,74 @@ def migration_controls(work, env):
     matches('different witness')
 
 
+def publish_sources(work, destination, accepted, *, tree):
+    """Publish only complete matched sources, once, under a stable private parent."""
+    if not accepted or (not tree and len(accepted) != 1):
+        raise ValueError('expected complete matched inventories')
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        stage = Path(tmp)/'verified'
+        stage.mkdir()
+        # A rejected module can leave a valid prefix in work. Never discover
+        # inventories by scanning the work directory, even on a successful sweep.
+        for name, (count, _) in accepted.items():
+            target = stage
+            if tree:
+                target = stage/name
+                target.mkdir()
+            first = 0
+            for part in sorted((work/name).glob('*.form')):
+                data = part.read_bytes()
+                indices = [int(i) for i in re.findall(rb'(?m)^theorem M_T(\d+)_', data)]
+                if (part.name != f'Part{first:06}.form' or not part.with_suffix('.bin').is_file()
+                        or not indices or len(indices) != data.count(b'\ntheorem ')
+                        or indices != list(range(first, first+len(indices)))):
+                    raise ValueError(f'inconsistent checked part: {part}')
+                first += len(indices)
+                (target/part.name).write_bytes(data)
+            if first != count:
+                raise ValueError(f'incomplete checked inventory: {name}')
+        if os.path.lexists(destination):
+            raise FileExistsError(destination)
+        stage.rename(destination)
+
+
+def publication_control(work, accepted):
+    # One flat part and one split inventory, surrounded by other private work.
+    timing = PORT_ROOTS['XpsTiming']
+    refill = 'FormLang.Architecture.ServiceResidentRefillExtend'
+    pair = {name: accepted[name] for name in (timing, refill)}
+    flat = work/'Flat'
+    publish_sources(work, flat, {refill: pair[refill]}, tree=False)
+    tree = work/'Published'
+    publish_sources(work, tree, pair, tree=True)
+    expected = {p.relative_to(work): p.read_bytes() for name in pair for p in (work/name).glob('*.form')}
+    actual = {p.relative_to(tree): p.read_bytes() for p in tree.rglob('*') if p.is_file()}
+    if {p.name for p in tree.iterdir()} != set(pair) or len(expected) != 3 or actual != expected:
+        raise AssertionError('different published inventories')
+    single = {p.name: p.read_bytes() for p in flat.iterdir()}
+    if single != {p.name: data for p, data in expected.items() if p.parent.name == refill}:
+        raise AssertionError('different single-inventory publication')
+    try:
+        publish_sources(work, tree, pair, tree=True)
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError('replaced a prior export')
+    # No part of the first module can escape if the second is incomplete.
+    count, params = pair[refill]
+    pair[refill] = (count+1, params)
+    incomplete = work/'Incomplete'
+    try:
+        publish_sources(work, incomplete, pair, tree=True)
+    except ValueError:
+        if not os.path.lexists(incomplete):
+            return
+    raise AssertionError('published a partial collection')
+
+
 def ports(work, args):
-    sweep = args.sweep
+    sweep = bool(args.sweep)
+    destination = args.sweep.absolute() if isinstance(args.sweep, Path) else None
     if sweep:
         tracked = subprocess.check_output(['git', 'ls-files', 'FormLang/Architecture/ServiceResident*.lean'],
                                            cwd=native.ROOT, text=True).splitlines()
@@ -685,10 +751,10 @@ def ports(work, args):
         name, output = args.port
         modules = [name]
         destination = Path(output).absolute()
-        if os.path.lexists(destination) or not destination.parent.is_dir():
-            raise ValueError('expected a new output directory in an existing parent')
     else:
         modules = PORT_CASES
+    if destination is not None and (os.path.lexists(destination) or not destination.parent.is_dir()):
+        raise ValueError('expected a new output directory in an existing parent')
     if not modules or len(set(modules)) != len(modules):
         raise ValueError('empty or duplicate inventory')
     env = migration_tools(work, modules)
@@ -714,23 +780,15 @@ def ports(work, args):
                 else:
                     print('match', name, *good[name])
             print(f'Processed {start+len(batch)}/{len(modules)}', flush=True)
-    if args.port:
-        # Publish only checked source files, in a single rename in a trusted
-        # parent. No raw packets, binary frames, or partial theorem set escape.
-        with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
-            stage = Path(tmp)/'verified'
-            stage.mkdir()
-            for path in (work/name).glob('*.form'):
-                (stage/path.name).write_bytes(path.read_bytes())
-            if os.path.lexists(destination):
-                raise FileExistsError(destination)
-            stage.rename(destination)
-    elif not sweep:
-        migration_controls(work, env)
-        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index, '
-              'missing successor, shifted offset, wrong minor, shared address and changed proofs')
-    else:
+    if sweep:
         print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
+    if destination is not None:
+        publish_sources(work, destination, accepted, tree=sweep)
+    elif not sweep:
+        publication_control(work, accepted)
+        migration_controls(work, env)
+        print('PASS: single and batch publication, bundle and frame boundaries, interfaces, wrong index, '
+              'missing successor, shifted offset, wrong minor, shared address and changed proofs')
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
           f'{sum(x for x, _ in accepted.values())} theorems, '
           f'{sum(y for _, y in accepted.values())} typed parameters')
@@ -1072,7 +1130,8 @@ if __name__ == '__main__':
     mode.add_argument('--port', nargs=2, metavar=('MODULE', 'NEW_DIRECTORY'),
                       help='publish a complete rechecked FormLang theorem inventory')
     mode.add_argument('--ports', action='store_true', help='run compiled proof migration controls')
-    mode.add_argument('--sweep', action='store_true', help='report all resident module outcomes')
+    mode.add_argument('--sweep', nargs='?', const=True, type=Path, metavar='NEW_DIRECTORY',
+                      help='report all resident outcomes; optionally publish matched inventories by module')
     args = cli.parse_args()
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         if args.port or args.ports or args.sweep:
