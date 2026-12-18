@@ -1,16 +1,16 @@
 # Read back only tar.form's deterministic format. Caller supplies its validated
 # [8800] descriptors at 1000000 (sorted form-linux-x86_64/ paths, disjoint
-# from scratch). Gzip at 16777216, length [8802]. Ignore table on failure.
-# [8803] = 1 publishes data pointers into the fresh tar at 25165824.
+# from scratch). Gzip at 15300000, length [8802]. Ignore table on failure.
+# [8803] = 1 publishes data pointers into the fresh tar at 23700000.
 registers p q x y z a b c d stop out limit item count name size field end value sum base
 
 [8803] = 0
 count = [8800]
 if count < 1 goto halt
 if count > 4096 goto halt
-if [8802] < 1559 goto halt
+if [8802] < 20 goto halt
 if [8802] > 8388608 goto halt
-p = 16777216
+p = 15300000
 stop = p + [8802] - 8
 if [p] != 31 goto halt
 if [p + 1] != 139 goto halt
@@ -93,49 +93,101 @@ x = x + 1
 if x < 256 goto remainder
 
 p = p + 10
-out = 25165824
+out = 23700000
 a = 255
 b = 255
 c = 255
 d = 255
-# Infer BFINAL and exact LEN from remaining wire length, not the header.
-block:
-if p + 5 >= stop goto halt
-q = p + 5 + 65535
-if q >= stop goto last
-if [p] != 0 goto halt
-goto lengths
-last:
-if [p] != 1 goto halt
-q = stop
-lengths:
-x = [p + 1]
-y = [p + 2]
-if x > 255 goto halt
-if y > 255 goto halt
-if [p + 3] != 255 - x goto halt
-if [p + 4] != 255 - y goto halt
-p = p + 5
-units:
-if y == 0 goto check_length
-x = x + 256
-y = y - 1
-goto units
-check_length:
-if p + x != q goto halt
+# Consume low bits first, accumulating each Huffman prefix MSB first.
+# field is the requested width (3 header, 7 prefix, 8/9 literal,
+# 5 distance). q holds the unread low-aligned portion of the byte.
+limit = 0
+sum = 0
+field = 3
+read_field:
+end = field
+value = 0
+read_bit:
+if limit != 0 goto available
+if p >= stop goto halt
+q = [p]
+if q > 255 goto halt
+p = p + 1
+limit = 8
+available:
+value = value + value
+if [15266600 + q] == 0 goto low
+value = value + 1
+low:
+q = [15266300 + q]
+limit = limit - 1
+end = end - 1
+if end != 0 goto read_bit
+if field == 7 goto prefix
+if field == 8 goto literal8
+if field == 9 goto literal9
+if field == 5 goto distance
+if value != 6 goto halt
+symbol:
+field = 7
+goto read_field
+prefix:
+if value == 0 goto finish
+if value > 8 goto longer
+if out == 23700000 goto halt
+if sum != 0 goto halt
+base = value + 2
+field = 5
+goto read_field
+longer:
+if value < 24 goto halt
+if value >= 96 goto wide
+field = 8
+end = 1
+goto read_bit
+wide:
+if value < 100 goto halt
+field = 9
+end = 2
+goto read_bit
+literal8:
+y = value - 48
+goto literal
+literal9:
+y = value - 256
+# sum counts trailing equal literals after a run start or full copy.
+# A short copy seals the run as if both residual literals were used.
+literal:
+base = 1
+if out == 23700000 goto fresh
+if [out - 1] != y goto fresh
+if sum >= 2 goto halt
+sum = sum + 1
+goto emit
+fresh:
+sum = 0
+goto emit
+distance:
+if value != 0 goto halt
+y = [out - 1]
+if base == 10 goto emit
+sum = 2
+emit:
+if out + base > 33530400 goto halt
 stream:
-y = [p]
-if y > 255 goto halt
 [out] = y
 x = [[15266000 + a] + y]
 a = [[15267000 + x] + b]
 b = [[15267300 + x] + c]
 c = [[15267600 + x] + d]
 d = [15267900 + x]
-p = p + 1
 out = out + 1
-if p < q goto stream
-if p < stop goto block
+base = base - 1
+if base != 0 goto stream
+goto symbol
+finish:
+if q != 0 goto halt
+if p != stop goto halt
 if [p] != 255 - a goto halt
 if [p + 1] != 255 - b goto halt
 if [p + 2] != 255 - c goto halt
@@ -145,7 +197,7 @@ if [p + 7] != 0 goto halt
 x = [p + 5]
 y = [p + 6]
 if x > 255 goto halt
-if y > 127 goto halt
+if y > 150 goto halt
 z = 8
 decode_size:
 x = x + x
@@ -157,11 +209,11 @@ high:
 y = y + y
 z = z - 1
 if z != 0 goto high
-if x + y != out - 25165824 goto halt
+if x + y != out - 23700000 goto halt
 
 # Every header starts on a record boundary. Reserve the two end records
 # before reading even the first name. Compare the full NUL-padded field.
-base = 25165824
+base = 23700000
 item = 1000000
 header:
 if base + 1536 > out goto halt
@@ -250,7 +302,7 @@ if [p] != 0 goto halt
 p = p + 1
 if p < base + 512 goto reserved
 
-# The wire bound already limits decoded bytes to less than 8 MiB.
+# Expansion is bounded independently of wire length.
 # size was decoded from eleven octal digits, so rounding cannot wrap.
 end = p + size
 if end + 1024 > out goto halt
