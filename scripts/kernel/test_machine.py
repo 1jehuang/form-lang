@@ -657,6 +657,43 @@ class FormKernel(unittest.TestCase):
                     self.assertEqual((result.returncode, result.stdout, result.stderr),
                                      (1, b'', b'form-kernel: invalid arguments or bindings (see --help)\n'))
 
+    def test_load_page_join(self):
+        image = bytearray((self.artifacts / 'Probe').read_bytes())
+        entry, headers = struct.unpack_from('<QQ', image, 24)
+        size, count = struct.unpack_from('<HH', image, 54)
+        ph = struct.Struct('<II6Q')
+        self.assertEqual(size, ph.size)
+        end = headers + count * size
+        loads = [p for p in range(headers, end, size) if ph.unpack_from(image, p)[0] == 1]
+        for pos in loads:
+            kind, flags, offset, addr, phys, filesz, memsz, align = ph.unpack_from(image, pos)
+            if flags == 5 and addr <= entry < addr + filesz - 1:
+                break
+        else:
+            self.fail('no splittable RX Probe entry')
+        self.assertEqual(addr // 4096, (addr + memsz - 1) // 4096)
+        # Shift later loads into the spare NOTE slot, preserving order and phnum.
+        spare = loads[-1] + size
+        self.assertLess(spare, end)
+        self.assertEqual(ph.unpack_from(image, spare)[0], 4)
+        tail = pos + size
+        image[tail + size:spare + size] = image[tail:spare]
+        cut = entry - addr + 1  # The second mapping must preserve the entry byte.
+        ph.pack_into(image, pos, kind, flags, offset, addr, phys, cut, cut, align)
+        ph.pack_into(image, tail, kind, 4, offset + cut, addr + cut, phys + cut,
+                     filesz - cut, memsz - cut, align)
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            path = Path(tmp) / 'split'
+            args = ('--file', '/probe', path, '--', '/probe')
+            path.write_bytes(image)
+            self.guest(*args, output=b'FORM PROBE PASS\n')
+            struct.pack_into('<I', image, tail + 4, 6)  # R to RW, only the page is WX.
+            path.write_bytes(image)
+            result = self.execute(self.artifacts / 'form-kernel', self.backend, '--report',
+                                  '--memory', '128', *args)
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (126, self.banner + b'Form Kernel: executable refused\n', b''))
+
     def test_rejections(self):
         probe = self.artifacts / 'Probe'
         image = bytearray(probe.read_bytes())
