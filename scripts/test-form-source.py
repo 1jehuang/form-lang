@@ -336,6 +336,31 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
     check(translated)
     # The wire contains no inferred types or verdicts, just the ordered
     # action count and pairs. A failed proof may not publish even a prefix.
+    shared = """def dup (A : Type) (f : A -> A -> A) (x : A) : A :=
+  let y := f x x; let y := f y x; f y y
+def scoped (A : Type) (x : A) : A -> A :=
+  let T := A; let y := x; fun (x : T) => y
+def shadow (A : Type) : A -> A := let y := A; fun (y : y) => y
+def typed (A : Type) (x : A) : A := let y := x; let y : A := y; y
+"""
+    inline = """def dup (A : Type) (f : A -> A -> A) (x : A) : A :=
+  f (f (f x x) x) (f (f x x) x)
+def scoped (A : Type) (x : A) : A -> A := fun (z : A) => x
+def shadow (A : Type) : A -> A := fun (y : A) => y
+def typed (A : Type) (x : A) : A := let y : A := x; y
+"""
+    assert native(inline, '--proof-frame') == native(shared, '--proof-frame')
+    bad = translated + '\ndef bad (A : Type) (x : A) (f : A -> A -> A) : A := '
+    # Each doubling is well typed, but the expanded tree exceeds the term budget.
+    huge = 'let y := x; ' + 'let y := f y y; ' * 32 + 'y'
+    native(bad + 'let y := y; y', '--proof-frame', error='unknown term name')
+    for body in ('let y := x; x',
+                 'let y := x; (fun (y : A) => y) x', huge):
+        native(bad + body, '--proof-frame', error='invalid term syntax')
+    native(bad + 'let y := A; y', '--proof-frame', error='bad failed type checking')
+    # Capturing x would incorrectly make this return a B.
+    native('def capture (A B : Type) (x : A) : B -> B := let y := x; fun (x : B) => y',
+           '--proof-frame', error='capture failed type checking')
     frame = native(translated, '--proof-frame')
     n, = struct.unpack_from('<Q', frame)
     assert n and len(frame) == 8 + 16*n and struct.unpack_from('<QQ', frame, -16) == (8, 0)
