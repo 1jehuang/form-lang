@@ -23,9 +23,10 @@ slot = base + slot
 return slot
 end
 
-proc signalState t
-local current p
-current = call taskSelf
+# The scheduler passes current=0 when all task banks are authoritative.
+# Never wake a saved sleeper by writing only the stale live register copy.
+proc signalState t current
+local p
 if t == current goto active
 p = t + 192
 return p
@@ -35,10 +36,18 @@ return p
 end
 
 proc signalAction g sig
-local current p offset
+local current action
 current = call taskSelf
+action = call signalDisposition g sig current
+return action
+end
+
+proc signalDisposition g sig current
+local p offset
+if current == 0 goto parked
 current = load64 current 16
 if current == g goto active
+parked:
 p = g + 2048
 goto index
 active:
@@ -67,6 +76,13 @@ end
 # Process-directed delivery chooses one unmasked live member if possible.
 # Here and for tgkill, all guest identities belong to the single guest uid.
 proc signalTarget pid tid sig
+local current target
+current = call taskSelf
+target = call signalSelect pid tid sig current
+return target
+end
+
+proc signalSelect pid tid sig current
 local i t g state id backup bit s mask
 backup = 0
 bit = sig - 1
@@ -91,7 +107,7 @@ process:
 if backup != 0 goto available
 backup = t
 available:
-s = call signalState t
+s = call signalState t current
 mask = load64 s
 mask = mask & bit
 if mask == 0 goto found
@@ -105,7 +121,25 @@ end
 
 # The last three words are siginfo fields, never user pointers to follow.
 proc signalSend t sig code detail sender
-local g action handler ignored s flags bit old mask ptr current state value
+local current rc
+current = call taskSelf
+rc = call signalQueue t sig code detail sender current
+return rc
+end
+
+# Called only between save and restore; SI_KERNEL, no user sender.
+proc signalAlarm g sig
+local pid t
+pid = load64 g 8
+t = call signalSelect pid 0 sig 0
+if t == 0 goto done
+call signalQueue t sig 128 0 0 0
+done:
+return 0
+end
+
+proc signalQueue t sig code detail sender current
+local g action handler ignored s flags bit old mask ptr state value
 if sig == 0 goto done
 g = load64 t 16
 if sig == 9 goto resume
@@ -113,10 +147,10 @@ if sig != 18 goto disposition
 resume:
 store64 g 0 Group_stopped
 disposition:
-action = call signalAction g sig
+action = call signalDisposition g sig current
 handler = load64 action
 ignored = call signalIgnored handler sig
-s = call signalState t
+s = call signalState t current
 bit = sig - 1
 bit = 1 << bit
 mask = load64 s
@@ -139,7 +173,6 @@ flags = flags | bit
 store64 s flags 8
 wake:
 if mask != 0 goto done
-current = call taskSelf
 if t == current goto done
 state = load64 t
 if state == 2 goto interrupt

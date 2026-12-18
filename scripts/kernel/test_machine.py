@@ -452,6 +452,8 @@ class FormKernel(unittest.TestCase):
                             ('ReserveProbe', 'RESERVE'),
                             ('StorageProbe', 'STORAGE'),
                             ('ClockProbe', 'CLOCK'),
+                            ('AlarmProbe', 'ALARM'),
+                            ('CpuTimerProbe', 'CPUTIMER'),
                             ('SessionProbe', 'SESSION'),
                             ('ByteLockProbe', 'LOCK'),
                             ('PacketProbe', 'PACKET'),
@@ -948,7 +950,19 @@ ROLLBACK;
             if ext.name.split('.')[0] in modules:
                 self.elf(ext)
         code = r"""
-import asyncio, json, pathlib, socket, sqlite3, subprocess, threading
+import asyncio, json, pathlib, signal, socket, sqlite3, subprocess, sys, threading
+# A caught, periodic signal must wake the only sleeping task. An armed
+# timer survives exec; use a separate process so this test can continue.
+alarms = []
+signal.signal(signal.SIGALRM, lambda sig, frame: alarms.append(sig))
+signal.setitimer(signal.ITIMER_REAL, 0.03, 0.03)
+while len(alarms) < 2:
+    signal.pause()
+signal.setitimer(signal.ITIMER_REAL, 0)
+assert all(sig == signal.SIGALRM for sig in alarms)
+subprocess.check_call([sys.executable, '-IBS', '-c',
+    'import os, signal, sys; signal.alarm(20); os.execv(sys.executable, '
+    '[sys.executable, "-IBS", "-c", "import signal; assert 0 < signal.alarm(0) <= 20"])'])
 p = pathlib.Path('/tmp/data')
 p.write_text(json.dumps(list(range(10))))
 x, y = socket.socketpair()

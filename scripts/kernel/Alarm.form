@@ -1,0 +1,197 @@
+import AlarmLaw
+
+system
+# One interval bank per thread group. Deadlines and periods are in us;
+# observe at PIT boundaries, not at syscall counts. Only userspace earns
+# samples in this profile, so ITIMER_PROF and ITIMER_VIRTUAL share a clock.
+const alarmMax 9223372036854775
+const alarmSecond 1000000
+const alarmTick 10000
+space alarmLast 8
+
+proc alarmReset g
+local p n
+p = g + Intervals_real
+n = Intervals_size - Intervals_real
+call kZero p n
+return 0
+end
+
+# A nonnegative timeval maps to a bounded duration. Reject malformed
+# fields even on a disarm. The sentinel is outside the saturated range.
+proc alarmParse p
+local s u
+s = load64 p
+u = load64 p 8
+if s > 0x7fffffffffffffff goto bad
+if u >= alarmSecond goto bad
+if s > 9223372036 goto cap
+s = s * alarmSecond
+s = s + u
+if s > alarmMax goto cap
+return s
+cap:
+return alarmMax
+bad:
+return 0xffffffffffffffff
+end
+
+proc alarmWrite p value
+local s u
+s = value / alarmSecond
+u = value % alarmSecond
+store64 p s
+store64 p u 8
+return 0
+end
+
+proc alarmCall frame
+local op which g now bank due left interval next period src out r sec part
+op = load64 frame Frame_rax
+which = load64 frame Frame_rdi
+which = which & 0xffffffff
+g = call taskSelf
+g = load64 g 16
+if op == 37 goto real
+r = call AlarmClock which
+if r == 0 goto invalid
+r = call CpuClock which
+if r == 0 goto real
+now = load64 g Group_ticks
+bank = g + Intervals_user
+if which == 1 goto snapshot
+bank = g + Intervals_prof
+goto snapshot
+real:
+now = call kTicks
+bank = g + Intervals_real
+snapshot:
+now = now * alarmTick
+due = load64 bank
+left = due - now
+interval = load64 bank 8
+if op == 37 goto alarm
+period = 0
+next = 0
+src = load64 frame Frame_rsi
+if op == 36 goto get
+if op != 38 goto invalid
+# Snapshot both fields before writing an aliased old-value buffer.
+if src == 0 goto prior
+r = call userOk src 32 0
+if r == 0 goto fault
+period = call alarmParse src
+if period > alarmMax goto invalid
+src = src + 16
+next = call alarmParse src
+if next > alarmMax goto invalid
+prior:
+out = load64 frame Frame_rdx
+if out == 0 goto arm
+goto write
+get:
+out = src
+write:
+r = call userOk out 32 1
+if r == 0 goto fault
+call alarmWrite out interval
+out = out + 16
+call alarmWrite out left
+if op == 36 goto done
+arm:
+if next != 0 goto relative
+if which != 0 goto publish
+period = 0
+goto publish
+relative:
+next = next + now
+if next <= alarmMax goto publish
+next = alarmMax
+publish:
+store64 bank next
+store64 bank period 8
+done:
+return 0
+alarm:
+# alarm() uses precisely the real timer. Round a positive remainder
+# to the nearest second, but never report zero for a pending alarm.
+next = which * alarmSecond
+if next == 0 goto replace
+next = next + now
+replace:
+store64 bank next
+store64 bank 0 8
+sec = left / alarmSecond
+part = left % alarmSecond
+if left == 0 goto previous
+if sec == 0 goto round
+if part < 500000 goto previous
+round:
+sec = sec + 1
+previous:
+sec = sec & 0xffffffff
+return sec
+fault:
+r = 0 -% 14
+return r
+invalid:
+r = 0 -% 22
+return r
+end
+
+# One notification covers all elapsed periods, including sub-tick
+# intervals. Preserve phase and never iterate once per missed period.
+proc alarmDue g bank now sig
+local due period delta
+due = load64 bank
+if due == 0 goto done
+if due > now goto done
+period = load64 bank 8
+if period == 0 goto disarm
+delta = now - due
+delta = delta % period
+delta = period - delta
+due = now + delta
+if due <= alarmMax goto update
+due = alarmMax
+goto update
+disarm:
+due = 0
+update:
+store64 bank due
+call signalAlarm g sig
+done:
+return 0
+end
+
+# The scheduler has saved the last running task. At most one scan per
+# observed tick, including ticks spent idle while every task is asleep.
+proc alarmPoll now
+local p last g state leader bank cpu i
+p = addr alarmLast
+last = load64 p
+if now == last goto done
+store64 p now
+now = now * alarmTick
+i = 0
+walk:
+g = call taskAt i
+state = load64 g
+if state == 0 goto advance
+if state == 4 goto advance
+leader = load64 g 16
+if g != leader goto advance
+bank = g + Intervals_real
+call alarmDue g bank now 14
+cpu = load64 g Group_ticks
+cpu = cpu * alarmTick
+bank = g + Intervals_user
+call alarmDue g bank cpu 26
+bank = g + Intervals_prof
+call alarmDue g bank cpu 27
+advance:
+i = i + 1
+if i < 64 goto walk
+done:
+return 0
+end
