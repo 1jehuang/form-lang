@@ -656,14 +656,14 @@ done:
 return 0
 end
 
-# Render a span using only previously installed abbreviations. In probe
-# mode count a name as at least two bytes (r1 .. r128) and stop once
-# the residual text after substituting children is at least 24 bytes.
+# Use only previously installed abbreviations. Mode 0 emits text; 1
+# tests whether at least 24 bytes remain after substituting children
+# (a name costs at least two bytes); 2 tallies actual alias uses.
 proc render p stop probe
 local link rep id a n c seen
 seen = 0
 loop:
-if probe == 0 goto next
+if probe != 1 goto next
 if seen >= 24 goto large
 next:
 if p == stop goto done
@@ -678,9 +678,15 @@ n = n - a
 p = p + n
 if p > stop goto bad
 seen = seen + 2
+if probe == 2 goto count
 if probe != 0 goto loop
 call appendByte 114
 call decimal id 1
+goto loop
+count:
+n = load64 rep PFSpan_refs
+n = n + 1
+store64 rep n PFSpan_refs
 goto loop
 literal:
 c = load8 p
@@ -699,11 +705,44 @@ return 0
 end
 
 string shareText "let r"
-# No generated binder, dependency or theorem name starts with r. Only
-# install a name after its value has been copied. Even a candidate inside
-# another shared subterm remains used in that outer abbreviation's value.
+# The raw counts can overstate sharing: a larger repeated term may
+# subsume all but one use of its children. Count uses in the selected
+# definitions and residual body. Candidates are child-first, so every
+# reference is to a row whose counter has already been reset.
+proc selectAliases group last
+local row lo hi n ok id
+id = 0
+row = group + PFSpan_size
+loop:
+if row == last goto body
+n = load64 row PFSpan_refs
+store64 row 0 PFSpan_refs
+if n < 2 goto next
+if id >= 128 goto next
+lo = load64 row PFSpan_lo
+hi = load64 row PFSpan_hi
+ok = call render lo hi 1
+if ok == 0 goto next
+call render lo hi 2
+id = id + 1
+store64 row id PFSpan_alias
+next:
+row = row + PFSpan_size
+goto loop
+body:
+lo = load64 group PFSpan_lo
+hi = load64 group PFSpan_hi
+call render lo hi 2
+return 0
+end
+
+# Inlining a one-use definition preserves the use counts of all its
+# operands. Avoid paying for the retired alias value in the parser.
+# Clear each provisional id before rendering its definition: child-first
+# order leaves only finalized children visible. No other generated name
+# starts with r.
 proc abbreviate group last
-local row lo hi n ok id p
+local row lo hi n id p
 row = group + PFSpan_size
 collect:
 if row == last goto begin
@@ -711,16 +750,16 @@ call record row group
 row = row + PFSpan_size
 goto collect
 begin:
+call selectAliases group last
 id = 0
 row = group + PFSpan_size
 loop:
 if row == last goto body
+store64 row 0 PFSpan_alias
 n = load64 row PFSpan_refs
 if n < 2 goto next
 lo = load64 row PFSpan_lo
 hi = load64 row PFSpan_hi
-ok = call render lo hi 1
-if ok == 0 goto next
 if id != 0 goto binding
 call appendByte 40
 binding:
@@ -733,7 +772,6 @@ call appendByte 61
 call render lo hi 0
 call appendByte 59
 store64 row id PFSpan_alias
-if id >= 128 goto body
 next:
 row = row + PFSpan_size
 goto loop
