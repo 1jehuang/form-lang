@@ -191,6 +191,29 @@ Use `"$pin"` alone to omit that comparison. This modifier requires a matching
 `implements` profile and closure hashes throughout. It rejects plain systems,
 non-systems and incompatible flags. Hashes bind bytes, not behavior.
 
+**Complete profiles (0.2.0).** Use `architecture 1` for partial projects
+like the examples here. With `architecture 2`, the following admission rules
+apply to the entire profile, even modules unused by the root being checked:
+
+* Give every module a closure hash, never `-`.
+* Give every `proc` both `DIRECT/TOTAL` masks and a model: `flow` for an
+  ordinary procedure or `result` for a reflected `word`.
+* Never mix `trust` and `proc` in one module, in either order. A module with
+  trusted entries must still require at least one `law`. Its raw primitives
+  carry all five effects. A law about layout does not verify their code.
+
+The production [builder](../scripts/kernel/Build.form) uses the form
+`--architecture '2:SHA256 Entry Supervisor ...'`. Replace `SHA256` with the
+64 lowercase hex digits of the profile digest and the stem list with the
+complete ordered inventory, or omit the list for a version and digest check
+alone. The literal `2:` requires v2 even if someone changes the header to
+v1 and recomputes the digest. An unprefixed digest still supports v1.
+
+The [kernel profile](../scripts/kernel/Architecture.form) spans 41 modules.
+[Entry](../scripts/kernel/Entry.form) isolates 26 raw interfaces. Of 270
+procedures, 249 are handwritten and 11 generated (ten policy procedures and
+Gate). There are 260 flows with 246 cuts and ten reflected word results.
+
 **What `ArchProc_NAME` proves.** For any state model and five step relations,
 if each permitted relation preserves an invariant (`ArchSafe`), every finite
 trace of the procedure's classified effects (`ArchTrace`) preserves it from
@@ -277,6 +300,15 @@ for every predicate on `ArchSig_SUFFIX`, the full function type over arbitrary
 handlers. The checker compares the independent plan with the reflected
 procedure segment without a user proof or new axiom. This does not establish
 handler semantics, loop termination or machine behavior.
+
+For example, [Supervisor](../scripts/kernel/Supervisor.form) gives `kPuts`
+a direct read mask but a total mask of `rwadm` because it calls `putByte`.
+The profile record `cut kPuts again Plan_kPuts_again p` makes `p` the input
+to one loop step. The plan reads a byte, returns zero on a zero byte, and
+otherwise calls `putByte` before passing `p + 1` to the next step. The proof
+compares these handler applications, not their implementations. It does not
+show that `p` is readable, that a zero byte exists, that `putByte` emits
+anything, or that the emitted instructions implement the plan.
 
 **Proving a word's result.** Every reflected `word` in the root or its imports
 needs both a pure `proc` entry and a `result` entry in the root's module.
