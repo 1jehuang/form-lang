@@ -1,0 +1,114 @@
+import Words
+
+# flow memInit Plan_memInit memState
+# flow memRound Plan_memRound
+# flow memBreak Plan_memBreak memState
+# flow memPlace Plan_memPlace memState
+# cut memPlace scan Plan_memPlace_scan a n last budget
+
+# Floor and exact break coincide initially. Placement starts independently.
+def Plan_memInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (state initial : V) : R :=
+  store state (lit 0x0) initial
+    (store state (lit 0x8) initial
+      (store state (lit 0x10) (lit 0x400000000000) (ret (lit 0x1))))
+
+def Plan_memRound (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (n : V) : R :=
+  ret (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000))
+
+# Page changes are bounded in either direction. Commit the exact byte
+# address only on success, including moves within the same rounded page.
+def Plan_memBreak (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (roundUp : V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (release : V -> V -> (V -> R) -> R)
+    (state target : V) : R :=
+  read64 state (lit 0x0) (fun (floor : V) =>
+  read64 state (lit 0x8) (fun (old : V) =>
+    let deny := ret old;
+    let commit := store state (lit 0x8) target (ret target);
+    let finish := fun (ok : V) => eq ok (lit 0x0) deny commit;
+    let limit := lit 0x40000000;
+    lt floor (lit 0x400000) deny
+      (lt target floor deny
+        (lt target (lit 0x100000000)
+          (roundUp old (fun (a : V) => roundUp target (fun (b : V) =>
+            eq a b commit
+              (lt b a
+                (lt limit (sat a b) deny (release b (sat a b) finish))
+                (lt limit (sat b a) deny (demand a (sat b a) (lit 0x3) (lit 0x0) finish))))))
+          deny))))
+
+# Only a valid, vacant hint bypasses the cursor read.
+def Plan_memPlace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (state hint n : V) : R :=
+  let last := sat (lit 0x800000000000) n;
+  let a := band hint (lit 0xfffffffffffff000);
+  let fallback := read64 state (lit 0x10) (fun (cursor : V) =>
+    jscan cursor n last (plus n (lit 0x10000000)));
+  lt a (lit 0x400000) fallback
+    (lt last a fallback (used a n (fun (busy : V) => eq busy (lit 0x0) (ret a) fallback)))
+
+# Each occupied window costs its full width, not just one page.
+def Plan_memPlace_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (state a n last budget : V) : R :=
+  lt budget n (ret (lit 0x0))
+    (lt last a (ret (lit 0x0))
+      (used a n (fun (busy : V) => eq busy (lit 0x0) (ret a)
+        (jscan (plus a n) n last (sat budget n)))))
+
+# A short budget denies even a vacant window. No assumption on the
+# occupancy probe or the next iteration is required.
+def HeapBudgetDenied : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (state a n last budget : V)
+    (short : forall (Q : R -> Prop) (yes no : R), Q yes -> Q (lt budget n yes no))
+    (P : R -> Prop) (zero : P (ret (lit 0x0))),
+  P (Plan_memPlace_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store
+    used jscan state a n last budget)
+
+theorem heapBudgetDenied : HeapBudgetDenied := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (state a n last budget : V)
+    (short : forall (Q : R -> Prop) (yes no : R), Q yes -> Q (lt budget n yes no))
+    (P : R -> Prop) (zero : P (ret (lit 0x0))) =>
+  short P (ret (lit 0x0))
+    (lt last a (ret (lit 0x0))
+      (used a n (fun (busy : V) => eq busy (lit 0x0) (ret a)
+        (jscan (plus a n) n last (sat budget n))))) zero
