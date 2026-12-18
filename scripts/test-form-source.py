@@ -815,6 +815,51 @@ inductive Trail : Count -> Prop where
         assembly = native('\n'.join(lines) + '\nreturn 0\nend\n', '--assembly')
         assert f'pushq %rbp\nmovq %rsp,%rbp\nsubq ${size:3},%rsp\n'.encode() in assembly, assembly
 
+    # Pin both components independently of Value and the classifier.
+    gate = 'dispatch Gate where here : 0 39; fsMeta : 2 3 6; last : 511\n'
+    other = 'dispatch B where x : 0\n'
+    (tmp/'Gate.form').write_text(gate)
+    (tmp/'Other.form').write_text(other)
+    pins = ('import Gate\n'
+            'theorem zero : Gate_At Gate_K0 0 Gate_here := Gate_Here Gate_K0\n'
+            'theorem middle : Gate_At Gate_K3 3 Gate_fsMeta := Gate_Here Gate_K3\n'
+            'theorem top : Gate_At Gate_K511 511 Gate_last := Gate_Here Gate_K511\n')
+    miss = ('import Other\ndef hole : B_Key := B_Pack' + ' B_Hi' * 9 + '\n'
+            'theorem absent : B_At hole 511 B_Miss := B_Here hole\n')
+    # Each table contributes 13 fixed declarations plus labels and occupied keys.
+    check(pins + other, imported=22 + 15)
+    check(miss + gate, imported=15 + 22)
+    for text, correct, wrong, name in ((pins, '0 Gate_here', '1 Gate_here', 'zero'),
+                                       (pins, '511 Gate_last', '511 Gate_here', 'top'),
+                                       (miss, '511 B_Miss', '511 B_x', 'absent')):
+        native(text.replace(correct, wrong), '--proof-frame', error=name + ' failed type checking')
+    native(miss + 'def missing : B_Key := B_K511', '--proof-frame', error='unknown term name')
+
+    groups = '; '.join(f'g{i} : {i}' for i in range(40))
+    full = f'dispatch Full where {groups}\n'
+    (tmp/'Full.form').write_text(full)
+    native('import Full\ntheorem last : Full_At Full_K39 39 Full_g39 := Full_Here Full_K39',
+           '--proof-frame')
+    native(f'dispatch G{"a" * 23} where x{"A" * 23} : 0\n', '--proof-frame')
+    invalid = ['Gate when a : 1', 'Gate extra where a : 1', 'where a : 1']
+    invalid += [f'{name} where a : 1' for name in ('gate', '1G', 'G_x', 'Gé', 'G' * 25)]
+    invalid += ['Gate where ' + body for body in (
+        '', 'a 1', ': 1', 'a :', 'a : 1;', 'a : ; b : 2', 'a : 1;; b : 2',
+        'a : 1; a : 2', 'a : 1 1', 'a : 2 1', 'a : 1 3; b : 2 3 4', groups + '; more : 40',
+        'A : 1', '1a : 1', 'a_b : 1', 'aé : 1', 'a' * 25 + ' : 1')]
+    invalid += ['Gate where a : ' + key for key in (
+        '00', '01', '-1', '+1', '0x1', '1x', '512', '18446744073709551616')]
+    for bad in invalid:
+        native('dispatch ' + bad + '\n', '--proof-frame', error='invalid or excessive dispatch declaration')
+
+    # Inspect emission only, without running generated code.
+    asm = native('import Full\nsystem\nproc route n\nlocal v\nv = call Full n\nreturn v\nend\n',
+                 '--assembly')
+    table = bytes(range(49, 89)) + b'0' * 472
+    assert b'Full_Table:\n.asciz "' + table + b'"' in asm
+    assert b'movq $512,%rcx\ncmpq %rcx,%rax\njae ' in asm and b'call fk_1_Full\n' in asm
+    print('PASS: dispatch declaration bounds, reflected keys and misses, guarded table emission')
+
     # Finite policies: one ordered key set produces a checked eliminator,
     # typed membership evidence and a range-guarded executable predicate.
     pol = 'policy Modes where 0; 3; 63\n'
