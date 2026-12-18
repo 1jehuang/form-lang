@@ -7,14 +7,19 @@ import random
 import resource
 import signal
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from kpacket.objects import checked_packet
+
 PAGE = 4096
 MAX = 2**64 - 1
 FORWARD = ('forward_packet', 2*PAGE-1501, 4*PAGE-1503, 1500)
 REVERSE = ('reverse_packet', 4*PAGE-257, 2*PAGE-257, 257)
+ROUTES = (FORWARD, REVERSE, ('small_src', *FORWARD[1:3], 13), ('small_dst', *FORWARD[1:3], 19))
 
 
 def build(d, gp):
@@ -29,11 +34,21 @@ def build(d, gp):
         for entry in (lib / folder).iterdir():
             if entry.name != 'Sys' and not entry.name.startswith('KPacket.'):
                 (d / folder / entry.name).symlink_to(entry)
+    reference = d / 'reference'
+    reference.mkdir()
     for opts in (['-o', out, 'FormLang/Sys/KPacket.lean'],
-                 ['--run', 'scripts/kpacket/emit.lean', d, str(gp)]):
+                 ['--run', 'scripts/kpacket/emit.lean', reference, str(gp)]):
         subprocess.run(['lean', *opts], cwd=ROOT, env=env, check=True)
+    objects = []
+    for route in ROUTES:
+        checked_packet(d, *route, base=gp)
+        objects.append(d / f'{route[0]}.o')
+    # Only these deliberate ISA mutations bypass the Form compiler.
+    mutants = ('ignore_send', 'ignore_receive', 'ignore_truncation',
+               'wrong_owner', 'short_copy', 'stray_read')
+    objects.extend(reference / f'{name}.o' for name in mutants)
     subprocess.run(['cc', '-shared', '-Wl,-z,noexecstack', '-o', 'packet.so',
-                    *sorted(d.glob('*.o'))], cwd=d, env=env, check=True)
+                    *objects], cwd=d, env=env, check=True)
     return C.CDLL(str(d / 'packet.so'))
 
 
@@ -62,8 +77,7 @@ def test(lib, arena):
             raise AssertionError((sym, mutant, args, ret, got))
 
     cases = 0
-    for route in (FORWARD, REVERSE, ('small_src', *FORWARD[1:3], 13),
-                  ('small_dst', *FORWARD[1:3], 19)):
+    for route in ROUTES:
         for n in [*range(route[3]+2), 4096, 2**63, MAX-1, MAX]:
             for args in ((n,n,n,n), (n,n,MAX,MAX), (n,n,max(0,n-1),MAX),
                          (n,n,MAX,max(0,n-1)), (n,(n+1)&MAX,MAX,MAX),
