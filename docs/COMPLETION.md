@@ -71,6 +71,12 @@ lower bound, exhibit an attaining design or report the gap.
 ## M2: Bootable kernel
 
 [Boot and memory checks](M2-CACHE.md) target components of the [two-tier contract](THEOREM.md).
+The [Linux application supervisor](RESIDENT.md#linux-applications) boots and
+runs [workstation applications](RESIDENT.md#what-runs-and-what-is-checked)
+and [matched benchmarks](RESIDENT.md#compare-this-workload). This is execution
+evidence, not an extension of the fixed resident witness to arbitrary programs.
+Neither the single-vCPU model proofs nor these tests discharge the whole-machine
+requirements below.
 
 - [ ] M2.1 Verify deployed ELF loading, relocation, fetch and decode.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.

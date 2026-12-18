@@ -9,7 +9,7 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Design goals](https://jcode.sh/form-lang)
+[Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](docs/RESIDENT.md#linux-applications) · [Design goals](https://jcode.sh/form-lang)
 
 </div>
 
@@ -99,6 +99,18 @@ The [caller proof](FormLang/SnapshotCaller.form) treats the original four instru
 ./form --check FormLang/SnapshotBound.form
 ./form --check FormLang/SnapshotClients.form
 ```
+
+## Run Linux programs in Form Kernel
+
+[Form Kernel](docs/RESIDENT.md#linux-applications) runs unmodified x86-64 Linux programs in a disposable VM. Build it from Form with GNU binutils on Linux, using KVM or QEMU TCG. No Lean installation is needed.
+
+```sh
+scripts/kernel/build.sh form-kernel
+.lake/serverless/form-kernel -- /usr/bin/echo hello
+.lake/serverless/form-kernel --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
+```
+
+The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. The ABI is partial and this is not a production isolation boundary.
 
 ## Self-hosting
 

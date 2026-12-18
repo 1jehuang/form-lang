@@ -1,15 +1,154 @@
 # Form Kernel
 
+## Linux applications
+
+Form Kernel boots an x86-64 supervisor written in Form and runs a Linux
+ELF at user privilege in a fresh single-vCPU VM. **Development use with
+trusted programs and public inputs only.** It implements a subset of the
+Linux ABI. It is not a Linux distribution, a hardened sandbox or the
+[Form proof checker](FORM-KERNEL.md). The [fixed resident service](#fixed-resident-service)
+later on this page has a different image and evidence.
+
+From a trusted Linux x86-64 checkout, use Bash, GNU binutils, coreutils
+and awk. You need procfs, pidfds, an executable workspace and either
+`/dev/kvm` or `/usr/bin/qemu-system-x86_64` with TCG. The application
+build and launcher need **neither Lean nor Python**:
+
+```sh
+scripts/kernel/build.sh form-kernel
+k=.lake/serverless/form-kernel
+"$k" -- /usr/bin/echo 'Hello from Form Kernel'
+printf 'input\n' | "$k" --stdin -- /usr/bin/cat
+"$k" --tcg --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
+```
+
+The last command checks all four declarations in `image.form` inside the
+VM. Omit `--tcg` to use direct KVM when available. Explicit `--kvm` requires
+KVM; a failed job is not retried on a different backend. Keep the launcher
+and its sibling `form-kernel.elf` together. The [build](../scripts/kernel/build.sh)
+runs the [Form builder](../scripts/kernel/Build.form), checks the Multiboot
+entry, bounds and load permissions and supplies one supervisor to both backends.
+
+### Supplying a job
+
+Use `"$k" --help` for the option list. After `--` give an absolute guest path
+and its arguments, not a shell command. The guest does not inherit your home,
+cwd or host environment. Host paths, ancestors and library directories must
+be trusted and stable through packing. Bind only public fixtures: a binding
+is permission to read its bytes.
+
+* The main program defaults to `--elf /guest/exe /guest/exe` unless explicitly
+  bound. `--elf GUEST HOST` discovers the interpreter and transitive
+  `DT_NEEDED` libraries. The real loader runs in the guest.
+  [Bind](../scripts/kernel/Bind.form) searches explicit `--dir GUEST HOST`
+  prefixes and conventional x86-64 library directories. These are **search
+  prefixes**, not mounts. Do not assume rpath resolution or automatic
+  discovery of plugins, subprocesses, scripts or data.
+* `--file GUEST HOST` binds a regular file as-is, including static binaries
+  or scripts. Bind interpreters separately. `--tree /guest /host` snapshots
+  a nonempty project recursively as raw files in byte order. Use absolute
+  non-root paths. [Tree](../scripts/kernel/Tree.form) refuses hidden entries,
+  symlinks at or below the root, special files, duplicate destinations and
+  more than 32 directory levels. Empty directories aren't materialized.
+  Input files are read-only. Create outputs in guest scratch and return them
+  on stdout; there is no host writeback.
+* `--env NAME=value` adds or replaces a variable. Defaults: `PATH=/usr/bin:/bin`,
+  `LANG=C` and `HOME=/tmp`. Up to 1,024 arguments and 1,024 environment
+  strings share 128 KiB including terminators. Up to 8,192 files and optional
+  stdin must fit the 1 GiB archive and guest RAM.
+* Stdin defaults to EOF. `--stdin` collects up to 16 MiB **before boot**;
+  it isn't an interactive terminal. By default binary stdout and stderr are
+  separate and the launcher returns the guest exit status. `--report` merges
+  both with boot diagnostics on stdout; `--trace` adds syscall tracing.
+  Neither is suitable for extracting binaries. Status 124 can mean timeout
+  and 126 infrastructure or load failure; programs can also return either.
+
+| Option | Default | Accepted range and scope |
+| --- | ---: | --- |
+| `--memory` | 2048 | 128–3072 MiB |
+| `--ticks` | 3000 | 1–360000 guest PIT ticks, nominally 100 Hz |
+| `--wall-ms` | 60000 | 1–3600000 ms, host watchdog from binding resolution through exit |
+| `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
+
+### What runs and what is checked
+
+[Entry](../scripts/kernel/Entry.form) sets up paging, interrupts and the
+privilege transition. [Linux](../scripts/kernel/Linux.form) routes 151 x86-64
+syscall numbers; this counts **routes**, not complete semantics for every flag.
+Unknown numbers return `ENOSYS`. The guest implements processes, threads,
+pipes, signals, poll/epoll, futexes, private mappings, a temporary filesystem,
+local sockets and IPv4 loopback. It has 64 task slots, 256 descriptors per
+table and a 64 MiB writable-file limit. CPU timers sample user execution,
+so profiling and virtual timers use the same clock. There is no external
+network or host disk access. Mappings that request write and execute
+permission together are refused.
+The tested Node workload uses `--jitless`; normal V8 JIT and OpenJDK 21
+startup did not work here.
+
+The [application tests](../scripts/kernel/test_machine.py) use installed
+Linux programs, not substitutes in the dispatcher. After building:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormKernel)
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormDirect test_machine.FormApplications)
+```
+
+The first suite uses TCG; the second requires KVM. The workstation cases
+also assume local Arch toolchains, library paths and installed Jcode. They
+cover Git, Make, GCC, a parallel Ninja/C++ build, offline Cargo/rustc, CPython
+subprocesses, timers and sockets, SQLite transactions across processes, and
+Node loopback. One case rebuilds the compiler twice, then the builder and
+supervisor inside the VM, and compares the returned artifacts byte-for-byte.
+Jcode imports/exports disposable memories and runs a real shell tool to
+compile, link and execute a Form program. The [two-turn provider](../scripts/kernel/ToolService.form)
+is a deterministic loopback fixture, **not** model inference or a remote API.
+
+Checked interfaces include [page policy](../scripts/kernel/Permissions.form),
+[PTE bit ranges](../scripts/kernel/Pte.form), [deferred fills](../scripts/kernel/Deferred.form),
+[accounting](../scripts/kernel/Charges.form), [interval timers](../scripts/kernel/AlarmLaw.form)
+and [output ordering](../scripts/kernel/BurstLaw.form). Policy and layout
+sources produce proof definitions alongside executable constants or membership
+procedures. These are theorems of the stated models, assuming such things as
+faithful copies, fresh zeroing and serialized non-wrapping updates. They do
+**not** prove x86 lowering, hardware behavior, all traps, Linux equivalence or
+machine-level isolation. The release gates remain open.
+
+### Compare this workload
+
+```sh
+taskset -c 3 python3 -B scripts/kernel/test_machine.py --benchmark 24
+```
+
+Choose an available CPU on other machines. The harness records affinity,
+kernel version, hashes and quartiles. It alternates Linux and direct KVM,
+checks exact program output and times the same tools and source. One run
+at `de2e14ac` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
+`7.3.6-arch1-2`, logical CPU 3:
+
+| Median | Linux | Form Kernel (KVM) |
+| --- | ---: | ---: |
+| Counter loop, TSC ticks/iteration | 6.85 | 6.89 |
+| Integer mix, TSC ticks/iteration | 6.59 | 6.60 |
+| `getpid` loop, TSC ticks/iteration | 351.77 | 157.97 |
+| Warm Make → Form → as → ld → run, million TSC ticks | 30.16 | 16.74 |
+| Eight builds including launch and teardown, ms | 61.89 | 56.22 |
+
+24 launch pairs, 216 timed loop blocks and 168 timed builds per side. Wall
+time includes the warmup build. Linux uses the host filesystem; the VM uses
+disposable RAM files and a narrower ABI. This does not equate durability or
+establish a universal speedup. TSC ticks are not core cycles. Remeasure your
+actual workload rather than extrapolating.
+
+## Fixed resident service
+
 **Development with public test inputs only.** One fixed x86-64 guest takes
 new batches after boot. Up to 16 logical accounts share one CPU and a reused
 CPL3 worker arena. The workload is a bounded byte accumulator, not arbitrary
 native code or a POSIX host. The [paired service](SERVERLESS.md) instead
 preloads two jobs. Neither guest authenticates clients or persists balances.
 
-Form Kernel is the resident OS, distinct from the [Form proof checker](FORM-KERNEL.md).
-The `resident` commands and formats keep their names. Running Linux-compatible
-native serverless programs is a goal for Form and Form Kernel. Performance
-remains to be measured on matched workloads and [specific hardware](INTEL-SDM-COVERAGE.md#machine-targets).
+The following `resident` commands, protocol, proofs and ELF witness apply
+only to this fixed service, not to the Linux application supervisor above.
 
 ## Reproduce
 
