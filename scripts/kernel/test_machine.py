@@ -776,6 +776,44 @@ class FormApplications(unittest.TestCase):
         self.cwd = Path(tmp.name)
         self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
+    def test_pages_requires_publish_result(self):
+        for source in Path(__file__).resolve().parent.glob('*.form'):
+            shutil.copyfile(source, self.cwd / source.name)
+        frame = self.cwd / 'frame'
+
+        def check():
+            return subprocess.run([machine.ROOT / 'form', '--proof-frame', 'Pages.form', frame],
+                                  cwd=self.cwd, capture_output=True, timeout=30)
+
+        valid = check()
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        good = frame.read_bytes()
+        self.assertTrue(good)
+
+        results = self.cwd / 'LeafResults.form'
+        theorem = (b'theorem Result_pgPublish (phys perms prior : W64) : '
+                   b'WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl')
+        raw = results.read_bytes()
+        self.assertEqual(raw.count(theorem), 1)
+        results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
+
+        # Re-pin only the snapshot so the generated result obligation decides admission.
+        stale = check()
+        self.assertEqual(stale.returncode, 1)
+        digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
+                              stale.stderr)
+        self.assertIsNotNone(digest, stale.stderr)
+        self.assertEqual(frame.read_bytes(), good)
+        profile = self.cwd / 'Architecture.form'
+        updated, count = re.subn(rb'(?m)^module Pages [0-9a-f]{64}$', b'module Pages ' + digest[1],
+                                 profile.read_bytes())
+        self.assertEqual(count, 1)
+        profile.write_bytes(updated)
+        rejected = check()
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertEqual(rejected.stderr, b'declaration ArchResult_pgPublish failed type checking\n')
+        self.assertEqual(frame.read_bytes(), good)
+
     def test_host_builder_requires_architecture(self):
         marker = b'system implements Architecture\n'
         cases = [
