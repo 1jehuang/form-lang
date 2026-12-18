@@ -92,6 +92,38 @@ a procedure. Every path from entry to a local read must assign it first:
 `if p == 0 goto done` before the load and `done:` before the return would
 fail. So would replacing the load with `x = x + 1`. Arguments start assigned.
 
+## Packed fields in a word
+
+Save this as `Entry.form`:
+
+```text
+bitlayout Entry where live : 1; mode : 3; frame : 60
+```
+
+Fields pack from bit zero upward without padding or an `at` origin.
+Use positive decimal widths without leading zeros, totaling at most 64 bits.
+Reserve `size` and keep generated names distinct: `mode` and `mode_mask`
+cannot both be fields. The checked numeral terms double as system constants:
+`Entry_mode` is the starting bit (1), `Entry_mode_width` is the bit count
+(3), and `Entry_size` is the total (64). Each field also gets a **system-only**
+64-bit mask. Try `./form --assembly Read.form Read.s` with this sibling:
+
+```text
+import Entry
+system
+proc modeBits word
+local x
+x = word & Entry_mode_mask
+return x
+end
+```
+
+The mask is `0x000000000000000e`. This returns bits 1–3 in place, not a
+number in 0–7. Load the containing word using a byte `layout` first if
+needed. Bit positions carry no load/store width check. A proof about the
+reflected intervals can establish disjointness, but does not itself verify
+mask emission, the procedure, or a device's interpretation of those bits.
+
 ## Four-lane integer SIMD
 
 Declare vectors just after registers. Each operation acts on four unsigned
@@ -345,6 +377,34 @@ occurrences must head a fully applied domain, never hide inside an index.
 Later types and indices cannot use recursive evidence. To consume `r : Reach P`,
 apply `r` to a proposition-valued motive and one handler per case in order.
 The `bind` handler receives the induction hypothesis instead of `x`.
+
+For a reachability proof, name the invariant over the state indices.
+Here the initial case supplies the invariant and the step preserves it
+unchanged. These two proofs use the same fold:
+
+```text
+def Holds (S : State) : Prop := S
+theorem safe (S : State) (r : Reach S) : Holds S := by
+  induction r using Reach Holds with
+  | pure P x => x
+  | bind P ih => ih
+theorem folded (S : State) (r : Reach S) : Holds S :=
+  r Holds (fun (P : State) (x : P) => x) (fun (P : State) (ih : Holds P) => ih)
+```
+
+Use `induction h using F M with` as the entire outer `by` script. Give an
+explicit theorem parameter `h` annotated directly with the previously
+declared indexed proposition `F` applied to its indices, and a single name
+`M` for the motive. Give every short constructor name once in declaration
+order, then one name per expanded binder and `=>` followed by a proof term,
+not a tactic script. Keep ordinary binder names exactly as declared. Each
+recursive argument becomes a hypothesis of `M` at that argument's indices,
+not the original evidence. Keep its name or choose a fresh one absent from
+the family declaration and theorem parameters. Avoid repeated names within
+a case, shadowing the motive, or hiding globals used by the family.
+
+Use the manual fold for a computed scrutinee or an inline motive. Neither
+form proves that actual machine transitions follow the modeled constructors.
 
 Constructor domains and results accept decimal index atoms from 0 through
 65535. They still need the right type. Here `Steps_start` alone cannot
