@@ -818,6 +818,39 @@ def publication_control(work, accepted):
     raise AssertionError('published a partial collection')
 
 
+def inventory_size(env, modules, accepted):
+    # Count independently of extraction, including modules that fail partway
+    # through. An accepted prefix must never be advertised as a complete port.
+    run = subprocess.run(['lean', '--run', 'scripts/PortInventory.lean', *modules],
+                         cwd=native.ROOT, env=env, check=True, text=True,
+                         stdout=subprocess.PIPE, timeout=120)
+    rows = [line.split() for line in run.stdout.splitlines()]
+    if [name for name, _ in rows] != modules:
+        raise ValueError('different compiled module inventory')
+    total = 0
+    for name, number in rows:
+        count = int(number)
+        if name in accepted and accepted[name][0] != count:
+            raise ValueError(f'incomplete theorem inventory: {name}')
+        total += count
+    return total
+
+
+def inventory_control(env, accepted):
+    # A consistent extractor and matcher could both omit the same theorem.
+    name = 'FormLang.Sys.KImage'
+    count, params = accepted[name]
+    if count <= 1:
+        raise AssertionError('expected multiple image theorems')
+    try:
+        inventory_size(env, [name], {name: (count - 1, params)})
+    except ValueError as ex:
+        if str(ex) == f'incomplete theorem inventory: {name}':
+            return
+        raise
+    raise AssertionError('accepted truncated image inventory')
+
+
 def ports(work, args):
     survey = args.sweep or args.sweep_sys
     sweep = bool(survey)
@@ -847,10 +880,13 @@ def ports(work, args):
 
     def replay(start):
         batch = modules[start:start+batch_size]
-        return start, batch, migrate(work, env, batch, sweep)
+        good, errors = migrate(work, env, batch, sweep)
+        return start, batch, good, errors, inventory_size(env, batch, good)
 
     starts = range(0, len(modules), batch_size)
-    for start, batch, (good, errors) in ordered_jobs(replay, starts, 3 if args.sweep else 1):
+    entries = 0
+    for start, batch, good, errors, count in ordered_jobs(replay, starts, 3 if args.sweep else 1):
+        entries += count
         if not sweep and errors:
             raise ValueError(errors)
         accepted.update(good)
@@ -863,14 +899,17 @@ def ports(work, args):
                     print('match', name, *good[name])
             print(f'Processed {start+len(batch)}/{len(modules)}', flush=True)
     if sweep:
+        print(f'Theorem entries in complete inventories: {sum(x for x, _ in accepted.values())}/{entries}')
         print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
     if destination is not None:
         publish_sources(work, destination, accepted, tree=sweep)
     elif not sweep:
+        inventory_control(env, accepted)
         publication_control(work, accepted)
         migration_controls(work, env)
-        print('PASS: single and batch publication, bundle and frame boundaries, interfaces, wrong index, '
-              'missing successor, shifted offset, wrong minor, shared address, shared premise, wrong fetch base and changed proofs')
+        print('PASS: complete inventories, single and batch publication, bundle and frame boundaries, '
+              'interfaces, wrong index, missing successor, shifted offset, wrong minor, shared address, '
+              'shared premise, wrong fetch base and changed proofs')
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
           f'{sum(x for x, _ in accepted.values())} theorems, '
           f'{sum(y for _, y in accepted.values())} typed parameters')

@@ -108,7 +108,12 @@ done
 
 A survey can take tens of minutes. Its exit status says whether it
 finished, **not** that every module passed. Check the `match` and `reject`
-lines. Resident modules run in up to three concurrent batches of 128. Sys
+lines. [An independent count](../scripts/PortInventory.lean) reads each
+compiled module table, including the ones that failed extraction. A mismatch
+with a successful port blocks publication. The survey reports the matched
+theorem entries over this full denominator.
+
+Resident modules run in up to three concurrent batches of 128. Sys
 uses sequential batches of 24 to bound memory. Reports stay in Git path
 order. Each matched inventory gets its own directory named after
 the full module. A failed module contributes **nothing**, even if its first
