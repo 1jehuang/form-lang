@@ -1,4 +1,5 @@
 """Exercise the .form proof path via the real compiler, checker and publication."""
+from hashlib import sha256
 import os
 from pathlib import Path
 import struct
@@ -12,7 +13,106 @@ def declarations(text):
     return sum(line.lstrip().startswith(('theorem ', 'def ')) for line in text.splitlines())
 
 
+def architecture_cases(tmp):
+    model, out = tmp/'Model.form', tmp/'artifact'
+    header = 'system implements Model\n'
+    start = 'architecture 1\nmodule A -\n'
+
+    def digest(text):
+        return sha256(text.encode()).hexdigest()
+
+    def case(text, profile, mode='--assembly', *, name='A', pin=None, reject=False):
+        source = tmp/f'{name}.form'
+        source.write_bytes(text.encode())
+        model.write_bytes(profile.encode())
+        out.write_bytes(b'prior')
+        args = [ROOT/'form', mode]
+        if pin is not None:
+            args.extend(['--architecture', pin])
+        args.append(source)
+        if mode != '--check':
+            args.append(out)
+        result = subprocess.run(args, capture_output=True, timeout=45)
+        data = out.read_bytes()
+        if reject:
+            assert result.returncode == 1 and data == b'prior', (text, profile, result)
+            if isinstance(reject, bytes):
+                assert reject in result.stderr, result
+        else:
+            assert result.returncode == 0, (text, profile, result)
+            if mode != '--check':
+                assert data not in (b'', b'prior'), result
+            return data
+
+    # Each statement must fit its own bit and fail without it in the checker.
+    for statement, mask in [('z = load8 x', 'r----'), ('store64 x z', '-w---'),
+                            ('z = addr cell', '--a--'), ('z = x / 2', '---d-'),
+                            ('z = x % 2', '---d-')]:
+        body = header + f'space cell 8\nproc leaf x\nlocal z\nz = x\n{statement}\nreturn z\nend\n'
+        case(body, start + f'proc leaf 1 {mask}\n')
+        case(body, start + 'proc leaf 1 -----\n', reject=b'declaration ArchProc_leaf failed type checking')
+
+    proof = 'theorem Bound (P : Prop) (h : P) : P := h\n'
+    law = 'law Bound : forall (P : Prop), P -> P\n'
+    caller = header + 'proc foo x\nlocal call\ncall = call bar x\nreturn call\nend\n' + proof
+    callee = header + 'proc bar x\nlocal y\ny = load64 x\nreturn y\nend\n'
+    row = 'proc foo 1 r---- bar\n'
+    profile = start + row + law + 'module B -\nproc bar 1 r----\n'
+    case(callee, profile, name='B')
+    for mode in ('--assembly', '--proof-frame', '--check'):
+        case(caller, profile, mode)
+        case(caller, profile.replace('foo 1 r', 'foo 1 -'), mode,
+             reject=b'declaration ArchProc_foo failed type checking')
+        case(caller, profile.replace('P -> P', 'P'), mode,
+             reject=b'declaration ArchLaw_Bound failed type checking')
+
+    for bad in (profile[:-1], profile + '\n', profile + '# comment\n',
+                profile.replace('module A', 'module  A'), profile.replace('r----', '-r---'),
+                profile.replace(row, ''), profile.replace(row, row.replace(' bar', '')),
+                profile.replace(row, row.replace(' bar', ' bar bar')),
+                profile.replace('bar 1', 'bar 2'), profile.replace('bar 1', 'foo 1')):
+        case(caller, bad, reject=True)
+    for bad in (caller.replace('system ', 'system  '), caller.replace('implements ', 'implements\t'),
+                caller.replace(proof, ''), caller + proof.replace('Bound', 'ArchProc_foo'),
+                caller + proof.replace('Bound', 'ArchLaw_Bound')):
+        case(bad, profile, reject=True)
+
+    # Pin the resolver snapshot, not just the root or the erased assembly.
+    dep = tmp/'Evidence.form'
+    dep.write_text(proof)
+    imported = 'import Evidence\n' + caller.replace(proof, '')
+    a = digest(f'A\0{imported}\0Evidence\0{proof}\0')
+    b = digest(f'B\0{callee}\0')
+    partial = profile.replace('module A -', f'module A {a}')
+    pinned = partial.replace('module B -', f'module B {b}')
+    pin = digest(pinned)
+    assembly = case(imported, pinned, pin=pin)
+    case(callee, pinned, name='B', pin=pin)
+    case(imported, partial, pin=digest(partial), reject=True)
+    for bad in ('0' * 64, pin.upper(), pin[:-1]):
+        case(imported, pinned, pin=bad, reject=True)
+    for bad in (imported.replace(header, 'system\n'), proof):
+        case(bad, pinned, pin=pin, reject=True)
+    case(imported, pinned, '--port', pin=pin, reject=True)
+    dep.write_text(proof + '\n')
+    assert case(imported, profile) == assembly
+    case(imported, pinned, pin=pin, reject=True)
+
+    machine = 'machine .text\nmachine raw:\nmachine ret\n'
+    raw = header + machine + 'proc wrap x\ncall raw x\nreturn x\nend\n'
+    trusted = start + 'trust raw 1\nproc wrap 1 rwadm raw\n'
+    bound = trusted.replace('A -', 'A ' + digest(f'A\0{raw}\0'))
+    case(raw, bound, pin=digest(bound))
+    without = raw.replace(machine, '')
+    case(without, trusted.replace('A -', 'A ' + digest(f'A\0{without}\0')), reject=True)
+    case(raw, trusted, reject=True)
+    case(raw, bound.replace('rwadm', 'rwad-'), reject=b'declaration ArchProc_wrap failed type checking')
+    case(header + machine + proof, start + law, reject=True)
+    print('PASS: native architecture evidence, transitive effects, trust and closure pins')
+
+
 def main(tmp):
+    architecture_cases(tmp)
     source, output = tmp/'test.form', tmp/'out'
 
     def run(text, error=None, kind='elf'):
