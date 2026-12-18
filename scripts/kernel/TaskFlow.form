@@ -1,0 +1,234 @@
+import Words
+
+# flow taskAt Plan_taskAt taskMap
+# flow taskSelf Plan_taskSelf taskMap
+# flow taskTid Plan_taskTid
+# flow taskPid Plan_taskPid
+# flow taskNext Plan_taskNext taskMap
+# flow taskVacant Plan_taskVacant
+# cut taskVacant scan Plan_taskVacant_scan i
+# flow taskAlone Plan_taskAlone
+# cut taskAlone scan Plan_taskAlone_scan leader self i
+# flow taskSolo Plan_taskSolo
+# flow taskClear Plan_taskClear tlsState emptyFP
+# flow taskName Plan_taskName
+# cut taskName scan Plan_taskName_scan t start p
+# flow taskInit Plan_taskInit taskMap
+# flow taskFrame Plan_taskFrame
+# law taskOutside : TaskOutside
+
+# Out-of-range indices must not even read the table pointer.
+def Plan_taskAt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (table index : V) : R :=
+  lt index (lit 0x40)
+    (read64 table (lit 0x0) (fun (base : V) => ret (plus (mul index (lit 0x2000)) base)))
+    (ret (lit 0x0))
+
+def Plan_taskSelf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (table : V) : R :=
+  read64 table (lit 0x8) (fun (thread : V) => ret thread)
+
+def Plan_taskTid (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) : R :=
+  current (fun (thread : V) => read64 thread (lit 0x8) (fun (tid : V) => ret tid))
+
+# PID is the leader's TID, not necessarily the caller's.
+def Plan_taskPid (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) : R :=
+  current (fun (thread : V) =>
+    read64 thread (lit 0x10) (fun (leader : V) =>
+      read64 leader (lit 0x8) (fun (pid : V) => ret pid)))
+
+# Exhaustion leaves the counter untouched. The last legal ID can still be issued.
+def Plan_taskNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (table : V) : R :=
+  let counter := lit 0x10;
+  read64 table counter (fun (last : V) =>
+    let fresh := plus last (lit 0x1);
+    lt last (lit 0x7fffffff) (store table counter fresh (ret fresh)) (ret (lit 0x0)))
+
+# Slot zero belongs to init and is never a vacancy candidate.
+def Plan_taskVacant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> R) : R :=
+  scan (lit 0x1)
+
+def Plan_taskVacant_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> R) (index : V) : R :=
+  let successor := plus index (lit 0x1);
+  slot index (fun (thread : V) =>
+    read64 thread (lit 0x0) (fun (state : V) =>
+      eq state (lit 0x0) (ret thread)
+        (lt successor (lit 0x40) (scan successor) (ret (lit 0x0)))))
+
+def Plan_taskAlone (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (scan : V -> V -> V -> R) (leader : V) : R :=
+  current (fun (self : V) => scan leader self (lit 0x0))
+
+# Skip self before reading state. Vacant, zombie and draining slots have no
+# live dependency, so their leader pointers must not be consulted.
+def Plan_taskAlone_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (scan : V -> V -> V -> R) (leader self index : V) : R :=
+  let successor := plus index (lit 0x1);
+  let advance := lt successor (lit 0x40) (scan leader self successor) (ret (lit 0x1));
+  slot index (fun (thread : V) =>
+    let checkOwner := read64 thread (lit 0x10) (fun (owner : V) =>
+      eq owner leader (ret (lit 0x0)) advance);
+    eq thread self advance
+      (read64 thread (lit 0x0) (fun (state : V) =>
+        eq state (lit 0x0) advance
+          (eq state (lit 0x4) advance (eq state (lit 0x5) advance checkOwner)))))
+
+def Plan_taskSolo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (alone : V -> (V -> R) -> R) (current : (V -> R) -> R) (leader : V) : R :=
+  current (fun (self : V) =>
+    eq self leader (alone leader (fun (ok : V) => ret ok)) (ret (lit 0x0)))
+
+# Install x87 and MXCSR defaults before loading the FP image.
+def Plan_taskClear (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (loadFP setFS setGS : V -> (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (tls image : V) : R :=
+  let z := lit 0x0;
+  let clearBases := setFS z (fun (fs : V) => setGS z (fun (gs : V) => ret z));
+  zero tls (lit 0x40) (fun (cleared : V) =>
+    write16 image z (lit 0x37f)
+      (write32 image (lit 0x18) (lit 0x1f80) (loadFP image (fun (loaded : V) => clearBases))))
+
+# Clear all 16 bytes first. Even a truncated basename keeps its NUL terminator.
+def Plan_taskName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (scan : V -> V -> V -> R) (path : V) : R :=
+  current (fun (thread : V) =>
+    let comm := plus thread (lit 0x68);
+    zero comm (lit 0x10) (fun (cleared : V) => scan comm path path))
+
+def Plan_taskName_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (scan : V -> V -> V -> R) (comm start cursor : V) : R :=
+  let length := sat cursor start;
+  let limit := lit 0xf;
+  let finish := fun (n : V) => copy comm start n (fun (copied : V) => ret (lit 0x0));
+  let after := plus cursor (lit 0x1);
+  read8 cursor (lit 0x0) (fun (byte : V) =>
+    eq byte (lit 0x0)
+      (lt limit length (finish limit) (finish length))
+      (eq byte (lit 0x2f) (scan comm after after) (scan comm start after)))
+
+# Publish nothing until both allocations succeed. Slot zero is its own
+# leader and starts process group and session 1 with exec already recorded.
+def Plan_taskInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (path : (V -> R) -> R) (alloc switchRoot : V -> (V -> R) -> R)
+    (signals newSpace clear : (V -> R) -> R) (nameTask : V -> (V -> R) -> R)
+    (table : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let finish := signals (fun (ready : V) => path (fun (exe : V) =>
+    nameTask exe (fun (named : V) => clear (fun (clean : V) => ret one))));
+  alloc (lit 0x80000) (fun (first : V) =>
+    eq first z fail (newSpace (fun (root : V) =>
+      let activate := switchRoot root (fun (switched : V) => finish);
+      let job := store first (lit 0x458) one
+        (store first (lit 0x460) one (store first (lit 0x468) one activate));
+      let thread := store first z one (store first (lit 0x8) one
+        (store first (lit 0x10) first (store first (lit 0x18) root job)));
+      eq root z fail (store table z first
+        (store table (lit 0x8) first (store table (lit 0x10) one thread))))))
+
+# Zero the whole frame before sampling IP and SP. Only the five user
+# return fields are then populated, with interrupts enabled.
+def Plan_taskFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (frame ctx : V) : R :=
+  let z := lit 0x0;
+  zero frame (lit 0xb0) (fun (cleared : V) =>
+    read64 ctx z (fun (ip : V) => read64 ctx (lit 0x30) (fun (sp : V) =>
+      let stack := store frame (lit 0xa0) sp (store frame (lit 0xa8) (lit 0x1b) (ret z));
+      store frame (lit 0x88) ip (store frame (lit 0x90) (lit 0x23)
+        (store frame (lit 0x98) (lit 0x202) stack)))))
+
+# Given only the failed bounds comparison, the result is independent of
+# every read handler, even one that never invokes its continuation.
+def TaskOutside : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (table index : V),
+    (forall (P : R -> Prop) (yes no : R), P no -> P (lt index (lit 0x40) yes no)) ->
+    forall (P : R -> Prop), P (ret (lit 0x0)) ->
+      P (Plan_taskAt V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 store table index)
+
+theorem taskOutside : TaskOutside := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (table index : V)
+    (outside : forall (P : R -> Prop) (yes no : R), P no -> P (lt index (lit 0x40) yes no))
+    (P : R -> Prop) (absent : P (ret (lit 0x0))) =>
+  outside P
+    (read64 table (lit 0x0) (fun (base : V) => ret (plus (mul index (lit 0x2000)) base)))
+    (ret (lit 0x0)) absent
