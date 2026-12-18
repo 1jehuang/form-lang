@@ -807,6 +807,12 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
       if let some d := delta? env head then
         if let some x := literalDecision? env e then return ← visit #[] x
         if carriesMotive d && !knownDecision env e then
+          -- On retry, a sparse matcher may already have a constructor
+          -- scrutinee. Reduce that single redex before copying every
+          -- dependent branch into a generic eliminator parameter.
+          if (← get).align then
+            if let some x := compute? env (mkAppN d e.getAppArgs).headBeta (← get).extraBeta then
+              return ← visit scope x
           return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
         return ← visit scope (mkAppN d e.getAppArgs).headBeta
       if let some (fn, args, type, rest) := specializeData? env scope e (← get).align (← get).spines then
