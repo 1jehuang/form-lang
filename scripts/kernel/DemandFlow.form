@@ -1,0 +1,202 @@
+import Words
+
+def Plan_pgPermitted (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (execAccess readAccess writeAccess : V -> (V -> R) -> R)
+    (perms err : V) : R :=
+  eq err (lit 0x4) (readAccess perms (fun (v : V) => ret v))
+    (eq err (lit 0x6) (writeAccess perms (fun (v : V) => ret v))
+      (eq err (lit 0x14) (execAccess perms (fun (v : V) => ret v)) (ret (lit 0x0))))
+
+def Plan_pgFill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (invl : V -> (V -> R) -> R)
+    (mk ask : V -> V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (va dst bits err : V) : R :=
+  lt bits (lit 0x1000)
+    (eq (band bits (lit 0x1ff)) (lit 0x4)
+      (ask (shr bits (lit 0x9)) err (fun (ok : V) =>
+        eq ok (lit 0x0) (ret (lit 0x0))
+          (take (fun (frame : V) =>
+            eq frame (lit 0x0) (ret (lit 0x0))
+              (mk (sat frame (lit 0xffff800000000000)) (shr bits (lit 0x9)) (fun (pte : V) =>
+                store dst (lit 0x0) pte (invl va (fun (ignored : V) => ret (lit 0x1)))))))))
+      (ret (lit 0x0)))
+    (ret (lit 0x0))
+
+# Local observations at the actual operands only. Each holds for every
+# continuation and every predicate, not just the path being proved.
+def DemandYes (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (P : R -> Prop) (y n : R), P y -> P (test y n)
+def DemandNo (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (P : R -> Prop) (y n : R), P n -> P (test y n)
+def DemandReply (V R : Type1) (invoke : (V -> R) -> R) (v : V) : Prop :=
+  forall (P : R -> Prop) (k : V -> R), P (k v) -> P (invoke k)
+
+# These laws describe the caller. They do not constrain internal effects
+# of a callee beyond its explicit reply hypothesis. In particular, on
+# failure neither the store nor invalidation renderer needs any law.
+
+def DemandDenied : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (invl : V -> (V -> R) -> R)
+    (mk ask : V -> V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (va dst bits err : V)
+    (small : DemandYes R (lt bits (lit 0x1000)))
+    (marker : DemandYes R (eq (band bits (lit 0x1ff)) (lit 0x4)))
+    (access : DemandReply V R (ask (shr bits (lit 0x9)) err) (lit 0x0))
+    (zero : DemandYes R (eq (lit 0x0) (lit 0x0)))
+    (P : R -> Prop) (result : P (ret (lit 0x0))),
+  P (Plan_pgFill V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store
+      invl mk ask take va dst bits err)
+
+theorem demandDenied : DemandDenied := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (invl : V -> (V -> R) -> R)
+    (mk ask : V -> V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (va dst bits err : V)
+    (small : DemandYes R (lt bits (lit 0x1000)))
+    (marker : DemandYes R (eq (band bits (lit 0x1ff)) (lit 0x4)))
+    (access : DemandReply V R (ask (shr bits (lit 0x9)) err) (lit 0x0))
+    (zero : DemandYes R (eq (lit 0x0) (lit 0x0)))
+    (P : R -> Prop) (result : P (ret (lit 0x0))) =>
+  small P (eq (band bits (lit 0x1ff)) (lit 0x4) (ask (shr bits (lit 0x9)) err (fun (a : V) => eq a (lit
+       0x0) (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit
+       0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w
+       (invl va (fun (v : V) => ret (lit 0x1))))))))) (ret (lit 0x0))) (ret (lit 0x0))
+    (marker P (ask (shr bits (lit 0x9)) err (fun (a : V) => eq a (lit 0x0) (ret (lit 0x0)) (take (fun
+       (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr bits (lit
+       0x9)) (fun (w : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit
+       0x1))))))))) (ret (lit 0x0))
+    (access P (fun (a : V) => eq a (lit 0x0) (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret
+       (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) =>
+       store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit 0x1))))))))
+    (zero P (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit
+       0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w
+       (invl va (fun (v : V) => ret (lit 0x1))))))) result)))
+
+def DemandEmpty : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (invl : V -> (V -> R) -> R)
+    (mk ask : V -> V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (va dst bits err : V) (ok : V)
+    (small : DemandYes R (lt bits (lit 0x1000)))
+    (marker : DemandYes R (eq (band bits (lit 0x1ff)) (lit 0x4)))
+    (access : DemandReply V R (ask (shr bits (lit 0x9)) err) ok)
+    (allowed : DemandNo R (eq ok (lit 0x0)))
+    (alloc : DemandReply V R take (lit 0x0))
+    (zero : DemandYes R (eq (lit 0x0) (lit 0x0)))
+    (P : R -> Prop) (result : P (ret (lit 0x0))),
+  P (Plan_pgFill V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store
+      invl mk ask take va dst bits err)
+
+theorem demandEmpty : DemandEmpty := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (invl : V -> (V -> R) -> R)
+    (mk ask : V -> V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (va dst bits err : V) (ok : V)
+    (small : DemandYes R (lt bits (lit 0x1000)))
+    (marker : DemandYes R (eq (band bits (lit 0x1ff)) (lit 0x4)))
+    (access : DemandReply V R (ask (shr bits (lit 0x9)) err) ok)
+    (allowed : DemandNo R (eq ok (lit 0x0)))
+    (alloc : DemandReply V R take (lit 0x0))
+    (zero : DemandYes R (eq (lit 0x0) (lit 0x0)))
+    (P : R -> Prop) (result : P (ret (lit 0x0))) =>
+  small P (eq (band bits (lit 0x1ff)) (lit 0x4) (ask (shr bits (lit 0x9)) err (fun (a : V) => eq a (lit
+       0x0) (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit
+       0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w
+       (invl va (fun (v : V) => ret (lit 0x1))))))))) (ret (lit 0x0))) (ret (lit 0x0))
+    (marker P (ask (shr bits (lit 0x9)) err (fun (a : V) => eq a (lit 0x0) (ret (lit 0x0)) (take (fun
+       (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr bits (lit
+       0x9)) (fun (w : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit
+       0x1))))))))) (ret (lit 0x0))
+    (access P (fun (a : V) => eq a (lit 0x0) (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret
+       (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) =>
+       store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit 0x1))))))))
+    (allowed P (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit
+       0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w
+       (invl va (fun (v : V) => ret (lit 0x1)))))))
+    (alloc P (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr
+       bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret
+       (lit 0x1))))))
+    (zero P (ret (lit 0x0)) (mk (sat (lit 0x0) (lit 0xffff800000000000)) (shr bits (lit 0x9)) (fun
+       (w : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit 0x1)))))
+       result)))))
+
+def DemandPublish : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (invl : V -> (V -> R) -> R)
+    (mk ask : V -> V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (va dst bits err : V) (ok frame pte : V)
+    (small : DemandYes R (lt bits (lit 0x1000)))
+    (marker : DemandYes R (eq (band bits (lit 0x1ff)) (lit 0x4)))
+    (access : DemandReply V R (ask (shr bits (lit 0x9)) err) ok)
+    (allowed : DemandNo R (eq ok (lit 0x0)))
+    (alloc : DemandReply V R take frame)
+    (live : DemandNo R (eq frame (lit 0x0)))
+    (encode : DemandReply V R (mk (sat frame (lit 0xffff800000000000)) (shr bits (lit 0x9))) pte)
+    (P : R -> Prop) (result : P (store dst (lit 0x0) pte (invl va (fun (v : V) => ret (lit 0x1))))),
+  P (Plan_pgFill V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store
+      invl mk ask take va dst bits err)
+
+theorem demandPublish : DemandPublish := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (invl : V -> (V -> R) -> R)
+    (mk ask : V -> V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (va dst bits err : V) (ok frame pte : V)
+    (small : DemandYes R (lt bits (lit 0x1000)))
+    (marker : DemandYes R (eq (band bits (lit 0x1ff)) (lit 0x4)))
+    (access : DemandReply V R (ask (shr bits (lit 0x9)) err) ok)
+    (allowed : DemandNo R (eq ok (lit 0x0)))
+    (alloc : DemandReply V R take frame)
+    (live : DemandNo R (eq frame (lit 0x0)))
+    (encode : DemandReply V R (mk (sat frame (lit 0xffff800000000000)) (shr bits (lit 0x9))) pte)
+    (P : R -> Prop) (result : P (store dst (lit 0x0) pte (invl va (fun (v : V) => ret (lit 0x1))))) =>
+  small P (eq (band bits (lit 0x1ff)) (lit 0x4) (ask (shr bits (lit 0x9)) err (fun (a : V) => eq a (lit
+       0x0) (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit
+       0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w
+       (invl va (fun (v : V) => ret (lit 0x1))))))))) (ret (lit 0x0))) (ret (lit 0x0))
+    (marker P (ask (shr bits (lit 0x9)) err (fun (a : V) => eq a (lit 0x0) (ret (lit 0x0)) (take (fun
+       (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr bits (lit
+       0x9)) (fun (w : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit
+       0x1))))))))) (ret (lit 0x0))
+    (access P (fun (a : V) => eq a (lit 0x0) (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret
+       (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) =>
+       store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit 0x1))))))))
+    (allowed P (ret (lit 0x0)) (take (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit
+       0xffff800000000000)) (shr bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w
+       (invl va (fun (v : V) => ret (lit 0x1)))))))
+    (alloc P (fun (f : V) => eq f (lit 0x0) (ret (lit 0x0)) (mk (sat f (lit 0xffff800000000000)) (shr
+       bits (lit 0x9)) (fun (w : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret
+       (lit 0x1))))))
+    (live P (ret (lit 0x0)) (mk (sat frame (lit 0xffff800000000000)) (shr bits (lit 0x9)) (fun (w
+       : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit 0x1)))))
+    (encode P (fun (w : V) => store dst (lit 0x0) w (invl va (fun (v : V) => ret (lit
+       0x1)))) result))))))
