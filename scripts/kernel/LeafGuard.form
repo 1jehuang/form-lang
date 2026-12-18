@@ -1,0 +1,48 @@
+import Leaves
+import Permissions
+
+# Reify only the low three bits. Admission below restricts the fold to 0..5.
+def LeafWheel : Type1 := W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> W64
+def LeafStep (s : LeafWheel) : LeafWheel := fun (a b c d e f g h : W64) => s b c d e f g h a
+def LeafStart : LeafWheel := fun (a b c d e f g h : W64) => a
+def LeafKey (n : PageAllowed_Key) : W64 := n LeafWheel LeafStep LeafStart 0x0 0x1 0x2 0x3 0x4 0x5 0x6 0x7
+def LeafWord (x : W64) (n : PageAllowed_Key) : W64 := pgEntry (wAnd Pte_frame_mask x) (LeafKey n)
+
+# Slots 2, 1 and 63. Execute observes the clear branch of NX.
+def LeafUser (p : W64) : Prop := p Prop (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop) PermOn PermOff
+def LeafWrite (p : W64) : Prop := p Prop (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) PermOn PermOff
+def LeafExec (p : W64) : Prop := p Prop (wHi Prop) (wHi Prop) (wHi Prop) (wHi Prop) (wHi Prop) (wHi Prop) PermOff PermOn
+
+def LeafMatches (x : W64) (n : PageAllowed_Key) : Prop :=
+  forall (P : Prop -> Prop -> Prop -> Prop), P PermOn (PermWrite n) (PermExec n) ->
+    P (LeafUser (LeafWord x n)) (LeafWrite (LeafWord x n)) (LeafExec (LeafWord x n))
+theorem LeafFlags (x : W64) (n : PageAllowed_Key) (ok : PageAllowed n) : LeafMatches x n :=
+  ok (LeafMatches x)
+    (fun (P : Prop -> Prop -> Prop -> Prop) (h : P PermOn (PermWrite 0) (PermExec 0)) => h)
+    (fun (P : Prop -> Prop -> Prop -> Prop) (h : P PermOn (PermWrite 1) (PermExec 1)) => h)
+    (fun (P : Prop -> Prop -> Prop -> Prop) (h : P PermOn (PermWrite 2) (PermExec 2)) => h)
+    (fun (P : Prop -> Prop -> Prop -> Prop) (h : P PermOn (PermWrite 3) (PermExec 3)) => h)
+    (fun (P : Prop -> Prop -> Prop -> Prop) (h : P PermOn (PermWrite 4) (PermExec 4)) => h)
+    (fun (P : Prop -> Prop -> Prop -> Prop) (h : P PermOn (PermWrite 5) (PermExec 5)) => h)
+
+def LeafNoWX (u w e : Prop) : Prop := w -> e -> PermOff
+theorem LeafSafe (x : W64) (n : PageAllowed_Key) (ok : PageAllowed n) :
+    LeafWrite (LeafWord x n) -> LeafExec (LeafWord x n) -> PermOff :=
+  LeafFlags x n ok LeafNoWX (PermSafe n ok)
+
+def LeafNX (p : W64) : Prop := p Prop (wHi Prop) (wHi Prop) (wHi Prop) (wHi Prop) (wHi Prop) (wHi Prop) PermOn PermOff
+def LeafGuarded (x : W64) (n : PageAllowed_Key) : Prop := LeafWrite (LeafWord x n) -> LeafNX (LeafWord x n)
+theorem LeafWriteNX (x : W64) (n : PageAllowed_Key) (ok : PageAllowed n) : LeafGuarded x n :=
+  ok (LeafGuarded x)
+    (fun (w : LeafWrite (LeafWord x 0)) => PermSet)
+    (fun (w : LeafWrite (LeafWord x 1)) => PermSet)
+    (fun (w : LeafWrite (LeafWord x 2)) => PermSet)
+    (fun (w : LeafWrite (LeafWord x 3)) => PermSet)
+    (fun (w : LeafWrite (LeafWord x 4)) => w)
+    (fun (w : LeafWrite (LeafWord x 5)) => w)
+
+theorem LeafWritable (x : W64) : LeafWrite (LeafWord x 3) := PermSet
+theorem LeafDataNX (x : W64) : LeafNX (LeafWord x 3) := LeafWriteNX x 3 PageAllowed_3 (LeafWritable x)
+theorem LeafExecutable (x : W64) : LeafExec (LeafWord x 5) := PermSet
+theorem LeafCodeRO (x : W64) : LeafWrite (LeafWord x 5) -> PermOff :=
+  fun (w : LeafWrite (LeafWord x 5)) => LeafSafe x 5 PageAllowed_5 w (LeafExecutable x)
