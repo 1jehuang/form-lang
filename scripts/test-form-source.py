@@ -835,6 +835,57 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
             module.write_text(reflected + word + forged + 'mask Bad Fake | Seed\n')
             native(program.replace(word, ''), mode, error='invalid or excessive reflected mask')
 
+    # Imported word clauses have both a procedure and a packed observation.
+    (tmp/'Words.form').write_bytes((ROOT/'scripts/kernel/Words.form').read_bytes())
+    functions = tmp/'Functions.form'
+    prelude = 'import Words\nimport Bits\nmask Seed 0x1\n'
+    steps = ['a = x << Bits_hi', 'b = a >> 63', 'c = b ^ Seed', 'd = c | x', 'e = d & Seed']
+    definition = prelude + 'word low x where ' + '; '.join(steps) + '; return e\n'
+    functions.write_text(definition)
+    caller = 'proc use x\nlocal word\nword = x\nreturn word\nend\n'
+    manual = 'system\nproc low x\nlocal a b c d e\n' + '\n'.join(steps) + '\nreturn e\nend\n'
+    program = 'import Functions\nsystem\n' + caller
+    laws = ('theorem result : WSame (low 0x2) Seed := by rfl\n'
+            'theorem chain (x y z : W64) (h : WSame x y) (k : WSame z y) : '
+            'WSame x z := by rw [h, <- k]\n')
+    expected = native('import Bits\n' + manual + caller + 'mask Seed 0x1\n', '--assembly')
+    assert native(program + laws, '--assembly') == expected
+
+    # Every legal arity, both step limits and all decimal shift counts.
+    clauses = ''.join(f'word last{i} {" ".join("abcdef"[:i])} where return {arg}\n'
+                      for i, arg in enumerate('abcdef', 1))
+    for op, value, expected, name in [('<<', 'Seed', 'Bits_hi_mask', 'left'),
+                                       ('>>', 'Bits_hi_mask', 'Seed', 'right')]:
+        clauses += (f'word {name} x where a = x {op} 0; b = a {op} 63; return b\n'
+                    f'theorem {name}Edge : WSame ({name} {value}) {expected} := by rfl\n')
+
+    def shifts(start, count):
+        body = ''.join(f'x{i+1} = x{i} >> {start+i}; ' for i in range(count))
+        return f'word shift{start} x0 where {body}return x{count}\n'
+
+    native(prelude + clauses + shifts(0, 32) + shifts(32, 32), '--proof-frame')
+    native(program + 'const Plain 1\nword good x where return x\n', '--assembly')
+    for mode in ('--assembly', '--proof-frame'):
+        functions.write_text(definition.replace('b ^ Seed', 'b & Seed'))
+        native(program + laws, mode, error='result failed type checking')
+        functions.write_text(definition)
+        native(program + 'theorem raw (x y : W64) (h : WSame x y) (P : W64 -> Prop) '
+               '(p : P x) : P y := h P p\n', mode, error='raw failed type checking')
+        invalid = ['word bad where return Seed', 'word bad a b c d e f g where return a',
+                   'word bad x x where return x', 'word bad Seed where return Seed',
+                   'word Bits_hi x where return x', shifts(0, 33)]
+        invalid += ['word bad x where ' + body for body in (
+            'return missing', 'return x | Seed', 'return x junk', 'return Bits_hi', 'return Plain',
+            'x = x | Seed; return x', 'a = x & x; a = x | x; return a',
+            'a = b ^ x; b = x & x; return a', 'a = a & x; return a',
+            'Bits_hi = x & x; return x', 'Seed = x | x; return x',
+            'a = x & x | x; return a', 'a = x & x return a', 'a = x + x; return a')]
+        invalid += [f'word bad x where a = x {expr}; return a' for expr in (
+            '& Bits_hi', '| Plain', '^ 1', '<< x', '>> Seed', '<< Plain', '>> Bits_size',
+            '<< 64', '>> 01', '<< 0x1', '>> -1', '<<< 1', '>> 1@')]
+        for bad in invalid:
+            native(program + 'const Plain 1\n' + bad + '\n', mode, error='invalid or excessive word function')
+
     # Folded values use fixed-width hexadecimal even in raw machine text.
     prefix = 'import Bits\nsystem\n'
     folded = ('const Full Bits_hi_mask | Bits_lo_mask\n'
