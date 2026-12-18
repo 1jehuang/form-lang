@@ -70,6 +70,21 @@ unaligned odd tails, under its sequential input-load interpretation.
 Residency and cycles remain open. [no_inventory_ranking](../FormLang/Hardware/TimingBoundary.lean)
 permits opposite time orderings for any two distinct binaries.
 
+The native [XpsBounds.form](../FormLang/XpsBounds.form) fixes one XPS CPU
+and models just two binary identities. `forward_rank` and `reverse_rank`
+swap zero and one cycle. These are counterexamples to ranking by inventory,
+not observed or necessarily realizable timings. In both models,
+`faster_of_bounds` proves strict cycle order only given an upper bound for
+one binary strictly below a lower bound for the other, valid in every
+allowed world. Measurements on the XPS or a specific EC2 bare-metal host
+are observations, not guarantees of those bounds.
+
+To [port the original TimingBoundary theorem inventory](LEAN-REFERENCE.md#port-a-theorem-inventory), run:
+
+```sh
+python3 -Bu scripts/test-term-replay.py --port FormLang.Hardware.TimingBoundary NEW_DIRECTORY
+```
+
 ## Model boundaries
 
 Use `lake build` for the main library. Choose a model by observation, not
