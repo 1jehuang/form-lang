@@ -119,6 +119,37 @@ def Step {args}
     case(run, profile.replace(first + cut, cut + first), '--check', reject=True)
     case(run.replace('return x', 'return x\nnever:\ngoto never'), profile, '--check', reject=True)
 
+    # Even if the builder has accepted a new profile digest, both the
+    # caller AND its dependency must still have declared behavior. A
+    # module's own lowering checks that its evidence is actually true.
+    peer = ('import Words\n' + header + 'const unit 1\nproc tick a b c d e f\nreturn f\nend\n'
+            + f'def Last {operators} (a b c d e f : V) : R := ret f\n')
+    words = (ROOT/'scripts/kernel/Words.form').read_bytes()
+
+    def stamp(name, text):
+        return sha256(f'{name}\0{text}\0Words\0'.encode() + words + b'\0').hexdigest()
+
+    a, b = stamp('A', run), stamp('B', peer)
+    sealed = (profile.replace('architecture 1', 'architecture 2')
+              .replace('module A -', f'module A {a}').replace('module B -', f'module B {b}')
+              .replace('-----', '-----/-----') + 'flow tick Last\n')
+    for name, text in [('A', run), ('B', peer)]:
+        pin = sha256(sealed.encode()).hexdigest() + ' A B'
+        case(text, sealed, '--proof-frame', name=name, pin=pin)
+        for skip in (first + cut, 'flow tick Last\n', '-----/'):
+            reduced = sealed.replace(skip, '')
+            for mode in ('--check', '--assembly', '--proof-frame'):
+                case(text, reduced, mode, name=name,
+                     pin=sha256(reduced.encode()).hexdigest() + ' A B',
+                     reject=b'architecture 2 requires')
+    for bad in (sealed.replace(a, '-'), sealed.replace(b, '-'),
+                sealed.replace('architecture 2', 'architecture 20'),
+                sealed.replace('architecture 2', 'architecture 3')):
+        case(run, bad, '--check', reject=True)
+    stale = peer.replace('return f', 'return e')
+    case(stale, sealed.replace(b, stamp('B', stale)), '--proof-frame', name='B',
+         reject=b'declaration ArchFlow_tick failed type checking')
+
     # Two cuts, one carrying no slots. The else edge enters a second cut
     # even when the first edge has bound the live-in under a local name.
     zero = 'import Words\n' + header + '''const unit 1
@@ -210,6 +241,10 @@ def architecture_cases(tmp):
         results += f'proc pick{n} {n} -----/-----\nresult pick{n} spec{n} eqn{n}\n'
     words += 'theorem other (a b : W64) : WSame a a := by rfl\n'
     case(words, results)
+    word_hash = digest(f'A\0{words}\0Words\0' + (tmp/'Words.form').read_text() + '\0')
+    strict = results.replace(start, f'architecture 2\nmodule A {word_hash}\n')
+    case(words, strict)
+    case(words, strict.replace('result pick1 spec1 eqn1\n', ''), reject=b'architecture 2 requires')
     case(words, results + 'flow pick1 spec1\n', reject=True)
     case(words, results.replace('eqn2', 'other'),
          reject=b'declaration ArchResult_pick2 failed type checking')
