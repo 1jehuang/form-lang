@@ -34,6 +34,30 @@ def section(d, obj, name):
     return (d / 'section.bin').read_bytes()
 
 
+def check_adapters(text, symbols, adapters):
+    # Absolute RVAs in the independently linked twin. The PE comparison
+    # covers the entire same text, and no instruction is relocated.
+    targets = {'efi_main': 'fk_1_inspect', 'fk_4_clip': 'form_page',
+               'fk_3_readMap': None, 'fk_3_show': None}
+    require(adapters.keys() == targets.keys(), 'unexpected adapter set')
+    for name, dest in targets.items():
+        record = adapters[name]
+        start = symbols[name] - symbols['efi_main']
+        code = bytes(record['bytes'])
+        require(record['rva'] == symbols[name] and start >= 0 and code and
+                text[start:start+len(code)] == code, f'{name}: not the checked adapter')
+        require(record['direct'] == (symbols[dest] if dest else None),
+                f'{name}: call target differs from the checked target')
+
+
+def require_rejection(check, *args, label):
+    try:
+        check(*args)
+    except ValueError:
+        return
+    raise ValueError(f'accepted {label}')
+
+
 def validate(image, text, leaf, offset):
     """One exact image layout, NOT a parser or loader for arbitrary PE files."""
     def read(fmt, at):
@@ -69,8 +93,10 @@ def validate(image, text, leaf, offset):
 
 
 def build(d):
-    run(ROOT, 'lake', 'build', 'FormLang.Experiments.XpsMap', timeout=300)
-    run(ROOT, 'lake', 'env', 'lean', '--run', HERE / 'emit.lean', d / 'reference.o')
+    run(ROOT, 'lake', 'build', 'FormLang.Experiments.XpsClip', timeout=300)
+    run(ROOT, 'lake', 'env', 'lean', '--run', HERE / 'emit.lean', d / 'reference.o', d / 'adapters.json')
+    adapters = json.loads((d / 'adapters.json').read_text())
+    run(d, FORM, '--check', HERE / 'Layout.form')
     run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
         HERE / 'Page.form', 'page.o')
     require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
@@ -96,6 +122,18 @@ def build(d):
     offset = symbols['form_page'] - symbols['efi_main']
     image = (d / 'Probe.efi').read_bytes()
     validate(image, text, leaf, offset)
+    check_adapters(text, symbols, adapters)
+    # An assembly change shared by both links passes their equality test.
+    # Check the independent byte and direct-target gates on private copies.
+    for name, record in adapters.items():
+        for i in range(len(record['bytes'])):
+            changed = bytearray(text)
+            changed[symbols[name] - symbols['efi_main'] + i] ^= 1
+            require_rejection(check_adapters, changed, symbols, adapters, label=f'{name} drift at +{i}')
+    for name in ('fk_1_inspect', 'form_page'):
+        moved = symbols.copy()
+        moved[name] += 1
+        require_rejection(check_adapters, text, moved, adapters, label=f'moved {name}')
     pe, = struct.unpack_from('<I', image, 60)
     first = pe + 24 + 240
     # Mutate only private copies. Never launch changed code.
@@ -103,12 +141,9 @@ def build(d):
               len(image)-1536, len(image)-504):
         bad = bytearray(image)
         bad[i] ^= 1
-        try:
-            validate(bad, text, leaf, offset)
-        except ValueError:
-            continue
-        raise ValueError(f'accepted PE mutation at {i}')
-    return image, text
+        require_rejection(validate, bad, text, leaf, offset, label=f'PE mutation at {i}')
+    spans = {name: len(record['bytes']) for name, record in adapters.items()}
+    return image, text, dict(spans, form_page=len(leaf))
 
 
 def media(d, image):
@@ -170,10 +205,10 @@ def check(d, portable):
     form_hash, firmware_hash = digest(FORM.read_bytes()), digest(OVMF.read_bytes())
     if not portable:
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
-    image, text = build(d)
+    image, text, spans = build(d)
     media(d, image)
     evidence = dict(efi_sha256=digest(image), text_sha256=digest(text),
-                    text_bytes=len(text), ovmf_sha256=firmware_hash,
+                    text_bytes=len(text), lean_span_bytes=spans, ovmf_sha256=firmware_hash,
                     form_sha256=form_hash, physical_boot=False)
     if portable:
         probe = native.Probe(d, text)
