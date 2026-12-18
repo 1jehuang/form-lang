@@ -1,5 +1,6 @@
 system
 # argv[0] names the immutable static executable.
+const largeSpan 268435456
 const span 12288
 space original 12288
 space buffer 12288
@@ -57,6 +58,95 @@ r = call raw 0 fd p span 0
 if r != span goto bad
 r = call unchanged p
 return r
+bad:
+return 0
+end
+
+# A successful load must exit normally, never mimic a signal status.
+proc expectBus p
+local pid wait r
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto bad
+wait = addr status
+store32 wait 1
+r = call raw 61 pid wait 0 0
+if r != pid goto bad
+r = load32 wait
+r = r & 0xffffff7f
+if r != 7 goto bad
+return 1
+child:
+r = load8 p
+r = call raw 60 r 0 0 0
+bad:
+return 0
+end
+
+proc checkTail base size first far
+local p r
+r = call unchanged base
+if r != 1 goto bad
+p = base + size
+padding:
+if p == first goto faults
+r = load8 p
+if r != 0 goto bad
+p = p + 1
+goto padding
+faults:
+r = call expectBus first
+if r != 1 goto bad
+r = call expectBus far
+return r
+bad:
+return 0
+end
+
+proc largePrivate fd
+local size base first far slot next p r
+size = call raw 8 fd 0 2 0
+if size < span goto bad
+# Reserve four whole pages after the rounded file, even on unexpected input.
+r = largeSpan - 16384
+if size > r goto bad
+r = call raw 8 fd 0 0 0
+if r != 0 goto bad
+base = call map 0 largeSpan 1 2 fd
+if base >= 0xfffffffffffff001 goto bad
+first = size + 4095
+first = first & 0xfffffffffffff000
+first = base + first
+far = base + largeSpan
+far = far - 4096
+r = call checkTail base size first far
+if r != 1 goto bad
+r = call raw 10 base largeSpan 3 0
+if r != 0 goto bad
+r = call checkTail base size first far
+if r != 1 goto bad
+
+# Replace only the second whole page past EOF. Both neighbors must still fault.
+slot = first + 4096
+next = slot + 4096
+r = call map slot 4096 3 0x32 0xffffffffffffffff
+if r != slot goto bad
+p = slot
+zeros:
+r = load64 p
+if r != 0 goto bad
+p = p + 8
+if p < next goto zeros
+store64 slot 42
+r = call checkTail base size first far
+if r != 1 goto bad
+r = call expectBus next
+if r != 1 goto bad
+r = load64 slot
+if r != 42 goto bad
+r = call raw 11 base largeSpan 0 0
+if r != 0 goto bad
+return 1
 bad:
 return 0
 end
@@ -139,6 +229,8 @@ r = call raw 3 fresh 0 0 0
 if r != 0 goto fail
 r = call raw 11 a span 0 0
 if r != 0 goto fail
+r = call largePrivate fd
+if r != 1 goto fail
 r = call raw 3 fd 0 0 0
 if r != 0 goto fail
 p = addr passed
