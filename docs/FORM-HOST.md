@@ -4,6 +4,26 @@ Use a trusted, stable checkout or unpacked kit. `form` is a static Linux
 executable. Normal builds need no compiler cache, external checker or `PATH`
 tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 
+## Language version and release
+
+Row `015` of `bootstrap/host.txt` defines `./form --version`:
+
+```text
+Form 0.1.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+```
+
+Use annotated tag `v0.1.0` for this language and toolchain release. It does
+not certify a kernel, host build or real hardware. Pin the compiler independently.
+The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
+new features or incompatible grammar, proof or ABI changes and patch for
+compatible fixes. Never replace released bytes.
+
+From a trusted, clean checkout of the reviewed commit, run
+`scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
+parent for the destination. Only after two archives match does it retain
+`form-0.1.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`sha256sum -c SHA256SUMS` checks integrity, not authenticity.
+
 ## Choose an output
 
 | Command | Result |

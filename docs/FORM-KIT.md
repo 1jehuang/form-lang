@@ -14,6 +14,18 @@ can replace files. Neither output format below runs as a Linux application.
 These check declarations without output, emit Form ISA words, and build a
 bare-metal RV64 ELF respectively. A program without proofs can still compile.
 
+## Language version and release
+
+Beside `form-0.1.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+before unpacking. This checks integrity, not authenticity. In the kit,
+`./form --version` reports Form 0.1.0 (annotated tag `v0.1.0`).
+
+The version identifies the language and toolchain, not a kernel or hardware
+certification. Pin the compiler independently. `REVISION` identifies the
+manifest. Before 1.0, new features and incompatible grammar, proof or ABI
+changes bump the minor version. Compatible fixes bump the patch version.
+Released bytes are never replaced.
+
 ## Break one proof
 
 Run `./form --check examples/image.form`. In a copy, change `result = x + y`
