@@ -381,26 +381,36 @@ def build_proofs(work, name, expected, limit=native.MAX_TEXT):
     return None
 
 
-def migrate(work, env, modules):
+def ordered_jobs(fn, items, workers):
+    if workers == 1:
+        yield from map(fn, items)
+    else:
+        with ThreadPoolExecutor(workers) as pool:
+            yield from pool.map(fn, items)
+
+
+def migrate(work, env, modules, sweep=False):
     for name in modules:
         (work/name).mkdir()
     extracted, errors = reference(work, env, modules, False)
-    with ThreadPoolExecutor(4) as pool:
-        jobs = {m: pool.submit(build_proofs, work, m, n) for m, (n,) in extracted.items()}
-        for name, job in jobs.items():
-            if reason := job.result():
-                errors[name] = reason
+
+    def build(name):
+        n, = extracted[name]
+        return name, build_proofs(work, name, n)
+
+    def match(name):
+        return reference(work, env, [name], True)
+
+    # Sweep parallelism is across batches only, never nested within a batch.
+    for name, reason in ordered_jobs(build, extracted, 1 if sweep else 4):
+        if reason:
+            errors[name] = reason
     # Restore dependencies in precisely the single-module --port environment.
-    # Match independent inventories concurrently but consume verdicts in order.
-    # Each process retains its own time and resident-memory limits.
     good = {}
-    with ThreadPoolExecutor(3) as pool:
-        matches = [pool.submit(reference, work, env, [name], True)
-                   for name in extracted if name not in errors]
-        for match in matches:
-            accepted, failed = match.result()
-            good.update(accepted)
-            errors.update(failed)
+    ready = [name for name in extracted if name not in errors]
+    for accepted, failed in ordered_jobs(match, ready, 1 if sweep else 3):
+        good.update(accepted)
+        errors.update(failed)
     if set(good) | set(errors) != set(modules) or any(n != extracted[m][0] for m, (n, _) in good.items()):
         raise ValueError('incomplete replay')
     return good, errors
@@ -645,9 +655,13 @@ def ports(work, args):
     # Keep each extraction process inside the same resource guard as the
     # supported single-inventory invocation, including its bounded retry.
     batch_size = 128
-    for start in range(0, len(modules), batch_size):
+
+    def replay(start):
         batch = modules[start:start+batch_size]
-        good, errors = migrate(work, env, batch)
+        return start, batch, migrate(work, env, batch, sweep)
+
+    starts = range(0, len(modules), batch_size)
+    for start, batch, (good, errors) in ordered_jobs(replay, starts, 3 if sweep else 1):
         if not sweep and errors:
             raise ValueError(errors)
         accepted.update(good)
