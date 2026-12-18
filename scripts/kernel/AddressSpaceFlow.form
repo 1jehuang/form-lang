@@ -1,0 +1,170 @@
+import Words
+
+# flow spPut Plan_spPut pgPool
+# flow spWalk Plan_spWalk
+# cut spWalk loop Plan_spWalk_loop src dst level low fresh limit off
+# cut spWalk backed Plan_spWalk_backed src dst level low fresh limit off bits
+# cut spWalk visit Plan_spWalk_visit src dst level low fresh limit off child copy
+# flow spaceDrop Plan_spaceDrop
+# flow spBuild Plan_spBuild
+# flow spaceNew Plan_spaceNew
+# flow spaceClone Plan_spaceClone
+
+def Plan_spPut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (pool page : V) : R :=
+  let z := lit 0x0;
+  read64 pool z (fun (head : V) => store page z head (store pool z page (ret z)))
+
+def Plan_spWalk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh : V) : R :=
+  let z := lit 0x0;
+  let beginScan := fun (limit : V) => resume src dst level low fresh limit z;
+  # A fresh tree follows only the low path down to the two shared PTs.
+  let scan := fun (full : V) => eq fresh z (beginScan full)
+    (eq level (lit 0x2) (beginScan (lit 0x10)) (beginScan (lit 0x8)));
+  eq level (lit 0x4) (scan (lit 0x800)) (scan (lit 0x1000))
+
+def Plan_spWalk_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off : V) : R :=
+  let z := lit 0x0;
+  let success := ret (lit 0x1);
+  let finish := eq dst z (put src (fun (ignored : V) => success)) success;
+  let step := fun (bytes : V) => resume src dst level low fresh limit (plus off bytes);
+  let slot := plus src off;
+  let target := plus dst off;
+  lt off limit (read64 slot z (fun (bits : V) =>
+    # Coalesce holes and reservations. Holes need no write into zeroed memory.
+    let runWords := prefixWords slot (shr (sat limit off) (lit 0x3)) bits (fun (n : V) =>
+      let skip := step (shl n (lit 0x3));
+      eq bits z skip (eq dst z skip (fillWords target bits n (fun (ignored : V) => skip))));
+    # Shared PTs and borrowed leaves are copied verbatim but never released.
+    let next := step (lit 0x8);
+    let shared := eq dst z next (store target z bits next);
+    let owned := backed src dst level low fresh limit off bits;
+    let classify := eq level (lit 0x1)
+      (lt bits (lit 0x1000) runWords
+        (eq (band bits (lit 0x20000000000000)) z owned shared)) owned;
+    eq bits z runWords (eq low z classify
+      (eq level (lit 0x2) (lt off (lit 0x10) shared classify) classify)))) finish
+
+def Plan_spWalk_backed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off bits : V) : R :=
+  let z := lit 0x0;
+  let base := lit 0xffff800000000000;
+  let child := plus (band bits (lit 0xffffffffff000)) base;
+  let descend := visit src dst level low fresh limit off child;
+  eq dst z (descend z) (take (fun (page : V) =>
+    # Publish before recursion so a failed clone remains reachable for cleanup.
+    let link := fun (flags : V) =>
+      store (plus dst off) z (bor (sat page base) flags) (descend page);
+    eq page z (ret z) (eq fresh z (link (band bits (lit 0xfff0000000000fff)))
+      (link (lit 0x7)))))
+
+def Plan_spWalk_visit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off child page : V) : R :=
+  let z := lit 0x0;
+  let next := resume src dst level low fresh limit (plus off (lit 0x8));
+  let done := fun (ignored : V) => next;
+  let subtree := fun (onLowPath : V) =>
+    walk child page (sat level (lit 0x1)) onLowPath fresh (fun (ok : V) =>
+      eq ok z (ret z) next);
+  eq level (lit 0x1)
+    (eq dst z (put child done) (copyBytes page child (lit 0x1000) done))
+    (eq off z (subtree low) (subtree z))
+
+def Plan_spaceDrop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R) (phys : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let one := lit 0x1;
+  # Reject null, out-of-range, misaligned and active roots before recycling.
+  eq phys z bad (lt phys (lit 0xc0000000)
+    (eq (band phys (lit 0xfff)) z (current (fun (active : V) =>
+      eq (band active (lit 0xffffffffff000)) phys bad
+        (walk (plus (lit 0xffff800000000000) phys) z (lit 0x4) one z
+          (fun (ignored : V) => ret one)))) bad) bad)
+
+def Plan_spBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (current take : (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dropRoot : V -> (V -> R) -> R) (fresh : V) : R :=
+  let z := lit 0x0;
+  let base := lit 0xffff800000000000;
+  let high := lit 0x800;
+  current (fun (active : V) =>
+    let src := plus (band active (lit 0xffffffffff000)) base;
+    take (fun (dst : V) =>
+      let phys := sat dst base;
+      let rollback := dropRoot phys (fun (ignored : V) => ret z);
+      eq dst z (ret z) (read64 src high (fun (alias : V) =>
+        store dst high alias (walk src dst (lit 0x4) (lit 0x1) fresh (fun (ok : V) =>
+          eq ok z rollback (ret phys)))))))
+
+def Plan_spaceNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (build : V -> (V -> R) -> R) : R :=
+  build (lit 0x1) (fun (root : V) => ret root)
+
+def Plan_spaceClone (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (build : V -> (V -> R) -> R) : R :=
+  build (lit 0x0) (fun (root : V) => ret root)
