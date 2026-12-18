@@ -776,23 +776,23 @@ class FormApplications(unittest.TestCase):
         self.cwd = Path(tmp.name)
         self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
-    def _valid_pages_frame(self):
+    def _valid_frame(self, module):
         for source in Path(__file__).resolve().parent.glob('*.form'):
             shutil.copyfile(source, self.cwd / source.name)
         frame = self.cwd / 'frame'
 
         def check():
-            return subprocess.run([machine.ROOT / 'form', '--proof-frame', 'Pages.form', frame],
+            return subprocess.run([machine.ROOT / 'form', '--proof-frame', module + '.form', frame],
                                   cwd=self.cwd, capture_output=True, timeout=30)
 
         valid = check()
         self.assertEqual(valid.returncode, 0, valid.stderr)
         good = frame.read_bytes()
         self.assertTrue(good)
-        return check, frame, good
+        return module.encode(), check, frame, good
 
-    def _assert_pages_rejected(self, baseline, declaration):
-        check, frame, good = baseline
+    def _assert_repinned_rejected(self, baseline, declaration):
+        module, check, frame, good = baseline
         # Re-pin only the snapshot so the generated obligation decides admission.
         stale = check()
         self.assertEqual(stale.returncode, 1)
@@ -801,7 +801,8 @@ class FormApplications(unittest.TestCase):
         self.assertIsNotNone(digest, stale.stderr)
         self.assertEqual(frame.read_bytes(), good)
         profile = self.cwd / 'Architecture.form'
-        updated, count = re.subn(rb'(?m)^module Pages [0-9a-f]{64}$', b'module Pages ' + digest[1],
+        prefix = b'module ' + module + b' '
+        updated, count = re.subn(rb'(?m)^' + prefix + rb'[0-9a-f]{64}$', prefix + digest[1],
                                  profile.read_bytes())
         self.assertEqual(count, 1)
         profile.write_bytes(updated)
@@ -811,7 +812,7 @@ class FormApplications(unittest.TestCase):
         self.assertEqual(frame.read_bytes(), good)
 
     def test_pages_requires_publish_result(self):
-        baseline = self._valid_pages_frame()
+        baseline = self._valid_frame('Pages')
         results = self.cwd / 'LeafResults.form'
         theorem = (b'theorem Result_pgPublish (phys perms prior : W64) : '
                    b'WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl')
@@ -824,28 +825,36 @@ class FormApplications(unittest.TestCase):
         self.assertEqual(raw.count(spec), 1)
         raw = raw.replace(spec, spec.replace(b'0x0010000000000000', b'0x0000000000000000'))
         results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
-        self._assert_pages_rejected(baseline, b'ArchResult_pgPublish')
+        self._assert_repinned_rejected(baseline, b'ArchResult_pgPublish')
 
     def test_pages_requires_flow(self):
-        baseline = self._valid_pages_frame()
-        pages = self.cwd / 'Pages.form'
-        original = pages.read_bytes()
-        cases = [
+        self._check_flows('Pages', [
             (b'pgFill', b'store64 slot bits', b'store64 slot phys'),
             (b'pgFill', b'store64 slot bits\ncall kInvalidate va',
              b'call kInvalidate va\nstore64 slot bits'),
             (b'pgFill', b'if ok == 0 goto bad', b'if ok != 0 goto bad'),
             (b'pgTake', b'store64 head link', b'store64 head frame'),
             (b'pgLimit', b'if count > room goto bad', b'if count >= room goto bad'),
-        ]
-        for proc, old, new in cases:
-            with self.subTest(proc=proc, replacement=new):
-                start = original.index(b'\nproc ' + proc)
+            (b'pgEdit_inspect', b'tmp = call pgJoined bits perms', b'tmp = call pgJoined bits bits'),
+            (b'pgEdit_emit', b'merged = call pgJoined bits perms', b'merged = call pgJoined bits bits'),
+            (b'pgEdit_emit', b'kCopy frame tmp 4096', b'kCopy frame tmp 4095'),
+            (b'pgEdit_emit', b'pgPublish phys merged bits', b'pgPublish phys perms bits'),
+            (b'vmDiscard_check', b'flags = bits & pgFileOrPast', b'flags = bits & Pte_past_mask'),
+            (b'pgBytes_transfer', b'src = src + chunk', b'src = src + count'),
+        ])
+
+    def _check_flows(self, module, cases):
+        baseline = self._valid_frame(module)
+        source = self.cwd / (module + '.form')
+        original = source.read_bytes()
+        for segment, old, new in cases:
+            with self.subTest(segment=segment, replacement=new):
+                start = re.search(rb'(?m)^proc ' + segment.partition(b'_')[0] + rb'\b', original).start()
                 end = original.index(b'\nend\n', start)
                 body = original[start:end]
                 self.assertEqual(body.count(old), 1)
-                pages.write_bytes(original[:start] + body.replace(old, new) + original[end:])
-                self._assert_pages_rejected(baseline, b'ArchFlow_' + proc)
+                source.write_bytes(original[:start] + body.replace(old, new) + original[end:])
+                self._assert_repinned_rejected(baseline, b'ArchFlow_' + segment)
 
     def test_host_builder_requires_architecture(self):
         marker = b'system implements Architecture\n'

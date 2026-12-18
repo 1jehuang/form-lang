@@ -105,7 +105,7 @@ proc loadExec 2 -----/rwadm elfObject
 module Stack 0550426c0e76fad346d27cc0a71cdbb38fa5932b2b2ae36cdc4487e51e3fe568
 proc stackVector 5 rw---/rw---
 proc buildStack 5 rwa--/rwadm getEntropy kCopy stackVector userOk vmDemand vmFree vmUsed
-module Pages 9e0f25cb62ced502ed63d14c18d6a01b23a6329e533475d44d17a88c1c43f633
+module Pages 2577da978d1de49f379260046d69bcd4eb8a49520541a6814d0b265794a8785f
 proc PageAllowed 1 -----/-----
 proc FillRead 1 -----/-----
 proc FillWrite 1 -----/-----
@@ -137,6 +137,8 @@ flow pgLimit Plan_pgLimit
 proc pgTake 0 rwa--/rwadm kAlloc kZero
 flow pgTake Plan_pgTake pgPool
 proc pgWalk 2 rw---/rwadm kRoot pgTake
+flow pgWalk Plan_pgWalk
+cut pgWalk step Plan_pgWalk_step va create phys shift restricted
 proc pgPermitted 2 -----/----- FillExec FillRead FillWrite
 flow pgPermitted Plan_pgPermitted
 proc pgFill 4 -w---/rwadm kInvalidate pgEntry pgPermitted pgTake
@@ -144,20 +146,53 @@ flow pgFill Plan_pgFill
 proc pgFault 2 r----/rwadm FaultCode pgFill pgPermitted pgWalk
 flow pgFault Plan_pgFault
 proc vmDemand 4 -----/rwadm PageAllowed kFlush kSetWords kVacant pgEdit pgFresh pgLimit pgWalk
+flow vmDemand Plan_vmDemand
+cut vmDemand span Plan_vmDemand_span start count marker phase va words
+cut vmDemand fit Plan_vmDemand_fit start count marker phase va words slot n
 proc vmView 6 rwa--/rwadm PageAllowed ViewRights kCopy kMemory kVacant pgBus pgFileEntry pgLimit pgRetire pgTake pgViewEntry pgWalk
+flow vmView Plan_vmView archiveState
+cut vmView check Plan_vmView_check start limit perms replace src count share va
+cut vmView inspect Plan_vmView_inspect start limit perms replace src count share va slot n
+cut vmView checked Plan_vmView_checked start limit perms replace src count share va
+cut vmView reserve Plan_vmView_reserve start limit perms src share pending readyFrames n
+cut vmView span Plan_vmView_span limit perms src share pending readyFrames marker phys va pool
+cut vmView emit Plan_vmView_emit limit perms src share pending readyFrames marker phys va pool slot bound
+cut vmView put Plan_vmView_put limit perms src share pending readyFrames marker phys va pool slot bound
 proc pgRetire 1 rwa--/rwadm kFlush
+flow pgRetire Plan_pgRetire pgPool
+cut pgRetire recycle Plan_pgRetire_recycle head pool
 proc pgEdit 4 rw---/rwadm PageAllowed kCopy kVacant pgChange pgFresh pgJoined pgLimit pgPublish pgRetire pgTake pgViewEntry pgWalk
+flow pgEdit Plan_pgEdit
+cut pgEdit scan Plan_pgEdit_scan start limit perms mode phase pool need va
+cut pgEdit inspect Plan_pgEdit_inspect start limit perms mode phase pool need va slot bound
+cut pgEdit allocate Plan_pgEdit_allocate start limit perms mode phase pool va slot bound
+cut pgEdit next Plan_pgEdit_next start limit perms mode phase pool need va slot bound
+cut pgEdit writePage Plan_pgEdit_writePage limit perms mode phase pool va
+cut pgEdit emit Plan_pgEdit_emit limit perms mode phase pool va slot bound
+cut pgEdit advance Plan_pgEdit_advance limit perms mode phase pool va slot bound
+cut pgEdit abort Plan_pgEdit_abort phase pool
 proc vmMerge 3 -----/rwadm pgEdit
 flow vmMerge Plan_vmMerge
 proc vmFree 2 -----/rwadm pgEdit
 flow vmFree Plan_vmFree
 proc vmMarkFile 2 rw---/rwadm pgLimit pgWalk
+flow vmMarkFile Plan_vmMarkFile
+cut vmMarkFile mark Plan_vmMarkFile_mark va limit
 proc vmDiscard 2 rw---/rwadm kPrefix pgLimit pgReset pgRetire pgWalk
+flow vmDiscard Plan_vmDiscard
+cut vmDiscard probe Plan_vmDiscard_probe pos limit first last
+cut vmDiscard check Plan_vmDiscard_check pos limit first last slot endPage
+cut vmDiscard release Plan_vmDiscard_release va last pool
+cut vmDiscard drop Plan_vmDiscard_drop va last pool slot endPage
 proc vmProtect 3 -----/rwadm pgEdit
 flow vmProtect Plan_vmProtect
 proc vmUsed 2 -----/rwadm pgEdit
 flow vmUsed Plan_vmUsed
 proc pgBytes 4 r----/rwadm kCopy kZero pgFill pgLimit pgWalk
+flow pgBytes Plan_pgBytes
+cut pgBytes scan Plan_pgBytes_scan va src count mode limit mask pos
+cut pgBytes rights Plan_pgBytes_rights va src count mode limit mask pos bits
+cut pgBytes transfer Plan_pgBytes_transfer va src count mode
 proc userOk 3 -----/rwadm pgBytes
 flow userOk Plan_userOk
 proc vmCopy 3 -----/rwadm pgBytes
@@ -169,6 +204,10 @@ law demandDenied : DemandDenied
 law demandEmpty : DemandEmpty
 law demandPublish : DemandPublish
 law PoolRecycleLaw : PoolRecycle
+law borrowedTransferDenied : BorrowedTransferDenied
+law retireFlushFirst : RetireFlushFirst
+law viewExhausted : ViewExhausted
+law discardFileRefused : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V) (bits : V) (ok : R), DiscardNonzero R (eq (band bits (lit 0x4)) (lit 0x0)) -> DiscardNonzero R (eq (band bits (lit 0x10000000000100)) (lit 0x0)) -> forall (P : R -> Prop), P (ret (wrap (lit 0x0) (lit 0x5f))) -> P (DiscardGate V R lit ret eq wrap band bits ok)
 law PermSafe : forall (n : PageAllowed_Key) (ok : PageAllowed n), PermNoWX n
 law PermRange : forall (n : PageAllowed_Key) (ok : PageAllowed n), PermBelowEight n
 law PermComplete : forall (n : PageAllowed_Key) (small : PermBelowEight n), PermAdmit n
