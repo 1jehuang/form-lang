@@ -148,7 +148,27 @@ def confirm(rows, word, reference):
                 checked_with_image=True)
 
 
+def buffer_layout():
+    # Native modules resolve siblings only. Stage the exact two input
+    # closures together and check the supplied layout, not a duplicate.
+    claim = ('import Layout\nimport XpsBuffer\n'
+             'theorem checkedLoads : XLayoutFits Descriptor_kind Descriptor_physical '
+             'Descriptor_pages Descriptor_attributes Descriptor_size := xLayoutFits\n')
+    with tempfile.TemporaryDirectory(prefix='xps-layout-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        d = Path(tmp).resolve()
+        dependencies(d, 'XpsBuffer')
+        shutil.copyfile(HERE / 'Layout.form', d / 'Layout.form')
+        path = d / 'CheckLoads.form'
+        for text, expect in [(claim, 0), (claim.replace('Descriptor_pages', 'Descriptor_virtual'), 1)]:
+            path.write_text(text)
+            p = sp.run([ROOT / 'form', '--check', path], env={'PATH': ''}, cwd=d,
+                       stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
+            msg = b'declaration checkedLoads failed type checking' if expect else b'checked checkedLoads by term'
+            require(p.returncode == expect and msg in p.stdout, 'descriptor access proof mismatch')
+
+
 def controls():
+    buffer_layout()
     # Below, at, across, and above both cuts. The non-RAM row lies in
     # the middle of the window. The last interval ends exactly at 2^46.
     rows = [(7, 0, LO-1, 0), (7, (LO-1)*4096, 3, 0), (0, (LO+2)*4096, 1, 0),
@@ -165,4 +185,4 @@ def controls():
                               (f'(xCons 7 {bits(TOP-1)} {bits(1)} xNil)', 'xNil')]:
         require(claim.count(original) == 1, 'invalid snapshot rejection control')
         verify(before + 'theorem measured : ' + claim.replace(original, altered), 'measured')
-    return dict(valid=3, altered_inputs_rejected=3)
+    return dict(valid=3, altered_inputs_rejected=3, checked_loads=4, wrong_field_rejected=True)

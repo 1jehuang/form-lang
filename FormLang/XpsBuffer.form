@@ -1,0 +1,172 @@
+import IsaDiv
+
+# Arithmetic model of the outer scan and the inner overlaps scan. Byte
+# pointers are mathematical counts. The caller supplies a stable, mapped
+# buffer and a representable exclusive limit. DivRem size stride rows 0
+# models the accepted modulo and quotient results. A rejected header or
+# descriptor can only shorten the set of byte accesses considered here.
+structure XBuffer (base size stride rows last : Count) : Prop where
+  ptr : IsCount base; step : IsCount stride; nonempty : LtN zeroN size;
+  room : LeN 40 stride; divided : DivRem size stride rows zeroN;
+  nowrap : LeN (addN base size) last
+
+theorem xBufferCount {base size stride rows last : Count} (b : XBuffer base size stride rows last) :
+    IsCount rows :=
+  divrem_elim size stride rows zeroN (XBuffer_divided base size stride rows last b) (IsCount rows)
+    (fun (hr : IsCount rows) (hz : IsCount zeroN) (l : LtN zeroN stride)
+      (eq : EqN (addN (timesI rows stride) zeroN) size) => hr)
+
+theorem xBufferExact {base size stride rows last : Count} (b : XBuffer base size stride rows last) :
+    EqN (timesI rows stride) size :=
+  divrem_elim size stride rows zeroN (XBuffer_divided base size stride rows last b)
+    (EqN (timesI rows stride) size)
+    (fun (hr : IsCount rows) (hz : IsCount zeroN) (l : LtN zeroN stride)
+      (eq : EqN (addN (timesI rows stride) zeroN) size) =>
+        nat_trans (timesI rows stride) (addN (timesI rows stride) zeroN) size
+          (nat_symm (addN (timesI rows stride) zeroN) (timesI rows stride)
+            (nat_add_zero (timesI rows stride) (is_times rows stride hr (XBuffer_step base size stride rows last b)))) eq)
+
+theorem xBufferStarts {base size stride rows last : Count} (b : XBuffer base size stride rows last) :
+    LtN zeroN rows :=
+  nat_le_cases zeroN rows (xBufferCount b) (LtN zeroN rows)
+    (fun (zero : EqN zeroN rows) => nat_not_succ_le_zero zeroN
+      (nat_symm zeroN rows zero (fun (n : Count) => LeN 1 (timesI n stride))
+        (nat_symm (timesI rows stride) size (xBufferExact b) (LeN 1)
+          (XBuffer_nonempty base size stride rows last b))) (LtN zeroN rows))
+    (fun (pos : LtN zeroN rows) => pos)
+
+theorem xNextOffset {i stride : Count} (hi : IsCount i) (step : IsCount stride) :
+    EqN (addN (timesI i stride) stride) (timesI (succN i) stride) :=
+  nat_add_comm (timesI i stride) stride (is_times i stride hi step) step
+
+theorem xRoomForRow {base size stride rows last i : Count} (b : XBuffer base size stride rows last)
+    (hi : IsCount i) (inside : LtN i rows) : LeN (addN (timesI i stride) stride) size := by
+  have step : IsCount stride := XBuffer_step base size stride rows last b;
+  exact nat_symm (addN (timesI i stride) stride) (timesI (succN i) stride) (xNextOffset hi step)
+    (fun (p : Count) => LeN p size) (divrem_low size stride rows zeroN step
+      (XBuffer_divided base size stride rows last b) (LeN (timesI (succN i) stride))
+      (times_mono (succN i) rows stride (is_succ i hi) step inside) (nat_le_step (timesI (succN i) stride)))
+
+theorem xStridePositive {base size stride rows last : Count} (b : XBuffer base size stride rows last) :
+    LtN zeroN stride :=
+  divrem_elim size stride rows zeroN (XBuffer_divided base size stride rows last b) (LtN zeroN stride)
+    (fun (hr : IsCount rows) (hz : IsCount zeroN) (l : LtN zeroN stride)
+      (eq : EqN (addN (timesI rows stride) zeroN) size) => l)
+
+theorem xOffsetStrict {stride i j : Count} (step : IsCount stride) (pos : LtN zeroN stride)
+    (hi : IsCount i) (lt : LtN i j) : LtN (timesI i stride) (timesI j stride) := by
+  have start : IsCount (timesI i stride) := is_times i stride hi step;
+  have next : LeN (addN (timesI i stride) 1) (timesI (succN i) stride) :=
+    xNextOffset hi step (LeN (addN (timesI i stride) 1)) (nat_add_le_add_left 1 stride (timesI i stride) start pos);
+  exact nat_le_trans (succN (timesI i stride)) (timesI (succN i) stride) (timesI j stride)
+    (nat_add_succ (timesI i stride) zeroN start (fun (v : Count) => LeN v (timesI (succN i) stride)) next)
+    (times_mono (succN i) j stride (is_succ i hi) step lt)
+
+def xPtr (base stride i : Count) : Count := addN base (timesI i stride)
+theorem xCursorStrict {base size stride rows last i j : Count} (b : XBuffer base size stride rows last)
+    (hi : IsCount i) (before : LtN i j) : LtN (xPtr base stride i) (xPtr base stride j) := by
+  have start : IsCount base := XBuffer_ptr base size stride rows last b;
+  have lt : LtN (timesI i stride) (timesI j stride) :=
+    xOffsetStrict (XBuffer_step base size stride rows last b) (xStridePositive b) hi before;
+  exact nat_add_succ base (timesI i stride) start (fun (v : Count) => LeN v (xPtr base stride j))
+    (nat_add_le_add_left (succN (timesI i stride)) (timesI j stride) base start lt)
+
+theorem xPtrAdvance {base size stride rows last i : Count} (b : XBuffer base size stride rows last)
+    (hi : IsCount i) : EqN (addN (xPtr base stride i) stride) (xPtr base stride (succN i)) :=
+  nat_congr (addN base) (addN (timesI i stride) stride) (timesI (succN i) stride)
+    (xNextOffset hi (XBuffer_step base size stride rows last b))
+
+theorem xCursorEnd {base size stride rows last : Count} (b : XBuffer base size stride rows last) :
+    EqN (xPtr base stride rows) (addN base size) := nat_congr (addN base) (timesI rows stride) size (xBufferExact b)
+
+theorem xCursorIn {base size stride rows last i : Count} (b : XBuffer base size stride rows last)
+    (hi : IsCount i) (inside : LtN i rows) : LtN (xPtr base stride i) (addN base size) :=
+  xCursorEnd b (LeN (succN (xPtr base stride i))) (xCursorStrict b hi inside)
+
+# The four loads are [0,4), [8,16), [24,32) and [32,40) relative to
+# ptr. A bound on start alone would not establish safety of a wide load.
+def XRead (base size last ptr off bytes : Count) : Prop :=
+  Both (LeN base (addN ptr off))
+    (Both (LeN (addN (addN ptr off) bytes) (addN base size)) (LeN (addN (addN ptr off) bytes) last))
+
+theorem xLoadInside {base size stride rows last i : Count} (b : XBuffer base size stride rows last)
+    (hi : IsCount i) (inside : LtN i rows) (off bytes : Count) (ho : IsCount off)
+    (span : LeN (addN off bytes) 40) : XRead base size last (xPtr base stride i) off bytes := by
+  have hb : IsCount base := XBuffer_ptr base size stride rows last b;
+  have ht : IsCount (timesI i stride) := is_times i stride hi (XBuffer_step base size stride rows last b);
+  have low : LeN base (addN (xPtr base stride i) off) :=
+    nat_le_add_right base (addN (timesI i stride) off) hb (is_add (timesI i stride) off ht ho);
+  have room : LeN (addN off bytes) stride := nat_le_trans (addN off bytes) 40 stride span
+    (XBuffer_room base size stride rows last b);
+  have bound : LeN (addN (addN (xPtr base stride i) off) bytes) (addN base size) :=
+    nat_add_le_add_left (addN (timesI i stride) (addN off bytes)) size base hb
+      (nat_le_trans (addN (timesI i stride) (addN off bytes)) (addN (timesI i stride) stride) size
+        (nat_add_le_add_left (addN off bytes) stride (timesI i stride) ht room) (xRoomForRow b hi inside));
+  exact both_intro (LeN base (addN (xPtr base stride i) off))
+    (Both (LeN (addN (addN (xPtr base stride i) off) bytes) (addN base size))
+      (LeN (addN (addN (xPtr base stride i) off) bytes) last)) low
+    (both_intro (LeN (addN (addN (xPtr base stride i) off) bytes) (addN base size))
+      (LeN (addN (addN (xPtr base stride i) off) bytes) last) bound
+      (nat_le_trans (addN (addN (xPtr base stride i) off) bytes) (addN base size) last bound
+        (XBuffer_nowrap base size stride rows last b)))
+
+theorem xByte2 : IsCount 2 := is_succ 1 (is_succ zeroN is_zero)
+theorem xByte4 : IsCount 4 := is_add 2 2 xByte2 xByte2
+theorem xByte8 : IsCount 8 := is_add 4 4 xByte4 xByte4
+theorem xByte16 : IsCount 16 := is_add 8 8 xByte8 xByte8
+theorem xByte24 : IsCount 24 := is_add 16 8 xByte16 xByte8
+theorem xByte32 : IsCount 32 := is_add 16 16 xByte16 xByte16
+
+structure XReads (base size last ptr : Count) : Prop where
+  kind : XRead base size last ptr 0 4; physical : XRead base size last ptr 8 8;
+  pages : XRead base size last ptr 24 8; attributes : XRead base size last ptr 32 8
+
+theorem xDescriptorReads {base size stride rows last i : Count} (b : XBuffer base size stride rows last)
+    (hi : IsCount i) (inside : LtN i rows) : XReads base size last (xPtr base stride i) :=
+  XReads_mk base size last (xPtr base stride i)
+    (xLoadInside b hi inside 0 4 is_zero (nat_le_add_right 4 36 xByte4 (is_add 4 32 xByte4 xByte32)))
+    (xLoadInside b hi inside 8 8 xByte8 (nat_le_add_right 16 24 xByte16 xByte24))
+    (xLoadInside b hi inside 24 8 xByte24 (nat_le_add_right 32 8 xByte32 xByte8))
+    (xLoadInside b hi inside 32 8 xByte32 (nat_le_refl 40))
+
+# An inner traversal never probes the current descriptor, and before
+# completion it can only revisit a whole earlier record. A rejected row
+# does not give us permission to read past the supplied snapshot.
+theorem xPriorReads {base size stride rows last i j : Count} (b : XBuffer base size stride rows last)
+    (hj : IsCount j) (prior : LtN j i) (inside : LtN i rows) :
+    Both (LtN (xPtr base stride j) (xPtr base stride i)) (XReads base size last (xPtr base stride j)) :=
+  both_intro (LtN (xPtr base stride j) (xPtr base stride i)) (XReads base size last (xPtr base stride j))
+    (xCursorStrict b hj prior)
+    (xDescriptorReads b hj (nat_le_trans (succN j) i rows prior
+      (nat_le_trans i (succN i) rows (nat_le_step i i (nat_le_refl i)) inside)))
+
+theorem xScanEnd {base size stride rows last i : Count} (b : XBuffer base size stride rows last)
+    (hi : IsCount i) (inside : LtN i rows) (Z : Prop)
+    (stop : EqN (addN (timesI i stride) stride) size -> EqN (succN i) rows -> Z)
+    (next : LtN (addN (timesI i stride) stride) size -> LtN (succN i) rows -> Z) : Z := by
+  have hs : IsCount stride := XBuffer_step base size stride rows last b;
+  have eq : EqN (addN (timesI i stride) stride) (timesI (succN i) stride) := xNextOffset hi hs;
+  exact nat_le_cases (succN i) rows inside Z
+    (fun (e : EqN (succN i) rows) => stop (nat_trans (addN (timesI i stride) stride) (timesI (succN i) stride)
+      size eq (nat_symm (succN i) rows e (fun (k : Count) => EqN (timesI k stride) size) (xBufferExact b))) e)
+    (fun (lt : LtN (succN i) rows) => next
+      (nat_symm (addN (timesI i stride) stride) (timesI (succN i) stride) eq (fun (v : Count) => LtN v size)
+        (xBufferExact b (LeN (succN (timesI (succN i) stride)))
+          (xOffsetStrict hs (xStridePositive b) (is_succ i hi) lt))) lt)
+
+# The gate checks this same type with the actual field constants from
+# scripts/xps/Layout.form, where both load widths and ABI offsets matter.
+def XLayoutFits (kind pa count attr bytes : Count) : Prop :=
+  forall (base size stride rows last i : Count), XBuffer base size stride rows last ->
+    IsCount i -> LtN i rows -> forall (Z : Prop),
+      (LeN bytes stride -> XRead base size last (xPtr base stride i) kind 4 ->
+       XRead base size last (xPtr base stride i) pa 8 -> XRead base size last (xPtr base stride i) count 8 ->
+       XRead base size last (xPtr base stride i) attr 8 -> Z) -> Z
+
+theorem xLayoutFits : XLayoutFits 0 8 24 32 40 :=
+  fun (base size stride rows last i : Count) (buf : XBuffer base size stride rows last)
+    (hi : IsCount i) (inside : LtN i rows) (Z : Prop)
+    (use : LeN 40 stride -> XRead base size last (xPtr base stride i) 0 4 ->
+      XRead base size last (xPtr base stride i) 8 8 -> XRead base size last (xPtr base stride i) 24 8 ->
+      XRead base size last (xPtr base stride i) 32 8 -> Z) =>
+    xDescriptorReads buf hi inside Z (use (XBuffer_room base size stride rows last buf))
