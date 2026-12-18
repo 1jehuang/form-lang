@@ -2,11 +2,11 @@ import FormLang.Sys.Kernel
 import FormLang.TenancySpec
 
 /-!
-# A syscall dispatcher in `Sys` that refines `Tenancy.Spec` (fenced)
+# A syscall dispatcher that refines `Tenancy.Spec` (fenced)
 
 The abstract model `Tenancy.Spec.step own P true u` has three operations: owned
 load, owned store, and the bounds-checked side door `call i` behind a speculation
-barrier. `dispatch` implements all three as one `Sys` program.
+barrier. `dispatch` implements all three as one statement.
 
 Calling convention:
 
@@ -36,30 +36,6 @@ namespace FormLang.Sys.Syscall
 open Isa Sys
 open FormLang.Tenancy.Spec (Op S step)
 
-/-- `0` iff `base ≤ a < limit` (base in `r3`, limit in `r4`). -/
-def chk (a : Exp) : Sys Exp := do
-  let lo ← sub (arg 3) a
-  let one ← imm 1
-  let a1 ← add a one
-  let hi ← sub a1 (arg 4)
-  add lo hi
-
-/-- Checked load into `res`. -/
-def ldChk (res z : Exp) : Sys Unit := do
-  let ok ← chk (arg 1)
-  ifZero ok (do let v ← load (arg 1); setAdd res v z) (pure ())
-
-def dispatch : Sys Exp := do
-  let res ← imm 0
-  let z ← imm 0
-  ifZero (arg 0) (ldChk res z) (do
-    let one ← imm 1
-    let c ← sub (arg 0) one
-    ifZero c
-      (do let ok ← chk (arg 1); ifZero ok (store (arg 1) (arg 2)) (pure ()))
-      (do fence; ldChk res z))
-  return res
-
 def RES : Nat := 16
 
 def chkCode (d0 d1 d2 d3 d4 : Nat) (h : Stmt := .basic (.sub d0 3 1)) : Stmt :=
@@ -77,7 +53,10 @@ def dispatchCode : Stmt :=
         ((chkCode 31 32 33 34 35 ((Stmt.basic .fence).seq (.basic (.sub 31 3 1)))).seq
           (.ifz 35 ((Stmt.basic (.ld 36 1)).seq (.basic (.add 16 36 17))) (.asm []))))))
 
-theorem dispatch_code : gen dispatch = dispatchCode := rfl
+/-- r0 selects the operation. r1 is the address and r3/r4 are the bounds. -/
+def dispatch : Stmt := dispatchCode
+
+theorem dispatch_code : dispatch = dispatchCode := rfl
 
 /-- Opcode encoding. -/
 def opCode : Op → Nat | .ld _ => 0 | .st _ _ => 1 | .call _ => 2
@@ -92,7 +71,7 @@ theorem dispatch_refines {Tn : Type} [DecidableEq Tn] (own : Nat → Tn) (P : Na
     (hown : ∀ a, own a = u ↔ st.regs 3 ≤ a ∧ a < st.regs 4)
     (h0 : st.regs 0 = opCode o) (h1 : st.regs 1 = opAddr o) (h2 : st.regs 2 = opVal o)
     (hm : st.mem = s.mem) :
-    ∃ st' c, Eval (gen dispatch) st st' c ∧
+    ∃ st' c, Eval dispatch st st' c ∧
       st'.mem = (step own P true u o s).1.mem ∧ st'.regs RES = (step own P true u o s).2.1 ∧
       c.get .flush = (match o with | .call _ => 1 | _ => 0) := by
   suffices h : ∃ p, exec 20 dispatchCode st = some p ∧ p.1.mem = (step own P true u o s).1.mem ∧
@@ -120,10 +99,10 @@ theorem dispatch_isa {Tn : Type} [DecidableEq Tn] (own : Nat → Tn) (P : Nat) (
     (hown : ∀ a, own a = u ↔ st.regs 3 ≤ a ∧ a < st.regs 4)
     (h0 : st.regs 0 = opCode o) (h1 : st.regs 1 = opAddr o) (h2 : st.regs 2 = opVal o)
     (hm : st.mem = s.mem) :
-    ∃ st' c, Steps (compile (gen dispatch)) 0 st (compile (gen dispatch)).length st' c ∧
+    ∃ st' c, Steps (compile dispatch) 0 st (compile dispatch).length st' c ∧
       st'.mem = (step own P true u o s).1.mem ∧ st'.regs RES = (step own P true u o s).2.1 ∧
       c.get .flush = (match o with | .call _ => 1 | _ => 0) := by
   obtain ⟨st', c, he, h⟩ := dispatch_refines own P u o s st hown h0 h1 h2 hm
-  exact ⟨st', c, sys_correct _ he, h⟩
+  exact ⟨st', c, compile_run he, h⟩
 
 end FormLang.Sys.Syscall

@@ -332,7 +332,7 @@ theorem tick_kev2 (N PO VS : Nat) (pt own : Nat → Nat) (a b k : Nat) (hk : k �
   obtain ⟨-, -, y3, -⟩ := yield_spec st
   have key : ∀ m, m ≠ CUR → ¬ (a ≤ m ∧ m < a + k) → (srun (tick a b k) st).mem m = st.mem m := by
     intro m hc hf
-    show (srun (Trap.switch a b SCR k) (srun (gen yield) st)).mem m = _
+    show (srun (Trap.switch a b SCR k) (srun yield st)).mem m = _
     rw [switch_mem a b SCR k hk, if_neg hf, y3 m hc]
   have inF : ∀ m, a ≤ m ∧ m < a + k → own m = N ∧ ¬ Frz N PO VS pt m := by
     intro m h; have := ha (m - a) (by omega); rwa [show a + (m - a) = m by omega] at this

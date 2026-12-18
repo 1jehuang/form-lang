@@ -1,11 +1,11 @@
-import FormLang.Sys.Alloc
+import FormLang.Sys.Exec
 import FormLang.Sys.TenantTable
 
 /-!
-# A tiny multi-tenant kernel in `Sys`: tenant table, per-tenant allocator, scheduler
+# A tiny multi-tenant kernel: tenant table, per-tenant allocator, scheduler
 
-Everything is ordinary straight-line `Sys` code, so every operation has an
-exact, state-independent ISA cost (proven via `sys_straight`).
+Both reference statements are straight-line, so `straight_eval` and
+`compile_run` give exact, state-independent ISA costs.
 
 Layout. The tenant table starts at `TT`; tenant `i`'s record is the 4 words at
 `rec i = TT + 4 i`:
@@ -37,38 +37,32 @@ open Isa Sys
 
 /-! ## Per-tenant allocator (record pointer in `r0`) -/
 
-def tAlloc (n : Nat) : Sys Exp := do
-  let o ← imm 2
-  let a ← add (arg 0) o
-  let p ← load a
-  let k ← imm n
-  let q ← add p k
-  store a q
-  return p
-
-theorem tAlloc_cost (n : Nat) : costOf (tAlloc n) = mk 6 1 1 0 0 := by simp_cost
-
 def tAllocCode (n : Nat) : Stmt :=
   .seq (.seq (.seq (.seq (.seq (.basic (.li 16 2)) (.basic (.add 17 0 16))) (.basic (.ld 18 17)))
     (.basic (.li 19 n))) (.basic (.add 20 18 19))) (.basic (.st 17 20))
 
-theorem tAlloc_code (n : Nat) : gen (tAlloc n) = tAllocCode n := rfl
+/-- Reference for the six allocator instructions in the monitored ring. -/
+def tAlloc (n : Nat) : Stmt := tAllocCode n
+
+theorem tAlloc_cost (n : Nat) : scost (tAlloc n) = mk 6 1 1 0 0 := by simp_cost
+
+theorem tAlloc_code (n : Nat) : tAlloc n = tAllocCode n := rfl
 
 /-- **Allocator spec, every state.** -/
 theorem tAlloc_spec (n : Nat) (st : MSt) :
-    let st' := srun (gen (tAlloc n)) st
+    let st' := srun (tAlloc n) st
     let hpA := st.regs 0 + 2
     st'.regs 18 = st.mem hpA ∧ st'.mem hpA = st.mem hpA + n ∧
       (∀ j, j ≠ hpA → st'.mem j = st.mem j) ∧
-      Steps (compile (gen (tAlloc n))) 0 st (compile (gen (tAlloc n))).length st' (mk 6 1 1 0 0) := by
-  refine ⟨?_, ?_, ?_, tAlloc_cost n ▸ sys_straight (tAlloc n) rfl st⟩ <;>
+      Steps (compile (tAlloc n)) 0 st (compile (tAlloc n)).length st' (mk 6 1 1 0 0) := by
+  refine ⟨?_, ?_, ?_, tAlloc_cost n ▸ compile_run (straight_eval (tAlloc n) rfl st)⟩ <;>
     simp [tAlloc_code, tAllocCode, srun, execB, upd]
   intro j hj; simp [hj]
 
 /-- **Isolation.** Allocating for tenant `i` leaves every field of every other
 tenant's record, and `CUR`, unchanged. -/
 theorem tAlloc_isolated (n i : Nat) (st : MSt) (hr : st.regs 0 = rec i) :
-    let st' := srun (gen (tAlloc n)) st
+    let st' := srun (tAlloc n) st
     st'.mem CUR = st.mem CUR ∧ ∀ j f, j ≠ i → f < 4 → st'.mem (rec j + f) = st.mem (rec j + f) := by
   obtain ⟨_, _, h, _⟩ := tAlloc_spec n st
   refine ⟨h _ (by simp [hr, rec, CUR, TT]; omega), fun j f hj hf => h _ ?_⟩
@@ -79,7 +73,7 @@ returned lies inside the tenant's region `[base, limit)`. -/
 theorem tAlloc_in_bounds (n : Nat) (st : MSt)
     (hb : st.mem (st.regs 0) ≤ st.mem (st.regs 0 + 2))
     (hl : st.mem (st.regs 0 + 2) + n ≤ st.mem (st.regs 0 + 1)) :
-    let st' := srun (gen (tAlloc n)) st
+    let st' := srun (tAlloc n) st
     st.mem (st.regs 0) ≤ st'.regs 18 ∧ st'.regs 18 + n ≤ st.mem (st.regs 0 + 1) ∧
       st'.mem (st.regs 0) = st.mem (st.regs 0) ∧ st'.mem (st.regs 0 + 1) = st.mem (st.regs 0 + 1) := by
   obtain ⟨h18, _, h, _⟩ := tAlloc_spec n st
@@ -87,36 +81,30 @@ theorem tAlloc_in_bounds (n : Nat) (st : MSt)
 
 /-! ## Scheduler: round-robin through `next` pointers -/
 
-def yield : Sys Exp := do
-  let c0 ← imm CUR
-  let c ← load c0
-  let o ← imm 3
-  let a ← add c o
-  let nx ← load a
-  store c0 nx
-  return nx
-
-theorem yield_cost : costOf yield = mk 6 2 1 0 0 := by simp_cost
-
 def yieldCode : Stmt :=
   .seq (.seq (.seq (.seq (.seq (.basic (.li 16 CUR)) (.basic (.ld 17 16))) (.basic (.li 18 3)))
     (.basic (.add 19 17 18))) (.basic (.ld 20 19))) (.basic (.st 16 20))
 
-theorem yield_code : gen yield = yieldCode := rfl
+/-- Follow the current tenant's next pointer, returning it in r20. -/
+def yield : Stmt := yieldCode
+
+theorem yield_cost : scost yield = mk 6 2 1 0 0 := by simp_cost
+
+theorem yield_code : yield = yieldCode := rfl
 
 /-- **Scheduler spec, every state.** -/
 theorem yield_spec (st : MSt) :
-    let st' := srun (gen yield) st
+    let st' := srun yield st
     st'.mem CUR = st.mem (st.mem CUR + 3) ∧ st'.regs 20 = st.mem (st.mem CUR + 3) ∧
       (∀ j, j ≠ CUR → st'.mem j = st.mem j) ∧
-      Steps (compile (gen yield)) 0 st (compile (gen yield)).length st' (mk 6 2 1 0 0) := by
-  refine ⟨?_, ?_, ?_, yield_cost ▸ sys_straight yield rfl st⟩ <;>
+      Steps (compile yield) 0 st (compile yield).length st' (mk 6 2 1 0 0) := by
+  refine ⟨?_, ?_, ?_, yield_cost ▸ compile_run (straight_eval yield rfl st)⟩ <;>
     simp [yield_code, yieldCode, srun, execB, upd, CUR]
   intro j hj; simp [hj]
 
 theorem yield_ring (N i : Nat) (st : MSt) (hR : Ring N st.mem) (hi : i < N)
     (hc : st.mem CUR = rec i) :
-    let st' := srun (gen yield) st
+    let st' := srun yield st
     st'.mem CUR = rec ((i + 1) % N) ∧ Ring N st'.mem := by
   obtain ⟨h1, _, h3, _⟩ := yield_spec st
   refine ⟨by rw [h1, hc, hR i hi], fun j hj => ?_⟩
@@ -125,7 +113,7 @@ theorem yield_ring (N i : Nat) (st : MSt) (hR : Ring N st.mem) (hi : i < N)
 /-- `k` scheduler steps. -/
 def yieldN : Nat → MSt → MSt
   | 0, st => st
-  | k + 1, st => yieldN k (srun (gen yield) st)
+  | k + 1, st => yieldN k (srun yield st)
 
 theorem yieldN_ring (N : Nat) (hN : 0 < N) : ∀ k i (st : MSt), Ring N st.mem → i < N →
     st.mem CUR = rec i → (yieldN k st).mem CUR = rec ((i + k) % N) ∧ Ring N (yieldN k st).mem

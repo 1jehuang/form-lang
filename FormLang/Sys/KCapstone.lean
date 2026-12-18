@@ -376,15 +376,15 @@ theorem switch_mem (a b S k : Nat) (hk : k ≤ S) (x : MSt) (m : Nat) :
 
 /-- Scheduler tick: advance `CUR` round-robin (`Kernel.yield`), then switch
 context from frame `a` to frame `b` through the TLB fence (`Trap.switch`). -/
-def tick (a b k : Nat) : Stmt := .seq (gen yield) (Trap.switch a b SCR k)
+def tick (a b k : Nat) : Stmt := .seq yield (Trap.switch a b SCR k)
 
 theorem tick_straight (a b k : Nat) : Straight (tick a b k) = true := by
-  show (Straight (gen yield) && Straight (Trap.switch a b SCR k)) = true
+  show (Straight yield && Straight (Trap.switch a b SCR k)) = true
   rw [Trap.switch_straight]; rfl
 
 theorem tick_cost (a b k : Nat) : scost (tick a b k) = mk 6 2 1 0 0 + mk (4 * k + 1) k k 0 1 := by
-  show scost (gen yield) + scost (Trap.switch a b SCR k) = _
-  rw [Trap.switch_cost, show scost (gen yield) = mk 6 2 1 0 0 from yield_cost]
+  show scost yield + scost (Trap.switch a b SCR k) = _
+  rw [Trap.switch_cost, show scost yield = mk 6 2 1 0 0 from yield_cost]
 
 /-- **The tick is a kernel event**, with exact ISA cost, and it advances `CUR`
 along the ring (`Kernel.yield_ring` gives fairness). -/
@@ -397,11 +397,11 @@ theorem tick_kev (N : Nat) (own : Nat → Nat) (a b k : Nat) (hk : k ≤ SCR) (h
   obtain ⟨y1, -, y3, -⟩ := yield_spec st
   have hm : ∀ m, m < a → m ≠ CUR → (srun (tick a b k) st).mem m = st.mem m := by
     intro m hm hc
-    show (srun (Trap.switch a b SCR k) (srun (gen yield) st)).mem m = _
+    show (srun (Trap.switch a b SCR k) (srun yield st)).mem m = _
     rw [switch_mem a b SCR k hk, if_neg (by omega), y3 m hc]
   have hown : ∀ m, own m ≠ N → (srun (tick a b k) st).mem m = st.mem m := by
     intro m hm'
-    show (srun (Trap.switch a b SCR k) (srun (gen yield) st)).mem m = _
+    show (srun (Trap.switch a b SCR k) (srun yield st)).mem m = _
     rw [switch_mem a b SCR k hk, if_neg, y3 m (fun e => hm' (e ▸ hcur))]
     intro h; apply hm'; have := ha (m - a) (by omega); rwa [show a + (m - a) = m by omega] at this
   refine ⟨tick_cost a b k ▸ compile_run (straight_eval _ (tick_straight a b k) st), ⟨hown, ?_⟩, ?_⟩
@@ -409,17 +409,17 @@ theorem tick_kev (N : Nat) (own : Nat → Nat) (a b k : Nat) (hk : k ≤ SCR) (h
     simp only [rec, TT] at hab
     exact ⟨hm _ (by simp only [rec, TT]; omega) (by simp only [rec, TT, CUR]; omega),
       hm _ (by simp only [rec, TT]; omega) (by simp only [rec, TT, CUR]; omega)⟩
-  · show (srun (Trap.switch a b SCR k) (srun (gen yield) st)).mem CUR = _
+  · show (srun (Trap.switch a b SCR k) (srun yield st)).mem CUR = _
     rw [switch_mem a b SCR k hk, if_neg (by simp only [rec, TT, CUR] at hab ⊢; omega), y1]
 
 /-- **Allocation is a kernel event**: `tAlloc` for tenant `i` bumps its
 kernel-owned heap pointer `rec i + 2` only, at exact cost `mk 6 1 1 0 0`. -/
 theorem alloc_kev (N : Nat) (own : Nat → Nat) (n i : Nat) (hhp : own (rec i + 2) = N)
     (st : MSt) (hr : st.regs 0 = rec i) :
-    Steps (compile (gen (tAlloc n))) 0 st (compile (gen (tAlloc n))).length
-        (srun (gen (tAlloc n)) st) (mk 6 1 1 0 0) ∧
-      KOnly N own st (srun (gen (tAlloc n)) st) ∧
-      (srun (gen (tAlloc n)) st).regs 18 = st.mem (rec i + 2) := by
+    Steps (compile (tAlloc n)) 0 st (compile (tAlloc n)).length
+        (srun (tAlloc n) st) (mk 6 1 1 0 0) ∧
+      KOnly N own st (srun (tAlloc n) st) ∧
+      (srun (tAlloc n) st).regs 18 = st.mem (rec i + 2) := by
   obtain ⟨h18, -, hm, hs⟩ := tAlloc_spec n st
   rw [hr] at h18 hm
   refine ⟨hs, ⟨fun a ha => hm a (fun e => ha (e ▸ hhp)), fun j _ => ⟨hm _ ?_, hm _ ?_⟩⟩, h18⟩ <;>
@@ -431,10 +431,10 @@ area `[s, s+n)` above the table writes only that area, at exact cost
 theorem freeze_kev (N : Nat) (own : Nat → Nat) (st : MSt) (s b n : Nat) (h0 : st.regs 0 = s)
     (h1 : st.regs 1 = b) (h2 : st.regs 2 = n) (hd : KSnapshot.Disj b s n)
     (hs : ∀ j, s ≤ j → j < s + n → own j = N) (hsN : rec N ≤ s) :
-    ∃ st', Steps (compile (gen KSnapshot.freeze)) 0 st (compile (gen KSnapshot.freeze)).length st'
+    ∃ st', Steps (compile KSnapshot.freeze) 0 st (compile KSnapshot.freeze).length st'
         (Examples.bulkCost n) ∧ KOnly N own st st' ∧ ∀ k, k < n → st'.mem (s + k) = st.mem (b + k) := by
   obtain ⟨st', he, hc, ho⟩ := KSnapshot.freeze_spec st s b n h0 h1 h2 hd
-  refine ⟨st', sys_correct _ he, ⟨fun a ha => ho a (fun h => ha (hs a h.1 h.2)),
+  refine ⟨st', compile_run he, ⟨fun a ha => ho a (fun h => ha (hs a h.1 h.2)),
     fun i hi => ⟨ho _ ?_, ho _ ?_⟩⟩, hc⟩ <;> simp only [rec, TT] at hsN ⊢ <;> omega
 
 

@@ -43,7 +43,7 @@ def fast : Stmt :=
     (.seq (.basic (.li 18 132)) (.seq (.basic (.sub 20 18 17)) (.basic (.st 16 20)))))
 
 def program : Plan → Unit → Stmt
-  | baseline, _ => gen Kernel.yield
+  | baseline, _ => Kernel.yield
   | arithmetic, _ => fast
 
 theorem straight (p : Plan) : Straight (program p ()) = true := by cases p <;> rfl
