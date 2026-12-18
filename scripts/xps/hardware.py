@@ -170,10 +170,8 @@ def exercise(d, lib):
     return cores, apics, caches, len(cores) * len(cases)
 
 
-def attest(d, cores, apics, caches):
+def cpu_evidence(cores, apics, caches):
     # Generate proof *applications* only. No observations become axioms.
-    for src in ('Words.form', 'XpsCpu.form'):
-        shutil.copyfile(KERNEL / src, d / src)
     lines = ['import XpsCpu']
     for cpu, values in enumerate(cores):
         raw = ' '.join(map(hex, values))
@@ -192,20 +190,42 @@ def attest(d, cores, apics, caches):
                                 ('Sharing', a, (a >> 14) & 4095), ('Line', b, 63),
                                 ('Parts', b, 0), ('Ways', b, b >> 22)]:
             lines.append(f'theorem observed{field}{i} : WSame (xps{field} {inp:#x}) {val:#x} := by rfl')
+    return '\n'.join(lines) + '\n'
+
+
+def attest(d, cores, apics, caches):
+    for src in ('Words.form', 'XpsCpu.form'):
+        shutil.copyfile(KERNEL / src, d / src)
     path = d / 'Measured.form'
-    path.write_text('\n'.join(lines) + '\n')
+    path.write_text(cpu_evidence(cores, apics, caches))
     run(d, FORM, '--check', path)
+    # Change the arguments, not the specification. Never send fabricated
+    # state to xpsAdd. The missing APIC blocks must not be filled in.
+    controls = []
+    for field, value in [(0, cores[0][0] ^ 1), (1, (cores[0][1] & ~255) | 52), (5, cores[0][5] & ~4)]:
+        changed = list(cores[0])
+        changed[field] = value
+        controls.append(([tuple(changed), *cores[1:]], apics, 'core0'))
+    controls.append((cores, {**apics, 12: 0x30}, 'ltwo12'))
+    bad = d / 'WrongCpu.form'
+    for cpus, ids, declaration in controls:
+        bad.write_text(cpu_evidence(cpus, ids, caches))
+        p = sp.run([FORM, '--check', bad], cwd=d, capture_output=True, timeout=30)
+        expected = f'declaration {declaration} failed type checking'.encode()
+        require(p.returncode == 1 and expected in p.stderr.splitlines(),
+                'changed CPU evidence was not rejected at ' + declaration)
+    return len(controls)
 
 
 def cpu_check(d):
     machine = host()
     lib = shared(d, 'XpsQuery')
     cores, apics, caches, calls = exercise(d, lib)
-    attest(d, cores, apics, caches)
+    refused = attest(d, cores, apics, caches)
     require(host() == machine, 'machine changed during observation')
     return dict(logical_cpus=len(cores), physical_bits=46, linear_bits=48,
                 cpuid_cache_rows=sum(map(len, caches.values())), l2_groups=7,
-                feature_keys=128, vpaddq_calls=calls, form_attested=True)
+                feature_keys=128, vpaddq_calls=calls, form_attested=True, altered_reports_rejected=refused)
 
 
 def translation_check(d):

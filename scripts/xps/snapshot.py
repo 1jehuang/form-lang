@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import shutil
+import struct
 import subprocess as sp
 import tempfile
 
@@ -131,6 +132,42 @@ def dependencies(d, stem='XpsSnapshot'):
                 dependencies(d, line.split()[1])
 
 
+def replay(path, transcript):
+    # The private frame contains the observed rows. Give Lean the raw
+    # actions only, never the name list, generated source or Form verdict.
+    good, bad = path.with_suffix('.frame'), path.with_suffix('.changed')
+    run = sp.run([ROOT / 'form', '--proof-frame', path, good], cwd=path.parent, env={'PATH': ''},
+                 capture_output=True, timeout=60)
+    lines = run.stdout.splitlines()[:-1]  # omit publication path and size
+    require(run.returncode == 0 and lines == transcript and lines[-1:] == [b'checked delivered by term'],
+            'receipt declarations differ between object and frame')
+    data = bytearray(good.read_bytes())
+    require(len(data) >= 8, 'missing receipt frame header')
+    count, = struct.unpack_from('<Q', data)
+    require(0 < count <= 524288 and len(data) == 8 + count * 16, 'invalid receipt frame')
+    commits = [(i, op) for i, (op, _) in enumerate(struct.iter_unpack('<QQ', memoryview(data)[8:]))
+               if op in (7, 8)]
+    require(len(commits) == len(lines) >= 2 and commits[-1] == (count - 1, 8),
+            'missing final receipt theorem')
+    proofs = sum(op == 8 for _, op in commits)
+    # Give XPacket_make the valid nonempty-count proof in place of the
+    # encoding proof. No parse error, malformed opcode or earlier rejection
+    # can satisfy this control. Keep the original length and all prior terms.
+    encoded = lines.index(b'checked encoded by term') + 1
+    nonempty = lines.index(b'checked nonempty by term') + 1
+    start = 8 + (commits[-2][0] + 1) * 16
+    refs = [i for i in range(start, len(data), 16)
+            if struct.unpack_from('<QQ', data, i) == (2, encoded)]
+    require(len(refs) == 1, 'unexpected encoding witness references')
+    struct.pack_into('<Q', data, refs[0] + 8, nonempty)
+    bad.write_bytes(data)
+    check = sp.run(['lean', '--run', 'scripts/TermReplay.lean', good, bad], cwd=ROOT,
+                   capture_output=True, timeout=180)
+    expected = f'ok {len(lines)} {proofs}\nreject {len(lines)} kernel\n'.encode()
+    require(check.returncode == 1 and check.stdout == expected, 'independent receipt replay failed')
+    return dict(actions=count, declarations=len(lines), theorems=proofs, wrong_witness_rejected=True)
+
+
 def verify(source, reject=None, reference=None):
     # Restrict input lifetime to this private workspace. No original addresses
     # in logs, reports, repository files or error messages. The checker is
@@ -139,7 +176,7 @@ def verify(source, reject=None, reference=None):
         d = Path(tmp).resolve()
         path = d / 'Observed.form'
         if reference is None:
-            dependencies(d, 'XpsReply' if reject == 'encoded' else 'XpsSnapshot')
+            dependencies(d)
             cmd = ['--check', path]
         else:
             # Check the scan, supplied reply and program in the same job.
@@ -154,22 +191,23 @@ def verify(source, reject=None, reference=None):
         path.write_text(source)
         run = sp.run([ROOT / 'form', *cmd], cwd=d, env={'PATH': ''},
                      stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
-        if reference is not None:
-            checked = set(run.stdout.splitlines())
-            require(run.returncode == 0 and all(f'checked {name} by term'.encode() in checked
-                    for name in ('pageMeasured', 'pageDelivered', 'pageReadback', 'xReadbackSound',
-                                 'encoded', 'nonempty', 'delivered'))
-                    and output.read_bytes() == reference.read_bytes(), 'measured program or proof differs')
-    if reject:
-        require(run.returncode == 1 and f'declaration {reject} failed type checking'.encode() in run.stdout,
-                'expected rejection at ' + reject)
-    else:
-        require(run.returncode == 0 and b'checked measured by term' in run.stdout.splitlines(),
+        lines = run.stdout.splitlines()
+        if reject:
+            require(run.returncode == 1 and f'declaration {reject} failed type checking'.encode() in lines
+                    and (reference is None or not output.exists()), 'expected rejection at ' + reject)
+            return
+        require(run.returncode == 0 and b'checked measured by term' in lines,
                 'native Form could not confirm the complete normalized snapshot')
+        if reference is not None:
+            names = ('pageMeasured', 'pageDelivered', 'pageReadback', 'xReadbackSound',
+                     'encoded', 'nonempty', 'delivered')
+            require(all(f'checked {name} by term'.encode() in lines for name in names)
+                    and output.read_bytes() == reference.read_bytes(), 'measured program or proof differs')
+            return replay(path, lines[:-1])
 
 
 def confirm(rows, word, reply, reference):
-    verify(certificate(rows, word, reply), reference=reference)
+    audit = verify(certificate(rows, word, reply), reference=reference)
     verify(certificate(rows, word ^ 1), 'measured')
     verify(certificate(rows, word ^ (1 << 32)), 'measured')
     # Keep the original scan receipt. Only change one bit in the response.
@@ -177,10 +215,9 @@ def confirm(rows, word, reply, reference):
     for index, mask in [(0, 1), (7, 128)]:
         altered = bytearray(reply)
         altered[index] ^= mask
-        source = certificate(rows, word, altered).split('theorem nonempty :')[0]
-        verify(source.replace('import XpsSnapshot', 'import XpsReply'), 'encoded')
+        verify(certificate(rows, word, altered), 'encoded', reference)
     return dict(ordered_rows=len(rows), result_fields=2, altered_results_rejected=2,
-                response_bits=64, altered_replies_rejected=2, checked_with_image=True)
+                response_bits=64, altered_replies_rejected=2, checked_with_image=True, lean_replay=audit)
 
 
 def buffer_layout():
@@ -209,6 +246,31 @@ def public_rows():
             (7, (HI-2)*4096, 3, 0), (7, (TOP-1)*4096, 1, 0)]
 
 
+def selector_controls():
+    # Otherwise the independent row pin alone would refuse these changes.
+    # No mutation is ever assembled, loaded, or used as the reference.
+    edits = [('S L 16 256', 'S L 16 255'), ('S L 16 1048576', 'S L 16 1048575'),
+             ('S M 5 5 4', 'S M 5 4 5'), ('S L 16 7', 'S L 16 8'),
+             ('S P 17 17 1\n', 'S P 17 17 0\n'), ('I 17 A 0', 'I 16 A 0'),
+             ('S L 4 0 L 5 0', 'S L 4 1 L 5 0')]
+    with tempfile.TemporaryDirectory(prefix='xps-leaf-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        d = Path(tmp).resolve()
+        dependencies(d, 'XpsPage')
+        path = d / 'XpsPage.form'
+        lines = path.read_text().splitlines(keepends=True)
+        source = ''.join(line for line in lines if not line.startswith('theorem page_image '))
+        require(source.count('theorem pageSelected ') == 1, 'missing reflected selector proof')
+        for old, new in edits:
+            require(source.count(old) == 1, 'ambiguous selector control')
+            path.write_text(source.replace(old, new))
+            p = sp.run([ROOT / 'form', '--check', path], cwd=d, env={'PATH': ''},
+                       stdout=sp.PIPE, stderr=sp.STDOUT, timeout=45)
+            expected = b'declaration pageSelected failed type checking'
+            require(p.returncode == 1 and expected in p.stdout.splitlines(),
+                    'wrong selector result was not refused at pageSelected')
+    return len(edits)
+
+
 def controls():
     buffer_layout()
     good = certificate(public_rows(), (4 << 32) | LO)
@@ -223,4 +285,5 @@ def controls():
                               (f'(xCons 7 {bits(TOP-1)} {bits(1)} xNil)', 'xNil')]:
         require(claim.count(original) == 1, 'invalid snapshot rejection control')
         verify(before + 'theorem measured : ' + claim.replace(original, altered), 'measured')
-    return dict(valid=3, altered_inputs_rejected=3, checked_loads=4, wrong_field_rejected=True)
+    return dict(valid=3, altered_inputs_rejected=3, checked_loads=4, wrong_field_rejected=True,
+                altered_instructions_rejected=selector_controls())
