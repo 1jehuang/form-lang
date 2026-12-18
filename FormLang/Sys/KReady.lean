@@ -49,6 +49,31 @@ private structure Inv (m : Nat → Nat) (D N i d n : Nat) (s : MSt) : Prop where
 private theorem recost {a b : Cost Res} {p : Stmt} {s u : MSt}
     (e : Eval p s u a) (eq : a = b) : Eval p s u b := eq ▸ e
 
+-- A blocked probe adds one per-probe charge, leaving the terminal cost unchanged.
+private theorem probe_count (n a t : Nat) : a + (a*n+t) = a*(n+1)+t := by
+  rw [← Nat.add_assoc, Nat.add_comm a (a*n), Nat.mul_succ]
+
+-- Probing advances the pointer and reads its flag, leaving the counter alone.
+private theorem probe_spec {m D N i d n s} (hr : Ring N m) (hi : i < N)
+    (h : Inv m D N i d n s) :
+    ∃ v, Eval probe s v (mk 4 2 0 0) ∧ Inv m D N i (d+1) n v ∧
+      v.regs 24 = flag m D (candidate N i d) := by
+  have next : s.mem (s.regs 17 + s.regs 18) = rec (candidate N i d) := by
+    rw [h.mem, h.ptr, h.link, hr _ (Nat.mod_lt _ (Nat.zero_lt_of_lt hi)), Nat.mod_add_mod]
+    rfl
+  refine ⟨_, recost (.seq (.seq (.seq .basic .basic) .basic) .basic) (by simp_cost),
+    ⟨h.mem, h.off, h.cur, next, h.link, h.one, h.found, h.left⟩, ?_⟩
+  change s.mem (s.mem (s.regs 17 + s.regs 18) + s.regs 1) = _
+  rw [next, h.mem, h.off]; rfl
+
+private theorem accept_spec {m D N i d n v} (h : Inv m D N i (d+1) n v) :
+    ∃ u, Eval accept v u (mk 3 0 1 0) ∧ u.regs 21 = 0 ∧
+      u.regs 20 = 1 ∧ u.regs 17 = rec (candidate N i d) ∧
+      u.mem = upd m CUR (rec (candidate N i d)) := by
+  refine ⟨_, recost (.seq (.seq .basic .basic) .basic) (by simp_cost), rfl, rfl, h.ptr, ?_⟩
+  change upd v.mem (v.regs 16) (v.regs 17) = _
+  rw [h.mem, h.cur, h.ptr]; rfl
+
 private theorem scan_spec {m : Nat → Nat} {D N i : Nat} (hr : Ring N m) (hi : i < N)
     (n d : Nat) (s : MSt) (h : Inv m D N i d n s) (len : d + n = N)
     (past : ∀ t, t < d → flag m D (candidate N i t) = 0) :
@@ -66,56 +91,48 @@ private theorem scan_spec {m : Nat → Nat} {D N i : Nat} (hr : Ring N m) (hi : 
     exact .inr ⟨past, s, .w_z h.left, h.found,
       by rw [h.ptr, Nat.add_mod_right, Nat.mod_eq_of_lt hi], h.mem⟩
   | succ n ih =>
-    let v := srun probe s
-    have ep : Eval probe s v (mk 4 2 0 0) := by
-      exact recost (straight_eval probe rfl s) (by simp_cost)
-    have nx : m (rec ((i+d)%N) + 3) = rec (candidate N i d) := by
-      rw [hr _ (Nat.mod_lt _ (by omega)), Nat.mod_add_mod]; rfl
-    have vp : v.regs 17 = rec (candidate N i d) := by
-      simp [v, probe, srun, execB, upd, h.ptr, h.link, h.mem, nx]
-    have vf : v.regs 24 = flag m D (candidate N i d) := by
-      simp [v, probe, srun, execB, upd, h.ptr, h.link, h.mem, nx, h.off, flag]
-    have nz : s.regs 21 ≠ 0 := by rw [h.left]; omega
+    obtain ⟨v, ep, hv, vf⟩ := probe_spec hr hi h
+    have nz : s.regs 21 ≠ 0 := h.left ▸ Nat.succ_ne_zero n
     by_cases z : flag m D (candidate N i d) = 0
     · let w := execB (.sub 21 21 19) v
       have hw : Inv m D N i (d+1) n w := by
-        constructor <;> simp [w, v, probe, srun, execB, upd, h.mem, h.off, h.cur,
-          h.link, h.one, h.found, h.left, h.ptr, nx, Nat.add_assoc, candidate]
+        refine ⟨hv.mem, hv.off, hv.cur, hv.ptr, hv.link, hv.one, hv.found, ?_⟩
+        change v.regs 21 - v.regs 19 = n
+        rw [hv.left, hv.one, Nat.succ_sub_one]
       have step {u c} (e : Eval scan w u c) : Eval scan s u (mk 8 2 0 3 + c) := by
         refine recost (.w_nz nz (.seq ep (.ifz_z (vf.trans z) .basic)) e) ?_
         exact congrArg (· + c) (by simp_cost)
       have past' : ∀ t, t < d+1 → flag m D (candidate N i t) = 0 := by
         intro t ht
-        by_cases eq : t = d
-        · exact eq ▸ z
-        · exact past t (by omega)
-      rcases ih (d+1) w hw (by omega) past' with
+        rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ ht) with lt | rfl
+        · exact past t lt
+        · exact z
+      rcases ih (d+1) w hw ((Nat.succ_add d n).trans len) past' with
         ⟨k,u,lt,first,e,out⟩ | ⟨all,u,e,out⟩
       · have dk : d+1 ≤ k := Nat.le_of_not_gt fun hk => first.1 (past' k hk)
         refine .inl ⟨k,u,lt,first,?_,out⟩
         refine recost (step e) ?_
-        apply cost_ext <;> simp [mk] <;> omega
+        have rem : k-d = k-(d+1)+1 := by
+          rw [← Nat.sub_sub, Nat.sub_add_cancel (Nat.sub_pos_of_lt dk)]
+        rw [rem]
+        exact cost_ext (probe_count _ 8 12) (probe_count _ 2 2) rfl (probe_count _ 3 5) rfl
       · refine .inr ⟨all,u,?_,out⟩
         refine recost (step e) ?_
-        apply cost_ext <;> simp [mk] <;> omega
-    · let u := srun accept v
-      have ea : Eval accept v u (mk 3 0 1 0) := by
-        exact recost (straight_eval accept rfl v) (by simp_cost)
-      have stop : u.regs 21 = 0 := rfl
+        exact cost_ext (probe_count n 8 1) (probe_count n 2 0) rfl (probe_count n 3 1) rfl
+    · obtain ⟨u, ea, stop, out⟩ := accept_spec hv
       have e : Eval scan s u (mk 12 2 1 5) :=
         recost (.w_nz nz (.seq ep (.ifz_nz (by rw [vf]; exact z) ea)) (.w_z stop)) (by simp_cost)
-      refine .inl ⟨d,u,by omega,⟨z,past⟩,?_,rfl,vp,?_⟩
-      · refine recost e ?_
-        apply cost_ext <;> simp [mk] <;> omega
-      · change upd s.mem (s.regs 16) (v.regs 17) = _
-        rw [h.mem, h.cur, vp]
+      have lt := Nat.lt_of_lt_of_eq (Nat.lt_add_of_pos_right (Nat.succ_pos n)) len
+      refine .inl ⟨d,u,lt,⟨z,past⟩,?_,out⟩
+      rw [Nat.sub_self]; exact e
 
 /-- Every task, including the current one, is considered within the budget. -/
 theorem covers {N i j : Nat} (hi : i < N) (hj : j < N) :
     ∃ k, k < N ∧ candidate N i k = j := by
-  refine ⟨(j + N - (i+1)) % N, Nat.mod_lt _ (by omega), ?_⟩
+  refine ⟨(j + N - (i+1)) % N, Nat.mod_lt _ (Nat.zero_lt_of_lt hi), ?_⟩
   unfold candidate
-  rw [Nat.add_right_comm, Nat.add_mod_mod, show i+1+(j+N-(i+1)) = j+N by omega,
+  have le : i+1 ≤ j+N := Nat.le_trans hi (Nat.le_add_left N j)
+  rw [Nat.add_right_comm, Nat.add_mod_mod, Nat.add_sub_of_le le,
     Nat.add_mod_right, Nat.mod_eq_of_lt hj]
 
 /-- Exact Form ISA cost after `k` blocked successors and one successful probe. -/
@@ -148,20 +165,24 @@ theorem schedule_spec {N i : Nat} (s : MSt) (hn : s.regs 0 = N)
   let v := srun setup s
   have init : Eval setup s v (mk 6 1 0 0) := recost (straight_eval setup rfl s) (by simp_cost)
   have inv : Inv s.mem (s.regs 1) N i 0 N v := by
-    constructor <;> simp [v, setup, srun, execB, upd, hn, hc, Nat.mod_eq_of_lt hi]
-  rcases scan_spec hr hi N 0 v inv (by omega) (by simp) with
+    refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl, hn⟩
+    change s.mem CUR = rec (i % N)
+    rw [Nat.mod_eq_of_lt hi, hc]
+  rcases scan_spec hr hi N 0 v inv (Nat.zero_add N) (by simp) with
     ⟨k,u,lt,first,e,out⟩ | ⟨all,u,e,hf,hp,hm⟩
   · refine .inl ⟨k,u,lt,first,ran ?_,out⟩
     rw [schedule]
     refine recost (.seq init e) ?_
-    apply cost_ext <;> simp [hitCost, mk] <;> omega
+    exact cost_ext (Nat.add_left_comm 6 (8*k) 12) (Nat.add_left_comm 1 (2*k) 2)
+      rfl (Nat.zero_add (3*k+5)) rfl
   · refine .inr ⟨?_,u,ran ?_,hf,hp.trans hc.symm,hm⟩
     · intro j hj
       obtain ⟨k,lt,rfl⟩ := covers hi hj
       exact all k lt
     · rw [schedule]
       refine recost (.seq init e) ?_
-      apply cost_ext <;> simp [missCost, mk] <;> omega
+      exact cost_ext (Nat.add_left_comm 6 (8*N) 1) (Nat.add_comm 1 (2*N))
+        rfl (Nat.zero_add (3*N+1)) rfl
 
 theorem selection {N i : Nat} (s : MSt) (hn : s.regs 0 = N)
     (hr : Ring N s.mem) (hi : i < N) (hc : s.mem CUR = rec i)
@@ -178,7 +199,7 @@ theorem no_ready {N i : Nat} (s : MSt) (hn : s.regs 0 = N)
     (blocked : ∀ j, j < N → flag s.mem (s.regs 1) j = 0) :
     ∃ u, Ran s u (missCost N) ∧ Idle s u := by
   rcases schedule_spec s hn hr hi hc with ⟨k,_,_,first,_⟩ | ⟨_,miss⟩
-  · exact False.elim (first.1 (blocked _ (Nat.mod_lt _ (by omega))))
+  · exact False.elim (first.1 (blocked _ (Nat.mod_lt _ (Nat.zero_lt_of_lt hi))))
   · exact miss
 
 /-- In either case all records, flags and unrelated memory survive. -/
@@ -191,9 +212,13 @@ theorem isolated {s u : MSt} {N : Nat} (hr : Ring N s.mem)
     rcases out with ⟨_,_,_,hm⟩ | ⟨_,_,hm⟩
     · simp [hm, upd, ha]
     · rw [hm]
-  refine ⟨frame, fun j hj => ?_, fun D j => frame _ ?_⟩
-  · rw [frame _ (by unfold rec TT CUR; omega), hr j hj]
-  · unfold rec TT CUR; omega
+  have addr (j D : Nat) : rec j + D ≠ CUR := by
+    apply Nat.ne_of_gt
+    calc
+      CUR < TT := by decide
+      _ ≤ rec j := Nat.le_add_right TT (4*j)
+      _ ≤ rec j + D := Nat.le_add_right _ _
+  exact ⟨frame, fun j hj => (frame _ (addr j 3)).trans (hr j hj), fun D j => frame _ (addr j D)⟩
 
 private def keeps (r : Nat) : Stmt → Prop
   | .basic b => ∀ s, (execB b s).regs r = s.regs r
@@ -203,22 +228,22 @@ private def keeps (r : Nat) : Stmt → Prop
 
 private theorem kept {p s u c} (r : Nat) (e : Eval p s u c) :
     keeps r p → u.regs r = s.regs r := by
-  induction e with
-  | basic => exact fun h => h _
-  | seq _ _ a b => exact fun h => (b h.2).trans (a h.1)
-  | ifz_z _ _ a => exact fun h => a h.1
-  | ifz_nz _ _ b => exact fun h => b h.2
-  | w_z => exact fun _ => rfl
-  | w_nz _ _ _ a b => exact fun h => (b h).trans (a h)
-  | asm => exact fun h => False.elim h
+  induction e <;> rw [keeps]
+  case basic => exact fun h => h _
+  case seq a b => exact fun h => (b h.2).trans (a h.1)
+  case ifz_z a => exact fun h => a h.1
+  case ifz_nz b => exact fun h => b h.2
+  case w_z => exact fun _ => rfl
+  case w_nz a b => rw [keeps] at b; exact fun h => (b h).trans (a h)
+  case asm => exact fun h => False.elim h
 
 theorem register_frame {s u c} (h : Ran s u c) (r : Nat) (outside : r < 16 ∨ 24 < r) :
     u.regs r = s.regs r := by
   apply kept r h.1
-  simp [schedule, setup, scan, probe, accept, keeps, execB, upd,
-    show r ≠ 16 by omega, show r ≠ 17 by omega, show r ≠ 18 by omega,
-    show r ≠ 19 by omega, show r ≠ 20 by omega, show r ≠ 21 by omega,
-    show r ≠ 22 by omega, show r ≠ 23 by omega, show r ≠ 24 by omega]
+  have ne (k : Nat) (lo : 16 ≤ k) (hi : k ≤ 24) : r ≠ k :=
+    outside.elim (fun lt => Nat.ne_of_lt (Nat.lt_of_lt_of_le lt lo))
+      (fun gt => Nat.ne_of_gt (Nat.lt_of_le_of_lt hi gt))
+  simp (disch := decide) [schedule, setup, scan, probe, accept, keeps, execB, upd, ne]
 
 /-- N=3, current=1, probe order 2,0,1. Arguments are flags in task order. -/
 def sample (a b c : Nat) : MSt :=
