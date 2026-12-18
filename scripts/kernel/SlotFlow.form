@@ -1,0 +1,248 @@
+import Words
+
+# flow fdSlot Plan_fdSlot fdStore
+# flow fdEntry Plan_fdEntry
+# flow fdData Plan_fdData
+# flow fdSize Plan_fdSize
+# flow fdFree Plan_fdFree
+# cut fdFree again Plan_fdFree_again num
+# flow fdDrop Plan_fdDrop
+# flow fdInherit Plan_fdInherit
+# cut fdInherit again Plan_fdInherit_again table count
+# flow fdSweep Plan_fdSweep
+# cut fdSweep again Plan_fdSweep_again cloOnly n
+# flow fdAssign Plan_fdAssign
+# flow fdInstall Plan_fdInstall fdStore
+# cut fdInstall scan Plan_fdInstall_scan num node flags kind p idx
+# flow fdInit Plan_fdInit fdStore
+# flow fdResize Plan_fdResize
+# cut fdResize grow Plan_fdResize_grow node size prev data cap
+
+# Slot arithmetic is unchecked. Only lookup truncates the input to an unsigned int.
+def Plan_fdSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base num : V) : R :=
+  ret (plus base (mul num (lit 0x10)))
+
+def Plan_fdEntry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (raw : V) : R :=
+  let num := band raw (lit 0xffffffff);
+  lt num (lit 0x100)
+    (slot num (fun (p : V) => read64 p (lit 0x0) (fun (d : V) => ret d)))
+    (ret (lit 0x0))
+
+# On either missing link return the observed pointer, not a substituted literal.
+def SlotField (V R : Type1) (z offset : V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (load : V -> V -> (V -> R) -> R) (entry : V -> (V -> R) -> R) (num : V) : R :=
+  entry num (fun (d : V) => eq d z (ret d)
+    (load d z (fun (node : V) => eq node z (ret node)
+      (load node offset (fun (field : V) => ret field)))))
+
+def Plan_fdData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (num : V) : R :=
+  SlotField V R (lit 0x0) (lit 0x8) ret eq read64 entry num
+
+def Plan_fdSize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (num : V) : R :=
+  SlotField V R (lit 0x0) (lit 0x10) ret eq read64 entry num
+
+def Plan_fdFree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (again : V -> R) (minimum : V) : R :=
+  again minimum
+
+def Plan_fdFree_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (again : V -> R) (num : V) : R :=
+  let z := lit 0x0;
+  lt num (lit 0x100)
+    (entry num (fun (d : V) => eq d z (ret num) (again (plus num (lit 0x1)))))
+    (ret (wrap z (lit 0x18)))
+
+# Final release detaches locks and registrations before dispatching by kind.
+def Plan_fdDrop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (eventClose forget unlock localClose loopClose pipeClose timerClose : V -> (V -> R) -> R)
+    (d : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let finish := fun (ignored : V) => done;
+  let close := fun (kind : V) =>
+    lt kind (lit 0x5) done
+      (eq kind (lit 0xb) (loopClose d finish)
+        (eq kind (lit 0xa) (timerClose d finish)
+          (eq kind (lit 0x9) (localClose d finish)
+            (lt kind (lit 0x7) (pipeClose d finish) (eventClose d finish)))));
+  let last := unlock d (fun (a : V) => forget d (fun (b : V) => read64 d (lit 0x18) close));
+  read64 d (lit 0x20) (fun (refs : V) =>
+    let left := sat refs (lit 0x1);
+    write64 d (lit 0x20) left (eq left z last done))
+
+def Plan_fdInherit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (table : V) : R :=
+  again table (lit 0x100)
+
+# Count each occupied slot, even if multiple slots alias one description.
+def Plan_fdInherit_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (table count : V) : R :=
+  let z := lit 0x0;
+  let left := sat count (lit 0x1);
+  let advance := eq left z (ret z) (again (plus table (lit 0x10)) left);
+  read64 table z (fun (d : V) => eq d z advance
+    (read64 d (lit 0x20) (fun (refs : V) =>
+      write64 d (lit 0x20) (plus refs (lit 0x1)) advance)))
+
+def Plan_fdSweep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R) (slot : V -> (V -> R) -> R)
+    (again : V -> V -> R) (onlyMarked : V) : R :=
+  again onlyMarked (lit 0x0)
+
+def Plan_fdSweep_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R) (slot : V -> (V -> R) -> R)
+    (again : V -> V -> R) (onlyMarked num : V) : R :=
+  let z := lit 0x0;
+  let successor := plus num (lit 0x1);
+  let advance := lt successor (lit 0x100) (again onlyMarked successor) (ret z);
+  let release := assign num z z (fun (ignored : V) => advance);
+  eq onlyMarked z release (slot num (fun (p : V) =>
+    read64 p (lit 0x8) (fun (marked : V) => eq marked z advance release)))
+
+# Acquire before dropping even on alias. Process locks go before description release.
+def Plan_fdAssign (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (drop slot recordClose : V -> (V -> R) -> R) (num d clo : V) : R :=
+  let z := lit 0x0;
+  slot num (fun (p : V) => read64 p z (fun (old : V) =>
+    let publish := write64 p z d (write64 p (lit 0x8) clo (ret num));
+    let replace := eq old z publish
+      (recordClose old (fun (a : V) => drop old (fun (b : V) => publish)));
+    eq d z replace (read64 d (lit 0x20) (fun (refs : V) =>
+      write64 d (lit 0x20) (plus refs (lit 0x1)) replace))))
+
+def Plan_fdInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R) (base num node flags kind : V) : R :=
+  scan num node flags kind (plus base (lit 0x1000)) (lit 0x0)
+
+# A zero reference count admits reuse. Publish only after initializing all four fields.
+def Plan_fdInstall_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (assign : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R) (base num node flags kind d index : V) : R :=
+  let z := lit 0x0;
+  let clo := shr (band flags (lit 0x80000)) (lit 0x13);
+  let publish := assign num d clo (fun (result : V) => ret result);
+  let prepare := write64 d z node (write64 d (lit 0x8) z
+    (write64 d (lit 0x10) (band flags (lit 0x119c03)) (write64 d (lit 0x18) kind publish)));
+  let successor := plus index (lit 0x1);
+  let advance := lt successor (lit 0x100)
+    (scan num node flags kind (plus d (lit 0x28)) successor) (ret (wrap z (lit 0x18)));
+  read64 d (lit 0x20) (fun (refs : V) => eq refs z prepare advance)
+
+# Output channel identity belongs to the description, not to its initial slot.
+def Plan_fdInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (install : V -> V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let channel := fun (num : V) (rest : R) =>
+    entry num (fun (d : V) => write64 d (lit 0x8) num rest);
+  zero base (lit 0x7800) (fun (a : V) =>
+    install z z z one (fun (b : V) =>
+      install one z one two (fun (c : V) =>
+        install two z one two (fun (e : V) => channel one (channel two (ret one))))))
+
+# Read-only wins over too large. Only in-place growth explicitly zeros the gap.
+def Plan_fdResize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (grow : V -> V -> V -> V -> V -> R)
+    (node size : V) : R :=
+  let z := lit 0x0;
+  let update := write64 node (lit 0x10) size (ret z);
+  let extend := fun (cap prev data : V) =>
+    let start := grow node size prev data;
+    lt cap size
+      (lt cap (lit 0x1000) (start (lit 0x1000)) (start cap))
+      (zero (plus data prev) (sat size prev) (fun (ignored : V) => update));
+  read64 node (lit 0x18) (fun (cap : V) => eq cap z (ret (wrap z (lit 0x1e)))
+    (lt (lit 0x4000000) size (ret (wrap z (lit 0x1b)))
+      (read64 node (lit 0x10) (fun (prev : V) =>
+        lt prev size (read64 node (lit 0x8) (extend cap prev)) update))))
+
+# Allocation failure leaves metadata untouched. Copy the old prefix before publishing size.
+def Plan_fdResize_grow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R) (grow : V -> V -> V -> V -> V -> R)
+    (node size prev data cap : V) : R :=
+  let z := lit 0x0;
+  let limit := lit 0x4000000;
+  let doubled := mul cap (lit 0x2);
+  let reserve := fun (capacity : V) => alloc capacity (fun (fresh : V) =>
+    eq fresh z (ret (wrap z (lit 0x1c)))
+      (copy fresh data prev (fun (ignored : V) =>
+        write64 node (lit 0x8) fresh (write64 node (lit 0x18) capacity
+          (write64 node (lit 0x10) size (ret z))))));
+  lt cap size (lt limit doubled (reserve limit) (grow node size prev data doubled)) (reserve cap)
