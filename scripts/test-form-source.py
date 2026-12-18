@@ -874,6 +874,21 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
     expected = native('import Bits\n' + manual + caller + 'mask Seed 0x1\n', '--assembly')
     assert native(program + laws, '--assembly') == expected
 
+    # Calls read the callee before binding the result, even across imports.
+    functions.write_text(definition + 'word pick a b c d e f where return f\n')
+    calls = ['a = call low x', 'b = call mix a 0x2', 'pick = call pick x Seed a 0x3 y b']
+    composed = (program + 'word mix x y where call = x ^ y; return call\n'
+                'word compose x y where ' + '; '.join(calls) + '; return pick\n')
+    exact = ('theorem composition (x y : W64) : WSame (compose x y) '
+             '(pick x Seed (low x) 0x3 y (wXor (low x) 0x2)) := by rfl\n')
+    procedures = (manual + 'proc pick a b c d e f\nreturn f\nend\n'
+                  'proc mix x y\nlocal call\ncall = x ^ y\nreturn call\nend\n'
+                  'proc compose x y\nlocal a b pick\n' + '\n'.join(calls) + '\nreturn pick\nend\n')
+    assert native(composed + exact, '--assembly') == native(
+        'import Bits\n' + procedures + caller + 'mask Seed 0x1\n', '--assembly')
+    native(composed + exact, '--proof-frame')
+    functions.write_text(definition)
+
     # Every legal arity, both step limits and all decimal shift counts.
     clauses = ''.join(f'word last{i} {" ".join("abcdef"[:i])} where return {arg}\n'
                       for i, arg in enumerate('abcdef', 1))
@@ -906,6 +921,13 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
         invalid += [f'word bad x where a = x {expr}; return a' for expr in (
             '& Bits_hi', '| Plain', '^ 1', '<< x', '>> Seed', '<< Plain', '>> Bits_size',
             '<< 64', '>> 01', '<< 0x1', '>> -1', '<<< 1', '>> 1@')]
+        invalid += [f'word bad x where a = call {expr}; return a' for expr in (
+            'low', 'low x x', 'low x | Seed', 'low missing', 'low Bits_hi', 'low Plain',
+            'low 1', 'low low', 'bad x', 'use x', 'Seed x', 'Plain x', 'wFlip x', 'missing x')]
+        invalid += ['word bad low where a = call low Seed; return a',
+                    'word bad x where low = x | Seed; a = call low x; return a',
+                    'word bad x where a = call later x; return a\nword later x where return x',
+                    'policy Flag where 1\nword bad x where a = call Flag x; return a']
         for bad in invalid:
             native(program + 'const Plain 1\n' + bad + '\n', mode, error='invalid or excessive word function')
 
