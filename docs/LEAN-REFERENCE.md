@@ -74,7 +74,7 @@ python3 -Bu scripts/test-term-replay.py --port FormLang.Architecture.ServiceResi
 for src in "$out/enroll"/Part*.form; do ./form --check "$src" || exit 1; done
 ```
 
-At `16b5dfa0` this produced `Part000000.form` (58 theorems) and
+At `fe42da8f` this produced `Part000000.form` (58 theorems) and
 `Part000058.form` (25), with 1,927 typed parameter occurrences in all.
 One example in the second part is [`decode_width`](../FormLang/Architecture/ServiceResidentEnrollDecode.lean):
 if decoding succeeds, the instruction consumes at least one byte, at most
@@ -88,65 +88,129 @@ launcher, run the same checks in a disposable guest without Lean:
   -- /bin/sh -ec 'for p in /proofs/Part*.form; do /form --check "$p"; done'
 ```
 
-What a successful port means:
+### Port a collection
 
-1. [The reference adapter](../scripts/TermReplay.lean) enumerates every
-   theorem declaration owned by the compiled module, including generated
-   and private theorems. It takes the statement **and the proof term**,
-   giving each theorem an explicit telescope of typed dependencies. These
-   can include constants, literals, projections and specialized eliminators.
-   It can expose definitions, reduce constructor cases, list operations
-   and literal decisions, and specialize data arguments while retaining
-   proof premises. For example, it can specialize a trailing offset
-   `k` from 0 to 32 in a lemma applied to two to eight natural numbers,
-   leaving the other coordinates generic. It can then reduce `n + k` to
-   `k` successors of `n`. It does not replay tactics or port all implementations.
-2. [PortProof.form](../scripts/PortProof.form) turns the PF1 packet into
-   ordinary Form declarations. [The driver](../scripts/test-term-replay.py)
-   groups complete declarations into parts and calls the installed compiler's
-   `--proof-frame`. The native kernel must accept the generalized theorems.
-3. Lean replays each frame in an empty environment. The adapter compares
-   each open interface, statement and witness with the translated expressions
-   in order, ignoring binder names and metadata, not treating all proofs of a
-   proposition as interchangeable. It then restores the actual dependencies
-   and asks the Lean kernel to check a fresh theorem of the original type.
-   This last step requires the trusted source environment. A standalone
-   Form check alone cannot establish the connection to that environment.
+`--sweep` looks at tracked
+`FormLang/Architecture/ServiceResident*.lean` modules. Without an argument it
+reports the matches and refusals. Pass a new directory to keep the
+**complete matched inventories** as Form sources:
 
-`python3 -Bu scripts/test-term-replay.py --ports` checks 26 selected
-modules (365 theorems at `16b5dfa0`), byte-for-byte regeneration of both
-checked-in examples and negative controls. For example,
-replacing the lawful indexing witness with the lookup operation still
-produces syntactically valid source, but Form rejects `M_T1_atIndex`.
-In [`Burst.unroll`](../FormLang/Architecture/ServiceResidentBurstLine.lean),
-incrementing a cancellation argument also leaves a well-formed natural
-number, but the resulting proof fails type checking.
+```sh
+out=$(mktemp -d)
+python3 -Bu scripts/test-term-replay.py --sweep "$out/resident" || exit 1
+for p in "$out/resident"/FormLang.Architecture.ServiceResident/Part*.form; do
+    ./form --check "$p" || exit 1
+done
+```
 
-`--sweep` reports successes **and refusals** for tracked
-`FormLang/Architecture/ServiceResident*.lean` files; it does not publish
-sources. A successful sweep exit means the survey finished, not that every
-module passed.
+The survey can take tens of minutes. Its exit status says whether it
+finished, **not** that every module passed. Check the `match` and `reject`
+lines. Up to three groups of 128 run concurrently, but reports stay in
+Git path order. Each matched inventory gets its own directory named after
+the full module. A failed module contributes **nothing**, even if its first
+parts checked. Only `.form` files are published, in one rename after the
+survey. Keep the parent private and stable. The exporter refuses an
+existing path or an empty set of matches.
 
-At `16b5dfa0` the sweep matched **547 of 2,267** inventories (2,997
-theorems, 93,281 typed parameter occurrences). It retained all 494
-matches at `e737cdef` and added 53 modules containing 745 theorems.
-This compares complete theorem inventories, not identical generalized
-interfaces: `PacketResult` and `WeaveTimeout` each gained one parameter.
+To recheck the entire export in **one fresh KVM guest** after building the
+[launcher](RESIDENT.md#linux-applications), pass the tree and compiler,
+not the Lean environment. The longer limits allow for the full collection:
 
-The other 1,720 stopped at an expression budget (859), native Form check
-(481), conversion budget (253), packet limit or unsupported form (99), no
-theorem declarations (24) or reference resource limit (4). These are first
-failures per module, not counts of false theorems.
+```sh
+.lake/serverless/form-kernel --kvm --ticks 60000 --wall-ms 650000 \
+  --file /form ./form --tree /proofs "$out/resident" \
+  -- /bin/sh -ec 'for p in /proofs/*/Part*.form; do /form --check "$p"; done'
+```
 
-Extraction admits up to four universes and 1,024 dependencies per
-theorem, 40 conversion attempts and 65,536 expression visits per attempt.
-The bundle has an 8 MiB input limit, 128 KiB per generated source and 16 MiB
-framed output limit. Both kernels still enforce their own limits. For
-example, [AbortBudget](../FormLang/Architecture/ServiceResidentAbortBudget.lean)
-builds in Lean, but its translation failed Form type checking and `--port`
-left no output directory. There are also [differences in universe
-conversion](FORM-KERNEL.md#native-term-extensions). This is **not** a
-general Lean importer or proof of language inclusion.
+### What a successful port means
+
+1. [The reference adapter](../scripts/TermReplay.lean) takes the statement
+   **and proof** of every compiled theorem listed by the module, including
+   private and generated ones. Constants, literals, projections and
+   specialized eliminators can become explicit typed parameters. This is
+   not a translation of all definitions or a replay of tactics.
+2. The adapter first keeps definitions opaque and unfolds only as needed.
+   If conversion stalls, it can retry with the types of the supplied
+   arguments. Lean must check the **same function** against the whole
+   proposed signature before it can be used. Data such as a trailing
+   offset (0 to 32) can be specialized. Proofs remain actual arguments.
+   For example, `n + i.succ` can be exposed as `(n + i).succ` without
+   choosing a value for `i`.
+3. [PortProof.form](../scripts/PortProof.form) renders ordinary Form
+   theorems. An oversized declaration first gets shorter local names and
+   less whitespace. If needed, it shares repeated subterms using
+   [transparent lets](FORM-LANGUAGE.md#explicit-scripts). Every variable
+   must be in scope at the insertion point. The printer compares the
+   actual bytes, not just hashes, and retains the source and dependency
+   names in comments. [The driver](../scripts/test-term-replay.py) packs
+   whole declarations into parts. The installed `--proof-frame` checker
+   must accept the generalized theorems.
+4. Lean replays each part in an empty environment. The adapter compares
+   each open parameter type, statement and witness in order, ignoring
+   binder names and metadata, **not** substituting another proof of the
+   same proposition. It restores the original dependencies, then checks
+   a fresh theorem of the original type in the source module's environment.
+   This last step needs trusted compiled Lean inputs. A standalone Form
+   check alone does not establish that connection.
+
+### Coverage and limits
+
+`python3 -Bu scripts/test-term-replay.py --ports` checks 50 selected
+modules (539 theorem entries, 20,128 typed parameter occurrences), both
+checked-in examples, single and batch publication and negative controls.
+For example, Form rejects a lookup operation substituted for indexing
+evidence, a shifted offset in
+[`Burst.unroll`](../FormLang/Architecture/ServiceResidentBurstLine.lean),
+a missing successor in
+[`Block.atIndex`](../FormLang/Architecture/ServiceResidentAdvanceBlocks.lean)
+and zero substituted for a branch proof in
+[`Abort.clock`](../FormLang/Architecture/ServiceResidentAbortBudget.lean).
+
+With the translator at `fe42da8f`, the sweep matched **1,252 of 2,267**
+module inventories. All 547 matches at `16b5dfa0` survived. The 705 new
+matches contributed 4,624 more theorem entries. Counts are per compiled
+module: a generated theorem can occur in several module tables.
+
+| Count | All surveyed modules | Complete matches |
+| --- | ---: | ---: |
+| Theorem entries, including private and generated | 19,237 | 7,621 |
+| Distinct theorem names | 17,182 | 7,562 |
+
+The matched entries used 384,908 typed parameter occurrences. The
+[batch publisher](../scripts/test-term-replay.py) at `19070915` emitted
+1,906 source files (143,845,716 bytes); 124 use generated `let` bindings.
+The one-guest command above reported all 7,621 theorem checks in order.
+
+In a separate test with [Form Kernel](RESIDENT.md#linux-applications) at
+`30efcdb1`, KVM and TCG each ran 251 jobs. On both backends **all 1,906**
+`--proof-frame` outputs matched Linux byte for byte (1,241,482,096 bytes
+per backend). This is agreement on those specific inputs, not a proof of
+hardware correctness or equivalence between proof kernels.
+
+The other 1,015 modules stopped at an expression budget (541), native
+Form check (291), unsupported packet or size limit (131), no theorems (24),
+reference resource limit (19) or conversion budget (9). These are the
+**first failures per module**, not a count of false theorems.
+
+The [fixed service contract](../FormLang/Architecture/ServiceResident.lean)
+now ports in five parts (26 theorem entries). This models the serial
+protocol, **not** the general Linux application VM. In
+[`Refill.extend`](../FormLang/Architecture/ServiceResidentRefillExtend.lean),
+the witness carries the consumed prefix across a jump to the second
+reader. When we changed the shared address from `0x11b400` to `0x11b408`,
+Form rejected `M_T1_extend` and preserved the previous 962,504-byte frame
+on Linux, KVM and TCG.
+
+Extraction allows four universe variables and up to 1,024 dependencies
+per theorem. Each of the two searches gets at most 40 attempts, each
+bounded by 65,536 translation visits and 131,072 visits including copies.
+The cache only reuses closed applications across binders. A bundle has an
+8 MiB input limit, 128 KiB per published source and a 16 MiB framed output
+limit. Both kernels impose their own bounds. For example,
+[AbortFlag](../FormLang/Architecture/ServiceResidentAbortFlag.lean) builds
+in Lean, but `Abort.probe` hit the expression budget and `--port` produced
+no directory. There are also [differences in universe conversion](FORM-KERNEL.md#native-term-extensions).
+This is **not** a general Lean importer or proof of language inclusion.
 
 ## Costs and refinement
 

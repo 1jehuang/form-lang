@@ -122,6 +122,8 @@ Another runs Form on [two migrated theorem inventories](LEAN-REFERENCE.md#port-a
 The KVM guest returned the same proof frames as Linux (49,000 bytes for
 `XpsTiming`, 206,504 for `ResidentAgenda`). With an incorrect indexing
 witness the guest rejected the proof and preserved the last good frame.
+For a larger check, [export the matched inventories](LEAN-REFERENCE.md#port-a-collection)
+and recheck all the generated sources in one guest without Lean.
 
 Linux, TCG and KVM returned byte-identical 1,451,048-byte proof frames for
 [Pages](../scripts/kernel/Pages.form). On both guest backends Form rejected
@@ -211,25 +213,27 @@ taskset -c 3 python3 -B scripts/kernel/test_machine.py --benchmark 24
 Choose an available CPU on other machines. The harness records affinity,
 kernel version, hashes and quartiles. It alternates Linux and direct KVM,
 checks exact program output and times the same tools and source. One run
-at `cce6c3ee` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
+at `30efcdb1` on [the XPS](INTEL-SDM-COVERAGE.md#machine-targets), Linux
 `7.3.6-arch1-2`, logical CPU 3:
 
 | Median | Linux | Form Kernel (KVM) |
 | --- | ---: | ---: |
-| Counter loop, TSC ticks/iteration | 6.85 | 6.85 |
-| Integer mix, TSC ticks/iteration | 6.59 | 6.60 |
-| `getpid` loop, TSC ticks/iteration | 350.65 | 160.72 |
-| Warm Make → Form → as → ld → run, million TSC ticks | 30.11 | 16.94 |
-| Eight builds including launch and teardown, ms | 61.98 | 56.75 |
+| Counter loop, TSC ticks/iteration | 6.86 | 6.86 |
+| Integer mix, TSC ticks/iteration | 6.60 | 6.60 |
+| `getpid` loop, TSC ticks/iteration | 352.69 | 161.87 |
+| Warm Make → Form → as → ld → run, million TSC ticks | 31.21 | 17.14 |
+| Eight builds including launch and teardown, ms | 64.13 | 58.00 |
 
 24 launch pairs, 216 timed loop blocks and 168 timed builds per side. Wall
 time includes the warmup build. The median for the eight-build job was
-8.4% lower under KVM; the two compute loops were nearly unchanged.
-An earlier run at `aab99201` measured 62.88 vs 55.68 ms for the same job.
-Linux uses the host filesystem; the VM uses
-disposable RAM files and a narrower ABI. This does not equate durability or
-establish a universal speedup. TSC ticks are not core cycles. Remeasure your
-actual workload rather than extrapolating.
+9.55% lower under KVM. The middle half of wall times ranged from 62.75 to
+64.98 ms on Linux and 56.59 to 59.80 ms on KVM. An earlier run at
+`cce6c3ee` measured medians of 61.98 and 56.75 ms respectively.
+
+The two compute loops were nearly unchanged. Linux uses the host
+filesystem; the VM uses disposable RAM files and a narrower ABI. This does
+not equate durability or establish a universal speedup. TSC ticks are not
+core cycles. Remeasure your actual workload rather than extrapolating.
 
 ## Fixed resident service
 
