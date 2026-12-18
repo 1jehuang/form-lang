@@ -684,6 +684,50 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
     assert asm == native(access + layout + offsets, '--assembly')
     assert b'movq 8(%rax),%rax\n' in asm and b'movw %cx,16(%rax)\n' in asm, asm
 
+    bits = 'bitlayout Bits where lo : 63; hi : 1\nbitlayout Word where all : 64\n'
+    (tmp/'Bits.form').write_text(bits)
+    facts = offsets.split('theorem dataAt')[0] + ''.join(
+        f'theorem at_{name} : At {name} {value} := same {value}\n'
+        for name, value in [('Bits_lo', 0), ('Bits_lo_width', 63), ('Bits_hi', 63),
+                            ('Bits_hi_width', 1), ('Bits_size', 64), ('Word_all_width', 64)])
+    check('import Bits\n' + facts, imported=8)
+    masks = 'system\n'
+    for name in ('Bits_lo', 'Bits_hi', 'Word_all'):
+        masks += f'proc read_{name}\nlocal z\nz = {name}_mask\nreturn z\nend\n'
+    packed = 'import Bits\n' + masks + facts
+    assembly = native(packed, '--assembly')
+    assert assembly == native(masks + bits + facts, '--assembly')
+    for mask in ((1 << 63) - 1, 1 << 63, (1 << 64) - 1):
+        assert f'movq $0x{mask:016x},%rax\n'.encode() in assembly, assembly
+    for mode in ('--assembly', '--proof-frame'):
+        native(masks + bits.replace('63', '62') + facts, mode, error='at_Bits_lo_width failed')
+        for fields in ('x : 0', 'x : 65', 'x : 64; y : 1', 'size : 1', 'x : 1; x : 1',
+                       'x : 1; x_width : 2', 'x_mask : 2; x : 1', 'x : 1;'):
+            native(packed + f'bitlayout Bad where {fields}\n', mode,
+                   error='invalid or excessive native byte layout')
+
+    family = '''def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
+def M (a : Count) : Prop := forall (P : Count -> Prop), P a -> P a
+inductive Trail : Count -> Prop where
+  | start : Trail 0
+  | step (a : Count) (p : Trail a) : Trail a
+'''
+    (tmp/'Trail.form').write_text(family)
+    header = ('theorem follow (base : M 0) (n : Count) '
+              '(h : Trail n) : M n := ')
+    script = header + 'by induction h using Trail M with | start => base | step a ih => ih\n'
+    term = header + 'h M base (fun (a : Count) (ih : M a) => ih)\n'
+    frame = native(family + term, '--proof-frame')
+    assert native('import Trail\n' + script, '--proof-frame') == frame
+    assert native(packed + family + script, '--assembly') == assembly
+    for old, new in [('step a ih', 'start a ih'), ('step a ih', 'step a'),
+                     ('| step a ih => ih', ''), ('step a ih', 'step a base'),
+                     ('step a ih', 'step a a'), ('using Trail', 'using Other'),
+                     ('induction h', 'induction base'), ('with |', 'with ')]:
+        native(family + script.replace(old, new), '--proof-frame', error='invalid or excessive structured proof script')
+    native(family + script.replace('=> ih', '=> base'), '--proof-frame',
+           error='follow failed type checking')
+
     # Compare both sources of width metadata against the same untyped offset.
     (tmp/'Widths.form').write_text('layout Cell where a : 1; b : 2; c : 4; d : 8\n')
     def touch(offset, load, store):
