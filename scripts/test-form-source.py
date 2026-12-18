@@ -829,6 +829,12 @@ inductive Trail : Count -> Prop where
     # Each table contributes 13 fixed declarations plus labels and occupied keys.
     check(pins + other, imported=22 + 15)
     check(miss + gate, imported=15 + 22)
+    # The enclosing declaration already owns the final separator. An extra
+    # blank row breaks adjacent tables, including transitive imports.
+    check(gate + other, imported=22 + 15)
+    check('import Gate\nimport Other\n', imported=22 + 15)
+    (tmp/'Pair.form').write_text('import Gate\n' + other)
+    check('import Pair\n', imported=22 + 15)
     for text, correct, wrong, name in ((pins, '0 Gate_here', '1 Gate_here', 'zero'),
                                        (pins, '511 Gate_last', '511 Gate_here', 'top'),
                                        (miss, '511 B_Miss', '511 B_x', 'absent')):
