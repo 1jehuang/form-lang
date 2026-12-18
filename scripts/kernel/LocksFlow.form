@@ -1,0 +1,93 @@
+import Words
+
+# flow flockDrop Plan_flockDrop flockOwners
+# cut flockDrop scan Plan_flockDrop_scan desc p stop
+# flow flockCall Plan_flockCall flockOwners
+# cut flockCall lookup Plan_flockCall_lookup num mode nb
+# cut flockCall scan Plan_flockCall_scan desc node mode nb p stop vacant
+
+def Plan_flockDrop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (owners desc : V) : R :=
+  scan desc owners (plus owners (lit 0x1000))
+
+# Release by description, not vnode. A stale mode is harmless in a vacant slot.
+def Plan_flockDrop_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (owners desc slot limit : V) : R :=
+  let z := lit 0x0;
+  let nextSlot := plus slot (lit 0x10);
+  read64 slot z (fun (owner : V) =>
+    eq owner desc (store slot z z (ret z))
+      (lt nextSlot limit (scan desc nextSlot limit) (ret z)))
+
+# Only LOCK_NB is orthogonal to the three accepted modes.
+def Plan_flockCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (entry release : V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (owners frame : V) : R :=
+  let low := lit 0xffffffff;
+  read64 frame (lit 0x48) (fun (fd : V) =>
+    read64 frame (lit 0x50) (fun (flags : V) =>
+      let op := band flags low;
+      let mode := band op (lit 0xfffffffb);
+      let valid := lookup (band fd low) mode (band op (lit 0x4));
+      eq mode (lit 0x1) valid (eq mode (lit 0x2) valid
+        (eq mode (lit 0x8) valid (ret (wrap (lit 0x0) (lit 0x16)))))))
+
+# Validate a regular file before releasing. Conversion drops the old lock
+# even if the subsequent scan finds a conflict.
+def Plan_flockCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (entry release : V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (owners fd mode nb : V) : R :=
+  let z := lit 0x0;
+  let badFd := ret (wrap z (lit 0x9));
+  let unsupported := ret (wrap z (lit 0x5f));
+  entry fd (fun (desc : V) =>
+    let convert := fun (node : V) => release desc (fun (ignored : V) =>
+      eq mode (lit 0x8) (ret z) (scan desc node mode nb owners (plus owners (lit 0x1000)) z));
+    let regular := read64 desc z (fun (node : V) =>
+      eq node z unsupported (read64 node (lit 0x20) (fun (bits : V) =>
+        eq (band bits (lit 0xf000)) (lit 0x8000) (convert node) unsupported)));
+    eq desc z badFd (read64 desc (lit 0x10) (fun (flags : V) =>
+      eq (band flags (lit 0x200000)) z
+        (read64 desc (lit 0x18) (fun (kind : V) => eq kind z regular unsupported)) badFd)))
+
+# Remember the last vacancy but publish only after checking every owner.
+# On the same vnode either exclusive mode forces retry or EAGAIN.
+def Plan_flockCall_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (entry release : V -> (V -> R) -> R)
+    (lookup : V -> V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (owners desc node mode nb slot limit vacant : V) : R :=
+  let z := lit 0x0;
+  let exclusive := lit 0x2;
+  let conflict := eq nb z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb)));
+  let nextSlot := plus slot (lit 0x10);
+  let advance := fun (candidate : V) =>
+    lt nextSlot limit (scan desc node mode nb nextSlot limit candidate)
+      (eq candidate z (ret (wrap z (lit 0x25)))
+        (store candidate z desc (store candidate (lit 0x8) mode (ret z))));
+  let keep := advance vacant;
+  read64 slot z (fun (owner : V) =>
+    eq owner z (advance slot) (read64 owner z (fun (other : V) =>
+      eq other node (eq mode exclusive conflict
+        (read64 slot (lit 0x8) (fun (held : V) => eq held exclusive conflict keep))) keep)))
