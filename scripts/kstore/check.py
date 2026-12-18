@@ -27,7 +27,7 @@ class Reply(C.Structure):
 
 def build(d, gp):
     lib = ROOT / '.lake/build/lib/lean'
-    for dep in ['Sys/Core', 'Backend/X64']:
+    for dep in ['Sys/Exec', 'Backend/X64']:
         if not (lib / 'FormLang' / (dep + '.olean')).is_file():
             raise SystemExit(f'Need local compiled FormLang/{dep}')
     # Overlay only our new module, without touching shared Lake outputs.

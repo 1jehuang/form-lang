@@ -21,8 +21,9 @@ open Phase
 def recovery := [replay, clear]
 def transaction := address :: data :: publish :: recovery
 
--- r0 = authorized absolute word, r1 = replacement. Recovery uses neither.
-private def body : Phase → Stmt
+/-- Statement witnesses for `scripts/kjournal` phases. r0 = authorized absolute
+word, r1 = replacement. Recovery uses neither. -/
+def program : Phase → Stmt
   | address => .seq (.basic (.li 16 addr)) (.basic (.st 16 0))
   | data => .seq (.basic (.li 16 payload)) (.basic (.st 16 1))
   | publish => .seq (.basic (.li 16 valid)) (.seq (.basic (.li 17 1)) (.basic (.st 16 17)))
@@ -36,8 +37,6 @@ private def body : Phase → Stmt
     .seq (.basic (.ld 21 20)) (.basic (.st 19 21))
   | clear => .seq (.basic (.li 16 valid)) (.seq (.basic (.li 17 0)) (.basic (.st 16 17)))
 
-def program (p : Phase) : Sys Unit := emit (body p)
-
 def redo (m : Mem) := if m valid = 0 then m else upd m (m addr) (m payload)
 
 def effect (w v : Nat) (m : Mem) : Phase → Mem
@@ -47,16 +46,16 @@ def effect (w v : Nat) (m : Mem) : Phase → Mem
   | replay => redo m
   | clear => upd m valid 0
 
-abbrev code (p : Phase) := compile (gen (program p))
+abbrev code (p : Phase) := compile (program p)
 abbrev Run (p : Phase) (s t : MSt) (c : Cost Res) := Steps (code p) 0 s (code p).length t c
 
 theorem executes (p : Phase) (s : MSt) :
     ∃ t c, Run p s t c ∧ t.mem = effect (s.regs 0) (s.regs 1) s.mem p := by
-  suffices ∃ r, exec 12 (body p) s = some r ∧
+  suffices ∃ r, exec 12 (program p) s = some r ∧
       r.1.mem = effect (s.regs 0) (s.regs 1) s.mem p by
     obtain ⟨⟨t,c⟩,h,e⟩ := this
-    exact ⟨t,c,sys_correct (program p) (exec_sound _ _ _ _ _ h),e⟩
-  cases p <;> simp [body,exec,execB,effect,redo,upd]
+    exact ⟨t,c,compile_run (exec_sound _ _ _ _ _ h),e⟩
+  cases p <;> simp [program,exec,execB,effect,redo,upd]
   split <;> simp_all <;> exact ⟨_,⟨_,_,_,⟨rfl,rfl⟩,rfl,rfl⟩,rfl⟩
 
 theorem contract {p s t c} (run : Run p s t c) :
