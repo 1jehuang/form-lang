@@ -1,26 +1,24 @@
-import FormLang.Sys.Core
+import FormLang.Sys.Exec
 
 namespace FormLang.Architecture.Example
 open Isa Sys
 
 def read (s : Isa.MSt) : Nat := s.regs 0
 
-private def addConst (n : Nat) : Sys Unit := do
-  let k ← imm n
-  setAdd (arg 0) (arg 0) k
+private def addConst (n : Nat) : Stmt := .seq (.basic (.li 16 n)) (.basic (.add 0 0 16))
 
-def inc : Sys Unit := addConst 1
+def inc : Stmt := addConst 1
 
 theorem inc_spec (s : MSt) :
-    ∃ t c, Eval (gen inc) s t c ∧ read t = read s + 1 ∧ c.get .instr = 2 :=
-  ⟨_, _, straight_eval (gen inc) rfl s, rfl, rfl⟩
+    ∃ t c, Eval inc s t c ∧ read t = read s + 1 ∧ c.get .instr = 2 :=
+  ⟨_, _, straight_eval inc rfl s, rfl, rfl⟩
 
-def mutant : Sys Unit := addConst 2
+def mutant : Stmt := addConst 2
 
 theorem mutant_fails (s : MSt) :
-    ¬ ∃ t c, Eval (gen mutant) s t c ∧ read t = read s + 1 ∧ c.get .instr = 2 := by
+    ¬ ∃ t c, Eval mutant s t c ∧ read t = read s + 1 ∧ c.get .instr = 2 := by
   rintro ⟨t, c, h, heq, _⟩
-  rw [(h.det (straight_eval (gen mutant) rfl s)).1] at heq
+  rw [(h.det (straight_eval mutant rfl s)).1] at heq
   change read s + 2 = read s + 1 at heq
   omega
 

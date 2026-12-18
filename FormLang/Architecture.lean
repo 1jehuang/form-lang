@@ -1,7 +1,7 @@
 import FormLang.Architecture.Core
 import FormLang.Architecture.Temporal
 import FormLang.Architecture.Example
-import FormLang.Sys.Examples
+import FormLang.Sys.RootMark
 
 namespace FormLang.Architecture
 open Isa Sys
@@ -17,10 +17,10 @@ def counter : Spec Nat Unit where
   preserve _ _ _ _ _ _ _ := trivial
 
 def implementation : Certified counter read where
-  program _ := gen inc
+  program _ := inc
   checked s _ _ _ := inc_spec s
 
-theorem rejected (s : MSt) : ¬ Implements counter read (fun _ => gen mutant) :=
+theorem rejected (s : MSt) : ¬ Implements counter read (fun _ => mutant) :=
   fun h => mutant_fails s (h s () trivial trivial)
 
 /-- Every dispatched counter action eventually makes the observed count larger. -/
@@ -49,9 +49,9 @@ def spec (reserved value : Nat) : Spec MSt Unit where
   preserve _ _ _ _ hs ha hn := (hn.2.2.1 reserved ha).trans hs
 
 def implementation (reserved value : Nat) : Certified (spec reserved value) id where
-  program _ := gen snapshot
+  program _ := snapshot
   checked s _ _ _ := by
     obtain ⟨hroot, hreg, hmem, _⟩ := snapshot_spec s
-    exact ⟨_, _, straight_eval (gen snapshot) rfl s, hroot, hreg, hmem, snapshot_cost⟩
+    exact ⟨_, _, straight_eval snapshot rfl s, hroot, hreg, hmem, snapshot_cost⟩
 end Snapshot
 end FormLang.Architecture

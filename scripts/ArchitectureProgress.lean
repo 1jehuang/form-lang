@@ -5,9 +5,8 @@ namespace FormLang.Architecture.ProgressRegression
 open Isa Sys Concurrent
 
 /-- Independent register counters. Both programs actually execute instructions. -/
-def bump (i : Bool) : Sys Unit := do
-  let one ← imm 1
-  setAdd (arg i.toNat) (arg i.toNat) one
+def bump (i : Bool) : Stmt :=
+  .seq (.basic (.li 16 1)) (.basic (.add i.toNat i.toNat 16))
 
 def counters (i : Bool) : Component Nat Unit where
   spec := Example.counter
@@ -15,28 +14,28 @@ def counters (i : Bool) : Component Nat Unit where
   rely s t := t = s
   stable _ _ _ _ := trivial
   impl := {
-    program := fun _ => gen (bump i)
+    program := fun _ => bump i
     checked := by
       intro s _ _ _
       cases i <;> exact ⟨_, _, straight_eval _ rfl s, rfl, rfl⟩ }
 
 theorem compatible : Compatible counters := by
   rintro s ⟨i, _⟩ t c _ _ run j ne
-  have eval := sys_straight (bump i) (by cases i <;> rfl) s
+  have eval := compile_run (straight_eval (bump i) rfl s)
   obtain ⟨rfl, _⟩ := Steps.det (fetch_end _) eval run
   change j ≠ i at ne
   cases i <;> cases j <;> first | contradiction | rfl
 
 def states (schedule : Nat → Bool) : Trace MSt
   | 0 => ⟨fun _ => 0, fun _ => 0⟩
-  | n+1 => srun (gen (bump (schedule n))) (states schedule n)
+  | n+1 => srun (bump (schedule n)) (states schedule n)
 
 def events (schedule : Nat → Bool) (n : Nat) := (schedule n, ())
-def costs (schedule : Nat → Bool) (n : Nat) := costOf (bump (schedule n))
+def costs (schedule : Nat → Bool) (n : Nat) := scost (bump (schedule n))
 
 theorem runs (f : Nat → Bool) (n : Nat) :
     Step counters (states f n) (events f n) (states f (n+1)) (costs f n) :=
-  sys_straight (bump (f n)) (by cases f n <;> rfl) (states f n)
+  compile_run (straight_eval (bump (f n)) rfl (states f n))
 
 def alternating (n : Nat) := decide (n % 2 = 1)
 
