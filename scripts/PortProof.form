@@ -4,6 +4,8 @@ space cursor 8
 space finalBytes 16777216
 space ceiling 8
 space total 8
+# 0 normal, 1 tentative local sharing, 2 overflow, 3 telescope retry.
+space sharing 8
 space input 8388609
 space symbols 4194304
 # Unabbreviated text is bounded independently of the 128 KiB published
@@ -78,12 +80,22 @@ a = addr total
 n = load64 a
 p = addr ceiling
 p = load64 p
-if n >= p goto bad
+if n >= p goto full
 p = addr finalBytes
 p = p + n
 store8 p c
 n = n + 1
 store64 a n
+return 0
+full:
+# Only the first share pass can defer failure. Latch overflow without
+# writing past the ceiling. The entire attempt must then be discarded.
+p = addr sharing
+n = load64 p
+if n == 1 goto overflow
+if n != 2 goto bad
+overflow:
+store64 p 2
 return 0
 bad:
 call fail
@@ -386,6 +398,27 @@ if op == 112 goto binder
 s = addr funText
 if op != 102 goto bad
 binder:
+# A relation applied to two or more arguments often repeats its operands
+# in subsequent premises and the conclusion. On retry, share across that
+# telescope, still checking every candidate against the outer fence.
+if op != 112 goto emitBinder
+if fence != 256 goto emitBinder
+p = addr sharing
+n = load64 p
+if n != 3 goto emitBinder
+p = addr cursor
+n = load64 p
+c = call token
+c = load8 c
+if c != 97 goto restore
+c = call token
+c = load8 c
+if c != 97 goto restore
+region = call span lo
+fence = scope
+restore:
+store64 p n
+emitBinder:
 call put s
 call decimal scope 0
 s = addr colonText
@@ -773,10 +806,7 @@ return 0
 end
 
 proc declaration start
-local s p n i a len c suffix limit remaining
-a = addr nextSpan
-p = addr spans
-store64 a p
+local s p n i a len c suffix limit remaining checkpoint saved mode
 s = addr theoremWord
 call need s
 s = addr title
@@ -785,6 +815,17 @@ p = call name
 call put p
 a = addr used
 suffix = load64 a
+# Replay only the suffix: name has already registered the unique symbol.
+a = addr cursor
+checkpoint = load64 a
+a = addr total
+saved = load64 a
+mode = addr sharing
+store64 mode 0
+attempt:
+a = addr nextSpan
+p = addr spans
+store64 a p
 call appendByte 35
 call appendByte 32
 p = call token
@@ -852,7 +893,24 @@ s = p + suffix
 limit = call compact s limit
 len = limit - p
 if len <= remaining goto copy
+c = load64 mode
+if c != 0 goto renderShared
+store64 mode 1
+renderShared:
 call share p limit
+c = load64 mode
+if c != 2 goto done
+# compact and share leave the title intact. Rebuild the spans and all
+# provenance comments from the same tokens under the same ceiling.
+store64 mode 3
+a = addr cursor
+store64 a checkpoint
+a = addr total
+store64 a saved
+a = addr used
+store64 a suffix
+goto attempt
+done:
 return 0
 copy:
 call copyBytes p limit
