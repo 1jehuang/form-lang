@@ -1,0 +1,154 @@
+import Words
+
+# flow platformUname Plan_platformUname platformSys platformNode platformRelease platformVersion platformArch platformDomain
+# flow platformCall Plan_platformCall
+# cut platformCall monotonic Plan_platformCall_monotonic nr id b
+
+# One writable extent, six 65-byte fields. Clearing first supplies all terminators.
+def Plan_platformUname (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (sys node release version arch domain dst : V) : R :=
+  let z := lit 0x0;
+  let size := lit 0x186;
+  let put := fun (p src n : V) (next : R) => copy p src n (fun (ignored : V) => next);
+  probe dst size (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe)))
+      (clear dst size (fun (ignored : V) =>
+        put dst sys (lit 0x5)
+        (put (plus dst (lit 0x41)) node (lit 0xb)
+        (put (plus dst (lit 0x82)) release (lit 0xa)
+        (put (plus dst (lit 0xc3)) version (lit 0xb)
+        (put (plus dst (lit 0x104)) arch (lit 0x6)
+        (put (plus dst (lit 0x145)) domain (lit 0x6) (ret z)))))))))
+
+def Plan_platformCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
+    (pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (clock : V -> V -> V -> R) (frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let pair := lit 0x10;
+  let hz := lit 0x64;
+  let low := fun (x : V) => band x (lit 0xffffffff);
+  let done := ret z;
+  let fail := fun (n : V) => ret (wrap z n);
+  let missing := fail (lit 0x3);
+  let fault := fail (lit 0xe);
+  let invalid := fail (lit 0x16);
+  let unsupported := fail (lit 0x5f);
+  let checked := fun (p n mode : V) (next : R) =>
+    probe p n mode (fun (ok : V) => eq ok z fault next);
+  let writable := fun (p n : V) (next : R) => checked p n one next;
+  let optional := fun (p n : V) (next : R) => eq p z next (writable p n next);
+  let both := fun (p x y : V) (next : R) => write64 p z x (write64 p word y next);
+  let micros := fun (t : V) (k : V -> R) => rem t hz (fun (r : V) => k (mul r (lit 0x2710)));
+  let groupTicks := lit 0x438;
+  let children := lit 0x450;
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (b : V) =>
+  read64 frame (lit 0x58) (fun (c : V) =>
+  read64 frame (lit 0x28) (fun (d : V) =>
+  let ident := low a;
+  let current := fun (who : (V -> R) -> R) (next : R) =>
+    eq ident z next (who (fun (actual : V) => eq ident actual next missing));
+  # Only stack and open-file limits are reportable. A proposed update is
+  # probed for readability before rejecting the resource or the operation.
+  let limit := fun (resource dst : V) =>
+    let emit := fun (n : V) => eq dst z done (writable dst pair (both dst n n done));
+    lt resource pair (eq resource (lit 0x3) (emit (lit 0x800000))
+      (eq resource (lit 0x7) (emit (lit 0x100)) unsupported)) invalid;
+  let prlimit := current pid (eq c z (limit (low b) d)
+    (checked c pair z (lt (low b) pair unsupported invalid)));
+  # Only user time is populated, in seconds and microseconds.
+  let usage := fun (t : V) => writable b (lit 0x90)
+    (quot t hz (fun (s : V) => micros t (fun (us : V) =>
+      clear b (lit 0x90) (fun (ignored : V) => both b s us done))));
+  let rusage := self (fun (task : V) => eq ident one (read64 task (lit 0x1b0) usage)
+    (read64 task pair (fun (group : V) => eq ident z (read64 group groupTicks usage)
+      (eq ident (lit 0xffffffff) (read64 group children usage) invalid))));
+  let elapsed := ticks (fun (t : V) => ret t);
+  let times := eq a z elapsed (writable a (lit 0x20) (self (fun (task : V) =>
+    read64 task pair (fun (group : V) => read64 group groupTicks (fun (t : V) =>
+      both a t z (read64 group children (fun (child : V) =>
+        write64 a pair child (write64 a (lit 0x18) z elapsed))))))));
+  let info := writable a (lit 0x70) (clear a (lit 0x70) (fun (ignored : V) =>
+    ticks (fun (t : V) => quot t hz (fun (s : V) => write64 a z s
+      (memory (fun (total : V) => write64 a (lit 0x20) total
+        (available (fun (free : V) => write64 a (lit 0x28) free
+          (write16 a (lit 0x50) one (write32 a (lit 0x68) one done))))))))));
+  let affinity := current tid (lt (low b) word invalid
+    (eq (band (low b) (lit 0x7)) z (writable c word (write64 c z one (ret word))) invalid));
+  # Probe both optional outputs before touching either.
+  let cpu := let size := lit 0x4;
+    let node := eq b z done (write32 b z z done);
+    optional a size (optional b size (eq a z node (write32 a z z node)));
+  let unix := wall (fun (s : V) => eq s z unsupported
+    (eq a z (ret s) (writable a word (write64 a z s (ret s)))));
+  let zone := eq b z done (write64 b z z done);
+  let timeval := optional b word (eq a z zone (wall (fun (s : V) => eq s z unsupported
+    (writable a pair (ticks (fun (t : V) => micros t (fun (us : V) => both a s us zone)))))));
+  # Unsupported clocks differ from invalid IDs. Resolution shares this gate.
+  let accept := clock nr ident b;
+  let allow := fun (i : V) (rest : R) => eq ident i accept rest;
+  let rejected := lt (lit 0x9) ident (eq ident (lit 0xb) unsupported invalid) unsupported;
+  let clocks := allow z (allow (lit 0x5) (allow (lit 0x2) (allow (lit 0x3)
+    (allow one (allow (lit 0x4) (allow (lit 0x6) (allow (lit 0x7) rejected)))))));
+  # Probe only the capped short read. Nonblocking failure returns EAGAIN.
+  let flags := low c;
+  let generate := fun (n : V) => writable a n (entropy a n (fun (ok : V) =>
+    eq ok one (ret n) (eq (band flags one) one (fail (lit 0xb)) (fail (lit 0x5)))));
+  let cap := lit 0x100;
+  let random := lt flags (lit 0x6) (eq b z done (lt cap b (generate cap) (generate b))) invalid;
+  let dispatch := eq nr;
+  dispatch (lit 0x3f) (uname a (fun (v : V) => ret v))
+  (dispatch (lit 0x60) timeval
+  (dispatch (lit 0x61) (eq b z fault (limit ident b))
+  (dispatch (lit 0x62) rusage
+  (dispatch (lit 0x63) info
+  (dispatch (lit 0x64) times
+  (dispatch (lit 0xc9) unix
+  (dispatch (lit 0xcc) affinity
+  (dispatch (lit 0xe4) clocks
+  (dispatch (lit 0xe5) clocks
+  (dispatch (lit 0x12e) prlimit
+  (dispatch (lit 0x135) cpu
+  (dispatch (lit 0x13e) random (fail (lit 0x26)))))))))))))))))))
+
+# Resolution is one tick. Sampling always reads elapsed ticks first, even
+# when a CPU clock replaces them or realtime replaces the seconds field.
+def Plan_platformCall_monotonic (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
+    (pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (wall : (V -> R) -> R) (clock : V -> V -> V -> R) (nr ident dst : V) : R :=
+  let z := lit 0x0;
+  let hz := lit 0x64;
+  let sampleNr := lit 0xe4;
+  let stamp := fun (t : V) => probe dst (lit 0x10) (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (quot t hz (fun (s : V) =>
+      let emit := fun (seconds : V) => rem t hz (fun (r : V) =>
+        write64 dst z seconds (write64 dst (lit 0x8) (mul r (lit 0x989680)) (ret z)));
+      let utc := wall (fun (now : V) => eq now z (ret (wrap z (lit 0x5f))) (emit now));
+      eq nr sampleNr (eq ident z utc (eq ident (lit 0x5) utc (emit s))) (emit s))));
+  let thread := self (fun (task : V) => read64 task (lit 0x1b0) stamp);
+  let process := self (fun (task : V) => read64 task (lit 0x10) (fun (group : V) =>
+    read64 group (lit 0x438) stamp));
+  eq nr sampleNr (ticks (fun (t : V) =>
+    eq ident (lit 0x3) thread (eq ident (lit 0x2) process (stamp t))))
+    (eq dst z (ret z) (stamp (lit 0x1)))
