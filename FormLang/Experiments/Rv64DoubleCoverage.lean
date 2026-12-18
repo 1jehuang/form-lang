@@ -1,4 +1,5 @@
 import FormLang.Backend.Rv64Proof
+import FormLang.Sys.Core
 
 /-! A task-specific positive control for native completeness. The contract
 is an in-place doubling of Form r0 (= RV x5), for *all* no-overflow inputs,

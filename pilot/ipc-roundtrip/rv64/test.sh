@@ -3,7 +3,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../../.."
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
-lake build FormLang.Sys.Lower FormLang.Backend.Rv64
+lake build FormLang.Experiments.IpcRv64
 lake env lean --run FormLang/Experiments/IpcRv64.lean "$out/send.S"
 clang --target=riscv64-unknown-elf -march=rv64im_zicsr -mabi=lp64 -nostdlib -fuse-ld=lld \
   -Wl,--no-relax,-T,"$here/layout.ld" "$here/kernel.S" "$out/send.S" -o "$out/kernel.elf"

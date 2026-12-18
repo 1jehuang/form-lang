@@ -1,4 +1,5 @@
 import FormLang.Backend.Rv64Proof
+import FormLang.Sys.Core
 
 /-! `lowerA` below denotes the legacy generic core; the normal emitter uses
 `lowerProgram`. The regression at the end closes the historical separation on
