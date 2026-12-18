@@ -582,7 +582,11 @@ out = 1048577
 n = 0
 peak = 0
 heap = 10000000
+[4889] = 0
 declaration:
+# Alias values borrow the inference staging bank until declaration close.
+# n charges every generated action, even after retiring a temporary span.
+[4888] = 13048577
 [4886] = 0
 if globals >= 16384 goto invalid
 heap = heap + 8
@@ -614,6 +618,7 @@ if [tok + 1] == [4994] goto local_prefix
 if [tok + 1] != [4995] goto ordinary
 local_prefix:
 if [tok + 3] != 1 goto ordinary
+if [tok + 6] == 61 goto alias_prefix
 if [tok + 6] != 58 goto ordinary
 [stack + 7001] = [tok + 1]
 [stack] = 6
@@ -621,6 +626,48 @@ if [tok + 6] != 58 goto ordinary
 stack = stack + 4
 tok = tok + 9
 goto term_start
+alias_prefix:
+if [tok + 1] != [4994] goto invalid
+[stack] = 9
+[stack + 1] = [tok + 4]
+[stack + 3] = out
+stack = stack + 4
+tok = tok + 9
+goto term_start
+alias_value:
+if [tok] != 59 goto invalid
+# Move the completed value once, before installing the name. Use a
+# tagged frame ID instead of a scope slot: aliases do not bind indices.
+slot = [stack + 1]
+[stack + 7001] = [slot + 3]
+[slot + 3] = stack + 50000
+[stack + 7002] = scope
+[stack + 7003] = 0
+[stack + 2] = peak
+[stack] = 10
+start = [stack + 3]
+[stack + 3] = [4888]
+base = [4888]
+key = out
+out = start
+alias_move:
+if start >= key goto alias_ready
+[base] = [start]
+[base + 1] = [start + 1]
+[4889] = [4889] + 1
+base = base + 2
+start = start + 2
+goto alias_move
+alias_ready:
+[stack + 7000] = base
+[4888] = base
+stack = stack + 4
+goto body
+alias_body:
+if [stack + 7003] == 0 goto invalid
+slot = [stack + 1]
+[slot + 3] = [stack + 7001]
+goto returned
 ordinary:
 app = 0
 goto atom
@@ -743,14 +790,21 @@ if [tok] != 1 goto invalid
 val = [tok + 1]
 slot = [val + 3]
 if slot < 50000 goto global
+if slot >= 60000 goto expand_alias
 if [slot + 2000] != 0 goto expand_local
 tag = 1
 val = scope - slot
 goto write_atom
+expand_alias:
+slot = slot - 50000
+[slot + 7003] = 1
+pc = scope - [slot + 7002]
+goto replay_value
 expand_local:
 # Lift past the let itself and every intervening binder.
 pc = scope - slot
 slot = [slot + 2000]
+replay_value:
 start = [slot + 3]
 base = [slot + 7000]
 width = 0
@@ -1270,6 +1324,8 @@ if tag == 3 goto domain_done
 if tag == 6 goto local_type
 if tag == 7 goto local_value
 if tag == 8 goto local_body
+if tag == 9 goto alias_value
+if tag == 10 goto alias_body
 if scope != 50000 goto invalid
 if tag == 2 goto witness_done
 if decl == 7 goto def_value
@@ -1348,7 +1404,7 @@ if [tok] == 0 goto finish
 tok = tok + 3
 goto declaration
 finish:
-[1048576] = n
+[1048576] = n - [4889]
 [524285] = globals
 [524286] = 0
 [524287] = out - 1048576
@@ -1964,6 +2020,7 @@ slot = slot + 2
 if start == key goto infer_moved
 start = start + 2
 n = n + 1
+if n > budget goto invalid
 goto infer_put
 infer_moved:
 pc = pc + 2
