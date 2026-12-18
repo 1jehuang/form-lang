@@ -654,6 +654,29 @@ def shared_premise_control(work):
     raise AssertionError('accepted a changed shared bill premise')
 
 
+def expression_budget_control(work, env):
+    # The rfl witness repeats an open, cast-valued list 8192 times. One more
+    # doubling exceeds the expanded budget even with a tiny application DAG.
+    # Keep these synthetic modules out of the published inventory and counts.
+    (work/'FormLang').mkdir()
+    small, large = 'FormLang.ReplayOpen', 'FormLang.ReplayLarge'
+    for module, depth in ((small, 13), (large, 14)):
+        path = work.joinpath(*module.split('.')).with_suffix('.lean')
+        lines = [f'namespace {module}', 'def pair (xs ys : List Int) := xs ++ ys',
+                 'theorem repeated (n : Nat) :', '    let x0 := [(n : Int)]']
+        lines.extend(f'    let x{i+1} := pair x{i} x{i}' for i in range(depth))
+        lines.extend([f'    x{depth} = x{depth} := rfl', f'end {module}'])
+        path.write_text('\n'.join(lines) + '\n')
+        subprocess.run(['lean', '-R', work, '-o', path.with_suffix('.olean'), path],
+                       cwd=native.ROOT, env=env, check=True, timeout=30)
+    local = dict(env, LEAN_PATH=str(work) + os.pathsep + env['LEAN_PATH'])
+    good, errors = migrate(work, local, [small, large])
+    if good.get(small, (0,))[0] != 1 or errors != {large: f'{large}.repeated: expression budget'}:
+        raise AssertionError(('open application budget', good, errors))
+    if (work/large/'packet').exists() or b'\ndep List.cons:Int.ofNat ' not in (work/small/'packet').read_bytes():
+        raise AssertionError('unexpected valuation or oversized packet')
+
+
 def migration_controls(work, env):
     # Check the published examples before any of the mutation and repacking tests.
     for stem, module in PORT_ROOTS.items():
@@ -668,6 +691,7 @@ def migration_controls(work, env):
     compact_control(work)
     shared_address_control(work)
     shared_premise_control(work)
+    expression_budget_control(work, env)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
         raise AssertionError('missing constructor discrimination case')
