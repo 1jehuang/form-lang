@@ -62,7 +62,7 @@ if ch == 61 goto maps
 if ch == 95 goto identifier
 if ch == 64 goto image_token
 if ch < 48 goto invalid
-if ch <= 57 goto decimal
+if ch <= 57 goto numeral
 if ch < 65 goto invalid
 if ch <= 90 goto identifier
 if ch < 97 goto invalid
@@ -343,6 +343,43 @@ level_sort:
 tag = 25
 val = 0
 goto punctuation
+# Only an initial 0x changes numeral kind. Each nibble fits without
+# truncation because the width check precedes the four shifts.
+numeral:
+if ch != 48 goto decimal
+if pc + 2 > 524288 + budget goto decimal
+if [pc + 1] != 120 goto decimal
+pc = pc + 2
+start = pc
+hex_next:
+ch = [pc]
+if ch < 48 goto hex_end
+if ch <= 57 goto hex_digit
+if ch < 65 goto hex_end
+if ch <= 70 goto hex_upper
+if ch <= 90 goto invalid
+if ch == 95 goto invalid
+if ch < 97 goto hex_end
+if ch > 122 goto hex_end
+if ch > 102 goto invalid
+ch = ch - 32
+hex_upper:
+ch = ch - 7
+hex_digit:
+ch = ch - 48
+if pc >= 524288 + budget goto invalid
+if pc >= start + 16 goto invalid
+val = val + val
+val = val + val
+val = val + val
+val = val + val + ch
+pc = pc + 1
+goto hex_next
+hex_end:
+if pc == start goto invalid
+tag = 29
+goto emit_token
+
 # Decimal Count. Bound each prefix before reading another digit.
 decimal:
 if pc >= 524288 + budget goto invalid
@@ -694,6 +731,7 @@ goto group_names
 
 atom:
 if n >= budget goto invalid
+if [tok] == 29 goto word_atom
 if [tok] == 13 goto count_atom
 if [tok] == 40 goto paren
 if [tok] == 20 goto symbolic
@@ -949,12 +987,111 @@ if [tok] == 21 goto another
 if [tok] == 2 goto another
 if [tok] == 12 goto another
 if [tok] == 28 goto another
+if [tok] == 29 goto another
 if [tok] == 13 goto another
 if [tok] == 40 goto another
 goto returned
 another:
 app = 1
 goto atom
+
+# Closed Word64. Reserve nine domains with OPENs and nine lambda closes.
+word_atom:
+n = n + 63
+if n > budget goto invalid
+[out] = 0
+[out + 1] = 1
+[out + 2] = 3
+[out + 3] = 0
+out = out + 4
+key = 1
+word_domain:
+[out] = 1
+[out + 1] = key
+[out + 2] = 3
+[out + 3] = 0
+out = out + 4
+if key >= 7 goto word_bound
+[out] = 1
+[out + 1] = key + 1
+[out + 2] = 3
+[out + 3] = 0
+[out + 4] = 1
+[out + 5] = key + 2
+[out + 6] = 4
+[out + 7] = 0
+[out + 8] = 4
+[out + 9] = 0
+[out + 10] = 3
+[out + 11] = 0
+out = out + 12
+word_bound:
+key = key + 1
+if key <= 8 goto word_domain
+
+# Reuse the idle level bank. Heap nodes 1..127 store de Bruijn indices:
+# f=1, t=2, b0..b5=3..8. Only equal leaves collapse, not equal selectors.
+val = [tok + 1]
+slot = 127
+word_leaf:
+[5000 + slot] = 1
+if val < 9223372036854775808 goto word_shift
+[5000 + slot] = 2
+word_shift:
+val = val + val
+slot = slot - 1
+if slot >= 64 goto word_leaf
+key = 3
+width = 32
+word_parent:
+base = 5000 + slot + slot
+val = [base]
+if val > 2 goto word_mixed
+if val == [base + 1] goto word_store
+word_mixed:
+val = key
+word_store:
+[5000 + slot] = val
+slot = slot - 1
+if slot >= width goto word_parent
+if slot == 0 goto word_root
+width = 1
+word_width:
+if width + width > slot goto word_level
+width = width + width
+goto word_width
+word_level:
+key = key + 1
+goto word_parent
+
+# Pending nodes, zero means APPLY. At most 1 + 3*6 slots from 5128.
+word_root:
+[5128] = 1
+start = 5129
+word_next:
+ch = 9
+if start == 5128 goto wrap_image
+if n >= budget goto invalid
+n = n + 1
+start = start - 1
+slot = [start]
+if slot == 0 goto word_apply
+val = [5000 + slot]
+[out] = 1
+[out + 1] = val
+out = out + 2
+if val <= 2 goto word_next
+[start] = 0
+[start + 1] = slot + slot + 1
+[start + 2] = 0
+[start + 3] = slot + slot
+start = start + 4
+goto word_next
+word_apply:
+[out] = 6
+[out + 1] = 0
+out = out + 2
+goto word_next
 
 # Frame priorities: Iff 14, arrow 15, Or 16, And 17, Not 18.
 # Emit the ordinary global head only if no binder hides its declaration.
