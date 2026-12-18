@@ -165,7 +165,7 @@ theorem identityStack {t : XSt} (h : Frame t) (hrow : (arguments t).valid) :
       Span.mk (u.r 0) (u.r 2) = choose (arguments t) ∧
       (∀ r ∈ saved, u.r r = t.r r) ∧ u.r RSP = t.r RSP ∧ u.df = false ∧
       Hit u.m (u.r RSP) false ∧ u.m.mem (u.r RSP) = t.m.mem (t.r RSP) ∧
-      (∀ p, p < t.r RSP - 48 ∨ t.r RSP ≤ p → u.m.mem p = t.m.mem p) := by
+      Stable t u ∧ (∀ p, p < t.r RSP - 48 ∨ t.r RSP ≤ p → u.m.mem p = t.m.mem p) := by
   obtain ⟨v, n, path, res, mem, sp, stable⟩ := runCore h hrow
   obtain ⟨savedRegs, restored, rax, rdx, keep, st⟩ := finish h mem sp stable
   have ep := run_seq program [.ret] Invoke.suffix (pro 0 ++ core) v
@@ -174,7 +174,7 @@ theorem identityStack {t : XSt} (h : Frame t) (hrow : (arguments t).valid) :
   have run := path.trans ep
   have final : execL Invoke.suffix v = execL epi (withResults v) := execL_append Invoke.results epi v
   rw [final] at run
-  refine ⟨_, _, _, run, ?_, ?_, savedRegs, restored, run.df.trans h.direction, ?_, ?_, keep⟩
+  refine ⟨_, _, _, run, ?_, ?_, savedRegs, restored, run.df.trans h.direction, ?_, ?_, st, keep⟩
   · rfl
   · rw [rax, rdx]; exact res
   · rw [restored]; exact st.hit h.returnSlot
