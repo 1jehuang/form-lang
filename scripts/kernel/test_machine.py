@@ -731,6 +731,49 @@ class FormApplications(unittest.TestCase):
         self.elf('/usr/bin/ld.bfd')
         return lib, gcc
 
+    def test_proof_frames(self):
+        """Match Linux frames and preserve the last good frame on a type error."""
+        self.args.remove('--report')
+        compiler = machine.ROOT / 'form'
+        self.data('/form', compiler)
+        self.elf('/bin/sh')
+        self.elf('/bin/cat')
+        frame = self.cwd / 'frame'
+        expected = []
+        for name in ('XpsTiming.form', 'ResidentAgenda.form'):
+            source = machine.ROOT / 'FormLang' / name
+            self.data('/' + name, source)
+            subprocess.run([compiler, '--proof-frame', source, frame], cwd=self.cwd,
+                           capture_output=True, check=True, timeout=30)
+            expected.append(frame.read_bytes())
+            self.assertTrue(expected[-1])
+
+        # Dependency numbers are local to each theorem. Leave the type intact.
+        header, proof = (machine.ROOT / 'FormLang/ResidentAgenda.form').read_text().rsplit(':=', 1)
+        deps = dict(re.findall(r'^# (d\d+) (\S+)$', header.rsplit(':=', 1)[1], re.M))
+        ids = {name: key for key, name in deps.items()}
+        lawful = ids['List.instLawfulGetElemNatLtLength@0']
+        wrong = ids['List.instGetElem?NatLtLength@0']
+        proof, count = re.subn(rf'\b{lawful}\b', wrong, proof)
+        self.assertEqual(count, 1)
+        bad = self.cwd / 'bad.form'
+        bad.write_text(header + ':=' + proof)
+        self.data('/bad.form', bad)
+        script = '''
+/form --proof-frame /XpsTiming.form frame >&2
+cat frame
+/form --proof-frame /ResidentAgenda.form frame >&2
+cat frame
+if /form --proof-frame /bad.form frame >&2; then exit 1; fi
+cat frame
+'''
+        result = subprocess.run([*self.args, '--', '/bin/sh', '-ec', script], cwd=self.cwd,
+                                stdin=subprocess.DEVNULL, env={'PATH': '/usr/bin:/bin'},
+                                capture_output=True, timeout=45)
+        self.assertEqual(result.returncode, 0, result.stderr[-500:])
+        self.assertIn(b'declaration M_T1_atIndex failed type checking', result.stderr)
+        self.assertTrue(result.stdout == b''.join(expected) + expected[-1], 'guest frame mismatch')
+
     def test_self_host(self):
         """Rebuild the running compiler twice, then the builder and its entire supervisor."""
         self.args.remove('--report')
