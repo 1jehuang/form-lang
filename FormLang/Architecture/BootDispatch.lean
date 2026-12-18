@@ -52,24 +52,34 @@ private theorem evaluate (p : Plan) (s : MSt) (empty : Bool)
       (p = .forward → t.regs = upd s.regs 16 (s.mem (s.regs 1))) := by
   unfold separated at hs
   change s.mem (s.regs 1) = 0 ↔ empty = true at ha
-  have pre := straight_eval (.seq (.basic (.st 0 2)) (.basic (.ld 16 1))) rfl s
-  have read : (srun (.seq (.basic (.st 0 2)) (.basic (.ld 16 1))) s).regs 16 =
-      s.mem (s.regs 1) := by simp [srun, execB, upd, hs]
+  -- Both plans save the current token, then read the distinct peer slot.
+  let saved := upd s.mem (s.regs 0) (s.regs 2)
+  let regs := upd s.regs 16 (saved (s.regs 1))
+  have pre : Eval (.seq (.basic (.st 0 2)) (.basic (.ld 16 1))) s ⟨regs, saved⟩
+      (bcost (.st 0 2) + bcost (.ld 16 1)) := .seq .basic .basic
+  have peer : saved (s.regs 1) = s.mem (s.regs 1) := ite_eq_right hs
+  have forward : regs = upd s.regs 16 (s.mem (s.regs 1)) := congrArg (upd s.regs 16) peer
   cases empty
-  case' true =>
-    have h := ha.mpr rfl
+  case true =>
+    have zero := ha.mpr rfl
+    have branch : regs 16 = 0 := peer.trans zero
+    have chosen : pick (s.regs 2) (s.mem (s.regs 1)) = s.regs 2 := ite_eq_left zero
     cases p
-    case' reload => refine ⟨_, _, .seq pre (.ifz_z (read.trans h) (.seq .basic .basic)), ?_⟩
-    case' forward => refine ⟨_, _, .seq pre (.ifz_z (read.trans h) .basic), ?_⟩
-  case' false =>
-    have h : s.mem (s.regs 1) ≠ 0 := fun e => Bool.false_ne_true (ha.mp e)
+    · have current : saved (s.regs 0) = s.regs 2 := ite_eq_left rfl
+      exact ⟨_, _, .seq pre (.ifz_z branch (.seq .basic .basic)),
+        ⟨congrArg (upd saved (s.regs 3)) (current.trans chosen.symm), rfl, rfl⟩, by simp_cost, nofun⟩
+    · exact ⟨_, _, .seq pre (.ifz_z branch .basic),
+        ⟨congrArg (upd saved (s.regs 3)) chosen.symm, rfl, rfl⟩, by simp_cost, fun _ => forward⟩
+  case false =>
+    have live : s.mem (s.regs 1) ≠ 0 := fun e => Bool.false_ne_true (ha.mp e)
+    have branch : regs 16 ≠ 0 := fun z => live (peer.symm.trans z)
+    have chosen : pick (s.regs 2) (s.mem (s.regs 1)) = s.mem (s.regs 1) := ite_eq_right live
+    have result := congrArg (upd saved (s.regs 3)) (peer.trans chosen.symm)
     cases p
-    case' reload => refine ⟨_, _, .seq pre (.ifz_nz (read ▸ h) (.seq .basic .basic)), ?_⟩
-    case' forward => refine ⟨_, _, .seq pre (.ifz_nz (read ▸ h) .basic), ?_⟩
-  all_goals
-    refine ⟨⟨?_, rfl, rfl⟩, by apply cost_ext <;> rfl, ?_⟩
-    · simp [footprint, pick, srun, execB, upd, h, hs]
-    · simp [srun, execB, upd, hs]
+    · exact ⟨_, _, .seq pre (.ifz_nz branch (.seq .basic .basic)),
+        ⟨result, rfl, rfl⟩, by simp_cost, nofun⟩
+    · exact ⟨_, _, .seq pre (.ifz_nz branch .basic),
+        ⟨result, rfl, rfl⟩, by simp_cost, fun _ => forward⟩
 
 def family : Family Plan spec id where
   build p := {
@@ -97,13 +107,15 @@ theorem dominates (empty : Bool) :
 
 def dispatch : Stmt := program selected
 
+private theorem selected_forward : selected = .forward := by decide
+
 theorem selected_eval (s : MSt) (sep : separated s) :
     ∃ t, Eval dispatch s t (price selected (decide (s.mem (s.regs 1) = 0))) ∧
       footprint s t ∧ separated t ∧ t.regs = upd s.regs 16 (s.mem (s.regs 1)) := by
   let empty := decide (s.mem (s.regs 1) = 0)
   have enabled : spec.enabled s empty := by simp [spec, empty]
   obtain ⟨t, c, ev, post, rfl, regs⟩ := evaluate selected s empty sep enabled
-  exact ⟨t, ev, post.1, spec.preserve _ _ _ _ sep enabled post, regs rfl⟩
+  exact ⟨t, ev, post.1, spec.preserve _ _ _ _ sep enabled post, regs selected_forward⟩
 
 theorem dispatch_exact (s : MSt) (sep : separated s) :
     ∃ t, Steps (compile dispatch) 0 s (compile dispatch).length t
