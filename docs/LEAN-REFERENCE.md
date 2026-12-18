@@ -30,6 +30,67 @@ For reproducible comparisons see [RV64 IPC](../pilot/ipc-roundtrip/README.md),
 [UTF-8](../experiments/utf8/README.md) and [edit distance](../experiments/levenshtein/README.md).
 Keep measurements separate from proved bounds.
 
+## Port a theorem inventory
+
+For a small [explicit term](FORM-LANGUAGE.md#porting-explicit-terms) use
+`./form --port`. For an existing Lean module with tactics, start from the
+**elaborated proofs**, not a line-by-line translation. From a trusted Linux
+x86-64 checkout with the pinned toolchain, Lake, Python 3 and GNU binutils:
+
+```sh
+out=$(mktemp -d)/timing
+python3 -Bu scripts/test-term-replay.py --port FormLang.Hardware.TimingBoundary "$out"
+for part in "$out"/Part*.form; do ./form --check "$part"; done
+```
+
+This example ports [both timing theorems](../FormLang/Hardware/TimingBoundary.lean)
+as `M_T0_ranking` and `M_T1_bounds` with 51 typed parameters in total. It
+proves neither a measured speedup nor the premises of the comparison. See
+[the standalone Form model](../FormLang/XpsBounds.form) for a separate
+proof about rankings. Use a **new** output directory in an existing,
+stable private parent. The driver builds the selected module, checks every
+part, then publishes only the Form sources together. It refuses an existing
+directory or a partial inventory. Checking the resulting files needs no Lean.
+
+What a successful port means:
+
+1. [The reference adapter](../scripts/TermReplay.lean) enumerates every
+   theorem declaration owned by the compiled module, including generated
+   and private theorems. It takes the statement **and the proof term**,
+   giving each theorem an explicit telescope of typed dependencies. These
+   can include constants, literals, projections and specialized eliminators.
+   It can reduce constructor cases and expose definitions needed for
+   conversion. It does not replay a tactic script or port all implementations.
+2. [PortProof.form](../scripts/PortProof.form) turns the PF1 packet into
+   ordinary Form declarations. [The driver](../scripts/test-term-replay.py)
+   groups complete declarations into parts and calls the installed compiler's
+   `--proof-frame`. The native kernel must accept the generalized theorems.
+3. Lean replays each frame in an empty environment. The adapter compares
+   each open interface, statement and witness with the translated expressions
+   in order, ignoring binder names and metadata, not treating all proofs of a
+   proposition as interchangeable. It then restores the actual dependencies
+   and asks the Lean kernel to check a fresh theorem of the original type.
+   This last step requires the trusted source environment. A standalone
+   Form check alone cannot establish the connection to that environment.
+
+Use `python3 -Bu scripts/test-term-replay.py --ports` for selected complete
+modules and negative controls (including changed proofs and missing parts).
+`--sweep` reports successes **and refusals** for tracked
+`FormLang/Architecture/ServiceResident*.lean` files; it does not publish
+sources. A successful sweep exit means the survey finished, not that every
+module passed.
+
+At `372c8499` the sweep matched **411 of 2,267** inventories (1,997 theorems,
+58,161 typed parameter occurrences). The other 1,856 stopped at an expression
+budget (1,019), native type check (439), conversion budget (251), packet
+limit or unsupported form (120), no theorem declarations (24) or reference
+resource limit (3). These are first failures per module, not counts of false
+theorems. Extraction admits up to four universes and 1,024 dependencies per
+theorem, 40 conversion attempts and 65,536 expression visits per attempt.
+The bundle has an 8 MiB input limit, 128 KiB per generated source and 16 MiB
+framed output limit. Both kernels still enforce their own limits. This is
+**not** a general Lean importer or proof of language inclusion.
+
 ## Costs and refinement
 
 Start with the interface, preconditions, observation and competitors.

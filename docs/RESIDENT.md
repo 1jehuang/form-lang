@@ -73,8 +73,10 @@ is permission to read its bytes.
 ### What runs and what is checked
 
 [Entry](../scripts/kernel/Entry.form) sets up paging, interrupts and the
-privilege transition. [Linux](../scripts/kernel/Linux.form) routes 151 x86-64
-syscall numbers; this counts **routes**, not complete semantics for every flag.
+privilege transition. [Linux](../scripts/kernel/Linux.form) uses one
+[dispatch declaration](../scripts/kernel/Routes.form) to route 151 x86-64
+syscall numbers to 34 handler groups. This counts **routes**, not complete
+semantics for every flag.
 Unknown numbers return `ENOSYS`. The guest implements processes, threads,
 pipes, signals, poll/epoll, futexes, private mappings, a temporary filesystem,
 local sockets and IPv4 loopback. It has 64 task slots, 256 descriptors per
@@ -102,6 +104,16 @@ supervisor inside the VM, and compares the returned artifacts byte-for-byte.
 Jcode imports/exports disposable memories and runs a real shell tool to
 compile, link and execute a Form program. The [two-turn provider](../scripts/kernel/ToolService.form)
 is a deterministic loopback fixture, **not** model inference or a remote API.
+
+The [dispatch compiler](FORM-LANGUAGE.md#dispatch-by-numeric-key) produces a
+bounded 512-entry lookup and a logical classifier from the same declaration.
+[RouteLaw](../scripts/kernel/RouteLaw.form) proves uniqueness of the number
+and tag for each key. [The replay test](../scripts/test-term-replay.py)
+checks all 512 number/tag pairs against the frozen
+[RouteProbe](../scripts/kernel/RouteProbe.form) table in Form and Lean,
+including unmapped numbers. The guest runs that probe against the executable
+classifier and also tests out-of-range words. These checks can catch drift;
+they are not a proof that the emitted table or handler code refines the model.
 
 Checked interfaces include [page policy](../scripts/kernel/Permissions.form),
 [PTE bit ranges](../scripts/kernel/Pte.form), [deferred fills](../scripts/kernel/Deferred.form),
