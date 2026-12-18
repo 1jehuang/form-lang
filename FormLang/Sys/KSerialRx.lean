@@ -1,23 +1,19 @@
 import FormLang.Sys.KSerial
 
-/-! Exclusive initialized COM1, DLAB clear. Replay masked LSR samples in
+/-! COM1 RX reference for `scripts/krx/rx.form`.
+Exclusive initialized COM1, DLAB clear. Replay masked LSR samples in
 positive descending slots and RBR at zero. Never retry a line error (LSR
 reads can clear it). Only status 1 authorizes use of register 20. -/
 namespace FormLang.Sys.KSerialRx
 open Isa X86PortMmio
 
-def rx : Sys Unit := do
-  let status ← var 0
-  let one ← imm 1
-  let left := arg 1
-  whileNz left do
-    let sample ← load left
-    ifZero sample (setSub left left one) do
-      let bad ← sub sample one
-      ifZero bad (do
-        let _ ← load status
-        setImm status 1) (setImm status 2)
-      setImm left 0
+private def loop : Stmt := .whilenz 1 (.seq (.basic (.ld 18 1))
+  (.ifz 18 (.basic (.sub 1 1 17)) (.seq (.seq (.basic (.sub 19 18 17))
+    (.ifz 19 (.seq (.basic (.ld 20 16)) (.basic (.li 16 1))) (.basic (.li 16 2))))
+    (.basic (.li 1 0)))))
+
+/-- Replay witness: budget r1, status r16, one r17, masked LSR r18, LSR - 1 r19, byte r20. -/
+def rx : Stmt := .seq (.seq (.basic (.li 16 0)) (.basic (.li 17 1))) loop
 
 inductive Result where
   | timeout
@@ -45,8 +41,8 @@ private def trap : IOPlan := .rd .port base .b64 fun _ => .ret .timeout
 def drive : Nat → Int → MSt → IOPlan
   | 0, _, _ => trap
   | f+1, pc, s =>
-    match fetch (compile (gen rx)) pc with
-    | none => if pc = (compile (gen rx)).length then .ret (result s) else trap
+    match fetch (compile rx) pc with
+    | none => if pc = (compile rx).length then .ret (result s) else trap
     | some (.basic (.ld 18 1)) => .rd .port (base+5) .b8 fun v =>
         drive f (pc+1) {s with regs := upd s.regs 18 (v &&& 0x9f)}
     | some (.basic (.ld 20 16)) => .rd .port base .b8 fun b =>
@@ -127,7 +123,7 @@ def blockBytes (rel : Int) : Instr → Except String (List UInt8)
   | i => KSerial.Target.blockBytes rel i
 
 def image : Except String (List UInt8) := do
-  let code := compile (gen rx)
+  let code := compile rx
   let sizes ← code.mapM fun i => List.length <$> blockBytes 0 i
   let pos := fun k => ((sizes.take k).sum : Int)
   let parts ← code.zipIdx.mapM fun (i,k) => do
@@ -180,11 +176,6 @@ def Post (s t : MSt) (k : Cost Res) : Prop :=
   | .lineError => t.regs 16 = 2 ∧ k.get .load ≤ s.regs 1
   | .byte b => t.regs 16 = 1 ∧ t.regs 20 = b
 
-private def loop : Stmt := .whilenz 1 (.seq (.basic (.ld 18 1))
-  (.ifz 18 (.basic (.sub 1 1 17)) (.seq (.seq (.basic (.sub 19 18 17))
-    (.ifz 19 (.seq (.basic (.ld 20 16)) (.basic (.li 16 1))) (.basic (.li 16 2))))
-    (.basic (.li 1 0)))))
-
 private theorem simulate (n : Nat) (s : MSt) (b : s.regs 1 = n) (z : s.regs 16 = 0)
     (o : s.regs 17 = 1) : ∃ t k, Eval loop s t k ∧ Post s t k := by
   induction n generalizing s with
@@ -208,13 +199,13 @@ private theorem simulate (n : Nat) (s : MSt) (b : s.regs 1 = n) (z : s.regs 16 =
           (.ifz_nz ?_ .basic)) .basic))) (.w_z rfl),?_⟩ <;>
           simp [Post,execB,upd,b,o,scan,h,d,brC,bcost,mk] <;> omega
 
-/-- Ordinary Sys and ISA replay agree, including costs and memory preservation. -/
-theorem checked (s : MSt) : ∃ t k, Eval (gen rx) s t k ∧
-    Steps (compile (gen rx)) 0 s (compile (gen rx)).length t k ∧ Post s t k := by
+/-- Ordinary Stmt and ISA replay agree, including costs and memory preservation. -/
+theorem checked (s : MSt) : ∃ t k, Eval rx s t k ∧
+    Steps (compile rx) 0 s (compile rx).length t k ∧ Post s t k := by
   let init := execB (.li 17 1) (execB (.li 16 0) s)
   obtain ⟨t,k,ev,p⟩ := simulate (s.regs 1) init rfl rfl rfl
-  have e : Eval (gen rx) s t _ := Eval.seq (.seq .basic .basic) ev
-  refine ⟨_,_,e,sys_correct rx e,?_⟩
+  have e : Eval rx s t _ := Eval.seq (.seq .basic .basic) ev
+  refine ⟨_,_,e,compile_run e,?_⟩
   simpa [Post,bcost,mk] using (show Post s t k from p)
 
 /-- For arbitrary devices, even ones with side effects on every read. -/

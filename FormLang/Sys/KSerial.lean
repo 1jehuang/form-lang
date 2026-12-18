@@ -1,8 +1,9 @@
-import FormLang.Sys.Core
+import FormLang.Sys.Exec
 import FormLang.Sys.X86PortMmio
 import FormLang.Backend.X64Enc
 
-/-! COM1 TX. Sys memory is pure, not volatile. Model successive inputs by
+/-! COM1 TX reference for `scripts/kserial/tx.form`.
+Stmt memory is pure, not volatile. Model successive inputs by
 fresh slots indexed by remaining budget, and reserve slot zero for THR.
 The target substitutes IN+mask and OUT for these accesses, not RAM at the
 port numbers. Assume exclusive, initialized 16550 with DLAB clear, port
@@ -10,22 +11,18 @@ permission and uart16550 behaviour. Success means queued, not drained. -/
 namespace FormLang.Sys.KSerial
 open Isa X86PortMmio
 
-def tx : Sys Unit := do
-  let sent ← var 0
-  let one ← imm 1
-  let left := arg 1
-  whileNz left do
-    let ready ← load left
-    ifZero ready (setSub left left one) do
-      store sent (arg 0)
-      setImm sent 1
-      setImm left 0
-
 def loop : Stmt := .whilenz 1 (.seq (.basic (.ld 18 1))
   (.ifz 18 (.basic (.sub 1 1 17)) (.seq (.seq (.basic (.st 16 0))
     (.basic (.li 16 1))) (.basic (.li 1 0)))))
 
-theorem generated : gen tx = .seq (.seq (.basic (.li 16 0)) (.basic (.li 17 1))) loop := rfl
+/-- Replay witness: byte r0, budget r1, sent r16, one r17, THRE r18. -/
+def tx : Stmt := .seq (.seq (.basic (.li 16 0)) (.basic (.li 17 1))) loop
+
+/-- The instruction stream interpreted by `drive` and lowered by `Target.image`. -/
+theorem generated : compile tx = [
+    .basic (.li 16 0), .basic (.li 17 1), .bz 1 9, .basic (.ld 18 1), .bz 18 5,
+    .basic (.st 16 0), .basic (.li 16 1), .basic (.li 1 0), .jmp 2,
+    .basic (.sub 1 1 17), .jmp (-8)] := rfl
 
 /-- Input slots beyond the actual read prefix are irrelevant. -/
 def replay (m : Nat → Nat) : Nat → List Event → Prop
@@ -68,18 +65,18 @@ private theorem simulate {n c : Nat} {u u' : Uart} {tr ok} (h : Run uart16550 u 
         · obtain ⟨p,q,d,e,f,g⟩ := post
           refine ⟨p,q,d,?_,?_,?_⟩ <;> simp [brC, bcost, mk, e, b] <;> omega
 
-/-- Every permitted device run replays on generated Sys and the Form ISA,
+/-- Every permitted device run replays on the Stmt witness and the Form ISA,
 including timeout. No fairness or readiness assumption. -/
 theorem checked {u u' : Uart} {tr ok} (s : MSt)
     (h : Run uart16550 u (putc (s.regs 0) (s.regs 1)) tr ok u')
     (r : replay s.mem (s.regs 1) tr) :
     u'.sent = (if ok then u.sent ++ [s.regs 0] else u.sent) ∧
-    ∃ t k, Eval (gen tx) s t k ∧ Steps (compile (gen tx)) 0 s (compile (gen tx)).length t k ∧
+    ∃ t k, Eval tx s t k ∧ Steps (compile tx) 0 s (compile tx).length t k ∧
       Post s t ok tr k := by
   let init := execB (.li 17 1) (execB (.li 16 0) s)
   obtain ⟨t,k,ev,p⟩ := simulate h init rfl rfl rfl rfl r
-  have runTx : Eval (gen tx) s t _ := Eval.seq (.seq .basic .basic) ev
-  refine ⟨putc_spec _ _ h, _, _, runTx, sys_correct tx runTx, ?_⟩
+  have runTx : Eval tx s t _ := Eval.seq (.seq .basic .basic) ev
+  refine ⟨putc_spec _ _ h, _, _, runTx, compile_run runTx, ?_⟩
   simpa [Post, bcost, mk] using (show Post s t ok tr k from p)
 
 /-- Every trace has such a memory, independently of the initial output cell. -/
@@ -107,8 +104,8 @@ def trap : X86PortMmio.Prog Bool := .rd .port base .b64 fun _ => .ret false
 def drive : Nat → Int → MSt → X86PortMmio.Prog Bool
   | 0, _, _ => trap
   | fuel+1, pc, s =>
-    match fetch (compile (gen tx)) pc with
-    | none => if pc = (compile (gen tx)).length then .ret (s.regs 16 != 0) else trap
+    match fetch (compile tx) pc with
+    | none => if pc = (compile tx).length then .ret (s.regs 16 != 0) else trap
     | some (.basic (.ld 18 1)) => .rd .port (base+5) .b8 fun v =>
         drive fuel (pc+1) {s with regs := upd s.regs 18 (if v.testBit 5 then 32 else 0)}
     | some (.basic (.st 16 0)) => .wr .port base .b8 (s.regs 0) (drive fuel (pc+1) s)
@@ -206,7 +203,7 @@ theorem cpu_decodes {i : XInstr} {valid : XOk i} {rel : Int} {bs : List UInt8}
     dec (bs.map UInt8.toNat ++ tail) = some (withRel rel i, bs.length) :=
   enc_dec valid h tail
 
-/-- Specialize only this Sys register protocol: byte RDI, remaining RSI,
+/-- Specialize only this register protocol: byte RDI, remaining RSI,
 flag R8, one RCX, sample RAX, scratch RDX. Branches end their blocks. -/
 def select : Instr → Except String (List Op)
   | .basic (.li 16 0) => .ok [.cpu (.zero 8) (by unfold XOk; decide)]
@@ -228,7 +225,7 @@ def chunk (rel : Int) (ops : List Op) : Except String (List UInt8) := do
 def blockBytes (rel : Int) (i : Instr) := select i >>= chunk rel
 
 def image : Except String (List UInt8) := do
-  let code := compile (gen tx)
+  let code := compile tx
   let sizes ← code.mapM fun i => List.length <$> blockBytes 0 i
   let pos := fun k => ((sizes.take k).sum : Int)
   let parts ← code.zipIdx.mapM fun (i,k) => do

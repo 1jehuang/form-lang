@@ -9,7 +9,7 @@ def start (samples : List Nat) (byte : UInt8) : MSt where
 
 def check (samples : List Nat) (reads : Nat) (sent : Bool) : Bool :=
   let s := start samples 255
-  match run tx s 1000 with
+  match exec 1000 tx s with
   | none => false
   | some (t,k) => t.regs 16 == sent.toNat && t.regs 1 == 0 &&
       t.mem 0 == (if sent then 255 else 777) && k.get .load == reads && k.get .store == sent.toNat

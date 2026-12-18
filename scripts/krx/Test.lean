@@ -6,7 +6,7 @@ def start (samples : List Nat) (byte : Nat) : MSt where
   mem := fun i => if i = 0 then byte else samples.reverse[i-1]?.getD 888 &&& 0x9f
 
 def check (samples : List Nat) (byte status reads : Nat) : Bool :=
-  match run rx (start samples byte) 2000 with
+  match exec 2000 rx (start samples byte) with
   | none => false
   | some (t,k) => t.regs 16 == status && t.regs 1 == 0 &&
     t.regs 20 == (if status == 1 then byte else 999) && k.get .load == reads && k.get .store == 0
