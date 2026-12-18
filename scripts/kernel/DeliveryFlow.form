@@ -1,0 +1,282 @@
+import Words
+
+# flow deliveryClean Plan_deliveryClean
+# cut deliveryClean again Plan_deliveryClean_again fx p stop
+# flow deliveryInit Plan_deliveryInit
+# flow deliverFrame Plan_deliverFrame sigState deliveryFx
+# cut deliverFrame layoutFrame Plan_deliverFrame_layoutFrame frame sig code detail sender s action flags handler rest idx top floor base status size
+# cut deliverFrame saved Plan_deliverFrame_saved frame sig s action flags handler idx start uc info fp mask status
+# cut deliverFrame setMask Plan_deliverFrame_setMask frame sig s action flags handler start uc info mask status
+# flow signalReturn Plan_signalReturn sigState deliveryFx
+# cut signalReturn checkFp Plan_signalReturn_checkFp frame uc mc base status size
+# cut signalReturn restore Plan_signalReturn_restore frame uc mc base status size fx
+
+# One ordered correspondence in both directions. Each pair is (entry, mcontext).
+# R8..R15, DI SI BP BX DX AX CX, SP IP. Flags and selectors need separate policies.
+def DeliverySlots (V R : Type1) (lit : W64 -> V) (slot : V -> V -> R -> R) (done : R) : R :=
+  slot (lit 0x38) (lit 0x0) (slot (lit 0x30) (lit 0x8)
+  (slot (lit 0x28) (lit 0x10) (slot (lit 0x20) (lit 0x18)
+  (slot (lit 0x18) (lit 0x20) (slot (lit 0x10) (lit 0x28)
+  (slot (lit 0x8) (lit 0x30) (slot (lit 0x0) (lit 0x38)
+  (slot (lit 0x48) (lit 0x40) (slot (lit 0x50) (lit 0x48)
+  (slot (lit 0x40) (lit 0x50) (slot (lit 0x68) (lit 0x58)
+  (slot (lit 0x58) (lit 0x60) (slot (lit 0x70) (lit 0x68)
+  (slot (lit 0x60) (lit 0x70) (slot (lit 0xa0) (lit 0x78)
+  (slot (lit 0x88) (lit 0x80) done))))))))))))))))
+
+def Plan_deliveryClean (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> R)
+    (fx : V) : R :=
+  let z := lit 0x0;
+  let allowed := lit 0xffbf;
+  w8 fx (lit 0x5) z (r16 fx (lit 0x6) (fun (op : V) =>
+  w16 fx (lit 0x6) (band op (lit 0x7ff)) (r32 fx (lit 0x18) (fun (mx : V) =>
+  w32 fx (lit 0x18) (band mx allowed) (w32 fx (lit 0x1c) allowed
+    (again fx (plus fx (lit 0x20)) (plus fx (lit 0xa0))))))))
+
+# Clear six padding bytes per x87 slot, then the 96-byte reserved tail.
+def Plan_deliveryClean_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> R)
+    (fx p stop : V) : R :=
+  let z := lit 0x0;
+  let next := plus p (lit 0x10);
+  w32 p (lit 0xa) z (w16 p (lit 0xe) z
+    (lt next stop (again fx next stop) (zero (plus fx (lit 0x1a0)) (lit 0x60)
+      (fun (ignored : V) => ret z))))
+
+def Plan_deliveryInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (fx : V) : R :=
+  let z := lit 0x0;
+  zero fx (lit 0x200) (fun (ignored : V) =>
+    w16 fx z (lit 0x37f) (w32 fx (lit 0x18) (lit 0x1f80) (ret z)))
+
+# Require a restorer and two accessible targets. The existing alternate stack
+# includes its upper boundary but not its base. Preserve the red zone unless switching.
+def Plan_deliverFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP saveFP : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (layout : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (saved : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setMask : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame sig code detail sender : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let one := lit 0x1;
+  let idx := sat sig one;
+  let action := plus state (plus (mul idx (lit 0x20)) (lit 0x40));
+  lt sig one bad (lt (lit 0x40) sig bad
+  (rd action (lit 0x8) (fun (flags : V) =>
+  eq (band flags (lit 0x4000000)) z bad
+  (rd action z (fun (handler : V) => rd action (lit 0x10) (fun (rest : V) =>
+  userOk handler one z (fun (h : V) => eq h z bad
+  (userOk rest one z (fun (r : V) => eq r z bad
+  (rd frame (lit 0xa0) (fun (sp : V) =>
+  rd state (lit 0x10) (fun (base : V) => r32 state (lit 0x18) (fun (status : V) =>
+  rd state (lit 0x20) (fun (size : V) =>
+    let place := layout frame sig code detail sender state action flags handler rest idx;
+    let top := sat sp (lit 0x80);
+    let ordinary := place top z base status size;
+    let outside := eq (band flags (lit 0x8000000)) z ordinary
+      (place (plus base size) base base status size);
+    eq status (lit 0x2) ordinary (lt base sp
+      (lt size (sat sp base) outside (place top base base (bor status one) size)) outside)))))))))))))))
+
+# From low to high: restorer, ucontext (including mcontext), siginfo, aligned FP.
+def Plan_deliverFrame_layoutFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP saveFP : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (layout : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (saved : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setMask : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame sig code detail sender s action flags handler rest idx top floor base status size : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let fp := band (sat top (lit 0x200)) (lit 0xffffffffffffffc0);
+  let start := sat fp (lit 0x1b8);
+  let uc := plus start (lit 0x8);
+  let mc := plus start (lit 0x30);
+  let info := plus start (lit 0x138);
+  let save := fun (src dst : V) (k : R) => rd frame src (fun (v : V) => wr mc dst v k);
+  let selector := fun (src dst : V) (k : R) =>
+    rd frame src (fun (v : V) => w16 mc dst (band v (lit 0xffff)) k);
+  lt (lit 0x800000000000) top bad (lt start floor bad
+  (userOk start (lit 0x3b8) (lit 0x1) (fun (ok : V) => eq ok z bad
+  (zero start (lit 0x1b8) (fun (ignored : V) =>
+  wr start z rest (wr uc z (lit 0x6) (wr uc (lit 0x10) base
+  (w32 uc (lit 0x18) status (wr uc (lit 0x20) size (rd s z (fun (mask : V) =>
+    let done := saved frame sig s action flags handler idx start uc info fp mask status;
+    let child := fun (yes no : R) => eq sig (lit 0x11) yes no;
+    let sent := w32 info (lit 0x10) sender (w32 info (lit 0x14) (lit 0x3e8)
+      (child (w32 info (lit 0x18) detail done) done));
+    let err := rd frame (lit 0x80) (fun (v : V) => wr mc (lit 0x98) v done);
+    let fault := wr info (lit 0x10) detail (rd frame (lit 0x78) (fun (vec : V) =>
+      lt vec (lit 0x20) (wr mc (lit 0xa0) vec
+        (eq vec (lit 0xe) (wr mc (lit 0xb0) detail err) err)) done));
+    wr uc (lit 0x128) mask (wr mc (lit 0xa8) mask (wr mc (lit 0xb8) fp
+    (DeliverySlots V R lit save (save (lit 0x98) (lit 0x88)
+    (selector (lit 0x90) (lit 0x90) (selector (lit 0xa8) (lit 0x96)
+    (w32 info z sig (w32 info (lit 0x8) code
+      (eq code z sent (lt (lit 0x7fffffff) code sent (child sent fault))))))))))))))))))))))
+
+# FP instructions use only kernel scratch. Block the signal itself unless NODEFER.
+def Plan_deliverFrame_saved (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP saveFP : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (layout : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (saved : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setMask : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame sig s action flags handler idx start uc info fp mask status : V) : R :=
+  let z := lit 0x0;
+  let bytes := lit 0x200;
+  let block := setMask frame sig s action flags handler start uc info;
+  zero scratch bytes (fun (a : V) => saveFP scratch (fun (b : V) =>
+  clean scratch (fun (c : V) => copy fp scratch bytes (fun (d : V) =>
+  initFP scratch (fun (e : V) => loadFP scratch (fun (f : V) =>
+  rd action (lit 0x18) (fun (extra : V) =>
+    let merged := bor mask extra;
+    eq (band flags (lit 0x40000000)) z
+      (block (bor merged (shl (lit 0x1) idx)) status) (block merged status))))))))
+
+def Plan_deliverFrame_setMask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP saveFP : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (layout : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (saved : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (setMask : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame sig s action flags handler start uc info mask status : V) : R :=
+  let z := lit 0x0;
+  let high := lit 0x80000000;
+  let dispatch := wr frame (lit 0x88) handler (wr frame (lit 0xa0) start
+    (wr frame (lit 0x48) sig (wr frame (lit 0x50) info (wr frame (lit 0x58) uc
+    (wr frame (lit 0x70) z (rd frame (lit 0x98) (fun (v : V) =>
+      wr frame (lit 0x98) (bor (band v (lit 0x2008d5)) (lit 0x202)) (ret (lit 0x1)))))))));
+  let disarm := eq (band status high) z dispatch
+    (wr s (lit 0x10) z (wr s (lit 0x18) (lit 0x2) (wr s (lit 0x20) z dispatch)));
+  wr s z (band mask (lit 0xfffffffffffbfeff))
+    (eq (band flags high) z disarm (wr action z z disarm))
+
+# After RET the stack points at ucontext. Check IP and SP in [4 MiB, ceiling),
+# require matching selectors, and normalize disabled stacks without reading their bounds.
+def Plan_signalReturn (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (checkFp : V -> V -> V -> V -> V -> V -> R)
+    (restore : V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let low := lit 0x400000;
+  let ceiling := lit 0x800000000000;
+  rd frame (lit 0xa0) (fun (uc : V) => userOk uc (lit 0x130) z (fun (ok : V) =>
+    let mc := plus uc (lit 0x28);
+    let addressOk := fun (offset : V) (k : R) => rd mc offset (fun (v : V) =>
+      lt v low bad (lt v ceiling k bad));
+    let sameSel := fun (src live : V) (k : R) => r16 mc src (fun (v : V) =>
+      rd frame live (fun (sel : V) => eq v (band sel (lit 0xffff)) k bad));
+    let inspectFp := checkFp frame uc mc;
+    eq ok z bad (addressOk (lit 0x80) (addressOk (lit 0x78)
+    (sameSel (lit 0x90) (lit 0x90) (sameSel (lit 0x96) (lit 0xa8)
+    (r32 uc (lit 0x18) (fun (status : V) =>
+      let mode := band status (lit 0x7fffffff);
+      eq mode (lit 0x2) (inspectFp z (lit 0x2) z) (lt (lit 0x1) mode bad
+      (rd uc (lit 0x10) (fun (base : V) => rd uc (lit 0x20) (fun (size : V) =>
+        lt size (lit 0x800) bad (lt base low bad (lt (sat ceiling base) size bad
+          (inspectFp base (band status (lit 0x80000000)) size)))))))))))))))
+
+def Plan_signalReturn_checkFp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (checkFp : V -> V -> V -> V -> V -> V -> R)
+    (restore : V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame uc mc base status size : V) : R :=
+  let z := lit 0x0;
+  let commit := restore frame uc mc base status size scratch;
+  let bytes := lit 0x200;
+  rd mc (lit 0xb8) (fun (fp : V) => eq fp z (initFP scratch (fun (a : V) => commit))
+    (userOk fp bytes z (fun (ok : V) => eq ok z (ret z)
+      (copy scratch fp bytes (fun (b : V) => clean scratch (fun (c : V) => commit))))))
+
+# Only after successful validation: restore mask and stack, then registers,
+# force IF and fixed bit 1, and finally load the prepared FP image.
+def Plan_signalReturn_restore (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 rd : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 wr : V -> V -> V -> R -> R)
+    (clean initFP : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (loadFP : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (checkFp : V -> V -> V -> V -> V -> V -> R)
+    (restore : V -> V -> V -> V -> V -> V -> V -> R)
+    (state scratch : V)
+    (frame uc mc base status size fx : V) : R :=
+  let z := lit 0x0;
+  let move := fun (dst src : V) (k : R) => rd mc src (fun (v : V) => wr frame dst v k);
+  rd uc (lit 0x128) (fun (mask : V) =>
+  wr state z (band mask (lit 0xfffffffffffbfeff)) (wr state (lit 0x10) base
+  (wr state (lit 0x18) status (wr state (lit 0x20) size
+  (DeliverySlots V R lit move (rd mc (lit 0x88) (fun (flags : V) =>
+    wr frame (lit 0x98) (bor (band flags (lit 0x250dd5)) (lit 0x202))
+      (loadFP fx (fun (ignored : V) => ret (lit 0x1))))))))))
