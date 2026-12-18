@@ -200,7 +200,7 @@ private def locals (scope : Array Expr) : LocalContext × Array Expr := Id.run d
 -- constructor. In particular, never normalize an arithmetic function just
 -- to decide whether it computes. The native typecheck and subsequent
 -- specialization are still required for every output of this adapter.
-private def constructor? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) := do
+private def rawCtor? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) := do
   let mut x := e
   for _ in [:8] do
     x := x.consumeMData.headBeta
@@ -212,6 +212,61 @@ private def constructor? (env : Environment) (e : Expr) : Option (ConstructorVal
     let body ← delta? env head
     x := mkAppN body x.getAppArgs
   none
+
+-- Literal comparisons, constructor discriminators, and small bitwise
+-- terms in decision proofs. Never run an arbitrary closed program here.
+-- Bound both the syntax visited and all intermediates. These conversion
+-- suggestions must still survive reapplication in the original kernel.
+private def smallNat? (env : Environment) (e : Expr) (fuel : Nat := 6) : Option Nat := do
+  let fuel+1 := fuel | none
+  let x := e.consumeMData.headBeta
+  if let .lit (.natVal k) := x then
+    guard (k < 2^64)
+    return k
+  if x.isAppOfArity ``OfNat.ofNat 3 then
+    let .lit (.natVal k) := x.appFn!.appArg! | none
+    guard (k < 2^64 && x.appArg!.isAppOfArity ``instOfNatNat 1 && x.appArg!.appArg! == x.appFn!.appArg!)
+    return k
+  let .const name _ := x.getAppFn | none
+  if let .str family "ctorIdx" := name then
+    guard x.isApp
+    let (c, _) ← rawCtor? env x.appArg!
+    guard (c.induct == family)
+    return c.cidx
+  if x.isAppOfArity ``Nat.succ 1 then
+    let a ← smallNat? env x.appArg! fuel
+    guard (a+1 < 2^64)
+    return a+1
+  if x.getAppNumArgs == 6 then
+    let inst := x.getAppPrefix 4 |>.appArg!
+    for (op, cls, impl, normalized) in [(``HAdd.hAdd, ``instHAdd, ``instAddNat, ``Nat.add),
+        (``HMul.hMul, ``instHMul, ``instMulNat, ``Nat.mul), (``HSub.hSub, ``instHSub, ``instSubNat, ``Nat.sub)] do
+      if op == name && inst.isAppOfArity cls 2 && inst.appArg!.isConstOf impl then
+        return ← smallNat? env (mkApp2 (mkConst normalized) x.appFn!.appArg! x.appArg!) fuel
+    none
+  guard (x.getAppNumArgs == 2 && [``Nat.land, ``Nat.lor, ``Nat.xor, ``Nat.shiftRight, ``Nat.shiftLeft,
+    ``Nat.add, ``Nat.sub, ``Nat.mul].contains name)
+  let a ← smallNat? env x.appFn!.appArg! fuel
+  let b ← smallNat? env x.appArg! fuel
+  if name == ``Nat.land then return a &&& b
+  if name == ``Nat.lor then return a ||| b
+  if name == ``Nat.xor then return a ^^^ b
+  if name == ``Nat.shiftRight then return a >>> min b 64
+  if name == ``Nat.sub then return a - b
+  let k := if name == ``Nat.add then a+b else if name == ``Nat.mul then a*b else a <<< min b 64
+  guard (k < 2^64)
+  return k
+
+private def compareNat? (env : Environment) (e : Expr) : Option Expr := do
+  let x := e.consumeMData.headBeta
+  guard (x.isAppOfArity ``Nat.beq 2 || x.isAppOfArity ``Nat.ble 2)
+  let a ← smallNat? env x.appFn!.appArg!
+  let b ← smallNat? env x.appArg!
+  let result := if x.isAppOf ``Nat.beq then a == b else decide (a ≤ b)
+  return mkConst (if result then ``Bool.true else ``Bool.false)
+
+private def constructor? (env : Environment) (e : Expr) : Option (ConstructorVal × Array Expr) :=
+  rawCtor? env ((compareNat? env e).getD e)
 
 private def compute? (env : Environment) (e : Expr) : Option Expr := do
   let head := e.getAppFn
@@ -336,23 +391,31 @@ private def recordElim? (env : Environment) (scope : Array Expr) (h x : Expr) :
   let body := (ty.abstract xs).bindingBody!.liftLooseBVars 1 n
   return (impl, type, lams (body.instantiate1 ctor), token c.induct.toString)
 
--- In particular, never call whnf on an arbitrary small closed expression:
--- it can hide an unbounded computation or an entire executable image.
--- Permit a decision on two explicit natural literals with standard instances.
-private def literalDecision (e : Expr) : Bool := Id.run do
-  unless e.isAppOfArity ``Decidable.decide 2 do return false
-  let d := e.appArg!
-  unless d.isAppOfArity ``Nat.decLe 2 || d.isAppOfArity ``Nat.decLt 2 || d.isAppOfArity ``Nat.decEq 2 do
-    return false
-  for a in d.getAppArgs do
-    let mut x := a
-    if a.isAppOfArity ``OfNat.ofNat 3 then
-      unless a.appArg!.isAppOfArity ``instOfNatNat 1 do return false
-      x := a.appFn!.appArg!
-      unless a.appArg!.appArg! == x do return false
-    let .lit (.natVal k) := x | return false
-    if k > 65535 then return false
-  return true
+private def smallInt? (env : Environment) (e : Expr) : Option Int := do
+  let mut x := e.consumeMData
+  let neg := x.isAppOfArity ``Neg.neg 3 && x.appFn!.appArg!.isConstOf ``Int.instNegInt
+  if neg then x := x.appArg!.consumeMData
+  let n ← if x.isAppOfArity ``Int.ofNat 1 then smallNat? env x.appArg! else do
+    guard (x.isAppOfArity ``OfNat.ofNat 3 && x.appArg!.isAppOfArity ``instOfNat 1 &&
+      x.appArg!.appArg! == x.appFn!.appArg!)
+    smallNat? env x.appFn!.appArg!
+  return if neg then -Int.ofNat n else Int.ofNat n
+
+-- Reduce only a decision whose particular decider and operands are known,
+-- never an arbitrary closed expression, even if it has a tiny syntax tree.
+private def literalDecision? (env : Environment) (e : Expr) : Option Expr := do
+  guard (e.isAppOfArity ``Decidable.decide 2)
+  let d := e.appArg!.consumeMData
+  let .const name _ := d.getAppFn | none
+  guard (d.getAppNumArgs == 2)
+  let convert ← if [``Nat.decLe, ``Nat.decLt, ``Nat.decEq].contains name then
+      some (fun x => (smallNat? env x).map Int.ofNat)
+    else if [``Int.decLe, ``Int.decLt, ``Int.decEq].contains name then some (smallInt? env) else none
+  let a ← convert d.appFn!.appArg!
+  let b ← convert d.appArg!
+  let ok := if name == ``Nat.decLe || name == ``Int.decLe then decide (a ≤ b)
+            else if name == ``Nat.decLt || name == ``Int.decLt then decide (a < b) else a == b
+  return mkConst (if ok then ``Bool.true else ``Bool.false)
 
 -- Keep constants opaque unless conversion actually needs a definition. The
 -- translation is expressed as open syntax with one fresh variable per slot;
@@ -371,11 +434,10 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
     modify fun s => {s with ids := s.ids.insert arg i, args := s.args.push ⟨arg, domain, description⟩}
     return mkFVar (varId i)
   let head := e.getAppFn
+  if let some b := compareNat? env e then return ← visit #[] b
   if e.isApp && unfolds.contains head then
     if let some d := delta? env head then
-      if !e.hasLooseBVars && literalDecision e then
-        if let .ok x := Kernel.whnf env {} e then
-          if x.isConstOf ``Bool.true || x.isConstOf ``Bool.false then return ← visit #[] x
+      if let some x := literalDecision? env e then return ← visit #[] x
       if carriesMotive d then
         return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
       return ← visit scope (mkAppN d e.getAppArgs).headBeta
@@ -471,12 +533,15 @@ private def needed (env : Environment) (r : Root) : List Expr := Id.run do
     | .appTypeMismatch _ ctx app fn arg =>
       let ty := (Kernel.whnf env ctx fn).toOption.getD fn
       let ds := if ty.isForall then heads env ctx r.args ty.bindingDomain! arg else []
-      if !ds.isEmpty then ds else Id.run do
-        let .fvar ⟨.num `arg i⟩ := app.getAppFn | return []
-        let some dep := r.args[i]? | return []
-        let .const n _ := dep.arg | return []
-        let some (.thmInfo _) := env.find? n | return []
-        return [dep.arg]
+      if !ds.isEmpty then ds else
+        -- Either the outer lemma or its argument may require a data prefix.
+        -- dataPrefix stops before proof premises in both cases.
+        [app, app.appArg!].filterMap fun use => do
+          let .fvar ⟨.num `arg i⟩ := use.getAppFn | none
+          let dep ← r.args[i]?
+          let .const n _ := dep.arg | none
+          let some (.thmInfo _) := env.find? n | none
+          return dep.arg
     | .funExpected _ ctx (.app f _) =>
       let ty := (Kernel.check env ctx f).toOption.getD f
       heads env ctx r.args ty (mkSort 0)
@@ -512,7 +577,7 @@ private def encode (env : Environment) (t : TheoremVal) (i : Nat) : Except Strin
   let subst := fun (e : Expr) => e.instantiateLevelParams t.levelParams (names.map Level.param)
   let t := {t with type := subst t.type, value := subst t.value, levelParams := names}
   let mut unfolds : Choices := {}
-  for _ in [:16] do
+  for _ in [:40] do
     let (goal, st) ← translate env t.name unfolds #[] t.type {}
     let (proof, st) ← translate env t.name unfolds #[] t.value st
     let r : Root := ⟨t, st.args, goal, proof, ""⟩

@@ -209,7 +209,11 @@ PORT_CASES = ['FormLang.Hardware.TimingBoundary',
               'FormLang.Architecture.ServiceResidentAdvancePlan',
               'FormLang.Architecture.ServiceResidentBurstRun',
               'FormLang.Architecture.ServiceResidentRosterContinuity',
-              'FormLang.Architecture.ServiceResidentAdvanceWindow']
+              'FormLang.Architecture.ServiceResidentAdvanceWindow',
+              'FormLang.Architecture.ServiceResidentFulfillDelivery',
+              'FormLang.Architecture.ServiceResidentCharge',
+              'FormLang.Architecture.ServiceResidentInterruptIndex',
+              'FormLang.Architecture.ServiceResidentEnrollDelayed']
 
 
 def migration_tools(work, modules):
@@ -348,14 +352,23 @@ def migrate(work, env, modules):
         for name, job in jobs.items():
             if reason := job.result():
                 errors[name] = reason
-    good, failed = reference(work, env, [m for m in extracted if m not in errors], True)
-    errors.update(failed)
+    # Limit accumulation of resource charges within one reference process.
+    # Still enforce the same memory and per-specialization kernel budgets.
+    ready = [m for m in extracted if m not in errors]
+    good = {}
+    for start in range(0, len(ready), 16):
+        accepted, failed = reference(work, env, ready[start:start+16], True)
+        good.update(accepted)
+        errors.update(failed)
     if set(good) | set(errors) != set(modules) or any(n != extracted[m][0] for m, (n, _) in good.items()):
         raise ValueError('incomplete replay')
     return good, errors
 
 
 def migration_controls(work, env):
+    delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
+    if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
+        raise AssertionError('missing constructor discrimination case')
     name = PORT_CASES[0]
     directory = work/name
     raw = (directory/'packet').read_bytes()
@@ -522,16 +535,15 @@ def migrated(work):
 
 
 def hosted(work, modules):
-    importers = [p for p in sorted(SYSTEM.glob('*.form'))
-                 if re.search(rb'(?m)^[ \t]*import[ \t]+(?:Frame|Permissions|Samples|Deferred|Views|Virtual|WireTags|WireLaws|BurstLaw)[ \t]*(?:#.*)?\r?$',
-                              native.sibling(p, native.MAX_TEXT))]
-    if not importers:
-        raise ValueError('missing system Frame importers')
+    # Include every proof-bearing kernel root and its actual imports. Do not
+    # silently omit new layout and policy consumers as the kernel evolves.
+    terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy)[ \t]+')
+    kernel = [p for p in sorted(SYSTEM.glob('*.form')) if terms.search(native.sibling(p, native.MAX_TEXT))]
+    if not {'Frame', 'Charges', 'Pages', 'Pte', 'RunLaw'} <= {p.stem for p in kernel}:
+        raise ValueError('missing system proof roots')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
-             native.ROOT/'examples/conversion.form', SYSTEM/'Frame.form', SYSTEM/'Permissions.form',
-             SYSTEM/'Logic.form', SYSTEM/'Charges.form', SYSTEM/'Samples.form', SYSTEM/'Deferred.form',
-             SYSTEM/'Views.form', SYSTEM/'WireTags.form', native.ROOT/'scripts/LevelLaw.form',
-             LIBRARY/'XpsBounds.form', *importers, *migrated(work)]
+             native.ROOT/'examples/conversion.form', *kernel, native.ROOT/'scripts/LevelLaw.form',
+             LIBRARY/'XpsBounds.form', *migrated(work)]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]
     eq = modules['Equality'].terms
