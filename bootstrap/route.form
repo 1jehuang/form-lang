@@ -453,10 +453,10 @@ base = [16600] + 6
 [75] = 0
 goto halt
 # word Name x ... where a = x & Mask; b = a << 3; return b
-# A single-assignment expression, neither an arbitrary term nor a machine
-# line. No memory, calls, branches or implicit inputs. For at most 202
-# tokens retain spans, kind, and (for shifts) logical offset in separate
-# columns. The same rows below drive the two template walks.
+# No machine fragments, memory, branches or calls outside the earlier
+# word declarations. Columns of 400 cells hold span starts/ends, kind,
+# and either the offset (shift count) or the semicolon (step binder).
+# 6 inputs, 32 steps of up to 11 tokens and a result fit in 362 tokens.
 word_line:
 [75] = 746
 last = [14501]
@@ -477,6 +477,8 @@ if [16602] < 4131072 goto halt
 if [16602] > 4139264 goto halt
 if [16603] < 4139264 goto halt
 if [16603] > 4151552 goto halt
+if [16606] < 4151552 goto halt
+if [16606] > 4163837 goto halt
 n = 0
 p = p + 5
 word_skip:
@@ -486,7 +488,7 @@ if ch != 32 goto word_token
 p = p + 1
 goto word_skip
 word_token:
-if n >= 202 goto halt
+if n >= 362 goto halt
 start = p
 [2105000 + n] = p
 tag = ch
@@ -537,7 +539,7 @@ digit = digit + digit + i + ch - 48
 if digit > 63 goto halt
 p = p + 1
 word_number:
-[2105900 + n] = digit
+[2106200 + n] = digit
 goto word_boundary
 word_pair:
 p = p + 1
@@ -621,7 +623,7 @@ key = key + 1
 if key < p goto word_same
 if tag == 5 goto word_next
 if [i + 2] > 63 goto halt
-[2105900 + n] = [i + 2]
+[2106200 + n] = [i + 2]
 goto word_next
 word_differ:
 if tag == 5 goto word_mask
@@ -629,27 +631,27 @@ goto word_offset
 word_fresh:
 tag = 1
 word_next:
-[2105300 + n] = p
-[2105600 + n] = tag
+[2105400 + n] = p
+[2105800 + n] = tag
 n = n + 1
 goto word_skip
 # One to six arguments, up to 32 single-assignment steps. Live names
-# in [2106200,2106239) are token indices. Bind only after both reads.
+# in [2106600,2106639) are token indices. Bind only after all reads.
 word_header:
 if n < 5 goto halt
-if [2105600] != 1 goto halt
+if [2105800] != 1 goto halt
 base = [2105000]
-if [2105300] < base + 3 goto word_parameters
+if [2105400] < base + 3 goto word_parameters
 if [base] != 102 goto word_parameters
 if [base + 1] != 107 goto word_parameters
 if [base + 2] == 95 goto halt
 word_parameters:
-[2106200] = 0
+[2106600] = 0
 depth = 1
 row = 1
 word_parameter:
 if row >= n goto halt
-if [2105600 + row] == 6 goto word_body
+if [2105800 + row] == 6 goto word_body
 if row > 6 goto halt
 mode = 1
 goto word_declare
@@ -661,48 +663,94 @@ word_step:
 if row + 2 == n goto word_result
 if row + 8 > n goto halt
 if depth >= groups + 32 goto halt
-if [2105601 + row] != 61 goto halt
-if [2105605 + row] != 59 goto halt
+if [2105801 + row] != 61 goto halt
+if [2105803 + row] == 1 goto word_call
+if [2105805 + row] != 59 goto halt
+[2106200 + row] = row + 5
 mode = 2
 key = row + 2
 goto word_use
 word_second:
 key = row + 4
 mode = 3
-tag = [2105603 + row]
+tag = [2105803 + row]
 if tag == 38 goto word_use
 if tag == 94 goto word_use
 if tag == 124 goto word_use
 if tag == 60 goto word_count_operand
 if tag != 62 goto halt
 word_count_operand:
-if [2105600 + key] == 3 goto word_let
-if [2105600 + key] != 4 goto halt
+if [2105800 + key] == 3 goto word_let
+if [2105800 + key] != 4 goto halt
 word_let:
 mode = 4
 goto word_declare
+# 'call' is contextual. Locals named call still work as ordinary operands.
+# Require an unshadowed earlier word, not a proc, def or policy procedure.
+word_call:
+base = [2105002 + row]
+if [2105402 + row] != base + 4 goto halt
+if [base] != 99 goto halt
+if [base + 1] != 97 goto halt
+if [base + 2] != 108 goto halt
+if [base + 3] != 108 goto halt
+key = row + 3
+mode = 6
+i = 0
+goto word_scope
+word_lookup:
+i = [16606]
+word_previous:
+if i < 4151555 goto halt
+i = i - 3
+base = [i]
+stop = [i + 1]
+if base < 17825792 goto halt
+if base >= stop goto halt
+if stop >= [14500] goto halt
+start = [2105003 + row]
+if [2105403 + row] - start != stop - base goto word_previous
+word_callee:
+if [base] != [start] goto word_previous
+base = base + 1
+start = start + 1
+if base < stop goto word_callee
+ch = [i + 2]
+if ch < 1 goto halt
+if ch > 6 goto halt
+key = row + 4
+stop = key + ch
+if stop + 3 > n goto halt
+if [2105800 + stop] != 59 goto halt
+[2106200 + row] = stop
+mode = 7
+goto word_use
+word_arg_done:
+key = key + 1
+if key < [2106200 + row] goto word_use
+goto word_let
 word_result:
-if [2105600 + row] != 7 goto halt
+if [2105800 + row] != 7 goto halt
 key = row + 1
 mode = 5
 word_use:
-tag = [2105600 + key]
+tag = [2105800 + key]
 if tag == 2 goto word_used
 if tag == 5 goto word_used
 if tag != 1 goto halt
 i = 1
 goto word_scope
 word_declare:
-if [2105600 + row] != 1 goto halt
+if [2105800 + row] != 1 goto halt
 key = row
 i = 0
 word_scope:
 if i == depth goto word_unbound
-ch = [2106200 + i]
+ch = [2106600 + i]
 start = [2105000 + key]
-stop = [2105300 + key]
+stop = [2105400 + key]
 base = [2105000 + ch]
-if [2105300 + ch] - base != stop - start goto word_older
+if [2105400 + ch] - base != stop - start goto word_older
 word_match:
 if [base] != [start] goto word_older
 base = base + 1
@@ -710,7 +758,9 @@ start = start + 1
 if start < stop goto word_match
 if mode == 1 goto halt
 if mode == 4 goto halt
+if mode == 6 goto halt
 word_used:
+if mode == 7 goto word_arg_done
 if mode == 2 goto word_second
 if mode == 3 goto word_let
 goto word_emit
@@ -718,16 +768,17 @@ word_older:
 i = i + 1
 goto word_scope
 word_unbound:
+if mode == 6 goto word_lookup
 if mode == 1 goto word_bind
 if mode != 4 goto halt
 word_bind:
-[2106200 + depth] = row
+[2106600 + depth] = row
 depth = depth + 1
 if mode == 4 goto word_advance
 row = row + 1
 goto word_parameter
 word_advance:
-row = row + 6
+row = [2106200 + row] + 1
 goto word_step
 # Emit an ordinary definition with typed, opaque intermediate bindings,
 # then the same operand spans as a plain system procedure. No user text
@@ -779,7 +830,7 @@ goto word_ty
 word_span:
 if key >= n goto halt
 start = [2105000 + key]
-stop = [2105300 + key]
+stop = [2105400 + key]
 if start < [14500] goto halt
 if start >= stop goto halt
 if stop > last goto halt
@@ -789,16 +840,26 @@ if out >= limit goto halt
 out = out + 1
 start = start + 1
 if start < stop goto word_copy
-if [p - 1] != 42 goto word_scan
+if id == 0 goto word_more_args
+if [p - 1] == 42 goto word_more_params
+if id != 833 goto word_scan
+if [p - 1] != 36 goto word_scan
+word_more_args:
+key = key + 1
+if key < [2106200 + row] goto word_space
+if id == 0 goto word_done
+goto word_scan
+word_more_params:
 key = key + 1
 if key >= groups goto word_scan
+word_space:
 if out >= limit goto halt
 [out] = 32
 out = out + 1
 goto word_span
 word_shift:
-[16604] = [2105904 + row]
-[16605] = [2105603 + row]
+[16604] = [2106204 + row]
+[16605] = [2105803 + row]
 [14502] = out
 [9999] = 58
 if [75] != 0 goto halt
@@ -809,6 +870,7 @@ if out >= limit goto halt
 goto word_scan
 word_done:
 if out >= limit goto halt
+if id == 0 goto word_op_done
 if id == 835 goto word_op_done
 if id >= 831 goto word_machine
 if id == 830 goto word_proc
@@ -817,7 +879,7 @@ if id == 829 goto word_operation
 word_op_done:
 [out] = 59
 out = out + 1
-row = row + 6
+row = [2106200 + row] + 1
 goto word_binding
 word_head:
 row = groups + 1
@@ -833,7 +895,8 @@ goto word_template
 word_operation:
 [out] = 32
 out = out + 1
-tag = [2105603 + row]
+tag = [2105803 + row]
+if tag == 1 goto word_apply
 id = 821
 if tag == 38 goto word_template
 id = 822
@@ -842,6 +905,12 @@ id = 823
 if tag == 94 goto word_template
 id = 835
 goto word_template
+# A term application contains the same callee and arguments but no
+# system call keyword. Zero selects this span walk, not a host template.
+word_apply:
+id = 0
+key = row + 3
+goto word_span
 word_proc:
 [14502] = out
 out = [16600]
@@ -854,7 +923,7 @@ word_machine:
 out = out + 1
 if id == 834 goto word_commit
 if id == 831 goto word_locals
-row = row + 6
+row = [2106200 + row] + 1
 if row < n - 2 goto word_template
 if id == 833 goto word_exit
 row = groups + 1
@@ -869,6 +938,12 @@ row = n - 1
 id = 834
 goto word_template
 word_commit:
+# Source spans stay live through expansion of the whole import closure.
+i = [16606]
+[i] = [2105000]
+[i + 1] = [2105400]
+[i + 2] = groups - 1
+[16606] = i + 3
 [16600] = out
 [75] = 0
 goto halt

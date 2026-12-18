@@ -79,3 +79,39 @@ theorem pgNoPastFill (p : W64) (h : WSame (wAnd pgMarker (pgBus p)) Pte_user_mas
     (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop) (wLo Prop) (wLo Prop)
     (wPickLo Prop) (wPickLo Prop) (wPickHi Prop) (wPickLo Prop) (wPickLo Prop) (wPickLo Prop)
     (Q -> Q) Q (fun (a : Prop) => a) (fun (q : Q) => q)
+
+# File and borrowing tags belong to the final entry, not its frame.
+# New file data is private unless the read-only view path was selected.
+word pgFileEntry phys perms where
+  plain = call pgEntry phys perms;
+  tagged = Pte_file_mask | plain;
+  return tagged
+word pgViewEntry phys perms where
+  owned = call pgFileEntry phys perms;
+  view = Pte_borrow_mask | owned;
+  return view
+# Detached and reprotected pages retain file provenance, not borrowing.
+word pgPublish phys perms prior where
+  plain = call pgEntry phys perms;
+  filetag = Pte_file_mask & prior;
+  tagged = filetag | plain;
+  return tagged
+
+# Pin the whole physical field and both ownership flags together. Include
+# the past-EOF bit so a framed page cannot silently acquire that marker.
+# A frame and a three-bit key are explicit preconditions on pgEntry.
+def pgMetadata : W64 := wOr Pte_frame_mask (wOr Pte_borrow_mask pgFileOrPast)
+theorem pgOwnedFields (x p : W64) :
+  WSame (wAnd pgMetadata (pgFileEntry (wAnd Pte_frame_mask x) (wAnd 0x7 p)))
+        (wOr Pte_file_mask (wAnd Pte_frame_mask x)) := by rfl
+theorem pgViewFields (x p : W64) :
+  WSame (wAnd pgMetadata (pgViewEntry (wAnd Pte_frame_mask x) (wAnd 0x7 p)))
+        (wOr Pte_borrow_mask (wOr Pte_file_mask (wAnd Pte_frame_mask x))) := by rfl
+theorem pgPublishedFields (x p old : W64) :
+  WSame (wAnd pgMetadata (pgPublish (wAnd Pte_frame_mask x) (wAnd 0x7 p) old))
+        (wOr (wAnd Pte_file_mask old) (wAnd Pte_frame_mask x)) := by rfl
+
+# Replacing the frame of a borrowed page gives exactly the private file
+# entry, not a borrowed entry, at every one of the 64 observable slots.
+theorem pgDetachView (before old after new : W64) :
+  WSame (pgPublish after new (pgViewEntry before old)) (pgFileEntry after new) := by rfl

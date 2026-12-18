@@ -234,7 +234,7 @@ end
 # marker cannot be mistaken for either a hole or a demand-zero reservation.
 proc vmView start length perms replace src count
 local base size room limit ok phys bits n va slot bound i pool prior flag frame
-local share borrowed marker readyFrames pending
+local share marker readyFrames pending
 if count > length goto bad
 if replace > 1 goto bad
 ok = start | length
@@ -251,7 +251,6 @@ if room > size goto bad
 room = size - room
 if count > room goto bad
 share = 0
-borrowed = 0
 if count < 4096 goto checkTables
 ok = src & 4095
 if ok != 0 goto checkTables
@@ -267,10 +266,6 @@ if room > size goto checkTables
 room = size - room
 if count > room goto checkTables
 share = count & 0xfffffffffffff000
-phys = src - pgBase
-borrowed = call pgEntry phys perms
-borrowed = borrowed | Pte_file_mask
-borrowed = borrowed | Pte_borrow_mask
 checkTables:
 va = start
 # Only empty tables can be linked until the entire range is validated.
@@ -315,6 +310,8 @@ readyFrames = frame
 n = n - 1
 goto reserve
 ready:
+# Only the prefix is borrowed. Advance an address, never a tagged entry.
+phys = src - pgBase
 src = src + share
 share = start + share
 marker = call pgBus perms
@@ -350,12 +347,11 @@ call kCopy frame src n
 pending = pending - n
 src = src + n
 phys = frame - pgBase
-bits = call pgEntry phys perms
-bits = bits | Pte_file_mask
+bits = call pgFileEntry phys perms
 goto publish
 view:
-bits = borrowed
-borrowed = borrowed + 4096
+bits = call pgViewEntry phys perms
+phys = phys + 4096
 publish:
 store64 slot bits
 slot = slot + 8
@@ -510,9 +506,7 @@ tmp = bits & Pte_borrow_mask
 if tmp == 0 goto publish
 tmp = perms & 2
 if tmp != 0 goto detach
-bits = call pgEntry phys perms
-bits = bits | Pte_file_mask
-bits = bits | Pte_borrow_mask
+bits = call pgViewEntry phys perms
 store64 slot bits
 goto advance
 detach:
@@ -528,9 +522,7 @@ pool = load64 frame
 store64 frame 0
 phys = frame - pgBase
 publish:
-tmp = bits & Pte_file_mask
-bits = call pgEntry phys merged
-bits = bits | tmp
+bits = call pgPublish phys merged bits
 store64 slot bits
 goto advance
 protectMarker:
