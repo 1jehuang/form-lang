@@ -704,7 +704,73 @@ def level_controls(work):
     print(f'PASS: {len(good)} raw universe conversions and {len(bad)} rejections on RV64 and Lean')
 
 
+def route_abi():
+    # Read only the frozen BSS initializer, not the later success-message stores.
+    probe = (SYSTEM/'RouteProbe.form').read_text()
+    _, start, body = probe.partition('\np = addr expected\n')
+    body, end, _ = body.partition('\n\nn = 0\nscan:\n')
+    if not start or not end or '\nspace expected 512\n' not in probe:
+        raise ValueError('unexpected RouteProbe initializer')
+    tags, routes = [], {}
+    for line in body.splitlines():
+        tag = re.fullmatch(r'if (Gate_[A-Za-z0-9_]+) != ([0-9]+) goto fail', line)
+        if tag and int(tag[2]) == len(tags) and tag[1] not in tags:
+            tags.append(tag[1])
+            continue
+        store = re.fullmatch(r'store8 p ([0-9]+) ([0-9]+)', line)
+        if store and 0 < int(store[1]) == len(tags)-1:
+            key = int(store[2])
+            if key < 512 and key not in routes:
+                routes[key] = tags[-1]
+                continue
+        raise ValueError(f'unexpected RouteProbe assertion: {line!r}')
+    if (len(tags) != 35 or tags[0] != 'Gate_Miss' or len(routes) != 151
+            or set(routes.values()) != set(tags[1:])):
+        raise ValueError('frozen routing ABI changed')
+    return routes
+
+
+def routing_parity(work):
+    routes = route_abi()
+    root = work/'Routes.form'
+    root.write_bytes(native.sibling(SYSTEM/'Routes.form', native.MAX_TEXT))
+    _, verdict, imports = emitted(root, work/'routes.bin')
+    proofs = int(verdict.split()[-1])
+    cases = []
+    for start in range(0, 512, 128):
+        lines, names = ['import Routes'], imports.copy()
+        for key in range(start, start+128):
+            ref = f'Gate_K{key}'
+            if key not in routes:
+                # Unlisted keys have no generated constant. Pack low bit first.
+                ref = f'Hole{key}'
+                bits = ' '.join('Gate_Hi' if key & (1 << i) else 'Gate_Lo' for i in range(9))
+                lines.append(f'def {ref} : Gate_Key := Gate_Pack {bits}')
+                names.append(ref)
+            tag = routes.get(key, 'Gate_Miss')
+            lines.append(f'theorem key{key} : Gate_At {ref} {key} {tag} := Gate_Here {ref}')
+            names.append(f'key{key}')
+        path = work/f'Part{start//128}.form'
+        path.write_text('\n'.join(lines)+'\n')
+        case = emitted(path, path.with_suffix('.bin'))
+        if case[1:] != (f'ok {len(names)} {proofs+128}', names):
+            raise AssertionError(f'{path}: unexpected routing proof inventory')
+        cases.append(case)
+    check(work, cases, 0)
+    bad = work/'WrongTag.form'
+    bad.write_text((work/'Part0.form').read_text().replace('39 Gate_pid :=', '39 Gate_tid :='))
+    try:
+        emitted(bad, work/'wrong.bin')
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1 or exc.stderr != b'declaration key39 failed type checking\n':
+            raise
+    else:
+        raise AssertionError('accepted changed routing tag for key39')
+    print('PASS: Lean replay of 512 routing numerals and tags, wrong tag rejected by Form')
+
+
 def test(work):
+    routing_parity(work)
     level_controls(work)
     modules = inventory()
     hosted(work, modules)
