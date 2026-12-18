@@ -167,8 +167,8 @@ Use positive decimal widths without leading zeros, totaling at most 64 bits.
 Reserve `size` and keep generated names distinct: `mode` and `mode_mask`
 cannot both be fields. The checked numeral terms double as system constants:
 `Entry_mode` is the starting bit (1), `Entry_mode_width` is the bit count
-(3), and `Entry_size` is the total (64). Each field also gets a **system-only**
-64-bit mask. Try `./form --assembly Read.form Read.s` with this sibling:
+(3), and `Entry_size` is the total (64). Each field also gets a 64-bit mask under
+one name for both proofs and system code, here `Entry_mode_mask`. Try `./form --assembly Read.form Read.s` with this sibling:
 
 ```text
 import Entry
@@ -185,6 +185,59 @@ number in 0–7. Load the containing word using a byte `layout` first if
 needed. Bit positions carry no load/store width check. A proof about the
 reflected intervals can establish disjointness, but does not itself verify
 mask emission, the procedure, or a device's interpretation of those bits.
+
+### Checking a mask and using it in code
+
+Before `system`, write one top-level declaration per line: `mask Name 0x...`
+or `mask Name Left op Right`, with `&` (AND), `|` (OR) or `^` (XOR).
+Each operand must be a 64-bit hex literal, an earlier `bitlayout` field's
+`_mask`, or an earlier `mask`. Decimal literals, ordinary `const` and `def`
+names are not operands. Name intermediate results rather than chaining.
+
+For example, `Pte.form` puts present, write and user at bits 0, 1 and 2.
+To reproduce the combination from `scripts/kernel/PageMasks.form`, save
+this as `Proof.form` beside `Words.form` and `Pte.form` in `scripts/kernel`
+and run `./form --check scripts/kernel/Proof.form` from the repository root:
+
+```text
+import Words
+import Pte
+mask pgUserRead Pte_present_mask | Pte_user_mask
+mask pgUserWrite pgUserRead | Pte_write_mask
+theorem small : WSame pgUserWrite 0x7 := wSelf 0x7
+```
+
+Use the same name in a sibling `Read.form`. Run
+`./form --assembly scripts/kernel/Read.form Read.s` to inspect the result:
+
+```text
+import Proof
+system
+proc permissions word
+local x
+x = word & pgUserWrite
+return x
+end
+```
+
+`Words.form` calls the logical word type `W64`. A logical hex literal is a
+closed function taking a type `X`, six selectors `b5` through `b0` of type
+`X -> X -> X`, then `t` and `f` of type `X` for set and clear bits.
+Read the **index** most significant bit first: `b5` selects the lower or
+upper 32 bits, then `b4` selects a half of that range, down to `b0`.
+Choose `wLo X` (first argument) for an index digit of zero and `wHi X`
+(second) for one. Six lows read bit 0 and six highs read bit 63.
+
+A uniform range collapses to `t` or `f`, even for the whole word. Thus
+`0x1` has body `b5 (b4 (b3 (b2 (b1 (b0 t f) f) f) f) f) f`.
+`WSame x y` compares the trees rebuilt by `wPack` from all 64 choices of
+six actual low/high selectors. It does not require agreement on arbitrary
+functions passed as selectors: a function need not return either argument.
+`wSelf x` proves `WSame x x`. In `small`, the packed trees match by
+reduction, so reflexivity suffices. This uses no new kernel rules or axioms
+and does not verify the backend, emitted instructions or CPU behavior.
+
+### System-only constants
 
 After `system`, combine two masks with `const NAME A | B` (OR), `A & B`
 (AND) or `A ^ B` (XOR). Each operand must be an unsigned 64-bit decimal or
