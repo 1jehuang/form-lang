@@ -1,0 +1,63 @@
+import Views
+
+# One slot, either fork branch. Indices: rights, arbitrary cell, mapped,
+# beyond EOF, owns frame, BUS on sanctioned access, pending zero fill.
+# Assume atomic transitions, faithful fork, correct classification and
+# zeroing before publication. No stores in this model. FillRead covers
+# sanctioned rights (also necessary for FillWrite and FillExec). No CPU,
+# implementation refinement, allocator freshness or signal delivery claim.
+inductive TailLife : PageAllowed_Key -> PageAllowed_Key -> SlotFlag -> SlotFlag -> SlotFlag -> SlotFlag -> SlotFlag -> Prop where
+  | empty (v : PageAllowed_Key) : TailLife 0 v False False False False False
+  | map (n v : PageAllowed_Key) (ok : PageAllowed n) (p : TailLife 0 v False False False False False) : TailLife n v True True False True False
+  | protect (n v m : PageAllowed_Key) (e o b z : SlotFlag) (ok : PageAllowed m) (p : TailLife n v True e o b z) : TailLife m v True e o b z
+  | fork (n v : PageAllowed_Key) (l e o b z : SlotFlag) (p : TailLife n v l e o b z) : TailLife n v l e o b z
+  | rejectDiscard (n v : PageAllowed_Key) (o b z : SlotFlag) (p : TailLife n v True True o b z) : TailLife n v True True o b z
+  | access (n v : PageAllowed_Key) (o b z : SlotFlag) (r : FillRead n) (p : TailLife n v True True o b z) : TailLife n v True True o b z
+  | unmap (n v x : PageAllowed_Key) (e o b z : SlotFlag) (p : TailLife n v True e o b z) : TailLife 0 x False False False False False
+  | fixed (n v m x : PageAllowed_Key) (l e o b z : SlotFlag) (ok : PageAllowed m) (p : TailLife n v l e o b z) : TailLife m x True False False False True
+  | fill (n v : PageAllowed_Key) (e o b : SlotFlag) (r : FillRead n) (p : TailLife n v True e o b True) : TailLife n 0 True e True b False
+
+structure TailFacts (v : PageAllowed_Key) (e o b z : SlotFlag) : Prop where
+  bus : e -> b; file : b -> e; bare : e -> Not o; exclusive : z -> Not e; pending : z -> Not o; fresh : o -> CellZero v
+structure TailGood (n v : PageAllowed_Key) (l e o b z : SlotFlag) : Prop where
+  allowed : PageAllowed n; facts : TailFacts v e o b z
+
+theorem TailVacant (v : PageAllowed_Key) (z : SlotFlag) : TailFacts v False False False z :=
+  TailFacts_mk v False False False z (fun (f : False) => f) (fun (f : False) => f)
+    (fun (f g : False) => f) (fun (t : z) (f : False) => f) (fun (t : z) (f : False) => f) (False_elim (CellZero v))
+
+theorem TailInvariant (i j : PageAllowed_Key) (a c d f g : SlotFlag) (h : TailLife i j a c d f g) : TailGood i j a c d f g :=
+  h TailGood
+    (fun (v : PageAllowed_Key) => TailGood_mk 0 v False False False False False PageAllowed_0 (TailVacant v False))
+    (fun (n v : PageAllowed_Key) (ok : PageAllowed n) (ih : TailGood 0 v False False False False False) =>
+      TailGood_mk n v True True False True False ok (TailFacts_mk v True False True False
+        (fun (t : True) => t) (fun (t : True) => t) (fun (t : True) (k : False) => k)
+        (fun (k : False) (t : True) => k) (fun (k q : False) => k) (False_elim (CellZero v))))
+    (fun (n v m : PageAllowed_Key) (e o b z : SlotFlag) (ok : PageAllowed m) (ih : TailGood n v True e o b z) =>
+      TailGood_mk m v True e o b z ok (TailGood_facts n v True e o b z ih))
+    (fun (n v : PageAllowed_Key) (l e o b z : SlotFlag) (ih : TailGood n v l e o b z) => ih)
+    (fun (n v : PageAllowed_Key) (o b z : SlotFlag) (ih : TailGood n v True True o b z) => ih)
+    (fun (n v : PageAllowed_Key) (o b z : SlotFlag) (r : FillRead n) (ih : TailGood n v True True o b z) => ih)
+    (fun (n v x : PageAllowed_Key) (e o b z : SlotFlag) (ih : TailGood n v True e o b z) =>
+      TailGood_mk 0 x False False False False False PageAllowed_0 (TailVacant x False))
+    (fun (n v m x : PageAllowed_Key) (l e o b z : SlotFlag) (ok : PageAllowed m) (ih : TailGood n v l e o b z) =>
+      TailGood_mk m x True False False False True ok (TailVacant x True))
+    (fun (n v : PageAllowed_Key) (e o b : SlotFlag) (r : FillRead n) (ih : TailGood n v True e o b True) =>
+      (fun (q : TailFacts v e o b True) => TailGood_mk n 0 True e True b False (FillReadAllowed n r)
+        (TailFacts_mk 0 e True b False (TailFacts_bus v e o b True q) (TailFacts_file v e o b True q)
+          (fun (k : e) (t : True) => TailFacts_exclusive v e o b True q True_intro k)
+          (fun (k : False) (t : e) => k) (fun (k : False) (t : True) => k)
+          (fun (t : True) (P : PageAllowed_Key -> Prop) (u : P 0) => u))) (TailGood_facts n v True e o b True ih))
+
+theorem TailTrace : TailLife 3 5 True True False True False :=
+  TailLife_access 3 5 False True False FillRead_3
+    (TailLife_rejectDiscard 3 5 False True False
+      (TailLife_protect 0 5 3 True False True False PageAllowed_3
+        (TailLife_fork 0 5 True True False True False
+          (TailLife_protect 1 5 0 True False True False PageAllowed_0
+            (TailLife_map 1 5 PageAllowed_1 (TailLife_empty 5))))))
+theorem TailReplaced : TailLife 1 0 True False True False False :=
+  TailLife_fill 1 4 False False False FillRead_1
+    (TailLife_fixed 3 5 1 4 True True False True False PageAllowed_1 TailTrace)
+theorem TailReleased : TailLife 0 2 False False False False False :=
+  TailLife_unmap 1 0 2 False True False False TailReplaced
