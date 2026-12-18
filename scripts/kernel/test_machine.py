@@ -435,10 +435,10 @@ class FormKernel(unittest.TestCase):
     artifacts = machine.ROOT / '.lake/serverless'
     banner = b'Form Kernel: x86_64\n'
 
-    def execute(self, *args):
+    def execute(self, *args, timeout=45):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as cwd:
             return subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=45)
+                                  capture_output=True, timeout=timeout)
 
     def guest(self, *args, memory=128, output=b'', status=0):
         result = self.execute(self.artifacts / 'form-kernel', self.backend, '--report', '--memory',
@@ -516,10 +516,13 @@ class FormKernel(unittest.TestCase):
                 self.assertTrue(frame.read_bytes() == expected, 'host Pages frame clobbered')
                 script += f'if /form --proof-frame /src/{bad.name} frame >&2; then exit 1; fi\n'
             script += '/usr/bin/cat frame\n'
+            # Four checks and a 6 MB v2 frame can exceed the nominal 30 s
+            # guest allowance on TCG. Keep the launcher's 60 s wall limit.
             result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
+                                  '--ticks', '6000',
                                   '--file', '/form', compiler, '--tree', '/src', src,
                                   '--elf', '/usr/bin/cat', '/usr/bin/cat', '--elf', '/bin/sh', '/bin/sh',
-                                  '--', '/bin/sh', '-ec', script)
+                                  '--', '/bin/sh', '-ec', script, timeout=70)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
             for _, name, _, _ in mutations:
                 self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
