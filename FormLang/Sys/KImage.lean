@@ -1,5 +1,5 @@
 import FormLang.Sys.KCapstone2
-import FormLang.Stage2.Bootstrap
+import FormLang.Stage2.Pipeline
 
 /-! Carry the translating kernel from instruction-list semantics to actual
 fetch/decode of the self-hosted Form word image. Code memory is immutable and

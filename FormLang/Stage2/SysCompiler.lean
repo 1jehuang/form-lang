@@ -1,3 +1,4 @@
+import FormLang.Stage2.Pipeline
 import FormLang.Stage2.SysValidate
 
 /-! The production compiler is generated from Sys source, including a native
@@ -15,9 +16,6 @@ def recordEnd : Sys.Sys Unit :=
 def failure : Sys.Sys Unit :=
   thenBlock (Sys.setImm (Sys.arg 5) (OUT - 1))
     (thenBlock (Sys.setImm (Sys.arg 9) 0) (Sys.store (Sys.arg 5) (Sys.arg 9)))
-
-def failureStmt : Stmt :=
-  .seq (.basic (.li 5 (OUT - 1))) (.seq (.basic (.li 9 0)) (.basic (.st 5 9)))
 
 def compiler : Sys.Sys Unit :=
   thenBlock SysValidate.checkedFrontend
