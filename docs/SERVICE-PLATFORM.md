@@ -65,8 +65,9 @@ medians and refusal thresholds. The report suppresses an observation if its
 source is missing or changed. Review drift before changing any pin.
 
 To test the [single-boot boundary](../scripts/check-standalone-boundary.py)
-without QEMU, use Linux x86-64, Bash, pinned Lean, GNU binutils, Python 3
-with SQLite, procfs, sealable memfds and private scratch space:
+without QEMU, use Linux x86-64, Bash, pinned `./form` and Lean, GNU binutils
+and coreutils, Python 3.11+ with SQLite, procfs, sealable memfds and private
+scratch space:
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
@@ -77,7 +78,9 @@ scripts/check-standalone-boundary.py
 scripts/check-standalone-boundary.py .lake/serverless/paired.elf
 ```
 
-The default temporarily links the guest. Both modes check the original
+The default [rebuilds and links the nine Form objects](../scripts/serverless/objects.py)
+in a temporary directory, checking the emitted ISA contracts and full object
+references. Both modes check the original
 SHA-256 and linked landmarks, then use disposable accounts and real admission
 for two requests and two rejected replays. Expect two checked launch requests
 and answers 42 and 43. **Zero boots**: the interceptor supplies synthetic

@@ -34,7 +34,8 @@ symbolic and embedded witnesses only. That proof gate does not boot a VM.
 
 Specify initialization, enabled actions, allowed steps and cost, safety and
 its inductive proofs in `Architecture.Spec`. Supply a projection and construct
-[`Certified`](../FormLang/Architecture.lean) for the **exact** Sys generator.
+[`Certified`](../FormLang/Architecture/Core.lean) for the **exact** family of
+statement witnesses (`A → Stmt`), not a generator or a second executable.
 `Implements.total` gives a completed Form ISA run from every safe enabled
 input. `refines` covers every such completion. `trace` composes enabled calls
 from initialization. `Example.rejected` rules out a same-cost wrong increment.
@@ -42,13 +43,14 @@ from initialization. `Example.rejected` rules out a same-cost wrong increment.
 Neither example registers a binary entry.
 
 For the pair, update [PairedProcedures](../FormLang/Architecture/PairedProcedures.lean)
-including `requires`, `ensures`, ABI, emitter and expected bytes. Keep roles
+including its [leaf contract](../FormLang/Architecture/KernelLeaf.lean),
+`requires`, `ensures`, ABI and expected bytes. Keep roles
 exhaustive and offsets distinct. `PairedImage.accept` checks `KBootPages.accept`,
 `BootPair.check`, generated blocks and explicit assembly/data slices.
 `PairedImage.registered` proves each role's source contract and exact linked
 bytes. It does **not** prove every call reaches them with the right state.
 
-| Generated symbol | File offset, not VA | Generator and contract |
+| Form symbol | File offset, not VA | Statement witness and contract |
 |---|---|---|
 | `form_dispatch` | `0x1640` | `BootDispatch.dispatch`: separated current and peer slots, ordered writes, exact price |
 | `form_invoke` | `0x19050` | `KGuest.guest`: byte input, guest result and memory frame, custom two-register result tail |
@@ -57,14 +59,21 @@ bytes. It does **not** prove every call reaches them with the right state.
 | `kadmission_{0,1}_0_finish` | `0x18000`, `0x18620` | Same family, finish |
 | `kadmission_{0,1}_0_reserve` | `0x18310`, `0x18930` | Same family, reserve including stale epoch checks |
 
-The emitters are `scripts/formboot/Dispatch.lean`, `scripts/serverless/emit.lean`
-and `scripts/kadmission/emit.lean`. Only slot bit zero is linked for accounts,
-with the arena in argument three. `scripts/kpages/inventory.py` checks global
-and weak symbols, sizes, file offsets and RX mappings against Lean plus fixed
+The [paired build](../scripts/serverless/objects.py) links boot assembly with
+nine objects produced by `./form` from [three shared leaves](../scripts/kernel/objects.py)
+and [one accounting template](../scripts/kadmission/transition.form.in).
+Only slot zero is linked for each tenant, with the arena in argument three.
+`Dispatch.lean` and the two `emit.lean` drivers supply full ELF references,
+never fallback objects. Separately, the [ISA check](../scripts/kernel_artifacts.py)
+requires all 519 emitted rows to implement the nine statement witnesses.
+Neither test alone verifies the linker or the x86 calling context.
+
+`scripts/kpages/inventory.py` checks global and weak symbols, sizes, file
+offsets and RX mappings against Lean plus fixed
 `_start`, `stackA/B` and `dataA/B`. It rejects added, removed and renamed
 exports using GNU tools. Inspect local assembly too: boot, long-mode entry,
 trap stubs, interrupt/resume, `start_service`, `end_service`, `user_entry`,
-`bad_input` and `trace` are not Sys registrations. Console targets such as
+`bad_input` and `trace` are not registered Form leaves. Console targets such as
 `putc`, `done`, `failed` and `finish` can have data symbols.
 
 `form_carve`, `form_scrub`, ownership and process harness exports are separate.

@@ -90,23 +90,27 @@ launcher, run the same checks in a disposable guest without Lean:
 
 ### Port a collection
 
-`--sweep` looks at tracked
-`FormLang/Architecture/ServiceResident*.lean` modules. Without an argument it
-reports the matches and refusals. Pass a new directory to keep the
+`--sweep` surveys tracked `FormLang/Architecture/ServiceResident*.lean`
+modules. `--sweep-sys` surveys all tracked `FormLang/Sys/*.lean`, including
+the generic staging library. Each command reports matches and refusals.
+Pass a new directory to keep only the
 **complete matched inventories** as Form sources:
 
 ```sh
 out=$(mktemp -d)
+python3 -Bu scripts/test-term-replay.py --sweep-sys "$out/sys" || exit 1
+./form --check "$out/sys/FormLang.Sys.KImage/Part000000.form" || exit 1
 python3 -Bu scripts/test-term-replay.py --sweep "$out/resident" || exit 1
 for p in "$out/resident"/FormLang.Architecture.ServiceResident/Part*.form; do
     ./form --check "$p" || exit 1
 done
 ```
 
-The survey can take tens of minutes. Its exit status says whether it
+A survey can take tens of minutes. Its exit status says whether it
 finished, **not** that every module passed. Check the `match` and `reject`
-lines. Up to three groups of 128 run concurrently, but reports stay in
-Git path order. Each matched inventory gets its own directory named after
+lines. Resident modules run in up to three concurrent batches of 128. Sys
+uses sequential batches of 24 to bound memory. Reports stay in Git path
+order. Each matched inventory gets its own directory named after
 the full module. A failed module contributes **nothing**, even if its first
 parts checked. Only `.form` files are published, in one rename after the
 survey. Keep the parent private and stable. The exporter refuses an
@@ -135,7 +139,12 @@ not the Lean environment. The longer limits allow for the full collection:
    proposed signature before it can be used. Data such as a trailing
    offset (0 to 32) can be specialized. Proofs remain actual arguments.
    For example, `n + i.succ` can be exposed as `(n + i).succ` without
-   choosing a value for `i`.
+   choosing a value for `i`. A known constructor can select its branch
+   before the adapter copies all the branches of a dependent match. If the
+   aligned attempt itself exhausts the expression budget, it can retry with
+   shorter representations of integer casts and indexed lemmas. An open
+   application may then be reused **within the same binder**, never in a
+   sibling binder. Copies still count against the expanded size limit.
 3. [PortProof.form](../scripts/PortProof.form) renders ordinary Form
    theorems. An oversized declaration first gets shorter local names and
    less whitespace. If needed, it shares repeated subterms using
@@ -159,8 +168,8 @@ not the Lean environment. The longer limits allow for the full collection:
 
 ### Coverage and limits
 
-`python3 -Bu scripts/test-term-replay.py --ports` checks 54 selected
-modules (558 theorem entries, 22,536 typed parameter occurrences), both
+`python3 -Bu scripts/test-term-replay.py --ports` checks 58 selected
+modules (607 theorem entries, 25,458 typed parameter occurrences), both
 checked-in examples, single and batch publication and negative controls.
 For example, Form rejects a lookup operation substituted for indexing
 evidence, a shifted offset in
@@ -171,6 +180,13 @@ and zero substituted for a branch proof in
 [`Abort.clock`](../FormLang/Architecture/ServiceResidentAbortBudget.lean).
 It also rejects changing a shared operand in just one of two successive
 [premises](../FormLang/Architecture/ServiceResidentResponsiveFirstBill.lean).
+
+The [supplied-image proof](../FormLang/Sys/KImage.lean) is a separate
+control. Replacing the fetch base `OUT` with zero only in the use of
+`fetchW_load` leaves the theorem and the argument type unchanged. Linux
+and QEMU TCG both rejected `M_T3_execution` and preserved the previous
+719,480-byte frame. The generalized Form theorem still takes the loading
+lemma as a parameter. It does not prove the premise about memory.
 
 The `CirculateChannels` and `NotifySlice` cases originally exceeded the
 524,288 parser-action limit even though their expanded proofs fit. Removing
@@ -219,7 +235,8 @@ on Linux, KVM and TCG.
 Extraction allows four universe variables and up to 1,024 dependencies
 per theorem. Each of the two searches gets at most 40 attempts, each
 bounded by 65,536 translation visits and 131,072 visits including copies.
-The cache only reuses closed applications across binders. A bundle has an
+A synthetic test checks 8,192 repeated uses of an open list value and
+rejects 16,384 with no packet. A bundle has an
 8 MiB input limit, 128 KiB per published source and a 16 MiB framed output
 limit. Both kernels impose their own bounds. For example,
 [AbortFlag](../FormLang/Architecture/ServiceResidentAbortFlag.lean) builds
@@ -278,10 +295,51 @@ scripts/check-proof.py scripts/BoundLedger.lean FormLang/Experiments/MyersLedger
 lake env lean --run experiments/levenshtein/gap/Assumptions.lean
 ```
 
+## Kernel programs and their proofs
+
+The [fixed serial service](RESIDENT.md#reproduce) and [paired guest](SERVERLESS.md#run-a-local-pair)
+both compile [KernelReset.form](../FormLang/KernelReset.form). How do we know
+those nine instructions clear the requested range at the stated cost?
+
+1. Form checks the row theorem against the current image. Erasing a proof
+   can leave the object unchanged, so the [build](../scripts/kernel/objects.py)
+   also requires the reviewed claim and its successful check.
+2. [Lean](../FormLang/Architecture/KernelArtifact.lean) checks the emitted
+   little-endian ISA words. They must decode, reassemble canonically and equal
+   the compilation of the [statement witness](../FormLang/Architecture/KernelLeaf.lean).
+   Under the precondition there is a completed run, and **every** completed
+   run satisfies the postcondition. For reset that includes the cleared range,
+   preservation of the frame and exact cost.
+3. The full x86 object, including the ABI, must match a separate reference.
+   Only Form's output is linked. Distinct virtual registers can map to the same
+   physical register, so ELF equality cannot replace the ISA check. The
+   [linked image](ARCHITECTURE-COVERAGE.md#register-and-audit-a-procedure)
+   has its own checks. This is not a general proof of native lowering.
+
+Edit the maintained Form source or template. If the instructions intentionally
+change, review the witness, preconditions, costs and linked code together.
+Never use the candidate to regenerate its own reference.
+
+Run `lean --run scripts/kernel/Imports.lean` to check import headers. A path
+to `FormLang.Sys.Core` from the architecture, `Sys.K*` modules or x86 and
+RV64 fixture entry points fails the check. `scripts/check-service-proofs.sh`
+includes it and the [resident axiom audit](../scripts/kernel/Audit.lean).
+The full [service suite](SERVERLESS.md) (`scripts/check-serverless.sh`) passed
+in a clean build with both `FormLang/Sys/Core.lean` and its compiled module
+absent. This removes the staging dependency, **not Lean**, from those builds.
+
 ## Sys code generation
 
-[Sys](../FormLang/Sys/Core.lean) runs Lean at compile time. `Eval` describes
-the emitted `Stmt`, not the generator. Use `simp_cost` or the
+[Sys](../FormLang/Sys/Core.lean) remains available for staging. Import
+`FormLang.Sys.Core` explicitly if you use `Sys.gen`. Kernel clients now use
+`Stmt` directly, for example `compile KScrub.scrub` instead of
+`compile (gen KScrub.scrub)`. [Architecture.Certified](../FormLang/Architecture/Core.lean)
+takes an action-indexed family of statements. The [text compiler](../FormLang/Stage2/Pipeline.lean)
+also has a direct statement proof. [pipeline_gen](../FormLang/Stage2/Bootstrap.lean)
+separately proves equality with the staged compiler, including the end cursor.
+
+[Execution rules](../FormLang/Sys/Exec.lean) describe the statement, not the
+generator. Use `simp_cost` or the
 [Std.Do bridge](../FormLang/Sys/Wp.lean) `sys_of_do` on straight-line code.
 For a loop with `n` iterations and fixed body cost `c`, `while_exact` charges
 `n * (brC + c + brC) + brC` given a decreasing invariant.
@@ -290,11 +348,11 @@ and exact cost on the small `Isa`. [compile_iff](../FormLang/Backward.lean)
 needs `AsmWF` for the reverse implication. [source_to_binary](../FormLang/Sys/Encode.lean)
 uses a separate instruction image, not self-modifying code.
 
-For disjoint buffers [bulkCopy_isa](../FormLang/Sys/Examples.lean) charges
+For disjoint buffers [bulkCopy_isa](../FormLang/Sys/BulkCopy.lean) charges
 `6 + 7n` instructions, `n` loads, `n` stores and `2n + 1` branches.
 [bulkCopy_store_optimal](../FormLang/Sys/Lower.lean) proves the store floor
-on hard inputs, not every input. The Sys snapshot's four instructions include
-one load, store and flush each. The separate [ISA.Snapshot](../FormLang/Snapshot.lean)
+on hard inputs, not every input. The [Sys snapshot](../FormLang/Sys/RootMark.lean)
+uses four instructions including one load, store and flush each. The separate [ISA.Snapshot](../FormLang/Snapshot.lean)
 uses a page table and TLB. `optimal_resources` excludes instructions and
 requires `Needed`. Do not mix these models or infer
 [tenant isolation](THEOREM.md) from compilation alone.
