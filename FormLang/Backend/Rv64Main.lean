@@ -3,19 +3,19 @@ import FormLang.Sys.Encode
 import FormLang.Sys.KRace
 
 /-!
-# `rv64boot`: build bootable RV64 ELF images of `Sys` programs
+# `rv64boot`: build bootable RV64 ELF images of checked Form programs
 
 `lake exe rv64boot OUTDIR` writes
 
 * `empty.elf`  : the empty Isa program (calibrates monitor overhead),
-* `kernel.elf` : the `Sys` multi-tenant kernel demo (banner, ring of 3 tenants,
+* `kernel.elf` : the multi-tenant kernel demo (banner, ring of 3 tenants,
   6 scheduler `yield`s in a `whilenz` loop printing the running tenant, one
   `tAlloc` per round),
 * `store-zero.elf`: one store through the virtual zero-address temporary,
 * `form-kernel.elf`: independent supervisor workload with IPC and dynamic mapping.
 * `<name>.expect` : predicted UART text and predicted counts for each image.
 
-The Sys programs here are independent references, not the input to `./form`.
+The statements here are independent references, not the input to `./form`.
 `scripts/rv64/` supplies the maintained sources. Match the full Form ISA and
 boot ELF (including monitor and tables) before publishing any fixture.
 -/
@@ -29,10 +29,11 @@ def seqs : List Stmt → Stmt
   | [s] => s
   | s :: t => .seq s (seqs t)
 
-def putsS (s : String) : List Stmt := s.toList.map fun c => gen (Mmio.putc c.toNat)
+def putsS (s : String) : List Stmt := s.toList.map fun c => Mmio.putc c.toNat
 
 /-- `mem[a] ← n` using registers 16, 17. -/
-def poke (a n : Nat) : Stmt := gen (do let x ← imm a; let v ← imm n; store x v)
+def poke (a n : Nat) : Stmt :=
+  .seq (.seq (.basic (.li 16 a)) (.basic (.li 17 n))) (.basic (.st 16 17))
 
 /-- Name table: word `NAMES + rec i` holds the tenant's letter. -/
 def NAMES : Nat := 200
@@ -48,9 +49,10 @@ def initRing : List Stmt :=
   [poke Kernel.CUR (Kernel.rec 0)]
 
 /-- Print the current tenant's letter. -/
-def printCur : Stmt := gen (do
-  let c0 ← imm Kernel.CUR; let c ← load c0; let o ← imm NAMES; let a ← add c o
-  let ch ← load a; let u ← imm Mmio.UART.base; store u ch)
+def printCur : Stmt := seqs [
+  .basic (.li 16 Kernel.CUR), .basic (.ld 17 16), .basic (.li 18 NAMES),
+  .basic (.add 19 17 18), .basic (.ld 20 19), .basic (.li 21 Mmio.UART.base),
+  .basic (.st 21 20)]
 
 /-- `r0 ← mem[CUR]` (the allocator's calling convention). -/
 def loadCur : Stmt := .seq (.basic (.li 16 Kernel.CUR)) (.basic (.ld 0 16))
@@ -61,7 +63,7 @@ def ONE : Nat := 26
 def kernel : Stmt := seqs <|
   putsS "Sys kernel on RV64: " ++ initRing ++
   [ .basic (.li CNT ROUNDS), .basic (.li ONE 1),
-    .whilenz CNT (seqs [gen Kernel.yield, printCur, loadCur, gen (Kernel.tAlloc 8),
+    .whilenz CNT (seqs [Kernel.yield, printCur, loadCur, Kernel.tAlloc 8,
       .basic (.sub CNT CNT ONE)]) ] ++
   putsS "\n"
 
@@ -70,7 +72,7 @@ def st0 : MSt := ⟨fun _ => 0, fun _ => 0⟩
 /-- Explicit zero address in a virtual temporary, outside the mapped ABI
 register file. Source writes word zero from r0 without clobbering a caller
 register. The RV payload must be a single SD followed by the common ECALL. -/
-def storeWordZero : Stmt := gen (do let p ← imm 0; store p (arg 0)) 27
+def storeWordZero : Stmt := .seq (.basic (.li 27 0)) (.basic (.st 27 0))
 
 /-- UART text predicted by the reference Isa semantics (stores into the UART word). -/
 def uartOut (C : List Instr) (fuel : Nat) : String := Id.run do
