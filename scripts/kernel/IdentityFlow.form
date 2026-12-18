@@ -1,0 +1,198 @@
+import Words
+
+# flow identityTask Plan_identityTask
+# cut identityTask scan Plan_identityTask_scan tid i
+# flow identityGroup Plan_identityGroup
+# cut identityGroup scan Plan_identityGroup_scan pgid sid i
+# flow identityCall Plan_identityCall
+# cut identityCall job Plan_identityCall_job n id b
+# cut identityCall lookup Plan_identityCall_lookup n id b
+# cut identityCall scan Plan_identityCall_scan t b len
+
+def Plan_identityTask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (scan : V -> V -> R) (tid : V) : R :=
+  eq tid (lit 0x0) (current (fun (task : V) => ret task)) (scan tid (lit 0x0))
+
+# Free slots can retain stale identifiers. Occupied slots need no further state test.
+def Plan_identityTask_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (scan : V -> V -> R) (tid index : V) : R :=
+  let z := lit 0x0;
+  let next := plus index (lit 0x1);
+  let miss := lt next (lit 0x40) (scan tid next) (ret z);
+  slot index (fun (task : V) => read64 task z (fun (state : V) =>
+    eq state z miss (read64 task (lit 0x8) (fun (actual : V) =>
+      eq actual tid (ret task) miss))))
+
+def Plan_identityGroup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (group session : V) : R :=
+  scan group session (lit 0x0)
+
+# Any occupied process leader can witness membership. Session zero skips the SID read.
+def Plan_identityGroup_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (group session index : V) : R :=
+  let z := lit 0x0;
+  let found := ret (lit 0x1);
+  let next := plus index (lit 0x1);
+  let miss := lt next (lit 0x40) (scan group session next) (ret z);
+  slot index (fun (task : V) =>
+    let inSession := eq session z found (read64 task (lit 0x460) (fun (sid : V) =>
+      eq sid session found miss));
+    let member := read64 task (lit 0x458) (fun (pgid : V) => eq pgid group inSession miss);
+    read64 task z (fun (state : V) => eq state z miss
+      (read64 task (lit 0x10) (fun (leader : V) => eq leader task member miss))))
+
+def Plan_identityCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan : V -> V -> V -> R) (frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let four := lit 0x4;
+  let size := lit 0x10;
+  let mask := lit 0xffffffff;
+  let limit := lit 0x7fffffff;
+  let credential := lit 0x3e8;
+  let done := ret z;
+  let missing := ret (wrap z (lit 0x3));
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (b : V) =>
+    let ident := band a mask;
+    let who := band b mask;
+    let jobs := job nr ident b;
+    let query := lookup nr ident b;
+    let bounded := fun (result : R) => lt limit ident invalid result;
+    let scheduler := bounded query;
+    # A later fault preserves writes already made to earlier credential pointers.
+    let put := fun (ptr : V) (rest : R) => user ptr four one (fun (ok : V) =>
+      eq ok z fault (write32 ptr z credential rest));
+    let ids := read64 frame (lit 0x58) (fun (c : V) => put a (put b (put c done)));
+    let nice := ret (lit 0x14);
+    let exists := fun (ok : V) => eq ok z missing nice;
+    let priority := lt (lit 0x2) ident invalid (eq who z nice
+      (eq ident z (task who exists)
+        (eq ident one (group who z exists) (eq who credential nice missing))));
+    let realtime := eq nr (lit 0x92) (ret (lit 0x63)) (ret one);
+    let bounds := eq ident one realtime (eq ident (lit 0x2) realtime
+      (eq ident four invalid (lt (lit 0x6) ident invalid done)));
+    let control := current (fun (self : V) =>
+      let name := plus self (lit 0x68);
+      let get := user b size one (fun (ok : V) =>
+        eq ok z fault (copy b name size (fun (ignored : V) => done)));
+      eq ident (lit 0xf) (scan name b z) (eq ident size get invalid));
+    let dispatch := fun (number : W64) (result rest : R) => eq nr (lit number) result rest;
+    dispatch 0x6d jobs (dispatch 0x6f jobs (dispatch 0x70 jobs
+    (dispatch 0x73 (bounded done) (dispatch 0x76 ids (dispatch 0x78 ids
+    (dispatch 0x79 query (dispatch 0x7c query (dispatch 0x8c priority
+    (dispatch 0x8f (eq b z invalid scheduler) (dispatch 0x91 scheduler
+    (dispatch 0x92 bounds (dispatch 0x93 bounds (dispatch 0x94 scheduler
+    (dispatch 0x9d control (ret (wrap z (lit 0x26))))))))))))))))))))
+
+def Plan_identityCall_job (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan : V -> V -> V -> R) (nr ident requested : V) : R :=
+  let z := lit 0x0;
+  let pidField := lit 0x8;
+  let leaderField := lit 0x10;
+  let pg := lit 0x458;
+  let session := lit 0x460;
+  let denied := ret (wrap z (lit 0x1));
+  let missing := ret (wrap z (lit 0x3));
+  let invalid := ret (wrap z (lit 0x16));
+  let accessed := ret (wrap z (lit 0xd));
+  let wanted := band requested (lit 0xffffffff);
+  current (fun (thread : V) => read64 thread leaderField (fun (self : V) =>
+    let create := read64 self pidField (fun (pid : V) => group pid z (fun (busy : V) =>
+      eq busy z (write64 self session pid (write64 self pg pid (ret pid))) denied));
+    # A session leader cannot move. A non-own group must exist in this session.
+    let target := fun (t : V) => read64 self session (fun (sid : V) =>
+      let change := read64 t pidField (fun (pid : V) =>
+        let choose := fun (gid : V) =>
+          let assign := write64 t pg gid (ret z);
+          eq gid pid assign (group gid sid (fun (ok : V) => eq ok z denied assign));
+        eq pid sid denied (eq wanted z (choose pid) (choose wanted)));
+      # For another leader, check parentage before session and exec status.
+      let child := read64 t (lit 0x20) (fun (parent : V) =>
+        read64 self pidField (fun (mine : V) => eq parent mine
+          (read64 t session (fun (other : V) => eq other sid
+            (read64 t (lit 0x468) (fun (execed : V) => eq execed z change accessed))
+            denied)) missing));
+      eq t self change child);
+    let named := task ident (fun (t : V) => eq t z missing
+      (read64 t leaderField (fun (leader : V) => eq leader t (target t) invalid)));
+    eq nr (lit 0x70) create (eq nr (lit 0x6f) (read64 self pg (fun (v : V) => ret v))
+      (lt (lit 0x7fffffff) wanted invalid (eq ident z (target self) named)))))
+
+def Plan_identityCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan : V -> V -> V -> R) (nr ident out : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let writable := fun (size : V) (result : R) => user out size (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) result);
+  let param := writable (lit 0x4) (write32 out z z done);
+  let interval := writable (lit 0x10) (write64 out z z (write64 out (lit 0x8) (lit 0x989680) done));
+  task ident (fun (t : V) =>
+    let owner := read64 t (lit 0x10) (fun (leader : V) =>
+      let field := fun (offset : V) => read64 leader offset (fun (value : V) => ret value);
+      eq nr (lit 0x79) (field (lit 0x458)) (field (lit 0x460)));
+    eq t z (ret (wrap z (lit 0x3))) (eq nr (lit 0x8f) param
+      (eq nr (lit 0x91) done (eq nr (lit 0x94) interval owner))))
+
+# No mutation until a NUL or fifteen readable bytes. Clear the full name before copying.
+def Plan_identityCall_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (group : V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
+    (job lookup scan : V -> V -> V -> R) (name src len : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := ret (wrap z (lit 0xe));
+  let commit := fun (count : V) => clear name (lit 0x10) (fun (ignored : V) =>
+    eq count z (ret z) (copy name src count (fun (copied : V) => ret z)));
+  let next := plus len one;
+  let advance := lt next (lit 0xf) (scan name src next) (commit next);
+  let ptr := plus src len;
+  lt ptr src fault (user ptr one z (fun (ok : V) => eq ok z fault
+    (read8 ptr z (fun (byte : V) => eq byte z (commit len) advance))))
