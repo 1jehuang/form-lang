@@ -123,11 +123,11 @@ The KVM guest returned the same proof frames as Linux (49,000 bytes for
 `XpsTiming`, 206,504 for `ResidentAgenda`). With an incorrect indexing
 witness the guest rejected the proof and preserved the last good frame.
 
-Both TCG and KVM also returned the same 1,345,320-byte proof frame as
-Linux for [the kernel's own page code](../scripts/kernel/Pages.form).
-The test changes publication to keep the borrowed tag instead of the file
-tag. On both backends Form rejected `pgPublishedFields` and left the
-previous frame intact.
+Linux, TCG and KVM returned byte-identical 1,451,048-byte proof frames for
+[Pages](../scripts/kernel/Pages.form). On both guest backends Form rejected
+three edits and preserved the last good frame each time: carrying the borrowed
+tag instead of the file tag (`pgPublishedFields`), replacing OR with AND
+(`pgJoinedRights`), and marking W plus X as W alone (`LeafPairCases`).
 
 Jcode imports/exports disposable memories and runs a real shell tool to
 compile, link and execute a Form program. The [two-turn provider](../scripts/kernel/ToolService.form)
@@ -153,10 +153,10 @@ they are not a proof that the emitted table or handler code refines the model.
 
 For page tables, the [bit ranges](../scripts/kernel/Pte.form) determine the
 [masks](../scripts/kernel/PageMasks.form). The [page walker](../scripts/kernel/Pages.form)
-uses nine [pure word functions](FORM-LANGUAGE.md#pure-word-functions) from
+uses ten [pure word functions](FORM-LANGUAGE.md#pure-word-functions) from
 [Leaves](../scripts/kernel/Leaves.form). They encode and decode entries,
 mark demand-zero and past-EOF pages, change protections and reset pages.
-Three of them compose the others: `pgFileEntry` sets the file tag (bit 52),
+`pgFileEntry` sets the file tag (bit 52),
 `pgViewEntry` also sets the borrowed tag (bit 53), and `pgPublish` carries
 forward only the file tag from the old entry. `pgDetachView` proves that
 replacing a borrowed view this way agrees with a private file entry at all
@@ -172,6 +172,26 @@ narrower `ViewRights` policy, `LeafViewReadOnly` rules out writes. Grouped
 [LeafProbe](../scripts/kernel/LeafProbe.form) exercises the executable
 functions on all eight raw protection values, including the two excluded
 by policy, and checks publication with noisy prior entries.
+
+When ELF segments share a page, the native `pgJoined` word ORs the request
+with the three software rights bits that `pgDecode` extracts from the old
+leaf. Preflight checks the **union** with `PageAllowed`. Publication calls
+`pgJoined` again, relying on the serialized edit to keep those rights stable.
+
+`LeafPairCases` checks all 36 ordered pairs of individually admitted keys.
+Given a matching decode for the old leaf, `LeafJoinCases` proves that 28
+pairs yield an admitted key and a W^X-safe publication on a masked frame.
+For the other eight, publication would allow both write and execute, and
+no admitted key matches the union (6 or 7). `LeafEntryJoin` and `LeafViewJoin`
+supply the decode for ordinary entries and `ViewRights` views respectively,
+allowing a different frame after detachment. These word proofs do not verify
+the entire loader policy or guarantee execution of emitted x86 code.
+
+The [loader test](../scripts/kernel/test_machine.py) `test_load_page_join`
+splits Probe's ELF segment just after the entry byte on the same 4 KiB page.
+RX plus R prints `FORM PROBE PASS`. Changing only the second segment's flags
+to RW makes the loader refuse the executable (status 126). Neither segment
+alone requests W+X.
 
 Other checked interfaces include [deferred fills](../scripts/kernel/Deferred.form),
 [accounting](../scripts/kernel/Charges.form), [interval timers](../scripts/kernel/AlarmLaw.form)
