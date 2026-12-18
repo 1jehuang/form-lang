@@ -1,0 +1,198 @@
+import Words
+
+# Only a nonempty packet queue needs a length prefix lookup.
+def Plan_localQueued (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V) : R :=
+  read64 endpoint (lit 0x10) (fun (used : V) =>
+    let bytes := ret used;
+    eq used (lit 0x0) bytes
+      (read64 endpoint (lit 0x30) (fun (kind : V) =>
+        eq kind (lit 0x1) bytes
+          (read64 endpoint (lit 0x8) (fun (head : V) =>
+           read64 endpoint (lit 0x38) (fun (ring : V) =>
+           read32 (plus head ring) (lit 0x0) (fun (len : V) => ret len)))))))
+
+# A scalar packet uses one iovec. Streams select the destination ring on send
+# and the local ring on receive. A closed write side wins even for zero bytes.
+def Plan_localTransfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (packetIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (scalar : V)
+    (desc buf count writing opts : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x10000;
+  let empty := ret z;
+  let again := ret (wrap z (lit 0xb));
+  let waitIO := eq (band opts (lit 0x40)) z
+    (read64 desc (lit 0x10) (fun (flags : V) =>
+      eq (band flags (lit 0x800)) z (ret (lit 0xfffffffffffff000)) again)) again;
+  let packet := write64 scalar z buf (write64 scalar (lit 0x8) count
+    (packetIO desc scalar one writing opts (fun (answer : V) => ret answer)));
+  read64 desc (lit 0x8) (fun (p : V) =>
+  read64 p (lit 0x30) (fun (kind : V) =>
+  eq kind one
+    (read64 p z (fun (q : V) =>
+     read64 p (lit 0x18) (fun (state : V) =>
+       let select := fun (ring used room pos : V) =>
+         read64 ring (lit 0x38) (fun (base : V) =>
+           let check := jCheck p q state buf writing opts used pos base;
+           lt count room (check count) (check room));
+       let receive := eq count z empty
+         (read64 p (lit 0x10) (fun (used : V) =>
+           eq used z (eq (band state one) z waitIO empty)
+             (read64 p (lit 0x8) (fun (pos : V) => select p used used pos))));
+       let send := eq (band state (lit 0x2)) z
+         (eq count z empty (read64 q (lit 0x10) (fun (used : V) =>
+           let room := sat cap used;
+           eq room z waitIO (read64 q (lit 0x8) (fun (head : V) =>
+             rem (plus head used) cap (fun (pos : V) => select q used room pos))))))
+         (ret (wrap z (lit 0x20)));
+       eq writing z receive send))) packet))
+
+# Validate the bounded span before either copy. Notify on empty-to-readable
+# or full-to-writable transitions only. Peeking leaves the ring untouched.
+def Plan_localTransfer_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (packetIO : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jCheck : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (scalar : V)
+    (p q state buf writing opts used pos base n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x10000;
+  let done := ret n;
+  let notify := fun (offset : V) => read64 q offset (fun (generation : V) =>
+    write64 q offset (plus generation one) done);
+  let publish := write64 q (lit 0x10) (plus used n)
+    (eq used z (notify (lit 0x20)) done);
+  let consume := eq (band opts (lit 0x2)) z
+    (rem (plus pos n) cap (fun (head : V) =>
+      write64 p (lit 0x8) head (write64 p (lit 0x10) (sat used n)
+        (eq used cap (eq (band state one) z (notify (lit 0x28)) done) done)))) done;
+  let split := fun (first : V) =>
+    let rest := sat n first;
+    let ptr := plus base pos;
+    let next := plus buf first;
+    let move := fun (dst src dst2 src2 : V) (finish : R) =>
+      copyBytes dst src first (fun (ignored : V) =>
+        eq rest z finish (copyBytes dst2 src2 rest (fun (ignored2 : V) => finish)));
+    eq writing z (move buf ptr next base consume) (move ptr buf base next publish);
+  let contiguous := sat cap pos;
+  userOk buf n (bxor writing one) (fun (valid : V) =>
+    eq valid z (ret (wrap z (lit 0xe))) (lt n contiguous (split n) (split contiguous)))
+
+def Plan_localIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (desc buf count writing : V) : R :=
+  transfer desc buf count writing (lit 0x0) (fun (result : V) => ret result)
+
+# Narrow integer arguments, never pointers. Only sendto, recvfrom and
+# shutdown require descriptor dispatch. Socketpair takes the direct path.
+def Plan_localCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup loopback : V -> (V -> R) -> R)
+    (pair : V -> V -> V -> V -> (V -> R) -> R)
+    (stopBoth : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jSocket : V -> V -> V -> V -> V -> V -> R)
+    (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let low := fun (word : V) => band word (lit 0xffffffff);
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (b : V) =>
+  read64 frame (lit 0x58) (fun (c : V) =>
+  read64 frame (lit 0x28) (fun (d : V) =>
+    let socket := jSocket frame nr (low a) b c d;
+    eq nr (lit 0x35) (pair (low a) (low b) (low c) d (fun (v : V) => ret v))
+      (eq nr (lit 0x2c) socket (eq nr (lit 0x2d) socket
+        (eq nr (lit 0x30) socket (ret (wrap (lit 0x0) (lit 0x26)))))))))))
+
+# Loopback delegates the original frame. Only packet receive permits MSG_TRUNC.
+def Plan_localCall_socket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup loopback : V -> (V -> R) -> R)
+    (pair : V -> V -> V -> V -> (V -> R) -> R)
+    (stopBoth : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jSocket : V -> V -> V -> V -> V -> V -> R)
+    (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame nr fd buf count raw : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (code : V) => ret (wrap z code);
+  lookup fd (fun (desc : V) =>
+    let how := band buf (lit 0xffffffff);
+    let shutdown := lt (lit 0x2) how (fail (lit 0x16))
+      (read64 desc (lit 0x8) (fun (p : V) =>
+        stopBoth p (plus how (lit 0x1)) (fun (ignored : V) => ret z)));
+    let opts := band raw (lit 0xffffffff);
+    let allow := fun (mask : V) => jFlags frame nr desc buf count opts (band opts mask);
+    let receive := read64 desc (lit 0x8) (fun (p : V) =>
+      read64 p (lit 0x30) (fun (style : V) =>
+        eq style (lit 0x1) (allow (lit 0x4042)) (allow (lit 0x4062))));
+    let localOp := eq nr (lit 0x30) shutdown (eq nr (lit 0x2d) receive (allow (lit 0x4040)));
+    eq desc z (fail (lit 0x9)) (read64 desc (lit 0x18) (fun (kind : V) =>
+      eq kind (lit 0xb) (loopback frame (fun (v : V) => ret v))
+        (eq kind (lit 0x9) localOp (fail (lit 0x58))))))
+
+# Check socklen for both read and write before consuming. Report zero address
+# bytes for an unnamed peer only when the result fits the ring capacity.
+def Plan_localCall_flags (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup loopback : V -> (V -> R) -> R)
+    (pair : V -> V -> V -> V -> (V -> R) -> R)
+    (stopBoth : V -> V -> (V -> R) -> R)
+    (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jSocket : V -> V -> V -> V -> V -> V -> R)
+    (jFlags : V -> V -> V -> V -> V -> V -> V -> R)
+    (frame nr desc buf count opts allowed : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := fun (code : V) => ret (wrap z code);
+  eq allowed opts
+    (read64 frame (lit 0x38) (fun (address : V) =>
+     read64 frame (lit 0x30) (fun (len : V) =>
+       let send := transfer desc buf count one opts (fun (v : V) => ret v);
+       let receive := transfer desc buf count z opts (fun (result : V) =>
+         let done := ret result;
+         lt (lit 0x10000) result done (eq address z done (write32 len z z done)));
+       let fault := fail (lit 0xe);
+       let validate := fun (mode : V) (next : R) =>
+         userOk len (lit 0x4) mode (fun (ok : V) => eq ok z fault next);
+       let checked := validate z (validate one (read32 len z (fun (size : V) =>
+         lt size (lit 0x80000000) receive (fail (lit 0x16)))));
+       eq nr (lit 0x2d) (eq address z receive checked)
+         (eq address z send (eq (band len (lit 0xffffffff)) z send (fail (lit 0x6a)))))))
+    (fail (lit 0x5f))

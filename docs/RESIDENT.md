@@ -48,33 +48,50 @@ libraries are guest inputs. The generated files disappear on exit.
 
 ### What the builder requires
 
-The [builder](../scripts/kernel/Build.form) passes the digest of
+The [builder](../scripts/kernel/Build.form) passes `--architecture` a `2:`-prefixed SHA-256 of
 [Architecture.form](../scripts/kernel/Architecture.form) and the **same
 ordered list of 41 modules it links** to every `--assembly` invocation.
-Each root must declare `system implements Architecture`. Removing that line,
+Even a re-pinned v1 profile fails. Each root must declare
+`system implements Architecture`. Removing that line,
 changing an imported file or editing the profile without updating its pin
 stops the build. No previous proof frame can substitute for a fresh check.
 
-Form checks the procedures, arities and 749 distinct direct calls as it
-lowers the code. The profile requires **623 proof obligations**:
+In 0.2.0, Form checks arities and the exact direct callee sets (749 distinct
+caller/callee pairs). Matching those sets alone says nothing about call order,
+frequency or arguments. The strict v2 profile also requires:
 
 * For each of 270 regular procedures, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 73 named laws with required types, including register offsets, syscall
+* 260 entry plans (249 handwritten bodies, ten generated policies and
+  generated `Gate`) and 246 cut plans. Each reflected segment must match
+  its plan up to return or the next cut, including call arguments and result
+  continuations, for arbitrary handlers. For example, the
+  [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
+  passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
+  This checks one step, not handler behavior, pointer safety or termination.
+* 88 named laws with required types, including register offsets, syscall
   routing and page policy. An unrelated true theorem does not suffice.
 * Ten universal result equations comparing the actual reflected `word`
   functions with [independent specifications](../scripts/kernel/LeafResults.form).
   For example, `ArchResult_pgPublish` checks every input, not just the
-  masked addresses used by the page safety laws.
+  masked addresses used by the page safety laws. Pure `word` calls apply
+  the reflected function to the actual arguments. The equation checks the
+  result, not a particular call sequence or arguments irrelevant to it.
 
-The 26 raw entries in `Entry`, `Supervisor` and `Wall` are explicit trust
-assumptions. All machine code in those files is trusted. A call to a raw
-entry carries all five effects; 146 procedures have this broad total bound.
-Their direct bounds still apply. The profile, lowering, checker, builder,
-assembler, linker and hardware are not verified by these obligations.
+[Entry](../scripts/kernel/Entry.form) alone contains all 26 trusted raw
+interfaces and no regular procedures. Its layout laws do not verify the raw
+code. Raw calls carry all five effects. Of the 540 bounds above, 146 total
+bounds allow all five, but direct bounds still apply. These checks do not
+verify the emitted x86, profile, checker, lowering, builder, assembler,
+linker or hardware.
+
+For 0.2.0 we checked all **1,144 required witnesses** with the same
+`--architecture` argument on Linux and inside fresh KVM and QEMU TCG
+guests. All 41 `--proof-frame` outputs (78,318,936 bytes in link order)
+matched byte for byte. This tests reproducibility, not the trust assumptions.
 
 To review a change, run `./form --check scripts/kernel/Pages.form` (or the
 affected root). Inspect the code, dependency changes and required laws

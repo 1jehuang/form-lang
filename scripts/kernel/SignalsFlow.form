@@ -1,0 +1,209 @@
+import Words
+
+# Start with an empty table and a disabled alternate stack.
+def Plan_sigInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zeroRegion : V -> V -> (V -> R) -> R) (state : V) : R :=
+  zeroRegion state (lit 0x840) (fun (ignored : V) =>
+    store state (lit 0x18) (lit 0x2) (ret (lit 0x0)))
+
+# Exec keeps the blocked and pending sets intact.
+def Plan_sigExec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (state : V) : R :=
+  let z := lit 0x0;
+  store state (lit 0x10) z (store state (lit 0x18) (lit 0x2)
+    (store state (lit 0x20) z (again (plus state (lit 0x40)) (lit 0x40))))
+
+# Only SIG_IGN survives. Even an ignored action loses its auxiliary fields.
+def Plan_sigExec_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (state entry count : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let left := sat count one;
+  let advance := eq left z (ret z) (again (plus entry (lit 0x20)) left);
+  let clear := store entry (lit 0x8) z (store entry (lit 0x10) z
+    (store entry (lit 0x18) z advance));
+  read64 entry z (fun (handler : V) => eq handler one clear (store entry z z clear))
+
+def Plan_signalCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (sized : V -> V -> V -> V -> V -> V -> R)
+    (getAction : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyByte : V -> V -> V -> R)
+    (readStack : V -> V -> V -> V -> V -> V -> R)
+    (state frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let fault := ret (wrap z (lit 0xe));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (b : V) =>
+  read64 frame (lit 0x58) (fun (c : V) =>
+    let snapshot := read64 state word (fun (pending : V) =>
+      read64 state z (fun (blocked : V) => copyByte a b (band pending blocked)));
+    let query := lt word b (ret (wrap z (lit 0x16))) (eq b z (ret z)
+      (userOk a b one (fun (ok : V) => eq ok z fault snapshot)));
+    # An enabled stack is active exactly on (base, base + length].
+    let stack := read64 state (lit 0x10) (fun (base : V) =>
+      read32 state (lit 0x18) (fun (status : V) =>
+      read64 state (lit 0x20) (fun (len : V) =>
+      read64 frame (lit 0xa0) (fun (sp : V) =>
+        let report := fun (mode : V) => readStack state a b base mode len;
+        let same := report status;
+        eq status z (lt base sp (lt len (sat sp base) same (report one)) same) same))));
+    let sizedCall := sized frame state nr a b c;
+    eq nr (lit 0x7f) query (eq nr (lit 0x83) stack
+      (eq nr (lit 0xd) sizedCall (eq nr (lit 0xe) sizedCall (ret (wrap z (lit 0x26))))))))))
+
+# The set width is mandatory even for queries. Only low 32 bits select the operation.
+def Plan_signalCall_sized (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (sized : V -> V -> V -> V -> V -> V -> R)
+    (getAction : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyByte : V -> V -> V -> R)
+    (readStack : V -> V -> V -> V -> V -> V -> R)
+    (globalState frame state nr arg src dst : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let checked := fun (ptr : V) (bytes : V) (writing : V) (next : R) =>
+    userOk ptr bytes writing (fun (ok : V) => eq ok z fault next);
+  let allowed := fun (bits : V) => band bits (lit 0xfffffffffffbfeff);
+  let selector := band arg (lit 0xffffffff);
+  # Snapshot before exporting old bits. A null input bypasses operation validation.
+  let block := read64 state z (fun (old : V) =>
+    let commit := fun (bits : V) =>
+      let save := store state z bits (ret z);
+      eq dst z save (checked dst word one (store dst z old save));
+    let update := read64 src z (fun (raw : V) =>
+      let bits := allowed raw;
+      eq selector (lit 0x2) (commit bits)
+        (eq selector one (commit (bxor old (band old bits)))
+          (eq selector z (commit (bor old bits)) invalid)));
+    eq src z (commit old) (checked src word z update));
+  # KILL and STOP may be queried but never replaced.
+  let stride := lit 0x20;
+  let limit := lit 0x40;
+  let entry := plus state (plus (mul (sat selector one) stride) limit);
+  let exportAction := getAction state selector src dst entry;
+  let capture := read64 src z (fun (handler : V) =>
+    read64 src word (fun (flags : V) =>
+    read64 src (lit 0x10) (fun (restorer : V) =>
+    read64 src (lit 0x18) (fun (bits : V) =>
+      exportAction handler (band flags (lit 0xdc000007)) restorer (allowed bits)))));
+  let install := eq selector (lit 0x9) invalid
+    (eq selector (lit 0x13) invalid (checked src stride z capture));
+  let action := eq selector z invalid (lt limit selector invalid
+    (eq src z (exportAction z z z z) install));
+  read64 frame (lit 0x28) (fun (width : V) =>
+    eq width word (eq nr (lit 0xe) block action) invalid)
+
+# Export before installing. Explicit ignore, or default ignore for CHLD, CONT,
+# URG and WINCH, also removes just this signal from the pending set.
+def Plan_signalCall_getAction (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (sized : V -> V -> V -> V -> V -> V -> R)
+    (getAction : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyByte : V -> V -> V -> R)
+    (readStack : V -> V -> V -> V -> V -> V -> R)
+    (globalState state signo src dst entry handler flags restorer mask : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let done := ret z;
+  let discard := read64 state word (fun (bits : V) =>
+    let bit := shl one (sat signo one);
+    store state word (bxor bits (band bits bit)) done);
+  let defaults := eq signo (lit 0x11) discard (eq signo (lit 0x12) discard
+    (eq signo (lit 0x17) discard (eq signo (lit 0x1c) discard done)));
+  let finish := eq handler one discard (eq handler z defaults done);
+  let install := store entry z handler (store entry word flags
+    (store entry (lit 0x10) restorer (store entry (lit 0x18) mask finish)));
+  let commit := eq src z done install;
+  let bytes := lit 0x20;
+  eq dst z commit (userOk dst bytes one (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (copy dst entry bytes (fun (ignored : V) => commit))))
+
+# Short pending queries expose the least significant bytes first.
+def Plan_signalCall_copyByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (sized : V -> V -> V -> V -> V -> V -> R)
+    (getAction : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyByte : V -> V -> V -> R)
+    (readStack : V -> V -> V -> V -> V -> V -> R)
+    (globalState dst count bits : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let left := sat count one;
+  write8 dst z bits (eq left z (ret z) (copyByte (plus dst one) left (shr bits (lit 0x8))))
+
+# Reject changes on an active stack. For enabled replacements bound the length
+# by the remaining address range rather than adding an unchecked length.
+def Plan_signalCall_readStack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (sized : V -> V -> V -> V -> V -> V -> R)
+    (getAction : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (copyByte : V -> V -> V -> R)
+    (readStack : V -> V -> V -> V -> V -> V -> R)
+    (globalState state src dst base status len : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let disabled := lit 0x2;
+  let bytes := lit 0x18;
+  let fault := ret (wrap z (lit 0xe));
+  let checked := fun (ptr : V) (writing : V) (next : R) =>
+    userOk ptr bytes writing (fun (ok : V) => eq ok z fault next);
+  let exchange := fun (ptr : V) (flags : V) (size : V) =>
+    let done := ret z;
+    let commit := eq src z done (store state (lit 0x10) ptr
+      (store state bytes flags (store state (lit 0x20) size done)));
+    let exportOld := store dst z base (store dst (lit 0x8) status
+      (store dst (lit 0x10) len commit));
+    eq dst z commit (checked dst one exportOld);
+  let replace := read64 src z (fun (ptr : V) =>
+    read32 src (lit 0x8) (fun (flags : V) =>
+    read64 src (lit 0x10) (fun (size : V) =>
+      let mode := band flags (lit 0x7fffffff);
+      let ceiling := lit 0x800000000000;
+      let enable := exchange ptr (band flags (lit 0x80000000)) size;
+      let bounded := lt ptr (lit 0x400000) fault
+        (lt ptr ceiling (lt (sat ceiling ptr) size fault enable) fault);
+      eq mode disabled (exchange z disabled z)
+        (lt one mode (ret (wrap z (lit 0x16)))
+          (lt size (lit 0x800) (ret (wrap z (lit 0xc))) bounded)))));
+  eq src z (exchange base status len)
+    (checked src z (eq status one (ret (wrap z one)) replace))

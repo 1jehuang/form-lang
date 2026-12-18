@@ -1,0 +1,63 @@
+import Words
+
+# Check the signed 32-bit capacity before touching the node. Only the shorter
+# of capacity and payload needs write access. No trailing NUL is copied.
+def Plan_linkRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copy userOk : V -> V -> V -> (V -> R) -> R)
+    (node dst requested : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let capacity := band requested (lit 0xffffffff);
+  let deliver := fun (target count : V) =>
+    userOk dst count (lit 0x1) (fun (ok : V) =>
+      eq ok z (ret (wrap z (lit 0xe)))
+        (copy dst target count (fun (ignored : V) => ret count)));
+  eq capacity z invalid
+    (lt (lit 0x7fffffff) capacity invalid
+      (eq node z (ret (wrap z (lit 0x2)))
+        (read64 node (lit 0x20) (fun (mode : V) =>
+          eq (band mode (lit 0xf000)) (lit 0xa000)
+            (read64 node (lit 0x8) (fun (target : V) =>
+              read64 node (lit 0x10) (fun (size : V) =>
+                lt capacity size (deliver target capacity) (deliver target size))))
+            invalid))))
+
+# Both ABIs resolve without following the final component. A staged string
+# includes its terminator: zero signals fault, one means an empty target.
+def Plan_linkCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (install resolve : V -> V -> V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (stage : V -> V -> V -> (V -> R) -> R)
+    (payload ns frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let failure := fun (errno : V) => ret (wrap z errno);
+  let absent := failure (lit 0x2);
+  let pathError := read64 ns (lit 0x40) (fun (errno : V) => failure errno);
+  let publish := fun (path count : V) =>
+    lookup path (fun (prior : V) =>
+      eq prior z
+        (install path payload (sat count one) (fun (node : V) =>
+          eq node z absent (ret z)))
+        (failure (lit 0x11)));
+  let create := fun (src dir name : V) =>
+    resolve dir name z (fun (path : V) =>
+      eq path z pathError
+        (stage src payload (lit 0x1000) (fun (count : V) =>
+          eq count z (failure (lit 0xe)) (eq count one absent (publish path count)))));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+    read64 frame (lit 0x48) (fun (src : V) =>
+      read64 frame (lit 0x50) (fun (second : V) =>
+        eq nr (lit 0x58) (create src (lit 0xffffff9c) second)
+          (eq nr (lit 0x10a)
+            (read64 frame (lit 0x58) (fun (name : V) =>
+              create src (band second (lit 0xffffffff)) name))
+            (failure (lit 0x26))))))

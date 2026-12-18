@@ -1,0 +1,335 @@
+import Words
+
+def Plan_fsAt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsState index : V) : R :=
+  read64 nsState (lit 0x8) (fun (count : V) =>
+    lt index count
+      (read64 nsState (lit 0x0) (fun (base : V) => ret (plus base (mul index (lit 0x40)))))
+      (ret (lit 0x0)))
+
+def Plan_nsSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sameName : V -> V -> (V -> R) -> R)
+    (jhash : V -> V -> V -> V -> R)
+    (jprobe : V -> V -> V -> V -> V -> R)
+    (nsState path : V) : R :=
+  read64 nsState (lit 0x10) (fun (table : V) =>
+    jhash path table path (lit 0x1505))
+
+def Plan_nsSlot_hash (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sameName : V -> V -> (V -> R) -> R)
+    (jhash : V -> V -> V -> V -> R)
+    (jprobe : V -> V -> V -> V -> V -> R)
+    (nsState path table cursor hashValue : V) : R :=
+  let z := lit 0x0;
+  read8 cursor z (fun (byte : V) =>
+    eq byte z (jprobe path table hashValue z z)
+      (jhash path table (plus cursor (lit 0x1)) (bxor (mul hashValue (lit 0x21)) byte)))
+
+# Remember only the first tombstone. An exact hit still wins until vacancy or exhaustion.
+def Plan_nsSlot_probe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sameName : V -> V -> (V -> R) -> R)
+    (jhash : V -> V -> V -> V -> R)
+    (jprobe : V -> V -> V -> V -> V -> R)
+    (nsState path table hashValue attempts firstDead : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let index := band hashValue (lit 0x1ffff);
+  let slot := plus table (mul index (lit 0x8));
+  let advance := jprobe path table (plus index one) (plus attempts one);
+  let skip := advance firstDead;
+  eq attempts (lit 0x20000) (ret firstDead)
+    (read64 slot z (fun (node : V) =>
+      eq node z (eq firstDead z (ret slot) (ret firstDead))
+        (eq node one (eq firstDead z (advance slot) skip)
+          (read64 node z (fun (key : V) =>
+            sameName path key (fun (hit : V) => eq hit z skip (ret slot)))))))
+
+def Plan_fsNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (path : V) : R :=
+  let z := lit 0x0;
+  let miss := ret z;
+  eq path z miss (lookup path (fun (slot : V) =>
+    eq slot z miss (read64 slot z (fun (node : V) => eq node (lit 0x1) miss (ret node)))))
+
+def Plan_nsLen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jagain : V -> V -> R)
+    (start : V) : R :=
+  jagain start start
+
+def Plan_nsLen_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jagain : V -> V -> R)
+    (start cursor : V) : R :=
+  let z := lit 0x0;
+  read8 cursor z (fun (byte : V) =>
+    eq byte z (ret (sat cursor start)) (jagain start (plus cursor (lit 0x1))))
+
+# The packed allocation includes the terminator. Exact fits consume the old chunk.
+def Plan_nsSave (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (measure : V -> (V -> R) -> R)
+    (nsState path : V) : R :=
+  let z := lit 0x0;
+  let failure := ret z;
+  let chunk := lit 0x4000;
+  measure path (fun (length : V) =>
+    let bytes := plus length (lit 0x1);
+    let commitName := fun (dest remaining : V) =>
+      copyBytes dest path bytes (fun (ignored : V) =>
+        write64 nsState (lit 0x30) (plus dest bytes)
+          (write64 nsState (lit 0x38) (sat remaining bytes) (ret dest)));
+    lt length (lit 0x1000)
+      (read64 nsState (lit 0x38) (fun (left : V) =>
+        read64 nsState (lit 0x30) (fun (cursor : V) =>
+          lt left bytes
+            (allocate chunk (fun (fresh : V) => eq fresh z failure (commitName fresh chunk)))
+            (commitName cursor left))))
+      failure)
+
+# Publish a complete record in a vacant or dead slot before advancing the count.
+def Plan_nsAdd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (saveName : V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (nsState path mode payload size capacity : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let failure := ret z;
+  read64 nsState (lit 0x8) (fun (count : V) =>
+    let serial := plus count one;
+    lt count (lit 0x10000)
+      (lookup path (fun (slot : V) =>
+        eq slot z failure (read64 slot z (fun (old : V) =>
+          lt one old failure (saveName path (fun (saved : V) =>
+            eq saved z failure (read64 nsState z (fun (base : V) =>
+              let node := plus base (mul count (lit 0x40));
+              write64 node z saved
+                (write64 node (lit 0x8) payload
+                (write64 node (lit 0x10) size
+                (write64 node (lit 0x18) capacity
+                (write64 node (lit 0x20) mode
+                (write64 node (lit 0x28) serial
+                (write64 slot z node
+                (write64 nsState (lit 0x8) serial (ret node))))))))))))))))
+      failure)
+
+def Plan_nsDir (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findNode : V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (path mode : V) : R :=
+  let z := lit 0x0;
+  findNode path (fun (node : V) =>
+    eq node z (insert path mode z z z (fun (created : V) => ret created))
+      (read64 node (lit 0x8) (fun (payload : V) => eq payload z (ret node) (ret z))))
+
+# Devices carry their own path as payload. Stop on the first failed allocation or insertion.
+def Plan_fsInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageData : V -> (V -> R) -> R)
+    (imageName : V -> (V -> R) -> R)
+    (imageLength : V -> (V -> R) -> R)
+    (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (measure : V -> (V -> R) -> R)
+    (jfileLoop : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath nsProc nsSelf nsBuffers : V) : R :=
+  let z := lit 0x0;
+  let failure := ret z;
+  let requireNode := fun (node : V) (rest : R) => eq node z failure rest;
+  let systemDir := fun (path : V) (rest : R) =>
+    directory path (lit 0x416d) (fun (node : V) => requireNode node rest);
+  let device := fun (path mode : V) (rest : R) =>
+    insert path mode path z z (fun (node : V) => requireNode node rest);
+  let populate := systemDir nsDev
+    (device fdNullPath (lit 0x21b6)
+    (device fdRandomPath (lit 0x2124)
+    (systemDir nsProc (systemDir nsSelf (jfileLoop nsState nsBuffers z)))));
+  let bootstrap := directory nsRoot (lit 0x41ed) (fun (root : V) =>
+    requireNode root (write64 nsState (lit 0x18) root
+      (directory nsTmp (lit 0x43ff) (fun (tmp : V) => requireNode tmp populate))));
+  allocate (lit 0x400000) (fun (records : V) =>
+    requireNode records (write64 nsState z records
+      (allocate (lit 0x100000) (fun (table : V) =>
+        requireNode table (write64 nsState (lit 0x10) table
+          (write64 nsState (lit 0x20) (lit 0x12) bootstrap))))))
+
+# Only the end of the image list establishes the first mutable index.
+def Plan_fsInit_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageData : V -> (V -> R) -> R)
+    (imageName : V -> (V -> R) -> R)
+    (imageLength : V -> (V -> R) -> R)
+    (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (measure : V -> (V -> R) -> R)
+    (jfileLoop : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath nsProc nsSelf nsBuffers
+     state buffer index : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let seal := read64 state (lit 0x8) (fun (count : V) =>
+    write64 state (lit 0x28) count (ret one));
+  imageName index (fun (path : V) =>
+    eq path z seal (measure path (fun (length : V) =>
+      lt length (lit 0x1000)
+        (copyBytes buffer path (plus length one) (fun (ignored : V) =>
+          jscan state buffer index path buffer))
+        (ret z))))
+
+# Skip the leading slash. Restore each temporary prefix terminator only on success.
+def Plan_fsInit_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (imageData : V -> (V -> R) -> R)
+    (imageName : V -> (V -> R) -> R)
+    (imageLength : V -> (V -> R) -> R)
+    (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (measure : V -> (V -> R) -> R)
+    (jfileLoop : V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> R)
+    (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath nsProc nsSelf nsBuffers
+     state buffer index path cursor : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let slash := lit 0x2f;
+  let failure := ret z;
+  let next := plus cursor one;
+  let resume := jscan state buffer index path next;
+  let prefix := write8 next z z (directory buffer (lit 0x41ed) (fun (node : V) =>
+    eq node z failure (write8 next z slash resume)));
+  let install := imageData path (fun (payload : V) =>
+    eq payload z failure (imageLength path (fun (size : V) =>
+      insert path (lit 0x81ed) payload size z (fun (node : V) =>
+        eq node z failure (jfileLoop state buffer (plus index one))))));
+  read8 next z (fun (byte : V) => eq byte z install (eq byte slash prefix resume))
+
+def Plan_fsCwd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nsState : V) : R :=
+  read64 nsState (lit 0x18) (fun (node : V) =>
+    read64 node (lit 0x0) (fun (path : V) => ret path))
+
+def Plan_nsUp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jloop : V -> V -> R)
+    (path length : V) : R :=
+  jloop path length
+
+def Plan_nsUp_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jloop : V -> V -> R)
+    (path length : V) : R :=
+  let one := lit 0x1;
+  let root := ret one;
+  let shorter := sat length one;
+  lt one length
+    (read8 (plus path shorter) (lit 0x0) (fun (byte : V) =>
+      eq byte (lit 0x2f) (eq shorter (lit 0x0) root (ret shorter)) (jloop path shorter)))
+    root
+
+# Kind four is reserved for trusted kernel strings, never selected by the user delegates.
+def Plan_linkResolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (resolvePath : V -> V -> V -> V -> (V -> R) -> R)
+    (source : V) : R :=
+  resolvePath (lit 0xffffff9c) source (lit 0x1) (lit 0x4) (fun (path : V) => ret path)
+
+def Plan_fsPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (resolvePath : V -> V -> V -> V -> (V -> R) -> R)
+    (fd source which : V) : R :=
+  resolvePath fd source which (lit 0x0) (fun (path : V) => ret path)
+
+def Plan_fsNoFollow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (resolvePath : V -> V -> V -> V -> (V -> R) -> R)
+    (fd source which : V) : R :=
+  resolvePath fd source which (lit 0x3) (fun (path : V) => ret path)
+
+def Plan_fsLinkNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (saveName : V -> (V -> R) -> R)
+    (path target length : V) : R :=
+  let z := lit 0x0;
+  saveName target (fun (saved : V) =>
+    eq saved z (ret z)
+      (insert path (lit 0xa1ff) saved length (lit 0x1) (fun (node : V) => ret node)))

@@ -1,0 +1,264 @@
+import Words
+
+# No walk before validating extent, alignment and requested rights.
+def Plan_pgEdit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (start count perms mode : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  extent start count (fun (limit : V) =>
+    eq limit z bad (eq (band start (lit 0xfff)) z
+      (allowed perms (fun (ok : V) => eq ok z bad
+        (jscan start limit perms mode z z z start))) bad))
+
+# Phase zero discovers demand. Phase one reserves resources, never a third pass.
+def Plan_pgEdit_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (start limit perms mode phase pool need va : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := jabort phase pool;
+  let commit := jwritePage limit perms mode phase pool start;
+  let finish := eq mode (lit 0x5) (ret one)
+    (eq need z commit (eq phase one commit
+      (jscan start limit perms mode one pool need start)));
+  lt va limit (walk va phase (fun (slot : V) =>
+    let hole := fun (demand : V) => jscan start limit perms mode phase pool demand
+      (shl (plus (shr va slot) one) slot);
+    let missing := eq mode (lit 0x3) fail
+      (eq mode (lit 0x2) (hole one) (eq mode (lit 0x6) (hole one) (hole need)));
+    let table := fun (stop : V) => eq mode (lit 0x5)
+      (vacant slot (shr (plus (sat stop va) (lit 0xfff)) (lit 0xc)) (fun (ok : V) =>
+        eq ok z fail (jscan start limit perms mode phase pool need stop)))
+      (jinspect start limit perms mode phase pool need va slot stop);
+    let edge := plus (bor va (lit 0x1fffff)) one;
+    eq slot z fail (lt slot (lit 0xffff800000000000) missing
+      (lt limit edge (table limit) (table edge))))) finish
+
+# Check the union itself, not just each operand. Past-EOF is never mergeable.
+def Plan_pgEdit_inspect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (start limit perms mode phase pool need va slot bound : V) : R :=
+  let z := lit 0x0;
+  let fail := jabort phase pool;
+  let reserve := jallocate start limit perms mode phase pool va slot bound;
+  let keep := jnext start limit perms mode phase pool need va slot bound;
+  read64 slot z (fun (bits : V) =>
+    let borrowed := band bits (lit 0x20000000000000);
+    let empty := eq mode (lit 0x3) fail (eq mode (lit 0x2) reserve keep);
+    let upgrade := eq mode (lit 0x3)
+      (eq borrowed z keep (eq (band perms (lit 0x2)) z keep reserve)) keep;
+    let merge := eq (band bits (lit 0x100)) z
+      (joined bits perms (fun (rights : V) => allowed rights (fun (ok : V) =>
+        eq ok z fail (lt bits (lit 0x1000) reserve (eq borrowed z keep reserve))))) fail;
+    eq bits z empty (eq (band bits (lit 0x4)) z fail (eq mode (lit 0x2) merge upgrade)))
+
+def Plan_pgEdit_allocate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (start limit perms mode phase pool va slot bound : V) : R :=
+  let z := lit 0x0;
+  let resume := fun (head : V) => jnext start limit perms mode phase head (lit 0x1) va slot bound;
+  eq phase z (resume pool) (take (fun (frame : V) =>
+    eq frame z (jabort phase pool) (store frame z pool (resume frame))))
+
+def Plan_pgEdit_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (start limit perms mode phase pool need va slot bound : V) : R :=
+  let addr := plus va (lit 0x1000);
+  lt addr bound (jinspect start limit perms mode phase pool need addr (plus slot (lit 0x8)) bound)
+    (jscan start limit perms mode phase pool need addr)
+
+# Commit walks without allocation. Retirement precedes the final result.
+def Plan_pgEdit_writePage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (limit perms mode phase pool va : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  lt va limit (walk va z (fun (slot : V) =>
+    let edge := plus (bor va (lit 0x1fffff)) one;
+    let send := jemit limit perms mode phase pool va slot;
+    lt slot (lit 0xffff800000000000)
+      (jwritePage limit perms mode phase pool (shl (plus (shr va slot) one) slot))
+      (lt limit edge (send limit) (send edge))))
+    (retire pool (fun (ignored : V) => eq phase (lit 0x2) (ret z) (ret one)))
+
+# Release and replacement recycle only owned frames. A borrowed upgrade copies
+# into the popped frame before publishing it. A new page clears its pool link.
+def Plan_pgEdit_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (limit perms mode phase pool va slot bound : V) : R :=
+  let z := lit 0x0;
+  let base := lit 0xffff800000000000;
+  let page := lit 0x1000;
+  let resume := fun (head : V) => jadvance limit perms mode phase head va slot bound;
+  let put := fun (head entry : V) => store slot z entry (resume head);
+  read64 slot z (fun (bits : V) =>
+    let phys := band bits (lit 0xffffffffff000);
+    let borrowed := band bits (lit 0x20000000000000);
+    let frame := plus base phys;
+    let recycle := lt bits page (resume pool)
+      (eq borrowed z (store frame z pool (resume frame)) (resume pool));
+    let replace := fresh perms (fun (entry : V) => store slot z entry recycle);
+    let install := fun (rights head addr : V) =>
+      publish addr rights bits (fun (entry : V) => put head entry);
+    let detach := fun (rights : V) => read64 pool z (fun (tail : V) =>
+      copy pool frame page (fun (ignored : V) => install rights tail (sat pool base)));
+    let protect := lt bits page (change bits perms (fun (entry : V) => put pool entry))
+      (eq borrowed z (install perms pool phys)
+        (eq (band perms (lit 0x2)) z (view phys perms (fun (entry : V) => put pool entry))
+          (detach perms)));
+    let merge := joined bits perms (fun (rights : V) => lt bits page
+      (read64 pool z (fun (tail : V) => store pool z z (install rights tail (sat pool base))))
+      (eq borrowed z (install rights pool phys) (detach rights)));
+    eq mode (lit 0x4) (store slot z z recycle)
+      (eq mode (lit 0x6) replace (eq mode (lit 0x3) protect merge)))
+
+def Plan_pgEdit_advance (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (limit perms mode phase pool va slot bound : V) : R :=
+  let addr := plus va (lit 0x1000);
+  lt addr bound (jemit limit perms mode phase pool addr (plus slot (lit 0x8)) bound)
+    (jwritePage limit perms mode phase pool addr)
+
+# Do not simplify the phase test: equality is an arbitrary handler here.
+def Plan_pgEdit_abort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (vacant change : V -> V -> (V -> R) -> R) (fresh : V -> (V -> R) -> R)
+    (joined extent : V -> V -> (V -> R) -> R) (publish : V -> V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (view walk : V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jallocate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jwritePage : V -> V -> V -> V -> V -> V -> R)
+    (jemit jadvance : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jabort : V -> V -> R)
+    (phase pool : V) : R :=
+  let bad := ret (lit 0x0);
+  eq phase (lit 0x0) bad (retire pool (fun (ignored : V) =>
+    eq (lit 0x2) (lit 0x2) bad (ret (lit 0x1))))

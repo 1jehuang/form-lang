@@ -1,0 +1,116 @@
+import Words
+
+# Both checks precede any progress, including marker skipping.
+def DiscardGate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V) (bits : V) (ok : R) : R :=
+  eq (band bits (lit 0x4)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0xc)))
+    (eq (band bits (lit 0x10000000000100)) (lit 0x0) ok (ret (wrap (lit 0x0) (lit 0x5f))))
+
+# Given two nonzero mask observations, even an arbitrary success arm is irrelevant.
+def DiscardNonzero (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (P : R -> Prop) (y n : R), P n -> P (test y n)
+
+theorem discardFileRefused : forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V) (bits : V) (ok : R),
+    DiscardNonzero R (eq (band bits (lit 0x4)) (lit 0x0)) ->
+    DiscardNonzero R (eq (band bits (lit 0x10000000000100)) (lit 0x0)) ->
+    forall (P : R -> Prop), P (ret (wrap (lit 0x0) (lit 0x5f))) ->
+    P (DiscardGate V R lit ret eq wrap band bits ok) :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V) (bits : V) (ok : R)
+    (user : DiscardNonzero R (eq (band bits (lit 0x4)) (lit 0x0)))
+    (file : DiscardNonzero R (eq (band bits (lit 0x10000000000100)) (lit 0x0)))
+    (P : R -> Prop) (err : P (ret (wrap (lit 0x0) (lit 0x5f)))) =>
+  let refused := ret (wrap (lit 0x0) (lit 0x5f));
+  user P (ret (wrap (lit 0x0) (lit 0xc)))
+    (eq (band bits (lit 0x10000000000100)) (lit 0x0) ok refused) (file P ok refused err)
+
+def Plan_vmDiscard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prefix : V -> V -> V -> (V -> R) -> R) (bound : V -> V -> (V -> R) -> R)
+    (reset retire : V -> (V -> R) -> R) (walk : V -> V -> (V -> R) -> R)
+    (jprobe : V -> V -> V -> V -> R) (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jrelease : V -> V -> V -> R) (jdrop : V -> V -> V -> V -> V -> R)
+    (va count : V) : R :=
+  let z := lit 0x0;
+  let gap := ret (wrap z (lit 0xc));
+  eq count z (ret z) (bound va count (fun (limit : V) =>
+    eq limit z gap (eq (band (bor va count) (lit 0xfff)) z (jprobe va limit z z) gap)))
+
+def Plan_vmDiscard_probe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prefix : V -> V -> V -> (V -> R) -> R) (bound : V -> V -> (V -> R) -> R)
+    (reset retire : V -> (V -> R) -> R) (walk : V -> V -> (V -> R) -> R)
+    (jprobe : V -> V -> V -> V -> R) (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jrelease : V -> V -> V -> R) (jdrop : V -> V -> V -> V -> V -> R)
+    (pos limit first last : V) : R :=
+  walk pos (lit 0x0) (fun (slot : V) =>
+    let edge := plus (bor pos (lit 0x1fffff)) (lit 0x1);
+    let visit := jcheck pos limit first last slot;
+    lt slot (lit 0xffff800000000000) (ret (wrap (lit 0x0) (lit 0xc)))
+      (lt limit edge (visit limit) (visit edge)))
+
+def Plan_vmDiscard_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prefix : V -> V -> V -> (V -> R) -> R) (bound : V -> V -> (V -> R) -> R)
+    (reset retire : V -> (V -> R) -> R) (walk : V -> V -> (V -> R) -> R)
+    (jprobe : V -> V -> V -> V -> R) (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jrelease : V -> V -> V -> R) (jdrop : V -> V -> V -> V -> V -> R)
+    (pos limit first last slot endPage : V) : R :=
+  # Track the hull of backed pages. Only a completed scan may enter release.
+  let z := lit 0x0;
+  let advance := fun (p s lo hi : V) =>
+    lt p endPage (jcheck p limit lo hi s endPage)
+      (lt p limit (jprobe p limit lo hi) (eq lo z (ret z) (jrelease lo hi z)));
+  let next := plus pos (lit 0x1000);
+  let recordPage := fun (lo : V) => advance next (plus slot (lit 0x8)) lo next;
+  read64 slot z (fun (bits : V) => DiscardGate V R lit ret eq wrap band bits
+    (lt bits (lit 0x1000)
+      (prefix slot (shr (sat endPage pos) (lit 0xc)) bits (fun (n : V) =>
+        advance (plus pos (shl n (lit 0xc))) (plus slot (shl n (lit 0x3))) first last))
+      (eq first z (recordPage pos) (recordPage first))))
+
+def Plan_vmDiscard_release (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prefix : V -> V -> V -> (V -> R) -> R) (bound : V -> V -> (V -> R) -> R)
+    (reset retire : V -> (V -> R) -> R) (walk : V -> V -> (V -> R) -> R)
+    (jprobe : V -> V -> V -> V -> R) (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jrelease : V -> V -> V -> R) (jdrop : V -> V -> V -> V -> V -> R)
+    (va last pool : V) : R :=
+  # Relies on stable tables between passes.
+  walk va (lit 0x0) (fun (slot : V) =>
+    let edge := plus (bor va (lit 0x1fffff)) (lit 0x1);
+    let visit := jdrop va last pool slot;
+    lt last edge (visit last) (visit edge))
+
+def Plan_vmDiscard_drop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prefix : V -> V -> V -> (V -> R) -> R) (bound : V -> V -> (V -> R) -> R)
+    (reset retire : V -> (V -> R) -> R) (walk : V -> V -> (V -> R) -> R)
+    (jprobe : V -> V -> V -> V -> R) (jcheck : V -> V -> V -> V -> V -> V -> R)
+    (jrelease : V -> V -> V -> R) (jdrop : V -> V -> V -> V -> V -> R)
+    (va last pool slot endPage : V) : R :=
+  let z := lit 0x0;
+  let next := plus va (lit 0x1000);
+  let advance := fun (head : V) =>
+    lt next endPage (jdrop next last head (plus slot (lit 0x8)) endPage)
+      (lt next last (jrelease next last head) (retire head (fun (v : V) => ret z)));
+  read64 slot z (fun (bits : V) =>
+    let frame := plus (band bits (lit 0xffffffffff000)) (lit 0xffff800000000000);
+    lt bits (lit 0x1000) (advance pool)
+      (reset bits (fun (flags : V) => write64 slot z flags (write64 frame z pool (advance frame)))))

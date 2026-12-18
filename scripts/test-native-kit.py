@@ -303,6 +303,43 @@ def refuse(kit, work):
     print('PASS no-clobber, missing root, changed registry/proof, wrong host, stale manifest, bad proof and cleanup', flush=True)
 
 
+def architecture_control(work, kit):
+    # Use exactly the two files and pin shipped to a user of the extracted kit.
+    doc = (kit/'README.md').read_bytes().split(b'## Require an architecture check\n')[1]
+    example = doc.split(b'\n## ', 1)[0]
+    source, model = re.findall(rb'```text\n(.*?)```', example, re.S)
+    root = work/'architecture'
+    root.mkdir()
+
+    def digest(raw):
+        return sha256(b'A\0' + raw + b'\0').hexdigest().encode()
+
+    def assemble(plan, error=None):
+        (root/'Model.form').write_bytes(plan)
+        pin = '2:' + sha256(plan).hexdigest() + ' A'
+        if not error and f"./form --assembly --architecture '{pin}' A.form A.s\n".encode() not in example:
+            raise AssertionError('tutorial command does not match its architecture')
+        run(root, '--assembly', '--architecture', pin, 'A.form', 'A.s',
+            executable=kit/'form', error=error)
+
+    original = root/'A.form'
+    assembly = root/'A.s'
+    original.write_bytes(source)
+    assemble(model)
+    expected = assembly.read_bytes()
+    if not expected or model.count(digest(source)) != 1 or source.count(b'load64 p 0') != 1:
+        raise AssertionError('missing example output, source pin or load')
+    changed = source.replace(b'load64 p 0', b'load64 p 8')
+    original.write_bytes(changed)
+    for plan, error in ((model, 'architecture source closure differs'),
+                        (model.replace(digest(source), digest(changed)),
+                         'declaration ArchFlow_readSlot failed type checking')):
+        assemble(plan, error)
+        if assembly.read_bytes() != expected:
+            raise AssertionError('rejected tutorial build overwrote the original assembly')
+    print('PASS pinned kit example, stale source and re-pinned wrong load rejected', flush=True)
+
+
 def identity(host, stdout):
     rows = [line for line in host.split(b'\n') if line.startswith(b'015')]
     number = rb'(?:0|[1-9][0-9]*)'
@@ -371,6 +408,7 @@ def test(work):
         raise AssertionError(result.stderr)
     version = identity(entries['bootstrap/host.txt'], result.stdout)
     print(f'version={version} tag=v{version} commit={match[1]}', flush=True)
+    architecture_control(work, kit)
     cold_controls(work, kit, entries, cold)
     run(kit, '--snapshot', '../reviewed')
     if (work/'reviewed').read_bytes() != entries['KIT.sha256']:

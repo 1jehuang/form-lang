@@ -1,0 +1,134 @@
+import Words
+
+# Reject signed displacement overflow before checking alignment and read access.
+# Only an owner match permits the separately guarded OWNER_DIED write.
+def Plan_robustDeath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (task node delta pending : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  let inspect := fun (addrWord : V) =>
+    let notify := read64 task (lit 0x10) (fun (group : V) =>
+      wake group addrWord one (lit 0xffffffff) (fun (ignored : V) => done));
+    let process := fun (bits : V) =>
+      let owner := band bits (lit 0x3fffffff);
+      let waiters := band bits (lit 0x80000000);
+      let mark := write32 addrWord z (bor waiters (lit 0x40000000))
+        (eq waiters z done notify);
+      let owned := read64 task (lit 0x8) (fun (tid : V) =>
+        eq owner tid (access addrWord (lit 0x4) one (fun (ok : V) => eq ok z done mark)) done);
+      # Pending unlock with cleared owner needs a wake but no write.
+      eq pending z owned (eq owner z notify owned);
+    eq (band addrWord (lit 0x3)) z
+      (access addrWord (lit 0x4) z (fun (ok : V) => eq ok z done (read32 addrWord z process)))
+      done;
+  let forward := plus node delta;
+  let magnitude := wrap z delta;
+  lt delta (lit 0x8000000000000000)
+    (lt forward node done (inspect forward))
+    (lt node magnitude done (inspect (sat node magnitude)))
+
+# Detach before validation. The single 24-byte check covers all three header fields.
+def Plan_robustExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (death : V -> V -> V -> V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> V -> R) (tls : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  read64 tls (lit 0x8) (fun (head : V) =>
+    let start := read64 head z (fun (link : V) =>
+      read64 head (lit 0x8) (fun (delta : V) =>
+        read64 head (lit 0x10) (fun (pending : V) =>
+          current (fun (task : V) =>
+            walk task head delta pending (band pending (lit 0xfffffffffffffffe)) link (lit 0x800)))));
+    write64 tls (lit 0x8) z (eq head z done
+      (access head (lit 0x18) z (fun (ok : V) => eq ok z done start))))
+
+# Every stop, including an unreadable link, still considers the untagged pending node.
+def Plan_robustExit_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (death : V -> V -> V -> V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> V -> R)
+    (tls task head delta pending deferred link left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  let readable := fun (ptr : V) => fun (bad good : R) =>
+    access ptr (lit 0x8) z (fun (ok : V) => eq ok z bad good);
+  let last := death task pending delta one (fun (ignored : V) => done);
+  let finish := eq pending deferred
+    (eq pending z done (eq pending head done (readable pending done last))) done;
+  let node := band link (lit 0xfffffffffffffffe);
+  # Snapshot the successor before death can write through an alias of the link.
+  let advance := read64 node z (fun (next : V) =>
+    let resume := walk task head delta pending deferred next (sat left one);
+    eq (band link one) z
+      (eq node deferred resume (death task node delta z (fun (ignored : V) => resume))) resume);
+  eq left z finish (eq node head finish (readable node finish advance))
+
+# Zero and explicit self use TLS, never the saved head in the task table.
+def Plan_robustGet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atIndex : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R) (output : V -> V -> R) (tls frame : V) : R :=
+  let z := lit 0x0;
+  let localHead := read64 tls (lit 0x8) (fun (head : V) => output frame head);
+  read64 frame (lit 0x48) (fun (arg : V) =>
+    let tid := band arg (lit 0xffffffff);
+    current (fun (self : V) =>
+      eq tid z localHead (read64 self (lit 0x8) (fun (mine : V) =>
+        eq tid mine localHead (read64 self (lit 0x10) (fun (group : V) => scan frame tid group z))))))
+
+# A live matching task outside the caller's group is denied, not skipped.
+def Plan_robustGet_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atIndex : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R) (output : V -> V -> R) (tls frame tid group i : V) : R :=
+  let z := lit 0x0;
+  let missing := ret (lit 0xfffffffffffffffd);
+  let skip := scan frame tid group (plus i (lit 0x1));
+  lt i (lit 0x40) (atIndex i (fun (task : V) =>
+    let authorize := read64 task (lit 0x10) (fun (peer : V) =>
+      eq peer group (read64 task (lit 0x88) (fun (head : V) => output frame head))
+        (ret (lit 0xffffffffffffffff)));
+    let identify := read64 task (lit 0x8) (fun (id : V) => eq id tid authorize skip);
+    eq task z missing (read64 task z (fun (state : V) =>
+      eq state z skip (eq state (lit 0x4) skip (eq state (lit 0x5) skip identify)))))) missing
+
+# Length is committed even if the second destination subsequently faults.
+def Plan_robustGet_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atIndex : V -> (V -> R) -> R) (current : (V -> R) -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R) (output : V -> V -> R) (tls frame head : V) : R :=
+  let z := lit 0x0;
+  let fault := ret (lit 0xfffffffffffffff2);
+  let put := fun (ptr value : V) => fun (rest : R) =>
+    access ptr (lit 0x8) (lit 0x1) (fun (ok : V) => eq ok z fault (write64 ptr z value rest));
+  read64 frame (lit 0x58) (fun (len : V) =>
+    read64 frame (lit 0x50) (fun (out : V) => put len (lit 0x18) (put out head (ret z))))

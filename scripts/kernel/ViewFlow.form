@@ -1,0 +1,283 @@
+import Words
+
+# Only whole pages of an aligned, rights-approved archive range can be shared.
+def Plan_vmView (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive start length perms replace src count : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let base := lit 0xffff800000000000;
+  let mask := lit 0xfff;
+  lt length count bad (lt (lit 0x1) replace bad
+    (eq (band (bor start length) mask) z
+      (allowed perms (fun (ok : V) => eq ok z bad
+        (getLimit start length (fun (limit : V) =>
+          let begin := jcheck start limit perms replace src count;
+          let privateOnly := begin z start;
+          eq limit z bad (lt src base bad (memory (fun (size : V) =>
+            let offset := sat src base;
+            lt size offset bad (lt (sat size offset) count bad
+              (lt count (lit 0x1000) privateOnly
+                (eq (band src mask) z
+                  (rights perms (fun (safe : V) => eq safe z privateOnly
+                    (read64 archive z (fun (root : V) =>
+                      eq root z privateOnly (lt src root privateOnly
+                        (read64 root (lit 0x8) (fun (bytes : V) =>
+                          let pos := sat src root;
+                          lt bytes pos privateOnly (lt (sat bytes pos) count privateOnly
+                            (begin (band count (lit 0xfffffffffffff000)) start)))))))))
+                  privateOnly)))))))))) bad))
+
+# Validate a table-sized slice. Replacement checks each old leaf instead of vacancy.
+def Plan_vmView_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive start limit perms replace src count share va : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  walk va (lit 0x1) (fun (slot : V) =>
+    let fit := fun (bytes : V) =>
+      let next := plus va bytes;
+      let pages := shr bytes (lit 0xc);
+      eq replace z
+        (vacant slot pages (fun (ok : V) => eq ok z bad
+          (jchecked start limit perms replace src count share next)))
+        (jinspect start limit perms replace src count share next slot pages);
+    let room := sat limit va;
+    let span := sat (lit 0x200000) (band va (lit 0x1fffff));
+    lt slot (lit 0xffff800000000000) bad (lt room span (fit room) (fit span)))
+
+# A nonempty supervisor leaf rejects replacement before reservation.
+def Plan_vmView_inspect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive start limit perms replace src count share va slot n : V) : R :=
+  let z := lit 0x0;
+  read64 slot z (fun (old : V) =>
+    let left := sat n (lit 0x1);
+    let advance := eq left z (jchecked start limit perms replace src count share va)
+      (jinspect start limit perms replace src count share va (plus slot (lit 0x8)) left);
+    eq old z advance (eq (band old (lit 0x4)) z (ret z) advance))
+
+# Round up only the private suffix, excluding EOF padding.
+def Plan_vmView_checked (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive start limit perms replace src count share va : V) : R :=
+  let bytes := sat count share;
+  lt va limit (jcheck start limit perms replace src count share va)
+    (jreserve start limit perms src share bytes (lit 0x0) (shr (plus bytes (lit 0xfff)) (lit 0xc)))
+
+# Exhaustion retires the reservation list. Only success converts share to a VA boundary.
+def Plan_vmView_reserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive start limit perms src share pending readyFrames n : V) : R :=
+  let z := lit 0x0;
+  eq n z
+    (bus perms (fun (marker : V) =>
+      jspan limit perms (plus src share) (plus start share) pending readyFrames marker
+        (sat src (lit 0xffff800000000000)) start z))
+    (take (fun (frame : V) => eq frame z
+      (retire readyFrames (fun (ignored : V) => ret z))
+      (store frame z readyFrames
+        (jreserve start limit perms src share pending frame (sat n (lit 0x1))))))
+
+# Revisit validated tables without creation and clamp to the mapping limit.
+def Plan_vmView_span (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive limit perms src share pending readyFrames marker phys va pool : V) : R :=
+  walk va (lit 0x0) (fun (slot : V) =>
+    let endVA := plus (bor va (lit 0x1fffff)) (lit 0x1);
+    let emit := jemit limit perms src share pending readyFrames marker phys va pool slot;
+    lt limit endVA (emit limit) (emit endVA))
+
+# Recycle displaced owned frames only. Markers and borrowed leaves never join the pool.
+def Plan_vmView_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive limit perms src share pending readyFrames marker phys va pool slot bound : V) : R :=
+  let z := lit 0x0;
+  read64 slot z (fun (old : V) =>
+    let put := fun (head : V) => jput limit perms src share pending readyFrames marker phys va head slot bound;
+    let frame := plus (band old (lit 0xffffffffff000)) (lit 0xffff800000000000);
+    lt old (lit 0x1000) (put pool)
+      (eq (band old (lit 0x20000000000000)) z (store frame z pool (put frame)) (put pool)))
+
+# Publish a view, an owned copy or the EOF marker. Retire displaced frames after the last store.
+def Plan_vmView_put (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive limit perms src share pending readyFrames marker phys va pool slot bound : V) : R :=
+  let z := lit 0x0;
+  let page := lit 0x1000;
+  let publish := fun (source left head addr bits : V) =>
+    let next := plus va page;
+    store slot z bits (lt next bound
+      (jemit limit perms source share left head marker addr next pool (plus slot (lit 0x8)) bound)
+      (lt next limit (jspan limit perms source share left head marker addr next pool)
+        (retire pool (fun (ignored : V) => ret (lit 0x1)))));
+  lt va share
+    (viewEntry phys perms (fun (bits : V) => publish src pending readyFrames (plus phys page) bits))
+    (eq pending z (publish src pending readyFrames phys marker)
+      (read64 readyFrames z (fun (head : V) =>
+        let fill := fun (bytes : V) =>
+          let addr := sat readyFrames (lit 0xffff800000000000);
+          copy readyFrames src bytes (fun (ignored : V) =>
+            fileEntry addr perms (fun (bits : V) =>
+              publish (plus src bytes) (sat pending bytes) head addr bits));
+        store readyFrames z z (lt pending page (fill pending) (fill page)))))
+
+# Preserve the retire effect on exhaustion. No law for stores, retire or any cut is needed.
+def ViewExhausted : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive start limit perms src share pending readyFrames n : V)
+    (need : forall (P : R -> Prop) (y n0 : R), P n0 -> P (eq n (lit 0x0) y n0))
+    (empty : forall (P : R -> Prop) (k : V -> R), P (k (lit 0x0)) -> P (take k))
+    (zero : forall (P : R -> Prop) (y n0 : R), P y -> P (eq (lit 0x0) (lit 0x0) y n0))
+    (P : R -> Prop) (rollback : P (retire readyFrames (fun (ignored : V) => ret (lit 0x0)))),
+  P (Plan_vmView_reserve V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store
+    allowed rights copy memory vacant bus fileEntry getLimit retire take viewEntry walk
+    jcheck jinspect jchecked jreserve jspan jemit jput archive start limit perms src share pending readyFrames n)
+
+theorem viewExhausted : ViewExhausted := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed rights : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (vacant : V -> V -> (V -> R) -> R)
+    (bus : V -> (V -> R) -> R) (fileEntry getLimit : V -> V -> (V -> R) -> R)
+    (retire : V -> (V -> R) -> R) (take : (V -> R) -> R)
+    (viewEntry walk : V -> V -> (V -> R) -> R)
+    (jcheck : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinspect : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jchecked jreserve : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jspan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jemit jput : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (archive start limit perms src share pending readyFrames n : V)
+    (need : forall (P : R -> Prop) (y n0 : R), P n0 -> P (eq n (lit 0x0) y n0))
+    (empty : forall (P : R -> Prop) (k : V -> R), P (k (lit 0x0)) -> P (take k))
+    (zero : forall (P : R -> Prop) (y n0 : R), P y -> P (eq (lit 0x0) (lit 0x0) y n0))
+    (P : R -> Prop) (rollback : P (retire readyFrames (fun (ignored : V) => ret (lit 0x0)))) =>
+  let z := lit 0x0;
+  let unwind := retire readyFrames (fun (ignored : V) => ret z);
+  let link := fun (frame : V) => store frame z readyFrames
+    (jreserve start limit perms src share pending frame (sat n (lit 0x1)));
+  let resume := fun (frame : V) => eq frame z unwind (link frame);
+  let done := bus perms (fun (marker : V) =>
+    jspan limit perms (plus src share) (plus start share) pending readyFrames marker
+      (sat src (lit 0xffff800000000000)) start z);
+  need P done (take resume) (empty P resume (zero P unwind (link z) rollback))

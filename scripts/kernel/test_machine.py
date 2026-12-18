@@ -435,10 +435,10 @@ class FormKernel(unittest.TestCase):
     artifacts = machine.ROOT / '.lake/serverless'
     banner = b'Form Kernel: x86_64\n'
 
-    def execute(self, *args):
+    def execute(self, *args, timeout=45):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as cwd:
             return subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=45)
+                                  capture_output=True, timeout=timeout)
 
     def guest(self, *args, memory=128, output=b'', status=0):
         result = self.execute(self.artifacts / 'form-kernel', self.backend, '--report', '--memory',
@@ -516,10 +516,13 @@ class FormKernel(unittest.TestCase):
                 self.assertTrue(frame.read_bytes() == expected, 'host Pages frame clobbered')
                 script += f'if /form --proof-frame /src/{bad.name} frame >&2; then exit 1; fi\n'
             script += '/usr/bin/cat frame\n'
+            # Four checks and a 6 MB v2 frame can exceed the nominal 30 s
+            # guest allowance on TCG. Keep the launcher's 60 s wall limit.
             result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
+                                  '--ticks', '6000',
                                   '--file', '/form', compiler, '--tree', '/src', src,
                                   '--elf', '/usr/bin/cat', '/usr/bin/cat', '--elf', '/bin/sh', '/bin/sh',
-                                  '--', '/bin/sh', '-ec', script)
+                                  '--', '/bin/sh', '-ec', script, timeout=70)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
             for _, name, _, _ in mutations:
                 self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
@@ -776,20 +779,43 @@ class FormApplications(unittest.TestCase):
         self.cwd = Path(tmp.name)
         self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
-    def test_pages_requires_publish_result(self):
+    def _valid_frame(self, module):
         for source in Path(__file__).resolve().parent.glob('*.form'):
             shutil.copyfile(source, self.cwd / source.name)
         frame = self.cwd / 'frame'
 
         def check():
-            return subprocess.run([machine.ROOT / 'form', '--proof-frame', 'Pages.form', frame],
+            return subprocess.run([machine.ROOT / 'form', '--proof-frame', module + '.form', frame],
                                   cwd=self.cwd, capture_output=True, timeout=30)
 
         valid = check()
         self.assertEqual(valid.returncode, 0, valid.stderr)
         good = frame.read_bytes()
         self.assertTrue(good)
+        return module.encode(), check, frame, good
 
+    def _assert_repinned_rejected(self, baseline, declaration):
+        module, check, frame, good = baseline
+        # Re-pin only the snapshot so the generated obligation decides admission.
+        stale = check()
+        self.assertEqual(stale.returncode, 1)
+        digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
+                              stale.stderr)
+        self.assertIsNotNone(digest, stale.stderr)
+        self.assertEqual(frame.read_bytes(), good)
+        profile = self.cwd / 'Architecture.form'
+        prefix = b'module ' + module + b' '
+        updated, count = re.subn(rb'(?m)^' + prefix + rb'[0-9a-f]{64}$', prefix + digest[1],
+                                 profile.read_bytes())
+        self.assertEqual(count, 1)
+        profile.write_bytes(updated)
+        rejected = check()
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertEqual(rejected.stderr, b'declaration ' + declaration + b' failed type checking\n')
+        self.assertEqual(frame.read_bytes(), good)
+
+    def test_pages_requires_publish_result(self):
+        baseline = self._valid_frame('Pages')
         results = self.cwd / 'LeafResults.form'
         theorem = (b'theorem Result_pgPublish (phys perms prior : W64) : '
                    b'WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl')
@@ -802,23 +828,72 @@ class FormApplications(unittest.TestCase):
         self.assertEqual(raw.count(spec), 1)
         raw = raw.replace(spec, spec.replace(b'0x0010000000000000', b'0x0000000000000000'))
         results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
+        self._assert_repinned_rejected(baseline, b'ArchResult_pgPublish')
 
-        # Re-pin only the snapshot so the generated result obligation decides admission.
-        stale = check()
-        self.assertEqual(stale.returncode, 1)
-        digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
-                              stale.stderr)
-        self.assertIsNotNone(digest, stale.stderr)
-        self.assertEqual(frame.read_bytes(), good)
-        profile = self.cwd / 'Architecture.form'
-        updated, count = re.subn(rb'(?m)^module Pages [0-9a-f]{64}$', b'module Pages ' + digest[1],
-                                 profile.read_bytes())
-        self.assertEqual(count, 1)
-        profile.write_bytes(updated)
-        rejected = check()
-        self.assertEqual(rejected.returncode, 1, rejected.stderr)
-        self.assertEqual(rejected.stderr, b'declaration ArchResult_pgPublish failed type checking\n')
-        self.assertEqual(frame.read_bytes(), good)
+    def test_pages_requires_flow(self):
+        self._check_flows('Pages', [
+            (b'pgFill', b'store64 slot bits', b'store64 slot phys'),
+            (b'pgFill', b'store64 slot bits\ncall kInvalidate va',
+             b'call kInvalidate va\nstore64 slot bits'),
+            (b'pgFill', b'if ok == 0 goto bad', b'if ok != 0 goto bad'),
+            (b'pgTake', b'store64 head link', b'store64 head frame'),
+            (b'pgLimit', b'if count > room goto bad', b'if count >= room goto bad'),
+            (b'pgEdit_inspect', b'tmp = call pgJoined bits perms', b'tmp = call pgJoined bits bits'),
+            (b'pgEdit_emit', b'merged = call pgJoined bits perms', b'merged = call pgJoined bits bits'),
+            (b'pgEdit_emit', b'kCopy frame tmp 4096', b'kCopy frame tmp 4095'),
+            (b'pgEdit_emit', b'pgPublish phys merged bits', b'pgPublish phys perms bits'),
+            (b'vmDiscard_check', b'flags = bits & pgFileOrPast', b'flags = bits & Pte_past_mask'),
+            (b'pgBytes_transfer', b'src = src + chunk', b'src = src + count'),
+        ])
+
+    def test_syscall_requires_flow(self):
+        self._check_flows('Linux', [
+            (b'linuxCall', b'n = load64 frame Frame_rax', b'n = load64 frame Frame_rdi'),
+            (b'linuxCall', b'Gate_pollCall goto pollCall', b'Gate_pipeCall goto pollCall'),
+            (b'linuxCall', b'0 -% 38', b'0 -% 22'),
+            (b'linuxCall', b'call userOk ptr 8 1', b'call userOk ptr 8 0'),
+        ])
+        self._check_flows('Memory', [
+            (b'memCall', b'Frame_r10', b'Frame_rcx'),
+            (b'memCall', b'call memMap a n p flags fd off', b'call memMap a n p flags off fd'),
+            (b'memCall_range', b't = call PageAllowed p', b't = call PageAllowed a'),
+            (b'memPlace_scan', b'budget = budget - n', b'budget = budget + n'),
+            (b'memBreak', b'store64 s target 8', b'store64 s target 16'),
+        ])
+
+    def test_generated_routes_and_policy_require_exact_meaning(self):
+        for module, source, old, new, declaration in [
+            ('Linux', 'Routes.form', b'pid : 39;', b'pid : 39 40;', b'DispatchLaw'),
+            ('Pages', 'PolicyFlow.form', b'PolicyBit 0x3f', b'PolicyBit 0x3e', b'ArchFlow_PageAllowed'),
+        ]:
+            with self.subTest(module=module, declaration=declaration):
+                baseline = self._valid_frame(module)
+                path = self.cwd / source
+                raw = path.read_bytes()
+                self.assertEqual(raw.count(old), 1)
+                path.write_bytes(raw.replace(old, new))
+                self._assert_repinned_rejected(baseline, declaration)
+
+    def test_task_and_signal_frames_require_flow(self):
+        self._check_flows('Task', [
+            (b'taskFrame', b'0x202 Frame_flags', b'0x2 Frame_flags'),
+        ])
+        self._check_flows('Delivery', [
+            (b'signalReturn_checkFp', b'fp = load64 mc 184', b'fp = load64 mc 176'),
+        ])
+
+    def _check_flows(self, module, cases):
+        baseline = self._valid_frame(module)
+        source = self.cwd / (module + '.form')
+        original = source.read_bytes()
+        for segment, old, new in cases:
+            with self.subTest(segment=segment, replacement=new):
+                start = re.search(rb'(?m)^proc ' + segment.partition(b'_')[0] + rb'\b', original).start()
+                end = original.index(b'\nend\n', start)
+                body = original[start:end]
+                self.assertEqual(body.count(old), 1)
+                source.write_bytes(original[:start] + body.replace(old, new) + original[end:])
+                self._assert_repinned_rejected(baseline, b'ArchFlow_' + segment)
 
     def test_host_builder_requires_architecture(self):
         marker = b'system implements Architecture\n'

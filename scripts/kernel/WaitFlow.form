@@ -1,0 +1,190 @@
+import Words
+
+# Decode both ABIs. Group zero reads the caller's leader, not the calling thread.
+def Plan_waitCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (taskPid taskSelf : (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> R)
+    (jstatus : V -> V -> V -> V -> V -> V -> V -> R)
+    (jconsume : V -> V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let narrow := fun (x : V) => band x (lit 0xffffffff);
+  let err := fun (e : V) => ret (wrap z e);
+  let invalid := err (lit 0x16);
+  let reg := fun (offset : V) => read64 frame offset;
+  reg (lit 0x70) (fun (nr : V) =>
+    let select := fun (opts out usage target pgid : V) =>
+      taskPid (fun (parent : V) => jnext nr opts out usage target pgid parent z z);
+    let group := fun (opts out usage id : V) =>
+      let byGroup := fun (g : V) => select opts out usage z g;
+      eq id z (taskSelf (fun (self : V) => read64 self (lit 0x10) (fun (leader : V) =>
+        read64 leader (lit 0x458) (fun (g : V) => byGroup g)))) (byGroup id);
+    let waitId := reg (lit 0x48) (fun (k : V) => reg (lit 0x50) (fun (t : V) =>
+      reg (lit 0x58) (fun (out : V) => reg (lit 0x28) (fun (o : V) =>
+      reg (lit 0x38) (fun (usage : V) =>
+        let kind := narrow k;
+        let target := narrow t;
+        let opts := narrow o;
+        let pick := select opts out usage;
+        let specific := lt (lit 0x7fffffff) target invalid
+          (eq kind (lit 0x2) (group opts out usage target)
+            (eq target z invalid (pick target z)));
+        eq (band opts (lit 0xfefffff0)) z
+          (eq (band opts (lit 0xe)) z invalid
+            (eq kind z (pick z z) (eq kind (lit 0x3) (err (lit 0x5f))
+              (lt (lit 0x2) kind invalid specific)))) invalid)))));
+    let waitFour := reg (lit 0x48) (fun (t : V) => reg (lit 0x50) (fun (out : V) =>
+      reg (lit 0x58) (fun (o : V) => reg (lit 0x28) (fun (usage : V) =>
+        let target := narrow t;
+        let opts := bor (narrow o) (lit 0x4);
+        let pick := select opts out usage;
+        let byGroup := group opts out usage;
+        let boundary := lit 0x80000000;
+        let negative := byGroup (sat (lit 0x100000000) target);
+        eq (band (narrow o) (lit 0xfffffff4)) z
+          (eq target (lit 0xffffffff) (pick z z)
+            (eq target boundary (err (lit 0x3))
+              (eq target z
+                (taskSelf (fun (self : V) => read64 self (lit 0x10) (fun (leader : V) =>
+                  read64 leader (lit 0x458) (fun (g : V) => pick z g))))
+                (lt target boundary (pick target z) negative)))) invalid))));
+    eq nr (lit 0xf7) waitId (eq nr (lit 0x3d) waitFour (err (lit 0x26))))
+
+# Only a matching live leader sets seen. A zombie without WEXITED is skipped.
+def Plan_waitCall_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (taskPid taskSelf : (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> R)
+    (jstatus : V -> V -> V -> V -> V -> V -> V -> R)
+    (jconsume : V -> V -> V -> V -> R)
+    (nr opts out usage target pgid parent i seen : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let resume := jnext nr opts out usage target pgid parent (plus i one);
+  let skip := resume seen;
+  let inspect := taskAt i (fun (child : V) => read64 child z (fun (state : V) =>
+    let candidate := read64 child (lit 0x8) (fun (pid : V) =>
+      let matched := eq state (lit 0x4)
+        (eq (band opts (lit 0x4)) z skip (jready nr opts out usage child pid)) (resume one);
+      let byGroup := eq pgid z matched (read64 child (lit 0x458) (fun (g : V) =>
+        eq g pgid matched skip));
+      eq pid parent skip (eq target pid matched (eq target z byGroup skip)));
+    eq state z skip (read64 child (lit 0x10) (fun (leader : V) =>
+      eq leader child (read64 child (lit 0x20) (fun (owner : V) =>
+        eq owner parent candidate skip)) skip))));
+  let none := ret z;
+  let clearInfo := userOk out (lit 0x80) one (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) (kZero out (lit 0x80) (fun (ignored : V) => none)));
+  let exhausted := eq seen z (ret (wrap z (lit 0xa)))
+    (eq (band opts one) z (ret (lit 0xfffffffffffff000))
+      (eq nr (lit 0x3d) none (eq out z none clearInfo)));
+  lt i (lit 0x40) inspect exhausted
+
+# Validate both optional destinations before any output or accounting effect.
+def Plan_waitCall_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (taskPid taskSelf : (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> R)
+    (jstatus : V -> V -> V -> V -> V -> V -> V -> R)
+    (jconsume : V -> V -> V -> V -> R)
+    (nr opts out usage child pid : V) : R :=
+  let z := lit 0x0;
+  let publish := jpublish nr opts out usage child pid;
+  let check := fun (ptr size : V) (ok : R) => userOk ptr size (lit 0x1) (fun (valid : V) =>
+    eq valid z (ret (wrap z (lit 0xe))) ok);
+  let output := fun (size : V) => check out size publish;
+  let checked := eq out z publish (eq nr (lit 0x3d) (output (lit 0x4)) (output (lit 0x80)));
+  eq usage z checked (check usage (lit 0x90) checked)
+
+# Rusage includes descendants at 100 Hz. Siginfo below uses only the child's own ticks.
+def Plan_waitCall_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (taskPid taskSelf : (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> R)
+    (jstatus : V -> V -> V -> V -> V -> V -> V -> R)
+    (jconsume : V -> V -> V -> V -> R)
+    (nr opts out usage child pid : V) : R :=
+  let z := lit 0x0;
+  read64 child (lit 0x28) (fun (raw : V) => read64 child (lit 0x438) (fun (own : V) =>
+    read64 child (lit 0x450) (fun (desc : V) =>
+      let ticks := plus own desc;
+      let finish := jstatus nr opts out child pid raw ticks;
+      let hz := lit 0x64;
+      eq usage z finish (quot ticks hz (fun (seconds : V) => rem ticks hz (fun (rest : V) =>
+        kZero usage (lit 0x90) (fun (ignored : V) => write64 usage z seconds
+          (write64 usage (lit 0x8) (mul rest (lit 0x2710)) finish))))))))
+
+# wait4 returns the pid and raw status. waitid distinguishes exit, kill and core dump.
+def Plan_waitCall_status (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (taskPid taskSelf : (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> R)
+    (jstatus : V -> V -> V -> V -> V -> V -> V -> R)
+    (jconsume : V -> V -> V -> V -> R)
+    (nr opts out child pid raw ticks : V) : R :=
+  let z := lit 0x0;
+  let consume := jconsume opts child ticks;
+  let put := write32 out;
+  let report := fun (code value : V) => put (lit 0x8) code (put (lit 0x18) value (consume z));
+  let signal := band raw (lit 0x7f);
+  let exited := report (lit 0x1) (band (shr raw (lit 0x8)) (lit 0xff));
+  let killed := eq (band raw (lit 0x80)) z (report (lit 0x2) signal) (report (lit 0x3) signal);
+  let info := kZero out (lit 0x80) (fun (ignored : V) =>
+    put z (lit 0x11) (put (lit 0x10) pid (put (lit 0x14) (lit 0x3e8)
+      (read64 child (lit 0x438) (fun (own : V) =>
+        write64 out (lit 0x20) own (eq signal z exited killed))))));
+  eq nr (lit 0xf7) (eq out z (consume z) info)
+    (eq out z (consume pid) (put z raw (consume pid)))
+
+# WNOWAIT suppresses both the parent's charge and the slot release.
+def Plan_waitCall_consume (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kZero : V -> V -> (V -> R) -> R) (taskAt : V -> (V -> R) -> R)
+    (taskPid taskSelf : (V -> R) -> R) (userOk : V -> V -> V -> (V -> R) -> R)
+    (jnext : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jready : V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> R)
+    (jstatus : V -> V -> V -> V -> V -> V -> V -> R)
+    (jconsume : V -> V -> V -> V -> R)
+    (opts child ticks result : V) : R :=
+  let z := lit 0x0;
+  let done := ret result;
+  let children := lit 0x450;
+  let reap := taskSelf (fun (self : V) => read64 self (lit 0x10) (fun (leader : V) =>
+    read64 leader children (fun (old : V) =>
+      write64 leader children (plus old ticks) (write64 child z z done))));
+  eq (band opts (lit 0x1000000)) z reap done
