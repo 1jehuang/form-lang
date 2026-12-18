@@ -1,0 +1,193 @@
+import Words
+
+# flow wallSample Plan_wallSample
+# cut wallSample waitReady Plan_wallSample_waitReady p budget
+# flow wallNumber Plan_wallNumber
+# flow wallEpoch Plan_wallEpoch
+# cut wallEpoch date Plan_wallEpoch_date p binary sec minute hour
+# cut wallEpoch nextMonth Plan_wallEpoch_nextMonth sec minute hour day month year days m
+# cut wallEpoch check Plan_wallEpoch_check sec minute hour day month year days m width
+# flow wallInit Plan_wallInit wallState
+# cut wallInit again Plan_wallInit_again state p tries
+# flow wallSeconds Plan_wallSeconds wallState
+
+def Plan_wallSample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rtc : V -> (V -> R) -> R) (poll : V -> V -> R) (buf : V) : R :=
+  poll buf (lit 0x1000)
+
+# The validity marker is part of the packed comparison. Scratch writes alone
+# do not certify a sample: mode must still match and UIP must still be clear.
+def Plan_wallSample_waitReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rtc : V -> (V -> R) -> R) (poll : V -> V -> R) (buf budget : V) : R :=
+  let z := lit 0x0;
+  let high := lit 0x80;
+  let fail := ret z;
+  let left := sat budget (lit 0x1);
+  let capture := fun (reg offset : V) (rest : R) =>
+    rtc reg (fun (byte : V) => write8 buf offset byte rest);
+  let confirm := fun (mode : V) =>
+    rtc (lit 0xb) (fun (last : V) => eq last mode
+      (rtc (lit 0xa) (fun (status : V) => lt status high
+        (read64 buf z (fun (packed : V) => ret packed)) fail)) fail);
+  let collect := fun (mode : V) =>
+    write8 buf (lit 0x6) mode
+    (write8 buf (lit 0x7) (lit 0x1)
+    (capture z z
+    (capture (lit 0x2) (lit 0x1)
+    (capture (lit 0x4) (lit 0x2)
+    (capture (lit 0x7) (lit 0x3)
+    (capture (lit 0x8) (lit 0x4)
+    (capture (lit 0x9) (lit 0x5) (confirm mode))))))));
+  rtc (lit 0xa) (fun (status : V) => lt status high
+    (rtc (lit 0xd) (fun (valid : V) => lt valid high fail
+      (rtc (lit 0xb) (fun (mode : V) => lt mode high (collect mode) fail))))
+    (eq left z fail (poll buf left)))
+
+# Binary bypasses BCD validation. A bad digit poisons every field range check.
+def Plan_wallNumber (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw binary : V) : R :=
+  let tens := shr raw (lit 0x4);
+  let units := band raw (lit 0xf);
+  let digit := fun (d : V) (ok : R) => lt (lit 0x9) d (ret (lit 0xff)) ok;
+  eq binary (lit 0x0)
+    (digit tens (digit units (ret (plus (mul tens (lit 0xa)) units)))) (ret raw)
+
+# Twelve-hour clocks map midnight and noon through the same residue zero.
+def Plan_wallEpoch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> V -> (V -> R) -> R)
+    (calendar : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (validate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let twelve := lit 0xc;
+  read8 buf (lit 0x6) (fun (mode : V) =>
+    let binary := band mode (lit 0x4);
+    let small := fun (offset : V) (k : V -> R) =>
+      read8 buf offset (fun (raw : V) => decode raw binary (fun (n : V) =>
+        lt (lit 0x3b) n fail (k n)));
+    small z (fun (sec : V) => small (lit 0x1) (fun (minute : V) =>
+      let date := calendar buf binary sec minute;
+      read8 buf (lit 0x2) (fun (raw : V) =>
+        let pm := band raw (lit 0x80);
+        decode (band raw (lit 0x7f)) binary (fun (h : V) =>
+          eq (band mode (lit 0x2)) z
+            (eq h z fail (lt twelve h fail
+              (rem h twelve (fun (am : V) => eq pm z (date am) (date (plus am twelve))))))
+            (eq pm z (lt (lit 0x17) h fail (date h)) fail))))))
+
+# Count days since 2000, including February 2000 once that year has passed.
+def Plan_wallEpoch_date (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> V -> (V -> R) -> R)
+    (calendar : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (validate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (buf binary sec minute hour : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let field := fun (offset : V) (k : V -> R) =>
+    read8 buf offset (fun (raw : V) => decode raw binary k);
+  field (lit 0x3) (fun (day : V) => eq day z fail
+    (field (lit 0x4) (fun (month : V) => eq month z fail (lt (lit 0xc) month fail
+      (field (lit 0x5) (fun (year : V) => lt (lit 0x63) year fail
+        (quot (plus year (lit 0x3)) (lit 0x4) (fun (leaps : V) =>
+          scan sec minute hour day month year (plus (mul year (lit 0x16d)) leaps) (lit 0x1)))))))))
+
+def Plan_wallEpoch_nextMonth (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> V -> (V -> R) -> R)
+    (calendar : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (validate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sec minute hour day month year days m : V) : R :=
+  let width := validate sec minute hour day month year days m;
+  let short := width (lit 0x1e);
+  let feb := rem year (lit 0x4) (fun (r : V) =>
+    eq r (lit 0x0) (width (lit 0x1d)) (width (lit 0x1c)));
+  eq m (lit 0x4) short (eq m (lit 0x6) short (eq m (lit 0x9) short
+    (eq m (lit 0xb) short (eq m (lit 0x2) feb (width (lit 0x1f))))))
+
+# Only completed months contribute their full width. The selected month
+# bounds the one-based day before conversion to Unix seconds.
+def Plan_wallEpoch_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> V -> (V -> R) -> R)
+    (calendar : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (validate : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sec minute hour day month year days m width : V) : R :=
+  let one := lit 0x1;
+  let ordinal := sat (plus days day) one;
+  let hours := plus (mul ordinal (lit 0x18)) hour;
+  let sixty := fun (n part : V) => plus (mul n (lit 0x3c)) part;
+  let elapsed := sixty (sixty hours minute) sec;
+  eq m month
+    (lt width day (ret (lit 0x0)) (ret (plus elapsed (lit 0x386d4380))))
+    (scan sec minute hour day month year (plus days width) (plus m one))
+
+def Plan_wallInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ticks : (V -> R) -> R) (convert sample : V -> (V -> R) -> R)
+    (attempt : V -> V -> V -> R) (base : V) : R :=
+  write64 base (lit 0x0) (lit 0x0) (attempt base (plus base (lit 0x10)) (lit 0x4))
+
+# Require two matching nonzero samples. Publish the epoch last, after the
+# tick origin. Each failed pair or invalid date spends one attempt.
+def Plan_wallInit_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ticks : (V -> R) -> R) (convert sample : V -> (V -> R) -> R)
+    (attempt : V -> V -> V -> R) (base : V) (state buf tries : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let left := sat tries one;
+  let retry := eq left z (ret z) (attempt state buf left);
+  let publish := fun (epoch : V) => ticks (fun (start : V) =>
+    write64 state (lit 0x8) start (write64 state z epoch (ret one)));
+  sample buf (fun (a : V) => eq a z retry
+    (sample buf (fun (b : V) => eq a b
+      (convert buf (fun (epoch : V) => eq epoch z retry (publish epoch))) retry)))
+
+# No tick query before publication. Subtract modulo the tick word before division.
+def Plan_wallSeconds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ticks : (V -> R) -> R) (base : V) : R :=
+  let z := lit 0x0;
+  read64 base z (fun (epoch : V) => eq epoch z (ret epoch)
+    (read64 base (lit 0x8) (fun (start : V) => ticks (fun (now : V) =>
+      quot (wrap now start) (lit 0x64) (fun (elapsed : V) => ret (plus epoch elapsed))))))
