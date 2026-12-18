@@ -41,7 +41,10 @@ private def check (a : Nat) (words : List Nat) (gas ok result reads : Nat)
       c.get .load == reads && c.get .store == 0 && c.get .flush == 0 &&
       c.get .instr ≤ 19 * reads + 12 && c.get .branch ≤ 11 * reads + 4 &&
       interpret s.mem a 37 len gas == (if ok == 1 then some result else none) do
-    throw <| IO.userError s!"a={a} words={words} len={len} gas={gas}: got ({t.regs 4},{t.regs 5}), {showCost c}"
+    throw <| IO.userError <|
+      s!"a={a} words={words} len={len} gas={gas}: got ({t.regs 4},{t.regs 5}), " ++
+      s!"instr={c.get .instr} load={c.get .load} store={c.get .store} " ++
+      s!"branch={c.get .branch} flush={c.get .flush}"
 
 def main : IO Unit := do
   let code := compile guest
