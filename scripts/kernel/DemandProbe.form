@@ -93,6 +93,60 @@ fail:
 return 1
 end
 
+# Round up after reserving three pages of headroom. Discard two pages
+# on either side of a full 2 MiB table, leaving one dirty page at each end.
+proc discardSpan
+local base boundary left first middle right p seed value r
+base = call raw 9 0 4218880 3 PRIVATE_ANON_NORESERVE
+if base >= 0xfffffffffffff001 goto fail
+boundary = base + 2109439
+boundary = boundary & 0xffffffffffe00000
+first = boundary - 8192
+left = first - 4096
+middle = boundary + 1048576
+right = first + 2113536
+store64 left 71
+store64 right 93
+seed = 1
+round:
+p = first
+write:
+value = p + seed
+store64 p value
+p = p + 4096
+if p < right goto write
+p = first
+written:
+value = p + seed
+r = load64 p
+if r != value goto fail
+p = p + 4096
+if p < right goto written
+r = call raw 10 middle 8192 0 0
+if r != 0 goto fail
+r = call raw 28 first 2113536 4 0
+if r != 0 goto fail
+r = call raw 10 middle 8192 3 0
+if r != 0 goto fail
+p = first
+zero:
+r = load64 p
+if r != 0 goto fail
+p = p + 4096
+if p < right goto zero
+r = load64 left
+if r != 71 goto fail
+r = load64 right
+if r != 93 goto fail
+seed = seed + 1
+if seed <= 2 goto round
+r = call raw 11 base 4218880 0 0
+if r != 0 goto fail
+return 0
+fail:
+return 1
+end
+
 proc probe
 local base p buf reader writer r rc pid fresh msg
 base = call raw 9 0 SIZE 3 PRIVATE_ANON_NORESERVE
@@ -125,6 +179,8 @@ if r != 0 goto fail
 r = load64 fresh
 if r != 0 goto fail
 r = call raw 11 base SIZE 0 0
+if r != 0 goto fail
+r = call discardSpan
 if r != 0 goto fail
 msg = addr passed
 r = load64 msg
