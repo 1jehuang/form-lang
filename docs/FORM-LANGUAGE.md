@@ -237,6 +237,48 @@ functions passed as selectors: a function need not return either argument.
 reduction, so reflexivity suffices. This uses no new kernel rules or axioms
 and does not verify the backend, emitted instructions or CPU behavior.
 
+### Pure word functions
+
+Before `system`, use `word` to describe a logical `W64` function and a
+system procedure with the same steps. Try this standalone sibling of
+`PageMasks.form` (do not also import `Leaves`):
+
+```text
+import PageMasks
+
+word pgFresh perms where
+  rights = perms << Pte_rights;
+  marker = Pte_user_mask | rights;
+  return marker
+word pgDecode bits where
+  field = bits >> Pte_rights;
+  prot = 0x7 & field;
+  return prot
+theorem freshDecode (p : W64) : WSame (pgDecode (pgFresh p)) (wAnd 0x7 p) := by rfl
+```
+
+Write `word Name arg ... where`, zero to 32 single-assignment bindings,
+then `return value` without a final semicolon. Give one to six arguments.
+Separate tokens with spaces, including around `=` and operators. A `;`
+can touch the preceding value. Use one line or indent continuation lines
+with spaces. Use distinct names for the function, arguments and bindings:
+an ASCII letter or `_`, then ASCII letters, digits or `_`, at most 63
+characters total. Avoid `where`, `return`, existing masks and bit offsets.
+Function names cannot start with `fk_`.
+
+* `name = value op value;` takes `&`, `|` or `^`. Each value, including
+  the return value, is an argument, earlier binding, declared mask
+  (including a field mask) or `0x` followed by 1–16 hex digits.
+* `name = value << count;` and `name = value >> count;` take a fixed
+  decimal count from 0 to 63 without leading zeros, or a `bitlayout`
+  field offset such as `Pte_rights`, not its `_mask`.
+
+At concrete selector index `j`, a left shift by `k` reads input bit
+`j - k`, a right shift reads `j + k`, and an out-of-range read gives zero.
+Thus `freshDecode` recovers the low three bits for every input word at
+all 64 indices. It does not prove that the machine procedure implements
+the logical function.
+
 ### System-only constants
 
 After `system`, combine two masks with `const NAME A | B` (OR), `A & B`
@@ -511,8 +553,16 @@ uses congruence: rewriting `x` to `y` makes the two sides agree. This is
 not a general rewrite under binders or in hypotheses.
 
 `by rfl` checks convertible endpoints for `Eq A x y`,
-`EqN x y` or `At x y`. Use atoms or parenthesized
+`EqN x y`, `At x y` or `WSame x y` (after packing). Use atoms or parenthesized
 terms as arguments, avoid `ZZ` in these declarations and append no commands.
+
+For `WSame`, `by rw` chains 1–64 simple proof names at matching packed
+endpoints only. It cannot rewrite inside an application or continue with
+`; exact`. For example, with `Words` imported:
+
+```text
+theorem chainWords (x y z : W64) (h : WSame x y) (k : WSame z y) : WSame x z := by rw [h, <- k]
+```
 
 ### Structures and inductive propositions
 
