@@ -235,7 +235,13 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentSharedDefs',
               'FormLang.Architecture.ServiceResidentDeclineView',
               'FormLang.Architecture.ServiceResidentGateRounds',
-              'FormLang.Architecture.ServiceResidentAbortPartial']
+              'FormLang.Architecture.ServiceResidentAbortPartial',
+              'FormLang.Architecture.ServiceResidentAbortBudget',
+              'FormLang.Architecture.ServiceResidentAbortBank',
+              'FormLang.Architecture.ServiceResidentDoneRun',
+              'FormLang.Architecture.ServiceResidentAdvanceClock',
+              'FormLang.Architecture.ServiceResidentRawSites',
+              'FormLang.Architecture.ServiceResidentPacketBranch']
 
 
 def migration_tools(work, modules):
@@ -477,6 +483,32 @@ def compact_control(work):
             raise AssertionError('published invalid compact bundle')
 
 
+def clock_minor_control(work):
+    raw = (work/'FormLang.Architecture.ServiceResidentAbortBudget'/'packet').read_bytes()
+    header, proof = raw.split(b'\nproof ', 1)
+    deps = re.findall(rb'(?m)^dep (\S+) ', header)
+    refl = deps.index(b'Eq.refl@1')
+    result = deps.index(b'FormLang.Architecture.ServicePilotWirePoll.Result')
+    zero = deps.index(b'nat:0')
+    # Replace the Eq.rec minor (Eq.refl Result x) with ((fun _ : Result => 0) x).
+    minor = f'a a c {refl} c {result} '.encode()
+    if proof.count(minor) != 1 or b'rec:Eq.rec' not in deps:
+        raise AssertionError('expected unique clock reflexivity minor')
+    bad = proof.replace(minor, f'a f c {result} c {zero} '.encode())
+    parts = packets(work, header+b'\nproof '+bad)
+    if not parts:
+        raise AssertionError('wrong clock minor must reach native checking')
+    source = work/'WrongClockMinor.form'
+    source.write_bytes(parts[0])
+    try:
+        emitted(source, source.with_suffix('.bin'))
+    except subprocess.CalledProcessError as ex:
+        if ex.returncode == 1 and ex.stderr == b'declaration M_T0_clock failed type checking\n':
+            return
+        raise
+    raise AssertionError('accepted zero instead of clock equality evidence')
+
+
 def migration_controls(work, env):
     # Check the published examples before any of the mutation and repacking tests.
     for stem, module in PORT_ROOTS.items():
@@ -486,6 +518,7 @@ def migration_controls(work, env):
             raise AssertionError(f'regenerate {source.name} from {module}')
     index_evidence_control(work)
     offset_control(work)
+    clock_minor_control(work)
     compact_control(work)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
