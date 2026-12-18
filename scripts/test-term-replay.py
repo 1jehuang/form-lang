@@ -251,6 +251,10 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentDoneDrive',
               'FormLang.Architecture.ServiceResidentGateRun',
               'FormLang.Architecture.ServiceResidentMaskPoll',
+              'FormLang.Architecture.ServiceResidentAdvanceBlocks',
+              'FormLang.Architecture.ServiceResidentAdvanceDistance',
+              'FormLang.Architecture.ServiceResidentEnrollImmediate',
+              'FormLang.Architecture.ServiceResidentNonceReady',
               'FormLang.Architecture.ServiceResidentReclaimRun']
 
 
@@ -442,6 +446,36 @@ def index_evidence_control(work):
     raise AssertionError('accepted wrong lawful index evidence')
 
 
+def index_spine_control(work):
+    raw = (work/'FormLang.Architecture.ServiceResidentAdvanceBlocks'/'packet').read_bytes()
+    records = raw.split(b'\ntheorem ')
+    index, = [i for i, record in enumerate(records)
+              if b'.Advance.Block.atIndex._proof_1_1 ' in record.split(b'\n', 1)[0]]
+    header, proof = records[index].split(b'\nproof ')
+    deps = re.findall(rb'(?m)^dep (\S+) ', header)
+    elim, lt, nat, inst, add, succ = (deps.index(name) for name in
+        (b'Or.elim', b'LT.lt@0', b'Nat', b'instLTNat', b'Nat.add', b'Nat.succ'))
+    # Change only Or.elim's left proposition from n + i.succ < rhs to n + i < rhs.
+    left = f' c {elim} a a a a c {lt} c {nat} c {inst} a a c {add} b 2 '.encode()
+    step = left+f'a c {succ} b 1 '.encode()
+    if proof.count(step) != 1:
+        raise AssertionError('expected one successor comparison in atIndex')
+    records[index] = header+b'\nproof '+proof.replace(step, left+b'b 1 ')
+    parts = packets(work, b'\ntheorem '.join(records))
+    if parts is None:
+        raise AssertionError('wrong successor must reach native checking')
+    source = work/'WrongSuccessor.form'
+    source.write_bytes(parts[index-1])
+    try:
+        emitted(source, source.with_suffix('.bin'))
+    except subprocess.CalledProcessError as ex:
+        name = b'M_'+header.split(None, 1)[0]
+        if ex.returncode == 1 and b'declaration '+name+b' failed type checking' in ex.stderr:
+            return
+        raise
+    raise AssertionError('accepted missing successor in atIndex')
+
+
 def offset_control(work):
     raw = (work/'FormLang.Architecture.ServiceResidentBurstLine'/'packet').read_bytes()
     records = raw.split(b'\ntheorem ')
@@ -588,6 +622,7 @@ def migration_controls(work, env):
         if len(parts) != 1 or parts[0].read_bytes() != source.read_bytes():
             raise AssertionError(f'regenerate {source.name} from {module}')
     index_evidence_control(work)
+    index_spine_control(work)
     offset_control(work)
     clock_minor_control(work)
     compact_control(work)
