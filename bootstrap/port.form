@@ -12,6 +12,19 @@ registers p end start ch next depth line out key tag phase parens block n src go
 # 403000..427575 holds 4096 active (start,p,src,n,key,tag) tokens.
 # 401830..401836 level flags, 401838..401877 twenty frames,
 # 401880..401998 translated sort, never retained across tokens.
+# Explicit level applications borrow snapshot cells. Track header order,
+# noncanonical order, application mode, pending name, table end, last
+# first occurrence and four seen bits (indexed by ASCII at 430340+ch).
+[430440] = 0
+[430441] = 0
+[430442] = 0
+[430443] = 0
+[430444] = 431000
+[430445] = 0
+[430457] = 0
+[430458] = 0
+[430459] = 0
+[430462] = 0
 [401830] = 0
 [401831] = 0
 [401832] = 0
@@ -2049,6 +2062,10 @@ if ch == 122 goto level_name
 if ch < 117 goto level_spaces
 if ch > 119 goto level_spaces
 level_name:
+if ch > [430440] goto header_ordered
+[430441] = 1
+header_ordered:
+[430440] = ch
 i = 401713 + ch
 if [i] != 0 goto halt
 [i] = 1
@@ -2104,6 +2121,14 @@ if ch == 122 goto level_symbol
 if ch < 117 goto level_number
 if ch > 119 goto halt
 level_symbol:
+next = 430340 + ch
+if [next] != 0 goto seen_symbol
+[next] = 1
+if ch > [430445] goto symbol_ordered
+[430441] = 1
+symbol_ordered:
+[430445] = ch
+seen_symbol:
 next = 401713 + ch
 if [next] == 0 goto halt
 goto level_leaf
@@ -2208,6 +2233,7 @@ if src >= 401998 goto halt
 src = src + 1
 goto level_done
 level_emit:
+if [430442] != 0 goto app_tail
 if p == end goto level_ready
 ch = [p]
 if ch == 95 goto halt
@@ -2385,6 +2411,12 @@ phase = 14
 [401819] = [401816]
 goto scan
 begin_decl:
+[430443] = 1
+[430445] = 0
+[430457] = 0
+[430458] = 0
+[430459] = 0
+[430462] = 0
 [401821] = 0
 [401829] = 0
 [401822] = 402000
@@ -2399,7 +2431,56 @@ goto copy
 raw:
 src = start
 n = p - start
-goto ordinary
+if tag != 4 goto ordinary
+if p + 1 >= end goto ordinary
+if [p] != 46 goto ordinary
+if [p + 1] != 123 goto ordinary
+if [430443] != 0 goto halt
+if [430441] != 0 goto halt
+if phase == 14 goto halt
+if [401816] != 403000 goto halt
+if n > 64 goto halt
+# Exclude the current declaration. Resolve no namespace projections.
+i = 431000
+app_lookup:
+if i + 2 >= [430444] goto halt
+if [i + 1] != n goto app_next
+next = [i]
+src = start
+app_match:
+if [next] != [src] goto app_next
+next = next + 1
+src = src + 1
+if src < p goto app_match
+[430442] = 1
+p = p + 2
+src = 401880
+next = start
+app_copy:
+[src] = [next]
+src = src + 1
+next = next + 1
+if next < p goto app_copy
+i = 401838
+goto level_read
+app_next:
+i = i + 2
+goto app_lookup
+app_tail:
+if p == end goto halt
+ch = [p]
+p = p + 1
+if ch == 32 goto app_tail
+if ch == 9 goto app_tail
+if ch == 125 goto app_close
+if ch != 44 goto halt
+if src >= 401990 goto halt
+[src] = 44
+src = src + 1
+goto level_read
+app_close:
+[430442] = 0
+goto level_emit
 # Explicit binder states use the normal lexer and reserved-word checks.
 # Stack 427620..427747 holds source depths. Token 427750..427999
 # holds three names of at most 64 bytes plus fixed punctuation.
@@ -2419,6 +2500,18 @@ if [427582] >= 427748 goto halt
 [427584] = 0
 goto scan
 ordinary:
+if [430443] == 0 goto ordinary_atom
+[430443] = 0
+# At least three input bytes per declaration keyword. Keep exact slices.
+i = [430444]
+if i >= 531000 goto halt
+[i] = start
+[i + 1] = 0
+if tag != 4 goto record_end
+[i + 1] = n
+record_end:
+[430444] = i + 2
+ordinary_atom:
 if [427581] == 0 goto ex_scope
 if start == line goto halt
 if [427581] == 2 goto ex_name
@@ -2538,6 +2631,7 @@ i = i - 1
 [427582] = i
 goto ex_scope
 ex_done:
+if src == 401880 goto atom_checked
 # Generated atoms cannot occur in the name run before a binder colon.
 # Tag zero also excludes untyped intro and context name slots.
 if tag == 4 goto atom_checked
