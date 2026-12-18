@@ -1,0 +1,119 @@
+import XpsCard
+
+# Deleting an actual member of a fresh-extension enumeration drops
+# exactly one page. The remaining enumeration need not be in address order.
+def xErase (P : XSet) (p q : Count) : Prop := Both (P q) (EqN p q -> VoidP)
+def XRemoved (P : XSet) (n p : Count) : Prop :=
+  forall (Z : Prop), (forall (k : Count), IsCount k -> EqN (succN k) n -> XCard (xErase P p) k -> Z) -> Z
+def XCanErase (P : XSet) (n : Count) : Prop := Both (IsCount n)
+  (forall (p : Count), IsCount p -> P p -> XRemoved P n p)
+
+theorem xErased {P : XSet} {n : Count} (r : XCanErase P n) (p : Count) (hp : IsCount p)
+    (h : P p) : XRemoved P n p :=
+  both_right (IsCount n) (forall (i : Count), IsCount i -> P i -> XRemoved P n i) r p hp h
+
+theorem xEraseSubset (P Q : XSet) (p : Count) (f : XSubset P Q) : XSubset (xErase P p) (xErase Q p) :=
+  fun (q : Count) (hq : IsCount q) (h : xErase P p q) => h (xErase Q p q)
+    (fun (m : P q) (ne : EqN p q -> VoidP) => both_intro (Q q) (EqN p q -> VoidP) (f q hq m) ne)
+
+theorem xEraseSame (P Q : XSet) (n : Count) (f : XSubset P Q) (g : XSubset Q P)
+    (ih : XCanErase P n) : XCanErase Q n :=
+  both_intro (IsCount n) (forall (i : Count), IsCount i -> Q i -> XRemoved Q n i)
+    (both_left (IsCount n) (forall (i : Count), IsCount i -> P i -> XRemoved P n i) ih)
+    (fun (p : Count) (hp : IsCount p) (h : Q p) (Z : Prop)
+      (k : forall (m : Count), IsCount m -> EqN (succN m) n -> XCard (xErase Q p) m -> Z) =>
+        xErased ih p hp (g p hp h) Z
+          (fun (m : Count) (hm : IsCount m) (eq : EqN (succN m) n) (c : XCard (xErase P p) m) =>
+            k m hm eq (XCard_same (xErase P p) (xErase Q p) m (xEraseSubset P Q p f) (xEraseSubset Q P p g) c)))
+
+theorem xEraseHere (P : XSet) (n p : Count) (fresh : XFresh P p) (c : XCard P n) :
+    XCard (xErase (xUnion (EqN p) P) p) n :=
+  XCard_same P (xErase (xUnion (EqN p) P) p) n
+    (fun (q : Count) (hq : IsCount q) (m : P q) =>
+      both_intro (xUnion (EqN p) P q) (EqN p q -> VoidP) (xInR (EqN p q) (P q) m)
+        (fun (e : EqN p q) => fresh (nat_symm p q e P m)))
+    (fun (q : Count) (hq : IsCount q) (h : xErase (xUnion (EqN p) P) p q) =>
+      h (P q) (fun (u : xUnion (EqN p) P q) (ne : EqN p q -> VoidP) =>
+        u (P q) (fun (e : EqN p q) => ne e (P q)) (fun (m : P q) => m))) c
+
+theorem xEraseTail (P : XSet) (p q : Count) (fresh : XFresh P p) (pq : P q) :
+    XSubset (xUnion (EqN p) (xErase P q)) (xErase (xUnion (EqN p) P) q) :=
+  fun (i : Count) (hi : IsCount i) (h : xUnion (EqN p) (xErase P q) i) =>
+    h (xErase (xUnion (EqN p) P) q i)
+      (fun (e : EqN p i) => both_intro (xUnion (EqN p) P i) (EqN q i -> VoidP)
+        (xInL (EqN p i) (P i) e) (fun (v : EqN q i) => fresh (nat_symm p i e P (v P pq))))
+      (xEraseSubset P (xUnion (EqN p) P) q (fun (v : Count) (hv : IsCount v) => xInR (EqN p v) (P v)) i hi)
+
+theorem xEraseBack (P : XSet) (p q : Count) :
+    XSubset (xErase (xUnion (EqN p) P) q) (xUnion (EqN p) (xErase P q)) :=
+  fun (i : Count) (hi : IsCount i) (h : xErase (xUnion (EqN p) P) q i) =>
+    h (xUnion (EqN p) (xErase P q) i) (fun (u : xUnion (EqN p) P i) (ne : EqN q i -> VoidP) =>
+      u (xUnion (EqN p) (xErase P q) i) (xInL (EqN p i) (xErase P q i))
+        (fun (m : P i) => xInR (EqN p i) (xErase P q i) (both_intro (P i) (EqN q i -> VoidP) m ne)))
+
+theorem xEraseOther (P : XSet) (n p q : Count) (hp : IsCount p) (fresh : XFresh P p)
+    (pq : P q) (ih : XRemoved P n q) : XRemoved (xUnion (EqN p) P) (succN n) q :=
+  fun (Z : Prop) (next : forall (k : Count), IsCount k -> EqN (succN k) (succN n) ->
+    XCard (xErase (xUnion (EqN p) P) q) k -> Z) =>
+  ih Z (fun (k : Count) (hk : IsCount k) (eq : EqN (succN k) n) (c : XCard (xErase P q) k) =>
+    next (succN k) (is_succ k hk) (nat_congr succN (succN k) n eq)
+      (XCard_same (xUnion (EqN p) (xErase P q)) (xErase (xUnion (EqN p) P) q) (succN k)
+        (xEraseTail P p q fresh pq) (xEraseBack P p q)
+        (XCard_extend (xErase P q) k p hp (fun (h : xErase P q p) =>
+          fresh (both_left (P p) (EqN q p -> VoidP) h)) c)))
+
+def XDelete (P : XSet) (n : Count) : Prop := Both (XCard P n) (XCanErase P n)
+theorem xEraseExtend (P : XSet) (n p : Count) (hp : IsCount p) (fresh : XFresh P p)
+    (ih : XDelete P n) : XDelete (xUnion (EqN p) P) (succN n) := by
+  have c : XCard P n := both_left (XCard P n) (XCanErase P n) ih;
+  have r : XCanErase P n := both_right (XCard P n) (XCanErase P n) ih;
+  have hn : IsCount n := both_left (IsCount n) (forall (i : Count), IsCount i -> P i -> XRemoved P n i) r;
+  exact both_intro (XCard (xUnion (EqN p) P) (succN n)) (XCanErase (xUnion (EqN p) P) (succN n)) (XCard_extend P n p hp fresh c)
+    (both_intro (IsCount (succN n)) (forall (i : Count), IsCount i -> (xUnion (EqN p) P) i -> XRemoved (xUnion (EqN p) P) (succN n) i)
+      (is_succ n hn) (fun (i : Count) (hi : IsCount i) (u : (xUnion (EqN p) P) i) => u (XRemoved (xUnion (EqN p) P) (succN n) i)
+        (fun (eq : EqN p i) => eq (XRemoved (xUnion (EqN p) P) (succN n))
+          (fun (Z : Prop) (next : forall (k : Count), IsCount k -> EqN (succN k) (succN n) ->
+            XCard (xErase (xUnion (EqN p) P) p) k -> Z) => next n hn (nat_refl (succN n)) (xEraseHere P n p fresh c)))
+        (fun (m : P i) => xEraseOther P n p i hp fresh m (xErased r i hi m))))
+
+theorem xCanErase {P : XSet} {n : Count} (card : XCard P n) : XCanErase P n :=
+  both_right (XCard P n) (XCanErase P n)
+    (card XDelete (both_intro (XCard xNone zeroN) (XCanErase xNone zeroN) XCard_empty
+      (both_intro (IsCount zeroN) (forall (i : Count), IsCount i -> xNone i -> XRemoved xNone zeroN i)
+        is_zero (fun (i : Count) (hi : IsCount i) (e : VoidP) => e (XRemoved xNone zeroN i))))
+      xEraseExtend
+      (fun (A B : XSet) (m : Count) (f : XSubset A B) (g : XSubset B A) (ih : XDelete A m) =>
+        both_intro (XCard B m) (XCanErase B m)
+          (XCard_same A B m f g (both_left (XCard A m) (XCanErase A m) ih))
+          (xEraseSame A B m f g (both_right (XCard A m) (XCanErase A m) ih))))
+
+theorem xCardNat {P : XSet} {n : Count} (card : XCard P n) : IsCount n :=
+  both_left (IsCount n) (forall (i : Count), IsCount i -> P i -> XRemoved P n i) (xCanErase card)
+
+def XMonotone (P : XSet) (n : Count) : Prop :=
+  forall (Q : XSet) (m : Count), XCard Q m -> XSubset P Q -> LeN n m
+theorem xMonoNext (P : XSet) (n p : Count) (hp : IsCount p) (fresh : XFresh P p)
+    (ih : XMonotone P n) : XMonotone (xUnion (EqN p) P) (succN n) :=
+  fun (Q : XSet) (m : Count) (c : XCard Q m) (f : XSubset (xUnion (EqN p) P) Q) =>
+    xErased (xCanErase c) p hp (f p hp (xInL (EqN p p) (P p) (nat_refl p))) (LeN (succN n) m)
+      (fun (k : Count) (hk : IsCount k) (eq : EqN (succN k) m) (tail : XCard (xErase Q p) k) =>
+        eq (LeN (succN n)) (nat_succ_le_succ n k (ih (xErase Q p) k tail
+          (fun (i : Count) (hi : IsCount i) (h : P i) => both_intro (Q i) (EqN p i -> VoidP)
+            (f i hi (xInR (EqN p i) (P i) h)) (fun (e : EqN p i) => fresh (nat_symm p i e P h))))))
+
+theorem xCardLe {P : XSet} {n : Count} (card : XCard P n) : XMonotone P n :=
+  card XMonotone (fun (Q : XSet) (m : Count) (c : XCard Q m) (f : XSubset xNone Q) => xCardNat c)
+    xMonoNext (fun (A B : XSet) (k : Count) (f : XSubset A B) (g : XSubset B A) (ih : XMonotone A k)
+      (Q : XSet) (m : Count) (c : XCard Q m) (sub : XSubset B Q) =>
+        ih Q m c (fun (p : Count) (hp : IsCount p) (h : A p) => sub p hp (f p hp h)))
+
+theorem xCardUnique {P : XSet} {n m : Count} (l : XCard P n) (r : XCard P m) : EqN n m :=
+  nat_le_antisymm n m (xCardNat l)
+    (xCardLe l P m r (fun (p : Count) (hp : IsCount p) (h : P p) => h))
+    (xCardLe r P n l (fun (p : Count) (hp : IsCount p) (h : P p) => h))
+
+theorem xCardBelow {P : XSet} {n hi : Count} (c : XCard P n) (hh : IsCount hi)
+    (all : forall (p : Count), IsCount p -> P p -> LtN p hi) : LeN n hi :=
+  xCardLe c (xRange zeroN hi) hi
+    (nat_zero_add hi hh (fun (v : Count) => XCard (xRange zeroN v) hi) (xRangeCard zeroN is_zero hi hh))
+    (fun (p : Count) (hp : IsCount p) (h : P p) => @xRangeMake zeroN hi p hp (all p hp h))
