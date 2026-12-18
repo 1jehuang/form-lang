@@ -1,5 +1,6 @@
 import TailLaw
 import Pte
+import RunLaw
 
 system
 # Single CPU, serialized edits. Low boot ancestors must be private to
@@ -648,7 +649,7 @@ end
 # table, not once per virtual page. Validate the *entire* request before
 # mutation, but revisit only the span that may actually own frames.
 proc vmDiscard va count
-local limit pos slot bits flags err pool frame first last endPage
+local limit pos slot bits flags err pool frame first last endPage n step
 if count == 0 goto done
 limit = call pgLimit va count
 if limit == 0 goto gap
@@ -671,14 +672,25 @@ flags = bits & Pte_user_mask
 if flags == 0 goto gap
 flags = bits & pgFileOrPast
 if flags != 0 goto file
-if bits < 4096 goto next
+if bits < 4096 goto markers
 if first != 0 goto record
 first = pos
 record:
 last = pos + 4096
-next:
 slot = slot + 8
 pos = pos + 4096
+goto checkedSpan
+markers:
+# Skip only identical unbacked entries within this table. A differing
+# slot still has to pass the user and backing tests above.
+n = endPage - pos
+n = n >> 12
+n = call kPrefix slot n bits
+step = n << 3
+slot = slot + step
+step = n << 12
+pos = pos + step
+checkedSpan:
 if pos < endPage goto check
 if pos < limit goto probe
 if first == 0 goto done

@@ -464,6 +464,7 @@ class FormKernel(unittest.TestCase):
                             ('CloseProbe', 'CLOSE'),
                             ('AccountProbe', 'ACCOUNT'),
                             ('DemandProbe', 'DEMAND'),
+                            ('RunProbe', 'RUN'),
                             ('FaultProbe', 'FAULT'),
                             ('PrivateProbe', 'PRIVATE'),
                             ('EofProbe', 'EOF')]:

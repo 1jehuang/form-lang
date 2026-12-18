@@ -1,4 +1,5 @@
 import Pte
+import RunLaw
 
 system
 # Serialized, trusted Pages.form trees. Nonzero user leaves own a frame
@@ -23,7 +24,7 @@ end
 # before descending, so even a partial copy is a droppable tree.
 # low indicates the unique path containing virtual address zero.
 proc spWalk src dst level low fresh
-local off limit slot bits child copy flags nextLevel nextLow ok
+local off limit slot bits child copy flags nextLevel nextLow ok n
 limit = 4096
 if level != 4 goto bounds
 limit = 2048
@@ -38,7 +39,7 @@ loop:
 if off >= limit goto done
 slot = src + off
 bits = load64 slot
-if bits == 0 goto advance
+if bits == 0 goto run
 if low == 0 goto owned
 if level != 2 goto owned
 if off >= 16 goto owned
@@ -48,16 +49,29 @@ store64 slot bits
 goto advance
 owned:
 if level != 1 goto backed
-if bits < 4096 goto share
+if bits < 4096 goto run
 flags = bits & Pte_borrow_mask
 if flags == 0 goto backed
-share:
-# Both classes transfer by value; no reference survives boot or allows
-# writing a pinned frame. mprotect detaches borrowed frames on upgrade.
+# Transfer a pinned view by value. No writable reference survives;
+# mprotect must detach borrowed frames on upgrade.
 if dst == 0 goto advance
 slot = dst + off
 store64 slot bits
 goto advance
+run:
+# A run of holes or identical reservations has no frames to drop.
+# Only the latter need copying; a fresh destination is zero-filled.
+n = limit - off
+n = n >> 3
+n = call kPrefix slot n bits
+if bits == 0 goto skip
+if dst == 0 goto skip
+slot = dst + off
+call kSetWords slot bits n
+skip:
+n = n << 3
+off = off + n
+goto loop
 backed:
 child = bits & Pte_frame_mask
 child = child + spBase
