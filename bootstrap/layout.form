@@ -1,6 +1,8 @@
 # Host 58. layout Name [at origin] where field : width; ...
 # Row zero reserves size. Rows 1..64 store field spans and aligned offsets.
 # Commit both cursors only after emitting all checked and executable names.
+# bitlayout packs fields low first. Zero alignment denotes bit mode.
+# emission n 0 = offset, 1 = width, 2 = mask.
 registers p end out aux name len start ch n i width align offset a b row pc op dest limit value digit
 [75] = 737
 p = [14500]
@@ -16,7 +18,15 @@ if [14503] > 1586434 goto halt
 if aux < 3600000 goto halt
 if aux >= 3731072 goto halt
 if p + 7 > end goto halt
+align = 1
 if [p] == 112 goto policy
+if [p] != 98 goto layout_word
+if p + 10 > end goto halt
+if [p + 1] != 105 goto halt
+if [p + 2] != 116 goto halt
+align = 0
+p = p + 3
+layout_word:
 if [p + 0] != 108 goto halt
 if [p + 1] != 97 goto halt
 if [p + 2] != 121 goto halt
@@ -64,6 +74,7 @@ if len > 58 goto halt
 offset = 0
 if p + 7 > end goto halt
 if [p + 1] != 97 goto where_clause
+if align == 0 goto halt
 a = [14500]
 if [a] == 112 goto halt
 if [p + 2] != 116 goto halt
@@ -103,12 +114,28 @@ if [a] == 112 goto members
 [2100303] = 101
 [2100000] = 2100300
 [2100100] = 2100304
-align = 1
+if align != 0 goto byte_fields
+# Shared spellings for collision checks and both output streams.
+[2100520] = 95
+[2100521] = 119
+[2100522] = 105
+[2100523] = 100
+[2100524] = 116
+[2100525] = 104
+[2100530] = 95
+[2100531] = 109
+[2100532] = 97
+[2100533] = 115
+[2100534] = 107
+byte_fields:
 next:
 if n == 64 goto halt
 n = n + 1
 goto identifier
 field:
+if align != 0 goto base_length
+if p + len + 7 > start + 63 goto halt
+base_length:
 if p + len + 1 > start + 63 goto halt
 i = 0
 unique:
@@ -116,13 +143,32 @@ a = [2100000 + i]
 b = start
 compare:
 if b == p goto matched
-if a == [2100100 + i] goto different
+if a == [2100100 + i] goto prior_prefix
 if [a] != [b] goto different
 a = a + 1
 b = b + 1
 goto compare
 matched:
 if a == [2100100 + i] goto halt
+limit = [2100100 + i]
+goto check_tail
+prior_prefix:
+a = b
+limit = p
+check_tail:
+# A proper prefix collides only when the remainder is a generated suffix.
+if align != 0 goto different
+if i == 0 goto different
+b = 2100520
+if a + 6 == limit goto tail_loop
+if a + 5 != limit goto different
+b = 2100530
+tail_loop:
+if [a] != [b] goto different
+a = a + 1
+b = b + 1
+if a < limit goto tail_loop
+goto halt
 different:
 i = i + 1
 if i < n goto unique
@@ -134,6 +180,26 @@ if [p + 1] != 58 goto halt
 if [p + 2] != 32 goto halt
 p = p + 3
 if p == end goto halt
+if align != 0 goto byte_width
+if [p] < 49 goto halt
+if [p] > 57 goto halt
+width = [p] - 48
+p = p + 1
+if p == end goto packed_width
+if [p] < 48 goto packed_width
+if [p] > 57 goto packed_width
+a = width + width
+width = a + a
+width = width + width
+width = width + a
+width = width + [p]
+width = width - 48
+p = p + 1
+packed_width:
+if offset + width > 64 goto halt
+i = offset
+goto aligned
+byte_width:
 width = [p] - 48
 p = p + 1
 if width == 1 goto valid
@@ -165,6 +231,8 @@ goto next
 finish:
 [16601] = n
 n = 0
+i = offset
+if align == 0 goto total
 width = align
 goto round
 total:
@@ -244,7 +312,9 @@ primary:
 pc = 2100400
 dest = out
 limit = [14503]
+if n == 1 goto newline
 if row == 1 goto dispatch
+newline:
 op = 10
 goto emit
 dispatch:
@@ -258,6 +328,7 @@ if op == 64 goto prefix
 if op == 37 goto suffix
 if op == 36 goto decimal
 if op != 126 goto emit
+if align == 0 goto dispatch
 if row == 0 goto dispatch
 if dest >= limit goto halt
 [dest] = 32
@@ -275,6 +346,18 @@ goto copy
 suffix:
 a = [2100000 + row]
 b = [2100100 + row]
+if n == 0 goto copy
+if dest + b > limit + a goto halt
+field_copy:
+[dest] = [a]
+dest = dest + 1
+a = a + 1
+if a < b goto field_copy
+a = 2100520
+b = 2100526
+if n == 1 goto copy
+a = 2100530
+b = 2100535
 copy:
 if dest >= limit goto halt
 [dest] = [a]
@@ -284,7 +367,9 @@ if a < b goto copy
 goto dispatch
 decimal:
 if pc > 2101000 goto member_value
+if n == 2 goto packed_mask
 value = [2100200 + row]
+if n == 1 goto field_width
 i = 1000
 if value >= 1000 goto place
 i = 100
@@ -322,9 +407,50 @@ pc = 2100500
 dest = aux
 limit = 3731072
 goto dispatch
+field_width:
+value = [2100320 + row]
+goto places
+packed_mask:
+if dest + 2 > limit goto halt
+[dest] = 48
+[dest + 1] = 120
+dest = dest + 2
+# Construct all sixteen nibbles from the half-open interval, MSB first.
+# No word-sized shifts and no reliance on prior policy scratch.
+a = [2100200 + row]
+b = a + [2100320 + row]
+i = 2101036
+value = 64
+mask_group:
+i = i - 1
+digit = 0
+width = 4
+mask_bit:
+value = value - 1
+digit = digit + digit
+if value < a goto skip_bit
+if value >= b goto skip_bit
+digit = digit + 1
+skip_bit:
+width = width - 1
+if width > 0 goto mask_bit
+[i] = digit
+if i > 2101020 goto mask_group
+goto hex_mask
 advance:
 aux = dest
 if row == 0 goto success
+if align != 0 goto advance_row
+if n == 2 goto advance_row
+if n == 1 goto mask_only
+n = 1
+goto primary
+mask_only:
+n = 2
+pc = 2100500
+goto dispatch
+advance_row:
+n = 0
 row = row + 1
 if row <= [16601] goto primary
 row = 0
