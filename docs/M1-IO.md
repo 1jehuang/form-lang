@@ -96,6 +96,23 @@ python3 scripts/test-logic-native.py
 python3 scripts/test-affine-native.py
 ```
 
+If [proof replay](../scripts/ProofReplay.lean) reports `stale seed source`
+after a bootstrap edit, do not accept the cached receipts. Lake can reuse
+an `include_str` value even when its input file changed. With no other Lake
+build active, move aside just the generated seed trace, rebuild the imports
+and rerun replay:
+
+```bash
+set -e
+trace=.lake/build/lib/lean/FormLang/Stage2/LinuxSeedSource.trace
+if test -f "$trace"; then mv "$trace" "$(mktemp -d)/"; fi
+lake build FormLang.Stage2.ProofVectorReceipt FormLang.Stage2.LinuxStartTruth
+python3 scripts/test-proof-replay.py
+```
+
+This refreshes the embedded sources, not the binaries. Both the core and
+live images still have to match their respective sources.
+
 ## Toolchain acceptance
 
 A check below applies to the named semantics and preconditions. It does not
