@@ -6,7 +6,7 @@ open FormLang.Backend.X64 FormLang.Backend.X64.Invoke
 set_option maxRecDepth 10000
 set_option maxHeartbeats 8000000
 
--- Import the actual producer rather than copying its `do` block into the test.
+-- Import the actual reference emitter rather than copying its `do` block into the test.
 theorem producer : invokeObject = Invoke.object := by rfl
 
 theorem productionBytes : invokeObject = .ok (elfObj "form_invoke" ⟨expected.toArray⟩) := by

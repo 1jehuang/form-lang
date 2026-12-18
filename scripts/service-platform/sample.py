@@ -28,7 +28,7 @@ def main():
         tmp = Path(scratch)
         exe = tmp / 'sample'
         (tmp / 'reference.h').write_text(header)
-        subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/serverless/emit.lean', tmp],
+        subprocess.run([sys.executable, '-B', 'scripts/kernel/objects.py', tmp, 'Reset', 'Invoke'],
                        stdout=sys.stderr, check=True)
         subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-Wl,-z,noexecstack', '-I', tmp, Path(__file__).with_suffix('.c'),

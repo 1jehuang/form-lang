@@ -11,6 +11,7 @@ scripts/kscrub.sh
 bash scripts/kadmission/check.sh
 scripts/formboot/test.sh
 scripts/serverless.sh
+python3 -B -Werror scripts/kernel/test_objects.py
 scripts/check-service-proofs.sh .lake/serverless/paired.elf
 scripts/check-resident.sh
 # Keep compile failures visible even if Lake sends them to stdout.

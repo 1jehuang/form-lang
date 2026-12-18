@@ -14,8 +14,7 @@ mapfile -t modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \
     scripts/proof-witness/{Pilot,PilotCapture}.lean | sort -u)
 (( ${#modules[@]} )) || { echo 'no pilot imports found' >&2; exit 1; }
 lake build "${modules[@]}" >"$d/build.log" 2>&1 || { tail -25 "$d/build.log"; exit 1; }
-lake env lean --run scripts/serverless/emit.lean "$d"
-lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o" >"$d/dispatch.log"
+python3 -B scripts/kernel/objects.py "$d" Reset Dispatch Invoke
 cd "$d"
 cp "$src/fixture.inc" "$src/console.inc" .
 cp invoke.o payload.o

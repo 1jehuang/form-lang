@@ -29,10 +29,10 @@ def require(ok, message):
 
 def link(directory):
     # Only the guest link steps of serverless.sh. No shared library or VM test.
-    for script, *args in [('serverless/emit', directory), ('formboot/Dispatch', directory/'dispatch.o'),
-                          ('kadmission/emit', directory, '0', '1')]:
-        subprocess.run(['lake', 'env', 'lean', '--run', f'scripts/{script}.lean', *args],
-                       cwd=ROOT, check=True)
+    subprocess.run([sys.executable, '-B', 'scripts/kernel/objects.py', directory,
+                    'Reset', 'Dispatch', 'Invoke'], cwd=ROOT, check=True)
+    subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kadmission/emit.lean', directory, '0', '1'],
+                   cwd=ROOT, check=True)
     shutil.copy(SERVICE/'lifecycle.inc', directory)
     shutil.copy(SERVICE/'payload.inc', directory/'fixture.inc')
     shutil.copy(directory/'invoke.o', directory/'payload.o')

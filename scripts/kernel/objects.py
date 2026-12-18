@@ -1,0 +1,58 @@
+"""Shared resident and paired kernel leaves. Run from a built checkout."""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from form_objects import ROOT, checked_object
+
+# Expected claim and its independent row expression, memory base, return registers.
+LEAVES = {
+    'Reset': ('reset_image', 'resetRows', 0, None),
+    'Dispatch': ('dispatch_image', 'dispatchRows', 0, None),
+    'Invoke': ('kernel_invoke_rows', 'kiExpected', 0, '4,5'),
+    'Ready': ('kernel_ready_image', 'krSchedule', 6291456, '20'),
+}
+
+
+def references(directory, leaves):
+    """Keep every Lean-produced object out of the link directory."""
+    ref = directory / 'reference'
+    ref.mkdir()
+    lean = ['lake', 'env', 'lean', '--run']
+    if {'Reset', 'Invoke'}.intersection(leaves):
+        subprocess.run([*lean, 'scripts/serverless/emit.lean', ref], cwd=ROOT, check=True)
+    if 'Dispatch' in leaves:
+        subprocess.run([*lean, 'scripts/formboot/Dispatch.lean', ref / 'dispatch.o'], cwd=ROOT, check=True)
+    if 'Ready' in leaves:
+        subprocess.run([*lean, 'scripts/kernel/Ready.lean', ref / 'ready.o'], cwd=ROOT, check=True)
+
+
+def build_leaf(directory, stem, source):
+    claim, rows, base, returns = LEAVES[stem]
+    # Proofs are erased. Equal objects cannot detect a missing claim, or a
+    # same-named tautology. Require the reviewed declaration AND its check.
+    theorem = f'theorem {claim} (P : Words -> Prop) (h : P {rows}) : P (imageWords @image) := h'
+    text = source.read_text()
+    if text.splitlines().count(theorem) != 1 or text.count('@') != 1:
+        raise ValueError(f'{stem}: missing or changed row claim {claim}')
+    name = stem.lower()
+    log = checked_object(directory, f'form_{name}', source, name=name, base=base, returns=returns)
+    if log.splitlines().count(f'checked {claim} by term') != 1:
+        raise ValueError(f'{stem}: unchecked row claim {claim}')
+    print(f'PASS: {stem} Form object and {claim}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('leaves', nargs='+', choices=LEAVES)
+    args = parser.parse_args()
+    references(args.directory.absolute(), args.leaves)
+    for stem in args.leaves:
+        build_leaf(args.directory, stem, ROOT / 'FormLang' / f'Kernel{stem}.form')
+
+
+if __name__ == '__main__':
+    main()

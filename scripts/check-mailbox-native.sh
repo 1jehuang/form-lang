@@ -7,7 +7,7 @@ src=scripts/proof-witness/native
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/mail-native.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
 lake build FormLang.Sys.KServiceDeviceImage FormLang.Backend.X64 FormLang.Sys.KScrub >/dev/null
-lake env lean --run scripts/serverless/emit.lean "$d"
+python3 -B scripts/kernel/objects.py "$d" Reset Invoke
 lake env lean --run scripts/proof-witness/MailVectors.lean "$d/images" >"$d/vectors"
 flags=(-std=c11 -O2 -Wall -Wextra -Werror)
 cc "${flags[@]}" -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only \
