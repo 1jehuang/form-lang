@@ -1,0 +1,170 @@
+import Words
+
+# Intel SDM rev. 093 vol. 2A CPUID, leaf 4. Index width counts
+# addressable logical processor IDs, not the number of online siblings.
+bitlayout CpuCacheA where kind : 5; level : 3; other : 6; sharing : 12; cores : 6
+bitlayout CpuCacheB where line : 12; parts : 10; ways : 10
+bitlayout CpuWidths where physical : 8; linear : 8; other : 16
+
+word xpsKind a where
+  k = CpuCacheA_kind_mask & a;
+  return k
+word xpsLevel a where
+  raw = CpuCacheA_level_mask & a;
+  k = raw >> CpuCacheA_level;
+  return k
+word xpsSharing a where
+  raw = CpuCacheA_sharing_mask & a;
+  n = raw >> CpuCacheA_sharing;
+  return n
+word xpsLine b where
+  n = CpuCacheB_line_mask & b;
+  return n
+word xpsParts b where
+  raw = CpuCacheB_parts_mask & b;
+  n = raw >> CpuCacheB_parts;
+  return n
+word xpsWays b where
+  raw = CpuCacheB_ways_mask & b;
+  n = raw >> CpuCacheB_ways;
+  return n
+word xpsGeometry b where
+  n = call xpsLine b;
+  p = call xpsParts b;
+  w = call xpsWays b;
+  pm = p << 12;
+  wm = w << 22;
+  two = pm | wm;
+  both = n | two;
+  return both
+word xpsPhysical a where
+  n = CpuWidths_physical_mask & a;
+  return n
+word xpsLinear a where
+  raw = CpuWidths_linear_mask & a;
+  n = raw >> CpuWidths_linear;
+  return n
+
+# Preserve the seven independent capability bits in a dense dispatch key:
+# SSE2, XSAVE, OSXSAVE, AVX, AVX2, enabled XMM and YMM state. XCR0 must
+# not be queried before checking XSAVE and OSXSAVE on the executing CPU.
+word xpsVector d c b x where
+  ds = d >> 26;
+  sse = 0x1 & ds;
+  cs = c >> 25;
+  avx = 0xe & cs;
+  bs = b >> 1;
+  avxtwo = 0x10 & bs;
+  state = 0x6 & x;
+  xy = state << 4;
+  base = sse | avx;
+  ext = avxtwo | xy;
+  key = base | ext;
+  return key
+
+# Every one of the 64 observable positions, with symbolic input words.
+# No assumption about the selector's behavior at noncanonical indices.
+theorem xpsGeometryRoundTrip (b : W64) :
+  WSame (xpsGeometry b) (wAnd 0xffffffff b) := by rfl
+theorem xpsLineBounds (b : W64) : WSame (xpsLine b) (wAnd 0xfff b) := by rfl
+theorem xpsPartMask : WSame CpuCacheB_parts_mask 0x003ff000 := by rfl
+theorem xpsWayMask : WSame CpuCacheB_ways_mask 0xffc00000 := by rfl
+theorem xpsShareMask : WSame CpuCacheA_sharing_mask 0x03ffc000 := by rfl
+theorem xpsLevelMask : WSame CpuCacheA_level_mask 0xe0 := by rfl
+theorem xpsPhysicalMask : WSame CpuWidths_physical_mask 0xff := by rfl
+theorem xpsLinearMask : WSame CpuWidths_linear_mask 0xff00 := by rfl
+
+theorem xpsAllFeatures :
+  WSame (xpsVector 0x04000000 0x1c000000 0x20 0x06) 0x7f := by rfl
+theorem xpsNoUnusedBits (d c b x : W64) :
+  WSame (wAnd 0xffffffffffffff80 (xpsVector d c b x)) 0x0 := by rfl
+theorem xpsOnlyRequired (d c b x : W64) :
+  WSame (xpsVector (wAnd 0x04000000 d) (wAnd 0x1c000000 c) (wAnd 0x20 b) (wAnd 0x06 x))
+    (xpsVector d c b x) := by rfl
+theorem xpsNoYmm (d c b x : W64) :
+  WSame (wAnd 0x40 (xpsVector d c b (wAnd 0xfffffffffffffffb x))) 0x0 := by rfl
+theorem xpsNoOsSave (d c b x : W64) :
+  WSame (wAnd 0x4 (xpsVector d (wAnd 0xfffffffff7ffffff c) b x)) 0x0 := by rfl
+
+# Each part is checked against the exact reports for the live machine.
+# A cache selector is a quotient of the APIC ID, not of the OS CPU
+# number. Use these two functions only at the widths verified by leaf 4.
+word xpsL2Id apic where
+  id = apic >> 3;
+  return id
+word xpsL3Id apic where
+  id = apic >> 6;
+  return id
+word xpsOuter apic where
+  mid = call xpsL2Id apic;
+  high = mid >> 3;
+  return high
+word xpsL2Key apic where
+  id = call xpsL2Id apic;
+  head = id << 3;
+  tail = 0x7 & apic;
+  both = head | tail;
+  return both
+theorem xpsNestedIds (a : W64) : WSame (xpsOuter a) (xpsL3Id a) := by rfl
+theorem xpsL2Split (a : W64) : WSame (xpsL2Key a) a := by rfl
+
+# The scalar path itself does not need the vector precondition. The live
+# evidence instantiates this conjunction with the sampled register values.
+def XpsCore (sig width d c b x : W64) : Prop :=
+  forall (P : Prop), (WSame sig 0xc06c2 -> WSame (xpsPhysical width) 0x2e ->
+    WSame (xpsLinear width) 0x30 -> WSame (xpsVector d c b x) 0x7f -> P) -> P
+
+theorem xpsCoreObserved (sig width d c b x : W64) (cpu : WSame sig 0xc06c2)
+    (phys : WSame (xpsPhysical width) 0x2e) (linear : WSame (xpsLinear width) 0x30)
+    (vec : WSame (xpsVector d c b x) 0x7f) : XpsCore sig width d c b x :=
+  fun (P : Prop) (k : WSame sig 0xc06c2 -> WSame (xpsPhysical width) 0x2e ->
+    WSame (xpsLinear width) 0x30 -> WSame (xpsVector d c b x) 0x7f -> P) => k cpu phys linear vec
+
+theorem xpsFrameWidth : WSame (xpsPhysical 0x302e) 0x2e := by rfl
+theorem xpsVaWidth : WSame (xpsLinear 0x302e) 0x30 := by rfl
+
+# Recover the exact usable-state precondition from the compact key. These
+# identities rule out a missing input bit being supplied by a different one.
+word xpsRequiredD key where
+  r = key << 26;
+  bits = 0x04000000 & r;
+  return bits
+word xpsRequiredC key where
+  r = key << 25;
+  bits = 0x1c000000 & r;
+  return bits
+word xpsRequiredB key where
+  r = key << 1;
+  bits = 0x20 & r;
+  return bits
+word xpsRequiredX key where
+  r = key >> 4;
+  bits = 0x06 & r;
+  return bits
+theorem xpsSse2Exact (d c b x : W64) :
+  WSame (xpsRequiredD (xpsVector d c b x)) (wAnd 0x04000000 d) := by rfl
+theorem xpsAvxExact (d c b x : W64) :
+  WSame (xpsRequiredC (xpsVector d c b x)) (wAnd 0x1c000000 c) := by rfl
+theorem xpsAvx2Exact (d c b x : W64) :
+  WSame (xpsRequiredB (xpsVector d c b x)) (wAnd 0x20 b) := by rfl
+theorem xpsStateExact (d c b x : W64) :
+  WSame (xpsRequiredX (xpsVector d c b x)) (wAnd 0x6 x) := by rfl
+
+# Restricted to this register-register little-endian VEX.256.66.0F D4
+# encoding. No general x86 decoder is inferred from the fixed template.
+word xpsAddDest code where
+  field = code >> 27;
+  reg = 0x7 & field;
+  return reg
+word xpsAddLeft code where
+  field = code >> 11;
+  raw = 0xf & field;
+  reg = 0xf ^ raw;
+  return reg
+word xpsAddRight code where
+  field = code >> 24;
+  reg = 0x7 & field;
+  return reg
+theorem xpsYmm0 : WSame (xpsAddDest 0xc2d4f5c5) 0x0 := by rfl
+theorem xpsYmm1 : WSame (xpsAddLeft 0xc2d4f5c5) 0x1 := by rfl
+theorem xpsYmm2 : WSame (xpsAddRight 0xc2d4f5c5) 0x2 := by rfl

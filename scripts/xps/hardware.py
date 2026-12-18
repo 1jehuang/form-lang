@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Read-only XPS evidence for native Form. Never accesses physical memory."""
+import ctypes as c
+import itertools
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import struct
+import subprocess as sp
+import tempfile
+
+from native import HERE, INVALID, U64, host, require
+
+ROOT = HERE.parents[1]
+KERNEL = HERE.parent / 'kernel'
+FORM = ROOT / 'form'
+CPU = Path('/sys/devices/system/cpu')
+CPUS = set(range(16))
+
+
+def run(d, *cmd):
+    p = sp.run(cmd, cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=90)
+    if p.returncode:
+        raise RuntimeError(f'{cmd[0]} failed: {p.stdout[-1024:].decode(errors="replace")}')
+    return p.stdout
+
+
+def shared(d, stem):
+    run(d, FORM, '--assembly', KERNEL / (stem + '.form'), stem + '.s')
+    run(d, 'cc', '-shared', '-nostdlib', '-Wl,-z,defs,-Bsymbolic,-z,noexecstack',
+        '-o', stem + '.so', stem + '.s')
+    return c.CDLL(str(d / (stem + '.so')))
+
+
+def word(lib, name, arity=1):
+    f = getattr(lib, name)
+    f.restype, f.argtypes = U64, [U64] * arity
+    return f
+
+
+def cpuset(value):
+    result = set()
+    for block in value.strip().split(','):
+        lo, *hi = (int(n) for n in block.split('-'))
+        require(len(hi) <= 1 and lo <= (hi or [lo])[0] < 16, 'unknown CPU range')
+        result.update(range(lo, (hi or [lo])[0] + 1))
+    return result
+
+
+def check_cache(lib, cpu, index, raw, apics):
+    a, b, last, _ = raw
+    level, kind = word(lib, 'xpsLevel')(a), word(lib, 'xpsKind')(a)
+    ways, parts, line = (word(lib, 'xps' + name)(b) + 1 for name in ('Ways', 'Parts', 'Line'))
+    sharing = word(lib, 'xpsSharing')(a) + 1
+    require((kind, level, sharing) == (a & 31, (a >> 5) & 7, ((a >> 14) & 4095) + 1),
+            'CPUID cache attributes')
+    require(word(lib, 'xpsGeometry')(b) == b and line == 64 and parts == 1,
+            'CPUID cache geometry')
+    # This machine uses only powers of two for the addressable ID span.
+    # Only *observed* IDs count as siblings. Holes in the space are normal.
+    require(sharing in (1, 2, 8, 64), 'unmodeled APIC ID span')
+    group = {n for n, key in apics.items() if key // sharing == apics[cpu] // sharing}
+    if level in (2, 3):
+        slot = word(lib, f'xpsL{level}Id')
+        require(sharing == (8 if level == 2 else 64) and
+                {n for n, key in apics.items() if slot(key) == slot(apics[cpu])} == group,
+                'APIC quotient mismatch')
+    folder = CPU / f'cpu{cpu}/cache/index{index}'
+    def attr(name):
+        return (folder / name).read_text().strip()
+    size = ways * parts * line * (last + 1)
+    require((level, {1: 'Data', 2: 'Instruction', 3: 'Unified'}[kind], line, ways, parts, last + 1,
+             f'{size // 1024}K', group) ==
+            (int(attr('level')), attr('type'), int(attr('coherency_line_size')),
+             int(attr('ways_of_associativity')), int(attr('physical_line_partition')),
+             int(attr('number_of_sets')), attr('size'), cpuset(attr('shared_cpu_list'))),
+            f'CPUID and Linux disagree on CPU {cpu} cache {index}')
+    return level, tuple(sorted(group))
+
+
+def vector_cases(d, lib):
+    # The four rows are the reflected ISA subject of the four affine proofs.
+    run(d, FORM, '--kind', 'form', HERE / 'Lanes.form', 'lanes.bin')
+    rows = list(struct.iter_unpack('<4Q', (d / 'lanes.bin').read_bytes()))
+    require(rows == [(1, i + 8, i, i + 4) for i in range(4)], 'unexpected scalar lane program')
+    code = c.string_at(lib.xpsAdd, 20)
+    require(code == bytes.fromhex('c5fe6f0f c5fe6f16 c5f5d4c2 c5fe7f02 c5f877 c3'),
+            'unexpected loaded vector witness')
+    insn = int.from_bytes(code[8:12], 'little')
+    require([word(lib, 'xpsAdd' + name)(insn) for name in ('Dest', 'Left', 'Right')] == [0, 1, 2],
+            'wrong VPADDQ operands')
+    rng = random.Random(388)
+    samples = [(0, 1, INVALID, 1 << 63, INVALID, INVALID, 1, 1 << 63)]
+    samples.extend(tuple(rng.getrandbits(64) for _ in range(8)) for _ in range(31))
+    cases = []
+    for sample in samples:
+        regs = [*sample, 0, 0, 0, 0]
+        for _, dst, x, y in rows:
+            regs[dst] = (regs[x] + regs[y]) & INVALID
+        cases.append(((U64 * 4)(*sample[:4]), (U64 * 4)(*sample[4:]), regs[8:]))
+    return cases
+
+
+def exercise(d, lib):
+    lib.xpsCpuid.restype, lib.xpsCpuid.argtypes = None, [c.c_uint32, c.c_uint32, c.POINTER(c.c_uint32)]
+    lib.xpsAdd.restype, lib.xpsAdd.argtypes = None, [c.POINTER(U64)] * 3
+    read_state = word(lib, 'xpsState', 0)
+    vector, allowed = word(lib, 'xpsVector', 4), word(lib, 'xpsCanAdd', 4)
+    out = (U64 * 4)()
+    buf = (c.c_uint32 * 4)()
+    def leaf(index, sub=0):
+        lib.xpsCpuid(index, sub, buf)
+        return tuple(buf)
+    # No vector operations on synthetic capabilities. Exercise every combination.
+    bits = [(0, 26), (1, 26), (1, 27), (1, 28), (2, 5), (3, 1), (3, 2)]
+    for key in range(128):
+        args = [INVALID] * 4
+        for i, (j, k) in enumerate(bits):
+            if not key & (1 << i):
+                args[j] ^= 1 << k
+        require(vector(*args) == key and allowed(*args) == int(key == 127), 'feature refusal mismatch')
+    cases = vector_cases(d, lib)
+    cores, caches, apics = [], {}, {}
+    original = os.sched_getaffinity(0)
+    require(original == CPUS, 'need access to all 16 logical CPUs')
+    try:
+        for cpu in sorted(CPUS):
+            os.sched_setaffinity(0, {cpu})
+            top, b, c0, d0 = leaf(0)
+            require(os.sched_getaffinity(0) == {cpu} and top >= 31 and
+                    struct.pack('<III', b, d0, c0) == b'GenuineIntel' and
+                    leaf(0x80000000)[0] >= 0x80000008, 'unsupported CPUID profile')
+            sig, _, ecx, edx = leaf(1)
+            ext = leaf(7)[1]
+            xcr = read_state()
+            widths = leaf(0x80000008)[0]
+            require(sig == 0xc06c2 and leaf(26)[0] >> 24 == (0x40 if cpu < 4 else 0x20) and
+                    (word(lib, 'xpsPhysical')(widths), word(lib, 'xpsLinear')(widths)) == (46, 48),
+                    'unexpected processor identity or address width')
+            require(leaf(31)[1] and leaf(31)[2] >> 8 & 255 == 1, 'no thread topology level')
+            apics[cpu] = leaf(31)[3]
+            require(leaf(0x80000001)[3] & (1 << 20), 'no NX capability')
+            args = edx, ecx, ext, xcr
+            require(all(args[j] & (1 << k) for j, k in bits) and allowed(*args) == 1,
+                    'AVX2 or OS context unavailable')
+            cores.append((sig, widths, *args))
+            entries = list(itertools.takewhile(lambda row: row[0] & 31, (leaf(4, i) for i in range(8))))
+            require(len(entries) == (4 if cpu < 12 else 3) ==
+                    len(list((CPU / f'cpu{cpu}/cache').glob('index*'))), 'unexpected cache depth')
+            caches[cpu] = entries
+            for left, right, expected in cases:
+                lib.xpsAdd(left, right, out)
+                require(list(out) == expected, f'VPADDQ mismatch on CPU {cpu}')
+            require(leaf(31)[3] == apics[cpu] and os.sched_getaffinity(0) == {cpu}, 'CPU changed')
+    finally:
+        os.sched_setaffinity(0, original)
+    require(len(set(apics.values())) == 16, 'repeated x2APIC ID')
+    groups = {check_cache(lib, cpu, i, entry, apics)
+              for cpu, entries in caches.items() for i, entry in enumerate(entries)}
+    require({g for l, g in groups if l == 2} ==
+            {(0,), (1,), (2,), (3,), tuple(range(4, 8)), tuple(range(8, 12)), tuple(range(12, 16))}
+            and {g for l, g in groups if l == 3} == {tuple(range(12))}, 'cache-sharing profile changed')
+    return cores, apics, caches, len(cores) * len(cases)
+
+
+def attest(d, cores, apics, caches):
+    # Generate proof *applications* only. No observations become axioms.
+    for src in ('Words.form', 'XpsCpu.form'):
+        shutil.copyfile(KERNEL / src, d / src)
+    lines = ['import XpsCpu']
+    for cpu, values in enumerate(cores):
+        raw = ' '.join(map(hex, values))
+        lines += [f'theorem core{cpu} : XpsCore {raw} :=',
+                  f'  xpsCoreObserved {raw} (wSelf 0xc06c2) (wSelf 0x2e) (wSelf 0x30) (wSelf 0x7f)']
+        # Linux CPUs 12..15 start at x2APIC 0x40, not 0x30. Two ID
+        # blocks are unpopulated. Renumbering the groups loses that fact.
+        l2 = cpu if cpu < 4 else (4, 5, 8)[cpu // 4 - 1]
+        lines.append(f'theorem ltwo{cpu} : WSame (xpsL2Id {apics[cpu]:#x}) {l2:#x} := by rfl')
+        if cpu < 12:
+            lines.append(f'theorem lthree{cpu} : WSame (xpsL3Id {apics[cpu]:#x}) 0x0 := by rfl')
+    # Check the raw projected fields once per distinct leaf, not per cache hit.
+    leaves = sorted({(a, b) for entries in caches.values() for a, b, _, _ in entries})
+    for i, (a, b) in enumerate(leaves):
+        for field, inp, val in [('Kind', a, a & 31), ('Level', a, (a >> 5) & 7),
+                                ('Sharing', a, (a >> 14) & 4095), ('Line', b, 63),
+                                ('Parts', b, 0), ('Ways', b, b >> 22)]:
+            lines.append(f'theorem observed{field}{i} : WSame (xps{field} {inp:#x}) {val:#x} := by rfl')
+    path = d / 'Measured.form'
+    path.write_text('\n'.join(lines) + '\n')
+    run(d, FORM, '--check', path)
+
+
+def cpu_check(d):
+    machine = host()
+    lib = shared(d, 'XpsQuery')
+    cores, apics, caches, calls = exercise(d, lib)
+    attest(d, cores, apics, caches)
+    require(host() == machine, 'machine changed during observation')
+    return dict(logical_cpus=len(cores), physical_bits=46, linear_bits=48,
+                cpuid_cache_rows=sum(map(len, caches.values())), l2_groups=7,
+                feature_keys=128, vpaddq_calls=calls, form_attested=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='xps-hardware-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        print(json.dumps(cpu_check(Path(tmp).resolve()), indent=2))
+
+
+if __name__ == '__main__':
+    main()
