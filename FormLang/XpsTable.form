@@ -1,0 +1,126 @@
+import XpsSummary
+import XpsWindow
+
+# A list of normalized descriptors. Keep a and pages (not a precomputed
+# endpoint) so that the proposition includes the original lengths. No
+# host attributes are inferred: k is 7 or 0, runtime is explicitly zero.
+def XTable : Type3 := forall (T : Type2), T -> (Count -> XBits -> XBits -> T -> T) -> T
+def xNil : XTable := fun (T : Type2) (z : T) (f : Count -> XBits -> XBits -> T -> T) => z
+def xCons (k : Count) (a n : XBits) (xs : XTable) : XTable :=
+  fun (T : Type2) (z : T) (f : Count -> XBits -> XBits -> T -> T) => f k a n (xs T z f)
+
+def xChoice (d : XShift) (k : Count) (a n : XBits) : XSet :=
+  xAdmits k zeroN (xLow d) (xHigh d) (a d) (addN (a d) (n d))
+def xEligible (d : XShift) (xs : XTable) : XSet :=
+  xs XSet xNone (fun (k : Count) (a n : XBits) => xUnion (xChoice d k a n))
+
+# The one-past endpoint of the 46-bit PA space in 4 KiB pages: 2^34.
+def xTop : XBits := xE (xE (xFourMore (xFourMore (xFourMore xHigh))))
+inductive XOrdered : XShift -> XTable -> Count -> Prop where
+  | end (d : XShift) : XOrdered d xNil (xTop d)
+  | row (d : XShift) (k : Count) (xs : XTable) (a n : XBits) (limit : Count)
+      (ha : IsCount (a d)) (hn : IsCount (n d)) (pos : LtN zeroN (n d))
+      (fits : LeN (addN (a d) (n d)) limit) (prev : XOrdered d xs limit) :
+      XOrdered d (xCons k a n xs) (a d)
+
+def XOrderedAfter (d : XShift) (xs : XTable) (lo : Count) : Prop := XAfter lo (xEligible d xs)
+theorem xPhysical {k r lo hi a b : Count} : XSubset (xAdmits k r lo hi a b) (xRange a b) :=
+  fun (p : Count) (hp : IsCount p) (h : xAdmits k r lo hi a b p) =>
+    both_left (xRange a b p) (xRange lo hi p) (both_right (XType k r) (xCut lo hi a b p) h)
+theorem xOrderedAfter (d : XShift) (xs : XTable) (lo : Count) (h : XOrdered d xs lo) :
+    XAfter lo (xEligible d xs) :=
+  h XOrderedAfter
+    (fun (f : XShift) (p : Count) (hp : IsCount p) (v : VoidP) => v (LeN (xTop f) p))
+    (fun (f : XShift) (k : Count) (ys : XTable) (a n : XBits) (b : Count)
+      (ha : IsCount (a f)) (hn : IsCount (n f)) (pos : LtN zeroN (n f))
+      (fits : LeN (addN (a f) (n f)) b) (ih : XOrderedAfter f ys b) =>
+      @xLowerJoin (xChoice f k a n) (xEligible f ys) (a f)
+        (fun (p : Count) (hp : IsCount p) (m : xChoice f k a n p) => @xRangeLow (a f) (addN (a f) (n f)) p
+          (@xPhysical k zeroN (xLow f) (xHigh f) (a f) (addN (a f) (n f)) p hp m))
+        (@xLower (xEligible f ys) b (a f) (nat_le_trans (a f) (addN (a f) (n f)) b
+          (nat_le_add_right (a f) (n f) ha hn) fits) ih))
+
+# Information validated independently of any page-selection result.
+structure XRoom (a n b limit : Count) : Prop where
+  start : IsCount a; width : IsCount n; live : LtN zeroN n;
+  end : EqN (addN a n) b; fits : LeN b limit
+
+def XReport (d : XShift) (xs : XTable) (limit s total : Count) : Prop :=
+  Both (XOrdered d xs limit) (XSummary (xEligible d xs) s total)
+
+theorem xBefore {a b limit : Count} {P Q : XSet} (part : XSubset P (xRange a b))
+    (le : LeN b limit) (later : XAfter limit Q) : XApart P Q :=
+  fun (p : Count) (hp : IsCount p) (m : P p) (v : Q p) => nat_lt_irrefl p hp
+    (nat_le_trans (succN p) b p (@xRangeHigh a b p (part p hp m)) (nat_le_trans b limit p le (later p hp v)))
+
+theorem xBeforeMin {a b limit s : Count} {P Q : XSet} (part : XSubset P (xRange a b))
+    (le : LeN b limit) (later : XAfter limit Q) (hs : IsCount s) (mem : P s) : XAfter s Q :=
+  xLower (nat_le_trans s b limit (@xLeWeak s b (@xRangeHigh a b s (part s hs mem))) le) later
+
+theorem xRoomStep {d : XShift} {xs : XTable} {limit : Count} (k : Count) (a n : XBits) (b : Count)
+    (room : XRoom (a d) (n d) b limit) (order : XOrdered d xs limit) : XOrdered d (xCons k a n xs) (a d) :=
+  XOrdered_row d k xs a n limit (XRoom_start (a d) (n d) b limit room)
+    (XRoom_width (a d) (n d) b limit room) (XRoom_live (a d) (n d) b limit room)
+    (nat_symm (addN (a d) (n d)) b (XRoom_end (a d) (n d) b limit room)
+      (fun (v : Count) => LeN v limit) (XRoom_fits (a d) (n d) b limit room)) order
+
+theorem xIgnoreRow (d : XShift) (xs : XTable) (k : Count) (a n : XBits) (b limit t m : Count)
+    (room : XRoom (a d) (n d) b limit) (empty : XSubset (xAdmits k zeroN (xLow d) (xHigh d) (a d) b) xNone)
+    (tail : XReport d xs limit t m) : XReport d (xCons k a n xs) (a d) t m :=
+  both_intro (XOrdered d (xCons k a n xs) (a d)) (XSummary (xEligible d (xCons k a n xs)) t m)
+    (@xRoomStep d xs limit k a n b room (both_left (XOrdered d xs limit) (XSummary (xEligible d xs) t m) tail))
+    (@xSkip (xChoice d k a n) (xEligible d xs) t m
+      (nat_symm (addN (a d) (n d)) b (XRoom_end (a d) (n d) b limit room)
+        (fun (v : Count) => XSubset (xAdmits k zeroN (xLow d) (xHigh d) (a d) v) xNone) empty)
+      (both_right (XOrdered d xs limit) (XSummary (xEligible d xs) t m) tail))
+
+theorem xHeadLive {a b limit s delta t m : Count} {P Q : XSet}
+    (part : XSubset P (xRange a b)) (le : LeN b limit) (later : XAfter limit Q)
+    (head : XSummary P s delta) (pos : LtN zeroN delta) (tail : XSummary Q t m) :
+    XSummary (xUnion P Q) s (addN delta m) :=
+  xSaveNew head tail (xBefore part le later) pos
+    (xBeforeMin part le later (XSummary_first P s delta head) (xHit head pos))
+
+# The sorted certificate handles genuine partial intervals as well as
+# rows entirely inside the window. Both clipping bounds use the same
+# xCut predicate as the executable selector.
+structure XClipped (lo hi a b s stop delta : Count) : Prop where
+  low : XMax a lo s; high : XMin b hi stop; start : IsCount s;
+  width : IsCount delta; live : LtN zeroN delta; end : EqN (addN s delta) stop
+
+theorem xCutSummary {lo hi a b s stop delta : Count} (cl : XClipped lo hi a b s stop delta) :
+    XSummary (xAdmits 7 zeroN lo hi a b) s delta := by
+  have l : XMax a lo s := XClipped_low lo hi a b s stop delta cl;
+  have u : XMin b hi stop := XClipped_high lo hi a b s stop delta cl;
+  have hs : IsCount s := XClipped_start lo hi a b s stop delta cl;
+  have hn : IsCount delta := XClipped_width lo hi a b s stop delta cl;
+  have pos : LtN zeroN delta := XClipped_live lo hi a b s stop delta cl;
+  have eq : EqN (addN s delta) stop := XClipped_end lo hi a b s stop delta cl;
+  have tag : XType 7 zeroN := both_intro (EqN 7 7) (EqN zeroN zeroN) (nat_refl 7) (nat_refl zeroN);
+  have mem : xRange s stop s := @xRangeMake s stop s (nat_le_refl s) (eq (LeN (succN s))
+    (nat_add_succ s zeroN hs (fun (v : Count) => LeN v (addN s delta)) (nat_add_le_add_left 1 delta s hs pos)));
+  have r : XSummary (xCut lo hi a b) s delta := XSummary_mk (xCut lo hi a b) s delta hs hn
+    (xClippedCard l u delta hs hn eq)
+    (fun (p : Count) (hp : IsCount p) (h : xCut lo hi a b p) => @xRangeLow s stop p (xCutInto l u p hp h))
+    (xInR (XEmpty (xCut lo hi a b) s delta) (XPresent (xCut lo hi a b) s delta)
+      (both_intro (LtN zeroN delta) (xCut lo hi a b s) pos (xCutFrom l u s hs mem)));
+  exact @xSummaryAs (xCut lo hi a b) (xAdmits 7 zeroN lo hi a b) s delta
+    (fun (p : Count) (hp : IsCount p) => both_intro (XType 7 zeroN) (xCut lo hi a b p) tag)
+    (fun (p : Count) (hp : IsCount p) => both_right (XType 7 zeroN) (xCut lo hi a b p)) r
+
+theorem xUseRow (d : XShift) (xs : XTable) (a n : XBits) (b limit t m s stop delta total : Count)
+    (room : XRoom (a d) (n d) b limit) (cl : XClipped (xLow d) (xHigh d) (a d) b s stop delta)
+    (eq : EqN (addN delta m) total) (tail : XReport d xs limit t m) :
+    XReport d (xCons 7 a n xs) (a d) s total := by
+  have ord : XOrdered d xs limit := both_left (XOrdered d xs limit) (XSummary (xEligible d xs) t m) tail;
+  have old : XSummary (xEligible d xs) t m := both_right (XOrdered d xs limit) (XSummary (xEligible d xs) t m) tail;
+  have live : LtN zeroN delta := XClipped_live (xLow d) (xHigh d) (a d) b s stop delta cl;
+  have row : XSummary (xUnion (xAdmits 7 zeroN (xLow d) (xHigh d) (a d) b) (xEligible d xs)) s (addN delta m) :=
+    xHeadLive (@xPhysical 7 zeroN (xLow d) (xHigh d) (a d) b) (XRoom_fits (a d) (n d) b limit room)
+      (xOrderedAfter d xs limit ord) (xCutSummary cl) live old;
+  exact both_intro (XOrdered d (xCons 7 a n xs) (a d)) (XSummary (xEligible d (xCons 7 a n xs)) s total)
+    (@xRoomStep d xs limit 7 a n b room ord)
+    (eq (XSummary (xEligible d (xCons 7 a n xs)) s)
+      (nat_symm (addN (a d) (n d)) b (XRoom_end (a d) (n d) b limit room)
+        (fun (v : Count) => XSummary (xUnion (xAdmits 7 zeroN (xLow d) (xHigh d) (a d) v)
+          (xEligible d xs)) s (addN delta m)) row))
