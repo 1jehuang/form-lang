@@ -13,6 +13,64 @@ def declarations(text):
     return sum(line.lstrip().startswith(('theorem ', 'def ')) for line in text.splitlines())
 
 
+def flow_cases(case, start, header):
+    # Profile order differs from execution order for both calls and addresses.
+    source = 'import Words\n' + header + '''space src 16
+space dst 16
+proc move x y
+local p q saved z
+p = addr src
+q = addr dst
+saved = load16 p 2
+z = x + 7
+call first z y
+z = call second saved x
+if z >= y goto skip
+store32 q z 4
+return saved
+skip:
+return x
+end
+
+def Route (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (g f : V -> V -> (V -> R) -> R) (out inp a b : V) : R :=
+  read16 inp (lit 0x2) (fun (old : V) =>
+    f (plus a (lit 0x7)) b (fun (unused : V) =>
+      g old a (fun (v : V) =>
+        lt v b (write32 out (lit 0x4) v (ret old)) (ret a))))
+'''
+    row = 'flow move Route dst src\n'
+    profile = (start + 'proc move 2 rwa-- second first\n' + row +
+               'module B -\nproc first 2 -----\nproc second 2 -----\n')
+    failed = b'declaration ArchFlow_move failed type checking'
+    for mode in ('--check', '--proof-frame', '--assembly'):
+        case(source, profile, mode)
+        case(source.replace('first z y', 'first y z'), profile, mode, reject=failed)
+
+    renamed = source.replace('saved', 'lit').replace('skip', 'done')
+    case(renamed.replace('z = x + 7', 'z = 0x7\nz = x + z'), profile)
+    for old, new in [('x + 7', 'x + 8'), ('x + 7', 'x * 7'), ('load16', 'load8'),
+                     ('store32', 'store64'), ('q z 4', 'q z 8'), ('q z 4', 'p z 4'),
+                     ('z >= y', 'y >= z'), ('z >= y', 'z == y'), ('return x', 'return y'),
+                     ('return saved', 'return z'), ('lt v b', 'eq v b'),
+                     ('call first z y\nz = call second', 'call second z y\nz = call first')]:
+        case(source.replace(old, new), profile, '--check', reject=failed)
+    case(source, profile.replace('dst src', 'src dst'), '--check', reject=failed)
+    for bad in ('flow move', 'flow  move Route dst src', 'flow absent Route dst src',
+                'flow move Route dst dst', row.strip() + '\n' + row.strip(),
+                'flow move ArchBody_move dst src'):
+        case(source, profile.replace(row, bad + '\n'), '--check', reject=True)
+    for prefix in ('ArchSig_', 'ArchBody_', 'ArchFlow_'):
+        case(source.replace('Route', prefix + 'move'), profile.replace('Route', prefix + 'move'),
+             '--check', reject=True)
+    loop = source.replace('if z', 'again:\nif z').replace('skip:\nreturn x', 'skip:\ngoto again')
+    case(loop, profile, '--check', reject=True)
+
+
 def architecture_cases(tmp):
     model, out = tmp/'Model.form', tmp/'artifact'
     header = 'system implements Model\n'
@@ -66,6 +124,7 @@ def architecture_cases(tmp):
          reject=b'declaration ArchLocal_bar failed type checking')
 
     (tmp/'Words.form').write_bytes((ROOT/'scripts/kernel/Words.form').read_bytes())
+    flow_cases(case, start, header)
     # Reflected words are the entire program; no placeholder data or proc.
     words = 'import Words\n' + header
     results = start
@@ -77,6 +136,7 @@ def architecture_cases(tmp):
         results += f'proc pick{n} {n} -----/-----\nresult pick{n} spec{n} eqn{n}\n'
     words += 'theorem other (a b : W64) : WSame a a := by rfl\n'
     case(words, results)
+    case(words, results + 'flow pick1 spec1\n', reject=True)
     case(words, results.replace('eqn2', 'other'),
          reject=b'declaration ArchResult_pick2 failed type checking')
     case(words.replace('return b', 'return a'), results, reject=True)
@@ -134,6 +194,8 @@ def architecture_cases(tmp):
     trusted = start + 'trust raw 1\nproc wrap 1 rwadm raw\n'
     bound = trusted.replace('A -', 'A ' + digest(f'A\0{raw}\0'))
     case(raw, bound, pin=digest(bound))
+    raw_flow = bound + 'flow raw Route\n'
+    case(raw, raw_flow, pin=digest(raw_flow), reject=True)
     for wrong in ('fk_0_raw', 'fk_1_other', 'raw'):
         mismatch = raw.replace('fk_1_raw', wrong)
         case(mismatch, trusted.replace('A -', 'A ' + digest(f'A\0{mismatch}\0')), reject=True)
