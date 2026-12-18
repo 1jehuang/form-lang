@@ -237,10 +237,14 @@ group_space:
 if p >= stop goto invalid
 if [p] == 58 goto result_type
 if [p] == 40 goto group_open
+if [p] == 123 goto group_open
 if [p] > 32 goto invalid
 p = p + 1
 goto group_space
 group_open:
+# Preserve a leading {implicit} group for the term parser. Nested braces
+# may also enclose symbolic universes and per-reference level arguments.
+[5013] = [p]
 p = p + 1
 arg = p
 group_colon:
@@ -255,13 +259,23 @@ uses = 1
 domain_scan:
 p = p + 1
 if p >= stop goto invalid
-if [p] != 40 goto domain_close
+if [p] == 40 goto domain_more
+if [p] != 123 goto domain_close
+domain_more:
 uses = uses + 1
 goto domain_scan
 domain_close:
-if [p] != 41 goto domain_scan
+if [p] == 41 goto domain_less
+if [p] != 125 goto domain_scan
+domain_less:
 uses = uses - 1
 if uses != 0 goto domain_scan
+if [5013] == 40 goto explicit_end
+if [p] != 125 goto invalid
+goto group_end
+explicit_end:
+if [p] != 41 goto invalid
+group_end:
 node = p + 1
 group_name:
 if arg >= link goto invalid
@@ -289,7 +303,7 @@ word_end:
 if [5011] > 1024 goto bounds
 uses = [5010]
 if uses + arg - start + node - link + 1 > 403216 goto bounds
-[uses] = 40
+[uses] = [5013]
 uses = uses + 1
 p = start
 save_word:
@@ -394,7 +408,38 @@ if terms + stop - line + [5010] - 10000 + [5010] - 10000 + 40 > 3686432 goto bou
 if mode != 1 goto append_name
 p = line
 check_image:
-if [p] == 64 goto bad_import
+if [p] != 64 goto next_image
+# Imported @name may force an implicit global's explicit arguments, but
+# may never read a target snapshot. Match the parser's exact ASCII token
+# boundaries. Base 128 is injective through seven identifier characters.
+arg = p + 1
+key = 0
+quoted_word:
+if arg == stop goto quoted_end
+ch = [arg]
+if ch == 95 goto quoted_char
+if ch < 48 goto quoted_end
+if ch <= 57 goto quoted_char
+if ch < 65 goto quoted_end
+if ch <= 90 goto quoted_char
+if ch < 97 goto quoted_end
+if ch > 122 goto quoted_end
+quoted_char:
+if arg >= p + 8 goto next_image
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key
+key = key + key + ch
+arg = arg + 1
+goto quoted_word
+quoted_end:
+if key == 28415914981 goto bad_import
+if key == 3981413495269 goto bad_import
+if key == 495946812879076 goto bad_import
+next_image:
 p = p + 1
 if p < stop goto check_image
 append_name:

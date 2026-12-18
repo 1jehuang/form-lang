@@ -18,6 +18,9 @@ tok = 2300000
 heap = 4700004
 [4700000] = 0
 [4901] = 0
+[4884] = 0
+[4885] = 4194304
+[4887] = 1048577
 [4914] = 0
 [4916] = 0
 [4917] = 0
@@ -44,6 +47,8 @@ if ch == 0 goto emit_token
 if ch == 10 goto punctuation
 if ch == 40 goto punctuation
 if ch == 41 goto punctuation
+if ch == 123 goto punctuation
+if ch == 125 goto punctuation
 if ch == 44 goto punctuation
 if ch == 59 goto punctuation
 if ch == 58 goto colon
@@ -104,6 +109,9 @@ if ch <= 122 goto letter
 classify:
 tag = 1
 n = pc - start
+if key != 95 goto classify_word
+if n == 1 goto underline
+classify_word:
 if n > 7 goto type_suffix
 # Contextual keywords retain their ordinary identifier tokens.
 if key == 1209190 goto iff_name
@@ -112,6 +120,9 @@ if key == 1079140 goto and_name
 if key == 1292276 goto not_name
 if key != 1782516 goto check_have
 [4994] = val
+goto emit_token
+underline:
+[4884] = val
 goto emit_token
 iff_name:
 [4914] = val
@@ -356,45 +367,51 @@ goto emit_token
 # @image, @source and @payload. Exact spelling with an identifier
 # boundary. The operand identifies which immutable snapshot to fold.
 image_token:
-if pc + 6 > 524288 + budget goto invalid
+start = pc
+if pc + 6 > 524288 + budget goto explicit_at
 if [pc + 1] == 115 goto source_token
 if [pc + 1] == 112 goto payload_token
-if [pc + 1] != 105 goto invalid
-if [pc + 2] != 109 goto invalid
-if [pc + 3] != 97 goto invalid
-if [pc + 4] != 103 goto invalid
-if [pc + 5] != 101 goto invalid
+if [pc + 1] != 105 goto explicit_at
+if [pc + 2] != 109 goto explicit_at
+if [pc + 3] != 97 goto explicit_at
+if [pc + 4] != 103 goto explicit_at
+if [pc + 5] != 101 goto explicit_at
 pc = pc + 6
 goto quote_end
 source_token:
-if pc + 7 > 524288 + budget goto invalid
-if [pc + 2] != 111 goto invalid
-if [pc + 3] != 117 goto invalid
-if [pc + 4] != 114 goto invalid
-if [pc + 5] != 99 goto invalid
-if [pc + 6] != 101 goto invalid
+if pc + 7 > 524288 + budget goto explicit_at
+if [pc + 2] != 111 goto explicit_at
+if [pc + 3] != 117 goto explicit_at
+if [pc + 4] != 114 goto explicit_at
+if [pc + 5] != 99 goto explicit_at
+if [pc + 6] != 101 goto explicit_at
 val = 1
 pc = pc + 7
 goto quote_end
 payload_token:
-if pc + 8 > 524288 + budget goto invalid
-if [pc + 2] != 97 goto invalid
-if [pc + 3] != 121 goto invalid
-if [pc + 4] != 108 goto invalid
-if [pc + 5] != 111 goto invalid
-if [pc + 6] != 97 goto invalid
-if [pc + 7] != 100 goto invalid
+if pc + 8 > 524288 + budget goto explicit_at
+if [pc + 2] != 97 goto explicit_at
+if [pc + 3] != 121 goto explicit_at
+if [pc + 4] != 108 goto explicit_at
+if [pc + 5] != 111 goto explicit_at
+if [pc + 6] != 97 goto explicit_at
+if [pc + 7] != 100 goto explicit_at
 val = 2
 pc = pc + 8
 quote_end:
 ch = [pc]
-if ch == 95 goto invalid
+if ch == 95 goto explicit_at
 if ch < 48 goto emit_image
-if ch <= 57 goto invalid
+if ch <= 57 goto explicit_at
 if ch < 65 goto emit_image
-if ch <= 90 goto invalid
+if ch <= 90 goto explicit_at
 if ch < 97 goto emit_image
-if ch <= 122 goto invalid
+if ch <= 122 goto explicit_at
+goto emit_image
+explicit_at:
+pc = start
+tag = 28
+goto punctuation
 emit_image:
 [4999] = 1
 [4999 - val] = 1
@@ -529,6 +546,7 @@ n = 0
 peak = 0
 heap = 10000000
 declaration:
+[4886] = 0
 if globals >= 16384 goto invalid
 heap = heap + 8
 [heap] = out
@@ -541,6 +559,9 @@ name = [tok + 4]
 if [name + 3] != 0 goto duplicate
 if [tok + 6] != 58 goto invalid
 tok = tok + 9
+# Only the initial forall telescope can declare implicit parameters.
+[4880] = tok + 3
+[4881] = 0
 [stack] = 1
 stack = stack + 4
 term_start:
@@ -648,7 +669,10 @@ binder:
 tag = [tok]
 tok = tok + 3
 domain:
-if [tok] != 40 goto invalid
+if [tok] == 40 goto explicit_group
+if [tok] != 123 goto invalid
+if tok != [4880] goto invalid
+explicit_group:
 if [tok + 3] != 1 goto invalid
 # Keep the name cursor and first domain action across nested parses.
 [stack + 14000] = tok + 3
@@ -659,6 +683,10 @@ if [tok + 3] != 1 goto invalid
 stack = stack + 4
 tok = tok + 6
 group_names:
+if [[stack + 13996] - 3] != 123 goto count_group
+[4881] = [4881] + 1
+if [4881] > 1024 goto invalid
+count_group:
 if [tok] == 58 goto body
 if [tok] != 1 goto invalid
 tok = tok + 3
@@ -672,6 +700,7 @@ if [tok] == 20 goto symbolic
 if [tok] == 21 goto symbolic
 if [tok] == 2 goto sort
 if [tok] == 12 goto reflect
+if [tok] == 28 goto explicit_global
 if [tok] != 1 goto invalid
 val = [tok + 1]
 slot = [val + 3]
@@ -689,11 +718,37 @@ base = [slot + 7000]
 width = 0
 goto replay
 global:
-tag = 2
-val = [val + 3]
-if val == 0 goto unknown
-if [tok + 3] == 26 goto instance
+if slot != 0 goto earlier
+if val != [4884] goto unknown
+[4886] = 1
+tag = 9
+val = 0
 goto write_atom
+earlier:
+[4882] = [90000 + slot]
+goto global_atom
+# @f cancels insertion on one unshadowed implicit global only. The three
+# reserved image atoms have already been recognized by the lexer.
+explicit_global:
+if [tok + 3] != 1 goto invalid
+if [tok + 5] != 0 goto invalid
+tok = tok + 3
+slot = [[tok + 1] + 3]
+if slot == 0 goto invalid
+if slot > globals goto invalid
+if [90000 + slot] == 0 goto invalid
+[4882] = 0
+global_atom:
+tag = 2
+val = slot
+if [tok + 3] == 26 goto instance
+if [4882] == 0 goto write_atom
+[out] = 2
+[out + 1] = val
+out = out + 2
+n = n + 1
+tok = tok + 3
+goto insert_holes
 
 # One argument per free level, in u,v,w,z order omitting unused names.
 # The substitution is simultaneous, including under local scopes. Record
@@ -803,6 +858,21 @@ if start == 60000 goto instance_return
 base = [start - 1]
 goto instance_copy
 instance_return:
+if [4882] == 0 goto inserted
+insert_holes:
+[4886] = 1
+slot = [4882]
+insert_hole:
+if n + 2 > budget goto invalid
+[out] = 9
+[out + 1] = 0
+[out + 2] = 6
+[out + 3] = 0
+out = out + 4
+n = n + 2
+slot = slot - 1
+if slot > 0 goto insert_hole
+inserted:
 tmp = 0
 goto after_atom
 
@@ -878,6 +948,7 @@ if [tok] == 20 goto another
 if [tok] == 21 goto another
 if [tok] == 2 goto another
 if [tok] == 12 goto another
+if [tok] == 28 goto another
 if [tok] == 13 goto another
 if [tok] == 40 goto another
 goto returned
@@ -938,7 +1009,13 @@ anonymous:
 [stack] = 15
 goto open
 domain_done:
+if [[stack + 14000] - 3] == 40 goto explicit_done
+if [tok] != 125 goto invalid
+[4880] = tok + 3
+goto domain_ready
+explicit_done:
 if [tok] != 41 goto invalid
+domain_ready:
 [stack] = 5
 open:
 if n >= budget goto invalid
@@ -1005,6 +1082,7 @@ goto after_atom
 group_done:
 tok = tok + 3
 if [tok] == 40 goto domain
+if [tok] == 123 goto domain
 if tag == 5 goto lambda_body
 if [tok] != 44 goto invalid
 goto body
@@ -1065,6 +1143,9 @@ goto witness
 def_value:
 if [tok] != 61 goto invalid
 witness:
+[90001 + globals] = [4881]
+[4881] = 0
+[4880] = tok + 6
 [heap + 1] = out
 [stack] = 2
 stack = stack + 4
@@ -1074,6 +1155,11 @@ witness_done:
 if [tok] == 0 goto commit
 if [tok] != 10 goto invalid
 commit:
+if [4881] == 0 goto implicit_checked
+if [4881] != [90001 + globals] goto invalid
+implicit_checked:
+if [4886] != 0 goto infer
+inferred:
 if n >= budget goto invalid
 # Rows above the reflection inputs: (start, witness, end, nonempty,
 # uses u,v,w,z). Include transitive uses from both type and value. A
@@ -1339,6 +1425,275 @@ if ch != 0 goto wrap_image
 tok = tok + 3
 tmp = 0
 goto after_atom
+
+# Infer missing application arguments before recording the global. A 9
+# is a private placeholder, not an action accepted by either kernel.
+# Resolve only variables of a domain pattern against the declared type of
+# a later, named argument. No reduction or proof search. Repeated uses,
+# non-pattern parts and the complete application are checked by term.form.
+# Index each completed action by its first word. Index old declarations
+# lazily, at most once; the current one can move when holes expand.
+infer:
+pc = [4887]
+[4887] = [heap]
+start = 0
+infer_index:
+if pc == out goto infer_scan
+ch = [pc]
+slot = pc
+[pc + 10000001] = 0
+if ch == 0 goto infer_sort
+if start != 0 goto invalid
+if ch == 6 goto infer_app
+if ch == 4 goto infer_close
+if ch != 5 goto infer_store
+infer_close:
+slot = [pc + 9999998]
+if slot < 1048581 goto invalid
+if [slot - 2] != 3 goto invalid
+slot = [slot + 9999996]
+goto infer_store
+infer_app:
+slot = [pc + 9999998]
+if slot < 1048579 goto invalid
+slot = [slot + 9999998]
+goto infer_store
+infer_sort:
+if [pc + 1] < 1024 goto infer_store
+if start != 0 goto infer_level
+start = pc
+infer_level:
+slot = start
+if [pc + 1] != 1063 goto infer_store
+start = 0
+infer_store:
+if slot < 1048577 goto invalid
+if slot > pc goto invalid
+[pc + 10000000] = slot
+pc = pc + 2
+goto infer_index
+
+# Live binders at 70000 hold domain endpoints, before OPEN. The companion
+# to each application index counts still missing direct arguments on its
+# left spine. Match only on named heads with explicit product types.
+infer_scan:
+pc = [heap]
+width = 0
+infer_step:
+if pc == out goto infer_output
+ch = [pc]
+if ch == 3 goto infer_push
+if ch == 4 goto infer_pop
+if ch == 5 goto infer_pop
+if ch != 6 goto infer_next
+slot = [pc + 9999998] - 2
+app = [slot + 10000001]
+if [pc - 2] != 9 goto infer_later
+app = app + 1
+goto infer_update
+infer_push:
+if width >= 1536 goto deep
+[70000 + width] = pc - 2
+width = width + 1
+goto infer_next
+infer_pop:
+if width == 0 goto invalid
+width = width - 1
+goto infer_next
+infer_later:
+if app == 0 goto infer_next
+val = [pc - 1]
+if [pc - 2] == 2 goto infer_global
+if [pc - 2] != 1 goto infer_update
+if val > width goto invalid
+spaced = val
+start = [70000 + width - val]
+goto infer_spine
+infer_global:
+if val == 0 goto invalid
+if val > globals goto invalid
+spaced = 0
+val = val + val
+val = val + val
+start = [10000001 + val + val] - 2
+infer_spine:
+# Endpoints in reverse order, so de Bruijn index j selects argument j.
+base = 1
+infer_peel:
+if [slot] != 6 goto infer_head
+# f.{...} has a checked explicit type: (fun (z : T) => z) body. Stop at
+# this redex instead of treating the witness as an ordinary argument.
+key = [slot + 9999998] - 2
+if [key] != 5 goto infer_argument
+if key < 1048583 goto invalid
+if [key - 2] != 1 goto infer_argument
+if [key - 1] != 1 goto infer_argument
+if [key - 4] != 3 goto infer_argument
+key = key - 6
+goto infer_product
+infer_argument:
+if [4885] == 0 goto invalid
+[4885] = [4885] - 1
+if base >= 1536 goto deep
+[72000 + base] = slot - 2
+base = base + 1
+slot = [slot + 9999998] - 2
+goto infer_peel
+infer_head:
+val = [slot + 1]
+if [slot] == 2 goto infer_signature
+if [slot] != 1 goto infer_update
+if val > width goto invalid
+key = [70000 + width - val]
+goto infer_product
+infer_signature:
+if val == 0 goto invalid
+if val > globals goto invalid
+val = val + val
+val = val + val
+key = [10000001 + val + val] - 2
+infer_product:
+# Each enclosing product ends immediately after its body. Its domain
+# ends just before the OPEN that precedes that body's first action.
+val = base
+infer_domain:
+if [key] != 4 goto infer_update
+val = val - 1
+key = key - 2
+if val != 0 goto infer_domain
+key = [key + 10000000] - 4
+tmp = 74000
+tag = 0
+infer_pair:
+if [4885] == 0 goto invalid
+[4885] = [4885] - 1
+if [key] == 1 goto infer_var
+if [start] != [key] goto infer_resume
+if [key] == 4 goto infer_binders
+if [key] == 5 goto infer_binders
+if [key] != 6 goto infer_resume
+if tmp >= 86288 goto invalid
+[tmp] = key - 2
+[tmp + 1] = start - 2
+[tmp + 2] = tag
+tmp = tmp + 3
+key = [key + 9999998] - 2
+start = [start + 9999998] - 2
+goto infer_pair
+# Match function arguments and results under paired binders. The match
+# depth travels with each subproblem, not with the declaration scope.
+infer_binders:
+if tmp >= 86288 goto invalid
+[tmp] = key - 2
+[tmp + 1] = start - 2
+[tmp + 2] = tag + 1
+tmp = tmp + 3
+key = [key + 9999998] - 4
+start = [start + 9999998] - 4
+goto infer_pair
+infer_var:
+val = [key + 1]
+if val <= tag goto infer_resume
+val = val - tag
+if val >= base goto infer_resume
+slot = [72000 + val]
+if [slot] != 9 goto infer_resume
+if [slot + 1] != 0 goto infer_resume
+[slot + 1] = start
+[slot + 10000001] = spaced
+[slot + 14000000] = tag
+app = app - 1
+if app == 0 goto infer_update
+infer_resume:
+if tmp == 74000 goto infer_update
+tmp = tmp - 3
+key = [tmp]
+start = [tmp + 1]
+tag = [tmp + 2]
+goto infer_pair
+infer_update:
+[pc + 10000001] = app
+infer_next:
+pc = pc + 2
+goto infer_step
+
+# Copy via a disjoint staging bank below guest word 14100000. The drop
+# count for a hole is at p+14000000 (last possible cell 16097151).
+# Local types are outside their binders. Lift over them and newer binders,
+# leaving internal binders alone. Local types can themselves contain
+# inferred arguments. Reuse their already expanded spans in staging,
+# not the old placeholder, and never copy a forward reference.
+infer_output:
+if width != 0 goto invalid
+pc = [heap]
+slot = pc
+base = [heap + 1]
+infer_emit:
+if pc == out goto infer_done
+if pc != base goto infer_atom
+[heap + 1] = slot
+infer_atom:
+tmp = [pc + 10000001]
+[pc + 10000001] = slot
+start = pc
+key = pc
+spaced = 0
+tag = 0
+if [pc] != 9 goto infer_put
+key = [pc + 1]
+if key < 1048577 goto invalid
+if key >= pc goto invalid
+spaced = tmp
+tag = [pc + 14000000]
+start = [key + 10000000]
+if key < [heap] goto infer_copy
+if start < [heap] goto invalid
+start = [start + 10000001] + 12000000
+key = [key + 10000003] + 11999998
+if start > key goto invalid
+if key >= slot + 12000000 goto invalid
+infer_copy:
+ch = [start]
+if ch == 9 goto invalid
+if ch == 3 goto infer_open
+if ch == 4 goto infer_end
+if ch == 5 goto infer_end
+goto infer_put
+infer_open:
+width = width + 1
+goto infer_put
+infer_end:
+if width == 0 goto invalid
+width = width - 1
+infer_put:
+if slot >= 1048577 + budget + budget goto invalid
+val = [start + 1]
+if [start] != 1 goto infer_write
+if val <= width goto infer_write
+# Do not let an argument local to the matched function type escape.
+if val <= width + tag goto invalid
+val = val - tag + spaced
+infer_write:
+[slot + 12000000] = [start]
+[slot + 12000001] = val
+slot = slot + 2
+if start == key goto infer_moved
+start = start + 2
+n = n + 1
+goto infer_copy
+infer_moved:
+if width != 0 goto invalid
+pc = pc + 2
+goto infer_emit
+infer_done:
+pc = [heap]
+out = slot
+infer_move:
+[pc] = [pc + 12000000]
+[pc + 1] = [pc + 12000001]
+pc = pc + 2
+if pc < out goto infer_move
+goto inferred
 
 unknown:
 [524286] = 2
