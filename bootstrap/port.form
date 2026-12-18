@@ -1,4 +1,4 @@
-# Host 50. Translate only explicit declarations. This is a lexical bridge,
+# Host 50. Translate restricted Lean declarations. This is a lexical bridge,
 # not elaboration: the driver must check the entire resulting Form module.
 # Publish length only after EOF. No sentinel or clean scratch assumed.
 registers p end start ch next depth line out key tag phase parens block n src goal limit last size wraps prev i script
@@ -45,6 +45,8 @@ out = 6000000
 block = 0
 depth = 0
 parens = 0
+# Header: 0 leading groups, 1 inside braces, 2 explicit groups.
+[430446] = 0
 phase = 0
 wraps = 0
 prev = line
@@ -1564,6 +1566,9 @@ goto scan
 
 token:
 tag = 0
+if ch == 123 goto implicit_open
+if ch == 125 goto implicit_close
+if ch == 95 goto argument_hole
 if ch == 40 goto open
 if ch == 41 goto close
 if ch == 44 goto raw
@@ -1613,6 +1618,7 @@ more:
 p = p + 1
 goto letter
 classify:
+if [start] == 64 goto override_name
 # Base 128 keys are exact through nine ASCII characters. Longer names
 # cannot match these keywords. Reserve all Type-prefixed extensions.
 n = p - start
@@ -1933,7 +1939,29 @@ goto explicit_byte
 explicit_miss:
 i = i + 1
 if i < 427612 goto explicit_next
-goto halt
+# Non-prelude @ must name a previous declaration. Native checking
+# additionally requires an unshadowed implicit global.
+if p == end goto halt
+ch = [p]
+if ch < 65 goto halt
+if ch <= 90 goto override_word
+if ch < 97 goto halt
+if ch > 122 goto halt
+override_word:
+p = p + 1
+goto word
+argument_hole:
+if next == 95 goto halt
+if next < 48 goto hole_ready
+if next <= 57 goto halt
+if next < 65 goto hole_ready
+if next <= 90 goto halt
+if next < 97 goto hole_ready
+if next <= 122 goto halt
+hole_ready:
+if phase < 2 goto halt
+if phase == 14 goto halt
+goto raw
 explicit_end:
 p = p + n
 if p == end goto logic_atom
@@ -1978,11 +2006,33 @@ n = 3
 logic_token:
 [427576] = 1
 goto ordinary
+implicit_open:
+if phase != 1 goto halt
+if [430443] != 0 goto halt
+if [401816] != 403000 goto halt
+if [430446] != 0 goto halt
+if parens != 0 goto halt
+[430446] = 1
+parens = 1
+goto raw
+implicit_close:
+if [430446] != 1 goto halt
+if parens != 1 goto halt
+[430446] = 0
+parens = 0
+goto raw
 open:
+if phase != 1 goto count_open
+if parens != 0 goto count_open
+[430446] = 2
+count_open:
 parens = parens + 1
 goto raw
 close:
 if parens == 0 goto halt
+if parens != 1 goto count_close
+if [430446] == 1 goto halt
+count_close:
 parens = parens - 1
 goto raw
 colon:
@@ -2411,6 +2461,7 @@ phase = 14
 [401819] = [401816]
 goto scan
 begin_decl:
+[430446] = 0
 [430443] = 1
 [430445] = 0
 [430457] = 0
@@ -2428,6 +2479,19 @@ phase = 1
 src = start
 n = p - start
 goto copy
+override_name:
+tag = 0
+n = p - start - 1
+if n > 64 goto halt
+# Reserved image, payload and source. Avoid suffix collisions.
+if n > 7 goto override_prior
+if key == 28415914981 goto halt
+if key == 495946812879076 goto halt
+if key == 3981413495269 goto halt
+override_prior:
+if [430443] != 0 goto halt
+if phase == 14 goto halt
+goto prior_name
 raw:
 src = start
 n = p - start
@@ -2440,18 +2504,28 @@ if [430441] != 0 goto halt
 if phase == 14 goto halt
 if [401816] != 403000 goto halt
 if n > 64 goto halt
+prior_name:
 # Exclude the current declaration. Resolve no namespace projections.
 i = 431000
 app_lookup:
 if i + 2 >= [430444] goto halt
 if [i + 1] != n goto app_next
 next = [i]
-src = start
+src = p - n
 app_match:
 if [next] != [src] goto app_next
 next = next + 1
 src = src + 1
 if src < p goto app_match
+if tag == 4 goto app_levels
+src = start
+n = p - start
+if p + 1 >= end goto ordinary
+if [p] != 46 goto ordinary
+if [p + 1] != 123 goto ordinary
+if [430441] != 0 goto halt
+if [401816] != 403000 goto halt
+app_levels:
 [430442] = 1
 p = p + 2
 src = 401880
@@ -2852,7 +2926,9 @@ goto legacy
 after_group:
 size = last
 if [start] == 58 goto result_domain
+if [start] == 123 goto group_names
 if [start] != 40 goto unsupported
+group_names:
 [400013] = 2
 goto legacy
 result_domain:
@@ -2918,7 +2994,9 @@ after_equation:
 if tag == 8 goto halt
 close_domain:
 if size == last goto close_result
+if [start] == 125 goto group_end
 if [start] != 41 goto unsupported
+group_end:
 i = size
 bind_group:
 [i + 3] = [400007]
