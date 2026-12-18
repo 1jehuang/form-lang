@@ -1,0 +1,174 @@
+system
+# Linux x86-64 itimerval: interval then value, each (sec, usec).
+space timer 32
+space current 32
+space hits 8
+space status 8
+space action 32
+string passed "FORM ALARM PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine jmp finish
+machine failed:
+machine mov $1, %edi
+machine finish:
+machine mov $60, %eax
+machine syscall
+machine jmp failed
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+machine restore:
+machine mov $15, %eax
+machine syscall
+machine jmp failed
+
+machine receive:
+machine cmp $14, %edi
+machine jne failed
+machine incq hits(%rip)
+machine ret
+
+proc inactive p
+local v
+store64 p 1 16
+v = call raw 36 0 p 0 0
+if v != 0 goto bad
+v = load64 p 16
+if v != 0 goto bad
+v = load64 p 24
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc probe
+local a t c h s v pid before text wakes
+a = addr action
+v = addr receive
+store64 a v
+store64 a 0x04000000 8
+v = addr restore
+store64 a v 16
+v = call raw 13 14 a 0 8
+if v != 0 goto bad
+h = addr hits
+v = call raw 14 2 h 0 8
+if v != 0 goto bad
+t = addr timer
+c = addr current
+s = addr status
+v = call raw 36 0 0 0 0
+v = v + 14
+if v != 0 goto bad
+v = call raw 36 3 c 0 0
+v = v + 22
+if v != 0 goto bad
+v = call raw 38 3 t 0 0
+v = v + 22
+if v != 0 goto bad
+store64 t 1000000 24
+v = call raw 38 0 t 0 0
+v = v + 22
+if v != 0 goto bad
+store64 t 0 24
+store64 t 60 16
+v = call raw 38 0 t 0 0
+if v != 0 goto bad
+pid = call raw 57 0 0 0 0
+if pid == 0 goto child
+if pid > 0x7fffffff goto bad
+v = call raw 61 pid s 0 0
+if v != pid goto bad
+v = load32 s
+if v != 0 goto bad
+v = call raw 36 0 c 0 0
+if v != 0 goto bad
+v = load64 c 16
+if v == 0 goto bad
+v = call raw 37 0 0 0 0
+if v == 0 goto bad
+if v > 60 goto bad
+v = call inactive c
+if v != 1 goto bad
+
+# Finite slices avoid losing a one-shot wakeup before syscall entry.
+store64 t 0 16
+store64 t 30000 24
+store64 c 0
+store64 c 20000000 8
+v = call raw 38 0 t 0 0
+if v != 0 goto bad
+waiting:
+v = load64 h
+if v != 0 goto fired
+v = call raw 35 c 0 0 0
+if v == 0 goto waiting
+v = v + 4
+if v != 0 goto bad
+goto waiting
+fired:
+if v != 1 goto bad
+v = call inactive c
+if v != 1 goto bad
+
+# Only pause with a repeating wakeup source.
+wakes = 0
+store64 t 30000 8
+v = call raw 38 0 t 0 0
+if v != 0 goto bad
+again:
+before = load64 h
+v = call raw 34 0 0 0 0
+v = v + 4
+if v != 0 goto bad
+v = load64 h
+if v <= before goto bad
+wakes = wakes + 1
+if wakes < 2 goto again
+store64 t 0 8
+store64 t 0 24
+v = call raw 38 0 t c 0
+if v != 0 goto bad
+v = load64 c 8
+if v != 30000 goto bad
+v = call inactive c
+if v != 1 goto bad
+text = addr passed
+call writePass text
+return 0
+child:
+v = call inactive c
+if v == 1 goto ok
+bad:
+return 1
+ok:
+return 0
+end
+
+machine fk_1_writePass:
+machine sub $24, %rsp
+machine movdqu (%rdi), %xmm0
+machine movdqu %xmm0, (%rsp)
+machine movb $10, 15(%rsp)
+machine mov $1, %eax
+machine mov $1, %edi
+machine mov %rsp, %rsi
+machine mov $16, %edx
+machine syscall
+machine cmp $16, %rax
+machine jne failed
+machine add $24, %rsp
+machine ret
