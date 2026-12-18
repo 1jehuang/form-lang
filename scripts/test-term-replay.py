@@ -210,6 +210,10 @@ def emitted(path, output):
 PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentAdvancePlan',
               'FormLang.Architecture.ServiceResidentBurstRun',
+              'FormLang.Architecture.ServiceResidentBurstLine',
+              'FormLang.Architecture.ServiceResidentSubmitDecode',
+              'FormLang.Architecture.ServiceResidentEnrollDecode',
+              'FormLang.Architecture.ServiceResidentEchoDecode',
               'FormLang.Architecture.ServiceResidentRosterContinuity',
               'FormLang.Architecture.ServiceResidentAdvanceWindow',
               'FormLang.Architecture.ServiceResidentFulfillDelivery',
@@ -404,6 +408,33 @@ def index_evidence_control(work):
     raise AssertionError('accepted wrong lawful index evidence')
 
 
+def offset_control(work):
+    raw = (work/'FormLang.Architecture.ServiceResidentBurstLine'/'packet').read_bytes()
+    records = raw.split(b'\ntheorem ')
+    index, = [i for i, record in enumerate(records) if b'.Burst.unroll ' in record.split(b'\n', 1)[0]]
+    header, proof = records[index].split(b'\nproof ')
+    deps = re.findall(rb'(?m)^dep (\S+) ', header)
+    cancel = deps.index(b'lemma:Nat.add_sub_cancel_left')
+    succ = deps.index(b'Nat.succ')
+    # Prefix syntax: wrap the supplied Nat in succ without changing its type.
+    call = f' a c {cancel} '.encode()
+    if proof.count(call) != 1:
+        raise AssertionError('expected one specialized cancellation')
+    records[index] = header+b'\nproof '+proof.replace(call, call+f'a c {succ} '.encode())
+    parts = packets(work, b'\ntheorem '.join(records))
+    if parts is None:
+        raise AssertionError('wrong offset must reach native checking')
+    source = work/'WrongOffset.form'
+    source.write_bytes(parts[index-1])
+    try:
+        emitted(source, source.with_suffix('.bin'))
+    except subprocess.CalledProcessError as ex:
+        if ex.returncode == 1 and b'failed type checking' in ex.stderr:
+            return
+        raise
+    raise AssertionError('accepted wrong cancellation argument')
+
+
 def migration_controls(work, env):
     # Check the published examples before any of the mutation and repacking tests.
     for stem, module in PORT_ROOTS.items():
@@ -412,6 +443,7 @@ def migration_controls(work, env):
         if len(parts) != 1 or parts[0].read_bytes() != source.read_bytes():
             raise AssertionError(f'regenerate {source.name} from {module}')
     index_evidence_control(work)
+    offset_control(work)
     delivery = work/'FormLang.Architecture.ServiceResidentFulfillDelivery'/'packet'
     if b'\ndep lemma:noConfusion_of_Nat ' not in delivery.read_bytes():
         raise AssertionError('missing constructor discrimination case')
