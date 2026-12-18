@@ -1,0 +1,198 @@
+import Words
+
+# flow nsResolve Plan_nsResolve nsState nsBuffers linkScratch
+# cut nsResolve component Plan_nsResolve_component s buf work kind hops n p
+# cut nsResolve scan Plan_nsResolve_scan s buf work kind hops n p first
+# cut nsResolve skip Plan_nsResolve_skip s buf work kind hops n p first endpart slash len
+# cut nsResolve append Plan_nsResolve_append s buf work kind hops n p first endpart slash len c
+# cut nsResolve lookup Plan_nsResolve_lookup s buf work kind hops n p endpart slash c prev
+
+# Stage the NUL-inclusive path at the right edge of scratch. Kernel input
+# (mode 4) becomes a normal follow request after its separate length check.
+def Plan_nsResolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (fd src which kind : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let page := lit 0x1000;
+  let stage := plus buffers (lit 0x2000);
+  let out := plus buffers (mul which page);
+  let fail := fun (code : V) => write64 state (lit 0x40) code (ret z);
+  let fault := fail (lit 0xe);
+  let missing := fail (lit 0x2);
+  let notDir := fail (lit 0x14);
+  let lowFd := band fd (lit 0xffffffff);
+  let start := fun (mode : V) => fun (size : V) =>
+    let cursor := sat (plus scratch page) size;
+    let resume := fun (used : V) => jComponent state out scratch mode z used cursor;
+    let relative := fun (base : V) => eq base z missing
+      (length base (fun (used : V) => copy out base used (fun (ignored : V) => resume used)));
+    let viaFd := entry lowFd (fun (slot : V) => eq slot z (fail (lit 0x9))
+      (read64 slot z (fun (node : V) => eq node z notDir
+        (read64 node (lit 0x8) (fun (data : V) => eq data z
+          (read64 node z relative) notDir)))));
+    eq size one missing (copy cursor stage size (fun (ignored : V) =>
+      read8 cursor z (fun (head : V) => eq head (lit 0x2f)
+        (write8 out z (lit 0x2f) (resume one))
+        (eq lowFd (lit 0xffffff9c) (cwd relative) viaFd))));
+  lt one which fault (eq kind (lit 0x4)
+    (length src (fun (size : V) => lt size page
+      (copy stage src (plus size one) (fun (ignored : V) => start z (plus size one)))
+      (fail (lit 0x24))))
+    (userText src stage page (fun (size : V) => eq size z fault (start kind size))))
+
+# Empty suffix succeeds. Repeated separators leave the output untouched.
+def Plan_nsResolve_component (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops n p : V) : R :=
+  let z := lit 0x0;
+  read8 p z (fun (head : V) => eq head z (write8 (plus buf n) z z (ret buf))
+    (eq head (lit 0x2f) (jComponent s buf work kind hops n (plus p (lit 0x1)))
+      (jScan s buf work kind hops n p p)))
+
+# Preserve the original boundary even while skipping separators: a link
+# target must be spliced before them, not before the next component.
+def Plan_nsResolve_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops n p first : V) : R :=
+  let z := lit 0x0;
+  let next := plus p (lit 0x1);
+  read8 next z (fun (ch : V) =>
+    let boundary := jSkip s buf work kind hops n next first next ch (sat next first);
+    eq ch z boundary (eq ch (lit 0x2f) boundary (jScan s buf work kind hops n next first)))
+
+# A terminal dot or parent is invalid outside follow and mode 3.
+def Plan_nsResolve_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops n p first boundary separator size : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let period := lit 0x2e;
+  read8 p z (fun (ch : V) => eq ch (lit 0x2f)
+    (jSkip s buf work kind hops n (plus p one) first boundary separator size)
+    (read8 first z (fun (head : V) =>
+      let ordinary := jAppend s buf work kind hops n p first boundary separator size ch;
+      let special := fun (used : V) =>
+        let resume := jComponent s buf work kind hops used p;
+        eq kind z resume (eq kind (lit 0x3) resume
+          (eq ch z (write64 s (lit 0x40) (lit 0x16) (ret z)) resume));
+      eq head period (eq size one (special n) (eq size (lit 0x2)
+        (read8 first one (fun (second : V) => eq second period (up buf n special) ordinary))
+        ordinary)) ordinary)))
+
+# Reserve a terminator and add a separator only beyond the root prefix.
+def Plan_nsResolve_append (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops n p first boundary separator size ch : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let tooLong := write64 s (lit 0x40) (lit 0x24) (ret z);
+  let tail := plus buf n;
+  let extend := fun (dst : V) => fun (used : V) =>
+    let total := plus used size;
+    let lookup := jLookup s buf work kind hops total p boundary separator ch n;
+    lt total (lit 0x1000) (copy dst first size (fun (ignored : V) =>
+      eq separator z (eq kind z lookup (write8 (plus buf total) z z (ret buf))) lookup)) tooLong;
+  lt (lit 0xff) size tooLong (eq n one (extend tail n)
+    (write8 tail z (lit 0x2f) (extend (plus tail one) (plus n one))))
+
+# A trailing slash alone must not redirect unlink/rename through a link.
+# Relative targets restore the parent prefix, absolute targets reset to root.
+def Plan_nsResolve_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R) (cwd : (V -> R) -> R)
+    (nodeAt : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (length : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (userText : V -> V -> V -> (V -> R) -> R)
+    (jComponent : V -> V -> V -> V -> V -> V -> V -> R)
+    (jScan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jSkip : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jAppend : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jLookup : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state buffers scratch : V) (s buf work kind hops n p boundary separator ch parent : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let tail := plus buf n;
+  let done := write8 tail z z (ret buf);
+  let fail := fun (code : V) => write64 s (lit 0x40) code (ret z);
+  let missing := fail (lit 0x2);
+  let notDir := fail (lit 0x14);
+  let absent := eq separator z done (eq ch z (eq kind one done missing) missing);
+  write8 tail z z (nodeAt buf (fun (node : V) => eq node z absent
+    (read64 node (lit 0x20) (fun (mode : V) =>
+      let tag := band mode (lit 0xf000);
+      let directory := eq separator z done
+        (eq tag (lit 0x4000) (jComponent s buf work kind hops n p) notDir);
+      let expand := lt hops (lit 0x28)
+        (read64 node (lit 0x8) (fun (target : V) => read64 node (lit 0x10) (fun (size : V) =>
+          let cursor := sat boundary size;
+          let resume := fun (used : V) => jComponent s buf work kind (plus hops one) used cursor;
+          lt (sat boundary work) size (fail (lit 0x24))
+            (copy cursor target size (fun (ignored : V) => read8 cursor z (fun (head : V) =>
+              eq head (lit 0x2f) (write8 buf z (lit 0x2f) (resume one)) (resume parent)))))))
+        (fail (lit 0x28));
+      eq tag (lit 0xa000)
+        (eq ch z (eq kind z expand (eq kind (lit 0x3) expand notDir)) expand) directory))))
