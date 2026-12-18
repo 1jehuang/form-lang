@@ -342,12 +342,18 @@ def scoped (A : Type) (x : A) : A -> A :=
   let T := A; let y := x; fun (x : T) => y
 def shadow (A : Type) : A -> A := let y := A; fun (y : y) => y
 def typed (A : Type) (x : A) : A := let y := x; let y : A := y; y
+def result (A : Type) (x : A) : (let R := A; R) := x
+theorem under (P : Prop) : forall (Q : Prop), (let R := Q -> P; R -> R) :=
+  fun (Q : Prop) (f : Q -> P) => f
 """
     inline = """def dup (A : Type) (f : A -> A -> A) (x : A) : A :=
   f (f (f x x) x) (f (f x x) x)
 def scoped (A : Type) (x : A) : A -> A := fun (z : A) => x
 def shadow (A : Type) : A -> A := fun (y : A) => y
 def typed (A : Type) (x : A) : A := let y : A := x; y
+def result (A : Type) (x : A) : A := x
+theorem under (P : Prop) : forall (Q : Prop), (Q -> P) -> Q -> P :=
+  fun (Q : Prop) (f : Q -> P) => f
 """
     assert native(inline, '--proof-frame') == native(shared, '--proof-frame')
     bad = translated + '\ndef bad (A : Type) (x : A) (f : A -> A -> A) : A := '
