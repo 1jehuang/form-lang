@@ -57,3 +57,37 @@ def LeafReadOnly (u w e : Prop) : Prop := Not w
 theorem LeafViewReadOnly (x : W64) (n : PageAllowed_Key) (ok : ViewRights n) :
     Not (LeafWrite (pgViewEntry (wAnd Pte_frame_mask x) (LeafKey n))) :=
   LeafFlags x n (ViewAllowed n ok) LeafReadOnly (ViewNoWrite n ok)
+
+def LeafClear54 (p : W64) : Prop := p Prop (wHi Prop) (wHi Prop) (wLo Prop) (wHi Prop) (wHi Prop) (wLo Prop) PermOff PermOn
+def LeafIfExec (p : W64) (a : Prop) : Prop := p Prop (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop) a PermOff
+
+# Preflight must supply an admitted key matching the entire joined word.
+# This is a conditional result about published bits, not processor execution.
+theorem LeafJoinSafe (x prior perms : W64) (n : PageAllowed_Key) (ok : PageAllowed n)
+    (same : WSame (pgJoined prior perms) (LeafKey n)) :
+    LeafEntrySafe (pgPublish (wAnd Pte_frame_mask x) (pgJoined prior perms) prior) :=
+  let p := pgPublish (wAnd Pte_frame_mask x) (pgJoined prior perms) prior;
+  fun (w : LeafWrite p) (e : LeafExec p) =>
+    LeafSafe x n ok
+      (wReadSame (pgJoined prior perms) (LeafKey n) same Prop
+        (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop)
+        (wPickLo Prop) (wPickLo Prop) (wPickLo Prop) (wPickLo Prop) (wPickLo Prop) (wPickHi Prop)
+        PermOn PermOff (fun (a : Prop) => a) w)
+      # Shifted rights bit 54 also reaches NX. Transport both reads.
+      (wReadSame (pgJoined prior perms) (LeafKey n) same Prop
+        (wHi Prop) (wHi Prop) (wLo Prop) (wHi Prop) (wHi Prop) (wLo Prop)
+        (wPickHi Prop) (wPickHi Prop) (wPickLo Prop) (wPickHi Prop) (wPickHi Prop) (wPickLo Prop)
+        PermOff PermOn (fun (a : Prop) => LeafIfExec (LeafKey n) a)
+        (wReadSame (pgJoined prior perms) (LeafKey n) same Prop
+        (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop)
+        (wPickLo Prop) (wPickLo Prop) (wPickLo Prop) (wPickLo Prop) (wPickHi Prop) (wPickLo Prop)
+        (LeafClear54 (pgJoined prior perms)) PermOff (fun (a : Prop) => a) e))
+
+theorem LeafJoinConflict (n : PageAllowed_Key) (ok : PageAllowed n)
+    (same : WSame (pgJoined (pgFresh 0x2) 0x4) (LeafKey n)) : PermOff :=
+  LeafJoinSafe 0x0 (pgFresh 0x2) 0x4 n ok same PermSet PermSet
+
+theorem LeafJoinDataKey : WSame (pgJoined (pgFresh 0x1) 0x2) (LeafKey 3) := by rfl
+theorem LeafJoinData (x : W64) :
+    LeafEntrySafe (pgPublish (wAnd Pte_frame_mask x) (pgJoined (pgFresh 0x1) 0x2) (pgFresh 0x1)) :=
+  LeafJoinSafe x (pgFresh 0x1) 0x2 3 PageAllowed_3 LeafJoinDataKey
