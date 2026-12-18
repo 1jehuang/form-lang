@@ -1,0 +1,141 @@
+system
+# Static x86-64. Only forked children arm timers. Zero interval in BSS.
+space timer 32
+space mask 8
+space pending 8
+space ticks 32
+space status 4
+string passed "FORM CPUTIMER PASS"
+
+machine .text
+machine .globl _start
+machine _start:
+machine call probe
+machine mov %eax, %edi
+machine jmp finish
+machine fk_0_fail:
+machine mov $1, %edi
+machine finish:
+machine mov $60, %eax
+machine syscall
+machine ud2
+
+machine fk_5_raw:
+machine mov %rdi, %rax
+machine mov %rsi, %rdi
+machine mov %rdx, %rsi
+machine mov %rcx, %rdx
+machine mov %r8, %r10
+machine syscall
+machine ret
+
+proc checkPending expected
+local p r
+p = addr pending
+store64 p 255
+r = call raw 127 p 8 0 0
+if r != 0 goto bad
+r = load64 p
+if r == expected goto ok
+bad:
+call fail
+ok:
+return 0
+end
+
+# Allow six 100 Hz user ticks per 15 ms one-shot. The batch cap
+# also handles a frozen times() counter. No wall clock required.
+proc burn kind
+local p r start n i x
+p = addr timer
+store64 p 15000 24
+r = call raw 38 kind p 0 0
+if r != 0 goto bad
+p = addr ticks
+r = call raw 100 p 0 0 0
+if r >= 0xfffffffffffff001 goto bad
+start = load64 p
+n = 16384
+x = 1
+batch:
+i = 16384
+spin:
+x = x * 1664525
+x = x + 1013904223
+i = i - 1
+if i != 0 goto spin
+r = call raw 100 p 0 0 0
+if r >= 0xfffffffffffff001 goto bad
+r = load64 p
+r = r - start
+if r >= 6 goto done
+n = n - 1
+if n != 0 goto batch
+bad:
+call fail
+done:
+return 0
+end
+
+# Separate masked children must exit normally. Early delivery cannot
+# masquerade as success. Rearm while pending and require the same bit.
+proc trial kind bit expected
+local pid p r
+pid = call raw 57 0 0 0 0
+if pid >= 0xfffffffffffff001 goto bad
+if pid != 0 goto reap
+p = addr mask
+store64 p bit
+r = call raw 14 2 p 0 8
+if r != 0 goto bad
+call checkPending 0
+call burn kind
+if bit == 0 goto bad
+call checkPending bit
+call burn kind
+call checkPending bit
+return 0
+reap:
+p = addr status
+store32 p 255
+r = call raw 61 pid p 0 0
+if r != pid goto bad
+r = load32 p
+if r != expected goto bad
+return 2
+bad:
+call fail
+return 1
+end
+
+proc probe
+local r p i v out
+r = call trial 1 0 26
+if r != 2 goto child
+r = call trial 2 0 27
+if r != 2 goto child
+r = call trial 1 0x2000000 0
+if r != 2 goto child
+r = call trial 2 0x4000000 0
+if r != 2 goto child
+p = addr passed
+out = addr ticks
+i = 18
+copy:
+v = load8 p
+store8 out v
+p = p + 1
+out = out + 1
+i = i - 1
+if i != 0 goto copy
+store8 out 10
+out = addr ticks
+r = call raw 1 1 out 19 0
+if r != 19 goto bad
+return 0
+child:
+return r
+bad:
+call fail
+return 1
+end
