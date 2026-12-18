@@ -1,0 +1,252 @@
+import Words
+
+# flow fxTime Plan_fxTime
+# flow fxScan Plan_fxScan
+# cut fxScan scan Plan_fxScan_scan group word count mask target moves i total
+# flow futexWake Plan_futexWake
+# flow fxAbsolute Plan_fxAbsolute
+# flow futexCall Plan_futexCall
+# cut futexCall check Plan_futexCall_check frame word op utc bits mask
+# cut futexCall wait Plan_futexCall_wait frame word op utc mask t val extra
+# cut futexCall compare Plan_futexCall_compare frame word mask t val extra deadline now
+# cut futexCall sleep Plan_futexCall_sleep word op utc
+
+# Validate both halves before rounding the fractional part up to 10 ms ticks.
+def Plan_fxTime (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> (V -> R) -> R) (ptr : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (lit 0xffffffffffffffea);
+  probe ptr (lit 0x10) z (fun (ok : V) =>
+    eq ok z (ret (lit 0xfffffffffffffff2))
+      (read64 ptr z (fun (seconds : V) =>
+       read64 ptr (lit 0x8) (fun (ns : V) =>
+         let rounded := quot (plus ns (lit 0x98967f)) (lit 0x989680) (fun (fraction : V) =>
+           ret (plus (mul seconds (lit 0x64)) fraction));
+         lt ns (lit 0x3b9aca00)
+           (lt seconds (lit 0x8000000000000000)
+             (lt (lit 0x147ae147ae147ad) seconds (ret (lit 0xffffffffffffffb5)) rounded)
+             invalid) invalid))))
+
+def Plan_fxScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (group word count mask target moves : V) : R :=
+  next group word count mask target moves (lit 0x0) (lit 0x0)
+
+# Wake first, then requeue. Only waking clears the saved result and deadline.
+def Plan_fxScan_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (taskAt : V -> (V -> R) -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (group word count mask target moves index total : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let step := fun (wakes relocations matched : V) =>
+    next group word wakes mask target relocations (plus index one) matched;
+  let skip := step count moves total;
+  let hit := plus total one;
+  let inspect := taskAt index (fun (task : V) =>
+    let move := write64 task (lit 0x40) target (step count (sat moves one) hit);
+    let wake := write64 task (lit 0x170) z
+      (write64 task (lit 0x38) z (write64 task z one (step (sat count one) moves hit)));
+    let matching := read64 task (lit 0x48) (fun (bits : V) =>
+      eq (band bits mask) z skip (eq count z move wake));
+    let requireField := fun (offset expected : V) (yes : R) =>
+      read64 task offset (fun (value : V) => eq value expected yes skip);
+    eq task z (ret total)
+      (requireField z (lit 0x3)
+        (requireField (lit 0x10) group (requireField (lit 0x40) word matching))));
+  lt index (lit 0x40) (eq count z (eq moves z (ret total) inspect) inspect) (ret total)
+
+def Plan_futexWake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (group word count mask : V) : R :=
+  scan group word count mask (lit 0x0) (lit 0x0) (fun (n : V) => ret n)
+
+# Estimate the wall origin using whole elapsed seconds. Both differences saturate.
+def Plan_fxAbsolute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clock wall : (V -> R) -> R) (ticks : V) : R :=
+  wall (fun (epoch : V) =>
+    eq epoch (lit 0x0) (ret (lit 0xffffffffffffffa1))
+      (clock (fun (now : V) =>
+        quot now (lit 0x64) (fun (elapsed : V) =>
+          ret (sat ticks (mul (sat epoch elapsed) (lit 0x64)))))))
+
+# RAX selects the syscall. RDI and RSI double as clock id and sleep flags.
+def Plan_futexCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (absolute : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (duration pause : V -> (V -> R) -> R)
+    (clock self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (validate : V -> V -> V -> V -> V -> V -> R)
+    (prepare compareWord : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sleepAt : V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let allBits := lit 0xffffffff;
+  let invalid := ret (lit 0xffffffffffffffea);
+  let unsupported := ret (lit 0xffffffffffffffa1);
+  let unknown := ret (lit 0xffffffffffffffda);
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (word : V) =>
+  read64 frame (lit 0x50) (fun (raw : V) =>
+    let flags := band raw allBits;
+    let request := fun (utc : V) => read64 frame (lit 0x58) (fun (ptr : V) =>
+      sleepAt ptr flags utc);
+    let clockId := band word allBits;
+    let clockSleep := lt one flags invalid
+      (eq clockId one (request z) (eq clockId z (request flags) unsupported));
+    let dispatch := fun (op utc : V) =>
+      eq op (lit 0x100) unsupported (read64 frame (lit 0x30) (fun (r9 : V) =>
+        let bits := band r9 allBits;
+        let checked := validate frame word op utc bits;
+        let plain := checked allBits;
+        let bitset := eq bits z invalid (checked bits);
+        eq op (lit 0x9) bitset (eq op (lit 0xa) bitset
+          (eq op z plain (eq op one plain
+            (eq op (lit 0x3) plain (eq op (lit 0x4) plain unknown)))))));
+    let command := band flags (lit 0xffffff7f);
+    let futex := eq command (lit 0x109) (dispatch (lit 0x9) one) (dispatch command z);
+    eq nr (lit 0x23) (sleepAt word z z)
+      (eq nr (lit 0xe6) clockSleep (eq nr (lit 0xca) futex unknown)))))
+
+# RDX supplies expected value or wake count. R10 is a pointer or move count.
+def Plan_futexCall_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (absolute : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (duration pause : V -> (V -> R) -> R)
+    (clock self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (validate : V -> V -> V -> V -> V -> V -> R)
+    (prepare compareWord : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sleepAt : V -> V -> V -> R)
+    (frame word op utc bits mask : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (lit 0xffffffffffffffea);
+  let limit := lit 0x7fffffff;
+  let readable := fun (addr : V) (yes : R) =>
+    eq (band addr (lit 0x3)) z
+      (probe addr (lit 0x4) z (fun (ok : V) => eq ok z (ret (lit 0xfffffffffffffff2)) yes))
+      invalid;
+  readable word (self (fun (task : V) =>
+    read64 task (lit 0x10) (fun (group : V) =>
+    read64 frame (lit 0x58) (fun (rdx : V) =>
+    read64 frame (lit 0x28) (fun (extra : V) =>
+      let val := band rdx (lit 0xffffffff);
+      let waitFor := prepare frame word op utc mask task val extra;
+      let finish := fun (n : V) => ret n;
+      let wakeNow := wake group word val mask finish;
+      let moves := band extra (lit 0xffffffff);
+      let relocate := lt limit moves invalid (read64 frame (lit 0x38) (fun (target : V) =>
+        let runScan := scan group word val mask target moves finish;
+        let conditional := read32 word z (fun (actual : V) =>
+          eq actual bits runScan (ret (lit 0xfffffffffffffff5)));
+        readable target (eq op (lit 0x3) runScan conditional)));
+      eq op z waitFor (eq op (lit 0x9) waitFor
+        (lt limit val invalid (eq op (lit 0x1) wakeNow (eq op (lit 0xa) wakeNow relocate)))))))))
+
+# WAIT_BITSET has an absolute deadline. Relative waits must not wrap or alias infinity.
+def Plan_futexCall_wait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (absolute : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (duration pause : V -> (V -> R) -> R)
+    (clock self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (validate : V -> V -> V -> V -> V -> V -> R)
+    (prepare compareWord : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sleepAt : V -> V -> V -> R)
+    (frame word op utc mask task val extra : V) : R :=
+  let z := lit 0x0;
+  let forever := lit 0xffffffffffffffff;
+  let overflow := ret (lit 0xffffffffffffffb5);
+  let compareAt := compareWord frame word mask task val extra;
+  let timed := fun (ticks : V) => clock (fun (now : V) =>
+    let deadline := plus now ticks;
+    eq op (lit 0x9) (compareAt ticks now)
+      (lt deadline now overflow (eq deadline forever overflow (compareAt deadline now))));
+  let validTime := fun (ticks : V) (yes : R) => lt ticks (lit 0x8000000000000000) yes (ret ticks);
+  eq extra z (compareAt forever z) (duration extra (fun (ticks : V) =>
+    validTime ticks (eq utc z (timed ticks)
+      (absolute ticks (fun (pit : V) => validTime pit (timed pit))))))
+
+# Compare before expiry. Publish state 3 last, after zeroing saved RAX.
+def Plan_futexCall_compare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (absolute : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (duration pause : V -> (V -> R) -> R)
+    (clock self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (validate : V -> V -> V -> V -> V -> V -> R)
+    (prepare compareWord : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sleepAt : V -> V -> V -> R)
+    (frame word mask task val extra deadline now : V) : R :=
+  let z := lit 0x0;
+  let publish := write64 task (lit 0x38) deadline
+    (write64 task (lit 0x40) word (write64 task (lit 0x48) mask
+      (write64 frame (lit 0x70) z (write64 task z (lit 0x3) (ret (lit 0xffffffffffffefff))))));
+  read32 word z (fun (actual : V) =>
+    eq actual val
+      (eq extra z publish (lt now deadline publish (ret (lit 0xffffffffffffff92))))
+      (ret (lit 0xfffffffffffffff5)))
+
+# A saved deadline takes precedence over the user request on retry.
+def Plan_futexCall_sleep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wake : V -> V -> V -> V -> (V -> R) -> R)
+    (absolute : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (duration pause : V -> (V -> R) -> R)
+    (clock self : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
+    (validate : V -> V -> V -> V -> V -> V -> R)
+    (prepare compareWord : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (sleepAt : V -> V -> V -> R)
+    (ptr op utc : V) : R :=
+  let z := lit 0x0;
+  let delay := fun (ticks : V) => pause ticks (fun (result : V) => ret result);
+  let until := fun (endTick : V) => clock (fun (now : V) => delay (sat endTick now));
+  let validTime := fun (ticks : V) (yes : R) => lt ticks (lit 0x8000000000000000) yes (ret ticks);
+  self (fun (task : V) => read64 task (lit 0x38) (fun (saved : V) =>
+    let fresh := duration ptr (fun (ticks : V) =>
+      let realtime := absolute ticks (fun (pit : V) => validTime pit (until pit));
+      validTime ticks (eq op z (delay ticks) (eq utc z (until ticks) realtime)));
+    eq saved z fresh (until saved)))
