@@ -1,0 +1,197 @@
+import Words
+
+# flow memMap Plan_memMap memState
+# cut memMap source Plan_memMap_source a n prot flags fd off fixed replace
+# cut memMap done Plan_memMap_done a n fixed
+# flow memCall Plan_memCall
+# cut memCall range Plan_memCall_range nr a n p
+# cut memCall walk Plan_memCall_walk a n
+
+# Placement is separate from backing. Only plain FIXED may replace.
+def Plan_memMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed dataOf entryOf sizeOf : V -> (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp : V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (view : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jdone : V -> V -> V -> R) (state : V) (hint len prot flags fd off : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let denied := ret (wrap z (lit 0xd));
+  let unsupported := ret (wrap z (lit 0x5f));
+  let oom := ret (wrap z (lit 0xc));
+  let kind := band flags (lit 0xf);
+  let fixed := band flags (lit 0x100010);
+  eq len z invalid (lt (lit 0x40000000) len oom (roundUp len (fun (n : V) =>
+    let backing := fun (a replace : V) => jsource a n prot flags fd off fixed replace;
+    let choose := place hint n (fun (a : V) => eq a z oom (backing a z));
+    let vacant := used hint n (fun (busy : V) => eq busy z (backing hint z) (ret (wrap z (lit 0x11))));
+    let exactAddr := eq (band hint (lit 0xfff)) z
+      (lt hint (lit 0x400000) denied
+        (lt (sat (lit 0x800000000000) n) hint oom
+          (eq fixed (lit 0x10) (backing hint (lit 0x1)) vacant))) invalid;
+    let supported := eq (band flags (lit 0x125832)) flags (eq fixed z choose exactAddr) unsupported;
+    lt (lit 0x7) prot invalid (allowed prot (fun (ok : V) =>
+      eq ok z denied (eq (band off (lit 0xfff)) z
+        (eq kind z invalid (eq kind (lit 0x2) supported unsupported)) invalid))))))
+
+# Beyond EOF retain the original base with no bytes. Otherwise clip to
+# the rounded mapping length and reject a wrapped source pointer.
+def Plan_memMap_source (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed dataOf entryOf sizeOf : V -> (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp : V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (view : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jdone : V -> V -> V -> R) (state : V) (a n prot flags fd off fixed replace : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let badfd := ret (wrap z (lit 0x9));
+  let finish := fun (ok : V) => eq ok z (ret (wrap z (lit 0xc))) (jdone a n fixed);
+  let file := entryOf fd (fun (e : V) => eq e z badfd
+    (read64 e (lit 0x18) (fun (kind : V) => eq kind z
+      (read64 e (lit 0x10) (fun (mode : V) =>
+        eq (band mode (lit 0x3)) (lit 0x1) (ret (wrap z (lit 0xd)))
+          (dataOf fd (fun (src : V) => eq src z badfd
+            (sizeOf fd (fun (size : V) =>
+              let bindView := fun (base count : V) => view a n prot replace base count finish;
+              let ptr := plus src off;
+              let slice := fun (count : V) => lt ptr src invalid (bindView ptr count);
+              let left := sat size off;
+              lt off size (lt n left (slice n) (slice left)) (bindView src z)))))))
+      (ret (wrap z (lit 0x5f))))));
+  eq (band flags (lit 0x20)) z file (eq off z (demand a n prot replace finish) invalid)
+
+# Advance the placement cursor only for nonfixed, in-window successes.
+def Plan_memMap_done (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed dataOf entryOf sizeOf : V -> (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R) (roundUp : V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (view : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jsource : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jdone : V -> V -> V -> R) (state : V) (a n fixed : V) : R :=
+  let success := ret a;
+  eq fixed (lit 0x0) (read64 state (lit 0x10) (fun (cursor : V) =>
+    lt a cursor success (lt (lit 0x5fff00000000) a success
+      (store state (lit 0x10) (plus a n) success)))) success
+
+# Saved RAX, RDI, RSI, RDX. Only mmap reads R10, R8, R9.
+def Plan_memCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed heap : V -> (V -> R) -> R)
+    (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (roundUp move : V -> (V -> R) -> R)
+    (discard freePages : V -> V -> (V -> R) -> R)
+    (protect : V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (frame : V) : R :=
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (n : V) =>
+  read64 frame (lit 0x58) (fun (p : V) =>
+    let reply := fun (v : V) => ret v;
+    let mapping := read64 frame (lit 0x28) (fun (flags : V) =>
+      read64 frame (lit 0x38) (fun (fd : V) =>
+      read64 frame (lit 0x30) (fun (off : V) => mapPages a n p flags fd off reply)));
+    let rangeOp := jrange nr a n p;
+    eq nr (lit 0x9) mapping (eq nr (lit 0xc) (heap a reply)
+      (eq nr (lit 0x19) (move frame reply) (eq nr (lit 0xa) rangeOp
+        (eq nr (lit 0xb) rangeOp (eq nr (lit 0x1c) rangeOp
+          (ret (wrap (lit 0x0) (lit 0x26))))))))))))
+
+# Zero-length release fails, but protection still checks permissions.
+def Plan_memCall_range (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed heap : V -> (V -> R) -> R)
+    (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (roundUp move : V -> (V -> R) -> R)
+    (discard freePages : V -> V -> (V -> R) -> R)
+    (protect : V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (nr a len p : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let oom := ret (wrap z (lit 0xc));
+  let top := lit 0x800000000000;
+  let checkResult := fun (ok : V) => eq ok z oom (ret z);
+  let bounded := roundUp len (fun (n : V) =>
+    let release := eq n z invalid (freePages a n checkResult);
+    let advice := eq p (lit 0x4) (discard a n (fun (v : V) => ret v))
+      (lt (lit 0x3) p (ret (wrap z (lit 0x5f))) (jwalk a n));
+    let change := lt (lit 0x7) p invalid (allowed p (fun (ok : V) =>
+      eq ok z (ret (wrap z (lit 0xd))) (eq n z (ret z) (protect a n p checkResult))));
+    lt (sat top a) n oom (eq nr (lit 0xb) release (eq nr (lit 0x1c) advice change)));
+  eq (band a (lit 0xfff)) z (lt a (lit 0x400000) oom
+    (lt a top (lt (lit 0x40000000) len oom bounded) oom)) invalid
+
+def Plan_memCall_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed heap : V -> (V -> R) -> R)
+    (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (roundUp move : V -> (V -> R) -> R)
+    (discard freePages : V -> V -> (V -> R) -> R)
+    (protect : V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (a n : V) : R :=
+  let page := lit 0x1000;
+  eq n (lit 0x0) (ret (lit 0x0)) (used a page (fun (ok : V) =>
+    eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xc))) (jwalk (plus a page) (sat n page))))
+# Observe the displacement at each read and take the mmap arm. The
+# mapping handler remains arbitrary, so all six argument positions matter.
+def MapRegisterOrder : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed heap : V -> (V -> R) -> R)
+    (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (roundUp move : V -> (V -> R) -> R)
+    (discard freePages : V -> V -> (V -> R) -> R)
+    (protect : V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (frame : V) (P : R -> Prop),
+  P (mapPages (lit 0x48) (lit 0x50) (lit 0x58) (lit 0x28) (lit 0x38) (lit 0x30)
+    (fun (v : V) => ret v)) ->
+  P (Plan_memCall V R lit ret (fun (x y : V) (yes no : R) => yes) lt
+    plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+    (fun (base disp : V) (k : V -> R) => k disp) write8 write16 write32 store
+    allowed heap mapPages roundUp move discard freePages protect used jrange jwalk frame)
+
+theorem mapRegisterOrder : MapRegisterOrder := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (allowed heap : V -> (V -> R) -> R)
+    (mapPages : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (roundUp move : V -> (V -> R) -> R)
+    (discard freePages : V -> V -> (V -> R) -> R)
+    (protect : V -> V -> V -> (V -> R) -> R)
+    (used : V -> V -> (V -> R) -> R)
+    (jrange : V -> V -> V -> V -> R) (jwalk : V -> V -> R) (frame : V) (P : R -> Prop)
+    (result : P (mapPages (lit 0x48) (lit 0x50) (lit 0x58) (lit 0x28) (lit 0x38) (lit 0x30)
+      (fun (v : V) => ret v))) => result
