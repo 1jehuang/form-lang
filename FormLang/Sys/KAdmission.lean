@@ -130,17 +130,59 @@ private theorem guarded (xs : List (List Basic)) (s : MSt) (k : Stmt)
       · exact .inr ⟨fun a => no a.2,hz,he.trans hm⟩
     · exact ⟨_, _, .seq e (.ifz_nz h .basic), .inr ⟨fun a => h a.1, rfl, hm⟩⟩
 
+-- Check two consecutive branches together. The remaining tests see the same
+-- inputs, even though the comparisons change the scratch registers.
+private theorem pass_pair {x y : List Basic} {xs : List (List Basic)} {P Q : MSt → Prop}
+    (step : ∀ s, let u := srun (chain x) s; let v := srun (chain y) u
+      ((u.regs 16 = 0 ∧ v.regs 16 = 0) ↔ P s) ∧ (Q v ↔ Q s))
+    (tail : ∀ s, Pass xs s ↔ Q s) :
+    ∀ s, Pass (x :: y :: xs) s ↔ P s ∧ Q s := by
+  intro s
+  rw [Pass, Pass, ← and_assoc]
+  exact and_congr (step s).1 ((tail _).trans (step s).2)
+
+private theorem both_zero (a b : Nat) : a - b = 0 ∧ b - a = 0 ↔ a = b := by
+  rw [Nat.sub_eq_zero_iff_le, Nat.sub_eq_zero_iff_le, ← Nat.le_antisymm_iff]
+
+private theorem sub_test (a b : Nat) (s : MSt) :
+    (execB (.sub 16 a b) s).regs 16 = 0 ↔ s.regs a ≤ s.regs b := Nat.sub_eq_zero_iff_le
+
 private theorem check_spec (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
     Pass (checks t b op) s ↔ Allowed t b op s := by
-  by_cases h : op = .reserve <;>
-    simp [Pass, checks, h, chain, srun, execB, upd, Allowed, maxWord, Nat.sub_eq_zero_iff_le] <;> omega
+  let p := slot t b
+  have tests : ∀ v : MSt, Pass (checks t b op) v ↔
+      v.mem CUR = rec t.val ∧ v.mem p = op.before ∧ v.mem (p+1) = v.regs 0 ∧
+      (v.regs 0 ≤ maxWord - 1 ∧ 1 ≤ v.regs 1) ∧
+      v.mem (p+2) = (if op = .reserve then 0 else v.regs 1) ∧
+      (v.mem (row t) ≤ maxWord ∧ v.regs 1 ≤ v.mem (row t) - v.mem (slot t (!b) + 2)) ∧ True := by
+    unfold checks
+    repeat' apply pass_pair
+    all_goals intro v; first | exact Iff.rfl | refine ⟨?_, Iff.rfl⟩
+    · exact both_zero (v.mem CUR) (rec t.val)
+    · exact both_zero (v.mem p) op.before
+    · exact both_zero (v.mem (p+1)) (v.regs 0)
+    · let u := srun (chain [.li 18 (maxWord - 1), .sub 16 0 18]) v
+      exact and_congr (sub_test 0 18 (execB (.li 18 (maxWord - 1)) v))
+        (sub_test 18 1 (execB (.li 18 1) u))
+    · cases op <;> exact both_zero (v.mem (p+2)) _
+    · let u := srun (chain [.li 17 (row t), .ld 17 17, .li 18 maxWord]) v
+      let w := srun (chain [.sub 16 17 18, .li 18 (slot t (!b) + 2), .ld 18 18, .sub 19 17 18]) u
+      exact and_congr (sub_test 17 18 u) (sub_test 1 19 w)
+  rw [tests]
+  constructor
+  · rintro ⟨i,a,e,⟨h,n⟩,c,⟨m,q⟩,_⟩
+    -- A positive request fitting the remainder rules out truncated subtraction.
+    have fit := Nat.lt_of_sub_pos (Nat.lt_of_lt_of_le n q)
+    exact ⟨i, a, e, Nat.add_le_of_le_sub (by decide : 1 ≤ maxWord) h, n, m,
+      Nat.add_le_of_le_sub (Nat.le_of_lt fit) q, c⟩
+  · rintro ⟨i,a,e,h,n,m,q,c⟩
+    exact ⟨i, a, e, ⟨Nat.le_sub_of_add_le h, n⟩, c, ⟨m, Nat.le_sub_of_add_le q⟩, trivial⟩
 
 private theorem write_spec (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
     let ready := (checks t b op).foldl (fun v x => srun (chain x) v) s
     let u := srun (writeSlot (slot t b) op) ready
     u.regs 16 = 1 ∧ u.mem = commit t b op s := by
-  by_cases h : op = .finish <;>
-    simp [writeSlot, checks, h, chain, srun, execB, upd, commit]
+  cases op <;> exact ⟨rfl, rfl⟩
 
 def Result (t : Tenant) (b : Bool) (op : Op) (s u : MSt) : Prop :=
   (Allowed t b op s ∧ u.regs 16 = 1 ∧ u.mem = commit t b op s) ∨
@@ -149,7 +191,9 @@ def Result (t : Tenant) (b : Bool) (op : Op) (s u : MSt) : Prop :=
 /-- Total, including malformed inputs. No invariant needed for exact rejection. -/
 theorem transition_spec (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
     ∃ u c, Eval (transition t b op) s u c ∧ Result t b op s u := by
-  have clean : Clean (checks t b op) := by simp [Clean, checks, chain, srun, execB]
+  have clean : Clean (checks t b op) := by
+    simp only [checks, Clean]
+    repeat' first | exact True.intro | refine ⟨fun _ => rfl, ?_⟩
   obtain ⟨u,c,e,h⟩ := guarded _ s (writeSlot (slot t b) op) rfl clean
   refine ⟨u, c, e, ?_⟩
   rw [check_spec] at h
@@ -190,6 +234,28 @@ private theorem commit_frame (t : Tenant) (b : Bool) (op : Op) (s : MSt) :
   simp [commit, upd, show j ≠ slot t b + 2 by omega, show j ≠ slot t b + 1 by omega,
     show j ≠ slot t b by omega]
 
+private theorem Frame.peer {t : Tenant} {b : Bool} {m n : Mem} (f : Frame t b m n)
+    (i : Nat) (hi : i ≤ 2) : n (slot t (!b) + i) = m (slot t (!b) + i) := by
+  apply f
+  cases b <;> simp only [Bool.not_true, Bool.not_false]
+  · exact .inr (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_add_right _ i))
+  · exact .inl (Nat.lt_succ_of_le (Nat.add_le_add_left hi _))
+
+private theorem Frame.other_slot {t v : Tenant} {b : Bool} {m n : Mem} (f : Frame t b m n)
+    (hv : v ≠ t) (d : Bool) (i : Nat) (hi : i ≤ 2) : n (slot v d + i) = m (slot v d + i) := by
+  rw [slot, Nat.add_assoc]
+  exact f.other v hv _ (Nat.lt_of_le_of_lt (Nat.add_le_add_left hi _) (by split <;> decide))
+
+private theorem Op.valid_after (op : Op) {epoch n : Nat} (he : epoch < maxWord) (hn : 0 < n) :
+    let e := epoch + (if op = .finish then 1 else 0)
+    let charge := if op = .finish then 0 else n
+    op.after ≤ 2 ∧ (op.after = 0 ↔ charge = 0) ∧ e ≤ maxWord ∧ (op.after ≠ 0 → e < maxWord) := by
+  have busy (p : Nat) (hp : p ≠ 0) : p = 0 ↔ n = 0 := iff_of_false hp (Nat.ne_of_gt hn)
+  cases op
+  · exact ⟨by decide, busy 1 (by decide), Nat.le_of_lt he, fun _ => he⟩
+  · exact ⟨Nat.le_refl 2, busy 2 (by decide), Nat.le_of_lt he, fun _ => he⟩
+  · exact ⟨Nat.zero_le _, Iff.rfl, he, fun h => absurd rfl h⟩
+
 private theorem committed {t : Tenant} {b : Bool} {op : Op} {s : MSt}
     (ha : Allowed t b op s) (hv : Valid s.mem) : Valid (commit t b op s) := by
   intro v
@@ -199,41 +265,37 @@ private theorem committed {t : Tenant} {b : Bool} {op : Op} {s : MSt}
     obtain ⟨_,_,_,he,hn,hc,hb,_⟩ := ha
     have peer := (hv t).2.2 (!b)
     have cap := f (row t) (.inl (layout t b).2.2.1)
-    have other (i : Nat) (hi : i ≤ 2) :
-        commit t b op s (slot t (!b) + i) = s.mem (slot t (!b) + i) := by
-      apply f
-      cases b <;> simp [slot] <;> omega
     have target : commit t b op s (slot t b) = op.after ∧
         commit t b op s (slot t b + 1) = s.regs 0 + (if op = .finish then 1 else 0) ∧
         commit t b op s (slot t b + 2) = (if op = .finish then 0 else s.regs 1) := by
       simp [commit, upd]
     rw [cap]
     refine ⟨hc, ?_, fun d => ?_⟩
-    · have ho := other 2 (by decide)
-      have ht := target.2.2
-      cases b <;> simp only [Bool.not_false, Bool.not_true] at hb ho <;>
-        split at ht <;> omega
+    · have charge : commit t b op s (slot t b + 2) ≤ s.regs 1 := by
+        rw [target.2.2]
+        split
+        · exact Nat.zero_le _
+        · exact Nat.le_refl _
+      have sum := Nat.le_trans (Nat.add_le_add charge (Nat.le_of_eq (f.peer 2 (by decide)))) hb
+      cases b <;> simp only [Bool.not_true, Bool.not_false] at sum
+      · exact sum
+      · rw [Nat.add_comm]
+        exact sum
     · by_cases hd : d = b
       · subst d
         dsimp only
         rw [target.1, target.2.1, target.2.2]
-        cases op <;> simp [Op.after] <;> omega
-      · have hd' : d = !b := by cases d <;> cases b <;> first | rfl | contradiction
+        exact op.valid_after he hn
+      · have hd' := Bool.eq_not_of_ne hd
         subst d
-        have base := other 0 (by decide)
+        have base := f.peer 0 (by decide)
         simp only [Nat.add_zero] at base
-        simpa only [base, other 1 (by decide),
-          other 2 (by decide)] using peer
-  · have off (d : Bool) (i : Nat) (hi : i ≤ 2) :
-        commit t b op s (slot v d + i) = s.mem (slot v d + i) := by
-      unfold slot
-      rw [Nat.add_assoc]
-      exact f.other v eq _ (by split <;> omega)
-    have base (d : Bool) := off d 0 (by decide)
+        simpa only [base, f.peer 1 (by decide), f.peer 2 (by decide)] using peer
+  · have base (d : Bool) := f.other_slot eq d 0 (by decide)
     simp only [Nat.add_zero] at base
     have cap := f.other v eq 0 (by decide)
     simp only [Nat.add_zero] at cap
-    simpa only [base, off _ 1 (by decide), off _ 2 (by decide), cap] using hv v
+    simpa only [base, f.other_slot eq _ 1 (by decide), f.other_slot eq _ 2 (by decide), cap] using hv v
 
 /-- Every terminating compiled execution agrees with the exact decision.
 Both branches preserve the aggregate reservation invariant and isolation. -/
@@ -262,7 +324,11 @@ theorem reject {t : Tenant} {b : Bool} {op : Op} {s u : MSt} {c : Cost Res}
   obtain rfl := (Eval.det e ev).1
   rcases h with ⟨ha,_,_⟩ | ⟨_,ok⟩
   · obtain ⟨ho,_,he,hl,_,_,hc,_⟩ := ha
-    omega
+    rcases bad with h | h | h | h
+    · exact absurd ho h
+    · exact absurd he.symm h
+    · exact absurd h (Nat.not_le_of_gt hl)
+    · exact absurd h (Nat.not_lt_of_ge hc)
   · exact ok
 
 end FormLang.Sys.KAdmission
