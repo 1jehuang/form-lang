@@ -26,7 +26,7 @@ machine xor %r9d, %r9d
 machine syscall
 machine ret
 
-proc expectBus p
+proc expectFault p signal
 local pid status r
 pid = call raw 57 0 0 0 0 0
 if pid == 0 goto child
@@ -38,7 +38,7 @@ if r != pid goto bad
 r = load32 status
 # Ignore only the core-dump flag.
 r = r & 0xffffff7f
-if r != 7 goto bad
+if r != signal goto bad
 return 0
 child:
 r = load8 p
@@ -68,6 +68,13 @@ fd = call raw 2 name 0xc2 0x180 0 0
 if fd > 2147483647 goto bad
 r = call raw 87 name 0 0 0 0
 if r != 0 goto bad
+# Empty regular file: mapping succeeds, but no page has backing data.
+base = call raw 9 0 4096 1 2 fd
+if base >= 0xfffffffffffff001 goto bad
+r = call expectFault base 7
+if r != 0 goto bad
+r = call raw 11 base 4096 0 0 0
+if r != 0 goto bad
 buf = addr dataBuf
 store32 buf 0x44332211 4095
 r = call raw 1 fd buf 4099 0 0
@@ -83,17 +90,26 @@ r = call allZero tail hole
 if r != 0 goto bad
 store8 base 85 4098
 store8 base 99 8191
-r = call expectBus hole
+r = call expectFault hole 7
 if r != 0 goto bad
 r = call raw 10 base 12288 0 0 0
 if r != 0 goto bad
+r = call expectFault hole 11
+if r != 0 goto bad
+r = call raw 10 hole 4096 1 0 0
+if r != 0 goto bad
+r = call expectFault hole 7
+if r != 0 goto bad
 r = call raw 10 base 12288 3 0 0
 if r != 0 goto bad
-r = call expectBus hole
+r = call expectFault hole 7
 if r != 0 goto bad
 # MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, strictly inside our mapping.
 r = call raw 9 hole 4096 3 0x32 0xffffffffffffffff
 if r != hole goto bad
+# Check the adjacent private byte immediately and again after writing.
+r = load8 base 8191
+if r != 99 goto bad
 r = call allZero hole limit
 if r != 0 goto bad
 store8 hole 77
