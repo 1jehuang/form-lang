@@ -858,6 +858,27 @@ class FormApplications(unittest.TestCase):
             (b'memBreak', b'store64 s target 8', b'store64 s target 16'),
         ])
 
+    def test_generated_routes_and_policy_require_exact_meaning(self):
+        for module, source, old, new, declaration in [
+            ('Linux', 'Routes.form', b'pid : 39;', b'pid : 39 40;', b'DispatchLaw'),
+            ('Pages', 'PolicyFlow.form', b'PolicyBit 0x3f', b'PolicyBit 0x3e', b'ArchFlow_PageAllowed'),
+        ]:
+            with self.subTest(module=module, declaration=declaration):
+                baseline = self._valid_frame(module)
+                path = self.cwd / source
+                raw = path.read_bytes()
+                self.assertEqual(raw.count(old), 1)
+                path.write_bytes(raw.replace(old, new))
+                self._assert_repinned_rejected(baseline, declaration)
+
+    def test_task_and_signal_frames_require_flow(self):
+        self._check_flows('Task', [
+            (b'taskFrame', b'0x202 Frame_flags', b'0x2 Frame_flags'),
+        ])
+        self._check_flows('Delivery', [
+            (b'signalReturn_checkFp', b'fp = load64 mc 184', b'fp = load64 mc 176'),
+        ])
+
     def _check_flows(self, module, cases):
         baseline = self._valid_frame(module)
         source = self.cwd / (module + '.form')
