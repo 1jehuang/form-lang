@@ -7,10 +7,15 @@ import random
 import resource
 import struct
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from form_objects import checked_source
+from kstore.objects import checked_store
+
 WORDS = 256 * 64
 HOME = WORDS * 8
 SIZE = HOME + 24
@@ -31,20 +36,39 @@ def build(d, gp):
             if entry.name != 'Sys' and not entry.name.startswith('KJournal.'):
                 (d / folder / entry.name).symlink_to(entry)
     env = dict(os.environ, LEAN_PATH=f'{d}:{lib}', TMPDIR=str(d))
+    reference = d / 'reference'
+    reference.mkdir()
     for args in (['-DwarningAsError=true', '-o', out, 'FormLang/Sys/KJournal.lean'],
-                 ['--run', 'scripts/kjournal/emit.lean', d, str(gp)]):
+                 ['--run', 'scripts/kjournal/emit.lean', reference, str(gp)]):
         subprocess.run(['lean', *args], cwd=ROOT, env=env, check=True)
+    address, payload, valid = WORDS, WORDS + 1, WORDS + 2
+    record = (HERE / 'Record.form.in').read_text()
+    marker = (HERE / 'Marker.form.in').read_text()
+    replay = (HERE / 'Replay.form.in').read_text()
+    phases = {
+        'kj_address': record.format(slot=address, arg=0),
+        'kj_data': record.format(slot=payload, arg=1),
+        'kj_publish': marker.format(valid=valid, value=1),
+        'kj_replay': replay.format(valid=valid, address=address, payload=payload),
+        'kj_clear': marker.format(valid=valid, value=0),
+    }
+    tx = (reference / 'transaction').read_text().split()
+    rec = (reference / 'recovery').read_text().split()
+    if tx != list(phases) or rec != tx[3:]:
+        raise AssertionError('protocol changed')
+    for symbol, source in phases.items():
+        checked_source(d, symbol, source, base=gp)
+    checked_store(d, 'ks_write', 255, 64, True, base=gp)
+    objects = [d / f'{name}.o' for name in tx + ['ks_write']]
+    # Keep the two intentionally faulty replay implementations as controls.
+    objects.extend([reference / 'kj_drop.o', reference / 'kj_wrong.o'])
     subprocess.run(['cc', '-shared', '-Wl,-z,noexecstack', '-o', 'journal.so',
-                    *sorted(d.glob('*.o'))], cwd=d, env=env, check=True)
-    return C.CDLL(str(d / 'journal.so'))
+                    *objects], cwd=d, env=env, check=True)
+    return C.CDLL(str(d / 'journal.so')), tx, rec
 
 
 def check(d, fd, disk):
-    lib = build(d, C.addressof(C.c_char.from_buffer(disk)))
-    tx = (d / 'transaction').read_text().split()
-    rec = (d / 'recovery').read_text().split()
-    if tx != ['kj_address', 'kj_data', 'kj_publish', 'kj_replay', 'kj_clear'] or rec != tx[3:]:
-        raise AssertionError('protocol changed')
+    lib, tx, rec = build(d, C.addressof(C.c_char.from_buffer(disk)))
     for name in tx + ['kj_drop', 'kj_wrong']:
         fn = getattr(lib, name)
         fn.argtypes = [U, U]
