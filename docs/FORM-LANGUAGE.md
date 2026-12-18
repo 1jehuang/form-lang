@@ -108,6 +108,52 @@ a procedure. Every path from entry to a local read must assign it first:
 `if p == 0 goto done` before the load and `done:` before the return would
 fail. So would replacing the load with `x = x + 1`. Arguments start assigned.
 
+## Dispatch by numeric key
+
+Use `dispatch` to share a 9-bit lookup between proofs and system procedures.
+Save this as `Paint.form`:
+
+```text
+dispatch Paint where warm : 2 7; cool : 3
+```
+
+The name starts with `A`–`Z` and each label with `a`–`z`. Both are 1–24
+ASCII letters or digits, with no underscores. Give 1–40 nonempty groups
+distinct labels. Separate groups with `;` and omit the final semicolon.
+Write keys in decimal from 0 to 511 without signs or leading zeros. Keys
+must strictly increase within each group and cannot recur in another.
+
+In a sibling proof file, check both the numeric value and the group:
+
+```text
+import Paint
+theorem seven : Paint_At Paint_K7 7 Paint_warm := Paint_Here Paint_K7
+```
+
+Only listed keys get names like `Paint_K7`. For `w : Paint_Key`,
+`Paint_Here w` proves `Paint_At w (Paint_Value w) (Paint w)`, pairing
+the value (`Paint_Nat`) and classifier result (`Paint_Tag`) by Leibniz equality.
+
+In a separate system file, call `Paint` like any ordinary slot procedure:
+
+```text
+import Paint
+system
+proc classify key
+local tag
+tag = call Paint key
+return tag
+end
+```
+
+Group constants start at 1 in declaration order (`Paint_warm` is 1,
+`Paint_cool` is 2). Unlisted keys and unsigned inputs ≥ 512 return
+`Paint_Miss` (0). The proof checks the logical classifier, not the machine
+lookup in `Paint_Table` or whether a handler receives the right key.
+
+See [Routes.form](../scripts/kernel/Routes.form), [RouteLaw.form](../scripts/kernel/RouteLaw.form)
+and [RouteProbe.form](../scripts/kernel/RouteProbe.form) for a larger example.
+
 ## Packed fields in a word
 
 Save this as `Entry.form`:
