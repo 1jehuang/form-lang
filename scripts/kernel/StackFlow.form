@@ -1,0 +1,123 @@
+import Words
+
+# flow stackVector Plan_stackVector
+# cut stackVector nextItem Plan_stackVector_nextItem vec count slot text limit
+# cut stackVector nextByte Plan_stackVector_nextByte vec count slot text limit src
+# flow buildStack Plan_buildStack stackPlatform
+
+def Plan_stackVector (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (item : V -> V -> V -> V -> V -> R)
+    (byteStep : V -> V -> V -> V -> V -> V -> R)
+    (vec count slot text limit : V) : R :=
+  item vec count slot text limit
+
+def Plan_stackVector_nextItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (item : V -> V -> V -> V -> V -> R)
+    (byteStep : V -> V -> V -> V -> V -> V -> R)
+    (vec count slot text limit : V) : R :=
+  let z := lit 0x0;
+  eq count z (write64 slot z z (ret text))
+    (read64 vec z (fun (src : V) =>
+      write64 slot z text (byteStep vec count slot text limit src)))
+
+def Plan_stackVector_nextByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (item : V -> V -> V -> V -> V -> R)
+    (byteStep : V -> V -> V -> V -> V -> V -> R)
+    (vec count slot text limit src : V) : R :=
+  # The NUL consumes space too. Only a NUL advances both pointer tables.
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let cursor := plus text one;
+  lt text limit
+    (read8 src z (fun (ch : V) => write8 text z ch
+      (eq ch z (item (plus vec word) (sat count one) (plus slot word) cursor limit)
+        (byteStep vec count slot cursor limit (plus src one)))))
+    (ret z)
+
+def Plan_buildStack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entropy : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (vector : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (writable : V -> V -> V -> (V -> R) -> R)
+    (demand : V -> V -> V -> V -> (V -> R) -> R)
+    (free used : V -> V -> (V -> R) -> R)
+    (platformSrc ctx argv argc env envc : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  let block := lit 0x10;
+  let page := lit 0x1000;
+  let cap := lit 0x400;
+  let top := lit 0x7ffffff00000;
+  let bytes := lit 0x800000;
+  let bottom := sat top bytes;
+  let random := sat top block;
+  let platform := sat random block;
+  let strings := sat platform (lit 0x20000);
+  # Fixed overhead: argc, two vector terminators and sixteen auxiliary pairs.
+  let words := plus (plus argc envc) (lit 0x23);
+  let sp := band (sat strings (mul words word)) (lit 0xfffffffffffffff0);
+  let afterVector := fun (base count : V) => plus (plus base (mul count word)) word;
+  let args := plus sp word;
+  let environ := afterVector args argc;
+  let aux := afterVector environ envc;
+  # Both offsets are literals because handlers obey no assumed arithmetic laws.
+  let pair := fun (keyOff valOff key value : V) (rest : R) =>
+    write64 aux keyOff key (write64 aux valOff value rest);
+  let identity := lit 0x3e8;
+  let publish := write64 ctx (lit 0x30) sp (write64 ctx (lit 0x38) strings
+    (write64 ctx (lit 0x40) random (ret one)));
+  let tailAux :=
+    pair (lit 0xa0) (lit 0xa8) (lit 0xf) platform
+    (pair (lit 0xb0) (lit 0xb8) (lit 0x11) (lit 0x64)
+    (pair (lit 0xc0) (lit 0xc8) (lit 0x17) z
+    (pair (lit 0xd0) (lit 0xd8) (lit 0x19) random
+    (pair (lit 0xe0) (lit 0xe8) (lit 0x1f) strings
+    (pair (lit 0xf0) (lit 0xf8) (lit 0x0) z publish)))));
+  let credentials :=
+    pair (lit 0x60) (lit 0x68) (lit 0xb) identity
+    (pair (lit 0x70) (lit 0x78) (lit 0xc) identity
+    (pair (lit 0x80) (lit 0x88) (lit 0xd) identity
+    (pair (lit 0x90) (lit 0x98) (lit 0xe) identity tailAux)));
+  let auxiliary :=
+    read64 ctx (lit 0x8) (fun (phdr : V) =>
+    read64 ctx (lit 0x10) (fun (phnum : V) =>
+    read64 ctx (lit 0x18) (fun (entry : V) =>
+    read64 ctx (lit 0x20) (fun (bias : V) =>
+    pair (lit 0x0) (lit 0x8) (lit 0x3) phdr
+    (pair (lit 0x10) (lit 0x18) (lit 0x4) (lit 0x38)
+    (pair (lit 0x20) (lit 0x28) (lit 0x5) phnum
+    (pair (lit 0x30) (lit 0x38) (lit 0x6) page
+    (pair (lit 0x40) (lit 0x48) (lit 0x7) bias
+    (pair (lit 0x50) (lit 0x58) (lit 0x9) entry credentials)))))))));
+  # Only failures after successful reservation release the mapping.
+  let failed := ret z;
+  let release := free bottom bytes (fun (ignored : V) => failed);
+  let metadata := copy platform platformSrc (lit 0x7) (fun (ignored : V) =>
+    entropy random block (fun (ok : V) => eq ok one auxiliary release));
+  let vectors := write64 sp z argc
+    (vector argv argc args strings platform (fun (cursor : V) => eq cursor z release
+      (vector env envc environ cursor platform (fun (endText : V) =>
+        eq endText z release metadata))));
+  let populate := lt sp bottom release
+    (writable sp (sat top sp) one (fun (ok : V) => eq ok one vectors release));
+  let reserve := used (sat bottom page) page (fun (busy : V) => eq busy z
+    (demand bottom bytes (lit 0x3) z (fun (ok : V) => eq ok one populate failed)) failed);
+  eq argc z failed (lt cap argc failed (lt cap envc failed reserve))
