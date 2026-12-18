@@ -208,6 +208,7 @@ def emitted(path, output):
 # The migration API is reference-only. Oleans and the checkout must be trusted;
 # the installed compiler itself never reads a Lean environment or PF1 packet.
 PORT_CASES = [*PORT_ROOTS.values(),
+              'FormLang.Architecture.ServiceResidentRefillExtend',
               'FormLang.Architecture.ServiceResidentAdvancePlan',
               'FormLang.Architecture.ServiceResidentBurstRun',
               'FormLang.Architecture.ServiceResidentBurstLine',
@@ -490,6 +491,31 @@ def compact_control(work):
     for bad in (packet(padding + 1), exact + b'garbage', exact + b'\ntheorem U orig 0 target'):
         if packets(work, bad) is not None:
             raise AssertionError('published invalid compact bundle')
+
+    # The same identity spine uses the outer local repeatedly (including under a
+    # lambda) and the lambda's own local twice. Only the former may move.
+    def scoped(size):
+        spine = b'a f c 1 b 0 ' * 12
+        pair = b'a f c 1 '
+        local = pair + spine + b'b 1 ' + spine + b'b 0 '
+        body = pair + local + (pair + spine + b'b 60 ') * 5 + spine + b'b 59 '
+        return packet(size).replace(b'a f c 1 b 0 b 59 end', body + b'end')
+
+    inline, = packets(work, scoped(0))
+    # Measure compact spelling, then exceed the budget by one byte.
+    probe, = packets(work, scoped(padding - 3000))
+    large = scoped(padding - 3000 + native.MAX_TEXT - len(probe) + 1)
+    shared, = packets(work, large)
+    if b'let r1' not in shared or b'let r1' in inline or frame('Inline', inline) != frame('Shared', shared):
+        raise AssertionError('sharing changed the inline frame')
+
+    if subprocess.check_output([work/'port'], input=large, timeout=20) != shared:
+        raise AssertionError('standalone sharing differs from bundle')
+    for bad in (large.replace(b'b 60 ', b'b 61 ', 1), large + b'garbage',
+                large + b'theorem U orig 0 target b 0 proof b 0 end\n'):
+        result = subprocess.run([work/'port'], input=bad, capture_output=True, timeout=20)
+        if result.returncode != 1 or result.stdout or result.stderr or packets(work, bad) is not None:
+            raise AssertionError('published malformed shared proof')
 
 
 def clock_minor_control(work):
