@@ -67,6 +67,45 @@ def snapshot(commit):
     return entries, cold
 
 
+def fixed_block(raw, out):
+    # Queue codes in reading order, then reverse each completed wire byte.
+    reverse = bytes(int(f'{x:08b}'[::-1], 2) for x in range(256))
+    pending, width = 0b110, 3  # final, fixed
+    pos = 0
+    while pos < len(raw):
+        n = 0
+        if pos:
+            while n < 10 and pos + n < len(raw) and raw[pos+n] == raw[pos-1]:
+                n += 1
+        if n >= 3:
+            code, bits = (n - 2) << 5, 12  # length followed by distance one
+            pos += n
+        else:
+            x = raw[pos]
+            code, bits = (x + 48, 8) if x <= 143 else (x + 256, 9)
+            pos += 1
+        pending = (pending << bits) | code
+        width += bits
+        while width >= 8:
+            width -= 8
+            out.append(reverse[pending >> width])
+            pending &= (1 << width) - 1
+    # Seven zero end bits, then only enough zeros to complete the last byte.
+    out.append(reverse[pending << (8 - width)])
+    if width > 1:
+        out.append(0)
+
+
+def fixed_controls():
+    for raw, expected in [(b'', '0300'), (bytes([0, 143, 144, 255]), '63e89ff01f00'),
+                          (b'A' * 3, '7374740400'), (b'A' * 4, '73040200'),
+                          (b'A' * 11, '73440000'), (b'A' * 14, '734400200000')]:
+        wire = bytearray()
+        fixed_block(raw, wire)
+        if wire.hex() != expected or zlib.decompress(wire, -15) != raw:
+            raise AssertionError((raw, wire.hex()))
+
+
 def canonical(entries):
     # Reference USTAR headers and payload padding, without tarfile's extra
     # 10 KiB record padding. Gzip uses canonical uncompressed DEFLATE blocks.
@@ -79,11 +118,12 @@ def canonical(entries):
         tar.extend(entries[name])
         tar.extend(bytes(-header.size % 512))
     tar.extend(bytes(1024))
+    if len(tar) > 9_830_400:
+        raise AssertionError('kit exceeds tar capacity')
     gzip = bytearray.fromhex('1f 8b 08 00 00 00 00 00 00 03')
-    for pos in range(0, len(tar), 65535):
-        block = tar[pos:pos+65535]
-        gzip.extend(struct.pack('<BHH', pos + len(block) == len(tar), len(block), 65535 - len(block)))
-        gzip.extend(block)
+    fixed_block(tar, gzip)
+    if len(gzip) + 8 > 8_388_608:
+        raise AssertionError('kit exceeds gzip capacity')
     gzip.extend(struct.pack('<II', zlib.crc32(tar), len(tar)))
     return gzip
 
@@ -193,6 +233,7 @@ def refuse(kit, work):
 
 
 def test(work):
+    fixed_controls()
     archive = work/'committed kit.tar.gz'
     log = subprocess.check_output([ROOT/'scripts/package-form.sh', archive], cwd=work, text=True)
     match = re.search(r'^Form development kit from ([0-9a-f]+)$', log, re.MULTILINE)
