@@ -1,4 +1,4 @@
-import Views
+import TailLaw
 
 system
 # Single CPU, serialized edits. Low boot ancestors must be private to
@@ -16,6 +16,13 @@ const pgBorrow 0x20000000000000
 # Distinct from both zero (a hole) and a protected backed leaf: all
 # allocatable frames are at or above 4 MiB. Never follow this as PA 0.
 const pgBlank 4
+# Bit 8 is software-only when P=0. U + bit 8 cannot be filled.
+const pgPast 260
+const pgMerge 2
+const pgProtect 3
+const pgRelease 4
+const pgProbe 5
+const pgReplace 6
 space pgPool 8
 
 proc pgLimit va count
@@ -118,6 +125,25 @@ done:
 return bits
 end
 
+# Access rules shared by demand-zero and beyond-EOF reservations.
+# In particular, a denied access signals SEGV, not BUS.
+proc pgPermitted perms error
+local ok
+if error == 4 goto read
+if error == 6 goto write
+if error != 20 goto bad
+ok = call FillExec perms
+return ok
+write:
+ok = call FillWrite perms
+return ok
+read:
+ok = call FillRead perms
+return ok
+bad:
+return 0
+end
+
 # The only demand marker is a nonzero unbacked leaf (never P, never a
 # file, never PA zero) carrying U plus the software permission field.
 # The caller has walked the active space, and no other execution can
@@ -129,17 +155,7 @@ if bits >= 4096 goto bad
 ok = bits & 511
 if ok != pgBlank goto bad
 perms = bits >> 9
-if error == 4 goto read
-if error == 6 goto write
-if error != 20 goto bad
-ok = call FillExec perms
-goto check
-write:
-ok = call FillWrite perms
-goto check
-read:
-ok = call FillRead perms
-check:
+ok = call pgPermitted perms error
 if ok == 0 goto bad
 phys = call pgTake
 if phys == 0 goto bad
@@ -174,6 +190,9 @@ return 1
 denied:
 return 2
 eof:
+bits = bits >> 9
+ok = call pgPermitted bits error
+if ok == 0 goto denied
 return 7
 bad:
 return 0
@@ -228,47 +247,59 @@ done:
 call kFlush
 return 1
 overwrite:
-ok = call pgEdit start count perms 6
+ok = call pgEdit start count perms pgReplace
 return ok
 bad:
 return 0
 end
 
-# Full aligned frames of the immutable boot module can be exposed in
-# read-only mappings. Unaligned, mutable and writable requests instead
-# use the ordinary per-process snapshot path (result 2). Callers prove
-# that [src,src+count) is inside one authorized file. Recheck containment
-# in the pinned module, never borrow a frame containing other bytes, and
-# copy any partial last page into a private zero-initialized frame.
-# As with pgEdit, a failed prepare cannot publish a partial replacement.
+# Private file mapping. The file span was checked by memMap or elfObject
+# and remains stable for this serialized call. Borrow only aligned, whole,
+# immutable boot-module pages with ViewRights; the rest are private copies
+# with a zero-filled final tail. Whole pages beyond EOF are unbacked. The
+# marker cannot be mistaken for either a hole or a demand-zero reservation.
 proc vmView start length perms replace src count
-local base size room limit ok phys bits last n va slot bound i pool prior flag frame stop
-if count < 4096 goto fallback
+local base size room limit ok phys bits n va slot bound i pool prior flag frame
+local share borrowed marker readyFrames pending
 if count > length goto bad
 if replace > 1 goto bad
-ok = length - count
-if ok >= 4096 goto fallback
 ok = start | length
 ok = ok & 4095
 if ok != 0 goto bad
-ok = src & 4095
-if ok != 0 goto fallback
-ok = call ViewRights perms
-if ok == 0 goto fallback
-base = addr archiveState
-base = load64 base
-if base == 0 goto fallback
-if src < base goto fallback
-size = load64 base 8
-room = src - base
-if room > size goto fallback
-room = size - room
-if count > room goto fallback
+ok = call PageAllowed perms
+if ok == 0 goto bad
 limit = call pgLimit start length
 if limit == 0 goto bad
+if src < pgBase goto bad
+size = call kMemory
+room = src - pgBase
+if room > size goto bad
+room = size - room
+if count > room goto bad
+share = 0
+borrowed = 0
+if count < 4096 goto checkTables
+ok = src & 4095
+if ok != 0 goto checkTables
+ok = call ViewRights perms
+if ok == 0 goto checkTables
+base = addr archiveState
+base = load64 base
+if base == 0 goto checkTables
+if src < base goto checkTables
+size = load64 base 8
+room = src - base
+if room > size goto checkTables
+room = size - room
+if count > room goto checkTables
+share = count & 0xfffffffffffff000
+phys = src - pgBase
+borrowed = call pgEntry phys perms
+borrowed = borrowed | pgFile
+borrowed = borrowed | pgBorrow
+checkTables:
 va = start
-# Create only empty page tables now. All backing entries still belong
-# to the caller until every span has passed its conflict check.
+# Only empty tables can be linked until the entire range is validated.
 check:
 slot = call pgWalk va 1
 if slot < pgBase goto bad
@@ -295,24 +326,25 @@ n = n - 1
 if n != 0 goto inspect
 checked:
 if va < limit goto check
-phys = src - pgBase
-bits = call pgEntry phys perms
-bits = bits | pgFile
-bits = bits | pgBorrow
-stop = limit
-last = 0
-n = count & 4095
+# Reserve every private frame up front. On exhaustion the old mapping
+# (including any MAP_FIXED destination) remains byte-for-byte untouched.
+readyFrames = 0
+pending = count - share
+n = pending + 4095
+n = n >> 12
+reserve:
 if n == 0 goto ready
-stop = stop - 4096
 frame = call pgTake
-if frame == 0 goto bad
-src = src + count
-src = src - n
-call kCopy frame src n
-phys = frame - pgBase
-last = call pgEntry phys perms
-last = last | pgFile
+if frame == 0 goto unwind
+store64 frame readyFrames
+readyFrames = frame
+n = n - 1
+goto reserve
 ready:
+src = src + share
+share = start + share
+marker = perms << 9
+marker = marker | pgPast
 va = start
 pool = 0
 span:
@@ -331,19 +363,36 @@ frame = frame + pgBase
 store64 frame pool
 pool = frame
 put:
-if va != stop goto full
-bits = last
-full:
+if va < share goto view
+bits = marker
+if pending == 0 goto publish
+frame = readyFrames
+readyFrames = load64 frame
+store64 frame 0
+n = 4096
+if n <= pending goto copy
+n = pending
+copy:
+call kCopy frame src n
+pending = pending - n
+src = src + n
+phys = frame - pgBase
+bits = call pgEntry phys perms
+bits = bits | pgFile
+goto publish
+view:
+bits = borrowed
+borrowed = borrowed + 4096
+publish:
 store64 slot bits
-bits = bits + 4096
 slot = slot + 8
 va = va + 4096
 if va < bound goto emit
 if va < limit goto span
 call pgRetire pool
 return 1
-fallback:
-return 2
+unwind:
+call pgRetire readyFrames
 bad:
 return 0
 end
@@ -365,18 +414,17 @@ done:
 return 0
 end
 
-# Modes 0..2 map, 3 protect, 4 release, 5 probe vacant, 6 replace
-# with a new deferred reservation (including PROT_NONE).
-# First pass checks conflicts without editing. Second pass reserves
-# all data before changing leaves. Empty intermediate tables persist.
+# Two-pass edit on the active space. Check conflicts and W^X before
+# changing leaves. If needed, materialize missing tables and reserve all
+# private pages (including any detachments) before committing. Partial
+# table allocations may persist on failure, but no old leaf is lost.
+# Within a 2 MiB interval the leaf slots, not their targets, are contiguous.
 proc pgEdit start count perms mode
-local limit va slot bits tmp prior pool frame phys merged phase need
+local limit va slot bits tmp prior pool frame phys merged phase need bound
 limit = call pgLimit start count
 if limit == 0 goto bad
 tmp = start & 4095
 if tmp != 0 goto bad
-# Both fresh modes and the union of shared ELF segments must belong
-# to the same finite policy as the checked no-WX proposition.
 tmp = call PageAllowed perms
 if tmp == 0 goto bad
 need = 0
@@ -389,80 +437,75 @@ if va >= limit goto finish
 slot = call pgWalk va phase
 if slot == 0 goto abort
 if slot < pgBase goto hole
+bound = va | 0x1fffff
+bound = bound + 1
+if bound <= limit goto table
+bound = limit
+table:
+if mode != pgProbe goto inspect
+tmp = bound - va
+tmp = tmp + 4095
+tmp = tmp >> 12
+tmp = call kVacant slot tmp
+if tmp == 0 goto abort
+va = bound
+goto scan
+inspect:
 bits = load64 slot
 if bits == 0 goto empty
 tmp = bits & 4
 if tmp == 0 goto abort
-if mode == 0 goto abort
-if mode == 5 goto abort
-if mode == 6 goto next
-if bits >= 4096 goto owned
-if mode == 4 goto next
-if mode == 3 goto next
-if mode != 2 goto allocate
-prior = bits >> 9
-tmp = prior | perms
-tmp = call PageAllowed tmp
-if tmp == 0 goto abort
-goto allocate
-owned:
-# A replacement needs a new zero frame. An ELF union or a write
-# upgrade needs a private copy before permitting any further edits.
-# Allocate the entire batch before detaching any borrowed view.
+if mode == pgMerge goto union
+if mode != pgProtect goto next
+# A writable upgrade cannot keep a borrowed mapping.
 tmp = bits & pgBorrow
-if tmp == 0 goto private
-if mode == 4 goto next
-if mode == 1 goto allocate
-if mode == 2 goto unionView
+if tmp == 0 goto next
 tmp = perms & 2
 if tmp == 0 goto next
-need = 1
 goto allocate
-unionView:
-prior = bits >> 9
-prior = prior & 7
-tmp = prior | perms
-tmp = call PageAllowed tmp
-if tmp == 0 goto abort
-goto allocate
-private:
-# Reserved beyond-file leaves are nonpresent and remain so through
-# mprotect. Only full replacement or unmap can reclaim them.
-if mode == 1 goto next
-if mode == 4 goto next
+union:
+# Shared ELF pages are private, never beyond EOF. Their merged
+# permissions must satisfy the same policy as a fresh mapping.
 tmp = bits & 256
-if tmp != 0 goto next
-if mode != 2 goto next
+if tmp != 0 goto abort
 prior = bits >> 9
 prior = prior & 7
 tmp = prior | perms
 tmp = call PageAllowed tmp
 if tmp == 0 goto abort
-goto next
+if bits < 4096 goto allocate
+tmp = bits & pgBorrow
+if tmp == 0 goto next
+goto allocate
 hole:
-if mode == 3 goto bad
+if mode == pgProtect goto abort
+if mode == pgMerge goto missing
+if mode != pgReplace goto skipHole
+missing:
+need = 1
+skipHole:
 va = va >> slot
 va = va + 1
 va = va << slot
 goto scan
 empty:
-if mode == 3 goto abort
-if mode >= 6 goto next
+if mode == pgProtect goto abort
+if mode != pgMerge goto next
 allocate:
+need = 1
 if phase == 0 goto next
 frame = call pgTake
 if frame == 0 goto abort
 store64 frame pool
 pool = frame
 next:
+slot = slot + 8
 va = va + 4096
+if va < bound goto inspect
 goto scan
 finish:
-if mode == 5 goto ok
-if mode == 4 goto commit
-if mode != 3 goto prepare
+if mode == pgProbe goto ok
 if need == 0 goto commit
-prepare:
 if phase == 1 goto commit
 phase = 1
 goto restart
@@ -472,23 +515,28 @@ writePage:
 if va >= limit goto flush
 slot = call pgWalk va 0
 if slot < pgBase goto skip
+bound = va | 0x1fffff
+bound = bound + 1
+if bound <= limit goto emit
+bound = limit
+emit:
 bits = load64 slot
 phys = bits & pgMask
+if mode == pgRelease goto remove
+if mode == pgReplace goto reservation
 merged = perms
-if mode == 4 goto remove
-if mode >= 6 goto reservation
-if bits == 0 goto install
-if bits >= 4096 goto backed
-if mode == 3 goto reservation
-if mode != 2 goto install
+if mode == pgProtect goto protect
 prior = bits >> 9
+prior = prior & 7
 merged = perms | prior
-goto install
-backed:
+if bits < 4096 goto install
 tmp = bits & pgBorrow
-if tmp == 0 goto material
-if mode == 1 goto install
-if mode == 2 goto detach
+if tmp != 0 goto detach
+goto publish
+protect:
+if bits < 4096 goto protectMarker
+tmp = bits & pgBorrow
+if tmp == 0 goto publish
 tmp = perms & 2
 if tmp != 0 goto detach
 bits = call pgEntry phys perms
@@ -502,18 +550,6 @@ pool = load64 frame
 tmp = pgBase + phys
 call kCopy frame tmp 4096
 phys = frame - pgBase
-material:
-if mode == 1 goto clear
-tmp = bits & 256
-if tmp != 0 goto advance
-if mode != 2 goto publish
-prior = bits >> 9
-prior = prior & 7
-merged = perms | prior
-goto publish
-clear:
-frame = pgBase + phys
-call kZero frame 4096
 goto publish
 install:
 frame = pool
@@ -522,12 +558,17 @@ store64 frame 0
 phys = frame - pgBase
 publish:
 tmp = bits & pgFile
-if mode >= 2 goto preserve
-tmp = 0
-preserve:
 bits = call pgEntry phys merged
 bits = bits | tmp
 store64 slot bits
+goto advance
+protectMarker:
+# Only a replacement may clear beyond-EOF. mprotect changes access
+# rights, never the classification that determines the fault.
+tmp = bits & 511
+prior = perms << 9
+tmp = prior | tmp
+store64 slot tmp
 goto advance
 reservation:
 tmp = perms << 9
@@ -544,7 +585,9 @@ frame = pgBase + phys
 store64 frame pool
 pool = frame
 advance:
+slot = slot + 8
 va = va + 4096
+if va < bound goto emit
 goto writePage
 skip:
 va = va >> slot
@@ -563,43 +606,16 @@ bad:
 return 0
 end
 
-proc vmMap start count perms replace
+proc vmMerge start count perms
 local result
-if replace > 2 goto bad
-result = call pgEdit start count perms replace
+result = call pgEdit start count perms pgMerge
 return result
-bad:
-return 0
 end
 
 proc vmFree start count
 local result
-result = call pgEdit start count 0 4
+result = call pgEdit start count 0 pgRelease
 return result
-end
-
-# Called on the page-aligned tail of a freshly installed private file
-# mapping. Bit 8 is a software marker only while P=0, never a global TLB
-# entry. A guest access is distinguishable from an unmapped hole.
-proc vmFileEnd start count
-local slot bits limit ok
-ok = call pgEdit start count 0 3
-if ok == 0 goto failed
-limit = start + count
-again:
-slot = call pgWalk start 0
-if slot < pgBase goto failed
-bits = load64 slot
-if bits < 4096 goto failed
-ok = bits & 5
-if ok != 4 goto failed
-bits = bits | 256
-store64 slot bits
-start = start + 4096
-if start < limit goto again
-return 1
-failed:
-return 0
 end
 
 # Mark the complete pages touched by an already mapped private file.
@@ -627,31 +643,54 @@ fail:
 return 0
 end
 
-# MADV_DONTNEED for private anonymous pages. Before changing
-# any byte classify every leaf, including PROT_NONE and beyond-EOF pages.
+# MADV_DONTNEED on private anonymous pages only. Walk once per leaf
+# table, not once per virtual page. Validate the *entire* request before
+# mutation, but revisit only the span that may actually own frames.
 proc vmDiscard va count
-local limit pos slot bits flags err pool frame
+local limit pos slot bits flags err pool frame first last endPage
 if count == 0 goto done
 limit = call pgLimit va count
 if limit == 0 goto gap
-flags = va & 4095
+flags = va | count
+flags = flags & 4095
 if flags != 0 goto gap
-flags = count & 4095
-if flags != 0 goto gap
+first = 0
+last = 0
 pos = va
 probe:
 slot = call pgWalk pos 0
 if slot < pgBase goto gap
+endPage = pos | 0x1fffff
+endPage = endPage + 1
+if endPage <= limit goto check
+endPage = limit
+check:
 bits = load64 slot
 flags = bits & 4
 if flags == 0 goto gap
 flags = bits & 0x10000000000100
 if flags != 0 goto file
+if bits < 4096 goto next
+if first != 0 goto record
+first = pos
+record:
+last = pos + 4096
+next:
+slot = slot + 8
 pos = pos + 4096
+if pos < endPage goto check
 if pos < limit goto probe
+if first == 0 goto done
 pool = 0
+va = first
 release:
+# No reentry or page-table reclamation between validation and release.
 slot = call pgWalk va 0
+endPage = va | 0x1fffff
+endPage = endPage + 1
+if endPage <= last goto drop
+endPage = last
+drop:
 bits = load64 slot
 if bits < 4096 goto skip
 frame = bits & pgMask
@@ -662,9 +701,10 @@ store64 slot flags
 store64 frame pool
 pool = frame
 skip:
+slot = slot + 8
 va = va + 4096
-if va < limit goto release
-if pool == 0 goto done
+if va < endPage goto drop
+if va < last goto release
 call pgRetire pool
 done:
 return 0
@@ -678,13 +718,13 @@ end
 
 proc vmProtect start count perms
 local result
-result = call pgEdit start count perms 3
+result = call pgEdit start count perms pgProtect
 return result
 end
 
 proc vmUsed start count
 local result
-result = call pgEdit start count 0 5
+result = call pgEdit start count 0 pgProbe
 result = 1 - result
 return result
 end
@@ -709,6 +749,8 @@ slot = call pgWalk pos 0
 if slot < pgBase goto bad
 bits = load64 slot
 if bits >= 4096 goto rights
+flags = bits & 256
+if flags != 0 goto bad
 if mode == 3 goto rights
 if mode >= 2 goto bad
 # Validate and fault in user buffers before any supervisor access.

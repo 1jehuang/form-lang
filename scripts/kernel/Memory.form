@@ -86,7 +86,7 @@ return 0
 end
 
 proc memMap a n prot flags fd off
-local t replace fixed src count s err tail
+local t replace fixed src count s err
 if n == 0 goto invalid
 if n > MEM_LIMIT goto oom
 n = call memRound n
@@ -121,9 +121,6 @@ choose:
 a = call memPlace a n
 if a == 0 goto oom
 source:
-tail = n
-src = 0
-count = 0
 t = flags & 32
 if t == 0 goto filemap
 if off != 0 goto invalid
@@ -133,46 +130,30 @@ goto done
 filemap:
 src = call fdEntry fd
 if src == 0 goto badfd
+t = load64 src 24
+if t != 0 goto unsupported
 t = load64 src 16
 t = t & 3
 if t == 1 goto denied
 src = call fdData fd
 if src == 0 goto badfd
 count = call fdSize fd
-if off >= count goto unsupported
+# A mapping may begin beyond EOF. Do not form a pointer past the vnode;
+# the file mapper will emit only nonpresent fault markers in that case.
+if off >= count goto past
 count = count - off
-# Eager private snapshot. Include the final partial page's file bytes.
-# The loader reserves a whole DSO with its initial file mapping. Keep
-# whole pages beyond EOF inaccessible until replaced, not anonymous RW.
-if count >= n goto truncate
-tail = call memRound count
-goto offset
-truncate:
+if count <= n goto offset
 count = n
 offset:
 t = src + off
 if t < src goto invalid
 src = t
-t = src + count
-if t < src goto invalid
+goto view
+past:
+count = 0
+view:
 t = call vmView a n prot replace src count
 if t == 0 goto oom
-if t == 1 goto done
-t = call vmMap a n prot replace
-if t == 0 goto oom
-if count == 0 goto done
-t = call vmMarkFile a count
-if t == 0 goto discard
-t = call vmCopy a src count
-if t == 0 goto discard
-if tail == n goto done
-t = a + tail
-count = n - tail
-t = call vmFileEnd t count
-if t == 1 goto done
-discard:
-call vmFree a n
-goto oom
 done:
 if fixed != 0 goto success
 s = addr memState
