@@ -1,4 +1,5 @@
 import FormLang.Backend.Rv64
+import FormLang.Sys.Encode
 import FormLang.Sys.KRace
 
 /-!
@@ -10,8 +11,13 @@ import FormLang.Sys.KRace
 * `kernel.elf` : the `Sys` multi-tenant kernel demo (banner, ring of 3 tenants,
   6 scheduler `yield`s in a `whilenz` loop printing the running tenant, one
   `tAlloc` per round),
+* `store-zero.elf`: one store through the virtual zero-address temporary,
 * `form-kernel.elf`: independent supervisor workload with IPC and dynamic mapping.
-* `kernel.expect` : predicted UART text and predicted counts.
+* `<name>.expect` : predicted UART text and predicted counts for each image.
+
+The Sys programs here are independent references, not the input to `./form`.
+`scripts/rv64/` supplies the maintained sources. Match the full Form ISA and
+boot ELF (including monitor and tables) before publishing any fixture.
 -/
 
 open FormLang FormLang.Isa FormLang.Sys FormLang.Backend.Rv64
@@ -87,21 +93,52 @@ def report (name : String) (C : List Instr) : String :=
   s!"isa_store={r.cost.get .store} isa_branch={r.cost.get .branch} rv_static={(lower C).toOption.map (·.length)} " ++
   s!"rv_dynamic_pred={r.rv} halted={r.halted}"
 
+private def bootElf (name : String) (C : List Instr) : IO ByteArray := do
+  match image C with
+  | .error e => throw (IO.userError s!"{name}: {e}")
+  | .ok img => return elf img
+
+/-- `./form --kind elf` does not implement the virtual r27 convention. For
+this fixture only, decode the checked Form-produced little-endian ISA and
+use the existing `lowerZeroB` path. Never substitute the reference bytes. -/
+private def storeZeroElf (isa : ByteArray) : IO ByteArray := do
+  let words := (List.range (isa.size / 8)).map fun i =>
+    (isa.extract (8*i) (8*i+8)).toList.foldr (fun b n => b.toNat + 256*n) 0
+  let some C := decodeAll words | throw (IO.userError "store-zero: invalid Form ISA")
+  bootElf "store-zero" C
+
+private def checkedImages (work : System.FilePath) : IO (List (String × List Instr × ByteArray)) := do
+  let reference := work / "reference"
+  IO.FS.createDirAll reference
+  let progs := [("empty", ([] : List Instr)), ("kernel", compile kernel),
+                ("store-zero", compile storeWordZero), ("form-kernel", compile KRace.kernel)]
+  let refs ← progs.mapM fun (name, C) => do
+    let isa : ByteArray := ⟨((assemble C).flatMap (le · 8)).toArray⟩
+    let expected ← bootElf name C
+    IO.FS.writeBinFile (reference / s!"{name}.bin") isa
+    IO.FS.writeBinFile (reference / s!"{name}.elf") expected
+    return (name, C, isa, expected)
+  discard <| IO.Process.run {cmd := "python3", args := #["-B", "scripts/rv64/build.py", work.toString]}
+  -- Recheck the producer's actual outputs against our in-memory references.
+  refs.mapM fun (name, C, expectedIsa, expectedElf) => do
+    let isa ← IO.FS.readBinFile (work / s!"{name}.bin")
+    if isa != expectedIsa then throw (IO.userError s!"{name}: Form ISA mismatch")
+    let actual ← if name == "store-zero" then storeZeroElf isa
+                 else IO.FS.readBinFile (work / s!"{name}.elf")
+    if actual != expectedElf then throw (IO.userError s!"{name}: boot ELF mismatch")
+    return (name, C, actual)
+
 end FormLang.Backend.Rv64Demo
 
 open FormLang.Backend.Rv64Demo in
 def main (args : List String) : IO UInt32 := do
   let dir := args.headD "."
+  let images ← IO.FS.withTempDir checkedImages
   IO.FS.createDirAll dir
-  let progs := [("empty", ([] : List Instr)), ("kernel", compile kernel),
-                ("store-zero", compile storeWordZero), ("form-kernel", compile KRace.kernel)]
-  for (name, C) in progs do
-    match image C with
-    | .error e => IO.eprintln s!"{name}: {e}"; return 1
-    | .ok img =>
-      IO.FS.writeBinFile s!"{dir}/{name}.elf" (elf img)
-      let r := interp C st0 1000000
-      IO.FS.writeFile s!"{dir}/{name}.expect"
-        s!"rv_dynamic_pred={r.rv}\nisa_instr={r.cost.get .instr}\nuart={(uartOut C 1000000).quote}\n"
-      IO.println (report name C)
+  for (name, C, actual) in images do
+    IO.FS.writeBinFile s!"{dir}/{name}.elf" actual
+    let r := interp C st0 1000000
+    IO.FS.writeFile s!"{dir}/{name}.expect"
+      s!"rv_dynamic_pred={r.rv}\nisa_instr={r.cost.get .instr}\nuart={(uartOut C 1000000).quote}\n"
+    IO.println (report name C)
   return 0
