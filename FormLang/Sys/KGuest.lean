@@ -30,26 +30,30 @@ def interpret (m : Nat → Nat) (a p n gas : Nat) : Option Nat :=
   | _+1, 0 => none
   | k+1, g+1 => (step a (m p)).bind fun b => interpret m b (p+1) k g
 
+private theorem agree_succ {m m' : Nat → Nat} {p k : Nat}
+    (agree : ∀ j, j < k.succ → m (p+j) = m' (p+j)) :
+    m p = m' p ∧ ∀ j, j < k → m (p+1+j) = m' (p+1+j) := by
+  constructor
+  · simpa only [Nat.add_zero] using agree 0 (Nat.zero_lt_succ _)
+  · intro j hj
+    rw [Nat.add_assoc, Nat.one_add]
+    exact agree j.succ (Nat.succ_lt_succ hj)
+
 /-- Only the metered prefix can influence the answer. This is a functional
 statement, not a claim about speculative accesses on physical hardware. -/
 theorem interpret_span (m m' : Nat → Nat) (a p n g : Nat)
     (agree : ∀ j, j < min n g → m (p+j) = m' (p+j)) :
     interpret m a p n g = interpret m' a p n g := by
   induction n generalizing a p g with
-  | zero => simp [interpret]
+  | zero => rw [interpret, interpret]
   | succ n ih =>
     cases g with
-    | zero => simp [interpret]
+    | zero => rw [interpret, interpret]
     | succ g =>
-      have first : m p = m' p := agree 0 (by omega)
+      rw [Nat.succ_min_succ] at agree
+      obtain ⟨first, rest⟩ := agree_succ agree
       rw [interpret, interpret, first]
-      cases step a (m' p) with
-      | none => rfl
-      | some b =>
-        apply ih b (p+1) g
-        intro j hj
-        rw [show p+1+j = p+(j+1) by omega]
-        exact agree _ (by omega)
+      exact Option.bind_congr fun b _ => ih b (p+1) g rest
 
 -- Statement witnesses for KernelInvoke.form. Test zero before each subtraction:
 -- large opcodes must not alias bytes or depend on native saturating arithmetic.
@@ -94,59 +98,82 @@ private structure Ready (s : MSt) (a p n g : Nat) : Prop where
 private theorem recost {x y : Cost Res} {c : Stmt} {s t : MSt}
     (e : Eval c s t x) (h : x = y) : Eval c s t y := h ▸ e
 
+private theorem nonzero {x k : Nat} (h : x = k.succ) : x ≠ 0 := h ▸ Nat.succ_ne_zero _
+
+private theorem decrement {x k one : Nat} (h : x = k.succ) (u : one = 1) : x - one = k := by
+  rw [h, u, Nat.succ_sub_one]
+
 private theorem dispatch_spec (s : MSt) (a p n g op : Nat)
     (h : Ready s a p n g) (ho : s.regs 18 = op) :
     ∃ t i b, Eval dispatch s t (mk i 0 0 b) ∧ i ≤ 11 ∧ b ≤ 7 ∧ t.mem = s.mem ∧
       match step a op with
       | none => t.regs 2 = 0 ∧ Output t none
       | some v => Ready t v p n g := by
-  have ha := h.byte
   match op with
   | 0 => exact ⟨s, 1, 1, .ifz_z ho (eval_skip s), by decide, by decide, rfl, h⟩
   | 1 =>
+    have dec := decrement ho h.one
     by_cases z : a = 255
-    · refine ⟨_, 7, 4, recost (.ifz_nz (by change s.regs 18 ≠ 0; omega)
-        (.seq .basic (.ifz_z (by simp [execB, upd, ho, h.one])
-          (.seq .basic (.ifz_z (by simp [execB, upd, h.top, h.acc, z]) .basic))))) (by simp_cost),
-        by decide, by decide, rfl, ?_⟩
-      simp [step, z]
-      constructor
-      · omega
-      all_goals simp [execB, upd, h.ptr, h.len, h.gas, h.ok, h.one, h.top]
-    · refine ⟨_, 8, 5, recost (.ifz_nz (by change s.regs 18 ≠ 0; omega)
-        (.seq .basic (.ifz_z (by simp [execB, upd, ho, h.one])
-          (.seq .basic (.ifz_nz (by simp [execB, upd, h.top, h.acc]; omega) .basic))))) (by simp_cost),
-        by decide, by decide, rfl, ?_⟩
-      simp only [step, Nat.mod_eq_of_lt (show a+1 < 256 by omega)]
-      constructor
-      · omega
-      all_goals simp [execB, upd, h.acc, h.ptr, h.len, h.gas, h.ok, h.one, h.top]
+    · subst a
+      have top : s.regs 17 - s.regs 5 = 0 := by rw [h.top, h.acc]
+      exact ⟨_, 7, 4, recost (.ifz_nz (nonzero ho)
+        (.seq .basic (.ifz_z dec (.seq .basic (.ifz_z top .basic))))) (by simp_cost),
+        by decide, by decide, rfl, ⟨by decide, rfl, h.ptr, h.len, h.gas, h.ok, h.one, h.top⟩⟩
+    · have lt : a < 255 := Nat.lt_of_le_of_ne (Nat.le_of_lt_succ h.byte) z
+      have below : s.regs 17 - s.regs 5 ≠ 0 := by
+        rw [h.top, h.acc]
+        exact Nat.ne_of_gt (Nat.sub_pos_of_lt lt)
+      have acc : s.regs 5 + s.regs 16 = (a+1)%256 := by
+        rw [h.acc, h.one, Nat.mod_eq_of_lt (Nat.succ_lt_succ lt)]
+      exact ⟨_, 8, 5, recost (.ifz_nz (nonzero ho)
+        (.seq .basic (.ifz_z dec (.seq .basic (.ifz_nz below .basic))))) (by simp_cost),
+        by decide, by decide, rfl, ⟨Nat.mod_lt _ (by decide), acc, h.ptr, h.len, h.gas, h.ok, h.one, h.top⟩⟩
   | 2 =>
-    by_cases z : a = 0
-    · refine ⟨_, 9, 6, recost (.ifz_nz (by change s.regs 18 ≠ 0; omega)
-        (.seq .basic (.ifz_nz (by simp [execB, upd, ho, h.one])
-          (.seq .basic (.ifz_z (by simp [execB, upd, ho, h.one])
-            (.ifz_z (by simp [execB, upd, h.acc, z]) .basic)))))) (by simp_cost),
-        by decide, by decide, rfl, ?_⟩
-      simp [step, z]
-      constructor
-      · omega
-      all_goals simp [execB, upd, h.ptr, h.len, h.gas, h.ok, h.one, h.top]
-    · refine ⟨_, 10, 7, recost (.ifz_nz (by change s.regs 18 ≠ 0; omega)
-        (.seq .basic (.ifz_nz (by simp [execB, upd, ho, h.one])
-          (.seq .basic (.ifz_z (by simp [execB, upd, ho, h.one])
-            (.ifz_nz (by simp [execB, upd, h.acc, z]) .basic)))))) (by simp_cost),
-        by decide, by decide, rfl, ?_⟩
-      simp only [step, show (a+255)%256 = a-1 by omega]
-      constructor
-      · omega
-      all_goals simp [execB, upd, h.acc, h.ptr, h.len, h.gas, h.ok, h.one, h.top]
+    have dec := decrement ho h.one
+    have dec2 := decrement dec h.one
+    cases a with
+    | zero =>
+      exact ⟨_, 9, 6, recost (.ifz_nz (nonzero ho)
+        (.seq .basic (.ifz_nz (nonzero dec) (.seq .basic (.ifz_z dec2
+          (.ifz_z h.acc .basic)))))) (by simp_cost),
+        by decide, by decide, rfl, ⟨by decide, rfl, h.ptr, h.len, h.gas, h.ok, h.one, h.top⟩⟩
+    | succ k =>
+      -- For a nonzero byte k+1, adding 255 wraps to k.
+      have lt : k < 256 := Nat.lt_trans (Nat.lt_succ_self k) h.byte
+      have acc : s.regs 5 - s.regs 16 = (k+256)%256 := by
+        rw [decrement h.acc h.one, Nat.add_mod_right, Nat.mod_eq_of_lt lt]
+      exact ⟨_, 10, 7, recost (.ifz_nz (nonzero ho)
+        (.seq .basic (.ifz_nz (nonzero dec) (.seq .basic (.ifz_z dec2
+          (.ifz_nz (nonzero h.acc) .basic)))))) (by simp_cost),
+        by decide, by decide, rfl, ⟨Nat.mod_lt _ (by decide), acc, h.ptr, h.len, h.gas, h.ok, h.one, h.top⟩⟩
   | k+3 =>
-    refine ⟨_, 11, 6, recost (.ifz_nz (by change s.regs 18 ≠ 0; omega)
-      (.seq .basic (.ifz_nz (by simp [execB, upd, ho, h.one])
-        (.seq .basic (.ifz_nz (by simp [execB, upd, ho, h.one])
-          (.seq (.seq .basic .basic) .basic)))))) (by simp_cost), by decide, by decide, rfl, ?_⟩
-    exact ⟨rfl, rfl, rfl⟩
+    have dec := decrement ho h.one
+    have dec2 := decrement dec h.one
+    exact ⟨_, 11, 6, recost (.ifz_nz (nonzero ho)
+      (.seq .basic (.ifz_nz (nonzero dec) (.seq .basic (.ifz_nz (nonzero dec2)
+        (.seq (.seq .basic .basic) .basic)))))) (by simp_cost), by decide, by decide, rfl, ⟨rfl, rfl, rfl⟩⟩
+
+private theorem fetch_spec {s : MSt} {a p n g : Nat} (h : Ready s a p n.succ g.succ) :
+    ∃ v, Eval fetchWord s v (mk 4 1 0 0) ∧ Ready v a (p+1) n g ∧
+      v.regs 18 = s.mem p ∧ v.mem = s.mem := by
+  have ptr : s.regs 1 + s.regs 16 = p+1 := by rw [h.ptr, h.one]
+  have len := decrement h.len h.one
+  have gas := decrement h.gas h.one
+  exact ⟨_, recost (straight_eval fetchWord rfl s) (by simp_cost),
+    ⟨h.byte, h.acc, ptr, len, gas, h.ok, h.one, h.top⟩, congrArg s.mem h.ptr, rfl⟩
+
+-- The two loop branches and two gas-test branches surround the fetch and dispatch.
+private theorem step_cost (fetch body tail : Nat) :
+    1 + (1 + (fetch+body) + 1) + 1 + tail = 4+fetch+body+tail := by
+  rw [Nat.add_comm _ 1, Nat.add_comm _ 1]
+  simp only [← Nat.add_assoc]
+
+-- Charge one fetch and dispatch against the same per-load rate as the tail.
+private theorem step_bound (fixed : Nat) {x y limit l base : Nat}
+    (head : x ≤ limit) (tail : y ≤ (fixed+limit)*l+base) :
+    fixed+x+y ≤ (fixed+limit)*(1+l)+base := by
+  rw [Nat.mul_add, Nat.mul_one, Nat.add_assoc (fixed+limit)]
+  exact Nat.add_le_add (Nat.add_le_add_left head fixed) tail
 
 private theorem loop_spec (n : Nat) (s : MSt) (a p g : Nat) (h : Ready s a p n g) :
     ∃ t i l b, Eval loop s t (mk i l 0 b) ∧ t.mem = s.mem ∧
@@ -156,44 +183,36 @@ private theorem loop_spec (n : Nat) (s : MSt) (a p g : Nat) (h : Ready s a p n g
     rw [loop, interpret]
     exact ⟨s, 1, 0, 1, .w_z h.len, rfl, ⟨h.ok, h.acc⟩, Nat.zero_le _, by decide, by decide⟩
   | succ n ih =>
-    have nz : s.regs 2 ≠ 0 := by rw [h.len]; omega
+    have nz := nonzero h.len
     cases g with
     | zero =>
       rw [loop, interpret]
-      refine ⟨_, 7, 0, 4, recost (.w_nz nz (.ifz_z h.gas
+      exact ⟨_, 7, 0, 4, recost (.w_nz nz (.ifz_z h.gas
         (straight_eval reject rfl s)) (.w_z rfl)) (by simp_cost),
         rfl, ⟨rfl, rfl⟩, Nat.zero_le _, by decide, by decide⟩
     | succ g =>
-      let v := srun fetchWord s
-      have fetch : Eval fetchWord s v (mk 4 1 0 0) :=
-        recost (straight_eval _ rfl s) (by simp_cost)
-      have hv : Ready v a (p+1) n g := by
-        change Ready (execB (.sub 3 3 16) (execB (.sub 2 2 16)
-          (execB (.add 1 1 16) (execB (.ld 18 1) s)))) _ _ _ _
-        constructor
-        · exact h.byte
-        all_goals simp [execB, upd, h.acc, h.ptr, h.len, h.gas, h.ok, h.one, h.top]
-      have op : v.regs 18 = s.mem p := by rw [← h.ptr]; rfl
-      obtain ⟨u, i, b, e, hi, hb, mem, post⟩ := dispatch_spec v a (p+1) n g _ hv op
-      change u.mem = s.mem at mem
-      have extend {t j l d} (tail : Eval loop u t (mk j l 0 d)) :
-          Eval loop s t (mk (8+i+j) (1+l) 0 (4+b+d)) := by
-        rw [loop] at tail ⊢
-        have gn : s.regs 3 ≠ 0 := by rw [h.gas]; omega
-        refine recost (.w_nz nz (.ifz_nz gn (.seq fetch e)) tail) ?_
-        apply cost_ext <;> simp [brC, mk] <;> omega
-      rw [interpret]
-      cases hop : step a (s.mem p) with
-      | none =>
-        rw [hop] at post
-        have stop : Eval loop u u (mk 1 0 0 1) := by
-          rw [loop]; exact .w_z post.1
-        exact ⟨_, _, _, _, extend stop, mem, post.2, by omega, by omega, by omega⟩
-      | some x =>
-        rw [hop] at post
-        obtain ⟨t, j, l, d, tail, mt, out, hl, hj, hd⟩ := ih u x (p+1) g post
-        rw [mem] at out
-        exact ⟨_, _, _, _, extend tail, mt.trans mem, out, by omega, by omega, by omega⟩
+      obtain ⟨v, fetch, hv, op, mv⟩ := fetch_spec h
+      obtain ⟨u, i, b, e, hi, hb, mu, post⟩ := dispatch_spec v a (p+1) n g _ hv op
+      have mem := mu.trans mv
+      -- Rejection leaves a zero-length tail. Otherwise use the induction hypothesis.
+      have rest : ∃ t j l d, Eval loop u t (mk j l 0 d) ∧ t.mem = s.mem ∧
+          Output t (interpret s.mem a p n.succ g.succ) ∧ l ≤ min n g ∧ j ≤ 19*l+7 ∧ d ≤ 11*l+4 := by
+        rw [interpret]
+        cases hop : step a (s.mem p) with
+        | none =>
+          rw [hop] at post
+          exact ⟨u, 1, 0, 1, .w_z post.1, mem, post.2, Nat.zero_le _, by decide, by decide⟩
+        | some x =>
+          rw [hop] at post
+          obtain ⟨t, j, l, d, tail, mt, out, bounds⟩ := ih u x (p+1) g post
+          rw [mem] at out
+          exact ⟨_, _, _, _, tail, mt.trans mem, out, bounds⟩
+      obtain ⟨t, j, l, d, tail, mt, out, hl, hj, hd⟩ := rest
+      refine ⟨t, 8+i+j, 1+l, 4+b+d, ?_, mt, out, ?_, step_bound 8 hi hj, step_bound 4 hb hd⟩
+      · exact recost (.w_nz nz (.ifz_nz (nonzero h.gas) (.seq fetch e)) tail)
+          (cost_ext (step_cost 4 i j) rfl rfl (step_cost 0 b d) rfl)
+      · rw [Nat.one_add, Nat.succ_min_succ]
+        exact Nat.succ_le_succ hl
 
 structure Contract (s t : MSt) (c : Cost Res) : Prop where
   output : Output t (interpret s.mem (s.regs 0) (s.regs 1) (s.regs 2) (s.regs 3))
@@ -213,8 +232,9 @@ theorem guest_correct (s : MSt) (byte : s.regs 0 < 256) :
   have h : Ready v (s.regs 0) (s.regs 1) (s.regs 2) (s.regs 3) :=
     ⟨byte, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨t, i, l, b, e, mem, out, hl, hi, hb⟩ := loop_spec _ _ _ _ _ h
-  rw [guest]
-  refine ⟨_, _, .seq start e, out, mem, rfl, rfl, ?_, ?_, ?_⟩ <;> simp [mk] <;> omega
+  have run : Eval guest s t (mk (i+5) l 0 b) :=
+    recost (.seq start e) (cost_ext (Nat.add_comm 5 i) (Nat.zero_add l) rfl (Nat.zero_add b) rfl)
+  exact ⟨_, _, run, out, mem, rfl, rfl, hl, Nat.add_le_add_right hi 5, hb⟩
 
 theorem guest_isa (s : MSt) (byte : s.regs 0 < 256) :
     ∃ t c, Steps (compile guest) 0 s (compile guest).length t c ∧
