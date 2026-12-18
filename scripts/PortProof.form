@@ -6,7 +6,9 @@ space ceiling 8
 space total 8
 space input 8388609
 space symbols 4194304
-space output 131072
+# At most 3:1 contraction: x10..x25 become one byte, and each
+# punctuation or keyword retains at least one byte per two spaces.
+space output 393216
 space used 8
 machine .text
 machine .globl _start
@@ -38,7 +40,7 @@ proc putByte c
 local p n q
 p = addr used
 n = load64 p
-if n >= 131072 goto bad
+if n >= 393216 goto bad
 q = addr output
 q = q + n
 store8 q c
@@ -425,14 +427,64 @@ string param " (d"
 string assignText " := "
 string depText " d"
 
-proc declaration
-local s p n i a len c
+# Only the generated theorem suffix, never input names or comments.
+# Preserve application separators. Drop spaces around : , => and
+# between forall/fun and their binder. Uppercase locals cannot collide
+# with dN dependencies, x26 onward, or M_ theorem names.
+proc compact p limit
+local c next prev n q
+prev = 0
+loop:
+if p == limit goto done
+c = load8 p
+p = p + 1
+if c == 120 goto localName
+if c != 32 goto emit
+next = load8 p
+if next == 58 goto loop
+if next == 61 goto loop
+if prev == 58 goto loop
+if prev == 44 goto loop
+if prev == 62 goto loop
+if prev == 108 goto loop
+if prev == 110 goto loop
+goto emit
+localName:
+# Only x followed by digits is a local (also encounter max/imax).
+q = p
+n = 0
+digits:
+next = load8 q
+if next < 48 goto finish
+if next > 57 goto finish
+n = n * 10
+n = n + next
+n = n - 48
+if n >= 26 goto emit
+q = q + 1
+goto digits
+finish:
+if q == p goto emit
+c = n + 65
+p = q
+emit:
+call appendByte c
+prev = c
+goto loop
+done:
+return 0
+end
+
+proc declaration start
+local s p n i a len c suffix limit remaining
 s = addr theoremWord
 call need s
 s = addr title
 call put s
 p = call name
 call put p
+a = addr used
+suffix = load64 a
 call appendByte 35
 call appendByte 32
 p = call token
@@ -489,12 +541,23 @@ a = addr used
 len = load64 a
 store64 a 0
 p = addr output
+limit = p + len
+# Select spelling by per-declaration size only, even at bundle end.
+remaining = start + 131072
+a = addr total
+c = load64 a
+remaining = remaining - c
+if len <= remaining goto copy
+len = suffix
 copy:
 c = load8 p
 call appendByte c
 p = p + 1
 len = len - 1
 if len != 0 goto copy
+if p == limit goto done
+call compact p limit
+done:
 return 0
 end
 string bundleFlag "--bundle"
@@ -550,7 +613,11 @@ count = count + 1
 s = addr total
 start = load64 s
 n = cap
-if flag == 0 goto setLimit
+if flag != 0 goto reserve
+# Standalone declarations share one source budget.
+start = 0
+goto setLimit
+reserve:
 # Reserve an unaligned little-endian length in the staged x86-64 stream.
 if start > 16777208 goto bad
 frame = addr finalBytes
@@ -563,7 +630,7 @@ n = cap
 setLimit:
 s = addr ceiling
 store64 s n
-call declaration
+call declaration start
 if flag == 0 goto scanTail
 s = addr total
 n = load64 s
