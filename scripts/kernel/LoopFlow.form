@@ -1,0 +1,475 @@
+import Words
+
+# flow loopNew Plan_loopNew loopMeta
+# cut loopNew again Plan_loopNew_again p lim
+# flow loopClose Plan_loopClose
+# cut loopClose drain Plan_loopClose_drain s p
+# flow loopFind Plan_loopFind loopMeta
+# cut loopFind scan Plan_loopFind_scan port listening p lim
+# flow loopPort Plan_loopPort loopMeta
+# cut loopPort again Plan_loopPort_again m
+# flow loopInstall Plan_loopInstall
+# flow loopConnect Plan_loopConnect
+# cut loopConnect attach Plan_loopConnect_attach s port nb server n p src
+# flow loopOutput Plan_loopOutput loopMeta
+# cut loopOutput validate Plan_loopOutput_validate s p buf lenp flags port ip result
+# cut loopOutput bounded Plan_loopOutput_bounded s p buf lenp flags port ip result n
+# cut loopOutput install Plan_loopOutput_install s p buf lenp flags n
+# flow loopCall Plan_loopCall
+# cut loopCall lookup Plan_loopCall_lookup frame op a b c
+# cut loopCall input Plan_loopCall_input s op b c nb
+# cut loopCall localPair Plan_loopCall_localPair op b c
+
+# Retain the ring allocation across slot reuse. Initialize the cursor only on first use.
+def Plan_loopNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (jagain : V -> V -> R)
+    (meta : V) : R :=
+  let z := lit 0x0;
+  let scanPool := fun (base : V) => jagain base (plus base (lit 0x20000));
+  read64 meta z (fun (base : V) =>
+    eq base z
+      (alloc (lit 0x20000) (fun (fresh : V) =>
+        eq fresh z (ret z)
+          (write64 meta z fresh (write64 meta (lit 0x8) (lit 0xc000) (scanPool fresh)))))
+      (scanPool base))
+
+def Plan_loopNew_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (jagain : V -> V -> R)
+    (meta p limit : V) : R :=
+  let z := lit 0x0;
+  let stride := lit 0x100;
+  let next := plus p stride;
+  read64 p z (fun (state : V) =>
+    eq state z
+      (read64 p (lit 0x30) (fun (ring : V) =>
+        clear p stride (fun (ignored : V) =>
+          write64 p (lit 0x30) ring (write64 p z (lit 0x1) (ret p)))))
+      (lt next limit (jagain next limit) (ret z)))
+
+# Snapshot each successor before notifying the flow layer. Release the owner last.
+def Plan_loopClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (gone : V -> (V -> R) -> R)
+    (jdrain : V -> V -> R)
+    (desc : V) : R :=
+  read64 desc (lit 0x8) (fun (owner : V) =>
+    read64 owner (lit 0x50) (fun (head : V) => jdrain owner head))
+
+def Plan_loopClose_drain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (gone : V -> (V -> R) -> R)
+    (jdrain : V -> V -> R)
+    (owner node : V) : R :=
+  let z := lit 0x0;
+  let release := fun (p : V) (after : R) => gone p (fun (ignored : V) => write64 p z z after);
+  eq node z (release owner (ret z))
+    (read64 node (lit 0x70) (fun (next : V) => release node (jdrain owner next)))
+
+# Reservation sees every live endpoint. Dialing additionally requires listener state.
+def Plan_loopFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (meta port listenersOnly : V) : R :=
+  let z := lit 0x0;
+  read64 meta z (fun (base : V) => jscan port listenersOnly base (plus base (lit 0x20000)))
+
+def Plan_loopFind_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jscan : V -> V -> V -> V -> R)
+    (meta port listenersOnly p limit : V) : R :=
+  let z := lit 0x0;
+  let next := plus p (lit 0x100);
+  let miss := lt next limit (jscan port listenersOnly next limit) (ret z);
+  let probe := read64 p (lit 0x10) (fun (bound : V) => eq bound port (ret p) miss);
+  read64 p z (fun (state : V) =>
+    eq state z miss (eq listenersOnly z probe (eq state (lit 0x2) probe miss)))
+
+# Publish the successor (including wrap) even when this candidate is free.
+def Plan_loopPort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (jagain : V -> R)
+    (meta : V) : R :=
+  jagain meta
+
+def Plan_loopPort_again (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (jagain : V -> R)
+    (meta cursor : V) : R :=
+  let z := lit 0x0;
+  read64 cursor (lit 0x8) (fun (port : V) =>
+    let advance := fun (next : V) =>
+      write64 cursor (lit 0x8) next
+        (findPort port z (fun (used : V) => eq used z (ret port) (jagain cursor)));
+    let next := plus port (lit 0x1);
+    lt next (lit 0x10000) (advance next) (advance (lit 0xc000)))
+
+# Both descriptor operations can return errors. Only a valid installed fd gets a socket.
+def Plan_loopInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (freeFd : V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (socket flags : V) : R :=
+  let z := lit 0x0;
+  let last := lit 0xff;
+  freeFd z (fun (slot : V) =>
+    lt last slot (ret slot)
+      (install slot z (bor flags (lit 0x2)) (lit 0xb) (fun (fd : V) =>
+        lt last fd (ret fd)
+          (entry fd (fun (d : V) => write64 d (lit 0x8) socket (ret fd))))))
+
+# Check capacity before allocating or binding. Full backlog and no listener differ.
+def Plan_loopConnect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (jattach : V -> V -> V -> V -> V -> V -> V -> R)
+    (client port nb : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let busy := eq nb z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb)));
+  findPort port one (fun (server : V) =>
+    eq server z (ret (wrap z (lit 0x6f)))
+      (read64 server (lit 0x60) (fun (count : V) =>
+       read64 server (lit 0x68) (fun (capacity : V) =>
+         lt count capacity
+           (newSocket (fun (peer : V) =>
+             let attachPeer := jattach client port nb server count peer;
+             eq peer z (ret (wrap z (lit 0x69)))
+               (read64 client (lit 0x10) (fun (src : V) =>
+                 eq src z
+                   (ephemeral (fun (fresh : V) =>
+                     write64 client (lit 0x10) fresh (attachPeer fresh)))
+                   (attachPeer src))))) busy))))
+
+# Nonblocking progress is reported only after linking both endpoints and publishing readiness.
+def Plan_loopConnect_attach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (jattach : V -> V -> V -> V -> V -> V -> V -> R)
+    (client port nb server count peer src : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ip := lit 0x100007f;
+  let connected := lit 0x3;
+  let finish := eq nb z (ret z) (ret (wrap z (lit 0x73)));
+  let publish := write64 server (lit 0x58) peer
+    (write64 server (lit 0x60) (plus count one)
+      (read64 server (lit 0x20) (fun (generation : V) =>
+        write64 server (lit 0x20) (plus generation one) finish)));
+  let enqueuePeer := read64 server (lit 0x58) (fun (tail : V) =>
+    eq tail z (write64 server (lit 0x50) peer publish) (write64 tail (lit 0x70) peer publish));
+  let initPeer := write64 peer z connected
+    (write64 peer (lit 0x8) client
+    (write64 peer (lit 0x10) port
+    (write64 peer (lit 0x18) src
+    (write64 peer (lit 0x28) one (write64 peer (lit 0x78) ip enqueuePeer)))));
+  write64 client z connected
+    (write64 client (lit 0x8) peer
+    (write64 client (lit 0x18) port
+    (write64 client (lit 0x78) ip
+    (read64 client (lit 0x28) (fun (generation : V) =>
+      write64 client (lit 0x28) (plus generation one) initPeer)))))
+
+# Null accept buffers bypass address validation, unlike name queries.
+def Plan_loopOutput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> R)
+    (meta socket op buf lenp flags nb : V) : R :=
+  let z := lit 0x0;
+  let remoteName := fun (p : V) => read64 p (lit 0x18) (fun (port : V) =>
+    jvalidate socket p buf lenp flags port (lit 0x100007f) z);
+  let localName := read64 socket (lit 0x10) (fun (port : V) =>
+    read64 socket (lit 0x78) (fun (ip : V) => jvalidate socket socket buf lenp flags port ip z));
+  let emptyQueue := eq nb z (ret (lit 0xfffffffffffff000)) (ret (wrap z (lit 0xb)));
+  let acceptPeer := read64 socket (lit 0x50) (fun (p : V) =>
+    eq p z emptyQueue (eq buf z (jinstall socket p buf lenp flags z) (remoteName p)));
+  eq op (lit 0x33) localName (eq op (lit 0x34) (remoteName socket)
+    (eq (band flags (lit 0xfff7f7ff)) z acceptPeer (ret (wrap z (lit 0x16)))))
+
+# Snapshot a readable, writable, nonnegative socklen before installation.
+def Plan_loopOutput_validate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> R)
+    (meta socket p buf lenp flags port ip result : V) : R :=
+  let z := lit 0x0;
+  let fault := ret (wrap z (lit 0xe));
+  let bound := jbounded socket p buf lenp flags port ip result;
+  userOk lenp (lit 0x4) z (fun (rd : V) => eq rd z fault
+    (userOk lenp (lit 0x4) (lit 0x1) (fun (wr : V) => eq wr z fault
+      (read32 lenp z (fun (n : V) =>
+        lt n (lit 0x80000000)
+          (lt (lit 0x10) n (bound (lit 0x10)) (bound n)) (ret (wrap z (lit 0x16))))))))
+
+# Pack port in network order. Even a zero-byte name probe reports the full size.
+def Plan_loopOutput_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> R)
+    (meta socket p buf lenp flags port ip result n : V) : R :=
+  let z := lit 0x0;
+  let tmp := plus meta (lit 0x10);
+  let size := write32 lenp z (lit 0x10) (ret result);
+  let emit := eq n z size (copyBytes buf tmp n (fun (ignored : V) => size));
+  let packed := eq p socket emit (jinstall socket p buf lenp flags n);
+  let pack := write16 tmp z (lit 0x2)
+    (write8 tmp (lit 0x2) (shr port (lit 0x8))
+    (write8 tmp (lit 0x3) port
+    (write32 tmp (lit 0x4) ip (write64 tmp (lit 0x8) z packed))));
+  eq n z pack (userOk buf n (lit 0x1) (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) pack))
+
+# Failed installs preserve the pending queue. Removing its last node clears both ends.
+def Plan_loopOutput_install (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jvalidate : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jbounded : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jinstall : V -> V -> V -> V -> V -> V -> R)
+    (meta socket p buf lenp flags n : V) : R :=
+  let z := lit 0x0;
+  install p flags (fun (fd : V) =>
+    let done := ret fd;
+    let size := write32 lenp z (lit 0x10) done;
+    let tmp := plus meta (lit 0x10);
+    let emit := eq buf z done (eq n z size (copyBytes buf tmp n (fun (ignored : V) => size)));
+    lt (lit 0xff) fd done
+      (read64 p (lit 0x70) (fun (next : V) =>
+        let finish := eq next z (write64 socket (lit 0x58) z emit) emit;
+        write64 p (lit 0x70) z (write64 socket (lit 0x50) next
+          (read64 socket (lit 0x60) (fun (count : V) =>
+            write64 socket (lit 0x60) (sat count (lit 0x1)) finish))))))
+
+# Socket creation accepts only IPv4 streams with default or TCP protocol.
+
+# Roll back the new endpoint if descriptor installation fails.
+def Plan_loopCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (frame : V) : R :=
+  let z := lit 0x0;
+  read64 frame (lit 0x70) (fun (op : V) =>
+  read64 frame (lit 0x48) (fun (arg : V) =>
+  read64 frame (lit 0x50) (fun (kind : V) =>
+  read64 frame (lit 0x58) (fun (third : V) =>
+    let mask := lit 0xffffffff;
+    let first := band arg mask;
+    let protocol := band third mask;
+    let basic := band kind (lit 0xfff7f7ff);
+    let unsupported := ret (wrap z (lit 0x5d));
+    let unknown := ret (wrap z (lit 0x26));
+    let allocate := newSocket (fun (socket : V) =>
+      eq socket z (ret (wrap z (lit 0x69)))
+        (install socket (band kind (lit 0x80800)) (fun (fd : V) =>
+          lt (lit 0xff) fd (write64 socket z z (ret fd)) (ret fd))));
+    let create := eq first (lit 0x2)
+      (eq basic (lit 0x1)
+        (eq protocol z allocate (eq protocol (lit 0x6) allocate unsupported))
+        (lt (lit 0xf) basic (ret (wrap z (lit 0x16))) unsupported))
+      (ret (wrap z (lit 0x61)));
+    let lookup := jlookup frame op first kind third;
+    eq op (lit 0x29) create
+      (eq op (lit 0x2a) lookup (eq op (lit 0x2b) lookup (eq op (lit 0x120) lookup
+        (lt op (lit 0x31) unknown (lt (lit 0x34) op unknown lookup)))))))))
+
+# Descriptor kind gates all socket reads. Listen clamps the unsigned backlog to [1,512].
+def Plan_loopCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (frame op fd arg third : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let connected := ret (wrap z (lit 0x6a));
+  entry fd (fun (d : V) => eq d z (ret (wrap z (lit 0x9)))
+    (read64 d (lit 0x18) (fun (kind : V) =>
+      eq kind (lit 0x9) (jlocalPair op arg third)
+        (eq kind (lit 0xb)
+          (read64 d (lit 0x8) (fun (socket : V) =>
+           read64 socket z (fun (state : V) =>
+           read64 d (lit 0x10) (fun (mode : V) =>
+             let nb := band mode (lit 0x800);
+             let report := fun (flags : V) =>
+               output socket op arg third flags nb (fun (result : V) => ret result);
+             let acceptPeer := fun (flags : V) => eq state (lit 0x2) (report flags) invalid;
+             let withFlags := read64 frame (lit 0x28) (fun (flags : V) =>
+               acceptPeer (band flags (lit 0xffffffff)));
+             let peer := eq state (lit 0x3) (report z) (ret (wrap z (lit 0x6b)));
+             let activate := fun (n : V) =>
+               write64 socket (lit 0x68) n (write64 socket z (lit 0x2) (ret z));
+             let minimum := fun (n : V) => eq n z (activate (lit 0x1)) (activate n);
+             let backlog := band arg (lit 0xffffffff);
+             let listen := lt (lit 0x200) backlog (minimum (lit 0x200)) (minimum backlog);
+             let autoBind := ephemeral (fun (port : V) => write64 socket (lit 0x10) port listen);
+             let parse := jinput socket op arg third nb;
+             let dial := eq state (lit 0x3) connected (eq state (lit 0x1) parse connected);
+             let configure := read64 socket (lit 0x10) (fun (port : V) =>
+               eq op (lit 0x32) (eq state (lit 0x3) invalid (eq port z autoBind listen))
+                 (eq op (lit 0x2a) dial (eq state (lit 0x1) (eq port z parse invalid) invalid)));
+             eq op (lit 0x33) (report z) (eq op (lit 0x34) peer
+               (eq op (lit 0x120) withFlags (eq op (lit 0x2b) (acceptPeer z) configure)))))))
+          (ret (wrap z (lit 0x58)))))))
+
+# A wildcard address is legal for bind, never for dial. Explicit ports require a vacancy.
+def Plan_loopCall_input (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (socket op addrPtr length nb : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let n := band length (lit 0xffffffff);
+  let loopback := lit 0x100007f;
+  let decode := read8 addrPtr (lit 0x2) (fun (hi : V) =>
+    read8 addrPtr (lit 0x3) (fun (lo : V) =>
+    read32 addrPtr (lit 0x4) (fun (ip : V) =>
+      let port := plus (shl hi (lit 0x8)) lo;
+      let bindPort := fun (chosen : V) =>
+        write64 socket (lit 0x10) chosen (write64 socket (lit 0x78) ip (ret z));
+      let reserve := eq port z (ephemeral (fun (fresh : V) => bindPort fresh))
+        (findPort port z (fun (used : V) => eq used z (bindPort port) (ret (wrap z (lit 0x62)))));
+      let dial := eq ip loopback (connect socket port nb (fun (result : V) => ret result))
+        (ret (wrap z (lit 0x65)));
+      eq op (lit 0x2a) dial (eq ip z reserve (eq ip loopback reserve (ret (wrap z (lit 0x63))))))));
+  let family := read16 addrPtr z (fun (af : V) => eq af (lit 0x2) decode (ret (wrap z (lit 0x61))));
+  lt n (lit 0x10) invalid (lt (lit 0x80) n invalid
+    (userOk addrPtr n z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) family)))
+
+# Unnamed socketpairs expose just the two family bytes. A size probe never touches buf.
+def Plan_loopCall_localPair (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (entry : V -> (V -> R) -> R)
+    (connect : V -> V -> V -> (V -> R) -> R)
+    (findPort : V -> V -> (V -> R) -> R)
+    (install : V -> V -> (V -> R) -> R)
+    (newSocket : (V -> R) -> R)
+    (output : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ephemeral : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (jlookup : V -> V -> V -> V -> V -> R)
+    (jinput : V -> V -> V -> V -> V -> R)
+    (jlocalPair : V -> V -> V -> R)
+    (op buf lenp : V) : R :=
+  let z := lit 0x0;
+  let fault := ret (wrap z (lit 0xe));
+  let size := write32 lenp z (lit 0x2) (ret z);
+  let one := lit 0x1;
+  let bounded := fun (n : V) => userOk buf n one (fun (ok : V) =>
+    eq ok z fault (write8 buf z one (eq n one size (write8 buf one z size))));
+  let snapshot := read32 lenp z (fun (n : V) =>
+    lt (lit 0x7fffffff) n (ret (wrap z (lit 0x16)))
+      (eq n z size (lt (lit 0x2) n (bounded (lit 0x2)) (bounded n))));
+  let unnamed := userOk lenp (lit 0x4) z (fun (rd : V) => eq rd z fault
+    (userOk lenp (lit 0x4) one (fun (wr : V) => eq wr z fault snapshot)));
+  eq op (lit 0x33) unnamed (eq op (lit 0x34) unnamed (ret (wrap z (lit 0x58))))
