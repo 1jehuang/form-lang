@@ -755,6 +755,18 @@ inductive Trail : Count -> Prop where
     native(family + script.replace('=> ih', '=> base'), '--proof-frame',
            error='follow failed type checking')
 
+    projections = family + 'theorem M_field (a : Count) (p : M a) : M a := p\n'
+    dotted = script.replace('=> ih', '=> ih.field')
+    explicit = term.replace('=> ih', '=> (M_field a ih)')
+    assert native(projections + dotted, '--proof-frame') == native(
+        projections + explicit, '--proof-frame')
+    native(projections + dotted.replace('ih.field', 'ih.missing'), '--proof-frame',
+           error='unknown term name')
+    for old, new in [('ih.field', 'ih.'), ('ih.field', 'ih.field.more'),
+                     ('ih.field', 'a.field'), ('step a ih', 'step M_field ih'),
+                     ('ih.field', '(fun (ih : M a) => ih.field) ih')]:
+        native(projections + dotted.replace(old, new), '--proof-frame', error=script_error)
+
     # Compare both sources of width metadata against the same untyped offset.
     (tmp/'Widths.form').write_text('layout Cell where a : 1; b : 2; c : 4; d : 8\n')
     def touch(offset, load, store):
@@ -812,6 +824,18 @@ inductive Trail : Count -> Prop where
     for keys in ('3; 2', '0; 0', '1;', '01', '64', '2; 3x', ';', '1;;2',
                  ';'.join(map(str, range(17)))):
         native(f'policy Modes where {keys}\n' + access, '--assembly',
+               error='invalid or excessive native byte layout')
+    chain = ('policy PageAllowed where 0; 3; 63\n'
+             'policy FillRead within PageAllowed where 3; 63\n'
+             'policy ReadOnly within FillRead where 63\n'
+             'theorem allowed : PageAllowed 63 := FillRead_within 63 '
+             '(ReadOnly_within 63 ReadOnly_63)\n')
+    native(chain, '--proof-frame')
+    native(chain.replace('3; 63', '3; 62', 1), '--proof-frame', error='unknown term name')
+    native(chain.replace('FillRead_within 63', 'FillRead_within 3'), '--proof-frame',
+           error='allowed failed type checking')
+    for parent in ('PageAllowed extra', 'FillRead', 'P' * 55):
+        native(f'policy FillRead within {parent} where 3\n', '--proof-frame',
                error='invalid or excessive native byte layout')
     proc = ('system\nproc callMode n\nlocal policy layout\npolicy = call Modes n\n'
             'layout\t= policy\nreturn layout\nend\n')
