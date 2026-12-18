@@ -867,11 +867,51 @@ def migrated(work):
           '9 malformed inputs and 3 false equations rejected')
 
 
+def architecture_witnesses():
+    authority = form_source.declarations(native.sibling(LIBRARY/'Authority.form', native.MAX_TEXT))
+    expected = [f'{i} '.encode() + line for i, line in enumerate(authority, 850)]
+    rows = (native.ROOT/'bootstrap/host.txt').read_bytes().splitlines()
+    if len(expected) != 9 or [row for row in rows if re.match(rb'85[0-8] ', row)] != expected:
+        raise ValueError('embedded architecture prelude differs from Authority.form')
+
+    # Native checking validates profile syntax, signatures and closure pins.
+    # Independently account for every local witness, never a trusted entry.
+    profile = (SYSTEM/'Architecture.form').read_bytes().decode('ascii').splitlines()
+    if not profile or profile[0] != 'architecture 1':
+        raise ValueError('missing kernel architecture header')
+    witnesses = {}
+    module = None
+    prefixes = {'proc': 'ArchProc_', 'law': 'ArchLaw_'}
+    for line in profile[1:]:
+        kind, name, *_ = line.split(' ')
+        if kind == 'module' and name not in witnesses:
+            module = name
+            witnesses[module] = Counter()
+        elif module and kind in prefixes:
+            witnesses[module][prefixes[kind] + name] += 1
+        elif not module or kind != 'trust':
+            raise ValueError(f'unexpected architecture record: {line!r}')
+    if not witnesses or not all(witnesses.values()):
+        raise ValueError('empty kernel architecture or witness inventory')
+    return witnesses
+
+
 def hosted(work, modules):
     # Include every proof-bearing kernel root and its actual imports. Do not
     # silently omit new layout and policy consumers as the kernel evolves.
     terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy|dispatch|(?:mask|word)(?![ \t]+=))[ \t]+')
-    kernel = [p for p in sorted(SYSTEM.glob('*.form')) if terms.search(native.sibling(p, native.MAX_TEXT))]
+    witnesses = architecture_witnesses()
+    kernel, marked = [], set()
+    for path in sorted(SYSTEM.glob('*.form')):
+        source = native.sibling(path, native.MAX_TEXT)
+        if re.search(rb'(?m)^system implements ', source):
+            if b'system implements Architecture' not in source.splitlines():
+                raise ValueError(f'{path}: unexpected architecture')
+            marked.add(path.stem)
+        if path.stem in marked or terms.search(source):
+            kernel.append(path)
+    if marked != witnesses.keys():
+        raise ValueError(f'kernel architecture inventory mismatch: {sorted(marked ^ witnesses.keys())}')
     if not {'Frame', 'Charges', 'Pages', 'Pte', 'PageMasks', 'WordProbe', 'Words', 'WordLaw',
             'Leaves', 'LeafGuard', 'LeafProbe', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
         raise ValueError('missing system proof roots')
@@ -885,6 +925,17 @@ def hosted(work, modules):
         raise AssertionError('hosted Equality differs from bare oracle')
     distinct = {}
     for path, (data, verdict, names) in zip(roots, results):
+        if path.parent == SYSTEM:
+            commits = (op for op, _ in struct.iter_unpack('<2Q', data[8:]) if op in (7, 8))
+            actual = Counter()
+            for name, op in zip(names, commits, strict=True):
+                if name.startswith(('ArchProc_', 'ArchLaw_')):
+                    if op != 8:
+                        raise ValueError(f'{path}: {name} is not a theorem')
+                    actual[name] += 1
+            expected = witnesses.get(path.stem, Counter())
+            if actual != expected:
+                raise ValueError(f'{path}: missing {expected - actual}, extra {actual - expected}')
         distinct.setdefault(data, (data, verdict, [f'{path.stem}.{n}' for n in names]))
     cases = list(distinct.values())
     check(work, cases, 0)
