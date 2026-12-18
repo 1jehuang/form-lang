@@ -776,7 +776,7 @@ class FormApplications(unittest.TestCase):
         self.cwd = Path(tmp.name)
         self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
-    def test_pages_requires_publish_result(self):
+    def _valid_pages_frame(self):
         for source in Path(__file__).resolve().parent.glob('*.form'):
             shutil.copyfile(source, self.cwd / source.name)
         frame = self.cwd / 'frame'
@@ -789,21 +789,11 @@ class FormApplications(unittest.TestCase):
         self.assertEqual(valid.returncode, 0, valid.stderr)
         good = frame.read_bytes()
         self.assertTrue(good)
+        return check, frame, good
 
-        results = self.cwd / 'LeafResults.form'
-        theorem = (b'theorem Result_pgPublish (phys perms prior : W64) : '
-                   b'WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl')
-        raw = results.read_bytes()
-        self.assertEqual(raw.count(theorem), 1)
-        # The original proof is by rfl: actual and spec coincide definitionally.
-        # Make the spec disagree so reflexive evidence cannot satisfy ArchResult.
-        spec = (b'def Spec_pgPublish (phys perms prior : W64) : W64 :=\n'
-                b'  wOr (wAnd 0x0010000000000000 prior) (Spec_pgEntry phys perms)')
-        self.assertEqual(raw.count(spec), 1)
-        raw = raw.replace(spec, spec.replace(b'0x0010000000000000', b'0x0000000000000000'))
-        results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
-
-        # Re-pin only the snapshot so the generated result obligation decides admission.
+    def _assert_pages_rejected(self, baseline, declaration):
+        check, frame, good = baseline
+        # Re-pin only the snapshot so the generated obligation decides admission.
         stale = check()
         self.assertEqual(stale.returncode, 1)
         digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
@@ -817,8 +807,45 @@ class FormApplications(unittest.TestCase):
         profile.write_bytes(updated)
         rejected = check()
         self.assertEqual(rejected.returncode, 1, rejected.stderr)
-        self.assertEqual(rejected.stderr, b'declaration ArchResult_pgPublish failed type checking\n')
+        self.assertEqual(rejected.stderr, b'declaration ' + declaration + b' failed type checking\n')
         self.assertEqual(frame.read_bytes(), good)
+
+    def test_pages_requires_publish_result(self):
+        baseline = self._valid_pages_frame()
+        results = self.cwd / 'LeafResults.form'
+        theorem = (b'theorem Result_pgPublish (phys perms prior : W64) : '
+                   b'WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl')
+        raw = results.read_bytes()
+        self.assertEqual(raw.count(theorem), 1)
+        # The original proof is by rfl: actual and spec coincide definitionally.
+        # Make the spec disagree so reflexive evidence cannot satisfy ArchResult.
+        spec = (b'def Spec_pgPublish (phys perms prior : W64) : W64 :=\n'
+                b'  wOr (wAnd 0x0010000000000000 prior) (Spec_pgEntry phys perms)')
+        self.assertEqual(raw.count(spec), 1)
+        raw = raw.replace(spec, spec.replace(b'0x0010000000000000', b'0x0000000000000000'))
+        results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
+        self._assert_pages_rejected(baseline, b'ArchResult_pgPublish')
+
+    def test_pages_requires_flow(self):
+        baseline = self._valid_pages_frame()
+        pages = self.cwd / 'Pages.form'
+        original = pages.read_bytes()
+        cases = [
+            (b'pgFill', b'store64 slot bits', b'store64 slot phys'),
+            (b'pgFill', b'store64 slot bits\ncall kInvalidate va',
+             b'call kInvalidate va\nstore64 slot bits'),
+            (b'pgFill', b'if ok == 0 goto bad', b'if ok != 0 goto bad'),
+            (b'pgTake', b'store64 head link', b'store64 head frame'),
+            (b'pgLimit', b'if count > room goto bad', b'if count >= room goto bad'),
+        ]
+        for proc, old, new in cases:
+            with self.subTest(proc=proc, replacement=new):
+                start = original.index(b'\nproc ' + proc)
+                end = original.index(b'\nend\n', start)
+                body = original[start:end]
+                self.assertEqual(body.count(old), 1)
+                pages.write_bytes(original[:start] + body.replace(old, new) + original[end:])
+                self._assert_pages_rejected(baseline, b'ArchFlow_' + proc)
 
     def test_host_builder_requires_architecture(self):
         marker = b'system implements Architecture\n'
