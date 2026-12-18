@@ -1,0 +1,146 @@
+import Words
+
+# flow argString Plan_argString
+# flow execVector Plan_execVector
+# cut execVector nextSlot Plan_execVector_nextSlot src slots arena limit requireArg count text
+# cut execVector finish Plan_execVector_finish slots arena limit requireArg count text
+# flow execArgs Plan_execArgs argInfo argArena
+# cut execArgs ready Plan_execArgs_ready userPath userArgv userEnv info arena
+
+# Only a failed nonempty attempt needs the full-span readability probe.
+def Plan_argString (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (canRead copyText : V -> V -> V -> (V -> R) -> R)
+    (src dst capacity overflowCode : V) : R :=
+  let z := lit 0x0;
+  let exhausted := ret (wrap z overflowCode);
+  eq capacity z exhausted
+    (copyText src dst capacity (fun (size : V) =>
+      eq size z
+        (canRead src capacity z (fun (ok : V) =>
+          eq ok (lit 0x1) exhausted (ret (wrap z (lit 0xe)))))
+        (ret size)))
+
+# Even an absent vector takes its cursor from the shared arena.
+def Plan_execVector (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyString : V -> V -> V -> V -> (V -> R) -> R)
+    (canRead : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (finishVector : V -> V -> V -> V -> V -> V -> R)
+    (src slots arena limit required : V) : R :=
+  let z := lit 0x0;
+  read64 arena z (fun (cursor : V) =>
+    eq src z (finishVector slots arena limit required z cursor)
+      (scan src slots arena limit required z cursor))
+
+# Probe the terminator even at the count limit. Publish a pointer only after its string fits.
+def Plan_execVector_nextSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyString : V -> V -> V -> V -> (V -> R) -> R)
+    (canRead : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (finishVector : V -> V -> V -> V -> V -> V -> R)
+    (src slots arena limit required count cursor : V) : R :=
+  let z := lit 0x0;
+  let stride := lit 0x8;
+  let room := sat limit cursor;
+  let advance := fun (size : V) =>
+    write64 slots z cursor
+      (scan (plus src stride) (plus slots stride) arena limit required
+        (plus count (lit 0x1)) (plus cursor size));
+  canRead src stride z (fun (ok : V) =>
+    eq ok (lit 0x1)
+      (read64 src z (fun (item : V) =>
+        eq item z (finishVector slots arena limit required count cursor)
+          (lt count (lit 0x400)
+            (copyString item cursor room (lit 0x7) (fun (size : V) =>
+              lt room size (ret size) (advance size)))
+            (ret (wrap z (lit 0x7))))))
+      (ret (wrap z (lit 0xe))))
+
+# Synthesize an empty argv[0] only for a required empty vector with a spare byte.
+def Plan_execVector_finish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyString : V -> V -> V -> V -> (V -> R) -> R)
+    (canRead : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (finishVector : V -> V -> V -> V -> V -> V -> R)
+    (slots arena limit required count cursor : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let publish := fun (tail endPtr total : V) =>
+    write64 tail z z (write64 arena z endPtr (ret total));
+  let ordinary := publish slots cursor count;
+  let padded := write8 cursor z z (write64 slots z cursor
+    (publish (plus slots (lit 0x8)) (plus cursor one) one));
+  eq required z ordinary
+    (eq count z (lt cursor limit padded (ret (wrap z (lit 0x7)))) ordinary)
+
+# Invalidate the result before reuse. Cache only a successful allocation.
+def Plan_execArgs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyString : V -> V -> V -> V -> (V -> R) -> R)
+    (copyVector : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> R) (recordBase cache : V)
+    (path argv env : V) : R :=
+  let z := lit 0x0;
+  let startCopy := prepare path argv env recordBase;
+  clear recordBase (lit 0x28) (fun (ignored : V) =>
+    read64 cache z (fun (old : V) =>
+      eq old z
+        (allocate (lit 0x25018) (fun (fresh : V) =>
+          eq fresh z (ret (wrap z (lit 0xc))) (write64 cache z fresh (startCopy fresh))))
+        (startCopy old)))
+
+# Both vectors share one string budget. Commit all five fields only after both succeed.
+def Plan_execArgs_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyString : V -> V -> V -> V -> (V -> R) -> R)
+    (copyVector : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> (V -> R) -> R) (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> R) (recordBase cache : V)
+    (source arguments environment info arena : V) : R :=
+  let z := lit 0x0;
+  let pathSize := lit 0x1000;
+  let vectorSize := lit 0x2008;
+  let maxCount := lit 0x400;
+  let path := plus arena (lit 0x8);
+  let argv := plus path pathSize;
+  let env := plus argv vectorSize;
+  let cursor := plus env vectorSize;
+  let limit := plus cursor (lit 0x20000);
+  let missing := ret (wrap z (lit 0x2));
+  let publish := fun (argc envc : V) =>
+    write64 info z path (write64 info (lit 0x8) argv
+      (write64 info (lit 0x10) argc (write64 info (lit 0x18) env
+        (write64 info (lit 0x20) envc (ret z)))));
+  let vectors := copyVector arguments argv arena limit (lit 0x1) (fun (argc : V) =>
+    lt maxCount argc (ret argc)
+      (copyVector environment env arena limit z (fun (envc : V) =>
+        lt maxCount envc (ret envc) (publish argc envc))));
+  let canonicalize := resolve (wrap z (lit 0x64)) source z (fun (canonical : V) =>
+    eq canonical z missing (copyBytes path canonical pathSize (fun (ignored : V) => vectors)));
+  write64 arena z cursor (copyString source path pathSize (lit 0x24) (fun (size : V) =>
+    lt pathSize size (ret size) (eq size (lit 0x1) missing canonicalize)))
