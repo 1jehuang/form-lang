@@ -580,11 +580,11 @@ def firstUse (C : Type) (f : forall (T : Type), T -> C) (x : C) : C := first f x
                    wrap + 'def escape (A : Type) (f : forall (a : A), forall (P : A -> Type), P a) (x : A) : A := wrap f x'):
         native(escape, '--proof-frame', error='invalid term syntax')
 
-    uid = 'def uid {A : Sort{u}} (x : A) : A := x\n'
-    (tmp/'Implicit.form').write_text(uid)
+    implicit_uid = 'def uid {A : Sort{u}} (x : A) : A := x\n'
+    (tmp/'Implicit.form').write_text(implicit_uid)
     over = 'def over (A : Type) (x : A) : A := @uid.{1} A x\n'
     assert native('import Implicit\n' + over, '--proof-frame') == native(
-        uid + over.replace('@uid.{1} A x', 'uid.{1} x'), '--proof-frame')
+        implicit_uid + over.replace('@uid.{1} A x', 'uid.{1} x'), '--proof-frame')
 
     port = """universe u
 def uid {A : Sort u} (x : A) : A := x
@@ -595,14 +595,14 @@ theorem again (Q : Prop) (e : Q) : Q := keep _ e
 def fst {A B : Type} (x : A) (y : B) : A := x
 def both (A B : Type) (x : A) (y : B) : A := fst x y
 """
-    translated = native(port, '--port').decode()
-    assert translated.strip() == """def uid { A : Sort{u} } ( x : A ) : A := x
+    implicit_translation = native(port, '--port').decode()
+    assert implicit_translation.strip() == """def uid { A : Sort{u} } ( x : A ) : A := x
 def use ( A : Type ) ( x : A ) : A := uid.{1} x
 def over ( A : Type ) ( x : A ) : A := @uid.{1} A x
 theorem keep ( P : Prop ) ( h : P ) : P := h
 theorem again ( Q : Prop ) ( e : Q ) : Q := keep _ e
 def fst { A B : Type } ( x : A ) ( y : B ) : A := x
-def both ( A B : Type ) ( x : A ) ( y : B ) : A := fst x y""", translated
+def both ( A B : Type ) ( x : A ) ( y : B ) : A := fst x y""", implicit_translation
     native(port.replace('@uid.{1}', '@uid.{0}'), '--port', error='over failed type checking')
     native(port.replace('keep _ e', 'keep _'), '--port', error='invalid term syntax')
     native(port.replace('{A : Sort u}', '{A : Sort u)'), '--port', error='explicit Lean declarations')
