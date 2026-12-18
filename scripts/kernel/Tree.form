@@ -1,0 +1,286 @@
+system
+# Linux AMD64. Like Bind, requires stable host paths through packing:
+# bindFile retains names, not descriptors. Failure aborts the whole launch.
+# State: persistent file count, nodes including roots, directory entries.
+space treeState 24
+space treeFiles 67108864
+space treeOrder 65536
+space treeFrames 393216
+space treeStat 144
+
+proc treeRoot path
+local p c n x
+p = path
+n = 0
+scan:
+x = p - path
+if x >= 4096 goto bad
+c = load8 p
+if c == 0 goto done
+if c == 47 goto slash
+n = n + 1
+if n > 255 goto bad
+goto next
+slash:
+n = 0
+next:
+p = p + 1
+goto scan
+done:
+x = call validPath path
+return x
+bad:
+return 0
+end
+
+# Return the terminator so a join can check capacity before appending.
+proc treeCopy dst src
+local c
+loop:
+c = load8 src
+store8 dst c
+if c == 0 goto done
+dst = dst + 1
+src = src + 1
+goto loop
+done:
+return dst
+end
+
+proc treeJoin dst base name len
+local p n
+p = call treeCopy dst base
+n = p - dst
+n = n + len
+if n >= 4095 goto bad
+store8 p 47
+p = p + 1
+call treeCopy p name
+return 1
+bad:
+return 0
+end
+
+proc treeSave g h
+local s i offset p q
+s = addr treeState
+i = load64 s
+if i >= 8192 goto bad
+offset = i * 8192
+p = addr treeFiles
+p = p + offset
+call treeCopy p g
+q = p + 4096
+call treeCopy q h
+offset = i * 8
+q = addr treeOrder
+q = q + offset
+store64 q p
+i = i + 1
+store64 s i
+return 1
+bad:
+return 0
+end
+
+# Each active directory owns a getdents64 page and two child path buffers.
+# Open the root with AT_FDCWD and descendants relative to their parent.
+proc treeWalk parent leaf g h depth
+local fd buf guest host s n pos endp rec size hi name len p c info mode x result
+if depth >= 32 goto bad
+s = addr treeState
+n = load64 s 8
+if n >= 16384 goto bad
+n = n + 1
+store64 s n 8
+buf = addr treeFrames
+x = depth * 12288
+buf = buf + x
+guest = buf + 4096
+host = guest + 4096
+depth = depth + 1
+# openat O_DIRECTORY | O_NOFOLLOW
+fd = call runSys parent leaf 196608 0 257
+if fd > 2147483647 goto bad
+result = 0
+read:
+n = call runSys fd buf 4096 0 217
+if n > 4096 goto close
+if n == 0 goto done
+pos = buf
+endp = buf + n
+entry:
+if pos == endp goto read
+n = load64 s 16
+if n >= 49152 goto close
+n = n + 1
+store64 s n 16
+rec = pos
+x = endp - rec
+if x < 20 goto close
+size = load8 rec 16
+hi = load8 rec 17
+hi = hi * 256
+size = size + hi
+if size < 20 goto close
+if size > x goto close
+pos = rec + size
+name = rec + 19
+p = name
+scan:
+if p >= pos goto close
+c = load8 p
+if c == 0 goto check
+if c == 47 goto close
+p = p + 1
+goto scan
+check:
+len = p - name
+if len == 0 goto close
+if len > 255 goto close
+c = load8 name
+if c != 46 goto child
+if len == 1 goto entry
+if len != 2 goto close
+c = load8 name 1
+if c == 46 goto entry
+goto close
+child:
+x = call treeJoin guest g name len
+if x == 0 goto close
+x = call treeJoin host h name len
+if x == 0 goto close
+# newfstatat AT_SYMLINK_NOFOLLOW. Never trust d_type.
+info = addr treeStat
+x = call runSys fd name info 256 262
+if x != 0 goto close
+mode = load32 info 24
+mode = mode & 61440
+if mode == 16384 goto descend
+if mode != 32768 goto close
+n = load64 s 8
+if n >= 16384 goto close
+n = n + 1
+store64 s n 8
+x = call treeSave guest host
+if x == 0 goto close
+goto entry
+descend:
+x = call treeWalk fd name guest host depth
+if x == 0 goto close
+goto entry
+done:
+result = 1
+close:
+x = call runSys fd 0 0 0 3
+if x != 0 goto bad
+return result
+bad:
+return 0
+end
+
+# Max heap over full guest names, not components (a- sorts before a/b).
+proc treeLess a b
+local x y
+loop:
+x = load8 a
+y = load8 b
+if x < y goto yes
+if x != y goto no
+if x == 0 goto no
+a = a + 1
+b = b + 1
+goto loop
+yes:
+return 1
+no:
+return 0
+end
+
+# Heap indices and length in bytes.
+proc treeSift base i size
+local slot v child p a b x
+slot = base + i
+v = load64 slot
+loop:
+child = i * 2
+child = child + 8
+if child >= size goto done
+p = base + child
+a = load64 p
+x = child + 8
+if x >= size goto compare
+b = load64 p 8
+x = call treeLess a b
+if x == 0 goto compare
+child = child + 8
+p = p + 8
+a = b
+compare:
+x = call treeLess v a
+if x == 0 goto done
+store64 slot a
+slot = p
+i = child
+goto loop
+done:
+store64 slot v
+return 1
+end
+
+proc treeBind guest host exe
+local s first base size i x p g h result cwd
+x = call treeRoot guest
+if x == 0 goto bad
+x = call treeRoot host
+if x == 0 goto bad
+s = addr treeState
+first = load64 s
+cwd = 0xffffffffffffff9c
+x = call treeWalk cwd host guest host 0
+if x == 0 goto bad
+size = load64 s
+size = size - first
+if size == 0 goto bad
+base = addr treeOrder
+i = first * 8
+base = base + i
+i = size / 2
+i = i * 8
+size = size * 8
+build:
+if i == 0 goto sort
+i = i - 8
+call treeSift base i size
+goto build
+sort:
+i = size
+pop:
+if i == 8 goto emit
+i = i - 8
+p = base + i
+g = load64 base
+h = load64 p
+store64 p g
+store64 base h
+call treeSift base 0 i
+goto pop
+emit:
+result = 1
+i = 0
+loop:
+p = base + i
+g = load64 p
+h = g + 4096
+x = call bindFile g h 0
+if x == 0 goto bad
+x = call sameName g exe
+if x == 0 goto next
+result = 2
+next:
+i = i + 8
+if i < size goto loop
+return result
+bad:
+return 0
+end
