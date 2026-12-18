@@ -26,11 +26,13 @@ COMPILER = native.ROOT/'bootstrap/native.elf'
 LIBRARY = native.ROOT/'FormLang'
 FORM = native.ROOT/'form'
 SYSTEM = native.ROOT/'scripts/kernel'
+XPS = native.ROOT/'scripts/xps'
 PORT_ROOTS = {'XpsTiming': 'FormLang.Hardware.TimingBoundary',
               'ResidentAgenda': 'FormLang.Architecture.ServiceResidentAdvanceAgenda'}
 HOSTED = {'Authority', 'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
-          'KernelReady', 'KernelReset', 'KernelThreads', 'XpsCard', 'XpsImage',
-          'XpsInterval', 'XpsPage', 'XpsRadix', 'XpsSelector', *PORT_ROOTS}
+          'KernelReady', 'KernelReset', 'KernelThreads', 'XpsCard', 'XpsDelete', 'XpsEvidence',
+          'XpsImage', 'XpsInterval', 'XpsPage', 'XpsRadix', 'XpsSelector', 'XpsSnapshot',
+          'XpsSummary', 'XpsTable', 'XpsWindow', *PORT_ROOTS}
 
 
 @dataclass
@@ -868,7 +870,7 @@ def migrated(work):
           '9 malformed inputs and 3 false equations rejected')
 
 
-def architecture_witnesses():
+def architecture_witnesses(model):
     authority = form_source.declarations(native.sibling(LIBRARY/'Authority.form', native.MAX_TEXT))
     expected = [f'{i} '.encode() + line for i, line in enumerate(authority, 850)]
     rows = (native.ROOT/'bootstrap/host.txt').read_bytes().splitlines()
@@ -877,7 +879,7 @@ def architecture_witnesses():
 
     # Native checking validates profile syntax, signatures and closure pins.
     # Independently account for every local witness, never a trusted entry.
-    profile = (SYSTEM/'Architecture.form').read_bytes().decode('ascii').splitlines()
+    profile = model.read_bytes().decode('ascii').splitlines()
     if not profile or profile[0] != 'architecture 1':
         raise ValueError('missing kernel architecture header')
     witnesses = {}
@@ -903,18 +905,29 @@ def hosted(work, modules):
     # Include every proof-bearing kernel root and its actual imports. Do not
     # silently omit new layout and policy consumers as the kernel evolves.
     terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy|dispatch|(?:mask|word)(?![ \t]+=))[ \t]+')
-    witnesses = architecture_witnesses()
+    # Key by full path: the Linux application and firmware roots both
+    # contain a Probe.form, and their architecture obligations differ.
+    models = (SYSTEM/'Architecture.form', SYSTEM/'XpsHardware.form', XPS/'XpsFirmware.form')
+    witnesses, owners = {}, {}
+    for model in models:
+        for name, expected in architecture_witnesses(model).items():
+            root = model.parent/f'{name}.form'
+            if root in owners:
+                raise ValueError(f'{root}: multiple architecture profiles')
+            witnesses[root], owners[root] = expected, model.stem
     kernel, marked = [], set()
-    for path in sorted(SYSTEM.glob('*.form')):
+    for path in sorted([*SYSTEM.glob('*.form'), *XPS.glob('*.form')]):
+        if path == XPS/'Lanes.form':  # Affine only, exercised by the VPADDQ gate.
+            continue
         source = native.sibling(path, native.MAX_TEXT)
         if re.search(rb'(?m)^system implements ', source):
-            if b'system implements Architecture' not in source.splitlines():
+            if path not in owners or f'system implements {owners[path]}'.encode() not in source.splitlines():
                 raise ValueError(f'{path}: unexpected architecture')
-            marked.add(path.stem)
-        if path.stem in marked or terms.search(source):
+            marked.add(path)
+        if path in marked or terms.search(source):
             kernel.append(path)
     if marked != witnesses.keys():
-        raise ValueError(f'kernel architecture inventory mismatch: {sorted(marked ^ witnesses.keys())}')
+        raise ValueError(f'architecture inventory mismatch: {sorted(marked ^ witnesses.keys())}')
     if not {'Frame', 'Charges', 'Pages', 'Pte', 'PageMasks', 'WordProbe', 'Words', 'WordLaw',
             'Leaves', 'LeafGuard', 'LeafResults', 'LeafProbe', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
         raise ValueError('missing system proof roots')
@@ -928,7 +941,7 @@ def hosted(work, modules):
         raise AssertionError('hosted Equality differs from bare oracle')
     distinct = {}
     for path, (data, verdict, names) in zip(roots, results):
-        if path.parent == SYSTEM:
+        if path.parent in (SYSTEM, XPS):
             commits = (op for op, _ in struct.iter_unpack('<2Q', data[8:]) if op in (7, 8))
             actual = Counter()
             for name, op in zip(names, commits, strict=True):
@@ -936,7 +949,7 @@ def hosted(work, modules):
                     if op != 8:
                         raise ValueError(f'{path}: {name} is not a theorem')
                     actual[name] += 1
-            expected = witnesses.get(path.stem, Counter())
+            expected = witnesses.get(path, Counter())
             if actual != expected:
                 raise ValueError(f'{path}: missing {expected - actual}, extra {actual - expected}')
         distinct.setdefault(data, (data, verdict, [f'{path.stem}.{n}' for n in names]))

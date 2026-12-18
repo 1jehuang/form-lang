@@ -21,6 +21,7 @@ from native import BANNER, HERE, require
 
 ROOT = HERE.parents[1]
 FORM = ROOT / 'form'
+FIRMWARE = '0f92d7d0f624f4ba2be5a1f31e476b478a7bbb8bab506200208b8348ef4c0afa Probe Map'
 OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 
 
@@ -103,7 +104,7 @@ def build(d):
         ROOT / 'FormLang/XpsPage.form', 'page.o')
     require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
     for stem in ('Probe', 'Map'):
-        run(d, FORM, '--assembly', HERE / (stem + '.form'), stem + '.s')
+        run(d, FORM, '--assembly', '--architecture', FIRMWARE, HERE / (stem + '.form'), stem + '.s')
         for target, extension in [('x86_64-pc-win32', '.obj'), ('x86_64-linux-gnu', '.o')]:
             run(d, 'clang', '-target', target, '-c', stem + '.s', '-o', stem + extension)
     run(d, 'objcopy', '-O', 'pe-x86-64', '-j', '.text', 'page.o', 'Page.obj')
@@ -225,7 +226,7 @@ def check(d, portable):
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
     image, text, spans = build(d)
     media(d, image)
-    evidence = dict(efi_sha256=digest(image), text_sha256=digest(text),
+    evidence = dict(architecture=FIRMWARE, efi_sha256=digest(image), text_sha256=digest(text),
                     text_bytes=len(text), lean_span_bytes=spans, ovmf_sha256=firmware_hash,
                     form_sha256=form_hash, physical_boot=False, snapshot_controls=snapshot.controls())
     if portable:

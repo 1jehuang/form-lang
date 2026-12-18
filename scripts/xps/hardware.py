@@ -18,6 +18,7 @@ KERNEL = HERE.parent / 'kernel'
 FORM = ROOT / 'form'
 CPU = Path('/sys/devices/system/cpu')
 CPUS = set(range(16))
+HARDWARE = '69bfaee9f39e9ef6e64046e603e6639fc1ceea88462f932d18ab5bb57f2a57b6 XpsQuery XpsWalk'
 
 
 def run(d, *cmd):
@@ -28,7 +29,7 @@ def run(d, *cmd):
 
 
 def shared(d, stem):
-    run(d, FORM, '--assembly', KERNEL / (stem + '.form'), stem + '.s')
+    run(d, FORM, '--assembly', '--architecture', HARDWARE, KERNEL / (stem + '.form'), stem + '.s')
     run(d, 'cc', '-shared', '-nostdlib', '-Wl,-z,defs,-Bsymbolic,-z,noexecstack',
         '-o', stem + '.so', stem + '.s')
     return c.CDLL(str(d / (stem + '.so')))
@@ -262,7 +263,7 @@ def translation_check(d):
 
 
 def check(d):
-    return dict(cpu=cpu_check(d), paging=translation_check(d))
+    return dict(architecture=HARDWARE, cpu=cpu_check(d), paging=translation_check(d))
 
 
 def main():
