@@ -223,11 +223,34 @@ def app_controls(args, blob):
     image = Path('examples/image.form').read_bytes()
     simd = Path('examples/simd.form').read_bytes()
     equality = Path('FormLang/Equality.form').read_bytes()
+    # Slots 47/48 and 57..62 must run the actual declaration and contract
+    # passes, including lookups of the driver's reflected templates.
+    helpers = b'''inductive Bit : Type1 where | zero : Bit | one : Bit
+structure Pair (P Q : Prop) : Prop where left : P; right : Q
+layout Packet where tag : 1; data : 8
+dispatch Gate where call : 3
+def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
+inductive Starts : Count -> Prop where | atData : Starts Packet_data
+theorem offset : Starts 8 := Starts_atData
+theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
+'''
+    # Use the maintained reset and its actual import closure, not a second
+    # list of dependencies or a copy of the instruction stream.
+    reset = Path('FormLang/KernelReset.form')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        request = Path(tmp) / 'reset'
+        subprocess.run(['./form', '--bare-request', '--kind', 'form', reset, request],
+                       env={}, check=True, stdout=subprocess.DEVNULL)
+        kind, closure = unpack_request(request.read_bytes())
+    if kind != 'form' or closure.pop('Root.form') != reset.read_bytes():
+        raise RuntimeError('unexpected reset root or output kind')
     client = (b'import Equality\ntheorem id : forall (A : Type) (x : A), Eq A x x '
               b'by term fun (A : Type) (x : A) => refl A x\n')
     for name, kind, source, modules in [
             ('mixed proofs', 'elf', mixed, {}),
             ('reflected image', 'form', image, {}),
+            ('kernel reset', 'form', reset.read_bytes(), closure),
+            ('declaration helpers', 'check', helpers, {}),
             ('raw Sys', 'serialized', Path('examples/double.form').read_bytes(), {}),
             ('SIMD', 'elf', simd, {}),
             ('wrapping', 'form', b'L 26 0\ntheorem ring : out26 = 18446744073709551615 + 1 by affine\n', {}),
@@ -263,6 +286,7 @@ def app_controls(args, blob):
             # Swapping commutative operands preserves the affine sum. Only
             # the exact reflected row should now fail.
             ('stale reflection', image.replace(b'x + y', b'y + x'), 'form', 60),
+            ('wrong reflected offset', helpers.replace(b'Starts 8', b'Starts 1'), 'check', 60),
             ('missing import', client, 'check', 27),
             ('empty proof set', simd, 'check', 33)]:
         boot(args, blob, kind=kind, app={'Root.form': source}, reject=code)
@@ -332,6 +356,10 @@ def main():
             boot(args, pack(changed), negative=True)
             print(f'rejected: {label}', flush=True)
         if not args.source_only and not args.archive:
+            # A duplicate template key must fail before invoking the compiler.
+            changed = files | {HOST: files[HOST] + b'842 unexpected\n'}
+            boot(args, pack(changed), kind='form', app={'Root.form': b'L 0 1\n'}, reject=0)
+            print('rejected: duplicate bare compiler resource', flush=True)
             app_controls(args, blob)
     if args.output:
         with args.output.open('xb') as dest:

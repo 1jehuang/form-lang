@@ -52,8 +52,8 @@ inputs modulo 2^64. `exact_row` fails because it also checks operand order.
 
 ## Require an architecture check
 
-A read permission cannot tell a load from the wrong address. Form 0.2.0
-can require a model of the load as well. Save the next two blocks exactly,
+A read permission cannot tell a load from the wrong address. Since 0.2.0,
+Form can require a model of the load as well. Save the next two blocks exactly,
 using LF line endings and a final LF. First, `A.form`:
 
 ```text

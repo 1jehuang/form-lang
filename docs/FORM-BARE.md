@@ -41,7 +41,9 @@ on success and compares a present `bootstrap/native.elf` on host builds.
 
 `python3 scripts/test-cold-virt.py --controls` compares the host export to
 independent packing, boots changed tools and checks valid and rejected
-applications against Linux. `python3 scripts/test-cold-sources.py` rebuilds
+applications against Linux. This includes the actual import closure of
+`FormLang/KernelReset.form`, a changed layout offset and a duplicate tool
+resource key. `python3 scripts/test-cold-sources.py` rebuilds
 the seed and both monitor encodings using Python, GNU binutils, Clang and LLD.
 
 ## Transport contract
@@ -51,7 +53,7 @@ The reset ROM enters machine mode at `0x80000000`. Load raw bytes before reset:
 
 | Address | Input |
 | --- | --- |
-| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2084 bytes). |
+| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2336 bytes). |
 | `0x81000000` | Up to 1 MiB: `bootstrap/host.txt`, `bootstrap/registers-seed.form`, `bootstrap/zero/birth.form` and the paths at keys 407–463. |
 | `0x81200000` | Optional: little-endian u64 kind (0 none, 1 ELF, 2 ISA, 3 Sys, 4 check), u64 body length, then up to 2 MiB of application texts. |
 
@@ -66,9 +68,14 @@ Path scratch starts at `0x80011000`, stack below the tools blob, seed text
 at `0x82000000`, records at `0x83000000`. Host and guest cells start at
 `0x8f000000` and `0x97000000`, ending before `0x9f000000`. The
 [interpreter ports](FORM-MONITOR.md#interpreter-contract) use memory instead
-of files and stdout. For applications, publication calls slot 23 on
-`Root.form` with read-only file service. ADD wraps and a single-hart fence
-has no effect.
+of files and stdout. ADD wraps and a single-hart fence has no effect.
+
+For applications, the monitor indexes the three-digit keys in `host.txt`
+before calling slot 23 on `Root.form`. The compiler can reset the guest
+arena, read regular files from the request, and invoke slots 7–16, 21, 37,
+47–48 and 57–62. These include the declaration expanders and the ordinary
+module header check. This is **not** the Linux driver: there is no system
+assembler, architecture admission, object writer or publisher in this path.
 
 ## Read the result
 
