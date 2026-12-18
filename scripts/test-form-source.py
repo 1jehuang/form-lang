@@ -706,6 +706,33 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
             native(packed + f'bitlayout Bad where {fields}\n', mode,
                    error='invalid or excessive native byte layout')
 
+    # Folded values use fixed-width hexadecimal even in raw machine text.
+    prefix = 'import Bits\nsystem\n'
+    folded = ('const Full Bits_hi_mask | Bits_lo_mask\n'
+              'const Low 18446744073709551615 ^ Bits_hi_mask\n'
+              'const Off Low & 24\n')
+    literal = ('const Full 0xffffffffffffffff\nconst Low 0x7fffffffffffffff\n'
+               'const Off 0x0000000000000018\n')
+    uses = ('machine mov $@{Low},%rax\nproc get p\nlocal z\n'
+            'z = load64 p Off\nreturn Full\nend\n')
+    expected = native(prefix + literal + uses, '--assembly')
+    assert native(prefix + folded + uses, '--assembly') == expected
+    assert b'mov $0x7fffffffffffffff,%rax\n' in expected
+    assert b'movq 0x0000000000000018(%rax),%rax\n' in expected
+    assert b'movq $0xffffffffffffffff,%rax\n' in expected
+
+    for expr in ('1 |', '| 1', '1 || 2', '1 + 2', '1 | 2 & 3', '1 ^ 2 8',
+                 '18446744073709551616 & 0', '0 | 0x10000000000000000',
+                 'Typed & 1', '0 ^ Typed', 'Missing | 1', '1 & Bad', 'Later ^ 1'):
+        native(prefix + f'const Typed 8 8\nconst Bad {expr}\nconst Later 1\n' + literal + uses,
+               '--assembly', error='invalid system declaration')
+    boundary = folded.replace('Low & 24', '0 | 2147483647')
+    assert native(prefix + boundary + uses, '--assembly') == native(
+        prefix + literal.replace('00000018', '7fffffff') + uses, '--assembly')
+    for expr in ('0 | 2147483648', 'Full & Full'):
+        native(prefix + folded.replace('Low & 24', expr) + uses, '--assembly',
+               error='z = load64 p Off\ninvalid statement')
+
     family = '''def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
 def M (a : Count) : Prop := forall (P : Count -> Prop), P a -> P a
 inductive Trail : Count -> Prop where
