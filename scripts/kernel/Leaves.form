@@ -16,6 +16,12 @@ word pgDecode bits where
   field = bits >> Pte_rights;
   prot = 0x7 & field;
   return prot
+# Shared ELF segments need the union of the requested rights and the
+# prior leaf's three software bits. Validate the result, not just perms.
+word pgJoined bits perms where
+  old = call pgDecode bits;
+  merged = perms | old;
+  return merged
 word pgEntry phys perms where
   rights = perms << Pte_rights;
   upper = perms >> 1;
@@ -39,6 +45,7 @@ theorem freshDecode (p : W64) : WSame (pgDecode (pgFresh p)) (wAnd 0x7 p) := by 
 theorem busDecode (p : W64) : WSame (pgDecode (pgBus p)) (wAnd 0x7 p) := by rfl
 theorem freshKey (p : W64) : WSame (wAnd pgMarker (pgFresh p)) Pte_user_mask := by rfl
 theorem busKey (p : W64) : WSame (wAnd pgMarker (pgBus p)) pgPast := by rfl
+theorem pgJoinedRights (bits perms : W64) : WSame (pgJoined bits perms) (wOr perms (pgDecode bits)) := by rfl
 theorem entryDecode (x p : W64) : WSame (pgDecode (pgEntry (wAnd Pte_frame_mask x) p)) (wAnd 0x7 p) := by rfl
 theorem entryFrame (x p : W64) :
   WSame (wAnd Pte_frame_mask (pgEntry (wAnd Pte_frame_mask x) (wAnd 0x7 p))) (wAnd Pte_frame_mask x) := by rfl
@@ -110,6 +117,12 @@ theorem pgViewFields (x p : W64) :
 theorem pgPublishedFields (x p old : W64) :
   WSame (wAnd pgMetadata (pgPublish (wAnd Pte_frame_mask x) (wAnd 0x7 p) old))
         (wOr (wAnd Pte_file_mask old) (wAnd Pte_frame_mask x)) := by rfl
+
+# pgEdit tests pgJoined, then reconstructs it from the same leaf. The
+# published record exposes that very key, modulo the three stored bits.
+theorem pgJoinDecode (x bits perms : W64) :
+  WSame (pgDecode (pgPublish (wAnd Pte_frame_mask x) (pgJoined bits perms) bits))
+        (wAnd 0x7 (pgJoined bits perms)) := by rfl
 
 # Replacing the frame of a borrowed page gives exactly the private file
 # entry, not a borrowed entry, at every one of the 64 observable slots.

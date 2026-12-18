@@ -482,7 +482,7 @@ class FormKernel(unittest.TestCase):
                 self.guest('--file', '/probe', path, '--', '/probe', *args, output=native.stdout)
 
     def test_page_proof(self):
-        """A stale ownership bit must not clobber the checked Pages frame."""
+        """Neither stale ownership nor a wrong merge may replace the checked Pages frame."""
         compiler = machine.ROOT / 'form'
         kernel = machine.ROOT / 'scripts/kernel'
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -497,20 +497,29 @@ class FormKernel(unittest.TestCase):
             for source in kernel.glob('*.form'):
                 shutil.copyfile(source, src / source.name)
             leaves = (src / 'Leaves.form').read_bytes()
-            old = b'filetag = Pte_file_mask & prior;'
-            self.assertEqual(leaves.count(old), 1)
-            (src / 'Bad.form').write_bytes(leaves.replace(old, b'filetag = Pte_borrow_mask & prior;'))
-            script = """
-/form --proof-frame /src/Pages.form frame >&2
-if /form --proof-frame /src/Bad.form frame >&2; then exit 1; fi
-/usr/bin/cat frame
-"""
+            mutations = (
+                ('pgPublishedFields', b'filetag = Pte_file_mask & prior;', b'filetag = Pte_borrow_mask & prior;'),
+                ('pgJoinedRights', b'merged = perms | old;', b'merged = perms & old;'),
+            )
+            script = '/form --proof-frame /src/Pages.form frame >&2\n'
+            for name, old, new in mutations:
+                self.assertEqual(leaves.count(old), 1)
+                bad = src / f'{name}.form'
+                bad.write_bytes(leaves.replace(old, new))
+                result = subprocess.run([compiler, '--proof-frame', bad, frame], cwd=tmp,
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stderr, f'declaration {name} failed type checking\n'.encode())
+                self.assertTrue(frame.read_bytes() == expected, 'host Pages frame clobbered')
+                script += f'if /form --proof-frame /src/{bad.name} frame >&2; then exit 1; fi\n'
+            script += '/usr/bin/cat frame\n'
             result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
                                   '--file', '/form', compiler, '--tree', '/src', src,
                                   '--elf', '/usr/bin/cat', '/usr/bin/cat', '--elf', '/bin/sh', '/bin/sh',
                                   '--', '/bin/sh', '-ec', script)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
-            self.assertIn(b'declaration pgPublishedFields failed type checking', result.stderr)
+            for name, _, _ in mutations:
+                self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
             self.assertTrue(result.stdout == expected, 'guest Pages frame mismatch')
 
     def test_binary_channels(self):
