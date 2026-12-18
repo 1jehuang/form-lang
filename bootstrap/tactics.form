@@ -1358,7 +1358,7 @@ goto halt
 # Terminal outer induction h using F M with | ctor args => term ...
 # Intern header and script names together with the checked family tokens.
 # Columns 2100000..2129999: symbol, start, end. Trie 2130000..2199999:
-# child, sibling, byte, header local, family occurrence, last case bound.
+# child, sibling, byte, header local, family occurrence, latest binder token.
 induction:
 if p != start + 9 goto halt
 if [start + 5] != 116 goto halt
@@ -1605,9 +1605,9 @@ z = [t + 20000]
 goto ind_copy
 ind_first:
 t = goal + 5
-sp = 1
 b = [14700]
 ind_case:
+sp = b
 if [t] != 124 goto halt
 t = t + 1
 if [t] != [b + 50000] goto halt
@@ -1627,14 +1627,15 @@ ind_field:
 node = [t]
 if node < 2130001 goto halt
 if node == [goal + 3] goto halt
-if [node + 5] == sp goto halt
-[node + 5] = sp
+if [node + 5] >= sp goto halt
+[node + 5] = b
 if node == [b + 50001] goto ind_bound
 # Recursive evidence cannot occur in any later annotation (module 47).
 # Only rename it to a fresh name absent from the family and locals.
 if [b + 40000] != 1 goto halt
 if [node + 4] != 0 goto halt
-if [node + 3] != 0 goto halt
+if [node + 3] == 1 goto halt
+if [node + 3] >= 10000000 goto halt
 ind_bound:
 if out >= [14503] goto halt
 [out] = 32
@@ -1686,12 +1687,55 @@ t = t + 2
 if t >= last goto halt
 if [t] == 124 goto halt
 a = [t + 10000]
+ctx = t
 depth = 0
 ind_term:
 if t == last goto ind_body
 ch = [t]
 if ch == 124 goto ind_body
 if ch == 35 goto halt
+if ch == 58 goto ind_shadow
+if ch < 2130001 goto ind_paren
+if [t + 1] != 46 goto ind_step
+if t + 2 >= last goto halt
+# Leave level specialization to the ordinary parser.
+if [t + 2] == 123 goto ind_step
+if [t + 2] < 2130001 goto halt
+if [t + 3] == 46 goto halt
+if [t + 20000] != [t + 10001] goto halt
+if [t + 20001] != [t + 10002] goto halt
+if [ch + 3] == sp goto halt
+if [ch + 3] == sp + 10000000 goto halt
+q = [ch + 5]
+if q < sp goto halt
+if q >= b goto halt
+if [q + 40000] != 1 goto halt
+# A decimal immediately followed by an identifier is not two atoms.
+z = [t + 10000]
+if [z - 1] < 48 goto ind_prefix
+if [z - 1] <= 57 goto halt
+ind_prefix:
+if a == z goto ind_project
+mode = 8
+goto ind_copy
+# Mark every name in a typed group, including let/have. Conservative:
+# even after scope exit don't project through a possibly shadowed name.
+# High tag preserves header membership across branches.
+ind_shadow:
+i = t
+ind_shadow_name:
+if i == ctx goto ind_step
+i = i - 1
+node = [i]
+if node < 2130001 goto ind_step
+if [node + 3] == 1 goto ind_shadow_header
+if [node + 3] >= 10000000 goto ind_shadow_header
+[node + 3] = sp
+goto ind_shadow_name
+ind_shadow_header:
+[node + 3] = sp + 10000000
+goto ind_shadow_name
+ind_paren:
 if ch != 40 goto ind_close
 depth = depth + 1
 if depth > 256 goto halt
@@ -1705,6 +1749,7 @@ goto ind_term
 ind_body:
 if depth != 0 goto halt
 z = [t + 19999]
+if a == z goto ind_end_case
 mode = 7
 ind_copy:
 if out >= [14503] goto halt
@@ -1717,14 +1762,89 @@ if mode == 3 goto ind_first
 if mode == 4 goto ind_next
 if mode == 5 goto ind_colon
 if mode == 6 goto ind_indices
+if mode == 8 goto ind_project
+if mode == 9 goto ind_suffix
+if mode == 10 goto ind_global
+if mode == 11 goto ind_evidence
+if mode == 12 goto ind_resume
+ind_end_case:
 if out >= [14503] goto halt
 [out] = 41
 out = out + 1
 b = [b + 30000]
 if [b] == 0 goto ind_finish
-sp = sp + 1
 b = b + 1
 goto ind_case
+# q is the current recursive binder in module 47's checked telescope.
+ind_project:
+a = [goal + 10003]
+z = [goal + 20003]
+if z - a + [t + 20002] - [t + 10002] > 62 goto halt
+if out >= [14503] goto halt
+[out] = 40
+out = out + 1
+p = out
+mode = 9
+goto ind_copy
+ind_suffix:
+if out >= [14503] goto halt
+[out] = 95
+out = out + 1
+a = [t + 10002]
+z = [t + 20002]
+mode = 10
+goto ind_copy
+# Look up the assembled projector without allocating trie nodes.
+ind_global:
+i = 2130000
+ind_seek:
+node = [i]
+if node == 0 goto ind_args
+if [node + 2] == [p] goto ind_match_byte
+i = node + 1
+goto ind_seek
+ind_match_byte:
+p = p + 1
+i = node
+if p < out goto ind_seek
+if [node + 5] >= sp goto halt
+if [node + 3] == 1 goto halt
+if [node + 3] >= 10000000 goto halt
+if [node + 3] == sp goto halt
+ind_args:
+j = [q + 30000] - 1
+i = q + 4
+ind_free:
+if i >= j goto ind_span
+if [i] < 3200001 goto ind_free_next
+node = [i + 50000]
+if [node + 3] == sp goto halt
+if [node + 3] == sp + 10000000 goto halt
+ind_free_next:
+i = i + 1
+goto ind_free
+ind_span:
+a = [q + 20003]
+z = [j + 10000]
+if a == z goto ind_evidence
+if a > z goto halt
+mode = 11
+goto ind_copy
+ind_evidence:
+if out >= [14503] goto halt
+[out] = 32
+out = out + 1
+a = [t + 10000]
+z = [t + 20000]
+mode = 12
+goto ind_copy
+ind_resume:
+if out >= [14503] goto halt
+[out] = 41
+out = out + 1
+a = [t + 20002]
+t = t + 3
+goto ind_term
 ind_finish:
 if t != last goto halt
 goto done
