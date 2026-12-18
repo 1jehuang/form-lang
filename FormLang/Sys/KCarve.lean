@@ -21,8 +21,8 @@ def Fits64 (s : MSt) : Prop :=
 theorem no_overflow {s : MSt} (h : Fits64 s) (fit : s.regs 2 ≤ remaining s) :
     start s + s.regs 2 < 2^64 ∧
     start s + s.regs 2 + (remaining s - s.regs 2) = start s + remaining s := by
-  unfold Fits64 at h
-  omega
+  refine ⟨Nat.lt_of_le_of_lt (Nat.add_le_add_left fit _) h.2, ?_⟩
+  rw [Nat.add_assoc, Nat.add_sub_of_le fit]
 
 structure Separate (s : MSt) : Prop where
   sr : s.regs 0 ≠ s.regs 1
@@ -58,28 +58,65 @@ def carve : Stmt := .seq checkCode (.ifz 17 yesCode noCode)
 def hitCost := mk 11 2 4 1 0
 def missCost := mk 6 1 1 2 0
 
+private theorem check_eval (s : MSt) : Eval checkCode s
+    ⟨upd (upd s.regs 16 (remaining s)) 17 (s.regs 2 - remaining s), s.mem⟩ (scost checkCode) :=
+  .seq .basic .basic
+
+-- Let the evaluation rules infer the path cost before comparing its five counts.
+private theorem eval_at_cost {code : Stmt} {s t : MSt} {a b : Cost Res}
+    (run : Eval code s t a) (cost : a = b) : Eval code s t b := cost ▸ run
+
+private theorem outside_scratch {i : Nat} (h : i < 16 ∨ 18 < i) :
+    i ≠ 16 ∧ i ≠ 17 ∧ i ≠ 18 := by
+  refine ⟨?_, ?_, ?_⟩ <;> rintro rfl <;> revert h <;> decide
+
+private theorem read_write {f : Nat → Nat} {k v : Nat} : upd f k v k = v :=
+  ite_eq_left rfl
+
+private theorem read_other {f : Nat → Nat} {k v i : Nat} (ne : i ≠ k) : upd f k v i = f i :=
+  ite_eq_right ne
+
 theorem carve_fit (s : MSt) (d : Separate s) (fit : s.regs 2 ≤ remaining s) :
     ∃ t, Eval carve s t hitCost ∧ Preserved s t ∧ Success s t := by
-  rw [carve, show hitCost = scost checkCode + (brC + scost yesCode) by simp_cost]
-  have hz : (srun checkCode s).regs 17 = 0 := Nat.sub_eq_zero_of_le fit
-  refine ⟨_, .seq (straight_eval checkCode rfl s)
-    (.ifz_z hz (straight_eval yesCode rfl _)), ?_, ?_⟩
+  let checked := upd (upd s.regs 16 (remaining s)) 17 (s.regs 2 - remaining s)
+  let cursor := upd (upd checked 18 (start s)) 18 (start s + s.regs 2)
+  let regs := upd (upd cursor 16 (remaining s - s.regs 2)) 17 1
+  let out := upd s.mem (s.regs 3) (start s)
+  let advanced := upd out (s.regs 0) (start s + s.regs 2)
+  let rest := upd advanced (s.regs 1) (remaining s - s.regs 2)
+  let mem := upd rest (s.regs 4) 1
+  have hz : checked 17 = 0 := read_write.trans (Nat.sub_eq_zero_of_le fit)
+  refine ⟨⟨regs, mem⟩, ?_, ?_, ?_⟩
+  · apply eval_at_cost
+    · apply Eval.seq (check_eval s)
+      apply Eval.ifz_z hz
+      repeat' first | apply Eval.seq | exact Eval.basic
+    · simp_cost
   · intro i hi
-    simp [yesCode, commitCode, checkCode, srun, execB, upd, show i ≠ 16 by omega,
-      show i ≠ 17 by omega, show i ≠ 18 by omega]
-  · simp [Success, start, remaining, yesCode, commitCode, checkCode, srun, execB, upd,
-      d.sr, d.sf, d.rf, d.oflag, Ne.symm d.so, Ne.symm d.ro]
-    intro j h0 h1 h3 h4
-    simp [h0, h1, h3, h4]
+    obtain ⟨h16, h17, h18⟩ := outside_scratch hi
+    simp only [regs, cursor, checked, read_other h16, read_other h17, read_other h18]
+  · dsimp only [Success, mem, rest, advanced, out]
+    refine ⟨?_, read_write, ?_, ?_, ?_⟩
+    · rw [read_other d.oflag, read_other d.ro.symm, read_other d.so.symm, read_write]
+    · rw [read_other d.sf, read_other d.sr, read_write]
+    · rw [read_other d.rf, read_write]
+    · intro j h0 h1 h3 h4
+      rw [read_other h4, read_other h1, read_other h0, read_other h3]
 
 theorem carve_miss (s : MSt) (miss : remaining s < s.regs 2) :
     ∃ t, Eval carve s t missCost ∧ Preserved s t ∧ Failure s t := by
-  rw [carve, show missCost = scost checkCode + (brC + scost noCode + brC) by simp_cost]
-  have hn : (srun checkCode s).regs 17 ≠ 0 := Nat.ne_of_gt (Nat.sub_pos_of_lt miss)
-  refine ⟨_, .seq (straight_eval checkCode rfl s)
-    (.ifz_nz hn (straight_eval noCode rfl _)), ?_, rfl⟩
-  intro i hi
-  simp [noCode, checkCode, srun, execB, upd, show i ≠ 16 by omega, show i ≠ 17 by omega]
+  let checked := upd (upd s.regs 16 (remaining s)) 17 (s.regs 2 - remaining s)
+  let regs := upd checked 17 0
+  let mem := upd s.mem (s.regs 4) 0
+  have hn : checked 17 ≠ 0 := by
+    simpa only [checked, read_write] using Nat.ne_of_gt (Nat.sub_pos_of_lt miss)
+  refine ⟨⟨regs, mem⟩, ?_, ?_, rfl⟩
+  · apply eval_at_cost
+    · exact .seq (check_eval s) (.ifz_nz hn (.seq .basic .basic))
+    · simp_cost
+  · intro i hi
+    obtain ⟨h16, h17, _⟩ := outside_scratch hi
+    simp only [regs, checked, read_other h16, read_other h17]
 
 theorem carve_zero (s : MSt) (d : Separate s) (hz : s.regs 2 = 0) :
     ∃ t, Eval carve s t hitCost ∧ Success s t ∧
