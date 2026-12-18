@@ -1,0 +1,121 @@
+import Words
+
+# flow pgWalk Plan_pgWalk
+# cut pgWalk step Plan_pgWalk_step va create phys shift restricted
+# flow pgRetire Plan_pgRetire pgPool
+# cut pgRetire recycle Plan_pgRetire_recycle head pool
+# flow vmMarkFile Plan_vmMarkFile
+# cut vmMarkFile mark Plan_vmMarkFile_mark va limit
+
+def Plan_pgWalk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (root take : (V -> R) -> R) (step : V -> V -> V -> V -> V -> R)
+    (va create : V) : R :=
+  root (fun (base : V) =>
+    step va create (band base (lit 0xffffffffff000)) (lit 0x27) (lit 0x0))
+
+# Restricted ancestry permits lookup only of an empty leaf. Upgrading
+# an ancestor or installing a table must publish before descent.
+def Plan_pgWalk_step (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (root take : (V -> R) -> R) (step : V -> V -> V -> V -> V -> R)
+    (va create phys shift restricted : V) : R :=
+  let zero := lit 0x0;
+  let bad := ret zero;
+  let direct := lit 0xffff800000000000;
+  let rights := lit 0x7;
+  let span := shr va shift;
+  let slot := plus (plus direct phys) (mul (band span (lit 0x1ff)) (lit 0x8));
+  let descend := fun (bits flag : V) =>
+    step va create (band bits (lit 0xffffffffff000)) (sat shift (lit 0x9)) flag;
+  let publish := fun (bits : V) =>
+    let updated := bor bits rights;
+    store slot zero updated (descend updated restricted);
+  let missing := eq create zero (ret shift)
+    (take (fun (frame : V) => eq frame zero bad (publish (sat frame direct))));
+  let ancestor := read64 slot zero (fun (bits : V) =>
+    eq bits zero missing
+      (eq (band bits (lit 0x8000000000000081)) (lit 0x1)
+        (eq (band bits rights) rights (descend bits restricted)
+          (eq span zero
+            (eq create zero (descend bits (lit 0x1)) (publish bits)) bad)) bad));
+  let leaf := eq restricted zero (ret slot)
+    (read64 slot zero (fun (bits : V) => eq bits zero (ret slot) bad));
+  lt phys (lit 0xc0000000) (eq shift (lit 0xc) leaf ancestor) bad
+
+def Plan_pgRetire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (recycle : V -> V -> R) (pgPool pool : V) : R :=
+  flush (fun (ignored : V) => recycle pgPool pool)
+
+# Save the retiring list's successor before linking its first node
+# into the free list. Publish the new head last.
+def Plan_pgRetire_recycle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (recycle : V -> V -> R) (pgPool head pool : V) : R :=
+  let zero := lit 0x0;
+  eq pool zero (ret zero)
+    (read64 pool zero (fun (link : V) =>
+      read64 head zero (fun (prior : V) =>
+        store pool zero prior (store head zero pool (recycle head link)))))
+
+# Exact first event, even for an empty list. No flush semantics assumed.
+def RetireFlushFirst : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (recycle : V -> V -> R) (pgPool pool : V)
+    (P : R -> Prop) (after : P (flush (fun (ignored : V) => recycle pgPool pool))),
+  P (Plan_pgRetire V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store
+    flush recycle pgPool pool)
+
+theorem retireFlushFirst : RetireFlushFirst := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (recycle : V -> V -> R) (pgPool pool : V)
+    (P : R -> Prop) (after : P (flush (fun (ignored : V) => recycle pgPool pool))) => after
+
+def Plan_vmMarkFile (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (bound walk : V -> V -> (V -> R) -> R) (mark : V -> V -> R) (va count : V) : R :=
+  eq count (lit 0x0) (ret (lit 0x1))
+    (bound va count (fun (limit : V) => eq limit (lit 0x0) (ret (lit 0x0))
+      (mark (band va (lit 0xfffffffffffff000)) limit)))
+
+# Reject holes and marker-only entries before touching the file bit.
+def Plan_vmMarkFile_mark (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (bound walk : V -> V -> (V -> R) -> R) (mark : V -> V -> R) (va limit : V) : R :=
+  let zero := lit 0x0;
+  let bad := ret zero;
+  let page := lit 0x1000;
+  let next := plus va page;
+  walk va zero (fun (slot : V) =>
+    lt slot (lit 0xffff800000000000) bad
+      (read64 slot zero (fun (bits : V) =>
+        lt bits page bad
+          (eq (band bits (lit 0x4)) (lit 0x4)
+            (store slot zero (bor bits (lit 0x10000000000000))
+              (lt next limit (mark next limit) (ret (lit 0x1)))) bad))))
