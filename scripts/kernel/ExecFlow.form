@@ -1,0 +1,225 @@
+import Words
+
+# flow elfPath Plan_elfPath
+# cut elfPath scan Plan_elfPath_scan ptr count
+# flow elfObject Plan_elfObject
+# cut elfObject walk Plan_elfObject_walk ctx loader img size bias limit entry off num tableBytes tableEnd phase interp declared phaddr runnable first high hdr idx
+# cut elfObject populate Plan_elfObject_populate ctx loader img size bias limit entry off num tableBytes tableEnd phase interp declared phaddr runnable first high hdr idx pos files va mem flags page finish
+# flow loadExec Plan_loadExec
+
+# The count includes the leading slash and exactly one final NUL.
+def Plan_elfPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (jscan : V -> V -> R)
+    (ptr count : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  lt count (lit 0x2) bad (lt (lit 0x1000) count bad
+    (read8 ptr z (fun (ch : V) => eq ch (lit 0x2f) (jscan ptr count) bad)))
+
+def Plan_elfPath_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (jscan : V -> V -> R)
+    (ptr count : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let next := plus ptr one;
+  let left := sat count one;
+  read8 next z (fun (ch : V) => eq left one
+    (eq ch z (ret one) bad) (eq ch z bad (jscan next left)))
+
+# Require executable mode, a nonwrapping backing range and ELF64 LE, System V or Linux.
+def Plan_elfObject (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (elfObject : V -> V -> V -> (V -> R) -> R)
+    (elfPath : V -> V -> (V -> R) -> R) (fsNode : V -> (V -> R) -> R)
+    (vmCopy : V -> V -> V -> (V -> R) -> R)
+    (vmDemand : V -> V -> V -> V -> (V -> R) -> R)
+    (vmMarkFile : V -> V -> (V -> R) -> R)
+    (vmMerge : V -> V -> V -> (V -> R) -> R)
+    (vmView : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (vmZero : V -> V -> (V -> R) -> R)
+    (jwalk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V ->
+      V -> V -> V -> V -> V -> V -> R)
+    (jpopulate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V ->
+      V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (path ctx loader : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let expect := fun (a b : V) (k : R) => eq a b k bad;
+  fsNode path (fun (node : V) => eq node z bad
+    (read64 node (lit 0x20) (fun (mode : V) => eq (band mode (lit 0x49)) z bad
+    (read64 node (lit 0x10) (fun (size : V) =>
+    read64 node (lit 0x8) (fun (img : V) => eq img z bad
+    (lt size (lit 0x40) bad (lt (plus img size) img bad
+    (read64 img z (fun (magic : V) =>
+      let abi := read8 img (lit 0x8) (fun (version : V) => expect version z
+        (read16 img (lit 0x12) (fun (machine : V) => expect machine (lit 0x3e)
+        (read32 img (lit 0x14) (fun (rev : V) => expect rev one
+        (read32 img (lit 0x30) (fun (flags : V) => expect flags z
+        (read16 img (lit 0x34) (fun (ehsize : V) => expect ehsize (lit 0x40)
+        (read16 img (lit 0x36) (fun (stride : V) => expect stride (lit 0x38)
+        (read16 img (lit 0x38) (fun (num : V) => eq num z bad (lt (lit 0x400) num bad
+        (read64 img (lit 0x20) (fun (off : V) =>
+          let bytes := mul num (lit 0x38);
+          let place := fun (bias ceiling : V) =>
+            let limit := sat ceiling bias;
+            read64 img (lit 0x18) (fun (start : V) => lt start limit
+              (jwalk ctx loader img size bias limit (plus start bias) off num bytes
+                (plus off bytes) z z z z z z z (plus img off) z) bad);
+          let main := place z (lit 0xfffff000);
+          let pie := place (lit 0x40000000) (lit 0xfffff000);
+          let base := lit 0x600000000000;
+          let linker := place base (plus base (lit 0x40000000));
+          lt off (lit 0x40) bad (lt size off bad (lt (sat size off) bytes bad
+            (read16 img (lit 0x10) (fun (kind : V) => eq loader z
+              (eq kind (lit 0x2) main (expect kind (lit 0x3) pie))
+              (expect kind (lit 0x3) linker)))))))))))))))))))));
+      eq magic (lit 0x00010102464c457f) abi (expect magic (lit 0x03010102464c457f) abi)))))))))))
+
+# Pass zero collects witnesses. Only a file-backed executable entry and a readable
+# table (matching any PT_PHDR) allow restarting the walk for population.
+def Plan_elfObject_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (elfObject : V -> V -> V -> (V -> R) -> R)
+    (elfPath : V -> V -> (V -> R) -> R) (fsNode : V -> (V -> R) -> R)
+    (vmCopy : V -> V -> V -> (V -> R) -> R)
+    (vmDemand : V -> V -> V -> V -> (V -> R) -> R)
+    (vmMarkFile : V -> V -> (V -> R) -> R)
+    (vmMerge : V -> V -> V -> (V -> R) -> R)
+    (vmView : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (vmZero : V -> V -> (V -> R) -> R)
+    (jwalk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V ->
+      V -> V -> V -> V -> V -> V -> R)
+    (jpopulate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V ->
+      V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx loader img size bias limit entry off num tableBytes tableEnd phase
+      interp declared phaddr runnable first high hdr idx : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let restart := jwalk ctx loader img size bias limit entry off num tableBytes tableEnd
+    one interp declared phaddr runnable z z (plus img off) z;
+  let validate := eq runnable z bad (eq phaddr z bad
+    (eq declared z restart (eq declared phaddr restart bad)));
+  let success := ret one;
+  let publishMain := store ctx (lit 0x8) phaddr (store ctx (lit 0x10) num
+    (store ctx (lit 0x18) entry (store ctx (lit 0x20) z
+    (store ctx (lit 0x28) (band (plus high (lit 0xfff)) (lit 0xfffffffffffff000))
+      (eq interp z success (elfObject interp ctx one (fun (ok : V) => ret ok)))))));
+  let publish := store ctx z entry (eq loader z publishMain (store ctx (lit 0x20) bias success));
+  let advance := fun (path claim table run lo hi : V) =>
+    jwalk ctx loader img size bias limit entry off num tableBytes tableEnd phase
+      path claim table run lo hi (plus hdr (lit 0x38)) (plus idx one);
+  let skip := advance interp declared phaddr runnable first high;
+  eq idx num (eq phase z validate publish)
+    (read32 hdr z (fun (tag : V) => eq tag z skip
+    (read64 hdr (lit 0x8) (fun (pos : V) =>
+    read64 hdr (lit 0x20) (fun (files : V) => lt size pos bad (lt (sat size pos) files bad
+    (read64 hdr (lit 0x10) (fun (raw : V) =>
+    read64 hdr (lit 0x28) (fun (mem : V) =>
+      let va := plus raw bias;
+      let path := plus img pos;
+      let interpreter := eq loader z (eq interp z
+        (elfPath path files (fun (ok : V) => eq ok one
+          (advance path declared phaddr runnable first high) bad)) bad) bad;
+      let declare := eq declared z (eq pos off (eq files tableBytes (eq mem tableBytes
+        (lt raw limit (eq va z bad (advance interp va phaddr runnable first high)) bad)
+        bad) bad) bad) bad;
+      let metadata := eq phase z (eq tag (lit 0x3) interpreter
+        (eq tag (lit 0x6) declare skip)) skip;
+      let segment := lt mem files bad (lt raw limit (lt (sat limit raw) mem bad
+        (lt va (lit 0x400000) bad (read32 hdr (lit 0x4) (fun (flags : V) =>
+          let page := band va (lit 0xfffffffffffff000);
+          let finish := plus va mem;
+          let span := fun (lo : V) =>
+            let record := fun (table run : V) => advance interp declared table run lo finish;
+            let headers := fun (run : V) =>
+              let keep := record phaddr run;
+              eq (band flags (lit 0x4)) z keep (lt off pos keep
+                (lt (plus pos files) tableEnd keep (eq phaddr z
+                  (record (plus va (sat off pos)) run) keep)));
+            let checkEntry := eq (band flags one) z (headers runnable)
+              (lt entry va (headers runnable)
+                (lt entry (plus va files) (headers one) (headers runnable)));
+            lt (lit 0x40000000) (sat finish lo) bad (eq phase z checkEntry
+              (jpopulate ctx loader img size bias limit entry off num tableBytes tableEnd
+                phase interp declared phaddr runnable lo high hdr idx pos files va mem flags
+                page finish));
+          let nonempty := lt va high bad (eq first z (span page) (span first));
+          eq (band flags (lit 0x3)) (lit 0x3) bad
+            (read64 hdr (lit 0x30) (fun (alignment : V) =>
+              let mask := sat alignment one;
+              eq (band alignment mask) z
+                (eq (band (bxor va pos) (bor mask (lit 0xfff))) z
+                  (eq mem z skip nonempty) bad) bad)))))) bad);
+      lt (plus raw mem) raw bad (eq tag one segment metadata))))))))))
+
+# Swap ELF X/R bits. Shared pages require a rights merge and may only be copied
+# above the previous logical end. Demand zero starts after the rounded file tail.
+def Plan_elfObject_populate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (elfObject : V -> V -> V -> (V -> R) -> R)
+    (elfPath : V -> V -> (V -> R) -> R) (fsNode : V -> (V -> R) -> R)
+    (vmCopy : V -> V -> V -> (V -> R) -> R)
+    (vmDemand : V -> V -> V -> V -> (V -> R) -> R)
+    (vmMarkFile : V -> V -> (V -> R) -> R)
+    (vmMerge : V -> V -> V -> (V -> R) -> R)
+    (vmView : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (vmZero : V -> V -> (V -> R) -> R)
+    (jwalk : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V ->
+      V -> V -> V -> V -> V -> V -> R)
+    (jpopulate : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V ->
+      V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx loader img size bias limit entry off num tableBytes tableEnd phase
+      interp declared phaddr runnable first high hdr idx pos files va mem flags page finish : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let prot := bor (bor (band flags (lit 0x2)) (shl (band flags one) (lit 0x2)))
+    (shr (band flags (lit 0x4)) (lit 0x2));
+  let tail := plus va files;
+  let split := band (plus tail (lit 0xfff)) (lit 0xfffffffffffff000);
+  let length := sat split page;
+  let record := jwalk ctx loader img size bias limit entry off num tableBytes tableEnd
+    phase interp declared phaddr runnable first finish (plus hdr (lit 0x38)) (plus idx one);
+  let require := fun (k : R) (ok : V) => eq ok one k bad;
+  let whole := lt split finish
+    (vmDemand split (sat finish split) prot z (require record)) record;
+  let clear := fun (stop : V) => vmZero tail (sat stop tail) (require whole);
+  let bss := eq mem files record (lt split finish (clear split) (clear finish));
+  let source := fun (dst : V) => plus img (sat pos (sat va dst));
+  let extent := fun (dst : V) => plus files (sat va dst);
+  let copyAt := fun (dst : V) => vmMarkFile dst (extent dst)
+    (require (vmCopy dst (source dst) (extent dst) (require bss)));
+  let snapshot := vmMerge page length prot
+    (require (eq files z bss (lt page high (copyAt high) (copyAt page))));
+  let borrow := vmView page length prot z (source page) (extent page)
+    (fun (ok : V) => eq ok z bad whole);
+  eq page split whole (lt page high snapshot (eq files z snapshot borrow))
+
+def Plan_loadExec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (elfObject : V -> V -> V -> (V -> R) -> R)
+    (path ctx : V) : R :=
+  elfObject path ctx (lit 0x0) (fun (result : V) => ret result)
