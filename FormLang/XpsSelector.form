@@ -1,0 +1,163 @@
+import XpsInterval
+import IsaSub
+
+# Register dataflow of XpsPage.form in the natural Form ISA.
+# Arithmetic must fit externally for transfer to a finite-word machine.
+# subW is the ISA's saturating subtraction graph, not integer subtraction.
+theorem xSubNat {a b n : Count} (h : subW a b n) : IsCount n :=
+  h IsCount (fun (le : LeN a b) => is_zero)
+    (fun (k : Count) (hk : IsCount k) (e : EqN (addN b k) a) => hk)
+theorem xSubEq {a b n : Count} (hb : IsCount b) (h : subW a b n) (le : LeN a b) : EqN n zeroN :=
+  h (fun (k : Count) => EqN k zeroN) (fun (l : LeN a b) => nat_refl zeroN)
+    (fun (k : Count) (hk : IsCount k) (e : EqN (addN b k) a) => diff_zero a b k hb hk le e)
+theorem xSubLe {a b n : Count} (hb : IsCount b) (h : subW a b n) (eq : EqN n zeroN) : LeN a b :=
+  h (fun (v : Count) => EqN v zeroN -> LeN a b) (fun (le : LeN a b) (e : EqN zeroN zeroN) => le)
+    (fun (k : Count) (hk : IsCount k) (e : EqN (addN b k) a) (z : EqN k zeroN) =>
+      e (fun (v : Count) => LeN v b)
+        (nat_symm k zeroN z (fun (v : Count) => LeN (addN b v) b) (nat_le_refl b))) eq
+
+theorem xSubLow {a lo diff : Count} (ha : IsCount a) (h : subW lo a diff) :
+    XMax a lo (addN a diff) :=
+  h (fun (v : Count) => XMax a lo (addN a v)) (fun (le : LeN lo a) => xMaxL le)
+    (fun (k : Count) (hk : IsCount k) (e : EqN (addN a k) lo) =>
+      nat_symm (addN a k) lo e (XMax a lo)
+        (@xMaxR a lo (e (LeN a) (nat_le_add_right a k ha hk))))
+theorem xSubHigh {b hi diff stop : Count} (hb : IsCount b) (hh : IsCount hi)
+    (h : subW b hi diff) (s : subW b diff stop) : XMin b hi stop :=
+  h (fun (v : Count) => subW b v stop -> XMin b hi stop)
+    (fun (le : LeN b hi) (r : subW b zeroN stop) =>
+      both_right (subW b zeroN b) (forall (x : Count), subW b zeroN x -> EqN b x)
+        (sub_diff_result b zeroN b is_zero hb (nat_zero_add b hb)) stop r (XMin b hi) (xMinL le))
+    (fun (k : Count) (hk : IsCount k) (e : EqN (addN hi k) b) (r : subW b k stop) =>
+      have eq : EqN (addN k hi) b := nat_trans (addN k hi) (addN hi k) b (nat_add_comm k hi hk hh) e;
+      both_right (subW b k hi) (forall (x : Count), subW b k x -> EqN hi x)
+        (sub_diff_result b k hi hk hh eq) stop r (XMin b hi)
+        (@xMinR b hi (e (LeN hi) (nat_le_add_right hi k hh hk)))) s
+
+# The two type differences, runtime and the positive-width test feed
+# the actual branch predicate, with the same grouping as the four adds.
+def xReject (d e r z : Count) : Count := addN (addN (addN d e) r) z
+theorem xOne : IsCount 1 := is_succ zeroN is_zero
+theorem xSeven : IsCount 7 := is_succ 6 (is_succ 5 (is_succ 4
+  (is_succ 3 (is_succ 2 (is_succ 1 xOne)))))
+
+theorem xPass {k r n d e z : Count} (hk : IsCount k) (hr : IsCount r) (hn : IsCount n)
+    (hd : subW k 7 d) (he : subW 7 k e) (hz : subW 1 n z) (eq : EqN (xReject d e r z) zeroN) :
+    Both (XType k r) (LeN 1 n) := by
+  have dn : IsCount d := xSubNat hd;
+  have en : IsCount e := xSubNat he;
+  have den : IsCount (addN d e) := is_add d e dn en;
+  have der : Both (EqN (addN (addN d e) r) zeroN) (EqN z zeroN) :=
+    nat_add_eq_zero (addN (addN d e) r) z (is_add (addN d e) r den hr) (xSubNat hz) eq;
+  have de : Both (EqN (addN d e) zeroN) (EqN r zeroN) := nat_add_eq_zero (addN d e) r den hr
+    (both_left (EqN (addN (addN d e) r) zeroN) (EqN z zeroN) der);
+  have parts : Both (EqN d zeroN) (EqN e zeroN) := nat_add_eq_zero d e dn en
+    (both_left (EqN (addN d e) zeroN) (EqN r zeroN) de);
+  exact both_intro (XType k r) (LeN 1 n)
+    (both_intro (EqN k 7) (EqN r 0) (nat_le_antisymm k 7 hk
+      (xSubLe xSeven hd (both_left (EqN d zeroN) (EqN e zeroN) parts))
+      (xSubLe hk he (both_right (EqN d zeroN) (EqN e zeroN) parts)))
+      (both_right (EqN (addN d e) zeroN) (EqN r zeroN) de))
+    (xSubLe hn hz (both_right (EqN (addN (addN d e) r) zeroN) (EqN z zeroN) der))
+
+theorem xAllZero {d e r z : Count} (ad : EqN d zeroN) (ae : EqN e zeroN)
+    (ar : EqN r zeroN) (az : EqN z zeroN) : EqN (xReject d e r z) zeroN :=
+  nat_symm d zeroN ad (fun (i : Count) => EqN (xReject i e r z) zeroN)
+    (nat_symm e zeroN ae (fun (j : Count) => EqN (xReject zeroN j r z) zeroN)
+      (nat_symm r zeroN ar (fun (u : Count) => EqN (xReject zeroN zeroN u z) zeroN) az))
+
+theorem xMustPass {k r n d e z : Count} (hk : IsCount k) (hn : IsCount n)
+    (hd : subW k 7 d) (he : subW 7 k e) (hz : subW 1 n z) (tag : XType k r) (pos : LeN 1 n) :
+    EqN (xReject d e r z) zeroN :=
+  tag (EqN (xReject d e r z) zeroN) (fun (eq : EqN k 7) (clear : EqN r 0) =>
+    @xAllZero d e r z (xSubEq xSeven hd (eq (LeN k) (nat_le_refl k)))
+      (xSubEq hk he (eq (fun (t : Count) => LeN t k) (nat_le_refl k))) clear (xSubEq hn hz pos))
+
+# The third subtraction returns an extent. A reversed or empty cut
+# has no members, regardless of the mathematical end of the descriptor.
+def XMatch (P Q : XSet) : Prop := Both (XSubset P Q) (XSubset Q P)
+theorem xExtent {start stop n : Count} (h : subW stop start n) :
+    XMatch (xRange start stop) (xSpan start n) :=
+  h (fun (v : Count) => XMatch (xRange start stop) (xSpan start v))
+    (fun (le : LeN stop start) =>
+      both_intro (XSubset (xRange start stop) (xSpan start zeroN))
+        (XSubset (xSpan start zeroN) (xRange start stop))
+        (fun (p : Count) (hp : IsCount p) (mem : xRange start stop p) =>
+          xNoRange start stop le p hp mem (xSpan start zeroN p))
+        (fun (p : Count) (hp : IsCount p) (mem : xSpan start zeroN p) =>
+          xNoRange start start (nat_le_refl start) p hp mem (xRange start stop p)))
+    (fun (k : Count) (hk : IsCount k) (eq : EqN (addN start k) stop) =>
+      eq (fun (last : Count) => XMatch (xRange start last) (xSpan start k))
+        (both_intro (XSubset (xSpan start k) (xSpan start k)) (XSubset (xSpan start k) (xSpan start k))
+          (fun (p : Count) (hp : IsCount p) (m : xSpan start k p) => m)
+          (fun (p : Count) (hp : IsCount p) (m : xSpan start k p) => m)))
+
+theorem xExtentPositive {start n p : Count} (hn : IsCount n) (hp : IsCount p) (mem : xSpan start n p) :
+    LeN 1 n :=
+  nat_le_cases zeroN n (nat_zero_le n hn) (LeN 1 n)
+    (fun (e : EqN zeroN n) => xNoRange start start (nat_le_refl start) p hp
+      (nat_symm zeroN n e (fun (v : Count) => xSpan start v p) mem) (LeN 1 n))
+    (fun (positive : LtN zeroN n) => positive)
+
+# Conditional jump if guard = 0 skips both zeroing rows. Both branches
+# include the result count, the page predicate and the empty sentinel.
+structure XSelected (P : XSet) (s n : Count) : Prop where
+  first : IsCount s; count : IsCount n; exact : XMatch P (xSpan s n);
+  canonical : EqN n zeroN -> EqN s zeroN
+
+theorem xSelectedCard (P : XSet) (s n : Count) (sel : XSelected P s n) : XCard P n :=
+  XSelected_exact P s n sel (XCard P n) (fun (f : XSubset P (xSpan s n)) (g : XSubset (xSpan s n) P) =>
+    XCard_same (xSpan s n) P n g f (xRangeCard s (XSelected_first P s n sel) n (XSelected_count P s n sel)))
+
+def XBranch (guard s n out len : Count) : Prop :=
+  forall (P : Count -> Count -> Prop), (EqN guard zeroN -> P s n) ->
+    ((EqN guard zeroN -> VoidP) -> P zeroN zeroN) -> P out len
+
+theorem xOnPass {k r lo hi a b s t n : Count} (hs : IsCount s)
+    (l : XMax a lo s) (u : XMin b hi t) (w : subW t s n)
+    (pass : Both (XType k r) (LeN 1 n)) : XSelected (xAdmits k r lo hi a b) s n :=
+  pass (XSelected (xAdmits k r lo hi a b) s n) (fun (tag : XType k r) (positive : LeN 1 n) =>
+    xExtent w (XSelected (xAdmits k r lo hi a b) s n)
+      (fun (into : XSubset (xRange s t) (xSpan s n)) (back : XSubset (xSpan s n) (xRange s t)) =>
+        XSelected_mk (xAdmits k r lo hi a b) s n hs (xSubNat w)
+          (both_intro (XSubset (xAdmits k r lo hi a b) (xSpan s n)) (XSubset (xSpan s n) (xAdmits k r lo hi a b))
+            (fun (p : Count) (hp : IsCount p) (h : xAdmits k r lo hi a b p) =>
+              into p hp (xCutInto l u p hp (both_right (XType k r) (xCut lo hi a b p) h)))
+            (fun (p : Count) (hp : IsCount p) (h : xSpan s n p) =>
+              both_intro (XType k r) (xCut lo hi a b p) tag (xCutFrom l u p hp (back p hp h))))
+          (fun (eq : EqN n zeroN) => nat_not_succ_le_zero zeroN (eq (LeN 1) positive) (EqN s zeroN))))
+
+theorem xOnReject (P : XSet) (empty : XSubset P xNone) : XSelected P zeroN zeroN :=
+  XSelected_mk P zeroN zeroN is_zero is_zero
+    (both_intro (XSubset P (xSpan zeroN zeroN)) (XSubset (xSpan zeroN zeroN) P)
+      (fun (p : Count) (hp : IsCount p) (h : P p) => empty p hp h (xSpan zeroN zeroN p))
+      (fun (p : Count) (hp : IsCount p) (h : xSpan zeroN zeroN p) =>
+        xNoRange zeroN zeroN (nat_le_refl zeroN) p hp h (P p)))
+    (fun (eq : EqN zeroN zeroN) => eq)
+
+theorem xFinish {k r lo hi a b s t n d e z out len : Count}
+    (hk : IsCount k) (hr : IsCount r) (hs : IsCount s) (l : XMax a lo s) (u : XMin b hi t)
+    (w : subW t s n) (hd : subW k 7 d) (he : subW 7 k e) (hz : subW 1 n z)
+    (j : XBranch (xReject d e r z) s n out len) : XSelected (xAdmits k r lo hi a b) out len :=
+  j (XSelected (xAdmits k r lo hi a b))
+    (fun (eq : EqN (xReject d e r z) zeroN) => xOnPass hs l u w (xPass hk hr (xSubNat w) hd he hz eq))
+    (fun (no : EqN (xReject d e r z) zeroN -> VoidP) =>
+      xOnReject (xAdmits k r lo hi a b) (fun (p : Count) (hp : IsCount p) (h : xAdmits k r lo hi a b p) =>
+        h VoidP (fun (tag : XType k r) (cut : xCut lo hi a b p) =>
+          no (xMustPass hk (xSubNat w) hd he hz tag
+            (@xExtentPositive s n p (xSubNat w) hp
+              (both_left (XSubset (xRange s t) (xSpan s n)) (XSubset (xSpan s n) (xRange s t))
+                (xExtent w) p hp (xCutInto l u p hp cut)))))))
+
+# All intermediate differences are the results of Form subW; the additions
+# are shown directly in the dataflow. No assumption about their value,
+# which direction of a comparison holds, or the taken branch.
+theorem xSelector (k r a pages lo hi diff spill t n d e z out len : Count)
+    (hk : IsCount k) (hr : IsCount r) (ha : IsCount a) (hp : IsCount pages) (hh : IsCount hi)
+    (lower : subW lo a diff) (upper : subW (addN a pages) hi spill)
+    (cap : subW (addN a pages) spill t) (width : subW t (addN a diff) n)
+    (kd : subW k 7 d) (dk : subW 7 k e) (short : subW 1 n z)
+    (branch : XBranch (xReject d e r z) (addN a diff) n out len) :
+    XSelected (xAdmits k r lo hi a (addN a pages)) out len :=
+  xFinish hk hr (is_add a diff ha (xSubNat lower)) (xSubLow ha lower)
+    (xSubHigh (is_add a pages ha hp) hh upper cap) width kd dk short branch

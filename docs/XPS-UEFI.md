@@ -12,7 +12,7 @@ From a trusted checkout on x86-64 Linux, as an ordinary user:
 ```sh
 # Proofs only. No native fixture or guest launches.
 ./form --check scripts/xps/Layout.form
-./form --check scripts/xps/Page.form
+./form --check FormLang/XpsPage.form
 lake build FormLang.Experiments.XpsClip
 
 # Native fixture plus two emulated OVMF guests. No XPS or KVM required.
@@ -47,7 +47,7 @@ allocates a described page or dereferences a physical address from the map.
 [Map.form](../scripts/xps/Map.form) accepts an aligned, complete version-1
 snapshot with 1 to 1,024 descriptors, each at least 40 bytes, and rejects
 zero-length, misaligned, overflowing or overlapping physical ranges.
-Descriptor order is irrelevant. [Page.form](../scripts/xps/Page.form)
+Descriptor order is irrelevant. [XpsPage.form](../FormLang/XpsPage.form)
 selects type 7 with the runtime bit clear, clipped to `[1 MiB, 4 GiB)`.
 The low 32 bits of the result give the least eligible 4 KiB page number.
 The high 32 bits count **all** eligible pages, not a contiguous extent.

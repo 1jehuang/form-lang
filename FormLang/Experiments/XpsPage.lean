@@ -2,7 +2,7 @@ import FormLang.Backend.X64Invoke
 import FormLang.Backend.X64Sys
 
 /-!
-The two-result leaf of `scripts/xps/Page.form`. Inputs are descriptor fields,
+The two-result leaf of `FormLang/XpsPage.form`. Inputs are descriptor fields,
 not addresses to dereference. Classify a *snapshot*, never grant ownership.
 The interval 1 MiB .. 4 GiB is a policy choice, not a claim about the XPS's
 installed RAM or about which pages the firmware might use next.

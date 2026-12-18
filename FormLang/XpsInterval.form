@@ -1,0 +1,56 @@
+import XpsCard
+
+# Exact page-set semantics of clipping, not just containment. The endpoint
+# immediately after the last page is never converted to a byte address.
+def XUpper (a b u : Count) : Prop := forall (p : Count), LeN a p -> LeN b p -> LeN u p
+def XFloor (a b l : Count) : Prop := forall (p : Count), LeN p a -> LeN p b -> LeN p l
+structure XMax (a b u : Count) : Prop where
+  left : LeN a u; right : LeN b u; least : XUpper a b u
+structure XMin (a b l : Count) : Prop where
+  left : LeN l a; right : LeN l b; greatest : XFloor a b l
+
+theorem xMaxL {a b : Count} (h : LeN b a) : XMax a b a :=
+  XMax_mk a b a (nat_le_refl a) h (fun (p : Count) (l : LeN a p) (r : LeN b p) => l)
+theorem xMaxR {a b : Count} (h : LeN a b) : XMax a b b :=
+  XMax_mk a b b h (nat_le_refl b) (fun (p : Count) (l : LeN a p) (r : LeN b p) => r)
+theorem xMinL {a b : Count} (h : LeN a b) : XMin a b a :=
+  XMin_mk a b a (nat_le_refl a) h (fun (p : Count) (l : LeN p a) (r : LeN p b) => l)
+theorem xMinR {a b : Count} (h : LeN b a) : XMin a b b :=
+  XMin_mk a b b h (nat_le_refl b) (fun (p : Count) (l : LeN p a) (r : LeN p b) => r)
+
+def xCut (lo hi a b p : Count) : Prop := Both (xRange a b p) (xRange lo hi p)
+theorem xCutInto {lo hi a b start stop : Count} (x : XMax a lo start) (y : XMin b hi stop) :
+    XSubset (xCut lo hi a b) (xRange start stop) :=
+  fun (p : Count) (hp : IsCount p) (h : xCut lo hi a b p) =>
+    h (xRange start stop p) (fun (d : xRange a b p) (w : xRange lo hi p) =>
+      @xRangeMake start stop p (XMax_least a lo start x p (xRangeLow d) (xRangeLow w))
+        (XMin_greatest b hi stop y (succN p) (xRangeHigh d) (xRangeHigh w)))
+theorem xCutFrom {lo hi a b start stop : Count} (x : XMax a lo start) (y : XMin b hi stop) :
+    XSubset (xRange start stop) (xCut lo hi a b) :=
+  fun (p : Count) (hp : IsCount p) (h : xRange start stop p) =>
+    both_intro (xRange a b p) (xRange lo hi p)
+      (@xRangeMake a b p (nat_le_trans a start p (XMax_left a lo start x) (xRangeLow h))
+        (nat_le_trans (succN p) stop b (xRangeHigh h) (XMin_left b hi stop y)))
+      (@xRangeMake lo hi p (nat_le_trans lo start p (XMax_right a lo start x) (xRangeLow h))
+        (nat_le_trans (succN p) stop hi (xRangeHigh h) (XMin_right b hi stop y)))
+
+theorem xOutsideLeft {lo hi a b : Count} (h : LeN b lo) : XSubset (xCut lo hi a b) xNone :=
+  fun (p : Count) (hp : IsCount p) (mem : xCut lo hi a b p) =>
+    mem VoidP (fun (r : xRange a b p) (w : xRange lo hi p) =>
+      xNoRange lo b h p hp (xRangeMake (xRangeLow w) (xRangeHigh r)))
+theorem xOutsideRight {lo hi a b : Count} (h : LeN hi a) : XSubset (xCut lo hi a b) xNone :=
+  fun (p : Count) (hp : IsCount p) (mem : xCut lo hi a b p) =>
+    mem VoidP (fun (r : xRange a b p) (w : xRange lo hi p) =>
+      xNoRange a hi h p hp (xRangeMake (xRangeLow r) (xRangeHigh w)))
+
+theorem xClippedCard {lo hi a b start stop : Count} (x : XMax a lo start) (y : XMin b hi stop)
+    (n : Count) (hs : IsCount start) (hn : IsCount n) (sum : EqN (addN start n) stop) :
+    XCard (xCut lo hi a b) n :=
+  XCard_same (xRange start stop) (xCut lo hi a b) n (xCutFrom x y) (xCutInto x y)
+    (sum (fun (endp : Count) => XCard (xRange start endp) n) (xRangeCard start hs n hn))
+
+# A physical interval is eligible only when both its type and runtime
+# bit permit it. These tags are independent of overlap checking.
+def XType (kind runtime : Count) : Prop := Both (EqN kind 7) (EqN runtime 0)
+def xAdmits (kind runtime lo hi a b p : Count) : Prop :=
+  Both (XType kind runtime) (xCut lo hi a b p)

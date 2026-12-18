@@ -1,0 +1,193 @@
+import XpsSelector
+import XpsRadix
+
+# A weakest-precondition interpreter for this forward-only fragment of the
+# Form ISA. Its sole client pins every reflected row separately. Supports
+# LI, ADD, SUB, JZ and JMP only, register numbers 0..18 and forward row
+# distances 1..4. Not a validator for arbitrary images. Binary immediates
+# are kept under the same doubling parameter as the snapshot certificate.
+def XImage : Type4 := forall (W : Type2) (I : Type3),
+  (W -> W) -> (W -> W) -> W -> (W -> W -> W -> W -> I -> I) -> I -> I
+
+# Finite selectors. The pair of residues mod 4 and 5 distinguishes every
+# register in this closed image. A read outside initialized registers has
+# false precondition, rather than a guessed initial value.
+def XWheel4 : Type1 := Type -> Prop -> Prop -> Prop -> Prop -> Prop
+def xTurn4 (s : XWheel4) : XWheel4 := fun (T : Type) (a b c d : Prop) => s T b c d a
+def xFirst4 : XWheel4 := fun (T : Type) (a b c d : Prop) => a
+def xPick4 (i : Count) : Prop -> Prop -> Prop -> Prop -> Prop := i XWheel4 xTurn4 xFirst4 Prop
+def xBack4 (s : XWheel4) : XWheel4 := fun (T : Type) (a b c d : Prop) => s T d a b c
+def xTest4 (i j : Count) (hit miss : Prop) : Prop :=
+  i XWheel4 xTurn4 (j XWheel4 xBack4 xFirst4) Prop hit miss miss miss
+
+def XWheel5 : Type1 := Type -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop
+def xTurn5 (s : XWheel5) : XWheel5 := fun (T : Type) (a b c d e : Prop) => s T b c d e a
+def xFirst5 : XWheel5 := fun (T : Type) (a b c d e : Prop) => a
+def xPick5 (i : Count) : Prop -> Prop -> Prop -> Prop -> Prop -> Prop := i XWheel5 xTurn5 xFirst5 Prop
+def xBack5 (s : XWheel5) : XWheel5 := fun (T : Type) (a b c d e : Prop) => s T e a b c d
+def xTest5 (i j : Count) (hit miss : Prop) : Prop :=
+  i XWheel5 xTurn5 (j XWheel5 xBack5 xFirst5) Prop hit miss miss miss miss
+
+def XWheel8 : Type1 := Type -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop
+def xTurn8 (s : XWheel8) : XWheel8 := fun (T : Type) (a b c d e f g h : Prop) => s T b c d e f g h a
+def xFirst8 : XWheel8 := fun (T : Type) (a b c d e f g h : Prop) => a
+def xPick8 (i : Count) : Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop := i XWheel8 xTurn8 xFirst8 Prop
+
+def XBank : Type2 := Count -> (Count -> Prop) -> Prop
+def xUninit (i : Count) (k : Count -> Prop) : Prop := VoidP
+def xPut (r : XBank) (i v j : Count) (k : Count -> Prop) : Prop :=
+  xTest4 i j (xTest5 i j (k v) (r j k)) (r j k)
+def xInitial (kind runtime first pages : Count) : XBank :=
+  xPut (xPut (xPut (xPut xUninit 0 kind) 1 runtime) 2 first) 3 pages
+
+def XNext : Type2 := Count -> XBank -> Prop
+def xExecRow (d : XShift) (op dst left right : XBits) (tail : XNext) (r : XBank) : Prop :=
+  let i := dst xTwice;
+  let a := left xTwice;
+  let b := right xTwice;
+  xPick8 (op xTwice)
+    (tail 1 (xPut r i (left d)))
+    (r a (fun (x : Count) => r b (fun (y : Count) => tail 1 (xPut r i (addN x y)))))
+    (r a (fun (x : Count) => r b (fun (y : Count) =>
+      forall (v : Count), subW x y v -> tail 1 (xPut r i v))))
+    VoidP VoidP VoidP
+    (r i (fun (test : Count) => Both (EqN test zeroN -> tail b r)
+      ((EqN test zeroN -> VoidP) -> tail 1 r)))
+    (tail a r)
+
+# A distance of 1 executes the next instruction. A distance of 4 skips
+# three complete rows. Falling outside the pinned program is not success.
+def xInstruction (d : XShift) (op dst left right : XBits) (tail : XNext)
+    (distance : Count) (r : XBank) : Prop :=
+  xPick4 distance (tail 3 r) (xExecRow d op dst left right tail r) (tail 1 r) (tail 2 r)
+def xDone (post : Count -> Count -> Prop) (distance : Count) (r : XBank) : Prop :=
+  xPick4 distance VoidP (r 4 (fun (first : Count) => r 5 (post first))) VoidP VoidP
+
+# Lift the continuation to @image's row-carrier universe.
+def XRows : Type3 := forall (Q : Type2), (XNext -> Q) -> Q
+def xRow (d : XShift) (op dst left right : XBits) (rest : XRows) : XRows :=
+  fun (Q : Type2) (k : XNext -> Q) => rest Q
+    (fun (tail : XNext) => k (xInstruction d op dst left right tail))
+def xEnd (post : Count -> Count -> Prop) : XRows := fun (Q : Type2) (k : XNext -> Q) => k (xDone post)
+def xWP (image : XImage) (d : XShift) (kind runtime first pages : Count)
+    (post : Count -> Count -> Prop) : Prop :=
+  image XBits XRows xE xO xZ (xRow d) (xEnd post) XNext (fun (run : XNext) => run)
+    1 (xInitial kind runtime first pages)
+
+# Constructor-free dataflow obtained by reducing the verifier on the
+# reflected twenty rows. The base, cap, type and unit remain parameters
+# so no unary term for 2^20 has to be built by the checker.
+def xFlow (k r a pages lo hi good unit : Count) (post : Count -> Count -> Prop) : Prop :=
+  forall (diff : Count), subW lo a diff ->
+  forall (spill : Count), subW (addN a pages) hi spill ->
+  forall (t : Count), subW (addN a pages) spill t ->
+  forall (n : Count), subW t (addN a diff) n ->
+  forall (d : Count), subW k good d ->
+  forall (e : Count), subW good k e ->
+  forall (z : Count), subW unit n z ->
+    Both (EqN (xReject d e r z) zeroN -> post (addN a diff) n)
+         ((EqN (xReject d e r z) zeroN -> VoidP) -> post zeroN zeroN)
+
+def xOneBit : XBits := xO xZ
+def xSevenBits : XBits := xO (xO xOneBit)
+def xFourMore (x : XBits) : XBits := xE (xE (xE (xE x)))
+def xLow : XBits := xFourMore (xFourMore xOneBit)
+def xHigh : XBits := xFourMore (xFourMore (xFourMore xLow))
+
+theorem xOddNat (f : XShift) (law : XDouble f) (a : Count) (ha : IsCount a) :
+    IsCount (succN (f a)) := is_succ (f a) (xTwiceCount f law a ha)
+theorem xOneBitValue (f : XShift) (law : XDouble f) : EqN 1 (xOneBit f) :=
+  nat_congr succN zeroN (f zeroN) (law zeroN is_zero)
+theorem xSevenBitValue (f : XShift) (law : XDouble f) : EqN 7 (xSevenBits f) := by
+  have three : EqN 3 (succN (f 1)) := nat_congr succN 2 (f 1) (law 1 xOne);
+  have n3 : IsCount 3 := is_succ 2 (is_succ 1 xOne);
+  have seven : EqN 7 (succN (f 3)) := nat_congr succN 6 (f 3) (law 3 n3);
+  exact xOneBitValue f law (fun (x : Count) => EqN 7 (succN (f (succN (f x)))))
+    (three (fun (n : Count) => EqN 7 (succN (f n))) seven)
+
+def XWordNat (x : XBits) : Prop := forall (f : XShift), XDouble f -> IsCount (x f)
+theorem xFourNat (x : XBits) (h : XWordNat x) : XWordNat (xFourMore x) :=
+  fun (f : XShift) (law : XDouble f) => xTwiceCount f law (f (f (f (x f))))
+    (xTwiceCount f law (f (f (x f))) (xTwiceCount f law (f (x f)) (xTwiceCount f law (x f) (h f law))))
+theorem xLowNat : XWordNat xLow := xFourNat (xFourMore xOneBit)
+  (xFourNat xOneBit (fun (f : XShift) (law : XDouble f) => xOddNat f law zeroN is_zero))
+theorem xHighNat : XWordNat xHigh := xFourNat (xFourMore (xFourMore xLow))
+  (xFourNat (xFourMore xLow) (xFourNat xLow xLowNat))
+
+def xPost (k r a pages lo hi : Count) : Count -> Count -> Prop :=
+  XSelected (xAdmits k r lo hi a (addN a pages))
+theorem xFlowExact (k r a pages lo hi : Count) (hk : IsCount k) (hr : IsCount r)
+    (ha : IsCount a) (hp : IsCount pages) (hh : IsCount hi) :
+    xFlow k r a pages lo hi 7 1 (xPost k r a pages lo hi) :=
+  fun (diff : Count) (lower : subW lo a diff) (spill : Count) (upper : subW (addN a pages) hi spill)
+    (t : Count) (cap : subW (addN a pages) spill t) (n : Count) (width : subW t (addN a diff) n)
+    (d : Count) (kd : subW k 7 d) (e : Count) (dk : subW 7 k e) (z : Count) (short : subW 1 n z) =>
+    let ok := EqN (xReject d e r z) zeroN;
+    let post := xPost k r a pages lo hi;
+    both_intro (ok -> post (addN a diff) n) ((ok -> VoidP) -> post zeroN zeroN)
+      (fun (eq : ok) => xSelector k r a pages lo hi diff spill t n d e z (addN a diff) n
+        hk hr ha hp hh lower upper cap width kd dk short
+        (fun (P : Count -> Count -> Prop) (yes : ok -> P (addN a diff) n)
+          (no : (ok -> VoidP) -> P zeroN zeroN) => yes eq))
+      (fun (bad : ok -> VoidP) => xSelector k r a pages lo hi diff spill t n d e z zeroN zeroN
+        hk hr ha hp hh lower upper cap width kd dk short
+        (fun (P : Count -> Count -> Prop) (yes : ok -> P (addN a diff) n)
+          (no : (ok -> VoidP) -> P zeroN zeroN) => no bad))
+
+theorem xPageLaw (f : XShift) (law : XDouble f) (k r a pages : Count) (hk : IsCount k)
+    (hr : IsCount r) (ha : IsCount a) (hp : IsCount pages) :
+    xFlow k r a pages (xLow f) (xHigh f) (xSevenBits f) (xOneBit f)
+      (xPost k r a pages (xLow f) (xHigh f)) :=
+  let req := xFlow k r a pages (xLow f) (xHigh f);
+  let post := xPost k r a pages (xLow f) (xHigh f);
+  xSevenBitValue f law (fun (seven : Count) => req seven (xOneBit f) post)
+    (xOneBitValue f law (fun (one : Count) => req 7 one post)
+      (xFlowExact k r a pages (xLow f) (xHigh f) hk hr ha hp (xHighNat f law)))
+
+# Construct an actual endpoint, ruling out a vacuous precondition caused
+# by a missing arithmetic result or by an undecidable branch predicate.
+def XReaches (img : XImage) (f : XShift) (k r a pages s n : Count) : Prop :=
+  forall (post : Count -> Count -> Prop), xWP img f k r a pages post -> post s n
+
+theorem xDifference {a b : Count} (ha : IsCount a) (hb : IsCount b) (Z : Prop)
+    (next : forall (v : Count), subW a b v -> Z) : Z :=
+  natural_sub a b ha hb Z (fun (v : Count) (hv : IsCount v) (res : ResultW (subW a b) v) =>
+    next v (both_left (subW a b v) (forall (x : Count), subW a b x -> EqN v x) res))
+
+theorem xDecideBranch {g : Count} (hg : IsCount g) (Z : Prop)
+    (yes : EqN g zeroN -> Z) (no : (EqN g zeroN -> VoidP) -> Z) : Z :=
+  nat_le_cases zeroN g (nat_zero_le g hg) Z
+    (fun (e : EqN zeroN g) => yes (nat_symm zeroN g e))
+    (fun (lt : LtN zeroN g) => no (fun (e : EqN g zeroN) => nat_not_succ_le_zero zeroN (e (LeN 1) lt)))
+
+def XRealize (k r a pages lo hi good unit s n : Count) : Prop :=
+  forall (post : Count -> Count -> Prop), xFlow k r a pages lo hi good unit post -> post s n
+
+theorem xRealize (k r a pages lo hi good unit : Count) (hk : IsCount k) (hr : IsCount r)
+    (ha : IsCount a) (hp : IsCount pages) (hl : IsCount lo) (hh : IsCount hi)
+    (hg : IsCount good) (hu : IsCount unit) (Z : Prop)
+    (done : forall (s n : Count), XRealize k r a pages lo hi good unit s n -> Z) : Z := by
+  have hb : IsCount (addN a pages) := is_add a pages ha hp;
+  apply xDifference hl ha Z;
+  intro (diff : Count) (lower : subW lo a diff);
+  apply xDifference hb hh Z;
+  intro (spill : Count) (upper : subW (addN a pages) hi spill);
+  apply xDifference hb (xSubNat upper) Z;
+  intro (t : Count) (cap : subW (addN a pages) spill t);
+  apply xDifference (xSubNat cap) (is_add a diff ha (xSubNat lower)) Z;
+  intro (n : Count) (width : subW t (addN a diff) n);
+  apply xDifference hk hg Z;
+  intro (d : Count) (kd : subW k good d);
+  apply xDifference hg hk Z;
+  intro (e : Count) (dk : subW good k e);
+  apply xDifference hu (xSubNat width) Z;
+  intro (z : Count) (short : subW unit n z);
+  have ok : IsCount (xReject d e r z) := is_add (addN (addN d e) r) z
+    (is_add (addN d e) r (is_add d e (xSubNat kd) (xSubNat dk)) hr) (xSubNat short);
+  exact xDecideBranch ok Z
+    (fun (eq : EqN (xReject d e r z) zeroN) => done (addN a diff) n (fun (P : Count -> Count -> Prop) (wp : xFlow k r a pages lo hi good unit P) =>
+      both_left (EqN (xReject d e r z) zeroN -> P (addN a diff) n) ((EqN (xReject d e r z) zeroN -> VoidP) -> P zeroN zeroN)
+        (wp diff lower spill upper t cap n width d kd e dk z short) eq))
+    (fun (neq : EqN (xReject d e r z) zeroN -> VoidP) => done zeroN zeroN (fun (P : Count -> Count -> Prop) (wp : xFlow k r a pages lo hi good unit P) =>
+      both_right (EqN (xReject d e r z) zeroN -> P (addN a diff) n) ((EqN (xReject d e r z) zeroN -> VoidP) -> P zeroN zeroN)
+        (wp diff lower spill upper t cap n width d kd e dk z short) neq))

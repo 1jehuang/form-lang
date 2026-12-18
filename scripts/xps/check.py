@@ -98,7 +98,7 @@ def build(d):
     adapters = json.loads((d / 'adapters.json').read_text())
     run(d, FORM, '--check', HERE / 'Layout.form')
     run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
-        HERE / 'Page.form', 'page.o')
+        ROOT / 'FormLang/XpsPage.form', 'page.o')
     require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
     for stem in ('Probe', 'Map'):
         run(d, FORM, '--assembly', HERE / (stem + '.form'), stem + '.s')
