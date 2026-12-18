@@ -130,4 +130,23 @@ theorem packedSummary (ds : List Row) :
     | cons a as ih => simp only [List.map_cons, List.foldl_cons, update_eq, ih]
   rw [eq]; exact summary_exact ds
 
+-- The development gate supplies the observed normalized rows as Nat
+-- literals. Reduce only a small fold, never the expanded list of pages.
+scoped instance (d : Row) : Decidable d.valid := by unfold Row.valid; infer_instance
+scoped instance : DecidableRel Row.apart := fun a b => by unfold Row.apart; infer_instance
+
+structure Confirmed (ds : List Row) (least total : Nat) : Prop where
+  valid : ∀ d ∈ ds, d.valid
+  apart : ds.Pairwise Row.apart
+  nodup : (eligible ds).Nodup
+  result : (Summary.mk least total).describes (eligible ds)
+
+theorem confirm {ds : List Row} {least total : Nat} (hv : ∀ d ∈ ds, d.valid)
+    (ha : ds.Pairwise Row.apart)
+    (result : let s := (ds.map packed).foldl update ⟨0,0⟩
+              s.least = least ∧ s.total = total) : Confirmed ds least total := by
+  refine ⟨hv, ha, distinct ha, ?_⟩
+  rw [← result.1, ← result.2]
+  exact packedSummary ds
+
 end FormLang.Experiments.XpsABI

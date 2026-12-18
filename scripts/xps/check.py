@@ -201,6 +201,22 @@ def digest(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def confirm_snapshot(rows, word):
+    # Only numeric literals, not sysfs strings. Do not save physical ranges
+    # or include them in diagnostics. The word came from native mapSummary.
+    data = ','.join(f'⟨{k:d},{attr >> 63:d},{base // 4096:d},{pages:d}⟩'
+                    for k, base, pages, attr in rows)
+    source = f'''import FormLang.Experiments.XpsClip
+open FormLang.Experiments.XpsPage FormLang.Experiments.XpsABI
+def rows : List Row := [{data}]
+example : Confirmed rows {word & 0xffffffff:d} {word >> 32:d} := by
+  apply confirm <;> decide +kernel
+'''
+    p = sp.run(['lake', 'env', 'lean', '--stdin'], cwd=ROOT, timeout=90,
+               input=source.encode(), stdout=sp.PIPE, stderr=sp.STDOUT)
+    require(p.returncode == 0, 'Lean did not confirm the normalized snapshot and native result')
+
+
 def check(d, portable):
     form_hash, firmware_hash = digest(FORM.read_bytes()), digest(OVMF.read_bytes())
     if not portable:
@@ -216,7 +232,9 @@ def check(d, portable):
         probe.check_text()
         evidence['portable_fixture_entries'] = probe.calls
     else:
-        evidence['xps'] = native.check(d, text)
+        report, rows, word = native.check(d, text)
+        confirm_snapshot(rows, word)
+        evidence['xps'] = dict(report, kernel_confirmed_snapshot=True)
     boots = []
     for accel in (['tcg'] if portable else ['kvm', 'tcg']):
         with ThreadPoolExecutor(max_workers=2) as pool:

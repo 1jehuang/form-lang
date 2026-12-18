@@ -134,6 +134,7 @@ class Probe:
             self.call(data, stride=stride, result=ERR + 33)
         else:
             self.call(data, stride=stride, total=expected >> 32)
+        return actual
 
     def controls(self):
         row = (7, 256 * 4096, 2, 0)
@@ -172,6 +173,7 @@ class Probe:
 
     def per_cpu(self, rows):
         count = 0
+        words = set()
         original = os.sched_getaffinity(0)
         require(original == set(range(16)), 'must have access to the 16 logical CPUs')
         try:
@@ -188,12 +190,13 @@ class Probe:
                     require((span.first, span.pages) == (word & 0xffffffff, word >> 32),
                             'native page run differed from the byte reference')
                     count += 1
-                self.snapshot(rows, 40)
-                self.snapshot(rows[::-1], 48)
-                self.snapshot(rows, 64)
+                words.add(self.snapshot(rows, 40))
+                words.add(self.snapshot(rows[::-1], 48))
+                words.add(self.snapshot(rows, 64))
         finally:
             os.sched_setaffinity(0, original)
-        return count
+        require(len(words) == 1, 'different native words across CPUs or descriptor layouts')
+        return count, words.pop()
 
 
 def check(temp, text):
@@ -201,9 +204,9 @@ def check(temp, text):
     require(reference(rows) not in (INVALID, 0), 'no usable XPS firmware evidence')
     probe = Probe(temp, text)
     probe.controls()
-    count = probe.per_cpu(rows)
+    count, word = probe.per_cpu(rows)
     probe.check_text()
     require(host() == machine and host_rows() == rows, 'XPS inventory changed during test')
-    return dict(machine=machine, cpuid=probe.signature(), logical_cpus=16, page_tests=count,
-                fixture_entries=probe.calls, linux_intervals=len(rows),
-                normalized_low_pages=reference(rows) >> 32)
+    report = dict(machine=machine, cpuid=probe.signature(), logical_cpus=16, page_tests=count,
+                  fixture_entries=probe.calls, linux_intervals=len(rows), normalized_low_pages=word >> 32)
+    return report, rows, word
