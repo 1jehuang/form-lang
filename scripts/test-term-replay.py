@@ -908,7 +908,8 @@ def hosted(work, modules):
     terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy|dispatch|(?:mask|word)(?![ \t]+=))[ \t]+')
     # Key by full path: the Linux application and firmware roots both
     # contain a Probe.form, and their architecture obligations differ.
-    models = (SYSTEM/'Architecture.form', SYSTEM/'XpsHardware.form', XPS/'XpsFirmware.form')
+    models = (SYSTEM/'Architecture.form', SYSTEM/'XpsHardware.form',
+              XPS/'XpsFirmware.form', XPS/'XpsDevices.form')
     witnesses, owners = {}, {}
     for model in models:
         for name, expected in architecture_witnesses(model).items():

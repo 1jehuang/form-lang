@@ -1,0 +1,146 @@
+import Groups
+
+# The model is an I/O admission contract, not a claim about installed
+# translation tables. Permit is a requester's page policy for ONE access
+# direction. Instantiate it separately for reads and writes. A miss has
+# no authority, even if the raw policy mistakenly mentions it.
+def DFalse : Prop := forall (P : Prop), P
+def DSame (a b : Domain_Tag) : Prop := forall (P : Domain_Tag -> Prop), P a -> P b
+def DLive (a : Domain_Tag) : Prop := DSame a Domain_Miss -> DFalse
+def DSiblings (x y : Domain_Key) : Prop := DSame (Domain x) (Domain y)
+theorem dSelf (a : Domain_Tag) : DSame a a := fun (P : Domain_Tag -> Prop) (h : P a) => h
+theorem dFlip {a b : Domain_Tag} (e : DSame a b) : DSame b a :=
+  e (fun (k : Domain_Tag) => DSame k a) (dSelf a)
+theorem dChain {a b c : Domain_Tag} (e : DSame a b) (f : DSame b c) : DSame a c := f (DSame a) e
+
+def DPermit (A : Type) : Type2 := Domain_Tag -> A -> Prop
+def DRequested (A : Type) : Type3 := Domain_Key -> A -> Prop
+def DGrant (A : Type) (permit : DPermit A) (x : Domain_Key) (p : A) : Prop :=
+  forall (P : Prop), (DLive (Domain x) -> permit (Domain x) p -> P) -> P
+
+theorem dNoMiss (A : Type) (permit : DPermit A) (x : Domain_Key) (p : A)
+    (miss : DSame (Domain x) Domain_Miss) (h : DGrant A permit x p) : DFalse :=
+  h DFalse (fun (ok : DLive (Domain x)) (allowed : permit (Domain x) p) => ok miss)
+
+def DClosed (A : Type) (requests : DRequested A) : Prop :=
+  forall (x y : Domain_Key), DSiblings x y -> forall (p : A), requests x p -> requests y p
+
+theorem dGroupClosed (A : Type) (permit : DPermit A) : DClosed A (DGrant A permit) :=
+  fun (x y : Domain_Key) (e : DSiblings x y) (p : A) (h : DGrant A permit x p) =>
+    e (fun (g : Domain_Tag) => forall (P : Prop), (DLive g -> permit g p -> P) -> P) h
+
+# A policy naming only one function in a shared group is not implementable
+# by any policy of whole groups. This is a negative result, not advice to
+# enlarge the requested permissions.
+theorem dNoSplit (A : Type) (asks : DRequested A) (x y : Domain_Key) (p : A)
+    (e : DSiblings x y) (yes : asks x p) (no : asks y p -> DFalse)
+    (permit : DPermit A) (complete : forall (i : Domain_Key) (a : A), asks i a -> DGrant A permit i a)
+    (sound : forall (i : Domain_Key) (a : A), DGrant A permit i a -> asks i a) : DFalse :=
+  no (sound y p (dGroupClosed A permit x y e p (complete x p yes)))
+
+theorem dUsbPair : DSiblings Domain_K10 Domain_K12 := dSelf Domain_usbA
+theorem dBusPair : DSiblings Domain_K21 Domain_K22 := dSelf Domain_bus
+theorem dHubPair : DSiblings Domain_K23 Domain_K26 := dSelf Domain_chipset
+theorem dMixedPair : DSiblings Domain_K15 Domain_K16 := dSelf Domain_usbB
+
+# The greatest group policy compatible with a per-function request:
+# intersections, never unions. Including one nonconsenting sibling is
+# forbidden. No actual IOMMU programming, device reset or enable here.
+def dIntersect (A : Type) (asks : DRequested A) (g : Domain_Tag) (p : A) : Prop :=
+  forall (i : Domain_Key), DSame g (Domain i) -> asks i p
+theorem dRespects (A : Type) (asks : DRequested A) (x : Domain_Key) (p : A)
+    (h : DGrant A (dIntersect A asks) x p) : asks x p :=
+  h (asks x p) (fun (live : DLive (Domain x)) (all : dIntersect A asks (Domain x) p) => all x (dSelf (Domain x)))
+theorem dGreatest (A : Type) (asks : DRequested A) (permit : DPermit A)
+    (safe : forall (i : Domain_Key) (p : A), DGrant A permit i p -> asks i p)
+    (x : Domain_Key) (p : A) (h : DGrant A permit x p) : DGrant A (dIntersect A asks) x p :=
+  fun (P : Prop) (next : DLive (Domain x) -> dIntersect A asks (Domain x) p -> P) =>
+    h P (fun (live : DLive (Domain x)) (ok : permit (Domain x) p) =>
+      next live (fun (i : Domain_Key) (e : DSiblings x i) => safe i p (dGroupClosed A permit x i e p h)))
+theorem dComplete (A : Type) (asks : DRequested A) (closed : DClosed A asks)
+    (x : Domain_Key) (p : A) (live : DLive (Domain x)) (h : asks x p) :
+    DGrant A (dIntersect A asks) x p :=
+  fun (P : Prop) (next : DLive (Domain x) -> dIntersect A asks (Domain x) p -> P) =>
+    next live (fun (i : Domain_Key) (e : DSiblings x i) => closed x i e p h)
+
+def DNotRequested (A : Type) (asks : DRequested A) (p : A) : Prop :=
+  forall (i : Domain_Key), asks i p -> DFalse
+
+# Reply history, newest first. A read records the actual address and
+# value, not a permission bit. The write address is the only location
+# allowed to change. Faults append no values and do not change memory.
+# Physical use needs every transaction to refine this relation with stable
+# identities, no alias or bypass, and no stale or buffered traffic.
+def DMemory (A V : Type) : Type := A -> V
+def DFrame (A V : Type) (p : A) (before after : DMemory A V) : Prop :=
+  forall (q : A), ((forall (P : A -> Prop), P p -> P q) -> DFalse) ->
+    forall (Q : V -> Prop), Q (before q) -> Q (after q)
+def DLog (A V : Type) : Type1 := forall (T : Type), T -> (A -> V -> T -> T) -> T
+def dNil (A V : Type) : DLog A V := fun (T : Type) (z : T) (f : A -> V -> T -> T) => z
+def dRecord (A V : Type) (p : A) (v : V) (xs : DLog A V) : DLog A V :=
+  fun (T : Type) (z : T) (f : A -> V -> T -> T) => f p v (xs T z f)
+
+def DMediated (A V : Type) (reads writes : DRequested A)
+    (before after : DMemory A V) (out : DLog A V) : Prop :=
+  forall (I : DMemory A V -> DLog A V -> Prop), I before (dNil A V) ->
+    (forall (m : DMemory A V) (xs : DLog A V), I m xs -> forall (i : Domain_Key) (p : A),
+      DGrant A (dIntersect A reads) i p -> I m (dRecord A V p (m p) xs)) ->
+    (forall (m : DMemory A V) (xs : DLog A V), I m xs -> forall (i : Domain_Key) (p : A),
+      DGrant A (dIntersect A writes) i p -> forall (m2 : DMemory A V), DFrame A V p m m2 -> I m2 xs) ->
+    I after out
+
+theorem dPrivate (A V : Type) (reads writes : DRequested A)
+    (before after : DMemory A V) (out : DLog A V) (run : DMediated A V reads writes before after out)
+    (q : A) (absent : DNotRequested A writes q) (Q : V -> Prop) (start : Q (before q)) : Q (after q) :=
+  run (fun (m : DMemory A V) (xs : DLog A V) => Q (m q)) start
+    (fun (m : DMemory A V) (xs : DLog A V) (ih : Q (m q)) (i : Domain_Key) (p : A)
+      (access : DGrant A (dIntersect A reads) i p) => ih)
+    (fun (m : DMemory A V) (xs : DLog A V) (ih : Q (m q)) (i : Domain_Key) (p : A)
+      (access : DGrant A (dIntersect A writes) i p) (m2 : DMemory A V) (step : DFrame A V p m m2) =>
+      step q (fun (eq : forall (P : A -> Prop), P p -> P q) =>
+        absent i (eq (writes i) (dRespects A writes i p access))) Q ih)
+
+def DHidden (A V : Type) (q : A) (out : DLog A V) : Prop :=
+  out Prop (DFalse -> DFalse) (fun (p : A) (v : V) (rest : Prop) =>
+    forall (P : Prop), (((forall (F : A -> Prop), F p -> F q) -> DFalse) -> rest -> P) -> P)
+theorem dReadFrame (A V : Type) (reads writes : DRequested A)
+    (before after : DMemory A V) (out : DLog A V) (run : DMediated A V reads writes before after out)
+    (q : A) (absent : DNotRequested A reads q) : DHidden A V q out :=
+  run (fun (m : DMemory A V) (xs : DLog A V) => DHidden A V q xs) (fun (v : DFalse) => v)
+    (fun (m : DMemory A V) (xs : DLog A V) (ih : DHidden A V q xs) (i : Domain_Key) (p : A)
+      (access : DGrant A (dIntersect A reads) i p) (P : Prop)
+      (use : ((forall (F : A -> Prop), F p -> F q) -> DFalse) -> DHidden A V q xs -> P) =>
+      use (fun (e : forall (F : A -> Prop), F p -> F q) =>
+        absent i (e (reads i) (dRespects A reads i p access))) ih)
+    (fun (m : DMemory A V) (xs : DLog A V) (ih : DHidden A V q xs) (i : Domain_Key) (p : A)
+      (access : DGrant A (dIntersect A writes) i p) (m2 : DMemory A V) (step : DFrame A V p m m2) => ih)
+
+# Constructive availability: misses cannot obtain a grant, and a live
+# group with unanimous requests can actually produce a nonempty trace.
+def dEnabled (yes no : Type -> Prop) (t : Domain_Tag) : Prop :=
+  t (Type -> Prop) no yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes Prop
+def DKnown (t : Domain_Tag) : Prop :=
+  dEnabled (fun (u : Type) => DFalse -> DFalse) (fun (u : Type) => DFalse) t
+theorem dKnownLive {t : Domain_Tag} (h : DKnown t) : DLive t :=
+  fun (e : DSame t Domain_Miss) => e DKnown h
+theorem dActive : DLive (Domain Domain_K10) :=
+  @dKnownLive Domain_usbA (fun (v : DFalse) => v)
+
+theorem dIdle (A V : Type) (reads writes : DRequested A) (m : DMemory A V) :
+    DMediated A V reads writes m m (dNil A V) :=
+  fun (I : DMemory A V -> DLog A V -> Prop) (z : I m (dNil A V))
+    (rd : forall (s : DMemory A V) (xs : DLog A V), I s xs -> forall (i : Domain_Key) (p : A),
+      DGrant A (dIntersect A reads) i p -> I s (dRecord A V p (s p) xs))
+    (wr : forall (s : DMemory A V) (xs : DLog A V), I s xs -> forall (i : Domain_Key) (p : A),
+      DGrant A (dIntersect A writes) i p -> forall (t : DMemory A V), DFrame A V p s t -> I t xs) => z
+
+theorem dReadOnce (A V : Type) (reads writes : DRequested A) (m : DMemory A V) (p : A)
+    (h : dIntersect A reads Domain_usbA p) :
+    DMediated A V reads writes m m (dRecord A V p (m p) (dNil A V)) :=
+  fun (I : DMemory A V -> DLog A V -> Prop) (z : I m (dNil A V))
+    (rd : forall (s : DMemory A V) (xs : DLog A V), I s xs -> forall (i : Domain_Key) (a : A),
+      DGrant A (dIntersect A reads) i a -> I s (dRecord A V a (s a) xs))
+    (wr : forall (s : DMemory A V) (xs : DLog A V), I s xs -> forall (i : Domain_Key) (a : A),
+      DGrant A (dIntersect A writes) i a -> forall (t : DMemory A V), DFrame A V a s t -> I t xs) =>
+    rd m (dNil A V) z Domain_K10 p (fun (P : Prop) (use : DLive Domain_usbA -> dIntersect A reads Domain_usbA p -> P) =>
+      use dActive h)

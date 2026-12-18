@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only XPS evidence for native Form. Never accesses physical memory."""
 import ctypes as c
+import hashlib
 import itertools
 import json
 import os
@@ -18,6 +19,9 @@ KERNEL = HERE.parent / 'kernel'
 FORM = ROOT / 'form'
 CPU = Path('/sys/devices/system/cpu')
 CPUS = set(range(16))
+DEVICES = '543acdd257dcd79c3319eb11a2f3699374b20285036247398d8c9c1cb8d40434 Device'
+TAGS = ('host display thermal media portA portB portC portD aux accelerator usbA serial link '
+        'usbB radio wireless controlA controlB bus chipset storage').split()
 HARDWARE = '69bfaee9f39e9ef6e64046e603e6639fc1ceea88462f932d18ab5bb57f2a57b6 XpsQuery XpsWalk'
 
 
@@ -28,8 +32,8 @@ def run(d, *cmd):
     return p.stdout
 
 
-def shared(d, stem):
-    run(d, FORM, '--assembly', '--architecture', HARDWARE, KERNEL / (stem + '.form'), stem + '.s')
+def shared(d, stem, directory=KERNEL, profile=HARDWARE):
+    run(d, FORM, '--assembly', '--architecture', profile, directory / (stem + '.form'), stem + '.s')
     run(d, 'cc', '-shared', '-nostdlib', '-Wl,-z,defs,-Bsymbolic,-z,noexecstack',
         '-o', stem + '.so', stem + '.s')
     return c.CDLL(str(d / (stem + '.so')))
@@ -262,8 +266,75 @@ def translation_check(d):
     return dict(slot_tests=4 * 512, private_walks=calls, active_tables=False)
 
 
+# Stable, non-identifying inventory format from check-service-platform.py.
+# Resolve group membership by device name, not ephemeral group numbers.
+def pci_snapshot():
+    reference = json.loads((ROOT / 'config/service-platform-v1.json').read_text())['reference']
+    paths = sorted(Path('/sys/bus/pci/devices').iterdir())
+    rank = {dev.name: i for i, dev in enumerate(paths)}
+    rows, peers = [], []
+    for dev in paths:
+        fields = [(dev / k).read_text().strip() for k in ('class', 'vendor', 'device', 'revision')]
+        group = sorted(q.name for q in (dev / 'iommu_group/devices').iterdir())
+        require(dev.name in group and all(k in rank for k in group), 'incomplete PCI group')
+        peers.append(tuple(rank[k] for k in group))
+        rows.append([dev.name, *fields, group])
+    digest = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()
+    units = len(list(Path('/sys/class/iommu').iterdir()))
+    require((digest, len(paths), len(set(peers)), units) ==
+            tuple(reference[k] for k in ('pci_sha256', 'pci_devices', 'pci_groups', 'iommu_units')),
+            'PCI/IOMMU reference changed; do not infer ownership from stale ranks')
+    require(all(peers[j] == group for group in peers for j in group), 'inconsistent PCI partition')
+    return peers, units
+
+
+def attest_devices(d, peers):
+    # Every dispatch label is distinct by construction. Use the group order
+    # of the actual PCI census, not the declaration's key lists. Do not
+    # interpolate device strings, BDFs or paths into generated source.
+    groups = sorted(set(peers))
+    require(len(groups) == len(TAGS), 'unexpected number of domains')
+    for stem in ('Groups', 'Isolation'):
+        shutil.copyfile(HERE / (stem + '.form'), d / (stem + '.form'))
+    lines = ['import Isolation']
+    for i, group in enumerate(peers):
+        name = TAGS[groups.index(group)]
+        lines.append(f'theorem domain{i} : Domain_At Domain_K{i} {i} Domain_{name} := Domain_Here Domain_K{i}')
+        lines.append(f'theorem live{i} : DLive (Domain Domain_K{i}) := '
+                     f'@dKnownLive Domain_{name} (fun (v : DFalse) => v)')
+    path = d / 'Devices.form'
+    path.write_text('\n'.join(lines) + '\n')
+    run(d, FORM, '--check', path)
+    # Change only a type: split 10 from its actual peers. Check that the
+    # exact theorem fails even though this is a recognized, live domain.
+    path.write_text(path.read_text().replace('Domain_K10 10 Domain_usbA', 'Domain_K10 10 Domain_usbB'))
+    p = sp.run([FORM, '--check', path], cwd=d, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=30)
+    require(p.returncode == 1 and b'declaration domain10 failed type checking' in p.stdout,
+            'changed group proof was not rejected')
+
+
+def device_check(d):
+    peers, units = pci_snapshot()
+    attest_devices(d, peers)
+    lib = shared(d, 'Device', HERE, DEVICES)
+    domain, same = word(lib, 'Domain'), word(lib, 'sameGroup', 2)
+    groups = sorted(set(peers))
+    require([domain(i) for i in range(len(peers))] == [groups.index(g) + 1 for g in peers],
+            'different native device ranks')
+    for i, group in enumerate(peers):
+        for j in range(len(peers)):
+            require(same(i, j) == int(j in group), 'different native PCI partition')
+    for key in itertools.chain(range(len(peers), 513), (1 << 32, 1 << 63, INVALID)):
+        require(domain(key) == same(key, key) == same(0, key) == same(key, 0) == 0,
+                'unknown device received a group')
+    require(pci_snapshot() == (peers, units), 'device grouping changed during check')
+    return dict(architecture=DEVICES, functions=len(peers), groups=len(groups), iommu_units=units,
+                shared_groups=sum(len(g) > 1 for g in groups), ordered_pairs=len(peers)**2,
+                mediation_verified=False, device_access=False)
+
+
 def check(d):
-    return dict(architecture=HARDWARE, cpu=cpu_check(d), paging=translation_check(d))
+    return dict(architecture=HARDWARE, cpu=cpu_check(d), paging=translation_check(d), devices=device_check(d))
 
 
 def main():
