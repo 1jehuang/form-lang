@@ -1,6 +1,6 @@
 # What the Form checkers prove
 
-This page covers proof checkers, not the Form Kernel operating system.
+This page covers proof checkers, not the [Form Kernel operating system](RESIDENT.md#linux-applications).
 For writing proofs, start with the [language guide](FORM-LANGUAGE.md).
 To exercise all three checkers, run `./form --check examples/mixed.form`
 from a trusted checkout on Linux x86-64. This checks the source without
@@ -18,9 +18,9 @@ for m in Kernel RewriteExamples RamKernelLinked RamKernelReject RamLinkExamples 
 done
 ```
 
-## Term actions
+## Baseline term actions
 
-[KernelActions](../FormLang/KernelActions.form) models successful `(op,arg)`
+[KernelActions](../FormLang/KernelActions.form) models successful baseline `(op,arg)`
 pairs of [term.form](../bootstrap/term.form). The input supplies neither
 inferred types nor equality certificates. `KernelRun` starts with empty
 globals, context and operand stack. Below, `t : A` denotes two stack cells,
@@ -46,7 +46,7 @@ every generated index through that count. `kernel_last` extracts the last.
 and `t : A` for each row, with `rewrite_theorem` specializing to `Prop`.
 A reference reuses a derivation, never an axiom for its target.
 
-[KernelClient](../FormLang/KernelClient.form) exercises all actions. The
+[KernelClient](../FormLang/KernelClient.form) exercises all nine baseline actions. The
 first line defines `U : Type` by reducing `(fun (X : Type) => X) Prop`.
 The next two build `forall (P : U), P -> P` and its identity proof.
 
@@ -60,7 +60,46 @@ The next two build `forall (P : U), P -> P` and its identity proof.
 `KernelReject` also refutes examples with sort 32, a forward reference,
 implicit universe promotion, a floor crossing, `3,1` or internal opcode 9.
 
-## Rewriting
+## Native term extensions
+
+The action, rewriting and RAM proofs here do not cover these extensions
+to [term.form](../bootstrap/term.form). Wire opcodes 9 and above are
+rejected. Level operations 10 through 15 are **logical** codes encoded
+as consecutive `(0,arg)` pairs, not new top-level opcodes.
+
+| Code | `arg` | Postfix effect |
+| --- | --- | --- |
+| 10 | 1024..1055 | Push literal `arg-1024`. |
+| 11 | 1056..1059 | Push parameter `u`, `v`, `w` or `z`, respectively. |
+| 12 | 1060 | Replace the top by its successor. |
+| 13 | 1061 | Replace `a b` by `max(a,b)`. |
+| 14 | 1062 | Replace `a b` by `imax(a,b)`. |
+| 15 | 1063 | Consume exactly one remaining level and emit its Sort. |
+
+Each run starts empty and allows 64 live levels and 256 pairs including
+the terminator. Underflow, interruption and unfinished runs fail. The
+frame holds up to 213 distinct interned symbolic levels across collections.
+Parameters range over independent naturals shared across the frame, even
+in globals. [Explicit specialization](FORM-LANGUAGE.md#symbolic-universes-in-dependent-terms)
+is source expansion, not fresh parameters on a slot read.
+
+Normalization splits assignments into 16 zero/positive cases and compares
+maxima of constants and shifted variables, not samples or upper bounds.
+Pi uses `imax(a,b)`: zero when `b=0`, otherwise `max(a,b)`. Thus `max`
+fails for `a>0,b=0`, and `Sort{u}` is not necessarily `Prop`.
+[Replay cases](../scripts/test-term-replay.py) also distinguish Form from
+Lean: Form identifies `imax(u,imax(v,w))` with `imax(max(u,v),w)` where
+Lean replay does not.
+
+At application and commit, type conversion can go beyond identical beta
+normals. Function eta contracts `fun x => f x` only if `x` is free nowhere
+in `f`, including nested domains. Comparison can ignore checked proof
+arguments on matching spines before or after eta (proof-domain Pi tag 6,
+application tag 5), never propositions or data indices. The actual arguments
+remain for substitution and scope checks. Comparison does not rewrite the
+submitted witness or establish general Lean equivalence.
+
+## Baseline rewriting
 
 [KernelTyping](../FormLang/KernelTyping.form) allows closed weakening,
 forward beta reduction of witnesses and symmetric conversion of types to
@@ -82,7 +121,7 @@ well-sorted types. These are rules of this calculus. `rw_correct` discharges
   `RewriteExamples` checks capture avoidance, newly created redexes and
   rejection of a stale key.
 
-## RAM refinement
+## Baseline RAM refinement
 
 [ram_kernel_linked](../FormLang/RamKernelLinked.form) needs `RKLayout`
 **and a successful block history** `RKFinish` at `rk_ram_call`. It recovers
