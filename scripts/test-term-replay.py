@@ -281,6 +281,7 @@ PORT_CASES = [*PORT_ROOTS.values(),
               # witnesses for these kernel leaves and both boot plan families.
               'FormLang.Sys.KScrub',
               'FormLang.Sys.KReady',
+              'FormLang.Sys.KGuest',
               'FormLang.Sys.KCarve',
               'FormLang.Architecture.BootDispatch',
               'FormLang.Architecture.BootCarve']
