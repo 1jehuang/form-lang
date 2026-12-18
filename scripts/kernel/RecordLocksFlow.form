@@ -1,0 +1,219 @@
+import Words
+
+# flow rlAppend Plan_rlAppend
+# flow rlReplace Plan_rlReplace rlBanks
+# cut rlReplace scan Plan_rlReplace_scan node pid kind lo hi state src spare p stop dst bound
+# flow recordClose Plan_recordClose rlBanks
+# flow recordLock Plan_recordLock rlBanks
+# cut recordLock offset Plan_recordLock_offset node op ptr flags kind base
+# cut recordLock range Plan_recordLock_range node op ptr flags kind lo hi
+# cut recordLock scan Plan_recordLock_scan node op ptr kind lo hi pid p stop
+
+def Plan_rlAppend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dst node pid kind lo hi : V) : R :=
+  write64 dst (lit 0x0) node
+    (write64 dst (lit 0x8) pid
+      (write64 dst (lit 0x10) kind
+        (write64 dst (lit 0x18) lo
+          (write64 dst (lit 0x20) hi (ret (plus dst (lit 0x28)))))))
+
+# Unlock on an unallocated table is free. Even after allocating both banks,
+# read the spare pointer back before establishing the output bound.
+def Plan_rlReplace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyRow : V -> V -> V -> (V -> R) -> R)
+    (appendRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks node pid kind lo hi : V) : R :=
+  let z := lit 0x0;
+  let capacity := lit 0x5000;
+  let beginScan := fun (src : V) =>
+    read64 banks (lit 0x8) (fun (spare : V) =>
+    read64 banks (lit 0x10) (fun (size : V) =>
+      jscan node pid kind lo hi banks src spare src (plus src size) spare (plus spare capacity)));
+  let initialize := alloc (lit 0xa000) (fun (fresh : V) =>
+    eq fresh z (ret (wrap z (lit 0x25)))
+      (write64 banks z fresh
+        (write64 banks (lit 0x8) (plus fresh capacity) (beginScan fresh))));
+  read64 banks z (fun (src : V) =>
+    eq src z (eq kind (lit 0x2) (ret z) initialize) (beginScan src))
+
+# A full spare bank can still be published on unlock. Check equality with
+# the end pointer separately before every output, including a second fragment.
+def Plan_rlReplace_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (copyRow : V -> V -> V -> (V -> R) -> R)
+    (appendRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks node pid kind lo hi state src spare p stop dst bound : V) : R :=
+  let z := lit 0x0;
+  let stride := lit 0x28;
+  let room := fun (cursor : V) => fun (emit : R) =>
+    eq cursor bound (ret (wrap z (lit 0x25))) emit;
+  let publish := fun (endPtr : V) =>
+    write64 state z spare (write64 state (lit 0x8) src
+      (write64 state (lit 0x10) (sat endPtr spare) (ret z)));
+  let finish := eq kind (lit 0x2) (publish dst)
+    (room dst (appendRow dst node pid kind lo hi (fun (d : V) => publish d)));
+  let advance := fun (left right cursor : V) =>
+    jscan node pid kind left right state src spare (plus p stride) stop cursor bound;
+  let retain := advance lo hi;
+  let keep := room dst (copyRow dst p stride (fun (ignored : V) => retain (plus dst stride)));
+  # Touching counts for coalescing. A different type preserves the outside pieces.
+  let adjust := fun (a b oldKind : V) =>
+    let extend := fun (left : V) => lt hi b (advance left b dst) (advance left hi dst);
+    let suffix := fun (d : V) => lt hi b
+      (room d (appendRow d node pid oldKind hi b (fun (out : V) => retain out))) (retain d);
+    eq oldKind kind (lt a lo (extend a) (extend lo))
+      (lt a lo (room dst (appendRow dst node pid oldKind a lo (fun (d : V) => suffix d)))
+        (suffix dst));
+  let inspect := read64 p (lit 0x18) (fun (a : V) =>
+    read64 p (lit 0x20) (fun (b : V) =>
+      lt b lo keep (lt hi a keep (read64 p (lit 0x10) (fun (t : V) => adjust a b t)))));
+  eq p stop finish (read64 p z (fun (file : V) => eq file node
+    (read64 p (lit 0x8) (fun (owner : V) => eq owner pid inspect keep)) keep))
+
+# Close ignores replacement status, but not its effects.
+def Plan_recordClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (banks desc : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  read64 banks (lit 0x10) (fun (size : V) => eq size z done
+    (read64 desc z (fun (node : V) => eq node z done
+      (taskPid (fun (pid : V) =>
+        replaceRow node pid (lit 0x2) z (lit 0x8000000000000000) (fun (ignored : V) => done))))))
+
+# Validate the descriptor before probing user memory. Nonzero whence always
+# reads the current position, even for end-relative and invalid requests.
+def Plan_recordLock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks desc op ptr : V) : R :=
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let badfd := ret (wrap z (lit 0x9));
+  let request := fun (node flags : V) =>
+    userOk ptr (lit 0x20) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
+      (read16 ptr z (fun (kind : V) =>
+        let offset := joffset node op ptr flags kind;
+        let seek := read16 ptr (lit 0x2) (fun (origin : V) => eq origin z (offset z)
+          (read64 desc (lit 0x8) (fun (pos : V) => eq origin (lit 0x1) (offset pos)
+            (eq origin (lit 0x2) (read64 node (lit 0x10) (fun (size : V) => offset size))
+              invalid))));
+        lt (lit 0x2) kind invalid (eq op (lit 0x5) (eq kind (lit 0x2) invalid seek) seek))));
+  let checkFile := read64 desc (lit 0x10) (fun (flags : V) =>
+    eq (band flags (lit 0x200000)) z
+      (read64 desc z (fun (node : V) => eq node z badfd
+        (read64 node (lit 0x20) (fun (mode : V) =>
+          eq (band mode (lit 0xf000)) (lit 0x8000) (request node flags) badfd)))) badfd);
+  lt op (lit 0x5) invalid (lt (lit 0x7) op invalid checkFile)
+
+# The exclusive limit may equal TOP. Neither start nor seek base may do so.
+def Plan_recordLock_offset (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks node op ptr flags kind base : V) : R :=
+  let z := lit 0x0;
+  let top := lit 0x8000000000000000;
+  let overflow := ret (wrap z (lit 0x4b));
+  let invalid := ret (wrap z (lit 0x16));
+  let rangeOf := jrange node op ptr flags kind;
+  lt base top (read64 ptr (lit 0x8) (fun (delta : V) =>
+    let start := plus base delta;
+    lt start top (read64 ptr (lit 0x10) (fun (len : V) =>
+      let other := plus start len;
+      eq len z (rangeOf start top) (lt len top
+        (lt top other overflow (rangeOf start other))
+        (lt other top (rangeOf other start) invalid)))) invalid)) overflow
+
+# Query requires writable output. Unlock bypasses both access and conflict tests.
+def Plan_recordLock_range (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks node op ptr flags kind lo hi : V) : R :=
+  let z := lit 0x0;
+  let badfd := ret (wrap z (lit 0x9));
+  taskPid (fun (pid : V) =>
+    let search := read64 banks z (fun (p : V) => read64 banks (lit 0x10) (fun (size : V) =>
+      jscan node op ptr kind lo hi pid p (plus p size)));
+    let query := userOk ptr (lit 0x20) (lit 0x1) (fun (ok : V) =>
+      eq ok z (ret (wrap z (lit 0xe))) search);
+    let access := band flags (lit 0x3);
+    let acquire := eq access (lit 0x3) badfd (eq kind (lit 0x1)
+      (eq access z badfd search) (eq access (lit 0x1) badfd search));
+    eq op (lit 0x5) query (eq kind (lit 0x2)
+      (replaceRow node pid kind lo hi (fun (status : V) => ret status)) acquire))
+
+# Conflict requires strict overlap, another owner and at least one writer.
+# Report an unbounded lock with zero length, and publish the owner last.
+def Plan_recordLock_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (banks node op ptr kind lo hi pid p stop : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let clear := eq op (lit 0x5) (write16 ptr z (lit 0x2) done)
+    (replaceRow node pid kind lo hi (fun (status : V) => ret status));
+  let skip := jscan node op ptr kind lo hi pid (plus p (lit 0x28)) stop;
+  let compare := fun (owner a b t : V) =>
+    let report := fun (len : V) => write16 ptr z t (write16 ptr (lit 0x2) z
+      (write64 ptr (lit 0x8) a (write64 ptr (lit 0x10) len (write32 ptr (lit 0x18) owner done))));
+    let conflict := eq op (lit 0x7) (ret (lit 0xfffffffffffff000))
+      (eq op (lit 0x6) (ret (wrap z (lit 0xb)))
+        (eq b (lit 0x8000000000000000) (report z) (report (sat b a))));
+    eq t z (eq kind z skip conflict) conflict;
+  let overlap := fun (owner : V) => read64 p (lit 0x18) (fun (a : V) => lt a hi
+    (read64 p (lit 0x20) (fun (b : V) => lt lo b
+      (read64 p (lit 0x10) (fun (t : V) => compare owner a b t)) skip)) skip);
+  eq p stop clear (read64 p z (fun (file : V) => eq file node
+    (read64 p (lit 0x8) (fun (owner : V) => eq owner pid skip (overlap owner))) skip))
