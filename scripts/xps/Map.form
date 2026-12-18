@@ -1,0 +1,99 @@
+import Layout
+system
+# GetMemoryMap snapshot only. Never read from, write to or claim a page
+# named in the map. The caller supplies a stable, readable, disjoint buffer.
+const Capacity 65536
+const MaxRows 1024
+const PageLimit 4503599627370496
+const Invalid 0xffffffffffffffff
+
+# SysV two-word result of Page.form -> packed (pages << 32) | first.
+# Both output fields are at most 2^20. Align before making a nested call.
+machine .text
+machine fk_4_clip:
+machine subq $8,%rsp
+machine call form_page
+machine addq $8,%rsp
+machine shlq $32,%rdx
+machine orq %rdx,%rax
+machine ret
+
+# A nonzero intersection with ANY previous row is an error, including
+# overlap with runtime or reserved memory. No ordering assumption. Only
+# revisit rows already validated by mapSummary, so their page sums fit.
+proc overlaps base cursor stride first limit
+local ptr other pages endPage
+ptr = base
+loop:
+if ptr == cursor goto clear
+other = load64 ptr Descriptor_physical
+other = other >> 12
+if other >= limit goto next
+pages = load64 ptr Descriptor_pages
+endPage = other + pages
+if endPage > first goto conflict
+next:
+ptr = ptr + stride
+goto loop
+conflict:
+return 1
+clear:
+return 0
+end
+
+# Invalid -> all ones. Empty -> 0. Otherwise return the lowest page
+# number in the low half, and the TOTAL eligible page count in the high
+# half. They are not necessarily contiguous. No partial answer on failure.
+proc mapSummary base size stride version
+local off rows ptr limit kind phys pages runtime first endPage left part count start total least check
+if version != 1 goto bad
+if base == 0 goto bad
+if size == 0 goto bad
+if size > Capacity goto bad
+limit = base + size
+if limit < base goto bad
+if stride < Descriptor_size goto bad
+check = base | stride
+check = check & 7
+if check != 0 goto bad
+check = size % stride
+if check != 0 goto bad
+rows = size / stride
+if rows > MaxRows goto bad
+off = 0
+total = 0
+least = 0
+scan:
+ptr = base + off
+phys = load64 ptr Descriptor_physical
+check = phys & 4095
+if check != 0 goto bad
+first = phys >> 12
+pages = load64 ptr Descriptor_pages
+if pages == 0 goto bad
+left = PageLimit - first
+if pages > left goto bad
+endPage = first + pages
+check = call overlaps base ptr stride first endPage
+if check != 0 goto bad
+kind = load32 ptr Descriptor_kind
+runtime = load64 ptr Descriptor_attributes
+runtime = runtime >> 63
+part = call clip kind runtime first pages
+if part == 0 goto next
+count = part >> 32
+total = total + count
+start = part & 0xffffffff
+if least == 0 goto save
+if least <= start goto next
+save:
+least = start
+next:
+off = off + stride
+if off < size goto scan
+total = total << 32
+total = total | least
+return total
+bad:
+return Invalid
+end

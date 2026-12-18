@@ -1,0 +1,234 @@
+import Layout
+system
+# UEFI x64 application. Only two firmware calls: GetMemoryMap into our
+# own aligned image buffer, then OutputString. Return to the caller. Never
+# exit boot services, change variables, touch devices or claim physical RAM.
+const Capacity 65536
+const BadTable 0x8000000000000002
+const BadMap 0x8000000000000021
+const NoOutput 0x8000000000000003
+
+# Microsoft x64 -> integer-only SysV. Preserve nonvolatile RDI/RSI across
+# Form code. SysV RBX/RBP/R12-R15 are preserved, no SIMD state is used.
+machine .text
+machine .globl efi_main
+machine efi_main:
+machine pushq %rdi
+machine pushq %rsi
+machine subq $8,%rsp
+machine movq %rdx,%rdi
+machine call fk_1_inspect
+machine addq $8,%rsp
+machine popq %rsi
+machine popq %rdi
+machine ret
+
+# (function, reply, buffer) -> EFI_STATUS. Four shadow slots before the
+# fifth argument, and an aligned stack at the call instruction.
+machine fk_3_readMap:
+machine subq $40,%rsp
+machine movq %rsi,%rcx
+machine leaq @{Reply_key}(%rsi),%r8
+machine leaq @{Reply_stride}(%rsi),%r9
+machine leaq @{Reply_version}(%rsi),%rax
+machine movq %rax,32(%rsp)
+machine call *%rdi
+machine addq $40,%rsp
+machine ret
+
+# (OutputString, protocol, UTF-16 message). RDX already holds the message.
+machine fk_3_show:
+machine subq $40,%rsp
+machine movq %rsi,%rcx
+machine call *%rdi
+machine addq $40,%rsp
+machine ret
+
+# One used DIR64 relocation exercises PE rebasing under the loader. BSS
+# contains only private map data and the output string, not the stack.
+machine .data
+machine .balign 8
+machine replyAddress:
+machine .quad reply
+machine .bss
+machine .balign 8
+machine reply:
+machine .zero @{Reply_size}
+machine snapshot:
+machine .zero @{Capacity}
+machine message:
+machine .zero 256
+machine .text
+machine fk_0_replyPtr:
+machine movq replyAddress(%rip),%rax
+machine ret
+machine fk_0_mapPtr:
+machine leaq snapshot(%rip),%rax
+machine ret
+machine fk_0_messagePtr:
+machine leaq message(%rip),%rax
+machine ret
+# Architectural CPUID.1:EAX signature, not a unique ID or a model check.
+# The booting CPU need not match a preselected SKU (e.g. OVMF under TCG).
+machine .globl cpuSignature
+machine cpuSignature:
+machine fk_0_cpuSignature:
+machine pushq %rbx
+machine xorl %eax,%eax
+machine cpuid
+machine testl %eax,%eax
+machine jz noSignature
+machine movl $1,%eax
+machine xorl %ecx,%ecx
+machine cpuid
+machine noSignature:
+machine popq %rbx
+machine ret
+string banner "FORM UEFI v1 cpu rows stride pages: "
+
+# Write a decimal UINTN and return the first unused byte. The caller
+# supplies 128 CHAR16s, enough for the banner, 4x20 digits, spaces and CRLF.
+proc decimal out n
+local divisor digit
+divisor = 10000000000000000000
+skip:
+if divisor == 1 goto digits
+if divisor <= n goto digits
+divisor = divisor / 10
+goto skip
+digits:
+digit = n / divisor
+digit = digit + 48
+store16 out digit
+out = out + 2
+n = n % divisor
+divisor = divisor / 10
+if divisor != 0 goto digits
+return out
+end
+
+proc report console output rows stride pages
+local text out src ch status signature
+text = call messagePtr
+out = text
+src = addr banner
+copy:
+ch = load8 src
+if ch == 0 goto fields
+store16 out ch
+out = out + 2
+src = src + 1
+goto copy
+fields:
+signature = call cpuSignature
+out = call decimal out signature
+store16 out 32
+out = out + 2
+out = call decimal out rows
+store16 out 32
+out = out + 2
+out = call decimal out stride
+store16 out 32
+out = out + 2
+out = call decimal out pages
+store16 out 13
+out = out + 2
+store16 out 10
+out = out + 2
+store16 out 0
+status = call show output console text
+return status
+end
+
+# EFI_TABLE_HEADER: check the CRC over HeaderSize bytes with just the
+# CRC field treated as zero. Do not modify the firmware's copy. This
+# bounded profile requires UEFI 2.x and at most one page per table.
+proc tableValid ptr signature required
+local value size limit offset address byte crc bit n
+if ptr == 0 goto bad
+value = ptr & 7
+if value != 0 goto bad
+limit = ptr + Table_size
+if limit < ptr goto bad
+value = load64 ptr Table_signature
+if value != signature goto bad
+value = load32 ptr Table_revision
+value = value >> 16
+if value != 2 goto bad
+value = load32 ptr Table_reserved
+if value != 0 goto bad
+size = load32 ptr Table_headerSize
+if size < required goto bad
+if size > 4096 goto bad
+limit = ptr + size
+if limit < ptr goto bad
+offset = 0
+crc = 0xffffffff
+scan:
+byte = 0
+if offset < Table_crc goto read
+if offset < Table_reserved goto update
+read:
+address = ptr + offset
+byte = load8 address
+update:
+crc = crc ^ byte
+n = 8
+step:
+bit = crc & 1
+crc = crc >> 1
+if bit == 0 goto next
+crc = crc ^ 0xedb88320
+next:
+n = n - 1
+if n != 0 goto step
+offset = offset + 1
+if offset < size goto scan
+crc = crc ^ 0xffffffff
+value = load32 ptr Table_crc
+if value != crc goto bad
+return 1
+bad:
+return 0
+end
+
+# As with any EFI application, firmware must supply readable, authentic
+# tables, valid code pointers and a correctly populated successful reply.
+# Signatures, sizes and CRCs are sanity checks, not pointer authentication.
+proc inspect systemTable
+local boot console output getMap replyPtrValue buffer status size stride version summary rows pages check
+check = call tableValid systemTable 0x5453595320494249 System_size
+if check == 0 goto invalid
+boot = load64 systemTable System_boot
+check = call tableValid boot 0x56524553544f4f42 Services_size
+if check == 0 goto invalid
+getMap = load64 boot Services_getMap
+if getMap == 0 goto invalid
+console = load64 systemTable System_console
+if console == 0 goto unsupported
+output = load64 console Console_output
+if output == 0 goto unsupported
+replyPtrValue = call replyPtr
+buffer = call mapPtr
+store64 replyPtrValue Capacity Reply_bytes
+store64 replyPtrValue 0 Reply_stride
+store32 replyPtrValue 0 Reply_version
+status = call readMap getMap replyPtrValue buffer
+if status != 0 goto failed
+size = load64 replyPtrValue Reply_bytes
+stride = load64 replyPtrValue Reply_stride
+version = load32 replyPtrValue Reply_version
+summary = call mapSummary buffer size stride version
+if summary == 0xffffffffffffffff goto malformed
+rows = size / stride
+pages = summary >> 32
+status = call report console output rows stride pages
+failed:
+return status
+invalid:
+return BadTable
+unsupported:
+return NoOutput
+malformed:
+return BadMap
+end
