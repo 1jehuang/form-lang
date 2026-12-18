@@ -1,0 +1,58 @@
+import Samples
+
+layout Intervals at 1136 where real : 8; repeat : 8; user : 8; userPeriod : 8; prof : 8; profPeriod : 8
+policy AlarmClock where 0; 1; 2
+policy CpuClock where 1; 2
+
+# Eight-byte aligned bank directly following Job.
+theorem AlarmStart : At Intervals_real Job_size := by rfl
+theorem AlarmReal : At Intervals_real 1136 := by rfl
+theorem AlarmRepeat : At Intervals_repeat 1144 := by rfl
+theorem AlarmUser : At Intervals_user 1152 := by rfl
+theorem AlarmUserPeriod : At Intervals_userPeriod 1160 := by rfl
+theorem AlarmProf : At Intervals_prof 1168 := by rfl
+theorem AlarmProfPeriod : At Intervals_profPeriod 1176 := by rfl
+theorem AlarmEnd : At Intervals_size 1184 := by rfl
+
+theorem AlarmCases (n : AlarmClock_Key) (h : AlarmClock n) (P : AlarmClock_Key -> Prop) : P 0 -> P 1 -> P 2 -> P n := h P
+theorem AlarmCpuCases (n : AlarmClock_Key) (h : CpuClock n) (P : AlarmClock_Key -> Prop) : P 1 -> P 2 -> P n := h P
+theorem AlarmSubset (n : AlarmClock_Key) (h : CpuClock n) : AlarmClock n := h AlarmClock AlarmClock_1 AlarmClock_2
+
+# One clock, faithful unit observations, isolated process copies and
+# serialized updates without wrap. Indices: remaining, reload, pending,
+# fresh signal posts, merged expirations, total expirations. Pending is
+# a single timer signal slot. Delivery clears it, not the timer. No claim
+# about scheduling, instruction execution or when a signal is delivered.
+def AlarmBit : Type := Prop
+inductive AlarmLife : Count -> Count -> AlarmBit -> Count -> Count -> Count -> Prop where
+  | start : AlarmLife 0 0 False 0 0 0
+  | fork (r p : Count) (b : AlarmBit) (s m e : Count) (h : AlarmLife r p b s m e) : AlarmLife 0 0 False 0 0 0
+  | exec (r p : Count) (b : AlarmBit) (s m e : Count) (h : AlarmLife r p b s m e) : AlarmLife r p b s m e
+  | set (r p : Count) (b : AlarmBit) (s m e x y : Count) (h : AlarmLife r p b s m e) : AlarmLife x y b s m e
+  | deliver (r p s m e : Count) (h : AlarmLife r p True s m e) : AlarmLife r p False s m e
+  | advance (r p : Count) (b : AlarmBit) (s m e : Count) (h : AlarmLife (tick (tick r)) p b s m e) : AlarmLife (tick r) p b s m e
+  | post (p s m e : Count) (h : AlarmLife 1 p False s m e) : AlarmLife p p True (tick s) m (tick e)
+  | merge (p s m e : Count) (h : AlarmLife 1 p True s m e) : AlarmLife p p True s (tick m) (tick e)
+
+# Every expiration advances exactly one counter, even when already pending.
+def AlarmGood (r p : Count) (b : AlarmBit) (s m e : Count) : Prop := TickSum s m e
+theorem AlarmInvariant (a d : Count) (c : AlarmBit) (u v w : Count) (h : AlarmLife a d c u v w) : AlarmGood a d c u v w :=
+  by induction h using AlarmLife AlarmGood with
+    | start => TickSum_empty
+    | fork r p b s m e ih => TickSum_empty
+    | exec r p b s m e ih => ih
+    | set r p b s m e x y ih => ih
+    | deliver r p s m e ih => ih
+    | advance r p b s m e ih => ih
+    | post p s m e ih => TickSum_left s m e ih
+    | merge p s m e ih => TickSum_right s m e ih
+
+theorem AlarmChild (r p : Count) (b : AlarmBit) (s m e : Count) (h : AlarmLife r p b s m e) : AlarmLife 0 0 False 0 0 0 := AlarmLife_fork r p b s m e h
+theorem AlarmExec (r p : Count) (b : AlarmBit) (s m e : Count) (h : AlarmLife r p b s m e) : AlarmLife r p b s m e := AlarmLife_exec r p b s m e h
+theorem AlarmOnce (s m e : Count) (h : AlarmLife 1 0 False s m e) : AlarmLife 0 0 True (tick s) m (tick e) := AlarmLife_post 0 s m e h
+theorem AlarmPeriodic (p s m e : Count) (h : AlarmLife 1 (tick p) True s m e) : AlarmLife (tick p) (tick p) True s (tick m) (tick e) := AlarmLife_merge (tick p) s m e h
+
+# Two expirations across exec, one pending post, then delivery.
+theorem AlarmTrace : AlarmLife 2 2 False 1 1 2 :=
+  AlarmLife_deliver 2 2 1 1 2 (AlarmPeriodic 1 1 0 1 (AlarmLife_advance 0 2 True 1 0 1
+    (AlarmExec 2 2 True 1 0 1 (AlarmLife_post 2 0 0 0 (AlarmLife_set 0 0 False 0 0 0 1 2 AlarmLife_start)))))
