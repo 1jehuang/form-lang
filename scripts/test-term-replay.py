@@ -241,7 +241,15 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Architecture.ServiceResidentDoneRun',
               'FormLang.Architecture.ServiceResidentAdvanceClock',
               'FormLang.Architecture.ServiceResidentRawSites',
-              'FormLang.Architecture.ServiceResidentPacketBranch']
+              'FormLang.Architecture.ServiceResidentPacketBranch',
+              # Propagate the actual proof domains through branch lambdas,
+              # mixed-data offsets, induction and mapped queue spines.
+              'FormLang.Architecture.ServiceResidentAdvanceExact',
+              'FormLang.Architecture.ServiceResidentBootstrapDeterminism',
+              'FormLang.Architecture.ServiceResidentDoneDrive',
+              'FormLang.Architecture.ServiceResidentGateRun',
+              'FormLang.Architecture.ServiceResidentMaskPoll',
+              'FormLang.Architecture.ServiceResidentReclaimRun']
 
 
 def migration_tools(work, modules):
@@ -380,16 +388,17 @@ def migrate(work, env, modules):
         for name, job in jobs.items():
             if reason := job.result():
                 errors[name] = reason
-    # Lean charges earlier work in the same process against its kernel
-    # heartbeat budget. Use the single-module --port environment to match
-    # each inventory, independent of sweep order. Keep the resource limits.
+    # Restore dependencies in precisely the single-module --port environment.
+    # Match independent inventories concurrently but consume verdicts in order.
+    # Each process retains its own time and resident-memory limits.
     good = {}
-    for name in extracted:
-        if name in errors:
-            continue
-        accepted, failed = reference(work, env, [name], True)
-        good.update(accepted)
-        errors.update(failed)
+    with ThreadPoolExecutor(3) as pool:
+        matches = [pool.submit(reference, work, env, [name], True)
+                   for name in extracted if name not in errors]
+        for match in matches:
+            accepted, failed = match.result()
+            good.update(accepted)
+            errors.update(failed)
     if set(good) | set(errors) != set(modules) or any(n != extracted[m][0] for m, (n, _) in good.items()):
         raise ValueError('incomplete replay')
     return good, errors
@@ -580,8 +589,11 @@ def ports(work, args):
         raise ValueError('empty or duplicate inventory')
     env = migration_tools(work, modules)
     accepted, rejected = {}, {}
-    for start in range(0, len(modules), 256):
-        batch = modules[start:start+256]
+    # Keep each extraction process inside the same resource guard as the
+    # supported single-inventory invocation, including its bounded retry.
+    batch_size = 128
+    for start in range(0, len(modules), batch_size):
+        batch = modules[start:start+batch_size]
         good, errors = migrate(work, env, batch)
         if not sweep and errors:
             raise ValueError(errors)
@@ -607,7 +619,7 @@ def ports(work, args):
             stage.rename(destination)
     elif not sweep:
         migration_controls(work, env)
-        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index, shifted offset and changed proofs')
+        print('PASS: published sources, bundle and frame boundaries, interfaces, wrong index, shifted offset, wrong minor and changed proofs')
     else:
         print('Rejections:', Counter(error.split(': ')[-1] for error in rejected.values()).most_common())
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '

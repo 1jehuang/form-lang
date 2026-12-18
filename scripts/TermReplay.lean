@@ -149,9 +149,15 @@ private structure Dependency where
   domain : Expr
   description : String
 
+-- One proposal can recur at many applications and across successive unfoldings.
+private abbrev Proposals := Std.HashMap (Expr × Expr) Bool
+
 private structure Context where
   args : Array Dependency := #[]
-  ids : Std.HashMap Expr Nat := {}
+  -- A dependency may be used at multiple convertible source signatures.
+  ids : Std.HashMap (Expr × Expr) Nat := {}
+  align : Bool := false
+  proposals : Proposals := {}
   remaining : Nat := 65536
   extraBeta : Nat := 0
 
@@ -214,6 +220,18 @@ private def rawCtor? (env : Environment) (e : Expr) : Option (ConstructorVal × 
     x := mkAppN body x.getAppArgs
   none
 
+-- Recognize the built-in Nat operations, not arbitrary overloads. This
+-- also avoids copying instance dictionaries into every lifted equality.
+private def natOp? (x : Expr) : Option Expr := do
+  guard (x.getAppNumArgs == 6)
+  let .const name _ := x.getAppFn | none
+  let inst := x.getAppPrefix 4 |>.appArg!
+  for (op, cls, impl, normalized) in [(``HAdd.hAdd, ``instHAdd, ``instAddNat, ``Nat.add),
+      (``HMul.hMul, ``instHMul, ``instMulNat, ``Nat.mul), (``HSub.hSub, ``instHSub, ``instSubNat, ``Nat.sub)] do
+    if op == name && inst.isAppOfArity cls 2 && inst.appArg!.isConstOf impl then
+      return mkApp2 (mkConst normalized) x.appFn!.appArg! x.appArg!
+  none
+
 -- Literal comparisons, constructor discriminators, and small bitwise
 -- terms in decision proofs. Never run an arbitrary closed program here.
 -- Bound both the syntax visited and all intermediates. These conversion
@@ -235,7 +253,13 @@ private def smallNat? (env : Environment) (e : Expr) (fuel : Nat := 10) : Option
     return ← smallNat? env body fuel
   if let .str family "ctorIdx" := name then
     guard x.isApp
-    let (c, _) ← rawCtor? env x.appArg!
+    let mut spine := x.appArg!
+    -- A mapped list has the same constructor index, not the same fields.
+    for _ in [:4] do
+      if family == ``List && spine.isAppOfArity ``List.map 4 then
+        spine := spine.appArg!
+      else break
+    let (c, _) ← rawCtor? env spine
     guard (c.induct == family)
     return c.cidx
   if x.isAppOfArity ``Nat.succ 1 then
@@ -248,13 +272,7 @@ private def smallNat? (env : Environment) (e : Expr) (fuel : Nat := 10) : Option
     let .lam _ ty body _ ← delta? env x.getAppFn | none
     guard (ty.isConstOf ``Nat)
     return ← smallNat? env (body.instantiate1 x.appArg!) fuel
-  if x.getAppNumArgs == 6 then
-    let inst := x.getAppPrefix 4 |>.appArg!
-    for (op, cls, impl, normalized) in [(``HAdd.hAdd, ``instHAdd, ``instAddNat, ``Nat.add),
-        (``HMul.hMul, ``instHMul, ``instMulNat, ``Nat.mul), (``HSub.hSub, ``instHSub, ``instSubNat, ``Nat.sub)] do
-      if op == name && inst.isAppOfArity cls 2 && inst.appArg!.isConstOf impl then
-        return ← smallNat? env (mkApp2 (mkConst normalized) x.appFn!.appArg! x.appArg!) fuel
-    none
+  if let some op := natOp? x then return ← smallNat? env op fuel
   guard (x.getAppNumArgs == 2 && [``Nat.land, ``Nat.lor, ``Nat.xor, ``Nat.shiftRight, ``Nat.shiftLeft,
     ``Nat.add, ``Nat.sub, ``Nat.mul].contains name)
   let a ← smallNat? env x.appFn!.appArg! fuel
@@ -358,37 +376,51 @@ private def bindPrefix (scope : Array Expr) (e : Expr) : Expr × Array Expr := I
 -- Cap the number of successors introduced for a single symbolic sum.
 private def offsetLimit := 32
 
--- For an all-Nat data telescope keep the variable coordinates generic,
--- even when the known offset comes last (as in add_assoc n m 1).
+-- Keep the other coordinates generic for a fixed trailing offset (as in
+-- add_assoc n m 1). On retry they may also have dependent, non-Nat types.
 -- Never replace a whole lemma application by a proof of the target.
-private def offsetLemma? (env : Environment) (type : Expr) (e : Expr) :
+private def offsetLemma? (env : Environment) (type : Expr) (e : Expr) (align : Bool) :
     Option (Expr × Array Expr × Expr × Array Expr) := do
   let args := e.getAppArgs
   guard (args.size ≥ 2 && args.size ≤ 8 && !e.appArg!.hasLooseBVars)
   let k ← smallNat? env e.appArg!
   guard (k ≤ offsetLimit)
   let mut t := type
-  for _ in [:args.size] do
-    guard (t.isForall && t.bindingDomain!.isConstOf ``Nat)
-    t := t.bindingBody!
   let xs := args.pop
+  let mut domains := #[]
+  for _ in [:xs.size] do
+    guard (t.isForall && (align || t.bindingDomain!.isConstOf ``Nat))
+    domains := domains.push t.bindingDomain!
+    t := t.bindingBody!
+  guard (t.isForall && t.bindingDomain!.isConstOf ``Nat)
   let vars := xs.mapIdx (fun i _ => mkBVar (xs.size-1-i))
   let body := mkApp (mkAppN e.getAppFn vars) e.appArg!
-  let f := xs.foldr (fun _ b => mkLambda `arg .default (mkConst ``Nat) b) body
+  let f := domains.foldr (fun d b => mkLambda `arg .default d b) body
   let ty ← (Kernel.check env {} f).toOption
   return (f, #[], ty, xs)
 
--- Some theorems interleave data (class instances, indices) with proof
+-- Apart from theorems, only constructors of propositions with actual fields.
+private def proofHead (env : Environment) (info : ConstantInfo) (align : Bool) : Bool := Id.run do
+  if info.isTheorem then return true
+  let .ctorInfo c := info | return false
+  if !align || c.isUnsafe || c.numFields == 0 then return false
+  let some (.inductInfo ind) := env.find? c.induct | return false
+  let mut t := ind.type
+  while t.isForall do t := t.bindingBody!
+  return t.isProp
+
+-- Some introductions interleave data (class instances, indices) with proof
 -- premises. Lambda-lift across the proofs instead of specializing them.
 -- At least one actual argument remains and every possible proof is kept.
-private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) :
+private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) (align : Bool) :
     Option (Expr × Array Expr × Expr × Array Expr) := do
   let .const name us := e.getAppFn | none
-  let some (.thmInfo t) := env.find? name | none
-  if let some op := offsetLemma? env t.type e then return op
+  let t ← env.find? name
+  guard (proofHead env t align)
   let (outer, xs) := locals scope
   let mut ctx := outer
-  let mut type := t.type.instantiateLevelParams t.levelParams us
+  let signature := t.instantiateTypeLevelParams us
+  let mut type := signature
   let args := e.getAppArgs
   let mut fn := e.getAppFn
   let mut keep := #[]
@@ -407,9 +439,9 @@ private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) 
       type := b.instantiate1 data
       fn := mkApp fn data
       block := (i+1, ps.size)
-      -- Only cross premises for a closed constructor or to reach another
-      -- premise. Specializing generic trailing data duplicates large terms.
-      if ps.isEmpty || (!args[i]!.hasLooseBVars && (rawCtor? env args[i]!).isSome) then
+      -- Ordinarily keep trailing data generic to avoid copying large terms.
+      -- A stuck application can require its actual index after a premise.
+      if align || ps.isEmpty || (!args[i]!.hasLooseBVars && (rawCtor? env args[i]!).isSome) then
         cut := block
     else
       cut := block
@@ -421,6 +453,10 @@ private def specializeData? (env : Environment) (scope : Array Expr) (e : Expr) 
       keep := keep.push args[i]!
       type := b.instantiate1 p
       fn := mkApp fn p
+  -- Fix only the last coordinate of a data telescope. If earlier
+  -- arguments include proofs, align their domains with the actual data.
+  if ps.isEmpty then
+    if let some op := offsetLemma? env signature e align then return op
   let (n, count) := cut
   guard (n != 0)
   let rest := args.extract n args.size
@@ -598,6 +634,93 @@ private def knownDecision (env : Environment) (e : Expr) : Bool := Id.run do
   let test := mkApp2 (mkConst ``Decidable.decide) args[1]! args[2]!
   return (constructor? env test).isSome
 
+-- Type spelling of an actual argument, before generalization. Look through
+-- only bounded head steps (including id wrappers and Not). This proposes a
+-- domain, never proves a conversion or replaces the actual argument.
+private def stripId (e : Expr) : Expr := Id.run do
+  let mut x := e.consumeMData
+  for _ in [:4] do
+    if x.isAppOfArity ``id 2 then x := x.appArg!.consumeMData else break
+  return x
+
+private def functionType? (env : Environment) (type : Expr) : Option Expr := do
+  let mut t := type.consumeMData
+  for _ in [:5] do
+    if t.isForall then return t
+    let f ← delta? env t.getAppFn
+    t := (mkAppN f t.getAppArgs).headBeta
+  none
+
+private def stated? (env : Environment) (scope : Array Expr) (x : Expr)
+    (fuel : Nat := 5) : Option Expr := do
+  let fuel + 1 := fuel | none
+  let x := stripId x
+  if let .lam n a b bi := x then
+    let body ← stated? env (scope.push a) b fuel
+    return mkForall n bi a body
+  let mut ty ← match x.getAppFn with
+    | .bvar i => do
+      guard (i < scope.size)
+      pure (scope[scope.size-1-i]!.liftLooseBVars 0 (i+1))
+    | .const n us => do
+      let some info := env.find? n | none
+      guard (!info.isUnsafe)
+      pure (info.instantiateTypeLevelParams us)
+    | _ => none
+  for a in x.getAppArgs do
+    let pi ← functionType? env ty
+    ty := pi.bindingBody!.instantiate1 a
+  return ty
+
+-- Kernel queries charge a thread-local counter in the pinned Lean build.
+-- Meter each submission independently of earlier searches in the batch.
+-- Wait immediately and discard the environment: no concurrent mutation.
+private def checkAlone (env : Environment) (decl : Declaration) (fuel depth : USize) :
+    Except String Unit :=
+  (Task.spawn (prio := .dedicated) fun _ =>
+    (checked (env.addDeclCore fuel depth decl none (doCheck := true))).map (fun _ => ())).get
+
+-- For example, an Omega lemma may expect a computed inequality while the
+-- supplied proof uses its reduced form. Abstracting all the computations
+-- separately would lose that conversion. Try the stated domains instead,
+-- keeping the same function, binder order, premises and result. Only locals
+-- already captured by bindPrefix may occur in the replacement domains.
+private def alignPremises (env : Environment) (scope : Array Expr) (fn type : Expr)
+    (params actual : Array Expr) (branches : Bool := false) : StateT Context (Except String) Expr := do
+  if actual.isEmpty || !(← get).align then return type
+  let args := params ++ actual
+  let mut ds := #[]
+  let mut t := type
+  let mut changed := false
+  let xs := scope.mapIdx fun i _ => mkFVar ⟨.num `local i⟩
+  let ys := params.map (·.instantiateRev xs)
+  for arg in args, i in [:args.size] do
+    let some pi := functionType? env t | break
+    let mut d := pi.bindingDomain!
+    -- Do not copy whole induction steps into the eliminator interface.
+    if i ≥ params.size && !(branches && arg.consumeMData.isLambda) then
+      if let some ty := stated? env scope arg then
+        let lifted := ((ty.instantiateRev xs).abstract ys).liftLooseBVars 0 (i - params.size)
+        if !lifted.hasFVar && lifted != d then
+          d := lifted
+          changed := true
+    ds := ds.push d
+    t := pi.bindingBody!
+  if !changed then return type
+  let newType := ds.foldr (fun d body => mkForall `x .default d body) t
+  let cache := (← get).proposals
+  let key := (fn, newType)
+  if let some ok := cache[key]? then return if ok then newType else type
+  if cache.size ≥ 128 then return type
+  -- Submit the unchanged function against the *entire* proposed type in the
+  -- source kernel. Discard the environment; failure only drops a suggestion.
+  let decl := Declaration.defnDecl {
+    name := .num `premiseCheck 0, type := newType, value := fn,
+    levelParams := universeNames, hints := .abbrev, safety := .safe }
+  let ok := (checkAlone env decl 400000 4096).isOk
+  modify fun s => {s with proposals := cache.insert key ok}
+  return if ok then newType else type
+
 -- Keep constants opaque unless conversion actually needs a definition. The
 -- translation is expressed as open syntax with one fresh variable per slot;
 -- only the emitter below assigns PF1 tokens to these variables.
@@ -608,14 +731,20 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
   modify fun s => {s with remaining := n-1}
   let visit := translate env root unfolds
   let param := fun (arg : Expr) (type : Expr) (description : String) => do
-    if let some i := (← get).ids[arg]? then return mkFVar (varId i)
+    if let some i := (← get).ids[(arg, type)]? then return mkFVar (varId i)
     let domain ← visit #[] type
     let i := (← get).args.size
     if i ≥ 1024 then throw "too many external dependencies"
-    modify fun s => {s with ids := s.ids.insert arg i, args := s.args.push ⟨arg, domain, description⟩}
+    modify fun s => {s with ids := s.ids.insert (arg, type) i, args := s.args.push ⟨arg, domain, description⟩}
     return mkFVar (varId i)
   let head := e.getAppFn
   if head.isConstOf root then throw "circular reference"
+  -- The base case of Nat.rec may use either spelling of zero.
+  if (← get).align then
+    if e.isConstOf ``Nat.zero then return ← visit #[] (mkRawNatLit 0)
+    if e.isAppOfArity ``OfNat.ofNat 3 then
+      if let some k := smallNat? env e then return ← visit #[] (mkRawNatLit k)
+    if let some op := natOp? e then return ← visit scope op
   if let some b := compareLit? env e then return ← visit #[] b
   if e.isApp && head.isConst && unfolds.contains head then
     if keepData head.constName! then
@@ -633,22 +762,29 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
         if carriesMotive d && !knownDecision env e then
           return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
         return ← visit scope (mkAppN d e.getAppArgs).headBeta
-      if let some (fn, args, type, rest) := specializeData? env scope e then
+      if let some (fn, args, type, rest) := specializeData? env scope e (← get).align then
+        let type ← alignPremises env scope fn type args rest
         let f ← param fn type s!"lemma:{token head.constName!.toString}"
         return mkAppN (mkAppN f args) (← rest.mapM (visit scope))
   if let some x := compute? env e (← get).extraBeta then return ← visit scope x
   if e.isHeadBetaTarget then return ← visit scope e.headBeta
   if let .const n _ := head then
     if let some (.recInfo r) := env.find? n then
-      if e.getAppNumArgs == r.numParams + r.numMotives &&
+      let cut := r.numParams + r.numMotives
+      let arity := e.getAppNumArgs
+      if (arity == cut || ((← get).align && arity == cut + r.numMinors)) &&
           -- A constant motive needs no iota reduction in the branch types.
           -- Preserve common eliminators across their different use sites.
-          (e.getAppArgs.extract r.numParams e.getAppNumArgs).any (fun m =>
+          (e.getAppArgs.extract r.numParams cut).any (fun m =>
             r.numIndices != 0 || !m.isLambda || m.bindingBody!.headBeta.hasLooseBVar 0) then
-        let (fn, args) := bindPrefix scope e
+        -- Only the prefix is lifted. Even with aligned minor types the
+        -- branches and major premise are still supplied as ordinary terms.
+        let (fn, args) := bindPrefix scope (e.getAppPrefix cut)
         let type ← ofExcept (checked (Kernel.check env {} fn))
+        let rest := e.getAppArgs.extract cut arity
+        let type ← alignPremises env scope fn type args rest (branches := true)
         let f ← param fn type s!"rec:{token n.toString}"
-        return mkAppN f args
+        return mkAppN (mkAppN f args) (← rest.mapM (visit scope))
   match e with
   | .mdata _ t => visit scope t
   | .letE _ a v b true =>
@@ -742,24 +878,31 @@ private def reopen (ctx : LocalContext) (e : Expr) : LocalContext × Expr := Id.
   return (out, e.replaceFVars old fresh)
 
 -- None: no mismatch. Some []: mismatch with no further definition to try.
-private def needed (env : Environment) (r : Root) (unfolds : Choices) : Option (List Expr) := Id.run do
+private def needed (env : Environment) (r : Root) (unfolds : Choices) (align : Bool) :
+    Option (List Expr) := Id.run do
   let rec inspect (fuel : Nat) (ex : Kernel.Exception) : List Expr := match ex with
     | .appTypeMismatch _ ctx app fn arg =>
-      let ty := (Kernel.whnf env ctx fn).toOption.getD fn
-      let ds := if ty.isForall then heads env ctx r.args ty.bindingDomain! arg else []
-      if ds.any (!unfolds.contains ·) then ds else
-        -- Either the outer lemma or its argument may require a data prefix.
-        -- specializeData? never fills a proof premise.
-        [app, app.appArg!].filterMap fun use => do
-          let .fvar ⟨.num `arg i⟩ := use.getAppFn | none
-          let dep ← r.args[i]?
-          let .const n _ := dep.arg | none
-          match env.find? n with
-          | some (.thmInfo _) => return dep.arg
-          | some (.defnInfo d) =>
-            guard (d.safety == .safe)
-            return dep.arg
-          | _ => none
+      -- If following the definition heads failed, first try the signature
+      -- of the outer lemma or its argument. Unfold id to expose a premise.
+      let uses := [app, app.appArg!].filterMap fun use => do
+        let mut call := use
+        if align then
+          for _ in [:4] do
+            if call.isLambda then call := call.bindingBody! else break
+        let .fvar ⟨.num `arg i⟩ := call.getAppFn | none
+        let d ← r.args[i]?
+        let .const n _ := d.arg | none
+        guard (!unfolds.contains d.arg)
+        let info ← env.find? n
+        if proofHead env info align then return (d.arg, true)
+        let .defnInfo v := info | none
+        guard (v.safety == .safe)
+        return (d.arg, n == ``id)
+      let early := uses.filterMap fun (d, p) => if p then some d else none
+      if align && !early.isEmpty then early else
+        let ty := (Kernel.whnf env ctx fn).toOption.getD fn
+        let ds := if ty.isForall then heads env ctx r.args ty.bindingDomain! arg else []
+        if ds.any (!unfolds.contains ·) then ds else uses.map Prod.fst
     | .funExpected _ ctx (.app f _) =>
       let (ctx, f) := reopen ctx f
       match Kernel.check env ctx f with
@@ -793,38 +936,52 @@ private partial def packet (e : Expr) : Except String String := do
   | .forallE _ a b _ => return s!"p {← packet a} {← packet b}"
   | _ => throw "unexpected PF1 expression"
 
-private def encode (env : Environment) (t : TheoremVal) (i : Nat) : Except String Root := do
-  -- Alpha-rename, without grounding, all parameters of the original theorem.
-  unless t.levelParams.length ≤ universeNames.length do throw "too many universes"
-  let names := universeNames.take t.levelParams.length
-  let subst := fun (e : Expr) => e.instantiateLevelParams t.levelParams (names.map Level.param)
-  let t := {t with type := subst t.type, value := subst t.value, levelParams := names}
+-- The first pass preserves compact, already accepted interfaces. Only a
+-- failed conversion search justifies restarting with premise alignment.
+private def search (env : Environment) (t : TheoremVal) (align : Bool) :
+    Except String (Root × Bool) := do
   let mut unfolds : Choices := {}
   let mut extraBeta := 0
+  let mut proposals : Proposals := {}
   for _ in [:40] do
-    let (goal, st) ← translate env t.name unfolds #[] t.type { extraBeta }
+    let (goal, st) ← translate env t.name unfolds #[] t.type { extraBeta, proposals, align }
     let (proof, st) ← translate env t.name unfolds #[] t.value st
+    proposals := st.proposals
     let r : Root := ⟨t, st.args, goal, proof, ""⟩
-    if let some ds := needed env r unfolds then
+    if let some ds := needed env r unfolds align then
       if ds.any (!unfolds.contains ·) then
         for d in ds do unfolds := unfolds.insert d
         continue
       -- A stuck elimination can need more than one head beta step. Only
       -- look further on a mismatch, not in an already valid telescope:
       -- eager reduction can expand a compact recursive proof enormously.
-      -- This spends one of the same 40 attempts and keeps prior choices.
+      -- This spends one of this pass’s 40 attempts and keeps prior choices.
       if extraBeta == 0 then
         extraBeta := 3
         continue
-    -- Extraction is structural. Even if the search got stuck, acceptance
-    -- still requires a native verdict, exact replay and specialization.
-    let last := String.ofList (t.name.toString.toList.reverse.takeWhile
-      (fun c => c.toNat < 128 && c.isAlphanum)).reverse
-    let ident := s!"T{i}_" ++ (last.take 32).toString
-    let mut text := s!"theorem {ident} {token t.name.toString} {st.args.size}\n"
-    for dep in st.args do text := text ++ s!"dep {dep.description} {← packet dep.domain}\n"
-    return { r with text := text ++ s!"target {← packet goal}\nproof {← packet proof}\nend\n" }
+      return (r, false)
+    return (r, true)
   throw "conversion budget"
+
+private def encode (env : Environment) (t : TheoremVal) (i : Nat) : Except String Root := do
+  -- Alpha-rename, without grounding, all parameters of the original theorem.
+  unless t.levelParams.length ≤ universeNames.length do throw "too many universes"
+  let names := universeNames.take t.levelParams.length
+  let subst := fun (e : Expr) => e.instantiateLevelParams t.levelParams (names.map Level.param)
+  let t := {t with type := subst t.type, value := subst t.value, levelParams := names}
+  let r ← match search env t false with
+    | .ok (r, true) => pure r
+    | .ok (_, false) | .error "conversion budget" | .error "expression budget" =>
+      (search env t true).map Prod.fst
+    | .error err => throw err
+  -- Extraction is structural. Even if the search got stuck, acceptance
+  -- still requires a native verdict, exact replay and specialization.
+  let last := String.ofList (t.name.toString.toList.reverse.takeWhile
+    (fun c => c.toNat < 128 && c.isAlphanum)).reverse
+  let ident := s!"T{i}_" ++ (last.take 32).toString
+  let mut text := s!"theorem {ident} {token t.name.toString} {r.args.size}\n"
+  for dep in r.args do text := text ++ s!"dep {dep.description} {← packet dep.domain}\n"
+  return { r with text := text ++ s!"target {← packet r.goal}\nproof {← packet r.proof}\nend\n" }
 
 -- Compare the *open* translated syntax, including the actual witness and
 -- parameter order, before restoring any constants. Expression equality here
@@ -852,8 +1009,7 @@ private def specialize (env : Environment) (r : Root) (decl : ConstantInfo) : Ex
   let result := Declaration.thmDecl {
     name := .num r.decl.name 0, levelParams := r.decl.levelParams,
     type := r.decl.type, value := applied }
-  let _ ← checked (env.addDeclCore 2000000 8192 result none (doCheck := true))
-  return ()
+  checkAlone env result 2000000 8192
 
 private def extract (env : Environment) (mod : Name) : IO (Array Root × String) := do
   let some idx := env.getModuleIdx? mod | throw (IO.userError "missing module")
