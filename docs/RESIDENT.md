@@ -306,8 +306,8 @@ only to this fixed service, not to the Linux application supervisor above.
 
 ## Reproduce
 
-Run unprivileged in a trusted Linux x86-64 checkout with pinned Lean/Lake,
-Bash, GNU binutils and coreutils, cc, glibc, Python 3.11+ with SQLite and
+Run unprivileged in a trusted Linux x86-64 checkout with pinned `./form` and
+Lean/Lake, Bash, GNU binutils and coreutils, cc, glibc, Python 3.11+ with SQLite and
 ctypes, `prlimit` and `qemu-system-x86_64` with firmware and TCG. Allow
 procfs, pidfds, sealed memfds, subreaping, executable JIT memory and private
 executable scratch.
@@ -317,15 +317,24 @@ export PATH="$HOME/.elan/bin:$PATH"
 scripts/kernel/build.sh
 ```
 
-[The build](../scripts/kernel/build.sh) links the controller, boot/trap
-assembly and generated selector, invocation, dispatch and reset. It checks
-`.lake/serverless/resident.elf` against the [exact witness](../FormLang/Architecture/ServiceResidentWitnessElf.lean)
+[The build](../scripts/kernel/build.sh) links the C controller and boot/trap
+assembly with four [Form objects](../scripts/kernel/objects.py): Ready (the
+selector), Invoke, Dispatch and Reset. Each must pass its Form `@image` row
+claim and match the entire independent Lean ELF object. Lean checks the
+[emitted ISA contracts](../FormLang/Architecture/KernelArtifact.lean) under
+their preconditions. [Porting](../scripts/PortCode.form) the Ready, Invoke
+and Reset statement witnesses is a separate comparison, not a source of
+linker inputs or a proof of x86 lowering.
+
+The build checks `.lake/serverless/resident.elf` against the
+[exact witness](../FormLang/Architecture/ServiceResidentWitnessElf.lean)
 and builds `.lake/build/bin/residentCheck` for streaming prediction.
 Expect 105,928 ELF bytes, SHA-256
 `17ce873b23954fc84ccaee22c720238dc7941182c6dbccd36665accbd8a8b657`.
 Never regenerate a witness to make a mismatch pass. The [audit](../scripts/kernel/Audit.lean)
-checks declared families, including private helpers, for missing/stale modules and
-axioms outside `propext`, `Classical.choice` and `Quot.sound`.
+rejects `FormLang.Sys.Core` in the resident proof imports and checks declared
+families, including private helpers, for missing/stale modules and axioms
+outside `propext`, `Classical.choice` and `Quot.sound`.
 
 Run shared gates sequentially. `scripts/check-service-proofs.sh` checks
 proofs without booting. `scripts/check-resident.sh` rebuilds and tests the

@@ -1,18 +1,24 @@
 # Kernel fixture checks
 
-Run from a trusted checkout on x86-64 Linux with 4 KiB pages, project Lean/Lake on PATH,
-Bash, GNU binutils and coreutils, cc and Python 3.11+. VM checks use
-`qemu-system-x86_64`. [Serverless](../docs/SERVERLESS.md) covers the full gate.
-Individual tests below do **not** add syscalls to that service. See also
+Run from a trusted checkout on x86-64 Linux with 4 KiB pages, the pinned `./form`,
+project Lean/Lake on PATH, Bash, GNU binutils and coreutils, cc and Python 3.11+.
+VM checks use `qemu-system-x86_64`. [Serverless](../docs/SERVERLESS.md) covers the
+full gate. Individual tests below do **not** add syscalls to that service. See also
 [allocator boot](#allocator-boot), [scrub](kscrub/README.md),
 [socket rehearsal](../docs/SERVERLESS.md#socket-activation) and [Form Kernel tests](../docs/RESIDENT.md#package-and-media).
 
-Most native checks compare emitted SysV objects against independent whole-arena oracles,
-including guarded pages and deliberately wrong variants. These test loading and
-integration. Sys/ISA proofs alone do not validate x86 execution, concurrency, physical
-isolation, progress or timing. For all calls, trusted code authenticates identities and
-selects the entry, grants and GP. Protect scratch, code, stack and metadata. Provide a
-SysV stack aligned to 16 bytes before calls with space for the return address, six saves
+Link the [Form-built objects](form_objects.py), never the independent Lean references
+in `reference/`. KClone, KProcess, KOwnedMap, KStore, KJournal, KBuffer and KPacket
+compare both canonical Form ISA and complete x86-64 ELF objects, including any
+deliberate mutants. Different ISA operands can share an x86 register. The
+[shared kernel leaves](kernel/objects.py) and admission also require a full ELF
+match and [Lean contracts for the emitted ISA](kernel_artifacts.py).
+
+Guard pages and whole-arena oracles test native integration. ISA proofs alone do not
+validate x86 execution, concurrency, physical isolation, progress or timing.
+For all calls, trusted code authenticates identities and selects the entry, grants
+and GP. Protect scratch, code, stack and metadata. Provide a SysV stack aligned to
+16 bytes before calls with space for the return address, six saves
 and any interrupt frames. Use aligned, initialized, mapped, nonaliasing ordinary RAM
 without wrap. Serialize through return against readers, writers, scheduling and
 interrupts. Quiesce and scrub before reuse.
@@ -78,11 +84,12 @@ translation, not guaranteed rescheduling.
 
 ## Admission and process state
 
-Some runners overlay local `.olean` files rather than fetch or build imports. Prepare
-those first:
+Some runners overlay local `.olean` files. Prebuild these imports, including
+[X64Reference](../FormLang/Backend/X64Reference.lean) for the native and device
+fixtures below. `scripts/check-serverless.sh` already builds it.
 
 ```sh
-lake build FormLang.Backend.X64 FormLang.Sys.ByteMem FormLang.Sys.Tlb \
+lake build FormLang.Backend.X64Reference FormLang.Sys.ByteMem FormLang.Sys.Tlb \
   FormLang.Sys.KClone FormLang.Sys.KReady FormLang.Sys.KStore
 bash scripts/kadmission/check.sh
 scripts/kclone/run.sh
@@ -91,11 +98,20 @@ scripts/kowned/run.sh
 scripts/kprocess/check.sh  # append kvm only with authorized /dev/kvm access
 ```
 
-* **[Admission](kadmission/emit.lean).**
-  `lake env lean --run scripts/kadmission/emit.lean OUTDIR 0 12345` emits
-  `kadmission_T_B_OP(epoch,amount,word_zero)` into an existing directory (`T` = tenant
-  0..65535, `B` = slot). Third argument is a byte pointer to 720960 protected words, not
-  a row. Word 60 holds `64+4*T`. At `262208+7*T` initialize immutable capacity and two
+After the admission check, to keep both slots for tenants 0 and 12345:
+
+```sh
+d=$(mktemp -d)
+mkdir "$d/reference"
+lake env lean --run scripts/kadmission/emit.lean "$d/reference" 0 12345
+python3 -B scripts/kadmission/objects.py "$d" 0 12345
+```
+
+* **[Admission](kadmission/objects.py).** Link `"$d"/kadmission_*.o` from the
+  [Form template](kadmission/transition.form.in). Call
+  `kadmission_T_B_OP(epoch,amount,word_zero)` (`T` = tenant 0..65535, `B` = slot).
+  Third argument is a byte pointer to 720960 protected words, not a row. Word 60
+  holds `64+4*T`. At `262208+7*T` initialize immutable capacity and two
   zero `(phase,epoch,charge)` triples. For slot 0/1 repeat the same epoch and positive
   amount across reserve, dispatch, finish. Launch only after successful dispatch.
   Acceptance returns 1 with three nontransactional stores. Rejection returns 0
@@ -129,7 +145,7 @@ scripts/kprocess/check.sh  # append kvm only with authorized /dev/kvm access
 
 ## Storage and transfer
 
-With the above imports:
+With the [prebuilt imports](#admission-and-process-state):
 
 ```sh
 python3 scripts/kstore/check.py
@@ -165,8 +181,10 @@ scripts/kpartition/check.sh
 
 ## Serial fixtures
 
-Run `scripts/kserial/test.sh` then `scripts/krx/test.sh` (needs built
-`FormLang.Sys.KSerial`). Standalone TCG guests, not host ports or paired UART
+Run `scripts/kserial/test.sh` and `scripts/krx/test.sh`. The [builder](kserial/build.sh)
+assembles [TX](kserial/tx.form) and [RX](krx/rx.form), rejects relocations and checks
+all `.text` bytes against Lean `Target.image` before use. The injected mask faults
+must also fail that comparison. Standalone TCG guests, not host ports or paired UART
 replacements. Assume exclusive initialized 16550 COM1, DLAB clear, permitted access and
 stable readiness through transfer. RSI is a poll budget, never a deadline. Zero means no
 polling.
@@ -190,13 +208,14 @@ For individual runs:
 ```sh
 lake build FormLang.Sys.KCarveX64 FormLang.Backend.X64DispatchPlans
 d=$(mktemp -d)
-lake env lean --run scripts/formrace/emit.lean "$d/payload.o"
+python3 -B scripts/kernel/objects.py "$d" Carve Dispatch
+mv "$d/carve.o" "$d/payload.o"
 scripts/form-boot-x64.sh "$d/payload.o"
-lake env lean --run scripts/formboot/Dispatch.lean "$d/dispatch.o"
 bash scripts/formboot/qemu.sh "$d" spinner
 ```
 
-Use only trusted emitter output. This fixture is not the
+Use only the checked [allocator](../FormLang/KernelCarve.form) and
+[dispatcher](../FormLang/KernelDispatch.form). This fixture is not the
 [paired service](../docs/SERVERLESS.md). The runner compares **all** COM1 bytes and
 exit 33, not just `FORM BOOT DONE`. Each row exposes the job VA, vector, error,
 page-fault CR2 or zero, RSP and four state words. Faults test peer and supervisor

@@ -7,17 +7,26 @@ see [Form Kernel](RESIDENT.md).
 
 ## Run a local pair
 
-Use a trusted x86-64 Linux checkout as an unprivileged user with project Lean/Lake,
-Bash, GNU binutils and coreutils, cc, Python 3.11+ with SQLite and ctypes, `prlimit` and
-`qemu-system-x86_64` with TCG. Linux must support procfs child enumeration, pidfds,
-subreaping and sealed memfds. Run shared builds sequentially.
+Use a trusted x86-64 Linux checkout as an unprivileged user with pinned `./form`,
+project Lean/Lake, Bash, GNU binutils and coreutils, cc, Python 3.11+ with SQLite
+and ctypes, `prlimit` and `qemu-system-x86_64` with TCG. Linux must support procfs
+child enumeration, pidfds, subreaping and sealed memfds. Run shared builds sequentially.
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
-scripts/check-service-proofs.sh   # proofs without a VM
+scripts/check-service-proofs.sh   # import check and proofs without a VM
 scripts/serverless.sh             # build formcheck and boot paired.elf
 python3 scripts/serverless/paired.py 41:1:01 0:1:02  # [42, 255]
 ```
+
+The [import check](../scripts/kernel/Imports.lean) rejects dependencies on
+`FormLang.Sys.Core` in the kernel and architecture sources. The paired build links
+[nine Form objects](../scripts/serverless/objects.py): reset, dispatch, invoke and
+[reserve, dispatch, finish](../scripts/kadmission/transition.form.in) for slot 0
+of tenants 0 and 1. Lean supplies independent references for full ELF comparison,
+not linker inputs. It also checks the emitted Form ISA words against
+[statement contracts](../FormLang/Architecture/KernelArtifact.lean) under their
+preconditions. This does not prove x86 lowering or boot.
 
 `paired.py` takes two `input:gas:hex-program` arguments for trusted diagnostics. The
 accumulator starts at an unsigned byte. `00` does nothing, `01` increments and `02`
@@ -185,15 +194,24 @@ or external verifier are included.
 ## Kernel race
 
 `scripts/form-kernel.sh` also runs independently with both system emulators, no Rust
-checkout or Cargo. `lake exe rv64boot OUTDIR` keeps `form-kernel.elf`.
+checkout or Cargo. `lake exe rv64boot OUTDIR` keeps `form-kernel.elf` and the other
+[Form fixtures](../scripts/rv64/build.py) after canonical ISA and full boot ELF
+comparisons with [Lean references](../FormLang/Backend/Rv64Main.lean). Only `store-zero`
+uses the Lean backend to lower the checked Form ISA for virtual register 27.
 [KRace](../FormLang/Sys/KRace.lean) allocates 512 words, rejects exhaustion, maps and
 queues a token, skips a blocked task, writes the page, checks FIFO wrap/empty, unmaps
 and tests idle. Require UART `AMPSCI`, interpreter agreement and calibrated retirement
 counts. This is serialized policy, not Sv39 modification or a context switch. The x86
 boot exercises a byte allocator and dispatcher, not this same workload.
 
+The [translating handler](../scripts/formrace/handler.form) is a separate Form ISA
+check. `scripts/check-kernel-compiler.sh` compares `./form` output with both
+self-hosted frontends and checks it against the
+[Lean handler](../FormLang/Architecture/KernelCompiler.lean).
+
 [Score](../scripts/formrace/score.py) measures warm checks including startup, not
-authoring. Runtime/support lines: carve 14/70, ready 17/187, pipe 33/175, map 11/104.
+authoring. Observed Lean lines (reference statement / spec and proof support):
+KCarve 8/63, KReady 11/176, KPipe 17/167, KMap 11/104. These exclude Form sources.
 For a matched comparison fix tasks, failures, ISA and emulator, recording failed
 attempts, time to first passing commit, proof assumptions and trusted glue. No Rust
 ranking follows.

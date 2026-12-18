@@ -1,15 +1,22 @@
 # Clear invocation-private words
 
-From the checkout on Linux x86-64 with project Lean/Lake, Bash, GNU coreutils and
-binutils, cc and Python 3:
+From the checkout on Linux x86-64 with pinned `./form`, project Lean/Lake, Bash,
+GNU coreutils and binutils, cc and Python 3.11+:
 
 ```sh
 scripts/kscrub.sh
-lake env lean --run scripts/kscrub/emit.lean form_scrub.o 0
+# Keep a checked standalone object at GP 0:
+d=$(mktemp -d)
+lake env lean --run scripts/kscrub/emit.lean "$d/reference.o" 0
+./form --object form_scrub --base 0 --reference "$d/reference.o" \
+  FormLang/KernelReset.form "$d/form_scrub.o"
 ```
 
-The test builds dependencies, checks the 100-byte text for GP 0 and 4096 and compares
-native results to a full-buffer oracle. The emitter bakes a decimal byte GP into R15.
+Link `form_scrub.o`, not the Lean reference. The service builds the same
+[Form source](../../FormLang/KernelReset.form) as `form_reset`. The test builds
+dependencies, checks the [emitted ISA contract](../kernel_artifacts.py), complete ELF
+and 100-byte text for GP 0 and 4096, then compares native calls to a full-buffer
+oracle. The decimal byte GP is baked into R15.
 Call SysV `void form_scrub(uint64_t b, uint64_t n)` with a **word index** and
 **word count**, not pointers. Writes start at `GP + 8*(b+i)` for `0 ≤ i < n`. At GP zero
 divide the aligned byte address by eight.
