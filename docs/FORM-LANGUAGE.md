@@ -199,6 +199,85 @@ does not prove termination or that execution matches the model. The spec,
 template classification, machine bodies, checker, code generator, tools,
 link semantics and hardware remain trust boundaries.
 
+**Checking procedure flow (0.2.0).** A mask can allow an increment without
+specifying its size. To check the computation itself, follow an ordinary
+`proc` record with `flow PROC PLAN [GLOBAL ...]` and group any
+`cut PROC LABEL STEPPLAN [SLOT ...]` records immediately after it.
+For example, save this as `Model.form`:
+
+```text
+architecture 1
+module A -
+proc count 1 -----
+flow count Plan_count
+cut count loop Plan_count_loop x
+```
+
+Put `scripts/kernel/Words.form` beside this `A.form` and run `./form --check A.form`:
+
+```form
+import Words
+system implements Model
+proc count x
+loop:
+if x == 3 goto done
+x = x + 1
+goto loop
+done:
+return x
+end
+
+def Plan_count (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> R) (x : V) : R :=
+  again x
+
+def Plan_count_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> R) (x : V) : R :=
+  eq x (lit 0x3) (ret x) (again (plus x (lit 0x1)))
+```
+
+Entry reaches `loop` immediately. Its step starts **after** the label with only
+`x` live. It returns `x` at three, otherwise it passes the incremented value
+back to `again`. Changing `+ 1` to `+ 2` fails `ArchFlow_count_loop`.
+
+Each path stops at a return or the first cut it reaches, including by
+fallthrough. Cut every cycle. Cuts at joins can also avoid duplicating paths.
+List current slots in transfer order, including everything read or forwarded
+before reassignment. Operands read the pre-state, then the result local is
+assigned before subsequent uses. Pure assignments substitute values, not names.
+
+Use ordinary definitions returning `R`. Keep **all explicit binders** through
+`write64` above in that order, even unused ones. Names may differ. Append:
+
+1. One handler per callee in `proc` record order: one `V ->` per argument,
+   then `(V -> R) -> R`. Pass arguments left to right, then the result
+   continuation even for a discarded result.
+2. One continuation per cut in profile order: one `V ->` per slot, then `R`.
+3. One `V` per global in `flow` order (`addr` selects that input).
+4. One `V` per procedure argument in source order for entry, or per listed
+   slot in cut order for that step. Only this final group varies by segment.
+
+Use `lit` with the exact hexadecimal word. `eq a b yes no` tests equality,
+`lt` unsigned less-than. Reverse arms for `!=` or `>=`, swap operands for
+`>`, and do both for `<=`. Reads take base, literal displacement (default
+`lit 0x0`), then a result continuation. Writes take base, displacement,
+value, then the remaining computation. Quotient and remainder take two
+operands and a result continuation.
+
+For entry and each cut, `ArchFlow_SUFFIX` checks `P PLAN -> P ArchBody_SUFFIX`
+for every predicate on `ArchSig_SUFFIX`, the full function type over arbitrary
+handlers. The checker compares the independent plan with the reflected
+procedure segment without a user proof or new axiom. This does not establish
+handler semantics, loop termination or machine behavior.
+
 **Proving a word's result.** Every reflected `word` in the root or its imports
 needs both a pure `proc` entry and a `result` entry in the root's module.
 Ordinary procedures cannot have `result` entries. For a first proof, put a
