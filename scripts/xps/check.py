@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Development gate for the returning XPS UEFI probe. Never installs an image."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+import native
+from native import BANNER, HERE, require
+
+ROOT = HERE.parents[1]
+FORM = ROOT / 'form'
+OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
+
+
+def run(cwd, *cmd, timeout=90):
+    p = sp.run(cmd, cwd=cwd, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=timeout)
+    if p.returncode:
+        raise RuntimeError(f'{cmd} failed ({p.returncode}): {p.stdout[-2048:].decode(errors="replace")}')
+    return p.stdout
+
+
+def section(d, obj, name):
+    run(d, 'objcopy', '-O', 'binary', '-j', name, obj, 'section.bin')
+    return (d / 'section.bin').read_bytes()
+
+
+def validate(image, text, leaf, offset):
+    """One exact image layout, NOT a parser or loader for arbitrary PE files."""
+    def read(fmt, at):
+        return struct.unpack_from('<' + fmt, image, at)
+
+    pe, = read('I', 60)
+    require(pe == 120 and image[:2] == b'MZ' and read('4sHHIIIHH', pe) ==
+            (b'PE\0\0', 0x8664, 4, 0, 0, 0, 240, 0x22), 'unexpected COFF header')
+    opt = pe + 24
+    require(read('H', opt) == (0x20b,) and read('IIQII', opt + 16) ==
+            (4096, 4096, 0x140000000, 4096, 512), 'wrong UEFI entry, base or alignment')
+    require(read('II', opt + 56) == (0x15000, 1024) and read('H', opt + 68) == (10,),
+            'expected EFI application and fixture layout')
+    require(read('I', opt + 108) == (16,) and all(
+        read('II', opt + 112 + 8*i) == ((0x14000, 12) if i == 5 else (0, 0))
+        for i in range(16)), 'only the relocation directory is expected')
+    require(0 < len(text) <= 4096 and 0 <= offset and leaf and text.count(leaf) == 1 and
+            text[offset:offset+len(leaf)] == leaf, 'reference leaf missing from linked symbol')
+    # One relocatable data pointer to reply, followed by zero-filled BSS.
+    # Rebase never touches an instruction. No imports, W+X or overlay.
+    layout = [(b'.text', 0x1000, len(text), 0x60000020, text, 0xcc),
+              (b'.data', 0x2000, 8+32+65536+256, 0xc0000040, struct.pack('<Q', 0x140002008), 0),
+              (b'.rodata', 0x13000, len(BANNER)+1, 0x40000040, BANNER + b'\0', 0),
+              (b'.reloc', 0x14000, 12, 0x42000040, struct.pack('<IIHH', 0x2000, 12, 0xa000, 0), 0)]
+    raw = 1024
+    for i, (name, rva, size, flags, data, pad) in enumerate(layout):
+        n = (len(data)+511) & ~511
+        require(read('8s8I', opt + 240 + 40*i) ==
+                (name.ljust(8, b'\0'), size, rva, n, raw, 0, 0, 0, flags), f'bad {name} layout')
+        require(image[raw:raw+n] == data.ljust(n, bytes([pad])), f'bad {name} bytes')
+        raw += n
+    require(len(image) == raw, 'trailing or missing image data')
+
+
+def build(d):
+    run(ROOT, 'lake', 'build', 'FormLang.Experiments.XpsMap', timeout=300)
+    run(ROOT, 'lake', 'env', 'lean', '--run', HERE / 'emit.lean', d / 'reference.o')
+    run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
+        HERE / 'Page.form', 'page.o')
+    require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
+    for stem in ('Probe', 'Map'):
+        run(d, FORM, '--assembly', HERE / (stem + '.form'), stem + '.s')
+        for target, extension in [('x86_64-pc-win32', '.obj'), ('x86_64-linux-gnu', '.o')]:
+            run(d, 'clang', '-target', target, '-c', stem + '.s', '-o', stem + extension)
+    run(d, 'objcopy', '-O', 'pe-x86-64', '-j', '.text', 'page.o', 'Page.obj')
+    run(d, 'lld-link', '/nodefaultlib', '/machine:x64', '/subsystem:efi_application',
+        '/entry:efi_main', '/timestamp:0', '/section:.rodata,R', '/out:Probe.efi',
+        'Probe.obj', 'Map.obj', 'Page.obj')
+    run(d, 'cc', '-nostdlib', '-shared', '-Wl,-T,' + str(HERE / 'twin.ld'),
+        '-Wl,-z,noexecstack,-Bsymbolic', 'Probe.o', 'Map.o', 'page.o', '-o', 'twin.so')
+    run(d, 'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', '-fPIC', '-shared',
+        '-Wl,-z,defs,-z,noexecstack,-rpath,$ORIGIN', '-L.', HERE / 'fixture.c',
+        '-l:twin.so', '-lz', '-o', 'fixture.so')
+    text = section(d, 'twin.so', '.formcode')
+    leaf = section(d, 'reference.o', '.text')
+    symbols = {name: int(address, 16) for address, _, name in
+               (line.split() for line in run(d, 'nm', '--defined-only', 'twin.so').decode().splitlines())}
+    require(symbols['efi_main'] == 0x1000 and symbols['replyAddress'] == 0x2000 and
+            symbols['reply'] == 0x2008 and symbols['banner'] == 0x13000, 'ELF layout drift')
+    offset = symbols['form_page'] - symbols['efi_main']
+    image = (d / 'Probe.efi').read_bytes()
+    validate(image, text, leaf, offset)
+    pe, = struct.unpack_from('<I', image, 60)
+    first = pe + 24 + 240
+    # Mutate only private copies. Never launch changed code.
+    for i in (pe+4, pe+24+16, pe+24+68, pe+24+120, first+36, 1024, 1024+offset,
+              len(image)-1536, len(image)-504):
+        bad = bytearray(image)
+        bad[i] ^= 1
+        try:
+            validate(bad, text, leaf, offset)
+        except ValueError:
+            continue
+        raise ValueError(f'accepted PE mutation at {i}')
+    return image, text
+
+
+def media(d, image):
+    # mtools operates only on a new regular file in the private directory.
+    with (d / 'probe.fat').open('xb') as f:
+        f.truncate(32 << 20)
+    run(d, 'mformat', '-i', 'probe.fat', '-v', 'FORMPROBE', '::')
+    run(d, 'mmd', '-i', 'probe.fat', '::/EFI', '::/EFI/BOOT')
+    fallback = '::/EFI/BOOT/BOOTX64.EFI'
+    run(d, 'mcopy', '-i', 'probe.fat', 'Probe.efi', fallback)
+    require(run(d, 'mtype', '-i', 'probe.fat', fallback) == image, 'FAT readback drift')
+
+
+def boot(d, accel, mib):
+    # No fallback accelerator, host disks, network, writable flash, or NVRAM.
+    cmd = ['qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
+           '-machine', 'q35,accel=' + accel, '-cpu', 'host' if accel == 'kvm' else 'max',
+           '-m', str(mib), '-smp', '1', '-bios', OVMF, '-display', 'none', '-net', 'none',
+           '-serial', 'stdio', '-monitor', 'none',
+           '-drive', 'file=probe.fat,format=raw,if=none,id=probe,readonly=on',
+           '-device', 'virtio-blk-pci,drive=probe,bootindex=1']
+    menu = re.compile(rb'BdsDxe: starting Boot[0-9A-Fa-f]{4} "BootManagerMenuApp"')
+    log = bytearray()
+    with sp.Popen(cmd, cwd=d, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT) as proc:
+        try:
+            with selectors.DefaultSelector() as events:
+                events.register(proc.stdout, selectors.EVENT_READ)
+                deadline = time.monotonic() + 30
+                while not menu.search(log) and len(log) < 65536:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not events.select(left):
+                        break
+                    chunk = os.read(proc.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    log.extend(chunk)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(3)
+            except sp.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+    report = re.search(rb'(?m)^' + re.escape(BANNER) + rb'(\d+) (\d+) (\d+) (\d+)\r*\n', log)
+    require(report and log.count(BANNER) == 1 and menu.search(log, report.end()) and
+            b'Exception' not in log and b'failed to start' not in log,
+            f'{accel}/{mib}: no clean probe and menu sequence: {bytes(log[:512])!r}')
+    cpuid, rows, stride, pages = map(int, report.groups())
+    require(0 < rows <= 1024 and 40 <= stride and not stride % 8 and
+            rows * stride <= 65536 and 0 < pages < mib * 256, 'invalid OVMF report')
+    return dict(accel=accel, mib=mib, cpuid=cpuid, rows=rows, stride=stride, pages=pages)
+
+
+def digest(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def check(d, portable):
+    form_hash, firmware_hash = digest(FORM.read_bytes()), digest(OVMF.read_bytes())
+    if not portable:
+        run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
+    image, text = build(d)
+    media(d, image)
+    evidence = dict(efi_sha256=digest(image), text_sha256=digest(text),
+                    text_bytes=len(text), ovmf_sha256=firmware_hash,
+                    form_sha256=form_hash, physical_boot=False)
+    if portable:
+        probe = native.Probe(d, text)
+        probe.controls()
+        probe.check_text()
+        evidence['portable_fixture_entries'] = probe.calls
+    else:
+        evidence['xps'] = native.check(d, text)
+    boots = []
+    for accel in (['tcg'] if portable else ['kvm', 'tcg']):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            lo, hi = pool.map(lambda mib: boot(d, accel, mib), [256, 384])
+        require(lo['cpuid'] == hi['cpuid'] and hi['pages'] - lo['pages'] == 128*256,
+                'unexpected OVMF CPU or 128 MiB page delta')
+        if accel == 'kvm':
+            require(lo['cpuid'] == evidence['xps']['cpuid'], 'KVM signature differs from XPS')
+        boots.extend([lo, hi])
+    require((d / 'Probe.efi').read_bytes() == image, 'image changed during check')
+    require(run(d, 'mtype', '-i', 'probe.fat', '::/EFI/BOOT/BOOTX64.EFI') == image,
+            'guest drive contents changed')
+    require((digest(FORM.read_bytes()), digest(OVMF.read_bytes())) == (form_hash, firmware_hash),
+            'Form or OVMF changed during check')
+    evidence['ovmf'] = boots
+    return evidence
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--portable', action='store_true', help='fixture and TCG, no XPS claim')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='form-xps-', dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
+        print(json.dumps(check(Path(work).resolve(), args.portable), indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()
