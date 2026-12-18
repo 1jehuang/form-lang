@@ -917,6 +917,8 @@ def architecture_witnesses():
         if kind == 'module' and name not in witnesses:
             module = name
             witnesses[module] = Counter()
+        elif module and kind == 'cut':
+            witnesses[module][f'ArchFlow_{name}_{args[0]}'] += 1
         elif module and kind in prefixes:
             witnesses[module][prefixes[kind] + name] += 1
             if kind == 'proc' and '/' in args[1]:

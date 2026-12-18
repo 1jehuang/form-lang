@@ -139,12 +139,13 @@ slot = [16402]
 again:
 slot = slot + 1
 if slot > [15005] goto verdict
+walk:
 fuel = 46000
 top = 7400000
 [top + 4] = slot
 [top + 5] = 0
 pop:
-if top == 0 goto again
+if top == 0 goto walked
 if fuel == 0 goto halt
 fuel = fuel - 1
 p = top
@@ -174,6 +175,9 @@ other:
 if nextrow == p + 3 goto pop
 nextrow = nextrow + 1
 goto successor
+walked:
+if slot == 121 goto reached
+goto again
 verdict:
 if badline == [15011] goto ok
 [15011] = badline
@@ -185,12 +189,83 @@ goto halt
 # arbitrary value and answer types. No user identifiers occur as binders.
 reflect:
 [75] = 927
+if stop == 7400000 goto halt
 rec = [16710]
 flow = rec + 3500000
 if [flow] == 0 goto halt
 if [flow + 4] != 0 goto halt
+if [16712] < 13000000 goto halt
+# Run the same graph traversal without any write killing reachability.
+# 121 cannot name a slot, so this follows both edges of every branch.
+# Do not hide an unmodeled loop behind a return or accept an isolated
+# cut as evidence about code which the procedure can never enter.
+slot = 121
+goto walk
+reached:
+p = 7400000
+require_path:
+if p >= stop goto labels
+if [p + 4] != 121 goto halt
+p = p + 13
+goto require_path
+labels:
 dst = [16712]
-if dst < 13000000 goto halt
+# Resolve labels and slots against host 51's *current* procedure trie.
+# No earlier procedure, constant, argument count or generated binder can
+# supply a missing live-in. The +19 map includes label fallthroughs.
+edge = [flow + 5]
+cut:
+if edge == [flow + 6] goto reflected
+data = edge + 2
+resolve_field:
+p = [data]
+limit = [data + 1]
+node = [16300]
+find_field:
+if node == 0 goto halt
+if [node + 6] == [p] goto match_field
+node = [node + 7]
+goto find_field
+match_field:
+p = p + 1
+if p == limit goto bound
+node = [node + 8]
+goto find_field
+bound:
+if data != edge + 2 goto live
+if [node + 4] != [15003] goto halt
+p = [node + 3900000]
+if p < 7400000 goto halt
+if p >= stop goto halt
+if [p + 6] != node goto halt
+key = p + p - 800000
+if [key + 19] != 0 goto halt
+[key + 19] = edge
+[edge + 5] = p
+data = edge + 7
+goto more
+live:
+if [node] != [15003] goto halt
+slot = [node + 1]
+if slot == 0 goto halt
+if slot > [15005] goto halt
+[data + 2] = slot
+data = data + 3
+more:
+if data < [edge + 4] goto resolve_field
+edge = [edge + 4]
+goto cut
+reflected:
+[16717] = 0
+fuel = 131072
+segment:
+# Count currently bound values per slot. A cut resets the environment;
+# arbitrary labels may not read a value carried by some other path.
+p = 15340000
+clear_slots:
+[p] = 0
+p = p + 1
+if p <= 15340120 goto clear_slots
 phase = 0
 id = 928
 goto template
@@ -198,6 +273,11 @@ goto template
 # per-procedure suffix consists of calls (each curried at its actual
 # arity), global addresses and then the procedure arguments.
 resume:
+if id == 986 goto argument_type
+if id == 987 goto next_cut
+if id == 988 goto carry
+if id == 989 goto carry
+if id == 990 goto pop_path
 if id >= 940 goto continuation
 if id <= 929 goto fixed
 if id == 930 goto handlers
@@ -220,7 +300,7 @@ goto template
 handlers:
 edge = [rec + 14]
 handler:
-if edge == [rec + 15] goto globals
+if edge == [rec + 15] goto cuts
 node = [edge]
 key = [node + 3]
 if key == 0 goto halt
@@ -231,6 +311,9 @@ id = 931
 goto template
 argument_type:
 id = 933
+if edge < 15350000 goto arrows
+id = 987
+arrows:
 if n == 0 goto template
 n = n - 1
 id = 932
@@ -238,6 +321,17 @@ goto template
 next_handler:
 edge = edge + 2
 goto handler
+cuts:
+edge = [flow + 5]
+cut_handler:
+if edge == [flow + 6] goto globals
+n = [edge + 6]
+slot = edge - [flow + 5]
+id = 986
+goto template
+next_cut:
+edge = [edge + 4]
+goto cut_handler
 globals:
 edge = [flow + 2]
 global:
@@ -251,9 +345,24 @@ edge = edge + 2
 goto global
 parameters:
 slot = 0
+edge = [16717]
+node = edge + 7
+[16718] = node
 next_parameter:
+if edge != 0 goto cut_parameters
 if slot == [rec + 2] goto ready
 slot = slot + 1
+goto bind_parameter
+cut_parameters:
+node = [16718]
+if node == [edge + 4] goto ready
+slot = [node + 2]
+[16718] = node + 3
+bind_parameter:
+if phase == 0 goto print_parameter
+if [15340000 + slot] != 0 goto halt
+[15340000 + slot] = 1
+print_parameter:
 id = 935
 goto template
 ready:
@@ -265,18 +374,24 @@ goto template
 # a loop, never permission to assume an arbitrary recursive hypothesis.
 # Bound the walk separately from the text, even for chains of gotos.
 entry:
-fuel = 131072
 top = 15200000
 p = 7400000
+edge = [16717]
+if edge == 0 goto visit
+p = [edge + 5]
+p = [p + 2]
 visit:
 if p < 7400000 goto halt
 if p >= stop goto halt
 if fuel == 0 goto halt
 fuel = fuel - 1
 data = p + p - 800000
+edge = [data + 19]
+if edge != 0 goto yield
 if [data + 18] != 0 goto halt
 if top >= 15338000 goto halt
 [data + 18] = 1
+[data + 20] = 0
 [top] = data
 [top + 1] = 0
 [top + 2] = 0
@@ -299,6 +414,11 @@ goto template
 continuation:
 if limit != [data + 2] goto halt
 if op == 772 goto pop_path
+if slot == 0 goto no_binding
+# Operands saw the old slot. Only the continuation sees the new one.
+[15340000 + slot] = [15340000 + slot] + 1
+[data + 20] = slot
+no_binding:
 [top - 1] = 1
 if op <= 779 goto choice
 if op == 787 goto cps
@@ -323,6 +443,22 @@ goto visit
 reverse:
 [top - 2] = [p + 3]
 goto fall
+yield:
+# A transition is an application to the exact live tuple in the same
+# order as the residual function checked for that label. Not a proof
+# hypothesis about the result of a recursive execution.
+slot = edge - [flow + 5]
+limit = edge + 7
+id = 988
+goto template
+carry:
+id = 990
+if limit == [edge + 4] goto template
+slot = [limit + 2]
+if [15340000 + slot] == 0 goto halt
+limit = limit + 3
+id = 989
+goto template
 pop_path:
 if top == 15200000 goto finish_flow
 p = [top - 2]
@@ -333,6 +469,10 @@ close_path:
 top = top - 3
 data = [top]
 [data + 18] = 0
+slot = [data + 20]
+if slot == 0 goto unbound
+[15340000 + slot] = [15340000 + slot] - 1
+unbound:
 n = [top + 2]
 close_expr:
 if n == 0 goto pop_path
@@ -348,6 +488,15 @@ dst = dst + 1
 id = 938
 goto template
 committed:
+edge = [16717]
+if edge != 0 goto after_cut
+edge = [flow + 5]
+goto another
+after_cut:
+edge = [edge + 4]
+another:
+[16717] = edge
+if edge != [flow + 6] goto segment
 [16712] = dst
 [flow + 4] = 1
 goto ok
@@ -392,12 +541,27 @@ goto field
 plan_name:
 node = [flow]
 key = [flow + 1]
+val = [16717]
+if val == 0 goto field
+node = [val]
+key = [val + 1]
 field:
-if node == key goto character
+if node == key goto suffix
 if dst >= 13786432 goto halt
 [dst] = [node]
 dst = dst + 1
 node = node + 1
+goto field
+suffix:
+if ch != 64 goto character
+val = [16717]
+if val == 0 goto character
+if dst >= 13786432 goto halt
+[dst] = 95
+dst = dst + 1
+ch = 0
+node = [val + 2]
+key = [val + 3]
 goto field
 argument:
 key = ch - 65
@@ -405,10 +569,11 @@ node = data + 4 + key + key
 if node >= [data + 2] goto halt
 limit = limit + 2
 if [node] == 0 goto immediate
+val = [node]
+if [15340000 + val] == 0 goto halt
 if dst >= 13786432 goto halt
 [dst] = 120
 dst = dst + 1
-val = [node]
 goto number
 slot_number:
 val = slot

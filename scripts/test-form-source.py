@@ -69,6 +69,80 @@ def Route (V R : Type1) (lit : W64 -> V) (ret : V -> R)
              '--check', reject=True)
     loop = source.replace('if z', 'again:\nif z').replace('skip:\nreturn x', 'skip:\ngoto again')
     case(loop, profile, '--check', reject=True)
+    cut_cases(case, start, header)
+
+
+def cut_cases(case, start, header):
+    # Entry falls through. Backedges pass the *new* x and y; the call
+    # reads the old x even though it assigns to x. The done edge exits.
+    run = 'import Words\n' + header + '''const last 18446744073709551615
+proc run x y
+again:
+if y == 0 goto done
+x = call tick x y last 3 4 5
+y = y - 1
+goto again
+done:
+return x
+end
+'''
+    operators = '''(V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)'''
+    args = operators + '''
+    (tick : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (next : V -> V -> R) (a b : V) : R :='''
+    run += f'''def Enter {args} next a b
+def Step {args}
+  eq b (n 0x0) (ret a) (tick a b (n 0xffffffffffffffff) (n 0x3) (n 0x4) (n 0x5)
+    (fun (value : V) => next value (sat b (n 0x1))))
+'''
+    cut = 'cut run again Step x y\n'
+    first = 'flow run Enter\n'
+    profile = start + 'proc run 2 ----- tick\n' + first + cut + 'module B -\nproc tick 6 -----\n'
+    fail = b'declaration ArchFlow_run_again failed type checking'
+    for mode in ('--check', '--proof-frame', '--assembly'):
+        case(run, profile, mode)
+        case(run.replace('y - 1', 'y -% 1'), profile, mode, reject=fail)
+    for old, new in [('x y last 3 4 5', 'x y last 3 5 4'), ('== 0', '!= 0'),
+                     ('return x', 'return y'), ('09551615', '09551614'),
+                     ('next value', 'next a')]:
+        case(run.replace(old, new), profile, '--check', reject=fail)
+    case(run, profile.replace('Step x y', 'Step y x'), '--check',
+         reject=b'declaration ArchFlow_run failed type checking')
+    for bad in ('', cut + cut, 'cut run again Step x\n', 'cut run again Step x x\n',
+                'cut run again Step x z\n', 'cut run nope Step x y\n',
+                'cut run again ArchBody_run_again x y\n'):
+        case(run, profile.replace(cut, bad), '--check', reject=True)
+    case(run, profile.replace(first + cut, cut + first), '--check', reject=True)
+    case(run.replace('return x', 'return x\nnever:\ngoto never'), profile, '--check', reject=True)
+
+    # Two cuts, one carrying no slots. The else edge enters a second cut
+    # even when the first edge has bound the live-in under a local name.
+    zero = 'import Words\n' + header + '''const unit 1
+proc once x
+local v
+if x == 0 goto reset
+v = x
+goto out
+reset:
+v = unit
+out:
+return v
+end
+'''
+    args = operators + ' (clear : R) (exit : V -> R)'
+    zero += f'''def Begin {args} (a : V) : R := eq a (n 0x0) clear (exit a)
+def Reset {args} : R := exit (n 0x1)
+def End {args} (v : V) : R := ret v
+'''
+    plan = start + 'proc once 1 -----\nflow once Begin\ncut once reset Reset\ncut once out End v\n'
+    case(zero, plan)
+    case(zero.replace('v = unit', 'v = x'), plan, '--check', reject=True)
+    case(zero.replace('v = unit', 'v = 0'), plan, '--check',
+         reject=b'declaration ArchFlow_once_reset failed type checking')
 
 
 def architecture_cases(tmp):
