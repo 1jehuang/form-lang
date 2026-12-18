@@ -16,9 +16,19 @@ bare-metal RV64 ELF respectively. A program without proofs can still compile.
 
 ## Language version and release
 
-Beside `form-0.1.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+Beside `form-0.2.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.1.0 (annotated tag `v0.1.0`).
+`./form --version` reports Form 0.2.0. This version adds an explicit
+third-argument memory base for x86-64 leaves. For example:
+
+```sh
+printf 'R 16 0\n' > Read.form
+./form --object read_word --base arg3 --return 16 Read.form read_word.o
+```
+
+Here r0 is a word index. The caller must supply a valid readable arena as
+its third SysV argument. Virtual r2 is reserved and this mode never spills.
+No checked claim about the x86 instructions follows from this example.
 
 The version identifies the language and toolchain, not a kernel or hardware
 certification. Pin the compiler independently. `REVISION` identifies the

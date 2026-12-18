@@ -334,8 +334,8 @@ def publish(dest, version, data):
 
 
 def distribution_controls(work):
-    row = b'015 Form 0.1.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)\n'
-    for host in (b'', row + row, row.replace(b'0.1.0', b'01.2.3'), row.replace(b'.0 ', b' ')):
+    row = b'015 Form 0.2.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)\n'
+    for host in (b'', row + row, row.replace(b'0.2.0', b'01.2.3'), row.replace(b'.0 ', b' ')):
         try:
             identity(host, host[4:])
         except AssertionError:
@@ -347,7 +347,7 @@ def distribution_controls(work):
     link.symlink_to('absent')
     for path in (dest, link):
         try:
-            publish(path, '0.1.0', b'test')
+            publish(path, '0.2.0', b'test')
         except FileExistsError:
             continue
         raise AssertionError('replaced existing destination')

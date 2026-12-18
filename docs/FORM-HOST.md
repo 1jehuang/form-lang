@@ -9,11 +9,12 @@ tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
 
 ```text
-Form 0.1.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+Form 0.2.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-Use annotated tag `v0.1.0` for this language and toolchain release. It does
-not certify a kernel, host build or real hardware. Pin the compiler independently.
+This checkout adds the runtime-base ABI. The previous release remains at
+annotated tag `v0.1.0`. Neither version certifies a kernel, host build or
+real hardware. Pin the compiler independently.
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
 compatible fixes. Never replace released bytes.
@@ -21,7 +22,7 @@ compatible fixes. Never replace released bytes.
 From a trusted, clean checkout of the reviewed commit, run
 `scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
 parent for the destination. Only after two archives match does it retain
-`form-0.1.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`form-0.2.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
 `sha256sum -c SHA256SUMS` checks integrity, not authenticity.
 
 ## Choose an output
@@ -48,6 +49,26 @@ Use `--reference FILE` on ordinary builds for the same whole-file check.
 A successful build **can replace an output**. For fresh-only exports and
 bootstrap use new paths. See [self-hosting and audit](#reproduce-a-checkout),
 [bare requests](FORM-BARE.md) and [certification](RUNTIME-RELEASE.md).
+
+## SysV leaf objects
+
+`./form --object SYMBOL [--base WORD|arg3] [--return R[,S]] [--reference FILE] SOURCE.form OUTPUT.o`
+checks the source and emits an x86-64 ELF relocatable. An optional reference
+must match the **entire object** before publication. Return values are virtual
+registers, not argument positions. A single result goes to RAX, two to RAX
+and RDX. The caller must ensure results are defined on every exit, provide
+valid code, stack and memory, and account for native word sizes and alignment.
+
+* No base option means zero. A decimal base is a 64-bit byte address loaded
+  into the memory-base register. A word index `i` denotes address `base + 8*i`.
+* `--base arg3` uses the caller's third SysV argument (RDX). After saving
+  callee-saved registers it copies RDX to R15. Virtual r2 is unavailable
+  even for writes or branch tests. RDX is not allocated as a temporary.
+  This mode rejects more than eleven register homes rather than using the
+  immediate-base stack ABI. A second result may still use RDX on return.
+* Placement and ABI options do not change the Form ISA seen by `@image`.
+  A checked row theorem is not a proof of the native lowering. The kernel
+  builds also check the complete object against an independent reference.
 
 ## Limits and trust
 

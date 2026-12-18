@@ -1335,6 +1335,36 @@ inductive Trail : Count -> Prop where
            error='invalid term syntax')
     print('PASS: checked port, system assembly, object homes and stack fallback')
 
+    # A runtime arena is a distinct ABI, not a magic value in the numeric range.
+    base = ('--object', 'arena', '--base')
+    dynamic = (*base, 'arg3')
+    entry = bytes.fromhex('53 55 41 54 41 55 41 56 41 57')
+    load = 'R 16 0\n'
+    pointer = native(load, *dynamic, '--return', '16')
+    assert pointer[64:77] == entry + bytes.fromhex('49 89 d7')
+    assert pointer == native(load, '--base', 'arg3', '--return', '16', '--object', 'arena')
+    for gp in (0, 4096, 2**64-1):
+        literal = native(load, *base, str(gp))
+        assert literal[64:84] == entry + bytes.fromhex('49 bf') + struct.pack('<Q', gp)
+        if gp == 0:
+            assert literal == native(load, '--object', 'arena')
+    for value in ('', 'arg', 'arg2', 'arg30', 'arg3 ', 'Arg3', 'arg3,1', '-1', str(2**64)):
+        native(load, *base, value, error='usage: form')
+    for options in (('--base', '0'), ('--base', 'arg3'), ('--kind', 'form'), ('--check',)):
+        native(load, *dynamic, *options, error='usage: form')
+    native(load, '--base', 'arg3', error='usage: form')
+    conflict = 'reserves virtual register 2'
+    for body in ('L 2 0', 'P 16 1 2', 'M 2 0 1', 'R 16 2', 'T 0 2', 'T 2 0',
+                 'I 2 A 0 A 0', 'W 2 L 2 0', 'A 1 8 0 2 0', 'A 1 9 2 0 1'):
+        native(body + '\n', *dynamic, error=conflict)
+    native('L 2 0\n', *dynamic, '--return', '2', error=conflict)
+    native(load, *dynamic, '--return', '2', error='used return register')
+    # Immediate/padded fields may still be 2. Eleven usable homes, no spill.
+    full = 'S ' * 10 + ' '.join(f'L {r} 2' for r in [0, 1, *range(3, 12)])
+    native(full + '\n', *dynamic, '--return', '0,1')
+    native('S L 12 2 ' + full + '\n', *dynamic, error='more register names')
+    print('PASS: explicit arg3 base, numeric boundaries, reserved register and no spill')
+
     ledger = (ROOT/'FormLang/Ledger.form').read_text()
     check(ledger)
     check((ROOT/'FormLang/BoundLedger.form').read_text())
