@@ -181,9 +181,29 @@ def Big (A : Type{u}) (B : Type{v}) : Type{max(u,v)} := A -> B
 
 The four parameters range independently over all natural numbers. Each
 name has one meaning throughout a proof frame, including imported globals.
-Calling `Keep` does not specialize `u` afresh: given only `B : Sort{v}`
+A bare reference to `Keep` does not specialize `u` afresh: given only `B : Sort{v}`
 and `y : B`, `Keep B y` fails because `v` need not equal `u`. Conversion
-requires equality, not just an upper bound.
+requires equality, not just an upper bound. Write `Keep.{v} B y` instead.
+
+Attach `.{...}` directly to an earlier global (including an import), not
+a local binder. Supply exactly one level per parameter used in the global's
+type or body, including uses through transitive dependencies. Filter the
+fixed order `u, v, w, z` to those parameters, regardless of first occurrence.
+Substitution is simultaneous, so this swaps the levels:
+
+```text
+def fst (A : Sort{u}) (B : Sort{v}) (x : A) : A := x
+def swap (A : Sort{v}) (B : Sort{u}) (x : A) : A := fst.{v,u} A B x
+```
+
+There is no universe unification. Empty or partial lists are invalid, and
+`fst.{u,v} A B x` in `swap` fails type checking. Expansion into ordinary
+terms is bounded: repeated substitutions can exhaust storage even for a
+short source file. The trusted checker is unchanged and checks the expansion.
+
+In [BurstLaw.form](../scripts/kernel/BurstLaw.form), `burstTags.{3,2}`
+tracks the last channel with `Count` state. `burstTags.{1,2}` instead
+accumulates payload obligations with `Prop` state. Both use `Count` values.
 
 For `forall` and `->`, the result level is `imax(domain,codomain)`:
 zero if the codomain level is zero, otherwise the maximum. Replacing
@@ -394,9 +414,19 @@ declared name, a literal `0` through `31` without leading zeros, or a
 parenthesized level such as `(a+1)`, `(max a b)` or `(imax a b)` with
 level expressions in place of `a` and `b`. Keep each level on one line
 within the parser's 20-frame nesting and finite storage limits. Undeclared
-levels and malformed expressions fail translation. The resulting terms
-must still type-check with [shared parameters](#symbolic-universes-in-dependent-terms),
-not fresh universe instances at each call.
+levels and malformed expressions fail translation. The same bounded level syntax
+works in explicit argument lists. For example, run
+`./form --port Pair.lean Pair.form` on this standalone file:
+
+```text
+universe u v
+def fst (A : Sort u) (B : Sort v) (x : A) : A := x
+def checkPair (A : Sort u) (B : Type v) (x : A) : A := fst.{u, (v + 1)} A B x
+```
+
+The call becomes `fst.{u,succ(v)} A B x`. Form checks the translated
+[use-site arguments](#symbolic-universes-in-dependent-terms) before writing
+output. Bare references retain shared parameters.
 
 For logical terms, write `True`, `False`, `¬`, `∧`, `∨`, `→` and `↔`
 and supply the proposition arguments explicitly. For example, port this
