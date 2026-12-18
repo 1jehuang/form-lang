@@ -46,6 +46,44 @@ The last line should be `FORM PROBE PASS`. The shell is the main program,
 so the launcher includes it automatically. The assembler, linker and their
 libraries are guest inputs. The generated files disappear on exit.
 
+### What the builder requires
+
+The [builder](../scripts/kernel/Build.form) passes the digest of
+[Architecture.form](../scripts/kernel/Architecture.form) and the **same
+ordered list of 41 modules it links** to every `--assembly` invocation.
+Each root must declare `system implements Architecture`. Removing that line,
+changing an imported file or editing the profile without updating its pin
+stops the build. No previous proof frame can substitute for a fresh check.
+
+Form checks the procedures, arities and 749 distinct direct calls as it
+lowers the code. The profile requires **623 proof obligations**:
+
+* For each of 270 regular procedures, one bound for its direct effects
+  and one including callees’ bounds. [Authority](../FormLang/Authority.form)
+  proves preservation over finite traces **if** each allowed step preserves
+  the invariant. This is not memory safety. For example, permission to load
+  says nothing about whether a particular address is valid.
+* 73 named laws with required types, including register offsets, syscall
+  routing and page policy. An unrelated true theorem does not suffice.
+* Ten universal result equations comparing the actual reflected `word`
+  functions with [independent specifications](../scripts/kernel/LeafResults.form).
+  For example, `ArchResult_pgPublish` checks every input, not just the
+  masked addresses used by the page safety laws.
+
+The 26 raw entries in `Entry`, `Supervisor` and `Wall` are explicit trust
+assumptions. All machine code in those files is trusted. A call to a raw
+entry carries all five effects; 146 procedures have this broad total bound.
+Their direct bounds still apply. The profile, lowering, checker, builder,
+assembler, linker and hardware are not verified by these obligations.
+
+To review a change, run `./form --check scripts/kernel/Pages.form` (or the
+affected root). Inspect the code, dependency changes and required laws
+before accepting a new closure digest. Update the reviewed
+[profile](FORM-LANGUAGE.md#checking-a-system-against-an-architecture) for
+each affected root, recheck the roots, then update the profile digest in
+`Build.form` and rebuild. Never derive a replacement pin during the build.
+Use `sha256sum scripts/kernel/Architecture.form` to check the recorded digest.
+
 ### Supplying a job
 
 Use `"$k" --help` for the option list. After `--` give an absolute guest path
@@ -125,11 +163,14 @@ witness the guest rejected the proof and preserved the last good frame.
 For a larger check, [export the matched inventories](LEAN-REFERENCE.md#port-a-collection)
 and recheck all the generated sources in one guest without Lean.
 
-Linux, TCG and KVM returned byte-identical 1,451,048-byte proof frames for
+Linux, TCG and KVM returned byte-identical 1,599,128-byte proof frames for
 [Pages](../scripts/kernel/Pages.form). On both guest backends Form rejected
 three edits and preserved the last good frame each time: carrying the borrowed
 tag instead of the file tag (`pgPublishedFields`), replacing OR with AND
 (`pgJoinedRights`), and marking W plus X as W alone (`LeafPairCases`).
+On the host, even after re-pinning the edited source, changing the required
+file-tag mask to zero and supplying only a proof that `pgPublish` equals
+itself fails at `ArchResult_pgPublish`.
 
 Jcode imports/exports disposable memories and runs a real shell tool to
 compile, link and execute a Form program. The [two-turn provider](../scripts/kernel/ToolService.form)

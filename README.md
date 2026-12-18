@@ -23,6 +23,8 @@ The compiler’s main job is to check the mathematics. Most `.form` files in the
 
 ## Quickstart
 
+On **Linux x86-64**, download the [Form 0.1.0 development kit](https://github.com/1jehuang/form-lang/releases/tag/v0.1.0) and `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+
 Here’s a program and a proof about it:
 
 ```text
@@ -34,7 +36,7 @@ theorem sum : out2 = in0 + in1 by affine
 
 Form numbers registers from zero. `in0` and `in1` are the initial values of `x` and `y`. `out2` is the final value of `result`. The `affine` checker proves that the emitted Form instruction puts the sum in `result` for **every pair of 64-bit inputs**, including wraparound.
 
-The [full example](examples/image.form) adds a second theorem, `exact_row`, that specifies the instruction down to the order of its operands. From a trusted checkout on **Linux x86-64**, check both proofs without installing anything or writing a binary:
+The [full example](examples/image.form) adds a second theorem, `exact_row`, that specifies the instruction down to the order of its operands. Check both proofs without installing anything or writing a binary:
 
 ```sh
 ./form --check examples/image.form
@@ -109,6 +111,8 @@ scripts/kernel/build.sh form-kernel
 .lake/serverless/form-kernel -- /usr/bin/echo hello
 .lake/serverless/form-kernel --file /form ./form --tree /examples "$PWD/examples" -- /form --check /examples/image.form
 ```
+
+The builder requires all 41 supervisor modules to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). To inspect one module, run `./form --check scripts/kernel/Pages.form` in the full checkout. Both the effects of each procedure and the results of its ten reflected page helpers are checked. This is not a proof of every syscall or of the emitted x86 code.
 
 The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. The ABI is partial and this is not a production isolation boundary.
 

@@ -125,7 +125,10 @@ outstanding deployment and coverage requirements.
 images. `LinuxSeed.verify` uses [frozen controls](../bootstrap/core/) mounted
 as `bootstrap/{imports,parse,term,module,driver,compile}.form` (slots 9, 10,
 11, 16, 22, 23 respectively). `LinuxSeed.Live.verify` uses the production
-files at those paths. `shared_code` gives identical extracted code for the
+files at those paths. Both images contain all 57 modules at slots 7–63,
+including `architecture` and `obligations` at 62 and 63. The
+[table witness](../FormLang/Stage2/HostedDriverTableText.lean) checks 658
+rows and 26,456 bytes. `shared_code` gives identical extracted code for the
 other listed programs when both checks pass. Neither check authenticates
 the checkout or proves execution of the host emitter. The core is a build
 stage, not a selectable CLI mode.
@@ -236,9 +239,13 @@ nor proves that some limit always suffices.
   bound and closure below each bound under dependent sums and power sets.
   `CardinalCuts.sizes_iff` characterizes this construction's size parameter.
   Neither existence of this hierarchy nor unconditional consistency follows.
-  Observed term replay: 8,999 explicit declarations (4,761 theorems) in
-  520 FormLang modules, excluding non-term claims. Hosted extension frames
-  are tested separately. On the common grammar, eight positive captures
+  Observed term replay for Form 0.1.0: 9,020 explicit declarations (4,768
+  theorems) in 521 FormLang modules, excluding non-term claims. A separate
+  hosted pass covered 102 roots (94 distinct frames), checking the exact
+  architecture witness inventory and replaying the terms in Lean. This
+  does not establish that the classifier describes every x86 behavior or
+  that [universe conversions](FORM-KERNEL.md#native-term-extensions) agree.
+  On the common grammar, eight positive captures
   exercised both hosts (six ELF comparisons against RV64 and two proof-only
   cases). Replay rejected 29 mutations. Four CLI failures preserved the
   previous file. These are regression results, not coverage guarantees.

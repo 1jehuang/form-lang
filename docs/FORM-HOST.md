@@ -32,7 +32,17 @@ parent for the destination. Only after two archives match does it retain
 | `./form examples/double.form double.elf` | Bare-metal RV64 ELF, not a Linux program. Same as `--kind elf`. |
 | `./form --kind form examples/double.form double.bin` | Four little-endian u64 fields per Form instruction. |
 | `./form --kind serialized bootstrap/stage1.form stage1.ser` | Serialized Sys statement. |
+| `./form --assembly scripts/kernel/Pages.form Pages.s` | Emit x86-64 SysV assembly after checking the module and its architecture (full checkout). |
+| `./form --proof-frame scripts/kernel/Pages.form Pages.bin` | Export the checked term actions for independent replay, not an executable (full checkout). |
 | `./form --rebuild form.next --reference form` | Rebuild the Linux host and require byte equality before replacing `form.next`. |
+
+[Architecture checks](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
+run automatically on `system implements Model` for `--check`, `--proof-frame`
+and `--assembly`. A builder can also require the profile, its digest and
+its full ordered module list: `./form --check --architecture "$pin A B" A.form`.
+Repeat for each linked root. This refuses missing markers and changed
+imports, unlike a plain development build. The [kernel builder](RESIDENT.md#what-the-builder-requires)
+uses this form on every assembly input.
 
 Use `--reference FILE` on ordinary builds for the same whole-file check.
 A successful build **can replace an output**. For fresh-only exports and

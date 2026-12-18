@@ -40,6 +40,38 @@ inputs modulo 2^64. `exact_row` fails because it also checks operand order.
   instruction fields (`@image`) and 12 RV64 bytes (`@payload`, including
   ECALL). Two modeled retirements do not imply two hardware cycles.
 
+## Require an architecture check
+
+For x86-64 assembly, try this as `A.form`:
+
+```text
+system implements Model
+proc readSlot p
+local x
+x = load64 p 0
+return x
+end
+```
+
+Put the following in `Model.form` beside it. End each line with LF:
+
+```text
+architecture 1
+module A -
+proc readSlot 1 r----/r----
+```
+
+`./form --assembly A.form A.s` checks both the direct and total effects of
+`readSlot`. Change `r----/r----` to `-----/r----`. A read is still allowed through
+a callee, but not directly. Now `ArchLocal_readSlot` fails and the old assembly
+stays intact. `--check` and `--proof-frame` enforce the same requirement.
+
+The example uses an unpinned profile. A builder must pin the reviewed
+profile and sources with `--architecture` to prevent dropping the requirement.
+Plain `system` assembly does not require it. The trace theorem in
+`FormLang/Authority.form` assumes each allowed operation preserves the
+chosen invariant; it does not prove pointer validity or x86 execution.
+
 ## Rebuild and verify
 
 ```sh
