@@ -546,6 +546,21 @@ theorem alias (A : Type) (x : A) (P : A -> Prop) (h : P x) : P x :=
   let y : A := x; have hy : P y := h; hy
 ```
 
+At a term site, `let x := v; body` is a transparent abbreviation, not a
+`by` tactic. Unlike typed `let` and `have`, it requires a use in `body`.
+It is nonrecursive: `v` sees only the surrounding scope.
+
+```text
+def keepOuter (A : Type) (x : A) : A -> A :=
+  let y := x; fun (x : A) => y
+```
+
+Each use inlines the exact actions for the value without capture, so `y`
+returns the outer `x`. Replacing the body with `fun (x : A) => x` fails
+because `y` is unused. This can shorten repeated `bitSplit` selectors as in
+[`wReadPack`](../scripts/kernel/WordLaw.form), but materializing the value
+and every copy counts against the term budget. It does not promise less work.
+
 `theorem keepLast (P : Prop) (h : P) : P := by assumption` uses the final
 header binder with matching atomic goal, not a search. For a leading
 sequence of arrows and explicit `forall` binders, one plain `intro` can
