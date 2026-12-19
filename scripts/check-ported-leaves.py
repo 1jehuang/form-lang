@@ -268,7 +268,8 @@ GATES = [
     ('NatKServiceRecovery',
      ['sr_malformed', 'sr_refused', 'sr_admission', 'sr_deny', 'sr_refuse_session', 'sr_debited', 'sr_j_admission',
       'sr_j_cancelled', 'sr_j_executed', 'sr_j_ledger', 'sr_offline', 'sr_recovered', 'sr_quarantined',
-      'sr_stale_restore', 'sr_finish_spec', 'sr_protocol', 'sr_ex_offline', 'sr_ex_protocol'],
+      'sr_stale_restore', 'sr_finish_spec', 'sr_finish_pair', 'sr_protocol', 'sr_ex_offline', 'sr_ex_protocol',
+      'sr_cap_kmax', 'sr_ex_protocol_kmax'],
      # A restart is allowed to change the next-anchor endpoint.
      '(fun (s t : RState) => And (Eq Account (old t) (old s)) (Eq Account (nxt t) (nxt s))) Truth',
      '(fun (s t : RState) => And (Eq Account (old t) (old s)) Truth) Truth',

@@ -635,3 +635,39 @@ theorem sr_ex_protocol (L : Nat) (cap : SrCap L) (i : N) : KStep L (settled srEx
   sr_protocol L cap i (lidle (settled srEx0)) (arestart (settled srEx0) (kst srExDb srEx0 srEx0)) (lidle (kst srExDb srEx0 srEx0))
     (mv_restart i (lidle (settled srEx0)) (kst srExDb srEx0 srEx0))
     (@and_intro (Eq Account srEx0 srEx0) (Eq Account srEx0 srEx0) (eq_refl srEx0) (eq_refl srEx0))
+
+# finish_spec, literal pair form: Lean's `KTrace.Call j.a j.q (r,j.after)` and `Step b j.f r (update b j.q j.after)`.
+# The Acc-level post account A is the pair's second component, and its reservation image is exactly `srAfter j`.
+def srRAInd : forall (C : RA -> Prop), (forall (r : Resp) (a : Acc), C (ra r a)) -> forall (x : RA), C x := %rec
+theorem sr_ra_eta (x : RA) : Eq RA x (ra (RA_r x) (RA_a x)) :=
+  srRAInd (fun (z : RA) => Eq RA z (ra (RA_r z) (RA_a z))) (fun (r : Resp) (a : Acc) => @eq_refl RA (ra r a)) x
+def SrPair : (N -> Acc) -> Job -> Resp -> Prop := fun (b : N -> Acc) (j : Job) (r : Resp) =>
+  Ex Acc (fun (A : Acc) => And (Call (jA j) (jQ j) (ra r A)) (And (Eq Account (srToA A) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) A))))
+theorem sr_sess_pair (b : N -> Acc) (j : Job) (r : Resp) (h : SrSess b j r) : SrPair b j r :=
+  h (SrPair b j r) (fun (out : RA) (k : And (Call (jA j) (jQ j) out) (And (Eq Resp (RA_r out) r)
+      (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out)))))) =>
+    @ex_intro Acc (fun (A : Acc) => And (Call (jA j) (jQ j) (ra r A)) (And (Eq Account (srToA A) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) A)))) (RA_a out)
+      (@and_intro (Call (jA j) (jQ j) (ra r (RA_a out))) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out))))
+        (@eq_subst Resp (RA_r out) r (fun (z : Resp) => Call (jA j) (jQ j) (ra z (RA_a out)))
+          (@and_left (Eq Resp (RA_r out) r) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out))))
+            (@and_right (Call (jA j) (jQ j) out) (And (Eq Resp (RA_r out) r) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out))))) k))
+          (@eq_subst RA out (ra (RA_r out) (RA_a out)) (fun (z : RA) => Call (jA j) (jQ j) z) (sr_ra_eta out)
+            (@and_left (Call (jA j) (jQ j) out) (And (Eq Resp (RA_r out) r) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out))))) k)))
+        (@and_right (Eq Resp (RA_r out) r) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out))))
+          (@and_right (Call (jA j) (jQ j) out) (And (Eq Resp (RA_r out) r) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out))))) k))))
+theorem sr_finish_pair (i : N) (x y : Lane) (j : Job) (r : Resp) (d : Bit) (h : SrMove i x (afinish j r d) y) (b : N -> Acc) (before : Eq Acc (b i) (jA j)) : SrPair b j r :=
+  sr_sess_pair b j r
+    (@and_left (SrFinB i j r) (SrCT j r) (@and_right (Eq RState (disk y) (disk x)) (And (SrFinB i j r) (SrCT j r))
+      (@and_right (Eq RState (disk x) (settled (srAfter j))) (And (Eq RState (disk y) (disk x)) (And (SrFinB i j r) (SrCT j r)))
+        (@and_right (Eq N i (Req_owner (jQ j))) (And (Eq RState (disk x) (settled (srAfter j))) (And (Eq RState (disk y) (disk x)) (And (SrFinB i j r) (SrCT j r))))
+          (@and_right (SrJob j) (And (Eq N i (Req_owner (jQ j))) (And (Eq RState (disk x) (settled (srAfter j))) (And (Eq RState (disk y) (disk x)) (And (SrFinB i j r) (SrCT j r)))))
+            (sr_finish_spec i x y j r d h))))) b before)
+
+# The symbolic epoch cap is met concretely at L = val kMax (= 2^64-1), Lean's fixed cap.
+theorem sr_cap_kmax : SrCap (val kMax) :=
+  fun (e : N) (h : Eq Bit (nle kMax e) no) =>
+    lt_or_le (val e) (val kMax) (Lt (val e) (val kMax)) (fun (l : Lt (val e) (val kMax)) => l)
+      (fun (g : Le (val kMax) (val e)) =>
+        holds_no (@eq_subst Bit (nle kMax e) no Holds h (iff_mpr (Holds (nle kMax e)) (Holds (leb (val kMax) (val e))) (nle_iff kMax e) g))
+          (Lt (val e) (val kMax)))
+theorem sr_ex_protocol_kmax (i : N) : KStep (val kMax) (settled srEx0) lnone (kst srExDb srEx0 srEx0) := sr_ex_protocol (val kMax) sr_cap_kmax i
