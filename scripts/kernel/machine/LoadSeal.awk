@@ -27,6 +27,49 @@ function ldFinish(f,    line) {
     if ((getline line < f)!=0) reject("trailing load input")
     close(f)
 }
+# Neither the type of a shortened claim nor an omitted provider can
+# stand in for the proof accepted by the per-module Form checks.
+function ldConsole(    f,prefix,line,hits) {
+    f=root "/Brought.form"
+    prefix="theorem handedStart : HExports elfBootTarget := "
+    while ((getline line < f)>0) if (index(line,prefix)==1) hits++
+    close(f)
+    if (hits!=1) reject("console handoff")
+    rxChecked(f,"handedStart")
+    f=root "/Label.form"
+    rxLine(f,"import LoadIndex")
+    rxLine(f,"import LitIndex")
+    rxLine(f,"theorem seenText : LBLabels ldRO ldConstants",1)
+    rxDone(f,"seenText")
+    f=root "/Spoken.form"
+    rxLine(f,"import LitSpoken")
+    rxLine(f,"import Positioned")
+    rxLine(f,"theorem atBoot : LBSpoken elfBootTarget",1)
+    rxDone(f,"atBoot")
+    f=root "/Outcome.form"
+    rxLine(f,"import LitFinish")
+    rxLine(f,"import Positioned")
+    rxLine(f,"import LoadRangePC")
+    rxLine(f,"theorem atImage : LBAt elfBootTarget ldHead ldRO",1)
+    rxDone(f,"atImage")
+    f=root "/Landed.form"
+    rxLine(f,"import LitUpgrade")
+    rxLine(f,"import Positioned")
+    rxLine(f,"import LoadRangePC")
+    rxLine(f,"theorem reachedImage : LBPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC",1)
+    rxDone(f,"reachedImage")
+    rxChecked(root "/BindLitSupply.form","boundLitSupply")
+    rxChecked(root "/BindLitPackage.form","boundLitPackage")
+    rxChecked(root "/BindLitTools.form","boundLitTools")
+    rxChecked(root "/BindLitInitialize.form","boundLitInitialize")
+    rxChecked(root "/BindLitDispatch.form","boundLitDispatch")
+    rxChecked(root "/BindHeadMap.form","boundHeadMap")
+    rxChecked(root "/BindHeadAssemble.form","boundHeadAssemble")
+    rxChecked(root "/BindHeadLaunch.form","boundHeadLaunch")
+    rxChecked(root "/BindHeadResult.form","boundHeadResult")
+    rxChecked(root "/BindHeadKernel.form","boundHeadKernel")
+    print "Form: checked loaded console strings and entry handoff"
+}
 function verifyLoad(    f,data,args,params,total) {
     f=root "/LoadRangePC.form"
     rxLine(f,"import Octets")
@@ -71,6 +114,7 @@ function verifyLoad(    f,data,args,params,total) {
     rxDone(f,"installedFile")
     rxChecked(root "/BindLockProof.form","boundLockProof")
     rxChecked(root "/BindLoadLink.form","boundLoadLink")
+    ldConsole()
     total=elfEnd-elfHead+textHi-textLo+elfLimit-elfRO+elfZero-elfRW
     print "Form: checked 4 PT_LOAD ranges, " total " file bytes, " elfStop-elfZero " zero bytes"
 }

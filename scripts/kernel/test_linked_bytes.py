@@ -304,6 +304,43 @@ class LinkedBytes(unittest.TestCase):
             ('LockProof', 'LockProof', 'send re ceiling', 'send stop ceiling', 'roProof'),
         ])
 
+    def test_installed_console(self):
+        self.check_mutations([
+            ('LitRead', 'LitRead', '=> hit r hd', '=> hit r hc', 'lbConstants'),
+            ('LitCode', 'LitCode', '(extend W base hold) code', '(extend W base hold) pre', 'lbCode'),
+            ('LitTable', 'LitTable', 'hbShow xDrop xArg1', 'hbShow xDrop xDrop', 'lbRows'),
+            ('LitPhrases', 'LitPhrases', 'hWarningOk)\n        (kLit W M e hpWarning)',
+             'hWarningOk)\n        (kLit W M e hpWelcome)', 'lbStrings'),
+            ('LitDynamic', 'LitDynamic', 'mode y ip (Q ip)', 'mode ip y (Q ip)', 'lbDynamic'),
+            ('LitMode', 'LitMode', 'test zero one', 'test one one', 'lbFlag'),
+            ('LitNumeric', 'LitNumeric', 'plus i j b16 bf0', 'plus i j b16 bf8', 'lbNumeric'),
+            ('LitRestored', 'LitRestored', 'restore m p v', 'restore m v p', 'lbRestored'),
+        ])
+
+    def test_loaded_messages(self):
+        # Reuse actual executable and load receipts, but corrupt one
+        # quoted octet, post-instruction PC or file index at a time.
+        script = self.staged_checker()
+        quote, boundary, _ = script.read_text().partition('\nprove() {')
+        self.assertTrue(boundary)
+        script.write_text(quote + 'cp "$work"/{LoadRangePC,LoadIndex,Positioned,Label,Outcome,Landed}.form "$src/"\n')
+        subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
+        lines = (self.work / 'LoadIndex.form').read_text().splitlines()
+        line, = (s for s in lines if s.startswith('def ldConstants : XTape := '))
+        cases = []
+        # Two messages, both terminating bytes and the very next byte
+        # of the same constants tape. The expected suffix is not padding.
+        for index in (0, 19, 20, 50, 51):
+            prefix = ' b'.join(line.split(' b')[:index+1]) + ' b'
+            byte = line[len(prefix):len(prefix)+2]
+            cases.append(('Label', 'LoadIndex', prefix + byte,
+                          prefix + f'{int(byte, 16) ^ 1:02x}', 'seenText'))
+        cases.extend([
+            ('Outcome', 'Outcome', 'LBAt elfBootTarget', 'LBAt elfBootReturn', 'atImage'),
+            ('Landed', 'Landed', 'lbPlaced ldHead ldRO', 'lbPlaced ldHead ldRW', 'reachedImage'),
+        ])
+        self.check_mutations(cases)
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
@@ -1044,6 +1081,7 @@ class LinkedBytes(unittest.TestCase):
 
     def test_kernel(self):
         log = self.check(KERNEL, kernel=True)
+        self.assertIn('Form: checked loaded console strings and entry handoff', log)
         # Check the complete file-backed PF_R|PF_X segment, not the sum
         # of overlapping decoder views or just the generated region.
         data = KERNEL.read_bytes()

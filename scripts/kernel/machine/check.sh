@@ -308,7 +308,7 @@ if (( kernel )); then
   # Fail early on a changed entrypoint or message, alongside the first
   # row batches. The other six proofs supplying HFinal are mandatory too.
   closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
-      run{1..16} step{1..20} started verifiedStart iChart walkedEntry &
+      run{1..16} step{1..20} started handedStart verifiedStart iChart walkedEntry &
   pids+=("$!")
   closure Returned exit{Resume,Enter,Tests,Start,Handler,Clear,Pop,Slow,Fatal,Halt} \
       yAppend yDistance returnBytes yVerified installedReturns &&
@@ -360,6 +360,10 @@ if (( kernel )); then
   # The independent seal checks all of the bytes and indices as well
   # as the typed receipts. No approval from a previous build is used.
   closure Loaded ldHeaderCopied ldConstantsCopied ldSeedCopied ldData prepared preparedAt
+  # Label compares both complete strings with the byte-indexed load.
+  # The three actual-PC applications and their typed providers are split
+  # over the same proof queues below, not folded into one huge module.
+  closure Label lbLabels seenText
   # Guarded consumes the very same RXBundle. Check its SALink provider,
   # its universal permission argument and its entry-service refinement at
   # their exact types in the four work queues below.
@@ -369,11 +373,13 @@ if (( kernel )); then
   # independently budgeted frames below. Never accept just the row count.
   native_laws Paging Saves Router &&
     closure Guarded saBefore saRelease segmentBelow guardedImage &&
+    closure Outcome lbOutput lbLayout lbFinish lbAt atImage &&
+    bound_law LitPackage '((MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof) -> forall (sites : NLayout), LBOutputs sites -> LBPackage hpStart sites)' lbPackage mwSeparate roLift roAddLeft gReadTape rxUnroll lbPack &&
     closure Complete ldRelease installedFile &&
     bound_law Launched "CLaunched ${startup[*]}" broughtUp "${startup[@]}" \
       cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch &&
-    closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
-    closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
+    bound_law HeadMap 'HMap' hRoute hWalkDistance hToFetch hLeaPlace hOrdinary hMap &&
+    bound_law HeadAssemble 'HCompiled' hCompiled hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures &&
     closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
       jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
     # Check the producer and exact consumer of DScans in separate native budgets.
@@ -398,6 +404,8 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    closure Landed lbUpgrade lbPlaced reachedImage &&
+    bound_law LitSupply '(MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof)' lbSupplied lbConstants lbCode lbRows lbPick lbStrings lbAlign lbLead lbPlaces lbProof &&
     bound_law LockProof ROProof roProof ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
       ldMerge ldTape ldPiece ldNext ldInsert ldPre ldInitial roDecide roAddLeft roFind roWindow \
       roBlock roUnion roTaller roCeiling &&
@@ -412,7 +420,7 @@ if (( kernel )); then
     closure DriveCases dClaim dClaimCall dLeaf dJoin dCarry dCount dAccumulator dFound dAbsent &&
     closure DriveKernel dChecked dLimit dFiniteBlock dFiniteRow dFeeds dSearch dStep dPrefix \
       dQuiet dFetch dHit dResolve dRun dContinue dKernel &&
-    closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
+    bound_law HeadResult '(HLaunch -> HProgram)' hProgram hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress &&
     bound_law InPositive '(IPaths -> IReplace bmExecute iExecute)' iPositive iPrepare iExecute &&
     closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
     closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&
@@ -424,6 +432,8 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Mode Strings Random Output &&
+    closure Spoken lbFrames lbFrameIO lbSystem lbMessage lbVoice lbSpoken atBoot &&
+    bound_law LitInitialize '(LBTools -> BMFact -> LBStart)' lbInitialize lbStart &&
     bound_law SpanLink '(SAGuards -> SALink)' saLink saWalk saAdjacent saFit saUpper saClear \
         saStart saUpgrade saSlice saAdvance saThread saRise &&
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
@@ -450,6 +460,8 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Registers Validation Restore &&
+    bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
+    bound_law LitDispatch 'LBContinue' lbDispatch lbEntry lbContinue lbExecute &&
     bound_law SpanService '(forall (rows : FSheet) (start : XTape), SAChange (iExecute rows start) (saExecute rows start))' \
         saChange saRip saExecute &&
     bound_law InFinal '(forall (pc code ret start : XTape), MWLinked pc code ret start -> ILaunch bmExecute pc code ret start)' iFinal &&
@@ -457,8 +469,8 @@ if (( kernel )); then
     closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&
     closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
       kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect &&
-    closure HeadLaunch hToString hServicePrint hServiceHalt hRules hLaunch &&
-    closure HeadKernel hBridge hAdvance hAttach hKernel &&
+    bound_law HeadLaunch '(HMap -> HCompiled -> HLaunch)' hLaunch hToString hServicePrint hServiceHalt hRules &&
+    bound_law HeadKernel '(HProgram -> HFile)' hKernel hBridge hAdvance hAttach &&
     closure PageFinal jMap jLift jUse jFour jService jWalkFile jShort jLimitFile jFinal &&
     bound_law VisitEntrance QEntryProof qEntry qLift qEvent qSysReady qSyscall qRaiseOne qRaiseTwo &&
     bound_law VisitRouter QRCheck qRouted qBare qDirect qMatchCall qIssue &&

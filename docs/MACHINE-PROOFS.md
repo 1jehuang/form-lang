@@ -652,6 +652,41 @@ made the ranges read-only or that an external device cannot modify RAM.
 The negative controls substitute the wrong region, drop protection,
 reverse the live-state transfer and run with the wrong window.
 
+### From the installed image to console output
+
+Under the stronger write policy, [LBProfile](../scripts/kernel/machine/LitProfile.form)
+retains the four loads, both earlier results and the live read-only
+invariant. Its startup result uses the **same** image, registers,
+argument, port and decoder.
+
+* [lbLabels](../scripts/kernel/machine/LitIndex.form) splits the first 20
+  and next 31 read-only bytes, including both NULs. Form checks that
+  rebuilding with the quoted suffix gives the entire tape at the actual
+  constants address. [lbProof](../scripts/kernel/machine/LitProof.form)
+  obtains the strings from this protected range, sixteen row records
+  from the ordered sheet, and both raw service entries from the layout
+  of the same image. No second copy of the loaded code or data is assumed.
+* [lbRip](../scripts/kernel/machine/LitFlags.form) recognizes the leading
+  `48 8d 05` and advances seven bytes for the RIP-relative LEA, for
+  arbitrary displacement and remaining bytes. The proof derives the
+  ordinary and relative settings at all eighteen selected blocks. It uses
+  the byte machine's writes and loads for readback and derives frame
+  preservation for disjoint stack slots.
+* [lbDispatch](../scripts/kernel/machine/LitDispatch.form) recovers the
+  original CALL handoff from the reached state. The greeting, boot test
+  and zero-argument refusal use that handoff. No proposed output trace
+  or successful boot is assumed. Form checks `LBSpoken`, `LBAt` and
+  `LBPlaced` at the actual ELF indices in separate applications to stay
+  within its module and reduction budgets. The build checks their typed
+  producers and rejects a missing proof or a changed file index.
+
+[LBTerminal](../scripts/kernel/machine/LitSystem.form) still requires
+zero reflection for byte literals, stack arithmetic, write permission
+and separation of the nine stack slots, two RAM-preserving output
+operations and the two raw output port laws. The observer and hardware
+boundaries above still apply. Reaching the next check with a nonzero
+argument does not establish a running scheduler.
+
 ### Resuming the running kernel
 
 [AskSweep](../scripts/kernel/machine/AskSweep.form) proves by induction that the last state is still regular: a concrete register tuple

@@ -59,7 +59,8 @@ function headProof(    i,a,b,c,d,actual,allRows,cold) {
     headWalk(19,headAt[9],headAt[9]+7); headWalk(20,headAt[12],headAt[12]+7)
     print "theorem started : HLocked " actual " := hLock (hClaims" allRows ") (hRanges" allWalks ")" > head
     cold=site(1049094,5) " " headPC(1049099) " " headPC(sym["fk_1_kernelStart"])
-    print "theorem verifiedStart : HFinal " cold " := hVerified " cold " (hSeal " actual " started)" > head
+    print "theorem handedStart : HExports elfBootTarget := hSeal " actual " started" > head
+    print "theorem verifiedStart : HFinal " cold " := hVerified " cold " handedStart" > head
     print "theorem walkedEntry : IChart elfBootTarget := iChart elfBootTarget step8 step9 step10 step1" > head
     if (close(head)) reject("entry certificate output")
 }

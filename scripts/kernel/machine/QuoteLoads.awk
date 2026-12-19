@@ -47,6 +47,14 @@ function loads(args,    data,params,gaps,f) {
     print "def endPC : XTape := " lit(textHi) > ldRange
     close(ldRange)
     close(ldIndex)
+    # lbLabels recognizes the two entire strings, including both NULs.
+    # Quote only the suffix as its argument. The result is an assertion
+    # about ldConstants itself, not a second copy of the messages.
+    if (elfLimit<=elfRO+51) reject("short console data")
+    f="Label.form"
+    print "import LoadIndex\nimport LitIndex" > f
+    print "theorem seenText : LBLabels ldRO ldConstants := lbLabels " loadBlock(elfRO+elfDelta+51,elfLimit-elfRO-51,0) > f
+    close(f)
     data="ldHead ldHeader ldHE ldRO ldConstants ldRE ldRW ldSeed ldZ ldEnd"
     params=data " endPC"
     gaps=loadGap(elfEnd,textLo) " " loadGap(textHi,elfRO) " " loadGap(elfLimit,elfRW) " " loadGap(elfZero,elfStop) " " loadGap(elfLimit,elfNum("122000"))
@@ -64,5 +72,27 @@ function loads(args,    data,params,gaps,f) {
     print "def edgePC : XTape := " edge[1] > f
     print "theorem installedFile (ldHeader ldConstants ldSeed : XTape) : LDData " params " -> SABundle " args " -> LDLink -> LDBundle " \
         data " " args " := ldRelease " data " " args > f
+    close(f)
+    # The consumer types live in Form. Only the common file and CALL
+    # indices are instantiated here, never a guessed successful path.
+    f="Spoken.form"
+    print "import LitSpoken" > f
+    print "import Positioned" > f
+    print "theorem atBoot : LBSpoken elfBootTarget" \
+        " := lbSpoken elfBootTarget" > f
+    close(f)
+    f="Outcome.form"
+    print "import LitFinish" > f
+    print "import Positioned" > f
+    print "import LoadRangePC" > f
+    print "theorem atImage : LBAt elfBootTarget ldHead ldRO" \
+        " := lbAt ldHead ldRO" > f
+    close(f)
+    f="Landed.form"
+    print "import LitUpgrade" > f
+    print "import Positioned" > f
+    print "import LoadRangePC" > f
+    print "theorem reachedImage : LBPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" \
+        " := lbPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" > f
     close(f)
 }
