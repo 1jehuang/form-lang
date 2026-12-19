@@ -9,10 +9,11 @@ tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
 
 ```text
-Form 0.3.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+Form 0.4.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-This checkout adds the runtime-base ABI. The previous release remains at
+This checkout adds [indexed proof data](FORM-LANGUAGE.md#indexed-church-data),
+result-driven argument inference and scoped `assumption`. The previous release remains at
 annotated tag `v0.2.0`. Neither version certifies a kernel, host build or
 real hardware. Pin the compiler independently.
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
@@ -22,7 +23,7 @@ compatible fixes. Never replace released bytes.
 From a trusted, clean checkout of the reviewed commit, run
 `scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
 parent for the destination. Only after two archives match does it retain
-`form-0.3.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`form-0.4.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
 `sha256sum -c SHA256SUMS` checks integrity, not authenticity.
 
 ## Choose an output
@@ -106,7 +107,9 @@ It spells out the mount, instruction-audit and local storage assumptions.
 | Reduction fuel | 192000000 | 48000000 |
 
 Other limits include 128 KiB per file, import depth 64, 1 MiB expanded jobs
-and 16384 explicit declarations. Stack or heap exhaustion also rejects.
+and 16384 explicit declarations. The live term parser and declaration
+headers each allow up to 4096 levels or binders. They share the same
+128 MiB guest arena and action limits as before. Stack or heap exhaustion also rejects.
 A direct RV64 invocation defaults to the smaller frame. See the
 [kernel contracts](FORM-KERNEL.md) and [file service](FORM-PROCESS.md).
 

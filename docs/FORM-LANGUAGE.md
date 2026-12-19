@@ -626,8 +626,8 @@ ignore propositions or data indices, identify logically equivalent types,
 or discard arguments during substitution. No axioms or implicit arguments
 are needed. Terms and proofs are erased.
 
-The dependent parser allows 1536 frames and a declaration header allows
-1024 binders. These are separate ceilings, not a promise that both fit:
+The live dependent parser allows 4096 frames and a declaration header allows
+4096 binders. These are separate ceilings, not a promise that both fit:
 expanded binders contribute nesting, and token, term and reduction budgets
 can run out first. Split large proofs into named lemmas.
 
@@ -681,9 +681,12 @@ def swap (A : Sort{v}) (B : Sort{u}) (x : A) : A := fst.{v,u} A B x
 ```
 
 There is no universe unification. Empty or partial lists are invalid, and
-`fst.{u,v} A B x` in `swap` fails type checking. Expansion into ordinary
-terms is bounded: repeated substitutions can exhaust storage even for a
-short source file. The trusted checker is unchanged and checks the expansion.
+`fst.{u,v} A B x` in `swap` fails type checking. An exact identity substitution
+such as `Keep.{u}` reuses the checked global, just like `Keep`. When only
+some levels change, earlier declarations that do not use them, even
+indirectly, also stay shared. This is a syntax check, not a new conversion
+rule: `max(u,u)` still requires expansion. Repeated nontrivial substitutions
+can exhaust storage even for a short file. The ordinary checker checks the result.
 
 In [BurstLaw.form](../scripts/kernel/BurstLaw.form), `burstTags.{3,2}`
 tracks the last channel with `Count` state. `burstTags.{1,2}` instead
@@ -743,19 +746,25 @@ whole argument. If `_` is already in scope, it still names that variable.
 ```text
 theorem keep (P : Prop) (h : P) : P := h
 theorem again (Q : Prop) (e : Q) : Q := keep _ e
+theorem partial (Q : Prop) : Q -> Q := keep _
 ```
 
 Here the later explicit argument `e` has declared type `Q`, so matching
-the domain `P` of `h` against `Q` fills the hole with `Q`. For both kinds
-of holes, Form matches application syntax first-order, without unfolding,
-conversion or general unification. Evidence comes from later explicit
-arguments, never the expected result. A name or a nested application
-headed by a named local, global or universe specialization can supply it.
-For example, `keep _ (keep Q e)` works because substituting `Q` and `e`
-into the inner declaration gives result type `Q`. Each application step
-needs a syntactically visible Pi binder. This path accepts at most 1536
-actual arguments and requires a materialized result under 192000 actions.
-Ordinary action and matching work limits still apply.
+the domain `P` of `h` against `Q` fills the hole with `Q`. In `partial`,
+there is no later argument. Matching the remaining `P -> P` against the
+expected `Q -> Q` supplies `Q` instead. Neither rule invents a proof:
+`keep _ _` cannot fill the second hole from the expected result alone.
+
+The parser first uses later explicit arguments, including the known result
+of a nested call such as `keep _ (keep Q e)`. For remaining holes on a
+declaration's right-hand side it tries the expected result. It pairs lambda
+binders with products and can pass an expected type down into an argument
+by substituting the preceding arguments into that argument's declared type.
+This works for named locals, globals and universe specializations, with
+syntactically visible product binders. It matches first-order syntax, without
+unfolding, conversion or general unification. Inference admits at most 4096
+actual arguments and a materialized result under 192000 actions. Ordinary
+action and matching work limits still apply.
 
 When matching under function binders, Form shifts references back to
 the call site. A solution cannot refer to a binder local to the matched
@@ -809,10 +818,20 @@ In a parenthesized result type, the nested `:=` binds the alias. The
 def result (A : Type) (x : A) : (let R := A; R) := x
 ```
 
-`theorem keepLast (P : Prop) (h : P) : P := by assumption` uses the final
-header binder with matching atomic goal, not a search. For a leading
-sequence of arrows and explicit `forall` binders, one plain `intro` can
-read the domains from the stated goal:
+`assumption` uses the most recent visible binder whose type matches the
+goal syntactically, including compound types. It can follow `intro`,
+`have`, `let` and `apply` of a local arrow. It compares identifier bindings,
+not just their spelling. The general search allows 8192 tokens and 65536
+rescan steps. It strips enclosing parentheses but does not unfold definitions
+or solve by unification. Use `exact` when the match needs conversion.
+
+```text
+theorem earlier (P Q : Prop) (f : P -> Q) (h : Q) : P -> Q := by assumption
+theorem project (P Q : Prop) : P -> Q -> P := by intro hp hq; assumption
+```
+
+For a leading sequence of arrows and explicit `forall` binders, one plain
+`intro` can read the domains from the stated goal:
 
 ```text
 theorem keep : forall (P : Prop), P -> P := by intro P h; exact h
@@ -975,9 +994,6 @@ theorem extend (A : Type) (x : A) (r : Box A) (hr : Box_valid A r) :
   Box_valid A (Box_put A x r) := Box_valid_put A x r hr
 ```
 
-Use up to 16 `Type` parameters and 1–26 constructors. Fields have atomic
-types or exactly the family applied to its unchanged parameters. There are
-no varying indices, nested recursive types or recursive function fields.
 `Box_fold A r B z f` returns a `B : Type`. It replaces `Box_empty A` by
 `z` and each `Box_put A x rest` by `f x` applied to the folded tail.
 For example, append this fold into `A` (not `Type1`):
@@ -994,6 +1010,51 @@ a base proof and a step taking the item, original tail and induction
 hypothesis. To prove a fold invariant, choose the predicate
 `fun (t : Box A) => Q (Box_fold A t B z f)`. An arbitrary Church value
 comes with no validity proof. This encoding adds no runtime datatype.
+
+### Indexed Church data
+
+An index can vary between the result and a recursive field. A parameter
+before the colon stays fixed. For example, in [dialogue.form](../examples/dialogue.form)
+`I` and `A` are fixed, but the initial state changes from `i` to `j` after a request:
+
+```text
+inductive Dialogue (I A : Type) : I -> I -> Type1 where
+  | done (i : I) : Dialogue I A i i
+  | ask (i j k : I) (next : A -> Dialogue I A j k) : Dialogue I A i k
+```
+
+`Dialogue_fold I A i k d R done ask` takes `R : I -> I -> Type` and returns
+`R i k`. The `ask` handler receives `i j k` and a function `A -> R j k`.
+To prove `Dialogue_valid` for an `ask`, give `Dialogue_valid_ask` the
+constructor arguments and a proof for **every** answer `a` that `next a`
+is valid at `j k`. Induction supplies the corresponding pointwise hypothesis.
+Run `./form --check examples/dialogue.form` in the checkout to check that
+following any valid dialogue with a fixed answer reaches its declared end.
+
+Changing a type index allows nested recursion. Here the `grow` case takes
+a tree of pairs rather than a tree of single elements:
+
+```text
+inductive Pair (A : Type1) : Type1 where | mk (x y : A) : Pair A
+inductive Perfect : Type1 -> Type2 where
+  | leaf (A : Type1) (x : A) : Perfect A
+  | grow (A : Type1) (rest : Perfect (Pair A)) : Perfect A
+```
+
+* Data may end in `Type1` through `Type9`. The fold's result family returns
+  into the preceding universe. Use up to 64 fixed parameters, 26 indices
+  (each domain a name or sort), and 1–26 constructors. Index arguments are
+  atoms or parenthesized expressions, including decimal `Count` indices.
+* Ordinary fields admit applications, arrows and earlier nonrecursive
+  fields. A recursive field must end in the fully applied family with its
+  original parameters, optionally after up to 26 arrow domains. The family
+  cannot appear in an arrow domain, inside another constructor like
+  `List (Tree A)`, or inside an index. Later types cannot depend on a
+  recursive field. These restrictions keep the generated fold well scoped.
+* As with unindexed data, the elaborator emits only ordinary definitions.
+  Generated names use `Family_` and internal binders reserve `__fk_`.
+  Constructor validity proofs and all uses of the fold go through the same
+  checker. No Church encoding generates instructions or allocates storage.
 
 ### Porting explicit terms
 
