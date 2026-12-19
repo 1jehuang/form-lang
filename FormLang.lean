@@ -162,6 +162,7 @@ import FormLang.Runtime
 import FormLang.Stack
 import FormLang.Gap
 import FormLang.Ledger
+import FormLang.KernelLevel
 import FormLang.Tactics
 import FormLang.Example
 import FormLang.Footprint

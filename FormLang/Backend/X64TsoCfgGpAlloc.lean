@@ -148,16 +148,17 @@ private theorem fits_assign {g o r v b m} (ok : Homes.checked (.effect o) = true
   | mfence => cases eq; exact fit
   | _ => simp [Homes.checked] at ok
 
-private theorem fits_cpu {g : Nat} {s a f : Control.Cpu} {m} (ca : Homes.CpuRel s a)
+/-- An effect at the current fenced PC is either an inserted drain or
+the checked, assigned effect at the original source PC. -/
+theorem effect_site {s a f : Control.Cpu} {o} (ca : Homes.CpuRel s a)
     (img : f.image = place a.image) (pa : a = Control.Fence.erase a.image f)
-    (fit : Fits g s m) : Fits g f m := by
-  intro o ho
+    (ho : f.image[f.pc]? = some (.effect o)) :
+    o = .mfence ∨ ∃ so, s.image[s.pc]? = some (.effect so) ∧
+      Homes.checked (.effect so) ∧ Homes.assign (.effect so) = .effect o := by
   rw [img] at ho
   obtain ⟨i,hi,⟨k,eq⟩ | ⟨k,eq⟩⟩ := slots ho
-  · split at eq <;> cases eq; exact ⟨trivial,trivial⟩
+  · split at eq <;> cases eq; exact .inl rfl
   · have apc : a.pc = i := by rw [pa]; simp [Control.Fence.erase,k]; omega
-    have ar : a.regs = f.regs := by rw [pa]; rfl
-    have ab : a.buf = f.buf := by rw [pa]; rfl
     cases h : a.image[i] with
     | effect o' =>
       rw [h,relocate] at eq; cases eq
@@ -167,11 +168,20 @@ private theorem fits_cpu {g : Nat} {s a f : Control.Cpu} {m} (ca : Homes.CpuRel 
       obtain ⟨si,fetch,eqs⟩ := Option.map_eq_some_iff.mp at_a
       have ok := List.all_eq_true.mp ca.valid si (List.mem_of_getElem? fetch)
       cases si with
-      | effect so =>
-        rw [← ar,← ab,ca.buffer]
-        exact fits_assign ok ca.regs (fit so fetch) eqs
+      | effect so => exact .inr ⟨so,fetch,ok,eqs⟩
       | _ => cases eqs
     | _ => rw [h,relocate] at eq; cases eq
+
+private theorem fits_cpu {g : Nat} {s a f : Control.Cpu} {m} (ca : Homes.CpuRel s a)
+    (img : f.image = place a.image) (pa : a = Control.Fence.erase a.image f)
+    (fit : Fits g s m) : Fits g f m := by
+  intro o ho
+  rcases effect_site ca img pa ho with rfl | ⟨so,fetch,ok,eqs⟩
+  · exact ⟨trivial,trivial⟩
+  · have ar : a.regs = f.regs := by rw [pa]; rfl
+    have ab : a.buf = f.buf := by rw [pa]; rfl
+    rw [← ar,← ab,ca.buffer]
+    exact fits_assign ok ca.regs (fit so fetch) eqs
 
 /-- `Safe` for the allocated, fenced program follows from `Safe` for the
 original source: fence slots are trivially fit, and each relocated payload
