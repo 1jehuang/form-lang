@@ -1,0 +1,124 @@
+import XpsCrcBits
+
+# Memory and primitive ADD interface. No arbitrary load follows from a
+# nonzero pointer. The image/firmware owner grants the specified span.
+def XFLoad (rd : XARead) (m : XAState) (p off width : Count) : Prop :=
+  forall (k : XARet), k (m (addN p off) width) m -> rd p off width k m
+def XFBytes (rd : XARead) (m : XAState) (p size : Count) : Prop :=
+  forall (i : Count), IsCount i -> LtN i size -> forall (k : XARet),
+    k (m (addN p i) 1) m -> rd (addN p i) 0 1 k m
+def XFAdd (d : XShift) (plus : XABin) : Prop := forall (a b : Count),
+  IsCount a -> IsCount b -> LtN (addN a b) (sxWordBase d) -> EqN (plus a b) (addN a b)
+
+# The mathematical input to the recurrence is the original memory at
+# every index except exactly [16,20). There is no temporary write.
+def XFCrcByte (m : XAState) (p i b : Count) : Prop := forall (Z : Prop),
+  (LtN i 16 -> EqN b (m (addN p i) 1) -> Z) ->
+  (LeN 16 i -> LtN i 20 -> EqN b 0 -> Z) ->
+  (LeN 20 i -> EqN b (m (addN p i) 1) -> Z) -> Z
+
+def XFChain (d : XShift) (band bxor shr : XABin) (m : XAState) (p : Count) (R : Count -> Count -> Prop) : Prop :=
+  forall (i x b y : Count), IsCount i -> R i x -> XFCrcByte m p i b ->
+    XFRounds d band bxor shr (bxor x b) 0 y -> R (succN i) y
+
+def XFFold (d : XShift) (band bxor shr : XABin) (m : XAState) (p size x : Count) : Prop :=
+  forall (R : Count -> Count -> Prop), R 0 (xcCRC d) -> XFChain d band bxor shr m p R -> R size x
+
+theorem xfStart (d : XShift) (band bxor shr : XABin) (m : XAState) (p : Count) :
+    XFFold d band bxor shr m p 0 (xcCRC d) :=
+  fun (R : Count -> Count -> Prop) (init : R 0 (xcCRC d)) (step : XFChain d band bxor shr m p R) => init
+
+theorem xfAppend {d : XShift} {band bxor shr : XABin} {m : XAState} {p i x b y : Count}
+    (hi : IsCount i) (past : XFFold d band bxor shr m p i x) (byte : XFCrcByte m p i b)
+    (bits : XFRounds d band bxor shr (bxor x b) 0 y) : XFFold d band bxor shr m p (succN i) y :=
+  fun (R : Count -> Count -> Prop) (init : R 0 (xcCRC d)) (step : XFChain d band bxor shr m p R) =>
+    step i x b y hi (past R init step) byte bits
+
+theorem xfTwenty : IsCount 20 := is_add 16 4 xByte16 xByte4
+
+theorem xfByteRun (d : XShift) (plus bxor : XABin) (rd : XARead) (step : XFStep)
+    (plain : XFAdd d plus) (p size i x : Count) (m : XAState) (hp : IsCount p)
+    (room : LtN (addN p size) (sxWordBase d)) (bytes : XFBytes rd m p size) (hi : IsCount i) (live : LtN i size)
+    (run : forall (b : Count), XFCrcByte m p i b -> step p size i (bxor x b) 8 m) :
+    xfByteHead plus bxor rd step p size i x m :=
+  let value := m (addN p i) 1;
+  let update := fun (b : Count) => step p size i (bxor x b) 8;
+  let read := xaReadAt 1 rd (plus p i) 0 update;
+  have fit : LtN (addN p i) (sxWordBase d) := nat_lt_of_le_of_lt (addN p i) (addN p size) (sxWordBase d)
+    (nat_add_le_add_left i size p hp (xLeWeak live)) room;
+  have fetch : XFCrcByte m p i value -> read m := fun (h : XFCrcByte m p i value) =>
+    nat_symm (plus p i) (addN p i) (plain p i hp hi fit)
+      (fun (q : Count) => xaReadAt 1 rd q 0 update m)
+      (bytes i hi live (fun (b : Count) (s : XAState) => update b s) (run value h));
+  @xaCompare i 16 read (xaLt i 20 (update 0) read) m hi xByte16
+    (fun (early : LtN i 16) => fetch (fun (Z : Prop) (l : LtN i 16 -> EqN value value -> Z)
+      (z : LeN 16 i -> LtN i 20 -> EqN value 0 -> Z) (r : LeN 20 i -> EqN value value -> Z) => l early (nat_refl value)))
+    (fun (lo : LeN 16 i) => @xaCompare i 20 (update 0) read m hi xfTwenty
+      (fun (hole : LtN i 20) => run 0 (fun (Z : Prop) (l : LtN i 16 -> EqN 0 value -> Z)
+        (z : LeN 16 i -> LtN i 20 -> EqN 0 0 -> Z) (r : LeN 20 i -> EqN 0 value -> Z) => z lo hole (nat_refl 0)))
+      (fun (late : LeN 20 i) => fetch (fun (Z : Prop) (l : LtN i 16 -> EqN value value -> Z)
+        (z : LeN 16 i -> LtN i 20 -> EqN value 0 -> Z) (r : LeN 20 i -> EqN value value -> Z) => r late (nat_refl value))))
+
+theorem xfIncrement {i : Count} (hi : IsCount i) : EqN (addN i 1) (succN i) :=
+  nat_trans (addN i 1) (succN (addN i 0)) (succN i) (nat_add_succ i 0 hi)
+    (nat_congr succN (addN i 0) i (nat_add_zero i hi))
+
+def XFCrcExit (d : XShift) (band bxor shr : XABin) (m : XAState) (p size : Count) (ret : XARet) : Prop :=
+  forall (x : Count), XFFold d band bxor shr m p size x ->
+    xaEq (m (addN p 16) 4) (bxor x (xcCRC d)) (ret 1) (ret 0) m
+
+theorem xfAdvance (d : XShift) (plus band bxor shr : XABin) (rd : XARead) (ret : XARet)
+    (scan : XFScan) (plain : XFAdd d plus) (p size i x : Count) (m : XAState)
+    (hi : IsCount i) (inside : LtN i size) (bound : SXWord d size) (past : XFFold d band bxor shr m p (succN i) x)
+    (read : XFLoad rd m p 16 4) (finish : XFCrcExit d band bxor shr m p size ret)
+    (more : LtN (succN i) size -> scan p size (succN i) x m) :
+    xfEndByte d plus bxor rd ret scan p size i x m :=
+  let cmp := fun (v : Count) => xaEq v (bxor x (xcCRC d)) (ret 1) (ret 0);
+  let last := xaReadAt 4 rd p 16 cmp;
+  have eq : EqN (addN i 1) (succN i) := xfIncrement hi;
+  have fits : LtN (addN i 1) (sxWordBase d) := nat_symm (addN i 1) (succN i) eq
+    (fun (v : Count) => LtN v (sxWordBase d)) (nat_lt_of_le_of_lt (succN i) size (sxWordBase d) inside (sxBound bound));
+  have inc : EqN (plus i 1) (succN i) := nat_trans (plus i 1) (addN i 1) (succN i) (plain i 1 hi xOne fits) eq;
+  nat_symm (plus i 1) (succN i) inc (fun (a : Count) => xaLt a size (scan p size a x) last m)
+    (nat_le_cases (succN i) size inside (xaLt (succN i) size (scan p size (succN i) x) last m)
+      (fun (end : EqN (succN i) size) => @xaMore (succN i) size (scan p size (succN i) x) last m
+        (end (fun (j : Count) => LeN j (succN i)) (nat_le_refl (succN i)))
+        (read (fun (v : Count) (s : XAState) => cmp v s)
+          (finish x (end (fun (n : Count) => XFFold d band bxor shr m p n x) past))))
+      (fun (lt : LtN (succN i) size) => @xaLess (succN i) size (scan p size (succN i) x) last m lt (more lt)))
+
+# Forward iteration with an exclusive limit. The induction uses only
+# size; a stalled or repeated index has no closure rule.
+theorem xfForward (size : Count) (len : IsCount size) (positive : LtN 0 size) (P : Count -> Prop)
+    (step : forall (i : Count), IsCount i -> LtN i size -> (LtN (succN i) size -> P (succN i)) -> P i) : P 0 :=
+  let walk := fun (budget : Count) => forall (i : Count), IsCount i -> LtN i size -> LeN size (addN i budget) -> P i;
+  have base : walk 0 := fun (i : Count) (hi : IsCount i) (lt : LtN i size) (le : LeN size (addN i 0)) =>
+    nat_lt_irrefl i hi (nat_le_trans (succN i) size i lt (nat_add_zero i hi (LeN size) le)) (P i);
+  have up : forall (n : Count), IsCount n -> walk n -> walk (succN n) :=
+    fun (n : Count) (hn : IsCount n) (ih : walk n) (i : Count) (hi : IsCount i) (lt : LtN i size)
+        (le : LeN size (addN i (succN n))) =>
+      step i hi lt (fun (more : LtN (succN i) size) =>
+        ih (succN i) (is_succ i hi) more (nat_add_succ i n hi (LeN size) le));
+  count_ind walk base up size len 0 is_zero positive (nat_symm (addN 0 size) size (nat_zero_add size len)
+    (LeN size) (nat_le_refl size))
+
+theorem xfCrcTotal (d : XShift) (law : XDouble d) (plus sat band bxor shr : XABin) (rd : XARead) (ret : XARet)
+    (plain : XFAdd d plus) (sub : XASat sat) (masked : XFNatural band) (p size : Count) (m : XAState)
+    (hp : IsCount p) (bound : SXWord d size) (positive : LtN 0 size)
+    (room : LtN (addN p size) (sxWordBase d)) (bytes : XFBytes rd m p size)
+    (read : XFLoad rd m p 16 4) (finish : XFCrcExit d band bxor shr m p size ret) :
+    xfLoop d plus sat band bxor shr rd ret p size 0 (xcCRC d) m :=
+  fun (scan : XFScan) (step : XFStep)
+    (outer : forall (a n i x : Count) (s : XAState), xfByteHead plus bxor rd step a n i x s -> scan a n i x s)
+    (inner : XFBitRule d plus sat band bxor shr rd ret scan step) =>
+  let walk := fun (i : Count) => forall (x : Count), XFFold d band bxor shr m p i x -> scan p size i x m;
+  smShare law xfForward size (sxNat bound) positive walk
+    (fun (i : Count) (hi : IsCount i) (live : LtN i size) (ih : LtN (succN i) size -> walk (succN i))
+      (x : Count) (past : XFFold d band bxor shr m p i x) =>
+      outer p size i x m (smShare law xfByteRun d plus bxor rd step plain p size i x m hp room bytes hi live
+        (fun (b : Count) (byte : XFCrcByte m p i b) =>
+          smShare law xfBits d law plus sat band bxor shr rd ret scan step inner sub masked p size i (bxor x b) m
+            (fun (y : Count) (bits : XFRounds d band bxor shr (bxor x b) 0 y) =>
+              have updated : XFFold d band bxor shr m p (succN i) y := xfAppend hi past byte bits;
+              smShare law xfAdvance d plus band bxor shr rd ret scan plain p size i y m hi live bound updated read finish
+                (fun (more : LtN (succN i) size) => ih more y updated))))) (xcCRC d) (xfStart d band bxor shr m p)

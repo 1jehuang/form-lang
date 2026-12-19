@@ -1,0 +1,127 @@
+import XpsClientRules
+import XpsLive
+import XpsTableValidCode
+
+# Two back edges, no fuel provided by a tester. The other three labels
+# are forward cuts whose entries are direct subterms of the two rules.
+def XFScan : Type2 := Count -> Count -> Count -> Count -> XAPost
+def XFStep : Type2 := Count -> Count -> Count -> Count -> Count -> XAPost
+
+def xfTableValidRun (d : XShift) (plus : XABin) (band : XABin) (shr : XABin) (rd : XARead) (ret : XARet) (toscan : XFScan) (ptr signature required : Count) : XAPost :=
+  xaRun (xfTableValid d plus band shr rd ret toscan) (xaWide (sxVal ptr) (sxVal signature) (sxVal required) sxDead sxDead)
+
+def xfTableValid_scanRun (toread : XFScan) (toupdate : XFStep) (ptr size offset crc : Count) : XAPost :=
+  xaRun (xfTableValid_scan toread toupdate) (sxFrame sxLarge
+    (sxVal ptr) sxDead sxDead sxDead (sxVal size) sxDead (sxVal offset)
+    sxDead sxDead (sxVal crc) sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead)
+
+def xfTableValid_readRun (plus : XABin) (rd : XARead) (toupdate : XFStep) (ptr size offset crc : Count) : XAPost :=
+  xaRun (xfTableValid_read plus rd toupdate) (sxFrame sxLarge
+    (sxVal ptr) sxDead sxDead sxDead (sxVal size) sxDead (sxVal offset)
+    sxDead sxDead (sxVal crc) sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead)
+
+def xfTableValid_updateRun (bxor : XABin) (tostep : XFStep) (ptr size offset crc byte : Count) : XAPost :=
+  xaRun (xfTableValid_update bxor tostep) (sxFrame sxLarge
+    (sxVal ptr) sxDead sxDead sxDead (sxVal size) sxDead (sxVal offset)
+    sxDead (sxVal byte) (sxVal crc) sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead)
+
+def xfTableValid_stepRun (d : XShift) (band : XABin) (bxor : XABin) (shr : XABin) (tonext : XFStep) (ptr size offset crc n : Count) : XAPost :=
+  xaRun (xfTableValid_step d band bxor shr tonext) (sxFrame sxLarge
+    (sxVal ptr) sxDead sxDead sxDead (sxVal size) sxDead (sxVal offset)
+    sxDead sxDead (sxVal crc) sxDead (sxVal n) sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead)
+
+def xfTableValid_nextRun (d : XShift) (plus : XABin) (sat : XABin) (bxor : XABin) (rd : XARead) (ret : XARet) (toscan : XFScan) (tostep : XFStep) (ptr size offset crc n : Count) : XAPost :=
+  xaRun (xfTableValid_next d plus sat bxor rd ret toscan tostep) (sxFrame sxLarge
+    (sxVal ptr) sxDead sxDead sxDead (sxVal size) sxDead (sxVal offset)
+    sxDead sxDead (sxVal crc) sxDead (sxVal n) sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead)
+
+def xfByteHead (plus bxor : XABin) (rd : XARead) (step : XFStep) : XFScan :=
+  let update := xfTableValid_updateRun bxor step;
+  xfTableValid_scanRun (xfTableValid_readRun plus rd update) update
+
+def xfLoop (d : XShift) (plus sat band bxor shr : XABin) (rd : XARead) (ret : XARet)
+    (p size off crc : Count) (m : XAState) : Prop :=
+  forall (scan : XFScan) (step : XFStep),
+    (forall (a len i x : Count) (s : XAState), xfByteHead plus bxor rd step a len i x s -> scan a len i x s) ->
+    (forall (a len i x n : Count) (s : XAState),
+      xfTableValid_stepRun d band bxor shr (xfTableValid_nextRun d plus sat bxor rd ret scan step) a len i x n s ->
+      step a len i x n s) -> scan p size off crc m
+
+def xfCheck (d : XShift) (plus sat band bxor shr : XABin) (rd : XARead)
+    (p sig required : Count) (ret : XARet) : XAPost :=
+  xfTableValidRun d plus band shr rd ret (xfLoop d plus sat band bxor shr rd ret) p sig required
+
+# Independent, reflected polynomial recurrence. Start each byte with
+# eight bits outstanding. Only its low bit selects the XOR tap. There
+# are no memory operations, instructions or control PCs in this relation.
+def XFRounds (d : XShift) (band bxor shr : XABin) (seed left value : Count) : Prop :=
+  forall (R : Count -> Count -> Prop), R 8 seed ->
+    (forall (n x : Count), R (succN n) x -> EqN (band x 1) 0 -> R n (shr x 1)) ->
+    (forall (n x : Count), R (succN n) x -> sxNE (band x 1) 0 -> R n (bxor (shr x 1) (xcPolynomial d))) ->
+    R left value
+
+theorem xfInitial (d : XShift) (band bxor shr : XABin) (x : Count) : XFRounds d band bxor shr x 8 x :=
+  fun (R : Count -> Count -> Prop) (init : R 8 x)
+    (even : forall (n y : Count), R (succN n) y -> EqN (band y 1) 0 -> R n (shr y 1))
+    (odd : forall (n y : Count), R (succN n) y -> sxNE (band y 1) 0 -> R n (bxor (shr y 1) (xcPolynomial d))) => init
+
+theorem xfEven {d : XShift} {band bxor shr : XABin} {seed n x : Count}
+    (r : XFRounds d band bxor shr seed (succN n) x) (bit : EqN (band x 1) 0) :
+    XFRounds d band bxor shr seed n (shr x 1) :=
+  fun (R : Count -> Count -> Prop) (init : R 8 seed)
+    (even : forall (i y : Count), R (succN i) y -> EqN (band y 1) 0 -> R i (shr y 1))
+    (odd : forall (i y : Count), R (succN i) y -> sxNE (band y 1) 0 -> R i (bxor (shr y 1) (xcPolynomial d))) =>
+  even n x (r R init even odd) bit
+
+theorem xfOdd {d : XShift} {band bxor shr : XABin} {seed n x : Count}
+    (r : XFRounds d band bxor shr seed (succN n) x) (bit : sxNE (band x 1) 0) :
+    XFRounds d band bxor shr seed n (bxor (shr x 1) (xcPolynomial d)) :=
+  fun (R : Count -> Count -> Prop) (init : R 8 seed)
+    (even : forall (i y : Count), R (succN i) y -> EqN (band y 1) 0 -> R i (shr y 1))
+    (odd : forall (i y : Count), R (succN i) y -> sxNE (band y 1) 0 -> R i (bxor (shr y 1) (xcPolynomial d))) =>
+  odd n x (r R init even odd) bit
+
+def xfEndByte (d : XShift) (plus bxor : XABin) (rd : XARead) (ret : XARet)
+    (scan : XFScan) (p size i x : Count) : XAPost :=
+  xaLt (plus i 1) size (scan p size (plus i 1) x)
+    (xaReadAt 4 rd p 16 (fun (v : Count) => xaEq v (bxor x (xcCRC d)) (ret 1) (ret 0)))
+
+def XFBitRule (d : XShift) (plus sat band bxor shr : XABin) (rd : XARead) (ret : XARet)
+    (scan : XFScan) (step : XFStep) : Prop := forall (p size i x n : Count) (s : XAState),
+    xfTableValid_stepRun d band bxor shr (xfTableValid_nextRun d plus sat bxor rd ret scan step) p size i x n s ->
+    step p size i x n s
+
+def XFNatural (op : XABin) : Prop := forall (x y : Count), IsCount (op x y)
+
+theorem xfBits (d : XShift) (law : XDouble d) (plus sat band bxor shr : XABin) (rd : XARead) (ret : XARet)
+    (scan : XFScan) (step : XFStep) (rule : XFBitRule d plus sat band bxor shr rd ret scan step)
+    (sub : XASat sat) (masked : XFNatural band) (p size i seed : Count) (m : XAState)
+    (done : forall (x : Count), XFRounds d band bxor shr seed 0 x -> xfEndByte d plus bxor rd ret scan p size i x m) :
+    step p size i seed 8 m :=
+  let runs := XFRounds d band bxor shr seed;
+  let next := xfTableValid_nextRun d plus sat bxor rd ret scan step p size i;
+  let end := xfEndByte d plus bxor rd ret scan p size i;
+  let walk := fun (n : Count) => forall (x : Count), runs n x -> LtN 0 n -> step p size i x n m;
+  have base : walk 0 := fun (x : Count) (r : runs 0 x) (lt : LtN 0 0) =>
+    nat_not_succ_le_zero 0 lt (step p size i x 0 m);
+  have up : forall (n : Count), IsCount n -> walk n -> walk (succN n) :=
+    fun (n : Count) (hn : IsCount n) (ih : walk n) (x : Count) (r : runs (succN n) x) (lt : LtN 0 (succN n)) =>
+    have dec : EqN (sat (succN n) 1) n := xaMinus sub xOne hn (nat_congr succN (addN 0 n) n (nat_zero_add n hn));
+    have advance : forall (v : Count), runs n v -> next v (succN n) m :=
+      fun (v : Count) (rv : runs n v) =>
+      nat_symm (sat (succN n) 1) n dec (fun (a : Count) => xaEq a 0 (end v) (step p size i v a) m)
+        (sxSplit hn (xaEq n 0 (end v) (step p size i v n) m)
+          (fun (e : EqN n 0) => @xaSame n 0 (end v) (step p size i v n) m e
+            (done v (e (fun (a : Count) => runs a v) rv)))
+          (fun (pos : LtN 0 n) => @xaDiff n 0 (end v) (step p size i v n) m (sxPosNE pos) (ih v rv pos)));
+    rule p size i x (succN n) m
+      (@xaCheck (band x 1) 0 (next (shr x 1) (succN n)) (next (bxor (shr x 1) (xcPolynomial d)) (succN n)) m
+        (masked x 1) is_zero
+        (fun (e : EqN (band x 1) 0) => advance (shr x 1) (@xfEven d band bxor shr seed n x r e))
+        (fun (e : sxNE (band x 1) 0) => advance (bxor (shr x 1) (xcPolynomial d)) (@xfOdd d band bxor shr seed n x r e)));
+  smShare law count_ind walk base up 8 xByte8 seed (xfInitial d band bxor shr seed) (nat_succ_le_succ 0 7 xSeven)
