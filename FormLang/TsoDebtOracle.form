@@ -255,3 +255,39 @@ theorem dh_round (cpu cap p now : N) (m : Heap) (t : DH) (h : DHR m t) :
     (@eq_subst Nat (val (dkx cpu)) (add four (slot (val cpu)))
       (fun (z : Nat) => DHR (roundT z m (refill (val cap) (val p) (val now) m)) (droundT (dkx cpu) t (drefill cap p now t))) (dkx_val cpu)
       (dh_roundT (dkx cpu) (dkx_lt cpu) m t h (refill (val cap) (val p) (val now) m) (drefill cap p now t) (dh_refill cap p now m t h)))
+
+# ---------------------------------------------------------------------------
+# State twin. Shared subterms are passed through a lambda so the evaluator
+# computes them once.
+def DSt : Type := %type
+def mkD : DH -> N -> N -> N -> DSt := %ctor
+def dsRecD : forall (C : DSt -> Type), (forall (m : DH) (c r w : N), C (mkD m c r w)) -> forall (s : DSt), C s := %rec
+def dM : DSt -> DH := dsRecD (fun (s : DSt) => DH) (fun (m : DH) (c r w : N) => m)
+def dC : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w : N) => c)
+def dR : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w : N) => r)
+def dW : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w : N) => w)
+def dowed : N -> DH -> N := fun (cpu : N) (m : DH) => dg m (dkx cpu)
+def dworkK : N -> DSt -> DH -> DSt := fun (cpu : N) (s : DSt) (m2 : DH) =>
+  pick (DSt -> DSt) (neq (dowed cpu m2) (dowed cpu (dM s)))
+    (fun (u : DSt) => mkD m2 (dadd (dC u) b3) (dadd (dR u) tbOne) (dadd (dW u) tbOne))
+    (fun (u : DSt) => mkD m2 (dC u) (dadd (dR u) tbOne) (dW u)) s
+def dwork : N -> N -> N -> DSt -> DSt := fun (cpu cap p : N) (s : DSt) => dworkK cpu s (dround cpu cap p (dC s) (dM s))
+def dstep : N -> N -> N -> DSt -> DSt := fun (cpu cap p : N) (s : DSt) =>
+  pick (DSt -> DSt) (neq (dowed cpu (dM s)) nz) (fun (u : DSt) => u) (dwork cpu cap p) s
+def ddrain : Nat -> N -> N -> N -> DSt -> DSt := fun (fuel : Nat) (cpu cap p : N) (s : DSt) =>
+  natRec (fun (x : Nat) => DSt) s (fun (x : Nat) (r : DSt) => dstep cpu cap p r) fuel
+def devt : Nat -> N -> N -> Nat -> N -> DSt -> DSt := fun (fuel : Nat) (cap p : N) (i : Nat) (cpu : N) =>
+  pick (DSt -> DSt) (leb (succ i) n8) (fun (u : DSt) => mkD (dcharge cpu (dM u)) (dC u) (dR u) (dW u))
+    (fun (u : DSt) => ddrain fuel cpu cap p (pick DSt (beq i n10) (mkD (dM u) (dadd (dC u) b57) (dR u) (dW u)) u))
+def dk5 : N := n1 (n0 tbOne)
+def dk6 : N := n0 (n1 tbOne)
+def dk259 : N := n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 tbOne)))))))
+def drow : DSt -> BL -> BL := fun (s : DSt) (t : BL) =>
+  blcons (dg (dM s) nz) (blcons (dg (dM s) tbOne) (blcons (dg (dM s) dk2) (blcons (dg (dM s) b3) (blcons (dg (dM s) dk4) (blcons (dg (dM s) dk5) (blcons (dg (dM s) dk6)
+  (blcons (dg (dM s) dk259) (blcons (dtot (dM s) n256 dk4) (blcons (dC s) (blcons (dR s) (blcons (dW s) t)))))))))))
+def dgoK : (Nat -> DSt -> BL) -> Nat -> DSt -> BL := fun (r : Nat -> DSt -> BL) (i : Nat) (s2 : DSt) => drow s2 (r (succ i) s2)
+def dgo : Nat -> N -> N -> BL -> Nat -> DSt -> BL := fun (fuel : Nat) (cap p : N) =>
+  blRec (fun (l : BL) => Nat -> DSt -> BL) (fun (i : Nat) (s : DSt) => blnil)
+    (fun (cpu : N) (t : BL) (r : Nat -> DSt -> BL) (i : Nat) (s : DSt) => dgoK r i (devt fuel cap p i cpu s))
+def dinit : N -> DSt := fun (start : N) => mkD (ds dz tbOne start) nz nz nz
+def dtrace : Nat -> N -> N -> N -> BL := fun (fuel : Nat) (cap start p : N) => dgo fuel cap p bcpus zero (dinit start)
