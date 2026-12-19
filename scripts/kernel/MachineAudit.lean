@@ -1,0 +1,39 @@
+import Lean
+import FormLang.Machine.FullImage
+import FormLang.Machine.ExecProof
+import FormLang.Machine.NaturalTrace
+import FormLang.Machine.ObjectProgress
+import FormLang.Machine.RVProgress
+import FormLang.Machine.VectorBoot
+import FormLang.Machine.UserWriteAtomic
+
+/-! Audit the generated-code and supervisor proofs separately. The RV64
+backend imports a different compiler closure; it must not change the
+independent resident-model import boundary. NativeAudit additionally checks
+the complete source inventory and the host compiler. -/
+open Lean in
+run_meta do
+  let env ← getEnv
+  let mut modules : Nat := 0
+  let mut decls : Nat := 0
+  for mod in env.header.moduleNames, data in env.header.moduleData do
+    if (`FormLang.Machine).isPrefixOf mod then
+      modules := modules + 1
+      for root in data.constNames do
+        decls := decls + 1
+        for ax in ← collectAxioms root do
+          unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+            throwError m!"unexpected axiom {ax} in {root} from {mod}"
+  unless decls > 0 do throwError "empty machine proof audit"
+  logInfo m!"Machine: audited {decls} declarations across {modules} source modules"
+
+-- Prevent a new target-success or execution-trace premise at the gate.
+open FormLang.Machine in
+example {i f k} (ok : Kernel.admit i f = .ok k) (w : EndToEnd.World) (n : Nat) :
+    FullImage.Through f k w (Preflight.first f k (SourceClock.sampled f k w) n).index :=
+  ((FullImage.verified ok).bounded w n).2.2
+
+open FormLang.Machine in
+example {i f k} (ok : Kernel.admit i f = .ok k) (w : EndToEnd.World)
+    (safe : FullImage.Safe f k w) (n : Nat) : FullImage.Through f k w n :=
+  (FullImage.verified ok).running w safe n

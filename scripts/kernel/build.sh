@@ -107,7 +107,7 @@ printf 'Built Form Kernel: .lake/serverless/form-kernel\n'
 if [[ $# != 0 ]]; then exit 0; fi
 
 mapfile -t modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \
-    scripts/kernel/{Audit,Charges,Check,Invoice,Oracle,Ready}.lean scripts/formboot/Dispatch.lean scripts/serverless/emit.lean | sort -u)
+    scripts/kernel/{Audit,MachineAudit,Charges,Check,Invoice,Oracle,Ready}.lean scripts/formboot/Dispatch.lean scripts/serverless/emit.lean | sort -u)
 # The reference publisher seals the exact project lakefile. Extend it only
 # for this development target, retaining the normal build directory.
 cat lakefile.toml - >"$d/resident.toml" <<'TOML'
@@ -122,6 +122,7 @@ root = "scripts.kernel.MachineRun"
 TOML
 lake -f "$d/resident.toml" build residentCheck machineRun "${modules[@]}" >"$d/build.log" 2>&1 || { tail -50 "$d/build.log"; exit 1; }
 lake env lean scripts/kernel/Audit.lean
+lake env lean scripts/kernel/MachineAudit.lean
 # Lean is the reference, not the source of the linked objects. Compare the
 # entire relocatable (including SysV entry/exit and metadata) before use.
 mkdir "$d/reference"
