@@ -1,0 +1,131 @@
+import RamOps
+import TsoBinBridge
+
+# Binary executable mirror of RamOps (Lean KernelLevelRamOps, legacy).
+# RamModel/RamOps use unary Nat and are generic in the layout bases, because
+# a 16760144-step unary numeral exhausts the checker. This file mirrors them
+# over binary N so concrete replay fixtures can be evaluated by the kernel,
+# and proves each mirror corresponds to the unary original for all inputs.
+#
+# Memory. Lean `Mem` is RamModel's total Nat -> Nat. The mirror is a lazy
+# binary trie RbT: rbNode h l r holds the word at address 0 (h) and the
+# subtrees for odd (r) and even nonzero (l) addresses, indexed by shr.
+# rbLeaf d reads d everywhere. Loads and stores cost O(address bits), so a
+# fully poisoned 17216-word window is cheap. Correspondence RbC m t: every
+# binary address k reads m (val k) = val (rbGet k t). Every Nat is a val
+# (tb_ofNat_val), so RbC fixes m entirely.
+
+def RbT : Type := %type
+def rbLeaf : N -> RbT := %ctor
+def rbNode : N -> RbT -> RbT -> RbT := %ctor
+def rbtRec : forall (C : RbT -> Type), (forall (d : N), C (rbLeaf d)) -> (forall (h : N) (l r : RbT), C l -> C r -> C (rbNode h l r)) -> forall (t : RbT), C t := %rec
+def rbHere (t : RbT) : N := rbtRec (fun (x : RbT) => N) (fun (d : N) => d) (fun (h : N) (l r : RbT) (a b : N) => h) t
+def rbLeft (t : RbT) : RbT := rbtRec (fun (x : RbT) => RbT) (fun (d : N) => rbLeaf d) (fun (h : N) (l r : RbT) (a b : RbT) => l) t
+def rbRight (t : RbT) : RbT := rbtRec (fun (x : RbT) => RbT) (fun (d : N) => rbLeaf d) (fun (h : N) (l r : RbT) (a b : RbT) => r) t
+def rbZ (x : N) : Bit := neq x nz
+
+def rbGet : N -> RbT -> N := nRec (fun (b : N) => RbT -> N) (fun (t : RbT) => rbHere t)
+  (fun (b : N) (r : RbT -> N) (t : RbT) => pick N (rbZ (n0 b)) (rbHere t) (r (rbLeft t)))
+  (fun (b : N) (r : RbT -> N) (t : RbT) => r (rbRight t))
+def rbSet : N -> RbT -> N -> RbT := nRec (fun (a : N) => RbT -> N -> RbT)
+  (fun (t : RbT) (v : N) => rbNode v (rbLeft t) (rbRight t))
+  (fun (a : N) (r : RbT -> N -> RbT) (t : RbT) (v : N) =>
+    pick RbT (rbZ (n0 a)) (rbNode v (rbLeft t) (rbRight t)) (rbNode (rbHere t) (r (rbLeft t) v) (rbRight t)))
+  (fun (a : N) (r : RbT -> N -> RbT) (t : RbT) (v : N) => rbNode (rbHere t) (rbLeft t) (r (rbRight t) v))
+
+def RbC (m : Nat -> Nat) (t : RbT) : Prop := forall (k : N), Eq Nat (m (val k)) (val (rbGet k t))
+
+# Binary equality is decided by values.
+theorem rb_neq_iff (x y x2 y2 : N) (f : Eq Nat (val x) (val y) -> Eq Nat (val x2) (val y2)) (g : Eq Nat (val x2) (val y2) -> Eq Nat (val x) (val y)) :
+    Eq Bit (neq x y) (neq x2 y2) :=
+  tb_bit_ext (neq x y) (neq x2 y2) (fun (h : Holds (neq x y)) => tb_neq_complete x2 y2 (f (neq_sound x y h)))
+    (fun (h : Holds (neq x2 y2)) => tb_neq_complete x y (g (neq_sound x2 y2 h)))
+theorem rb_twice_inj (u w : Nat) (e : Eq Nat (twice u) (twice w)) : Eq Nat u w :=
+  @eq_congr TbPB Nat (tbMkPB no u) (tbMkPB no w) tbPBH (tb_bit_split_inj no no u w (@eq_congr Nat Nat (twice u) (twice w) (fun (z : Nat) => add zero z) e))
+theorem rb_neq0 (a b : N) : Eq Bit (neq (n0 a) (n0 b)) (neq a b) :=
+  rb_neq_iff (n0 a) (n0 b) a b (rb_twice_inj (val a) (val b)) (@eq_congr Nat Nat (val a) (val b) twice)
+theorem rb_neq1 (a b : N) : Eq Bit (neq (n1 a) (n1 b)) (neq a b) :=
+  rb_neq_iff (n1 a) (n1 b) a b (fun (e : Eq Nat (succ (twice (val a))) (succ (twice (val b)))) => rb_twice_inj (val a) (val b) (nat_succ_inj (twice (val a)) (twice (val b)) e))
+    (fun (e : Eq Nat (val a) (val b)) => @eq_congr Nat Nat (val a) (val b) (fun (z : Nat) => succ (twice z)) e)
+theorem rb_z_val (x : N) (h : Same (rbZ x) yes) : Eq Nat (val x) zero := neq_sound x nz (@eq_symm Bit (rbZ x) yes h (fun (z : Bit) => Holds z) decide)
+# Both zero: neq a b agrees with rbZ b. a zero, b not: no.
+theorem rb_neq_z (a b : N) (ha : Same (rbZ a) yes) : Eq Bit (neq a b) (rbZ b) :=
+  rb_neq_iff a b b nz (fun (e : Eq Nat (val a) (val b)) => @eq_trans Nat (val b) (val a) zero (@eq_symm Nat (val a) (val b) e) (rb_z_val a ha))
+    (fun (e : Eq Nat (val b) zero) => @eq_trans Nat (val a) zero (val b) (rb_z_val a ha) (@eq_symm Nat (val b) zero e))
+theorem rb_neq_zr (a b : N) (hb : Same (rbZ b) yes) : Eq Bit (neq a b) (rbZ a) :=
+  rb_neq_iff a b a nz (fun (e : Eq Nat (val a) (val b)) => @eq_trans Nat (val a) (val b) zero e (rb_z_val b hb))
+    (fun (e : Eq Nat (val a) zero) => @eq_trans Nat (val a) zero (val b) e (@eq_symm Nat (val b) zero (rb_z_val b hb)))
+theorem rb_neq_z1 (a b : N) (ha : Same (rbZ a) yes) : Eq Bit (neq a (n1 b)) no :=
+  @eq_trans Bit (neq a (n1 b)) (rbZ (n1 b)) no (rb_neq_z a (n1 b) ha) (eq_refl no)
+theorem rb_bit_rw (x y : Bit) (e : Eq Bit x y) (A B : N) : Eq N (pick N x A B) (pick N y A B) := @eq_congr Bit N x y (fun (z : Bit) => pick N z A B) e
+
+# rbGet after rbSet: the store law, for every address representation.
+def RbGS (a : N) : Prop := forall (b : N) (t : RbT) (v : N), Eq N (rbGet b (rbSet a t v)) (pick N (neq a b) v (rbGet b t))
+def RbGSB (a : N) (S : RbT -> N -> RbT) (b : N) : Prop := forall (t : RbT) (v : N), Eq N (rbGet b (S t v)) (pick N (neq a b) v (rbGet b t))
+
+# The address-0 store (also any zero representation): a node with here := v.
+def rbPut (t : RbT) (v : N) : RbT := rbNode v (rbLeft t) (rbRight t)
+theorem rb_put (a : N) (ha : Same (rbZ a) yes) : forall (b : N), RbGSB a rbPut b :=
+  nInd (RbGSB a rbPut)
+    (fun (t : RbT) (v : N) => @eq_symm N (pick N (neq a nz) v (rbHere t)) v (@eq_trans N (pick N (neq a nz) v (rbHere t)) (pick N yes v (rbHere t)) v
+      (rb_bit_rw (neq a nz) yes ha v (rbHere t)) (eq_refl v)))
+    (fun (b : N) (ih : RbGSB a rbPut b) (t : RbT) (v : N) =>
+      @eq_symm N (pick N (neq a (n0 b)) v (pick N (rbZ (n0 b)) (rbHere t) (rbGet b (rbLeft t)))) (pick N (rbZ (n0 b)) v (rbGet b (rbLeft t)))
+        (@eq_trans N (pick N (neq a (n0 b)) v (pick N (rbZ (n0 b)) (rbHere t) (rbGet b (rbLeft t)))) (pick N (rbZ (n0 b)) v (pick N (rbZ (n0 b)) (rbHere t) (rbGet b (rbLeft t))))
+          (pick N (rbZ (n0 b)) v (rbGet b (rbLeft t)))
+          (rb_bit_rw (neq a (n0 b)) (rbZ (n0 b)) (rb_neq_z a (n0 b) ha) v (pick N (rbZ (n0 b)) (rbHere t) (rbGet b (rbLeft t))))
+          (bit_cases (rbZ (n0 b)) (Eq N (pick N (rbZ (n0 b)) v (pick N (rbZ (n0 b)) (rbHere t) (rbGet b (rbLeft t)))) (pick N (rbZ (n0 b)) v (rbGet b (rbLeft t))))
+            (fun (y : Same (rbZ (n0 b)) yes) => @eq_symm Bit (rbZ (n0 b)) yes y (fun (z : Bit) => Eq N (pick N z v (pick N z (rbHere t) (rbGet b (rbLeft t)))) (pick N z v (rbGet b (rbLeft t)))) (eq_refl v))
+            (fun (y : Same (rbZ (n0 b)) no) => @eq_symm Bit (rbZ (n0 b)) no y (fun (z : Bit) => Eq N (pick N z v (pick N z (rbHere t) (rbGet b (rbLeft t)))) (pick N z v (rbGet b (rbLeft t)))) (eq_refl (rbGet b (rbLeft t)))))))
+    (fun (b : N) (ih : RbGSB a rbPut b) (t : RbT) (v : N) =>
+      @eq_symm N (pick N (neq a (n1 b)) v (rbGet b (rbRight t))) (rbGet b (rbRight t)) (rb_bit_rw (neq a (n1 b)) no (rb_neq_z1 a b ha) v (rbGet b (rbRight t))))
+
+def RbNoG (a2 : N) (L R : RbT) (h v : N) (t : RbT) (b : N) : Prop :=
+  Eq N (rbGet b (rbNode h (rbSet a2 L v) R)) (pick N (neq (n0 a2) b) v (rbGet b t))
+def RbSetG (a : N) (b : N) (t : RbT) (v : N) (z : Bit) (S : RbT) : Prop := Eq N (rbGet b (pick RbT z (rbPut t v) S)) (pick N (neq a b) v (rbGet b t))
+theorem rb_pick_rw (x y : Bit) (e : Eq Bit x y) (A B : N) (C : N) (h : Eq N (pick N y A B) C) : Eq N (pick N x A B) C :=
+  @eq_trans N (pick N x A B) (pick N y A B) C (rb_bit_rw x y e A B) h
+theorem rb_get_set : forall (a : N), RbGS a :=
+  nInd RbGS
+    (fun (b : N) (t : RbT) (v : N) => rb_put nz (eq_refl yes) b t v)
+    (fun (a2 : N) (ih : RbGS a2) (b : N) (t : RbT) (v : N) =>
+      bit_cases (rbZ (n0 a2)) (RbSetG (n0 a2) b t v (rbZ (n0 a2)) (rbNode (rbHere t) (rbSet a2 (rbLeft t) v) (rbRight t)))
+        (fun (y : Same (rbZ (n0 a2)) yes) => @eq_symm Bit (rbZ (n0 a2)) yes y (fun (z : Bit) => RbSetG (n0 a2) b t v z (rbNode (rbHere t) (rbSet a2 (rbLeft t) v) (rbRight t)))
+          (rb_put (n0 a2) y b t v))
+        (fun (y : Same (rbZ (n0 a2)) no) => @eq_symm Bit (rbZ (n0 a2)) no y (fun (z : Bit) => RbSetG (n0 a2) b t v z (rbNode (rbHere t) (rbSet a2 (rbLeft t) v) (rbRight t)))
+          (nInd (RbNoG a2 (rbLeft t) (rbRight t) (rbHere t) v t)
+            (@eq_symm N (pick N (neq (n0 a2) nz) v (rbHere t)) (rbHere t) (rb_bit_rw (neq (n0 a2) nz) no y v (rbHere t)))
+            (fun (b2 : N) (u : RbNoG a2 (rbLeft t) (rbRight t) (rbHere t) v t b2) =>
+              bit_cases (rbZ (n0 b2)) (RbNoG a2 (rbLeft t) (rbRight t) (rbHere t) v t (n0 b2))
+                (fun (z : Same (rbZ (n0 b2)) yes) =>
+                  @eq_symm Bit (rbZ (n0 b2)) yes z (fun (w : Bit) => Eq N (pick N w (rbHere t) (rbGet b2 (rbSet a2 (rbLeft t) v))) (pick N (neq (n0 a2) (n0 b2)) v (pick N w (rbHere t) (rbGet b2 (rbLeft t)))))
+                    (@eq_symm N (pick N (neq (n0 a2) (n0 b2)) v (rbHere t)) (rbHere t)
+                      (rb_bit_rw (neq (n0 a2) (n0 b2)) no (@eq_trans Bit (neq (n0 a2) (n0 b2)) (rbZ (n0 a2)) no (rb_neq_zr (n0 a2) (n0 b2) z) y) v (rbHere t))))
+                (fun (z : Same (rbZ (n0 b2)) no) =>
+                  @eq_symm Bit (rbZ (n0 b2)) no z (fun (w : Bit) => Eq N (pick N w (rbHere t) (rbGet b2 (rbSet a2 (rbLeft t) v))) (pick N (neq (n0 a2) (n0 b2)) v (pick N w (rbHere t) (rbGet b2 (rbLeft t)))))
+                    (@eq_trans N (rbGet b2 (rbSet a2 (rbLeft t) v)) (pick N (neq a2 b2) v (rbGet b2 (rbLeft t))) (pick N (neq (n0 a2) (n0 b2)) v (rbGet b2 (rbLeft t)))
+                      (ih b2 (rbLeft t) v)
+                      (@eq_symm N (pick N (neq (n0 a2) (n0 b2)) v (rbGet b2 (rbLeft t))) (pick N (neq a2 b2) v (rbGet b2 (rbLeft t))) (rb_bit_rw (neq (n0 a2) (n0 b2)) (neq a2 b2) (rb_neq0 a2 b2) v (rbGet b2 (rbLeft t)))))))
+            (fun (b2 : N) (u : RbNoG a2 (rbLeft t) (rbRight t) (rbHere t) v t b2) => eq_refl (rbGet b2 (rbRight t)))
+            b)))
+    (fun (a2 : N) (ih : RbGS a2) (b : N) =>
+      nInd (fun (b : N) => forall (t : RbT) (v : N), Eq N (rbGet b (rbSet (n1 a2) t v)) (pick N (neq (n1 a2) b) v (rbGet b t)))
+        (fun (t : RbT) (v : N) => eq_refl (rbHere t))
+        (fun (b2 : N) (u : forall (t : RbT) (v : N), Eq N (rbGet b2 (rbSet (n1 a2) t v)) (pick N (neq (n1 a2) b2) v (rbGet b2 t))) (t : RbT) (v : N) =>
+          eq_refl (pick N (rbZ (n0 b2)) (rbHere t) (rbGet b2 (rbLeft t))))
+        (fun (b2 : N) (u : forall (t : RbT) (v : N), Eq N (rbGet b2 (rbSet (n1 a2) t v)) (pick N (neq (n1 a2) b2) v (rbGet b2 t))) (t : RbT) (v : N) =>
+          @eq_trans N (rbGet b2 (rbSet a2 (rbRight t) v)) (pick N (neq a2 b2) v (rbGet b2 (rbRight t))) (pick N (neq (n1 a2) (n1 b2)) v (rbGet b2 (rbRight t)))
+            (ih b2 (rbRight t) v)
+            (@eq_symm N (pick N (neq (n1 a2) (n1 b2)) v (rbGet b2 (rbRight t))) (pick N (neq a2 b2) v (rbGet b2 (rbRight t))) (rb_bit_rw (neq (n1 a2) (n1 b2)) (neq a2 b2) (rb_neq1 a2 b2) v (rbGet b2 (rbRight t)))))
+        b)
+
+# Store correspondence: Native upd at val a is rbSet at a.
+theorem rb_store (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a v : N) : RbC (upd m (val a) (val v)) (rbSet a t v) :=
+  fun (k : N) =>
+    @eq_trans Nat (pick Nat (beq (val a) (val k)) (val v) (m (val k))) (pick Nat (neq a k) (val v) (val (rbGet k t))) (val (rbGet k (rbSet a t v)))
+      (@eq_subst Bit (neq a k) (beq (val a) (val k)) (fun (z : Bit) => Eq Nat (pick Nat z (val v) (m (val k))) (pick Nat (neq a k) (val v) (val (rbGet k t))))
+        (tb_neq_beq a k) (@eq_congr Nat Nat (m (val k)) (val (rbGet k t)) (fun (z : Nat) => pick Nat (neq a k) (val v) z) (h k)))
+      (@eq_symm Nat (val (rbGet k (rbSet a t v))) (pick Nat (neq a k) (val v) (val (rbGet k t)))
+        (@eq_trans Nat (val (rbGet k (rbSet a t v))) (val (pick N (neq a k) v (rbGet k t))) (pick Nat (neq a k) (val v) (val (rbGet k t)))
+          (@eq_congr N Nat (rbGet k (rbSet a t v)) (pick N (neq a k) v (rbGet k t)) val (rb_get_set a k t v))
+          (tb_pick_val v (rbGet k t) (neq a k))))
