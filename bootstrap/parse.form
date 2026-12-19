@@ -852,8 +852,10 @@ base = 10000000 + base + base
 if [base + 3] == 0 goto invalid
 tok = tok + 6
 key = 0
+tmp = 0
 instance_arg:
 [56000 + key] = 0
+[56004 + key] = 0
 if [base + 4 + key] == 0 goto instance_skip
 if [tok - 3] != 26 goto invalid
 [56000 + key] = tok
@@ -863,11 +865,29 @@ if [tok] > 24 goto instance_done
 tok = tok + 3
 goto instance_scan
 instance_done:
+# A single, unchanged parameter needs no substitution. Compare its
+# exact token, not a sample or a presumed universe equivalence.
+slot = [56000 + key]
+if tok != slot + 3 goto changed_level
+if [slot] != 21 goto changed_level
+if [slot + 1] == key goto level_done
+changed_level:
+[56004 + key] = 1
+tmp = 1
+level_done:
 tok = tok + 3
 instance_skip:
 key = key + 1
 if key < 4 goto instance_arg
 if [tok - 3] != 27 goto invalid
+if tmp != 0 goto specialize
+# The entire application is the same global. Keep it shared, including
+# its checked signature, and insert implicit arguments as usual.
+[out] = 2
+[out + 1] = val
+out = out + 2
+n = n + 1
+goto instance_return
 
 # Expand a closed global (T, v) to (fun (x : T) => x) v at the requested
 # levels, not just v. Each original declaration and each specialization
@@ -875,6 +895,7 @@ if [tok - 3] != 27 goto invalid
 # use the same substitution. Monomorphic globals stay ordinary references.
 # Only strictly earlier spans can be replayed. Two scratch words per
 # nesting level, bounded independently of the ordinary action limit.
+specialize:
 start = 60000
 pc = 0
 instance_enter:
@@ -929,6 +950,17 @@ slot = slot + slot
 slot = 10000000 + slot + slot
 if slot >= base goto invalid
 if [slot + 3] == 0 goto instance_put
+# usage_union includes every indirect use in both the type and body.
+# A changed parameter of the parent may be absent in this dependency.
+key = 0
+instance_dependency:
+if [56004 + key] == 0 goto unchanged_level
+if [slot + 4 + key] != 0 goto changed_global
+unchanged_level:
+key = key + 1
+if key < 4 goto instance_dependency
+goto instance_put
+changed_global:
 base = slot
 goto instance_enter
 instance_put:
