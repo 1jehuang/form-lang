@@ -292,6 +292,8 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KReadyProgressScan',
               'FormLang.Sys.KBitset',
               'FormLang.Sys.KServiceDeviceImage',
+              # Project the next count through a match on an opaque pair.
+              'FormLang.Sys.KResidentOffer',
               # Require every theorem, including the loop, frame and exact-cost
               # witnesses for these kernel leaves and both boot plan families.
               'FormLang.Sys.KScrub',
