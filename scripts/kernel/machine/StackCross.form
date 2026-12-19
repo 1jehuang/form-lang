@@ -1,0 +1,54 @@
+import StackSend
+import StackFetch
+import StackCalls
+import StackZone
+
+# State as seen immediately after pushing the link. A successful call
+# includes a new live chain, the checked write permission, and a decoded
+# physical step (with the exact return PC, target PC and saved word).
+def ZArrival (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (loc : XCount -> W) (ok : FPermit W) (q : ZNode) (u r : XCount) (a b n : XTape)
+    (o : XStep) (m : M) (bp : W) (t : XState W M) : Prop :=
+  let pc := kLit W M e a;
+  let ret := kLit W M e n;
+  let here := loc (xMore u);
+  forall (R : Prop), (forall (out : XState W M), ZPath W M e q u r -> ZAllow (xMore u) ->
+    fTop W M e ok m bp (loc u) ->
+    XFeeds o (zABI q) -> ZTuple W M (kStore W M e m here ret) bp here (kLit W M e (zPC q)) out ->
+    ZTransition W M port fetch e t pc b ret o out (kStore W M e m here ret) bp here
+      (kLit W M e (zPC q)) -> R) -> R
+
+theorem zCross (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (loc : XCount -> W) (ok : FPermit W) (down : ZDown W M e loc) (dest : ZDestination W M e)
+    (push : ZPushOk) (bank : ZBank W loc ok) (q : ZNode) (u r : XCount)
+    (path : ZPath W M e q u r) (fits : ZAllow (xMore u)) (a b n d : XTape)
+    (i o op : XStep) (row : DReady a b i o op fTop) (rel : ZRelative n d (zPC q)) (feeds : XFeeds o (zABI q))
+    (m : M) (bp ax di si dx cx r8 r9 : W) (cf zf : XBit) (t : XState W M) :
+    (let pc := kLit W M e a;
+    let ret := kLit W M e n;
+    let s := xState W M m bp (loc u) pc ax di si dx cx r8 r9 cf zf;
+    let st := kDown W M e (loc u);
+    XLive W M e i s t -> fetch m pc b ret e ->
+    ZTuple W M (kStore W M e m st ret) bp st (kAdd W M e ret (kLit W M e d)) (xRun W M ret e op s) ->
+    ZArrival W M port fetch e loc ok q u r a b n o m bp t) :=
+  let pc := kLit W M e a;
+  let ret := kLit W M e n;
+  let s := xState W M m bp (loc u) pc ax di si dx cx r8 r9 cf zf;
+  let st := kDown W M e (loc u);
+  let here := loc (xMore u);
+  let out := xRun W M ret e op s;
+  let fu := zPaid W M e q u r path (ZNum u)
+    (fun (x : ZNum u) (y : ZNum r) (f : ZNum (zFee q)) (c : ZFit u r (zFee q)) => x);
+  fun (live : XLive W M e i s t) (loaded : fetch m pc b ret e)
+    (h : ZTuple W M (kStore W M e m st ret) bp st (kAdd W M e ret (kLit W M e d)) out)
+    (R : Prop) (k : forall (v : XState W M), ZPath W M e q u r -> ZAllow (xMore u) ->
+      fTop W M e ok m bp (loc u) ->
+      XFeeds o (zABI q) -> ZTuple W M (kStore W M e m here ret) bp here (kLit W M e (zPC q)) v ->
+      ZTransition W M port fetch e t pc b ret o v (kStore W M e m here ret) bp here
+        (kLit W M e (zPC q)) -> R) =>
+    let tuple := zSend W M e loc down dest n d (zPC q) rel op u m bp pc ax di si dx cx r8 r9 cf zf h;
+    k out path fits (push W M e loc ok down bank u m bp fu fits) feeds tuple
+      (zFetch a b i o op fTop row W M port fetch e s t m pc ret
+        (kStore W M e m here ret) bp here (kLit W M e (zPC q))
+        (zLocated W M s m bp (loc u) pc (zHead W M m bp (loc u) pc ax di si dx cx r8 r9 cf zf))
+        live loaded (zShown W M (kStore W M e m here ret) bp here (kLit W M e (zPC q)) out tuple))

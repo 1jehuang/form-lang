@@ -36,6 +36,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/HeadComplete.form
 ./form --check scripts/kernel/machine/LimitFull.form
 ./form --check scripts/kernel/machine/DriveKernel.form
+./form --check scripts/kernel/machine/StackExecution.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -298,6 +299,50 @@ miss. [A quiet bus](../scripts/kernel/machine/DriveBus.form) can decline
 all such events. Completeness of the table with respect to the file is
 still a quotation obligation; Form checks each row, not one proof term
 containing thousands of rows.
+
+### Paying for nested calls
+
+The publisher requires a second proof for each supervisor prologue and
+CALL, including the two handwritten calls into generated code. The
+[quotation](../scripts/kernel/machine/QuoteStack.awk) proposes stack costs
+for all symbols. [A separate pass](../scripts/kernel/machine/StackPair.awk)
+pairs the proofs with the original rows, checking ownership, order,
+coverage and service minima. Each bundle uses the same price table. Form
+checks the actual prologue, the caller's interval, the next PC, the signed
+relative displacement to the named entry, the argument view and the cost
+inequality. The linker and the correspondence between symbol names and
+file ranges are still trusted inputs.
+
+[The bound](../scripts/kernel/machine/StackSafety.form) is **393 eight-byte
+words** below the stack pointer at either handoff. This includes saved
+return addresses and base pointers, argument homes and local allocations.
+The initial price is at most 225 words. A separate reserve pays at most
+four charges of 42 words. [Three call sites](../scripts/kernel/machine/StackRank.form)
+can use it: `spWalk` recursion requires a level of 4 through 1 and a
+one-smaller child level; `elfObject` recursion requires a zero flag and
+`eventReady` to `evScan` requires 8. The latter two consume the entire
+remaining reserve and require it to be fresh. Every other edge must pay
+for its child out of the caller's price after deducting the caller's
+frame. Induction on [nested visits](../scripts/kernel/machine/StackPath.form)
+requires neither an acyclic graph nor a supplied depth limit.
+
+[Activation](../scripts/kernel/machine/StackExecution.form) turns a
+checked arrival and a fetched target prologue into a two-block physical
+execution. It derives the register transfer, permissions for the pushes
+and argument stores, the new SP, BP and PC, and the actual saved link and
+caller BP in memory. [Retirement](../scripts/kernel/machine/StackExit.form)
+uses the saved words to execute the return and restore the caller.
+[Preservation](../scripts/kernel/machine/StackMemory.form) requires stores
+not to overlap the live records.
+
+These statements require the indicated runtime rank tests, a writable
+stack bank, correct word and address operations, load/store laws and live
+state and fetch premises. The prices for assembly services are reservations,
+not proofs of their internal consumption. The bound does not cover a
+preexisting trap frame. It does not show that every possible execution
+passes the tests or avoids all writes to active records. The rejection
+suite grows a frame in both the source and ELF, drops and underprices
+receipts, and changes physical register, permission and saved-word laws.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame

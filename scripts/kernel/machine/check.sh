@@ -157,41 +157,58 @@ while (( $# )); do
   od -An -v -tx1 -- "$file" >"$work/bytes"
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
+      -v rates="$work/Rates.form" -v budgets="$work/budgets" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
-      -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteImage.awk" >"$work/unit"
+      -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
+      -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
   cat "$work/unit" >>"$work/claims"
 done
 
-# Split below the host source limit. Each independent chunk must return
-# exactly one checked theorem for every requested row, in order.
-awk -v dir="$work" -v kernel="$kernel" '
-  !/^theorem Bound[0-9]+ : (DReady|EntryMatch|EntryAt) / || length($0)>110000 {exit 1}
+# Recompute coverage from the quoted operations, independently of the
+# stack solver. Group priced rows so only they need the closed rate table.
+priced=0
+set -- "$work/claims"
+: > "$work/nodes"
+if (( kernel )); then
+  priced=$(awk -v dir="$work" -f "$q/StackPair.awk" "$src/Architecture.form" \
+      "$work/Rates.form" "$work/budgets" "$work/claims")
+  set -- "$work/priced" "$work/plain"
+fi
+
+# Split below the host source and checker limits. Every price proof uses
+# the preceding checked row, never a second quotation or a free premise.
+awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" '
   {
-    if (!out || bytes + length($0) > 117000) {
+    n=split($0,a,"\t"); charge=(NR<=bound)
+    if (n!=1+charge || a[1]!~/^theorem Bound[0-9]+ : (DReady|EntryMatch|EntryAt) /) exit 1
+    $0=a[1]; $2="Bound" NR
+    if (charge) {
+      if (gsub(/ Bound0 /," " $2 " ",a[2])!=1) exit 1
+      $0=$0 "\ntheorem Weigh" NR " : " a[2]
+    }
+    if (length($0)>110000) exit 1
+    if (!out || charge!=prev || bytes + length($0) > (charge ? 92000 : 117000)) {
       if (out) close(out)
-      # Share the library once per small group. Modules stay below the
-      # 128 KiB file and 768 KiB aggregate limits (including imports),
-      # and all names must still appear in order in the log.
-      if (files%3==0) {
+      if (!group || charge!=prev || parts>=(charge ? 2 : 3)) {
         if (group) close(group)
-        group=sprintf("%s/Bundle%04d.form",dir,++groups)
+        group=sprintf("%s/Bundle%04d.form",dir,++groups); parts=0
       }
-      name=sprintf("Proof%04d",++files)
+      name=sprintf("Proof%04d",++files); parts++
       print "import " name > group
       out=dir "/" name ".form"
       print "import MachineRows" > out
-      if (kernel) print "import DescriptorBytes\nimport GatePC" > out
-      bytes=0
+      if (charge) print "import Rates\nimport StackTable" > out
+      else if (kernel) print "import DescriptorBytes\nimport GatePC" > out
+      bytes=0; prev=charge
     }
-    $2="Bound" NR
     print > out
     bytes+=length($0)+1
   }
   END {if (!NR) exit 1; print NR}
-' "$work/claims" >"$work/expected"
+' "$@" >"$work/expected"
 
 prove() {
   local part=$1
@@ -220,6 +237,10 @@ if (( kernel )); then
   # row batches. The other six proofs supplying HFinal are mandatory too.
   closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
       run{1..16} step{1..20} started verifiedStart &
+  pids+=("$!")
+  closure StackExecution zOpen zNoOver zUniform zPay zBegin zVisitPay zEntryOpen zFirst zExtend \
+      zPaid zRegion zInside zService zEntryOk zLocalOk zPushOk zCalls zEnters zRestore \
+      zFetch zHandover zDescend zSave zHold zBook zBookLive zActivate zMemory zRetire &
   pids+=("$!")
 fi
 for part in "$work"/Bundle*.form; do
@@ -261,13 +282,24 @@ if (( kernel )); then
   pids+=("$!")
   join
 fi
-awk -v n="$(cat "$work/expected")" '
+awk -v n="$(cat "$work/expected")" -v cost="$priced" '
+  FILENAME==ARGV[1] {need[++k]=$1; next}
+  FILENAME==ARGV[2] && $1=="checked" && $2~/^z[GN][0-9]+$/ {
+    if ($2!=need[++nodes] || $3!="by" || $4!="term") bad=1
+  }
   $1=="checked" && $2~/^Bound[0-9]+$/ {
     count++
-    if ($2!="Bound" count || $3!="by" || $4!="term") bad=1
+    if (due || $2!="Bound" count || $3!="by" || $4!="term") bad=1
+    due=(count<=cost)
+  }
+  $1=="checked" && $2~/^Weigh[0-9]+$/ {
+    if (!due || $2!="Weigh" count || $3!="by" || $4!="term") bad=1
+    fees++; due=0
   }
   END {
-    if (bad || !n || count!=n) { print "incomplete machine evidence" > "/dev/stderr"; exit 1 }
+    if (bad || !n || count!=n || nodes+0!=k+0 || fees+0!=cost || due) {
+      print "incomplete machine evidence" > "/dev/stderr"; exit 1
+    }
     print "Form: checked " count " linked machine propositions"
   }
-' "$work"/Bundle*.form.log
+' "$work/nodes" "$work"/Bundle*.form.log

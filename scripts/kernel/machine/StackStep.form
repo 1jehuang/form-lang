@@ -1,0 +1,44 @@
+import StackPath
+import StackPhysical
+import HeadDecode
+
+# Primitive word laws. The layout maps counts DOWN from the first
+# available word boundary; the numeric subtrahend and relocation are
+# supplied by the byte proofs, not by user-supplied per-call equations.
+def ZDown (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) : Prop :=
+  forall (u : XCount), ZEq W (kDown W M e (loc u)) (loc (xMore u))
+
+def ZUp (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) : Prop :=
+  forall (u : XCount), ZEq W (kUp W M e (loc (xMore u))) (loc u)
+
+def ZSubtract (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) : Prop :=
+  forall (u slots : XCount) (d : XTape), ZBytes d slots ->
+    ZEq W (kSub W M e (loc u) (kLit W M e d)) (loc (zPlus slots u))
+
+def ZPlusPC (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (i j k p q r s l v w : XByte),
+    OPlus (x4 i j k b00) (x4 p q r s) (x4 l v w b00) ->
+    ZEq W (kAdd W M e (kLit W M e (zLow i j k)) (kLit W M e (xS32 p q r s)))
+      (kLit W M e (zLow l v w))
+
+def ZDestination (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (a d b : XTape), ZRelative a d b ->
+    ZEq W (kAdd W M e (kLit W M e a) (kLit W M e d)) (kLit W M e b)
+
+# The two coordinates and the fetched tape in this conclusion are the
+# exact arguments of the machine step. The target state may include
+# arbitrary scratch registers. The head observation is unprojected.
+def ZTransition (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (s : XState W M) (pc : W) (b : XTape) (n : W) (o : XStep) (out : XState W M)
+    (mem : M) (fp st target : W) : Prop :=
+  forall (Q : Prop), (forall (t : XState W M),
+    KPhysical W M (kMachine W M port) fetch s t (xVisit W pc b n (xDone W)) ->
+    XLive W M e o out t -> ZHead W M mem fp st target t -> Q) -> Q
+
+def ZFetch : Prop :=
+  forall (a b : XTape) (i o p : XStep) (mask : FMask), DReady a b i o p mask ->
+  forall (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (s t : XState W M) (m : M) (pc n : W) (mem : M) (fp st target : W),
+    XLocated W M s m pc -> XLive W M e i s t -> fetch m pc b n e ->
+    ZHead W M mem fp st target (xRun W M n e p s) ->
+    ZTransition W M port fetch e t pc b n o (xRun W M n e p s) mem fp st target

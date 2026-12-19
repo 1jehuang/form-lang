@@ -1,0 +1,43 @@
+import StackDigits
+import FrameEntry
+
+# A slot is a *positive* number of words below the new BP. The actual
+# signed displacement must cancel its byte size, including the high bits.
+def ZBelow (d : XTape) (j : XCount) : Prop :=
+  forall (P : XTape -> Prop), (forall (x y i k l m : XByte),
+    ZEqual (zAmount x y) (zTimes j zEight) ->
+    OPlus (x4 x y b00 b00) (x4 i k l m) (x4 b00 b00 b00 b00) -> P (xS32 i k l m)) -> P d
+
+theorem zNeg (j : XCount) (x y i k l m : XByte)
+    (size : ZEqual (zAmount x y) (zTimes j zEight))
+    (sum : OPlus (x4 x y b00 b00) (x4 i k l m) (x4 b00 b00 b00 b00)) :
+    ZBelow (xS32 i k l m) j :=
+  fun (P : XTape -> Prop) (f : forall (a b c d e t : XByte),
+    ZEqual (zAmount a b) (zTimes j zEight) ->
+    OPlus (x4 a b b00 b00) (x4 c d e t) (x4 b00 b00 b00 b00) -> P (xS32 c d e t)) =>
+      f x y i k l m size sum
+
+def ZLocals (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (base : W) (slots : XCount) : Prop :=
+  forall (j : XCount) (d : XTape), ZLe zOne j -> ZLe j slots -> ZBelow d j ->
+    ok b08 (xAlu W M XTest e b01 base (xLit W M XTest e d))
+
+def ZCapacity (slots : XCount) (g : FMask) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m : M) (bp sp : W),
+    fTop W M e ok m bp sp ->
+    ZLocals W M e ok (xAlu W M XTest e b02 sp (xLit W M XTest e xEight)) slots ->
+    g W M e ok m bp sp
+
+theorem zNoArgs (slots : XCount) : ZCapacity slots fTop :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m : M) (bp sp : W)
+    (push : fTop W M e ok m bp sp)
+    (locals : ZLocals W M e ok (xAlu W M XTest e b02 sp (xLit W M XTest e xEight)) slots) => push
+
+theorem zHome (slots : XCount) (g : FMask) (i : XByte) (j : XCount)
+    (previous : ZCapacity slots g) (lo : ZLe zOne j) (hi : ZLe j slots)
+    (displacement : ZBelow (xS8 i) j) : ZCapacity slots (fWithHome g i) :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m : M) (bp sp : W)
+    (push : fTop W M e ok m bp sp)
+    (locals : ZLocals W M e ok (xAlu W M XTest e b02 sp (xLit W M XTest e xEight)) slots) =>
+    let q := xAlu W M XTest e b02 sp (xLit W M XTest e xEight);
+    fun (R : Prop) (k : g W M e ok m bp sp -> fSlot (xS8 i) W M e ok m q sp -> R) =>
+      k (previous W M e ok m bp sp push locals) (locals j (xS8 i) lo hi displacement)

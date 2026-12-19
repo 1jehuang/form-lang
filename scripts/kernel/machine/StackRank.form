@@ -1,0 +1,40 @@
+import GateState
+import StackBounds
+
+# A ticket is carried by the active record (and is recovered on return),
+# not a global countdown and not the size of the remaining computation.
+def ZCheck : Type2 := forall (W M : Type1), XEnv W M XTest -> M -> W -> XCount -> XCount -> Prop
+
+def ZSpend (test : ZCheck) (extra : XCount) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (m : M) (bp : W) (r t : XCount),
+    ZNum r -> test W M e m bp r t -> forall (Q : Prop),
+    (ZNum t -> ZLe (zPlus t extra) r -> Q) -> Q
+
+def zKeep : ZCheck := fun (W M : Type1) (e : XEnv W M XTest) (m : M) (bp : W) (r t : XCount) =>
+  forall (P : XCount -> Prop), P r -> P t
+
+# The third argument or local is at BP-24. spWalk also stores nextLevel
+# at BP-104. The tests read the actual words before the CALL store.
+def ZWord (W M : Type1) (e : XEnv W M XTest) (m : M) (bp : W) (d v : XByte) : Prop :=
+  let a := kAdd W M e bp (kLit W M e (xS8 d));
+  forall (P : W -> Prop), P (kLoad W M e m a) -> P (kLit W M e (xS8 v))
+
+def zOnce (value : XByte) : ZCheck :=
+  fun (W M : Type1) (e : XEnv W M XTest) (m : M) (bp : W) (r t : XCount) =>
+    forall (P : XCount -> XCount -> Prop),
+      (ZWord W M e m bp be8 value -> P zCredit xNone) -> P r t
+
+def zElf : ZCheck := zOnce b00
+def zEvent : ZCheck := zOnce b08
+
+def zWalk : ZCheck := fun (W M : Type1) (e : XEnv W M XTest) (m : M) (bp : W) (r t : XCount) =>
+  let word := ZWord W M e m bp;
+  forall (P : XCount -> XCount -> Prop),
+    (word be8 b04 -> word b98 b03 -> P zCredit zThrice) ->
+    (word be8 b03 -> word b98 b02 -> P zThrice zTwice) ->
+    (word be8 b02 -> word b98 b01 -> P zTwice zCharge) ->
+    (word be8 b01 -> word b98 b00 -> P zCharge xNone) -> P r t
+
+def ZClass (test : ZCheck) (extra : XCount) : Prop :=
+  forall (P : ZCheck -> XCount -> Prop), P zKeep xNone -> P zWalk zCharge ->
+    P zElf zCharge -> P zEvent zCharge -> P test extra
