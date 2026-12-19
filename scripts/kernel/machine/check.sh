@@ -241,7 +241,7 @@ fi
 # Reuse the very same indexed leaf for pricing and dispatch. Split below
 # host limits and generate a typed consumer for the fragments of each ELF.
 awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" -f "$q/Gather.awk" "$@" >"$work/expected"
-awk -v kernel="$kernel" -f "$q/GatherFiles.awk" "$work/sheets" >"$work/Delivered.form"
+awk -v kernel="$kernel" -v selected="$work/selected" -f "$q/GatherFiles.awk" "$work/sheets" >"$work/Delivered.form"
 
 prove() {
   local part=$1
@@ -298,7 +298,7 @@ if (( kernel )); then
   # Fail early on a changed entrypoint or message, alongside the first
   # row batches. The other six proofs supplying HFinal are mandatory too.
   closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
-      run{1..16} step{1..20} started verifiedStart &
+      run{1..16} step{1..20} started verifiedStart iChart walkedEntry &
   pids+=("$!")
   closure Returned exit{Resume,Enter,Tests,Start,Handler,Clear,Pop,Slow,Fatal,Halt} \
       yAppend yDistance returnBytes yVerified installedReturns &&
@@ -320,18 +320,18 @@ if (( kernel )); then
       nExpose nBounds installedNative finiteNative nMount nInspect nInFile nExactLayout \
       nProcess nLaunch nStarted installedBoard nRecord installedHardware
 fi
+# Require the two directions of the table correspondence and the loading
+# proof even for an image with a single fragment. The kernel consumer
+# further uses the board from Mounted, dRun and nFull at their exact types.
+release=()
+if (( kernel )); then release=(gExec gLaunch gBuild gAutomatic gReleased iTip iLeft iRight iActual iFile entryOpened); fi
+closure Delivered gForward gBackward gComplete gJoin gPin gReadTape gReadScript gConsistent gPhoto gProgram "${release[@]}"
 for part in "$work"/Bundle*.form; do
   prove "$part" &
   pids+=("$!")
   if (( ${#pids[@]} == 4 )); then join; fi
 done
 join
-# Require the two directions of the table correspondence and the loading
-# proof even for an image with a single fragment. The kernel consumer
-# further uses the board from Mounted, dRun and nFull at their exact types.
-release=()
-if (( kernel )); then release=(gExec gLaunch gBuild gAutomatic gReleased); fi
-closure Delivered gForward gBackward gComplete gJoin gPin gReadTape gReadScript gConsistent gPhoto gProgram "${release[@]}"
 if (( kernel )); then
   # Expensive, independent static theorems share the same concurrency
   # ceiling as the row bundles. All jobs are joined before acceptance.
@@ -355,6 +355,8 @@ if (( kernel )); then
       aQuestions aAnswer aMore aSummary aOpening aContinuing &&
     # Apply the laws to the physical run and recover the earlier positive
     # result under its device condition in the same checked context.
+    bound_law InPaths IPaths iPaths iFlight iEnter iExtend iApply iAdmit iStart iBanner iShow iPuts \
+      iSent iAddressed iStatus iStackOpen &&
     bound_law AskRestore ARestore aRestore aRecover &&
     bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
     bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
@@ -373,6 +375,7 @@ if (( kernel )); then
     closure DriveKernel dChecked dLimit dFiniteBlock dFiniteRow dFeeds dSearch dStep dPrefix \
       dQuiet dFetch dHit dResolve dRun dContinue dKernel &&
     closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
+    bound_law InPositive '(IPaths -> IReplace bmExecute iExecute)' iPositive iPrepare iExecute &&
     closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
     closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&
     bound_law VisitResults QResults qResults qOutSys qOutError qOutSimple &&
@@ -391,6 +394,8 @@ if (( kernel )); then
     closure UserSystem uDecide uExpose uGrant uDest uCommitted uExact uImage uServe uInterval \
         uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem &&
     closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun &&
+    # Connect the multi-step witness to the very same installed byte machine.
+    bound_law InConnect IConnect iConnect iImprove bmWorld mwSeparate &&
     bound_law AutoFull '(DScans -> NTraversal)' nFull dTraversal nLeaf nJoin nChecked nSearch \
         nRequest nExternal nValid nPlans nProject nNextProof nLocate nNo nYes nAdmit nChoose nKernel &&
     bound_law VisitControl QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
@@ -405,6 +410,7 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Registers Validation Restore &&
+    bound_law InFinal '(forall (pc code ret start : XTape), MWLinked pc code ret start -> ILaunch bmExecute pc code ret start)' iFinal &&
     bound_law ByteService '(BMTranslate -> BMClosed bmExecute)' bmRuntime bmExecute MWDelivered EKernel &&
     closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&
     closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \

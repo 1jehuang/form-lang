@@ -5,6 +5,21 @@ function bad(reason) {
     print "machine input: gather " reason > "/dev/stderr"
     failed=1; exit 1
 }
+# The head quotation independently fixes these sixteen rows, including
+# code bytes, views and masks. Find them by their entire type, not by PC
+# or by a fixed offset in the order selected by the pricing pass.
+BEGIN {
+    if (kernel) {
+        head=dir "/Brought.form"
+        while ((getline line < head)>0) if (line~/^theorem run[0-9]+ : DReady /) {
+            split(line,f," "); id=substr(f[2],4)+0
+            sub(/^theorem run[0-9]+ : DReady /,"",line); sub(/ := .*/,"",line)
+            if (id<1 || id>16 || (line in watch)) bad("entry row")
+            watch[line]=id
+        }
+        close(head)
+    }
+}
 function midpoint(lo,hi,    n) {
     n=hi-lo+1
     return n<=8 ? int((lo+hi)/2) : lo+8*int((n+7)/16)-1
@@ -16,7 +31,7 @@ function gather(lo,hi,    mid,l,r,j,i,u,v) {
         name[j]="script" links; checked[j]="joined" links
         print "def " name[j] " : GScript := " ordered(lo,hi) > group
         print "theorem " checked[j] " : GValid " name[j] " := gOctet" u v > group
-        return j
+        branch[lo,hi]=name[j]; return j
     }
     if (lo==hi) return lo
     mid=midpoint(lo,hi)
@@ -24,16 +39,27 @@ function gather(lo,hi,    mid,l,r,j,i,u,v) {
     name[j]="script" links; checked[j]="joined" links
     print "def " name[j] " : GScript := gTree " name[l] " " name[r] > group
     print "theorem " checked[j] " : GValid " name[j] " := gJoin " name[l] " " name[r] " " checked[l] " " checked[r] > group
-    return j
+    branch[lo,hi]=name[j]; return j
 }
 function ordered(lo,hi,    mid) {
     if (lo==hi) return "row" serial[lo]
     mid=midpoint(lo,hi)
     return "(gTree " ordered(lo,mid) " " ordered(mid+1,hi) ")"
 }
-function flush(    start,end,t) {
+# The indices in an IFocus proof are concrete ordered scripts. Share
+# subtrees already named by gather, especially in the large bundles.
+function subtree(lo,hi) { return ((lo,hi) in branch) ? branch[lo,hi] : ordered(lo,hi) }
+function focus(lo,hi,pos,    mid,side,child) {
+    if (lo==hi) return "(iTip row" serial[lo] ")"
+    mid=midpoint(lo,hi)
+    side=pos<=mid ? "iLeft" : "iRight"
+    child=pos<=mid ? focus(lo,mid,pos) : focus(mid+1,hi,pos)
+    return "(" side " " subtree(lo,mid) " " subtree(mid+1,hi) " row" serial[pos] " " child ")"
+}
+function flush(    start,end,t,i,k,id,label,key) {
     if (!group) return
     print "import GatherEight" > group
+    if (spots) print "import InLabels\nimport InFocus\nimport Positioned" > group
     start=first
     while (start<=rows) {
         end=start
@@ -41,6 +67,16 @@ function flush(    start,end,t) {
         t=gather(start,end)
         print "theorem Gather" serial[start] " : GValid " ordered(start,end) " := " checked[t] > group
         print file[start],serial[start],serial[end],end-start+1 > (dir "/sheets")
+        if (spots) {
+            key=serial[start]
+            print "def panel" key " : GScript := " ordered(start,end) > group
+            for (k=1;k<=spots;k++) {
+                i=spot[k]; id=target[i]; label=id==8 ? "(ig8 elfBootTarget)" : "ig" id
+                print "theorem Focus" id " : IFocus panel" key " " label " := " focus(start,end,i) > group
+                print id,key > (dir "/selected")
+            }
+            spots=0
+        }
         start=end+1
     }
     close(group)
@@ -82,9 +118,19 @@ function flush(    start,end,t) {
     }
     if (row) {
         rows++; serial[rows]=NR; file[rows]=kernel?1:image
+        if (kernel && (b[1] in watch)) {
+            id=watch[b[1]]
+            if (found[id]++) bad("ambiguous entry row")
+            target[rows]=id; spot[++spots]=rows
+        }
         name[rows]="row" NR; checked[rows]="Bound" NR
     }
     print > out
     bytes+=length($0)+1
 }
-END {if (failed || !rows) exit 1; flush(); print NR}
+END {
+    if (failed || !rows) exit 1
+    flush()
+    if (kernel) for (id=1;id<=16;id++) if (!found[id]) bad("omitted entry row")
+    print NR
+}

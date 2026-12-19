@@ -149,6 +149,18 @@ class LinkedBytes(unittest.TestCase):
              'use mid h z last t h boot', 'aRestore'),
         ])
 
+    def test_concrete_ingress(self):
+        self.check_mutations([
+            ('InStart', 'InStart', 'both top home', 'both top top', 'iStart'),
+            ('InBanner', 'InBanner', 'next m bp sp z', 'next m sp bp z', 'iBanner'),
+            ('InPuts', 'InPuts', 'sp z arg z', 'sp z z z', 'iPuts'),
+            ('InShow', 'InShow', 'hSecond W M e bp', 'hFirst W M e bp', 'iShow'),
+            ('InShow', 'InShow', 'm p (addr hpLine)', 'm p (addr hpShow)', 'iShow'),
+            ('InStatus', 'InStatus', '(hPtr W M e) welcome', '(hMsg W M e) welcome', 'iStatus'),
+            ('InSent', 'InSent', 'next e (iText W M e m)', 'next e m', 'iSent'),
+            ('InFocus', 'InFocus', '=> focus r y', '=> focus r x', 'iRight'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
@@ -162,6 +174,32 @@ class LinkedBytes(unittest.TestCase):
             ('GatherSites', 'GatherSites', '=> h r u', '=> h r l', 'gReadScript'),
             ('GatherAgree', 'GatherAgree', 'load p b r', 'load p a l', 'gConsistent'),
         ])
+
+    def test_entry_cuts(self):
+        # Keep all six-field row proofs. Omitting a projection, changing its
+        # full tuple, or omitting its file consumer must each fail closed.
+        script = self.staged_checker()
+        builder = script.parent / 'Gather.awk'
+        saved = builder.read_text()
+        old = 'if (kernel && (b[1] in watch))'
+        self.assertEqual(saved.count(old), 1)
+        builder.write_text(saved.replace(old, 'if (kernel && (b[1] in watch) && watch[b[1]]!=8)'))
+        self.check(KERNEL, kernel=True, script=script, error='machine input: gather omitted entry row')
+
+        old = 'label=id==8 ? "(ig8 elfBootTarget)"'
+        self.assertEqual(saved.count(old), 1)
+        builder.write_text(saved.replace(old, 'label=id==8 ? "(ig8 hpPuts)"'))
+        log = self.check(KERNEL, kernel=True, script=script, error=PROOF)
+        self.assertIn('declaration Focus8 failed type checking', log)
+        builder.write_text(saved)
+
+        consumer = script.parent / 'GatherFiles.awk'
+        text = consumer.read_text()
+        old = 'if (kernel) opening(result)'
+        self.assertEqual(text.count(old), 1)
+        consumer.write_text(text.replace(old, ''))
+        self.check(KERNEL, kernel=True, script=script,
+                   error='incomplete machine evidence: Delivered.entryOpened')
 
     def test_generated_cuts(self):
         # Genuine linked bytes and all row/Bound judgments survive. Remove

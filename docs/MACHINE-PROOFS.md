@@ -37,6 +37,10 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/LimitFull.form
 ./form --check scripts/kernel/machine/DriveKernel.form
 ./form --check scripts/kernel/machine/AskRestore.form
+./form --check scripts/kernel/machine/InPaths.form
+./form --check scripts/kernel/machine/InPositive.form
+./form --check scripts/kernel/machine/InConnect.form
+./form --check scripts/kernel/machine/InFinal.form
 ./form --check scripts/kernel/machine/StackExecution.form
 ./form --check scripts/kernel/machine/PageProfile.form
 ./form --check scripts/kernel/machine/UserSystem.form
@@ -541,6 +545,46 @@ and CPU histories. For every finite budget:
   earlier positive execution and extension result. The publisher checks
   this implication too. Neither case supplies input, grants a permission
   or rules out a stopped CPU.
+
+### A constructed generated execution
+
+The universal path theorem includes the empty path. To rule out an empty
+handoff as the only witness, [InPaths](../scripts/kernel/machine/InPaths.form)
+also **constructs** the first four generated visits in the same dispatcher.
+Starting with the actual argument and stack left by the reset CALL, they
+enter the frame of `kernelStart`, form the welcome address, call `kPuts`
+with its real return PC and enter its frame. The path includes the six
+stack stores. Form proves the pointer can be read back from its home,
+and the resulting state is ready for the scan. No future trace, budget
+for these four visits or decision about raw devices is supplied.
+
+* [Gather](../scripts/kernel/machine/Gather.awk) matches all 16 generated
+  startup tuples, not just their PCs, in the ordinary instruction inventory.
+  Form proves each selection in its own fragment. The generated `entryOpened`
+  theorem lifts all 16 to the **same ordered file tree** used by the release.
+  [GatherSeal](../scripts/kernel/machine/GatherSeal.awk) independently
+  reconciles the fragment indices, parameters, projections and checker log.
+  The four fall-through distances come from the same ELF walks as the
+  longer boot test, including the one from the CALL to its return site.
+* [InConnect](../scripts/kernel/machine/InConnect.form) transports the
+  installed byte-machine theorem to the stronger postcondition. The build
+  requires the exact provider types of `iPositive` and `iFinal`, not just
+  their names. Separating these cuts avoids expanding the entire boot and
+  dispatch library once for every projected row. The file and path checks
+  still take several seconds: they check the ordered subtrees, extensions
+  and decoder rules, not a sample of instruction addresses.
+* [InKernel](../scripts/kernel/machine/InKernel.form) and
+  [InLater](../scripts/kernel/machine/InLater.form) give both source and
+  fetched histories. Any further finite scan starts at that precise state,
+  appends to the four visits and retains the physical prefix from reset.
+  The later scan uses the device question interface described above.
+
+In addition to the byte-machine contract this construction needs the
+signed address rules, RIP at the end of the banner LEA, distinct byte
+positions within an eight-byte word and startup stack words outside the
+protected code window. It stops **before** reading a character. The longer
+banner and zero-argument halt proof above uses its own memory and I/O
+conditions. Neither result asserts that every later access succeeds.
 
 ### Paying for nested calls
 

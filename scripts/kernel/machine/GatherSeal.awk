@@ -7,6 +7,7 @@ function bad(what) {
     print "incomplete machine evidence: " what > "/dev/stderr"
     failed=1; exit 1
 }
+function tag(i) { return i==8 ? "(ig8 elfBootTarget)" : "ig" i }
 function fields(expr,v) {
     sub(/ := .*/,"",expr)
     gsub(/[()]/," ",expr)
@@ -48,11 +49,21 @@ FILENAME~/\/Proof[0-9]+\.form$/ {
     next
 }
 FILENAME~/\/Bundle[0-9]+\.form$/ {
+    if ($1=="def" && $2~/^panel[0-9]+$/) {
+        if (!kernel || $0!="def panel" first " : GScript := " quoted || panels[first]++) bad("panel index")
+    }
+    if ($1=="theorem" && $2~/^Focus[0-9]+$/) {
+        id=substr($2,6)+0
+        if (!kernel || !panels[first] || id<1 || id>16 || (id in focus) ||
+            index($0,"theorem Focus" id " : IFocus panel" first " " tag(id) " := ")!=1) bad("panel selection")
+        focus[id]=first
+    }
     if ($1!="theorem" || $2!~/^Gather[0-9]+$/) next
     first=leaf[used+1]; file=owner[first]
     if (!file || $2!="Gather" first || $3!=":" || $4!="GValid") bad("bundle index")
     part[++parts]=first
     sub(/^theorem Gather[0-9]+ : GValid /,"")
+    quoted=$0; sub(/ := .*/,"",quoted)
     len=fields($0,v)
     if (!len) bad("empty bundle")
     for (j=1;j<=len;j++) {
@@ -62,8 +73,29 @@ FILENAME~/\/Bundle[0-9]+\.form$/ {
     next
 }
 FILENAME~/\/Delivered\.form$/ {
-    if ($1=="theorem") {
+    # No additional assumptions, no missing projections, and the same
+    # GValid arguments, tree shape and CALL target as the file release.
+    if ($1=="theorem" && $2=="entryOpened") {
+        if (!kernel || openFile || delivery!=1 || opening++ || $0!="theorem entryOpened " params) bad("entry binder")
+    } else if (opening) {
+        if (copied<parts) {
+            i=part[++copied]
+            if ($0!="    (Gather" i " : GValid part" i ")") bad("entry input")
+        } else if (lenses<16) {
+            j=++lenses
+            if (!focus[j] || $0!="    (Focus" j " : IFocus part" focus[j] " " tag(j) ")") bad("entry focus")
+        } else if (!typed) {
+            if (index($0,"    : IFile " fileTree " elfBootTarget := ")!=1) bad("entry result")
+            typed=1
+        } else if ($1=="theorem") bad("extra theorem")
+    } else if ($1=="theorem") {
         if (openFile || $2!="Delivered" (++delivery)) bad("file order")
+        if (kernel) {
+            params="("
+            for (j=1;j<=parts;j++) params=params "part" part[j] " "
+            params=params ": GScript)"
+            if ($0!="theorem Delivered1 " params) bad("file parameters")
+        }
         openFile=1; start=inputs
     } else if ($1~/^\(Gather/) {
         i=part[++inputs]
@@ -71,6 +103,7 @@ FILENAME~/\/Delivered\.form$/ {
     } else if ($1==":") {
         if (!openFile || $2!=(kernel ? "GReleased" : "GProgram")) bad("file proof")
         sub(/^    : [A-Za-z]+ /,"")
+        fileTree=$0; sub(/ := .*/,"",fileTree)
         len=fields($0,v)
         if (!len || len!=inputs-start) bad("file length")
         for (j=1;j<=len;j++) if (v[j]!="part" part[start+j]) bad("file part")
@@ -92,10 +125,16 @@ $1=="checked" {
         fees++; due=0
     }
     if ($2~/^Gather[0-9]+$/ && $2!="Gather" part[++linked]) bad("unchecked bundle")
+    if ($2~/^Focus[0-9]+$/ && checked[substr($2,6)+0]++) bad("duplicate projection")
+    if ($2=="entryOpened") opened++
     if ($2~/^Delivered[0-9]+$/ && $2!="Delivered" (++done)) bad("unchecked image")
 }
 END {
     if (failed) exit 1
+    if (kernel) {
+        if (!typed || opened!=1) bad("unchecked entry")
+        for (j=1;j<=16;j++) if (!checked[j]) bad("unchecked projection")
+    }
     if (files!=images || image!=files || within || !total || total!=n || total!=seen || total!=count ||
         paid+0!=cost || paid+plain!=total || nodes+0!=k+0 || fees+0!=cost || due || pending || openFile ||
         !leaves || named!=leaves || leaves!=used || inputs!=parts || linked!=parts || done!=files || delivery!=files)

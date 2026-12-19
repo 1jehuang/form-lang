@@ -12,6 +12,33 @@ function proof(a,b,    m) {
     m=int((a+b)/2)
     return "(gJoin " tree(a,m) " " tree(m+1,b) " " proof(a,m) " " proof(m+1,b) ")"
 }
+# Lift each in-bundle membership to the very script passed to gReleased.
+function tag(i) { return i==8 ? "(ig8 elfBootTarget)" : "ig" i }
+function lens(a,b,i,    m,l,r,child) {
+    if (a==b) {
+        if (key[a]!=panel[i]) fail()
+        return "Focus" i
+    }
+    m=int((a+b)/2)
+    l=panel[i]<=key[m]
+    child=l ? lens(a,m,i) : lens(m+1,b,i)
+    return "(" (l ? "iLeft" : "iRight") " " tree(a,m) " " tree(m+1,b) " " tag(i) " " child ")"
+}
+function opening(result,    line,n,f,i,args,joins) {
+    while ((getline line < selected)>0) {
+        if (split(line,f," ")!=2 || f[1]<1 || f[1]>16 || (f[1] in panel)) fail()
+        panel[f[1]]=f[2]; n++
+    }
+    close(selected)
+    if (n!=16 || file!=1) fail()
+    for (i=1;i<=count;i++) { args=args " part" key[i]; joins=joins " Gather" key[i] }
+    print "theorem entryOpened (" substr(args,2) " : GScript)"
+    for (i=1;i<=count;i++) print "    (Gather" key[i] " : GValid part" key[i] ")"
+    for (i=1;i<=16;i++) print "    (Focus" i " : IFocus part" panel[i] " " tag(i) ")"
+    print "    : IFile " result " elfBootTarget := iFile " result " elfBootTarget"
+    print "      (Delivered1" args joins ")"
+    for (i=1;i<=16;i++) print "      " lens(1,count,i)
+}
 function release(    i,result,input) {
     if (!count) fail()
     printf "theorem Delivered%d (",file
@@ -22,10 +49,11 @@ function release(    i,result,input) {
     input="gProgram " result " " proof(1,count)
     if (kernel) print "    : GReleased " result " := gReleased " result " (" input ")"
     else print "    : GProgram " result " := " input
+    if (kernel) opening(result)
     count=0
 }
 BEGIN {
-    if (kernel) print "import GatherKernel"
+    if (kernel) print "import GatherKernel\nimport InLink\nimport Positioned"
     print "import GatherJoin"
     print "import GatherFile"
 }

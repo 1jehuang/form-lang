@@ -47,7 +47,7 @@ function headProof(    i,a,b,c,d,actual,allRows,cold) {
     c=sym["fk_1_kHalt"]; d=sym["bootStop"]
     actual=headPC(sym["fk_1_kernelStart"]) " " headPC(sym["fk_1_kPuts"]) " " site(a,b-a) " " site(c,d-c)
     actual=actual " " headString("banner") " " headString("setupError")
-    print "import MachineRows\nimport HeadComplete" > head
+    print "import MachineRows\nimport HeadComplete\nimport InChart\nimport Positioned" > head
     for (i=1;i<=16;i++) {
         if (!(i in headRow)) reject("missing entry receipt")
         print "theorem run" i " : " headRow[i] > head
@@ -60,5 +60,6 @@ function headProof(    i,a,b,c,d,actual,allRows,cold) {
     print "theorem started : HLocked " actual " := hLock (hClaims" allRows ") (hRanges" allWalks ")" > head
     cold=site(1049094,5) " " headPC(1049099) " " headPC(sym["fk_1_kernelStart"])
     print "theorem verifiedStart : HFinal " cold " := hVerified " cold " (hSeal " actual " started)" > head
+    print "theorem walkedEntry : IChart elfBootTarget := iChart elfBootTarget step8 step9 step10 step1" > head
     if (close(head)) reject("entry certificate output")
 }

@@ -1,0 +1,43 @@
+import InPlans
+import HeadArea
+import HeadTargets
+
+# Fetching a different instruction can change the IP-relative base, not
+# word arithmetic or RAM. The physical byte machine has exactly this form.
+def iFetch (W M : Type1) (e : XEnv W M XTest) (rip : M -> W -> XTape -> W)
+    (m : M) (pc : W) (b : XTape) : XEnv W M XTest := hWithRip W M e (rip m pc b)
+
+def IRip (W M : Type1) (e : XEnv W M XTest) (rip : M -> W -> XTape -> W) : Prop :=
+  forall (m : M), HEq W (rip m (kLit W M e hpBanner) hbBanner) (kLit W M e hpBannerRip)
+
+def IFill (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (m : M) (p v : W), HEq W (kLoad W M e (kStore W M e m p v) p) v
+
+def IStack (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (win : W -> Prop) : Prop :=
+  forall (p : W) (i : XByte), HRoom W M e p i -> forall (q : W), win q -> FOutside W inc b08 p q
+
+# RAM at the boundaries. In particular kPuts gets the address in the
+# second home, not the Multiboot argument saved in the first home.
+def iMain (W M : Type1) (e : XEnv W M XTest) (m : M) (bp arg : W) : M :=
+  hEnter W M e m (hBase W M e) bp arg
+
+def iText (W M : Type1) (e : XEnv W M XTest) (m : M) : M :=
+  kStore W M e m (hMsg W M e) (kLit W M e hpWelcome)
+
+def iPush (W M : Type1) (e : XEnv W M XTest) (m : M) : M :=
+  kStore W M e (iText W M e m) (hResume W M e) (kLit W M e hpLine)
+
+def iLoop (W M : Type1) (e : XEnv W M XTest) (m : M) : M :=
+  hEnter W M e (iPush W M e m) (hFrame W M e) (hBase W M e) (kLit W M e hpWelcome)
+
+def iPc (W M : Type1) (e : XEnv W M XTest) (rip : M -> W -> XTape -> W) (m : M) : XEnv W M XTest :=
+  iFetch W M e rip (iPush W M e m) (kLit W M e hpPuts) hbPuts
+
+def iScan (W M : Type1) (e : XEnv W M XTest) (m : M) : XState W M :=
+  iClear W M e (iLoop W M e m) (hFrame W M e) (hLoopSP W M e) (kLit W M e hpScan)
+
+def iTrace (W : Type1) (addr : XTape -> W) (start : XTape) : XVisits W :=
+  xVisit W (addr start) hbStart (addr hpBanner)
+    (xVisit W (addr hpBanner) hbBanner (addr hpShow)
+      (xVisit W (addr hpShow) hbShow (addr hpLine)
+        (xVisit W (addr hpPuts) hbPuts (addr hpScan) (xDone W))))
