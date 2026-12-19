@@ -686,3 +686,86 @@ theorem addr_injective (base g f : Nat) (e : Eq Nat (frameAddr base g) (frameAdd
     (@eq_subst Nat (add (mul (natDiv f n64) n64) (natMod f n64)) f (fun (z : Nat) => Eq Nat (mul g n4096) (mul z n4096)) (dm f)
       (@eq_subst Nat (add (mul (natDiv g n64) n64) (natMod g n64)) g (fun (z : Nat) => Eq Nat (mul z n4096) (mul (add (mul (natDiv f n64) n64) (natMod f n64)) n4096)) (dm g)
         (add_cancel_l2 (mul (add (mul (natDiv g n64) n64) (natMod g n64)) n4096) (mul (add (mul (natDiv f n64) n64) (natMod f n64)) n4096) base e)))
+
+# ---------------------------------------------------------------------------
+# FIFO publication: state, views and buffer lemmas.
+def PS : Type := %type
+def mkP : Heap -> (Nat -> Buf) -> (Nat -> Bit) -> Held -> PS := %ctor
+def psRec : forall (C : PS -> Type), (forall (m : Heap) (b : Nat -> Buf) (n : Nat -> Bit) (h : Held), C (mkP m b n h)) -> forall (s : PS), C s := %rec
+def pm : PS -> Heap := psRec (fun (s : PS) => Heap) (fun (m : Heap) (b : Nat -> Buf) (n : Nat -> Bit) (h : Held) => m)
+def pbuf : PS -> Nat -> Buf := psRec (fun (s : PS) => Nat -> Buf) (fun (m : Heap) (b : Nat -> Buf) (n : Nat -> Bit) (h : Held) => b)
+def pins : PS -> Nat -> Bit := psRec (fun (s : PS) => Nat -> Bit) (fun (m : Heap) (b : Nat -> Buf) (n : Nat -> Bit) (h : Held) => n)
+def pheld : PS -> Held := psRec (fun (s : PS) => Held) (fun (m : Heap) (b : Nat -> Buf) (n : Nat -> Bit) (h : Held) => h)
+def view : PS -> Nat -> Heap := fun (s : PS) (c : Nat) => readB (pbuf s c) (pm s)
+def writeP : PS -> Nat -> Nat -> Nat -> PS := fun (s : PS) (c a v : Nat) => mkP (pm s) (aput Buf (pbuf s) c (bsnoc (pbuf s c) a v)) (pins s) (pheld s)
+def withH : PS -> Held -> PS := fun (s : PS) (h : Held) => mkP (pm s) (pbuf s) (pins s) h
+def withI : PS -> (Nat -> Bit) -> PS := fun (s : PS) (n : Nat -> Bit) => mkP (pm s) (pbuf s) n (pheld s)
+def noHeld : Held := fun (j g : Nat) => Falsity
+def pstart : PS := mkP zf nilB out noHeld
+
+theorem load_exec_p (s : PS) (c addr : Nat) :
+    Eq Res (exec1 (basic (ld three zero)) (fun (k : Nat) => addr) (pbuf s c) (pm s)) (rsome (upd (fun (k : Nat) => addr) three (view s c addr)) (pbuf s c) (pm s)) :=
+  eq_refl (rsome (upd (fun (k : Nat) => addr) three (view s c addr)) (pbuf s c) (pm s))
+def stRegs : Nat -> Nat -> Heap := fun (addr val : Nat) => upd (fun (k : Nat) => addr) one val
+theorem store_exec_p (s : PS) (c addr val : Nat) :
+    Eq Res (exec1 (basic (st zero one)) (stRegs addr val) (pbuf s c) (pm s)) (rsome (stRegs addr val) (pbuf (writeP s c addr val) c) (pm s)) :=
+  @eq_subst Buf (bsnoc (pbuf s c) addr val) (aput Buf (pbuf s) c (bsnoc (pbuf s c) addr val) c)
+    (fun (z : Buf) => Eq Res (rsome (stRegs addr val) (bsnoc (pbuf s c) addr val) (pm s)) (rsome (stRegs addr val) z (pm s)))
+    (@eq_symm Buf (aput Buf (pbuf s) c (bsnoc (pbuf s c) addr val) c) (bsnoc (pbuf s c) addr val) (here Buf (pbuf s) c (bsnoc (pbuf s c) addr val)))
+    (eq_refl (rsome (stRegs addr val) (bsnoc (pbuf s c) addr val) (pm s)))
+
+def DataOnly : Buf -> Prop := bufRec (fun (x : Buf) => Prop) Truth (fun (a v : Nat) (t : Buf) (r : Prop) => And (Not (Eq Nat a zero)) r)
+theorem truth_i : Truth := fun (X : Prop) (x : X) => x
+theorem extend (a v : Nat) (nz : Not (Eq Nat a zero)) : forall (b : Buf), DataOnly b -> DataOnly (bsnoc b a v) :=
+  bufInd (fun (b : Buf) => DataOnly b -> DataOnly (bsnoc b a v))
+    (fun (d : DataOnly bnil) => @and_intro (Not (Eq Nat a zero)) Truth nz truth_i)
+    (fun (x y : Nat) (t : Buf) (ih : DataOnly t -> DataOnly (bsnoc t a v)) (d : DataOnly (bcons x y t)) =>
+      @and_intro (Not (Eq Nat x zero)) (DataOnly (bsnoc t a v)) (@and_left (Not (Eq Nat x zero)) (DataOnly t) d) (ih (@and_right (Not (Eq Nat x zero)) (DataOnly t) d)))
+theorem buf_cases (b : Buf) (G : Prop) (k0 : Eq Buf b bnil -> G) (k1 : forall (x y : Nat) (t : Buf), Eq Buf b (bcons x y t) -> G) : G :=
+  bufInd (fun (q : Buf) => (Eq Buf q bnil -> G) -> (forall (x y : Nat) (t : Buf), Eq Buf q (bcons x y t) -> G) -> G)
+    (fun (a0 : Eq Buf bnil bnil -> G) (a1 : forall (x y : Nat) (t : Buf), Eq Buf bnil (bcons x y t) -> G) => a0 (eq_refl bnil))
+    (fun (x y : Nat) (t : Buf) (ih : (Eq Buf t bnil -> G) -> (forall (x2 y2 : Nat) (t2 : Buf), Eq Buf t (bcons x2 y2 t2) -> G) -> G)
+      (a0 : Eq Buf (bcons x y t) bnil -> G) (a1 : forall (x2 y2 : Nat) (t2 : Buf), Eq Buf (bcons x y t) (bcons x2 y2 t2) -> G) => a1 x y t (eq_refl (bcons x y t)))
+    b k0 k1
+
+# readB laws: forwarding of a queued store, and draining the oldest one.
+theorem getd_pick (c : Bit) (y : Nat) (acc : ONat) (d : Nat) : Eq Nat (getD (pick ONat c (osome y) acc) d) (getD (pick ONat c (osome y) onone) (getD acc d)) :=
+  bit_cases c (Eq Nat (getD (pick ONat c (osome y) acc) d) (getD (pick ONat c (osome y) onone) (getD acc d)))
+    (fun (e : Same c yes) => @eq_subst Bit yes c (fun (z : Bit) => Eq Nat (getD (pick ONat z (osome y) acc) d) (getD (pick ONat z (osome y) onone) (getD acc d))) (@eq_symm Bit c yes e) (eq_refl y))
+    (fun (e : Same c no) => @eq_subst Bit no c (fun (z : Bit) => Eq Nat (getD (pick ONat z (osome y) acc) d) (getD (pick ONat z (osome y) onone) (getD acc d))) (@eq_symm Bit c no e) (eq_refl (getD acc d)))
+def RFG : Nat -> Buf -> Prop := fun (k : Nat) (b : Buf) => forall (acc : ONat) (d : Nat), Eq Nat (getD (RF k b acc) d) (getD (RF k b onone) (getD acc d))
+theorem rf_gen (k : Nat) : forall (b : Buf), RFG k b :=
+  bufInd (RFG k) (fun (acc : ONat) (d : Nat) => eq_refl (getD acc d))
+    (fun (x y : Nat) (t : Buf) (ih : RFG k t) (acc : ONat) (d : Nat) =>
+      @eq_trans Nat (getD (RF k t (pick ONat (beq x k) (osome y) acc)) d) (getD (RF k t onone) (getD (pick ONat (beq x k) (osome y) acc) d)) (getD (RF k t (pick ONat (beq x k) (osome y) onone)) (getD acc d))
+        (ih (pick ONat (beq x k) (osome y) acc) d)
+        (@eq_trans Nat (getD (RF k t onone) (getD (pick ONat (beq x k) (osome y) acc) d)) (getD (RF k t onone) (getD (pick ONat (beq x k) (osome y) onone) (getD acc d))) (getD (RF k t (pick ONat (beq x k) (osome y) onone)) (getD acc d))
+          (@eq_congr Nat Nat (getD (pick ONat (beq x k) (osome y) acc) d) (getD (pick ONat (beq x k) (osome y) onone) (getD acc d)) (getD (RF k t onone)) (getd_pick (beq x k) y acc d))
+          (@eq_symm Nat (getD (RF k t (pick ONat (beq x k) (osome y) onone)) (getD acc d)) (getD (RF k t onone) (getD (pick ONat (beq x k) (osome y) onone) (getD acc d))) (ih (pick ONat (beq x k) (osome y) onone) (getD acc d)))))
+theorem forward (b : Buf) (m : Heap) (a v k : Nat) : Eq Nat (readB (bsnoc b a v) m k) (upd (readB b m) a v k) :=
+  @eq_subst ONat (pick ONat (beq a k) (osome v) (RF k b onone)) (RF k (bsnoc b a v) onone) (fun (z : ONat) => Eq Nat (getD z (m k)) (pick Nat (beq a k) v (readB b m k)))
+    (@eq_symm ONat (RF k (bsnoc b a v) onone) (pick ONat (beq a k) (osome v) (RF k b onone)) (snoc_rf k a v b onone))
+    (bit_cases (beq a k) (Eq Nat (getD (pick ONat (beq a k) (osome v) (RF k b onone)) (m k)) (pick Nat (beq a k) v (readB b m k)))
+      (fun (e : Same (beq a k) yes) => @eq_subst Bit yes (beq a k) (fun (z : Bit) => Eq Nat (getD (pick ONat z (osome v) (RF k b onone)) (m k)) (pick Nat z v (readB b m k))) (@eq_symm Bit (beq a k) yes e) (eq_refl v))
+      (fun (e : Same (beq a k) no) => @eq_subst Bit no (beq a k) (fun (z : Bit) => Eq Nat (getD (pick ONat z (osome v) (RF k b onone)) (m k)) (pick Nat z v (readB b m k))) (@eq_symm Bit (beq a k) no e) (eq_refl (readB b m k))))
+theorem drain_view (b : Buf) (m : Heap) (a v k : Nat) : Eq Nat (readB (bcons a v b) m k) (readB b (upd m a v) k) :=
+  @eq_trans Nat (getD (RF k b (pick ONat (beq a k) (osome v) onone)) (m k)) (getD (RF k b onone) (getD (pick ONat (beq a k) (osome v) onone) (m k))) (readB b (upd m a v) k)
+    (rf_gen k b (pick ONat (beq a k) (osome v) onone) (m k))
+    (bit_cases (beq a k) (Eq Nat (getD (RF k b onone) (getD (pick ONat (beq a k) (osome v) onone) (m k))) (getD (RF k b onone) (pick Nat (beq a k) v (m k))))
+      (fun (e : Same (beq a k) yes) => @eq_subst Bit yes (beq a k) (fun (z : Bit) => Eq Nat (getD (RF k b onone) (getD (pick ONat z (osome v) onone) (m k))) (getD (RF k b onone) (pick Nat z v (m k)))) (@eq_symm Bit (beq a k) yes e) (eq_refl (getD (RF k b onone) v)))
+      (fun (e : Same (beq a k) no) => @eq_subst Bit no (beq a k) (fun (z : Bit) => Eq Nat (getD (RF k b onone) (getD (pick ONat z (osome v) onone) (m k))) (getD (RF k b onone) (pick Nat z v (m k)))) (@eq_symm Bit (beq a k) no e) (eq_refl (getD (RF k b onone) (m k)))))
+
+# Account depends on memory pointwise.
+theorem acc_ext (n : Nat) (m m2 : Heap) (h : Held) (e : forall (k : Nat), Eq Nat (m2 k) (m k)) (p : Account n m h) : Account n m2 h :=
+  acc_mk n m2 h
+    (@eq_subst Nat (m one) (m2 one) (fun (z : Nat) => Le z n) (@eq_symm Nat (m2 one) (m one) (e one)) (acc_bound n m h p))
+    (fun (i f : Nat) (o : h i f) => @eq_subst Nat (m one) (m2 one) (fun (z : Nat) => Lt f z) (@eq_symm Nat (m2 one) (m one) (e one)) (acc_valid n m h p i f o))
+    (acc_unique n m h p)
+    (fun (f : Nat) => @eq_subst Nat (m one) (m2 one) (fun (z : Nat) => Iff (Holds (tbit (m2 (slot f)) (natMod f n64))) (And (Lt f z) (forall (i : Nat), Not (h i f))))
+      (@eq_symm Nat (m2 one) (m one) (e one))
+      (@eq_subst Nat (m (slot f)) (m2 (slot f)) (fun (z : Nat) => Iff (Holds (tbit z (natMod f n64))) (Free m h f))
+        (@eq_symm Nat (m2 (slot f)) (m (slot f)) (e (slot f))) (acc_bits n m h p f)))
+theorem acc_heap (n : Nat) (m m2 : Heap) (h : Held) (e : Eq Heap m2 m) (p : Account n m h) : Account n m2 h :=
+  @eq_subst Heap m m2 (fun (z : Heap) => Account n z h) (@eq_symm Heap m2 m e) p
+theorem acc_held (n : Nat) (m : Heap) (h h2 : Held) (e : Eq Held h h2) (p : Account n m h) : Account n m h2 :=
+  @eq_subst Held h h2 (fun (z : Held) => Account n m z) e p
