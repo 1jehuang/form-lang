@@ -164,6 +164,14 @@ GATES = [
      'def sc132 : Nat := add (mul ten (add ten three)) two',
      'def sc132 : Nat := add (mul ten (add ten three)) one',
      'sch_other_at'),
+    ('ArchDispatch',
+     ['dp_act_dec', 'dp_preserve', 'dp_linear', 'dp_correct', 'dp_checked', 'dp_exact', 'dp_ex_skip', 'dp_ex_noskip',
+      'dp_ex_discover', 'dp_ex_restricted', 'dp_results_one', 'dp_choice', 'dp_synthesized', 'dp_novel', 'dp_optimal',
+      'dp_enabled', 'dp_fair_ticks', 'dp_run', 'dp_baseline_cost', 'dp_ex_price'],
+     # The winner's workload is claimed to cost 15 instructions instead of 14.
+     'def dpRunCost : Cost := mk (add ten four) three two zero zero',
+     'def dpRunCost : Cost := mk (add ten five) three two zero zero',
+     'dp_run'),
     ('LevEncoding',
      ['me_tri', 'me_case_meNeg1', 'me_case_meZ0', 'me_case_meP1', 'me_transition', 'me_reverse_bit', 'me_ex_cell', 'me_ex_horizontal'],
      # The horizontal -1 encoding is claimed to be (yes, no) instead of (yes, yes).
