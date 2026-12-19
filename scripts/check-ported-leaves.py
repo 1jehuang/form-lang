@@ -416,6 +416,17 @@ GATES = [
      # The right table joins the wrong parameter, so its offset-79 word must reject.
      '(klTJoin kjimax (klTParam kp3) (klTParam kp0))', '(klTJoin kjimax (klTParam kp2) (klTParam kp0))',
      'r79_R'),
+    ('MyersEncoding',
+     ['me_packed', 'me_vertical_packed', 'me_xor0', 'me_invariant', 'me_x3g', 'me_maj', 'me_dbl0', 'me_dbls', 'me_tb_zero', 'me_cb', 'me_b0', 'me_bs', 'MeInjB', 'me_inject', 'meW64', 'meW32', 'me_inject64', 'me_inject32', 'me_inject16', 'me_inject_ex', 'meN3', 'meV3', 'meN12', 'meV12', 'meN48', 'meV48', 'meN60', 'meV60', 'meN51', 'meV51', 'meN15', 'meV15', 'meN42', 'meV42', 'meN63', 'meV63', 'meN7', 'meV7', 'meN56', 'meV56', 'meN24', 'meV24', 'meN39', 'meV39', 'meN32', 'meV32', 'meN31', 'meV31', 'me_l2', 'meNotN', 'me_lnot', 'meGateN', 'me_gate_val', 'meInput', 'meInputN', 'me_input_val', 'meTarget', 'meTgtN', 'me_orL', 'me_orR', 'me_tgt_holds', 'meNfP', 'me_nf_tab', 'me_not_free', 'meA', 'meB', 'meBN', 'meCell', 'meTabP', 'me_tab_use', 'me_hb', 'MeRest', 'me_case', 'me_tab32', 'meAN', 'meACell', 'me_atab', 'me_a_use', 'me_a_val', 'me_no_two', 'me_witnesses'],
+     # Opcode 3 uses OR instead of AND-NOT.
+     '  pick N (beq op zero) (bnMap2 bvAndB w x y) (pick N (beq op one) (bnMap2 bvOrB w x y) (pick N (beq op two) (bnMap2 bvXorB w x y) (bnMap2 bvAndB w (meNotN w x) y)))',
+     '  pick N (beq op zero) (bnMap2 bvAndB w x y) (pick N (beq op one) (bnMap2 bvOrB w x y) (pick N (beq op two) (bnMap2 bvXorB w x y) (bnMap2 bvOrB w (meNotN w x) y)))',
+     'me_gate_val'),
+    ('MyersCover',
+     ['mcvNine', 'mcv_l2', 'mcvN15', 'mcvV15', 'mcvN240', 'mcvV240', 'mcvN30', 'mcvV30', 'mcvN480', 'mcvV480', 'mcvN511', 'mcvV511', 'mcvNear', 'mcvLhs', 'mcvCovers', 'mcvComplete', 'mcv_tbN', 'mcvSelN', 'mcv_sel_val', 'mcvNearN', 'mcv_near_val', 'mcvShlN', 'mcv_shl_val', 'mcvLhsN', 'mcv_lhs_val', 'mcv_cov', 'mcv_triangular', 'mcv_capacity', 'mcv_capacity_ex'],
+     # The near selector returns t instead of p.
+     '(pick Nat (bvTB t i) p zero)', '(pick Nat (bvTB t i) t zero)',
+     'mcv_near_val'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
