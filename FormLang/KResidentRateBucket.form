@@ -9,8 +9,11 @@ import NatInt
 # The period (1e9 in the Lean source) is a parameter `p` with `Lt zero p`:
 # Form numerals are unary, so a 1e9 literal cannot even be declared. Every
 # theorem holds for each positive period, the Lean instance included.
+# This is stronger than the Lean statement, but the concrete 1e9 instance
+# stays OPEN until lazy delta unfolding lands in the checker.
 # The inductive `Debits` is the recursive predicate below with the same two
-# introduction rules (`debits_nil`, `debits_cons`).
+# introduction rules (`debits_nil`, `debits_cons`) and its recursor
+# (`debits_ind`), so it is the least predicate the Lean inductive denotes.
 
 def burst : Nat := eight
 def capacity : Nat -> Nat := fun (p : Nat) => mul burst p
@@ -534,3 +537,25 @@ theorem endpoint_counterexample (p : Nat) (pos : Lt zero p) :
               (@eq_congr Row Nat (refill p (bsome (row (ofNat (mul two p)) p)) (ofNat zero)) (row (ofNat (mul two p)) p) credit
                 (backward p (row (ofNat (mul two p)) p) (ofNat zero) (le_zero (mul two p)) (room p))))))
         (debits_nil p (bsome (row (ofNat (mul two p)) zero)))))
+
+# Debits is the least predicate closed under the Lean constructors: any motive
+# closed under nil/cons contains it (the Lean recursor), and the two
+# introduction rules are debits_nil/debits_cons above.
+def DebitsMotive : Nat -> (Bucket -> IL -> Bucket -> Prop) -> Prop := fun (p : Nat) (P : Bucket -> IL -> Bucket -> Prop) =>
+  And (forall (b : Bucket), P b inil b)
+    (forall (b : Bucket) (t : Int) (r : Row) (ts : IL) (c : Bucket), Eq Bucket (charge p b t) (bsome r) -> Debits p (bsome r) ts c -> P (bsome r) ts c -> P b (icons t ts) c)
+def DebIndP : Nat -> (Bucket -> IL -> Bucket -> Prop) -> Bucket -> IL -> Prop := fun (p : Nat) (P : Bucket -> IL -> Bucket -> Prop) (c : Bucket) (ts : IL) =>
+  forall (b : Bucket), Debits p b ts c -> P b ts c
+theorem debits_ind (p : Nat) (P : Bucket -> IL -> Bucket -> Prop) (hm : DebitsMotive p P) (b : Bucket) (ts : IL) (c : Bucket) (h : Debits p b ts c) : P b ts c :=
+  ilInd (DebIndP p P c)
+    (fun (b0 : Bucket) (e : Eq Bucket b0 c) =>
+      @eq_subst Bucket b0 c (fun (z : Bucket) => P b0 inil z) e
+        (@and_left (forall (b : Bucket), P b inil b) (forall (b : Bucket) (t : Int) (r : Row) (ts : IL) (c : Bucket), Eq Bucket (charge p b t) (bsome r) -> Debits p (bsome r) ts c -> P (bsome r) ts c -> P b (icons t ts) c) hm b0))
+    (fun (t : Int) (l : IL) (ih : DebIndP p P c l) (b0 : Bucket) (hd : Debits p b0 (icons t l) c) =>
+      hd (P b0 (icons t l) c)
+        (fun (r : Row) (hr : And (Eq Bucket (charge p b0 t) (bsome r)) (Debits p (bsome r) l c)) =>
+          @and_right (forall (b : Bucket), P b inil b) (forall (b : Bucket) (t : Int) (r : Row) (ts : IL) (c : Bucket), Eq Bucket (charge p b t) (bsome r) -> Debits p (bsome r) ts c -> P (bsome r) ts c -> P b (icons t ts) c) hm
+            b0 t r l c (@and_left (Eq Bucket (charge p b0 t) (bsome r)) (Debits p (bsome r) l c) hr)
+            (@and_right (Eq Bucket (charge p b0 t) (bsome r)) (Debits p (bsome r) l c) hr)
+            (ih (bsome r) (@and_right (Eq Bucket (charge p b0 t) (bsome r)) (Debits p (bsome r) l c) hr))))
+    ts b h
