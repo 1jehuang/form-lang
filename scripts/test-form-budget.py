@@ -82,6 +82,7 @@ def main(binary=ROOT/'form'):
     choice(binary)
     iota_memo(binary)
     force_head(binary)
+    shadow(binary)
     mutant(binary)
     imported(binary)
 
@@ -116,10 +117,10 @@ def imported(binary):
 RETRY_BUG = 'failed: checker bug, retry stack differs from declaration start'
 
 
-def build_mutant(binary, tmp, old, new):
-    """Rebuild the kernel from a copy of bootstrap/ with one edit to term.form."""
+def build_mutant(binary, tmp, old, new, file='term.form'):
+    """Rebuild the checker from a copy of bootstrap/ with one edit to file."""
     shutil.copytree(ROOT/'bootstrap', tmp/'bootstrap')
-    term = tmp/'bootstrap'/'term.form'
+    term = tmp/'bootstrap'/file
     text = term.read_text()
     assert text.count(old) == 1, f'mutation site not found: {old!r}'
     term.write_text(text.replace(old, new))
@@ -244,6 +245,50 @@ def force_head(binary):
         r = run(bad, source, FORCE)
         assert r.returncode != 0 and BUDGET in r.stderr, r
     print('PASS: forcing a type to a Pi unfolds only its head')
+
+
+
+# camel's KgDK/kg_db_elim exhausted before head-only force, with binders
+# u i b named like the applied arguments of `k u i b`. Observed: the
+# name was a red herring (renamed and unrenamed both exhaust on the
+# fe355d02 form and both check now). Shadowing must stay sound: an inner
+# binder hides an outer one of the same name, also as an applied argument.
+SHADOW = '''def ZrD : Nat -> Prop := fun (x : Nat) => forall (x : Nat), EqNat x x
+def ZrS : Nat -> Prop := fun (x : Nat) => forall (x : Nat), EqNat zero x
+def ZrK : Nat -> Prop := fun (a : Nat) => forall (u : Nat) (i : Nat), EqNat u i -> EqNat i u
+theorem zr_d : ZrD n6 := fun (x : Nat) (P : Nat -> Prop) (h : P x) => h
+theorem zr_k (u : Nat) (k : ZrK u) (i : Nat) : EqNat u i -> EqNat i u := k u i
+'''
+SHADOW_BAD = (
+    'theorem zr_s : ZrS zero := fun (y : Nat) (P : Nat -> Prop) (h : P zero) => h\n',
+    'theorem zr_k2 (u : Nat) (i : Nat) (k : ZrK u) : EqNat u i -> EqNat u u := k u i\n',
+)
+SHADOW_BARE = '''def ZrP : Prop -> Prop := fun (x : Prop) => forall (x : Prop), x
+theorem zr_p (t : Prop) (h : t) : ZrP t := fun (y : Prop) => h
+'''
+
+
+def shadow(binary):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
+        source = tmp/'Shadow.form'
+        r = run(binary, source, SHADOW)
+        assert r.returncode == 0 and 'checked zr_k by term' in r.stdout, r
+        for bad in SHADOW_BAD:
+            r = run(binary, source, SHADOW + bad)
+            assert r.returncode != 0 and 'failed type checking' in r.stderr, (bad, r)
+        # Mutant: a binder whose name is already bound does not shadow it.
+        # Native itself no longer checks under it, so use import-free source.
+        bad = build_mutant(binary, tmp, '[scope + 10000] = [slot + 3]\n[slot + 3] = scope\nanonymous_scope:\n',
+                           '[scope + 10000] = [slot + 3]\nif [slot + 3] != 0 goto anonymous_scope\n[slot + 3] = scope\nanonymous_scope:\n',
+                           'parse.form')
+        bare = tmp/'Bare.form'
+        bare.write_text(SHADOW_BARE)
+        for b, verdict in ((binary, 'zr_p failed type checking'), (bad, 'checked zr_p by term')):
+            r = subprocess.run([b, '--check', bare], text=True, capture_output=True, timeout=300)
+            assert verdict in r.stdout + r.stderr, (b, r)
+    print('PASS: an inner binder shadows an outer one of the same name')
 
 
 if __name__ == '__main__':
