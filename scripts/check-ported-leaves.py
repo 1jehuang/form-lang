@@ -48,6 +48,12 @@ GATES = [
      'pick Nat (beq a zero) two two',
      'pick Nat (beq a zero) two one',
      'ex_learn'),
+    ('ArchPrune',
+     ['exhaustive', 'skip', 'prune', 'subset', 'retained_or_beaten', 'equivalent', 'prune_exact', 'ex_prune'],
+     # The tying branch gets a floor the seed strictly beats, so it is skipped.
+     '(mk one zero zero zero zero) (consL Nat three',
+     '(mk two zero zero zero zero) (consL Nat three',
+     'ex_prune'),
 ]
 
 if __name__ == '__main__':

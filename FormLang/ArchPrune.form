@@ -1,0 +1,192 @@
+import ArchSynthesis
+
+# Port of FormLang/Architecture/Prune.lean: proof-carrying branch bounds.
+# Lean's `Branch` structure (floor, expand thunk, lower proof) is a pair
+# `(floor, candidates)` plus the hypothesis `Lower` over the branch list, which
+# carries the same evidence and is erased in the same way. Form evaluates
+# `exhaustive` only where the filter keeps a branch.
+
+def Branch : Type -> Type := fun (I : Type) => Prod Cost (List I)
+def floorB : forall (I : Type), Branch I -> Cost := fun (I : Type) (b : Branch I) => fst Cost (List I) b
+def expandB : forall (I : Type), Branch I -> List I := fun (I : Type) (b : Branch I) => snd Cost (List I) b
+def Lower : forall (I : Type), (I -> Cost) -> List (Branch I) -> Prop :=
+  fun (I : Type) (score : I -> Cost) (bs : List (Branch I)) =>
+    forall (b : Branch I), Mem (Branch I) b bs -> forall (i : I), Mem I i (expandB I b) -> CLe (floorB I b) (score i)
+
+def exhaustive : forall (I : Type), List (Branch I) -> List I :=
+  fun (I : Type) (bs : List (Branch I)) => flatMap (Branch I) I (expandB I) bs
+def skip : forall (I : Type), (I -> Cost) -> (I -> Bit) -> List I -> Branch I -> Bit :=
+  fun (I : Type) (score : I -> Cost) (allow : I -> Bit) (seed : List I) (b : Branch I) =>
+    any I (fun (i : I) => andB (allow i) (beats (score i) (floorB I b))) seed
+def keepB : forall (I : Type), (I -> Cost) -> (I -> Bit) -> List I -> Branch I -> Bit :=
+  fun (I : Type) (score : I -> Cost) (allow : I -> Bit) (seed : List I) (b : Branch I) => notB (skip I score allow seed b)
+
+# Keep the seed and every branch not strictly beaten by an allowed seed. Never prune ties.
+def prune : forall (I : Type), (I -> Cost) -> (I -> Bit) -> List I -> List (Branch I) -> List I :=
+  fun (I : Type) (score : I -> Cost) (allow : I -> Bit) (seed : List I) (bs : List (Branch I)) =>
+    append I seed (exhaustive I (filter (Branch I) (keepB I score allow seed) bs))
+
+def Full : forall (I : Type), List I -> List (Branch I) -> List I :=
+  fun (I : Type) (seed : List I) (bs : List (Branch I)) => append I seed (exhaustive I bs)
+
+theorem subset (I : Type) (score : I -> Cost) (allow : I -> Bit) (seed : List I) (bs : List (Branch I)) (i : I)
+    (h : Mem I i (prune I score allow seed bs)) : Mem I i (Full I seed bs) :=
+  let K := filter (Branch I) (keepB I score allow seed) bs;
+  mpr (Mem I i (Full I seed bs)) (Or (Mem I i seed) (Mem I i (exhaustive I bs))) (mem_append I i (exhaustive I bs) seed)
+    (mp (Mem I i (prune I score allow seed bs)) (Or (Mem I i seed) (Mem I i (exhaustive I K))) (mem_append I i (exhaustive I K) seed) h
+      (Or (Mem I i seed) (Mem I i (exhaustive I bs)))
+      (fun (u : Mem I i seed) => @or_inl (Mem I i seed) (Mem I i (exhaustive I bs)) u)
+      (fun (v : Mem I i (exhaustive I K)) => @or_inr (Mem I i seed) (Mem I i (exhaustive I bs))
+        (mpr (Mem I i (exhaustive I bs)) (FlatP (Branch I) I (expandB I) bs i) (mem_flatMap (Branch I) I (expandB I) i bs)
+          (mp (Mem I i (exhaustive I K)) (FlatP (Branch I) I (expandB I) K i) (mem_flatMap (Branch I) I (expandB I) i K) v
+            (FlatP (Branch I) I (expandB I) bs i)
+            (fun (b : Branch I) (k : And (Mem (Branch I) b K) (Mem I i (expandB I b))) =>
+              @ex_intro (Branch I) (fun (c : Branch I) => And (Mem (Branch I) c bs) (Mem I i (expandB I c))) b
+                (@and_intro (Mem (Branch I) b bs) (Mem I i (expandB I b))
+                  (@and_left (Mem (Branch I) b bs) (Holds (keepB I score allow seed b))
+                    (mp (Mem (Branch I) b K) (FiltP (Branch I) (keepB I score allow seed) bs b) (mem_filter (Branch I) (keepB I score allow seed) b bs)
+                      (@and_left (Mem (Branch I) b K) (Mem I i (expandB I b)) k)))
+                  (@and_right (Mem (Branch I) b K) (Mem I i (expandB I b)) k)))))))
+
+# Dominance survives weakening on either side.
+theorem dom_le (x y z : Cost) (d : Dominates x y) (l : CLe y z) : Dominates x z :=
+  have le : forall (r : RIx), Holds (leb (cget r x) (cget r y)) :=
+    @and_left (forall (r : RIx), Holds (leb (cget r x) (cget r y))) (Ex RIx (fun (r : RIx) => Lt (cget r x) (cget r y))) d;
+  @and_intro (forall (r : RIx), Holds (leb (cget r x) (cget r z))) (Ex RIx (fun (r : RIx) => Lt (cget r x) (cget r z)))
+    (fun (r : RIx) => le_trans (cget r x) (cget r y) (cget r z) (le r) (l r))
+    (@and_right (forall (r : RIx), Holds (leb (cget r x) (cget r y))) (Ex RIx (fun (r : RIx) => Lt (cget r x) (cget r y))) d
+      (Ex RIx (fun (r : RIx) => Lt (cget r x) (cget r z)))
+      (fun (r : RIx) (lt : Lt (cget r x) (cget r y)) =>
+        @ex_intro RIx (fun (q : RIx) => Lt (cget q x) (cget q z)) r (le_trans (succ (cget r x)) (cget r y) (cget r z) lt (l r))))
+theorem le_dom (x y z : Cost) (l : CLe x y) (d : Dominates y z) : Dominates x z :=
+  have le : forall (r : RIx), Holds (leb (cget r y) (cget r z)) :=
+    @and_left (forall (r : RIx), Holds (leb (cget r y) (cget r z))) (Ex RIx (fun (r : RIx) => Lt (cget r y) (cget r z))) d;
+  @and_intro (forall (r : RIx), Holds (leb (cget r x) (cget r z))) (Ex RIx (fun (r : RIx) => Lt (cget r x) (cget r z)))
+    (fun (r : RIx) => le_trans (cget r x) (cget r y) (cget r z) (l r) (le r))
+    (@and_right (forall (r : RIx), Holds (leb (cget r y) (cget r z))) (Ex RIx (fun (r : RIx) => Lt (cget r y) (cget r z))) d
+      (Ex RIx (fun (r : RIx) => Lt (cget r x) (cget r z)))
+      (fun (r : RIx) (lt : Lt (cget r y) (cget r z)) =>
+        @ex_intro RIx (fun (q : RIx) => Lt (cget q x) (cget q z)) r (le_trans (succ (cget r x)) (succ (cget r y)) (cget r z) (l r) lt)))
+theorem dom_cle (x y : Cost) (d : Dominates x y) : CLe x y :=
+  @and_left (forall (r : RIx), Holds (leb (cget r x) (cget r y))) (Ex RIx (fun (r : RIx) => Lt (cget r x) (cget r y))) d
+
+def Beaten : forall (I : Type), (I -> Cost) -> (I -> Bit) -> List I -> I -> Prop :=
+  fun (I : Type) (score : I -> Cost) (allow : I -> Bit) (L : List I) (i : I) =>
+    Ex I (fun (k : I) => And (Mem I k L) (And (Holds (allow k)) (Dominates (score k) (score i))))
+
+theorem retained_or_beaten (I : Type) (score : I -> Cost) (allow : I -> Bit) (seed : List I) (bs : List (Branch I))
+    (lower : Lower I score bs) (i : I) (h : Mem I i (Full I seed bs)) :
+    Or (Mem I i (prune I score allow seed bs)) (Beaten I score allow (prune I score allow seed bs) i) :=
+  let K := filter (Branch I) (keepB I score allow seed) bs;
+  let P := prune I score allow seed bs;
+  let G := Or (Mem I i P) (Beaten I score allow P i);
+  have inP : Iff (Mem I i P) (Or (Mem I i seed) (Mem I i (exhaustive I K))) := mem_append I i (exhaustive I K) seed;
+  mp (Mem I i (Full I seed bs)) (Or (Mem I i seed) (Mem I i (exhaustive I bs))) (mem_append I i (exhaustive I bs) seed) h G
+    (fun (u : Mem I i seed) => @or_inl (Mem I i P) (Beaten I score allow P i)
+      (mpr (Mem I i P) (Or (Mem I i seed) (Mem I i (exhaustive I K))) inP (@or_inl (Mem I i seed) (Mem I i (exhaustive I K)) u)))
+    (fun (v : Mem I i (exhaustive I bs)) =>
+      mp (Mem I i (exhaustive I bs)) (FlatP (Branch I) I (expandB I) bs i) (mem_flatMap (Branch I) I (expandB I) i bs) v G
+        (fun (b : Branch I) (k : And (Mem (Branch I) b bs) (Mem I i (expandB I b))) =>
+          have hb : Mem (Branch I) b bs := @and_left (Mem (Branch I) b bs) (Mem I i (expandB I b)) k;
+          have hi : Mem I i (expandB I b) := @and_right (Mem (Branch I) b bs) (Mem I i (expandB I b)) k;
+          let sk := skip I score allow seed b;
+          let p := fun (j : I) => andB (allow j) (beats (score j) (floorB I b));
+          bit_cases sk G
+            (fun (hy : Same sk yes) =>
+              mp (Holds sk) (AnyP I p seed) (any_true I p seed) hy G
+                (fun (j : I) (w : And (Mem I j seed) (Holds (p j))) =>
+                  have ab : And (Holds (allow j)) (Holds (beats (score j) (floorB I b))) :=
+                    mp (Holds (p j)) (And (Holds (allow j)) (Holds (beats (score j) (floorB I b)))) (holds_andB (allow j) (beats (score j) (floorB I b)))
+                      (@and_right (Mem I j seed) (Holds (p j)) w);
+                  have d : Dominates (score j) (floorB I b) :=
+                    @and_left (Holds (beats (score j) (floorB I b)) -> Dominates (score j) (floorB I b)) (Dominates (score j) (floorB I b) -> Holds (beats (score j) (floorB I b)))
+                      (beats_iff (score j) (floorB I b)) (@and_right (Holds (allow j)) (Holds (beats (score j) (floorB I b))) ab);
+                  @or_inr (Mem I i P) (Beaten I score allow P i)
+                    (@ex_intro I (fun (z : I) => And (Mem I z P) (And (Holds (allow z)) (Dominates (score z) (score i)))) j
+                      (@and_intro (Mem I j P) (And (Holds (allow j)) (Dominates (score j) (score i)))
+                        (mpr (Mem I j P) (Or (Mem I j seed) (Mem I j (exhaustive I K))) (mem_append I j (exhaustive I K) seed)
+                          (@or_inl (Mem I j seed) (Mem I j (exhaustive I K)) (@and_left (Mem I j seed) (Holds (p j)) w)))
+                        (@and_intro (Holds (allow j)) (Dominates (score j) (score i)) (@and_left (Holds (allow j)) (Holds (beats (score j) (floorB I b))) ab)
+                          (dom_le (score j) (floorB I b) (score i) d (lower b hb i hi)))))))
+            (fun (hn : Same sk no) =>
+              @or_inl (Mem I i P) (Beaten I score allow P i)
+                (mpr (Mem I i P) (Or (Mem I i seed) (Mem I i (exhaustive I K))) inP
+                  (@or_inr (Mem I i seed) (Mem I i (exhaustive I K))
+                    (mpr (Mem I i (exhaustive I K)) (FlatP (Branch I) I (expandB I) K i) (mem_flatMap (Branch I) I (expandB I) i K)
+                      (@ex_intro (Branch I) (fun (c : Branch I) => And (Mem (Branch I) c K) (Mem I i (expandB I c))) b
+                        (@and_intro (Mem (Branch I) b K) (Mem I i (expandB I b))
+                          (mpr (Mem (Branch I) b K) (FiltP (Branch I) (keepB I score allow seed) bs b) (mem_filter (Branch I) (keepB I score allow seed) b bs)
+                            (@and_intro (Mem (Branch I) b bs) (Holds (keepB I score allow seed b)) hb
+                              (@eq_symm Bit sk no hn (fun (c : Bit) => Holds (notB c)) holds_yes)))
+                          hi))))))))
+
+def Best : forall (I : Type), (I -> Cost) -> (I -> Bit) -> List I -> I -> Prop :=
+  fun (I : Type) (score : I -> Cost) (allow : I -> Bit) (L : List I) (i : I) =>
+    And (Mem I i L) (And (Holds (allow i)) (forall (j : I), Mem I j L -> Holds (allow j) -> Not (Dominates (score j) (score i))))
+
+# Applicable to both single-action and workload prices.
+theorem equivalent (I : Type) (score : I -> Cost) (allow : I -> Bit) (seed : List I) (bs : List (Branch I))
+    (lower : Lower I score bs) (i : I) :
+    Iff (Best I score allow (prune I score allow seed bs) i) (Best I score allow (Full I seed bs) i) :=
+  let P := prune I score allow seed bs;
+  let E := Full I seed bs;
+  let BestQ := fun (L : List I) => forall (j : I), Mem I j L -> Holds (allow j) -> Not (Dominates (score j) (score i));
+  iff_intro (Best I score allow P i) (Best I score allow E i)
+    (fun (h : Best I score allow P i) =>
+      have hi : Mem I i P := @and_left (Mem I i P) (And (Holds (allow i)) (BestQ P)) h;
+      have hr : And (Holds (allow i)) (BestQ P) := @and_right (Mem I i P) (And (Holds (allow i)) (BestQ P)) h;
+      have best : BestQ P := @and_right (Holds (allow i)) (BestQ P) hr;
+      @and_intro (Mem I i E) (And (Holds (allow i)) (BestQ E)) (subset I score allow seed bs i hi)
+        (@and_intro (Holds (allow i)) (BestQ E) (@and_left (Holds (allow i)) (BestQ P) hr)
+          (fun (j : I) (hj : Mem I j E) (good : Holds (allow j)) (dom : Dominates (score j) (score i)) =>
+            retained_or_beaten I score allow seed bs lower j hj Falsity
+              (fun (m : Mem I j P) => best j m good dom)
+              (fun (bt : Beaten I score allow P j) => bt Falsity
+                (fun (k : I) (w : And (Mem I k P) (And (Holds (allow k)) (Dominates (score k) (score j)))) =>
+                  have w2 : And (Holds (allow k)) (Dominates (score k) (score j)) := @and_right (Mem I k P) (And (Holds (allow k)) (Dominates (score k) (score j))) w;
+                  best k (@and_left (Mem I k P) (And (Holds (allow k)) (Dominates (score k) (score j))) w)
+                    (@and_left (Holds (allow k)) (Dominates (score k) (score j)) w2)
+                    (le_dom (score k) (score j) (score i) (dom_cle (score k) (score j) (@and_right (Holds (allow k)) (Dominates (score k) (score j)) w2)) dom))))))
+    (fun (h : Best I score allow E i) =>
+      have hi : Mem I i E := @and_left (Mem I i E) (And (Holds (allow i)) (BestQ E)) h;
+      have hr : And (Holds (allow i)) (BestQ E) := @and_right (Mem I i E) (And (Holds (allow i)) (BestQ E)) h;
+      have best : BestQ E := @and_right (Holds (allow i)) (BestQ E) hr;
+      @and_intro (Mem I i P) (And (Holds (allow i)) (BestQ P))
+        (retained_or_beaten I score allow seed bs lower i hi (Mem I i P)
+          (fun (m : Mem I i P) => m)
+          (fun (bt : Beaten I score allow P i) => bt (Mem I i P)
+            (fun (k : I) (w : And (Mem I k P) (And (Holds (allow k)) (Dominates (score k) (score i)))) =>
+              have w2 : And (Holds (allow k)) (Dominates (score k) (score i)) := @and_right (Mem I k P) (And (Holds (allow k)) (Dominates (score k) (score i))) w;
+              best k (subset I score allow seed bs k (@and_left (Mem I k P) (And (Holds (allow k)) (Dominates (score k) (score i))) w))
+                (@and_left (Holds (allow k)) (Dominates (score k) (score i)) w2)
+                (@and_right (Holds (allow k)) (Dominates (score k) (score i)) w2) (Mem I i P))))
+        (@and_intro (Holds (allow i)) (BestQ P) (@and_left (Holds (allow i)) (BestQ E) hr)
+          (fun (j : I) (hj : Mem I j P) => best j (subset I score allow seed bs j hj))))
+
+theorem prune_exact (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (seed : List I) (bs : List (Branch I))
+    (lower : Lower I (fun (i : I) => price i a) bs) (i : I) :
+    Iff (Mem I i (frontier A I price a allow (prune I (fun (j : I) => price j a) allow seed bs)))
+        (Mem I i (frontier A I price a allow (Full I seed bs))) :=
+  let sc := fun (j : I) => price j a;
+  let P := prune I sc allow seed bs;
+  let E := Full I seed bs;
+  have f1 : Iff (Mem I i (frontier A I price a allow P)) (FrontP A I price a allow P i) := mem_frontier A I price a allow P i;
+  have f2 : Iff (Mem I i (frontier A I price a allow E)) (FrontP A I price a allow E i) := mem_frontier A I price a allow E i;
+  have eq : Iff (Best I sc allow P i) (Best I sc allow E i) := equivalent I sc allow seed bs lower i;
+  iff_intro (Mem I i (frontier A I price a allow P)) (Mem I i (frontier A I price a allow E))
+    (fun (m : Mem I i (frontier A I price a allow P)) =>
+      mpr (Mem I i (frontier A I price a allow E)) (FrontP A I price a allow E i) f2
+        (mp (Best I sc allow P i) (Best I sc allow E i) eq (mp (Mem I i (frontier A I price a allow P)) (FrontP A I price a allow P i) f1 m)))
+    (fun (m : Mem I i (frontier A I price a allow E)) =>
+      mpr (Mem I i (frontier A I price a allow P)) (FrontP A I price a allow P i) f1
+        (mpr (Best I sc allow P i) (Best I sc allow E i) eq (mp (Mem I i (frontier A I price a allow E)) (FrontP A I price a allow E i) f2 m)))
+
+# Concrete instance: seed design 0 costs 1; a branch with floor 2 holding designs
+# 1 and 2 is skipped, a tying branch with floor 1 holding design 3 is kept.
+def exScore : Nat -> Cost := fun (i : Nat) => pick Cost (leb i zero) (mk one zero zero zero zero) (pick Cost (leb i two) (mk two zero zero zero zero) (mk one zero zero zero zero))
+def exBs : List (Branch Nat) :=
+  consL (Branch Nat) (pair Cost (List Nat) (mk two zero zero zero zero) (consL Nat one (consL Nat two (nilL Nat))))
+    (consL (Branch Nat) (pair Cost (List Nat) (mk one zero zero zero zero) (consL Nat three (nilL Nat))) (nilL (Branch Nat)))
+theorem ex_prune : Eq (List Nat) (prune Nat exScore (fun (i : Nat) => yes) (consL Nat zero (nilL Nat)) exBs)
+    (consL Nat zero (consL Nat three (nilL Nat))) :=
+  eq_refl (consL Nat zero (consL Nat three (nilL Nat)))
