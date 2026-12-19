@@ -401,3 +401,86 @@ theorem subF_sound : forall (k : Nat), SubS k :=
                 (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (pow2 k) zero)
                 (bit_sub (low a) (low b) c)
                 (ih (shr a) (shr b) (bor (low a) (low b) c) (len_shr a k ha) (len_shr b k hb))))))
+
+# Length and value bounds.
+def LenOk : Nat -> N -> Prop := fun (k : Nat) (x : N) => Holds (leb (nlen x) k)
+theorem len_cons (k : Nat) (x : N) (h : LenOk k x) : forall (d : Bit), LenOk (succ k) (ncons d x) :=
+  bitInd (fun (d : Bit) => LenOk (succ k) (ncons d x)) h h
+theorem subF_len : forall (k : Nat) (a b : N) (c : Bit), LenOk k (sres (subF k a b c)) :=
+  natInd (fun (k : Nat) => forall (a b : N) (c : Bit), LenOk k (sres (subF k a b c)))
+    (fun (a b : N) (c : Bit) => holds_yes)
+    (fun (k : Nat) (ih : forall (a b : N) (c : Bit), LenOk k (sres (subF k a b c))) (a b : N) (c : Bit) =>
+      len_cons k (sres (subF k (shr a) (shr b) (bor (low a) (low b) c))) (ih (shr a) (shr b) (bor (low a) (low b) c)) (xor3 (low a) (low b) c))
+def Below : Nat -> Nat -> Prop := fun (x P : Nat) => Ex Nat (fun (e : Nat) => Eq Nat P (add x (succ e)))
+theorem add_one_l (X : Nat) : Eq Nat (add one X) (succ X) := nat_add_comm one X
+theorem below_step (S P : Nat) (h : Below S P) : forall (b : Bit), Below (add (bval b) (twice S)) (twice P) :=
+  h (forall (b : Bit), Below (add (bval b) (twice S)) (twice P)) (fun (e : Nat) (eP : Eq Nat P (add S (succ e))) =>
+    @eq_subst Nat (add S (succ e)) P (fun (z : Nat) => forall (b : Bit), Below (add (bval b) (twice S)) (twice z)) (@eq_symm Nat P (add S (succ e)) eP)
+      (bitInd (fun (b : Bit) => Below (add (bval b) (twice S)) (twice (add S (succ e))))
+        (ex_intro (fun (e2 : Nat) => Eq Nat (twice (add S (succ e))) (add (add one (twice S)) (succ e2))) (add e e)
+          (@eq_trans Nat (twice (add S (succ e))) (add (twice S) (twice (succ e))) (add (add one (twice S)) (succ (add e e)))
+            (twice_add S (succ e))
+            (@eq_trans Nat (add (twice S) (twice (succ e))) (succ (succ (add (twice S) (add e e)))) (add (add one (twice S)) (succ (add e e)))
+              (@eq_congr Nat Nat (add (succ e) e) (succ (add e e)) (fun (z : Nat) => succ (add (twice S) z)) (nat_succ_add e e))
+              (@eq_symm Nat (add (add one (twice S)) (succ (add e e))) (succ (succ (add (twice S) (add e e))))
+                (@eq_subst Nat (succ (twice S)) (add one (twice S)) (fun (z : Nat) => Eq Nat (add z (succ (add e e))) (succ (succ (add (twice S) (add e e)))))
+                  (@eq_symm Nat (add one (twice S)) (succ (twice S)) (add_one_l (twice S)))
+                  (@eq_congr Nat Nat (add (succ (twice S)) (add e e)) (succ (add (twice S) (add e e))) succ (nat_succ_add (twice S) (add e e))))))))
+        (ex_intro (fun (e2 : Nat) => Eq Nat (twice (add S (succ e))) (add (add zero (twice S)) (succ e2))) (add (succ e) e)
+          (@eq_trans Nat (twice (add S (succ e))) (add (twice S) (twice (succ e))) (add (add zero (twice S)) (succ (add (succ e) e)))
+            (twice_add S (succ e))
+            (@eq_congr Nat Nat (twice S) (add zero (twice S)) (fun (z : Nat) => add z (twice (succ e))) (@eq_symm Nat (add zero (twice S)) (twice S) (nat_zero_add (twice S))))))))
+theorem len_below : forall (k : Nat) (x : N), LenOk k x -> Below (val x) (pow2 k) :=
+  natInd (fun (k : Nat) => forall (x : N), LenOk k x -> Below (val x) (pow2 k))
+    (fun (x : N) (h : LenOk zero x) =>
+      @eq_subst Nat zero (val x) (fun (z : Nat) => Below z one) (@eq_symm Nat (val x) zero (len0 x h))
+        (ex_intro (fun (e : Nat) => Eq Nat one (add zero (succ e))) zero (eq_refl one)))
+    (fun (k : Nat) (ih : forall (x : N), LenOk k x -> Below (val x) (pow2 k)) (x : N) (h : LenOk (succ k) x) =>
+      @eq_subst Nat (add (bval (low x)) (twice (val (shr x)))) (val x) (fun (z : Nat) => Below z (twice (pow2 k)))
+        (@eq_symm Nat (val x) (add (bval (low x)) (twice (val (shr x)))) (val_split x))
+        (below_step (val (shr x)) (pow2 k) (ih (shr x) (len_shr x k h)) (low x)))
+
+# Truncated subtraction.
+def nsub : N -> N -> N := fun (a b : N) =>
+  (fun (q : SR) => pick N (sbor q) nz (sres q)) (subF (add (nlen a) (nlen b)) a b no)
+theorem val_pick (x : N) : forall (B : Bit), Eq Nat (val (pick N B nz x)) (pick Nat B zero (val x)) :=
+  bitInd (fun (B : Bit) => Eq Nat (val (pick N B nz x)) (pick Nat B zero (val x))) (eq_refl zero) (eq_refl (val x))
+theorem sub_exact (r vb : Nat) : Eq Nat (natSub (add r vb) vb) r :=
+  @eq_subst Nat (add vb r) (add r vb) (fun (z : Nat) => Eq Nat (natSub z vb) r) (nat_add_comm vb r) (add_sub_left vb r)
+theorem wrap_absurd (r vb j q : Nat) (e : Eq Nat (add r vb) (add (add vb (succ j)) (add r (succ q)))) : Falsity :=
+  nat_succ_ne_zero (add (succ j) q)
+    (@eq_symm Nat zero (succ (add (succ j) q))
+      (nat_add_cancel (add r vb) zero (add (succ j) (succ q))
+        (@eq_trans Nat (add zero (add r vb)) (add r vb) (add (add (succ j) (succ q)) (add r vb)) (nat_zero_add (add r vb))
+          (@eq_trans Nat (add r vb) (add (add vb (succ j)) (add r (succ q))) (add (add (succ j) (succ q)) (add r vb)) e
+            (@eq_trans Nat (add (add vb (succ j)) (add r (succ q))) (add (add vb r) (add (succ j) (succ q))) (add (add (succ j) (succ q)) (add r vb))
+              (add4 vb (succ j) r (succ q))
+              (@eq_trans Nat (add (add vb r) (add (succ j) (succ q))) (add (add (succ j) (succ q)) (add vb r)) (add (add (succ j) (succ q)) (add r vb))
+                (nat_add_comm (add vb r) (add (succ j) (succ q)))
+                (@eq_congr Nat Nat (add vb r) (add r vb) (add (add (succ j) (succ q))) (nat_add_comm vb r))))))))
+theorem no_wrap (r vb va P : Nat) (hP : Below r P) (e : Eq Nat (add r vb) (add va P)) : Eq Nat zero (natSub va vb) :=
+  dich va vb (Eq Nat zero (natSub va vb))
+    (fun (l : Ex Nat (fun (j : Nat) => Eq Nat vb (add va j))) => l (Eq Nat zero (natSub va vb)) (fun (j : Nat) (ej : Eq Nat vb (add va j)) =>
+      @eq_subst Nat (add va j) vb (fun (z : Nat) => Eq Nat zero (natSub va z)) (@eq_symm Nat vb (add va j) ej)
+        (@eq_symm Nat (natSub va (add va j)) zero (sub_le_zero va j))))
+    (fun (g : Ex Nat (fun (j : Nat) => Eq Nat va (add vb (succ j)))) => g (Eq Nat zero (natSub va vb)) (fun (j : Nat) (ej : Eq Nat va (add vb (succ j))) =>
+      hP (Eq Nat zero (natSub va vb)) (fun (q : Nat) (eq : Eq Nat P (add r (succ q))) =>
+        wrap_absurd r vb j q
+          (@eq_subst Nat va (add vb (succ j)) (fun (z : Nat) => Eq Nat (add r vb) (add z (add r (succ q)))) ej
+            (@eq_subst Nat P (add r (succ q)) (fun (z : Nat) => Eq Nat (add r vb) (add va z)) eq e))
+          (Eq Nat zero (natSub va vb)))))
+theorem sub_final (r vb va P : Nat) (hP : Below r P) : forall (B : Bit),
+    Eq Nat (add r vb) (add va (pick Nat B P zero)) -> Eq Nat (pick Nat B zero r) (natSub va vb) :=
+  bitInd (fun (B : Bit) => Eq Nat (add r vb) (add va (pick Nat B P zero)) -> Eq Nat (pick Nat B zero r) (natSub va vb))
+    (fun (e : Eq Nat (add r vb) (add va P)) => no_wrap r vb va P hP e)
+    (fun (e : Eq Nat (add r vb) va) => @eq_subst Nat (add r vb) va (fun (z : Nat) => Eq Nat r (natSub z vb)) e (@eq_symm Nat (natSub (add r vb) vb) r (sub_exact r vb)))
+theorem nsub_sound (a b : N) : Eq Nat (val (nsub a b)) (natSub (val a) (val b)) :=
+  @eq_trans Nat (val (nsub a b))
+    (pick Nat (sbor (subF (add (nlen a) (nlen b)) a b no)) zero (val (sres (subF (add (nlen a) (nlen b)) a b no)))) (natSub (val a) (val b))
+    (val_pick (sres (subF (add (nlen a) (nlen b)) a b no)) (sbor (subF (add (nlen a) (nlen b)) a b no)))
+    (sub_final (val (sres (subF (add (nlen a) (nlen b)) a b no))) (val b) (val a) (pow2 (add (nlen a) (nlen b)))
+      (len_below (add (nlen a) (nlen b)) (sres (subF (add (nlen a) (nlen b)) a b no)) (subF_len (add (nlen a) (nlen b)) a b no))
+      (sbor (subF (add (nlen a) (nlen b)) a b no))
+      (subF_sound (add (nlen a) (nlen b)) a b no (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b))))
+theorem bin_sub_128 : Holds (neq (nsub (nadd p128 p8) p128) p8) by decide
+theorem bin_sub_trunc : Holds (neq (nsub p8 p128) nz) by decide
