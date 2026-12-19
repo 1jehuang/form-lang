@@ -253,6 +253,11 @@ GATES = [
      # The out-of-bounds row (2 above [-1, 1]) is claimed to pass the check.
      '(ofNat one) (ofNat two)) (nilL TSample))) no := eq_refl no', '(ofNat one) (ofNat two)) (nilL TSample))) yes := eq_refl yes',
      'te_ex_bad'),
+    ('ExpSafeReorderWitness',
+     ['srStore', 'sr_pick_swap', 'sr_distinct_stores_commute_pt', 'sr_same_address_distinguishes', 'sr_store_other', 'sr_intermediate_loads', 'sr_ex_same'],
+     # The later same-address store is claimed to lose (load 1, not 2).
+     'srM zero one) zero two zero) two := eq_refl two', 'srM zero one) zero two zero) one := eq_refl one',
+     'sr_ex_same'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.

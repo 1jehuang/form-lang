@@ -1,0 +1,71 @@
+import NatInt
+import PList
+
+# Port of FormLang/Experiments/SafeReorderWitness.lean: store reordering
+# within one allocation. A memory maps word indices to values. Lean uses
+# Fin n -> BitVec 32. Here addresses are Nat and values range over any type
+# V, which is stronger: every statement holds for every V, in particular for
+# 32-bit words, and the Fin bounds of intermediate_loads are not needed.
+# Status:
+# - distinct_stores_commute: OPEN (equality of functions needs funext, which
+#   Form lacks). sr_distinct_stores_commute_pt is its NON-PORT pointwise
+#   substitute: every final load agrees.
+# - same_address_distinguishes, intermediate_loads: PROVED.
+# No axioms.
+
+def srStore : forall (V : Type), (Nat -> V) -> Nat -> V -> Nat -> V :=
+  fun (V : Type) (m : Nat -> V) (a : Nat) (v : V) (q : Nat) => pick V (beq q a) v (m q)
+
+theorem sr_bit_em : forall (b : Bit), Or (Holds b) (Same b no) :=
+  bitInd (fun (b : Bit) => Or (Holds b) (Same b no))
+    (@or_inl (Holds yes) (Same yes no) decide)
+    (@or_inr (Holds no) (Same no no) (fun (P : Bit -> Prop) (h : P no) => h))
+
+# Two guarded writes commute when the guards never both hold.
+theorem sr_pick_swap (V : Type) (x y z : V) : forall (p r : Bit), (Holds p -> Holds r -> Falsity) ->
+    Eq V (pick V r y (pick V p x z)) (pick V p x (pick V r y z)) :=
+  bitInd (fun (p : Bit) => forall (r : Bit), (Holds p -> Holds r -> Falsity) -> Eq V (pick V r y (pick V p x z)) (pick V p x (pick V r y z)))
+    (bitInd (fun (r : Bit) => (Holds yes -> Holds r -> Falsity) -> Eq V (pick V r y (pick V yes x z)) (pick V yes x (pick V r y z)))
+      (fun (h : Holds yes -> Holds yes -> Falsity) => h decide decide (Eq V y x))
+      (fun (h : Holds yes -> Holds no -> Falsity) => eq_refl x))
+    (bitInd (fun (r : Bit) => (Holds no -> Holds r -> Falsity) -> Eq V (pick V r y (pick V no x z)) (pick V no x (pick V r y z)))
+      (fun (h : Holds no -> Holds yes -> Falsity) => eq_refl y)
+      (fun (h : Holds no -> Holds no -> Falsity) => eq_refl z))
+
+# NON-PORT pointwise substitute for distinct_stores_commute (OPEN, funext).
+theorem sr_distinct_stores_commute_pt (V : Type) (m : Nat -> V) (a b : Nat) (h : Not (Eq Nat a b)) (x y : V) (q : Nat) :
+    Eq V (srStore V (srStore V m a x) b y q) (srStore V (srStore V m b y) a x q) :=
+  sr_pick_swap V x y (m q) (beq q a) (beq q b)
+    (fun (ha : Holds (beq q a)) (hb : Holds (beq q b)) =>
+      h (@eq_trans Nat a q b (@eq_symm Nat q a (beq_sound q a ha)) (beq_sound q b hb)))
+
+# A final load at the shared target distinguishes the two executions.
+theorem sr_same_address_distinguishes (V : Type) (m : Nat -> V) (a : Nat) (x y : V) (h : Not (Eq V x y)) :
+    Not (Eq V (srStore V (srStore V m a x) a y a) (srStore V (srStore V m a y) a x a)) :=
+  fun (e : Eq V (srStore V (srStore V m a x) a y a) (srStore V (srStore V m a y) a x a)) =>
+    h (@eq_symm V y x
+      (@eq_trans V y (srStore V (srStore V m a x) a y a) x
+        (@eq_symm V (srStore V (srStore V m a x) a y a) y (pick_t V (beq a a) y (srStore V m a x a) (beq_refl a)))
+        (@eq_trans V (srStore V (srStore V m a x) a y a) (srStore V (srStore V m a y) a x a) x e
+          (pick_t V (beq a a) x (srStore V m a y a) (beq_refl a)))))
+
+theorem sr_store_other (V : Type) (m : Nat -> V) (i j : Nat) (hne : Not (Eq Nat i j)) (x : V) :
+    Eq V (srStore V m i x j) (m j) :=
+  sr_bit_em (beq j i) (Eq V (srStore V m i x j) (m j))
+    (fun (hj : Holds (beq j i)) => hne (@eq_symm Nat j i (beq_sound j i hj)) (Eq V (srStore V m i x j) (m j)))
+    (fun (hn : Same (beq j i) no) => pick_f V (beq j i) x (m j) hn)
+
+# A load between the stores at the pending target sees its original value.
+theorem sr_intermediate_loads (V : Type) (m : Nat -> V) (i j : Nat) (hne : Not (Eq Nat i j)) (x y : V) :
+    And (Eq V (srStore V m i x j) (m j)) (Eq V (srStore V m j y i) (m i)) :=
+  @and_intro (Eq V (srStore V m i x j) (m j)) (Eq V (srStore V m j y i) (m i))
+    (sr_store_other V m i j hne x)
+    (sr_store_other V m j i (fun (e : Eq Nat j i) => hne (@eq_symm Nat j i e)) y)
+
+# Concrete instances (Lean examples at addresses 0, 1 with values 11, 22,
+# here 1 and 2): both orders agree at every address, and at address 0 the
+# same-address orders end with 2 versus 1.
+def srM : Nat -> Nat := fun (q : Nat) => zero
+theorem sr_ex_commute1 : Eq Nat (srStore Nat (srStore Nat srM zero one) one two one) two := eq_refl two
+theorem sr_ex_commute0 : Eq Nat (srStore Nat (srStore Nat srM one two) zero one zero) one := eq_refl one
+theorem sr_ex_same : Eq Nat (srStore Nat (srStore Nat srM zero one) zero two zero) two := eq_refl two
