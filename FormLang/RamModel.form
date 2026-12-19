@@ -197,3 +197,85 @@ theorem k_rep_append (m : Nat -> Nat) (P : TL) (u : Table) (h : KRep m P) (room 
     KRep (rmAppend kT kC m (kAddr (tlen P))) (tsnoc P u) :=
   rep_append kB kT kC kW k213 m P u h room tmp rk_tmp rk_cursor (rk_small P room)
 
+
+# level_lookup's inner loop: the first offset in [q, q+n) where the
+# candidate at p differs from the temporary at T (Lean `mismatch`).
+def NOpt : Type := %type
+def nnone : NOpt := %ctor
+def nsome : Nat -> NOpt := %ctor
+def noRec : forall (C : NOpt -> Type), C nnone -> (forall (d : Nat), C (nsome d)) -> forall (o : NOpt), C o := %rec
+def noIsSome (o : NOpt) : Bit := noRec (fun (x : NOpt) => Bit) no (fun (d : Nat) => yes) o
+def noGetD (o : NOpt) (d : Nat) : Nat := noRec (fun (x : NOpt) => Nat) d (fun (e : Nat) => e) o
+theorem no_some_none (d : Nat) (X : Prop) (e : Eq NOpt (nsome d) nnone) : X :=
+  holds_no (@eq_subst NOpt (nsome d) nnone (fun (o : NOpt) => Holds (noIsSome o)) e decide) X
+theorem no_some_inj (a b : Nat) (e : Eq NOpt (nsome a) (nsome b)) : Eq Nat a b := @eq_congr NOpt Nat (nsome a) (nsome b) (fun (o : NOpt) => noGetD o a) e
+
+theorem rm_bit_cases (b : Bit) (R : Prop) (y : Holds b -> R) (n : Same b no -> R) : R :=
+  bitInd (fun (c : Bit) => Same b c -> R) y n b (fun (P : Bit -> Prop) (z : P b) => z)
+theorem rm_beq_ne (a b : Nat) (h : Same (beq a b) no) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => holds_no (@eq_subst Nat b a (fun (z : Nat) => Same (beq a z) no) (@eq_symm Nat a b e) h (fun (c : Bit) => Holds c) (rm_beq_refl a))
+
+def rmMis (m : Nat -> Nat) (p T : Nat) : Nat -> Nat -> NOpt :=
+  natRec (fun (n : Nat) => Nat -> NOpt) (fun (q : Nat) => nnone)
+    (fun (n : Nat) (r : Nat -> NOpt) (q : Nat) => pick NOpt (beq (m (add p q)) (m (add T q))) (r (succ q)) (nsome q))
+def RmAgree (m : Nat -> Nat) (p T q d : Nat) : Prop := forall (k : Nat), Le q k -> Lt k d -> Eq Nat (m (add p k)) (m (add T k))
+
+theorem rm_bound_shift (q n k : Nat) (h : Lt k (add (succ q) n)) : Lt k (add q (succ n)) :=
+  @eq_subst Nat (add (succ q) n) (succ (add q n)) (fun (z : Nat) => Lt k z) (succ_add n q) h
+theorem rm_bound_unshift (q n k : Nat) (h : Lt k (add q (succ n))) : Lt k (add (succ q) n) :=
+  @eq_subst Nat (succ (add q n)) (add (succ q) n) (fun (z : Nat) => Lt k z) (@eq_symm Nat (add (succ q) n) (succ (add q n)) (succ_add n q)) h
+
+# One more agreeing offset at q extends agreement on [q+1, d) to [q, d).
+theorem rm_agree_cons (m : Nat -> Nat) (p T q d : Nat) (here : Eq Nat (m (add p q)) (m (add T q))) (rest : RmAgree m p T (succ q) d) : RmAgree m p T q d :=
+  fun (k : Nat) (lo : Le q k) (hi : Lt k d) =>
+    rm_le_cases q k lo (Eq Nat (m (add p k)) (m (add T k)))
+      (fun (lt : Lt q k) => rest k lt hi)
+      (fun (e : Eq Nat q k) => @eq_subst Nat q k (fun (z : Nat) => Eq Nat (m (add p z)) (m (add T z))) e here)
+
+theorem mis_none (m : Nat -> Nat) (p T : Nat) : forall (n q : Nat), Eq NOpt (rmMis m p T n q) nnone -> RmAgree m p T q (add q n) :=
+  natInd (fun (n : Nat) => forall (q : Nat), Eq NOpt (rmMis m p T n q) nnone -> RmAgree m p T q (add q n))
+    (fun (q : Nat) (e : Eq NOpt nnone nnone) (k : Nat) (lo : Le q k) (hi : Lt k q) => lt_irrefl k (Eq Nat (m (add p k)) (m (add T k))) (le_trans (succ k) q k hi lo))
+    (fun (n : Nat) (ih : forall (q : Nat), Eq NOpt (rmMis m p T n q) nnone -> RmAgree m p T q (add q n)) (q : Nat) (e : Eq NOpt (rmMis m p T (succ n) q) nnone) =>
+      rm_bit_cases (beq (m (add p q)) (m (add T q))) (RmAgree m p T q (add q (succ n)))
+        (fun (y : Holds (beq (m (add p q)) (m (add T q)))) =>
+          rm_agree_cons m p T q (add q (succ n)) (beq_sound (m (add p q)) (m (add T q)) y)
+            (fun (k : Nat) (lo : Le (succ q) k) (hi : Lt k (add q (succ n))) =>
+              ih (succ q) (@eq_trans NOpt (rmMis m p T n (succ q)) (rmMis m p T (succ n) q) nnone
+                  (@eq_symm NOpt (rmMis m p T (succ n) q) (rmMis m p T n (succ q)) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) y)) e)
+                k lo (rm_bound_unshift q n k hi)))
+        (fun (f : Same (beq (m (add p q)) (m (add T q))) no) =>
+          no_some_none q (RmAgree m p T q (add q (succ n)))
+            (@eq_trans NOpt (nsome q) (rmMis m p T (succ n) q) nnone
+              (@eq_symm NOpt (rmMis m p T (succ n) q) (nsome q) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) f)) e)))
+
+def RmMisAt (m : Nat -> Nat) (p T q n d : Nat) : Prop :=
+  And (Le q d) (And (Lt d (add q n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d)))
+
+theorem mis_some (m : Nat -> Nat) (p T : Nat) : forall (n q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> RmMisAt m p T q n d :=
+  natInd (fun (n : Nat) => forall (q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> RmMisAt m p T q n d)
+    (fun (q d : Nat) (e : Eq NOpt nnone (nsome d)) => no_some_none d (RmMisAt m p T q zero d) (@eq_symm NOpt nnone (nsome d) e))
+    (fun (n : Nat) (ih : forall (q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> RmMisAt m p T q n d) (q d : Nat) (e : Eq NOpt (rmMis m p T (succ n) q) (nsome d)) =>
+      rm_bit_cases (beq (m (add p q)) (m (add T q))) (RmMisAt m p T q (succ n) d)
+        (fun (y : Holds (beq (m (add p q)) (m (add T q)))) =>
+          (fun (r : RmMisAt m p T (succ q) n d) =>
+            @and_intro (Le q d) (And (Lt d (add q (succ n))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d)))
+              (lt_le q d (@and_left (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r))
+              (@and_intro (Lt d (add q (succ n))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d))
+                (rm_bound_shift q n d (@and_left (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d)) (@and_right (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r)))
+                (@and_intro (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d)
+                  (@and_left (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d) (@and_right (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d)) (@and_right (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r)))
+                  (rm_agree_cons m p T q d (beq_sound (m (add p q)) (m (add T q)) y)
+                    (@and_right (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d) (@and_right (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d)) (@and_right (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r)))))))
+          (ih (succ q) d (@eq_trans NOpt (rmMis m p T n (succ q)) (rmMis m p T (succ n) q) (nsome d)
+            (@eq_symm NOpt (rmMis m p T (succ n) q) (rmMis m p T n (succ q)) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) y)) e)))
+        (fun (f : Same (beq (m (add p q)) (m (add T q))) no) =>
+          @eq_subst Nat q d (fun (z : Nat) => RmMisAt m p T q (succ n) z)
+            (no_some_inj q d (@eq_trans NOpt (nsome q) (rmMis m p T (succ n) q) (nsome d)
+              (@eq_symm NOpt (rmMis m p T (succ n) q) (nsome q) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) f)) e))
+            (@and_intro (Le q q) (And (Lt q (add q (succ n))) (And (Not (Eq Nat (m (add p q)) (m (add T q)))) (RmAgree m p T q q)))
+              (le_refl q)
+              (@and_intro (Lt q (add q (succ n))) (And (Not (Eq Nat (m (add p q)) (m (add T q)))) (RmAgree m p T q q))
+                (rm_bound_shift q n q (le_add_r (succ q) n))
+                (@and_intro (Not (Eq Nat (m (add p q)) (m (add T q)))) (RmAgree m p T q q)
+                  (rm_beq_ne (m (add p q)) (m (add T q)) f)
+                  (fun (k : Nat) (lo : Le q k) (hi : Lt k q) => lt_irrefl k (Eq Nat (m (add p k)) (m (add T k))) (le_trans (succ k) q k hi lo)))))))
