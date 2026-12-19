@@ -238,11 +238,11 @@ GATES = [
      'three seven no) three := eq_refl three',
      'three seven no) seven := eq_refl seven',
      'tuo_ex_bit_no'),
-    ('SysVDisp8',
-     ['svN', 'svAt', 'svCons', 'svStep', 'svDecodeF', 'svDecode', 'svBytes', 'svExpected', 'sv_decoded'],
-     # The rsi load is claimed to use offset 7 instead of 8.
-     'svP six eight', 'svP six seven',
-     'sv_decoded'),
+    ('VectorSumRace',
+     ['vrStep', 'vrHorizontal', 'vr_rot', 'vrHorizontalStep', 'vrHorizontalFold', 'vrVectorSum', 'vr_wadd_assoc', 'vr_pow2_pos', 'vr_vector_sum_u64', 'vr_ex_sum'],
+     # The wrapped sum of [5, 6, 7] mod 8 is claimed to be 3.
+     '(nilL Nat)))))) two := eq_refl two', '(nilL Nat)))))) three := eq_refl three',
+     'vr_ex_sum'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
