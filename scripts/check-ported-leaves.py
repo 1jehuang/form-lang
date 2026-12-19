@@ -18,6 +18,14 @@ GATES = [
      '(andB (beqB (sign x) (sign y)) (bne (sign (lowK icN64 (nadd x y))) (sign x)))',
      '(beqB (sign x) (sign y))',
      'ex_small_flags'),
+    ('MachPrefixWindow',
+     ['count', 'stride', 'Window', 'exactCount', 'positive', 'Move', 'advance', 'spLimit', 'Walk',
+      'walkInvariant', 'walkPositive', 'pgLimit', 'Accepted', 'acceptedRange', 'boundary', 'endPage',
+      'boundaryFacts', 'clamp', 'Check', 'checkInvariant', 'discardPositive', 'ex_walk0'],
+     # A fresh level-4 table gets a zero stack-probe limit instead of 2048.
+     'pick Nat (beq level four) n2048 n4096',
+     'pick Nat (beq level four) zero n4096',
+     'sp_cases'),
 ]
 
 if __name__ == '__main__':
