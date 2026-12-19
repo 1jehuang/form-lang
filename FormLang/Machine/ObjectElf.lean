@@ -3,12 +3,12 @@ import FormLang.Backend.X64Enc
 namespace FormLang.Machine.ObjectElf
 open FormLang.Backend
 
-private def word64 (a : Array UInt8) (off : Nat) : Nat :=
+def word64 (a : Array UInt8) (off : Nat) : Nat :=
   (List.range 8).foldr (fun i n => (a[off + i]?.getD 0).toNat + 256 * n) 0
 
 /-- ELF64 e_shoff, then section 1's sh_size. Missing bytes cannot pass
     the final canonical comparison, including all padding and metadata. -/
-private def textSize (obj : ByteArray) : Nat :=
+def textSize (obj : ByteArray) : Nat :=
   word64 obj.data (word64 obj.data 40 + 64 + 32)
 
 def read (sym : String) (obj : ByteArray) : Option (Array UInt8) :=
