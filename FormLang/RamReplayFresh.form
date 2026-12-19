@@ -121,3 +121,70 @@ theorem rfr_inj (i j : Param) (n n2 k k2 : Nat) (e : Eq Table (rfrTab i n k) (rf
       (@eq_symm Nat (rfrB (rfrTab i n k)) (add n k) (rfr_word0 i n k))
       (@eq_congr Table Nat (rfrTab i n k) (rfrTab j n2 k2) rfrB e))
     (rfr_word0 j n2 k2))
+
+# ---------------------------------------------------------------------------
+# Instance: the replay order. Table t is lift k = t mod 3 of atom g = t / 3,
+# with g < 31 -> (0, g), g < 62 -> (1, g - 31), g < 70 -> (2, g - 62),
+# g = 70 -> (2, 31).
+def rfr10 : Nat := add klFive klFive
+def rfr30 : Nat := mul rfr10 three
+def rfr31 : Nat := succ rfr30
+def rfr62 : Nat := add rfr31 rfr31
+def rfr70 : Nat := mul rfr10 seven
+def rfr213 : Nat := add (mul rfr70 three) three
+def rfrDG (t : Nat) : Nat := natDiv t three
+def rfrDK (t : Nat) : Nat := natMod t three
+def rfrDI (g : Nat) : Param := pick Param (leb (succ g) rfr31) kp0 (pick Param (leb (succ g) rfr62) kp1 kp2)
+def rfrDN (g : Nat) : Nat := pick Nat (leb (succ g) rfr31) g (pick Nat (leb (succ g) rfr62) (natSub g rfr31) (pick Nat (leb (succ g) rfr70) (natSub g rfr62) rfr31))
+def rfrAt (t : Nat) : Table := rfrTab (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)
+
+theorem rfr_at_def0 : Eq Table (rfrAt zero) (rfrTab kp0 zero zero) := eq_refl (rfrTab kp0 zero zero)
+theorem rfr_at_def92 : Eq Table (rfrAt (add (mul rfr30 three) two)) (rfrTab kp0 rfr30 two) := eq_refl (rfrTab kp0 rfr30 two)
+theorem rfr_at_def93 : Eq Table (rfrAt (mul rfr31 three)) (rfrTab kp1 zero zero) := eq_refl (rfrTab kp1 zero zero)
+theorem rfr_at_def212 : Eq Table (rfrAt (add (mul rfr70 three) two)) (rfrTab kp2 rfr31 two) := eq_refl (rfrTab kp2 rfr31 two)
+
+# Encoding g(i,n) * 3 + k inverts the decoding on t < 213 (one linear check).
+def rfrG (i : Param) (n : Nat) : Nat := paramRec (fun (x : Param) => Nat -> Nat) (fun (a : Nat) => a) (fun (a : Nat) => add rfr31 a)
+  (fun (a : Nat) => pick Nat (leb a seven) (add rfr62 a) rfr70) (fun (a : Nat) => zero) i n
+def rfrEnc (i : Param) (n k : Nat) : Nat := add (mul (rfrG i n) three) k
+def rfrOk (q : Nat) : Bit := andB (beq (rfrEnc (rfrDI (rfrDG q)) (rfrDN (rfrDG q)) (rfrDK q)) q) (leb (succ (rfrDK q)) three)
+def rfrChk (n : Nat) : Bit := natRec (fun (x : Nat) => Bit) yes (fun (q : Nat) (r : Bit) => andB (rfrOk q) r) n
+def RfrChkS (n : Nat) : Prop := Holds (rfrChk n) -> forall (q : Nat), Lt q n -> Holds (rfrOk q)
+theorem rfr_chk_sound : forall (n : Nat), RfrChkS n :=
+  natInd RfrChkS (fun (h : Holds yes) (q : Nat) (l : Lt q zero) => holds_no l (Holds (rfrOk q)))
+    (fun (n : Nat) (ih : RfrChkS n) (h : Holds (andB (rfrOk n) (rfrChk n))) (q : Nat) (l : Lt q (succ n)) =>
+      kl_lt_succ_cases q n l (Holds (rfrOk q))
+        (fun (lq : Lt q n) => ih (land_r (rfrOk n) (rfrChk n) h) q lq)
+        (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Holds (rfrOk z)) (@eq_symm Nat q n e) (land_l (rfrOk n) (rfrChk n) h)))
+theorem rfr_chk : Holds (rfrChk rfr213) by decide
+theorem rfr_ok (t : Nat) (ht : Lt t rfr213) : Holds (rfrOk t) := rfr_chk_sound rfr213 rfr_chk t ht
+theorem rfr_enc_dec (t : Nat) (ht : Lt t rfr213) : Eq Nat (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t :=
+  beq_sound (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t (land_l (beq (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t) (leb (succ (rfrDK t)) three) (rfr_ok t ht))
+theorem rfr_dk_lt (t : Nat) (ht : Lt t rfr213) : Lt (rfrDK t) three :=
+  land_r (beq (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t) (leb (succ (rfrDK t)) three) (rfr_ok t ht)
+
+# The 213 replay tables are pairwise distinct.
+theorem rfr_at_ne (t s : Nat) (ht : Lt t rfr213) (hs : Lt s rfr213) (e : Eq Table (rfrAt t) (rfrAt s)) : Eq Nat t s :=
+  (fun (r : RfrInj (rfrDI (rfrDG t)) (rfrDI (rfrDG s)) (rfrDN (rfrDG t)) (rfrDN (rfrDG s)) (rfrDK t) (rfrDK s)) =>
+    @eq_trans Nat t (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) s
+      (@eq_symm Nat (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) t (rfr_enc_dec t ht))
+      (@eq_trans Nat (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) (rfrEnc (rfrDI (rfrDG s)) (rfrDN (rfrDG s)) (rfrDK s)) s
+        (@eq_subst Param (rfrDI (rfrDG t)) (rfrDI (rfrDG s)) (fun (z : Param) => Eq Nat (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) (rfrEnc z (rfrDN (rfrDG s)) (rfrDK s)))
+          (@and_left (Eq Param (rfrDI (rfrDG t)) (rfrDI (rfrDG s))) (And (Eq Nat (rfrDN (rfrDG t)) (rfrDN (rfrDG s))) (Eq Nat (rfrDK t) (rfrDK s))) r)
+          (@eq_subst Nat (rfrDN (rfrDG t)) (rfrDN (rfrDG s)) (fun (z : Nat) => Eq Nat (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) (rfrEnc (rfrDI (rfrDG t)) z (rfrDK s)))
+            (@and_left (Eq Nat (rfrDN (rfrDG t)) (rfrDN (rfrDG s))) (Eq Nat (rfrDK t) (rfrDK s)) (@and_right (Eq Param (rfrDI (rfrDG t)) (rfrDI (rfrDG s))) (And (Eq Nat (rfrDN (rfrDG t)) (rfrDN (rfrDG s))) (Eq Nat (rfrDK t) (rfrDK s))) r))
+            (@eq_subst Nat (rfrDK t) (rfrDK s) (fun (z : Nat) => Eq Nat (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t)) (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) z))
+              (@and_right (Eq Nat (rfrDN (rfrDG t)) (rfrDN (rfrDG s))) (Eq Nat (rfrDK t) (rfrDK s)) (@and_right (Eq Param (rfrDI (rfrDG t)) (rfrDI (rfrDG s))) (And (Eq Nat (rfrDN (rfrDG t)) (rfrDN (rfrDG s))) (Eq Nat (rfrDK t) (rfrDK s))) r))
+              (eq_refl (rfrEnc (rfrDI (rfrDG t)) (rfrDN (rfrDG t)) (rfrDK t))))))
+        (rfr_enc_dec s hs)))
+  (rfr_inj (rfrDI (rfrDG t)) (rfrDI (rfrDG s)) (rfrDN (rfrDG t)) (rfrDN (rfrDG s)) (rfrDK t) (rfrDK s) e)
+
+# The lift of the last table (lift 3 of atom (2,31)) is none of the 213.
+theorem rfr_tab_ne_lift (t : Nat) (ht : Lt t rfr213) : Not (Eq Table (rfrAt t) (rfrTab kp2 rfr31 three)) :=
+  fun (e : Eq Table (rfrAt t) (rfrTab kp2 rfr31 three)) =>
+    lt_irrefl three Falsity
+      (@eq_subst Nat (rfrDK t) three (fun (z : Nat) => Lt z three)
+        (@and_right (Eq Nat (rfrDN (rfrDG t)) rfr31) (Eq Nat (rfrDK t) three)
+          (@and_right (Eq Param (rfrDI (rfrDG t)) kp2) (And (Eq Nat (rfrDN (rfrDG t)) rfr31) (Eq Nat (rfrDK t) three))
+            (rfr_inj (rfrDI (rfrDG t)) kp2 (rfrDN (rfrDG t)) rfr31 (rfrDK t) three e)))
+        (rfr_dk_lt t ht))
