@@ -433,6 +433,17 @@ GATES = [
      'def mfA : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvOr (succ k) (bvShl (succ k) one hi) (bvShr k lo)',
      'def mfA : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvOr (succ k) (bvShl (succ k) one hi) (bvShr k hi)',
      'mf_hand_hi'),
+    ('MyersSimd',
+     ['msSBin', 'msBand', 'msBor', 'msBxor', 'msAndNot', 'msPlus', 'msSOp', 'msOnes', 'msMov', 'msBin', 'msShr', 'msLookup', 'msReadCarry', 'msWriteCarry', 'msAdvance', 'msOutput', 'msSLoop', 'msMkLoop', 'msSt', 'msNine', 'msTen', 'ms13', 'ms14', 'ms15', 'ms63', 'msPutOp', 'msSRun', 'msSId', 'msSTemp', 'msSBuild', 'msSAssign', 'msSysStep', 'msSysLoop', 'msAsmStep', 'msAsmLoop', 'ms_same_step', 'ms_same_vector_code'],
+     # The first step uses OR instead of AND.
+     '(msBin msBand five two p)', '(msBin msBor five two p)',
+     'ms_same_step'),
+    ('X64ResetBytes',
+     ['rbN100', 'rbN29', 'rbN51', 'rbN6', 'rbN32', 'rbN22', 'rbN84', 'rbN5', 'rbN40', 'rbN11', 'rbN28', 'rbN99', 'resetBytes', 'reset_encoded', 'reset_encodeAll', 'reset_decoded', 'rbN12', 'rbN21', 'rb_at', 'rbe1', 'rbe3', 'rbe2', 'rb_dec', 'rbr1', 'rbr3', 'rbr2', 'rbr4', 'rbr5', 'rb_assoc', 'RDJ', 'RGJ', 'SpecP', 'rsp_nil', 'rsp_tl', 'rsp_body', 'rsp_fin', 'rsp_cons', 'rsp_all', 'linked_decode', 'reset_branches'],
+     # The first reset byte (push rbx, 0x53) is changed to 0x52, so the encoder equation must reject.
+     'def resetBytes : Bytes := (bscons (n1 (n1 (n0',
+     'def resetBytes : Bytes := (bscons (n0 (n1 (n0',
+     'reset_encoded'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
