@@ -254,3 +254,49 @@ theorem rf_execute_full (m : Nat -> Nat) (T C B Cap L k g : Nat) (miss : RfMiss 
 theorem rf_successor_pool (T C B Cap L : Nat) (m : Nat -> Nat) (p f : Nat) (pool : Same (leb (succ p) B) no) :
     Eq RmOut (rmSuccessor T C B Cap L m p f) (rmExecute T C B Cap L (rmLift T m p) f) :=
   pick_f RmOut (leb (succ p) B) (rmout m (nsome (succ p))) (rmExecute T C B Cap L (rmLift T m p) f) pool
+
+# Bridge (1): from the RAM representation of an abstract pool P to the
+# scan hypotheses. Only word 0 of the earlier tables and the identity of
+# table k with the temporary table u are needed.
+theorem rf_adr_eq : forall (j p : Nat), Eq Nat (rfAdr p j) (add p (mul j kl80)) :=
+  natInd (fun (j : Nat) => forall (p : Nat), Eq Nat (rfAdr p j) (add p (mul j kl80)))
+    (fun (p : Nat) => eq_refl p)
+    (fun (j : Nat) (ih : forall (p : Nat), Eq Nat (rfAdr p j) (add p (mul j kl80))) (p : Nat) =>
+      @eq_trans Nat (rfAdr (add p kl80) j) (add (add p kl80) (mul j kl80)) (add p (mul (succ j) kl80)) (ih (add p kl80))
+        (@eq_symm Nat (add p (mul (succ j) kl80)) (add (add p kl80) (mul j kl80)) (rm_shift p j)))
+theorem rf_cursor_ne (B j n : Nat) (h : Lt j n) : Same (beq (rfAdr B j) (kAddrG B n)) no :=
+  rm_beq_no (rfAdr B j) (kAddrG B n)
+    (@eq_symm Nat (rfAdr B j) (add B (mul j kl80)) (rf_adr_eq j B) (fun (z : Nat) => Not (Eq Nat z (kAddrG B n)))
+      (rm_lt_ne (kAddrG B j) (kAddrG B n) (le_trans (succ (kAddrG B j)) (add (kAddrG B j) kl80) (kAddrG B n) (add_le_add_l (succ zero) kl80 (kAddrG B j) decide) (address_mono B j n h))))
+def RfWords (P : TL) (u : Table) (k : Nat) : Prop :=
+  forall (j : Nat), Lt j k -> Ex Table (fun (v : Table) => And (Eq TOpt (tget P j) (tsome v)) (Not (Eq Nat (klWord v zero) (klWord u zero))))
+theorem rf_bridge_miss (B C W Cap T : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (k : Nat) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u)
+    (words : RfWords P u k) (len : Le k (tlen P)) : RfMiss m T C B k :=
+  fun (j : Nat) (lj : Lt j k) =>
+    words j lj (And (Same (beq (rfAdr B j) (m C)) no) (Same (beq (m (rfAdr B j)) (m T)) no))
+      (fun (v : Table) (hv : And (Eq TOpt (tget P j) (tsome v)) (Not (Eq Nat (klWord v zero) (klWord u zero)))) =>
+        @and_intro (Same (beq (rfAdr B j) (m C)) no) (Same (beq (m (rfAdr B j)) (m T)) no)
+          (@eq_symm Nat (m C) (kAddrG B (tlen P)) (@and_left (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) rep)))
+            (fun (z : Nat) => Same (beq (rfAdr B j) z) no) (rf_cursor_ne B j (tlen P) (le_trans (succ j) k (tlen P) lj len)))
+          (@eq_symm Nat (rfAdr B j) (add B (mul j kl80)) (rf_adr_eq j B) (fun (z : Nat) => Same (beq (m z) (m T)) no)
+            (rm_beq_no (m (kAddrG B j)) (m T)
+              (fun (e : Eq Nat (m (kAddrG B j)) (m T)) =>
+                @and_right (Eq TOpt (tget P j) (tsome v)) (Not (Eq Nat (klWord v zero) (klWord u zero))) hv
+                  (@eq_trans Nat (klWord v zero) (m (kAddrG B j)) (klWord u zero)
+                    (@eq_symm Nat (m (kAddrG B j)) (klWord v zero) (@and_right (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) rep)) j v (@and_left (Eq TOpt (tget P j) (tsome v)) (Not (Eq Nat (klWord v zero) (klWord u zero))) hv) zero (le_zero (pred kl80))))
+                    (@eq_trans Nat (m (kAddrG B j)) (m T) (klWord u zero) e (tmp zero (le_zero (pred kl80)))))))))
+theorem rf_bridge_hit (B C W Cap T : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (k : Nat) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u)
+    (atk : Eq TOpt (tget P k) (tsome u)) (lk : Lt k (tlen P)) : RfHit m T C (rfAdr B k) :=
+  @eq_symm Nat (rfAdr B k) (add B (mul k kl80)) (rf_adr_eq k B) (fun (z : Nat) => RfHit m T C z)
+    (@and_intro (Same (beq (kAddrG B k) (m C)) no) (RmAgree m (kAddrG B k) T zero kl80)
+      (@eq_symm Nat (m C) (kAddrG B (tlen P)) (@and_left (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) rep)))
+        (fun (z : Nat) => Same (beq (kAddrG B k) z) no)
+        (rf_adr_eq k B (fun (z : Nat) => Same (beq z (kAddrG B (tlen P))) no) (rf_cursor_ne B k (tlen P) lk)))
+      (fun (q : Nat) (lo : Le zero q) (hi : Lt q kl80) =>
+        @eq_trans Nat (m (add (kAddrG B k) q)) (klWord u q) (m (add T q))
+          (@and_right (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) rep)) k u atk q hi)
+          (@eq_symm Nat (m (add T q)) (klWord u q) (tmp q hi))))
+theorem rf_bridge_cursor (B C W Cap : Nat) (m : Nat -> Nat) (P : TL) (rep : RmRep B C W Cap m P) : Same (beq (rfAdr B (tlen P)) (m C)) yes :=
+  rm_same_yes (rfAdr B (tlen P)) (m C)
+    (@eq_trans Nat (rfAdr B (tlen P)) (kAddrG B (tlen P)) (m C) (rf_adr_eq (tlen P) B)
+      (@eq_symm Nat (m C) (kAddrG B (tlen P)) (@and_left (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) rep)))))
