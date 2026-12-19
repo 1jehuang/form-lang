@@ -332,6 +332,7 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.PagedUser.fixed
 #print axioms FormLang.Machine.PagedUser.execution
 #print axioms FormLang.Machine.ObjectProgress.progress
+#print axioms FormLang.Machine.ObjectProgress.runtime
 #print axioms FormLang.Machine.ObjectProgress.divergence
 #print axioms FormLang.Machine.RVProgress.stops_or_long_run
 #print axioms FormLang.Machine.RVProgress.exact_ram_run_of_no_end
