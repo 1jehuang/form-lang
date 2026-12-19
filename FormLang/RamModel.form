@@ -483,16 +483,18 @@ def alInd : forall (C : AL -> Prop), C alnil -> (forall (a : Att) (t : AL), C t 
 def alSum (l : AL) : Nat := alRec (fun (x : AL) => Nat) zero (fun (a : Att) (t : AL) (r : Nat) => add (attN a) r) l
 
 def rmMisF (m : Nat -> Nat) (T p f : Nat) : NOpt := rmMis m p T (nmin f kl80) zero
+def rmTStep (r : Nat -> Nat -> AL) (p f : Nat) : NOpt -> AL :=
+  noRec (fun (o : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (r (add p kl80) (natSub f (succ q))))
+def rmLStep (r : Nat -> Nat -> Nat) (p f : Nat) : NOpt -> Nat :=
+  noRec (fun (o : NOpt) => Nat) (natSub f (nmin f kl80)) (fun (q : Nat) => r (add p kl80) (natSub f (succ q)))
 def rmTrace (m : Nat -> Nat) (T C : Nat) : Nat -> Nat -> Nat -> AL :=
   natRec (fun (s : Nat) => Nat -> Nat -> AL)
     (fun (p f : Nat) => alnil)
-    (fun (s : Nat) (r : Nat -> Nat -> AL) (p f : Nat) => pick AL (beq p (m C)) alnil
-      (noRec (fun (o : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (r (add p kl80) (natSub f (succ q)))) (rmMisF m T p f)))
+    (fun (s : Nat) (r : Nat -> Nat -> AL) (p f : Nat) => pick AL (beq p (m C)) alnil (rmTStep r p f (rmMisF m T p f)))
 def rmLeft (m : Nat -> Nat) (T C : Nat) : Nat -> Nat -> Nat -> Nat :=
   natRec (fun (s : Nat) => Nat -> Nat -> Nat)
     (fun (p f : Nat) => f)
-    (fun (s : Nat) (r : Nat -> Nat -> Nat) (p f : Nat) => pick Nat (beq p (m C)) f
-      (noRec (fun (o : NOpt) => Nat) (natSub f (nmin f kl80)) (fun (q : Nat) => r (add p kl80) (natSub f (succ q))) (rmMisF m T p f)))
+    (fun (s : Nat) (r : Nat -> Nat -> Nat) (p f : Nat) => pick Nat (beq p (m C)) f (rmLStep r p f (rmMisF m T p f)))
 
 def RmBal (m : Nat -> Nat) (T C s : Nat) : Prop := forall (p f : Nat), Eq Nat (add (rmLeft m T C s p f) (alSum (rmTrace m T C s p f))) f
 
@@ -702,3 +704,101 @@ theorem scan_read (B T C W Cap f : Nat) (m : Nat -> Nat) (P : TL) (rep : RmRep B
         (@and_right (Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (add B (mul i kl80))) (Le (attN (alGet (rmTrace m T C Cap B f) i)) kl80)
           (@and_right (Lt i (tlen P)) (And (Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (add B (mul i kl80))) (Le (attN (alGet (rmTrace m T C Cap B f) i)) kl80)) r))))
     (path_get (rmTrace m T C Cap B f) B (tlen P) i (scan_path m T C (tlen P) Cap B f (rep_cap rep) (rep_cursor rep)) hi)
+
+# Lean mismatch_again: a mismatch found within n words is found again with
+# any window n2 that still covers it.
+def RmMisA (m : Nat -> Nat) (p T n : Nat) : Prop :=
+  forall (n2 q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> Lt d (add q n2) -> Eq NOpt (rmMis m p T n2 q) (nsome d)
+theorem mis_again (m : Nat -> Nat) (p T : Nat) : forall (n : Nat), RmMisA m p T n :=
+  natInd (RmMisA m p T)
+    (fun (n2 q d : Nat) (e : Eq NOpt nnone (nsome d)) (l : Lt d (add q n2)) => no_some_none d (Eq NOpt (rmMis m p T n2 q) (nsome d)) (@eq_symm NOpt nnone (nsome d) e))
+    (fun (k : Nat) (ih : RmMisA m p T k) (n2 : Nat) =>
+      nat_cases n2 (fun (z : Nat) => forall (q d : Nat), Eq NOpt (rmMis m p T (succ k) q) (nsome d) -> Lt d (add q z) -> Eq NOpt (rmMis m p T z q) (nsome d))
+        (fun (q d : Nat) (e : Eq NOpt (rmMis m p T (succ k) q) (nsome d)) (l : Lt d q) =>
+          lt_irrefl d (Eq NOpt nnone (nsome d)) (le_trans (succ d) q d l (@and_left (Le q d) (And (Lt d (add q (succ k))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d))) (mis_some m p T (succ k) q d e))))
+        (fun (k2 q d : Nat) (e : Eq NOpt (rmMis m p T (succ k) q) (nsome d)) (l : Lt d (add q (succ k2))) =>
+          rm_bit_cases (beq (m (add p q)) (m (add T q))) (Eq NOpt (rmMis m p T (succ k2) q) (nsome d))
+            (fun (y : Holds (beq (m (add p q)) (m (add T q)))) =>
+              @eq_trans NOpt (rmMis m p T (succ k2) q) (rmMis m p T k2 (succ q)) (nsome d) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k2 (succ q)) (nsome q) y)
+                (ih k2 (succ q) d (@eq_trans NOpt (rmMis m p T k (succ q)) (rmMis m p T (succ k) q) (nsome d)
+                    (@eq_symm NOpt (rmMis m p T (succ k) q) (rmMis m p T k (succ q)) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k (succ q)) (nsome q) y)) e)
+                  (rm_bound_unshift q k2 d l)))
+            (fun (n : Same (beq (m (add p q)) (m (add T q))) no) =>
+              @eq_trans NOpt (rmMis m p T (succ k2) q) (nsome q) (nsome d) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k2 (succ q)) (nsome q) n)
+                (@eq_trans NOpt (nsome q) (rmMis m p T (succ k) q) (nsome d)
+                  (@eq_symm NOpt (rmMis m p T (succ k) q) (nsome q) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k (succ q)) (nsome q) n)) e))))
+
+theorem nmin_lt (d b : Nat) (hb : Lt d b) (h80 : Lt d kl80) : Lt d (nmin b kl80) :=
+  bit_cases (leb b kl80) (Lt d (nmin b kl80))
+    (fun (y : Same (leb b kl80) yes) => @eq_symm Bit (leb b kl80) yes y (fun (c : Bit) => Lt d (pick Nat c b kl80)) hb)
+    (fun (n : Same (leb b kl80) no) => @eq_symm Bit (leb b kl80) no n (fun (c : Bit) => Lt d (pick Nat c b kl80)) h80)
+theorem rm_le_sub (c S b : Nat) (h : Le (add c S) b) : Le S (natSub b c) :=
+  add_le_cancel_r S (natSub b c) c
+    (le_trans (add S c) b (add (natSub b c) c) (@eq_subst Nat (add c S) (add S c) (fun (z : Nat) => Le z b) (add_comm c S) h) (le_sub_add b c))
+
+def RmAgain (m : Nat -> Nat) (T C s : Nat) : Prop :=
+  forall (p f b : Nat), Not (Eq Stop (rmScan m T C s p f) sspent) -> Le (alSum (rmTrace m T C s p f)) b ->
+    And (Eq Stop (rmScan m T C s p b) (rmScan m T C s p f)) (Eq AL (rmTrace m T C s p b) (rmTrace m T C s p f))
+def RmAg2 (m : Nat -> Nat) (T C z p f b : Nat) (ob o : NOpt) : Prop :=
+  And (Eq Stop (rmStep m T (rmScan m T C z) p b ob) (rmStep m T (rmScan m T C z) p f o)) (Eq AL (rmTStep (rmTrace m T C z) p b ob) (rmTStep (rmTrace m T C z) p f o))
+
+theorem step_again (m : Nat -> Nat) (T C z p f b : Nat) (ih : RmAgain m T C z) :
+    forall (o : NOpt), Eq NOpt (rmMisF m T p f) o -> Not (Eq Stop (rmStep m T (rmScan m T C z) p f o) sspent) ->
+      Le (alSum (rmTStep (rmTrace m T C z) p f o)) b -> RmAg2 m T C z p f b (rmMisF m T p b) o :=
+  noInd (fun (o : NOpt) => Eq NOpt (rmMisF m T p f) o -> Not (Eq Stop (rmStep m T (rmScan m T C z) p f o) sspent) ->
+      Le (alSum (rmTStep (rmTrace m T C z) p f o)) b -> RmAg2 m T C z p f b (rmMisF m T p b) o)
+    (fun (e : Eq NOpt (rmMisF m T p f) nnone) (done : Not (Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) sspent)) (enough : Le (nmin f kl80) b) =>
+      (fun (e80 : Le kl80 f) =>
+        (fun (b80 : Le kl80 b) =>
+          (fun (nbf : Eq Nat (nmin b kl80) (nmin f kl80)) =>
+            @eq_subst NOpt nnone (rmMisF m T p b) (fun (x : NOpt) => RmAg2 m T C z p f b x nnone)
+              (@eq_symm NOpt (rmMisF m T p b) nnone (@eq_trans NOpt (rmMisF m T p b) (rmMisF m T p f) nnone (@eq_congr Nat NOpt (nmin b kl80) (nmin f kl80) (fun (k : Nat) => rmMis m p T k zero) nbf) e))
+              (@and_intro (Eq Stop (pick Stop (leb kl80 b) (shit p) sspent) (pick Stop (leb kl80 f) (shit p) sspent)) (Eq AL (alcons (att p (nmin b kl80)) alnil) (alcons (att p (nmin f kl80)) alnil))
+                (@eq_trans Stop (pick Stop (leb kl80 b) (shit p) sspent) (shit p) (pick Stop (leb kl80 f) (shit p) sspent) (pick_t Stop (leb kl80 b) (shit p) sspent b80)
+                  (@eq_symm Stop (pick Stop (leb kl80 f) (shit p) sspent) (shit p) (pick_t Stop (leb kl80 f) (shit p) sspent e80)))
+                (@eq_congr Nat AL (nmin b kl80) (nmin f kl80) (fun (k : Nat) => alcons (att p k) alnil) nbf)))
+            (@eq_trans Nat (nmin b kl80) kl80 (nmin f kl80) (nmin_eq_r b kl80 b80) (@eq_symm Nat (nmin f kl80) kl80 (nmin_eq_r f kl80 e80))))
+          (@eq_subst Nat (nmin f kl80) kl80 (fun (z2 : Nat) => Le z2 b) (nmin_eq_r f kl80 e80) enough))
+        (bit_cases (leb kl80 f) (Le kl80 f) (fun (y : Same (leb kl80 f) yes) => y)
+          (fun (n : Same (leb kl80 f) no) => done (pick_f Stop (leb kl80 f) (shit p) sspent n) (Le kl80 f))))
+    (fun (d : Nat) (e : Eq NOpt (rmMisF m T p f) (nsome d)) (done : Not (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent))
+        (enough : Le (add (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d))))) b) =>
+      (fun (r : And (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d))))
+                    (Eq AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d))))) =>
+        @eq_subst NOpt (nsome d) (rmMisF m T p b) (fun (x : NOpt) => RmAg2 m T C z p f b x (nsome d))
+          (@eq_symm NOpt (rmMisF m T p b) (nsome d)
+            (mis_again m p T (nmin f kl80) (nmin b kl80) zero d e
+              (@eq_subst Nat (nmin b kl80) (add zero (nmin b kl80)) (fun (a : Nat) => Lt d a) (@eq_symm Nat (add zero (nmin b kl80)) (nmin b kl80) (zero_add (nmin b kl80)))
+                (nmin_lt d b
+                  (le_trans (succ d) (add (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d))))) b (le_add_r (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d))))) enough)
+                  (le_trans (succ d) (nmin f kl80) kl80 (mis_lt m T p f d e) (nmin_le_r f kl80))))))
+          (@and_intro (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d))))
+              (Eq AL (alcons (att p (succ d)) (rmTrace m T C z (add p kl80) (natSub b (succ d)))) (alcons (att p (succ d)) (rmTrace m T C z (add p kl80) (natSub f (succ d)))))
+            (@and_left (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d)))) (Eq AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d)))) r)
+            (@eq_congr AL AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d))) (alcons (att p (succ d)))
+              (@and_right (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d)))) (Eq AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d)))) r))))
+        (ih (add p kl80) (natSub f (succ d)) (natSub b (succ d)) done (rm_le_sub (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d)))) b enough)))
+
+def RmAgM (m : Nat -> Nat) (T C z p f b : Nat) (c : Bit) : Prop :=
+  And (Eq Stop (pick Stop c (sfresh p) (rmStep m T (rmScan m T C z) p b (rmMisF m T p b))) (pick Stop c (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f))))
+    (Eq AL (pick AL c alnil (rmTStep (rmTrace m T C z) p b (rmMisF m T p b))) (pick AL c alnil (rmTStep (rmTrace m T C z) p f (rmMisF m T p f))))
+
+# Lean scan_again: a finished search repeats exactly under any budget
+# covering its charge.
+theorem scan_again (m : Nat -> Nat) (T C : Nat) : forall (s : Nat), RmAgain m T C s :=
+  natInd (RmAgain m T C)
+    (fun (p f b : Nat) (done : Not (Eq Stop (rmScan m T C zero p f) sspent)) (enough : Le zero b) =>
+      @and_intro (Eq Stop (rmScan m T C zero p b) (rmScan m T C zero p f)) (Eq AL alnil alnil) (@eq_refl Stop (rmScan m T C zero p f)) (@eq_refl AL alnil))
+    (fun (z : Nat) (ih : RmAgain m T C z) (p f b : Nat) (done : Not (Eq Stop (rmScan m T C (succ z) p f) sspent)) (enough : Le (alSum (rmTrace m T C (succ z) p f)) b) =>
+      bit_cases (beq p (m C)) (RmAgM m T C z p f b (beq p (m C)))
+        (fun (y : Same (beq p (m C)) yes) =>
+          @eq_symm Bit (beq p (m C)) yes y (RmAgM m T C z p f b)
+            (@and_intro (Eq Stop (sfresh p) (sfresh p)) (Eq AL alnil alnil) (@eq_refl Stop (sfresh p)) (@eq_refl AL alnil)))
+        (fun (n : Same (beq p (m C)) no) =>
+          @eq_symm Bit (beq p (m C)) no n (RmAgM m T C z p f b)
+            (step_again m T C z p f b ih (rmMisF m T p f) (@eq_refl NOpt (rmMisF m T p f))
+              (fun (h : Eq Stop (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) sspent) =>
+                done (@eq_trans Stop (rmScan m T C (succ z) p f) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) sspent
+                  (pick_f Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) n) h))
+              (@eq_subst AL (rmTrace m T C (succ z) p f) (rmTStep (rmTrace m T C z) p f (rmMisF m T p f)) (fun (l : AL) => Le (alSum l) b)
+                (pick_f AL (beq p (m C)) alnil (rmTStep (rmTrace m T C z) p f (rmMisF m T p f)) n) enough))))
