@@ -42,3 +42,36 @@ theorem body_k {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
     (C : IL) (tail P : XL) (hP : Eq XLR (lowerA C tail) (xlrok P)) (s s2 : ISt) (cs : Cost) (n : Nat)
     (h : SRun C u64 KBASE gp F (ofNat zero) s (ofNat (illen C)) s2 cs n) (t : XSt) (hR : Rel u64 KBASE gp sp F m0 s t) : BOutG u64 KBASE gp sp F m0 C P s2 n t :=
   @body_g u64 KBASE gp sp F m0 W64 c44 (eq_refl KBASE) k_hc (eq_refl u64) (eq_refl W64) k_hW C tail P hP s s2 cs n h t hR
+
+# Gluing prologue, body and epilogue runs (generic in the code lists).
+theorem add_z (a : Nat) : Eq Nat (add a zero) a := @eq_trans Nat (add a zero) (add zero a) a (add_comm a zero) (nat_zero_add a)
+theorem xs_glue3 {F : XL} {t0 tA t1 t2 : XSt} {a k e n : Nat}
+    (hA : XSteps F (ofNat zero) t0 (ofNat a) tA a) (hB : XSteps F (ofNat a) tA (ofNat (add a k)) t1 n)
+    (hC : XSteps F (ofNat (add a k)) t1 (ofNat (add (add a k) e)) t2 e) :
+    XSteps F (ofNat zero) t0 (ofNat (add (add a k) e)) t2 (add (add a n) e) :=
+  @eq_subst Nat (add a (add n e)) (add (add a n) e) (fun (z : Nat) => XSteps F (ofNat zero) t0 (ofNat (add (add a k) e)) t2 z)
+    (@eq_symm Nat (add (add a n) e) (add a (add n e)) (add_assoc a n e))
+    (@xs_trans F (ofNat zero) (ofNat a) (ofNat (add (add a k) e)) t0 tA t2 a (add n e) hA
+      (@xs_trans F (ofNat a) (ofNat (add a k)) (ofNat (add (add a k) e)) tA t1 t2 n e hB hC))
+theorem all_cons1 (i : XI) (l : XL) (h1 : Holds (seqI i)) (h2 : AllSeq l) : AllSeq (xlcons i l) := @and_intro (Holds (seqI i)) (AllSeq l) h1 h2
+theorem pushL_seq : forall (L : XRL), AllSeq (pushL L) :=
+  xrlInd (fun (L : XRL) => AllSeq (pushL L)) truth (fun (r : N) (L : XRL) (ih : AllSeq (pushL L)) => all_cons1 (xpush r) (pushL L) decide ih)
+theorem popL_seq : forall (L : XRL), AllSeq (popL L) :=
+  xrlInd (fun (L : XRL) => AllSeq (popL L)) truth (fun (r : N) (L : XRL) (ih : AllSeq (popL L)) => all_cons1 (xpop r) (popL L) decide ih)
+# Prologue run: Q = pro base at the head of F = Q ++ P.
+theorem r_pre (Q P : XL) (t0 : XSt) (hs : AllSeq Q) : XSteps (xlapp Q P) (ofNat zero) t0 (ofNat (xllen Q)) (execL Q t0) (xllen Q) :=
+  @eq_subst Nat (add zero (xllen Q)) (xllen Q) (fun (z : Nat) => XSteps (xlapp Q P) (ofNat zero) t0 (ofNat z) (execL Q t0) (xllen Q))
+    (nat_zero_add (xllen Q)) (run_seq (xlapp Q P) P xlnil Q t0 (eq_refl (xlapp Q P)) hs)
+# Body run shifted behind Q.
+theorem r_mid (Q P : XL) (tA t1 : XSt) (k n : Nat) (r : XSteps P (ofNat zero) tA (ofNat k) t1 n) :
+    XSteps (xlapp Q P) (ofNat (xllen Q)) tA (ofNat (add (xllen Q) k)) t1 n :=
+  @eq_subst Nat (add (xllen Q) zero) (xllen Q) (fun (z : Nat) => XSteps (xlapp Q P) (ofNat z) tA (ofNat (add (xllen Q) k)) t1 n)
+    (add_z (xllen Q)) (@xs_shift P (ofNat zero) (ofNat k) tA t1 n Q r)
+# Epilogue run: P = pre ++ (E ++ R), len pre = k.
+theorem r_post (Q pre E R : XL) (k : Nat) (hk : Eq Nat (xllen pre) k) (t1 : XSt) (hs : AllSeq E) :
+    XSteps (xlapp Q (xlapp pre (xlapp E R))) (ofNat (add (xllen Q) k)) t1 (ofNat (add (add (xllen Q) k) (xllen E))) (execL E t1) (xllen E) :=
+  @eq_subst Nat (xllen (xlapp Q pre)) (add (xllen Q) k)
+    (fun (z : Nat) => XSteps (xlapp Q (xlapp pre (xlapp E R))) (ofNat z) t1 (ofNat (add z (xllen E))) (execL E t1) (xllen E))
+    (@eq_trans Nat (xllen (xlapp Q pre)) (add (xllen Q) (xllen pre)) (add (xllen Q) k) (xllen_app Q pre)
+      (@eq_congr Nat Nat (xllen pre) k (add (xllen Q)) hk))
+    (run_seq (xlapp Q (xlapp pre (xlapp E R))) R (xlapp Q pre) E t1 (xlapp_assoc pre (xlapp E R) Q) hs)
