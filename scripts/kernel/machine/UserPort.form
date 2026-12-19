@@ -1,0 +1,38 @@
+import GateEvents
+import GatePhysical
+import UserLog
+
+# Constrain the external empty-tape rules to a specific committed log
+# and an ordinary user register tuple. Starting at the PC of the user
+# epoch does not itself assert that any privileged port is enabled.
+def UHere (W M : Type1) (m : M) (pc : W) (s : XState W M) : Prop :=
+  forall (P : XState W M -> Prop),
+    (forall (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+      P (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) -> P s
+
+def UResume (W M : Type1) (m : M) (pc : W) (r : KSnapshot W) (s : XState W M) : Prop :=
+  forall (P : KSnapshot W -> XState W M -> Prop),
+    (forall (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+      P (keRegs W bp sp pc ax di si dx cx r8 r9 cf zf) (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) -> P r s
+
+def UBus (W M : Type1) (e : XEnv W M XTest) (port : KPort W M) (fetch : XFetch W M)
+    (m : M) (pc : W) (d : KDecode W M) : Prop :=
+  UBoth (fetch m pc xEmpty pc e) (port m pc pc e d)
+
+def uOnce (W : Type1) (pc : W) : XVisits W := xVisit W pc xEmpty pc (xDone W)
+def UTick (W M : Type1) (port : KPort W M) (fetch : XFetch W M)
+    (s : XState W M) (pc : W) (t : XState W M) : Prop :=
+  KPhysical W M (kMachine W M port) fetch s t (uOnce W pc)
+
+def UEpoch (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (port : KPort W M) (fetch : XFetch W M) (m : M) (pc : W) (s : XState W M)
+    (here : UHere W M m pc s) (h : ULog W) (n : M) (update : USame M (uUpdate W M e h m) n)
+    (ip : W) (r : KSnapshot W) (t : XState W M) (done : UResume W M n ip r t)
+    (enable : UBus W M e port fetch m pc (keUserRule W M (uUpdate W M e h) r)),
+    UTick W M port fetch s pc t
+
+def UArrival (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (port : KPort W M) (fetch : XFetch W M) (n : M) (ip : W)
+    (r : KSnapshot W) (t : XState W M) (done : UResume W M n ip r t)
+    (d : KDecode W M) (p : KOp W M) (enable : UBus W M e port fetch n ip d)
+    (rule : d xEmpty p), UTick W M port fetch t ip (kRun W M p t)

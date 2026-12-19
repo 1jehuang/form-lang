@@ -12,14 +12,17 @@ function headSave(body,    id) {
     headRow[id]=body; headAt[id]=start; headLimit[id]=pc
 }
 function headPC(at) { return "(x8 " le32(at) " b00 b00 b00 b00)" }
-function headWalk(id,a,z,    p,tail,rhs) {
+function byteWalk(out,id,a,z,    p,tail,rhs) {
     if (a<textLo || z>textHi || z<=a || z-a>40 || z>=16777216) reject("entry block size")
     rhs="(hWalkEmpty " headPC(z) ")"
     for (p=z-1;p>=a;p--) {
         tail=p+1==z?"xEmpty":tape(p+1,z-p-1)
         rhs="(hWalkByte " substr(le32(p),1,11) " b" octet[p] " " tail " " headPC(z) " " rhs ")"
     }
-    print "theorem step" id " : HWalk " headPC(a) " " tape(a,z-a) " " headPC(z) " := " rhs > head
+    print "theorem " id " : HWalk " headPC(a) " " tape(a,z-a) " " headPC(z) " := " rhs > out
+}
+function headWalk(id,a,z) {
+    byteWalk(head,"step" id,a,z)
     allWalks=allWalks " step" id
 }
 function headString(name,    a,i,s,c) {

@@ -1,0 +1,33 @@
+import UserControl
+import UserDoor
+
+# Field laws are pointwise. Installing a fault updates CR2, the IF
+# update leaves it alone, and neither one changes the pushed words.
+def UFacts (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (ctrl : UControl W M)
+    (put : KPut W M) (fault : W -> M -> W -> M) : Prop :=
+  let load := kLoad W M e;
+  let cr2 := uRegister W M lit ctrl b02;
+  forall (Z : Prop),
+    ((forall (m : M) (a x : W), USame W (load (kStore W M e m a x) a) x) ->
+     (forall (v : W) (m : M) (f : W), USame W (cr2 (fault v m f)) v) ->
+     (forall (v : W) (m : M) (f a : W), USame W (load (fault v m f) a) (load m a)) ->
+     (forall (m : M) (x : W), USame W (cr2 (put b10 m x)) (cr2 m)) ->
+     (forall (m : M) (x a : W), USame W (load (put b10 m x) a) (load m a)) -> Z) -> Z
+
+def uFramed (W M : Type1) (e : XEnv W M XTest) : W :=
+  let push := kDown W M e;
+  let top := kLit W M e (x8 b00 bd0 b16 b00 b00 b00 b00 b00);
+  push (push (push (push (push (push top)))))
+
+def UFired (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (ctrl : UControl W M)
+    (v : W) (k : XByte) (s : XState W M) : Prop :=
+  xHolds (s (xHead W M (fun (m : M) (bp sp pc : W) => xTest
+    (UBoth (USame W (uRegister W M lit ctrl b02 m) v)
+      (UBoth (USame W (kLoad W M e m sp) (keWord W M e k)) (USame W sp (uFramed W M e)))))))
+
+def UPageFault (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (ctrl : UControl W M) : Prop :=
+  forall (put : KPut W M) (flags : M -> XBit -> XBit -> W) (fault : W -> M -> W -> M)
+    (laws : UFacts W M e lit ctrl put fault) (v : W) (k : XByte)
+    (m : M) (pc : W) (r : KSnapshot W) (t : XState W M) (at : UResume W M m pc r t),
+    UFired W M e lit ctrl v k
+      (kRun W M (keIrqFrame W M e put flags (fault v) (keWord W M e b0e) (keWord W M e k) xTrue) t)

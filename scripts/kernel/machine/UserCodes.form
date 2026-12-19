@@ -1,0 +1,95 @@
+import UserOutcome
+
+def UCd (t : UTest) : Prop := forall (k : XByte), UStop t k -> UCode k
+
+theorem ucdAnd (a b : UTest) (ha : UCd a) (hb : UCd b) : UCd (uAnd a b) :=
+  fun (k : XByte) (h : UStop (uAnd a b) k) =>
+    h (UCode k) (ha k) (fun (pass : UPass a) => hb k)
+
+theorem ucdRule (b y n : XBit) (c : XByte) (ok : UCode c) : UCd (uRule b y n c) :=
+  fun (k : XByte) (h : UStop (uRule b y n c) k) => h UCode (fun (off : UBit b n) => ok)
+
+theorem ucdPositive (b : XBit) (c : XByte) (ok : UCode c) : UCd (uNeed b c) :=
+  ucdRule b xTrue xFalse c ok
+theorem ucdNegative (b : XBit) (c : XByte) (ok : UCode c) : UCd (uDeny b c) :=
+  ucdRule b xFalse xTrue c ok
+
+theorem ucdOutside : UCode uOutside :=
+  fun (P : XByte -> Prop) (a : P b00) (b : P b06) (c : P b07) => a
+
+theorem ucdMissing : UCode uMissing :=
+  fun (P : XByte -> Prop) (a : P b00) (b : P b06) (c : P b07) => b
+
+theorem ucdProtected : UCode uProtected :=
+  fun (P : XByte -> Prop) (a : P b00) (b : P b06) (c : P b07) => c
+
+theorem ucdRange (W M : Type1) (e : XEnv W M XTest) (v : W) (top : XTape) :
+    UCd (uRange W M e v top) :=
+  let a := kLit W M e uBegin;
+  let b := kLit W M e top;
+  ucdAnd (uDeny (xLt W M XTest e v a) uOutside) (uNeed (xLt W M XTest e v b) uOutside)
+    (ucdNegative (xLt W M XTest e v a) uOutside ucdOutside)
+    (ucdPositive (xLt W M XTest e v b) uOutside ucdOutside)
+
+theorem ucdLow (W M : Type1) (e : XEnv W M XTest) (p : W) :
+    UCd (uLow W M e p) :=
+  let a := uFrame W M e p;
+  let b := kLit W M e uBoundary;
+  ucdPositive (xLt W M XTest e a b) uOutside ucdOutside
+
+theorem ucdFlag (W M : Type1) (e : XEnv W M XTest) (p : W) (mask val code : XByte) (ok : UCode code) :
+    UCd (uFlag W M e p mask val code) :=
+  let a := uBits W M e p (uByte mask);
+  let b := kLit W M e (uByte val);
+  ucdPositive (xEq W M XTest e a b) code ok
+
+theorem ucdBranch (W M : Type1) (e : XEnv W M XTest) (p : W) :
+    UCd (uBranch W M e p) :=
+  let small := uFlag W M e p b80 b00 uOutside;
+  ucdAnd (uPresent W M e p) (uAnd small (uWrite W M e p))
+    (ucdFlag W M e p b01 b01 uMissing ucdMissing)
+    (ucdAnd small (uWrite W M e p)
+      (ucdFlag W M e p b80 b00 uOutside ucdOutside)
+      (ucdFlag W M e p b07 b07 uProtected ucdProtected))
+
+theorem ucdLeaf (W M : Type1) (e : XEnv W M XTest) (p : W) :
+    UCd (uLeaf W M e p) :=
+  let range := uRange W M e (uFrame W M e p) uBoundary;
+  ucdAnd (uPresent W M e p) (uAnd (uWrite W M e p) range)
+    (ucdFlag W M e p b01 b01 uMissing ucdMissing)
+    (ucdAnd (uWrite W M e p) range
+      (ucdFlag W M e p b07 b07 uProtected ucdProtected)
+      (ucdRange W M e (uFrame W M e p) uBoundary))
+
+theorem ucdOne (W M : Type1) (e : XEnv W M XTest)
+    (m : M) (v p : W) : UCd (uLast W M e m v p) :=
+  let leaf := uRead W M e m v p b0c;
+  ucdAnd (uLow W M e p) (uLeaf W M e leaf) (ucdLow W M e p) (ucdLeaf W M e leaf)
+
+theorem ucdMore (W M : Type1) (e : XEnv W M XTest)
+    (m : M) (v : W) (s : XByte) (k : W -> UTest) (rest : forall (p : W), UCd (k p))
+    (p : W) : UCd (uNext W M e m v s k p) :=
+  let q := uRead W M e m v p s;
+  let check := uBranch W M e q;
+  ucdAnd (uLow W M e p) (uAnd check (k q)) (ucdLow W M e p)
+    (ucdAnd check (k q) (ucdBranch W M e q) (rest q))
+
+# Instantiate the three identical directory levels once, abstracted
+# over the parent transition so no concrete lookup is normalized here.
+theorem ucdLevels (W : Type1) (first : UTest) (step : XByte -> (W -> UTest) -> W -> UTest)
+    (leaf : W -> UTest) (test : UCd first)
+    (go : forall (s : XByte) (next : W -> UTest), (forall (p : W), UCd (next p)) ->
+      forall (q : W), UCd (step s next q))
+    (stop : forall (p : W), UCd (leaf p)) (cr : W) :
+    UCd (uLayout W first step leaf cr) :=
+  let l2 := step b15 leaf;
+  let l3 := step b1e l2;
+  ucdAnd first (step b27 l3 cr) test (go b27 l3 (go b1e l2 (go b15 leaf stop)) cr)
+
+
+theorem uCodes (W M : Type1) (e : XEnv W M XTest) : UCodes W M e :=
+  fun (m : M) (cr v : W) (k : XByte) (h : UFailure W M e m cr v k) =>
+    h (UCode k) (fun (s : UStop (uWalk W M e m cr v) k)
+      (ng : forall (a : W), UGrant W M e m cr v a -> UFalse) =>
+      ucdLevels W (uRange W M e v uEnd) (uNext W M e m v) (uLast W M e m v)
+        (ucdRange W M e v uEnd) (ucdMore W M e m v) (ucdOne W M e m v) cr k s)

@@ -1,0 +1,40 @@
+import UserWalk
+import FrameBytes
+
+# Ownership ranges over physical page frames, indexed by the remaining
+# shift. It is required only for the snapshot optimization. No ownership
+# assumption is used to perform walks against each successive memory.
+def UPages (W : Type1) : Type1 := XByte -> W -> Prop
+def UTable (W M : Type1) (e : XEnv W M XTest) (pages : UPages W) (s : XByte) (p : W) : Prop :=
+  pages s (uFrame W M e p)
+def UBelow (W M : Type1) (e : XEnv W M XTest) (pages : UPages W) (m : M) (s t : XByte) : Prop :=
+  forall (v p : W), UTable W M e pages s p -> UPass (uLow W M e p) ->
+    UPass (uBranch W M e (uRead W M e m v p s)) -> UTable W M e pages t (uRead W M e m v p s)
+def USplit (W M : Type1) (e : XEnv W M XTest) (pages : UPages W) (m : M) (cr : W) : Prop :=
+  forall (v : W) (s : XByte), UPass (uWalk W M e m cr v) ->
+    UTable W M e pages s (uPte W M e m cr v) -> UFalse
+def UOwn (W M : Type1) (e : XEnv W M XTest) (pages : UPages W) (m : M) (cr : W) : Prop :=
+  let child := UBelow W M e pages m;
+  forall (Z : Prop), (UTable W M e pages b27 cr -> child b27 b1e -> child b1e b15 ->
+    child b15 b0c -> USplit W M e pages m cr -> Z) -> Z
+def UAcross (W M : Type1) (e : XEnv W M XTest) (pages : UPages W) (m n : M) : Prop :=
+  forall (s : XByte) (v p : W), UTable W M e pages s p -> UPass (uLow W M e p) ->
+    USame W (uRead W M e m v p s) (uRead W M e n v p s)
+
+# Local numeric law: if one of the eight aligned PTE bytes coincides
+# with a direct-map data byte, the physical frames are the same.
+def UPageLaw (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) : Prop :=
+  forall (v p a l : W) (s : XByte),
+    FRange W inc b08 (uSlot W M e v p s) (uAlias W M e (uPhysical W M e a l)) ->
+    USame W (uFrame W M e p) (uFrame W M e l)
+def UReadLaw (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) : Prop :=
+  forall (m : M) (p a x : W), FOutside W inc b08 p a ->
+    USame W (kLoad W M e m p) (kLoad W M e (xWr W M XTest e b01 m a x) p)
+
+def UAlign (W : Type1) (a b : UTest) (x y : W) : Prop :=
+  forall (Z : Prop), ((UPass a -> UBoth (UPass b) (USame W x y)) ->
+    (UPass b -> UPass a) -> (forall (k : XByte), UStop a k -> UStop b k) ->
+    (forall (k : XByte), UStop b k -> UStop a k) -> Z) -> Z
+def UFixed (W M : Type1) (e : XEnv W M XTest) (m n : M) (cr : W) : Prop :=
+  forall (v : W), UAlign W (uWalk W M e m cr v) (uWalk W M e n cr v)
+    (uTarget W M e m cr v) (uTarget W M e n cr v)

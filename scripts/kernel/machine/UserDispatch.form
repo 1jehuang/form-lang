@@ -1,0 +1,47 @@
+import UserCase
+import UserDoor
+import UserEpoch
+import UserArrival
+import GateAppend
+
+# The ports and page-table algebra are shared; the bus authorizes only
+# the selected (non-speculative) prefix. If the lookup went outside the
+# profile, the page result remains valid but no trap is promised.
+def UReach (W M : Type1) (e : XEnv W M XTest) (m : M) (h : ULog W) (o : UEnd W) (n : M) : Prop :=
+  forall (port : KPort W M) (fetch : XFetch W M) (pc : W) (s : XState W M) (here : UHere W M m pc s)
+    (ip : W) (r : KSnapshot W) (t : XState W M) (done : UResume W M n ip r t)
+    (enable : UBus W M e port fetch m pc (keUserRule W M (uUpdate W M e h) r))
+    (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) (fault : W -> M -> W -> M)
+    (d : KDecode W M) (p : KOp W M) (which : UDoor W M e put flags install fault o d p)
+    (raise : UBus W M e port fetch n ip d) (initial : XState W M) (path : XVisits W)
+    (past : KPhysical W M (kMachine W M port) fetch initial s path),
+    KPhysical W M (kMachine W M port) fetch initial (kRun W M p t)
+      (kAppend W path (xVisit W pc xEmpty pc (uOnce W ip)))
+
+theorem uReach (W M : Type1) (e : XEnv W M XTest) (m : M) (h : ULog W) (o : UEnd W) (n : M)
+    (wrote : USame M (uUpdate W M e h m) n) : UReach W M e m h o n :=
+  fun (port : KPort W M) (fetch : XFetch W M) (pc : W) (s : XState W M) (here : UHere W M m pc s)
+    (ip : W) (r : KSnapshot W) (t : XState W M) (done : UResume W M n ip r t)
+    (enable : UBus W M e port fetch m pc (keUserRule W M (uUpdate W M e h) r))
+    (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) (fault : W -> M -> W -> M)
+    (d : KDecode W M) (p : KOp W M) (which : UDoor W M e put flags install fault o d p)
+    (raise : UBus W M e port fetch n ip d) (initial : XState W M) (path : XVisits W)
+    (past : KPhysical W M (kMachine W M port) fetch initial s path) =>
+    let next := kRun W M p t;
+    let chain := kPhysicalAppend W M (kMachine W M port) fetch;
+    chain initial s next path (xVisit W pc xEmpty pc (uOnce W ip)) past
+      (chain s t next (uOnce W pc) (uOnce W ip)
+        (uEpoch W M e port fetch m pc s here h n wrote ip r t done enable)
+        (uArrival W M e port fetch n ip r t done d p raise
+          (uDoorRule W M e put flags install fault o d p which)))
+
+theorem uExtend (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (cr : W) (m : M) (l h : ULog W) (o : UEnd W) (n : M)
+    (result : UCase W M e byte inc win image cr m l h o n) : UReach W M e m h o n :=
+  result (UReach W M e m h o n)
+    (fun (run : UOrdered W M e cr m l h o n)
+        (bounded : UFinite W h)
+        (range : UEach W (URegion W M e) h)
+        (written : USame M (uUpdate W M e h m) n)
+        (kept : FKeep W M byte win image n)
+        (last : ULast W M e cr n o) => uReach W M e m h o n written)

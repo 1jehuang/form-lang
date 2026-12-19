@@ -1,0 +1,48 @@
+import UserGuards
+import UserSelect
+
+theorem uOne (W M : Type1) (e : XEnv W M XTest) (bits : UBits W M e)
+    (m : M) (v p : W) : UResolved (uLast W M e m v p) :=
+  let leaf := uRead W M e m v p b0c;
+  uResolve (uLow W M e p) (uLeaf W M e leaf) (uCheckLow W M e bits p) (uCheckLeaf W M e bits leaf)
+
+theorem uMore (W M : Type1) (e : XEnv W M XTest) (bits : UBits W M e)
+    (m : M) (v : W) (s : XByte) (k : W -> UTest) (rest : forall (p : W), UResolved (k p))
+    (p : W) : UResolved (uNext W M e m v s k p) :=
+  let q := uRead W M e m v p s;
+  let check := uBranch W M e q;
+  uResolve (uLow W M e p) (uAnd check (k q)) (uCheckLow W M e bits p)
+    (uResolve check (k q) (uCheckBranch W M e bits q) (rest q))
+
+# Instantiate the three identical directory levels once, abstracted
+# over the parent transition so no concrete lookup is normalized here.
+theorem uLevels (W : Type1) (first : UTest) (step : XByte -> (W -> UTest) -> W -> UTest)
+    (leaf : W -> UTest) (test : UResolved first)
+    (go : forall (s : XByte) (next : W -> UTest), (forall (p : W), UResolved (next p)) ->
+      forall (q : W), UResolved (step s next q))
+    (stop : forall (p : W), UResolved (leaf p)) (cr : W) :
+    UResolved (uLayout W first step leaf cr) :=
+  let l2 := step b15 leaf;
+  let l3 := step b1e l2;
+  uResolve first (step b27 l3 cr) test (go b27 l3 (go b1e l2 (go b15 leaf stop)) cr)
+
+
+# Use the checked declarations at their stated types. Re-normalizing
+# every permission test for both alternatives here duplicates the walk.
+def UCallSelect : Prop := forall (W M : Type1) (e : XEnv W M XTest) (m : M) (cr v : W)
+    (decision : UResolved (uWalk W M e m cr v)),
+  UChoice W M e m cr v
+def UCallLevels : Prop := forall (W : Type1) (first : UTest) (step : XByte -> (W -> UTest) -> W -> UTest)
+    (leaf : W -> UTest) (test : UResolved first)
+    (go : forall (s : XByte) (next : W -> UTest), (forall (p : W), UResolved (next p)) ->
+      forall (q : W), UResolved (step s next q))
+    (stop : forall (p : W), UResolved (leaf p)) (cr : W),
+  UResolved (uLayout W first step leaf cr)
+
+theorem uDecide (W M : Type1) (e : XEnv W M XTest) (bits : UBits W M e)
+    (m : M) (cr v : W) : UChoice W M e m cr v :=
+  let freeze := bits (forall (A : Prop), A -> A)
+    (fun (eq : forall (x y : W), RBit (xEq W M XTest e x y))
+         (lt : forall (x y : W), RBit (xLt W M XTest e x y)) (A : Prop) (h : A) => h);
+  freeze UCallSelect uSelect W M e m cr v (freeze UCallLevels uLevels W (uRange W M e v uEnd) (uNext W M e m v) (uLast W M e m v)
+    (uCheckRange W M e bits v uEnd) (uMore W M e bits m v) (uOne W M e bits m v) cr)

@@ -1,0 +1,45 @@
+import UserPort
+
+# Versioned delivery policy. A completed interval can reach SYSCALL or
+# the timer. The two in-profile denials can instead reach vector 14,
+# carrying the failing virtual address into the CR2 update. No event is
+# specified here for an unsupported walk. Actual delivery must be
+# enabled by the platform, including its chosen error and trap state.
+def UDoorway (W M : Type1) : Type2 := UEnd W -> KDecode W M -> KOp W M -> Prop
+def UDoor (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) (fault : W -> M -> W -> M) : UDoorway W M :=
+  fun (o : UEnd W) (d : KDecode W M) (p : KOp W M) =>
+    let word := keWord W M e;
+    let irq := keIrqDecode W M e put flags;
+    let frame := keIrqFrame W M e put flags;
+    forall (P : UDoorway W M),
+      P (uDone W) (keSysDecode W M e put flags install) (keSysFrame W M e put flags install) ->
+      P (uDone W) (irq install (word b20) (word b00) xFalse)
+        (frame install (word b20) (word b00) xFalse) ->
+      (forall (v x : W) (l : ULog W), P (uFailed W v x l b06)
+        (irq (fault v) (word b0e) (word b06) xTrue) (frame (fault v) (word b0e) (word b06) xTrue)) ->
+      (forall (v x : W) (l : ULog W), P (uFailed W v x l b07)
+        (irq (fault v) (word b0e) (word b07) xTrue) (frame (fault v) (word b0e) (word b07) xTrue)) ->
+      P o d p
+
+theorem uDoorRule (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) (fault : W -> M -> W -> M)
+    (o : UEnd W) (d : KDecode W M) (p : KOp W M)
+    (which : UDoor W M e put flags install fault o d p) : d xEmpty p :=
+  let word := keWord W M e;
+  let irq := keIrqHW W M e put flags;
+  which (fun (out : UEnd W) (rule : KDecode W M) (op : KOp W M) => rule xEmpty op)
+    (fun (R : KDecode W M) (h : R xEmpty (keSysHW W M e put flags install)) => h)
+    (fun (R : KDecode W M) (h : R xEmpty (irq install (word b20) (word b00) xFalse)) => h)
+    (fun (v x : W) (l : ULog W) (R : KDecode W M)
+        (h : R xEmpty (irq (fault v) (word b0e) (word b06) xTrue)) => h)
+    (fun (v x : W) (l : ULog W) (R : KDecode W M)
+        (h : R xEmpty (irq (fault v) (word b0e) (word b07) xTrue)) => h)
+
+theorem uDeniedHere (W M : Type1) (e : XEnv W M XTest) (cr : W) (n : M)
+    (v x : W) (l : ULog W) (k : XByte) (end : ULast W M e cr n (uFailed W v x l k)) :
+    UFailure W M e n cr v k :=
+  end (fun (o : UEnd W) => xHolds (o XTest (xTest (forall (Z : Prop), Z -> Z))
+        (fun (q y : W) (r : ULog W) (j : XByte) => xTest (UFailure W M e n cr q j))))
+    (fun (Z : Prop) (z : Z) => z)
+    (fun (q y : W) (r : ULog W) (j : XByte) (why : UFailure W M e n cr q j) => why)
