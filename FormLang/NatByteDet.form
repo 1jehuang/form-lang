@@ -1,0 +1,199 @@
+import NatGEvalX
+
+# Port of Sys/ByteMem.lean `BEval.det` (byte runs are deterministic in state
+# and cost) and `lower_sim_unique` (the lowered byte run is the only one).
+# Inversion of BEval by program shape (binv) replaces Lean's `cases`.
+
+def BBa : Nat -> BBasic -> BSt -> BSt -> BCost -> Prop := fun (B : Nat) (b : BBasic) (st t : BSt) (c : BCost) =>
+  And (bok b st) (And (Eq BSt t (bexec B b st)) (Eq BCost c (bbcost b)))
+def BSq : Nat -> BStmt -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B : Nat) (s1 s2 : BStmt) (st t : BSt) (c : BCost) =>
+  Ex BSt (fun (m : BSt) => Ex BCost (fun (d1 : BCost) => Ex BCost (fun (d2 : BCost) =>
+    And (BEval B s1 st m d1) (And (BEval B s2 m t d2) (Eq BCost c (bcadd d1 d2))))))
+def BIzL : Nat -> Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B r : Nat) (s1 : BStmt) (st t : BSt) (c : BCost) =>
+  And (Eq Nat (bregs st r) zero) (Ex BCost (fun (d1 : BCost) => And (BEval B s1 st t d1) (Eq BCost c (bcadd bbrC d1))))
+def BIzR : Nat -> Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B r : Nat) (s2 : BStmt) (st t : BSt) (c : BCost) =>
+  And (NZ (bregs st r)) (Ex BCost (fun (d1 : BCost) => And (BEval B s2 st t d1) (Eq BCost c (bcadd (bcadd bbrC d1) bbrC))))
+def BWn : Nat -> Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B r : Nat) (b : BStmt) (st t : BSt) (c : BCost) =>
+  Ex BSt (fun (m : BSt) => Ex BCost (fun (d1 : BCost) => Ex BCost (fun (d2 : BCost) =>
+    And (BEval B b st m d1) (And (BEval B (bswhile r b) m t d2) (Eq BCost c (bcadd (bcadd (bcadd bbrC d1) bbrC) d2))))))
+def BWzC : Nat -> BSt -> BSt -> BCost -> Prop := fun (r : Nat) (st t : BSt) (c : BCost) =>
+  And (Eq Nat (bregs st r) zero) (And (Eq BSt t st) (Eq BCost c bbrC))
+def BWnC : Nat -> Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B r : Nat) (b : BStmt) (st t : BSt) (c : BCost) =>
+  And (NZ (bregs st r)) (BWn B r b st t c)
+def BCase : Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B : Nat) => bstmtRec (fun (x : BStmt) => BSt -> BSt -> BCost -> Prop)
+  (fun (b : BBasic) (st t : BSt) (c : BCost) => BBa B b st t c)
+  (fun (s1 s2 : BStmt) (x y : BSt -> BSt -> BCost -> Prop) (st t : BSt) (c : BCost) => BSq B s1 s2 st t c)
+  (fun (r : Nat) (s1 s2 : BStmt) (x y : BSt -> BSt -> BCost -> Prop) (st t : BSt) (c : BCost) => Or (BIzL B r s1 st t c) (BIzR B r s2 st t c))
+  (fun (r : Nat) (b : BStmt) (x : BSt -> BSt -> BCost -> Prop) (st t : BSt) (c : BCost) => Or (BWzC r st t c) (BWnC B r b st t c))
+def BP : Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B : Nat) (p : BStmt) (st t : BSt) (c : BCost) =>
+  And (BEval B p st t c) (BCase B p st t c)
+theorem bpe (B : Nat) (p : BStmt) (st t : BSt) (c : BCost) (h : BP B p st t c) : BEval B p st t c :=
+  @and_left (BEval B p st t c) (BCase B p st t c) h
+
+theorem bp_b (B : Nat) (b : BBasic) (st : BSt) (h : bok b st) : BP B (bsbasic b) st (bexec B b st) (bbcost b) :=
+  @and_intro (BEval B (bsbasic b) st (bexec B b st) (bbcost b)) (BBa B b st (bexec B b st) (bbcost b)) (be_basic B b st h)
+    (@and_intro (bok b st) (And (Eq BSt (bexec B b st) (bexec B b st)) (Eq BCost (bbcost b) (bbcost b))) h
+      (@and_intro (Eq BSt (bexec B b st) (bexec B b st)) (Eq BCost (bbcost b) (bbcost b)) (eq_refl (bexec B b st)) (eq_refl (bbcost b))))
+theorem bsq_i (B : Nat) (s1 s2 : BStmt) (st m t : BSt) (d1 d2 : BCost) (a : BEval B s1 st m d1) (b : BEval B s2 m t d2) : BSq B s1 s2 st t (bcadd d1 d2) :=
+  @ex_intro BSt (fun (m0 : BSt) => Ex BCost (fun (e1 : BCost) => Ex BCost (fun (e2 : BCost) =>
+    And (BEval B s1 st m0 e1) (And (BEval B s2 m0 t e2) (Eq BCost (bcadd d1 d2) (bcadd e1 e2)))))) m
+  (@ex_intro BCost (fun (e1 : BCost) => Ex BCost (fun (e2 : BCost) =>
+    And (BEval B s1 st m e1) (And (BEval B s2 m t e2) (Eq BCost (bcadd d1 d2) (bcadd e1 e2))))) d1
+  (@ex_intro BCost (fun (e2 : BCost) => And (BEval B s1 st m d1) (And (BEval B s2 m t e2) (Eq BCost (bcadd d1 d2) (bcadd d1 e2)))) d2
+    (@and_intro (BEval B s1 st m d1) (And (BEval B s2 m t d2) (Eq BCost (bcadd d1 d2) (bcadd d1 d2))) a
+      (@and_intro (BEval B s2 m t d2) (Eq BCost (bcadd d1 d2) (bcadd d1 d2)) b (eq_refl (bcadd d1 d2))))))
+theorem bp_s (B : Nat) (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost) (h1 : BP B s st st1 c1) (h2 : BP B t st1 st2 c2) : BP B (bsseq s t) st st2 (bcadd c1 c2) :=
+  @and_intro (BEval B (bsseq s t) st st2 (bcadd c1 c2)) (BSq B s t st st2 (bcadd c1 c2))
+    (be_seq B s t st st1 st2 c1 c2 (bpe B s st st1 c1 h1) (bpe B t st1 st2 c2 h2))
+    (bsq_i B s t st st1 st2 c1 c2 (bpe B s st st1 c1 h1) (bpe B t st1 st2 c2 h2))
+theorem bp_z (B r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost) (hz : Eq Nat (bregs st r) zero) (h : BP B s st st2 c) : BP B (bsifz r s t) st st2 (bcadd bbrC c) :=
+  @and_intro (BEval B (bsifz r s t) st st2 (bcadd bbrC c)) (Or (BIzL B r s st st2 (bcadd bbrC c)) (BIzR B r t st st2 (bcadd bbrC c)))
+    (be_ifz_z B r s t st st2 c hz (bpe B s st st2 c h))
+    (@or_inl (BIzL B r s st st2 (bcadd bbrC c)) (BIzR B r t st st2 (bcadd bbrC c))
+      (@and_intro (Eq Nat (bregs st r) zero) (Ex BCost (fun (d1 : BCost) => And (BEval B s st st2 d1) (Eq BCost (bcadd bbrC c) (bcadd bbrC d1)))) hz
+        (@ex_intro BCost (fun (d1 : BCost) => And (BEval B s st st2 d1) (Eq BCost (bcadd bbrC c) (bcadd bbrC d1))) c
+          (@and_intro (BEval B s st st2 c) (Eq BCost (bcadd bbrC c) (bcadd bbrC c)) (bpe B s st st2 c h) (eq_refl (bcadd bbrC c))))))
+theorem bp_nz (B r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost) (hz : NZ (bregs st r)) (h : BP B t st st2 c) : BP B (bsifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC) :=
+  @and_intro (BEval B (bsifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC)) (Or (BIzL B r s st st2 (bcadd (bcadd bbrC c) bbrC)) (BIzR B r t st st2 (bcadd (bcadd bbrC c) bbrC)))
+    (be_ifz_nz B r s t st st2 c hz (bpe B t st st2 c h))
+    (@or_inr (BIzL B r s st st2 (bcadd (bcadd bbrC c) bbrC)) (BIzR B r t st st2 (bcadd (bcadd bbrC c) bbrC))
+      (@and_intro (NZ (bregs st r)) (Ex BCost (fun (d1 : BCost) => And (BEval B t st st2 d1) (Eq BCost (bcadd (bcadd bbrC c) bbrC) (bcadd (bcadd bbrC d1) bbrC)))) hz
+        (@ex_intro BCost (fun (d1 : BCost) => And (BEval B t st st2 d1) (Eq BCost (bcadd (bcadd bbrC c) bbrC) (bcadd (bcadd bbrC d1) bbrC))) c
+          (@and_intro (BEval B t st st2 c) (Eq BCost (bcadd (bcadd bbrC c) bbrC) (bcadd (bcadd bbrC c) bbrC)) (bpe B t st st2 c h) (eq_refl (bcadd (bcadd bbrC c) bbrC))))))
+theorem bp_wz (B r : Nat) (s : BStmt) (st : BSt) (hz : Eq Nat (bregs st r) zero) : BP B (bswhile r s) st st bbrC :=
+  @and_intro (BEval B (bswhile r s) st st bbrC) (Or (BWzC r st st bbrC) (BWnC B r s st st bbrC)) (be_wz B r s st hz)
+    (@or_inl (BWzC r st st bbrC) (BWnC B r s st st bbrC)
+      (@and_intro (Eq Nat (bregs st r) zero) (And (Eq BSt st st) (Eq BCost bbrC bbrC)) hz
+        (@and_intro (Eq BSt st st) (Eq BCost bbrC bbrC) (eq_refl st) (eq_refl bbrC))))
+theorem bwn_i (B r : Nat) (s : BStmt) (st m t : BSt) (d1 d2 : BCost) (a : BEval B s st m d1) (b : BEval B (bswhile r s) m t d2) :
+    BWn B r s st t (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) :=
+  @ex_intro BSt (fun (m0 : BSt) => Ex BCost (fun (e1 : BCost) => Ex BCost (fun (e2 : BCost) =>
+    And (BEval B s st m0 e1) (And (BEval B (bswhile r s) m0 t e2) (Eq BCost (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) (bcadd (bcadd (bcadd bbrC e1) bbrC) e2)))))) m
+  (@ex_intro BCost (fun (e1 : BCost) => Ex BCost (fun (e2 : BCost) =>
+    And (BEval B s st m e1) (And (BEval B (bswhile r s) m t e2) (Eq BCost (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) (bcadd (bcadd (bcadd bbrC e1) bbrC) e2))))) d1
+  (@ex_intro BCost (fun (e2 : BCost) => And (BEval B s st m d1) (And (BEval B (bswhile r s) m t e2) (Eq BCost (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) (bcadd (bcadd (bcadd bbrC d1) bbrC) e2)))) d2
+    (@and_intro (BEval B s st m d1) (And (BEval B (bswhile r s) m t d2) (Eq BCost (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) (bcadd (bcadd (bcadd bbrC d1) bbrC) d2))) a
+      (@and_intro (BEval B (bswhile r s) m t d2) (Eq BCost (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) (bcadd (bcadd (bcadd bbrC d1) bbrC) d2)) b
+        (eq_refl (bcadd (bcadd (bcadd bbrC d1) bbrC) d2))))))
+theorem bp_wnz (B r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost) (hz : NZ (bregs st r)) (h1 : BP B s st st1 c1) (h2 : BP B (bswhile r s) st1 st2 c2) :
+    BP B (bswhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) :=
+  @and_intro (BEval B (bswhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2))
+    (Or (BWzC r st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) (BWnC B r s st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)))
+    (be_wnz B r s st st1 st2 c1 c2 hz (bpe B s st st1 c1 h1) (bpe B (bswhile r s) st1 st2 c2 h2))
+    (@or_inr (BWzC r st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) (BWnC B r s st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2))
+      (@and_intro (NZ (bregs st r)) (BWn B r s st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) hz
+        (bwn_i B r s st st1 st2 c1 c2 (bpe B s st st1 c1 h1) (bpe B (bswhile r s) st1 st2 c2 h2))))
+
+# Inversion of a byte run by the shape of the program.
+theorem binv (B : Nat) (p : BStmt) (st t : BSt) (c : BCost) (h : BEval B p st t c) : BCase B p st t c :=
+  @and_right (BEval B p st t c) (BCase B p st t c) (h (BP B) (bp_b B) (bp_s B) (bp_z B) (bp_nz B) (bp_wz B) (bp_wnz B))
+
+# Determinism.
+def BDQ : BSt -> BSt -> BCost -> BCost -> Prop := fun (a b : BSt) (c d : BCost) => And (Eq BSt a b) (Eq BCost c d)
+def BDM : Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B : Nat) (p : BStmt) (st st1 : BSt) (c1 : BCost) =>
+  forall (st2 : BSt) (c2 : BCost), BEval B p st st2 c2 -> BDQ st1 st2 c1 c2
+theorem dq_i (a b : BSt) (c d : BCost) (h : Eq BSt a b) (k : Eq BCost c d) : BDQ a b c d := @and_intro (Eq BSt a b) (Eq BCost c d) h k
+theorem cg1 (f : BCost -> BCost) (a b : BCost) (h : Eq BCost a b) : Eq BCost (f a) (f b) :=
+  @eq_subst BCost a b (fun (z : BCost) => Eq BCost (f a) (f z)) h (eq_refl (f a))
+theorem cg2 (a b c d : BCost) (h : Eq BCost a b) (k : Eq BCost c d) : Eq BCost (bcadd a c) (bcadd b d) :=
+  @eq_trans BCost (bcadd a c) (bcadd b c) (bcadd b d) (cg1 (fun (z : BCost) => bcadd z c) a b h) (cg1 (bcadd b) c d k)
+theorem bmv (B : Nat) (p : BStmt) (a b t : BSt) (c : BCost) (h : Eq BSt a b) (e : BEval B p a t c) : BEval B p b t c :=
+  @eq_subst BSt a b (fun (z : BSt) => BEval B p z t c) h e
+
+theorem dm_b (B : Nat) (b : BBasic) (st : BSt) (h : bok b st) : BDM B (bsbasic b) st (bexec B b st) (bbcost b) :=
+  fun (st2 : BSt) (c2 : BCost) (k : BEval B (bsbasic b) st st2 c2) =>
+    binv B (bsbasic b) st st2 c2 k (BDQ (bexec B b st) st2 (bbcost b) c2)
+      (fun (o : bok b st) (q : And (Eq BSt st2 (bexec B b st)) (Eq BCost c2 (bbcost b))) =>
+        q (BDQ (bexec B b st) st2 (bbcost b) c2) (fun (e1 : Eq BSt st2 (bexec B b st)) (e2 : Eq BCost c2 (bbcost b)) =>
+          dq_i (bexec B b st) st2 (bbcost b) c2 (@eq_symm BSt st2 (bexec B b st) e1) (@eq_symm BCost c2 (bbcost b) e2)))
+theorem dm_s (B : Nat) (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost) (i1 : BDM B s st st1 c1) (i2 : BDM B t st1 st2 c2) : BDM B (bsseq s t) st st2 (bcadd c1 c2) :=
+  fun (st3 : BSt) (c3 : BCost) (k : BEval B (bsseq s t) st st3 c3) =>
+    binv B (bsseq s t) st st3 c3 k (BDQ st2 st3 (bcadd c1 c2) c3) (fun (m : BSt) (e : Ex BCost (fun (d1 : BCost) => Ex BCost (fun (d2 : BCost) =>
+        And (BEval B s st m d1) (And (BEval B t m st3 d2) (Eq BCost c3 (bcadd d1 d2)))))) =>
+      e (BDQ st2 st3 (bcadd c1 c2) c3) (fun (d1 : BCost) (e2 : Ex BCost (fun (d2 : BCost) => And (BEval B s st m d1) (And (BEval B t m st3 d2) (Eq BCost c3 (bcadd d1 d2))))) =>
+        e2 (BDQ st2 st3 (bcadd c1 c2) c3) (fun (d2 : BCost) (q : And (BEval B s st m d1) (And (BEval B t m st3 d2) (Eq BCost c3 (bcadd d1 d2)))) =>
+          q (BDQ st2 st3 (bcadd c1 c2) c3) (fun (qa : BEval B s st m d1) (qr : And (BEval B t m st3 d2) (Eq BCost c3 (bcadd d1 d2))) =>
+            qr (BDQ st2 st3 (bcadd c1 c2) c3) (fun (qb : BEval B t m st3 d2) (qc : Eq BCost c3 (bcadd d1 d2)) =>
+              i1 m d1 qa (BDQ st2 st3 (bcadd c1 c2) c3) (fun (em : Eq BSt st1 m) (ec : Eq BCost c1 d1) =>
+                i2 st3 d2 (bmv B t m st1 st3 d2 (@eq_symm BSt st1 m em) qb) (BDQ st2 st3 (bcadd c1 c2) c3) (fun (f1 : Eq BSt st2 st3) (f2 : Eq BCost c2 d2) =>
+                  dq_i st2 st3 (bcadd c1 c2) c3 f1
+                    (@eq_trans BCost (bcadd c1 c2) (bcadd d1 d2) c3 (cg2 c1 d1 c2 d2 ec f2) (@eq_symm BCost c3 (bcadd d1 d2) qc)))))))))
+theorem dm_z (B r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost) (hz : Eq Nat (bregs st r) zero) (i : BDM B s st st2 c) : BDM B (bsifz r s t) st st2 (bcadd bbrC c) :=
+  fun (st3 : BSt) (c3 : BCost) (k : BEval B (bsifz r s t) st st3 c3) =>
+    binv B (bsifz r s t) st st3 c3 k (BDQ st2 st3 (bcadd bbrC c) c3)
+      (fun (u : BIzL B r s st st3 c3) => u (BDQ st2 st3 (bcadd bbrC c) c3)
+        (fun (z : Eq Nat (bregs st r) zero) (ex : Ex BCost (fun (d1 : BCost) => And (BEval B s st st3 d1) (Eq BCost c3 (bcadd bbrC d1)))) =>
+          ex (BDQ st2 st3 (bcadd bbrC c) c3) (fun (d1 : BCost) (q : And (BEval B s st st3 d1) (Eq BCost c3 (bcadd bbrC d1))) =>
+            q (BDQ st2 st3 (bcadd bbrC c) c3) (fun (qa : BEval B s st st3 d1) (qc : Eq BCost c3 (bcadd bbrC d1)) =>
+              i st3 d1 qa (BDQ st2 st3 (bcadd bbrC c) c3) (fun (f1 : Eq BSt st2 st3) (f2 : Eq BCost c d1) =>
+                dq_i st2 st3 (bcadd bbrC c) c3 f1
+                  (@eq_trans BCost (bcadd bbrC c) (bcadd bbrC d1) c3 (cg1 (bcadd bbrC) c d1 f2) (@eq_symm BCost c3 (bcadd bbrC d1) qc)))))))
+      (fun (u : BIzR B r t st st3 c3) => u (BDQ st2 st3 (bcadd bbrC c) c3)
+        (fun (nz : NZ (bregs st r)) (ex : Ex BCost (fun (d1 : BCost) => And (BEval B t st st3 d1) (Eq BCost c3 (bcadd (bcadd bbrC d1) bbrC)))) =>
+          nz hz (BDQ st2 st3 (bcadd bbrC c) c3)))
+theorem dm_nz (B r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost) (hz : NZ (bregs st r)) (i : BDM B t st st2 c) : BDM B (bsifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC) :=
+  fun (st3 : BSt) (c3 : BCost) (k : BEval B (bsifz r s t) st st3 c3) =>
+    binv B (bsifz r s t) st st3 c3 k (BDQ st2 st3 (bcadd (bcadd bbrC c) bbrC) c3)
+      (fun (u : BIzL B r s st st3 c3) => u (BDQ st2 st3 (bcadd (bcadd bbrC c) bbrC) c3)
+        (fun (z : Eq Nat (bregs st r) zero) (ex : Ex BCost (fun (d1 : BCost) => And (BEval B s st st3 d1) (Eq BCost c3 (bcadd bbrC d1)))) =>
+          hz z (BDQ st2 st3 (bcadd (bcadd bbrC c) bbrC) c3)))
+      (fun (u : BIzR B r t st st3 c3) => u (BDQ st2 st3 (bcadd (bcadd bbrC c) bbrC) c3)
+        (fun (nz : NZ (bregs st r)) (ex : Ex BCost (fun (d1 : BCost) => And (BEval B t st st3 d1) (Eq BCost c3 (bcadd (bcadd bbrC d1) bbrC)))) =>
+          ex (BDQ st2 st3 (bcadd (bcadd bbrC c) bbrC) c3) (fun (d1 : BCost) (q : And (BEval B t st st3 d1) (Eq BCost c3 (bcadd (bcadd bbrC d1) bbrC))) =>
+            q (BDQ st2 st3 (bcadd (bcadd bbrC c) bbrC) c3) (fun (qa : BEval B t st st3 d1) (qc : Eq BCost c3 (bcadd (bcadd bbrC d1) bbrC)) =>
+              i st3 d1 qa (BDQ st2 st3 (bcadd (bcadd bbrC c) bbrC) c3) (fun (f1 : Eq BSt st2 st3) (f2 : Eq BCost c d1) =>
+                dq_i st2 st3 (bcadd (bcadd bbrC c) bbrC) c3 f1
+                  (@eq_trans BCost (bcadd (bcadd bbrC c) bbrC) (bcadd (bcadd bbrC d1) bbrC) c3
+                    (cg1 (fun (x : BCost) => bcadd (bcadd bbrC x) bbrC) c d1 f2) (@eq_symm BCost c3 (bcadd (bcadd bbrC d1) bbrC) qc)))))))
+theorem dm_wz (B r : Nat) (s : BStmt) (st : BSt) (hz : Eq Nat (bregs st r) zero) : BDM B (bswhile r s) st st bbrC :=
+  fun (st3 : BSt) (c3 : BCost) (k : BEval B (bswhile r s) st st3 c3) =>
+    binv B (bswhile r s) st st3 c3 k (BDQ st st3 bbrC c3)
+      (fun (u : BWzC r st st3 c3) => u (BDQ st st3 bbrC c3) (fun (z : Eq Nat (bregs st r) zero) (q : And (Eq BSt st3 st) (Eq BCost c3 bbrC)) =>
+        q (BDQ st st3 bbrC c3) (fun (e1 : Eq BSt st3 st) (e2 : Eq BCost c3 bbrC) =>
+          dq_i st st3 bbrC c3 (@eq_symm BSt st3 st e1) (@eq_symm BCost c3 bbrC e2))))
+      (fun (u : BWnC B r s st st3 c3) => u (BDQ st st3 bbrC c3) (fun (nz : NZ (bregs st r)) (w : BWn B r s st st3 c3) => nz hz (BDQ st st3 bbrC c3)))
+theorem dm_wnz (B r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost) (hz : NZ (bregs st r)) (i1 : BDM B s st st1 c1) (i2 : BDM B (bswhile r s) st1 st2 c2) :
+    BDM B (bswhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) :=
+  fun (st3 : BSt) (c3 : BCost) (k : BEval B (bswhile r s) st st3 c3) =>
+    binv B (bswhile r s) st st3 c3 k (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3)
+      (fun (u : BWzC r st st3 c3) => u (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3)
+        (fun (z : Eq Nat (bregs st r) zero) (q : And (Eq BSt st3 st) (Eq BCost c3 bbrC)) => hz z (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3)))
+      (fun (u : BWnC B r s st st3 c3) => u (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3) (fun (nz : NZ (bregs st r)) (w : BWn B r s st st3 c3) =>
+        w (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3) (fun (m : BSt) (e : Ex BCost (fun (d1 : BCost) => Ex BCost (fun (d2 : BCost) =>
+            And (BEval B s st m d1) (And (BEval B (bswhile r s) m st3 d2) (Eq BCost c3 (bcadd (bcadd (bcadd bbrC d1) bbrC) d2)))))) =>
+          e (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3) (fun (d1 : BCost) (e2 : Ex BCost (fun (d2 : BCost) =>
+              And (BEval B s st m d1) (And (BEval B (bswhile r s) m st3 d2) (Eq BCost c3 (bcadd (bcadd (bcadd bbrC d1) bbrC) d2))))) =>
+            e2 (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3) (fun (d2 : BCost) (q : And (BEval B s st m d1) (And (BEval B (bswhile r s) m st3 d2) (Eq BCost c3 (bcadd (bcadd (bcadd bbrC d1) bbrC) d2)))) =>
+              q (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3) (fun (qa : BEval B s st m d1) (qr : And (BEval B (bswhile r s) m st3 d2) (Eq BCost c3 (bcadd (bcadd (bcadd bbrC d1) bbrC) d2))) =>
+                qr (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3) (fun (qb : BEval B (bswhile r s) m st3 d2) (qc : Eq BCost c3 (bcadd (bcadd (bcadd bbrC d1) bbrC) d2)) =>
+                  i1 m d1 qa (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3) (fun (em : Eq BSt st1 m) (ec : Eq BCost c1 d1) =>
+                    i2 st3 d2 (bmv B (bswhile r s) m st1 st3 d2 (@eq_symm BSt st1 m em) qb) (BDQ st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3)
+                      (fun (f1 : Eq BSt st2 st3) (f2 : Eq BCost c2 d2) =>
+                        dq_i st2 st3 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) c3 f1
+                          (@eq_trans BCost (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) c3
+                            (cg2 (bcadd (bcadd bbrC c1) bbrC) (bcadd (bcadd bbrC d1) bbrC) c2 d2 (cg1 (fun (x : BCost) => bcadd (bcadd bbrC x) bbrC) c1 d1 ec) f2)
+                            (@eq_symm BCost c3 (bcadd (bcadd (bcadd bbrC d1) bbrC) d2) qc)))))))))))
+
+# Lean `BEval.det`.
+theorem beval_det {B : Nat} {s : BStmt} {st a b : BSt} {c d : BCost} (h1 : BEval B s st a c) (h2 : BEval B s st b d) :
+    And (Eq BSt a b) (Eq BCost c d) :=
+  h1 (BDM B) (dm_b B) (dm_s B) (dm_z B) (dm_nz B) (dm_wz B) (dm_wnz B) b d h2
+
+# Lean `lower_sim_unique`: the byte run of a lowered guarded program is the only
+# one. It represents the word result at the word cost. (Form puts implicit
+# binders first; the hypotheses are Lean's.)
+theorem lower_sim_unique {s : Stmt} {st st2 : MSt} {c : Cost} {p : BStmt} {b b2 : BSt} {c2 : BCost} (h : GEval Fit64 s st st2 c)
+    (hl : Eq OBSt (lowS s) (obsome p)) (hr : BRel st b) (he : BEval b256 p b b2 c2) :
+    And (BRel st2 b2) (Eq BCost c2 (toBC c)) :=
+  lower_sim h p b hl hr (And (BRel st2 b2) (Eq BCost c2 (toBC c)))
+    (fun (b3 : BSt) (a : And (BEval b256 p b b3 (toBC c)) (BRel st2 b3)) =>
+      a (And (BRel st2 b2) (Eq BCost c2 (toBC c))) (fun (e : BEval b256 p b b3 (toBC c)) (r : BRel st2 b3) =>
+        @beval_det b256 p b b2 b3 c2 (toBC c) he e (And (BRel st2 b2) (Eq BCost c2 (toBC c)))
+          (fun (x : Eq BSt b2 b3) (y : Eq BCost c2 (toBC c)) =>
+            @and_intro (BRel st2 b2) (Eq BCost c2 (toBC c)) (@eq_subst BSt b3 b2 (BRel st2) (@eq_symm BSt b2 b3 x) r) y)))
+
+# Concrete instance: a zero-guard loop exits in one branch, and determinism pins
+# any other run of it to the same state and cost.
+def bdS0 : BSt := bst (fun (i : Nat) => zero) (fun (i : Nat) => zero)
+theorem bd_reg (p : BStmt) (st2 : BSt) (c2 : BCost) (k : BEval b256 (bswhile zero p) bdS0 st2 c2) : And (Eq BSt bdS0 st2) (Eq BCost bbrC c2) :=
+  @beval_det b256 (bswhile zero p) bdS0 bdS0 st2 bbrC c2 (be_wz b256 zero p bdS0 (eq_refl zero)) k
