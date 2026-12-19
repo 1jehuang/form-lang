@@ -226,6 +226,12 @@ GATES = [
      'two three) six := eq_refl six',
      'two three) five := eq_refl five',
      'tub_ex_prod'),
+    ('S2TermUniverseOrder',
+     ['tuoBit', 'tuoOrderFields', 'tuoBridgeFields', 'OrderedAlgebra', 'tuo_toSeparated', 'tuo_ex_bit_yes', 'tuo_ex_bit_no'],
+     # Bit no is claimed to give top (7) instead of bot.
+     'three seven no) three := eq_refl three',
+     'three seven no) seven := eq_refl seven',
+     'tuo_ex_bit_no'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
