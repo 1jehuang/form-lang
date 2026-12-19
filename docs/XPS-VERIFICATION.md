@@ -229,7 +229,7 @@ No setting was changed.
 | `device_ownership` | Specify authenticated requests, exclusive ownership, bounded completion, timeouts and failed transfers. | Replace emulator-only exit with a reviewed physical protocol and demonstrate actual ownership and delivery. |
 | `resets` | Model a crash at every reservation, reply, scrub and reuse boundary. Prove no duplicate debit, stale acceptance or reuse before cleanup. | Validate persistence, anti-rollback, power loss and removal of residual or in-flight data on a dedicated test system. |
 | `timing_speculation` | Define [permitted disclosures](SERVICE-PROOFS.md#observer-policy) first. Compare traces including failures, completion, contention, caches and speculative effects. | Justify the observer and hardware assumptions independently. Samples cannot prove absence of leakage or worst-case cycles. |
-| `review` | Freeze target, artifact, allowed environments, competitors, metrics, assumptions, failures and reproducible evidence. | Independent review against [release criteria](RUNTIME-RELEASE.md#review-obligations), including attempted accesses, boundary costs, optimality and zero-cost safety. No physical profile is approved. |
+| `review` | Freeze target, artifact, allowed environments, competitors, metrics, assumptions, failures and reproducible evidence. | Independent review against [release criteria](RUNTIME-RELEASE.md#review-obligations), including attempted accesses, boundary costs, optimality and zero-cost safety. No physical CPU release spec is approved. |
 
 Only pursue this track if the product needs to replace the trusted host.
 Choose the observer and recovery policy first. Resolve boot, CPU, memory,

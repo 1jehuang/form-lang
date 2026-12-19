@@ -14,7 +14,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = "x86-64-sysv/levenshtein-vertical/avx2-v1"
+SPEC = "x86-64-sysv/levenshtein-vertical/avx2-v1"
 MODULE = "FormLang.Levenshtein.VerticalCall"
 TOY = "demo-copy/toy-v6/exact-scope"
 
@@ -94,12 +94,12 @@ class VerticalRelease(unittest.TestCase):
                check=True)
         sp.run(["git", "checkout", "-q", "--detach", revision], cwd=self.repo, check=True)
         proposal = json.loads((self.repo / "config/review/vertical-avx2-v1.json").read_text())
-        self.assertEqual(list(proposal), [PROFILE])
-        self.entry = proposal[PROFILE]
+        self.assertEqual(list(proposal), [SPEC])
+        self.entry = proposal[SPEC]
         self.registry = self.repo / "config/runtime-policies.json"
         self.policies = json.loads(self.registry.read_text())
-        if PROFILE in self.policies:
-            self.assertEqual(self.policies.pop(PROFILE), self.entry)
+        if SPEC in self.policies:
+            self.assertEqual(self.policies.pop(SPEC), self.entry)
 
     def commit_registry(self, policies):
         # Record an actual proof-input revision in the disposable clone. Never
@@ -118,11 +118,11 @@ class VerticalRelease(unittest.TestCase):
         raw.write_bytes(b"\x01\x00")
 
         def publish(exe):
-            return sp.run([exe, "--publish", raw, bundle, "--profile", TOY,
+            return sp.run([exe, "--publish", raw, bundle, "--spec", TOY,
                            "--certificate", "ReleaseWitness.demoLiteral"], cwd=self.repo,
                           env={"PATH": ""}, capture_output=True, text=True, timeout=60)
 
-        for policies in ({**self.policies, PROFILE: self.entry}, {PROFILE: self.entry, **self.policies}):
+        for policies in ({**self.policies, SPEC: self.entry}, {SPEC: self.entry, **self.policies}):
             with self.subTest(first=next(iter(policies))):
                 revision = self.commit_registry(policies)
                 snapshot = self.registry.read_bytes()
@@ -140,9 +140,10 @@ class VerticalRelease(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 with zipfile.ZipFile(bundle) as z:
                     manifest = json.loads(z.read("manifest.json"))
+                    self.assertEqual(manifest["format"], "formlang-form-certificate-v2")
                     self.assertEqual(z.read("config/runtime-policies.json"), snapshot)
                     self.assertEqual(manifest["proof_inputs_revision"], revision)
-                    self.assertEqual(manifest["profile"], TOY)
+                    self.assertEqual(manifest["spec"], TOY)
                     self.assertEqual(manifest["contract"], policies[TOY])
                     self.assertTrue(manifest.keys().isdisjoint(policies))
                 # Same host, same toy bytes, same valid JSON layout. A change
@@ -152,7 +153,7 @@ class VerticalRelease(unittest.TestCase):
                 first = changed.index(json.dumps(self.entry["scope"]).encode()) + 1
                 changed[first] ^= 0x20  # ASCII case of the first letter
                 self.assertEqual(json.loads(changed)[TOY], policies[TOY])
-                self.assertNotEqual(json.loads(changed)[PROFILE], self.entry)
+                self.assertNotEqual(json.loads(changed)[SPEC], self.entry)
                 self.registry.write_bytes(changed)
                 refused = publish(host)
                 self.assertNotEqual(refused.returncode, 0)
@@ -187,7 +188,7 @@ class VerticalRelease(unittest.TestCase):
 
         def publish(proof=MODULE + ".certificate"):
             return sp.run([sys.executable, "scripts/release-runtime.py", raw, bundle,
-                           "--profile", PROFILE, "--certificate", proof],
+                           "--spec", SPEC, "--certificate", proof],
                           cwd=repo, text=True, capture_output=True, timeout=240)
 
         # Exercise both decisions of the normal publisher. Only this disposable
@@ -195,21 +196,22 @@ class VerticalRelease(unittest.TestCase):
         self.registry.write_text(json.dumps(self.policies))
         denied = publish()
         self.assertNotEqual(denied.returncode, 0)
-        self.assertIn("no approved timing policy", denied.stderr)
+        self.assertIn("no approved release spec", denied.stderr)
         self.assertFalse(bundle.exists())
-        revision = self.commit_registry({**self.policies, PROFILE: entry})
+        revision = self.commit_registry({**self.policies, SPEC: entry})
         passed = publish()
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         original = bundle.read_bytes()
         with zipfile.ZipFile(bundle) as archive:
             self.assertIsNone(archive.testzip())
             manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual(manifest["format"], "formlang-certified-v2")
             artifact = archive.read("artifact.bin")
             self.assertEqual(artifact, good)
             self.assertEqual(manifest["git_revision"], revision)
             self.assertEqual(manifest["sha256"], hashlib.sha256(good).hexdigest())
             self.assertEqual(manifest["contract"], entry)
-            self.assertEqual(manifest["profile"], PROFILE)
+            self.assertEqual(manifest["spec"], SPEC)
             self.assertEqual(manifest["certificate"], MODULE + ".certificate")
             self.assertEqual(manifest["trusted_axiom_allowlist"], ["propext", "Classical.choice", "Quot.sound"])
             self.assertEqual(manifest["toolchain"], (repo / "lean-toolchain").read_text().strip())
@@ -225,7 +227,7 @@ class VerticalRelease(unittest.TestCase):
         self.assertEqual(wrong_pointer, good[:15] + b"\x1e\xc3")
         raw.write_bytes(canonical)
         replay = work / "replay.zip"
-        sp.run(["./form", "--publish", raw, replay, "--profile", PROFILE,
+        sp.run(["./form", "--publish", raw, replay, "--spec", SPEC,
                 "--certificate", MODULE + ".certificate"], cwd=repo, check=True, timeout=240)
         self.assertEqual(replay.read_bytes(), original)
 

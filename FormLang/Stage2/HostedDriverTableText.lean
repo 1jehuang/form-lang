@@ -116,6 +116,7 @@ private theorem entry_sound {rs index id value} (hit : entry rs index id value =
     exact ⟨r,post,split.symm,by simpa using hit⟩
 
 def elfText : List Nat := [101,108,102]
+def specText := "--spec".toList.map Char.toNat
 def bytesText : List Nat := [98,121,116,101,115,41]
 def carveText := "FormLang/KernelCarve.form".toList.map Char.toNat
 def arg3Text := "arg3".toList.map Char.toNat
@@ -138,11 +139,12 @@ structure Literal (xs : List Nat) (rs : List Row) : Prop where
   exactWords : xs = raw rs
   ordered : Ordered 0 rs
   count : rs.length = 752
-  size : xs.length = 32167
+  size : xs.length = 32121
   small : ∀ x ∈ raw rs, x ≤ 127
   offset : (raw (rs.take 12)).length = 153
   suffix : Identifies rs 12 13 (Artifact.codes ProofInbox.suffix)
   elf : Identifies rs 9 10 elfText
+  releaseSpec : Identifies rs 126 132 specText
   bytes : Identifies rs 135 141 bytesText
   carve : Identifies rs 292 299 carveText
   runtimeClaim : Identifies rs 404 559 runtimeClaimText
@@ -154,9 +156,9 @@ structure Literal (xs : List Nat) (rs : List Row) : Prop where
 
 private def check (xs : List Char) : Bool :=
   (readRows 752 0 xs).any fun rs =>
-    xs.length == 32167 && (raw (rs.take 12)).length == 153 &&
+    xs.length == 32121 && (raw (rs.take 12)).length == 153 &&
     entry rs 12 13 (Artifact.codes ProofInbox.suffix) &&
-    entry rs 9 10 elfText && entry rs 135 141 bytesText &&
+    entry rs 9 10 elfText && entry rs 126 132 specText && entry rs 135 141 bytesText &&
     entry rs 292 299 carveText && entry rs 404 559 runtimeClaimText &&
     entry rs 424 579 runtimeReceiptText && entry rs 530 708 arg3Text &&
     entry rs 100 102 dataFoldText &&
@@ -172,16 +174,17 @@ private theorem check_sound {s : String} (ok : check s.toList = true) :
     intro c hc
     exact small c.toNat (eq ▸ List.mem_map_of_mem hc)
   simp only [Bool.and_eq_true,beq_iff_eq,and_assoc] at good
-  obtain ⟨size,offset,suffix,elf,bytes,carve,claim,receipt,arg3,dataFold,unverified,missingProof⟩ := good
+  obtain ⟨size,offset,suffix,elf,releaseSpec,bytes,carve,claim,receipt,arg3,dataFold,unverified,missingProof⟩ := good
   rw [resource,ascii bound]
   exact ⟨rs,eq,ordered,count,(List.length_map _).trans size,small,offset,
-    entry_sound suffix,entry_sound elf,entry_sound bytes,entry_sound carve,
+    entry_sound suffix,entry_sound elf,entry_sound releaseSpec,entry_sound bytes,
+    entry_sound carve,
     entry_sound claim,entry_sound receipt,entry_sound arg3,
     entry_sound dataFold,
     entry_sound unverified,
     entry_sound missingProof⟩
 
--- The only closed computation traverses 32167 characters and checks each
+-- The only closed computation traverses 32121 characters and checks each
 -- header against the preceding ID. No RAM states or ID pairs are enumerated.
 set_option maxRecDepth 65536 in
 set_option maxHeartbeats 4000000 in
@@ -191,7 +194,7 @@ private theorem checked : check LinuxSeed.hostText.toList = true := by
 
 theorem literal : ∃ rs, Literal codes rs := check_sound checked
 
-theorem codes_length : codes.length = 32167 := by
+theorem codes_length : codes.length = 32121 := by
   obtain ⟨_,h⟩ := literal
   exact h.size
 

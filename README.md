@@ -34,7 +34,7 @@ These are ways of working with Form, not four mandatory compiler stages.
 
 **A release certifies the final bytes, not how they were written.** Native and Assembly face the same [universal release gates](docs/RUNTIME-RELEASE.md#review-obligations): exact specification scope, functional correctness, memory safety, boundary and resource accounting, Pareto optimality, zero-cost safety and, when required, minimum modeled runtime. In-scope adapters count. A search result or a benchmark cannot replace a proof.
 
-Ordinary builds check the proofs you supply. **They do not grant release approval.** Only the [toy copy-and-halt profile](config/runtime-policies.json) is registered. No Form ISA or physical CPU profile is approved.
+Ordinary builds check the proofs you supply. **They do not grant release approval.** A **release spec** fixes the task, allowed environments, and costs to compare. Form has proofs for toy copy-and-halt, [64-bit ADD](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), and a [17-byte AVX2 function](docs/LEVENSHTEIN-RELEASE.md). Only the toy spec is [approved for publication](config/runtime-policies.json): `--spec demo-copy/toy-v6/exact-scope`. No Form ISA or physical CPU spec is approved.
 
 ## Quickstart
 
@@ -109,7 +109,7 @@ cmp "$d/native.bin" "$d/assembly.bin"
 ./form --check FormLang/SysRelease.form
 ```
 
-The last command checks the [Form proof](FormLang/SysRelease.form): portable Sys and assembly can produce the same set of releasable artifacts under the same translation and contract. There is also a [Lean reference proof](FormLang/Sys/Release.lean). In the [worked ADD model](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), either operand order is optimal and needs a proof for its own bytes. **Doing the same addition twice is correct but fails release**: it takes an extra instruction and twice the space.
+The last command checks the [Form proof](FormLang/SysRelease.form): portable Sys and assembly can produce the same set of releasable artifacts under the same translation and contract. There is also a [Lean reference proof](FormLang/Sys/Release.lean). In the [worked ADD model](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), either operand order is optimal and needs a proof for its own bytes. **Doing the same addition twice is correct but fails the model’s optimality test**: it takes an extra instruction and twice the space.
 
 ## What does a snapshot cost?
 

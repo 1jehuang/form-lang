@@ -16,7 +16,7 @@ class Publish(unittest.TestCase):
         # The key in test-runtime-release.py belongs only to that disposable
         # checkout. Even an exact proof from the real codebase cannot add it.
         model = 'FormLang.Experiments.ReleaseAdd'
-        profile = 'form-isa/fixture'
+        spec = 'form-isa/fixture'
         proof = ['--certificate', model + '.certificate']
         with tempfile.TemporaryDirectory() as d:
             assembly, image, dst = (Path(d) / name for name in ('add.form', 'sum.bin', 'out.zip'))
@@ -29,40 +29,42 @@ class Publish(unittest.TestCase):
             dst.write_bytes(b'prior publication')
             for mode, src in [('--build', native), ('--build', assembly), ('--publish', image)]:
                 with self.subTest(mode=mode, source=src.name):
-                    result = subprocess.run(['./form', mode, src, dst, '--profile', profile, *proof],
+                    result = subprocess.run(['./form', mode, src, dst, '--spec', spec, *proof],
                                             cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 1)
-                    self.assertIn('no approved timing policy', result.stderr)
+                    self.assertIn('no approved release spec', result.stderr)
                     self.assertEqual(dst.read_bytes(), b'prior publication')
 
     def test_publication(self):
         with tempfile.TemporaryDirectory() as d:
             src, dst = (Path(d) / n for n in ['input.bin', 'output.bin'])
-            def run(profile, proof):
-                return subprocess.run([ROOT/'scripts/release-runtime.py', src, dst, '--profile', profile,
+            def run(spec, proof):
+                return subprocess.run([ROOT/'scripts/release-runtime.py', src, dst, '--spec', spec,
                                        '--certificate', DEMO + '.' + proof], capture_output=True, text=True)
-            profile = 'demo-copy/toy-v6/exact-scope'
+            spec = 'demo-copy/toy-v6/exact-scope'
             src.write_bytes(b'\1\0')
             for proof in ('cert', 'singleWorldCert', 'releaseCert'):
-                self.assertNotEqual(run(profile, proof).returncode, 0)
+                self.assertNotEqual(run(spec, proof).returncode, 0)
             self.assertFalse(dst.exists())
-            passed = run(profile, 'fullCert')
+            passed = run(spec, 'fullCert')
             self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
             original = dst.read_bytes()
             with zipfile.ZipFile(dst) as z:
                 self.assertEqual(z.read('artifact.bin'),src.read_bytes())
                 manifest=json.loads(z.read('manifest.json'))
+                self.assertEqual(manifest['format'], 'formlang-certified-v2')
+                self.assertIn(f'--spec {spec}', manifest['replay'])
                 self.assertEqual(manifest['sha256'], hashlib.sha256(src.read_bytes()).hexdigest())
-                self.assertEqual(manifest['profile'],profile)
+                self.assertEqual(manifest['spec'], spec)
                 self.assertIn('sources/FormLang/Experiments/RuntimeReleaseDemo.lean',z.namelist())
                 witness=Path(d)/'Witness.lean'
                 witness.write_bytes(z.read('Witness.lean'))
                 subprocess.run(['lake','env','lean',witness],cwd=ROOT,check=True)
             src.write_bytes(b'\2\0')
-            for key, proof in [(profile, 'fullCert'), (profile, 'alternateCert'), ('form-isa/kernel/real', 'cert')]:
+            for key, proof in [(spec, 'fullCert'), (spec, 'alternateCert'), ('form-isa/kernel/real', 'cert')]:
                 self.assertNotEqual(run(key, proof).returncode, 0)
                 self.assertEqual(dst.read_bytes(), original)
-            for extra in [[], [profile, DEMO+'.cert'], ['form-isa/kernel/real', DEMO+'.cert']]:
+            for extra in [[], [spec, DEMO+'.cert'], ['form-isa/kernel/real', DEMO+'.cert']]:
                 proc = subprocess.run([ROOT/'scripts/build.sh', src, dst, *extra], capture_output=True)
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertEqual(dst.read_bytes(), original)

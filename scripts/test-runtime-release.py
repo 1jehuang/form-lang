@@ -32,9 +32,9 @@ class ReleaseGate(unittest.TestCase):
         (cls.repo / 'FormLang/Fixture.lean').write_text('''import FormLang.Runtime
 namespace FormLang.Fixture
 open Runtime
--- Toy cost objective for a checker test only, not a target hardware profile.
-def base : Profile := ⟨Bool, ⟨true⟩, fun a => a.length = 3, fun i a => if i then a.length else 2*a.length⟩
-def otherProfile : Profile := ⟨Bool, ⟨true⟩, fun _ => True, fun _ _ => 0⟩
+-- Toy cost objective for a checker test only, not a target hardware spec.
+def base : Spec := ⟨Bool, ⟨true⟩, fun a => a.length = 3, fun i a => if i then a.length else 2*a.length⟩
+def otherSpec : Spec := ⟨Bool, ⟨true⟩, fun _ => True, fun _ _ => 0⟩
 theorem singleWorld : Pointwise base [0,128,255] := by
   intro i
   change Bool at i
@@ -52,7 +52,7 @@ def deadRead : Memory.Attempt :=
 def accesses (_ : Bool) (a : Artifact) (e : Memory.Attempt) : Prop :=
   a = alternate ∧ e = deadRead
 def ref : WorldView Unit where
-  profile := base
+  spec := base
   behaves := fun _ a => a.length = 3
   cost := fun _ a _ => a.length
   body := fun _ a _ => a.length
@@ -100,7 +100,7 @@ theorem good : Released p [0,128,255] where
     · change Bool at i
       change (if i then 3 else 2*3) ≤ (if i then b.length else 2*b.length)
       rw [h]; exact Nat.le_refl _
-theorem alternateFinal (w : p.World) : (p.profile w).correct alternate ∧
+theorem alternateFinal (w : p.World) : (p.spec w).correct alternate ∧
     ∀ i, p.behaves w i alternate := ⟨rfl, fun _ => rfl⟩
 theorem noDeadRead : ¬ Released p alternate := by
   intro h
@@ -167,7 +167,7 @@ theorem timedGood : Released timed bytes where
   safetyFree := certificate.safetyFree
 end FormLang.BuildFixture
 ''')
-        profile, cert = 'form-isa/fixture', ADD + '.certificate'
+        spec, cert = 'form-isa/fixture', ADD + '.certificate'
         contract = dict(scope='Register-only "add" {r0,r1} → r2', metrics=['records', 'bytes'],
                         assumptions=[], runtime=False, policy=ADD + '.policy')
         # Register this scope both as UTF-8 and as an escaped surrogate pair.
@@ -175,7 +175,7 @@ end FormLang.BuildFixture
                      policy='FormLang.BuildFixture.timed', runtime=True)
         registry = self.repo / 'config/runtime-policies.json'
         registry.parent.mkdir(exist_ok=True)
-        approved = json.dumps({profile: contract, 'other/task': timed}, ensure_ascii=False)
+        approved = json.dumps({spec: contract, 'other/task': timed}, ensure_ascii=False)
         registry.write_text(approved)
         for args in (['init', '-q'], ['add', 'FormLang', 'lean-toolchain', 'config'],
                      ['-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid',
@@ -187,7 +187,7 @@ end FormLang.BuildFixture
         src, candidate, bundle = (work / name for name in ('sum.form', 'sum.bin', 'release.zip'))
         src.write_text(source)
         candidate.write_bytes(image)
-        args = ['--profile', profile, '--certificate', cert]
+        args = ['--spec', spec, '--certificate', cert]
         build = ['./form', '--build', src, bundle, *args]
         publish = ['./form', '--publish', candidate, bundle, *args]
 
@@ -208,6 +208,8 @@ end FormLang.BuildFixture
             self.assertEqual(archive.read('sources/FormLang/Experiments/ReleaseAdd.lean'), module.read_bytes())
             self.assertEqual(len(archive.namelist()), 6)  # policy + certificate share one module
             manifest = json.loads(archive.read('manifest.json'))
+            self.assertEqual(manifest['format'], 'formlang-certified-v2')
+            self.assertEqual(manifest['spec'], spec)
             self.assertEqual(manifest['contract'], contract)
             self.assertEqual(manifest['git_revision'], revision)
             self.assertEqual(manifest['sha256'], hashlib.sha256(image).hexdigest())
@@ -227,7 +229,7 @@ end FormLang.BuildFixture
         bundle.unlink(missing_ok=True)
         run(publish, True)
         self.assertEqual(bundle.read_bytes(), original)
-        for cmd in (['../scripts/build.sh', src.name, bundle.name, profile, cert, '../bootstrap/native.elf'],
+        for cmd in (['../scripts/build.sh', src.name, bundle.name, spec, cert, '../bootstrap/native.elf'],
                     ['../scripts/release-runtime.py', candidate.name, bundle.name, *args]):
             bundle.unlink()
             run(cmd, True, work)
@@ -244,13 +246,14 @@ end FormLang.BuildFixture
                 run([*cmd, '--unverified'], False)
         bundle.write_bytes(original)
 
+        run([*build[:4], '--profile', spec, '--certificate', cert], False)
         seed = bytearray((self.repo / 'bootstrap/native.elf').read_bytes())
         seed[1] ^= 1  # outside the interpreted payload, inside the required pin
         (work / 'wrong.elf').write_bytes(seed)
         run([*build, '--rv64-seed', work / 'wrong.elf'], False)
         run([*publish, '--rv64-seed', 'bootstrap/native.elf'], False)
         run([*build[:-1], ADD + '.correct'], False)
-        run(['./form', '--build', src, bundle, '--profile', 'other/task', '--certificate', cert], False)
+        run(['./form', '--build', src, bundle, '--spec', 'other/task', '--certificate', cert], False)
         src.write_text(source.replace('in0 + in1', 'in0 + in0'))
         self.assertIn('sum', run(build, False).stderr)
         src.write_text(source.replace('P 2 0 1', 'P 2 1 0'))  # valid proof, different bytes
@@ -306,7 +309,7 @@ end FormLang.BuildFixture
                     approved.replace('"policy"', '"policy":"x", "policy"'),
                     approved.replace('ReleaseAdd.policy', r'ReleaseAdd.\u0070olicy'),
                     approved.replace('ReleaseAdd.policy', 'ReleaseAdd.policy;'),
-                    approved.replace('other/task', profile),
+                    approved.replace('other/task', spec),
                     '{"other/task":' + json.dumps(contract) + ',' + approved[1:]):
             with self.subTest(registry=bad):
                 registry.write_text(bad)
@@ -317,7 +320,7 @@ end FormLang.BuildFixture
         registry.write_text(approved)
         # Commit each isolated variant so a dirty registry cannot mask acceptance.
         def register(**changes):
-            registry.write_text(json.dumps({profile: dict(contract, **changes)}))
+            registry.write_text(json.dumps({spec: dict(contract, **changes)}))
             subprocess.run(['git', '-c', 'core.hooksPath=/dev/null',
                             '-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid',
                             'commit', '--no-gpg-sign', '-qm', 'Fixture policy', '--', str(registry)],

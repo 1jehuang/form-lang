@@ -1,8 +1,13 @@
 # What release certification means
 
+A **release spec** says what the artifact must do, in which environments,
+and against which alternatives and costs it is compared. A proof shows
+that particular bytes meet the spec. Approval is a separate decision:
+`--spec KEY` selects an entry in the reviewed registry, not an arbitrary proof.
+
 Only `demo-copy/toy-v6/exact-scope` is approved in the
 [registry](../config/runtime-policies.json). It admits exactly `01 00` in a
-toy copy-and-halt model. **No Form ISA or physical CPU profile is approved.**
+toy copy-and-halt model. **No Form ISA or physical CPU release spec is approved.**
 A checked program, reproducible kit or passing benchmark is not a release.
 
 ## One decision about final bytes
@@ -51,7 +56,7 @@ cmp "$d/sys.bin" "$d/asm.bin"
   --certificate FormLang.Experiments.ReleaseAdd.certificate
 ```
 
-This diagnoses a proof, **not** a registered profile. The [ADD model](../FormLang/Experiments/ReleaseAdd.lean)
+This opt-in policy check does not approve the ADD spec. The [ADD model](../FormLang/Experiments/ReleaseAdd.lean)
 permits any finite sequence of ADDs writing `r2` from `r0` or `r1` in either
 operand position. All initial register values are arbitrary 64-bit words.
 Only the two single-record operand orders compute the sum at minimum cost:
@@ -64,11 +69,18 @@ including the low-64-bit interpretation of the ADD result.
 
 ## Publish and replay the toy
 
+**Migration:** Use `--spec` instead of `--profile`. Release and evidence
+manifest formats now end in `-v2` instead of `-v1` and use `spec` instead
+of `profile`. There are no aliases. Replay old archives with the matching
+trusted historical checker. In Lean, use `Runtime.Spec` and `.spec` for
+the task and timing model of a single world. The full contract is still
+`Runtime.ReleaseContract`; the diagnostic `--policy` option is unchanged.
+
 In a trusted checkout or kit on Linux x86-64, use fresh names:
 
 ```sh
 printf '\001\000' > candidate.bin
-PATH='' ./form --publish candidate.bin copy.zip --profile demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
+PATH='' ./form --publish candidate.bin copy.zip --spec demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
 ```
 
 The [publisher](../bootstrap/publish.form) checks the full candidate snapshot,
@@ -86,9 +98,9 @@ Refusal preserves the destination under the [file assumptions](FORM-PROCESS.md#f
 | Other interface | Scope |
 | --- | --- |
 | `--publish` with `FormLang.Experiments.RuntimeReleaseDemo.fullCert` | Also requires Git and [live Lake checks](FORM-PROCESS.md#git-and-lake-calls) of the pinned [witness](../scripts/ReleaseWitness.lean) against one revision. Exact theorem and admission equivalence, only `propext`, `Classical.choice` and `Quot.sound` transitively. No fallback. |
-| `--check-release CANDIDATE --profile KEY [--evidence ZIP]` | Sealed Form check. Evidence is not publication. |
+| `--check-release CANDIDATE --spec KEY [--evidence ZIP]` | Sealed Form check. Evidence is not publication. |
 | `--check-runtime CANDIDATE --policy MODULE.policy --certificate MODULE.proof` | Live Lean diagnostic only. |
-| `--build SOURCE ZIP --profile form-isa/KEY --certificate MODULE.proof [--rv64-seed ELF]` | Requires approval. Passes the packed image to the named witness. A supplied seed must match the 42700-byte pin. `config/review/` cannot authorize this. |
+| `--build SOURCE ZIP --spec form-isa/KEY --certificate MODULE.proof [--rv64-seed ELF]` | Requires approval. Passes the packed image to the named witness. A supplied seed must match the 42700-byte pin. `config/review/` cannot authorize this. |
 
 Trust the seed, checkout, registry and publication directory. Live checks
 also trust the toolchain, environment and caches. Never run untrusted Lean.
@@ -96,7 +108,7 @@ also trust the toolchain, environment and caches. Never run untrusted Lean.
 ## Registered Lean policies
 
 For non-toy publication the [registry reader](../bootstrap/registry.form)
-selects exactly one reviewed profile. Its `policy` names a Lean contract.
+selects exactly one reviewed spec. Its `policy` names a Lean contract.
 `scope` must be nonblank. `metrics` must be nonempty; `assumptions` may be
 empty. Every entry in either list must be a nonblank string. No unknown
 or duplicate fields are accepted. These labels are for human review: the
@@ -172,5 +184,5 @@ Git, Python, Lean/Lake, GNU binutils and QEMU RV64. This is also part of
 the packed ADD proof, sealed replay and refusal, and the [AVX2 example](LEVENSHTEIN-RELEASE.md#technical-review).
 Tests of successful non-toy publication use disposable Git repositories,
 not the shipped registry. They compare complete ZIPs and check that refusals
-leave prior outputs intact. The AVX2 proposal is a static leaf profile, not
+leave prior outputs intact. The AVX2 proposal is a static leaf spec, not
 a whole-executable or cycle certificate.

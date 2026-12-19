@@ -142,7 +142,7 @@ def exercise(compiler, work):
     run('default restored', ['A.form', 'artifact'], 'missing')
     for command in (['--help'], ['--audit'], ['--rebuild', 'artifact'],
                     ['--port', 'A.form', 'artifact'], ['--bare-request', 'A.form', 'artifact'],
-                    ['--build', 'A.form', 'artifact', '--profile', 'form-isa/test',
+                    ['--build', 'A.form', 'artifact', '--spec', 'form-isa/test',
                      '--certificate', 'A.form']):
         run('unsupported', [command[0], OPT, *command[1:]], 'reject')
         run('unsupported prefix', [OPT, *command], 'reject')

@@ -14,7 +14,7 @@ import tempfile
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = 'demo-copy/toy-v6/exact-scope'
+SPEC = 'demo-copy/toy-v6/exact-scope'
 
 
 def check_publication(kit, name):
@@ -331,20 +331,21 @@ def check(kit):
     if (kit/'out/rejected').exists():
         raise AssertionError('published with an invalid final declaration')
     (kit/'input').write_bytes(b'\x01\x00')
-    cert = ('--publish', 'input', 'out/checked.zip', '--profile', PROFILE,
+    cert = ('--publish', 'input', 'out/checked.zip', '--spec', SPEC,
             '--certificate', 'ReleaseWitness.demoLiteral')
     run(*cert, host='./out/form3')
     checked = (kit/'out/checked.zip').read_bytes()
     run(*cert)
     if checked != (kit/'out/checked.zip').read_bytes():
         raise AssertionError('rebuilt checker disagreed about the certificate')
-    args = ('--check-release', 'input', '--profile', PROFILE, '--evidence', 'out/proof.zip')
+    args = ('--check-release', 'input', '--spec', SPEC, '--evidence', 'out/proof.zip')
     run(*args)
     archive = kit/'out/proof.zip'
     prior = archive.read_bytes()
     with ZipFile(archive) as z:
         manifest = json.loads(z.read('manifest.json'))
-        if (manifest['format'] != 'formlang-check-evidence-v1' or z.read('artifact.bin') != b'\x01\x00'
+        if (manifest['format'] != 'formlang-check-evidence-v2' or z.read('artifact.bin') != b'\x01\x00'
+                or manifest['spec'] != SPEC or f'--spec {SPEC}' not in manifest['replay']
                 or manifest['checker_sha256'] != sha256((kit/'form').read_bytes()).hexdigest()):
             raise AssertionError('incorrect evidence bundle')
     (kit/'input').write_bytes(b'\x02\x00')
