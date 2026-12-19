@@ -320,7 +320,8 @@ if (( kernel )); then
   # TLinked. Bind each argument at its exact type before publication.
   closure Routed op{1..55} span{1..55} whole{5,20,28,52} base{5,20,28,52} \
       symbolsRead selected extents tSelector tReads tKeep tConserve tSystem tReceipt installedTid &&
-    closure Visited trap{0..38} qBranch trapTarget trapVectors trapEntry qVerified installedTraps &
+    closure Visited trap{0..38} qBranch trapTarget trapVectors trapEntry qVerified installedTraps \
+      wArrival wStart wDoor installedCall &
   pids+=("$!")
   join
 fi
@@ -370,7 +371,11 @@ if (( kernel )); then
     bound_law VisitControl QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
     bound_law TidEngine '(TExecution -> TServe)' tServe tWriteLive tASCII tSubtract tRules \
       tGuarded tRelocate tSequence tLinkRead tAct tCall2 tBranch tSat tReport &&
-    bound_law VisitCatalog QVCheck qVectors qIndex qRebase qIssue qTable
+    bound_law VisitCatalog QVCheck qVectors qIndex qRebase qIssue qTable &&
+    # installedCall, installedTid and installedReturns supply the three
+    # components of WTrip, all from this image and the same snapshot.
+    bound_law RoundTrip WTrip wTrip wReadAny wCarry wArguments wAfter wTransit wLegal \
+      wSanitized wRegisters wAt wDeliver wExit wJoin wConnect
   ) &
   pids+=("$!")
   (

@@ -1,0 +1,33 @@
+import RoundJoin
+
+def WConnect : Prop := forall (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M)
+    (get : KGet W M) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (band bor : W -> W -> W) (shr : W -> W -> W) (task tid : W) (region : W -> Prop),
+  let keep := FKeep W M mem win image;
+  let fetch := xFetch W M mem inc env;
+  let go := hPhysical W M (kMachine W M port) fetch;
+  WEnter W M port fetch keep e get put flags install -> WTransit W M e mem inc win image get go task tid region ->
+  WExit W M go keep e get put sys slow mask bit field band bor shr -> WUser W M mem inc win image env e port get put flags install sys slow mask bit field band bor shr task tid
+
+theorem wConnect : WConnect :=
+  fun (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M)
+    (get : KGet W M) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (band bor : W -> W -> W) (shr : W -> W -> W) (task tid : W) (region : W -> Prop) =>
+  let keep := FKeep W M mem win image;
+  let fetch := xFetch W M mem inc env;
+  let go := hPhysical W M (kMachine W M port) fetch;
+  fun (enter : WEnter W M port fetch keep e get put flags install) (body : WTransit W M e mem inc win image get go task tid region)
+    (resume : WExit W M go keep e get put sys slow mask bit field band bor shr) (user : M) (bp sp pc di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let raw := flags user cf zf;
+  let ip := kSlot W M e pc b02;
+  let start := qSee W M e (xState W M user bp sp pc (kLit W M e (tShort bba b00)) di si dx cx r8 r9 cf zf);
+  fun (k : keep user) (event : QTrigger W M port fetch e user pc (x2 b0f b05) (qSysDecode W M e put flags install))
+    (data : TKernelData W M e (qs22 W M e) task tid user) (low : WLow W M e bor shr ip sp) =>
+    wJoin W M go keep e get put sys slow mask bit field band bor shr user bp di si dx r8 r9 sp raw ip start task tid resume low
+      (body user bp di si dx r8 r9 sp raw ip start k data (enter user bp sp pc di si dx cx r8 r9 cf zf k event))

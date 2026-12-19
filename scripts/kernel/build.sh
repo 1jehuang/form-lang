@@ -20,7 +20,7 @@ sha256sum -c bootstrap/form.sha256
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == 43e4d0743f29b18a5f55ec2e70da520bfd56daddfdfd8493a045336abc09d816 ]] || {
+[[ ${evidence%% *} == 923bd2920214960fd3b2089d7244f1d7839436e753af410ead059c3cee810976 ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {

@@ -64,6 +64,26 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_round_execution(self):
+        self.check_mutations([
+            ('RoundProject', 'RoundArguments', 'tShort bba b00)) raw ->', 'tShort bbb b00)) raw ->', 'wArguments'),
+            ('RoundLegal', 'RoundChecks', 'ax raw -> WLow W M e bor shr ip sp ->', 'ax raw -> WLow W M e bor shr ip ip ->', 'wLegal'),
+            ('RoundPin', 'RoundData', 'JFull W inc win q -> HEq', 'JFull W inc win (inc q) -> HEq', 'wReadAny'),
+            ('RoundInputs', 'RoundData', 'tid m -> TKernelData W M e frame task tid n', 'tid m -> TKernelData W M e frame task task n', 'wCarry'),
+            ('RoundKept', 'RoundKept', 'ip n tid raw) :=', 'ip n ax raw) :=', 'wAfter'),
+            ('RoundSanitize', 'RoundSanitize', 'ip n ax (ySanitize W M e band bor raw)) :=', 'ip n ax raw) :=', 'wSanitized'),
+            ('RoundRegisters', 'RoundRegisters', 'bp sp ip ax di si dx r8 r9 saved :=', 'bp sp ip ax di si dx r8 r8 saved :=', 'wRegisters'),
+            ('RoundAt', 'RoundAt', 'dx ip r8 r9 saved) :=', 'dx sp r8 r9 saved) :=', 'wAt'),
+            ('RoundJoin', 'RoundJoin', 'raw ip start task tid :=', 'raw ip start task task :=', 'wJoin'),
+            ('RoundDoor', 'RoundDoor', 'QCertified code tpTrap', 'QCertified code tpVec', 'wDoor'),
+            ('RoundConnect', 'RoundResult', 'ip := kSlot W M e pc b02;', 'ip := kSlot W M e pc b01;', 'wConnect'),
+        ])
+
+    def test_round_receipts(self):
+        # All individual trap spans and the handler remain valid; the
+        # measured last CALL still has to be joined to the actual entry.
+        self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedCall')
+
     def test_tid_execution(self):
         self.check_mutations([
             ('TidUpdate', 'TidPrimitive', 'W (tLoc W M e n d) n) next', 'W n (tLoc W M e n d)) next', 'tBranch'),
@@ -167,7 +187,7 @@ class LinkedBytes(unittest.TestCase):
 
         # Even when every individual vector, span and target is proved,
         # omitting the application to the actual code must fail closed.
-        self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedTraps')
+        self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedTraps', 'installedCall')
 
     def staged_checker(self):
         script = self.work / 'machine' / CHECK.name
@@ -176,13 +196,17 @@ class LinkedBytes(unittest.TestCase):
             shutil.copyfile(src, self.work / src.name)
         return script
 
-    def missing_receipt(self, adapter, module, theorem):
+    def missing_receipt(self, adapter, module, theorem, *dependents):
         script = self.staged_checker()
         quote = script.parent / adapter
         text = quote.read_text()
-        marker = f'print "theorem {theorem} :'
-        self.assertEqual(text.count(marker), 1)
-        quote.write_text(text.replace(marker, f'print "# omitted {theorem} :'))
+        # Omit consumers as well so the remaining module is well typed.
+        # The publisher itself must detect the absent checked receipt.
+        for name in (theorem, *dependents):
+            marker = f'print "theorem {name} :'
+            self.assertEqual(text.count(marker), 1)
+            text = text.replace(marker, f'print "# omitted {name} :')
+        quote.write_text(text)
         self.check(KERNEL, kernel=True, script=script,
                    error=f'incomplete machine evidence: {module}.{theorem}')
 
