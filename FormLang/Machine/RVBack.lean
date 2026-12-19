@@ -3,7 +3,7 @@ namespace FormLang.Machine.RVBack
 open Isa Backend.Rv64 Stage2 Stage2.NativeBootstrap Stage2.NativePhysical Stage2.NativeFetch
 open Stage2.NativeTrapRun Stage2.NativeDecode Stage2.NativeMapping
 open RVPhysical (Run)
-private theorem nonempty_expansion {C file pc i} (f : FaithfulTranslation C file)
+theorem nonempty_expansion {C file pc i} (f : FaithfulTranslation C file)
     (read : fetch C pc = some i) : 0 < rvLen i := by
   obtain ⟨_, lt, idx⟩ := fetch_some read
   rw [List.getElem?_eq_getElem lt] at idx
@@ -17,7 +17,7 @@ def Defined (C : List Instr) (p : Int) (s : MSt) : Prop :=
   ∀ {q u n i}, Run C Resource.memoryEnd p s q u n → fetch C q = some i →
     RVWrap.ordinary i = true → Safe Resource.memoryEnd i u ∧ ramGuard i u = true
 
-private theorem progress {C p s i} (safe : Defined C p s) (read : fetch C p = some i) :
+theorem progress {C p s i} (safe : Defined C p s) (read : fetch C p = some i) :
     ∃ q u, RVWrap.Step Resource.memoryEnd i p s q u ∧ ramGuard i s = true := by
   by_cases h : RVWrap.ordinary i = true
   · obtain ⟨a,b⟩ := safe .refl read h

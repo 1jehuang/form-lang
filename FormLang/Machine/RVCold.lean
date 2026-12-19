@@ -31,7 +31,7 @@ theorem reset {data packet m} (ok : Target.check rows file .rv64 = some C)
 
 def ram (data : Artifact.Bytes) := snapshot (framed data)
 
-private theorem small (data : Artifact.Bytes) : ∀ x ∈ codes data, x < 2^64 := by
+theorem small (data : Artifact.Bytes) : ∀ x ∈ codes data, x < 2^64 := by
   intro x hx
   obtain ⟨b,_,rfl⟩ := List.mem_map.mp hx
   exact Nat.lt_trans b.toNat_lt (by decide)
