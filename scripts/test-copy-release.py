@@ -9,6 +9,8 @@ from shutil import copy2
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from release_replay import replay_bundle
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = 'rv64/copy-zero/v1'
 CERT = 'ReleaseCopy.copyLiteral'
@@ -77,8 +79,7 @@ def test(root, work):
             digest, module = pin.split()
             name = f'FormLang/{module}.form'
             require(sha256(z.read(name)).hexdigest() == digest, name)
-        z.extractall(replay)
-    run('--check', 'FormLang/Witness.form', cwd=replay)
+    replay_bundle(form, archive, replay, SPEC, CERT, policy)
     witness = replay / 'FormLang/Witness.form'
     text = witness.read_text()
     witness.write_text(text.replace('rByte rx9 rx3', 'rByte rx9 rx2', 1))

@@ -8,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from release_replay import replay_bundle
+
 ROOT = Path(__file__).resolve().parents[1]
 FORM = ROOT / 'form'
 SPEC = 'x86-64-inline/levenshtein-vertical/avx2-v1'
@@ -61,10 +63,7 @@ def test(work):
             member = f'FormLang/{module}.form'
             if sha256(bundle.read(member)).hexdigest() != checksum:
                 raise AssertionError(f'wrong input: {member}')
-            bundle.extract(member, work)
-        bundle.extract('FormLang/Witness.form', work)
-    subprocess.run([FORM, '--check', 'FormLang/Witness.form'], cwd=work,
-                   env={'PATH': ''}, stdout=subprocess.DEVNULL, check=True)
+    replay_bundle(FORM, archive, work / 'replay', SPEC, CERT, policy)
 
     def reject(name, image, cert=CERT):
         if (image.read_bytes() == data) != (cert != CERT):

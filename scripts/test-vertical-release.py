@@ -14,6 +14,8 @@ import tempfile
 import unittest
 import zipfile
 
+from release_replay import replay_bundle
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = "x86-64-sysv/levenshtein-vertical/avx2-v1"
 CERT = "ReleaseVertical.verticalLiteral"
@@ -217,14 +219,7 @@ class VerticalRelease(unittest.TestCase):
                          "FormLang/Release.form", "config/runtime-policies.json", "bootstrap/form.sha256"):
                 self.assertEqual(archive.read(name), (repo / name).read_bytes())
             self.assertTrue(archive.read("FormLang/Witness.form"))
-            extracted = work / "extracted"
-            archive.extractall(extracted)
-        sp.run([repo / "form", "--check", "FormLang/Witness.form"], cwd=extracted,
-               check=True, timeout=240)
-        replay = work / "replay.zip"
-        sp.run([repo / "form", "--publish", "artifact.bin", replay, "--spec", SPEC,
-                "--certificate", CERT], cwd=extracted, check=True, timeout=240)
-        self.assertEqual(replay.read_bytes(), original)
+        replay_bundle(repo / "form", bundle, work / "extracted", SPEC, CERT, entry)
 
         renamed = SPEC[:-1] + "2"
         changed = self.snapshot.replace(json.dumps(SPEC).encode(), json.dumps(renamed).encode(), 1)

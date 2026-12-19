@@ -11,6 +11,8 @@ import tempfile
 import unittest
 import zipfile
 
+from release_replay import replay_bundle
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -85,6 +87,7 @@ class NativeRelease(unittest.TestCase):
                 self.bundle.unlink(missing_ok=True)
                 self.invoke(['./form', '--publish', self.raw, self.bundle, *args])
                 self.inspect_archive(spec, cert, image)
+                replay_bundle(ROOT / 'form', self.bundle, self.work / cert, spec, cert, self.policy[spec])
                 original = self.bundle.read_bytes()
                 programs = [f'P 2 {x} {y}\ntheorem sum : out2 = in{x} + in{y} by affine\n']
                 if cert == self.CERT:

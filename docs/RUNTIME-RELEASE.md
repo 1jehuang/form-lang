@@ -255,9 +255,11 @@ primitives represent physical hardware.
 ## Reproduce the release checks
 
 Run `bash scripts/check-release.sh` in a trusted checkout with Python 3,
-Git history for the pinned revision, GNU binutils and QEMU RV64. It checks
-the registered specs, both ADD surfaces, exact witness and archive replay,
-changed compiler output and wrong proof, runtime and metadata controls.
+Git history for the pinned revision, GNU binutils and QEMU RV64. The gate
+reproduces all seven certificate ZIPs byte for byte from their extracted
+contents and an independently pinned checker, without tools on `PATH`.
+It also checks both ADD surfaces, the non-toy witnesses, changed compiler
+output and wrong proof, runtime and metadata controls.
 Private test registries and rebuilt hosts are confined to temporary
 folders. No external prover is needed. For AVX2 hardware observations run
 [the native example tests](LEVENSHTEIN-RELEASE.md#build-and-check) separately.
