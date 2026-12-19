@@ -1,0 +1,40 @@
+import MixedHost
+
+# Word indices. The four words must all be inside 128 MiB and outside
+# the UART page. Check before any scaling that could wrap a huge index.
+def mvRam : XTape := (x8 bfd bff bff b00 b00 b00 b00 b00)
+def mvLow : XTape := (x8 bfd b0f b00 b00 b00 b00 b00 b00)
+def mvHigh : XTape := (x8 b00 b12 b00 b00 b00 b00 b00 b00)
+def mvNeg : XTape := (x8 bfd bfd bff bff bff bff bff bff)
+
+def MVIs (a b : XBit) : Prop := forall (P : XBit -> Prop), P a -> P b
+theorem mvIs (a : XBit) : MVIs a a := fun (P : XBit -> Prop) (h : P a) => h
+
+def MVArea (limit lo hi : XBit) : Prop := forall (Z : Prop),
+  (MVIs xTrue limit -> MVIs xTrue lo -> Z) ->
+  (MVIs xTrue limit -> MVIs xFalse lo -> MVIs xFalse hi -> Z) -> Z
+def MVFault (limit lo hi : XBit) : Prop := forall (Z : Prop),
+  (MVIs xFalse limit -> Z) ->
+  (MVIs xTrue limit -> MVIs xFalse lo -> MVIs xTrue hi -> Z) -> Z
+
+def MVRange (W M R : Type1) (e : RVWorld W M R) (x : W) : Prop :=
+  let lt := rvLt W M R e; let lit := rvLit W M R e;
+  MVArea (lt x (lit mvRam)) (lt x (lit mvLow)) (lt x (lit mvHigh))
+def MVBlocked (W M R : Type1) (e : RVWorld W M R) (x : W) : Prop :=
+  let lt := rvLt W M R e; let lit := rvLit W M R e;
+  MVFault (lt x (lit mvRam)) (lt x (lit mvLow)) (lt x (lit mvHigh))
+
+# A local unsigned arithmetic identity. For x >= 4093 there is no
+# underflow subtracting 515, and (x-515 < 4093) iff (x < 4608).
+def MVSubLaw (W M R : Type1) (e : RVWorld W M R) : Prop :=
+  let lt := rvLt W M R e; let lit := rvLit W M R e; let add := rvAlu W M R e b01;
+  forall (x : W), MVIs xFalse (lt x (lit mvLow)) ->
+    MVIs (lt x (lit mvHigh)) (lt (add x (lit mvNeg)) (lit mvLow))
+
+def MVChoice : Prop := forall (W M R : Type1) (e : RVWorld W M R), RVLawBit W M R e ->
+  forall (x : W) (Z : Prop), (MVRange W M R e x -> Z) -> (MVBlocked W M R e x -> Z) -> Z
+def MVLimits : Prop := forall (W M R : Type1) (e : RVWorld W M R), RVLawAdd W M R e ->
+  XPairP (RVSame W (rvAlu W M R e b01 (rvLit W M R e (rvUVal b00 b10 b00))
+    (rvLit W M R e (rvIVal bfd b0f))) (rvLit W M R e mvRam))
+   (RVSame W (rvAlu W M R e b01 (rvLit W M R e (rvUVal b01 b00 b00))
+    (rvLit W M R e (rvIVal bfd b0f))) (rvLit W M R e mvLow))

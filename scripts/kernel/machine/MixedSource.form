@@ -1,0 +1,45 @@
+import MixedSheet
+import RvProtection
+
+# The source has two exits, like the guarded load/store instructions.
+# The choice is made on the original *word* index. There is no fetch,
+# machine step, TP value, or retire sequence in a source derivation.
+def MVChosen (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (u : MVAction) (m : M) (r : R) (v : V) (pc n : W)
+    (next : MVFinal W M R V) (stop : Prop) : Prop :=
+  forall (P : MVFinal W M R V) (B : Prop),
+    (forall (a : M) (q : R) (w : V) (p : W), RVSafe W M R e zone m a -> next a q w p -> P a q w p) ->
+    (stop -> B) -> u W M R V H e g loc m r v pc n P B
+
+def MVMove (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (l : MVSheet) (fault s : MVFinal W M R V) : Prop :=
+  forall (i a c x b : XTape) (u : MVAction) (m : M) (r : R) (v : V),
+    l i a c x b u -> MVChosen W M R V H e g zone loc u m r v (loc a) (loc c) s (fault m r v (loc a)) ->
+    s m r v (loc a)
+
+def MVSource (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (l : MVSheet) (goal fault : MVFinal W M R V) : MVFinal W M R V :=
+  fun (m : M) (r : R) (v : V) (pc : W) => forall (s : MVFinal W M R V),
+    (forall (a : M) (q : R) (w : V) (p : W), goal a q w p -> s a q w p) ->
+    MVMove W M R V H e g zone loc l fault s -> s m r v pc
+
+# Code must be available only at entry. Each update supplies disjointness
+# or preservation, which is used to derive the next actual fetch.
+def MVFollowing (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (start : W) (text : XTape) (s : MVState W M R V H) (h : H) : MVFinal W M R V :=
+  fun (m : M) (r : R) (v : V) (pc : W) =>
+    RVRead W M R e m start text -> mvPass W M R V H e g s h m r v pc
+
+def MVStops (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (start : W) (text : XTape) (s : MVState W M R V H) (h : H) (fault : MVFinal W M R V) : Prop :=
+  forall (m : M) (r : R) (v : V) (pc : W), RVRead W M R e m start text ->
+    fault m r v pc -> mvAbort W M R V H e g s h m r v pc
+
+def MVFollow : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (start finish text : XTape) (l : MVSheet)
+    (fault : MVFinal W M R V) (s : MVState W M R V H) (h : H),
+  XFiniteTape text -> MVEnough l -> MVLayout start finish text l ->
+  RVLaws W M R e -> RVAddress W (rvInc W M R e) loc -> RVRelative W M R e loc ->
+  RVContains W (rvInc W M R e) zone (loc start) text -> MVSubLaw W M R e -> mvHostOn W V H g h ->
+  MVGo W M R V H e g s -> MVStops W M R V H e g (loc start) text s h fault ->
+  MVMove W M R V H e g zone loc l fault (MVFollowing W M R V H e g (loc start) text s h)

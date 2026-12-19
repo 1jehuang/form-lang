@@ -1,0 +1,53 @@
+import MixedEffects
+
+# Only unmasked RVV 1.0 opcodes for LMUL=2, vstart=0. In OP-V the
+# first source (left operand) is vs2, the second vs1. f7 includes vm.
+inductive MVBin : XByte -> XByte -> XByte -> Prop where
+  | add : MVBin b00 b01 b01
+  | sub : MVBin b00 b05 b02
+  | multiply : MVBin b02 b4b b03
+  | bitand : MVBin b00 b13 b04
+  | bitor : MVBin b00 b15 b05
+  | bitxor : MVBin b00 b17 b06
+  | left : MVBin b00 b4b b07
+  | right : MVBin b00 b51 b08
+
+# Separate forced-trap word, never an arithmetic or fall-through step.
+def mvTrap : XTape := (x4 b73 b00 b10 b00)
+def mvUpper (a : XByte) : XTape := rvR b63 b07 b00 b10 a b01
+def mvLower (a : XByte) : XTape := rvR b63 b06 b00 b10 a b02
+def mvGap (a : XByte) : XTape := rvI b13 b00 b04 a bfd b0d
+def mvReadOp (d : XByte) : XTape := rvR b07 b07 b01 (mvEven d) b04 b00
+def mvWriteOp (d : XByte) : XTape := rvR b27 b07 b01 (mvEven d) b04 b00
+def mvClearOp (d : XByte) : XTape := rvR b57 b03 b2f (mvEven d) b00 b00
+
+# Decode whole words including the registers implicit in the setup and
+# bounds check. Under the ordinary retirement contract, EBREAK itself
+# has no successor here; we stop with it fetched on failed checks.
+inductive MVInsn : XTape -> MVStep -> Prop where
+  | scalar (w : XTape) (op : RVStep) (ok : RVInsn w op) : MVInsn w (mvScalarStep op)
+  | li : MVInsn (x4 b13 b02 b00 b20) mvDoLi
+  | enable : MVInsn (x4 b73 b20 b02 b10) mvDoEnable
+  | set : MVInsn (x4 b57 b72 b92 bcd) mvDoSet
+  | adjust : MVInsn (x4 b13 b02 bc2 bff) mvDoAdjust
+  | skip : MVInsn (x4 b63 b04 b02 b00) mvDoSkip
+  | hi : MVInsn (x4 bb7 b00 b00 b01) mvDoHi
+  | shrink : MVInsn (x4 b93 b80 bd0 bff) mvDoShrink
+  | lo : MVInsn (x4 b37 b11 b00 b00) mvDoLo
+  | short : MVInsn (x4 b13 b01 bd1 bff) mvDoShort
+  | above : MVInsn (x4 b63 b74 b22 b00) mvDoAbove
+  | upper (a : XByte) (ha : RVOrdinary a) : MVInsn (mvUpper a) (mvDoCeiling a)
+  | lower (a : XByte) (ha : RVOrdinary a) : MVInsn (mvLower a) (mvDoBelow a)
+  | gap (a : XByte) (ha : RVOrdinary a) : MVInsn (mvGap a) (mvDoMinus a)
+  | clear (d : XByte) (hd : MVIndex d) : MVInsn (mvClearOp d) (mvDoZero (mvEven d))
+  | load (d : XByte) (hd : MVIndex d) : MVInsn (mvReadOp d) (mvDoLoad (mvEven d))
+  | store (d : XByte) (hd : MVIndex d) : MVInsn (mvWriteOp d) (mvDoStore (mvEven d))
+  | move (d a : XByte) (hd : MVIndex d) (ha : MVIndex a) :
+      MVInsn (rvR b57 b00 b2f (mvEven d) (mvEven a) b00) (mvDoMove (mvEven d) (mvEven a))
+  | flip (d a : XByte) (hd : MVIndex d) (ha : MVIndex a) :
+      MVInsn (rvR b57 b03 b17 (mvEven d) b1f (mvEven a)) (mvDoFlip (mvEven d) (mvEven a))
+  | broadcast (d a : XByte) (hd : MVIndex d) (ha : RVOrdinary a) :
+      MVInsn (rvR b57 b04 b2f (mvEven d) a b00) (mvDoBroadcast (mvEven d) a)
+  | pair (f3 f7 op d a b : XByte) (kind : MVBin f3 f7 op)
+      (hd : MVIndex d) (ha : MVIndex a) (hb : MVIndex b) :
+      MVInsn (rvR b57 f3 f7 (mvEven d) (mvEven b) (mvEven a)) (mvDoBinary op (mvEven d) (mvEven a) (mvEven b))

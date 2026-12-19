@@ -1,0 +1,43 @@
+import MixedExit
+import MixedBegin
+
+# Start before VSETIVLI, including the dynamically many zeroing writes.
+# Only the body (+ terminal ECALL) need be protected after setup.
+def MVRun (b : XTape) (f : MVReset) (start finish text : XTape) (l : MVSheet) : Prop :=
+  forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (loc : XTape -> W),
+    RVLaws W M R e -> RVAddress W (rvInc W M R e) loc -> RVRelative W M R e loc ->
+    RVContains W (rvInc W M R e) zone (loc start) text -> MVSubLaw W M R e -> MVRefl W M R e ->
+    forall (m : M) (r : R) (v : V) (h : H) (ra sp tp : W) (goal fault : MVFinal W M R V),
+      let pc := loc (oShort b00); let u := mvStart W M R V H e g h;
+      let bank := f W V (mvHostWrite W V H g) (rvLit W M R e xZero) v;
+      MVAccept W M R V H e g u -> RVRead W M R e m pc (xJoin (mvHeader b) text) ->
+      MVSource W M R V H e g zone loc l goal fault m r bank (loc start) ->
+      MVSteps W M R V H e g (MVReached W M R V H e g (loc start) (loc finish) text u goal fault)
+        m r v h ra sp tp pc
+
+theorem mvRun (b : XTape) (f : MVReset) (start finish text : XTape) (l : MVSheet)
+    (init : MVEnter b f) (span : RVSpan (oShort b00) (mvHeader b) start)
+    (body : MVExecutes start finish text l) : MVRun b f start finish text l :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (loc : XTape -> W)
+      (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+      (inside : RVContains W (rvInc W M R e) zone (loc start) text) (sub : MVSubLaw W M R e) (refl : MVRefl W M R e)
+      (m : M) (r : R) (v : V) (h : H) (ra sp tp : W) (goal fault : MVFinal W M R V) =>
+    let pc := loc (oShort b00); let u := mvStart W M R V H e g h;
+    let inc := rvInc W M R e; let lit := rvLit W M R e; let test := mvTest W M R V H e g u;
+    let bank := f W V (mvHostWrite W V H g) (lit xZero) v;
+    let load := RVRead W M R e m; let head := mvHeader b;
+    let end := xEnd W inc pc head;
+    let here := rvSpanEnd (oShort b00) head start span W inc loc addr;
+    let out := MVReached W M R V H e g (loc start) (loc finish) text u goal fault;
+    fun (ready : MVAccept W M R V H e g u) (read : load pc (xJoin head text))
+        (src : MVSource W M R V H e g zone loc l goal fault m r bank (loc start)) (s : MVState W M R V H)
+        (base : forall (a : M) (q : R) (c : V) (d : H) (x y z p : W), out a q c d x y z p -> s a q c d x y z p)
+        (go : MVGo W M R V H e g s) =>
+      xLoadedSplit W M (rvByte W M R e) inc m head text (rvSpanFinite (oShort b00) head start span)
+        pc read (s m r v h ra sp tp pc)
+        (fun (first : load pc head) (next : load end text) =>
+          init W M R V H e g s go m r v h ra sp tp pc (rvLawAdd W M R e law) refl ready first
+            (fun (on : mvHostOn W V H g u) =>
+              rvBack W end (loc start) here (s m r bank u (lit mvRam) (lit mvLow) test)
+                (body W M R V H e g zone loc law addr rel inside sub m r bank u test goal fault on
+                  (here (fun (p : W) => load p text) next) src s base go)))

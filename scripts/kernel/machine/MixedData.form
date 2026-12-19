@@ -1,0 +1,58 @@
+import RvAlgebra
+
+# Compact ISA group i is the aligned hardware pair (2*i,2*i+1).
+# Only these sixteen indices are legal. Projection discards no active bit.
+inductive MVIndex : XByte -> Prop where
+  | v0 : MVIndex b00
+  | v1 : MVIndex b01
+  | v2 : MVIndex b02
+  | v3 : MVIndex b03
+  | v4 : MVIndex b04
+  | v5 : MVIndex b05
+  | v6 : MVIndex b06
+  | v7 : MVIndex b07
+  | v8 : MVIndex b08
+  | v9 : MVIndex b09
+  | v10 : MVIndex b0a
+  | v11 : MVIndex b0b
+  | v12 : MVIndex b0c
+  | v13 : MVIndex b0d
+  | v14 : MVIndex b0e
+  | v15 : MVIndex b0f
+
+def mvEven (i : XByte) : XByte :=
+  rvOpPack rvOpZ rvOpZ rvOpZ (rvOp3 i) (rvOp2 i) (rvOp1 i) (rvOp0 i) rvOpZ
+def mvOdd (i : XByte) : XByte :=
+  rvOpPack rvOpZ rvOpZ rvOpZ (rvOp3 i) (rvOp2 i) (rvOp1 i) (rvOp0 i) (rvOp0 b01)
+def mvHalf (i : XByte) : XByte :=
+  rvOpPack rvOpZ rvOpZ rvOpZ rvOpZ (rvOp4 i) (rvOp3 i) (rvOp2 i) (rvOp1 i)
+def mvSucc (i : XByte) : XByte := owByte i b01 owZero
+
+def MVAligned : Prop := forall (i : XByte), MVIndex i ->
+  XPairP (XSameByte (mvHalf (mvEven i)) i) (XSameByte (mvHalf (mvOdd i)) i)
+def MVPairs : Prop := forall (i j : XByte), MVIndex i -> MVIndex j ->
+  XPairP (XSameByte (mvEven i) (mvEven j) -> XSameByte i j)
+    (XSameByte (mvOdd i) (mvOdd j) -> XSameByte i j)
+
+# Four visible e64 lanes in increasing element order. For VLEN>128
+# ignore tail elements. No active element is ever used as a mask.
+def MVQuad (W : Type1) : Type1 := (W -> W -> W -> W -> W) -> W
+def mvFour (W : Type1) (a b c d : W) : MVQuad W :=
+  fun (f : W -> W -> W -> W -> W) => f a b c d
+def mvLane0 (W : Type1) (q : MVQuad W) : W := q (fun (a b c d : W) => a)
+def mvLane1 (W : Type1) (q : MVQuad W) : W := q (fun (a b c d : W) => b)
+def mvLane2 (W : Type1) (q : MVQuad W) : W := q (fun (a b c d : W) => c)
+def mvLane3 (W : Type1) (q : MVQuad W) : W := q (fun (a b c d : W) => d)
+def mvSplat (W : Type1) (a : W) : MVQuad W := mvFour W a a a a
+def mvZip (W : Type1) (f : W -> W -> W) (p q : MVQuad W) : MVQuad W :=
+  mvFour W (f (mvLane0 W p) (mvLane0 W q)) (f (mvLane1 W p) (mvLane1 W q))
+    (f (mvLane2 W p) (mvLane2 W q)) (f (mvLane3 W p) (mvLane3 W q))
+
+def MVRead (W V : Type1) : Type1 := XByte -> V -> MVQuad W
+def MVWrite (W V : Type1) : Type1 := XByte -> MVQuad W -> V -> V
+
+def MVReset : Type2 := forall (W V : Type1), MVWrite W V -> W -> V -> V
+def mvEmpty : MVReset := fun (W V : Type1) (put : MVWrite W V) (z : W) (v : V) => v
+def mvGrow (prior : MVReset) (i : XByte) : MVReset :=
+  fun (W V : Type1) (put : MVWrite W V) (z : W) (v : V) =>
+    put (mvEven i) (mvSplat W z) (prior W V put z v)

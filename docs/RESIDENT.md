@@ -98,8 +98,10 @@ It checks generated instructions in the supervisor and each Linux tool
 against the same build's source, and checks the entry, service and descriptor
 bytes separately. It also builds and checks the four [scalar resident
 objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
-[scalar RV64 images](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
-forms part of the supervisor text. On RV64, Form handles the 60 reset words
+[scalar RV64 images](MACHINE-PROOFS.md#native-scalar-rv64). A separate
+[mixed RV64 lowering](MACHINE-PROOFS.md#native-mixed-rv64-payloads) is checked
+against the compiler's two native quotations, without publishing a vector ELF.
+None forms part of the supervisor text. For scalar RV64, Form handles the 60 reset words
 through MRET and guarded payload execution from the resulting zeroed bank.
 For a guarded exit it continues through ECALL to [the monitor status
 store](MACHINE-PROOFS.md#from-ecall-to-the-monitor-status-store), including

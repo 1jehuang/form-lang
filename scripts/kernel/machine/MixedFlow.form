@@ -1,0 +1,30 @@
+import MixedIsa
+
+# A finite dynamic path is built by prefixing single fetched, decoded
+# instructions. In particular the untaken slots in a row are not retired.
+def MVGo (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (s : MVState W M R V H) : Prop :=
+  forall (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (w : XTape) (op : MVStep),
+    RVRead W M R e m pc w -> MVInsn w op -> op W M R V H e g m r v h ra sp tp pc s ->
+    s m r v h ra sp tp pc
+def MVSteps (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (goal : MVState W M R V H) : MVState W M R V H :=
+  fun (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) =>
+    forall (s : MVState W M R V H),
+      (forall (a : M) (b : R) (c : V) (d : H) (x y z p : W), goal a b c d x y z p -> s a b c d x y z p) ->
+      MVGo W M R V H e g s -> s m r v h ra sp tp pc
+
+theorem mvAhead (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W)
+    (a b c d : XByte) (op : MVStep) (tail : XTape) (step : MVInsn (x4 a b c d) op)
+    (input : RVRead W M R e m pc (xJoin (x4 a b c d) tail))
+    (next : RVRead W M R e m (rvNext W M R e pc) tail -> op W M R V H e g m r v h ra sp tp pc s) :
+    s m r v h ra sp tp pc :=
+  rvFetch W M R e m pc a b c d tail input (s m r v h ra sp tp pc)
+    (fun (loaded : RVRead W M R e m pc (x4 a b c d)) (h2 : RVRead W M R e m (rvNext W M R e pc) tail) =>
+      go m r v h ra sp tp pc (x4 a b c d) op loaded step (next h2))
+
+# Sequential fall-through in RAM, including branch slots not taken.
+theorem mvDrop (W M R : Type1) (e : RVWorld W M R) (m : M) (pc : W)
+    (a b c d : XByte) (tail : XTape) (input : RVRead W M R e m pc (xJoin (x4 a b c d) tail)) :
+    RVRead W M R e m (rvNext W M R e pc) tail :=
+  rvFetch W M R e m pc a b c d tail input (RVRead W M R e m (rvNext W M R e pc) tail)
+    (fun (skip : RVRead W M R e m pc (x4 a b c d)) (h : RVRead W M R e m (rvNext W M R e pc) tail) => h)

@@ -1,0 +1,71 @@
+import MixedBounds
+import MixedFlow
+import RvRoute
+
+# Compact four-lane ISA: arithmetic modulo 2^64 including SUB, not
+# scalar Form saturation. Each source register is indexed in groups.
+# Aliasing sources and destinations is allowed; reads use the old file.
+def MVAction : Type2 := forall (W M R V H : Type1), RVWorld W M R -> MVHost W V H ->
+  (XTape -> W) -> M -> R -> V -> W -> W -> MVFinal W M R V -> Prop -> Prop
+
+def mvScalar (u : RVAction) : MVAction :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (m : M) (r : R) (v : V) (pc n : W) (k : MVFinal W M R V) (fault : Prop) =>
+    u W M R e loc m r pc n (fun (a : M) (q : R) (p : W) => k a q v p)
+def mvMove (d a : XByte) : MVAction :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (m : M) (r : R) (v : V) (pc n : W) (k : MVFinal W M R V) (fault : Prop) =>
+    let get := mvHostRead W V H g; let put := mvHostWrite W V H g;
+    k m r (put (mvEven d) (get (mvEven a) v) v) n
+def mvFlip (d a : XByte) : MVAction :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (m : M) (r : R) (v : V) (pc n : W) (k : MVFinal W M R V) (fault : Prop) =>
+    let get := mvHostRead W V H g; let put := mvHostWrite W V H g;
+    let ones := mvSplat W (rvLit W M R e rvMax);
+    k m r (put (mvEven d) (mvZip W (rvAlu W M R e b06) (get (mvEven a) v) ones) v) n
+def mvBroadcast (d a : XByte) : MVAction :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (m : M) (r : R) (v : V) (pc n : W) (k : MVFinal W M R V) (fault : Prop) =>
+    let x := rvGet W M R e (rvReg a) r;
+    k m r (mvHostWrite W V H g (mvEven d) (mvSplat W x) v) n
+def mvBinary (tag d a b : XByte) : MVAction :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (m : M) (r : R) (v : V) (pc n : W) (k : MVFinal W M R V) (fault : Prop) =>
+    let get := mvHostRead W V H g; let put := mvHostWrite W V H g;
+    let out := mvZip W (rvAlu W M R e tag) (get (mvEven a) v) (get (mvEven b) v);
+    k m r (put (mvEven d) out v) n
+
+def MVRequest (W M R : Type1) (e : RVWorld W M R) (i : W) (yes no : Prop) : Prop :=
+  forall (Z : Prop), (MVRange W M R e i -> yes -> Z) -> (MVBlocked W M R e i -> no -> Z) -> Z
+
+def mvLoad (d a : XByte) : MVAction :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (m : M) (r : R) (v : V) (pc n : W) (k : MVFinal W M R V) (fault : Prop) =>
+    let x := rvGet W M R e (rvReg a) r;
+    let out := mvLoad4 W M R e m (rvCell W M R e x);
+    MVRequest W M R e x (k m r (mvHostWrite W V H g (mvEven d) out v) n) fault
+def mvStore (d a : XByte) : MVAction :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (m : M) (r : R) (v : V) (pc n : W) (k : MVFinal W M R V) (fault : Prop) =>
+    let x := rvGet W M R e (rvReg a) r;
+    let data := mvHostRead W V H g (mvEven d) v;
+    MVRequest W M R e x (k (mvStore4 W M R e m (rvCell W M R e x) data) r v n) fault
+
+# The continuation accepts arbitrary dead TP but fixes both guards,
+# all active vector lanes and the actual, not a freshly chosen, RAM.
+def mvPass (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (s : MVState W M R V H) (h : H) : MVFinal W M R V :=
+  fun (m : M) (r : R) (v : V) (p : W) => forall (tp : W),
+    s m r v h (rvLit W M R e mvRam) (rvLit W M R e mvLow) tp p
+def mvAbort (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (s : MVState W M R V H) (h : H)
+    (m : M) (r : R) (v : V) (pc : W) : Prop :=
+  let p := mvFourPC W M R e pc;
+  forall (tp : W), RVRead W M R e m p mvTrap ->
+    s m r v h (rvLit W M R e mvRam) (rvLit W M R e mvLow) tp p
+
+def MVCorrect (start b : XTape) (u : MVAction) : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (loc : XTape -> W) (s : MVState W M R V H) (m : M) (r : R) (v : V) (h : H) (tp : W),
+  RVLaws W M R e -> RVRelative W M R e loc -> MVSubLaw W M R e -> mvHostOn W V H g h ->
+    MVGo W M R V H e g s -> RVRead W M R e m (loc start) b ->
+    u W M R V H e g loc m r v (loc start) (xEnd W (rvInc W M R e) (loc start) b)
+      (mvPass W M R V H e g s h) (mvAbort W M R V H e g s h m r v (loc start)) ->
+    s m r v h (rvLit W M R e mvRam) (rvLit W M R e mvLow) tp (loc start)

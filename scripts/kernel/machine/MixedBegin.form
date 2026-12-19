@@ -1,0 +1,53 @@
+import MixedCompare
+import MixedClear
+import MixedInstall
+import MixedSet
+
+# From arbitrary incoming RA, SP, TP, vector file and status, the
+# successful initialization always establishes both scalar limits and
+# writes the active groups before the first normal source operation.
+def MVEnter (b : XTape) (f : MVReset) : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W),
+  let u := mvStart W M R V H e g h; let lit := rvLit W M R e;
+  RVLawAdd W M R e -> MVRefl W M R e -> MVAccept W M R V H e g u ->
+    RVRead W M R e m pc (mvHeader b) ->
+    (mvHostOn W V H g u -> s m r (f W V (mvHostWrite W V H g) (lit xZero) v) u
+      (lit mvRam) (lit mvLow) (mvTest W M R V H e g u) (xEnd W (rvInc W M R e) pc (mvHeader b))) ->
+    s m r v h ra sp tp pc
+
+theorem mvEnter (n : XByte) (b : XTape) (f : MVReset) (code : MVClear n b f) : MVEnter b f :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) =>
+    let u := mvStart W M R V H e g h; let lit := rvLit W M R e; let len := mvHostLength W V H g u;
+    let p := mvFourPC W M R e pc; let q := mvTwo W M R e p; let z := mvFourPC W M R e q;
+    let test := mvTest W M R V H e g u; let bank := f W V (mvHostWrite W V H g) (lit xZero) v;
+    fun (add : RVLawAdd W M R e) (refl : MVRefl W M R e) (ok : MVAccept W M R V H e g u)
+      (load : RVRead W M R e m pc (mvHeader b))
+      (done : mvHostOn W V H g u -> s m r bank u (lit mvRam) (lit mvLow) test (xEnd W (rvInc W M R e) z b)) =>
+      let goal := s m r v h ra sp tp pc;
+      ok goal (fun (on : mvHostOn W V H g u) (four : RVSame W len (lit mvFourWord)) =>
+        mvWipe n b f code goal (fun (size : XFiniteTape b) (wipe : MVWipe b f) =>
+          mvConfigure W M R V H e g s go m r v h ra sp tp pc (mvBranch (mvBounds b)) load
+            (fun (branch : RVRead W M R e m p (mvBranch (mvBounds b))) =>
+              mvGateYes W M R V H e g s go m r v u ra sp test p (mvBounds b)
+                (mvLength W M R V H e g add refl u four) branch
+                (fun (setup : RVRead W M R e m q (mvBounds b)) =>
+                  mvInstall W M R V H e g s go m r v u ra sp test q b add setup
+                    (fun (clears : RVRead W M R e m z b) =>
+                      wipe W M R V H e g s go m r v u (lit mvRam) (lit mvLow) test z on clears (done on))))))
+
+# For any configuration producing a failed comparison, the EBREAK at
+# +20 is fetched without executing a single clear, limit or payload word.
+theorem mvBadConfig (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (b : XTape) :
+    (let u := mvStart W M R V H e g h; let test := mvTest W M R V H e g u;
+     MVIs xFalse (rvEq W M R e test (rvLit W M R e xZero)) -> RVRead W M R e m pc (mvHeader b) ->
+     forall (s : MVState W M R V H), MVGo W M R V H e g s ->
+       (RVRead W M R e m (mvPast W M R e pc) mvTrap -> s m r v u ra sp test (mvPast W M R e pc)) ->
+       s m r v h ra sp tp pc) :=
+  let u := mvStart W M R V H e g h; let test := mvTest W M R V H e g u;
+  let p := mvFourPC W M R e pc; let q := mvPast W M R e pc;
+  fun (bad : MVIs xFalse (rvEq W M R e test (rvLit W M R e xZero))) (load : RVRead W M R e m pc (mvHeader b))
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (end : RVRead W M R e m q mvTrap -> s m r v u ra sp test q) =>
+    mvConfigure W M R V H e g s go m r v h ra sp tp pc (mvBranch (mvBounds b)) load
+      (fun (branch : RVRead W M R e m p (mvBranch (mvBounds b))) =>
+        mvGateNo W M R V H e g s go m r v u ra sp test p (mvBounds b) bad branch end)
