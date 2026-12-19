@@ -351,6 +351,14 @@ GATES = [
      '(pick Nat (andB eED gA0) eight',
      '(pick Nat (andB eED gA0) four',
      'u_table'),
+    ('HwBinary64',
+     ['bkSign', 'bkExp', 'bkFrac', 'bkClassify', 'bkFinite', 'nonfinite_iff', 'bkFlip', 'flip_sign',
+      'flip_exponent', 'flip_fraction', 'flip_twice', 'flip_class', 'flip_finite', 'bn_zero_test',
+      'bk_ex_zero', 'bk_ex_one', 'bk_neg1074', 'bk_ex_normal', 'bk_ex_special'],
+     # The exponent bias is off by one (1074 instead of 1075).
+     'zsub (ofNat e) (ofNat bk1075)',
+     'zsub (ofNat e) (ofNat bk1074)',
+     'bk_neg1074'),
 ]
 
 if __name__ == '__main__':

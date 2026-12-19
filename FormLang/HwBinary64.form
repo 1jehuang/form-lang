@@ -1,0 +1,252 @@
+import BitVec
+import NatInt
+
+# Port of Hardware/Binary64.lean: IEEE 754-2019 binary64 interchange encoding (3.4)
+# in architectural bit order. flipSign projects one 64-bit lane of Intel SDM
+# Vol. 2D XORPD with a sign-bit-only mask, assuming a legal, normally completing
+# instruction. No rounded arithmetic, MXCSR, timing or other register effects.
+# A Word is a Nat below 2^64 (FormLang/BitVec); concrete wide words are BinNat
+def bkSignN : N := n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def bkMinNormN : N := n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def bkNegInfN : N := n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def bkNan1N : N := n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n0 (nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def bkNan2N : N := n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n0 (nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+# literals read through val.
+
+def bkW : Nat := bvW64
+def bk11 : Nat := add eight three
+def bk52 : Nat := add (mul eight six) four
+def bk63 : Nat := add bk52 bk11
+def bk2047 : Nat := natSub (pow2 bk11) one
+def bk1074 : Nat := add (pow2 (add eight two)) (add (mul eight six) two)
+def bk1075 : Nat := succ bk1074
+def bkNeg1074 : Int := negSucc (pred bk1074)
+
+def bkSign : Nat -> Bit := fun (w : Nat) => bvMsb bkW w
+def bkExp : Nat -> Nat := fun (w : Nat) => bvExtract bk52 bk11 w
+def bkFrac : Nat -> Nat := fun (w : Nat) => bvExtract zero bk52 w
+
+def BkClass : Type := %type
+def bkZero : BkClass := %ctor
+def bkSub : BkClass := %ctor
+def bkNormal : BkClass := %ctor
+def bkInf : BkClass := %ctor
+def bkNan : BkClass := %ctor
+def bkClassRec : forall (C : BkClass -> Type), C bkZero -> C bkSub -> C bkNormal -> C bkInf -> C bkNan -> forall (x : BkClass), C x := %rec
+
+def bkClassEF : Nat -> Nat -> BkClass := fun (e f : Nat) =>
+  pick BkClass (beq e zero) (pick BkClass (beq f zero) bkZero bkSub)
+    (pick BkClass (beq e bk2047) (pick BkClass (beq f zero) bkInf bkNan) bkNormal)
+def bkClassify : Nat -> BkClass := fun (w : Nat) => bkClassEF (bkExp w) (bkFrac w)
+
+# Exact value (-1)^negative * significand * 2^power, retaining zero's sign.
+def BkDy : Type := %type
+def bkDy : Bit -> Nat -> Int -> BkDy := %ctor
+def bkDyRec : forall (C : BkDy -> Type), (forall (s : Bit) (m : Nat) (p : Int), C (bkDy s m p)) -> forall (d : BkDy), C d := %rec
+def BkOpt : Type := %type
+def bkNone : BkOpt := %ctor
+def bkSome : BkDy -> BkOpt := %ctor
+def bkOptRec : forall (C : BkOpt -> Type), C bkNone -> (forall (d : BkDy), C (bkSome d)) -> forall (o : BkOpt), C o := %rec
+def bkOptMap : (BkDy -> BkDy) -> BkOpt -> BkOpt := fun (g : BkDy -> BkDy) => bkOptRec (fun (o : BkOpt) => BkOpt) bkNone (fun (d : BkDy) => bkSome (g d))
+def bkNegate : BkDy -> BkDy := bkDyRec (fun (d : BkDy) => BkDy) (fun (s : Bit) (m : Nat) (p : Int) => bkDy (notB s) m p)
+
+# Unbiased power of a normal word: exponent - 1075.
+def bkPow : Nat -> Int := fun (e : Nat) => zsub (ofNat e) (ofNat bk1075)
+def bkFinEF : Bit -> Nat -> Nat -> BkOpt := fun (s : Bit) (e f : Nat) =>
+  pick BkOpt (beq e bk2047) bkNone
+    (pick BkOpt (beq e zero) (bkSome (bkDy s f bkNeg1074))
+      (bkSome (bkDy s (add (pow2 bk52) f) (bkPow e))))
+def bkFinite : Nat -> BkOpt := fun (w : Nat) => bkFinEF (bkSign w) (bkExp w) (bkFrac w)
+
+# ---------------------------------------------------------------------------
+# nonfinite_iff.
+def bkIsNone : BkOpt -> Bit := bkOptRec (fun (o : BkOpt) => Bit) yes (fun (d : BkDy) => no)
+def bkIsInf : BkClass -> Bit := bkClassRec (fun (x : BkClass) => Bit) no no no yes no
+def bkIsNan : BkClass -> Bit := bkClassRec (fun (x : BkClass) => Bit) no no no no yes
+theorem bk_noyes (X : Prop) (e : Eq Bit no yes) : X := yes_ne_no (@eq_symm Bit no yes e) X
+theorem bk_some_ne (d : BkDy) (X : Prop) (e : Eq BkOpt (bkSome d) bkNone) : X :=
+  bk_noyes X (@eq_congr BkOpt Bit (bkSome d) bkNone bkIsNone e)
+theorem bk_cls_ne (c : BkClass) (hi : Eq Bit (bkIsInf c) no) (hn : Eq Bit (bkIsNan c) no) (X : Prop)
+    (h : Or (Eq BkClass c bkInf) (Eq BkClass c bkNan)) : X :=
+  h X (fun (e : Eq BkClass c bkInf) => bk_noyes X (@eq_trans Bit no (bkIsInf c) yes (@eq_symm Bit (bkIsInf c) no hi) (@eq_congr BkClass Bit c bkInf bkIsInf e)))
+      (fun (e : Eq BkClass c bkNan) => bk_noyes X (@eq_trans Bit no (bkIsNan c) yes (@eq_symm Bit (bkIsNan c) no hn) (@eq_congr BkClass Bit c bkNan bkIsNan e)))
+def bkFinG : Bit -> Bit -> BkDy -> BkDy -> BkOpt := fun (a z : Bit) (x y : BkDy) => pick BkOpt a bkNone (pick BkOpt z (bkSome x) (bkSome y))
+def bkClsG : Bit -> Bit -> Bit -> BkClass := fun (a z f : Bit) => pick BkClass z (pick BkClass f bkZero bkSub) (pick BkClass a (pick BkClass f bkInf bkNan) bkNormal)
+def BkNF : Bit -> Bit -> Bit -> BkDy -> BkDy -> Prop := fun (a z f : Bit) (x y : BkDy) =>
+  Iff (Eq BkOpt (bkFinG a z x y) bkNone) (Or (Eq BkClass (bkClsG a z f) bkInf) (Eq BkClass (bkClsG a z f) bkNan))
+theorem bk_nf_g (a z f : Bit) (x y : BkDy) (cons : Holds z -> Holds a -> Falsity) : BkNF a z f x y :=
+  bitInd (fun (z2 : Bit) => (Holds z2 -> Holds a -> Falsity) -> BkNF a z2 f x y)
+    (fun (c : Holds yes -> Holds a -> Falsity) =>
+      bitInd (fun (a2 : Bit) => (Holds yes -> Holds a2 -> Falsity) -> BkNF a2 yes f x y)
+        (fun (c2 : Holds yes -> Holds yes -> Falsity) => c2 holds_yes holds_yes (BkNF yes yes f x y))
+        (fun (c2 : Holds yes -> Holds no -> Falsity) =>
+          @and_intro (Eq BkOpt (bkSome x) bkNone -> Or (Eq BkClass (bkClsG no yes f) bkInf) (Eq BkClass (bkClsG no yes f) bkNan))
+            (Or (Eq BkClass (bkClsG no yes f) bkInf) (Eq BkClass (bkClsG no yes f) bkNan) -> Eq BkOpt (bkSome x) bkNone)
+            (bk_some_ne x (Or (Eq BkClass (bkClsG no yes f) bkInf) (Eq BkClass (bkClsG no yes f) bkNan)))
+            (bitInd (fun (f2 : Bit) => Or (Eq BkClass (bkClsG no yes f2) bkInf) (Eq BkClass (bkClsG no yes f2) bkNan) -> Eq BkOpt (bkSome x) bkNone)
+              (bk_cls_ne bkZero (eq_refl no) (eq_refl no) (Eq BkOpt (bkSome x) bkNone))
+              (bk_cls_ne bkSub (eq_refl no) (eq_refl no) (Eq BkOpt (bkSome x) bkNone)) f))
+        a c)
+    (fun (c : Holds no -> Holds a -> Falsity) =>
+      bitInd (fun (a2 : Bit) => BkNF a2 no f x y)
+        (@and_intro (Eq BkOpt bkNone bkNone -> Or (Eq BkClass (bkClsG yes no f) bkInf) (Eq BkClass (bkClsG yes no f) bkNan))
+          (Or (Eq BkClass (bkClsG yes no f) bkInf) (Eq BkClass (bkClsG yes no f) bkNan) -> Eq BkOpt bkNone bkNone)
+          (fun (u : Eq BkOpt bkNone bkNone) =>
+            bitInd (fun (f2 : Bit) => Or (Eq BkClass (bkClsG yes no f2) bkInf) (Eq BkClass (bkClsG yes no f2) bkNan))
+              (@or_inl (Eq BkClass bkInf bkInf) (Eq BkClass bkInf bkNan) (eq_refl bkInf))
+              (@or_inr (Eq BkClass bkNan bkInf) (Eq BkClass bkNan bkNan) (eq_refl bkNan)) f)
+          (fun (u : Or (Eq BkClass (bkClsG yes no f) bkInf) (Eq BkClass (bkClsG yes no f) bkNan)) => eq_refl bkNone))
+        (@and_intro (Eq BkOpt (bkSome y) bkNone -> Or (Eq BkClass bkNormal bkInf) (Eq BkClass bkNormal bkNan))
+          (Or (Eq BkClass bkNormal bkInf) (Eq BkClass bkNormal bkNan) -> Eq BkOpt (bkSome y) bkNone)
+          (bk_some_ne y (Or (Eq BkClass bkNormal bkInf) (Eq BkClass bkNormal bkNan)))
+          (bk_cls_ne bkNormal (eq_refl no) (eq_refl no) (Eq BkOpt (bkSome y) bkNone)))
+        a)
+    z cons
+theorem bk_cons (e : Nat) (hz : Holds (beq e zero)) (ha : Holds (beq e bk2047)) : Falsity :=
+  holds_no (@eq_subst Nat e zero (fun (x : Nat) => Holds (beq x bk2047)) (beq_sound e zero hz) ha) Falsity
+theorem nonfinite_iff (w : Nat) : Iff (Eq BkOpt (bkFinite w) bkNone) (Or (Eq BkClass (bkClassify w) bkInf) (Eq BkClass (bkClassify w) bkNan)) :=
+  bk_nf_g (beq (bkExp w) bk2047) (beq (bkExp w) zero) (beq (bkFrac w) zero)
+    (bkDy (bkSign w) (bkFrac w) bkNeg1074) (bkDy (bkSign w) (add (pow2 bk52) (bkFrac w)) (bkPow (bkExp w)))
+    (bk_cons (bkExp w))
+
+# ---------------------------------------------------------------------------
+# flipSign = XORPD lane with the sign-only mask 0x8000000000000000.
+def bkMask : Nat := pow2 bk63
+def bkFlip : Nat -> Nat := fun (w : Nat) => bvXor bkW w bkMask
+theorem bk_xor_no (b : Bit) : Eq Bit (bvXorB b no) b := bitInd (fun (x : Bit) => Eq Bit (bvXorB x no) x) (eq_refl yes) (eq_refl no) b
+theorem bk_xor_yes (b : Bit) : Eq Bit (bvXorB b yes) (notB b) := bitInd (fun (x : Bit) => Eq Bit (bvXorB x yes) (notB x)) (eq_refl no) (eq_refl yes) b
+theorem bk_xor2 (b m : Bit) : Eq Bit (bvXorB (bvXorB b m) m) b :=
+  bitInd (fun (x : Bit) => Eq Bit (bvXorB (bvXorB x m) m) x)
+    (bitInd (fun (y : Bit) => Eq Bit (bvXorB (bvXorB yes y) y) yes) (eq_refl yes) (eq_refl yes) m)
+    (bitInd (fun (y : Bit) => Eq Bit (bvXorB (bvXorB no y) y) no) (eq_refl no) (eq_refl no) m) b
+theorem bk_lt63 (j : Nat) (h : Lt j bk63) : Lt j bkW := le_trans (succ j) bk63 bkW h (le_succ bk63)
+theorem bk_flip_low (w j : Nat) (h : Lt j bk63) : Eq Bit (bvTB (bkFlip w) j) (bvTB w j) :=
+  @eq_trans Bit (bvTB (bkFlip w) j) (bvXorB (bvTB w j) (bvTB bkMask j)) (bvTB w j) (bv_map2_tb bvXorB bkW j w bkMask (bk_lt63 j h))
+    (@eq_subst Bit no (bvTB bkMask j) (fun (z : Bit) => Eq Bit (bvXorB (bvTB w j) z) (bvTB w j)) (@eq_symm Bit (bvTB bkMask j) no (bv_pow2_lo bk63 j h)) (bk_xor_no (bvTB w j)))
+theorem flip_sign (w : Nat) : Eq Bit (bkSign (bkFlip w)) (notB (bkSign w)) :=
+  @eq_trans Bit (bvTB (bkFlip w) bk63) (bvXorB (bvTB w bk63) (bvTB bkMask bk63)) (notB (bvTB w bk63)) (bv_map2_tb bvXorB bkW bk63 w bkMask (le_refl bkW))
+    (@eq_subst Bit yes (bvTB bkMask bk63) (fun (z : Bit) => Eq Bit (bvXorB (bvTB w bk63) z) (notB (bvTB w bk63))) (@eq_symm Bit (bvTB bkMask bk63) yes (bv_pow2_at bk63)) (bk_xor_yes (bvTB w bk63)))
+theorem bk_extract_flip (lo len w : Nat) (h : forall (i : Nat), Lt i len -> Lt (add lo i) bk63) : Eq Nat (bvExtract lo len (bkFlip w)) (bvExtract lo len w) :=
+  bv_ext len (bvExtract lo len (bkFlip w)) (bvExtract lo len w) (bv_extract_ok lo len (bkFlip w)) (bv_extract_ok lo len w)
+    (fun (i : Nat) (hi : Lt i len) =>
+      @eq_trans Bit (bvTB (bvExtract lo len (bkFlip w)) i) (bvTB (bkFlip w) (add lo i)) (bvTB (bvExtract lo len w) i) (bv_extract_tb lo len (bkFlip w) i hi)
+        (@eq_trans Bit (bvTB (bkFlip w) (add lo i)) (bvTB w (add lo i)) (bvTB (bvExtract lo len w) i) (bk_flip_low w (add lo i) (h i hi))
+          (@eq_symm Bit (bvTB (bvExtract lo len w) i) (bvTB w (add lo i)) (bv_extract_tb lo len w i hi))))
+theorem flip_exponent (w : Nat) : Eq Nat (bkExp (bkFlip w)) (bkExp w) :=
+  bk_extract_flip bk52 bk11 w (fun (i : Nat) (hi : Lt i bk11) => add_le_add_l (succ i) bk11 bk52 hi)
+theorem flip_fraction (w : Nat) : Eq Nat (bkFrac (bkFlip w)) (bkFrac w) :=
+  bk_extract_flip zero bk52 w (fun (i : Nat) (hi : Lt i bk52) =>
+    @eq_subst Nat i (add zero i) (fun (z : Nat) => Lt z bk63) (@eq_symm Nat (add zero i) i (nat_zero_add i))
+      (le_trans (succ i) bk52 bk63 hi (le_add_r bk52 bk11)))
+theorem flip_twice (w : Nat) (hw : bvOk bkW w) : Eq Nat (bkFlip (bkFlip w)) w :=
+  bv_ext bkW (bkFlip (bkFlip w)) w (bv_xor_ok bkW (bkFlip w) bkMask) hw
+    (fun (i : Nat) (hi : Lt i bkW) =>
+      @eq_trans Bit (bvTB (bkFlip (bkFlip w)) i) (bvXorB (bvTB (bkFlip w) i) (bvTB bkMask i)) (bvTB w i) (bv_map2_tb bvXorB bkW i (bkFlip w) bkMask hi)
+        (@eq_subst Bit (bvXorB (bvTB w i) (bvTB bkMask i)) (bvTB (bkFlip w) i) (fun (z : Bit) => Eq Bit (bvXorB z (bvTB bkMask i)) (bvTB w i))
+          (@eq_symm Bit (bvTB (bkFlip w) i) (bvXorB (bvTB w i) (bvTB bkMask i)) (bv_map2_tb bvXorB bkW i w bkMask hi))
+          (bk_xor2 (bvTB w i) (bvTB bkMask i))))
+theorem flip_class (w : Nat) : Eq BkClass (bkClassify (bkFlip w)) (bkClassify w) :=
+  @eq_subst Nat (bkExp w) (bkExp (bkFlip w)) (fun (z : Nat) => Eq BkClass (bkClassEF z (bkFrac (bkFlip w))) (bkClassify w)) (@eq_symm Nat (bkExp (bkFlip w)) (bkExp w) (flip_exponent w))
+    (@eq_subst Nat (bkFrac w) (bkFrac (bkFlip w)) (fun (z : Nat) => Eq BkClass (bkClassEF (bkExp w) z) (bkClassify w)) (@eq_symm Nat (bkFrac (bkFlip w)) (bkFrac w) (flip_fraction w))
+      (eq_refl (bkClassify w)))
+def BkFF : Bit -> Bit -> Prop := fun (a z : Bit) => forall (s : Bit) (f m : Nat) (p : Int),
+  Eq BkOpt (pick BkOpt a bkNone (pick BkOpt z (bkSome (bkDy (notB s) f bkNeg1074)) (bkSome (bkDy (notB s) m p))))
+    (bkOptMap bkNegate (pick BkOpt a bkNone (pick BkOpt z (bkSome (bkDy s f bkNeg1074)) (bkSome (bkDy s m p)))))
+theorem bk_ff (a z : Bit) : BkFF a z :=
+  bitInd (fun (a2 : Bit) => BkFF a2 z) (fun (s : Bit) (f m : Nat) (p : Int) => eq_refl bkNone)
+    (bitInd (fun (z2 : Bit) => BkFF no z2)
+      (fun (s : Bit) (f m : Nat) (p : Int) => eq_refl (bkSome (bkDy (notB s) f bkNeg1074)))
+      (fun (s : Bit) (f m : Nat) (p : Int) => eq_refl (bkSome (bkDy (notB s) m p))) z) a
+theorem flip_finite (w : Nat) : Eq BkOpt (bkFinite (bkFlip w)) (bkOptMap bkNegate (bkFinite w)) :=
+  @eq_subst Nat (bkExp w) (bkExp (bkFlip w)) (fun (z : Nat) => Eq BkOpt (bkFinEF (bkSign (bkFlip w)) z (bkFrac (bkFlip w))) (bkOptMap bkNegate (bkFinite w))) (@eq_symm Nat (bkExp (bkFlip w)) (bkExp w) (flip_exponent w))
+  (@eq_subst Nat (bkFrac w) (bkFrac (bkFlip w)) (fun (z : Nat) => Eq BkOpt (bkFinEF (bkSign (bkFlip w)) (bkExp w) z) (bkOptMap bkNegate (bkFinite w))) (@eq_symm Nat (bkFrac (bkFlip w)) (bkFrac w) (flip_fraction w))
+  (@eq_subst Bit (notB (bkSign w)) (bkSign (bkFlip w)) (fun (z : Bit) => Eq BkOpt (bkFinEF z (bkExp w) (bkFrac w)) (bkOptMap bkNegate (bkFinite w))) (@eq_symm Bit (bkSign (bkFlip w)) (notB (bkSign w)) (flip_sign w))
+    (bk_ff (beq (bkExp w) bk2047) (beq (bkExp w) zero) (bkSign w) (bkFrac w) (add (pow2 bk52) (bkFrac w)) (bkPow (bkExp w)))))
+
+# ---------------------------------------------------------------------------
+# Concrete words: a BinNat literal's fields, computed in binary.
+theorem bk_extract_lit (lo len : Nat) (a : N) : Eq Nat (bvExtract lo len (val a)) (val (lowK len (shrK lo a))) :=
+  @eq_trans Nat (bvExtract lo len (val a)) (bvTrunc len (val (shrK lo a))) (val (lowK len (shrK lo a)))
+    (@eq_congr Nat Nat (bvShr lo (val a)) (val (shrK lo a)) (bvTrunc len) (bn_shr_val lo a)) (bn_trunc_val len (shrK lo a))
+theorem bk_sign_lit (a : N) : Eq Bit (bkSign (val a)) (low (shrK (pred bkW) a)) :=
+  @eq_trans Bit (bkSign (val a)) (bvLsb (val (shrK (pred bkW) a))) (low (shrK (pred bkW) a))
+    (@eq_congr Nat Bit (bvShr (pred bkW) (val a)) (val (shrK (pred bkW) a)) bvLsb (bn_shr_val (pred bkW) a)) (bn_lsb (shrK (pred bkW) a))
+theorem bk_fin_lit (a : N) : Eq BkOpt (bkFinite (val a)) (bkFinEF (low (shrK (pred bkW) a)) (val (lowK bk11 (shrK bk52 a))) (val (lowK bk52 (shrK zero a)))) :=
+  @eq_subst Nat (bkExp (val a)) (val (lowK bk11 (shrK bk52 a))) (fun (z : Nat) => Eq BkOpt (bkFinite (val a)) (bkFinEF (low (shrK (pred bkW) a)) z (val (lowK bk52 (shrK zero a))))) (bk_extract_lit bk52 bk11 a)
+  (@eq_subst Nat (bkFrac (val a)) (val (lowK bk52 (shrK zero a))) (fun (z : Nat) => Eq BkOpt (bkFinite (val a)) (bkFinEF (low (shrK (pred bkW) a)) (bkExp (val a)) z)) (bk_extract_lit zero bk52 a)
+  (@eq_subst Bit (bkSign (val a)) (low (shrK (pred bkW) a)) (fun (z : Bit) => Eq BkOpt (bkFinite (val a)) (bkFinEF z (bkExp (val a)) (bkFrac (val a)))) (bk_sign_lit a)
+    (eq_refl (bkFinite (val a)))))
+theorem bk_cls_lit (a : N) : Eq BkClass (bkClassify (val a)) (bkClassEF (val (lowK bk11 (shrK bk52 a))) (val (lowK bk52 (shrK zero a)))) :=
+  @eq_subst Nat (bkExp (val a)) (val (lowK bk11 (shrK bk52 a))) (fun (z : Nat) => Eq BkClass (bkClassify (val a)) (bkClassEF z (val (lowK bk52 (shrK zero a))))) (bk_extract_lit bk52 bk11 a)
+  (@eq_subst Nat (bkFrac (val a)) (val (lowK bk52 (shrK zero a))) (fun (z : Nat) => Eq BkClass (bkClassify (val a)) (bkClassEF (bkExp (val a)) z)) (bk_extract_lit zero bk52 a)
+    (eq_refl (bkClassify (val a))))
+
+def bkZeroN : N := nz
+def bkOneN : N := n1 nz
+# Field-level evaluation: fix sign, exponent and fraction by separately computed
+# equalities, then reduce bkFinEF on small unary values.
+theorem bk_fin_at (a : N) (s : Bit) (e f : Nat) (hs : Eq Bit (low (shrK (pred bkW) a)) s)
+    (he : Eq Nat (val (lowK bk11 (shrK bk52 a))) e) (hf : Eq Nat (val (lowK bk52 (shrK zero a))) f) : Eq BkOpt (bkFinite (val a)) (bkFinEF s e f) :=
+  @eq_subst Bit (low (shrK (pred bkW) a)) s (fun (z : Bit) => Eq BkOpt (bkFinite (val a)) (bkFinEF z e f)) hs
+  (@eq_subst Nat (val (lowK bk11 (shrK bk52 a))) e (fun (z : Nat) => Eq BkOpt (bkFinite (val a)) (bkFinEF (low (shrK (pred bkW) a)) z f)) he
+  (@eq_subst Nat (val (lowK bk52 (shrK zero a))) f (fun (z : Nat) => Eq BkOpt (bkFinite (val a)) (bkFinEF (low (shrK (pred bkW) a)) (val (lowK bk11 (shrK bk52 a))) z)) hf
+    (bk_fin_lit a)))
+# Zero test of a BinNat without materializing val.
+def bnZ : N -> Bit := nRec (fun (x : N) => Bit) yes (fun (n : N) (r : Bit) => r) (fun (n : N) (r : Bit) => no)
+theorem bk_tw0 (x : Nat) : Eq Bit (beq (twice x) zero) (beq x zero) :=
+  natInd (fun (y : Nat) => Eq Bit (beq (twice y) zero) (beq y zero)) (eq_refl yes) (fun (y : Nat) (ih : Eq Bit (beq (twice y) zero) (beq y zero)) => eq_refl no) x
+theorem bn_zero_test (a : N) : Eq Bit (beq (val a) zero) (bnZ a) :=
+  nInd (fun (b : N) => Eq Bit (beq (val b) zero) (bnZ b)) (eq_refl yes)
+    (fun (n : N) (ih : Eq Bit (beq (val n) zero) (bnZ n)) => @eq_trans Bit (beq (twice (val n)) zero) (beq (val n) zero) (bnZ n) (bk_tw0 (val n)) ih)
+    (fun (n : N) (ih : Eq Bit (beq (val n) zero) (bnZ n)) => eq_refl no) a
+theorem bk_cls_at (a : N) (e : Nat) (fz : Bit) (he : Eq Nat (val (lowK bk11 (shrK bk52 a))) e) (hf : Eq Bit (bnZ (lowK bk52 (shrK zero a))) fz) :
+    Eq BkClass (bkClassify (val a)) (bkClsG (beq e bk2047) (beq e zero) fz) :=
+  @eq_subst Nat (val (lowK bk11 (shrK bk52 a))) e (fun (z : Nat) => Eq BkClass (bkClassify (val a)) (bkClsG (beq z bk2047) (beq z zero) fz)) he
+  (@eq_subst Bit (bnZ (lowK bk52 (shrK zero a))) fz (fun (z : Bit) => Eq BkClass (bkClassify (val a)) (bkClsG (beq (val (lowK bk11 (shrK bk52 a))) bk2047) (beq (val (lowK bk11 (shrK bk52 a))) zero) z)) hf
+  (@eq_subst Bit (beq (val (lowK bk52 (shrK zero a))) zero) (bnZ (lowK bk52 (shrK zero a))) (fun (z : Bit) => Eq BkClass (bkClassify (val a)) (bkClsG (beq (val (lowK bk11 (shrK bk52 a))) bk2047) (beq (val (lowK bk11 (shrK bk52 a))) zero) z)) (bn_zero_test (lowK bk52 (shrK zero a)))
+    (bk_cls_lit a)))
+
+def BkFinOk : N -> Bit -> Nat -> Nat -> BkDy -> Prop := fun (a : N) (s : Bit) (e f : Nat) (d : BkDy) => Eq BkOpt (bkFinite (val a)) (bkSome d)
+theorem bk_fin_ex (a : N) (s : Bit) (e f : Nat) (d : BkDy) (hs : Eq Bit (low (shrK (pred bkW) a)) s)
+    (he : Eq Nat (val (lowK bk11 (shrK bk52 a))) e) (hf : Eq Nat (val (lowK bk52 (shrK zero a))) f) (hd : Eq BkOpt (bkFinEF s e f) (bkSome d)) : Eq BkOpt (bkFinite (val a)) (bkSome d) :=
+  @eq_trans BkOpt (bkFinite (val a)) (bkFinEF s e f) (bkSome d) (bk_fin_at a s e f hs he hf) hd
+def bkOnes11 : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))
+theorem bk_ones11 : Eq Nat (val bkOnes11) bk2047 := eq_refl bk2047
+theorem bk_beq_self (q : Nat) : Eq Bit (beq q q) yes := beq_refl q (fun (z : Bit) => Eq Bit (beq q q) z) (eq_refl (beq q q))
+# Classification from the exponent field as a BinNat (eN) so the comparison
+# against 2047 is the cheap reflexive one rather than a unary decision.
+theorem bk_cls_ex (a eN : N) (e : Nat) (ea ez fz : Bit) (c : BkClass) (hn : Eq N (lowK bk11 (shrK bk52 a)) eN) (hv : Eq Nat (val eN) e)
+    (ha : Eq Bit (beq e bk2047) ea) (hz : Eq Bit (beq e zero) ez) (hf : Eq Bit (bnZ (lowK bk52 (shrK zero a))) fz)
+    (hc : Eq BkClass (bkClsG ea ez fz) c) : Eq BkClass (bkClassify (val a)) c :=
+  @eq_trans BkClass (bkClassify (val a)) (bkClsG (beq e bk2047) (beq e zero) fz) c
+    (bk_cls_at a e fz (@eq_trans Nat (val (lowK bk11 (shrK bk52 a))) (val eN) e (@eq_congr N Nat (lowK bk11 (shrK bk52 a)) eN val hn) hv) hf)
+    (@eq_subst Bit ea (beq e bk2047) (fun (z : Bit) => Eq BkClass (bkClsG z (beq e zero) fz) c) (@eq_symm Bit (beq e bk2047) ea ha)
+      (@eq_subst Bit ez (beq e zero) (fun (z : Bit) => Eq BkClass (bkClsG ea z fz) c) (@eq_symm Bit (beq e zero) ez hz) hc))
+
+def bkD0 : BkDy := bkDy no zero bkNeg1074
+def bkD0n : BkDy := bkDy yes zero bkNeg1074
+def bkD1 : BkDy := bkDy no one bkNeg1074
+def bkDn : BkDy := bkDy no (add (pow2 bk52) zero) bkNeg1074
+theorem bk_ex_zero : And (Eq BkOpt (bkFinite (val bkZeroN)) (bkSome bkD0)) (Eq BkOpt (bkFinite (val bkSignN)) (bkSome bkD0n)) :=
+  @and_intro (Eq BkOpt (bkFinite (val bkZeroN)) (bkSome bkD0)) (Eq BkOpt (bkFinite (val bkSignN)) (bkSome bkD0n))
+    (bk_fin_ex bkZeroN no zero zero bkD0 (eq_refl no) (eq_refl zero) (eq_refl zero) (eq_refl (bkSome bkD0)))
+    (bk_fin_ex bkSignN yes zero zero bkD0n (eq_refl yes) (eq_refl zero) (eq_refl zero) (eq_refl (bkSome bkD0n)))
+theorem bk_ex_one : And (Eq BkClass (bkClassify (val bkOneN)) bkSub) (Eq BkOpt (bkFinite (val bkOneN)) (bkSome bkD1)) :=
+  @and_intro (Eq BkClass (bkClassify (val bkOneN)) bkSub) (Eq BkOpt (bkFinite (val bkOneN)) (bkSome bkD1))
+    (bk_cls_ex bkOneN (lowK bk11 (shrK bk52 bkOneN)) zero no yes no bkSub (eq_refl (lowK bk11 (shrK bk52 bkOneN))) (eq_refl zero) (eq_refl no) (eq_refl yes) (eq_refl no) (eq_refl bkSub))
+    (bk_fin_ex bkOneN no zero one bkD1 (eq_refl no) (eq_refl zero) (eq_refl one) (eq_refl (bkSome bkD1)))
+# Lean states the normal mantissa as 2^52 (here 2^52 + fraction 0) and the power -1074.
+theorem bk_neg1074 : Eq Int (bkPow one) bkNeg1074 := eq_refl bkNeg1074
+theorem bk_ex_normal : And (Eq BkClass (bkClassify (val bkMinNormN)) bkNormal) (Eq BkOpt (bkFinite (val bkMinNormN)) (bkSome bkDn)) :=
+  @and_intro (Eq BkClass (bkClassify (val bkMinNormN)) bkNormal) (Eq BkOpt (bkFinite (val bkMinNormN)) (bkSome bkDn))
+    (bk_cls_ex bkMinNormN (lowK bk11 (shrK bk52 bkMinNormN)) one no no yes bkNormal (eq_refl (lowK bk11 (shrK bk52 bkMinNormN))) (eq_refl one) (eq_refl no) (eq_refl no) (eq_refl yes) (eq_refl bkNormal))
+    (@eq_trans BkOpt (bkFinite (val bkMinNormN)) (bkSome (bkDy no (add (pow2 bk52) zero) (bkPow one))) (bkSome bkDn)
+      (bk_fin_ex bkMinNormN no one zero (bkDy no (add (pow2 bk52) zero) (bkPow one)) (eq_refl no) (eq_refl one) (eq_refl zero) (eq_refl (bkSome (bkDy no (add (pow2 bk52) zero) (bkPow one)))))
+      (@eq_congr Int BkOpt (bkPow one) bkNeg1074 (fun (p : Int) => bkSome (bkDy no (add (pow2 bk52) zero) p)) bk_neg1074))
+theorem bk_ex_special : And (Eq BkClass (bkClassify (val bkNegInfN)) bkInf)
+    (And (Eq BkClass (bkClassify (val bkNan1N)) bkNan) (Eq BkClass (bkClassify (val bkNan2N)) bkNan)) :=
+  @and_intro (Eq BkClass (bkClassify (val bkNegInfN)) bkInf) (And (Eq BkClass (bkClassify (val bkNan1N)) bkNan) (Eq BkClass (bkClassify (val bkNan2N)) bkNan))
+    (bk_cls_ex bkNegInfN bkOnes11 bk2047 yes no yes bkInf (eq_refl bkOnes11) bk_ones11 (bk_beq_self bk2047) (eq_refl no) (eq_refl yes) (eq_refl bkInf))
+    (@and_intro (Eq BkClass (bkClassify (val bkNan1N)) bkNan) (Eq BkClass (bkClassify (val bkNan2N)) bkNan)
+      (bk_cls_ex bkNan1N bkOnes11 bk2047 yes no no bkNan (eq_refl bkOnes11) bk_ones11 (bk_beq_self bk2047) (eq_refl no) (eq_refl no) (eq_refl bkNan))
+      (bk_cls_ex bkNan2N bkOnes11 bk2047 yes no no bkNan (eq_refl bkOnes11) bk_ones11 (bk_beq_self bk2047) (eq_refl no) (eq_refl no) (eq_refl bkNan)))
