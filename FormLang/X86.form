@@ -818,13 +818,13 @@ theorem ro_write_faults (s : MSt) (va : N) (L : Leaf) (c : Nat) (m : Mem)
 def ARest : MSt -> Bit -> Bit -> N -> Bit -> Bit := fun (s : MSt) (wr u : Bit) (pk : N) (i : Bit) =>
   andB (orB (notB i) u) (andB (notB (andB (smap s) (andB (notB i) (andB u (notB (ac s))))))
     (orB (notB u) (andB (notB (bitAt (twice (val pk)) (pkru s))) (orB (notB wr) (notB (bitAt (succ (twice (val pk))) (pkru s)))))))
-theorem user_is (s : MSt) (hu : Eq N (cpl s) n3) : Eq Bit (isUser s) yes :=
-  @eq_subst N n3 (cpl s) (fun (z : N) => Eq Bit (neq z n3) yes) (@eq_symm N (cpl s) n3 hu) (eq_refl yes)
-theorem user_sup_allowed (s : MSt) (wr w : Bit) (pk : N) (hu : Eq N (cpl s) n3) : Eq Bit (allowed s wr w no pk) no :=
+theorem same_eq (b c : Bit) (h : Same b c) : Eq Bit b c := h (fun (z : Bit) => Eq Bit b z) (eq_refl b)
+theorem user_is (s : MSt) (hu : NEq (cpl s) n3) : Eq Bit (isUser s) yes := same_eq (isUser s) yes (neq_complete (cpl s) n3 hu)
+theorem user_sup_allowed (s : MSt) (wr w : Bit) (pk : N) (hu : NEq (cpl s) n3) : Eq Bit (allowed s wr w no pk) no :=
   andB_no_r (orB (notB wr) w) (ARest s wr no pk (isUser s))
     (@eq_subst Bit yes (isUser s) (fun (i : Bit) => Eq Bit (ARest s wr no pk i) no) (@eq_symm Bit (isUser s) yes (user_is s hu)) (eq_refl no))
 theorem user_sup_faults (s : MSt) (va : N) (wr : Bit) (L : Leaf) (c : Nat) (m : Mem)
-    (hk : Eq Bit (xle KBASE va) no) (hu : Eq N (cpl s) n3) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn)
+    (hk : Eq Bit (xle KBASE va) no) (hu : NEq (cpl s) n3) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn)
     (hw : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) (hL : Eq Bit (lu L) no) : Eq ON (xpa (xlate s va wr)) onn :=
   miss_fault s va wr L c m hk hm hw
     (@eq_subst Bit no (lu L) (fun (u : Bit) => Eq Bit (allowed s wr (lw L) u (lpk L)) no) (@eq_symm Bit (lu L) no hL) (user_sup_allowed s wr (lw L) (lpk L) hu))
@@ -832,3 +832,69 @@ theorem miss_denied (s : MSt) (va : N) (wr : Bit) (L : Leaf) (c : Nat) (m : Mem)
     (hk : Eq Bit (xle KBASE va) no) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn)
     (hw : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) (hd : Eq Bit (allowed s wr (lw L) (lu L) (lpk L)) no) :
     Eq ON (xpa (xlate s va wr)) onn := miss_fault s va wr L c m hk hm hw hd
+
+# Permission checks, generic over the state bits.
+def AR : Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit := fun (sm a b0 b1 wr u i : Bit) =>
+  andB (orB (notB i) u) (andB (notB (andB sm (andB (notB i) (andB u (notB a))))) (orB (notB u) (andB (notB b0) (orB (notB wr) (notB b1)))))
+def ALW : MSt -> Bit -> Bit -> Bit -> N -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit := fun (s : MSt) (wr w u : Bit) (pk : N) (sm a b0 b1 i : Bit) =>
+  andB (orB (notB wr) w) (AR sm a b0 b1 wr u i)
+def PB0 : MSt -> N -> Bit := fun (s : MSt) (pk : N) => bitAt (twice (val pk)) (pkru s)
+def PB1 : MSt -> N -> Bit := fun (s : MSt) (pk : N) => bitAt (succ (twice (val pk))) (pkru s)
+theorem allowed_alw (s : MSt) (wr w u : Bit) (pk : N) : Eq Bit (allowed s wr w u pk) (ALW s wr w u pk (smap s) (ac s) (PB0 s pk) (PB1 s pk) (isUser s)) :=
+  eq_refl (allowed s wr w u pk)
+theorem sup_is (s : MSt) (hc : NEq (cpl s) n3 -> Falsity) : Eq Bit (isUser s) no :=
+  same_eq (isUser s) no (bit_case (isUser s) (Same (isUser s) no)
+    (fun (h : Holds (isUser s)) => hc (neq_sound (cpl s) n3 h) (Same (isUser s) no)) (fun (h : Same (isUser s) no) => h))
+# Rewrite one bit argument.
+theorem rwb (P : Bit -> Prop) (x c : Bit) (h : Eq Bit x c) (p : P c) : P x := @eq_subst Bit c x P (@eq_symm Bit x c h) p
+theorem smap_denies (s : MSt) (wr w : Bit) (pk : N) (hc : NEq (cpl s) n3 -> Falsity) (hs : Eq Bit (smap s) yes) (ha : Eq Bit (ac s) no) :
+    Eq Bit (allowed s wr w yes pk) no :=
+  rwb (fun (sm : Bit) => Eq Bit (ALW s wr w yes pk sm (ac s) (PB0 s pk) (PB1 s pk) (isUser s)) no) (smap s) yes hs
+    (rwb (fun (a : Bit) => Eq Bit (ALW s wr w yes pk yes a (PB0 s pk) (PB1 s pk) (isUser s)) no) (ac s) no ha
+      (rwb (fun (i : Bit) => Eq Bit (ALW s wr w yes pk yes no (PB0 s pk) (PB1 s pk) i) no) (isUser s) no (sup_is s hc)
+        (andB_no_r (orB (notB wr) w) (AR yes no (PB0 s pk) (PB1 s pk) wr yes no) (eq_refl no))))
+theorem stac_allows (s : MSt) (pk : N) (hc : NEq (cpl s) n3 -> Falsity) (ha : Eq Bit (ac s) yes) (hp : Eq Bit (PB0 s pk) no) :
+    Eq Bit (allowed s no no yes pk) yes :=
+  rwb (fun (a : Bit) => Eq Bit (ALW s no no yes pk (smap s) a (PB0 s pk) (PB1 s pk) (isUser s)) yes) (ac s) yes ha
+    (rwb (fun (b : Bit) => Eq Bit (ALW s no no yes pk (smap s) yes b (PB1 s pk) (isUser s)) yes) (PB0 s pk) no hp
+      (rwb (fun (i : Bit) => Eq Bit (ALW s no no yes pk (smap s) yes no (PB1 s pk) i) yes) (isUser s) no (sup_is s hc)
+        (bitInd (fun (sm : Bit) => Eq Bit (ALW s no no yes pk sm yes no (PB1 s pk) no) yes) (eq_refl yes) (eq_refl yes) (smap s))))
+theorem pkey_ad_denies (s : MSt) (wr w : Bit) (pk : N) (hp : Eq Bit (PB0 s pk) yes) : Eq Bit (allowed s wr w yes pk) no :=
+  rwb (fun (b : Bit) => Eq Bit (ALW s wr w yes pk (smap s) (ac s) b (PB1 s pk) (isUser s)) no) (PB0 s pk) yes hp
+    (andB_no_r (orB (notB wr) w) (AR (smap s) (ac s) yes (PB1 s pk) wr yes (isUser s))
+      (andB_no_r (orB (notB (isUser s)) yes) (andB (notB (andB (smap s) (andB (notB (isUser s)) (andB yes (notB (ac s)))))) no)
+        (andB_no_r (notB (andB (smap s) (andB (notB (isUser s)) (andB yes (notB (ac s)))))) no (eq_refl no))))
+theorem pkey_wd_denies (s : MSt) (pk : N) (hp : Eq Bit (PB1 s pk) yes) : Eq Bit (allowed s yes yes yes pk) no :=
+  rwb (fun (b : Bit) => Eq Bit (ALW s yes yes yes pk (smap s) (ac s) (PB0 s pk) b (isUser s)) no) (PB1 s pk) yes hp
+    (andB_no_r yes (AR (smap s) (ac s) (PB0 s pk) yes yes yes (isUser s))
+      (andB_no_r (orB (notB (isUser s)) yes) (andB (notB (andB (smap s) (andB (notB (isUser s)) (andB yes (notB (ac s)))))) (andB (notB (PB0 s pk)) no))
+        (andB_no_r (notB (andB (smap s) (andB (notB (isUser s)) (andB yes (notB (ac s)))))) (andB (notB (PB0 s pk)) no)
+          (andB_no_r (notB (PB0 s pk)) no (eq_refl no)))))
+theorem pkey_ignores_sup (s : MSt) (wr : Bit) (pk : N) (hc : NEq (cpl s) n3 -> Falsity) : Eq Bit (allowed s wr yes no pk) yes :=
+  rwb (fun (i : Bit) => Eq Bit (ALW s wr yes no pk (smap s) (ac s) (PB0 s pk) (PB1 s pk) i) yes) (isUser s) no (sup_is s hc)
+    (bitInd (fun (w : Bit) => Eq Bit (ALW s w yes no pk (smap s) (ac s) (PB0 s pk) (PB1 s pk) no) yes)
+      (bitInd (fun (sm : Bit) => Eq Bit (ALW s yes yes no pk sm (ac s) (PB0 s pk) (PB1 s pk) no) yes) (eq_refl yes) (eq_refl yes) (smap s))
+      (bitInd (fun (sm : Bit) => Eq Bit (ALW s no yes no pk sm (ac s) (PB0 s pk) (PB1 s pk) no) yes) (eq_refl yes) (eq_refl yes) (smap s)) wr)
+theorem nx_denies (s : MSt) (u : Bit) (hn : Eq Bit (nxe s) yes) : Eq Bit (fetchAllowed s u yes) no :=
+  rwb (fun (n : Bit) => Eq Bit (andB (notB (andB n yes)) (andB (orB (notB (isUser s)) u) (notB (andB (smep s) (andB (notB (isUser s)) u))))) no) (nxe s) yes hn (eq_refl no)
+theorem smep_denies (s : MSt) (nx : Bit) (hc : NEq (cpl s) n3 -> Falsity) (hs : Eq Bit (smep s) yes) : Eq Bit (fetchAllowed s yes nx) no :=
+  rwb (fun (i : Bit) => Eq Bit (andB (notB (andB (nxe s) nx)) (andB (orB (notB i) yes) (notB (andB (smep s) (andB (notB i) yes))))) no) (isUser s) no (sup_is s hc)
+    (rwb (fun (e : Bit) => Eq Bit (andB (notB (andB (nxe s) nx)) (andB yes (notB (andB e yes)))) no) (smep s) yes hs
+      (andB_no_r (notB (andB (nxe s) nx)) no (eq_refl no)))
+
+# A denied access on a usable TLB hit faults.
+theorem hd_leaf (s : MSt) (va f : N) (wr : Bit) (hd : Eq Bit (allowed s wr (wBit f) (uBit f) (pkOf f)) no) : Eq ON (xpa (xlateHit s va wr f)) onn :=
+  rwb (fun (b : Bit) => Eq ON (pick ON b (osn (nadd (fr f) (modP u12 va))) onn) onn) (allowed s wr (wBit f) (uBit f) (pkOf f)) no hd (eq_refl onn)
+theorem hd_look (s : MSt) (va f : N) (wr : Bit) (hh : Eq ON (look (tlb s) (pcid s) (vpn va)) (osn f)) (hd : Eq Bit (allowed s wr (wBit f) (uBit f) (pkOf f)) no) :
+    Eq ON (xpa (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz))) onn :=
+  @eq_subst ON (osn f) (look (tlb s) (pcid s) (vpn va)) (fun (o : ON) => Eq ON (xpa (xlateHit s va wr (ogetD o nz))) onn)
+    (@eq_symm ON (look (tlb s) (pcid s) (vpn va)) (osn f) hh) (hd_leaf s va f wr hd)
+theorem hd_xin (s : MSt) (va f : N) (wr : Bit) (hh : Eq ON (look (tlb s) (pcid s) (vpn va)) (osn f)) (ho : Eq Bit (hitOk s va wr) yes)
+    (hd : Eq Bit (allowed s wr (wBit f) (uBit f) (pkOf f)) no) : Eq ON (xpa (XIN s va wr)) onn :=
+  rwb (fun (b : Bit) => Eq ON (xpa (pick XR b (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr))) onn) (hitOk s va wr) yes ho
+    (hd_look s va f wr hh hd)
+theorem hit_denied (s : MSt) (va f : N) (wr : Bit) (hk : Eq Bit (xle KBASE va) no)
+    (hh : Eq ON (look (tlb s) (pcid s) (vpn va)) (osn f)) (ho : Eq Bit (hitOk s va wr) yes)
+    (hd : Eq Bit (allowed s wr (wBit f) (uBit f) (pkOf f)) no) : Eq ON (xpa (xlate s va wr)) onn :=
+  @eq_subst XR (XIN s va wr) (xlate s va wr) (fun (r : XR) => Eq ON (xpa r) onn)
+    (@eq_symm XR (xlate s va wr) (XIN s va wr) (xlate_inner s va wr hk)) (hd_xin s va f wr hh ho hd)
