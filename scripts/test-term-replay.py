@@ -295,6 +295,10 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KServiceDeviceImage',
               # Project the next count through a match on an opaque pair.
               'FormLang.Sys.KResidentOffer',
+              # Generated start equations, play_frames and a large account proof.
+              'FormLang.Sys.KPartition',
+              'FormLang.Sys.KResident',
+              'FormLang.Sys.KResidentIntakeAccount',
               # Require every theorem, including the loop, frame and exact-cost
               # witnesses for these kernel leaves and both boot plan families.
               'FormLang.Sys.KScrub',
