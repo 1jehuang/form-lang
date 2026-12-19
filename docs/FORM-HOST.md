@@ -158,8 +158,10 @@ arenas and invoke Linux. This is not a sandbox for untrusted tools.
 [Compilation](../bootstrap/compile.form) resolves sibling imports, separates
 the program from its proofs and checks declarations against the same build.
 The root source and each imported module hold at most 131072 bytes and the
-import closure at most 786432 source bytes. Each overflow has its own error
-(303 root, 304 module, 305 closure). The number of imports has no separate
+import closure at most 1048576 source bytes. Each overflow has its own error
+(303 root, 304 module, 305 closure). Proof jobs, the module name trie, term
+tokens and the term name trie have their own caps (errors 306-309, see
+[closure capacity](FORM-KERNEL.md#closure-capacity)). The number of imports has no separate
 limit. `host.txt` itself may hold 32999 bytes, copied to RAM[300000,333000)
 below the archive names. See `scripts/test-form-reader.py`.
 The [SIMD pass](../bootstrap/simd.form) finalizes rows and payload before
@@ -174,11 +176,11 @@ It spells out the mount, instruction-audit and local storage assumptions.
 
 | Per check | Ordinary build, `--check`, audit root | Sealed toy proof |
 | --- | ---: | ---: |
-| Total source including imports | 768 KiB | 128 KiB |
+| Total source including imports | 1 MiB | 128 KiB |
 | Term actions | 524288 | 131072 |
 | Reduction fuel | 192000000 | 48000000 |
 
-Other limits include 128 KiB per file, import depth 64, 1 MiB expanded jobs
+Other limits include 128 KiB per file, import depth 64, 1100000 words of expanded jobs
 and 16384 explicit declarations. The live term parser and declaration
 headers each allow up to 4096 levels or binders. They share the same
 128 MiB guest arena and action limits as before. Stack or heap exhaustion also rejects.

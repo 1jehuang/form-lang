@@ -258,6 +258,41 @@ GATES = [
      # The later same-address store is claimed to lose (load 1, not 2).
      'srM zero one) zero two zero) two := eq_refl two', 'srM zero one) zero two zero) one := eq_refl one',
      'sr_ex_same'),
+    ('ExpRustClosure',
+     ['RcReach', 'rc_start', 'rc_next', 'rc_finite_execution_safe', 'rc_checked_execution_safe', 'rc_bad', 'rc_claim', 'rc_missing_edge_unsound', 'rc_ex_checked'],
+     # The unsafe exit (no to yes) is claimed to be a checked edge.
+     'rc_ex_checked : Eq Bit (rcCheckedB no yes) no := eq_refl no', 'rc_ex_checked : Eq Bit (rcCheckedB no yes) yes := eq_refl yes',
+     'rc_ex_checked'),
+    ('ExpMatrixWidth',
+     ['mw_take_append_drop', 'mw_length_drop', 'mw_ceil_le', 'mw_lower', 'mw_fill_spec', 'mw_tight', 'mw_ceil32', 'mw_width32', 'mw_width33', 'mw_ex_fill'],
+     # The second slot of fill 2 2 [1, 2, 3] is claimed to hold two positions.
+     'mwL) one))) one := eq_refl one', 'mwL) one))) two := eq_refl two',
+     'mw_ex_fill'),
+    ('HwRegisterFile',
+     ['rfPut', 'rf_put_same', 'rf_put_other', 'rf_write32_parts', 'rf_write16_parts', 'rf_write8_parts', 'rf_high_word', 'rf_writeHigh8_parts', 'rf_paddq_low', 'rf_vpaddq128_low', 'rf_upper_difference', 'rf_vpaddq256_lanes', 'rf_ex_put'],
+     # Writing register 2 is claimed to clobber register 3 with the written value.
+     'two five three) three := eq_refl three', 'two five three) five := eq_refl five',
+     'rf_ex_put'),
+    ('NatMinMax',
+     ['natMax', 'le_max_l', 'le_max_r', 'max_le', 'max_eq_r', 'max_eq_l', 'nmin_eq_l', 'le_min', 'min3_eq', 'min_swap', 'nsub_succ_l', 'nsub_pert_c', 'nsub_pert_a', 'min_succ', 'max_succ', 'mm_ex'],
+     # max 2 3 is claimed to be 2.
+     'def natMax : Nat -> Nat -> Nat := fun (a b : Nat) => pick Nat (leb a b) b a', 'def natMax : Nat -> Nat -> Nat := fun (a b : Nat) => pick Nat (leb a b) a b',
+     'le_max_l'),
+    ('LevUnary',
+     ['luDist', 'lu_step1', 'lu_step0', 'lu_unary', 'lu_cell_symm', 'lu_symmetric', 'lu_length_lb', 'LuSub', 'lu_sub_up', 'lu_subsequence', 'lu_ex_dist'],
+     # distance [1, 2] [2] is claimed to be 2.
+     '(consL Nat two (nilL Nat))) one := eq_refl one', '(consL Nat two (nilL Nat))) two := eq_refl two',
+     'lu_ex_dist'),
+    ('Utf8Spec',
+     ['UtfValid', 'UtfScan', 'utf_scan_tr', 'utf_clean_fwd', 'utf_clean_bwd', 'utf_three_fwd', 'utf_three_bwd', 'utf_four_fwd', 'utf_four_bwd', 'utf_sound', 'utf_complete', 'utf_local_iff_valid', 'utf_ex_two', 'utf_ex_num'],
+     # [194, 194] is claimed valid: the second byte is no continuation.
+     'consL Nat ue128 (nilL Nat))) :=', 'consL Nat ue194 (nilL Nat))) :=',
+     'utf_ex_two'),
+    ('TenancyCores',
+     ['tcStep', 'tcObs', 'TcNI', 'tc_sim', 'tc_pinned_colored_ni', 'tc_gang_ni', 'tc_shared_llc_leaks', 'tc_core_sharing_leaks', 'tc_ex_key', 'tc_ex_mod'],
+     # The shared-LLC trace is claimed to cost 3 misses, as if the LLC were not shared.
+     'tcTr tcS0)) four := eq_refl four', 'tcTr tcS0)) three := eq_refl three',
+     'tc_ex_key'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
@@ -270,15 +305,66 @@ GATES = [
      'def exStrN : Nat := two',
      'def exStrN : Nat := three',
      'ex_straight'),
+    ('X64SysB',
+     ['Fit2', 'bx64_correct', 'ex_bx64_raise', 'ex_bx64'],
+     # The bx64 example's byte store gets scale 1 at width 64, which raise must reject.
+     'def exBxP : BStmt := bsseq (bsbasic (bli zero two)) (bsbasic (bstr w64 eight zero one))',
+     'def exBxP : BStmt := bsseq (bsbasic (bli zero two)) (bsbasic (bstr w64 one zero one))',
+     'ex_bx64_raise'),
+    ('X64AbiW',
+     ['ffr_xset_gp', 'ffr_pu_gp', 'ex_ffr'],
+     # The frame example claims the GP write reads back at RSP.
+     # Frame-memory mutants (tPu t0 -> t0) are not used: they only fail on checker budget, not type mismatch.
+     'def ffrReg : N := GP',
+     'def ffrReg : N := RSP',
+     'ex_ffr'),
+    ('X64ScrubX',
+     ['x86_prefix', 'access', 'at_ret', 'sc_closed', 'sc_step', 'sc_fetch'],
+     # The PC 7 store writes the counter register instead of zero, so the fetch dispatch must reject.
+     '  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR10) (xlcons (xlea sR3 sR3 sR0)',
+     '  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR11) (xlcons (xlea sR3 sR3 sR0)',
+     'sc_fetch'),
     ('NatKServiceRecovery',
      ['sr_malformed', 'sr_refused', 'sr_admission', 'sr_deny', 'sr_refuse_session', 'sr_debited', 'sr_j_admission',
       'sr_j_cancelled', 'sr_j_executed', 'sr_j_ledger', 'sr_offline', 'sr_recovered', 'sr_quarantined',
       'sr_stale_restore', 'sr_finish_spec', 'sr_finish_pair', 'sr_protocol', 'sr_ex_offline', 'sr_ex_protocol',
-      'sr_cap_kmax', 'sr_ex_protocol_kmax'],
+      'sr_cap_kmax', 'sr_ex_protocol_kmax', 'sr_cap_iscap'],
      # A restart is allowed to change the next-anchor endpoint.
      '(fun (s t : RState) => And (Eq Account (old t) (old s)) (Eq Account (nxt t) (nxt s))) Truth',
      '(fun (s t : RState) => And (Eq Account (old t) (old s)) Truth) Truth',
      'sr_offline'),
+    ('NatKAccess',
+     ['ka_checked', 'ka_propagate', 'ka_gcov', 'guest_prefix', 'ka_rcov', 'reset_prefix',
+      'ka_ex_fetch', 'ka_ex_guest', 'ka_ex_reset', 'ka_guest_prefix_min'],
+     # The post-load pointer slack moves off the pc after the load.
+     '(add (sregs s one) (kaSl (beq m ka8)))',
+     '(add (sregs s one) (kaSl (beq m ka9)))',
+     'ka_g7'),
+    ('BitVec',
+     ['bv_map2_tb', 'bv_ext', 'bv_trunc_mod', 'bv_tb_val', 'bv_not_val', 'bv_decide', 'bv_demorgan',
+      'bv_shr_val', 'bv_shr_tb', 'bv_extract_val', 'bv_extract_tb', 'bv_shl_val', 'bv_tw_hi', 'bv_tw_lo',
+      'bv_concat_val', 'bv_concat_tb', 'bv_extract_concat_lo', 'bv_extract_concat_hi', 'bv_inst_not',
+      'bv_add_comm', 'bv_add_assoc', 'bv_add_zero', 'bv_add_neg', 'bv_sub_add_neg', 'bv_add_sub_cancel', 'bv_sub_self',
+      'bn_map2_val', 'bv64_not', 'bv64_and', 'bv64_lit'],
+     # Bitwise not must flip the bit.
+     'def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a no yes',
+     'def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a yes yes',
+     'bv_beq_sound'),
+    ('Utf8Lookup',
+     ['bn_shr_val', 'bn_trunc_val', 'u_fetch_val', 'u_flags_val', 'u_lex', 'u_lexeq', 'u_pair_nib', 'u_flags_nib',
+      'u_all_sound', 'u_table', 'flags_eq_pairRules'],
+     # The surrogate rule (lead 0xed, continuation >= 0xa0) reports bit 3.
+     '(pick Nat (andB eED gA0) eight',
+     '(pick Nat (andB eED gA0) four',
+     'u_table'),
+    ('HwBinary64',
+     ['bkSign', 'bkExp', 'bkFrac', 'bkClassify', 'bkFinite', 'nonfinite_iff', 'bkFlip', 'flip_sign',
+      'flip_exponent', 'flip_fraction', 'flip_twice', 'flip_class', 'flip_finite', 'bn_zero_test',
+      'bk_ex_zero', 'bk_ex_one', 'bk_neg1074', 'bk_ex_normal', 'bk_ex_special'],
+     # The exponent bias is off by one (1074 instead of 1075).
+     'zsub (ofNat e) (ofNat bk1075)',
+     'zsub (ofNat e) (ofNat bk1074)',
+     'bk_neg1074'),
 ]
 
 if __name__ == '__main__':

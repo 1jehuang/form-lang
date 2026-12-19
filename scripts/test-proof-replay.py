@@ -27,8 +27,8 @@ def capture(work, path, siblings=(), *, proof_only=False, reservations=None, unv
     # No host text parser or generated proof syntax is passed to Lean.
     resolved = native.resolve(path, path.read_bytes(), COMPILER, work)
     module = native.kernel('module', COMPILER, work)
-    n, code, raw = native.stage(module, resolved, native.SERIAL, 1048576,
-                                large=True, start=8500000)
+    n, code, raw = native.stage(module, resolved, native.SERIAL, 1100000,
+                                large=True, start=10000000)
     if code or not raw:
         raise AssertionError(f'{path}: module status {code}')
     tag, program, jobs = native.decode_jobs(n, raw)

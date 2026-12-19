@@ -91,7 +91,7 @@ def test(root):
     # limit must never publish a partial list of required proof obligations.
     huge = b'theorem t : ' + b'A'*65000 + b' by logic intro\n'
     run(huge + b'theorem u : B by logic use t; use t; use t; intro', error=5)
-    run(huge + b'\n'.join(b'theorem u%d : B by logic use t; intro' % i for i in range(17)), error=5)
+    run(huge + b'\n'.join(b'theorem u%d : B by logic use t; intro' % i for i in range(17)), error=7)
     print('PASS: exact Sys span, oversized sources and bounded theorem expansion')
 
 

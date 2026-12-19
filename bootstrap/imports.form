@@ -4,10 +4,11 @@
 # (code 0) or a batch of missing names, each NUL terminated (code 1).
 # Publish the word count at 524287 only for a complete result. Otherwise
 # 524286 reports bad import (2), cycle (3), depth (4) or bad snapshot (5).
-# For the hosted proof path only, [524284] = 524288 selects a 768 KiB
+# For the hosted proof path only, [524284] = 524288 selects a 1 MiB
 # aggregate at 2700000, still <=128 KiB per file. The output ABI is
-# unchanged. Requests at 1850000 and the trie at 4800000 are disjoint
-# from both layouts. The 2 Miword snapshot covers the raw text plus all
+# unchanged and ends by 2097154. The trie at 4800000 ends by 15285760.
+# Requests from 15290000 are bounds-checked below the window end.
+# The 2 Miword snapshot covers the raw text plus all
 # requested stems (each charged to its import line), root stem and NULs.
 # Even five words per framed byte end at 15285760, below 16 Miwords.
 registers p ch start stop mode node link heap raw root out requests sp line split pending kind limit budget
@@ -22,7 +23,7 @@ budget = 131072
 if [524284] != 524288 goto init
 p = 2700000
 limit = 4797152
-budget = 786432
+budget = 1048576
 init:
 raw = 0
 mode = 0
@@ -145,7 +146,7 @@ goto success
 # before the two NULs fits in the selected source budget.
 resolve:
 mode = 2
-requests = 1850000
+requests = 15290000
 sp = 5002
 node = root
 visit:
@@ -236,10 +237,12 @@ goto visit
 missing:
 [node + 4] = 2
 request:
+if requests >= 16777000 goto halt
 [requests] = [start]
 requests = requests + 1
 start = start + 1
 if start < stop goto request
+if requests >= 16777000 goto halt
 [requests] = 0
 requests = requests + 1
 goto resume
@@ -366,7 +369,7 @@ resume:
 p = [sp + 1]
 goto begin_file
 finish:
-if requests != 1850000 goto batch
+if requests != 15290000 goto batch
 if pending != 0 goto success
 [out] = 0
 out = out + 1
@@ -377,7 +380,7 @@ out = out + 1
 goto publish
 batch:
 out = 1048576
-p = 1850000
+p = 15290000
 copy_request:
 [out] = [p]
 out = out + 1
@@ -398,6 +401,6 @@ goto halt
 deep:
 # A missing earlier dependency could visit this child first. Recheck
 # depth after filling that gap instead of rejecting a shared dependency.
-if requests != 1850000 goto batch
+if requests != 15290000 goto batch
 [524286] = 4
 halt:

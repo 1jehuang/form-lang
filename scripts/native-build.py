@@ -15,7 +15,7 @@ from rv64_guest import halted
 ROOT = Path(__file__).resolve().parents[1]
 TXT, SERIAL, FORM, ELF = 0x80000, 0x100000, 0x200000, 0x500000
 MAX_TEXT = 131072
-MAX_CLOSURE = 786432
+MAX_CLOSURE = 1048576
 MAX_SNAPSHOT = 2097152
 MAX_ACTIONS = 524288
 PAYLOAD_START, MAX_PAYLOAD = 0x5000, 0xec000
@@ -247,11 +247,12 @@ def module(source, data, compiler, root):
 def module_snapshot(source, data, compiler, root):
     resolved = resolve(source, data, compiler, root)
     reader = kernel('module', compiler, root)
-    count, code, frame = stage(reader, resolved, SERIAL, 1048576, large=True, start=8500000)
+    count, code, frame = stage(reader, resolved, SERIAL, 1100000, large=True, start=10000000)
     if code or not frame:
         errors = {1: 'expected Sys program or named registers followed by Form declarations',
                   2: 'imports must contain only explicit term declarations',
-                  3: 'duplicate theorem name', 4: 'use requires an earlier logical theorem'}
+                  3: 'duplicate theorem name', 4: 'use requires an earlier logical theorem',
+                  6: 'module name trie full', 7: 'proof jobs too large'}
         raise ValueError(errors.get(code, 'invalid or excessive module source or proof expansion'))
     kind, program, jobs = decode_jobs(count, frame)
     normalized = program
@@ -277,7 +278,8 @@ def parse_terms(text, compiler, root, names, image=b'', *, large=False, program=
     index, code, frame = stage(parser, request, SERIAL, 2*(MAX_ACTIONS if large else MAX_TEXT)+1,
                                large=large, image_claim=image_claim)
     if not frame:
-        reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep', 5: 'cannot infer implicit argument'}
+        reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep', 5: 'cannot infer implicit argument',
+                  6: 'too many term tokens', 7: 'term name trie full'}
         where = names[index-1] if 1 <= index <= len(names) else 'module'
         raise ValueError(f"{reason.get(code, 'invalid term syntax')} in {where}")
     if code or not index or (names and index != len(names)):

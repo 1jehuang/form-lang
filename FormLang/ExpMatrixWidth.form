@@ -1,0 +1,203 @@
+import NatArith
+import PList
+
+# Port of FormLang/Experiments/MatrixWidth.lean: grouping positions into
+# width-w groups. Lean flatten is mwFlat (flatMap of the identity) and
+# List.take is mwTake (local, with its take/drop lemmas).
+# Status: ceil_le, lower, fill_spec, tight, width32 and width33 are all
+# PROVED. The concrete widths go through dm_unique, so 9718 / 32 is never
+# computed by unfolding division. No axioms.
+
+def mwFlat : forall (A : Type), List (List A) -> List A := fun (A : Type) (gs : List (List A)) => flatMap (List A) A (fun (g : List A) => g) gs
+
+def MwGroups : forall (A : Type), Nat -> List A -> List (List A) -> Prop :=
+  fun (A : Type) (w : Nat) (xs : List A) (gs : List (List A)) =>
+    And (Eq (List A) (mwFlat A gs) xs) (forall (g : List A), Mem (List A) g gs -> Le (length A g) w)
+
+def mwTake : forall (A : Type), Nat -> List A -> List A := fun (A : Type) (n : Nat) =>
+  natRec (fun (k : Nat) => List A -> List A) (fun (l : List A) => nilL A)
+    (fun (k : Nat) (r : List A -> List A) (l : List A) =>
+      lrec A (fun (z : List A) => List A) (nilL A) (fun (x : A) (xs : List A) (q : List A) => consL A x (r xs)) l) n
+
+def mwFill : forall (A : Type), Nat -> Nat -> List A -> List (List A) := fun (A : Type) (w k : Nat) =>
+  natRec (fun (j : Nat) => List A -> List (List A)) (fun (xs : List A) => nilL (List A))
+    (fun (j : Nat) (r : List A -> List (List A)) (xs : List A) => consL (List A) (mwTake A w xs) (r (drop A w xs))) k
+
+def mwCeil : Nat -> Nat -> Nat := fun (n w : Nat) => natDiv (natSub (add n w) one) w
+
+# List lemmas.
+theorem mw_take_append_drop (A : Type) : forall (n : Nat) (l : List A), Eq (List A) (append A (mwTake A n l) (drop A n l)) l :=
+  natInd (fun (n : Nat) => forall (l : List A), Eq (List A) (append A (mwTake A n l) (drop A n l)) l)
+    (fun (l : List A) => eq_refl l)
+    (fun (n : Nat) (ih : forall (l : List A), Eq (List A) (append A (mwTake A n l) (drop A n l)) l) =>
+      lind A (fun (l : List A) => Eq (List A) (append A (mwTake A (succ n) l) (drop A (succ n) l)) l)
+        (drop_nil A (succ n))
+        (fun (x : A) (xs : List A) (u : Eq (List A) (append A (mwTake A (succ n) xs) (drop A (succ n) xs)) xs) =>
+          @eq_subst (List A) (drop A n xs) (drop A (succ n) (consL A x xs))
+            (fun (z : List A) => Eq (List A) (consL A x (append A (mwTake A n xs) z)) (consL A x xs))
+            (@eq_symm (List A) (drop A (succ n) (consL A x xs)) (drop A n xs) (drop_succ_cons A x xs n))
+            (@eq_congr (List A) (List A) (append A (mwTake A n xs) (drop A n xs)) xs (consL A x) (ih xs))))
+
+theorem mw_length_take_le (A : Type) : forall (n : Nat) (l : List A), Le (length A (mwTake A n l)) n :=
+  natInd (fun (n : Nat) => forall (l : List A), Le (length A (mwTake A n l)) n)
+    (fun (l : List A) => le_refl zero)
+    (fun (n : Nat) (ih : forall (l : List A), Le (length A (mwTake A n l)) n) =>
+      lind A (fun (l : List A) => Le (length A (mwTake A (succ n) l)) (succ n))
+        (le_zero (succ n))
+        (fun (x : A) (xs : List A) (u : Le (length A (mwTake A (succ n) xs)) (succ n)) => ih xs))
+
+theorem mw_length_drop (A : Type) : forall (n : Nat) (l : List A), Eq Nat (length A (drop A n l)) (natSub (length A l) n) :=
+  natInd (fun (n : Nat) => forall (l : List A), Eq Nat (length A (drop A n l)) (natSub (length A l) n))
+    (fun (l : List A) => eq_refl (length A l))
+    (fun (n : Nat) (ih : forall (l : List A), Eq Nat (length A (drop A n l)) (natSub (length A l) n)) =>
+      lind A (fun (l : List A) => Eq Nat (length A (drop A (succ n) l)) (natSub (length A l) (succ n)))
+        (@eq_trans Nat (length A (drop A (succ n) (nilL A))) zero (natSub zero (succ n))
+          (@eq_congr (List A) Nat (drop A (succ n) (nilL A)) (nilL A) (length A) (drop_nil A (succ n)))
+          (@eq_symm Nat (natSub zero (succ n)) zero (zero_sub (succ n))))
+        (fun (x : A) (xs : List A) (u : Eq Nat (length A (drop A (succ n) xs)) (natSub (length A xs) (succ n))) =>
+          @eq_trans Nat (length A (drop A (succ n) (consL A x xs))) (length A (drop A n xs)) (natSub (succ (length A xs)) (succ n))
+            (@eq_congr (List A) Nat (drop A (succ n) (consL A x xs)) (drop A n xs) (length A) (drop_succ_cons A x xs n))
+            (@eq_trans Nat (length A (drop A n xs)) (natSub (length A xs) n) (natSub (succ (length A xs)) (succ n))
+              (ih xs) (@eq_symm Nat (natSub (succ (length A xs)) (succ n)) (natSub (length A xs) n) (sub_succ_succ (length A xs) n)))))
+
+theorem mw_nil_of_len (A : Type) : forall (l : List A), Le (length A l) zero -> Eq (List A) l (nilL A) :=
+  lind A (fun (l : List A) => Le (length A l) zero -> Eq (List A) l (nilL A))
+    (fun (h : Le zero zero) => eq_refl (nilL A))
+    (fun (x : A) (xs : List A) (u : Le (length A xs) zero -> Eq (List A) xs (nilL A)) (h : Le (succ (length A xs)) zero) =>
+      not_succ_le_zero (length A xs) (Eq (List A) (consL A x xs) (nilL A)) h)
+
+# mul (succ k) w unfolds as k * w + w.
+theorem mw_mul_succ (k w : Nat) : Eq Nat (mul (succ k) w) (add (mul k w) w) :=
+  @eq_trans Nat (mul (succ k) w) (mul w (succ k)) (add (mul k w) w)
+    (mul_comm w (succ k))
+    (@eq_congr Nat Nat (mul w k) (mul k w) (fun (t : Nat) => add t w) (mul_comm k w))
+
+theorem mw_succ_x (n w : Nat) (hw : Lt zero w) : Eq Nat (succ (natSub (add n w) one)) (add n w) :=
+  sub_add_le one (add n w) (le_trans one w (add n w) hw (le_add_l n w))
+
+# Lean ceil_le: (n + w - 1) / w <= k iff n <= k * w.
+theorem mw_ceil_le (n w k : Nat) (hw : Lt zero w) : Iff (Le (mwCeil n w) k) (Le n (mul k w)) :=
+  let x := natSub (add n w) one;
+  let q := natDiv x w;
+  let r := natMod x w;
+  have D : Eq Nat (add (mul q w) r) x := div_mod w x;
+  have rl : Lt r w := mod_lt w hw x;
+  have S : Eq Nat (add (mul q w) (succ r)) (add n w) :=
+    @eq_trans Nat (succ (add (mul q w) r)) (succ x) (add n w) (@eq_congr Nat Nat (add (mul q w) r) x succ D) (mw_succ_x n w hw);
+  iff_intro (Le q k) (Le n (mul k w))
+    (fun (h : Le q k) =>
+      le_trans n (mul q w) (mul k w)
+        (add_le_cancel_r n (mul q w) w
+          (rw_le (add (mul q w) (succ r)) (add (mul q w) w) (add n w) (add (mul q w) w) S (eq_refl (add (mul q w) w))
+            (add_le_add_l (succ r) w (mul q w) rl)))
+        (mul_le_mul_r w q k h))
+    (fun (h : Le n (mul k w)) =>
+      lt_or_le k q (Le q k)
+        (fun (lt : Lt k q) =>
+          have a1 : Le (add (mul k w) w) (mul q w) :=
+            rw_le (mul (succ k) w) (mul q w) (add (mul k w) w) (mul q w) (mw_mul_succ k w) (eq_refl (mul q w)) (mul_le_mul_r w (succ k) q lt);
+          have a2 : Le (mul q w) x := rw_le (mul q w) (add (mul q w) r) (mul q w) x (eq_refl (mul q w)) D (le_add_r (mul q w) r);
+          have a3 : Le (succ x) (add (mul k w) w) :=
+            rw_le (add n w) (add (mul k w) w) (succ x) (add (mul k w) w) (@eq_symm Nat (succ x) (add n w) (mw_succ_x n w hw)) (eq_refl (add (mul k w) w))
+              (add_le_add_r n (mul k w) h w);
+          lt_irrefl x (Le q k) (le_trans (succ x) (add (mul k w) w) x a3 (le_trans (add (mul k w) w) (mul q w) x a1 a2)))
+        (fun (le : Le q k) => le))
+
+theorem mw_flat_len (A : Type) (w : Nat) : forall (gs : List (List A)), (forall (g : List A), Mem (List A) g gs -> Le (length A g) w) ->
+    Le (length A (mwFlat A gs)) (mul (length (List A) gs) w) :=
+  lind (List A) (fun (gs : List (List A)) => (forall (g : List A), Mem (List A) g gs -> Le (length A g) w) -> Le (length A (mwFlat A gs)) (mul (length (List A) gs) w))
+    (fun (c : forall (g : List A), Mem (List A) g (nilL (List A)) -> Le (length A g) w) =>
+      rw_le zero zero (length A (mwFlat A (nilL (List A)))) (mul zero w) (eq_refl zero) (@eq_symm Nat (mul zero w) zero (mul_comm w zero)) (le_refl zero))
+    (fun (g : List A) (gs : List (List A)) (ih : (forall (h : List A), Mem (List A) h gs -> Le (length A h) w) -> Le (length A (mwFlat A gs)) (mul (length (List A) gs) w))
+         (c : forall (h : List A), Mem (List A) h (consL (List A) g gs) -> Le (length A h) w) =>
+      rw_le (add (length A g) (length A (mwFlat A gs))) (add w (mul (length (List A) gs) w))
+        (length A (mwFlat A (consL (List A) g gs))) (mul (succ (length (List A) gs)) w)
+        (@eq_symm Nat (length A (append A g (mwFlat A gs))) (add (length A g) (length A (mwFlat A gs))) (length_append A (mwFlat A gs) g))
+        (@eq_trans Nat (add w (mul (length (List A) gs) w)) (add (mul (length (List A) gs) w) w) (mul (succ (length (List A) gs)) w)
+          (add_comm w (mul (length (List A) gs) w)) (@eq_symm Nat (mul (succ (length (List A) gs)) w) (add (mul (length (List A) gs) w) w) (mw_mul_succ (length (List A) gs) w)))
+        (add_le_add (length A g) w (length A (mwFlat A gs)) (mul (length (List A) gs) w)
+          (c g (@or_inl (Eq (List A) g g) (Mem (List A) g gs) (eq_refl g)))
+          (ih (fun (h : List A) (m : Mem (List A) h gs) => c h (@or_inr (Eq (List A) h g) (Mem (List A) h gs) m)))))
+
+# Lean lower: every grouping needs at least ceil(n / w) groups.
+theorem mw_lower (A : Type) (w : Nat) (xs : List A) (gs : List (List A)) (hw : Lt zero w) (h : MwGroups A w xs gs) :
+    Le (mwCeil (length A xs) w) (length (List A) gs) :=
+  mpr (Le (mwCeil (length A xs) w) (length (List A) gs)) (Le (length A xs) (mul (length (List A) gs) w))
+    (mw_ceil_le (length A xs) w (length (List A) gs) hw)
+    (@eq_subst (List A) (mwFlat A gs) xs (fun (z : List A) => Le (length A z) (mul (length (List A) gs) w))
+      (@and_left (Eq (List A) (mwFlat A gs) xs) (forall (g : List A), Mem (List A) g gs -> Le (length A g) w) h)
+      (mw_flat_len A w gs (@and_right (Eq (List A) (mwFlat A gs) xs) (forall (g : List A), Mem (List A) g gs -> Le (length A g) w) h)))
+
+def MwFillOk : forall (A : Type), Nat -> Nat -> List A -> Prop := fun (A : Type) (w k : Nat) (xs : List A) =>
+  And (MwGroups A w xs (mwFill A w k xs)) (Eq Nat (length (List A) (mwFill A w k xs)) k)
+
+# Lean fill_spec: if n <= k * w, filling k slots from the left groups xs exactly.
+theorem mw_fill_spec (A : Type) (w : Nat) : forall (k : Nat) (xs : List A), Le (length A xs) (mul k w) -> MwFillOk A w k xs :=
+  natInd (fun (k : Nat) => forall (xs : List A), Le (length A xs) (mul k w) -> MwFillOk A w k xs)
+    (fun (xs : List A) (fits : Le (length A xs) (mul zero w)) =>
+      have e : Eq (List A) xs (nilL A) :=
+        mw_nil_of_len A xs (rw_le (length A xs) (mul zero w) (length A xs) zero (eq_refl (length A xs)) (mul_comm w zero) fits);
+      @and_intro (MwGroups A w xs (nilL (List A))) (Eq Nat zero zero)
+        (@and_intro (Eq (List A) (nilL A) xs) (forall (g : List A), Mem (List A) g (nilL (List A)) -> Le (length A g) w)
+          (@eq_symm (List A) xs (nilL A) e)
+          (fun (g : List A) (m : Falsity) => m (Le (length A g) w)))
+        (eq_refl zero))
+    (fun (k : Nat) (ih : forall (xs : List A), Le (length A xs) (mul k w) -> MwFillOk A w k xs) (xs : List A) (fits : Le (length A xs) (mul (succ k) w)) =>
+      let rest := mwFill A w k (drop A w xs);
+      have f2 : Le (length A xs) (add (mul k w) w) :=
+        rw_le (length A xs) (mul (succ k) w) (length A xs) (add (mul k w) w) (eq_refl (length A xs)) (mw_mul_succ k w) fits;
+      have hd : Le (length A (drop A w xs)) (mul k w) :=
+        rw_le (natSub (length A xs) w) (mul k w) (length A (drop A w xs)) (mul k w)
+          (@eq_symm Nat (length A (drop A w xs)) (natSub (length A xs) w) (mw_length_drop A w xs)) (eq_refl (mul k w))
+          (sub_le_iff (length A xs) w (mul k w) f2);
+      have r : MwFillOk A w k (drop A w xs) := ih (drop A w xs) hd;
+      have g : MwGroups A w (drop A w xs) rest := @and_left (MwGroups A w (drop A w xs) rest) (Eq Nat (length (List A) rest) k) r;
+      have flat : Eq (List A) (mwFlat A rest) (drop A w xs) :=
+        @and_left (Eq (List A) (mwFlat A rest) (drop A w xs)) (forall (h : List A), Mem (List A) h rest -> Le (length A h) w) g;
+      have cap : forall (h : List A), Mem (List A) h rest -> Le (length A h) w :=
+        @and_right (Eq (List A) (mwFlat A rest) (drop A w xs)) (forall (h : List A), Mem (List A) h rest -> Le (length A h) w) g;
+      @and_intro (MwGroups A w xs (consL (List A) (mwTake A w xs) rest)) (Eq Nat (succ (length (List A) rest)) (succ k))
+        (@and_intro (Eq (List A) (append A (mwTake A w xs) (mwFlat A rest)) xs)
+            (forall (h : List A), Mem (List A) h (consL (List A) (mwTake A w xs) rest) -> Le (length A h) w)
+          (@eq_subst (List A) (drop A w xs) (mwFlat A rest) (fun (z : List A) => Eq (List A) (append A (mwTake A w xs) z) xs)
+            (@eq_symm (List A) (mwFlat A rest) (drop A w xs) flat) (mw_take_append_drop A w xs))
+          (fun (h : List A) (m : Or (Eq (List A) h (mwTake A w xs)) (Mem (List A) h rest)) =>
+            m (Le (length A h) w)
+              (fun (e : Eq (List A) h (mwTake A w xs)) =>
+                @eq_subst (List A) (mwTake A w xs) h (fun (z : List A) => Le (length A z) w) (@eq_symm (List A) h (mwTake A w xs) e) (mw_length_take_le A w xs))
+              (fun (mr : Mem (List A) h rest) => cap h mr)))
+        (@eq_congr Nat Nat (length (List A) rest) k succ (@and_right (MwGroups A w (drop A w xs) rest) (Eq Nat (length (List A) rest) k) r)))
+
+# Lean tight: k = ceil(n / w) slots suffice.
+theorem mw_tight (A : Type) (w : Nat) (xs : List A) (hw : Lt zero w) : MwFillOk A w (mwCeil (length A xs) w) xs :=
+  mw_fill_spec A w (mwCeil (length A xs) w) xs
+    (mp (Le (mwCeil (length A xs) w) (mwCeil (length A xs) w)) (Le (length A xs) (mul (mwCeil (length A xs) w) w))
+      (mw_ceil_le (length A xs) w (mwCeil (length A xs) w) hw) (le_refl (mwCeil (length A xs) w)))
+
+# Concrete widths for a 9687-position stream.
+def mw32 : Nat := mul eight four
+def mw33 : Nat := succ mw32
+def mw302 : Nat := add (mul (mul four five) (add eight seven)) two
+def mw303 : Nat := succ mw302
+def mw294 : Nat := add (mul (mul four five) (add eight six)) (add eight six)
+def mw22 : Nat := add (mul four five) two
+def mw9687 : Nat := add (mul mw302 mw32) (succ mw22)
+
+theorem mw_ceil32 : Eq Nat (mwCeil mw9687 mw32) mw303 :=
+  @and_left (Eq Nat (natDiv (natSub (add mw9687 mw32) one) mw32) mw303) (Eq Nat (natMod (natSub (add mw9687 mw32) one) mw32) mw22)
+    (dm_unique mw32 mw303 mw22 (natSub (add mw9687 mw32) one) (le_add_r (succ mw22) (add eight two)) (eq_refl (add (mul mw303 mw32) mw22)))
+
+theorem mw_width32 (A : Type) (xs : List A) (n : Eq Nat (length A xs) mw9687) (gs : List (List A)) (h : MwGroups A mw32 xs gs) :
+    Le mw303 (length (List A) gs) :=
+  @eq_subst Nat (mwCeil mw9687 mw32) mw303 (fun (z : Nat) => Le z (length (List A) gs)) mw_ceil32
+    (@eq_subst Nat (length A xs) mw9687 (fun (z : Nat) => Le (mwCeil z mw32) (length (List A) gs)) n
+      (mw_lower A mw32 xs gs (le_add_r one (pred mw32)) h))
+
+theorem mw_width33 (A : Type) (xs : List A) (n : Eq Nat (length A xs) mw9687) : MwFillOk A mw33 mw294 xs :=
+  mw_fill_spec A mw33 mw294 xs
+    (rw_le mw9687 (add mw9687 (add eight seven)) (length A xs) (mul mw294 mw33)
+      (@eq_symm Nat (length A xs) mw9687 n) (eq_refl (mul mw294 mw33)) (le_add_r mw9687 (add eight seven)))
+
+# eq_refl example: filling width 2 with 2 slots splits [1, 2, 3] as [1, 2], [3].
+def mwL : List Nat := consL Nat one (consL Nat two (consL Nat three (nilL Nat)))
+theorem mw_ex_fill : Eq Nat (length Nat (optGet (List Nat) (nilL Nat) (getO (List Nat) (mwFill Nat two two mwL) one))) one := eq_refl one

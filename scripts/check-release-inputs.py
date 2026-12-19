@@ -109,7 +109,7 @@ def check_spec(rev, key, spec):
         digest, stem = match.groups()
         require(stem not in sources, f'{key}: duplicate input: {stem}')
         sources[stem] = reviewed(rev, f'FormLang/{stem}.form', digest)
-    require(sum(map(len, sources.values())) < 786432, f'{key}: closure exceeds host limit')
+    require(sum(map(len, sources.values())) < 1048576, f'{key}: closure exceeds host limit')
     require(list(sources) == closure(policy[1], sources),
             f'{key}: inputs are not the exact sorted import closure')
 

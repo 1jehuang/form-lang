@@ -1,0 +1,561 @@
+import X64ProofA
+
+# Port of the x86 half of FormLang/Backend/X64Scrub.lean (Prefix, x86_prefix,
+# access, at_ret): every x86 prefix of the lowered reset image body ++ [ret]
+# keeps the Prefix invariant, erases exactly the first k words and retires
+# ticks k pc instructions. Lean's Env is passed as wb/kb/gp/F (see Win).
+# The ISA/SysV half (safe_run, wrapped, native_1024) is X64Scrub.form.
+
+def sc4 : Nat := succ (succ (succ (succ zero)))
+def sc5 : Nat := succ sc4
+def sc6 : Nat := succ sc5
+def sc7 : Nat := succ sc6
+def sc8 : Nat := succ sc7
+def sc9 : Nat := succ sc8
+def sc10 : Nat := succ sc9
+def sc11 : Nat := succ sc10
+def sc12 : Nat := succ sc11
+def sc13 : Nat := succ sc12
+def sc14 : Nat := succ sc13
+def sc15 : Nat := succ sc14
+def sR0 : N := nz
+def sR3 : N := (n1 (n1 nz))
+def sR6 : N := (n0 (n1 (n1 nz)))
+def sR7 : N := (n1 (n1 (n1 nz)))
+def sR10 : N := (n0 (n1 (n0 (n1 nz))))
+def sR11 : N := (n1 (n1 (n0 (n1 nz))))
+def sR13 : N := (n1 (n0 (n1 (n1 nz))))
+def sR14 : N := (n0 (n1 (n1 (n1 nz))))
+def scImage : XL := xlcons (xmovI sR0 (n1 nz)) (xlcons (xmovI sR10 nz) (xlcons (xlea sR11 sR6 sR10) (xlcons (xlea sR3 sR7 sR10)
+  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR10) (xlcons (xlea sR3 sR3 sR0)
+  (xlcons (xmovR sR14 sR11) (xlcons (xzero sR13) (xlcons (xsubR sR14 sR0) (xlcons (xcmovb sR14 sR13) (xlcons (xmovR sR11 sR14)
+  (xlcons (xjmp (negSucc (pred sc10))) (xlcons xret xlnil)))))))))))))))
+
+# Guards of Lean's Prefix (pc comparisons), as bits.
+def scLeb : Int -> Int -> Bit := fun (a b : Int) => leb (add (ipos a) (ineg b)) (add (ipos b) (ineg a))
+def scGe : Nat -> Int -> Bit := fun (a : Nat) (pc : Int) => scLeb (ofNat a) pc
+def scIs : Int -> Nat -> Bit := fun (pc : Int) (a : Nat) => andB (scLeb pc (ofNat a)) (scLeb (ofNat a) pc)
+def scIn : Nat -> Nat -> Int -> Bit := fun (a b : Nat) (pc : Int) => andB (scLeb (ofNat a) pc) (scLeb pc (ofNat b))
+def scVal : XSt -> N -> Nat := fun (v : XSt) (q : N) => val (xr v q)
+
+def PF0 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Sup v
+def PF1 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Le k n
+def PF2 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (scVal v GP) gp
+def PF3 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (scVal v sR7) p
+def PF4 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (scVal v sR6) n
+def PC5 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat k zero
+def PF5 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (notB (scGe sc4 pc)) -> PC5 gp p n k pc v
+def PC6 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (scVal v sR0) (succ zero)
+def PF6 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scGe (succ zero) pc) -> PC6 gp p n k pc v
+def PC7 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (scVal v sR10) zero
+def PF7 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scGe (succ (succ zero)) pc) -> PC7 gp p n k pc v
+def PC8 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (add (scVal v sR11) k) (add n (pick Nat (scIn sc8 sc13 pc) (succ zero) zero))
+def PF8 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scGe (succ (succ (succ zero))) pc) -> PC8 gp p n k pc v
+def PC9 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (add (scVal v sR3) (pick Nat (scIs pc sc8) (succ zero) zero)) (add p k)
+def PF9 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scGe sc4 pc) -> PC9 gp p n k pc v
+def PC10 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => And (Holds (xzf v) -> Eq Nat (scVal v sR11) zero) (Eq Nat (scVal v sR11) zero -> Holds (xzf v))
+def PF10 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scIs pc sc5) -> PC10 gp p n k pc v
+def PC11 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Not (Eq Nat (scVal v sR11) zero)
+def PF11 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scIn sc6 sc11 pc) -> PC11 gp p n k pc v
+def PC12 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (scVal v sR14) (add gp (mul u8 (add p k)))
+def PF12 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scIs pc sc7) -> PC12 gp p n k pc v
+def PC13 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat (scVal v sR14) (scVal v sR11)
+def PF13 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (orB (scIs pc sc10) (scIs pc sc11)) -> PC13 gp p n k pc v
+def PC14 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => And (Eq Nat (add (scVal v sR14) k) n) (Eq Bit (xcf v) no)
+def PF14 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (orB (scIs pc sc12) (scIs pc sc13)) -> PC14 gp p n k pc v
+def PC15 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Eq Nat k n
+def PF15 : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) => Holds (scIs pc sc15) -> PC15 gp p n k pc v
+# Lean Prefix, the 16 conjuncts PF0..PF15 (Church-encoded conjunction).
+def Prefix : Nat -> Nat -> Nat -> Nat -> Int -> XSt -> Prop := fun (gp p n k : Nat) (pc : Int) (v : XSt) =>
+  forall (X : Prop), (PF0 gp p n k pc v -> PF1 gp p n k pc v -> PF2 gp p n k pc v -> PF3 gp p n k pc v -> PF4 gp p n k pc v -> PF5 gp p n k pc v -> PF6 gp p n k pc v -> PF7 gp p n k pc v -> PF8 gp p n k pc v -> PF9 gp p n k pc v -> PF10 gp p n k pc v -> PF11 gp p n k pc v -> PF12 gp p n k pc v -> PF13 gp p n k pc v -> PF14 gp p n k pc v -> PF15 gp p n k pc v -> X) -> X
+theorem mkPre {gp p n k : Nat} {pc : Int} {v : XSt} (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) : Prefix gp p n k pc v :=
+  fun (X : Prop) (z : PF0 gp p n k pc v -> PF1 gp p n k pc v -> PF2 gp p n k pc v -> PF3 gp p n k pc v -> PF4 gp p n k pc v -> PF5 gp p n k pc v -> PF6 gp p n k pc v -> PF7 gp p n k pc v -> PF8 gp p n k pc v -> PF9 gp p n k pc v -> PF10 gp p n k pc v -> PF11 gp p n k pc v -> PF12 gp p n k pc v -> PF13 gp p n k pc v -> PF14 gp p n k pc v -> PF15 gp p n k pc v -> X) => z c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15
+
+# ---------------------------------------------------------------------------
+# Arithmetic facts used by the per-PC steps.
+theorem sc_lea0 (a b : N) (x k : Nat) (hk : Eq Nat k zero) (hb : Eq Nat (val b) zero) (ha : Eq Nat (val a) x) : Eq Nat (add (val (nadd a b)) k) x :=
+  @eq_subst Nat zero k (fun (z : Nat) => Eq Nat (add (val (nadd a b)) z) x) (@eq_symm Nat k zero hk)
+    (@eq_trans Nat (val (nadd a b)) (add (val a) (val b)) x (nadd_sound a b)
+      (@eq_subst Nat zero (val b) (fun (z : Nat) => Eq Nat (add (val a) z) x) (@eq_symm Nat (val b) zero hb) ha))
+theorem sc_lea0b (a b : N) (x k : Nat) (hk : Eq Nat k zero) (hb : Eq Nat (val b) zero) (ha : Eq Nat (val a) x) : Eq Nat (val (nadd a b)) (add x k) :=
+  @eq_subst Nat zero k (fun (z : Nat) => Eq Nat (val (nadd a b)) (add x z)) (@eq_symm Nat k zero hk)
+    (@eq_trans Nat (val (nadd a b)) (add (val a) (val b)) x (nadd_sound a b)
+      (@eq_subst Nat zero (val b) (fun (z : Nat) => Eq Nat (add (val a) z) x) (@eq_symm Nat (val b) zero hb) ha))
+theorem sc_zf (a : N) : And (Holds (neq a nz) -> Eq Nat (val a) zero) (Eq Nat (val a) zero -> Holds (neq a nz)) :=
+  @and_intro (Holds (neq a nz) -> Eq Nat (val a) zero) (Eq Nat (val a) zero -> Holds (neq a nz)) (neq_sound a nz) (neq_complete a nz)
+theorem sc_k_n (r k n : Nat) (h0 : Eq Nat r zero) (h : Eq Nat (add r k) n) : Eq Nat k n :=
+  @eq_trans Nat k (add zero k) n (@eq_symm Nat (add zero k) k (zero_add k))
+    (@eq_subst Nat r zero (fun (z : Nat) => Eq Nat (add z k) n) h0 h)
+theorem sc_nz (b : Bit) (r : Nat) (hz : Same b no) (h : Eq Nat r zero -> Holds b) : Not (Eq Nat r zero) :=
+  fun (e : Eq Nat r zero) => holds_no (hz (fun (z : Bit) => Holds z) (h e))
+theorem sc_leaS (g r : N) (gp x : Nat) (hg : Eq Nat (val g) gp) (hr : Eq Nat (val r) x) : Eq Nat (val (nadd g (nmul N8 r))) (add gp (mul u8 x)) :=
+  @eq_trans Nat (val (nadd g (nmul N8 r))) (add (val g) (val (nmul N8 r))) (add gp (mul u8 x)) (nadd_sound g (nmul N8 r))
+    (@eq_trans Nat (add (val g) (val (nmul N8 r))) (add (val g) (mul u8 (val r))) (add gp (mul u8 x))
+      (@eq_congr Nat Nat (val (nmul N8 r)) (mul (val N8) (val r)) (fun (z : Nat) => add (val g) z) (nmul_sound N8 r))
+      (@eq_subst Nat (val g) gp (fun (z : Nat) => Eq Nat (add (val g) (mul u8 (val r))) (add z (mul u8 x))) hg
+        (@eq_subst Nat (val r) x (fun (z : Nat) => Eq Nat (add (val g) (mul u8 (val r))) (add (val g) (mul u8 z))) hr (eq_refl (add (val g) (mul u8 (val r)))))))
+theorem sc_lt (k n : Nat) : forall (r : Nat), Not (Eq Nat r zero) -> Eq Nat (add r k) n -> Le (succ k) n :=
+  natInd (fun (r : Nat) => Not (Eq Nat r zero) -> Eq Nat (add r k) n -> Le (succ k) n)
+    (fun (h0 : Not (Eq Nat zero zero)) (h : Eq Nat (add zero k) n) => h0 (eq_refl zero) (Le (succ k) n))
+    (fun (m : Nat) (ih : Not (Eq Nat m zero) -> Eq Nat (add m k) n -> Le (succ k) n) (h0 : Not (Eq Nat (succ m) zero)) (h : Eq Nat (add (succ m) k) n) =>
+      @eq_subst Nat (add (succ m) k) n (fun (z : Nat) => Le (succ k) z) h
+        (@eq_subst Nat (succ (add m k)) (add (succ m) k) (fun (z : Nat) => Le (succ k) z)
+          (@eq_symm Nat (add (succ m) k) (succ (add m k)) (succ_add k m)) (le_add_l m k)))
+theorem sc_inc (a b : N) (x : Nat) (hb : Eq Nat (val b) (succ zero)) (h : Eq Nat (add (val a) (succ zero)) x) : Eq Nat (val (nadd a b)) x :=
+  @eq_trans Nat (val (nadd a b)) (add (val a) (val b)) x (nadd_sound a b)
+    (@eq_subst Nat (succ zero) (val b) (fun (z : Nat) => Eq Nat (add (val a) z) x) (@eq_symm Nat (val b) (succ zero) hb) h)
+theorem sc_dec (k n : Nat) : forall (r : Nat), Not (Eq Nat r zero) -> Eq Nat (add r k) (succ n) ->
+    And (Eq Nat (add (natSub r (succ zero)) k) n) (Le (succ zero) r) :=
+  natInd (fun (r : Nat) => Not (Eq Nat r zero) -> Eq Nat (add r k) (succ n) -> And (Eq Nat (add (natSub r (succ zero)) k) n) (Le (succ zero) r))
+    (fun (h0 : Not (Eq Nat zero zero)) (h : Eq Nat (add zero k) (succ n)) => h0 (eq_refl zero) (And (Eq Nat (add (natSub zero (succ zero)) k) n) (Le (succ zero) zero)))
+    (fun (m : Nat) (ih : Not (Eq Nat m zero) -> Eq Nat (add m k) (succ n) -> And (Eq Nat (add (natSub m (succ zero)) k) n) (Le (succ zero) m))
+         (h0 : Not (Eq Nat (succ m) zero)) (h : Eq Nat (add (succ m) k) (succ n)) =>
+      @and_intro (Eq Nat (add m k) n) (Le (succ zero) (succ m))
+        (@eq_congr Nat Nat (succ (add m k)) (succ n) pred
+          (@eq_trans Nat (succ (add m k)) (add (succ m) k) (succ n) (@eq_symm Nat (add (succ m) k) (succ (add m k)) (succ_add k m)) h))
+        decide)
+# Lean wr (a - b) for b <= a, needing only a - b < 2^64 (a itself may equal 2^64).
+theorem sc_wsub {wb : Nat} {wn : N} (a b : N) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (hle : Le (val b) (val a)) (hl : Lt (natSub (val a) (val b)) (pow2 wb)) : Eq Nat (val (wsub a b)) (natSub (val a) (val b)) :=
+  @eq_trans Nat (val (wsub a b)) (val (lowK u64 (nsub (nadd a (nmul wn b)) b))) (natSub (val a) (val b))
+    (@eq_congr N Nat (wsub a b) (lowK u64 (nsub (nadd a (nmul wn b)) b)) val (@wsub_eq_n wn a b hN))
+    (@eq_subst Nat wb u64 (fun (z : Nat) => Eq Nat (val (lowK z (nsub (nadd a (nmul wn b)) b))) (natSub (val a) (val b))) hwb
+      (lowK_eq wb (nsub (nadd a (nmul wn b)) b) (natSub (val a) (val b)) (val b) hl
+        (@eq_trans Nat (val (nsub (nadd a (nmul wn b)) b)) (natSub (val (nadd a (nmul wn b))) (val b)) (add (natSub (val a) (val b)) (mul (pow2 wb) (val b)))
+          (nsub_sound (nadd a (nmul wn b)) b)
+          (@eq_trans Nat (natSub (val (nadd a (nmul wn b))) (val b)) (natSub (add (val a) (mul (pow2 wb) (val b))) (val b)) (add (natSub (val a) (val b)) (mul (pow2 wb) (val b)))
+            (@eq_congr Nat Nat (val (nadd a (nmul wn b))) (add (val a) (mul (pow2 wb) (val b))) (fun (z : Nat) => natSub z (val b))
+              (@eq_trans Nat (val (nadd a (nmul wn b))) (add (val a) (val (nmul wn b))) (add (val a) (mul (pow2 wb) (val b))) (nadd_sound a (nmul wn b))
+                (@eq_trans Nat (add (val a) (val (nmul wn b))) (add (val a) (mul (val wn) (val b))) (add (val a) (mul (pow2 wb) (val b)))
+                  (@eq_congr Nat Nat (val (nmul wn b)) (mul (val wn) (val b)) (fun (z : Nat) => add (val a) z) (nmul_sound wn b))
+                  (@eq_congr Nat Nat (val wn) (pow2 wb) (fun (z : Nat) => add (val a) (mul z (val b))) hW))))
+            (sub_split (val a) (val b) (mul (pow2 wb) (val b)) hle)))))
+theorem sc_sub14b {wb : Nat} {wn : N} (a o : N) (k n : Nat) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (ho : Eq Nat (val o) (succ zero)) (hn : Lt n (pow2 wb))
+    (e : Eq Nat (add (natSub (val a) (succ zero)) k) n) (l : Le (succ zero) (val a)) :
+    And (Eq Nat (add (val (wsub a o)) k) n) (Eq Bit (notB (xle o a)) no) :=
+  @and_intro (Eq Nat (add (val (wsub a o)) k) n) (Eq Bit (notB (xle o a)) no)
+    (@eq_subst Nat (natSub (val a) (val o)) (val (wsub a o)) (fun (z : Nat) => Eq Nat (add z k) n)
+      (@eq_symm Nat (val (wsub a o)) (natSub (val a) (val o))
+        (@sc_wsub wb wn a o hwb hN hW
+          (@eq_subst Nat (succ zero) (val o) (fun (z : Nat) => Le z (val a)) (@eq_symm Nat (val o) (succ zero) ho) l)
+          (@eq_subst Nat (succ zero) (val o) (fun (z : Nat) => Lt (natSub (val a) z) (pow2 wb)) (@eq_symm Nat (val o) (succ zero) ho)
+            (le_trans (succ (natSub (val a) (succ zero))) (succ n) (pow2 wb)
+              (@eq_subst Nat (add (natSub (val a) (succ zero)) k) n (fun (z : Nat) => Le (natSub (val a) (succ zero)) z) e (le_add_r (natSub (val a) (succ zero)) k)) hn))))
+      (@eq_subst Nat (succ zero) (val o) (fun (z : Nat) => Eq Nat (add (natSub (val a) z) k) n) (@eq_symm Nat (val o) (succ zero) ho) e))
+    (@eq_congr Bit Bit (xle o a) yes notB (same_eq (xle o a) yes
+      (xle_holds o a (@eq_subst Nat (succ zero) (val o) (fun (z : Nat) => Le z (val a)) (@eq_symm Nat (val o) (succ zero) ho) l))))
+theorem sc_sub14 {wb : Nat} {wn : N} (a o : N) (k n : Nat) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (ho : Eq Nat (val o) (succ zero)) (h0 : Not (Eq Nat (val a) zero)) (h8 : Eq Nat (add (val a) k) (succ n)) (hn : Lt n (pow2 wb)) :
+    And (Eq Nat (add (val (wsub a o)) k) n) (Eq Bit (notB (xle o a)) no) :=
+  sc_dec k n (val a) h0 h8 (And (Eq Nat (add (val (wsub a o)) k) n) (Eq Bit (notB (xle o a)) no))
+    (fun (e : Eq Nat (add (natSub (val a) (succ zero)) k) n) (l : Le (succ zero) (val a)) => @sc_sub14b wb wn a o k n hwb hN hW ho hn e l)
+
+# Lean Arena (bound and window).
+def Arena : Nat -> N -> Nat -> (Nat -> Prop) -> Nat -> Nat -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (p n : Nat) =>
+  And (Lt (add p n) (pow2 wb)) (forall (i : Nat), Lt i n -> Win wb kb gp F (add p i))
+theorem sc_ar_n {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {p n : Nat} (a : Arena wb kb gp F p n) : Lt n (pow2 wb) :=
+  le_trans (succ n) (succ (add p n)) (pow2 wb) (le_add_l p n) (@and_left (Lt (add p n) (pow2 wb)) (forall (i : Nat), Lt i n -> Win wb kb gp F (add p i)) a)
+theorem sc_ar_win {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {p n : Nat} (a : Arena wb kb gp F p n) (i : Nat) (h : Lt i n) : Win wb kb gp F (add p i) :=
+  @and_right (Lt (add p n) (pow2 wb)) (forall (i : Nat), Lt i n -> Win wb kb gp F (add p i)) a i h
+
+# Lean addr and Erased; memory equalities are on word values (as FMem).
+def scAddr : Nat -> Nat -> N -> Nat -> Nat := fun (gp p : Nat) (kb : N) (i : Nat) => natSub (gaddr gp (add p i)) (val kb)
+def Erased : Nat -> Nat -> Nat -> N -> XSt -> XSt -> Prop := fun (gp p k : Nat) (kb : N) (t v : XSt) =>
+  And (forall (i : Nat), Lt i k -> forall (q : N), Eq Nat (val q) (scAddr gp p kb i) -> Eq Nat (val (mmem (xm v) q)) zero)
+    (forall (q : N), (forall (i : Nat), Lt i k -> Not (Eq Nat (val q) (scAddr gp p kb i))) -> Eq Nat (val (mmem (xm v) q)) (val (mmem (xm t) q)))
+theorem sc_le_cases : forall (k i : Nat), Le i k -> Or (Lt i k) (Eq Nat i k) :=
+  natInd (fun (k : Nat) => forall (i : Nat), Le i k -> Or (Lt i k) (Eq Nat i k))
+    (natInd (fun (i : Nat) => Le i zero -> Or (Lt i zero) (Eq Nat i zero))
+      (fun (h : Le zero zero) => @or_inr (Lt zero zero) (Eq Nat zero zero) (eq_refl zero))
+      (fun (i : Nat) (ih : Le i zero -> Or (Lt i zero) (Eq Nat i zero)) (h : Le (succ i) zero) => holds_no h (Or (Lt (succ i) zero) (Eq Nat (succ i) zero))))
+    (fun (k : Nat) (ih : forall (i : Nat), Le i k -> Or (Lt i k) (Eq Nat i k)) =>
+      natInd (fun (i : Nat) => Le i (succ k) -> Or (Lt i (succ k)) (Eq Nat i (succ k)))
+        (fun (h : Le zero (succ k)) => @or_inl (Lt zero (succ k)) (Eq Nat zero (succ k)) decide)
+        (fun (i : Nat) (ih2 : Le i (succ k) -> Or (Lt i (succ k)) (Eq Nat i (succ k))) (h : Le (succ i) (succ k)) =>
+          ih i h (Or (Lt (succ i) (succ k)) (Eq Nat (succ i) (succ k)))
+            (fun (l : Lt i k) => @or_inl (Lt (succ i) (succ k)) (Eq Nat (succ i) (succ k)) l)
+            (fun (e : Eq Nat i k) => @or_inr (Lt (succ i) (succ k)) (Eq Nat (succ i) (succ k)) (@eq_congr Nat Nat i k succ e))))
+theorem sc_addr_ne (gp p kb i k : Nat) (hi : Le kb (gaddr gp (add p i))) (hk : Le kb (gaddr gp (add p k))) (lt : Lt i k)
+    (e : Eq Nat (natSub (gaddr gp (add p i)) kb) (natSub (gaddr gp (add p k)) kb)) : Falsity :=
+  lt_irrefl (mul u8 (add p i)) Falsity
+    (le_trans (succ (mul u8 (add p i))) (mul u8 (add p k)) (mul u8 (add p i))
+      (le_trans (succ (mul u8 (add p i))) (add (mul u8 (add p i)) u8) (mul u8 (add p k))
+        (le_add_r (mul u8 (add p i)) seven)
+        (mul_mono_l u8 (succ (add p i)) (add p k) (add_le_add_l (succ i) k p lt)))
+      (add_le_cancel_l (mul u8 (add p k)) (mul u8 (add p i)) gp
+        (le_of_eq (gaddr gp (add p k)) (gaddr gp (add p i))
+          (@eq_trans Nat (gaddr gp (add p k)) (add (natSub (gaddr gp (add p k)) kb) kb) (gaddr gp (add p i))
+            (@eq_symm Nat (add (natSub (gaddr gp (add p k)) kb) kb) (gaddr gp (add p k)) (sub_add_le kb (gaddr gp (add p k)) hk))
+            (@eq_trans Nat (add (natSub (gaddr gp (add p k)) kb) kb) (add (natSub (gaddr gp (add p i)) kb) kb) (gaddr gp (add p i))
+              (@eq_congr Nat Nat (natSub (gaddr gp (add p k)) kb) (natSub (gaddr gp (add p i)) kb) (fun (z : Nat) => add z kb)
+                (@eq_symm Nat (natSub (gaddr gp (add p i)) kb) (natSub (gaddr gp (add p k)) kb) e))
+              (sub_add_le kb (gaddr gp (add p i)) hi))))))
+# The store at PC 7 erases word k and nothing else.
+theorem sc_erase {gp p k : Nat} {kb : N} {t v : XSt} (a x : N) (hE : Erased gp p k kb t v)
+    (ha : Eq Nat (val a) (scAddr gp p kb k)) (hx : Eq Nat (val x) zero)
+    (hne : forall (i : Nat), Lt i k -> Eq Nat (scAddr gp p kb i) (scAddr gp p kb k) -> Falsity) :
+    Erased gp p (succ k) kb t (xsetM v a x) :=
+  @and_intro (forall (i : Nat), Lt i (succ k) -> forall (q : N), Eq Nat (val q) (scAddr gp p kb i) -> Eq Nat (val (mmem (xm (xsetM v a x)) q)) zero)
+    (forall (q : N), (forall (i : Nat), Lt i (succ k) -> Not (Eq Nat (val q) (scAddr gp p kb i))) -> Eq Nat (val (mmem (xm (xsetM v a x)) q)) (val (mmem (xm t) q)))
+    (fun (i : Nat) (hi : Lt i (succ k)) (q : N) (hq : Eq Nat (val q) (scAddr gp p kb i)) =>
+      bit_case (neq q a) (Eq Nat (val (pick N (neq q a) x (mmem (xm v) q))) zero)
+        (fun (hy : Holds (neq q a)) => @eq_subst N x (pick N (neq q a) x (mmem (xm v) q)) (fun (z : N) => Eq Nat (val z) zero)
+          (@eq_symm N (pick N (neq q a) x (mmem (xm v) q)) x (@pick_holds N (neq q a) x (mmem (xm v) q) hy)) hx)
+        (fun (hn : Same (neq q a) no) => @eq_subst N (mmem (xm v) q) (pick N (neq q a) x (mmem (xm v) q)) (fun (z : N) => Eq Nat (val z) zero)
+          (@eq_symm N (pick N (neq q a) x (mmem (xm v) q)) (mmem (xm v) q) (@pick_no N (neq q a) x (mmem (xm v) q) hn))
+          (sc_le_cases k i hi (Eq Nat (val (mmem (xm v) q)) zero)
+            (fun (l : Lt i k) => @and_left (forall (i : Nat), Lt i k -> forall (q : N), Eq Nat (val q) (scAddr gp p kb i) -> Eq Nat (val (mmem (xm v) q)) zero)
+              (forall (q : N), (forall (i : Nat), Lt i k -> Not (Eq Nat (val q) (scAddr gp p kb i))) -> Eq Nat (val (mmem (xm v) q)) (val (mmem (xm t) q))) hE i l q hq)
+            (fun (e : Eq Nat i k) => holds_no (hn (fun (z : Bit) => Holds z) (neq_complete q a
+              (@eq_trans Nat (val q) (scAddr gp p kb i) (val a) hq
+                (@eq_subst Nat k i (fun (z : Nat) => Eq Nat (scAddr gp p kb z) (val a)) (@eq_symm Nat i k e)
+                  (@eq_symm Nat (val a) (scAddr gp p kb k) ha))))) (Eq Nat (val (mmem (xm v) q)) zero)))))
+    (fun (q : N) (H : forall (i : Nat), Lt i (succ k) -> Not (Eq Nat (val q) (scAddr gp p kb i))) =>
+      bit_case (neq q a) (Eq Nat (val (pick N (neq q a) x (mmem (xm v) q))) (val (mmem (xm t) q)))
+        (fun (hy : Holds (neq q a)) => H k (le_refl (succ k)) (@eq_trans Nat (val q) (val a) (scAddr gp p kb k) (neq_sound q a hy) ha)
+          (Eq Nat (val (pick N (neq q a) x (mmem (xm v) q))) (val (mmem (xm t) q))))
+        (fun (hn : Same (neq q a) no) => @eq_subst N (mmem (xm v) q) (pick N (neq q a) x (mmem (xm v) q)) (fun (z : N) => Eq Nat (val z) (val (mmem (xm t) q)))
+          (@eq_symm N (pick N (neq q a) x (mmem (xm v) q)) (mmem (xm v) q) (@pick_no N (neq q a) x (mmem (xm v) q) hn))
+          (@and_right (forall (i : Nat), Lt i k -> forall (q : N), Eq Nat (val q) (scAddr gp p kb i) -> Eq Nat (val (mmem (xm v) q)) zero)
+            (forall (q : N), (forall (i : Nat), Lt i k -> Not (Eq Nat (val q) (scAddr gp p kb i))) -> Eq Nat (val (mmem (xm v) q)) (val (mmem (xm t) q))) hE q
+            (fun (i : Nat) (l : Lt i k) => H i (le_step (succ i) k l)))))
+
+theorem pj0 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF0 gp p n k pc v := h (PF0 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c0)
+theorem pj1 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF1 gp p n k pc v := h (PF1 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c1)
+theorem pj2 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF2 gp p n k pc v := h (PF2 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c2)
+theorem pj3 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF3 gp p n k pc v := h (PF3 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c3)
+theorem pj4 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF4 gp p n k pc v := h (PF4 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c4)
+theorem pj5 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF5 gp p n k pc v := h (PF5 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c5)
+theorem pj6 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF6 gp p n k pc v := h (PF6 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c6)
+theorem pj7 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF7 gp p n k pc v := h (PF7 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c7)
+theorem pj8 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF8 gp p n k pc v := h (PF8 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c8)
+theorem pj9 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF9 gp p n k pc v := h (PF9 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c9)
+theorem pj10 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF10 gp p n k pc v := h (PF10 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c10)
+theorem pj11 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF11 gp p n k pc v := h (PF11 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c11)
+theorem pj12 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF12 gp p n k pc v := h (PF12 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c12)
+theorem pj13 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF13 gp p n k pc v := h (PF13 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c13)
+theorem pj14 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF14 gp p n k pc v := h (PF14 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c14)
+theorem pj15 {gp p n k : Nat} {pc : Int} {v : XSt} (h : Prefix gp p n k pc v) : PF15 gp p n k pc v := h (PF15 gp p n k pc v) (fun (c0 : PF0 gp p n k pc v) (c1 : PF1 gp p n k pc v) (c2 : PF2 gp p n k pc v) (c3 : PF3 gp p n k pc v) (c4 : PF4 gp p n k pc v) (c5 : PF5 gp p n k pc v) (c6 : PF6 gp p n k pc v) (c7 : PF7 gp p n k pc v) (c8 : PF8 gp p n k pc v) (c9 : PF9 gp p n k pc v) (c10 : PF10 gp p n k pc v) (c11 : PF11 gp p n k pc v) (c12 : PF12 gp p n k pc v) (c13 : PF13 gp p n k pc v) (c14 : PF14 gp p n k pc v) (c15 : PF15 gp p n k pc v) => c15)
+theorem pre0 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat zero) v) : Prefix gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v) :=
+  h (Prefix gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v)) (fun (c0 : PF0 gp p n k (ofNat zero) v) (c1 : PF1 gp p n k (ofNat zero) v) (c2 : PF2 gp p n k (ofNat zero) v) (c3 : PF3 gp p n k (ofNat zero) v) (c4 : PF4 gp p n k (ofNat zero) v) (c5 : PF5 gp p n k (ofNat zero) v) (c6 : PF6 gp p n k (ofNat zero) v) (c7 : PF7 gp p n k (ofNat zero) v) (c8 : PF8 gp p n k (ofNat zero) v) (c9 : PF9 gp p n k (ofNat zero) v) (c10 : PF10 gp p n k (ofNat zero) v) (c11 : PF11 gp p n k (ofNat zero) v) (c12 : PF12 gp p n k (ofNat zero) v) (c13 : PF13 gp p n k (ofNat zero) v) (c14 : PF14 gp p n k (ofNat zero) v) (c15 : PF15 gp p n k (ofNat zero) v) =>
+    @mkPre gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v)
+      c0 c1 c2 c3 c4 c5 (fun (z : Holds yes) => eq_refl (succ zero)) (fun (z : Holds no) => holds_no z (PC7 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC8 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC9 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) v))))
+theorem pre1 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat (succ zero)) v) : Prefix gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v) :=
+  h (Prefix gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v)) (fun (c0 : PF0 gp p n k (ofNat (succ zero)) v) (c1 : PF1 gp p n k (ofNat (succ zero)) v) (c2 : PF2 gp p n k (ofNat (succ zero)) v) (c3 : PF3 gp p n k (ofNat (succ zero)) v) (c4 : PF4 gp p n k (ofNat (succ zero)) v) (c5 : PF5 gp p n k (ofNat (succ zero)) v) (c6 : PF6 gp p n k (ofNat (succ zero)) v) (c7 : PF7 gp p n k (ofNat (succ zero)) v) (c8 : PF8 gp p n k (ofNat (succ zero)) v) (c9 : PF9 gp p n k (ofNat (succ zero)) v) (c10 : PF10 gp p n k (ofNat (succ zero)) v) (c11 : PF11 gp p n k (ofNat (succ zero)) v) (c12 : PF12 gp p n k (ofNat (succ zero)) v) (c13 : PF13 gp p n k (ofNat (succ zero)) v) (c14 : PF14 gp p n k (ofNat (succ zero)) v) (c15 : PF15 gp p n k (ofNat (succ zero)) v) =>
+    @mkPre gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v)
+      c0 c1 c2 c3 c4 c5 c6 (fun (z : Holds yes) => eq_refl zero) (fun (z : Holds no) => holds_no z (PC8 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))) (fun (z : Holds no) => holds_no z (PC9 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))) (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) v))))
+theorem pre2 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat (succ (succ zero))) v) : Prefix gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v) :=
+  h (Prefix gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v)) (fun (c0 : PF0 gp p n k (ofNat (succ (succ zero))) v) (c1 : PF1 gp p n k (ofNat (succ (succ zero))) v) (c2 : PF2 gp p n k (ofNat (succ (succ zero))) v) (c3 : PF3 gp p n k (ofNat (succ (succ zero))) v) (c4 : PF4 gp p n k (ofNat (succ (succ zero))) v) (c5 : PF5 gp p n k (ofNat (succ (succ zero))) v) (c6 : PF6 gp p n k (ofNat (succ (succ zero))) v) (c7 : PF7 gp p n k (ofNat (succ (succ zero))) v) (c8 : PF8 gp p n k (ofNat (succ (succ zero))) v) (c9 : PF9 gp p n k (ofNat (succ (succ zero))) v) (c10 : PF10 gp p n k (ofNat (succ (succ zero))) v) (c11 : PF11 gp p n k (ofNat (succ (succ zero))) v) (c12 : PF12 gp p n k (ofNat (succ (succ zero))) v) (c13 : PF13 gp p n k (ofNat (succ (succ zero))) v) (c14 : PF14 gp p n k (ofNat (succ (succ zero))) v) (c15 : PF15 gp p n k (ofNat (succ (succ zero))) v) =>
+    @mkPre gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v)
+      c0 c1 c2 c3 c4 c5 c6 c7 (fun (z : Holds yes) => sc_lea0 (xr v sR6) (xr v sR10) n k (c5 decide) (c7 decide) c4) (fun (z : Holds no) => holds_no z (PC9 gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v))) (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v))) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) v))))
+theorem pre3 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat (succ (succ (succ zero)))) v) : Prefix gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v) :=
+  h (Prefix gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v)) (fun (c0 : PF0 gp p n k (ofNat (succ (succ (succ zero)))) v) (c1 : PF1 gp p n k (ofNat (succ (succ (succ zero)))) v) (c2 : PF2 gp p n k (ofNat (succ (succ (succ zero)))) v) (c3 : PF3 gp p n k (ofNat (succ (succ (succ zero)))) v) (c4 : PF4 gp p n k (ofNat (succ (succ (succ zero)))) v) (c5 : PF5 gp p n k (ofNat (succ (succ (succ zero)))) v) (c6 : PF6 gp p n k (ofNat (succ (succ (succ zero)))) v) (c7 : PF7 gp p n k (ofNat (succ (succ (succ zero)))) v) (c8 : PF8 gp p n k (ofNat (succ (succ (succ zero)))) v) (c9 : PF9 gp p n k (ofNat (succ (succ (succ zero)))) v) (c10 : PF10 gp p n k (ofNat (succ (succ (succ zero)))) v) (c11 : PF11 gp p n k (ofNat (succ (succ (succ zero)))) v) (c12 : PF12 gp p n k (ofNat (succ (succ (succ zero)))) v) (c13 : PF13 gp p n k (ofNat (succ (succ (succ zero)))) v) (c14 : PF14 gp p n k (ofNat (succ (succ (succ zero)))) v) (c15 : PF15 gp p n k (ofNat (succ (succ (succ zero)))) v) =>
+    @mkPre gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v))) c6 c7 c8 (fun (z : Holds yes) => sc_lea0b (xr v sR7) (xr v sR10) p k (c5 decide) (c7 decide) c3) (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v))) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) v))))
+theorem pre4 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc4) v) : Prefix gp p n k (ofNat sc5) (xexec1 (xtest sR11) v) :=
+  h (Prefix gp p n k (ofNat sc5) (xexec1 (xtest sR11) v)) (fun (c0 : PF0 gp p n k (ofNat sc4) v) (c1 : PF1 gp p n k (ofNat sc4) v) (c2 : PF2 gp p n k (ofNat sc4) v) (c3 : PF3 gp p n k (ofNat sc4) v) (c4 : PF4 gp p n k (ofNat sc4) v) (c5 : PF5 gp p n k (ofNat sc4) v) (c6 : PF6 gp p n k (ofNat sc4) v) (c7 : PF7 gp p n k (ofNat sc4) v) (c8 : PF8 gp p n k (ofNat sc4) v) (c9 : PF9 gp p n k (ofNat sc4) v) (c10 : PF10 gp p n k (ofNat sc4) v) (c11 : PF11 gp p n k (ofNat sc4) v) (c12 : PF12 gp p n k (ofNat sc4) v) (c13 : PF13 gp p n k (ofNat sc4) v) (c14 : PF14 gp p n k (ofNat sc4) v) (c15 : PF15 gp p n k (ofNat sc4) v) =>
+    @mkPre gp p n k (ofNat sc5) (xexec1 (xtest sR11) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc5) (xexec1 (xtest sR11) v))) c6 c7 c8 c9 (fun (z : Holds yes) => sc_zf (xr v sR11)) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat sc5) (xexec1 (xtest sR11) v))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc5) (xexec1 (xtest sR11) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc5) (xexec1 (xtest sR11) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc5) (xexec1 (xtest sR11) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc5) (xexec1 (xtest sR11) v))))
+theorem pre5y (gp p n k : Nat) (v : XSt) (hz : Holds (xzf v)) (h : Prefix gp p n k (ofNat sc5) v) : Prefix gp p n k (ofNat sc15) v :=
+  h (Prefix gp p n k (ofNat sc15) v) (fun (c0 : PF0 gp p n k (ofNat sc5) v) (c1 : PF1 gp p n k (ofNat sc5) v) (c2 : PF2 gp p n k (ofNat sc5) v) (c3 : PF3 gp p n k (ofNat sc5) v) (c4 : PF4 gp p n k (ofNat sc5) v) (c5 : PF5 gp p n k (ofNat sc5) v) (c6 : PF6 gp p n k (ofNat sc5) v) (c7 : PF7 gp p n k (ofNat sc5) v) (c8 : PF8 gp p n k (ofNat sc5) v) (c9 : PF9 gp p n k (ofNat sc5) v) (c10 : PF10 gp p n k (ofNat sc5) v) (c11 : PF11 gp p n k (ofNat sc5) v) (c12 : PF12 gp p n k (ofNat sc5) v) (c13 : PF13 gp p n k (ofNat sc5) v) (c14 : PF14 gp p n k (ofNat sc5) v) (c15 : PF15 gp p n k (ofNat sc5) v) =>
+    @mkPre gp p n k (ofNat sc15) v
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc15) v)) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc15) v)) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat sc15) v)) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc15) v)) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc15) v)) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc15) v)) (fun (z : Holds yes) => sc_k_n (scVal v sR11) k n (@and_left (Holds (xzf v) -> Eq Nat (scVal v sR11) zero) (Eq Nat (scVal v sR11) zero -> Holds (xzf v)) (c10 decide) hz) (c8 decide)))
+theorem pre5n (gp p n k : Nat) (v : XSt) (hz : Same (xzf v) no) (h : Prefix gp p n k (ofNat sc5) v) : Prefix gp p n k (ofNat sc6) v :=
+  h (Prefix gp p n k (ofNat sc6) v) (fun (c0 : PF0 gp p n k (ofNat sc5) v) (c1 : PF1 gp p n k (ofNat sc5) v) (c2 : PF2 gp p n k (ofNat sc5) v) (c3 : PF3 gp p n k (ofNat sc5) v) (c4 : PF4 gp p n k (ofNat sc5) v) (c5 : PF5 gp p n k (ofNat sc5) v) (c6 : PF6 gp p n k (ofNat sc5) v) (c7 : PF7 gp p n k (ofNat sc5) v) (c8 : PF8 gp p n k (ofNat sc5) v) (c9 : PF9 gp p n k (ofNat sc5) v) (c10 : PF10 gp p n k (ofNat sc5) v) (c11 : PF11 gp p n k (ofNat sc5) v) (c12 : PF12 gp p n k (ofNat sc5) v) (c13 : PF13 gp p n k (ofNat sc5) v) (c14 : PF14 gp p n k (ofNat sc5) v) (c15 : PF15 gp p n k (ofNat sc5) v) =>
+    @mkPre gp p n k (ofNat sc6) v
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc6) v)) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc6) v)) (fun (z : Holds yes) => sc_nz (xzf v) (scVal v sR11) hz (@and_right (Holds (xzf v) -> Eq Nat (scVal v sR11) zero) (Eq Nat (scVal v sR11) zero -> Holds (xzf v)) (c10 decide))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc6) v)) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc6) v)) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc6) v)) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc6) v)))
+theorem pre6 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc6) v) : Prefix gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v) :=
+  h (Prefix gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v)) (fun (c0 : PF0 gp p n k (ofNat sc6) v) (c1 : PF1 gp p n k (ofNat sc6) v) (c2 : PF2 gp p n k (ofNat sc6) v) (c3 : PF3 gp p n k (ofNat sc6) v) (c4 : PF4 gp p n k (ofNat sc6) v) (c5 : PF5 gp p n k (ofNat sc6) v) (c6 : PF6 gp p n k (ofNat sc6) v) (c7 : PF7 gp p n k (ofNat sc6) v) (c8 : PF8 gp p n k (ofNat sc6) v) (c9 : PF9 gp p n k (ofNat sc6) v) (c10 : PF10 gp p n k (ofNat sc6) v) (c11 : PF11 gp p n k (ofNat sc6) v) (c12 : PF12 gp p n k (ofNat sc6) v) (c13 : PF13 gp p n k (ofNat sc6) v) (c14 : PF14 gp p n k (ofNat sc6) v) (c15 : PF15 gp p n k (ofNat sc6) v) =>
+    @mkPre gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v))) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v))) c11 (fun (z : Holds yes) => sc_leaS (xr v GP) (xr v sR3) gp (add p k) c2 (c9 decide)) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) v))))
+theorem pre7x (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc7) v) : Prefix gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)) :=
+  h (Prefix gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10))) (fun (c0 : PF0 gp p n k (ofNat sc7) v) (c1 : PF1 gp p n k (ofNat sc7) v) (c2 : PF2 gp p n k (ofNat sc7) v) (c3 : PF3 gp p n k (ofNat sc7) v) (c4 : PF4 gp p n k (ofNat sc7) v) (c5 : PF5 gp p n k (ofNat sc7) v) (c6 : PF6 gp p n k (ofNat sc7) v) (c7 : PF7 gp p n k (ofNat sc7) v) (c8 : PF8 gp p n k (ofNat sc7) v) (c9 : PF9 gp p n k (ofNat sc7) v) (c10 : PF10 gp p n k (ofNat sc7) v) (c11 : PF11 gp p n k (ofNat sc7) v) (c12 : PF12 gp p n k (ofNat sc7) v) (c13 : PF13 gp p n k (ofNat sc7) v) (c14 : PF14 gp p n k (ofNat sc7) v) (c15 : PF15 gp p n k (ofNat sc7) v) =>
+    @mkPre gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10))
+      c0 (sc_lt k n (scVal v sR11) (c11 decide) (c8 decide)) c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)))) c6 c7 (fun (z : Holds yes) => @eq_congr Nat Nat (add (scVal v sR11) k) n succ (c8 decide)) (fun (z : Holds yes) => @eq_congr Nat Nat (scVal v sR3) (add p k) succ (c9 decide)) (fun (z : Holds no) => holds_no z (PC10 gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)))) c11 (fun (z : Holds no) => holds_no z (PC12 gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)))) (fun (z : Holds no) => holds_no z (PC13 gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)))) (fun (z : Holds no) => holds_no z (PC14 gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)))) (fun (z : Holds no) => holds_no z (PC15 gp p n (succ k) (ofNat sc8) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)))))
+theorem pre8 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc8) v) : Prefix gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v) :=
+  h (Prefix gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v)) (fun (c0 : PF0 gp p n k (ofNat sc8) v) (c1 : PF1 gp p n k (ofNat sc8) v) (c2 : PF2 gp p n k (ofNat sc8) v) (c3 : PF3 gp p n k (ofNat sc8) v) (c4 : PF4 gp p n k (ofNat sc8) v) (c5 : PF5 gp p n k (ofNat sc8) v) (c6 : PF6 gp p n k (ofNat sc8) v) (c7 : PF7 gp p n k (ofNat sc8) v) (c8 : PF8 gp p n k (ofNat sc8) v) (c9 : PF9 gp p n k (ofNat sc8) v) (c10 : PF10 gp p n k (ofNat sc8) v) (c11 : PF11 gp p n k (ofNat sc8) v) (c12 : PF12 gp p n k (ofNat sc8) v) (c13 : PF13 gp p n k (ofNat sc8) v) (c14 : PF14 gp p n k (ofNat sc8) v) (c15 : PF15 gp p n k (ofNat sc8) v) =>
+    @mkPre gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v))) c6 c7 c8 (fun (z : Holds yes) => sc_inc (xr v sR3) (xr v sR0) (add p k) (c6 decide) (c9 decide)) (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v))) c11 (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) v))))
+theorem pre9 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc9) v) : Prefix gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v) :=
+  h (Prefix gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v)) (fun (c0 : PF0 gp p n k (ofNat sc9) v) (c1 : PF1 gp p n k (ofNat sc9) v) (c2 : PF2 gp p n k (ofNat sc9) v) (c3 : PF3 gp p n k (ofNat sc9) v) (c4 : PF4 gp p n k (ofNat sc9) v) (c5 : PF5 gp p n k (ofNat sc9) v) (c6 : PF6 gp p n k (ofNat sc9) v) (c7 : PF7 gp p n k (ofNat sc9) v) (c8 : PF8 gp p n k (ofNat sc9) v) (c9 : PF9 gp p n k (ofNat sc9) v) (c10 : PF10 gp p n k (ofNat sc9) v) (c11 : PF11 gp p n k (ofNat sc9) v) (c12 : PF12 gp p n k (ofNat sc9) v) (c13 : PF13 gp p n k (ofNat sc9) v) (c14 : PF14 gp p n k (ofNat sc9) v) (c15 : PF15 gp p n k (ofNat sc9) v) =>
+    @mkPre gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v))) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v))) c11 (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v))) (fun (z : Holds yes) => eq_refl (scVal v sR11)) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc10) (xexec1 (xmovR sR14 sR11) v))))
+theorem pre10 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc10) v) : Prefix gp p n k (ofNat sc11) (xexec1 (xzero sR13) v) :=
+  h (Prefix gp p n k (ofNat sc11) (xexec1 (xzero sR13) v)) (fun (c0 : PF0 gp p n k (ofNat sc10) v) (c1 : PF1 gp p n k (ofNat sc10) v) (c2 : PF2 gp p n k (ofNat sc10) v) (c3 : PF3 gp p n k (ofNat sc10) v) (c4 : PF4 gp p n k (ofNat sc10) v) (c5 : PF5 gp p n k (ofNat sc10) v) (c6 : PF6 gp p n k (ofNat sc10) v) (c7 : PF7 gp p n k (ofNat sc10) v) (c8 : PF8 gp p n k (ofNat sc10) v) (c9 : PF9 gp p n k (ofNat sc10) v) (c10 : PF10 gp p n k (ofNat sc10) v) (c11 : PF11 gp p n k (ofNat sc10) v) (c12 : PF12 gp p n k (ofNat sc10) v) (c13 : PF13 gp p n k (ofNat sc10) v) (c14 : PF14 gp p n k (ofNat sc10) v) (c15 : PF15 gp p n k (ofNat sc10) v) =>
+    @mkPre gp p n k (ofNat sc11) (xexec1 (xzero sR13) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc11) (xexec1 (xzero sR13) v))) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc11) (xexec1 (xzero sR13) v))) c11 (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc11) (xexec1 (xzero sR13) v))) c13 (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc11) (xexec1 (xzero sR13) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc11) (xexec1 (xzero sR13) v))))
+theorem pre11g (w : N) (cfb : Bit) (gp p n k : Nat) (v : XSt) (hw : And (Eq Nat (add (val w) k) n) (Eq Bit cfb no)) (h : Prefix gp p n k (ofNat sc11) v) : Prefix gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz)) :=
+  h (Prefix gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz))) (fun (c0 : PF0 gp p n k (ofNat sc11) v) (c1 : PF1 gp p n k (ofNat sc11) v) (c2 : PF2 gp p n k (ofNat sc11) v) (c3 : PF3 gp p n k (ofNat sc11) v) (c4 : PF4 gp p n k (ofNat sc11) v) (c5 : PF5 gp p n k (ofNat sc11) v) (c6 : PF6 gp p n k (ofNat sc11) v) (c7 : PF7 gp p n k (ofNat sc11) v) (c8 : PF8 gp p n k (ofNat sc11) v) (c9 : PF9 gp p n k (ofNat sc11) v) (c10 : PF10 gp p n k (ofNat sc11) v) (c11 : PF11 gp p n k (ofNat sc11) v) (c12 : PF12 gp p n k (ofNat sc11) v) (c13 : PF13 gp p n k (ofNat sc11) v) (c14 : PF14 gp p n k (ofNat sc11) v) (c15 : PF15 gp p n k (ofNat sc11) v) =>
+    @mkPre gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz))
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz)))) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz)))) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz)))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz)))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz)))) (fun (z : Holds yes) => hw) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc12) (wflags (xset v sR14 w) cfb (neq w nz)))))
+theorem pre11 {wb : Nat} {wn : N} (gp p n k : Nat) (v : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hn : Lt n (pow2 wb))
+    (h : Prefix gp p n k (ofNat sc11) v) : Prefix gp p n k (ofNat sc12) (xexec1 (xsubR sR14 sR0) v) :=
+  pre11g (wsub (xr v sR14) (xr v sR0)) (notB (xle (xr v sR0) (xr v sR14))) gp p n k v
+    (@sc_sub14 wb wn (xr v sR14) (xr v sR0) k n hwb hN hW (pj6 h decide)
+      (fun (e : Eq Nat (scVal v sR14) zero) => pj11 h decide (@eq_trans Nat (scVal v sR11) (scVal v sR14) zero (@eq_symm Nat (scVal v sR14) (scVal v sR11) (pj13 h decide)) e))
+      (@eq_subst Nat (scVal v sR11) (scVal v sR14) (fun (zz : Nat) => Eq Nat (add zz k) (succ n)) (@eq_symm Nat (scVal v sR14) (scVal v sR11) (pj13 h decide)) (pj8 h decide)) hn) h
+theorem pre12x (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc12) v) : Prefix gp p n k (ofNat sc13) v :=
+  h (Prefix gp p n k (ofNat sc13) v) (fun (c0 : PF0 gp p n k (ofNat sc12) v) (c1 : PF1 gp p n k (ofNat sc12) v) (c2 : PF2 gp p n k (ofNat sc12) v) (c3 : PF3 gp p n k (ofNat sc12) v) (c4 : PF4 gp p n k (ofNat sc12) v) (c5 : PF5 gp p n k (ofNat sc12) v) (c6 : PF6 gp p n k (ofNat sc12) v) (c7 : PF7 gp p n k (ofNat sc12) v) (c8 : PF8 gp p n k (ofNat sc12) v) (c9 : PF9 gp p n k (ofNat sc12) v) (c10 : PF10 gp p n k (ofNat sc12) v) (c11 : PF11 gp p n k (ofNat sc12) v) (c12 : PF12 gp p n k (ofNat sc12) v) (c13 : PF13 gp p n k (ofNat sc12) v) (c14 : PF14 gp p n k (ofNat sc12) v) (c15 : PF15 gp p n k (ofNat sc12) v) =>
+    @mkPre gp p n k (ofNat sc13) v
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc13) v)) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc13) v)) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat sc13) v)) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc13) v)) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc13) v)) c14 (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc13) v)))
+theorem pre13 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc13) v) : Prefix gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v) :=
+  h (Prefix gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v)) (fun (c0 : PF0 gp p n k (ofNat sc13) v) (c1 : PF1 gp p n k (ofNat sc13) v) (c2 : PF2 gp p n k (ofNat sc13) v) (c3 : PF3 gp p n k (ofNat sc13) v) (c4 : PF4 gp p n k (ofNat sc13) v) (c5 : PF5 gp p n k (ofNat sc13) v) (c6 : PF6 gp p n k (ofNat sc13) v) (c7 : PF7 gp p n k (ofNat sc13) v) (c8 : PF8 gp p n k (ofNat sc13) v) (c9 : PF9 gp p n k (ofNat sc13) v) (c10 : PF10 gp p n k (ofNat sc13) v) (c11 : PF11 gp p n k (ofNat sc13) v) (c12 : PF12 gp p n k (ofNat sc13) v) (c13 : PF13 gp p n k (ofNat sc13) v) (c14 : PF14 gp p n k (ofNat sc13) v) (c15 : PF15 gp p n k (ofNat sc13) v) =>
+    @mkPre gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v))) c6 c7 (fun (z : Holds yes) => @and_left (Eq Nat (add (scVal v sR14) k) n) (Eq Bit (xcf v) no) (c14 decide)) c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v))) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc14) (xexec1 (xmovR sR11 sR14) v))))
+theorem pre14 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc14) v) : Prefix gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v) :=
+  h (Prefix gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v)) (fun (c0 : PF0 gp p n k (ofNat sc14) v) (c1 : PF1 gp p n k (ofNat sc14) v) (c2 : PF2 gp p n k (ofNat sc14) v) (c3 : PF3 gp p n k (ofNat sc14) v) (c4 : PF4 gp p n k (ofNat sc14) v) (c5 : PF5 gp p n k (ofNat sc14) v) (c6 : PF6 gp p n k (ofNat sc14) v) (c7 : PF7 gp p n k (ofNat sc14) v) (c8 : PF8 gp p n k (ofNat sc14) v) (c9 : PF9 gp p n k (ofNat sc14) v) (c10 : PF10 gp p n k (ofNat sc14) v) (c11 : PF11 gp p n k (ofNat sc14) v) (c12 : PF12 gp p n k (ofNat sc14) v) (c13 : PF13 gp p n k (ofNat sc14) v) (c14 : PF14 gp p n k (ofNat sc14) v) (c15 : PF15 gp p n k (ofNat sc14) v) =>
+    @mkPre gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v)
+      c0 c1 c2 c3 c4 (fun (z : Holds no) => holds_no z (PC5 gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v))) c6 c7 c8 c9 (fun (z : Holds no) => holds_no z (PC10 gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v))) (fun (z : Holds no) => holds_no z (PC11 gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v))) (fun (z : Holds no) => holds_no z (PC12 gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v))) (fun (z : Holds no) => holds_no z (PC13 gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v))) (fun (z : Holds no) => holds_no z (PC14 gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v))) (fun (z : Holds no) => holds_no z (PC15 gp p n k (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) v))))
+
+# PC 7 store, PC 5 branch and PC 12 conditional move.
+theorem pre7 {wb : Nat} {kb : N} {F : Nat -> Prop} (gp p n k : Nat) (v : XSt) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n)
+    (h : Prefix gp p n k (ofNat sc7) v) : Prefix gp p n (succ k) (ofNat sc8) (xexec1 (xst sR14 sR10) v) :=
+  @eq_subst XSt (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)) (xexec1 (xst sR14 sR10) v) (fun (z : XSt) => Prefix gp p n (succ k) (ofNat sc8) z)
+    (@eq_symm XSt (x86 (ist sR14 sR10) v) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10))
+      (@x86_st sR14 sR10 v (@kb_le kb (xr v sR14) hK
+        (@eq_subst Nat (gaddr gp (add p k)) (scVal v sR14) (fun (z : Nat) => Le (val kb) z) (@eq_symm Nat (scVal v sR14) (gaddr gp (add p k)) (pj12 h decide))
+          (@win_le wb kb gp F (add p k) (sc_ar_win ar k (sc_lt k n (scVal v sR11) (pj11 h decide) (pj8 h decide)))))) (pj0 h)))
+    (pre7x gp p n k v h)
+theorem er7 {wb : Nat} {kb : N} {F : Nat -> Prop} (gp p n k : Nat) (t v : XSt) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n)
+    (h : Prefix gp p n k (ofNat sc7) v) (hE : Erased gp p k kb t v) : Erased gp p (succ k) kb t (xexec1 (xst sR14 sR10) v) :=
+  @eq_subst XSt (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10)) (xexec1 (xst sR14 sR10) v) (fun (z : XSt) => Erased gp p (succ k) kb t z)
+    (@eq_symm XSt (x86 (ist sR14 sR10) v) (xsetM v (xsub (xr v sR14) KBASE) (xr v sR10))
+      (@x86_st sR14 sR10 v (@kb_le kb (xr v sR14) hK
+        (@eq_subst Nat (gaddr gp (add p k)) (scVal v sR14) (fun (z : Nat) => Le (val kb) z) (@eq_symm Nat (scVal v sR14) (gaddr gp (add p k)) (pj12 h decide))
+          (@win_le wb kb gp F (add p k) (sc_ar_win ar k (sc_lt k n (scVal v sR11) (pj11 h decide) (pj8 h decide)))))) (pj0 h)))
+    (@sc_erase gp p k kb t v (xsub (xr v sR14) KBASE) (xr v sR10) hE
+      (@eq_trans Nat (val (xsub (xr v sR14) KBASE)) (natSub (scVal v sR14) (val kb)) (scAddr gp p kb k)
+        (@kb_sub kb (xr v sR14) hK
+          (@eq_subst Nat (gaddr gp (add p k)) (scVal v sR14) (fun (z : Nat) => Le (val kb) z) (@eq_symm Nat (scVal v sR14) (gaddr gp (add p k)) (pj12 h decide))
+            (@win_le wb kb gp F (add p k) (sc_ar_win ar k (sc_lt k n (scVal v sR11) (pj11 h decide) (pj8 h decide))))))
+        (@eq_congr Nat Nat (scVal v sR14) (gaddr gp (add p k)) (fun (z : Nat) => natSub z (val kb)) (pj12 h decide)))
+      (pj7 h decide)
+      (fun (i : Nat) (l : Lt i k) (e : Eq Nat (scAddr gp p kb i) (scAddr gp p kb k)) =>
+        sc_addr_ne gp p (val kb) i k
+          (@win_le wb kb gp F (add p i) (sc_ar_win ar i (le_trans (succ i) k n l (lt_le k n (sc_lt k n (scVal v sR11) (pj11 h decide) (pj8 h decide))))))
+          (@win_le wb kb gp F (add p k) (sc_ar_win ar k (sc_lt k n (scVal v sR11) (pj11 h decide) (pj8 h decide)))) l e))
+theorem pre12 (gp p n k : Nat) (v : XSt) (h : Prefix gp p n k (ofNat sc12) v) : Prefix gp p n k (ofNat sc13) (xexec1 (xcmovb sR14 sR13) v) :=
+  @eq_subst Bit no (xcf v) (fun (z : Bit) => Prefix gp p n k (ofNat sc13) (pick XSt z (xset v sR14 (xr v sR13)) v))
+    (@eq_symm Bit (xcf v) no (@and_right (Eq Nat (add (scVal v sR14) k) n) (Eq Bit (xcf v) no) (pj14 h decide))) (pre12x gp p n k v h)
+theorem er12 {kb : N} (gp p n k : Nat) (t v : XSt) (h : Prefix gp p n k (ofNat sc12) v) (hE : Erased gp p k kb t v) : Erased gp p k kb t (xexec1 (xcmovb sR14 sR13) v) :=
+  @eq_subst Bit no (xcf v) (fun (z : Bit) => Erased gp p k kb t (pick XSt z (xset v sR14 (xr v sR13)) v))
+    (@eq_symm Bit (xcf v) no (@and_right (Eq Nat (add (scVal v sR14) k) n) (Eq Bit (xcf v) no) (pj14 h decide))) hE
+
+# Lean ticks (11*k + pc - correction), as an Int.
+def scCorr : Int -> Nat := fun (pc : Int) => pick Nat (scIs pc sc15) sc9 (pick Nat (scGe sc8 pc) sc11 zero)
+def ticks : Nat -> Int -> Int := fun (k : Nat) (pc : Int) => intAdd (subNatNat (mul sc11 k) (scCorr pc)) pc
+theorem sc_tk (M2 M c2 c j2 j : Nat) (e : Eq Nat (add (add M2 j2) c) (add c2 (add (add M j) (succ zero)))) :
+    Eq Int (intAdd (subNatNat M2 c2) (subNatNat j2 zero)) (intAdd (intAdd (subNatNat M c) (subNatNat j zero)) (subNatNat (succ zero) zero)) :=
+  @eq_trans Int (intAdd (subNatNat M2 c2) (subNatNat j2 zero)) (subNatNat (add M2 j2) c2) (intAdd (intAdd (subNatNat M c) (subNatNat j zero)) (subNatNat (succ zero) zero))
+    (add_sub M2 c2 j2 zero)
+    (@eq_trans Int (subNatNat (add M2 j2) c2) (subNatNat (add (add M j) (succ zero)) c) (intAdd (intAdd (subNatNat M c) (subNatNat j zero)) (subNatNat (succ zero) zero))
+      (sub_eq (add M2 j2) c2 (add (add M j) (succ zero)) c e)
+      (@eq_symm Int (intAdd (intAdd (subNatNat M c) (subNatNat j zero)) (subNatNat (succ zero) zero)) (subNatNat (add (add M j) (succ zero)) c)
+        (@eq_trans Int (intAdd (intAdd (subNatNat M c) (subNatNat j zero)) (subNatNat (succ zero) zero)) (intAdd (subNatNat (add M j) c) (subNatNat (succ zero) zero)) (subNatNat (add (add M j) (succ zero)) c)
+          (@eq_congr Int Int (intAdd (subNatNat M c) (subNatNat j zero)) (subNatNat (add M j) c) (fun (z : Int) => intAdd z (subNatNat (succ zero) zero)) (add_sub M c j zero))
+          (add_sub (add M j) c (succ zero) zero))))
+theorem snn0 (x : Nat) : Eq Int (subNatNat x zero) (ofNat x) :=
+  @eq_subst Nat zero (natSub zero x) (fun (z : Nat) => Eq Int (pick Int (isZero z) (ofNat (natSub x zero)) (negSucc (pred z))) (ofNat x))
+    (@eq_symm Nat (natSub zero x) zero (sub_zero_left x)) (eq_refl (ofNat x))
+theorem sc_iadd0 : forall (x : Int), Eq Int (intAdd x (ofNat zero)) x :=
+  intInd (fun (x : Int) => Eq Int (intAdd x (ofNat zero)) x) (fun (a : Nat) => eq_refl (ofNat a)) (fun (a : Nat) => eq_refl (negSucc a))
+theorem sc_iadd1s (a b l : Nat) : Eq Int (intAdd (intAdd (subNatNat a b) ione) (ofNat l)) (intAdd (subNatNat a b) (ofNat (succ l))) :=
+  @eq_trans Int (intAdd (intAdd (subNatNat a b) ione) (ofNat l)) (intAdd (subNatNat (succ a) b) (ofNat l)) (intAdd (subNatNat a b) (ofNat (succ l)))
+    (@eq_congr Int Int (intAdd (subNatNat a b) ione) (subNatNat (succ a) b) (fun (z : Int) => intAdd z (ofNat l)) (add_sub a b (succ zero) zero))
+    (@eq_trans Int (intAdd (subNatNat (succ a) b) (ofNat l)) (subNatNat (add (succ a) l) b) (intAdd (subNatNat a b) (ofNat (succ l)))
+      (@eq_subst Int (subNatNat l zero) (ofNat l) (fun (z : Int) => Eq Int (intAdd (subNatNat (succ a) b) z) (subNatNat (add (succ a) l) b)) (snn0 l) (add_sub (succ a) b l zero))
+      (@eq_trans Int (subNatNat (add (succ a) l) b) (subNatNat (succ (add a l)) b) (intAdd (subNatNat a b) (ofNat (succ l)))
+        (@eq_congr Nat Int (add (succ a) l) (succ (add a l)) (fun (z : Nat) => subNatNat z b) (succ_add l a))
+        (@eq_symm Int (intAdd (subNatNat a b) (ofNat (succ l))) (subNatNat (succ (add a l)) b)
+          (@eq_subst Int (subNatNat (succ l) zero) (ofNat (succ l)) (fun (z : Int) => Eq Int (intAdd (subNatNat a b) z) (subNatNat (succ (add a l)) b)) (snn0 (succ l)) (add_sub a b (succ l) zero)))))
+theorem sc_iadd1 (x : Int) (l : Nat) : Eq Int (intAdd (intAdd x ione) (ofNat l)) (intAdd x (ofNat (succ l))) :=
+  @eq_subst Int (subNatNat (ipos x) (ineg x)) x (fun (z : Int) => Eq Int (intAdd (intAdd z ione) (ofNat l)) (intAdd z (ofNat (succ l))))
+    (@eq_symm Int x (subNatNat (ipos x) (ineg x)) (int_eta x)) (sc_iadd1s (ipos x) (ineg x) l)
+
+# Prefix, Erased and the tick count together.
+def scQ : Nat -> Nat -> Nat -> N -> XSt -> Int -> XSt -> Nat -> Int -> Prop := fun (gp p n : Nat) (kb : N) (t : XSt) (pc : Int) (u : XSt) (k : Nat) (T : Int) =>
+  And (Prefix gp p n k pc u) (And (Erased gp p k kb t u) (Eq Int (ticks k pc) T))
+theorem mkQ {gp p n : Nat} {kb : N} {t : XSt} {pc : Int} {u : XSt} {k : Nat} {T : Int} (a : Prefix gp p n k pc u) (b : Erased gp p k kb t u) (c : Eq Int (ticks k pc) T) : scQ gp p n kb t pc u k T :=
+  @and_intro (Prefix gp p n k pc u) (And (Erased gp p k kb t u) (Eq Int (ticks k pc) T)) a (@and_intro (Erased gp p k kb t u) (Eq Int (ticks k pc) T) b c)
+theorem scq1 {gp p n : Nat} {kb : N} {t : XSt} {pc : Int} {u : XSt} {k : Nat} {T : Int} (h : scQ gp p n kb t pc u k T) : Prefix gp p n k pc u :=
+  @and_left (Prefix gp p n k pc u) (And (Erased gp p k kb t u) (Eq Int (ticks k pc) T)) h
+theorem scq2 {gp p n : Nat} {kb : N} {t : XSt} {pc : Int} {u : XSt} {k : Nat} {T : Int} (h : scQ gp p n kb t pc u k T) : Erased gp p k kb t u :=
+  @and_left (Erased gp p k kb t u) (Eq Int (ticks k pc) T) (@and_right (Prefix gp p n k pc u) (And (Erased gp p k kb t u) (Eq Int (ticks k pc) T)) h)
+theorem scq3 {gp p n : Nat} {kb : N} {t : XSt} {pc : Int} {u : XSt} {k : Nat} {T : Int} (h : scQ gp p n kb t pc u k T) : Eq Int (ticks k pc) T :=
+  @and_right (Erased gp p k kb t u) (Eq Int (ticks k pc) T) (@and_right (Prefix gp p n k pc u) (And (Erased gp p k kb t u) (Eq Int (ticks k pc) T)) h)
+def StepOk : Nat -> Nat -> Nat -> N -> XSt -> Int -> Nat -> XI -> XSt -> Int -> Prop :=
+  fun (gp p n : Nat) (kb : N) (t : XSt) (pc : Int) (k : Nat) (i : XI) (w : XSt) (pc1 : Int) =>
+    Ex Nat (fun (k2 : Nat) => scQ gp p n kb t pc1 (xexec1 i w) k2 (intAdd (ticks k pc) ione))
+theorem sc_oinone {pc1 : Int} (h : Eq OI oinone (oisome pc1)) : Falsity :=
+  @eq_subst OI oinone (oisome pc1) (fun (o : OI) => oiRec (fun (o : OI) => Prop) Truth (fun (x : Int) => Falsity) o) h truth
+theorem sc_oxnone {i : XI} (h : Eq OXI oxnone (oxsome i)) : Falsity :=
+  @eq_subst OXI oxnone (oxsome i) (fun (o : OXI) => oxRec (fun (o : OXI) => Prop) Truth (fun (x : XI) => Falsity) o) h truth
+
+theorem scst0 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xmovI sR0 (n1 nz)) (ofNat zero) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat zero) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat zero) k (xmovI sR0 (n1 nz)) w pc1 :=
+  @eq_subst Int (ofNat (succ zero)) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat zero) k (xmovI sR0 (n1 nz)) w z)
+    (@eq_congr OI Int (oisome (ofNat (succ zero))) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) w) k2 (intAdd (ticks k (ofNat zero)) ione)) k
+      (@mkQ gp p n kb t (ofNat (succ zero)) (xexec1 (xmovI sR0 (n1 nz)) w) k (intAdd (ticks k (ofNat zero)) ione) (pre0 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero zero (succ zero) zero (@eq_symm Nat (add zero (add (add (mul sc11 k) zero) (succ zero))) (add (add (add (mul sc11 k) zero) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) zero) (succ zero)))))))
+theorem scst1 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xmovI sR10 nz) (ofNat (succ zero)) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat (succ zero)) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat (succ zero)) k (xmovI sR10 nz) w pc1 :=
+  @eq_subst Int (ofNat (succ (succ zero))) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat (succ zero)) k (xmovI sR10 nz) w z)
+    (@eq_congr OI Int (oisome (ofNat (succ (succ zero)))) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) w) k2 (intAdd (ticks k (ofNat (succ zero))) ione)) k
+      (@mkQ gp p n kb t (ofNat (succ (succ zero))) (xexec1 (xmovI sR10 nz) w) k (intAdd (ticks k (ofNat (succ zero))) ione) (pre1 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero zero (succ (succ zero)) (succ zero) (@eq_symm Nat (add zero (add (add (mul sc11 k) (succ zero)) (succ zero))) (add (add (add (mul sc11 k) (succ zero)) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) (succ zero)) (succ zero)))))))
+theorem scst2 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xlea sR11 sR6 sR10) (ofNat (succ (succ zero))) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat (succ (succ zero))) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat (succ (succ zero))) k (xlea sR11 sR6 sR10) w pc1 :=
+  @eq_subst Int (ofNat (succ (succ (succ zero)))) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat (succ (succ zero))) k (xlea sR11 sR6 sR10) w z)
+    (@eq_congr OI Int (oisome (ofNat (succ (succ (succ zero))))) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) w) k2 (intAdd (ticks k (ofNat (succ (succ zero)))) ione)) k
+      (@mkQ gp p n kb t (ofNat (succ (succ (succ zero)))) (xexec1 (xlea sR11 sR6 sR10) w) k (intAdd (ticks k (ofNat (succ (succ zero)))) ione) (pre2 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero zero (succ (succ (succ zero))) (succ (succ zero)) (@eq_symm Nat (add zero (add (add (mul sc11 k) (succ (succ zero))) (succ zero))) (add (add (add (mul sc11 k) (succ (succ zero))) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) (succ (succ zero))) (succ zero)))))))
+theorem scst3 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xlea sR3 sR7 sR10) (ofNat (succ (succ (succ zero)))) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat (succ (succ (succ zero)))) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat (succ (succ (succ zero)))) k (xlea sR3 sR7 sR10) w pc1 :=
+  @eq_subst Int (ofNat sc4) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat (succ (succ (succ zero)))) k (xlea sR3 sR7 sR10) w z)
+    (@eq_congr OI Int (oisome (ofNat sc4)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) w) k2 (intAdd (ticks k (ofNat (succ (succ (succ zero))))) ione)) k
+      (@mkQ gp p n kb t (ofNat sc4) (xexec1 (xlea sR3 sR7 sR10) w) k (intAdd (ticks k (ofNat (succ (succ (succ zero))))) ione) (pre3 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero zero sc4 (succ (succ (succ zero))) (@eq_symm Nat (add zero (add (add (mul sc11 k) (succ (succ (succ zero)))) (succ zero))) (add (add (add (mul sc11 k) (succ (succ (succ zero)))) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) (succ (succ (succ zero)))) (succ zero)))))))
+theorem scst4 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xtest sR11) (ofNat sc4) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc4) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc4) k (xtest sR11) w pc1 :=
+  @eq_subst Int (ofNat sc5) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc4) k (xtest sR11) w z)
+    (@eq_congr OI Int (oisome (ofNat sc5)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc5) (xexec1 (xtest sR11) w) k2 (intAdd (ticks k (ofNat sc4)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc5) (xexec1 (xtest sR11) w) k (intAdd (ticks k (ofNat sc4)) ione) (pre4 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero zero sc5 sc4 (@eq_symm Nat (add zero (add (add (mul sc11 k) sc4) (succ zero))) (add (add (add (mul sc11 k) sc4) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) sc4) (succ zero)))))))
+theorem scst5 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xjz (ofNat sc10)) (ofNat sc5) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc5) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc5) k (xjz (ofNat sc10)) w pc1 :=
+  @eq_subst Int (intAdd (ofNat sc5) (pick Int (xzf w) (ofNat sc10) ione)) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc5) k (xjz (ofNat sc10)) w z)
+    (@eq_congr OI Int (oisome (intAdd (ofNat sc5) (pick Int (xzf w) (ofNat sc10) ione))) (oisome pc1) oiget hn)
+  (@pick_case Int (fun (z : Int) => StepOk gp p n kb t (ofNat sc5) k (xjz (ofNat sc10)) w (intAdd (ofNat sc5) z)) (xzf w) (ofNat sc10) ione
+    (fun (hz : Holds (xzf w)) => (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc15) (xexec1 (xjz (ofNat sc10)) w) k2 (intAdd (ticks k (ofNat sc5)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc15) (xexec1 (xjz (ofNat sc10)) w) k (intAdd (ticks k (ofNat sc5)) ione) (pre5y gp p n k w hz hP) hE (sc_tk (mul sc11 k) (mul sc11 k) sc9 zero sc15 sc5 (@eq_symm Nat (add sc9 (add (add (mul sc11 k) sc5) (succ zero))) (add (add (add (mul sc11 k) sc5) (succ zero)) sc9) (add_comm sc9 (add (add (mul sc11 k) sc5) (succ zero))))))))
+    (fun (hz : Same (xzf w) no) => (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc6) (xexec1 (xjz (ofNat sc10)) w) k2 (intAdd (ticks k (ofNat sc5)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc6) (xexec1 (xjz (ofNat sc10)) w) k (intAdd (ticks k (ofNat sc5)) ione) (pre5n gp p n k w hz hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero zero sc6 sc5 (@eq_symm Nat (add zero (add (add (mul sc11 k) sc5) (succ zero))) (add (add (add (mul sc11 k) sc5) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) sc5) (succ zero)))))))))
+theorem scst6 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xleaS sR14 GP sR3) (ofNat sc6) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc6) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc6) k (xleaS sR14 GP sR3) w pc1 :=
+  @eq_subst Int (ofNat sc7) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc6) k (xleaS sR14 GP sR3) w z)
+    (@eq_congr OI Int (oisome (ofNat sc7)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) w) k2 (intAdd (ticks k (ofNat sc6)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc7) (xexec1 (xleaS sR14 GP sR3) w) k (intAdd (ticks k (ofNat sc6)) ione) (pre6 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero zero sc7 sc6 (@eq_symm Nat (add zero (add (add (mul sc11 k) sc6) (succ zero))) (add (add (add (mul sc11 k) sc6) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) sc6) (succ zero)))))))
+theorem scst7 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xst sR14 sR10) (ofNat sc7) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc7) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc7) k (xst sR14 sR10) w pc1 :=
+  @eq_subst Int (ofNat sc8) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc7) k (xst sR14 sR10) w z)
+    (@eq_congr OI Int (oisome (ofNat sc8)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc8) (xexec1 (xst sR14 sR10) w) k2 (intAdd (ticks k (ofNat sc7)) ione)) (succ k)
+      (@mkQ gp p n kb t (ofNat sc8) (xexec1 (xst sR14 sR10) w) (succ k) (intAdd (ticks k (ofNat sc7)) ione) (@pre7 wb kb F gp p n k w hK ar hP) (@er7 wb kb F gp p n k t w hK ar hP hE) (sc_tk (mul sc11 (succ k)) (mul sc11 k) sc11 zero sc8 sc7 (@eq_symm Nat (add sc11 (add (add (mul sc11 k) sc7) (succ zero))) (add (add (add (mul sc11 k) sc7) (succ zero)) sc11) (add_comm sc11 (add (add (mul sc11 k) sc7) (succ zero)))))))
+theorem scst8 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xlea sR3 sR3 sR0) (ofNat sc8) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc8) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc8) k (xlea sR3 sR3 sR0) w pc1 :=
+  @eq_subst Int (ofNat sc9) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc8) k (xlea sR3 sR3 sR0) w z)
+    (@eq_congr OI Int (oisome (ofNat sc9)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) w) k2 (intAdd (ticks k (ofNat sc8)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc9) (xexec1 (xlea sR3 sR3 sR0) w) k (intAdd (ticks k (ofNat sc8)) ione) (pre8 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) sc11 sc11 sc9 sc8 (@eq_symm Nat (add sc11 (add (add (mul sc11 k) sc8) (succ zero))) (add (add (add (mul sc11 k) sc8) (succ zero)) sc11) (add_comm sc11 (add (add (mul sc11 k) sc8) (succ zero)))))))
+theorem scst9 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xmovR sR14 sR11) (ofNat sc9) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc9) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc9) k (xmovR sR14 sR11) w pc1 :=
+  @eq_subst Int (ofNat sc10) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc9) k (xmovR sR14 sR11) w z)
+    (@eq_congr OI Int (oisome (ofNat sc10)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc10) (xexec1 (xmovR sR14 sR11) w) k2 (intAdd (ticks k (ofNat sc9)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc10) (xexec1 (xmovR sR14 sR11) w) k (intAdd (ticks k (ofNat sc9)) ione) (pre9 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) sc11 sc11 sc10 sc9 (@eq_symm Nat (add sc11 (add (add (mul sc11 k) sc9) (succ zero))) (add (add (add (mul sc11 k) sc9) (succ zero)) sc11) (add_comm sc11 (add (add (mul sc11 k) sc9) (succ zero)))))))
+theorem scst10 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xzero sR13) (ofNat sc10) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc10) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc10) k (xzero sR13) w pc1 :=
+  @eq_subst Int (ofNat sc11) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc10) k (xzero sR13) w z)
+    (@eq_congr OI Int (oisome (ofNat sc11)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc11) (xexec1 (xzero sR13) w) k2 (intAdd (ticks k (ofNat sc10)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc11) (xexec1 (xzero sR13) w) k (intAdd (ticks k (ofNat sc10)) ione) (pre10 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) sc11 sc11 sc11 sc10 (@eq_symm Nat (add sc11 (add (add (mul sc11 k) sc10) (succ zero))) (add (add (add (mul sc11 k) sc10) (succ zero)) sc11) (add_comm sc11 (add (add (mul sc11 k) sc10) (succ zero)))))))
+theorem scst11 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xsubR sR14 sR0) (ofNat sc11) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc11) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc11) k (xsubR sR14 sR0) w pc1 :=
+  @eq_subst Int (ofNat sc12) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc11) k (xsubR sR14 sR0) w z)
+    (@eq_congr OI Int (oisome (ofNat sc12)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc12) (xexec1 (xsubR sR14 sR0) w) k2 (intAdd (ticks k (ofNat sc11)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc12) (xexec1 (xsubR sR14 sR0) w) k (intAdd (ticks k (ofNat sc11)) ione) (@pre11 wb wn gp p n k w hwb hN hW (sc_ar_n ar) hP) hE (sc_tk (mul sc11 k) (mul sc11 k) sc11 sc11 sc12 sc11 (@eq_symm Nat (add sc11 (add (add (mul sc11 k) sc11) (succ zero))) (add (add (add (mul sc11 k) sc11) (succ zero)) sc11) (add_comm sc11 (add (add (mul sc11 k) sc11) (succ zero)))))))
+theorem scst12 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xcmovb sR14 sR13) (ofNat sc12) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc12) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc12) k (xcmovb sR14 sR13) w pc1 :=
+  @eq_subst Int (ofNat sc13) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc12) k (xcmovb sR14 sR13) w z)
+    (@eq_congr OI Int (oisome (ofNat sc13)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc13) (xexec1 (xcmovb sR14 sR13) w) k2 (intAdd (ticks k (ofNat sc12)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc13) (xexec1 (xcmovb sR14 sR13) w) k (intAdd (ticks k (ofNat sc12)) ione) (pre12 gp p n k w hP) (@er12 kb gp p n k t w hP hE) (sc_tk (mul sc11 k) (mul sc11 k) sc11 sc11 sc13 sc12 (@eq_symm Nat (add sc11 (add (add (mul sc11 k) sc12) (succ zero))) (add (add (add (mul sc11 k) sc12) (succ zero)) sc11) (add_comm sc11 (add (add (mul sc11 k) sc12) (succ zero)))))))
+theorem scst13 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xmovR sR11 sR14) (ofNat sc13) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc13) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc13) k (xmovR sR11 sR14) w pc1 :=
+  @eq_subst Int (ofNat sc14) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc13) k (xmovR sR11 sR14) w z)
+    (@eq_congr OI Int (oisome (ofNat sc14)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc14) (xexec1 (xmovR sR11 sR14) w) k2 (intAdd (ticks k (ofNat sc13)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc14) (xexec1 (xmovR sR11 sR14) w) k (intAdd (ticks k (ofNat sc13)) ione) (pre13 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) sc11 sc11 sc14 sc13 (@eq_symm Nat (add sc11 (add (add (mul sc11 k) sc13) (succ zero))) (add (add (add (mul sc11 k) sc13) (succ zero)) sc11) (add_comm sc11 (add (add (mul sc11 k) sc13) (succ zero)))))))
+theorem scst14 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next (xjmp (negSucc (pred sc10))) (ofNat sc14) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc14) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc14) k (xjmp (negSucc (pred sc10))) w pc1 :=
+  @eq_subst Int (ofNat sc4) pc1 (fun (z : Int) => StepOk gp p n kb t (ofNat sc14) k (xjmp (negSucc (pred sc10))) w z)
+    (@eq_congr OI Int (oisome (ofNat sc4)) (oisome pc1) oiget hn)
+    (ex_intro (fun (k2 : Nat) => scQ gp p n kb t (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) w) k2 (intAdd (ticks k (ofNat sc14)) ione)) k
+      (@mkQ gp p n kb t (ofNat sc4) (xexec1 (xjmp (negSucc (pred sc10))) w) k (intAdd (ticks k (ofNat sc14)) ione) (pre14 gp p n k w hP) hE (sc_tk (mul sc11 k) (mul sc11 k) zero sc11 sc4 sc14 (@eq_symm Nat (add zero (add (add (mul sc11 k) sc14) (succ zero))) (add (add (add (mul sc11 k) sc14) (succ zero)) zero) (add_comm zero (add (add (mul sc11 k) sc14) (succ zero)))))))
+theorem scst15 {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) (w : XSt) (pc1 : Int) (k : Nat) (hn : Eq OI (next xret (ofNat sc15) w) (oisome pc1)) (hP : Prefix gp p n k (ofNat sc15) w) (hE : Erased gp p k kb t w) : StepOk gp p n kb t (ofNat sc15) k xret w pc1 :=
+  sc_oinone hn (StepOk gp p n kb t (ofNat sc15) k xret w pc1)
+theorem sc_fetch (Cf : Int -> XI -> Prop) (c0 : Cf (ofNat zero) (xmovI sR0 (n1 nz))) (c1 : Cf (ofNat (succ zero)) (xmovI sR10 nz)) (c2 : Cf (ofNat (succ (succ zero))) (xlea sR11 sR6 sR10)) (c3 : Cf (ofNat (succ (succ (succ zero)))) (xlea sR3 sR7 sR10)) (c4 : Cf (ofNat sc4) (xtest sR11)) (c5 : Cf (ofNat sc5) (xjz (ofNat sc10))) (c6 : Cf (ofNat sc6) (xleaS sR14 GP sR3)) (c7 : Cf (ofNat sc7) (xst sR14 sR10)) (c8 : Cf (ofNat sc8) (xlea sR3 sR3 sR0)) (c9 : Cf (ofNat sc9) (xmovR sR14 sR11)) (c10 : Cf (ofNat sc10) (xzero sR13)) (c11 : Cf (ofNat sc11) (xsubR sR14 sR0)) (c12 : Cf (ofNat sc12) (xcmovb sR14 sR13)) (c13 : Cf (ofNat sc13) (xmovR sR11 sR14)) (c14 : Cf (ofNat sc14) (xjmp (negSucc (pred sc10)))) (c15 : Cf (ofNat sc15) xret) : forall (pc : Int) (i : XI), Eq OXI (fetchX scImage pc) (oxsome i) -> Cf pc i :=
+  intInd (fun (pc : Int) => forall (i : XI), Eq OXI (fetchX scImage pc) (oxsome i) -> Cf pc i)
+    (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat m)) (oxsome i) -> Cf (ofNat m) i) (fun (i : XI) (h : Eq OXI (oxsome (xmovI sR0 (n1 nz))) (oxsome i)) => @eq_subst XI (xmovI sR0 (n1 nz)) i (fun (z : XI) => Cf (ofNat zero) z) (@eq_congr OXI XI (oxsome (xmovI sR0 (n1 nz))) (oxsome i) (oxget (xmovI sR0 (n1 nz))) h) c0) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat m0)) (oxsome i) -> Cf (ofNat m0) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ m))) (oxsome i) -> Cf (ofNat (succ m)) i) (fun (i : XI) (h : Eq OXI (oxsome (xmovI sR10 nz)) (oxsome i)) => @eq_subst XI (xmovI sR10 nz) i (fun (z : XI) => Cf (ofNat (succ zero)) z) (@eq_congr OXI XI (oxsome (xmovI sR10 nz)) (oxsome i) (oxget (xmovI sR10 nz)) h) c1) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ m0))) (oxsome i) -> Cf (ofNat (succ m0)) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ m)))) (oxsome i) -> Cf (ofNat (succ (succ m))) i) (fun (i : XI) (h : Eq OXI (oxsome (xlea sR11 sR6 sR10)) (oxsome i)) => @eq_subst XI (xlea sR11 sR6 sR10) i (fun (z : XI) => Cf (ofNat (succ (succ zero))) z) (@eq_congr OXI XI (oxsome (xlea sR11 sR6 sR10)) (oxsome i) (oxget (xlea sR11 sR6 sR10)) h) c2) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ m0)))) (oxsome i) -> Cf (ofNat (succ (succ m0))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ m))))) (oxsome i) -> Cf (ofNat (succ (succ (succ m)))) i) (fun (i : XI) (h : Eq OXI (oxsome (xlea sR3 sR7 sR10)) (oxsome i)) => @eq_subst XI (xlea sR3 sR7 sR10) i (fun (z : XI) => Cf (ofNat (succ (succ (succ zero)))) z) (@eq_congr OXI XI (oxsome (xlea sR3 sR7 sR10)) (oxsome i) (oxget (xlea sR3 sR7 sR10)) h) c3) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ m0))))) (oxsome i) -> Cf (ofNat (succ (succ (succ m0)))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ m)))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ m))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xtest sR11)) (oxsome i)) => @eq_subst XI (xtest sR11) i (fun (z : XI) => Cf (ofNat sc4) z) (@eq_congr OXI XI (oxsome (xtest sR11)) (oxsome i) (oxget (xtest sR11)) h) c4) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ m0)))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ m0))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ m))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ m)))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xjz (ofNat sc10))) (oxsome i)) => @eq_subst XI (xjz (ofNat sc10)) i (fun (z : XI) => Cf (ofNat sc5) z) (@eq_congr OXI XI (oxsome (xjz (ofNat sc10))) (oxsome i) (oxget (xjz (ofNat sc10))) h) c5) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ m0))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ m0)))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ m)))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ m))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xleaS sR14 GP sR3)) (oxsome i)) => @eq_subst XI (xleaS sR14 GP sR3) i (fun (z : XI) => Cf (ofNat sc6) z) (@eq_congr OXI XI (oxsome (xleaS sR14 GP sR3)) (oxsome i) (oxget (xleaS sR14 GP sR3)) h) c6) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ m0)))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ m0))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ m))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ m)))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xst sR14 sR10)) (oxsome i)) => @eq_subst XI (xst sR14 sR10) i (fun (z : XI) => Cf (ofNat sc7) z) (@eq_congr OXI XI (oxsome (xst sR14 sR10)) (oxsome i) (oxget (xst sR14 sR10)) h) c7) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ m0))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ m0)))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ m))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xlea sR3 sR3 sR0)) (oxsome i)) => @eq_subst XI (xlea sR3 sR3 sR0) i (fun (z : XI) => Cf (ofNat sc8) z) (@eq_congr OXI XI (oxsome (xlea sR3 sR3 sR0)) (oxsome i) (oxget (xlea sR3 sR3 sR0)) h) c8) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xmovR sR14 sR11)) (oxsome i)) => @eq_subst XI (xmovR sR14 sR11) i (fun (z : XI) => Cf (ofNat sc9) z) (@eq_congr OXI XI (oxsome (xmovR sR14 sR11)) (oxsome i) (oxget (xmovR sR14 sR11)) h) c9) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xzero sR13)) (oxsome i)) => @eq_subst XI (xzero sR13) i (fun (z : XI) => Cf (ofNat sc10) z) (@eq_congr OXI XI (oxsome (xzero sR13)) (oxsome i) (oxget (xzero sR13)) h) c10) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xsubR sR14 sR0)) (oxsome i)) => @eq_subst XI (xsubR sR14 sR0) i (fun (z : XI) => Cf (ofNat sc11) z) (@eq_congr OXI XI (oxsome (xsubR sR14 sR0)) (oxsome i) (oxget (xsubR sR14 sR0)) h) c11) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xcmovb sR14 sR13)) (oxsome i)) => @eq_subst XI (xcmovb sR14 sR13) i (fun (z : XI) => Cf (ofNat sc12) z) (@eq_congr OXI XI (oxsome (xcmovb sR14 sR13)) (oxsome i) (oxget (xcmovb sR14 sR13)) h) c12) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xmovR sR11 sR14)) (oxsome i)) => @eq_subst XI (xmovR sR11 sR14) i (fun (z : XI) => Cf (ofNat sc13) z) (@eq_congr OXI XI (oxsome (xmovR sR11 sR14)) (oxsome i) (oxget (xmovR sR11 sR14)) h) c13) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome (xjmp (negSucc (pred sc10)))) (oxsome i)) => @eq_subst XI (xjmp (negSucc (pred sc10))) i (fun (z : XI) => Cf (ofNat sc14) z) (@eq_congr OXI XI (oxsome (xjmp (negSucc (pred sc10)))) (oxsome i) (oxget (xjmp (negSucc (pred sc10)))) h) c14) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))))))))) i) => (natInd (fun (m : Nat) => forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m)))))))))))))))) i) (fun (i : XI) (h : Eq OXI (oxsome xret) (oxsome i)) => @eq_subst XI xret i (fun (z : XI) => Cf (ofNat sc15) z) (@eq_congr OXI XI (oxsome xret) (oxsome i) (oxget xret) h) c15) (fun (m0 : Nat) (ih : forall (i : XI), Eq OXI (fetchX scImage (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0))))))))))))))))) (oxsome i) -> Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m0)))))))))))))))) i) => (fun (m : Nat) (i : XI) (h : Eq OXI oxnone (oxsome i)) => sc_oxnone h (Cf (ofNat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ m))))))))))))))))) i)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0)) m0))
+    (fun (m : Nat) (i : XI) (h : Eq OXI oxnone (oxsome i)) => sc_oxnone h (Cf (negSucc m) i))
+theorem sc_step {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) : forall (pc : Int) (i : XI), Eq OXI (fetchX scImage pc) (oxsome i) ->
+    forall (w : XSt) (pc1 : Int) (k : Nat), Eq OI (next i pc w) (oisome pc1) -> Prefix gp p n k pc w -> Erased gp p k kb t w -> StepOk gp p n kb t pc k i w pc1 :=
+  sc_fetch (fun (pc : Int) (i : XI) => forall (w : XSt) (pc1 : Int) (k : Nat), Eq OI (next i pc w) (oisome pc1) -> Prefix gp p n k pc w -> Erased gp p k kb t w -> StepOk gp p n kb t pc k i w pc1) (@scst0 wb wn kb F gp p n t hwb hN hW hK ar) (@scst1 wb wn kb F gp p n t hwb hN hW hK ar) (@scst2 wb wn kb F gp p n t hwb hN hW hK ar) (@scst3 wb wn kb F gp p n t hwb hN hW hK ar) (@scst4 wb wn kb F gp p n t hwb hN hW hK ar) (@scst5 wb wn kb F gp p n t hwb hN hW hK ar) (@scst6 wb wn kb F gp p n t hwb hN hW hK ar) (@scst7 wb wn kb F gp p n t hwb hN hW hK ar) (@scst8 wb wn kb F gp p n t hwb hN hW hK ar) (@scst9 wb wn kb F gp p n t hwb hN hW hK ar) (@scst10 wb wn kb F gp p n t hwb hN hW hK ar) (@scst11 wb wn kb F gp p n t hwb hN hW hK ar) (@scst12 wb wn kb F gp p n t hwb hN hW hK ar) (@scst13 wb wn kb F gp p n t hwb hN hW hK ar) (@scst14 wb wn kb F gp p n t hwb hN hW hK ar) (@scst15 wb wn kb F gp p n t hwb hN hW hK ar)
+
+# x86 execution relation for the Church-encoded XSteps.
+def scR : Nat -> Nat -> Nat -> N -> XSt -> XRel := fun (gp p n : Nat) (kb : N) (t : XSt) (a : Int) (w : XSt) (b : Int) (u : XSt) (l : Nat) =>
+  forall (k : Nat), Prefix gp p n k a w -> Erased gp p k kb t w -> Ex Nat (fun (b2 : Nat) => scQ gp p n kb t b u b2 (intAdd (ticks k a) (ofNat l)))
+theorem sc_closed {wb : Nat} {wn kb : N} {F : Nat -> Prop} (gp p n : Nat) (t : XSt) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (ar : Arena wb kb gp F p n) :
+    XClosed scImage (scR gp p n kb t) :=
+  @and_intro (forall (pc : Int) (w : XSt), scR gp p n kb t pc w pc w zero)
+    (forall (pc : Int) (w : XSt) (i : XI) (pc1 pc2 : Int) (u : XSt) (l : Nat),
+      Eq OXI (fetchX scImage pc) (oxsome i) -> Eq OI (next i pc w) (oisome pc1) -> scR gp p n kb t pc1 (xexec1 i w) pc2 u l -> scR gp p n kb t pc w pc2 u (succ l))
+    (fun (pc : Int) (w : XSt) (k : Nat) (hP : Prefix gp p n k pc w) (hE : Erased gp p k kb t w) =>
+      ex_intro (fun (b2 : Nat) => scQ gp p n kb t pc w b2 (intAdd (ticks k pc) (ofNat zero))) k
+        (@mkQ gp p n kb t pc w k (intAdd (ticks k pc) (ofNat zero)) hP hE (@eq_symm Int (intAdd (ticks k pc) (ofNat zero)) (ticks k pc) (sc_iadd0 (ticks k pc)))))
+    (fun (pc : Int) (w : XSt) (i : XI) (pc1 pc2 : Int) (u : XSt) (l : Nat) (hf : Eq OXI (fetchX scImage pc) (oxsome i)) (hn : Eq OI (next i pc w) (oisome pc1))
+         (ih : scR gp p n kb t pc1 (xexec1 i w) pc2 u l) (k : Nat) (hP : Prefix gp p n k pc w) (hE : Erased gp p k kb t w) =>
+      @sc_step wb wn kb F gp p n t hwb hN hW hK ar pc i hf w pc1 k hn hP hE (Ex Nat (fun (b3 : Nat) => scQ gp p n kb t pc2 u b3 (intAdd (ticks k pc) (ofNat (succ l)))))
+        (fun (k2 : Nat) (hh : scQ gp p n kb t pc1 (xexec1 i w) k2 (intAdd (ticks k pc) ione)) =>
+          ih k2 (scq1 hh) (scq2 hh) (Ex Nat (fun (b3 : Nat) => scQ gp p n kb t pc2 u b3 (intAdd (ticks k pc) (ofNat (succ l)))))
+            (fun (b2 : Nat) (hb : scQ gp p n kb t pc2 u b2 (intAdd (ticks k2 pc1) (ofNat l))) =>
+              ex_intro (fun (b3 : Nat) => scQ gp p n kb t pc2 u b3 (intAdd (ticks k pc) (ofNat (succ l)))) b2
+                (@mkQ gp p n kb t pc2 u b2 (intAdd (ticks k pc) (ofNat (succ l))) (scq1 hb) (scq2 hb)
+                  (@eq_trans Int (ticks b2 pc2) (intAdd (ticks k2 pc1) (ofNat l)) (intAdd (ticks k pc) (ofNat (succ l))) (scq3 hb)
+                    (@eq_trans Int (intAdd (ticks k2 pc1) (ofNat l)) (intAdd (intAdd (ticks k pc) ione) (ofNat l)) (intAdd (ticks k pc) (ofNat (succ l)))
+                      (@eq_congr Int Int (ticks k2 pc1) (intAdd (ticks k pc) ione) (fun (z : Int) => intAdd z (ofNat l)) (scq3 hh))
+                      (sc_iadd1 (ticks k pc) l)))))))
+
+# Lean x86_prefix: all x86 prefixes, including stops inside a lowered ISA instruction.
+theorem x86_prefix {wb : Nat} {wn kb : N} {F : Nat -> Prop} {gp p n : Nat} {t v : XSt} {pc : Int} {r : Nat} (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (a : Arena wb kb gp F p n) (gph : Eq Nat (scVal t GP) gp) (base : Eq Nat (scVal t sR7) p) (len : Eq Nat (scVal t sR6) n) (sup : Sup t) (run : XSteps scImage (ofNat zero) t pc v r) :
+    Ex Nat (fun (k : Nat) => And (Prefix gp p n k pc v) (And (Erased gp p k kb t v) (Eq Int (ticks k pc) (ofNat r)))) :=
+  run (scR gp p n kb t) (@sc_closed wb wn kb F gp p n t hwb hN hW hK a) zero
+    (@mkPre gp p n zero (ofNat zero) t sup decide gph base len (fun (z : Holds yes) => eq_refl zero) (fun (z : Holds no) => holds_no z (PC6 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC7 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC8 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC9 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC10 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC11 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC12 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC13 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC14 gp p n zero (ofNat zero) t)) (fun (z : Holds no) => holds_no z (PC15 gp p n zero (ofNat zero) t)))
+    (@and_intro (forall (i : Nat), Lt i zero -> forall (q : N), Eq Nat (val q) (scAddr gp p kb i) -> Eq Nat (val (mmem (xm t) q)) zero) (forall (q : N), (forall (i : Nat), Lt i zero -> Not (Eq Nat (val q) (scAddr gp p kb i))) -> Eq Nat (val (mmem (xm t) q)) (val (mmem (xm t) q))) (fun (i : Nat) (hi : Lt i zero) (q : N) (hq : Eq Nat (val q) (scAddr gp p kb i)) => holds_no hi (Eq Nat (val (mmem (xm t) q)) zero))
+      (fun (q : N) (H : forall (i : Nat), Lt i zero -> Not (Eq Nat (val q) (scAddr gp p kb i))) => eq_refl (val (mmem (xm t) q))))
+    (Ex Nat (fun (k : Nat) => And (Prefix gp p n k pc v) (And (Erased gp p k kb t v) (Eq Int (ticks k pc) (ofNat r)))))
+    (fun (b : Nat) (hb : scQ gp p n kb t pc v b (intAdd (ticks zero (ofNat zero)) (ofNat r))) =>
+      ex_intro (fun (k : Nat) => And (Prefix gp p n k pc v) (And (Erased gp p k kb t v) (Eq Int (ticks k pc) (ofNat r)))) b
+        (@mkQ gp p n kb t pc v b (ofNat r) (scq1 hb) (scq2 hb)
+          (@eq_trans Int (ticks b pc) (ofNat (add zero r)) (ofNat r) (scq3 hb) (@eq_congr Nat Int (add zero r) r ofNat (zero_add r)))))
+
+theorem tk15 (M : Nat) : Eq Int (intAdd (subNatNat M sc9) (ofNat sc15)) (ofNat (add M sc6)) :=
+  @eq_trans Int (intAdd (subNatNat M sc9) (ofNat sc15)) (subNatNat (add M sc15) sc9) (ofNat (add M sc6)) (add_sub M sc9 sc15 zero)
+    (@eq_trans Int (subNatNat (add M sc15) sc9) (subNatNat (add M sc6) zero) (ofNat (add M sc6))
+      (sub_eq (add M sc15) sc9 (add M sc6) zero (@eq_symm Nat (add sc9 (add M sc6)) (add (add M sc6) sc9) (add_comm sc9 (add M sc6))))
+      (snn0 (add M sc6)))
+# Lean at_ret.
+theorem at_ret {wb : Nat} {wn kb : N} {F : Nat -> Prop} {gp p n : Nat} {t v : XSt} {r : Nat} (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (a : Arena wb kb gp F p n) (gph : Eq Nat (scVal t GP) gp) (base : Eq Nat (scVal t sR7) p) (len : Eq Nat (scVal t sR6) n) (sup : Sup t) (run : XSteps scImage (ofNat zero) t (ofNat sc15) v r) :
+    And (Eq Nat r (add (mul sc11 n) sc6)) (Erased gp p n kb t v) :=
+  @x86_prefix wb wn kb F gp p n t v (ofNat sc15) r hwb hN hW hK a gph base len sup run (And (Eq Nat r (add (mul sc11 n) sc6)) (Erased gp p n kb t v))
+    (fun (k : Nat) (hk : And (Prefix gp p n k (ofNat sc15) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc15)) (ofNat r)))) =>
+      @eq_subst Nat k n (fun (z : Nat) => And (Eq Nat r (add (mul sc11 z) sc6)) (Erased gp p z kb t v))
+        (pj15 (@and_left (Prefix gp p n k (ofNat sc15) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc15)) (ofNat r))) hk) decide)
+        (@and_intro (Eq Nat r (add (mul sc11 k) sc6)) (Erased gp p k kb t v)
+          (@eq_congr Int Nat (ofNat r) (ofNat (add (mul sc11 k) sc6)) ipos
+            (@eq_trans Int (ofNat r) (ticks k (ofNat sc15)) (ofNat (add (mul sc11 k) sc6))
+              (@eq_symm Int (ticks k (ofNat sc15)) (ofNat r) (@scq3 gp p n kb t (ofNat sc15) v k (ofNat r) hk)) (tk15 (mul sc11 k))))
+          (@scq2 gp p n kb t (ofNat sc15) v k (ofNat r) hk)))
+
+# Lean access: a fetched data access can only write zero to the next in-window word.
+def scAcc : Nat -> Nat -> Nat -> N -> Nat -> (Nat -> Prop) -> XSt -> XSt -> Nat -> XI -> Prop :=
+  fun (gp p n : Nat) (kb : N) (wb : Nat) (F : Nat -> Prop) (t v : XSt) (r : Nat) (i : XI) => xiRec (fun (i : XI) => Prop)
+    (fun (x y : N) => Truth) (fun (x y z : N) => Truth) (fun (x y z : N) => Truth) (fun (x y : N) => Falsity)
+    (fun (x y : N) => Ex Nat (fun (k : Nat) => And (Lt k n) (And (Eq Nat r (add (mul sc11 k) sc7)) (And (Erased gp p k kb t v) (And (Eq Nat (scVal v x) (add gp (mul u8 (add p k)))) (And (Win wb kb gp F (add p k)) (Eq Nat (scVal v y) zero)))))))
+    (fun (x y : N) => Truth) (fun (x : N) => Truth) (fun (x y : N) => Truth) (fun (x y : N) => Truth) (fun (x : N) => Truth)
+    (fun (o : Int) => Truth) (fun (o : Int) => Truth) (fun (x : N) => Falsity) (fun (x : N) => Falsity) Truth Truth
+    (fun (x y z : N) => Falsity) (fun (x y z : N) => Falsity) i
+theorem access {wb : Nat} {wn kb : N} {F : Nat -> Prop} {gp p n : Nat} {t v : XSt} {pc : Int} {r : Nat} {i : XI} (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hK : Eq N kb KBASE) (a : Arena wb kb gp F p n) (gph : Eq Nat (scVal t GP) gp) (base : Eq Nat (scVal t sR7) p) (len : Eq Nat (scVal t sR6) n) (sup : Sup t) (run : XSteps scImage (ofNat zero) t pc v r)
+    (f : Eq OXI (fetchX scImage pc) (oxsome i)) : scAcc gp p n kb wb F t v r i :=
+  sc_fetch (fun (pc : Int) (i : XI) => XSteps scImage (ofNat zero) t pc v r -> scAcc gp p n kb wb F t v r i)
+    (fun (run : XSteps scImage (ofNat zero) t (ofNat zero) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat (succ zero)) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat (succ (succ zero))) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat (succ (succ (succ zero)))) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc4) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc5) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc6) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc7) v r) => @x86_prefix wb wn kb F gp p n t v (ofNat sc7) r hwb hN hW hK a gph base len sup run (scAcc gp p n kb wb F t v r (xst sR14 sR10))
+      (fun (k : Nat) (hk : And (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r)))) =>
+        ex_intro (fun (k : Nat) => And (Lt k n) (And (Eq Nat r (add (mul sc11 k) sc7)) (And (Erased gp p k kb t v) (And (Eq Nat (scVal v sR14) (add gp (mul u8 (add p k)))) (And (Win wb kb gp F (add p k)) (Eq Nat (scVal v sR10) zero)))))) k
+        (@and_intro (Lt k n) (And (Eq Nat r (add (mul sc11 k) sc7)) (And (Erased gp p k kb t v) (And (Eq Nat (scVal v sR14) (add gp (mul u8 (add p k)))) (And (Win wb kb gp F (add p k)) (Eq Nat (scVal v sR10) zero))))) (sc_lt k n (scVal v sR11) (pj11 (@and_left (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk) decide) (pj8 (@and_left (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk) decide))
+        (@and_intro (Eq Nat r (add (mul sc11 k) sc7)) (And (Erased gp p k kb t v) (And (Eq Nat (scVal v sR14) (add gp (mul u8 (add p k)))) (And (Win wb kb gp F (add p k)) (Eq Nat (scVal v sR10) zero))))
+          (@eq_congr Int Nat (ofNat r) (ofNat (add (mul sc11 k) sc7)) ipos (@eq_trans Int (ofNat r) (ticks k (ofNat sc7)) (ofNat (add (mul sc11 k) sc7))
+            (@eq_symm Int (ticks k (ofNat sc7)) (ofNat r) (@and_right (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r)) (@and_right (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk)))
+            (@eq_congr Int Int (subNatNat (mul sc11 k) zero) (ofNat (mul sc11 k)) (fun (z : Int) => intAdd z (ofNat sc7)) (snn0 (mul sc11 k)))))
+          (@and_intro (Erased gp p k kb t v) (And (Eq Nat (scVal v sR14) (add gp (mul u8 (add p k)))) (And (Win wb kb gp F (add p k)) (Eq Nat (scVal v sR10) zero)))
+            (@and_left (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r)) (@and_right (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk))
+            (@and_intro (Eq Nat (scVal v sR14) (add gp (mul u8 (add p k)))) (And (Win wb kb gp F (add p k)) (Eq Nat (scVal v sR10) zero)) (pj12 (@and_left (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk) decide)
+              (@and_intro (Win wb kb gp F (add p k)) (Eq Nat (scVal v sR10) zero) (sc_ar_win a k (sc_lt k n (scVal v sR11) (pj11 (@and_left (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk) decide) (pj8 (@and_left (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk) decide))) (pj7 (@and_left (Prefix gp p n k (ofNat sc7) v) (And (Erased gp p k kb t v) (Eq Int (ticks k (ofNat sc7)) (ofNat r))) hk) decide)))))))) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc8) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc9) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc10) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc11) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc12) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc13) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc14) v r) => truth) (fun (run : XSteps scImage (ofNat zero) t (ofNat sc15) v r) => truth)
+    pc i f run

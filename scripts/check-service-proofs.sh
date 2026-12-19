@@ -12,6 +12,7 @@ python3 scripts/kernel/check-imports.py
 for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService KServiceLedger KServiceSession KServiceAdmission; do ./form --check "FormLang/$root.form" >/dev/null; done
 # KResidentRateBucket at the Lean period 1e9: literal pin and mutant.
 python3 -B scripts/check-krate-1e9.py >/dev/null
+python3 -B scripts/check-kbootpages-form.py >/dev/null
 # KServiceWire mutants: each copy must be rejected at the named declaration.
 wire_mutant() {
     local name=$1 decl=$2 expr=$3 mut=FormLang/ZzM4Wire$1Mut.form out
@@ -51,6 +52,8 @@ lake env lean scripts/proof-witness/PilotAudit.lean
 lake env lean scripts/kernel/Audit.lean
 # Form port of scripts/proof-witness/Pump.lean (about 11s, decided by kernel evaluation).
 ./form --check FormLang/ServicePump.form >/dev/null
+# Form port of Sys/KServicePump.lean (five theorems on the shipped pump, DATA mutant).
+python3 -B scripts/check-kservicepump-form.py
 if (( $# )); then
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Check.lean
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Run.lean

@@ -1,0 +1,979 @@
+import KernelLevelPool
+
+# Symbolic level RAM: layout and copy loop. Port of
+# FormLang/KernelLevelRam.lean (legacy Lean, frozen).
+#
+# Word offsets, not byte addresses. Encodings. Lean `Mem` (a sparse
+# HashMap whose missing keys read zero) is a total function Nat -> Nat:
+# `load m a` is `m a` and `store m a v` is Native `upd m a v`, so Lean
+# load_store is definitional (rm_load_store). `Fin 80` is a Nat q with
+# `Lt q kl80`. The pool is KernelLevelPool's TL, `address i` is kAddrG B i.
+#
+# Generic layer, as in KernelLevelPool.form: the pool base B, the temporary
+# base T (Lean 16760064 = B - 80), the cursor cell C (Lean 9915) and the
+# window end E are variables, so unary numerals of that size are never
+# unfolded. The disjointness facts the copy needs are hypotheses (RmLayout),
+# discharged for the production constants at the end of the file.
+
+theorem rm_beq_no (a b : Nat) (ne : Not (Eq Nat a b)) : Same (beq a b) no :=
+  bitInd (fun (c : Bit) => Same (beq a b) c -> Same (beq a b) no)
+    (fun (h : Same (beq a b) yes) => ne (beq_sound a b h) (Same (beq a b) no))
+    (fun (h : Same (beq a b) no) => h) (beq a b) (fun (P : Bit -> Prop) (z : P (beq a b)) => z)
+theorem rm_beq_refl : forall (n : Nat), Holds (beq n n) :=
+  natInd (fun (n : Nat) => Holds (beq n n)) decide (fun (n : Nat) (ih : Holds (beq n n)) => ih)
+
+theorem rm_load_store (m : Nat -> Nat) (a b v : Nat) : Eq Nat (upd m a v b) (pick Nat (beq a b) v (m b)) := eq_refl (upd m a v b)
+theorem rm_store_hit (m : Nat -> Nat) (a v : Nat) : Eq Nat (upd m a v a) v := pick_t Nat (beq a a) v (m a) (rm_beq_refl a)
+theorem rm_store_miss (m : Nat -> Nat) (a b v : Nat) (ne : Not (Eq Nat a b)) : Eq Nat (upd m a v b) (m b) :=
+  pick_f Nat (beq a b) v (m b) (rm_beq_no a b ne)
+
+theorem rm_lt_ne (a b : Nat) (h : Lt a b) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => lt_irrefl b Falsity (@eq_subst Nat a b (fun (z : Nat) => Lt z b) e h)
+theorem rm_gt_ne (a b : Nat) (h : Lt b a) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => rm_lt_ne b a h (@eq_symm Nat a b e)
+
+# Fill in ascending q order. f sees the actual memory after all earlier
+# stores, not a snapshot. Lean `fill m p f n`.
+def rmFill (m : Nat -> Nat) (p : Nat) (f : (Nat -> Nat) -> Nat -> Nat) : Nat -> Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat -> Nat) m (fun (n : Nat) (r : Nat -> Nat) => upd r (add p n) (f r n))
+
+def RmOutside (a p n : Nat) : Prop := Or (Lt a p) (Le (add p n) a)
+
+theorem rm_outside_ne (a p n : Nat) (o : RmOutside a p (succ n)) : Not (Eq Nat (add p n) a) :=
+  o (Not (Eq Nat (add p n) a))
+    (fun (l : Lt a p) => rm_gt_ne (add p n) a (le_trans (succ a) p (add p n) l (le_add_r p n)))
+    (fun (g : Le (add p (succ n)) a) => rm_lt_ne (add p n) a g)
+theorem rm_outside_pred (a p n : Nat) (o : RmOutside a p (succ n)) : RmOutside a p n :=
+  o (RmOutside a p n) (fun (l : Lt a p) => @or_inl (Lt a p) (Le (add p n) a) l)
+    (fun (g : Le (add p (succ n)) a) => @or_inr (Lt a p) (Le (add p n) a) (lt_le (add p n) a g))
+
+theorem fill_outside (m : Nat -> Nat) (p : Nat) (f : (Nat -> Nat) -> Nat -> Nat) (a : Nat) :
+    forall (n : Nat), RmOutside a p n -> Eq Nat (rmFill m p f n a) (m a) :=
+  natInd (fun (n : Nat) => RmOutside a p n -> Eq Nat (rmFill m p f n a) (m a))
+    (fun (o : RmOutside a p zero) => eq_refl (m a))
+    (fun (n : Nat) (ih : RmOutside a p n -> Eq Nat (rmFill m p f n a) (m a)) (o : RmOutside a p (succ n)) =>
+      @eq_trans Nat (rmFill m p f (succ n) a) (rmFill m p f n a) (m a)
+        (rm_store_miss (rmFill m p f n) (add p n) a (f (rmFill m p f n) n) (rm_outside_ne a p n o))
+        (ih (rm_outside_pred a p n o)))
+
+theorem rm_le_cases (q n : Nat) (h : Le q n) (R : Prop) (lt : Lt q n -> R) (eq : Eq Nat q n -> R) : R :=
+  lt_or_le q n R lt (fun (g : Le n q) => eq (le_antisymm q n h g))
+
+theorem fill_inside (m : Nat -> Nat) (p : Nat) (f : (Nat -> Nat) -> Nat -> Nat) (q : Nat) :
+    forall (n : Nat), Lt q n -> Eq Nat (rmFill m p f n (add p q)) (f (rmFill m p f q) q) :=
+  natInd (fun (n : Nat) => Lt q n -> Eq Nat (rmFill m p f n (add p q)) (f (rmFill m p f q) q))
+    (fun (h : Lt q zero) => not_succ_le_zero q (Eq Nat (m (add p q)) (f (rmFill m p f q) q)) h)
+    (fun (n : Nat) (ih : Lt q n -> Eq Nat (rmFill m p f n (add p q)) (f (rmFill m p f q) q)) (h : Lt q (succ n)) =>
+      rm_le_cases q n h (Eq Nat (rmFill m p f (succ n) (add p q)) (f (rmFill m p f q) q))
+        (fun (lt : Lt q n) => @eq_trans Nat (rmFill m p f (succ n) (add p q)) (rmFill m p f n (add p q)) (f (rmFill m p f q) q)
+          (rm_store_miss (rmFill m p f n) (add p n) (add p q) (f (rmFill m p f n) n)
+            (rm_gt_ne (add p n) (add p q) (add_le_add_l (succ q) n p lt)))
+          (ih lt))
+        (fun (e : Eq Nat q n) => @eq_subst Nat q n (fun (z : Nat) => Eq Nat (rmFill m p f (succ z) (add p q)) (f (rmFill m p f q) q)) e
+          (rm_store_hit (rmFill m p f q) (add p q) (f (rmFill m p f q) q))))
+
+# level_new after its guard: 80 individual copies from the temporary at T,
+# then publish p + 80 in the cursor cell C. Nothing else is cleared.
+def rmCopy (T : Nat) : (Nat -> Nat) -> Nat -> Nat := fun (r : Nat -> Nat) (q : Nat) => r (add T q)
+def rmAppend (T C : Nat) (m : Nat -> Nat) (p : Nat) : Nat -> Nat := upd (rmFill m p (rmCopy T) kl80) C (add p kl80)
+
+theorem append_outside (T C : Nat) (m : Nat -> Nat) (p a : Nat) (other : Not (Eq Nat C a)) (outside : RmOutside a p kl80) :
+    Eq Nat (rmAppend T C m p a) (m a) :=
+  @eq_trans Nat (rmAppend T C m p a) (rmFill m p (rmCopy T) kl80 a) (m a)
+    (rm_store_miss (rmFill m p (rmCopy T) kl80) C a (add p kl80) other)
+    (fill_outside m p (rmCopy T) a kl80 outside)
+
+# The temporary ends at or below p, and the cursor cell is below p.
+theorem append_inside (T C : Nat) (m : Nat -> Nat) (p q : Nat) (base : Le (add T kl80) p) (hc : Lt C p) (hq : Lt q kl80) :
+    Eq Nat (rmAppend T C m p (add p q)) (m (add T q)) :=
+  @eq_trans Nat (rmAppend T C m p (add p q)) (rmFill m p (rmCopy T) kl80 (add p q)) (m (add T q))
+    (rm_store_miss (rmFill m p (rmCopy T) kl80) C (add p q) (add p kl80)
+      (rm_lt_ne C (add p q) (le_trans (succ C) p (add p q) hc (le_add_r p q))))
+    (@eq_trans Nat (rmFill m p (rmCopy T) kl80 (add p q)) (rmFill m p (rmCopy T) q (add T q)) (m (add T q))
+      (fill_inside m p (rmCopy T) q kl80 hq)
+      (fill_outside m p (rmCopy T) (add T q) q (@or_inl (Lt (add T q) p) (Le (add p q) (add T q))
+        (le_trans (succ (add T q)) (add T kl80) p (add_le_add_l (succ q) kl80 T hq) base))))
+
+theorem address_step (B i : Nat) : Eq Nat (add (kAddrG B i) kl80) (kAddrG B (succ i)) :=
+  @eq_trans Nat (add (kAddrG B i) kl80) (add B (add (mul i kl80) kl80)) (kAddrG B (succ i))
+    (add_assoc B (mul i kl80) kl80)
+    (@eq_congr Nat Nat (add (mul i kl80) kl80) (mul (succ i) kl80) (add B) (@eq_symm Nat (mul (succ i) kl80) (add (mul i kl80) kl80) (succ_mul i kl80)))
+theorem address_mono (B j n : Nat) (h : Lt j n) : Le (add (kAddrG B j) kl80) (kAddrG B n) :=
+  @eq_subst Nat (kAddrG B (succ j)) (add (kAddrG B j) kl80) (fun (z : Nat) => Le z (kAddrG B n))
+    (@eq_symm Nat (add (kAddrG B j) kl80) (kAddrG B (succ j)) (address_step B j))
+    (add_le_add_l (mul (succ j) kl80) (mul n kl80) B (mul_le_mul_r kl80 (succ j) n h))
+
+# An arbitrary word below W (Lean 2^64) at every address. Only accessed
+# addresses need to be in bounds, proved separately for each block.
+def RmFits (W : Nat) (m : Nat -> Nat) : Prop := forall (a : Nat), Lt (m a) W
+# The 80 words of table u at p (Lean Block, Lean `u.word q`).
+def RmBlock (m : Nat -> Nat) (p : Nat) (u : Table) : Prop := forall (q : Nat), Lt q kl80 -> Eq Nat (m (add p q)) (klWord u q)
+def RmEntry (B : Nat) (m : Nat -> Nat) (P : TL) : Prop := forall (i : Nat) (u : Table), Eq TOpt (tget P i) (tsome u) -> RmBlock m (kAddrG B i) u
+# Layout only. No syntactic, liveness or uniqueness assumption is needed
+# for the search or copy. The end of the pool is read from the cursor C.
+def RmRep (B C W Cap : Nat) (m : Nat -> Nat) (P : TL) : Prop :=
+  And (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)))
+
+theorem fits_store (W : Nat) (m : Nat -> Nat) (wide : RmFits W m) (a v : Nat) (small : Lt v W) : RmFits W (upd m a v) :=
+  fun (b : Nat) => bitInd (fun (c : Bit) => Lt (pick Nat c v (m b)) W) small (wide b) (beq a b)
+
+theorem fill_fits (W T : Nat) (m : Nat -> Nat) (wide : RmFits W m) (p : Nat) : forall (n : Nat), RmFits W (rmFill m p (rmCopy T) n) :=
+  natInd (fun (n : Nat) => RmFits W (rmFill m p (rmCopy T) n)) wide
+    (fun (n : Nat) (ih : RmFits W (rmFill m p (rmCopy T) n)) => fits_store W (rmFill m p (rmCopy T) n) ih (add p n) (rmFill m p (rmCopy T) n (add T n)) (ih (add T n)))
+
+theorem fits_append (W T C : Nat) (m : Nat -> Nat) (wide : RmFits W m) (p : Nat) (small : Lt (add p kl80) W) : RmFits W (rmAppend T C m p) :=
+  fits_store W (rmFill m p (rmCopy T) kl80) (fill_fits W T m wide p kl80) C (add p kl80) small
+
+theorem rep_init (B C W Cap : Nat) (m : Nat -> Nat) (wide : RmFits W m) (small : Lt B W) : RmRep B C W Cap (upd m C B) tlnil :=
+  @and_intro (RmFits W (upd m C B)) (And (Le zero Cap) (And (Eq Nat (upd m C B C) (kAddrG B zero)) (RmEntry B (upd m C B) tlnil)))
+    (fits_store W m wide C B small)
+    (@and_intro (Le zero Cap) (And (Eq Nat (upd m C B C) (kAddrG B zero)) (RmEntry B (upd m C B) tlnil)) (le_zero Cap)
+      (@and_intro (Eq Nat (upd m C B C) (kAddrG B zero)) (RmEntry B (upd m C B) tlnil) (rm_store_hit m C B)
+        (fun (i : Nat) (u : Table) (e : Eq TOpt tnone (tsome u)) => kp_none_some u (RmBlock (upd m C B) (kAddrG B i) u) e)))
+
+theorem rep_fits {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : RmFits W m := @and_left (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h
+theorem rep_cap {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : Le (tlen P) Cap := @and_left (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h)
+theorem rep_cursor {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : Eq Nat (m C) (kAddrG B (tlen P)) := @and_left (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h))
+theorem rep_entry {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : RmEntry B m P := @and_right (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h))
+
+theorem address_base (B i : Nat) : Le B (kAddrG B i) := le_add_r B (mul i kl80)
+
+# Hypotheses of the copy: the temporary [T, T+80) ends at or below B, the
+# cursor cell is below B, and the new cursor value fits in a word.
+theorem rep_append (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (h : RmRep B C W Cap m P)
+    (room : Lt (tlen P) Cap) (tmp : RmBlock m T u) (lay : Le (add T kl80) B) (hc : Lt C B)
+    (small : Lt (add (kAddrG B (tlen P)) kl80) W) :
+    RmRep B C W Cap (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u) :=
+  @and_intro (RmFits W (rmAppend T C m (kAddrG B (tlen P)))) (And (Le (tlen (tsnoc P u)) Cap) (And (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (tlen (tsnoc P u)))) (RmEntry B (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u))))
+    (fits_append W T C m (rep_fits h) (kAddrG B (tlen P)) small)
+    (@and_intro (Le (tlen (tsnoc P u)) Cap) (And (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (tlen (tsnoc P u)))) (RmEntry B (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u)))
+      (@eq_subst Nat (succ (tlen P)) (tlen (tsnoc P u)) (fun (z : Nat) => Le z Cap) (@eq_symm Nat (tlen (tsnoc P u)) (succ (tlen P)) (tlen_snoc u P)) room)
+      (@and_intro (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (tlen (tsnoc P u)))) (RmEntry B (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u))
+        (@eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (succ (tlen P))) (kAddrG B (tlen (tsnoc P u)))
+          (@eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) C) (add (kAddrG B (tlen P)) kl80) (kAddrG B (succ (tlen P)))
+            (rm_store_hit (rmFill m (kAddrG B (tlen P)) (rmCopy T) kl80) C (add (kAddrG B (tlen P)) kl80))
+            (address_step B (tlen P)))
+          (@eq_congr Nat Nat (succ (tlen P)) (tlen (tsnoc P u)) (kAddrG B) (@eq_symm Nat (tlen (tsnoc P u)) (succ (tlen P)) (tlen_snoc u P))))
+        (fun (i : Nat) (v : Table) (slot : Eq TOpt (tget (tsnoc P u) i) (tsome v)) (q : Nat) (hq : Lt q kl80) =>
+          lt_or_le i (tlen P) (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B i) q)) (klWord v q))
+            (fun (old : Lt i (tlen P)) =>
+              @eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B i) q)) (m (add (kAddrG B i) q)) (klWord v q)
+                (append_outside T C m (kAddrG B (tlen P)) (add (kAddrG B i) q)
+                  (rm_lt_ne C (add (kAddrG B i) q) (le_trans (succ C) B (add (kAddrG B i) q) hc (le_trans B (kAddrG B i) (add (kAddrG B i) q) (address_base B i) (le_add_r (kAddrG B i) q))))
+                  (@or_inl (Lt (add (kAddrG B i) q) (kAddrG B (tlen P))) (Le (add (kAddrG B (tlen P)) kl80) (add (kAddrG B i) q))
+                    (le_trans (succ (add (kAddrG B i) q)) (add (kAddrG B i) kl80) (kAddrG B (tlen P)) (add_le_add_l (succ q) kl80 (kAddrG B i) hq) (address_mono B i (tlen P) old))))
+                (rep_entry h i v (@eq_trans TOpt (tget P i) (tget (tsnoc P u) i) (tsome v) (@eq_symm TOpt (tget (tsnoc P u) i) (tget P i) (tget_app_left P (tlcons u tlnil) i old)) slot) q hq))
+            (fun (ge : Le (tlen P) i) =>
+              @eq_subst Nat (tlen P) i (fun (z : Nat) => Eq TOpt (tget (tsnoc P u) z) (tsome v) -> Eq Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B z) q)) (klWord v q))
+                (le_antisymm (tlen P) i ge (@eq_subst Nat (tlen (tsnoc P u)) (succ (tlen P)) (fun (z : Nat) => Lt i z) (tlen_snoc u P) (tget_some_lt (tsnoc P u) i v slot)))
+                (fun (s : Eq TOpt (tget (tsnoc P u) (tlen P)) (tsome v)) =>
+                  @eq_subst Table u v (fun (w : Table) => Eq Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B (tlen P)) q)) (klWord w q))
+                    (kp_some_inj u v (@eq_trans TOpt (tsome u) (tget (tsnoc P u) (tlen P)) (tsome v) (@eq_symm TOpt (tget (tsnoc P u) (tlen P)) (tsome u) (tget_snoc u P)) s))
+                    (@eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B (tlen P)) q)) (m (add T q)) (klWord u q)
+                      (append_inside T C m (kAddrG B (tlen P)) q (le_trans (add T kl80) B (kAddrG B (tlen P)) lay (address_base B (tlen P))) (le_trans (succ C) B (kAddrG B (tlen P)) hc (address_base B (tlen P))) hq)
+                      (tmp q hq)))
+                slot))))
+
+# Production instance. B, L as in KernelLevelPool; temporary at B - 80,
+# cursor cell 9915, words below 2^64.
+def T_N : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
+def C_N : N := (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n1 nz))))))))))))))
+def W_N : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def WC_N : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def BC_N : N := (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
+def kT : Nat := val T_N
+def kC : Nat := val C_N
+def kW : Nat := val W_N
+theorem rk_tmp : Le (add kT kl80) kB := le_of_eq (add kT kl80) kB (@eq_symm Nat kB (add kT kl80) (@eq_trans Nat kB (val (nadd T_N K80)) (add kT kl80) (neq_sound B_N (nadd T_N K80) decide) (nadd_sound T_N K80)))
+theorem rk_cursor : Lt kC kB := kp_lt_bin C_N B_N BC_N decide
+theorem rk_word : Lt (add kLim kl80) kW :=
+  @eq_subst Nat (val (nadd L_N K80)) (add kLim kl80) (fun (z : Nat) => Lt z kW) (nadd_sound L_N K80) (kp_lt_bin (nadd L_N K80) W_N WC_N decide)
+theorem rm_lt_via (x y w : Nat) (h : Le x y) (k : Lt (add y kl80) w) : Lt (add x kl80) w :=
+  le_trans (succ (add x kl80)) (succ (add y kl80)) w (add_le_add_r x y h (succ kl80)) k
+theorem rk_small (P : TL) (room : Lt (tlen P) k213) : Lt (add (kAddr (tlen P)) kl80) kW :=
+  rm_lt_via (kAddr (tlen P)) kLim kW (kl_iff_r (Le (kAddr (tlen P)) kLim) (Lt (tlen P) k213) (new_guard (tlen P)) room) rk_word
+def KRep (m : Nat -> Nat) (P : TL) : Prop := RmRep kB kC kW k213 m P
+theorem k_rep_append (m : Nat -> Nat) (P : TL) (u : Table) (h : KRep m P) (room : Lt (tlen P) k213) (tmp : RmBlock m kT u) :
+    KRep (rmAppend kT kC m (kAddr (tlen P))) (tsnoc P u) :=
+  rep_append kB kT kC kW k213 m P u h room tmp rk_tmp rk_cursor (rk_small P room)
+
+
+# level_lookup's inner loop: the first offset in [q, q+n) where the
+# candidate at p differs from the temporary at T (Lean `mismatch`).
+def NOpt : Type := %type
+def nnone : NOpt := %ctor
+def nsome : Nat -> NOpt := %ctor
+def noRec : forall (C : NOpt -> Type), C nnone -> (forall (d : Nat), C (nsome d)) -> forall (o : NOpt), C o := %rec
+def noIsSome (o : NOpt) : Bit := noRec (fun (x : NOpt) => Bit) no (fun (d : Nat) => yes) o
+def noGetD (o : NOpt) (d : Nat) : Nat := noRec (fun (x : NOpt) => Nat) d (fun (e : Nat) => e) o
+theorem no_some_none (d : Nat) (X : Prop) (e : Eq NOpt (nsome d) nnone) : X :=
+  holds_no (@eq_subst NOpt (nsome d) nnone (fun (o : NOpt) => Holds (noIsSome o)) e decide) X
+theorem no_some_inj (a b : Nat) (e : Eq NOpt (nsome a) (nsome b)) : Eq Nat a b := @eq_congr NOpt Nat (nsome a) (nsome b) (fun (o : NOpt) => noGetD o a) e
+
+theorem rm_bit_cases (b : Bit) (R : Prop) (y : Holds b -> R) (n : Same b no -> R) : R :=
+  bitInd (fun (c : Bit) => Same b c -> R) y n b (fun (P : Bit -> Prop) (z : P b) => z)
+theorem rm_beq_ne (a b : Nat) (h : Same (beq a b) no) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => holds_no (@eq_subst Nat b a (fun (z : Nat) => Same (beq a z) no) (@eq_symm Nat a b e) h (fun (c : Bit) => Holds c) (rm_beq_refl a))
+
+def rmMis (m : Nat -> Nat) (p T : Nat) : Nat -> Nat -> NOpt :=
+  natRec (fun (n : Nat) => Nat -> NOpt) (fun (q : Nat) => nnone)
+    (fun (n : Nat) (r : Nat -> NOpt) (q : Nat) => pick NOpt (beq (m (add p q)) (m (add T q))) (r (succ q)) (nsome q))
+def RmAgree (m : Nat -> Nat) (p T q d : Nat) : Prop := forall (k : Nat), Le q k -> Lt k d -> Eq Nat (m (add p k)) (m (add T k))
+
+theorem rm_bound_shift (q n k : Nat) (h : Lt k (add (succ q) n)) : Lt k (add q (succ n)) :=
+  @eq_subst Nat (add (succ q) n) (succ (add q n)) (fun (z : Nat) => Lt k z) (succ_add n q) h
+theorem rm_bound_unshift (q n k : Nat) (h : Lt k (add q (succ n))) : Lt k (add (succ q) n) :=
+  @eq_subst Nat (succ (add q n)) (add (succ q) n) (fun (z : Nat) => Lt k z) (@eq_symm Nat (add (succ q) n) (succ (add q n)) (succ_add n q)) h
+
+# One more agreeing offset at q extends agreement on [q+1, d) to [q, d).
+theorem rm_agree_cons (m : Nat -> Nat) (p T q d : Nat) (here : Eq Nat (m (add p q)) (m (add T q))) (rest : RmAgree m p T (succ q) d) : RmAgree m p T q d :=
+  fun (k : Nat) (lo : Le q k) (hi : Lt k d) =>
+    rm_le_cases q k lo (Eq Nat (m (add p k)) (m (add T k)))
+      (fun (lt : Lt q k) => rest k lt hi)
+      (fun (e : Eq Nat q k) => @eq_subst Nat q k (fun (z : Nat) => Eq Nat (m (add p z)) (m (add T z))) e here)
+
+theorem mis_none (m : Nat -> Nat) (p T : Nat) : forall (n q : Nat), Eq NOpt (rmMis m p T n q) nnone -> RmAgree m p T q (add q n) :=
+  natInd (fun (n : Nat) => forall (q : Nat), Eq NOpt (rmMis m p T n q) nnone -> RmAgree m p T q (add q n))
+    (fun (q : Nat) (e : Eq NOpt nnone nnone) (k : Nat) (lo : Le q k) (hi : Lt k q) => lt_irrefl k (Eq Nat (m (add p k)) (m (add T k))) (le_trans (succ k) q k hi lo))
+    (fun (n : Nat) (ih : forall (q : Nat), Eq NOpt (rmMis m p T n q) nnone -> RmAgree m p T q (add q n)) (q : Nat) (e : Eq NOpt (rmMis m p T (succ n) q) nnone) =>
+      rm_bit_cases (beq (m (add p q)) (m (add T q))) (RmAgree m p T q (add q (succ n)))
+        (fun (y : Holds (beq (m (add p q)) (m (add T q)))) =>
+          rm_agree_cons m p T q (add q (succ n)) (beq_sound (m (add p q)) (m (add T q)) y)
+            (fun (k : Nat) (lo : Le (succ q) k) (hi : Lt k (add q (succ n))) =>
+              ih (succ q) (@eq_trans NOpt (rmMis m p T n (succ q)) (rmMis m p T (succ n) q) nnone
+                  (@eq_symm NOpt (rmMis m p T (succ n) q) (rmMis m p T n (succ q)) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) y)) e)
+                k lo (rm_bound_unshift q n k hi)))
+        (fun (f : Same (beq (m (add p q)) (m (add T q))) no) =>
+          no_some_none q (RmAgree m p T q (add q (succ n)))
+            (@eq_trans NOpt (nsome q) (rmMis m p T (succ n) q) nnone
+              (@eq_symm NOpt (rmMis m p T (succ n) q) (nsome q) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) f)) e)))
+
+def RmMisAt (m : Nat -> Nat) (p T q n d : Nat) : Prop :=
+  And (Le q d) (And (Lt d (add q n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d)))
+
+theorem mis_some (m : Nat -> Nat) (p T : Nat) : forall (n q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> RmMisAt m p T q n d :=
+  natInd (fun (n : Nat) => forall (q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> RmMisAt m p T q n d)
+    (fun (q d : Nat) (e : Eq NOpt nnone (nsome d)) => no_some_none d (RmMisAt m p T q zero d) (@eq_symm NOpt nnone (nsome d) e))
+    (fun (n : Nat) (ih : forall (q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> RmMisAt m p T q n d) (q d : Nat) (e : Eq NOpt (rmMis m p T (succ n) q) (nsome d)) =>
+      rm_bit_cases (beq (m (add p q)) (m (add T q))) (RmMisAt m p T q (succ n) d)
+        (fun (y : Holds (beq (m (add p q)) (m (add T q)))) =>
+          (fun (r : RmMisAt m p T (succ q) n d) =>
+            @and_intro (Le q d) (And (Lt d (add q (succ n))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d)))
+              (lt_le q d (@and_left (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r))
+              (@and_intro (Lt d (add q (succ n))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d))
+                (rm_bound_shift q n d (@and_left (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d)) (@and_right (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r)))
+                (@and_intro (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d)
+                  (@and_left (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d) (@and_right (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d)) (@and_right (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r)))
+                  (rm_agree_cons m p T q d (beq_sound (m (add p q)) (m (add T q)) y)
+                    (@and_right (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d) (@and_right (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d)) (@and_right (Le (succ q) d) (And (Lt d (add (succ q) n)) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T (succ q) d))) r)))))))
+          (ih (succ q) d (@eq_trans NOpt (rmMis m p T n (succ q)) (rmMis m p T (succ n) q) (nsome d)
+            (@eq_symm NOpt (rmMis m p T (succ n) q) (rmMis m p T n (succ q)) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) y)) e)))
+        (fun (f : Same (beq (m (add p q)) (m (add T q))) no) =>
+          @eq_subst Nat q d (fun (z : Nat) => RmMisAt m p T q (succ n) z)
+            (no_some_inj q d (@eq_trans NOpt (nsome q) (rmMis m p T (succ n) q) (nsome d)
+              (@eq_symm NOpt (rmMis m p T (succ n) q) (nsome q) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T n (succ q)) (nsome q) f)) e))
+            (@and_intro (Le q q) (And (Lt q (add q (succ n))) (And (Not (Eq Nat (m (add p q)) (m (add T q)))) (RmAgree m p T q q)))
+              (le_refl q)
+              (@and_intro (Lt q (add q (succ n))) (And (Not (Eq Nat (m (add p q)) (m (add T q)))) (RmAgree m p T q q))
+                (rm_bound_shift q n q (le_add_r (succ q) n))
+                (@and_intro (Not (Eq Nat (m (add p q)) (m (add T q)))) (RmAgree m p T q q)
+                  (rm_beq_ne (m (add p q)) (m (add T q)) f)
+                  (fun (k : Nat) (lo : Le q k) (hi : Lt k q) => lt_irrefl k (Eq Nat (m (add p k)) (m (add T k))) (le_trans (succ k) q k hi lo)))))))
+
+# level_lookup's outer loop (Lean `scan`, stop component). Before every
+# candidate p the cursor cell C is tested, then up to min fuel 80 words are
+# compared with the temporary T. A mismatch at q costs q + 1.
+def Stop : Type := %type
+def shit : Nat -> Stop := %ctor
+def sfresh : Nat -> Stop := %ctor
+def sspent : Stop := %ctor
+def sbad : Stop := %ctor
+def noInd : forall (C : NOpt -> Prop), C nnone -> (forall (d : Nat), C (nsome d)) -> forall (o : NOpt), C o := %rec
+
+def rmStep (m : Nat -> Nat) (T : Nat) (r : Nat -> Nat -> Stop) (p f : Nat) : NOpt -> Stop :=
+  noRec (fun (o : NOpt) => Stop) (pick Stop (leb kl80 f) (shit p) sspent) (fun (q : Nat) => r (add p kl80) (natSub f (succ q)))
+def rmScan (m : Nat -> Nat) (T C : Nat) : Nat -> Nat -> Nat -> Stop :=
+  natRec (fun (s : Nat) => Nat -> Nat -> Stop)
+    (fun (p f : Nat) => pick Stop (beq p (m C)) (sfresh p) sbad)
+    (fun (s : Nat) (r : Nat -> Nat -> Stop) (p f : Nat) => pick Stop (beq p (m C)) (sfresh p) (rmStep m T r p f (rmMis m p T (nmin f kl80) zero)))
+
+# First occurrence of u, or the end of the pool, starting at address p.
+def rmTarget (P : TL) (u : Table) (p : Nat) : Stop :=
+  pick Stop (leb (succ (tidx P u)) (tlen P)) (shit (add p (mul (tidx P u) kl80))) (sfresh (add p (mul (tlen P) kl80)))
+def RmScanOK (P : TL) (u : Table) (p f : Nat) (s : Stop) : Prop :=
+  Or (Eq Stop s (rmTarget P u p)) (And (Eq Stop s sspent) (Lt f (mul (tlen P) kl80)))
+
+theorem rm_shift (p n : Nat) : Eq Nat (add p (mul (succ n) kl80)) (add (add p kl80) (mul n kl80)) :=
+  @eq_trans Nat (add p (mul (succ n) kl80)) (add p (add kl80 (mul n kl80))) (add (add p kl80) (mul n kl80))
+    (@eq_congr Nat Nat (mul (succ n) kl80) (add kl80 (mul n kl80)) (add p)
+      (@eq_trans Nat (mul (succ n) kl80) (add (mul n kl80) kl80) (add kl80 (mul n kl80)) (succ_mul n kl80) (add_comm (mul n kl80) kl80)))
+    (@eq_symm Nat (add (add p kl80) (mul n kl80)) (add p (add kl80 (mul n kl80))) (add_assoc p kl80 (mul n kl80)))
+
+theorem rm_pick_addr (c : Bit) (a a2 b b2 : Nat) (ea : Eq Nat a a2) (eb : Eq Nat b b2) :
+    Eq Stop (pick Stop c (shit a) (sfresh b)) (pick Stop c (shit a2) (sfresh b2)) :=
+  @eq_subst Nat a a2 (fun (z : Nat) => Eq Stop (pick Stop c (shit a) (sfresh b)) (pick Stop c (shit z) (sfresh b2))) ea
+    (@eq_subst Nat b b2 (fun (z : Nat) => Eq Stop (pick Stop c (shit a) (sfresh b)) (pick Stop c (shit a) (sfresh z))) eb (@eq_refl Stop (pick Stop c (shit a) (sfresh b))))
+
+theorem target_next (v : Table) (P : TL) (u : Table) (p : Nat) (ne : Same (klTabEqB u v) no) :
+    Eq Stop (rmTarget (tlcons v P) u p) (rmTarget P u (add p kl80)) :=
+  @eq_subst Nat (succ (tidx P u)) (tidx (tlcons v P) u)
+    (fun (z : Nat) => Eq Stop (pick Stop (leb (succ z) (succ (tlen P))) (shit (add p (mul z kl80))) (sfresh (add p (mul (succ (tlen P)) kl80)))) (rmTarget P u (add p kl80)))
+    (@eq_symm Nat (tidx (tlcons v P) u) (succ (tidx P u)) (pick_f Nat (klTabEqB u v) zero (succ (tidx P u)) ne))
+    (rm_pick_addr (leb (succ (tidx P u)) (tlen P)) (add p (mul (succ (tidx P u)) kl80)) (add (add p kl80) (mul (tidx P u) kl80))
+      (add p (mul (succ (tlen P)) kl80)) (add (add p kl80) (mul (tlen P) kl80)) (rm_shift p (tidx P u)) (rm_shift p (tlen P)))
+
+theorem rm_yes_no (b : Bit) (X : Prop) (h1 : Holds b) (h2 : Same b no) : X := holds_no (h2 (fun (c : Bit) => Holds c) h1) X
+theorem rm_sub_cover (f c : Nat) : Le f (add (natSub f c) c) :=
+  lt_or_le f c (Le f (add (natSub f c) c))
+    (fun (lt : Lt f c) => le_trans f c (add (natSub f c) c) (lt_le f c lt)
+      (@eq_subst Nat (add c (natSub f c)) (add (natSub f c) c) (fun (z : Nat) => Le c z) (add_comm c (natSub f c)) (le_add_r c (natSub f c))))
+    (fun (ge : Le c f) => le_of_eq f (add (natSub f c) c) (@eq_symm Nat (add (natSub f c) c) f (sub_add_le c f ge)))
+theorem rm_fuel_bound (f q n : Nat) (hq : Le (succ q) kl80) (ih : Lt (natSub f (succ q)) (mul n kl80)) : Lt f (mul (succ n) kl80) :=
+  @eq_subst Nat (add (mul n kl80) kl80) (mul (succ n) kl80) (fun (z : Nat) => Lt f z) (@eq_symm Nat (mul (succ n) kl80) (add (mul n kl80) kl80) (succ_mul n kl80))
+    (le_trans (succ f) (add (mul n kl80) (succ q)) (add (mul n kl80) kl80)
+      (le_trans (succ f) (succ (add (natSub f (succ q)) (succ q))) (add (mul n kl80) (succ q))
+        (add_le_add_r f (add (natSub f (succ q)) (succ q)) (rm_sub_cover f (succ q)) (succ zero))
+        (@eq_subst Nat (add (succ (natSub f (succ q))) (succ q)) (succ (add (natSub f (succ q)) (succ q))) (fun (z : Nat) => Le z (add (mul n kl80) (succ q)))
+          (succ_add (succ q) (natSub f (succ q)))
+          (add_le_add_r (succ (natSub f (succ q))) (mul n kl80) ih (succ q))))
+      (add_le_add_l (succ q) kl80 (mul n kl80) hq))
+theorem rm_lt_next (p n : Nat) : Lt p (add p (mul (succ n) kl80)) :=
+  le_trans (succ p) (add p kl80) (add p (mul (succ n) kl80)) (add_le_add_l (succ zero) kl80 p decide)
+    (add_le_add_l kl80 (mul (succ n) kl80) p
+      (@eq_subst Nat (add kl80 (mul n kl80)) (mul (succ n) kl80) (fun (z : Nat) => Le kl80 z)
+        (@eq_trans Nat (add kl80 (mul n kl80)) (add (mul n kl80) kl80) (mul (succ n) kl80) (add_comm kl80 (mul n kl80)) (@eq_symm Nat (mul (succ n) kl80) (add (mul n kl80) kl80) (succ_mul n kl80)))
+        (le_add_r kl80 (mul n kl80))))
+
+def RmScanM (m : Nat -> Nat) (T C : Nat) (u : Table) (P : TL) : Prop :=
+  forall (s p f : Nat), Le (tlen P) s -> Eq Nat (m C) (add p (mul (tlen P) kl80)) ->
+    (forall (j : Nat) (v : Table), Eq TOpt (tget P j) (tsome v) -> RmBlock m (add p (mul j kl80)) v) ->
+    RmScanOK P u p f (rmScan m T C s p f)
+
+theorem scan_nil (m : Nat -> Nat) (T C : Nat) (u : Table) : RmScanM m T C u tlnil :=
+  fun (s p f : Nat) (size : Le zero s) (cursor : Eq Nat (m C) p) (entry : forall (j : Nat) (v : Table), Eq TOpt tnone (tsome v) -> RmBlock m (add p (mul j kl80)) v) =>
+    @or_inl (Eq Stop (rmScan m T C s p f) (sfresh p)) (And (Eq Stop (rmScan m T C s p f) sspent) (Lt f zero))
+      (natInd (fun (z : Nat) => Eq Stop (rmScan m T C z p f) (sfresh p))
+        (pick_t Stop (beq p (m C)) (sfresh p) sbad (@eq_subst Nat p (m C) (fun (z : Nat) => Holds (beq p z)) (@eq_symm Nat (m C) p cursor) (rm_beq_refl p)))
+        (fun (z : Nat) (ih : Eq Stop (rmScan m T C z p f) (sfresh p)) =>
+          pick_t Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMis m p T (nmin f kl80) zero)) (@eq_subst Nat p (m C) (fun (z : Nat) => Holds (beq p z)) (@eq_symm Nat (m C) p cursor) (rm_beq_refl p)))
+        s)
+
+# One cons step of the scan. The head block v sits at p, the temporary u at T.
+theorem rm_80_le (n : Nat) : Le kl80 (mul (succ n) kl80) :=
+  @eq_subst Nat (add kl80 (mul n kl80)) (mul (succ n) kl80) (fun (z : Nat) => Le kl80 z)
+    (@eq_trans Nat (add kl80 (mul n kl80)) (add (mul n kl80) kl80) (mul (succ n) kl80) (add_comm kl80 (mul n kl80)) (@eq_symm Nat (mul (succ n) kl80) (add (mul n kl80) kl80) (succ_mul n kl80)))
+    (le_add_r kl80 (mul n kl80))
+
+theorem target_hit (v : Table) (P : TL) (p : Nat) :
+    Eq Stop (rmTarget (tlcons v P) v p) (shit p) :=
+  @eq_subst Nat zero (tidx (tlcons v P) v)
+    (fun (z : Nat) => Eq Stop (pick Stop (leb (succ z) (succ (tlen P))) (shit (add p (mul z kl80))) (sfresh (add p (mul (succ (tlen P)) kl80)))) (shit p))
+    (@eq_symm Nat (tidx (tlcons v P) v) zero (pick_t Nat (klTabEqB v v) zero (succ (tidx P v)) (kl_upto_refl v kl80)))
+    (pick_t Stop (leb (succ zero) (succ (tlen P))) (shit p) (sfresh (add p (mul (succ (tlen P)) kl80))) (le_zero (tlen P)))
+
+theorem scan_same_eq (m : Nat -> Nat) (T : Nat) (u v : Table) (p f : Nat) (tmp : RmBlock m T u) (head : RmBlock m p v)
+    (agree : RmAgree m p T zero (nmin f kl80)) (e : Le kl80 f) : Eq Table v u :=
+  kl_iff_l (KWordsEq v u) (Eq Table v u) (words_iff v u)
+    (fun (q : Nat) (hq : Lt q kl80) =>
+      @eq_trans Nat (klWord v q) (m (add p q)) (klWord u q) (@eq_symm Nat (m (add p q)) (klWord v q) (head q hq))
+        (@eq_trans Nat (m (add p q)) (m (add T q)) (klWord u q)
+          (agree q (le_zero q) (@eq_subst Nat kl80 (nmin f kl80) (fun (z : Nat) => Lt q z) (@eq_symm Nat (nmin f kl80) kl80 (nmin_eq_r f kl80 e)) hq))
+          (tmp q hq)))
+
+theorem scan_same_ok (m : Nat -> Nat) (T : Nat) (u v : Table) (P : TL) (p f : Nat) (tmp : RmBlock m T u) (head : RmBlock m p v)
+    (agree : RmAgree m p T zero (nmin f kl80)) :
+    RmScanOK (tlcons v P) u p f (pick Stop (leb kl80 f) (shit p) sspent) :=
+  bit_cases (leb kl80 f) (RmScanOK (tlcons v P) u p f (pick Stop (leb kl80 f) (shit p) sspent))
+    (fun (e : Same (leb kl80 f) yes) =>
+      @or_inl (Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) (rmTarget (tlcons v P) u p)) (And (Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) sspent) (Lt f (mul (tlen (tlcons v P)) kl80)))
+        (@eq_trans Stop (pick Stop (leb kl80 f) (shit p) sspent) (shit p) (rmTarget (tlcons v P) u p)
+          (pick_t Stop (leb kl80 f) (shit p) sspent e)
+          (@eq_subst Table v u (fun (z : Table) => Eq Stop (shit p) (rmTarget (tlcons v P) z p)) (scan_same_eq m T u v p f tmp head agree e)
+            (@eq_symm Stop (rmTarget (tlcons v P) v p) (shit p) (target_hit v P p)))))
+    (fun (e : Same (leb kl80 f) no) =>
+      @or_inr (Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) (rmTarget (tlcons v P) u p)) (And (Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) sspent) (Lt f (mul (tlen (tlcons v P)) kl80)))
+        (@and_intro (Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) sspent) (Lt f (mul (tlen (tlcons v P)) kl80))
+          (pick_f Stop (leb kl80 f) (shit p) sspent e)
+          (le_trans (succ f) kl80 (mul (succ (tlen P)) kl80)
+            (lt_or_le f kl80 (Lt f kl80) (fun (l : Lt f kl80) => l) (fun (g : Le kl80 f) => rm_yes_no (leb kl80 f) (Lt f kl80) g e))
+            (rm_80_le (tlen P)))))
+
+# A mismatch inside the first 80 words rules out the head table.
+theorem scan_ne (m : Nat -> Nat) (T : Nat) (u v : Table) (p q : Nat) (tmp : RmBlock m T u) (head : RmBlock m p v) (hq : Lt q kl80)
+    (diff : Not (Eq Nat (m (add p q)) (m (add T q)))) : Same (klTabEqB u v) no :=
+  rm_bit_cases (klTabEqB u v) (Same (klTabEqB u v) no)
+    (fun (y : Holds (klTabEqB u v)) =>
+      diff (@eq_trans Nat (m (add p q)) (klWord v q) (m (add T q)) (head q hq)
+        (@eq_trans Nat (klWord v q) (klWord u q) (m (add T q))
+          (@eq_symm Nat (klWord u q) (klWord v q) (@eq_congr Table Nat u v (fun (z : Table) => klWord z q) (kl_iff_l (Holds (klTabEqB u v)) (Eq Table u v) (tab_eqb_iff u v) y)))
+          (@eq_symm Nat (m (add T q)) (klWord u q) (tmp q hq))))
+        (Same (klTabEqB u v) no))
+    (fun (n : Same (klTabEqB u v) no) => n)
+
+# Mismatch at offset d: skip the head, charge d + 1, continue at p + 80.
+theorem scan_miss_ok (m : Nat -> Nat) (T C : Nat) (u v : Table) (P : TL) (p f z d : Nat) (tmp : RmBlock m T u) (head : RmBlock m p v)
+    (ih : RmScanM m T C u P) (size : Le (tlen P) z) (cursor : Eq Nat (m C) (add p (mul (succ (tlen P)) kl80)))
+    (entry : forall (j : Nat) (w : Table), Eq TOpt (tget (tlcons v P) j) (tsome w) -> RmBlock m (add p (mul j kl80)) w)
+    (mis : RmMisAt m p T zero (nmin f kl80) d) :
+    RmScanOK (tlcons v P) u p f (rmScan m T C z (add p kl80) (natSub f (succ d))) :=
+  (fun (hq : Lt d kl80) =>
+    (fun (ne : Same (klTabEqB u v) no) =>
+      ih z (add p kl80) (natSub f (succ d)) size
+        (@eq_trans Nat (m C) (add p (mul (succ (tlen P)) kl80)) (add (add p kl80) (mul (tlen P) kl80)) cursor (rm_shift p (tlen P)))
+        (fun (j : Nat) (w : Table) (g : Eq TOpt (tget P j) (tsome w)) =>
+          @eq_subst Nat (add p (mul (succ j) kl80)) (add (add p kl80) (mul j kl80)) (fun (a : Nat) => RmBlock m a w) (rm_shift p j) (entry (succ j) w g))
+        (RmScanOK (tlcons v P) u p f (rmScan m T C z (add p kl80) (natSub f (succ d))))
+        (fun (hit : Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) (rmTarget P u (add p kl80))) =>
+          @or_inl (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) (rmTarget (tlcons v P) u p)) (And (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent) (Lt f (mul (tlen (tlcons v P)) kl80)))
+            (@eq_trans Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) (rmTarget P u (add p kl80)) (rmTarget (tlcons v P) u p) hit
+              (@eq_symm Stop (rmTarget (tlcons v P) u p) (rmTarget P u (add p kl80)) (target_next v P u p ne))))
+        (fun (sp : And (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent) (Lt (natSub f (succ d)) (mul (tlen P) kl80))) =>
+          @or_inr (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) (rmTarget (tlcons v P) u p)) (And (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent) (Lt f (mul (tlen (tlcons v P)) kl80)))
+            (@and_intro (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent) (Lt f (mul (tlen (tlcons v P)) kl80))
+              (@and_left (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent) (Lt (natSub f (succ d)) (mul (tlen P) kl80)) sp)
+              (rm_fuel_bound f d (tlen P) hq (@and_right (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent) (Lt (natSub f (succ d)) (mul (tlen P) kl80)) sp)))))
+      (scan_ne m T u v p d tmp head hq
+        (@and_left (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T zero d)
+          (@and_right (Lt d (add zero (nmin f kl80))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T zero d))
+            (@and_right (Le zero d) (And (Lt d (add zero (nmin f kl80))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T zero d))) mis)))))
+    (le_trans (succ d) (nmin f kl80) kl80
+      (@eq_subst Nat (add zero (nmin f kl80)) (nmin f kl80) (fun (a : Nat) => Lt d a) (zero_add (nmin f kl80))
+        (@and_left (Lt d (add zero (nmin f kl80))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T zero d))
+          (@and_right (Le zero d) (And (Lt d (add zero (nmin f kl80))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T zero d))) mis)))
+      (nmin_le_r f kl80))
+
+# Lean scan_spec, stop component: induction on the pool.
+theorem scan_cons (m : Nat -> Nat) (T C : Nat) (u v : Table) (P : TL) (tmp : RmBlock m T u) (ih : RmScanM m T C u P) : RmScanM m T C u (tlcons v P) :=
+  fun (s p f : Nat) (size : Le (succ (tlen P)) s) (cursor : Eq Nat (m C) (add p (mul (succ (tlen P)) kl80)))
+      (entry : forall (j : Nat) (w : Table), Eq TOpt (tget (tlcons v P) j) (tsome w) -> RmBlock m (add p (mul j kl80)) w) =>
+    (fun (head : RmBlock m p v) =>
+      natInd (fun (z : Nat) => Le (succ (tlen P)) z -> RmScanOK (tlcons v P) u p f (rmScan m T C z p f))
+        (fun (h : Le (succ (tlen P)) zero) => not_succ_le_zero (tlen P) (RmScanOK (tlcons v P) u p f (rmScan m T C zero p f)) h)
+        (fun (z : Nat) (unused : Le (succ (tlen P)) z -> RmScanOK (tlcons v P) u p f (rmScan m T C z p f)) (h : Le (succ (tlen P)) (succ z)) =>
+          @eq_subst Stop (rmStep m T (rmScan m T C z) p f (rmMis m p T (nmin f kl80) zero)) (rmScan m T C (succ z) p f) (RmScanOK (tlcons v P) u p f)
+            (@eq_symm Stop (rmScan m T C (succ z) p f) (rmStep m T (rmScan m T C z) p f (rmMis m p T (nmin f kl80) zero))
+              (pick_f Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMis m p T (nmin f kl80) zero))
+                (rm_beq_no p (m C) (rm_lt_ne p (m C)
+                  (@eq_subst Nat (add p (mul (succ (tlen P)) kl80)) (m C) (fun (a : Nat) => Lt p a) (@eq_symm Nat (m C) (add p (mul (succ (tlen P)) kl80)) cursor) (rm_lt_next p (tlen P)))))))
+            (noInd (fun (o : NOpt) => Eq NOpt (rmMis m p T (nmin f kl80) zero) o -> RmScanOK (tlcons v P) u p f (rmStep m T (rmScan m T C z) p f o))
+              (fun (e : Eq NOpt (rmMis m p T (nmin f kl80) zero) nnone) =>
+                scan_same_ok m T u v P p f tmp head
+                  (@eq_subst Nat (add zero (nmin f kl80)) (nmin f kl80) (fun (a : Nat) => RmAgree m p T zero a) (zero_add (nmin f kl80)) (mis_none m p T (nmin f kl80) zero e)))
+              (fun (d : Nat) (e : Eq NOpt (rmMis m p T (nmin f kl80) zero) (nsome d)) =>
+                scan_miss_ok m T C u v P p f z d tmp head ih h cursor entry (mis_some m p T (nmin f kl80) zero d e))
+              (rmMis m p T (nmin f kl80) zero) (@eq_refl NOpt (rmMis m p T (nmin f kl80) zero))))
+        s size)
+      (entry zero v (@eq_refl TOpt (tsome v)))
+
+theorem scan_all (m : Nat -> Nat) (T C : Nat) (u : Table) (tmp : RmBlock m T u) : forall (P : TL), RmScanM m T C u P :=
+  tlInd (fun (P : TL) => RmScanM m T C u P) (scan_nil m T C u) (fun (v : Table) (P : TL) (ih : RmScanM m T C u P) => scan_cons m T C u v P tmp ih)
+
+# Attempts and remaining fuel (Lean Search.attempts and Search.left).
+# An attempt records its candidate address and the words it charged.
+def Att : Type := %type
+def att : Nat -> Nat -> Att := %ctor
+def attRec : forall (C : Att -> Type), (forall (p n : Nat), C (att p n)) -> forall (a : Att), C a := %rec
+def attP (a : Att) : Nat := attRec (fun (x : Att) => Nat) (fun (p n : Nat) => p) a
+def attN (a : Att) : Nat := attRec (fun (x : Att) => Nat) (fun (p n : Nat) => n) a
+def AL : Type := %type
+def alnil : AL := %ctor
+def alcons : Att -> AL -> AL := %ctor
+def alRec : forall (C : AL -> Type), C alnil -> (forall (a : Att) (t : AL), C t -> C (alcons a t)) -> forall (l : AL), C l := %rec
+def alInd : forall (C : AL -> Prop), C alnil -> (forall (a : Att) (t : AL), C t -> C (alcons a t)) -> forall (l : AL), C l := %rec
+def alSum (l : AL) : Nat := alRec (fun (x : AL) => Nat) zero (fun (a : Att) (t : AL) (r : Nat) => add (attN a) r) l
+
+def rmMisF (m : Nat -> Nat) (T p f : Nat) : NOpt := rmMis m p T (nmin f kl80) zero
+def rmTStep (r : Nat -> Nat -> AL) (p f : Nat) : NOpt -> AL :=
+  noRec (fun (o : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (r (add p kl80) (natSub f (succ q))))
+def rmLStep (r : Nat -> Nat -> Nat) (p f : Nat) : NOpt -> Nat :=
+  noRec (fun (o : NOpt) => Nat) (natSub f (nmin f kl80)) (fun (q : Nat) => r (add p kl80) (natSub f (succ q)))
+def rmTrace (m : Nat -> Nat) (T C : Nat) : Nat -> Nat -> Nat -> AL :=
+  natRec (fun (s : Nat) => Nat -> Nat -> AL)
+    (fun (p f : Nat) => alnil)
+    (fun (s : Nat) (r : Nat -> Nat -> AL) (p f : Nat) => pick AL (beq p (m C)) alnil (rmTStep r p f (rmMisF m T p f)))
+def rmLeft (m : Nat -> Nat) (T C : Nat) : Nat -> Nat -> Nat -> Nat :=
+  natRec (fun (s : Nat) => Nat -> Nat -> Nat)
+    (fun (p f : Nat) => f)
+    (fun (s : Nat) (r : Nat -> Nat -> Nat) (p f : Nat) => pick Nat (beq p (m C)) f (rmLStep r p f (rmMisF m T p f)))
+
+def RmBal (m : Nat -> Nat) (T C s : Nat) : Prop := forall (p f : Nat), Eq Nat (add (rmLeft m T C s p f) (alSum (rmTrace m T C s p f))) f
+
+# A reported mismatch offset is below min fuel 80.
+theorem mis_lt (m : Nat -> Nat) (T p f d : Nat) (e : Eq NOpt (rmMisF m T p f) (nsome d)) : Lt d (nmin f kl80) :=
+  @eq_subst Nat (add zero (nmin f kl80)) (nmin f kl80) (fun (a : Nat) => Lt d a) (zero_add (nmin f kl80))
+    (@and_left (Lt d (add zero (nmin f kl80))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T zero d))
+      (@and_right (Le zero d) (And (Lt d (add zero (nmin f kl80))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T zero d))) (mis_some m p T (nmin f kl80) zero d e)))
+
+theorem bal_miss (L S f q : Nat) (h : Le (succ q) f) (ih : Eq Nat (add L S) (natSub f (succ q))) : Eq Nat (add L (add (succ q) S)) f :=
+  @eq_trans Nat (add L (add (succ q) S)) (add (add L S) (succ q)) f
+    (@eq_trans Nat (add L (add (succ q) S)) (add L (add S (succ q))) (add (add L S) (succ q))
+      (@eq_congr Nat Nat (add (succ q) S) (add S (succ q)) (add L) (add_comm (succ q) S))
+      (@eq_symm Nat (add (add L S) (succ q)) (add L (add S (succ q))) (add_assoc L S (succ q))))
+    (@eq_subst Nat (natSub f (succ q)) (add L S) (fun (a : Nat) => Eq Nat (add a (succ q)) f) (@eq_symm Nat (add L S) (natSub f (succ q)) ih) (sub_add_le (succ q) f h))
+
+# Lean Checked.balance: left + charge = fuel, for every run.
+theorem scan_balance (m : Nat -> Nat) (T C : Nat) : forall (s : Nat), RmBal m T C s :=
+  natInd (RmBal m T C) (fun (p f : Nat) => @eq_refl Nat f)
+    (fun (z : Nat) (ih : RmBal m T C z) (p f : Nat) =>
+      bit_cases (beq p (m C)) (Eq Nat (add (rmLeft m T C (succ z) p f) (alSum (rmTrace m T C (succ z) p f))) f)
+        (fun (y : Same (beq p (m C)) yes) =>
+          @eq_symm Bit (beq p (m C)) yes y
+            (fun (c : Bit) => Eq Nat (add (pick Nat c f (noRec (fun (o : NOpt) => Nat) (natSub f (nmin f kl80)) (fun (q : Nat) => rmLeft m T C z (add p kl80) (natSub f (succ q))) (rmMisF m T p f)))
+              (alSum (pick AL c alnil (noRec (fun (o : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (rmTrace m T C z (add p kl80) (natSub f (succ q)))) (rmMisF m T p f))))) f)
+            (@eq_refl Nat f))
+        (fun (n : Same (beq p (m C)) no) =>
+          @eq_symm Bit (beq p (m C)) no n
+            (fun (c : Bit) => Eq Nat (add (pick Nat c f (noRec (fun (o : NOpt) => Nat) (natSub f (nmin f kl80)) (fun (q : Nat) => rmLeft m T C z (add p kl80) (natSub f (succ q))) (rmMisF m T p f)))
+              (alSum (pick AL c alnil (noRec (fun (o : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (rmTrace m T C z (add p kl80) (natSub f (succ q)))) (rmMisF m T p f))))) f)
+            (noInd (fun (o : NOpt) => Eq NOpt (rmMisF m T p f) o ->
+                Eq Nat (add (noRec (fun (o2 : NOpt) => Nat) (natSub f (nmin f kl80)) (fun (q : Nat) => rmLeft m T C z (add p kl80) (natSub f (succ q))) o)
+                  (alSum (noRec (fun (o2 : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (rmTrace m T C z (add p kl80) (natSub f (succ q)))) o))) f)
+              (fun (e : Eq NOpt (rmMisF m T p f) nnone) => sub_add_le (nmin f kl80) f (nmin_le_l f kl80))
+              (fun (d : Nat) (e : Eq NOpt (rmMisF m T p f) (nsome d)) =>
+                bal_miss (rmLeft m T C z (add p kl80) (natSub f (succ d))) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d)))) f d
+                  (le_trans (succ d) (nmin f kl80) f (mis_lt m T p f d e) (nmin_le_l f kl80))
+                  (ih (add p kl80) (natSub f (succ d))))
+              (rmMisF m T p f) (@eq_refl NOpt (rmMisF m T p f)))))
+
+# Lean Checked.path: attempt j is at p + 80 j, charges at most 80 words,
+# and j is below the pool size b.
+def RmPath (l : AL) : Nat -> Nat -> Prop :=
+  alRec (fun (x : AL) => Nat -> Nat -> Prop) (fun (p b : Nat) => Truth)
+    (fun (a : Att) (t : AL) (r : Nat -> Nat -> Prop) (p b : Nat) =>
+      And (Eq Nat (attP a) p) (And (Le (attN a) kl80) (natRec (fun (x : Nat) => Prop) Falsity (fun (c : Nat) (w : Prop) => r (add p kl80) c) b))) l
+
+def RmPathL (l : AL) : Prop := forall (p b : Nat), RmPath l p b -> Le (alSum l) (mul b kl80)
+# Lean Checked.cost follows from the path.
+theorem path_sum : forall (l : AL), RmPathL l :=
+  alInd RmPathL (fun (p b : Nat) (h : Truth) => le_zero (mul b kl80))
+    (fun (a : Att) (t : AL) (ih : RmPathL t) (p : Nat) =>
+      natInd (fun (b : Nat) => RmPath (alcons a t) p b -> Le (alSum (alcons a t)) (mul b kl80))
+        (fun (h : RmPath (alcons a t) p zero) =>
+          @and_right (Le (attN a) kl80) Falsity (@and_right (Eq Nat (attP a) p) (And (Le (attN a) kl80) Falsity) h) (Le (alSum (alcons a t)) (mul zero kl80)))
+        (fun (c : Nat) (unused : RmPath (alcons a t) p c -> Le (alSum (alcons a t)) (mul c kl80)) (h : RmPath (alcons a t) p (succ c)) =>
+          @eq_subst Nat (add kl80 (mul c kl80)) (mul (succ c) kl80) (fun (z : Nat) => Le (add (attN a) (alSum t)) z)
+            (@eq_trans Nat (add kl80 (mul c kl80)) (add (mul c kl80) kl80) (mul (succ c) kl80) (add_comm kl80 (mul c kl80)) (@eq_symm Nat (mul (succ c) kl80) (add (mul c kl80) kl80) (succ_mul c kl80)))
+            (add_le_add (attN a) kl80 (alSum t) (mul c kl80)
+              (@and_left (Le (attN a) kl80) (RmPath t (add p kl80) c) (@and_right (Eq Nat (attP a) p) (And (Le (attN a) kl80) (RmPath t (add p kl80) c)) h))
+              (ih (add p kl80) c (@and_right (Le (attN a) kl80) (RmPath t (add p kl80) c) (@and_right (Eq Nat (attP a) p) (And (Le (attN a) kl80) (RmPath t (add p kl80) c)) h))))))
+
+def RmPathM (m : Nat -> Nat) (T C : Nat) (n : Nat) : Prop :=
+  forall (s p f : Nat), Le n s -> Eq Nat (m C) (add p (mul n kl80)) -> RmPath (rmTrace m T C s p f) p n
+
+theorem rm_same_yes (a b : Nat) (e : Eq Nat a b) : Same (beq a b) yes :=
+  @eq_subst Nat a b (fun (z : Nat) => Holds (beq a z)) e (rm_beq_refl a)
+
+theorem path_zero (m : Nat -> Nat) (T C : Nat) : RmPathM m T C zero :=
+  fun (s p f : Nat) (size : Le zero s) (cursor : Eq Nat (m C) (add p (mul zero kl80))) =>
+    natInd (fun (z : Nat) => RmPath (rmTrace m T C z p f) p zero) truth
+      (fun (z : Nat) (unused : RmPath (rmTrace m T C z p f) p zero) =>
+        @eq_symm Bit (beq p (m C)) yes
+          (rm_same_yes p (m C) (@eq_symm Nat (m C) p (@eq_trans Nat (m C) (add p (mul zero kl80)) p cursor (@eq_congr Nat Nat (mul zero kl80) zero (add p) (zero_mul kl80)))))
+          (fun (c : Bit) => RmPath (pick AL c alnil (noRec (fun (o : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (rmTrace m T C z (add p kl80) (natSub f (succ q)))) (rmMisF m T p f))) p zero)
+          truth)
+      s
+
+theorem path_succ (m : Nat -> Nat) (T C n : Nat) (ih : RmPathM m T C n) : RmPathM m T C (succ n) :=
+  fun (s p f : Nat) (size : Le (succ n) s) (cursor : Eq Nat (m C) (add p (mul (succ n) kl80))) =>
+    natInd (fun (z : Nat) => Le (succ n) z -> RmPath (rmTrace m T C z p f) p (succ n))
+      (fun (h : Le (succ n) zero) => not_succ_le_zero n (RmPath (rmTrace m T C zero p f) p (succ n)) h)
+      (fun (z : Nat) (unused : Le (succ n) z -> RmPath (rmTrace m T C z p f) p (succ n)) (h : Le (succ n) (succ z)) =>
+        @eq_symm Bit (beq p (m C)) no
+          (rm_beq_no p (m C) (rm_lt_ne p (m C)
+            (@eq_subst Nat (add p (mul (succ n) kl80)) (m C) (fun (a : Nat) => Lt p a) (@eq_symm Nat (m C) (add p (mul (succ n) kl80)) cursor) (rm_lt_next p n))))
+          (fun (c : Bit) => RmPath (pick AL c alnil (noRec (fun (o : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (rmTrace m T C z (add p kl80) (natSub f (succ q)))) (rmMisF m T p f))) p (succ n))
+          (noInd (fun (o : NOpt) => Eq NOpt (rmMisF m T p f) o ->
+              RmPath (noRec (fun (o2 : NOpt) => AL) (alcons (att p (nmin f kl80)) alnil) (fun (q : Nat) => alcons (att p (succ q)) (rmTrace m T C z (add p kl80) (natSub f (succ q)))) o) p (succ n))
+            (fun (e : Eq NOpt (rmMisF m T p f) nnone) =>
+              @and_intro (Eq Nat p p) (And (Le (nmin f kl80) kl80) Truth) (@eq_refl Nat p)
+                (@and_intro (Le (nmin f kl80) kl80) Truth (nmin_le_r f kl80) truth))
+            (fun (d : Nat) (e : Eq NOpt (rmMisF m T p f) (nsome d)) =>
+              @and_intro (Eq Nat p p) (And (Le (succ d) kl80) (RmPath (rmTrace m T C z (add p kl80) (natSub f (succ d))) (add p kl80) n)) (@eq_refl Nat p)
+                (@and_intro (Le (succ d) kl80) (RmPath (rmTrace m T C z (add p kl80) (natSub f (succ d))) (add p kl80) n)
+                  (le_trans (succ d) (nmin f kl80) kl80 (mis_lt m T p f d e) (nmin_le_r f kl80))
+                  (ih z (add p kl80) (natSub f (succ d)) h (@eq_trans Nat (m C) (add p (mul (succ n) kl80)) (add (add p kl80) (mul n kl80)) cursor (rm_shift p n)))))
+            (rmMisF m T p f) (@eq_refl NOpt (rmMisF m T p f))))
+      s size
+
+theorem scan_path (m : Nat -> Nat) (T C : Nat) : forall (n : Nat), RmPathM m T C n :=
+  natInd (RmPathM m T C) (path_zero m T C) (path_succ m T C)
+
+# Lean Checked.cost: charge <= 80 * pool size.
+theorem scan_cost (m : Nat -> Nat) (T C n s p f : Nat) (size : Le n s) (cursor : Eq Nat (m C) (add p (mul n kl80))) :
+    Le (alSum (rmTrace m T C s p f)) (mul n kl80) :=
+  path_sum (rmTrace m T C s p f) p n (scan_path m T C n s p f size cursor)
+
+def RmGetEx (l : TL) : Prop := forall (i : Nat), Lt i (tlen l) -> Ex Table (fun (v : Table) => Eq TOpt (tget l i) (tsome v))
+theorem tget_lt_some : forall (l : TL), RmGetEx l :=
+  tlInd RmGetEx (fun (i : Nat) (h : Lt i zero) => holds_no h (Ex Table (fun (v : Table) => Eq TOpt (tget tlnil i) (tsome v))))
+    (fun (h : Table) (t : TL) (ih : RmGetEx t) (i : Nat) =>
+      nat_cases i (fun (k : Nat) => Lt k (succ (tlen t)) -> Ex Table (fun (v : Table) => Eq TOpt (tget (tlcons h t) k) (tsome v)))
+        (fun (l : Lt zero (succ (tlen t))) => @ex_intro Table (fun (v : Table) => Eq TOpt (tsome h) (tsome v)) h (@eq_refl TOpt (tsome h)))
+        (fun (j : Nat) (l : Lt (succ j) (succ (tlen t))) => ih j l))
+
+def alLen (l : AL) : Nat := alRec (fun (x : AL) => Nat) zero (fun (a : Att) (t : AL) (r : Nat) => succ r) l
+def alGet (l : AL) : Nat -> Att := alRec (fun (x : AL) => Nat -> Att) (fun (i : Nat) => att zero zero)
+  (fun (a : Att) (t : AL) (r : Nat -> Att) (i : Nat) => natRec (fun (x : Nat) => Att) a (fun (j : Nat) (s : Att) => r j) i) l
+
+def RmAt (l : AL) (p b i : Nat) : Prop := And (Lt i b) (And (Eq Nat (attP (alGet l i)) (add p (mul i kl80))) (Le (attN (alGet l i)) kl80))
+def RmPathG (l : AL) : Prop := forall (p b i : Nat), RmPath l p b -> Lt i (alLen l) -> RmAt l p b i
+# Indexed form of the path, as Lean states it with attempt indices.
+theorem path_get : forall (l : AL), RmPathG l :=
+  alInd RmPathG (fun (p b i : Nat) (h : Truth) (l : Lt i zero) => holds_no l (RmAt alnil p b i))
+    (fun (a : Att) (t : AL) (ih : RmPathG t) (p b : Nat) =>
+      nat_cases b (fun (c : Nat) => forall (i : Nat), RmPath (alcons a t) p c -> Lt i (succ (alLen t)) -> RmAt (alcons a t) p c i)
+        (fun (i : Nat) (h : RmPath (alcons a t) p zero) (l : Lt i (succ (alLen t))) =>
+          @and_right (Le (attN a) kl80) Falsity (@and_right (Eq Nat (attP a) p) (And (Le (attN a) kl80) Falsity) h) (RmAt (alcons a t) p zero i))
+        (fun (c i : Nat) (h : RmPath (alcons a t) p (succ c)) =>
+          nat_cases i (fun (k : Nat) => Lt k (succ (alLen t)) -> RmAt (alcons a t) p (succ c) k)
+            (fun (l : Lt zero (succ (alLen t))) =>
+              @and_intro (Lt zero (succ c)) (And (Eq Nat (attP a) (add p (mul zero kl80))) (Le (attN a) kl80)) (le_zero c)
+                (@and_intro (Eq Nat (attP a) (add p (mul zero kl80))) (Le (attN a) kl80)
+                  (@eq_trans Nat (attP a) p (add p (mul zero kl80)) (@and_left (Eq Nat (attP a) p) (And (Le (attN a) kl80) (RmPath t (add p kl80) c)) h)
+                    (@eq_symm Nat (add p (mul zero kl80)) p (@eq_congr Nat Nat (mul zero kl80) zero (add p) (zero_mul kl80))))
+                  (@and_left (Le (attN a) kl80) (RmPath t (add p kl80) c) (@and_right (Eq Nat (attP a) p) (And (Le (attN a) kl80) (RmPath t (add p kl80) c)) h))))
+            (fun (j : Nat) (l : Lt (succ j) (succ (alLen t))) =>
+              (fun (r : RmAt t (add p kl80) c j) =>
+                @and_intro (Lt j c) (And (Eq Nat (attP (alGet t j)) (add p (mul (succ j) kl80))) (Le (attN (alGet t j)) kl80))
+                  (@and_left (Lt j c) (And (Eq Nat (attP (alGet t j)) (add (add p kl80) (mul j kl80))) (Le (attN (alGet t j)) kl80)) r)
+                  (@and_intro (Eq Nat (attP (alGet t j)) (add p (mul (succ j) kl80))) (Le (attN (alGet t j)) kl80)
+                    (@eq_trans Nat (attP (alGet t j)) (add (add p kl80) (mul j kl80)) (add p (mul (succ j) kl80))
+                      (@and_left (Eq Nat (attP (alGet t j)) (add (add p kl80) (mul j kl80))) (Le (attN (alGet t j)) kl80) (@and_right (Lt j c) (And (Eq Nat (attP (alGet t j)) (add (add p kl80) (mul j kl80))) (Le (attN (alGet t j)) kl80)) r))
+                      (@eq_symm Nat (add p (mul (succ j) kl80)) (add (add p kl80) (mul j kl80)) (rm_shift p j)))
+                    (@and_right (Eq Nat (attP (alGet t j)) (add (add p kl80) (mul j kl80))) (Le (attN (alGet t j)) kl80) (@and_right (Lt j c) (And (Eq Nat (attP (alGet t j)) (add (add p kl80) (mul j kl80))) (Le (attN (alGet t j)) kl80)) r))))
+                (ih (add p kl80) c j (@and_right (Le (attN a) kl80) (RmPath t (add p kl80) c) (@and_right (Eq Nat (attP a) p) (And (Le (attN a) kl80) (RmPath t (add p kl80) c)) h)) l))))
+
+# Lean `lookup`: precharge 80, then scan from the pool base with Cap slots.
+def rmLookupS (m : Nat -> Nat) (T C B Cap f : Nat) : Stop := pick Stop (leb kl80 f) (rmScan m T C Cap B (natSub f kl80)) sspent
+def rmLookupT (m : Nat -> Nat) (T C B Cap f : Nat) : AL := pick AL (leb kl80 f) (rmTrace m T C Cap B (natSub f kl80)) alnil
+def rmLookupL (m : Nat -> Nat) (T C B Cap f : Nat) : Nat := pick Nat (leb kl80 f) (rmLeft m T C Cap B (natSub f kl80)) f
+
+theorem lookup_unpaid (m : Nat -> Nat) (T C B Cap f : Nat) (short : Same (leb kl80 f) no) :
+    And (Eq Stop (rmLookupS m T C B Cap f) sspent) (And (Eq AL (rmLookupT m T C B Cap f) alnil) (Eq Nat (rmLookupL m T C B Cap f) f)) :=
+  @and_intro (Eq Stop (rmLookupS m T C B Cap f) sspent) (And (Eq AL (rmLookupT m T C B Cap f) alnil) (Eq Nat (rmLookupL m T C B Cap f) f))
+    (pick_f Stop (leb kl80 f) (rmScan m T C Cap B (natSub f kl80)) sspent short)
+    (@and_intro (Eq AL (rmLookupT m T C B Cap f) alnil) (Eq Nat (rmLookupL m T C B Cap f) f)
+      (pick_f AL (leb kl80 f) (rmTrace m T C Cap B (natSub f kl80)) alnil short)
+      (pick_f Nat (leb kl80 f) (rmLeft m T C Cap B (natSub f kl80)) f short))
+
+theorem lookup_trace (m : Nat -> Nat) (T C B Cap f : Nat) (paid : Le kl80 f) : Eq AL (rmLookupT m T C B Cap f) (rmTrace m T C Cap B (natSub f kl80)) :=
+  pick_t AL (leb kl80 f) (rmTrace m T C Cap B (natSub f kl80)) alnil paid
+theorem lookup_left (m : Nat -> Nat) (T C B Cap f : Nat) (paid : Le kl80 f) : Eq Nat (rmLookupL m T C B Cap f) (rmLeft m T C Cap B (natSub f kl80)) :=
+  pick_t Nat (leb kl80 f) (rmLeft m T C Cap B (natSub f kl80)) f paid
+
+# Lean lookup_spec, stop component.
+theorem lookup_stop (B T C W Cap f : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u) (paid : Le kl80 f) :
+    RmScanOK P u B (natSub f kl80) (rmLookupS m T C B Cap f) :=
+  @eq_subst Stop (rmScan m T C Cap B (natSub f kl80)) (rmLookupS m T C B Cap f) (RmScanOK P u B (natSub f kl80))
+    (@eq_symm Stop (rmLookupS m T C B Cap f) (rmScan m T C Cap B (natSub f kl80)) (pick_t Stop (leb kl80 f) (rmScan m T C Cap B (natSub f kl80)) sspent paid))
+    (scan_all m T C u tmp P Cap B (natSub f kl80) (rep_cap rep) (rep_cursor rep) (rep_entry rep))
+
+def RmRead (B C : Nat) (m : Nat -> Nat) (P : TL) (a : Att) (i q : Nat) : Prop :=
+  And (Lt i (tlen P)) (And (Eq Nat (attP a) (kAddrG B i)) (And (Lt q kl80) (And (Lt (add (attP a) q) (m C))
+    (Ex Table (fun (v : Table) => And (Eq TOpt (tget P i) (tsome v)) (Eq Nat (m (add (attP a) q)) (klWord v q)))))))
+
+# Lean lookup_read: every compared pool word lies in a represented table
+# below the cursor and holds that table's word. The temporary side is the
+# hypothesis tmp; values below W are rep_fits.
+theorem scan_read (B T C W Cap f : Nat) (m : Nat -> Nat) (P : TL) (rep : RmRep B C W Cap m P) (i q : Nat)
+    (hi : Lt i (alLen (rmTrace m T C Cap B f))) (hq : Lt q (attN (alGet (rmTrace m T C Cap B f) i))) :
+    RmRead B C m P (alGet (rmTrace m T C Cap B f) i) i q :=
+  (fun (r : RmAt (rmTrace m T C Cap B f) B (tlen P) i) =>
+    (fun (ilt : Lt i (tlen P)) (ep : Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (kAddrG B i)) (q80 : Lt q kl80) =>
+      @eq_subst Nat (kAddrG B i) (attP (alGet (rmTrace m T C Cap B f) i)) (fun (z : Nat) => RmRead B C m P (att z zero) i q)
+        (@eq_symm Nat (attP (alGet (rmTrace m T C Cap B f) i)) (kAddrG B i) ep)
+        (@and_intro (Lt i (tlen P)) (And (Eq Nat (kAddrG B i) (kAddrG B i)) (And (Lt q kl80) (And (Lt (add (kAddrG B i) q) (m C))
+            (Ex Table (fun (v : Table) => And (Eq TOpt (tget P i) (tsome v)) (Eq Nat (m (add (kAddrG B i) q)) (klWord v q)))))))
+          ilt
+          (@and_intro (Eq Nat (kAddrG B i) (kAddrG B i)) (And (Lt q kl80) (And (Lt (add (kAddrG B i) q) (m C))
+              (Ex Table (fun (v : Table) => And (Eq TOpt (tget P i) (tsome v)) (Eq Nat (m (add (kAddrG B i) q)) (klWord v q))))))
+            (@eq_refl Nat (kAddrG B i))
+            (@and_intro (Lt q kl80) (And (Lt (add (kAddrG B i) q) (m C)) (Ex Table (fun (v : Table) => And (Eq TOpt (tget P i) (tsome v)) (Eq Nat (m (add (kAddrG B i) q)) (klWord v q)))))
+              q80
+              (@and_intro (Lt (add (kAddrG B i) q) (m C)) (Ex Table (fun (v : Table) => And (Eq TOpt (tget P i) (tsome v)) (Eq Nat (m (add (kAddrG B i) q)) (klWord v q))))
+                (@eq_subst Nat (kAddrG B (tlen P)) (m C) (fun (z : Nat) => Lt (add (kAddrG B i) q) z) (@eq_symm Nat (m C) (kAddrG B (tlen P)) (rep_cursor rep))
+                  (le_trans (succ (add (kAddrG B i) q)) (add (kAddrG B i) kl80) (kAddrG B (tlen P)) (add_le_add_l (succ q) kl80 (kAddrG B i) q80) (address_mono B i (tlen P) ilt)))
+                (tget_lt_some P i ilt (Ex Table (fun (v : Table) => And (Eq TOpt (tget P i) (tsome v)) (Eq Nat (m (add (kAddrG B i) q)) (klWord v q))))
+                  (fun (v : Table) (g : Eq TOpt (tget P i) (tsome v)) =>
+                    @ex_intro Table (fun (w : Table) => And (Eq TOpt (tget P i) (tsome w)) (Eq Nat (m (add (kAddrG B i) q)) (klWord w q))) v
+                      (@and_intro (Eq TOpt (tget P i) (tsome v)) (Eq Nat (m (add (kAddrG B i) q)) (klWord v q)) g (rep_entry rep i v g q q80)))))))))
+      (@and_left (Lt i (tlen P)) (And (Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (add B (mul i kl80))) (Le (attN (alGet (rmTrace m T C Cap B f) i)) kl80)) r)
+      (@and_left (Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (add B (mul i kl80))) (Le (attN (alGet (rmTrace m T C Cap B f) i)) kl80)
+        (@and_right (Lt i (tlen P)) (And (Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (add B (mul i kl80))) (Le (attN (alGet (rmTrace m T C Cap B f) i)) kl80)) r))
+      (le_trans (succ q) (attN (alGet (rmTrace m T C Cap B f) i)) kl80 hq
+        (@and_right (Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (add B (mul i kl80))) (Le (attN (alGet (rmTrace m T C Cap B f) i)) kl80)
+          (@and_right (Lt i (tlen P)) (And (Eq Nat (attP (alGet (rmTrace m T C Cap B f) i)) (add B (mul i kl80))) (Le (attN (alGet (rmTrace m T C Cap B f) i)) kl80)) r))))
+    (path_get (rmTrace m T C Cap B f) B (tlen P) i (scan_path m T C (tlen P) Cap B f (rep_cap rep) (rep_cursor rep)) hi)
+
+# Lean mismatch_again: a mismatch found within n words is found again with
+# any window n2 that still covers it.
+def RmMisA (m : Nat -> Nat) (p T n : Nat) : Prop :=
+  forall (n2 q d : Nat), Eq NOpt (rmMis m p T n q) (nsome d) -> Lt d (add q n2) -> Eq NOpt (rmMis m p T n2 q) (nsome d)
+theorem mis_again (m : Nat -> Nat) (p T : Nat) : forall (n : Nat), RmMisA m p T n :=
+  natInd (RmMisA m p T)
+    (fun (n2 q d : Nat) (e : Eq NOpt nnone (nsome d)) (l : Lt d (add q n2)) => no_some_none d (Eq NOpt (rmMis m p T n2 q) (nsome d)) (@eq_symm NOpt nnone (nsome d) e))
+    (fun (k : Nat) (ih : RmMisA m p T k) (n2 : Nat) =>
+      nat_cases n2 (fun (z : Nat) => forall (q d : Nat), Eq NOpt (rmMis m p T (succ k) q) (nsome d) -> Lt d (add q z) -> Eq NOpt (rmMis m p T z q) (nsome d))
+        (fun (q d : Nat) (e : Eq NOpt (rmMis m p T (succ k) q) (nsome d)) (l : Lt d q) =>
+          lt_irrefl d (Eq NOpt nnone (nsome d)) (le_trans (succ d) q d l (@and_left (Le q d) (And (Lt d (add q (succ k))) (And (Not (Eq Nat (m (add p d)) (m (add T d)))) (RmAgree m p T q d))) (mis_some m p T (succ k) q d e))))
+        (fun (k2 q d : Nat) (e : Eq NOpt (rmMis m p T (succ k) q) (nsome d)) (l : Lt d (add q (succ k2))) =>
+          rm_bit_cases (beq (m (add p q)) (m (add T q))) (Eq NOpt (rmMis m p T (succ k2) q) (nsome d))
+            (fun (y : Holds (beq (m (add p q)) (m (add T q)))) =>
+              @eq_trans NOpt (rmMis m p T (succ k2) q) (rmMis m p T k2 (succ q)) (nsome d) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k2 (succ q)) (nsome q) y)
+                (ih k2 (succ q) d (@eq_trans NOpt (rmMis m p T k (succ q)) (rmMis m p T (succ k) q) (nsome d)
+                    (@eq_symm NOpt (rmMis m p T (succ k) q) (rmMis m p T k (succ q)) (pick_t NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k (succ q)) (nsome q) y)) e)
+                  (rm_bound_unshift q k2 d l)))
+            (fun (n : Same (beq (m (add p q)) (m (add T q))) no) =>
+              @eq_trans NOpt (rmMis m p T (succ k2) q) (nsome q) (nsome d) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k2 (succ q)) (nsome q) n)
+                (@eq_trans NOpt (nsome q) (rmMis m p T (succ k) q) (nsome d)
+                  (@eq_symm NOpt (rmMis m p T (succ k) q) (nsome q) (pick_f NOpt (beq (m (add p q)) (m (add T q))) (rmMis m p T k (succ q)) (nsome q) n)) e))))
+
+theorem nmin_lt (d b : Nat) (hb : Lt d b) (h80 : Lt d kl80) : Lt d (nmin b kl80) :=
+  bit_cases (leb b kl80) (Lt d (nmin b kl80))
+    (fun (y : Same (leb b kl80) yes) => @eq_symm Bit (leb b kl80) yes y (fun (c : Bit) => Lt d (pick Nat c b kl80)) hb)
+    (fun (n : Same (leb b kl80) no) => @eq_symm Bit (leb b kl80) no n (fun (c : Bit) => Lt d (pick Nat c b kl80)) h80)
+theorem rm_le_sub (c S b : Nat) (h : Le (add c S) b) : Le S (natSub b c) :=
+  add_le_cancel_r S (natSub b c) c
+    (le_trans (add S c) b (add (natSub b c) c) (@eq_subst Nat (add c S) (add S c) (fun (z : Nat) => Le z b) (add_comm c S) h) (le_sub_add b c))
+
+def RmAgain (m : Nat -> Nat) (T C s : Nat) : Prop :=
+  forall (p f b : Nat), Not (Eq Stop (rmScan m T C s p f) sspent) -> Le (alSum (rmTrace m T C s p f)) b ->
+    And (Eq Stop (rmScan m T C s p b) (rmScan m T C s p f)) (Eq AL (rmTrace m T C s p b) (rmTrace m T C s p f))
+def RmAg2 (m : Nat -> Nat) (T C z p f b : Nat) (ob o : NOpt) : Prop :=
+  And (Eq Stop (rmStep m T (rmScan m T C z) p b ob) (rmStep m T (rmScan m T C z) p f o)) (Eq AL (rmTStep (rmTrace m T C z) p b ob) (rmTStep (rmTrace m T C z) p f o))
+
+theorem step_again (m : Nat -> Nat) (T C z p f b : Nat) (ih : RmAgain m T C z) :
+    forall (o : NOpt), Eq NOpt (rmMisF m T p f) o -> Not (Eq Stop (rmStep m T (rmScan m T C z) p f o) sspent) ->
+      Le (alSum (rmTStep (rmTrace m T C z) p f o)) b -> RmAg2 m T C z p f b (rmMisF m T p b) o :=
+  noInd (fun (o : NOpt) => Eq NOpt (rmMisF m T p f) o -> Not (Eq Stop (rmStep m T (rmScan m T C z) p f o) sspent) ->
+      Le (alSum (rmTStep (rmTrace m T C z) p f o)) b -> RmAg2 m T C z p f b (rmMisF m T p b) o)
+    (fun (e : Eq NOpt (rmMisF m T p f) nnone) (done : Not (Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) sspent)) (enough : Le (nmin f kl80) b) =>
+      (fun (e80 : Le kl80 f) =>
+        (fun (b80 : Le kl80 b) =>
+          (fun (nbf : Eq Nat (nmin b kl80) (nmin f kl80)) =>
+            @eq_subst NOpt nnone (rmMisF m T p b) (fun (x : NOpt) => RmAg2 m T C z p f b x nnone)
+              (@eq_symm NOpt (rmMisF m T p b) nnone (@eq_trans NOpt (rmMisF m T p b) (rmMisF m T p f) nnone (@eq_congr Nat NOpt (nmin b kl80) (nmin f kl80) (fun (k : Nat) => rmMis m p T k zero) nbf) e))
+              (@and_intro (Eq Stop (pick Stop (leb kl80 b) (shit p) sspent) (pick Stop (leb kl80 f) (shit p) sspent)) (Eq AL (alcons (att p (nmin b kl80)) alnil) (alcons (att p (nmin f kl80)) alnil))
+                (@eq_trans Stop (pick Stop (leb kl80 b) (shit p) sspent) (shit p) (pick Stop (leb kl80 f) (shit p) sspent) (pick_t Stop (leb kl80 b) (shit p) sspent b80)
+                  (@eq_symm Stop (pick Stop (leb kl80 f) (shit p) sspent) (shit p) (pick_t Stop (leb kl80 f) (shit p) sspent e80)))
+                (@eq_congr Nat AL (nmin b kl80) (nmin f kl80) (fun (k : Nat) => alcons (att p k) alnil) nbf)))
+            (@eq_trans Nat (nmin b kl80) kl80 (nmin f kl80) (nmin_eq_r b kl80 b80) (@eq_symm Nat (nmin f kl80) kl80 (nmin_eq_r f kl80 e80))))
+          (@eq_subst Nat (nmin f kl80) kl80 (fun (z2 : Nat) => Le z2 b) (nmin_eq_r f kl80 e80) enough))
+        (bit_cases (leb kl80 f) (Le kl80 f) (fun (y : Same (leb kl80 f) yes) => y)
+          (fun (n : Same (leb kl80 f) no) => done (pick_f Stop (leb kl80 f) (shit p) sspent n) (Le kl80 f))))
+    (fun (d : Nat) (e : Eq NOpt (rmMisF m T p f) (nsome d)) (done : Not (Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent))
+        (enough : Le (add (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d))))) b) =>
+      (fun (r : And (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d))))
+                    (Eq AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d))))) =>
+        @eq_subst NOpt (nsome d) (rmMisF m T p b) (fun (x : NOpt) => RmAg2 m T C z p f b x (nsome d))
+          (@eq_symm NOpt (rmMisF m T p b) (nsome d)
+            (mis_again m p T (nmin f kl80) (nmin b kl80) zero d e
+              (@eq_subst Nat (nmin b kl80) (add zero (nmin b kl80)) (fun (a : Nat) => Lt d a) (@eq_symm Nat (add zero (nmin b kl80)) (nmin b kl80) (zero_add (nmin b kl80)))
+                (nmin_lt d b
+                  (le_trans (succ d) (add (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d))))) b (le_add_r (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d))))) enough)
+                  (le_trans (succ d) (nmin f kl80) kl80 (mis_lt m T p f d e) (nmin_le_r f kl80))))))
+          (@and_intro (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d))))
+              (Eq AL (alcons (att p (succ d)) (rmTrace m T C z (add p kl80) (natSub b (succ d)))) (alcons (att p (succ d)) (rmTrace m T C z (add p kl80) (natSub f (succ d)))))
+            (@and_left (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d)))) (Eq AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d)))) r)
+            (@eq_congr AL AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d))) (alcons (att p (succ d)))
+              (@and_right (Eq Stop (rmScan m T C z (add p kl80) (natSub b (succ d))) (rmScan m T C z (add p kl80) (natSub f (succ d)))) (Eq AL (rmTrace m T C z (add p kl80) (natSub b (succ d))) (rmTrace m T C z (add p kl80) (natSub f (succ d)))) r))))
+        (ih (add p kl80) (natSub f (succ d)) (natSub b (succ d)) done (rm_le_sub (succ d) (alSum (rmTrace m T C z (add p kl80) (natSub f (succ d)))) b enough)))
+
+def RmAgM (m : Nat -> Nat) (T C z p f b : Nat) (c : Bit) : Prop :=
+  And (Eq Stop (pick Stop c (sfresh p) (rmStep m T (rmScan m T C z) p b (rmMisF m T p b))) (pick Stop c (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f))))
+    (Eq AL (pick AL c alnil (rmTStep (rmTrace m T C z) p b (rmMisF m T p b))) (pick AL c alnil (rmTStep (rmTrace m T C z) p f (rmMisF m T p f))))
+
+# Lean scan_again: a finished search repeats exactly under any budget
+# covering its charge.
+theorem scan_again (m : Nat -> Nat) (T C : Nat) : forall (s : Nat), RmAgain m T C s :=
+  natInd (RmAgain m T C)
+    (fun (p f b : Nat) (done : Not (Eq Stop (rmScan m T C zero p f) sspent)) (enough : Le zero b) =>
+      @and_intro (Eq Stop (rmScan m T C zero p b) (rmScan m T C zero p f)) (Eq AL alnil alnil) (@eq_refl Stop (rmScan m T C zero p f)) (@eq_refl AL alnil))
+    (fun (z : Nat) (ih : RmAgain m T C z) (p f b : Nat) (done : Not (Eq Stop (rmScan m T C (succ z) p f) sspent)) (enough : Le (alSum (rmTrace m T C (succ z) p f)) b) =>
+      bit_cases (beq p (m C)) (RmAgM m T C z p f b (beq p (m C)))
+        (fun (y : Same (beq p (m C)) yes) =>
+          @eq_symm Bit (beq p (m C)) yes y (RmAgM m T C z p f b)
+            (@and_intro (Eq Stop (sfresh p) (sfresh p)) (Eq AL alnil alnil) (@eq_refl Stop (sfresh p)) (@eq_refl AL alnil)))
+        (fun (n : Same (beq p (m C)) no) =>
+          @eq_symm Bit (beq p (m C)) no n (RmAgM m T C z p f b)
+            (step_again m T C z p f b ih (rmMisF m T p f) (@eq_refl NOpt (rmMisF m T p f))
+              (fun (h : Eq Stop (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) sspent) =>
+                done (@eq_trans Stop (rmScan m T C (succ z) p f) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) sspent
+                  (pick_f Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) n) h))
+              (@eq_subst AL (rmTrace m T C (succ z) p f) (rmTStep (rmTrace m T C z) p f (rmMisF m T p f)) (fun (l : AL) => Le (alSum l) b)
+                (pick_f AL (beq p (m C)) alnil (rmTStep (rmTrace m T C z) p f (rmMisF m T p f)) n) enough))))
+
+def stopRec : forall (C : Stop -> Type), (forall (p : Nat), C (shit p)) -> (forall (p : Nat), C (sfresh p)) -> C sspent -> C sbad -> forall (s : Stop), C s := %rec
+def stopSpent (s : Stop) : Bit := stopRec (fun (x : Stop) => Bit) (fun (p : Nat) => no) (fun (p : Nat) => no) yes no s
+theorem rm_not_spent (s : Stop) (h : Same (stopSpent s) no) : Not (Eq Stop s sspent) :=
+  fun (e : Eq Stop s sspent) => holds_no (@eq_subst Stop s sspent (fun (z : Stop) => Same (stopSpent z) no) e h (fun (c : Bit) => Holds c) decide)
+theorem target_ne_spent (P : TL) (u : Table) (p : Nat) : Not (Eq Stop (rmTarget P u p) sspent) :=
+  rm_not_spent (rmTarget P u p)
+    (bit_cases (leb (succ (tidx P u)) (tlen P)) (Same (stopSpent (rmTarget P u p)) no)
+      (fun (y : Same (leb (succ (tidx P u)) (tlen P)) yes) => @eq_symm Bit (leb (succ (tidx P u)) (tlen P)) yes y
+        (fun (c : Bit) => Same (stopSpent (pick Stop c (shit (add p (mul (tidx P u) kl80))) (sfresh (add p (mul (tlen P) kl80))))) no) (@eq_refl Bit no))
+      (fun (n : Same (leb (succ (tidx P u)) (tlen P)) no) => @eq_symm Bit (leb (succ (tidx P u)) (tlen P)) no n
+        (fun (c : Bit) => Same (stopSpent (pick Stop c (shit (add p (mul (tidx P u) kl80))) (sfresh (add p (mul (tlen P) kl80))))) no) (@eq_refl Bit no)))
+
+theorem pick_not_spent (c : Bit) (a b : Stop) (ha : Same (stopSpent a) no) (hb : Same (stopSpent b) no) : Same (stopSpent (pick Stop c a b)) no :=
+  bit_cases c (Same (stopSpent (pick Stop c a b)) no)
+    (fun (y : Same c yes) => @eq_symm Bit c yes y (fun (x : Bit) => Same (stopSpent (pick Stop x a b)) no) ha)
+    (fun (n : Same c no) => @eq_symm Bit c no n (fun (x : Bit) => Same (stopSpent (pick Stop x a b)) no) hb)
+
+def RmSpentL (m : Nat -> Nat) (T C s : Nat) : Prop := forall (p f : Nat), Eq Stop (rmScan m T C s p f) sspent -> Eq Nat (rmLeft m T C s p f) zero
+# Lean Checked.stop: an out-of-fuel stop leaves no fuel.
+theorem spent_left (m : Nat -> Nat) (T C : Nat) : forall (s : Nat), RmSpentL m T C s :=
+  natInd (RmSpentL m T C)
+    (fun (p f : Nat) (e : Eq Stop (rmScan m T C zero p f) sspent) =>
+      rm_not_spent (rmScan m T C zero p f) (pick_not_spent (beq p (m C)) (sfresh p) sbad (@eq_refl Bit no) (@eq_refl Bit no)) e (Eq Nat f zero))
+    (fun (z : Nat) (ih : RmSpentL m T C z) (p f : Nat) (e : Eq Stop (rmScan m T C (succ z) p f) sspent) =>
+      bit_cases (beq p (m C)) (Eq Nat (rmLeft m T C (succ z) p f) zero)
+        (fun (y : Same (beq p (m C)) yes) =>
+          rm_not_spent (sfresh p) (@eq_refl Bit no)
+            (@eq_trans Stop (sfresh p) (rmScan m T C (succ z) p f) sspent
+              (@eq_symm Stop (rmScan m T C (succ z) p f) (sfresh p) (pick_t Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) y)) e)
+            (Eq Nat (rmLeft m T C (succ z) p f) zero))
+        (fun (n : Same (beq p (m C)) no) =>
+          @eq_subst Nat (rmLStep (rmLeft m T C z) p f (rmMisF m T p f)) (rmLeft m T C (succ z) p f) (fun (a : Nat) => Eq Nat a zero)
+            (@eq_symm Nat (rmLeft m T C (succ z) p f) (rmLStep (rmLeft m T C z) p f (rmMisF m T p f)) (pick_f Nat (beq p (m C)) f (rmLStep (rmLeft m T C z) p f (rmMisF m T p f)) n))
+            (noInd (fun (o : NOpt) => Eq Stop (rmStep m T (rmScan m T C z) p f o) sspent -> Eq Nat (rmLStep (rmLeft m T C z) p f o) zero)
+              (fun (e2 : Eq Stop (pick Stop (leb kl80 f) (shit p) sspent) sspent) =>
+                bit_cases (leb kl80 f) (Eq Nat (natSub f (nmin f kl80)) zero)
+                  (fun (y : Same (leb kl80 f) yes) =>
+                    rm_not_spent (shit p) (@eq_refl Bit no)
+                      (@eq_trans Stop (shit p) (pick Stop (leb kl80 f) (shit p) sspent) sspent (@eq_symm Stop (pick Stop (leb kl80 f) (shit p) sspent) (shit p) (pick_t Stop (leb kl80 f) (shit p) sspent y)) e2)
+                      (Eq Nat (natSub f (nmin f kl80)) zero))
+                  (fun (n2 : Same (leb kl80 f) no) =>
+                    @eq_subst Nat f (nmin f kl80) (fun (a : Nat) => Eq Nat (natSub f a) zero)
+                      (@eq_symm Nat (nmin f kl80) f (pick_t Nat (leb f kl80) f kl80
+                        (lt_le f kl80 (lt_or_le f kl80 (Lt f kl80) (fun (l : Lt f kl80) => l) (fun (g : Le kl80 f) => rm_yes_no (leb kl80 f) (Lt f kl80) g n2)))))
+                      (sub_eq_zero f f (le_refl f))))
+              (fun (d : Nat) (e2 : Eq Stop (rmScan m T C z (add p kl80) (natSub f (succ d))) sspent) => ih (add p kl80) (natSub f (succ d)) e2)
+              (rmMisF m T p f)
+              (@eq_trans Stop (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) (rmScan m T C (succ z) p f) sspent
+                (@eq_symm Stop (rmScan m T C (succ z) p f) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) (pick_f Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C z) p f (rmMisF m T p f)) n)) e))))
+
+# Lean `required`: 80 plus the charge of the search at the maximum budget
+# 80 + 80 Cap (Lean 17120 with Cap 213).
+def rmRequired (m : Nat -> Nat) (T C B Cap : Nat) : Nat := add kl80 (alSum (rmTrace m T C Cap B (mul Cap kl80)))
+theorem fm_sub (X : Nat) : Eq Nat (natSub (add kl80 X) kl80) X :=
+  @eq_subst Nat (add X kl80) (add kl80 X) (fun (z : Nat) => Eq Nat (natSub z kl80) X) (add_comm X kl80) (add_sub_cancel X kl80)
+theorem required_lean (m : Nat -> Nat) (T C B Cap : Nat) :
+    Eq Nat (rmRequired m T C B Cap) (add kl80 (alSum (rmLookupT m T C B Cap (add kl80 (mul Cap kl80))))) :=
+  @eq_congr AL Nat (rmTrace m T C Cap B (mul Cap kl80)) (rmLookupT m T C B Cap (add kl80 (mul Cap kl80))) (fun (l : AL) => add kl80 (alSum l))
+    (@eq_symm AL (rmLookupT m T C B Cap (add kl80 (mul Cap kl80))) (rmTrace m T C Cap B (mul Cap kl80))
+      (@eq_subst Nat (natSub (add kl80 (mul Cap kl80)) kl80) (mul Cap kl80) (fun (z : Nat) => Eq AL (rmLookupT m T C B Cap (add kl80 (mul Cap kl80))) (rmTrace m T C Cap B z))
+        (fm_sub (mul Cap kl80)) (lookup_trace m T C B Cap (add kl80 (mul Cap kl80)) (le_add_r kl80 (mul Cap kl80)))))
+
+theorem scan_full (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u) :
+    Eq Stop (rmScan m T C Cap B (mul Cap kl80)) (rmTarget P u B) :=
+  scan_all m T C u tmp P Cap B (mul Cap kl80) (rep_cap rep) (rep_cursor rep) (rep_entry rep) (Eq Stop (rmScan m T C Cap B (mul Cap kl80)) (rmTarget P u B))
+    (fun (e : Eq Stop (rmScan m T C Cap B (mul Cap kl80)) (rmTarget P u B)) => e)
+    (fun (sp : And (Eq Stop (rmScan m T C Cap B (mul Cap kl80)) sspent) (Lt (mul Cap kl80) (mul (tlen P) kl80))) =>
+      lt_irrefl (mul Cap kl80) (Eq Stop (rmScan m T C Cap B (mul Cap kl80)) (rmTarget P u B))
+        (le_trans (succ (mul Cap kl80)) (mul (tlen P) kl80) (mul Cap kl80)
+          (@and_right (Eq Stop (rmScan m T C Cap B (mul Cap kl80)) sspent) (Lt (mul Cap kl80) (mul (tlen P) kl80)) sp)
+          (mul_le_mul_r kl80 (tlen P) Cap (rep_cap rep))))
+
+theorem required_le (m : Nat -> Nat) (T C B Cap f : Nat) (paid : Le kl80 f)
+    (same : Eq AL (rmTrace m T C Cap B (mul Cap kl80)) (rmTrace m T C Cap B (natSub f kl80))) : Le (rmRequired m T C B Cap) f :=
+  @eq_subst Nat (add kl80 (natSub f kl80)) f (fun (z : Nat) => Le (rmRequired m T C B Cap) z)
+    (@eq_trans Nat (add kl80 (natSub f kl80)) (add (natSub f kl80) kl80) f (add_comm kl80 (natSub f kl80)) (sub_add_le kl80 f paid))
+    (add_le_add_l (alSum (rmTrace m T C Cap B (mul Cap kl80))) (natSub f kl80) kl80
+      (@eq_subst AL (rmTrace m T C Cap B (natSub f kl80)) (rmTrace m T C Cap B (mul Cap kl80)) (fun (l : AL) => Le (alSum l) (natSub f kl80))
+        (@eq_symm AL (rmTrace m T C Cap B (mul Cap kl80)) (rmTrace m T C Cap B (natSub f kl80)) same)
+        (@eq_subst Nat (add (rmLeft m T C Cap B (natSub f kl80)) (alSum (rmTrace m T C Cap B (natSub f kl80)))) (natSub f kl80) (fun (z : Nat) => Le (alSum (rmTrace m T C Cap B (natSub f kl80))) z)
+          (scan_balance m T C Cap B (natSub f kl80)) (le_add_l (rmLeft m T C Cap B (natSub f kl80)) (alSum (rmTrace m T C Cap B (natSub f kl80)))))))
+
+# Lean lookup_stop (Intern): exact outcome at every budget.
+theorem lookup_exact (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u) (f : Nat) :
+    Eq Stop (rmLookupS m T C B Cap f) (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent) :=
+  bit_cases (leb (rmRequired m T C B Cap) f) (Eq Stop (rmLookupS m T C B Cap f) (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent))
+    (fun (enough : Same (leb (rmRequired m T C B Cap) f) yes) =>
+      (fun (paid : Le kl80 f) =>
+        @eq_trans Stop (rmLookupS m T C B Cap f) (rmScan m T C Cap B (natSub f kl80)) (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent)
+          (pick_t Stop (leb kl80 f) (rmScan m T C Cap B (natSub f kl80)) sspent paid)
+          (@eq_trans Stop (rmScan m T C Cap B (natSub f kl80)) (rmScan m T C Cap B (mul Cap kl80)) (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent)
+            (@and_left (Eq Stop (rmScan m T C Cap B (natSub f kl80)) (rmScan m T C Cap B (mul Cap kl80))) (Eq AL (rmTrace m T C Cap B (natSub f kl80)) (rmTrace m T C Cap B (mul Cap kl80)))
+              (scan_again m T C Cap B (mul Cap kl80) (natSub f kl80)
+                (@eq_subst Stop (rmTarget P u B) (rmScan m T C Cap B (mul Cap kl80)) (fun (z : Stop) => Not (Eq Stop z sspent))
+                  (@eq_symm Stop (rmScan m T C Cap B (mul Cap kl80)) (rmTarget P u B) (scan_full B T C W Cap m P u rep tmp)) (target_ne_spent P u B))
+                (rm_le_sub kl80 (alSum (rmTrace m T C Cap B (mul Cap kl80))) f enough)))
+            (@eq_trans Stop (rmScan m T C Cap B (mul Cap kl80)) (rmTarget P u B) (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent)
+              (scan_full B T C W Cap m P u rep tmp)
+              (@eq_symm Stop (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent) (rmTarget P u B) (pick_t Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent enough)))))
+        (le_trans kl80 (rmRequired m T C B Cap) f (le_add_r kl80 (alSum (rmTrace m T C Cap B (mul Cap kl80)))) enough))
+    (fun (short : Same (leb (rmRequired m T C B Cap) f) no) =>
+      @eq_trans Stop (rmLookupS m T C B Cap f) sspent (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent)
+        (bit_cases (leb kl80 f) (Eq Stop (rmLookupS m T C B Cap f) sspent)
+          (fun (paid : Same (leb kl80 f) yes) =>
+            lookup_stop B T C W Cap f m P u rep tmp paid (Eq Stop (rmLookupS m T C B Cap f) sspent)
+              (fun (hit : Eq Stop (rmLookupS m T C B Cap f) (rmTarget P u B)) =>
+                (fun (st : Eq Stop (rmScan m T C Cap B (natSub f kl80)) (rmTarget P u B)) =>
+                  rm_yes_no (leb (rmRequired m T C B Cap) f) (Eq Stop (rmLookupS m T C B Cap f) sspent)
+                    (required_le m T C B Cap f paid
+                      (@and_right (Eq Stop (rmScan m T C Cap B (mul Cap kl80)) (rmScan m T C Cap B (natSub f kl80))) (Eq AL (rmTrace m T C Cap B (mul Cap kl80)) (rmTrace m T C Cap B (natSub f kl80)))
+                        (scan_again m T C Cap B (natSub f kl80) (mul Cap kl80)
+                          (@eq_subst Stop (rmTarget P u B) (rmScan m T C Cap B (natSub f kl80)) (fun (z : Stop) => Not (Eq Stop z sspent))
+                            (@eq_symm Stop (rmScan m T C Cap B (natSub f kl80)) (rmTarget P u B) st) (target_ne_spent P u B))
+                          (le_trans (alSum (rmTrace m T C Cap B (natSub f kl80))) (mul (tlen P) kl80) (mul Cap kl80)
+                            (scan_cost m T C (tlen P) Cap B (natSub f kl80) (rep_cap rep) (rep_cursor rep))
+                            (mul_le_mul_r kl80 (tlen P) Cap (rep_cap rep))))))
+                    short)
+                  (@eq_trans Stop (rmScan m T C Cap B (natSub f kl80)) (rmLookupS m T C B Cap f) (rmTarget P u B)
+                    (@eq_symm Stop (rmLookupS m T C B Cap f) (rmScan m T C Cap B (natSub f kl80)) (pick_t Stop (leb kl80 f) (rmScan m T C Cap B (natSub f kl80)) sspent paid)) hit))
+              (fun (sp : And (Eq Stop (rmLookupS m T C B Cap f) sspent) (Lt (natSub f kl80) (mul (tlen P) kl80))) =>
+                @and_left (Eq Stop (rmLookupS m T C B Cap f) sspent) (Lt (natSub f kl80) (mul (tlen P) kl80)) sp))
+          (fun (np : Same (leb kl80 f) no) => pick_f Stop (leb kl80 f) (rmScan m T C Cap B (natSub f kl80)) sspent np))
+        (@eq_symm Stop (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent) sspent (pick_f Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent short)))
+
+theorem required_bounds (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (rep : RmRep B C W Cap m P) :
+    And (Le kl80 (rmRequired m T C B Cap)) (Le (rmRequired m T C B Cap) (add kl80 (mul (tlen P) kl80))) :=
+  @and_intro (Le kl80 (rmRequired m T C B Cap)) (Le (rmRequired m T C B Cap) (add kl80 (mul (tlen P) kl80)))
+    (le_add_r kl80 (alSum (rmTrace m T C Cap B (mul Cap kl80))))
+    (add_le_add_l (alSum (rmTrace m T C Cap B (mul Cap kl80))) (mul (tlen P) kl80) kl80
+      (scan_cost m T C (tlen P) Cap B (mul Cap kl80) (rep_cap rep) (rep_cursor rep)))
+
+theorem rm_bal_gen (L S f c : Nat) (h : Le c f) (ih : Eq Nat (add L S) (natSub f c)) : Eq Nat (add L (add c S)) f :=
+  @eq_trans Nat (add L (add c S)) (add (add L S) c) f
+    (@eq_trans Nat (add L (add c S)) (add L (add S c)) (add (add L S) c)
+      (@eq_congr Nat Nat (add c S) (add S c) (add L) (add_comm c S))
+      (@eq_symm Nat (add (add L S) c) (add L (add S c)) (add_assoc L S c)))
+    (@eq_subst Nat (natSub f c) (add L S) (fun (a : Nat) => Eq Nat (add a c) f) (@eq_symm Nat (add L S) (natSub f c) ih) (sub_add_le c f h))
+
+# Lean lookup_left (Intern): no subtraction wraps.
+theorem lookup_left_exact (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u) (f : Nat) :
+    Eq Nat (rmLookupL m T C B Cap f) (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f) :=
+  bit_cases (leb kl80 f) (Eq Nat (rmLookupL m T C B Cap f) (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f))
+    (fun (paid : Same (leb kl80 f) yes) =>
+      @eq_trans Nat (rmLookupL m T C B Cap f) (natSub f (rmRequired m T C B Cap)) (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f)
+        (@eq_trans Nat (rmLookupL m T C B Cap f) (rmLeft m T C Cap B (natSub f kl80)) (natSub f (rmRequired m T C B Cap))
+          (lookup_left m T C B Cap f paid)
+          (bit_cases (leb (rmRequired m T C B Cap) f) (Eq Nat (rmLeft m T C Cap B (natSub f kl80)) (natSub f (rmRequired m T C B Cap)))
+            (fun (enough : Same (leb (rmRequired m T C B Cap) f) yes) =>
+              @eq_symm Nat (natSub f (rmRequired m T C B Cap)) (rmLeft m T C Cap B (natSub f kl80))
+                (le_sub_of_add (rmLeft m T C Cap B (natSub f kl80)) f (rmRequired m T C B Cap)
+                  (rm_bal_gen (rmLeft m T C Cap B (natSub f kl80)) (alSum (rmTrace m T C Cap B (mul Cap kl80))) f kl80 paid
+                    (@eq_subst AL (rmTrace m T C Cap B (natSub f kl80)) (rmTrace m T C Cap B (mul Cap kl80))
+                      (fun (l : AL) => Eq Nat (add (rmLeft m T C Cap B (natSub f kl80)) (alSum l)) (natSub f kl80))
+                      (@and_right (Eq Stop (rmScan m T C Cap B (natSub f kl80)) (rmScan m T C Cap B (mul Cap kl80))) (Eq AL (rmTrace m T C Cap B (natSub f kl80)) (rmTrace m T C Cap B (mul Cap kl80)))
+                        (scan_again m T C Cap B (mul Cap kl80) (natSub f kl80)
+                          (@eq_subst Stop (rmTarget P u B) (rmScan m T C Cap B (mul Cap kl80)) (fun (z : Stop) => Not (Eq Stop z sspent))
+                            (@eq_symm Stop (rmScan m T C Cap B (mul Cap kl80)) (rmTarget P u B) (scan_full B T C W Cap m P u rep tmp)) (target_ne_spent P u B))
+                          (rm_le_sub kl80 (alSum (rmTrace m T C Cap B (mul Cap kl80))) f enough)))
+                      (scan_balance m T C Cap B (natSub f kl80))))))
+            (fun (short : Same (leb (rmRequired m T C B Cap) f) no) =>
+              @eq_trans Nat (rmLeft m T C Cap B (natSub f kl80)) zero (natSub f (rmRequired m T C B Cap))
+                (spent_left m T C Cap B (natSub f kl80)
+                  (@eq_trans Stop (rmScan m T C Cap B (natSub f kl80)) (rmLookupS m T C B Cap f) sspent
+                    (@eq_symm Stop (rmLookupS m T C B Cap f) (rmScan m T C Cap B (natSub f kl80)) (pick_t Stop (leb kl80 f) (rmScan m T C Cap B (natSub f kl80)) sspent paid))
+                    (@eq_trans Stop (rmLookupS m T C B Cap f) (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent) sspent
+                      (lookup_exact B T C W Cap m P u rep tmp f)
+                      (pick_f Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent short))))
+                (@eq_symm Nat (natSub f (rmRequired m T C B Cap)) zero
+                  (sub_eq_zero (rmRequired m T C B Cap) f (le_of_not_le (rmRequired m T C B Cap) f (bit_no_not (leb (rmRequired m T C B Cap) f) short)))))))
+        (@eq_symm Nat (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f) (natSub f (rmRequired m T C B Cap)) (pick_t Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f paid)))
+    (fun (np : Same (leb kl80 f) no) =>
+      @eq_trans Nat (rmLookupL m T C B Cap f) f (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f)
+        (pick_f Nat (leb kl80 f) (rmLeft m T C Cap B (natSub f kl80)) f np)
+        (@eq_symm Nat (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f) f (pick_f Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f np)))

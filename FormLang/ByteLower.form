@@ -1,4 +1,4 @@
-import ByteZero
+import ByteMach
 import ByteGEval
 import ByteWin
 
@@ -52,7 +52,7 @@ def SubAl : Basic -> (Nat -> Nat) -> Prop := basicRec (fun (x : Basic) => (Nat -
   (fun (k : SW) (ra rs : Nat) (r : Nat -> Nat) => Eq Nat (natMod (r ra) (swBytes k)) zero)
 
 # The 64-bit word view of a byte memory: word `a` is bytes [8a, 8a+8).
-def wordView : Mem -> Nat -> Nat := fun (m : Mem) (a : Nat) => rdLE b256 eight m (mulR eight a)
+def wordView : BtMem -> Nat -> Nat := fun (m : BtMem) (a : Nat) => rdLE b256 eight m (mulR eight a)
 
 # Every executed store writes a value below 2^64 (= b256^8), every sub-word access is aligned.
 def Fit64 : Basic -> MSt -> Prop := fun (b : Basic) (st : MSt) => basicRec (fun (x : Basic) => Prop)
@@ -73,7 +73,7 @@ theorem brW (st : MSt) (b : BSt) (h : BRel st b) : WF b256 (bmem b) :=
 theorem brM (st : MSt) (b : BSt) (h : BRel st b) (a : Nat) : Eq Nat (wordView (bmem b) a) (smem st a) :=
   @and_right (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a))
     (@and_right (Eq (Nat -> Nat) (bregs b) (sregs st)) (And (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a))) h) a
-theorem brI (r1 r2 : Nat -> Nat) (m1 : Mem) (m2 : Nat -> Nat) (er : Eq (Nat -> Nat) r1 r2) (w : WF b256 m1) (em : forall (a : Nat), Eq Nat (wordView m1 a) (m2 a)) :
+theorem brI (r1 r2 : Nat -> Nat) (m1 : BtMem) (m2 : Nat -> Nat) (er : Eq (Nat -> Nat) r1 r2) (w : WF b256 m1) (em : forall (a : Nat), Eq Nat (wordView m1 a) (m2 a)) :
     BRel (mst r2 m2) (bst r1 m1) :=
   @and_intro (Eq (Nat -> Nat) r1 r2) (And (WF b256 m1) (forall (a : Nat), Eq Nat (wordView m1 a) (m2 a))) er
     (@and_intro (WF b256 m1) (forall (a : Nat), Eq Nat (wordView m1 a) (m2 a)) w em)
@@ -94,7 +94,7 @@ theorem n256_b : Eq Nat n256 b256 := eq_refl b256
 theorem ppw (e : Nat) : Eq Nat (natPow n256 e) (pw b256 e) := eq_trans (pw_pow n256 e) (eq_congr (fun (B : Nat) => pw B e) n256_b)
 theorem x_split (x : Nat) : Eq Nat (add (mulR eight (natDiv x eight)) (natMod x eight)) x :=
   eq_trans (bn_add_comm (mulR eight (dv eight x)) (md eight x)) (dmL eight decide x)
-theorem w_split (o kb : Nat) (hin : Holds (leb (add o kb) eight)) : Eq Nat (add o (add kb (natSub eight (add o kb)))) eight :=
+theorem bl_w_split (o kb : Nat) (hin : Holds (leb (add o kb) eight)) : Eq Nat (add o (add kb (natSub eight (add o kb)))) eight :=
   eq_trans (eq_symm (bn_add_assoc o kb (natSub eight (add o kb)))) (sub_back (add o kb) eight hin)
 theorem gb_pw (w o kb : Nat) : Eq Nat (getB w o kb) (md (pw b256 kb) (dv (pw b256 o) w)) :=
   @eq_trans Nat (getB w o kb) (md (pw b256 kb) (dv (natPow n256 o) w)) (md (pw b256 kb) (dv (pw b256 o) w))
@@ -102,11 +102,11 @@ theorem gb_pw (w o kb : Nat) : Eq Nat (getB w o kb) (md (pw b256 kb) (dv (pw b25
     (eq_congr (fun (P : Nat) => md (pw b256 kb) (dv P w)) (ppw o))
 
 # Aligned sub-word load = getB of the word view (ByteMem `rdLE_sub`).
-theorem ldw_val (m : Mem) (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb)))
+theorem ldw_val (m : BtMem) (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb)))
     (x : Nat) (h : Eq Nat (md kb x) zero) : Eq Nat (rdLE b256 kb m x) (getB (wordView m (natDiv x eight)) (natMod x eight) kb) :=
   eq_symm (eq_trans (gb_pw (wordView m (natDiv x eight)) (natMod x eight) kb)
     (eq_trans (eq_congr (fun (w : Nat) => md (pw b256 kb) (dv (pw b256 (natMod x eight)) w))
-        (rdk_ b256 m (mulR eight (natDiv x eight)) (eq_symm (w_split (natMod x eight) kb (sw_in kb c hkb e8 hall x h)))))
+        (rdk_ b256 m (mulR eight (natDiv x eight)) (eq_symm (bl_w_split (natMod x eight) kb (bw_sw_in kb c hkb e8 hall x h)))))
       (eq_trans (rd_sub b256 b256_pos m (natMod x eight) kb (natSub eight (add (natMod x eight) kb)) (mulR eight (natDiv x eight)))
         (rda_ b256 kb m (x_split x)))))
 
@@ -130,7 +130,7 @@ theorem putE (lo mid hi o kb v : Nat) (hlo : Holds (leb (succ lo) (pw b256 o))) 
     (eq_congr (fun (K0 : Nat) => add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mulR mid (pw b256 o))) (mulR (md K0 v) (pw b256 o))) (ppw kb))
     (put_split (pw b256 o) (pw b256 kb) lo mid hi (md (pw b256 kb) v))))
 
-theorem stw_hit (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a))
+theorem stw_hit (m : BtMem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a))
     (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb)))
     (x : Nat) (h : Eq Nat (md kb x) zero) (v : Nat) :
     Eq Nat (wordView (wrLE b256 kb m x v) (natDiv x eight)) (putB (sm (natDiv x eight)) (natMod x eight) kb v) :=
@@ -138,32 +138,32 @@ theorem stw_hit (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (word
     (add (rdLE b256 (natMod x eight) m (mulR eight (natDiv x eight))) (mulR (pw b256 (natMod x eight)) (add (md (pw b256 kb) v)
       (mulR (pw b256 kb) (rdLE b256 (natSub eight (add (natMod x eight) kb)) m (add (add (mulR eight (natDiv x eight)) (natMod x eight)) kb))))))
     (putB (sm (natDiv x eight)) (natMod x eight) kb v)
-    (eq_trans (rdk_ b256 (wrLE b256 kb m x v) (mulR eight (natDiv x eight)) (eq_symm (w_split (natMod x eight) kb (sw_in kb c hkb e8 hall x h))))
+    (eq_trans (rdk_ b256 (wrLE b256 kb m x v) (mulR eight (natDiv x eight)) (eq_symm (bl_w_split (natMod x eight) kb (bw_sw_in kb c hkb e8 hall x h))))
       (eq_trans (eq_congr (fun (z : Nat) => rdLE b256 (add (natMod x eight) (add kb (natSub eight (add (natMod x eight) kb)))) (wrLE b256 kb m z v) (mulR eight (natDiv x eight))) (eq_symm (x_split x)))
         (wr_sub b256 b256_pos m (natMod x eight) kb (natSub eight (add (natMod x eight) kb)) (mulR eight (natDiv x eight)) v)))
     (eq_symm (eq_trans
       (eq_congr (fun (w : Nat) => putB w (natMod x eight) kb v)
         (eq_trans (eq_symm (hm (natDiv x eight)))
-          (eq_trans (rdk_ b256 m (mulR eight (natDiv x eight)) (eq_symm (w_split (natMod x eight) kb (sw_in kb c hkb e8 hall x h))))
+          (eq_trans (rdk_ b256 m (mulR eight (natDiv x eight)) (eq_symm (bl_w_split (natMod x eight) kb (bw_sw_in kb c hkb e8 hall x h))))
             (win b256 m (natMod x eight) kb (natSub eight (add (natMod x eight) kb)) (mulR eight (natDiv x eight))))))
       (putE (rdLE b256 (natMod x eight) m (mulR eight (natDiv x eight))) (rdLE b256 kb m (add (mulR eight (natDiv x eight)) (natMod x eight)))
         (rdLE b256 (natSub eight (add (natMod x eight) kb)) m (add (add (mulR eight (natDiv x eight)) (natMod x eight)) kb)) (natMod x eight) kb v
         (ltI b256 b256_pos m (natMod x eight) (mulR eight (natDiv x eight))) (ltI b256 b256_pos m kb (add (mulR eight (natDiv x eight)) (natMod x eight))))))
 
-theorem stw_miss (m : Mem) (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb)))
+theorem stw_miss (m : BtMem) (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb)))
     (x : Nat) (h : Eq Nat (md kb x) zero) (v a : Nat) (ne : Eq Nat a (natDiv x eight) -> Falsity) :
     Eq Nat (wordView (wrLE b256 kb m x v) a) (wordView m a) :=
   cgI b256 (wrLE b256 kb m x v) m eight (mulR eight a)
     (fun (y : Nat) (l : Holds (leb (mulR eight a) y)) (u : Holds (leb (succ y) (add (mulR eight a) eight))) =>
-      win_out (natDiv x eight) (natMod x eight) kb y (sw_in kb c hkb e8 hall x h) (blk_out a (natDiv x eight) y ne l u) (Eq Nat (wrLE b256 kb m x v y) (m y))
+      win_out (natDiv x eight) (natMod x eight) kb y (bw_sw_in kb c hkb e8 hall x h) (blk_out a (natDiv x eight) y ne l u) (Eq Nat (wrLE b256 kb m x v y) (m y))
         (fun (lt : Holds (leb (succ y) (add (mulR eight (natDiv x eight)) (natMod x eight)))) =>
           lowI b256 m y kb x v (@eq_subst Nat (add (mulR eight (natDiv x eight)) (natMod x eight)) x (fun (z : Nat) => Holds (leb (succ y) z)) (x_split x) lt))
         (fun (ge : Holds (leb (add (add (mulR eight (natDiv x eight)) (natMod x eight)) kb) y)) =>
           highI b256 m y kb x v (@eq_subst Nat (add (mulR eight (natDiv x eight)) (natMod x eight)) x (fun (z : Nat) => Holds (leb (add z kb) y)) (x_split x) ge)))
-theorem st_hit (m : Mem) (x v : Nat) (hv : Holds (leb (succ v) (pw b256 eight))) : Eq Nat (wordView (wrLE b256 eight m (mulR eight x) v) x) v :=
+theorem st_hit (m : BtMem) (x v : Nat) (hv : Holds (leb (succ v) (pw b256 eight))) : Eq Nat (wordView (wrLE b256 eight m (mulR eight x) v) x) v :=
   eq_trans (rwI b256 b256_pos m eight (mulR eight x) v)
     (eq_trans (tgI b256 eight (trunc_md b256 b256_pos eight) v) (md_small (pw b256 eight) (pw_pos b256 b256_pos eight) v hv))
-theorem st_miss (m : Mem) (x v a : Nat) (ne : Eq Nat a x -> Falsity) : Eq Nat (wordView (wrLE b256 eight m (mulR eight x) v) a) (wordView m a) :=
+theorem st_miss (m : BtMem) (x v a : Nat) (ne : Eq Nat a x -> Falsity) : Eq Nat (wordView (wrLE b256 eight m (mulR eight x) v) a) (wordView m a) :=
   cgI b256 (wrLE b256 eight m (mulR eight x) v) m eight (mulR eight a)
     (fun (y : Nat) (l : Holds (leb (mulR eight a) y)) (u : Holds (leb (succ y) (add (mulR eight a) eight))) =>
       blk_out a x y ne l u (Eq Nat (wrLE b256 eight m (mulR eight x) v y) (m y))
@@ -197,8 +197,8 @@ theorem swP (k : SW) (G : Prop) : (forall (c : Nat), Holds (leb one (swBytes k))
         ex G (fun (c : Nat) (e : Eq Nat (mulR (swBytes k) c) eight) =>
           f c (@and_left (Holds (leb one (swBytes k))) (And (Ex Nat (fun (c : Nat) => Eq Nat (mulR (swBytes k) c) eight)) (Holds (allB eight (chkS (swBytes k))))) (swF k)) e al))
 
-def HM : Mem -> (Nat -> Nat) -> Prop := fun (m : Mem) (sm : Nat -> Nat) => forall (a : Nat), Eq Nat (wordView m a) (sm a)
-theorem ldK (k : SW) (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (x : Nat) (h : Eq Nat (natMod x (swBytes k)) zero) :
+def HM : BtMem -> (Nat -> Nat) -> Prop := fun (m : BtMem) (sm : Nat -> Nat) => forall (a : Nat), Eq Nat (wordView m a) (sm a)
+theorem ldK (k : SW) (m : BtMem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (x : Nat) (h : Eq Nat (natMod x (swBytes k)) zero) :
     Eq Nat (rdLE b256 (wBytes (swWidth k)) m (mulR one x)) (getB (sm (natDiv x eight)) (natMod x eight) (swBytes k)) :=
   swP k (Eq Nat (rdLE b256 (wBytes (swWidth k)) m (mulR one x)) (getB (sm (natDiv x eight)) (natMod x eight) (swBytes k)))
     (fun (c : Nat) (hkb : Holds (leb one (swBytes k))) (e8 : Eq Nat (mulR (swBytes k) c) eight) (al : Holds (allB eight (chkS (swBytes k)))) =>
@@ -207,7 +207,7 @@ theorem ldK (k : SW) (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat 
           (eq_congr (fun (K : Nat) => rdLE b256 K m (mulR one x)) (swWB k)) (eq_congr (rdLE b256 (swBytes k) m) (mr_one x)))
         (@eq_trans Nat (rdLE b256 (swBytes k) m x) (getB (wordView m (natDiv x eight)) (natMod x eight) (swBytes k)) (getB (sm (natDiv x eight)) (natMod x eight) (swBytes k)) (ldw_val m (swBytes k) c hkb e8 al x h)
           (eq_congr (fun (w : Nat) => getB w (natMod x eight) (swBytes k)) (hm (natDiv x eight)))))
-theorem stK (k : SW) (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (x v : Nat) (h : Eq Nat (natMod x (swBytes k)) zero) (a : Nat) :
+theorem stK (k : SW) (m : BtMem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (x v : Nat) (h : Eq Nat (natMod x (swBytes k)) zero) (a : Nat) :
     Eq Nat (wordView (wrLE b256 (wBytes (swWidth k)) m (mulR one x) v) a) (upd sm (natDiv x eight) (putB (sm (natDiv x eight)) (natMod x eight) (swBytes k) v) a) :=
   swP k (Eq Nat (wordView (wrLE b256 (wBytes (swWidth k)) m (mulR one x) v) a) (upd sm (natDiv x eight) (putB (sm (natDiv x eight)) (natMod x eight) (swBytes k) v) a))
     (fun (c : Nat) (hkb : Holds (leb one (swBytes k))) (e8 : Eq Nat (mulR (swBytes k) c) eight) (al : Holds (allB eight (chkS (swBytes k)))) =>
@@ -223,7 +223,7 @@ theorem stK (k : SW) (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat 
           (fun (ne : Eq Nat (natDiv x eight) a -> Falsity) =>
             eq_trans (stw_miss m (swBytes k) c hkb e8 al x h v a (fun (e : Eq Nat a (natDiv x eight)) => ne (eq_symm e)))
               (eq_trans (hm a) (eq_symm (bn_upd_miss sm (natDiv x eight) (putB (sm (natDiv x eight)) (natMod x eight) (swBytes k) v) a ne))))))
-theorem stQ (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (x v : Nat) (hv : Lt v (pw b256 eight)) (a : Nat) :
+theorem stQ (m : BtMem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (x v : Nat) (hv : Lt v (pw b256 eight)) (a : Nat) :
     Eq Nat (wordView (wrLE b256 eight m (mulR eight x) v) a) (upd sm x v a) :=
   bn_eq_or_ne x a (Eq Nat (wordView (wrLE b256 eight m (mulR eight x) v) a) (upd sm x v a))
     (fun (e : Eq Nat x a) => @eq_subst Nat x a (fun (z : Nat) => Eq Nat (wordView (wrLE b256 eight m (mulR eight x) v) z) (upd sm x v z)) e
@@ -231,51 +231,51 @@ theorem stQ (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView
     (fun (ne : Eq Nat x a -> Falsity) =>
       eq_trans (st_miss m x v a (fun (e : Eq Nat a x) => ne (eq_symm e))) (eq_trans (hm a) (eq_symm (bn_upd_miss sm x v a ne))))
 
-theorem brX (st : MSt) (b : BSt) (r1 r2 : Nat -> Nat) (m1 : Mem) (m2 : Nat -> Nat) (e1 : Eq MSt (mst r2 m2) st) (e2 : Eq BSt (bst r1 m1) b)
+theorem brX (st : MSt) (b : BSt) (r1 r2 : Nat -> Nat) (m1 : BtMem) (m2 : Nat -> Nat) (e1 : Eq MSt (mst r2 m2) st) (e2 : Eq BSt (bst r1 m1) b)
     (er : Eq (Nat -> Nat) r1 r2) (w : WF b256 m1) (em : forall (a : Nat), Eq Nat (wordView m1 a) (m2 a)) : BRel st b :=
   @eq_subst BSt (bst r1 m1) b (fun (z : BSt) => BRel st z) e2
     (@eq_subst MSt (mst r2 m2) st (fun (z : MSt) => BRel z (bst r1 m1)) e1 (brI r1 r2 m1 m2 er w em))
-def SimC : Basic -> Prop := fun (bb : Basic) => forall (r sm : Nat -> Nat) (m : Mem), WF b256 m -> (forall (a : Nat), Eq Nat (wordView m a) (sm a)) ->
+def SimC : Basic -> Prop := fun (bb : Basic) => forall (r sm : Nat -> Nat) (m : BtMem), WF b256 m -> (forall (a : Nat), Eq Nat (wordView m a) (sm a)) ->
   Fit64 bb (mst r sm) -> BRel (execB bb (mst r sm)) (bexec b256 (lowB bb) (bst r m))
 theorem sLi (rd n : Nat) : SimC (li rd n) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
       brX (execB (li rd n) (mst r sm)) (bexec b256 (lowB (li rd n)) (bst r m)) (upd r rd n) (upd r rd n) m sm (eq_refl (mst (upd r rd n) sm)) (eq_refl (bst (upd r rd n) m)) (eq_refl (upd r rd n)) w hm
 theorem sAdd (rd a c : Nat) : SimC (iadd rd a c) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
       brX (execB (iadd rd a c) (mst r sm)) (bexec b256 (lowB (iadd rd a c)) (bst r m)) (upd r rd (add (r a) (r c))) (upd r rd (add (r a) (r c))) m sm (eq_refl (mst (upd r rd (add (r a) (r c))) sm)) (eq_refl (bst (upd r rd (add (r a) (r c))) m)) (eq_refl (upd r rd (add (r a) (r c)))) w hm
 theorem sSub (rd a c : Nat) : SimC (isub rd a c) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
       brX (execB (isub rd a c) (mst r sm)) (bexec b256 (lowB (isub rd a c)) (bst r m)) (upd r rd (natSub (r a) (r c))) (upd r rd (natSub (r a) (r c))) m sm (eq_refl (mst (upd r rd (natSub (r a) (r c))) sm)) (eq_refl (bst (upd r rd (natSub (r a) (r c))) m)) (eq_refl (upd r rd (natSub (r a) (r c)))) w hm
 theorem sLd (rd ra : Nat) : SimC (ld rd ra) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
       brX (execB (ld rd ra) (mst r sm)) (bexec b256 (lowB (ld rd ra)) (bst r m)) (upd r rd (wordView m (r ra))) (upd r rd (sm (r ra))) m sm (eq_refl (mst (upd r rd (sm (r ra))) sm)) (eq_refl (bst (upd r rd (wordView m (r ra))) m)) (eq_congr (upd r rd) (hm (r ra))) w hm
 theorem sSt (ra rs : Nat) : SimC (st ra rs) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Lt (r rs) (pw b256 eight)) =>
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Lt (r rs) (pw b256 eight)) =>
       brX (execB (st ra rs) (mst r sm)) (bexec b256 (lowB (st ra rs)) (bst r m)) r r (wrLE b256 eight m (mulR eight (r ra)) (r rs)) (upd sm (r ra) (r rs)) (eq_refl (mst r (upd sm (r ra) (r rs)))) (eq_refl (bst r (wrLE b256 eight m (mulR eight (r ra)) (r rs)))) (eq_refl r)
         (bexec_wf b256 b256_pos (bstr w64 eight ra rs) (bst r m) w) (stQ m sm hm (r ra) (r rs) hf)
 theorem sFe  : SimC (fence) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a)) (hf : Truth) =>
       brX (execB (fence) (mst r sm)) (bexec b256 (lowB (fence)) (bst r m)) r r m sm (eq_refl (mst r sm)) (eq_refl (bst r m)) (eq_refl r) w hm
 theorem sLdw (k : SW) (rd ra : Nat) : SimC (ldw k rd ra) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a))
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a))
         (hf : Eq Nat (natMod (r ra) (swBytes k)) zero) =>
       brX (execB (ldw k rd ra) (mst r sm)) (bexec b256 (lowB (ldw k rd ra)) (bst r m)) (upd r rd (rdLE b256 (wBytes (swWidth k)) m (mulR one (r ra)))) (upd r rd (getB (sm (natDiv (r ra) eight)) (natMod (r ra) eight) (swBytes k))) m sm (eq_refl (mst (upd r rd (getB (sm (natDiv (r ra) eight)) (natMod (r ra) eight) (swBytes k))) sm)) (eq_refl (bst (upd r rd (rdLE b256 (wBytes (swWidth k)) m (mulR one (r ra)))) m))
         (eq_congr (upd r rd) (ldK k m sm hm (r ra) hf)) w hm
 theorem sStw (k : SW) (ra rs : Nat) : SimC (stw k ra rs) :=
-  fun (r sm : Nat -> Nat) (m : Mem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a))
+  fun (r sm : Nat -> Nat) (m : BtMem) (w : WF b256 m) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a))
         (hf : Eq Nat (natMod (r ra) (swBytes k)) zero) =>
       brX (execB (stw k ra rs) (mst r sm)) (bexec b256 (lowB (stw k ra rs)) (bst r m)) r r (wrLE b256 (wBytes (swWidth k)) m (mulR one (r ra)) (r rs)) (upd sm (natDiv (r ra) eight) (putB (sm (natDiv (r ra) eight)) (natMod (r ra) eight) (swBytes k) (r rs))) (eq_refl (mst r (upd sm (natDiv (r ra) eight) (putB (sm (natDiv (r ra) eight)) (natMod (r ra) eight) (swBytes k) (r rs))))) (eq_refl (bst r (wrLE b256 (wBytes (swWidth k)) m (mulR one (r ra)) (r rs)))) (eq_refl r)
         (bexec_wf b256 b256_pos (bstr (swWidth k) one ra rs) (bst r m) w) (stK k m sm hm (r ra) (r rs) hf)
 theorem simB : forall (bb : Basic), SimC bb := basicInd SimC sLi sAdd sSub sLd sSt sFe sLdw sStw
-def bstIndL : forall (C : BSt -> Prop), (forall (r : Nat -> Nat) (m : Mem), C (bst r m)) -> forall (s : BSt), C s := %rec
+def bstIndL : forall (C : BSt -> Prop), (forall (r : Nat -> Nat) (m : BtMem), C (bst r m)) -> forall (s : BSt), C s := %rec
 def SimG : Basic -> MSt -> BSt -> Prop := fun (bb : Basic) (st : MSt) (b : BSt) =>
   BRel st b -> Fit64 bb st -> BRel (execB bb st) (bexec b256 (lowB bb) b)
-theorem simR (bb : Basic) (r sm r1 : Nat -> Nat) (m : Mem) (h : BRel (mst r sm) (bst r1 m)) (hf : Fit64 bb (mst r sm)) :
+theorem simR (bb : Basic) (r sm r1 : Nat -> Nat) (m : BtMem) (h : BRel (mst r sm) (bst r1 m)) (hf : Fit64 bb (mst r sm)) :
     BRel (execB bb (mst r sm)) (bexec b256 (lowB bb) (bst r1 m)) :=
   @eq_subst (Nat -> Nat) r r1 (fun (z : Nat -> Nat) => BRel (execB bb (mst r sm)) (bexec b256 (lowB bb) (bst z m)))
     (@eq_symm (Nat -> Nat) r1 r (brR (mst r sm) (bst r1 m) h))
     (simB bb r sm m (brW (mst r sm) (bst r1 m) h) (brM (mst r sm) (bst r1 m) h) hf)
-# Lean `sim_basic`.
-theorem sim_basic (bb : Basic) (st : MSt) (b : BSt) : SimG bb st b :=
+# Lean `bl_sim_basic`.
+theorem bl_sim_basic (bb : Basic) (st : MSt) (b : BSt) : SimG bb st b :=
   mstInd (fun (st : MSt) => SimG bb st b)
-    (fun (r sm : Nat -> Nat) => bstIndL (fun (b : BSt) => SimG bb (mst r sm) b) (fun (r1 : Nat -> Nat) (m : Mem) => simR bb r sm r1 m) b) st
+    (fun (r sm : Nat -> Nat) => bstIndL (fun (b : BSt) => SimG bb (mst r sm) b) (fun (r1 : Nat -> Nat) (m : BtMem) => simR bb r sm r1 m) b) st

@@ -531,7 +531,12 @@ which is not a refutation.
    don't depend on the context. Without the peel, a shared hypothesis
    such as `hf : Fit64 ..`, whose type unfolds to a unary 2^64, was
    normalized as part of the whole statement and ran out of budget
-   (kq_repro q1). Regressions and mutants (no peel, no domain check)
+   (kq_repro q1). The peel needs the same binder on both sides. A folded
+   expected type (`FFrame F m t`) against the Pi of a lambda is not
+   unfolded here: doing so fixed that shape (ZzRacG budget to pass) but
+   made X86Ex 2.4x slower, because the peeled bodies lose the folded
+   side's memoized normal form. State such lemmas for a variable state
+   and instantiate (zz_fr via zz_frg). Regressions and mutants (no peel, no domain check)
    are in scripts/test-form-budget.py. Folded majors of an over-applied
    recursor (`execL (x1 i) t`, major at the recursor's arity, not last)
    are found on the give-up path when the major's value is lambdas over a
@@ -694,6 +699,38 @@ must be byte-identical, and the audit must pass.
 * a declaration over its own fuel limit still reports 301
 * forced `natRec` over `pow2 n47` reports 301, not acceptance
 * a constructor after `%rec` is still rejected
+
+## Closure capacity
+
+As implemented in bootstrap/imports, compile, module and parse. An import
+closure holds at most 1048576 source bytes (error 305), each file at most
+131072. Four derived tables have their own caps and errors, so a closure
+under the byte cap can still be refused with a named reason:
+
+| Table | Cap | Error |
+| --- | ---: | --- |
+| Expanded proof jobs (host 1000000..2100000) | 1100000 words | 306 |
+| Module name trie (six words per node) | 957624 nodes | 307 |
+| Term tokens (three words each) | 699999 | 308 |
+| Term name trie (four words per node) | 786432 nodes | 309 |
+
+`scripts/test-closure-limits.py` reaches each error, checks a closure
+just over the old 786432-byte cap, and removes each bound check in a
+mutant to confirm the message is lost.
+
+Open:
+
+* A 1.5 MiB closure needs a host memory redesign. Expanded jobs must stay in
+  host [1000000, 2100000) below the ISA copy, and every other host window
+  of that size is used by modules that run after compilation.
+* Option B, not started: remove the per-stage 16 Mi-word window ceiling
+  with segmented or streamed source and term buffers, so closures beyond
+  the hard maximum of about 1.8 MiB fit. It is the only route toward 4 MiB.
+
+Known failure: `scripts/test-proof-replay.py` stops in `cross_build`
+because `bootstrap/zero/monitor.hex` exits 1 on the cold tree. The same
+monitor run on an extract of 5d763b65~ (`git archive`, with `core/`
+programs copied in) also exits 1, so the failure predates the cap change.
 
 ## Per-declaration budget
 

@@ -1,0 +1,265 @@
+import NatMinMax
+import NatInt
+import PList
+
+# Port of FormLang/Levenshtein/Unary.lean (namespace FormLang.MyersUnary).
+# Generalized from UInt8 to any element type A with a decidable equality
+# test e (DecEq A e); UInt8 with its equality is one instance. distance is
+# the same unit-cost recurrence, by nested list recursion; "1 + d" is
+# succ d and "(if x = y then 0 else 1) + d" is luCell. count a uses e a y.
+# List.Sublist is the impredicative LuSub with its three constructors.
+# Status: lower/step (as lu_step1/lu_step0), unary, symmetric, length_lb
+# and subsequence are all PROVED. No axioms.
+
+def luCell : forall (A : Type), (A -> A -> Bit) -> A -> A -> Nat -> Nat :=
+  fun (A : Type) (e : A -> A -> Bit) (x y : A) (d : Nat) => pick Nat (e x y) d (succ d)
+def luDist : forall (A : Type), (A -> A -> Bit) -> List A -> List A -> Nat := fun (A : Type) (e : A -> A -> Bit) (xs : List A) =>
+  lrec A (fun (l : List A) => List A -> Nat) (fun (ys : List A) => length A ys)
+    (fun (x : A) (xt : List A) (r : List A -> Nat) =>
+      lrec A (fun (l : List A) => Nat) (succ (length A xt))
+        (fun (y : A) (yt : List A) (ri : Nat) => nmin (succ (r (consL A y yt))) (nmin (succ ri) (luCell A e x y (r yt))))) xs
+def luCount : forall (A : Type), (A -> A -> Bit) -> A -> List A -> Nat := fun (A : Type) (e : A -> A -> Bit) (a : A) (l : List A) =>
+  lrec A (fun (l : List A) => Nat) zero (fun (y : A) (yt : List A) (r : Nat) => pick Nat (e a y) (succ r) r) l
+def luRep : forall (A : Type), A -> Nat -> List A := fun (A : Type) (a : A) (n : Nat) =>
+  natRec (fun (k : Nat) => List A) (nilL A) (fun (k : Nat) (r : List A) => consL A a r) n
+def luU : Nat -> Nat -> Nat -> Nat := fun (n m k : Nat) => natSub (natMax n m) (nmin n k)
+def luF : Nat -> Nat -> Nat -> Nat := fun (p q c : Nat) => nmin (succ p) (nmin (succ q) c)
+
+theorem lu_congr3 (f : Nat -> Nat -> Nat -> Nat) (a a2 b b2 c c2 : Nat) (ha : Eq Nat a a2) (hb : Eq Nat b b2) (hc : Eq Nat c c2) :
+    Eq Nat (f a b c) (f a2 b2 c2) :=
+  @eq_subst Nat c c2 (fun (z : Nat) => Eq Nat (f a b c) (f a2 b2 z)) hc
+    (@eq_subst Nat b b2 (fun (z : Nat) => Eq Nat (f a b c) (f a2 z c)) hb
+      (@eq_subst Nat a a2 (fun (z : Nat) => Eq Nat (f a b c) (f z b c)) ha (eq_refl (f a b c))))
+theorem lu_sub_congr (a b c d : Nat) (h1 : Eq Nat a b) (h2 : Eq Nat c d) : Eq Nat (natSub a c) (natSub b d) :=
+  lu_congr3 (fun (x y z : Nat) => natSub x y) a b c d zero zero h1 h2 (eq_refl zero)
+
+theorem lu_count_le (A : Type) (e : A -> A -> Bit) (a : A) : forall (l : List A), Le (luCount A e a l) (length A l) :=
+  lind A (fun (l : List A) => Le (luCount A e a l) (length A l)) (le_refl zero)
+    (fun (y : A) (yt : List A) (ih : Le (luCount A e a yt) (length A yt)) =>
+      bit_split (e a y) (fun (c : Bit) => Le (pick Nat c (succ (luCount A e a yt)) (luCount A e a yt)) (succ (length A yt)))
+        (fun (h : Holds (e a y)) => ih)
+        (fun (h : Same (e a y) no) => le_step (luCount A e a yt) (length A yt) ih))
+theorem lu_len_rep (A : Type) (a : A) : forall (n : Nat), Eq Nat (length A (luRep A a n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (length A (luRep A a n)) n) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (length A (luRep A a n)) n) => @eq_congr Nat Nat (length A (luRep A a n)) n succ ih)
+
+# Lean step with b = 1 (a matching byte; lower is the lower-bound half).
+theorem lu_shift (n m k : Nat) : Eq Nat (luU (succ n) (succ m) (succ k)) (luU n m k) :=
+  @eq_trans Nat (luU (succ n) (succ m) (succ k)) (natSub (succ (natMax n m)) (succ (nmin n k))) (luU n m k)
+    (lu_sub_congr (natMax (succ n) (succ m)) (succ (natMax n m)) (nmin (succ n) (succ k)) (succ (nmin n k)) (max_succ n m) (min_succ n k))
+    (nsub_succ_succ (natMax n m) (nmin n k))
+theorem lu_step1 (n m k : Nat) :
+    Eq Nat (luF (luU n (succ m) (succ k)) (luU (succ n) m k) (luU n m k)) (luU (succ n) (succ m) (succ k)) :=
+  @eq_trans Nat (luF (luU n (succ m) (succ k)) (luU (succ n) m k) (luU n m k)) (luU n m k) (luU (succ n) (succ m) (succ k))
+    (min3_eq (succ (luU n (succ m) (succ k))) (succ (luU (succ n) m k)) (luU n m k) (luU n m k)
+      (nsub_pert_c (natMax n m) (natMax n (succ m)) (nmin n k) (nmin n (succ k))
+        (max_mono n n m (succ m) (le_refl n) (le_succ m))
+        (rw_le (nmin n (succ k)) (nmin (succ n) (succ k)) (nmin n (succ k)) (succ (nmin n k)) (eq_refl (nmin n (succ k))) (min_succ n k)
+          (min_mono n (succ n) (succ k) (succ k) (le_succ n) (le_refl (succ k)))))
+      (nsub_pert_c (natMax n m) (natMax (succ n) m) (nmin n k) (nmin (succ n) k)
+        (max_mono n (succ n) m m (le_succ n) (le_refl m))
+        (rw_le (nmin (succ n) k) (nmin (succ n) (succ k)) (nmin (succ n) k) (succ (nmin n k)) (eq_refl (nmin (succ n) k)) (min_succ n k)
+          (min_mono (succ n) (succ n) k (succ k) (le_refl (succ n)) (le_succ k))))
+      (le_refl (luU n m k))
+      (@or_inr (Le (succ (luU n (succ m) (succ k))) (luU n m k)) (Or (Le (succ (luU (succ n) m k)) (luU n m k)) (Le (luU n m k) (luU n m k)))
+        (@or_inr (Le (succ (luU (succ n) m k)) (luU n m k)) (Le (luU n m k) (luU n m k)) (le_refl (luU n m k)))))
+    (@eq_symm Nat (luU (succ n) (succ m) (succ k)) (luU n m k) (lu_shift n m k))
+
+# Lean step with b = 0 (a mismatching byte), needing k <= m.
+theorem lu_step0 (n m k : Nat) (hk : Le k m) :
+    Eq Nat (luF (luU n (succ m) k) (luU (succ n) m k) (succ (luU n m k))) (luU (succ n) (succ m) k) :=
+  let M := natMax n m;
+  let R := natSub (succ M) (nmin (succ n) k);
+  let X := succ (luU n (succ m) k);
+  let Y := succ (luU (succ n) m k);
+  let Z := succ (luU n m k);
+  have hmin : Le (nmin n k) (nmin (succ n) k) := min_mono n (succ n) k k (le_succ n) (le_refl k);
+  @eq_trans Nat (luF (luU n (succ m) k) (luU (succ n) m k) (succ (luU n m k))) R (luU (succ n) (succ m) k)
+  (min3_eq X Y Z R
+    (nsub_pert_a (succ M) (natMax n (succ m)) (nmin (succ n) k) (nmin n k) (max_mono n n m (succ m) (le_refl n) (le_succ m)) hmin)
+    (nsub_pert_a (succ M) (natMax (succ n) m) (nmin (succ n) k) (nmin (succ n) k) (max_mono n (succ n) m m (le_succ n) (le_refl m)) (le_refl (nmin (succ n) k)))
+    (nsub_pert_a (succ M) M (nmin (succ n) k) (nmin n k) (le_refl (succ M)) hmin)
+    (lt_or_le n k (Or (Le X R) (Or (Le Y R) (Le Z R)))
+      (fun (h : Lt n k) =>
+        have hm : Le (succ n) m := le_trans (succ n) k m h hk;
+        have e2 : Eq Nat (nmin (succ n) k) (succ n) := nmin_eq_l (succ n) k h;
+        have eY : Eq Nat (succ (natSub m (succ n))) Y :=
+          @eq_congr Nat Nat (natSub m (succ n)) (luU (succ n) m k) succ
+            (lu_sub_congr m (natMax (succ n) m) (succ n) (nmin (succ n) k)
+              (@eq_symm Nat (natMax (succ n) m) m (max_eq_r (succ n) m hm)) (@eq_symm Nat (nmin (succ n) k) (succ n) e2));
+        have eR : Eq Nat (succ (natSub m (succ n))) R :=
+          @eq_trans Nat (succ (natSub m (succ n))) (natSub (succ m) (succ n)) R
+            (@eq_symm Nat (natSub (succ m) (succ n)) (succ (natSub m (succ n))) (nsub_succ_l m (succ n) hm))
+            (lu_sub_congr (succ m) (succ M) (succ n) (nmin (succ n) k)
+              (@eq_congr Nat Nat m M succ (@eq_symm Nat M m (max_eq_r n m (le_trans n (succ n) m (le_succ n) hm))))
+              (@eq_symm Nat (nmin (succ n) k) (succ n) e2));
+        @or_inr (Le X R) (Or (Le Y R) (Le Z R)) (@or_inl (Le Y R) (Le Z R)
+          (rw_le (succ (natSub m (succ n))) (succ (natSub m (succ n))) Y R eY eR (le_refl (succ (natSub m (succ n)))))))
+      (fun (h : Le k n) =>
+        have eK : Eq Nat (nmin n k) k := nmin_eq_r n k h;
+        have eK1 : Eq Nat (nmin (succ n) k) k := nmin_eq_r (succ n) k (le_step k n h);
+        have eZ : Eq Nat (succ (natSub M k)) Z :=
+          @eq_congr Nat Nat (natSub M k) (luU n m k) succ (lu_sub_congr M M k (nmin n k) (eq_refl M) (@eq_symm Nat (nmin n k) k eK));
+        have eR : Eq Nat (succ (natSub M k)) R :=
+          @eq_trans Nat (succ (natSub M k)) (natSub (succ M) k) R
+            (@eq_symm Nat (natSub (succ M) k) (succ (natSub M k)) (nsub_succ_l M k (le_trans k n M h (le_max_l n m))))
+            (lu_sub_congr (succ M) (succ M) k (nmin (succ n) k) (eq_refl (succ M)) (@eq_symm Nat (nmin (succ n) k) k eK1));
+        @or_inr (Le X R) (Or (Le Y R) (Le Z R)) (@or_inr (Le Y R) (Le Z R)
+          (rw_le (succ (natSub M k)) (succ (natSub M k)) Z R eZ eR (le_refl (succ (natSub M k))))))))
+  (lu_sub_congr (succ M) (natMax (succ n) (succ m)) (nmin (succ n) k) (nmin (succ n) k)
+    (@eq_symm Nat (natMax (succ n) (succ m)) (succ M) (max_succ n m)) (eq_refl (nmin (succ n) k)))
+
+# Lean unary: distance (replicate n a) ys = max n |ys| - min n (count a ys).
+theorem lu_unary (A : Type) (e : A -> A -> Bit) (a : A) : forall (n : Nat) (ys : List A),
+    Eq Nat (luDist A e (luRep A a n) ys) (natSub (natMax n (length A ys)) (nmin n (luCount A e a ys))) :=
+  natInd (fun (n : Nat) => forall (ys : List A), Eq Nat (luDist A e (luRep A a n) ys) (luU n (length A ys) (luCount A e a ys)))
+    (fun (ys : List A) => eq_refl (length A ys))
+    (fun (n : Nat) (ih : forall (ys : List A), Eq Nat (luDist A e (luRep A a n) ys) (luU n (length A ys) (luCount A e a ys))) =>
+      lind A (fun (ys : List A) => Eq Nat (luDist A e (luRep A a (succ n)) ys) (luU (succ n) (length A ys) (luCount A e a ys)))
+        (@eq_congr Nat Nat (length A (luRep A a n)) n succ (lu_len_rep A a n))
+        (fun (y : A) (yt : List A) (tail : Eq Nat (luDist A e (luRep A a (succ n)) yt) (luU (succ n) (length A yt) (luCount A e a yt))) =>
+          @eq_trans Nat (luDist A e (luRep A a (succ n)) (consL A y yt))
+            (luF (luU n (succ (length A yt)) (luCount A e a (consL A y yt))) (luU (succ n) (length A yt) (luCount A e a yt))
+              (luCell A e a y (luU n (length A yt) (luCount A e a yt))))
+            (luU (succ n) (succ (length A yt)) (luCount A e a (consL A y yt)))
+            (lu_congr3 (fun (p q r : Nat) => luF p q (luCell A e a y r))
+              (luDist A e (luRep A a n) (consL A y yt)) (luU n (succ (length A yt)) (luCount A e a (consL A y yt)))
+              (luDist A e (luRep A a (succ n)) yt) (luU (succ n) (length A yt) (luCount A e a yt))
+              (luDist A e (luRep A a n) yt) (luU n (length A yt) (luCount A e a yt))
+              (ih (consL A y yt)) tail (ih yt))
+            (bit_split (e a y)
+              (fun (c : Bit) => Eq Nat
+                (luF (luU n (succ (length A yt)) (pick Nat c (succ (luCount A e a yt)) (luCount A e a yt))) (luU (succ n) (length A yt) (luCount A e a yt))
+                  (pick Nat c (luU n (length A yt) (luCount A e a yt)) (succ (luU n (length A yt) (luCount A e a yt)))))
+                (luU (succ n) (succ (length A yt)) (pick Nat c (succ (luCount A e a yt)) (luCount A e a yt))))
+              (fun (h : Holds (e a y)) => lu_step1 n (length A yt) (luCount A e a yt))
+              (fun (h : Same (e a y) no) => lu_step0 n (length A yt) (luCount A e a yt) (lu_count_le A e a yt)))))
+
+theorem lu_cell_symm (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (x y : A) (d : Nat) : Eq Nat (luCell A e x y d) (luCell A e y x d) :=
+  bit_split (e x y) (fun (c : Bit) => Eq Nat (pick Nat c d (succ d)) (luCell A e y x d))
+    (fun (h : Holds (e x y)) =>
+      @eq_symm Nat (luCell A e y x d) d (pick_t Nat (e y x) d (succ d)
+        (@and_right (Holds (e y x) -> Eq A y x) (Eq A y x -> Holds (e y x)) (de y x)
+          (@eq_symm A x y (@and_left (Holds (e x y) -> Eq A x y) (Eq A x y -> Holds (e x y)) (de x y) h)))))
+    (fun (hn : Same (e x y) no) =>
+      bit_split (e y x) (fun (c : Bit) => Eq Nat (succ d) (pick Nat c d (succ d)))
+        (fun (h : Holds (e y x)) => bit_no_not (e x y) hn
+          (@and_right (Holds (e x y) -> Eq A x y) (Eq A x y -> Holds (e x y)) (de x y)
+            (@eq_symm A y x (@and_left (Holds (e y x) -> Eq A y x) (Eq A y x -> Holds (e y x)) (de y x) h)))
+          (Eq Nat (succ d) d))
+        (fun (h : Same (e y x) no) => eq_refl (succ d)))
+
+theorem lu_dist_nil_r (A : Type) (e : A -> A -> Bit) : forall (ys : List A), Eq Nat (luDist A e ys (nilL A)) (length A ys) :=
+  lind A (fun (ys : List A) => Eq Nat (luDist A e ys (nilL A)) (length A ys)) (eq_refl zero)
+    (fun (y : A) (yt : List A) (ih : Eq Nat (luDist A e yt (nilL A)) (length A yt)) => eq_refl (succ (length A yt)))
+
+theorem lu_symmetric (A : Type) (e : A -> A -> Bit) (de : DecEq A e) : forall (xs ys : List A), Eq Nat (luDist A e xs ys) (luDist A e ys xs) :=
+  lind A (fun (xs : List A) => forall (ys : List A), Eq Nat (luDist A e xs ys) (luDist A e ys xs))
+    (fun (ys : List A) => @eq_symm Nat (luDist A e ys (nilL A)) (length A ys) (lu_dist_nil_r A e ys))
+    (fun (x : A) (xt : List A) (outer : forall (ys : List A), Eq Nat (luDist A e xt ys) (luDist A e ys xt)) =>
+      lind A (fun (ys : List A) => Eq Nat (luDist A e (consL A x xt) ys) (luDist A e ys (consL A x xt)))
+        (eq_refl (succ (length A xt)))
+        (fun (y : A) (yt : List A) (inner : Eq Nat (luDist A e (consL A x xt) yt) (luDist A e yt (consL A x xt))) =>
+          @eq_trans Nat (luDist A e (consL A x xt) (consL A y yt))
+            (luF (luDist A e (consL A y yt) xt) (luDist A e yt (consL A x xt)) (luCell A e y x (luDist A e yt xt)))
+            (luDist A e (consL A y yt) (consL A x xt))
+            (lu_congr3 luF
+              (luDist A e xt (consL A y yt)) (luDist A e (consL A y yt) xt)
+              (luDist A e (consL A x xt) yt) (luDist A e yt (consL A x xt))
+              (luCell A e x y (luDist A e xt yt)) (luCell A e y x (luDist A e yt xt))
+              (outer (consL A y yt)) inner
+              (@eq_trans Nat (luCell A e x y (luDist A e xt yt)) (luCell A e x y (luDist A e yt xt)) (luCell A e y x (luDist A e yt xt))
+                (@eq_congr Nat Nat (luDist A e xt yt) (luDist A e yt xt) (luCell A e x y) (outer yt))
+                (lu_cell_symm A e de x y (luDist A e yt xt))))
+            (min_swap (succ (luDist A e (consL A y yt) xt)) (succ (luDist A e yt (consL A x xt))) (luCell A e y x (luDist A e yt xt)))))
+
+theorem lu_cell_ge (A : Type) (e : A -> A -> Bit) (x y : A) (d : Nat) : Le d (luCell A e x y d) :=
+  bit_split (e x y) (fun (c : Bit) => Le d (pick Nat c d (succ d))) (fun (h : Holds (e x y)) => le_refl d) (fun (h : Same (e x y) no) => le_succ d)
+theorem lu_le_add_min (t c a b : Nat) (ha : Le t (add c a)) (hb : Le t (add c b)) : Le t (add c (nmin a b)) :=
+  bit_cases (leb a b) (Le t (add c (nmin a b)))
+    (fun (q : Same (leb a b) yes) => @eq_symm Bit (leb a b) yes q (fun (z : Bit) => Le t (add c (pick Nat z a b))) ha)
+    (fun (q : Same (leb a b) no) => @eq_symm Bit (leb a b) no q (fun (z : Bit) => Le t (add c (pick Nat z a b))) hb)
+
+# Lean length_lb: |ys| <= |xs| + distance xs ys.
+theorem lu_length_lb (A : Type) (e : A -> A -> Bit) : forall (xs ys : List A), Le (length A ys) (add (length A xs) (luDist A e xs ys)) :=
+  lind A (fun (xs : List A) => forall (ys : List A), Le (length A ys) (add (length A xs) (luDist A e xs ys)))
+    (fun (ys : List A) => le_add_l zero (length A ys))
+    (fun (x : A) (xt : List A) (outer : forall (ys : List A), Le (length A ys) (add (length A xt) (luDist A e xt ys))) =>
+      lind A (fun (ys : List A) => Le (length A ys) (add (succ (length A xt)) (luDist A e (consL A x xt) ys)))
+        (le_zero (add (succ (length A xt)) (succ (length A xt))))
+        (fun (y : A) (yt : List A) (inner : Le (length A yt) (add (succ (length A xt)) (luDist A e (consL A x xt) yt))) =>
+          let lx := length A xt;
+          let d1 := luDist A e xt (consL A y yt);
+          let d3 := luDist A e xt yt;
+          lu_le_add_min (succ (length A yt)) (succ lx) (succ d1) (nmin (succ (luDist A e (consL A x xt) yt)) (luCell A e x y d3))
+            (le_trans (length A yt) (succ (length A yt)) (add (succ lx) d1) (le_succ (length A yt))
+              (le_trans (succ (length A yt)) (add lx d1) (add (succ lx) d1) (outer (consL A y yt)) (add_le_add_r lx (succ lx) (le_succ lx) d1)))
+            (lu_le_add_min (succ (length A yt)) (succ lx) (succ (luDist A e (consL A x xt) yt)) (luCell A e x y d3)
+              inner
+              (le_trans (succ (length A yt)) (add (succ lx) d3) (add (succ lx) (luCell A e x y d3))
+                (rw_le (succ (length A yt)) (succ (add lx d3)) (succ (length A yt)) (add (succ lx) d3)
+                  (eq_refl (succ (length A yt))) (@eq_symm Nat (add (succ lx) d3) (succ (add lx d3)) (succ_add d3 lx)) (outer yt))
+                (add_le_add_l d3 (luCell A e x y d3) (succ lx) (lu_cell_ge A e x y d3))))))
+
+# List.Sublist, impredicatively, with Lean's three constructors.
+def LuSub : forall (A : Type), List A -> List A -> Prop := fun (A : Type) (xs ys : List A) =>
+  forall (P : List A -> List A -> Prop), P (nilL A) (nilL A) ->
+    (forall (l1 l2 : List A) (a : A), P l1 l2 -> P l1 (consL A a l2)) ->
+    (forall (l1 l2 : List A) (a : A), P l1 l2 -> P (consL A a l1) (consL A a l2)) -> P xs ys
+theorem lu_sub_nil (A : Type) : LuSub A (nilL A) (nilL A) :=
+  fun (P : List A -> List A -> Prop) (n : P (nilL A) (nilL A)) (c : forall (l1 l2 : List A) (a : A), P l1 l2 -> P l1 (consL A a l2))
+    (cc : forall (l1 l2 : List A) (a : A), P l1 l2 -> P (consL A a l1) (consL A a l2)) => n
+theorem lu_sub_cons (A : Type) (l1 l2 : List A) (a : A) (h : LuSub A l1 l2) : LuSub A l1 (consL A a l2) :=
+  fun (P : List A -> List A -> Prop) (n : P (nilL A) (nilL A)) (c : forall (l1 l2 : List A) (a : A), P l1 l2 -> P l1 (consL A a l2))
+    (cc : forall (l1 l2 : List A) (a : A), P l1 l2 -> P (consL A a l1) (consL A a l2)) => c l1 l2 a (h P n c cc)
+theorem lu_sub_cons2 (A : Type) (l1 l2 : List A) (a : A) (h : LuSub A l1 l2) : LuSub A (consL A a l1) (consL A a l2) :=
+  fun (P : List A -> List A -> Prop) (n : P (nilL A) (nilL A)) (c : forall (l1 l2 : List A) (a : A), P l1 l2 -> P l1 (consL A a l2))
+    (cc : forall (l1 l2 : List A) (a : A), P l1 l2 -> P (consL A a l1) (consL A a l2)) => cc l1 l2 a (h P n c cc)
+
+def LuSubP : forall (A : Type), (A -> A -> Bit) -> List A -> List A -> Prop := fun (A : Type) (e : A -> A -> Bit) (l1 l2 : List A) =>
+  Le (add (luDist A e l1 l2) (length A l1)) (length A l2)
+
+theorem lu_sub_up (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (xs ys : List A) (h : LuSub A xs ys) : LuSubP A e xs ys :=
+  h (LuSubP A e) (le_refl zero)
+    (fun (l1 l2 : List A) (a : A) =>
+      lind A (fun (l : List A) => LuSubP A e l l2 -> LuSubP A e l (consL A a l2))
+        (fun (ih : LuSubP A e (nilL A) l2) => le_refl (succ (length A l2)))
+        (fun (x : A) (xt : List A) (u : LuSubP A e xt l2 -> LuSubP A e xt (consL A a l2)) (ih : LuSubP A e (consL A x xt) l2) =>
+          let Dt := luDist A e (consL A x xt) (consL A a l2);
+          let D2 := luDist A e (consL A x xt) l2;
+          let lx := length A xt;
+          le_trans (add Dt lx) (add (succ D2) lx) (length A l2)
+            (add_le_add_r Dt (succ D2)
+              (le_trans Dt (nmin (succ D2) (luCell A e x a (luDist A e xt l2))) (succ D2)
+                (nmin_le_r (succ (luDist A e xt (consL A a l2))) (nmin (succ D2) (luCell A e x a (luDist A e xt l2))))
+                (nmin_le_l (succ D2) (luCell A e x a (luDist A e xt l2)))) lx)
+            (rw_le (add D2 (succ lx)) (length A l2) (add (succ D2) lx) (length A l2)
+              (@eq_symm Nat (add (succ D2) lx) (succ (add D2 lx)) (succ_add lx D2)) (eq_refl (length A l2)) ih))
+        l1)
+    (fun (l1 l2 : List A) (a : A) (ih : LuSubP A e l1 l2) =>
+      let Dt := luDist A e (consL A a l1) (consL A a l2);
+      let d := luDist A e l1 l2;
+      le_trans (add Dt (length A l1)) (add d (length A l1)) (length A l2)
+        (add_le_add_r Dt d
+          (le_trans Dt (luCell A e a a d) d
+            (le_trans Dt (nmin (succ (luDist A e (consL A a l1) l2)) (luCell A e a a d)) (luCell A e a a d)
+              (nmin_le_r (succ (luDist A e l1 (consL A a l2))) (nmin (succ (luDist A e (consL A a l1) l2)) (luCell A e a a d)))
+              (nmin_le_r (succ (luDist A e (consL A a l1) l2)) (luCell A e a a d)))
+            (rw_le d d (luCell A e a a d) d
+              (@eq_symm Nat (luCell A e a a d) d (pick_t Nat (e a a) d (succ d)
+                (@and_right (Holds (e a a) -> Eq A a a) (Eq A a a -> Holds (e a a)) (de a a) (eq_refl a))))
+              (eq_refl d) (le_refl d)))
+          (length A l1))
+        ih)
+
+# Lean subsequence: a sublist aligns with insertions alone.
+theorem lu_subsequence (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (xs ys : List A) (h : LuSub A xs ys) :
+    Eq Nat (luDist A e xs ys) (natSub (length A ys) (length A xs)) :=
+  @eq_symm Nat (natSub (length A ys) (length A xs)) (luDist A e xs ys)
+    (le_sub_of_add (luDist A e xs ys) (length A ys) (length A xs)
+      (le_antisymm (add (luDist A e xs ys) (length A xs)) (length A ys) (lu_sub_up A e de xs ys h)
+        (rw_le (length A ys) (add (length A xs) (luDist A e xs ys)) (length A ys) (add (luDist A e xs ys) (length A xs))
+          (eq_refl (length A ys)) (add_comm (length A xs) (luDist A e xs ys)) (lu_length_lb A e xs ys))))
+
+# eq_refl example: distance [1, 2] [2] = 1 over Nat with beq.
+theorem lu_ex_dist : Eq Nat (luDist Nat beq (consL Nat one (consL Nat two (nilL Nat))) (consL Nat two (nilL Nat))) one := eq_refl one

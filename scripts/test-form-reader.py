@@ -2,7 +2,7 @@
 """Reader size limits each get their own error.
 
 The root source and each imported module may hold 131072 bytes and the
-import closure 786432 source bytes. Before errors 303-305, an oversized
+import closure 1048576 source bytes. Before errors 303-305, an oversized
 root said "could not read regular source file" and both import overflows
 said "expected a regular sibling module", which hid the real cause.
 There is no separate limit on the number of imports: 401 one-line
@@ -20,7 +20,7 @@ PAD = ''.join('# ' + 'x' * 76 + '\n' for _ in range(1800))  # 142200 bytes
 DEF = 'def {n} : Prop -> Prop := fun (p : Prop) => p\n'
 ROOT_MSG = 'source file exceeds 131072 bytes'
 MODULE_MSG = 'imported module exceeds 131072 bytes'
-CLOSURE_MSG = 'import closure exceeds 786432 source bytes'
+CLOSURE_MSG = 'import closure exceeds 1048576 source bytes'
 
 
 def write_cases(d):
@@ -28,9 +28,9 @@ def write_cases(d):
     (d/'BigMod.form').write_text(PAD + DEF.format(n='m'))
     (d/'BigUse.form').write_text('import BigMod\n')
     small = PAD[:120000 - 120000 % 79]
-    for i in range(8):
+    for i in range(9):
         (d/f'Sib{i}.form').write_text(small + DEF.format(n=f's{i}'))
-    (d/'SibAll.form').write_text(''.join(f'import Sib{i}\n' for i in range(8)))
+    (d/'SibAll.form').write_text(''.join(f'import Sib{i}\n' for i in range(9)))
     for i in range(401):
         (d/f'Q{i}.form').write_text(DEF.format(n=f'q{i}'))
     (d/'QAll.form').write_text(''.join(f'import Q{i}\n' for i in range(401)))
