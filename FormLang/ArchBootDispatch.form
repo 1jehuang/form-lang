@@ -1,0 +1,271 @@
+import ArchSynthesis
+
+# Port of FormLang/Architecture/BootDispatch.lean: reference plans for
+# KernelDispatch.form. Arguments: r0 current slot, r1 peer slot, r2 resume
+# token (0 retires), r3 result slot. Lean's Family is passed as fields.
+# Names carry a d/bd_ prefix (DPlan, bd_selected, ...) to stay clear of other ports.
+# Lean `Cost Res` mk i l s b is Form mk i l s b zero (no flushes).
+# `selected` is `head` of `common`, defaulting to dforward on the empty list
+# where Lean discharges emptiness by `decide`. selected_forward shows the head
+# is actually taken.
+
+def DPlan : Type := %type
+def dreload : DPlan := %ctor
+def dforward : DPlan := %ctor
+def dplanRec : forall (C : DPlan -> Type), C dreload -> C dforward -> forall (p : DPlan), C p := %rec
+def dplanInd : forall (C : DPlan -> Prop), C dreload -> C dforward -> forall (p : DPlan), C p := %rec
+def dplanEq : DPlan -> DPlan -> Bit := fun (p q : DPlan) =>
+  dplanRec (fun (x : DPlan) => Bit) (dplanRec (fun (y : DPlan) => Bit) yes no q) (dplanRec (fun (y : DPlan) => Bit) no yes q) p
+
+def dn16 : Nat := add (add (add four four) four) four
+def dn17 : Nat := succ dn16
+def dn18 : Nat := succ dn17
+
+def dpre : Stmt := sseq (sbasic (st zero two)) (sbasic (ld dn16 one))
+def dprogram : DPlan -> Stmt := fun (p : DPlan) =>
+  sseq dpre (dplanRec (fun (x : DPlan) => Stmt)
+    (sifz dn16 (sseq (sbasic (ld dn17 zero)) (sbasic (st three dn17))) (sseq (sbasic (ld dn18 one)) (sbasic (st three dn18))))
+    (sifz dn16 (sbasic (st three two)) (sbasic (st three dn16))) p)
+
+# Lean `pick resume peer := if peer = 0 then resume else peer`.
+def dchoose : Nat -> Nat -> Nat := fun (resume bd_peer : Nat) => pick Nat (beq bd_peer zero) resume bd_peer
+
+theorem bd_beq_no (m n : Nat) (ne : Not (Eq Nat m n)) : Same (beq m n) no :=
+  bit_cases (beq m n) (Same (beq m n) no)
+    (fun (hy : Same (beq m n) yes) => ne (beq_sound m n hy) (Same (beq m n) no))
+    (fun (hn : Same (beq m n) no) => hn)
+
+theorem bd_retire (bd_peer : Nat) : Eq Nat (dchoose zero bd_peer) bd_peer :=
+  bit_cases (beq bd_peer zero) (Eq Nat (dchoose zero bd_peer) bd_peer)
+    (fun (hy : Same (beq bd_peer zero) yes) =>
+      @eq_trans Nat (dchoose zero bd_peer) zero bd_peer (pick_t Nat (beq bd_peer zero) zero bd_peer hy) (@eq_symm Nat bd_peer zero (beq_sound bd_peer zero hy)))
+    (fun (hn : Same (beq bd_peer zero) no) => pick_f Nat (beq bd_peer zero) zero bd_peer hn)
+
+def bd_separated : MSt -> Prop := fun (s : MSt) => Not (Eq Nat (sregs s one) (sregs s zero))
+def bd_footprint : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  Eq Heap (smem t) (upd (upd (smem s) (sregs s zero) (sregs s two)) (sregs s three) (dchoose (sregs s two) (smem s (sregs s one))))
+
+# `empty` labels the input, not a runtime argument.
+def denabled : MSt -> Bit -> Prop := fun (s : MSt) (empty : Bit) => Iff (Eq Nat (smem s (sregs s one)) zero) (Holds empty)
+def dnext : MSt -> Bit -> MSt -> Cost -> Prop := fun (s : MSt) (a : Bit) (t : MSt) (c : Cost) =>
+  And (bd_footprint s t) (And (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t zero) (sregs s zero)))
+def dview : MSt -> MSt := fun (s : MSt) => s
+
+theorem dpreserve : SpecPreserve MSt Bit denabled dnext bd_separated :=
+  fun (s : MSt) (a : Bit) (t : MSt) (c : Cost) (hs : bd_separated s) (he : denabled s a) (hn : dnext s a t c) =>
+    have r : And (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t zero) (sregs s zero)) :=
+      @and_right (bd_footprint s t) (And (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t zero) (sregs s zero))) hn;
+    fun (q : Eq Nat (sregs t one) (sregs t zero)) =>
+      hs (@eq_trans Nat (sregs s one) (sregs t one) (sregs s zero)
+        (@eq_symm Nat (sregs t one) (sregs s one) (@and_left (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t zero) (sregs s zero)) r))
+        (@eq_trans Nat (sregs t one) (sregs t zero) (sregs s zero) q (@and_right (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t zero) (sregs s zero)) r)))
+
+def dprice : DPlan -> Bit -> Cost := fun (p : DPlan) (e : Bit) =>
+  dplanRec (fun (x : DPlan) => Cost)
+    (pick Cost e (mk five two two one zero) (mk six two two two zero))
+    (pick Cost e (mk four one two one zero) (mk five one two two zero)) p
+
+# The forward plan leaves the peer token live in r16.
+def FwdR : DPlan -> MSt -> MSt -> Prop := fun (p : DPlan) (s t : MSt) =>
+  dplanRec (fun (x : DPlan) => Prop) Truth (Eq Heap (sregs t) (upd (sregs s) dn16 (smem s (sregs s one)))) p
+def EvR : DPlan -> Bit -> MSt -> Prop := fun (p : DPlan) (e : Bit) (s : MSt) =>
+  Ex MSt (fun (t : MSt) => And (Eval (dprogram p) s t (dprice p e)) (And (dnext s e t (dprice p e)) (FwdR p s t)))
+
+def bd_saved : MSt -> Heap := fun (s : MSt) => upd (smem s) (sregs s zero) (sregs s two)
+def bd_s2 : MSt -> MSt := fun (s : MSt) => execB (ld dn16 one) (execB (st zero two) s)
+theorem pre_eval (s : MSt) : Eval dpre s (bd_s2 s) (costAdd (bcost (st zero two)) (bcost (ld dn16 one))) :=
+  @eval_seq (sbasic (st zero two)) (sbasic (ld dn16 one)) s (execB (st zero two) s) (bd_s2 s) (bcost (st zero two)) (bcost (ld dn16 one))
+    (eval_basic (st zero two) s) (eval_basic (ld dn16 one) (execB (st zero two) s))
+theorem bd_peer (s : MSt) (hs : bd_separated s) : Eq Nat (bd_saved s (sregs s one)) (smem s (sregs s one)) :=
+  pick_f Nat (beq (sregs s zero) (sregs s one)) (sregs s two) (smem s (sregs s one))
+    (bd_beq_no (sregs s zero) (sregs s one) (fun (q : Eq Nat (sregs s zero) (sregs s one)) => hs (@eq_symm Nat (sregs s zero) (sregs s one) q)))
+theorem bd_current (s : MSt) : Eq Nat (bd_saved s (sregs s zero)) (sregs s two) :=
+  pick_t Nat (beq (sregs s zero) (sregs s zero)) (sregs s two) (smem s (sregs s zero)) (beq_refl (sregs s zero))
+theorem chosen_z (s : MSt) (z : Eq Nat (smem s (sregs s one)) zero) : Eq Nat (dchoose (sregs s two) (smem s (sregs s one))) (sregs s two) :=
+  pick_t Nat (beq (smem s (sregs s one)) zero) (sregs s two) (smem s (sregs s one)) (beq_complete (smem s (sregs s one)) zero z)
+theorem chosen_nz (s : MSt) (nz : Not (Eq Nat (smem s (sregs s one)) zero)) : Eq Nat (dchoose (sregs s two) (smem s (sregs s one))) (smem s (sregs s one)) :=
+  pick_f Nat (beq (smem s (sregs s one)) zero) (sregs s two) (smem s (sregs s one)) (bd_beq_no (smem s (sregs s one)) zero nz)
+
+def Fp : MSt -> Nat -> Prop := fun (s : MSt) (v : Nat) => Eq Heap (upd (bd_saved s) (sregs s three) v) (upd (bd_saved s) (sregs s three) (dchoose (sregs s two) (smem s (sregs s one))))
+theorem fp (s : MSt) (v : Nat) (h : Eq Nat v (dchoose (sregs s two) (smem s (sregs s one)))) : Fp s v :=
+  @eq_congr Nat Heap v (dchoose (sregs s two) (smem s (sregs s one))) (upd (bd_saved s) (sregs s three)) h
+
+def tRZ : MSt -> MSt := fun (s : MSt) => execB (st three dn17) (execB (ld dn17 zero) (bd_s2 s))
+def tRN : MSt -> MSt := fun (s : MSt) => execB (st three dn18) (execB (ld dn18 one) (bd_s2 s))
+def tFZ : MSt -> MSt := fun (s : MSt) => execB (st three two) (bd_s2 s)
+def tFN : MSt -> MSt := fun (s : MSt) => execB (st three dn16) (bd_s2 s)
+
+def armRZ : Stmt := sseq (sbasic (ld dn17 zero)) (sbasic (st three dn17))
+def armRN : Stmt := sseq (sbasic (ld dn18 one)) (sbasic (st three dn18))
+
+theorem ev_rz (s : MSt) (hs : bd_separated s) (z : Eq Nat (smem s (sregs s one)) zero) : EvR dreload yes s :=
+  have bz : Eq Nat (sregs (bd_s2 s) dn16) zero := @eq_trans Nat (bd_saved s (sregs s one)) (smem s (sregs s one)) zero (bd_peer s hs) z;
+  @ex_intro MSt (fun (t : MSt) => And (Eval (dprogram dreload) s t (dprice dreload yes)) (And (dnext s yes t (dprice dreload yes)) (FwdR dreload s t))) (tRZ s)
+    (@and_intro (Eval (dprogram dreload) s (tRZ s) (dprice dreload yes)) (And (dnext s yes (tRZ s) (dprice dreload yes)) (FwdR dreload s (tRZ s)))
+      (@eval_seq dpre (sifz dn16 armRZ armRN) s (bd_s2 s) (tRZ s) (costAdd (bcost (st zero two)) (bcost (ld dn16 one)))
+        (costAdd brC (costAdd (bcost (ld dn17 zero)) (bcost (st three dn17)))) (pre_eval s)
+        (@eval_ifz_z dn16 armRZ armRN (bd_s2 s) (tRZ s) (costAdd (bcost (ld dn17 zero)) (bcost (st three dn17))) bz
+          (@eval_seq (sbasic (ld dn17 zero)) (sbasic (st three dn17)) (bd_s2 s) (execB (ld dn17 zero) (bd_s2 s)) (tRZ s) (bcost (ld dn17 zero)) (bcost (st three dn17))
+            (eval_basic (ld dn17 zero) (bd_s2 s)) (eval_basic (st three dn17) (execB (ld dn17 zero) (bd_s2 s))))))
+      (@and_intro (dnext s yes (tRZ s) (dprice dreload yes)) (FwdR dreload s (tRZ s))
+        (@and_intro (bd_footprint s (tRZ s)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)))
+          (fp s (bd_saved s (sregs s zero)) (@eq_trans Nat (bd_saved s (sregs s zero)) (sregs s two) (dchoose (sregs s two) (smem s (sregs s one)))
+            (bd_current s) (@eq_symm Nat (dchoose (sregs s two) (smem s (sregs s one))) (sregs s two) (chosen_z s z))))
+          (@and_intro (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)) (eq_refl (sregs s one)) (eq_refl (sregs s zero))))
+        truth))
+
+theorem ev_rn (s : MSt) (hs : bd_separated s) (nz : Not (Eq Nat (smem s (sregs s one)) zero)) : EvR dreload no s :=
+  have bnz : Not (Eq Nat (sregs (bd_s2 s) dn16) zero) := fun (q : Eq Nat (bd_saved s (sregs s one)) zero) =>
+    nz (@eq_trans Nat (smem s (sregs s one)) (bd_saved s (sregs s one)) zero (@eq_symm Nat (bd_saved s (sregs s one)) (smem s (sregs s one)) (bd_peer s hs)) q);
+  @ex_intro MSt (fun (t : MSt) => And (Eval (dprogram dreload) s t (dprice dreload no)) (And (dnext s no t (dprice dreload no)) (FwdR dreload s t))) (tRN s)
+    (@and_intro (Eval (dprogram dreload) s (tRN s) (dprice dreload no)) (And (dnext s no (tRN s) (dprice dreload no)) (FwdR dreload s (tRN s)))
+      (@eval_seq dpre (sifz dn16 armRZ armRN) s (bd_s2 s) (tRN s) (costAdd (bcost (st zero two)) (bcost (ld dn16 one)))
+        (costAdd (costAdd brC (costAdd (bcost (ld dn18 one)) (bcost (st three dn18)))) brC) (pre_eval s)
+        (@eval_ifz_nz dn16 armRZ armRN (bd_s2 s) (tRN s) (costAdd (bcost (ld dn18 one)) (bcost (st three dn18))) bnz
+          (@eval_seq (sbasic (ld dn18 one)) (sbasic (st three dn18)) (bd_s2 s) (execB (ld dn18 one) (bd_s2 s)) (tRN s) (bcost (ld dn18 one)) (bcost (st three dn18))
+            (eval_basic (ld dn18 one) (bd_s2 s)) (eval_basic (st three dn18) (execB (ld dn18 one) (bd_s2 s))))))
+      (@and_intro (dnext s no (tRN s) (dprice dreload no)) (FwdR dreload s (tRN s))
+        (@and_intro (bd_footprint s (tRN s)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)))
+          (fp s (bd_saved s (sregs s one)) (@eq_trans Nat (bd_saved s (sregs s one)) (smem s (sregs s one)) (dchoose (sregs s two) (smem s (sregs s one)))
+            (bd_peer s hs) (@eq_symm Nat (dchoose (sregs s two) (smem s (sregs s one))) (smem s (sregs s one)) (chosen_nz s nz))))
+          (@and_intro (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)) (eq_refl (sregs s one)) (eq_refl (sregs s zero))))
+        truth))
+
+theorem fwd_regs (s : MSt) (hs : bd_separated s) : Eq Heap (upd (sregs s) dn16 (bd_saved s (sregs s one))) (upd (sregs s) dn16 (smem s (sregs s one))) :=
+  @eq_congr Nat Heap (bd_saved s (sregs s one)) (smem s (sregs s one)) (upd (sregs s) dn16) (bd_peer s hs)
+
+theorem ev_fz (s : MSt) (hs : bd_separated s) (z : Eq Nat (smem s (sregs s one)) zero) : EvR dforward yes s :=
+  have bz : Eq Nat (sregs (bd_s2 s) dn16) zero := @eq_trans Nat (bd_saved s (sregs s one)) (smem s (sregs s one)) zero (bd_peer s hs) z;
+  @ex_intro MSt (fun (t : MSt) => And (Eval (dprogram dforward) s t (dprice dforward yes)) (And (dnext s yes t (dprice dforward yes)) (FwdR dforward s t))) (tFZ s)
+    (@and_intro (Eval (dprogram dforward) s (tFZ s) (dprice dforward yes)) (And (dnext s yes (tFZ s) (dprice dforward yes)) (FwdR dforward s (tFZ s)))
+      (@eval_seq dpre (sifz dn16 (sbasic (st three two)) (sbasic (st three dn16))) s (bd_s2 s) (tFZ s) (costAdd (bcost (st zero two)) (bcost (ld dn16 one)))
+        (costAdd brC (bcost (st three two))) (pre_eval s)
+        (@eval_ifz_z dn16 (sbasic (st three two)) (sbasic (st three dn16)) (bd_s2 s) (tFZ s) (bcost (st three two)) bz (eval_basic (st three two) (bd_s2 s))))
+      (@and_intro (dnext s yes (tFZ s) (dprice dforward yes)) (FwdR dforward s (tFZ s))
+        (@and_intro (bd_footprint s (tFZ s)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)))
+          (fp s (sregs s two) (@eq_symm Nat (dchoose (sregs s two) (smem s (sregs s one))) (sregs s two) (chosen_z s z)))
+          (@and_intro (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)) (eq_refl (sregs s one)) (eq_refl (sregs s zero))))
+        (fwd_regs s hs)))
+
+theorem ev_fn (s : MSt) (hs : bd_separated s) (nz : Not (Eq Nat (smem s (sregs s one)) zero)) : EvR dforward no s :=
+  have bnz : Not (Eq Nat (sregs (bd_s2 s) dn16) zero) := fun (q : Eq Nat (bd_saved s (sregs s one)) zero) =>
+    nz (@eq_trans Nat (smem s (sregs s one)) (bd_saved s (sregs s one)) zero (@eq_symm Nat (bd_saved s (sregs s one)) (smem s (sregs s one)) (bd_peer s hs)) q);
+  @ex_intro MSt (fun (t : MSt) => And (Eval (dprogram dforward) s t (dprice dforward no)) (And (dnext s no t (dprice dforward no)) (FwdR dforward s t))) (tFN s)
+    (@and_intro (Eval (dprogram dforward) s (tFN s) (dprice dforward no)) (And (dnext s no (tFN s) (dprice dforward no)) (FwdR dforward s (tFN s)))
+      (@eval_seq dpre (sifz dn16 (sbasic (st three two)) (sbasic (st three dn16))) s (bd_s2 s) (tFN s) (costAdd (bcost (st zero two)) (bcost (ld dn16 one)))
+        (costAdd (costAdd brC (bcost (st three dn16))) brC) (pre_eval s)
+        (@eval_ifz_nz dn16 (sbasic (st three two)) (sbasic (st three dn16)) (bd_s2 s) (tFN s) (bcost (st three dn16)) bnz (eval_basic (st three dn16) (bd_s2 s))))
+      (@and_intro (dnext s no (tFN s) (dprice dforward no)) (FwdR dforward s (tFN s))
+        (@and_intro (bd_footprint s (tFN s)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)))
+          (fp s (bd_saved s (sregs s one)) (@eq_trans Nat (bd_saved s (sregs s one)) (smem s (sregs s one)) (dchoose (sregs s two) (smem s (sregs s one)))
+            (bd_peer s hs) (@eq_symm Nat (dchoose (sregs s two) (smem s (sregs s one))) (smem s (sregs s one)) (chosen_nz s nz))))
+          (@and_intro (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s zero) (sregs s zero)) (eq_refl (sregs s one)) (eq_refl (sregs s zero))))
+        (fwd_regs s hs)))
+
+# Lean `evaluate` (c = price p empty is folded into the Eval cost).
+theorem bd_evaluate (p : DPlan) (s : MSt) (e : Bit) (hs : bd_separated s) (ha : denabled s e) : EvR p e s :=
+  bit_cases e (EvR p e s)
+    (fun (hy : Same e yes) =>
+      have z : Eq Nat (smem s (sregs s one)) zero := mpr (Eq Nat (smem s (sregs s one)) zero) (Holds e) ha hy;
+      @eq_symm Bit e yes hy (fun (b : Bit) => EvR p b s)
+        (dplanInd (fun (q : DPlan) => EvR q yes s) (ev_rz s hs z) (ev_fz s hs z) p))
+    (fun (hn : Same e no) =>
+      have nz : Not (Eq Nat (smem s (sregs s one)) zero) := fun (z : Eq Nat (smem s (sregs s one)) zero) =>
+        holds_no (hn (fun (b : Bit) => Holds b) (mp (Eq Nat (smem s (sregs s one)) zero) (Holds e) ha z));
+      @eq_symm Bit e no hn (fun (b : Bit) => EvR p b s)
+        (dplanInd (fun (q : DPlan) => EvR q no s) (ev_rn s hs nz) (ev_fn s hs nz) p))
+
+def dbuild : DPlan -> Bit -> Stmt := fun (p : DPlan) (a : Bit) => dprogram p
+
+theorem dchecked : CheckedAll MSt Bit DPlan denabled dnext bd_separated dview dbuild :=
+  fun (p : DPlan) (s : MSt) (a : Bit) (hs : bd_separated s) (ha : denabled s a) =>
+    bd_evaluate p s a hs ha (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval (dprogram p) s t c) (dnext s a t c))))
+      (fun (t : MSt) (w : And (Eval (dprogram p) s t (dprice p a)) (And (dnext s a t (dprice p a)) (FwdR p s t))) =>
+        @ex_intro MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (dprogram p) s u c) (dnext s a u c))) t
+          (@ex_intro Cost (fun (c : Cost) => And (Eval (dprogram p) s t c) (dnext s a t c)) (dprice p a)
+            (@and_intro (Eval (dprogram p) s t (dprice p a)) (dnext s a t (dprice p a))
+              (@and_left (Eval (dprogram p) s t (dprice p a)) (And (dnext s a t (dprice p a)) (FwdR p s t)) w)
+              (@and_left (dnext s a t (dprice p a)) (FwdR p s t) (@and_right (Eval (dprogram p) s t (dprice p a)) (And (dnext s a t (dprice p a)) (FwdR p s t)) w)))))
+
+theorem dexact : ExactCost MSt Bit DPlan denabled bd_separated dview dbuild dprice :=
+  fun (p : DPlan) (s : MSt) (a : Bit) (hs : bd_separated s) (ha : denabled s a) =>
+    bd_evaluate p s a hs ha (Ex MSt (fun (t : MSt) => Eval (dprogram p) s t (dprice p a)))
+      (fun (t : MSt) (w : And (Eval (dprogram p) s t (dprice p a)) (And (dnext s a t (dprice p a)) (FwdR p s t))) =>
+        @ex_intro MSt (fun (u : MSt) => Eval (dprogram p) s u (dprice p a)) t
+          (@and_left (Eval (dprogram p) s t (dprice p a)) (And (dnext s a t (dprice p a)) (FwdR p s t)) w))
+
+def dpool : List DPlan := consL DPlan dreload (consL DPlan dforward (nilL DPlan))
+def dfrontier : Bit -> List DPlan := fun (empty : Bit) => frontier Bit DPlan dprice empty (fun (p : DPlan) => yes) dpool
+def bd_common : List DPlan := filter DPlan (fun (p : DPlan) => elem DPlan dplanEq p (dfrontier no)) (dfrontier yes)
+
+theorem bd_unique (e : Bit) : Eq (List DPlan) (dfrontier e) (consL DPlan dforward (nilL DPlan)) :=
+  bit_cases e (Eq (List DPlan) (dfrontier e) (consL DPlan dforward (nilL DPlan)))
+    (fun (hy : Same e yes) => @eq_symm Bit e yes hy (fun (b : Bit) => Eq (List DPlan) (dfrontier b) (consL DPlan dforward (nilL DPlan)))
+      (eq_refl (consL DPlan dforward (nilL DPlan))))
+    (fun (hn : Same e no) => @eq_symm Bit e no hn (fun (b : Bit) => Eq (List DPlan) (dfrontier b) (consL DPlan dforward (nilL DPlan)))
+      (eq_refl (consL DPlan dforward (nilL DPlan))))
+
+def bd_selected : DPlan := optGet DPlan dforward (headO DPlan bd_common)
+theorem common_eq : Eq (List DPlan) bd_common (consL DPlan dforward (nilL DPlan)) := eq_refl (consL DPlan dforward (nilL DPlan))
+theorem selected_forward : Eq DPlan bd_selected dforward := eq_refl dforward
+
+theorem bd_dominates (e : Bit) : Dominates (dprice bd_selected e) (dprice dreload e) :=
+  bit_cases e (Dominates (dprice bd_selected e) (dprice dreload e))
+    (fun (hy : Same e yes) => @eq_symm Bit e yes hy (fun (b : Bit) => Dominates (dprice bd_selected b) (dprice dreload b))
+      (beats_sound (dprice bd_selected yes) (dprice dreload yes) holds_yes))
+    (fun (hn : Same e no) => @eq_symm Bit e no hn (fun (b : Bit) => Dominates (dprice bd_selected b) (dprice dreload b))
+      (beats_sound (dprice bd_selected no) (dprice dreload no) holds_yes))
+
+def bd_dispatch : Stmt := dprogram bd_selected
+def emptyOf : MSt -> Bit := fun (s : MSt) => beq (smem s (sregs s one)) zero
+
+theorem enabled_of (s : MSt) : denabled s (emptyOf s) :=
+  iff_intro (Eq Nat (smem s (sregs s one)) zero) (Holds (emptyOf s))
+    (fun (z : Eq Nat (smem s (sregs s one)) zero) => beq_complete (smem s (sregs s one)) zero z)
+    (fun (h : Holds (emptyOf s)) => beq_sound (smem s (sregs s one)) zero h)
+
+def SelR : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (bd_footprint s t) (And (bd_separated t) (Eq Heap (sregs t) (upd (sregs s) dn16 (smem s (sregs s one)))))
+
+theorem selected_eval (s : MSt) (sep : bd_separated s) :
+    Ex MSt (fun (t : MSt) => And (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (SelR s t)) :=
+  bd_evaluate bd_selected s (emptyOf s) sep (enabled_of s) (Ex MSt (fun (t : MSt) => And (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (SelR s t)))
+    (fun (t : MSt) (w : And (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (FwdR bd_selected s t))) =>
+      have r : And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (FwdR bd_selected s t) :=
+        @and_right (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (FwdR bd_selected s t)) w;
+      have post : dnext s (emptyOf s) t (dprice bd_selected (emptyOf s)) := @and_left (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (FwdR bd_selected s t) r;
+      @ex_intro MSt (fun (u : MSt) => And (Eval bd_dispatch s u (dprice bd_selected (emptyOf s))) (SelR s u)) t
+        (@and_intro (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (SelR s t)
+          (@and_left (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (FwdR bd_selected s t)) w)
+          (@and_intro (bd_footprint s t) (And (bd_separated t) (Eq Heap (sregs t) (upd (sregs s) dn16 (smem s (sregs s one)))))
+            (@and_left (bd_footprint s t) (And (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t zero) (sregs s zero))) post)
+            (@and_intro (bd_separated t) (Eq Heap (sregs t) (upd (sregs s) dn16 (smem s (sregs s one))))
+              (dpreserve s (emptyOf s) t (dprice bd_selected (emptyOf s)) sep (enabled_of s) post)
+              (@and_right (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (FwdR bd_selected s t) r)))))
+
+def DExact : MSt -> Prop := fun (s : MSt) =>
+  Ex MSt (fun (t : MSt) => And (Steps (compile bd_dispatch) (ofNat zero) s (ofNat (ilen (compile bd_dispatch))) t (dprice bd_selected (emptyOf s))) (bd_footprint s t))
+
+theorem dispatch_exact (s : MSt) (sep : bd_separated s) : DExact s :=
+  compiled MSt Bit DPlan denabled dnext bd_separated dpreserve dview dbuild dprice dchecked dexact bd_selected s (emptyOf s) sep (enabled_of s) (DExact s)
+    (fun (t : MSt) (w : And (Run Bit (dbuild bd_selected) s (emptyOf s) t (dprice bd_selected (emptyOf s)))
+        (And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (bd_separated t))) =>
+      have r : And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (bd_separated t) :=
+        @and_right (Run Bit (dbuild bd_selected) s (emptyOf s) t (dprice bd_selected (emptyOf s))) (And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (bd_separated t)) w;
+      @ex_intro MSt (fun (u : MSt) => And (Steps (compile bd_dispatch) (ofNat zero) s (ofNat (ilen (compile bd_dispatch))) u (dprice bd_selected (emptyOf s))) (bd_footprint s u)) t
+        (@and_intro (Steps (compile bd_dispatch) (ofNat zero) s (ofNat (ilen (compile bd_dispatch))) t (dprice bd_selected (emptyOf s))) (bd_footprint s t)
+          (@and_left (Run Bit (dbuild bd_selected) s (emptyOf s) t (dprice bd_selected (emptyOf s))) (And (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (bd_separated t)) w)
+          (@and_left (bd_footprint s t) (And (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t zero) (sregs s zero)))
+            (@and_left (dnext s (emptyOf s) t (dprice bd_selected (emptyOf s))) (bd_separated t) r))))
+
+def DIsa : MSt -> Prop := fun (s : MSt) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Steps (compile bd_dispatch) (ofNat zero) s (ofNat (ilen (compile bd_dispatch))) t c) (bd_footprint s t)))
+
+theorem dispatch_isa (s : MSt) (sep : Not (Eq Nat (sregs s one) (sregs s zero))) : DIsa s :=
+  dispatch_exact s sep (DIsa s)
+    (fun (t : MSt) (w : And (Steps (compile bd_dispatch) (ofNat zero) s (ofNat (ilen (compile bd_dispatch))) t (dprice bd_selected (emptyOf s))) (bd_footprint s t)) =>
+      @ex_intro MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Steps (compile bd_dispatch) (ofNat zero) s (ofNat (ilen (compile bd_dispatch))) u c) (bd_footprint s u))) t
+        (@ex_intro Cost (fun (c : Cost) => And (Steps (compile bd_dispatch) (ofNat zero) s (ofNat (ilen (compile bd_dispatch))) t c) (bd_footprint s t)) (dprice bd_selected (emptyOf s)) w))
+
+# Concrete instance: forward costs 4 instructions on an empty peer slot.
+theorem ex_price : Eq Cost (dprice bd_selected yes) (mk four one two one zero) := eq_refl (mk four one two one zero)

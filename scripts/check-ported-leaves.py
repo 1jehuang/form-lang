@@ -100,6 +100,13 @@ GATES = [
      'add r (pick Nat (siHit (tevent t n) v) one zero)',
      'add r (pick Nat (siHit (tevent t n) v) zero one)',
      'ticks_le_add'),
+    ('ArchBootDispatch',
+     ['bd_retire', 'dpreserve', 'bd_evaluate', 'dchecked', 'dexact', 'bd_unique', 'selected_forward', 'bd_dominates',
+      'selected_eval', 'dispatch_exact', 'dispatch_isa', 'ex_price'],
+     # The pool lists reload twice instead of offering forward.
+     'consL DPlan dreload (consL DPlan dforward (nilL DPlan))',
+     'consL DPlan dreload (consL DPlan dreload (nilL DPlan))',
+     'bd_unique'),
     ('ArchServicePilotTlbKeep',
      ['xmiss_other', 'xlate_other', 'xlate_hit', 'look_other', 'step_cr3', 'step_keep', 'run_keep', 'urun_keep',
       'user_sup_any', 'ex_addr', 'ex_urun'],
