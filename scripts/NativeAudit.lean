@@ -77,9 +77,7 @@ import FormLang.Backend.X64Fetched
 import FormLang.Machine.RVCold
 import FormLang.Machine.NaturalTrace
 import FormLang.Machine.VectorBoot
-import FormLang.Machine.Running
-import FormLang.Machine.UserWalk
-import FormLang.Machine.UserWindow
+import FormLang.Machine.PagedUser
 import FormLang.Machine.LiveHost
 
 /-! Audit every declaration in the imported FormLang modules, including private
@@ -315,3 +313,5 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.Running.checked
 #print axioms FormLang.Machine.Running.execution
 #print axioms FormLang.Machine.UserWalk.walk_iff
+#print axioms FormLang.Machine.PagedUser.fixed
+#print axioms FormLang.Machine.PagedUser.execution
