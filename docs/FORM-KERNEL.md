@@ -531,7 +531,12 @@ which is not a refutation.
    don't depend on the context. Without the peel, a shared hypothesis
    such as `hf : Fit64 ..`, whose type unfolds to a unary 2^64, was
    normalized as part of the whole statement and ran out of budget
-   (kq_repro q1). Regressions and mutants (no peel, no domain check)
+   (kq_repro q1). The peel needs the same binder on both sides. A folded
+   expected type (`FFrame F m t`) against the Pi of a lambda is not
+   unfolded here: doing so fixed that shape (ZzRacG budget to pass) but
+   made X86Ex 2.4x slower, because the peeled bodies lose the folded
+   side's memoized normal form. State such lemmas for a variable state
+   and instantiate (zz_fr via zz_frg). Regressions and mutants (no peel, no domain check)
    are in scripts/test-form-budget.py. Folded majors of an over-applied
    recursor (`execL (x1 i) t`, major at the recursor's arity, not last)
    are found on the give-up path when the major's value is lambdas over a
