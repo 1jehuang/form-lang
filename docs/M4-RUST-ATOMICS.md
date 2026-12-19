@@ -6,7 +6,7 @@ implementation paths, not arbitrary kernel executions or compiler optimizations.
 ## Run the checks
 
 From the root on Linux x86-64 use the pinned Lean/Lake, Bash, Python 3,
-GNU binutils, rustc targeting `x86_64-unknown-linux-gnu` and herd7 (`HERD7`
+GNU binutils, `diff`, rustc targeting `x86_64-unknown-linux-gnu` and herd7 (`HERD7`
 may name it). `scripts/check-m4.sh` builds and audits the model, runs the
 fence and decoder controls and compares assembly and litmus results.
 `python3 scripts/check-tso-rust.py` runs just the assembly probes.
@@ -24,11 +24,11 @@ scripts/check-m4-production.sh
 ```
 
 For focused prefix, loop, interference and allocation regressions after the
-model build, run these additional checks:
+model build, run these checks. The GP tests are also in `check-m4.sh`:
 
 ```bash
 set -e
-for test in TsoPrefix TsoControl X64TsoControl X64Guard{Shared,Env,BaseEnv} X64TsoCfgGp{,Fence,Alloc}; do
+for test in TsoPrefix TsoControl X64TsoControl X64Guard{Shared,Env,BaseEnv} X64TsoCfgGp{,Fence,Alloc,Bytes}; do
   lake env lean "scripts/$test.lean"
 done
 ```
@@ -93,10 +93,58 @@ the same mark and operations. `build_sc` needs all participating threads.
   Require a home for each operand, reserved T/GP, matching `view g` memory and
   source `Safe` on every trace, including arbitrary 64-bit foreign writes that
   preserve CPUs. `safe_lift` carries fit through the transformation.
-  `Fenced.load_bytes` additionally needs empty initial queues and admitted
-  bytes to prove a drained FIFO and decoded MOV at each native load. This is
-  forward simulation, not SC equivalence, spills, paging, coherent instruction
-  fetch, arbitrary byte entry, ABI or linked execution.
+  For the emitted-byte entry point and exact MOV effects, see below.
+
+### From allocated bytes to TSO words
+
+Use [`Gp.Alloc.emit`](../FormLang/Backend/X64TsoCfgGpBytes.lean) on **each
+original thread image**. `none` rejects the body. `Alloc.Images` checks the
+entire byte inventory, including guard slots, operand homes, SIB scale and
+branch displacements. Start `Fenced.ByteStep` at the projected compiled entry,
+with one immutable image per CPU. The running CPU has a byte PC, registers,
+ZF and FIFO, not a list of expected instructions. `Fenced.Layout.trace_iff`
+proves exact finite-trace correspondence to the instruction-indexed machine:
+`dec` supplies lengths and signed displacements relative to the instruction
+end. A PC at the body end cannot issue, but pending writes may still flush.
+`Alloc.emitted_trace` projects the result onto one original source history.
+
+[`Alloc.certified`](../FormLang/Backend/X64TsoCfgGpMemory.lean) adds `Entry`:
+an aligned 64-bit GP, matching `view g` memory, 64-bit aligned-cell values
+and homed registers, and empty initial queues. Keep the original `Safe`
+obligation, including across all permitted foreign memory updates. For every
+finite schedule, with no fairness or loop bound:
+
+- `Sample.decoded` excludes subword and stack accesses. `Sample.address`
+  recovers the original PC and operands, the preceding scaled LEA bytes and
+  the exact `GP + 8*index` in R14. All eight bytes fit without wrapping and
+  stay within one 64-byte block and one 4 KiB page.
+- `Sample.load` reads the current shared word with an empty FIFO. A peer may
+  publish **after** LEA and **before** MOV. `Sample.store` appends the exact
+  address and untruncated source value to the FIFO, not to shared memory.
+- At sample `k`, every pending word has a matching source store site and
+  payload in the strictly earlier `ss.take k` on that same history.
+  [`Fenced.Cells.local_effect`](../FormLang/Backend/X64TsoCfgGpWords.lean)
+  proves that only a FIFO-head flush changes shared memory in a local step.
+  Its byte view writes the eight little-endian lanes and preserves every
+  other byte. This view does not schedule the lanes separately.
+
+**Hardware preconditions.** Require valid nonfaulting instruction and data
+mappings, immutable coherent code, aligned atomic 64-bit access to coherent
+write-back RAM, and no aliases between distinct modeled cells. All competing
+traffic must respect this word abstraction. Foreign events may replace any
+data values with 64-bit words while preserving CPUs. Address bounds alone do
+not prove page permissions, cache type, physical routing or device ordering.
+No MMIO, mixed-width traffic, spills, arbitrary byte entry, ABI, linked loader
+or SC equivalence is covered.
+
+The gate independently disassembles the allocated store/MFENCE/load loop and
+checks operands, widths and the backward target. The Lean regression executes
+one byte-level iteration with an intervening peer write, rules out issuing
+MFENCE while a store is pending, and rejects changed REX.W, scale, fence,
+relative target, truncation and suffix bytes. A separate ADD-computed address
+test confines every decoded access to bytes 4096 through 4151.
+
+### Polling progress
 
 `TsoControl.Progress.progress` instead concerns one polling reader with an
 empty FIFO and one writer always storing one to the same cell, with only such

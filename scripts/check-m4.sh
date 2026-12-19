@@ -8,6 +8,24 @@ lake build FormLang FormLang.Sys.TsoRepair
 lake env lean scripts/TsoControlFence.lean
 lake env lean scripts/X64TsoCfg.lean
 lake env lean scripts/X64GuardTrace.lean
+for test in X64TsoCfgGp{,Fence,Alloc}; do
+    lake env lean "scripts/$test.lean"
+done
+lake env lean --run scripts/X64TsoCfgGpBytes.lean "$work/gp-loop"
+objdump -D -b binary -m i386:x86-64 -Mintel --no-show-raw-insn "$work/gp-loop" |
+    awk '/^[[:space:]]*[0-9a-f]+:/ { $1=$1; print }' > "$work/gp.dis"
+diff -u - "$work/gp.dis" <<'ASM'
+0: jmp 0x5
+5: lea r14,[r15+rsi*8]
+9: mov QWORD PTR [r14],rdi
+c: mfence
+f: lea r14,[r15+rsi*8]
+13: mov rdx,QWORD PTR [r14]
+16: jmp 0x1b
+1b: test rdx,rdx
+1e: je 0x0
+ASM
+echo 'M4 allocated GP: two scaled LEAs, 64-bit store and load, MFENCE and signed back edge'
 lake env lean Audit.lean > "$work/audit" || { cat "$work/audit"; exit 1; }
 lake env lean --run scripts/M4Repair.lean "$work" >> "$work/audit" || { cat "$work/audit"; exit 1; }
 python3 - "$work/audit" <<'PY'
