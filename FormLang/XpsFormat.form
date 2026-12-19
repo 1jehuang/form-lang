@@ -1,0 +1,63 @@
+import XpsFields
+import XpsCopy
+
+# OutputString may fail. observed is the attempted, NUL-delimited
+# sequence and firmware status, not a claim about physical pixels.
+def XMCpu (cpuid : XABin) (cpu : Count) : Prop :=
+  XEither (Both (EqN (cpuid 0 0) 0) (EqN cpu 0)) (Both (sxNE (cpuid 0 0) 0) (EqN cpu (cpuid 1 0)))
+def xmSpace (s : SXText) : SXText := xmSnoc s 32
+def XMReport (cpuid : XABin) (rows stride pages : Count) (observed : XMObservation) (ret : XARet) : Prop :=
+  forall (cpu : Count) (a b c e : SXText) (status : Count) (t : XAState), XMCpu cpuid cpu ->
+    XMValue cpu xmBanner a -> XMValue rows (xmSpace a) b -> XMValue stride (xmSpace b) c ->
+    XMValue pages (xmSpace c) e -> observed (xmLine e) status t -> ret status t
+
+theorem xmCpu (d : XShift) (cpuid : XABin) (limit : SXWord d (cpuid 0 0)) (sig : SXWord d (cpuid 1 0))
+    (out : XARet) (s : XAState) (next : forall (n : Count), XMCpu cpuid n -> SXWord d n -> out n s) :
+    xfCpu cpuid out s :=
+  let max := cpuid 0 0;
+  let eax := cpuid 1 0;
+  @xaCheck max 0 (out 0) (out eax) s (sxNat limit) is_zero
+    (fun (eq : EqN max 0) => next 0 (xInL (Both (EqN max 0) (EqN 0 0)) (Both (sxNE max 0) (EqN 0 eax))
+      (both_intro (EqN max 0) (EqN 0 0) eq (nat_refl 0))) (eq (SXWord d) limit))
+    (fun (ne : sxNE max 0) => next eax (xInR (Both (EqN max 0) (EqN eax 0)) (Both (sxNE max 0) (EqN eax eax))
+      (both_intro (sxNE max 0) (EqN eax eax) ne (nat_refl eax))) sig)
+
+# The fixed part occupies 36 units. Each field consumes at most 20
+# digits and one separator. The fourth separator is CR, then LF,NUL.
+theorem xmFieldsTotal (d : XShift) (law : XDouble d) (wr : XAWrite) (base : Count) (own : XMOwn)
+    (buf : XMBuf d base wr own) (number : XA2) (digits : XDNumber d base own number)
+    (cpuid : XABin) (limit : SXWord d (cpuid 0 0)) (sig : SXWord d (cpuid 1 0))
+    (show : XA3) (console output : Count) (observed : XMObservation)
+    (call : XMService show base console output own observed) (rows stride pages : Count)
+    (hr : SXWord d rows) (hs : SXWord d stride) (hp : SXWord d pages) (ret : XARet)
+    (result : XMReport cpuid rows stride pages observed ret) (p : Count) (s : XAState)
+    (header : XMCursor base p 36 xmBanner own s) :
+    xfReport_fieldsRun addN wr (xfCpu cpuid) number (xfShow show) ret console output rows stride pages base p s :=
+  let flush := xmFlush wr show base console output ret;
+  let fourth := xmField wr number pages 13 flush;
+  let third := xmField wr number stride 32 fourth;
+  let second := xmField wr number rows 32 third;
+  let first := fun (cpu : Count) => xmField wr number cpu 32 second p;
+  have space : LtN 32 128 := nat_le_add_right 33 95 (is_add 32 1 xByte32 xOne) (is_add 64 31 xmSixtyFour (is_add 16 15 xByte16 (is_add 8 7 xByte8 xSeven)));
+  have cr : LtN 13 128 := nat_le_add_right 14 114 (is_add 8 6 xByte8 (is_add 4 2 xByte4 xByte2)) (is_add 64 50 xmSixtyFour (is_add 32 18 xByte32 (is_add 16 2 xByte16 xByte2)));
+  smShare law xmCpu d cpuid limit sig first s
+    (fun (cpu : Count) (id : XMCpu cpuid cpu) (hw : SXWord d cpu) =>
+    smShare law xmNumber d law wr base own buf number digits 36 cpu 32 (nat_le_add_right 57 71 (is_add 32 25 xByte32 (is_add 16 9 xByte16 (is_add 8 1 xByte8 xOne))) (is_add 64 7 xmSixtyFour xSeven))
+      hw xByte32 space second p 36 xmBanner s header (nat_le_refl 36)
+      (fun (q i : Count) (a : SXText) (m : XAState) (lo : LeN i 57) (va : XMValue cpu xmBanner a)
+        (ca : XMCursor base q i (xmSpace a) own m) =>
+    smShare law xmNumber d law wr base own buf number digits 57 rows 32 (nat_le_add_right 78 50 (is_add 64 14 xmSixtyFour (is_add 8 6 xByte8 (is_add 4 2 xByte4 xByte2))) (is_add 32 18 xByte32 (is_add 16 2 xByte16 xByte2)))
+      hr xByte32 space third q i (xmSpace a) m ca lo
+      (fun (r j : Count) (b : SXText) (u : XAState) (mid : LeN j 78) (vb : XMValue rows (xmSpace a) b)
+        (cb : XMCursor base r j (xmSpace b) own u) =>
+    smShare law xmNumber d law wr base own buf number digits 78 stride 32 (nat_le_add_right 99 29 (is_add 64 35 xmSixtyFour (is_add 32 3 xByte32 (is_add 2 1 xByte2 xOne))) (is_add 16 13 xByte16 (is_add 8 5 xByte8 (is_add 4 1 xByte4 xOne))))
+      hs xByte32 space fourth r j (xmSpace b) u cb mid
+      (fun (v k : Count) (c : SXText) (w : XAState) (hi : LeN k 99) (vc : XMValue stride (xmSpace b) c)
+        (cc : XMCursor base v k (xmSpace c) own w) =>
+    smShare law xmNumber d law wr base own buf number digits 99 pages 13 (nat_le_add_right 120 8 (is_add 64 56 xmSixtyFour (is_add 32 24 xByte32 xByte24)) xByte8)
+      hp (is_add 8 5 xByte8 (is_add 4 1 xByte4 xOne)) cr flush v k (xmSpace c) w cc hi
+      (fun (y n : Count) (e : SXText) (z : XAState) (last : LeN n 120) (ve : XMValue pages (xmSpace c) e)
+        (ce : XMCursor base y n (xmSnoc e 13) own z) =>
+        smShare law xmFlushTotal d law wr base own buf show console output observed call ret y n e z last ce
+          (fun (status : Count) (t : XAState) (seen : observed (xmLine e) status t) =>
+            result cpu a b c e status t id va vb vc ve seen))))))
