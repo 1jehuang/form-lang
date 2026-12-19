@@ -153,7 +153,7 @@ class LinkedBytes(unittest.TestCase):
 
     def test_trap_execution(self):
         self.check_mutations([
-            ('VisitEvents', 'VisitEvents', 'R (x2 b0f b05) (keSysHW W M e put flags install) ->', 'R (x2 b0f b06) (keSysHW W M e put flags install) ->', 'qSysReady'),
+            ('VisitEvents', 'VisitTrigger', 'R (x2 b0f b05) (keSysHW W M e put flags install) ->', 'R (x2 b0f b06) (keSysHW W M e put flags install) ->', 'qSysReady'),
             ('VisitOriginalMask', 'VisitOriginalMask', 'let a := put b0b m raw', 'let a := put b0b m z', 'qMaskedOrigin'),
             ('VisitDelivery', 'VisitDelivery', 'pc) code (qUser', 'pc) pc (qUser', 'qRaiseOne'),
             ('VisitTimer', 'VisitTimer', 'timer : QBit (qTest W M e m sp b78 b20)', 'timer : QBit (qTest W M e m sp b78 b21)', 'qTimer'),
