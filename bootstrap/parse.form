@@ -1621,12 +1621,16 @@ goto after_atom
 
 # Infer missing application arguments before recording the global. A 9
 # is a private placeholder, not an action accepted by either kernel.
-# Resolve only variables of a domain pattern against the declared type of
-# a later name or typed application. No proof search. Repeated uses,
+# Match domains against later names and typed applications first, then
+# results against expected types on the RHS. No proof search. Repeated uses,
 # non-pattern parts and the complete application are checked by term.form.
 # Index each completed action by its first word. Index old declarations
 # lazily, at most once; the current one can move when holes expand.
 infer:
+# [4850] is zero during forward inference, then the target hole address.
+# [4853] counts all outstanding holes, including those in subterms.
+[4850] = 0
+[4853] = 0
 [4883] = 14100000
 base = 1048577
 pc = [4887]
@@ -1681,12 +1685,16 @@ ch = [pc]
 if ch == 3 goto infer_push
 if ch == 4 goto infer_pop
 if ch == 5 goto infer_pop
+if ch == 9 goto infer_missing
 if ch != 6 goto infer_next
 slot = [pc + 9999998] - 2
 app = [slot + 10000001]
 if [pc - 2] != 9 goto infer_later
 app = app + 1
 goto infer_update
+infer_missing:
+[4853] = [4853] + 1
+goto infer_next
 infer_push:
 if width >= 1536 goto deep
 [70000 + width] = pc - 2
@@ -1787,6 +1795,7 @@ pc = [4875]
 out = [4876]
 slot = [4877]
 spaced = 0
+if [4850] != 0 goto expected_value
 goto infer_spine
 
 infer_spine:
@@ -1807,7 +1816,10 @@ goto infer_product
 infer_argument:
 if [4885] == 0 goto invalid
 [4885] = [4885] - 1
-if base >= 1536 goto deep
+if base < 1536 goto infer_collect
+if [4850] == 0 goto deep
+if base > 1536 goto deep
+infer_collect:
 [72000 + base] = slot - 2
 base = base + 1
 slot = [slot + 9999998] - 2
@@ -1817,6 +1829,7 @@ val = [slot + 1]
 if [slot] == 2 goto infer_signature
 if [slot] != 1 goto infer_update
 if val > width goto invalid
+[4852] = val
 key = [70000 + width - val]
 goto infer_product
 infer_signature:
@@ -1829,12 +1842,21 @@ infer_product:
 # Each enclosing product ends immediately after its body. Its domain
 # ends just before the OPEN that precedes that body's first action.
 val = base
+if [4850] == 0 goto infer_domain
+# The whole spine is present, not just the arguments before the one
+# supplying evidence. Match the residual result, not the next domain.
+val = val - 1
+if val == 0 goto invalid
+[4851] = key
+if app == 0 goto expected_children
 infer_domain:
 if [key] != 4 goto infer_update
 val = val - 1
 key = key - 2
 if val != 0 goto infer_domain
+if [4850] != 0 goto infer_match
 key = [key + 10000000] - 4
+infer_match:
 tmp = 74000
 tag = 0
 infer_pair:
@@ -1889,7 +1911,10 @@ infer_solved:
 key = [4860]
 start = [4861]
 app = app - 1
-if app == 0 goto infer_update
+[4853] = [4853] - 1
+if app != 0 goto infer_resume
+if [4850] != 0 goto expected_children
+goto infer_update
 infer_resume:
 if tmp == 74000 goto infer_update
 tmp = tmp - 3
@@ -1898,6 +1923,7 @@ start = [tmp + 1]
 tag = [tmp + 2]
 goto infer_pair
 infer_update:
+if [4850] != 0 goto invalid
 [pc + 10000001] = app
 infer_next:
 pc = pc + 2
@@ -1992,10 +2018,75 @@ inst_done:
 if [4864] == 524000 goto evidence_index
 goto infer_solved
 
-# Publish only ordinary actions via a disjoint staging bank ending
-# below 14100000. Count expanded solutions against the full frame cap.
+# Only revisit a witness if the ordinary pass left holes. Follow one
+# unresolved hole [4850] from the declaration root, reusing the evidence
+# scratch span at each descent. Never guess a type for a bare hole.
 infer_output:
 if width != 0 goto invalid
+if [4853] == 0 goto infer_stage
+[4850] = [heap + 1]
+expected_seek:
+if [4850] >= out goto invalid
+if [[4850]] != 9 goto expected_next
+if [[4850] + 1] == 0 goto expected_root
+expected_next:
+[4850] = [4850] + 2
+goto expected_seek
+expected_root:
+width = 0
+pc = out - 2
+start = [heap + 1] - 2
+expected_value:
+if [4885] == 0 goto invalid
+[4885] = [4885] - 1
+if [4850] < [pc + 10000000] goto invalid
+if [pc] == 6 goto expected_call
+# Pair header or explicit lambdas with products. The two bodies are in
+# the same context; local function types come from the witness domains.
+if [pc] != 5 goto invalid
+if [start] != 4 goto invalid
+if width >= 1536 goto deep
+[70000 + width] = [pc + 9999998] - 4
+width = width + 1
+pc = pc - 2
+start = start - 2
+goto expected_value
+expected_call:
+app = [pc + 10000001]
+slot = pc
+spaced = 0
+[4852] = 0
+goto infer_spine
+expected_children:
+[pc + 10000001] = 0
+if [4853] == 0 goto infer_stage
+if [[4850] + 1] != 0 goto expected_next
+# The target is inside an argument. Instantiate just its domain from
+# [4851] using earlier actual arguments, lifting a local head by [4852].
+key = [4851]
+val = base - 1
+expected_arg:
+if val == 0 goto invalid
+if [key] != 4 goto invalid
+key = key - 2
+pc = [72000 + val]
+if [4850] <= pc goto expected_domain
+val = val - 1
+goto expected_arg
+expected_domain:
+key = [key + 10000000] - 4
+spaced = [4852]
+[4862] = base - 1 - val
+tmp = 0
+expected_actual:
+if tmp == [4862] goto evidence_result
+tmp = tmp + 1
+[87000 + tmp] = [72000 + val + tmp]
+goto expected_actual
+
+# Publish only ordinary actions via a disjoint staging bank ending
+# below 14100000. Count expanded solutions against the full frame cap.
+infer_stage:
 pc = [heap]
 slot = pc
 base = [heap + 1]
