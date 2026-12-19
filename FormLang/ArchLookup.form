@@ -1,0 +1,159 @@
+import ArchSynthesis
+import X64Word
+
+# Port of FormLang/Architecture/Lookup.lean: synthesize a fourfold scaling
+# operation by lookup or recomputation. Input r0 indexes a precomputed table,
+# output r1. The table entry and input must survive repeated calls.
+
+def Unit : Type := %type
+def unit : Unit := %ctor
+def unitInd : forall (C : Unit -> Prop), C unit -> forall (u : Unit), C u := %rec
+
+def ready : MSt -> Prop := fun (s : MSt) => Eq Nat (smem s (sregs s zero)) (mul four (sregs s zero))
+def lenabled : MSt -> Unit -> Prop := fun (s : MSt) (a : Unit) => Truth
+def lnext : MSt -> Unit -> MSt -> Cost -> Prop := fun (s : MSt) (a : Unit) (t : MSt) (c : Cost) =>
+  And (Eq Nat (sregs t one) (mul four (sregs s zero))) (And (Eq Nat (sregs t zero) (sregs s zero)) (Eq (Nat -> Nat) (smem t) (smem s)))
+def lview : MSt -> MSt := fun (s : MSt) => s
+
+# spec.initial is the identity; spec.preserve:
+theorem preserve : SpecPreserve MSt Unit lenabled lnext ready :=
+  fun (s : MSt) (a : Unit) (t : MSt) (c : Cost) (hs : ready s) (he : Truth) (hn : lnext s a t c) =>
+    have e1 : Eq Nat (sregs t zero) (sregs s zero) :=
+      @and_left (Eq Nat (sregs t zero) (sregs s zero)) (Eq (Nat -> Nat) (smem t) (smem s))
+        (@and_right (Eq Nat (sregs t one) (mul four (sregs s zero))) (And (Eq Nat (sregs t zero) (sregs s zero)) (Eq (Nat -> Nat) (smem t) (smem s))) hn);
+    have e2 : Eq (Nat -> Nat) (smem t) (smem s) :=
+      @and_right (Eq Nat (sregs t zero) (sregs s zero)) (Eq (Nat -> Nat) (smem t) (smem s))
+        (@and_right (Eq Nat (sregs t one) (mul four (sregs s zero))) (And (Eq Nat (sregs t zero) (sregs s zero)) (Eq (Nat -> Nat) (smem t) (smem s))) hn);
+    @eq_symm Nat (sregs t zero) (sregs s zero) e1 (fun (z : Nat) => Eq Nat (smem t z) (mul four z))
+      (@eq_symm (Nat -> Nat) (smem t) (smem s) e2 (fun (m : Nat -> Nat) => Eq Nat (m (sregs s zero)) (mul four (sregs s zero))) hs)
+
+def Plan : Type := %type
+def lookup : Plan := %ctor
+def arithmetic : Plan := %ctor
+def fenced : Plan -> Plan := %ctor
+def planRec : forall (C : Plan -> Type), C lookup -> C arithmetic -> (forall (p : Plan), C p -> C (fenced p)) -> forall (p : Plan), C p := %rec
+def planInd : forall (C : Plan -> Prop), C lookup -> C arithmetic -> (forall (p : Plan), C p -> C (fenced p)) -> forall (p : Plan), C p := %rec
+
+def code : Plan -> Stmt := planRec (fun (p : Plan) => Stmt)
+  (sbasic (ld one zero))
+  (sseq (sbasic (iadd one zero zero)) (sbasic (iadd one one one)))
+  (fun (p : Plan) (c : Stmt) => sseq (sbasic fence) c)
+
+theorem straight_code : forall (p : Plan), Eq Bit (Straight (code p)) yes :=
+  planInd (fun (p : Plan) => Eq Bit (Straight (code p)) yes) (eq_refl yes) (eq_refl yes)
+    (fun (p : Plan) (ih : Eq Bit (Straight (code p)) yes) => ih)
+
+theorem four_x (r : Nat) : Eq Nat (add (add r r) (add r r)) (mul four r) :=
+  @eq_trans Nat (add (add r r) (add r r)) (mul r four) (mul four r)
+    (@eq_symm Nat (mul r four) (add (add r r) (add r r))
+      (@eq_trans Nat (add (add (add (add zero r) r) r) r) (add (add (add r r) r) r) (add (add r r) (add r r))
+        (@eq_subst Nat (add zero r) r (fun (z : Nat) => Eq Nat (add (add (add (add zero r) r) r) r) (add (add (add z r) r) r)) (nat_zero_add r)
+          (eq_refl (add (add (add (add zero r) r) r) r)))
+        (nat_add_assoc (add r r) r r)))
+    (mul_comm r four)
+
+theorem correct : forall (p : Plan) (s : MSt), ready s -> lnext s unit (srun (code p) s) (scost (code p)) :=
+  planInd (fun (p : Plan) => forall (s : MSt), ready s -> lnext s unit (srun (code p) s) (scost (code p)))
+    (fun (s : MSt) (h : ready s) =>
+      @and_intro (Eq Nat (smem s (sregs s zero)) (mul four (sregs s zero))) (And (Eq Nat (sregs s zero) (sregs s zero)) (Eq (Nat -> Nat) (smem s) (smem s)))
+        h (@and_intro (Eq Nat (sregs s zero) (sregs s zero)) (Eq (Nat -> Nat) (smem s) (smem s)) (eq_refl (sregs s zero)) (eq_refl (smem s))))
+    (fun (s : MSt) (h : ready s) =>
+      let r := sregs s zero;
+      @and_intro (Eq Nat (add (add r r) (add r r)) (mul four r)) (And (Eq Nat r r) (Eq (Nat -> Nat) (smem s) (smem s)))
+        (four_x r) (@and_intro (Eq Nat r r) (Eq (Nat -> Nat) (smem s) (smem s)) (eq_refl r) (eq_refl (smem s))))
+    (fun (p : Plan) (ih : forall (s : MSt), ready s -> lnext s unit (srun (code p) s) (scost (code p))) => ih)
+
+def build : Plan -> Unit -> Stmt := fun (p : Plan) (a : Unit) => code p
+def price : Plan -> Unit -> Cost := sprice Plan Unit build
+
+theorem checked : CheckedAll MSt Unit Plan lenabled lnext ready lview build :=
+  fun (p : Plan) (s : MSt) (a : Unit) (hs : ready s) (he : Truth) =>
+    unitInd (fun (u : Unit) => Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval (code p) s t c) (lnext s u t c))))
+      (@ex_intro MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval (code p) s t c) (lnext s unit t c))) (srun (code p) s)
+        (@ex_intro Cost (fun (c : Cost) => And (Eval (code p) s (srun (code p) s) c) (lnext s unit (srun (code p) s) c)) (scost (code p))
+          (@and_intro (Eval (code p) s (srun (code p) s) (scost (code p))) (lnext s unit (srun (code p) s) (scost (code p)))
+            (straight_eval (code p) (straight_code p) s) (correct p s hs))))
+      a
+
+theorem exact : ExactCost MSt Unit Plan lenabled ready lview build price :=
+  straight MSt Unit Plan lenabled ready lview build (fun (p : Plan) (a : Unit) => straight_code p)
+
+def generateP : Nat -> List Plan := natRec (fun (n : Nat) => List Plan)
+  (consL Plan lookup (consL Plan arithmetic (nilL Plan)))
+  (fun (n : Nat) (r : List Plan) => append Plan (consL Plan lookup (consL Plan arithmetic (nilL Plan))) (map Plan Plan fenced r))
+
+def pool : List Plan := generateP one
+def anyPlan : Plan -> Bit := fun (p : Plan) => yes
+def noLoad : Plan -> Bit := fun (p : Plan) => beq (cget rLoad (price p unit)) zero
+
+theorem tradeoff : Eq (List Plan) (frontier Unit Plan price unit anyPlan pool) (consL Plan lookup (consL Plan arithmetic (nilL Plan))) :=
+  eq_refl (consL Plan lookup (consL Plan arithmetic (nilL Plan)))
+theorem restricted : Eq (List Plan) (frontier Unit Plan price unit noLoad pool) (consL Plan arithmetic (nilL Plan)) :=
+  eq_refl (consL Plan arithmetic (nilL Plan))
+theorem ex_none : Eq (List Plan) (frontier Unit Plan price unit (fun (p : Plan) => no) pool) (nilL Plan) := eq_refl (nilL Plan)
+theorem ex_empty : Eq (List Plan) (frontier Unit Plan price unit anyPlan (nilL Plan)) (nilL Plan) := eq_refl (nilL Plan)
+
+# The selected result emits the two adds, not merely a design label.
+theorem ex_emit : Eq (List IList) (map Plan IList (fun (p : Plan) => compile (build p unit)) (frontier Unit Plan price unit noLoad pool))
+    (consL IList (compile (code arithmetic)) (nilL IList)) :=
+  eq_refl (consL IList (compile (code arithmetic)) (nilL IList))
+
+def CLeRefl : Cost -> Prop := fun (c : Cost) => CLe c c
+theorem cle_refl (c : Cost) : CLe c c := fun (r : RIx) => le_refl (cget r c)
+theorem cget_add_le (x y : Cost) : forall (r : RIx), Le (cget r y) (cget r (costAdd x y)) :=
+  rixInd (fun (r : RIx) => Le (cget r y) (cget r (costAdd x y)))
+    (le_add_l (cInstr x) (cInstr y)) (le_add_l (cLoad x) (cLoad y)) (le_add_l (cStore x) (cStore y))
+    (le_add_l (cBranch x) (cBranch y)) (le_add_l (cFlush x) (cFlush y))
+
+def CovP : Plan -> Prop := fun (p : Plan) =>
+  Ex Plan (fun (k : Plan) => And (Mem Plan k pool) (And (Holds (anyPlan k)) (CLe (price k unit) (price p unit))))
+
+# Any number of leading fences is represented by a no-costlier base case.
+theorem covers : Covers Unit Plan price unit anyPlan pool :=
+  fun (j : Plan) (hj : Holds yes) =>
+    planInd CovP
+      (@ex_intro Plan (fun (k : Plan) => And (Mem Plan k pool) (And (Holds (anyPlan k)) (CLe (price k unit) (price lookup unit)))) lookup
+        (@and_intro (Mem Plan lookup pool) (And (Holds yes) (CLe (price lookup unit) (price lookup unit)))
+          (mem_head Plan lookup (consL Plan arithmetic (map Plan Plan fenced (consL Plan lookup (consL Plan arithmetic (nilL Plan))))))
+          (@and_intro (Holds yes) (CLe (price lookup unit) (price lookup unit)) holds_yes (cle_refl (price lookup unit)))))
+      (@ex_intro Plan (fun (k : Plan) => And (Mem Plan k pool) (And (Holds (anyPlan k)) (CLe (price k unit) (price arithmetic unit)))) arithmetic
+        (@and_intro (Mem Plan arithmetic pool) (And (Holds yes) (CLe (price arithmetic unit) (price arithmetic unit)))
+          (mem_tail Plan arithmetic lookup (consL Plan arithmetic (map Plan Plan fenced (consL Plan lookup (consL Plan arithmetic (nilL Plan))))) (mem_head Plan arithmetic (map Plan Plan fenced (consL Plan lookup (consL Plan arithmetic (nilL Plan))))))
+          (@and_intro (Holds yes) (CLe (price arithmetic unit) (price arithmetic unit)) holds_yes (cle_refl (price arithmetic unit)))))
+      (fun (p : Plan) (ih : CovP p) =>
+        ih (CovP (fenced p))
+          (fun (q : Plan) (w : And (Mem Plan q pool) (And (Holds (anyPlan q)) (CLe (price q unit) (price p unit)))) =>
+            have w2 : And (Holds (anyPlan q)) (CLe (price q unit) (price p unit)) := @and_right (Mem Plan q pool) (And (Holds (anyPlan q)) (CLe (price q unit) (price p unit))) w;
+            have le : CLe (price q unit) (price p unit) := @and_right (Holds (anyPlan q)) (CLe (price q unit) (price p unit)) w2;
+            @ex_intro Plan (fun (k : Plan) => And (Mem Plan k pool) (And (Holds (anyPlan k)) (CLe (price k unit) (price (fenced p) unit)))) q
+              (@and_intro (Mem Plan q pool) (And (Holds (anyPlan q)) (CLe (price q unit) (price (fenced p) unit)))
+                (@and_left (Mem Plan q pool) (And (Holds (anyPlan q)) (CLe (price q unit) (price p unit))) w)
+                (@and_intro (Holds (anyPlan q)) (CLe (price q unit) (price (fenced p) unit)) (@and_left (Holds (anyPlan q)) (CLe (price q unit) (price p unit)) w2)
+                  (fun (r : RIx) => le_trans (cget r (price q unit)) (cget r (price p unit)) (cget r (price (fenced p) unit)) (le r)
+                    (cget_add_le (bcost fence) (price p unit) r))))))
+      j
+
+theorem pareto (p : Plan) (selected : Mem Plan p (frontier Unit Plan price unit anyPlan pool)) (q : Plan) :
+    Not (Dominates (price q unit) (price p unit)) :=
+  undominated Unit Plan price unit anyPlan pool p covers selected q holds_yes
+
+def two0 : Cost := mk two zero zero zero zero
+theorem arithmetic_price : Eq Cost (price arithmetic unit) two0 := eq_refl two0
+
+theorem load_fenced (p : Plan) (ok : Holds (noLoad (fenced p))) : Holds (noLoad p) :=
+  @eq_subst Nat (add zero (cLoad (price p unit))) (cLoad (price p unit)) (fun (z : Nat) => Holds (beq z zero)) (nat_zero_add (cLoad (price p unit))) ok
+
+def LowerP : Plan -> Prop := fun (p : Plan) => Holds (noLoad p) -> CLe two0 (price p unit)
+theorem lower : forall (p : Plan), Holds (noLoad p) -> CLe two0 (price p unit) :=
+  planInd LowerP
+    (fun (ok : Holds no) => holds_no ok (CLe two0 (price lookup unit)))
+    (fun (ok : Holds yes) => cle_refl two0)
+    (fun (p : Plan) (ih : LowerP p) (ok : Holds (noLoad (fenced p))) (r : RIx) =>
+      le_trans (cget r two0) (cget r (price p unit)) (cget r (price (fenced p) unit)) (ih (load_fenced p ok) r)
+        (cget_add_le (bcost fence) (price p unit) r))
+
+theorem optimal : And (Holds (noLoad arithmetic)) (forall (p : Plan), Holds (noLoad p) -> CLe (price arithmetic unit) (price p unit)) :=
+  optimal_of_bound Unit Plan price unit noLoad pool arithmetic
+    (@eq_symm (List Plan) (frontier Unit Plan price unit noLoad pool) (consL Plan arithmetic (nilL Plan)) restricted
+      (fun (l : List Plan) => Mem Plan arithmetic l) (mem_head Plan arithmetic (nilL Plan)))
+    two0 lower arithmetic_price

@@ -78,6 +78,46 @@ def main(binary=ROOT/'form'):
         deep = check('def k1 : Nat := pow2 n6\n'
                      'theorem deep (P : Nat -> Prop) (h : P (add k1 k1)) : P (pow2 (succ n6)) := h\n')
         assert deep.returncode == 0, deep
+        # When lazy comparison fails, binders shared by both sides (same
+        # kind, pointer-equal domain) are peeled before the full normal
+        # form, so a huge hypothesis type is never normalized and a wrong
+        # goal is refuted rather than reported as budget.
+        shared = ('def big : Nat := pow2 n47\n'
+                  'theorem shared_bad (n : Nat) (h : EqNat big big) (P : Nat -> Prop) (p : P (add n zero)) : P (succ n) := p\n')
+        domain = 'theorem dom_bad (P : Nat -> Prop) (f : P zero -> Truth) : P n6 -> Truth := f\n'
+        peel = ('a = [9939]\nb = [9940]\nnf_peel:\nif [a] != [b] goto nf_peeled\n'
+                'if [a + 1] != [b + 1] goto nf_peeled\n')
+        (Path(tmp)/'m1').mkdir()
+        (Path(tmp)/'m2').mkdir()
+        no_peel = build_mutant(binary, Path(tmp)/'m1', peel, 'a = [9939]\nb = [9940]\nnf_peel:\ngoto nf_peeled\n', 'term.form')
+        no_domain = build_mutant(binary, Path(tmp)/'m2', peel, 'a = [9939]\nb = [9940]\nnf_peel:\nif [a] != [b] goto nf_peeled\n', 'term.form')
+        for b, text, verdict in ((binary, shared, 'shared_bad failed type checking'),
+                                 (no_peel, shared, 'shared_bad ' + BUDGET),
+                                 (binary, domain, 'dom_bad failed type checking'),
+                                 (no_domain, domain, 'checked dom_bad by term')):
+            source.write_text(PRELUDE + text)
+            r = subprocess.run([b, '--check', source], text=True, capture_output=True, timeout=300)
+            assert verdict in r.stdout + r.stderr, (b, verdict, r)
+        # An over-applied recursor (execL (x1 i) t) has its major at the
+        # recursor's arity, not last. If that major unfolds to a
+        # constructor, lazy comparison unfolds it there and contracts iota
+        # instead of normalizing every minor (orangutan's ZzExecConvRepro).
+        lst = ('def ML : Type := %type\ndef mnil : ML := %ctor\ndef mcons : Nat -> ML -> ML := %ctor\n'
+               'def mlRec : forall (C : ML -> Type), C mnil -> (forall (i : Nat) (t : ML), C t -> C (mcons i t)) -> forall (l : ML), C l := %rec\n'
+               'def m1 : Nat -> ML := fun (a : Nat) => mcons a mnil\n')
+        over = lst + ('def exL : ML -> Nat -> Nat := mlRec (fun (l : ML) => Nat -> Nat) (fun (t : Nat) => t) (fun (i : Nat) (l : ML) (r : Nat -> Nat) (t : Nat) => r (add (pow2 n47) t))\n'
+                      'theorem over (i t : Nat) (P : Nat -> Prop) (h : P (exL (m1 i) t)) : P (add (pow2 n47) t) := h\n')
+        over_bad = lst + ('def exS : ML -> Nat -> Nat := mlRec (fun (l : ML) => Nat -> Nat) (fun (t : Nat) => t) (fun (i : Nat) (l : ML) (r : Nat -> Nat) (t : Nat) => r (succ t))\n'
+                          'theorem over_bad (i t : Nat) (P : Nat -> Prop) (h : P (exS (m1 i) t)) : P t := h\n')
+        (Path(tmp)/'m3').mkdir()
+        last_arg = build_mutant(binary, Path(tmp)/'m3', 'if sub == q goto lazy_major_extra\nif [9935] != 2 goto lazy_major_at_arity\n',
+                                'goto lazy_major_at_arity\n', 'term.form')
+        for b, text, verdict in ((binary, over, 'checked over by term'),
+                                 (last_arg, over, 'over ' + BUDGET),
+                                 (binary, over_bad, 'over_bad failed type checking')):
+            source.write_text(PRELUDE + text)
+            r = subprocess.run([b, '--check', source], text=True, capture_output=True, timeout=300)
+            assert verdict in r.stdout + r.stderr, (b, verdict, r)
     print('PASS: lazy delta states 2^47; forcing it exhausts, distinct from refutation')
     choice(binary)
     iota_memo(binary)

@@ -1,0 +1,441 @@
+import NatLin
+
+# Shared parametric List / Option / Prod library (native parametric families v1).
+# Every Form file that needs lists, options or pairs over any element type
+# imports this one instead of declaring a per-element copy. Native.form
+# already owns nil/cons/listRec for NList and NatLin owns lnil/lcons for NL,
+# hence nilL/consL here.
+
+def List : Type -> Type := %type
+def nilL : forall (A : Type), List A := %ctor
+def consL : forall (A : Type), A -> List A -> List A := %ctor
+def lrec : forall (A : Type) (C : List A -> Type), C (nilL A) ->
+  (forall (x : A) (xs : List A), C xs -> C (consL A x xs)) -> forall (l : List A), C l := %rec
+def lind : forall (A : Type) (C : List A -> Prop), C (nilL A) ->
+  (forall (x : A) (xs : List A), C xs -> C (consL A x xs)) -> forall (l : List A), C l := %rec
+
+def Option : Type -> Type := %type
+def none : forall (A : Type), Option A := %ctor
+def some : forall (A : Type), A -> Option A := %ctor
+def optionRec : forall (A : Type) (C : Option A -> Type), C (none A) ->
+  (forall (x : A), C (some A x)) -> forall (o : Option A), C o := %rec
+def optionInd : forall (A : Type) (C : Option A -> Prop), C (none A) ->
+  (forall (x : A), C (some A x)) -> forall (o : Option A), C o := %rec
+
+def Prod : Type -> Type -> Type := %type
+def pair : forall (A : Type) (B : Type), A -> B -> Prod A B := %ctor
+def prodRec : forall (A : Type) (B : Type) (C : Prod A B -> Type),
+  (forall (a : A) (b : B), C (pair A B a b)) -> forall (p : Prod A B), C p := %rec
+def prodInd : forall (A : Type) (B : Type) (C : Prod A B -> Prop),
+  (forall (a : A) (b : B), C (pair A B a b)) -> forall (p : Prod A B), C p := %rec
+def fst : forall (A : Type) (B : Type), Prod A B -> A := fun (A : Type) (B : Type) (p : Prod A B) =>
+  prodRec A B (fun (p : Prod A B) => A) (fun (a : A) (b : B) => a) p
+def snd : forall (A : Type) (B : Type), Prod A B -> B := fun (A : Type) (B : Type) (p : Prod A B) =>
+  prodRec A B (fun (p : Prod A B) => B) (fun (a : A) (b : B) => b) p
+
+# Core list functions.
+def length : forall (A : Type), List A -> Nat := fun (A : Type) (l : List A) =>
+  lrec A (fun (l : List A) => Nat) zero (fun (x : A) (xs : List A) (r : Nat) => succ r) l
+def append : forall (A : Type), List A -> List A -> List A := fun (A : Type) (l m : List A) =>
+  lrec A (fun (l : List A) => List A) m (fun (x : A) (xs : List A) (r : List A) => consL A x r) l
+def map : forall (A : Type) (B : Type), (A -> B) -> List A -> List B := fun (A : Type) (B : Type) (f : A -> B) (l : List A) =>
+  lrec A (fun (l : List A) => List B) (nilL B) (fun (x : A) (xs : List A) (r : List B) => consL B (f x) r) l
+def filter : forall (A : Type), (A -> Bit) -> List A -> List A := fun (A : Type) (p : A -> Bit) (l : List A) =>
+  lrec A (fun (l : List A) => List A) (nilL A) (fun (x : A) (xs : List A) (r : List A) => pick (List A) (p x) (consL A x r) r) l
+def flatMap : forall (A : Type) (B : Type), (A -> List B) -> List A -> List B := fun (A : Type) (B : Type) (f : A -> List B) (l : List A) =>
+  lrec A (fun (l : List A) => List B) (nilL B) (fun (x : A) (xs : List A) (r : List B) => append B (f x) r) l
+def all : forall (A : Type), (A -> Bit) -> List A -> Bit := fun (A : Type) (p : A -> Bit) (l : List A) =>
+  lrec A (fun (l : List A) => Bit) yes (fun (x : A) (xs : List A) (r : Bit) => andB (p x) r) l
+def any : forall (A : Type), (A -> Bit) -> List A -> Bit := fun (A : Type) (p : A -> Bit) (l : List A) =>
+  lrec A (fun (l : List A) => Bit) no (fun (x : A) (xs : List A) (r : Bit) => orB (p x) r) l
+
+# Membership as a proposition.
+def Mem : forall (A : Type), A -> List A -> Prop := fun (A : Type) (a : A) (l : List A) =>
+  lrec A (fun (l : List A) => Prop) Falsity (fun (x : A) (xs : List A) (r : Prop) => Or (Eq A a x) r) l
+
+# Decidable equality is an explicit Bit-valued test with its specification.
+def DecEq : forall (A : Type), (A -> A -> Bit) -> Prop := fun (A : Type) (e : A -> A -> Bit) =>
+  forall (x y : A), And (Holds (e x y) -> Eq A x y) (Eq A x y -> Holds (e x y))
+def elem : forall (A : Type), (A -> A -> Bit) -> A -> List A -> Bit := fun (A : Type) (e : A -> A -> Bit) (a : A) (l : List A) =>
+  any A (e a) l
+# Keep the first occurrence of each element (Lean's List.eraseDups).
+def eraseDupsF : forall (A : Type), (A -> A -> Bit) -> Nat -> List A -> List A := fun (A : Type) (e : A -> A -> Bit) (n : Nat) =>
+  natRec (fun (n : Nat) => List A -> List A) (fun (l : List A) => nilL A)
+    (fun (n : Nat) (r : List A -> List A) (l : List A) =>
+      lrec A (fun (l : List A) => List A) (nilL A)
+        (fun (x : A) (xs : List A) (q : List A) => consL A x (r (filter A (fun (y : A) => notB (e x y)) xs))) l) n
+def eraseDups : forall (A : Type), (A -> A -> Bit) -> List A -> List A := fun (A : Type) (e : A -> A -> Bit) (l : List A) =>
+  eraseDupsF A e (length A l) l
+
+# Logic helpers.
+theorem iff_intro (P Q : Prop) (f : P -> Q) (g : Q -> P) : Iff P Q := @and_intro (P -> Q) (Q -> P) f g
+theorem mp (P Q : Prop) (h : Iff P Q) : P -> Q := @and_left (P -> Q) (Q -> P) h
+theorem mpr (P Q : Prop) (h : Iff P Q) : Q -> P := @and_right (P -> Q) (Q -> P) h
+theorem holds_andB (a b : Bit) : Iff (Holds (andB a b)) (And (Holds a) (Holds b)) :=
+  bitInd (fun (c : Bit) => Iff (Holds (andB c b)) (And (Holds c) (Holds b)))
+    (iff_intro (Holds b) (And (Holds yes) (Holds b)) (fun (h : Holds b) => @and_intro (Holds yes) (Holds b) holds_yes h)
+      (fun (h : And (Holds yes) (Holds b)) => @and_right (Holds yes) (Holds b) h))
+    (iff_intro (Holds no) (And (Holds no) (Holds b)) (fun (h : Holds no) => holds_no h (And (Holds no) (Holds b)))
+      (fun (h : And (Holds no) (Holds b)) => @and_left (Holds no) (Holds b) h))
+    a
+theorem holds_orB (a b : Bit) : Iff (Holds (orB a b)) (Or (Holds a) (Holds b)) :=
+  bitInd (fun (c : Bit) => Iff (Holds (orB c b)) (Or (Holds c) (Holds b)))
+    (iff_intro (Holds yes) (Or (Holds yes) (Holds b)) (fun (h : Holds yes) => @or_inl (Holds yes) (Holds b) h)
+      (fun (h : Or (Holds yes) (Holds b)) => holds_yes))
+    (iff_intro (Holds b) (Or (Holds no) (Holds b)) (fun (h : Holds b) => @or_inr (Holds no) (Holds b) h)
+      (fun (h : Or (Holds no) (Holds b)) => h (Holds b) (fun (z : Holds no) => holds_no z (Holds b)) (fun (z : Holds b) => z)))
+    a
+
+theorem mem_nil (A : Type) (a : A) (X : Prop) (h : Mem A a (nilL A)) : X := h X
+theorem mem_head (A : Type) (a : A) (l : List A) : Mem A a (consL A a l) := @or_inl (Eq A a a) (Mem A a l) (eq_refl a)
+theorem mem_tail (A : Type) (a x : A) (l : List A) (h : Mem A a l) : Mem A a (consL A x l) := @or_inr (Eq A a x) (Mem A a l) h
+
+theorem mem_append (A : Type) (a : A) (m : List A) : forall (l : List A),
+    Iff (Mem A a (append A l m)) (Or (Mem A a l) (Mem A a m)) :=
+  lind A (fun (l : List A) => Iff (Mem A a (append A l m)) (Or (Mem A a l) (Mem A a m)))
+    (iff_intro (Mem A a m) (Or Falsity (Mem A a m)) (fun (h : Mem A a m) => @or_inr Falsity (Mem A a m) h)
+      (fun (o : Or Falsity (Mem A a m)) => o (Mem A a m) (fun (f : Falsity) => f (Mem A a m)) (fun (h : Mem A a m) => h)))
+    (fun (x : A) (xs : List A) (ih : Iff (Mem A a (append A xs m)) (Or (Mem A a xs) (Mem A a m))) =>
+      iff_intro (Or (Eq A a x) (Mem A a (append A xs m))) (Or (Or (Eq A a x) (Mem A a xs)) (Mem A a m))
+        (fun (o : Or (Eq A a x) (Mem A a (append A xs m))) =>
+          o (Or (Or (Eq A a x) (Mem A a xs)) (Mem A a m))
+            (fun (e : Eq A a x) => @or_inl (Or (Eq A a x) (Mem A a xs)) (Mem A a m) (@or_inl (Eq A a x) (Mem A a xs) e))
+            (fun (h : Mem A a (append A xs m)) =>
+              mp (Mem A a (append A xs m)) (Or (Mem A a xs) (Mem A a m)) ih h (Or (Or (Eq A a x) (Mem A a xs)) (Mem A a m))
+                (fun (u : Mem A a xs) => @or_inl (Or (Eq A a x) (Mem A a xs)) (Mem A a m) (@or_inr (Eq A a x) (Mem A a xs) u))
+                (fun (v : Mem A a m) => @or_inr (Or (Eq A a x) (Mem A a xs)) (Mem A a m) v)))
+        (fun (o : Or (Or (Eq A a x) (Mem A a xs)) (Mem A a m)) =>
+          o (Or (Eq A a x) (Mem A a (append A xs m)))
+            (fun (o2 : Or (Eq A a x) (Mem A a xs)) => o2 (Or (Eq A a x) (Mem A a (append A xs m)))
+              (fun (e : Eq A a x) => @or_inl (Eq A a x) (Mem A a (append A xs m)) e)
+              (fun (u : Mem A a xs) => @or_inr (Eq A a x) (Mem A a (append A xs m))
+                (mpr (Mem A a (append A xs m)) (Or (Mem A a xs) (Mem A a m)) ih (@or_inl (Mem A a xs) (Mem A a m) u))))
+            (fun (v : Mem A a m) => @or_inr (Eq A a x) (Mem A a (append A xs m))
+              (mpr (Mem A a (append A xs m)) (Or (Mem A a xs) (Mem A a m)) ih (@or_inr (Mem A a xs) (Mem A a m) v)))))
+
+def MapP : forall (A : Type) (B : Type), (A -> B) -> List A -> B -> Prop := fun (A : Type) (B : Type) (f : A -> B) (l : List A) (b : B) =>
+  Ex A (fun (x : A) => And (Mem A x l) (Eq B (f x) b))
+
+theorem mem_map (A : Type) (B : Type) (f : A -> B) (b : B) : forall (l : List A), Iff (Mem B b (map A B f l)) (MapP A B f l b) :=
+  lind A (fun (l : List A) => Iff (Mem B b (map A B f l)) (MapP A B f l b))
+    (iff_intro Falsity (MapP A B f (nilL A) b) (fun (h : Falsity) => h (MapP A B f (nilL A) b))
+      (fun (h : MapP A B f (nilL A) b) => h Falsity (fun (x : A) (k : And (Mem A x (nilL A)) (Eq B (f x) b)) => @and_left Falsity (Eq B (f x) b) k)))
+    (fun (y : A) (ys : List A) (ih : Iff (Mem B b (map A B f ys)) (MapP A B f ys b)) =>
+      iff_intro (Or (Eq B b (f y)) (Mem B b (map A B f ys))) (MapP A B f (consL A y ys) b)
+        (fun (o : Or (Eq B b (f y)) (Mem B b (map A B f ys))) =>
+          o (MapP A B f (consL A y ys) b)
+            (fun (e : Eq B b (f y)) => @ex_intro A (fun (x : A) => And (Mem A x (consL A y ys)) (Eq B (f x) b)) y
+              (@and_intro (Mem A y (consL A y ys)) (Eq B (f y) b) (mem_head A y ys) (@eq_symm B b (f y) e)))
+            (fun (h : Mem B b (map A B f ys)) =>
+              mp (Mem B b (map A B f ys)) (MapP A B f ys b) ih h (MapP A B f (consL A y ys) b)
+                (fun (x : A) (k : And (Mem A x ys) (Eq B (f x) b)) =>
+                  @ex_intro A (fun (z : A) => And (Mem A z (consL A y ys)) (Eq B (f z) b)) x
+                    (@and_intro (Mem A x (consL A y ys)) (Eq B (f x) b) (mem_tail A x y ys (@and_left (Mem A x ys) (Eq B (f x) b) k)) (@and_right (Mem A x ys) (Eq B (f x) b) k)))))
+        (fun (h : MapP A B f (consL A y ys) b) =>
+          h (Or (Eq B b (f y)) (Mem B b (map A B f ys)))
+            (fun (x : A) (k : And (Mem A x (consL A y ys)) (Eq B (f x) b)) =>
+              @and_left (Mem A x (consL A y ys)) (Eq B (f x) b) k (Or (Eq B b (f y)) (Mem B b (map A B f ys)))
+                (fun (e : Eq A x y) => @or_inl (Eq B b (f y)) (Mem B b (map A B f ys))
+                  (@eq_symm B (f y) b (e (fun (z : A) => Eq B (f z) b) (@and_right (Mem A x (consL A y ys)) (Eq B (f x) b) k))))
+                (fun (u : Mem A x ys) => @or_inr (Eq B b (f y)) (Mem B b (map A B f ys))
+                  (mpr (Mem B b (map A B f ys)) (MapP A B f ys b) ih
+                    (@ex_intro A (fun (z : A) => And (Mem A z ys) (Eq B (f z) b)) x
+                      (@and_intro (Mem A x ys) (Eq B (f x) b) u (@and_right (Mem A x (consL A y ys)) (Eq B (f x) b) k))))))))
+
+theorem bit_contra (b : Bit) (h : Holds b) (n : Same b no) (X : Prop) : X := holds_no (n (fun (c : Bit) => Same c yes) h) X
+
+def FiltP : forall (A : Type), (A -> Bit) -> List A -> A -> Prop := fun (A : Type) (p : A -> Bit) (l : List A) (a : A) =>
+  And (Mem A a l) (Holds (p a))
+
+theorem mem_filter (A : Type) (p : A -> Bit) (a : A) : forall (l : List A), Iff (Mem A a (filter A p l)) (FiltP A p l a) :=
+  lind A (fun (l : List A) => Iff (Mem A a (filter A p l)) (FiltP A p l a))
+    (iff_intro Falsity (FiltP A p (nilL A) a) (fun (h : Falsity) => h (FiltP A p (nilL A) a))
+      (fun (h : FiltP A p (nilL A) a) => @and_left Falsity (Holds (p a)) h))
+    (fun (x : A) (xs : List A) (ih : Iff (Mem A a (filter A p xs)) (FiltP A p xs a)) =>
+      let F := filter A p xs;
+      let G := fun (z : List A) => Iff (Mem A a z) (FiltP A p (consL A x xs) a);
+      let R := FiltP A p (consL A x xs) a;
+      bit_cases (p x) (G (pick (List A) (p x) (consL A x F) F))
+        (fun (hy : Same (p x) yes) =>
+          @eq_symm (List A) (pick (List A) (p x) (consL A x F) F) (consL A x F) (pick_t (List A) (p x) (consL A x F) F hy) G
+            (iff_intro (Or (Eq A a x) (Mem A a F)) R
+              (fun (o : Or (Eq A a x) (Mem A a F)) => o R
+                (fun (e : Eq A a x) => @and_intro (Mem A a (consL A x xs)) (Holds (p a)) (@or_inl (Eq A a x) (Mem A a xs) e)
+                  (@eq_symm A a x e (fun (z : A) => Holds (p z)) hy))
+                (fun (m : Mem A a F) =>
+                  have k : And (Mem A a xs) (Holds (p a)) := mp (Mem A a F) (FiltP A p xs a) ih m;
+                  @and_intro (Mem A a (consL A x xs)) (Holds (p a)) (mem_tail A a x xs (@and_left (Mem A a xs) (Holds (p a)) k)) (@and_right (Mem A a xs) (Holds (p a)) k)))
+              (fun (r : R) => @and_left (Mem A a (consL A x xs)) (Holds (p a)) r (Or (Eq A a x) (Mem A a F))
+                (fun (e : Eq A a x) => @or_inl (Eq A a x) (Mem A a F) e)
+                (fun (m : Mem A a xs) => @or_inr (Eq A a x) (Mem A a F)
+                  (mpr (Mem A a F) (FiltP A p xs a) ih (@and_intro (Mem A a xs) (Holds (p a)) m (@and_right (Mem A a (consL A x xs)) (Holds (p a)) r)))))))
+        (fun (hn : Same (p x) no) =>
+          @eq_symm (List A) (pick (List A) (p x) (consL A x F) F) F (pick_f (List A) (p x) (consL A x F) F hn) G
+            (iff_intro (Mem A a F) R
+              (fun (m : Mem A a F) =>
+                have k : And (Mem A a xs) (Holds (p a)) := mp (Mem A a F) (FiltP A p xs a) ih m;
+                @and_intro (Mem A a (consL A x xs)) (Holds (p a)) (mem_tail A a x xs (@and_left (Mem A a xs) (Holds (p a)) k)) (@and_right (Mem A a xs) (Holds (p a)) k))
+              (fun (r : R) => @and_left (Mem A a (consL A x xs)) (Holds (p a)) r (Mem A a F)
+                (fun (e : Eq A a x) => bit_contra (p x) (e (fun (z : A) => Holds (p z)) (@and_right (Mem A a (consL A x xs)) (Holds (p a)) r)) hn (Mem A a F))
+                (fun (m : Mem A a xs) => mpr (Mem A a F) (FiltP A p xs a) ih (@and_intro (Mem A a xs) (Holds (p a)) m (@and_right (Mem A a (consL A x xs)) (Holds (p a)) r)))))))
+
+def FlatP : forall (A : Type) (B : Type), (A -> List B) -> List A -> B -> Prop := fun (A : Type) (B : Type) (f : A -> List B) (l : List A) (b : B) =>
+  Ex A (fun (x : A) => And (Mem A x l) (Mem B b (f x)))
+
+theorem mem_flatMap (A : Type) (B : Type) (f : A -> List B) (b : B) : forall (l : List A), Iff (Mem B b (flatMap A B f l)) (FlatP A B f l b) :=
+  lind A (fun (l : List A) => Iff (Mem B b (flatMap A B f l)) (FlatP A B f l b))
+    (iff_intro Falsity (FlatP A B f (nilL A) b) (fun (h : Falsity) => h (FlatP A B f (nilL A) b))
+      (fun (h : FlatP A B f (nilL A) b) => h Falsity (fun (x : A) (k : And (Mem A x (nilL A)) (Mem B b (f x))) => @and_left Falsity (Mem B b (f x)) k)))
+    (fun (y : A) (ys : List A) (ih : Iff (Mem B b (flatMap A B f ys)) (FlatP A B f ys b)) =>
+      let T := flatMap A B f ys;
+      let R := FlatP A B f (consL A y ys) b;
+      have ap : Iff (Mem B b (append B (f y) T)) (Or (Mem B b (f y)) (Mem B b T)) := mem_append B b T (f y);
+      iff_intro (Mem B b (append B (f y) T)) R
+        (fun (h : Mem B b (append B (f y) T)) =>
+          mp (Mem B b (append B (f y) T)) (Or (Mem B b (f y)) (Mem B b T)) ap h R
+            (fun (u : Mem B b (f y)) => @ex_intro A (fun (x : A) => And (Mem A x (consL A y ys)) (Mem B b (f x))) y
+              (@and_intro (Mem A y (consL A y ys)) (Mem B b (f y)) (mem_head A y ys) u))
+            (fun (v : Mem B b T) => mp (Mem B b T) (FlatP A B f ys b) ih v R
+              (fun (x : A) (k : And (Mem A x ys) (Mem B b (f x))) =>
+                @ex_intro A (fun (z : A) => And (Mem A z (consL A y ys)) (Mem B b (f z))) x
+                  (@and_intro (Mem A x (consL A y ys)) (Mem B b (f x)) (mem_tail A x y ys (@and_left (Mem A x ys) (Mem B b (f x)) k)) (@and_right (Mem A x ys) (Mem B b (f x)) k)))))
+        (fun (h : R) => h (Mem B b (append B (f y) T))
+          (fun (x : A) (k : And (Mem A x (consL A y ys)) (Mem B b (f x))) =>
+            @and_left (Mem A x (consL A y ys)) (Mem B b (f x)) k (Mem B b (append B (f y) T))
+              (fun (e : Eq A x y) => mpr (Mem B b (append B (f y) T)) (Or (Mem B b (f y)) (Mem B b T)) ap
+                (@or_inl (Mem B b (f y)) (Mem B b T) (e (fun (z : A) => Mem B b (f z)) (@and_right (Mem A x (consL A y ys)) (Mem B b (f x)) k))))
+              (fun (u : Mem A x ys) => mpr (Mem B b (append B (f y) T)) (Or (Mem B b (f y)) (Mem B b T)) ap
+                (@or_inr (Mem B b (f y)) (Mem B b T) (mpr (Mem B b T) (FlatP A B f ys b) ih
+                  (@ex_intro A (fun (z : A) => And (Mem A z ys) (Mem B b (f z))) x
+                    (@and_intro (Mem A x ys) (Mem B b (f x)) u (@and_right (Mem A x (consL A y ys)) (Mem B b (f x)) k)))))))))
+
+def AllP : forall (A : Type), (A -> Bit) -> List A -> Prop := fun (A : Type) (p : A -> Bit) (l : List A) =>
+  forall (x : A), Mem A x l -> Holds (p x)
+
+theorem all_true (A : Type) (p : A -> Bit) : forall (l : List A), Iff (Holds (all A p l)) (AllP A p l) :=
+  lind A (fun (l : List A) => Iff (Holds (all A p l)) (AllP A p l))
+    (iff_intro (Holds yes) (AllP A p (nilL A)) (fun (h : Holds yes) (x : A) (m : Mem A x (nilL A)) => m (Holds (p x))) (fun (h : AllP A p (nilL A)) => holds_yes))
+    (fun (y : A) (ys : List A) (ih : Iff (Holds (all A p ys)) (AllP A p ys)) =>
+      have ab : Iff (Holds (andB (p y) (all A p ys))) (And (Holds (p y)) (Holds (all A p ys))) := holds_andB (p y) (all A p ys);
+      iff_intro (Holds (andB (p y) (all A p ys))) (AllP A p (consL A y ys))
+        (fun (h : Holds (andB (p y) (all A p ys))) (x : A) (m : Mem A x (consL A y ys)) =>
+          have k : And (Holds (p y)) (Holds (all A p ys)) := mp (Holds (andB (p y) (all A p ys))) (And (Holds (p y)) (Holds (all A p ys))) ab h;
+          m (Holds (p x))
+            (fun (e : Eq A x y) => @eq_symm A x y e (fun (z : A) => Holds (p z)) (@and_left (Holds (p y)) (Holds (all A p ys)) k))
+            (fun (u : Mem A x ys) => mp (Holds (all A p ys)) (AllP A p ys) ih (@and_right (Holds (p y)) (Holds (all A p ys)) k) x u))
+        (fun (h : AllP A p (consL A y ys)) =>
+          mpr (Holds (andB (p y) (all A p ys))) (And (Holds (p y)) (Holds (all A p ys))) ab
+            (@and_intro (Holds (p y)) (Holds (all A p ys)) (h y (mem_head A y ys))
+              (mpr (Holds (all A p ys)) (AllP A p ys) ih (fun (x : A) (u : Mem A x ys) => h x (mem_tail A x y ys u))))))
+
+theorem length_filter_le (A : Type) (p : A -> Bit) : forall (l : List A), Le (length A (filter A p l)) (length A l) :=
+  lind A (fun (l : List A) => Le (length A (filter A p l)) (length A l)) (le_refl zero)
+    (fun (x : A) (xs : List A) (ih : Le (length A (filter A p xs)) (length A xs)) =>
+      let F := filter A p xs;
+      let G := fun (z : List A) => Le (length A z) (succ (length A xs));
+      bit_cases (p x) (G (pick (List A) (p x) (consL A x F) F))
+        (fun (hy : Same (p x) yes) => @eq_symm (List A) (pick (List A) (p x) (consL A x F) F) (consL A x F) (pick_t (List A) (p x) (consL A x F) F hy) G ih)
+        (fun (hn : Same (p x) no) => @eq_symm (List A) (pick (List A) (p x) (consL A x F) F) F (pick_f (List A) (p x) (consL A x F) F hn) G
+          (le_trans (length A F) (length A xs) (succ (length A xs)) ih (le_add_r (length A xs) one))))
+
+def EDP : forall (A : Type), (A -> A -> Bit) -> A -> Nat -> List A -> Prop := fun (A : Type) (e : A -> A -> Bit) (a : A) (n : Nat) (l : List A) =>
+  Le (length A l) n -> Iff (Mem A a (eraseDupsF A e n l)) (Mem A a l)
+
+theorem mem_eraseDupsF (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (a : A) : forall (n : Nat) (l : List A), EDP A e a n l :=
+  natInd (fun (n : Nat) => forall (l : List A), EDP A e a n l)
+    (lind A (fun (l : List A) => EDP A e a zero l)
+      (fun (h : Le zero zero) => iff_intro Falsity Falsity (fun (f : Falsity) => f) (fun (f : Falsity) => f))
+      (fun (x : A) (xs : List A) (ih : EDP A e a zero xs) (h : Le (succ (length A xs)) zero) =>
+        not_succ_le_zero (length A xs) (Iff (Mem A a (eraseDupsF A e zero (consL A x xs))) (Mem A a (consL A x xs))) h))
+    (fun (n : Nat) (ihn : forall (l : List A), EDP A e a n l) =>
+      lind A (fun (l : List A) => EDP A e a (succ n) l)
+        (fun (h : Le zero (succ n)) => iff_intro Falsity Falsity (fun (f : Falsity) => f) (fun (f : Falsity) => f))
+        (fun (x : A) (xs : List A) (ih : EDP A e a (succ n) xs) (h : Le (succ (length A xs)) (succ n)) =>
+          let p := fun (y : A) => notB (e x y);
+          let F := filter A p xs;
+          let R := eraseDupsF A e n F;
+          have r : Iff (Mem A a R) (Mem A a F) := ihn F (le_trans (length A F) (length A xs) n (length_filter_le A p xs) h);
+          have fl : Iff (Mem A a F) (FiltP A p xs a) := mem_filter A p a xs;
+          iff_intro (Or (Eq A a x) (Mem A a R)) (Or (Eq A a x) (Mem A a xs))
+            (fun (o : Or (Eq A a x) (Mem A a R)) => o (Or (Eq A a x) (Mem A a xs))
+              (fun (q : Eq A a x) => @or_inl (Eq A a x) (Mem A a xs) q)
+              (fun (m : Mem A a R) => @or_inr (Eq A a x) (Mem A a xs)
+                (@and_left (Mem A a xs) (Holds (p a)) (mp (Mem A a F) (FiltP A p xs a) fl (mp (Mem A a R) (Mem A a F) r m)))))
+            (fun (o : Or (Eq A a x) (Mem A a xs)) => o (Or (Eq A a x) (Mem A a R))
+              (fun (q : Eq A a x) => @or_inl (Eq A a x) (Mem A a R) q)
+              (fun (m : Mem A a xs) => bit_cases (e x a) (Or (Eq A a x) (Mem A a R))
+                (fun (hy : Same (e x a) yes) => @or_inl (Eq A a x) (Mem A a R)
+                  (@eq_symm A x a (@and_left (Holds (e x a) -> Eq A x a) (Eq A x a -> Holds (e x a)) (de x a) hy)))
+                (fun (hn : Same (e x a) no) => @or_inr (Eq A a x) (Mem A a R)
+                  (mpr (Mem A a R) (Mem A a F) r (mpr (Mem A a F) (FiltP A p xs a) fl
+                    (@and_intro (Mem A a xs) (Holds (p a)) m (pick_f Bit (e x a) no yes hn)))))))))
+
+theorem mem_eraseDups (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (a : A) (l : List A) : Iff (Mem A a (eraseDups A e l)) (Mem A a l) :=
+  mem_eraseDupsF A e de a (length A l) l (le_refl (length A l))
+
+# Concrete regressions (checked by iota).
+def ex112 : List Nat := consL Nat one (consL Nat one (consL Nat two (nilL Nat)))
+theorem mem_elem (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (a : A) : forall (l : List A), Iff (Holds (elem A e a l)) (Mem A a l) :=
+  lind A (fun (l : List A) => Iff (Holds (elem A e a l)) (Mem A a l))
+    (iff_intro (Holds no) Falsity (fun (h : Holds no) => holds_no h Falsity) (fun (f : Falsity) => f (Holds no)))
+    (fun (x : A) (xs : List A) (ih : Iff (Holds (elem A e a xs)) (Mem A a xs)) =>
+      have ob : Iff (Holds (orB (e a x) (elem A e a xs))) (Or (Holds (e a x)) (Holds (elem A e a xs))) := holds_orB (e a x) (elem A e a xs);
+      have dx : And (Holds (e a x) -> Eq A a x) (Eq A a x -> Holds (e a x)) := de a x;
+      iff_intro (Holds (orB (e a x) (elem A e a xs))) (Or (Eq A a x) (Mem A a xs))
+        (fun (h : Holds (orB (e a x) (elem A e a xs))) =>
+          mp (Holds (orB (e a x) (elem A e a xs))) (Or (Holds (e a x)) (Holds (elem A e a xs))) ob h (Or (Eq A a x) (Mem A a xs))
+            (fun (u : Holds (e a x)) => @or_inl (Eq A a x) (Mem A a xs) (@and_left (Holds (e a x) -> Eq A a x) (Eq A a x -> Holds (e a x)) dx u))
+            (fun (v : Holds (elem A e a xs)) => @or_inr (Eq A a x) (Mem A a xs) (mp (Holds (elem A e a xs)) (Mem A a xs) ih v)))
+        (fun (o : Or (Eq A a x) (Mem A a xs)) =>
+          mpr (Holds (orB (e a x) (elem A e a xs))) (Or (Holds (e a x)) (Holds (elem A e a xs))) ob
+            (o (Or (Holds (e a x)) (Holds (elem A e a xs)))
+              (fun (u : Eq A a x) => @or_inl (Holds (e a x)) (Holds (elem A e a xs)) (@and_right (Holds (e a x) -> Eq A a x) (Eq A a x -> Holds (e a x)) dx u))
+              (fun (v : Mem A a xs) => @or_inr (Holds (e a x)) (Holds (elem A e a xs)) (mpr (Holds (elem A e a xs)) (Mem A a xs) ih v)))))
+
+def AnyP : forall (A : Type), (A -> Bit) -> List A -> Prop := fun (A : Type) (p : A -> Bit) (l : List A) =>
+  Ex A (fun (x : A) => And (Mem A x l) (Holds (p x)))
+
+theorem any_true (A : Type) (p : A -> Bit) : forall (l : List A), Iff (Holds (any A p l)) (AnyP A p l) :=
+  lind A (fun (l : List A) => Iff (Holds (any A p l)) (AnyP A p l))
+    (iff_intro (Holds no) (AnyP A p (nilL A)) (fun (h : Holds no) => holds_no h (AnyP A p (nilL A)))
+      (fun (h : AnyP A p (nilL A)) => h (Holds no) (fun (x : A) (k : And (Mem A x (nilL A)) (Holds (p x))) => @and_left (Mem A x (nilL A)) (Holds (p x)) k (Holds no))))
+    (fun (y : A) (ys : List A) (ih : Iff (Holds (any A p ys)) (AnyP A p ys)) =>
+      have ob : Iff (Holds (orB (p y) (any A p ys))) (Or (Holds (p y)) (Holds (any A p ys))) := holds_orB (p y) (any A p ys);
+      iff_intro (Holds (orB (p y) (any A p ys))) (AnyP A p (consL A y ys))
+        (fun (h : Holds (orB (p y) (any A p ys))) =>
+          mp (Holds (orB (p y) (any A p ys))) (Or (Holds (p y)) (Holds (any A p ys))) ob h (AnyP A p (consL A y ys))
+            (fun (u : Holds (p y)) => @ex_intro A (fun (x : A) => And (Mem A x (consL A y ys)) (Holds (p x))) y
+              (@and_intro (Mem A y (consL A y ys)) (Holds (p y)) (mem_head A y ys) u))
+            (fun (v : Holds (any A p ys)) => mp (Holds (any A p ys)) (AnyP A p ys) ih v (AnyP A p (consL A y ys))
+              (fun (x : A) (k : And (Mem A x ys) (Holds (p x))) => @ex_intro A (fun (z : A) => And (Mem A z (consL A y ys)) (Holds (p z))) x
+                (@and_intro (Mem A x (consL A y ys)) (Holds (p x)) (mem_tail A x y ys (@and_left (Mem A x ys) (Holds (p x)) k)) (@and_right (Mem A x ys) (Holds (p x)) k)))))
+        (fun (h : AnyP A p (consL A y ys)) =>
+          mpr (Holds (orB (p y) (any A p ys))) (Or (Holds (p y)) (Holds (any A p ys))) ob
+            (h (Or (Holds (p y)) (Holds (any A p ys)))
+              (fun (x : A) (k : And (Mem A x (consL A y ys)) (Holds (p x))) =>
+                @and_left (Mem A x (consL A y ys)) (Holds (p x)) k (Or (Holds (p y)) (Holds (any A p ys)))
+                  (fun (q : Eq A x y) => @or_inl (Holds (p y)) (Holds (any A p ys)) (q (fun (z : A) => Holds (p z)) (@and_right (Mem A x (consL A y ys)) (Holds (p x)) k)))
+                  (fun (m : Mem A x ys) => @or_inr (Holds (p y)) (Holds (any A p ys))
+                    (mpr (Holds (any A p ys)) (AnyP A p ys) ih (@ex_intro A (fun (z : A) => And (Mem A z ys) (Holds (p z))) x
+                      (@and_intro (Mem A x ys) (Holds (p x)) m (@and_right (Mem A x (consL A y ys)) (Holds (p x)) k)))))))))
+
+theorem ex_eraseDups : Eq (List Nat) (eraseDups Nat beq ex112) (consL Nat one (consL Nat two (nilL Nat))) := eq_refl (consL Nat one (consL Nat two (nilL Nat)))
+theorem ex_flatMap : Eq Nat (length Nat (flatMap Nat Nat (fun (n : Nat) => consL Nat n (consL Nat n (nilL Nat))) ex112)) six := eq_refl six
+theorem ex_filter : Eq (List Nat) (filter Nat (beq one) ex112) (consL Nat one (consL Nat one (nilL Nat))) := eq_refl (consL Nat one (consL Nat one (nilL Nat)))
+theorem ex_all : Holds (all Nat (fun (n : Nat) => leb n two) ex112) := holds_yes
+theorem ex_snd : Eq Bit (snd Nat Bit (pair Nat Bit two yes)) yes := eq_refl yes
+
+# flatMap after map fuses into one flatMap.
+theorem flatMap_map (A B C : Type) (f : B -> List C) (g : A -> B) : forall (l : List A),
+    Eq (List C) (flatMap B C f (map A B g l)) (flatMap A C (fun (x : A) => f (g x)) l) :=
+  lind A (fun (l : List A) => Eq (List C) (flatMap B C f (map A B g l)) (flatMap A C (fun (x : A) => f (g x)) l)) (eq_refl (nilL C))
+    (fun (x : A) (xs : List A) (ih : Eq (List C) (flatMap B C f (map A B g xs)) (flatMap A C (fun (y : A) => f (g y)) xs)) =>
+      @eq_congr (List C) (List C) (flatMap B C f (map A B g xs)) (flatMap A C (fun (y : A) => f (g y)) xs) (append C (f (g x))) ih)
+
+# A filter that keeps every element is the identity.
+theorem filter_id (A : Type) (p : A -> Bit) : forall (l : List A), (forall (x : A), Mem A x l -> Holds (p x)) -> Eq (List A) (filter A p l) l :=
+  lind A (fun (l : List A) => (forall (x : A), Mem A x l -> Holds (p x)) -> Eq (List A) (filter A p l) l)
+    (fun (h : forall (x : A), Mem A x (nilL A) -> Holds (p x)) => eq_refl (nilL A))
+    (fun (y : A) (ys : List A) (ih : (forall (x : A), Mem A x ys -> Holds (p x)) -> Eq (List A) (filter A p ys) ys)
+        (h : forall (x : A), Mem A x (consL A y ys) -> Holds (p x)) =>
+      @eq_symm Bit (p y) yes (h y (mem_head A y ys)) (fun (z : Bit) => Eq (List A) (pick (List A) z (consL A y (filter A p ys)) (filter A p ys)) (consL A y ys))
+        (@eq_congr (List A) (List A) (filter A p ys) ys (consL A y) (ih (fun (x : A) (m : Mem A x ys) => h x (mem_tail A x y ys m)))))
+
+# ---- foldl, reverse, drop, head?, get? (Lean core List lemmas used by
+# Backend/X64QuotaAccess and X64QuotaPrice). Lean's l[i] with a bound proof is
+# `getO l i = some x` here.
+def foldl : forall (A B : Type), (B -> A -> B) -> B -> List A -> B := fun (A B : Type) (f : B -> A -> B) (b : B) (l : List A) =>
+  lrec A (fun (l : List A) => B -> B) (fun (c : B) => c) (fun (x : A) (xs : List A) (r : B -> B) (c : B) => r (f c x)) l b
+theorem foldl_nil (A B : Type) (f : B -> A -> B) (b : B) : Eq B (foldl A B f b (nilL A)) b := eq_refl b
+theorem foldl_cons (A B : Type) (f : B -> A -> B) (b : B) (x : A) (l : List A) : Eq B (foldl A B f b (consL A x l)) (foldl A B f (f b x) l) :=
+  eq_refl (foldl A B f (f b x) l)
+
+def revOnto : forall (A : Type), List A -> A -> List A := fun (A : Type) (acc : List A) (x : A) => consL A x acc
+def reverse : forall (A : Type), List A -> List A := fun (A : Type) (l : List A) => foldl A (List A) (revOnto A) (nilL A) l
+
+theorem length_foldl_rev (A : Type) : forall (l : List A) (acc : List A),
+    Eq Nat (length A (foldl A (List A) (revOnto A) acc l)) (add (length A acc) (length A l)) :=
+  lind A (fun (l : List A) => forall (acc : List A), Eq Nat (length A (foldl A (List A) (revOnto A) acc l)) (add (length A acc) (length A l)))
+    (fun (acc : List A) => eq_refl (length A acc))
+    (fun (x : A) (xs : List A) (ih : forall (acc : List A), Eq Nat (length A (foldl A (List A) (revOnto A) acc xs)) (add (length A acc) (length A xs))) (acc : List A) =>
+      @eq_trans Nat (length A (foldl A (List A) (revOnto A) (consL A x acc) xs)) (add (succ (length A acc)) (length A xs)) (succ (add (length A acc) (length A xs)))
+        (ih (consL A x acc)) (succ_add (length A xs) (length A acc)))
+theorem length_reverse (A : Type) (l : List A) : Eq Nat (length A (reverse A l)) (length A l) :=
+  @eq_trans Nat (length A (reverse A l)) (add zero (length A l)) (length A l) (length_foldl_rev A l (nilL A)) (zero_add (length A l))
+
+theorem length_append (A : Type) (m : List A) : forall (l : List A), Eq Nat (length A (append A l m)) (add (length A l) (length A m)) :=
+  lind A (fun (l : List A) => Eq Nat (length A (append A l m)) (add (length A l) (length A m)))
+    (@eq_symm Nat (add zero (length A m)) (length A m) (zero_add (length A m)))
+    (fun (x : A) (xs : List A) (ih : Eq Nat (length A (append A xs m)) (add (length A xs) (length A m))) =>
+      @eq_trans Nat (succ (length A (append A xs m))) (succ (add (length A xs) (length A m))) (add (succ (length A xs)) (length A m))
+        (@eq_congr Nat Nat (length A (append A xs m)) (add (length A xs) (length A m)) succ ih)
+        (@eq_symm Nat (add (succ (length A xs)) (length A m)) (succ (add (length A xs) (length A m))) (succ_add (length A m) (length A xs))))
+
+theorem append_assoc (A : Type) (m n : List A) : forall (l : List A), Eq (List A) (append A (append A l m) n) (append A l (append A m n)) :=
+  lind A (fun (l : List A) => Eq (List A) (append A (append A l m) n) (append A l (append A m n))) (eq_refl (append A m n))
+    (fun (x : A) (xs : List A) (ih : Eq (List A) (append A (append A xs m) n) (append A xs (append A m n))) =>
+      @eq_congr (List A) (List A) (append A (append A xs m) n) (append A xs (append A m n)) (consL A x) ih)
+
+def tailL : forall (A : Type), List A -> List A := fun (A : Type) (l : List A) =>
+  lrec A (fun (l : List A) => List A) (nilL A) (fun (x : A) (xs : List A) (r : List A) => xs) l
+def drop : forall (A : Type), Nat -> List A -> List A := fun (A : Type) (n : Nat) (l : List A) =>
+  natRec (fun (n : Nat) => List A) l (fun (k : Nat) (r : List A) => tailL A r) n
+theorem drop_nil (A : Type) : forall (n : Nat), Eq (List A) (drop A n (nilL A)) (nilL A) :=
+  natInd (fun (n : Nat) => Eq (List A) (drop A n (nilL A)) (nilL A)) (eq_refl (nilL A))
+    (fun (n : Nat) (ih : Eq (List A) (drop A n (nilL A)) (nilL A)) => @eq_congr (List A) (List A) (drop A n (nilL A)) (nilL A) (tailL A) ih)
+theorem drop_succ_cons (A : Type) (x : A) (xs : List A) : forall (n : Nat), Eq (List A) (drop A (succ n) (consL A x xs)) (drop A n xs) :=
+  natInd (fun (n : Nat) => Eq (List A) (drop A (succ n) (consL A x xs)) (drop A n xs)) (eq_refl xs)
+    (fun (n : Nat) (ih : Eq (List A) (drop A (succ n) (consL A x xs)) (drop A n xs)) =>
+      @eq_congr (List A) (List A) (drop A (succ n) (consL A x xs)) (drop A n xs) (tailL A) ih)
+# Lean `List.drop_drop : drop n (drop m l) = drop (m + n) l`.
+theorem drop_drop (A : Type) (m : Nat) (l : List A) : forall (n : Nat), Eq (List A) (drop A n (drop A m l)) (drop A (add m n) l) :=
+  natInd (fun (n : Nat) => Eq (List A) (drop A n (drop A m l)) (drop A (add m n) l)) (eq_refl (drop A m l))
+    (fun (n : Nat) (ih : Eq (List A) (drop A n (drop A m l)) (drop A (add m n) l)) =>
+      @eq_congr (List A) (List A) (drop A n (drop A m l)) (drop A (add m n) l) (tailL A) ih)
+
+def headO : forall (A : Type), List A -> Option A := fun (A : Type) (l : List A) =>
+  lrec A (fun (l : List A) => Option A) (none A) (fun (x : A) (xs : List A) (r : Option A) => some A x) l
+# Lean `l[n]?`; `List.head?_drop` holds by definition.
+def getO : forall (A : Type), List A -> Nat -> Option A := fun (A : Type) (l : List A) (n : Nat) => headO A (drop A n l)
+theorem head_drop (A : Type) (l : List A) (n : Nat) : Eq (Option A) (headO A (drop A n l)) (getO A l n) := eq_refl (getO A l n)
+theorem nth_succ_cons (A : Type) (x : A) (xs : List A) (n : Nat) : Eq (Option A) (getO A (consL A x xs) (succ n)) (getO A xs n) :=
+  @eq_congr (List A) (Option A) (drop A (succ n) (consL A x xs)) (drop A n xs) (headO A) (drop_succ_cons A x xs n)
+
+def optGet : forall (A : Type), A -> Option A -> A := fun (A : Type) (d : A) (o : Option A) =>
+  optionRec A (fun (o : Option A) => A) d (fun (x : A) => x) o
+# Lean `Option.some.injEq`.
+theorem opt_some_inj (A : Type) (x y : A) (h : Eq (Option A) (some A x) (some A y)) : Eq A x y := @eq_congr (Option A) A (some A x) (some A y) (optGet A x) h
+def isSome : forall (A : Type), Option A -> Prop := fun (A : Type) (o : Option A) =>
+  optionRec A (fun (o : Option A) => Prop) Falsity (fun (x : A) => Truth) o
+theorem opt_none_ne_some (A : Type) (x : A) (h : Eq (Option A) (none A) (some A x)) : Falsity :=
+  @eq_symm (Option A) (none A) (some A x) h (isSome A) truth
+
+def NthP : forall (A : Type), A -> List A -> Prop := fun (A : Type) (a : A) (l : List A) =>
+  Ex Nat (fun (n : Nat) => Eq (Option A) (getO A l n) (some A a))
+# Lean `List.mem_iff_getElem` / `List.mem_of_getElem`.
+theorem mem_iff_nth (A : Type) (a : A) : forall (l : List A), Iff (Mem A a l) (NthP A a l) :=
+  lind A (fun (l : List A) => Iff (Mem A a l) (NthP A a l))
+    (iff_intro Falsity (NthP A a (nilL A)) (fun (h : Falsity) => h (NthP A a (nilL A)))
+      (fun (h : NthP A a (nilL A)) => h Falsity (fun (n : Nat) (e : Eq (Option A) (getO A (nilL A) n) (some A a)) =>
+        opt_none_ne_some A a (drop_nil A n (fun (z : List A) => Eq (Option A) (headO A z) (some A a)) e))))
+    (fun (x : A) (xs : List A) (ih : Iff (Mem A a xs) (NthP A a xs)) =>
+      iff_intro (Mem A a (consL A x xs)) (NthP A a (consL A x xs))
+        (fun (h : Or (Eq A a x) (Mem A a xs)) => h (NthP A a (consL A x xs))
+          (fun (e : Eq A a x) => @ex_intro Nat (fun (n : Nat) => Eq (Option A) (getO A (consL A x xs) n) (some A a)) zero
+            (e (fun (z : A) => Eq (Option A) (some A z) (some A a)) (eq_refl (some A a))))
+          (fun (m : Mem A a xs) => mp (Mem A a xs) (NthP A a xs) ih m (NthP A a (consL A x xs))
+            (fun (n : Nat) (e : Eq (Option A) (getO A xs n) (some A a)) =>
+              @ex_intro Nat (fun (k : Nat) => Eq (Option A) (getO A (consL A x xs) k) (some A a)) (succ n)
+                (@eq_trans (Option A) (getO A (consL A x xs) (succ n)) (getO A xs n) (some A a) (nth_succ_cons A x xs n) e))))
+        (fun (h : NthP A a (consL A x xs)) => h (Mem A a (consL A x xs))
+          (natInd (fun (n : Nat) => Eq (Option A) (getO A (consL A x xs) n) (some A a) -> Mem A a (consL A x xs))
+            (fun (e : Eq (Option A) (some A x) (some A a)) => @or_inl (Eq A a x) (Mem A a xs) (@eq_symm A x a (opt_some_inj A x a e)))
+            (fun (n : Nat) (u : Eq (Option A) (getO A (consL A x xs) n) (some A a) -> Mem A a (consL A x xs)) (e : Eq (Option A) (getO A (consL A x xs) (succ n)) (some A a)) =>
+              mem_tail A a x xs (mpr (Mem A a xs) (NthP A a xs) ih
+                (@ex_intro Nat (fun (k : Nat) => Eq (Option A) (getO A xs k) (some A a)) n
+                  (@eq_trans (Option A) (getO A xs n) (getO A (consL A x xs) (succ n)) (some A a)
+                    (@eq_symm (Option A) (getO A (consL A x xs) (succ n)) (getO A xs n) (nth_succ_cons A x xs n)) e)))))))
+
+theorem ex_reverse : Eq (List Nat) (reverse Nat ex112) (consL Nat two (consL Nat one (consL Nat one (nilL Nat)))) :=
+  eq_refl (consL Nat two (consL Nat one (consL Nat one (nilL Nat))))
+theorem ex_nth : Eq (Option Nat) (getO Nat ex112 two) (some Nat two) := eq_refl (some Nat two)

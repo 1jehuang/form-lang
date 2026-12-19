@@ -7,9 +7,10 @@ import KServiceLedger
 #   yet in Form. Here every theorem takes the call relation `C` as a parameter
 #   with the two facts Session uses: `CRef vm C` (Call.refines) and, for
 #   totality only, `CTot C` (Call.total). Lean's statements are the instance
-#   C := KTrace.Call, vm := engine; discharging CRef/CTot for it is OPEN
-#   until KInvoke is ported. TODO: discharge CRef/CTot for the real Call after
-#   the KInvoke port.
+#   C := KTrace.Call, vm := engine, discharged in NatKTraceSession (kt_cref,
+#   kt_ctot). CTot quantifies over requests decoded from byte packets
+#   (`AllB`), matching Lean's UInt8 domain, and Step/Run.total take `AllB`
+#   for each frame packet (`FAB`), as Lean's List UInt8 packets are bytes.
 # - `Frame` is `FR`, List Frame is `SFL`, `Nat × Response` is `TG`, and the
 #   receipt list is `RTL`. The pair from `view` is `OT`.
 # - `Frame.bounds` takes `AllB packet` (Lean's packet is List UInt8, so every
@@ -19,7 +20,7 @@ import KServiceLedger
 #
 # PROVED here: bounds, Step.total, Step.refines, malformed_unchanged, valid,
 # rejected_unchanged, Run.total, final_bank, noninterference.
-# OPEN: Run.encoded (concludes KTrace.Trace, which needs KInvoke).
+# Run.encoded is proved for the real Call in NatKTraceSession (kt_run_encoded).
 
 def FR : Type := %type
 def fr : N -> BS -> FR := %ctor
@@ -69,7 +70,8 @@ theorem frame_bounds (f : FR) (q : Req) (ab : AllB (FR_p f)) (ok : Eq OReq (fdec
 # Steps.
 def CRef : (N -> BS -> ON) -> (Acc -> Req -> RA -> Prop) -> Prop := fun (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) =>
   forall (a : Acc) (q : Req) (o : RA), C a q o -> Eq RA o (dispatch vm a q)
-def CTot : (Acc -> Req -> RA -> Prop) -> Prop := fun (C : Acc -> Req -> RA -> Prop) => forall (a : Acc) (q : Req), Ex RA (C a q)
+def CTot : (Acc -> Req -> RA -> Prop) -> Prop := fun (C : Acc -> Req -> RA -> Prop) =>
+  forall (a : Acc) (f : FR) (q : Req), AllB (FR_p f) -> Eq OReq (fdec f) (OReqSome q) -> Ex RA (C a q)
 
 def SStep : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> FR -> Resp -> (N -> Acc) -> Prop :=
   fun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) =>
@@ -81,7 +83,7 @@ def SStep : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> FR -> Resp -> (N -> Acc)
 def sapp : (N -> BS -> ON) -> (N -> Acc) -> FR -> RBk := fun (vm : N -> BS -> ON) (s : N -> Acc) (f : FR) =>
   OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (q : Req) => applyOne vm s q) (fdec f)
 
-theorem step_total (C : Acc -> Req -> RA -> Prop) (ct : CTot C) (s : N -> Acc) (f : FR) :
+theorem step_total (C : Acc -> Req -> RA -> Prop) (ct : CTot C) (s : N -> Acc) (f : FR) (ab : AllB (FR_p f)) :
     Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)) :=
   oreqInd (fun (o : OReq) => Eq OReq (fdec f) o -> Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)))
     (fun (bad : Eq OReq (fdec f) OReqNone) =>
@@ -90,7 +92,7 @@ theorem step_total (C : Acc -> Req -> RA -> Prop) (ct : CTot C) (s : N -> Acc) (
           (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec f) OReqNone -> Q rejected s)
              (d : forall (q : Req) (out : RA), Eq OReq (fdec f) (OReqSome q) -> C (s (Req_owner q)) q out -> Q (RA_r out) (bupd s q (RA_a out))) => m bad)))
     (fun (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) =>
-      ct (s (Req_owner q)) q (Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)))
+      ct (s (Req_owner q)) f q ab ok (Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)))
         (fun (out : RA) (c : C (s (Req_owner q)) q out) =>
           @ex_intro Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)) (RA_r out)
             (@ex_intro (N -> Acc) (fun (t : N -> Acc) => SStep C s f (RA_r out) t) (bupd s q (RA_a out))
@@ -173,20 +175,21 @@ theorem run_cons (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Res
       (c : forall (s1 : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep C s1 f1 r1 t1 -> R t1 fs1 rs1 u1 -> R s1 (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) =>
     c s f r t fs rs u st (rest R n c)
 
+def FAB : SFL -> Prop := flRec (fun (l : SFL) => Prop) Truth (fun (f : FR) (t : SFL) (r : Prop) => And (AllB (FR_p f)) r)
 def RTot : (Acc -> Req -> RA -> Prop) -> SFL -> Prop := fun (C : Acc -> Req -> RA -> Prop) (fs : SFL) =>
-  forall (s : N -> Acc), Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s fs rs u))
+  forall (s : N -> Acc), FAB fs -> Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s fs rs u))
 theorem run_total (C : Acc -> Req -> RA -> Prop) (ct : CTot C) : forall (fs : SFL), RTot C fs :=
   flInd (RTot C)
-    (fun (s : N -> Acc) => @ex_intro RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s fnil rs u)) rtnil
+    (fun (s : N -> Acc) (h0 : Truth) => @ex_intro RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s fnil rs u)) rtnil
       (@ex_intro (N -> Acc) (fun (u : N -> Acc) => SRun C s fnil rtnil u) s
         (fun (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (s1 : N -> Acc), R s1 fnil rtnil s1)
           (c : forall (s1 : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep C s1 f1 r1 t1 -> R t1 fs1 rs1 u1 -> R s1 (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) => n s)))
-    (fun (f : FR) (fs : SFL) (ih : RTot C fs) (s : N -> Acc) =>
-      step_total C ct s f (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
+    (fun (f : FR) (fs : SFL) (ih : RTot C fs) (s : N -> Acc) (h : And (AllB (FR_p f)) (FAB fs)) =>
+      step_total C ct s f (@and_left (AllB (FR_p f)) (FAB fs) h) (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
         (fun (r : Resp) (e1 : Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)) =>
           e1 (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
             (fun (t : N -> Acc) (st : SStep C s f r t) =>
-              ih t (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
+              ih t (@and_right (AllB (FR_p f)) (FAB fs) h) (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
                 (fun (rs : RTL) (e2 : Ex (N -> Acc) (fun (u : N -> Acc) => SRun C t fs rs u)) =>
                   e2 (Ex RTL (fun (rs2 : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs2 u)))
                     (fun (u : N -> Acc) (rest : SRun C t fs rs u) =>

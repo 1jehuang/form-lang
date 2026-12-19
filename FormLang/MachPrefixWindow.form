@@ -1,0 +1,414 @@
+import NatArith
+
+# Port of FormLang/Machine/PrefixWindow.lean. A UInt64 is a Nat below
+# W = 2^64; every UInt64-typed variable of a Lean statement gets an explicit
+# bound hypothesis where the proof needs it. Operations follow Lean's UInt64
+# semantics: + and - wrap modulo W, shifts reduce the amount modulo 64, and
+# &&& / ||| are NatArith's 64-digit landF / lorF.
+
+def n13 : Nat := add (add eight four) one
+def n51 : Nat := add (add (mul eight six) two) one
+def n64 : Nat := add n13 n51
+def n12 : Nat := add eight four
+def W : Nat := pow2 n64
+
+def uadd : Nat -> Nat -> Nat := fun (a b : Nat) => natMod (add a b) W
+def usub : Nat -> Nat -> Nat := fun (a b : Nat) => natMod (add a (natSub W b)) W
+def ushr : Nat -> Nat -> Nat := fun (x k : Nat) => natDiv x (pow2 (natMod k n64))
+def ushl : Nat -> Nat -> Nat := fun (x k : Nat) => natMod (mul x (pow2 (natMod k n64))) W
+def uland : Nat -> Nat -> Nat := fun (a b : Nat) => landF n64 a b
+def ulor : Nat -> Nat -> Nat := fun (a b : Nat) => lorF n64 a b
+def ult : Nat -> Nat -> Bit := fun (a b : Nat) => leb (succ a) b
+
+def count : Nat -> Nat -> Nat -> Nat := fun (a b d : Nat) =>
+  ushr (pick Nat (ult a b) zero (usub a b)) (uland d (mask six))
+def stride : Nat -> Nat := fun (d : Nat) => pow2 (natMod d n64)
+def Window : Nat -> Nat -> Nat -> Prop := fun (a b d : Nat) =>
+  And (Lt b a) (And (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero))
+def DOk : Nat -> Prop := fun (d : Nat) => Or (Eq Nat d three) (Eq Nat d n12)
+
+theorem w_lt (a b d : Nat) (w : Window a b d) : Lt b a :=
+  @and_left (Lt b a) (And (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero)) w
+theorem w_al (a b d : Nat) (w : Window a b d) : And (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero) :=
+  @and_right (Lt b a) (And (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero)) w
+theorem w_b (a b d : Nat) (w : Window a b d) : Eq Nat (natMod b (stride d)) zero :=
+  @and_left (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero) (w_al a b d w)
+theorem w_a (a b d : Nat) (w : Window a b d) : Eq Nat (natMod a (stride d)) zero :=
+  @and_right (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero) (w_al a b d w)
+
+theorem subm_eq (m a b : Nat) (le : Le b a) (ha : Lt a m) :
+    Eq Nat (natMod (add a (natSub m b)) m) (natSub a b) :=
+  have bw : Le b m := le_trans b a m le (lt_le a m ha);
+  have mpos : Lt zero m := pos_of_lt a m ha;
+  have e1 : Eq Nat (add a (natSub m b)) (add (natSub a b) m) :=
+    (sub_add_le b a le)
+      (fun (z : Nat) => Eq Nat (add z (natSub m b)) (add (natSub a b) m))
+      (@eq_trans Nat (add (add (natSub a b) b) (natSub m b)) (add (natSub a b) (add b (natSub m b))) (add (natSub a b) m)
+        (add_assoc (natSub a b) b (natSub m b))
+        (@eq_congr Nat Nat (add b (natSub m b)) m (add (natSub a b))
+          (@eq_trans Nat (add b (natSub m b)) (add (natSub m b) b) m (add_comm b (natSub m b)) (sub_add_le b m bw))));
+  @eq_symm Nat (add a (natSub m b)) (add (natSub a b) m) e1 (fun (z : Nat) => Eq Nat (natMod z m) (natSub a b))
+    (@eq_trans Nat (natMod (add (natSub a b) m) m) (natMod (natSub a b) m) (natSub a b)
+      (add_self_mod m (natSub a b) mpos)
+      (and_right (mod_small (natSub a b) m (le_trans (succ (natSub a b)) (succ a) m (sub_le b a) ha))))
+
+theorem usub_eq (a b : Nat) (le : Le b a) (ha : Lt a W) : Eq Nat (usub a b) (natSub a b) := subm_eq W a b le ha
+
+theorem count_eq (a b d : Nat) (lt : Lt b a) (ha : Lt a W) :
+    Eq Nat (count a b d) (natDiv (natSub a b) (pow2 (natMod (uland d (mask six)) n64))) :=
+  @eq_congr Nat Nat (pick Nat (ult a b) zero (usub a b)) (natSub a b) (fun (z : Nat) => natDiv z (pow2 (natMod (uland d (mask six)) n64)))
+    (@eq_trans Nat (pick Nat (ult a b) zero (usub a b)) (usub a b) (natSub a b)
+      (pick_f Nat (ult a b) zero (usub a b) (ltb_no a b lt))
+      (usub_eq a b (lt_le b a lt) ha))
+
+theorem shift_ok (d : Nat) (hd : DOk d) : Eq Nat (pow2 (natMod (uland d (mask six)) n64)) (stride d) :=
+  hd (Eq Nat (pow2 (natMod (uland d (mask six)) n64)) (stride d))
+    (fun (e : Eq Nat d three) => @eq_symm Nat d three e (fun (z : Nat) => Eq Nat (pow2 (natMod (uland z (mask six)) n64)) (stride z)) (eq_refl (stride three)))
+    (fun (e : Eq Nat d n12) => @eq_symm Nat d n12 e (fun (z : Nat) => Eq Nat (pow2 (natMod (uland z (mask six)) n64)) (stride z)) (eq_refl (stride n12)))
+
+theorem exactCount (a b d : Nat) (w : Window a b d) (hd : DOk d) (ha : Lt a W) :
+    Eq Nat (count a b d) (natDiv (natSub a b) (stride d)) :=
+  @eq_trans Nat (count a b d) (natDiv (natSub a b) (pow2 (natMod (uland d (mask six)) n64))) (natDiv (natSub a b) (stride d))
+    (count_eq a b d (w_lt a b d w) ha)
+    (@eq_congr Nat Nat (pow2 (natMod (uland d (mask six)) n64)) (stride d) (natDiv (natSub a b)) (shift_ok d hd))
+
+theorem positive (a b d : Nat) (w : Window a b d) (hd : DOk d) (ha : Lt a W) : Lt zero (count a b d) :=
+  @eq_symm Nat (count a b d) (natDiv (natSub a b) (stride d)) (exactCount a b d w hd ha) (fun (z : Nat) => Lt zero z)
+    (aligned_div_pos (stride d) a b (pow2_pos (natMod d n64)) (w_lt a b d w) (w_b a b d w) (w_a a b d w))
+
+# One ordinary advance or any allowed prefix length.
+def Move : Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (a b d n c : Nat) =>
+  forall (R : Nat -> Nat -> Prop), R one (uadd b (ushl one d)) ->
+    (forall (k : Nat), Le one k -> Le k (count a b d) -> R k (uadd b (ushl k d))) -> R n c
+theorem move_single (a b d : Nat) : Move a b d one (uadd b (ushl one d)) :=
+  fun (R : Nat -> Nat -> Prop) (s : R one (uadd b (ushl one d))) (r : forall (k : Nat), Le one k -> Le k (count a b d) -> R k (uadd b (ushl k d))) => s
+theorem move_run (a b d k : Nat) (lo : Le one k) (hi : Le k (count a b d)) : Move a b d k (uadd b (ushl k d)) :=
+  fun (R : Nat -> Nat -> Prop) (s : R one (uadd b (ushl one d))) (r : forall (k : Nat), Le one k -> Le k (count a b d) -> R k (uadd b (ushl k d))) => r k lo hi
+
+def Bounds : Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (a b d n c : Nat) =>
+  And (Le one n) (And (Le n (natDiv (natSub a b) (stride d))) (Eq Nat c (uadd b (ushl n d))))
+
+def AdvanceP : Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (a b d n c : Nat) =>
+  And (Eq Nat (ushl n d) (mul n (stride d)))
+    (And (Eq Nat c (add b (mul n (stride d))))
+      (And (Lt b c) (And (Le c a) (Eq Nat (natMod c (stride d)) zero))))
+
+theorem advance (a b d n c : Nat) (w : Window a b d) (hd : DOk d) (ha : Lt a W) (m : Move a b d n c) : AdvanceP a b d n c :=
+  let s := stride d;
+  have e : Eq Nat (count a b d) (natDiv (natSub a b) s) := exactCount a b d w hd ha;
+  have bnd : And (Le one n) (And (Le n (natDiv (natSub a b) (stride d))) (Eq Nat c (uadd b (ushl n d)))) :=
+    m (Bounds a b d)
+      (@and_intro (Le one one) (And (Le one (natDiv (natSub a b) s)) (Eq Nat (uadd b (ushl one d)) (uadd b (ushl one d))))
+        (le_refl one)
+        (@and_intro (Le one (natDiv (natSub a b) s)) (Eq Nat (uadd b (ushl one d)) (uadd b (ushl one d)))
+          (e (fun (z : Nat) => Le one z) (positive a b d w hd ha))
+          (eq_refl (uadd b (ushl one d)))))
+      (fun (k : Nat) (lo : Le one k) (hi : Le k (count a b d)) =>
+        @and_intro (Le one k) (And (Le k (natDiv (natSub a b) s)) (Eq Nat (uadd b (ushl k d)) (uadd b (ushl k d))))
+          lo
+          (@and_intro (Le k (natDiv (natSub a b) s)) (Eq Nat (uadd b (ushl k d)) (uadd b (ushl k d)))
+            (e (fun (z : Nat) => Le k z) hi)
+            (eq_refl (uadd b (ushl k d)))));
+  have lo : Le one n := and_left bnd;
+  have hi : Le n (natDiv (natSub a b) s) := and_left (and_right bnd);
+  have ce : Eq Nat c (uadd b (ushl n d)) := and_right (and_right bnd);
+  have lt : Lt b a := w_lt a b d w;
+  have spos : Lt zero s := pow2_pos (natMod d n64);
+  have nsle : Le (mul n s) (natSub a b) :=
+    le_trans (mul n s) (mul (natDiv (natSub a b) s) s) (natSub a b) (mul_le_mul_r s n (natDiv (natSub a b) s) hi) (div_mul_le (natSub a b) s);
+  have nslt : Lt (mul n s) W := le_trans (succ (mul n s)) (succ a) W (le_trans (mul n s) (natSub a b) a nsle (sub_le b a)) ha;
+  have sh : Eq Nat (ushl n d) (mul n s) := and_right (mod_small (mul n s) W nslt);
+  have bnsle : Le (add b (mul n s)) a :=
+    @eq_trans Nat (add b (natSub a b)) (add (natSub a b) b) a (add_comm b (natSub a b)) (sub_add_le b a (lt_le b a lt))
+      (fun (z : Nat) => Le (add b (mul n s)) z) (add_le_add_l (mul n s) (natSub a b) b nsle);
+  have addE : Eq Nat (uadd b (ushl n d)) (add b (mul n s)) :=
+    @eq_trans Nat (uadd b (ushl n d)) (natMod (add b (mul n s)) W) (add b (mul n s))
+      (@eq_congr Nat Nat (ushl n d) (mul n s) (fun (z : Nat) => natMod (add b z) W) sh)
+      (and_right (mod_small (add b (mul n s)) W (le_trans (succ (add b (mul n s))) (succ a) W bnsle ha)));
+  have ceq : Eq Nat c (add b (mul n s)) := @eq_trans Nat c (uadd b (ushl n d)) (add b (mul n s)) ce addE;
+  have nspos : Lt zero (mul n s) :=
+    le_trans one (mul one s) (mul n s) (@eq_symm Nat (mul one s) s (one_mul s) (fun (z : Nat) => Le one z) spos) (mul_le_mul_r s one n lo);
+  have back : forall (P : Nat -> Prop), P (add b (mul n s)) -> P c :=
+    fun (P : Nat -> Prop) (p : P (add b (mul n s))) => @eq_symm Nat c (add b (mul n s)) ceq P p;
+  @and_intro (Eq Nat (ushl n d) (mul n s)) (And (Eq Nat c (add b (mul n s))) (And (Lt b c) (And (Le c a) (Eq Nat (natMod c s) zero))))
+    sh
+    (@and_intro (Eq Nat c (add b (mul n s))) (And (Lt b c) (And (Le c a) (Eq Nat (natMod c s) zero)))
+      ceq
+      (@and_intro (Lt b c) (And (Le c a) (Eq Nat (natMod c s) zero))
+        (back (fun (z : Nat) => Lt b z) (lt_add_pos b (mul n s) nspos))
+        (@and_intro (Le c a) (Eq Nat (natMod c s) zero)
+          (back (fun (z : Nat) => Le z a) bnsle)
+          (back (fun (z : Nat) => Eq Nat (natMod z s) zero)
+            (@eq_trans Nat (natMod (add b (mul n s)) s) (natMod b s) zero (add_mul_mod s n b spos) (w_b a b d w))))))
+
+def n2048 : Nat := pow2 (add eight three)
+def n4096 : Nat := pow2 n12
+def n16 : Nat := pow2 four
+def spLimit : Nat -> Nat -> Nat := fun (level fresh : Nat) =>
+  pick Nat (beq fresh zero) (pick Nat (beq level four) n2048 n4096) (pick Nat (beq level two) n16 eight)
+
+theorem sp_cases (l f : Nat) (P : Nat -> Prop) (p1 : P n2048) (p2 : P n4096) (p3 : P n16) (p4 : P eight) : P (spLimit l f) :=
+  bitInd (fun (b : Bit) => P (pick Nat b (pick Nat (beq l four) n2048 n4096) (pick Nat (beq l two) n16 eight)))
+    (bitInd (fun (c : Bit) => P (pick Nat c n2048 n4096)) p1 p2 (beq l four))
+    (bitInd (fun (c : Bit) => P (pick Nat c n16 eight)) p3 p4 (beq l two))
+    (beq f zero)
+
+def n11 : Nat := add eight three
+def n52 : Nat := add (mul eight six) four
+def n60 : Nat := add n52 eight
+def n59 : Nat := add n51 eight
+theorem sp_lt (l f : Nat) : Lt (spLimit l f) W :=
+  sp_cases l f (fun (z : Nat) => Lt z W)
+    (pow2_lt n11 n52) (pow2_lt n12 n51) (pow2_lt four n59) (pow2_lt three n60)
+
+theorem sp_mod8 (l f : Nat) : Eq Nat (natMod (spLimit l f) eight) zero :=
+  sp_cases l f (fun (z : Nat) => Eq Nat (natMod z (pow2 three)) zero)
+    (pow2_dvd three eight) (pow2_dvd three (add eight one)) (pow2_dvd three one) (pow2_dvd three zero)
+
+def Walk : Nat -> Nat -> Nat -> Prop := fun (level fresh off : Nat) =>
+  forall (R : Nat -> Prop), R zero ->
+    (forall (o n c : Nat), R o -> Lt o (spLimit level fresh) -> Move (spLimit level fresh) o three n c -> R c) -> R off
+theorem walk_start (l f : Nat) : Walk l f zero :=
+  fun (R : Nat -> Prop) (s : R zero) (k : forall (o n c : Nat), R o -> Lt o (spLimit l f) -> Move (spLimit l f) o three n c -> R c) => s
+theorem walk_next (l f o n c : Nat) (r : Walk l f o) (h : Lt o (spLimit l f)) (m : Move (spLimit l f) o three n c) : Walk l f c :=
+  fun (R : Nat -> Prop) (s : R zero) (k : forall (o n c : Nat), R o -> Lt o (spLimit l f) -> Move (spLimit l f) o three n c -> R c) => k o n c (r R s k) h m
+
+def WalkInv : Nat -> Nat -> Nat -> Prop := fun (l f off : Nat) =>
+  And (Le off (spLimit l f)) (And (Eq Nat (natMod off eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero))
+
+theorem walkInvariant (l f off : Nat) (r : Walk l f off) : WalkInv l f off :=
+  r (WalkInv l f)
+    (@and_intro (Le zero (spLimit l f)) (And (Eq Nat (natMod zero eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero))
+      (le_zero (spLimit l f))
+      (@and_intro (Eq Nat zero zero) (Eq Nat (natMod (spLimit l f) eight) zero) (eq_refl zero)
+        (sp_mod8 l f)))
+    (fun (o n c : Nat) (ih : And (Le o (spLimit l f)) (And (Eq Nat (natMod o eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero))) (h : Lt o (spLimit l f)) (m : Move (spLimit l f) o three n c) =>
+      have k : And (Eq Nat (ushl n three) (mul n (stride three))) (And (Eq Nat c (add o (mul n (stride three)))) (And (Lt o c) (And (Le c (spLimit l f)) (Eq Nat (natMod c (stride three)) zero)))) :=
+        advance (spLimit l f) o three n c
+          (@and_intro (Lt o (spLimit l f)) (And (Eq Nat (natMod o eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero)) h (and_right ih))
+          (@or_inl (Eq Nat three three) (Eq Nat three n12) (eq_refl three)) (sp_lt l f) m;
+      @and_intro (Le c (spLimit l f)) (And (Eq Nat (natMod c eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero))
+        (and_left (and_right (and_right (and_right k))))
+        (@and_intro (Eq Nat (natMod c eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero)
+          (and_right (and_right (and_right (and_right k)))) (and_right (and_right ih))))
+
+theorem walkPositive (l f off : Nat) (r : Walk l f off) (h : Lt off (spLimit l f)) : Lt zero (count (spLimit l f) off three) :=
+  positive (spLimit l f) off three
+    (@and_intro (Lt off (spLimit l f)) (And (Eq Nat (natMod off eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero)) h
+      (@and_right (Le off (spLimit l f)) (And (Eq Nat (natMod off eight) zero) (Eq Nat (natMod (spLimit l f) eight) zero)) (walkInvariant l f off r)))
+    (@or_inl (Eq Nat three three) (Eq Nat three n12) (eq_refl three)) (sp_lt l f)
+
+# AdvanceP projections.
+theorem adv_le (a b d n c : Nat) (k : AdvanceP a b d n c) : Le c a :=
+  @and_left (Le c a) (Eq Nat (natMod c (stride d)) zero)
+    (@and_right (Lt b c) (And (Le c a) (Eq Nat (natMod c (stride d)) zero))
+      (@and_right (Eq Nat c (add b (mul n (stride d)))) (And (Lt b c) (And (Le c a) (Eq Nat (natMod c (stride d)) zero)))
+        (@and_right (Eq Nat (ushl n d) (mul n (stride d))) (And (Eq Nat c (add b (mul n (stride d)))) (And (Lt b c) (And (Le c a) (Eq Nat (natMod c (stride d)) zero)))) k)))
+theorem adv_mod (a b d n c : Nat) (k : AdvanceP a b d n c) : Eq Nat (natMod c (stride d)) zero :=
+  @and_right (Le c a) (Eq Nat (natMod c (stride d)) zero)
+    (@and_right (Lt b c) (And (Le c a) (Eq Nat (natMod c (stride d)) zero))
+      (@and_right (Eq Nat c (add b (mul n (stride d)))) (And (Lt b c) (And (Le c a) (Eq Nat (natMod c (stride d)) zero)))
+        (@and_right (Eq Nat (ushl n d) (mul n (stride d))) (And (Eq Nat c (add b (mul n (stride d)))) (And (Lt b c) (And (Le c a) (Eq Nat (natMod c (stride d)) zero)))) k)))
+theorem mk_window (a b d : Nat) (lt : Lt b a) (hb : Eq Nat (natMod b (stride d)) zero) (ha : Eq Nat (natMod a (stride d)) zero) : Window a b d :=
+  @and_intro (Lt b a) (And (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero)) lt
+    (@and_intro (Eq Nat (natMod b (stride d)) zero) (Eq Nat (natMod a (stride d)) zero) hb ha)
+
+# Bit and pick helpers.
+theorem pz (b : Bit) (y : Nat) (h : Not (Eq Nat (pick Nat b zero y) zero)) : And (Same b no) (Not (Eq Nat y zero)) :=
+  bit_cases b (And (Same b no) (Not (Eq Nat y zero)))
+    (fun (e : Same b yes) => h (pick_t Nat b zero y e) (And (Same b no) (Not (Eq Nat y zero))))
+    (fun (e : Same b no) => @and_intro (Same b no) (Not (Eq Nat y zero)) e
+      (fun (k : Eq Nat y zero) => h (@eq_trans Nat (pick Nat b zero y) y zero (pick_f Nat b zero y e) k)))
+theorem py (b : Bit) (y : Nat) (h : Not (Eq Nat (pick Nat b y zero) zero)) : And (Holds b) (Not (Eq Nat y zero)) :=
+  bit_cases b (And (Holds b) (Not (Eq Nat y zero)))
+    (fun (e : Same b yes) => @and_intro (Holds b) (Not (Eq Nat y zero)) e
+      (fun (k : Eq Nat y zero) => h (@eq_trans Nat (pick Nat b y zero) y zero (pick_t Nat b y zero e) k)))
+    (fun (e : Same b no) => h (pick_f Nat b y zero e) (And (Holds b) (Not (Eq Nat y zero))))
+theorem no_lt (x y : Nat) (h : Same (leb (succ x) y) no) : Le y x :=
+  lt_or_le x y (Le y x) (fun (l : Lt x y) => holds_no (h (fun (c : Bit) => Same c yes) l) (Le y x)) (fun (g : Le y x) => g)
+theorem nz_pos (x : Nat) (h : Not (Eq Nat x zero)) : Lt zero x :=
+  lt_or_le zero x (Lt zero x) (fun (l : Lt zero x) => l)
+    (fun (g : Le x zero) => h (le_antisymm x zero g (le_zero x)) (Lt zero x))
+
+def n9 : Nat := add eight one
+def n21 : Nat := add n12 n9
+def n22 : Nat := add n13 n9
+def n25 : Nat := add n12 n13
+def n47 : Nat := add n22 n25
+def pgTop : Nat := pow2 n47
+def lo22 : Nat := pow2 n22
+
+theorem top_lt_W : Lt pgTop W := pow2_lt n47 n16
+
+def pgLimit : Nat -> Nat -> Nat := fun (v len : Nat) =>
+  pick Nat (ult v lo22) zero
+    (pick Nat (ult v pgTop)
+      (pick Nat (beq len zero) zero
+        (pick Nat (ult (pick Nat (ult pgTop v) zero (usub pgTop v)) len) zero (uadd v len)))
+      zero)
+
+def Accepted : Nat -> Nat -> Prop := fun (v len : Nat) =>
+  And (Not (Eq Nat len zero)) (And (Not (Eq Nat (pgLimit v len) zero)) (Eq Nat (uland (ulor v len) (mask n12)) zero))
+theorem acc_len (v len : Nat) (h : Accepted v len) : Not (Eq Nat len zero) :=
+  @and_left (Not (Eq Nat len zero)) (And (Not (Eq Nat (pgLimit v len) zero)) (Eq Nat (uland (ulor v len) (mask n12)) zero)) h
+theorem acc_lim (v len : Nat) (h : Accepted v len) : Not (Eq Nat (pgLimit v len) zero) :=
+  @and_left (Not (Eq Nat (pgLimit v len) zero)) (Eq Nat (uland (ulor v len) (mask n12)) zero)
+    (@and_right (Not (Eq Nat len zero)) (And (Not (Eq Nat (pgLimit v len) zero)) (Eq Nat (uland (ulor v len) (mask n12)) zero)) h)
+theorem acc_mask (v len : Nat) (h : Accepted v len) : Eq Nat (uland (ulor v len) (mask n12)) zero :=
+  @and_right (Not (Eq Nat (pgLimit v len) zero)) (Eq Nat (uland (ulor v len) (mask n12)) zero)
+    (@and_right (Not (Eq Nat len zero)) (And (Not (Eq Nat (pgLimit v len) zero)) (Eq Nat (uland (ulor v len) (mask n12)) zero)) h)
+
+# x &&& 4095 = 0 iff x % 4096 = 0 (both directions are the same equation).
+theorem maskZero (x : Nat) : Eq Nat (uland x (mask n12)) (natMod x (pow2 n12)) := land_mask n52 n12 x
+
+def ARange : Nat -> Nat -> Prop := fun (v len : Nat) =>
+  And (Eq Nat (pgLimit v len) (add v len)) (And (Le (pgLimit v len) pgTop) (Window (pgLimit v len) v n12))
+
+theorem range_at_sum (v len : Nat) (h : Accepted v len) (lim : Eq Nat (pgLimit v len) (add v len)) (sum : Le (add v len) pgTop) : ARange v len :=
+  have am : Eq Nat (natMod (ulor v len) (pow2 n12)) zero :=
+    @eq_trans Nat (natMod (ulor v len) (pow2 n12)) (uland (ulor v len) (mask n12)) zero
+      (@eq_symm Nat (uland (ulor v len) (mask n12)) (natMod (ulor v len) (pow2 n12)) (maskZero (ulor v len))) (acc_mask v len h);
+  have lm : And (Eq Nat (natMod v (pow2 n12)) zero) (Eq Nat (natMod len (pow2 n12)) zero) := lor_mod_zero n52 n12 v len am;
+  have vm : Eq Nat (natMod v (pow2 n12)) zero := @and_left (Eq Nat (natMod v (pow2 n12)) zero) (Eq Nat (natMod len (pow2 n12)) zero) lm;
+  have lenm : Eq Nat (natMod len (pow2 n12)) zero := @and_right (Eq Nat (natMod v (pow2 n12)) zero) (Eq Nat (natMod len (pow2 n12)) zero) lm;
+  have win : Window (add v len) v n12 :=
+    mk_window (add v len) v n12 (lt_add_pos v len (nz_pos len (acc_len v len h))) vm
+      (add_mod_zero (pow2 n12) v len (pow2_pos n12) vm lenm);
+  @eq_symm Nat (pgLimit v len) (add v len) lim
+    (fun (z : Nat) => And (Eq Nat z (add v len)) (And (Le z pgTop) (Window z v n12)))
+    (@and_intro (Eq Nat (add v len) (add v len)) (And (Le (add v len) pgTop) (Window (add v len) v n12)) (eq_refl (add v len))
+      (@and_intro (Le (add v len) pgTop) (Window (add v len) v n12) sum win))
+
+theorem acceptedRange (v len : Nat) (h : Accepted v len) : ARange v len :=
+  let D := pick Nat (ult pgTop v) zero (usub pgTop v);
+  let Y3 := pick Nat (ult D len) zero (uadd v len);
+  let Y2 := pick Nat (beq len zero) zero Y3;
+  let Y1 := pick Nat (ult v pgTop) Y2 zero;
+  have l1 : And (Same (ult v lo22) no) (Not (Eq Nat Y1 zero)) := pz (ult v lo22) Y1 (acc_lim v len h);
+  have n1 : Not (Eq Nat Y1 zero) := @and_right (Same (ult v lo22) no) (Not (Eq Nat Y1 zero)) l1;
+  have l2 : And (Holds (ult v pgTop)) (Not (Eq Nat Y2 zero)) := py (ult v pgTop) Y2 n1;
+  have hvt : Lt v pgTop := @and_left (Holds (ult v pgTop)) (Not (Eq Nat Y2 zero)) l2;
+  have l3 : And (Same (beq len zero) no) (Not (Eq Nat Y3 zero)) := pz (beq len zero) Y3 (@and_right (Holds (ult v pgTop)) (Not (Eq Nat Y2 zero)) l2);
+  have l4 : And (Same (ult D len) no) (Not (Eq Nat (uadd v len) zero)) := pz (ult D len) (uadd v len) (@and_right (Same (beq len zero) no) (Not (Eq Nat Y3 zero)) l3);
+  have dE : Eq Nat D (natSub pgTop v) :=
+    @eq_trans Nat D (usub pgTop v) (natSub pgTop v) (pick_f Nat (ult pgTop v) zero (usub pgTop v) (ltb_no pgTop v hvt))
+      (usub_eq pgTop v (lt_le v pgTop hvt) top_lt_W);
+  have hlen : Le len (natSub pgTop v) := dE (fun (z : Nat) => Le len z) (no_lt D len (@and_left (Same (ult D len) no) (Not (Eq Nat (uadd v len) zero)) l4));
+  have sum : Le (add v len) pgTop :=
+    @eq_trans Nat (add v (natSub pgTop v)) (add (natSub pgTop v) v) pgTop (add_comm v (natSub pgTop v)) (sub_add_le v pgTop (lt_le v pgTop hvt))
+      (fun (z : Nat) => Le (add v len) z) (add_le_add_l len (natSub pgTop v) v hlen);
+  have uE : Eq Nat (uadd v len) (add v len) := and_right (mod_small (add v len) W (le_trans (succ (add v len)) (succ pgTop) W sum top_lt_W));
+  have lim : Eq Nat (pgLimit v len) (add v len) :=
+    @eq_trans Nat (pgLimit v len) Y1 (add v len) (pick_f Nat (ult v lo22) zero Y1 (@and_left (Same (ult v lo22) no) (Not (Eq Nat Y1 zero)) l1))
+    (@eq_trans Nat Y1 Y2 (add v len) (pick_t Nat (ult v pgTop) Y2 zero hvt)
+    (@eq_trans Nat Y2 Y3 (add v len) (pick_f Nat (beq len zero) zero Y3 (@and_left (Same (beq len zero) no) (Not (Eq Nat Y3 zero)) l3))
+    (@eq_trans Nat Y3 (uadd v len) (add v len) (pick_f Nat (ult D len) zero (uadd v len) (@and_left (Same (ult D len) no) (Not (Eq Nat (uadd v len) zero)) l4)) uE)));
+  range_at_sum v len h lim sum
+
+def boundary : Nat -> Nat := fun (p : Nat) => uadd (ulor p (mask n21)) one
+def endPage : Nat -> Nat -> Nat := fun (p lim : Nat) => pick Nat (leb (boundary p) lim) (boundary p) lim
+
+theorem bnd_eq (p : Nat) (h : Lt p pgTop) : Eq Nat (boundary p) (succ (ulor p (mask n21))) :=
+  let y := ulor p (mask n21);
+  let B := pow2 n21;
+  have s1 : Le (succ y) (succ (add p (mask n21))) := lor_le_add n64 p (mask n21);
+  have s2 : Eq Nat (succ (add p (mask n21))) (add B p) :=
+    @eq_trans Nat (add p (succ (pred B))) (add p B) (add B p) (@eq_congr Nat Nat (succ (pred B)) B (add p) (succ_pred B (pow2_pos n21))) (add_comm p B);
+  have s4 : Lt (add B p) (add B pgTop) := add_le_add_l (succ p) pgTop B h;
+  have s5 : Le (add B pgTop) (add pgTop pgTop) := add_le_add_r B pgTop (lt_le B pgTop (pow2_lt n21 n25)) pgTop;
+  have s6 : Le (add pgTop pgTop) W := pow2_mono (succ n47) n16;
+  have ylt : Lt (succ y) W :=
+    le_trans (succ (succ y)) (succ (add B p)) W (s2 (fun (z : Nat) => Le (succ (succ y)) (succ z)) s1)
+      (le_trans (succ (add B p)) (add B pgTop) W s4 (le_trans (add B pgTop) (add pgTop pgTop) W s5 s6));
+  and_right (mod_small (succ y) W ylt)
+
+theorem bnd_mod (p : Nat) (h : Lt p pgTop) : Eq Nat (natMod (boundary p) (pow2 n12)) zero :=
+  @eq_symm Nat (boundary p) (succ (ulor p (mask n21))) (bnd_eq p h) (fun (z : Nat) => Eq Nat (natMod z (pow2 n12)) zero)
+    (mod_succ_top (pow2 n12) (ulor p (mask n21)) (pow2_pos n12) (lor_low_ones n52 n9 n12 p))
+
+def BFacts : Nat -> Prop := fun (p : Nat) =>
+  And (Lt p (boundary p)) (And (Eq Nat (uland (boundary p) (mask n12)) zero) (Lt (ulor p (mask n21)) (boundary p)))
+
+theorem boundaryFacts (p : Nat) (h : Lt p pgTop) : BFacts p :=
+  let y := ulor p (mask n21);
+  have pw : Lt p W := le_trans (succ p) pgTop W h (lt_le pgTop W top_lt_W);
+  have m : Eq Nat (uland (boundary p) (mask n12)) zero :=
+    @eq_trans Nat (uland (boundary p) (mask n12)) (natMod (boundary p) (pow2 n12)) zero (maskZero (boundary p)) (bnd_mod p h);
+  @eq_symm Nat (boundary p) (succ y) (bnd_eq p h)
+    (fun (z : Nat) => And (Lt p z) (And (Eq Nat (uland (boundary p) (mask n12)) zero) (Lt y z)))
+    (@and_intro (Lt p (succ y)) (And (Eq Nat (uland (boundary p) (mask n12)) zero) (Lt y (succ y)))
+      (le_lor n64 p (mask n21) pw)
+      (@and_intro (Eq Nat (uland (boundary p) (mask n12)) zero) (Lt y (succ y)) m (le_refl (succ y))))
+
+theorem st12 : Eq Nat (stride n12) (pow2 n12) := eq_refl (pow2 n12)
+
+def Clamped : Nat -> Nat -> Prop := fun (p lim : Nat) => And (Window (endPage p lim) p n12) (Le (endPage p lim) lim)
+
+theorem clamp (p lim : Nat) (w : Window lim p n12) (top : Le lim pgTop) : Clamped p lim :=
+  have hp : Lt p pgTop := le_trans (succ p) lim pgTop (w_lt lim p n12 w) top;
+  bit_cases (leb (boundary p) lim) (Clamped p lim)
+    (fun (e : Same (leb (boundary p) lim) yes) =>
+      @eq_symm Nat (endPage p lim) (boundary p) (pick_t Nat (leb (boundary p) lim) (boundary p) lim e)
+        (fun (z : Nat) => And (Window z p n12) (Le z lim))
+        (@and_intro (Window (boundary p) p n12) (Le (boundary p) lim)
+          (mk_window (boundary p) p n12
+            (@and_left (Lt p (boundary p)) (And (Eq Nat (uland (boundary p) (mask n12)) zero) (Lt (ulor p (mask n21)) (boundary p))) (boundaryFacts p hp))
+            (w_b lim p n12 w)
+            (@eq_symm Nat (stride n12) (pow2 n12) st12 (fun (z : Nat) => Eq Nat (natMod (boundary p) z) zero) (bnd_mod p hp)))
+          e))
+    (fun (e : Same (leb (boundary p) lim) no) =>
+      @eq_symm Nat (endPage p lim) lim (pick_f Nat (leb (boundary p) lim) (boundary p) lim e)
+        (fun (z : Nat) => And (Window z p n12) (Le z lim))
+        (@and_intro (Window lim p n12) (Le lim lim) w (le_refl lim)))
+
+# Reachability at `check`, forgetting memory tests that can only stop execution.
+def Check : Nat -> Nat -> Nat -> Nat -> Prop := fun (v len p e : Nat) =>
+  forall (R : Nat -> Nat -> Prop),
+    (Accepted v len -> R v (endPage v (pgLimit v len))) ->
+    (forall (p e n c : Nat), R p e -> Move e p n12 n c -> Lt c e -> R c e) ->
+    (forall (p e n c : Nat), R p e -> Move e p n12 n c -> Not (Lt c e) -> Lt c (pgLimit v len) -> R c (endPage c (pgLimit v len))) ->
+    R p e
+
+def CInv : Nat -> Nat -> Nat -> Nat -> Prop := fun (v len p e : Nat) =>
+  And (Accepted v len) (And (Window e p n12) (Le e (pgLimit v len)))
+theorem ci_acc (v len p e : Nat) (h : CInv v len p e) : Accepted v len :=
+  @and_left (Accepted v len) (And (Window e p n12) (Le e (pgLimit v len))) h
+theorem ci_win (v len p e : Nat) (h : CInv v len p e) : Window e p n12 :=
+  @and_left (Window e p n12) (Le e (pgLimit v len)) (@and_right (Accepted v len) (And (Window e p n12) (Le e (pgLimit v len))) h)
+theorem ci_le (v len p e : Nat) (h : CInv v len p e) : Le e (pgLimit v len) :=
+  @and_right (Window e p n12) (Le e (pgLimit v len)) (@and_right (Accepted v len) (And (Window e p n12) (Le e (pgLimit v len))) h)
+theorem ar_top (v len : Nat) (h : ARange v len) : Le (pgLimit v len) pgTop :=
+  @and_left (Le (pgLimit v len) pgTop) (Window (pgLimit v len) v n12)
+    (@and_right (Eq Nat (pgLimit v len) (add v len)) (And (Le (pgLimit v len) pgTop) (Window (pgLimit v len) v n12)) h)
+theorem ar_win (v len : Nat) (h : ARange v len) : Window (pgLimit v len) v n12 :=
+  @and_right (Le (pgLimit v len) pgTop) (Window (pgLimit v len) v n12)
+    (@and_right (Eq Nat (pgLimit v len) (add v len)) (And (Le (pgLimit v len) pgTop) (Window (pgLimit v len) v n12)) h)
+theorem ci_ltW (v len p e : Nat) (h : CInv v len p e) : Lt e W :=
+  le_trans (succ e) (succ pgTop) W
+    (le_trans e (pgLimit v len) pgTop (ci_le v len p e h) (ar_top v len (acceptedRange v len (ci_acc v len p e h)))) top_lt_W
+
+def d12 : Or (Eq Nat n12 three) (Eq Nat n12 n12) := @or_inr (Eq Nat n12 three) (Eq Nat n12 n12) (eq_refl n12)
+
+theorem checkInvariant (v len p e : Nat) (r : Check v len p e) : CInv v len p e :=
+  r (CInv v len)
+    (fun (h : Accepted v len) =>
+      have k : ARange v len := acceptedRange v len h;
+      @and_intro (Accepted v len) (Clamped v (pgLimit v len)) h (clamp v (pgLimit v len) (ar_win v len k) (ar_top v len k)))
+    (fun (p e n c : Nat) (ih : CInv v len p e) (m : Move e p n12 n c) (lt : Lt c e) =>
+      have k : AdvanceP e p n12 n c := advance e p n12 n c (ci_win v len p e ih) d12 (ci_ltW v len p e ih) m;
+      @and_intro (Accepted v len) (And (Window e c n12) (Le e (pgLimit v len))) (ci_acc v len p e ih)
+        (@and_intro (Window e c n12) (Le e (pgLimit v len))
+          (mk_window e c n12 lt (adv_mod e p n12 n c k) (w_a e p n12 (ci_win v len p e ih))) (ci_le v len p e ih)))
+    (fun (p e n c : Nat) (ih : CInv v len p e) (m : Move e p n12 n c) (nl : Not (Lt c e)) (lt : Lt c (pgLimit v len)) =>
+      have k : AdvanceP e p n12 n c := advance e p n12 n c (ci_win v len p e ih) d12 (ci_ltW v len p e ih) m;
+      have h : ARange v len := acceptedRange v len (ci_acc v len p e ih);
+      @and_intro (Accepted v len) (Clamped c (pgLimit v len)) (ci_acc v len p e ih)
+        (clamp c (pgLimit v len) (mk_window (pgLimit v len) c n12 lt (adv_mod e p n12 n c k) (w_a (pgLimit v len) v n12 (ar_win v len h))) (ar_top v len h)))
+
+theorem discardPositive (v len p e : Nat) (r : Check v len p e) : Lt zero (count e p n12) :=
+  have i : CInv v len p e := checkInvariant v len p e r;
+  positive e p n12 (ci_win v len p e i) d12 (ci_ltW v len p e i)
+
+# Concrete instance: the first walk step of a fresh level-4 table has a positive count.
+theorem ex_walk0 : Lt zero (count (spLimit four zero) zero three) :=
+  walkPositive four zero zero (walk_start four zero) (pow2_pos (add eight three))

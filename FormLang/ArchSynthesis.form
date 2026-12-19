@@ -1,0 +1,162 @@
+import ArchCore
+import ArchDominance
+import PList
+
+# Port of FormLang/Architecture/Synthesis.lean: verified search over statements
+# sharing one M5 contract and observation map. Lean's `Family` structure is
+# passed as its fields: `build : I -> A -> Stmt` (the program of each
+# certified design), `checked` (its ArchCore certificate), `price` and the
+# `exactCost` proof. Lists are PList's.
+
+# Exact prices must hold on every safe, enabled input.
+def ExactCost : forall (S A I : Type), (S -> A -> Prop) -> (S -> Prop) -> (MSt -> S) -> (I -> A -> Stmt) -> (I -> A -> Cost) -> Prop :=
+  fun (S A I : Type) (enabled : S -> A -> Prop) (safe : S -> Prop) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost) =>
+    forall (i : I) (s : MSt) (a : A), safe (view s) -> enabled (view s) a ->
+      Ex MSt (fun (t : MSt) => Eval (build i a) s t (price i a))
+
+def CheckedAll : forall (S A I : Type), (S -> A -> Prop) -> (S -> A -> S -> Cost -> Prop) -> (S -> Prop) -> (MSt -> S) -> (I -> A -> Stmt) -> Prop :=
+  fun (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop) (view : MSt -> S) (build : I -> A -> Stmt) =>
+    forall (i : I), Certified S A enabled next safe view (build i)
+
+# Derive costs from code instead of accepting estimates (Lean `Family.straight`).
+def sprice : forall (I A : Type), (I -> A -> Stmt) -> I -> A -> Cost := fun (I A : Type) (build : I -> A -> Stmt) (i : I) (a : A) => scost (build i a)
+theorem straight (S A I : Type) (enabled : S -> A -> Prop) (safe : S -> Prop) (view : MSt -> S) (build : I -> A -> Stmt)
+    (ok : forall (i : I) (a : A), Eq Bit (Straight (build i a)) yes) : ExactCost S A I enabled safe view build (sprice I A build) :=
+  fun (i : I) (s : MSt) (a : A) (hs : safe (view s)) (ha : enabled (view s) a) =>
+    ex_intro (fun (t : MSt) => Eval (build i a) s t (scost (build i a))) (srun (build i a) s) (straight_eval (build i a) (ok i a) s)
+
+def CompiledP : forall (S A : Type), (S -> A -> S -> Cost -> Prop) -> (S -> Prop) -> (MSt -> S) -> (A -> Stmt) -> MSt -> A -> Cost -> Prop :=
+  fun (S A : Type) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop) (view : MSt -> S) (prog : A -> Stmt) (s : MSt) (a : A) (c : Cost) =>
+    Ex MSt (fun (t : MSt) => And (Run A prog s a t c) (And (next (view s) a (view t) c) (safe (view t))))
+
+theorem compiled (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost)
+    (checked : CheckedAll S A I enabled next safe view build) (exact : ExactCost S A I enabled safe view build price)
+    (i : I) (s : MSt) (a : A) (hs : safe (view s)) (ha : enabled (view s) a) :
+    CompiledP S A next safe view (build i) s a (price i a) :=
+  exact i s a hs ha (CompiledP S A next safe view (build i) s a (price i a))
+    (fun (t : MSt) (he : Eval (build i a) s t (price i a)) =>
+      have run : Run A (build i) s a t (price i a) := @compile_run (build i a) s t (price i a) he;
+      ex_intro (fun (u : MSt) => And (Run A (build i) s a u (price i a)) (And (next (view s) a (view u) (price i a)) (safe (view u)))) t
+        (@and_intro (Run A (build i) s a t (price i a)) (And (next (view s) a (view t) (price i a)) (safe (view t))) run
+          (implements_refines S A enabled next safe preserve view (build i) (checked i) s t a (price i a) hs ha run)))
+
+# Search one action at a time. Apply constraints before comparison. Equal
+# costs and incomparable tradeoffs survive. Input order and multiplicity remain.
+def frontier : forall (A I : Type), (I -> A -> Cost) -> A -> (I -> Bit) -> List I -> List I :=
+  fun (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) =>
+    filter I (fun (i : I) => all I (fun (j : I) => notB (beats (price j a) (price i a))) (filter I allow pool)) (filter I allow pool)
+
+theorem notB_iff (b : Bit) : Iff (Holds (notB b)) (Not (Holds b)) :=
+  bitInd (fun (c : Bit) => Iff (Holds (notB c)) (Not (Holds c)))
+    (iff_intro (Holds no) (Not (Holds yes)) (fun (h : Holds no) (k : Holds yes) => holds_no h) (fun (k : Not (Holds yes)) => k holds_yes (Holds no)))
+    (iff_intro (Holds yes) (Not (Holds no)) (fun (h : Holds yes) (k : Holds no) => holds_no k) (fun (k : Not (Holds no)) => holds_yes))
+    b
+
+def Undom : forall (A I : Type), (I -> A -> Cost) -> A -> (I -> Bit) -> List I -> I -> Prop :=
+  fun (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I) =>
+    forall (j : I), Mem I j pool -> Holds (allow j) -> Not (Dominates (price j a) (price i a))
+def FrontP : forall (A I : Type), (I -> A -> Cost) -> A -> (I -> Bit) -> List I -> I -> Prop :=
+  fun (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I) =>
+    And (Mem I i pool) (And (Holds (allow i)) (Undom A I price a allow pool i))
+
+theorem mem_frontier (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I) :
+    Iff (Mem I i (frontier A I price a allow pool)) (FrontP A I price a allow pool i) :=
+  let V := filter I allow pool;
+  let nb := fun (k : I) (j : I) => notB (beats (price j a) (price k a));
+  let sel := fun (k : I) => all I (nb k) V;
+  have f1 : Iff (Mem I i (filter I sel V)) (FiltP I sel V i) := mem_filter I sel i V;
+  have f2 : Iff (Mem I i V) (FiltP I allow pool i) := mem_filter I allow i pool;
+  have f3 : Iff (Holds (sel i)) (AllP I (nb i) V) := all_true I (nb i) V;
+  iff_intro (Mem I i (filter I sel V)) (FrontP A I price a allow pool i)
+    (fun (m : Mem I i (filter I sel V)) =>
+      have k1 : And (Mem I i V) (Holds (sel i)) := mp (Mem I i (filter I sel V)) (FiltP I sel V i) f1 m;
+      have k2 : And (Mem I i pool) (Holds (allow i)) := mp (Mem I i V) (FiltP I allow pool i) f2 (@and_left (Mem I i V) (Holds (sel i)) k1);
+      have al : AllP I (nb i) V := mp (Holds (sel i)) (AllP I (nb i) V) f3 (@and_right (Mem I i V) (Holds (sel i)) k1);
+      @and_intro (Mem I i pool) (And (Holds (allow i)) (Undom A I price a allow pool i)) (@and_left (Mem I i pool) (Holds (allow i)) k2)
+        (@and_intro (Holds (allow i)) (Undom A I price a allow pool i) (@and_right (Mem I i pool) (Holds (allow i)) k2)
+          (fun (j : I) (mj : Mem I j pool) (hj : Holds (allow j)) (d : Dominates (price j a) (price i a)) =>
+            mp (Holds (nb i j)) (Not (Holds (beats (price j a) (price i a)))) (notB_iff (beats (price j a) (price i a)))
+              (al j (mpr (Mem I j V) (FiltP I allow pool j) (mem_filter I allow j pool) (@and_intro (Mem I j pool) (Holds (allow j)) mj hj)))
+              (@and_right (Holds (beats (price j a) (price i a)) -> Dominates (price j a) (price i a)) (Dominates (price j a) (price i a) -> Holds (beats (price j a) (price i a)))
+                (beats_iff (price j a) (price i a)) d))))
+    (fun (h : FrontP A I price a allow pool i) =>
+      have mi : Mem I i pool := @and_left (Mem I i pool) (And (Holds (allow i)) (Undom A I price a allow pool i)) h;
+      have hr : And (Holds (allow i)) (Undom A I price a allow pool i) := @and_right (Mem I i pool) (And (Holds (allow i)) (Undom A I price a allow pool i)) h;
+      have ud : Undom A I price a allow pool i := @and_right (Holds (allow i)) (Undom A I price a allow pool i) hr;
+      mpr (Mem I i (filter I sel V)) (FiltP I sel V i) f1
+        (@and_intro (Mem I i V) (Holds (sel i))
+          (mpr (Mem I i V) (FiltP I allow pool i) f2 (@and_intro (Mem I i pool) (Holds (allow i)) mi (@and_left (Holds (allow i)) (Undom A I price a allow pool i) hr)))
+          (mpr (Holds (sel i)) (AllP I (nb i) V) f3
+            (fun (j : I) (mj : Mem I j V) =>
+              have kj : And (Mem I j pool) (Holds (allow j)) := mp (Mem I j V) (FiltP I allow pool j) (mem_filter I allow j pool) mj;
+              mpr (Holds (nb i j)) (Not (Holds (beats (price j a) (price i a)))) (notB_iff (beats (price j a) (price i a)))
+                (fun (b : Holds (beats (price j a) (price i a))) =>
+                  ud j (@and_left (Mem I j pool) (Holds (allow j)) kj) (@and_right (Mem I j pool) (Holds (allow j)) kj)
+                    (@and_left (Holds (beats (price j a) (price i a)) -> Dominates (price j a) (price i a)) (Dominates (price j a) (price i a) -> Holds (beats (price j a) (price i a)))
+                      (beats_iff (price j a) (price i a)) b))))))
+
+# Each result carries the evidence needed to extract its certified program
+# (Lean `synthesize`/`implementation` via `attach`).
+def implementation : forall (A I : Type) (build : I -> A -> Stmt) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I)
+    (i : I), Mem I i (frontier A I price a allow pool) -> A -> Stmt :=
+  fun (A I : Type) (build : I -> A -> Stmt) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I)
+    (h : Mem I i (frontier A I price a allow pool)) => build i
+
+def CLe : Cost -> Cost -> Prop := fun (x y : Cost) => forall (r : RIx), Holds (leb (cget r x) (cget r y))
+
+# A finite search suffices for a possibly infinite grammar if each admissible
+# design has a no-more-expensive admissible representative.
+def Covers : forall (A I : Type), (I -> A -> Cost) -> A -> (I -> Bit) -> List I -> Prop :=
+  fun (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) =>
+    forall (j : I), Holds (allow j) -> Ex I (fun (k : I) => And (Mem I k pool) (And (Holds (allow k)) (CLe (price k a) (price j a))))
+
+theorem front_undom (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I)
+    (selected : Mem I i (frontier A I price a allow pool)) : Undom A I price a allow pool i :=
+  @and_right (Holds (allow i)) (Undom A I price a allow pool i)
+    (@and_right (Mem I i pool) (And (Holds (allow i)) (Undom A I price a allow pool i))
+      (mp (Mem I i (frontier A I price a allow pool)) (FrontP A I price a allow pool i) (mem_frontier A I price a allow pool i) selected))
+theorem front_allow (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I)
+    (selected : Mem I i (frontier A I price a allow pool)) : Holds (allow i) :=
+  @and_left (Holds (allow i)) (Undom A I price a allow pool i)
+    (@and_right (Mem I i pool) (And (Holds (allow i)) (Undom A I price a allow pool i))
+      (mp (Mem I i (frontier A I price a allow pool)) (FrontP A I price a allow pool i) (mem_frontier A I price a allow pool i) selected))
+
+theorem undominated (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I)
+    (cover : Covers A I price a allow pool) (selected : Mem I i (frontier A I price a allow pool)) :
+    forall (j : I), Holds (allow j) -> Not (Dominates (price j a) (price i a)) :=
+  fun (j : I) (hj : Holds (allow j)) (d : Dominates (price j a) (price i a)) =>
+    let pi := price i a;
+    let pj := price j a;
+    have le : forall (r : RIx), Holds (leb (cget r pj) (cget r pi)) :=
+      @and_left (forall (r : RIx), Holds (leb (cget r pj) (cget r pi))) (Ex RIx (fun (r : RIx) => Lt (cget r pj) (cget r pi))) d;
+    have lt : Ex RIx (fun (r : RIx) => Lt (cget r pj) (cget r pi)) :=
+      @and_right (forall (r : RIx), Holds (leb (cget r pj) (cget r pi))) (Ex RIx (fun (r : RIx) => Lt (cget r pj) (cget r pi))) d;
+    cover j hj Falsity
+      (fun (k : I) (w : And (Mem I k pool) (And (Holds (allow k)) (CLe (price k a) pj))) =>
+        have mk : Mem I k pool := @and_left (Mem I k pool) (And (Holds (allow k)) (CLe (price k a) pj)) w;
+        have w2 : And (Holds (allow k)) (CLe (price k a) pj) := @and_right (Mem I k pool) (And (Holds (allow k)) (CLe (price k a) pj)) w;
+        have ok : Holds (allow k) := @and_left (Holds (allow k)) (CLe (price k a) pj) w2;
+        have bound : CLe (price k a) pj := @and_right (Holds (allow k)) (CLe (price k a) pj) w2;
+        front_undom A I price a allow pool i selected k mk ok
+          (@and_intro (forall (r : RIx), Holds (leb (cget r (price k a)) (cget r pi))) (Ex RIx (fun (r : RIx) => Lt (cget r (price k a)) (cget r pi)))
+            (fun (r : RIx) => le_trans (cget r (price k a)) (cget r pj) (cget r pi) (bound r) (le r))
+            (lt (Ex RIx (fun (r : RIx) => Lt (cget r (price k a)) (cget r pi)))
+              (fun (r : RIx) (l : Lt (cget r pj) (cget r pi)) =>
+                @ex_intro RIx (fun (q : RIx) => Lt (cget q (price k a)) (cget q pi)) r
+                  (le_trans (succ (cget r (price k a))) (succ (cget r pj)) (cget r pi) (bound r) l)))))
+
+# Matching a proved vector lower bound is stronger than being undominated.
+theorem optimal_of_bound (A I : Type) (price : I -> A -> Cost) (a : A) (allow : I -> Bit) (pool : List I) (i : I)
+    (selected : Mem I i (frontier A I price a allow pool)) (lb : Cost)
+    (bound : forall (j : I), Holds (allow j) -> CLe lb (price j a)) (attains : Eq Cost (price i a) lb) :
+    And (Holds (allow i)) (forall (j : I), Holds (allow j) -> CLe (price i a) (price j a)) :=
+  @and_intro (Holds (allow i)) (forall (j : I), Holds (allow j) -> CLe (price i a) (price j a))
+    (front_allow A I price a allow pool i selected)
+    (@eq_symm Cost (price i a) lb attains (fun (z : Cost) => forall (j : I), Holds (allow j) -> CLe z (price j a)) bound)
+
+# Concrete instance: designs are Nat-indexed costs; design 0 is dominated by 1.
+def exPrice : Nat -> Nat -> Cost := fun (i a : Nat) => pick Cost (beq i zero) (mk two zero zero zero zero) (mk one zero zero zero zero)
+def exPool : List Nat := consL Nat zero (consL Nat one (nilL Nat))
+theorem ex_frontier : Eq (List Nat) (frontier Nat Nat exPrice zero (fun (i : Nat) => yes) exPool) (consL Nat one (nilL Nat)) :=
+  eq_refl (consL Nat one (nilL Nat))

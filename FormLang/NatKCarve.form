@@ -1,0 +1,278 @@
+import NatExec
+import NatLin
+
+# Port of FormLang/Sys/KCarve.lean. r0, r1, r3, r4 index four distinct words
+# (start, remaining, address out, success out). The stored start is a byte
+# address. Remaining and r2 are byte counts. No payload is accessed. Zero
+# always fits, even in an empty region. For x64 supply accessible words at
+# gp + 8 * index and satisfy Fits64 below. Overflow is a caller
+# precondition, not a second failure mode. No axioms.
+# Encoding: the Lean `Separate` structure fields are explicit hypotheses
+# (sr so sf ro rf oflag). Lean `let`s in `committed` are named defs. Lean's
+# `if s.regs 2 <= remaining s` is a `leb` test. 2^64 is `pow2 kcN64`; the
+# Names carry a kc prefix (start -> kcStart, carve -> kcCarve, Success ->
+# KcSuccess, ...) to avoid global clashes. The
+# overflow lemma is proved for an arbitrary bound and never evaluates it.
+
+def kcN11 : Nat := add seven four
+def kcN16 : Nat := add (add (add four four) four) four
+def kcN17 : Nat := succ kcN16
+def kcN18 : Nat := succ kcN17
+def kcN64 : Nat := add (add (add kcN16 kcN16) kcN16) kcN16
+
+def kcStart : MSt -> Nat := fun (s : MSt) => smem s (sregs s zero)
+def kcRemaining : MSt -> Nat := fun (s : MSt) => smem s (sregs s one)
+
+# A representable exclusive end suffices for every fitting request.
+def FitsB : Nat -> MSt -> Prop := fun (B : Nat) (s : MSt) => And (Lt (sregs s two) B) (Lt (add (kcStart s) (kcRemaining s)) B)
+def Fits64 : MSt -> Prop := FitsB (pow2 kcN64)
+
+def NoOv : Nat -> MSt -> Prop := fun (B : Nat) (s : MSt) =>
+  And (Lt (add (kcStart s) (sregs s two)) B)
+    (Eq Nat (add (add (kcStart s) (sregs s two)) (natSub (kcRemaining s) (sregs s two))) (add (kcStart s) (kcRemaining s)))
+theorem no_overflow_b (B : Nat) (s : MSt) (h : FitsB B s) (fit : Le (sregs s two) (kcRemaining s)) : NoOv B s :=
+  @and_intro (Lt (add (kcStart s) (sregs s two)) B)
+    (Eq Nat (add (add (kcStart s) (sregs s two)) (natSub (kcRemaining s) (sregs s two))) (add (kcStart s) (kcRemaining s)))
+    (le_trans (succ (add (kcStart s) (sregs s two))) (succ (add (kcStart s) (kcRemaining s))) B
+      (add_le_add_l (sregs s two) (kcRemaining s) (kcStart s) fit)
+      (@and_right (Lt (sregs s two) B) (Lt (add (kcStart s) (kcRemaining s)) B) h))
+    (@eq_trans Nat (add (add (kcStart s) (sregs s two)) (natSub (kcRemaining s) (sregs s two)))
+      (add (kcStart s) (add (sregs s two) (natSub (kcRemaining s) (sregs s two)))) (add (kcStart s) (kcRemaining s))
+      (add_assoc (kcStart s) (sregs s two) (natSub (kcRemaining s) (sregs s two)))
+      (@eq_congr Nat Nat (add (sregs s two) (natSub (kcRemaining s) (sregs s two))) (kcRemaining s) (add (kcStart s))
+        (@eq_trans Nat (add (sregs s two) (natSub (kcRemaining s) (sregs s two))) (add (natSub (kcRemaining s) (sregs s two)) (sregs s two)) (kcRemaining s)
+          (add_comm (sregs s two) (natSub (kcRemaining s) (sregs s two))) (sub_add_le (sregs s two) (kcRemaining s) fit))))
+theorem no_overflow (s : MSt) (h : Fits64 s) (fit : Le (sregs s two) (kcRemaining s)) : NoOv (pow2 kcN64) s :=
+  no_overflow_b (pow2 kcN64) s h fit
+
+def KcPreserved : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  forall (i : Nat), Or (Lt i kcN16) (Lt kcN18 i) -> Eq Nat (sregs t i) (sregs s i)
+
+def KcSuccessFrame : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  forall (j : Nat), Not (Eq Nat j (sregs s zero)) -> Not (Eq Nat j (sregs s one)) -> Not (Eq Nat j (sregs s three)) -> Not (Eq Nat j (sregs s four)) ->
+    Eq Nat (smem t j) (smem s j)
+def KcSuccess : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (Eq Nat (smem t (sregs s three)) (kcStart s)) (And (Eq Nat (smem t (sregs s four)) one)
+    (And (Eq Nat (smem t (sregs s zero)) (add (kcStart s) (sregs s two)))
+      (And (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t))))
+
+def KcFailure : MSt -> MSt -> Prop := fun (s t : MSt) => Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s four) zero)
+
+def checkCode : Stmt := sseq (sbasic (ld kcN16 one)) (sbasic (isub kcN17 two kcN16))
+def commitCode : Stmt -> Stmt := fun (first : Stmt) =>
+  sseq (sseq (sseq (sseq (sseq (sseq first
+    (sbasic (iadd kcN18 kcN18 two))) (sbasic (st zero kcN18))) (sbasic (isub kcN16 kcN16 two)))
+    (sbasic (st one kcN16))) (sbasic (li kcN17 one))) (sbasic (st four kcN17))
+def yesCode : Stmt := commitCode (sseq (sbasic (ld kcN18 zero)) (sbasic (st three kcN18)))
+def noCode : Stmt := sseq (sbasic (li kcN17 zero)) (sbasic (st four kcN17))
+
+# Statement witness for KernelCarve.form. Saturating subtraction is zero
+# exactly on a fit. Only r16 (kcRemaining), r17 (excess/flag), r18 (cursor) are scratch.
+def kcCarve : Stmt := sseq checkCode (sifz kcN17 yesCode noCode)
+
+def hitCost : Cost := mk kcN11 two four one zero
+def missCost : Cost := mk (succ (succ four)) one one two zero
+
+theorem kc_check_eval (s : MSt) : Eval checkCode s
+    (mst (upd (upd (sregs s) kcN16 (kcRemaining s)) kcN17 (natSub (sregs s two) (kcRemaining s))) (smem s)) (scost checkCode) :=
+  straight_eval checkCode (eq_refl yes) s
+
+# Bit and update helpers (Lean kc_read_write, kc_read_other, outside_scratch).
+theorem kc_same_symm (a c : Bit) (h : Same a c) : Same c a := h (fun (b : Bit) => Same b a) (fun (P : Bit -> Prop) (p : P a) => p)
+theorem kc_no_of_not (b : Bit) : (Holds b -> Falsity) -> Same b no :=
+  bitInd (fun (x : Bit) => (Holds x -> Falsity) -> Same x no) (fun (f : Holds yes -> Falsity) => f decide (Same yes no))
+    (fun (f : Holds no -> Falsity) (P : Bit -> Prop) (p : P no) => p) b
+theorem kc_ne_no (a k : Nat) (ne : Not (Eq Nat a k)) : Same (beq a k) no :=
+  kc_no_of_not (beq a k) (fun (hb : Holds (beq a k)) => ne (beq_sound a k hb))
+theorem kc_ne_sym (a k : Nat) (ne : Not (Eq Nat a k)) : Not (Eq Nat k a) := fun (e : Eq Nat k a) => ne (@eq_symm Nat k a e)
+theorem kc_read_write (f : Nat -> Nat) (k v : Nat) : Eq Nat (upd f k v k) v :=
+  kc_same_symm (beq k k) yes (beq_refl k) (fun (b : Bit) => Eq Nat (pick Nat b v (f k)) v) (eq_refl v)
+theorem kc_read_other (f : Nat -> Nat) (k v i : Nat) (ne : Not (Eq Nat i k)) : Eq Nat (upd f k v i) (f i) :=
+  kc_same_symm (beq k i) no (kc_ne_no k i (kc_ne_sym i k ne)) (fun (b : Bit) => Eq Nat (pick Nat b v (f i)) (f i)) (eq_refl (f i))
+def KcScratch : Nat -> Prop := fun (i : Nat) => Or (Lt i kcN16) (Lt kcN18 i)
+theorem kc_out_k (k i : Nat) (hk : Not (KcScratch k)) (h : KcScratch i) : Not (Eq Nat i k) :=
+  fun (e : Eq Nat i k) => hk (@eq_subst Nat i k KcScratch e h)
+theorem kc_not_scratch (k : Nat) (a : Lt k kcN16 -> Falsity) (b : Lt kcN18 k -> Falsity) : Not (KcScratch k) :=
+  fun (h : KcScratch k) => h Falsity a b
+theorem ns16 : Not (KcScratch kcN16) := kc_not_scratch kcN16 (fun (h : Lt kcN16 kcN16) => holds_no h) (fun (h : Lt kcN18 kcN16) => holds_no h)
+theorem ns17 : Not (KcScratch kcN17) := kc_not_scratch kcN17 (fun (h : Lt kcN17 kcN16) => holds_no h) (fun (h : Lt kcN18 kcN17) => holds_no h)
+theorem ns18 : Not (KcScratch kcN18) := kc_not_scratch kcN18 (fun (h : Lt kcN18 kcN16) => holds_no h) (fun (h : Lt kcN18 kcN18) => holds_no h)
+
+# Both load placements produce this state when the allocation fits.
+def kcChecked : MSt -> Nat -> Nat := fun (s : MSt) => upd (upd (sregs s) kcN16 (kcRemaining s)) kcN17 (natSub (sregs s two) (kcRemaining s))
+def kcCursor : MSt -> Nat -> Nat := fun (s : MSt) => upd (upd (kcChecked s) kcN18 (kcStart s)) kcN18 (add (kcStart s) (sregs s two))
+def kcRegs : MSt -> Nat -> Nat := fun (s : MSt) => upd (upd (kcCursor s) kcN16 (natSub (kcRemaining s) (sregs s two))) kcN17 one
+def kcOut : MSt -> Nat -> Nat := fun (s : MSt) => upd (smem s) (sregs s three) (kcStart s)
+def kcAdv : MSt -> Nat -> Nat := fun (s : MSt) => upd (kcOut s) (sregs s zero) (add (kcStart s) (sregs s two))
+def kcRest : MSt -> Nat -> Nat := fun (s : MSt) => upd (kcAdv s) (sregs s one) (natSub (kcRemaining s) (sregs s two))
+def kcMem : MSt -> Nat -> Nat := fun (s : MSt) => upd (kcRest s) (sregs s four) one
+def kcCommitted : MSt -> MSt := fun (s : MSt) => mst (kcRegs s) (kcMem s)
+
+theorem committed_pres (s : MSt) : KcPreserved s (kcCommitted s) :=
+  fun (i : Nat) (hi : KcScratch i) =>
+    @eq_trans Nat (kcRegs s i) (upd (kcCursor s) kcN16 (natSub (kcRemaining s) (sregs s two)) i) (sregs s i)
+      (kc_read_other (upd (kcCursor s) kcN16 (natSub (kcRemaining s) (sregs s two))) kcN17 one i (kc_out_k kcN17 i ns17 hi))
+    (@eq_trans Nat (upd (kcCursor s) kcN16 (natSub (kcRemaining s) (sregs s two)) i) (kcCursor s i) (sregs s i)
+      (kc_read_other (kcCursor s) kcN16 (natSub (kcRemaining s) (sregs s two)) i (kc_out_k kcN16 i ns16 hi))
+    (@eq_trans Nat (kcCursor s i) (upd (kcChecked s) kcN18 (kcStart s) i) (sregs s i)
+      (kc_read_other (upd (kcChecked s) kcN18 (kcStart s)) kcN18 (add (kcStart s) (sregs s two)) i (kc_out_k kcN18 i ns18 hi))
+    (@eq_trans Nat (upd (kcChecked s) kcN18 (kcStart s) i) (kcChecked s i) (sregs s i)
+      (kc_read_other (kcChecked s) kcN18 (kcStart s) i (kc_out_k kcN18 i ns18 hi))
+    (@eq_trans Nat (kcChecked s i) (upd (sregs s) kcN16 (kcRemaining s) i) (sregs s i)
+      (kc_read_other (upd (sregs s) kcN16 (kcRemaining s)) kcN17 (natSub (sregs s two) (kcRemaining s)) i (kc_out_k kcN17 i ns17 hi))
+      (kc_read_other (sregs s) kcN16 (kcRemaining s) i (kc_out_k kcN16 i ns16 hi))))))
+
+theorem committed_succ (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four))) : KcSuccess s (kcCommitted s) :=
+  @and_intro (Eq Nat (kcMem s (sregs s three)) (kcStart s)) (And (Eq Nat (kcMem s (sregs s four)) one)
+      (And (Eq Nat (kcMem s (sregs s zero)) (add (kcStart s) (sregs s two)))
+        (And (Eq Nat (kcMem s (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s (kcCommitted s)))))
+    (@eq_trans Nat (kcMem s (sregs s three)) (kcRest s (sregs s three)) (kcStart s)
+      (kc_read_other (kcRest s) (sregs s four) one (sregs s three) oflag)
+    (@eq_trans Nat (kcRest s (sregs s three)) (kcAdv s (sregs s three)) (kcStart s)
+      (kc_read_other (kcAdv s) (sregs s one) (natSub (kcRemaining s) (sregs s two)) (sregs s three) (kc_ne_sym (sregs s one) (sregs s three) ro))
+    (@eq_trans Nat (kcAdv s (sregs s three)) (kcOut s (sregs s three)) (kcStart s)
+      (kc_read_other (kcOut s) (sregs s zero) (add (kcStart s) (sregs s two)) (sregs s three) (kc_ne_sym (sregs s zero) (sregs s three) so))
+      (kc_read_write (smem s) (sregs s three) (kcStart s)))))
+  (@and_intro (Eq Nat (kcMem s (sregs s four)) one)
+      (And (Eq Nat (kcMem s (sregs s zero)) (add (kcStart s) (sregs s two)))
+        (And (Eq Nat (kcMem s (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s (kcCommitted s))))
+    (kc_read_write (kcRest s) (sregs s four) one)
+  (@and_intro (Eq Nat (kcMem s (sregs s zero)) (add (kcStart s) (sregs s two)))
+      (And (Eq Nat (kcMem s (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s (kcCommitted s)))
+    (@eq_trans Nat (kcMem s (sregs s zero)) (kcRest s (sregs s zero)) (add (kcStart s) (sregs s two))
+      (kc_read_other (kcRest s) (sregs s four) one (sregs s zero) sf)
+    (@eq_trans Nat (kcRest s (sregs s zero)) (kcAdv s (sregs s zero)) (add (kcStart s) (sregs s two))
+      (kc_read_other (kcAdv s) (sregs s one) (natSub (kcRemaining s) (sregs s two)) (sregs s zero) sr)
+      (kc_read_write (kcOut s) (sregs s zero) (add (kcStart s) (sregs s two)))))
+  (@and_intro (Eq Nat (kcMem s (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s (kcCommitted s))
+    (@eq_trans Nat (kcMem s (sregs s one)) (kcRest s (sregs s one)) (natSub (kcRemaining s) (sregs s two))
+      (kc_read_other (kcRest s) (sregs s four) one (sregs s one) rf)
+      (kc_read_write (kcAdv s) (sregs s one) (natSub (kcRemaining s) (sregs s two))))
+    (fun (j : Nat) (h0 : Not (Eq Nat j (sregs s zero))) (h1 : Not (Eq Nat j (sregs s one))) (h3 : Not (Eq Nat j (sregs s three))) (h4 : Not (Eq Nat j (sregs s four))) =>
+      @eq_trans Nat (kcMem s j) (kcRest s j) (smem s j) (kc_read_other (kcRest s) (sregs s four) one j h4)
+      (@eq_trans Nat (kcRest s j) (kcAdv s j) (smem s j) (kc_read_other (kcAdv s) (sregs s one) (natSub (kcRemaining s) (sregs s two)) j h1)
+      (@eq_trans Nat (kcAdv s j) (kcOut s j) (smem s j) (kc_read_other (kcOut s) (sregs s zero) (add (kcStart s) (sregs s two)) j h0)
+        (kc_read_other (smem s) (sregs s three) (kcStart s) j h3)))))))
+
+def CarveOut : MSt -> Cost -> (MSt -> MSt -> Prop) -> Prop := fun (s : MSt) (c : Cost) (Q : MSt -> MSt -> Prop) =>
+  Ex MSt (fun (t : MSt) => And (Eval kcCarve s t c) (And (KcPreserved s t) (Q s t)))
+
+theorem carve_fit (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four)))
+    (fit : Le (sregs s two) (kcRemaining s)) : CarveOut s hitCost KcSuccess :=
+  @ex_intro MSt (fun (t : MSt) => And (Eval kcCarve s t hitCost) (And (KcPreserved s t) (KcSuccess s t))) (kcCommitted s)
+    (@and_intro (Eval kcCarve s (kcCommitted s) hitCost) (And (KcPreserved s (kcCommitted s)) (KcSuccess s (kcCommitted s)))
+      (@eval_seq checkCode (sifz kcN17 yesCode noCode) s (srun checkCode s) (kcCommitted s) (scost checkCode) (costAdd brC (scost yesCode))
+        (kc_check_eval s)
+        (@eval_ifz_z kcN17 yesCode noCode (srun checkCode s) (kcCommitted s) (scost yesCode) (sub_eq_zero (kcRemaining s) (sregs s two) fit)
+          (straight_eval yesCode (eq_refl yes) (srun checkCode s))))
+      (@and_intro (KcPreserved s (kcCommitted s)) (KcSuccess s (kcCommitted s)) (committed_pres s) (committed_succ s sr so sf ro rf oflag)))
+
+theorem carve_miss (s : MSt) (miss : Lt (kcRemaining s) (sregs s two)) : CarveOut s missCost KcFailure :=
+  @ex_intro MSt (fun (t : MSt) => And (Eval kcCarve s t missCost) (And (KcPreserved s t) (KcFailure s t))) (srun noCode (srun checkCode s))
+    (@and_intro (Eval kcCarve s (srun noCode (srun checkCode s)) missCost)
+      (And (KcPreserved s (srun noCode (srun checkCode s))) (KcFailure s (srun noCode (srun checkCode s))))
+      (@eval_seq checkCode (sifz kcN17 yesCode noCode) s (srun checkCode s) (srun noCode (srun checkCode s)) (scost checkCode) (costAdd (costAdd brC (scost noCode)) brC)
+        (kc_check_eval s)
+        (@eval_ifz_nz kcN17 yesCode noCode (srun checkCode s) (srun noCode (srun checkCode s)) (scost noCode)
+          (fun (hz : Eq Nat (natSub (sregs s two) (kcRemaining s)) zero) =>
+            not_lt_le (kcRemaining s) (sregs s two) miss
+              (@eq_subst Nat (add (natSub (sregs s two) (kcRemaining s)) (kcRemaining s)) (kcRemaining s) (fun (z : Nat) => Le (sregs s two) z)
+                (@eq_trans Nat (add (natSub (sregs s two) (kcRemaining s)) (kcRemaining s)) (add zero (kcRemaining s)) (kcRemaining s)
+                  (@eq_congr Nat Nat (natSub (sregs s two) (kcRemaining s)) zero (fun (z : Nat) => add z (kcRemaining s)) hz) (zero_add (kcRemaining s)))
+                (le_sub_add (sregs s two) (kcRemaining s))) Falsity)
+          (straight_eval noCode (eq_refl yes) (srun checkCode s))))
+      (@and_intro (KcPreserved s (srun noCode (srun checkCode s))) (KcFailure s (srun noCode (srun checkCode s)))
+        (fun (i : Nat) (hi : KcScratch i) =>
+          @eq_trans Nat (upd (kcChecked s) kcN17 zero i) (kcChecked s i) (sregs s i)
+            (kc_read_other (kcChecked s) kcN17 zero i (kc_out_k kcN17 i ns17 hi))
+          (@eq_trans Nat (kcChecked s i) (upd (sregs s) kcN16 (kcRemaining s) i) (sregs s i)
+            (kc_read_other (upd (sregs s) kcN16 (kcRemaining s)) kcN17 (natSub (sregs s two) (kcRemaining s)) i (kc_out_k kcN17 i ns17 hi))
+            (kc_read_other (sregs s) kcN16 (kcRemaining s) i (kc_out_k kcN16 i ns16 hi))))
+        (eq_refl (upd (smem s) (sregs s four) zero))))
+
+def ZeroOut : MSt -> Prop := fun (s : MSt) =>
+  Ex MSt (fun (t : MSt) => And (Eval kcCarve s t hitCost) (And (KcSuccess s t)
+    (And (Eq Nat (smem t (sregs s zero)) (kcStart s)) (Eq Nat (smem t (sregs s one)) (kcRemaining s)))))
+theorem carve_zero (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four)))
+    (hz : Eq Nat (sregs s two) zero) : ZeroOut s :=
+  carve_fit s sr so sf ro rf oflag (@eq_subst Nat zero (sregs s two) (fun (z : Nat) => Le z (kcRemaining s)) (@eq_symm Nat (sregs s two) zero hz) (le_zero (kcRemaining s)))
+    (ZeroOut s)
+    (fun (t : MSt) (x : And (Eval kcCarve s t hitCost) (And (KcPreserved s t) (KcSuccess s t))) =>
+      @ex_intro MSt (fun (u : MSt) => And (Eval kcCarve s u hitCost) (And (KcSuccess s u)
+          (And (Eq Nat (smem u (sregs s zero)) (kcStart s)) (Eq Nat (smem u (sregs s one)) (kcRemaining s))))) t
+        (@and_intro (Eval kcCarve s t hitCost) (And (KcSuccess s t) (And (Eq Nat (smem t (sregs s zero)) (kcStart s)) (Eq Nat (smem t (sregs s one)) (kcRemaining s))))
+          (@and_left (Eval kcCarve s t hitCost) (And (KcPreserved s t) (KcSuccess s t)) x)
+          (@and_intro (KcSuccess s t) (And (Eq Nat (smem t (sregs s zero)) (kcStart s)) (Eq Nat (smem t (sregs s one)) (kcRemaining s)))
+            (@and_right (KcPreserved s t) (KcSuccess s t) (@and_right (Eval kcCarve s t hitCost) (And (KcPreserved s t) (KcSuccess s t)) x))
+            (@and_intro (Eq Nat (smem t (sregs s zero)) (kcStart s)) (Eq Nat (smem t (sregs s one)) (kcRemaining s))
+              (@eq_subst Nat zero (sregs s two) (fun (z : Nat) => Eq Nat (smem t (sregs s zero)) (kcStart s) -> Eq Nat (smem t (sregs s zero)) (kcStart s)) (@eq_symm Nat (sregs s two) zero hz)
+                (fun (e : Eq Nat (smem t (sregs s zero)) (kcStart s)) => e)
+                (@eq_subst Nat (sregs s two) zero (fun (z : Nat) => Eq Nat (smem t (sregs s zero)) (add (kcStart s) z)) hz
+                  (@and_left (Eq Nat (smem t (sregs s zero)) (add (kcStart s) (sregs s two))) (And (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t))
+                    (@and_right (Eq Nat (smem t (sregs s four)) one) (And (Eq Nat (smem t (sregs s zero)) (add (kcStart s) (sregs s two))) (And (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t)))
+                      (@and_right (Eq Nat (smem t (sregs s three)) (kcStart s)) (And (Eq Nat (smem t (sregs s four)) one) (And (Eq Nat (smem t (sregs s zero)) (add (kcStart s) (sregs s two))) (And (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t))))
+                        (@and_right (KcPreserved s t) (KcSuccess s t) (@and_right (Eval kcCarve s t hitCost) (And (KcPreserved s t) (KcSuccess s t)) x)))))))
+              (@eq_subst Nat (sregs s two) zero (fun (z : Nat) => Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) z)) hz
+                (@and_left (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t)
+                  (@and_right (Eq Nat (smem t (sregs s zero)) (add (kcStart s) (sregs s two))) (And (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t))
+                    (@and_right (Eq Nat (smem t (sregs s four)) one) (And (Eq Nat (smem t (sregs s zero)) (add (kcStart s) (sregs s two))) (And (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t)))
+                      (@and_right (Eq Nat (smem t (sregs s three)) (kcStart s)) (And (Eq Nat (smem t (sregs s four)) one) (And (Eq Nat (smem t (sregs s zero)) (add (kcStart s) (sregs s two))) (And (Eq Nat (smem t (sregs s one)) (natSub (kcRemaining s) (sregs s two))) (KcSuccessFrame s t))))
+                        (@and_right (KcPreserved s t) (KcSuccess s t) (@and_right (Eval kcCarve s t hitCost) (And (KcPreserved s t) (KcSuccess s t)) x)))))))))))
+
+# Exact path costs on the compiled Form ISA, not x86 instruction counts.
+# Lean's `if fit` is the bit b = leb r2 kcRemaining: the cost is pick b, and
+# the postcondition is KcSuccess when b holds and KcFailure when b is no.
+def IsaOut : MSt -> Bit -> Prop := fun (s : MSt) (b : Bit) =>
+  Ex MSt (fun (t : MSt) => And (Steps (compile kcCarve) (ofNat zero) s (ofNat (ilen (compile kcCarve))) t (pick Cost b hitCost missCost))
+    (And (KcPreserved s t) (And (Holds b -> KcSuccess s t) (Same b no -> KcFailure s t))))
+theorem kc_isa_of (s : MSt) (b : Bit) (c : Cost) (Q : MSt -> MSt -> Prop) (hc : Eq Cost (pick Cost b hitCost missCost) c)
+    (hq : forall (t : MSt), Q s t -> And (Holds b -> KcSuccess s t) (Same b no -> KcFailure s t)) (h : CarveOut s c Q) : IsaOut s b :=
+  h (IsaOut s b) (fun (t : MSt) (x : And (Eval kcCarve s t c) (And (KcPreserved s t) (Q s t))) =>
+    @ex_intro MSt (fun (u : MSt) => And (Steps (compile kcCarve) (ofNat zero) s (ofNat (ilen (compile kcCarve))) u (pick Cost b hitCost missCost))
+        (And (KcPreserved s u) (And (Holds b -> KcSuccess s u) (Same b no -> KcFailure s u)))) t
+      (@and_intro (Steps (compile kcCarve) (ofNat zero) s (ofNat (ilen (compile kcCarve))) t (pick Cost b hitCost missCost))
+        (And (KcPreserved s t) (And (Holds b -> KcSuccess s t) (Same b no -> KcFailure s t)))
+        (@eq_subst Cost c (pick Cost b hitCost missCost) (fun (k : Cost) => Steps (compile kcCarve) (ofNat zero) s (ofNat (ilen (compile kcCarve))) t k)
+          (@eq_symm Cost (pick Cost b hitCost missCost) c hc)
+          (@compile_run kcCarve s t c (@and_left (Eval kcCarve s t c) (And (KcPreserved s t) (Q s t)) x)))
+        (@and_intro (KcPreserved s t) (And (Holds b -> KcSuccess s t) (Same b no -> KcFailure s t))
+          (@and_left (KcPreserved s t) (Q s t) (@and_right (Eval kcCarve s t c) (And (KcPreserved s t) (Q s t)) x))
+          (hq t (@and_right (KcPreserved s t) (Q s t) (@and_right (Eval kcCarve s t c) (And (KcPreserved s t) (Q s t)) x))))))
+theorem kc_isa_gen (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four))) :
+    forall (b : Bit), Same (leb (sregs s two) (kcRemaining s)) b -> IsaOut s b :=
+  bitInd (fun (b : Bit) => Same (leb (sregs s two) (kcRemaining s)) b -> IsaOut s b)
+    (fun (e : Same (leb (sregs s two) (kcRemaining s)) yes) =>
+      kc_isa_of s yes hitCost KcSuccess (eq_refl hitCost)
+        (fun (t : MSt) (q : KcSuccess s t) => @and_intro (Holds yes -> KcSuccess s t) (Same yes no -> KcFailure s t)
+          (fun (y : Holds yes) => q) (fun (n : Same yes no) => bit_no_not yes n decide (KcFailure s t)))
+        (carve_fit s sr so sf ro rf oflag e))
+    (fun (e : Same (leb (sregs s two) (kcRemaining s)) no) =>
+      kc_isa_of s no missCost KcFailure (eq_refl missCost)
+        (fun (t : MSt) (q : KcFailure s t) => @and_intro (Holds no -> KcSuccess s t) (Same no no -> KcFailure s t)
+          (fun (y : Holds no) => holds_no y (KcSuccess s t)) (fun (n : Same no no) => q))
+        (carve_miss s (lt_or_le (kcRemaining s) (sregs s two) (Lt (kcRemaining s) (sregs s two))
+          (fun (l : Lt (kcRemaining s) (sregs s two)) => l)
+          (fun (g : Le (sregs s two) (kcRemaining s)) => bit_no_not (leb (sregs s two) (kcRemaining s)) e g (Lt (kcRemaining s) (sregs s two))))))
+theorem carve_isa (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four))) :
+    IsaOut s (leb (sregs s two) (kcRemaining s)) :=
+  kc_isa_gen s sr so sf ro rf oflag (leb (sregs s two) (kcRemaining s)) (fun (P : Bit -> Prop) (p : P (leb (sregs s two) (kcRemaining s))) => p)
+
+# Concrete instance: words at 1,2,3,4 hold kcStart 100, kcRemaining 7, out, flag.
+def kcEx : MSt := mst (upd (upd (upd (upd (upd (fun (i : Nat) => zero) zero one) one two) two five) three three) four four)
+  (upd (upd (fun (i : Nat) => zero) one (mul kcN11 seven)) two seven)
+theorem kcHit : Eq Nat (smem (kcCommitted kcEx) three) (mul kcN11 seven) := eq_refl (mul kcN11 seven)
+theorem kc_ne (a b : Nat) (h : Same (beq a b) no) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => holds_no (h (fun (x : Bit) => Holds x) (e (fun (z : Nat) => Holds (beq a z)) (beq_refl a)))
+theorem ex_carve : IsaOut kcEx yes :=
+  carve_isa kcEx (kc_ne one two (fun (P : Bit -> Prop) (p : P no) => p)) (kc_ne one three (fun (P : Bit -> Prop) (p : P no) => p)) (kc_ne one four (fun (P : Bit -> Prop) (p : P no) => p))
+    (kc_ne two three (fun (P : Bit -> Prop) (p : P no) => p)) (kc_ne two four (fun (P : Bit -> Prop) (p : P no) => p)) (kc_ne three four (fun (P : Bit -> Prop) (p : P no) => p))

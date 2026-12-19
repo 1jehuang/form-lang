@@ -1,0 +1,229 @@
+import NatKInvoke
+import KService
+
+# Port of FormLang/Sys/KTrace.lean: untimed noninterference for traces of
+# compiled invocations. Each authorized call runs the compiled guest and
+# reset code (NatKInvoke.Completed), not an assumed pure response.
+#
+# Representation: Lean's `admit` is the Bit `ktAdmit` (the negation of every
+# reject/cancel branch of KService.dispatch, which is Lean's conjunction).
+# Lean's `receipt t : Response` is `ktResp t`, with UInt8.ofNat as byteOf.
+# Inductives Call and Trace are an Or of the two constructors and the
+# impredicative (Church) encoding. Lean's `q.input : UInt8` typing appears as
+# the hypothesis KtIn (input < 256) where a call is constructed (total), and
+# N-keyed banks carry Ext (KService.noninterference), automatic for Lean's Nat.
+#
+# PROVED: kt_call_ref (Call.refines), kt_call_total (Call.total),
+# kt_trace_ref (Trace.refines), kt_total (total), kt_noninterference.
+
+def ktL : Req -> N := fun (q : Req) => bsLen (Req_code q)
+def ktX : Acc -> Req -> Bit := fun (a : Acc) (q : Req) => orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a))
+def ktZ : Acc -> Req -> Bit := fun (a : Acc) (q : Req) => orB (nlt k256 (ktL q)) (nlt (Acc_fuel a) (ktL q))
+def ktAdmit : Acc -> Req -> Bit := fun (a : Acc) (q : Req) => notB (orB (ktX a q) (orB (Req_cancel q) (ktZ a q)))
+def ktResp : MSt -> Resp := fun (t : MSt) => pick Resp (beq (sregs t four) one) (result (byteOf (ofNatN (sregs t five)))) invalid
+def ktAcc : Acc -> Req -> Acc := fun (a : Acc) (q : Req) => acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) (ktL q))
+def ktOut : Acc -> Req -> MSt -> RA := fun (a : Acc) (q : Req) (t : MSt) => ra (ktResp t) (ktAcc a q)
+def KtRun : Nat -> MSt -> MSt -> Prop := fun (p : Nat) (s t : MSt) =>
+  Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => Ex Cost (fun (d : Cost) => Completed p s t u c d)))
+def KtExec : Acc -> Req -> RA -> Prop := fun (a : Acc) (q : Req) (out : RA) =>
+  Ex Nat (fun (p : Nat) => Ex MSt (fun (s : MSt) => And (Loaded q p s) (Ex MSt (fun (t : MSt) => And (Eq RA out (ktOut a q t)) (KtRun p s t)))))
+def Call : Acc -> Req -> RA -> Prop := fun (a : Acc) (q : Req) (out : RA) =>
+  Or (And (Eq Bit (ktAdmit a q) no) (Eq RA out (dispatch engine a q))) (And (Eq Bit (ktAdmit a q) yes) (KtExec a q out))
+
+# ---------------------------------------------------------------------------
+# Bit facts.
+theorem kt_bad (P : Prop) (e : Eq Bit yes no) : P := @eq_subst Bit yes no IsYes e truth P
+def KtS3 : Bit -> Prop := fun (x : Bit) => forall (y z : Bit), Eq Bit (notB (orB x (orB y z))) yes -> And (Eq Bit x no) (And (Eq Bit y no) (Eq Bit z no))
+theorem kt_split : forall (x : Bit), KtS3 x :=
+  bitInd KtS3 (fun (y z : Bit) (h : Eq Bit no yes) => kt_bad (And (Eq Bit yes no) (And (Eq Bit y no) (Eq Bit z no))) (@eq_symm Bit no yes h))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Bit (notB (orB no (orB y z))) yes -> And (Eq Bit no no) (And (Eq Bit y no) (Eq Bit z no)))
+      (fun (z : Bit) (h : Eq Bit no yes) => kt_bad (And (Eq Bit no no) (And (Eq Bit yes no) (Eq Bit z no))) (@eq_symm Bit no yes h))
+      (bitInd (fun (z : Bit) => Eq Bit (notB (orB no (orB no z))) yes -> And (Eq Bit no no) (And (Eq Bit no no) (Eq Bit z no)))
+        (fun (h : Eq Bit no yes) => kt_bad (And (Eq Bit no no) (And (Eq Bit no no) (Eq Bit yes no))) (@eq_symm Bit no yes h))
+        (fun (h : Eq Bit yes yes) => @and_intro (Eq Bit no no) (And (Eq Bit no no) (Eq Bit no no)) (eq_refl no)
+          (@and_intro (Eq Bit no no) (Eq Bit no no) (eq_refl no) (eq_refl no)))))
+theorem kt_or_no : forall (a b : Bit), Eq Bit (orB a b) no -> Eq Bit a no :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Eq Bit (orB a b) no -> Eq Bit a no) (fun (b : Bit) (h : Eq Bit yes no) => kt_bad (Eq Bit yes no) h)
+    (fun (b : Bit) (h : Eq Bit b no) => eq_refl no)
+theorem kt_not_no : forall (c : Bit), Eq Bit (notB c) no -> Holds c :=
+  bitInd (fun (c : Bit) => Eq Bit (notB c) no -> Holds c) (fun (h : Eq Bit no no) => decide) (fun (h : Eq Bit yes no) => kt_bad (Holds no) h)
+theorem kt_and : forall (a b : Bit), Holds (andB a b) -> And (Holds a) (Holds b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (andB a b) -> And (Holds a) (Holds b))
+    (fun (b : Bit) (h : Holds b) => @and_intro (Holds yes) (Holds b) decide h)
+    (fun (b : Bit) (h : Holds no) => holds_no h (And (Holds no) (Holds b)))
+theorem kt_nat_bad (P : Prop) (e : Eq Nat one zero) : P := nat_succ_ne_zero zero e P
+
+# The admitted code fits the arena.
+theorem kt_cap (a : Acc) (q : Req) (hz : Eq Bit (ktZ a q) no) : Le (kiLen q) n256 :=
+  (fun (hn : Holds (nle (ktL q) k256)) =>
+    @eq_subst Nat (val (bsLen (Req_code q))) (bsLenU (Req_code q)) (fun (z : Nat) => Holds (leb z n256)) (val_bsLen (Req_code q))
+      (nle_iff (ktL q) k256 (Holds (leb (val (ktL q)) (val k256)))
+        (fun (f : Holds (nle (ktL q) k256) -> Holds (leb (val (ktL q)) (val k256))) (g : Holds (leb (val (ktL q)) (val k256)) -> Holds (nle (ktL q) k256)) => f hn)))
+  (kt_not_no (nle (ktL q) k256) (kt_or_no (nlt k256 (ktL q)) (nlt (Acc_fuel a) (ktL q)) hz))
+
+# ---------------------------------------------------------------------------
+# Bytes are exact representatives.
+theorem kt_low_ncons : forall (b : Bit) (r : N), Eq Bit (low (ncons b r)) b :=
+  bitInd (fun (b : Bit) => forall (r : N), Eq Bit (low (ncons b r)) b) (fun (r : N) => eq_refl yes) (fun (r : N) => eq_refl no)
+theorem kt_shr_ncons : forall (b : Bit) (r : N), Eq N (shr (ncons b r)) r :=
+  bitInd (fun (b : Bit) => forall (r : N), Eq N (shr (ncons b r)) r) (fun (r : N) => eq_refl r) (fun (r : N) => eq_refl r)
+theorem kt_idem : forall (k : Nat) (a : N), Eq N (lowK k (lowK k a)) (lowK k a) :=
+  natInd (fun (k : Nat) => forall (a : N), Eq N (lowK k (lowK k a)) (lowK k a)) (fun (a : N) => eq_refl nz)
+    (fun (k : Nat) (ih : forall (a : N), Eq N (lowK k (lowK k a)) (lowK k a)) (a : N) =>
+      @eq_subst N (lowK k (shr a)) (shr (ncons (low a) (lowK k (shr a))))
+        (fun (s : N) => Eq N (ncons (low (ncons (low a) (lowK k (shr a)))) (lowK k s)) (ncons (low a) (lowK k (shr a))))
+        (@eq_symm N (shr (ncons (low a) (lowK k (shr a)))) (lowK k (shr a)) (kt_shr_ncons (low a) (lowK k (shr a))))
+        (@eq_subst Bit (low a) (low (ncons (low a) (lowK k (shr a))))
+          (fun (c : Bit) => Eq N (ncons c (lowK k (lowK k (shr a)))) (ncons (low a) (lowK k (shr a))))
+          (@eq_symm Bit (low (ncons (low a) (lowK k (shr a)))) (low a) (kt_low_ncons (low a) (lowK k (shr a))))
+          (@eq_congr N N (lowK k (lowK k (shr a))) (lowK k (shr a)) (ncons (low a)) (ih (shr a)))))
+theorem kt_byte_idem (y : N) : Eq N (lowK eight (byteOf y)) (byteOf y) :=
+  @eq_subst N (lowK eight y) (byteOf y) (fun (z : N) => Eq N (lowK eight z) z)
+    (@eq_symm N (byteOf y) (lowK eight y) (fN_eta y N (fun (x : N) => lowK eight x))) (kt_idem eight y)
+theorem kt_byte_eq (r : Nat) (v : N) (m : Eq Nat (natMod r n256) (val (byteOf v))) : Eq N (byteOf (ofNatN r)) (byteOf v) :=
+  @eq_trans N (byteOf (ofNatN r)) (lowK eight (byteOf (ofNatN r))) (byteOf v)
+    (@eq_symm N (lowK eight (byteOf (ofNatN r))) (byteOf (ofNatN r)) (kt_byte_idem (ofNatN r)))
+    (@eq_trans N (lowK eight (byteOf (ofNatN r))) (lowK eight (byteOf v)) (byteOf v)
+      (lowK_veq eight (byteOf (ofNatN r)) (byteOf v)
+        (@eq_trans Nat (val (byteOf (ofNatN r))) (natMod (val (ofNatN r)) n256) (val (byteOf v)) (byte_mod (ofNatN r))
+          (@eq_trans Nat (natMod (val (ofNatN r)) n256) (natMod r n256) (val (byteOf v))
+            (@eq_congr Nat Nat (val (ofNatN r)) r (fun (z : Nat) => natMod z n256) (tb_ofNat_val r)) m)))
+      (kt_byte_idem v))
+
+# ---------------------------------------------------------------------------
+# The receipt is the engine's response.
+def ktG : N -> ON := fun (v : N) => ONSome (byteOf v)
+def ktRes : ON -> Resp := fun (o : ON) => ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) o
+def KtRP : Nat -> ON -> Bit -> Prop := fun (r : Nat) (x : ON) (b : Bit) =>
+  Eq ONat (pick ONat b (kbOut r) onone) (onv (onBind x ktG)) -> Eq Resp (pick Resp b (result (byteOf (ofNatN r))) invalid) (ktRes (onBind x ktG))
+theorem kt_resp_all (r : Nat) : forall (x : ON) (b : Bit), KtRP r x b :=
+  onInd (fun (x : ON) => forall (b : Bit), KtRP r x b)
+    (bitInd (KtRP r ONNone)
+      (fun (h : Eq ONat (osome (natMod r n256)) onone) => kt_nat_bad (Eq Resp (result (byteOf (ofNatN r))) invalid) (@eq_congr ONat Nat (osome (natMod r n256)) onone kgIsSomeN h))
+      (fun (h : Eq ONat onone onone) => eq_refl invalid))
+    (fun (v : N) => bitInd (KtRP r (ONSome v))
+      (fun (h : Eq ONat (osome (natMod r n256)) (osome (val (byteOf v)))) =>
+        @eq_congr N Resp (byteOf (ofNatN r)) (byteOf v) result
+          (kt_byte_eq r v (@eq_congr ONat Nat (osome (natMod r n256)) (osome (val (byteOf v))) (fun (o : ONat) => getD o zero) h)))
+      (fun (h : Eq ONat onone (osome (val (byteOf v)))) => kt_nat_bad (Eq Resp invalid (result (byteOf v)))
+        (@eq_symm Nat zero one (@eq_congr ONat Nat onone (osome (val (byteOf v))) kgIsSomeN h))))
+def ktB : Req -> ON := fun (q : Req) => onBind (interpret (bsAt (Req_code q)) (Req_input q) zero (bsLenU (Req_code q)) (bsLenU (Req_code q))) ktG
+theorem kt_eng (q : Req) : Eq ON (engine (Req_input q) (Req_code q)) (ktB q) :=
+  fBS_eta (Req_code q) ON (fun (c : BS) => onBind (interpret (bsAt c) (Req_input q) zero (bsLenU c) (bsLenU c)) ktG)
+theorem kt_resp (q : Req) (t : MSt) (g1 : Eq ONat (kiRcpt t) (onv (engine (Req_input q) (Req_code q)))) :
+    Eq Resp (ktResp t) (ktRes (engine (Req_input q) (Req_code q))) :=
+  @eq_subst ON (ktB q) (engine (Req_input q) (Req_code q)) (fun (z : ON) => Eq Resp (ktResp t) (ktRes z))
+    (@eq_symm ON (engine (Req_input q) (Req_code q)) (ktB q) (kt_eng q))
+    (kt_resp_all (sregs t five) (interpret (bsAt (Req_code q)) (Req_input q) zero (bsLenU (Req_code q)) (bsLenU (Req_code q))) (beq (sregs t four) one)
+      (@eq_subst ON (engine (Req_input q) (Req_code q)) (ktB q) (fun (z : ON) => Eq ONat (kiRcpt t) (onv z)) (kt_eng q) g1))
+
+# An executed call returns exactly what dispatch returns.
+def KtD : Acc -> Req -> MSt -> Bit -> Bit -> Bit -> Prop := fun (a : Acc) (q : Req) (t : MSt) (x y z : Bit) =>
+  Eq RA (ktOut a q t) (pick RA x (ra rejected a) (pick RA y (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
+    (pick RA z (ra rejected a) (ra (ktRes (engine (Req_input q) (Req_code q))) (ktAcc a q)))))
+theorem kt_out_ref (a : Acc) (q : Req) (p : Nat) (s t u : MSt) (c d : Cost) (ok : Eq Bit (ktAdmit a q) yes) (ld : Loaded q p s) (cm : Completed p s t u c d) :
+    Eq RA (ktOut a q t) (dispatch engine a q) :=
+  ki_contract q p s t u c d ld cm (Eq RA (ktOut a q t) (dispatch engine a q)) (fun (g : KiGP q s t c) (rp : KiRP p s u d) =>
+    g (Eq RA (ktOut a q t) (dispatch engine a q)) (fun (g1 : Eq ONat (kiRcpt t) (onv (engine (Req_input q) (Req_code q)))) (g23 : And (Eq (Nat -> Nat) (smem t) (smem s)) (Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve))) =>
+      kt_split (ktX a q) (Req_cancel q) (ktZ a q) ok (Eq RA (ktOut a q t) (dispatch engine a q))
+        (fun (ex : Eq Bit (ktX a q) no) (r : And (Eq Bit (Req_cancel q) no) (Eq Bit (ktZ a q) no)) =>
+          r (Eq RA (ktOut a q t) (dispatch engine a q)) (fun (ey : Eq Bit (Req_cancel q) no) (ez : Eq Bit (ktZ a q) no) =>
+            @eq_trans RA (ktOut a q t) (dbody engine a q (bsLen (Req_code q))) (dispatch engine a q)
+              (@eq_subst Bit no (ktX a q) (fun (x : Bit) => KtD a q t x (Req_cancel q) (ktZ a q)) (@eq_symm Bit (ktX a q) no ex)
+                (@eq_subst Bit no (Req_cancel q) (fun (y : Bit) => KtD a q t no y (ktZ a q)) (@eq_symm Bit (Req_cancel q) no ey)
+                  (@eq_subst Bit no (ktZ a q) (fun (z : Bit) => KtD a q t no no z) (@eq_symm Bit (ktZ a q) no ez)
+                    (@eq_congr Resp RA (ktResp t) (ktRes (engine (Req_input q) (Req_code q))) (fun (w : Resp) => ra w (ktAcc a q)) (kt_resp q t g1)))))
+              (@eq_symm RA (dispatch engine a q) (dbody engine a q (bsLen (Req_code q))) (disp_eq engine a q))))))
+
+theorem kt_call_ref (a : Acc) (q : Req) (out : RA) (h : Call a q out) : Eq RA out (dispatch engine a q) :=
+  h (Eq RA out (dispatch engine a q))
+    (fun (l : And (Eq Bit (ktAdmit a q) no) (Eq RA out (dispatch engine a q))) => l (Eq RA out (dispatch engine a q)) (fun (e : Eq Bit (ktAdmit a q) no) (eo : Eq RA out (dispatch engine a q)) => eo))
+    (fun (r : And (Eq Bit (ktAdmit a q) yes) (KtExec a q out)) => r (Eq RA out (dispatch engine a q)) (fun (ok : Eq Bit (ktAdmit a q) yes) (x : KtExec a q out) =>
+      x (Eq RA out (dispatch engine a q)) (fun (p : Nat) (y : Ex MSt (fun (s : MSt) => And (Loaded q p s) (Ex MSt (fun (t : MSt) => And (Eq RA out (ktOut a q t)) (KtRun p s t))))) =>
+        y (Eq RA out (dispatch engine a q)) (fun (s : MSt) (z : And (Loaded q p s) (Ex MSt (fun (t : MSt) => And (Eq RA out (ktOut a q t)) (KtRun p s t)))) =>
+          z (Eq RA out (dispatch engine a q)) (fun (ld : Loaded q p s) (w : Ex MSt (fun (t : MSt) => And (Eq RA out (ktOut a q t)) (KtRun p s t))) =>
+            w (Eq RA out (dispatch engine a q)) (fun (t : MSt) (v : And (Eq RA out (ktOut a q t)) (KtRun p s t)) =>
+              v (Eq RA out (dispatch engine a q)) (fun (eo : Eq RA out (ktOut a q t)) (run : KtRun p s t) =>
+                run (Eq RA out (dispatch engine a q)) (fun (u : MSt) (r1 : Ex Cost (fun (c : Cost) => Ex Cost (fun (d : Cost) => Completed p s t u c d))) =>
+                  r1 (Eq RA out (dispatch engine a q)) (fun (c : Cost) (r2 : Ex Cost (fun (d : Cost) => Completed p s t u c d)) =>
+                    r2 (Eq RA out (dispatch engine a q)) (fun (d : Cost) (cm : Completed p s t u c d) =>
+                      @eq_trans RA out (ktOut a q t) (dispatch engine a q) eo (kt_out_ref a q p s t u c d ok ld cm)))))))))))
+
+# ---------------------------------------------------------------------------
+# Every call with a byte input completes: the host stages it at p = 0.
+def KtIn : Req -> Bit := fun (q : Req) => leb (succ (val (Req_input q))) n256
+def ktS : Req -> MSt := fun (q : Req) =>
+  mst (fun (i : Nat) => pick Nat (beq i zero) (val (Req_input q)) (pick Nat (beq i one) zero (bsLenU (Req_code q)))) (kbLoad (Req_code q))
+theorem kt_loaded (a : Acc) (q : Req) (ok : Eq Bit (ktAdmit a q) yes) (bi : Holds (KtIn q)) : Loaded q zero (ktS q) :=
+  kt_split (ktX a q) (Req_cancel q) (ktZ a q) ok (Loaded q zero (ktS q))
+    (fun (ex : Eq Bit (ktX a q) no) (r : And (Eq Bit (Req_cancel q) no) (Eq Bit (ktZ a q) no)) =>
+      r (Loaded q zero (ktS q)) (fun (ey : Eq Bit (Req_cancel q) no) (ez : Eq Bit (ktZ a q) no) =>
+        fun (R : Prop) (k : Le (kiLen q) n256 -> Lt (kiIn q) n256 -> Eq Nat (sregs (ktS q) zero) (kiIn q) -> Eq Nat (sregs (ktS q) one) zero ->
+            Eq Nat (sregs (ktS q) two) (kiLen q) -> Eq Nat (sregs (ktS q) three) (kiLen q) -> KiOwn q zero (ktS q) -> R) =>
+          k (kt_cap a q ez) bi (eq_refl (kiIn q)) (eq_refl zero) (eq_refl (kiLen q)) (eq_refl (kiLen q))
+            (fun (i : Nat) (hi : Lt i (kiLen q)) => @eq_congr Nat Nat (add zero i) i (kbLoad (Req_code q)) (nat_zero_add i))))
+def KtCT : Acc -> Req -> Bit -> Prop := fun (a : Acc) (q : Req) (b : Bit) => Eq Bit (ktAdmit a q) b -> Ex RA (Call a q)
+theorem kt_call_total (a : Acc) (q : Req) (bi : Holds (KtIn q)) : Ex RA (Call a q) :=
+  bitInd (KtCT a q)
+    (fun (ok : Eq Bit (ktAdmit a q) yes) =>
+      ki_terminates q zero (ktS q) (kt_loaded a q ok bi) (Ex RA (Call a q)) (fun (t : MSt) (run : KtRun zero (ktS q) t) =>
+        ex_intro (Call a q) (ktOut a q t)
+          (@or_inr (And (Eq Bit (ktAdmit a q) no) (Eq RA (ktOut a q t) (dispatch engine a q))) (And (Eq Bit (ktAdmit a q) yes) (KtExec a q (ktOut a q t)))
+            (@and_intro (Eq Bit (ktAdmit a q) yes) (KtExec a q (ktOut a q t)) ok
+              (ex_intro (fun (p : Nat) => Ex MSt (fun (s : MSt) => And (Loaded q p s) (Ex MSt (fun (t2 : MSt) => And (Eq RA (ktOut a q t) (ktOut a q t2)) (KtRun p s t2))))) zero
+                (ex_intro (fun (s : MSt) => And (Loaded q zero s) (Ex MSt (fun (t2 : MSt) => And (Eq RA (ktOut a q t) (ktOut a q t2)) (KtRun zero s t2)))) (ktS q)
+                  (@and_intro (Loaded q zero (ktS q)) (Ex MSt (fun (t2 : MSt) => And (Eq RA (ktOut a q t) (ktOut a q t2)) (KtRun zero (ktS q) t2))) (kt_loaded a q ok bi)
+                    (ex_intro (fun (t2 : MSt) => And (Eq RA (ktOut a q t) (ktOut a q t2)) (KtRun zero (ktS q) t2)) t
+                      (@and_intro (Eq RA (ktOut a q t) (ktOut a q t)) (KtRun zero (ktS q) t) (eq_refl (ktOut a q t)) run)))))))))
+    (fun (e : Eq Bit (ktAdmit a q) no) => ex_intro (Call a q) (dispatch engine a q)
+      (@or_inl (And (Eq Bit (ktAdmit a q) no) (Eq RA (dispatch engine a q) (dispatch engine a q))) (And (Eq Bit (ktAdmit a q) yes) (KtExec a q (dispatch engine a q)))
+        (@and_intro (Eq Bit (ktAdmit a q) no) (Eq RA (dispatch engine a q) (dispatch engine a q)) e (eq_refl (dispatch engine a q)))))
+    (ktAdmit a q) (eq_refl (ktAdmit a q))
+
+# ---------------------------------------------------------------------------
+# Traces.
+def report : N -> Req -> Resp -> OT -> OT := fun (i : N) (q : Req) (v : Resp) (tl : OT) => pick OT (owns i q) (ot (rcons v (OT_l tl)) (OT_a tl)) tl
+def Trace : N -> (N -> Acc) -> QL -> OT -> Prop := fun (i : N) (s : N -> Acc) (qs : QL) (out : OT) => forall (P : (N -> Acc) -> QL -> OT -> Prop),
+  (forall (s2 : N -> Acc), P s2 qnil (ot rnil (s2 i))) ->
+  (forall (s2 : N -> Acc) (q : Req) (t : QL) (o : RA) (tl : OT), Call (s2 (Req_owner q)) q o -> P (bupd s2 q (RA_a o)) t tl -> P s2 (qcons q t) (report i q (RA_r o) tl)) ->
+  P s qs out
+
+def ktF : N -> (N -> Acc) -> Req -> QL -> RBk -> OT := fun (i : N) (s : N -> Acc) (q : Req) (t : QL) (A : RBk) =>
+  pick OT (owns i q) (ot (rcons (RBk_r A) (OT_l (observe engine i (RBk_s A) t))) (OT_a (observe engine i (RBk_s A) t))) (observe engine i (RBk_s A) t)
+theorem kt_trace_ref (i : N) (s : N -> Acc) (qs : QL) (out : OT) (h : Trace i s qs out) : Eq OT out (observe engine i s qs) :=
+  h (fun (s2 : N -> Acc) (l : QL) (o : OT) => Eq OT o (observe engine i s2 l)) (fun (s2 : N -> Acc) => eq_refl (ot rnil (s2 i)))
+    (fun (s2 : N -> Acc) (q : Req) (t : QL) (o : RA) (tl : OT) (c : Call (s2 (Req_owner q)) q o) (ih : Eq OT tl (observe engine i (bupd s2 q (RA_a o)) t)) =>
+      @eq_trans OT (report i q (RA_r o) tl) (ktF i s2 q t (rbk (RA_r o) (bupd s2 q (RA_a o)))) (observe engine i s2 (qcons q t))
+        (@eq_congr OT OT tl (observe engine i (bupd s2 q (RA_a o)) t) (report i q (RA_r o)) ih)
+        (@eq_trans OT (ktF i s2 q t (rbk (RA_r o) (bupd s2 q (RA_a o)))) (ktF i s2 q t (rbk (RA_r (dOwn engine s2 q)) (bupd s2 q (RA_a (dOwn engine s2 q))))) (observe engine i s2 (qcons q t))
+          (@eq_congr RA OT o (dOwn engine s2 q) (fun (z : RA) => ktF i s2 q t (rbk (RA_r z) (bupd s2 q (RA_a z)))) (kt_call_ref (s2 (Req_owner q)) q o c))
+          (@eq_congr RBk OT (rbk (RA_r (dOwn engine s2 q)) (bupd s2 q (RA_a (dOwn engine s2 q)))) (applyOne engine s2 q) (ktF i s2 q t)
+            (@eq_symm RBk (applyOne engine s2 q) (rbk (RA_r (dOwn engine s2 q)) (bupd s2 q (RA_a (dOwn engine s2 q)))) (apply_eq engine s2 q)))))
+
+def ktAllIn : QL -> Bit := qlRec (fun (l : QL) => Bit) yes (fun (q : Req) (t : QL) (r : Bit) => andB (KtIn q) r)
+def KtTot : N -> QL -> Prop := fun (i : N) (qs : QL) => forall (s : N -> Acc), Holds (ktAllIn qs) -> Ex OT (Trace i s qs)
+theorem kt_total (i : N) : forall (qs : QL), KtTot i qs :=
+  qlInd (KtTot i)
+    (fun (s : N -> Acc) (h : Holds yes) => ex_intro (Trace i s qnil) (ot rnil (s i))
+      (fun (P : (N -> Acc) -> QL -> OT -> Prop) (hn : forall (s2 : N -> Acc), P s2 qnil (ot rnil (s2 i)))
+          (hc : forall (s2 : N -> Acc) (q : Req) (t : QL) (o : RA) (tl : OT), Call (s2 (Req_owner q)) q o -> P (bupd s2 q (RA_a o)) t tl -> P s2 (qcons q t) (report i q (RA_r o) tl)) => hn s))
+    (fun (q : Req) (t : QL) (ih : KtTot i t) (s : N -> Acc) (h : Holds (andB (KtIn q) (ktAllIn t))) =>
+      kt_and (KtIn q) (ktAllIn t) h (Ex OT (Trace i s (qcons q t))) (fun (ha : Holds (KtIn q)) (hb : Holds (ktAllIn t)) =>
+        kt_call_total (s (Req_owner q)) q ha (Ex OT (Trace i s (qcons q t))) (fun (o : RA) (c : Call (s (Req_owner q)) q o) =>
+          ih (bupd s q (RA_a o)) hb (Ex OT (Trace i s (qcons q t))) (fun (tl : OT) (tr : Trace i (bupd s q (RA_a o)) t tl) =>
+            ex_intro (Trace i s (qcons q t)) (report i q (RA_r o) tl)
+              (fun (P : (N -> Acc) -> QL -> OT -> Prop) (hn : forall (s2 : N -> Acc), P s2 qnil (ot rnil (s2 i)))
+                  (hc : forall (s2 : N -> Acc) (q2 : Req) (t2 : QL) (o2 : RA) (tl2 : OT), Call (s2 (Req_owner q2)) q2 o2 -> P (bupd s2 q2 (RA_a o2)) t2 tl2 -> P s2 (qcons q2 t2) (report i q2 (RA_r o2) tl2)) =>
+                hc s q t o tl c (tr P hn hc))))))
+
+theorem kt_noninterference (i : N) (s t : N -> Acc) (xs ys : QL) (a b : OT) (es : Ext s) (et : Ext t)
+    (left : Trace i s xs a) (right : Trace i t ys b) (account : Eq Acc (s i) (t i)) (visible : Eq QL (qfilter i xs) (qfilter i ys)) : Eq OT a b :=
+  @eq_trans OT a (observe engine i s xs) b (kt_trace_ref i s xs a left)
+    (@eq_trans OT (observe engine i s xs) (observe engine i t ys) b (noninterference engine i s t xs ys es et account visible)
+      (@eq_symm OT b (observe engine i t ys) (kt_trace_ref i t ys b right)))
+
+# Concrete instances: a fresh empty request is admitted, a cancelled one is not.
+theorem kt_reg_admit : Eq Bit (ktAdmit (acc nz k256) (req nz nz nz bsNil no)) yes := eq_refl yes
+theorem kt_reg_cancel : Eq Bit (ktAdmit (acc nz k256) (req nz nz nz bsNil yes)) no := eq_refl no
+theorem kt_reg_stale : Eq Bit (ktAdmit (acc k1 k256) (req nz nz nz bsNil no)) no := eq_refl no
+

@@ -764,6 +764,20 @@ def SimB : Nat -> N -> Nat -> Nat -> (Nat -> Prop) -> (N -> N) -> Basic -> ISt -
   fun (wb : Nat) (kb : N) (gp sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (b : Basic) (s : ISt) (t : XSt) (L : XL) =>
     And (Rel wb kb gp sp F m0 (iexecB b s) (execL L t)) (AllSeq L)
 
+# Kernel workaround: conversions through execL on concrete code are slow, so
+# step equations are routed through the abstract exG (ZzExecConvRepro).
+def exG : (XI -> XSt -> XSt) -> XL -> XSt -> XSt := fun (f : XI -> XSt -> XSt) => xlRec (fun (l : XL) => XSt -> XSt) (fun (t : XSt) => t) (fun (i : XI) (l : XL) (r : XSt -> XSt) (t : XSt) => r (f i t))
+theorem exG1 (f : XI -> XSt -> XSt) (i : XI) (t : XSt) : Eq XSt (exG f (x1 i) t) (f i t) := eq_refl (f i t)
+theorem exL1 (i : XI) (t : XSt) : Eq XSt (execL (x1 i) t) (xexec1 i t) := exG1 xexec1 i t
+theorem ex_movI (q v : N) (t : XSt) : Eq XSt (xset t q v) (execL (x1 (xmovI q v)) t) :=
+  @eq_symm XSt (execL (x1 (xmovI q v)) t) (xset t q v) (@eq_trans XSt (execL (x1 (xmovI q v)) t) (xexec1 (xmovI q v) t) (xset t q v) (exL1 (xmovI q v) t) (eq_refl (xset t q v)))
+theorem ie_li (rd n : Nat) (s : ISt) : Eq ISt (iset s rd (ofU n)) (iexecB (li rd n) s) := eq_refl (iset s rd (ofU n))
+theorem rel_tr {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s s2 : ISt} {t t2 : XSt}
+    (es : Eq ISt s s2) (et : Eq XSt t t2) (h : Rel wb kb gp sp F m0 s t) : Rel wb kb gp sp F m0 s2 t2 :=
+  @eq_subst XSt t t2 (fun (z : XSt) => Rel wb kb gp sp F m0 s2 z) et (@eq_subst ISt s s2 (fun (z : ISt) => Rel wb kb gp sp F m0 z t) es h)
+theorem mkSimB {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {b : Basic} {s : ISt} {t : XSt} {L : XL}
+    (h : Rel wb kb gp sp F m0 (iexecB b s) (execL L t)) (a : AllSeq L) : SimB wb kb gp sp F m0 b s t L :=
+  @and_intro (Rel wb kb gp sp F m0 (iexecB b s) (execL L t)) (AllSeq L) h a
 theorem sim_li {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {t : XSt} {wn : N} {rd n : Nat} {L : XL}
     (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) (hL : Eq XLR (lowerB (li rd n)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) :
     SimB wb kb gp sp F m0 (li rd n) s t L :=
@@ -771,9 +785,10 @@ theorem sim_li {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
     (fun (q : N) (hq : And (HQ rd q) (Eq XL L (x1 (xmovI q (ofU n))))) =>
       @eq_subst XL (x1 (xmovI q (ofU n))) L (fun (z : XL) => SimB wb kb gp sp F m0 (li rd n) s t z)
         (@eq_symm XL L (x1 (xmovI q (ofU n))) (@and_right (HQ rd q) (Eq XL L (x1 (xmovI q (ofU n)))) hq))
-        (@and_intro (Rel wb kb gp sp F m0 (iset s rd (ofU n)) (xset t q (ofU n))) (And (Holds yes) Truth)
+        (@mkSimB wb kb gp sp F m0 (li rd n) s t (x1 (xmovI q (ofU n)))
+          (@rel_tr wb kb gp sp F m0 (iset s rd (ofU n)) (iexecB (li rd n) s) (xset t q (ofU n)) (execL (x1 (xmovI q (ofU n))) t) (ie_li rd n s) (ex_movI q (ofU n) t)
           (@rel_set wb kb gp sp F m0 s t rd q (ofU n) hR (@and_left (HQ rd q) (Eq XL L (x1 (xmovI q (ofU n)))) hq)
-            (@ltw_lt wb wn (ofU n) hN hW (@and_left (LtW (ofU n)) (HS1 rd (fun (q : N) => x1 (xmovI q (ofU n))) L) (@lowerB_li rd n L hL))))
+            (@ltw_lt wb wn (ofU n) hN hW (@and_left (LtW (ofU n)) (HS1 rd (fun (q : N) => x1 (xmovI q (ofU n))) L) (@lowerB_li rd n L hL)))))
           (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))
 
 theorem sim_fence {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {t : XSt} {L : XL}
@@ -808,6 +823,10 @@ theorem add_val_eq {a b c d : N} (h1 : Eq Nat (val a) (val c)) (h2 : Eq Nat (val
         (@eq_symm Nat (val (nadd c d)) (add (val c) (val d)) (nadd_sound c d))))
 
 # Lean `Safe` for `add`: the sum fits a word.
+theorem ex_add (qd qa qb : N) (t : XSt) : Eq XSt (xset t qd (nadd (xr t qa) (xr t qb))) (execL (x1 (xlea qd qa qb)) t) :=
+  @eq_symm XSt (execL (x1 (xlea qd qa qb)) t) (xset t qd (nadd (xr t qa) (xr t qb)))
+    (@eq_trans XSt (execL (x1 (xlea qd qa qb)) t) (xexec1 (xlea qd qa qb) t) (xset t qd (nadd (xr t qa) (xr t qb))) (exL1 (xlea qd qa qb) t) (eq_refl (xset t qd (nadd (xr t qa) (xr t qb)))))
+theorem ie_add (rd a b : Nat) (s : ISt) : Eq ISt (iset s rd (nadd (iregs s a) (iregs s b))) (iexecB (iadd rd a b) s) := eq_refl (iset s rd (nadd (iregs s a) (iregs s b)))
 theorem sim_add {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {t : XSt} {rd a b : Nat} {L : XL}
     (hL : Eq XLR (lowerB (iadd rd a b)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
     (hs : Lt (add (val (iregs s a)) (val (iregs s b))) (pow2 wb)) : SimB wb kb gp sp F m0 (iadd rd a b) s t L :=
@@ -819,14 +838,16 @@ theorem sim_add {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N
           hh2 (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (ha : HQ a qa) (hh3 : And (HQ b qb) (Eq XL L (x1 (xlea qd qa qb)))) =>
             hh3 (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (hb : HQ b qb) (eL : Eq XL L (x1 (xlea qd qa qb))) =>
               @eq_subst XL (x1 (xlea qd qa qb)) L (fun (z : XL) => SimB wb kb gp sp F m0 (iadd rd a b) s t z) (@eq_symm XL L (x1 (xlea qd qa qb)) eL)
-                (@and_intro (Rel wb kb gp sp F m0 (iset s rd (nadd (iregs s a) (iregs s b))) (xset t qd (nadd (xr t qa) (xr t qb)))) (And (Holds yes) Truth)
+                (@mkSimB wb kb gp sp F m0 (iadd rd a b) s t (x1 (xlea qd qa qb))
+                 (@rel_tr wb kb gp sp F m0 (iset s rd (nadd (iregs s a) (iregs s b))) (iexecB (iadd rd a b) s) (xset t qd (nadd (xr t qa) (xr t qb))) (execL (x1 (xlea qd qa qb)) t)
+                  (ie_add rd a b s) (ex_add qd qa qb t)
                   (@rel_ival wb kb gp sp F m0 s (xset t qd (nadd (xr t qa) (xr t qb))) rd (nadd (xr t qa) (xr t qb)) (nadd (iregs s a) (iregs s b))
                     (@rel_set wb kb gp sp F m0 s t rd qd (nadd (xr t qa) (xr t qb)) hR hd
                       (@eq_subst Nat (val (nadd (iregs s a) (iregs s b))) (val (nadd (xr t qa) (xr t qb))) (fun (z : Nat) => Lt z (pow2 wb))
                         (@eq_symm Nat (val (nadd (xr t qa) (xr t qb))) (val (nadd (iregs s a) (iregs s b))) (@add_val_eq (xr t qa) (xr t qb) (iregs s a) (iregs s b) (r_reg hR a qa ha) (r_reg hR b qb hb)))
                         (@eq_subst Nat (add (val (iregs s a)) (val (iregs s b))) (val (nadd (iregs s a) (iregs s b))) (fun (z : Nat) => Lt z (pow2 wb))
                           (@eq_symm Nat (val (nadd (iregs s a) (iregs s b))) (add (val (iregs s a)) (val (iregs s b))) (nadd_sound (iregs s a) (iregs s b))) hs)))
-                    (@add_val_eq (xr t qa) (xr t qb) (iregs s a) (iregs s b) (r_reg hR a qa ha) (r_reg hR b qb hb)))
+                    (@add_val_eq (xr t qa) (xr t qb) (iregs s a) (iregs s b) (r_reg hR a qa ha) (r_reg hR b qb hb))))
                   (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth))))))))
 
 # Address computation `lea T, [GP + 8*qa]` and the direct-map facts for ld/st.
@@ -866,6 +887,17 @@ theorem lea_pa {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
 
 # Lean sim_basic, `ld` case; Safe = Win of the address.
 def ldPa : XSt -> N -> N := fun (t : XSt) (qa : N) => xsub (xr (leaT t qa) T) KBASE
+theorem exG2 (f : XI -> XSt -> XSt) (a b : XI) (t : XSt) : Eq XSt (exG f (x2 a b) t) (f b (f a t)) := eq_refl (f b (f a t))
+theorem lea_x (qa : N) (t : XSt) : Eq XSt (xexec1 (xleaS T GP qa) t) (leaT t qa) := eq_refl (leaT t qa)
+theorem ex_lea2 (qa : N) (b : XI) (t : XSt) : Eq XSt (execL (x2 (xleaS T GP qa) b) t) (xexec1 b (leaT t qa)) :=
+  @eq_trans XSt (execL (x2 (xleaS T GP qa) b) t) (xexec1 b (xexec1 (xleaS T GP qa) t)) (xexec1 b (leaT t qa)) (exG2 xexec1 (xleaS T GP qa) b t)
+    (@eq_congr XSt XSt (xexec1 (xleaS T GP qa) t) (leaT t qa) (xexec1 b) (lea_x qa t))
+theorem ex_ld (qd qa : N) (t : XSt) : Eq XSt (x86 (ild qd T) (leaT t qa)) (execL (x2 (xleaS T GP qa) (xld qd T)) t) :=
+  @eq_symm XSt (execL (x2 (xleaS T GP qa) (xld qd T)) t) (x86 (ild qd T) (leaT t qa)) (ex_lea2 qa (xld qd T) t)
+theorem ex_st (qa qs : N) (t : XSt) : Eq XSt (x86 (ist T qs) (leaT t qa)) (execL (x2 (xleaS T GP qa) (xst T qs)) t) :=
+  @eq_symm XSt (execL (x2 (xleaS T GP qa) (xst T qs)) t) (x86 (ist T qs) (leaT t qa)) (ex_lea2 qa (xst T qs) t)
+theorem ie_ld (rd ra : Nat) (s : ISt) : Eq ISt (iset s rd (ismem s (val (iregs s ra)))) (iexecB (ld rd ra) s) := eq_refl (iset s rd (ismem s (val (iregs s ra))))
+theorem ie_st (ra rs : Nat) (s : ISt) : Eq ISt (isetM s (val (iregs s ra)) (iregs s rs)) (iexecB (st ra rs) s) := eq_refl (isetM s (val (iregs s ra)) (iregs s rs))
 theorem sim_ld {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {t : XSt} {rd ra : Nat} {L : XL}
     (hK : Eq N kb KBASE) (hL : Eq XLR (lowerB (ld rd ra)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
     (hs : Win wb kb gp F (val (iregs s ra))) : SimB wb kb gp sp F m0 (ld rd ra) s t L :=
@@ -875,7 +907,9 @@ theorem sim_ld {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
       hh (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (hd : HQ rd qd) (hh2 : And (HQ ra qa) (Eq XL L (x2 (xleaS T GP qa) (xld qd T)))) =>
         hh2 (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (ha : HQ ra qa) (eL : Eq XL L (x2 (xleaS T GP qa) (xld qd T))) =>
           @eq_subst XL (x2 (xleaS T GP qa) (xld qd T)) L (fun (z : XL) => SimB wb kb gp sp F m0 (ld rd ra) s t z) (@eq_symm XL L (x2 (xleaS T GP qa) (xld qd T)) eL)
-            (@and_intro (Rel wb kb gp sp F m0 (iset s rd (ismem s (val (iregs s ra)))) (x86 (ild qd T) (leaT t qa))) (And (Holds yes) (And (Holds yes) Truth))
+            (@mkSimB wb kb gp sp F m0 (ld rd ra) s t (x2 (xleaS T GP qa) (xld qd T))
+             (@rel_tr wb kb gp sp F m0 (iset s rd (ismem s (val (iregs s ra)))) (iexecB (ld rd ra) s) (x86 (ild qd T) (leaT t qa)) (execL (x2 (xleaS T GP qa) (xld qd T)) t)
+              (ie_ld rd ra s) (ex_ld qd qa t)
               (@eq_subst XSt (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa))) (x86 (ild qd T) (leaT t qa))
                 (fun (z : XSt) => Rel wb kb gp sp F m0 (iset s rd (ismem s (val (iregs s ra)))) z)
                 (@eq_symm XSt (x86 (ild qd T) (leaT t qa)) (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa)))
@@ -885,7 +919,7 @@ theorem sim_ld {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
                     (@eq_subst Nat (val (ismem s (val (iregs s ra)))) (val (mmem (xm t) (ldPa t qa))) (fun (z : Nat) => Lt z (pow2 wb))
                       (@eq_symm Nat (val (mmem (xm t) (ldPa t qa))) (val (ismem s (val (iregs s ra)))) (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs)))
                       (r_mword hR (val (iregs s ra)) hs)))
-                  (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs))))
+                  (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs)))))
               (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
                 (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))))))
 
@@ -961,14 +995,16 @@ theorem sim_st {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
       hh (SimB wb kb gp sp F m0 (st ra rs) s t L) (fun (ha : HQ ra qa) (hh2 : And (HQ rs qs) (Eq XL L (x2 (xleaS T GP qa) (xst T qs)))) =>
         hh2 (SimB wb kb gp sp F m0 (st ra rs) s t L) (fun (hq : HQ rs qs) (eL : Eq XL L (x2 (xleaS T GP qa) (xst T qs))) =>
           @eq_subst XL (x2 (xleaS T GP qa) (xst T qs)) L (fun (z : XL) => SimB wb kb gp sp F m0 (st ra rs) s t z) (@eq_symm XL L (x2 (xleaS T GP qa) (xst T qs)) eL)
-            (@and_intro (Rel wb kb gp sp F m0 (isetM s (val (iregs s ra)) (iregs s rs)) (x86 (ist T qs) (leaT t qa))) (And (Holds yes) (And (Holds yes) Truth))
+            (@mkSimB wb kb gp sp F m0 (st ra rs) s t (x2 (xleaS T GP qa) (xst T qs))
+             (@rel_tr wb kb gp sp F m0 (isetM s (val (iregs s ra)) (iregs s rs)) (iexecB (st ra rs) s) (x86 (ist T qs) (leaT t qa)) (execL (x2 (xleaS T GP qa) (xst T qs)) t)
+              (ie_st ra rs s) (ex_st qa qs t)
               (@eq_subst XSt (xsetM (leaT t qa) (ldPa t qa) (xr (leaT t qa) qs)) (x86 (ist T qs) (leaT t qa))
                 (fun (z : XSt) => Rel wb kb gp sp F m0 (isetM s (val (iregs s ra)) (iregs s rs)) z)
                 (@eq_symm XSt (x86 (ist T qs) (leaT t qa)) (xsetM (leaT t qa) (ldPa t qa) (xr (leaT t qa) qs))
                   (@x86_st T qs (leaT t qa) (@kb_le kb (xr (leaT t qa) T) hK (@lea_le wb kb gp sp F m0 s t ra qa hR ha hs)) (r_sup hR)))
                 (@rel_st wb kb gp sp F m0 s (leaT t qa) (val (iregs s ra)) (ldPa t qa) (xr (leaT t qa) qs) (iregs s rs)
                   (@lea_rel wb kb gp sp F m0 s t qa hR) hs (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs)
-                  (r_reg (@lea_rel wb kb gp sp F m0 s t qa hR) rs qs hq) (r_word hR rs qs hq)))
+                  (r_reg (@lea_rel wb kb gp sp F m0 s t qa hR) rs qs hq) (r_word hR rs qs hq))))
               (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
                 (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))))))
 
@@ -1104,6 +1140,18 @@ theorem sq5 : Sq5 :=
     (@and_intro (Holds yes) (And (Holds yes) (And (Holds yes) (And (Holds yes) Truth))) hy
       (@and_intro (Holds yes) (And (Holds yes) (And (Holds yes) Truth)) hy
         (@and_intro (Holds yes) (And (Holds yes) Truth) hy (@and_intro (Holds yes) Truth hy truth))))
+theorem exG5 (f : XI -> XSt -> XSt) (a b c d e : XI) (t : XSt) : Eq XSt (exG f (xlcons a (xlcons b (xlcons c (xlcons d (x1 e))))) t) (f e (f d (f c (f b (f a t))))) :=
+  eq_refl (f e (f d (f c (f b (f a t)))))
+def sqX : XSt -> N -> N -> N -> XSt := fun (t : XSt) (qd qa qb : N) => xexec1 (xmovR qd T) (xexec1 (xcmovb T U) (xexec1 (xsubR T qb) (xexec1 (xzero U) (xexec1 (xmovR T qa) t))))
+theorem ex_subA (qd qa qb : N) (t : XSt) : Eq XSt (execL (xlcons (xmovR T qa) (xlcons (xzero U) (xlcons (xsubR T qb) (xlcons (xcmovb T U) (x1 (xmovR qd T)))))) t) (sqX t qd qa qb) :=
+  exG5 xexec1 (xmovR T qa) (xzero U) (xsubR T qb) (xcmovb T U) (xmovR qd T) t
+theorem ex_sub (qd qa qb : N) (t : XSt) : Eq XSt (xset (sq4 t qa qb) qd (xr (sq4 t qa qb) T)) (execL (subSeq qd qa qb) t) :=
+  @eq_subst XL (xlcons (xmovR T qa) (xlcons (xzero U) (xlcons (xsubR T qb) (xlcons (xcmovb T U) (x1 (xmovR qd T)))))) (subSeq qd qa qb)
+    (fun (z : XL) => Eq XSt (xset (sq4 t qa qb) qd (xr (sq4 t qa qb) T)) (execL z t)) (eq_refl (subSeq qd qa qb))
+    (@eq_symm XSt (execL (xlcons (xmovR T qa) (xlcons (xzero U) (xlcons (xsubR T qb) (xlcons (xcmovb T U) (x1 (xmovR qd T)))))) t) (xset (sq4 t qa qb) qd (xr (sq4 t qa qb) T))
+      (@eq_trans XSt (execL (xlcons (xmovR T qa) (xlcons (xzero U) (xlcons (xsubR T qb) (xlcons (xcmovb T U) (x1 (xmovR qd T)))))) t) (sqX t qd qa qb) (xset (sq4 t qa qb) qd (xr (sq4 t qa qb) T))
+        (ex_subA qd qa qb t) (eq_refl (xset (sq4 t qa qb) qd (xr (sq4 t qa qb) T)))))
+theorem ie_sub (rd a b : Nat) (s : ISt) : Eq ISt (iset s rd (nsub (iregs s a) (iregs s b))) (iexecB (isub rd a b) s) := eq_refl (iset s rd (nsub (iregs s a) (iregs s b)))
 theorem sim_sub {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {t : XSt} {wn : N} {rd a b : Nat} {L : XL}
     (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
     (hL : Eq XLR (lowerB (isub rd a b)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) : SimB wb kb gp sp F m0 (isub rd a b) s t L :=
@@ -1115,6 +1163,8 @@ theorem sim_sub {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N
           hh2 (SimB wb kb gp sp F m0 (isub rd a b) s t L) (fun (ha : HQ a qa) (hh3 : And (HQ b qb) (Eq XL L (subSeq qd qa qb))) =>
             hh3 (SimB wb kb gp sp F m0 (isub rd a b) s t L) (fun (hb : HQ b qb) (eL : Eq XL L (subSeq qd qa qb)) =>
               @eq_subst XL (subSeq qd qa qb) L (fun (z : XL) => SimB wb kb gp sp F m0 (isub rd a b) s t z) (@eq_symm XL L (subSeq qd qa qb) eL)
-                (@and_intro (Rel wb kb gp sp F m0 (iset s rd (nsub (iregs s a) (iregs s b))) (xset (sq4 t qa qb) qd (xr (sq4 t qa qb) T))) Sq5
-                  (@sub_rel wb kb gp sp F m0 s t wn rd a b qd qa qb hwb hN hW hR hd ha hb) sq5)))))))
+                (@mkSimB wb kb gp sp F m0 (isub rd a b) s t (subSeq qd qa qb)
+                  (@rel_tr wb kb gp sp F m0 (iset s rd (nsub (iregs s a) (iregs s b))) (iexecB (isub rd a b) s) (xset (sq4 t qa qb) qd (xr (sq4 t qa qb) T)) (execL (subSeq qd qa qb) t)
+                    (ie_sub rd a b s) (ex_sub qd qa qb t)
+                    (@sub_rel wb kb gp sp F m0 s t wn rd a b qd qa qb hwb hN hW hR hd ha hb)) sq5)))))))
 

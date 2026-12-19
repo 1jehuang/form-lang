@@ -1,0 +1,264 @@
+import NatKTrace
+import KServiceSession
+
+# Discharges KServiceSession's call hypothesis CRef for Lean's instance
+# C := KTrace.Call (NatKTrace.Call), vm := engine: each session theorem that
+# takes `cr : CRef vm C` now holds for the compiled-execution call relation.
+# PROVED: kt_cref, and the session noninterference for the real Call
+# (kt_snoninterference), CTot (kt_ctot, decoded byte frames) and Run.total
+# (kt_run_total).
+
+theorem kt_cref : CRef engine Call := kt_call_ref
+
+theorem kt_snoninterference (i : N) (s t : N -> Acc) (xs ys : SFL) (rs us : RTL) (a b : N -> Acc)
+    (es : Ext s) (et : Ext t) (left : SRun Call s xs rs a) (right : SRun Call t ys us b) (account : Eq Acc (s i) (t i))
+    (visible : Eq SFL (ffil i xs) (ffil i ys)) : Eq OT (sview i rs a) (sview i us b) :=
+  snoninterference engine Call kt_cref i s t xs ys rs us a b es et left right account visible
+
+# Concrete instance: a cancelled call is denied and refines dispatch.
+theorem kt_reg_cref : Eq RA (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)) (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)) :=
+  kt_cref (acc nz k256) (req nz nz nz bsNil yes) (dispatch engine (acc nz k256) (req nz nz nz bsNil yes))
+    (@or_inl (And (Eq Bit (ktAdmit (acc nz k256) (req nz nz nz bsNil yes)) no) (Eq RA (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)) (dispatch engine (acc nz k256) (req nz nz nz bsNil yes))))
+      (And (Eq Bit (ktAdmit (acc nz k256) (req nz nz nz bsNil yes)) yes) (KtExec (acc nz k256) (req nz nz nz bsNil yes) (dispatch engine (acc nz k256) (req nz nz nz bsNil yes))))
+      (@and_intro (Eq Bit (ktAdmit (acc nz k256) (req nz nz nz bsNil yes)) no) (Eq RA (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)) (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)))
+        kt_reg_cancel (eq_refl (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)))))
+
+# CTot: KServiceSession restricts totality to decoded requests of byte
+# packets (Lean's Frame.packet is List UInt8), and a decoded input is a byte.
+theorem byte_ktin (q : Req) (b : Byte (Req_input q)) : Holds (KtIn q) :=
+  b (Holds (KtIn q)) (fun (e : Nat) (h : Eq Nat (pow2 eight) (add (val (Req_input q)) (succ e))) =>
+    @eq_subst Nat (add (val (Req_input q)) (succ e)) n256 (fun (z : Nat) => Holds (leb (succ (val (Req_input q))) z))
+      (@eq_symm Nat n256 (add (val (Req_input q)) (succ e)) h) (leb_add (val (Req_input q)) e))
+theorem dec_byte (f : FR) (q : Req) (ab : AllB (FR_p f)) (ok : Eq OReq (fdec f) (OReqSome q)) : Holds (KtIn q) :=
+  byte_ktin q (byte_veq (Req_input q) (Req_input q) (eq_refl (val (Req_input q))) (@and_left (Byte (Req_input q)) (AllB (Req_code q))
+    (@and_left (RBytes q) (BSEq (wireEncode q) (FR_p f)) (@and_right (Repr q) (And (RBytes q) (BSEq (wireEncode q) (FR_p f)))
+      (@and_right (VEq (Req_owner q) (FR_o f)) (And (Repr q) (And (RBytes q) (BSEq (wireEncode q) (FR_p f))))
+        (decode_sound (FR_o f) (FR_p f) ab q
+          (@eq_subst OReq (OReqSome q) (fdec f) (fun (z : OReq) => ODec z q) (@eq_symm OReq (fdec f) (OReqSome q) ok) (reqeq_refl q))))))))
+theorem kt_ctot : CTot Call :=
+  fun (a : Acc) (f : FR) (q : Req) (ab : AllB (FR_p f)) (ok : Eq OReq (fdec f) (OReqSome q)) => kt_call_total a q (dec_byte f q ab ok)
+theorem kt_run_total : forall (fs : SFL), RTot Call fs := run_total Call kt_ctot
+
+# Run.encoded. `NoBad fs`: no frame is malformed. A run of the real Call
+# over such frames is a KTrace trace of the decoded requests (kt_run_trace).
+# For encoded representable requests every frame decodes (kt_encoded), the
+# decoded list matches qs (same owner, ReqEq, kt_encoded_eq), and Call and
+# Trace respect that (call_resp, trace_resp), so kt_run_encoded concludes
+# Trace i s qs exactly as Lean's Run.encoded.
+def NoBad : SFL -> Prop := flRec (fun (l : SFL) => Prop) Truth (fun (f : FR) (t : SFL) (r : Prop) => And (Eq OReq (fdec f) OReqNone -> Falsity) r)
+def KTo : N -> (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop := fun (i : N) (s : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) =>
+  NoBad fs -> Trace i s (fdecs fs) (sview i rs u)
+theorem trace_cons (i : N) (s : N -> Acc) (q : Req) (t : QL) (o : RA) (tl : OT) (c : Call (s (Req_owner q)) q o) (tr : Trace i (bupd s q (RA_a o)) t tl) :
+    Trace i s (qcons q t) (report i q (RA_r o) tl) :=
+  fun (P : (N -> Acc) -> QL -> OT -> Prop) (hn : forall (s2 : N -> Acc), P s2 qnil (ot rnil (s2 i)))
+      (hc : forall (s2 : N -> Acc) (q2 : Req) (t2 : QL) (o2 : RA) (tl2 : OT), Call (s2 (Req_owner q2)) q2 o2 -> P (bupd s2 q2 (RA_a o2)) t2 tl2 -> P s2 (qcons q2 t2) (report i q2 (RA_r o2) tl2)) =>
+    hc s q t o tl c (tr P hn hc)
+theorem pick_ot (l1 l2 : RL) (a : Acc) : forall (b : Bit), Eq OT (pick OT b (ot l1 a) (ot l2 a)) (ot (pick RL b l1 l2) a) :=
+  bitInd (fun (b : Bit) => Eq OT (pick OT b (ot l1 a) (ot l2 a)) (ot (pick RL b l1 l2) a)) (eq_refl (ot l1 a)) (eq_refl (ot l2 a))
+theorem kt_step_trace (i : N) (s : N -> Acc) (f : FR) (fs : SFL) (rs : RTL) (u : N -> Acc) (q : Req) (out : RA)
+    (ok : Eq OReq (fdec f) (OReqSome q)) (c : Call (s (Req_owner q)) q out) (ih : KTo i (bupd s q (RA_a out)) fs rs u) :
+    KTo i s (fcons f fs) (rtcons (tg (FR_o f) (RA_r out)) rs) u :=
+  fun (nb : And (Eq OReq (fdec f) OReqNone -> Falsity) (NoBad fs)) =>
+    @eq_subst OReq (OReqSome q) (fdec f)
+      (fun (z : OReq) => Trace i s (OReqRec (fun (x : OReq) => QL) (fdecs fs) (fun (p : Req) => qcons p (fdecs fs)) z) (sview i (rtcons (tg (FR_o f) (RA_r out)) rs) u))
+      (@eq_symm OReq (fdec f) (OReqSome q) ok)
+      (@eq_subst OT (pick OT (eqN i (FR_o f)) (ot (rcons (RA_r out) (tfil i rs)) (u i)) (ot (tfil i rs) (u i)))
+        (ot (pick RL (eqN i (FR_o f)) (rcons (RA_r out) (tfil i rs)) (tfil i rs)) (u i))
+        (fun (z : OT) => Trace i s (qcons q (fdecs fs)) z)
+        (pick_ot (rcons (RA_r out) (tfil i rs)) (tfil i rs) (u i) (eqN i (FR_o f)))
+        (@eq_subst N (Req_owner q) (FR_o f)
+          (fun (z : N) => Trace i s (qcons q (fdecs fs)) (pick OT (eqN i z) (ot (rcons (RA_r out) (tfil i rs)) (u i)) (ot (tfil i rs) (u i))))
+          (dec_owner (FR_o f) (FR_p f) q ok)
+          (trace_cons i s q (fdecs fs) out (sview i rs u) c (ih (@and_right (Eq OReq (fdec f) OReqNone -> Falsity) (NoBad fs) nb)))))
+theorem kt_run_trace (i : N) (s : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) (h : SRun Call s fs rs u) (nb : NoBad fs) :
+    Trace i s (fdecs fs) (sview i rs u) :=
+  h (KTo i)
+    (fun (s1 : N -> Acc) (nb1 : Truth) (P : (N -> Acc) -> QL -> OT -> Prop) (hn : forall (s2 : N -> Acc), P s2 qnil (ot rnil (s2 i)))
+        (hc : forall (s2 : N -> Acc) (q2 : Req) (t2 : QL) (o2 : RA) (tl2 : OT), Call (s2 (Req_owner q2)) q2 o2 -> P (bupd s2 q2 (RA_a o2)) t2 tl2 -> P s2 (qcons q2 t2) (report i q2 (RA_r o2) tl2)) => hn s1)
+    (fun (s1 : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) (st : SStep Call s1 f r t) (ih : KTo i t fs1 rs1 u1) =>
+      st (fun (r2 : Resp) (t2 : N -> Acc) => KTo i t2 fs1 rs1 u1 -> KTo i s1 (fcons f fs1) (rtcons (tg (FR_o f) r2) rs1) u1)
+        (fun (bad : Eq OReq (fdec f) OReqNone) (ih2 : KTo i s1 fs1 rs1 u1) (nb2 : And (Eq OReq (fdec f) OReqNone -> Falsity) (NoBad fs1)) =>
+          @and_left (Eq OReq (fdec f) OReqNone -> Falsity) (NoBad fs1) nb2 bad (Trace i s1 (fdecs (fcons f fs1)) (sview i (rtcons (tg (FR_o f) rejected) rs1) u1)))
+        (fun (q : Req) (out : RA) (ok : Eq OReq (fdec f) (OReqSome q)) (c : Call (s1 (Req_owner q)) q out) (ih2 : KTo i (bupd s1 q (RA_a out)) fs1 rs1 u1) =>
+          kt_step_trace i s1 f fs1 rs1 u1 q out ok c ih2)
+        ih)
+    nb
+
+def qframes : QL -> SFL := qlRec (fun (l : QL) => SFL) fnil (fun (q : Req) (t : QL) (r : SFL) => fcons (fr (Req_owner q) (wireEncode q)) r)
+def ReprAll : QL -> Prop := qlRec (fun (l : QL) => Prop) Truth (fun (q : Req) (t : QL) (r : Prop) => And (Repr q) r)
+def NBE : QL -> Prop := fun (qs : QL) => ReprAll qs -> NoBad (qframes qs)
+theorem kt_encoded : forall (qs : QL), NBE qs :=
+  qlInd NBE (fun (h : Truth) => truth)
+    (fun (q : Req) (t : QL) (ih : NBE t) (h : And (Repr q) (ReprAll t)) =>
+      @and_intro (Eq OReq (wireDecode (Req_owner q) (wireEncode q)) OReqNone -> Falsity) (NoBad (qframes t))
+        (fun (bad : Eq OReq (wireDecode (Req_owner q) (wireEncode q)) OReqNone) =>
+          @eq_subst OReq (wireDecode (Req_owner q) (wireEncode q)) OReqNone (fun (z : OReq) => ODec z q) bad (decode_encode q (@and_left (Repr q) (ReprAll t) h)))
+        (ih (@and_right (Repr q) (ReprAll t) h)))
+# Call and Trace respect ReqEq (value equality of request fields), so the
+# run is a trace of `qs` itself, as in Lean.
+theorem neq_resp (a b c : N) (v : VEq a b) : Eq Bit (neq a c) (neq b c) :=
+  bit_ext (neq a c) (neq b c)
+    (fun (h : Holds (neq a c)) => w_neq_complete b c (veq_trans b a c (veq_symm a b v) (neq_sound a c h)))
+    (fun (h : Holds (neq b c)) => w_neq_complete a c (veq_trans a b c v (neq_sound b c h)))
+def TLs : Nat -> BS -> BS := fun (j : Nat) (l : BS) => natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) j
+theorem tails_cons (h : N) (t : BS) : forall (j : Nat), Eq BS (TLs (succ j) (bsCons h t)) (TLs j t) :=
+  natInd (fun (j : Nat) => Eq BS (TLs (succ j) (bsCons h t)) (TLs j t)) (eq_refl t)
+    (fun (j : Nat) (ih : Eq BS (TLs (succ j) (bsCons h t)) (TLs j t)) => @eq_congr BS BS (TLs (succ j) (bsCons h t)) (TLs j t) bsTail ih)
+def BAt : BS -> Prop := fun (c : BS) => forall (d : BS) (i : Nat), BSEq c d -> VEq (bsAt c i) (bsAt d i)
+theorem bseq_at : forall (c : BS), BAt c :=
+  bsInd BAt
+    (fun (d : BS) (i : Nat) =>
+      bsCase (fun (k : BS) => BSEq bsNil k -> VEq (bsAt bsNil i) (bsAt k i)) (fun (u : Truth) => veq_refl (bsAt bsNil i))
+        (fun (h2 : N) (t2 : BS) (f : Falsity) => f (VEq (bsAt bsNil i) (bsAt (bsCons h2 t2) i))) d)
+    (fun (h : N) (t : BS) (ih : BAt t) (d : BS) (i : Nat) =>
+      bsCase (fun (k : BS) => BSEq (bsCons h t) k -> VEq (bsAt (bsCons h t) i) (bsAt k i))
+        (fun (f : Falsity) => f (VEq (bsAt (bsCons h t) i) (bsAt bsNil i)))
+        (fun (h2 : N) (t2 : BS) (p : And (VEq h h2) (BSEq t t2)) =>
+          natInd (fun (n : Nat) => VEq (bsAt (bsCons h t) n) (bsAt (bsCons h2 t2) n))
+            (@and_left (VEq h h2) (BSEq t t2) p)
+            (fun (j : Nat) (u : VEq (bsAt (bsCons h t) j) (bsAt (bsCons h2 t2) j)) =>
+              @eq_subst BS (TLs j t) (TLs (succ j) (bsCons h t)) (fun (z : BS) => VEq (bsHead z) (bsAt (bsCons h2 t2) (succ j)))
+                (@eq_symm BS (TLs (succ j) (bsCons h t)) (TLs j t) (tails_cons h t j))
+                (@eq_subst BS (TLs j t2) (TLs (succ j) (bsCons h2 t2)) (fun (z : BS) => VEq (bsHead (TLs j t)) (bsHead z))
+                  (@eq_symm BS (TLs (succ j) (bsCons h2 t2)) (TLs j t2) (tails_cons h2 t2 j))
+                  (ih t2 j (@and_right (VEq h h2) (BSEq t t2) p))))
+            i) d)
+theorem own_resp (p q : Req) (pp : Nat) (s : MSt) (ec : BSEq (Req_code p) (Req_code q)) (o : KiOwn p pp s) : KiOwn q pp s :=
+  fun (i : Nat) (l : Lt i (kiLen q)) =>
+    @eq_trans Nat (smem s (add pp i)) (kbLoad (Req_code p) i) (kbLoad (Req_code q) i)
+      (o i (@eq_subst Nat (kiLen q) (kiLen p) (fun (z : Nat) => Lt i z) (@eq_symm Nat (kiLen p) (kiLen q) (bseq_lenU (Req_code p) (Req_code q) ec)) l))
+      (bseq_at (Req_code p) (Req_code q) i ec)
+def LF : Req -> Nat -> MSt -> Prop -> Nat -> Nat -> Prop := fun (q : Req) (pp : Nat) (s : MSt) (R : Prop) (L I : Nat) =>
+  Le L n256 -> Lt I n256 -> Eq Nat (sregs s zero) I -> Eq Nat (sregs s one) pp -> Eq Nat (sregs s two) L -> Eq Nat (sregs s three) L -> KiOwn q pp s -> R
+theorem loaded_resp (p q : Req) (pp : Nat) (s : MSt) (ei : VEq (Req_input p) (Req_input q)) (ec : BSEq (Req_code p) (Req_code q)) (ld : Loaded p pp s) : Loaded q pp s :=
+  fun (R : Prop) (k : LF q pp s R (kiLen q) (kiIn q)) =>
+    ld R (fun (a1 : Le (kiLen p) n256) (a2 : Lt (kiIn p) n256) (a3 : Eq Nat (sregs s zero) (kiIn p)) (a4 : Eq Nat (sregs s one) pp)
+        (a5 : Eq Nat (sregs s two) (kiLen p)) (a6 : Eq Nat (sregs s three) (kiLen p)) (own : KiOwn p pp s) =>
+      @eq_subst Nat (kiIn q) (kiIn p) (fun (z : Nat) => LF q pp s R (kiLen p) z) (veq_symm (Req_input p) (Req_input q) ei)
+        (@eq_subst Nat (kiLen q) (kiLen p) (fun (z : Nat) => LF q pp s R z (kiIn q)) (@eq_symm Nat (kiLen p) (kiLen q) (bseq_lenU (Req_code p) (Req_code q) ec)) k)
+        a1 a2 a3 a4 a5 a6 (own_resp p q pp s ec own))
+theorem re_ep (p q : Req) (e : ReqEq p q) : VEq (Req_epoch p) (Req_epoch q) :=
+  @and_left (VEq (Req_epoch p) (Req_epoch q)) (And (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))))
+    (@and_right (VEq (Req_owner p) (Req_owner q)) (And (VEq (Req_epoch p) (Req_epoch q)) (And (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))))) e)
+theorem re_r3 (p q : Req) (e : ReqEq p q) : And (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))) :=
+  @and_right (VEq (Req_epoch p) (Req_epoch q)) (And (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))))
+    (@and_right (VEq (Req_owner p) (Req_owner q)) (And (VEq (Req_epoch p) (Req_epoch q)) (And (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))))) e)
+theorem re_in (p q : Req) (e : ReqEq p q) : VEq (Req_input p) (Req_input q) :=
+  @and_left (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))) (re_r3 p q e)
+theorem re_code (p q : Req) (e : ReqEq p q) : BSEq (Req_code p) (Req_code q) :=
+  @and_left (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))
+    (@and_right (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))) (re_r3 p q e))
+theorem re_can (p q : Req) (e : ReqEq p q) : Eq Bit (Req_cancel p) (Req_cancel q) :=
+  @and_right (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))
+    (@and_right (VEq (Req_input p) (Req_input q)) (And (BSEq (Req_code p) (Req_code q)) (Eq Bit (Req_cancel p) (Req_cancel q))) (re_r3 p q e))
+theorem x_resp (a : Acc) (p q : Req) (e : ReqEq p q) : Eq Bit (ktX a p) (ktX a q) :=
+  @eq_congr Bit Bit (neq (Req_epoch p) (Acc_epoch a)) (neq (Req_epoch q) (Acc_epoch a)) (fun (x : Bit) => orB (notB x) (nle kMax (Acc_epoch a)))
+    (neq_resp (Req_epoch p) (Req_epoch q) (Acc_epoch a) (re_ep p q e))
+theorem l_resp (p q : Req) (e : ReqEq p q) : Eq N (ktL p) (ktL q) := bseq_len (Req_code p) (Req_code q) (re_code p q e)
+theorem z_resp (a : Acc) (p q : Req) (e : ReqEq p q) : Eq Bit (ktZ a p) (ktZ a q) :=
+  @eq_congr N Bit (ktL p) (ktL q) (fun (l : N) => orB (nlt k256 l) (nlt (Acc_fuel a) l)) (l_resp p q e)
+def KAF : Bit -> Bit -> Bit -> Bit := fun (x c z : Bit) => notB (orB x (orB c z))
+theorem admit_resp (a : Acc) (p q : Req) (e : ReqEq p q) : Eq Bit (ktAdmit a p) (ktAdmit a q) :=
+  @eq_subst Bit (ktZ a p) (ktZ a q) (fun (w : Bit) => Eq Bit (ktAdmit a p) (KAF (ktX a q) (Req_cancel q) w)) (z_resp a p q e)
+    (@eq_subst Bit (Req_cancel p) (Req_cancel q) (fun (w : Bit) => Eq Bit (ktAdmit a p) (KAF (ktX a q) w (ktZ a p))) (re_can p q e)
+      (@eq_subst Bit (ktX a p) (ktX a q) (fun (w : Bit) => Eq Bit (ktAdmit a p) (KAF w (Req_cancel p) (ktZ a p))) (x_resp a p q e) (eq_refl (ktAdmit a p))))
+def GG : Acc -> Bit -> Bit -> Bit -> RA -> RA := fun (a : Acc) (x y z : Bit) (E : RA) =>
+  pick RA x (ra rejected a) (pick RA y (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a))) (pick RA z (ra rejected a) E))
+def GD : Acc -> RA -> RA -> Bit -> Prop := fun (a : Acc) (E1 E2 : RA) (x : Bit) => forall (y z : Bit), Eq Bit (KAF x y z) no -> Eq RA (GG a x y z E1) (GG a x y z E2)
+theorem gg_deny (a : Acc) (E1 E2 : RA) : forall (x : Bit), GD a E1 E2 x :=
+  bitInd (GD a E1 E2) (fun (y z : Bit) (h : Eq Bit (KAF yes y z) no) => eq_refl (ra rejected a))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Bit (KAF no y z) no -> Eq RA (GG a no y z E1) (GG a no y z E2))
+      (fun (z : Bit) (h : Eq Bit (KAF no yes z) no) => eq_refl (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a))))
+      (bitInd (fun (z : Bit) => Eq Bit (KAF no no z) no -> Eq RA (GG a no no z E1) (GG a no no z E2))
+        (fun (h : Eq Bit (KAF no no yes) no) => eq_refl (ra rejected a))
+        (fun (h : Eq Bit (KAF no no no) no) => kt_bad (Eq RA E1 E2) h)))
+def DE : Acc -> Req -> RA := fun (a : Acc) (q : Req) =>
+  ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (engine (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) (ktL q)))
+theorem disp_gg (a : Acc) (q : Req) : Eq RA (dispatch engine a q) (GG a (ktX a q) (Req_cancel q) (ktZ a q) (DE a q)) := disp_eq engine a q
+theorem deny_resp (a : Acc) (p q : Req) (e : ReqEq p q) (d : Eq Bit (ktAdmit a q) no) : Eq RA (dispatch engine a p) (dispatch engine a q) :=
+  @eq_trans RA (dispatch engine a p) (GG a (ktX a q) (Req_cancel q) (ktZ a q) (DE a q)) (dispatch engine a q)
+    (@eq_trans RA (dispatch engine a p) (GG a (ktX a q) (Req_cancel q) (ktZ a q) (DE a p)) (GG a (ktX a q) (Req_cancel q) (ktZ a q) (DE a q))
+      (@eq_subst Bit (ktZ a p) (ktZ a q) (fun (w : Bit) => Eq RA (dispatch engine a p) (GG a (ktX a q) (Req_cancel q) w (DE a p))) (z_resp a p q e)
+        (@eq_subst Bit (Req_cancel p) (Req_cancel q) (fun (w : Bit) => Eq RA (dispatch engine a p) (GG a (ktX a q) w (ktZ a p) (DE a p))) (re_can p q e)
+          (@eq_subst Bit (ktX a p) (ktX a q) (fun (w : Bit) => Eq RA (dispatch engine a p) (GG a w (Req_cancel p) (ktZ a p) (DE a p))) (x_resp a p q e) (disp_gg a p))))
+      (gg_deny a (DE a p) (DE a q) (ktX a q) (Req_cancel q) (ktZ a q) d))
+    (@eq_symm RA (dispatch engine a q) (GG a (ktX a q) (Req_cancel q) (ktZ a q) (DE a q)) (disp_gg a q))
+theorem out_resp (a : Acc) (p q : Req) (t : MSt) (e : ReqEq p q) : Eq RA (ktOut a p t) (ktOut a q t) :=
+  @eq_congr N RA (ktL p) (ktL q) (fun (l : N) => ra (ktResp t) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) l))) (l_resp p q e)
+def K2 : Acc -> Req -> RA -> Nat -> MSt -> Prop := fun (a : Acc) (q : Req) (o : RA) (pp : Nat) (s : MSt) => Ex MSt (fun (t : MSt) => And (Eq RA o (ktOut a q t)) (KtRun pp s t))
+theorem exec_resp (a : Acc) (p q : Req) (o : RA) (e : ReqEq p q) (h : KtExec a p o) : KtExec a q o :=
+  h (KtExec a q o) (fun (pp : Nat) (h2 : Ex MSt (fun (s : MSt) => And (Loaded p pp s) (K2 a p o pp s))) =>
+    h2 (KtExec a q o) (fun (s : MSt) (h3 : And (Loaded p pp s) (K2 a p o pp s)) =>
+      @ex_intro Nat (fun (p2 : Nat) => Ex MSt (fun (s2 : MSt) => And (Loaded q p2 s2) (K2 a q o p2 s2))) pp
+        (@ex_intro MSt (fun (s2 : MSt) => And (Loaded q pp s2) (K2 a q o pp s2)) s
+          (@and_intro (Loaded q pp s) (K2 a q o pp s)
+            (loaded_resp p q pp s (re_in p q e) (re_code p q e) (@and_left (Loaded p pp s) (K2 a p o pp s) h3))
+            (@and_right (Loaded p pp s) (K2 a p o pp s) h3 (K2 a q o pp s) (fun (t : MSt) (h4 : And (Eq RA o (ktOut a p t)) (KtRun pp s t)) =>
+              @ex_intro MSt (fun (t2 : MSt) => And (Eq RA o (ktOut a q t2)) (KtRun pp s t2)) t
+                (@and_intro (Eq RA o (ktOut a q t)) (KtRun pp s t)
+                  (@eq_trans RA o (ktOut a p t) (ktOut a q t) (@and_left (Eq RA o (ktOut a p t)) (KtRun pp s t) h4) (out_resp a p q t e))
+                  (@and_right (Eq RA o (ktOut a p t)) (KtRun pp s t) h4))))))))
+theorem call_resp (a : Acc) (p q : Req) (o : RA) (e : ReqEq p q) (c : Call a p o) : Call a q o :=
+  c (Call a q o)
+    (fun (h : And (Eq Bit (ktAdmit a p) no) (Eq RA o (dispatch engine a p))) =>
+      @or_inl (And (Eq Bit (ktAdmit a q) no) (Eq RA o (dispatch engine a q))) (And (Eq Bit (ktAdmit a q) yes) (KtExec a q o))
+        (@and_intro (Eq Bit (ktAdmit a q) no) (Eq RA o (dispatch engine a q))
+          (@eq_trans Bit (ktAdmit a q) (ktAdmit a p) no (@eq_symm Bit (ktAdmit a p) (ktAdmit a q) (admit_resp a p q e)) (@and_left (Eq Bit (ktAdmit a p) no) (Eq RA o (dispatch engine a p)) h))
+          (@eq_trans RA o (dispatch engine a p) (dispatch engine a q) (@and_right (Eq Bit (ktAdmit a p) no) (Eq RA o (dispatch engine a p)) h)
+            (deny_resp a p q e (@eq_trans Bit (ktAdmit a q) (ktAdmit a p) no (@eq_symm Bit (ktAdmit a p) (ktAdmit a q) (admit_resp a p q e)) (@and_left (Eq Bit (ktAdmit a p) no) (Eq RA o (dispatch engine a p)) h))))))
+    (fun (h : And (Eq Bit (ktAdmit a p) yes) (KtExec a p o)) =>
+      @or_inr (And (Eq Bit (ktAdmit a q) no) (Eq RA o (dispatch engine a q))) (And (Eq Bit (ktAdmit a q) yes) (KtExec a q o))
+        (@and_intro (Eq Bit (ktAdmit a q) yes) (KtExec a q o)
+          (@eq_trans Bit (ktAdmit a q) (ktAdmit a p) yes (@eq_symm Bit (ktAdmit a p) (ktAdmit a q) (admit_resp a p q e)) (@and_left (Eq Bit (ktAdmit a p) yes) (KtExec a p o) h))
+          (exec_resp a p q o e (@and_right (Eq Bit (ktAdmit a p) yes) (KtExec a p o) h))))
+
+# Trace respects pointwise (exact owner, ReqEq) request lists.
+def QREo : QL -> QL -> Prop := qlRec (fun (l : QL) => QL -> Prop) (qlRec (fun (l : QL) => Prop) Truth (fun (q : Req) (t : QL) (r : Prop) => Falsity))
+  (fun (p : Req) (t : QL) (r : QL -> Prop) => qlRec (fun (l : QL) => Prop) Falsity (fun (q : Req) (t2 : QL) (r2 : Prop) => And (And (Eq N (Req_owner p) (Req_owner q)) (ReqEq p q)) (r t2)))
+theorem trace_nil (i : N) (s : N -> Acc) : Trace i s qnil (ot rnil (s i)) :=
+  fun (P : (N -> Acc) -> QL -> OT -> Prop) (hn : forall (s2 : N -> Acc), P s2 qnil (ot rnil (s2 i)))
+      (hc : forall (s2 : N -> Acc) (q2 : Req) (t2 : QL) (o2 : RA) (tl2 : OT), Call (s2 (Req_owner q2)) q2 o2 -> P (bupd s2 q2 (RA_a o2)) t2 tl2 -> P s2 (qcons q2 t2) (report i q2 (RA_r o2) tl2)) => hn s
+theorem trace_step (i : N) (s : N -> Acc) (q q2 : Req) (t2 : QL) (o : RA) (tl : OT) (eo : Eq N (Req_owner q) (Req_owner q2)) (e : ReqEq q q2)
+    (c : Call (s (Req_owner q)) q o) (tr : Trace i (bupd s q (RA_a o)) t2 tl) : Trace i s (qcons q2 t2) (report i q (RA_r o) tl) :=
+  @eq_subst N (Req_owner q2) (Req_owner q) (fun (z : N) => Trace i s (qcons q2 t2) (pick OT (eqN i z) (ot (rcons (RA_r o) (OT_l tl)) (OT_a tl)) tl))
+    (@eq_symm N (Req_owner q) (Req_owner q2) eo)
+    (trace_cons i s q2 t2 o tl
+      (@eq_subst N (Req_owner q) (Req_owner q2) (fun (z : N) => Call (s z) q2 o) eo (call_resp (s (Req_owner q)) q q2 o e c))
+      (@eq_subst N (Req_owner q) (Req_owner q2) (fun (z : N) => Trace i (fun (j : N) => pick Acc (eqN j z) (RA_a o) (s j)) t2 tl) eo tr))
+theorem trace_resp (i : N) (s : N -> Acc) (ds : QL) (out : OT) (h : Trace i s ds out) : forall (qs : QL), QREo ds qs -> Trace i s qs out :=
+  h (fun (s2 : N -> Acc) (l : QL) (o : OT) => forall (qs : QL), QREo l qs -> Trace i s2 qs o)
+    (fun (s2 : N -> Acc) => qlInd (fun (qs : QL) => QREo qnil qs -> Trace i s2 qs (ot rnil (s2 i))) (fun (u : Truth) => trace_nil i s2)
+      (fun (q : Req) (t : QL) (ih : QREo qnil t -> Trace i s2 t (ot rnil (s2 i))) (f : Falsity) => f (Trace i s2 (qcons q t) (ot rnil (s2 i)))))
+    (fun (s2 : N -> Acc) (q : Req) (t : QL) (o : RA) (tl : OT) (c : Call (s2 (Req_owner q)) q o) (ih : forall (qs : QL), QREo t qs -> Trace i (bupd s2 q (RA_a o)) qs tl) =>
+      qlInd (fun (qs : QL) => QREo (qcons q t) qs -> Trace i s2 qs (report i q (RA_r o) tl))
+        (fun (f : Falsity) => f (Trace i s2 qnil (report i q (RA_r o) tl)))
+        (fun (q2 : Req) (t2 : QL) (ih2 : QREo (qcons q t) t2 -> Trace i s2 t2 (report i q (RA_r o) tl)) (h2 : And (And (Eq N (Req_owner q) (Req_owner q2)) (ReqEq q q2)) (QREo t t2)) =>
+          trace_step i s2 q q2 t2 o tl
+            (@and_left (Eq N (Req_owner q) (Req_owner q2)) (ReqEq q q2) (@and_left (And (Eq N (Req_owner q) (Req_owner q2)) (ReqEq q q2)) (QREo t t2) h2))
+            (@and_right (Eq N (Req_owner q) (Req_owner q2)) (ReqEq q q2) (@and_left (And (Eq N (Req_owner q) (Req_owner q2)) (ReqEq q q2)) (QREo t t2) h2))
+            c (ih t2 (@and_right (And (Eq N (Req_owner q) (Req_owner q2)) (ReqEq q q2)) (QREo t t2) h2))))
+
+def WD : Req -> OReq := fun (q : Req) => wireDecode (Req_owner q) (wireEncode q)
+def DQ : Req -> QL -> OReq -> Prop := fun (q : Req) (t : QL) (o : OReq) =>
+  Eq OReq (WD q) o -> ODec o q -> QREo (OReqRec (fun (x : OReq) => QL) (fdecs (qframes t)) (fun (p : Req) => qcons p (fdecs (qframes t))) o) (qcons q t)
+def QEE : QL -> Prop := fun (qs : QL) => ReprAll qs -> QREo (fdecs (qframes qs)) qs
+theorem kt_encoded_eq : forall (qs : QL), QEE qs :=
+  qlInd QEE (fun (h : Truth) => truth)
+    (fun (q : Req) (t : QL) (ih : QEE t) (h : And (Repr q) (ReprAll t)) =>
+      oreqInd (DQ q t)
+        (fun (w : Eq OReq (WD q) OReqNone) (f : Falsity) => f (QREo (fdecs (qframes t)) (qcons q t)))
+        (fun (p : Req) (w : Eq OReq (WD q) (OReqSome p)) (e : ReqEq p q) =>
+          @and_intro (And (Eq N (Req_owner p) (Req_owner q)) (ReqEq p q)) (QREo (fdecs (qframes t)) t)
+            (@and_intro (Eq N (Req_owner p) (Req_owner q)) (ReqEq p q) (dec_owner (Req_owner q) (wireEncode q) p w) e)
+            (ih (@and_right (Repr q) (ReprAll t) h)))
+        (WD q) (eq_refl (WD q)) (decode_encode q (@and_left (Repr q) (ReprAll t) h)))
+# Run.encoded, exactly as in Lean: the run over encoded frames is a trace of qs.
+theorem kt_run_encoded (i : N) (s : N -> Acc) (qs : QL) (rs : RTL) (u : N -> Acc) (h : SRun Call s (qframes qs) rs u) (fits : ReprAll qs) :
+    Trace i s qs (sview i rs u) :=
+  trace_resp i s (fdecs (qframes qs)) (sview i rs u) (kt_run_trace i s (qframes qs) rs u h (kt_encoded qs fits)) qs (kt_encoded_eq qs fits)
+# Concrete instance: the empty run is the empty trace.
+theorem kt_reg_encoded : Trace nz (fun (j : N) => acc nz k256) (fdecs (qframes qnil)) (sview nz rtnil (fun (j : N) => acc nz k256)) :=
+  kt_run_trace nz (fun (j : N) => acc nz k256) fnil rtnil (fun (j : N) => acc nz k256)
+    (fun (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (s1 : N -> Acc), R s1 fnil rtnil s1)
+      (c : forall (s1 : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep Call s1 f1 r1 t1 -> R t1 fs1 rs1 u1 -> R s1 (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) => n (fun (j : N) => acc nz k256))
+    truth

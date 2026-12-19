@@ -1,0 +1,239 @@
+import DeviceBoundary
+import NatLin
+
+# Port of FormLang/Hardware/ServiceIrq.lean. Conditional deadlines in
+# interrupt observations, not cycles or wall time. Each slot samples the
+# device before and after one delivery decision. Between slots the
+# environment may raise interrupts and change other state. We count
+# deliveries of one vector, not physical edges (a pending bit can coalesce
+# edges). No particular timer or controller is assumed to meet these
+# premises. No axioms.
+# Encoding: Fin 256 vectors are DeviceBoundary's N, Option is ON, Bool is
+# Bit (`= true` is `Eq Bit _ yes`). Lean's `if t.event n = some v` is the
+# bit `siHit (event n) v`, which is yes exactly when the event is some v
+# (si_hit_sound, si_hit_refl). The Inputs structure is a Church product.
+# Lean names carry an irq/Irq prefix (progress -> irq_progress, bound ->
+# irq_bound, Trace -> IrqTrace, ...) to avoid global clashes.
+
+def IrqTrace : Type := %type
+def mkIrqTrace : (Nat -> Irq) -> (Nat -> Irq) -> (Nat -> ON) -> IrqTrace := %ctor
+def irqTraceRec : forall (C : IrqTrace -> Type), (forall (a b : Nat -> Irq) (e : Nat -> ON), C (mkIrqTrace a b e)) -> forall (t : IrqTrace), C t := %rec
+def tpre : IrqTrace -> Nat -> Irq := irqTraceRec (fun (x : IrqTrace) => Nat -> Irq) (fun (a b : Nat -> Irq) (e : Nat -> ON) => a)
+def tpost : IrqTrace -> Nat -> Irq := irqTraceRec (fun (x : IrqTrace) => Nat -> Irq) (fun (a b : Nat -> Irq) (e : Nat -> ON) => b)
+def tevent : IrqTrace -> Nat -> ON := irqTraceRec (fun (x : IrqTrace) => Nat -> ON) (fun (a b : Nat -> Irq) (e : Nat -> ON) => e)
+def siOnInd : forall (C : ON -> Prop), C wnone -> (forall (v : N), C (wsome v)) -> forall (o : ON), C o := %rec
+
+theorem kc_same_symm_si (a c : Bit) (h : Same a c) : Same c a := h (fun (b : Bit) => Same b a) (fun (P : Bit -> Prop) (p : P a) => p)
+def siHit : ON -> N -> Bit := fun (o : ON) (v : N) => onRec (fun (x : ON) => Bit) no (fun (w : N) => nbeqS w v) o
+theorem si_hit_refl (v : N) : Holds (siHit (wsome v) v) := nbeqS_refl v
+theorem si_hit_sound (v : N) : forall (o : ON), Holds (siHit o v) -> Eq ON o (wsome v) :=
+  siOnInd (fun (o : ON) => Holds (siHit o v) -> Eq ON o (wsome v))
+    (fun (h : Holds no) => holds_no h (Eq ON wnone (wsome v)))
+    (fun (w : N) (h : Holds (nbeqS w v)) => @eq_congr N ON w v wsome (nbeqS_sound w v h))
+theorem si_none_some (v : N) (e : Eq ON wnone (wsome v)) : Falsity :=
+  e (fun (o : ON) => onRec (fun (x : ON) => Prop) Truth (fun (w : N) => Falsity) o) (fun (X : Prop) (x : X) => x)
+
+# Every P consecutive observations include a pending timer. While pending it
+# is enabled, and a latch still set after a decision survives to the next
+# sample. Only Delivery governs the decision itself.
+def InStep : IrqTrace -> Prop := fun (t : IrqTrace) => forall (n : Nat), Delivery (tpre t n) (tevent t n) (tpost t n)
+def InPend : IrqTrace -> N -> Nat -> Prop := fun (t : IrqTrace) (v : N) (P : Nat) =>
+  forall (start : Nat), Ex Nat (fun (n : Nat) => And (Le start n) (And (Lt n (add start P)) (Eq Bit (pending (tpre t n) v) yes)))
+def InEn : IrqTrace -> N -> Prop := fun (t : IrqTrace) (v : N) =>
+  forall (n : Nat), Eq Bit (pending (tpre t n) v) yes -> Eq Bit (enabled (tpre t n)) yes
+def InRet : IrqTrace -> N -> Prop := fun (t : IrqTrace) (v : N) =>
+  forall (n : Nat), Eq Bit (pending (tpost t n) v) yes -> Eq Bit (pending (tpre t (succ n)) v) yes
+def IrqInputs : IrqTrace -> N -> Nat -> Prop := fun (t : IrqTrace) (v : N) (P : Nat) =>
+  forall (R : Prop), (InStep t -> InPend t v P -> InEn t v -> InRet t v -> R) -> R
+theorem mk_inputs (t : IrqTrace) (v : N) (P : Nat) (a : InStep t) (b : InPend t v P) (c : InEn t v) (d : InRet t v) : IrqInputs t v P :=
+  fun (R : Prop) (k : InStep t -> InPend t v P -> InEn t v -> InRet t v -> R) => k a b c d
+theorem in_step (t : IrqTrace) (v : N) (P : Nat) (h : IrqInputs t v P) : InStep t :=
+  h (InStep t) (fun (a : InStep t) (b : InPend t v P) (c : InEn t v) (d : InRet t v) => a)
+theorem in_pend (t : IrqTrace) (v : N) (P : Nat) (h : IrqInputs t v P) : InPend t v P :=
+  h (InPend t v P) (fun (a : InStep t) (b : InPend t v P) (c : InEn t v) (d : InRet t v) => b)
+theorem in_en (t : IrqTrace) (v : N) (P : Nat) (h : IrqInputs t v P) : InEn t v :=
+  h (InEn t v) (fun (a : InStep t) (b : InPend t v P) (c : InEn t v) (d : InRet t v) => c)
+theorem in_ret (t : IrqTrace) (v : N) (P : Nat) (h : IrqInputs t v P) : InRet t v :=
+  h (InRet t v) (fun (a : InStep t) (b : InPend t v P) (c : InEn t v) (d : InRet t v) => d)
+
+# No D+1 consecutive bypasses of an eligible vector. Both waiting and
+# delivering a competing vector count as a bypass.
+def IrqElig : IrqTrace -> N -> Nat -> Prop := fun (t : IrqTrace) (v : N) (n : Nat) =>
+  And (Eq Bit (pending (tpre t n) v) yes) (And (Eq Bit (enabled (tpre t n)) yes) (Not (Eq ON (tevent t n) (wsome v))))
+def IrqFair : IrqTrace -> N -> Nat -> Prop := fun (t : IrqTrace) (v : N) (D : Nat) =>
+  forall (start : Nat), Not (forall (j : Nat), Le j D -> IrqElig t v (add start j))
+
+# Number of timer deliveries strictly before observation n.
+def irqTicks : IrqTrace -> N -> Nat -> Nat := fun (t : IrqTrace) (v : N) =>
+  natRec (fun (x : Nat) => Nat) zero (fun (n r : Nat) => add r (pick Nat (siHit (tevent t n) v) one zero))
+
+theorem si_ne_no (a b : N) (ne : Not (Eq N a b)) : Same (nbeqS a b) no :=
+  bit_cases (nbeqS a b) (Same (nbeqS a b) no)
+    (fun (y : Same (nbeqS a b) yes) => ne (nbeqS_sound a b y) (Same (nbeqS a b) no))
+    (fun (n : Same (nbeqS a b) no) => n)
+
+theorem irq_pending_of_bypass (v : N) (s u : Irq) : forall (e : ON), Delivery s e u -> Eq Bit (pending s v) yes -> Not (Eq ON e (wsome v)) ->
+    Eq Bit (pending u v) yes :=
+  siOnInd (fun (e : ON) => Delivery s e u -> Eq Bit (pending s v) yes -> Not (Eq ON e (wsome v)) -> Eq Bit (pending u v) yes)
+    (fun (step : Eq Irq u s) (p : Eq Bit (pending s v) yes) (other : Not (Eq ON wnone (wsome v))) =>
+      @eq_subst Irq s u (fun (z : Irq) => Eq Bit (pending z v) yes) (@eq_symm Irq u s step) p)
+    (fun (w : N) (step : And (Eq Bit (enabled s) yes) (And (Eq Bit (pending s w) yes) (Eq Irq u (taken s w))))
+        (p : Eq Bit (pending s v) yes) (other : Not (Eq ON (wsome w) (wsome v))) =>
+      @eq_subst Irq (taken s w) u (fun (z : Irq) => Eq Bit (pending z v) yes)
+        (@eq_symm Irq u (taken s w) (@and_right (Eq Bit (pending s w) yes) (Eq Irq u (taken s w)) (@and_right (Eq Bit (enabled s) yes) (And (Eq Bit (pending s w) yes) (Eq Irq u (taken s w))) step)))
+        (kc_same_symm_si (nbeqS v w) no (si_ne_no v w (fun (e : Eq N v w) => other (@eq_congr N ON w v wsome (@eq_symm N v w e))))
+          (fun (b : Bit) => Eq Bit (pick Bit b no (pending s v)) yes) p))
+
+theorem ticks_le_add (t : IrqTrace) (v : N) (a : Nat) : forall (k : Nat), Le (irqTicks t v a) (irqTicks t v (add a k)) :=
+  natInd (fun (k : Nat) => Le (irqTicks t v a) (irqTicks t v (add a k))) (le_refl (irqTicks t v a))
+    (fun (k : Nat) (ih : Le (irqTicks t v a) (irqTicks t v (add a k))) =>
+      le_trans (irqTicks t v a) (irqTicks t v (add a k)) (irqTicks t v (add a (succ k))) ih
+        (le_add_r (irqTicks t v (add a k)) (pick Nat (siHit (tevent t (add a k)) v) one zero)))
+theorem irq_ticks_mono (t : IrqTrace) (v : N) (a b : Nat) (le : Le a b) : Le (irqTicks t v a) (irqTicks t v b) :=
+  @eq_subst Nat (add a (natSub b a)) b (fun (z : Nat) => Le (irqTicks t v a) (irqTicks t v z))
+    (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b le))
+    (ticks_le_add t v a (natSub b a))
+
+theorem si_hit_tick (t : IrqTrace) (v : N) (n : Nat) (hit : Eq ON (tevent t n) (wsome v)) : Eq Nat (irqTicks t v (succ n)) (succ (irqTicks t v n)) :=
+  @eq_subst ON (wsome v) (tevent t n) (fun (o : ON) => Eq Nat (add (irqTicks t v n) (pick Nat (siHit o v) one zero)) (succ (irqTicks t v n)))
+    (@eq_symm ON (tevent t n) (wsome v) hit)
+    (kc_same_symm_si (nbeqS v v) yes (nbeqS_refl v) (fun (b : Bit) => Eq Nat (add (irqTicks t v n) (pick Nat b one zero)) (succ (irqTicks t v n))) (eq_refl (succ (irqTicks t v n))))
+
+theorem si_window (s start P D j : Nat) (hi : Lt s (add start P)) (hj : Le j D) : Lt (add s j) (add start (add P D)) :=
+  rw_le (add (succ s) j) (add (add start P) D) (succ (add s j)) (add start (add P D))
+    (succ_add j s) (add_assoc start P D)
+    (add_le_add (succ s) (add start P) j D hi hj)
+
+def IrqBypass : IrqTrace -> N -> Nat -> Nat -> Prop := fun (t : IrqTrace) (v : N) (start W : Nat) =>
+  forall (n : Nat), Le start n -> Lt n (add start W) -> Not (Eq ON (tevent t n) (wsome v))
+theorem si_bypass (t : IrqTrace) (v : N) (start W : Nat) (stuck : Le (irqTicks t v (add start W)) (irqTicks t v start)) : IrqBypass t v start W :=
+  fun (n : Nat) (lo : Le start n) (hi : Lt n (add start W)) (hit : Eq ON (tevent t n) (wsome v)) =>
+    not_lt_le (irqTicks t v start) (irqTicks t v (add start W))
+      (le_trans (succ (irqTicks t v start)) (succ (irqTicks t v n)) (irqTicks t v (add start W)) (irq_ticks_mono t v start n lo)
+        (@eq_subst Nat (irqTicks t v (succ n)) (succ (irqTicks t v n)) (fun (z : Nat) => Le z (irqTicks t v (add start W))) (si_hit_tick t v n hit)
+          (irq_ticks_mono t v (succ n) (add start W) hi)))
+      stuck Falsity
+
+def IrqLive : IrqTrace -> N -> Nat -> Nat -> Prop := fun (t : IrqTrace) (v : N) (s D : Nat) =>
+  forall (j : Nat), Le j D -> Eq Bit (pending (tpre t (add s j)) v) yes
+theorem si_live (t : IrqTrace) (v : N) (P D start s : Nat) (h : IrqInputs t v P) (byp : IrqBypass t v start (add P D))
+    (lo : Le start s) (hi : Lt s (add start P)) (p0 : Eq Bit (pending (tpre t s) v) yes) : IrqLive t v s D :=
+  natInd (fun (j : Nat) => Le j D -> Eq Bit (pending (tpre t (add s j)) v) yes) (fun (hj : Le zero D) => p0)
+    (fun (j : Nat) (ih : Le j D -> Eq Bit (pending (tpre t (add s j)) v) yes) (hj : Le (succ j) D) =>
+      in_ret t v P h (add s j)
+        (irq_pending_of_bypass v (tpre t (add s j)) (tpost t (add s j)) (tevent t (add s j)) (in_step t v P h (add s j))
+          (ih (le_trans j (succ j) D (le_succ j) hj))
+          (byp (add s j) (le_trans start s (add s j) lo (le_add_r s j))
+            (si_window s start P D j hi (le_trans j (succ j) D (le_succ j) hj)))))
+
+# An arbitrary window of P+D slots contains a delivery.
+theorem irq_progress (t : IrqTrace) (v : N) (P D : Nat) (h : IrqInputs t v P) (fair : IrqFair t v D) (start : Nat) :
+    Lt (irqTicks t v start) (irqTicks t v (add start (add P D))) :=
+  lt_or_le (irqTicks t v start) (irqTicks t v (add start (add P D))) (Lt (irqTicks t v start) (irqTicks t v (add start (add P D))))
+    (fun (l : Lt (irqTicks t v start) (irqTicks t v (add start (add P D)))) => l)
+    (fun (stuck : Le (irqTicks t v (add start (add P D))) (irqTicks t v start)) =>
+      in_pend t v P h start (Lt (irqTicks t v start) (irqTicks t v (add start (add P D))))
+        (fun (s : Nat) (w : And (Le start s) (And (Lt s (add start P)) (Eq Bit (pending (tpre t s) v) yes))) =>
+          w (Lt (irqTicks t v start) (irqTicks t v (add start (add P D))))
+            (fun (lo : Le start s) (w2 : And (Lt s (add start P)) (Eq Bit (pending (tpre t s) v) yes)) =>
+              w2 (Lt (irqTicks t v start) (irqTicks t v (add start (add P D))))
+                (fun (hi : Lt s (add start P)) (p0 : Eq Bit (pending (tpre t s) v) yes) =>
+                  fair s (fun (j : Nat) (hj : Le j D) =>
+                    @and_intro (Eq Bit (pending (tpre t (add s j)) v) yes)
+                      (And (Eq Bit (enabled (tpre t (add s j))) yes) (Not (Eq ON (tevent t (add s j)) (wsome v))))
+                      (si_live t v P D start s h (si_bypass t v start (add P D) stuck) lo hi p0 j hj)
+                      (@and_intro (Eq Bit (enabled (tpre t (add s j))) yes) (Not (Eq ON (tevent t (add s j)) (wsome v)))
+                        (in_en t v P h (add s j) (si_live t v P D start s h (si_bypass t v start (add P D) stuck) lo hi p0 j hj))
+                        (si_bypass t v start (add P D) stuck (add s j) (le_trans start s (add s j) lo (le_add_r s j)) (si_window s start P D j hi hj))))
+                  (Lt (irqTicks t v start) (irqTicks t v (add start (add P D))))))))
+
+theorem irq_count_bound (t : IrqTrace) (v : N) (P D : Nat) (h : IrqInputs t v P) (fair : IrqFair t v D) : forall (k : Nat),
+    Le k (irqTicks t v (mul k (add P D))) :=
+  natInd (fun (k : Nat) => Le k (irqTicks t v (mul k (add P D)))) (le_zero (irqTicks t v (mul zero (add P D))))
+    (fun (k : Nat) (ih : Le k (irqTicks t v (mul k (add P D)))) =>
+      @eq_subst Nat (add (mul k (add P D)) (add P D)) (mul (succ k) (add P D)) (fun (z : Nat) => Le (succ k) (irqTicks t v z))
+        (@eq_symm Nat (mul (succ k) (add P D)) (add (mul k (add P D)) (add P D)) (succ_mul k (add P D)))
+        (le_trans (succ k) (succ (irqTicks t v (mul k (add P D)))) (irqTicks t v (add (mul k (add P D)) (add P D))) ih
+          (irq_progress t v P D h fair (mul k (add P D)))))
+
+def IrqTickAt : IrqTrace -> N -> Nat -> Nat -> Prop := fun (t : IrqTrace) (v : N) (k m : Nat) =>
+  Ex Nat (fun (n : Nat) => And (Lt n m) (And (Eq Nat (irqTicks t v n) k) (Eq ON (tevent t n) (wsome v))))
+theorem tick_widen (t : IrqTrace) (v : N) (k m : Nat) (h : IrqTickAt t v k m) : IrqTickAt t v k (succ m) :=
+  h (IrqTickAt t v k (succ m)) (fun (n : Nat) (w : And (Lt n m) (And (Eq Nat (irqTicks t v n) k) (Eq ON (tevent t n) (wsome v)))) =>
+    w (IrqTickAt t v k (succ m)) (fun (lt : Lt n m) (r : And (Eq Nat (irqTicks t v n) k) (Eq ON (tevent t n) (wsome v))) =>
+      @ex_intro Nat (fun (x : Nat) => And (Lt x (succ m)) (And (Eq Nat (irqTicks t v x) k) (Eq ON (tevent t x) (wsome v)))) n
+        (@and_intro (Lt n (succ m)) (And (Eq Nat (irqTicks t v n) k) (Eq ON (tevent t n) (wsome v))) (le_step (succ n) m lt) r)))
+theorem irq_tick_index (t : IrqTrace) (v : N) (k : Nat) : forall (m : Nat), Lt k (irqTicks t v m) -> IrqTickAt t v k m :=
+  natInd (fun (m : Nat) => Lt k (irqTicks t v m) -> IrqTickAt t v k m)
+    (fun (gt : Lt k zero) => not_succ_le_zero k (IrqTickAt t v k zero) gt)
+    (fun (m : Nat) (ih : Lt k (irqTicks t v m) -> IrqTickAt t v k m) (gt : Lt k (irqTicks t v (succ m))) =>
+      lt_or_le k (irqTicks t v m) (IrqTickAt t v k (succ m))
+        (fun (prev : Lt k (irqTicks t v m)) => tick_widen t v k m (ih prev))
+        (fun (ge : Le (irqTicks t v m) k) =>
+          bit_cases (siHit (tevent t m) v) (IrqTickAt t v k (succ m))
+            (fun (y : Same (siHit (tevent t m) v) yes) =>
+              @ex_intro Nat (fun (x : Nat) => And (Lt x (succ m)) (And (Eq Nat (irqTicks t v x) k) (Eq ON (tevent t x) (wsome v)))) m
+                (@and_intro (Lt m (succ m)) (And (Eq Nat (irqTicks t v m) k) (Eq ON (tevent t m) (wsome v))) (le_refl (succ m))
+                  (@and_intro (Eq Nat (irqTicks t v m) k) (Eq ON (tevent t m) (wsome v))
+                    (le_antisymm (irqTicks t v m) k ge
+                      (y (fun (b : Bit) => Lt k (add (irqTicks t v m) (pick Nat b one zero))) gt))
+                    (si_hit_sound v (tevent t m) y))))
+            (fun (n : Same (siHit (tevent t m) v) no) =>
+              not_lt_le k (irqTicks t v m)
+                (n (fun (b : Bit) => Lt k (add (irqTicks t v m) (pick Nat b one zero))) gt)
+                ge (IrqTickAt t v k (succ m)))))
+
+# The zero-based k-th timer decision occurs within the first (k+1)*(P+D)
+# observations, with exactly k earlier timer deliveries.
+theorem irq_bound (t : IrqTrace) (v : N) (P D : Nat) (h : IrqInputs t v P) (fair : IrqFair t v D) (k : Nat) :
+    IrqTickAt t v k (mul (succ k) (add P D)) :=
+  irq_tick_index t v k (mul (succ k) (add P D)) (irq_count_bound t v P D h fair (succ k))
+
+def irqReady : N -> Irq := fun (v : N) => mkIrq yes (fun (i : N) => nbeqS i v)
+def repTrace : N -> ON -> Irq -> IrqTrace := fun (v : N) (e : ON) (u : Irq) =>
+  mkIrqTrace (fun (n : Nat) => irqReady v) (fun (n : Nat) => u) (fun (n : Nat) => e)
+
+theorem irq_repeat_step (v : N) (P : Nat) (pos : Lt zero P) (e : ON) (u : Irq) (step : Delivery (irqReady v) e u) :
+    IrqInputs (repTrace v e u) v P :=
+  mk_inputs (repTrace v e u) v P (fun (n : Nat) => step)
+    (fun (n : Nat) => @ex_intro Nat (fun (x : Nat) => And (Le n x) (And (Lt x (add n P)) (Eq Bit (pending (irqReady v) v) yes))) n
+      (@and_intro (Le n n) (And (Lt n (add n P)) (Eq Bit (pending (irqReady v) v) yes)) (le_refl n)
+        (@and_intro (Lt n (add n P)) (Eq Bit (pending (irqReady v) v) yes) (add_le_add_l one P n pos) (nbeqS_refl v))))
+    (fun (n : Nat) (p : Eq Bit (pending (irqReady v) v) yes) => eq_refl yes)
+    (fun (n : Nat) (p : Eq Bit (pending u v) yes) => nbeqS_refl v)
+
+def Starve : N -> Nat -> Prop := fun (v : N) (P : Nat) =>
+  Ex IrqTrace (fun (t : IrqTrace) => And (IrqInputs t v P) (And (forall (D : Nat), Not (IrqFair t v D)) (forall (n : Nat), Eq Nat (irqTicks t v n) zero)))
+# Even a continuously eligible timer can wait forever under Delivery.
+theorem irq_starvation (v : N) (P : Nat) (pos : Lt zero P) : Starve v P :=
+  @ex_intro IrqTrace (fun (t : IrqTrace) => And (IrqInputs t v P) (And (forall (D : Nat), Not (IrqFair t v D)) (forall (n : Nat), Eq Nat (irqTicks t v n) zero)))
+    (repTrace v wnone (irqReady v))
+    (@and_intro (IrqInputs (repTrace v wnone (irqReady v)) v P)
+      (And (forall (D : Nat), Not (IrqFair (repTrace v wnone (irqReady v)) v D)) (forall (n : Nat), Eq Nat (irqTicks (repTrace v wnone (irqReady v)) v n) zero))
+      (irq_repeat_step v P pos wnone (irqReady v) (wait (irqReady v)))
+      (@and_intro (forall (D : Nat), Not (IrqFair (repTrace v wnone (irqReady v)) v D)) (forall (n : Nat), Eq Nat (irqTicks (repTrace v wnone (irqReady v)) v n) zero)
+        (fun (D : Nat) (fair : IrqFair (repTrace v wnone (irqReady v)) v D) =>
+          fair zero (fun (j : Nat) (hj : Le j D) =>
+            @and_intro (Eq Bit (pending (irqReady v) v) yes) (And (Eq Bit (enabled (irqReady v)) yes) (Not (Eq ON wnone (wsome v))))
+              (nbeqS_refl v) (@and_intro (Eq Bit (enabled (irqReady v)) yes) (Not (Eq ON wnone (wsome v))) (eq_refl yes) (si_none_some v))))
+        (natInd (fun (n : Nat) => Eq Nat (irqTicks (repTrace v wnone (irqReady v)) v n) zero) (eq_refl zero)
+          (fun (n : Nat) (ih : Eq Nat (irqTicks (repTrace v wnone (irqReady v)) v n) zero) => ih))))
+
+def FairW : N -> Nat -> Prop := fun (v : N) (P : Nat) =>
+  Ex IrqTrace (fun (t : IrqTrace) => And (IrqInputs t v P) (forall (D : Nat), IrqFair t v D))
+# Reasserting the timer between slots permits immediate delivery every time.
+theorem irq_fair_witness (v : N) (P : Nat) (pos : Lt zero P) : FairW v P :=
+  @ex_intro IrqTrace (fun (t : IrqTrace) => And (IrqInputs t v P) (forall (D : Nat), IrqFair t v D)) (repTrace v (wsome v) (taken (irqReady v) v))
+    (@and_intro (IrqInputs (repTrace v (wsome v) (taken (irqReady v) v)) v P) (forall (D : Nat), IrqFair (repTrace v (wsome v) (taken (irqReady v) v)) v D)
+      (irq_repeat_step v P pos (wsome v) (taken (irqReady v) v) (take (irqReady v) v (eq_refl yes) (nbeqS_refl v)))
+      (fun (D : Nat) (start : Nat) (missed : forall (j : Nat), Le j D -> IrqElig (repTrace v (wsome v) (taken (irqReady v) v)) v (add start j)) =>
+        @and_right (Eq Bit (enabled (irqReady v)) yes) (Not (Eq ON (wsome v) (wsome v)))
+          (@and_right (Eq Bit (pending (irqReady v) v) yes) (And (Eq Bit (enabled (irqReady v)) yes) (Not (Eq ON (wsome v) (wsome v))))
+            (missed zero (le_zero D)))
+          (eq_refl (wsome v))))
+
+# Concrete instances: vector 3, period 2.
+def siV : N := n1 (n1 nz)
+theorem ex_starve : Starve siV two := irq_starvation siV two decide
+theorem ex_fair : FairW siV two := irq_fair_witness siV two decide
+theorem ex_ticks : Eq Nat (irqTicks (repTrace siV (wsome siV) (taken (irqReady siV) siV)) siV three) three := eq_refl three
