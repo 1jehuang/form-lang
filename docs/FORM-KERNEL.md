@@ -532,11 +532,20 @@ which is not a refutation.
    such as `hf : Fit64 ..`, whose type unfolds to a unary 2^64, was
    normalized as part of the whole statement and ran out of budget
    (kq_repro q1). The peel needs the same binder on both sides. A folded
-   expected type (`FFrame F m t`) against the Pi of a lambda is not
-   unfolded here: doing so fixed that shape (ZzRacG budget to pass) but
-   made X86Ex 2.4x slower, because the peeled bodies lose the folded
-   side's memoized normal form. State such lemmas for a variable state
-   and instantiate (zz_fr via zz_frg). Regressions and mutants (no peel, no domain check)
+   expected type (`FFrame F m t`) against the Pi of a lambda is unfolded
+   and peeled only on the retry after an exhaustion: always doing so
+   fixed that shape (ZzRacG budget to pass) but made X86Ex 2.4x slower,
+   because the peeled bodies lose the folded side's memoized normal form.
+   Two sides with the same recursor head first try the restricted major
+   reduction below. If comparing them then fails, a lazy choice point
+   retries reducing every major chain, so `mmem (xm (xset T GP b)) p`
+   against `mmem (xm T) p` reduces both outer majors and keeps the shared
+   `T = tPu t0` folded instead of normalizing it (zz_fr stated directly:
+   budget to 3.6 s, X64AbiW 6.1 s to 3.6 s). Reducing every major
+   eagerly made X86Ex 5x slower. The choice point is not nested and
+   backtracks at most 8 times per declaration: per recursor level it
+   made forcing `pow2 n47` exhaust in 83 s instead of 1.5 s (now 2.7 s).
+   Regressions and mutants (no peel, no domain check)
    are in scripts/test-form-budget.py. Folded majors of an over-applied
    recursor (`execL (x1 i) t`, major at the recursor's arity, not last)
    are found on the give-up path when the major's value is lambdas over a

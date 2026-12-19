@@ -123,8 +123,17 @@ def main(binary=ROOT/'form'):
             'theorem push_cons (r t : Nat) (L : RL) (P : Nat -> Prop) (h : P (exL (pl L) (add (pow2 n47) t))) : P (exL (pl (rcons r L)) t) := h\n')
         push_bad = push.replace('(pl L) (add (pow2 n47) t)', '(pl L) (add (pow2 n47) (succ t))').replace('push_cons', 'push_bad')
         (Path(tmp)/'m4').mkdir()
+        # The same-recursor choice point at lazy_rigid (shared_major) also
+        # recovers push_cons through its wider major reduction, so the
+        # mutant drops both: one of the two must remain.
         unstuck = build_mutant(binary, Path(tmp)/'m4', 'if sub == q goto lazy_major_extra\np = node\n',
                                'if sub == q goto lazy_major_extra\nif [9935] != 2 goto lazy_major_at_arity\np = node\n', 'term.form')
+        term = Path(tmp)/'m4'/'bootstrap'/'term.form'
+        no_choice = term.read_text().replace('[9935] = 1\nif [a] != 9 goto lazy_major\n', '[9935] = 1\ngoto lazy_major\n', 1)
+        assert no_choice != term.read_text()
+        term.write_text(no_choice)
+        r = subprocess.run([binary, '--rebuild', unstuck], cwd=Path(tmp)/'m4', text=True, capture_output=True, timeout=600)
+        assert r.returncode == 0, r
         for b, text, verdict in ((binary, over, 'checked over by term'),
                                  (last_arg, over, 'over ' + BUDGET),
                                  (binary, over_bad, 'over_bad failed type checking'),
@@ -141,6 +150,7 @@ def main(binary=ROOT/'form'):
     shadow(binary)
     mutant(binary)
     imported(binary)
+    shared_major(binary)
 
 
 GARBAGE = '''def gdbl : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k : Nat) (r : Nat) => succ (succ r))
@@ -345,6 +355,33 @@ def shadow(binary):
             r = subprocess.run([b, '--check', bare], text=True, capture_output=True, timeout=300)
             assert verdict in r.stdout + r.stderr, (b, r)
     print('PASS: an inner binder shadows an outer one of the same name')
+
+
+
+SHARED_MAJOR = '''import X64AbiW
+theorem zz_fr_direct (base : N) (t0 : XSt) : FFrame (wframe (val (xr t0 RSP))) (mmem (xm (tPu t0))) (xset (tPu t0) GP base) :=
+  fun (p : N) (hp : wframe (val (xr t0 RSP)) (val p)) => eq_refl (val (mmem (xm (tPu t0)) p))
+'''
+
+
+def shared_major(binary):
+    """Same recursor head on both sides with a major that is a folded
+    definition over a shared state (mmem (xm (xset T GP b)) p against
+    mmem (xm T) p): lazy conversion must reduce the outer majors and keep
+    T = tPu t0 folded. Without the choice point at lazy_rigid it falls
+    back to normalizing T and exhausts the budget."""
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        bad = build_mutant(binary, tmp, '[9935] = 1\nif [a] != 9 goto lazy_major\n',
+                           '[9935] = 1\ngoto lazy_major\n')
+        for path in (ROOT/'FormLang').glob('*.form'):
+            shutil.copy(path, tmp/path.name)
+        source = tmp/'ZzSharedMajor.form'
+        source.write_text(SHARED_MAJOR)
+        for b, verdict in ((binary, 'checked zz_fr_direct by term'), (bad, 'zz_fr_direct ' + BUDGET)):
+            r = subprocess.run([b, '--check', source], text=True, capture_output=True, timeout=600)
+            assert verdict in r.stdout + r.stderr, (b, verdict, r.stdout[-500:], r.stderr[-500:])
+    print('PASS: a shared folded major stays folded under a common recursor head')
 
 
 if __name__ == '__main__':
