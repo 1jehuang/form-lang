@@ -2,7 +2,7 @@ import X64
 import X64Word
 
 # Port of FormLang/Backend/X64Proof.lean: a semantics for the x86-64 subset XI
-# over X86's MSt, and the correctness of the lowering `lowerA`.
+# over X86's XMSt, and the correctness of the lowering `lowerA`.
 #
 # Representation (as X64.form): x86 register numbers and register/memory
 # values are BinNat `N`, Lean Nat equalities between them are value
@@ -44,14 +44,14 @@ import X64Word
 # ---------------------------------------------------------------------------
 # State.
 def XSt : Type := %type
-def mkXS : MSt -> Bit -> Bit -> Bit -> XSt := %ctor
-def xsRec : forall (C : XSt -> Type), (forall (m : MSt) (cf zf df : Bit), C (mkXS m cf zf df)) -> forall (t : XSt), C t := %rec
-def xsInd : forall (C : XSt -> Prop), (forall (m : MSt) (cf zf df : Bit), C (mkXS m cf zf df)) -> forall (t : XSt), C t := %rec
-def xm : XSt -> MSt := xsRec (fun (t : XSt) => MSt) (fun (m : MSt) (cf zf df : Bit) => m)
-def xcf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : MSt) (cf zf df : Bit) => cf)
-def xzf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : MSt) (cf zf df : Bit) => zf)
-def xdf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : MSt) (cf zf df : Bit) => df)
-def wxm : XSt -> MSt -> XSt := fun (t : XSt) (m : MSt) => mkXS m (xcf t) (xzf t) (xdf t)
+def mkXS : XMSt -> Bit -> Bit -> Bit -> XSt := %ctor
+def xsRec : forall (C : XSt -> Type), (forall (m : XMSt) (cf zf df : Bit), C (mkXS m cf zf df)) -> forall (t : XSt), C t := %rec
+def xsInd : forall (C : XSt -> Prop), (forall (m : XMSt) (cf zf df : Bit), C (mkXS m cf zf df)) -> forall (t : XSt), C t := %rec
+def xm : XSt -> XMSt := xsRec (fun (t : XSt) => XMSt) (fun (m : XMSt) (cf zf df : Bit) => m)
+def xcf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : XMSt) (cf zf df : Bit) => cf)
+def xzf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : XMSt) (cf zf df : Bit) => zf)
+def xdf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : XMSt) (cf zf df : Bit) => df)
+def wxm : XSt -> XMSt -> XSt := fun (t : XSt) (m : XMSt) => mkXS m (xcf t) (xzf t) (xdf t)
 def wflags : XSt -> Bit -> Bit -> XSt := fun (t : XSt) (cf zf : Bit) => mkXS (xm t) cf zf (xdf t)
 
 def xr : XSt -> N -> N := fun (t : XSt) (q : N) => mreg (xm t) q
@@ -240,24 +240,24 @@ theorem x86_add (rd a b : N) (t : XSt) : Eq XSt (x86 (iaddr rd a b) t) (xset t r
 # The kernel direct-map test `b = KBASE <= va` and `u = isUser` as parameters:
 # xstepLd/xstepSt/subLd/subSt are these at b, u (eq_refl), and reduce to a
 # register or memory write at b = yes, u = no.
-def xlB : Bit -> Bit -> MSt -> N -> Bit -> XR := fun (b u : Bit) (s : MSt) (va : N) (wr : Bit) =>
+def xlB : Bit -> Bit -> XMSt -> N -> Bit -> XR := fun (b u : Bit) (s : XMSt) (va : N) (wr : Bit) =>
   pick XR b (mkXR (pick ON u onn (osn (xsub va KBASE))) (tlb s) zero (mmem s))
     (pick XR (hitOk s va wr) (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr))
-def fpB : Bit -> MSt -> N -> Psc := fun (b : Bit) (s : MSt) (va : N) =>
+def fpB : Bit -> XMSt -> N -> Psc := fun (b : Bit) (s : XMSt) (va : N) =>
   pick Psc b (psc s)
     (fun (q k key : N) => pick OP (andB (neq q (pcid s)) (andB (xle k (ofU two)) (neq key (pkey va (val k)))))
       (opRec (fun (o : OP) => OP) (psc s q k key) (fun (p : PE) => psome p) (pre (mmem s) va (val k) three (root s) yes yes no))
       (psc s q k key))
-def dcB : Bit -> MSt -> N -> Dc := fun (b : Bit) (s : MSt) (pa : N) => pick Dc b (dc s) (dupd (dc s) (cset pa) (osn (ctag pa)))
-def dmB : Bit -> MSt -> N -> Nat := fun (b : Bit) (s : MSt) (pa : N) => pick Nat b zero (dmissOf (dc s) pa)
+def dcB : Bit -> XMSt -> N -> Dc := fun (b : Bit) (s : XMSt) (pa : N) => pick Dc b (dc s) (dupd (dc s) (cset pa) (osn (ctag pa)))
+def dmB : Bit -> XMSt -> N -> Nat := fun (b : Bit) (s : XMSt) (pa : N) => pick Nat b zero (dmissOf (dc s) pa)
 
-def ldB : Bit -> Bit -> N -> N -> MSt -> SC := fun (b u : Bit) (rd ra : N) (s : MSt) =>
+def ldB : Bit -> Bit -> N -> N -> XMSt -> SC := fun (b u : Bit) (rd ra : N) (s : XMSt) =>
   xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
     onRec (fun (o : ON) => SC)
       (mkSC (wPsc (wMmem (wTlb s t) m) (fpB b s (mreg s ra))) (cv one zero zero zero zero w zero zero))
       (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fpB b s (mreg s ra))) (dcB b s pa))
         (cadd (cv one one one zero zero w zero zero) (cd (dmB b s pa)))) o) (xlB b u s (mreg s ra) no)
-def stB : Bit -> Bit -> N -> N -> MSt -> SC := fun (b u : Bit) (ra rs : N) (s : MSt) =>
+def stB : Bit -> Bit -> N -> N -> XMSt -> SC := fun (b u : Bit) (ra rs : N) (s : XMSt) =>
   xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
     onRec (fun (o : ON) => SC)
       (mkSC (wPsc (wMmem (wTlb s t) m) (fpB b s (mreg s ra))) (cv one zero zero zero zero w zero zero))
@@ -278,12 +278,12 @@ def sstB : Bit -> Bit -> N -> N -> N -> XSt -> XSt := fun (b u : Bit) (k ra rs :
         (fpB b (xm t) (xr t ra))) (dcB b (xm t) pa))) o)
     (xlB b u (xm t) (xr t ra) yes)
 
-theorem ld_gen (rd ra : N) (s : MSt) : Eq SC (xstepLd rd ra s) (ldB (xle KBASE (mreg s ra)) (isUser s) rd ra s) := eq_refl (xstepLd rd ra s)
-theorem st_gen (ra rs : N) (s : MSt) : Eq SC (xstepSt ra rs s) (stB (xle KBASE (mreg s ra)) (isUser s) ra rs s) := eq_refl (xstepSt ra rs s)
+theorem ld_gen (rd ra : N) (s : XMSt) : Eq SC (xstepLd rd ra s) (ldB (xle KBASE (mreg s ra)) (isUser s) rd ra s) := eq_refl (xstepLd rd ra s)
+theorem st_gen (ra rs : N) (s : XMSt) : Eq SC (xstepSt ra rs s) (stB (xle KBASE (mreg s ra)) (isUser s) ra rs s) := eq_refl (xstepSt ra rs s)
 
 # Lean `t.m.cpl ≠ 3`.
 def Sup : XSt -> Prop := fun (t : XSt) => Not (NEq (cpl (xm t)) n3)
-theorem user_no (s : MSt) (hc : Not (NEq (cpl s) n3)) : Eq Bit (isUser s) no :=
+theorem user_no (s : XMSt) (hc : Not (NEq (cpl s) n3)) : Eq Bit (isUser s) no :=
   bit_case (isUser s) (Eq Bit (isUser s) no)
     (fun (hy : Holds (isUser s)) => hc (neq_sound (cpl s) n3 hy) (Eq Bit (isUser s) no))
     (fun (hn : Same (isUser s) no) => hn)
@@ -591,7 +591,7 @@ theorem home_neq {r r2 : Nat} {q q2 : N} (h : HQ r q) (h2 : HQ r2 q2) (e : NEq q
     (@eq_trans Nat (hinv q) (hinv q2) r2 (hinv_resp q q2 e) (home_inv h2))
 
 # ---------------------------------------------------------------------------
-# Isa semantics (Lean FormLang/Isa.lean: MSt, upd, getB, putB, execB).
+# Isa semantics (Lean FormLang/Isa.lean: XMSt, upd, getB, putB, execB).
 # Restatement: Isa values are BinNat `N` read through `val` (Lean: Nat), so
 # register and memory contents are compared with `val`. Memory is indexed by
 # the Nat word address `val x`; byte address x splits as word `val (shrK 3 x)`
