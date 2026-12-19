@@ -12,13 +12,42 @@ can replace files. Neither output format below runs as a Linux application.
 ```
 
 These check declarations without output, emit Form ISA words, and build a
-bare-metal RV64 ELF respectively. A program without proofs can still compile.
+bare-metal RV64 ELF respectively.
+
+## What Form accepts
+
+Form 0.4.0 checks declaration-only libraries as before. `--check` still
+requires a declaration. For executable input, ordinary modes (including
+`--check`) require one of these links by default:
+
+- For Sys or `registers`, prove the last instruction’s destination with
+  `by affine`. With `--object --return`, prove every returned register
+  and make sure the program writes at least one of them.
+- For the whole Form ISA image, follow `examples/image.form`. Use the first
+  actual `@image` in a theorem of the literal shape
+  `forall (P : I -> Prop), P expected -> P @image`, where `I` and `expected`
+  name earlier globals. Do not use inference or transparent `let` aliases
+  in that statement. The ordinary term kernel checks the proof. Neither
+  `@source` nor `@payload` alone qualifies.
+- For systems, use strict `architecture 2` as below. Explicitly trusted
+  interfaces remain assumptions, not proved procedures.
+
+Raw code without a qualifying proof, plain systems and architecture 1
+systems need `--unverified`. Put it among the options or at the end of
+one invocation. It waives only missing linkage, never a supplied check.
+For architecture 1 use an unprefixed digest. The option cannot relax
+architecture 2 or accompany `--architecture '2:…'`.
+
+There is no opt-out for `--build`, `--port`, `--rebuild`, `--bare-request`
+or control modes. `--rebuild` handles trusted internal modules separately.
+`--bare-request` only transports input. The bare compiler has no opt-out.
+Admission does not prove all emitted machine code correct.
 
 ## Language version and release
 
-Beside `form-0.2.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+Beside `form-0.4.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.2.0 (annotated tag `v0.2.0`).
+`./form --version` reports Form 0.4.0.
 
 The version identifies the language and toolchain, not a kernel or hardware
 certification. Pin the compiler independently. `REVISION` identifies the
@@ -42,8 +71,8 @@ inputs modulo 2^64. `exact_row` fails because it also checks operand order.
 
 ## Require an architecture check
 
-A read permission cannot tell a load from the wrong address. Form 0.2.0
-can require a model of the load as well. Save the next two blocks exactly,
+A read permission cannot tell a load from the wrong address. Since 0.2.0,
+Form can require a model of the load as well. Save the next two blocks exactly,
 using LF line endings and a final LF. First, `A.form`:
 
 ```text
@@ -82,7 +111,7 @@ flow readSlot ReadPlan
 The builder pins the profile version, SHA-256 of `Model.form` and ordered
 module names. For this single module with no imports, the profile pins the
 SHA-256 of the byte `A`, NUL, all of `A.form` and NUL. Use the same pin with
-`--check` or `--proof-frame`. Plain `system` with no pin is not protected.
+`--check` or `--proof-frame`. A plain `system` is rejected by default.
 
 Change `load64 p 0` to `load64 p 8`. The snapshot now fails. Even if you
 update **both** hashes in a test copy, the load still has permission to
