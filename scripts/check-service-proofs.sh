@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if (( $# > 1 )); then echo 'usage: scripts/check-service-proofs.sh [paired.elf]' >&2; exit 2; fi
-lean --run scripts/kernel/Imports.lean
+python3 scripts/kernel/check-imports.py --self-test >/dev/null
+python3 scripts/kernel/check-imports.py
 # Form ports of the self-contained witness imports (no Lean, no axioms).
 ./form --check FormLang/BootPortSetup.form >/dev/null
 ./form --check FormLang/ServicePilotPorts.form >/dev/null
