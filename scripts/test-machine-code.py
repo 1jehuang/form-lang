@@ -65,6 +65,35 @@ def trials(d):
             image = pinned
         stages.append((mode, rows, image))
     clean = [rv, reg, wide, stack, swap, copy, vector, *stages]
+    # Inline scalar rows include subwords, which RV64 cannot lower.
+    widths = []
+    spill = ''.join(f'S L {i} {i}\n' for i in range(6, 27))
+    for name, pressure, prologue in [('fullreg', '', 0x53), ('fullspill', spill, 0x31)]:
+        src = d / f'{name}.form'
+        src.write_text(pressure + """A 16
+0 1 18446744073709551615 0
+1 1 1 2
+2 2 1 2
+3 1 1 0
+4 2 2 0
+5 0 0 0
+8 1 1 0
+9 2 2 0
+8 1 1 1
+9 2 2 1
+8 1 1 2
+9 2 2 2
+6 1 1 12
+6 2 0 3
+7 1 14 0
+7 0 1 0
+""")
+        rows = emit(src, 'rows', '--unverified', '--kind', 'form')
+        obj = emit(src, 'o', '--unverified', '--object', name, '--base', '4096', '--return', '1,2')
+        if obj.read_bytes()[64] != prologue:
+            raise AssertionError(f'unexpected {name} allocation')
+        widths.append(('sysv', rows, obj, name, '4096', '1,2'))
+    clean.extend(widths)
     check(clean)
 
     def flip(job, offset, field=2):
@@ -83,6 +112,10 @@ def trials(d):
               flip(reg, code.index(b'\x0f\x84', 64) + 2),  # conditional displacement
               flip(reg, code.index(b'\x48\x89\xf0', 64) + 2),  # return move
               (*reg[:5], '2,1'), (*reg[:4], '4097', reg[5]), (*reg[:3], 'other', *reg[4:])]
+    for job in widths:
+        # Change byte to halfword independently in valid rows and MOVZX.
+        faults.extend([flip(job, -10 * 32 + 24, 1), flip(job, -9 * 32 + 24, 1),
+                       flip(job, job[2].read_bytes().index(b'\x0f\xb6', 64) + 1)])
     for fault in faults:
         check([fault], reject=True)
     print(f'PASS: {len(clean)} machine controls, {len(faults)} exact refusals')

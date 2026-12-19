@@ -1,3 +1,4 @@
+import FormLang.Machine.RankCheck
 import FormLang.Machine.BareCPU
 import FormLang.Machine.StackBound
 import FormLang.Machine.SourceClock
@@ -64,6 +65,54 @@ def guardTests (f : Proc.File) : IO Unit := do
     expectGuard "call" (stmt (0x12d008-delta) (.call 0 [])) ok
     expectGuard "enter" (stmt (0x12d018-delta) (.enter 0 1)) ok
 
+open DepthGraph in
+private def rankTests (f : File) (k : Kernel.Image) : IO Unit := do
+  let seed := EndToEnd.spec f k (world 0) 0
+  let g : Frame := ⟨fun _ => 0, 0x160000, 0x150000⟩
+  let parent : Frame := { g with bp := 0x161000 }
+  let check (label : String) (x : Out) (want : Option RankCheck.Obstacle) : IO Unit := do
+    let s := { seed with top := 0x16d000, out := { seed.out with next := .inside x } }
+    let got := RankCheck.check f k s
+    unless got == want do
+      throw <| IO.userError s!"{label} at {x.pc}: expected {repr want}, got {repr got}"
+  let target := classify k
+  let edge (a b : Kind) : IO Site := do
+    let some d := k.sites.find? (fun d => kind d.owner == a && match d.stmt with
+      | .call q _ => target q == b
+      | _ => false) | throw <| IO.userError s!"missing {repr a} to {repr b}"
+    return d
+  let scan ← edge .scan .fd
+  for (a,b,v) in ([(.walk,.walk,4),(.elf,.elf,0),(.event,.scan,8)] : List (Kind × Kind × Word)) do
+    let d ← edge a b
+    let test (m : RAM) (ok : Bool) := check d.owner ⟨d.pc,{ g with mem := m },[]⟩
+      (if ok then none else some (.rank d.pc))
+    let m := writeLE (writeLE (writeLE g.mem g.bp parent.bp 8) (g.slot 2) v 8) (g.slot 12) 3 8
+    test m true
+    test (writeLE m (g.slot 2) (v+1) 8) false
+    -- The scan tag lives one frame farther back, across fdReady.
+    let tagged := if a == .event then writeLE m (parent.bp+8) (UInt64.ofNat scan.fall) 8
+      else writeLE m (g.bp+8) (UInt64.ofNat d.fall) 8
+    test tagged false
+    if a == .walk then
+      test (writeLE tagged (parent.slot 12) v 8) true
+      test (writeLE m (g.slot 12) 4 8) false
+      test (writeLE (writeLE m (g.slot 2) 5 8) (g.slot 12) 4 8) false
+  let some d := k.sites.find? (fun d => d.stmt matches .store .q (.slot _) _ _)
+    | throw <| IO.userError "missing indirect store"
+  if let .store _ (.slot i) _ disp := d.stmt then
+    for (p,j) in ([(0xffff8,none),(0xffff9,some 7),(0x15fffd,some 3),
+        (0xfffffffffffffffc,none)] : List (Word × Option Nat)) do
+      let m := writeLE g.mem (g.slot i) (p-disp) 8
+      check "store" ⟨d.pc,{ g with mem := m },[]⟩ (j.map (.write d.pc))
+  let port (op : Primitives.Op) (p n : Word) (j : Option Nat) :=
+    let pc := GateOrigins.Route.pc k.raw (.port op)
+    check "requested extent" ⟨pc,g,[(.di,p),(.si,n),(.dx,n)]⟩ (j.map (.write pc))
+  port (.memory .kFill) 0xfffffffffffffff8 0x100008 none
+  port (.memory .kFill) 0xfffffffffffffff8 0x100009 (some 0x100008)
+  port (.memory .kSetWords) 0x200000 (2^61) (some (2^64 - 0x100000))
+  port .entropy 0xffff8 8 none
+  port .entropy 0xffff8 9 (some 8)
+
 private def bytes (es : List Ports.Event) : IO (List RawConsole.Event) := do
   let mut r := []
   for e in es do
@@ -95,6 +144,8 @@ def refuse (f : File) (k : Kernel.Image) (arg : Word) : IO Unit := do
       unless x.pc == pc && x.frame.sp == c.f.sp && x.frame.bp == c.f.bp do
         throw <| IO.userError s!"control mismatch at {j}"
       let e := w.input j
+      if let some err := RankCheck.check f k s then
+        throw <| IO.userError s!"local guard: {repr err}"
       unless Preflight.check f k s e do throw <| IO.userError s!"guard at {j}, pc {pc}"
       let some u := Session.perform f k e t | throw <| IO.userError s!"step {j}"
       t := u
@@ -216,6 +267,8 @@ private def handler (f : File) (k : Kernel.Image) (timer : Bool) : IO Unit := do
       unless pc == x.pc && c.f.sp == x.frame.sp && c.f.bp == x.frame.bp do
         throw <| IO.userError s!"{tag} control {j}"
       let e := w.input ticks
+      if let some err := RankCheck.check f k s then
+        throw <| IO.userError s!"local guard: {repr err}"
       unless Preflight.check f k s e do throw <| IO.userError s!"{tag} guard at {pc}"
       let width := SourceClock.width k s
       for i in [:width] do
@@ -249,6 +302,7 @@ def main (args : List String) : IO Unit := do
     throw <| IO.userError "unpriced recursion"
   let b := StackRank.price k
   IO.println s!"PASS: stack start {b.entry k.start}, trap {b.entry k.trap}, charge 336"
+  rankTests f k
   guardTests f
   deliveries f k
   handler f k false
