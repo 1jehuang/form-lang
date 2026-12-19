@@ -3,8 +3,8 @@
 
 Checks FormLang/TsoPool*.form with ./form plus mutants. Every Rust snapshot is then
 checked in Form against the TsoPool model (FormLang/TsoPoolOracle.form, po_line), in
-parallel chunks cached by content hash. The legacy Lean probe (lake) still runs as a
-cross-check until it is retired. Optional argument: rust-kernel root.
+parallel chunks cached by content hash; Rust mutants must differ from that verified
+output. No Lean. Optional argument: rust-kernel root.
 This tests sequential data correspondence, NOT hardware or compiler refinement.
 Each snapshot has one contiguous region, coherent count/hint/optional summary,
 empty stack, no pin/CoW/charge. Compare result/address, bump start and remaining
@@ -64,7 +64,7 @@ def oracle_line(i, row, out):
     """One snapshot as a PLine theorem: the TsoPool model probe equals the Rust output."""
     op, n, cursor, w, f, *bm = row
     ret, nxt, rem, *cells = out
-    heap = [bm[0] if bm else 0, cursor, *bm]  # Lean probe: m 1 = cursor, m a = bm[a-2]
+    heap = [bm[0] if bm else 0, cursor, *bm]  # probe heap: m 1 = cursor, m a = bm[a-2]
     args = f'{OPS[op]} {hexN(n)} {hexN(w)} {hexN(f)} i{i} {hexN(ret)} {hexN(nxt)} {hexN(rem)} e{i}'
     return (f'def i{i} : BL := {hexBL(heap)}\ndef e{i} : BL := {hexBL(cells)}\n'
             f'theorem v{i} : PLine {args} :=\n  po_line {args} (fun (P : Bit -> Prop) (q : P yes) => q)\n')
@@ -186,9 +186,7 @@ def main():
     def run(cmd):
         return subprocess.check_output(cmd, input=vectors, cwd=ROOT, text=True).splitlines()
 
-    expected = run(['lake', 'env', 'lean', '--run', 'scripts/TsoPoolProbe.lean'])
-    if len(expected) != len(rows):
-        raise AssertionError('Lean oracle did not process every vector')
+    expected = None  # the Form-checked unmutated Rust output
     host = (ROOT / 'scripts/tso-pool-probe.rs').read_text()
     host += '\nimpl FrameAllocator {\n' + '\n'.join(methods((src / 'mm.rs').read_text())) + '\n}\n'
     modules = ('frame_bitmap', 'frame_bump', 'frame_stack')
@@ -218,14 +216,12 @@ def main():
             actual = run([work / 'probe'])
             if len(actual) != len(rows):
                 raise AssertionError('incomplete Rust output')
-            differences = [i for i, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1]]
             if not mutation:
-                if differences:
-                    i = differences[0]
-                    raise AssertionError(f'{rows[i]}: Lean={expected[i]}, Rust={actual[i]}')
-                print(f'{src}: {len(rows)} HAL/Lean pool snapshots agree')
                 form_oracle(rows, actual)
-            elif not differences:
+                expected = actual
+                continue
+            differences = [i for i, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1]]
+            if not differences:
                 raise AssertionError(f'surviving mutant: {label}')
             else:
                 print(f'Control rejected: {label} ({len(differences)} mismatches)')
