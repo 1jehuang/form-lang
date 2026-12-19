@@ -327,7 +327,9 @@ GATES = [
     ('BitVec',
      ['bv_map2_tb', 'bv_ext', 'bv_trunc_mod', 'bv_tb_val', 'bv_not_val', 'bv_decide', 'bv_demorgan',
       'bv_shr_val', 'bv_shr_tb', 'bv_extract_val', 'bv_extract_tb', 'bv_shl_val', 'bv_tw_hi', 'bv_tw_lo',
-      'bv_concat_val', 'bv_concat_tb', 'bv_extract_concat_lo', 'bv_extract_concat_hi', 'bv_inst_not'],
+      'bv_concat_val', 'bv_concat_tb', 'bv_extract_concat_lo', 'bv_extract_concat_hi', 'bv_inst_not',
+      'bv_add_comm', 'bv_add_assoc', 'bv_add_zero', 'bv_add_neg', 'bv_sub_add_neg', 'bv_add_sub_cancel', 'bv_sub_self',
+      'bn_map2_val', 'bv64_not', 'bv64_and', 'bv64_lit'],
      # Bitwise not must flip the bit.
      'def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a no yes',
      'def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a yes yes',

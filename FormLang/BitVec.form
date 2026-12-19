@@ -461,3 +461,107 @@ def bvTen : Nat := add bvFive bvFive
 def bvThree : Nat := succ (succ (succ zero))
 theorem bv_inst_not : Eq Nat (bvNot (succ bvThree) bvFive) bvTen := eq_refl bvTen
 theorem bv_inst_concat : Eq Nat (bvConcat two (succ two) one) (succ (add bvTen two)) := eq_refl (succ (add bvTen two))
+
+# ---------------------------------------------------------------------------
+# Modular add/sub algebra (Lean BitVec.add_comm/add_assoc/add_zero/add_neg/add_sub_cancel).
+theorem bv_mod_addl (p : Nat) (pos : Lt zero p) (a b : Nat) : Eq Nat (natMod (add (natMod a p) b) p) (natMod (add a b) p) :=
+  @eq_symm Nat (natMod (add a b) p) (natMod (add (natMod a p) b) p)
+    (@eq_subst Nat (add (mul (natDiv a p) p) (natMod a p)) a (fun (z : Nat) => Eq Nat (natMod (add z b) p) (natMod (add (natMod a p) b) p)) (div_mod p a)
+      (@eq_trans Nat (natMod (add (add (mul (natDiv a p) p) (natMod a p)) b) p) (natMod (add (mul (natDiv a p) p) (add (natMod a p) b)) p) (natMod (add (natMod a p) b) p)
+        (@eq_congr Nat Nat (add (add (mul (natDiv a p) p) (natMod a p)) b) (add (mul (natDiv a p) p) (add (natMod a p) b)) (fun (z : Nat) => natMod z p) (add_assoc (mul (natDiv a p) p) (natMod a p) b))
+        (mul_add_mod p (natDiv a p) (add (natMod a p) b) pos)))
+theorem bv_mod_addr (p : Nat) (pos : Lt zero p) (a b : Nat) : Eq Nat (natMod (add a (natMod b p)) p) (natMod (add a b) p) :=
+  @eq_trans Nat (natMod (add a (natMod b p)) p) (natMod (add (natMod b p) a) p) (natMod (add a b) p)
+    (@eq_congr Nat Nat (add a (natMod b p)) (add (natMod b p) a) (fun (z : Nat) => natMod z p) (add_comm a (natMod b p)))
+    (@eq_trans Nat (natMod (add (natMod b p) a) p) (natMod (add b a) p) (natMod (add a b) p) (bv_mod_addl p pos b a)
+      (@eq_congr Nat Nat (add b a) (add a b) (fun (z : Nat) => natMod z p) (add_comm b a)))
+theorem bv_add_comm (n a b : Nat) : Eq Nat (bvAdd n a b) (bvAdd n b a) :=
+  @eq_congr Nat Nat (add a b) (add b a) (fun (z : Nat) => natMod z (pow2 n)) (add_comm a b)
+theorem bv_add_assoc (n a b c : Nat) : Eq Nat (bvAdd n (bvAdd n a b) c) (bvAdd n a (bvAdd n b c)) :=
+  @eq_trans Nat (bvAdd n (bvAdd n a b) c) (natMod (add (add a b) c) (pow2 n)) (bvAdd n a (bvAdd n b c))
+    (bv_mod_addl (pow2 n) (pow2_pos n) (add a b) c)
+    (@eq_trans Nat (natMod (add (add a b) c) (pow2 n)) (natMod (add a (add b c)) (pow2 n)) (bvAdd n a (bvAdd n b c))
+      (@eq_congr Nat Nat (add (add a b) c) (add a (add b c)) (fun (z : Nat) => natMod z (pow2 n)) (add_assoc a b c))
+      (@eq_symm Nat (bvAdd n a (bvAdd n b c)) (natMod (add a (add b c)) (pow2 n)) (bv_mod_addr (pow2 n) (pow2_pos n) a (add b c))))
+theorem bv_add_zero (n a : Nat) (h : bvOk n a) : Eq Nat (bvAdd n a zero) a :=
+  @and_right (Eq Nat (natDiv a (pow2 n)) zero) (Eq Nat (natMod a (pow2 n)) a) (mod_small a (pow2 n) h)
+theorem bv_zero_add (n a : Nat) (h : bvOk n a) : Eq Nat (bvAdd n zero a) a :=
+  @eq_trans Nat (bvAdd n zero a) (bvAdd n a zero) a (bv_add_comm n zero a) (bv_add_zero n a h)
+# Two's complement negation (Lean -x = 2^n - x mod 2^n).
+def bvNeg : Nat -> Nat -> Nat := fun (n a : Nat) => natMod (natSub (pow2 n) (natMod a (pow2 n))) (pow2 n)
+theorem bv_neg_cancel (n b : Nat) : Eq Nat (natMod (add b (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) zero :=
+  @eq_trans Nat (natMod (add b (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) (natMod (add (natMod b (pow2 n)) (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) zero
+    (@eq_symm Nat (natMod (add (natMod b (pow2 n)) (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) (natMod (add b (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n))
+      (bv_mod_addl (pow2 n) (pow2_pos n) b (natSub (pow2 n) (natMod b (pow2 n)))))
+    (@eq_subst Nat (pow2 n) (add (natMod b (pow2 n)) (natSub (pow2 n) (natMod b (pow2 n)))) (fun (z : Nat) => Eq Nat (natMod z (pow2 n)) zero)
+      (@eq_trans Nat (pow2 n) (add (natSub (pow2 n) (natMod b (pow2 n))) (natMod b (pow2 n))) (add (natMod b (pow2 n)) (natSub (pow2 n) (natMod b (pow2 n))))
+        (@eq_symm Nat (add (natSub (pow2 n) (natMod b (pow2 n))) (natMod b (pow2 n))) (pow2 n) (sub_add_le (natMod b (pow2 n)) (pow2 n) (lt_le (natMod b (pow2 n)) (pow2 n) (mod_lt (pow2 n) (pow2_pos n) b))))
+        (add_comm (natSub (pow2 n) (natMod b (pow2 n))) (natMod b (pow2 n))))
+      (@eq_subst Nat (mul one (pow2 n)) (pow2 n) (fun (z : Nat) => Eq Nat (natMod z (pow2 n)) zero) (one_mul (pow2 n)) (mul_mod_self (pow2 n) one (pow2_pos n))))
+theorem bv_add_neg (n a : Nat) : Eq Nat (bvAdd n a (bvNeg n a)) zero :=
+  @eq_trans Nat (bvAdd n a (bvNeg n a)) (natMod (add a (natSub (pow2 n) (natMod a (pow2 n)))) (pow2 n)) zero
+    (bv_mod_addr (pow2 n) (pow2_pos n) a (natSub (pow2 n) (natMod a (pow2 n)))) (bv_neg_cancel n a)
+# Lean BitVec.sub_def: a - b = a + -b.
+theorem bv_sub_add_neg (n a b : Nat) : Eq Nat (bvSub n a b) (bvAdd n a (bvNeg n b)) :=
+  @eq_symm Nat (bvAdd n a (bvNeg n b)) (bvSub n a b) (bv_mod_addr (pow2 n) (pow2_pos n) a (natSub (pow2 n) (natMod b (pow2 n))))
+# Lean BitVec.add_sub_cancel: a + b - b = a.
+theorem bv_add_sub_cancel (n a b : Nat) (h : bvOk n a) : Eq Nat (bvSub n (bvAdd n a b) b) a :=
+  @eq_trans Nat (bvSub n (bvAdd n a b) b) (natMod (add (add a b) (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) a
+    (bv_mod_addl (pow2 n) (pow2_pos n) (add a b) (natSub (pow2 n) (natMod b (pow2 n))))
+    (@eq_trans Nat (natMod (add (add a b) (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) (natMod (add a (add b (natSub (pow2 n) (natMod b (pow2 n))))) (pow2 n)) a
+      (@eq_congr Nat Nat (add (add a b) (natSub (pow2 n) (natMod b (pow2 n)))) (add a (add b (natSub (pow2 n) (natMod b (pow2 n))))) (fun (z : Nat) => natMod z (pow2 n)) (add_assoc a b (natSub (pow2 n) (natMod b (pow2 n)))))
+      (@eq_trans Nat (natMod (add a (add b (natSub (pow2 n) (natMod b (pow2 n))))) (pow2 n)) (natMod (add a (natMod (add b (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n))) (pow2 n)) a
+        (@eq_symm Nat (natMod (add a (natMod (add b (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n))) (pow2 n)) (natMod (add a (add b (natSub (pow2 n) (natMod b (pow2 n))))) (pow2 n))
+          (bv_mod_addr (pow2 n) (pow2_pos n) a (add b (natSub (pow2 n) (natMod b (pow2 n))))))
+        (@eq_subst Nat zero (natMod (add b (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) (fun (z : Nat) => Eq Nat (natMod (add a z) (pow2 n)) a)
+          (@eq_symm Nat (natMod (add b (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)) zero (bv_neg_cancel n b))
+          (bv_add_zero n a h))))
+theorem bv_sub_self (n a : Nat) : Eq Nat (bvSub n a a) zero :=
+  @eq_trans Nat (bvSub n a a) (bvAdd n a (bvNeg n a)) zero (bv_sub_add_neg n a a) (bv_add_neg n a)
+
+# ---------------------------------------------------------------------------
+# Binary-backed bitwise ops (for concrete wide instances): computed on BinNat N,
+# bridged to the unary-spec bvMap2 through val.
+def bnMap2 : (Bit -> Bit -> Bit) -> Nat -> N -> N -> N := fun (f : Bit -> Bit -> Bit) =>
+  natRec (fun (n : Nat) => N -> N -> N) (fun (a b : N) => nz)
+    (fun (n : Nat) (r : N -> N -> N) (a b : N) => ncons (f (low a) (low b)) (r (shr a) (shr b)))
+theorem bn_lsb (a : N) : Eq Bit (bvLsb (val a)) (low a) :=
+  @eq_subst Nat (add (bval (low a)) (twice (val (shr a)))) (val a) (fun (z : Nat) => Eq Bit (bvLsb z) (low a))
+    (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a)) (bv_cons_lsb (low a) (val (shr a)))
+theorem bn_half (a : N) : Eq Nat (half (val a)) (val (shr a)) :=
+  @eq_subst Nat (add (bval (low a)) (twice (val (shr a)))) (val a) (fun (z : Nat) => Eq Nat (half z) (val (shr a)))
+    (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a)) (bv_cons_half (low a) (val (shr a)))
+def BnM : (Bit -> Bit -> Bit) -> Nat -> Prop := fun (f : Bit -> Bit -> Bit) (k : Nat) =>
+  forall (a b : N), Eq Nat (val (bnMap2 f k a b)) (bvMap2 f k (val a) (val b))
+theorem bn_map2_val (f : Bit -> Bit -> Bit) : forall (k : Nat), BnM f k :=
+  natInd (BnM f) (fun (a b : N) => eq_refl zero)
+    (fun (k : Nat) (ih : BnM f k) (a b : N) =>
+      @eq_trans Nat (val (bnMap2 f (succ k) a b)) (add (bval (f (low a) (low b))) (twice (val (bnMap2 f k (shr a) (shr b))))) (bvMap2 f (succ k) (val a) (val b))
+        (val_cons (f (low a) (low b)) (bnMap2 f k (shr a) (shr b)))
+        (@eq_subst Nat (val (shr a)) (half (val a)) (fun (z : Nat) => Eq Nat (add (bval (f (low a) (low b))) (twice (val (bnMap2 f k (shr a) (shr b))))) (add (bval (f (bvLsb (val a)) (bvLsb (val b)))) (twice (bvMap2 f k z (half (val b))))))
+          (@eq_symm Nat (half (val a)) (val (shr a)) (bn_half a))
+          (@eq_subst Nat (val (shr b)) (half (val b)) (fun (z : Nat) => Eq Nat (add (bval (f (low a) (low b))) (twice (val (bnMap2 f k (shr a) (shr b))))) (add (bval (f (bvLsb (val a)) (bvLsb (val b)))) (twice (bvMap2 f k (val (shr a)) z))))
+            (@eq_symm Nat (half (val b)) (val (shr b)) (bn_half b))
+            (@eq_subst Bit (low a) (bvLsb (val a)) (fun (u : Bit) => Eq Nat (add (bval (f (low a) (low b))) (twice (val (bnMap2 f k (shr a) (shr b))))) (add (bval (f u (bvLsb (val b)))) (twice (bvMap2 f k (val (shr a)) (val (shr b))))))
+              (@eq_symm Bit (bvLsb (val a)) (low a) (bn_lsb a))
+              (@eq_subst Bit (low b) (bvLsb (val b)) (fun (u : Bit) => Eq Nat (add (bval (f (low a) (low b))) (twice (val (bnMap2 f k (shr a) (shr b))))) (add (bval (f (low a) u)) (twice (bvMap2 f k (val (shr a)) (val (shr b))))))
+                (@eq_symm Bit (bvLsb (val b)) (low b) (bn_lsb b))
+                (@eq_congr Nat Nat (val (bnMap2 f k (shr a) (shr b))) (bvMap2 f k (val (shr a)) (val (shr b))) (fun (z : Nat) => add (bval (f (low a) (low b))) (twice z)) (ih (shr a) (shr b))))))))
+# Width-64 instance, decided on binary literals: ~~~(2^64) at width 64 is 2^64 - 1,
+# and (2^64 - 1) &&& 8 = 8 (BinNat's p8 is the literal 8).
+def bvW64 : Nat := mul eight eight
+def bnOne : N := n1 nz
+def bnP64 : N := shlK bvW64 bnOne
+def bnM64 : N := nsub bnP64 bnOne
+theorem bv64_not_dec : Holds (neq (bnMap2 (fun (a b : Bit) => bvNotB a) bvW64 bnP64 nz) bnM64) by decide
+theorem bv64_not : Eq Nat (bvNot bvW64 (val bnP64)) (val bnM64) :=
+  @eq_trans Nat (bvNot bvW64 (val bnP64)) (val (bnMap2 (fun (a b : Bit) => bvNotB a) bvW64 bnP64 nz)) (val bnM64)
+    (@eq_symm Nat (val (bnMap2 (fun (a b : Bit) => bvNotB a) bvW64 bnP64 nz)) (bvNot bvW64 (val bnP64)) (bn_map2_val (fun (a b : Bit) => bvNotB a) bvW64 bnP64 nz))
+    (neq_sound (bnMap2 (fun (a b : Bit) => bvNotB a) bvW64 bnP64 nz) bnM64 bv64_not_dec)
+theorem bv64_and_dec : Holds (neq (bnMap2 bvAndB bvW64 bnM64 p8) p8) by decide
+theorem bv64_and : Eq Nat (bvAnd bvW64 (val bnM64) (val p8)) (val p8) :=
+  @eq_trans Nat (bvAnd bvW64 (val bnM64) (val p8)) (val (bnMap2 bvAndB bvW64 bnM64 p8)) (val p8)
+    (@eq_symm Nat (val (bnMap2 bvAndB bvW64 bnM64 p8)) (bvAnd bvW64 (val bnM64) (val p8)) (bn_map2_val bvAndB bvW64 bnM64 p8))
+    (neq_sound (bnMap2 bvAndB bvW64 bnM64 p8) p8 bv64_and_dec)
+# The binary literal is 2^64 (no unary evaluation: proved symbolically).
+theorem bv64_lit : Eq Nat (val bnP64) (mul (pow2 bvW64) (val bnOne)) := shlK_sound bvW64 bnOne
