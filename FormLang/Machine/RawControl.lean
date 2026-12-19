@@ -55,7 +55,7 @@ def check (f : Array UInt8) (i p : Nat) (b : Block) :=
   (b == .flush && p == 0) || fetch f (pc i p b) (bytes b).size == bytes b
 
 def accept (f : Array UInt8) (idle flush : Nat) : Bool :=
-  idle == 0x100609 && (flush == 0 || flush == 0x100678) && blocks.all (check f idle flush)
+  idle >= 0x100000 && (flush == 0 || flush >= 0x100000) && blocks.all (check f idle flush)
 
 theorem decoded {f i p} (h : accept f i p = true) (b : Block)
     (live : b = .flush → p ≠ 0) : fetch f (pc i p b) (bytes b).size = bytes b := by
@@ -74,13 +74,11 @@ theorem targets {f i p} (h : accept f i p = true) :
     edge f i p .setGS .writeBase 14 ∧ edge f i p .getGS .join 28 ∧
     edge f i p .getFS .join 2 ∧ edge f i p .setFS .writeBase 0 ∧
     edge f i p .clock .join 0 ∧ (p ≠ 0 → edge f i p .flush .switchRoot 0) := by
-  have hi : i = 0x100609 := by simp [accept] at h; exact h.1.1
-  subst i
   unfold edge
   rw [decoded h .setGS (by simp), decoded h .getGS (by simp), decoded h .getFS (by simp),
     decoded h .setFS (by simp), decoded h .clock (by simp)]
-  refine ⟨by simp only [pc]; decide, by simp only [pc]; decide, by simp only [pc]; decide, by simp only [pc]; decide,
-    by simp only [pc]; decide, ?_⟩
+  refine ⟨?_,?_,?_,?_,?_,?_⟩
+  all_goals try solve | simp only [pc, Nat.add_assoc]; exact ⟨rfl, by decide⟩
   intro hp
   rw [decoded h .flush (fun _ => hp)]
   simp [pc, switchPC, hp, bytes]

@@ -230,7 +230,7 @@ def process (a : Input) (source : String) (entry : Bool) : E (Input × Bool) := 
     else
       out ← declaration out pending
       pending := ""
-      if line == "system implements Architecture" || line == "system" then sys := true
+      if line == "system implements Architecture" then sys := true
       else pending := line
   out ← declaration out pending
   return (← executable out rows.reverse entry, sys)
