@@ -1,0 +1,106 @@
+import TsoModel
+
+# Port of FormLang/Experiments/RustClosure.lean: conditional safety for a
+# transition model. The Lean inductive Reachable is encoded impredicatively
+# (least predicate closed under start and next). rc_start and rc_next are
+# its constructors, and applying a proof of it is its induction. Bool becomes
+# Bit (Lean false is no).
+# Status: finite_execution_safe, checked_execution_safe and
+# missing_edge_unsound are all PROVED. No axioms.
+
+def RcReach : forall (S : Type), (S -> Prop) -> (S -> S -> Prop) -> S -> Prop :=
+  fun (S : Type) (initial : S -> Prop) (step : S -> S -> Prop) (s : S) =>
+    forall (P : S -> Prop), (forall (x : S), initial x -> P x) -> (forall (x y : S), P x -> step x y -> P y) -> P s
+
+theorem rc_start (S : Type) (initial : S -> Prop) (step : S -> S -> Prop) (s : S) (h : initial s) : RcReach S initial step s :=
+  fun (P : S -> Prop) (b : forall (x : S), initial x -> P x) (n : forall (x y : S), P x -> step x y -> P y) => b s h
+
+theorem rc_next (S : Type) (initial : S -> Prop) (step : S -> S -> Prop) (s t : S) (r : RcReach S initial step s) (e : step s t) :
+    RcReach S initial step t :=
+  fun (P : S -> Prop) (b : forall (x : S), initial x -> P x) (n : forall (x y : S), P x -> step x y -> P y) => n s t (r P b n) e
+
+# Only edges out of actually reachable states need a preservation proof.
+theorem rc_finite_execution_safe (S : Type) (initial inv : S -> Prop) (step : S -> S -> Prop)
+    (base : forall (s : S), initial s -> inv s)
+    (localStep : forall (s t : S), RcReach S initial step s -> step s t -> inv s -> inv t)
+    (endState : S) (run : RcReach S initial step endState) : inv endState :=
+  @and_right (RcReach S initial step endState) (inv endState)
+    (run (fun (x : S) => And (RcReach S initial step x) (inv x))
+      (fun (x : S) (h : initial x) => @and_intro (RcReach S initial step x) (inv x) (rc_start S initial step x h) (base x h))
+      (fun (x y : S) (p : And (RcReach S initial step x) (inv x)) (e : step x y) =>
+        @and_intro (RcReach S initial step y) (inv y)
+          (rc_next S initial step x y (@and_left (RcReach S initial step x) (inv x) p) e)
+          (localStep x y (@and_left (RcReach S initial step x) (inv x) p) e (@and_right (RcReach S initial step x) (inv x) p))))
+
+# Coverage is measured against the actual graph, not the checked subgraph.
+theorem rc_checked_execution_safe (S : Type) (initial inv : S -> Prop) (step checked : S -> S -> Prop)
+    (base : forall (s : S), initial s -> inv s)
+    (cover : forall (s t : S), RcReach S initial step s -> step s t -> checked s t)
+    (preserve : forall (s t : S), RcReach S initial step s -> checked s t -> inv s -> inv t)
+    (endState : S) (run : RcReach S initial step endState) : inv endState :=
+  rc_finite_execution_safe S initial inv step base
+    (fun (s t : S) (reach : RcReach S initial step s) (edge : step s t) => preserve s t reach (cover s t reach edge)) endState run
+
+# The counterexample: checking only the safe self-loop misses the exit to an unsafe state.
+def rcInit : Bit -> Prop := fun (s : Bit) => Same s no
+def rcStep : Bit -> Bit -> Prop := fun (s t : Bit) => Same s no
+def rcChecked : Bit -> Bit -> Prop := fun (s t : Bit) => And (Same s no) (Same t no)
+
+def RcClaim : (Bit -> Prop) -> (Bit -> Prop) -> (Bit -> Bit -> Prop) -> (Bit -> Bit -> Prop) -> Prop :=
+  fun (initial inv : Bit -> Prop) (step checked : Bit -> Bit -> Prop) =>
+    And (forall (s : Bit), initial s -> inv s)
+    (And (forall (s t : Bit), checked s t -> step s t)
+    (And (Ex Bit (fun (s : Bit) => Ex Bit (fun (t : Bit) => And (initial s) (checked s t))))
+    (And (forall (s t : Bit), RcReach Bit initial step s -> checked s t -> inv s -> inv t)
+      (Ex Bit (fun (s : Bit) => Ex Bit (fun (t : Bit) =>
+        And (RcReach Bit initial step s) (And (step s t) (And (Not (checked s t))
+          (And (RcReach Bit initial step t) (Not (inv t)))))))))))
+
+theorem rc_yes_not_no (h : Same yes no) : Falsity := holds_no (h Holds decide)
+theorem rc_no_no : Same no no := fun (P : Bit -> Prop) (p : P no) => p
+
+def RcBad : Prop :=
+  And (RcReach Bit rcInit rcStep no) (And (rcStep no yes) (And (Not (rcChecked no yes))
+    (And (RcReach Bit rcInit rcStep yes) (Not (rcInit yes)))))
+
+theorem rc_bad : RcBad :=
+  have r0 : RcReach Bit rcInit rcStep no := rc_start Bit rcInit rcStep no rc_no_no;
+  have r1 : RcReach Bit rcInit rcStep yes := rc_next Bit rcInit rcStep no yes r0 rc_no_no;
+  @and_intro (RcReach Bit rcInit rcStep no) (And (rcStep no yes) (And (Not (rcChecked no yes)) (And (RcReach Bit rcInit rcStep yes) (Not (rcInit yes))))) r0
+    (@and_intro (rcStep no yes) (And (Not (rcChecked no yes)) (And (RcReach Bit rcInit rcStep yes) (Not (rcInit yes)))) rc_no_no
+      (@and_intro (Not (rcChecked no yes)) (And (RcReach Bit rcInit rcStep yes) (Not (rcInit yes)))
+        (fun (c : rcChecked no yes) => rc_yes_not_no (@and_right (Same no no) (Same yes no) c))
+        (@and_intro (RcReach Bit rcInit rcStep yes) (Not (rcInit yes)) r1 rc_yes_not_no)))
+
+theorem rc_claim : RcClaim rcInit rcInit rcStep rcChecked :=
+  @and_intro (forall (s : Bit), rcInit s -> rcInit s) _
+    (fun (s : Bit) (h : rcInit s) => h)
+    (@and_intro (forall (s t : Bit), rcChecked s t -> rcStep s t) _
+      (fun (s t : Bit) (h : rcChecked s t) => @and_left (Same s no) (Same t no) h)
+      (@and_intro (Ex Bit (fun (s : Bit) => Ex Bit (fun (t : Bit) => And (rcInit s) (rcChecked s t)))) _
+        (ex_intro (fun (s : Bit) => Ex Bit (fun (t : Bit) => And (rcInit s) (rcChecked s t))) no
+          (ex_intro (fun (t : Bit) => And (rcInit no) (rcChecked no t)) no
+            (@and_intro (rcInit no) (rcChecked no no) rc_no_no (@and_intro (Same no no) (Same no no) rc_no_no rc_no_no))))
+        (@and_intro (forall (s t : Bit), RcReach Bit rcInit rcStep s -> rcChecked s t -> rcInit s -> rcInit t) _
+          (fun (s t : Bit) (r : RcReach Bit rcInit rcStep s) (h : rcChecked s t) (i : rcInit s) => @and_right (Same s no) (Same t no) h)
+          (ex_intro (fun (s : Bit) => Ex Bit (fun (t : Bit) =>
+              And (RcReach Bit rcInit rcStep s) (And (rcStep s t) (And (Not (rcChecked s t)) (And (RcReach Bit rcInit rcStep t) (Not (rcInit t))))))) no
+            (ex_intro (fun (t : Bit) =>
+              And (RcReach Bit rcInit rcStep no) (And (rcStep no t) (And (Not (rcChecked no t)) (And (RcReach Bit rcInit rcStep t) (Not (rcInit t)))))) yes
+              rc_bad)))))
+
+theorem rc_missing_edge_unsound :
+    Ex (Bit -> Prop) (fun (initial : Bit -> Prop) => Ex (Bit -> Prop) (fun (inv : Bit -> Prop) =>
+      Ex (Bit -> Bit -> Prop) (fun (step : Bit -> Bit -> Prop) => Ex (Bit -> Bit -> Prop) (fun (checked : Bit -> Bit -> Prop) =>
+        RcClaim initial inv step checked)))) :=
+  ex_intro (fun (initial : Bit -> Prop) => Ex (Bit -> Prop) (fun (inv : Bit -> Prop) =>
+      Ex (Bit -> Bit -> Prop) (fun (step : Bit -> Bit -> Prop) => Ex (Bit -> Bit -> Prop) (fun (checked : Bit -> Bit -> Prop) =>
+        RcClaim initial inv step checked)))) rcInit
+    (ex_intro (fun (inv : Bit -> Prop) => Ex (Bit -> Bit -> Prop) (fun (step : Bit -> Bit -> Prop) => Ex (Bit -> Bit -> Prop) (fun (checked : Bit -> Bit -> Prop) =>
+        RcClaim rcInit inv step checked))) rcInit
+      (ex_intro (fun (step : Bit -> Bit -> Prop) => Ex (Bit -> Bit -> Prop) (fun (checked : Bit -> Bit -> Prop) => RcClaim rcInit rcInit step checked)) rcStep
+        (ex_intro (fun (checked : Bit -> Bit -> Prop) => RcClaim rcInit rcInit rcStep checked) rcChecked rc_claim)))
+
+# eq_refl example: the checked edge set excludes the unsafe exit (no to yes).
+def rcCheckedB : Bit -> Bit -> Bit := fun (s t : Bit) => andB (notB s) (notB t)
+theorem rc_ex_checked : Eq Bit (rcCheckedB no yes) no := eq_refl no

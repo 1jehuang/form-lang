@@ -258,6 +258,11 @@ GATES = [
      # The later same-address store is claimed to lose (load 1, not 2).
      'srM zero one) zero two zero) two := eq_refl two', 'srM zero one) zero two zero) one := eq_refl one',
      'sr_ex_same'),
+    ('ExpRustClosure',
+     ['RcReach', 'rc_start', 'rc_next', 'rc_finite_execution_safe', 'rc_checked_execution_safe', 'rc_bad', 'rc_claim', 'rc_missing_edge_unsound', 'rc_ex_checked'],
+     # The unsafe exit (no to yes) is claimed to be a checked edge.
+     'rc_ex_checked : Eq Bit (rcCheckedB no yes) no := eq_refl no', 'rc_ex_checked : Eq Bit (rcCheckedB no yes) yes := eq_refl yes',
+     'rc_ex_checked'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
