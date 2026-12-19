@@ -9,7 +9,8 @@ lake build FormLang.Sys.KImage FormLang.Architecture.PairedImage FormLang.Archit
 python3 scripts/formrace/audit.py
 scripts/bootstrap.sh "$out/compiler"
 lake env lean --run scripts/formrace/Handler.lean source "$out/handler.txt"
-scripts/compile-image.sh "$out/handler.txt" "$out/handler.bin" "$out/compiler/native3.elf"
+# The generated raw handler is checked against its Lean model immediately below.
+scripts/compile-image.sh --unverified "$out/handler.txt" "$out/handler.bin" "$out/compiler/native3.elf"
 lake env lean --run scripts/formrace/Handler.lean check "$out/handler.bin"
 head -c -1 "$out/handler.bin" > "$out/truncated.bin"
 if lake env lean --run scripts/formrace/Handler.lean check "$out/truncated.bin" >"$out/control" 2>&1; then

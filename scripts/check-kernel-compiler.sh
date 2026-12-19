@@ -7,7 +7,8 @@ trap 'rm -rf -- "$d"' EXIT
 lake build FormLang.Architecture.KernelCompiler
 scripts/bootstrap.sh "$d/compiler"
 lake env lean --run scripts/KernelCompilerGate.lean source "$d/handler.txt"
-scripts/compile-image.sh "$d/handler.txt" "$d/handler.bin" "$d/compiler/native3.elf"
+# The generated raw handler is checked against its Lean model immediately below.
+scripts/compile-image.sh --unverified "$d/handler.txt" "$d/handler.bin" "$d/compiler/native3.elf"
 python3 scripts/bootstrap-rebuild.py --text "$d/compiler/compiler3.bin" "$d/handler.txt" "$d/legacy.bin"
 cmp "$d/handler.bin" "$d/legacy.bin"
 lake env lean --run scripts/KernelCompilerGate.lean check "$d/handler.bin"
