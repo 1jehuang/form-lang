@@ -377,5 +377,54 @@ theorem movCr3_noflush (rs : N) (s : MSt) (h : Holds (p63 (mreg s rs))) : Eq Tlb
   pick_holds (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) h
 theorem movCr3_flush (rs : N) (s : MSt) (h : Same (p63 (mreg s rs)) no) (q v : N) :
   Eq ON (tlb (scS (xstep (imovCr3 rs) s)) q v) (pick ON (neq q (pcid (scS (xstep (imovCr3 rs) s)))) onn (tlb s q v)) :=
-  (h (fun (x : Bit) => Same x (p63 (mreg s rs))) (fun (P : Bit -> Prop) (z : P (p63 (mreg s rs))) => z)) (fun (x : Bit) => Eq ON (pick Tlb x (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) q v) (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v)) -> Eq ON (pick Tlb (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) q v) (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v))) (fun (e : Eq ON (pick Tlb (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) q v) (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v))) => e)
-    (eq_refl (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v)))
+  @eq_congr Tlb ON (pick Tlb (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs))))) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) (fun (t : Tlb) => t q v) (pick_no (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) h)
+
+# ---------------------------------------------------------------------------
+# Completeness of neq: equal values decide equal.
+def PB : Type := %type
+def mkPB : Bit -> Nat -> PB := %ctor
+def pbRec : forall (C : PB -> Type), (forall (b : Bit) (h : Nat), C (mkPB b h)) -> forall (p : PB), C p := %rec
+def pbB : PB -> Bit := pbRec (fun (p : PB) => Bit) (fun (b : Bit) (h : Nat) => b)
+def pbH : PB -> Nat := pbRec (fun (p : PB) => Nat) (fun (b : Bit) (h : Nat) => h)
+def pbStep : PB -> PB := pbRec (fun (p : PB) => PB) (fun (b : Bit) (h : Nat) => mkPB (notB b) (pick Nat b (succ h) h))
+def parh : Nat -> PB := natRec (fun (n : Nat) => PB) (mkPB no zero) (fun (n : Nat) (r : PB) => pbStep r)
+theorem holds_elim (P : Bit -> Prop) (b : Bit) (h : Holds b) (p : P yes) : P b :=
+  h (fun (x : Bit) => P x -> P b) (fun (e : P b) => e) p
+theorem twice_succ (u : Nat) : Eq Nat (twice (succ u)) (succ (succ (twice u))) :=
+  @eq_congr Nat Nat (add (succ u) u) (succ (add u u)) succ (nat_succ_add u u)
+theorem parh_twice : forall (u : Nat), Eq PB (parh (twice u)) (mkPB no u) :=
+  natInd (fun (u : Nat) => Eq PB (parh (twice u)) (mkPB no u)) (eq_refl (mkPB no zero))
+    (fun (u : Nat) (ih : Eq PB (parh (twice u)) (mkPB no u)) =>
+      @eq_subst Nat (succ (succ (twice u))) (twice (succ u)) (fun (z : Nat) => Eq PB (parh z) (mkPB no (succ u)))
+        (@eq_symm Nat (twice (succ u)) (succ (succ (twice u))) (twice_succ u))
+        (@eq_congr PB PB (parh (twice u)) (mkPB no u) (fun (p : PB) => pbStep (pbStep p)) ih))
+theorem parh_bit : forall (x : Bit) (u : Nat), Eq PB (parh (add (bval x) (twice u))) (mkPB x u) :=
+  bitInd (fun (x : Bit) => forall (u : Nat), Eq PB (parh (add (bval x) (twice u))) (mkPB x u))
+    (fun (u : Nat) => @eq_subst Nat (succ (twice u)) (add one (twice u)) (fun (z : Nat) => Eq PB (parh z) (mkPB yes u))
+      (nat_add_comm (twice u) one)
+      (@eq_congr PB PB (parh (twice u)) (mkPB no u) pbStep (parh_twice u)))
+    (fun (u : Nat) => @eq_subst Nat (twice u) (add zero (twice u)) (fun (z : Nat) => Eq PB (parh z) (mkPB no u))
+      (@eq_symm Nat (add zero (twice u)) (twice u) (nat_zero_add (twice u))) (parh_twice u))
+theorem bit_split_inj (x y : Bit) (u v : Nat) (e : Eq Nat (add (bval x) (twice u)) (add (bval y) (twice v))) :
+    Eq PB (mkPB x u) (mkPB y v) :=
+  @eq_trans PB (mkPB x u) (parh (add (bval x) (twice u))) (mkPB y v)
+    (@eq_symm PB (parh (add (bval x) (twice u))) (mkPB x u) (parh_bit x u))
+    (@eq_trans PB (parh (add (bval x) (twice u))) (parh (add (bval y) (twice v))) (mkPB y v)
+      (@eq_congr Nat PB (add (bval x) (twice u)) (add (bval y) (twice v)) parh e) (parh_bit y v))
+theorem beqB_refl : forall (z : Bit), Holds (beqB z z) := bitInd (fun (z : Bit) => Holds (beqB z z)) decide decide
+theorem holds_and (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) :=
+  holds_elim (fun (x : Bit) => Holds (andB x b)) a ha hb
+def EqC : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Holds (eqF k a b)
+theorem eqF_complete : forall (k : Nat), EqC k :=
+  natInd EqC (fun (a b : N) (e : Eq Nat (val a) (val b)) => decide)
+    (fun (k : Nat) (ih : EqC k) (a b : N) (e : Eq Nat (val a) (val b)) =>
+      (fun (j : Eq PB (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b)))) =>
+        holds_and (beqB (low a) (low b)) (eqF k (shr a) (shr b))
+          (@eq_subst Bit (low a) (low b) (fun (z : Bit) => Holds (beqB (low a) z))
+            (@eq_congr PB Bit (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b))) pbB j) (beqB_refl (low a)))
+          (ih (shr a) (shr b) (@eq_congr PB Nat (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b))) pbH j)))
+      (bit_split_inj (low a) (low b) (val (shr a)) (val (shr b))
+        (@eq_trans Nat (add (bval (low a)) (twice (val (shr a)))) (val a) (add (bval (low b)) (twice (val (shr b))))
+          (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
+          (@eq_trans Nat (val a) (val b) (add (bval (low b)) (twice (val (shr b)))) e (val_split b)))))
+theorem neq_complete (a b : N) (e : NEq a b) : Holds (neq a b) := eqF_complete (add (nlen a) (nlen b)) a b e
