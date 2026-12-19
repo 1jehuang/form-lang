@@ -680,3 +680,59 @@ theorem refill_replay (s b cap p hi : Nat) (m : Heap) (h : Boundary s b cap p hi
       bnd_elim s b cap p hi m (Boundary s b cap p hi (refillK cap p now m (succ y))) h
         (fun (g u z n f : Nat) (hr : Real s b cap p hi m g u z n zero zero zero f) => refill_s s b cap p hi now m g u z n f y hr hn e))
     (eq_refl (mint (m zero) now p))
+
+# ---------------------------------------------------------------------------
+# round_replay
+theorem one_ne_slot (cpu : Nat) : Not (Eq Nat one (add four (slot cpu))) :=
+  fun (e : Eq Nat one (add four (slot cpu))) => slot_ne1 cpu (@eq_symm Nat one (add four (slot cpu)) e)
+theorem zero_ne_slot (cpu : Nat) : Not (Eq Nat zero (add four (slot cpu))) :=
+  fun (e : Eq Nat zero (add four (slot cpu))) => slot_ne0 cpu (@eq_symm Nat zero (add four (slot cpu)) e)
+def RSlotP : Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Prop := fun (cpu cap p now : Nat) (m : Heap) (q : Nat) =>
+  Eq Nat (refillK cap p now m q (add four (slot cpu))) (m (add four (slot cpu)))
+theorem refill_slot (cpu cap p now : Nat) (m : Heap) : Eq Nat (refill cap p now m (add four (slot cpu))) (m (add four (slot cpu))) :=
+  nat_cases (mint (m zero) now p) (RSlotP cpu cap p now m) (eq_refl (m (add four (slot cpu))))
+    (fun (y : Nat) => @eq_trans Nat (upd (refM cap p m (succ y)) one (nmin cap (add (m one) (succ y))) (add four (slot cpu)))
+      (refM cap p m (succ y) (add four (slot cpu))) (m (add four (slot cpu)))
+      (dupd_other (refM cap p m (succ y)) one (nmin cap (add (m one) (succ y))) (add four (slot cpu)) (one_ne_slot cpu))
+      (dupd_other m zero (add (m zero) (mul (succ y) p)) (add four (slot cpu)) (zero_ne_slot cpu)))
+theorem round_reserve (s b cap p hi : Nat) (t : Heap) (y g u z n f : Nat) (h : Real s b cap p hi t g u z n zero zero zero f) (et : Eq Nat (t one) (succ y)) :
+    Real s b cap p hi (upd t one (natSub (t one) one)) (add g one) u z n zero zero one f :=
+  extend_cas s b cap p hi t one (natSub (t one) one) g u z n zero zero zero f (add g one) u z n zero zero one f h
+    (fun (c d : Cfg) (hr : Run s b cap p hi c g u z n zero zero zero f) (ec : Cas c d one (t one) (natSub (t one) one) (t one)) =>
+      run_reserve s b cap p hi c d (t one) g u z n zero zero zero f hr
+        (@eq_subst Nat (succ y) (t one) (fun (q : Nat) => Lt zero q) (@eq_symm Nat (t one) (succ y) et) (le_zero y)) ec)
+theorem round_ss (s b cap p hi : Nat) (m t : Heap) (cpu x y g u z n f : Nat) (h : Real s b cap p hi t g u z n zero zero zero f)
+    (ex : Eq Nat (m (add four (slot cpu))) (succ x)) (et : Eq Nat (t one) (succ y)) (hs : Eq Nat (t (add four (slot cpu))) (m (add four (slot cpu)))) :
+    Boundary s b cap p hi (upd (upd t one (natSub (t one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) :=
+  bnd_mk s b cap p hi (upd (upd t one (natSub (t one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) (add g one) u z n (add f one)
+    (extend_cas s b cap p hi (upd t one (natSub (t one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)
+      (add g one) u z n zero zero one f (add g one) u z n zero zero zero (add f one)
+      (round_reserve s b cap p hi t y g u z n f h et)
+      (fun (c d : Cfg) (hr : Run s b cap p hi c (add g one) u z n zero zero one f)
+          (ec : Cas c d (add four (slot cpu)) (upd t one (natSub (t one) one) (add four (slot cpu))) (natSub (m (add four (slot cpu))) one) (upd t one (natSub (t one) one) (add four (slot cpu)))) =>
+        run_pay s b cap p hi c d cpu x (add g one) u z n zero zero zero f hr
+          (@eq_subst Nat (upd t one (natSub (t one) one) (add four (slot cpu))) (add x one) (fun (q : Nat) => Cas c d (add four (slot cpu)) q x q)
+            (@eq_trans Nat (upd t one (natSub (t one) one) (add four (slot cpu))) (t (add four (slot cpu))) (add x one)
+              (dupd_other t one (natSub (t one) one) (add four (slot cpu)) (one_ne_slot cpu))
+              (@eq_trans Nat (t (add four (slot cpu))) (m (add four (slot cpu))) (add x one) hs ex))
+            (@eq_subst Nat (natSub (m (add four (slot cpu))) one) x
+              (fun (q : Nat) => Cas c d (add four (slot cpu)) (upd t one (natSub (t one) one) (add four (slot cpu))) q (upd t one (natSub (t one) one) (add four (slot cpu))))
+              (@eq_congr Nat Nat (m (add four (slot cpu))) (succ x) (fun (q : Nat) => natSub q one) ex) ec))))
+def RoundTP : Nat -> Nat -> Nat -> Nat -> Nat -> Heap -> Heap -> Nat -> Nat -> Prop := fun (s b cap p hi : Nat) (m t : Heap) (cpu q : Nat) =>
+  Eq Nat (t one) q -> Boundary s b cap p hi (pick Heap (beq q zero) t (upd (upd t one (natSub (t one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)))
+def RoundP : Nat -> Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Nat -> Nat -> Prop := fun (s b cap p hi : Nat) (m : Heap) (cpu now q : Nat) =>
+  Eq Nat (m (add four (slot cpu))) q -> Boundary s b cap p hi (pick Heap (beq q zero) m (roundT (add four (slot cpu)) m (refill cap p now m)))
+theorem round_replay (s b cap p hi : Nat) (m : Heap) (h : Boundary s b cap p hi m) (cpu now : Nat) (hn : Le now hi) :
+    Boundary s b cap p hi (round cpu cap p now m) :=
+  nat_cases (m (add four (slot cpu))) (RoundP s b cap p hi m cpu now) (fun (e : Eq Nat (m (add four (slot cpu))) zero) => h)
+    (fun (x : Nat) (ex : Eq Nat (m (add four (slot cpu))) (succ x)) =>
+      nat_cases (refill cap p now m one) (RoundTP s b cap p hi m (refill cap p now m) cpu)
+        (fun (e : Eq Nat (refill cap p now m one) zero) => refill_replay s b cap p hi m h now hn)
+        (fun (y : Nat) (et : Eq Nat (refill cap p now m one) (succ y)) =>
+          bnd_elim s b cap p hi (refill cap p now m)
+            (Boundary s b cap p hi (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)))
+            (refill_replay s b cap p hi m h now hn)
+            (fun (g u z n f : Nat) (hr : Real s b cap p hi (refill cap p now m) g u z n zero zero zero f) =>
+              round_ss s b cap p hi m (refill cap p now m) cpu x y g u z n f hr ex et (refill_slot cpu cap p now m)))
+        (eq_refl (refill cap p now m one)))
+    (eq_refl (m (add four (slot cpu))))
