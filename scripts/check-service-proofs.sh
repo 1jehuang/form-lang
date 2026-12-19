@@ -9,6 +9,17 @@ lean --run scripts/kernel/Imports.lean
 ./form --check FormLang/ServicePilotPorts.form >/dev/null
 # Form ports of service-closure leaves (Lean originals stay until the audit is ported).
 for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService KServiceLedger; do ./form --check "FormLang/$root.form" >/dev/null; done
+# KServiceWire mutants: each copy must be rejected at the named declaration.
+wire_mutant() {
+    local name=$1 decl=$2 expr=$3 mut=FormLang/ZzM4Wire$1Mut.form out
+    sed "$expr" FormLang/KServiceWire.form >"$mut"
+    if cmp -s FormLang/KServiceWire.form "$mut"; then rm -f -- "$mut"; echo "wire mutant $name did not apply" >&2; exit 1; fi
+    if out=$(./form --check "$mut" 2>&1); then rm -f -- "$mut"; echo "wire mutant $name was accepted" >&2; exit 1; fi
+    rm -f -- "$mut"
+    grep -q "declaration $decl failed" <<<"$out" || { echo "wire mutant $name rejected elsewhere: $out" >&2; exit 1; }
+}
+wire_mutant Enc enc_eq 's/(pick N (Req_cancel q) k1 nz) (Req_input q) (bsLen (Req_code q)) (Req_code q))$/(pick N (Req_cancel q) nz k1) (Req_input q) (bsLen (Req_code q)) (Req_code q))/'
+wire_mutant App putW_app 's/natInd PA (fun (n : N) (t x : BS) => eq_refl (bsApp t x))/natInd PA (fun (n : N) (t x : BS) => eq_refl x)/'
 python3 -B scripts/check-service-platform.py --self-test
 log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-proof.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT

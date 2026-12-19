@@ -11,3 +11,86 @@ theorem execL_append (B : XL) : forall (A : XL), forall (t : XSt), Eq XSt (execL
   xlInd (fun (A : XL) => forall (t : XSt), Eq XSt (execL (xlapp A B) t) (execL B (execL A t)))
     (fun (t : XSt) => eq_refl (execL B t))
     (fun (i : XI) (A : XL) (ih : forall (t : XSt), Eq XSt (execL (xlapp A B) t) (execL B (execL A t))) (t : XSt) => ih (xexec1 i t))
+
+# Pushing keeps supervisor mode (used for Rel at the body entry).
+def PushG : Nat -> XRL -> Prop := fun (K : Nat) (L : XRL) => forall (t : XSt), (forall (r : N), RMem r L -> NB r RSP) ->
+  Le (add K (mul u8 (rlength L))) (val (xr t RSP)) -> Sup t -> Sup (execL (pushL L) t)
+def PushS : XRL -> Prop := fun (L : XRL) => forall (t : XSt), (forall (r : N), RMem r L -> NB r RSP) ->
+  Le (add (val KBASE) (mul u8 (rlength L))) (val (xr t RSP)) -> Sup t -> Sup (execL (pushL L) t)
+theorem psu_zg (K : Nat) : PushG K xrnil :=
+  fun (t : XSt) (hL : forall (r : N), RMem r xrnil -> NB r RSP) (hs : Le (add K (mul u8 (rlength xrnil))) (val (xr t RSP))) (hc : Sup t) => hc
+theorem psu_z : PushS xrnil := psu_zg (val KBASE)
+theorem psu_g (K : Nat) (L : XRL) (t t1 : XSt) (hL1 : forall (q : N), RMem q L -> NB q RSP) (ih : PushG K L)
+    (hs : Le (add K (mul u8 (succ (rlength L)))) (val (xr t RSP)))
+    (r4 : Eq Nat (val (xr t1 RSP)) (natSub (val (xr t RSP)) u8)) (hc1 : Sup t1) : Sup (execL (pushL L) t1) :=
+  ih t1 hL1 (ps_hs1 K L t t1 hs r4) hc1
+theorem psu_st (r : N) (L : XRL) (ih : PushS L) (t : XSt) (hL : forall (q : N), RMem q (xrcons r L) -> NB q RSP)
+    (hs : Le (add (val KBASE) (mul u8 (succ (rlength L)))) (val (xr t RSP))) (hc : Sup t) : Sup (execL (pushL L) (xexec1 (xpush r) t)) :=
+  psu_g (val KBASE) L t (xexec1 (xpush r) t) (fun (q : N) (m : RMem q L) => hL q (mem_cons_of_mem q r L m)) ih hs
+    (ps_r4 r t (hL r (mem_cons_self r L)) (ps_h8 L t hs) hc)
+    (ps_sup r t (hL r (mem_cons_self r L)) (ps_h8 L t hs) hc)
+theorem psu_s (r : N) (L : XRL) (ih : PushS L) : PushS (xrcons r L) :=
+  fun (t : XSt) (hL : forall (q : N), RMem q (xrcons r L) -> NB q RSP)
+      (hs : Le (add (val KBASE) (mul u8 (rlength (xrcons r L)))) (val (xr t RSP))) (hc : Sup t) =>
+    @eq_subst XSt (execL (pushL L) (xexec1 (xpush r) t)) (execL (pushL (xrcons r L)) t) (fun (u : XSt) => Sup u)
+      (push_cons r L t) (psu_st r L ih t hL hs hc)
+theorem pushes_sup : forall (L : XRL), PushS L := xrlInd PushS psu_z psu_s
+
+# Lean `frame sp`: the six save slots below sp and the return-address slot.
+def n48 : Nat := mul u8 (rlength savedL)
+def wframeK : Nat -> Nat -> Nat -> Prop := fun (K sp p : Nat) => And (Le (natSub (natSub sp n48) K) p) (Lt p (natSub (add sp u8) K))
+def wframe : Nat -> Nat -> Prop := wframeK (val KBASE)
+theorem sub_le_add8 (sp K : Nat) : Le (natSub sp K) (natSub (add sp u8) K) :=
+  sub_le_iff sp K (natSub (add sp u8) K) (le_trans sp (add sp u8) (add (natSub (add sp u8) K) K) (le_add_r sp u8) (le_sub_add (add sp u8) K))
+theorem out_fr (K sp x : Nat) (h : Not (wframeK K sp x)) : Or (Lt x (natSub (natSub sp n48) K)) (Le (natSub sp K) x) :=
+  lt_or_le x (natSub (natSub sp n48) K) (Or (Lt x (natSub (natSub sp n48) K)) (Le (natSub sp K) x))
+    (fun (l : Lt x (natSub (natSub sp n48) K)) => @or_inl (Lt x (natSub (natSub sp n48) K)) (Le (natSub sp K) x) l)
+    (fun (g : Le (natSub (natSub sp n48) K) x) => @or_inr (Lt x (natSub (natSub sp n48) K)) (Le (natSub sp K) x)
+      (lt_or_le x (natSub (add sp u8) K) (Le (natSub sp K) x)
+        (fun (l2 : Lt x (natSub (add sp u8) K)) => h (@and_intro (Le (natSub (natSub sp n48) K) x) (Lt x (natSub (add sp u8) K)) g l2) (Le (natSub sp K) x))
+        (fun (g2 : Le (natSub (add sp u8) K) x) => le_trans (natSub sp K) (natSub (add sp u8) K) x (sub_le_add8 sp K) g2)))
+
+# Register-list side conditions for savedL and epiL.
+theorem nb_tr (q a b : N) (e : NEq q a) (h : NB a b) : NB q b :=
+  nb_ne q b (fun (e2 : Eq Nat (val q) (val b)) => ne_of_nb h (@eq_trans Nat (val a) (val q) (val b) (@eq_symm Nat (val q) (val a) e) e2))
+def AllNB : XRL -> Prop := fun (L : XRL) => forall (r : N), RMem r L -> NB r RSP
+theorem allnb_nil : AllNB xrnil := fun (r : N) (m : RMem r xrnil) => m (NB r RSP)
+theorem allnb_cons (a : N) (l : XRL) (ha : NB a RSP) (hl : AllNB l) : AllNB (xrcons a l) :=
+  fun (r : N) (m : RMem r (xrcons a l)) => m (NB r RSP) (fun (e : NEq r a) => nb_tr r a RSP e ha) (fun (m2 : RMem r l) => hl r m2)
+theorem nmem_nil (r : N) : Not (RMem r xrnil) := fun (m : RMem r xrnil) => m
+theorem nmem_cons (r a : N) (l : XRL) (ha : NB r a) (hl : Not (RMem r l)) : Not (RMem r (xrcons a l)) :=
+  fun (m : RMem r (xrcons a l)) => m Falsity (ne_of_nb ha) hl
+theorem saved_nb : AllNB savedL :=
+  allnb_cons (n1 (n1 nz)) (xrcons (n1 (n0 (n1 nz))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n1 (n1 (n1 nz)))) xrnil)))))
+    (fun (P : Bit -> Prop) (x : P no) => x)
+  (allnb_cons (n1 (n0 (n1 nz))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n1 (n1 (n1 nz)))) xrnil))))
+    (fun (P : Bit -> Prop) (x : P no) => x)
+  (allnb_cons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n1 (n1 (n1 nz)))) xrnil)))
+    (fun (P : Bit -> Prop) (x : P no) => x)
+  (allnb_cons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n1 (n1 (n1 nz)))) xrnil))
+    (fun (P : Bit -> Prop) (x : P no) => x)
+  (allnb_cons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n1 (n1 (n1 nz)))) xrnil)
+    (fun (P : Bit -> Prop) (x : P no) => x)
+  (allnb_cons (n1 (n1 (n1 (n1 nz)))) xrnil (fun (P : Bit -> Prop) (x : P no) => x) allnb_nil)))))
+theorem epi_nb : AllNB epiL :=
+  (allnb_cons (n1 (n1 (n1 (n1 nz)))) (xrcons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))))) (fun (P : Bit -> Prop) (x : P no) => x)
+    (allnb_cons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)))) (fun (P : Bit -> Prop) (x : P no) => x)
+    (allnb_cons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))) (fun (P : Bit -> Prop) (x : P no) => x)
+    (allnb_cons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)) (fun (P : Bit -> Prop) (x : P no) => x)
+    (allnb_cons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil) (fun (P : Bit -> Prop) (x : P no) => x)
+    (allnb_cons (n1 (n1 nz)) xrnil (fun (P : Bit -> Prop) (x : P no) => x)
+    allnb_nil))))))
+theorem epi_nodup : RNodup epiL :=
+  (@and_intro (Not (RMem (n1 (n1 (n1 (n1 nz)))) (xrcons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))))))) (RNodup (xrcons (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))))))
+    (nmem_cons (n1 (n1 (n1 (n1 nz)))) (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)))) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n1 (n1 (n1 (n1 nz)))) (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n1 (n1 (n1 (n1 nz)))) (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n1 (n1 (n1 (n1 nz)))) (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n1 (n1 (n1 (n1 nz)))) (n1 (n1 nz)) xrnil (fun (P : Bit -> Prop) (x : P no) => x) (nmem_nil (n1 (n1 (n1 (n1 nz))))))))))
+    (@and_intro (Not (RMem (n0 (n1 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)))))) (RNodup (xrcons (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)))))
+    (nmem_cons (n0 (n1 (n1 (n1 nz)))) (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n0 (n1 (n1 (n1 nz)))) (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n0 (n1 (n1 (n1 nz)))) (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n0 (n1 (n1 (n1 nz)))) (n1 (n1 nz)) xrnil (fun (P : Bit -> Prop) (x : P no) => x) (nmem_nil (n0 (n1 (n1 (n1 nz)))))))))
+    (@and_intro (Not (RMem (n1 (n0 (n1 (n1 nz)))) (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))))) (RNodup (xrcons (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))))
+    (nmem_cons (n1 (n0 (n1 (n1 nz)))) (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n1 (n0 (n1 (n1 nz)))) (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n1 (n0 (n1 (n1 nz)))) (n1 (n1 nz)) xrnil (fun (P : Bit -> Prop) (x : P no) => x) (nmem_nil (n1 (n0 (n1 (n1 nz))))))))
+    (@and_intro (Not (RMem (n0 (n0 (n1 (n1 nz)))) (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)))) (RNodup (xrcons (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil)))
+    (nmem_cons (n0 (n0 (n1 (n1 nz)))) (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil) (fun (P : Bit -> Prop) (x : P no) => x) (nmem_cons (n0 (n0 (n1 (n1 nz)))) (n1 (n1 nz)) xrnil (fun (P : Bit -> Prop) (x : P no) => x) (nmem_nil (n0 (n0 (n1 (n1 nz)))))))
+    (@and_intro (Not (RMem (n1 (n0 (n1 nz))) (xrcons (n1 (n1 nz)) xrnil))) (RNodup (xrcons (n1 (n1 nz)) xrnil))
+    (nmem_cons (n1 (n0 (n1 nz))) (n1 (n1 nz)) xrnil (fun (P : Bit -> Prop) (x : P no) => x) (nmem_nil (n1 (n0 (n1 nz)))))
+    (@and_intro (Not (RMem (n1 (n1 nz)) xrnil)) (RNodup xrnil)
+    (nmem_nil (n1 (n1 nz)))
+    (fun (X : Prop) (x : X) => x)))))))

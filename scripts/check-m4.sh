@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/m4.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 lake build FormLang FormLang.Sys.TsoRepair
-for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub TsoRepair X86 X64 X64EncG X64EncH X86Ex X64Proof X64AbiB TsoIpi; do
+for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub TsoRepair X86 X64 X64EncG X64EncH X86Ex X64Proof X64AbiB TsoIpi TsoAlloc TsoPool TsoDebt; do
   ./form --check "FormLang/$root.form" >/dev/null
 done
 # Mutant: ld opcode 8B -> 8A must be rejected.
@@ -50,6 +50,9 @@ mut() { # $1 file, $2 sed expr, $3 root, $4 expected decl
 mut FormLang/X64.form 's/xlrok (x1 (xjmp o))))/xlrok (x1 xmfence)))/' FormLang/X64Proof.form lowerI_jmp
 [ "$(grep -c '(oxsome xret) :=$' FormLang/X64Proof.form)" = 1 ] || { echo "ret_at mutant anchor not unique" >&2; exit 1; }
 mut FormLang/X64Proof.form 's/(oxsome xret) :=$/(oxsome xmfence) :=/' FormLang/X64Proof.form ret_at
+mut FormLang/TsoAlloc.form 's/(succ n) zero/n zero/' FormLang/TsoAlloc.form carve_tbl
+mut FormLang/TsoPool.form 's/  Rq s (withI (writeP s c zero zero) (aput Bit (pins s) c no))/  Rq s (withI (writeP s c zero zero) (pins s))/' FormLang/TsoPool.form pstep_drop
+mut FormLang/TsoDebt.form 's/  pick Heap (beq (m one) zero) (bump (bump (bump m two) three) (add four (slot cpu)))/  pick Heap (beq (m one) zero) (bump (bump m two) (add four (slot cpu)))/' FormLang/TsoDebt.form charge_replay
 rm -rf "$work/m"
 lake env lean scripts/X64TsoCfg.lean
 lake env lean scripts/X64GuardTrace.lean

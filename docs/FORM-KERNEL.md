@@ -599,8 +599,13 @@ What is and is not determined (status):
   the environment, a function of the environment alone. Its slot order
   follows allocation history, so chain walk positions, and hence fuel,
   may differ by a small amount between histories. `test-form-budget.py`
-  checks `BudgetAfterImport` (camel's cb_post after `import X64Proof`)
-  both as written and after a garbage-heavy declaration. Both must check.
+  checks `X64Proof` (camel's compiler glue from `cb_post` on, after its
+  import closure) both as written and after a garbage-heavy declaration.
+  Both must check.
+* Fixed: a retry used to keep the binder floor of the abandoned attempt,
+  so a declaration that ran out inside a binder was re-checked on a
+  shifted operand stack and could be rejected as ill typed. The retry
+  now restores the top-level floor.
 * OPEN: exact history independence of exhaustion. It needs the bucket
   table below, which makes the chain an environment-only function
   modulo order, plus a fuel charge per chain step that is order-free
