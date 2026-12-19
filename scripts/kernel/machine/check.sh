@@ -246,6 +246,12 @@ fi
 awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" -f "$q/Gather.awk" "$@" >"$work/expected"
 awk -v kernel="$kernel" -v selected="$work/selected" -f "$q/GatherFiles.awk" "$work/sheets" >"$work/Delivered.form"
 awk -f "$q/RelImage.awk" "$work/sheets" >"$work/Rebased.form"
+if (( kernel )); then
+  # Read the same ELF, claims and charged/plain partition. All cut
+  # indices, including the complete RX extent, are checked again below.
+  (cd "$work" && awk -f "$q/QuoteElf.awk" -f "$q/QuoteNative.awk" -f "$q/QuoteRows.awk" \
+      -f "$q/QuoteHeader.awk" -f "$q/QuoteInstall.awk" budgets sheets claims)
+fi
 
 prove() {
   local part=$1
@@ -334,13 +340,22 @@ closure Delivered gForward gBackward gComplete gJoin gPin gReadTape gReadScript 
 # RARelease proof at the type consumed by every paired file application.
 bound_law RelFile RARelease raRelease raCertified raResolve raPath raExecute raFetch raVisit raChange raTransfer fExecute
 closure Rebased raJoin RARelease RAFile
-for part in "$work"/Bundle*.form; do
+bundles=("$work"/Bundle*.form)
+if (( kernel )); then
+  bundles+=("$work"/Sector*.form "$work"/Sort*.form "$work"/{Backing,Segment,Sequence}.form)
+fi
+for part in "${bundles[@]}"; do
   prove "$part" &
   pids+=("$!")
   if (( ${#pids[@]} == 4 )); then join; fi
 done
 join
 if (( kernel )); then
+  # Require the file-level segment consumer at the literal split and
+  # end PC. Backing imports the disjoint slabs and their projection tree.
+  closure Installed boundLabel rxLabel rxSeries rxMore rxUntouched rxRepeat rxWritten \
+      rxGlue rxUnroll rxRoll rxIssued rxPacked rxSetup rxForward rxPlace rxStart \
+      iConnect rxLink rxRelease installedImage
   # Expensive, independent static theorems share the same concurrency
   # ceiling as the row bundles. All jobs are joined before acceptance.
   # verifiedStart consumes the exact witness types produced by the six
@@ -438,7 +453,8 @@ fi
 # Replay the original row subjects and every file boundary, independently
 # of the tree builder. Check the logs from every mandatory proof root.
 awk -v n="$(cat "$work/expected")" -v cost="$priced" -v kernel="$kernel" -v images="$images" \
-    -v fixes="$work/changes" -f "$q/GatherSeal.awk" -f "$q/RelSeal.awk" \
+    -v root="$work" -v fixes="$work/changes" -f "$q/GatherSeal.awk" -f "$q/RelSeal.awk" \
+    -f "$q/QuoteElf.awk" -f "$q/QuoteRows.awk" -f "$q/InstallSeal.awk" \
     "$work/catalog" "$work/budgets" "$work/claims" \
     "$work"/Proof*.form "$work"/Bundle*.form "$work/Delivered.form" "$work/Rebased.form" "$work/nodes" \
     "$work"/Bundle*.form.log "$work/Delivered.form.log" "$work/Rebased.form.log"

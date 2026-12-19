@@ -21,17 +21,21 @@ FILENAME==ARGV[1] {
 }
 FILENAME==ARGV[2] { priced[$1]=1; next }
 FILENAME==ARGV[3] {
-    if (!within) image++
+    if (!within) fileId++
     if ($1!="theorem" || $2!="Bound" (++within) || $3!=":") bad("image claim")
     i=($2 in priced) ? ++paid : cost+(++plain)
     if ($4=="DReady") {
-        owner[i]=image; rows[image]--
+        if (kernel) {
+            rxId[++rxTotal]=i
+            rxAt[i]=elfNum(substr($8,2) substr($7,2) substr($6,2))
+        }
+        owner[i]=fileId; rows[fileId]--
         sub(/^theorem Bound[0-9]+ : DReady /,""); sub(/ := .*/,"")
-        relocation(image " Bound" within,i,$0)
+        relocation(fileId " Bound" within,i,$0)
         subject[i]="def row" i " : GScript := gMark " $0
     }
-    if (within==claims[image]) {
-        if (rows[image]!=0) bad("row total")
+    if (within==claims[fileId]) {
+        if (rows[fileId]!=0) bad("row total")
         within=0
     }
     next
@@ -67,10 +71,12 @@ FILENAME~/\/Bundle[0-9]+\.form$/ {
     part[++parts]=first
     sub(/^theorem Gather[0-9]+ : GValid /,"")
     quoted=$0; sub(/ := .*/,"",quoted)
+    if (kernel) { rxTree[parts]=quoted; rxBegin[parts]=used+1 }
     len=fields($0,v)
     if (!len) bad("empty bundle")
     for (j=1;j<=len;j++) {
         i=leaf[++used]
+        if (kernel) rxPart[i]=parts
         if (file!=owner[i] || v[j]!="row" i) bad("bundle leaf")
     }
     next
@@ -141,11 +147,12 @@ END {
         if (!typed || opened!=1) bad("unchecked entry")
         for (j=1;j<=16;j++) if (!checked[j]) bad("unchecked projection")
     }
-    if (files!=images || image!=files || within || !total || total!=n || total!=seen || total!=count ||
+    if (files!=images || fileId!=files || within || !total || total!=n || total!=seen || total!=count ||
         paid+0!=cost || paid+plain!=total || nodes+0!=k+0 || fees+0!=cost || due || pending || openFile ||
         !leaves || named!=leaves || leaves!=used || inputs!=parts || linked!=parts || done!=files || delivery!=files)
         bad("totals")
     verifyTargets()
+    if (kernel) verifyInstall()
     print "Form: checked " leaves " instruction leaves in " parts " fragments of " files " image(s)"
     print "Form: checked " count " linked machine propositions"
 }

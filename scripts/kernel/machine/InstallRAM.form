@@ -1,0 +1,43 @@
+import InstallMap
+import InstallNext
+import InstallFrame
+import ByteMatch
+import ByteState
+
+# Registers and device state are not byte ranges of the RX segment.
+def rxInstall (W : Type1) (eq : BMEq W) (inc : W -> W) (t : XTape) (p : W)
+    (old : BMMap W) (reg : BMRegs) (io : BMMap W) : BMMem W :=
+  bmJoin W (rxCopy W eq inc t p old) reg io
+
+def RXWritten (W : Type1) (inc : W -> W) (t : XTape) (p : W) (old : BMMap W)
+    (reg : BMRegs) (io : BMMap W) (image : BMMem W) : Prop := forall (P : Prop),
+  (gSweep W inc p t (rxMatches W (bmRam W image)) ->
+   (forall (q : W), MWMiss W (gSweep W inc p t) q -> XSameByte (bmRam W image q) (old q)) ->
+   (forall (tag i : XByte), XSameByte (bmRegs W image tag i) (reg tag i)) ->
+   (forall (q : W), XSameByte (bmIO W image q) (io q)) -> P) -> P
+
+theorem rxRepeat (W : Type1) (eq : BMEq W) (inc : W -> W) (test : BMTest W eq)
+    (t : XTape) (finite : XFiniteTape t) : RXRepeat W eq inc t :=
+  finite (RXRepeat W eq inc)
+    (fun (p : W) (prior : W -> Prop) (m : BMMap W) (h : RXFresh W inc xEmpty p prior)
+        (Z : Prop) (k : (forall (q : W), prior q -> XSameByte (m q) (m q)) ->
+          gSweep W inc p xEmpty (rxMatches W m) -> Z) =>
+      k (fun (q : W) (before : prior q) (P : XByte -> Prop) (u : P (m q)) => u)
+        (fun (P : Prop) (yes : P) => yes))
+    (rxMore W eq inc (bmHit W eq test) (bmMiss W eq test))
+
+theorem rxWritten (W : Type1) (eq : BMEq W) (inc : W -> W) (test : BMTest W eq)
+    (t : XTape) (finite : XFiniteTape t) (p : W) (clear : RXClear W inc t p)
+    (old : BMMap W) (reg : BMRegs) (io : BMMap W) :
+    RXWritten W inc t p old reg io (rxInstall W eq inc t p old reg io) :=
+  let ram := rxCopy W eq inc t p old;
+  fun (P : Prop) (give : gSweep W inc p t (rxMatches W ram) ->
+      (forall (q : W), MWMiss W (gSweep W inc p t) q -> XSameByte (ram q) (old q)) ->
+      (forall (tag i : XByte), XSameByte (reg tag i) (reg tag i)) ->
+      (forall (q : W), XSameByte (io q) (io q)) -> P) =>
+    rxRepeat W eq inc test t finite p (fun (q : W) => LFalse) old clear P
+      (fun (unused : forall (q : W), LFalse -> XSameByte (ram q) (old q))
+          (bytes : gSweep W inc p t (rxMatches W ram)) =>
+        give bytes (rxUntouched W eq inc (bmMiss W eq test) t finite p old)
+          (fun (tag i : XByte) (Q : XByte -> Prop) (h : Q (reg tag i)) => h)
+          (fun (q : W) (Q : XByte -> Prop) (h : Q (io q)) => h))

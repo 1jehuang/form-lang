@@ -204,6 +204,40 @@ class LinkedBytes(unittest.TestCase):
         consumer.write_text(text.replace(end, ''))
         self.check(LINUX, script=script, error='incomplete machine evidence: relocation totals')
 
+    def test_segment_copy(self):
+        self.check_mutations([
+            ('InstallNext', 'InstallMap', 'bmSet W eq m p a', 'bmSet W eq m (inc p) a', 'rxMore'),
+            ('InstallNext', 'InstallMap', 'k (inc p) (bmSet W eq m p a)', 'k (inc p) m', 'rxMore'),
+            ('InstallIssued', 'InstallIssued', 'plain (RXOut u R) plain', 'paid (RXOut u R) plain', 'rxIssued'),
+            ('InstallNext', 'InstallMap', 'k (inc p) (rxBefore W prior p)', 'k (inc p) prior', 'rxMore'),
+            ('InstallProject', 'InstallProject', 'nPair s t', 'nPair t s', 'rxPair'),
+            ('InstallRAM', 'InstallRAM', 'p old) reg io', 'p old) reg old', 'rxWritten'),
+            ('InstallFrame', 'InstallMap', 't p m q) (m q)', 't p m q) (m p)', 'rxUntouched'),
+            ('InstallSplit', 'InstallSplit', '=> ih (inc x)', '=> ih x', 'rxEnd'),
+        ])
+
+    def test_segment_placement(self):
+        # Quote this ELF and its complete row partition once. Save only
+        # the inputs to independent Form checks, not an approval or log.
+        script = self.staged_checker()
+        quote, boundary, _ = script.read_text().partition('\nprove() {')
+        self.assertTrue(boundary)
+        script.write_text(quote + 'cp "$work"/{Slabs,Slices,Positioned,Backing,Sort0001,Sequence,Installed}.form "$src/"\n')
+        subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
+        self.check_mutations([
+            ('Slabs', 'Slabs', '(rxCat unit1 unit2) rxNone :=', '(rxCat unit2 unit1) rxNone :=', 'HeadChain'),
+            ('Backing', 'Backing', 'rawText nLinkedSlots :=', 'rawText strip1 :=', 'nativeBacking'),
+            ('Backing', 'Backing', 'rawText pcSetup (rxPrefix elfBootCall)',
+             'rawText pcSetup (rxPrefix elfBootTarget)', 'setupBacking'),
+            ('Installed', 'Installed', 'edgePC endPC := rxRelease', 'endPC edgePC := rxRelease', 'installedImage'),
+        ])
+        # Both proof terms repeat their inputs. Change just the first
+        # occurrence in the type, keeping the original proof intact.
+        self.check_mutations([
+            ('Sort0001', 'Sort0001', '(rxRow row1)', '(rxRow row2)', 'Sorted1'),
+            ('Sequence', 'Sequence', '(rxCat (rxCat calls ', '(rxCat (rxCat rxNone ', 'Organized'),
+        ], unique=False)
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
@@ -943,7 +977,15 @@ class LinkedBytes(unittest.TestCase):
         self.check_mutations([('Arrive', 'Arrive', word(target), word(target + 1), 'arrived')])
 
     def test_kernel(self):
-        self.check(KERNEL, kernel=True)
+        log = self.check(KERNEL, kernel=True)
+        # Check the complete file-backed PF_R|PF_X segment, not the sum
+        # of overlapping decoder views or just the generated region.
+        data = KERNEL.read_bytes()
+        offset, = struct.unpack_from('<I', data, 28)
+        stride, count = struct.unpack_from('<HH', data, 42)
+        headers = [struct.unpack_from('<8I', data, offset + i * stride) for i in range(count)]
+        size, = [h[4] for h in headers if h[0] == 1 and h[6] == 5]
+        self.assertIn(f'Form: checked placement of {size} executable bytes ', log)
         vectors, _ = locate(KERNEL, 'bootVectors')
         gdt, _ = locate(KERNEL, 'bootGDT')
         self.assertEqual(KERNEL.read_bytes()[vectors:vectors + 4], b'\x6a\0\x6a\0')
