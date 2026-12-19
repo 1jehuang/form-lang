@@ -91,9 +91,20 @@ helpers. This checks axiom dependencies, not the scope of a theorem's statement.
 open Lean in
 run_meta do
   let env ← getEnv
+  -- Do not leave a machine checker or proof outside the audited closure.
+  let mut machine : NameSet := {}
+  for entry in ← (System.FilePath.mk "FormLang/Machine").readDir do
+    if entry.fileName.endsWith ".lean" then
+      let some stem := entry.path.fileStem | throwError m!"bad machine path {entry.path}"
+      let mod := Name.str `FormLang.Machine stem
+      unless env.header.moduleNames.contains mod do throwError m!"machine audit missing {mod}"
+      machine := machine.insert mod
+  unless !machine.isEmpty do throwError "no machine sources found"
   let mut modules : Nat := 0
   let mut decls : Nat := 0
   for name in env.header.moduleNames, data in env.header.moduleData do
+    if (`FormLang.Machine).isPrefixOf name && !machine.contains name then
+      throwError m!"missing source for machine module {name}"
     if `FormLang |>.isPrefixOf name then
       modules := modules + 1
       for root in data.constNames do
