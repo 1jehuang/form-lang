@@ -759,3 +759,51 @@ theorem sim_fence {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat 
     (hL : Eq XLR (lowerB fence) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) : SimB wb kb gp sp F m0 fence s t L :=
   @eq_subst XL (x1 xmfence) L (fun (z : XL) => SimB wb kb gp sp F m0 fence s t z) (@eq_symm XL L (x1 xmfence) (@lowerB_fence L hL))
     (@and_intro (Rel wb kb gp sp F m0 s t) (And (Holds yes) Truth) hR (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth))
+
+# Replacing the Isa value written by `iset` with one of the same value.
+theorem iset_val {rd r : Nat} {s : ISt} {v w : N} (e : Eq Nat (val v) (val w)) :
+    Eq Nat (val (iregs (iset s rd v) r)) (val (iregs (iset s rd w) r)) :=
+  bit_case (beq r rd) (Eq Nat (val (iregs (iset s rd v) r)) (val (iregs (iset s rd w) r)))
+    (fun (hy : Holds (beq r rd)) =>
+      @eq_trans Nat (val (pick N (beq r rd) v (iregs s r))) (val v) (val (pick N (beq r rd) w (iregs s r)))
+        (@eq_congr N Nat (pick N (beq r rd) v (iregs s r)) v val (@pick_holds N (beq r rd) v (iregs s r) hy))
+        (@eq_trans Nat (val v) (val w) (val (pick N (beq r rd) w (iregs s r))) e
+          (@eq_symm Nat (val (pick N (beq r rd) w (iregs s r))) (val w) (@eq_congr N Nat (pick N (beq r rd) w (iregs s r)) w val (@pick_holds N (beq r rd) w (iregs s r) hy)))))
+    (fun (hn : Same (beq r rd) no) =>
+      @eq_trans Nat (val (pick N (beq r rd) v (iregs s r))) (val (iregs s r)) (val (pick N (beq r rd) w (iregs s r)))
+        (@eq_congr N Nat (pick N (beq r rd) v (iregs s r)) (iregs s r) val (@pick_no N (beq r rd) v (iregs s r) hn))
+        (@eq_symm Nat (val (pick N (beq r rd) w (iregs s r))) (val (iregs s r)) (@eq_congr N Nat (pick N (beq r rd) w (iregs s r)) (iregs s r) val (@pick_no N (beq r rd) w (iregs s r) hn))))
+theorem rel_ival {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {rd : Nat} {v w : N}
+    (h : Rel wb kb gp sp F m0 (iset s rd v) t) (e : Eq Nat (val v) (val w)) : Rel wb kb gp sp F m0 (iset s rd w) t :=
+  @mkRel wb kb gp sp F m0 (iset s rd w) t (r_gp h) (r_sp h)
+    (fun (r : Nat) (q : N) (hr : HQ r q) => @eq_trans Nat (val (xr t q)) (val (iregs (iset s rd v) r)) (val (iregs (iset s rd w) r)) (r_reg h r q hr) (@iset_val rd r s v w e))
+    (fun (r : Nat) (q : N) (hr : HQ r q) => @eq_subst Nat (val (iregs (iset s rd v) r)) (val (iregs (iset s rd w) r)) (fun (z : Nat) => Lt z (pow2 wb)) (@iset_val rd r s v w e) (r_word h r q hr))
+    (r_mem h) (r_mword h) (r_frame h) (r_sup h)
+
+theorem add_val_eq {a b c d : N} (h1 : Eq Nat (val a) (val c)) (h2 : Eq Nat (val b) (val d)) : Eq Nat (val (nadd a b)) (val (nadd c d)) :=
+  @eq_trans Nat (val (nadd a b)) (add (val a) (val b)) (val (nadd c d)) (nadd_sound a b)
+    (@eq_trans Nat (add (val a) (val b)) (add (val c) (val b)) (val (nadd c d)) (@eq_congr Nat Nat (val a) (val c) (fun (z : Nat) => add z (val b)) h1)
+      (@eq_trans Nat (add (val c) (val b)) (add (val c) (val d)) (val (nadd c d)) (@eq_congr Nat Nat (val b) (val d) (fun (z : Nat) => add (val c) z) h2)
+        (@eq_symm Nat (val (nadd c d)) (add (val c) (val d)) (nadd_sound c d))))
+
+# Lean `Safe` for `add`: the sum fits a word.
+theorem sim_add {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {rd a b : Nat} {L : XL}
+    (hL : Eq XLR (lowerB (iadd rd a b)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
+    (hs : Lt (add (val (iregs s a)) (val (iregs s b))) (pow2 wb)) : SimB wb kb gp sp F m0 (iadd rd a b) s t L :=
+  @lowerB_add rd a b L hL (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (qd : N) (e1 : Ex N (fun (qa : N) => Ex N (fun (qb : N) =>
+      And (HQ rd qd) (And (HQ a qa) (And (HQ b qb) (Eq XL L (x1 (xlea qd qa qb))))))))  =>
+    e1 (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (qa : N) (e2 : Ex N (fun (qb : N) => And (HQ rd qd) (And (HQ a qa) (And (HQ b qb) (Eq XL L (x1 (xlea qd qa qb)))))))  =>
+      e2 (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (qb : N) (hh : And (HQ rd qd) (And (HQ a qa) (And (HQ b qb) (Eq XL L (x1 (xlea qd qa qb)))))) =>
+        hh (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (hd : HQ rd qd) (hh2 : And (HQ a qa) (And (HQ b qb) (Eq XL L (x1 (xlea qd qa qb))))) =>
+          hh2 (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (ha : HQ a qa) (hh3 : And (HQ b qb) (Eq XL L (x1 (xlea qd qa qb)))) =>
+            hh3 (SimB wb kb gp sp F m0 (iadd rd a b) s t L) (fun (hb : HQ b qb) (eL : Eq XL L (x1 (xlea qd qa qb))) =>
+              @eq_subst XL (x1 (xlea qd qa qb)) L (fun (z : XL) => SimB wb kb gp sp F m0 (iadd rd a b) s t z) (@eq_symm XL L (x1 (xlea qd qa qb)) eL)
+                (@and_intro (Rel wb kb gp sp F m0 (iset s rd (nadd (iregs s a) (iregs s b))) (xset t qd (nadd (xr t qa) (xr t qb)))) (And (Holds yes) Truth)
+                  (@rel_ival wb kb gp sp F m0 s (xset t qd (nadd (xr t qa) (xr t qb))) rd (nadd (xr t qa) (xr t qb)) (nadd (iregs s a) (iregs s b))
+                    (@rel_set wb kb gp sp F m0 s t rd qd (nadd (xr t qa) (xr t qb)) hR hd
+                      (@eq_subst Nat (val (nadd (iregs s a) (iregs s b))) (val (nadd (xr t qa) (xr t qb))) (fun (z : Nat) => Lt z (pow2 wb))
+                        (@eq_symm Nat (val (nadd (xr t qa) (xr t qb))) (val (nadd (iregs s a) (iregs s b))) (@add_val_eq (xr t qa) (xr t qb) (iregs s a) (iregs s b) (r_reg hR a qa ha) (r_reg hR b qb hb)))
+                        (@eq_subst Nat (add (val (iregs s a)) (val (iregs s b))) (val (nadd (iregs s a) (iregs s b))) (fun (z : Nat) => Lt z (pow2 wb))
+                          (@eq_symm Nat (val (nadd (iregs s a) (iregs s b))) (add (val (iregs s a)) (val (iregs s b))) (nadd_sound (iregs s a) (iregs s b))) hs)))
+                    (@add_val_eq (xr t qa) (xr t qb) (iregs s a) (iregs s b) (r_reg hR a qa ha) (r_reg hR b qb hb)))
+                  (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth))))))))
