@@ -33,6 +33,7 @@ HOSTED = {'Authority', 'KernelCarve', 'KernelDispatch', 'KernelExec', 'KernelInv
           'KernelReady', 'KernelReset', 'KernelThreads', 'XpsBridge', 'XpsBuffer', 'XpsCard', 'XpsDelete',
           'XpsEvent', 'XpsEvidence', 'XpsFold', 'XpsImage', 'XpsInterval', 'XpsPage', 'XpsRadix',
           'XpsHomes', 'XpsMachine', 'XpsOctets', 'XpsOpcodes', 'XpsOverlap', 'XpsOverlapCode', 'XpsPrefix',
+          'XpsHeader', 'XpsHeaderCode', 'XpsMapOps', 'XpsMapWords',
           'XpsReply', 'XpsSelector', 'XpsSnapshot',
           'XpsSummary', 'XpsTable', 'XpsTrace', 'XpsWindow', *PORT_ROOTS}
 
