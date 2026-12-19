@@ -6,7 +6,7 @@ structure UnitInfo where
   m : Proc.Module
   raw : List (String × Nat)
   -- Number of preceding procedures at each explicit machine insertion.
-  gaps : List (Nat × Option (String × Nat))
+  gaps : List (Nat × Option String)
 
 private def uncomment : List Char → Bool → List Char
   | [], _ => []
@@ -18,11 +18,15 @@ def lines (source : String) : List String :=
   ((source.splitOn "\n").map fun s =>
     (String.ofList (uncomment s.toList false)).trimAscii.toString).filter (!·.isEmpty)
 
-/-- Only a standalone helper label defines a symbol, never a call or directive. -/
-def rawLabel (row : String) : Option (String × Nat) := do
+/-- Explicit assembly label, also used by user-mode signal callbacks. -/
+def anchor (row : String) : Option String := do
   let ["machine", label] := Proc.Source.tokens row | none
   guard (label.endsWith ":")
-  let "fk" :: digits :: parts := (label.dropEnd 1).toString.splitOn "_" | none
+  return (label.dropEnd 1).toString
+
+/-- Only a standalone helper label defines a symbol, never a call or directive. -/
+def rawLabel (row : String) : Option (String × Nat) := do
+  let "fk" :: digits :: parts := (← anchor row).splitOn "_" | none
   let name := String.intercalate "_" parts
   guard (!name.isEmpty && name.toList.all fun c => c.isAlphanum || c == '_')
   return (name, ← digits.toNat?)
@@ -37,9 +41,10 @@ def isImport (row : String) : Bool :=
 /-- Declaration procedures (including trailing policies) are hoisted in
     expansion order, before any top-level machine/proc rows. -/
 def declaration (row : String) : Bool :=
-  match (Proc.Source.tokens row).head? with
-  | some x => ["policy","dispatch","word","layout","bitlayout","mask"].contains x
-  | none => false
+  match Proc.Source.tokens row with
+  | _ :: "=" :: _ => false
+  | x :: _ => ["policy","dispatch","word","layout","bitlayout","mask"].contains x
+  | [] => false
 
 def initialRows (base : Proc.Source.Input) (rows : List String) :=
   (rows.filter declaration).foldlM Proc.Source.declaration base
@@ -53,7 +58,7 @@ def windows (a : Proc.Source.Input) (rows : List String) := Id.run do
   for r in rows do
     match Proc.Source.tokens r with
     | "proc" :: _ => n := n + 1
-    | "machine" :: _ => gs := (n,rawLabel r)::gs
+    | "machine" :: _ => gs := (n,anchor r)::gs
     | _ => pure ()
   return gs.reverse
 

@@ -79,6 +79,7 @@ import FormLang.Machine.NaturalTrace
 import FormLang.Machine.VectorBoot
 import FormLang.Machine.PagedUser
 import FormLang.Machine.LiveHost
+import FormLang.Machine.ExecProof
 
 /-! Audit every declaration in the imported FormLang modules, including private
 helpers. This checks axiom dependencies, not the scope of a theorem's statement. -/
@@ -297,6 +298,13 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.Target.sysv
 #print axioms FormLang.Machine.NaturalTrace.sysv
 #print axioms FormLang.Machine.VectorBoot.cold
+#print axioms FormLang.Machine.ExecUnits.source
+#print axioms FormLang.Machine.ExecGlobals.loaded
+#print axioms FormLang.Machine.ExecWindows.labels
+#print axioms FormLang.Machine.ExecLink.covered
+#print axioms FormLang.Machine.ExecLink.execution
+#print axioms FormLang.Machine.RowSite.Ordered.siteAt
+#print axioms FormLang.Machine.KernelOrder.rowAt
 #print axioms FormLang.Machine.Kernel.binding
 #print axioms FormLang.Machine.Kernel.Certified.covered
 #print axioms FormLang.Machine.Supervisor.fault
