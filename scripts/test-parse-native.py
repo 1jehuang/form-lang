@@ -188,7 +188,7 @@ def depth_limits(root):
     pair = struct.Struct('<QQ').pack
     prop, bind = pair(0, 0), pair(3, 0)
     (root/'core').mkdir()
-    for rule, limit in (('core/parse', 128), ('parse', 1536)):
+    for rule, limit in (('core/parse', 128), ('parse', 4096)):
         guest = native.kernel(rule, COMPILER, root)
         for n in sorted({128, 129, limit, limit+1}):
             for body, actions in (
@@ -205,7 +205,7 @@ def depth_limits(root):
                     code = pair(0, 1) + actions + pair(7, 0)
                     frame = struct.pack('<Q', len(code)//16) + code
                     assert result == (1, 0, frame), (rule, n, body[:20])
-    print('PASS: exact core (128) and live (1536) depth limits and rejection without a partial frame')
+    print('PASS: exact core (128) and live (4096) depth limits and rejection without a partial frame')
 
 
 def test(root):

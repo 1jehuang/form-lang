@@ -1153,7 +1153,16 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
         return f'def wide ({names} : Prop) : Prop := x0'
 
     check(wide(1024))
-    check(wide(1025), 'invalid or excessive module source or proof expansion')
+    check(wide(4096))
+    check(wide(4097), 'invalid or excessive module source or proof expansion')
+    # Cross the old 1536-frame ceiling using real binders, not just parens.
+    # Replay the alias below them, with and without a same-named shadow.
+    deep = ('def id {A : Type} (x : A) : A := x\n'
+            'def use (A : Type) (x : A) : ' + 'A -> '*3000 + 'A := '
+            'let a := x; fun ' + '(x : A) '*3000 + '=> id a\n')
+    explicit = deep.replace('let a := x; ', '').replace('(x : A) '*3000, '(y : A) '*3000)
+    assert native(deep, '--proof-frame') == native(explicit.replace('id a', '@id A x'), '--proof-frame')
+    native('def depth : Type := ' + '('*4097 + 'Prop' + ')'*4097, '--proof-frame', error='term too deep')
     shadow = ('theorem deep (P Q : Prop) (x : P) (y : Q) : Q := ' +
               'let x : P := x; ' * 150 + 'let x : Q := y; x')
     check(shadow)
