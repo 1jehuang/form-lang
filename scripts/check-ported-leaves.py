@@ -196,6 +196,12 @@ GATES = [
      '(consL Nat two (nilL Nat)))) six := eq_refl six',
      '(consL Nat two (nilL Nat)))) five := eq_refl five',
      'toa_ex_spine'),
+    ('S2TermOpenAlgebraOrder',
+     ['cover_head', 'cover_join', 'spineLE_nil', 'spineLE_cons', 'too_prime', 'too_spine_le', 'too_ex_spine', 'too_ex_join'],
+     # The spine of 1 over [2] is claimed to be 4.
+     '(consL Nat two (nilL Nat))) three := eq_refl three',
+     '(consL Nat two (nilL Nat))) four := eq_refl four',
+     'too_ex_join'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
