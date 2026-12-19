@@ -1,0 +1,287 @@
+import TsoSys
+import NatLin
+
+# Automatic store/load repair for the straight-line Sys fragment (port of
+# FormLang/Sys/TsoRepair.lean). Before a load that the scan cannot prove safe,
+# insert a fence. The result passes the scan, keeps every original operation in
+# order, and adds the fewest fences among scan-passing load guards.
+#
+# Provisional restatements (equivalent, no Option/List Basic in Form yet):
+# * Lean `insert d p : Option (List Basic)` is the pair `insOk p d : Bit`
+#   (`isSome`) and `insOut p d : Ops` (the value, as `q.map TOp.basic`).
+#   `insert d p = some q` becomes `Holds (insOk p d)` with `q := insOut p d`.
+# * `List Basic` outputs are `Ops` whose entries are all `basic` (`basicsB`).
+# * `stmt`, `repair` use `SStmt`/`opsS` (Form's `ofStmt`/`thread`).
+# OPEN: repair_run and checkSys_sc (need SStmt semantics and final_iff over
+# threads in Form), body/body_eq/build/build_spec/build_minimal/build_sc (go
+# through the X64 emitter).
+
+# `advance`, `insert` fused: success bit and output.
+def insOk : Ops -> Mark -> Bit := opsRec (fun (l : Ops) => Mark -> Bit) (fun (d : Mark) => yes)
+  (fun (o : TOp) (q : Ops) (go : Mark -> Bit) (d : Mark) =>
+    topRec (fun (o : TOp) => Bit)
+      (basicRec (fun (x : Basic) => Bit)
+        (fun (rd n : Nat) => go (clobber d rd))
+        (fun (rd x y : Nat) => go (clobber d rd))
+        (fun (rd x y : Nat) => go (clobber d rd))
+        (fun (rd ra : Nat) => pick Bit (permits d ra) (go (clobber d rd)) (go mclean))
+        (fun (x y : Nat) => go (mknown x))
+        (go mclean)
+        (fun (k : SW) (rd ra : Nat) => no)
+        (fun (k : SW) (ra rs : Nat) => no))
+      (fun (rd ra rs : Nat) => no) (fun (rd ra rx rn : Nat) => no) (fun (rd ra rs : Nat) => no) no o)
+def insOut : Ops -> Mark -> Ops := opsRec (fun (l : Ops) => Mark -> Ops) (fun (d : Mark) => onil)
+  (fun (o : TOp) (q : Ops) (go : Mark -> Ops) (d : Mark) =>
+    topRec (fun (o : TOp) => Ops)
+      (basicRec (fun (x : Basic) => Ops)
+        (fun (rd n : Nat) => ocons (basic (li rd n)) (go (clobber d rd)))
+        (fun (rd x y : Nat) => ocons (basic (iadd rd x y)) (go (clobber d rd)))
+        (fun (rd x y : Nat) => ocons (basic (isub rd x y)) (go (clobber d rd)))
+        (fun (rd ra : Nat) => pick Ops (permits d ra) (ocons (basic (ld rd ra)) (go (clobber d rd)))
+          (ocons (basic fence) (ocons (basic (ld rd ra)) (go mclean))))
+        (fun (x y : Nat) => ocons (basic (st x y)) (go (mknown x)))
+        (ocons (basic fence) (go mclean))
+        (fun (k : SW) (rd ra : Nat) => onil)
+        (fun (k : SW) (ra rs : Nat) => onil))
+      (fun (rd ra rs : Nat) => onil) (fun (rd ra rx rn : Nat) => onil) (fun (rd ra rs : Nat) => onil) onil o)
+
+def supported : TOp -> Bit := topRec (fun (o : TOp) => Bit)
+  (basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => yes) (fun (rd x y : Nat) => yes) (fun (rd x y : Nat) => yes)
+    (fun (rd ra : Nat) => yes) (fun (x y : Nat) => yes) yes (fun (k : SW) (rd ra : Nat) => no) (fun (k : SW) (ra rs : Nat) => no))
+  (fun (rd ra rs : Nat) => no) (fun (rd ra rx rn : Nat) => no) (fun (rd ra rs : Nat) => no) no
+def allSup : Ops -> Bit := opsRec (fun (l : Ops) => Bit) yes (fun (o : TOp) (t : Ops) (r : Bit) => andB (supported o) r)
+def qlen : Ops -> Nat := opsRec (fun (l : Ops) => Nat) zero (fun (o : TOp) (t : Ops) (r : Nat) => succ r)
+
+theorem pick_same {A : Type} {x y z : A} (c : Bit) (ex : Eq A x z) (ey : Eq A y z) : Eq A (pick A c x y) z :=
+  bitInd (fun (b : Bit) => Eq A (pick A b x y) z) ex ey c
+
+# Lean `insert_domain`.
+theorem insert_domain : forall (p : Ops) (d : Mark), Eq Bit (insOk p d) (allSup p) :=
+  opsInd (fun (p : Ops) => forall (d : Mark), Eq Bit (insOk p d) (allSup p)) (fun (d : Mark) => eq_refl yes)
+    (fun (o : TOp) (t : Ops) (ih : forall (d : Mark), Eq Bit (insOk t d) (allSup t)) =>
+      topInd (fun (o : TOp) => forall (d : Mark), Eq Bit (insOk (ocons o t) d) (allSup (ocons o t)))
+        (basicInd (fun (b : Basic) => forall (d : Mark), Eq Bit (insOk (ocons (basic b) t) d) (allSup (ocons (basic b) t)))
+          (fun (rd n : Nat) (d : Mark) => ih (clobber d rd))
+          (fun (rd x y : Nat) (d : Mark) => ih (clobber d rd))
+          (fun (rd x y : Nat) (d : Mark) => ih (clobber d rd))
+          (fun (rd ra : Nat) (d : Mark) => @pick_same Bit (insOk t (clobber d rd)) (insOk t mclean) (allSup t) (permits d ra) (ih (clobber d rd)) (ih mclean))
+          (fun (x y : Nat) (d : Mark) => ih (mknown x))
+          (fun (d : Mark) => ih mclean)
+          (fun (k : SW) (rd ra : Nat) (d : Mark) => eq_refl no)
+          (fun (k : SW) (ra rs : Nat) (d : Mark) => eq_refl no))
+        (fun (rd ra rs : Nat) (d : Mark) => eq_refl no) (fun (rd ra rx rn : Nat) (d : Mark) => eq_refl no)
+        (fun (rd ra rs : Nat) (d : Mark) => eq_refl no) (fun (d : Mark) => eq_refl no) o)
+
+# Keep every operation, including existing fences, in order; optionally guard loads.
+def Inserts : Ops -> Ops -> Prop := fun (p q : Ops) => forall (R : Ops -> Ops -> Prop), R onil onil ->
+  (forall (b : Basic) (p q : Ops), R p q -> R (ocons (basic b) p) (ocons (basic b) q)) ->
+  (forall (rd ra : Nat) (p q : Ops), R p q -> R (ocons (basic (ld rd ra)) p) (ocons (basic fence) (ocons (basic (ld rd ra)) q))) -> R p q
+theorem ins_nil : Inserts onil onil :=
+  fun (R : Ops -> Ops -> Prop) (n : R onil onil) (k : forall (b : Basic) (p q : Ops), R p q -> R (ocons (basic b) p) (ocons (basic b) q))
+    (g : forall (rd ra : Nat) (p q : Ops), R p q -> R (ocons (basic (ld rd ra)) p) (ocons (basic fence) (ocons (basic (ld rd ra)) q))) => n
+theorem ins_keep {p q : Ops} (b : Basic) (h : Inserts p q) : Inserts (ocons (basic b) p) (ocons (basic b) q) :=
+  fun (R : Ops -> Ops -> Prop) (n : R onil onil) (k : forall (b : Basic) (p q : Ops), R p q -> R (ocons (basic b) p) (ocons (basic b) q))
+    (g : forall (rd ra : Nat) (p q : Ops), R p q -> R (ocons (basic (ld rd ra)) p) (ocons (basic fence) (ocons (basic (ld rd ra)) q))) => k b p q (h R n k g)
+theorem ins_guard {p q : Ops} (rd ra : Nat) (h : Inserts p q) : Inserts (ocons (basic (ld rd ra)) p) (ocons (basic fence) (ocons (basic (ld rd ra)) q)) :=
+  fun (R : Ops -> Ops -> Prop) (n : R onil onil) (k : forall (b : Basic) (p q : Ops), R p q -> R (ocons (basic b) p) (ocons (basic b) q))
+    (g : forall (rd ra : Nat) (p q : Ops), R p q -> R (ocons (basic (ld rd ra)) p) (ocons (basic fence) (ocons (basic (ld rd ra)) q))) => g rd ra p q (h R n k g)
+
+def SpecG : Ops -> Mark -> Prop := fun (p : Ops) (d : Mark) =>
+  Holds (insOk p d) -> And (Inserts p (insOut p d)) (Holds (scan (insOut p d) d))
+
+# The load case, with the permission bit abstracted as `c`.
+theorem spec_ld (t : Ops) (ih : forall (d : Mark), SpecG t d) (rd ra : Nat) (d : Mark) : forall (c : Bit), Eq Bit (permits d ra) c ->
+    Holds (pick Bit c (insOk t (clobber d rd)) (insOk t mclean)) ->
+    And (Inserts (ocons (basic (ld rd ra)) t) (pick Ops c (ocons (basic (ld rd ra)) (insOut t (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut t mclean)))))
+      (Holds (scan (pick Ops c (ocons (basic (ld rd ra)) (insOut t (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut t mclean)))) d)) :=
+  bitInd (fun (c : Bit) => Eq Bit (permits d ra) c ->
+    Holds (pick Bit c (insOk t (clobber d rd)) (insOk t mclean)) ->
+    And (Inserts (ocons (basic (ld rd ra)) t) (pick Ops c (ocons (basic (ld rd ra)) (insOut t (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut t mclean)))))
+      (Holds (scan (pick Ops c (ocons (basic (ld rd ra)) (insOut t (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut t mclean)))) d)))
+    (fun (e : Eq Bit (permits d ra) yes) (h : Holds (insOk t (clobber d rd))) =>
+      ih (clobber d rd) h (And (Inserts (ocons (basic (ld rd ra)) t) (ocons (basic (ld rd ra)) (insOut t (clobber d rd))))
+          (Holds (andB (permits d ra) (scan (insOut t (clobber d rd)) (clobber d rd)))))
+        (fun (a : Inserts t (insOut t (clobber d rd))) (s : Holds (scan (insOut t (clobber d rd)) (clobber d rd))) =>
+          @and_intro (Inserts (ocons (basic (ld rd ra)) t) (ocons (basic (ld rd ra)) (insOut t (clobber d rd))))
+            (Holds (andB (permits d ra) (scan (insOut t (clobber d rd)) (clobber d rd))))
+            (ins_keep (ld rd ra) a)
+            (@eq_subst Bit yes (permits d ra) (fun (z : Bit) => Holds (andB z (scan (insOut t (clobber d rd)) (clobber d rd))))
+              (@eq_symm Bit (permits d ra) yes e) s)))
+    (fun (e : Eq Bit (permits d ra) no) (h : Holds (insOk t mclean)) =>
+      ih mclean h (And (Inserts (ocons (basic (ld rd ra)) t) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut t mclean))))
+          (Holds (scan (insOut t mclean) mclean)))
+        (fun (a : Inserts t (insOut t mclean)) (s : Holds (scan (insOut t mclean) mclean)) =>
+          @and_intro (Inserts (ocons (basic (ld rd ra)) t) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut t mclean))))
+            (Holds (scan (insOut t mclean) mclean)) (ins_guard rd ra a) s))
+
+theorem sp_li (t : Ops) (ih : forall (d : Mark), SpecG t d) (rd n : Nat) (d : Mark) : SpecG (ocons (basic (li rd n)) t) d := fun (h : Holds (insOk t (clobber d rd))) =>
+  ih (clobber d rd) h (And (Inserts (ocons (basic (li rd n)) t) (ocons (basic (li rd n)) (insOut t (clobber d rd)))) (Holds (scan (insOut t (clobber d rd)) (clobber d rd))))
+    (fun (a : Inserts t (insOut t (clobber d rd))) (s : Holds (scan (insOut t (clobber d rd)) (clobber d rd))) =>
+      @and_intro (Inserts (ocons (basic (li rd n)) t) (ocons (basic (li rd n)) (insOut t (clobber d rd)))) (Holds (scan (insOut t (clobber d rd)) (clobber d rd))) (ins_keep (li rd n) a) s)
+theorem sp_add (t : Ops) (ih : forall (d : Mark), SpecG t d) (rd x y : Nat) (d : Mark) : SpecG (ocons (basic (iadd rd x y)) t) d := fun (h : Holds (insOk t (clobber d rd))) =>
+  ih (clobber d rd) h (And (Inserts (ocons (basic (iadd rd x y)) t) (ocons (basic (iadd rd x y)) (insOut t (clobber d rd)))) (Holds (scan (insOut t (clobber d rd)) (clobber d rd))))
+    (fun (a : Inserts t (insOut t (clobber d rd))) (s : Holds (scan (insOut t (clobber d rd)) (clobber d rd))) =>
+      @and_intro (Inserts (ocons (basic (iadd rd x y)) t) (ocons (basic (iadd rd x y)) (insOut t (clobber d rd)))) (Holds (scan (insOut t (clobber d rd)) (clobber d rd))) (ins_keep (iadd rd x y) a) s)
+theorem sp_sub (t : Ops) (ih : forall (d : Mark), SpecG t d) (rd x y : Nat) (d : Mark) : SpecG (ocons (basic (isub rd x y)) t) d := fun (h : Holds (insOk t (clobber d rd))) =>
+  ih (clobber d rd) h (And (Inserts (ocons (basic (isub rd x y)) t) (ocons (basic (isub rd x y)) (insOut t (clobber d rd)))) (Holds (scan (insOut t (clobber d rd)) (clobber d rd))))
+    (fun (a : Inserts t (insOut t (clobber d rd))) (s : Holds (scan (insOut t (clobber d rd)) (clobber d rd))) =>
+      @and_intro (Inserts (ocons (basic (isub rd x y)) t) (ocons (basic (isub rd x y)) (insOut t (clobber d rd)))) (Holds (scan (insOut t (clobber d rd)) (clobber d rd))) (ins_keep (isub rd x y) a) s)
+theorem sp_st (t : Ops) (ih : forall (d : Mark), SpecG t d) (x y : Nat) (d : Mark) : SpecG (ocons (basic (st x y)) t) d := fun (h : Holds (insOk t (mknown x))) =>
+  ih (mknown x) h (And (Inserts (ocons (basic (st x y)) t) (ocons (basic (st x y)) (insOut t (mknown x)))) (Holds (scan (insOut t (mknown x)) (mknown x))))
+    (fun (a : Inserts t (insOut t (mknown x))) (s : Holds (scan (insOut t (mknown x)) (mknown x))) =>
+      @and_intro (Inserts (ocons (basic (st x y)) t) (ocons (basic (st x y)) (insOut t (mknown x)))) (Holds (scan (insOut t (mknown x)) (mknown x))) (ins_keep (st x y) a) s)
+theorem sp_fence (t : Ops) (ih : forall (d : Mark), SpecG t d)  (d : Mark) : SpecG (ocons (basic fence) t) d := fun (h : Holds (insOk t mclean)) =>
+  ih mclean h (And (Inserts (ocons (basic fence) t) (ocons (basic fence) (insOut t mclean))) (Holds (scan (insOut t mclean) mclean)))
+    (fun (a : Inserts t (insOut t mclean)) (s : Holds (scan (insOut t mclean) mclean)) =>
+      @and_intro (Inserts (ocons (basic fence) t) (ocons (basic fence) (insOut t mclean))) (Holds (scan (insOut t mclean) mclean)) (ins_keep fence a) s)
+
+# Lean `insert_spec`.
+theorem insert_spec : forall (p : Ops) (d : Mark), SpecG p d :=
+  opsInd (fun (p : Ops) => forall (d : Mark), SpecG p d)
+    (fun (d : Mark) => fun (h : Holds yes) => @and_intro (Inserts onil onil) (Holds yes) ins_nil h)
+    (fun (o : TOp) (t : Ops) (ih : forall (d : Mark), SpecG t d) =>
+      topInd (fun (o : TOp) => forall (d : Mark), SpecG (ocons o t) d)
+        (basicInd (fun (b : Basic) => forall (d : Mark), SpecG (ocons (basic b) t) d)
+          (sp_li t ih) (sp_add t ih) (sp_sub t ih)
+          (fun (rd ra : Nat) (d : Mark) => spec_ld t ih rd ra d (permits d ra) (eq_refl (permits d ra)))
+          (sp_st t ih) (sp_fence t ih)
+          (fun (k : SW) (rd ra : Nat) (d : Mark) => fun (h : Holds no) => holds_no h (And (Inserts (ocons (basic (ldw k rd ra)) t) onil) (Holds yes)))
+          (fun (k : SW) (ra rs : Nat) (d : Mark) => fun (h : Holds no) => holds_no h (And (Inserts (ocons (basic (stw k ra rs)) t) onil) (Holds yes))))
+        (fun (rd ra rs : Nat) (d : Mark) => fun (h : Holds no) => holds_no h (And (Inserts (ocons (xchg rd ra rs) t) onil) (Holds yes)))
+        (fun (rd ra rx rn : Nat) (d : Mark) => fun (h : Holds no) => holds_no h (And (Inserts (ocons (cmpxchg rd ra rx rn) t) onil) (Holds yes)))
+        (fun (rd ra rs : Nat) (d : Mark) => fun (h : Holds no) => holds_no h (And (Inserts (ocons (xadd rd ra rs) t) onil) (Holds yes)))
+        (fun (d : Mark) => fun (h : Holds no) => holds_no h (And (Inserts (ocons mfence t) onil) (Holds yes))) o)
+
+# Lean `insert_bound`: starting the competitor clean can save at most one fence.
+def Bnd : Ops -> Ops -> Mark -> Prop := fun (p r : Ops) (d : Mark) =>
+  And (Holds (scan r d) -> Le (qlen (insOut p d)) (qlen r)) (Holds (scan r mclean) -> Le (qlen (insOut p d)) (succ (qlen r)))
+def BR : Ops -> Ops -> Prop := fun (p r : Ops) => forall (d : Mark), Holds (insOk p d) -> Bnd p r d
+theorem bd_li (p r : Ops) (ih : BR p r) (rd n : Nat) : BR (ocons (basic (li rd n)) p) (ocons (basic (li rd n)) r) :=
+  fun (d : Mark) (h : Holds (insOk p (clobber d rd))) => ih (clobber d rd) h
+theorem bd_add (p r : Ops) (ih : BR p r) (rd x y : Nat) : BR (ocons (basic (iadd rd x y)) p) (ocons (basic (iadd rd x y)) r) :=
+  fun (d : Mark) (h : Holds (insOk p (clobber d rd))) => ih (clobber d rd) h
+theorem bd_sub (p r : Ops) (ih : BR p r) (rd x y : Nat) : BR (ocons (basic (isub rd x y)) p) (ocons (basic (isub rd x y)) r) :=
+  fun (d : Mark) (h : Holds (insOk p (clobber d rd))) => ih (clobber d rd) h
+theorem bd_st (p r : Ops) (ih : BR p r) (x y : Nat) : BR (ocons (basic (st x y)) p) (ocons (basic (st x y)) r) :=
+  fun (d : Mark) (h : Holds (insOk p (mknown x))) =>
+    ih (mknown x) h (Bnd (ocons (basic (st x y)) p) (ocons (basic (st x y)) r) d)
+      (fun (a : Holds (scan r (mknown x)) -> Le (qlen (insOut p (mknown x))) (qlen r)) (b2 : Holds (scan r mclean) -> Le (qlen (insOut p (mknown x))) (succ (qlen r))) =>
+        @and_intro (Holds (scan r (mknown x)) -> Le (succ (qlen (insOut p (mknown x)))) (succ (qlen r)))
+          (Holds (scan r (mknown x)) -> Le (succ (qlen (insOut p (mknown x)))) (succ (succ (qlen r))))
+          a (fun (sc : Holds (scan r (mknown x))) => le_step (succ (qlen (insOut p (mknown x)))) (succ (qlen r)) (a sc)))
+theorem bd_fence (p r : Ops) (ih : BR p r)  : BR (ocons (basic fence) p) (ocons (basic fence) r) :=
+  fun (d : Mark) (h : Holds (insOk p mclean)) =>
+    ih mclean h (Bnd (ocons (basic fence) p) (ocons (basic fence) r) d)
+      (fun (a : Holds (scan r mclean) -> Le (qlen (insOut p mclean)) (qlen r)) (b2 : Holds (scan r mclean) -> Le (qlen (insOut p mclean)) (succ (qlen r))) =>
+        @and_intro (Holds (scan r mclean) -> Le (succ (qlen (insOut p mclean))) (succ (qlen r)))
+          (Holds (scan r mclean) -> Le (succ (qlen (insOut p mclean))) (succ (succ (qlen r))))
+          a (fun (sc : Holds (scan r mclean)) => le_step (succ (qlen (insOut p mclean))) (succ (qlen r)) (a sc)))
+
+theorem bd_ld_c (p r : Ops) (ih : BR p r) (rd ra : Nat) (d : Mark) : forall (c : Bit), Eq Bit (permits d ra) c -> (Holds (pick Bit c (insOk p (clobber d rd)) (insOk p mclean)) -> And (Holds (scan (ocons (basic (ld rd ra)) r) d) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (qlen (ocons (basic (ld rd ra)) r))) (Holds (scan (ocons (basic (ld rd ra)) r) mclean) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (succ (qlen (ocons (basic (ld rd ra)) r))))) :=
+  bitInd (fun (c : Bit) => Eq Bit (permits d ra) c -> (Holds (pick Bit c (insOk p (clobber d rd)) (insOk p mclean)) -> And (Holds (scan (ocons (basic (ld rd ra)) r) d) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (qlen (ocons (basic (ld rd ra)) r))) (Holds (scan (ocons (basic (ld rd ra)) r) mclean) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (succ (qlen (ocons (basic (ld rd ra)) r))))))
+    (fun (e : Eq Bit (permits d ra) yes) (h : Holds (insOk p (clobber d rd))) =>
+      ih (clobber d rd) h (And (Holds (andB (permits d ra) (scan r (clobber d rd))) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (qlen r))) (Holds (scan r mclean) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (succ (qlen r)))))
+        (fun (a : Holds (scan r (clobber d rd)) -> Le (qlen (insOut p (clobber d rd))) (qlen r)) (b2 : Holds (scan r mclean) -> Le (qlen (insOut p (clobber d rd))) (succ (qlen r))) =>
+          @and_intro (Holds (andB (permits d ra) (scan r (clobber d rd))) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (qlen r))) (Holds (scan r mclean) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (succ (qlen r))))
+            (fun (sc : Holds (andB (permits d ra) (scan r (clobber d rd)))) => a (@eq_subst Bit (permits d ra) yes (fun (z : Bit) => Holds (andB z (scan r (clobber d rd)))) e sc)) b2))
+    (fun (e : Eq Bit (permits d ra) no) (h : Holds (insOk p mclean)) =>
+      ih mclean h (And (Holds (andB (permits d ra) (scan r (clobber d rd))) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (qlen r))) (Holds (scan r mclean) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (succ (qlen r)))))
+        (fun (a : Holds (scan r mclean) -> Le (qlen (insOut p mclean)) (qlen r)) (b2 : Holds (scan r mclean) -> Le (qlen (insOut p mclean)) (succ (qlen r))) =>
+          @and_intro (Holds (andB (permits d ra) (scan r (clobber d rd))) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (qlen r))) (Holds (scan r mclean) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (succ (qlen r))))
+            (fun (sc : Holds (andB (permits d ra) (scan r (clobber d rd)))) => holds_no (@eq_subst Bit (permits d ra) no (fun (z : Bit) => Holds (andB z (scan r (clobber d rd)))) e sc) (Le (succ (succ (qlen (insOut p mclean)))) (succ (qlen r))))
+            a))
+theorem bd_ld (p r : Ops) (ih : BR p r) (rd ra : Nat) : BR (ocons (basic (ld rd ra)) p) (ocons (basic (ld rd ra)) r) :=
+  fun (d : Mark) => bd_ld_c p r ih rd ra d (permits d ra) (eq_refl (permits d ra))
+
+theorem bd_guard_c (p r : Ops) (ih : BR p r) (rd ra : Nat) (d : Mark) : forall (c : Bit), Eq Bit (permits d ra) c -> (Holds (pick Bit c (insOk p (clobber d rd)) (insOk p mclean)) -> And (Holds (scan (ocons (basic fence) (ocons (basic (ld rd ra)) r)) d) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (qlen (ocons (basic fence) (ocons (basic (ld rd ra)) r)))) (Holds (scan (ocons (basic fence) (ocons (basic (ld rd ra)) r)) mclean) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (succ (qlen (ocons (basic fence) (ocons (basic (ld rd ra)) r)))))) :=
+  bitInd (fun (c : Bit) => Eq Bit (permits d ra) c -> (Holds (pick Bit c (insOk p (clobber d rd)) (insOk p mclean)) -> And (Holds (scan (ocons (basic fence) (ocons (basic (ld rd ra)) r)) d) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (qlen (ocons (basic fence) (ocons (basic (ld rd ra)) r)))) (Holds (scan (ocons (basic fence) (ocons (basic (ld rd ra)) r)) mclean) -> Le (qlen (pick Ops c (ocons (basic (ld rd ra)) (insOut p (clobber d rd))) (ocons (basic fence) (ocons (basic (ld rd ra)) (insOut p mclean))))) (succ (qlen (ocons (basic fence) (ocons (basic (ld rd ra)) r)))))))
+    (fun (e : Eq Bit (permits d ra) yes) (h : Holds (insOk p (clobber d rd))) =>
+      ih (clobber d rd) h (And (Holds (scan r mclean) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (succ (qlen r))))  (Holds (scan r mclean) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (succ (succ (qlen r))))))
+        (fun (a : Holds (scan r (clobber d rd)) -> Le (qlen (insOut p (clobber d rd))) (qlen r)) (b2 : Holds (scan r mclean) -> Le (qlen (insOut p (clobber d rd))) (succ (qlen r))) =>
+          @and_intro (Holds (scan r mclean) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (succ (qlen r))))  (Holds (scan r mclean) -> Le (succ (qlen (insOut p (clobber d rd)))) (succ (succ (succ (qlen r)))))
+            b2 (fun (sc : Holds (scan r mclean)) => le_step (succ (qlen (insOut p (clobber d rd)))) (succ (succ (qlen r))) (b2 sc))))
+    (fun (e : Eq Bit (permits d ra) no) (h : Holds (insOk p mclean)) =>
+      ih mclean h (And (Holds (scan r mclean) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (succ (qlen r))))  (Holds (scan r mclean) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (succ (succ (qlen r))))))
+        (fun (a : Holds (scan r mclean) -> Le (qlen (insOut p mclean)) (qlen r)) (b2 : Holds (scan r mclean) -> Le (qlen (insOut p mclean)) (succ (qlen r))) =>
+          @and_intro (Holds (scan r mclean) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (succ (qlen r))))  (Holds (scan r mclean) -> Le (succ (succ (qlen (insOut p mclean)))) (succ (succ (succ (qlen r)))))
+            a (fun (sc : Holds (scan r mclean)) => le_step (succ (succ (qlen (insOut p mclean)))) (succ (succ (qlen r))) (a sc))))
+theorem bd_guard (p r : Ops) (ih : BR p r) (rd ra : Nat) : BR (ocons (basic (ld rd ra)) p) (ocons (basic fence) (ocons (basic (ld rd ra)) r)) :=
+  fun (d : Mark) => bd_guard_c p r ih rd ra d (permits d ra) (eq_refl (permits d ra))
+
+theorem bd_keep (b : Basic) (p r : Ops) (ih : BR p r) : BR (ocons (basic b) p) (ocons (basic b) r) :=
+  basicInd (fun (b : Basic) => BR (ocons (basic b) p) (ocons (basic b) r))
+    (bd_li p r ih) (bd_add p r ih) (bd_sub p r ih) (bd_ld p r ih) (bd_st p r ih) (bd_fence p r ih)
+    (fun (k : SW) (rd ra : Nat) (d : Mark) (h : Holds no) => holds_no h (Bnd (ocons (basic (ldw k rd ra)) p) (ocons (basic (ldw k rd ra)) r) d))
+    (fun (k : SW) (ra rs : Nat) (d : Mark) (h : Holds no) => holds_no h (Bnd (ocons (basic (stw k ra rs)) p) (ocons (basic (stw k ra rs)) r) d)) b
+
+theorem bd_nil : BR onil onil :=
+  fun (d : Mark) (h : Holds yes) => @and_intro (Holds (scan onil d) -> Le zero zero) (Holds (scan onil mclean) -> Le zero (succ zero))
+    (fun (sc : Holds yes) => le_refl zero) (fun (sc : Holds yes) => le_zero (succ zero))
+
+theorem insert_bound {p r : Ops} (alt : Inserts p r) : BR p r :=
+  alt BR bd_nil (fun (b : Basic) (p r : Ops) (ih : BR p r) => bd_keep b p r ih) (fun (rd ra : Nat) (p r : Ops) (ih : BR p r) => bd_guard p r ih rd ra)
+
+# Lean `insert_minimal`: the fewest added fences among scan-passing load guards.
+# Both outputs keep the same original operations, so length compares fence cost.
+theorem insert_minimal {p r : Ops} {d : Mark} (h : Holds (insOk p d)) (alt : Inserts p r) (ok : Holds (scan r d)) :
+    Le (qlen (insOut p d)) (qlen r) :=
+  @and_left (Holds (scan r d) -> Le (qlen (insOut p d)) (qlen r)) (Holds (scan r mclean) -> Le (qlen (insOut p d)) (succ (qlen r)))
+    (@insert_bound p r alt d h) ok
+
+# `List Basic`, as `Ops` with only `basic` entries, and Lean `stmt`.
+def isBasic : TOp -> Bit := topRec (fun (o : TOp) => Bit) (fun (b : Basic) => yes) (fun (rd ra rs : Nat) => no) (fun (rd ra rx rn : Nat) => no) (fun (rd ra rs : Nat) => no) no
+def basicsB : Ops -> Bit := opsRec (fun (l : Ops) => Bit) yes (fun (o : TOp) (t : Ops) (r : Bit) => andB (isBasic o) r)
+def opStmt : TOp -> SStmt := topRec (fun (o : TOp) => SStmt) (fun (b : Basic) => sbasic b) (fun (rd ra rs : Nat) => sasm no) (fun (rd ra rx rn : Nat) => sasm no) (fun (rd ra rs : Nat) => sasm no) (sasm no)
+def stmt : Ops -> SStmt := opsRec (fun (l : Ops) => SStmt) (sasm yes) (fun (o : TOp) (t : Ops) (r : SStmt) => sseq (opStmt o) r)
+
+theorem inserts_basics {p q : Ops} (h : Inserts p q) : Holds (basicsB q) :=
+  h (fun (p q : Ops) => Holds (basicsB q)) (fun (P : Bit -> Prop) (x : P yes) => x)
+    (fun (b : Basic) (p q : Ops) (ih : Holds (basicsB q)) => ih)
+    (fun (rd ra : Nat) (p q : Ops) (ih : Holds (basicsB q)) => ih)
+
+theorem ok_stmt : forall (q : Ops), Eq Bit (okS (stmt q)) (basicsB q) :=
+  opsInd (fun (q : Ops) => Eq Bit (okS (stmt q)) (basicsB q)) (eq_refl yes)
+    (fun (o : TOp) (t : Ops) (ih : Eq Bit (okS (stmt t)) (basicsB t)) =>
+      topInd (fun (o : TOp) => Eq Bit (okS (stmt (ocons o t))) (basicsB (ocons o t)))
+        (fun (b : Basic) => ih)
+        (fun (rd ra rs : Nat) => eq_refl no) (fun (rd ra rx rn : Nat) => eq_refl no) (fun (rd ra rs : Nat) => eq_refl no) (eq_refl no) o)
+
+# Lean `projection` (the `ofStmt` half): `stmt q` threads back to `q`.
+theorem projection : forall (q : Ops), Holds (basicsB q) -> Eq Ops (opsS (stmt q)) q :=
+  opsInd (fun (q : Ops) => Holds (basicsB q) -> Eq Ops (opsS (stmt q)) q) (fun (h : Holds yes) => eq_refl onil)
+    (fun (o : TOp) (t : Ops) (ih : Holds (basicsB t) -> Eq Ops (opsS (stmt t)) t) =>
+      topInd (fun (o : TOp) => Holds (basicsB (ocons o t)) -> Eq Ops (opsS (stmt (ocons o t))) (ocons o t))
+        (fun (b : Basic) (h : Holds (basicsB t)) => @eq_congr Ops Ops (opsS (stmt t)) t (ocons (basic b)) (ih h))
+        (fun (rd ra rs : Nat) (h : Holds no) => holds_no h (Eq Ops (opsS (stmt (ocons (xchg rd ra rs) t))) (ocons (xchg rd ra rs) t)))
+        (fun (rd ra rx rn : Nat) (h : Holds no) => holds_no h (Eq Ops (opsS (stmt (ocons (cmpxchg rd ra rx rn) t))) (ocons (cmpxchg rd ra rx rn) t)))
+        (fun (rd ra rs : Nat) (h : Holds no) => holds_no h (Eq Ops (opsS (stmt (ocons (xadd rd ra rs) t))) (ocons (xadd rd ra rs) t)))
+        (fun (h : Holds no) => holds_no h (Eq Ops (opsS (stmt (ocons mfence t))) (ocons mfence t))) o)
+
+# Lean `repair m = (thread m).bind (insert .clean)`: thread succeeds when `okS m`.
+def repOk : SStmt -> Bit := fun (m : SStmt) => andB (okS m) (insOk (opsS m) mclean)
+def repOut : SStmt -> Ops := fun (m : SStmt) => insOut (opsS m) mclean
+
+# A statement whose thread passes the scan passes `checkSys`.
+theorem check_stmt (q : Ops) (hb : Holds (basicsB q)) (hs : Holds (scan q mclean)) : Holds (checkSys (stmt q)) :=
+  and_holds (okS (stmt q)) (scan (opsS (stmt q)) mclean)
+    (@eq_subst Bit (basicsB q) (okS (stmt q)) (fun (z : Bit) => Holds z) (@eq_symm Bit (okS (stmt q)) (basicsB q) (ok_stmt q)) hb)
+    (@eq_subst Ops q (opsS (stmt q)) (fun (z : Ops) => Holds (scan z mclean)) (@eq_symm Ops (opsS (stmt q)) q (projection q hb)) hs)
+
+# Lean `repair_spec`.
+theorem repair_spec (m : SStmt) (h : Holds (repOk m)) :
+    And (And (Holds (okS m)) (Inserts (opsS m) (repOut m))) (Holds (checkSys (stmt (repOut m)))) :=
+  and_split (okS m) (insOk (opsS m) mclean) h (And (And (Holds (okS m)) (Inserts (opsS m) (repOut m))) (Holds (checkSys (stmt (repOut m)))))
+    (fun (hm : Holds (okS m)) (hi : Holds (insOk (opsS m) mclean)) =>
+      insert_spec (opsS m) mclean hi (And (And (Holds (okS m)) (Inserts (opsS m) (repOut m))) (Holds (checkSys (stmt (repOut m)))))
+        (fun (rel : Inserts (opsS m) (repOut m)) (ok : Holds (scan (repOut m) mclean)) =>
+          @and_intro (And (Holds (okS m)) (Inserts (opsS m) (repOut m))) (Holds (checkSys (stmt (repOut m))))
+            (@and_intro (Holds (okS m)) (Inserts (opsS m) (repOut m)) hm rel)
+            (check_stmt (repOut m) (@inserts_basics (opsS m) (repOut m) rel) ok)))
+
+# Regressions: the unfenced SB thread gets exactly one fence, before its load,
+# and the repaired statement passes `checkSys`; loops are rejected.
+theorem nofence_repaired : Holds (repOk sbNoFence) by decide
+theorem nofence_repair_checks : Holds (checkSys (stmt (repOut sbNoFence))) by decide
+theorem nofence_one_fence : Eq Nat (qlen (repOut sbNoFence)) (succ (qlen (opsS sbNoFence))) :=
+  eq_refl (qlen (repOut sbNoFence))
+theorem loop_not_repaired : Holds (notB (repOk (swhilenz zero sbGen))) by decide
