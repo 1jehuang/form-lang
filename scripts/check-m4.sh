@@ -11,6 +11,7 @@ lake env lean scripts/X64GuardTrace.lean
 for test in X64TsoCfgGp{,Fence,Alloc}; do
     lake env lean "scripts/$test.lean"
 done
+lake env lean --run scripts/X64TsoGpAuthority.lean
 lake env lean --run scripts/X64TsoCfgGpBytes.lean "$work/gp-loop"
 objdump -D -b binary -m i386:x86-64 -Mintel --no-show-raw-insn "$work/gp-loop" |
     awk '/^[[:space:]]*[0-9a-f]+:/ { $1=$1; print }' > "$work/gp.dis"

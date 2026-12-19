@@ -21,7 +21,8 @@ open Lean in
 run_meta do
   let env ← getEnv
   for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics,
-      `FormLang.KernelLevel, `FormLang.Backend.KernelPrint] do
+      `FormLang.KernelLevel, `FormLang.Backend.KernelPrint,
+      `FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority] do
     let names := env.constants.fold (fun acc n d =>
       if root.isPrefixOf n && d.isTheorem then n :: acc else acc) []
     if names.isEmpty then throwError "No theorems exported under {root}"
@@ -712,6 +713,15 @@ open FormLang
 #print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.load
 #print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.store
 #print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.certified
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.check_sound
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.checkGrant_iff
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.decoded_iff
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.certified
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.checked
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.every_attempt
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.History.flush
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.History.enqueued
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.Enqueue.attempted
 #print axioms FormLang.Sys.Tso.Control.Fence.pending_guard
 #print axioms FormLang.Sys.Tso.Control.Fence.place_safe
 #print axioms FormLang.Sys.Tso.Control.Fence.trace
