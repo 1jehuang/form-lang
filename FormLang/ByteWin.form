@@ -150,3 +150,67 @@ theorem put_split (P K lo mid hi vm : Nat) :
       (al_ (add lo (mulR P (mulR K hi))) (mr_comm vm P)))
     (eq_trans (bn_add_assoc lo (mulR P (mulR K hi)) (mulR P vm))
       (al_ lo (eq_trans (bn_add_comm (mulR P (mulR K hi)) (mulR P vm)) (eq_symm (mul_add P vm (mulR K hi))))))
+
+# Bounded checks: `allB n f` tests `f 0 .. f (n-1)`.
+def allB : Nat -> (Nat -> Bit) -> Bit := fun (n : Nat) (f : Nat -> Bit) => natRec (fun (x : Nat) => Bit) yes (fun (j : Nat) (r : Bit) => andB (f j) r) n
+theorem andL (a b : Bit) (h : Holds (andB a b)) : Holds a :=
+  bitInd (fun (c : Bit) => Holds (andB c b) -> Holds c) (fun (u : Holds b) => decide) (fun (u : Holds no) => u) a h
+theorem andR (a b : Bit) (h : Holds (andB a b)) : Holds b :=
+  bitInd (fun (c : Bit) => Holds (andB c b) -> Holds b) (fun (u : Holds b) => u) (fun (u : Holds no) => holds_no u (Holds b)) a h
+theorem lt_succ_split (o n : Nat) (h : Holds (leb (succ o) (succ n))) : Or (Eq Nat o n) (Holds (leb (succ o) n)) :=
+  bn_eq_or_ne o n (Or (Eq Nat o n) (Holds (leb (succ o) n)))
+    (fun (e : Eq Nat o n) => @or_inl (Eq Nat o n) (Holds (leb (succ o) n)) e)
+    (fun (ne : Eq Nat o n -> Falsity) => @or_inr (Eq Nat o n) (Holds (leb (succ o) n)) (@eq_subst Bit (leb o n) (leb (succ o) n) (fun (z : Bit) => Holds z) (eq_symm (bn_leb_succ_ne o n ne)) h))
+def AllS : (Nat -> Bit) -> Nat -> Prop := fun (f : Nat -> Bit) (n : Nat) => Holds (allB n f) -> forall (o : Nat), Holds (leb (succ o) n) -> Holds (f o)
+theorem allB_sound (f : Nat -> Bit) : forall (n : Nat), AllS f n :=
+  natInd (AllS f) (fun (h : Holds yes) (o : Nat) (l : Holds (leb (succ o) zero)) => holds_no l (Holds (f o)))
+    (fun (n : Nat) (ih : AllS f n) (h : Holds (andB (f n) (allB n f))) (o : Nat) (l : Holds (leb (succ o) (succ n))) =>
+      lt_succ_split o n l (Holds (f o))
+        (fun (e : Eq Nat o n) => @eq_subst Nat n o (fun (z : Nat) => Holds (f z)) (eq_symm e) (andL (f n) (allB n f) h))
+        (fun (l2 : Holds (leb (succ o) n)) => ih (andR (f n) (allB n f) h) o l2))
+
+theorem md_shift (B : Nat) (hB : Holds (leb one B)) (a Q : Nat) : Eq Nat (md B (add a (mulR B Q))) (md B a) :=
+  eq_trans (eq_congr (fun (z : Nat) => md B (add z (mulR B Q))) (eq_symm (dmL B hB a)))
+    (eq_trans (eq_congr (md B) (eq_trans (bn_add_assoc (md B a) (mulR B (dv B a)) (mulR B Q)) (al_ (md B a) (eq_symm (mul_add B (dv B a) Q)))))
+      (dvoR B hB (md B a) (add (dv B a) Q) (byte_lt B hB a)))
+
+# An aligned access of width kb (kb | 8) lies inside one 8-byte word (ByteMem `sw_inside`).
+def chkS : Nat -> Nat -> Bit := fun (kb o : Nat) => pick Bit (beq (md kb o) zero) (leb (add o kb) eight) yes
+theorem sw_in (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb))) (x : Nat) (h : Eq Nat (md kb x) zero) :
+    Holds (leb (add (md eight x) kb) eight) :=
+  @eq_subst Nat zero (md kb (md eight x)) (fun (z : Nat) => Holds (pick Bit (beq z zero) (leb (add (md eight x) kb) eight) yes) -> Holds (leb (add (md eight x) kb) eight))
+    (eq_symm (eq_trans (eq_symm (md_shift kb hkb (md eight x) (mulR c (dv eight x))))
+      (eq_trans (eq_congr (fun (z : Nat) => md kb (add (md eight x) z))
+        (eq_trans (eq_symm (mr_assoc kb c (dv eight x))) (mrr_ (dv eight x) e8)))
+      (eq_trans (eq_congr (md kb) (dmL eight decide x)) h))))
+    (fun (u : Holds (leb (add (md eight x) kb) eight)) => u)
+    (allB_sound (chkS kb) eight hall (md eight x) (byte_lt eight decide x))
+theorem chk_b1 : Holds (allB eight (chkS one)) by decide
+theorem chk_b2 : Holds (allB eight (chkS two)) by decide
+theorem chk_b4 : Holds (allB eight (chkS four)) by decide
+
+theorem ltge_ (j m : Nat) : Or (Holds (leb (succ j) m)) (Holds (leb m j)) :=
+  bn_bit_cases (leb (succ j) m) (Or (Holds (leb (succ j) m)) (Holds (leb m j)))
+    (fun (e : Eq Bit (leb (succ j) m) yes) => @or_inl (Holds (leb (succ j) m)) (Holds (leb m j)) e)
+    (fun (e : Eq Bit (leb (succ j) m) no) => @or_inr (Holds (leb (succ j) m)) (Holds (leb m j)) (bn_leb_no (succ j) m e))
+# Distinct 8-byte words are disjoint byte ranges.
+theorem blk_out (a q y : Nat) (ne : Eq Nat a q -> Falsity) (l : Holds (leb (mulR eight a) y)) (u : Holds (leb (succ y) (add (mulR eight a) eight))) :
+    Or (Holds (leb (succ y) (mulR eight q))) (Holds (leb (add (mulR eight q) eight) y)) :=
+  ltge_ a q (Or (Holds (leb (succ y) (mulR eight q))) (Holds (leb (add (mulR eight q) eight) y)))
+    (fun (h : Holds (leb (succ a) q)) => @or_inl (Holds (leb (succ y) (mulR eight q))) (Holds (leb (add (mulR eight q) eight) y))
+      (bn_leb_trans (succ y) (mulR eight (succ a)) (mulR eight q) u (mul_mono eight (succ a) q h)))
+    (fun (h : Holds (leb q a)) => @or_inr (Holds (leb (succ y) (mulR eight q))) (Holds (leb (add (mulR eight q) eight) y))
+      (bn_leb_trans (mulR eight (succ q)) (mulR eight a) y
+        (mul_mono eight (succ q) a (@eq_subst Bit (leb q a) (leb (succ q) a) (fun (z : Bit) => Holds z)
+          (eq_symm (bn_leb_succ_ne q a (fun (e : Eq Nat q a) => ne (eq_symm e)))) h)) l))
+# Outside word q means outside the access window [8q + o, 8q + o + kb) inside it.
+theorem win_out (q o kb y : Nat) (hin : Holds (leb (add o kb) eight))
+    (h : Or (Holds (leb (succ y) (mulR eight q))) (Holds (leb (add (mulR eight q) eight) y))) :
+    Or (Holds (leb (succ y) (add (mulR eight q) o))) (Holds (leb (add (add (mulR eight q) o) kb) y)) :=
+  h (Or (Holds (leb (succ y) (add (mulR eight q) o))) (Holds (leb (add (add (mulR eight q) o) kb) y)))
+    (fun (l : Holds (leb (succ y) (mulR eight q))) => @or_inl (Holds (leb (succ y) (add (mulR eight q) o))) (Holds (leb (add (add (mulR eight q) o) kb) y))
+      (bn_leb_trans (succ y) (mulR eight q) (add (mulR eight q) o) l (bn_leb_add (mulR eight q) o)))
+    (fun (r : Holds (leb (add (mulR eight q) eight) y)) => @or_inr (Holds (leb (succ y) (add (mulR eight q) o))) (Holds (leb (add (add (mulR eight q) o) kb) y))
+      (bn_leb_trans (add (add (mulR eight q) o) kb) (add (mulR eight q) eight) y
+        (@eq_subst Nat (add (mulR eight q) (add o kb)) (add (add (mulR eight q) o) kb) (fun (z : Nat) => Holds (leb z (add (mulR eight q) eight)))
+          (eq_symm (bn_add_assoc (mulR eight q) o kb)) (bn_leb_add_mono_left (mulR eight q) (add o kb) eight hin)) r))
