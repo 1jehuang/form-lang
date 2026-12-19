@@ -474,9 +474,12 @@ The [fixed serial service](RESIDENT.md#reproduce) and [paired guest](SERVERLESS.
 both compile [KernelReset.form](../FormLang/KernelReset.form). How do we know
 those nine instructions clear the requested range at the stated cost?
 
-1. Form checks the row theorem against the current image. Erasing a proof
-   can leave the object unchanged, so the [build](../scripts/kernel/objects.py)
-   also requires the reviewed claim and its successful check.
+1. Run `./form --check FormLang/KernelReset.form` without Lean. In addition
+   to both row claims, [reset_contract](FORM-MATH.md#reset-a-range-of-words)
+   proves termination, the exact range and frame, and all five resource
+   counts on the decoded Form ISA. The [build](../scripts/kernel/objects.py)
+   requires the reviewed claims and a successful check for each. Erasing a
+   claim can leave every object byte unchanged.
 2. [Lean](../FormLang/Architecture/KernelArtifact.lean) checks the emitted
    little-endian ISA words. They must decode, reassemble canonically and equal
    the compilation of the [statement witness](../FormLang/Architecture/KernelLeaf.lean).

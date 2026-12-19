@@ -1,6 +1,9 @@
 # Clear invocation-private words
 
-From the checkout on Linux x86-64 with pinned `./form`, project Lean/Lake, Bash,
+On Linux x86-64, `./form --check FormLang/KernelReset.form` checks the
+[decoded reset contract](../../docs/FORM-MATH.md#reset-a-range-of-words)
+with the pinned compiler alone. The following checks add independent
+references and native execution. They require project Lean/Lake, Bash,
 GNU coreutils and binutils, cc and Python 3.11+:
 
 ```sh
