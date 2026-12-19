@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 unset FORM_ANCHOR_ROOT
 scripts/kernel/build.sh
+python3 -B -Werror scripts/kernel/test_linked.py -v
 python3 -B -Werror scripts/test-term-replay.py --ports
 python3 -B -Werror scripts/kernel/test_review.py -v
 python3 -B -Werror scripts/kernel/test_machine.py

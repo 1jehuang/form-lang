@@ -1,0 +1,84 @@
+"""Recheck the whole loaded program without executing any mutated image."""
+from pathlib import Path
+import os
+import struct
+import subprocess
+import tempfile
+import unittest
+
+import linked
+
+
+class SupervisorLink(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.image = linked.IMAGE.read_bytes()
+        cls.program = linked.check(cls.image)
+
+    def host_pin(self, data):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as d:
+            path = Path(d) / 'kernel.elf'
+            path.write_bytes(data)
+            return subprocess.run(['bash', linked.HERE/'check-link.sh', path],
+                                  capture_output=True, timeout=10).returncode
+
+    def test_inventory(self):
+        p = self.program
+        self.assertEqual((len(p.starts), len(p.calls), len(p.text)), (296, 1006, 133323))
+        self.assertEqual(sorted(p.bounds.values()), [5, 19, 20, 24, 32, 43])
+        self.assertEqual((linked.HERE/'linked.sha256').read_text(), p.digest + '  -\n')
+        self.assertEqual(self.host_pin(self.image), 0)
+
+    def test_translation_faults(self):
+        p = self.program
+        # Mutate opcodes, frame and operands, both branch widths, a signed
+        # relocation, implicit return and the two data classes independently.
+        def site(name, index):
+            return 4096 + p.sites[name, index]
+
+        call = next(s for s, target, _ in p.calls if target == 'kPrefix')
+        near = next(s for s in p.sites.values() if p.text.startswith(b'\xe9', s))
+        ro = struct.unpack_from('<I', self.image, 52 + 2*32 + 4)[0]
+        rw = struct.unpack_from('<I', self.image, 52 + 3*32 + 4)[0]
+        for label, pos in [
+            ('raw body', 4096 + p.starts['kCopy'] + 3),
+            ('frame size', 4096 + p.starts['kZero'] + 7),
+            ('local', site('kZero', 0) + 3),
+            ('load width', site('kPuts', 1) + 6),
+            ('conditional branch', site('kPuts', 2) + 14),
+            ('short target', site('kPuts', 5) + 1),
+            ('near target', 4096 + near + 1),
+            ('call displacement', 4096 + call + 1),
+            ('word shift', site('pgFresh', 0) + 7),
+            ('literal pointer', site('kernelStart', 0) + 3),
+            ('literal terminator', ro + len(b'Form Kernel: x86_64')),
+            ('boot data', rw + 32),
+            ('zero-fill length', 52 + 3*32 + 20),
+            ('final return', 4096 + len(p.text) - 1),
+        ]:
+            with self.subTest(label=label):
+                altered = bytearray(self.image)
+                altered[pos] ^= 1
+                with self.assertRaises(ValueError):
+                    linked.check(altered)
+                self.assertNotEqual(self.host_pin(altered), 0)
+
+    def test_print_join(self):
+        procs, literals, _ = linked.inventory(linked.HERE)
+        # One path to the shared refusal label now passes a writable buffer.
+        # At other reaching definitions msg is still an immutable literal.
+        body = procs['kernelStart'].body
+        body[body.index('msg = addr badStack')] = 'msg = addr arena'
+        with self.assertRaisesRegex(ValueError, 'read-only literal'):
+            linked.literal_calls(procs, literals)
+
+    def test_short_read(self):
+        # No accepting a truncated final MOV or a missing load segment.
+        truncated = self.image[:4096 + len(self.program.text) - 1]
+        with self.assertRaises(ValueError):
+            linked.check(truncated)
+        self.assertNotEqual(self.host_pin(truncated), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

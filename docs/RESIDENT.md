@@ -102,6 +102,41 @@ For 0.2.0 we checked all **1,144 required witnesses** with the same
 guests. All 41 `--proof-frame` outputs (78,318,936 bytes in link order)
 matched byte for byte. This tests reproducibility, not the trust assumptions.
 
+### Verify the linked supervisor
+
+The host [build](../scripts/kernel/build.sh) runs [Seal](../scripts/kernel/Seal.form)
+then [checks a pinned digest](../scripts/kernel/check-link.sh) before publishing.
+It covers the exact architecture (including the source closure hashes), the
+RX segment, the 869 bytes of named read-only data including terminators, the
+initial writable segment and zero-fill length, with their load addresses.
+It does not bind optional trailing GNU property information, ELF section
+names or the symbol table. It applies to the normal host build, not to a
+standalone invocation of Build in a guest or an image swapped after the build.
+
+From the repository root, after building, run:
+
+```sh
+python3 -B scripts/kernel/linked.py
+python3 -B scripts/kernel/test_linked.py -v
+```
+
+The independent checker reads the pinned .form files, not generated assembly.
+It accounts for all **131,596 bytes** after the **1,727-byte trusted Entry**
+(including boot code and header), 273 regular procedures, 1,006 call sites
+including the two boot/trap callbacks, and every local branch target. It checks
+stack slots, arguments, widths and immediates, reconstructs the policy, word
+and dispatch expansions and resolves addresses from source object layout.
+The raw part is exact-byte pinned with an explicit trusted address inventory.
+The checker accepts both short and near branches only to the required labels.
+This is translation validation for this image, **not** a general compiler
+proof, an x86 semantics proof or hardware attestation.
+
+For each of six calls to `kPuts`, a backwards walk through every predecessor
+requires an immutable string definition. It checks the linked terminators and
+the loop shape. Assuming private frame slots, stable readable string mappings,
+faithful instructions and a returning `putByte`, at most 43 bytes including
+NUL are read per call. This does not infer bounds for arbitrary pointer loads.
+
 To review a change, run `./form --check scripts/kernel/Pages.form` (or the
 affected root). Inspect the code, dependency changes and required laws
 before accepting a new closure digest. Update the reviewed
@@ -109,6 +144,9 @@ before accepting a new closure digest. Update the reviewed
 each affected root, recheck the roots, then update the profile digest in
 `Build.form` and rebuild. Never derive a replacement pin during the build.
 Use `sha256sum scripts/kernel/Architecture.form` to check the recorded digest.
+For a link change, inspect the new image in a private builder directory and
+review the independent translation before replacing `linked.sha256`. Never
+derive a replacement pin in a production build.
 
 ### Supplying a job
 
