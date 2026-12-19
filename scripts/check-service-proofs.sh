@@ -8,7 +8,7 @@ lean --run scripts/kernel/Imports.lean
 ./form --check FormLang/BootPortSetup.form >/dev/null
 ./form --check FormLang/ServicePilotPorts.form >/dev/null
 # Form ports of service-closure leaves (Lean originals stay until the audit is ported).
-for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest; do ./form --check "FormLang/$root.form" >/dev/null; done
+for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService; do ./form --check "FormLang/$root.form" >/dev/null; done
 python3 -B scripts/check-service-platform.py --self-test
 log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-proof.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT

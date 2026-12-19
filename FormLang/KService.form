@@ -162,3 +162,158 @@ theorem noninterference (vm : N -> BS -> ON) (i : N) (s t : N -> Acc) (xs ys : Q
         (@eq_congr Acc OT (s i) (t i) (fun (a : Acc) => localTrace vm a (qfilter i xs)) same)
         (@eq_congr QL OT (qfilter i xs) (qfilter i ys) (fun (l : QL) => localTrace vm (t i) l) visible))
       (@eq_symm OT (observe vm i t ys) (localTrace vm (t i) (qfilter i ys)) (purge vm i t ys et)))
+
+# ---------------------------------------------------------------------------
+# Budgets, staleness and replay.
+def drest : (N -> BS -> ON) -> Acc -> Req -> N -> RA := fun (vm : N -> BS -> ON) (a : Acc) (q : Req) (len : N) =>
+  pick RA (Req_cancel q) (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
+    (pick RA (orB (nlt k256 len) (nlt (Acc_fuel a) len)) (ra rejected a)
+      (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q)))
+        (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len))))
+def dbody : (N -> BS -> ON) -> Acc -> Req -> N -> RA := fun (vm : N -> BS -> ON) (a : Acc) (q : Req) (len : N) =>
+  pick RA (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a))) (ra rejected a) (drest vm a q len)
+
+theorem disp_eq (vm : N -> BS -> ON) (a : Acc) (q : Req) : Eq RA (dispatch vm a q) (dbody vm a q (bsLen (Req_code q))) :=
+  @eq_trans RA (dispatch vm a q) (fReq RA q (fun (q2 : Req) => fN RA (bsLen (Req_code q2)) (fun (len : N) => dbody vm a q2 len)))
+    (dbody vm a q (bsLen (Req_code q)))
+    (fAcc_eta a RA (fun (a2 : Acc) => fReq RA q (fun (q2 : Req) => fN RA (bsLen (Req_code q2)) (fun (len : N) => dbody vm a2 q2 len))))
+    (@eq_trans RA (fReq RA q (fun (q2 : Req) => fN RA (bsLen (Req_code q2)) (fun (len : N) => dbody vm a q2 len)))
+      (fN RA (bsLen (Req_code q)) (fun (len : N) => dbody vm a q len)) (dbody vm a q (bsLen (Req_code q)))
+      (fReq_eta q RA (fun (q2 : Req) => fN RA (bsLen (Req_code q2)) (fun (len : N) => dbody vm a q2 len)))
+      (fN_eta (bsLen (Req_code q)) RA (fun (len : N) => dbody vm a q len)))
+
+theorem pick_pres (P : RA -> Prop) (x y : RA) (hx : P x) (hy : P y) : forall (b : Bit), P (pick RA b x y) :=
+  bitInd (fun (b : Bit) => P (pick RA b x y)) hx hy
+
+theorem nsucc_val (e : N) : Eq Nat (val (nsucc e)) (succ (val e)) :=
+  @eq_trans Nat (val (nsucc e)) (val (nadd e k1)) (succ (val e))
+    (@eq_congr N Nat (nsucc e) (nadd e k1) val (fN_eta e N (fun (x : N) => nadd x k1)))
+    (nadd_sound e k1)
+theorem nsubV_val (f l : N) : Eq Nat (val (nsubV f l)) (natSub (val f) (val l)) :=
+  @eq_trans Nat (val (nsubV f l)) (val (nsub f l)) (natSub (val f) (val l))
+    (@eq_congr N Nat (nsubV f l) (nsub f l) val
+      (@eq_trans N (nsubV f l) (fN N l (fun (y : N) => nsub f y)) (nsub f l)
+        (fN_eta f N (fun (x : N) => fN N l (fun (y : N) => nsub x y)))
+        (fN_eta l N (fun (y : N) => nsub f y))))
+    (nsub_sound f l)
+
+def LTr : Nat -> Prop := fun (x : Nat) => forall (y z : Nat), Holds (leb x y) -> Holds (leb y z) -> Holds (leb x z)
+theorem leb_trans : forall (x : Nat), LTr x :=
+  natInd LTr
+    (fun (y z : Nat) (h1 : Holds (leb zero y)) (h2 : Holds (leb y z)) => holds_yes)
+    (fun (x : Nat) (ih : LTr x) =>
+      natInd (fun (y : Nat) => forall (z : Nat), Holds (leb (succ x) y) -> Holds (leb y z) -> Holds (leb (succ x) z))
+        (fun (z : Nat) (h1 : Holds no) (h2 : Holds (leb zero z)) => holds_no h1 (Holds (leb (succ x) z)))
+        (fun (y : Nat) (u : forall (z : Nat), Holds (leb (succ x) y) -> Holds (leb y z) -> Holds (leb (succ x) z)) =>
+          natInd (fun (z : Nat) => Holds (leb x y) -> Holds (leb (succ y) z) -> Holds (leb (succ x) z))
+            (fun (h1 : Holds (leb x y)) (h2 : Holds no) => holds_no h2 (Holds no))
+            (fun (z : Nat) (w : Holds (leb x y) -> Holds (leb (succ y) z) -> Holds (leb (succ x) z)) (h1 : Holds (leb x y)) (h2 : Holds (leb y z)) => ih y z h1 h2)))
+theorem pred_le : forall (x : Nat), Holds (leb (pred x) x) :=
+  natInd (fun (x : Nat) => Holds (leb (pred x) x)) holds_yes
+    (fun (x : Nat) (ih : Holds (leb (pred x) x)) => leb_succ x x (leb_refl x))
+theorem sub_le (m : Nat) : forall (n : Nat), Holds (leb (natSub m n) m) :=
+  natInd (fun (n : Nat) => Holds (leb (natSub m n) m)) (leb_refl m)
+    (fun (n : Nat) (ih : Holds (leb (natSub m n) m)) => leb_trans (pred (natSub m n)) (natSub m n) m (pred_le (natSub m n)) ih)
+theorem succ_nle : forall (v : Nat), Holds (leb (succ v) v) -> Falsity :=
+  natInd (fun (v : Nat) => Holds (leb (succ v) v) -> Falsity) (fun (h : Holds no) => holds_no h)
+    (fun (v : Nat) (ih : Holds (leb (succ v) v) -> Falsity) => ih)
+
+def Bud : Acc -> RA -> Prop := fun (a : Acc) (d : RA) =>
+  And (Holds (leb (val (Acc_fuel (RA_a d))) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch (RA_a d)))))
+
+theorem epoch_up (e : N) : Holds (leb (val e) (val (nsucc e))) :=
+  @eq_subst Nat (succ (val e)) (val (nsucc e)) (fun (z : Nat) => Holds (leb (val e) z))
+    (@eq_symm Nat (val (nsucc e)) (succ (val e)) (nsucc_val e)) (leb_succ (val e) (val e) (leb_refl (val e)))
+
+theorem budget (vm : N -> BS -> ON) (a : Acc) (q : Req) : Bud a (dispatch vm a q) :=
+  @eq_subst RA (dbody vm a q (bsLen (Req_code q))) (dispatch vm a q) (Bud a)
+    (@eq_symm RA (dispatch vm a q) (dbody vm a q (bsLen (Req_code q))) (disp_eq vm a q))
+    (pick_pres (Bud a) (ra rejected a) (drest vm a q (bsLen (Req_code q)))
+      (@and_intro (Holds (leb (val (Acc_fuel a)) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch a)))) (leb_refl (val (Acc_fuel a))) (leb_refl (val (Acc_epoch a))))
+      (pick_pres (Bud a) (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a))) (pick RA (orB (nlt k256 (bsLen (Req_code q))) (nlt (Acc_fuel a) (bsLen (Req_code q)))) (ra rejected a)
+          (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) (bsLen (Req_code q))))))
+        (@and_intro (Holds (leb (val (Acc_fuel a)) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (nsucc (Acc_epoch a))))) (leb_refl (val (Acc_fuel a))) (epoch_up (Acc_epoch a)))
+        (pick_pres (Bud a) (ra rejected a)
+          (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) (bsLen (Req_code q)))))
+          (@and_intro (Holds (leb (val (Acc_fuel a)) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch a)))) (leb_refl (val (Acc_fuel a))) (leb_refl (val (Acc_epoch a))))
+          (@and_intro (Holds (leb (val (nsubV (Acc_fuel a) (bsLen (Req_code q)))) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (nsucc (Acc_epoch a)))))
+            (@eq_subst Nat (natSub (val (Acc_fuel a)) (val (bsLen (Req_code q)))) (val (nsubV (Acc_fuel a) (bsLen (Req_code q)))) (fun (z : Nat) => Holds (leb z (val (Acc_fuel a))))
+              (@eq_symm Nat (val (nsubV (Acc_fuel a) (bsLen (Req_code q)))) (natSub (val (Acc_fuel a)) (val (bsLen (Req_code q)))) (nsubV_val (Acc_fuel a) (bsLen (Req_code q))))
+              (sub_le (val (Acc_fuel a)) (val (bsLen (Req_code q)))))
+            (epoch_up (Acc_epoch a)))
+          (orB (nlt k256 (bsLen (Req_code q))) (nlt (Acc_fuel a) (bsLen (Req_code q)))))
+        (Req_cancel q))
+      (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a))))
+
+def BudT : Acc -> OT -> Prop := fun (a : Acc) (x : OT) =>
+  And (Holds (leb (val (Acc_fuel (OT_a x))) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch (OT_a x)))))
+
+theorem trace_budget_all (vm : N -> BS -> ON) : forall (qs : QL) (a : Acc), BudT a (localTrace vm a qs) :=
+  qlInd (fun (qs : QL) => forall (a : Acc), BudT a (localTrace vm a qs))
+    (fun (a : Acc) => @and_intro (Holds (leb (val (Acc_fuel a)) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch a)))) (leb_refl (val (Acc_fuel a))) (leb_refl (val (Acc_epoch a))))
+    (fun (q : Req) (t : QL) (ih : forall (a : Acc), BudT a (localTrace vm a t)) (a : Acc) =>
+      @and_intro (Holds (leb (val (Acc_fuel (OT_a (localTrace vm (RA_a (dispatch vm a q)) t)))) (val (Acc_fuel a))))
+        (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch (OT_a (localTrace vm (RA_a (dispatch vm a q)) t))))))
+        (leb_trans (val (Acc_fuel (OT_a (localTrace vm (RA_a (dispatch vm a q)) t)))) (val (Acc_fuel (RA_a (dispatch vm a q)))) (val (Acc_fuel a))
+          (@and_left (Holds (leb (val (Acc_fuel (OT_a (localTrace vm (RA_a (dispatch vm a q)) t)))) (val (Acc_fuel (RA_a (dispatch vm a q)))))) (Holds (leb (val (Acc_epoch (RA_a (dispatch vm a q)))) (val (Acc_epoch (OT_a (localTrace vm (RA_a (dispatch vm a q)) t)))))) (ih (RA_a (dispatch vm a q))))
+          (@and_left (Holds (leb (val (Acc_fuel (RA_a (dispatch vm a q)))) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch (RA_a (dispatch vm a q)))))) (budget vm a q)))
+        (leb_trans (val (Acc_epoch a)) (val (Acc_epoch (RA_a (dispatch vm a q)))) (val (Acc_epoch (OT_a (localTrace vm (RA_a (dispatch vm a q)) t))))
+          (@and_right (Holds (leb (val (Acc_fuel (RA_a (dispatch vm a q)))) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch (RA_a (dispatch vm a q)))))) (budget vm a q))
+          (@and_right (Holds (leb (val (Acc_fuel (OT_a (localTrace vm (RA_a (dispatch vm a q)) t)))) (val (Acc_fuel (RA_a (dispatch vm a q)))))) (Holds (leb (val (Acc_epoch (RA_a (dispatch vm a q)))) (val (Acc_epoch (OT_a (localTrace vm (RA_a (dispatch vm a q)) t)))))) (ih (RA_a (dispatch vm a q))))))
+
+theorem trace_budget (vm : N -> BS -> ON) (a : Acc) (qs : QL) : BudT a (localTrace vm a qs) := trace_budget_all vm qs a
+
+def StaleG : (N -> BS -> ON) -> Acc -> Req -> Bit -> Prop := fun (vm : N -> BS -> ON) (a : Acc) (q : Req) (z : Bit) =>
+  Eq RA (pick RA (orB (notB z) (nle kMax (Acc_epoch a))) (ra rejected a) (drest vm a q (bsLen (Req_code q)))) (ra rejected a)
+
+theorem stale (vm : N -> BS -> ON) (a : Acc) (q : Req) (h : Holds (leb (succ (val (Req_epoch q))) (val (Acc_epoch a)))) :
+    Eq RA (dispatch vm a q) (ra rejected a) :=
+  @eq_trans RA (dispatch vm a q) (dbody vm a q (bsLen (Req_code q))) (ra rejected a) (disp_eq vm a q)
+    (bsplit (neq (Req_epoch q) (Acc_epoch a)) (StaleG vm a q)
+      (fun (e : Holds (neq (Req_epoch q) (Acc_epoch a))) =>
+        succ_nle (val (Acc_epoch a))
+          (@eq_subst Nat (val (Req_epoch q)) (val (Acc_epoch a)) (fun (z : Nat) => Holds (leb (succ z) (val (Acc_epoch a))))
+            (neq_sound (Req_epoch q) (Acc_epoch a) e) h)
+          (StaleG vm a q yes))
+      (fun (e : Same (neq (Req_epoch q) (Acc_epoch a)) no) => eq_refl (ra rejected a)))
+
+def NR : Req -> RA -> Prop := fun (q : Req) (d : RA) =>
+  Not (Eq Resp (RA_r d) rejected) -> Holds (leb (succ (val (Req_epoch q))) (val (Acc_epoch (RA_a d))))
+
+theorem nr_rej (q : Req) (a : Acc) : NR q (ra rejected a) :=
+  fun (o : Not (Eq Resp rejected rejected)) => o (eq_refl rejected) (Holds (leb (succ (val (Req_epoch q))) (val (Acc_epoch a))))
+
+theorem nr_up (q : Req) (r : Resp) (e f : N) (v : VEq (Req_epoch q) e) : NR q (ra r (acc (nsucc e) f)) :=
+  fun (o : Not (Eq Resp r rejected)) =>
+    @eq_subst Nat (succ (val e)) (val (nsucc e)) (fun (z : Nat) => Holds (leb (succ (val (Req_epoch q))) z))
+      (@eq_symm Nat (val (nsucc e)) (succ (val e)) (nsucc_val e))
+      (@eq_subst Nat (val (Req_epoch q)) (val e) (fun (z : Nat) => Holds (leb (val (Req_epoch q)) z)) v (leb_refl (val (Req_epoch q))))
+
+def NRG : (N -> BS -> ON) -> Acc -> Req -> Bit -> Prop := fun (vm : N -> BS -> ON) (a : Acc) (q : Req) (z : Bit) =>
+  NR q (pick RA (orB (notB z) (nle kMax (Acc_epoch a))) (ra rejected a) (drest vm a q (bsLen (Req_code q))))
+
+theorem nr_body (vm : N -> BS -> ON) (a : Acc) (q : Req) : NR q (dbody vm a q (bsLen (Req_code q))) :=
+  bsplit (neq (Req_epoch q) (Acc_epoch a)) (NRG vm a q)
+    (fun (hn : Holds (neq (Req_epoch q) (Acc_epoch a))) =>
+      pick_pres (NR q) (ra rejected a) (drest vm a q (bsLen (Req_code q))) (nr_rej q a)
+        (pick_pres (NR q) (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a))) (pick RA (orB (nlt k256 (bsLen (Req_code q))) (nlt (Acc_fuel a) (bsLen (Req_code q)))) (ra rejected a)
+            (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) (bsLen (Req_code q))))))
+          (nr_up q cancelled (Acc_epoch a) (Acc_fuel a) (neq_sound (Req_epoch q) (Acc_epoch a) hn))
+          (pick_pres (NR q) (ra rejected a)
+            (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) (bsLen (Req_code q)))))
+            (nr_rej q a)
+            (nr_up q (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (Acc_epoch a) (nsubV (Acc_fuel a) (bsLen (Req_code q))) (neq_sound (Req_epoch q) (Acc_epoch a) hn))
+            (orB (nlt k256 (bsLen (Req_code q))) (nlt (Acc_fuel a) (bsLen (Req_code q)))))
+          (Req_cancel q))
+        (nle kMax (Acc_epoch a)))
+    (fun (hn : Same (neq (Req_epoch q) (Acc_epoch a)) no) => nr_rej q a)
+
+theorem no_replay (vm : N -> BS -> ON) (a : Acc) (q : Req) (qs : QL) (ok : Not (Eq Resp (RA_r (dispatch vm a q)) rejected)) :
+    Eq RA (dispatch vm (OT_a (localTrace vm (RA_a (dispatch vm a q)) qs)) q) (ra rejected (OT_a (localTrace vm (RA_a (dispatch vm a q)) qs))) :=
+  stale vm (OT_a (localTrace vm (RA_a (dispatch vm a q)) qs)) q
+    (leb_trans (succ (val (Req_epoch q))) (val (Acc_epoch (RA_a (dispatch vm a q)))) (val (Acc_epoch (OT_a (localTrace vm (RA_a (dispatch vm a q)) qs))))
+      (@eq_subst RA (dbody vm a q (bsLen (Req_code q))) (dispatch vm a q) (NR q)
+        (@eq_symm RA (dispatch vm a q) (dbody vm a q (bsLen (Req_code q))) (disp_eq vm a q)) (nr_body vm a q) ok)
+      (@and_right (Holds (leb (val (Acc_fuel (OT_a (localTrace vm (RA_a (dispatch vm a q)) qs)))) (val (Acc_fuel (RA_a (dispatch vm a q))))))
+        (Holds (leb (val (Acc_epoch (RA_a (dispatch vm a q)))) (val (Acc_epoch (OT_a (localTrace vm (RA_a (dispatch vm a q)) qs))))))
+        (trace_budget vm (RA_a (dispatch vm a q)) qs)))
