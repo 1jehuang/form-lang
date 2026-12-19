@@ -21,7 +21,8 @@ open Lean in
 run_meta do
   let env ← getEnv
   for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics,
-      `FormLang.KernelLevel, `FormLang.Backend.KernelPrint] do
+      `FormLang.KernelLevel, `FormLang.Backend.KernelPrint,
+      `FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority, `FormLang.Backend.X64.UserLink] do
     let names := env.constants.fold (fun acc n d =>
       if root.isPrefixOf n && d.isTheorem then n :: acc else acc) []
     if names.isEmpty then throwError "No theorems exported under {root}"
@@ -37,6 +38,15 @@ open FormLang
 #print axioms FormLang.KernelLevel.Ref.zero_iff
 #print axioms FormLang.KernelLevel.pi_formation
 #print axioms FormLang.KernelLevel.run_sound
+#print axioms FormLang.KernelLevel.Ram.lookup_read
+#print axioms FormLang.KernelLevel.Ram.lookup_stop
+#print axioms FormLang.KernelLevel.Ram.lookup_left
+#print axioms FormLang.KernelLevel.Ram.execute_iff
+#print axioms FormLang.KernelLevel.Ram.execute_reject
+#print axioms FormLang.KernelLevel.Ram.execute_sound
+#print axioms FormLang.KernelLevel.Ram.successor_sound
+#print axioms FormLang.KernelLevel.Ram.replay_sort
+#print axioms FormLang.KernelLevel.Ram.parameter_sound
 #print axioms FormLang.KernelLevel.conversion_iff
 #print axioms FormLang.KernelLevel.Frame.commit_iff
 #print axioms FormLang.KernelLevel.Frame.step_sound
@@ -55,6 +65,20 @@ open FormLang
 #print axioms FormLang.Backend.KernelPrint.Ram.first_probe
 #print axioms FormLang.Backend.KernelPrint.Ram.invalid_first
 #print axioms FormLang.Backend.KernelPrint.Ram.grant_exists
+#print axioms FormLang.Backend.KernelPrint.Caller.scanned
+#print axioms FormLang.Backend.KernelPrint.Caller.Graph.instruction
+#print axioms FormLang.Backend.KernelPrint.Caller.Sim.step
+#print axioms FormLang.Backend.KernelPrint.Caller.Verified.simulate
+#print axioms FormLang.Backend.KernelPrint.Caller.Verified.ready
+#print axioms FormLang.Backend.KernelPrint.Caller.every_call
+#print axioms FormLang.Backend.KernelPrint.Caller.every_row
+#print axioms FormLang.Backend.KernelPrint.Caller.slots_disjoint
+#print axioms FormLang.Backend.KernelPrint.Caller.header_write
+#print axioms FormLang.Backend.KernelPrint.Caller.every_stack_attempt
+#print axioms FormLang.Backend.KernelPrint.Caller.Frame.specialize
+#print axioms FormLang.Backend.KernelPrint.Caller.installed_safe
+#print axioms FormLang.Backend.KernelPrint.Caller.resume
+#print axioms FormLang.Backend.KernelPrint.Caller.row_safe
 #print axioms FormLang.Stage2.NativeEncoding.word_exec
 #print axioms FormLang.Stage2.NativeProof.template_correct
 #print axioms FormLang.Architecture.BootCacheData.Ready.store
@@ -603,6 +627,36 @@ open FormLang
 #print axioms FormLang.Backend.X64.unhandled_stuck
 #print axioms FormLang.Backend.X64.uc_obj_table
 #print axioms FormLang.Backend.X64.uc_obj_bytes
+#print axioms FormLang.Backend.X64.UserLink.code
+#print axioms FormLang.Backend.X64.UserLink.recovery
+#print axioms FormLang.Backend.X64.UserLink.decode
+#print axioms FormLang.Backend.X64.UserLink.simulate
+#print axioms FormLang.Backend.X64.UserLink.contract
+#print axioms FormLang.Backend.X64.UserLink.Run.extend
+#print axioms FormLang.Backend.X64.UserLink.Run.unique
+#print axioms FormLang.Backend.X64.UserLink.Trace.run
+#print axioms FormLang.Backend.X64.UserLink.Trace.covers
+#print axioms FormLang.Backend.X64.UserLink.Trace.read
+#print axioms FormLang.Backend.X64.UserLink.exact_trace
+#print axioms FormLang.Backend.X64.UserLink.complete
+#print axioms FormLang.Backend.X64.UserLink.must_probe
+#print axioms FormLang.Backend.X64.UserLink.least
+#print axioms FormLang.Backend.X64.UserLink.counted
+#print axioms FormLang.Backend.X64.UserLink.recoverable
+#print axioms FormLang.Backend.X64.UserLink.prefix_safe
+#print axioms FormLang.Backend.X64.UserLink.installed
+#print axioms FormLang.Backend.X64.UserLink.tight_owns
+#print axioms FormLang.Backend.X64.UserLink.missing_invalid
+#print axioms FormLang.Backend.X64.UserLink.first_fault
+#print axioms FormLang.Backend.X64.UserLink.snapshot_some_iff
+#print axioms FormLang.Backend.X64.UserLink.snapshot_none_iff
+#print axioms FormLang.Backend.X64.UserLink.snapshot_some_iff_xlate
+#print axioms FormLang.Backend.X64.UserLink.walk_same_page
+#print axioms FormLang.Backend.X64.UserLink.copied_lane
+#print axioms FormLang.Backend.X64.UserLink.resolve_word
+#print axioms FormLang.Backend.X64.UserLink.snapshot_span
+#print axioms FormLang.Backend.X64.UserLink.snapshot_denied
+#print axioms FormLang.Backend.X64.UserLink.paged
 #print axioms FormLang.Sys.X86Ctl.ring3_gp
 #print axioms FormLang.Sys.X86Ctl.wrcr3_pcid
 #print axioms FormLang.Sys.X86Ctl.wrcr3_nopcid_full
@@ -712,6 +766,15 @@ open FormLang
 #print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.load
 #print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.store
 #print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.certified
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.check_sound
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.checkGrant_iff
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.decoded_iff
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.certified
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.checked
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.every_attempt
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.History.flush
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.History.enqueued
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority.Enqueue.attempted
 #print axioms FormLang.Sys.Tso.Control.Fence.pending_guard
 #print axioms FormLang.Sys.Tso.Control.Fence.place_safe
 #print axioms FormLang.Sys.Tso.Control.Fence.trace

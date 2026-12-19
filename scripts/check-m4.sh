@@ -11,6 +11,7 @@ lake env lean scripts/X64GuardTrace.lean
 for test in X64TsoCfgGp{,Fence,Alloc}; do
     lake env lean "scripts/$test.lean"
 done
+lake env lean --run scripts/X64TsoGpAuthority.lean
 lake env lean --run scripts/X64TsoCfgGpBytes.lean "$work/gp-loop"
 objdump -D -b binary -m i386:x86-64 -Mintel --no-show-raw-insn "$work/gp-loop" |
     awk '/^[[:space:]]*[0-9a-f]+:/ { $1=$1; print }' > "$work/gp.dis"
@@ -27,21 +28,43 @@ f: lea r14,[r15+rsi*8]
 ASM
 echo 'M4 allocated GP: two scaled LEAs, 64-bit store and load, MFENCE and signed back edge'
 lake env lean Audit.lean > "$work/audit" || { cat "$work/audit"; exit 1; }
-lake env lean --run scripts/M4Repair.lean "$work" >> "$work/audit" || { cat "$work/audit"; exit 1; }
-python3 - "$work/audit" <<'PY'
-import pathlib, re, sys
-section = pathlib.Path('Audit.lean').read_text().split('-- M4:', 1)[1]
-section += '\n' + pathlib.Path('scripts/M4Repair.lean').read_text()
-names = re.findall(r'^#print axioms (\S+)', section, re.M)
-log = pathlib.Path(sys.argv[1]).read_text()
-allowed = {'propext', 'Classical.choice', 'Quot.sound'}
-for name in names:
-    match = re.search(r"^'" + re.escape(name) + r"' (?:does not depend on any axioms|depends on axioms: \[([^\]]+)\])$", log, re.M)
-    if not match or (match[1] and set(re.split(r',\s*', match[1])) - allowed):
-        raise SystemExit(f'missing audit entry or unexpected axiom: {name}')
-if not names:
+lake env lean --run scripts/M4Repair.lean "$work" > "$work/repair-audit" || { cat "$work/repair-audit"; exit 1; }
+# Both programs already print every requested root. Check each list in full,
+# not just the M4 suffix or the first result for a duplicated root.
+python3 - "$work/audit" "$work/repair-audit" <<'PY'
+from collections import Counter
+from pathlib import Path
+import re
+import sys
+
+
+ALLOWED = {'propext', 'Classical.choice', 'Quot.sound'}
+# Lean may wrap dependency lists. Names can end in one or more apostrophes.
+REPORT = re.compile(r"^'(\S+)' (?:does not depend on any axioms|depends on axioms: \[([^\]]+)\])$", re.M)
+
+
+def check(source, log):
+    expected = Counter(re.findall(r'^#print axioms (\S+)', source, re.M))
+    if not expected:
+        raise ValueError('empty axiom audit')
+    seen = Counter()
+    for name, deps in REPORT.findall(log):
+        if deps and set(re.split(r',\s*', deps)) - ALLOWED:
+            raise ValueError(f'unexpected axiom: {name}: {deps}')
+        seen[name] += 1
+    if seen != expected:
+        raise ValueError(f'axiom reports differ: missing {expected-seen}, extra {seen-expected}')
+    return sum(seen.values())
+
+
+source = Path('Audit.lean').read_text()
+section = source.split('-- M4:', 1)[1]
+if not re.search(r'^#print axioms ', section, re.M):
     raise SystemExit('empty M4 audit')
-print(f'M4: {len(names)} declarations checked for nonstandard axioms')
+for name, text, path in [('Audit.lean', source, sys.argv[1]),
+                         ('M4Repair.lean', Path('scripts/M4Repair.lean').read_text(), sys.argv[2])]:
+    count = check(text, Path(path).read_text())
+    print(f'{name}: {count} declarations checked for nonstandard axioms')
 PY
 for sample in hazard alias clobber explicit twice; do
     objdump -D -b binary -m i386:x86-64 --no-show-raw-insn "$work/$sample" > "$work/dis"

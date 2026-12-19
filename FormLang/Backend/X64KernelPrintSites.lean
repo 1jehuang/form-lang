@@ -5,9 +5,9 @@ import FormLang.Backend.X64KernelPrintCost
 
 The independent source checker supplies one row for every reaching definition.
 Here the PCs are relative to RX, the pointer is absolute. Decode the positive
-RIP-relative LEA and negative CALL used in this image. Between the two
-snippets the caller must keep RBP and the indicated private slot unchanged.
-The source CFG check and that preservation premise are not proved here.
+RIP-relative LEA and negative CALL used in this image. This local test alone
+does not connect the two snippets. X64KernelPrintReach proves that connection
+for all four calling bodies, independently checking the proposed rows.
 -/
 namespace FormLang.Backend.KernelPrint.Site
 

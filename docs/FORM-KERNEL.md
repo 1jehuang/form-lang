@@ -121,11 +121,12 @@ preserves old references and represents both the Sort level and its successor.
 values. `conversion_iff` compares two successful runs sharing the pool,
 including the first target against the second inferred type.
 
-This is a block model with the native stack, pair and pool limits. It uses
+`run` is a block model with the native stack, pair and pool limits. It uses
 natural arithmetic, models mask generation by its period, and redoes lookup
 instead of trusting the variable cache (`cached_param` proves agreement for a
-valid hit). It does not derive a run from machine instructions, verify RAM
-isolation or fuel, or extend the baseline proof to the whole checker.
+valid hit). The [RAM refinement below](#symbolic-level-ram-refinement)
+accounts for local fuel and the interner's memory accesses. Neither proof
+derives a run from machine instructions or covers the whole checker.
 [KernelLevelFrame](../FormLang/KernelLevelFrame.lean) goes from an unsegmented
 list of wire pairs to committed **Sort definitions**. It accepts numeric and
 symbolic Sorts, copies previous transparent globals by one-based index and
@@ -152,6 +153,68 @@ prefilled RAM, not a machine refinement proof. With Lean, Python,
 ```sh
 lake build FormLang.KernelLevelFrame
 python3 scripts/test-kernel-level.py
+```
+
+### Symbolic level RAM refinement
+
+The [word-addressed model](../FormLang/KernelLevelRam.lean) refines one part
+of this algorithm. `Ram.Rep m P` requires RV64-sized words, at most 213
+tables, `[9915] = 16760144 + 80 * P.length`, and all 80 words of each
+allocated table at the corresponding address. Unused RAM need not be zero.
+`Ram.execute` takes **only memory and fuel**. At entry to `level_intern`,
+`Ram.Block m 16760064 u` relates the temporary to the proposed table.
+
+* [Search](../FormLang/KernelLevelRamSearch.lean) tests the cursor before
+  each candidate and stops at the first unequal offset, at all 80 equal
+  words or on fuel exhaustion. `lookup_spec` accounts for the comparisons
+  in order. `lookup_read` bounds both addresses and identifies the actual
+  table words even on a failing search. The structural limit of 213 attempts
+  cannot truncate a search of a represented pool.
+* [Interning](../FormLang/KernelLevelRamIntern.lean) charges 80 up front,
+  then one per comparison. `required_bounds`, `lookup_stop` and `lookup_left`
+  give the exact threshold and remaining fuel, with 17,120 units sufficient
+  for any single search. `execute_iff` relates success **in both directions**
+  to `KernelLevel.intern` with enough fuel. A hit changes no memory, even in
+  a full pool. On a miss the guard is `p ≤ 16777136`. An allocation copies
+  all 80 words in order before advancing `[9915]`. `Post.frame` preserves
+  every other address and `execute_sound` transports the semantic reference
+  for a live normalized table in a valid pool. `execute_reject` characterizes
+  failure exactly: insufficient fuel or a full-pool miss, with no writes by
+  this block.
+* [Clients](../FormLang/KernelLevelRamOps.lean) initialize the four cache
+  slots and cursor from dirty RAM. `successor_eq` and `successor_sound` cover
+  `level_succ`, also used by `level_sort`. For represented inputs bounded by
+  285, `lift_read` bounds each source word by 285 and each result by 286.
+  Given RAM for a successful `run`'s output pool and at least 17,120 fuel,
+  `replay_sort` recovers the same inferred level, changing at most the
+  temporary even at capacity.
+  `parameter_eq` and `parameter_sound` cover the cache bypass and successful
+  cache writes. A cache hit needs no fuel. Failure of the interner does **not**
+  undo earlier writes to the temporary or earlier level operations.
+
+These are block proofs, not extraction from `term.form` or verification of
+its compiled instructions. The parameter mask is materialized from
+`Table.param`, not derived from its register loop. The binary row builder,
+level stack, surrounding frame and total checker fuel are not refined here.
+
+The [native compiler gate](../scripts/check-native-compiler.sh) requires both
+the Sort-frame regression above and the [RAM regression](../scripts/test-kernel-level-ram.py).
+The latter runs the [fixtures](../scripts/KernelLevelRamReplay.lean) on
+the unchanged RV64 checker. Eight halts compare status, Sort fields, cache, cursor
+and all 17,216 words from the stack through the last unused word. After 71
+declarations fill the 213 tables, a last-slot hit succeeds but both a fresh
+successor and a fresh parameter fail at declaration 72. Inserting a global
+action or a forged level pointer into a valid run stops the checker after
+two allocations instead of reaching the third and committing. The unchanged
+control commits two definitions using all three allocations. Two levels
+that differ **only at offset 79** are `imax(imax(u,v),w)` and
+`imax(imax(imax(z,u),v),w)`. Each checks against its own successor but
+exchanging them at commit fails.
+These guest observations are separate from the proofs above.
+
+```sh
+lake build FormLang.KernelLevelRamOps FormLang.KernelLevelFrame
+python3 scripts/test-kernel-level-ram.py
 ```
 
 ### Other conversion extensions
