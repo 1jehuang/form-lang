@@ -1,0 +1,155 @@
+import XpsUnique
+
+# Validity mentions only descriptors and header arithmetic. It neither
+# assumes execution nor asks for a selector trace or return word.
+def SMInvalid (d : XShift) (m : SXMem) (b size s v : Count) : Prop :=
+  forall (rows : Count) (xs : XHistory), SHValid d b size s v rows -> SMHistory d m b s rows xs -> VoidP
+
+theorem smRowsEqual {d : XShift} {b size s v i j : Count} (hs : IsCount s)
+    (l : SHValid d b size s v i) (r : SHValid d b size s v j) : EqN i j :=
+  smQuotient hs (SHValid_divided d b size s v i l) (SHValid_divided d b size s v j r)
+
+theorem smFaultInvalid {d : XShift} {m : SXMem} {b size s v n i : Count} {xs : XHistory}
+    (law : XDouble d) (hs : IsCount s) (header : SHValid d b size s v n)
+    (hi : IsCount i) (inside : LtN i n) (past : SMHistory d m b s i xs) (fault : SMFault d m xs (xPtr b s i)) :
+    SMInvalid d m b size s v :=
+  fun (rows : Count) (ys : XHistory) (other : SHValid d b size s v rows) (full : SMHistory d m b s rows ys) =>
+    smNoFault full law i xs hi (smRowsEqual hs header other (LtN i) inside) past fault
+
+# Success has a unique canonical payload. XFields.safe also ensures
+# the actual all-ones return can never be a legitimate count/least pair.
+def SMGood (d : XShift) (m : SXMem) (b size s v out : Count) : Prop :=
+  forall (Z : Prop), (forall (rows : Count) (xs : XHistory) (least total : Count),
+    SHValid d b size s v rows -> SMHistory d m b s rows xs -> XSummary (xPicked d xs) least total ->
+    XFields (xBase32 d) least total -> EqN out (xPayload (xBase32 d) least total) -> Z) -> Z
+
+theorem smSafe {d : XShift} {x n : Count} (law : XDouble d) (fields : XFields (xBase32 d) x n) :
+    LtN (xPayload (xBase32 d) x n) (sxMaximum d) :=
+  let base := xBase32 d;
+  let word := xPayload base x n;
+  have hw : IsCount word := divrem_count word base n x (xBaseNat d law) (XFields_decode base x n fields);
+  nat_pred_succ (succN word) (is_succ word hw) (fun (k : Count) => LeN k (sxMaximum d))
+    (nat_pred_mono (succN (succN word)) (sxWordBase d) (is_succ (succN word) (is_succ word hw))
+      (XFields_safe base x n fields))
+
+def SMVerdict (d : XShift) (m : SXMem) (b size s v out : Count) : Prop :=
+  SXChoice (SMInvalid d m b size s v) (SMGood d m b size s v out)
+    (EqN out (sxMaximum d)) (LtN out (sxMaximum d))
+def SMClassify (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v out : Count) : Prop :=
+  XDouble d -> IsCount s -> SMVerdict d m b size s v out
+theorem smBadCase (d : XShift) (m : SXMem) (b size s v : Count) (bad : SMInvalid d m b size s v) :
+    SMVerdict d m b size s v (sxMaximum d) :=
+  let top := sxMaximum d;
+  sxYes (SMInvalid d m b size s v) (SMGood d m b size s v top) (EqN top top) (LtN top top) bad (nat_refl top)
+
+theorem smClassify {d : XShift} {m : SXMem} {leaf : XLeafRun} {b size s v out : Count}
+    (h : SMAnswer d m leaf b size s v out) : SMClassify d m leaf b size s v out :=
+  h SMClassify
+    (fun (f : XShift) (mem : SXMem) (run : XLeafRun) (base len stride ver : Count)
+      (bad : SHInvalid f base len stride ver) (law : XDouble f) (hs : IsCount stride) =>
+      smBadCase f mem base len stride ver
+        (fun (n : Count) (ys : XHistory) (ok : SHValid f base len stride ver n)
+          (rows : SMHistory f mem base stride n ys) => bad n ok))
+    (fun (f : XShift) (mem : SXMem) (run : XLeafRun) (base len stride ver n i : Count) (xs : XHistory)
+      (ok : SHValid f base len stride ver n) (hi : IsCount i) (inside : LtN i n)
+      (past : SMHistory f mem base stride i xs) (bad : SMFault f mem xs (xPtr base stride i))
+      (law : XDouble f) (hs : IsCount stride) =>
+      smBadCase f mem base len stride ver (smFaultInvalid law hs ok hi inside past bad))
+    (fun (f : XShift) (mem : SXMem) (run : XLeafRun) (base len stride ver n : Count) (xs : XHistory)
+      (x y : Count) (ok : SHValid f base len stride ver n) (full : SMHistory f mem base stride n xs)
+      (trace : XTrace run xs x y) (summary : XSummary (xPicked f xs) x y) (fields : XFields (xBase32 f) x y)
+      (law : XDouble f) (hs : IsCount stride) =>
+      let word := xPayload (xBase32 f) x y;
+      sxNo (SMInvalid f mem base len stride ver) (SMGood f mem base len stride ver word)
+        (EqN word (sxMaximum f)) (LtN word (sxMaximum f))
+        (fun (Z : Prop) (give : forall (rows : Count) (ys : XHistory) (a b0 : Count),
+          SHValid f base len stride ver rows -> SMHistory f mem base stride rows ys ->
+          XSummary (xPicked f ys) a b0 -> XFields (xBase32 f) a b0 ->
+          EqN word (xPayload (xBase32 f) a b0) -> Z) =>
+          give n xs x y ok full summary fields (nat_refl word)) (smSafe law fields))
+
+# Keep the concrete reason or trace as well as the classification.
+# The latter refers only to the input and return value, not to the leaf.
+structure SMPost (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v out : Count) : Prop where
+  answer : SMAnswer d m leaf b size s v out; verdict : SMVerdict d m b size s v out
+
+theorem smPost {d : XShift} {m : SXMem} {leaf : XLeafRun} {b size s v out : Count}
+    (law : XDouble d) (hs : IsCount s) (h : SMAnswer d m leaf b size s v out) :
+    SMPost d m leaf b size s v out := SMPost_mk d m leaf b size s v out h (smClassify h law hs)
+
+# Both directions for refusal. The maximum cannot be a successful word.
+theorem smRejectOnly {d : XShift} {m : SXMem} {b size s v out : Count}
+    (h : SMVerdict d m b size s v out) (bad : SMInvalid d m b size s v) : EqN out (sxMaximum d) :=
+  let goal := EqN out (sxMaximum d);
+  h goal (fun (invalid : SMInvalid d m b size s v) (eq : goal) => eq)
+    (fun (good : SMGood d m b size s v out) (lt : LtN out (sxMaximum d)) =>
+      good goal (fun (n : Count) (ys : XHistory) (a t : Count) (ok : SHValid d b size s v n)
+        (past : SMHistory d m b s n ys) (summary : XSummary (xPicked d ys) a t)
+        (fields : XFields (xBase32 d) a t) (eq : EqN out (xPayload (xBase32 d) a t)) => bad n ys ok past goal))
+
+theorem smSentinelOnly {d : XShift} {m : SXMem} {b size s v out : Count}
+    (law : XDouble d) (h : SMVerdict d m b size s v out) (eq : EqN out (sxMaximum d)) :
+    SMInvalid d m b size s v :=
+  let top := sxMaximum d;
+  let goal := SMInvalid d m b size s v;
+  have ht : IsCount top := nat_pred_mono zeroN (sxWordBase d) is_zero (sxModNat law);
+  h goal (fun (bad : goal) (e : EqN out top) => bad)
+    (fun (good : SMGood d m b size s v out) (lt : LtN out top) =>
+      nat_lt_irrefl top ht (eq (fun (x : Count) => LtN x top) lt) goal)
+
+theorem smSuccessOnly {d : XShift} {m : SXMem} {b size s v out : Count}
+    (h : SMVerdict d m b size s v out) (ne : sxNE out (sxMaximum d)) : SMGood d m b size s v out :=
+  let goal := SMGood d m b size s v out;
+  h goal (fun (bad : SMInvalid d m b size s v) (eq : EqN out (sxMaximum d)) => ne eq goal)
+    (fun (good : goal) (lt : LtN out (sxMaximum d)) => good)
+
+theorem smAcceptOnly {d : XShift} {m : SXMem} {b size s v out rows : Count} {xs : XHistory}
+    (h : SMVerdict d m b size s v out) (header : SHValid d b size s v rows)
+    (full : SMHistory d m b s rows xs) : Both (SMGood d m b size s v out) (LtN out (sxMaximum d)) :=
+  let good := SMGood d m b size s v out;
+  let small := LtN out (sxMaximum d);
+  h (Both good small) (fun (bad : SMInvalid d m b size s v) (eq : EqN out (sxMaximum d)) =>
+    bad rows xs header full (Both good small)) (both_intro good small)
+
+# The user may supply ANY certified full history and summary of this
+# input. Equality of cursors, histories, cardinalities and minima gives
+# the same packed word, without assuming a particular selection trace.
+theorem smPayloadOnly {d : XShift} {m : SXMem} {b size s v out rows x n : Count} {xs : XHistory}
+    (law : XDouble d) (hs : IsCount s) (h : SMVerdict d m b size s v out)
+    (header : SHValid d b size s v rows) (full : SMHistory d m b s rows xs)
+    (expected : XSummary (xPicked d xs) x n) : EqN out (xPayload (xBase32 d) x n) :=
+  let base := xBase32 d;
+  let goal := EqN out (xPayload base x n);
+  let pages := xPicked d xs;
+  have refl : XSubset pages pages := fun (p : Count) (hp : IsCount p) (mem : pages p) => mem;
+  have good : SMGood d m b size s v out := both_left (SMGood d m b size s v out) (LtN out (sxMaximum d))
+    (smAcceptOnly h header full);
+  good goal (fun (k : Count) (ys : XHistory) (a t : Count) (ok : SHValid d b size s v k)
+    (past : SMHistory d m b s k ys) (summary : XSummary (xPicked d ys) a t)
+    (fields : XFields base a t) (eq : EqN out (xPayload base a t)) =>
+    have same : SMHistory d m b s rows ys :=
+      smRowsEqual hs ok header (fun (j : Count) => SMHistory d m b s j ys) past;
+    have actual : XSummary pages a t := smUnique same law xs full
+      (fun (zs : XHistory) => XSummary (xPicked d zs) a t) summary;
+    xSameAnswer actual expected refl refl goal (fun (first : EqN a x) (count : EqN t n) =>
+      count (fun (u : Count) => EqN out (xPayload base x u))
+        (first (fun (p : Count) => EqN out (xPayload base p t)) eq)))
+
+theorem smEmptyOnly {d : XShift} {m : SXMem} {b size s v out rows : Count} {xs : XHistory}
+    (law : XDouble d) (hs : IsCount s) (h : SMVerdict d m b size s v out)
+    (header : SHValid d b size s v rows) (full : SMHistory d m b s rows xs)
+    (empty : XSubset (xPicked d xs) xNone) : EqN out zeroN :=
+  smPayloadOnly law hs h header full (xNoPages (xPicked d xs) empty)
+
+theorem smSameWord {d : XShift} {m : SXMem} {b size s v x y : Count}
+    (law : XDouble d) (hs : IsCount s) (l : SMVerdict d m b size s v x) (r : SMVerdict d m b size s v y) :
+    EqN x y :=
+  l (EqN x y)
+    (fun (bad : SMInvalid d m b size s v) (eq : EqN x (sxMaximum d)) =>
+      nat_trans x (sxMaximum d) y eq (nat_symm y (sxMaximum d) (smRejectOnly r bad)))
+    (fun (good : SMGood d m b size s v x) (lt : LtN x (sxMaximum d)) =>
+      good (EqN x y) (fun (n : Count) (ys : XHistory) (a t : Count) (ok : SHValid d b size s v n)
+        (past : SMHistory d m b s n ys) (summary : XSummary (xPicked d ys) a t)
+        (fields : XFields (xBase32 d) a t) (eq : EqN x (xPayload (xBase32 d) a t)) =>
+        let w := xPayload (xBase32 d) a t;
+        nat_trans x w y eq (nat_symm y w (smPayloadOnly law hs r ok past summary))))

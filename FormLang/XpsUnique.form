@@ -1,0 +1,158 @@
+import XpsRows
+
+# Projection to physical fields is unique even if the header and the
+# inner loop were proved using different division witnesses.
+theorem smAligned {d : XShift} {m : SXMem} {p a : Count} (r : SMRange d m p a) :
+    DivRem (sxPA m p) (sxUnit d) a zeroN := SXOld_aligned d m p a (SMRange_old d m p a r)
+theorem smQuotient {x b u v r s : Count} (hb : IsCount b)
+    (l : DivRem x b u r) (h : DivRem x b v s) : EqN u v :=
+  both_left (EqN u v) (EqN r s) (divrem_unique x b u r v s hb l h)
+
+def SMNever (d : XShift) (m : SXMem) (xs : XHistory) (p : Count) : Prop :=
+  XDouble d -> forall (a : Count), SMRange d m p a -> XClear xs a (addN a (sxN m p)) -> VoidP
+
+theorem smNever {d : XShift} {m : SXMem} {xs : XHistory} {p : Count}
+    (fault : SMFault d m xs p) : SMNever d m xs p :=
+  fault SMNever
+    (fun (f : XShift) (mem : SXMem) (ys : XHistory) (q : Count) (bad : SMMisaligned f mem q)
+      (law : XDouble f) (a : Count) (row : SMRange f mem q a) (clear : XClear ys a (addN a (sxN mem q))) =>
+      bad a (smAligned row))
+    (fun (f : XShift) (mem : SXMem) (ys : XHistory) (q u : Count)
+      (div : DivRem (sxPA mem q) (sxUnit f) u zeroN) (zero : EqN (sxN mem q) zeroN)
+      (law : XDouble f) (a : Count) (row : SMRange f mem q a) (clear : XClear ys a (addN a (sxN mem q))) =>
+      sxPosNE (SXOld_positive f mem q a (SMRange_old f mem q a row)) zero)
+    (fun (f : XShift) (mem : SXMem) (ys : XHistory) (q u : Count)
+      (div : DivRem (sxPA mem q) (sxUnit f) u zeroN) (pos : LtN zeroN (sxN mem q))
+      (over : LtN (sxLimit f) (addN u (sxN mem q)))
+      (law : XDouble f) (a : Count) (row : SMRange f mem q a) (clear : XClear ys a (addN a (sxN mem q))) =>
+      have old : SXOld f mem q a := SMRange_old f mem q a row;
+      nat_not_lt_of_ge (addN a (sxN mem q)) (sxLimit f)
+        (is_add a (sxN mem q) (SXOld_first f mem q a old) (SXOld_width f mem q a old))
+        (SMRange_limit f mem q a row)
+        (smQuotient (smUnitNat f law) div (smAligned row)
+          (fun (x : Count) => LtN (sxLimit f) (addN x (sxN mem q))) over))
+    (fun (f : XShift) (mem : SXMem) (ys : XHistory) (q u : Count)
+      (r : SMRange f mem q u) (hit : SXConflict ys u (addN u (sxN mem q)))
+      (law : XDouble f) (a : Count) (row : SMRange f mem q a) (clear : XClear ys a (addN a (sxN mem q))) =>
+      sxExclusive clear (smQuotient (smUnitNat f law) (smAligned r) (smAligned row)
+        (fun (x : Count) => SXConflict ys x (addN x (sxN mem q))) hit))
+
+# Inverting a history exposes the exact last slot and its shorter
+# history. Equality here is substitution into any history predicate.
+def SMSame (xs ys : XHistory) : Prop := forall (P : XHistory -> Prop), P xs -> P ys
+theorem smSame (xs : XHistory) : SMSame xs xs := fun (P : XHistory -> Prop) (h : P xs) => h
+def SMPrev (d : XShift) (m : SXMem) (b s j : Count) (xs : XHistory) : Prop :=
+  forall (Z : Prop), (forall (ys : XHistory) (r low a : Count), SMHistory d m b s j ys ->
+    DivRem (sxPA m (xPtr b s j)) (sxUnit d) a zeroN -> DivRem (sxFlags m (xPtr b s j)) (sxHalf d) r low ->
+    SMSame (smPush m (xPtr b s j) ys r a) xs -> Z) -> Z
+def SMBaseView (i : Count) (xs : XHistory) : Prop := EqN i zeroN -> SMSame xBoot xs
+def SMSuccView (d : XShift) (m : SXMem) (b s i : Count) (xs : XHistory) : Prop :=
+  forall (j : Count), IsCount j -> EqN i (succN j) -> SMPrev d m b s j xs
+structure SMView (d : XShift) (m : SXMem) (b s i : Count) (xs : XHistory) : Prop where
+  history : SMHistory d m b s i xs; base : SMBaseView i xs; pop : SMSuccView d m b s i xs
+
+theorem smView {d : XShift} {m : SXMem} {b s i : Count} {xs : XHistory}
+    (h : SMHistory d m b s i xs) : SMView d m b s i xs :=
+  h SMView
+    (fun (f : XShift) (mem : SXMem) (base stride : Count) =>
+      SMView_mk f mem base stride zeroN xBoot (SMHistory_begin f mem base stride)
+        (fun (zero : EqN zeroN zeroN) => smSame xBoot)
+        (fun (j : Count) (hj : IsCount j) (eq : EqN zeroN (succN j)) =>
+          nat_not_succ_le_zero j (eq (fun (x : Count) => LeN x zeroN) (nat_le_refl zeroN))
+            (SMPrev f mem base stride j xBoot)))
+    (fun (f : XShift) (mem : SXMem) (base stride k : Count) (ys : XHistory) (r low a : Count)
+      (hk : IsCount k) (row : SMRange f mem (xPtr base stride k) a)
+      (clear : XClear ys a (addN a (sxN mem (xPtr base stride k))))
+      (flags : DivRem (sxFlags mem (xPtr base stride k)) (sxHalf f) r low) (bit : LeN r 1)
+      (ih : SMView f mem base stride k ys) =>
+      let p := xPtr base stride k;
+      let now := smPush mem p ys r a;
+      have past : SMHistory f mem base stride k ys := SMView_history f mem base stride k ys ih;
+      SMView_mk f mem base stride (succN k) now
+        (SMHistory_row f mem base stride k ys r low a hk row clear flags bit past)
+        (fun (eq : EqN (succN k) zeroN) => nat_not_succ_le_zero k (eq (LeN (succN k)) (nat_le_refl (succN k)))
+          (SMSame xBoot now))
+        (fun (j : Count) (hj : IsCount j) (eq : EqN (succN k) (succN j)) =>
+          nat_succ_inj k j hk hj eq (fun (x : Count) => SMPrev f mem base stride x now)
+            (fun (Z : Prop) (take : forall (zs : XHistory) (bit0 rest start : Count),
+              SMHistory f mem base stride k zs -> DivRem (sxPA mem p) (sxUnit f) start zeroN ->
+              DivRem (sxFlags mem p) (sxHalf f) bit0 rest -> SMSame (smPush mem p zs bit0 start) now -> Z) =>
+              take ys r low a past (smAligned row) flags (smSame now))))
+
+# The two halves of a scan result cannot come from some other
+# well-formed history: address and length fix every physical field, and
+# division uniqueness fixes the runtime bit, even for filtered rows.
+def SMUnique (d : XShift) (m : SXMem) (b s i : Count) (xs : XHistory) : Prop :=
+  XDouble d -> forall (ys : XHistory), SMHistory d m b s i ys -> SMSame xs ys
+
+theorem smUnique {d : XShift} {m : SXMem} {b s i : Count} {xs : XHistory}
+    (h : SMHistory d m b s i xs) : SMUnique d m b s i xs :=
+  h SMUnique
+    (fun (f : XShift) (mem : SXMem) (base stride : Count) (law : XDouble f) (zs : XHistory)
+      (other : SMHistory f mem base stride zeroN zs) =>
+      SMView_base f mem base stride zeroN zs (smView other) (nat_refl zeroN))
+    (fun (f : XShift) (mem : SXMem) (base stride k : Count) (ys : XHistory) (r low a : Count)
+      (hk : IsCount k) (row : SMRange f mem (xPtr base stride k) a)
+      (clear : XClear ys a (addN a (sxN mem (xPtr base stride k))))
+      (flags : DivRem (sxFlags mem (xPtr base stride k)) (sxHalf f) r low) (bit : LeN r 1)
+      (ih : SMUnique f mem base stride k ys) (law : XDouble f) (zs : XHistory)
+      (other : SMHistory f mem base stride (succN k) zs) =>
+      let p := xPtr base stride k;
+      let now := smPush mem p ys r a;
+      SMView_pop f mem base stride (succN k) zs (smView other) k hk (nat_refl (succN k)) (SMSame now zs)
+        (fun (prev : XHistory) (flag rest start : Count) (past : SMHistory f mem base stride k prev)
+          (pa : DivRem (sxPA mem p) (sxUnit f) start zeroN)
+          (attr : DivRem (sxFlags mem p) (sxHalf f) flag rest)
+          (last : SMSame (smPush mem p prev flag start) zs) =>
+          last (SMSame now)
+            (smQuotient (smUnitNat f law) (smAligned row) pa
+              (fun (w : Count) => SMSame now (smPush mem p prev flag w))
+              (smQuotient (smHalfNat f law) flags attr
+                (fun (w : Count) => SMSame now (smPush mem p prev w a))
+                (ih law prev past (fun (hs : XHistory) => SMSame now (smPush mem p hs r a)) (smSame now))))))
+
+# No accepted history has a fault at any earlier cursor. A fault at the
+# final row is compared with the certified row above, not with an
+# unrelated list carrying a guessed separation witness.
+def SMFree (d : XShift) (m : SXMem) (b s i : Count) (xs : XHistory) : Prop :=
+  XDouble d -> forall (j : Count) (ys : XHistory), IsCount j -> LtN j i -> SMHistory d m b s j ys ->
+    SMFault d m ys (xPtr b s j) -> VoidP
+def SMVerified (d : XShift) (m : SXMem) (b s i : Count) (xs : XHistory) : Prop :=
+  Both (SMHistory d m b s i xs) (SMFree d m b s i xs)
+
+theorem smVerified {d : XShift} {m : SXMem} {b s i : Count} {xs : XHistory}
+    (h : SMHistory d m b s i xs) : SMVerified d m b s i xs :=
+  h SMVerified
+    (fun (f : XShift) (mem : SXMem) (base stride : Count) =>
+      both_intro (SMHistory f mem base stride zeroN xBoot) (SMFree f mem base stride zeroN xBoot)
+        (SMHistory_begin f mem base stride) (fun (law : XDouble f) (j : Count) (zs : XHistory)
+          (hj : IsCount j) (lt : LtN j zeroN) => nat_not_succ_le_zero j lt
+            (SMHistory f mem base stride j zs -> SMFault f mem zs (xPtr base stride j) -> VoidP)))
+    (fun (f : XShift) (mem : SXMem) (base stride k : Count) (ys : XHistory) (r low a : Count)
+      (hk : IsCount k) (row : SMRange f mem (xPtr base stride k) a)
+      (clear : XClear ys a (addN a (sxN mem (xPtr base stride k))))
+      (flags : DivRem (sxFlags mem (xPtr base stride k)) (sxHalf f) r low) (bit : LeN r 1)
+      (ih : SMVerified f mem base stride k ys) =>
+      let now := smPush mem (xPtr base stride k) ys r a;
+      ih (SMVerified f mem base stride (succN k) now)
+        (fun (valid : SMHistory f mem base stride k ys) (free : SMFree f mem base stride k ys) =>
+          both_intro (SMHistory f mem base stride (succN k) now) (SMFree f mem base stride (succN k) now)
+            (SMHistory_row f mem base stride k ys r low a hk row clear flags bit valid)
+            (fun (law : XDouble f) (j : Count) (zs : XHistory)
+              (hj : IsCount j) (lt : LtN j (succN k)) (past : SMHistory f mem base stride j zs)
+              (bad : SMFault f mem zs (xPtr base stride j)) =>
+              nat_le_cases j k (nat_le_of_succ_le_succ j k hj hk lt) VoidP
+                (fun (eq : EqN j k) =>
+                  let p := xPtr base stride k;
+                  have prev : SMHistory f mem base stride k zs :=
+                    eq (fun (n : Count) => SMHistory f mem base stride n zs) past;
+                  have fault : SMFault f mem zs p :=
+                    eq (fun (n : Count) => SMFault f mem zs (xPtr base stride n)) bad;
+                  smNever fault law a row
+                    (smUnique valid law zs prev
+                      (fun (hs : XHistory) => XClear hs a (addN a (sxN mem p))) clear))
+                (fun (earlier : LtN j k) => free law j zs hj earlier past bad))))
+
+theorem smNoFault {d : XShift} {m : SXMem} {b s i : Count} {xs : XHistory}
+    (h : SMHistory d m b s i xs) : SMFree d m b s i xs :=
+  both_right (SMHistory d m b s i xs) (SMFree d m b s i xs) (smVerified h)
