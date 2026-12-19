@@ -5,9 +5,8 @@ import KServiceSession
 # C := KTrace.Call (NatKTrace.Call), vm := engine: each session theorem that
 # takes `cr : CRef vm C` now holds for the compiled-execution call relation.
 # PROVED: kt_cref, and the session noninterference for the real Call
-# (kt_snoninterference). CTot for Call holds for byte inputs (kt_call_total);
-# Lean's CTot over all Form requests is OPEN (non-byte inputs have no Lean
-# counterpart), see the note to hedgehog/palmtree.
+# (kt_snoninterference), CTot (kt_ctot, decoded byte frames) and Run.total
+# (kt_run_total).
 
 theorem kt_cref : CRef engine Call := kt_call_ref
 
@@ -23,3 +22,19 @@ theorem kt_reg_cref : Eq RA (dispatch engine (acc nz k256) (req nz nz nz bsNil y
       (And (Eq Bit (ktAdmit (acc nz k256) (req nz nz nz bsNil yes)) yes) (KtExec (acc nz k256) (req nz nz nz bsNil yes) (dispatch engine (acc nz k256) (req nz nz nz bsNil yes))))
       (@and_intro (Eq Bit (ktAdmit (acc nz k256) (req nz nz nz bsNil yes)) no) (Eq RA (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)) (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)))
         kt_reg_cancel (eq_refl (dispatch engine (acc nz k256) (req nz nz nz bsNil yes)))))
+
+# CTot: KServiceSession restricts totality to decoded requests of byte
+# packets (Lean's Frame.packet is List UInt8), and a decoded input is a byte.
+theorem byte_ktin (q : Req) (b : Byte (Req_input q)) : Holds (KtIn q) :=
+  b (Holds (KtIn q)) (fun (e : Nat) (h : Eq Nat (pow2 eight) (add (val (Req_input q)) (succ e))) =>
+    @eq_subst Nat (add (val (Req_input q)) (succ e)) n256 (fun (z : Nat) => Holds (leb (succ (val (Req_input q))) z))
+      (@eq_symm Nat n256 (add (val (Req_input q)) (succ e)) h) (leb_add (val (Req_input q)) e))
+theorem dec_byte (f : FR) (q : Req) (ab : AllB (FR_p f)) (ok : Eq OReq (fdec f) (OReqSome q)) : Holds (KtIn q) :=
+  byte_ktin q (byte_veq (Req_input q) (Req_input q) (eq_refl (val (Req_input q))) (@and_left (Byte (Req_input q)) (AllB (Req_code q))
+    (@and_left (RBytes q) (BSEq (wireEncode q) (FR_p f)) (@and_right (Repr q) (And (RBytes q) (BSEq (wireEncode q) (FR_p f)))
+      (@and_right (VEq (Req_owner q) (FR_o f)) (And (Repr q) (And (RBytes q) (BSEq (wireEncode q) (FR_p f))))
+        (decode_sound (FR_o f) (FR_p f) ab q
+          (@eq_subst OReq (OReqSome q) (fdec f) (fun (z : OReq) => ODec z q) (@eq_symm OReq (fdec f) (OReqSome q) ok) (reqeq_refl q))))))))
+theorem kt_ctot : CTot Call :=
+  fun (a : Acc) (f : FR) (q : Req) (ab : AllB (FR_p f)) (ok : Eq OReq (fdec f) (OReqSome q)) => kt_call_total a q (dec_byte f q ab ok)
+theorem kt_run_total : forall (fs : SFL), RTot Call fs := run_total Call kt_ctot
