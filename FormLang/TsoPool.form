@@ -1042,3 +1042,102 @@ theorem psafe_start (n : Nat) : PSafe n pstart :=
         (fun (x : Free zf noHeld f) => holds_no (@and_left (Lt f zero) (forall (i : Nat), Not (noHeld i f)) x) (Holds (bitP zf f)))))
     (fun (j : Nat) => eq_refl bnil) (fun (j : Nat) => eq_refl no))
 theorem prun_safe (n : Nat) (s : PS) (r : PRun n s) : PSafe n s := prung_ind (PEventG (alloc n) (carve n) (release n)) (PSafe n) (psafe_start n) (psafe_step n) s r
+
+# Corollaries of prun_safe.
+theorem holder (n : Nat) (s : PS) (i : Nat) (inv : PSafe n s) (l : Holds (pins s i)) : Ex Buf (SL n s i) :=
+  psafe_cases n s (Ex Buf (SL n s i)) inv
+    (fun (h : SI n s) => fl_out (pins s) (si_ins n s h) i l (Ex Buf (SL n s i)))
+    (fun (i0 : Nat) (b0 : Buf) (h : SL n s i0 b0) => ex_intro (SL n s i) b0 (sl_at n s i i0 b0 h l))
+    (fun (i0 : Nat) (b0 : Buf) (h : SRl n s i0 b0) => fl_out (pins s) (sr_ins n s i0 b0 h) i l (Ex Buf (SL n s i)))
+theorem mutex_p (n : Nat) (s : PS) (r : PRun n s) (i j : Nat) (x : Holds (pins s i)) (y : Holds (pins s j)) : Eq Nat i j :=
+  psafe_cases n s (Eq Nat i j) (prun_safe n s r)
+    (fun (h : SI n s) => fl_out (pins s) (si_ins n s h) i x (Eq Nat i j))
+    (fun (i0 : Nat) (b0 : Buf) (h : SL n s i0 b0) => @eq_trans Nat i i0 j (fl_own (pins s) i0 (sl_ins n s i0 b0 h) i x) (@eq_symm Nat j i0 (fl_own (pins s) i0 (sl_ins n s i0 b0 h) j y)))
+    (fun (i0 : Nat) (b0 : Buf) (h : SRl n s i0 b0) => fl_out (pins s) (sr_ins n s i0 b0 h) i x (Eq Nat i j))
+theorem holder_view_p (n : Nat) (s : PS) (i : Nat) (r : PRun n s) (l : Holds (pins s i)) : Account n (view s i) (pheld s) :=
+  holder n s i (prun_safe n s r) l (Account n (view s i) (pheld s)) (fun (b0 : Buf) (h : SL n s i b0) => lb_p n s (pbuf s i) (sl_lbc n s i b0 h))
+def ScanOut : PS -> Nat -> Nat -> Buf -> Heap -> Prop := fun (s : PS) (i c : Nat) (b : Buf) (m2 : Heap) => And (Eq Nat c i) (forall (k : Nat), Eq Nat (view s i k) (readB b m2 k))
+theorem scan_stable (n : Nat) (s : PS) (i : Nat) (r : PRun n s) (l : Holds (pins s i)) (c : Nat) (b : Buf) (m2 : Heap)
+    (fl : TStep (mkTh onil (aregs zero) (pbuf s c)) (pm s) (mkTh onil (aregs zero) b) m2) : ScanOut s i c b m2 :=
+  flush_ok (pbuf s c) (pm s) b m2 fl (ScanOut s i c b m2)
+    (fun (a : Nat) (ea : Ex Nat (fun (v : Nat) => And (Eq Buf (pbuf s c) (bcons a v b)) (Eq Heap m2 (upd (pm s) a v)))) =>
+      ea (ScanOut s i c b m2) (fun (v : Nat) (w : And (Eq Buf (pbuf s c) (bcons a v b)) (Eq Heap m2 (upd (pm s) a v))) =>
+        holder n s i (prun_safe n s r) l (ScanOut s i c b m2) (fun (b0 : Buf) (h : SL n s i b0) =>
+          (fun (ba : And (Eq Nat c i) (Eq Buf b0 (bcons a v b))) =>
+            @and_intro (Eq Nat c i) (forall (k : Nat), Eq Nat (view s i k) (readB b m2 k)) (@and_left (Eq Nat c i) (Eq Buf b0 (bcons a v b)) ba)
+              (fun (k : Nat) => @eq_subst Buf (bcons a v b) (pbuf s i) (fun (z : Buf) => Eq Nat (readB z (pm s) k) (readB b m2 k))
+                (@eq_symm Buf (pbuf s i) (bcons a v b) (@eq_trans Buf (pbuf s i) b0 (bcons a v b) (sl_view n s i b0 h) (@and_right (Eq Nat c i) (Eq Buf b0 (bcons a v b)) ba)))
+                (@eq_subst Heap (upd (pm s) a v) m2 (fun (w2 : Heap) => Eq Nat (readB (bcons a v b) (pm s) k) (readB b w2 k))
+                  (@eq_symm Heap m2 (upd (pm s) a v) (@and_right (Eq Buf (pbuf s c) (bcons a v b)) (Eq Heap m2 (upd (pm s) a v)) w)) (drain_view b (pm s) a v k))))
+          (buf_at (pbuf s) i b0 (sl_buf n s i b0 h) c a v b (@and_left (Eq Buf (pbuf s c) (bcons a v b)) (Eq Heap m2 (upd (pm s) a v)) w)))))
+theorem no_double_issue_p (n : Nat) (s : PS) (i w f a v : Nat) (r : PRun n s) (l : Holds (pins s i)) (ok : Eq AR (alloc n w (view s i)) (asome f a v)) : forall (j : Nat), Not (pheld s j f) :=
+  @and_left (forall (j : Nat), Not (pheld s j f)) (Account n (upd (view s i) a v) (grant (pheld s) i f))
+    (@and_right (Not (Eq Nat a zero)) (And (forall (j : Nat), Not (pheld s j f)) (Account n (upd (view s i) a v) (grant (pheld s) i f)))
+      (acc_issue n (view s i) (pheld s) (holder_view_p n s i r l) i w f a v ok))
+theorem unique_owner (n : Nat) (s : PS) (i j f : Nat) (r : PRun n s) (x : pheld s i f) (y : pheld s j f) : Eq Nat i j :=
+  psafe_cases n s (Eq Nat i j) (prun_safe n s r)
+    (fun (h : SI n s) => acc_unique n (pm s) (pheld s) (si_acc n s h) i j f x y)
+    (fun (i0 : Nat) (b0 : Buf) (h : SL n s i0 b0) => acc_unique n (readB b0 (pm s)) (pheld s) (lb_p n s b0 (sl_lb n s i0 b0 h)) i j f x y)
+    (fun (i0 : Nat) (b0 : Buf) (h : SRl n s i0 b0) => acc_unique n (readB b0 (pm s)) (pheld s) (lb_p n s b0 (sr_lb n s i0 b0 h)) i j f x y)
+theorem return_accepted (n : Nat) (s : PS) (i f : Nat) (r : PRun n s) (l : Holds (pins s i)) (own : pheld s i f) : And (Lt f (view s i one)) (Holds (release n (view s i) f)) :=
+  (fun (g : GiveG n (view s i) (pheld s) f) =>
+    @and_intro (Lt f (view s i one)) (Holds (release n (view s i) f))
+      (@and_left (Lt f (view s i one)) (And (Holds (release n (view s i) f)) (Account n (upd (view s i) (slot f) (mark (view s i) f)) (revoke (pheld s) f))) g)
+      (@and_left (Holds (release n (view s i) f)) (Account n (upd (view s i) (slot f) (mark (view s i) f)) (revoke (pheld s) f))
+        (@and_right (Lt f (view s i one)) (And (Holds (release n (view s i) f)) (Account n (upd (view s i) (slot f) (mark (view s i) f)) (revoke (pheld s) f))) g)))
+  (acc_give n (view s i) (pheld s) (holder_view_p n s i r l) i f own)
+theorem published (n : Nat) (s : PS) (r : PRun n s) (z : Eq Nat (pm s zero) zero) : Account n (pm s) (pheld s) :=
+  psafe_cases n s (Account n (pm s) (pheld s)) (prun_safe n s r)
+    (fun (h : SI n s) => si_acc n s h)
+    (fun (i0 : Nat) (b0 : Buf) (h : SL n s i0 b0) => m01 (pm s zero) (lb_z n s b0 (sl_lb n s i0 b0 h)) z (Account n (pm s) (pheld s)))
+    (fun (i0 : Nat) (b0 : Buf) (h : SRl n s i0 b0) => m01 (pm s zero) (lb_z n s b0 (sr_lb n s i0 b0 h)) z (Account n (pm s) (pheld s)))
+theorem no_leak_p (n : Nat) (s : PS) (f : Nat) (r : PRun n s) (z : Eq Nat (pm s zero) zero) (done : forall (j g : Nat), Not (pheld s j g)) (lt : Lt f n) :
+    Or (Holds (bitP (pm s) f)) (And (Le (pm s one) f) (Lt f n)) :=
+  lt_or_le f (pm s one) (Or (Holds (bitP (pm s) f)) (And (Le (pm s one) f) (Lt f n)))
+    (fun (e : Lt f (pm s one)) => @or_inl (Holds (bitP (pm s) f)) (And (Le (pm s one) f) (Lt f n))
+      (@and_right (Holds (bitP (pm s) f) -> Free (pm s) (pheld s) f) (Free (pm s) (pheld s) f -> Holds (bitP (pm s) f)) (acc_bits n (pm s) (pheld s) (published n s r z) f)
+        (@and_intro (Lt f (pm s one)) (forall (i : Nat), Not (pheld s i f)) e (fun (i : Nat) => done i f))))
+    (fun (e : Le (pm s one) f) => @or_inr (Holds (bitP (pm s) f)) (And (Le (pm s one) f) (Lt f n)) (@and_intro (Le (pm s one) f) (Lt f n) e lt))
+
+# Each event is one hardware step of the acting CPU; other buffers are untouched.
+def POth : PS -> PS -> Nat -> Prop := fun (s t : PS) (c : Nat) => forall (j : Nat), Not (Eq Nat j c) -> Eq Buf (pbuf t j) (pbuf s j)
+def PStepAt : PS -> PS -> Nat -> Ops -> Heap -> Heap -> Prop := fun (s t : PS) (c : Nat) (p : Ops) (r r2 : Heap) =>
+  TStep (mkTh p r (pbuf s c)) (pm s) (mkTh onil r2 (pbuf t c)) (pm t)
+def PRealAt : PS -> PS -> Nat -> Prop := fun (s t : PS) (c : Nat) =>
+  And (POth s t c) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Heap (fun (r2 : Heap) => PStepAt s t c p r r2))))
+def PReal : PS -> PS -> Prop := fun (s t : PS) => Ex Nat (PRealAt s t)
+theorem preal_mk (s t : PS) (c : Nat) (o : POth s t c) (p : Ops) (r r2 : Heap) (w : PStepAt s t c p r r2) : PReal s t :=
+  ex_intro (PRealAt s t) c (@and_intro (POth s t c) (Ex Ops (fun (p2 : Ops) => Ex Heap (fun (q : Heap) => Ex Heap (fun (q2 : Heap) => PStepAt s t c p2 q q2)))) o
+    (ex_intro (fun (p2 : Ops) => Ex Heap (fun (q : Heap) => Ex Heap (fun (q2 : Heap) => PStepAt s t c p2 q q2))) p
+      (ex_intro (fun (q : Heap) => Ex Heap (fun (q2 : Heap) => PStepAt s t c p q q2)) r (ex_intro (fun (q2 : Heap) => PStepAt s t c p r q2) r2 w))))
+def opStP : TOp := basic (st zero one)
+theorem real_st (s : PS) (c a v : Nat) (t : PS) (eb : forall (j : Nat), Eq Buf (pbuf t j) (aput Buf (pbuf s) c (bsnoc (pbuf s c) a v) j)) (em : Eq Heap (pm t) (pm s)) : PReal s t :=
+  preal_mk s t c (fun (j : Nat) (ne : Not (Eq Nat j c)) => @eq_trans Buf (pbuf t j) (aput Buf (pbuf s) c (bsnoc (pbuf s c) a v) j) (pbuf s j) (eb j) (there Buf (pbuf s) c (bsnoc (pbuf s c) a v) j ne))
+    (ocons opStP onil) (stRegs a v) (stRegs a v)
+    (@eq_subst Heap (pm s) (pm t) (fun (w : Heap) => TStep (mkTh (ocons opStP onil) (stRegs a v) (pbuf s c)) (pm s) (mkTh onil (stRegs a v) (pbuf t c)) w) (@eq_symm Heap (pm t) (pm s) em)
+      (@eq_subst Buf (aput Buf (pbuf s) c (bsnoc (pbuf s c) a v) c) (pbuf t c) (fun (z : Buf) => TStep (mkTh (ocons opStP onil) (stRegs a v) (pbuf s c)) (pm s) (mkTh onil (stRegs a v) z) (pm s))
+        (@eq_symm Buf (pbuf t c) (aput Buf (pbuf s) c (bsnoc (pbuf s c) a v) c) (eb c))
+        (tstep_exec opStP onil (stRegs a v) (pbuf s c) (pm s) (stRegs a v) (pbuf (writeP s c a v) c) (pm s) (store_exec_p s c a v))))
+theorem real_w (s : PS) (c a v : Nat) (h2 : Held) : PReal s (withH (writeP s c a v) h2) :=
+  real_st s c a v (withH (writeP s c a v) h2) (fun (j : Nat) => eq_refl (aput Buf (pbuf s) c (bsnoc (pbuf s c) a v) j)) (eq_refl (pm s))
+theorem real_d (s : PS) (c : Nat) (f : Nat -> Bit) : PReal s (withI (writeP s c zero zero) f) :=
+  real_st s c zero zero (withI (writeP s c zero zero) f) (fun (j : Nat) => eq_refl (aput Buf (pbuf s) c (bsnoc (pbuf s c) zero zero) j)) (eq_refl (pm s))
+theorem real_acq_p : EvAcqP PReal :=
+  fun (s : PS) (c : Nat) (m2 : Heap) (cas : Eq Res (exec1 opCas (aregs zero) (pbuf s c) (pm s)) (rsome (upd (aregs zero) three zero) bnil m2)) =>
+    preal_mk s (TAq s c m2) c (fun (j : Nat) (ne : Not (Eq Nat j c)) => eq_refl (pbuf s j)) (ocons opCas onil) (aregs zero) (upd (aregs zero) three zero)
+      (@eq_subst Buf bnil (pbuf s c) (fun (z : Buf) => TStep (mkTh (ocons opCas onil) (aregs zero) (pbuf s c)) (pm s) (mkTh onil (upd (aregs zero) three zero) z) m2)
+        (@eq_symm Buf (pbuf s c) bnil (cas_nil (pm s) m2 (pbuf s c) cas))
+        (tstep_exec opCas onil (aregs zero) (pbuf s c) (pm s) (upd (aregs zero) three zero) bnil m2 cas))
+theorem real_drain_p : EvDrainP PReal :=
+  fun (s : PS) (c : Nat) (b : Buf) (m : Heap) (fl : TStep (mkTh onil (aregs zero) (pbuf s c)) (pm s) (mkTh onil (aregs zero) b) m) =>
+    preal_mk s (TDr s c b m) c (fun (j : Nat) (ne : Not (Eq Nat j c)) => there Buf (pbuf s) c b j ne) onil (aregs zero) (aregs zero)
+      (@eq_subst Buf b (aput Buf (pbuf s) c b c) (fun (z : Buf) => TStep (mkTh onil (aregs zero) (pbuf s c)) (pm s) (mkTh onil (aregs zero) z) m)
+        (@eq_symm Buf (aput Buf (pbuf s) c b c) b (here Buf (pbuf s) c b)) fl)
+theorem event_realized_p (n : Nat) (s t : PS) (ev : PEventG (alloc n) (carve n) (release n) s t) : PReal s t :=
+  pev_elim (alloc n) (carve n) (release n) s t PReal ev real_acq_p
+    (fun (s2 : PS) (c fw f a v : Nat) (l : Holds (pins s2 c)) (ok : Eq AR (alloc n fw (view s2 c)) (asome f a v)) => real_w s2 c a v (grant (pheld s2) c f))
+    (fun (s2 : PS) (c cnt e : Nat) (l : Holds (pins s2 c)) (ok : Eq PO (carve n cnt (view s2 c)) (psome e)) => real_w s2 c one e (grantRange (pheld s2) c (view s2 c one) e))
+    (fun (s2 : PS) (c f : Nat) (l : Holds (pins s2 c)) (own : pheld s2 c f) (ok : And (Lt f (view s2 c one)) (Holds (release n (view s2 c) f))) =>
+      real_w s2 c (slot f) (mark (view s2 c) f) (revoke (pheld s2) f))
+    (fun (s2 : PS) (c : Nat) (l : Holds (pins s2 c)) => real_d s2 c (aput Bit (pins s2) c no))
+    real_drain_p
