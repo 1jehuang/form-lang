@@ -1,0 +1,67 @@
+import ColdLogic
+import ColdFetch
+import TraceFetch
+
+theorem cSpanSplit (W : Type1) (win : W -> Prop) (inc : W -> W)
+    (b c : XTape) (f : XFiniteTape b) : XSplitLaw W (KMSpan W win inc) inc c b :=
+  f (XSplitLaw W (KMSpan W win inc) inc c)
+    (fun (p : W) (h : KMSpan W win inc p c) (R : Prop)
+      (k : KMSpan W win inc p xEmpty -> KMSpan W win inc p c -> R) =>
+      k (fun (Q : Prop) (q : Q) => q) h)
+    (fun (a : XByte) (t : XTape) (ih : XSplitLaw W (KMSpan W win inc) inc c t)
+      (p : W) (h : KMSpan W win inc p (xJoin (x1 a) (xJoin t c))) (R : Prop)
+      (k : KMSpan W win inc p (xJoin (x1 a) t) -> KMSpan W win inc (xEnd W inc (inc p) t) c -> R) =>
+      h R (fun (u : win p) (v : KMSpan W win inc (inc p) (xJoin t c)) =>
+        ih (inc p) v R (fun (l : KMSpan W win inc (inc p) t) =>
+          k (fun (Q : Prop) (j : win p -> KMSpan W win inc (inc p) t -> Q) => j u l))))
+
+theorem cSplit (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (p : W) (h t : XTape) (fin : XFiniteTape h)
+    (loaded : CCover W M byte inc win image p (xJoin h t)) :
+    XPairP (CCover W M byte inc win image p h) (CCover W M byte inc win image (xEnd W inc p h) t) :=
+  fun (R : Prop) (k : CCover W M byte inc win image p h -> CCover W M byte inc win image (xEnd W inc p h) t -> R) =>
+    loaded R (fun (s : KMSpan W win inc p (xJoin h t)) (b : XLoaded W M byte inc image p (xJoin h t)) =>
+      cSpanSplit W win inc h t fin p s R (fun (l : KMSpan W win inc p h) (r : KMSpan W win inc (xEnd W inc p h) t) =>
+        xLoadedSplit W M byte inc image h t fin p b R (fun (u : XLoaded W M byte inc image p h)
+            (v : XLoaded W M byte inc image (xEnd W inc p h) t) =>
+          k (fun (Q : Prop) (j : KMSpan W win inc p h -> XLoaded W M byte inc image p h -> Q) => j l u)
+            (fun (Q : Prop) (j : KMSpan W win inc (xEnd W inc p h) t -> XLoaded W M byte inc image (xEnd W inc p h) t -> Q) => j r v))))
+
+theorem cSplitAt (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (p : W) (h t : XTape) (fin : XFiniteTape h)
+    (loaded : CCover W M byte inc win image p (xJoin h t))
+    (next : W) (matchPC : CWord W next (xEnd W inc p h)) :
+    XPairP (CCover W M byte inc win image p h) (CCover W M byte inc win image next t) :=
+  fun (R : Prop) (k : CCover W M byte inc win image p h -> CCover W M byte inc win image next t -> R) =>
+    cSplit W M byte inc win image p h t fin loaded R
+      (matchPC (fun (q : W) => CCover W M byte inc win image p h -> CCover W M byte inc win image q t -> R) k)
+
+# A load can be maintained in chunks. The witness is a relation closed
+# under splitting, and every chunk in it must have all its individual
+# bytes loaded and covered by the protection window. This is equivalent
+# to direct CCover, by cLoaded and cWhole. Using the abstract relation
+# avoids building the 511-deep byte fold once per prefix in cScatter.
+def CSub (W : Type1) (inc : W -> W) (covers : W -> XTape -> Prop) : Prop :=
+  forall (p : W) (h t : XTape), XFiniteTape h -> covers p (xJoin h t) ->
+    forall (q : W), CWord W q (xEnd W inc p h) -> XPairP (covers p h) (covers q t)
+
+def CLoaded (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (pc : W) (text : XTape) : Prop := forall (P : Prop),
+  (forall (covers : W -> XTape -> Prop), CSub W inc covers -> covers pc text ->
+    (forall (q : W) (b : XTape), covers q b -> CCover W M byte inc win image q b) -> P) -> P
+
+theorem cLoaded (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (pc : W) (text : XTape) (h : CCover W M byte inc win image pc text) :
+    CLoaded W M byte inc win image pc text :=
+  let here := CCover W M byte inc win image;
+  fun (P : Prop) (k : forall (covers : W -> XTape -> Prop), CSub W inc covers -> covers pc text ->
+      (forall (q : W) (b : XTape), covers q b -> here q b) -> P) =>
+    k here (cSplitAt W M byte inc win image) h (fun (q : W) (b : XTape) (x : here q b) => x)
+
+theorem cWhole (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (pc : W) (text : XTape) (h : CLoaded W M byte inc win image pc text) :
+    CCover W M byte inc win image pc text :=
+  let here := CCover W M byte inc win image;
+  h (here pc text) (fun (covers : W -> XTape -> Prop) (cut : CSub W inc covers)
+      (all : covers pc text) (give : forall (q : W) (b : XTape), covers q b -> here q b) =>
+    give pc text all)

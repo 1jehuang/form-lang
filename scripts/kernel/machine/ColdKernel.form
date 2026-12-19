@@ -1,0 +1,46 @@
+import ColdSaved
+import ColdAfter
+
+# Construct one startup prefix and expose its concrete kernelStart state.
+# The continuation can choose a source path *after* observing that state.
+# The initial window and physical register file are not reinitialized.
+def CKernel (W M : Type1) (e : XEnv W M XTest) (addr : XTape -> W) (rows : FSheet)
+    (raw : KIndex W M) (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (top arg start : W) (s : XState W M) : Prop :=
+  let cpu := kMachine W M port;
+  let fetch := cFetch W M e byte inc;
+  let env := fun (m : M) (p : W) (b : XTape) => e;
+  forall (P : Prop), (forall (mid : XState W M) (prefix : XVisits W),
+    CEntry W M e (FKeep W M byte win image) top arg start mid ->
+    KPhysical W M cpu fetch s mid prefix ->
+    (forall (v z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+      FSource W M addr rows raw port r byte inc win image env v xId mid z last t h ->
+      FReaches W M cpu fetch byte win image s z last t (kAppend W prefix h)) -> P) -> P
+
+theorem cKernel (W M : Type1) (e : XEnv W M XTest) (addr : XTape -> W) (rows : FSheet)
+    (raw : KIndex W M) (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (top arg start : W) (s : XState W M)
+    (checked : FCertified rows) (devices : RChecked W M r) (installed : KValid W M raw)
+    (boot : CReached W M e byte inc win image port top arg start s) :
+    CKernel W M e addr rows raw port r byte inc win image top arg start s :=
+  let cpu := kMachine W M port;
+  let fetch := cFetch W M e byte inc;
+  let env := fun (m : M) (p : W) (b : XTape) => e;
+  let entry := CEntry W M e (FKeep W M byte win image) top arg start;
+  let src := FSource W M addr rows raw port r byte inc win image env;
+  let reach := FReaches W M cpu fetch byte win image;
+  fun (P : Prop) (k : forall (mid : XState W M) (prefix : XVisits W),
+      entry mid -> KPhysical W M cpu fetch s mid prefix ->
+      (forall (v z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+        src v xId mid z last t h -> reach s z last t (kAppend W prefix h)) -> P) =>
+    cFollow W M cpu fetch byte win image s entry boot P
+      (fun (mid : XState W M) (prefix : XVisits W) (hit : entry mid)
+          (made : KPhysical W M cpu fetch s mid prefix)
+          (push : forall (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+            reach mid z last t h -> reach s z last t (kAppend W prefix h)) =>
+        k mid prefix hit made
+          (fun (v z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+              (path : src v xId mid z last t h) =>
+            push z last t h
+              (fExecute W M addr rows raw port r byte inc win image env checked devices installed
+                v mid z last t h (cEntryFixed W M e byte win image top arg start mid hit) path)))

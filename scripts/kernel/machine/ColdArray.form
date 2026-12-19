@@ -1,0 +1,117 @@
+import ColdAdvance
+import ColdControl
+
+# Index i means the slot for the i-th remaining iteration. Only local
+# numeric laws, the two literal encodings and the stride are inputs.
+def CArray (W : Type1) (down next : W -> W) (test : W -> XBit) (stay leave : XBit)
+    (word addr : XCount -> W) (n : XCount) (cx base : W) : Prop := forall (P : Prop),
+  (CWord W (word n) cx -> CWord W (addr n) base ->
+    CUnits W down test stay leave word n -> CStride W next addr n -> P) -> P
+
+theorem cArray (W : Type1) (down next : W -> W) (test : W -> XBit) (stay leave : XBit)
+    (word addr : XCount -> W) (n : XCount) (cx base : W) (stack : W -> Prop)
+    (pos : CPositive n) (sep : CSeparated stay leave) (layout : CArray W down next test stay leave word addr n cx base)
+    (Q : Prop) (k : (forall (s : W), stack s -> CIndex W word addr n stack cx base s) ->
+      CFlow W down next test stay (CIndex W word addr n stack) -> CCount W down test stay leave cx -> Q) : Q :=
+  layout Q (fun (value : CWord W (word n) cx) (ptr : CWord W (addr n) base)
+      (ops : CUnits W down test stay leave word n) (step : CStride W next addr n) =>
+    k (fun (s : W) (h : stack s) (P : Prop)
+          (use : forall (j : XCount), CPositive j -> CBelow j n -> CWord W (word j) cx -> CWord W (addr j) base -> stack s -> P) =>
+        use n pos (fun (R : XCount -> Prop) (r : R n) (f : forall (i : XCount), R (xMore i) -> R i) => r) value ptr h)
+      (cSpanFlow W down next test stay leave word addr n stack sep ops step)
+      (cUnits W down test stay leave word n cx pos value ops))
+
+def cAnySP (W : Type1) : W -> Prop := fun (s : W) => forall (P : Prop), P -> P
+
+theorem cStackSlot (W : Type1) (word addr : XCount -> W) (n : XCount) (top c i s : W)
+    (slot : CIndex W word addr n (CWord W top) c i s) : CWord W top s :=
+  slot (CWord W top s) (fun (j : XCount) (p : CPositive j) (b : CBelow j n)
+    (x : CWord W (word j) c) (y : CWord W (addr j) i) (h : CWord W top s) => h)
+
+def CGateArray (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W)
+    (cap : XCount) (word addr : XCount -> W) : Prop := CArray W (cGateDown W M e alu) (cGateNext W M e alu) (cGateTest W M e alu)
+  xFalse xTrue word addr cap (cGateCX W M e) (cGateDI W M e)
+
+def CLeafArray (W M : Type1) (e : XEnv W M XTest)
+    (cap : XCount) (word addr : XCount -> W) : Prop := CArray W (cLeafDown W M e) (cLeafNext W M e) (cLeafTest W M e)
+  xTrue xFalse word addr cap (cLeafCX W M e) (cLeafDI W M e)
+
+def CPageArray (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W)
+    (cap : XCount) (word addr : XCount -> W) : Prop := CArray W (cPageDown W M e alu) (cPageNext W M e alu) (cPageTest W M e alu)
+  xFalse xTrue word addr cap (cPageCX W M e) (cPageDI W M e)
+
+# Discharge the three well-founded inductions, including the independent
+# bound needed at each indexed store. These premises are local step
+# rules; the concrete instance is in ColdBoot.
+def CSweep : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (narrow : W -> W) (alu : XByte -> W -> W -> W)
+    (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+    (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+    (keep after : M -> Prop) (goal : XState W M -> Prop) (arg : W)
+    (saved : forall (m : M), after m -> CWord W arg (get b03 m))
+    (nl np ng : XCount) (pl : CPositive nl) (pp : CPositive np) (pg : CPositive ng)
+    (word land block table : XCount -> W)
+    (leafMap : CLeafArray W M e nl word land)
+    (pageMap : CPageArray W M e alu np word block)
+    (gateMap : CGateArray W M e alu ng word table)
+    (bits : forall (v : W), RBit (kgBit W M e v))
+    (setup : CStep W M keep goal (kAddr W M e b0c b00) (kgSetup W M e get put) (cFree W))
+    (leaf : CStep W M keep goal (kAddr W M e b92 b00) (kgLeaf W M e get put) (CIndex W word land nl (cAnySP W)))
+    (data : CStep W M keep goal (kAddr W M e bae b00) (kgData W M e get put) (CIndex W word land nl (cAnySP W)))
+    (store : CStep W M keep goal (kAddr W M e bb9 b00) (kgStore W M e get put) (CIndex W word land nl (cAnySP W)))
+    (pages : CStep W M keep goal (kAddr W M e bd8 b00) (kmPagesOp W M e get put narrow alu sys cr lo hi msr out) (CIndex W word block np (cAnySP W)))
+    (long : CChange W M keep after goal (kAddr W M e b25 b01) (kmLongOp W M e get put narrow alu sys cr lo hi msr out) (cFree W))
+    (gate : CStep W M after goal (kAddr W M e b87 b01) (kmGateOp W M e get put narrow alu sys cr lo hi msr out) (CIndex W word table ng (CWord W (cTop W M e))))
+    (call : CAll W M after goal (kAddr W M e b06 b02) (cHandoff W (cTop W M e) arg)),
+    CAll W M keep goal (kAddr W M e b0c b00) (cFree W)
+
+theorem cSweep : CSweep :=
+  fun (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (narrow : W -> W) (alu : XByte -> W -> W -> W)
+    (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+    (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+    (keep after : M -> Prop) (goal : XState W M -> Prop) (arg : W)
+    (saved : forall (m : M), after m -> CWord W arg (get b03 m))
+    (nl np ng : XCount) (pl : CPositive nl) (pp : CPositive np) (pg : CPositive ng)
+    (word land block table : XCount -> W)
+    (leafMap : CLeafArray W M e nl word land)
+    (pageMap : CPageArray W M e alu np word block)
+    (gateMap : CGateArray W M e alu ng word table)
+    (bits : forall (v : W), RBit (kgBit W M e v))
+    (setup : CStep W M keep goal (kAddr W M e b0c b00) (kgSetup W M e get put) (cFree W))
+    (leaf : CStep W M keep goal (kAddr W M e b92 b00) (kgLeaf W M e get put) (CIndex W word land nl (cAnySP W)))
+    (data : CStep W M keep goal (kAddr W M e bae b00) (kgData W M e get put) (CIndex W word land nl (cAnySP W)))
+    (store : CStep W M keep goal (kAddr W M e bb9 b00) (kgStore W M e get put) (CIndex W word land nl (cAnySP W)))
+    (pages : CStep W M keep goal (kAddr W M e bd8 b00) (kmPagesOp W M e get put narrow alu sys cr lo hi msr out) (CIndex W word block np (cAnySP W)))
+    (long : CChange W M keep after goal (kAddr W M e b25 b01) (kmLongOp W M e get put narrow alu sys cr lo hi msr out) (cFree W))
+    (gate : CStep W M after goal (kAddr W M e b87 b01) (kmGateOp W M e get put narrow alu sys cr lo hi msr out) (CIndex W word table ng (CWord W (cTop W M e))))
+    (call : CAll W M after goal (kAddr W M e b06 b02) (cHandoff W (cTop W M e) arg)) =>
+  let Q := CAll W M keep goal (kAddr W M e b0c b00) (cFree W);
+  let leaves := CIndex W word land nl (cAnySP W);
+  let large := CIndex W word block np (cAnySP W);
+  let gates := CIndex W word table ng (CWord W (cTop W M e));
+  cArray W (cLeafDown W M e) (cLeafNext W M e) (cLeafTest W M e) xTrue xFalse
+    word land nl (cLeafCX W M e) (cLeafDI W M e) (cAnySP W)
+    pl cNonzero leafMap Q
+    (fun (seedLeaf : forall (s : W), cAnySP W s -> leaves (cLeafCX W M e) (cLeafDI W M e) s)
+        (flowLeaf : CFlow W (cLeafDown W M e) (cLeafNext W M e) (cLeafTest W M e) xTrue leaves)
+        (countLeaf : CCount W (cLeafDown W M e) (cLeafTest W M e) xTrue xFalse (cLeafCX W M e)) =>
+  cArray W (cPageDown W M e alu) (cPageNext W M e alu) (cPageTest W M e alu) xFalse xTrue
+    word block np (cPageCX W M e) (cPageDI W M e) (cAnySP W)
+    pp cZero pageMap Q
+    (fun (seedPage : forall (s : W), cAnySP W s -> large (cPageCX W M e) (cPageDI W M e) s)
+        (flowPage : CFlow W (cPageDown W M e alu) (cPageNext W M e alu) (cPageTest W M e alu) xFalse large)
+        (countPage : CCount W (cPageDown W M e alu) (cPageTest W M e alu) xFalse xTrue (cPageCX W M e)) =>
+  cArray W (cGateDown W M e alu) (cGateNext W M e alu) (cGateTest W M e alu) xFalse xTrue
+    word table ng (cGateCX W M e) (cGateDI W M e) (CWord W (cTop W M e))
+    pg cZero gateMap Q
+    (fun (seedGate : forall (s : W), CWord W (cTop W M e) s -> gates (cGateCX W M e) (cGateDI W M e) s)
+        (flowGate : CFlow W (cGateDown W M e alu) (cGateNext W M e alu) (cGateTest W M e alu) xFalse gates)
+        (countGate : CCount W (cGateDown W M e alu) (cGateTest W M e alu) xFalse xTrue (cGateCX W M e)) =>
+    cControl W M e get put narrow alu sys cr lo hi msr out keep after goal arg saved
+      leaves large gates bits setup leaf data store pages long gate
+      (fun (s : W) => seedLeaf s (fun (P : Prop) (p : P) => p)) flowLeaf countLeaf
+      (fun (s : W) => seedPage s (fun (P : Prop) (p : P) => p)) flowPage countPage
+      (seedGate (cTop W M e) (fun (P : W -> Prop) (p : P (cTop W M e)) => p)) flowGate countGate
+      (cStackSlot W word table ng (cTop W M e)) call)))

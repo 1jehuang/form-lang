@@ -1,0 +1,89 @@
+import ColdLogic
+import TraceShape
+
+# Count in the metalanguage of proof terms, not by unrolling machine
+# execution. Below is the predecessor closure of the upper endpoint.
+# Thus subtraction and zero detection need be faithful only on 1..bound;
+# no impossible global no-wrap assumption on an architectural word.
+def CBelow (n bound : XCount) : Prop := forall (P : XCount -> Prop),
+  P bound -> (forall (j : XCount), P (xMore j) -> P j) -> P n
+def CPositive (n : XCount) : Prop := forall (P : XCount -> Prop),
+  P (xMore xNone) -> (forall (j : XCount), P j -> P (xMore j)) -> P n
+
+def CUnits (W : Type1) (down : W -> W) (test : W -> XBit) (stay leave : XBit)
+    (word : XCount -> W) (bound : XCount) : Prop := forall (Q : Prop),
+  (CIs leave (test (word (xMore xNone))) ->
+    (forall (j : XCount), CPositive j -> CBelow (xMore j) bound ->
+      CIs stay (test (word (xMore j)))) ->
+    (forall (j : XCount), CPositive j -> CBelow (xMore j) bound ->
+      CWord W (word j) (down (word (xMore j)))) -> Q) -> Q
+
+theorem cUnits (W : Type1) (down : W -> W) (test : W -> XBit) (stay leave : XBit)
+    (word : XCount -> W) (n : XCount) (literal : W) (pos : CPositive n)
+    (view : CWord W (word n) literal) (ops : CUnits W down test stay leave word n) :
+    CCount W down test stay leave literal :=
+  let count := CCount W down test stay leave;
+  view count (ops (count (word n))
+    (fun (last : CIs leave (test (word (xMore xNone))))
+        (more : forall (j : XCount), CPositive j -> CBelow (xMore j) n -> CIs stay (test (word (xMore j))))
+        (dec : forall (j : XCount), CPositive j -> CBelow (xMore j) n -> CWord W (word j) (down (word (xMore j))))
+        (P : W -> Prop) (exit : forall (x : W), CIs leave (test x) -> P x)
+        (loop : forall (x : W), CIs stay (test x) -> P (down x) -> P x) =>
+      let family := fun (j : XCount) => forall (Q : Prop), (CPositive j -> P (word j) -> Q) -> Q;
+      pos (fun (j : XCount) => CBelow j n -> family j)
+        (fun (b : CBelow (xMore xNone) n) (Q : Prop) (k : CPositive (xMore xNone) -> P (word (xMore xNone)) -> Q) =>
+          k (fun (R : XCount -> Prop) (h : R (xMore xNone)) (s : forall (i : XCount), R i -> R (xMore i)) => h)
+            (exit (word (xMore xNone)) last))
+        (fun (j : XCount) (prior : CBelow j n -> family j) (b : CBelow (xMore j) n)
+            (Q : Prop) (k : CPositive (xMore j) -> P (word (xMore j)) -> Q) =>
+          prior (fun (R : XCount -> Prop) (h : R n) (s : forall (i : XCount), R (xMore i) -> R i) => s j (b R h s))
+            Q (fun (p : CPositive j) (v : P (word j)) =>
+              k (fun (R : XCount -> Prop) (h : R (xMore xNone)) (s : forall (i : XCount), R i -> R (xMore i)) => s j (p R h s))
+                (loop (word (xMore j)) (more j p b) (dec j p b P v))))
+        (fun (R : XCount -> Prop) (h : R n) (s : forall (i : XCount), R (xMore i) -> R i) => h)
+        (P (word n)) (fun (p : CPositive n) (v : P (word n)) => v)))
+
+# O(log n) certificates of the exact number of iterations. cByN is N
+# applications of successor, not a trusted binary-to-unary conversion.
+def CMore (f : XCount -> XCount) : Prop := forall (n : XCount), CPositive n -> CPositive (f n)
+theorem cOne : CPositive (xMore xNone) :=
+  fun (P : XCount -> Prop) (h : P (xMore xNone)) (s : forall (j : XCount), P j -> P (xMore j)) => h
+theorem cBy1OK : CMore xMore :=
+  fun (n : XCount) (p : CPositive n) (P : XCount -> Prop) (h : P (xMore xNone)) (s : forall (j : XCount), P j -> P (xMore j)) =>
+    s n (p P h s)
+def cTwice (f : XCount -> XCount) : XCount -> XCount := fun (n : XCount) => f (f n)
+theorem cTwiceOK (f : XCount -> XCount) (h : CMore f) : CMore (cTwice f) :=
+  fun (n : XCount) (p : CPositive n) => h (f n) (h n p)
+def cBy2 : XCount -> XCount := cTwice xMore
+theorem cBy2OK : CMore cBy2 := cTwiceOK xMore cBy1OK
+def cBy4 : XCount -> XCount := cTwice cBy2
+theorem cBy4OK : CMore cBy4 := cTwiceOK cBy2 cBy2OK
+def cBy8 : XCount -> XCount := cTwice cBy4
+theorem cBy8OK : CMore cBy8 := cTwiceOK cBy4 cBy4OK
+def cBy16 : XCount -> XCount := cTwice cBy8
+theorem cBy16OK : CMore cBy16 := cTwiceOK cBy8 cBy8OK
+def cBy32 : XCount -> XCount := cTwice cBy16
+theorem cBy32OK : CMore cBy32 := cTwiceOK cBy16 cBy16OK
+def cBy64 : XCount -> XCount := cTwice cBy32
+theorem cBy64OK : CMore cBy64 := cTwiceOK cBy32 cBy32OK
+def cBy128 : XCount -> XCount := cTwice cBy64
+theorem cBy128OK : CMore cBy128 := cTwiceOK cBy64 cBy64OK
+def cBy256 : XCount -> XCount := cTwice cBy128
+theorem cBy256OK : CMore cBy256 := cTwiceOK cBy128 cBy128OK
+def cBy512 : XCount -> XCount := cTwice cBy256
+theorem cBy512OK : CMore cBy512 := cTwiceOK cBy256 cBy256OK
+
+# 1024
+def cLeafCount : XCount := cBy512 (cBy256 (cBy128 (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (cBy2 (xMore (xMore xNone))))))))))
+theorem cLeafPositive : CPositive cLeafCount :=
+  cBy512OK (cBy256 (cBy128 (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (cBy2 (xMore (xMore xNone)))))))))) (cBy256OK (cBy128 (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (cBy2 (xMore (xMore xNone))))))))) (cBy128OK (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (cBy2 (xMore (xMore xNone)))))))) (cBy64OK (cBy32 (cBy16 (cBy8 (cBy4 (cBy2 (xMore (xMore xNone))))))) (cBy32OK (cBy16 (cBy8 (cBy4 (cBy2 (xMore (xMore xNone)))))) (cBy16OK (cBy8 (cBy4 (cBy2 (xMore (xMore xNone))))) (cBy8OK (cBy4 (cBy2 (xMore (xMore xNone)))) (cBy4OK (cBy2 (xMore (xMore xNone))) (cBy2OK (xMore (xMore xNone)) (cBy1OK (xMore xNone) cOne)))))))))
+
+# 1534
+def cPageCount : XCount := cBy512 (cBy512 (cBy256 (cBy128 (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (xMore (xMore xNone))))))))))
+theorem cPagePositive : CPositive cPageCount :=
+  cBy512OK (cBy512 (cBy256 (cBy128 (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (xMore (xMore xNone)))))))))) (cBy512OK (cBy256 (cBy128 (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (xMore (xMore xNone))))))))) (cBy256OK (cBy128 (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (xMore (xMore xNone)))))))) (cBy128OK (cBy64 (cBy32 (cBy16 (cBy8 (cBy4 (xMore (xMore xNone))))))) (cBy64OK (cBy32 (cBy16 (cBy8 (cBy4 (xMore (xMore xNone)))))) (cBy32OK (cBy16 (cBy8 (cBy4 (xMore (xMore xNone))))) (cBy16OK (cBy8 (cBy4 (xMore (xMore xNone)))) (cBy8OK (cBy4 (xMore (xMore xNone))) (cBy4OK (xMore (xMore xNone)) (cBy1OK (xMore xNone) cOne)))))))))
+
+# 33
+def cGateCount : XCount := cBy32 (xMore xNone)
+theorem cGatePositive : CPositive cGateCount :=
+  cBy32OK (xMore xNone) cOne

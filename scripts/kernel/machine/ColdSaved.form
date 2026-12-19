@@ -1,0 +1,41 @@
+import ColdLogic
+import ColdCall
+import FrameAlias
+import GateMemory
+
+# Transport any fact about the post-CALL memory and target through the state view.
+theorem cEntryView (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (top arg start : W) (t : XState W M) (entry : CEntry W M e keep top arg start t)
+    (P : M -> W -> Prop)
+    (base : forall (a : M), let b := kStore W M e a (kDown W M e top) (kLit W M e cReturn);
+      keep b -> P b start) : forall (m : M) (pc : W), XLocated W M t m pc -> P m pc :=
+  let saved := fun (a : M) => kStore W M e a (kDown W M e top) (kLit W M e cReturn);
+  entry (fun (s : XState W M) => forall (m : M) (pc : W), XLocated W M s m pc -> P m pc)
+    (fun (a : M) (bp ax si dx cx r8 r9 : W) (cf zf : XBit) (before : keep a) (after : keep (saved a))
+      (m : M) (pc : W) (loc : XLocated W M (xState W M (saved a) bp (kDown W M e top) start ax arg si dx cx r8 r9 cf zf) m pc) =>
+      loc (fun (b : M) (p : W) => xTest (P b p)) xHolds (base a after))
+
+theorem cEntryFixed (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (win : W -> Prop) (image : M) (top arg start : W) (t : XState W M)
+    (hit : CEntry W M e (FKeep W M byte win image) top arg start t) : KMFixed W M byte win image t :=
+  let keep := FKeep W M byte win image;
+  cEntryView W M e keep top arg start t hit (fun (m : M) (pc : W) => keep m)
+    (fun (a : M) (after : keep (kStore W M e a (kDown W M e top) (kLit W M e cReturn))) => after)
+
+theorem cEntryPC (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (top arg start : W) (t : XState W M) (entry : CEntry W M e keep top arg start t) :
+    forall (m : M) (pc : W), XLocated W M t m pc -> CWord W start pc :=
+  cEntryView W M e keep top arg start t entry (fun (m : M) (pc : W) => CWord W start pc)
+    (fun (a : M) (after : keep (kStore W M e a (kDown W M e top) (kLit W M e cReturn)))
+      (P : W -> Prop) (h : P start) => h)
+
+theorem cEntryRead (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte) (pack : kfPack W)
+    (part : W -> XByte -> XByte) (round : forall (v : W), kfEq W (kfJoin W pack (part v)) v)
+    (rd : kfRead W M e byte pack) (hit : kfHit W M e byte part)
+    (keep : M -> Prop) (top arg start : W) (t : XState W M) (entry : CEntry W M e keep top arg start t) :
+    forall (m : M) (pc : W), XLocated W M t m pc ->
+      CWord W (kLoad W M e m (kDown W M e top)) (kLit W M e cReturn) :=
+  let sp := kDown W M e top;
+  let ret := kLit W M e cReturn;
+  cEntryView W M e keep top arg start t entry (fun (m : M) (pc : W) => CWord W (kLoad W M e m sp) ret)
+    (fun (a : M) (after : keep (kStore W M e a sp ret)) => kfSaved W M e byte pack part round rd hit a sp ret)

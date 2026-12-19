@@ -30,6 +30,8 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/GateLaws.form
 ./form --check scripts/kernel/machine/KernelRun.form
 ./form --check scripts/kernel/machine/FrameCold.form
+./form --check scripts/kernel/machine/ColdLink.form
+./form --check scripts/kernel/machine/ColdKernel.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -99,7 +101,7 @@ lines or successful boot tests.
   executes the first block at the loaded Multiboot entry without a source
   path premise. For **every guarded source continuation** after its setup
   effects, the theorem constructs a machine path from that entry. The
-  [machine transition](../scripts/kernel/machine/GateInstall.form) reads
+  [machine transition](../scripts/kernel/machine/GatePhysical.form) reads
   live memory and uses the instruction and hardware rules, not a source
   lookup. The proof preserves the ordered visits, resulting RAM, PC and
   live registers across generated code, calls into handwritten helpers,
@@ -113,9 +115,47 @@ lines or successful boot tests.
   A visit is not an instruction or a cycle. The [progress theorem](../scripts/kernel/machine/GateProgress.form)
   lifts arbitrarily long *guarded* prefixes.
 
+### From Multiboot to the first generated instruction
+
+[`cFromMultiboot`](../scripts/kernel/machine/ColdBoot.form) constructs a
+finite physical execution from RIP `0x10000c` through the first CALL. It
+requires **neither a source trace nor an assumption that the loops finish**.
+
+1. [ColdMount](../scripts/kernel/machine/ColdMount.form) starts with one
+   protected load of the 511 bytes up to (but not including) `0x10020b`.
+   [Splitting the load](../scripts/kernel/machine/ColdSlice.form) is equivalent
+   to bytewise coverage. The seven [fall-through address equations](../scripts/kernel/machine/ColdDistances.form)
+   use the lengths of the actual tapes and the byte successor law. Each
+   step [fetches from live RAM](../scripts/kernel/machine/ColdFetch.form).
+2. [ColdArray](../scripts/kernel/machine/ColdArray.form) proves the sweeps
+   for 1,024 leaf entries, 1,534 large pages and 33 gates. The proofs use
+   the positive remaining count, slot stride and zero test, including the
+   last iteration. They require the stated word and branch laws on those
+   bounded inputs, the precise fixed and indexed write permissions and
+   noninterference of the hardware fields. They do not require a prophecy
+   about the next visited address or a transcript of the writes.
+3. [ColdLink](../scripts/kernel/machine/ColdLink.form) checks the linked
+   CALL at `0x100206` against the independently quoted `fk_1_kernelStart`
+   symbol. Form adds the forward displacement to `0x10020b`. The current
+   format requires the displacement to fit in 16 bits. At procedure entry
+   the argument is the narrowed boot BX value, SP has dropped one word
+   from `0x16d000`, and the return word has been stored. [ColdSaved](../scripts/kernel/machine/ColdSaved.form)
+   proves its readback under the little-endian memory laws.
+
+The publisher requires both the concrete `broughtUp` proof and the
+[`cKernel` continuation](../scripts/kernel/machine/ColdKernel.form). These
+are separate native checker roots sharing [`CReached`](../scripts/kernel/machine/ColdCall.form).
+The continuation extends that same prefix with **any guarded source path**
+from its actual endpoint, preserving the original window and visit order.
+It does not start the supervisor over in fresh RAM. The word algebra is
+fixed across the handoff. Mode and instruction availability, mapped RAM,
+port and register semantics are still explicit platform contracts. The
+proof does not establish that the loader met them, that all the installed
+mappings implement a security policy or that every request has a safe path.
+
 ### Protected execution from the loaded entry
 
-The [stronger boot theorem](../scripts/kernel/machine/FrameCold.form)
+The [guarded execution theorem](../scripts/kernel/machine/FrameCold.form)
 starts with the bytes in initial RAM, not a list of future fetch results.
 Choose a window of addresses to protect. A source path must fetch finite
 slices covered by that window in the **original image**. Operands, stack
@@ -164,7 +204,9 @@ controls drop a live argument or result, read a byte twice, and use the
 old PC instead of the fall-through address on the machine path. They also
 reverse a PUSH, shift the vector and SYSCALL destinations, lose the return
 flag, change privileged operands and store addresses, and attempt to
-claim an empty write set for actual writing code.
+claim an empty write set for actual writing code. The startup tests reverse
+loop exits, change the saved return PC and move the claimed callee by one
+byte while leaving the actual CALL unchanged.
 
 Checking ordinary regions in a Linux utility does not verify its handwritten
 assembly or recover source obligations bypassed with `--unverified`. Neither

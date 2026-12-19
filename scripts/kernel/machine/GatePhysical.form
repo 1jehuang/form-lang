@@ -1,0 +1,44 @@
+import Gate
+import TraceShape
+
+# Specialize the generated instruction semantics to the very same exit
+# continuations, memory, and register operations as the privileged gates.
+# n is computed by folding byte successor over the live fetch, not read
+# from a source annotation.
+def kPlain (W M : Type1) (e : XEnv W M XTest) (n : W) (p : XStep) : KOp W M :=
+  fun (k : XOut W M XTest) => xFall W M n (p W M XTest e k)
+
+def kX86 (W M : Type1) (e : XEnv W M XTest) (n : W) : KDecode W M :=
+  fun (b : XTape) (p : KOp W M) => forall (P : KOp W M -> Prop),
+    (forall (u : XStep), XBlock b u -> P (kPlain W M e n u)) -> P p
+
+# Platform interpretation: which privileged instruction rules are enabled
+# at this memory / mode / RIP and end-of-fetch, with this word algebra?
+# This contract has no source operation, successor state or result field.
+# It fixes hardware choices, including the currently enabled user event.
+def KPort (W M : Type1) : Type2 := M -> W -> W -> XEnv W M XTest -> KDecode W M -> Prop
+def KISA (W M : Type1) : Type2 := M -> W -> W -> XEnv W M XTest -> KDecode W M
+
+def kMachine (W M : Type1) (port : KPort W M) : KISA W M :=
+  fun (m : M) (pc n : W) (e : XEnv W M XTest) (b : XTape) (u : KOp W M) => forall (Q : Prop),
+    (kX86 W M e n b u -> Q) -> (forall (d : KDecode W M), port m pc n e d -> d b u -> Q) -> Q
+
+# Machine steps use live RAM, actual RIP, the hardware rules and the
+# bytes read. Neither projections nor a checked image appear here.
+def KNext (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) (r : XPath W M) : Prop :=
+  forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest : XVisits W), XLocated W M s m pc -> fetch m pc b n e -> cpu m pc n e b u ->
+    r (kRun W M u s) t rest -> r s t (xVisit W pc b n rest)
+def KPhysical (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : XPath W M :=
+  fun (s t : XState W M) (h : XVisits W) => forall (r : XPath W M),
+    XBase W M r -> KNext W M cpu fetch r -> r s t h
+
+theorem kBase (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : XBase W M (KPhysical W M cpu fetch) :=
+  fun (s : XState W M) (r : XPath W M) (base : XBase W M r) (next : KNext W M cpu fetch r) => base s
+
+theorem kNext (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : KNext W M cpu fetch (KPhysical W M cpu fetch) :=
+  fun (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest : XVisits W) (loc : XLocated W M s m pc) (f : fetch m pc b n e) (ok : cpu m pc n e b u)
+      (tail : KPhysical W M cpu fetch (kRun W M u s) t rest) (r : XPath W M)
+      (base : XBase W M r) (next : KNext W M cpu fetch r) =>
+    next s t m pc b n e u rest loc f ok (tail r base next)
