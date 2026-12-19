@@ -1,0 +1,98 @@
+import Release
+
+# Two projections track floor and ceiling of n/2. Every pair of
+# successors contributes one successor to each projection.
+def ASelect : Type -> Type := fun (X : Type) => X -> X -> X
+def aStep : forall (X : Type), (X -> X) -> (ASelect X -> X) -> ASelect X -> X :=
+  fun (X : Type) (s : X -> X) (p : ASelect X -> X) (k : ASelect X) =>
+    k (p (fun (a : X) (b : X) => b)) (s (p (fun (a : X) (b : X) => a)))
+def aHalf : RNum -> RNum := fun (n : RNum) (X : Type) (s : X -> X) (z : X) =>
+  n (ASelect X -> X) (aStep X s) (fun (k : ASelect X) => z) (fun (a : X) (b : X) => a)
+def AHalves : RNum -> Prop := fun (n : RNum) => RAnd (RIsNum (aHalf n)) (RIsNum (aHalf (rSucc n)))
+theorem aHalfNat : forall (n : RNum), RIsNum n -> RIsNum (aHalf n)
+  by term fun (n : RNum) (hn : RIsNum n) => rLeft (RIsNum (aHalf n)) (RIsNum (aHalf (rSucc n)))
+    (hn AHalves (rPair (RIsNum rZero) (RIsNum rZero) rIsZero rIsZero)
+      (fun (x : RNum) (h : AHalves x) => h (AHalves (rSucc x))
+        (fun (lo : RIsNum (aHalf x)) (hi : RIsNum (aHalf (rSucc x))) =>
+          rPair (RIsNum (aHalf (rSucc x))) (RIsNum (rSucc (aHalf x))) hi (rIsSucc (aHalf x) lo))))
+def aRecords : RBytes -> RNum := fun (b : RBytes) => aHalf (aHalf (aHalf (aHalf (aHalf (rLength b)))))
+theorem aLenNat : forall (b : RBytes), RArtifact b -> RIsNum (rLength b)
+  by term fun (b : RBytes) (h : RArtifact b) => h (fun (t : RBytes) => RIsNum (rLength t)) rIsZero
+    (fun (x : RNum) (t : RBytes) (hx : ROctet x) => rIsSucc (rLength t))
+theorem aRecNat : forall (b : RBytes), RArtifact b -> RIsNum (aRecords b)
+  by term fun (b : RBytes) (h : RArtifact b) =>
+    (aHalfNat (aHalf (aHalf (aHalf (aHalf (rLength b))))) (aHalfNat (aHalf (aHalf (aHalf (rLength b)))) (aHalfNat (aHalf (aHalf (rLength b))) (aHalfNat (aHalf (rLength b)) (aHalfNat (rLength b) (aLenNat b h))))))
+
+# Four little-endian u64 fields. Both source selectors range independently.
+def aWord : RNum -> RBytes -> RBytes := fun (n : RNum) (t : RBytes) =>
+  rCons n (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero t)))))))
+def aRow : RNum -> RNum -> RBytes -> RBytes := fun (x : RNum) (y : RNum) (t : RBytes) =>
+  aWord rOne (aWord rTwo (aWord x (aWord y t)))
+theorem aWordOk : forall (n : RNum) (t : RBytes), ROctet n -> RArtifact t -> RArtifact (aWord n t)
+  by term fun (n : RNum) (t : RBytes) (hn : ROctet n) (ht : RArtifact t) =>
+    (rArtifactCons n (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero t))))))) hn
+    (rArtifactCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero t)))))) rOctetZero
+    (rArtifactCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero t))))) rOctetZero
+    (rArtifactCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero t)))) rOctetZero
+    (rArtifactCons rZero (rCons rZero (rCons rZero (rCons rZero t))) rOctetZero
+    (rArtifactCons rZero (rCons rZero (rCons rZero t)) rOctetZero
+    (rArtifactCons rZero (rCons rZero t) rOctetZero
+    (rArtifactCons rZero t rOctetZero
+    ht))))))))
+theorem aRowOk : forall (x : RNum) (y : RNum) (t : RBytes), ROctet x -> ROctet y -> RArtifact t -> RArtifact (aRow x y t)
+  by term fun (x : RNum) (y : RNum) (t : RBytes) (hx : ROctet x) (hy : ROctet y) (ht : RArtifact t) =>
+    aWordOk rOne (aWord rTwo (aWord x (aWord y t))) rOctetOne
+      (aWordOk rTwo (aWord x (aWord y t)) rOctetTwo (aWordOk x (aWord y t) hx (aWordOk y t hy ht)))
+def ASource : RNum -> Prop := fun (n : RNum) => forall (P : RNum -> Prop), P rZero -> P rOne -> P n
+theorem aSrc0 : ASource rZero by term fun (P : RNum -> Prop) (z : P rZero) (o : P rOne) => z
+theorem aSrc1 : ASource rOne by term fun (P : RNum -> Prop) (z : P rZero) (o : P rOne) => o
+def ARows : RBytes -> Prop := fun (b : RBytes) => forall (P : RBytes -> Prop), P rNil ->
+  (forall (x : RNum) (y : RNum) (t : RBytes), ASource x -> ASource y -> P t -> P (aRow x y t)) -> P b
+theorem aSingle : forall (x : RNum) (y : RNum), ASource x -> ASource y -> ARows (aRow x y rNil)
+  by term fun (x : RNum) (y : RNum) (hx : ASource x) (hy : ASource y) (P : RBytes -> Prop) (z : P rNil)
+    (s : forall (u : RNum) (v : RNum) (t : RBytes), ASource u -> ASource v -> P t -> P (aRow u v t)) =>
+    s x y rNil hx hy z
+
+def aWidth : RNum := rAdd rSixteen rSixteen
+def AMin : RBytes -> Prop := fun (b : RBytes) => RAnd (RLe rOne (aRecords b)) (RLe aWidth (rLength b))
+def AFloor : RBytes -> Prop := fun (b : RBytes) => RAnd (RArtifact b) (ROr (REq RBytes b rNil) (AMin b))
+theorem aWidthMono : forall (n : RNum), RLe rZero n -> RLe aWidth (rAdd aWidth n)
+  by term fun (n : RNum) (h : RLe rZero n) => h (fun (m : RNum) => RLe aWidth (rAdd aWidth m))
+    (fun (m : RNum) (p : RLe aWidth (rAdd aWidth m)) => rLeTrans aWidth (rAdd aWidth m)
+      (rSucc (rAdd aWidth m)) p (rLeSucc (rAdd aWidth m))) (rLeRefl aWidth)
+theorem aRowMin : forall (x : RNum) (y : RNum) (t : RBytes), RArtifact t -> AMin (aRow x y t)
+  by term fun (x : RNum) (y : RNum) (t : RBytes) (ht : RArtifact t) =>
+    rPair (RLe rOne (rSucc (aRecords t))) (RLe aWidth (rAdd aWidth (rLength t)))
+      (rSuccMono rZero (aRecords t) (rZeroLe (aRecords t) (aRecNat t ht)))
+      (aWidthMono (rLength t) (rZeroLe (rLength t) (aLenNat t ht)))
+theorem aFloor : forall (b : RBytes), ARows b -> AFloor b
+  by term fun (b : RBytes) (h : ARows b) => h AFloor
+    (rPair (RArtifact rNil) (ROr (REq RBytes rNil rNil) (AMin rNil)) rArtifactNil
+      (fun (P : Prop) (l : REq RBytes rNil rNil -> P) (r : AMin rNil -> P) => l (rRefl RBytes rNil)))
+    (fun (x : RNum) (y : RNum) (t : RBytes) (hx : ASource x) (hy : ASource y) (ih : AFloor t) =>
+      ih (AFloor (aRow x y t)) (fun (ht : RArtifact t) (rest : ROr (REq RBytes t rNil) (AMin t)) =>
+        rPair (RArtifact (aRow x y t)) (ROr (REq RBytes (aRow x y t) rNil) (AMin (aRow x y t)))
+          (aRowOk x y t (hx ROctet rOctetZero rOctetOne) (hy ROctet rOctetZero rOctetOne) ht)
+          (fun (P : Prop) (l : REq RBytes (aRow x y t) rNil -> P) (r : AMin (aRow x y t) -> P) =>
+            r (aRowMin x y t ht))))
+
+# A left-to-right shift register on actual octets. On a nonempty legal
+# stream the final row overwrites every earlier r2, leaving r0,r1 intact.
+# The low bytes of its source fields are 16 and 8 octets from the end.
+def AWindow : Type :=
+  Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop ->
+  Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop
+def aPush : Prop -> Prop -> RNum -> AWindow -> AWindow :=
+  fun (l : Prop) (r : Prop) (n : RNum) (k : AWindow)
+    (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) (f : Prop) (g : Prop) (h : Prop)
+    (i : Prop) (j : Prop) (m : Prop) (o : Prop) (p : Prop) (q : Prop) (u : Prop) (v : Prop) =>
+    k b c d e f g h i j m o p q u v (n Prop (fun (old : Prop) => r) l)
+def aAt : AWindow -> RBytes -> Prop -> Prop -> Prop :=
+  fun (k : AWindow) (bs : RBytes) (l : Prop) (r : Prop) =>
+    bs AWindow (aPush l r) k l l l l l l l l l l l l l l l l
+def aLeft : AWindow :=
+  fun (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) (f : Prop) (g : Prop) (h : Prop)
+    (i : Prop) (j : Prop) (m : Prop) (o : Prop) (p : Prop) (q : Prop) (u : Prop) (v : Prop) => a
+def aRight : AWindow :=
+  fun (a : Prop) (b : Prop) (c : Prop) (d : Prop) (e : Prop) (f : Prop) (g : Prop) (h : Prop)
+    (i : Prop) (j : Prop) (m : Prop) (o : Prop) (p : Prop) (q : Prop) (u : Prop) (v : Prop) => i

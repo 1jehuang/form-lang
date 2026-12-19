@@ -1,0 +1,63 @@
+import ReleaseResetAccess
+import ReleaseMemory
+
+# Map an ISA word index to its aligned 8-byte address. No truncation.
+def rsSmall (n : Count) : RNum := n RNum rSucc rZero
+def rsEight : RNum := rMul rTwo rFour
+def rsAddr (n : Count) : RNum := rMul (rsSmall n) rsEight
+
+theorem rsNat (n : Count) (h : IsCount n) : RIsNum (rsSmall n) :=
+  h (fun (m : Count) => RIsNum (rsSmall m)) rIsZero (fun (m : Count) => rIsSucc (rsSmall m))
+theorem rsEightNat : RIsNum rsEight := rIsMul rTwo rFour rIsTwo (rIsSucc rThree (rIsSucc rTwo rIsTwo))
+theorem rsAddrNat (n : Count) (h : IsCount n) : RIsNum (rsAddr n) :=
+  rIsMul (rsSmall n) rsEight (rsNat n h) rsEightNat
+
+theorem rsPositive : RLt rZero rsEight :=
+  rPair (RLe rZero rsEight) (RNot (RLe rsEight rZero)) (rZeroLe rsEight rsEightNat)
+    (fun (h : RLe rsEight rZero) => h (fun (n : RNum) => n Prop (fun (x : Prop) => RTrue) RFalse)
+      (fun (n : RNum) (p : n Prop (fun (x : Prop) => RTrue) RFalse) => rTrue) rTrue)
+
+theorem rsSlide (n : Count) (h : IsCount n) : REq RNum (rAdd (rsAddr n) rsEight) (rsAddr (succN n)) :=
+  h (fun (i : Count) => REq RNum (rAdd (rsAddr i) rsEight) (rsAddr (succN i))) (rRefl RNum rsEight)
+    (fun (i : Count) (ih : REq RNum (rAdd (rsAddr i) rsEight) (rsAddr (succN i))) =>
+      ih (fun (v : RNum) => REq RNum (rAdd (rsAddr (succN i)) rsEight) (rAdd rsEight v))
+        (rRefl RNum (rAdd (rsAddr (succN i)) rsEight)))
+
+theorem rsMono (i j : Count) (le : LeN i j) : RLe (rsAddr i) (rsAddr j) :=
+  le (fun (k : Count) => RLe (rsAddr i) (rsAddr k)) (rLeRefl (rsAddr i))
+    (fun (k : Count) (ih : RLe (rsAddr i) (rsAddr k)) =>
+      rLeTrans (rsAddr i) (rsAddr k) (rsAddr (succN k)) ih
+        (rAddMono rZero rsEight (rsAddr k) (rZeroLe rsEight rsEightNat)))
+
+# An owned writable live allocation, with arbitrary previous initialization.
+# No access, not even a pointer probe, is required when length is zero.
+def rsStore (tok lo size : RNum) (init : RNum -> Prop) (j : Count) : RAttempt :=
+  rAttempt tok lo size RTrue RFalse RTrue RFalse init tok (rsAddr j) rsEight rsEight rWrite
+
+def RsValid : Prop := forall (limit tok lo size : RNum) (init : RNum -> Prop) (b n : Count) (s : MSt),
+  IsCount b -> IsCount n -> Rg s 0 b -> Rg s 1 n -> RIsNum tok -> RIsNum lo -> RIsNum size ->
+  RLe (rAdd lo size) limit -> RLe lo (rsAddr b) -> RLe (rsAddr (addN b n)) (rAdd lo size) ->
+  RsSafe (fun (j : Count) => RValid limit (rsStore tok lo size init j)) (resetStart s)
+
+theorem rsValid : RsValid :=
+  fun (limit tok lo size : RNum) (init : RNum -> Prop) (b n : Count) (s : MSt)
+      (hb : IsCount b) (hn : IsCount n) (base : Rg s 0 b) (len : Rg s 1 n)
+      (ht : RIsNum tok) (hl : RIsNum lo) (hs : RIsNum size) (fit : RLe (rAdd lo size) limit)
+      (lower : RLe lo (rsAddr b)) (upper : RLe (rsAddr (addN b n)) (rAdd lo size)) =>
+    rsAccess (fun (j : Count) => RValid limit (rsStore tok lo size init j)) b n s hb hn
+      (fun (j : Count) (l : LeN b j) (r : LtN j (addN b n)) =>
+        have hj : IsCount j := l IsCount hb is_succ;
+        let addr := rsAddr j;
+        let end := rAdd lo size;
+        have high : RLe (rAdd addr rsEight) end :=
+          rSymm RNum (rAdd addr rsEight) (rsAddr (succN j)) (rsSlide j hj) (fun (x : RNum) => RLe x end)
+            (rLeTrans (rsAddr (succN j)) (rsAddr (addN b n)) end (rsMono (succN j) (addN b n) r) upper);
+        rValidIntro limit tok lo size RTrue RFalse RTrue RFalse init tok addr rsEight rsEight rWrite
+          ht hl hs ht (rsAddrNat j hj) rsEightNat rsEightNat rIsWrite rTrue (rRefl RNum tok) fit
+          (rPair (RInRange lo size addr rsEight rsEight) RTrue
+            (fun (P : Prop) (k : RLt rZero rsEight -> RLt rZero rsEight -> RAligned addr rsEight ->
+                RLe lo addr -> RLe (rAdd addr rsEight) end -> P) =>
+              k rsPositive rsPositive
+                (rWitness RNum (fun (q : RNum) => RAnd (RIsNum q) (REq RNum (rMul q rsEight) addr)) (rsSmall j)
+                  (rPair (RIsNum (rsSmall j)) (REq RNum addr addr) (rsNat j hj) (rRefl RNum addr)))
+                (rLeTrans lo (rsAddr b) addr lower (rsMono b j l)) high) rTrue)) base len

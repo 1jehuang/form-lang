@@ -1,0 +1,82 @@
+import ReleaseInlinePrice
+
+# Valid input words in YMM6,5,3. Scratch and all other registers are arbitrary.
+def RICase : VState -> Prop := fun (s : VState) => VValid (s vr6) (s vr5) (s vr3)
+def RIOutput : VState -> VRun -> Prop := fun (s : VState) (u : VRun) =>
+  VResult (s vr6) (s vr5) (s vr3) (u s vr1) (u s vr0)
+# Require a single decoding that works across all cases, not a different
+# witness for each input. Rivals need not preserve scratch to get priced.
+def RIExec : (VRun -> Prop) -> RBytes -> Prop := fun (ok : VRun -> Prop) (b : RBytes) =>
+  forall (P : Prop), (forall (n : RNum) (u : VRun) (v : VSave), VProgram rNil vDone b n u v -> ok u -> P) -> P
+def RITask : RBytes -> Prop := RIExec VInlineSpec
+def RIBehaves : RBehavior VState := fun (s : VState) => RIExec (RIOutput s)
+def RIBoundary : RBehavior VState := fun (s : VState) => RIExec VFrame
+# Register-only instruction semantics have no data or stack attempts.
+def RISeen : RAttempts VState := fun (s : VState) (b : RBytes) (e : RAttempt) => RFalse
+def RIFunc : RBytes -> Prop := RFunctional VState RICase RITask RIBehaves
+def RISafe : RBytes -> Prop := RMemorySafe VState RICase rZero RISeen
+def RIOk : RBytes -> Prop := RCorrect RIFunc RISafe
+theorem riSafe : forall (b : RBytes), RISafe b by term fun (b : RBytes) (s : VState) (h : RICase s)
+  (e : RAttempt) (bad : RFalse) => bad (RValid rZero e)
+theorem riRun : forall (ok : VRun -> Prop), ok vInlineRun -> RIExec ok vInlineBytes
+  by term fun (ok : VRun -> Prop) (h : ok vInlineRun) (P : Prop)
+    (k : forall (n : RNum) (u : VRun) (v : VSave), VProgram rNil vDone vInlineBytes n u v -> ok u -> P) =>
+      k rThree vInlineRun vInlineSave vInlineParse h
+theorem riCorrect : RIOk vInlineBytes by term rPair (RIFunc vInlineBytes) (RISafe vInlineBytes)
+  (rPair (RArtifact vInlineBytes) (RAnd (RITask vInlineBytes) (forall (s : VState), RICase s -> RIBehaves s vInlineBytes))
+    (vEncode vInlineBytes vInlineEncoded)
+    (rPair (RITask vInlineBytes) (forall (s : VState), RICase s -> RIBehaves s vInlineBytes)
+      (riRun VInlineSpec vInlineOK) (fun (s : VState) (h : RICase s) => riRun (RIOutput s) (vInlineOK s h))))
+  (riSafe vInlineBytes)
+
+def riCost : VPCounter -> RCosts VState VFlag := fun (c : VPCounter) (s : VState) (b : RBytes) (m : VFlag) =>
+  vpPick m (c b) (rLength b)
+def riGlue : RCosts VState VFlag := fun (s : VState) (b : RBytes) (m : VFlag) => rZero
+theorem riFloor : forall (c : VPCounter), RIExact c -> forall (b : RBytes), RIOk b -> VFloor rThree vTwelve (c b) b
+  by term fun (c : VPCounter) (exact : RIExact c) (b : RBytes) (h : RIOk b) =>
+    rLeft (RITask b) (forall (s : VState), RICase s -> RIBehaves s b)
+      (rRight (RArtifact b) (RAnd (RITask b) (forall (s : VState), RICase s -> RIBehaves s b))
+        (rLeft (RIFunc b) (RISafe b) h)) (VFloor rThree vTwelve (c b) b)
+      (fun (n : RNum) (u : VRun) (v : VSave) (p : VProgram rNil vDone b n u v) (ok : VInlineSpec u) =>
+        rSymm RNum (c b) n (exact b n u v p) (fun (x : RNum) => VFloor rThree vTwelve x b) (vInlineLower b n u v p ok))
+theorem riMinimum : forall (c : VPCounter), RIExact c -> forall (s : VState) (b : RBytes), RIOk b ->
+    RWeak VFlag VF (riCost c s) vInlineBytes b
+  by term fun (c : VPCounter) (exact : RIExact c) (s : VState) (b : RBytes) (h : RIOk b) (m : VFlag) (hm : VF m) =>
+    riFloor c exact b h (RLe (riCost c s vInlineBytes m) (riCost c s b m))
+      (fun (ops : RLe rThree (c b)) (size : RLe vTwelve (rLength b)) =>
+        hm (fun (a : VFlag) => RLe (riCost c s vInlineBytes a) (riCost c s b a)) size
+          (rSymm RNum (c vInlineBytes) rThree (exact vInlineBytes rThree vInlineRun vInlineSave vInlineParse)
+            (fun (x : RNum) => RLe x (c b)) ops))
+
+def RIAllowed : RCycles VState -> Prop := RNaturalCycles VState RICase
+def riClock : RCycles VState := fun (s : VState) (b : RBytes) => rZero
+theorem riClockOK : RIAllowed riClock by term fun (s : VState) (hs : RICase s) (b : RBytes) (h : RArtifact b) => rIsZero
+def riView : VPCounter -> RCycles VState -> RView VFlag := fun (c : VPCounter) (w : RCycles VState) =>
+  rView VFlag VState RICase RITask w RIBehaves (riCost c) (riCost c) riGlue RIBoundary rZero RISeen
+# Bidirectional simulation with the independent truth-table trace on
+# the same whole stream and count. Price agreement covers every parse.
+def RIAgreement : VPCounter -> Prop := fun (c : VPCounter) => RAnd (RIExact c)
+  (forall (b : RBytes) (n : RNum) (u : VRun) (v : VSave),
+    RAnd (VProgram rNil vDone b n u v -> VToRef rNil vDone b n u v)
+      (VTrace rNil vDone b n u v -> VToModel rNil vDone b n u v))
+theorem riAgree : forall (c : VPCounter), RIExact c -> RIAgreement c by term fun (c : VPCounter) (h : RIExact c) =>
+  rPair (RIExact c) (forall (b : RBytes) (n : RNum) (u : VRun) (v : VSave),
+    RAnd (VProgram rNil vDone b n u v -> VToRef rNil vDone b n u v)
+      (VTrace rNil vDone b n u v -> VToModel rNil vDone b n u v)) h
+    (fun (b : RBytes) (n : RNum) (u : VRun) (v : VSave) =>
+      rPair (VProgram rNil vDone b n u v -> VToRef rNil vDone b n u v)
+        (VTrace rNil vDone b n u v -> VToModel rNil vDone b n u v)
+        (vToRef rNil vDone b n u v) (vToModel rNil vDone b n u v))
+def RIReference : forall (c : VPCounter) (v : RView VFlag), Prop := fun (c : VPCounter) (v : RView VFlag) =>
+    forall (P : RView VFlag -> Prop), (forall (w : RCycles VState), RIAllowed w -> RIAgreement c -> P (riView
+    c w)) -> P v
+theorem riCoverage : forall (c : VPCounter) (exact : RIExact c), RExact (RCycles VState) VFlag (RIAllowed)
+    (riView c) (RIReference c) by term fun (c : VPCounter) (exact : RIExact c) => fun (v : RView VFlag) =>
+    rPair (RIReference c v -> RPossible (RCycles VState) VFlag (RIAllowed) (riView c) v) (RPossible (RCycles
+    VState) VFlag (RIAllowed) (riView c) v -> RIReference c v) (fun (h : RIReference c v) => h (RPossible
+    (RCycles VState) VFlag (RIAllowed) (riView c)) (fun (w : RCycles VState) (hw : RIAllowed w) (agree :
+    RIAgreement c) (P : Prop) (k : forall (u : RCycles VState) (hu : RIAllowed u), RViewEq VFlag (riView c u)
+    (riView c w) -> P) => k w hw (fun (Q : RView VFlag -> Prop) (x : Q (riView c w)) => x))) (fun (h :
+    RPossible (RCycles VState) VFlag (RIAllowed) (riView c) v) => h (RIReference c v) (fun (w : RCycles
+    VState) (hw : RIAllowed w) (same : RViewEq VFlag (riView c w) v) (P : RView VFlag -> Prop) (k : forall (w
+    : RCycles VState), RIAllowed w -> RIAgreement c -> P (riView c w)) => same P (k w hw (riAgree c exact))))

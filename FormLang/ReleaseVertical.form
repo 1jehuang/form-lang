@@ -1,0 +1,37 @@
+import VPolicy
+import ReleaseSeal
+
+# The witness is 64 doubled 41 times. Keep it relational to avoid
+# normalizing 2^47 in unary. Both conjuncts use the very same bound.
+def verticalAtLimit : RBytes -> Prop := fun (bs : RBytes) =>
+  RExists RNum (fun (l : RNum) => RAnd (VLimit47 l) (VPLeaf l bs))
+
+# Eliminate the existential abstractly, without reducing its witness.
+theorem verticalSeal : RExists RNum VLimit47 -> verticalAtLimit vCallBytes by term
+  fun (e : RExists RNum VLimit47) => e (verticalAtLimit vCallBytes)
+    (fun (l : RNum) (h : VLimit47 l) =>
+      rWitness RNum (fun (x : RNum) => RAnd (VLimit47 x) (VPLeaf x vCallBytes)) l
+        (rPair (VLimit47 l) (VPLeaf l vCallBytes) h (vpLeaf l h)))
+
+# Package the closed derivation instead of beta-reducing the final cut:
+# make v41 nat supplies the existential consumed by seal. The concrete
+# unary witness otherwise exhausts the checker budget during normalization.
+def verticalSpec : RBytes -> Prop := fun (bs : RBytes) => forall (P : Prop),
+  (RIsNum v41 -> (forall (i : RNum), RIsNum i -> RExists RNum (VScaled i)) ->
+    (RExists RNum VLimit47 -> verticalAtLimit bs) -> P) -> P
+
+theorem verticalLiteral : verticalSpec vCallBytes by term
+  fun (P : Prop) (k : RIsNum v41 -> (forall (i : RNum), RIsNum i -> RExists RNum (VScaled i)) ->
+    (RExists RNum VLimit47 -> verticalAtLimit vCallBytes) -> P) =>
+    k vNat41 vScaleExists verticalSeal
+
+theorem verticalOpen : forall (bs : RBytes), verticalSpec bs -> verticalAtLimit bs by term
+  fun (bs : RBytes) (cert : verticalSpec bs) => cert (verticalAtLimit bs)
+    (fun (nat : RIsNum v41) (make : forall (i : RNum), RIsNum i -> RExists RNum (VScaled i))
+      (seal : RExists RNum VLimit47 -> verticalAtLimit bs) => seal (make v41 nat))
+
+theorem verticalSpecApproval : RApproval verticalSpec RFalse by term
+  fun (b : RBytes) (h : verticalSpec b) => verticalOpen b h (RApproved RFalse b)
+    (fun (l : RNum) (ok : RAnd (VLimit47 l) (VPLeaf l b)) =>
+      rApprove (RCycles VPCase) VFlag (VPAllowed l) VF (vpView l vpCount) (VPReference l vpCount)
+        RFalse b (rRight (VLimit47 l) (VPLeaf l b) ok))

@@ -1,0 +1,131 @@
+import ReleaseAddCost
+import ReleaseAddWord
+
+# Register-only Form ISA. Each case supplies r0,r1,r2 as arbitrary natural
+# representatives modulo 2^64. Only r2 can change. No data accesses, fetch,
+# calls, traps or wrapper. Fallthrough after all records. The sole world is
+# this ISA, NOT a hardware timing model. Runtime is executed record count.
+def AReg : Type1 := RNum -> RNum -> RNum -> RNum
+def aR0 : AReg := fun (x : RNum) (y : RNum) (z : RNum) => x
+def aR1 : AReg := fun (x : RNum) (y : RNum) (z : RNum) => y
+def aR2 : AReg := fun (x : RNum) (y : RNum) (z : RNum) => z
+def ARegs : Type1 := AReg -> RNum
+def ACase : ARegs -> Prop := fun (i : ARegs) =>
+  RAnd (RIsNum (i aR0)) (RAnd (RIsNum (i aR1)) (RIsNum (i aR2)))
+def aProbe : ARegs := fun (r : AReg) => r rZero rZero rOne
+theorem aProbeCase : ACase aProbe by term
+  rPair (RIsNum rZero) (RAnd (RIsNum rZero) (RIsNum rOne)) rIsZero
+    (rPair (RIsNum rZero) (RIsNum rOne) rIsZero rIsOne)
+
+def AChoice : Type1 := RNum -> RNum -> RNum
+def aFirst : AChoice := fun (x : RNum) (y : RNum) => x
+def aSecond : AChoice := fun (x : RNum) (y : RNum) => y
+def ATag : AChoice -> Prop := fun (m : AChoice) => forall (P : AChoice -> Prop), P aFirst -> P aSecond -> P m
+theorem aFirstTag : ATag aFirst by term fun (P : AChoice -> Prop) (x : P aFirst) (y : P aSecond) => x
+theorem aSecondTag : ATag aSecond by term fun (P : AChoice -> Prop) (x : P aFirst) (y : P aSecond) => y
+
+def AResult : AChoice -> ARegs -> RNum -> Prop := fun (d : AChoice) (i : ARegs) (v : RNum) =>
+  AEq64 v (rAdd (i aR0) (d (i aR0) (i aR1)))
+def AExecute : AChoice -> ARegs -> RBytes -> RNum -> Prop :=
+  fun (d : AChoice) (i : ARegs) (b : RBytes) (x : RNum) => aAt aRight b
+    (AResult d i (rAdd x (i aR0))) (AResult d i (rAdd x (i aR1)))
+def AMeets : AChoice -> RBehavior ARegs := fun (d : AChoice) (i : ARegs) (b : RBytes) =>
+  rLength b Prop (fun (old : Prop) => aAt aLeft b (AExecute d i b (i aR0)) (AExecute d i b (i aR1)))
+    (AResult d i (i aR2))
+
+# r0 and r1 stay fixed in i. Thread the current representative z of r2
+# through the packed stream, returning final v and an independent step count.
+def aReadSrc : ARegs -> RNum -> RNum := fun (i : ARegs) (x : RNum) =>
+  fun (X : Type) (s : X -> X) (z : X) => x X (fun (u : X) => i aR1 X s z) (i aR0 X s z)
+def aWriteSum : ARegs -> RNum -> RNum -> RNum := fun (i : ARegs) (x : RNum) (y : RNum) =>
+  rAdd (aReadSrc i x) (aReadSrc i y)
+def ATracePred : Type1 := RBytes -> RNum -> RNum -> RNum -> Prop
+def AStop : ATracePred -> Prop := fun (P : ATracePred) => forall (z : RNum), P rNil z z rZero
+def AAdvance : ARegs -> ATracePred -> Prop := fun (i : ARegs) (P : ATracePred) =>
+  forall (x : RNum) (y : RNum) (t : RBytes) (z : RNum) (v : RNum) (n : RNum),
+    ASource x -> ASource y -> P t (aWriteSum i x y) v n -> P (aRow x y t) z v (rSucc n)
+def ARun : ARegs -> ATracePred := fun (i : ARegs) (b : RBytes) (z : RNum) (v : RNum) (n : RNum) =>
+  forall (P : ATracePred), AStop P -> AAdvance i P -> P b z v n
+
+def ATotalRun : ARegs -> RBytes -> Prop := fun (i : ARegs) (b : RBytes) =>
+  forall (z : RNum) (Q : Prop), (forall (v : RNum) (n : RNum), ARun i b z v n -> Q) -> Q
+theorem aRunTotal : forall (i : ARegs) (b : RBytes), ARows b -> ATotalRun i b
+  by term fun (i : ARegs) (b : RBytes) (h : ARows b) => h (ATotalRun i)
+    (fun (z : RNum) (Q : Prop) (k : forall (v : RNum) (n : RNum), ARun i rNil z v n -> Q) =>
+      k z rZero (fun (P : ATracePred) (e : AStop P) (s : AAdvance i P) => e z))
+    (fun (x : RNum) (y : RNum) (t : RBytes) (hx : ASource x) (hy : ASource y) (ih : ATotalRun i t)
+      (z : RNum) (Q : Prop) (k : forall (v : RNum) (n : RNum), ARun i (aRow x y t) z v n -> Q) =>
+      ih (aWriteSum i x y) Q (fun (v : RNum) (n : RNum) (r : ARun i t (aWriteSum i x y) v n) =>
+        k v (rSucc n) (fun (P : ATracePred) (e : AStop P) (s : AAdvance i P) =>
+          s x y t z v n hx hy (r P e s))))
+
+# Generalize the empty-stream branch to the incoming value of r2.
+def AObserve : AChoice -> ARegs -> RBytes -> RNum -> Prop :=
+  fun (d : AChoice) (i : ARegs) (b : RBytes) (z : RNum) =>
+    rLength b Prop (fun (old : Prop) => aAt aLeft b (AExecute d i b (i aR0)) (AExecute d i b (i aR1)))
+      (AResult d i z)
+def ARunEq : Prop -> Prop -> Prop := fun (p : Prop) (q : Prop) => forall (F : Prop -> Prop), F p -> F q
+theorem aRunRefl : forall (p : Prop), ARunEq p p by term fun (p : Prop) (F : Prop -> Prop) (h : F p) => h
+def AHeadLaw : AChoice -> ARegs -> RNum -> RNum -> Prop :=
+  fun (d : AChoice) (i : ARegs) (x : RNum) (y : RNum) => forall (z : RNum),
+    ARunEq (AObserve d i (aRow x y rNil) z) (AResult d i (aWriteSum i x y))
+theorem aHeadLaw : forall (d : AChoice) (i : ARegs) (x : RNum) (y : RNum),
+    ASource x -> ASource y -> AHeadLaw d i x y
+  by term fun (d : AChoice) (i : ARegs) (x : RNum) (y : RNum) (hx : ASource x) (hy : ASource y) =>
+    hx (fun (u : RNum) => AHeadLaw d i u y)
+      (hy (AHeadLaw d i rZero)
+        (fun (z : RNum) => aRunRefl (AResult d i (rAdd (i aR0) (i aR0))))
+        (fun (z : RNum) => aRunRefl (AResult d i (rAdd (i aR0) (i aR1)))))
+      (hy (AHeadLaw d i rOne)
+        (fun (z : RNum) => aRunRefl (AResult d i (rAdd (i aR1) (i aR0))))
+        (fun (z : RNum) => aRunRefl (AResult d i (rAdd (i aR1) (i aR1)))))
+
+# Keep a one-layer case split: any full row in the tail flushes all
+# sixteen window positions, even when the remaining suffix is opaque.
+def AShape : RBytes -> Prop := fun (b : RBytes) => forall (P : RBytes -> Prop), P rNil ->
+  (forall (x : RNum) (y : RNum) (t : RBytes), P (aRow x y t)) -> P b
+def AShiftLaw : AChoice -> ARegs -> RNum -> RNum -> RNum -> RBytes -> Prop :=
+  fun (d : AChoice) (i : ARegs) (x : RNum) (y : RNum) (z : RNum) (t : RBytes) =>
+    ARunEq (AObserve d i (aRow x y t) z) (AObserve d i t (aWriteSum i x y))
+theorem aShiftLaw : forall (d : AChoice) (i : ARegs) (x : RNum) (y : RNum) (z : RNum) (t : RBytes),
+    ASource x -> ASource y -> AShape t -> AShiftLaw d i x y z t
+  by term fun (d : AChoice) (i : ARegs) (x : RNum) (y : RNum) (z : RNum) (t : RBytes)
+    (hx : ASource x) (hy : ASource y) (h : AShape t) =>
+    h (AShiftLaw d i x y z) (aHeadLaw d i x y hx hy z)
+      (fun (u : RNum) (w : RNum) (s : RBytes) => aRunRefl (AObserve d i (aRow u w s) (aWriteSum i x y)))
+
+def ARunInv : AChoice -> ARegs -> ATracePred :=
+  fun (d : AChoice) (i : ARegs) (b : RBytes) (z : RNum) (v : RNum) (n : RNum) =>
+    forall (Q : Prop), (AShape b -> REq RNum n (aRecords b) ->
+      ARunEq (AObserve d i b z) (AResult d i v) -> Q) -> Q
+theorem aRunInv : forall (d : AChoice) (i : ARegs) (b : RBytes) (z : RNum) (v : RNum) (n : RNum),
+    ARun i b z v n -> ARunInv d i b z v n
+  by term fun (d : AChoice) (i : ARegs) (b : RBytes) (z : RNum) (v : RNum) (n : RNum)
+    (run : ARun i b z v n) => run (ARunInv d i)
+    (fun (w : RNum) (Q : Prop) (k : AShape rNil -> REq RNum rZero rZero ->
+        ARunEq (AResult d i w) (AResult d i w) -> Q) =>
+      k (fun (P : RBytes -> Prop) (e : P rNil) (s : forall (x : RNum) (y : RNum) (t : RBytes),
+          P (aRow x y t)) => e) (rRefl RNum rZero) (aRunRefl (AResult d i w)))
+    (fun (x : RNum) (y : RNum) (t : RBytes) (w : RNum) (u : RNum) (m : RNum)
+      (hx : ASource x) (hy : ASource y) (ih : ARunInv d i t (aWriteSum i x y) u m)
+      (Q : Prop) (k : AShape (aRow x y t) -> REq RNum (rSucc m) (aRecords (aRow x y t)) ->
+        ARunEq (AObserve d i (aRow x y t) w) (AResult d i u) -> Q) =>
+      ih Q (fun (shape : AShape t) (count : REq RNum m (aRecords t))
+        (eq : ARunEq (AObserve d i t (aWriteSum i x y)) (AResult d i u)) =>
+        k (fun (P : RBytes -> Prop) (e : P rNil) (s : forall (a : RNum) (c : RNum) (l : RBytes),
+            P (aRow a c l)) => s x y t)
+          (count (fun (j : RNum) => REq RNum (rSucc m) (rSucc j)) (rRefl RNum (rSucc m)))
+          (eq (ARunEq (AObserve d i (aRow x y t) w)) (aShiftLaw d i x y w t hx hy shape))))
+
+# Every run from the supplied r2 agrees in both directions, at exact cost.
+theorem aRunExact : forall (d : AChoice) (i : ARegs) (b : RBytes) (v : RNum) (n : RNum),
+    ARun i b (i aR2) v n -> RAnd (REq RNum n (aRecords b))
+      (RAnd (AMeets d i b -> AResult d i v) (AResult d i v -> AMeets d i b))
+  by term fun (d : AChoice) (i : ARegs) (b : RBytes) (v : RNum) (n : RNum)
+    (run : ARun i b (i aR2) v n) (Q : Prop) (k : REq RNum n (aRecords b) ->
+      RAnd (AMeets d i b -> AResult d i v) (AResult d i v -> AMeets d i b) -> Q) =>
+    aRunInv d i b (i aR2) v n run Q (fun (shape : AShape b) (count : REq RNum n (aRecords b))
+      (eq : ARunEq (AMeets d i b) (AResult d i v)) => k count
+        (rPair (AMeets d i b -> AResult d i v) (AResult d i v -> AMeets d i b)
+          (eq (fun (p : Prop) => p))
+          (eq (fun (p : Prop) => p -> AMeets d i b) (fun (h : AMeets d i b) => h))))
