@@ -1,0 +1,86 @@
+import StageMath
+
+# Compare every possible value, including at empty or multivalued slots.
+def SameSlot (m t : Regs) (j : Count) : Prop :=
+  forall (x : Count), Both (m j x -> t j x) (t j x -> m j x)
+
+theorem slotRefl (m : Regs) (j : Count) : SameSlot m m j :=
+  fun (x : Count) =>
+    let keep := fun (h : m j x) => h;
+    both_intro (m j x -> m j x) (m j x -> m j x) keep keep
+
+theorem slotTrans (m u t : Regs) (j : Count) :
+    SameSlot m u j -> SameSlot u t j -> SameSlot m t j :=
+  fun (mu : SameSlot m u j) (ut : SameSlot u t j) (x : Count) =>
+    let old := m j x;
+    let mid := u j x;
+    let new := t j x;
+    both_intro (old -> new) (new -> old)
+      (fun (h : old) => both_left (mid -> new) (new -> mid) (ut x)
+        (both_left (old -> mid) (mid -> old) (mu x) h))
+      (fun (h : new) => both_right (old -> mid) (mid -> old) (mu x)
+        (both_right (mid -> new) (new -> mid) (ut x) h))
+
+theorem slotRead (m t : Regs) (j x : Count) : SameSlot m t j -> Reads m j x -> Reads t j x :=
+  fun (same : SameSlot m t j) (h : Reads m j x) =>
+    both_intro (t j x) (forall (y : Count), t j y -> EqN x y)
+      (both_left (m j x -> t j x) (t j x -> m j x) (same x) (valueW (m j) x h))
+      (fun (y : Count) (v : t j y) => uniqueW (m j) x h y
+        (both_right (m j y -> t j y) (t j y -> m j y) (same y) v))
+
+theorem slotMiss (m : Regs) (a v : Word) (p j : Count) :
+    ExactW a p -> Diff p j -> SameSlot m (updW m a v) j :=
+  fun (addr : ExactW a p) (d : Diff p j) (x : Count) =>
+    have miss : a j -> VoidP := fun (h : a j) => d (uniqueW a p addr j h);
+    let old := m j x;
+    let new := updW m a v j x;
+    both_intro (old -> new) (new -> old)
+      (fun (h : old) (Z : Prop) (hit : a j -> v x -> Z) (keep : (a j -> VoidP) -> old -> Z) =>
+        keep miss h)
+      (fun (h : new) => h old (fun (k : a j) (w : v x) => miss k old)
+        (fun (k : a j -> VoidP) (w : old) => w))
+
+# Outside [b, b+n) preserve the entire graph, not just existing exact reads.
+def ResetRange (b n : Count) (m t : Regs) : Prop :=
+  forall (j : Count), Both (LeN b j -> LtN j (addN b n) -> Reads t j zeroN)
+    ((LeN b j -> LtN j (addN b n) -> VoidP) -> SameSlot m t j)
+
+theorem resetEmpty (b : Count) (m : Regs) : IsCount b -> ResetRange b zeroN m m :=
+  fun (hb : IsCount b) (j : Count) =>
+    let hi := LtN j (addN b zeroN);
+    let outside := LeN b j -> hi -> VoidP;
+    have empty : outside := fun (l : LeN b j) (r : hi) =>
+      nat_not_lt_of_ge b j hb l (nat_add_zero b hb (LtN j) r);
+    both_intro (LeN b j -> hi -> Reads m j zeroN) (outside -> SameSlot m m j)
+      (fun (l : LeN b j) (r : hi) => empty l r (Reads m j zeroN))
+      (fun (out : outside) => slotRefl m j)
+
+theorem resetExtend (b n : Count) (m u t : Regs) :
+    IsCount b -> IsCount n -> Reads u b zeroN ->
+    (forall (j : Count), Diff b j -> SameSlot m u j) ->
+    ResetRange (succN b) n u t -> ResetRange b (succN n) m t :=
+  fun (hb : IsCount b) (hn : IsCount n) (first : Reads u b zeroN)
+      (frame : forall (j : Count), Diff b j -> SameSlot m u j)
+      (tail : ResetRange (succN b) n u t) (j : Count) =>
+    # Work at the tail's upper endpoint and transport both conclusions together.
+    let top := addN (succN b) n;
+    have bound : LtN b top := nat_le_add_right (succN b) n (is_succ b hb) hn;
+    let clear := Reads t j zeroN;
+    let goal := fun (end : Count) => Both (LeN b j -> LtN j end -> clear)
+      ((LeN b j -> LtN j end -> VoidP) -> SameSlot m t j);
+    let hi := LtN j top;
+    let outside := LeN b j -> hi -> VoidP;
+    have joined : goal top := tail j (goal top)
+      (fun (read : LtN b j -> hi -> clear) (keep : (LtN b j -> hi -> VoidP) -> SameSlot u t j) =>
+        both_intro (LeN b j -> hi -> clear) (outside -> SameSlot m t j)
+          (fun (l : LeN b j) (r : hi) => nat_le_cases b j l clear
+            (fun (e : EqN b j) => slotRead u t j zeroN
+              (keep (fun (k : LtN b j) (h : hi) => diff_right b j hb k e))
+              (e (fun (i : Count) => Reads u i zeroN) first))
+            (fun (k : LtN b j) => read k r))
+          (fun (out : outside) => slotTrans m u t j
+            (frame j (fun (e : EqN b j) => out (e (LeN b) (nat_le_refl b))
+              (e (fun (i : Count) => LtN i top) bound)))
+            (keep (fun (k : LtN b j) => out
+              (nat_le_trans b (succN b) j (nat_le_step b b (nat_le_refl b)) k)))));
+    nat_symm (addN b (succN n)) top (nat_add_succ b n hb) goal joined

@@ -34,6 +34,9 @@ and progress before comparing policies or optimizing an implementation.
 
 - [x] M5.1 Inventory generated contracts, linked bytes and assembly gaps (`873996e`, `583d9eb`, `0cfc9c9`).
 - [ ] M5.2 Expose architecture contracts in Form source with checked lowering.
+  - [x] [SERVICE reset](FORM-MATH.md#reset-a-range-of-words): require a Form
+    proof of termination, memory and register effects and exact cost for
+    the emitted ISA. Other leaves and general native lowering remain open.
 - [ ] M5.3 Compose traces across preemption, interference, stuttering and synchronization.
 - [ ] M5.4 Derive both guests' resumed translations and payloads continuously, beyond the explicit switch/refill model.
 - [ ] M5.5 Prove trace, reset, quota ownership and no resurrection at every prefix, including faults and refusals.

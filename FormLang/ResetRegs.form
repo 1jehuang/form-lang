@@ -1,0 +1,108 @@
+import ResetExec
+import ResetRange
+
+# Stronger than preserving already unique reads: untouched slots keep
+# their entire graph, even if the initial bank was partial or ambiguous.
+def RegWrite (s t : MSt) (d x : Count) : Prop :=
+  Both (Rg t d x) (forall (i : Count), Diff d i -> SameSlot (regs s) (regs t) i)
+
+theorem regPut (s : MSt) (d x : Count) (v : Word) (val : ExactW v x) : RegWrite s (setReg s d v) d x :=
+  both_intro (Rg (setReg s d v) d x)
+    (forall (i : Count), Diff d i -> SameSlot (regs s) (regs (setReg s d v)) i)
+    (exact_hit (regs s) (EqN d) v d x (exact_eq d) val)
+    (fun (i : Count) => slotMiss (regs s) (EqN d) v d i (exact_eq d))
+
+theorem regNew {s t : MSt} {d x : Count} (h : RegWrite s t d x) : Rg t d x :=
+  both_left (Rg t d x) (forall (i : Count), Diff d i -> SameSlot (regs s) (regs t) i) h
+
+theorem regOther {s t : MSt} {d x i : Count} (h : RegWrite s t d x) (ne : Diff d i) :
+    SameSlot (regs s) (regs t) i :=
+  both_right (Rg t d x) (forall (j : Count), Diff d j -> SameSlot (regs s) (regs t) j) h i ne
+
+theorem regKeep {s t : MSt} {d x i y : Count} (h : RegWrite s t d x) (ne : Diff d i) (old : Rg s i y) :
+    Rg t i y := slotRead (regs s) (regs t) i y (regOther h ne) old
+
+theorem regAdd (s : MSt) (d a c x y : Count) (l : Rg s a x) (r : Rg s c y) :
+    RegWrite s (execB (addI d a c) s) d (addN x y) :=
+  let sum := fun (i : Count) => bindW (regs s c) (fun (j : Count) => EqN (addN i j));
+  regPut s d (addN x y) (bindW (regs s a) sum)
+    (exact_bind (regs s a) sum x (addN x y) l
+      (exact_bind (regs s c) (fun (j : Count) => EqN (addN x j)) y (addN x y) r (exact_eq (addN x y))))
+
+theorem regDec (s : MSt) (d a c n : Count) (hn : IsCount n) (l : Rg s a (succN n)) (r : Rg s c 1) :
+    RegWrite s (execB (subI d a c) s) d n :=
+  let sub := fun (i : Count) => bindW (regs s c) (subW i);
+  regPut s d n (bindW (regs s a) sub)
+    (exact_bind (regs s a) sub (succN n) n l
+      (exact_bind (regs s c) (subW (succN n)) 1 n r (exact_sub (succN n) 1 n sn1 hn (nat_refl (succN n)))))
+
+# Scratch values at the loop head. The two inputs are ordinary registers,
+# not axioms about a pre-initialized loop counter or address pointer.
+def ResetReady (b n : Count) (s : MSt) : Prop := forall (Z : Prop),
+  (Rg s 16 1 -> Rg s 17 0 -> Rg s 18 n -> Rg s 19 b -> Z) -> Z
+
+def ResetFrame (s t : MSt) : Prop := forall (j : Count),
+  Diff 16 j -> Diff 17 j -> Diff 18 j -> Diff 19 j -> SameSlot (regs s) (regs t) j
+
+theorem resetFrameSeq (s u t : MSt) (l : ResetFrame s u) (r : ResetFrame u t) : ResetFrame s t :=
+  fun (j : Count) (a : Diff 16 j) (b : Diff 17 j) (c : Diff 18 j) (d : Diff 19 j) =>
+    slotTrans (regs s) (regs u) (regs t) j (l j a b c d) (r j a b c d)
+
+theorem resetApart (a k : Count) (ha : IsCount a) (hk : IsCount k) : Diff (succN (addN a k)) a :=
+  diff_rev a (succN (addN a k)) (apartS a k ha hk)
+
+theorem resetInit (s : MSt) (b n : Count) (hb : IsCount b) (hn : IsCount n)
+    (base : Rg s 0 b) (len : Rg s 1 n) : Both (ResetReady b n (resetStart s)) (ResetFrame s (resetStart s)) :=
+  let u : MSt := execB (li 16 1) s;
+  let v : MSt := execB (li 17 0) u;
+  let w : MSt := execB (addI 18 1 17) v;
+  let t : MSt := execB (addI 19 0 17) w;
+  have one : RegWrite s u 16 1 := regPut s 16 1 (EqN 1) (exact_eq 1);
+  have zero : RegWrite u v 17 0 := regPut u 17 0 (EqN 0) (exact_eq 0);
+  have count : Rg v 1 n := regKeep zero (resetApart 1 15 sn1 sn15) (regKeep one rd16_1 len);
+  have left : RegWrite v w 18 n := nat_add_zero n hn (RegWrite v w 18)
+    (regAdd v 18 1 17 n 0 count (regNew zero));
+  have ptr : Rg w 0 b := regKeep left (resetApart 0 17 is_zero sn17)
+    (regKeep zero (resetApart 0 16 is_zero sn16) (regKeep one (resetApart 0 15 is_zero sn15) base));
+  have z : Rg w 17 0 := regKeep left (resetApart 17 0 sn17 is_zero) (regNew zero);
+  have addr : RegWrite w t 19 b := nat_add_zero b hb (RegWrite w t 19)
+    (regAdd w 19 0 17 b 0 ptr z);
+  both_intro (ResetReady b n t) (ResetFrame s t)
+    (fun (Z : Prop) (k : Rg t 16 1 -> Rg t 17 0 -> Rg t 18 n -> Rg t 19 b -> Z) =>
+      k (regKeep addr (resetApart 16 2 sn16 sn2) (regKeep left (resetApart 16 1 sn16 sn1)
+          (regKeep zero (resetApart 16 0 sn16 is_zero) (regNew one))))
+        (regKeep addr (resetApart 17 1 sn17 sn1) z)
+        (regKeep addr (resetApart 18 0 sn18 is_zero) (regNew left)) (regNew addr))
+    (fun (j : Count) (a : Diff 16 j) (l : Diff 17 j) (c : Diff 18 j) (d : Diff 19 j) =>
+      slotTrans (regs s) (regs u) (regs t) j (regOther one a)
+        (slotTrans (regs u) (regs v) (regs t) j (regOther zero l)
+          (slotTrans (regs v) (regs w) (regs t) j (regOther left c) (regOther addr d))))
+
+# One executed body, including the store *before* the pointer advances.
+def ResetRound (b n : Count) (s t : MSt) : Prop := forall (Z : Prop),
+  (ResetReady (succN b) n t -> ResetFrame s t -> Reads (mem t) b 0 ->
+    (forall (j : Count), Diff b j -> SameSlot (mem s) (mem t) j) -> Z) -> Z
+
+theorem resetAdvance (b n : Count) (s : MSt) (hb : IsCount b) (hn : IsCount n)
+    (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 (succN n)) (addr : Rg s 19 b) :
+    ResetRound b n s (resetStep s) :=
+  let u : MSt := execB (st 19 17) s;
+  let v : MSt := execB (addI 19 19 16) u;
+  let t : MSt := execB (subI 18 18 16) v;
+  have inc : RegWrite u v 19 (succN b) := stage_inc b hb (RegWrite u v 19) (regAdd u 19 19 16 b 1 addr one);
+  have count : Rg u 18 (succN n) := left;
+  have unit : Rg u 16 1 := one;
+  have nil : Rg u 17 0 := zero;
+  have a : Rg v 16 1 := regKeep inc (resetApart 16 2 sn16 sn2) unit;
+  have z : Rg v 17 0 := regKeep inc (resetApart 17 1 sn17 sn1) nil;
+  have dec : RegWrite v t 18 n := regDec v 18 18 16 n hn
+    (regKeep inc (resetApart 18 0 sn18 is_zero) count) a;
+  fun (Z : Prop) (k : ResetReady (succN b) n t -> ResetFrame s t -> Reads (mem t) b 0 ->
+      (forall (j : Count), Diff b j -> SameSlot (mem s) (mem t) j) -> Z) =>
+    k (fun (P : Prop) (done : Rg t 16 1 -> Rg t 17 0 -> Rg t 18 n -> Rg t 19 (succN b) -> P) =>
+        done (regKeep dec (resetApart 16 1 sn16 sn1) a) (regKeep dec (resetApart 17 0 sn17 is_zero) z)
+          (regNew dec) (regKeep dec (apartS 18 0 sn18 is_zero) (regNew inc)))
+      (fun (j : Count) (h : Diff 16 j) (l : Diff 17 j) (c : Diff 18 j) (d : Diff 19 j) =>
+        slotTrans (regs s) (regs v) (regs t) j (regOther inc d) (regOther dec c))
+      (exact_hit (mem s) (regs s 19) (regs s 17) b 0 addr zero)
+      (fun (j : Count) => slotMiss (mem s) (regs s 19) (regs s 17) b j addr)

@@ -1,0 +1,59 @@
+import ResetRegs
+
+# Relative to the entry state, describe *all* slots at return, including
+# the final scratch values. Intervals are in words, not bytes.
+def ResetAfter (b n : Count) (s t : MSt) : Prop := forall (Z : Prop),
+  (ResetRange b n (mem s) (mem t) -> ResetFrame s t -> ResetReady (addN b n) 0 t -> Z) -> Z
+
+def ResetRemaining (n : Count) : Prop := forall (b : Count) (s : MSt),
+  IsCount b -> ResetReady b n s -> CountedRun 18 resetBody resetBodyCost n s (ResetAfter b n s)
+
+theorem resetStop : ResetRemaining 0 :=
+  fun (b : Count) (s : MSt) (hb : IsCount b) (ready : ResetReady b 0 s) =>
+    ready (CountedRun 18 resetBody resetBodyCost 0 s (ResetAfter b 0 s))
+      (fun (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 0) (addr : Rg s 19 b) =>
+        countedStop 18 resetBody resetBodyCost s (ResetAfter b 0 s) (wire_stmt_is resetBody resetBodyWire) left
+          (fun (Z : Prop) (k : ResetRange b 0 (mem s) (mem s) -> ResetFrame s s -> ResetReady (addN b 0) 0 s -> Z) =>
+            k (resetEmpty b (mem s) hb)
+              (fun (j : Count) (a : Diff 16 j) (l : Diff 17 j) (c : Diff 18 j) (d : Diff 19 j) => slotRefl (regs s) j)
+              (nat_symm (addN b 0) b (nat_add_zero b hb) (fun (p : Count) => ResetReady p 0 s) ready)))
+
+# The induction hypothesis is on a shorter range starting one word later.
+# The tail frame therefore also preserves the first store.
+theorem resetMore (n : Count) (hn : IsCount n) (ih : ResetRemaining n) : ResetRemaining (succN n) :=
+  fun (b : Count) (s : MSt) (hb : IsCount b) (ready : ResetReady b (succN n) s) =>
+    let u := resetStep s;
+    let post := ResetAfter b (succN n) s;
+    let tail := ResetAfter (succN b) n u;
+    let goal := CountedRun 18 resetBody resetBodyCost (succN n) s post;
+    ready goal (fun (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 (succN n)) (addr : Rg s 19 b) =>
+      resetAdvance b n s hb hn one zero left addr goal
+        (fun (next : ResetReady (succN b) n u) (regsOk : ResetFrame s u) (first : Reads (mem u) b 0)
+            (kept : forall (j : Count), Diff b j -> SameSlot (mem s) (mem u) j) =>
+          countedMore resetStepEval left tail post (ih (succN b) u (is_succ b hb) next)
+            (fun (t : MSt) (run : tail t) =>
+              fun (Z : Prop) (k : ResetRange b (succN n) (mem s) (mem t) -> ResetFrame s t ->
+                  ResetReady (addN b (succN n)) 0 t -> Z) =>
+                run Z (fun (rest : ResetRange (succN b) n (mem u) (mem t)) (frame : ResetFrame u t)
+                    (done : ResetReady (addN (succN b) n) 0 t) =>
+                  k (resetExtend b n (mem s) (mem u) (mem t) hb hn first kept rest)
+                    (resetFrameSeq s u t regsOk frame)
+                    (nat_symm (addN b (succN n)) (addN (succN b) n) (nat_add_succ b n hb)
+                      (fun (p : Count) => ResetReady p 0 t) done)))))
+
+theorem resetLoopRun : forall (n : Count), IsCount n -> ResetRemaining n :=
+  count_ind ResetRemaining resetStop resetMore
+
+# Construct a complete derivation from the actual initial state. There is
+# no fuel, termination, validity-of-scratch, or initial memory premise.
+theorem resetEval (s : MSt) (b n : Count) (hb : IsCount b) (hn : IsCount n)
+    (base : Rg s 0 b) (len : Rg s 1 n) (Z : Prop)
+    (k : forall (t : MSt), Eval resetStmt s t (resetCharge n) -> ResetAfter b n s t -> Z) : Z :=
+  let u := resetStart s;
+  resetInit s b n hb hn base len Z (fun (ready : ResetReady b n u) (init : ResetFrame s u) =>
+    resetLoopRun n hn b u hb ready Z
+      (fun (t : MSt) (e : Eval resetLoop u t (loopCharge resetBodyCost n)) (h : ResetAfter b n u t) =>
+        k t (eval_seq resetSetup resetLoop s u t resetInitCost (loopCharge resetBodyCost n) (resetStartEval s) e)
+          (fun (P : Prop) (done : ResetRange b n (mem s) (mem t) -> ResetFrame s t -> ResetReady (addN b n) 0 t -> P) =>
+            h P (fun (range : ResetRange b n (mem u) (mem t)) (frame : ResetFrame u t) =>
+              done range (resetFrameSeq s u t init frame)))))

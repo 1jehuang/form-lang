@@ -1,0 +1,48 @@
+import IsaRows
+
+# Match the right-associated Sys source. Only the four initializations and
+# the loop body are straight-line code. compileStmt inserts both branches.
+def resetBody : Stmt := sequence (basic (st 19 17))
+  (sequence (basic (addI 19 19 16)) (basic (subI 18 18 16)))
+def resetLoop : Stmt := whilenz 18 resetBody
+def resetSetup : Stmt := sequence (basic (li 16 1)) (sequence (basic (li 17 0))
+  (sequence (basic (addI 18 1 17)) (basic (addI 19 0 17))))
+def resetStmt : Stmt := sequence resetSetup resetLoop
+def resetCode : Code := compileStmt resetStmt
+
+theorem resetBodyWire : WireStmt resetBody :=
+  wire_stmt_seq (basic (st 19 17)) (sequence (basic (addI 19 19 16)) (basic (subI 18 18 16)))
+    (wire_stmt_basic (st 19 17) (wire_st 19 17))
+    (wire_stmt_seq (basic (addI 19 19 16)) (basic (subI 18 18 16))
+      (wire_stmt_basic (addI 19 19 16) (wire_add 19 19 16))
+      (wire_stmt_basic (subI 18 18 16) (wire_sub 18 18 16)))
+
+theorem resetSetupWire : WireStmt resetSetup :=
+  let copies := sequence (basic (addI 18 1 17)) (basic (addI 19 0 17));
+  wire_stmt_seq (basic (li 16 1)) (sequence (basic (li 17 0)) copies)
+    (wire_stmt_basic (li 16 1) (wire_li 16 1))
+    (wire_stmt_seq (basic (li 17 0)) copies (wire_stmt_basic (li 17 0) (wire_li 17 0))
+      (wire_stmt_seq (basic (addI 18 1 17)) (basic (addI 19 0 17))
+        (wire_stmt_basic (addI 18 1 17) (wire_add 18 1 17))
+        (wire_stmt_basic (addI 19 0 17) (wire_add 19 0 17))))
+
+theorem resetWire : WireStmt resetStmt := wire_stmt_seq resetSetup resetLoop resetSetupWire
+  (wire_stmt_loop 18 resetBody resetBodyWire)
+
+# Mirror the PC grouping: the branch at PC 4 jumps to 9, the jump at 8
+# goes back four rows. back takes the magnitude minus one.
+def resetTail : Words := catW (quad 6 18 0 5) (catW (quad 4 19 17 0)
+  (catW (quad 1 19 19 16) (catW (quad 2 18 18 16) (quad 7 1 4 0))))
+def resetTable : Words := catW (quad 0 16 1 0) (catW (quad 0 17 0 0)
+  (catW (quad 1 18 1 17) (catW (quad 1 19 0 17) resetTail)))
+
+theorem resetLoopRows : RowSlice (compileStmt resetLoop) resetTail noneW :=
+  rowJoin (rowCons (bz 18 5) (rowCons (ibasic (st 19 17)) (rowCons (ibasic (addI 19 19 16))
+    (rowBefore (ibasic (subI 18 18 16)) (rowFields (back 3)))))) (rowLast (back 3))
+
+theorem resetSetupRows : RowSlice (compileStmt resetSetup) resetTable resetTail :=
+  rowCons (ibasic (li 16 1)) (rowCons (ibasic (li 17 0)) (rowCons (ibasic (addI 18 1 17))
+    (rowBefore (ibasic (addI 19 0 17)) resetTail)))
+
+theorem resetRowsExact : SameW resetTable (assemble resetCode) :=
+  rowsExact (rowJoin resetSetupRows resetLoopRows) (nat_refl 36)

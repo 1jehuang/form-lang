@@ -1,0 +1,70 @@
+import NamedLoad
+
+# Relate right-nested imageWords rows to the compiler's block tree, including
+# a loop's test, body and back edge. A slice consumes a prefix and leaves a
+# literal suffix at the advanced cursor. Both directions check every field.
+def RowSlice (c : Code) (rows rest : Words) : Prop :=
+  forall (m : Regs) (p : Count),
+    Both (At m p rows -> Both (At m p (assemble c)) (At m (addN p (imageLen c)) rest))
+         (At m p (assemble c) -> At m (addN p (imageLen c)) rest -> At m p rows)
+
+def rowFields (i : Instr) : Words := fields (encode i)
+theorem rowInput (i : Instr) (m : Regs) (p : Count) (h : At m p (rowFields i)) :
+    At m p (assemble (oneI i)) := at_single i m p (at_record (encode i) m p h)
+
+theorem rowLast (i : Instr) : RowSlice (oneI i) (rowFields i) noneW :=
+  fun (m : Regs) (p : Count) =>
+    both_intro (At m p (rowFields i) -> Both (At m p (assemble (oneI i))) (At m (addN p 4) noneW))
+      (At m p (assemble (oneI i)) -> At m (addN p 4) noneW -> At m p (rowFields i))
+      (fun (h : At m p (rowFields i)) => both_intro (At m p (assemble (oneI i))) (At m (addN p 4) noneW)
+         (rowInput i m p h) (at_empty m (addN p 4)))
+      (fun (h : At m p (assemble (oneI i))) (z : At m (addN p 4) noneW) => single_fields i m p h)
+
+theorem rowBefore (i : Instr) (rest : Words) : RowSlice (oneI i) (catW (rowFields i) rest) rest :=
+  fun (m : Regs) (p : Count) =>
+    let rows := catW (rowFields i) rest;
+    let head := At m p (assemble (oneI i));
+    let tail := At m (addN p 4) rest;
+    both_intro (At m p rows -> Both head tail) (head -> tail -> At m p rows)
+      (fun (h : At m p rows) => both_intro head tail
+        (rowInput i m p (at_left m p (rowFields i) rest h)) (at_right m p (rowFields i) rest h))
+      (fun (x : head) => at_cat m p (rowFields i) rest (single_fields i m p x))
+
+theorem rowJoin {a b : Code} {rows mid rest : Words}
+    (l : RowSlice a rows mid) (r : RowSlice b mid rest) : RowSlice (joinI a b) rows rest :=
+  fun (m : Regs) (p : Count) =>
+    let q := addN p (imageLen a);
+    let left := At m p (assemble a);
+    let right := At m q (assemble b);
+    let both := At m p (assemble (joinI a b));
+    let tail := At m (addN q (imageLen b)) rest;
+    let goal := Both (At m p rows -> Both both tail) (both -> tail -> At m p rows);
+    l m p goal (fun (pop : At m p rows -> Both left (At m q mid))
+        (push : left -> At m q mid -> At m p rows) =>
+      r m q goal (fun (more : At m q mid -> Both right tail) (put : right -> tail -> At m q mid) =>
+        both_intro (At m p rows -> Both both tail) (both -> tail -> At m p rows)
+          (fun (h : At m p rows) => pop h (Both both tail) (fun (x : left) (y : At m q mid) =>
+            more y (Both both tail) (fun (z : right) => both_intro both tail
+              (at_join a b m p (at_cat m p (assemble a) (assemble b) x z)))))
+          (fun (h : both) (t : tail) =>
+            have pair : At m p (catW (assemble a) (assemble b)) := split_image a b m p h;
+            push (at_left m p (assemble a) (assemble b) pair)
+              (put (at_right m p (assemble a) (assemble b) pair) t))))
+
+theorem rowCons {c : Code} {rows rest : Words} (i : Instr) (r : RowSlice c rows rest) :
+    RowSlice (joinI (oneI i) c) (catW (rowFields i) rows) rest :=
+  rowJoin (rowBefore i rows) r
+
+theorem rowsExact {c : Code} {rows : Words} (r : RowSlice c rows noneW)
+    (len : EqN (wordLen rows) (imageLen c)) : SameW rows (assemble c) :=
+  fun (Z : Prop) (k : EqN (wordLen rows) (imageLen c) -> ViewW rows (assemble c) -> ViewW (assemble c) rows -> Z) =>
+    k len (fun (m : Regs) (p : Count) (h : At m p rows) =>
+      let code := At m p (assemble c);
+      let end := At m (addN p (imageLen c)) noneW;
+      r m p code (fun (pop : At m p rows -> Both code end) (push : code -> end -> At m p rows) =>
+        both_left code end (pop h)))
+    (fun (m : Regs) (p : Count) (h : At m p (assemble c)) =>
+      let code := At m p (assemble c);
+      let end := At m (addN p (imageLen c)) noneW;
+      r m p (At m p rows) (fun (pop : At m p rows -> Both code end) (push : code -> end -> At m p rows) =>
+        push h (at_empty m (addN p (imageLen c)))))
