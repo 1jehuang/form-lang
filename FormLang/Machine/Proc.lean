@@ -171,7 +171,8 @@ def CPU.test (t : CPU) : Test → Bool
   | .ge => !t.cf | .gt => !(t.cf || t.zf) | .ne => !t.zf
 
 /-- Only flags consumed in this subset have observable semantics: CF/ZF
-from CMP and CF from SUB. The subset checker must not use a stale flag. -/
+from CMP, CF from SUB and ZF from SHR. The last matters when a count
+passed to REPE SCASQ could be zero. An effective shift by zero preserves it. -/
 def Ins.exec (i : Ins) (t : CPU) : Option CPU :=
   let a := t.r .ax
   let b := t.r .cx
@@ -197,7 +198,10 @@ def Ins.exec (i : Ins) (t : CPU) : Option CPU :=
   | .bor => some (t.set .ax (a ||| b))
   | .bxor => some (t.set .ax (a ^^^ b))
   | .shl => some (t.set .ax (a <<< (b.toUInt8.toUInt64 &&& 63)))
-  | .shr => some (t.set .ax (a >>> (b.toUInt8.toUInt64 &&& 63)))
+  | .shr =>
+    let count := b.toUInt8.toUInt64 &&& 63
+    let x := a >>> count
+    some { (t.set .ax x) with zf := if count == 0 then t.zf else x == 0 }
   | .load w d => some (t.set .ax (readLE t.f.mem (a+d) w.bytes))
   | .store w d => some {t with f := t.f.store (a+d) b w}
   | .cmp => some (t.flags a b)

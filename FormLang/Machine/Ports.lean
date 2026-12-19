@@ -99,8 +99,9 @@ def Requires (o : Primitives.Op) (r : Regs) : Prop := o = .memory .kPrefix → 0
 def Inputs (o : Primitives.Op) (t u : CPU) : Prop :=
   t.f = u.f ∧ ∀ r ∈ args.take o.arity, t.r r = u.r r
 
-theorem independent (b : Bank) (i : Input) {o : Primitives.Op} {t u : CPU}
-    (ok : Inputs o t u) (valid : Requires o u.r) : eval b i t o = eval b i u o := by
+theorem coupled (b : Bank) (i : Input) {o : Primitives.Op} {t u : CPU}
+    (ok : Inputs o t u) (flags : o = .memory .kPrefix → (t.r .si).toNat = 0 → t.zf = u.zf) :
+    eval b i t o = eval b i u o := by
   have f := ok.1
   cases o with
   | memory h =>
@@ -108,11 +109,7 @@ theorem independent (b : Bank) (i : Input) {o : Primitives.Op} {t u : CPU}
     have d := StringABI.frame_eq a
     simp only [eval,d]
     by_cases w : returns (.memory h) = true
-    · have eq := StringABI.ax_eq a (by rintro rfl; contradiction) (by
-        rintro rfl n
-        have p := valid rfl
-        rw [← ok.2 .si (by decide)] at p
-        omega)
+    · have eq := StringABI.ax_eq a (by rintro rfl; contradiction) (by rintro rfl; exact flags rfl)
       rw [eq]
     · rw [ite_eq_right w, ite_eq_right w]
   | control a =>
@@ -125,10 +122,18 @@ theorem independent (b : Bank) (i : Input) {o : Primitives.Op} {t u : CPU}
   | _ => simp only [eval,RawConsole.put_result,RawConsole.burst_result,RawConsole.halt_result,
         f,ok.2 .di (by decide)]
 
+theorem independent (b : Bank) (i : Input) {o : Primitives.Op} {t u : CPU}
+    (ok : Inputs o t u) (valid : Requires o u.r) : eval b i t o = eval b i u o := by
+  refine coupled b i ok ?_
+  rintro rfl zero
+  have p := valid rfl
+  rw [← ok.2 .si (by decide)] at p
+  omega
+
 def Visible (o : Primitives.Op) (x : Out) :=
   ∀ r ∈ args.take o.arity, ∃ w, x.outputs.lookup r = some w
 
-def canonical (x : Out) : CPU := ⟨x.frame,Observable.regs x,false,false⟩
+def canonical (x : Out) : CPU := ⟨x.frame,Observable.regs x,false,true⟩
 
 private theorem listed {xs : List (Reg × Word)} {r : Reg} {w : Word}
     (e : xs.lookup r = some w) : (r,w) ∈ xs := by
