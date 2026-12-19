@@ -80,6 +80,10 @@ import FormLang.Machine.VectorBoot
 import FormLang.Machine.PagedUser
 import FormLang.Machine.LiveHost
 import FormLang.Machine.ExecProof
+import FormLang.Machine.FullImage
+import FormLang.Machine.UserWriteAtomic
+import FormLang.Machine.ObjectProgress
+import FormLang.Machine.RVProgress
 
 /-! Audit every declaration in the imported FormLang modules, including private
 helpers. This checks axiom dependencies, not the scope of a theorem's statement. -/
@@ -323,3 +327,13 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.UserWalk.walk_iff
 #print axioms FormLang.Machine.PagedUser.fixed
 #print axioms FormLang.Machine.PagedUser.execution
+#print axioms FormLang.Machine.ObjectProgress.progress
+#print axioms FormLang.Machine.ObjectProgress.divergence
+#print axioms FormLang.Machine.RVProgress.stops_or_long_run
+#print axioms FormLang.Machine.RVProgress.exact_ram_run_of_no_end
+#print axioms FormLang.Machine.PrefixClosed.refused
+#print axioms FormLang.Machine.UserWriteAtomic.first_denied
+#print axioms FormLang.Machine.TickCoverage.at_tick
+#print axioms FormLang.Machine.TerminalReflection.reflect
+#print axioms FormLang.Machine.IOTrace.agreement
+#print axioms FormLang.Machine.FullImage.verified
