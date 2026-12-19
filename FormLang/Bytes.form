@@ -1,0 +1,47 @@
+import BinNat
+
+# Fixed-width unsigned words (Lean UInt8/16/32/64) on BinNat's binary N.
+# Concrete unary Nat is unusable for decide (beq 64 64 does not check), so
+# a word is any N read modulo 2^w: toNat is computed by lowK, and the Lean
+# `n % 2^w` semantics is a THEOREM (mod_char), not a definition or axiom.
+def eight : Nat := succ seven
+def w8 : Nat := eight
+def w16 : Nat := add eight eight
+def w32 : Nat := add w16 w16
+def w64 : Nat := add w32 w32
+
+# Normalization and the Nat view.
+def wnorm : Nat -> N -> N := fun (w : Nat) (a : N) => lowK w a
+def toNat : Nat -> N -> Nat := fun (w : Nat) (a : N) => val (lowK w a)
+
+# Lean: toNat (ofNat n) = n % 2^w. Here: n = toNat + 2^w * q and toNat < 2^w.
+theorem mod_char (w : Nat) (a : N) : Eq Nat (val a) (add (toNat w a) (mul (pow2 w) (val (shrK w a)))) :=
+  split_sound w a
+theorem toNat_lt (w : Nat) (a : N) : Below (toNat w a) (pow2 w) := lowK_below w a
+
+# Wraparound arithmetic: the exact sum or product, read mod 2^w.
+def wadd : Nat -> N -> N -> N := fun (w : Nat) (a b : N) => lowK w (nadd a b)
+def wmul : Nat -> N -> N -> N := fun (w : Nat) (a b : N) => lowK w (nmul a b)
+theorem wadd_char (w : Nat) (a b : N) :
+    Eq Nat (add (val a) (val b)) (add (toNat w (nadd a b)) (mul (pow2 w) (val (shrK w (nadd a b))))) :=
+  @eq_subst Nat (val (nadd a b)) (add (val a) (val b))
+    (fun (z : Nat) => Eq Nat z (add (toNat w (nadd a b)) (mul (pow2 w) (val (shrK w (nadd a b))))))
+    (nadd_sound a b) (mod_char w (nadd a b))
+theorem wmul_char (w : Nat) (a b : N) :
+    Eq Nat (mul (val a) (val b)) (add (toNat w (nmul a b)) (mul (pow2 w) (val (shrK w (nmul a b))))) :=
+  @eq_subst Nat (val (nmul a b)) (mul (val a) (val b))
+    (fun (z : Nat) => Eq Nat z (add (toNat w (nmul a b)) (mul (pow2 w) (val (shrK w (nmul a b))))))
+    (nmul_sound a b) (mod_char w (nmul a b))
+
+# Little-endian bytes: byte i of a is lowK 8 (shrK (8 i) a).
+def byteAt : Nat -> N -> N := fun (i : Nat) (a : N) => lowK w8 (shrK (mul eight i) a)
+
+# Regressions, decided on binary values.
+def n255 : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))
+def n1b : N := n1 nz
+theorem u8_wrap : Holds (neq (wadd w8 n255 n1b) nz) by decide
+theorem u16_nowrap : Holds (neq (wadd w16 n255 n1b) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))) by decide
+theorem le_byte1 : Holds (neq (byteAt one (wadd w16 n255 n1b)) n1b) by decide
+def two64 : N := shlK w64 n1b
+theorem u64_wrap : Holds (neq (wadd w64 (lowK w64 (nadd two64 n1b)) (nsub two64 n1b)) nz) by decide
+theorem u64_max : Holds (neq (wadd w64 (nsub two64 n1b) nz) (nsub two64 n1b)) by decide
