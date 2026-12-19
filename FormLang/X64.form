@@ -1,0 +1,468 @@
+import X86
+import X64Isa
+
+# Port of FormLang/Backend/X64.lean: lowering of the Isa subset to the x86-64
+# subset XI, the byte encoder, the fixup table and the relocatable ELF object.
+#
+# Representation (definitions only, X64.lean states no theorems):
+# * x86 register numbers, constants, bytes and byte offsets in the object are
+#   BinNat `N` (as in X86.form), so 2^64 constants stay binary. Isa register
+#   numbers, Isa constants, instruction counts and byte positions are Nat,
+#   offsets are X64Isa `Int`. A Nat reaches N through `ofU`.
+# * Lean `Except String X` is a result type with an error constructor. The
+#   error message is a diagnostic only: success, its value and failure are
+#   exactly Lean's.
+# * Lean `List X`, `Option X` and `ByteArray` are monomorphic native lists and
+#   options (no parameterised inductives in this kernel). `UInt8` is an `N`
+#   reduced mod 256 (`lowK u8`), `String` (symbol names) is its UTF-8 `Bytes`.
+# * List combinators (take/map/sum, replicate, flatMap, zipIdx) are unfolded
+#   into structural recursions with the same values.
+# Names clashing with the import closure get an x prefix (xstart, xenc, xblen,
+# XLR).
+
+def u16 : Nat := add u8 u8
+def u17 : Nat := succ u16
+def u18 : Nat := succ u17
+def u19 : Nat := succ u18
+def u24 : Nat := add u12 u12
+def u31 : Nat := add u24 u7
+def u32 : Nat := succ u31
+def u64 : Nat := add u32 u32
+
+# ---------------------------------------------------------------------------
+# Isa instructions (Lean Isa.Instr over TsoModel's native Basic).
+
+def IIns : Type := %type
+def ibas : Basic -> IIns := %ctor
+def ibz : Nat -> Int -> IIns := %ctor
+def ijmp : Int -> IIns := %ctor
+def iiRec : forall (C : IIns -> Type), (forall (b : Basic), C (ibas b)) -> (forall (r : Nat) (d : Int), C (ibz r d)) ->
+  (forall (d : Int), C (ijmp d)) -> forall (i : IIns), C i := %rec
+def iiInd : forall (C : IIns -> Prop), (forall (b : Basic), C (ibas b)) -> (forall (r : Nat) (d : Int), C (ibz r d)) ->
+  (forall (d : Int), C (ijmp d)) -> forall (i : IIns), C i := %rec
+
+def IL : Type := %type
+def ilnil : IL := %ctor
+def ilcons : IIns -> IL -> IL := %ctor
+def ilRec : forall (C : IL -> Type), C ilnil -> (forall (i : IIns) (t : IL), C t -> C (ilcons i t)) -> forall (l : IL), C l := %rec
+def ilInd : forall (C : IL -> Prop), C ilnil -> (forall (i : IIns) (t : IL), C t -> C (ilcons i t)) -> forall (l : IL), C l := %rec
+def illen : IL -> Nat := ilRec (fun (l : IL) => Nat) zero (fun (i : IIns) (t : IL) (r : Nat) => succ r)
+
+# ---------------------------------------------------------------------------
+# The x86-64 subset.
+
+def XI : Type := %type
+def xmovI : N -> N -> XI := %ctor
+def xlea : N -> N -> N -> XI := %ctor
+def xleaS : N -> N -> N -> XI := %ctor
+def xld : N -> N -> XI := %ctor
+def xst : N -> N -> XI := %ctor
+def xmovR : N -> N -> XI := %ctor
+def xzero : N -> XI := %ctor
+def xsubR : N -> N -> XI := %ctor
+def xcmovb : N -> N -> XI := %ctor
+def xtest : N -> XI := %ctor
+def xjz : Int -> XI := %ctor
+def xjmp : Int -> XI := %ctor
+def xpush : N -> XI := %ctor
+def xpop : N -> XI := %ctor
+def xret : XI := %ctor
+def xmfence : XI := %ctor
+def xldz : N -> N -> N -> XI := %ctor
+def xstn : N -> N -> N -> XI := %ctor
+def xiRec : forall (C : XI -> Type),
+  (forall (rd n : N), C (xmovI rd n)) -> (forall (rd a b : N), C (xlea rd a b)) -> (forall (rd b i : N), C (xleaS rd b i)) ->
+  (forall (rd ra : N), C (xld rd ra)) -> (forall (ra rs : N), C (xst ra rs)) -> (forall (rd rs : N), C (xmovR rd rs)) ->
+  (forall (rd : N), C (xzero rd)) -> (forall (rd rs : N), C (xsubR rd rs)) -> (forall (rd rs : N), C (xcmovb rd rs)) ->
+  (forall (r : N), C (xtest r)) -> (forall (o : Int), C (xjz o)) -> (forall (o : Int), C (xjmp o)) ->
+  (forall (r : N), C (xpush r)) -> (forall (r : N), C (xpop r)) -> C xret -> C xmfence ->
+  (forall (k rd ra : N), C (xldz k rd ra)) -> (forall (k ra rs : N), C (xstn k ra rs)) -> forall (i : XI), C i := %rec
+def xiInd : forall (C : XI -> Prop),
+  (forall (rd n : N), C (xmovI rd n)) -> (forall (rd a b : N), C (xlea rd a b)) -> (forall (rd b i : N), C (xleaS rd b i)) ->
+  (forall (rd ra : N), C (xld rd ra)) -> (forall (ra rs : N), C (xst ra rs)) -> (forall (rd rs : N), C (xmovR rd rs)) ->
+  (forall (rd : N), C (xzero rd)) -> (forall (rd rs : N), C (xsubR rd rs)) -> (forall (rd rs : N), C (xcmovb rd rs)) ->
+  (forall (r : N), C (xtest r)) -> (forall (o : Int), C (xjz o)) -> (forall (o : Int), C (xjmp o)) ->
+  (forall (r : N), C (xpush r)) -> (forall (r : N), C (xpop r)) -> C xret -> C xmfence ->
+  (forall (k rd ra : N), C (xldz k rd ra)) -> (forall (k ra rs : N), C (xstn k ra rs)) -> forall (i : XI), C i := %rec
+
+def XL : Type := %type
+def xlnil : XL := %ctor
+def xlcons : XI -> XL -> XL := %ctor
+def xlRec : forall (C : XL -> Type), C xlnil -> (forall (i : XI) (t : XL), C t -> C (xlcons i t)) -> forall (l : XL), C l := %rec
+def xlInd : forall (C : XL -> Prop), C xlnil -> (forall (i : XI) (t : XL), C t -> C (xlcons i t)) -> forall (l : XL), C l := %rec
+def xlapp : XL -> XL -> XL := fun (a b : XL) => xlRec (fun (l : XL) => XL) b (fun (i : XI) (t : XL) (r : XL) => xlcons i r) a
+def xllen : XL -> Nat := xlRec (fun (l : XL) => Nat) zero (fun (i : XI) (t : XL) (r : Nat) => succ r)
+
+def Bytes : Type := %type
+def bsnil : Bytes := %ctor
+def bscons : N -> Bytes -> Bytes := %ctor
+def bytesRec : forall (C : Bytes -> Type), C bsnil -> (forall (b : N) (t : Bytes), C t -> C (bscons b t)) -> forall (l : Bytes), C l := %rec
+def bytesInd : forall (C : Bytes -> Prop), C bsnil -> (forall (b : N) (t : Bytes), C t -> C (bscons b t)) -> forall (l : Bytes), C l := %rec
+def bsapp : Bytes -> Bytes -> Bytes := fun (a b : Bytes) => bytesRec (fun (l : Bytes) => Bytes) b (fun (x : N) (t : Bytes) (r : Bytes) => bscons x r) a
+def bslen : Bytes -> Nat := bytesRec (fun (l : Bytes) => Nat) zero (fun (x : N) (t : Bytes) (r : Nat) => succ r)
+def bsone : N -> Bytes := fun (x : N) => bscons x bsnil
+# replicate k 0
+def bzeros : Nat -> Bytes := natRec (fun (k : Nat) => Bytes) bsnil (fun (k : Nat) (r : Bytes) => bscons nz r)
+
+# Results (Lean Except String _ and Option _).
+def OHN : Type := %type
+def honone : OHN := %ctor
+def hosome : N -> OHN := %ctor
+def ohRec : forall (C : OHN -> Type), C honone -> (forall (n : N), C (hosome n)) -> forall (o : OHN), C o := %rec
+def XLR : Type := %type
+def xlrok : XL -> XLR := %ctor
+def xlrerr : XLR := %ctor
+def xlrRec : forall (C : XLR -> Type), (forall (l : XL), C (xlrok l)) -> C xlrerr -> forall (r : XLR), C r := %rec
+def BR : Type := %type
+def brok : Bytes -> BR := %ctor
+def brerr : BR := %ctor
+def brRec : forall (C : BR -> Type), (forall (l : Bytes), C (brok l)) -> C brerr -> forall (r : BR), C r := %rec
+def IR : Type := %type
+def irok : Int -> IR := %ctor
+def irerr : IR := %ctor
+def irRec : forall (C : IR -> Type), (forall (v : Int), C (irok v)) -> C irerr -> forall (r : IR), C r := %rec
+
+def hbind : OHN -> (N -> XLR) -> XLR := fun (o : OHN) (f : N -> XLR) => ohRec (fun (x : OHN) => XLR) xlrerr f o
+def xbind : XLR -> (XL -> XLR) -> XLR := fun (r : XLR) (f : XL -> XLR) => xlrRec (fun (x : XLR) => XLR) f xlrerr r
+def ibind : IR -> (Int -> XLR) -> XLR := fun (r : IR) (f : Int -> XLR) => irRec (fun (x : IR) => XLR) f xlrerr r
+def bbind : BR -> (Bytes -> BR) -> BR := fun (r : BR) (f : Bytes -> BR) => brRec (fun (x : BR) => BR) f brerr r
+def x1 : XI -> XL := fun (a : XI) => xlcons a xlnil
+def x2 : XI -> XI -> XL := fun (a b : XI) => xlcons a (x1 b)
+
+# ---------------------------------------------------------------------------
+# Registers.
+
+def RSP : N := (n0 (n0 (n1 nz)))
+def U : N := (n1 (n0 (n1 (n1 nz))))
+def T : N := (n0 (n1 (n1 (n1 nz))))
+def GP : N := (n1 (n1 (n1 (n1 nz))))
+
+def homeO : Nat -> OHN := fun (r : Nat) =>
+  pick OHN (beq r zero) (hosome (n1 (n1 (n1 nz)))) (pick OHN (beq r one) (hosome (n0 (n1 (n1 nz)))) (pick OHN (beq r two) (hosome (n0 (n1 nz)))
+  (pick OHN (beq r three) (hosome (n1 nz)) (pick OHN (beq r four) (hosome (n0 (n0 (n0 (n1 nz))))) (pick OHN (beq r five) (hosome (n1 (n0 (n0 (n1 nz)))))
+  (pick OHN (beq r u16) (hosome nz) (pick OHN (beq r u17) (hosome (n0 (n1 (n0 (n1 nz))))) (pick OHN (beq r u18) (hosome (n1 (n1 (n0 (n1 nz)))))
+  (pick OHN (beq r u19) (hosome (n1 (n1 nz))) (pick OHN (beq r u20) (hosome (n1 (n0 (n1 nz)))) (pick OHN (beq r u21) (hosome (n0 (n0 (n1 (n1 nz)))))
+  honone)))))))))))
+def home : Nat -> OHN := homeO
+
+# ---------------------------------------------------------------------------
+# Lowering.
+
+def W64 : N := pow2N u64
+def swBy : SW -> N := swRec (fun (k : SW) => N) (n1 nz) (n0 (n1 nz)) (n0 (n0 (n1 nz)))
+
+def lowerB : Basic -> XLR := basicRec (fun (b : Basic) => XLR)
+  (fun (rd n : Nat) => pick XLR (xle W64 (ofU n)) xlrerr (hbind (home rd) (fun (d : N) => xlrok (x1 (xmovI d (ofU n))))))
+  (fun (rd a b : Nat) => hbind (home rd) (fun (d : N) => hbind (home a) (fun (x : N) => hbind (home b) (fun (y : N) =>
+    xlrok (x1 (xlea d x y))))))
+  (fun (rd a b : Nat) => hbind (home rd) (fun (d : N) => hbind (home a) (fun (x : N) => hbind (home b) (fun (y : N) =>
+    xlrok (xlcons (xmovR T x) (xlcons (xzero U) (xlcons (xsubR T y) (xlcons (xcmovb T U) (x1 (xmovR d T))))))))))
+  (fun (rd ra : Nat) => hbind (home ra) (fun (a : N) => hbind (home rd) (fun (d : N) => xlrok (x2 (xleaS T GP a) (xld d T)))))
+  (fun (ra rs : Nat) => hbind (home ra) (fun (a : N) => hbind (home rs) (fun (s : N) => xlrok (x2 (xleaS T GP a) (xst T s)))))
+  (xlrok (x1 xmfence))
+  (fun (k : SW) (rd ra : Nat) => hbind (home ra) (fun (a : N) => hbind (home rd) (fun (d : N) =>
+    xlrok (x2 (xlea T GP a) (xldz (swBy k) d T)))))
+  (fun (k : SW) (ra rs : Nat) => hbind (home ra) (fun (a : N) => hbind (home rs) (fun (s : N) =>
+    xlrok (x2 (xlea T GP a) (xstn (swBy k) T s)))))
+
+def xLen : IIns -> Nat := iiRec (fun (i : IIns) => Nat)
+  (fun (b : Basic) => xlrRec (fun (r : XLR) => Nat) xllen zero (lowerB b))
+  (fun (r : Nat) (d : Int) => two) (fun (d : Int) => one)
+
+# x86 instruction index where Isa instruction k starts: ((C.take k).map xLen).sum.
+def xstart : IL -> Nat -> Nat := ilRec (fun (l : IL) => Nat -> Nat) (fun (k : Nat) => zero)
+  (fun (i : IIns) (t : IL) (r : Nat -> Nat) (k : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (u : Nat) => add (xLen i) (r j)) k)
+
+def tgt : IL -> Nat -> Int -> IR := fun (C : IL) (pc : Nat) (d : Int) =>
+  pick IR (orB (notB (nonneg (intAdd (ofNat pc) d))) (notB (isZero (natSub (toNat (intAdd (ofNat pc) d)) (illen C)))))
+    irerr (irok (subNatNat (xstart C (toNat (intAdd (ofNat pc) d))) (xstart C pc)))
+
+def lowerI : IL -> Nat -> IIns -> XLR := fun (C : IL) (pc : Nat) => iiRec (fun (i : IIns) => XLR)
+  (fun (b : Basic) => lowerB b)
+  (fun (r : Nat) (d : Int) => hbind (home r) (fun (q : N) => ibind (tgt C pc d) (fun (o : Int) =>
+    xlrok (x2 (xtest q) (xjz (intAdd o (negSucc zero)))))))
+  (fun (d : Int) => ibind (tgt C pc d) (fun (o : Int) => xlrok (x1 (xjmp o))))
+
+def lowerFromF : IL -> XL -> IL -> Nat -> XLR := fun (C : IL) (tail : XL) => ilRec (fun (l : IL) => Nat -> XLR)
+  (fun (k : Nat) => xlrok tail)
+  (fun (i : IIns) (rest : IL) (r : Nat -> XLR) (k : Nat) =>
+    xbind (lowerI C k i) (fun (b : XL) => xbind (r (succ k)) (fun (q : XL) => xlrok (xlapp b q))))
+def lowerFrom : IL -> XL -> Nat -> IL -> XLR := fun (C : IL) (tail : XL) (k : Nat) (l : IL) => lowerFromF C tail l k
+
+# Lean's default tail is [.ret].
+def lowerA : IL -> XL -> XLR := fun (C : IL) (tail : XL) => lowerFrom C tail zero C
+
+# SysV wrapper: saved = [3, 5, 12, 13, 14, 15].
+def pro : N -> XL := fun (base : N) =>
+  xlcons (xpush (n1 (n1 nz))) (xlcons (xpush (n1 (n0 (n1 nz)))) (xlcons (xpush (n0 (n0 (n1 (n1 nz))))) (xlcons (xpush (n1 (n0 (n1 (n1 nz))))) (xlcons (xpush (n0 (n1 (n1 (n1 nz)))))
+  (xlcons (xpush (n1 (n1 (n1 (n1 nz))))) (x1 (xmovI GP base)))))))
+def epi : XL :=
+  xlcons (xpop (n1 (n1 (n1 (n1 nz))))) (xlcons (xpop (n0 (n1 (n1 (n1 nz))))) (xlcons (xpop (n1 (n0 (n1 (n1 nz))))) (xlcons (xpop (n0 (n0 (n1 (n1 nz))))) (xlcons (xpop (n1 (n0 (n1 nz))))
+  (x1 (xpop (n1 (n1 nz))))))))
+
+def fnCode : IL -> N -> XLR := fun (C : IL) (base : N) =>
+  pick XLR (xle W64 base) xlrerr (xbind (lowerA C (xlapp epi (x1 xret))) (fun (b : XL) => xlrok (xlapp (pro base) b)))
+
+# ---------------------------------------------------------------------------
+# Byte encoding.
+
+def byte : N -> N := lowK u8
+# le n w: byte i is (n >>> 8 i) % 256.
+def le : N -> Nat -> Bytes := fun (n : N) (w : Nat) =>
+  natRec (fun (k : Nat) => N -> Bytes) (fun (m : N) => bsnil) (fun (k : Nat) (r : N -> Bytes) (m : N) => bscons (byte m) (r (shrK u8 m))) w n
+def mul8 : Nat -> Nat := fun (w : Nat) => twice (twice (twice w))
+# (v % 2^(8w)).toNat with Lean's Int.emod: -(n+1) mod M = M - 1 - (n mod M).
+def leI : Int -> Nat -> Bytes := fun (v : Int) (w : Nat) => le (intRec (fun (z : Int) => N)
+  (fun (n : Nat) => lowK (mul8 w) (ofU n))
+  (fun (n : Nat) => nsub (nsub (pow2N (mul8 w)) (n1 nz)) (lowK (mul8 w) (ofU n))) v) w
+
+def rex : N -> N -> N -> N -> N := fun (w r x b : N) =>
+  byte (nadd (nadd (nadd (nadd (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (nmul (n0 (n0 (n0 (n1 nz)))) w)) (nmul (n0 (n0 (n1 nz))) (shrK three r))) (nmul (n0 (n1 nz)) (shrK three x))) (shrK three b))
+def modrm : N -> N -> N -> N := fun (md reg rm : N) =>
+  byte (nadd (nadd (nmul (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) md) (nmul (n0 (n0 (n0 (n1 nz)))) (lowK three reg))) (lowK three rm))
+
+def rr : N -> Bytes -> N -> N -> Bytes := fun (w : N) (op : Bytes) (reg rm : N) =>
+  bscons (rex w reg nz rm) (bsapp op (bsone (modrm (n1 (n1 nz)) reg rm)))
+
+def memW : Bytes -> N -> Bytes -> N -> N -> Bytes := fun (pre : Bytes) (w : N) (op : Bytes) (reg base : N) =>
+  bsapp pre (bscons (rex w reg nz base) (bsapp op
+    (pick Bytes (neq (lowK three base) (n0 (n0 (n1 nz)))) (bscons (modrm nz reg (n0 (n0 (n1 nz)))) (bsone (n0 (n0 (n1 (n0 (n0 (n1 nz))))))))
+    (pick Bytes (neq (lowK three base) (n1 (n0 (n1 nz)))) (bscons (modrm (n1 nz) reg (n1 (n0 (n1 nz)))) (bsone nz))
+    (bsone (modrm nz reg base))))))
+def memB : Bytes -> N -> N -> Bytes := fun (op : Bytes) (reg base : N) => memW bsnil (n1 nz) op reg base
+
+def leaSib : N -> N -> N -> N -> BR := fun (reg base idx sc : N) =>
+  pick BR (neq idx (n0 (n0 (n1 nz)))) brerr
+  (brok (bscons (rex (n1 nz) reg idx base) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))))
+    (pick Bytes (neq (lowK three base) (n1 (n0 (n1 nz))))
+      (bscons (modrm (n1 nz) reg (n0 (n0 (n1 nz)))) (bscons (byte (nadd (nadd (nmul (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) sc) (nmul (n0 (n0 (n0 (n1 nz)))) (lowK three idx))) (lowK three base))) (bsone nz)))
+      (bscons (modrm nz reg (n0 (n0 (n1 nz)))) (bsone (byte (nadd (nadd (nmul (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) sc) (nmul (n0 (n0 (n0 (n1 nz)))) (lowK three idx))) (lowK three base)))))))))
+
+# -2^31 <= v < 2^31: for ofNat n, n < 2^31; for negSucc n, n + 1 <= 2^31.
+def fits32 : Int -> Bit := intRec (fun (z : Int) => Bit)
+  (fun (n : Nat) => notB (xle (pow2N u31) (ofU n))) (fun (n : Nat) => notB (xle (pow2N u31) (ofU n)))
+
+def pushPop : N -> N -> Bytes := fun (op r : N) =>
+  bsapp (pick Bytes (xle (n0 (n0 (n0 (n1 nz)))) r) (bsone (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) bsnil) (bsone (byte (nadd op (lowK three r))))
+
+def xenc : Int -> XI -> BR := fun (rel : Int) => xiRec (fun (i : XI) => BR)
+  (fun (rd n : N) => brok (bscons (rex (n1 nz) nz nz rd) (bscons (byte (nadd (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (lowK three rd))) (le n u8))))
+  (fun (rd a b : N) => leaSib rd a b nz)
+  (fun (rd b i : N) => leaSib rd b i (n1 (n1 nz)))
+  (fun (rd ra : N) => brok (memB (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra))
+  (fun (ra rs : N) => brok (memB (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra))
+  (fun (rd rs : N) => brok (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd))
+  (fun (rd : N) => brok (bsapp (pick Bytes (xle (n0 (n0 (n0 (n1 nz)))) rd) (bsone (rex nz rd nz rd)) bsnil) (bscons (n1 (n0 (n0 (n0 (n1 (n1 nz)))))) (bsone (modrm (n1 (n1 nz)) rd rd)))))
+  (fun (rd rs : N) => brok (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n1 nz)))))) bsnil) rs rd))
+  (fun (rd rs : N) => brok (rr (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))) bsnil)) rd rs))
+  (fun (r : N) => brok (rr (n1 nz) (bscons (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) bsnil) r r))
+  (fun (o : Int) => pick BR (fits32 rel) (brok (bsapp (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) bsnil)) (leI rel four))) brerr)
+  (fun (o : Int) => pick BR (fits32 rel) (brok (bscons (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (leI rel four))) brerr)
+  (fun (r : N) => brok (pushPop (n0 (n0 (n0 (n0 (n1 (n0 (n1 nz))))))) r))
+  (fun (r : N) => brok (pushPop (n0 (n0 (n0 (n1 (n1 (n0 (n1 nz))))))) r))
+  (brok (bscons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) bsnil))
+  (brok (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))) bsnil))))
+  (fun (k rd ra : N) => pick BR (neq k (n1 nz)) (brok (memB (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra))
+    (pick BR (neq k (n0 (n1 nz))) (brok (memB (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra))
+    (pick BR (neq k (n0 (n0 (n1 nz)))) (brok (memW bsnil nz (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra)) brerr)))
+  (fun (k ra rs : N) => pick BR (neq k (n1 nz)) (brok (memW bsnil nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra))
+    (pick BR (neq k (n0 (n1 nz))) (brok (memW (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra))
+    (pick BR (neq k (n0 (n0 (n1 nz)))) (brok (memW bsnil nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra)) brerr)))
+
+# Byte length (independent of displacements).
+def xblen : XI -> Nat := fun (i : XI) => brRec (fun (r : BR) => Nat) bslen zero (xenc (ofNat zero) i)
+
+# Byte offset of instruction k: ((P.take k).map blen).sum.
+def bpos : XL -> Nat -> Nat := xlRec (fun (l : XL) => Nat -> Nat) (fun (k : Nat) => zero)
+  (fun (i : XI) (t : XL) (r : Nat -> Nat) (k : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (u : Nat) => add (xblen i) (r j)) k)
+
+def relAt : XL -> Nat -> XI -> Int := fun (P : XL) (k : Nat) (i : XI) =>
+  xiRec (fun (i : XI) => Int)
+  (fun (rd n : N) => ofNat zero) (fun (rd a b : N) => ofNat zero) (fun (rd b i : N) => ofNat zero)
+  (fun (rd ra : N) => ofNat zero) (fun (ra rs : N) => ofNat zero) (fun (rd rs : N) => ofNat zero)
+  (fun (rd : N) => ofNat zero) (fun (rd rs : N) => ofNat zero) (fun (rd rs : N) => ofNat zero)
+  (fun (r : N) => ofNat zero)
+  (fun (o : Int) => subNatNat (bpos P (toNat (intAdd (ofNat k) o))) (bpos P (succ k)))
+  (fun (o : Int) => subNatNat (bpos P (toNat (intAdd (ofNat k) o))) (bpos P (succ k)))
+  (fun (r : N) => ofNat zero) (fun (r : N) => ofNat zero) (ofNat zero) (ofNat zero)
+  (fun (k rd ra : N) => ofNat zero) (fun (k ra rs : N) => ofNat zero) i
+
+# 0 <= k + o <= |P|.
+def brIn : XL -> Nat -> Int -> Bit := fun (P : XL) (k : Nat) (o : Int) =>
+  andB (nonneg (intAdd (ofNat k) o)) (isZero (natSub (toNat (intAdd (ofNat k) o)) (xllen P)))
+def brOk : XL -> Nat -> XI -> Bit := fun (P : XL) (k : Nat) (i : XI) =>
+  xiRec (fun (i : XI) => Bit)
+  (fun (rd n : N) => yes) (fun (rd a b : N) => yes) (fun (rd b i : N) => yes)
+  (fun (rd ra : N) => yes) (fun (ra rs : N) => yes) (fun (rd rs : N) => yes)
+  (fun (rd : N) => yes) (fun (rd rs : N) => yes) (fun (rd rs : N) => yes)
+  (fun (r : N) => yes) (fun (o : Int) => brIn P k o) (fun (o : Int) => brIn P k o)
+  (fun (r : N) => yes) (fun (r : N) => yes) yes yes
+  (fun (k rd ra : N) => yes) (fun (k ra rs : N) => yes) i
+
+def encFromF : XL -> XL -> Nat -> BR := fun (P : XL) => xlRec (fun (l : XL) => Nat -> BR)
+  (fun (k : Nat) => brok bsnil)
+  (fun (i : XI) (rest : XL) (r : Nat -> BR) (k : Nat) =>
+    pick BR (brOk P k i) (bbind (xenc (relAt P k i) i) (fun (b : Bytes) => bbind (r (succ k)) (fun (q : Bytes) => brok (bsapp b q)))) brerr)
+def encFrom : XL -> Nat -> XL -> BR := fun (P : XL) (k : Nat) (l : XL) => encFromF P l k
+
+def encodeAll : XL -> BR := fun (P : XL) => encFrom P zero P
+
+# Byte offset of x86 instruction k in encodeAll P: ((P.map blen).take k).sum.
+def bytePos : XL -> Nat -> Nat := xlRec (fun (l : XL) => Nat -> Nat) (fun (k : Nat) => zero)
+  (fun (i : XI) (t : XL) (r : Nat -> Nat) (k : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (u : Nat) => add (xblen i) (r j)) k)
+
+# ---------------------------------------------------------------------------
+# Exception fixup table.
+
+def Fixup : Type := %type
+def mkFix : Nat -> Nat -> Bit -> Fixup := %ctor
+def fixRec : forall (C : Fixup -> Type), (forall (i l : Nat) (w : Bit), C (mkFix i l w)) -> forall (f : Fixup), C f := %rec
+def FL : Type := %type
+def flnil : FL := %ctor
+def flcons : Fixup -> FL -> FL := %ctor
+def flRec : forall (C : FL -> Type), C flnil -> (forall (f : Fixup) (t : FL), C t -> C (flcons f t)) -> forall (l : FL), C l := %rec
+# List (Nat x Nat x Bool).
+def ET : Type := %type
+def etnil : ET := %ctor
+def etcons : Nat -> Nat -> Bit -> ET -> ET := %ctor
+def etRec : forall (C : ET -> Type), C etnil -> (forall (i l : Nat) (w : Bit) (t : ET), C t -> C (etcons i l w t)) -> forall (e : ET), C e := %rec
+def ER : Type := %type
+def erok : ET -> ER := %ctor
+def ererr : ER := %ctor
+def erRec : forall (C : ER -> Type), (forall (e : ET), C (erok e)) -> C ererr -> forall (r : ER), C r := %rec
+def ebind : ER -> (ET -> ER) -> ER := fun (r : ER) (f : ET -> ER) => erRec (fun (x : ER) => ER) f ererr r
+
+# Lean T.mapM: entries in order, the first bad entry fails the whole table.
+def exBytes : XL -> FL -> ER := fun (P : XL) => flRec (fun (l : FL) => ER) (erok etnil)
+  (fun (f : Fixup) (t : FL) (r : ER) => fixRec (fun (e : Fixup) => ER)
+    (fun (i l : Nat) (w : Bit) =>
+      pick ER (orB (isZero (natSub (xllen P) i)) (orB (isZero (natSub (xllen P) l)) (beq i l))) ererr
+        (ebind r (fun (q : ET) => erok (etcons (bytePos P i) (bytePos P l) w q)))) f)
+
+# ---------------------------------------------------------------------------
+# Relocatable ELF64 object.
+
+# (8 - n % 8) % 8
+def m8 : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k r : Nat) => pick Nat (beq r seven) zero (succ r))
+def pad8 : Bytes -> Bytes := fun (l : Bytes) =>
+  bsapp l (bzeros (pick Nat (isZero (m8 (bslen l))) zero (natSub u8 (m8 (bslen l)))))
+def lenN : Bytes -> N := fun (l : Bytes) => ofU (bslen l)
+
+def shdr : N -> N -> N -> N -> N -> N -> N -> N -> N -> N -> Bytes :=
+  fun (name type flags addr off size link info align entsize : N) =>
+  bsapp (le name four) (bsapp (le type four) (bsapp (le flags u8) (bsapp (le addr u8) (bsapp (le off u8)
+  (bsapp (le size u8) (bsapp (le link four) (bsapp (le info four) (bsapp (le align u8) (le entsize u8)))))))))
+
+def exSec : ET -> Bytes := etRec (fun (e : ET) => Bytes) bsnil
+  (fun (i l : Nat) (w : Bit) (t : ET) (r : Bytes) =>
+    bsapp (le nz four) (bsapp (le nz four) (bsapp (le (pick N w (n1 nz) nz) four) r)))
+
+def relaEnt : N -> N -> Bytes := fun (off tg : N) =>
+  bsapp (le off u8) (bsapp (le (nadd (pow2N u32) (n0 (n1 nz))) u8) (le tg u8))
+# zipIdx: entry k gets offsets 12 k and 12 k + 4.
+def exRelaF : ET -> Nat -> Bytes := etRec (fun (e : ET) => Nat -> Bytes) (fun (k : Nat) => bsnil)
+  (fun (i l : Nat) (w : Bit) (t : ET) (r : Nat -> Bytes) (k : Nat) =>
+    bsapp (relaEnt (nmul (n0 (n0 (n1 (n1 nz)))) (ofU k)) (ofU i)) (bsapp (relaEnt (nadd (nmul (n0 (n0 (n1 (n1 nz)))) (ofU k)) (n0 (n0 (n1 nz)))) (ofU l)) (r (succ k))))
+def exRela : ET -> Bytes := fun (E : ET) => exRelaF E zero
+
+def etlen : ET -> Nat := etRec (fun (e : ET) => Nat) zero (fun (i l : Nat) (w : Bit) (t : ET) (r : Nat) => succ r)
+
+# Section names "", ".text", "__ex_table", ".rela__ex_table", ".symtab",
+# ".strtab", ".shstrtab", ".note.GNU-stack", NUL-terminated.
+def sn1 : Bytes := (bscons (n0 (n1 (n1 (n1 (n0 (n1 nz)))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n1 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) bsnil)))))
+def sn2 : Bytes := (bscons (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n1 (n1 (n1 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil))))))))))
+def sn3 : Bytes := (bscons (n0 (n1 (n1 (n1 (n0 (n1 nz)))))) (bscons (n0 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n1 (n1 (n1 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil)))))))))))))))
+def sn4 : Bytes := (bscons (n0 (n1 (n1 (n1 (n0 (n1 nz)))))) (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n1 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n1 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) bsnil)))))))
+def sn5 : Bytes := (bscons (n0 (n1 (n1 (n1 (n0 (n1 nz)))))) (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) bsnil)))))))
+def sn6 : Bytes := (bscons (n0 (n1 (n1 (n1 (n0 (n1 nz)))))) (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n1 (n1 nz))))))) (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) bsnil)))))))))
+def sn7 : Bytes := (bscons (n0 (n1 (n1 (n1 (n0 (n1 nz)))))) (bscons (n0 (n1 (n1 (n1 (n0 (n1 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n1 (n1 (n1 (n0 (n1 nz)))))) (bscons (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons (n0 (n1 (n1 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n1 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n1 (n0 (n1 nz)))))) (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n1 (n1 nz))))))) bsnil)))))))))))))))
+def z0 : Bytes -> Bytes := fun (s : Bytes) => bsapp s (bsone nz)
+def shstr : Bytes := bsapp (z0 bsnil) (bsapp (z0 sn1) (bsapp (z0 sn2) (bsapp (z0 sn3) (bsapp (z0 sn4) (bsapp (z0 sn5) (bsapp (z0 sn6) (z0 sn7)))))))
+# nameOff k = ((shnames.take k).map (size + 1)).sum
+def nameOff1 : N := lenN (z0 bsnil)
+def nameOff2 : N := nadd nameOff1 (lenN (z0 sn1))
+def nameOff3 : N := nadd nameOff2 (lenN (z0 sn2))
+def nameOff4 : N := nadd nameOff3 (lenN (z0 sn3))
+def nameOff5 : N := nadd nameOff4 (lenN (z0 sn4))
+def nameOff6 : N := nadd nameOff5 (lenN (z0 sn5))
+def nameOff7 : N := nadd nameOff6 (lenN (z0 sn6))
+
+def symtab : Bytes -> Bytes := fun (code : Bytes) => bsapp (bzeros u24)
+  (bsapp (bsapp (le nz four) (bsapp (bscons (n1 (n1 nz)) (bscons nz bsnil)) (bsapp (le (n1 nz) two) (bsapp (le nz u8) (le nz u8)))))
+  (bsapp (le (n1 nz) four) (bsapp (bscons (n0 (n1 (n0 (n0 (n1 nz))))) (bscons nz bsnil)) (bsapp (le (n1 nz) two) (bsapp (le nz u8) (le (lenN code) u8))))))
+
+def elfHdr : N -> Bytes := fun (oSh : N) => bsapp (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 nz))))))) (bscons (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons (n0 (n1 nz)) (bscons (n1 nz) (bscons (n1 nz) (bscons nz bsnil)))))))) (bsapp (le nz u8)
+  (bsapp (le (n1 nz) two) (bsapp (le (n0 (n1 (n1 (n1 (n1 (n1 nz)))))) two) (bsapp (le (n1 nz) four) (bsapp (le nz u8) (bsapp (le nz u8)
+  (bsapp (le oSh u8) (bsapp (le nz four) (bsapp (le (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) two) (bsapp (le nz two) (bsapp (le nz two)
+  (bsapp (le (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) two) (bsapp (le (n0 (n0 (n0 (n1 nz)))) two) (le (n0 (n1 (n1 nz))) two))))))))))))))
+
+def elfShs : Bytes -> ET -> N -> N -> N -> N -> N -> N -> Bytes -> Bytes -> N -> Bytes :=
+  fun (code : Bytes) (E : ET) (oText oEx oRela oSym oStr oShs : N) (rela strtab : Bytes) (oSh : N) =>
+  bsapp (shdr nz nz nz nz nz nz nz nz nz nz)
+  (bsapp (shdr nameOff1 (n1 nz) (n0 (n1 (n1 nz))) nz oText (lenN code) nz nz (n0 (n0 (n0 (n0 (n1 nz))))) nz)
+  (bsapp (shdr nameOff2 (n1 nz) (n0 (n1 nz)) nz oEx (nmul (n0 (n0 (n1 (n1 nz)))) (ofU (etlen E))) nz nz (n0 (n0 (n1 nz))) (n0 (n0 (n1 (n1 nz)))))
+  (bsapp (shdr nameOff3 (n0 (n0 (n1 nz))) (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) nz oRela (lenN rela) (n0 (n0 (n1 nz))) (n0 (n1 nz)) (n0 (n0 (n0 (n1 nz)))) (n0 (n0 (n0 (n1 (n1 nz))))))
+  (bsapp (shdr nameOff4 (n0 (n1 nz)) nz nz oSym (lenN (symtab code)) (n1 (n0 (n1 nz))) (n0 (n1 nz)) (n0 (n0 (n0 (n1 nz)))) (n0 (n0 (n0 (n1 (n1 nz))))))
+  (bsapp (shdr nameOff5 (n1 (n1 nz)) nz nz oStr (lenN strtab) nz nz (n1 nz) nz)
+  (bsapp (shdr nameOff6 (n1 (n1 nz)) nz nz oShs (lenN shstr) nz nz (n1 nz) nz)
+  (shdr nameOff7 (n1 nz) nz nz oSh nz nz nz (n1 nz) nz)))))))
+
+def elfObjO : Bytes -> ET -> N -> N -> N -> N -> Bytes -> Bytes -> Bytes -> Bytes :=
+  fun (code : Bytes) (E : ET) (oText oEx oRela oSym : N) (rela strtab body : Bytes) =>
+  bsapp (elfHdr (nadd (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (lenN body))) (bsapp body
+    (elfShs code E oText oEx oRela oSym (nadd oSym (lenN (symtab code))) (nadd (nadd oSym (lenN (symtab code))) (lenN strtab))
+      rela strtab (nadd (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (lenN body))))
+def elfObjL : Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> ET -> Bytes :=
+  fun (code text ex rela strtab : Bytes) (E : ET) =>
+  elfObjO code E (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (nadd (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (lenN text)) (nadd (nadd (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (lenN text)) (lenN ex))
+    (nadd (nadd (nadd (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (lenN text)) (lenN ex)) (lenN rela)) rela strtab
+    (pad8 (bsapp text (bsapp ex (bsapp rela (bsapp (symtab code) (bsapp strtab shstr))))))
+def elfObj : Bytes -> Bytes -> ET -> Bytes := fun (sym code : Bytes) (E : ET) =>
+  elfObjL code (pad8 code) (pad8 (exSec E)) (exRela E) (bsapp (bsone nz) (z0 sym)) E
+
+def object : Bytes -> IL -> N -> BR := fun (sym : Bytes) (C : IL) (base : N) =>
+  xlrRec (fun (r : XLR) => BR) (fun (P : XL) => bbind (encodeAll P) (fun (B : Bytes) => brok (elfObj sym B etnil))) brerr (fnCode C base)
+
+def objectLeaf : Bytes -> XL -> FL -> BR := fun (sym : Bytes) (P : XL) (T : FL) =>
+  bbind (encodeAll P) (fun (B : Bytes) => erRec (fun (r : ER) => BR) (fun (E : ET) => brok (elfObj sym B E)) brerr (exBytes P T))
+
+# copy_from_user leaf.
+def ucCode : XL :=
+  xlcons (xmovI (n0 (n0 (n0 (n1 nz)))) (n0 (n0 (n0 (n1 nz))))) (xlcons (xmovI (n1 (n0 (n0 (n1 nz)))) (n1 nz)) (xlcons (xtest (n0 (n1 nz))) (xlcons (xjz (ofNat seven))
+  (xlcons (xld nz (n0 (n1 (n1 nz)))) (xlcons (xst (n1 (n1 (n1 nz))) nz) (xlcons (xlea (n0 (n1 (n1 nz))) (n0 (n1 (n1 nz))) (n0 (n0 (n0 (n1 nz))))) (xlcons (xlea (n1 (n1 (n1 nz))) (n1 (n1 (n1 nz))) (n0 (n0 (n0 (n1 nz)))))
+  (xlcons (xsubR (n0 (n1 nz)) (n1 (n0 (n0 (n1 nz))))) (xlcons (xjmp (negSucc six)) (xlcons (xmovR nz (n0 (n1 nz))) (x1 xret)))))))))))
+def ucTable : FL := flcons (mkFix four (add five five) no) flnil
+
+# ---------------------------------------------------------------------------
+# Regression: encodings checked against the SDM / objdump bytes.
+
+def bseq : Bytes -> Bytes -> Bit := bytesRec (fun (l : Bytes) => Bytes -> Bit)
+  (bytesRec (fun (l : Bytes) => Bit) yes (fun (y : N) (u : Bytes) (s : Bit) => no))
+  (fun (x : N) (t : Bytes) (r : Bytes -> Bit) => bytesRec (fun (l : Bytes) => Bit) no (fun (y : N) (u : Bytes) (s : Bit) => andB (neq x y) (r u)))
+def brIs : BR -> Bytes -> Bit := fun (r : BR) (b : Bytes) => brRec (fun (x : BR) => Bit) (fun (l : Bytes) => bseq l b) no r
+def z00 : Int := ofNat zero
+
+theorem enc_ret : Holds (brIs (xenc z00 xret) (bscons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) bsnil)) by decide
+theorem enc_movR : Holds (brIs (xenc z00 (xmovR nz (n0 (n1 nz)))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 nz)))))))) bsnil)))) by decide
+theorem enc_ld : Holds (brIs (xenc z00 (xld nz (n0 (n1 (n1 nz))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n1 (n1 nz))) bsnil)))) by decide
+theorem enc_st : Holds (brIs (xenc z00 (xst (n1 (n1 (n1 nz))) nz)) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n1 (n1 (n1 nz))) bsnil)))) by decide
+theorem enc_ld_r13 : Holds (brIs (xenc z00 (xld nz (n1 (n0 (n1 (n1 nz)))))) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons nz bsnil))))) by decide
+theorem enc_ld_r12 : Holds (brIs (xenc z00 (xld nz (n0 (n0 (n1 (n1 nz)))))) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n1 nz))) (bscons (n0 (n0 (n1 (n0 (n0 (n1 nz)))))) bsnil))))) by decide
+theorem enc_leaS : Holds (brIs (xenc z00 (xleaS T GP (n1 (n1 (n1 nz))))) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 nz)))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) bsnil))))) by decide
+theorem enc_lea : Holds (brIs (xenc z00 (xlea (n0 (n1 (n1 nz))) (n0 (n1 (n1 nz))) (n0 (n0 (n0 (n1 nz)))))) (bscons (n0 (n1 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 nz)))))) (bscons (n0 (n1 (n1 nz))) bsnil))))) by decide
+theorem enc_lea_r13 : Holds (brIs (xenc z00 (xlea T (n1 (n0 (n1 (n1 nz)))) nz)) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 nz))) (bscons nz bsnil)))))) by decide
+theorem enc_push : Holds (brIs (xenc z00 (xpush (n0 (n0 (n1 (n1 nz)))))) (bscons (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n1 (n0 (n1 nz))))))) bsnil))) by decide
+theorem enc_pop : Holds (brIs (xenc z00 (xpop (n1 (n1 nz)))) (bscons (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz))))))) bsnil)) by decide
+theorem enc_zero : Holds (brIs (xenc z00 (xzero U)) (bscons (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n1 (n1 nz)))))) (bscons (n1 (n0 (n1 (n1 (n0 (n1 (n1 (n1 nz)))))))) bsnil)))) by decide
+theorem enc_cmovb : Holds (brIs (xenc z00 (xcmovb T U)) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n1 (n1 (n1 (n1 nz)))))))) bsnil))))) by decide
+theorem enc_jz_back : Holds (brIs (xenc (negSucc zero) (xjz z00)) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) bsnil))))))) by decide
+theorem enc_jmp : Holds (brIs (xenc (ofNat five) (xjmp z00)) (bscons (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n0 (n1 nz))) (bscons nz (bscons nz (bscons nz bsnil)))))) by decide
+theorem enc_movI : Holds (brIs (xenc z00 (xmovI GP (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (n1 (n0 (n1 (n0 (n1 (n0 (n1 nz))))))) (bscons (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n0 (n1 (n1 nz)))))) (bscons (n0 (n1 (n0 (n0 (n0 (n1 nz)))))) (bscons (n1 (n0 (n0 (n0 (n1 nz))))) bsnil))))))))))) by decide
+theorem enc_ldz1 : Holds (brIs (xenc z00 (xldz (n1 nz) nz T)) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) (bscons (n0 (n1 (n1 nz))) bsnil))))) by decide
+theorem enc_ldz4 : Holds (brIs (xenc z00 (xldz (n0 (n0 (n1 nz))) nz T)) (bscons (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n1 (n1 nz))) bsnil)))) by decide
+theorem enc_stn2 : Holds (brIs (xenc z00 (xstn (n0 (n1 nz)) T (n0 (n1 (n1 nz))))) (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 nz)))))) bsnil))))) by decide
+theorem enc_stn1 : Holds (brIs (xenc z00 (xstn (n1 nz) T (n0 (n1 (n1 nz))))) (bscons (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 nz)))))) bsnil)))) by decide
+theorem enc_mfence : Holds (brIs (xenc z00 xmfence) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))) bsnil)))) by decide
+def brErr : BR -> Bit := brRec (fun (x : BR) => Bit) (fun (l : Bytes) => no) yes
+theorem enc_lea_rsp_idx : Holds (brErr (xenc z00 (xlea T GP RSP))) by decide
+theorem enc_ldz3 : Holds (brErr (xenc z00 (xldz (n1 (n1 nz)) nz T))) by decide
