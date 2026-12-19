@@ -1,0 +1,94 @@
+import ColdSetup
+import ColdBranch
+import ColdStore
+import ColdLong
+import ColdPages
+import ColdGates
+import ColdCount
+
+# Down, test, step and first slot are the exact expressions of the linked
+# programs. Keep the 32-bit and 64-bit ALU cases separate.
+def cLeafDown (W M : Type1) (e : XEnv W M XTest) : W -> W :=
+  kgDec W M e
+def cLeafTest (W M : Type1) (e : XEnv W M XTest) : W -> XBit :=
+  fun (c : W) => kgBit W M e (cLeafDown W M e c)
+def cLeafNext (W M : Type1) (e : XEnv W M XTest) : W -> W :=
+  fun (i : W) => kgAdd W M e i (kgLit W M e b08 b00 b00 b00)
+def cLeafCX (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e b00 b04 b00 b00
+def cLeafDI (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e b00 bb0 b12 b00
+
+def cPageDown (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (c : W) => alu b02 c (kLit W M e (x4 b01 b00 b00 b00))
+def cPageTest (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> XBit :=
+  fun (c : W) => xEq W M XTest e (cPageDown W M e alu c) (kLit W M e xZero)
+def cPageNext (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (i : W) => alu b01 i (kLit W M e (x4 b08 b00 b00 b00))
+def cPageCX (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e bfe b05 b00 b00
+def cPageDI (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e b10 b80 b12 b00
+
+def cGateDown (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (c : W) => alu b09 c (kLit W M e (x4 b01 b00 b00 b00))
+def cGateTest (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> XBit :=
+  fun (c : W) => xEq W M XTest e (cGateDown W M e alu c) (kLit W M e xZero)
+def cGateNext (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (i : W) => alu b01 i (kLit W M e (x4 b10 b00 b00 b00))
+def cGateCX (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x4 b21 b00 b00 b00)
+def cGateDI (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x4 b70 b30 b12 b00)
+
+def cTop (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x4 b00 bd0 b16 b00)
+
+# Complete leaf scan. The non-store branches preserve the live index;
+# only the store back-edge consumes one unit of its countdown.
+theorem cLeaves (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (keep : M -> Prop) (goal : XState W M -> Prop) (slots pages : CSlot W)
+    (bits : forall (v : W), RBit (kgBit W M e v))
+    (leaf : CStep W M keep goal (kAddr W M e b92 b00) (kgLeaf W M e get put) slots)
+    (data : CStep W M keep goal (kAddr W M e bae b00) (kgData W M e get put) slots)
+    (store : CStep W M keep goal (kAddr W M e bb9 b00) (kgStore W M e get put) slots)
+    (flow : CFlow W (cLeafDown W M e) (cLeafNext W M e) (cLeafTest W M e) xTrue slots)
+    (seed : forall (s : W), pages (cPageCX W M e) (cPageDI W M e) s)
+    (cx : W) (count : CCount W (cLeafDown W M e) (cLeafTest W M e) xTrue xFalse cx)
+    (rest : CAt W M keep goal (kAddr W M e bd8 b00) pages (cPageCX W M e)) :
+    CAt W M keep goal (kAddr W M e b92 b00) slots cx :=
+  let visit := CAt W M keep goal (kAddr W M e b92 b00) slots;
+  let branch := cBranch W M e get put keep goal slots bits leaf data;
+  count visit
+    (fun (x : W) (stop : CIs xFalse (cLeafTest W M e x)) =>
+      branch x (cStoreExit W M e get put keep goal slots store pages seed x stop rest))
+    (fun (x : W) (go : CIs xTrue (cLeafTest W M e x)) (tail : visit (cLeafDown W M e x)) =>
+      branch x (cStoreBack W M e get put keep goal slots store flow x go tail))
+
+# A single backward derivation, ending in the hardware stack at the
+# direct-call site. No path, amount of fuel or quantified progress law.
+theorem cControl (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (narrow : W -> W) (alu : XByte -> W -> W -> W)
+    (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+    (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+    (keep after : M -> Prop) (goal : XState W M -> Prop) (arg : W)
+    (saved : forall (m : M), after m -> CWord W arg (get b03 m))
+    (leaves large gates : CSlot W)
+    (bits : forall (v : W), RBit (kgBit W M e v))
+    (setup : CStep W M keep goal (kAddr W M e b0c b00) (kgSetup W M e get put) (cFree W))
+    (leaf : CStep W M keep goal (kAddr W M e b92 b00) (kgLeaf W M e get put) leaves)
+    (data : CStep W M keep goal (kAddr W M e bae b00) (kgData W M e get put) leaves)
+    (store : CStep W M keep goal (kAddr W M e bb9 b00) (kgStore W M e get put) leaves)
+    (pages : CStep W M keep goal (kAddr W M e bd8 b00) (kmPagesOp W M e get put narrow alu sys cr lo hi msr out) large)
+    (long : CChange W M keep after goal (kAddr W M e b25 b01) (kmLongOp W M e get put narrow alu sys cr lo hi msr out) (cFree W))
+    (gate : CStep W M after goal (kAddr W M e b87 b01) (kmGateOp W M e get put narrow alu sys cr lo hi msr out) gates)
+    (seedLeaf : forall (s : W), leaves (cLeafCX W M e) (cLeafDI W M e) s)
+    (flowLeaf : CFlow W (cLeafDown W M e) (cLeafNext W M e) (cLeafTest W M e) xTrue leaves)
+    (countLeaf : CCount W (cLeafDown W M e) (cLeafTest W M e) xTrue xFalse (cLeafCX W M e))
+    (seedPage : forall (s : W), large (cPageCX W M e) (cPageDI W M e) s)
+    (flowPage : CFlow W (cPageDown W M e alu) (cPageNext W M e alu) (cPageTest W M e alu) xFalse large)
+    (countPage : CCount W (cPageDown W M e alu) (cPageTest W M e alu) xFalse xTrue (cPageCX W M e))
+    (seedGate : gates (cGateCX W M e) (cGateDI W M e) (cTop W M e))
+    (flowGate : CFlow W (cGateDown W M e alu) (cGateNext W M e alu) (cGateTest W M e alu) xFalse gates)
+    (countGate : CCount W (cGateDown W M e alu) (cGateTest W M e alu) xFalse xTrue (cGateCX W M e))
+    (stack : forall (c i s : W), gates c i s -> CWord W (cTop W M e) s)
+    (call : CAll W M after goal (kAddr W M e b06 b02) (cHandoff W (cTop W M e) arg)) :
+    CAll W M keep goal (kAddr W M e b0c b00) (cFree W) :=
+  let idt := cGates W M e get put narrow alu sys cr lo hi msr out after goal gates arg saved gate stack flowGate (cGateCX W M e) countGate call;
+  let mode := cLong W M e get put narrow alu sys cr lo hi msr out keep after goal gates long seedGate idt;
+  let region := cPages W M e get put narrow alu sys cr lo hi msr out keep goal large pages flowPage (cPageCX W M e) countPage mode;
+  let start := cLeaves W M e get put keep goal leaves large bits leaf data store flowLeaf seedPage (cLeafCX W M e) countLeaf region;
+  cSetup W M e get put keep goal leaves setup seedLeaf start

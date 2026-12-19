@@ -114,7 +114,7 @@ while (( $# )); do
   od -An -v -tx1 -- "$file" >"$work/bytes"
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
-      -v kernel="$kernel" -v roots="$roots" -v artifact="$file" \
+      -v kernel="$kernel" -v launch="$work/Launched.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
       -f "$q/QuoteRows.awk" -f "$q/QuoteImage.awk" >"$work/unit"
@@ -170,7 +170,7 @@ join
 closure() {
   local root=$1 name
   shift
-  prove "$work/$root.form"
+  prove "$work/$root.form" || return 1
   for name; do
     if ! grep -Fxq "checked $name by term" "$work/$root.form.log"; then
       echo "incomplete machine evidence: $root.$name" >&2
@@ -179,14 +179,27 @@ closure() {
   done
 }
 if (( kernel )); then
-  closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret
-  closure ServiceMasks rServiceMasksChecked randomFramewallRead RegisterFramekSaveFP
-  closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot
-  closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy
-  closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
-    kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect
+  # Expensive, independent static theorems share the same concurrency
+  # ceiling as the row bundles. All jobs are joined before acceptance.
+  closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &
+  pids+=("$!")
   closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
-    kInstalled kExecute kReset kRunning kFromBoot
+    kInstalled kExecute kReset kRunning kFromBoot &
+  pids+=("$!")
+  (
+    closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
+    closure ServiceMasks rServiceMasksChecked randomFramewallRead RegisterFramekSaveFP &&
+    closure ColdKernel cEntryFixed cEntryPC cEntryRead cContinue cFollow cKernel &&
+    closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy
+  ) &
+  pids+=("$!")
+  (
+    closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&
+    closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
+      kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect
+  ) &
+  pids+=("$!")
+  join
 fi
 awk -v n="$(cat "$work/expected")" '
   $1=="checked" && $2~/^Bound[0-9]+$/ {

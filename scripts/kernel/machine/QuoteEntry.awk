@@ -11,7 +11,7 @@ function entryPart(pc,end,expected,    loc) {
         emit("EntryMatch pcAfterPush (x8 " le32(pc+24) " b00 b00 b00 b00) := entrySame pcAfterPush")
     entryNext=end
 }
-function entryCall(pc,name,    target,d,loc,stmt) {
+function entryCall(pc,name,    target,d,loc,stmt,lane) {
     target=sym[name]
     if (target<1050303 || target>=textHi) reject("bad entry call: " name)
     entryPin("fk_1_" name,target)
@@ -22,6 +22,19 @@ function entryCall(pc,name,    target,d,loc,stmt) {
     # retain the incoming register file across the bare CALL instruction.
     loc=site(pc,5); stmt="(sCall0 (xS32 " d "))"
     emit("FReady " loc " xId xId " stmt " fTop := fClaim " loc " xId xId " stmt " fTop"         " (xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")) (xReadsId " stmt ") xVisibleId (fDirectOK (xS32 " d "))")
+    if (name=="kernelStart") {
+        # The proved startup reaches its first generated procedure via
+        # this positive rel32. Quote the file and the symbol separately;
+        # Form computes the destination by adding the displacement.
+        if (!launch || pc!=1049094 || target<pc+5 || target-pc-5>=65536)
+            reject("unsupported entry displacement")
+        split(d,lane," ")
+        print "import ColdLink\n" > launch
+        print "theorem broughtUp : CLaunched " loc \
+              " (x8 " le32(pc+5) " b00 b00 b00 b00) (x8 " le32(target) " b00 b00 b00 b00) :=" \
+              " cLaunch " lane[1] " " lane[2] > launch
+        close(launch)
+    }
     entryNext=pc+5
 }
 function entryProof(first,    name,i) {

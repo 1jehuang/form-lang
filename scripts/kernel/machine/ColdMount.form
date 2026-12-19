@@ -1,0 +1,110 @@
+import ColdDistances
+import ColdFinite
+import ColdOffsets
+import ColdSlice
+import GateState
+
+# One static image [0x10000c, 0x10020b), ending just after CALL. These
+# are not separately supplied execution blocks or observations of live RAM.
+def cAtGate (a b : XByte) : XTape := xJoin entrybootGate (cOpcode a b)
+def cAtLong (a b : XByte) : XTape := xJoin entrybootLong (cAtGate a b)
+def cAtPages (a b : XByte) : XTape := xJoin entrybootPages (cAtLong a b)
+def cAtStore (a b : XByte) : XTape := xJoin entrybootLeafStore (cAtPages a b)
+def cAtData (a b : XByte) : XTape := xJoin entrybootLeafData (cAtStore a b)
+def cAtLeaf (a b : XByte) : XTape := xJoin entrybootLeaf (cAtData a b)
+def cAtSetup (a b : XByte) : XTape := xJoin entrySetup (cAtLeaf a b)
+
+def CEnabled (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (port : KPort W M)
+    (pc : W) (t : XTape) (d : KDecode W M) : Prop :=
+  forall (m : M), FKeep W M byte win image m -> port m pc (xEnd W inc pc t) e d
+
+theorem cMount (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (port : KPort W M)
+    (pc : W) (t : XTape) (d : KDecode W M)
+    (enabled : CEnabled W M e byte inc win image port pc t d)
+    (covered : CCover W M byte inc win image pc t) :
+    CMounted W M e byte inc win image port pc t d :=
+  fun (P : Prop) (k : CCover W M byte inc win image pc t ->
+      CEnabled W M e byte inc win image port pc t d -> P) => k covered enabled
+
+# The length of every actual tape must put the next fetch exactly at
+# the PC used by its corresponding operational lemma.
+def CMountAll : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (port : KPort W M) (a b : XByte)
+    (small big : KDecode W M) (next : CSuccessor W M e inc)
+    (setup : CEnabled W M e byte inc win image port (kAddr W M e b0c b00) entrySetup small)
+    (leaf : CEnabled W M e byte inc win image port (kAddr W M e b92 b00) entrybootLeaf small)
+    (data : CEnabled W M e byte inc win image port (kAddr W M e bae b00) entrybootLeafData small)
+    (store : CEnabled W M e byte inc win image port (kAddr W M e bb9 b00) entrybootLeafStore small)
+    (pages : CEnabled W M e byte inc win image port (kAddr W M e bd8 b00) entrybootPages big)
+    (long : CEnabled W M e byte inc win image port (kAddr W M e b25 b01) entrybootLong big)
+    (gate : CEnabled W M e byte inc win image port (kAddr W M e b87 b01) entrybootGate big)
+    (whole : CLoaded W M byte inc win image (kAddr W M e b0c b00) (cAtSetup a b))
+    (P : Prop) (k :
+      CMounted W M e byte inc win image port (kAddr W M e b0c b00) entrySetup small ->
+      CMounted W M e byte inc win image port (kAddr W M e b92 b00) entrybootLeaf small ->
+      CMounted W M e byte inc win image port (kAddr W M e bae b00) entrybootLeafData small ->
+      CMounted W M e byte inc win image port (kAddr W M e bb9 b00) entrybootLeafStore small ->
+      CMounted W M e byte inc win image port (kAddr W M e bd8 b00) entrybootPages big ->
+      CMounted W M e byte inc win image port (kAddr W M e b25 b01) entrybootLong big ->
+      CMounted W M e byte inc win image port (kAddr W M e b87 b01) entrybootGate big ->
+      CCover W M byte inc win image (kLit W M e cSite) (cOpcode a b) -> P),
+    P
+
+theorem cMountAll : CMountAll :=
+  fun (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (port : KPort W M) (a b : XByte)
+    (small big : KDecode W M) (next : CSuccessor W M e inc)
+    (setup : CEnabled W M e byte inc win image port (kAddr W M e b0c b00) entrySetup small)
+    (leaf : CEnabled W M e byte inc win image port (kAddr W M e b92 b00) entrybootLeaf small)
+    (data : CEnabled W M e byte inc win image port (kAddr W M e bae b00) entrybootLeafData small)
+    (store : CEnabled W M e byte inc win image port (kAddr W M e bb9 b00) entrybootLeafStore small)
+    (pages : CEnabled W M e byte inc win image port (kAddr W M e bd8 b00) entrybootPages big)
+    (long : CEnabled W M e byte inc win image port (kAddr W M e b25 b01) entrybootLong big)
+    (gate : CEnabled W M e byte inc win image port (kAddr W M e b87 b01) entrybootGate big)
+    (whole : CLoaded W M byte inc win image (kAddr W M e b0c b00) (cAtSetup a b))
+    (P : Prop) (k :
+      CMounted W M e byte inc win image port (kAddr W M e b0c b00) entrySetup small ->
+      CMounted W M e byte inc win image port (kAddr W M e b92 b00) entrybootLeaf small ->
+      CMounted W M e byte inc win image port (kAddr W M e bae b00) entrybootLeafData small ->
+      CMounted W M e byte inc win image port (kAddr W M e bb9 b00) entrybootLeafStore small ->
+      CMounted W M e byte inc win image port (kAddr W M e bd8 b00) entrybootPages big ->
+      CMounted W M e byte inc win image port (kAddr W M e b25 b01) entrybootLong big ->
+      CMounted W M e byte inc win image port (kAddr W M e b87 b01) entrybootGate big ->
+      CCover W M byte inc win image (kLit W M e cSite) (cOpcode a b) -> P) =>
+  let mount := cMount W M e byte inc win image port;
+  whole P (fun (cover : W -> XTape -> Prop) (cut : CSub W inc cover)
+      (initial : cover (kAddr W M e b0c b00) (cAtSetup a b))
+      (give : forall (q : W) (b : XTape), cover q b -> CCover W M byte inc win image q b) =>
+  cut (kAddr W M e b0c b00) entrySetup (cAtLeaf a b) cTapeSetup initial
+    (kAddr W M e b92 b00) (cEndSetup W M e inc next) P
+    (fun (slotsetup : cover (kAddr W M e b0c b00) entrySetup) (rest1 : cover (kAddr W M e b92 b00) (cAtLeaf a b)) =>
+  cut (kAddr W M e b92 b00) entrybootLeaf (cAtData a b) cTapebootLeaf rest1
+    (kAddr W M e bae b00) (cEndLeaf W M e inc next) P
+    (fun (slotleaf : cover (kAddr W M e b92 b00) entrybootLeaf) (rest2 : cover (kAddr W M e bae b00) (cAtData a b)) =>
+  cut (kAddr W M e bae b00) entrybootLeafData (cAtStore a b) cTapebootLeafData rest2
+    (kAddr W M e bb9 b00) (cEndData W M e inc next) P
+    (fun (slotdata : cover (kAddr W M e bae b00) entrybootLeafData) (rest3 : cover (kAddr W M e bb9 b00) (cAtStore a b)) =>
+  cut (kAddr W M e bb9 b00) entrybootLeafStore (cAtPages a b) cTapebootLeafStore rest3
+    (kAddr W M e bd8 b00) (cEndStore W M e inc next) P
+    (fun (slotstore : cover (kAddr W M e bb9 b00) entrybootLeafStore) (rest4 : cover (kAddr W M e bd8 b00) (cAtPages a b)) =>
+  cut (kAddr W M e bd8 b00) entrybootPages (cAtLong a b) cTapebootPages rest4
+    (kAddr W M e b25 b01) (cEndPages W M e inc next) P
+    (fun (slotpages : cover (kAddr W M e bd8 b00) entrybootPages) (rest5 : cover (kAddr W M e b25 b01) (cAtLong a b)) =>
+  cut (kAddr W M e b25 b01) entrybootLong (cAtGate a b) cTapebootLong rest5
+    (kAddr W M e b87 b01) (cEndLong W M e inc next) P
+    (fun (slotlong : cover (kAddr W M e b25 b01) entrybootLong) (rest6 : cover (kAddr W M e b87 b01) (cAtGate a b)) =>
+  cut (kAddr W M e b87 b01) entrybootGate (cOpcode a b) cTapebootGate rest6
+    (kLit W M e cSite) (cEndGate W M e inc next) P
+    (fun (slotgate : cover (kAddr W M e b87 b01) entrybootGate) (rest7 : cover (kLit W M e cSite) (cOpcode a b)) =>
+    k
+      (mount (kAddr W M e b0c b00) entrySetup small setup (give (kAddr W M e b0c b00) entrySetup slotsetup))
+      (mount (kAddr W M e b92 b00) entrybootLeaf small leaf (give (kAddr W M e b92 b00) entrybootLeaf slotleaf))
+      (mount (kAddr W M e bae b00) entrybootLeafData small data (give (kAddr W M e bae b00) entrybootLeafData slotdata))
+      (mount (kAddr W M e bb9 b00) entrybootLeafStore small store (give (kAddr W M e bb9 b00) entrybootLeafStore slotstore))
+      (mount (kAddr W M e bd8 b00) entrybootPages big pages (give (kAddr W M e bd8 b00) entrybootPages slotpages))
+      (mount (kAddr W M e b25 b01) entrybootLong big long (give (kAddr W M e b25 b01) entrybootLong slotlong))
+      (mount (kAddr W M e b87 b01) entrybootGate big gate (give (kAddr W M e b87 b01) entrybootGate slotgate))
+      (give (kLit W M e cSite) (cOpcode a b) rest7)))))))))

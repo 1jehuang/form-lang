@@ -1,0 +1,66 @@
+import ColdLogic
+import ModeGate
+
+theorem cPagesCases (W : Type1) (down : W -> W) (test : W -> XBit)
+    (cx : W) (count : CCount W down test xFalse xTrue cx) (A : W -> Prop)
+    (advance : forall (c : W),
+      (forall (Q : XBit -> Prop), Q xTrue -> (CIs xFalse (test c) -> A (down c) -> Q xFalse) -> Q (test c)) -> A c) : A cx :=
+  count A
+    (fun (c : W) (guard : CIs xTrue (test c)) => advance c
+      (fun (Q : XBit -> Prop) (leave : Q xTrue) (back : CIs xFalse (test c) -> A (down c) -> Q xFalse) => guard Q leave))
+    (fun (c : W) (guard : CIs xFalse (test c)) (ih : A (down c)) => advance c
+      (fun (Q : XBit -> Prop) (leave : Q xTrue) (back : CIs xFalse (test c) -> A (down c) -> Q xFalse) => guard Q (back guard ih)))
+
+theorem cPages (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (narrow : W -> W) (alu : XByte -> W -> W -> W) (sys : XByte -> M -> W -> M)
+    (cr : M -> W) (lo hi : M -> W -> W) (msr : M -> W -> W -> W -> M)
+    (out : M -> XByte -> W -> M) (keep : M -> Prop) (goal : XState W M -> Prop)
+    (slots : CSlot W)
+    (step : CStep W M keep goal (kAddr W M e bd8 b00)
+      (kmPagesOp W M e get put narrow alu sys cr lo hi msr out) slots)
+    (flow : CFlow W (fun (c : W) => alu b02 c (kLit W M e (x4 b01 b00 b00 b00)))
+      (fun (i : W) => alu b01 i (kLit W M e (x4 b08 b00 b00 b00)))
+      (fun (c : W) => xEq W M XTest e (alu b02 c (kLit W M e (x4 b01 b00 b00 b00))) (kLit W M e xZero)) xFalse slots)
+    (cx : W)
+    (count : CCount W (fun (c : W) => alu b02 c (kLit W M e (x4 b01 b00 b00 b00)))
+      (fun (c : W) => xEq W M XTest e (alu b02 c (kLit W M e (x4 b01 b00 b00 b00))) (kLit W M e xZero)) xFalse xTrue cx)
+    (rest : CAll W M keep goal (kAddr W M e b25 b01) (cFree W)) :
+    CAt W M keep goal (kAddr W M e bd8 b00) slots cx :=
+  let lit := kLit W M e;
+  let down := (fun (c : W) => alu b02 c (kLit W M e (x4 b01 b00 b00 b00)));
+  let test := (fun (c : W) => xEq W M XTest e (alu b02 c (kLit W M e (x4 b01 b00 b00 b00))) (kLit W M e xZero));
+  let here := kAddr W M e bd8 b00;
+  let there := kAddr W M e b25 b01;
+  let atPage := CAt W M keep goal here slots;
+  cPagesCases W down test cx count atPage
+    (fun (c : W)
+      (choose : forall (Q : XBit -> Prop) (leave : Q xTrue) (back : CIs xFalse (test c) -> atPage (down c) -> Q xFalse), Q (test c))
+      (m : M) (bp sp ax di si dx r8 r9 : W) (cf zf : XBit) (ok : slots c di sp) (held : keep m) =>
+    step m bp sp ax di si dx c r8 r9 cf zf ok held (
+    let i := alu b01 di (lit (x4 b08 b00 b00 b00));
+    let a := alu b01 ax (lit (x4 b00 b00 b20 b00));
+    (fun (t : M) =>
+    (fun (u : M) =>
+    (fun (j : W) =>
+    (fun (d : W) =>
+    (fun (v : M) =>
+    (fun (z : W) =>
+    let w := sys b11 (sys b00 v z) (lit (x4 b25 b01 b10 b00));
+    let carry := xLt W M XTest e i (narrow di);
+    let zero := xEq W M XTest e i (lit xZero);
+    let P := fun (b : XBit) => COut W M keep goal (fun (k : XOut W M XTest) =>
+      b (kmExit W M) (kmNext W M z (get b03 m) j d i sp w) (kmBack W M a (get b03 m) (down c) dx i sp t)
+        (fun (aa bb cc dd ii ss : W) (mm : M) => k mm bp ss here aa ii si dd cc r8 r9 (xLt W M XTest e ii (narrow di)) (xEq W M XTest e ii (lit xZero)))
+        (fun (aa bb cc dd ii ss : W) (mm : M) => k mm bp ss there aa ii si dd cc r8 r9 xFalse xFalse));
+      (choose P
+        (cAtRet W M keep goal there (cFree W) j (rest j) w bp sp z i si d r8 r9 xFalse xFalse (fun (R : Prop) (r : R) => r))
+        (fun (stay : CIs xFalse (test c)) (ih : atPage (down c)) =>
+          cAtRet W M keep goal here slots (down c) ih t bp sp a i si dx r8 r9 carry zero (flow c di sp ok stay))))
+      (alu b05 (alu b04 (cr v) (lit (x4 bf3 bff bff bff))) (lit (x4 b23 b00 b01 b80))))
+      (sys b10 (msr u j d (alu b05 (lo u j) (lit (x4 b01 b09 b00 b00)))) (lit (x4 b38 b20 b12 b00))))
+      (hi u j))
+      (lit (x4 b80 b00 b00 bc0)))
+      (sys b03 (sys b04 t (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))))
+      (xWr W M XTest e b04 (xWr W M XTest e b04 m di ax)
+      (alu b01 di (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))))
+    )

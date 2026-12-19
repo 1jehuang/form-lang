@@ -1,0 +1,117 @@
+import ColdRange
+import ColdBX
+import GatePhysical
+import GateWindow
+import FrameBytes
+
+# A physical execution into a specified set of states. Witnesses include
+# the complete ordered fetch tape. No source path occurs in this type.
+def CRun (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M)
+    (post : XState W M -> Prop) (s : XState W M) : Prop := forall (P : Prop),
+  (forall (t : XState W M) (h : XVisits W), KPhysical W M cpu fetch s t h -> post t -> P) -> P
+
+theorem cHere (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M)
+    (post : XState W M -> Prop) (s : XState W M) (end : post s) : CRun W M cpu fetch post s :=
+  fun (P : Prop) (k : forall (t : XState W M) (h : XVisits W), KPhysical W M cpu fetch s t h -> post t -> P) =>
+    k s (xDone W) (kBase W M cpu fetch s) end
+
+theorem cPrepend (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) (post : XState W M -> Prop)
+    (s : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (p : KOp W M)
+    (here : XLocated W M s m pc) (loaded : fetch m pc b n e) (op : cpu m pc n e b p)
+    (later : CRun W M cpu fetch post (kRun W M p s)) : CRun W M cpu fetch post s :=
+  fun (P : Prop) (k : forall (t : XState W M) (h : XVisits W), KPhysical W M cpu fetch s t h -> post t -> P) =>
+    later P (fun (t : XState W M) (h : XVisits W) (run : KPhysical W M cpu fetch (kRun W M p s) t h) =>
+      k t (xVisit W pc b n h) (kNext W M cpu fetch s t m pc b n e p h here loaded op run))
+
+# Instruction fetch at this stage uses a uniform word and RAM algebra.
+# Availability of the raw interpretation is a local ISA precondition.
+def cFetch (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte) (inc : W -> W) : XFetch W M :=
+  xFetch W M byte inc (fun (m : M) (p : W) (b : XTape) => e)
+def CCover (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (pc : W) (b : XTape) : Prop :=
+  XPairP (KMSpan W win inc pc b) (XLoaded W M byte inc image pc b)
+
+theorem cLiveLoad (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image m : M) (pc : W) (b : XTape)
+    (initial : CCover W M byte inc win image pc b) (fin : XFiniteTape b)
+    (same : FKeep W M byte win image m) : cFetch W M e byte inc m pc b (xEnd W inc pc b) e :=
+  let n := xEnd W inc pc b;
+  initial (cFetch W M e byte inc m pc b n e)
+    (fun (span : KMSpan W win inc pc b) (bytes : XLoaded W M byte inc image pc b)
+        (P : Prop) (k : XLoaded W M byte inc m pc b ->
+          (forall (Q : W -> XEnv W M XTest -> Prop), Q n e -> Q n e) -> P) =>
+      k (KMRead W M byte inc win image m same b fin pc span bytes)
+        (fun (Q : W -> XEnv W M XTest -> Prop) (q : Q n e) => q))
+
+theorem cUnproject (W M : Type1) (d : KDecode W M) (e : XEnv W M XTest) (b : XTape)
+    (op : KOp W M) (ready : KReady W M d e b xId xId op) : d b op :=
+  ready (d b) (fun (p : KOp W M) (r : d b p) (vis : XVisible xId)
+    (live : KReads W M xId (kAfter W M e p xId)) => r)
+
+def CPair (M : Type1) (a b : M -> Prop) : M -> Prop := fun (m : M) => XPairP (a m) (b m)
+
+theorem cBothSafe (W M : Type1) (a b : M -> Prop) (s : XState W M)
+    (left : RSafe W M a s) (right : RSafe W M b s) : CStable W M (CPair M a b) s :=
+  fun (m : M) (pc : W) (here : XLocated W M s m pc) (Q : Prop) (k : a m -> b m -> Q) =>
+    k (rAt W M a s left m pc here) (rAt W M b s right m pc here)
+
+def CMounted (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte) (inc : W -> W)
+    (win : W -> Prop) (image : M) (port : KPort W M) (pc : W) (b : XTape) (d : KDecode W M) : Prop :=
+  XPairP (CCover W M byte inc win image pc b)
+    (forall (m : M), FKeep W M byte win image m -> port m pc (xEnd W inc pc b) e d)
+
+# The native kernel beta-normalizes even the interiors of proofs. Case
+# splitting on a known binary observation lets us compose already-checked
+# lemmas without re-executing each proof on every operand of the image.
+# Both branches require the **same** proof of P. No extra premise.
+def CReuse : Prop := forall (P : Prop), P -> P
+theorem cReuse (v : XBit) (binary : RBit v) : CReuse :=
+  fun (P : Prop) (h : P) => binary (fun (z : XBit) => P) h h
+
+# The induction premise is not a source step or a fetch over future RAM.
+# Discharge it with the installed decoder, its independent local store
+# proof, the static permissions and the initially loaded bytes.
+def COne : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte) (inc : W -> W)
+    (win : W -> Prop) (image : M) (port : KPort W M) (post : XState W M -> Prop)
+    (law : FWriteLaw W M e byte inc) (pre after : M -> Prop) (pc : W) (b : XTape) (d : KDecode W M)
+    (op : KOp W M) (slots : CSlot W) (g : RMask W M) (fin : XFiniteTape b)
+    (mount : CMounted W M e byte inc win image port pc b d)
+    (ready : KReady W M d e b xId xId op) (plan : RPlan W M e op g)
+    (effect : CEffect W M pre after op)
+    (allow : COK W M (fAway W inc win) (FKeep W M byte win image) pc slots g),
+    CChange W M (CPair M (FKeep W M byte win image) pre) (CPair M (FKeep W M byte win image) after)
+      (CRun W M (kMachine W M port) (cFetch W M e byte inc) post) pc op slots
+
+theorem cStep : COne :=
+  fun (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte) (inc : W -> W)
+    (win : W -> Prop) (image : M) (port : KPort W M) (post : XState W M -> Prop)
+    (law : FWriteLaw W M e byte inc) (pre after : M -> Prop) (pc : W) (b : XTape) (d : KDecode W M)
+    (op : KOp W M) (slots : CSlot W) (g : RMask W M) (fin : XFiniteTape b)
+    (mount : CMounted W M e byte inc win image port pc b d)
+    (ready : KReady W M d e b xId xId op) (plan : RPlan W M e op g)
+    (effect : CEffect W M pre after op)
+    (allow : COK W M (fAway W inc win) (FKeep W M byte win image) pc slots g) =>
+  let cpu := kMachine W M port;
+  let fetch := cFetch W M e byte inc;
+  let n := xEnd W inc pc b;
+  let ok := fAway W inc win;
+  let keep := FKeep W M byte win image;
+  let goal := CRun W M cpu fetch post;
+  let writes := fStores W M e byte inc win image law;
+  mount (CChange W M (CPair M keep pre) (CPair M keep after) goal pc op slots)
+    (fun (text : CCover W M byte inc win image pc b) (mode : forall (m : M), keep m -> port m pc n e d)
+        (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit) (slot : slots cx di sp) (pair : CPair M keep pre m)
+        (next : COut W M (CPair M keep after) goal (kRun W M op (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))) =>
+      let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+      pair (goal s) (fun (same : keep m) (before : pre m) =>
+      let guard := allow m bp sp ax di si dx cx r8 r9 cf zf slot same;
+      cPrepend W M cpu fetch post s m pc b n e op
+        (fun (k : M -> W -> XTest) (P : XTest -> Prop) (p : P (k m pc)) => p)
+        (cLiveLoad W M e byte inc win image m pc b text fin same)
+        (fun (P : Prop) (user : kX86 W M e n b op -> P)
+            (arch : forall (r : KDecode W M), port m pc n e r -> r b op -> P) =>
+          arch d (mode m same) (cUnproject W M d e b op ready))
+        (next (cBothSafe W M keep after (kRun W M op s)
+          (plan ok keep writes m bp sp pc ax di si dx cx r8 r9 cf zf same guard)
+          (effect m bp sp pc ax di si dx cx r8 r9 cf zf before)))))

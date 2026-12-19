@@ -77,6 +77,24 @@ class LinkedBytes(unittest.TestCase):
             ('GateEdges', 'GateEdges', 'kAddr W M e b30 b04', 'kAddr W M e b31 b04', 'keSysReady'),
         ], unique=False)
 
+    def test_boot_progress(self):
+        self.check_mutations([
+            ('ColdPages', 'ColdPages', 'xZero)) xFalse xTrue cx)',
+             'xZero)) xTrue xFalse cx)', 'cPages'),
+            ('ColdGates', 'ColdGates', 'xZero))) xFalse xTrue cx)',
+             'xZero))) xTrue xFalse cx)', 'cGates'),
+            ('ColdLong', 'ColdLong', 'b70 b30 b12 b00))\n      (kLit',
+             'b70 b30 b13 b00))\n      (kLit', 'cLong'),
+            ('ColdBXLong', 'ColdBXLong', 'CToken W M get (narrow arg)',
+             'CToken W M get arg', 'cBXLong'),
+            ('ColdTarget', 'ColdTarget', 'cReturn) (xEnd W inc',
+             'cReturn) (xEnd W (fun (x : W) => x)', 'cReturnPC'),
+            ('ColdCall', 'ColdCall', 'kStore W M e m sp (kLit W M e cReturn)',
+             'kStore W M e m sp (kLit W M e cSite)', 'cFrame'),
+            ('ColdFinite', 'ColdFinite', 'cFin10 bfa bfc bc7 b05',
+             'cFin10 bfb bfc bc7 b05', 'cTapeSetup'),
+        ])
+
     def test_write_guards(self):
         self.check_mutations([
             ('PageFrame', 'PageFrame', 'RPut W M keep put ->\n      ok b04 (kgLit',
@@ -217,11 +235,41 @@ class LinkedBytes(unittest.TestCase):
         script.write_text(script.read_text().replace(pin, digest()))
         reject(PROOF)
 
+    def test_boot_target(self):
+        # Keep the real instruction intact. A bad destination in the
+        # launch assertion itself must also be rejected, even though
+        # all single-instruction and opcode checks can still succeed.
+        ret, _ = locate(KERNEL, 'bootFatal')
+        code = KERNEL.read_bytes()[ret - 5:ret]
+        self.assertEqual(code[0], 0xe8)
+        self.assertEqual(code[3:], bytes(2))
+        symbols = subprocess.check_output(['nm', '-n', KERNEL], text=True).splitlines()
+
+        def address(name):
+            value, = [int(line.split()[0], 16) for line in symbols if line.endswith(' ' + name)]
+            return value
+
+        def tape(data):
+            return f'(x{len(data)} ' + ' '.join(f'b{x:02x}' for x in data) + ')'
+
+        def word(x):
+            return tape(struct.pack('<Q', x))
+
+        after = address('bootFatal')
+        target = address('fk_1_kernelStart')
+        claim = ('import ColdLink\n\n'
+                 f'theorem arrived : CLaunched {word(after - 5)} {tape(code)} '
+                 f'{word(after)} {word(target)} := cLaunch b{code[1]:02x} b{code[2]:02x}\n')
+        (self.work / 'Arrive.form').write_text(claim)
+        self.check_mutations([('Arrive', 'Arrive', word(target), word(target + 1), 'arrived')])
+
     def test_kernel(self):
         self.check(KERNEL, kernel=True)
         vectors, _ = locate(KERNEL, 'bootVectors')
         gdt, _ = locate(KERNEL, 'bootGDT')
         self.assertEqual(KERNEL.read_bytes()[vectors:vectors + 4], b'\x6a\0\x6a\0')
+        after, _ = locate(KERNEL, 'bootFatal')
+        self.flip(KERNEL, after - 4)  # first CALL displacement
         self.flip(KERNEL, vectors + 3)  # pushed vector number
         self.flip(KERNEL, gdt + 8 + 5)  # kernel code descriptor access byte
 

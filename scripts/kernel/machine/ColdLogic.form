@@ -1,0 +1,51 @@
+import RawFrame
+
+# A backwards rule for a *single* installed site. Names and guards describe
+# its incoming state, not an assumed continuation, target trace or bound.
+# Work backwards from the first real call, preserving the protected RAM
+# predicate. The predicate may include fields not used by the transition.
+def CSlot (W : Type1) : Type1 := W -> W -> W -> Prop
+def CWord (W : Type1) (x y : W) : Prop := forall (P : W -> Prop), P x -> P y
+def CIs (x y : XBit) : Prop := forall (P : XBit -> Prop), P x -> P y
+def cFree (W : Type1) : CSlot W := fun (c i s : W) => forall (P : Prop), P -> P
+def cHandoff (W : Type1) (top arg : W) : CSlot W := fun (c i s : W) => forall (P : Prop),
+  (CWord W top s -> CWord W arg i -> P) -> P
+
+def CAt (W M : Type1) (keep : M -> Prop) (goal : XState W M -> Prop)
+    (pc : W) (slots : CSlot W) (cx : W) : Prop :=
+  forall (m : M) (bp sp ax di si dx r8 r9 : W) (cf zf : XBit), slots cx di sp -> keep m ->
+    goal (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)
+def CAll (W M : Type1) (keep : M -> Prop) (goal : XState W M -> Prop)
+    (pc : W) (slots : CSlot W) : Prop := forall (cx : W), CAt W M keep goal pc slots cx
+def CStable (W M : Type1) (keep : M -> Prop) (s : XState W M) : Prop :=
+  forall (m : M) (pc : W), XLocated W M s m pc -> keep m
+
+def COut (W M : Type1) (keep : M -> Prop) (goal : XState W M -> Prop) (s : XState W M) : Prop :=
+  CStable W M keep s -> goal s
+
+theorem cAtRet (W M : Type1) (keep : M -> Prop) (goal : XState W M -> Prop)
+    (pc : W) (slots : CSlot W) (cx : W) (rest : CAt W M keep goal pc slots cx)
+    (m : M) (bp sp ax di si dx r8 r9 : W) (cf zf : XBit) (ok : slots cx di sp) :
+    COut W M keep goal (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) :=
+  fun (safe : CStable W M keep (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    rest m bp sp ax di si dx r8 r9 cf zf ok (safe m pc
+      (fun (k : M -> W -> XTest) (P : XTest -> Prop) (h : P (k m pc)) => h))
+
+def CChange (W M : Type1) (keep after : M -> Prop) (goal : XState W M -> Prop)
+    (pc : W) (op : KOp W M) (slots : CSlot W) : Prop :=
+  forall (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit), slots cx di sp -> keep m ->
+    COut W M after goal (kRun W M op (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) ->
+    goal (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)
+
+def CStep (W M : Type1) (keep : M -> Prop) : (XState W M -> Prop) -> W -> KOp W M -> CSlot W -> Prop :=
+  CChange W M keep keep
+
+# Stay and leave name the two observed values of the actual branch test.
+# Leaf code tests nonzero; the two later loops test equality to zero.
+def CCount (W : Type1) (down : W -> W) (test : W -> XBit) (stay leave : XBit) (c : W) : Prop :=
+  forall (P : W -> Prop),
+    (forall (x : W), CIs leave (test x) -> P x) ->
+    (forall (x : W), CIs stay (test x) -> P (down x) -> P x) -> P c
+
+def CFlow (W : Type1) (down next : W -> W) (test : W -> XBit) (stay : XBit) (slots : CSlot W) : Prop :=
+  forall (c di sp : W), slots c di sp -> CIs stay (test c) -> slots (down c) (next di) sp

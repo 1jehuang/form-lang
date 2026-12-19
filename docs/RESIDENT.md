@@ -101,7 +101,10 @@ objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
 [scalar RV64 payloads](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
 forms part of the supervisor text. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
 joins these code paths from the loaded entry under explicit fetch, ABI,
-memory and hardware conditions. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
+memory and hardware conditions. [Startup](MACHINE-PROOFS.md#from-multiboot-to-the-first-generated-instruction)
+constructs a run through the three initialization loops to the linked
+`kernelStart` without assuming a boot trace. Later execution is conditional
+on the guarded source continuation. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
 derives live code preservation from per-visit write permissions and the
 primitive hardware laws. It does not prove those conditions hold
 for every device, request or reachable state. A source pin protects the
