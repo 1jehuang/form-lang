@@ -1,5 +1,6 @@
 import FormLang.Machine.Kernel
 import FormLang.Machine.Target
+import FormLang.Machine.VectorCheck
 
 /-! Reference admission for actual compiler and linker outputs. All jobs
 must succeed. The input to the scalar checker is --kind form, not source
@@ -35,6 +36,12 @@ private def jobs : List String → IO Unit
   | "rv64" :: src :: dst :: rest => do
     scalar src dst .rv64
     jobs rest
+  | "vector" :: src :: dst :: rest => do
+    let rows ← IO.FS.readBinFile src
+    let file ← IO.FS.readBinFile dst
+    unless VectorCheck.check rows file do compileError s!"{src} → {dst}"
+    IO.println s!"checked {dst}: {rows.size / 32} mixed rows, {file.size} file bytes"
+    jobs rest
   | "sysv" :: src :: dst :: sym :: base :: out :: rest => do
     let some gp := base.toNat? | compileError "base must be a decimal word"
     if gp ≥ 2^64 then compileError "base out of range"
@@ -44,7 +51,7 @@ private def jobs : List String → IO Unit
   | "kernel" :: src :: dst :: rest => do
     kernel src dst
     jobs rest
-  | _ => compileError "expected rv64 ISA ELF | sysv ISA OBJECT SYMBOL BASE RETURNS | kernel SOURCE_DIR ELF"
+  | _ => compileError "expected rv64 ISA ELF | vector ISA ELF | sysv ISA OBJECT SYMBOL BASE RETURNS | kernel SOURCE_DIR ELF"
 
 def main (args : List String) : IO Unit := do
   if args.isEmpty then compileError "no artifact"
