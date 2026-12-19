@@ -1,0 +1,43 @@
+import MonitorCause
+import MonitorCode
+
+# Flat, nondelegated S-mode ECALL: MCAUSE=9, MEPC=faulting PC,
+# MTVAL=0, no GPR changes. MINSTRET is sampled at the handler and
+# MSCRATCH is read from the machine state, not from the payload.
+def mtRaise (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (saved pc : W) : MTDevice W M :=
+  fun (T : Type1) (k : (W -> XByte) -> (M -> W -> XByte -> M) -> (W -> W -> W) ->
+    (W -> W -> W) -> (W -> Prop) -> W -> W -> W -> W -> W -> T) =>
+    k (mtLow W M d) (mtPut W M d) (mtDiv W M d) (mtRem W M d) (mtRam W M d)
+      (rvLit W M R e mtNine) pc (rvLit W M R e xZero) (mtNow W M d) saved
+
+def mtFromBank (W M R : Type1) (e : RVWorld W M R) (r : R) : MTRegs W :=
+  mtRegs W (rvGet W M R e b05 r) (rvGet W M R e b06 r) (rvGet W M R e b08 r) (rvGet W M R e b09 r) (rvGet W M R e b0a r) (rvGet W M R e b0b r)
+    (rvGet W M R e b0c r) (rvGet W M R e b0d r) (rvGet W M R e b0e r)
+    (rvGet W M R e b0f r) (rvGet W M R e b10 r) (rvGet W M R e b11 r)
+
+def MTFinish (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (code : XTape) (vector : W) (m : M) (r : R) : Prop :=
+  forall (Z : Prop), (forall (u : XTape),
+    MTDecimal W M R e d (mtUsed W M R e d) (rvLit W M R e mtTop) u ->
+    MTLive W M R e d m vector (mtFromBank W M R e r)
+      (MTMatch W (mtReport u) (rvLit W M R e mtDevice) (rvLit W M R e mtDone))
+      (fun (a : M) => RVRead W M R e a vector code) -> Z) -> Z
+
+theorem mtFinish (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (zone : W -> Prop) (code : XTape) (vector : W)
+    (machine : MTMachine W M R e d) (isolate : MTIsolation W M R e d zone)
+    (finite : XFiniteTape code) (inside : RVContains W (rvInc W M R e) zone vector code)
+    (run : MTExec code) (m : M) (r : R) (load : RVRead W M R e m vector code)
+    (cause : MTBit (mtCauseNine W M R e d) xTrue) : MTFinish W M R e d code vector m r :=
+  let reg := mtFromBank W M R e r; let stopped := MTStopped W M R e d m vector reg;
+  fun (Z : Prop) (k : forall (u : XTape),
+    MTDecimal W M R e d (mtUsed W M R e d) (rvLit W M R e mtTop) u ->
+    MTLive W M R e d m vector reg
+      (MTMatch W (mtReport u) (rvLit W M R e mtDevice) (rvLit W M R e mtDone))
+      (fun (a : M) => RVRead W M R e a vector code) -> Z) =>
+  mtSucceeded W M R e d stopped cause
+    (run W M R e d machine m vector (mtLoad W M R e m vector code load)
+      (rvGet W M R e b05 r) (rvGet W M R e b06 r) (rvGet W M R e b08 r) (rvGet W M R e b09 r) (rvGet W M R e b0a r) (rvGet W M R e b0b r) (rvGet W M R e b0c r) (rvGet W M R e b0d r) (rvGet W M R e b0e r) (rvGet W M R e b0f r) (rvGet W M R e b10 r) (rvGet W M R e b11 r)) Z
+    (fun (u : XTape) (dec : MTDecimal W M R e d (mtUsed W M R e d) (rvLit W M R e mtTop) u)
+       (proof : stopped (mtReport u) (rvLit W M R e mtDevice) (rvLit W M R e mtDone)) =>
+     k u dec (mtCodeLive W M R e d zone isolate vector code finite inside m load reg
+       (mtBank W (rvGet W M R e b05 r) (rvGet W M R e b06 r) (rvGet W M R e b08 r) (rvGet W M R e b09 r) (rvGet W M R e b0a r) (rvGet W M R e b0b r) (rvGet W M R e b0c r) (rvGet W M R e b0d r) (rvGet W M R e b0e r) (rvGet W M R e b0f r) (rvGet W M R e b10 r) (rvGet W M R e b11 r))
+       (MTMatch W (mtReport u) (rvLit W M R e mtDevice) (rvLit W M R e mtDone)) proof))

@@ -1,0 +1,53 @@
+import MonitorNumber
+import MonitorSpan
+import MonitorLiteral
+import MonitorBranch
+
+def mtFinishSet (calc : forall (W M R : Type1), RVWorld W M R -> W) : MTAction :=
+  fun (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+      (next : MTAfter W M) (m : M) (r : MTRegs W) (out : XTape) =>
+    r (fun (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) =>
+      next m (mtRegs W t0 t1 s0 s1 a0 a1 (calc W M R e) a3 a4 a5 a6 (rvLit W M R e mtDevice)) out)
+
+theorem mtFinishSpan (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal)
+    (b status : XTape) (calc : forall (A B C : Type1), RVWorld A B C -> A)
+    (block : MTBlock b (mtFinishSet calc)) (value : RVSame W (calc W M R e) (rvLit W M R e status)) :
+    MTSpan W M R e image (xJoin b (xJoin mtCommitBytes mtSpinBytes)) xEmpty
+      (MTPrinted W M R e s) (MTStop W M R e goal status) :=
+  let tail := xJoin mtCommitBytes mtSpinBytes; let code := xJoin b tail;
+  let inc := rvInc W M R e; let read := RVRead W M R e image; let lit := rvLit W M R e;
+  let split := xLoadedSplit W M (rvByte W M R e) inc image;
+  let sw := rvFour b23 ba0 bc8 b00;
+  fun (P : Prop) (k : XFiniteTape code -> MTNext W M R e image code xEmpty
+      (MTPrinted W M R e s) (MTStop W M R e goal status) -> P) =>
+  block P (fun (fb : XFiniteTape b) (run : MTWorks b (mtFinishSet calc)) =>
+  k (rvextentAppend b tail fb (rvextentAppend mtCommitBytes mtSpinBytes sw (rvFour b6f b00 b00 b00)))
+    (fun (pc : W) (all : read pc code) (out : XTape) (end : goal out (lit mtDevice) (lit status))
+      (m : M) (t0 t1 s0 s1 a0 a2 a3 a4 a5 a6 a7 : W) =>
+    let regs := mtRegs W t0 t1 s0 s1 a0 (lit mtPort) a2 a3 a4 a5 a6 a7;
+    let mid := xEnd W inc pc b; let start := s pc m regs out;
+    split b tail fb pc all start (fun (setup : read pc b) (rest : read mid tail) =>
+    split mtCommitBytes mtSpinBytes sw mid rest start
+      (fun (write : read mid mtCommitBytes) (loop : read (rvNext W M R e mid) mtSpinBytes) =>
+      run W M R e d image s go pc setup m regs out (s mid)
+        (store mid m t0 t1 s0 s1 a0 (lit mtPort) (calc W M R e) a3 a4 a5 a6 (lit mtDevice) out write loop
+          (rvBack W (calc W M R e) (lit status) value (goal out (lit mtDevice)) end))
+        (fun (u : M) (v : MTRegs W) (o : XTape) (h : s mid u v o) => h)))))
+
+theorem mtPanicEnd (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e) :
+    MTSpan W M R e image (xJoin mtPanicBytes (xJoin mtCommitBytes mtSpinBytes)) xEmpty
+      (MTPrinted W M R e s) (MTStop W M R e goal mtFailed) :=
+  mtFinishSpan W M R e d image s goal go store mtPanicBytes mtFailed mtPanicCalc
+    (mtSequence mtPanicBytes mtPanic (mtShare W M R e law (MTSeq mtPanicBytes mtPanic) mtPanicSeq)) (mtPanicValue W M R e law)
+
+theorem mtExitEnd (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e) :
+    MTSpan W M R e image (xJoin mtExitBytes (xJoin mtCommitBytes mtSpinBytes)) xEmpty
+      (MTPrinted W M R e s) (MTStop W M R e goal mtDone) :=
+  mtFinishSpan W M R e d image s goal go store mtExitBytes mtDone mtExitCalc
+    (mtSequence mtExitBytes mtExit (mtShare W M R e law (MTSeq mtExitBytes mtExit) mtExitSeq)) (mtExitValue W M R e law)

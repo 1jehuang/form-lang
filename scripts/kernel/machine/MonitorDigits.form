@@ -1,0 +1,50 @@
+import MonitorWorld
+
+# The numeral is defined arithmetically, not by a machine trace. Each
+# digit consumes one legal byte below the previous descending pointer.
+def MTBit (b c : XBit) : Prop := forall (P : XBit -> Prop), P b -> P c
+def MTBool (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) : Prop := forall (x y : W) (P : XBit -> Prop),
+  P xTrue -> P xFalse -> P (rvEq W M R e x y)
+def mtZero (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (x : W) : XBit := rvEq W M R e x (rvLit W M R e xZero)
+def mtAtEnd (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (p : W) : XBit := rvEq W M R e p (rvLit W M R e mtTop)
+def MTBelow (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (p q : W) : Prop := MTBit (rvLt W M R e p q) xTrue
+def MTEdge (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (p q : W) : Prop := forall (Z : Prop),
+  (mtRam W M d p -> RVSame W (mtUp W M R e p) q -> MTBit (mtAtEnd W M R e d p) xFalse -> MTBelow W M R e d p q -> Z) -> Z
+
+def MTDecimal (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (x p : W) (digits : XTape) : Prop :=
+  forall (P : W -> W -> XTape -> Prop),
+    (forall (a q : W), MTEdge W M R e d (mtPrev W M R e q) q ->
+      MTBit (mtZero W M R e d (mtQuot W M R e d a)) xTrue ->
+      P a q (x1 (mtChar W M R e d a))) ->
+    (forall (a q : W) (high : XTape), MTEdge W M R e d (mtPrev W M R e q) q ->
+      MTBit (mtZero W M R e d (mtQuot W M R e d a)) xFalse ->
+      P (mtQuot W M R e d a) (mtPrev W M R e q) high ->
+      P a q (xJoin high (x1 (mtChar W M R e d a)))) -> P x p digits
+
+def MTNumeral (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (x p : W) : Prop :=
+  forall (Z : Prop), (forall (u : XTape), MTDecimal W M R e d x p u -> Z) -> Z
+
+def MTCount : Type2 := forall (T : Type1), (T -> T) -> T -> T
+def mtFirst : MTCount := fun (T : Type1) (f : T -> T) (a : T) => f a
+def mtMore (n : MTCount) : MTCount := fun (T : Type1) (f : T -> T) (a : T) => n T f (f a)
+def MTPositive (n : MTCount) : Prop := forall (P : MTCount -> Prop), P mtFirst ->
+  (forall (k : MTCount), P k -> P (mtMore k)) -> P n
+def mtTwenty : MTCount := (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore (mtMore mtFirst)))))))))))))))))))
+def MTLimit (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (n : MTCount) (x : W) : Prop :=
+  MTBit (mtZero W M R e d (n W (mtQuot W M R e d) x)) xTrue
+def MTSpace (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (n : MTCount) (p : W) : Prop :=
+  n (W -> Prop) (fun (post : W -> Prop) (q : W) =>
+    XPairP (MTEdge W M R e d (mtPrev W M R e q) q) (post (mtPrev W M R e q)))
+    (fun (q : W) => forall (Z : Prop), Z -> Z) p
+
+# Bytes already written, in ascending address order, with mtTop excluded.
+def MTStack (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (m : M) (p : W) (u : XTape) : Prop :=
+  forall (P : W -> XTape -> Prop), P (rvLit W M R e mtTop) xEmpty ->
+    (forall (a q : W) (b : XByte) (tail : XTape), MTEdge W M R e d a q ->
+      RVSame XByte (rvByte W M R e m a) b -> P q tail -> P a (xJoin (x1 b) tail)) -> P p u
+
+def MTRamLaw (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) : Prop := forall (Z : Prop),
+  ((forall (m : M) (p : W) (b : XByte), mtRam W M d p -> RVSame XByte (rvByte W M R e (mtPut W M d m p b) p) b) ->
+   (forall (m : M) (p q : W) (b : XByte), mtRam W M d p -> MTBelow W M R e d p q ->
+     RVSame XByte (rvByte W M R e (mtPut W M d m p b) q) (rvByte W M R e m q)) ->
+   (forall (a b c : W), MTBelow W M R e d a b -> MTBelow W M R e d b c -> MTBelow W M R e d a c) -> Z) -> Z

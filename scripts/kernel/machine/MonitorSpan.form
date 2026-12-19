@@ -1,0 +1,38 @@
+import MonitorLoops
+
+# A pre/post boundary can require the value of s0, forget all but
+# the port, or observe the finisher. b is code and x is UART output.
+def MTBoundary (W : Type1) : Type2 := W -> XTape -> Prop
+def MTValue (W M R : Type1) (e : RVWorld W M R) (s : MTPath W M) (x : W) : MTBoundary W :=
+  fun (pc : W) (out : XTape) => forall (m : M) (t0 t1 s1 a0 a2 a3 a4 a5 a6 a7 : W),
+    s pc m (mtRegs W t0 t1 x s1 a0 (rvLit W M R e mtPort) a2 a3 a4 a5 a6 a7) out
+
+def MTStop (W M R : Type1) (e : RVWorld W M R) (goal : MTGoal W) (status : XTape) : MTBoundary W :=
+  fun (pc : W) (out : XTape) => goal out (rvLit W M R e mtDevice) (rvLit W M R e status)
+
+def MTNext (W M R : Type1) (e : RVWorld W M R) (image : M)
+    (b x : XTape) (before after : MTBoundary W) : Prop :=
+  forall (pc : W), RVRead W M R e image pc b -> forall (out : XTape),
+  after (xEnd W (rvInc W M R e) pc b) (xJoin out x) -> before pc out
+
+def MTSpan (W M R : Type1) (e : RVWorld W M R) (image : M)
+    (b x : XTape) (before after : MTBoundary W) : Prop :=
+  XPairP (XFiniteTape b) (MTNext W M R e image b x before after)
+
+theorem mtCompose (W M R : Type1) (e : RVWorld W M R) (image : M)
+    (a b x y : XTape) (start mid stop : MTBoundary W)
+    (left : MTSpan W M R e image a x start mid)
+    (right : MTSpan W M R e image b y mid stop) :
+    MTSpan W M R e image (xJoin a b) (xJoin x y) start stop :=
+  let run := MTNext W M R e image; let inc := rvInc W M R e; let read := RVRead W M R e image;
+  fun (P : Prop) (k : XFiniteTape (xJoin a b) -> run (xJoin a b) (xJoin x y) start stop -> P) =>
+  left P (fun (fa : XFiniteTape a) (first : run a x start mid) =>
+  right P (fun (fb : XFiniteTape b) (rest : run b y mid stop) =>
+  k (rvextentAppend a b fa fb)
+    (fun (pc : W) (all : read pc (xJoin a b)) (out : XTape)
+      (end : stop (xEnd W inc pc (xJoin a b)) (xJoin out (xJoin x y))) =>
+    let next := xEnd W inc pc a;
+    xLoadedSplit W M (rvByte W M R e) inc image a b fa pc all (start pc out)
+      (fun (l : read pc a) (r : read next b) =>
+      first pc l out (rest next r (xJoin out x)
+        (xEndJoin W inc a b fa (fun (z : W) => stop z (xJoin out (xJoin x y))) pc end))))))

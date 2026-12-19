@@ -1,0 +1,50 @@
+import MonitorFetch
+import MonitorDistance
+import MonitorFinite
+
+# Specialize checked laws without duplicating their reductions for
+# every literal instruction in every suffix.
+def MTBindCut : Prop := forall (W M R : Type1) (e : RVWorld W M R) (image : M) (a b : XTape) (fin : XFiniteTape a)
+    (pc : W) (h : MTLoad W M R e image pc (xJoin a b)) (Z : Prop)
+    (k : MTLoad W M R e image pc a -> MTLoad W M R e image (xEnd W (rvInc W M R e) pc a) b -> Z),
+  Z
+def MTBindPrologue : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (go : MTNormal W M R e d image s)
+    (use : MTUse) (pc : W) (read : RVRead W M R e image pc mtIntroBytes) (m : M)
+    (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape)
+    (rest : s (xEnd W (rvInc W M R e) pc mtIntroBytes) m
+      (mtRegs W (mtSaved W M d) (mtNow W M d) (mtUsed W M R e d) (mtCause W M d)
+        (rvLit W M R e mtNine) (rvLit W M R e mtPort) a2 a3 a4 a5 a6 a7) out),
+  s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+
+
+# The jump target is computed from the fetched BEQ at branchPC.
+# Splitting the exact rejected arm establishes that this address
+# is the start of the success arm, not a separate label premise.
+theorem mtFork (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (law : RVLaws W M R e) (rel : MTRelative W M R e)
+    (choice : MTChoice W M R e d image s) (pc : W) (code : MTLoad W M R e image (rvNext W M R e pc) (xJoin mtRejectBytes mtAcceptBytes)) :
+    MTValue W M R e s (mtUsed W M R e d) (mtCauseNine W M R e d W (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal b20 b02))) (rvNext W M R e pc)) xEmpty :=
+  let use := mtShare W M R e law; let load := MTLoad W M R e image;
+  let take := (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal b20 b02))); let skip := rvNext W M R e pc; let start := xEnd W (rvInc W M R e) skip mtRejectBytes;
+  use MTBindCut mtCut W M R e image mtRejectBytes mtAcceptBytes mtRejectFinite skip code
+    (MTValue W M R e s (mtUsed W M R e d) (mtCauseNine W M R e d W take skip) xEmpty)
+    (fun (left : load skip mtRejectBytes) (right : load start mtAcceptBytes) =>
+      choice take skip (rvBack W take start (mtJump W M R e rel pc)
+        (fun (p : W) => load p mtAcceptBytes) right) left)
+
+theorem mtRun (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (law : RVLaws W M R e) (rel : MTRelative W M R e)
+    (go : MTNormal W M R e d image s) (branch : MTRoute W M R e d image s)
+    (choice : MTChoice W M R e d image s) (pc : W) (code : MTLoad W M R e image pc mtImageBytes)
+    (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) : s pc image (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) xEmpty :=
+  let use := mtShare W M R e law; let load := MTLoad W M R e image; let lit := rvLit W M R e;
+  let choose := xEnd W (rvInc W M R e) pc mtIntroBytes; let arms := xJoin mtRejectBytes mtAcceptBytes;
+  let done := s pc image (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) xEmpty;
+  use MTBindCut mtCut W M R e image mtIntroBytes (xJoin mtRouteBytes arms) mtIntroFinite pc code done
+    (fun (hd : load pc mtIntroBytes) (tail : load choose (xJoin mtRouteBytes arms)) =>
+    use MTBindCut mtCut W M R e image mtRouteBytes arms (rvFour b63 b80 ba4 b22) choose tail done
+      (fun (op : load choose mtRouteBytes) (parts : load (rvNext W M R e choose) arms) =>
+        use MTBindPrologue mtPrologue W M R e d image s go use pc (mtOpen W M R e image pc mtIntroBytes hd) image t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 xEmpty
+          (branch choose image (mtSaved W M d) (mtNow W M d) (mtUsed W M R e d) (mtCause W M d)
+            (lit mtNine) (lit mtPort) a2 a3 a4 a5 a6 a7 xEmpty (mtOpen W M R e image choose mtRouteBytes op)
+            (mtFork W M R e d image s law rel choice choose parts image (mtSaved W M d) (mtNow W M d)
+              (mtCause W M d) (lit mtNine) a2 a3 a4 a5 a6 a7))))

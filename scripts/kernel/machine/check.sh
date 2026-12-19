@@ -60,7 +60,8 @@ case $kind in
         -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvQuote.awk" wire elf > intervals)
       rows=$(awk '{n+=NF} END{print n/32}' "$batch/wire")
       names=(rvLocal rvProgress rvReady rvLink rvChecked rvConnect rvClose rbJoin
-               rbTrapOffset rbPayloadOffset headerLinked entryLinked payloadLinked payloadStarted)
+               rbTrapOffset rbPayloadOffset headerLinked entryLinked monitorLinked
+               payloadLinked payloadStarted payloadReported)
       if [[ -s $batch/intervals ]]; then
         # The range proofs use identical definitions of the file-wide
         # label map. Require every argument of the checked linker, in
@@ -80,11 +81,21 @@ case $kind in
       reports+=("Form: checked scalar RV64, $rows rows")
       shift 2
     done
-    # The reset bytes must be identical for the entire batch. Check the
-    # closed proof once, using exactly the modules from this snapshot.
+    # Reset and monitor are identical across the batch. Check once,
+    # in parallel, against the same snapshot. mtChecked produces the
+    # exact MTChecked used by mtVerify; neither takes a target path.
     batch=$work
     rv_check RvFromReset rbSetup rbWipeAll rbHandoffChecked rbStartup rbBlankRead \
-      rbFollow rbCold rbBridge rbFromReset
+      rbFollow rbCold rbBridge rbFromReset &
+    pids+=("$!")
+    rv_check MonitorExecution mtSequence mtInput mtOutput mtDrain mtFill mtDigits \
+      mtComplete mtJump mtYes mtNo mtNumerals mtAccept mtReject mtSupply mtRun \
+      mtDeliver mtImageFinite mtExecution MTChecked mtChecked &
+    pids+=("$!")
+    rv_check MonitorFile mtProtect mtInstalled mtAllWords mtCodeLive mtSucceeded \
+      mtFinish mtEcall mtBoot mtAssemble mtClose MTChecked mtVerify &
+    pids+=("$!")
+    join
     printf '%s\n' "${reports[@]}"
     exit 0
     ;;

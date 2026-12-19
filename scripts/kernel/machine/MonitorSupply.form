@@ -1,0 +1,49 @@
+import MonitorPrograms
+import MonitorDecision
+
+# Specialize checked laws without duplicating their reductions for
+# every literal instruction in every suffix.
+def MTBindAccept : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e)
+    (text : MTText W M R e d image s) (numbers : MTNumber W M R e d image s)
+    (u0 : XTape) (d0 : MTDecimal W M R e d (mtUsed W M R e d) (rvLit W M R e mtTop) u0),
+  MTPart W M R e image mtAcceptBytes (mtReport u0) (MTValue W M R e s (mtUsed W M R e d)) (MTStop W M R e goal mtDone)
+def MTBindReject : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e)
+    (text : MTText W M R e d image s) (numbers : MTNumber W M R e d image s)
+    (u1 u2 u3 : XTape)
+    (d1 : MTDecimal W M R e d (mtCause W M d) (rvLit W M R e mtTop) u1)
+    (d2 : MTDecimal W M R e d (mtEpc W M d) (rvLit W M R e mtTop) u2)
+    (d3 : MTDecimal W M R e d (mtFault W M d) (rvLit W M R e mtTop) u3),
+  MTPart W M R e image mtRejectBytes (mtError u1 u2 u3) (MTPrinted W M R e s) (MTStop W M R e goal mtFailed)
+def MTBindYes : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (law : RVLaws W M R e) (goal : MTGoal W) (out : XTape)
+    (flag : MTBit (mtCauseNine W M R e d) xTrue)
+    (proof : MTPart W M R e image mtAcceptBytes out (MTValue W M R e s (mtUsed W M R e d)) (MTStop W M R e goal mtDone))
+    (done : goal (xJoin xEmpty out) (rvLit W M R e mtDevice) (rvLit W M R e mtDone)),
+  MTChoice W M R e d image s
+def MTBindNo : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (law : RVLaws W M R e) (goal : MTGoal W) (out : XTape)
+    (flag : MTBit (mtCauseNine W M R e d) xFalse)
+    (proof : MTPart W M R e image mtRejectBytes out (MTPrinted W M R e s) (MTStop W M R e goal mtFailed))
+    (done : goal (xJoin xEmpty out) (rvLit W M R e mtDevice) (rvLit W M R e mtFailed)),
+  MTChoice W M R e d image s
+
+
+# The required trace is the observation, not an oracle giving the
+# selected instructions, intermediate values, or scratch contents.
+theorem mtSupply (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e)
+    (text : MTText W M R e d image s) (numbers : MTNumber W M R e d image s)
+    (spec : MTObserved W M R e d goal) : MTChoice W M R e d image s :=
+  let use := mtShare W M R e law;
+  spec (MTChoice W M R e d image s)
+    (fun (u0 : XTape) (flag : MTBit (mtCauseNine W M R e d) xTrue) (d0 : MTDecimal W M R e d (mtUsed W M R e d) (rvLit W M R e mtTop) u0)
+      (ok : goal (mtReport u0) (rvLit W M R e mtDevice) (rvLit W M R e mtDone)) =>
+      use MTBindYes mtYes W M R e d image s law goal (mtReport u0) flag
+        (use MTBindAccept mtAccept W M R e d image s goal go store law text numbers u0 d0) ok)
+    (fun (u1 u2 u3 : XTape) (flag : MTBit (mtCauseNine W M R e d) xFalse)
+      (d1 : MTDecimal W M R e d (mtCause W M d) (rvLit W M R e mtTop) u1)
+      (d2 : MTDecimal W M R e d (mtEpc W M d) (rvLit W M R e mtTop) u2)
+      (d3 : MTDecimal W M R e d (mtFault W M d) (rvLit W M R e mtTop) u3)
+      (ok : goal (mtError u1 u2 u3) (rvLit W M R e mtDevice) (rvLit W M R e mtFailed)) =>
+      use MTBindNo mtNo W M R e d image s law goal (mtError u1 u2 u3) flag
+        (use MTBindReject mtReject W M R e d image s goal go store law text numbers u1 u2 u3 d1 d2 d3) ok)

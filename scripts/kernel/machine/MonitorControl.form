@@ -1,0 +1,54 @@
+import MonitorBlocks
+import MonitorDigits
+
+# Branch rules demand the exact fetched encodings. These do not
+# specify which way either loop branches, or assert termination.
+def MTRoute (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape),
+  RVRead W M R e image pc (mtB b00 b09 b0a b20 b02) ->
+  s (rvEq W M R e s1 a0 W (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal b20 b02))) (rvNext W M R e pc)) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out ->
+  s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+def MTRepeat (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape),
+  RVRead W M R e image pc (mtB b01 b08 b00 bec b1f) ->
+  s (rvEq W M R e s0 (rvLit W M R e xZero) W (rvNext W M R e pc) (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal bec b1f)))) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out ->
+  s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+def MTSend (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape),
+  RVRead W M R e image pc (mtB b01 b0d b10 bf4 b1f) ->
+  s (rvEq W M R e a3 a6 W (rvNext W M R e pc) (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal bf4 b1f)))) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out ->
+  s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+
+# A trace to the test-device write. If the peripheral does not
+# terminate the hart, the next instruction is a self jump.
+def MTGoal (W : Type1) : Type2 := XTape -> W -> W -> Prop
+def MTCommit (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape),
+  RVRead W M R e image pc (rvR b23 b02 b00 b00 b11 b0c) ->
+  RVRead W M R e image (rvNext W M R e pc) (rvJ b00 b00 b00) ->
+  goal out a7 a2 -> s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+
+# The only branch-address arithmetic required from the word model.
+def mtN2 (W : Type1) (f : W -> W) (x : W) : W := f (f x)
+def mtN4 (W : Type1) (f : W -> W) (x : W) : W := mtN2 W f (mtN2 W f x)
+def mtN8 (W : Type1) (f : W -> W) (x : W) : W := mtN4 W f (mtN4 W f x)
+def mtN16 (W : Type1) (f : W -> W) (x : W) : W := mtN8 W f (mtN8 W f x)
+def mtN32 (W : Type1) (f : W -> W) (x : W) : W := mtN16 W f (mtN16 W f x)
+def mtN64 (W : Type1) (f : W -> W) (x : W) : W := mtN32 W f (mtN32 W f x)
+def mtN128 (W : Type1) (f : W -> W) (x : W) : W := mtN64 W f (mtN64 W f x)
+def MTRelative (W M R : Type1) (e : RVWorld W M R) : Prop :=
+  let f := rvNext W M R e; let add := rvAlu W M R e b01; let lit := rvLit W M R e;
+  forall (Z : Prop),
+   ((forall (p : W), RVSame W (add p (lit (x8 b20 b02 b00 b00 b00 b00 b00 b00))) (mtN128 W f (mtN8 W f p))) ->
+    (forall (p : W), RVSame W (add (f (f (f (f (f p))))) (lit (x8 bec bff bff bff bff bff bff bff))) p) ->
+    (forall (p : W), RVSame W (add (f (f (f p))) (lit (x8 bf4 bff bff bff bff bff bff bff))) p) -> Z) -> Z
+
+def MTByte (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) : Prop := forall (ch : XByte), RVSame XByte (mtLow W M d (rvLit W M R e (rvIVal ch b00))) ch
+def MTWide (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) : Prop := forall (ch : XByte), RVSame XByte (mtLow W M d (rvLit W M R e (mtWide ch))) ch
+def MTReflexive (W M R : Type1) (e : RVWorld W M R) : Prop := forall (a : W), MTBit (rvEq W M R e a a) xTrue
+
+# All old register values are dead here except a1 (the UART port).
+def MTPrinted (W M R : Type1) (e : RVWorld W M R) (s : MTPath W M) (pc : W) (out : XTape) : Prop :=
+  forall (m : M) (t0 t1 s0 s1 a0 a2 a3 a4 a5 a6 a7 : W), s pc m (mtRegs W t0 t1 s0 s1 a0 (rvLit W M R e mtPort) a2 a3 a4 a5 a6 a7) out
+
+def MTUse : Prop := forall (P : Prop), P -> P

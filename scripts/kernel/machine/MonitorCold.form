@@ -1,0 +1,71 @@
+import MonitorEcall
+import MonitorInstalled
+import MonitorProtect
+import RvBootContract
+
+# The zeroed source path is the only path hypothesis. It ends at the
+# checked ECALL. Its store permissions cover the monitor as well as
+# the payload. Neither a reset nor a trap run is an argument.
+def MTBoot (reset head start finish text code : XTape) (l : RVSheet) : Prop :=
+  forall (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (zone : W -> Prop) (loc : XTape -> W)
+    (law : RVLaws W M R e) (zero : RBZeroStep W M R e)
+    (base : RVSame W (rvLit W M R e rbBaseWord) (rvBase W M R e))
+    (target : RVSame W (rvLit W M R e rbEpcWord) (loc start))
+    (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+    (contains : RVContains W (rvInc W M R e) zone (loc start) text)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape)
+    (init : RVRead W M R e m (rvLit W M R e reset) head) (load : RVRead W M R e m (loc start) text)
+    (d : MTDevice W M) (vector saved : H -> W) (track : MTTrack W H write exit vector saved)
+    (machine : MTMachine W M R e (mtRaise W M R e d (count (rbMachine W M R H e write h)) (loc finish)))
+    (isolate : MTIsolation W M R e (mtRaise W M R e d (count (rbMachine W M R H e write h)) (loc finish)) zone)
+    (inside : RVContains W (rvInc W M R e) zone (rvLit W M R e rbVectorWord) code)
+    (installed : RVRead W M R e m (rvLit W M R e rbVectorWord) code)
+    (src : forall (bank : R), RBZeroed W M R e bank ->
+      RVSource W M R e zone loc l (MTTerminal W M R goal (loc finish)) trace m bank (loc start)),
+  XPairP (RVSame W (vector (rbEntered W M R H e write count exit h)) (rvLit W M R e rbVectorWord))
+    (XPairP (RVSame W (saved (rbEntered W M R H e write count exit h)) (count (rbMachine W M R H e write h)))
+      (RBSteps W M R H e write count exit (rvBase W M R e) (loc start) (rbEntered W M R H e write count exit h)
+        (MTDepart W M R e d code (vector (rbEntered W M R H e write count exit h)) (saved (rbEntered W M R H e write count exit h)) (loc start) (loc finish) text goal)
+        gp epc h (xJoin head trace) m r tp (rvLit W M R e reset)))
+
+theorem mtBoot (reset head start finish text code : XTape) (l : RVSheet)
+    (cold : RBRun reset head start finish text l) (fin : XFiniteTape code) (run : MTExec code) :
+    MTBoot reset head start finish text code l :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (zone : W -> Prop) (loc : XTape -> W)
+    (law : RVLaws W M R e) (zero : RBZeroStep W M R e)
+    (base : RVSame W (rvLit W M R e rbBaseWord) (rvBase W M R e))
+    (target : RVSame W (rvLit W M R e rbEpcWord) (loc start))
+    (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+    (contains : RVContains W (rvInc W M R e) zone (loc start) text)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape)
+    (init : RVRead W M R e m (rvLit W M R e reset) head) (load : RVRead W M R e m (loc start) text)
+    (d : MTDevice W M) (vector saved : H -> W) (track : MTTrack W H write exit vector saved)
+    (machine : MTMachine W M R e (mtRaise W M R e d (count (rbMachine W M R H e write h)) (loc finish)))
+    (isolate : MTIsolation W M R e (mtRaise W M R e d (count (rbMachine W M R H e write h)) (loc finish)) zone)
+    (inside : RVContains W (rvInc W M R e) zone (rvLit W M R e rbVectorWord) code)
+    (installed : RVRead W M R e m (rvLit W M R e rbVectorWord) code)
+    (src : forall (bank : R), RBZeroed W M R e bank ->
+      RVSource W M R e zone loc l (MTTerminal W M R goal (loc finish)) trace m bank (loc start)) =>
+  let entry := (rvLit W M R e rbVectorWord); let sample := (count (rbMachine W M R H e write h)); let csr := (rbEntered W M R H e write count exit h);
+  let root := loc start; let end := loc finish; let basePC := rvLit W M R e reset;
+  let source := MTTerminal W M R goal end;
+  let ready := MTPrepared W M R e code entry end goal;
+  let reach := RVReached W M R e root end text ready;
+  let report := MTDepart W M R e d code (vector csr) (saved csr) root end text goal;
+  let actual := RBSteps W M R H e write count exit (rvBase W M R e) root csr report gp epc h (xJoin head trace) m r tp basePC;
+  let addrOK := RVSame W (vector csr) entry; let savedOK := RVSame W (saved csr) sample;
+  fun (Z : Prop) (k : addrOK -> XPairP savedOK actual -> Z) =>
+  mtInstalled W M R H e write count exit vector saved track h Z (fun (va : addrOK) (sa : savedOK) =>
+    k va (fun (Y : Prop) (both : savedOK -> actual -> Y) =>
+      both sa (fun (s : RBPath W M R H)
+        (last : forall (a : M) (q : R) (u p : W), report a q u p -> s (rvBase W M R e) root csr xEmpty a q u p)
+        (control : RBControl W M R H e write count exit s) =>
+        cold W M R H e write count exit zone loc law zero base target addr rel contains gp epc h m r tp ready trace init load
+          (fun (bank : R) (blank : RBZeroed W M R e bank) =>
+            mtProtect W M R e zone loc l source trace m bank root entry code fin inside installed (src bank blank))
+          s (fun (a : M) (q : R) (u p : W) (out : reach a q u p) =>
+            let done := fun (vec val : W) => MTDepart W M R e d code vec val root end text goal a q u p;
+            last a q u p (rvBack W (vector csr) entry va (fun (w : W) => done w (saved csr))
+              (rvBack W (saved csr) sample sa (done entry)
+                (mtEcall W M R e d code entry sample zone root end text goal machine isolate fin inside run a q u p out))))
+          control)))

@@ -1,0 +1,67 @@
+import MonitorSpan
+
+# Hardware assumptions separate from the existential run. mtRam is
+# descending scratch space, disjoint from the instruction image.
+# MTSpace bounds it at 20 stores and MTLimit is the unsigned division
+# bound floor(x / 10^20) = 0. No assumed loop or I/O trace.
+def MTMachine (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) : Prop := forall (Z : Prop),
+  (RVLaws W M R e ->
+   MTRelative W M R e ->
+   MTByte W M R e d ->
+   MTWide W M R e d ->
+   MTReflexive W M R e ->
+   MTRamLaw W M R e d ->
+   MTBool W M R e d ->
+   (forall (x : W), MTLimit W M R e d mtTwenty x) ->
+   MTSpace W M R e d mtTwenty (rvLit W M R e mtTop) -> Z) -> Z
+
+def MTCore (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W) : Prop := forall (Z : Prop),
+  (MTNormal W M R e d image s ->
+   MTRoute W M R e d image s ->
+   MTRepeat W M R e d image s ->
+   MTSend W M R e d image s ->
+   MTCommit W M R e d image s goal -> Z) -> Z
+
+def mtCauseNine (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) : XBit := rvEq W M R e (mtCause W M d) (rvLit W M R e mtNine)
+def mtReport (n : XTape) : XTape := xJoin mtSuccessText (xJoin n mtLFText)
+def mtError (c p t : XTape) : XTape :=
+  xJoin mtFailureText (xJoin c (xJoin mtPCLabelText (xJoin p (xJoin mtBadLabelText (xJoin t mtLFText)))))
+
+# The postcondition mentions the sampled CSRs, not intermediate
+# register writes. An ECALL from S-mode prints the counter delta;
+# all other causes print the three CSRs and use the failure status.
+def MTObserved (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (goal : MTGoal W) : Prop :=
+  forall (Z : Prop),
+    (forall (u0 : XTape), MTBit (mtCauseNine W M R e d) xTrue -> MTDecimal W M R e d (mtUsed W M R e d) (rvLit W M R e mtTop) u0 ->
+      goal (mtReport u0) (rvLit W M R e mtDevice) (rvLit W M R e mtDone) -> Z) ->
+    (forall (u1 u2 u3 : XTape), MTBit (mtCauseNine W M R e d) xFalse ->
+      MTDecimal W M R e d (mtCause W M d) (rvLit W M R e mtTop) u1 ->
+      MTDecimal W M R e d (mtEpc W M d) (rvLit W M R e mtTop) u2 ->
+      MTDecimal W M R e d (mtFault W M d) (rvLit W M R e mtTop) u3 ->
+      goal (mtError u1 u2 u3) (rvLit W M R e mtDevice) (rvLit W M R e mtFailed) -> Z) -> Z
+
+def MTSteps (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (pc : W) (r : MTRegs W) (goal : MTGoal W) : Prop :=
+  forall (s : MTPath W M), MTCore W M R e d image s goal -> s pc image r xEmpty
+
+def MTMatch (W : Type1) (out : XTape) (addr status : W) : MTGoal W :=
+  fun (u : XTape) (p q : W) => forall (P : MTGoal W), P out addr status -> P u p q
+
+def MTStopped (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (pc : W) (r : MTRegs W) : MTGoal W :=
+  fun (out : XTape) (addr status : W) => MTSteps W M R e d image pc r (MTMatch W out addr status)
+
+# A sealed load is logically equivalent to RVRead. As with spans,
+# indexing it avoids expanding hundreds of bytes at each proof step.
+def MTLoad (W M R : Type1) (e : RVWorld W M R) (image : M) (pc : W) (b : XTape) : Prop :=
+  forall (P : XTape -> Prop), (forall (u : XTape), RVRead W M R e image pc u -> P u) -> P b
+
+theorem mtLoad (W M R : Type1) (e : RVWorld W M R) (image : M) (pc : W) (b : XTape)
+    (h : RVRead W M R e image pc b) : MTLoad W M R e image pc b :=
+  fun (P : XTape -> Prop) (k : forall (u : XTape), RVRead W M R e image pc u -> P u) => k b h
+
+theorem mtOpen (W M R : Type1) (e : RVWorld W M R) (image : M) (pc : W) (b : XTape)
+    (h : MTLoad W M R e image pc b) : RVRead W M R e image pc b :=
+  h (RVRead W M R e image pc) (fun (u : XTape) (r : RVRead W M R e image pc u) => r)
+
+def MTExec (b : XTape) : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (hw : MTMachine W M R e d)
+    (image : M) (pc : W), MTLoad W M R e image pc b -> forall (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W),
+  MTObserved W M R e d (MTStopped W M R e d image pc (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7))
