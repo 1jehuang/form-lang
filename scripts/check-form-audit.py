@@ -36,7 +36,9 @@ def run(base):
     roots = set(audit_roots())
     rows = manifest()
     files = {}
-    for lean, f, thm in rows:
+    for lean, f, thm, st in rows:
+        if st not in ('stmt-reviewed', 'alias-unreviewed', 'name-only'):
+            raise SystemExit(f'bad status {st} for {lean}')
         if lean not in roots:
             raise SystemExit(f'stale manifest row: {lean} is not an Audit.lean root')
         files.setdefault(f, []).append(thm)
@@ -60,7 +62,8 @@ def run(base):
         for t in thms:
             if f'checked {t} ' not in out:
                 raise SystemExit(f'theorem {t} not reported checked in {f}')
-    return len(rows), len(roots)
+    rev = sum(1 for r in rows if r[3] == 'stmt-reviewed')
+    return len(rows), len(roots), rev
 
 def mutant(edit):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -76,8 +79,8 @@ def mutant(edit):
         return None
 
 def main():
-    n, total = run(ROOT)
-    print(f'Form audit: {n}/{total} Audit.lean roots mapped and checked ({100*n/total:.1f}%), closure axiom- and sorry-free')
+    n, total, rev = run(ROOT)
+    print(f'Form audit: {n}/{total} Audit.lean roots mapped and checked ({100*n/total:.1f}%), {rev} stmt-reviewed, closure axiom- and sorry-free')
     if '--self-test' in sys.argv:
         F = 'FormLang/KServicePump.form'
         def delete(w):

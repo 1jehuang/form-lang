@@ -1,0 +1,132 @@
+import KServiceSession
+
+# Port of FormLang/Sys/KServicePrefix.lean: prefixes and replay in retained
+# wire sessions. Lean names `KServiceSession.Run.split_append`,
+# `Run.stale_after`, `Run.no_replay` are `run_split_append`, `run_stale_after`,
+# `run_no_replay` here (Form names are global; Ledger owns `stale_after`).
+#
+# Deviations:
+# - Stronger: stated for any call relation C refining `dispatch vm` (CRef),
+#   not only the KTrace engine instance.
+# - NON-PORT (OPEN, funext): Lean's `u = t` / `v = u` bank equalities are
+#   pointwise (forall j, ...) here, and the replay theorems take `Ext s`
+#   (banks respect value equality on N), as in KServiceLedger.
+
+# ---------------------------------------------------------------------------
+# Append, length, take and drop.
+def fapp : SFL -> SFL -> SFL := fun (xs ys : SFL) => flRec (fun (l : SFL) => SFL) ys (fun (f : FR) (t : SFL) (r : SFL) => fcons f r) xs
+def fllen : SFL -> Nat := flRec (fun (l : SFL) => Nat) zero (fun (f : FR) (t : SFL) (r : Nat) => succ r)
+def rtake : Nat -> RTL -> RTL := fun (n : Nat) => natRec (fun (x : Nat) => RTL -> RTL) (fun (l : RTL) => rtnil)
+  (fun (m : Nat) (r : RTL -> RTL) (l : RTL) => rtlRec (fun (z : RTL) => RTL) rtnil (fun (g : TG) (t : RTL) (z : RTL) => rtcons g (r t)) l) n
+def rdrop : Nat -> RTL -> RTL := fun (n : Nat) => natRec (fun (x : Nat) => RTL -> RTL) (fun (l : RTL) => l)
+  (fun (m : Nat) (r : RTL -> RTL) (l : RTL) => rtlRec (fun (z : RTL) => RTL) rtnil (fun (g : TG) (t : RTL) (z : RTL) => r t) l) n
+
+# ---------------------------------------------------------------------------
+# Inversion of a run on a nonempty frame list.
+def SInv : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> FR -> SFL -> RTL -> (N -> Acc) -> Prop :=
+  fun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (fs : SFL) (rs : RTL) (u : N -> Acc) =>
+    Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => Ex RTL (fun (rs1 : RTL) =>
+      And (Eq RTL rs (rtcons (tg (FR_o f) r) rs1)) (And (SStep C s f r t) (SRun C t fs rs1 u)))))
+def InvM : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop :=
+  fun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (fs0 : SFL) (rs : RTL) (u : N -> Acc) =>
+    And (SRun C s fs0 rs u) (forall (f : FR) (fs : SFL), Eq SFL fs0 (fcons f fs) -> SInv C s f fs rs u)
+def fhd : FR -> SFL -> FR := fun (d : FR) (l : SFL) => flRec (fun (z : SFL) => FR) d (fun (h : FR) (t : SFL) (r : FR) => h) l
+def ftl : SFL -> SFL := flRec (fun (z : SFL) => SFL) fnil (fun (h : FR) (t : SFL) (r : SFL) => t)
+theorem kq_nilrun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) : SRun C s fnil rtnil s :=
+  fun (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (s1 : N -> Acc), R s1 fnil rtnil s1)
+    (c : forall (s1 : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep C s1 f1 r1 t1 -> R t1 fs1 rs1 u1 -> R s1 (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) => n s
+theorem kq_inv (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (fs0 : SFL) (rs : RTL) (u : N -> Acc) (h : SRun C s fs0 rs u) : InvM C s fs0 rs u :=
+  h (InvM C)
+    (fun (s1 : N -> Acc) => @and_intro (SRun C s1 fnil rtnil s1) (forall (f : FR) (fs : SFL), Eq SFL fnil (fcons f fs) -> SInv C s1 f fs rtnil s1)
+      (kq_nilrun C s1)
+      (fun (f : FR) (fs : SFL) (e : Eq SFL fnil (fcons f fs)) =>
+        @eq_subst SFL fnil (fcons f fs) (flRec (fun (z : SFL) => Prop) Truth (fun (h1 : FR) (t1 : SFL) (r1 : Prop) => Falsity)) e truth (SInv C s1 f fs rtnil s1)))
+    (fun (s1 : N -> Acc) (f1 : FR) (r : Resp) (t : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) (st : SStep C s1 f1 r t) (ih : InvM C t fs1 rs1 u1) =>
+      @and_intro (SRun C s1 (fcons f1 fs1) (rtcons (tg (FR_o f1) r) rs1) u1)
+        (forall (f : FR) (fs : SFL), Eq SFL (fcons f1 fs1) (fcons f fs) -> SInv C s1 f fs (rtcons (tg (FR_o f1) r) rs1) u1)
+        (run_cons C s1 f1 r t fs1 rs1 u1 st (@and_left (SRun C t fs1 rs1 u1) (forall (f : FR) (fs : SFL), Eq SFL fs1 (fcons f fs) -> SInv C t f fs rs1 u1) ih))
+        (fun (f : FR) (fs : SFL) (e : Eq SFL (fcons f1 fs1) (fcons f fs)) =>
+          @eq_subst SFL fs1 fs (fun (z : SFL) => SInv C s1 f z (rtcons (tg (FR_o f1) r) rs1) u1) (@eq_congr SFL SFL (fcons f1 fs1) (fcons f fs) ftl e)
+            (@eq_subst FR f1 f (fun (g : FR) => SInv C s1 g fs1 (rtcons (tg (FR_o f1) r) rs1) u1) (@eq_congr SFL FR (fcons f1 fs1) (fcons f fs) (fhd f1) e)
+              (@ex_intro Resp (fun (r2 : Resp) => Ex (N -> Acc) (fun (t2 : N -> Acc) => Ex RTL (fun (rs2 : RTL) =>
+                  And (Eq RTL (rtcons (tg (FR_o f1) r) rs1) (rtcons (tg (FR_o f1) r2) rs2)) (And (SStep C s1 f1 r2 t2) (SRun C t2 fs1 rs2 u1))))) r
+                (@ex_intro (N -> Acc) (fun (t2 : N -> Acc) => Ex RTL (fun (rs2 : RTL) =>
+                    And (Eq RTL (rtcons (tg (FR_o f1) r) rs1) (rtcons (tg (FR_o f1) r) rs2)) (And (SStep C s1 f1 r t2) (SRun C t2 fs1 rs2 u1)))) t
+                  (@ex_intro RTL (fun (rs2 : RTL) => And (Eq RTL (rtcons (tg (FR_o f1) r) rs1) (rtcons (tg (FR_o f1) r) rs2)) (And (SStep C s1 f1 r t) (SRun C t fs1 rs2 u1))) rs1
+                    (@and_intro (Eq RTL (rtcons (tg (FR_o f1) r) rs1) (rtcons (tg (FR_o f1) r) rs1)) (And (SStep C s1 f1 r t) (SRun C t fs1 rs1 u1))
+                      (eq_refl (rtcons (tg (FR_o f1) r) rs1))
+                      (@and_intro (SStep C s1 f1 r t) (SRun C t fs1 rs1 u1) st
+                        (@and_left (SRun C t fs1 rs1 u1) (forall (f2 : FR) (fs2 : SFL), Eq SFL fs1 (fcons f2 fs2) -> SInv C t f2 fs2 rs1 u1) ih)))))))))
+
+# ---------------------------------------------------------------------------
+# Run.split_append: cut a session at any frame boundary.
+def SplitP : (Acc -> Req -> RA -> Prop) -> SFL -> SFL -> Prop := fun (C : Acc -> Req -> RA -> Prop) (ys : SFL) (xs : SFL) =>
+  forall (s : N -> Acc) (rs : RTL) (u : N -> Acc), SRun C s (fapp xs ys) rs u ->
+    Ex (N -> Acc) (fun (t : N -> Acc) => And (SRun C s xs (rtake (fllen xs) rs) t) (SRun C t ys (rdrop (fllen xs) rs) u))
+theorem run_split_append (C : Acc -> Req -> RA -> Prop) (ys : SFL) : forall (xs : SFL), SplitP C ys xs :=
+  flInd (SplitP C ys)
+    (fun (s : N -> Acc) (rs : RTL) (u : N -> Acc) (h : SRun C s ys rs u) =>
+      @ex_intro (N -> Acc) (fun (t : N -> Acc) => And (SRun C s fnil rtnil t) (SRun C t ys rs u)) s
+        (@and_intro (SRun C s fnil rtnil s) (SRun C s ys rs u) (kq_nilrun C s) h))
+    (fun (x : FR) (xs : SFL) (ih : SplitP C ys xs) (s : N -> Acc) (rs : RTL) (u : N -> Acc) (h : SRun C s (fcons x (fapp xs ys)) rs u) =>
+      @and_right (SRun C s (fcons x (fapp xs ys)) rs u) (forall (f : FR) (fs : SFL), Eq SFL (fcons x (fapp xs ys)) (fcons f fs) -> SInv C s f fs rs u)
+        (kq_inv C s (fcons x (fapp xs ys)) rs u h) x (fapp xs ys) (eq_refl (fcons x (fapp xs ys)))
+        (Ex (N -> Acc) (fun (t : N -> Acc) => And (SRun C s (fcons x xs) (rtake (fllen (fcons x xs)) rs) t) (SRun C t ys (rdrop (fllen (fcons x xs)) rs) u)))
+        (fun (r : Resp) (e1 : Ex (N -> Acc) (fun (t1 : N -> Acc) => Ex RTL (fun (rs1 : RTL) =>
+            And (Eq RTL rs (rtcons (tg (FR_o x) r) rs1)) (And (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u))))) =>
+          e1 (Ex (N -> Acc) (fun (t : N -> Acc) => And (SRun C s (fcons x xs) (rtake (fllen (fcons x xs)) rs) t) (SRun C t ys (rdrop (fllen (fcons x xs)) rs) u)))
+            (fun (t1 : N -> Acc) (e2 : Ex RTL (fun (rs1 : RTL) => And (Eq RTL rs (rtcons (tg (FR_o x) r) rs1)) (And (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u)))) =>
+              e2 (Ex (N -> Acc) (fun (t : N -> Acc) => And (SRun C s (fcons x xs) (rtake (fllen (fcons x xs)) rs) t) (SRun C t ys (rdrop (fllen (fcons x xs)) rs) u)))
+                (fun (rs1 : RTL) (p : And (Eq RTL rs (rtcons (tg (FR_o x) r) rs1)) (And (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u))) =>
+                  @eq_subst RTL (rtcons (tg (FR_o x) r) rs1) rs
+                    (fun (z : RTL) => Ex (N -> Acc) (fun (t : N -> Acc) => And (SRun C s (fcons x xs) (rtake (fllen (fcons x xs)) z) t) (SRun C t ys (rdrop (fllen (fcons x xs)) z) u)))
+                    (@eq_symm RTL rs (rtcons (tg (FR_o x) r) rs1) (@and_left (Eq RTL rs (rtcons (tg (FR_o x) r) rs1)) (And (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u)) p))
+                    (ih t1 rs1 u (@and_right (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u) (@and_right (Eq RTL rs (rtcons (tg (FR_o x) r) rs1)) (And (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u)) p))
+                      (Ex (N -> Acc) (fun (t : N -> Acc) => And (SRun C s (fcons x xs) (rtcons (tg (FR_o x) r) (rtake (fllen xs) rs1)) t) (SRun C t ys (rdrop (fllen xs) rs1) u)))
+                      (fun (t : N -> Acc) (q : And (SRun C t1 xs (rtake (fllen xs) rs1) t) (SRun C t ys (rdrop (fllen xs) rs1) u)) =>
+                        @ex_intro (N -> Acc) (fun (t2 : N -> Acc) => And (SRun C s (fcons x xs) (rtcons (tg (FR_o x) r) (rtake (fllen xs) rs1)) t2) (SRun C t2 ys (rdrop (fllen xs) rs1) u)) t
+                          (@and_intro (SRun C s (fcons x xs) (rtcons (tg (FR_o x) r) (rtake (fllen xs) rs1)) t) (SRun C t ys (rdrop (fllen xs) rs1) u)
+                            (run_cons C s x r t1 xs (rtake (fllen xs) rs1) t
+                              (@and_left (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u) (@and_right (Eq RTL rs (rtcons (tg (FR_o x) r) rs1)) (And (SStep C s x r t1) (SRun C t1 (fapp xs ys) rs1 u)) p))
+                              (@and_left (SRun C t1 xs (rtake (fllen xs) rs1) t) (SRun C t ys (rdrop (fllen xs) rs1) u) q))
+                            (@and_right (SRun C t1 xs (rtake (fllen xs) rs1) t) (SRun C t ys (rdrop (fllen xs) rs1) u) q))))))))
+
+# ---------------------------------------------------------------------------
+# Denied transports along equal banks and yields the Lean conclusion.
+def RejU : Resp -> (N -> Acc) -> (N -> Acc) -> Prop := fun (r : Resp) (u t : N -> Acc) => And (Eq Resp r rejected) (forall (j : N), Eq Acc (u j) (t j))
+theorem kq_denied (vm : N -> BS -> ON) (b t : N -> Acc) (q : Req) (r : Resp) (u : N -> Acc) (eb : Eq (N -> Acc) t b) (d : Denied vm b q)
+    (e : Eq RBk (rbk r u) (applyOne vm t q)) : RejU r u t :=
+  @eq_subst (N -> Acc) b t (fun (z : N -> Acc) => Eq RBk (rbk r u) (applyOne vm z q) -> RejU r u z) (@eq_symm (N -> Acc) t b eb)
+    (fun (e2 : Eq RBk (rbk r u) (applyOne vm b q)) =>
+      @and_intro (Eq Resp r rejected) (forall (j : N), Eq Acc (u j) (b j))
+        (@eq_trans Resp r (RBk_r (applyOne vm b q)) rejected (@eq_congr RBk Resp (rbk r u) (applyOne vm b q) RBk_r e2)
+          (@and_left (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j : N), Eq Acc (RBk_s (applyOne vm b q) j) (b j)) d))
+        (fun (j : N) => @eq_trans Acc (u j) (RBk_s (applyOne vm b q) j) (b j)
+          (@eq_congr RBk Acc (rbk r u) (applyOne vm b q) (fun (z : RBk) => RBk_s z j) e2)
+          (@and_right (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j1 : N), Eq Acc (RBk_s (applyOne vm b q) j1) (b j1)) d j)))
+    e
+
+# Run.stale_after: a stale ticket is rejected after any wire history.
+theorem run_stale_after (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (ext : Ext s)
+    (fs : SFL) (rs : RTL) (t : N -> Acc) (f : FR) (q : Req) (r : Resp) (u : N -> Acc)
+    (h : SRun C s fs rs t) (next : SStep C t f r u) (ok : Eq OReq (fdec f) (OReqSome q))
+    (old : Holds (leb (succ (val (Req_epoch q))) (val (Acc_epoch (s (Req_owner q)))))) : RejU r u t :=
+  kq_denied vm (lbank vm s (fdecs fs)) t q r u (final_bank vm C cr s fs rs t h) (stale_after vm s (fdecs fs) q ext old)
+    (step_valid vm C cr t f r u q next ok)
+
+# Run.no_replay: an accepted frame cannot be spent twice.
+theorem run_no_replay (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (ext : Ext s)
+    (f : FR) (r : Resp) (t : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) (r2 : Resp) (v : N -> Acc)
+    (h : SRun C t fs rs u) (first : SStep C s f r t) (accepted : Not (Eq Resp r rejected)) (again : SStep C u f r2 v) : RejU r2 v u :=
+  oreqInd (fun (o : OReq) => Eq OReq (fdec f) o -> RejU r2 v u)
+    (fun (bad : Eq OReq (fdec f) OReqNone) =>
+      accepted (@and_left (Eq Resp r rejected) (Eq (N -> Acc) t s) (malformed_unchanged vm C cr s f r t first bad)) (RejU r2 v u))
+    (fun (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) =>
+      kq_denied vm (lbank vm s (qcons q (fdecs fs))) u q r2 v
+        (@eq_subst OReq (fdec f) (OReqSome q) (fun (z : OReq) => Eq (N -> Acc) u (lbank vm s (OReqRec (fun (x : OReq) => QL) (fdecs fs) (fun (p : Req) => qcons p (fdecs fs)) z)))
+          ok (final_bank vm C cr s (fcons f fs) (rtcons (tg (FR_o f) r) rs) u (run_cons C s f r t fs rs u first h)))
+        (ledger_no_replay vm s q (fdecs fs) ext
+          (fun (z : Eq Resp (RBk_r (applyOne vm s q)) rejected) =>
+            accepted (@eq_trans Resp r (RBk_r (applyOne vm s q)) rejected (@eq_congr RBk Resp (rbk r t) (applyOne vm s q) RBk_r (step_valid vm C cr s f r t q first ok)) z)))
+        (step_valid vm C cr u f r2 v q again ok))
+    (fdec f) (eq_refl (fdec f))
