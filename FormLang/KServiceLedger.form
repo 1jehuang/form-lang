@@ -18,8 +18,8 @@ import KService
 # ledger_no_replay (Lean `no_replay`; the name is taken by KService), bank_ext.
 # OPEN: final_account and prefix_conservation (both state facts about
 # KTrace.Trace, which needs KInvoke's machine-level contract, pending
-# lazy-delta), and empty_free (the epoch ceiling 2^64-1 is the closed numeral
-# kMax, same checker budget blocker).
+# lazy-delta). empty_free is PROVED (bits abstracted in EG, so kMax is never
+# unfolded).
 
 def lbank : (N -> BS -> ON) -> (N -> Acc) -> QL -> N -> Acc := fun (vm : N -> BS -> ON) (s0 : N -> Acc) (qs : QL) =>
   qlRec (fun (l : QL) => (N -> Acc) -> N -> Acc) (fun (s : N -> Acc) => s)
@@ -207,3 +207,35 @@ theorem ledger_no_replay (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (qs : QL)
       (no_replay vm (s (Req_owner q)) q (qfilter (Req_owner q) qs)
         (fun (e : Eq Resp (RA_r (dispatch vm (s (Req_owner q)) q)) rejected) =>
           ok (@eq_trans Resp (RBk_r (applyOne vm s q)) (RA_r (dOwn vm s q)) rejected (ap_r vm s q) e))))
+# Lean empty_free. `a.epoch < 2^64-1` is `Same (nle kMax (Acc_epoch a)) no`
+# (nle_iff turns it into the value comparison). Lean's fuel and result are
+# values: the Form conclusion is the literal dispatch output, and ef_fuel and
+# ef_byte show nsubV f 0 has f's value and byteOf x is x for a byte x.
+def EG : Acc -> N -> N -> Bit -> Bit -> Bit -> Bit -> RA := fun (a : Acc) (i x : N) (b1 b2 b3 b4 : Bit) =>
+  pick RA (orB (notB b1) b2) (ra rejected a)
+    (pick RA no (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
+      (pick RA (orB (notB b3) (notB b4)) (ra rejected a)
+        (ra (ONRec (fun (z : ON) => Resp) invalid (fun (v : N) => result v) (engine x bsNil))
+          (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) nz)))))
+def EGR : Acc -> N -> RA := fun (a : Acc) (x : N) => ra (result (byteOf x)) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) nz))
+theorem eg_eval (a : Acc) (i x : N) (b1 b3 b4 : Bit) (e1 : Eq Bit b1 yes) (e2 : Same (nle kMax (Acc_epoch a)) no) (e3 : Eq Bit b3 yes) (e4 : Eq Bit b4 yes) :
+    Eq RA (EG a i x b1 (nle kMax (Acc_epoch a)) b3 b4) (EGR a x) :=
+  @eq_subst Bit yes b1 (fun (z : Bit) => Eq RA (EG a i x z (nle kMax (Acc_epoch a)) b3 b4) (EGR a x)) (@eq_symm Bit b1 yes e1)
+  (@eq_subst Bit yes b3 (fun (z : Bit) => Eq RA (EG a i x yes (nle kMax (Acc_epoch a)) z b4) (EGR a x)) (@eq_symm Bit b3 yes e3)
+  (@eq_subst Bit yes b4 (fun (z : Bit) => Eq RA (EG a i x yes (nle kMax (Acc_epoch a)) yes z) (EGR a x)) (@eq_symm Bit b4 yes e4)
+  (same_sym (nle kMax (Acc_epoch a)) no e2 (fun (z : Bit) => Eq RA (EG a i x yes z yes yes) (EGR a x)) (eq_refl (EGR a x)))))
+theorem nle_nz (f : N) : Eq Bit (nle nz f) yes := holds_eq (nle nz f) (iff_mpr (Holds (nle nz f)) (Holds (leb zero (val f))) (nle_iff nz f) holds_yes)
+theorem empty_free (a : Acc) (i x : N) (room : Same (nle kMax (Acc_epoch a)) no) :
+    Eq RA (dispatch engine a (req i (Acc_epoch a) x bsNil no)) (EGR a x) :=
+  @eq_trans RA (dispatch engine a (req i (Acc_epoch a) x bsNil no)) (EG a i x (neq (Acc_epoch a) (Acc_epoch a)) (nle kMax (Acc_epoch a)) (nle nz k256) (nle nz (Acc_fuel a))) (EGR a x)
+    (disp_eq engine a (req i (Acc_epoch a) x bsNil no))
+    (eg_eval a i x (neq (Acc_epoch a) (Acc_epoch a)) (nle nz k256) (nle nz (Acc_fuel a))
+      (holds_eq (neq (Acc_epoch a) (Acc_epoch a)) (w_neq_complete (Acc_epoch a) (Acc_epoch a) (eq_refl (val (Acc_epoch a)))))
+      room (nle_nz k256) (nle_nz (Acc_fuel a)))
+theorem ef_fuel (f : N) : VEq (nsubV f nz) f := @eq_trans Nat (val (nsubV f nz)) (natSub (val f) zero) (val f) (nsubV_val f nz) (eq_refl (val f))
+theorem ef_byte (x : N) (b : Byte x) : VEq (byteOf x) x :=
+  @eq_trans Nat (val (byteOf x)) (val (lowK eight x)) (val x)
+    (@eq_congr N Nat (byteOf x) (lowK eight x) val (fN_eta x N (fun (v : N) => lowK eight v)))
+    (@eq_symm Nat (val x) (val (lowK eight x))
+      (@eq_subst Nat (val (shrK eight x)) zero (fun (z : Nat) => Eq Nat (val x) (add (val (lowK eight x)) (mul (pow2 eight) z)))
+        (iff_mpr (Fits eight x) (Below (val x) (pow2 eight)) (fits_iff eight x) b) (split_sound eight x)))
