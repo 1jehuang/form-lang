@@ -12,7 +12,7 @@ Choose fresh paths: success can replace the destination.
 These produce prefix Sys words, Form ISA records and a bootable
 [RV64 ELF](FORM-ELF.md). Compilation checks and erases supplied proofs,
 without running or optimizing the [program](FORM-LANGUAGE.md). Ordinary
-compilation requires [proof linkage](FORM-LANGUAGE.md#programs-and-proofs)
+compilation requires [proof linkage](FORM-LANGUAGE.md)
 by default. For scalar ELF and direct x86-64 objects, the host also
 [checks the pending bytes](FORM-HOST.md#checking-emitted-code).
 [Release certification](RUNTIME-RELEASE.md) is separate.

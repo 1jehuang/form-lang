@@ -35,7 +35,7 @@ parent for the destination. Only after two archives match does it retain
 | `./form --proof-frame scripts/kernel/Pages.form Pages.bin` | Export the checked term actions for independent replay, not an executable (full checkout). |
 | `./form --rebuild form.next --reference form` | Rebuild the Linux host and require byte equality before replacing `form.next`. |
 
-All ordinary modes require [proof linkage](FORM-LANGUAGE.md#programs-and-proofs)
+All ordinary modes require [proof linkage](FORM-LANGUAGE.md)
 for executable input: a strict v2 system, an affine result check or a
 whole-ISA image theorem. Declaration libraries need no such link. This is
 not a general guarantee about emitted code or external assemblers.
