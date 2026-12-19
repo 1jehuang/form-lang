@@ -133,3 +133,54 @@ theorem kp_res_none (o : OCred) (d : COC) (h : ResRel o d) : Iff (Eq OCred o OCr
           (fun (u : Eq OCred (OCredSome c) OCredNone) => @eq_subst OCred (OCredSome c) OCredNone (OCredRec (fun (x : OCred) => Prop) (Eq COC d ocNone) (fun (c1 : Cred) => Truth)) u truth)
           (fun (u : Eq COC d ocNone) => @eq_subst COC (ocSome e) ocNone (COCRec (fun (x : COC) => Prop) (Eq OCred (OCredSome c) OCredNone) (fun (d1 : Cr) => Truth))
             (@eq_trans COC (ocSome e) d ocNone (@eq_symm COC d (ocSome e) (@and_left (Eq COC d (ocSome e)) (CrEq (toCr c) e) p)) u) truth))) o h
+
+# ---------------------------------------------------------------------------
+# Bridge 3: poll unfolds to reserve then serve.
+def kpG : State -> Frame -> Cred -> ORS := fun (s : State) (f : Frame) (c : Cred) =>
+  RBkRec (fun (x : RBk) => ORS) (fun (r : Resp) (t : N -> Acc) =>
+      fState ORS (state (Cred_slots c) (Cred_tenant c nz) (Cred_tenant c k1) (t nz) (t k1)) (fun (u : State) => ORSSome (rs r u)))
+    (serve (bank s) f)
+def kpPB : State -> Frame -> OCred -> ORS := fun (s : State) (f : Frame) (o : OCred) =>
+  OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => kpG s f c) o
+theorem kp_poll_eq (s : State) (f : Frame) : Eq ORS (poll s f) (kpPB s f (reserve (credits s) (Frame_owner f))) :=
+  @eq_trans ORS (poll s f) (fFrame ORS f (fun (f1 : Frame) => kpPB s f1 (reserve (credits s) (Frame_owner f1)))) (kpPB s f (reserve (credits s) (Frame_owner f)))
+    (kp_fState_eta s ORS (fun (s1 : State) => fFrame ORS f (fun (f1 : Frame) => kpPB s1 f1 (reserve (credits s1) (Frame_owner f1)))))
+    (kp_fFrame_eta f ORS (fun (f1 : Frame) => kpPB s f1 (reserve (credits s) (Frame_owner f1))))
+def kpTS : Cred -> (N -> Acc) -> State := fun (c : Cred) (t : N -> Acc) => state (Cred_slots c) (Cred_tenant c nz) (Cred_tenant c k1) (t nz) (t k1)
+theorem kp_G_rbk (s : State) (f : Frame) (c : Cred) (r : Resp) (t : N -> Acc) (e : Eq RBk (serve (bank s) f) (rbk r t)) :
+    Eq ORS (kpG s f c) (ORSSome (rs r (kpTS c t))) :=
+  @eq_trans ORS (kpG s f c) (fState ORS (kpTS c t) (fun (u : State) => ORSSome (rs r u))) (ORSSome (rs r (kpTS c t)))
+    (@eq_congr RBk ORS (serve (bank s) f) (rbk r t) (fun (z : RBk) => RBkRec (fun (x : RBk) => ORS) (fun (r1 : Resp) (t1 : N -> Acc) =>
+      fState ORS (kpTS c t1) (fun (u : State) => ORSSome (rs r1 u))) z) e)
+    (kp_fState_eta (kpTS c t) ORS (fun (u : State) => ORSSome (rs r u)))
+theorem kp_G_some (s : State) (f : Frame) (c : Cred) (e : Eq ORS (kpG s f c) ORSNone) : Falsity :=
+  kpRBkInd (fun (x : RBk) => Eq RBk (serve (bank s) f) x -> Falsity)
+    (fun (r : Resp) (t : N -> Acc) (h : Eq RBk (serve (bank s) f) (rbk r t)) =>
+      @eq_subst ORS (ORSSome (rs r (kpTS c t))) ORSNone (ORSRec (fun (x : ORS) => Prop) Falsity (fun (p : RS) => Truth))
+        (@eq_trans ORS (ORSSome (rs r (kpTS c t))) (kpG s f c) ORSNone (@eq_symm ORS (kpG s f c) (ORSSome (rs r (kpTS c t))) (kp_G_rbk s f c r t h)) e) truth)
+    (serve (bank s) f) (eq_refl (serve (bank s) f))
+theorem kp_pb_none (s : State) (f : Frame) : forall (o : OCred), Iff (Eq ORS (kpPB s f o) ORSNone) (Eq OCred o OCredNone) :=
+  kpOCredInd (fun (o : OCred) => Iff (Eq ORS (kpPB s f o) ORSNone) (Eq OCred o OCredNone))
+    (@and_intro (Eq ORS ORSNone ORSNone -> Eq OCred OCredNone OCredNone) (Eq OCred OCredNone OCredNone -> Eq ORS ORSNone ORSNone)
+      (fun (u : Eq ORS ORSNone ORSNone) => eq_refl OCredNone) (fun (u : Eq OCred OCredNone OCredNone) => eq_refl ORSNone))
+    (fun (c : Cred) => @and_intro (Eq ORS (kpG s f c) ORSNone -> Eq OCred (OCredSome c) OCredNone) (Eq OCred (OCredSome c) OCredNone -> Eq ORS (kpG s f c) ORSNone)
+      (fun (u : Eq ORS (kpG s f c) ORSNone) => kp_G_some s f c u (Eq OCred (OCredSome c) OCredNone))
+      (fun (u : Eq OCred (OCredSome c) OCredNone) => @eq_subst OCred (OCredSome c) OCredNone (OCredRec (fun (x : OCred) => Prop) (Eq ORS (kpG s f c) ORSNone) (fun (c1 : Cred) => Truth)) u truth))
+theorem kp_iff_trans (P Q R : Prop) (a : Iff P Q) (b : Iff Q R) : Iff P R :=
+  @and_intro (P -> R) (R -> P)
+    (fun (p : P) => @and_left (Q -> R) (R -> Q) b (@and_left (P -> Q) (Q -> P) a p))
+    (fun (r : R) => @and_right (P -> Q) (Q -> P) a (@and_right (Q -> R) (R -> Q) b r))
+
+# blocked (shipped reserve): poll answers none exactly when reserve refuses.
+theorem blocked_exec (s : State) (f : Frame) : Iff (Eq ORS (poll s f) ORSNone) (Eq OCred (reserve (credits s) (Frame_owner f)) OCredNone) :=
+  @eq_subst ORS (kpPB s f (reserve (credits s) (Frame_owner f))) (poll s f)
+    (fun (z : ORS) => Iff (Eq ORS z ORSNone) (Eq OCred (reserve (credits s) (Frame_owner f)) OCredNone))
+    (@eq_symm ORS (poll s f) (kpPB s f (reserve (credits s) (Frame_owner f))) (kp_poll_eq s f))
+    (kp_pb_none s f (reserve (credits s) (Frame_owner f)))
+# blocked (Lean statement, Admission reserve on the bridged credits and frame).
+theorem blocked (s : State) (f : Frame) : Iff (Eq ORS (poll s f) ORSNone) (Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone) :=
+  @eq_subst N (Frame_owner f) (FR_o (toFR f)) (fun (o : N) => Iff (Eq ORS (poll s f) ORSNone) (Eq COC (creserve (toCr (credits s)) o) ocNone))
+    (@eq_symm N (FR_o (toFR f)) (Frame_owner f) (kp_toFR_o f))
+    (kp_iff_trans (Eq ORS (poll s f) ORSNone) (Eq OCred (reserve (credits s) (Frame_owner f)) OCredNone) (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) ocNone)
+      (blocked_exec s f)
+      (kp_res_none (reserve (credits s) (Frame_owner f)) (creserve (toCr (credits s)) (Frame_owner f)) (kp_reserve (credits s) (Frame_owner f))))
