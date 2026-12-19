@@ -16,11 +16,12 @@ variable {h : RAM} {j : Job} {a n : Nat} {s : St}
 
 private theorem clearGuest (pre : Payload h j a n s) :
     ∃ t e, Run B.payload s B.choose_packet t [e] ∧ Reset e ∧ Live h j a n t ∧
-      t.regs R.text = textAt a j ∧ Guest t.mem (fun _ => 0) := by
+      t.regs R.text = textAt a j ∧ Guest t.mem (fun _ => 0) ∧ SameResults s.mem t.mem := by
   let m := reply s.mem 1 (fun _ => 0)
   refine ⟨serve (setReg s R.text (s.regs R.p)) m, ⟨1,Isa.upd s.mem 9999 1,m⟩,
     Run.assign trivial (Run.port rfl m trivial trivial Run.refl), reset s.mem, ?_, pre.p,
-    guest_reply s.mem 1 (fun _ => 0)⟩
+    guest_reply s.mem 1 (fun _ => 0),fun i hi => reply_low s.mem 1 (fun _ => 0)
+      (by unfold ResultCell at hi; omega) (by unfold ResultCell at hi; omega)⟩
   refine pre.live.transport (fun _ lt off _ => reply_low s.mem 1 (fun _ => 0) lt off) ?_
   intro r hr
   have ne : r ≠ R.text := by rintro rfl; revert hr; decide
@@ -85,7 +86,7 @@ private theorem affineHeader (dst : s.regs R.dst = 17301504) :
 private theorem affine (ctx : Context h j a n) (live : Live h j a n s)
     (text : s.regs R.text = textAt a j) (limit : s.regs R.n = cap (large (h 12012)) j.kind)
     (dst : s.regs R.dst = 17301504) (clean : Guest s.mem (fun _ => 0)) (kind : j.kind = 5) :
-    ∃ t, Run B.affine_input s B.copy_text t [] ∧ Ready h j a n t := by
+    ∃ t, Run B.affine_input s B.copy_text t [] ∧ Ready h j a n t ∧ SameResults s.mem t.mem := by
   let m := Isa.upd s.mem 17301504 (s.regs R.size)
   have len : (snapshot h).image.length = s.regs R.size := read_length.trans live.regs.size.symm
   have small := (spans ctx.layout.bounded).1
@@ -97,7 +98,7 @@ private theorem affine (ctx : Context h j a n) (live : Live h j a n s)
       rw [live.regs.image]; exact live.keep.image ctx.layout
     exact At_upd_out before (.inr (by omega))
   have copy := copyImage s data (d := 17301505) (by rw [len]) rd (by decide) (by omega)
-  refine ⟨_,Run.silentThen (affineHeader dst) copy,?_,text,limit,?_,?_⟩
+  refine ⟨_,Run.silentThen (affineHeader dst) copy,⟨?_,text,limit,?_,?_⟩,?_⟩
   · apply live.transport
     · intro i hi _ _
       change write m 17301505 (snapshot h).image i = s.mem i
@@ -113,10 +114,15 @@ private theorem affine (ctx : Context h j a n) (live : Live h j a n s)
     unfold m
     rw [leading,ite_eq_left kind,← len]
     exact clean.write 524288 (counted (snapshot h).image)
+  · intro i hi
+    unfold ResultCell at hi
+    change write m 17301505 (snapshot h).image i = s.mem i
+    rw [write_out (.inl (by omega))]
+    exact ite_eq_right (show i ≠ 17301504 by omega)
 
 private theorem prepare (ctx : Context h j a n) (live : Live h j a n s)
     (text : s.regs R.text = textAt a j) (clean : Guest s.mem (fun _ => 0)) :
-    ∃ t, Run B.choose_packet s B.copy_text t [] ∧ Ready h j a n t := by
+    ∃ t, Run B.choose_packet s B.copy_text t [] ∧ Ready h j a n t ∧ SameResults s.mem t.mem := by
   let u := routed s (cap (large (h 12012)) j.kind)
   have next : Live h j a n u := by
     refine live.transport (fun _ _ _ _ => rfl) ?_
@@ -130,7 +136,7 @@ private theorem prepare (ctx : Context h j a n) (live : Live h j a n s)
     obtain ⟨t,copy,ready⟩ := affine ctx next text rfl live.regs.base clean kind
     exact ⟨t,Run.silentThen path copy,ready⟩
   · rename_i kind
-    refine ⟨u,path,next,text,rfl,?_,?_⟩
+    refine ⟨u,path,⟨next,text,rfl,?_,?_⟩,SameResults.refl⟩
     · rw [leading,ite_eq_right kind]; exact live.regs.base
     · rw [leading,ite_eq_right kind]; exact clean
 
@@ -142,7 +148,7 @@ private structure Scanned (h : RAM) (j : Job) (a n : Nat) (s : St) : Prop where
   staged : Guest s.mem (write (fun _ => 0) 524288 (leading h j ++ (j.text ++ [0])))
 
 private theorem scan (ctx : Context h j a n) (pre : Ready h j a n s) :
-    ∃ t, Run B.copy_text s B.parse t [] ∧ Scanned h j a n t := by
+    ∃ t, Run B.copy_text s B.parse t [] ∧ Scanned h j a n t ∧ SameResults s.mem t.mem := by
   have good := ctx.valid
   simp only [Job.valid,Bool.and_eq_true,decide_eq_true_eq] at good
   have ascii : ∀ x ∈ j.text, 1 ≤ x ∧ x ≤ 127 :=
@@ -167,8 +173,8 @@ private theorem scan (ctx : Context h j a n) (pre : Ready h j a n s) :
     · decide
   have low : 16777216 ≤ s.regs R.dst := by rw [pre.dst]; omega
   have path := copyText s data ascii more rd len (by omega) low (by rw [pre.dst]; omega)
-  refine ⟨_,path,?_,pre.text,congrArg (· + j.text.length) pre.text,
-    congrArg (· + j.text.length) pre.dst,?_⟩
+  refine ⟨_,path,⟨?_,pre.text,congrArg (· + j.text.length) pre.text,
+    congrArg (· + j.text.length) pre.dst,?_⟩,?_⟩
   · apply pre.live.transport
     · intro i hi _ _
       exact write_out (addr := s.regs R.dst) (w := j.text ++ [0]) (.inl (by omega))
@@ -181,9 +187,12 @@ private theorem scan (ctx : Context h j a n) (pre : Ready h j a n s) :
     rw [writeAppend _ 524288 (leading h j),pre.dst,show 17301504 + (leading h j).length =
       16777216 + (524288 + (leading h j).length) by omega]
     exact pre.staged.write _ _
+  · intro i hi
+    unfold ResultCell at hi
+    exact write_out (addr := s.regs R.dst) (w := j.text ++ [0]) (.inl (by omega))
 
 private theorem parse (ctx : Context h j a n) (pre : Scanned h j a n s) :
-    ∃ t, Run B.parse s B.invoke t [] ∧ Invoke h j a n t := by
+    ∃ t, Run B.parse s B.invoke t [] ∧ Invoke h j a n t ∧ SameResults s.mem t.mem := by
   let u := setReg s R.job (s.regs R.stop + 1)
   have next : s.regs R.stop + 1 = nextAt a j := congrArg (· + 1) pre.stop
   have live : Live h j a n u := by
@@ -218,7 +227,7 @@ private theorem parse (ctx : Context h j a n) (pre : Scanned h j a n s) :
     obtain ⟨t,last,post⟩ := term ctx active kind dst mem
     exact ⟨t,Run.silentThen path last,post⟩
   · rename_i special
-    refine ⟨u,path,active,?_⟩
+    refine ⟨u,path,⟨active,?_⟩,SameResults.refl⟩
     have eq : packet (snapshot h) j = leading h j ++ (j.text ++ [0]) := by
       rw [packet,ite_eq_right special,leading]; split <;> rfl
     rw [eq]; exact pre.staged
@@ -227,11 +236,12 @@ private theorem parse (ctx : Context h j a n) (pre : Scanned h j a n s) :
 job. The input spans come from the original host, while the reads and
 stores in the path are over the changing, shared address space. -/
 theorem payload (ctx : Context h j a n) (pre : Payload h j a n s) :
-    ∃ t e, Run B.payload s B.invoke t [e] ∧ Reset e ∧ Invoke h j a n t := by
-  obtain ⟨u,e,first,reset,live,text,clean⟩ := clearGuest pre
-  obtain ⟨v,header,ready⟩ := prepare ctx live text clean
-  obtain ⟨w,body,scanned⟩ := scan ctx ready
-  obtain ⟨t,last,post⟩ := parse ctx scanned
-  exact ⟨t,e,Run.thenSilent first (Run.silentThen header (Run.silentThen body last)),reset,post⟩
+    ∃ t e, Run B.payload s B.invoke t [e] ∧ Reset e ∧ Invoke h j a n t ∧ SameResults s.mem t.mem := by
+  obtain ⟨u,e,first,reset,live,text,clean,f₁⟩ := clearGuest pre
+  obtain ⟨v,header,ready,f₂⟩ := prepare ctx live text clean
+  obtain ⟨w,body,scanned,f₃⟩ := scan ctx ready
+  obtain ⟨t,last,post,f₄⟩ := parse ctx scanned
+  exact ⟨t,e,Run.thenSilent first (Run.silentThen header (Run.silentThen body last)),reset,post,
+    f₁.trans (f₂.trans (f₃.trans f₄))⟩
 
 end FormLang.Stage2.HostedProof.Packet

@@ -88,7 +88,7 @@ theorem loop (ctx : Context h j a n) (sel : Selected h j a n s)
     (data : At s.mem (s.regs R.p) (heading ns))
     (span : s.regs R.p + (heading ns).length = textAt a j)
     (count : s.regs R.count + ns.length = j.names.length) :
-    ∃ t, Run B.name s B.payload t [] ∧ Payload h j a n t := by
+    ∃ t, Run B.name s B.payload t [] ∧ Payload h j a n t ∧ t.mem = s.mem := by
   induction ns generalizing s with
   | nil => contradiction
   | cons name ns ih =>
@@ -98,8 +98,9 @@ theorem loop (ctx : Context h j a n) (sel : Selected h j a n s)
     | nil =>
       rw [heading_single] at data span
       simp only [List.length_append,List.length_cons,List.length_nil] at span count
-      obtain ⟨t,path,post,_,pos,total⟩ := word ctx sel hit data (by omega) (by omega) (.inl rfl)
-      exact ⟨t,path,⟨post.keep,post.clear,post.regs,post.kind,by omega,post.names,post.tag⟩,by omega⟩
+      obtain ⟨t,path,post,mem,pos,total⟩ := word ctx sel hit data (by omega) (by omega) (.inl rfl)
+      exact ⟨t,path,⟨⟨post.keep,post.clear,post.regs,post.kind,by omega,post.names,post.tag⟩,
+        by omega⟩,mem⟩
     | cons next ns =>
       rw [heading_cons,At_append,At_cons] at data
       rw [heading_cons,List.length_append,List.length_cons] at span
@@ -108,8 +109,8 @@ theorem loop (ctx : Context h j a n) (sel : Selected h j a n s)
       have first : At s.mem (s.regs R.p) (name ++ [10]) :=
         At_append.mpr ⟨data.1,At_cons.mpr ⟨data.2.1,At_nil _ _⟩⟩
       obtain ⟨t,path,post,mem,pos,total⟩ := word ctx sel hit first (by omega) (by omega) (.inr ⟨rfl,term⟩)
-      obtain ⟨u,tail,ready⟩ := ih post (by simp) rest (by rw [mem,pos]; exact data.2.2)
+      obtain ⟨u,tail,ready,same⟩ := ih post (by simp) rest (by rw [mem,pos]; exact data.2.2)
         (by omega) (by rw [List.length_cons]; omega)
-      exact ⟨u,path.thenSilent tail,ready⟩
+      exact ⟨u,path.thenSilent tail,ready,same.trans mem⟩
 
 end FormLang.Stage2.HostedProof.Heading

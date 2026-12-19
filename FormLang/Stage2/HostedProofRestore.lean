@@ -108,11 +108,18 @@ private structure Copied (h : RAM) (io : Ports) (j : Job) (a n : Nat) (s : St) :
   parser : s.regs R.parser = ProofDriver.parser j.kind
   error : s.mem 12006 = 3
 
+private theorem result_frame {u : RAM}
+    (same : ∀ k, k < 16777216 → k ≠ 9999 → (k < 4000000 ∨ 6000000 ≤ k) → u k = m k) :
+    SameResults m u := by
+  intro k hk
+  unfold ResultCell at hk
+  exact same k (by omega) (by omega) (by omega)
+
 /-- The parser window is needed only up to the reset. The second loop
 reads from the host scratch that survived that very reset. -/
 private theorem transfer (ctx : Context h j a n) (ok : precheck h io j = 0)
     (pre : Stage h io j a n s) :
-    ∃ t r, Reset r ∧ Run B.stage s B.select_checker t [r] ∧ Copied h io j a n t := by
+    ∃ t r, Reset r ∧ Run B.stage s B.select_checker t [r] ∧ SameResults s.mem t.mem ∧ Copied h io j a n t := by
   obtain ⟨pos,rd,scratch,room⟩ := frame_room ctx.layout.bounded ctx.valid ok
   let w := frame h io j
   have len : w.length = (frame h io j).length := rfl
@@ -143,6 +150,7 @@ private theorem transfer (ctx : Context h j a n) (ok : precheck h io j = 0)
     rw [write_out (.inl (by omega)),show fresh k = tmp k from reply_low _ _ _ hi off]
     exact write_out (by omega)
   refine ⟨_,_,reset tmp,Run.silentThen first (Run.thenSilent clear last),
+    result_frame same,
     pre.toActive.transport (fun k hi off _ => same k hi off) ?_,
     (guest_reply tmp 1 (fun _ => 0)).write 524288 w,pre.parser,?_⟩
   · intro r hr
@@ -170,7 +178,7 @@ private theorem select (s : St) (g : RAM) (base : s.regs R.base = 17301504)
 `Dispatch.input` describes the whole mapped window, not just the frame. -/
 private theorem call (ctx : Context h j a n) (pre : Copied h io j a n s) :
     ∃ t c, Dispatch (parser j.kind + 1) (restore h (frame h io j)) (checked h io j) c ∧
-      Run B.select_checker s B.verdict t [c] ∧ Active h j a n t ∧
+      Run B.select_checker s B.verdict t [c] ∧ SameResults s.mem t.mem ∧ Active h j a n t ∧
       Guest t.mem (checked h io j) ∧ t.mem 12006 = 3 := by
   have small : s.regs R.parser + 1 < 2^64 := by
     have good := ctx.valid
@@ -187,6 +195,7 @@ private theorem call (ctx : Context h j a n) (pre : Copied h io j a n s) :
     rw [reply_low _ _ _ hi off,configure,Isa.upd,ite_eq_right (by omega),
       Isa.upd,ite_eq_right (by omega),Isa.upd,ite_eq_right (by omega)]
   exact ⟨_,_,dispatch input _ _,path,
+    result_frame (fun k hi off _ => low k hi off),
     pre.toActive.transport (fun k hi off _ _ => low k hi off) (fun _ _ => rfl),
     guest_reply _ _ _,(low _ (by decide) (by decide)).trans pre.error⟩
 
@@ -196,13 +205,14 @@ term commit-count test. In the latter case the prior frame error survives. -/
 theorem stage {h : RAM} {j : Job} {a n : Nat} {s : St} (io : Ports) (ctx : Context h j a n)
     (ok : precheck h io j = 0) (pre : Stage h io j a n s) :
     ∃ t r c, Reset r ∧ Dispatch (parser j.kind + 1) (restore h (frame h io j)) (checked h io j) c ∧
+      SameResults s.mem t.mem ∧
       ((attempt h io j = none ∧ Run B.stage s B.accepted t [r,c] ∧ Active h j a n t) ∨
        (checked h io j 524287 ≠ 1 ∧ Run B.stage s B.check_error t [r,c] ∧ CheckError h io j a n t) ∨
        (attempt h io j = some (badFrame j) ∧ Run B.stage s B.halt t [r,c] ∧
         Stopped h j a n (badFrame j) t)) := by
-  obtain ⟨u,r,resetEvent,first,copied⟩ := transfer ctx ok pre
-  obtain ⟨t,c,checkerEvent,second,active,result,err⟩ := call ctx copied
-  refine ⟨t,r,c,resetEvent,checkerEvent,?_⟩
+  obtain ⟨u,r,resetEvent,first,savedResults,copied⟩ := transfer ctx ok pre
+  obtain ⟨t,c,checkerEvent,second,calledResults,active,result,err⟩ := call ctx copied
+  refine ⟨t,r,c,resetEvent,checkerEvent,savedResults.trans calledResults,?_⟩
   have path : Run B.stage s B.verdict t [r,c] := Run.trans first second
   have base := active.live.regs.base
   have bound (k : Nat) : t.regs R.base - k < 33554432 := by omega

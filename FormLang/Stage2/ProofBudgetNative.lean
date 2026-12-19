@@ -60,6 +60,10 @@ structure Direct (seed : Bytes) (w : Window) (fuel : Nat) (x : State) (h : RAM)
     Projection seed h (ports seed fuel) es tr (Appears seed w fuel start x y es)
   result : HostPort.Returned w x s y
 
+theorem Direct.receipts (d : Direct seed w fuel x h s es tr y) (ok : flag w y = 1) :
+    HostedProof.Receipts h (ports seed fuel) (HostPort.view w y).mem :=
+  returned_receipts d.observed.done d.result ok
+
 /-- No initial guest bank, oracle, service actions or predicted verdict
 are arguments. The check on the instruction budget is decidable. -/
 theorem execute_direct (ok : LinuxSeed.verify seed = true) (src : From true files p)

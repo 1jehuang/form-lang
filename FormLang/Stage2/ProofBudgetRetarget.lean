@@ -47,16 +47,35 @@ private theorem ordered_of_replies {io next : Ports} {a : Nat} {js : List ProofJ
     · simpa only [ParseCall,ps] using parse
     · simpa only [CheckCall,restaged,same] using check
 
+/-- Receipts read only the parser replies for jobs actually visited, not
+an extension of the service to every hypothetical input. -/
+private theorem marks_of_replies {io next : Ports} {js : List ProofJobs.Job}
+    (agree : ∀ j ∈ js, parsed h next j = parsed h io j) (m : RAM) :
+    js.foldl (HostedProof.Guards.mark h next) m = js.foldl (HostedProof.Guards.mark h io) m := by
+  induction js generalizing m with
+  | nil => rfl
+  | cons j js ih =>
+    have step : HostedProof.Guards.mark h next m j = HostedProof.Guards.mark h io m j := by
+      simp only [HostedProof.Guards.mark,agree j (.head _)]
+    rw [List.foldl_cons,List.foldl_cons,step]
+    exact ih (fun k hit => agree k (.tail _ hit)) _
+
 private theorem retarget_executed (done : Executed h (ports seed fuel) s es)
     (ok : LinuxSeed.verify seed = true) (input : Input h p) (tests : audit seed fuel h = true)
     (limit : peak seed fuel h ≤ other) : Executed h (ports seed other) s es := by
   have same := (stable_exact ok input tests limit).2
-  refine ⟨done.same,by rw [same]; exact done.checked,by rw [same]; exact done.status,?_⟩
+  have agree : ∀ j ∈ (run h (ports seed fuel)).seen,
+      parsed h (ports seed other) j = parsed h (ports seed fuel) j := by
+    intro j seen
+    rw [parsed,parsed,ports,ports,invoke_stable ok tests limit (parser_mem seen)]
+  refine ⟨done.same,by rw [same]; exact done.checked,by rw [same]; exact done.status,?_,?words⟩
+  case words =>
+    rw [same,marks_of_replies agree]
+    exact done.receipts
   rw [same]
   apply ordered_of_replies done.ordered
   intro j seen
-  have ps : parsed h (ports seed other) j = parsed h (ports seed fuel) j := by
-    rw [parsed,parsed,ports,ports,invoke_stable ok tests limit (parser_mem seen)]
+  have ps := agree j seen
   have restaged : ProofDriver.frame h (ports seed other) j = ProofDriver.frame h (ports seed fuel) j := by
     rw [ProofDriver.frame,ProofDriver.frame,ps]
   refine ⟨ps,restaged,by simp only [precheck,ps,restaged],fun pre => ?_⟩

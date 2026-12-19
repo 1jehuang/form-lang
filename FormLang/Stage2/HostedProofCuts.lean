@@ -15,12 +15,26 @@ structure Layout (h : RAM) : Prop where
   count : h 12004 ≤ 131072
 
 /-- Host words outside all mutable areas: command/argument ports, status,
-report fragments, validated-frame scratch, and the complete guest window. -/
+report fragments, validated-frame scratch, the complete guest window,
+and implementation evidence (one image word and 27 result words). The
+header, gap words and original image remain protected. -/
 def Protected (i : Nat) : Prop :=
   (i < 9996 ∨ 9999 < i) ∧ (i < 12005 ∨ 12011 < i) ∧ (i < 12100 ∨ 12118 < i) ∧
-  (i < 4000000 ∨ 6000000 ≤ i) ∧ i < 16777216
+  (i < 4000000 ∨ 6000000 ≤ i) ∧ i < 16777216 ∧
+  i ≠ 12016 ∧ (i < 12020 ∨ 12046 < i)
 
 def Preserved (h m : RAM) : Prop := ∀ i, Protected i → m i = h i
+
+/-- Outputs of the implementation-link pass. The parser may write the image
+receipt and a checked affine job may classify one of the 27 registers. -/
+def ResultCell (i : Nat) : Prop := i = 12016 ∨ 12020 ≤ i ∧ i ≤ 12046
+
+def SameResults (m u : RAM) : Prop := ∀ i, ResultCell i → u i = m i
+
+theorem SameResults.refl {m : RAM} : SameResults m m := fun _ _ => rfl
+
+theorem SameResults.trans {m u v : RAM} (a : SameResults m u) (b : SameResults u v) :
+    SameResults m v := fun i h => (b i h).trans (a i h)
 
 def fragments : Cells := [99,104,101,99,107,101,100,32,32,98,121,32]
 

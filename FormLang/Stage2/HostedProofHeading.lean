@@ -49,7 +49,7 @@ private theorem select_inv (pre : Next h a n s) : Selected h j a n (select s j.k
 /-- The nonempty job starts by writing the malformed-input default. A
 validated heading and declaration count always reach the payload reset. -/
 theorem next (ctx : Context h j a n) (pre : Next h a n s) :
-    ∃ t, Run B.next_job s B.payload t [] ∧ Payload h j a n t := by
+    ∃ t, Run B.next_job s B.payload t [] ∧ Payload h j a n t ∧ SameResults s.mem t.mem := by
   let u := store s 12006 1
   have same : Next h a n u := by
     refine ⟨pre.keep.transport ?_,pre.clear.transport ?_,pre.regs.transport (fun _ _ => rfl),pre.job⟩
@@ -68,8 +68,12 @@ theorem next (ctx : Context h j a n) (pre : Next h a n s) :
       (Run.no (decide_eq_false notDone) trivial trivial Run.refl)
   have sel := select_inv (j := j) same
   have pos : (select u j.kind).regs R.p = a + 1 := sel.names
-  obtain ⟨t,tail,ready⟩ := loop ctx sel ctx.nonempty (fun _ hit => hit)
+  obtain ⟨t,tail,ready,mem⟩ := loop ctx sel ctx.nonempty (fun _ hit => hit)
     (by rw [pos]; exact ctx.names sel.keep) (by rw [pos,heading_end]) (Nat.zero_add _)
-  exact ⟨t,start.thenSilent ((read ctx same).thenSilent tail),ready⟩
+  refine ⟨t,start.thenSilent ((read ctx same).thenSilent tail),ready,?_⟩
+  intro i hi
+  unfold ResultCell at hi
+  rw [mem]
+  exact (ite_eq_right (show i ≠ 12007 by omega)).trans (ite_eq_right (show i ≠ 12006 by omega))
 
 end FormLang.Stage2.HostedProof.Heading

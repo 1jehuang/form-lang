@@ -51,6 +51,12 @@ theorem Driver.preserved (d : Driver seed fuel e) : HostedProof.Preserved e.befo
   exact (a.result.ram i (by unfold HostedProof.Protected LinuxSeed.hostWords at *; omega)).trans
     (a.observed.done.same i hi)
 
+theorem Driver.receipts (d : Driver seed fuel e) (ok : e.after 12005 = 1) :
+    HostedProof.Receipts e.before (ports seed fuel) e.after := by
+  obtain ⟨_,_,_,_,_,_,_,_,a,eq⟩ := d.execution
+  rw [eq] at ok ⊢
+  exact a.receipts ok
+
 theorem Driver.verdict (d : Driver seed fuel e) (ok : LinuxSeed.verify seed = true)
     (src : From true files p) {snap} (ready : Prepared p snap e.before e.before) :
     (e.after 12005 = 1 ↔ Walk p e.before (ports seed fuel) ∧
@@ -91,6 +97,17 @@ theorem decision (ok : LinuxSeed.verify seed = true) (src : From true files p) :
   change (Gate.result e.after = 0 ↔ _) ∧ (Gate.result e.after ≠ 0 ↔ _)
   rw [ne_eq,Gate.success]
   exact j.driver.verdict ok src j.prepared
+
+/-- The cold compiler's final status store preserves the proof driver's
+receipts. It does not itself implement the live compiler's admission policy. -/
+theorem receipts (ok : t.mem 75 = 0) :
+    HostedProof.Receipts e.before (ports seed fuel) t.mem := by
+  rw [j.final] at ok ⊢
+  change Gate.result e.after = 0 at ok
+  apply (j.driver.receipts ((Gate.success _).mp ok)).transfer
+  intro i hi
+  unfold HostedProof.ResultCell at hi
+  exact ite_eq_right (show i ≠ 75 by omega)
 
 theorem keep (i : Nat) (off : i ≠ 75) (safe : HostedProof.Protected i) :
     t.mem i = e.before i := by rw [j.final,Isa.upd,ite_eq_right off,j.driver.preserved i safe]

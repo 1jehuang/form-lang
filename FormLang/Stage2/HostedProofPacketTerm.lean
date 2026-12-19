@@ -53,7 +53,7 @@ private theorem afterHeader (b : Span) (l : Layout h) (pre : Active h j a n s)
     (room : k + (counted (b.words h)).length ≤ 16777216) :
     ∃ t, Run b.loop (b.start s k) b.done t [] ∧ Active h j a n t ∧
       t.regs R.dst = s.regs R.dst ∧ t.regs R.p = (b.words h).length ∧
-      Guest t.mem (write g k (counted (b.words h))) := by
+      Guest t.mem (write g k (counted (b.words h))) ∧ SameResults s.mem t.mem := by
   obtain ⟨data,len,rd⟩ := b.input l pre
   let m := Isa.upd s.mem (16777216 + k) (b.len s s.mem)
   have data' : At m (b.src s) (b.words h) := At_upd_out data (.inr (by omega))
@@ -66,12 +66,13 @@ private theorem afterHeader (b : Span) (l : Layout h) (pre : Active h j a n s)
   simp only [counted,List.length_cons] at room
   have run := b.copy s data' len' rd lo (by omega)
   rw [dst] at run
-  refine ⟨_,run,?_,rfl,rfl,?_⟩
+  have low (i : Nat) (hi : i < 16777216) :
+      write m (16777216 + k + 1) (b.words h) i = s.mem i := by
+    rw [write_out (.inl (by omega))]
+    exact ite_eq_right (show i ≠ 16777216 + k by omega)
+  refine ⟨_,run,?_,rfl,rfl,?_,fun i hi => low i (by unfold ResultCell at hi; omega)⟩
   · apply pre.transport
-    · intro i hi _ _ _
-      change write m (16777216 + k + 1) (b.words h) i = s.mem i
-      rw [write_out (.inl (by omega))]
-      exact ite_eq_right (show i ≠ 16777216 + k by omega)
+    · exact fun i hi _ _ _ => low i hi
     · intro r hr
       have ne : r ≠ R.p := by rintro rfl; revert hr; decide
       exact ite_eq_right ne
@@ -122,7 +123,7 @@ fresh text. The bounds come from `packet_room`, not from branch outcomes. -/
 theorem term (ctx : Context h j a n) (pre : Active h j a n s) (kind : j.kind = 3)
     (dst : s.regs R.dst = 17301504 + j.text.length)
     (mem : Guest s.mem (write (fun _ => 0) 524288 (j.text ++ [0]))) :
-    ∃ t, Run B.term_input s B.invoke t [] ∧ Invoke h j a n t := by
+    ∃ t, Run B.term_input s B.invoke t [] ∧ Invoke h j a n t ∧ SameResults s.mem t.mem := by
   let x := 524288 + (j.text ++ [0]).length
   let y := x + (counted (snapshot h).image).length
   let z := y + (counted (snapshot h).source).length
@@ -140,22 +141,22 @@ theorem term (ctx : Context h j a n) (pre : Active h j a n s) (kind : j.kind = 3
   have first := Span.imageHeader last d hx
   have lo : 16777216 ≤ s.regs R.dst := by
     rw [dst]; exact Nat.le_trans (show 16777216 ≤ 17301504 by decide) (Nat.le_add_right ..)
-  obtain ⟨u,isa,cu,du,_,image⟩ := Span.afterHeader .image ctx.layout pre mem (k := x)
+  obtain ⟨u,isa,cu,du,_,image,f₁⟩ := Span.afterHeader .image ctx.layout pre mem (k := x)
     lo (congrArg (· + 1) d) (Nat.le_of_lt hy)
   have d' : u.regs R.dst + 2 + u.regs R.size = 16777216 + y := by
     simp only [cu.live.regs.size,y,counted,List.length_cons,snapshot,read_length]; omega
   have second := Span.sourceHeader d' hy
-  obtain ⟨v,src,cv,dv,pv,source⟩ := Span.afterHeader .source ctx.layout
+  obtain ⟨v,src,cv,dv,pv,source,f₂⟩ := Span.afterHeader .source ctx.layout
     (activeDst cu (16777216 + y)) image (k := y) (Nat.le_add_right ..) rfl (Nat.le_of_lt hz)
   have d'' : v.regs R.dst + 1 + v.regs R.p = 16777216 + z := by
     change v.regs R.dst = 16777216 + y at dv
     change v.regs R.p = (snapshot h).source.length at pv
     simp only [z,counted,List.length_cons]; omega
   have third := Span.payloadHeader d'' hz
-  obtain ⟨t,body,ct,_,_,payload⟩ := Span.afterHeader .payload ctx.layout
+  obtain ⟨t,body,ct,_,_,payload,f₃⟩ := Span.afterHeader .payload ctx.layout
     (activeDst cv (16777216 + z)) source (k := z) (Nat.le_add_right ..) rfl (Nat.le_of_lt fit)
   refine ⟨t,Run.silentThen first (Run.silentThen isa (Run.silentThen second
-    (Run.silentThen src (Run.silentThen third body)))),ct,?_⟩
+    (Run.silentThen src (Run.silentThen third body)))),⟨ct,?_⟩,f₁.trans (f₂.trans f₃)⟩
   rw [packet,ite_eq_left kind,writeAppend,writeAppend,writeAppend]
   exact payload
 
