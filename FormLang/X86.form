@@ -1028,3 +1028,48 @@ theorem flush_le_insn (o : XInsn) (s : MSt) : QFI (scC (xstep o s)) :=
 theorem fp_le_insn (o : XInsn) (s : MSt) : QFP (scC (xstep o s)) :=
   step_cost QFP decide decide decide decide (fun (w : Nat) => decide) (fun (w k : Nat) => decide)
     (fun (w k : Nat) (b : Bit) => pick_both (fun (n : Nat) => Holds (leb (add zero (add n zero)) one)) b one zero decide decide) o s
+
+# No TLB-control instruction: CR3 unchanged and no TLB entry disappears.
+def NFR : MSt -> MSt -> Prop := fun (s s2 : MSt) => And (Eq N (cr3 s2) (cr3 s)) (forall (q v : N), NN (tlb s q v) -> NN (tlb s2 q v))
+def KP : MSt -> XR -> Prop := fun (s : MSt) (r : XR) => forall (q v : N), NN (tlb s q v) -> NN (xtlb r q v)
+theorem nfr_tlb (s : MSt) (t : Tlb) (s2 : MSt) (hc : Eq N (cr3 s2) (cr3 s)) (ht : forall (q v : N), NN (tlb s q v) -> NN (t q v)) (e : forall (q v : N), Eq ON (tlb s2 q v) (t q v)) : NFR s s2 :=
+  @and_intro (Eq N (cr3 s2) (cr3 s)) (forall (q v : N), NN (tlb s q v) -> NN (tlb s2 q v)) hc
+    (fun (q v : N) (h : NN (tlb s q v)) => rw NN (tlb s2 q v) (t q v) (e q v) (ht q v h))
+theorem nfr_same (s : MSt) (s2 : MSt) (hc : Eq N (cr3 s2) (cr3 s)) (e : forall (q v : N), Eq ON (tlb s2 q v) (tlb s q v)) : NFR s s2 :=
+  nfr_tlb s (tlb s) s2 hc (fun (q v : N) (h : NN (tlb s q v)) => h) e
+theorem one_ne_zero (h : Eq Nat one zero) : Falsity :=
+  @eq_subst Nat one zero (fun (n : Nat) => natRec (fun (n : Nat) => Prop) Falsity (fun (k : Nat) (r : Prop) => Truth) n) h (fun (X : Prop) (x : X) => x)
+def NFQ : XInsn -> MSt -> Prop := fun (o : XInsn) (s : MSt) => Eq Nat (scC (xstep o s) rflush) zero -> NFR s (scS (xstep o s))
+theorem ld_nf (rd ra : N) (s : MSt) : NFR s (scS (xstepLd rd ra s)) :=
+  (fun (va : N) => xrInd (fun (r : XR) => KP s r -> NFR s (scS (xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) => onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o) r)))
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) (k : KP s (mkXR o t w m)) =>
+      onInd (fun (o : ON) => NFR s (scS (onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o)))
+        (nfr_tlb s t (scS (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))) (eq_refl (cr3 s)) k (fun (q v : N) => eq_refl (t q v)))
+        (fun (pa : N) => nfr_tlb s t (scS ((fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) pa)) (eq_refl (cr3 s)) k (fun (q v : N) => eq_refl (t q v))) o)
+    (xlate s va no) (fun (q v : N) => xlate_keeps s va no q v)) (mreg s ra)
+theorem st_nf (ra rs : N) (s : MSt) : NFR s (scS (xstepSt ra rs s)) :=
+  (fun (va : N) => xrInd (fun (r : XR) => KP s r -> NFR s (scS (xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) => onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o) r)))
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) (k : KP s (mkXR o t w m)) =>
+      onInd (fun (o : ON) => NFR s (scS (onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o)))
+        (nfr_tlb s t (scS (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))) (eq_refl (cr3 s)) k (fun (q v : N) => eq_refl (t q v)))
+        (fun (pa : N) => nfr_tlb s t (scS ((fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) pa)) (eq_refl (cr3 s)) k (fun (q v : N) => eq_refl (t q v))) o)
+    (xlate s va yes) (fun (q v : N) => xlate_keeps s va yes q v)) (mreg s ra)
+theorem wrmsr_nf (s : MSt) : NFR s (scS (stepWrmsr s)) :=
+  pick_both (fun (r : SC) => NFR s (scS r)) (neq (mreg s (ofU one)) PRED_CMD)
+    (pick SC (low (mreg s nz)) (mkSC (wBtb s emptyBtb) cIbpb) (mkSC s c1))
+    (pick SC (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1))
+    (pick_both (fun (r : SC) => NFR s (scS r)) (low (mreg s nz)) (mkSC (wBtb s emptyBtb) cIbpb) (mkSC s c1)
+      (nfr_same s (wBtb s emptyBtb) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (tlb s q v))) (nfr_same s s (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (tlb s q v))))
+    (pick_both (fun (r : SC) => NFR s (scS r)) (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1)
+      (nfr_same s (wSpecCtrl s (mreg s nz)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (tlb s q v))) (nfr_same s s (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (tlb s q v))))
+theorem noflush_tlb : forall (o : XInsn) (s : MSt), NFQ o s :=
+  xinsnInd (fun (o : XInsn) => forall (s : MSt), NFQ o s)
+    (fun (rd v : N) (s : MSt) (h : Eq Nat zero zero) => nfr_same s (wMreg s (xupd (mreg s) rd v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (tlb s q v)))
+    (fun (rd a b : N) (s : MSt) (h : Eq Nat zero zero) => nfr_same s (wMreg s (xupd (mreg s) rd (nadd (mreg s a) (mreg s b)))) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (tlb s q v)))
+    (fun (rd ra : N) (s : MSt) (h : Eq Nat (scC (xstepLd rd ra s) rflush) zero) => ld_nf rd ra s)
+    (fun (ra rs : N) (s : MSt) (h : Eq Nat (scC (xstepSt ra rs s) rflush) zero) => st_nf ra rs s)
+    (fun (rs : N) (s : MSt) (h : Eq Nat one zero) => one_ne_zero h (NFR s (scS (xstep (imovCr3 rs) s))))
+    (fun (ra : N) (s : MSt) (h : Eq Nat one zero) => one_ne_zero h (NFR s (scS (xstep (iinvlpg ra) s))))
+    (fun (ty rq ra : N) (s : MSt) (h : Eq Nat one zero) => one_ne_zero h (NFR s (scS (xstep (iinvpcid ty rq ra) s))))
+    (fun (s : MSt) (h : Eq Nat zero zero) => nfr_same s s (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (tlb s q v)))
+    (fun (s : MSt) (h : Eq Nat (scC (stepWrmsr s) rflush) zero) => wrmsr_nf s)
