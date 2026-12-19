@@ -137,6 +137,19 @@ theorem First.more {s j : Nat} (here : user s ≠ none) (tail : First user (s+8)
   · intro lt
     rw [show s+8*(j+1) = s+8+8*j by omega]; exact tail.missing (by omega)
 
+private theorem advanceWord_regs {s d value : Nat} (hdw : d+8*(n+1) < W64)
+    (h6 : t.r 6 = s) (h7 : t.r 7 = d) (h2 : t.r 2 = n+1) (h8 : t.r 8 = 8)
+    (h9 : t.r 9 = 1) (hc : t.m.cpl ≠ 3) :
+    let next := advanceWord t value
+    next.r 6 = s+8 ∧ next.r 7 = d+8 ∧ next.r 2 = n ∧ next.r 8 = 8 ∧
+      next.r 9 = 1 ∧ next.m.cpl ≠ 3 := by
+  simp [advanceWord,exec1,x86_add,h6,h7,h2,h8,h9,hc]
+  exact wr_nat (by unfold W64 at hdw; omega)
+
+private theorem probes_more (s n j : Nat) :
+    probes s (n+1) (j+1) = s :: probes (s+8) n j := by
+  by_cases early : j < n <;> simp [probes,early,List.range'_succ]
+
 private theorem loopTrace (ok : m.check = true) (user : Nat → Option Nat) (s d n : Nat)
     (hd : X86.KBASE ≤ d) (hdw : d + 8*n < W64) (hs : s + 8*n ≤ X86.KBASE)
     (t : XSt) (h6 : t.r 6 = s) (h7 : t.r 7 = d) (h2 : t.r 2 = n) (h8 : t.r 8 = 8)
@@ -157,20 +170,13 @@ private theorem loopTrace (ok : m.check = true) (user : Nat → Option Nat) (s d
       · simp [exec1,h2]
       · simpa [probes,h6,exec1] using test_more ok t nz miss
     | some value =>
-      have sub : (advanceWord t value).r 2 = n := by
-        simp [advanceWord,exec1,x86_add,h2,h9]
-        exact wr_nat (by unfold W64 at hdw; omega)
+      obtain ⟨src,dst,sub,stride,decr,priv⟩ := advanceWord_regs (value := value) hdw h6 h7 h2 h8 h9 hc
       obtain ⟨u,j,first,ax,rest⟩ := ih (s+8) (d+8) (by omega) (by omega) (by omega)
-        (advanceWord t value) (by simp [advanceWord,exec1,x86_add,h6,h8])
-        (by simp [advanceWord,exec1,x86_add,h7,h8]) sub
-        (by simp [advanceWord,exec1,x86_add,h8]) (by simp [advanceWord,exec1,x86_add,h9])
-        (by simp [advanceWord,exec1,x86_add,hc])
+        (advanceWord t value) src dst sub stride decr priv
       refine ⟨u,j+1,First.more (by simp [found]) first,by simpa using ax,?_⟩
       have act := successful ok low (by omega) hc nz (by rw [h6]; exact found) rest
-      have shift : probes s (n+1) (j+1) = s :: probes (s+8) n j := by
-        unfold probes; split <;> split <;> first | omega | rw [List.range'_succ]
       rw [h6,h7] at act
-      rw [shift, List.range'_succ, show 8*(j+1)+3 = 8*j+3+8 by omega]
+      rw [probes_more, List.range'_succ, show 8*(j+1)+3 = 8*j+3+8 by omega]
       exact act
 
 /-- Exactly two setup instructions, eight per completed transfer and three
