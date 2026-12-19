@@ -22,6 +22,12 @@ def Layout (top slots : Nat) (bp sp : Word) :=
 def prev (m : RAM) (bp : Word) := readLE m bp 8
 def cont (m : RAM) (bp : Word) := (readLE m (bp+8) 8).toNat
 
+/-- Tie each saved link to the *actual* entry of the procedure whose
+    frame this is. The charge at an entry is then available throughout
+    the body, including across unbounded numbers of nested returns. -/
+def Owner (k : Kernel.Image) (name : String) (p : Nat) : Prop :=
+  ∃ d ∈ k.sites, d.owner = name ∧ d.pc = p ∧ ∃ a n, d.stmt = .enter a n
+
 /-- The last index is the physical destination of the innermost CALL. -/
 inductive Back (k : Kernel.Image) (sz : Sizes) (top : Nat) (m : RAM) :
     Word → Word → Nat → Nat → Prop where
@@ -29,6 +35,7 @@ inductive Back (k : Kernel.Image) (sz : Sizes) (top : Nat) (m : RAM) :
   | trap (bp : Word) : top = 0x16cf50 → Back k sz top m bp 0x16cf50 0x1004bd k.trap
   | call {s : Site} {q : Nat} {vs : List Val} {bp sp : Word} {prior : Nat} :
       s ∈ k.sites → s.stmt = .call q vs → Layout top (sz s.owner) bp sp →
+      Owner k s.owner prior →
       Back k sz top m (prev m bp) (bp+8+8) (cont m bp) prior →
       Back k sz top m bp sp s.fall q
 
@@ -38,7 +45,7 @@ def Incoming (k : Kernel.Image) (sz : Sizes) (top : Nat) (g : Frame) (q : Nat) :
 
 def Active (k : Kernel.Image) (sz : Sizes) (top : Nat) (g : Frame) (name : String) : Prop :=
   Layout top (sz name) g.bp g.sp ∧
-    ∃ prior, Back k sz top g.mem (prev g.mem g.bp) (g.bp+8+8) (cont g.mem g.bp) prior
+    ∃ prior, Owner k name prior ∧ Back k sz top g.mem (prev g.mem g.bp) (g.bp+8+8) (cont g.mem g.bp) prior
 
 def FrameAt (k : Kernel.Image) (sz : Sizes) (top : Nat) (g : Frame) : Route → Prop
   | .site s => match s.stmt with
@@ -101,8 +108,8 @@ theorem Back.keep {bp sp : Word} {pc q} (old : Back k sz top m bp sp pc q)
   induction old with
   | start bp t => exact .start bp t
   | trap bp t => exact .trap bp t
-  | @call s q vs bp sp prior ms cs lay _ ih =>
-    refine .call (prior := prior) ms cs lay ?_
+  | @call s q vs bp sp prior ms cs lay owner _ ih =>
+    refine .call (prior := prior) ms cs lay owner ?_
     obtain ⟨_,size,hi⟩ := lay
     have bound := sm.small
     obtain ⟨prevEq,retEq⟩ := h.saved (bp := bp) sm (by omega) hi

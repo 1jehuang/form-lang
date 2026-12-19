@@ -39,7 +39,7 @@ private theorem landing (h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : C
   · obtain ⟨v,l⟩ := leave
     have stack := loc.frame
     simp only [FrameAt,l] at stack
-    obtain ⟨_,prior,back⟩ := stack
+    obtain ⟨_,prior,_,back⟩ := stack
     have ev := step.2.2
     simp only [Observable.eval,l,Stmt.eval,Option.some.injEq] at ev
     subst y

@@ -30,22 +30,22 @@ theorem active (h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : Ceiling to
   have ok := sizes s loc.valid
   have ev := step.2.2
   unfold Observable.eval at ev
-  obtain ⟨lay, prior, back⟩ := old
+  obtain ⟨lay, prior, origin, back⟩ := old
   obtain ⟨sp,bp,_⟩ := BodyGuard.frame ev body (safe sm lay.2.2 ok away)
   have same : Same x.frame.bp.toNat top x.frame.mem y.frame.mem := fun a l u =>
     Footprint.stable ev body ok lay.2.1 a (.inr l) (away a l u)
   obtain ⟨p,c⟩ := same.saved (bp := x.frame.bp) sm (Nat.le_refl _) lay.2.2
   unfold Active
   rw [bp,sp,p,c]
-  refine ⟨lay,prior,back.keep sm ?_⟩
+  refine ⟨lay,prior,origin,back.keep sm ?_⟩
   intro a l
   have bound := sm.small
   have hi := lay.2.2
   simp only [UInt64.toNat_add, UInt64.toNat_ofNat] at l
   exact same a (by omega)
 
-theorem within (h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : Ceiling top)
-    (loc : At k sz top x (.site s)) (allow : Allowed f top x.frame s.stmt)
+theorem within (h : Kernel.Admitted i f k) (_sizes : Sized k sz) (_sm : Ceiling top)
+    (loc : At k sz top x (.site s)) (_allow : Allowed f top x.frame s.stmt)
     (step : Observable.Step s x y) (act : Active k sz top y.frame s.owner)
     (no : (∀ q vs, s.stmt ≠ .call q vs) ∧ (∀ v, s.stmt ≠ .leave v)) :
     ∃ a, At k sz top y a := by

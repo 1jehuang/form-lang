@@ -28,7 +28,7 @@ theorem resume (h : Kernel.Admitted i f k) {q : Nat} {p : Nat × CPU}
   cases u with
   | start => exact ⟨⟨.startReturn,trivial,ep,trivial,es⟩,bootLive h (by omega)⟩
   | trap => exact ⟨⟨.trapReturn,trivial,ep,trivial,es⟩,bootLive h (by omega)⟩
-  | @call s q vs bp sp prior ms call lay back =>
+  | @call s q vs bp sp prior ms call lay origin back =>
     have ev : ∃ z, s.stmt.eval s.fall y.frame (Observable.regs y) = some z := by
       rw [call]; exact ⟨_,rfl⟩
     obtain ⟨z,ev⟩ := ev
@@ -50,7 +50,7 @@ theorem resume (h : Kernel.Admitted i f k) {q : Nat} {p : Nat × CPU}
     · have act : Active k sz top y.frame t.owner := by
         unfold Active
         rw [owner,eb,es]
-        exact ⟨lay,prior,back⟩
+        exact ⟨lay,prior,origin,back⟩
       simp only [FrameAt]
       exact act
 

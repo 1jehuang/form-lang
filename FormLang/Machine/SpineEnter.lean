@@ -19,7 +19,7 @@ theorem active (h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : Ceiling to
   rw [entry] at allow
   simp only [Allowed] at allow
   obtain ⟨b,t,m⟩ := PushGuard.entry ev le cap (by omega)
-  refine ⟨⟨by omega,by omega,by omega⟩,s.pc,?_⟩
+  refine ⟨⟨by omega,by omega,by omega⟩,s.pc,⟨s,loc.valid,rfl,rfl,_,_,entry⟩,?_⟩
   have bound := sm.small
   have p : y.frame.bp + 8 = x.frame.sp := by
     apply UInt64.toNat_inj.mp
