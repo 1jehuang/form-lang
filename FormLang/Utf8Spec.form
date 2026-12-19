@@ -1,0 +1,511 @@
+import NatLin
+import PList
+
+# Port of FormLang/Experiments/Utf8Spec.lean (namespace FormLang.Utf8):
+# the RFC 3629 byte grammar Valid agrees with the three-byte-window
+# scanner Local. Bytes are generalized from UInt8 to any Nat (every
+# grammar and scanner clause bounds the byte itself, so this is stronger).
+# Valid is the impredicative inductive with Lean's five constructors.
+# Status: local_iff_valid PROVED (with clean, required, start, three_iff,
+# four_iff, sound, step and complete). No axioms.
+
+def ue16 : Nat := add eight eight
+def ue32 : Nat := add ue16 ue16
+def ue64 : Nat := add ue32 ue32
+def ue128 : Nat := add ue64 ue64
+def ue144 : Nat := add ue128 ue16
+def ue160 : Nat := add ue144 ue16
+def ue192 : Nat := add ue160 ue32
+def ue194 : Nat := succ (succ ue192)
+def ue224 : Nat := add ue192 ue32
+def ue225 : Nat := succ ue224
+def ue236 : Nat := add ue224 (add eight four)
+def ue237 : Nat := succ ue236
+def ue238 : Nat := succ ue237
+def ue239 : Nat := succ ue238
+def ue240 : Nat := succ ue239
+def ue241 : Nat := succ ue240
+def ue242 : Nat := succ ue241
+def ue243 : Nat := succ ue242
+def ue244 : Nat := succ ue243
+def ue245 : Nat := succ ue244
+
+def UtfCont : Nat -> Prop := fun (b : Nat) => And (Le ue128 b) (Lt b ue192)
+def UtfR : Nat -> Nat -> Nat -> Prop := fun (a lo hi : Nat) => And (Le lo a) (Le a hi)
+def UtfT1 : Nat -> Nat -> Prop := fun (a b : Nat) => And (Eq Nat a ue224) (And (Le ue160 b) (Lt b ue192))
+def UtfT2 : Nat -> Nat -> Prop := fun (a b : Nat) => And (Or (UtfR a ue225 ue236) (UtfR a ue238 ue239)) (UtfCont b)
+def UtfT3 : Nat -> Nat -> Prop := fun (a b : Nat) => And (Eq Nat a ue237) (And (Le ue128 b) (Lt b ue160))
+def UtfThree : Nat -> Nat -> Prop := fun (a b : Nat) => Or (UtfT1 a b) (Or (UtfT2 a b) (UtfT3 a b))
+def UtfF1 : Nat -> Nat -> Prop := fun (a b : Nat) => And (Eq Nat a ue240) (And (Le ue144 b) (Lt b ue192))
+def UtfF2 : Nat -> Nat -> Prop := fun (a b : Nat) => And (Le ue241 a) (And (Le a ue243) (UtfCont b))
+def UtfF3 : Nat -> Nat -> Prop := fun (a b : Nat) => And (Eq Nat a ue244) (And (Le ue128 b) (Lt b ue144))
+def UtfFour : Nat -> Nat -> Prop := fun (a b : Nat) => Or (UtfF1 a b) (Or (UtfF2 a b) (UtfF3 a b))
+
+# RFC 3629 byte grammar, one scalar per constructor.
+def UtfVA : (List Nat -> Prop) -> Prop := fun (P : List Nat -> Prop) =>
+  forall (a : Nat) (xs : List Nat), Lt a ue128 -> P xs -> P (consL Nat a xs)
+def UtfVB : (List Nat -> Prop) -> Prop := fun (P : List Nat -> Prop) =>
+  forall (a b : Nat) (xs : List Nat), And (Le ue194 a) (Lt a ue224) -> UtfCont b -> P xs -> P (consL Nat a (consL Nat b xs))
+def UtfVC : (List Nat -> Prop) -> Prop := fun (P : List Nat -> Prop) =>
+  forall (a b c : Nat) (xs : List Nat), UtfThree a b -> UtfCont c -> P xs -> P (consL Nat a (consL Nat b (consL Nat c xs)))
+def UtfVD : (List Nat -> Prop) -> Prop := fun (P : List Nat -> Prop) =>
+  forall (a b c d : Nat) (xs : List Nat), UtfFour a b -> UtfCont c -> UtfCont d -> P xs ->
+    P (consL Nat a (consL Nat b (consL Nat c (consL Nat d xs))))
+def UtfValid : List Nat -> Prop := fun (xs : List Nat) =>
+  forall (P : List Nat -> Prop), P (nilL Nat) -> UtfVA P -> UtfVB P -> UtfVC P -> UtfVD P -> P xs
+
+theorem utfv_nil : UtfValid (nilL Nat) :=
+  fun (P : List Nat -> Prop) (n : P (nilL Nat)) (A : UtfVA P) (B : UtfVB P) (C : UtfVC P) (D : UtfVD P) => n
+theorem utfv_ascii (a : Nat) (xs : List Nat) (ha : Lt a ue128) (h : UtfValid xs) : UtfValid (consL Nat a xs) :=
+  fun (P : List Nat -> Prop) (n : P (nilL Nat)) (A : UtfVA P) (B : UtfVB P) (C : UtfVC P) (D : UtfVD P) => A a xs ha (h P n A B C D)
+theorem utfv_two (a b : Nat) (xs : List Nat) (ha : And (Le ue194 a) (Lt a ue224)) (hb : UtfCont b) (h : UtfValid xs) :
+    UtfValid (consL Nat a (consL Nat b xs)) :=
+  fun (P : List Nat -> Prop) (n : P (nilL Nat)) (A : UtfVA P) (B : UtfVB P) (C : UtfVC P) (D : UtfVD P) => B a b xs ha hb (h P n A B C D)
+theorem utfv_three (a b c : Nat) (xs : List Nat) (hab : UtfThree a b) (hc : UtfCont c) (h : UtfValid xs) :
+    UtfValid (consL Nat a (consL Nat b (consL Nat c xs))) :=
+  fun (P : List Nat -> Prop) (n : P (nilL Nat)) (A : UtfVA P) (B : UtfVB P) (C : UtfVC P) (D : UtfVD P) => C a b c xs hab hc (h P n A B C D)
+theorem utfv_four (a b c d : Nat) (xs : List Nat) (hab : UtfFour a b) (hc : UtfCont c) (hd : UtfCont d) (h : UtfValid xs) :
+    UtfValid (consL Nat a (consL Nat b (consL Nat c (consL Nat d xs)))) :=
+  fun (P : List Nat -> Prop) (n : P (nilL Nat)) (A : UtfVA P) (B : UtfVB P) (C : UtfVC P) (D : UtfVD P) => D a b c d xs hab hc hd (h P n A B C D)
+
+def UtfSecond : Nat -> Nat -> Prop := fun (p x : Nat) =>
+  And (Eq Nat p ue224 -> Le ue160 x) (And (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144)))
+def UtfNeed : Nat -> Nat -> Nat -> Prop := fun (p q r : Nat) => Or (Le ue192 p) (Or (Le ue224 q) (Le ue240 r))
+def UtfOk : Nat -> Prop := fun (x : Nat) => Or (Lt x ue192) (And (Le ue194 x) (Le x ue244))
+def UtfLead : Nat -> Prop := fun (x : Nat) => Or (Lt x ue128) (And (Le ue194 x) (Le x ue244))
+def UtfCell : Nat -> Nat -> Nat -> Nat -> Prop -> Prop := fun (x p q r : Nat) (t : Prop) =>
+  And (UtfOk x) (And (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t))
+# Most recent byte first. EOF is a non-continuation.
+def utfScanF : List Nat -> Nat -> Nat -> Nat -> Prop := fun (xs : List Nat) =>
+  lrec Nat (fun (l : List Nat) => Nat -> Nat -> Nat -> Prop) (fun (p q r : Nat) => Not (UtfNeed p q r))
+    (fun (x : Nat) (xt : List Nat) (rec : Nat -> Nat -> Nat -> Prop) (p q r : Nat) => UtfCell x p q r (rec x p q)) xs
+def UtfScan : Nat -> Nat -> Nat -> List Nat -> Prop := fun (p q r : Nat) (xs : List Nat) => utfScanF xs p q r
+def UtfLocal : List Nat -> Prop := fun (xs : List Nat) => UtfScan zero zero zero xs
+
+# Small logic and arithmetic helpers.
+theorem utf_no : Same no no := fun (P : Bit -> Prop) (p : P no) => p
+theorem utf_no_le (a c : Nat) (h : Le a c) (n : Same (leb a c) no) (X : Prop) : X := bit_no_not (leb a c) n h X
+theorem utf_eq_le (a b : Nat) (e : Eq Nat a b) : Le a b := @eq_subst Nat a b (fun (z : Nat) => Le a z) e (le_refl a)
+theorem utf_eq_ge (a b : Nat) (e : Eq Nat a b) : Le b a := @eq_subst Nat a b (fun (z : Nat) => Le z a) e (le_refl a)
+theorem utf_absurd (a b : Nat) (h1 : Le a b) (h2 : Lt b a) (X : Prop) : X := lt_irrefl b X (le_trans (succ b) a b h2 h1)
+theorem utf_lt_up (x a c : Nat) (h : Lt x a) (k : Le a c) : Lt x c := le_trans (succ x) a c h k
+theorem utf_eq_lo (a c lo : Nat) (e : Eq Nat a c) (hl : Le lo a) (n : Same (leb lo c) no) (X : Prop) : X :=
+  utf_no_le lo c (le_trans lo a c hl (utf_eq_le a c e)) n X
+theorem utf_eq_hi (a c hi : Nat) (e : Eq Nat a c) (hh : Le a hi) (n : Same (leb c hi) no) (X : Prop) : X :=
+  utf_no_le c hi (le_trans c a hi (utf_eq_ge a c e) hh) n X
+theorem utf_eq_eq (a c d : Nat) (e1 : Eq Nat a c) (e2 : Eq Nat a d) (n : Same (leb d c) no) (X : Prop) : X :=
+  utf_eq_lo a c d e1 (utf_eq_ge a d e2) n X
+theorem utf_iff_refl (P : Prop) : Iff P P := iff_intro P P (fun (p : P) => p) (fun (p : P) => p)
+theorem utf_iff_symm (P Q : Prop) (h : Iff P Q) : Iff Q P := iff_intro Q P (mpr P Q h) (mp P Q h)
+theorem utf_iff_trans (P Q R : Prop) (h : Iff P Q) (k : Iff Q R) : Iff P R :=
+  iff_intro P R (fun (p : P) => mp Q R k (mp P Q h p)) (fun (r : R) => mpr P Q h (mpr Q R k r))
+
+theorem utf_cont_mk (b : Nat) (h1 : Le ue128 b) (h2 : Lt b ue192) : UtfCont b := @and_intro (Le ue128 b) (Lt b ue192) h1 h2
+theorem utf_cont_lo (b : Nat) (c : UtfCont b) : Le ue128 b := @and_left (Le ue128 b) (Lt b ue192) c
+theorem utf_cont_hi (b : Nat) (c : UtfCont b) : Lt b ue192 := @and_right (Le ue128 b) (Lt b ue192) c
+
+theorem utf_sec_mk (p x : Nat) (a : Eq Nat p ue224 -> Le ue160 x) (b : Eq Nat p ue237 -> Lt x ue160)
+    (c : Eq Nat p ue240 -> Le ue144 x) (d : Eq Nat p ue244 -> Lt x ue144) : UtfSecond p x :=
+  @and_intro (Eq Nat p ue224 -> Le ue160 x) (And (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144))) a
+    (@and_intro (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144)) b
+      (@and_intro (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144) c d))
+theorem utf_s1 (p x : Nat) (s : UtfSecond p x) : Eq Nat p ue224 -> Le ue160 x :=
+  @and_left (Eq Nat p ue224 -> Le ue160 x) (And (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144))) s
+theorem utf_s2 (p x : Nat) (s : UtfSecond p x) : Eq Nat p ue237 -> Lt x ue160 :=
+  @and_left (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144))
+    (@and_right (Eq Nat p ue224 -> Le ue160 x) (And (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144))) s)
+theorem utf_s34 (p x : Nat) (s : UtfSecond p x) : And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144) :=
+  @and_right (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144))
+    (@and_right (Eq Nat p ue224 -> Le ue160 x) (And (Eq Nat p ue237 -> Lt x ue160) (And (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144))) s)
+theorem utf_s3 (p x : Nat) (s : UtfSecond p x) : Eq Nat p ue240 -> Le ue144 x :=
+  @and_left (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144) (utf_s34 p x s)
+theorem utf_s4 (p x : Nat) (s : UtfSecond p x) : Eq Nat p ue244 -> Lt x ue144 :=
+  @and_right (Eq Nat p ue240 -> Le ue144 x) (Eq Nat p ue244 -> Lt x ue144) (utf_s34 p x s)
+
+# Second holds trivially below 224.
+theorem utf_second_small (p x : Nat) (hp : Lt p ue224) : UtfSecond p x :=
+  utf_sec_mk p x
+    (fun (e : Eq Nat p ue224) => utf_absurd ue224 p (utf_eq_ge p ue224 e) hp (Le ue160 x))
+    (fun (e : Eq Nat p ue237) => utf_absurd ue237 p (utf_eq_ge p ue237 e) (utf_lt_up p ue224 ue237 hp decide) (Lt x ue160))
+    (fun (e : Eq Nat p ue240) => utf_absurd ue240 p (utf_eq_ge p ue240 e) (utf_lt_up p ue224 ue240 hp decide) (Le ue144 x))
+    (fun (e : Eq Nat p ue244) => utf_absurd ue244 p (utf_eq_ge p ue244 e) (utf_lt_up p ue224 ue244 hp decide) (Lt x ue144))
+
+theorem utf_need1 (p q r : Nat) (h : Le ue192 p) : UtfNeed p q r := @or_inl (Le ue192 p) (Or (Le ue224 q) (Le ue240 r)) h
+theorem utf_need2 (p q r : Nat) (h : Le ue224 q) : UtfNeed p q r :=
+  @or_inr (Le ue192 p) (Or (Le ue224 q) (Le ue240 r)) (@or_inl (Le ue224 q) (Le ue240 r) h)
+theorem utf_need3 (p q r : Nat) (h : Le ue240 r) : UtfNeed p q r :=
+  @or_inr (Le ue192 p) (Or (Le ue224 q) (Le ue240 r)) (@or_inr (Le ue224 q) (Le ue240 r) h)
+theorem utf_nneed (p q r : Nat) (hp : Lt p ue192) (hq : Lt q ue224) (hr : Lt r ue240) : Not (UtfNeed p q r) :=
+  fun (n : UtfNeed p q r) => n Falsity
+    (fun (a : Le ue192 p) => utf_absurd ue192 p a hp Falsity)
+    (fun (o : Or (Le ue224 q) (Le ue240 r)) => o Falsity
+      (fun (b : Le ue224 q) => utf_absurd ue224 q b hq Falsity)
+      (fun (c : Le ue240 r) => utf_absurd ue240 r c hr Falsity))
+theorem utf_nneed0 : Not (UtfNeed zero zero zero) := utf_nneed zero zero zero decide decide decide
+
+theorem utf_cell_mk (x p q r : Nat) (t : Prop) (a : UtfOk x) (b : Iff (UtfCont x) (UtfNeed p q r)) (c : UtfSecond p x) (d : t) : UtfCell x p q r t :=
+  @and_intro (UtfOk x) (And (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t)) a
+    (@and_intro (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t) b (@and_intro (UtfSecond p x) t c d))
+theorem utf_cell_ok (x p q r : Nat) (t : Prop) (s : UtfCell x p q r t) : UtfOk x :=
+  @and_left (UtfOk x) (And (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t)) s
+theorem utf_cell_rest (x p q r : Nat) (t : Prop) (s : UtfCell x p q r t) : And (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t) :=
+  @and_right (UtfOk x) (And (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t)) s
+theorem utf_cell_iff (x p q r : Nat) (t : Prop) (s : UtfCell x p q r t) : Iff (UtfCont x) (UtfNeed p q r) :=
+  @and_left (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t) (utf_cell_rest x p q r t s)
+theorem utf_cell_sec (x p q r : Nat) (t : Prop) (s : UtfCell x p q r t) : UtfSecond p x :=
+  @and_left (UtfSecond p x) t (@and_right (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t) (utf_cell_rest x p q r t s))
+theorem utf_cell_tail (x p q r : Nat) (t : Prop) (s : UtfCell x p q r t) : t :=
+  @and_right (UtfSecond p x) t (@and_right (Iff (UtfCont x) (UtfNeed p q r)) (And (UtfSecond p x) t) (utf_cell_rest x p q r t s))
+
+# Scanner states that agree on every condition the next three bytes can see
+# accept the same suffixes.
+theorem utf_scan_tr : forall (xs : List Nat) (p q r p2 q2 r2 : Nat),
+    Iff (UtfNeed p q r) (UtfNeed p2 q2 r2) -> (forall (x : Nat), Iff (UtfSecond p x) (UtfSecond p2 x)) ->
+    (forall (x : Nat), Iff (UtfNeed x p q) (UtfNeed x p2 q2)) -> (forall (x y : Nat), Iff (UtfNeed y x p) (UtfNeed y x p2)) ->
+    UtfScan p q r xs -> UtfScan p2 q2 r2 xs :=
+  lind Nat (fun (xs : List Nat) => forall (p q r p2 q2 r2 : Nat),
+      Iff (UtfNeed p q r) (UtfNeed p2 q2 r2) -> (forall (x : Nat), Iff (UtfSecond p x) (UtfSecond p2 x)) ->
+      (forall (x : Nat), Iff (UtfNeed x p q) (UtfNeed x p2 q2)) -> (forall (x y : Nat), Iff (UtfNeed y x p) (UtfNeed y x p2)) ->
+      UtfScan p q r xs -> UtfScan p2 q2 r2 xs)
+    (fun (p q r p2 q2 r2 : Nat) (h1 : Iff (UtfNeed p q r) (UtfNeed p2 q2 r2)) (h2 : forall (x : Nat), Iff (UtfSecond p x) (UtfSecond p2 x))
+      (h3 : forall (x : Nat), Iff (UtfNeed x p q) (UtfNeed x p2 q2)) (h4 : forall (x y : Nat), Iff (UtfNeed y x p) (UtfNeed y x p2))
+      (s : Not (UtfNeed p q r)) (n : UtfNeed p2 q2 r2) => s (mpr (UtfNeed p q r) (UtfNeed p2 q2 r2) h1 n))
+    (fun (x : Nat) (xt : List Nat)
+      (ih : forall (p q r p2 q2 r2 : Nat),
+        Iff (UtfNeed p q r) (UtfNeed p2 q2 r2) -> (forall (x : Nat), Iff (UtfSecond p x) (UtfSecond p2 x)) ->
+        (forall (x : Nat), Iff (UtfNeed x p q) (UtfNeed x p2 q2)) -> (forall (x y : Nat), Iff (UtfNeed y x p) (UtfNeed y x p2)) ->
+        UtfScan p q r xt -> UtfScan p2 q2 r2 xt)
+      (p q r p2 q2 r2 : Nat) (h1 : Iff (UtfNeed p q r) (UtfNeed p2 q2 r2)) (h2 : forall (x : Nat), Iff (UtfSecond p x) (UtfSecond p2 x))
+      (h3 : forall (x : Nat), Iff (UtfNeed x p q) (UtfNeed x p2 q2)) (h4 : forall (x y : Nat), Iff (UtfNeed y x p) (UtfNeed y x p2))
+      (s : UtfCell x p q r (UtfScan x p q xt)) =>
+      utf_cell_mk x p2 q2 r2 (UtfScan x p2 q2 xt)
+        (utf_cell_ok x p q r (UtfScan x p q xt) s)
+        (utf_iff_trans (UtfCont x) (UtfNeed p q r) (UtfNeed p2 q2 r2) (utf_cell_iff x p q r (UtfScan x p q xt) s) h1)
+        (mp (UtfSecond p x) (UtfSecond p2 x) (h2 x) (utf_cell_sec x p q r (UtfScan x p q xt) s))
+        (ih x p q x p2 q2 (h3 x) (fun (y : Nat) => utf_iff_refl (UtfSecond x y)) (fun (y : Nat) => h4 x y)
+          (fun (y z : Nat) => utf_iff_refl (UtfNeed z y x)) (utf_cell_tail x p q r (UtfScan x p q xt) s)))
+
+# The four agreement facts between a clean state (p q r) and (0 0 0).
+theorem utf_h1 (p q r : Nat) (hp : Lt p ue192) (hq : Lt q ue224) (hr : Lt r ue240) : Iff (UtfNeed p q r) (UtfNeed zero zero zero) :=
+  iff_intro (UtfNeed p q r) (UtfNeed zero zero zero)
+    (fun (n : UtfNeed p q r) => utf_nneed p q r hp hq hr n (UtfNeed zero zero zero))
+    (fun (n : UtfNeed zero zero zero) => utf_nneed0 n (UtfNeed p q r))
+theorem utf_h2 (p : Nat) (hp : Lt p ue192) (x : Nat) : Iff (UtfSecond p x) (UtfSecond zero x) :=
+  iff_intro (UtfSecond p x) (UtfSecond zero x)
+    (fun (s : UtfSecond p x) => utf_second_small zero x decide)
+    (fun (s : UtfSecond zero x) => utf_second_small p x (utf_lt_up p ue192 ue224 hp decide))
+theorem utf_h3 (p q : Nat) (hp : Lt p ue192) (hq : Lt q ue224) (x : Nat) : Iff (UtfNeed x p q) (UtfNeed x zero zero) :=
+  iff_intro (UtfNeed x p q) (UtfNeed x zero zero)
+    (fun (n : UtfNeed x p q) => n (UtfNeed x zero zero)
+      (fun (a : Le ue192 x) => utf_need1 x zero zero a)
+      (fun (o : Or (Le ue224 p) (Le ue240 q)) => o (UtfNeed x zero zero)
+        (fun (b : Le ue224 p) => utf_absurd ue224 p b (utf_lt_up p ue192 ue224 hp decide) (UtfNeed x zero zero))
+        (fun (c : Le ue240 q) => utf_absurd ue240 q c (utf_lt_up q ue224 ue240 hq decide) (UtfNeed x zero zero))))
+    (fun (n : UtfNeed x zero zero) => n (UtfNeed x p q)
+      (fun (a : Le ue192 x) => utf_need1 x p q a)
+      (fun (o : Or (Le ue224 zero) (Le ue240 zero)) => o (UtfNeed x p q)
+        (fun (b : Le ue224 zero) => utf_no_le ue224 zero b utf_no (UtfNeed x p q))
+        (fun (c : Le ue240 zero) => utf_no_le ue240 zero c utf_no (UtfNeed x p q))))
+theorem utf_h4 (p : Nat) (hp : Lt p ue192) (x y : Nat) : Iff (UtfNeed y x p) (UtfNeed y x zero) :=
+  iff_intro (UtfNeed y x p) (UtfNeed y x zero)
+    (fun (n : UtfNeed y x p) => n (UtfNeed y x zero)
+      (fun (a : Le ue192 y) => utf_need1 y x zero a)
+      (fun (o : Or (Le ue224 x) (Le ue240 p)) => o (UtfNeed y x zero)
+        (fun (b : Le ue224 x) => utf_need2 y x zero b)
+        (fun (c : Le ue240 p) => utf_absurd ue240 p c (utf_lt_up p ue192 ue240 hp decide) (UtfNeed y x zero))))
+    (fun (n : UtfNeed y x zero) => n (UtfNeed y x p)
+      (fun (a : Le ue192 y) => utf_need1 y x p a)
+      (fun (o : Or (Le ue224 x) (Le ue240 zero)) => o (UtfNeed y x p)
+        (fun (b : Le ue224 x) => utf_need2 y x p b)
+        (fun (c : Le ue240 zero) => utf_no_le ue240 zero c utf_no (UtfNeed y x p))))
+
+# Lean clean, both directions: a state that needs no continuation behaves like the start.
+theorem utf_clean_fwd (p q r : Nat) (hp : Lt p ue192) (hq : Lt q ue224) (hr : Lt r ue240) (xs : List Nat) (s : UtfScan p q r xs) : UtfLocal xs :=
+  utf_scan_tr xs p q r zero zero zero (utf_h1 p q r hp hq hr) (utf_h2 p hp) (utf_h3 p q hp hq) (utf_h4 p hp) s
+theorem utf_clean_bwd (p q r : Nat) (hp : Lt p ue192) (hq : Lt q ue224) (hr : Lt r ue240) (xs : List Nat) (s : UtfLocal xs) : UtfScan p q r xs :=
+  utf_scan_tr xs zero zero zero p q r
+    (utf_iff_symm (UtfNeed p q r) (UtfNeed zero zero zero) (utf_h1 p q r hp hq hr))
+    (fun (x : Nat) => utf_iff_symm (UtfSecond p x) (UtfSecond zero x) (utf_h2 p hp x))
+    (fun (x : Nat) => utf_iff_symm (UtfNeed x p q) (UtfNeed x zero zero) (utf_h3 p q hp hq x))
+    (fun (x y : Nat) => utf_iff_symm (UtfNeed y x p) (UtfNeed y x zero) (utf_h4 p hp x y)) s
+
+# Lean step: a required continuation byte advances the window.
+theorem utf_step (p q r b : Nat) (xs : List Nat) (h : UtfNeed p q r) (hb : UtfCont b) (hs : UtfSecond p b) (t : UtfScan b p q xs) :
+    UtfScan p q r (consL Nat b xs) :=
+  utf_cell_mk b p q r (UtfScan b p q xs)
+    (@or_inl (Lt b ue192) (And (Le ue194 b) (Le b ue244)) (utf_cont_hi b hb))
+    (iff_intro (UtfCont b) (UtfNeed p q r) (fun (c : UtfCont b) => h) (fun (n : UtfNeed p q r) => hb)) hs t
+
+# Lean start, both directions.
+theorem utf_start_fwd (a : Nat) (xs : List Nat) (h : UtfLocal (consL Nat a xs)) : And (UtfLead a) (UtfScan a zero zero xs) :=
+  @and_intro (UtfLead a) (UtfScan a zero zero xs)
+    (utf_cell_ok a zero zero zero (UtfScan a zero zero xs) h (UtfLead a)
+      (fun (h1 : Lt a ue192) => lt_or_le a ue128 (UtfLead a)
+        (fun (h2 : Lt a ue128) => @or_inl (Lt a ue128) (And (Le ue194 a) (Le a ue244)) h2)
+        (fun (h2 : Le ue128 a) => utf_nneed0
+          (mp (UtfCont a) (UtfNeed zero zero zero) (utf_cell_iff a zero zero zero (UtfScan a zero zero xs) h) (utf_cont_mk a h2 h1)) (UtfLead a)))
+      (fun (h1 : And (Le ue194 a) (Le a ue244)) => @or_inr (Lt a ue128) (And (Le ue194 a) (Le a ue244)) h1))
+    (utf_cell_tail a zero zero zero (UtfScan a zero zero xs) h)
+theorem utf_start_bwd (a : Nat) (xs : List Nat) (hl : UtfLead a) (t : UtfScan a zero zero xs) : UtfLocal (consL Nat a xs) :=
+  utf_cell_mk a zero zero zero (UtfScan a zero zero xs)
+    (hl (UtfOk a)
+      (fun (h : Lt a ue128) => @or_inl (Lt a ue192) (And (Le ue194 a) (Le a ue244)) (utf_lt_up a ue128 ue192 h decide))
+      (fun (h : And (Le ue194 a) (Le a ue244)) => @or_inr (Lt a ue192) (And (Le ue194 a) (Le a ue244)) h))
+    (iff_intro (UtfCont a) (UtfNeed zero zero zero)
+      (fun (c : UtfCont a) => hl (UtfNeed zero zero zero)
+        (fun (h : Lt a ue128) => utf_absurd ue128 a (utf_cont_lo a c) h (UtfNeed zero zero zero))
+        (fun (h : And (Le ue194 a) (Le a ue244)) =>
+          utf_absurd ue194 a (@and_left (Le ue194 a) (Le a ue244) h) (utf_lt_up a ue192 ue194 (utf_cont_hi a c) decide) (UtfNeed zero zero zero)))
+      (fun (n : UtfNeed zero zero zero) => utf_nneed0 n (UtfCont a)))
+    (utf_second_small zero a decide) t
+
+# Lean three_iff and four_iff.
+def UtfTri : Nat -> Nat -> Nat -> Nat -> Prop := fun (lo hi a b : Nat) =>
+  And (And (Le lo a) (Lt a hi)) (And (UtfCont b) (UtfSecond a b))
+theorem utf_tri_mk (lo hi a b : Nat) (h1 : Le lo a) (h2 : Lt a hi) (hb : UtfCont b) (hs : UtfSecond a b) : UtfTri lo hi a b :=
+  @and_intro (And (Le lo a) (Lt a hi)) (And (UtfCont b) (UtfSecond a b)) (@and_intro (Le lo a) (Lt a hi) h1 h2) (@and_intro (UtfCont b) (UtfSecond a b) hb hs)
+theorem utf_tri_lo (lo hi a b : Nat) (t : UtfTri lo hi a b) : Le lo a :=
+  @and_left (Le lo a) (Lt a hi) (@and_left (And (Le lo a) (Lt a hi)) (And (UtfCont b) (UtfSecond a b)) t)
+theorem utf_tri_hi (lo hi a b : Nat) (t : UtfTri lo hi a b) : Lt a hi :=
+  @and_right (Le lo a) (Lt a hi) (@and_left (And (Le lo a) (Lt a hi)) (And (UtfCont b) (UtfSecond a b)) t)
+theorem utf_tri_cont (lo hi a b : Nat) (t : UtfTri lo hi a b) : UtfCont b :=
+  @and_left (UtfCont b) (UtfSecond a b) (@and_right (And (Le lo a) (Lt a hi)) (And (UtfCont b) (UtfSecond a b)) t)
+theorem utf_tri_sec (lo hi a b : Nat) (t : UtfTri lo hi a b) : UtfSecond a b :=
+  @and_right (UtfCont b) (UtfSecond a b) (@and_right (And (Le lo a) (Lt a hi)) (And (UtfCont b) (UtfSecond a b)) t)
+
+theorem utf_three_fwd (a b : Nat) (h : UtfThree a b) : UtfTri ue224 ue240 a b :=
+  h (UtfTri ue224 ue240 a b)
+    (fun (d : UtfT1 a b) =>
+      let ea := @and_left (Eq Nat a ue224) (And (Le ue160 b) (Lt b ue192)) d;
+      let hb1 := @and_left (Le ue160 b) (Lt b ue192) (@and_right (Eq Nat a ue224) (And (Le ue160 b) (Lt b ue192)) d);
+      let hb2 := @and_right (Le ue160 b) (Lt b ue192) (@and_right (Eq Nat a ue224) (And (Le ue160 b) (Lt b ue192)) d);
+      utf_tri_mk ue224 ue240 a b (utf_eq_ge a ue224 ea) (le_trans (succ a) (succ ue224) ue240 (utf_eq_le a ue224 ea) decide)
+        (utf_cont_mk b (le_trans ue128 ue160 b decide hb1) hb2)
+        (utf_sec_mk a b (fun (e : Eq Nat a ue224) => hb1)
+          (fun (e : Eq Nat a ue237) => utf_eq_eq a ue224 ue237 ea e utf_no (Lt b ue160))
+          (fun (e : Eq Nat a ue240) => utf_eq_eq a ue224 ue240 ea e utf_no (Le ue144 b))
+          (fun (e : Eq Nat a ue244) => utf_eq_eq a ue224 ue244 ea e utf_no (Lt b ue144))))
+    (fun (o : Or (UtfT2 a b) (UtfT3 a b)) => o (UtfTri ue224 ue240 a b)
+      (fun (d : UtfT2 a b) =>
+        let hb := @and_right (Or (UtfR a ue225 ue236) (UtfR a ue238 ue239)) (UtfCont b) d;
+        (@and_left (Or (UtfR a ue225 ue236) (UtfR a ue238 ue239)) (UtfCont b) d) (UtfTri ue224 ue240 a b)
+          (fun (r : UtfR a ue225 ue236) =>
+            let lo := @and_left (Le ue225 a) (Le a ue236) r;
+            let hi := @and_right (Le ue225 a) (Le a ue236) r;
+            utf_tri_mk ue224 ue240 a b (le_trans ue224 ue225 a decide lo) (le_trans (succ a) (succ ue236) ue240 hi decide) hb
+              (utf_sec_mk a b (fun (e : Eq Nat a ue224) => utf_eq_lo a ue224 ue225 e lo utf_no (Le ue160 b))
+                (fun (e : Eq Nat a ue237) => utf_eq_hi a ue237 ue236 e hi utf_no (Lt b ue160))
+                (fun (e : Eq Nat a ue240) => utf_eq_hi a ue240 ue236 e hi utf_no (Le ue144 b))
+                (fun (e : Eq Nat a ue244) => utf_eq_hi a ue244 ue236 e hi utf_no (Lt b ue144))))
+          (fun (r : UtfR a ue238 ue239) =>
+            let lo := @and_left (Le ue238 a) (Le a ue239) r;
+            let hi := @and_right (Le ue238 a) (Le a ue239) r;
+            utf_tri_mk ue224 ue240 a b (le_trans ue224 ue238 a decide lo) hi hb
+              (utf_sec_mk a b (fun (e : Eq Nat a ue224) => utf_eq_lo a ue224 ue238 e lo utf_no (Le ue160 b))
+                (fun (e : Eq Nat a ue237) => utf_eq_lo a ue237 ue238 e lo utf_no (Lt b ue160))
+                (fun (e : Eq Nat a ue240) => utf_eq_hi a ue240 ue239 e hi utf_no (Le ue144 b))
+                (fun (e : Eq Nat a ue244) => utf_eq_hi a ue244 ue239 e hi utf_no (Lt b ue144)))))
+      (fun (d : UtfT3 a b) =>
+        let ea := @and_left (Eq Nat a ue237) (And (Le ue128 b) (Lt b ue160)) d;
+        let hb1 := @and_left (Le ue128 b) (Lt b ue160) (@and_right (Eq Nat a ue237) (And (Le ue128 b) (Lt b ue160)) d);
+        let hb2 := @and_right (Le ue128 b) (Lt b ue160) (@and_right (Eq Nat a ue237) (And (Le ue128 b) (Lt b ue160)) d);
+        utf_tri_mk ue224 ue240 a b (le_trans ue224 ue237 a decide (utf_eq_ge a ue237 ea)) (le_trans (succ a) (succ ue237) ue240 (utf_eq_le a ue237 ea) decide)
+          (utf_cont_mk b hb1 (utf_lt_up b ue160 ue192 hb2 decide))
+          (utf_sec_mk a b (fun (e : Eq Nat a ue224) => utf_eq_eq a ue224 ue237 e ea utf_no (Le ue160 b))
+            (fun (e : Eq Nat a ue237) => hb2)
+            (fun (e : Eq Nat a ue240) => utf_eq_eq a ue237 ue240 ea e utf_no (Le ue144 b))
+            (fun (e : Eq Nat a ue244) => utf_eq_eq a ue237 ue244 ea e utf_no (Lt b ue144)))))
+
+theorem utf_three_bwd (a b : Nat) (t : UtfTri ue224 ue240 a b) : UtfThree a b :=
+  let ha := utf_tri_lo ue224 ue240 a b t;
+  let ha2 := utf_tri_hi ue224 ue240 a b t;
+  let hb := utf_tri_cont ue224 ue240 a b t;
+  let hs := utf_tri_sec ue224 ue240 a b t;
+  lt_or_le a ue225 (UtfThree a b)
+    (fun (h : Lt a ue225) =>
+      let ea := le_antisymm a ue224 h ha;
+      @or_inl (UtfT1 a b) (Or (UtfT2 a b) (UtfT3 a b))
+        (@and_intro (Eq Nat a ue224) (And (Le ue160 b) (Lt b ue192)) ea (@and_intro (Le ue160 b) (Lt b ue192) (utf_s1 a b hs ea) (utf_cont_hi b hb))))
+    (fun (h : Le ue225 a) => lt_or_le a ue237 (UtfThree a b)
+      (fun (h2 : Lt a ue237) =>
+        @or_inr (UtfT1 a b) (Or (UtfT2 a b) (UtfT3 a b)) (@or_inl (UtfT2 a b) (UtfT3 a b)
+          (@and_intro (Or (UtfR a ue225 ue236) (UtfR a ue238 ue239)) (UtfCont b)
+            (@or_inl (UtfR a ue225 ue236) (UtfR a ue238 ue239) (@and_intro (Le ue225 a) (Le a ue236) h h2)) hb)))
+      (fun (h2 : Le ue237 a) => lt_or_le a ue238 (UtfThree a b)
+        (fun (h3 : Lt a ue238) =>
+          let ea := le_antisymm a ue237 h3 h2;
+          @or_inr (UtfT1 a b) (Or (UtfT2 a b) (UtfT3 a b)) (@or_inr (UtfT2 a b) (UtfT3 a b)
+            (@and_intro (Eq Nat a ue237) (And (Le ue128 b) (Lt b ue160)) ea (@and_intro (Le ue128 b) (Lt b ue160) (utf_cont_lo b hb) (utf_s2 a b hs ea)))))
+        (fun (h3 : Le ue238 a) =>
+          @or_inr (UtfT1 a b) (Or (UtfT2 a b) (UtfT3 a b)) (@or_inl (UtfT2 a b) (UtfT3 a b)
+            (@and_intro (Or (UtfR a ue225 ue236) (UtfR a ue238 ue239)) (UtfCont b)
+              (@or_inr (UtfR a ue225 ue236) (UtfR a ue238 ue239) (@and_intro (Le ue238 a) (Le a ue239) h3 ha2)) hb)))))
+
+theorem utf_four_fwd (a b : Nat) (h : UtfFour a b) : UtfTri ue240 ue245 a b :=
+  h (UtfTri ue240 ue245 a b)
+    (fun (d : UtfF1 a b) =>
+      let ea := @and_left (Eq Nat a ue240) (And (Le ue144 b) (Lt b ue192)) d;
+      let hb1 := @and_left (Le ue144 b) (Lt b ue192) (@and_right (Eq Nat a ue240) (And (Le ue144 b) (Lt b ue192)) d);
+      let hb2 := @and_right (Le ue144 b) (Lt b ue192) (@and_right (Eq Nat a ue240) (And (Le ue144 b) (Lt b ue192)) d);
+      utf_tri_mk ue240 ue245 a b (utf_eq_ge a ue240 ea) (le_trans (succ a) (succ ue240) ue245 (utf_eq_le a ue240 ea) decide)
+        (utf_cont_mk b (le_trans ue128 ue144 b decide hb1) hb2)
+        (utf_sec_mk a b (fun (e : Eq Nat a ue224) => utf_eq_eq a ue224 ue240 e ea utf_no (Le ue160 b))
+          (fun (e : Eq Nat a ue237) => utf_eq_eq a ue237 ue240 e ea utf_no (Lt b ue160))
+          (fun (e : Eq Nat a ue240) => hb1)
+          (fun (e : Eq Nat a ue244) => utf_eq_eq a ue240 ue244 ea e utf_no (Lt b ue144))))
+    (fun (o : Or (UtfF2 a b) (UtfF3 a b)) => o (UtfTri ue240 ue245 a b)
+      (fun (d : UtfF2 a b) =>
+        let lo := @and_left (Le ue241 a) (And (Le a ue243) (UtfCont b)) d;
+        let hi := @and_left (Le a ue243) (UtfCont b) (@and_right (Le ue241 a) (And (Le a ue243) (UtfCont b)) d);
+        let hb := @and_right (Le a ue243) (UtfCont b) (@and_right (Le ue241 a) (And (Le a ue243) (UtfCont b)) d);
+        utf_tri_mk ue240 ue245 a b (le_trans ue240 ue241 a decide lo) (le_trans (succ a) (succ ue243) ue245 hi decide) hb
+          (utf_sec_mk a b (fun (e : Eq Nat a ue224) => utf_eq_lo a ue224 ue241 e lo utf_no (Le ue160 b))
+            (fun (e : Eq Nat a ue237) => utf_eq_lo a ue237 ue241 e lo utf_no (Lt b ue160))
+            (fun (e : Eq Nat a ue240) => utf_eq_lo a ue240 ue241 e lo utf_no (Le ue144 b))
+            (fun (e : Eq Nat a ue244) => utf_eq_hi a ue244 ue243 e hi utf_no (Lt b ue144))))
+      (fun (d : UtfF3 a b) =>
+        let ea := @and_left (Eq Nat a ue244) (And (Le ue128 b) (Lt b ue144)) d;
+        let hb1 := @and_left (Le ue128 b) (Lt b ue144) (@and_right (Eq Nat a ue244) (And (Le ue128 b) (Lt b ue144)) d);
+        let hb2 := @and_right (Le ue128 b) (Lt b ue144) (@and_right (Eq Nat a ue244) (And (Le ue128 b) (Lt b ue144)) d);
+        utf_tri_mk ue240 ue245 a b (le_trans ue240 ue244 a decide (utf_eq_ge a ue244 ea)) (utf_eq_le a ue244 ea)
+          (utf_cont_mk b hb1 (utf_lt_up b ue144 ue192 hb2 decide))
+          (utf_sec_mk a b (fun (e : Eq Nat a ue224) => utf_eq_eq a ue224 ue244 e ea utf_no (Le ue160 b))
+            (fun (e : Eq Nat a ue237) => utf_eq_eq a ue237 ue244 e ea utf_no (Lt b ue160))
+            (fun (e : Eq Nat a ue240) => utf_eq_eq a ue240 ue244 e ea utf_no (Le ue144 b))
+            (fun (e : Eq Nat a ue244) => hb2))))
+
+theorem utf_four_bwd (a b : Nat) (t : UtfTri ue240 ue245 a b) : UtfFour a b :=
+  let ha := utf_tri_lo ue240 ue245 a b t;
+  let ha2 := utf_tri_hi ue240 ue245 a b t;
+  let hb := utf_tri_cont ue240 ue245 a b t;
+  let hs := utf_tri_sec ue240 ue245 a b t;
+  lt_or_le a ue241 (UtfFour a b)
+    (fun (h : Lt a ue241) =>
+      let ea := le_antisymm a ue240 h ha;
+      @or_inl (UtfF1 a b) (Or (UtfF2 a b) (UtfF3 a b))
+        (@and_intro (Eq Nat a ue240) (And (Le ue144 b) (Lt b ue192)) ea (@and_intro (Le ue144 b) (Lt b ue192) (utf_s3 a b hs ea) (utf_cont_hi b hb))))
+    (fun (h : Le ue241 a) => lt_or_le a ue244 (UtfFour a b)
+      (fun (h2 : Lt a ue244) =>
+        @or_inr (UtfF1 a b) (Or (UtfF2 a b) (UtfF3 a b)) (@or_inl (UtfF2 a b) (UtfF3 a b)
+          (@and_intro (Le ue241 a) (And (Le a ue243) (UtfCont b)) h (@and_intro (Le a ue243) (UtfCont b) h2 hb))))
+      (fun (h2 : Le ue244 a) =>
+        let ea := le_antisymm a ue244 ha2 h2;
+        @or_inr (UtfF1 a b) (Or (UtfF2 a b) (UtfF3 a b)) (@or_inr (UtfF2 a b) (UtfF3 a b)
+          (@and_intro (Eq Nat a ue244) (And (Le ue128 b) (Lt b ue144)) ea (@and_intro (Le ue128 b) (Lt b ue144) (utf_cont_lo b hb) (utf_s4 a b hs ea))))))
+
+# Lean sound, by strong induction on the length.
+def UtfIH : Nat -> Prop := fun (n : Nat) => forall (ys : List Nat), Le (length Nat ys) n -> UtfLocal ys -> UtfValid ys
+theorem utf_cases (C : List Nat -> Prop) (hn : C (nilL Nat)) (hc : forall (x : Nat) (xt : List Nat), C (consL Nat x xt)) : forall (l : List Nat), C l :=
+  lind Nat C hn (fun (x : Nat) (xt : List Nat) (ih : C xt) => hc x xt)
+theorem utf_len_down (k n : Nat) (h : Le (succ k) n) : Le k n := le_trans k (succ k) n (le_succ k) h
+
+theorem utf_multi4 (n : Nat) (IH : UtfIH n) (a b c : Nat) (h244 : Le a ue244) (h240 : Le ue240 a) (hb : UtfCont b) (sab : UtfSecond a b) (hc : UtfCont c) :
+    forall (v : List Nat), Le (length Nat v) n -> UtfScan c b a v -> UtfValid (consL Nat a (consL Nat b (consL Nat c v))) :=
+  utf_cases (fun (v : List Nat) => Le (length Nat v) n -> UtfScan c b a v -> UtfValid (consL Nat a (consL Nat b (consL Nat c v))))
+    (fun (hl : Le zero n) (s : Not (UtfNeed c b a)) => s (utf_need3 c b a h240) (UtfValid (consL Nat a (consL Nat b (consL Nat c (nilL Nat))))))
+    (fun (d : Nat) (w : List Nat) (hl : Le (succ (length Nat w)) n) (s : UtfCell d c b a (UtfScan d c b w)) =>
+      let hd := mpr (UtfCont d) (UtfNeed c b a) (utf_cell_iff d c b a (UtfScan d c b w) s) (utf_need3 c b a h240);
+      utfv_four a b c d w (utf_four_bwd a b (utf_tri_mk ue240 ue245 a b h240 h244 hb sab)) hc hd
+        (IH w (utf_len_down (length Nat w) n hl)
+          (utf_clean_fwd d c b (utf_cont_hi d hd) (utf_lt_up c ue192 ue224 (utf_cont_hi c hc) decide) (utf_lt_up b ue192 ue240 (utf_cont_hi b hb) decide) w
+            (utf_cell_tail d c b a (UtfScan d c b w) s))))
+
+theorem utf_multi3 (n : Nat) (IH : UtfIH n) (a b : Nat) (h244 : Le a ue244) (h224 : Le ue224 a) (hb : UtfCont b) (sab : UtfSecond a b) :
+    forall (u : List Nat), Le (length Nat u) n -> UtfScan b a zero u -> UtfValid (consL Nat a (consL Nat b u)) :=
+  utf_cases (fun (u : List Nat) => Le (length Nat u) n -> UtfScan b a zero u -> UtfValid (consL Nat a (consL Nat b u)))
+    (fun (hl : Le zero n) (s : Not (UtfNeed b a zero)) => s (utf_need2 b a zero h224) (UtfValid (consL Nat a (consL Nat b (nilL Nat)))))
+    (fun (c : Nat) (v : List Nat) (hl : Le (succ (length Nat v)) n) (s : UtfCell c b a zero (UtfScan c b a v)) =>
+      let hc := mpr (UtfCont c) (UtfNeed b a zero) (utf_cell_iff c b a zero (UtfScan c b a v) s) (utf_need2 b a zero h224);
+      let s3 := utf_cell_tail c b a zero (UtfScan c b a v) s;
+      let hlv := utf_len_down (length Nat v) n hl;
+      lt_or_le a ue240 (UtfValid (consL Nat a (consL Nat b (consL Nat c v))))
+        (fun (h240 : Lt a ue240) =>
+          utfv_three a b c v (utf_three_bwd a b (utf_tri_mk ue224 ue240 a b h224 h240 hb sab)) hc
+            (IH v hlv (utf_clean_fwd c b a (utf_cont_hi c hc) (utf_lt_up b ue192 ue224 (utf_cont_hi b hb) decide) h240 v s3)))
+        (fun (h240 : Le ue240 a) => utf_multi4 n IH a b c h244 h240 hb sab hc v hlv s3))
+
+theorem utf_multi (n : Nat) (IH : UtfIH n) (a : Nat) (h194 : Le ue194 a) (h244 : Le a ue244) :
+    forall (t : List Nat), Le (length Nat t) n -> UtfScan a zero zero t -> UtfValid (consL Nat a t) :=
+  utf_cases (fun (t : List Nat) => Le (length Nat t) n -> UtfScan a zero zero t -> UtfValid (consL Nat a t))
+    (fun (hl : Le zero n) (s : Not (UtfNeed a zero zero)) => s (utf_need1 a zero zero (le_trans ue192 ue194 a decide h194)) (UtfValid (consL Nat a (nilL Nat))))
+    (fun (b : Nat) (u : List Nat) (hl : Le (succ (length Nat u)) n) (s : UtfCell b a zero zero (UtfScan b a zero u)) =>
+      let hb := mpr (UtfCont b) (UtfNeed a zero zero) (utf_cell_iff b a zero zero (UtfScan b a zero u) s) (utf_need1 a zero zero (le_trans ue192 ue194 a decide h194));
+      let sab := utf_cell_sec b a zero zero (UtfScan b a zero u) s;
+      let s2 := utf_cell_tail b a zero zero (UtfScan b a zero u) s;
+      let hlu := utf_len_down (length Nat u) n hl;
+      lt_or_le a ue224 (UtfValid (consL Nat a (consL Nat b u)))
+        (fun (h224 : Lt a ue224) =>
+          utfv_two a b u (@and_intro (Le ue194 a) (Lt a ue224) h194 h224) hb
+            (IH u hlu (utf_clean_fwd b a zero (utf_cont_hi b hb) h224 decide u s2)))
+        (fun (h224 : Le ue224 a) => utf_multi3 n IH a b h244 h224 hb sab u hlu s2))
+
+theorem utf_sound_step (n : Nat) (IH : UtfIH n) (a : Nat) (t : List Nat) (hl : Le (length Nat t) n) (h : UtfLocal (consL Nat a t)) :
+    UtfValid (consL Nat a t) :=
+  let sa := utf_start_fwd a t h;
+  let sc := @and_right (UtfLead a) (UtfScan a zero zero t) sa;
+  (@and_left (UtfLead a) (UtfScan a zero zero t) sa) (UtfValid (consL Nat a t))
+    (fun (ha : Lt a ue128) => utfv_ascii a t ha (IH t hl (utf_clean_fwd a zero zero (utf_lt_up a ue128 ue192 ha decide) decide decide t sc)))
+    (fun (hm : And (Le ue194 a) (Le a ue244)) =>
+      utf_multi n IH a (@and_left (Le ue194 a) (Le a ue244) hm) (@and_right (Le ue194 a) (Le a ue244) hm) t hl sc)
+
+theorem utf_sound_n : forall (n : Nat), UtfIH n :=
+  natInd UtfIH
+    (utf_cases (fun (xs : List Nat) => Le (length Nat xs) zero -> UtfLocal xs -> UtfValid xs)
+      (fun (hl : Le zero zero) (h : UtfLocal (nilL Nat)) => utfv_nil)
+      (fun (a : Nat) (t : List Nat) (hl : Le (succ (length Nat t)) zero) (h : UtfLocal (consL Nat a t)) =>
+        bit_no_not (leb (succ (length Nat t)) zero) utf_no hl (UtfValid (consL Nat a t))))
+    (fun (n : Nat) (IH : UtfIH n) =>
+      utf_cases (fun (xs : List Nat) => Le (length Nat xs) (succ n) -> UtfLocal xs -> UtfValid xs)
+        (fun (hl : Le zero (succ n)) (h : UtfLocal (nilL Nat)) => utfv_nil)
+        (fun (a : Nat) (t : List Nat) (hl : Le (succ (length Nat t)) (succ n)) (h : UtfLocal (consL Nat a t)) =>
+          utf_sound_step n IH a t hl h))
+
+theorem utf_sound (xs : List Nat) (h : UtfLocal xs) : UtfValid xs := utf_sound_n (length Nat xs) xs (le_refl (length Nat xs)) h
+
+# Lean complete, by induction on the grammar.
+theorem utf_complete (xs : List Nat) (h : UtfValid xs) : UtfLocal xs :=
+  h UtfLocal utf_nneed0
+    (fun (a : Nat) (xs : List Nat) (ha : Lt a ue128) (ih : UtfLocal xs) =>
+      utf_start_bwd a xs (@or_inl (Lt a ue128) (And (Le ue194 a) (Le a ue244)) ha)
+        (utf_clean_bwd a zero zero (utf_lt_up a ue128 ue192 ha decide) decide decide xs ih))
+    (fun (a b : Nat) (xs : List Nat) (h2 : And (Le ue194 a) (Lt a ue224)) (hb : UtfCont b) (ih : UtfLocal xs) =>
+      let h194 := @and_left (Le ue194 a) (Lt a ue224) h2;
+      let h224 := @and_right (Le ue194 a) (Lt a ue224) h2;
+      utf_start_bwd a (consL Nat b xs)
+        (@or_inr (Lt a ue128) (And (Le ue194 a) (Le a ue244)) (@and_intro (Le ue194 a) (Le a ue244) h194 (le_trans a (succ a) ue244 (le_succ a) (le_trans (succ a) ue224 ue244 h224 decide))))
+        (utf_step a zero zero b xs (utf_need1 a zero zero (le_trans ue192 ue194 a decide h194)) hb (utf_second_small a b h224)
+          (utf_clean_bwd b a zero (utf_cont_hi b hb) h224 decide xs ih)))
+    (fun (a b c : Nat) (xs : List Nat) (hab : UtfThree a b) (hc : UtfCont c) (ih : UtfLocal xs) =>
+      let tf := utf_three_fwd a b hab;
+      let h224 := utf_tri_lo ue224 ue240 a b tf;
+      let h240 := utf_tri_hi ue224 ue240 a b tf;
+      let hb := utf_tri_cont ue224 ue240 a b tf;
+      let hb224 := utf_lt_up b ue192 ue224 (utf_cont_hi b hb) decide;
+      utf_start_bwd a (consL Nat b (consL Nat c xs))
+        (@or_inr (Lt a ue128) (And (Le ue194 a) (Le a ue244)) (@and_intro (Le ue194 a) (Le a ue244) (le_trans ue194 ue224 a decide h224)
+          (le_trans a (succ a) ue244 (le_succ a) (le_trans (succ a) ue240 ue244 h240 decide))))
+        (utf_step a zero zero b (consL Nat c xs) (utf_need1 a zero zero (le_trans ue192 ue224 a decide h224)) hb (utf_tri_sec ue224 ue240 a b tf)
+          (utf_step b a zero c xs (utf_need2 b a zero h224) hc (utf_second_small b c hb224)
+            (utf_clean_bwd c b a (utf_cont_hi c hc) hb224 h240 xs ih))))
+    (fun (a b c d : Nat) (xs : List Nat) (hab : UtfFour a b) (hc : UtfCont c) (hd : UtfCont d) (ih : UtfLocal xs) =>
+      let tf := utf_four_fwd a b hab;
+      let h240 := utf_tri_lo ue240 ue245 a b tf;
+      let h245 := utf_tri_hi ue240 ue245 a b tf;
+      let hb := utf_tri_cont ue240 ue245 a b tf;
+      let hb224 := utf_lt_up b ue192 ue224 (utf_cont_hi b hb) decide;
+      let hc224 := utf_lt_up c ue192 ue224 (utf_cont_hi c hc) decide;
+      utf_start_bwd a (consL Nat b (consL Nat c (consL Nat d xs)))
+        (@or_inr (Lt a ue128) (And (Le ue194 a) (Le a ue244)) (@and_intro (Le ue194 a) (Le a ue244) (le_trans ue194 ue240 a decide h240) h245))
+        (utf_step a zero zero b (consL Nat c (consL Nat d xs)) (utf_need1 a zero zero (le_trans ue192 ue240 a decide h240)) hb (utf_tri_sec ue240 ue245 a b tf)
+          (utf_step b a zero c (consL Nat d xs) (utf_need2 b a zero (le_trans ue224 ue240 a decide h240)) hc (utf_second_small b c hb224)
+            (utf_step c b a d xs (utf_need3 c b a h240) hd (utf_second_small c d hc224)
+              (utf_clean_bwd d c b (utf_cont_hi d hd) hc224 (utf_lt_up b ue192 ue240 (utf_cont_hi b hb) decide) xs ih)))))
+
+# Lean local_iff_valid.
+theorem utf_local_iff_valid (xs : List Nat) : Iff (UtfLocal xs) (UtfValid xs) :=
+  iff_intro (UtfLocal xs) (UtfValid xs) (utf_sound xs) (utf_complete xs)
+
+# Examples: [194, 128] is a valid two-byte scalar; and an eq_refl numeral check.
+theorem utf_ex_two : UtfValid (consL Nat ue194 (consL Nat ue128 (nilL Nat))) :=
+  utfv_two ue194 ue128 (nilL Nat) (@and_intro (Le ue194 ue194) (Lt ue194 ue224) decide decide) (utf_cont_mk ue128 decide decide) utfv_nil
+theorem utf_ex_num : Eq Nat ue245 (add ue224 (add ue16 (add four one))) := eq_refl ue245

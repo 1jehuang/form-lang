@@ -283,6 +283,11 @@ GATES = [
      # distance [1, 2] [2] is claimed to be 2.
      '(consL Nat two (nilL Nat))) one := eq_refl one', '(consL Nat two (nilL Nat))) two := eq_refl two',
      'lu_ex_dist'),
+    ('Utf8Spec',
+     ['UtfValid', 'UtfScan', 'utf_scan_tr', 'utf_clean_fwd', 'utf_clean_bwd', 'utf_three_fwd', 'utf_three_bwd', 'utf_four_fwd', 'utf_four_bwd', 'utf_sound', 'utf_complete', 'utf_local_iff_valid', 'utf_ex_two', 'utf_ex_num'],
+     # [194, 194] is claimed valid: the second byte is no continuation.
+     'consL Nat ue128 (nilL Nat))) :=', 'consL Nat ue194 (nilL Nat))) :=',
+     'utf_ex_two'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
