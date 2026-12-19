@@ -1,47 +1,187 @@
 import BinNat
 
-# Fixed-width unsigned words (Lean UInt8/16/32/64) on BinNat's binary N.
-# Concrete unary Nat is unusable for decide (beq 64 64 does not check), so
-# a word is any N read modulo 2^w: toNat is computed by lowK, and the Lean
-# `n % 2^w` semantics is a THEOREM (mod_char), not a definition or axiom.
-def eight : Nat := succ seven
-def w8 : Nat := eight
-def w16 : Nat := add eight eight
+# Fixed-width unsigned words (Lean UInt8/16/32/64) and byte arrays on BinNat N.
+# A width-w word is an N in lowK-normal form. `toNat w x` is computed with
+# lowK; its Lean `x % 2^w` semantics is the theorem `toNat_mod`, not a
+# definition. Concrete words are decided in binary (unary decide is unusable
+# beyond a few dozen).
+
+def w8 : Nat := succ seven
+def w16 : Nat := add w8 w8
 def w32 : Nat := add w16 w16
 def w64 : Nat := add w32 w32
 
-# Normalization and the Nat view.
-def wnorm : Nat -> N -> N := fun (w : Nat) (a : N) => lowK w a
+# ---- toNat / ofNat and the mod characterization.
+def ofNat : Nat -> N -> N := fun (w : Nat) (a : N) => lowK w a
 def toNat : Nat -> N -> Nat := fun (w : Nat) (a : N) => val (lowK w a)
 
-# Lean: toNat (ofNat n) = n % 2^w. Here: n = toNat + 2^w * q and toNat < 2^w.
-theorem mod_char (w : Nat) (a : N) : Eq Nat (val a) (add (toNat w a) (mul (pow2 w) (val (shrK w a)))) :=
-  split_sound w a
-theorem toNat_lt (w : Nat) (a : N) : Below (toNat w a) (pow2 w) := lowK_below w a
+theorem toNat_mod (w : Nat) (a : N) :
+    And (Below (toNat w a) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat (val a) (add (toNat w a) (mul (pow2 w) q)))) :=
+  and_intro (lowK_below w a)
+    (ex_intro (fun (q : Nat) => Eq Nat (val a) (add (toNat w a) (mul (pow2 w) q))) (val (shrK w a)) (split_sound w a))
 
-# Wraparound arithmetic: the exact sum or product, read mod 2^w.
-def wadd : Nat -> N -> N -> N := fun (w : Nat) (a b : N) => lowK w (nadd a b)
-def wmul : Nat -> N -> N -> N := fun (w : Nat) (a b : N) => lowK w (nmul a b)
-theorem wadd_char (w : Nat) (a b : N) :
-    Eq Nat (add (val a) (val b)) (add (toNat w (nadd a b)) (mul (pow2 w) (val (shrK w (nadd a b))))) :=
-  @eq_subst Nat (val (nadd a b)) (add (val a) (val b))
-    (fun (z : Nat) => Eq Nat z (add (toNat w (nadd a b)) (mul (pow2 w) (val (shrK w (nadd a b))))))
-    (nadd_sound a b) (mod_char w (nadd a b))
-theorem wmul_char (w : Nat) (a b : N) :
-    Eq Nat (mul (val a) (val b)) (add (toNat w (nmul a b)) (mul (pow2 w) (val (shrK w (nmul a b))))) :=
-  @eq_subst Nat (val (nmul a b)) (mul (val a) (val b))
-    (fun (z : Nat) => Eq Nat z (add (toNat w (nmul a b)) (mul (pow2 w) (val (shrK w (nmul a b))))))
-    (nmul_sound a b) (mod_char w (nmul a b))
+theorem low_ncons : forall (b : Bit) (r : N), Eq Bit (low (ncons b r)) b :=
+  bitInd (fun (b : Bit) => forall (r : N), Eq Bit (low (ncons b r)) b) (fun (r : N) => eq_refl yes) (fun (r : N) => eq_refl no)
+theorem shr_ncons : forall (b : Bit) (r : N), Eq N (shr (ncons b r)) r :=
+  bitInd (fun (b : Bit) => forall (r : N), Eq N (shr (ncons b r)) r) (fun (r : N) => eq_refl r) (fun (r : N) => eq_refl r)
 
-# Little-endian bytes: byte i of a is lowK 8 (shrK (8 i) a).
-def byteAt : Nat -> N -> N := fun (i : Nat) (a : N) => lowK w8 (shrK (mul eight i) a)
+# ofNat is idempotent as an N, so normal forms are exact representatives.
+theorem lowK_idem : forall (k : Nat) (a : N), Eq N (lowK k (lowK k a)) (lowK k a) :=
+  natInd (fun (k : Nat) => forall (a : N), Eq N (lowK k (lowK k a)) (lowK k a)) (fun (a : N) => eq_refl nz)
+    (fun (k : Nat) (ih : forall (a : N), Eq N (lowK k (lowK k a)) (lowK k a)) (a : N) =>
+      @eq_subst N (lowK k (shr a)) (shr (ncons (low a) (lowK k (shr a))))
+        (fun (s : N) => Eq N (ncons (low (ncons (low a) (lowK k (shr a)))) (lowK k s)) (ncons (low a) (lowK k (shr a))))
+        (@eq_symm N (shr (ncons (low a) (lowK k (shr a)))) (lowK k (shr a)) (shr_ncons (low a) (lowK k (shr a))))
+        (@eq_subst Bit (low a) (low (ncons (low a) (lowK k (shr a))))
+          (fun (c : Bit) => Eq N (ncons c (lowK k (lowK k (shr a)))) (ncons (low a) (lowK k (shr a))))
+          (@eq_symm Bit (low (ncons (low a) (lowK k (shr a)))) (low a) (low_ncons (low a) (lowK k (shr a))))
+          (@eq_congr N N (lowK k (lowK k (shr a))) (lowK k (shr a)) (ncons (low a)) (ih (shr a)))))
 
-# Regressions, decided on binary values.
-def n255 : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))
-def n1b : N := n1 nz
-theorem u8_wrap : Holds (neq (wadd w8 n255 n1b) nz) by decide
-theorem u16_nowrap : Holds (neq (wadd w16 n255 n1b) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))) by decide
-theorem le_byte1 : Holds (neq (byteAt one (wadd w16 n255 n1b)) n1b) by decide
-def two64 : N := shlK w64 n1b
-theorem u64_wrap : Holds (neq (wadd w64 (lowK w64 (nadd two64 n1b)) (nsub two64 n1b)) nz) by decide
-theorem u64_max : Holds (neq (wadd w64 (nsub two64 n1b) nz) (nsub two64 n1b)) by decide
+theorem toNat_ofNat (w : Nat) (a : N) : Eq Nat (toNat w (ofNat w a)) (toNat w a) :=
+  @eq_congr N Nat (lowK w (lowK w a)) (lowK w a) val (lowK_idem w a)
+
+# A short value is its own word: Lean's `(UInt.ofNat n).toNat = n` for n < 2^w.
+theorem shrK_short : forall (k : Nat) (x : N), LenOk k x -> Eq Nat (val (shrK k x)) zero :=
+  natInd (fun (k : Nat) => forall (x : N), LenOk k x -> Eq Nat (val (shrK k x)) zero)
+    (fun (x : N) (h : LenOk zero x) => len0 x h)
+    (fun (k : Nat) (ih : forall (x : N), LenOk k x -> Eq Nat (val (shrK k x)) zero) (x : N) (h : LenOk (succ k) x) =>
+      ih (shr x) (len_shr x k h))
+theorem toNat_short (w : Nat) (x : N) (h : LenOk w x) : Eq Nat (toNat w x) (val x) :=
+  @eq_symm Nat (val x) (val (lowK w x))
+    (@eq_subst Nat (val (shrK w x)) zero (fun (z : Nat) => Eq Nat (val x) (add (val (lowK w x)) (mul (pow2 w) z)))
+      (shrK_short w x h) (split_sound w x))
+
+# ---- Wraparound arithmetic: the result is the true value mod 2^w.
+def ModSpec : Nat -> N -> Nat -> Prop := fun (w : Nat) (r : N) (v : Nat) =>
+  And (Below (toNat w r) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat v (add (toNat w r) (mul (pow2 w) q))))
+theorem wrap_spec (w : Nat) (a : N) (v : Nat) (e : Eq Nat (val a) v) : ModSpec w (ofNat w a) v :=
+  @eq_subst Nat (val a) v (fun (u : Nat) => And (Below (toNat w (ofNat w a)) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat u (add (toNat w (ofNat w a)) (mul (pow2 w) q))))) e
+    (@eq_subst Nat (toNat w a) (toNat w (ofNat w a))
+      (fun (z : Nat) => And (Below z (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat (val a) (add z (mul (pow2 w) q)))))
+      (@eq_symm Nat (toNat w (ofNat w a)) (toNat w a) (toNat_ofNat w a)) (toNat_mod w a))
+
+def uadd : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => ofNat w (nadd x y)
+def umul : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => ofNat w (nmul x y)
+# Lean: a - b = (a + (2^w - b)) mod 2^w; for words b <= 2^w, so this is exact.
+def usub : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => ofNat w (nadd x (nsub (shlK w (n1 nz)) y))
+theorem uadd_spec (w : Nat) (x y : N) : ModSpec w (uadd w x y) (add (val x) (val y)) := wrap_spec w (nadd x y) (add (val x) (val y)) (nadd_sound x y)
+theorem umul_spec (w : Nat) (x y : N) : ModSpec w (umul w x y) (mul (val x) (val y)) := wrap_spec w (nmul x y) (mul (val x) (val y)) (nmul_sound x y)
+theorem usub_spec (w : Nat) (x y : N) : ModSpec w (usub w x y) (add (val x) (natSub (mul (pow2 w) one) (val y))) :=
+  wrap_spec w (nadd x (nsub (shlK w (n1 nz)) y)) (add (val x) (natSub (mul (pow2 w) one) (val y)))
+    (@eq_trans Nat (val (nadd x (nsub (shlK w (n1 nz)) y))) (add (val x) (val (nsub (shlK w (n1 nz)) y))) (add (val x) (natSub (mul (pow2 w) one) (val y)))
+      (nadd_sound x (nsub (shlK w (n1 nz)) y))
+      (@eq_congr Nat Nat (val (nsub (shlK w (n1 nz)) y)) (natSub (mul (pow2 w) one) (val y)) (add (val x))
+        (@eq_trans Nat (val (nsub (shlK w (n1 nz)) y)) (natSub (val (shlK w (n1 nz))) (val y)) (natSub (mul (pow2 w) one) (val y))
+          (nsub_sound (shlK w (n1 nz)) y)
+          (@eq_congr Nat Nat (val (shlK w (n1 nz))) (mul (pow2 w) one) (fun (z : Nat) => natSub z (val y)) (shlK_sound w (n1 nz))))))
+
+# ---- Byte lists (Lean ByteArray contents) and little-endian codecs.
+def BL : Type := %type
+def blnil : BL := %ctor
+def blcons : N -> BL -> BL := %ctor
+def blRec : forall (C : BL -> Type), C blnil -> (forall (b : N) (t : BL), C t -> C (blcons b t)) -> forall (l : BL), C l := %rec
+def blInd : forall (C : BL -> Prop), C blnil -> (forall (b : N) (t : BL), C t -> C (blcons b t)) -> forall (l : BL), C l := %rec
+
+def blsize : BL -> Nat := blRec (fun (l : BL) => Nat) zero (fun (b : N) (t : BL) (r : Nat) => succ r)
+def blappend : BL -> BL -> BL := fun (l k : BL) => blRec (fun (x : BL) => BL) k (fun (b : N) (t r : BL) => blcons b r) l
+def bldrop : Nat -> BL -> BL := natRec (fun (n : Nat) => BL -> BL) (fun (l : BL) => l)
+  (fun (n : Nat) (r : BL -> BL) (l : BL) => r (blRec (fun (x : BL) => BL) blnil (fun (b : N) (t u : BL) => t) l))
+def bltake : Nat -> BL -> BL := natRec (fun (n : Nat) => BL -> BL) (fun (l : BL) => blnil)
+  (fun (n : Nat) (r : BL -> BL) (l : BL) => blRec (fun (x : BL) => BL) blnil (fun (b : N) (t u : BL) => blcons b (r t)) l)
+# Lean ByteArray.extract b s e: bytes [s, e).
+def extract : BL -> Nat -> Nat -> BL := fun (l : BL) (s e : Nat) => bltake (natSub e s) (bldrop s l)
+def bleq : BL -> BL -> Bit := blRec (fun (x : BL) => BL -> Bit)
+  (blRec (fun (x : BL) => Bit) yes (fun (b : N) (t : BL) (r : Bit) => no))
+  (fun (b : N) (t : BL) (r : BL -> Bit) => blRec (fun (x : BL) => Bit) no (fun (c : N) (u : BL) (s : Bit) => andB (neq b c) (r u)))
+def AllBytes : BL -> Prop := blRec (fun (x : BL) => Prop) Truth (fun (b : N) (t : BL) (r : Prop) => And (LenOk w8 b) r)
+
+# n little-endian bytes of x, and their value.
+def encK : Nat -> Nat -> N -> BL := fun (k8 : Nat) => natRec (fun (k : Nat) => N -> BL) (fun (x : N) => blnil)
+  (fun (k : Nat) (r : N -> BL) (x : N) => blcons (lowK k8 x) (r (shrK k8 x)))
+def decK : Nat -> BL -> N := fun (k8 : Nat) => blRec (fun (l : BL) => N) nz (fun (b : N) (t : BL) (r : N) => nadd b (shlK k8 r))
+# The part of x above the n encoded bytes, scaled back to its weight.
+def HighResK : Nat -> Nat -> N -> Nat := fun (k8 : Nat) => natRec (fun (k : Nat) => N -> Nat) (fun (x : N) => val x)
+  (fun (k : Nat) (r : N -> Nat) (x : N) => mul (pow2 k8) (r (shrK k8 x)))
+
+
+theorem decK_encK (k8 : Nat) : forall (n : Nat) (x : N), Eq Nat (add (val (decK k8 (encK k8 n x))) (HighResK k8 n x)) (val x) :=
+  natInd (fun (n : Nat) => forall (x : N), Eq Nat (add (val (decK k8 (encK k8 n x))) (HighResK k8 n x)) (val x))
+    (fun (x : N) => nat_zero_add (val x))
+    (fun (n : Nat) (ih : forall (x : N), Eq Nat (add (val (decK k8 (encK k8 n x))) (HighResK k8 n x)) (val x)) (x : N) =>
+      @eq_trans Nat (add (val (nadd (lowK k8 x) (shlK k8 (decK k8 (encK k8 n (shrK k8 x)))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x))))
+        (add (add (val (lowK k8 x)) (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x)))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x))))
+        (val x)
+        (@eq_congr Nat Nat (val (nadd (lowK k8 x) (shlK k8 (decK k8 (encK k8 n (shrK k8 x)))))) (add (val (lowK k8 x)) (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))))
+          (fun (z : Nat) => add z (mul (pow2 k8) (HighResK k8 n (shrK k8 x))))
+          (@eq_trans Nat (val (nadd (lowK k8 x) (shlK k8 (decK k8 (encK k8 n (shrK k8 x)))))) (add (val (lowK k8 x)) (val (shlK k8 (decK k8 (encK k8 n (shrK k8 x))))))
+            (add (val (lowK k8 x)) (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))))
+            (nadd_sound (lowK k8 x) (shlK k8 (decK k8 (encK k8 n (shrK k8 x)))))
+            (@eq_congr Nat Nat (val (shlK k8 (decK k8 (encK k8 n (shrK k8 x))))) (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))) (add (val (lowK k8 x)))
+              (shlK_sound k8 (decK k8 (encK k8 n (shrK k8 x)))))))
+        (@eq_trans Nat (add (add (val (lowK k8 x)) (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x)))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x))))
+          (add (val (lowK k8 x)) (add (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x)))))
+          (val x)
+          (nat_add_assoc (val (lowK k8 x)) (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x))))
+          (@eq_trans Nat (add (val (lowK k8 x)) (add (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x)))))
+            (add (val (lowK k8 x)) (mul (pow2 k8) (val (shrK k8 x))))
+            (val x)
+            (@eq_congr Nat Nat (add (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x)))) (mul (pow2 k8) (val (shrK k8 x))) (add (val (lowK k8 x)))
+              (@eq_trans Nat (add (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x))))
+                (mul (pow2 k8) (add (val (decK k8 (encK k8 n (shrK k8 x)))) (HighResK k8 n (shrK k8 x))))
+                (mul (pow2 k8) (val (shrK k8 x)))
+                (@eq_symm Nat (mul (pow2 k8) (add (val (decK k8 (encK k8 n (shrK k8 x)))) (HighResK k8 n (shrK k8 x)))) (add (mul (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x))))) (mul (pow2 k8) (HighResK k8 n (shrK k8 x))))
+                  (mul_add_r (pow2 k8) (val (decK k8 (encK k8 n (shrK k8 x)))) (HighResK k8 n (shrK k8 x))))
+                (@eq_congr Nat Nat (add (val (decK k8 (encK k8 n (shrK k8 x)))) (HighResK k8 n (shrK k8 x))) (val (shrK k8 x)) (mul (pow2 k8)) (ih (shrK k8 x)))))
+            (@eq_symm Nat (val x) (add (val (lowK k8 x)) (mul (pow2 k8) (val (shrK k8 x)))) (split_sound k8 x)))))
+
+def enc : Nat -> N -> BL := encK w8
+def dec : BL -> N := decK w8
+def HighRes : Nat -> N -> Nat := HighResK w8
+def bytesW : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k r : Nat) => add r w8)
+theorem dec_enc (n : Nat) (x : N) : Eq Nat (add (val (dec (enc n x))) (HighRes n x)) (val x) := decK_encK w8 n x
+
+theorem len_shrK : forall (k m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x) :=
+  natInd (fun (k : Nat) => forall (m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x))
+    (fun (m : Nat) (x : N) (h : LenOk m x) => h)
+    (fun (k : Nat) (ih : forall (m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x)) (m : Nat) (x : N) (h : LenOk (succ (add m k)) x) =>
+      ih m (shr x) (len_shr x (add m k) h))
+theorem res_short : forall (n : Nat) (x : N), LenOk (bytesW n) x -> Eq Nat (HighRes n x) zero :=
+  natInd (fun (n : Nat) => forall (x : N), LenOk (bytesW n) x -> Eq Nat (HighRes n x) zero)
+    (fun (x : N) (h : LenOk zero x) => len0 x h)
+    (fun (n : Nat) (ih : forall (x : N), LenOk (bytesW n) x -> Eq Nat (HighRes n x) zero) (x : N) (h : LenOk (add (bytesW n) w8) x) =>
+      @eq_congr Nat Nat (HighRes n (shrK w8 x)) zero (mul (pow2 w8)) (ih (shrK w8 x) (len_shrK w8 (bytesW n) x h)))
+# Little-endian round trip for an n-byte word.
+theorem dec_enc_exact (n : Nat) (x : N) (h : LenOk (bytesW n) x) : Eq Nat (val (dec (enc n x))) (val x) :=
+  @eq_subst Nat (HighRes n x) zero (fun (z : Nat) => Eq Nat (add (val (dec (enc n x))) z) (val x)) (res_short n x h) (dec_enc n x)
+theorem enc_bytes : forall (n : Nat) (x : N), AllBytes (enc n x) :=
+  natInd (fun (n : Nat) => forall (x : N), AllBytes (enc n x)) (fun (x : N) => truth)
+    (fun (n : Nat) (ih : forall (x : N), AllBytes (enc n x)) (x : N) => and_intro (lowK_len w8 x) (ih (shrK w8 x)))
+theorem enc_size : forall (n : Nat) (x : N), Eq Nat (blsize (enc n x)) n :=
+  natInd (fun (n : Nat) => forall (x : N), Eq Nat (blsize (enc n x)) n) (fun (x : N) => eq_refl zero)
+    (fun (n : Nat) (ih : forall (x : N), Eq Nat (blsize (enc n x)) n) (x : N) => @eq_congr Nat Nat (blsize (enc n (shrK w8 x))) n succ (ih (shrK w8 x)))
+
+# ---- Hex literals: hx d1 d0 = 16*d1 + d0 for 4-bit digits.
+def h0 : N := nz
+def h1 : N := n1 nz
+def h2 : N := n0 h1
+def h3 : N := n1 h1
+def h4 : N := n0 h2
+def h5 : N := n1 h2
+def h6 : N := n0 h3
+def h7 : N := n1 h3
+def h8 : N := n0 h4
+def h9 : N := n1 h4
+def ha : N := n0 h5
+def hb : N := n1 h5
+def hc : N := n0 h6
+def hd : N := n1 h6
+def he : N := n0 h7
+def hf : N := n1 h7
+def hx : N -> N -> N := fun (d1 d0 : N) => nadd (shlK four d1) d0
+def hx2 : N -> N -> N := fun (hi lo : N) => nadd (shlK w8 hi) lo
+
+# Regressions, decided in binary.
+theorem reg_wrap8 : Holds (neq (uadd w8 (hx hf hf) h1) nz) by decide
+theorem reg_sub8 : Holds (neq (usub w8 h1 h2) (hx hf hf)) by decide
+theorem reg_le16 : Holds (bleq (enc two (hx2 (hx h0 h3) (hx hf hb))) (blcons (hx hf hb) (blcons (hx h0 h3) blnil))) by decide
+theorem reg_dec16 : Holds (neq (dec (enc two (hx2 (hx h0 h3) (hx hf hb)))) (hx2 (hx h0 h3) (hx hf hb))) by decide
