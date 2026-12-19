@@ -641,3 +641,48 @@ theorem double_free_refused (n : Nat) (m : Heap) (f : Nat) : Same (release n (up
 theorem acc_lock (n : Nat) (m : Heap) (h : Held) (p : Account n m h) (v : Nat) : Account n (upd m zero v) h :=
   acc_mk n (upd m zero v) h (acc_bound n m h p) (acc_valid n m h p) (acc_unique n m h p)
     (fun (g : Nat) => iff_rw (bitP (upd m zero v) g) (bitP m g) (bit_upd_miss m zero v g (beq_no zero (slot g) (fun (e : Eq Nat zero (slot g)) => lock_ne g (@eq_symm Nat zero (slot g) e)))) (Free m h g) (acc_bits n m h p g))
+
+# exhausted. The Lean statement concludes Ex j, h j g for an arbitrary Prop
+# relation h. Constructively only the double negation follows (bits decide
+# Free, not a witness), so exhausted_nn is proved and the Ex form is OPEN.
+theorem fnd_none_w (fw : Nat) (m : Heap) (W : Nat) (e : Eq PO (fnd (scanP fw m) (mul W n64)) pnone) (g : Nat) (lt : Lt g (mul W n64)) : Not (Holds (scanP fw m g)) :=
+  fnd_none (scanP fw m) (mul W n64) e g lt
+def ExhG : Nat -> Heap -> Held -> Prop := fun (n : Nat) (m : Heap) (h : Held) => forall (g : Nat), Lt g n -> Not (forall (j : Nat), Not (h j g))
+theorem exhausted_nn (n : Nat) (m : Heap) (h : Held) (p : Account n m h) (fw : Nat)
+    (hint : forall (g : Nat), Holds (bitP m g) -> Le fw (natDiv g n64)) (fail : Eq AR (alloc n fw m) anone) : ExhG n m h :=
+  po_cases (take n fw m) (ExhG n m h)
+    (fun (et : Eq PO (take n fw m) pnone) =>
+      (fun (ok2 : Eq AR (pick AR (leb (succ (m one)) n) (asome (m one) one (succ (m one))) anone) anone) =>
+        lt_or_le (m one) n (ExhG n m h)
+          (fun (room : Lt (m one) n) => asome_none (m one) one (succ (m one)) (ExhG n m h)
+            (@eq_subst Bit (leb (succ (m one)) n) yes (fun (z : Bit) => Eq AR (pick AR z (asome (m one) one (succ (m one))) anone) anone) room ok2))
+          (fun (full : Le n (m one)) (g : Nat) (lt : Lt g n) (none : forall (j : Nat), Not (h j g)) =>
+            (fun (b : Holds (bitP m g)) =>
+              fnd_none_w fw m (words n) et g (lt_trans_le g n (mul (words n) n64) lt (words_ge n))
+                (and_holds (leb fw (natDiv g n64)) (bitP m g) (hint g b) b))
+            (pf_mpr (Holds (bitP m g)) (Free m h g) (acc_bits n m h p g) (free_mk m h g (lt_trans_le g n (m one) lt full) none))))
+      (@eq_subst PO (take n fw m) pnone (fun (z : PO) => Eq AR (poRec (fun (o : PO) => AR) (pick AR (leb (succ (m one)) n) (asome (m one) one (succ (m one))) anone) (fun (f : Nat) => asome f (slot f) (clear m f)) z) anone) et fail))
+    (fun (x : Nat) (et : Eq PO (take n fw m) (psome x)) => asome_none x (slot x) (clear m x) (ExhG n m h)
+      (@eq_subst PO (take n fw m) (psome x) (fun (z : PO) => Eq AR (poRec (fun (o : PO) => AR) (pick AR (leb (succ (m one)) n) (asome (m one) one (succ (m one))) anone) (fun (f : Nat) => asome f (slot f) (clear m f)) z) anone) et fail))
+
+# Frame addresses.
+theorem mul_cancel_pos (k : Nat) (kp : Lt zero k) (a b : Nat) (e : Eq Nat (mul a k) (mul b k)) : Eq Nat a b :=
+  lt_or_le a b (Eq Nat a b)
+    (fun (l : Lt a b) => not_lt_le (mul a k) (mul b k)
+      (le_trans (succ (mul a k)) (mul (succ a) k) (mul b k)
+        (@eq_subst Nat (add (mul a k) k) (mul (succ a) k) (fun (z : Nat) => Le (succ (mul a k)) z) (@eq_symm Nat (mul (succ a) k) (add (mul a k) k) (succ_mul a k)) (add_le_add_l one k (mul a k) kp))
+        (mul_le_mul_r k (succ a) b l))
+      (le_of_eq (mul b k) (mul a k) (@eq_symm Nat (mul a k) (mul b k) e)) (Eq Nat a b))
+    (fun (l : Le b a) => lt_or_le b a (Eq Nat a b)
+      (fun (l2 : Lt b a) => not_lt_le (mul b k) (mul a k)
+        (le_trans (succ (mul b k)) (mul (succ b) k) (mul a k)
+          (@eq_subst Nat (add (mul b k) k) (mul (succ b) k) (fun (z : Nat) => Le (succ (mul b k)) z) (@eq_symm Nat (mul (succ b) k) (add (mul b k) k) (succ_mul b k)) (add_le_add_l one k (mul b k) kp))
+          (mul_le_mul_r k (succ b) a l2))
+        (le_of_eq (mul a k) (mul b k) e) (Eq Nat a b))
+      (fun (l3 : Le a b) => le_antisymm a b l3 l))
+theorem n4096_pos : Lt zero n4096 := decide
+theorem addr_injective (base g f : Nat) (e : Eq Nat (frameAddr base g) (frameAddr base f)) : Eq Nat g f :=
+  mul_cancel_pos n4096 n4096_pos g f
+    (@eq_subst Nat (add (mul (natDiv f n64) n64) (natMod f n64)) f (fun (z : Nat) => Eq Nat (mul g n4096) (mul z n4096)) (dm f)
+      (@eq_subst Nat (add (mul (natDiv g n64) n64) (natMod g n64)) g (fun (z : Nat) => Eq Nat (mul z n4096) (mul (add (mul (natDiv f n64) n64) (natMod f n64)) n4096)) (dm g)
+        (add_cancel_l2 (mul (add (mul (natDiv g n64) n64) (natMod g n64)) n4096) (mul (add (mul (natDiv f n64) n64) (natMod f n64)) n4096) base e)))
