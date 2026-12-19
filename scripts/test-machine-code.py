@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Exercise machine admission on native outputs without executing mutants."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def check(jobs, reject=False):
+    args = [str(x) for job in jobs for x in job]
+    result = subprocess.run(['lean', '--run', 'scripts/MachineCode.lean', *args],
+                            capture_output=True, text=True, timeout=90,
+                            env=dict(os.environ, LEAN_PATH=str(Path('.lake/build/lib/lean').resolve())))
+    if reject:
+        error = f'uncaught exception: machine verification refused: {args[1]} → {args[2]}\n'
+        if (result.returncode, result.stdout, result.stderr) != (1, '', error):
+            raise AssertionError(result)
+    else:
+        lines = result.stdout.splitlines()
+        if (result.returncode or result.stderr or len(lines) != len(jobs) or
+                any(not line.startswith(f'checked {job[2]}: ') for line, job in zip(lines, jobs))):
+            raise AssertionError(result)
+
+
+def trials(d):
+    def emit(src, ext, *options):
+        dst = d / f'{src.stem}.{ext}'
+        subprocess.run(['./form', *options, src, dst], check=True, timeout=120,
+                       stdout=subprocess.DEVNULL)
+        return dst
+
+    def pair(src, mode='rv64', flags=('--unverified',)):
+        return (mode, emit(src, 'rows', *flags, '--kind', 'form'),
+                emit(src, 'elf', *flags, '--kind', 'elf'))
+
+    def scalar(name, text):
+        src = d / f'{name}.form'
+        src.write_text(text)
+        rv = pair(src)
+        obj = emit(src, 'o', '--unverified', '--object', name, '--base', '4096', '--return', '1,2')
+        return rv, ('sysv', rv[1], obj, name, '4096', '1,2')
+
+    rv, reg = scalar('calc', 'registers a b c\nif a == 0 goto done\nb = b + c\ndone:\nc = 9\n')
+    wide, stack = scalar('wide', ''.join(f'S L {i} {i}\n' for i in range(6, 27)) + 'P 1 2 26\n')
+    copy = pair(Path('FormLang/ReflectedCopy.form'), flags=())
+    vector = pair(Path('examples/simd.form'), 'vector')
+    code = reg[2].read_bytes()
+    if (code[64], stack[2].read_bytes()[64]) != (0x53, 0x31):
+        raise AssertionError('expected register and stack prologues')
+    clean = [rv, reg, wide, stack, copy, vector]
+    check(clean)
+
+    def flip(job, offset, field=2):
+        data = bytearray(job[field].read_bytes())
+        data[offset] ^= 1
+        dst = d / f'{job[field].name}.{offset}'
+        dst.write_bytes(data)
+        return (*job[:field], dst, *job[field+1:])
+
+    faults = [flip(rv, 18), flip(copy, 24),  # ELF machine and entry
+              flip(rv, -8), flip(vector, -8),  # payload before ecall
+              flip(rv, -16, 1), flip(vector, 0, 1),  # scalar literal and vector opcode
+              flip(reg, 18), flip(stack, 64),
+              flip(reg, code.index(b'\x0f\x84', 64) + 2),  # conditional displacement
+              flip(reg, code.index(b'\x48\x89\xf0', 64) + 2),  # return move
+              (*reg[:5], '2,1'), (*reg[:4], '4097', reg[5]), (*reg[:3], 'other', *reg[4:])]
+    for fault in faults:
+        check([fault], reject=True)
+    print(f'PASS: {len(clean)} machine controls, {len(faults)} exact refusals')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        trials(Path(tmp))

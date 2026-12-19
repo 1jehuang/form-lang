@@ -12,7 +12,8 @@ trap 'rm -rf -- "$d"' EXIT
 # pinned host as the object-checked leaves below, but is a distinct image:
 # never substitute it for the resident ELF in the proof/release pipeline.
 case ":$#:${1-}" in
-  :0:|:1:form-kernel) ;;
+  :0:) reference=true ;;
+  :1:form-kernel) reference=false ;;
   *) echo 'usage: scripts/kernel/build.sh [form-kernel]' >&2; exit 2 ;;
 esac
 sha256sum -c bootstrap/form.sha256
@@ -69,6 +70,17 @@ build_abi() (
     assemble_unlinked "$name"
     ld -z noexecstack -o "$name" "$name.o"
   done
+  # The normal reference build checks the final loader image before *any*
+  # output moves. No symbol table, generated disassembly or object hashes
+  # are arguments to the gate. The explicit no-Lean target stays standalone.
+  if $reference; then
+    (
+      cd "$root"
+      lake build FormLang.Machine.EndToEnd FormLang.Machine.Target FormLang.Machine.VectorBoot \
+        >"$d/machine.log" 2>&1 || { tail -40 "$d/machine.log"; exit 1; }
+      lake env lean --run scripts/MachineCode.lean kernel scripts/kernel "$d/abi/form-kernel.elf"
+    )
+  fi
   # Publish only complete, linked files; use the launcher from this build.
   for name in seal pack Build Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
@@ -105,12 +117,20 @@ form_leaf() {
     tail -10 "$d/$name.form.log"; return 1;
   }
   cmp "$d/reference/$name.o" "$d/$name.o"
+  ./form --kind form "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
   tail -2 "$d/$name.form.log"
 }
 form_leaf Reset
 form_leaf Dispatch
 form_leaf Invoke --return 4,5
 form_leaf Ready --base 6291456 --return 20
+# Re-decode the actual relocatables against the checked four-word ISA, not
+# just the other encoder. The ABI contract is part of each comparison.
+lake env lean --run scripts/MachineCode.lean \
+  sysv "$d/reset.rows" "$d/reset.o" form_reset 0 void \
+  sysv "$d/dispatch.rows" "$d/dispatch.o" form_dispatch 0 void \
+  sysv "$d/invoke.rows" "$d/invoke.o" form_invoke 0 4,5 \
+  sysv "$d/ready.rows" "$d/ready.o" form_ready 6291456 20
 
 # Port only the uniquely selected closed Stmt witness for each migrated
 # routine, never its theorem proof. Reattach the independent Form row claim
