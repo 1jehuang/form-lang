@@ -212,13 +212,14 @@ while (( $# )); do
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
       -v rates="$work/Rates.form" -v budgets="$work/budgets" \
+      -v tid="$work/Taken.form" -v route="$work/Routed.form" \
       -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" -v exits="$work/Returned.form" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
       -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
       -f "$q/QuotePages.awk" -f "$q/QuoteVisit.awk" -f "$q/QuoteReturn.awk" \
-      -f "$q/QuoteImage.awk" >"$work/unit"
+      -f "$q/QuoteTid.awk" -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
   cat "$work/unit" >>"$work/claims"
 done
@@ -315,7 +316,11 @@ if (( kernel )); then
       zPaid zRegion zInside zService zEntryOk zLocalOk zPushOk zCalls zEnters zRestore \
       zFetch zHandover zDescend zSave zHold zBook zBookLive zActivate zMemory zRetire &
   pids+=("$!")
-  closure Visited trap{0..38} qBranch trapTarget trapVectors trapEntry qVerified installedTraps &
+  # Two file-derived profiles and four checked arguments discharge
+  # TLinked. Bind each argument at its exact type before publication.
+  closure Routed op{1..55} span{1..55} whole{5,20,28,52} base{5,20,28,52} \
+      symbolsRead selected extents tSelector tReads tKeep tConserve tSystem tReceipt installedTid &&
+    closure Visited trap{0..38} qBranch trapTarget trapVectors trapEntry qVerified installedTraps &
   pids+=("$!")
   join
 fi
@@ -337,6 +342,7 @@ if (( kernel )); then
       jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
     bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
     bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
+    bound_law TidInstall TInstall tInstall jLift jUse tUse &&
     bound_law ReturnHalt YStopLaw yStopLaw kmFatalReady hServiceHalt yPanic &
   pids+=("$!")
   closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
@@ -347,6 +353,8 @@ if (( kernel )); then
     closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
     closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&
     bound_law VisitResults QResults qResults qOutSys qOutError qOutSimple &&
+    bound_law TidExecution TExecution tExecution \
+      tDo{Start,Vector,Dispatch,Index,Select,Lookup,Identity,Task,Load,Answer,Complete,Reload,Refuse,Store,Signal,Leave} &&
     bound_law ReturnGates YGateProof yGateProof yLift yIssue yGateLaw \
       kvReadyEnter kvReadyResume kpPopReady kpIretReady &
   pids+=("$!")
@@ -360,6 +368,8 @@ if (( kernel )); then
         uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem &&
     closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun &&
     bound_law VisitControl QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
+    bound_law TidEngine '(TExecution -> TServe)' tServe tWriteLive tASCII tSubtract tRules \
+      tGuarded tRelocate tSequence tLinkRead tAct tCall2 tBranch tSat tReport &&
     bound_law VisitCatalog QVCheck qVectors qIndex qRebase qIssue qTable
   ) &
   pids+=("$!")
@@ -372,6 +382,7 @@ if (( kernel )); then
     closure PageFinal jMap jLift jUse jFour jService jWalkFile jShort jLimitFile jFinal &&
     bound_law VisitEntrance QEntryProof qEntry qLift qEvent qSysReady qSyscall qRaiseOne qRaiseTwo &&
     bound_law VisitRouter QRCheck qRouted qBare qDirect qMatchCall qIssue &&
+    bound_law TidPhysical '(TInstall -> TPhysical)' tPhysical tZip &&
     bound_law ReturnTotal YEngine yTotal yEngine yCheck yTestCS yScanRule yFailed yCommit \
       yEnter yResume yFields ySameRead ySafe yExitKeep yPair yMatch yFast ySlow yFinishLaw
   ) &
