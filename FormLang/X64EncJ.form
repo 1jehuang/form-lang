@@ -1,0 +1,128 @@
+import X64EncI
+import NatLin
+
+# rel32 round trip: s32 (leN4 (leI v 4)) = v when fits32 v.
+theorem notB_yes (b : Bit) (h : Eq Bit (notB b) yes) : Eq Bit b no :=
+  bitInd (fun (c : Bit) => Eq Bit (notB c) yes -> Eq Bit c no)
+    (fun (e : Eq Bit no yes) => eqYN (@eq_symm Bit no yes e) (Eq Bit yes no)) (fun (e : Eq Bit yes yes) => eq_refl no) b h
+theorem no_holds (b : Bit) (e : Eq Bit b no) (h : Holds b) (X : Prop) : X :=
+  eqYN (@eq_trans Bit yes b no (@eq_symm Bit b yes (same_eq b yes h)) e) X
+theorem ltp_up (k : Nat) (x : N) (h : LtP k x) : LtP (succ k) x :=
+  bit_cases (leb (twice (val (pow2N k))) (val x)) (Eq Bit (leb (twice (val (pow2N k))) (val x)) no)
+    (fun (s : Same (leb (twice (val (pow2N k))) (val x)) yes) =>
+      no_holds (leb (val (pow2N k)) (val x)) h (le_trans (val (pow2N k)) (twice (val (pow2N k))) (val x) (le_add_r (val (pow2N k)) (val (pow2N k))) s)
+        (Eq Bit (leb (twice (val (pow2N k))) (val x)) no))
+    (fun (s : Same (leb (twice (val (pow2N k))) (val x)) no) => same_eq (leb (twice (val (pow2N k))) (val x)) no s)
+theorem ofUv : forall (n : Nat), Eq Nat (val (ofU n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (val (ofU n)) n) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (val (ofU n)) n) =>
+      @eq_trans Nat (val (nadd (ofU n) (n1 nz))) (add (val (ofU n)) (val (n1 nz))) (succ n) (nadd_sound (ofU n) (n1 nz))
+        (@eq_congr Nat Nat (val (ofU n)) n (fun (z : Nat) => add z (val (n1 nz))) ih))
+theorem xle_v (a x y : N) (e : Eq Nat (val x) (val y)) : Eq Bit (xle a x) (xle a y) :=
+  @eq_trans Bit (xle a x) (leb (val a) (val x)) (xle a y) (xle_val a x)
+    (@eq_trans Bit (leb (val a) (val x)) (leb (val a) (val y)) (xle a y)
+      (@eq_congr Nat Bit (val x) (val y) (fun (v : Nat) => leb (val a) v) e)
+      (@eq_symm Bit (xle a y) (leb (val a) (val y)) (xle_val a y)))
+
+def s32G : Bit -> Bit -> N -> Int := fun (c w : Bit) (n : N) =>
+  pick Int c (ofNat (val (pick N c n nz)))
+    (pick Int w (ofNat (val (pick N w (nsub n (pow2N u32)) nz)))
+      (negSucc (val (pick N (borB c w) nz (nsub (nsub (pow2N u32) (n1 nz)) n)))))
+
+# Bounds from fits32, generic in the width k (instantiated at k = 31).
+theorem fit_ltp (k n : Nat) (hf : Eq Bit (notB (xle (pow2N k) (ofU n))) yes) : LtP (succ k) (ofU n) :=
+  ltp_up k (ofU n) (xle_ltp k (ofU n) (notB_yes (xle (pow2N k) (ofU n)) hf))
+theorem fit_low (k n : Nat) (hf : Eq Bit (notB (xle (pow2N k) (ofU n))) yes) : Eq Nat (val (lowK (succ k) (ofU n))) n :=
+  @eq_trans Nat (val (lowK (succ k) (ofU n))) (val (ofU n)) n
+    (@eq_symm Nat (val (ofU n)) (val (lowK (succ k) (ofU n))) (ltp_canon (succ k) (ofU n) (fit_ltp k n hf))) (ofUv n)
+theorem fit_lt (k n : Nat) (hf : Eq Bit (notB (xle (pow2N k) (ofU n))) yes) : Lt n (val (pow2N k)) :=
+  lt_or_le n (val (pow2N k)) (Lt n (val (pow2N k))) (fun (h : Lt n (val (pow2N k))) => h)
+    (fun (g : Le (val (pow2N k)) n) => no_holds (leb (val (pow2N k)) n)
+      (@eq_trans Bit (leb (val (pow2N k)) n) (xle (pow2N k) (ofU n)) no
+        (@eq_trans Bit (leb (val (pow2N k)) n) (leb (val (pow2N k)) (val (ofU n))) (xle (pow2N k) (ofU n))
+          (@eq_congr Nat Bit n (val (ofU n)) (fun (v : Nat) => leb (val (pow2N k)) v) (@eq_symm Nat (val (ofU n)) n (ofUv n)))
+          (@eq_symm Bit (xle (pow2N k) (ofU n)) (leb (val (pow2N k)) (val (ofU n))) (xle_val (pow2N k) (ofU n))))
+        (notB_yes (xle (pow2N k) (ofU n)) hf))
+      g (Lt n (val (pow2N k))))
+
+def XP : Nat -> N := fun (n : Nat) => leNL (leI (ofNat n) four)
+theorem XPv (n : Nat) (hf : Eq Bit (fits32 (ofNat n)) yes) : Eq Nat (val (XP n)) n :=
+  @eq_trans Nat (val (XP n)) (val (lowK u32 (lowK u32 (ofU n)))) n (le_val four (lowK (mul8 four) (ofU n)))
+    (@eq_trans Nat (val (lowK u32 (lowK u32 (ofU n)))) (val (lowK u32 (ofU n))) n
+      (@eq_symm Nat (val (lowK u32 (ofU n))) (val (lowK u32 (lowK u32 (ofU n)))) (lowK_neq u32 (ofU n) (lowK u32 (ofU n)) (ltp_canon u32 (ofU n) (fit_ltp u31 n hf))))
+      (fit_low u31 n hf))
+theorem s32_pos (n : Nat) (hf : Eq Bit (fits32 (ofNat n)) yes) : Eq Int (s32 (XP n)) (ofNat n) :=
+  @eq_subst Bit no (xle (pow2N u31) (XP n)) (fun (c : Bit) => Eq Int (s32G (notB c) (s32w (XP n)) (XP n)) (ofNat n))
+    (@eq_symm Bit (xle (pow2N u31) (XP n)) no
+      (@eq_trans Bit (xle (pow2N u31) (XP n)) (xle (pow2N u31) (ofU n)) no
+        (xle_v (pow2N u31) (XP n) (ofU n) (@eq_trans Nat (val (XP n)) n (val (ofU n)) (XPv n hf) (@eq_symm Nat (val (ofU n)) n (ofUv n))))
+        (notB_yes (xle (pow2N u31) (ofU n)) hf)))
+    (@eq_congr Nat Int (val (XP n)) n ofNat (XPv n hf))
+
+# Negative offsets: Nat arithmetic with P = 2^k, M = 2P - 1 and n < P.
+def MQ : Nat -> Nat := fun (P : Nat) => natSub (add P P) one
+theorem ar_q (P n : Nat) (hl : Lt n P) : Eq Nat (add (MQ P) one) (add P P) :=
+  sub_add_le one (add P P) (le_trans one (succ n) (add P P) (le_zero n) (le_trans (succ n) P (add P P) hl (le_add_r P P)))
+theorem ar_b (P n : Nat) (hl : Lt n P) : Le (add P n) (MQ P) :=
+  @eq_subst Nat (add P P) (add (MQ P) one) (fun (z : Nat) => Le (succ (add P n)) z) (@eq_symm Nat (add (MQ P) one) (add P P) (ar_q P n hl))
+    (add_le_add_l (succ n) P P hl)
+theorem ar_c (P n : Nat) (hl : Lt n P) : Le n (MQ P) := le_trans n (add P n) (MQ P) (le_add_l P n) (ar_b P n hl)
+theorem ar_f (P n : Nat) (hl : Lt n P) : Le P (natSub (MQ P) n) :=
+  add_le_cancel_r P (natSub (MQ P) n) n
+    (@eq_subst Nat (MQ P) (add (natSub (MQ P) n) n) (fun (z : Nat) => Le (add P n) z)
+      (@eq_symm Nat (add (natSub (MQ P) n) n) (MQ P) (sub_add_le n (MQ P) (ar_c P n hl))) (ar_b P n hl))
+theorem ar_e (P n : Nat) (hl : Lt n P) : Eq Bit (leb (add P P) (natSub (MQ P) n)) no :=
+  bit_cases (leb (add P P) (natSub (MQ P) n)) (Eq Bit (leb (add P P) (natSub (MQ P) n)) no)
+    (fun (s : Same (leb (add P P) (natSub (MQ P) n)) yes) =>
+      lt_irrefl (MQ P) (Eq Bit (leb (add P P) (natSub (MQ P) n)) no)
+        (@eq_subst Nat (add P P) (add (MQ P) one) (fun (z : Nat) => Le z (MQ P)) (@eq_symm Nat (add (MQ P) one) (add P P) (ar_q P n hl))
+          (le_trans (add P P) (natSub (MQ P) n) (MQ P) s (sub_le n (MQ P)))))
+    (fun (s : Same (leb (add P P) (natSub (MQ P) n)) no) => same_eq (leb (add P P) (natSub (MQ P) n)) no s)
+theorem ar_h (P n : Nat) (hl : Lt n P) : Eq Nat (natSub (MQ P) (natSub (MQ P) n)) n :=
+  le_sub_of_add n (MQ P) (natSub (MQ P) n)
+    (@eq_trans Nat (add n (natSub (MQ P) n)) (add (natSub (MQ P) n) n) (MQ P) (add_comm n (natSub (MQ P) n)) (sub_add_le n (MQ P) (ar_c P n hl)))
+theorem sub_cong (a b c d : Nat) (e : Eq Nat a b) (f : Eq Nat c d) : Eq Nat (natSub a c) (natSub b d) :=
+  @eq_subst Nat a b (fun (z : Nat) => Eq Nat (natSub a c) (natSub z d)) e (@eq_congr Nat Nat c d (natSub a) f)
+def PA : N := nsub (pow2N u32) (n1 nz)
+def PH : Nat := val (pow2N u31)
+theorem p2s (k : Nat) : Eq Nat (val (pow2N (succ k))) (add (val (pow2N k)) (val (pow2N k))) := @eq_refl Nat (twice (val (pow2N k)))
+theorem p32v : Eq Nat (val (pow2N u32)) (add PH PH) := p2s u31
+theorem pa_v : Eq Nat (val PA) (MQ PH) :=
+  @eq_trans Nat (val PA) (natSub (val (pow2N u32)) one) (MQ PH) (nsub_sound (pow2N u32) (n1 nz))
+    (@eq_congr Nat Nat (val (pow2N u32)) (add PH PH) (fun (z : Nat) => natSub z one) p32v)
+def WN : Nat -> N := fun (n : Nat) => nsub PA (lowK u32 (ofU n))
+def XN : Nat -> N := fun (n : Nat) => leNL (leI (negSucc n) four)
+theorem WNv (n : Nat) (hf : Eq Bit (fits32 (negSucc n)) yes) : Eq Nat (val (WN n)) (natSub (MQ PH) n) :=
+  @eq_trans Nat (val (WN n)) (natSub (val PA) (val (lowK u32 (ofU n)))) (natSub (MQ PH) n) (nsub_sound PA (lowK u32 (ofU n)))
+    (sub_cong (val PA) (MQ PH) (val (lowK u32 (ofU n))) n pa_v (fit_low u31 n hf))
+theorem WNltp (n : Nat) (hf : Eq Bit (fits32 (negSucc n)) yes) : LtP u32 (WN n) :=
+  @eq_subst Nat (add PH PH) (val (pow2N u32)) (fun (z : Nat) => Eq Bit (leb z (val (WN n))) no) (@eq_symm Nat (val (pow2N u32)) (add PH PH) p32v)
+  (@eq_subst Nat (natSub (MQ PH) n) (val (WN n)) (fun (z : Nat) => Eq Bit (leb (add PH PH) z) no)
+    (@eq_symm Nat (val (WN n)) (natSub (MQ PH) n) (WNv n hf)) (ar_e PH n (fit_lt u31 n hf)))
+theorem XNv (n : Nat) (hf : Eq Bit (fits32 (negSucc n)) yes) : Eq Nat (val (XN n)) (natSub (MQ PH) n) :=
+  @eq_trans Nat (val (XN n)) (val (lowK u32 (WN n))) (natSub (MQ PH) n) (le_val four (WN n))
+    (@eq_trans Nat (val (lowK u32 (WN n))) (val (WN n)) (natSub (MQ PH) n)
+      (@eq_symm Nat (val (WN n)) (val (lowK u32 (WN n))) (ltp_canon u32 (WN n) (WNltp n hf))) (WNv n hf))
+theorem XNc (n : Nat) (hf : Eq Bit (fits32 (negSucc n)) yes) : Eq Bit (xle (pow2N u31) (XN n)) yes :=
+  @eq_trans Bit (xle (pow2N u31) (XN n)) (leb PH (val (XN n))) yes (xle_val (pow2N u31) (XN n))
+    (@eq_subst Nat (natSub (MQ PH) n) (val (XN n)) (fun (z : Nat) => Eq Bit (leb PH z) yes) (@eq_symm Nat (val (XN n)) (natSub (MQ PH) n) (XNv n hf))
+      (same_eq (leb PH (natSub (MQ PH) n)) yes (ar_f PH n (fit_lt u31 n hf))))
+theorem XNw (n : Nat) (hf : Eq Bit (fits32 (negSucc n)) yes) : Eq Bit (xle (pow2N u32) (XN n)) no :=
+  @eq_trans Bit (xle (pow2N u32) (XN n)) (leb (add PH PH) (val (XN n))) no
+    (@eq_trans Bit (xle (pow2N u32) (XN n)) (leb (val (pow2N u32)) (val (XN n))) (leb (add PH PH) (val (XN n))) (xle_val (pow2N u32) (XN n))
+      (@eq_congr Nat Bit (val (pow2N u32)) (add PH PH) (fun (z : Nat) => leb z (val (XN n))) p32v))
+    (@eq_subst Nat (natSub (MQ PH) n) (val (XN n)) (fun (z : Nat) => Eq Bit (leb (add PH PH) z) no) (@eq_symm Nat (val (XN n)) (natSub (MQ PH) n) (XNv n hf))
+      (ar_e PH n (fit_lt u31 n hf)))
+theorem s32_neg (n : Nat) (hf : Eq Bit (fits32 (negSucc n)) yes) : Eq Int (s32 (XN n)) (negSucc n) :=
+  @eq_subst Bit yes (xle (pow2N u31) (XN n)) (fun (c : Bit) => Eq Int (s32G (notB c) (xle (pow2N u32) (XN n)) (XN n)) (negSucc n))
+    (@eq_symm Bit (xle (pow2N u31) (XN n)) yes (XNc n hf))
+    (@eq_subst Bit no (xle (pow2N u32) (XN n)) (fun (w : Bit) => Eq Int (s32G no w (XN n)) (negSucc n))
+      (@eq_symm Bit (xle (pow2N u32) (XN n)) no (XNw n hf))
+      (@eq_congr Nat Int (val (nsub PA (XN n))) n negSucc
+        (@eq_trans Nat (val (nsub PA (XN n))) (natSub (MQ PH) (natSub (MQ PH) n)) n
+          (@eq_trans Nat (val (nsub PA (XN n))) (natSub (val PA) (val (XN n))) (natSub (MQ PH) (natSub (MQ PH) n)) (nsub_sound PA (XN n))
+            (sub_cong (val PA) (MQ PH) (val (XN n)) (natSub (MQ PH) n) pa_v (XNv n hf)))
+          (ar_h PH n (fit_lt u31 n hf)))))
+
+theorem s32_leI : forall (v : Int), Eq Bit (fits32 v) yes -> Eq Int (s32 (leNL (leI v four))) v :=
+  intInd (fun (v : Int) => Eq Bit (fits32 v) yes -> Eq Int (s32 (leNL (leI v four))) v) s32_pos s32_neg
