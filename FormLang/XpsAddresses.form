@@ -1,0 +1,76 @@
+import XpsPowers
+import XpsLayout
+
+# All the positive data displacements carry one from the low byte.
+# pc is the first byte of the instruction, including REX. text is the
+# high byte of the section RVA (0x10 in PE, zero relative to OS .text).
+# Do not drop the 0x01 in the high displacement of the two long LEAs.
+def XLRip (text pcHi pcLo lo mid hi targetHi targetLo : Count) : Prop :=
+  Both (EqN (addN (addN pcLo 7) lo) (addN sxRadix targetLo))
+    (EqN (addN (addN text pcHi) (addN (xaPage hi mid) 1)) targetHi)
+theorem xlRip (base pc n lo mid hi target tail : Count)
+    (carry : EqN (addN (addN n 7) lo) (addN sxRadix tail))
+    (high : EqN (addN (addN base pc) (addN (xaPage hi mid) 1)) target) :
+    XLRip base pc n lo mid hi target tail :=
+  both_intro (EqN (addN (addN n 7) lo) (addN sxRadix tail))
+    (EqN (addN (addN base pc) (addN (xaPage hi mid) 1)) target) carry high
+theorem xlCellPC : XLRip 16 0 66 183 15 0 32 0 :=
+  xlRip 16 0 66 183 15 0 32 0 (nat_refl (addN sxRadix 0)) (nat_refl 32)
+theorem xlMapPC : XLRip 16 0 74 215 15 0 32 40 :=
+  xlRip 16 0 74 215 15 0 32 40 (nat_refl (addN sxRadix 40)) (nat_refl 32)
+theorem xlMessagePC : XLRip 16 0 82 207 15 1 288 40 :=
+  xlRip 16 0 82 207 15 1 288 40 (nat_refl (addN sxRadix 40)) (nat_refl 288)
+theorem xlBannerPC : XLRip 16 1 106 143 30 1 304 0 :=
+  xlRip 16 1 106 143 30 1 304 0 (nat_refl (addN sxRadix 0)) (nat_refl 304)
+theorem xlEventPC : XLRip 0 1 81 168 206 0 208 0 :=
+  xlRip 0 1 81 168 206 0 208 0 (nat_refl (addN sxRadix 0)) (nat_refl 208)
+theorem xlLengthPC : XLRip 0 3 94 155 204 0 208 0 :=
+  xlRip 0 3 94 155 204 0 208 0 (nat_refl (addN sxRadix 0)) (nat_refl 208)
+theorem xlRowsPC : XLRip 0 3 196 53 12 0 16 0 :=
+  xlRip 0 3 196 53 12 0 16 0 (nat_refl (addN sxRadix 0)) (nat_refl 16)
+
+# Interpret those high and low displacements at *any* installed base.
+# xlRadix, xlUnit, xlData, xlCap and xlRoom establish their exact scale.
+def xlAddr (d : XShift) (base hi lo : Count) : Count := addN base (addN (xlHi d hi) lo)
+theorem xlCell (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 32 0) (xpCell d b) :=
+  nat_congr (addN b) (xlHi d 32) (d (sxUnit d)) (smShare law xlData d law)
+theorem xlRecord (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 32 8) (xpReply d b) :=
+  nat_congr (fun (p : Count) => addN p 8) (xlAddr d b 32 0) (xpCell d b) (smShare law xlCell d law b)
+theorem xlBuffer (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 32 40) (xpBuffer d b) :=
+  nat_congr (fun (p : Count) => addN p 32) (xlAddr d b 32 8) (xpReply d b) (smShare law xlRecord d law b)
+
+theorem xlRegion (d : XShift) (law : XDouble d) (b : Count) :
+    EqN (xlAddr d b 288 0) (addN (xpCell d b) (xcCap d)) :=
+  let p := xpCell d b;
+  nat_trans (xlAddr d b 288 0) (addN p (xlHi d sxRadix)) (addN p (xcCap d))
+    (nat_congr (fun (a : Count) => addN a (xlHi d sxRadix)) (xlAddr d b 32 0) p (smShare law xlCell d law b))
+    (nat_congr (addN p) (xlHi d sxRadix) (xcCap d) (smShare law xlCap d law))
+theorem xlMessageRVA (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 288 40) (xmText d b) :=
+  let p := xpCell d b;
+  let cap := xcCap d;
+  nat_trans (xlAddr d b 288 40) (addN (addN p cap) 40) (xmText d b)
+    (nat_congr (fun (x : Count) => addN x 40) (xlAddr d b 288 0) (addN p cap) (smShare law xlRegion d law b))
+    (nat_congr (addN p) (addN cap 40) (addN 40 cap) (nat_add_comm cap 40 (sxCapNat d law) sfForty))
+theorem xlBannerRVA (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 304 0) (xmData d b) :=
+  let p := addN (xpCell d b) (xcCap d);
+  nat_trans (xlAddr d b 304 0) (addN p (xlHi d 16)) (xmData d b)
+    (nat_congr (fun (a : Count) => addN a (xlHi d 16)) (xlAddr d b 288 0) p (smShare law xlRegion d law b))
+    (nat_congr (addN p) (xlHi d 16) (sxUnit d) (smShare law xlUnit d law))
+theorem xlRelocRVA (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 320 0) (xlDirectory d b) :=
+  let p := xmData d b;
+  nat_trans (xlAddr d b 320 0) (addN p (xlHi d 16)) (xlDirectory d b)
+    (nat_congr (fun (a : Count) => addN a (xlHi d 16)) (xlAddr d b 304 0) p (smShare law xlBannerRVA d law b))
+    (nat_congr (addN p) (xlHi d 16) (sxUnit d) (smShare law xlUnit d law))
+theorem xlImageSize (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 336 0) (xlEnd d b) :=
+  let p := xlDirectory d b;
+  nat_trans (xlAddr d b 336 0) (addN p (xlHi d 16)) (xlEnd d b)
+    (nat_congr (fun (a : Count) => addN a (xlHi d 16)) (xlAddr d b 320 0) p (smShare law xlRelocRVA d law b))
+    (nat_congr (addN p) (xlHi d 16) (sxUnit d) (smShare law xlUnit d law))
+
+theorem xlRowsRVA (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 16 0) (xlRows d b) :=
+  nat_congr (addN b) (xlHi d 16) (sxUnit d) (smShare law xlUnit d law)
+theorem xlReplyRVA (d : XShift) (law : XDouble d) (b : Count) : EqN (xlAddr d b 208 0) (xlReply d b) :=
+  let rows := xlRows d b;
+  nat_trans (xlAddr d b 208 0) (addN rows (xlHi d sxc0)) (xlReply d b)
+    (nat_congr (fun (a : Count) => addN a (xlHi d sxc0)) (xlAddr d b 16 0) rows (smShare law xlRowsRVA d law b))
+    (nat_congr (addN rows) (xlHi d sxc0) (xcRoom d) (smShare law xlRoom d law))

@@ -1,0 +1,83 @@
+import XpsAddresses
+import XpsFraming
+
+# For a PE load, only require the *whole* image to fit. The individual
+# word bounds, including the one-past output cursor, follow from it.
+theorem xlMapped (d : XShift) (law : XDouble d) (b : Count) (base : IsCount b)
+    (fit : LtN (xlAddr d b 336 0) (sxWordBase d)) : XLEfi d b :=
+  smShare law xlEfi d law b base
+    (smShare law xlImageSize d law b (fun (a : Count) => LtN a (sxWordBase d)) fit)
+
+# OS .text starts at 0x414000 = 4 MiB + 0x140 * 256. The last
+# writable PT_LOAD covers the entire rows buffer followed by two
+# eight-byte slots. No dynamic load base or address-fit hypothesis.
+def xlEntry (d : XShift) : Count := addN (timesI 4 (xHigh d)) (xlHi d 320)
+theorem xlChunk (d : XShift) (law : XDouble d) (n : Count) (hn : IsCount n) (le : LeN n sxRadix) :
+    LeN (xlHi d n) (xHigh d) :=
+  nat_le_trans (xlHi d n) (xcCap d) (xHigh d)
+    (smShare law xlCap d law (LeN (xlHi d n)) (times_mono n sxRadix (xLow d) hn (xLowNat d law) le))
+    (xFourRaises sxCap sxCapNat d law)
+
+theorem xlSmall (d : XShift) (law : XDouble d) : LeN 16 (xHigh d) :=
+  @sfBound d 16 law (nat_le_add_right 16 32 xByte16 xByte32)
+theorem xlEightFit (d : XShift) (law : XDouble d) : LtN (timesI 8 (xHigh d)) (sxWordBase d) :=
+  let x := xHigh d;
+  let y := xBase32 d;
+  have hx : IsCount x := xHighNat d law;
+  have l : LeN x y := @xLeWeak x y (@smBelowBase d x law (nat_le_refl x));
+  have a : LeN (timesI 2 x) (timesI 2 y) := nat_add_le_add x x y y hx l l;
+  have b : LeN (timesI 4 x) (timesI 4 y) := nat_add_le_add (timesI 2 x) (timesI 2 x)
+    (timesI 2 y) (timesI 2 y) (is_times 2 x xByte2 hx) a a;
+  nat_lt_of_le_of_lt (timesI 8 x) (sxLimit d) (sxWordBase d)
+    (nat_le_trans (timesI 8 x) (timesI 8 y) (sxLimit d)
+      (nat_add_le_add (timesI 4 x) (timesI 4 x) (timesI 4 y) (timesI 4 y) (is_times 4 x xByte4 hx) b b)
+      (times_mono 8 x y xByte8 (xBaseNat d law)
+        (nat_le_trans 8 16 x (nat_le_add_right 8 8 xByte8 xByte8) (xlSmall d law))))
+    (smLimitFits d law)
+
+theorem xlElfEnd (d : XShift) (law : XDouble d) :
+    LtN (xlAddr d (xlEntry d) 208 16) (sxWordBase d) :=
+  let h := xHigh d;
+  let u := xLow d;
+  let a := xlHi d sxRadix;
+  let b := xlHi d sx40;
+  let c := xlHi d 208;
+  have hu : IsCount u := xLowNat d law;
+  have small : IsCount sxc0 := is_add sx80 sx40 xl128 xlSixtyFour;
+  have hc : IsCount 208 := is_add sxc0 16 small xByte16;
+  have prefix : LeN (addN a b) (timesI 2 h) := nat_add_le_add a b h h (is_times sxRadix u xl256 hu)
+    (smShare law xlChunk d law sxRadix xl256 (nat_le_refl sxRadix))
+    (smShare law xlChunk d law sx40 xlSixtyFour (nat_le_add_right sx40 sxc0 xlSixtyFour small));
+  have tail : LeN (addN c 16) (timesI 2 h) := nat_add_le_add c 16 h h (is_times 208 u hc hu)
+    (smShare law xlChunk d law 208 hc (nat_le_add_right 208 48 hc (is_add 40 8 sfForty xByte8)))
+    (smShare law xlSmall d law);
+  let m := timesI 4 h;
+  nat_lt_of_le_of_lt (xlAddr d (xlEntry d) 208 16) (timesI 8 h) (sxWordBase d)
+    (nat_add_le_add_left (addN (xlHi d 320) (addN c 16)) m m (is_times 4 h xByte4 (xHighNat d law))
+      (nat_add_le_add (xlHi d 320) (addN c 16) (timesI 2 h) (timesI 2 h)
+        (is_times 320 u (is_add sxRadix sx40 xl256 xlSixtyFour) hu) prefix tail)) (smShare law xlEightFit d law)
+
+structure XLLinux (d : XShift) (rows reply : Count) : Prop where
+  payload : XRBounds d rows; separate : EqN (addN rows (xcRoom d)) reply;
+  address : IsCount reply; space : LtN (addN reply 16) (sxWordBase d)
+
+theorem xlLinux (d : XShift) (law : XDouble d) :
+    XLLinux d (xlRows d (xlEntry d)) (xlReply d (xlEntry d)) :=
+  let b := xlEntry d;
+  let p := xlRows d b;
+  let r := xlReply d b;
+  let cap := xcRoom d;
+  let w := sxWordBase d;
+  have hb : IsCount b := is_add (timesI 4 (xHigh d)) (xlHi d 320)
+    (is_times 4 (xHigh d) xByte4 (xHighNat d law))
+    (is_times 320 (xLow d) (is_add sxRadix sx40 xl256 xlSixtyFour) (xLowNat d law));
+  have hp : IsCount p := is_add b (sxUnit d) hb (smUnitNat d law);
+  have hc : IsCount cap := smShare law xlRoom d law IsCount
+    (is_times sxc0 (xLow d) (is_add sx80 sx40 xl128 xlSixtyFour) (xLowNat d law));
+  have hr : IsCount r := is_add p cap hp hc;
+  have fit : LtN (addN r 16) w := smShare law xlReplyRVA d law b
+    (fun (q : Count) => LtN (addN q 16) w) (smShare law xlElfEnd d law);
+  have small : LtN r w := nat_lt_of_le_of_lt r (addN r 16) w (nat_le_add_right r 16 hr xByte16) fit;
+  XLLinux_mk d p r (both_intro (SXWord d p) (LtN r w)
+    (both_intro (IsCount p) (LtN p w) hp (nat_lt_of_le_of_lt p r w (nat_le_add_right p cap hp hc) small)) small)
+    (nat_refl r) hr fit

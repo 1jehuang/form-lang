@@ -1,0 +1,87 @@
+import XpsMessage
+
+# Offsets in [image,image + SizeOfImage). Do not assume a particular
+# load address, nonwrapping access to arbitrary pointers, or valid tables.
+def xlDirectory (d : XShift) (base : Count) : Count := addN (xmData d base) (sxUnit d)
+def xlEnd (d : XShift) (base : Count) : Count := addN (xlDirectory d base) (sxUnit d)
+def xlRows (d : XShift) (text : Count) : Count := addN text (sxUnit d)
+def xlReply (d : XShift) (text : Count) : Count := addN (xlRows d text) (xcRoom d)
+
+# The writable message is precisely after the entire 64 KiB map. A
+# full 128 code units (not only 122) fit below the read-only banner.
+theorem xlMessageSpace (d : XShift) (law : XDouble d) : LeN (addN 40 sxRadix) (sxUnit d) :=
+  let x := xLow d;
+  have lo : LeN 48 x := smShare law sfSmall d law;
+  have a : LeN 96 (d x) := sfGrow law (is_add 8 40 xByte8 sfForty) lo;
+  have h : IsCount 96 := is_add 48 48 (is_add 8 40 xByte8 sfForty) (is_add 8 40 xByte8 sfForty);
+  have b : LeN sxc0 (d (d x)) := sfGrow law h a;
+  have c : LeN (addN sxc0 sxc0) (d (d (d x))) := sfGrow law (is_add 96 96 h h) b;
+  have h128 : IsCount sx80 := is_add 96 32 h xByte32;
+  have small : LeN (addN 40 sxRadix) (addN sxc0 sxc0) :=
+    nat_le_add_right (addN 40 sxRadix) sx58 (is_add 40 sxRadix sfForty (is_add sx80 sx80 h128 h128))
+      (is_add 48 40 (is_add 8 40 xByte8 sfForty) sfForty);
+  nat_le_trans (addN 40 sxRadix) (d (d (d x))) (sxUnit d)
+    (nat_le_trans (addN 40 sxRadix) (addN sxc0 sxc0) (d (d (d x))) small c)
+    (xRaises d law (d (d (d x))) (nat_le_trans 0 (addN sxc0 sxc0) (d (d (d x)))
+      (is_add sxc0 sxc0 (is_add 96 96 h h) (is_add 96 96 h h)) c))
+
+theorem xlMessage (d : XShift) (law : XDouble d) (base : Count) (cell : IsCount (xpCell d base)) :
+    LeN (xmOffset (xmText d base) sx80) (xmData d base) :=
+  let p := xpCell d base;
+  let cap := xcCap d;
+  have hc : IsCount cap := sxCapNat d law;
+  nat_add_comm cap 40 hc sfForty
+    (fun (n : Count) => LeN (addN (addN p n) sxRadix) (xmData d base))
+    (nat_add_le_add_left (addN 40 sxRadix) (sxUnit d) (addN p cap) (is_add p cap cell hc)
+      (smShare law xlMessageSpace d law))
+
+structure XLEfi (d : XShift) (base : Count) : Prop where
+  slot : EqN (addN (xpCell d base) 8) (xpReply d base);
+  record : EqN (addN (xpReply d base) 32) (xpBuffer d base);
+  payload : EqN (addN (xpBuffer d base) (xcCap d)) (xmText d base);
+  text : LeN (xmOffset (xmText d base) sx80) (xmData d base);
+  literal : LeN (addN (xmData d base) 37) (xlDirectory d base);
+  relocation : LeN (addN (xlDirectory d base) 12) (xlEnd d base);
+  pointer : SXWord d (xpBuffer d base); buffer : IsCount (xmText d base);
+  room : LtN (xmOffset (xmText d base) sx80) (sxWordBase d);
+  data : IsCount (xmData d base); last : LtN (addN (xmData d base) 36) (sxWordBase d)
+
+theorem xlEfi (d : XShift) (law : XDouble d) (base : Count) (hi : IsCount base)
+    (room : LtN (xlEnd d base) (sxWordBase d)) : XLEfi d base :=
+  let cell := xpCell d base;
+  let key := xpReply d base;
+  let buf := xpBuffer d base;
+  let text := xmText d base;
+  let data := xmData d base;
+  let dir := xlDirectory d base;
+  let top := sxWordBase d;
+  let u := sxUnit d;
+  let cap := xcCap d;
+  have hu : IsCount u := smUnitNat d law;
+  have hc : IsCount cap := sxCapNat d law;
+  have address : IsCount cell := is_add base (d u) hi (xTwiceCount d law u hu);
+  have buffer : IsCount buf := is_add key 32 (is_add cell 8 address xByte8) xByte32;
+  have writable : IsCount text := is_add buf cap buffer hc;
+  have ro : IsCount data := is_add (addN cell cap) u (is_add cell cap address hc) hu;
+  have hd : IsCount dir := is_add data u ro hu;
+  have bound : LtN dir top := nat_lt_of_le_of_lt dir (xlEnd d base) top (nat_le_add_right dir u hd hu) room;
+  have t : LeN (xmOffset text sx80) data := smShare law xlMessage d law base address;
+  have space : LtN (xmOffset text sx80) top := nat_lt_of_le_of_lt (xmOffset text sx80) data top t
+    (nat_lt_of_le_of_lt data dir top (nat_le_add_right data u ro hu) bound);
+  have inPage : LeN 40 u := nat_le_trans 40 (xLow d) u
+    (nat_le_trans 40 48 (xLow d) (nat_le_add_right 40 8 sfForty xByte8) (smShare law sfSmall d law))
+    (xFourRaises xLow xLowNat d law);
+  have len : IsCount 36 := is_add 32 4 xByte32 xByte4;
+  have banner : LeN (addN data 37) dir := nat_add_le_add_left 37 u data ro
+    (nat_le_trans 37 40 u (nat_le_add_right 37 3 (is_succ 36 len) (is_succ 2 xByte2)) inPage);
+  have pad : IsCount sx40 := is_add 32 32 xByte32 xByte32;
+  have fit : LtN buf top := nat_lt_of_le_of_lt buf text top (nat_le_add_right buf cap buffer hc)
+    (nat_lt_of_le_of_lt text (xmOffset text sx80) top
+      (nat_le_add_right text (timesI sx80 2) writable (is_times sx80 2 (is_add sx40 sx40 pad pad) xByte2)) space);
+  XLEfi_mk d base (nat_refl key) (nat_refl buf) (nat_refl text) t banner
+    (nat_add_le_add_left 12 u dir hd (nat_le_trans 12 40 u
+      (nat_le_add_right 12 28 (is_add 8 4 xByte8 xByte4) (is_add 16 12 xByte16 (is_add 8 4 xByte8 xByte4))) inPage))
+    (both_intro (IsCount buf) (LtN buf top) buffer fit) writable space ro
+    (nat_lt_of_le_of_lt (addN data 36) dir top
+      (nat_le_trans (addN data 36) (addN data 37) dir
+        (nat_add_le_add_left 36 37 data ro (nat_le_step 36 36 (nat_le_refl 36))) banner) bound)

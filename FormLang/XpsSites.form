@@ -1,0 +1,94 @@
+import XpsMapped
+
+# A site record is the two-byte section offset and every byte of its
+# MOV/LEA. Use the same operands in the address computation. These
+# displacements are positive, with the fourth displacement byte zero.
+def xlSite (op pc n lo mid hi : Count) : SXText :=
+  sxCat (xa2 n pc) (xa7 sx48 op 5 lo mid hi 0)
+def xlEA (d : XShift) (b origin pc n lo mid hi : Count) : Count :=
+  let next := addN (xlAddr d b (addN origin pc) n) 7;
+  addN next (addN (xlHi d (xaPage hi mid)) lo)
+
+theorem xlTarget (d : XShift) (law : XDouble d) (b origin pc n lo mid hi target tail : Count)
+    (hn : IsCount n) (hd : IsCount (xaPage hi mid)) (facts : XLRip origin pc n lo mid hi target tail) :
+    EqN (xlEA d b origin pc n lo mid hi) (xlAddr d b target tail) :=
+  let x := addN b (xlHi d (addN origin pc));
+  let y := xlHi d (xaPage hi mid);
+  let start := xlEA d b origin pc n lo mid hi;
+  let carry := addN (addN origin pc) (addN (xaPage hi mid) 1);
+  facts (EqN start (xlAddr d b target tail))
+    (fun (low : EqN (addN (addN n 7) lo) (addN sxRadix tail)) (high : EqN carry target) =>
+      high (fun (v : Count) => EqN start (xlAddr d b v tail))
+        (smShare law xlRadix d law (fun (r : Count) => EqN start (addN (addN x y) (addN r tail)))
+          (low (fun (z : Count) => EqN start (addN (addN x y) z))
+            (nat_add_shuffle x (addN n 7) y lo (is_add n 7 hn xSeven)
+              (is_times (xaPage hi mid) (xLow d) hd (xLowNat d law))))))
+
+# Eliminate a certified site at its instruction bytes, not a separately
+# supplied address. The high column origin is 16 for PE, 0 for ELF.
+def XLLocation : Type2 := XShift -> Count -> Count
+def XLSite (op origin : Count) (address : XLLocation) (site : SXText) : Prop :=
+  forall (P : SXText -> Prop), (forall (pc n lo mid hi : Count),
+    (forall (d : XShift) (b : Count), XDouble d -> EqN (xlEA d b origin pc n lo mid hi) (address d b)) ->
+    P (xlSite op pc n lo mid hi)) -> P site
+
+theorem xlAt (op origin pc n lo mid hi target tail : Count) (address : XLLocation)
+    (hn : IsCount n) (hd : IsCount (xaPage hi mid)) (facts : XLRip origin pc n lo mid hi target tail)
+    (rva : forall (d : XShift), XDouble d -> forall (b : Count), EqN (xlAddr d b target tail) (address d b)) :
+    XLSite op origin address (xlSite op pc n lo mid hi) :=
+  fun (P : SXText -> Prop) (use : forall (page off a c e : Count),
+    (forall (d : XShift) (b : Count), XDouble d -> EqN (xlEA d b origin page off a c e) (address d b)) ->
+    P (xlSite op page off a c e)) =>
+    use pc n lo mid hi (fun (d : XShift) (b : Count) (law : XDouble d) =>
+      nat_trans (xlEA d b origin pc n lo mid hi) (xlAddr d b target tail) (address d b)
+        (smShare law xlTarget d law b origin pc n lo mid hi target tail hn hd facts) (rva d law b))
+
+def xlCellSite : SXText := xlSite 139 0 66 183 15 0
+def xlMapSite : SXText := xlSite 141 0 74 215 15 0
+def xlMessageSite : SXText := xlSite 141 0 82 207 15 1
+def xlBannerSite : SXText := xlSite 141 1 106 143 30 1
+def xlEventSite : SXText := xlSite 141 1 81 168 206 0
+def xlLengthSite : SXText := xlSite 141 3 94 155 204 0
+def xlRowsSite : SXText := xlSite 141 3 196 53 12 0
+def xlSites : SXText :=
+  (sxCat xlCellSite
+  (sxCat xlMapSite
+  (sxCat xlMessageSite
+  (sxCat xlBannerSite
+  (sxCat xlEventSite
+  (sxCat xlLengthSite
+  (sxCat xlRowsSite sxNil)))))))
+
+structure XLLinked (raw : SXText) : Prop where
+  installed : SXSame xlSites raw;
+  cell : XLSite 139 16 xpCell xlCellSite;
+  map : XLSite 141 16 xpBuffer xlMapSite;
+  message : XLSite 141 16 xmText xlMessageSite;
+  banner : XLSite 141 16 xmData xlBannerSite;
+  event : XLSite 141 0 xlReply xlEventSite;
+  length : XLSite 141 0 xlReply xlLengthSite;
+  rows : XLSite 141 0 xlRows xlRowsSite
+
+theorem xlSeal (raw : SXText) (installed : SXSame xlSites raw) : XLLinked raw :=
+  XLLinked_mk raw installed
+    (xlAt 139 16 0 66 183 15 0 32 0 xpCell
+      (is_add 64 2 xlSixtyFour xByte2)
+      (is_add 8 7 xByte8 xSeven) xlCellPC xlCell)
+    (xlAt 141 16 0 74 215 15 0 32 40 xpBuffer
+      (is_add 64 10 xlSixtyFour (is_add 8 2 xByte8 xByte2))
+      (is_add 8 7 xByte8 xSeven) xlMapPC xlBuffer)
+    (xlAt 141 16 0 82 207 15 1 288 40 xmText
+      (is_add 64 18 xlSixtyFour (is_add 16 2 xByte16 xByte2))
+      (is_add 256 15 xl256 (is_add 8 7 xByte8 xSeven)) xlMessagePC xlMessageRVA)
+    (xlAt 141 16 1 106 143 30 1 304 0 xmData
+      (is_add 64 42 xlSixtyFour (is_add 32 10 xByte32 (is_add 8 2 xByte8 xByte2)))
+      (is_add 256 30 xl256 (is_add 16 14 xByte16 (is_add 8 6 xByte8 (is_add 4 2 xByte4 xByte2)))) xlBannerPC xlBannerRVA)
+    (xlAt 141 0 1 81 168 206 0 208 0 xlReply
+      (is_add 64 17 xlSixtyFour (is_add 16 1 xByte16 xOne))
+      (is_add 128 78 xl128 (is_add 64 14 xlSixtyFour (is_add 8 6 xByte8 (is_add 4 2 xByte4 xByte2)))) xlEventPC xlReplyRVA)
+    (xlAt 141 0 3 94 155 204 0 208 0 xlReply
+      (is_add 64 30 xlSixtyFour (is_add 16 14 xByte16 (is_add 8 6 xByte8 (is_add 4 2 xByte4 xByte2))))
+      (is_add 128 76 xl128 (is_add 64 12 xlSixtyFour (is_add 8 4 xByte8 xByte4))) xlLengthPC xlReplyRVA)
+    (xlAt 141 0 3 196 53 12 0 16 0 xlRows
+      (is_add 128 68 xl128 (is_add 64 4 xlSixtyFour xByte4))
+      (is_add 8 4 xByte8 xByte4) xlRowsPC xlRowsRVA)
