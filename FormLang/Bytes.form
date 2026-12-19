@@ -185,3 +185,45 @@ theorem reg_wrap8 : Holds (neq (uadd w8 (hx hf hf) h1) nz) by decide
 theorem reg_sub8 : Holds (neq (usub w8 h1 h2) (hx hf hf)) by decide
 theorem reg_le16 : Holds (bleq (enc two (hx2 (hx h0 h3) (hx hf hb))) (blcons (hx hf hb) (blcons (hx h0 h3) blnil))) by decide
 theorem reg_dec16 : Holds (neq (dec (enc two (hx2 (hx h0 h3) (hx hf hb)))) (hx2 (hx h0 h3) (hx hf hb))) by decide
+
+# ---- Structural equality (exact on normal-form words) and binary offsets.
+def nbeqS : N -> N -> Bit := nRec (fun (x : N) => N -> Bit)
+  (nRec (fun (y : N) => Bit) yes (fun (y : N) (s : Bit) => no) (fun (y : N) (s : Bit) => no))
+  (fun (x : N) (r : N -> Bit) => nRec (fun (y : N) => Bit) no (fun (y : N) (s : Bit) => r y) (fun (y : N) (s : Bit) => no))
+  (fun (x : N) (r : N -> Bit) => nRec (fun (y : N) => Bit) no (fun (y : N) (s : Bit) => no) (fun (y : N) (s : Bit) => r y))
+def NbS : N -> Prop := fun (a : N) => forall (b : N), Holds (nbeqS a b) -> Eq N a b
+theorem nbeqS_sound : forall (a : N), NbS a :=
+  nInd NbS
+    (nInd (fun (b : N) => Holds (nbeqS nz b) -> Eq N nz b) (fun (h : Holds yes) => eq_refl nz)
+      (fun (b : N) (u : Holds (nbeqS nz b) -> Eq N nz b) (h : Holds no) => holds_no h (Eq N nz (n0 b)))
+      (fun (b : N) (u : Holds (nbeqS nz b) -> Eq N nz b) (h : Holds no) => holds_no h (Eq N nz (n1 b))))
+    (fun (a : N) (ih : NbS a) => nInd (fun (b : N) => Holds (nbeqS (n0 a) b) -> Eq N (n0 a) b)
+      (fun (h : Holds no) => holds_no h (Eq N (n0 a) nz))
+      (fun (b : N) (u : Holds (nbeqS (n0 a) b) -> Eq N (n0 a) b) (h : Holds (nbeqS a b)) => @eq_congr N N a b n0 (ih b h))
+      (fun (b : N) (u : Holds (nbeqS (n0 a) b) -> Eq N (n0 a) b) (h : Holds no) => holds_no h (Eq N (n0 a) (n1 b))))
+    (fun (a : N) (ih : NbS a) => nInd (fun (b : N) => Holds (nbeqS (n1 a) b) -> Eq N (n1 a) b)
+      (fun (h : Holds no) => holds_no h (Eq N (n1 a) nz))
+      (fun (b : N) (u : Holds (nbeqS (n1 a) b) -> Eq N (n1 a) b) (h : Holds no) => holds_no h (Eq N (n1 a) (n0 b)))
+      (fun (b : N) (u : Holds (nbeqS (n1 a) b) -> Eq N (n1 a) b) (h : Holds (nbeqS a b)) => @eq_congr N N a b n1 (ih b h)))
+def bleqS : BL -> BL -> Bit := blRec (fun (x : BL) => BL -> Bit)
+  (blRec (fun (x : BL) => Bit) yes (fun (b : N) (t : BL) (r : Bit) => no))
+  (fun (b : N) (t : BL) (r : BL -> Bit) => blRec (fun (x : BL) => Bit) no (fun (c : N) (u : BL) (s : Bit) => andB (nbeqS b c) (r u)))
+theorem andB_l (x y : Bit) : Holds (andB x y) -> Holds x :=
+  bitInd (fun (x : Bit) => Holds (andB x y) -> Holds x) (fun (h : Holds (andB yes y)) => holds_yes) (fun (h : Holds no) => h) x
+theorem andB_r (x y : Bit) : Holds (andB x y) -> Holds y :=
+  bitInd (fun (x : Bit) => Holds (andB x y) -> Holds y) (fun (h : Holds y) => h) (fun (h : Holds no) => holds_no h (Holds y)) x
+def BlS : BL -> Prop := fun (l : BL) => forall (k : BL), Holds (bleqS l k) -> Eq BL l k
+theorem bleqS_sound : forall (l : BL), BlS l :=
+  blInd BlS
+    (blInd (fun (k : BL) => Holds (bleqS blnil k) -> Eq BL blnil k) (fun (h : Holds yes) => eq_refl blnil)
+      (fun (c : N) (u : BL) (v : Holds (bleqS blnil u) -> Eq BL blnil u) (h : Holds no) => holds_no h (Eq BL blnil (blcons c u))))
+    (fun (b : N) (t : BL) (ih : BlS t) => blInd (fun (k : BL) => Holds (bleqS (blcons b t) k) -> Eq BL (blcons b t) k)
+      (fun (h : Holds no) => holds_no h (Eq BL (blcons b t) blnil))
+      (fun (c : N) (u : BL) (v : Holds (bleqS (blcons b t) u) -> Eq BL (blcons b t) u) (h : Holds (andB (nbeqS b c) (bleqS t u))) =>
+        @eq_subst N b c (fun (z : N) => Eq BL (blcons b t) (blcons z u)) (nbeqS_sound b c (andB_l (nbeqS b c) (bleqS t u) h))
+          (@eq_congr BL BL t u (blcons b) (ih u (andB_r (nbeqS b c) (bleqS t u) h)))))
+def bltail : BL -> BL := blRec (fun (x : BL) => BL) blnil (fun (b : N) (t u : BL) => t)
+# Drop by a binary count, and Lean's ByteArray.extract b s e with offsets as N (Nat value = val).
+def dropN : N -> BL -> BL := nRec (fun (x : N) => BL -> BL) (fun (l : BL) => l)
+  (fun (x : N) (r : BL -> BL) (l : BL) => r (r l)) (fun (x : N) (r : BL -> BL) (l : BL) => r (r (bltail l)))
+def extractN : BL -> N -> N -> BL := fun (l : BL) (s e : N) => bltake (val (nsub e s)) (dropN s l)
