@@ -291,6 +291,12 @@ GATES = [
      'def exBxP : BStmt := bsseq (bsbasic (bli zero two)) (bsbasic (bstr w64 eight zero one))',
      'def exBxP : BStmt := bsseq (bsbasic (bli zero two)) (bsbasic (bstr w64 one zero one))',
      'ex_bx64_raise'),
+    ('X64AbiW',
+     ['ffr_xset_gp', 'ffr_pu_gp', 'ex_ffr'],
+     # The frame example claims the GP write reads back at RSP.
+     'def ffrReg : N := GP',
+     'def ffrReg : N := RSP',
+     'ex_ffr'),
     ('NatKServiceRecovery',
      ['sr_malformed', 'sr_refused', 'sr_admission', 'sr_deny', 'sr_refuse_session', 'sr_debited', 'sr_j_admission',
       'sr_j_cancelled', 'sr_j_executed', 'sr_j_ledger', 'sr_offline', 'sr_recovered', 'sr_quarantined',
