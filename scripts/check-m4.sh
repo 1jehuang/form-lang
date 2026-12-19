@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/m4.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 lake build FormLang FormLang.Sys.TsoRepair
-for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub TsoRepair X86 X64 X64EncG X64EncH X86Ex X64Proof TsoIpi; do
+for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub TsoRepair X86 X64 X64EncG X64EncH X86Ex X64Proof X64AbiB TsoIpi; do
   ./form --check "FormLang/$root.form" >/dev/null
 done
 # Mutant: ld opcode 8B -> 8A must be rejected.
@@ -39,6 +39,18 @@ cmp -s FormLang/X64.form FormLang/ZzM4RetMut.form && { echo "xret mutant sed did
 if ./form --check FormLang/ZzM4RetMut.form >"$work/retmut" 2>&1; then echo "xret mutant accepted" >&2; exit 1; fi
 grep -q "enc_ret failed type checking" "$work/retmut" || { echo "xret mutant rejected for wrong reason" >&2; cat "$work/retmut" >&2; exit 1; }
 rm -f FormLang/ZzM4RetMut.form
+# X64Proof mutants run on a private copy of FormLang so imports see the mutated file.
+mut() { # $1 file, $2 sed expr, $3 root, $4 expected decl
+  rm -rf "$work/m"; mkdir "$work/m"; cp -r FormLang form "$work/m/"
+  sed -i "$2" "$work/m/$1"
+  cmp -s "$1" "$work/m/$1" && { echo "mutant on $1 did not apply" >&2; exit 1; }
+  if (cd "$work/m" && ./form --check "$3") >"$work/mlog" 2>&1; then echo "mutant on $1 accepted" >&2; exit 1; fi
+  grep -q "declaration $4 failed type checking" "$work/mlog" || { echo "mutant on $1 rejected for wrong reason" >&2; cat "$work/mlog" >&2; exit 1; }
+}
+mut FormLang/X64.form 's/xlrok (x1 (xjmp o))))/xlrok (x1 xmfence)))/' FormLang/X64Proof.form lowerI_jmp
+[ "$(grep -c '(oxsome xret) :=$' FormLang/X64Proof.form)" = 1 ] || { echo "ret_at mutant anchor not unique" >&2; exit 1; }
+mut FormLang/X64Proof.form 's/(oxsome xret) :=$/(oxsome xmfence) :=/' FormLang/X64Proof.form ret_at
+rm -rf "$work/m"
 lake env lean scripts/X64TsoCfg.lean
 lake env lean scripts/X64GuardTrace.lean
 for test in X64TsoCfgGp{,Fence,Alloc}; do
