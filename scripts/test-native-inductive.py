@@ -60,6 +60,8 @@ def main(binary=ROOT/'form'):
         assert r.returncode == 0, r
         r = check(native + 'theorem t : Holds (beq zero (succ zero)) by decide\n')
         assert r.returncode == 1, r
+        r = check(native + 'theorem t : EqB ff tt by term fun (P : Bool2 -> Prop) (h : P ff) => h\n')
+        assert r.returncode == 1, r
     print('native inductive: ok')
 
 
