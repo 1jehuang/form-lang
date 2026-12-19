@@ -1,0 +1,154 @@
+import RawFrame
+import StringGate
+
+# Least closure of Church zero under successor, at the actual count operand.
+def SfN : Type2 := forall (T : Type1), (T -> T) -> T -> T
+def sfZ : SfN := fun (T : Type1) (f : T -> T) (a : T) => a
+def sfS (n : SfN) : SfN := fun (T : Type1) (f : T -> T) (a : T) => f (n T f a)
+def SfFinite (n : SfN) : Prop := forall (P : SfN -> Prop), P sfZ ->
+  (forall (k : SfN), P k -> P (sfS k)) -> P n
+
+def SfPair (A B : Prop) : Prop := forall (P : Prop), (A -> B -> P) -> P
+# Only the address recurrence, no memory or stored value.
+def sfInc (W M : Type1) (e : XEnv W M XTest) (w : XByte) (i : W) : W :=
+  xAlu W M XTest e b01 i (xLit W M XTest e (xS8 w))
+def SfRange (W M : Type1) (e : XEnv W M XTest) (w : XByte) (ok : FPermit W) (n : SfN) (d : W) : Prop :=
+  xHolds (n (W -> XTest) (fun (tail : W -> XTest) (i : W) =>
+    xTest (SfPair (ok w i) (xHolds (tail (sfInc W M e w i)))))
+    (fun (i : W) => xTest (forall (P : Prop), P -> P)) d)
+
+def SfStoreTest (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a : W) (ok : FPermit W) (keep : M -> Prop) (n : SfN) (ram : M) (i : W) : Prop :=
+  xHolds (n (M -> W -> XTest)
+    (fun (tail : M -> W -> XTest) (ram : M) (i : W) => tail (xWr W M XTest e w ram i a) (sfInc W M e w i))
+    (fun (ram : M) (i : W) => xTest (keep ram)) ram i)
+def SfStore (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a : W) (ok : FPermit W) (keep : M -> Prop) (n : SfN) : Prop :=
+  forall (ram : M) (i : W), keep ram -> SfRange W M e w ok n i -> SfStoreTest W M e w a ok keep n ram i
+
+theorem sfStore (W M : Type1) (e : XEnv W M XTest) (w : XByte) (a : W) (ok : FPermit W) (keep : M -> Prop)
+    (stores : FStores W M e ok keep) (n : SfN) (fin : SfFinite n) : SfStore W M e w a ok keep n :=
+  fin (SfStore W M e w a ok keep)
+    (fun (ram : M) (i : W) (h : keep ram) (empty : SfRange W M e w ok sfZ i) => h)
+    (fun (k : SfN) (ih : SfStore W M e w a ok keep k) (ram : M) (i : W)
+        (h : keep ram) (range : SfRange W M e w ok (sfS k) i) =>
+      range (SfStoreTest W M e w a ok keep (sfS k) ram i)
+        (fun (here : ok w i) (rest : SfRange W M e w ok k (sfInc W M e w i)) =>
+          ih (xWr W M XTest e w ram i a) (sfInc W M e w i)
+            (stores w ram i a h here) rest))
+
+def SfMoveTest (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop) (n : SfN) (ram : M) (i j : W) : Prop :=
+  xHolds (n (M -> W -> W -> XTest)
+    (fun (tail : M -> W -> W -> XTest) (ram : M) (i j : W) => tail (xWr W M XTest e b01 ram i (xRd W M XTest e b01 ram j)) (sfInc W M e b01 i) (sfInc W M e b01 j))
+    (fun (ram : M) (i j : W) => xTest (keep ram)) ram i j)
+def SfMove (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop) (n : SfN) : Prop :=
+  forall (ram : M) (i j : W), keep ram -> SfRange W M e b01 ok n i -> SfMoveTest W M e ok keep n ram i j
+
+theorem sfMove (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop)
+    (stores : FStores W M e ok keep) (n : SfN) (fin : SfFinite n) : SfMove W M e ok keep n :=
+  fin (SfMove W M e ok keep)
+    (fun (ram : M) (i j : W) (h : keep ram) (empty : SfRange W M e b01 ok sfZ i) => h)
+    (fun (k : SfN) (ih : SfMove W M e ok keep k) (ram : M) (i j : W)
+        (h : keep ram) (range : SfRange W M e b01 ok (sfS k) i) =>
+      range (SfMoveTest W M e ok keep (sfS k) ram i j)
+        (fun (here : ok b01 i) (rest : SfRange W M e b01 ok k (sfInc W M e b01 i)) =>
+          ih (xWr W M XTest e b01 ram i (xRd W M XTest e b01 ram j)) (sfInc W M e b01 i) (sfInc W M e b01 j)
+            (stores b01 ram i (xRd W M XTest e b01 ram j) h here) rest))
+
+# Both return branches erase to the same RAM test. Comparison needs
+# only preserve truth when both continuations establish it.
+def SfFlag (f : RsFlag XTest) : Prop := forall (t : XTest), xHolds t -> xHolds (f t t)
+def SfEq (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W) : Prop :=
+  forall (i : W) (u v : XTest), xHolds u -> xHolds v ->
+    xHolds (xEq W M XTest e a (xRd W M XTest e b08 m i) XTest u v)
+def sfScanK (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W) (t : XTest) (n : SfN) : RsScanK W XTest :=
+  n (RsScanK W XTest)
+    (fun (tail : RsScanK W XTest) (i c : W) (old : RsFlag XTest) =>
+      xEq W M XTest e a (xRd W M XTest e b08 m i) XTest
+        (tail (xAlu W M XTest e b01 i (xLit W M XTest e xEight))
+          (xAlu W M XTest e b02 c (rsOne W M XTest e)) (xTrue XTest)) t)
+    (fun (i c : W) (g : RsFlag XTest) => g t t)
+def SfScan (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W) (t : XTest) (n : SfN) : Prop :=
+  forall (i c : W) (f : RsFlag XTest), SfFlag f -> xHolds (sfScanK W M e m a t n i c f)
+theorem sfScanStep (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W) (t : XTest)
+    (h : xHolds t) (eq : SfEq W M e m a) (k : SfN) (ih : SfScan W M e m a t k) : SfScan W M e m a t (sfS k) :=
+  fun (i c : W) (f : RsFlag XTest) (flag : SfFlag f) =>
+    let j := xAlu W M XTest e b01 i (xLit W M XTest e xEight);
+    let r := xAlu W M XTest e b02 c (rsOne W M XTest e);
+    eq i (sfScanK W M e m a t k j r (xTrue XTest)) t
+      (ih j r (xTrue XTest) (fun (u : XTest) (hu : xHolds u) => hu)) h
+
+theorem sfScan (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W) (t : XTest)
+    (h : xHolds t) (eq : SfEq W M e m a) (n : SfN) (fin : SfFinite n) : SfScan W M e m a t n :=
+  fin (SfScan W M e m a t)
+    (fun (i c : W) (f : RsFlag XTest) (flag : SfFlag f) => flag t h)
+    (sfScanStep W M e m a t h eq)
+
+def SfFillMask (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (forall (fin : SfFinite (times dx)) (range : SfRange W M e b01 ok (times dx) di), P) -> P
+
+theorem stringFrameFill (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    RPlan W M e (kAfter W M e (ksLift W M e times rsFillEffect) xDrop) (SfFillMask W M e times) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (g : SfFillMask W M e times ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+      (returned : xHolds ((kAfter W M e (ksLift W M e times rsFillEffect) xDrop) (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    g (xHolds ((kAfter W M e (ksLift W M e times rsFillEffect) xDrop) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (fun (fin : SfFinite (times dx)) (range : SfRange W M e b01 ok (times dx) di) =>
+        sfStore W M e b01 (rsLow W M XTest e si) ok keep stores (times dx) fin m di h range)
+
+def SfCopyMask (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (forall (fin : SfFinite (times dx)) (range : SfRange W M e b01 ok (times dx) di), P) -> P
+
+theorem stringFrameCopy (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    RPlan W M e (kAfter W M e (ksLift W M e times rsCopyEffect) xDrop) (SfCopyMask W M e times) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (g : SfCopyMask W M e times ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+      (returned : xHolds ((kAfter W M e (ksLift W M e times rsCopyEffect) xDrop) (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    g (xHolds ((kAfter W M e (ksLift W M e times rsCopyEffect) xDrop) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (fun (fin : SfFinite (times dx)) (range : SfRange W M e b01 ok (times dx) di) =>
+        sfMove W M e ok keep stores (times dx) fin m di si h range)
+
+def SfSetWordsMask (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (forall (fin : SfFinite (times dx)) (range : SfRange W M e b08 ok (times dx) di), P) -> P
+
+theorem stringFrameSetWords (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    RPlan W M e (kAfter W M e (ksLift W M e times rsSetWordsEffect) xDrop) (SfSetWordsMask W M e times) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (g : SfSetWordsMask W M e times ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+      (returned : xHolds ((kAfter W M e (ksLift W M e times rsSetWordsEffect) xDrop) (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    g (xHolds ((kAfter W M e (ksLift W M e times rsSetWordsEffect) xDrop) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (fun (fin : SfFinite (times dx)) (range : SfRange W M e b08 ok (times dx) di) =>
+        sfStore W M e b08 si ok keep stores (times dx) fin m di h range)
+
+def SfPrefixMask (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (forall (fin : SfFinite (times si)) (eq : SfEq W M e m dx) (flag : SfFlag (zf XTest)), P) -> P
+
+theorem stringFramePrefix (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    RPlan W M e (kAfter W M e (ksLift W M e times rsPrefixEffect) xKeep) (SfPrefixMask W M e times) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (g : SfPrefixMask W M e times ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+      (returned : xHolds ((kAfter W M e (ksLift W M e times rsPrefixEffect) xKeep) (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    g (xHolds ((kAfter W M e (ksLift W M e times rsPrefixEffect) xKeep) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (fun (fin : SfFinite (times si)) (eq : SfEq W M e m dx) (flag : SfFlag (zf XTest)) =>
+        sfScan W M e m dx (xTest (keep m)) h eq (times si) fin di si (zf XTest) flag)
+
+def SfPrefixPositiveMask (W M : Type1) (e : XEnv W M XTest) (more : RsTimes W) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (forall (fin : SfFinite (more si)) (eq : SfEq W M e m dx), P) -> P
+
+theorem stringFramePrefixPositive (W M : Type1) (e : XEnv W M XTest) (more : RsTimes W) :
+    RPlan W M e (kAfter W M e (ksLift W M e (ksPositive W more) rsPrefixEffect) xKeep) (SfPrefixPositiveMask W M e more) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (g : SfPrefixPositiveMask W M e more ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+      (returned : xHolds ((kAfter W M e (ksLift W M e (ksPositive W more) rsPrefixEffect) xKeep) (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    g (xHolds ((kAfter W M e (ksLift W M e (ksPositive W more) rsPrefixEffect) xKeep) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (fun (fin : SfFinite (more si)) (eq : SfEq W M e m dx) =>
+        sfScanStep W M e m dx (xTest (keep m)) h eq (more si)
+          (sfScan W M e m dx (xTest (keep m)) h eq (more si) fin) di si (xTrue XTest) (fun (u : XTest) (hu : xHolds u) => hu))

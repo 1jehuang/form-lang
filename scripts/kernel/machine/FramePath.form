@@ -1,0 +1,89 @@
+import FrameVisit
+
+# Source paths consult the ORIGINAL image. The memory used to
+# evaluate operands and select devices is the current source memory.
+# A prechecked visit is necessary, not an assumed property of its result.
+def FAdvance (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (path : XSPath W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (rest : XVisits W),
+    XLocated W M s m pc -> KMFetch W M byte inc win image env m pc b n e ->
+    FWriteLaw W M e byte inc -> FVisit W M addr rows raw port r byte inc win s m pc b n e i o p -> XFeeds l i ->
+    path e o (kRun W M p s) z last t rest -> path v l s z last t (xVisit W pc b n rest)
+
+def FSource (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (path : XSPath W M), XSeed W M path -> FAdvance W M addr rows raw port r byte inc win image env path -> path v l s z last t h
+
+theorem fSeed (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : XSeed W M (FSource W M addr rows raw port r byte inc win image env) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (path : XSPath W M) (seed : XSeed W M path)
+      (advance : FAdvance W M addr rows raw port r byte inc win image env path) => seed v l s
+
+theorem fAdvance (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : FAdvance W M addr rows raw port r byte inc win image env (FSource W M addr rows raw port r byte inc win image env) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (rest : XVisits W)
+      (loc : XLocated W M s m pc) (f : KMFetch W M byte inc win image env m pc b n e)
+      (law : FWriteLaw W M e byte inc) (site : FVisit W M addr rows raw port r byte inc win s m pc b n e i o p) (abi : XFeeds l i)
+      (tail : FSource W M addr rows raw port r byte inc win image env e o (kRun W M p s) z last t rest)
+      (path : XSPath W M) (seed : XSeed W M path) (advance : FAdvance W M addr rows raw port r byte inc win image env path) =>
+    advance v l s z last t m pc b n e i o p rest loc f law site abi (tail path seed advance)
+
+theorem fTransfer (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+    (same : FKeep W M byte win image m) (f : KMFetch W M byte inc win image env m pc b n e) :
+    xFetch W M byte inc env m pc b n e :=
+  fun (R : Prop) (k : XLoaded W M byte inc m pc b ->
+      (forall (P : W -> XEnv W M XTest -> Prop), P (xEnd W inc pc b) (env m pc b) -> P n e) -> R) =>
+    f R (fun (finite : XFiniteTape b) (pair : XPairP (KMSpan W win inc pc b)
+        (xFetch W M byte inc (fun (ignored : M) => env m) image pc b n e)) =>
+      pair R (fun (span : KMSpan W win inc pc b)
+          (read : xFetch W M byte inc (fun (ignored : M) => env m) image pc b n e) =>
+        read R (fun (loaded : XLoaded W M byte inc image pc b) =>
+          k (KMRead W M byte inc win image m same b finite pc span loaded))))
+
+def FTransfer (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    KMFixed W M byte win image s -> XPairP (KMFixed W M byte win image t)
+      (KSource W M (xFetch W M byte inc env) (kLive W M addr (fForget rows) raw port) v l s z last t h)
+
+theorem fTransferPath (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (checked : FCertified rows) (devices : RChecked W M r) (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (prefix : FSource W M addr rows raw port r byte inc win image env v l s z last t h) : FTransfer W M addr rows raw port r byte inc win image env v l s z last t h :=
+  prefix (FTransfer W M addr rows raw port r byte inc win image env)
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (start : KMFixed W M byte win image s)
+        (Q : Prop) (pair : KMFixed W M byte win image s ->
+          KSource W M (xFetch W M byte inc env) (kLive W M addr (fForget rows) raw port) v l s v l s (xDone W) -> Q) =>
+      pair start (kSeed W M (xFetch W M byte inc env) (kLive W M addr (fForget rows) raw port) v l s))
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (rest : XVisits W)
+      (loc : XLocated W M s m pc) (f : KMFetch W M byte inc win image env m pc b n e)
+      (law : FWriteLaw W M e byte inc) (site : FVisit W M addr rows raw port r byte inc win s m pc b n e i o p) (abi : XFeeds l i)
+      (ih : FTransfer W M addr rows raw port r byte inc win image env e o (kRun W M p s) z last t rest) (start : KMFixed W M byte win image s)
+      (Q : Prop) (pair : KMFixed W M byte win image t ->
+          KSource W M (xFetch W M byte inc env) (kLive W M addr (fForget rows) raw port) v l s z last t (xVisit W pc b n rest) -> Q) =>
+      let local := fFixed W M addr rows raw port r byte inc win checked devices s m pc b n e i o p law site;
+      let same := start m pc loc;
+      let next := fun (u : M) (a : W) (at : XLocated W M (kRun W M p s) u a)
+          (q : W) (w : win q) (P : XByte -> Prop) (x : P (byte u q)) => same q w P (local u a at q w P x);
+      ih next Q (fun (stop : KMFixed W M byte win image t) =>
+        fun (tail : KSource W M (xFetch W M byte inc env) (kLive W M addr (fForget rows) raw port) e o (kRun W M p s) z last t rest) =>
+          pair stop (kAdvance W M (xFetch W M byte inc env) (kLive W M addr (fForget rows) raw port)
+            v l s z last t m pc b n e i o p rest loc (fTransfer W M byte inc win image env m pc b n e same f)
+            (fLookup W M addr rows raw port r byte inc win s m pc b n e i o p site) abi tail)))

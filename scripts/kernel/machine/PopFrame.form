@@ -1,0 +1,83 @@
+import RawFrame
+import RestoreGate
+
+# Frame reads need no write permits. CLC removes both the carry and SYSRET obligations.
+
+def popFramePopMask (W M : Type1) (put : KPut W M) (sys : M -> W -> M) (slow : M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (forall (hp : RPut W M keep put) (hs : forall (s : M) (raw : W), keep s -> keep (sys s raw))
+      (hi : forall (s : M) (cs ss raw : W), keep s -> keep (slow s cs ss raw)) (hc : RBit cf), P) -> P
+
+theorem popFramePop (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) :
+  RPlan W M e (kpRestore W M e get put sys slow mask bit field kpKeep) (popFramePopMask W M put sys slow) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (hm : keep m) (h : popFramePopMask W M put sys slow ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let goal := fun (c : XBit) => RSafe W M keep (fun (k : XOut W M XTest) =>
+      kpRestore W M e get put sys slow mask bit field kpKeep k m bp sp pc ax di si dx cx r8 r9 c zf);
+    h (goal cf) (fun (hp : RPut W M keep put) (hs : forall (s : M) (raw : W), keep s -> keep (sys s raw))
+      (hi : forall (s : M) (cs ss raw : W), keep s -> keep (slow s cs ss raw)) (hc : RBit cf) =>
+      let read := fun (off : XByte) => kLoad W M e m (kSlot W M e sp off);
+      let m03 := put b03 m (read b68);
+      let h03 := hp b03 m (read b68) hm;
+      let m0a := put b0a m03 (read b28);
+      let h0a := hp b0a m03 (read b28) h03;
+      let m0b := put b0b m0a (read b20);
+      let h0b := hp b0b m0a (read b20) h0a;
+      let m0c := put b0c m0b (read b18);
+      let h0c := hp b0c m0b (read b18) h0b;
+      let m0d := put b0d m0c (read b10);
+      let h0d := hp b0d m0c (read b10) h0c;
+      let m0e := put b0e m0d (read b08);
+      let h0e := hp b0e m0d (read b08) h0d;
+      let m0f := put b0f m0e (read b00);
+      let h0f := hp b0f m0e (read b00) h0e;
+      # Only the two hidden flag fields remain after descriptor installation.
+      let finish := fun (s : M) (hs0 : keep s) (flags : W) =>
+        let mi := put b10 s (field b09 flags);
+        rDone (keep (put b11 mi (field b0a flags)))
+          (hp b11 mi (field b0a flags) (hp b10 s (field b09 flags) hs0));
+      let iret := finish (slow m0f (read b90) (read ba8) (read b98))
+        (hi m0f (read b90) (read ba8) (read b98) h0f) (mask xFalse m (read b98));
+      hc goal (finish (sys m0f (read b20)) (hs m0f (read b20) h0f)
+        (mask xTrue m (read b20))) iret)
+
+def popFrameIretMask (W M : Type1) (put : KPut W M) (slow : M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (forall (hp : RPut W M keep put) (hi : forall (s : M) (cs ss raw : W), keep s -> keep (slow s cs ss raw)), P) -> P
+
+theorem popFrameIret (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) :
+  RPlan W M e (kpRestore W M e get put sys slow mask bit field rpClc) (popFrameIretMask W M put slow) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (hm : keep m) (h : popFrameIretMask W M put slow ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let goal := fun (c : XBit) => RSafe W M keep (fun (k : XOut W M XTest) =>
+      kpRestore W M e get put sys slow mask bit field rpClc k m bp sp pc ax di si dx cx r8 r9 c zf);
+    h (goal cf) (fun (hp : RPut W M keep put) (hi : forall (s : M) (cs ss raw : W), keep s -> keep (slow s cs ss raw)) =>
+      let read := fun (off : XByte) => kLoad W M e m (kSlot W M e sp off);
+      let m03 := put b03 m (read b68);
+      let h03 := hp b03 m (read b68) hm;
+      let m0a := put b0a m03 (read b28);
+      let h0a := hp b0a m03 (read b28) h03;
+      let m0b := put b0b m0a (read b20);
+      let h0b := hp b0b m0a (read b20) h0a;
+      let m0c := put b0c m0b (read b18);
+      let h0c := hp b0c m0b (read b18) h0b;
+      let m0d := put b0d m0c (read b10);
+      let h0d := hp b0d m0c (read b10) h0c;
+      let m0e := put b0e m0d (read b08);
+      let h0e := hp b0e m0d (read b08) h0d;
+      let m0f := put b0f m0e (read b00);
+      let h0f := hp b0f m0e (read b00) h0e;
+      # Only the two hidden flag fields remain after descriptor installation.
+      let finish := fun (s : M) (hs0 : keep s) (flags : W) =>
+        let mi := put b10 s (field b09 flags);
+        rDone (keep (put b11 mi (field b0a flags)))
+          (hp b11 mi (field b0a flags) (hp b10 s (field b09 flags) hs0));
+      let iret := finish (slow m0f (read b90) (read ba8) (read b98))
+        (hi m0f (read b90) (read ba8) (read b98) h0f) (mask xFalse m (read b98));
+      iret)

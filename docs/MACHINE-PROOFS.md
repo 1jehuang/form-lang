@@ -29,6 +29,9 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/RawProofs.form
 ./form --check scripts/kernel/machine/GateLaws.form
 ./form --check scripts/kernel/machine/KernelRun.form
+./form --check scripts/kernel/machine/FrameCold.form
+./form --check scripts/kernel/machine/TrapMasks.form
+./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
 python3 -B scripts/kernel/test_linked_bytes.py -v
 ```
@@ -59,8 +62,10 @@ lines or successful boot tests.
   RAM, BP, SP and PC. Returns also expose AX. The raw call instruction
   preserves the register file; ordinary callers export the argument registers
   used by the callee. The two special boot and trap calls retain DI.
-* [XReady](../scripts/kernel/machine/TraceTable.form) is the required receipt
-  at each linked address. In addition to execution, it proves that a block
+* [FReady](../scripts/kernel/machine/FrameTable.form) is the required receipt
+  at each ordinary linked address and both assembly calls. It pairs the
+  write proof with [XReady](../scripts/kernel/machine/TraceTable.form)
+  for the very same source plan. The latter proves that a block
   reads only the inputs declared live. A call with six arguments, for
   example, must pass R9. Capturing a result must see AX. The physical
   execution **does not** clear scratch registers between blocks.
@@ -106,11 +111,46 @@ lines or successful boot tests.
   its effects. The platform must enable only the appropriate rules at the
   corresponding PCs, with the specified mode, flags, memory and devices.
   A visit is not an instruction or a cycle. The [progress theorem](../scripts/kernel/machine/GateProgress.form)
-  lifts arbitrarily long *guarded* prefixes. [Memory preservation](../scripts/kernel/machine/GateMemory.form)
-  reduces the live-code condition to initial image agreement, covered
-  fetches and per-step preservation of that window. Establishing these
-  conditions and the memory, ABI and platform guards for all reachable
-  states remains separate from translating the running code.
+  lifts arbitrarily long *guarded* prefixes.
+
+### Protected execution from the loaded entry
+
+The [stronger boot theorem](../scripts/kernel/machine/FrameCold.form)
+starts with the bytes in initial RAM, not a list of future fetch results.
+Choose a window of addresses to protect. A source path must fetch finite
+slices covered by that window in the **original image**. Operands, stack
+pointers, device choices and access permissions are evaluated in the
+**current** state at each visit. The tests do not inspect a target run.
+
+* [Ordinary write proofs](../scripts/kernel/machine/Footprint.form) are
+  parametric in the memory invariant. ENTER checks the saved BP and each
+  home; CALL checks the return word. A computed store checks its effective
+  address and actual width. A result write checks its destination slot,
+  even for division, which may fault without writing. The
+  [byte mask](../scripts/kernel/machine/FrameBytes.form) tests **each** of
+  1, 2, 4 or 8 successive addresses, including wrap. It assumes that a store
+  preserves bytes outside this set, not that a whole block preserves code.
+* The [setup](../scripts/kernel/machine/SetupMasks.form),
+  [trap](../scripts/kernel/machine/TrapMasks.form) and
+  [service](../scripts/kernel/machine/ServiceMasks.form) tables are indexed
+  by actual operations. Preconditions include individual frame and timer
+  stores, all 64 save words for FXSAVE, and finite REP iterations with
+  destination permissions. Hardware fields, ports, primitive device
+  effects and authorized user transitions must respect the protected
+  bytes. Returning controls and comparisons must obey their stated laws.
+* [fTransferPath](../scripts/kernel/machine/FramePath.form) derives live
+  fetches and preservation by induction. [fPhysical](../scripts/kernel/machine/FrameRun.form)
+  transfers the resulting agreement to the unprojected machine at every
+  located endpoint. A fault cannot supply another location. `fFromBoot`
+  covers the initial twelve setup stores before applying this reasoning
+  to any guarded continuation. Its three proof inputs are the mandatory
+  `kFromBoot`, `rTrapMasksChecked` and `rServiceMasksChecked` roots. They are
+  checked separately to bound source expansion. The per-site certificates
+  are combined by the singleton and union rules in `FrameTable`.
+
+This proves preservation **given** the entry checks at each visited site.
+It does not show that each reachable address passes, that RAM is mapped,
+that a syscall is authorized, or that every program remains runnable.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame
@@ -123,7 +163,8 @@ and then re-pins a false proof in an isolated publisher fixture. Further
 controls drop a live argument or result, read a byte twice, and use the
 old PC instead of the fall-through address on the machine path. They also
 reverse a PUSH, shift the vector and SYSCALL destinations, lose the return
-flag, and change privileged operands.
+flag, change privileged operands and store addresses, and attempt to
+claim an empty write set for actual writing code.
 
 Checking ordinary regions in a Linux utility does not verify its handwritten
 assembly or recover source obligations bypassed with `--unverified`. Neither

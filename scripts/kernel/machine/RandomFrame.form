@@ -1,0 +1,319 @@
+import RawFrame
+import EntropyGate
+
+# Pointwise implication permits a primitive to diverge. Branches must
+# select a genuine alternative, including the carry supplied by draw.
+def randomImp (a b : XTest) : Prop := xHolds a -> xHolds b
+
+def randomChoice (g : XTest -> XTest -> XTest) : Prop :=
+  forall (P : (XTest -> XTest -> XTest) -> Prop),
+    P (fun (a b : XTest) => a) -> P (fun (a b : XTest) => b) -> P g
+
+theorem randomSplit (g : XTest -> XTest -> XTest) (h : randomChoice g)
+    (a b c d : XTest) (l : randomImp a c) (r : randomImp b d) : randomImp (g a b) (g c d) :=
+  h (fun (f : XTest -> XTest -> XTest) => randomImp (f a b) (f c d)) l r
+
+# Lossless reconstruction, invariance under changing RBX/history, and
+# agreement of the projected store with the environment on RAM only.
+
+def randomMaskgetEntropy (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (z : forall (v : W), randomChoice (zero v))
+      (agree : forall (t : M) (p v : W) (P : A -> Prop),
+        P (ram (xWr W M XTest e b08 t p v)) -> P (save (ram t) p v))
+      (permit : ok b08 (minus8 sp))
+      (bit : forall (v : W), randomChoice (bit30clear v))
+      (cp : forall (h : D) (v : W) (f g : D -> W -> W -> W -> W -> XTest),
+        (forall (u : D) (i j l r : W), randomImp (f u i j l r) (g u i j l r)) ->
+        randomImp (cpu h v f) (cpu h v g)), Q) -> Q
+
+theorem randomFramegetEntropy (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) kngetEntropy) xArg2)
+      (randomMaskgetEntropy W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskgetEntropy W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) kngetEntropy) xArg2) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (z : forall (v : W), randomChoice (zero v))
+      (agree : forall (t : M) (p v : W) (P : A -> Prop),
+        P (ram (xWr W M XTest e b08 t p v)) -> P (save (ram t) p v))
+      (permit : ok b08 (minus8 sp))
+      (bit : forall (v : W), randomChoice (bit30clear v))
+      (cp : forall (h : D) (v : W) (f g : D -> W -> W -> W -> W -> XTest),
+        (forall (u : D) (i j l r : W), randomImp (f u i j l r) (g u i j l r)) ->
+        randomImp (cpu h v f) (cpu h v g)) =>
+      let init := restore m keep hm;
+      let yes := xTest (forall (Q : Prop), Q -> Q);
+      let now := xTest (keep (pack (ram m) (bx m) (dev m)));
+      let written := xWr W M XTest e b08 m (minus8 sp) (bx m);
+      let data := save (ram m) (minus8 sp) (bx m);
+      let saved := agree m (minus8 sp) (bx m) (fun (q : A) => keep (pack q (bx written) (dev written)))
+        (restore written keep (stores b08 m (minus8 sp) (bx m) hm permit));
+      let change := hidden data (bx written) (dev written);
+      let b := load data (minus8 sp);
+      let leaf := zx32 (lit b01);
+      let f := fun (u : D) (i j l r : W) => bit30clear l yes yes;
+      let g := fun (u : D) (i j l r : W) =>
+        let t := xTest (keep (pack data b u)); bit30clear l t t;
+      randomSplit (zero si) (z si) yes (cpu (dev m) leaf f) now (cpu (dev m) leaf g)
+        (rDone (keep (pack (ram m) (bx m) (dev m))) init)
+        (cp (dev m) leaf f g (fun (u : D) (i j l r : W) =>
+          let t := xTest (keep (pack data b u));
+          let done := rDone (keep (pack data b u)) (change b u saved);
+          randomSplit (bit30clear l) (bit l) yes yes t t done done)))
+
+def randomMaskentropyWord (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)), Q) -> Q
+
+theorem randomFrameentropyWord (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyWord) knC)
+      (randomMaskentropyWord W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskentropyWord W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyWord) knC) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)) =>
+      rDone (keep (pack (ram m) (bx m) (dev m))) (restore m keep hm))
+
+def randomMaskentropyTry (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (z : forall (v : W), randomChoice (zero v))
+      (dr : forall (h : D) (f g : (XTest -> XTest -> XTest) -> D -> W -> XTest),
+        (forall (c : XTest -> XTest -> XTest) (u : D) (v : W), randomChoice c ->
+          randomImp (f c u v) (g c u v)) -> randomImp (draw h f) (draw h g)), Q) -> Q
+
+theorem randomFrameentropyTry (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyTry) knCA)
+      (randomMaskentropyTry W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskentropyTry W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyTry) knCA) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (z : forall (v : W), randomChoice (zero v))
+      (dr : forall (h : D) (f g : (XTest -> XTest -> XTest) -> D -> W -> XTest),
+        (forall (c : XTest -> XTest -> XTest) (u : D) (v : W), randomChoice c ->
+          randomImp (f c u v) (g c u v)) -> randomImp (draw h f) (draw h g)) =>
+      dr (dev m)
+        (fun (c : XTest -> XTest -> XTest) (u : D) (v : W) => c (xTest (forall (Q : Prop), Q -> Q)) ((zero (dec cx)) (xTest (forall (Q : Prop), Q -> Q)) (xTest (forall (Q : Prop), Q -> Q))))
+        (fun (c : XTest -> XTest -> XTest) (u : D) (v : W) =>
+          c (xTest (keep (pack (ram m) (bx m) u))) ((zero (dec cx)) (xTest (keep (pack (ram m) (bx m) u))) (xTest (keep (pack (ram m) (bx m) u)))))
+        (fun (c : XTest -> XTest -> XTest) (u : D) (v : W) (choice : randomChoice c) =>
+          randomSplit c choice (xTest (forall (Q : Prop), Q -> Q)) ((zero (dec cx)) (xTest (forall (Q : Prop), Q -> Q)) (xTest (forall (Q : Prop), Q -> Q))) (xTest (keep (pack (ram m) (bx m) u))) ((zero (dec cx)) (xTest (keep (pack (ram m) (bx m) u))) (xTest (keep (pack (ram m) (bx m) u)))) (rDone (keep (pack (ram m) (bx m) u))
+            (hidden (ram m) (bx m) (dev m) (bx m) u (restore m keep hm)))
+            (randomSplit (zero (dec cx)) (z (dec cx)) (xTest (forall (Q : Prop), Q -> Q)) (xTest (forall (Q : Prop), Q -> Q)) (xTest (keep (pack (ram m) (bx m) u))) (xTest (keep (pack (ram m) (bx m) u))) (rDone (keep (pack (ram m) (bx m) u))
+            (hidden (ram m) (bx m) (dev m) (bx m) u (restore m keep hm))) (rDone (keep (pack (ram m) (bx m) u))
+            (hidden (ram m) (bx m) (dev m) (bx m) u (restore m keep hm))))))
+
+def randomMaskentropyBad (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)), Q) -> Q
+
+theorem randomFrameentropyBad (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyBad) xKeep)
+      (randomMaskentropyBad W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskentropyBad W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyBad) xKeep) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)) =>
+      rDone (keep (pack (ram m) (bx m) (dev m))) (restore m keep hm))
+
+def randomMaskentropyHave (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)), Q) -> Q
+
+theorem randomFrameentropyHave (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyHave) knCA)
+      (randomMaskentropyHave W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskentropyHave W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyHave) knCA) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)) =>
+      rDone (keep (pack (ram m) (bx m) (dev m))) (restore m keep hm))
+
+def randomMaskentropyByte (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (z : forall (v : W), randomChoice (zero v))
+      (agree : forall (t : M) (p v : W) (P : A -> Prop),
+        P (ram (xWr W M XTest e b01 t p v)) -> P (put8 (ram t) p v))
+      (permit : ok b01 di), Q) -> Q
+
+theorem randomFrameentropyByte (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyByte) knCA)
+      (randomMaskentropyByte W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskentropyByte W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyByte) knCA) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (z : forall (v : W), randomChoice (zero v))
+      (agree : forall (t : M) (p v : W) (P : A -> Prop),
+        P (ram (xWr W M XTest e b01 t p v)) -> P (put8 (ram t) p v))
+      (permit : ok b01 di) =>
+      randomSplit (zero (dec si)) (z (dec si)) (xTest (forall (Q : Prop), Q -> Q)) ((zero (dec cx)) (xTest (forall (Q : Prop), Q -> Q)) (xTest (forall (Q : Prop), Q -> Q))) (xTest (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m)))) ((zero (dec cx)) (xTest (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m)))) (xTest (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m))))) (rDone (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m))) ((hidden (put8 (ram m) di (lo8 ax)) (bx (xWr W M XTest e b01 m di (lo8 ax))) (dev (xWr W M XTest e b01 m di (lo8 ax)))) (bx m) (dev m) (agree m di (lo8 ax) (fun (q : A) => keep (pack q (bx (xWr W M XTest e b01 m di (lo8 ax))) (dev (xWr W M XTest e b01 m di (lo8 ax)))))
+        (restore (xWr W M XTest e b01 m di (lo8 ax)) keep (stores b01 m di (lo8 ax) hm permit)))))
+        (randomSplit (zero (dec cx)) (z (dec cx)) (xTest (forall (Q : Prop), Q -> Q)) (xTest (forall (Q : Prop), Q -> Q)) (xTest (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m)))) (xTest (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m)))) (rDone (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m))) ((hidden (put8 (ram m) di (lo8 ax)) (bx (xWr W M XTest e b01 m di (lo8 ax))) (dev (xWr W M XTest e b01 m di (lo8 ax)))) (bx m) (dev m) (agree m di (lo8 ax) (fun (q : A) => keep (pack q (bx (xWr W M XTest e b01 m di (lo8 ax))) (dev (xWr W M XTest e b01 m di (lo8 ax)))))
+        (restore (xWr W M XTest e b01 m di (lo8 ax)) keep (stores b01 m di (lo8 ax) hm permit))))) (rDone (keep (pack (put8 (ram m) di (lo8 ax)) (bx m) (dev m))) ((hidden (put8 (ram m) di (lo8 ax)) (bx (xWr W M XTest e b01 m di (lo8 ax))) (dev (xWr W M XTest e b01 m di (lo8 ax)))) (bx m) (dev m) (agree m di (lo8 ax) (fun (q : A) => keep (pack q (bx (xWr W M XTest e b01 m di (lo8 ax))) (dev (xWr W M XTest e b01 m di (lo8 ax)))))
+        (restore (xWr W M XTest e b01 m di (lo8 ax)) keep (stores b01 m di (lo8 ax) hm permit)))))))
+
+def randomMaskentropyOK (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)), Q) -> Q
+
+theorem randomFrameentropyOK (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyOK) xKeep)
+      (randomMaskentropyOK W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskentropyOK W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knentropyOK) xKeep) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u)) =>
+      rDone (keep (pack (ram m) (bx m) (dev m))) (restore m keep hm))
+
+def randomMaskwallRead (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (forall (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (input : forall (h : D) (p : XByte) (f g : D -> W -> XTest),
+        (forall (u : D) (v : W), randomImp (f u v) (g u v)) -> randomImp (portIn h p f) (portIn h p g)), Q) -> Q
+
+theorem randomFramewallRead (W M : Type1) (A D : Type1) (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W) (zero bit30clear : W ->
+        XTest -> XTest -> XTest) (save put8 : A -> W -> W -> A) (load : A -> W -> W) (cpu : D -> W -> (D
+        -> W -> W -> W -> W -> XTest) -> XTest) (draw : D -> ((XTest -> XTest -> XTest) -> D -> W ->
+        XTest) -> XTest) (portOut : D -> XByte -> W -> D) (portIn : D -> XByte -> (D -> W -> XTest) ->
+        XTest) (replaceAL : W -> W -> W) (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev :
+        M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) :
+    RPlan W M e (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knwallRead) xKeep)
+      (randomMaskwallRead W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (mask : randomMaskwallRead W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    mask (RSafe W M keep (fun (k : XOut W M XTest) =>
+      (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) knwallRead) xKeep) k m bp sp pc ax di si dx cx r8 r9 cf zf))
+    (fun (restore : forall (t : M) (P : M -> Prop), P t -> P (pack (ram t) (bx t) (dev t)))
+      (hidden : forall (a : A) (b : W) (h : D) (v : W) (u : D),
+        keep (pack a b h) -> keep (pack a v u))
+      (input : forall (h : D) (p : XByte) (f g : D -> W -> XTest),
+        (forall (u : D) (v : W), randomImp (f u v) (g u v)) -> randomImp (portIn h p f) (portIn h p g)) =>
+      input (portOut (dev m) b70 (lo8 (zx32 di))) b71 (fun (u : D) (v : W) => (xTest (forall (Q : Prop), Q -> Q)))
+        (fun (u : D) (v : W) => xTest (keep (pack (ram m) (bx m) u)))
+        (fun (u : D) (v : W) => rDone (keep (pack (ram m) (bx m) u))
+          (hidden (ram m) (bx m) (dev m) (bx m) u (restore m keep hm))))

@@ -1,0 +1,71 @@
+import Footprint
+import FetchView
+import Octets
+
+def FWidth (w : XByte) : Prop :=
+  forall (P : XByte -> Prop), P b01 -> P b02 -> P b04 -> P b08 -> P w
+
+# Least relation containing the listed width/address pairs.
+def FRange (W : Type1) (inc : W -> W) (w : XByte) (a q : W) : Prop :=
+  let p1 := inc a;
+  let p2 := inc p1;
+  let p3 := inc p2;
+  let p4 := inc p3;
+  let p5 := inc p4;
+  let p6 := inc p5;
+  let p7 := inc p6;
+  forall (P : XByte -> W -> Prop),
+    P b01 a ->
+    P b02 a -> P b02 p1 ->
+    P b04 a -> P b04 p1 -> P b04 p2 -> P b04 p3 ->
+    P b08 a -> P b08 p1 -> P b08 p2 -> P b08 p3 -> P b08 p4 -> P b08 p5 -> P b08 p6 -> P b08 p7 ->
+    P w q
+
+theorem fLast8 (W : Type1) (inc : W -> W) (a : W) :
+    FRange W inc b08 a (inc (inc (inc (inc (inc (inc (inc a))))))) :=
+  let p1 := inc a;
+  let p2 := inc p1;
+  let p3 := inc p2;
+  let p4 := inc p3;
+  let p5 := inc p4;
+  let p6 := inc p5;
+  let p7 := inc p6;
+  fun (P : XByte -> W -> Prop)
+    (h0 : P b01 a)
+    (h1 : P b02 a)
+    (h2 : P b02 p1)
+    (h3 : P b04 a)
+    (h4 : P b04 p1)
+    (h5 : P b04 p2)
+    (h6 : P b04 p3)
+    (h7 : P b08 a)
+    (h8 : P b08 p1)
+    (h9 : P b08 p2)
+    (h10 : P b08 p3)
+    (h11 : P b08 p4)
+    (h12 : P b08 p5)
+    (h13 : P b08 p6)
+    (h14 : P b08 p7)
+    => h14
+
+def FOutside (W : Type1) (inc : W -> W) (w : XByte) (a q : W) : Prop :=
+  FRange W inc w a q -> forall (R : Prop), R
+
+def fAway (W : Type1) (inc : W -> W) (win : W -> Prop) : FPermit W :=
+  fun (w : XByte) (a : W) => XPairP (FWidth w) (forall (q : W), win q -> FOutside W inc w a q)
+
+def FKeep (W M : Type1) (byte : M -> W -> XByte) (win : W -> Prop) (image m : M) : Prop :=
+  forall (q : W), win q -> XSameByte (byte m q) (byte image q)
+
+def FWriteLaw (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte) (inc : W -> W) : Prop :=
+  forall (w : XByte) (m : M) (a v q : W), FWidth w -> FOutside W inc w a q ->
+    XSameByte (byte (xWr W M XTest e w m a v) q) (byte m q)
+
+theorem fStores (W M : Type1) (e : XEnv W M XTest) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (law : FWriteLaw W M e byte inc) :
+    FStores W M e (fAway W inc win) (FKeep W M byte win image) :=
+  fun (w : XByte) (m : M) (a v : W) (keep : FKeep W M byte win image m) (ok : fAway W inc win w a) =>
+    ok (FKeep W M byte win image (xWr W M XTest e w m a v))
+      (fun (width : FWidth w) (away : forall (q : W), win q -> FOutside W inc w a q)
+        (q : W) (inside : win q) (P : XByte -> Prop) (h : P (byte (xWr W M XTest e w m a v) q)) =>
+        keep q inside P (law w m a v q width (away q inside) P h))

@@ -38,7 +38,7 @@ class LinkedBytes(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
 
-    def test_raw_state(self):
+    def check_mutations(self, cases, *, unique=True):
         for src in CHECK.parent.glob('*.form'):
             shutil.copyfile(src, self.work / src.name)
 
@@ -46,21 +46,14 @@ class LinkedBytes(unittest.TestCase):
             return subprocess.run(['./form', '--check', self.work / (root + '.form')],
                                   text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-        for root, source, old, new, theorem in [
-            ('SaveGate', 'SaveGate', 'kaSeq W M (kaIP', 'kaSeq W M (kaCS', 'kaTraces'),
-            ('RestoreGate', 'RestoreGate', '(carry cf)', '(carry xFalse)', 'kpPopReady'),
-            ('ModeGate', 'StartupMode', 'sys b04 m a', 'sys b03 m a', 'bzPagesRun'),
-            ('VectorGate', 'EntryImage', 'b6a b00 b6a b00 be9 b29', 'b6a b00 b6a b00 be9 b28', 'kwVector0'),
-            ('EntropyGate', 'EntropyGate', 'a b c d p n s m h (zero n)', 'a b c d n p s m h (zero n)', 'knRungetEntropy'),
-            # These change a shared helper, not just one proof occurrence.
-            ('SaveLayout', 'SaveGate', 'let dst := kDown', 'let dst := kUp', 'fspSaveLayout'),
-            ('VectorLayout', 'VectorGate', 'kAddr W M e b52 b04', 'kAddr W M e b53 b04', 'kvlError'),
-            ('GateEdges', 'GateEdges', 'kAddr W M e b30 b04', 'kAddr W M e b31 b04', 'keSysReady'),
-        ]:
+        for root, source, old, new, theorem in cases:
             with self.subTest(root=root):
                 path = self.work / (source + '.form')
                 original = path.read_text()
-                self.assertIn(old, original)
+                if unique:
+                    self.assertEqual(original.count(old), 1)
+                else:
+                    self.assertIn(old, original)
                 good = check(root)
                 self.assertEqual(good.returncode, 0, good.stdout)
                 try:
@@ -70,6 +63,40 @@ class LinkedBytes(unittest.TestCase):
                     self.assertIn(f'declaration {theorem} failed type checking', bad.stdout)
                 finally:
                     path.write_text(original)
+
+    def test_raw_state(self):
+        self.check_mutations([
+            ('SaveGate', 'SaveGate', 'kaSeq W M (kaIP', 'kaSeq W M (kaCS', 'kaTraces'),
+            ('RestoreGate', 'RestoreGate', '(carry cf)', '(carry xFalse)', 'kpPopReady'),
+            ('ModeGate', 'StartupMode', 'sys b04 m a', 'sys b03 m a', 'bzPagesRun'),
+            ('VectorGate', 'EntryImage', 'b6a b00 b6a b00 be9 b29', 'b6a b00 b6a b00 be9 b28', 'kwVector0'),
+            ('EntropyGate', 'EntropyGate', 'a b c d p n s m h (zero n)', 'a b c d n p s m h (zero n)', 'knRungetEntropy'),
+            # These change a shared helper, not just one proof occurrence.
+            ('SaveLayout', 'SaveGate', 'let dst := kDown', 'let dst := kUp', 'fspSaveLayout'),
+            ('VectorLayout', 'VectorGate', 'kAddr W M e b52 b04', 'kAddr W M e b53 b04', 'kvlError'),
+            ('GateEdges', 'GateEdges', 'kAddr W M e b30 b04', 'kAddr W M e b31 b04', 'keSysReady'),
+        ], unique=False)
+
+    def test_write_guards(self):
+        self.check_mutations([
+            ('PageFrame', 'PageFrame', 'RPut W M keep put ->\n      ok b04 (kgLit',
+             'RPut W M keep put ->\n      ok b01 (kgLit', 'pageFrameSetup'),
+            ('FrameBinary', 'Footprint', 'ok b08 (xAlu W M XTest e b01 bp',
+             'ok b01 (xAlu W M XTest e b01 bp', 'fOpOK'),
+            ('FrameEntry', 'Footprint', 'ok b08 (xAlu W M XTest e b02 sp',
+             'ok b08 (xAlu W M XTest e b02 bp', 'fEnterBareOK'),
+            ('FrameCall', 'Footprint', 'ok b08 (xAlu W M XTest e b02 sp',
+             'ok b04 (xAlu W M XTest e b02 sp', 'fCall0OK'),
+            # LEAVE/RET must not silently gain a store.
+            ('ControlRows', 'ControlRows', 'xResult W M O e k m (xRd',
+             'xResult W M O e k (xWr W M O e b08 m bp ax) (xRd', 'xReturnOK'),
+            ('ModeFrame', 'ModeFrame', '(ok b04 di) ->', '(ok b04 si) ->', 'modeFramePages'),
+            ('RandomFrame', 'RandomFrame', '(permit : ok b01 di), Q)',
+             '(permit : ok b01 si), Q)', 'randomFrameentropyByte'),
+            ('DispatchFrame', 'DispatchFrame', 'keep (out b20 a v)', 'keep a', 'dispatchFrameTrap'),
+            ('SaveFrame', 'SaveFrame', 'ok b08 (kDown W M e cursor)',
+             'ok b08 (kUp W M e cursor)', 'SaveFrameSys'),
+        ])
 
     def check(self, path, *, kernel=False, script=CHECK, error=None):
         args = ['kernel', path] if kernel else ['linux', path, 'CloseProbe']
@@ -138,6 +165,15 @@ class LinkedBytes(unittest.TestCase):
                 file.write_text(body.replace(before, after))
                 self.check(LINUX, script=script, error=PROOF)
                 file.write_text(body)
+        # A false receipt tying this real row to an empty mask must fail
+        # even when the bytes and the library themselves are unchanged.
+        quote = script.parent / 'QuoteRows.awk'
+        original = quote.read_text()
+        pos = '    emit("FReady "'
+        self.assertEqual(original.count(pos), 1)
+        quote.write_text(original.replace(pos, '    guard="fNone"\n' + pos))
+        self.check(LINUX, script=script, error=PROOF)
+        quote.write_text(original)
         self.check(LINUX, script=script)
 
     def test_publisher(self):

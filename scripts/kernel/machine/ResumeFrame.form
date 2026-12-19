@@ -1,0 +1,168 @@
+import RawFrame
+import ResumeGate
+
+# ZF selection preserves truth when both continuations hold.
+def ResumeFrameChoice (F : Type1) (choose : F -> XTest -> XTest -> XTest) : Prop :=
+  forall (f : F) (a b : XTest), xHolds a -> xHolds b -> xHolds (choose f a b)
+
+# Both writes of flags use the same incoming slot permission.
+def ResumeFrameMask (W M F : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (choose : F -> XTest -> XTest -> XTest) (frame : W -> W -> W) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let addr := kSlot W M e (frame sp di);
+    forall (P : Prop), (RPut W M keep put -> ResumeFrameChoice F choose ->
+      ok b08 (addr b90) -> ok b08 (addr ba8) -> ok b08 (addr b98) -> P) -> P
+
+theorem resumeFrameResumeBranches (W M : Type1) (F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit)
+    (ok : FPermit W) (keep : M -> Prop) (store : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (h : keep m)
+      (hidden : RPut W M keep put) (branch : ResumeFrameChoice F choose)
+           (hc : ok b08 (kSlot W M e sp b90)) (hs : ok b08 (kSlot W M e sp ba8)) (hf : ok b08 (kSlot W M e sp b98)) :
+    xHolds ((kAfter W M e (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf) :=
+    let addr := kSlot W M e sp;
+        let lit := kLit W M e;
+        let read := fun (off : XByte) => kLoad W M e m (addr off);
+        let tag := get b0c m;
+        let regs := put b0c m tag;
+        let saved := hidden b0c m tag h;
+        let wr := kStore W M e;
+        let masked := band (read b98) (lit (xS32 bd5 b0d b25 b00));
+        let clean := bor masked (lit (xS32 b02 b02 b00 b00));
+        let finish := fun (target cs ss fl : W) =>
+          let first := wr regs (addr b90) cs;
+          let second := wr first (addr ba8) ss;
+          let third := wr second (addr b98) masked;
+          let last := wr third (addr b98) fl;
+          branch (cmp target (kAddr W M e b0b b02)) (xTest (keep regs)) (xTest (keep last)) saved
+            (store b08 third (addr b98) fl (store b08 second (addr b98) masked
+              (store b08 first (addr ba8) ss (store b08 regs (addr b90) cs saved hc) hs) hf) hf);
+        let result := fun (target cs ss fl : W) =>
+          let first := wr regs (addr b90) cs;
+          let second := wr first (addr ba8) ss;
+          let third := wr second (addr b98) masked;
+          choose (cmp target (kAddr W M e b0b b02)) (xTest (keep regs)) (xTest (keep (wr third (addr b98) fl)));
+        let fatal := finish (lit (tvPc b0b b02)) (read b90) (read ba8) (read b98);
+        let fatalTest := result (lit (tvPc b0b b02)) (read b90) (read ba8) (read b98);
+        let slow := finish (lit (tvPc b7a b05)) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let slowTest := result (lit (tvPc b7a b05)) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let fast := finish (kAddr W M e b7b b05) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let fastTest := result (kAddr W M e b7b b05) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let r13 := get b0d m;
+        let r15 := get b0f m;
+        let limit := lit (xS32 b00 b01 b00 b00);
+        let fold := fun (ft st bt : XTest) (fp : xHolds ft) (spProof : xHolds st) (bpProof : xHolds bt) =>
+        let step0 := branch (logic (band r15 (lit (xS32 b28 bf5 bff bff)))) ft st fp spProof;
+        let step0Test := choose (logic (band r15 (lit (xS32 b28 bf5 bff bff)))) ft st;
+        let step1 := branch (cmp r15 (read b20)) step0Test st step0 spProof;
+        let step1Test := choose (cmp r15 (read b20)) step0Test st;
+        let step2 := branch (cmp r15 clean) step1Test st step1 spProof;
+        let step2Test := choose (cmp r15 clean) step1Test st;
+        let step3 := branch (cmp r15 (read b98)) step2Test st step2 spProof;
+        let step3Test := choose (cmp r15 (read b98)) step2Test st;
+        let step4 := branch (cmp (get b0e m) (read ba0)) step3Test st step3 spProof;
+        let step4Test := choose (cmp (get b0e m) (read ba0)) step3Test st;
+        let step5 := branch (cmp r13 (read b60)) step4Test st step4 spProof;
+        let step5Test := choose (cmp r13 (read b60)) step4Test st;
+        let step6 := branch (cmp r13 (read b88)) step5Test st step5 spProof;
+        let step6Test := choose (cmp r13 (read b88)) step5Test st;
+        let step7 := branch (cmp (read b78) limit) step6Test st step6 spProof;
+        let step7Test := choose (cmp (read b78) limit) step6Test st;
+        let step8 := branch (cmp tag limit) step7Test st step7 spProof;
+        let step8Test := choose (cmp tag limit) step7Test st;
+        let step9 := branch (shift (bor (read b88) (read ba0)) (lit (xS8 b2f))) step8Test bt step8 bpProof;
+        let step9Test := choose (shift (bor (read b88) (read ba0)) (lit (xS8 b2f))) step8Test bt;
+        let step10 := branch (cmp (read b90) (lit (xS8 b23))) step9Test bt step9 bpProof;
+        step10;
+        fold fastTest slowTest fatalTest fast slow fatal
+
+theorem resumeFrameResume (W M : Type1) (F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) :
+    RPlan W M e (kAfter W M e (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF)
+      (ResumeFrameMask W M F e put choose (kvSP W)) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (store : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (h : keep m)
+      (g : (ResumeFrameMask W M F e put choose (kvSP W)) ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+      (returned : xHolds ((kAfter W M e (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    g (xHolds ((kAfter W M e (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (resumeFrameResumeBranches W M F e get put band bor shr cmp logic shift choose setC clearC carry ok keep store m bp sp pc ax di si dx cx r8 r9 cf zf h)
+
+theorem resumeFrameEnterBranches (W M : Type1) (F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit)
+    (ok : FPermit W) (keep : M -> Prop) (store : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (h : keep m)
+      (hidden : RPut W M keep put) (branch : ResumeFrameChoice F choose)
+           (hc : ok b08 (kSlot W M e di b90)) (hs : ok b08 (kSlot W M e di ba8)) (hf : ok b08 (kSlot W M e di b98)) :
+    xHolds ((kAfter W M e (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf) :=
+    let addr := kSlot W M e di;
+        let lit := kLit W M e;
+        let read := fun (off : XByte) => kLoad W M e m (addr off);
+        let tag := lit xZero;
+        let regs := put b0c m tag;
+        let saved := hidden b0c m tag h;
+        let wr := kStore W M e;
+        let masked := band (read b98) (lit (xS32 bd5 b0d b25 b00));
+        let clean := bor masked (lit (xS32 b02 b02 b00 b00));
+        let finish := fun (target cs ss fl : W) =>
+          let first := wr regs (addr b90) cs;
+          let second := wr first (addr ba8) ss;
+          let third := wr second (addr b98) masked;
+          let last := wr third (addr b98) fl;
+          branch (cmp target (kAddr W M e b0b b02)) (xTest (keep regs)) (xTest (keep last)) saved
+            (store b08 third (addr b98) fl (store b08 second (addr b98) masked
+              (store b08 first (addr ba8) ss (store b08 regs (addr b90) cs saved hc) hs) hf) hf);
+        let result := fun (target cs ss fl : W) =>
+          let first := wr regs (addr b90) cs;
+          let second := wr first (addr ba8) ss;
+          let third := wr second (addr b98) masked;
+          choose (cmp target (kAddr W M e b0b b02)) (xTest (keep regs)) (xTest (keep (wr third (addr b98) fl)));
+        let fatal := finish (lit (tvPc b0b b02)) (read b90) (read ba8) (read b98);
+        let fatalTest := result (lit (tvPc b0b b02)) (read b90) (read ba8) (read b98);
+        let slow := finish (lit (tvPc b7a b05)) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let slowTest := result (lit (tvPc b7a b05)) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let fast := finish (kAddr W M e b7b b05) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let fastTest := result (kAddr W M e b7b b05) (lit (xS8 b23)) (lit (xS8 b1b)) clean;
+        let r13 := get b0d m;
+        let r15 := get b0f m;
+        let limit := lit (xS32 b00 b01 b00 b00);
+        let fold := fun (ft st bt : XTest) (fp : xHolds ft) (spProof : xHolds st) (bpProof : xHolds bt) =>
+        let step0 := branch (logic (band r15 (lit (xS32 b28 bf5 bff bff)))) ft st fp spProof;
+        let step0Test := choose (logic (band r15 (lit (xS32 b28 bf5 bff bff)))) ft st;
+        let step1 := branch (cmp r15 (read b20)) step0Test st step0 spProof;
+        let step1Test := choose (cmp r15 (read b20)) step0Test st;
+        let step2 := branch (cmp r15 clean) step1Test st step1 spProof;
+        let step2Test := choose (cmp r15 clean) step1Test st;
+        let step3 := branch (cmp r15 (read b98)) step2Test st step2 spProof;
+        let step3Test := choose (cmp r15 (read b98)) step2Test st;
+        let step4 := branch (cmp (get b0e m) (read ba0)) step3Test st step3 spProof;
+        let step4Test := choose (cmp (get b0e m) (read ba0)) step3Test st;
+        let step5 := branch (cmp r13 (read b60)) step4Test st step4 spProof;
+        let step5Test := choose (cmp r13 (read b60)) step4Test st;
+        let step6 := branch (cmp r13 (read b88)) step5Test st step5 spProof;
+        let step6Test := choose (cmp r13 (read b88)) step5Test st;
+        let step7 := branch (cmp (read b78) limit) step6Test st step6 spProof;
+        let step7Test := choose (cmp (read b78) limit) step6Test st;
+        let step8 := branch (cmp tag limit) step7Test st step7 spProof;
+        let step8Test := choose (cmp tag limit) step7Test st;
+        let step9 := branch (shift (bor (read b88) (read ba0)) (lit (xS8 b2f))) step8Test bt step8 bpProof;
+        step9;
+        fold fastTest slowTest fatalTest fast slow fatal
+
+theorem resumeFrameEnter (W M : Type1) (F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) :
+    RPlan W M e (kAfter W M e (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF)
+      (ResumeFrameMask W M F e put choose (kvDI W)) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (store : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (h : keep m)
+      (g : (ResumeFrameMask W M F e put choose (kvDI W)) ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+      (returned : xHolds ((kAfter W M e (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    g (xHolds ((kAfter W M e (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (resumeFrameEnterBranches W M F e get put band bor shr cmp logic shift choose setC clearC carry ok keep store m bp sp pc ax di si dx cx r8 r9 cf zf h)

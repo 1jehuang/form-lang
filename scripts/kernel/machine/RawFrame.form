@@ -1,0 +1,42 @@
+import Footprint
+import GateState
+import FetchView
+
+# Device fields share the state type with RAM. Their laws must state
+# explicitly which changes leave the protected RAM predicate intact.
+def RPut (W M : Type1) (keep : M -> Prop) (put : KPut W M) : Prop :=
+  forall (tag : XByte) (m : M) (v : W), keep m -> keep (put tag m v)
+
+def RBit (x : XBit) : Prop := forall (P : XBit -> Prop), P xTrue -> P xFalse -> P x
+
+def RMask (W M : Type1) : Type2 := FPermit W -> (M -> Prop) -> M ->
+  W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> XBit -> XBit -> Prop
+
+def rYes (W M : Type1) : XOut W M XTest :=
+  fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    xTest (forall (Q : Prop), Q -> Q)
+
+def rKeep (W M : Type1) (keep : M -> Prop) : XOut W M XTest :=
+  fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) => xTest (keep m)
+
+# A real return establishes keep. A non-returning port need not be
+# turned into a fictitious successor. No execution or fetch premise.
+def RSafe (W M : Type1) (keep : M -> Prop) (s : XState W M) : Prop :=
+  xHolds (s (rYes W M)) -> xHolds (s (rKeep W M keep))
+
+def RPlan (W M : Type1) (e : XEnv W M XTest) (p : KOp W M) (g : RMask W M) : Prop :=
+  forall (ok : FPermit W) (keep : M -> Prop), FStores W M e ok keep ->
+    forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+      keep m -> g ok keep m bp sp pc ax di si dx cx r8 r9 cf zf ->
+      RSafe W M keep (fun (k : XOut W M XTest) => p k m bp sp pc ax di si dx cx r8 r9 cf zf)
+
+theorem rDone (P : Prop) (h : P) : (forall (Q : Prop), Q -> Q) -> P :=
+  fun (v : forall (Q : Prop), Q -> Q) => h
+
+theorem rAt (W M : Type1) (keep : M -> Prop) (s : XState W M) (proof : RSafe W M keep s)
+    (m : M) (pc : W) (loc : XLocated W M s m pc) : keep m :=
+  loc (fun (a : M) (q : W) => xTest (keep a)) xHolds
+    (proof (loc (fun (a : M) (q : W) => xTest (forall (P : Prop), P -> P))
+      (fun (t : XTest) => xHolds t -> xHolds (s (rYes W M)))
+      (fun (h : xHolds (s (rYes W M))) => h)
+      (fun (P : Prop) (p : P) => p)))

@@ -101,7 +101,9 @@ objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
 [scalar RV64 payloads](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
 forms part of the supervisor text. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
 joins these code paths from the loaded entry under explicit fetch, ABI,
-memory and hardware conditions. It does not prove those conditions hold
+memory and hardware conditions. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
+derives live code preservation from per-visit write permissions and the
+primitive hardware laws. It does not prove those conditions hold
 for every device, request or reachable state. A source pin protects the
 proof files and the quotation scripts, not the candidate ELF. A correct pin cannot substitute for a
 successful Form check. See [native byte proofs](MACHINE-PROOFS.md#native-linked-x86-64).

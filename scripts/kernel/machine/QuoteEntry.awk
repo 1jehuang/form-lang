@@ -21,7 +21,7 @@ function entryCall(pc,name,    target,d,loc,stmt) {
     # Both handoffs have a live RDI. Unlike ordinary zero-argument calls,
     # retain the incoming register file across the bare CALL instruction.
     loc=site(pc,5); stmt="(sCall0 (xS32 " d "))"
-    emit("XReady " loc " xId xId " stmt " := xReady " loc " xId xId " stmt         " (xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")) (xReadsId " stmt ") xVisibleId")
+    emit("FReady " loc " xId xId " stmt " fTop := fClaim " loc " xId xId " stmt " fTop"         " (xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")) (xReadsId " stmt ") xVisibleId (fDirectOK (xS32 " d "))")
     entryNext=pc+5
 }
 function entryProof(first,    name,i) {

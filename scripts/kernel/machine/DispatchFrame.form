@@ -1,0 +1,83 @@
+import RawFrame
+import DispatchGate
+
+# Each JNE selects between two independently protected alternatives.
+theorem dispatchFrameSplit (z : XBit) (hz : RBit z) (a b : XTest)
+    (ha : xHolds a) (hb : xHolds b) : xHolds (z XTest a b) :=
+  hz (fun (u : XBit) => xHolds (u XTest a b)) ha hb
+
+# The PIC command is the sole port effect. Only timer INC writes RAM.
+def DispatchFramePort (W M : Type1) (keep : M -> Prop) (out : XByte -> M -> W -> M) : Prop :=
+  forall (a : M) (v : W), keep a -> keep (out b20 a v)
+
+def DispatchFrameEq (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (a b : W), RBit (xEq W M XTest e a b)
+
+def dispatchFrameTrapMask (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (DispatchFrameEq W M e -> DispatchFramePort W M keep out -> ok b08 (kLit W M e (xS32 b20 bd0 b16 b00)) -> P) -> P
+
+theorem dispatchFrameTrap (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    RPlan W M e (kdTrapOp W M e get put out) (dispatchFrameTrapMask W M e get put out) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (guard : dispatchFrameTrapMask W M e get put out ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let goal := xHolds (kdTrapOp W M e get put out (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf);
+    fun (returned : xHolds (kdTrapOp W M e get put out (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    guard goal (fun (bits : DispatchFrameEq W M e) (port : DispatchFramePort W M keep out) (allowed : ok b08 (kLit W M e (xS32 b20 bd0 b16 b00))) =>
+    let hi := xAlu W M XTest e b04 ax (kLit W M e (x8 b00 bff bff bff bff bff bff bff));
+    let al := kAdd W M e hi (kLit W M e (xS8 b20));
+    let t := out b20 m al;
+    let ht := port m al hm;
+    let a := kLit W M e (xS32 b20 bd0 b16 b00);
+    let v := kAdd W M e (kLoad W M e t a) (kLit W M e (xS8 b01));
+    let vec := kLoad W M e m (kSlot W M e sp b78);
+    let irq := kLit W M e (xS8 b20);
+    let cs := kLoad W M e t (kSlot W M e sp b90);
+    let sel := kLit W M e (xS8 b08);
+    let z := xEq W M XTest e cs sel;
+    let inc := xTest (keep (kStore W M e t a v));
+    dispatchFrameSplit (xEq W M XTest e vec irq) (bits vec irq)
+      (z XTest inc (xTest (keep t))) (xTest (keep m))
+      (dispatchFrameSplit z (bits cs sel) inc (xTest (keep t))
+        (stores b08 t a v ht allowed) ht) hm)
+
+def dispatchFrameDispatchMask (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (DispatchFrameEq W M e -> RPut W M keep put -> P) -> P
+
+theorem dispatchFrameDispatch (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    RPlan W M e (kdDispatchOp W M e get put out) (dispatchFrameDispatchMask W M e get put out) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (guard : dispatchFrameDispatchMask W M e get put out ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let goal := xHolds (kdDispatchOp W M e get put out (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf);
+    fun (returned : xHolds (kdDispatchOp W M e get put out (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    guard goal (fun (bits : DispatchFrameEq W M e) (hidden : RPut W M keep put) =>
+    let v := kLoad W M e m (kSlot W M e sp b78);
+    let t := put b0c m v;
+    let ht := hidden b0c m v hm;
+    let code := kLoad W M e t (kSlot W M e sp b70);
+    let sys := kLit W M e (xS8 b0f);
+    let zero := kLit W M e xZero;
+    dispatchFrameSplit (xEq W M XTest e code sys) (bits code sys)
+      (xTest (keep (put b0c t zero))) (xTest (keep t)) (hidden b0c t zero ht) ht)
+
+def dispatchFrameSnapshotMask (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RPut W M keep put -> P) -> P
+
+theorem dispatchFrameSnapshot (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    RPlan W M e (kdSnapshotOp W M e get put out) (dispatchFrameSnapshotMask W M e get put out) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (guard : dispatchFrameSnapshotMask W M e get put out ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let goal := xHolds (kdSnapshotOp W M e get put out (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf);
+    fun (returned : xHolds (kdSnapshotOp W M e get put out (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) =>
+    guard goal (fun (hidden : RPut W M keep put) =>
+    let i := kLoad W M e m (kSlot W M e sp b88);
+    let u := put b0d m i;
+    let j := kLoad W M e u (kSlot W M e sp ba0);
+    let t := put b0e u j;
+    let v := kLoad W M e t (kSlot W M e sp b98);
+    hidden b0f t v (hidden b0e u j (hidden b0d m i hm)))

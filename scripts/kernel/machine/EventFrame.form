@@ -1,0 +1,91 @@
+import RawFrame
+import GateEvents
+
+# The user effect preserves protected RAM. The snapshot must be a register tuple.
+def EventFrameInstall (M W : Type1) (keep : M -> Prop) (install : M -> W -> M) : Prop :=
+  forall (s : M) (v : W), keep s -> keep (install s v)
+
+# User: eliminate the snapshot into its concrete registers.
+def eventFrameUserMask (W M : Type1) (e : XEnv W M XTest) (apply : M -> M) (resume : KSnapshot W) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), ((forall (s : M), keep s -> keep (apply s)) ->
+      (forall (P : KSnapshot W -> Prop), (forall (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit), P (keRegs W bp sp pc ax di si dx cx r8 r9 cf zf)) -> P resume) -> Q) -> Q
+
+theorem eventFrameUser (W M : Type1) (e : XEnv W M XTest) (apply : M -> M) (resume : KSnapshot W) :
+    RPlan W M e (keUser W M apply resume) (eventFrameUserMask W M e apply resume) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+      (maskProof : eventFrameUserMask W M e apply resume ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    maskProof (RSafe W M keep (fun (k : XOut W M XTest) => keUser W M apply resume k m bp sp pc ax di si dx cx r8 r9 cf zf)) (fun (user : forall (s : M), keep s -> keep (apply s))
+        (snapProof : forall (P : KSnapshot W -> Prop), (forall (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit), P (keRegs W bp sp pc ax di si dx cx r8 r9 cf zf)) -> P resume) =>
+      snapProof (fun (u : KSnapshot W) => RSafe W M keep (fun (k : XOut W M XTest) => u XTest (k (apply m))))
+        (fun (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) => rDone (keep (apply m)) (user m hm)))
+
+# SYSCALL updates hidden fields only.
+def eventFrameSysFrameMask (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (RPut W M keep put -> EventFrameInstall M W keep install -> Q) -> Q
+
+theorem eventFrameSysFrame (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) :
+    RPlan W M e (keSysFrame W M e put flags install) (eventFrameSysFrameMask W M e put flags install) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+      (maskProof : eventFrameSysFrameMask W M e put flags install ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let targetProp := xHolds (keSysFrame W M e put flags install (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf);
+    rDone targetProp (maskProof targetProp (fun (hidden : RPut W M keep put) (mode : EventFrameInstall M W keep install) =>
+      let raw := flags m cf zf;
+      let z := keWord W M e b00;
+      let saved := put b0b m raw;
+      let active := install saved raw;
+      hidden b11 (put b10 active z) z (hidden b10 active z (mode saved raw (hidden b0b m raw hm)))))
+
+# IrqFrame: local closure laws only. IRQ permits the sixth word only on error delivery.
+def eventFrameIrqFrameMask (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) (j code : W) (err : XBit) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let top := kLit W M e (x8 b00 bd0 b16 b00 b00 b00 b00 b00);
+    let ss := kSub W M e top (keWord W M e b08);
+    let stack := kSub W M e ss (keWord W M e b08);
+    let fl := kSub W M e stack (keWord W M e b08);
+    let cs := kSub W M e fl (keWord W M e b08);
+    let ip := kSub W M e cs (keWord W M e b08);
+    let ec := kSub W M e ip (keWord W M e b08);
+    forall (Q : Prop), (RPut W M keep put -> EventFrameInstall M W keep install ->
+      ok b08 ss -> ok b08 stack -> ok b08 fl -> ok b08 cs -> ok b08 ip ->
+      RBit err -> xHolds (err XTest (xTest (ok b08 ec)) (xTest (forall (Q : Prop), Q -> Q))) -> Q) -> Q
+
+theorem eventFrameIrqFrame (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) (j code : W) (err : XBit) :
+    RPlan W M e (keIrqFrame W M e put flags install j code err) (eventFrameIrqFrameMask W M e put flags install j code err) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+      (maskProof : eventFrameIrqFrameMask W M e put flags install j code err ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let top := kLit W M e (x8 b00 bd0 b16 b00 b00 b00 b00 b00);
+    let ss := kSub W M e top (keWord W M e b08);
+    let stack := kSub W M e ss (keWord W M e b08);
+    let fl := kSub W M e stack (keWord W M e b08);
+    let cs := kSub W M e fl (keWord W M e b08);
+    let ip := kSub W M e cs (keWord W M e b08);
+    let ec := kSub W M e ip (keWord W M e b08);
+    let targetProp := xHolds (keIrqFrame W M e put flags install j code err (rKeep W M keep) m bp sp pc ax di si dx cx r8 r9 cf zf);
+    fun (returned : xHolds (keIrqFrame W M e put flags install j code err (rYes W M) m bp sp pc ax di si dx cx r8 r9 cf zf)) => (maskProof targetProp (fun (hidden : RPut W M keep put) (mode : EventFrameInstall M W keep install)
+        (pss : ok b08 ss) (pstack : ok b08 stack) (pfl : ok b08 fl) (pcs : ok b08 cs) (pip : ok b08 ip)
+        (bit : RBit err) =>
+      let raw := flags m cf zf;
+      let z := keWord W M e b00;
+      let atss := kStore W M e m ss (keWord W M e b1b);
+      let hss := stores b08 m ss (keWord W M e b1b) hm pss;
+      let atstack := kStore W M e atss stack sp;
+      let hstack := stores b08 atss stack sp hss pstack;
+      let atfl := kStore W M e atstack fl raw;
+      let hfl := stores b08 atstack fl raw hstack pfl;
+      let atcs := kStore W M e atfl cs (keWord W M e b23);
+      let hcs := stores b08 atfl cs (keWord W M e b23) hfl pcs;
+      let atip := kStore W M e atcs ip pc;
+      let hip := stores b08 atcs ip pc hcs pip;
+      let enter := fun (s : M) => put b10 (install s raw) z;
+      let finish := fun (s : M) (hs : keep s) => hidden b10 (install s raw) z (mode s raw hs);
+      let atec := kStore W M e atip ec code;
+      bit (fun (b : XBit) =>
+        xHolds (b XTest (xTest (ok b08 ec)) (xTest (forall (Q : Prop), Q -> Q))) ->
+        xHolds (b XTest (xTest (keep (enter atec))) (xTest (keep (enter atip)))))
+        (fun (pec : ok b08 ec) => finish atec (stores b08 atip ec code hip pec))
+        (fun (unused : forall (Q : Prop), Q -> Q) => finish atip hip)))
