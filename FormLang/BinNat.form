@@ -311,3 +311,93 @@ theorem eqF_sound : forall (k : Nat), EqS k :=
             (@eq_symm Nat (val b) (add (bval (low b)) (twice (val (shr b)))) (val_split b))))
 theorem neq_sound (a b : N) (h : Holds (neq a b)) : Eq Nat (val a) (val b) :=
   eqF_sound (add (nlen a) (nlen b)) a b (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b)) h
+
+# ---------------------------------------------------------------------------
+# Subtraction with borrow.
+def pow2 : Nat -> Nat := natRec (fun (x : Nat) => Nat) one (fun (x r : Nat) => twice r)
+def SR : Type := %type
+def mkSR : N -> Bit -> SR := %ctor
+def srRec : forall (C : SR -> Type), (forall (n : N) (b : Bit), C (mkSR n b)) -> forall (s : SR), C s := %rec
+def sres : SR -> N := srRec (fun (s : SR) => N) (fun (n : N) (b : Bit) => n)
+def sbor : SR -> Bit := srRec (fun (s : SR) => Bit) (fun (n : N) (b : Bit) => b)
+def bor : Bit -> Bit -> Bit -> Bit := fun (x y z : Bit) => maj (notB x) y z
+def subF : Nat -> N -> N -> Bit -> SR := natRec (fun (k : Nat) => N -> N -> Bit -> SR)
+  (fun (a b : N) (c : Bit) => mkSR nz c)
+  (fun (k : Nat) (r : N -> N -> Bit -> SR) (a b : N) (c : Bit) =>
+    (fun (q : SR) => mkSR (ncons (xor3 (low a) (low b) c) (sres q)) (sbor q)) (r (shr a) (shr b) (bor (low a) (low b) c)))
+
+theorem bit_sub : forall (x y z : Bit), Eq Nat (add (add (bval (xor3 x y z)) (bval y)) (bval z)) (add (bval x) (twice (bval (bor x y z)))) :=
+  bitInd (fun (x : Bit) => forall (y z : Bit), Eq Nat (add (add (bval (xor3 x y z)) (bval y)) (bval z)) (add (bval x) (twice (bval (bor x y z)))))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Nat (add (add (bval (xor3 yes y z)) (bval y)) (bval z)) (add one (twice (bval (bor yes y z)))))
+      (bitInd (fun (z : Bit) => Eq Nat (add (add (bval (xor3 yes yes z)) one) (bval z)) (add one (twice (bval (bor yes yes z))))) (eq_refl three) (eq_refl one))
+      (bitInd (fun (z : Bit) => Eq Nat (add (add (bval (xor3 yes no z)) zero) (bval z)) (add one (twice (bval (bor yes no z))))) (eq_refl one) (eq_refl one)))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Nat (add (add (bval (xor3 no y z)) (bval y)) (bval z)) (add zero (twice (bval (bor no y z)))))
+      (bitInd (fun (z : Bit) => Eq Nat (add (add (bval (xor3 no yes z)) one) (bval z)) (add zero (twice (bval (bor no yes z))))) (eq_refl two) (eq_refl two))
+      (bitInd (fun (z : Bit) => Eq Nat (add (add (bval (xor3 no no z)) zero) (bval z)) (add zero (twice (bval (bor no no z))))) (eq_refl two) (eq_refl zero)))
+theorem pick_twice (P : Nat) : forall (b : Bit), Eq Nat (pick Nat b (twice P) zero) (twice (pick Nat b P zero)) :=
+  bitInd (fun (b : Bit) => Eq Nat (pick Nat b (twice P) zero) (twice (pick Nat b P zero))) (eq_refl (twice P)) (eq_refl zero)
+
+theorem borrow_step (D L C A M R S T Q : Nat) (hb : Eq Nat (add (add D L) C) (add A (twice M))) (ih : Eq Nat (add (add R S) M) (add T Q)) :
+    Eq Nat (add (add (add D (twice R)) (add L (twice S))) C) (add (add A (twice T)) (twice Q)) :=
+  @eq_trans Nat (add (add (add D (twice R)) (add L (twice S))) C) (add (add (add D L) (add (twice R) (twice S))) C) (add (add A (twice T)) (twice Q))
+    (@eq_congr Nat Nat (add (add D (twice R)) (add L (twice S))) (add (add D L) (add (twice R) (twice S))) (fun (z : Nat) => add z C) (add4 D (twice R) L (twice S)))
+  (@eq_trans Nat (add (add (add D L) (add (twice R) (twice S))) C) (add (add (add D L) C) (add (twice R) (twice S))) (add (add A (twice T)) (twice Q))
+    (swap23 (add D L) (add (twice R) (twice S)) C)
+  (@eq_trans Nat (add (add (add D L) C) (add (twice R) (twice S))) (add (add A (twice M)) (add (twice R) (twice S))) (add (add A (twice T)) (twice Q))
+    (@eq_congr Nat Nat (add (add D L) C) (add A (twice M)) (fun (z : Nat) => add z (add (twice R) (twice S))) hb)
+  (@eq_trans Nat (add (add A (twice M)) (add (twice R) (twice S))) (add A (add (twice M) (add (twice R) (twice S)))) (add (add A (twice T)) (twice Q))
+    (nat_add_assoc A (twice M) (add (twice R) (twice S)))
+  (@eq_trans Nat (add A (add (twice M) (add (twice R) (twice S)))) (add A (twice (add (add R S) M))) (add (add A (twice T)) (twice Q))
+    (@eq_congr Nat Nat (add (twice M) (add (twice R) (twice S))) (twice (add (add R S) M)) (add A)
+      (@eq_trans Nat (add (twice M) (add (twice R) (twice S))) (add (add (twice R) (twice S)) (twice M)) (twice (add (add R S) M))
+        (nat_add_comm (twice M) (add (twice R) (twice S)))
+        (@eq_symm Nat (twice (add (add R S) M)) (add (add (twice R) (twice S)) (twice M))
+          (@eq_trans Nat (twice (add (add R S) M)) (add (twice (add R S)) (twice M)) (add (add (twice R) (twice S)) (twice M))
+            (twice_add (add R S) M)
+            (@eq_congr Nat Nat (twice (add R S)) (add (twice R) (twice S)) (fun (z : Nat) => add z (twice M)) (twice_add R S))))))
+  (@eq_trans Nat (add A (twice (add (add R S) M))) (add A (twice (add T Q))) (add (add A (twice T)) (twice Q))
+    (@eq_congr Nat Nat (add (add R S) M) (add T Q) (fun (z : Nat) => add A (twice z)) ih)
+  (@eq_trans Nat (add A (twice (add T Q))) (add A (add (twice T) (twice Q))) (add (add A (twice T)) (twice Q))
+    (@eq_congr Nat Nat (twice (add T Q)) (add (twice T) (twice Q)) (add A) (twice_add T Q))
+    (@eq_symm Nat (add (add A (twice T)) (twice Q)) (add A (add (twice T) (twice Q))) (nat_add_assoc A (twice T) (twice Q)))))))))
+
+def SubInv : Nat -> N -> N -> Bit -> SR -> Prop := fun (k : Nat) (a b : N) (c : Bit) (q : SR) =>
+  Eq Nat (add (add (val (sres q)) (val b)) (bval c)) (add (val a) (pick Nat (sbor q) (pow2 k) zero))
+def SubS : Nat -> Prop := fun (k : Nat) => forall (a b : N) (c : Bit), Holds (leb (nlen a) k) -> Holds (leb (nlen b) k) -> SubInv k a b c (subF k a b c)
+theorem subF_sound : forall (k : Nat), SubS k :=
+  natInd SubS
+    (fun (a b : N) (c : Bit) (ha : Holds (leb (nlen a) zero)) (hb : Holds (leb (nlen b) zero)) =>
+      @eq_subst Nat zero (val a) (fun (z : Nat) => Eq Nat (add (add zero (val b)) (bval c)) (add z (pick Nat c one zero))) (@eq_symm Nat (val a) zero (len0 a ha))
+        (@eq_subst Nat zero (val b) (fun (z : Nat) => Eq Nat (add (add zero z) (bval c)) (add zero (pick Nat c one zero))) (@eq_symm Nat (val b) zero (len0 b hb))
+          (eq_refl (add zero (bval c)))))
+    (fun (k : Nat) (ih : SubS k) (a b : N) (c : Bit) (ha : Holds (leb (nlen a) (succ k))) (hb : Holds (leb (nlen b) (succ k))) =>
+      @eq_trans Nat
+          (add (add (val (ncons (xor3 (low a) (low b) c) (sres (subF k (shr a) (shr b) (bor (low a) (low b) c))))) (val b)) (bval c))
+          (add (add (add (bval (xor3 (low a) (low b) c)) (twice (val (sres (subF k (shr a) (shr b) (bor (low a) (low b) c)))))) (add (bval (low b)) (twice (val (shr b))))) (bval c))
+          (add (val a) (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (twice (pow2 k)) zero))
+          (@eq_subst Nat (add (bval (low b)) (twice (val (shr b)))) (val b)
+            (fun (z : Nat) => Eq Nat (add (add (val (ncons (xor3 (low a) (low b) c) (sres (subF k (shr a) (shr b) (bor (low a) (low b) c))))) z) (bval c))
+              (add (add (add (bval (xor3 (low a) (low b) c)) (twice (val (sres (subF k (shr a) (shr b) (bor (low a) (low b) c)))))) (add (bval (low b)) (twice (val (shr b))))) (bval c)))
+            (@eq_symm Nat (val b) (add (bval (low b)) (twice (val (shr b)))) (val_split b))
+            (@eq_congr Nat Nat (val (ncons (xor3 (low a) (low b) c) (sres (subF k (shr a) (shr b) (bor (low a) (low b) c)))))
+              (add (bval (xor3 (low a) (low b) c)) (twice (val (sres (subF k (shr a) (shr b) (bor (low a) (low b) c))))))
+              (fun (z : Nat) => add (add z (add (bval (low b)) (twice (val (shr b))))) (bval c))
+              (val_cons (xor3 (low a) (low b) c) (sres (subF k (shr a) (shr b) (bor (low a) (low b) c))))))
+          (@eq_subst Nat (add (bval (low a)) (twice (val (shr a)))) (val a)
+            (fun (z : Nat) => Eq Nat
+              (add (add (add (bval (xor3 (low a) (low b) c)) (twice (val (sres (subF k (shr a) (shr b) (bor (low a) (low b) c)))))) (add (bval (low b)) (twice (val (shr b))))) (bval c))
+              (add z (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (twice (pow2 k)) zero)))
+            (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
+            (@eq_subst Nat (twice (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (pow2 k) zero))
+              (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (twice (pow2 k)) zero)
+              (fun (z : Nat) => Eq Nat
+                (add (add (add (bval (xor3 (low a) (low b) c)) (twice (val (sres (subF k (shr a) (shr b) (bor (low a) (low b) c)))))) (add (bval (low b)) (twice (val (shr b))))) (bval c))
+                (add (add (bval (low a)) (twice (val (shr a)))) z))
+              (@eq_symm Nat (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (twice (pow2 k)) zero)
+                (twice (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (pow2 k) zero))
+                (pick_twice (pow2 k) (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c)))))
+              (borrow_step (bval (xor3 (low a) (low b) c)) (bval (low b)) (bval c) (bval (low a)) (bval (bor (low a) (low b) c))
+                (val (sres (subF k (shr a) (shr b) (bor (low a) (low b) c)))) (val (shr b)) (val (shr a))
+                (pick Nat (sbor (subF k (shr a) (shr b) (bor (low a) (low b) c))) (pow2 k) zero)
+                (bit_sub (low a) (low b) c)
+                (ih (shr a) (shr b) (bor (low a) (low b) c) (len_shr a k ha) (len_shr b k hb))))))
