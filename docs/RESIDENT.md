@@ -111,8 +111,10 @@ source-path conditions. [The Form boot theorem](../scripts/kernel/machine/Kernel
 joins these code paths from the loaded entry under explicit fetch, ABI,
 memory and hardware conditions. [Startup](MACHINE-PROOFS.md#from-multiboot-to-the-first-generated-instruction)
 constructs a run through the three initialization loops to the linked
-`kernelStart` without assuming a boot trace. Later execution is conditional
-on the guarded source continuation. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
+`kernelStart` without assuming a boot trace. Given local event selection and
+decidable permissions, Form then [constructs a prefix](MACHINE-PROOFS.md#reaching-a-visit-limit-or-the-first-refusal)
+to any finite visit budget or the first unavailable or denied step, without
+assuming a successful path. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
 derives live code preservation from per-visit write permissions and the
 primitive hardware laws. It does not prove those conditions hold
 for every device, request or reachable state. A source pin protects the

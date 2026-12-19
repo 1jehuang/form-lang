@@ -1,0 +1,45 @@
+import FramePath
+import LimitTable
+import LimitRun
+
+# A request may be made before it is safe to perform. The scheduler
+# names a currently offered row, not the outcome of executing it.
+# In particular neither arm requires the write mask to hold. The
+# request records a specific register tuple: guards see real pre-state.
+def lOffers (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : LDrive W M :=
+  fun (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) =>
+  forall (P : XState W M -> W -> KOp W M -> Prop -> Prop -> Prop),
+    (forall (a : XTape) (i x : XStep) (g : FMask) (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+        (row : rows a b i o x g) (bits : FChoice W M e)
+        (at : KMFetch W M byte inc win image env m (addr a) b n e)
+        (law : FWriteLaw W M e byte inc) (feed : XFeeds l i),
+      P (xState W M m bp sp (addr a) ax di si dx cx r8 r9 cf zf) (addr a) (kPlain W M e n x)
+        (g W M e (fAway W inc win) m bp sp) (LFail W inc win (fun (ok : FPermit W) => g W M e ok m bp sp))) ->
+    (forall (a : XTape) (i : XStep) (y : KOp W M) (d : KDecode W M) (g : RMask W M)
+        (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+        (row : kCombine W M raw (kEvents W M) a d e b i o y) (active : port m (addr a) n e d)
+        (check : r e y g) (at : KMFetch W M byte inc win image env m (addr a) b n e)
+        (law : FWriteLaw W M e byte inc) (feed : XFeeds l i),
+      P (xState W M m bp sp (addr a) ax di si dx cx r8 r9 cf zf) (addr a) y
+        (g (fAway W inc win) (FKeep W M byte win m) m bp sp (addr a) ax di si dx cx r8 r9 cf zf)
+        ((g (fAway W inc win) (FKeep W M byte win m) m bp sp (addr a) ax di si dx cx r8 r9 cf zf) -> LFalse)) ->
+    P s pc p allow why
+
+# Permit the environment to select among simultaneously available
+# events (including IRQ and user transitions) or offer none. It cannot
+# add instructions, grant write permissions or specify the next state.
+def lSelect (W M : Type1) (offers : LDrive W M) (filter : LDrive W M) : LDrive W M :=
+  fun (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) =>
+    XPairP (offers l s pc b n e o p allow why) (filter l s pc b n e o p allow why)
+
+# Device preconditions need a local decision, not a success premise.
+# For generated rows the decision is derived from byte membership.
+def LDevices (W M : Type1) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) : Prop :=
+  forall (e : XEnv W M XTest) (p : KOp W M) (g : RMask W M) (check : r e p g)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let needs := g (fAway W inc win) (FKeep W M byte win m) m bp sp pc ax di si dx cx r8 r9 cf zf;
+    forall (P : Prop), (needs -> P) -> ((needs -> LFalse) -> P) -> P

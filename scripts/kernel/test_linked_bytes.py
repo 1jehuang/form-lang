@@ -95,6 +95,17 @@ class LinkedBytes(unittest.TestCase):
              'cFin10 bfb bfc bc7 b05', 'cTapeSetup'),
         ])
 
+    def test_permission_choice(self):
+        self.check_mutations([
+            ('LimitBytes', 'LimitBytes', 'dec p7 Z', 'dec p6 Z', 'lScan8'),
+            ('LimitMasks', 'LimitMasks', '=> need ok y1', '=> need ok x1', 'lPairs'),
+            ('LimitPrefix', 'LimitPrefix', 'deny pc b n e', 'deny n b pc e', 'lResult'),
+            ('LimitVisit', 'LimitVisit', 'fGuard W M e g (fAway W inc win) m bp sp',
+             'fGuard W M e g (fAway W inc win) m sp bp', 'lMove'),
+            ('LimitKernel', 'LimitKernel', 'run pick test e xId mid k finite',
+             'run pick test e xId s k finite', 'lKernel'),
+        ])
+
     def test_write_guards(self):
         self.check_mutations([
             ('PageFrame', 'PageFrame', 'RPut W M keep put ->\n      ok b04 (kgLit',
@@ -187,9 +198,14 @@ class LinkedBytes(unittest.TestCase):
         # even when the bytes and the library themselves are unchanged.
         quote = script.parent / 'QuoteRows.awk'
         original = quote.read_text()
-        pos = '    emit("FReady "'
+        pos = '    decision=guard'
         self.assertEqual(original.count(pos), 1)
         quote.write_text(original.replace(pos, '    guard="fNone"\n' + pos))
+        self.check(LINUX, script=script, error=PROOF)
+        # Keep the exact footprint, but give a decision for a different one.
+        pos = '    emit("LReady "'
+        self.assertEqual(original.count(pos), 1)
+        quote.write_text(original.replace(pos, '    decision="lNone"\n' + pos))
         self.check(LINUX, script=script, error=PROOF)
         quote.write_text(original)
         self.check(LINUX, script=script)

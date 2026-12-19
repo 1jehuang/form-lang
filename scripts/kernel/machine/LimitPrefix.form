@@ -1,0 +1,53 @@
+import LimitRun
+
+def LPRAll (W M : Type1) (drive : LDrive W M) (k : XCount) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M), LResult W M drive v l s k
+
+theorem lprEmpty (W M : Type1) (drive : LDrive W M) (v : XEnv W M XTest) (l : XStep) (s : XState W M) (k : XCount) (ep : LEnd W M drive l s (xDone W) k) : LResult W M drive v l s k :=
+  fun (P : Prop) (use : forall (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W), LPath W M drive v l s z last t h -> LEnd W M drive last t h k -> P) =>
+    use v l s (xDone W) (fun (r : XSPath W M) (seed : XSeed W M r) (move : LMove W M drive r) =>
+                     seed v l s) ep
+
+theorem lprStop (W M : Type1) (drive : LDrive W M) (v : XEnv W M XTest) (l : XStep) (s : XState W M) (j : XCount) (st : LStuck W M drive l s) : LResult W M drive v l s (xMore j) :=
+  lprEmpty W M drive v l s (xMore j) (fun (Z : Prop) (full : XLength W (xDone W) (xMore j) -> Z)
+    (short : LShort W (xDone W) (xMore j) -> LStuck W M drive l s -> Z) => short (fun (R : XVisits W -> XCount -> Prop)
+          (base : forall (i : XCount), R (xDone W) (xMore i))
+          (step : forall (c : W) (d : XTape) (m : W) (tail : XVisits W) (i : XCount),
+            R tail i -> R (xVisit W c d m tail) (xMore i)) => base j) st)
+
+theorem lResult (W M : Type1) (drive : LDrive W M) (pick : LResolve W M drive) (decision : LDecides W M drive)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M) (k : XCount) (finite : XFinite k) : LResult W M drive v l s k :=
+  finite (LPRAll W M drive)
+    (fun (a : XEnv W M XTest) (u : XStep) (x : XState W M) =>
+      lprEmpty W M drive a u x xNone (fun (Z : Prop) (full : XLength W (xDone W) xNone -> Z)
+        (short : LShort W (xDone W) xNone -> LStuck W M drive u x -> Z) =>
+        full (fun (R : XCount -> Prop) (r : R xNone) => r)))
+    (fun (j : XCount) (ih : LPRAll W M drive j) (a : XEnv W M XTest) (u : XStep) (x : XState W M) =>
+      pick u x (LResult W M drive a u x (xMore j))
+        (fun (idle : LIdle W M drive u x) => lprStop W M drive a u x j (fun (Z : Prop) (empty : LIdle W M drive u x -> Z)
+              (deny : forall (c : W) (d : XTape) (m : W) (f : XEnv W M XTest) (w : XStep) (q : KOp W M)
+                (A B : Prop), drive u x c d m f w q A B -> B -> (A -> LFalse) -> Z) =>
+                 empty idle))
+        (fun (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (o : XStep) (p : KOp W M)
+            (allow why : Prop) (offer : drive u x pc b n e o p allow why) =>
+          decision u x pc b n e o p allow why offer (LResult W M drive a u x (xMore j))
+            (fun (ok : allow) (P : Prop) (use : forall (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+              LPath W M drive a u x z last t h -> LEnd W M drive last t h (xMore j) -> P) =>
+              ih e o (kRun W M p x) P (fun (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+                (path : LPath W M drive e o (kRun W M p x) z last t h) (ep : LEnd W M drive last t h j) =>
+                use z last t (xVisit W pc b n h)
+                  (fun (r : XSPath W M) (seed : XSeed W M r) (move : LMove W M drive r) =>
+                     move a u x z last t h pc b n e o p allow why offer ok (path r seed move))
+                  (fun (Z : Prop) (full : XLength W (xVisit W pc b n h) (xMore j) -> Z)
+                    (short : LShort W (xVisit W pc b n h) (xMore j) -> LStuck W M drive last t -> Z) =>
+                    ep Z (fun (len : XLength W h j) => full (fun (R : XCount -> Prop) (r : R (xMore (xCount W h))) =>
+                      len (fun (i : XCount) => R (xMore i)) r))
+                      (fun (lt : LShort W h j) => short (fun (R : XVisits W -> XCount -> Prop)
+          (base : forall (i : XCount), R (xDone W) (xMore i))
+          (step : forall (c : W) (d : XTape) (m : W) (tail : XVisits W) (i : XCount),
+            R tail i -> R (xVisit W c d m tail) (xMore i)) => step pc b n h j (lt R base step))))))
+            (fun (reason : why) (no : allow -> LFalse) => lprStop W M drive a u x j
+              (fun (Z : Prop) (empty : LIdle W M drive u x -> Z)
+              (deny : forall (c : W) (d : XTape) (m : W) (f : XEnv W M XTest) (w : XStep) (q : KOp W M)
+                (A B : Prop), drive u x c d m f w q A B -> B -> (A -> LFalse) -> Z) =>
+                 deny pc b n e o p allow why offer reason no)))) v l s

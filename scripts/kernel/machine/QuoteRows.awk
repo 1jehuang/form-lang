@@ -82,7 +82,7 @@ function memory(mode,w,h,    n,d,r,b,a) {
 function site(at,n) {
     return "(x8 " le32(at) " b00 b00 b00 b00) " tape(at,n)
 }
-function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,obs,used,proof) {
+function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,obs,used,proof,decision) {
     if (!proving) return
     stmt="s" kind args
     if (args!="") stmt="(" stmt ")"
@@ -100,8 +100,13 @@ function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,
         else reject("missing write footprint for " kind)
     }
     if (writes=="") writes="(f" kind "OK" args ")"
-    emit("FReady " loc " " input " " obs " " used " " guard " := " \
-         (call?"fClaimCall ":"fClaim ") loc " " (call?"":input " ") obs " " stmt " " guard proof " " writes)
+    # The decision and write proof are indexed by the *same* mask. A wrong
+    # address, width or decision term is rejected by the Form checker.
+    decision=guard
+    if (!sub(/^\(f/,"(l",decision)) sub(/^f/,"l",decision)
+    if (kind=="Store") decision=substr(decision,1,length(decision)-1) " lWidth" substr(args,4,1) ")"
+    emit("LReady " loc " " input " " obs " " used " " guard " := " \
+         (call?"lClaimCall ":"lClaim ") loc " " (call?"":input " ") obs " " stmt " " guard proof " " writes " " decision)
 }
 function binary(f,    u,v,w,d,k) {
     u=readVal("ax",f[4]); v=readVal("cx",f[5]); k=f[3]

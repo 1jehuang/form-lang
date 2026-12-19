@@ -1,0 +1,59 @@
+import ColdKernel
+import LimitVisit
+import LimitDecide
+import LimitPrefix
+
+# The environment may choose among events at the current boundary.
+# Neither the source continuation nor an instruction trace is supplied.
+def lSchedule (W M : Type1) (e : XEnv W M XTest) (addr : XTape -> W) (rows : FSheet)
+    (raw : KIndex W M) (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M)
+    (policy : LDrive W M) : LDrive W M :=
+  let env := fun (m : M) (p : W) (b : XTape) => e;
+  lSelect W M (lOffers W M addr rows raw port r byte inc win image env) policy
+
+def LKernel (W M : Type1) (e : XEnv W M XTest) (addr : XTape -> W) (rows : FSheet)
+    (raw : KIndex W M) (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (top arg start : W) (s : XState W M)
+    (policy : LDrive W M) (k : XCount) : Prop :=
+  let run := (lSchedule W M e addr rows raw port r byte inc win image policy);
+  let cpu := kMachine W M port; let fetch := cFetch W M e byte inc;
+  forall (P : Prop), (forall (mid : XState W M) (prefix : XVisits W)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    CEntry W M e (FKeep W M byte win image) top arg start mid ->
+    KPhysical W M cpu fetch s mid prefix ->
+    LPath W M run e xId mid z last t h -> LEnd W M run last t h k ->
+    FReaches W M cpu fetch byte win image s z last t (kAppend W prefix h) -> P) -> P
+
+theorem lKernel (W M : Type1) (e : XEnv W M XTest) (addr : XTape -> W) (rows : FSheet)
+    (raw : KIndex W M) (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (top arg start : W) (s : XState W M)
+    (checked : LCertified rows) (devices : RChecked W M r) (installed : KValid W M raw)
+    (window : LWindow W win) (local : LDevices W M r byte inc win)
+    (boot : CRun W M (kMachine W M port) (cFetch W M e byte inc)
+      (CEntry W M e (FKeep W M byte win image) top arg start) s)
+    (policy : LDrive W M) (pick : LResolve W M (lSchedule W M e addr rows raw port r byte inc win image policy))
+    (k : XCount) (finite : XFinite k) : LKernel W M e addr rows raw port r byte inc win image top arg start s policy k :=
+  let env := fun (m : M) (p : W) (b : XTape) => e;
+  let cpu := kMachine W M port; let fetch := cFetch W M e byte inc;
+  let run := (lSchedule W M e addr rows raw port r byte inc win image policy);
+  let entry := CEntry W M e (FKeep W M byte win image) top arg start;
+  let reach := FReaches W M cpu fetch byte win image;
+  let src := FSource W M addr rows raw port r byte inc win image env;
+  let test := lSelected W M (lOffers W M addr rows raw port r byte inc win image env) policy
+    (lDecides W M addr rows raw port r byte inc win image env checked window local);
+  fun (P : Prop) (finish : forall (mid : XState W M) (prefix : XVisits W)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    entry mid -> KPhysical W M cpu fetch s mid prefix ->
+    LPath W M run e xId mid z last t h -> LEnd W M run last t h k ->
+    reach s z last t (kAppend W prefix h) -> P) =>
+  cKernel W M e addr rows raw port r byte inc win image top arg start s (lCertified rows checked) devices installed boot P
+    (fun (mid : XState W M) (prefix : XVisits W) (hit : entry mid)
+        (made : KPhysical W M cpu fetch s mid prefix)
+        (push : forall (v z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+          src v xId mid z last t h -> reach s z last t (kAppend W prefix h)) =>
+      lResult W M run pick test e xId mid k finite P
+        (fun (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+            (path : LPath W M run e xId mid z last t h) (end : LEnd W M run last t h k) =>
+          finish mid prefix z last t h hit made path end
+            (push e z last t h (lSource W M addr rows raw port r byte inc win image env policy e xId mid z last t h path))))
