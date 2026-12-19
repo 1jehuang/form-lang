@@ -782,3 +782,53 @@ theorem miss_walks (s : MSt) (va : N) (wr : Bit) (hk : Eq Bit (xle KBASE va) no)
     And (Holds (leb one (xwalks (xlate s va wr)))) (Holds (leb (xwalks (xlate s va wr)) four)) :=
   @eq_subst XR (xmiss s va wr) (xlate s va wr) (fun (r : XR) => X4 (xwalks r))
     (@eq_symm XR (xlate s va wr) (xmiss s va wr) (xlate_miss s va wr hk hm)) (xmiss_walks s va wr)
+
+# Faults on a TLB miss.
+def XF : MSt -> N -> Bit -> WR -> XR := fun (s : MSt) (va : N) (wr : Bit) =>
+  wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : Mem) => olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o)
+theorem xmiss_leaf (s : MSt) (va : N) (wr : Bit) (L : Leaf) (c : Nat) (m : Mem) (hw : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) :
+    Eq XR (xmiss s va wr) (xmissL s va wr c m L) :=
+  @eq_subst WR (mkWR (lsome L) c m) (walkFrom s va) (fun (r : WR) => Eq XR (XF s va wr r) (xmissL s va wr c m L))
+    (@eq_symm WR (walkFrom s va) (mkWR (lsome L) c m) hw) (eq_refl (xmissL s va wr c m L))
+def XLOK : MSt -> N -> Bit -> Nat -> Mem -> Leaf -> XR := fun (s : MSt) (va : N) (wr : Bit) (c : Nat) (m : Mem) (L : Leaf) =>
+  mkXR (osn (nadd (lframe L) (modP u12 va)))
+      (fun (q v : N) => pick ON (andB (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va))) (osn (enc L (orB wr (dBit (m (laddr L)))))) (tlb s q v))
+      c (pick Mem wr (xupd m (laddr L) (setD (m (laddr L)))) m)
+theorem denied_pa (s : MSt) (va : N) (wr : Bit) (c : Nat) (m : Mem) (L : Leaf) (hd : Eq Bit (allowed s wr (lw L) (lu L) (lpk L)) no) :
+    Eq ON (xpa (xmissL s va wr c m L)) onn :=
+  @eq_subst Bit no (allowed s wr (lw L) (lu L) (lpk L)) (fun (b : Bit) => Eq ON (xpa (pick XR b (XLOK s va wr c m L) (mkXR onn (tlb s) c m))) onn)
+    (@eq_symm Bit (allowed s wr (lw L) (lu L) (lpk L)) no hd) (eq_refl onn)
+theorem miss_fault (s : MSt) (va : N) (wr : Bit) (L : Leaf) (c : Nat) (m : Mem)
+    (hk : Eq Bit (xle KBASE va) no) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn)
+    (hw : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) (hd : Eq Bit (allowed s wr (lw L) (lu L) (lpk L)) no) :
+    Eq ON (xpa (xlate s va wr)) onn :=
+  @eq_subst XR (xmissL s va wr c m L) (xlate s va wr) (fun (r : XR) => Eq ON (xpa r) onn)
+    (@eq_symm XR (xlate s va wr) (xmissL s va wr c m L)
+      (@eq_trans XR (xlate s va wr) (xmiss s va wr) (xmissL s va wr c m L) (xlate_miss s va wr hk hm) (xmiss_leaf s va wr L c m hw)))
+    (denied_pa s va wr c m L hd)
+theorem andB_no_r (x y : Bit) (h : Eq Bit y no) : Eq Bit (andB x y) no :=
+  @eq_subst Bit no y (fun (z : Bit) => Eq Bit (andB x z) no) (@eq_symm Bit y no h)
+    (bitInd (fun (x : Bit) => Eq Bit (andB x no) no) (eq_refl no) (eq_refl no) x)
+theorem ro_allowed (s : MSt) (u : Bit) (pk : N) : Eq Bit (allowed s yes no u pk) no := eq_refl no
+theorem ro_write_faults (s : MSt) (va : N) (L : Leaf) (c : Nat) (m : Mem)
+    (hk : Eq Bit (xle KBASE va) no) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn)
+    (hw : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) (hL : Eq Bit (lw L) no) : Eq ON (xpa (xlate s va yes)) onn :=
+  miss_fault s va yes L c m hk hm hw
+    (@eq_subst Bit no (lw L) (fun (w : Bit) => Eq Bit (allowed s yes w (lu L) (lpk L)) no) (@eq_symm Bit (lw L) no hL) (ro_allowed s (lu L) (lpk L)))
+def ARest : MSt -> Bit -> Bit -> N -> Bit -> Bit := fun (s : MSt) (wr u : Bit) (pk : N) (i : Bit) =>
+  andB (orB (notB i) u) (andB (notB (andB (smap s) (andB (notB i) (andB u (notB (ac s))))))
+    (orB (notB u) (andB (notB (bitAt (twice (val pk)) (pkru s))) (orB (notB wr) (notB (bitAt (succ (twice (val pk))) (pkru s)))))))
+theorem user_is (s : MSt) (hu : Eq N (cpl s) n3) : Eq Bit (isUser s) yes :=
+  @eq_subst N n3 (cpl s) (fun (z : N) => Eq Bit (neq z n3) yes) (@eq_symm N (cpl s) n3 hu) (eq_refl yes)
+theorem user_sup_allowed (s : MSt) (wr w : Bit) (pk : N) (hu : Eq N (cpl s) n3) : Eq Bit (allowed s wr w no pk) no :=
+  andB_no_r (orB (notB wr) w) (ARest s wr no pk (isUser s))
+    (@eq_subst Bit yes (isUser s) (fun (i : Bit) => Eq Bit (ARest s wr no pk i) no) (@eq_symm Bit (isUser s) yes (user_is s hu)) (eq_refl no))
+theorem user_sup_faults (s : MSt) (va : N) (wr : Bit) (L : Leaf) (c : Nat) (m : Mem)
+    (hk : Eq Bit (xle KBASE va) no) (hu : Eq N (cpl s) n3) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn)
+    (hw : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) (hL : Eq Bit (lu L) no) : Eq ON (xpa (xlate s va wr)) onn :=
+  miss_fault s va wr L c m hk hm hw
+    (@eq_subst Bit no (lu L) (fun (u : Bit) => Eq Bit (allowed s wr (lw L) u (lpk L)) no) (@eq_symm Bit (lu L) no hL) (user_sup_allowed s wr (lw L) (lpk L) hu))
+theorem miss_denied (s : MSt) (va : N) (wr : Bit) (L : Leaf) (c : Nat) (m : Mem)
+    (hk : Eq Bit (xle KBASE va) no) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn)
+    (hw : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) (hd : Eq Bit (allowed s wr (lw L) (lu L) (lpk L)) no) :
+    Eq ON (xpa (xlate s va wr)) onn := miss_fault s va wr L c m hk hm hw hd
