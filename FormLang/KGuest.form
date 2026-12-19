@@ -1,0 +1,73 @@
+import KServiceWire
+
+# Port of FormLang/Sys/KGuest.lean. The executable model (`gstep`,
+# `interpret`) lives in ServicePump.form over binary naturals `N`.
+#
+# Representation: Lean's `∀ j, j < min n g → m (p+j) = m' (p+j)` is written
+# with both bounds as separate hypotheses (`SpanAgree`), which is equivalent.
+#
+# PROVED here: interpret_span.
+# OPEN (pending the lazy-delta checker, raccoon): the machine-level theorems
+# dispatch_spec, fetch_spec, loop_spec, guest_correct and guest_isa. They need
+# the guest `Stmt` in the native-Nat machine world (NatExec), straight-line
+# evaluation of concrete code (the srun blocker recorded in NatKScrub.form) and
+# a bridge from `val` on `N` to machine words at the closed numerals 255/256.
+
+def onInd : forall (C : ON -> Prop), C ONNone -> (forall (v : N), C (ONSome v)) -> forall (x : ON), C x := %rec
+
+theorem kg_succ_add (m : Nat) : forall (n : Nat), Eq Nat (add (succ m) n) (succ (add m n)) :=
+  natInd (fun (n : Nat) => Eq Nat (add (succ m) n) (succ (add m n))) (eq_refl (succ m))
+    (fun (n : Nat) (ih : Eq Nat (add (succ m) n) (succ (add m n))) =>
+      @eq_congr Nat Nat (add (succ m) n) (succ (add m n)) succ ih)
+
+# `onBind o k` depends on `k` only pointwise.
+def BindExt : ON -> Prop := fun (o : ON) => forall (k k2 : N -> ON), (forall (v : N), Eq ON (k v) (k2 v)) -> Eq ON (onBind o k) (onBind o k2)
+theorem bind_ext : forall (o : ON), BindExt o :=
+  onInd BindExt
+    (fun (k k2 : N -> ON) (h : forall (v : N), Eq ON (k v) (k2 v)) => eq_refl ONNone)
+    (fun (v : N) (k k2 : N -> ON) (h : forall (v : N), Eq ON (k v) (k2 v)) => h v)
+
+def SpanAgree : (Nat -> N) -> (Nat -> N) -> Nat -> Nat -> Nat -> Prop := fun (m m2 : Nat -> N) (p n g : Nat) =>
+  forall (j : Nat), Holds (leb (succ j) n) -> Holds (leb (succ j) g) -> Eq N (m (add p j)) (m2 (add p j))
+
+def ISpan : (Nat -> N) -> (Nat -> N) -> Nat -> Prop := fun (m m2 : Nat -> N) (n : Nat) =>
+  forall (a : N) (p g : Nat), SpanAgree m m2 p n g -> Eq ON (interpret m a p n g) (interpret m2 a p n g)
+
+def ISpanG : (Nat -> N) -> (Nat -> N) -> Nat -> N -> Nat -> Nat -> Prop := fun (m m2 : Nat -> N) (k : Nat) (a : N) (p g : Nat) =>
+  SpanAgree m m2 p (succ k) g -> Eq ON (interpret m a p (succ k) g) (interpret m2 a p (succ k) g)
+
+def ISHead : (Nat -> N) -> (Nat -> N) -> Nat -> N -> Nat -> Nat -> N -> Prop := fun (m m2 : Nat -> N) (k : Nat) (a : N) (p h : Nat) (z : N) =>
+  Eq ON (onBind (gstep a (m p)) (fun (b : N) => fN ON b (fun (c : N) => interpret m c (succ p) k h)))
+    (onBind (gstep a z) (fun (b : N) => fN ON b (fun (c : N) => interpret m2 c (succ p) k h)))
+
+theorem span_shift (m m2 : Nat -> N) (p k h : Nat) (ag : SpanAgree m m2 p (succ k) (succ h)) : SpanAgree m m2 (succ p) k h :=
+  fun (j : Nat) (hn : Holds (leb (succ j) k)) (hg : Holds (leb (succ j) h)) =>
+    @eq_subst Nat (succ (add p j)) (add (succ p) j) (fun (z : Nat) => Eq N (m z) (m2 z))
+      (@eq_symm Nat (add (succ p) j) (succ (add p j)) (kg_succ_add p j)) (ag (succ j) hn hg)
+
+theorem interpret_span_n (m m2 : Nat -> N) : forall (n : Nat), ISpan m m2 n :=
+  natInd (ISpan m m2)
+    (fun (a : N) (p g : Nat) (ag : SpanAgree m m2 p zero g) => eq_refl (ONSome a))
+    (fun (k : Nat) (ih : ISpan m m2 k) (a : N) (p : Nat) =>
+      natInd (ISpanG m m2 k a p)
+        (fun (ag : SpanAgree m m2 p (succ k) zero) => eq_refl ONNone)
+        (fun (h : Nat) (u : ISpanG m m2 k a p h) (ag : SpanAgree m m2 p (succ k) (succ h)) =>
+          @eq_subst N (m p) (m2 p) (ISHead m m2 k a p h)
+            (ag zero (eq_refl yes) (eq_refl yes))
+            (bind_ext (gstep a (m p))
+              (fun (b : N) => fN ON b (fun (c : N) => interpret m c (succ p) k h))
+              (fun (b : N) => fN ON b (fun (c : N) => interpret m2 c (succ p) k h))
+              (fun (b : N) =>
+                @eq_trans ON (fN ON b (fun (c : N) => interpret m c (succ p) k h)) (interpret m b (succ p) k h)
+                  (fN ON b (fun (c : N) => interpret m2 c (succ p) k h))
+                  (fN_eta b ON (fun (c : N) => interpret m c (succ p) k h))
+                  (@eq_trans ON (interpret m b (succ p) k h) (interpret m2 b (succ p) k h)
+                    (fN ON b (fun (c : N) => interpret m2 c (succ p) k h))
+                    (ih b (succ p) h (span_shift m m2 p k h ag))
+                    (@eq_symm ON (fN ON b (fun (c : N) => interpret m2 c (succ p) k h)) (interpret m2 b (succ p) k h)
+                      (fN_eta b ON (fun (c : N) => interpret m2 c (succ p) k h))))))))
+
+# Only the metered prefix can influence the answer.
+theorem interpret_span (m m2 : Nat -> N) (a : N) (p n g : Nat) (agree : SpanAgree m m2 p n g) :
+    Eq ON (interpret m a p n g) (interpret m2 a p n g) :=
+  interpret_span_n m m2 n a p g agree
