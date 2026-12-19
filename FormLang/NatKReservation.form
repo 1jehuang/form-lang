@@ -1,0 +1,212 @@
+import NatLin
+
+# Durable lane reservations (port of FormLang/Sys/KReservation.lean).
+# The trusted anchor holds old/new state digests, represented by their account
+# projection. A grant is authorization, not a guarantee of execution.
+#
+# Restatements (equivalent, Form has no parametric inductives):
+# * `Account`, `State` are native constructor types with projections.
+#   `{s with db}` is `kst d (old s) (nxt s)` (structure eta).
+# * `Option (Nat x Nat)` is `Lbl` (lnone / lsome e n). `List (Nat x Nat)` is `GL`.
+# * `KStep`, `History` are impredicative (Church) encodings of the inductives,
+#   with constructor lemmas step_* / hist_*.
+# * `forall x in xs, m <= x.1` is `Holds (allGE m xs)`;
+#   `xs.Pairwise (x.1 < y.1)` is `Holds (pw xs)` (head below every later entry);
+#   `(xs.map snd).sum` is `gsum xs`.
+# * Lean's fixed cap `2^64-1` is a parameter L of KStep/History. Every theorem
+#   holds for all L, so in particular for Lean's L (IsCap L). The cap is kept
+#   symbolic because the checker evaluates closed 2^64 constants eagerly.
+# OPEN: none. All Lean theorems are ported: quiet, safety, restored_stale, authorized.
+
+def Account : Type := %type
+def acct : Nat -> Nat -> Account := %ctor
+def accountRec : forall (C : Account -> Type), (forall (e f : Nat), C (acct e f)) -> forall (a : Account), C a := %rec
+def epoch : Account -> Nat := accountRec (fun (a : Account) => Nat) (fun (e f : Nat) => e)
+def fuel : Account -> Nat := accountRec (fun (a : Account) => Nat) (fun (e f : Nat) => f)
+
+def State : Type := %type
+def kst : Account -> Account -> Account -> State := %ctor
+def stateRec : forall (C : State -> Type), (forall (d o x : Account), C (kst d o x)) -> forall (s : State), C s := %rec
+def db : State -> Account := stateRec (fun (s : State) => Account) (fun (d o x : Account) => d)
+def old : State -> Account := stateRec (fun (s : State) => Account) (fun (d o x : Account) => o)
+def nxt : State -> Account := stateRec (fun (s : State) => Account) (fun (d o x : Account) => x)
+
+def settled : Account -> State := fun (a : Account) => kst a a a
+def debit : Account -> Nat -> Account := fun (a : Account) (n : Nat) => acct (succ (epoch a)) (natSub (fuel a) n)
+
+def Lbl : Type := %type
+def lnone : Lbl := %ctor
+def lsome : Nat -> Nat -> Lbl := %ctor
+def lblRec : forall (C : Lbl -> Type), C lnone -> (forall (e n : Nat), C (lsome e n)) -> forall (l : Lbl), C l := %rec
+
+def GL : Type := %type
+def gnil : GL := %ctor
+def gcons : Nat -> Nat -> GL -> GL := %ctor
+def glRec : forall (C : GL -> Type), C gnil -> (forall (e n : Nat) (t : GL), C t -> C (gcons e n t)) -> forall (l : GL), C l := %rec
+def glInd : forall (C : GL -> Prop), C gnil -> (forall (e n : Nat) (t : GL), C t -> C (gcons e n t)) -> forall (l : GL), C l := %rec
+
+def dbl : Nat -> Nat := fun (n : Nat) => add n n
+def sixtyfour : Nat := dbl (dbl (dbl (dbl (dbl (dbl one)))))
+# The 2^64-1 epoch cap is a symbolic parameter L. IsCap pins it without
+# normalizing 2^64 successors (the checker evaluates closed constants eagerly).
+def IsCap : Nat -> Prop := fun (L : Nat) => Ex Nat (fun (k : Nat) => And (Eq Nat k sixtyfour) (Eq Nat (succ L) (pow2 k)))
+
+# Unobserved crashes settle either matching endpoint but cannot grant.
+def KStep : Nat -> State -> Lbl -> State -> Prop := fun (L : Nat) (s0 : State) (l0 : Lbl) (t0 : State) =>
+  forall (R : State -> Lbl -> State -> Prop),
+  (forall (a : Account) (n : Nat), Le n (fuel a) -> Lt (epoch a) L -> R (settled a) lnone (kst a a (debit a n))) ->
+  (forall (a b : Account), R (kst a a b) lnone (kst b a b)) ->
+  (forall (s : State) (d : Account), R s lnone (kst d (old s) (nxt s))) ->
+  (forall (s : State), Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s)) -> R s lnone (settled (db s))) ->
+  (forall (a : Account) (n : Nat), Le n (fuel a) -> R (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n))) ->
+  R s0 l0 t0
+
+theorem step_prepare (L : Nat) (a : Account) (n : Nat) (hn : Le n (fuel a)) (he : Lt (epoch a) L) : KStep L (settled a) lnone (kst a a (debit a n)) :=
+  fun (R : State -> Lbl -> State -> Prop) (p : forall (a : Account) (n : Nat), Le n (fuel a) -> Lt (epoch a) L -> R (settled a) lnone (kst a a (debit a n)))
+    (c : forall (a b : Account), R (kst a a b) lnone (kst b a b)) (r : forall (s : State) (d : Account), R s lnone (kst d (old s) (nxt s)))
+    (v : forall (s : State), Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s)) -> R s lnone (settled (db s)))
+    (g : forall (a : Account) (n : Nat), Le n (fuel a) -> R (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n))) => p a n hn he
+theorem step_commit (L : Nat) (a b : Account) : KStep L (kst a a b) lnone (kst b a b) :=
+  fun (R : State -> Lbl -> State -> Prop) (p : forall (a : Account) (n : Nat), Le n (fuel a) -> Lt (epoch a) L -> R (settled a) lnone (kst a a (debit a n)))
+    (c : forall (a b : Account), R (kst a a b) lnone (kst b a b)) (r : forall (s : State) (d : Account), R s lnone (kst d (old s) (nxt s)))
+    (v : forall (s : State), Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s)) -> R s lnone (settled (db s)))
+    (g : forall (a : Account) (n : Nat), Le n (fuel a) -> R (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n))) => c a b
+theorem step_grant (L : Nat) (a : Account) (n : Nat) (hn : Le n (fuel a)) : KStep L (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n)) :=
+  fun (R : State -> Lbl -> State -> Prop) (p : forall (a : Account) (n : Nat), Le n (fuel a) -> Lt (epoch a) L -> R (settled a) lnone (kst a a (debit a n)))
+    (c : forall (a b : Account), R (kst a a b) lnone (kst b a b)) (r : forall (s : State) (d : Account), R s lnone (kst d (old s) (nxt s)))
+    (v : forall (s : State), Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s)) -> R s lnone (settled (db s)))
+    (g : forall (a : Account) (n : Nat), Le n (fuel a) -> R (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n))) => g a n hn
+
+# Chronological authorization list, ignoring internal steps.
+def History : Nat -> State -> GL -> State -> Prop := fun (L : Nat) (s0 : State) (xs0 : GL) (u0 : State) =>
+  forall (H : State -> GL -> State -> Prop),
+  (forall (s : State), H s gnil s) ->
+  (forall (s t u : State) (xs : GL), KStep L s lnone t -> H t xs u -> H s xs u) ->
+  (forall (s t u : State) (xs : GL) (e n : Nat), KStep L s (lsome e n) t -> H t xs u -> H s (gcons e n xs) u) ->
+  H s0 xs0 u0
+
+theorem hist_nil (L : Nat) (s : State) : History L s gnil s :=
+  fun (H : State -> GL -> State -> Prop) (z : forall (s : State), H s gnil s)
+    (q : forall (s t u : State) (xs : GL), KStep L s lnone t -> H t xs u -> H s xs u)
+    (g : forall (s t u : State) (xs : GL) (e n : Nat), KStep L s (lsome e n) t -> H t xs u -> H s (gcons e n xs) u) => z s
+theorem hist_silent {L : Nat} {s t u : State} {xs : GL} (h : KStep L s lnone t) (k : History L t xs u) : History L s xs u :=
+  fun (H : State -> GL -> State -> Prop) (z : forall (s : State), H s gnil s)
+    (q : forall (s t u : State) (xs : GL), KStep L s lnone t -> H t xs u -> H s xs u)
+    (g : forall (s t u : State) (xs : GL) (e n : Nat), KStep L s (lsome e n) t -> H t xs u -> H s (gcons e n xs) u) => q s t u xs h (k H z q g)
+theorem hist_grant {L : Nat} {s t u : State} {xs : GL} {e n : Nat} (h : KStep L s (lsome e n) t) (k : History L t xs u) : History L s (gcons e n xs) u :=
+  fun (H : State -> GL -> State -> Prop) (z : forall (s : State), H s gnil s)
+    (q : forall (s t u : State) (xs : GL), KStep L s lnone t -> H t xs u -> H s xs u)
+    (g : forall (s t u : State) (xs : GL) (e n : Nat), KStep L s (lsome e n) t -> H t xs u -> H s (gcons e n xs) u) => g s t u xs e n h (k H z q g)
+
+def Ordered : State -> Prop := fun (s : State) => And (Le (epoch (old s)) (epoch (nxt s))) (Le (fuel (nxt s)) (fuel (old s)))
+def Quiet : State -> State -> Prop := fun (s t : State) =>
+  And (Ordered t) (And (Le (epoch (old s)) (epoch (old t))) (Le (fuel (old t)) (fuel (old s))))
+
+def QL : Lbl -> State -> State -> Prop := lblRec (fun (l : Lbl) => State -> State -> Prop) Quiet (fun (e n : Nat) (s t : State) => Truth)
+def QR : State -> Lbl -> State -> Prop := fun (s : State) (l : Lbl) (t : State) => Ordered s -> QL l s t
+
+theorem quiet_refl (s : State) (o : Ordered s) : Quiet s s :=
+  @and_intro (Ordered s) (And (Le (epoch (old s)) (epoch (old s))) (Le (fuel (old s)) (fuel (old s)))) o
+    (@and_intro (Le (epoch (old s)) (epoch (old s))) (Le (fuel (old s)) (fuel (old s))) (le_refl (epoch (old s))) (le_refl (fuel (old s))))
+theorem ordered_settled (a : Account) : Ordered (settled a) :=
+  @and_intro (Le (epoch a) (epoch a)) (Le (fuel a) (fuel a)) (le_refl (epoch a)) (le_refl (fuel a))
+
+def RecP : State -> Account -> Prop := fun (s : State) (z : Account) => And (Le (epoch (old s)) (epoch z)) (Le (fuel z) (fuel (old s)))
+theorem q_prepare (L : Nat) (a : Account) (n : Nat) (hn : Le n (fuel a)) (he : Lt (epoch a) L) : QR (settled a) lnone (kst a a (debit a n)) :=
+  fun (o : Ordered (settled a)) =>
+    @and_intro (Ordered (kst a a (debit a n))) (And (Le (epoch a) (epoch a)) (Le (fuel a) (fuel a)))
+      (@and_intro (Le (epoch a) (succ (epoch a))) (Le (natSub (fuel a) n) (fuel a)) (le_succ (epoch a)) (sub_le n (fuel a)))
+      (@and_intro (Le (epoch a) (epoch a)) (Le (fuel a) (fuel a)) (le_refl (epoch a)) (le_refl (fuel a)))
+theorem q_commit (a b : Account) : QR (kst a a b) lnone (kst b a b) :=
+  fun (o : Ordered (kst a a b)) => quiet_refl (kst b a b) o
+theorem q_restore (s : State) (d : Account) : QR s lnone (kst d (old s) (nxt s)) :=
+  fun (o : Ordered s) =>
+    @and_intro (Ordered s) (And (Le (epoch (old s)) (epoch (old s))) (Le (fuel (old s)) (fuel (old s)))) o
+      (@and_intro (Le (epoch (old s)) (epoch (old s))) (Le (fuel (old s)) (fuel (old s))) (le_refl (epoch (old s))) (le_refl (fuel (old s))))
+theorem q_recover (s : State) (h : Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s))) : QR s lnone (settled (db s)) :=
+  fun (o : Ordered s) =>
+    @and_intro (Ordered (settled (db s))) (RecP s (db s)) (ordered_settled (db s))
+      (h (RecP s (db s))
+        (fun (e : Eq Account (db s) (old s)) => @eq_subst Account (old s) (db s) (RecP s) (@eq_symm Account (db s) (old s) e)
+          (@and_intro (Le (epoch (old s)) (epoch (old s))) (Le (fuel (old s)) (fuel (old s))) (le_refl (epoch (old s))) (le_refl (fuel (old s)))))
+        (fun (e : Eq Account (db s) (nxt s)) => @eq_subst Account (nxt s) (db s) (RecP s) (@eq_symm Account (db s) (nxt s) e) o))
+theorem q_grant (a : Account) (n : Nat) (hn : Le n (fuel a)) : QR (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n)) :=
+  fun (o : Ordered (kst (debit a n) a (debit a n))) (P : Prop) (x : P) => x
+
+theorem quiet {L : Nat} {s t : State} (h : KStep L s lnone t) (a : Ordered s) : Quiet s t :=
+  h QR (q_prepare L) q_commit q_restore q_recover q_grant a
+
+# Safety over histories.
+def allGE : Nat -> GL -> Bit := fun (m : Nat) => glRec (fun (l : GL) => Bit) yes (fun (e n : Nat) (t : GL) (r : Bit) => andB (leb m e) r)
+def pw : GL -> Bit := glRec (fun (l : GL) => Bit) yes (fun (e n : Nat) (t : GL) (r : Bit) => andB (allGE (succ e) t) r)
+def gsum : GL -> Nat := glRec (fun (l : GL) => Nat) zero (fun (e n : Nat) (t : GL) (r : Nat) => add n r)
+
+theorem and_pair : forall (a b : Bit), Holds a -> Holds b -> Holds (andB a b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds a -> Holds b -> Holds (andB a b))
+    (fun (b : Bit) (x : Holds yes) (y : Holds b) => y)
+    (fun (b : Bit) (x : Holds no) (y : Holds b) => holds_no x (Holds (andB no b)))
+
+theorem allge_mono (m k : Nat) (le : Le m k) : forall (xs : GL), Holds (allGE k xs) -> Holds (allGE m xs) :=
+  glInd (fun (xs : GL) => Holds (allGE k xs) -> Holds (allGE m xs))
+    (fun (h : Holds yes) => h)
+    (fun (e n : Nat) (t : GL) (ih : Holds (allGE k t) -> Holds (allGE m t)) (h : Holds (andB (leb k e) (allGE k t))) =>
+      and_pair (leb m e) (allGE m t) (le_trans m k e le (land_l (leb k e) (allGE k t) h)) (ih (land_r (leb k e) (allGE k t) h)))
+
+def Concl : State -> GL -> State -> Prop := fun (s : State) (xs : GL) (u : State) =>
+  And (Holds (allGE (epoch (old s)) xs)) (And (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (fuel (old s))))
+def SH : State -> GL -> State -> Prop := fun (s : State) (xs : GL) (u : State) => Ordered s -> Concl s xs u
+
+theorem fuel_arith (n A S F : Nat) (hn : Le n A) (b : Le (add S F) (natSub A n)) : Le (add (add n S) F) A :=
+  rw_le (add n (add S F)) (add n (natSub A n)) (add (add n S) F) A
+    (@eq_symm Nat (add (add n S) F) (add n (add S F)) (add_assoc n S F))
+    (@eq_trans Nat (add n (natSub A n)) (add (natSub A n) n) A (add_comm n (natSub A n)) (sub_add_le n A hn))
+    (add_le_add_l (add S F) (natSub A n) n b)
+
+theorem sh_nil (s : State) : SH s gnil s :=
+  fun (o : Ordered s) =>
+    @and_intro (Holds yes) (And (Holds yes) (Le (add zero (fuel (old s))) (fuel (old s)))) (fun (P : Bit -> Prop) (x : P yes) => x)
+      (@and_intro (Holds yes) (Le (add zero (fuel (old s))) (fuel (old s))) (fun (P : Bit -> Prop) (x : P yes) => x)
+        (le_of_eq (add zero (fuel (old s))) (fuel (old s)) (zero_add (fuel (old s)))))
+
+theorem sh_silent (L : Nat) (s t u : State) (xs : GL) (h : KStep L s lnone t) (ih : SH t xs u) : SH s xs u :=
+  fun (o : Ordered s) =>
+    (@quiet L s t h o) (Concl s xs u) (fun (ot : Ordered t) (r : And (Le (epoch (old s)) (epoch (old t))) (Le (fuel (old t)) (fuel (old s)))) =>
+      (ih ot) (Concl s xs u) (fun (l : Holds (allGE (epoch (old t)) xs)) (pb : And (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (fuel (old t)))) =>
+        @and_intro (Holds (allGE (epoch (old s)) xs)) (And (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (fuel (old s))))
+          (allge_mono (epoch (old s)) (epoch (old t)) (@and_left (Le (epoch (old s)) (epoch (old t))) (Le (fuel (old t)) (fuel (old s))) r) xs l)
+          (@and_intro (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (fuel (old s))) (@and_left (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (fuel (old t))) pb)
+            (le_trans (add (gsum xs) (fuel (old u))) (fuel (old t)) (fuel (old s)) (@and_right (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (fuel (old t))) pb) (@and_right (Le (epoch (old s)) (epoch (old t))) (Le (fuel (old t)) (fuel (old s))) r)))))
+
+def GQ : State -> Lbl -> State -> Prop := fun (s : State) (l : Lbl) (t : State) =>
+  lblRec (fun (l : Lbl) => Prop) Truth (fun (e n : Nat) => forall (xs : GL) (u : State), SH t xs u -> SH s (gcons e n xs) u) l
+
+theorem g_grant (a : Account) (n : Nat) (hn : Le n (fuel a)) : GQ (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n)) :=
+  fun (xs : GL) (u : State) (ih : SH (settled (debit a n)) xs u) (o : Ordered (kst (debit a n) a (debit a n))) =>
+    (ih (ordered_settled (debit a n))) (Concl (kst (debit a n) a (debit a n)) (gcons (epoch a) n xs) u)
+      (fun (l : Holds (allGE (succ (epoch a)) xs)) (pb : And (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (natSub (fuel a) n))) =>
+        @and_intro (Holds (allGE (epoch a) (gcons (epoch a) n xs))) (And (Holds (pw (gcons (epoch a) n xs))) (Le (add (gsum (gcons (epoch a) n xs)) (fuel (old u))) (fuel a)))
+          (and_pair (leb (epoch a) (epoch a)) (allGE (epoch a) xs) (le_refl (epoch a)) (allge_mono (epoch a) (succ (epoch a)) (le_succ (epoch a)) xs l))
+          (@and_intro (Holds (pw (gcons (epoch a) n xs))) (Le (add (gsum (gcons (epoch a) n xs)) (fuel (old u))) (fuel a))
+            (and_pair (allGE (succ (epoch a)) xs) (pw xs) l (@and_left (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (natSub (fuel a) n)) pb))
+            (fuel_arith n (fuel a) (gsum xs) (fuel (old u)) hn (@and_right (Holds (pw xs)) (Le (add (gsum xs) (fuel (old u))) (natSub (fuel a) n)) pb))))
+
+theorem g_none (P : Prop) (x : P) : P := x
+theorem grant_inv {L : Nat} {s t : State} {e n : Nat} (h : KStep L s (lsome e n) t) : forall (xs : GL) (u : State), SH t xs u -> SH s (gcons e n xs) u :=
+  h GQ (fun (a : Account) (n : Nat) (hn : Le n (fuel a)) (he : Lt (epoch a) L) => g_none)
+    (fun (a b : Account) => g_none) (fun (s : State) (d : Account) => g_none)
+    (fun (s : State) (v : Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s))) => g_none) g_grant
+
+theorem sh_grant (L : Nat) (s t u : State) (xs : GL) (e n : Nat) (h : KStep L s (lsome e n) t) (ih : SH t xs u) : SH s (gcons e n xs) u :=
+  @grant_inv L s t e n h xs u ih
+
+# Skipped epochs and lost replies are allowed. Regaining fuel, double
+# spending a ticket, or issuing a ticket older than the anchor are not.
+theorem safety {L : Nat} {s t : State} {xs : GL} (h : History L s xs t) (a : Ordered s) : Concl s xs t :=
+  h SH sh_nil (sh_silent L) (sh_grant L) a
+
+theorem restored_stale {a o : Account} (L : Nat) (lt : Lt (epoch o) (epoch a)) : Not (KStep L (kst o a a) lnone (settled o)) :=
+  fun (h : KStep L (kst o a a) lnone (settled o)) =>
+    not_lt_le (epoch o) (epoch a) lt (@and_left (Le (epoch a) (epoch o)) (Le (fuel o) (fuel a)) (@and_right (Ordered (settled o)) (And (Le (epoch a) (epoch o)) (Le (fuel o) (fuel a))) (@quiet L (kst o a a) (settled o) h (ordered_settled a)))) Falsity
+
+theorem authorized (L : Nat) (a : Account) (n : Nat) (hn : Le n (fuel a)) (he : Lt (epoch a) L) : History L (settled a) (gcons (epoch a) n gnil) (settled (debit a n)) :=
+  @hist_silent L (settled a) (kst a a (debit a n)) (settled (debit a n)) (gcons (epoch a) n gnil) (step_prepare L a n hn he) (@hist_silent L (kst a a (debit a n)) (kst (debit a n) a (debit a n)) (settled (debit a n)) (gcons (epoch a) n gnil) (step_commit L a (debit a n)) (@hist_grant L (kst (debit a n) a (debit a n)) (settled (debit a n)) (settled (debit a n)) gnil (epoch a) n (step_grant L a n hn) (hist_nil L (settled (debit a n)))))
