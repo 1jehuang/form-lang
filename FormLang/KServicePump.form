@@ -397,3 +397,231 @@ theorem correct (s : State) (f : Frame) (r : Resp) (t : State) (ab : AllB (Frame
                   ok))
               (kp_core s f ab hn r2 t2 hX)))
         (serve (bank s) f) (eq_refl (serve (bank s) f)))
+
+# ---------------------------------------------------------------------------
+# Transport of Step/Run along pointwise-equal banks.
+theorem pw_symm (u v : N -> Acc) (h : PW u v) : PW v u := fun (j : N) => @eq_symm Acc (u j) (v j) (h j)
+theorem pw_trans (u v w : N -> Acc) (h : PW u v) (k : PW v w) : PW u w := fun (j : N) => @eq_trans Acc (u j) (v j) (w j) (h j) (k j)
+def StTr : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> FR -> Resp -> (N -> Acc) -> Prop :=
+  fun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) =>
+    forall (s2 : N -> Acc), PW s s2 -> Ex (N -> Acc) (fun (t2 : N -> Acc) => And (SStep C s2 f r t2) (PW t t2))
+theorem kp_step_tr (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (st : SStep C s f r t) : StTr C s f r t :=
+  st (StTr C s f)
+    (fun (bad : Eq OReq (fdec f) OReqNone) (s2 : N -> Acc) (pw : PW s s2) =>
+      @ex_intro (N -> Acc) (fun (t2 : N -> Acc) => And (SStep C s2 f rejected t2) (PW s t2)) s2
+        (@and_intro (SStep C s2 f rejected s2) (PW s s2)
+          (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec f) OReqNone -> Q rejected s2)
+             (d : forall (q : Req) (out : RA), Eq OReq (fdec f) (OReqSome q) -> C (s2 (Req_owner q)) q out -> Q (RA_r out) (bupd s2 q (RA_a out))) => m bad)
+          pw))
+    (fun (q : Req) (out : RA) (ok : Eq OReq (fdec f) (OReqSome q)) (c : C (s (Req_owner q)) q out) (s2 : N -> Acc) (pw : PW s s2) =>
+      @ex_intro (N -> Acc) (fun (t2 : N -> Acc) => And (SStep C s2 f (RA_r out) t2) (PW (bupd s q (RA_a out)) t2)) (bupd s2 q (RA_a out))
+        (@and_intro (SStep C s2 f (RA_r out) (bupd s2 q (RA_a out))) (PW (bupd s q (RA_a out)) (bupd s2 q (RA_a out)))
+          (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec f) OReqNone -> Q rejected s2)
+             (d : forall (q2 : Req) (o2 : RA), Eq OReq (fdec f) (OReqSome q2) -> C (s2 (Req_owner q2)) q2 o2 -> Q (RA_r o2) (bupd s2 q2 (RA_a o2))) =>
+            d q out ok (@eq_subst Acc (s (Req_owner q)) (s2 (Req_owner q)) (fun (z : Acc) => C z q out) (pw (Req_owner q)) c))
+          (fun (j : N) => @eq_congr Acc Acc (s j) (s2 j) (fun (z : Acc) => pick Acc (eqN j (Req_owner q)) (RA_a out) z) (pw j))))
+def RunTr : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop :=
+  fun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) =>
+    forall (s2 : N -> Acc), PW s s2 -> Ex (N -> Acc) (fun (u2 : N -> Acc) => And (SRun C s2 fs rs u2) (PW u u2))
+theorem kp_run_tr (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) (run : SRun C s fs rs u) : RunTr C s fs rs u :=
+  run (RunTr C)
+    (fun (s1 : N -> Acc) (s2 : N -> Acc) (pw : PW s1 s2) =>
+      @ex_intro (N -> Acc) (fun (u2 : N -> Acc) => And (SRun C s2 fnil rtnil u2) (PW s1 u2)) s2
+        (@and_intro (SRun C s2 fnil rtnil s2) (PW s1 s2)
+          (fun (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (x : N -> Acc), R x fnil rtnil x)
+            (c : forall (x : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep C x f1 r1 t1 -> R t1 fs1 rs1 u1 -> R x (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) => n s2)
+          pw))
+    (fun (s1 : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) (st : SStep C s1 f r t) (ih : RunTr C t fs1 rs1 u1) (s2 : N -> Acc) (pw : PW s1 s2) =>
+      kp_step_tr C s1 f r t st s2 pw (Ex (N -> Acc) (fun (u2 : N -> Acc) => And (SRun C s2 (fcons f fs1) (rtcons (tg (FR_o f) r) rs1) u2) (PW u1 u2)))
+        (fun (t2 : N -> Acc) (p : And (SStep C s2 f r t2) (PW t t2)) =>
+          ih t2 (@and_right (SStep C s2 f r t2) (PW t t2) p) (Ex (N -> Acc) (fun (u2 : N -> Acc) => And (SRun C s2 (fcons f fs1) (rtcons (tg (FR_o f) r) rs1) u2) (PW u1 u2)))
+            (fun (u2 : N -> Acc) (q : And (SRun C t2 fs1 rs1 u2) (PW u1 u2)) =>
+              @ex_intro (N -> Acc) (fun (u3 : N -> Acc) => And (SRun C s2 (fcons f fs1) (rtcons (tg (FR_o f) r) rs1) u3) (PW u1 u3)) u2
+                (@and_intro (SRun C s2 (fcons f fs1) (rtcons (tg (FR_o f) r) rs1) u2) (PW u1 u2)
+                  (run_cons C s2 f r t2 fs1 rs1 u2 (@and_left (SStep C s2 f r t2) (PW t t2) p) (@and_left (SRun C t2 fs1 rs1 u2) (PW u1 u2) q))
+                  (@and_right (SRun C t2 fs1 rs1 u2) (PW u1 u2) q)))))
+
+# ---------------------------------------------------------------------------
+# intake respects pointwise-equal credits.
+def CocRel : COC -> COC -> Prop := fun (o o2 : COC) =>
+  COCRec (fun (x : COC) => Prop) (Eq COC o2 ocNone) (fun (e : Cr) => Ex Cr (fun (e2 : Cr) => And (Eq COC o2 (ocSome e2)) (CrEq e e2))) o
+def WR : Win -> Win -> Prop := fun (w w2 : Win) =>
+  And (Eq SFL (W_a w) (W_a w2)) (And (Eq SFL (W_p w) (W_p w2)) (CrEq (W_l w) (W_l w2)))
+theorem creq_refl (c : Cr) : CrEq c c :=
+  @and_intro (Eq Nat (Cr_s c) (Cr_s c)) (forall (j : N), Eq Nat (Cr_t c j) (Cr_t c j)) (eq_refl (Cr_s c)) (fun (j : N) => eq_refl (Cr_t c j))
+theorem kp_rdec_resp (c c2 : Cr) (h : CrEq c c2) (i : N) : CrEq (rdec c i) (rdec c2 i) :=
+  @and_intro (Eq Nat (pred (Cr_s c)) (pred (Cr_s c2))) (forall (j : N), Eq Nat (pick Nat (eqN j i) (pred (Cr_t c j)) (Cr_t c j)) (pick Nat (eqN j i) (pred (Cr_t c2 j)) (Cr_t c2 j)))
+    (@eq_congr Nat Nat (Cr_s c) (Cr_s c2) pred (@and_left (Eq Nat (Cr_s c) (Cr_s c2)) (forall (j : N), Eq Nat (Cr_t c j) (Cr_t c2 j)) h))
+    (fun (j : N) => @eq_congr Nat Nat (Cr_t c j) (Cr_t c2 j) (fun (z : Nat) => pick Nat (eqN j i) (pred z) z) (@and_right (Eq Nat (Cr_s c) (Cr_s c2)) (forall (j : N), Eq Nat (Cr_t c j) (Cr_t c2 j)) h j))
+theorem kp_cres (c c2 : Cr) (h : CrEq c c2) (i : N) : CocRel (creserve c i) (creserve c2 i) :=
+  @eq_subst Bit (orB (isZero (Cr_s c)) (isZero (Cr_t c i))) (orB (isZero (Cr_s c2)) (isZero (Cr_t c2 i)))
+    (fun (z : Bit) => CocRel (creserve c i) (pick COC z ocNone (ocSome (rdec c2 i))))
+    (@eq_trans Bit (orB (isZero (Cr_s c)) (isZero (Cr_t c i))) (orB (isZero (Cr_s c2)) (isZero (Cr_t c i))) (orB (isZero (Cr_s c2)) (isZero (Cr_t c2 i)))
+      (@eq_congr Nat Bit (Cr_s c) (Cr_s c2) (fun (z : Nat) => orB (isZero z) (isZero (Cr_t c i))) (@and_left (Eq Nat (Cr_s c) (Cr_s c2)) (forall (j : N), Eq Nat (Cr_t c j) (Cr_t c2 j)) h))
+      (@eq_congr Nat Bit (Cr_t c i) (Cr_t c2 i) (fun (z : Nat) => orB (isZero (Cr_s c2)) (isZero z)) (@and_right (Eq Nat (Cr_s c) (Cr_s c2)) (forall (j : N), Eq Nat (Cr_t c j) (Cr_t c2 j)) h i)))
+    (bitInd (fun (z : Bit) => CocRel (pick COC z ocNone (ocSome (rdec c i))) (pick COC z ocNone (ocSome (rdec c2 i))))
+      (eq_refl ocNone)
+      (@ex_intro Cr (fun (e2 : Cr) => And (Eq COC (ocSome (rdec c2 i)) (ocSome e2)) (CrEq (rdec c i) e2)) (rdec c2 i)
+        (@and_intro (Eq COC (ocSome (rdec c2 i)) (ocSome (rdec c2 i))) (CrEq (rdec c i) (rdec c2 i)) (eq_refl (ocSome (rdec c2 i))) (kp_rdec_resp c c2 h i)))
+      (orB (isZero (Cr_s c)) (isZero (Cr_t c i))))
+def IntR : SFL -> Prop := fun (fs : SFL) => forall (c c2 : Cr), CrEq c c2 -> WR (intake c fs) (intake c2 fs)
+theorem kp_wk (c c2 : Cr) (h : CrEq c c2) (f : FR) (fs : SFL) (ih : IntR fs) :
+    forall (o o2 : COC), CocRel o o2 -> WR (WK c f fs (fun (d : Cr) => intake d fs) o) (WK c2 f fs (fun (d : Cr) => intake d fs) o2) :=
+  kpCOCInd (fun (o : COC) => forall (o2 : COC), CocRel o o2 -> WR (WK c f fs (fun (d : Cr) => intake d fs) o) (WK c2 f fs (fun (d : Cr) => intake d fs) o2))
+    (fun (o2 : COC) (e : Eq COC o2 ocNone) =>
+      @eq_subst COC ocNone o2 (fun (z : COC) => WR (win fnil (fcons f fs) c) (WK c2 f fs (fun (d : Cr) => intake d fs) z)) (@eq_symm COC o2 ocNone e)
+        (@and_intro (Eq SFL fnil fnil) (And (Eq SFL (fcons f fs) (fcons f fs)) (CrEq c c2)) (eq_refl fnil)
+          (@and_intro (Eq SFL (fcons f fs) (fcons f fs)) (CrEq c c2) (eq_refl (fcons f fs)) h)))
+    (fun (d : Cr) (o2 : COC) (r : Ex Cr (fun (e2 : Cr) => And (Eq COC o2 (ocSome e2)) (CrEq d e2))) =>
+      r (WR (WK c f fs (fun (x : Cr) => intake x fs) (ocSome d)) (WK c2 f fs (fun (x : Cr) => intake x fs) o2))
+        (fun (e2 : Cr) (p : And (Eq COC o2 (ocSome e2)) (CrEq d e2)) =>
+          @eq_subst COC (ocSome e2) o2 (fun (z : COC) => WR (WK c f fs (fun (x : Cr) => intake x fs) (ocSome d)) (WK c2 f fs (fun (x : Cr) => intake x fs) z))
+            (@eq_symm COC o2 (ocSome e2) (@and_left (Eq COC o2 (ocSome e2)) (CrEq d e2) p))
+            (@and_intro (Eq SFL (fcons f (W_a (intake d fs))) (fcons f (W_a (intake e2 fs)))) (And (Eq SFL (W_p (intake d fs)) (W_p (intake e2 fs))) (CrEq (W_l (intake d fs)) (W_l (intake e2 fs))))
+              (@eq_congr SFL SFL (W_a (intake d fs)) (W_a (intake e2 fs)) (fcons f)
+                (@and_left (Eq SFL (W_a (intake d fs)) (W_a (intake e2 fs))) (And (Eq SFL (W_p (intake d fs)) (W_p (intake e2 fs))) (CrEq (W_l (intake d fs)) (W_l (intake e2 fs)))) (ih d e2 (@and_right (Eq COC o2 (ocSome e2)) (CrEq d e2) p))))
+              (@and_right (Eq SFL (W_a (intake d fs)) (W_a (intake e2 fs))) (And (Eq SFL (W_p (intake d fs)) (W_p (intake e2 fs))) (CrEq (W_l (intake d fs)) (W_l (intake e2 fs)))) (ih d e2 (@and_right (Eq COC o2 (ocSome e2)) (CrEq d e2) p))))))
+theorem kp_intake_resp : forall (fs : SFL), IntR fs :=
+  flInd IntR
+    (fun (c c2 : Cr) (h : CrEq c c2) =>
+      @and_intro (Eq SFL fnil fnil) (And (Eq SFL fnil fnil) (CrEq c c2)) (eq_refl fnil) (@and_intro (Eq SFL fnil fnil) (CrEq c c2) (eq_refl fnil) h))
+    (fun (f : FR) (fs : SFL) (ih : IntR fs) (c c2 : Cr) (h : CrEq c c2) =>
+      kp_wk c c2 h f fs ih (creserve c (FR_o f)) (creserve c2 (FR_o f)) (kp_cres c c2 h (FR_o f)))
+
+# ---------------------------------------------------------------------------
+# refines: drive is the Admission window followed by a Session Run.
+def kpORSInd : forall (C : ORS -> Prop), C ORSNone -> (forall (p : RS), C (ORSSome p)) -> forall (x : ORS), C x := %rec
+def kpRSInd : forall (C : RS -> Prop), (forall (r : Resp) (s : State), C (rs r s)) -> forall (x : RS), C x := %rec
+def kpDrvInd : forall (C : Drv -> Prop), (forall (out : Out) (st : State) (rest : FL), C (drv out st rest)) -> forall (x : Drv), C x := %rec
+def kW : State -> FL -> Win := fun (s : State) (fs : FL) => intake (toCr (credits s)) (toSFL fs)
+def kWK : State -> Frame -> FL -> COC -> Win := fun (s : State) (f : Frame) (fs : FL) (o : COC) =>
+  WK (toCr (credits s)) (toFR f) (toSFL fs) (fun (d : Cr) => intake d (toSFL fs)) o
+def RefW : State -> Win -> Drv -> Prop := fun (s : State) (w : Win) (d : Drv) =>
+  And (Eq SFL (toSFL (Drv_rest d)) (W_p w))
+    (And (CrEq (toCr (credits (Drv_st d))) (W_l w))
+      (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (W_a w) (toRTL (Drv_out d)) u) (PW u (bank (Drv_st d))))))
+def RefP : State -> FL -> Prop := fun (s : State) (fs : FL) => RefW s (kW s fs) (drive s fs)
+def kDr : State -> Frame -> FL -> ORS -> Drv := fun (s : State) (f : Frame) (fs : FL) (o : ORS) =>
+  ORSRec (fun (x : ORS) => Drv) (drv outNil s (flCons f fs)) (fun (p : RS) => RSRec (fun (x : RS) => Drv) (fun (resp : Resp) (u : State) => drvCons (Frame_owner f) resp (drive u fs)) p) o
+theorem kp_drive_eq (s : State) (f : Frame) (fs : FL) : Eq Drv (drive s (flCons f fs)) (kDr s f fs (poll s f)) :=
+  @eq_trans Drv (drive s (flCons f fs)) (fFrame Drv f (fun (f1 : Frame) => kDr s f1 fs (poll s f1))) (kDr s f fs (poll s f))
+    (kp_fState_eta s Drv (fun (s1 : State) => fFrame Drv f (fun (f1 : Frame) => kDr s1 f1 fs (poll s1 f1))))
+    (kp_fFrame_eta f Drv (fun (f1 : Frame) => kDr s f1 fs (poll s f1)))
+theorem kp_dc (i : N) (r : Resp) (d : Drv) : Eq Drv (drvCons i r d) (drv (outCons i r (Drv_out d)) (Drv_st d) (Drv_rest d)) :=
+  kpDrvInd (fun (x : Drv) => Eq Drv (drvCons i r x) (drv (outCons i r (Drv_out x)) (Drv_st x) (Drv_rest x)))
+    (fun (o : Out) (st : State) (re : FL) => eq_refl (drv (outCons i r o) st re)) d
+theorem kp_nilrun (s : State) : Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))) :=
+  @ex_intro (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))) (bank s)
+    (@and_intro (SRun Call (bank s) fnil rtnil (bank s)) (PW (bank s) (bank s))
+      (fun (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (x : N -> Acc), R x fnil rtnil x)
+        (c : forall (x : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep Call x f1 r1 t1 -> R t1 fs1 rs1 u1 -> R x (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) => n (bank s))
+      (fun (j : N) => eq_refl (bank s j)))
+theorem kp_ref_none (s : State) (f : Frame) (fs : FL) (e : Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone) :
+    RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (drv outNil s (flCons f fs)) :=
+  @eq_subst COC ocNone (creserve (toCr (credits s)) (FR_o (toFR f))) (fun (o : COC) => RefW s (kWK s f fs o) (drv outNil s (flCons f fs)))
+    (@eq_symm COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone e)
+    (@and_intro (Eq SFL (fcons (toFR f) (toSFL fs)) (fcons (toFR f) (toSFL fs)))
+      (And (CrEq (toCr (credits s)) (toCr (credits s))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s)))))
+      (eq_refl (fcons (toFR f) (toSFL fs)))
+      (@and_intro (CrEq (toCr (credits s)) (toCr (credits s))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))))
+        (creq_refl (toCr (credits s))) (kp_nilrun s)))
+def RefMain : State -> Frame -> FL -> Resp -> Cr -> Drv -> Prop := fun (s : State) (f : Frame) (fs : FL) (r : Resp) (e2 : Cr) (d : Drv) =>
+  And (Eq SFL (toSFL (Drv_rest d)) (W_p (intake e2 (toSFL fs))))
+    (And (CrEq (toCr (credits (Drv_st d))) (W_l (intake e2 (toSFL fs))))
+      (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out d))) u) (PW u (bank (Drv_st d))))))
+theorem kp_ref_main (s : State) (f : Frame) (fs : FL) (r : Resp) (t : State) (e2 : Cr) (ce : CrEq e2 (toCr (credits t)))
+    (u1 : N -> Acc) (st : SStep Call (bank s) (toFR f) r u1) (pw1 : PW u1 (bank t)) (ih : RefP t fs) : RefMain s f fs r e2 (drive t fs) :=
+  @and_intro (Eq SFL (toSFL (Drv_rest (drive t fs))) (W_p (intake e2 (toSFL fs))))
+    (And (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (intake e2 (toSFL fs))))
+      (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out (drive t fs)))) u) (PW u (bank (Drv_st (drive t fs)))))))
+    (@eq_trans SFL (toSFL (Drv_rest (drive t fs))) (W_p (kW t fs)) (W_p (intake e2 (toSFL fs)))
+      (@and_left (Eq SFL (toSFL (Drv_rest (drive t fs))) (W_p (kW t fs))) (And (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (kW t fs)))
+        (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u) (PW u (bank (Drv_st (drive t fs))))))) ih)
+      (@eq_symm SFL (W_p (intake e2 (toSFL fs))) (W_p (kW t fs))
+        (@and_left (Eq SFL (W_p (intake e2 (toSFL fs))) (W_p (kW t fs))) (CrEq (W_l (intake e2 (toSFL fs))) (W_l (kW t fs)))
+          (@and_right (Eq SFL (W_a (intake e2 (toSFL fs))) (W_a (kW t fs))) (And (Eq SFL (W_p (intake e2 (toSFL fs))) (W_p (kW t fs))) (CrEq (W_l (intake e2 (toSFL fs))) (W_l (kW t fs))))
+            (kp_intake_resp (toSFL fs) e2 (toCr (credits t)) ce)))))
+    (@and_intro (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (intake e2 (toSFL fs))))
+      (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out (drive t fs)))) u) (PW u (bank (Drv_st (drive t fs))))))
+      (creq_trans (toCr (credits (Drv_st (drive t fs)))) (W_l (kW t fs)) (W_l (intake e2 (toSFL fs)))
+        (@and_left (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (kW t fs))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u) (PW u (bank (Drv_st (drive t fs))))))
+          (@and_right (Eq SFL (toSFL (Drv_rest (drive t fs))) (W_p (kW t fs))) (And (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (kW t fs)))
+            (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u) (PW u (bank (Drv_st (drive t fs))))))) ih))
+        (creq_symm (W_l (intake e2 (toSFL fs))) (W_l (kW t fs))
+          (@and_right (Eq SFL (W_p (intake e2 (toSFL fs))) (W_p (kW t fs))) (CrEq (W_l (intake e2 (toSFL fs))) (W_l (kW t fs)))
+            (@and_right (Eq SFL (W_a (intake e2 (toSFL fs))) (W_a (kW t fs))) (And (Eq SFL (W_p (intake e2 (toSFL fs))) (W_p (kW t fs))) (CrEq (W_l (intake e2 (toSFL fs))) (W_l (kW t fs))))
+              (kp_intake_resp (toSFL fs) e2 (toCr (credits t)) ce)))))
+      (@and_right (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (kW t fs))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u) (PW u (bank (Drv_st (drive t fs))))))
+          (@and_right (Eq SFL (toSFL (Drv_rest (drive t fs))) (W_p (kW t fs))) (And (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (kW t fs)))
+            (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u) (PW u (bank (Drv_st (drive t fs))))))) ih)
+        (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out (drive t fs)))) u) (PW u (bank (Drv_st (drive t fs))))))
+        (fun (u2 : N -> Acc) (q : And (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u2) (PW u2 (bank (Drv_st (drive t fs))))) =>
+          kp_run_tr Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u2 (@and_left (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u2) (PW u2 (bank (Drv_st (drive t fs)))) q)
+            u1 (pw_symm u1 (bank t) pw1)
+            (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out (drive t fs)))) u) (PW u (bank (Drv_st (drive t fs))))))
+            (fun (u3 : N -> Acc) (p : And (SRun Call u1 (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u3) (PW u2 u3)) =>
+              @ex_intro (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out (drive t fs)))) u) (PW u (bank (Drv_st (drive t fs))))) u3
+                (@and_intro (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out (drive t fs)))) u3) (PW u3 (bank (Drv_st (drive t fs))))
+                  (@eq_subst N (FR_o (toFR f)) (Frame_owner f) (fun (w : N) => SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg w r) (toRTL (Drv_out (drive t fs)))) u3)
+                    (kp_toFR_o f)
+                    (run_cons Call (bank s) (toFR f) r u1 (W_a (intake e2 (toSFL fs))) (toRTL (Drv_out (drive t fs))) u3 st
+                      (@eq_subst SFL (W_a (kW t fs)) (W_a (intake e2 (toSFL fs))) (fun (z : SFL) => SRun Call u1 z (toRTL (Drv_out (drive t fs))) u3)
+                        (@eq_symm SFL (W_a (intake e2 (toSFL fs))) (W_a (kW t fs))
+                          (@and_left (Eq SFL (W_a (intake e2 (toSFL fs))) (W_a (kW t fs))) (And (Eq SFL (W_p (intake e2 (toSFL fs))) (W_p (kW t fs))) (CrEq (W_l (intake e2 (toSFL fs))) (W_l (kW t fs))))
+                            (kp_intake_resp (toSFL fs) e2 (toCr (credits t)) ce)))
+                        (@and_left (SRun Call u1 (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u3) (PW u2 u3) p))))
+                  (pw_trans u3 u2 (bank (Drv_st (drive t fs))) (pw_symm u2 u3 (@and_right (SRun Call u1 (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u3) (PW u2 u3) p))
+                    (@and_right (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u2) (PW u2 (bank (Drv_st (drive t fs)))) q)))))))
+theorem kp_ref_some (s : State) (f : Frame) (fs : FL) (r : Resp) (t : State) (e2 : Cr)
+    (ce : Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) (ocSome e2)) (cq : CrEq e2 (toCr (credits t)))
+    (u1 : N -> Acc) (st : SStep Call (bank s) (toFR f) r u1) (pw1 : PW u1 (bank t)) (ih : RefP t fs) :
+    RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (drvCons (Frame_owner f) r (drive t fs)) :=
+  @eq_subst COC (ocSome e2) (creserve (toCr (credits s)) (FR_o (toFR f))) (fun (o : COC) => RefW s (kWK s f fs o) (drvCons (Frame_owner f) r (drive t fs)))
+    (@eq_symm COC (creserve (toCr (credits s)) (FR_o (toFR f))) (ocSome e2) ce)
+    (@eq_subst Drv (drv (outCons (Frame_owner f) r (Drv_out (drive t fs))) (Drv_st (drive t fs)) (Drv_rest (drive t fs))) (drvCons (Frame_owner f) r (drive t fs))
+      (fun (d : Drv) => RefW s (kWK s f fs (ocSome e2)) d)
+      (@eq_symm Drv (drvCons (Frame_owner f) r (drive t fs)) (drv (outCons (Frame_owner f) r (Drv_out (drive t fs))) (Drv_st (drive t fs)) (Drv_rest (drive t fs))) (kp_dc (Frame_owner f) r (drive t fs)))
+      (kp_ref_main s f fs r t e2 cq u1 st pw1 ih))
+
+# refines (Lean statement): pending suffix, remaining credits (pointwise) and a
+# Run of the real Call over the admitted prefix, ending at the final bank.
+theorem refines : forall (fs : FL) (s : State), FLB fs -> RefP s fs :=
+  kpFLInd (fun (fs : FL) => forall (s : State), FLB fs -> RefP s fs)
+    (fun (s : State) (h : FLB flNil) =>
+      @and_intro (Eq SFL fnil fnil) (And (CrEq (toCr (credits s)) (toCr (credits s))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s)))))
+        (eq_refl fnil)
+        (@and_intro (CrEq (toCr (credits s)) (toCr (credits s))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))))
+          (creq_refl (toCr (credits s))) (kp_nilrun s)))
+    (fun (f : Frame) (fs : FL) (ih : forall (s : State), FLB fs -> RefP s fs) (s : State) (h : FLB (flCons f fs)) =>
+      @eq_subst Drv (kDr s f fs (poll s f)) (drive s (flCons f fs)) (fun (d : Drv) => RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) d)
+        (@eq_symm Drv (drive s (flCons f fs)) (kDr s f fs (poll s f)) (kp_drive_eq s f fs))
+        (kpORSInd (fun (o : ORS) => Eq ORS (poll s f) o -> RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (kDr s f fs o))
+          (fun (e : Eq ORS (poll s f) ORSNone) =>
+            kp_ref_none s f fs (@and_left (Eq ORS (poll s f) ORSNone -> Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone)
+              (Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone -> Eq ORS (poll s f) ORSNone) (blocked s f) e))
+          (fun (p : RS) => kpRSInd (fun (x : RS) => Eq ORS (poll s f) (ORSSome x) -> RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (kDr s f fs (ORSSome x)))
+            (fun (r : Resp) (t : State) (e : Eq ORS (poll s f) (ORSSome (rs r t))) =>
+              @and_left (Ex Cr (fun (e2 : Cr) => And (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) (ocSome e2)) (CrEq e2 (toCr (credits t)))))
+                (Ex (N -> Acc) (fun (u : N -> Acc) => And (SStep Call (bank s) (toFR f) r u) (PW u (bank t))))
+                (@and_right (Ex Cred (fun (c : Cred) => And (Eq OCred (reserve (credits s) (Frame_owner f)) (OCredSome c)) (CrEq (toCr c) (toCr (credits t)))))
+                  (And (Ex Cr (fun (e2 : Cr) => And (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) (ocSome e2)) (CrEq e2 (toCr (credits t)))))
+                    (Ex (N -> Acc) (fun (u : N -> Acc) => And (SStep Call (bank s) (toFR f) r u) (PW u (bank t)))))
+                  (correct s f r t (@eq_subst BS (FR_p (toFR f)) (Frame_packet f) AllB (kp_toFR_p f) (@and_left (AllB (FR_p (toFR f))) (FAB (toSFL fs)) h)) e))
+                (RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (drvCons (Frame_owner f) r (drive t fs)))
+                (fun (e2 : Cr) (pc : And (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) (ocSome e2)) (CrEq e2 (toCr (credits t)))) =>
+                  @and_right (Ex Cr (fun (e3 : Cr) => And (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) (ocSome e3)) (CrEq e3 (toCr (credits t)))))
+                    (Ex (N -> Acc) (fun (u : N -> Acc) => And (SStep Call (bank s) (toFR f) r u) (PW u (bank t))))
+                    (@and_right (Ex Cred (fun (c : Cred) => And (Eq OCred (reserve (credits s) (Frame_owner f)) (OCredSome c)) (CrEq (toCr c) (toCr (credits t)))))
+                      (And (Ex Cr (fun (e3 : Cr) => And (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) (ocSome e3)) (CrEq e3 (toCr (credits t)))))
+                        (Ex (N -> Acc) (fun (u : N -> Acc) => And (SStep Call (bank s) (toFR f) r u) (PW u (bank t)))))
+                      (correct s f r t (@eq_subst BS (FR_p (toFR f)) (Frame_packet f) AllB (kp_toFR_p f) (@and_left (AllB (FR_p (toFR f))) (FAB (toSFL fs)) h)) e))
+                    (RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (drvCons (Frame_owner f) r (drive t fs)))
+                    (fun (u1 : N -> Acc) (q : And (SStep Call (bank s) (toFR f) r u1) (PW u1 (bank t))) =>
+                      kp_ref_some s f fs r t e2
+                        (@eq_subst N (Frame_owner f) (FR_o (toFR f)) (fun (w : N) => Eq COC (creserve (toCr (credits s)) w) (ocSome e2))
+                          (@eq_symm N (FR_o (toFR f)) (Frame_owner f) (kp_toFR_o f)) (@and_left (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) (ocSome e2)) (CrEq e2 (toCr (credits t))) pc))
+                        (@and_right (Eq COC (creserve (toCr (credits s)) (Frame_owner f)) (ocSome e2)) (CrEq e2 (toCr (credits t))) pc)
+                        u1 (@and_left (SStep Call (bank s) (toFR f) r u1) (PW u1 (bank t)) q) (@and_right (SStep Call (bank s) (toFR f) r u1) (PW u1 (bank t)) q)
+                        (ih t (@and_right (AllB (FR_p (toFR f))) (FAB (toSFL fs)) h)))))
+            p)
+          (poll s f) (eq_refl (poll s f))))
