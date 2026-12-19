@@ -6,7 +6,9 @@ unset FORM_ANCHOR_ROOT
 scripts/kernel/build.sh
 lake env lean --run scripts/kernel/UserVectors.lean
 lake env lean --run scripts/kernel/MachineFaults.lean scripts/kernel .lake/serverless/form-kernel.elf
-lake env lean --run scripts/kernel/MachineRun.lean scripts/kernel .lake/serverless/form-kernel.elf
+.lake/build/bin/machineRun scripts/kernel .lake/serverless/form-kernel.elf
+lake env lean --run scripts/kernel/ExecFixtures.lean scripts/kernel .lake/serverless
+lake env lean --run scripts/kernel/ExecMutants.lean scripts/kernel .lake/serverless
 python3 -B -Werror scripts/test-term-replay.py --ports
 python3 -B -Werror scripts/kernel/test_review.py -v
 python3 -B -Werror scripts/kernel/test_machine.py

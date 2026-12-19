@@ -26,9 +26,24 @@ build_abi() (
     }
     as --64 -o "$1.o" "$1.s"
   }
+  # Verify each generated Linux .text region before first use or publication.
+  # The explicit no-Lean build continues to depend only on the pinned host.
+  check_systems() (
+    if $reference; then
+      cd "$root"
+      lake env lean --run scripts/kernel/CheckSystems.lean "$src" "$@"
+    fi
+  )
+  if $reference; then
+    (cd "$root" && lake build FormLang.Machine.PagedUser FormLang.Machine.Target \
+      FormLang.Machine.VectorBoot FormLang.Machine.ExecProof) >"$d/machine.log" 2>&1 || {
+      tail -40 "$d/machine.log"; exit 1;
+    }
+  fi
   # The guest self-host check uses this same builder and object order.
   assemble_unlinked Build
   ld -z noexecstack -o Build Build.o
+  check_systems "$d/abi/Build" Build
   ./Build "$root/form" "$src" >kernel.log || { tail -10 kernel.log; exit 1; }
   # The Multiboot header must be at the beginning of .text, inside the
   # first 8 KiB. Keep kernel storage out of the entire user range.
@@ -44,6 +59,7 @@ build_abi() (
   # before publishing the guest or the launcher.
   assemble_unlinked Seal
   ld -z noexecstack -o seal Seal.o
+  check_systems "$d/abi/seal" Seal
   ro=$(nm -n kernel | awk '$3 == "__fk_ro" {print $1}')
   rw=$(nm -n kernel | awk '$3 == "__fk_rw" {print $1}')
   [[ $ro =~ ^[0-9A-Fa-f]+$ && $rw =~ ^[0-9A-Fa-f]+$ ]]
@@ -66,23 +82,23 @@ build_abi() (
   ld -z noexecstack -o pack Pack.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
   ld -z noexecstack -o form-kernel Run.o Bind.o Tree.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o SealLib.o PackLib.o
-  for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench; do
+  linux=("$d/abi/pack" Pack "$d/abi/form-kernel" Run,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack)
+  probes=(Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe
+    ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe
+    LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe
+    PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench)
+  for name in "${probes[@]}"; do
     assemble_unlinked "$name"
     ld -z noexecstack -o "$name" "$name.o"
+    linux+=("$d/abi/$name" "$name")
   done
-  # The normal reference build checks the final loader image before *any*
-  # output moves. No symbol table, generated disassembly or object hashes
-  # are arguments to the gate. The explicit no-Lean target stays standalone.
+  check_systems "${linux[@]}"
+  # The Multiboot image is checked separately without symbols or maps.
   if $reference; then
-    (
-      cd "$root"
-      lake build FormLang.Machine.PagedUser FormLang.Machine.Target FormLang.Machine.VectorBoot \
-        >"$d/machine.log" 2>&1 || { tail -40 "$d/machine.log"; exit 1; }
-      lake env lean --run scripts/MachineCode.lean kernel scripts/kernel "$d/abi/form-kernel.elf"
-    )
+    (cd "$root" && lake env lean --run scripts/MachineCode.lean kernel scripts/kernel "$d/abi/form-kernel.elf")
   fi
   # Publish only complete, linked files; use the launcher from this build.
-  for name in seal pack Build Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench form-kernel.elf form-kernel; do
+  for name in seal pack Build "${probes[@]}" form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )
@@ -99,8 +115,12 @@ cat lakefile.toml - >"$d/resident.toml" <<'TOML'
 [[lean_exe]]
 name = "residentCheck"
 root = "scripts.kernel.Predict"
+
+[[lean_exe]]
+name = "machineRun"
+root = "scripts.kernel.MachineRun"
 TOML
-lake -f "$d/resident.toml" build residentCheck "${modules[@]}" >"$d/build.log" 2>&1 || { tail -50 "$d/build.log"; exit 1; }
+lake -f "$d/resident.toml" build residentCheck machineRun "${modules[@]}" >"$d/build.log" 2>&1 || { tail -50 "$d/build.log"; exit 1; }
 lake env lean scripts/kernel/Audit.lean
 # Lean is the reference, not the source of the linked objects. Compare the
 # entire relocatable (including SysV entry/exit and metadata) before use.
@@ -140,6 +160,7 @@ cp FormLang/*.form "$d/ported/"
 ./form --assembly scripts/PortCode.form "$d/port.s" --unverified >"$d/port.log"
 as --64 -o "$d/port.o" "$d/port.s"
 ld -z noexecstack -o "$d/port" "$d/port.o"
+lake env lean --run scripts/kernel/CheckSystems.lean scripts "$d/port" PortCode
 port_leaf() {
   local src=$1 fn=$2 stem=$3 name=${3,,}
   shift 3
