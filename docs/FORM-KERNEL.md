@@ -723,8 +723,9 @@ Open:
 * A 1.5 MiB closure needs a host memory redesign. Expanded jobs must stay in
   host [1000000, 2100000) below the ISA copy, and every other host window
   of that size is used by modules that run after compilation.
-* Option B from the closure-cap design review, the alternative to the
-  relocation plan that shipped in 5d763b65, is not started.
+* Option B, not started: remove the per-stage 16 Mi-word window ceiling
+  with segmented or streamed source and term buffers, so closures beyond
+  the hard maximum of about 1.8 MiB fit. It is the only route toward 4 MiB.
 
 Known failure: `scripts/test-proof-replay.py` stops in `cross_build`
 because `bootstrap/zero/monitor.hex` exits 1 on the cold tree. The same
