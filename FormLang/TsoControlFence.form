@@ -195,3 +195,50 @@ theorem empty_ok (d : Mask) (x : Machine) (empty : Empty x) : AllOk d x :=
 theorem pending (x y : Machine) (run : Run x y) (empty : forall (u : Cpu), UMem u (cpus x) -> Eq Buf (cbuf u) bnil)
     (v : Cpu) (hv : UMem v (cpus y)) (ne : Not (Eq Buf (cbuf v) bnil)) : Holds (dirty (image v) (cpc v)) :=
   run_holds (dirty (image v)) x y run (empty_ok (dirty (image v)) x empty) v hv (dirty_flow (image v)) ne
+
+def isLoad : Instr -> Bit := instrRec (fun (a : Instr) => Bit)
+  (topRec (fun (o : TOp) => Bit)
+    (basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => no) (fun (rd a b : Nat) => no) (fun (rd a b : Nat) => no)
+      (fun (rd ra : Nat) => yes) (fun (ra rs : Nat) => no) no (fun (k : SW) (rd ra : Nat) => no) (fun (k : SW) (ra rs : Nat) => no))
+    (fun (rd ra rs : Nat) => no) (fun (rd ra re rn : Nat) => no) (fun (rd ra rs : Nat) => no) no)
+  (fun (r t : Nat) => no) (fun (t : Nat) => no)
+
+# A set of conservative insertion sites indexed by original PC.
+def site : Instrs -> Mask := fun (p : Instrs) (i : Nat) => andB (dirty p i) (oinstrRec (fun (z : OInstr) => Bit) no isLoad (iget p i))
+
+def relocate : Instr -> Instr := instrRec (fun (a : Instr) => Instr) (fun (o : TOp) => effect o)
+  (fun (r t : Nat) => branchZero r (dbl t)) (fun (t : Nat) => jump (dbl t))
+
+# Two slots per source PC. Both incoming branch targets and fallthroughs
+# enter the guard. A skip jumps to the payload without changing registers.
+def guardAt : Instrs -> Nat -> Instr := fun (p : Instrs) (k : Nat) => pick Instr (site p k) (effect mfence) (jump (succ (dbl k)))
+def gplace : Instrs -> Instrs -> Nat -> Instrs := fun (p : Instrs) (t : Instrs) => instrsRec (fun (l : Instrs) => Nat -> Instrs) (fun (k : Nat) => inil)
+  (fun (h : Instr) (t : Instrs) (r : Nat -> Instrs) (k : Nat) => icons (guardAt p k) (icons (relocate h) (r (succ k)))) t
+def place : Instrs -> Instrs := fun (p : Instrs) => gplace p p zero
+# `p[i]` for `i < p.length`.
+def ival : Instrs -> Nat -> Instr := fun (p : Instrs) (i : Nat) => oinstrRec (fun (z : OInstr) => Instr) (jump zero) (fun (a : Instr) => a) (iget p i)
+
+theorem guard_gen (p : Instrs) : forall (t : Instrs) (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (dbl i)) (isome (guardAt p (add i k))) :=
+  instrsInd (fun (t : Instrs) => forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (dbl i)) (isome (guardAt p (add i k))))
+    (fun (k i : Nat) (lt : Holds no) => holds_no lt (Eq OInstr (iget (gplace p inil k) (dbl i)) (isome (guardAt p (add i k)))))
+    (fun (h : Instr) (t : Instrs) (ih : forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (dbl i)) (isome (guardAt p (add i k)))) (k : Nat) =>
+      natInd (fun (i : Nat) => Lt i (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (dbl i)) (isome (guardAt p (add i k))))
+        (fun (lt : Holds yes) => @eq_subst Nat k (add zero k) (fun (z : Nat) => Eq OInstr (isome (guardAt p k)) (isome (guardAt p z)))
+          (@eq_symm Nat (add zero k) k (zero_add_eq k)) (eq_refl (isome (guardAt p k))))
+        (fun (i2 : Nat) (u : Lt i2 (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (dbl i2)) (isome (guardAt p (add i2 k)))) (lt : Lt i2 (ilength t)) =>
+          @eq_subst Nat (add i2 (succ k)) (add (succ i2) k) (fun (z : Nat) => Eq OInstr (iget (gplace p t (succ k)) (dbl i2)) (isome (guardAt p z)))
+            (@eq_symm Nat (add (succ i2) k) (add i2 (succ k)) (succ_add k i2)) (ih (succ k) i2 lt)))
+theorem guard (p : Instrs) (i : Nat) (h : Lt i (ilength p)) :
+    Eq OInstr (iget (place p) (dbl i)) (isome (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :=
+  guard_gen p p zero i h
+
+theorem payload_gen (p : Instrs) : forall (t : Instrs) (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (succ (dbl i))) (isome (relocate (ival t i))) :=
+  instrsInd (fun (t : Instrs) => forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (succ (dbl i))) (isome (relocate (ival t i))))
+    (fun (k i : Nat) (lt : Holds no) => holds_no lt (Eq OInstr (iget (gplace p inil k) (succ (dbl i))) (isome (relocate (ival inil i)))))
+    (fun (h : Instr) (t : Instrs) (ih : forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (succ (dbl i))) (isome (relocate (ival t i)))) (k : Nat) =>
+      natInd (fun (i : Nat) => Lt i (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (succ (dbl i))) (isome (relocate (ival (icons h t) i))))
+        (fun (lt : Holds yes) => eq_refl (isome (relocate h)))
+        (fun (i2 : Nat) (u : Lt i2 (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (succ (dbl i2))) (isome (relocate (ival (icons h t) i2)))) (lt : Lt i2 (ilength t)) =>
+          ih (succ k) i2 lt))
+theorem payload (p : Instrs) (i : Nat) (h : Lt i (ilength p)) : Eq OInstr (iget (place p) (succ (dbl i))) (isome (relocate (ival p i))) :=
+  payload_gen p p zero i h
