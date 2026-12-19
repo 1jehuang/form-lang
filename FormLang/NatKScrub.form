@@ -1,0 +1,198 @@
+import NatExec
+import BulkCopyMem
+
+# Port of FormLang/Sys/KScrub.lean on native Nat: invocation reset. r0 is a
+# word index, r1 a word count. The loop stores zero at r0, r0+1, ..., and leaves
+# every register outside r16..r19 unchanged, with exact cost.
+
+def k16 : Nat := add eight eight
+def k17 : Nat := succ k16
+def k18 : Nat := succ k17
+def k19 : Nat := succ k18
+
+def ksSetup : Stmt :=
+  sseq (sseq (sseq (sbasic (li k16 one)) (sbasic (li k17 zero))) (sbasic (iadd k18 one k17))) (sbasic (iadd k19 zero k17))
+def ksBody : Stmt :=
+  sseq (sseq (sbasic (st k19 k17)) (sbasic (iadd k19 k19 k16))) (sbasic (isub k18 k18 k16))
+def scrub : Stmt := sseq ksSetup (swhile k18 ksBody)
+
+# The first `m` words have been erased, and nothing else has changed.
+def Cleared : MSt -> MSt -> Nat -> Prop := fun (s t : MSt) (m : Nat) =>
+  forall (j : Nat), Eq Nat (smem t j) (pick Nat (inR (sregs s zero) m j) zero (smem s j))
+def Outside : Nat -> Prop := fun (i : Nat) => Or (Holds (leb (succ i) k16)) (Holds (leb (succ k19) i))
+def Preserved : MSt -> MSt -> Prop := fun (s t : MSt) => forall (i : Nat), Outside i -> Eq Nat (sregs t i) (sregs s i)
+
+def ksInvN : MSt -> Nat -> Nat -> MSt -> Prop := fun (s : MSt) (N k : Nat) (t : MSt) =>
+  And (Holds (leb k N)) (And (Eq Nat (sregs t k16) one) (And (Eq Nat (sregs t k17) zero) (And (Eq Nat (sregs t k18) k)
+    (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k)))))))
+def ksInv : MSt -> Nat -> MSt -> Prop := fun (s : MSt) (k : Nat) (t : MSt) => ksInvN s (sregs s one) k t
+
+def ClearedM : (Nat -> Nat) -> Nat -> Nat -> (Nat -> Nat) -> Prop := fun (ms : Nat -> Nat) (base m : Nat) (mm : Nat -> Nat) =>
+  forall (j : Nat), Eq Nat (mm j) (pick Nat (inR base m j) zero (ms j))
+
+# Exact cost, as in Lean: 5 + 5n instructions, n stores, 2n + 1 branches.
+def scrubCost : Nat -> Cost := fun (n : Nat) => mk (add five (mul n five)) zero n (add (mul n two) one) zero
+def iterK : Cost := cadd (cadd brC (scost ksBody)) brC
+def ksCost : Nat -> Cost := fun (n : Nat) => cadd (scost ksSetup) (cadd (nsm n iterK) brC)
+
+theorem ks_cost (n : Nat) : Eq Cost (ksCost n) (scrubCost n) :=
+  @cost_ext (ksCost n) (scrubCost n)
+    (@eq_trans Nat (add four (add (cInstr (nsm n iterK)) one)) (add four (add (mul n five) one)) (add five (mul n five))
+      (@eq_congr Nat Nat (cInstr (nsm n iterK)) (mul n five) (fun (z : Nat) => add four (add z one)) (nsm_get_instr n iterK))
+      (@eq_symm Nat (add five (mul n five)) (succ (add four (mul n five))) (bn_succ_add four (mul n five))))
+    (@eq_trans Nat (add zero (cLoad (nsm n iterK))) (cLoad (nsm n iterK)) zero (nat_zero_add (cLoad (nsm n iterK)))
+      (@eq_trans Nat (cLoad (nsm n iterK)) (mul n zero) zero (nsm_get_load n iterK) (eq_refl zero)))
+    (@eq_trans Nat (add zero (cStore (nsm n iterK))) (cStore (nsm n iterK)) n (nat_zero_add (cStore (nsm n iterK)))
+      (@eq_trans Nat (cStore (nsm n iterK)) (mul n one) n (nsm_get_store n iterK) (mul_one n)))
+    (@eq_trans Nat (add zero (add (cBranch (nsm n iterK)) one)) (add (cBranch (nsm n iterK)) one) (add (mul n two) one)
+      (nat_zero_add (add (cBranch (nsm n iterK)) one))
+      (@eq_congr Nat Nat (cBranch (nsm n iterK)) (mul n two) (fun (z : Nat) => add z one) (nsm_get_branch n iterK)))
+    (@eq_trans Nat (add zero (cFlush (nsm n iterK))) (cFlush (nsm n iterK)) zero (nat_zero_add (cFlush (nsm n iterK)))
+      (@eq_trans Nat (cFlush (nsm n iterK)) (mul n zero) zero (nsm_get_flush n iterK) (eq_refl zero)))
+
+# Index arithmetic, with the count written as (k+1) + j (shared with NatBulkCopy).
+theorem ks_sub_succ (k j : Nat) : Eq Nat (natSub (add (succ k) j) (succ k)) j :=
+  @eq_subst Nat (add j (succ k)) (add (succ k) j) (fun (z : Nat) => Eq Nat (natSub z (succ k)) j) (nat_add_comm j (succ k)) (bn_add_sub (succ k) j)
+theorem ks_n_alt (k j : Nat) : Eq Nat (add (succ k) j) (add (succ j) k) :=
+  @eq_trans Nat (add (succ k) j) (succ (add k j)) (add (succ j) k) (bn_succ_add k j)
+    (@eq_trans Nat (succ (add k j)) (succ (add j k)) (add (succ j) k) (@eq_congr Nat Nat (add k j) (add j k) succ (nat_add_comm k j))
+      (@eq_symm Nat (add (succ j) k) (succ (add j k)) (bn_succ_add j k)))
+theorem ks_sub_k (k j : Nat) : Eq Nat (natSub (add (succ k) j) k) (succ j) :=
+  @eq_subst Nat (add (succ j) k) (add (succ k) j) (fun (z : Nat) => Eq Nat (natSub z k) (succ j)) (@eq_symm Nat (add (succ k) j) (add (succ j) k) (ks_n_alt k j)) (bn_add_sub k (succ j))
+
+theorem ks_add_one {x y z : Nat} (hx : Eq Nat x z) (hy : Eq Nat y one) : Eq Nat (add x y) (succ z) :=
+  @eq_subst Nat one y (fun (w : Nat) => Eq Nat (add x w) (succ z)) (@eq_symm Nat y one hy) (@eq_congr Nat Nat x z succ hx)
+theorem ks_sub_one {x y k : Nat} (hx : Eq Nat x (succ k)) (hy : Eq Nat y one) : Eq Nat (natSub x y) k :=
+  @eq_subst Nat one y (fun (w : Nat) => Eq Nat (natSub x w) k) (@eq_symm Nat y one hy)
+    (@eq_subst Nat (succ k) x (fun (w : Nat) => Eq Nat (natSub w one) k) (@eq_symm Nat x (succ k) hx) (eq_refl k))
+
+# The cursor after one step: base + (n-(k+1)) + 1 = base + (n-k).
+theorem ks_cursor {x y : Nat} (base k j : Nat) (hx : Eq Nat x (add base (natSub (add (succ k) j) (succ k)))) (hy : Eq Nat y one) :
+    Eq Nat (add x y) (add base (natSub (add (succ k) j) k)) :=
+  @eq_trans Nat (add x y) (succ (add base j)) (add base (natSub (add (succ k) j) k))
+    (@ks_add_one x y (add base j)
+      (@eq_trans Nat x (add base (natSub (add (succ k) j) (succ k))) (add base j) hx
+        (@eq_congr Nat Nat (natSub (add (succ k) j) (succ k)) j (fun (z : Nat) => add base z) (ks_sub_succ k j))) hy)
+    (@eq_congr Nat Nat (succ j) (natSub (add (succ k) j) k) (fun (z : Nat) => add base z) (@eq_symm Nat (natSub (add (succ k) j) k) (succ j) (ks_sub_k k j)))
+theorem ks_k_le (k j : Nat) (hk : Holds (leb (succ k) (add (succ k) j))) : Holds (leb k (add (succ k) j)) := bn_leb_trans k (succ k) (add (succ k) j) (bn_leb_add k one) hk
+
+# Registers r16..r19 are not outside the scratch window.
+theorem out_ne16 (i : Nat) (h : Outside i) (e : Eq Nat k16 i) : Falsity :=
+  @eq_subst Nat k16 i (fun (x : Nat) => Outside x -> Falsity) e
+    (fun (o : Outside k16) => o Falsity (fun (a : Holds (leb (succ k16) k16)) => @no_yes_false Falsity a) (fun (b : Holds (leb (succ k19) k16)) => @no_yes_false Falsity b)) h
+theorem out_ne17 (i : Nat) (h : Outside i) (e : Eq Nat k17 i) : Falsity :=
+  @eq_subst Nat k17 i (fun (x : Nat) => Outside x -> Falsity) e
+    (fun (o : Outside k17) => o Falsity (fun (a : Holds (leb (succ k17) k16)) => @no_yes_false Falsity a) (fun (b : Holds (leb (succ k19) k17)) => @no_yes_false Falsity b)) h
+theorem out_ne18 (i : Nat) (h : Outside i) (e : Eq Nat k18 i) : Falsity :=
+  @eq_subst Nat k18 i (fun (x : Nat) => Outside x -> Falsity) e
+    (fun (o : Outside k18) => o Falsity (fun (a : Holds (leb (succ k18) k16)) => @no_yes_false Falsity a) (fun (b : Holds (leb (succ k19) k18)) => @no_yes_false Falsity b)) h
+theorem out_ne19 (i : Nat) (h : Outside i) (e : Eq Nat k19 i) : Falsity :=
+  @eq_subst Nat k19 i (fun (x : Nat) => Outside x -> Falsity) e
+    (fun (o : Outside k19) => o Falsity (fun (a : Holds (leb (succ k19) k16)) => @no_yes_false Falsity a) (fun (b : Holds (leb (succ k19) k19)) => @no_yes_false Falsity b)) h
+
+# Memory: the empty prefix, and extending the cleared prefix by one store of zero.
+theorem cleared_zero (ms : Nat -> Nat) (base : Nat) : ClearedM ms base zero ms :=
+  fun (j : Nat) => bn_bit_cases (leb base j)
+    (Eq Nat (ms j) (pick Nat (inR base zero j) zero (ms j)))
+    (fun (e : Eq Bit (leb base j) yes) =>
+      eq_subst (fun (b : Bit) => Eq Nat (ms j) (pick Nat (andB b (leb (succ j) base)) zero (ms j)))
+        (eq_symm e)
+        (eq_symm (@bn_pick_no Nat (leb (succ j) base) zero (ms j) (@bn_leb_false (succ j) base e))))
+    (fun (e : Eq Bit (leb base j) no) =>
+      eq_subst (fun (b : Bit) => Eq Nat (ms j) (pick Nat (andB b (leb (succ j) base)) zero (ms j)))
+        (eq_symm e) (eq_refl (ms j)))
+theorem cleared_step (ms : Nat -> Nat) (base c : Nat) (mm : Nat -> Nat) (h : ClearedM ms base c mm) :
+    ClearedM ms base (succ c) (upd mm (add base c) zero) :=
+  fun (j : Nat) => bn_eq_or_ne (add base c) j
+    (Eq Nat (upd mm (add base c) zero j) (pick Nat (inR base (succ c) j) zero (ms j)))
+    (fun (e : Eq Nat (add base c) j) =>
+      eq_subst (fun (x : Nat) => Eq Nat (upd mm (add base c) zero x) (pick Nat (inR base (succ c) x) zero (ms x))) e
+        (eq_trans (bn_upd_hit mm (add base c) zero)
+          (eq_symm (@bn_pick_yes Nat (inR base (succ c) (add base c)) zero (ms (add base c))
+            (@andB_yes (leb base (add base c)) (leb (succ (add base c)) (succ (add base c))) (bn_leb_add base c) (bn_leb_refl (add base c)))))))
+    (fun (ne : Eq Nat (add base c) j -> Falsity) =>
+      eq_trans (bn_upd_miss mm (add base c) zero j ne)
+        (@eq_trans Nat (mm j) (pick Nat (inR base c j) zero (ms j)) (pick Nat (inR base (succ c) j) zero (ms j)) (h j)
+          (eq_subst (fun (b : Bit) => Eq Nat (pick Nat (inR base c j) zero (ms j)) (pick Nat (andB (leb base j) b) zero (ms j)))
+            (bn_leb_succ_ne j (add base c) (fun (q : Eq Nat j (add base c)) => ne (eq_symm q)))
+            (eq_refl (pick Nat (inR base c j) zero (ms j))))))
+
+theorem ks_inv_mk {s t : MSt} {N k : Nat} (hk : (Holds (leb k N))) (h16 : (Eq Nat (sregs t k16) one)) (h17 : (Eq Nat (sregs t k17) zero)) (h18 : (Eq Nat (sregs t k18) k)) (h19 : (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k)))) (hf : (Preserved s t)) (hc : (Cleared s t (natSub N k))) : ksInvN s N k t :=
+  (@and_intro (Holds (leb k N)) (And (Eq Nat (sregs t k16) one) (And (Eq Nat (sregs t k17) zero) (And (Eq Nat (sregs t k18) k) (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k))))))) hk (@and_intro (Eq Nat (sregs t k16) one) (And (Eq Nat (sregs t k17) zero) (And (Eq Nat (sregs t k18) k) (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k)))))) h16 (@and_intro (Eq Nat (sregs t k17) zero) (And (Eq Nat (sregs t k18) k) (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k))))) h17 (@and_intro (Eq Nat (sregs t k18) k) (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k)))) h18 (@and_intro (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k))) h19 (@and_intro (Preserved s t) (Cleared s t (natSub N k)) hf hc))))))
+theorem ks_inv_elim {s t : MSt} {N k : Nat} {R : Prop} (h : ksInvN s N k t) (f : (Holds (leb k N)) -> (Eq Nat (sregs t k16) one) -> (Eq Nat (sregs t k17) zero) -> (Eq Nat (sregs t k18) k) -> (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) -> (Preserved s t) -> (Cleared s t (natSub N k)) -> R) : R :=
+  h R (fun (hk : (Holds (leb k N))) (r0 : (And (Eq Nat (sregs t k16) one) (And (Eq Nat (sregs t k17) zero) (And (Eq Nat (sregs t k18) k) (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k)))))))) => r0 R (fun (h16 : (Eq Nat (sregs t k16) one)) (r1 : (And (Eq Nat (sregs t k17) zero) (And (Eq Nat (sregs t k18) k) (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k))))))) => r1 R (fun (h17 : (Eq Nat (sregs t k17) zero)) (r2 : (And (Eq Nat (sregs t k18) k) (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k)))))) => r2 R (fun (h18 : (Eq Nat (sregs t k18) k)) (r3 : (And (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k))) (And (Preserved s t) (Cleared s t (natSub N k))))) => r3 R (fun (h19 : (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k)))) (r4 : (And (Preserved s t) (Cleared s t (natSub N k)))) => r4 R (fun (hf : (Preserved s t)) (hc : (Cleared s t (natSub N k))) => f hk h16 h17 h18 h19 hf hc))))))
+
+# The body's effect on an abstract post-state `u`. The post-state stays
+# abstract: the checker compares types by normalization, and the invariant at
+# `srun ksBody t` normalizes to a very large term.
+def KsPost : MSt -> MSt -> Prop := fun (t u : MSt) => (And (Eq Nat (sregs u k16) (sregs t k16)) (And (Eq Nat (sregs u k17) (sregs t k17)) (And (Eq Nat (sregs u k18) (natSub (sregs t k18) (sregs t k16))) (And (Eq Nat (sregs u k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t u) (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17))))))))
+theorem ks_post_elim {t u : MSt} {R : Prop} (h : KsPost t u) (f : (Eq Nat (sregs u k16) (sregs t k16)) -> (Eq Nat (sregs u k17) (sregs t k17)) -> (Eq Nat (sregs u k18) (natSub (sregs t k18) (sregs t k16))) -> (Eq Nat (sregs u k19) (add (sregs t k19) (sregs t k16))) -> (Preserved t u) -> (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17))) -> R) : R :=
+  h R (fun (e16 : (Eq Nat (sregs u k16) (sregs t k16))) (r0 : (And (Eq Nat (sregs u k17) (sregs t k17)) (And (Eq Nat (sregs u k18) (natSub (sregs t k18) (sregs t k16))) (And (Eq Nat (sregs u k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t u) (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17)))))))) => r0 R (fun (e17 : (Eq Nat (sregs u k17) (sregs t k17))) (r1 : (And (Eq Nat (sregs u k18) (natSub (sregs t k18) (sregs t k16))) (And (Eq Nat (sregs u k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t u) (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17))))))) => r1 R (fun (e18 : (Eq Nat (sregs u k18) (natSub (sregs t k18) (sregs t k16)))) (r2 : (And (Eq Nat (sregs u k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t u) (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17)))))) => r2 R (fun (e19 : (Eq Nat (sregs u k19) (add (sregs t k19) (sregs t k16)))) (r3 : (And (Preserved t u) (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17))))) => r3 R (fun (ef : (Preserved t u)) (em : (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17)))) => f e16 e17 e18 e19 ef em)))))
+theorem ks_body_frame (t : MSt) : Preserved t (srun ksBody t) :=
+  fun (i : Nat) (o : Outside i) =>
+    @eq_trans Nat (upd (upd (sregs t) k19 (add (sregs t k19) (sregs t k16))) k18 (natSub (sregs t k18) (sregs t k16)) i)
+      (upd (sregs t) k19 (add (sregs t k19) (sregs t k16)) i) (sregs t i)
+      (bn_upd_miss (upd (sregs t) k19 (add (sregs t k19) (sregs t k16))) k18 (natSub (sregs t k18) (sregs t k16)) i (out_ne18 i o))
+      (bn_upd_miss (sregs t) k19 (add (sregs t k19) (sregs t k16)) i (out_ne19 i o))
+theorem ks_post (t : MSt) : KsPost t (srun ksBody t) :=
+  (@and_intro (Eq Nat (sregs (srun ksBody t) k16) (sregs t k16)) (And (Eq Nat (sregs (srun ksBody t) k17) (sregs t k17)) (And (Eq Nat (sregs (srun ksBody t) k18) (natSub (sregs t k18) (sregs t k16))) (And (Eq Nat (sregs (srun ksBody t) k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t (srun ksBody t)) (Eq (Nat -> Nat) (smem (srun ksBody t)) (upd (smem t) (sregs t k19) (sregs t k17))))))) (eq_refl (sregs t k16)) (@and_intro (Eq Nat (sregs (srun ksBody t) k17) (sregs t k17)) (And (Eq Nat (sregs (srun ksBody t) k18) (natSub (sregs t k18) (sregs t k16))) (And (Eq Nat (sregs (srun ksBody t) k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t (srun ksBody t)) (Eq (Nat -> Nat) (smem (srun ksBody t)) (upd (smem t) (sregs t k19) (sregs t k17)))))) (eq_refl (sregs t k17)) (@and_intro (Eq Nat (sregs (srun ksBody t) k18) (natSub (sregs t k18) (sregs t k16))) (And (Eq Nat (sregs (srun ksBody t) k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t (srun ksBody t)) (Eq (Nat -> Nat) (smem (srun ksBody t)) (upd (smem t) (sregs t k19) (sregs t k17))))) (eq_refl (natSub (sregs t k18) (sregs t k16))) (@and_intro (Eq Nat (sregs (srun ksBody t) k19) (add (sregs t k19) (sregs t k16))) (And (Preserved t (srun ksBody t)) (Eq (Nat -> Nat) (smem (srun ksBody t)) (upd (smem t) (sregs t k19) (sregs t k17)))) (eq_refl (add (sregs t k19) (sregs t k16))) (@and_intro (Preserved t (srun ksBody t)) (Eq (Nat -> Nat) (smem (srun ksBody t)) (upd (smem t) (sregs t k19) (sregs t k17))) (ks_body_frame t) (eq_refl (upd (smem t) (sregs t k19) (sregs t k17))))))))
+
+theorem frame_trans {s t u : MSt} (a : Preserved s t) (b : Preserved t u) : Preserved s u :=
+  fun (i : Nat) (o : Outside i) => @eq_trans Nat (sregs u i) (sregs t i) (sregs s i) (b i o) (a i o)
+
+# One more word cleared.
+theorem ks_mem (ms : Nat -> Nat) (base k j : Nat) (t : MSt) (h17 : Eq Nat (sregs t k17) zero)
+    (h19 : Eq Nat (sregs t k19) (add base (natSub (add (succ k) j) (succ k))))
+    (hc : ClearedM ms base (natSub (add (succ k) j) (succ k)) (smem t)) :
+    ClearedM ms base (natSub (add (succ k) j) k) (upd (smem t) (sregs t k19) (sregs t k17)) :=
+  @eq_subst Nat (succ j) (natSub (add (succ k) j) k) (fun (z : Nat) => ClearedM ms base z (upd (smem t) (sregs t k19) (sregs t k17)))
+    (@eq_symm Nat (natSub (add (succ k) j) k) (succ j) (ks_sub_k k j))
+    (@eq_subst Nat zero (sregs t k17) (fun (z : Nat) => ClearedM ms base (succ j) (upd (smem t) (sregs t k19) z)) (@eq_symm Nat (sregs t k17) zero h17)
+      (@eq_subst Nat (add base j) (sregs t k19) (fun (z : Nat) => ClearedM ms base (succ j) (upd (smem t) z zero))
+        (@eq_symm Nat (sregs t k19) (add base j) (@eq_trans Nat (sregs t k19) (add base (natSub (add (succ k) j) (succ k))) (add base j) h19
+          (@eq_congr Nat Nat (natSub (add (succ k) j) (succ k)) j (fun (z : Nat) => add base z) (ks_sub_succ k j))))
+        (cleared_step ms base j (smem t)
+          (@eq_subst Nat (natSub (add (succ k) j) (succ k)) j (fun (z : Nat) => ClearedM ms base z (smem t)) (ks_sub_succ k j) hc))))
+
+# Lean `advance`, at any post-state described by `KsPost`.
+theorem ks_next (s t u : MSt) (k j : Nat) (hp : KsPost t u) (h : ksInvN s (add (succ k) j) (succ k) t) : ksInvN s (add (succ k) j) k u :=
+  @ks_inv_elim s t (add (succ k) j) (succ k) (ksInvN s (add (succ k) j) k u) h
+    (fun (hk : (Holds (leb (succ k) (add (succ k) j)))) (h16 : (Eq Nat (sregs t k16) one)) (h17 : (Eq Nat (sregs t k17) zero)) (h18 : (Eq Nat (sregs t k18) (succ k))) (h19 : (Eq Nat (sregs t k19) (add (sregs s zero) (natSub (add (succ k) j) (succ k))))) (hf : (Preserved s t)) (hc : (Cleared s t (natSub (add (succ k) j) (succ k)))) =>
+      @ks_post_elim t u (ksInvN s (add (succ k) j) k u) hp
+        (fun (e16 : (Eq Nat (sregs u k16) (sregs t k16))) (e17 : (Eq Nat (sregs u k17) (sregs t k17))) (e18 : (Eq Nat (sregs u k18) (natSub (sregs t k18) (sregs t k16)))) (e19 : (Eq Nat (sregs u k19) (add (sregs t k19) (sregs t k16)))) (ef : (Preserved t u)) (em : (Eq (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17)))) =>
+          @ks_inv_mk s u (add (succ k) j) k (ks_k_le k j hk)
+            (@eq_trans Nat (sregs u k16) (sregs t k16) one e16 h16)
+            (@eq_trans Nat (sregs u k17) (sregs t k17) zero e17 h17)
+            (@eq_trans Nat (sregs u k18) (natSub (sregs t k18) (sregs t k16)) k e18 (@ks_sub_one (sregs t k18) (sregs t k16) k h18 h16))
+            (@eq_trans Nat (sregs u k19) (add (sregs t k19) (sregs t k16)) (add (sregs s zero) (natSub (add (succ k) j) k)) e19 (@ks_cursor (sregs t k19) (sregs t k16) (sregs s zero) k j h19 h16))
+            (@frame_trans s t u hf ef)
+            (@eq_subst (Nat -> Nat) (upd (smem t) (sregs t k19) (sregs t k17)) (smem u) (fun (z : Nat -> Nat) => ClearedM (smem s) (sregs s zero) (natSub (add (succ k) j) k) z)
+              (@eq_symm (Nat -> Nat) (smem u) (upd (smem t) (sregs t k19) (sregs t k17)) em)
+              (ks_mem (smem s) (sregs s zero) k j t h17 h19 hc))))
+
+theorem ks_eval_ex (t : MSt) : Ex MSt (fun (u : MSt) => And (Eval ksBody t u (scost ksBody)) (KsPost t u)) :=
+  @ex_intro MSt (fun (u : MSt) => And (Eval ksBody t u (scost ksBody)) (KsPost t u)) (srun ksBody t)
+    (@and_intro (Eval ksBody t (srun ksBody t) (scost ksBody)) (KsPost t (srun ksBody t))
+      (straight_eval ksBody (eq_refl yes) t)
+      (ks_post t))
+
+theorem ks_r18 {s t : MSt} {N k : Nat} (h : ksInvN s N (succ k) t) : Not (Eq Nat (sregs t k18) zero) :=
+  @ks_inv_elim s t N (succ k) (Not (Eq Nat (sregs t k18) zero)) h
+    (fun (hk : (Holds (leb (succ k) N))) (h16 : (Eq Nat (sregs t k16) one)) (h17 : (Eq Nat (sregs t k17) zero)) (h18 : (Eq Nat (sregs t k18) (succ k))) (h19 : (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N (succ k))))) (hf : (Preserved s t)) (hc : (Cleared s t (natSub N (succ k)))) (e : Eq Nat (sregs t k18) zero) =>
+      nat_succ_ne_zero k (@eq_trans Nat (succ k) (sregs t k18) zero (@eq_symm Nat (sregs t k18) (succ k) h18) e))
+theorem ks_bound {s t : MSt} {N k : Nat} (h : ksInvN s N k t) : Holds (leb k N) :=
+  @ks_inv_elim s t N k (Holds (leb k N)) h (fun (hk : (Holds (leb k N))) (h16 : (Eq Nat (sregs t k16) one)) (h17 : (Eq Nat (sregs t k17) zero)) (h18 : (Eq Nat (sregs t k18) k)) (h19 : (Eq Nat (sregs t k19) (add (sregs s zero) (natSub N k)))) (hf : (Preserved s t)) (hc : (Cleared s t (natSub N k))) => hk)
+
+# One iteration from a body run described by `KsPost`.
+theorem ks_step_core (s t : MSt) (k j : Nat) (hex : Ex MSt (fun (u : MSt) => And (Eval ksBody t u (scost ksBody)) (KsPost t u))) (h : ksInvN s (add (succ k) j) (succ k) t) : Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInvN s (add (succ k) j) k v)) :=
+  hex (Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInvN s (add (succ k) j) k v)))
+    (fun (u : MSt) (hu : And (Eval ksBody t u (scost ksBody)) (KsPost t u)) =>
+      hu (Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInvN s (add (succ k) j) k v))) (fun (ev : Eval ksBody t u (scost ksBody)) (hp : KsPost t u) =>
+        @ex_intro MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInvN s (add (succ k) j) k v)) u
+          (@and_intro (Eval ksBody t u (scost ksBody)) (ksInvN s (add (succ k) j) k u) ev (ks_next s t u k j hp h))))
+
+# OPEN until the lazy-delta kernel lands: instantiating `hex` with
+# `ks_eval_ex t` exhausts the checker budget (same blocker as NatBulkCopy).
+# Remaining Lean theorems: scrub_spec, scrub_isa, result, full_clear,
+# isolation, reuse. `reuse` concludes `x.mem = y.mem` by funext in Lean;
+# Form has no funext, so it will be stated pointwise (listed restatement).
