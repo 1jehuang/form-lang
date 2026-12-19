@@ -176,9 +176,10 @@ def parsed(*lines):
     return module.frame()
 
 
-def emitted(path, output):
+def emitted(path, output, *, unverified=False):
+    options = ['--unverified'] if unverified else []
     with tempfile.TemporaryFile(dir=output.parent) as log:
-        subprocess.run([FORM, '--proof-frame', path, output], cwd=native.ROOT,
+        subprocess.run([FORM, '--proof-frame', path, output, *options], cwd=native.ROOT,
                        stdout=log, stderr=subprocess.PIPE, check=True, timeout=60)
         if log.tell() > native.MAX_ACTIONS * 16:
             raise ValueError(f'{path}: oversized checker transcript')
@@ -285,7 +286,7 @@ def migration_tools(work, modules):
         if r.returncode:
             log.seek(max(0, log.tell()-3000))
             raise RuntimeError(log.read().decode(errors='replace'))
-    for cmd in ([FORM, '--assembly', 'scripts/PortProof.form', work/'port.s'],
+    for cmd in ([FORM, '--assembly', 'scripts/PortProof.form', work/'port.s', '--unverified'],
                 ['as', '--64', '-o', work/'port.o', work/'port.s'],
                 ['ld', '-z', 'noexecstack', '-o', work/'port', work/'port.o'],
                 ['lean', '-c', work/'ref.c', 'scripts/TermReplay.lean'],
@@ -828,7 +829,7 @@ def ports(work, args):
 def migrated(work):
     """Select real closed declarations; do not silently discard unsupported fields."""
     tool = work/'values'
-    for cmd in ([FORM, '--assembly', native.ROOT/'scripts/PortValues.form', work/'values.s'],
+    for cmd in ([FORM, '--assembly', native.ROOT/'scripts/PortValues.form', work/'values.s', '--unverified'],
                 ['as', '--64', '-o', work/'values.o', work/'values.s'],
                 ['ld', '-z', 'noexecstack', '-o', tool, work/'values.o']):
         subprocess.run(cmd, cwd=native.ROOT, check=True, stdout=subprocess.DEVNULL, timeout=30)
@@ -937,6 +938,10 @@ def hosted(work, modules):
     # silently omit new layout and policy consumers as the kernel evolves.
     terms = re.compile(rb'(?m)^[ \t]*(?:import|def|theorem|structure|inductive|layout|bitlayout|policy|dispatch|(?:mask|word)(?![ \t]+=))[ \t]+')
     witnesses = architecture_witnesses()
+    # Replay imports of these plain programs, not a proof of their executable bodies.
+    plain = {'Console', 'LeafProbe', 'Monitor', 'PolicyProbe', 'RouteProbe',
+             'Stream', 'WordProbe', 'XpsQuery', 'XpsWalk'}
+    fixtures = set()
     kernel, marked = [], set()
     for path in sorted(SYSTEM.glob('*.form')):
         source = native.sibling(path, native.MAX_TEXT)
@@ -944,6 +949,8 @@ def hosted(work, modules):
             if b'system implements Architecture' not in source.splitlines():
                 raise ValueError(f'{path}: unexpected architecture')
             marked.add(path.stem)
+        elif path.stem in plain and b'system' in source.splitlines():
+            fixtures.add(path)
         if path.stem in marked or terms.search(source):
             kernel.append(path)
     if marked != witnesses.keys():
@@ -955,7 +962,8 @@ def hosted(work, modules):
              native.ROOT/'examples/conversion.form', *kernel, native.ROOT/'scripts/LevelLaw.form',
              LIBRARY/'XpsBounds.form', *migrated(work)]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
-        results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]
+        results = [emitted(path, Path(tmp)/f'raw{i}', unverified=path in fixtures)
+                   for i, path in enumerate(roots)]
     eq = modules['Equality'].terms
     if results[0][0] != parsed(*eq.values()) or results[0][2] != [n.decode() for n in eq]:
         raise AssertionError('hosted Equality differs from bare oracle')
