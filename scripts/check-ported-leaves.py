@@ -300,6 +300,13 @@ GATES = [
      '(fun (s t : RState) => And (Eq Account (old t) (old s)) (Eq Account (nxt t) (nxt s))) Truth',
      '(fun (s t : RState) => And (Eq Account (old t) (old s)) Truth) Truth',
      'sr_offline'),
+    ('NatKAccess',
+     ['ka_checked', 'ka_propagate', 'ka_gcov', 'guest_prefix', 'ka_rcov', 'reset_prefix',
+      'ka_ex_fetch', 'ka_ex_guest', 'ka_ex_reset'],
+     # The post-load pointer slack moves off the pc after the load.
+     '(add (sregs s one) (kaSl (beq m ka8)))',
+     '(add (sregs s one) (kaSl (beq m ka9)))',
+     'ka_g7'),
 ]
 
 if __name__ == '__main__':
