@@ -50,7 +50,7 @@ def native(d, *args):
 
 
 def replay(d, frame, names):
-    raw = bytearray(frame.read_bytes())
+    raw = frame.read_bytes()
     require(len(raw) >= 8, 'missing scanner proof frame')
     count, = struct.unpack_from('<Q', raw)
     require(0 < count <= 524288 and len(raw) == 8 + count * 16, 'bad scanner proof frame')
@@ -59,22 +59,37 @@ def replay(d, frame, names):
     require(len(commits) == len(names) and names[-3:] == [b'checked raw24 by term',
             b'checked raw0 by term', b'checked linked by term'], 'unexpected scanner declarations')
     proofs = sum(op == 8 for _, op in commits)
-    # Replace the target's raw0 with the same-typed raw24 (drop 24 bytes).
-    # Leave its proof and all earlier declarations untouched. Require a Lean
-    # kernel rejection at linked, not a parser error or a broken frame.
-    start = 8 + (commits[-2][0] + 1) * 16
-    refs = [i for i in range(start, len(raw), 16)
-            if struct.unpack_from('<QQ', raw, i) == (2, len(names)-1)]
-    require(len(refs) == 2, 'unexpected raw0 references')
-    struct.pack_into('<Q', raw, refs[0]+8, len(names)-2)
-    wrong = d / 'wrong.frame'
-    wrong.write_bytes(raw)
-    proc = sp.run(['lean', '--run', 'scripts/TermReplay.lean', frame, wrong], cwd=ROOT,
+    # Each control substitutes one same-typed global in the theorem's
+    # target. Leave its proof and every other declaration untouched.
+    def number(name):
+        return names.index(f'checked {name} by term'.encode()) + 1
+
+    def wrong_target(theorem, old, new, uses):
+        index, before, after = map(number, (theorem, old, new))
+        require(0 < before < index and 0 < after < index and commits[index-1][1] == 8,
+                f'bad control for {theorem}')
+        start = 8 + (commits[index-2][0] + 1) * 16
+        end = 8 + commits[index-1][0] * 16
+        refs = [i for i in range(start, end, 16) if struct.unpack_from('<QQ', raw, i) == (2, before)]
+        require(len(refs) == uses, f'unexpected {old} references in {theorem}')
+        changed = bytearray(raw)
+        struct.pack_into('<Q', changed, refs[0]+8, after)
+        path = d / f'wrong-{theorem}.frame'
+        path.write_bytes(changed)
+        return path
+
+    # Drop 24 bytes from the image. Separately, say valid payloads EQUAL
+    # the rejection sentinel instead of being strictly smaller than it.
+    wrong = wrong_target('linked', 'raw0', 'raw24', 2)
+    sentinel = wrong_target('smSafe', 'LtN', 'EqN', 1)
+    proc = sp.run(['lean', '--run', 'scripts/TermReplay.lean', frame, wrong, sentinel], cwd=ROOT,
                   capture_output=True, timeout=240)
-    expected = f'ok {len(names)} {proofs}\nreject {len(names)} kernel\n'.encode()
+    expected = (f'ok {len(names)} {proofs}\nreject {len(names)} kernel\n'
+                f'reject {number("smSafe")} kernel\n').encode()
     require(proc.returncode == 1 and proc.stdout == expected,
             'independent scanner replay failed: ' + proc.stdout[-240:].decode(errors='replace'))
-    return dict(actions=count, declarations=len(names), theorems=proofs, wrong_image_rejected=True)
+    return dict(actions=count, declarations=len(names), theorems=proofs,
+                wrong_image_rejected=True, false_sentinel_rejected=True)
 
 
 def verify(d, page, data, reference):
@@ -91,12 +106,13 @@ def verify(d, page, data, reference):
     names = proc.stdout.splitlines()[:-1]
     require(proc.returncode == 0 and names == build.stdout.splitlines()[:-1] and
             all(f'checked {name} by term'.encode() in names for name in
-                ('sxOverlapsRun', 'sxHeaderRun', 'scExecute', 'sxMapRun', 'pageEngine', 'linked')),
+                ('sxOverlapsRun', 'sxHeaderRun', 'scExecute', 'smNoFault', 'smRejectOnly',
+                 'smSentinelOnly', 'smEmptyOnly', 'smSameWord', 'sxMapRun', 'pageEngine', 'linked')),
             'could not check linked scanner: ' + proc.stdout[-320:].decode(errors='replace'))
     return replay(d, frame, names)
 
 
-def check(text, symbols, reference):
+def linked_bytes(text, symbols):
     clip = symbols['fk_4_clip']
     start = clip - symbols['efi_main']
     end = start + 1069
@@ -105,7 +121,11 @@ def check(text, symbols, reference):
             symbols['form_page'] == clip+1076, 'scanner link drift')
     # Exclude seven bytes of padding before form_page. The full text and
     # the object at the leaf symbol are checked by check.build separately.
-    data = text[start:end]
+    return text[start:end]
+
+
+def check(text, symbols, reference):
+    data = linked_bytes(text, symbols)
     with tempfile.TemporaryDirectory(prefix='xps-scanner-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         d = Path(tmp).resolve()
         page = selector(d)

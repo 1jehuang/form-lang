@@ -324,17 +324,29 @@ example : Confirmed rows {word & 0xffffffff:d} {word >> 32:d} := by
     require(p.returncode == 0, 'Lean did not confirm the normalized snapshot and native result')
 
 
-def check(d, portable):
-    form_hash, firmware_hash = digest(FORM.read_bytes()), digest(OVMF.read_bytes())
-    if not portable:
+def check(d, portable, scanner_only=False):
+    form_hash = digest(FORM.read_bytes())
+    firmware_hash = None if scanner_only else digest(OVMF.read_bytes())
+    if not portable and not scanner_only:
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
     image, text, spans = build(d)
-    scanner = scan.check(text, linked_symbols(d, 'twin.so'), d / 'reference.o')
-    media(d, image)
+    symbols = linked_symbols(d, 'twin.so')
+    scanner = scan.check(text, symbols, d / 'reference.o')
+    targets = ('fk_4_clip', 'fk_5_overlaps', 'fk_4_mapSummary', 'form_page')
+    for name in targets:
+        moved = symbols.copy()
+        moved[name] += 1
+        require_rejection(scan.linked_bytes, text, moved, label=f'shifted {name}')
+    scanner['displacements_rejected'] = len(targets)
     app = link_relay(d, text)
     evidence = dict(architecture=FIRMWARE, efi_sha256=digest(image), text_sha256=digest(text),
-                    text_bytes=len(text), scanner=scanner, lean_span_bytes=spans, ovmf_sha256=firmware_hash,
-                    form_sha256=form_hash, physical_boot=False, snapshot_controls=snapshot.controls())
+                    text_bytes=len(text), scanner=scanner, lean_span_bytes=spans,
+                    form_sha256=form_hash, physical_boot=False)
+    if scanner_only:
+        require(digest(FORM.read_bytes()) == form_hash, 'Form changed during scanner check')
+        return dict(evidence, scanner_only=True, relay_sha256=digest(app.read_bytes()))
+    media(d, image)
+    evidence.update(ovmf_sha256=firmware_hash, snapshot_controls=snapshot.controls())
     if portable:
         probe = native.Probe(d, text)
         probe.controls()
@@ -369,10 +381,13 @@ def check(d, portable):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--portable', action='store_true', help='fixture and TCG, no XPS claim')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--portable', action='store_true', help='fixture and TCG, no XPS claim')
+    mode.add_argument('--scanner-only', action='store_true',
+                      help='link and verify the scanner without running images, guests or host probes')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='form-xps-', dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
-        print(json.dumps(check(Path(work).resolve(), args.portable), indent=2, sort_keys=True))
+        print(json.dumps(check(Path(work).resolve(), args.portable, args.scanner_only), indent=2, sort_keys=True))
 
 
 if __name__ == '__main__':
