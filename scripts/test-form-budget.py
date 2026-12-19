@@ -52,6 +52,17 @@ def main(binary=ROOT/'form'):
         forced = check('def big : Nat := pow2 n47\n'
                        'theorem forced (P : Nat -> Prop) (h : P (add big zero)) : P (add zero big) := h\n')
         assert forced.returncode != 0 and 'forced ' + BUDGET in forced.stderr, forced
+        # Each declaration has its own fuel: cheap ones before and the
+        # forced one are reported separately, the forced one as budget.
+        perdecl = check('def big : Nat := pow2 n47\n'
+                        'theorem cheap (P : Nat -> Prop) (h : P big) : P big := h\n'
+                        'theorem forced (P : Nat -> Prop) (h : P (add big zero)) : P (add zero big) := h\n')
+        assert perdecl.returncode != 0 and 'cheap' not in perdecl.stderr, perdecl
+        assert 'forced ' + BUDGET in perdecl.stderr, perdecl
+        # natRec iota at n47 needs a full delta normal form: budget, not refutation.
+        rec = check('def n46 : Nat := add (add (add (add (add (add (add n6 n6) n6) n6) n6) n6) n6) (succ (succ (succ (succ zero))))\n'
+                    'theorem iota (P : Nat -> Prop) (h : P (pow2 n47)) : P (dbl (pow2 n46)) := h\n')
+        assert rec.returncode != 0 and 'iota ' + BUDGET in rec.stderr, rec
         bad = check('theorem wrong (P : Nat -> Prop) (h : P n6) : P n47 := h\n')
         assert bad.returncode != 0 and 'wrong failed type checking' in bad.stderr, bad
         assert BUDGET not in bad.stderr, bad
@@ -68,6 +79,33 @@ def main(binary=ROOT/'form'):
                      'theorem deep (P : Nat -> Prop) (h : P (add k1 k1)) : P (pow2 (succ n6)) := h\n')
         assert deep.returncode == 0, deep
     print('PASS: lazy delta states 2^47; forcing it exhausts, distinct from refutation')
+    imported(binary)
+
+
+GARBAGE = '''def gdbl : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k : Nat) (r : Nat) => succ (succ r))
+def gpow : Nat -> Nat := natRec (fun (k : Nat) => Nat) (succ zero) (fun (k : Nat) (r : Nat) => gdbl r)
+def g16 : Nat := succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))))
+theorem garbage (P : Nat -> Prop) (h : P (add (gpow g16) (succ zero))) : P (add (succ zero) (gpow g16)) := h
+'''
+
+
+def imported(binary):
+    """A real case: small lemmas after the large X64Proof import, once as
+    written and once after a declaration that leaves a dirty heap. Both
+    must check: a verdict may not depend on fuel spent, or garbage left,
+    by the import closure or earlier declarations."""
+    case = (ROOT/'FormLang'/'BudgetAfterImport.form').read_text()
+    at = case.index('theorem cb_post')
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        for path in (ROOT/'FormLang').glob('*.form'):
+            shutil.copy(path, Path(tmp)/path.name)
+        for name, text in (('Case', case), ('Dirty', case[:at] + GARBAGE + case[at:])):
+            source = Path(tmp)/f'{name}.form'
+            source.write_text(text)
+            r = subprocess.run([binary, '--check', source], text=True,
+                               capture_output=True, timeout=900)
+            assert r.returncode == 0 and 'checked cb_post by term' in r.stdout, (name, r.stderr)
+    print('PASS: lemmas after a large import check, also after a dirty heap')
 
 
 if __name__ == '__main__':
