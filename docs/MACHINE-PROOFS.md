@@ -284,7 +284,8 @@ from the prefix theorem. The caller no longer has to supply the next
 generated statement, a proof that it fits the available registers or a
 future read of its bytes. Given a finite table made from the checked rows,
 [search](../scripts/kernel/machine/DriveSearch.form) compares the current
-PC and checks all nine possible input views against the previous output.
+PC and checks all ten possible input views against the previous output,
+including the carry needed by the restore code.
 A miss rules out **every** compatible generated row in that table. This
 includes checking which arguments survive a call and whether AX is live.
 The machine state must be a register tuple or a stopped fault; the first
@@ -299,12 +300,32 @@ memory, PC and bytes, including the origin of a RIP-relative address.
 unprojected CALL result under any fetch relation admitting both. It gives
 the same visit-limit or first-stop alternative, not a nonempty suffix.
 
-This requires word equality, the loaded protected image, local machine and
-permission laws and an external policy for assembly and devices on a
-miss. [A quiet bus](../scripts/kernel/machine/DriveBus.form) can decline
-all such events. Completeness of the table with respect to the file is
-still a quotation obligation; Form checks each row, not one proof term
-containing thousands of rows.
+### Selecting an assembly or device step
+
+[AutoKernel](../scripts/kernel/machine/AutoKernel.form) proves the same
+result without a supplied answer on a generated miss. Each
+[raw row](../scripts/kernel/machine/AutoRows.form) pairs an address, bytes
+and live views with a decoder, operation and write test. The decoder and
+write-policy indexes are projections of **one** table. Its entries must
+prove decode and register agreement, write preservation, and that an
+allowed operation returns a tuple or a stopped fault.
+
+At the current memory and PC, [search](../scripts/kernel/machine/AutoSearch.form)
+checks the address, available inputs and platform authorization. On a hit,
+[the proof](../scripts/kernel/machine/AutoChoose.form) constructs the
+fetch from the protected bytes and submits the row with its actual write
+test. A refused write is **not** erased by filtering it out of the search.
+On a miss it rules out every such request. This is a selection theorem,
+not a uniqueness guarantee for competing events.
+
+Publication checks both sides of the cut: `dRun : DScans` and
+`nFull : DScans -> NTraversal`. Separate native checks bound the cost of
+normalizing the table search and the boot composition. The original
+`dKernel : DTraversal` application is still mandatory. Word equality,
+local authorization and device decisions, machine laws, the loaded image
+and finite tables are premises. In particular this does not prove that a
+device responds or that every instruction can run. Coverage of the file
+by the tables is still a quotation obligation.
 
 ### Paying for nested calls
 

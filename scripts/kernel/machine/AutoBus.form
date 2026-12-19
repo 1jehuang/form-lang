@@ -1,0 +1,40 @@
+import AutoKeys
+import AutoIndex
+import LimitOffers
+
+# A precise offer names the actual slot, the original input tuple and
+# the mask computed for it. A denied write must still be reportable.
+def NRequests (W M : Type1) (addr : XTape -> W) (port : KPort W M) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) (deck : NDeck W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) (P : LDrive W M) : Prop :=
+  forall (l : XStep) (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M),
+    deck m (addr a) a b i o d p g -> XFeeds l i -> nPermit W M addr port inc env m a b d ->
+    let pc := addr a; let e := env m pc b;
+    let allow := g e (fAway W inc win) (FKeep W M byte win m) m bp sp pc ax di si dx cx r8 r9 cf zf;
+    P l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) pc b (xEnd W inc pc b) e o (p e) allow (allow -> LFalse)
+
+def nBus (W M : Type1) (addr : XTape -> W) (port : KPort W M) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) (deck : NDeck W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) : LDrive W M :=
+  fun (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) =>
+    forall (P : LDrive W M), NRequests W M addr port inc env deck byte win P -> P l s pc b n e o p allow why
+
+theorem nRequest (W M : Type1) (addr : XTape -> W) (port : KPort W M) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) (deck : NDeck W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) : NRequests W M addr port inc env deck byte win (nBus W M addr port inc env deck byte win) :=
+  fun (l : XStep) (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M)
+    (row : deck m (addr a) a b i o d p g) (feed : XFeeds l i) (on : nPermit W M addr port inc env m a b d)
+    (P : LDrive W M) (use : NRequests W M addr port inc env deck byte win P) => use l m bp sp ax di si dx cx r8 r9 cf zf a b i o d p g row feed on
+
+# Initial installation, not permission to fetch from future states.
+def NImage (W M : Type1) (addr : XTape -> W) (deck : NDeck W M) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) : Prop :=
+  forall (m : M) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M),
+    deck m (addr a) a b i o d p g -> XPairP (KMSpan W win inc (addr a) b) (XLoaded W M byte inc image (addr a) b)
+
+def nOffers (W M : Type1) (addr : XTape -> W) (port : KPort W M) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) (deck : NDeck W M)
+    (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (rows : FSheet) : LDrive W M :=
+  lOffers W M addr rows (nRaw W M deck) port (nBook W M deck) byte inc win image env

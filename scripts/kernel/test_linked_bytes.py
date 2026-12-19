@@ -64,6 +64,19 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_native_dispatch(self):
+        self.check_mutations([
+            ('DriveCarry', 'DriveCarry', 'dfCarryNo xArg2 dfHit', 'dfYes xId kCF (xFeedsId kCF)', 'dfCarry'),
+            ('AutoKeys', 'AutoKeys', 'eq : DEq W a pc', 'eq : DEq W pc pc', 'nMatch'),
+            ('AutoSearch', 'AutoSearch', 'equal (addr a) pc Z', 'equal (addr b) pc Z', 'nSearch'),
+            ('AutoNo', 'AutoNo', 'miss : NHit W M addr port inc env deck m pc l', 'miss : NHit W M addr port inc env deck m sp l', 'nNo'),
+            ('AutoNext', 'AutoNext', 'pair vo (act', 'pair vi (act', 'nNextProof'),
+            ('AutoLocate', 'AutoLocate', 'use a b i o d p g row', 'use a a i o d p g row', 'nLocate'),
+            ('AutoIndex', 'AutoIndex', 'let out := KReady W M (d e) e b', 'let out := KReady W M (d e) e a', 'nValid'),
+            ('AutoBus', 'AutoBus', '=> use l m bp sp ax', '=> use l m bp bp ax', 'nRequest'),
+            ('AutoYes', 'AutoYes', 'hit : NHit W M addr port inc env deck m pc l', 'hit : NHit W M addr port inc env deck m ax l', 'nYes'),
+        ])
+
     def test_round_execution(self):
         self.check_mutations([
             ('RoundProject', 'RoundArguments', 'tShort bba b00)) raw ->', 'tShort bbb b00)) raw ->', 'wArguments'),
@@ -368,7 +381,7 @@ class LinkedBytes(unittest.TestCase):
              'CToken W M get arg', 'cBXLong'),
             ('ColdTarget', 'ColdTarget', 'cReturn) (xEnd W inc',
              'cReturn) (xEnd W (fun (x : W) => x)', 'cReturnPC'),
-            ('ColdCall', 'ColdCall', 'kStore W M e m sp (kLit W M e cReturn)',
+            ('ColdCall', 'ColdBoundary', 'kStore W M e m sp (kLit W M e cReturn)',
              'kStore W M e m sp (kLit W M e cSite)', 'cFrame'),
             ('ColdFinite', 'ColdFinite', 'cFin10 bfa bfc bc7 b05',
              'cFin10 bfb bfc bc7 b05', 'cTapeSetup'),

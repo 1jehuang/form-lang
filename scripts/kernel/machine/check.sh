@@ -341,6 +341,8 @@ if (( kernel )); then
     closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
     closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
       jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
+    # Check the producer and exact consumer of DScans in separate native budgets.
+    bound_law DriveRun DScans dRun dfCarry dCarry dFeeds dSearch dResolve &&
     bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
     bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
     bound_law TidInstall TInstall tInstall jLift jUse tUse &&
@@ -368,6 +370,8 @@ if (( kernel )); then
     closure UserSystem uDecide uExpose uGrant uDest uCommitted uExact uImage uServe uInterval \
         uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem &&
     closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun &&
+    bound_law AutoFull '(DScans -> NTraversal)' nFull dTraversal nLeaf nJoin nChecked nSearch \
+        nRequest nExternal nValid nPlans nProject nNextProof nLocate nNo nYes nAdmit nChoose nKernel &&
     bound_law VisitControl QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
     bound_law TidEngine '(TExecution -> TServe)' tServe tWriteLive tASCII tSubtract tRules \
       tGuarded tRelocate tSequence tLinkRead tAct tCall2 tBranch tSat tReport &&
