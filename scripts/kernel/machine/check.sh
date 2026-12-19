@@ -25,18 +25,14 @@ pids=()
 # supplied by the candidate or inferred from its exported symbols.
 case $kind in
   rv64)
-    [[ $# == 2 && -f $1 && -f $2 ]]
+    (( $# && $# % 2 == 0 ))
     template=$(awk '$1==997 {print $2}' "$src/../../bootstrap/host.txt")
     digest=$(printf '%s\n' "$template" | sha256sum)
     [[ ${digest%% *} == 3ffc944ef8c812a5bfec8043bbf13f69c0abe6d803615052ba455d41f92a7c3f ]] || {
       echo 'RV input: wrong host entry resource' >&2; exit 1;
     }
-    od -An -tu1 -v -- "$1" > "$work/wire"
-    od -An -tu1 -v -- "$2" > "$work/elf"
-    (cd "$work" && awk -v out=. -v template="$template" -f "$q/ScalarRows.awk" \
-      -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvQuote.awk" wire elf > intervals)
     rv_check() {
-      local file="$work/$1.form" marker
+      local file="$batch/$1.form" marker
       shift
       if ! "$form" --check "$file" > "$file.log" 2>&1; then
         echo 'machine proof rejected: scalar RV64' >&2
@@ -50,25 +46,46 @@ case $kind in
         fi
       done
     }
-    rows=$(awk '{n+=NF} END{print n/32}' "$work/wire")
-    names=(rvLocal rvProgress rvReady rvChecked rvConnect rvClose payloadLinked)
-    if [[ -s $work/intervals ]]; then
-      # The range proofs use identical definitions of the file-wide
-      # label map. Require every argument of the checked linker, in
-      # order, including ranges that are not reachable at runtime.
-      awk -v n="$rows" 'NF!=2 || $1!=cursor+0 || $2<=$1 || $2>n {exit 1}
-        {cursor=$2} END {if(cursor!=n) exit 1}' "$work/intervals"
-      rv_check Payload "${names[@]}"
-      while read -r start end; do
-        rv_check "Range$start" "range${start}to$end" &
-        pids+=("$!")
-        if (( ${#pids[@]} == 4 )); then join; fi
-      done < "$work/intervals"
-      join
-    else
-      rv_check Payload "${names[@]}" "range0to$rows"
-    fi
-    echo "Form: checked scalar RV64, $rows rows"
+    # Every leaf gets an empty proof directory. Nothing is reported
+    # until every argument to the reset theorem has been admitted.
+    reports=()
+    while (( $# )); do
+      [[ -f $1 && -f $2 ]]
+      batch="$work/image$#"
+      mkdir "$batch"
+      cp "$work"/*.form "$batch/"
+      od -An -tu1 -v -- "$1" > "$batch/wire"
+      od -An -tu1 -v -- "$2" > "$batch/elf"
+      (cd "$batch" && awk -v out=. -v template="$template" -f "$q/ScalarRows.awk" \
+        -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvQuote.awk" wire elf > intervals)
+      rows=$(awk '{n+=NF} END{print n/32}' "$batch/wire")
+      names=(rvLocal rvProgress rvReady rvLink rvChecked rvConnect rvClose rbJoin
+               rbTrapOffset rbPayloadOffset headerLinked entryLinked payloadLinked payloadStarted)
+      if [[ -s $batch/intervals ]]; then
+        # The range proofs use identical definitions of the file-wide
+        # label map. Require every argument of the checked linker, in
+        # order, including ranges that are not reachable at runtime.
+        awk -v n="$rows" 'NF!=2 || $1!=cursor+0 || $2<=$1 || $2>n {exit 1}
+          {cursor=$2} END {if(cursor!=n) exit 1}' "$batch/intervals"
+        rv_check Payload "${names[@]}"
+        while read -r start end; do
+          rv_check "Range$start" "range${start}to$end" &
+          pids+=("$!")
+          if (( ${#pids[@]} == 4 )); then join; fi
+        done < "$batch/intervals"
+        join
+      else
+        rv_check Payload "${names[@]}" "range0to$rows"
+      fi
+      reports+=("Form: checked scalar RV64, $rows rows")
+      shift 2
+    done
+    # The reset bytes must be identical for the entire batch. Check the
+    # closed proof once, using exactly the modules from this snapshot.
+    batch=$work
+    rv_check RvFromReset rbSetup rbWipeAll rbHandoffChecked rbStartup rbBlankRead \
+      rbFollow rbCold rbBridge rbFromReset
+    printf '%s\n' "${reports[@]}"
     exit 0
     ;;
   object)

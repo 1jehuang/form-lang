@@ -1,0 +1,46 @@
+import RvEntryBlock
+
+# Literal synthesis in x5 followed by an actual CSR instruction. This
+# is a write of the constructed value, not the old x5 on entry.
+def rbSetCsr (op lo hi : XByte) (target : RBSelect) (v : XTape) : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+    (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) =>
+    let x := rvLit W M R e v;
+    k gp (target W epc x) (write op lo hi x h) (rvPut W M R e b05 x r) tp
+
+def RBProgram : Prop :=
+  forall (p v : XTape) (op lo hi a b c d : XByte) (target : RBSelect)
+    (built : RVBuild b05 p v) (ins : RBPriv (x4 a b c d) (rbCS op lo hi target)),
+    RBBlock (xJoin p (x4 a b c d)) (rbSetCsr op lo hi target v)
+
+theorem rbProgram : RBProgram :=
+  fun (p v : XTape) (op lo hi a b c d : XByte) (target : RBSelect)
+    (built : RVBuild b05 p v) (ins : RBPriv (x4 a b c d) (rbCS op lo hi target)) =>
+  let f := rbPut b05 v;
+  let j := rbCS op lo hi target;
+  rbTogether p (x4 a b c d) f j (rbBuilt b05 p v built) (rbSpecial a b c d j ins)
+    (RBBlock (xJoin p (x4 a b c d)) (rbSetCsr op lo hi target v))
+    (fun (fp : XFiniteTape (xJoin p (x4 a b c d))) (act : RBActs (xJoin p (x4 a b c d)) (rbThen f j))
+        (Z : Prop) (k : XFiniteTape (xJoin p (x4 a b c d)) -> RBActs (xJoin p (x4 a b c d)) (rbSetCsr op lo hi target v) -> Z) =>
+      k fp (fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (law : RVLaws W M R e)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W)
+    (s : RBPath W M R H) (rest : XTape) (run : RBControl W M R H e write count exit s)
+          (loaded : RVRead W M R e m pc (xJoin p (x4 a b c d))) (post : RBPost W R H)
+          (done : rbSetCsr op lo hi target v W M R H e write count gp epc h r tp post) =>
+        let x := rvLit W M R e v;
+        let bank := rvPut W M R e b05 x r;
+        act W M R H e write count exit law gp epc h m r tp pc s rest run loaded post
+          (rvBack W (rvGet W M R e b05 bank) x (rvLawSee W M R e law b05 x r)
+            (fun (y : W) => post gp (target W epc y) (write op lo hi y h) bank tp) done)))
+
+# Factor instruction growth so composing six digits costs six
+# applications of the same rule, not six expanding normal forms.
+def RBGrowI : Prop :=
+  forall (d : XByte) (p v : XTape) (a b : XByte) (z : XTape) (h : RVBuild d p v)
+    (add : RVPlus v (rvIVal a b) z), RVBuild d (xJoin p (rvI b13 b00 d d a b)) z
+def RBGrowW : Prop :=
+  forall (d : XByte) (p v : XTape) (a b : XByte) (z : XTape) (h : RVBuild d p v)
+    (add : RVPlusW v (rvIVal a b) z), RVBuild d (xJoin p (rvI b1b b00 d d a b)) z
+def RBGrowS : Prop :=
+  forall (d : XByte) (p v : XTape) (z : XTape) (h : RVBuild d p v)
+    (add : RVShift v z), RVBuild d (xJoin p (rvI b13 b01 d d b0c b00)) z

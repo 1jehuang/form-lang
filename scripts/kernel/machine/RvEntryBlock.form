@@ -1,0 +1,77 @@
+import RvEntryIsa
+
+# Straight-line block: lift any continuation, reading the exact memory
+# slice and advancing by its length. MRET is a separate control transfer.
+def RBActs (b : XTape) (f : RBEffect) : Prop :=
+  forall (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (law : RVLaws W M R e)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W)
+    (s : RBPath W M R H) (rest : XTape) (run : RBControl W M R H e write count exit s),
+    RVRead W M R e m pc b -> forall (k : RBPost W R H), f W M R H e write count gp epc h r tp k ->
+    (forall (g a : W) (c : H) (u : R) (x : W), k g a c u x -> s g a c rest m u x (xEnd W (rvInc W M R e) pc b)) ->
+    s gp epc h (xJoin b rest) m r tp pc
+
+# Abstract over the already proved leaves when assembling a block, so
+# normalization does not replay their internal execution proofs here.
+def RBUse : Prop := forall (P : Prop), P -> P
+
+def RBBlock (b : XTape) (f : RBEffect) : Prop := XPairP (XFiniteTape b) (RBActs b f)
+
+def rbPut (d : XByte) (v : XTape) : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+    (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) =>
+  k gp epc h (rvPut W M R e d (rvLit W M R e v) r) tp
+
+theorem rbBuilt (d : XByte) (b v : XTape) (built : RVBuild d b v) : RBBlock b (rbPut d v) :=
+  built (RBBlock b (rbPut d v)) (fun (ok : RVOrdinary d) (fin : XFiniteTape b) (made : RVMade d b v)
+      (P : Prop) (k : XFiniteTape b -> RBActs b (rbPut d v) -> P) =>
+    k fin (fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (law : RVLaws W M R e)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W)
+    (s : RBPath W M R H) (rest : XTape) (run : RBControl W M R H e write count exit s)
+        (i : RVRead W M R e m pc b) (post : RBPost W R H) (value : rbPut d v W M R H e write count gp epc h r tp post)
+        (tail : forall (g a : W) (c : H) (u : R) (x : W), post g a c u x -> s g a c rest m u x (xEnd W (rvInc W M R e) pc b)) =>
+      made W M R e law m r tp pc (s gp epc h) rest
+        (run (RVGo W M R e (s gp epc h)) (fun (plain : RBScalar W M R H e write count exit s)
+      (extra : RBExtra W M R H e write count exit s) (ret : RBReturn W M R H e write count exit s) => plain gp epc h)) i
+        (tail gp epc h (rvPut W M R e d (rvLit W M R e v) r) tp value)))
+
+theorem rbSpecial (a b c d : XByte) (op : RBEffect) (ins : RBPriv (x4 a b c d) op) :
+    RBBlock (x4 a b c d) op :=
+  fun (P : Prop) (k : XFiniteTape (x4 a b c d) -> RBActs (x4 a b c d) op -> P) =>
+  k (rvFour a b c d) (fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (law : RVLaws W M R e)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W)
+    (s : RBPath W M R H) (rest : XTape) (run : RBControl W M R H e write count exit s)
+    (i : RVRead W M R e m pc (x4 a b c d)) =>
+    run (RBExtra W M R H e write count exit s) (fun (plain : RBScalar W M R H e write count exit s)
+      (extra : RBExtra W M R H e write count exit s) (ret : RBReturn W M R H e write count exit s) => extra)
+      gp epc h m r tp pc (x4 a b c d) op rest i ins)
+
+def rbThen (f j : RBEffect) : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+      (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) =>
+    f W M R H e write count gp epc h r tp (fun (g a : W) (c : H) (u : R) (x : W) => j W M R H e write count g a c u x k)
+
+def RBTogether : Prop :=
+  forall (p q : XTape) (f j : RBEffect) (front : RBBlock p f) (back : RBBlock q j),
+    RBBlock (xJoin p q) (rbThen f j)
+
+theorem rbTogether : RBTogether :=
+  fun (p q : XTape) (f j : RBEffect) (front : RBBlock p f) (back : RBBlock q j) =>
+  fun (P : Prop) (k : XFiniteTape (xJoin p q) -> RBActs (xJoin p q) (rbThen f j) -> P) =>
+  front P (fun (fp : XFiniteTape p) (before : RBActs p f) =>
+  back P (fun (fq : XFiniteTape q) (after : RBActs q j) =>
+    k (rvExtend p q fp fq)
+      (fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (law : RVLaws W M R e)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W)
+    (s : RBPath W M R H) (rest : XTape) (run : RBControl W M R H e write count exit s)
+        (i : RVRead W M R e m pc (xJoin p q))
+        (post : RBPost W R H) (value : rbThen f j W M R H e write count gp epc h r tp post)
+        (tail : forall (g a : W) (c : H) (u : R) (x : W), post g a c u x -> s g a c rest m u x (xEnd W (rvInc W M R e) pc (xJoin p q))) =>
+      let inc := rvInc W M R e; let mid := xEnd W inc pc p;
+      xLoadedSplit W M (rvByte W M R e) inc m p q fp pc i (s gp epc h (xJoin (xJoin p q) rest) m r tp pc)
+        (fun (left : RVRead W M R e m pc p) (right : RVRead W M R e m mid q) =>
+          before W M R H e write count exit law gp epc h m r tp pc s (xJoin q rest) run left
+            (fun (g a : W) (c : H) (u : R) (x : W) => j W M R H e write count g a c u x post) value
+            (fun (g a : W) (c : H) (u : R) (x : W) (out : j W M R H e write count g a c u x post) =>
+              after W M R H e write count exit law g a c m u x mid s rest run right post out
+                (xEndJoin W inc p q fp
+                  (fun (z : W) => forall (g a : W) (c : H) (u : R) (x : W), post g a c u x -> s g a c rest m u x z) pc tail))))))

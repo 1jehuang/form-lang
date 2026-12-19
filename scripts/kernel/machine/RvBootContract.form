@@ -1,0 +1,40 @@
+import RvEntryState
+import RvParts
+
+# Source-side path starts with the RV-visible registers all zero. It
+# supplies neither an initial physical bank nor an entry trace. Arbitrary
+# finite prefixes are permitted; the goal need not be terminal.
+def RBRun (reset head start finish text : XTape) (l : RVSheet) : Prop :=
+  forall (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (zone : W -> Prop) (loc : XTape -> W)
+    (law : RVLaws W M R e) (zero : RBZeroStep W M R e)
+    (base : RVSame W (rvLit W M R e rbBaseWord) (rvBase W M R e))
+    (target : RVSame W (rvLit W M R e rbEpcWord) (loc start))
+    (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+    (contains : RVContains W (rvInc W M R e) zone (loc start) text)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape)
+    (init : RVRead W M R e m (rvLit W M R e reset) head) (load : RVRead W M R e m (loc start) text)
+    (src : forall (bank : R), RBZeroed W M R e bank ->
+      RVSource W M R e zone loc l goal trace m bank (loc start)),
+    RBSteps W M R H e write count exit (rvBase W M R e) (loc start) (rbEntered W M R H e write count exit h)
+      (RVReached W M R e (loc start) (loc finish) text goal) gp epc h (xJoin head trace) m r tp (rvLit W M R e reset)
+
+inductive RBArtifact : XTape -> XTape -> XTape -> XTape -> XTape -> Prop where
+  | made (reset head : XTape) (lab : OLayout) (n wire body : XTape) (g : RVAddRows)
+      (fit : OCompact n) (entry : RVFirst (lab (oShort b00)))
+      (rows : RVChunk lab n (oShort b00) n wire body g)
+      (all : RVGround (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil))
+      (cold : RBRun reset head (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil)) :
+      RBArtifact reset head n wire (xJoin body rvEcall)
+
+def RBLink (reset head : XTape) : Prop := forall (n wire text : XTape),
+  RVImage n wire text -> RBArtifact reset head n wire text
+
+def RBRanges (reset head n stop : XTape) (parts : RVParts) : Prop :=
+  parts (fun (x b : XTape) (g : RVAddRows) => RBArtifact reset head n x (xJoin b stop))
+
+theorem rbJoin (reset head : XTape) (link : RBLink reset head) (lab : OLayout) (n : XTape) (parts : RVParts)
+    (bound : OCompact n) (base : RVFirst (lab (oShort b00))) (p : RVConnected lab n (oShort b00) n parts) :
+    RBRanges reset head n rvEcall parts :=
+  p (fun (x b : XTape) (g : RVAddRows) => RBArtifact reset head n x (xJoin b rvEcall))
+    (fun (x b : XTape) (g : RVAddRows) (src : RVChunk lab n (oShort b00) n x b g) =>
+      link n x (xJoin b rvEcall) (rvLink lab n x b g bound base src))

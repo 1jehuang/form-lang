@@ -1,0 +1,67 @@
+import RvBuild
+import RvEntryImage
+
+# Privileged entry, projected onto the state used by the scalar ISA.
+# x3 and mepc are explicit; H accounts for other privileged state. The
+# handler receives funct3, CSR[7:0], CSR[11:8] and the register value.
+def RBWrite (W H : Type1) : Type1 := XByte -> XByte -> XByte -> W -> H -> H
+def RBPost (W R H : Type1) : Type1 := W -> W -> H -> R -> W -> Prop
+def RBEffect : Type2 := forall (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W),
+  W -> W -> H -> R -> W -> RBPost W R H -> Prop
+def RBSelect : Type2 := forall (W : Type1), W -> W -> W
+def rbKeep : RBSelect := fun (W : Type1) (old x : W) => old
+def rbReplace : RBSelect := fun (W : Type1) (old x : W) => x
+
+def rbCS (op lo hi : XByte) (target : RBSelect) : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+      (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) =>
+    let x := rvGet W M R e b05 r;
+    k gp (target W epc x) (write op lo hi x h) r tp
+
+def rbGp (a b c : XByte) : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+      (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) =>
+    k (rvLit W M R e (rvUVal a b c)) epc h r tp
+
+def rbSample : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+      (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) => k gp epc h r (count h)
+
+def rbRecord : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+      (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) => k gp epc (write b01 b40 b03 tp h) r tp
+
+def rbSetTP (a b : XByte) : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+      (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) => k gp epc h r (rvLit W M R e (rvIVal a b))
+
+# No catch-all CSR rule. In particular, only writing mepc updates
+# the return target; the instruction tape decides which action occurs.
+inductive RBPriv : XTape -> RBEffect -> Prop where
+  | vector : RBPriv (rvI b73 b01 b00 b05 b05 b03) (rbCS b01 b05 b03 rbKeep)
+  | pmpaddr : RBPriv (rvI b73 b01 b00 b05 bb0 b03) (rbCS b01 bb0 b03 rbKeep)
+  | pmpcfg : RBPriv (rvI b73 b01 b00 b05 ba0 b03) (rbCS b01 ba0 b03 rbKeep)
+  | satp : RBPriv (rvI b73 b01 b00 b05 b80 b01) (rbCS b01 b80 b01 rbKeep)
+  | clear : RBPriv (rvI b73 b03 b00 b05 b00 b03) (rbCS b03 b00 b03 rbKeep)
+  | set : RBPriv (rvI b73 b02 b00 b05 b00 b03) (rbCS b02 b00 b03 rbKeep)
+  | epc : RBPriv (rvI b73 b01 b00 b05 b41 b03) (rbCS b01 b41 b03 rbReplace)
+  | gp (a b c : XByte) : RBPriv (rvU b03 a b c) (rbGp a b c)
+  | readCount : RBPriv (rvI b73 b02 b04 b00 b02 b0b) rbSample
+  | saveCount : RBPriv (rvI b73 b01 b00 b04 b40 b03) rbRecord
+  | liTP (a b : XByte) : RBPriv (rvI b13 b00 b04 b00 a b) (rbSetTP a b)
+
+def RBPath (W M R H : Type1) : Type2 := W -> W -> H -> RVPath W M R
+def RBScalar (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (s : RBPath W M R H) : Prop :=
+  forall (gp epc : W) (h : H), RVGo W M R e (s gp epc h)
+def RBExtra (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (s : RBPath W M R H) : Prop :=
+  forall (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W) (b : XTape) (op : RBEffect) (rest : XTape),
+    RVRead W M R e m pc b -> RBPriv b op ->
+    forall (k : RBPost W R H), op W M R H e write count gp epc h r tp k ->
+    (forall (g a : W) (c : H) (u : R) (x : W), k g a c u x -> s g a c rest m u x (rvNext W M R e pc)) ->
+    s gp epc h (xJoin b rest) m r tp pc
+def RBReturn (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (s : RBPath W M R H) : Prop :=
+  forall (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W) (rest : XTape),
+    RVRead W M R e m pc (x4 b73 b00 b20 b30) -> s gp epc (exit h) rest m r tp epc ->
+    s gp epc h (xJoin (x4 b73 b00 b20 b30) rest) m r tp pc
+def RBControl (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (s : RBPath W M R H) : Prop :=
+  forall (P : Prop), (RBScalar W M R H e write count exit s -> RBExtra W M R H e write count exit s -> RBReturn W M R H e write count exit s -> P) -> P

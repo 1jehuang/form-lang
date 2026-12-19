@@ -1,0 +1,47 @@
+import RvEntryTail
+
+# M-mode post-state, independent of the code constructing the values.
+# Use the three standard CSR operation selectors (CSRRW/CSRRS/CSRRC).
+def rbMachine (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (h : H) : H :=
+  let v := rvLit W M R e;
+  let s1 := write b01 b05 b03 (v rbVectorWord) h;
+  let s2 := write b01 bb0 b03 (v rbPmpAddrWord) s1;
+  let s3 := write b01 ba0 b03 (v rbPmpCfgWord) s2;
+  let s4 := write b01 b80 b01 (v rbSatpWord) s3;
+  let s5 := write b03 b00 b03 (v rbClearWord) s4;
+  let s6 := write b02 b00 b03 (v rbSetWord) s5;
+  let s7 := write b01 b41 b03 (v rbEpcWord) s6;
+  s7
+
+def rbTouched (W M R : Type1) (e : RVWorld W M R) (r : R) : R :=
+  let put := rvPut W M R e b05;
+  let v := rvLit W M R e;
+  let u1 := put (v rbVectorWord) r;
+  let u2 := put (v rbPmpAddrWord) u1;
+  let u3 := put (v rbPmpCfgWord) u2;
+  let u4 := put (v rbSatpWord) u3;
+  let u5 := put (v rbClearWord) u4;
+  let u6 := put (v rbSetWord) u5;
+  let u7 := put (v rbEpcWord) u6;
+  u7
+
+def rbInitBank (W M R : Type1) (e : RVWorld W M R) (r : R) : R := rbBlank W M R e (rbTouched W M R e r)
+
+def rbEntered (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (h : H) : H :=
+  exit (rbMeter W H write count (rbMachine W M R H e write h))
+
+def RBStartup (head : XTape) : Prop :=
+  forall (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (law : RVLaws W M R e)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W)
+    (s : RBPath W M R H) (rest : XTape) (run : RBControl W M R H e write count exit s),
+    RVRead W M R e m pc head ->
+    s (rvLit W M R e rbBaseWord) (rvLit W M R e rbEpcWord)
+      (rbEntered W M R H e write count exit h) rest m (rbInitBank W M R e r) (rvLit W M R e xZero) (rvLit W M R e rbEpcWord) ->
+    s gp epc h (xJoin head rest) m r tp pc
+
+# Finite execution in the combined machine, with a precise privileged
+# post-state and any property of ordinary registers, RAM and PC.
+def RBSteps (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (g a : W) (c : H) (post : RVStateP W M R) : RBPath W M R H :=
+  fun (gp epc : W) (h : H) (trace : XTape) (m : M) (r : R) (tp pc : W) => forall (s : RBPath W M R H),
+    (forall (y : M) (q : R) (u p : W), post y q u p -> s g a c xEmpty y q u p) ->
+    RBControl W M R H e write count exit s -> s gp epc h trace m r tp pc

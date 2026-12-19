@@ -1,0 +1,43 @@
+import RvEntrySetup
+import RvEntryReturn
+import RvEntryZero
+
+# First 56 words. GP and MEPC are derived independently of incoming
+# values, and the entire visible bank is overwritten before MRET.
+def rbInit : XTape := xJoin rbCsrSetup (xJoin rbBase rbClearRegs)
+def rbLaunch : RBEffect :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W)
+    (gp epc : W) (h : H) (r : R) (tp : W) (k : RBPost W R H) =>
+    k (rvLit W M R e rbBaseWord) (rvLit W M R e rbEpcWord)
+      (rbMachine W M R H e write h) (rbInitBank W M R e r) tp
+
+theorem rbInitialize (use : RBUse) : RBBlock rbInit rbLaunch :=
+  let join := use RBTogether rbTogether;
+  let base := rbGp b00 b00 b04;
+  let load := rbSpecial bb7 b01 b00 b40 base (RBPriv_gp b00 b00 b04);
+  join rbCsrSetup (xJoin rbBase rbClearRegs) rbConfigure (rbThen base rbWipe)
+    (rbSetup use) (join rbBase rbClearRegs base rbWipe load (rbWipeAll use))
+
+theorem rbStep (p : XTape) (startUp : RBUse -> RBBlock p rbLaunch)
+    (last : RBHandOff) : RBStartup (xJoin p rbHandOff) :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (law : RVLaws W M R e)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp pc : W)
+    (s : RBPath W M R H) (rest : XTape) (run : RBControl W M R H e write count exit s)
+      (loaded : RVRead W M R e m pc (xJoin p rbHandOff))
+      (next : s (rvLit W M R e rbBaseWord) (rvLit W M R e rbEpcWord)
+        (rbEntered W M R H e write count exit h) rest m (rbInitBank W M R e r) (rvLit W M R e xZero) (rvLit W M R e rbEpcWord)) =>
+    let use := run RBUse (fun (plain : RBScalar W M R H e write count exit s)
+      (extra : RBExtra W M R H e write count exit s) (ret : RBReturn W M R H e write count exit s) (P : Prop) (a : P) => a);
+    let goal := s gp epc h (xJoin (xJoin p rbHandOff) rest) m r tp pc;
+    let mid := xEnd W (rvInc W M R e) pc p;
+    let after := fun (g a : W) (c : H) (u : R) (x : W) => s g a c (xJoin rbHandOff rest) m u x mid;
+    use (RBUse -> RBBlock p rbLaunch) startUp use goal (fun (fp : XFiniteTape p) (start : RBActs p rbLaunch) =>
+      xLoadedSplit W M (rvByte W M R e) (rvInc W M R e) m p rbHandOff fp pc loaded goal
+        (fun (left : RVRead W M R e m pc p) (right : RVRead W M R e m mid rbHandOff) =>
+          start W M R H e write count exit law gp epc h m r tp pc s (xJoin rbHandOff rest) run left after
+            (use RBHandOff last W M R H e write count exit law (rvLit W M R e rbBaseWord) (rvLit W M R e rbEpcWord)
+              (rbMachine W M R H e write h) m (rbInitBank W M R e r) tp mid s rest run right next)
+            (fun (g a : W) (c : H) (u : R) (x : W) (out : after g a c u x) => out)))
+
+theorem rbStartup : RBStartup rbEntry :=
+  rbStep rbInit rbInitialize rbHandoffChecked

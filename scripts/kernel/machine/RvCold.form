@@ -1,0 +1,34 @@
+import RvBootContract
+import RvClearRead
+import RvEntrySuffix
+
+# All reads (of the loader-supplied entry, then payload then current
+# instructions) concern the same RAM, except for source-visible stores.
+theorem rbCold (reset head start finish text : XTape) (l : RVSheet) (boot : RBStartup head)
+    (run : RVExecutes start finish text l) : RBRun reset head start finish text l :=
+  fun (W M R H : Type1) (e : RVWorld W M R) (write : RBWrite W H) (count : H -> W) (exit : H -> H) (zone : W -> Prop) (loc : XTape -> W)
+    (law : RVLaws W M R e) (zero : RBZeroStep W M R e)
+    (base : RVSame W (rvLit W M R e rbBaseWord) (rvBase W M R e))
+    (target : RVSame W (rvLit W M R e rbEpcWord) (loc start))
+    (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+    (contains : RVContains W (rvInc W M R e) zone (loc start) text)
+    (gp epc : W) (h : H) (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape)
+    (init : RVRead W M R e m (rvLit W M R e reset) head) (load : RVRead W M R e m (loc start) text)
+    (src : forall (bank : R), RBZeroed W M R e bank ->
+      RVSource W M R e zone loc l goal trace m bank (loc start)) =>
+    let bank := rbInitBank W M R e r;
+    let clean := rbBlankRead W M R e (rbTouched W M R e r) (rvLawSee W M R e law) zero;
+    rbFollow head boot W M R H e write count exit law base (loc start) target gp epc h m r tp (rvLit W M R e reset)
+      (RVReached W M R e (loc start) (loc finish) text goal) trace init
+      (run W M R e zone loc law addr rel contains m bank (rvLit W M R e xZero) goal trace load (src bank clean))
+
+theorem rbBridge (reset head : XTape) (boot : RBStartup head) : RBLink reset head :=
+  fun (n wire text : XTape) (image : RVImage n wire text) =>
+    image (fun (k x t : XTape) => RBArtifact reset head k x t)
+      (fun (lab : OLayout) (n wire body : XTape) (g : RVAddRows)
+      (fit : OCompact n) (entry : RVFirst (lab (oShort b00)))
+      (rows : RVChunk lab n (oShort b00) n wire body g)
+      (all : RVGround (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil))
+        (runs : RVExecutes (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil)) =>
+        RBArtifact_made reset head lab n wire body g fit entry rows all
+          (rbCold reset head (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil) boot runs))
