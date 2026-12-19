@@ -51,7 +51,7 @@ class Simd(unittest.TestCase):
         self.source.write_text(source)
         self.out.write_bytes(b'prior')
         # These backend fixtures lack a register-level proof, even when checking quoted bytes.
-        args = [ROOT/'form', '--unverified'] if not reference else [ROOT/'scripts/native-build.py', '--rv64-seed', COMPILER]
+        args = [ROOT/'form', '--unverified'] if not reference else [ROOT/'scripts/native-build.py', '--rv64-seed', COMPILER, '--unverified']
         result = subprocess.run([*args, self.source, self.out, '--kind', kind],
                                 timeout=60, capture_output=True, text=True)
         if reject:

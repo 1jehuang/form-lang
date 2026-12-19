@@ -47,7 +47,7 @@ def main():
         subprocess.run(['bash', 'scripts/reference-bootstrap.sh', 'out'], cwd=kit, env=env,
                        check=True, timeout=480)
         for args in (['examples/double.form', 'out/double.elf'],
-                     ['examples/simd.form', 'out/simd.elf'],
+                     ['--unverified', 'examples/simd.form', 'out/simd.elf'],
                      ['--check', 'examples/image.form'],
                      ['--check', 'FormLang/Ledger.form'],
                      ['--check', 'FormLang/BoundLedger.form'],
@@ -55,16 +55,25 @@ def main():
                      ['--check', 'FormLang/Refine.form']):
             subprocess.run(['python3', 'scripts/native-build.py', '--rv64-seed', 'out/native3.elf', *args], cwd=kit, env=env,
                            check=True, timeout=60)
-        # Same mathematical sum, different operand order. Only the exact
-        # image theorem fails. No artifact may be published on that path.
+        # Exercise the image marker without the independent affine proof.
         sample = kit/'examples/image.form'
-        sample.write_text(sample.read_text().replace('x + y', 'y + x'))
-        failed = subprocess.run(['python3', 'scripts/native-build.py', '--rv64-seed', 'out/native3.elf',
-                                 'examples/image.form', 'out/stale.elf'], cwd=kit, env=env,
-                                capture_output=True, timeout=60)
-        if (failed.returncode != 1 or failed.stderr.strip() != b'declaration exact_row failed type checking'
-                or (kit/'out/stale.elf').exists()):
-            raise AssertionError(f'RV64 stale image control: {failed!r}')
+        exact = sample.read_text().split('theorem sum')[0]
+        sample.write_text(exact)
+        cmd = ['python3', 'scripts/native-build.py', '--rv64-seed', 'out/native3.elf']
+        dest = kit/'out/probe.elf'
+        subprocess.run([*cmd, sample, dest], cwd=kit, env=env, check=True, timeout=60)
+        prior = dest.read_bytes()
+        missing = b'executable requires a linked proof or --unverified'
+        for path, text, flags, error in [
+                (sample, exact.replace('x + y', 'y + x'), ['--unverified'],
+                 b'declaration exact_row failed type checking'),
+                (sample, 'S L 0 1\nL 1 2\ntheorem scratch : out0 = 1 by affine\n', [], missing),
+                (sample.with_suffix('.txt'), 'L 0 1', [], missing)]:
+            path.write_text(text)
+            failed = subprocess.run([*cmd, path, dest, *flags], cwd=kit, env=env,
+                                    capture_output=True, timeout=60)
+            if failed.returncode != 1 or failed.stderr.strip() != error or dest.read_bytes() != prior:
+                raise AssertionError(f'RV64 admission control: {failed!r}')
         source = (kit/'bootstrap/native.elf').read_bytes()
         if not source.startswith(b'\x7fELF'):
             sys.exit('not an ELF seed')
