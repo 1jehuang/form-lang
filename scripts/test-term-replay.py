@@ -295,6 +295,9 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KServiceDeviceImage',
               # Project the next count through a match on an opaque pair.
               'FormLang.Sys.KResidentOffer',
+              # A concrete path record and a nested append in an induction motive.
+              'FormLang.Sys.KServicePacketAccess',
+              'FormLang.Sys.KReadyProgressRounds',
               # Generated start equations, play_frames and a large account proof.
               'FormLang.Sys.KPartition',
               'FormLang.Sys.KResident',
@@ -729,6 +732,32 @@ def query_owner_control(work):
     reject_edit(src, work/'WrongQuery.form', data.replace(record, header+b':= (fun'+changed, 1), theorem)
 
 
+def operand_controls(work):
+    def wrong(module, target, dependency, old, new, output):
+        marker = b'# ' + target + b'\n'
+        src, = [p for p in (work/module).glob('Part*.form') if marker in p.read_bytes()]
+        data = src.read_bytes()
+        deps, rest = data.split(marker, 1)[1].split(b'\ntheorem ', 1)
+        row = rest.split(b'\n', 1)[0]
+        header, proof = row.split(b':= (fun')
+        name, = re.findall(rb'(?m)^# (d\d+) ' + re.escape(dependency) + rb'$', deps)
+        call = b'(' + name + old
+        if proof.count(call) != 1:
+            raise AssertionError(f'expected one {dependency!r} application')
+        changed = proof.replace(call, b'(' + name + new)
+        reject_edit(src, work/output, data.replace(row, header+b':= (fun'+changed, 1), header.split()[0])
+
+    # Exchange the low and high length bytes only in the writes_exact step.
+    wrong('FormLang.Sys.KServicePacketAccess', b'FormLang.Sys.KServicePacketAccess.decoded_path',
+          b'lemma:FormLang.Sys.KServicePacketAccess.Path.writes_exact',
+          b' x1 x4 x5 x6 ', b' x1 x4 x6 x5 ', 'WrongLengthBytes.form')
+    # Instantiate the fragment recursor with the front list instead of the tail.
+    wrong('FormLang.Sys.KReadyProgressRounds',
+          b'_private.FormLang.Sys.KReadyProgressRounds.0.FormLang.Sys.KReady.Progress.join',
+          b'rec:FormLang.Sys.KReady.Progress.Fragment.rec',
+          b' x1 x2 x5 ', b' x1 x2 x4 ', 'WrongRoundTail.form')
+
+
 def image_fetch_control(work):
     # Keep the supplied image and theorem fixed. Instantiate fetchW_load at
     # zero rather than OUT in just one proof step, still a Nat argument.
@@ -832,6 +861,7 @@ def migration_controls(work, env):
     short_dependency_control(work)
     literal_match_control(work)
     query_owner_control(work)
+    operand_controls(work)
     shared_address_control(work)
     shared_premise_control(work)
     image_fetch_control(work)
