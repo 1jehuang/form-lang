@@ -99,12 +99,18 @@ theorem read_sound {f xs name a} (h : read f = .ok xs) (hm : (name,a) ∈ xs) :
       (f.extract start q).all (· != 0) = true ∧
       String.fromUTF8? ⟨f.extract start q⟩ = some name := by
   unfold read at h
-  split at h <;> try contradiction
+  split at h
+  rotate_left
+  · cases h
   refine ⟨by assumption, ?_⟩
-  split at h <;> try contradiction
+  split at h
+  rotate_left
+  · cases h
   rename_i i hi
   dsimp only at h
-  split at h <;> try contradiction
+  split at h
+  rotate_left
+  · cases h
   rename_i ok
   cases h
   obtain ⟨ht,ha⟩ := Bool.and_eq_true_iff.mp ok
@@ -112,17 +118,22 @@ theorem read_sound {f xs name a} (h : read f = .ok xs) (hm : (name,a) ∈ xs) :
   have hr := List.all_eq_true.mp ha p hp
   obtain ⟨j,hj,rfl⟩ := List.mem_map.mp hp
   simp only [recordOK, Bool.and_eq_true, decide_eq_true_eq] at hr
-  have bound := ht
-  simp only [validTables, decide_eq_true_eq] at bound
+  unfold validTables at ht
+  have bound := of_decide_eq_true ht
   unfold entryAt at he
-  split at he <;> try contradiction
+  split at he
+  rotate_left
+  · cases he
   rename_i hd
   obtain ⟨n,hn,hv⟩ := Option.bind_eq_some_iff.mp he
-  split at hv <;> try contradiction
+  split at hv
+  · cases hv
   cases hv
   unfold cstring at hn
   dsimp only at hn
-  split at hn <;> try contradiction
+  split at hn
+  rotate_left
+  · cases hn
   rename_i hc
   exact ⟨i,j,_,hi,ht,List.mem_range.mp hj,hr.1.1,
     Nat.le_trans hr.1.1 bound.2.2.2.2.2.2.2.2.1,hd.1,hd.2.1,rfl,
