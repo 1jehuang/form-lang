@@ -1,0 +1,43 @@
+import LoadCore
+
+# Exact pointwise semantics of p_memsz - p_filesz zero initialization.
+# Do not materialize a separate statement for each byte of a NOBITS area.
+def LDCmp (W : Type1) (lt : SALess W) (test : BMEq W) : Prop :=
+  forall (a b : W) (P : XBit -> Prop), (lt a b -> P xTrue) ->
+    ((lt a b -> LFalse) -> P xFalse) -> P (test a b)
+def ldFill (W : Type1) (test : BMEq W) (a b : W) (m : BMMap W) : BMMap W :=
+  fun (q : W) => test q a XByte (m q) (test q b XByte b00 (m q))
+def ldZeros (W : Type1) (lt : SALess W) (a b : W) : GScope W :=
+  fun (r : GPoint W) => forall (q : W), (lt q a -> LFalse) -> lt q b -> r q b00
+
+theorem ldExtent (W : Type1) (lt : SALess W) (a b : W) (pre : LDPre W lt a b) :
+    LDBounds W lt a b (ldZeros W lt a b) :=
+  let s := ldZeros W lt a b;
+  fun (Z : Prop) (use : LDCase W s -> LDPre W lt a b -> s (ldMin W lt a) -> s (ldMax W lt b) -> Z) =>
+    use (fun (r : GPoint W) (all : forall (p : W) (v : XByte), GHere W s p v -> r p v)
+        (q : W) (lo : lt q a -> LFalse) (hi : lt q b) =>
+        all q b00 (fun (u : GPoint W) (every : s u) => every q lo hi)) pre
+      (fun (q : W) (lo : lt q a -> LFalse) (hi : lt q b) => lo)
+      (fun (q : W) (lo : lt q a -> LFalse) (hi : lt q b) => hi)
+
+theorem ldZero (W : Type1) (lt : SALess W) (test : BMEq W) (cmp : LDCmp W lt test)
+    (a b : W) (m : BMMap W) : LDWrite W (ldZeros W lt a b) m (ldFill W test a b m) :=
+  let ram := ldFill W test a b m;
+  let s := ldZeros W lt a b;
+  fun (P : Prop) (use : s (rxMatches W ram) ->
+      (forall (q : W), MWMiss W s q -> XSameByte (ram q) (m q)) -> P) =>
+    use (fun (q : W) (lo : lt q a -> LFalse) (hi : lt q b) =>
+        cmp q a (fun (bit : XBit) => XSameByte (bit XByte (m q) (test q b XByte b00 (m q))) b00)
+          (fun (bad : lt q a) => lo bad (XSameByte (m q) b00))
+          (fun (outside : lt q a -> LFalse) =>
+            cmp q b (fun (bit : XBit) => XSameByte (bit XByte b00 (m q)) b00)
+              (fun (yes : lt q b) (R : XByte -> Prop) (r : R b00) => r)
+              (fun (bad : lt q b -> LFalse) => bad hi (XSameByte (m q) b00))))
+      (fun (q : W) (miss : MWMiss W s q) =>
+        cmp q a (fun (bit : XBit) => XSameByte (bit XByte (m q) (test q b XByte b00 (m q))) (m q))
+          (fun (yes : lt q a) (R : XByte -> Prop) (r : R (m q)) => r)
+          (fun (lo : lt q a -> LFalse) =>
+            cmp q b (fun (bit : XBit) => XSameByte (bit XByte b00 (m q)) (m q))
+              (fun (hi : lt q b) => miss q lo hi (fun (R : W -> Prop) (r : R q) => r)
+                (XSameByte b00 (m q)))
+              (fun (no : lt q b -> LFalse) (R : XByte -> Prop) (r : R (m q)) => r)))

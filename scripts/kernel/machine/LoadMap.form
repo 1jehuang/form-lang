@@ -1,0 +1,62 @@
+import LoadZeros
+import SpanLiteral
+import InstallChain
+import GatePC
+
+# Install the file-backed header, rodata and data, and clear exactly
+# [z, endMem). RX remains the last copy, as in the execution proof.
+def ldPrepare (W : Type1) (eq cmp : BMEq W) (inc : W -> W) (lit : XTape -> W)
+    (h hdr ro data rw seed z endMem : XTape) (old : BMMap W) : BMMap W :=
+  let m := rxCopy W eq inc hdr (lit h) old;
+  let n := rxCopy W eq inc data (lit ro) m;
+  let o := rxCopy W eq inc seed (lit rw) n;
+  ldFill W cmp (lit z) (lit endMem) o
+
+def ldContents (W : Type1) (lt : SALess W) (inc : W -> W) (lit : XTape -> W)
+    (h hdr ro data rw seed z endMem text : XTape) : GScope W :=
+  let header := gSweep W inc (lit h) hdr;
+  let constants := gSweep W inc (lit ro) data;
+  let initial := gSweep W inc (lit rw) seed;
+  let zeros := ldZeros W lt (lit z) (lit endMem);
+  mwUnion W (mwUnion W header (mwUnion W constants (mwUnion W initial zeros)))
+    (gSweep W inc (lit pcMultiboot) text)
+
+def LDData (h hdr he ro data re rw seed z endMem stop : XTape) : Prop :=
+  forall (Z : Prop),
+    (RXChain h hdr he rxNone rxNone ->
+     RXChain ro data re rxNone rxNone ->
+     RXChain rw seed z rxNone rxNone ->
+     SABefore he pcMultiboot ->
+     SABefore stop ro ->
+     SABefore re rw ->
+     SABefore z endMem -> Z) -> Z
+
+theorem ldData (h hdr he ro data re rw seed z endMem stop : XTape)
+    (head : RXChain h hdr he rxNone rxNone)
+    (only : RXChain ro data re rxNone rxNone)
+    (init : RXChain rw seed z rxNone rxNone)
+    (early : SABefore he pcMultiboot)
+    (late : SABefore stop ro)
+    (gap : SABefore re rw)
+    (tail : SABefore z endMem) : LDData h hdr he ro data re rw seed z endMem stop :=
+  fun (Z : Prop) (use : RXChain h hdr he rxNone rxNone ->
+      RXChain ro data re rxNone rxNone ->
+      RXChain rw seed z rxNone rxNone ->
+      SABefore he pcMultiboot ->
+      SABefore stop ro ->
+      SABefore re rw ->
+      SABefore z endMem -> Z) =>
+    use head only init early late gap tail
+
+# Simultaneous agreement and an outside-of-all-loads frame on the very
+# same RAM. No contents or initialization hypothesis on old.
+def LDInitial (h hdr ro data rw seed z endMem text : XTape) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (eq cmp : BMEq W)
+    (lt : SALess W) (test : BMTest W eq) (decide : LDCmp W lt cmp)
+    (never : SANever W lt) (tr : SATrans W lt) (zero : HAddZero W M e)
+    (step : RAStep W M e inc) (plus : RAPlus W M e) (band : SABand W M e inc lt)
+    (strict : SAOrder W M e lt) (old : BMMap W),
+    let lit := kLit W M e;
+    let stored := ldPrepare W eq cmp inc lit h hdr ro data rw seed z endMem old;
+    LDWrite W (ldContents W lt inc lit h hdr ro data rw seed z endMem text) old
+      (rxCopy W eq inc text (lit pcMultiboot) stored)

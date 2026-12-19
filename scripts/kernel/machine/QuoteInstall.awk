@@ -193,4 +193,5 @@ END {
     print "theorem segmentBelow : SABefore endPC saFloor := saBefore " substr(le32(textHi),1,11) " " substr(le32(floorPC-textHi-1),1,11) > dest
     print "theorem guardedImage : RXBundle " args " -> SALink -> SABundle " args " := saRelease " args " segmentBelow" > dest
     close(dest)
+    loads(args)
 }

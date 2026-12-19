@@ -160,5 +160,6 @@ function verifyInstall(    f) {
     rxDone(f,"installedImage")
     rxChecked(f,"boundLabel")
     verifyGuard()
+    verifyLoad()
     print "Form: checked placement of " textHi-textLo " executable bytes in " rxK+1 " contiguous fragments"
 }

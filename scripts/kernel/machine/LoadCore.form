@@ -1,0 +1,38 @@
+import SpanCore
+
+# Exact byte views, including a quantified range for the ELF BSS. A
+# view can be proved pointwise; the rule holds for a finite tape and
+# arbitrary unions of such views and ranges, not arbitrary predicates.
+def LDCase (W : Type1) (s : GScope W) : Prop := forall (r : GPoint W),
+  (forall (p : W) (v : XByte), GHere W s p v -> r p v) -> s r
+
+def LDPre (W : Type1) (lt : SALess W) (a b : W) : Prop :=
+  forall (q : W), lt q a -> lt q b
+def ldMin (W : Type1) (lt : SALess W) (a : W) : GPoint W :=
+  fun (p : W) (v : XByte) => lt p a -> LFalse
+def ldMax (W : Type1) (lt : SALess W) (b : W) : GPoint W :=
+  fun (p : W) (v : XByte) => lt p b
+def LDBounds (W : Type1) (lt : SALess W) (a b : W) (s : GScope W) : Prop :=
+  forall (Z : Prop), (LDCase W s -> LDPre W lt a b -> s (ldMin W lt a) -> s (ldMax W lt b) -> Z) -> Z
+
+def ldOff (W : Type1) (t : GScope W) : GPoint W :=
+  fun (p : W) (v : XByte) => MWMiss W t p
+def LDGap (W : Type1) (s t : GScope W) : Prop := s (ldOff W t)
+def LDWrite (W : Type1) (s : GScope W) (old ram : BMMap W) : Prop :=
+  XPairP (s (rxMatches W ram))
+    (forall (q : W), MWMiss W s q -> XSameByte (ram q) (old q))
+
+def LDCasePair : Prop := forall (W : Type1) (s t : GScope W), LDCase W s -> LDCase W t -> LDCase W (mwUnion W s t)
+def LDPoint : Prop := LDCasePair -> forall (W : Type1) (inc : W -> W) (t : XTape), XFiniteTape t ->
+  forall (p : W), LDCase W (gSweep W inc p t)
+def LDMerge : Prop := forall (W : Type1) (s t : GScope W), LDCase W s -> LDGap W s t ->
+  forall (m n o : BMMap W), LDWrite W s m n -> LDWrite W t n o -> LDWrite W (mwUnion W s t) m o
+def LDSeparate : Prop := forall (W : Type1) (lt : SALess W) (a b c d : W) (s t : GScope W),
+  LDBounds W lt a b s -> LDBounds W lt c d t -> LDPre W lt b c -> XPairP (LDGap W s t) (LDGap W t s)
+def LDEnclose : Prop := LDCasePair -> forall (W : Type1) (lt : SALess W) (a b c d : W) (s t : GScope W),
+  LDBounds W lt a b s -> LDBounds W lt c d t -> LDPre W lt b c -> LDBounds W lt a d (mwUnion W s t)
+
+def LDLower : Prop := forall (W : Type1) (inc : W -> W) (lt : SALess W),
+  SANever W lt -> SATrans W lt -> forall (t : XTape), XFiniteTape t ->
+  forall (p : W), SAGrow W inc lt t p ->
+    XPairP (LDPre W lt p (xEnd W inc p t)) (gSweep W inc p t (ldMin W lt p))

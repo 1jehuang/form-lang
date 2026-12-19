@@ -1,0 +1,75 @@
+# Consume only the canonical, finite byte-tree language, in file order.
+# The parser deliberately does not know how QuoteLoads splits subtrees.
+function ldTree(depth,    n,i,s) {
+    if (depth>32 || ldPos>ldN) reject("load tree")
+    s=ldToken[ldPos++]
+    if (s=="(xJoin") { ldTree(depth+1); ldTree(depth+1) }
+    else {
+        if (s!~/^[(]x([1-9]|10)$/) reject("load constructor")
+        n=substr(s,3)+0
+        for (i=0;i<n;i++) {
+            if (ldByte>=ldMax || ldToken[ldPos++]!="b" elfByte[ldByte++]) reject("load byte")
+        }
+    }
+    if (ldToken[ldPos++]!=")") reject("load syntax")
+}
+function ldCheckTape(f,name,offset,n,    line,prefix) {
+    prefix="def " name " : XTape := "
+    if ((getline line < f)!=1 || index(line,prefix)!=1) reject("load field")
+    line=substr(line,length(prefix)+1)
+    gsub(/[)]/," )",line)
+    ldPos=1; ldN=split(line,ldToken," ")
+    ldByte=offset; ldMax=offset+n
+    ldTree(0)
+    if (ldPos!=ldN+1 || ldByte!=ldMax) reject("load extent")
+}
+function ldFinish(f,    line) {
+    if ((getline line < f)!=0) reject("trailing load input")
+    close(f)
+}
+function verifyLoad(    f,data,args,params,total) {
+    f=root "/LoadRangePC.form"
+    rxLine(f,"import Octets")
+    rxLine(f,"def ldHead : XTape := " rxPc(elfHead))
+    rxLine(f,"def ldHE : XTape := " rxPc(elfEnd))
+    rxLine(f,"def ldRO : XTape := " rxPc(elfRO))
+    rxLine(f,"def ldRE : XTape := " rxPc(elfLimit))
+    rxLine(f,"def ldRW : XTape := " rxPc(elfRW))
+    rxLine(f,"def ldZ : XTape := " rxPc(elfZero))
+    rxLine(f,"def ldEnd : XTape := " rxPc(elfStop))
+    rxLine(f,"def endPC : XTape := " rxPc(textHi))
+    ldFinish(f)
+    f=root "/LoadIndex.form"
+    rxLine(f,"import LoadRangePC")
+    ldCheckTape(f,"ldHeader",0,elfEnd-elfHead)
+    ldCheckTape(f,"ldConstants",elfDelta+elfRO,elfLimit-elfRO)
+    ldCheckTape(f,"ldSeed",elfData+elfRW,elfZero-elfRW)
+    ldFinish(f)
+    data="ldHead ldHeader ldHE ldRO ldConstants ldRE ldRW ldSeed ldZ ldEnd"
+    params=data " endPC"
+    f=root "/Loaded.form"
+    rxLine(f,"import LoadIndex")
+    rxLine(f,"import LoadMap")
+    rxLine(f,"theorem ldHeaderCopied : RXChain ldHead ldHeader ldHE rxNone rxNone",1)
+    rxLine(f,"theorem ldConstantsCopied : RXChain ldRO ldConstants ldRE rxNone rxNone",1)
+    rxLine(f,"theorem ldSeedCopied : RXChain ldRW ldSeed ldZ rxNone rxNone",1)
+    rxLine(f,"theorem prepared : LDData " params,1)
+    rxLine(f,"theorem preparedAt (P : XTape -> XTape -> XTape -> Prop)")
+    rxLine(f,"    (use : forall (x y v : XTape), LDData ldHead x ldHE ldRO y ldRE ldRW v ldZ ldEnd endPC -> P x y v) :")
+    rxLine(f,"    P ldHeader ldConstants ldSeed",1)
+    rxDone(f,"preparedAt")
+    rxChecked(f,"prepared")
+    rxChecked(f,"ldHeaderCopied"); rxChecked(f,"ldConstantsCopied"); rxChecked(f,"ldSeedCopied")
+    args="elfBootSite elfBootCall elfBootReturn elfBootTarget edgePC endPC"
+    f=root "/Complete.form"
+    rxLine(f,"import LoadRelease")
+    rxLine(f,"import LoadRangePC")
+    rxLine(f,"import Positioned")
+    rxLine(f,"def edgePC : XTape := " rxPc(rxSplit))
+    rxLine(f,"theorem installedFile (ldHeader ldConstants ldSeed : XTape) : LDData " params \
+        " -> SABundle " args " -> LDLink -> LDBundle " data " " args,1)
+    rxDone(f,"installedFile")
+    rxChecked(root "/BindLoadLink.form","boundLoadLink")
+    total=elfEnd-elfHead+textHi-textLo+elfLimit-elfRO+elfZero-elfRW
+    print "Form: checked 4 PT_LOAD ranges, " total " file bytes, " elfStop-elfZero " zero bytes"
+}

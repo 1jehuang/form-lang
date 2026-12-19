@@ -250,7 +250,7 @@ if (( kernel )); then
   # Read the same ELF, claims and charged/plain partition. All cut
   # indices, including the complete RX extent, are checked again below.
   (cd "$work" && awk -f "$q/QuoteElf.awk" -f "$q/QuoteNative.awk" -f "$q/QuoteRows.awk" \
-      -f "$q/QuoteHeader.awk" -f "$q/QuoteInstall.awk" budgets sheets claims)
+      -f "$q/QuoteHeader.awk" -f "$q/QuoteLoads.awk" -f "$q/QuoteInstall.awk" budgets sheets claims)
 fi
 
 prove() {
@@ -356,6 +356,10 @@ if (( kernel )); then
   closure Installed boundLabel rxLabel rxSeries rxMore rxUntouched rxRepeat rxWritten \
       rxGlue rxUnroll rxRoll rxIssued rxPacked rxSetup rxForward rxPlace rxStart \
       iConnect rxLink rxRelease installedImage
+  # PreparedAt and installedFile meet at the same range constants.
+  # The independent seal checks all of the bytes and indices as well
+  # as the typed receipts. No approval from a previous build is used.
+  closure Loaded ldHeaderCopied ldConstantsCopied ldSeedCopied ldData prepared preparedAt
   # Guarded consumes the very same RXBundle. Check its SALink provider,
   # its universal permission argument and its entry-service refinement at
   # their exact types in the four work queues below.
@@ -365,6 +369,7 @@ if (( kernel )); then
   # independently budgeted frames below. Never accept just the row count.
   native_laws Paging Saves Router &&
     closure Guarded saBefore saRelease segmentBelow guardedImage &&
+    closure Complete ldRelease installedFile &&
     bound_law Launched "CLaunched ${startup[*]}" broughtUp "${startup[@]}" \
       cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch &&
     closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
@@ -393,6 +398,8 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    bound_law LoadLink LDLink ldLink ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
+      ldMerge ldTape ldPiece ldNext ldInsert ldPre ldInitial ldStart ldUpgrade &&
     bound_law SpanGuards SAGuards saGuards saOrigins saTables saBudget saHead saTail saSaved saInner \
       saFixed saFields saPermit saMove saStride saSolve saInside saLeaf saPage saGate &&
     bound_law ByteReal BMTranslate bmTranslate bmDispatch bmInstall bmSpecialize bmPorts \
@@ -464,7 +471,7 @@ fi
 # of the tree builder. Check the logs from every mandatory proof root.
 awk -v n="$(cat "$work/expected")" -v cost="$priced" -v kernel="$kernel" -v images="$images" \
     -v root="$work" -v fixes="$work/changes" -f "$q/GatherSeal.awk" -f "$q/RelSeal.awk" \
-    -f "$q/QuoteElf.awk" -f "$q/QuoteRows.awk" -f "$q/InstallSeal.awk" \
+    -f "$q/QuoteElf.awk" -f "$q/QuoteRows.awk" -f "$q/LoadSeal.awk" -f "$q/InstallSeal.awk" \
     "$work/catalog" "$work/budgets" "$work/claims" \
     "$work"/Proof*.form "$work"/Bundle*.form "$work/Delivered.form" "$work/Rebased.form" "$work/nodes" \
     "$work"/Bundle*.form.log "$work/Delivered.form.log" "$work/Rebased.form.log"

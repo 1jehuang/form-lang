@@ -39,14 +39,17 @@ function elfMap(k,    w,h,l,z,n,m,sh,end,p,t,f,o,a,b,c,g,i,j,prev,last,loads,sta
             reject("unsupported or overlapping ELF mapping")
         prev=a+c; if (b) last=o+b
         loads++
-        if (loads==1 && f==4 && !o && b==end && c==b) continue
+        if (loads==1 && f==4 && !o && b==end && c==b) {
+            elfHead=a; elfEnd=prev
+            continue
+        }
         if (loads==2 && f==5 && b==c && o==g) {
             textLo=a; textHi=prev
             for (i=0;i<b;i++) octet[a+i]=elfByte[o+i]
         } else if (loads==3 && f==4 && b==c) {
             elfRO=a; elfLimit=prev; elfDelta=o-a
         } else if (loads==4 && f==6 && (k || !b)) {
-            elfRW=a; elfZero=a+b; elfStop=prev
+            elfRW=a; elfZero=a+b; elfStop=prev; elfData=o-a
         } else reject("invalid ELF load permissions or layout")
     }
     if (!stack || loads<(k?4:3) || entry<textLo || entry>=textHi) reject("incomplete ELF map or bad entry")

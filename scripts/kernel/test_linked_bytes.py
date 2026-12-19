@@ -252,6 +252,44 @@ class LinkedBytes(unittest.TestCase):
             ('SpanClear', 'SpanClear', 'ih (inc p) (rxBefore W prior p)', 'ih (inc p) prior', 'saClear'),
         ])
 
+    def test_program_headers(self):
+        # Mutate the file-backed contents at all three non-code addresses,
+        # not a proof witness or metadata hash. Also move the exclusive
+        # BSS limit by one byte and disconnect the complete CPU consumer.
+        script = self.staged_checker()
+        quote, boundary, _ = script.read_text().partition('\nprove() {')
+        self.assertTrue(boundary)
+        script.write_text(quote + 'cp "$work"/{LoadRangePC,LoadIndex,Loaded,Positioned,Complete}.form "$src/"\n')
+        subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
+        cases = []
+        for src, name, theorem in [
+            ('LoadIndex', 'ldHeader', 'ldHeaderCopied'),
+            ('LoadIndex', 'ldConstants', 'ldConstantsCopied'),
+            ('LoadIndex', 'ldSeed', 'ldSeedCopied'),
+            ('LoadRangePC', 'ldEnd', 'prepared'),
+        ]:
+            lines = (self.work / (src + '.form')).read_text().splitlines()
+            line, = (s for s in lines if s.startswith(f'def {name} : XTape := '))
+            end = line.index(' b') + 4
+            changed = line[:end-2] + f'{int(line[end-2:end], 16) ^ 1:02x}'
+            cases.append(('Loaded', src, line[:end], changed, theorem))
+        cases.append(('Complete', 'Complete', 'edgePC endPC := ldRelease',
+                      'endPC edgePC := ldRelease', 'installedFile'))
+        self.check_mutations(cases)
+
+    def test_all_loads(self):
+        self.check_mutations([
+            ('LoadGap', 'LoadGap', '=> lt x c -> LFalse', '=> lt x b -> LFalse', 'ldSeparate'),
+            ('LoadNext', 'LoadNext', 'gap m n o ws wt', 'gap n n o ws wt', 'ldNext'),
+            ('LoadInsert', 'LoadInsert', 'm o r (merge', 'm o o (merge', 'ldInsert'),
+            ('LoadInsert', 'LoadInsert', 'df q (cd q (bc q qb))', 'df q (bc q qb)', 'ldInsert'),
+            ('LoadPoint', 'LoadPoint', 'ih (inc p)', 'ih p', 'ldPoint'),
+            ('LoadZeros', 'LoadZeros', '=> test q a XByte', '=> test q b XByte', 'ldZero'),
+            ('LoadZeros', 'LoadZeros', 'test q b XByte b00 (m q))\n', 'test q b XByte b01 (m q))\n', 'ldZero'),
+            ('LoadZeros', 'LoadZeros', '=> every q lo hi', '=> every a lo hi', 'ldExtent'),
+        ])
+
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
