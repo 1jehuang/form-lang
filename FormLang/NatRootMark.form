@@ -1,0 +1,62 @@
+import NatExec
+
+# Port of FormLang/Sys/RootMark.lean. Copy-on-write marking for the
+# architecture example, not a bulk snapshot. No axioms.
+
+def rmN16 : Nat := add (add (add four four) four) four
+def rmN17 : Nat := succ rmN16
+
+# Copy-on-write marker in a page-table entry.
+def COW : Nat := one
+
+def snapCode : Stmt :=
+  sseq (sseq (sseq (sbasic (ld rmN16 zero)) (sbasic (li rmN17 COW))) (sbasic (st rmN16 rmN17))) (sbasic fence)
+
+# The first word of the workspace (r0) contains the root address. Mark that
+# entry COW, fence, and leave the root in r16.
+def snapshot : Stmt := snapCode
+
+theorem snapshot_code : Eq Stmt snapshot snapCode := eq_refl snapCode
+
+theorem snapshot_cost : Eq Cost (scost snapshot) (mk four one one zero one) := eq_refl (mk four one one zero one)
+
+theorem rm_same_symm (a c : Bit) (h : Same a c) : Same c a := h (fun (b : Bit) => Same b a) (fun (P : Bit -> Prop) (p : P a) => p)
+theorem rm_upd_other (m : Nat -> Nat) (a v k : Nat) (e : Same (beq a k) no) : Eq Nat (upd m a v k) (m k) :=
+  rm_same_symm (beq a k) no e (fun (b : Bit) => Eq Nat (pick Nat b v (m k)) (m k)) (eq_refl (m k))
+theorem rm_no_of_not (b : Bit) : (Holds b -> Falsity) -> Same b no :=
+  bitInd (fun (x : Bit) => (Holds x -> Falsity) -> Same x no) (fun (f : Holds yes -> Falsity) => f decide (Same yes no))
+    (fun (f : Holds no -> Falsity) (P : Bit -> Prop) (p : P no) => p) b
+
+def SnapSpec : MSt -> Prop := fun (s : MSt) =>
+  And (Eq Nat (smem (srun snapshot s) (smem s (sregs s zero))) COW)
+    (And (Eq Nat (sregs (srun snapshot s) rmN16) (smem s (sregs s zero)))
+      (And (forall (j : Nat), Not (Eq Nat j (smem s (sregs s zero))) -> Eq Nat (smem (srun snapshot s) j) (smem s j))
+        (Steps (compile snapshot) (ofNat zero) s (ofNat (ilen (compile snapshot))) (srun snapshot s) (mk four one one zero one))))
+
+# Snapshot spec, every state. The root's entry becomes COW, the result
+# register holds the root, no other memory word changes (no data copied), and
+# the ISA cost is exactly 4 instructions, 1 load, 1 store, 1 flush.
+theorem snapshot_spec (s : MSt) : SnapSpec s :=
+  @and_intro (Eq Nat (smem (srun snapshot s) (smem s (sregs s zero))) COW)
+    (And (Eq Nat (sregs (srun snapshot s) rmN16) (smem s (sregs s zero)))
+      (And (forall (j : Nat), Not (Eq Nat j (smem s (sregs s zero))) -> Eq Nat (smem (srun snapshot s) j) (smem s j))
+        (Steps (compile snapshot) (ofNat zero) s (ofNat (ilen (compile snapshot))) (srun snapshot s) (mk four one one zero one))))
+    (rm_same_symm (beq (smem s (sregs s zero)) (smem s (sregs s zero))) yes (beq_refl (smem s (sregs s zero)))
+      (fun (b : Bit) => Eq Nat (pick Nat b COW (smem s (smem s (sregs s zero)))) COW) (eq_refl COW))
+    (@and_intro (Eq Nat (sregs (srun snapshot s) rmN16) (smem s (sregs s zero)))
+      (And (forall (j : Nat), Not (Eq Nat j (smem s (sregs s zero))) -> Eq Nat (smem (srun snapshot s) j) (smem s j))
+        (Steps (compile snapshot) (ofNat zero) s (ofNat (ilen (compile snapshot))) (srun snapshot s) (mk four one one zero one)))
+      (eq_refl (smem s (sregs s zero)))
+      (@and_intro (forall (j : Nat), Not (Eq Nat j (smem s (sregs s zero))) -> Eq Nat (smem (srun snapshot s) j) (smem s j))
+        (Steps (compile snapshot) (ofNat zero) s (ofNat (ilen (compile snapshot))) (srun snapshot s) (mk four one one zero one))
+        (fun (j : Nat) (ne : Not (Eq Nat j (smem s (sregs s zero)))) =>
+          rm_upd_other (smem s) (smem s (sregs s zero)) COW j
+            (rm_no_of_not (beq (smem s (sregs s zero)) j) (fun (hb : Holds (beq (smem s (sregs s zero)) j)) =>
+              ne (@eq_symm Nat (smem s (sregs s zero)) j (beq_sound (smem s (sregs s zero)) j hb)))))
+        (compile_run (straight_eval snapshot (eq_refl yes) s))))
+
+# Concrete instance: root 5 at r0's word, marked COW, r16 = 5, word 6 kept.
+def rmS0 : MSt := mst (fun (i : Nat) => zero) (fun (i : Nat) => pick Nat (beq i zero) (succ four) (pick Nat (beq i (succ four)) seven three))
+theorem ex_mark : Eq Nat (smem (srun snapshot rmS0) (succ four)) COW := eq_refl COW
+theorem ex_root : Eq Nat (sregs (srun snapshot rmS0) rmN16) (succ four) := eq_refl (succ four)
+theorem ex_keep : Eq Nat (smem (srun snapshot rmS0) (succ (succ four))) three := eq_refl three
