@@ -293,6 +293,11 @@ GATES = [
      # The shared-LLC trace is claimed to cost 3 misses, as if the LLC were not shared.
      'tcTr tcS0)) four := eq_refl four', 'tcTr tcS0)) three := eq_refl three',
      'tc_ex_key'),
+    ('TenancyMixed',
+     ['mxStepA', 'mxHobs', 'MxInv', 'mx_inv_step', 'mx_inv_stepS', 'mx_mixed_unaware_linux', 'mx_naive_deferral_breaks', 'mx_aware_only_no_shootdown', 'mx_ex_naive', 'mx_ex_lazy'],
+     # The lazy kernel never performs the pending shootdown before an unaware write.
+     'let c := andB lazy (andB (notB a) (mxPend Th s));', 'let c := andB lazy (andB (notB a) no);',
+     'mx_inv_step'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
