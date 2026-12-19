@@ -74,24 +74,26 @@ def reject(d, src, name):
 def chain(page, data, leaf):
     # Instantiate the x86 selector and scanner together with the very same
     # reflected @image that the independent concrete cases below compile.
-    return '\n'.join(['import XpsChain', page, *quote(leaf, 'page'), *quote(data), '''theorem linked (d : XShift) (law : XDouble d) : XCScanner raw0 page0 d (XReaches @image d) :=
+    return '\n'.join(['import XpsScanCall', page, *quote(leaf, 'page'), *quote(data), '''theorem linkedScanner (d : XShift) (law : XDouble d) : XCScanner raw0 page0 d (XReaches @image d) :=
   xcScanner raw0 page0 d (XReaches @image d) law (pageEngine d law)
     (fun (k r a p s n : Count) (P : Prop -> Prop)
       (h : P (forall (post : Count -> Count -> Prop), XLForm d xlPlain k r a p post -> post s n)) => h)
     (fun (P : SXText -> Prop) (h : P (smImage (XReaches @image d))) => h)
     (fun (P : SXText -> Prop) (h : P xlImage) => h)
+theorem linked (d : XShift) (law : XDouble d) : XAScanner d (xaMap d (XReaches @image d)) :=
+  xaCallMap (linkedScanner d law)
 '''])
 
 
 def check_chain(d, page, data, leaf):
-    dependencies(d, 'XpsChain')
+    dependencies(d, 'XpsScanCall')
     src, frame = d / 'Chain.form', d / 'chain.frame'
     src.write_text(chain(page, data, leaf))
     proc = native(d, '--proof-frame', src, frame)
     names = proc.stdout.splitlines()[:-1]
     require(proc.returncode == 0 and all(f'checked {n} by term'.encode() in names for n in
             ('xlReduce', 'xlJump', 'xlGuard', 'xlErase', 'xlEquivalent', 'xlNative', 'xlLinked',
-             'scExecute', 'smLinked', 'xcScanner', 'xcRun', 'pageEngine', 'linked')),
+             'scExecute', 'smLinked', 'xcScanner', 'xcRun', 'xaCallMap', 'pageEngine', 'linkedScanner', 'linked')),
             'x86 selector and scanner proof failed: ' + proc.stdout[-240:].decode(errors='replace'))
     return count_frame(frame, names)
 

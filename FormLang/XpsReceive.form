@@ -1,0 +1,88 @@
+import XpsClientRules
+import XpsReceiveCode
+
+# Least finite interpretation of the read back edge. A step consumes
+# actual SYSCALL results. Only the two live homes reach the next cut.
+def XRLoop : Type2 := Count -> Count -> XAPost
+def xrReadStep (sat : XABin) (sys : XA4) (ret : XARet) (next : XRLoop) (p n : Count) : XAPost :=
+  xaRun (xrReceive_next addN sat (xrSys sys) ret next) (xaEnter (sxVal p) (sxVal n) sxDead sxDead sxDead)
+def xrReadLoop (sat : XABin) (sys : XA4) (ret : XARet) (p n : Count) (s : XAState) : Prop :=
+  forall (next : XRLoop), (forall (q k : Count) (m : XAState),
+    xrReadStep sat sys ret next q k m -> next q k m) -> next p n s
+def xrGet (sat : XABin) (sys : XA4) (p n : Count) (ret : XARet) : XAPost :=
+  xaRun (xrReceive (xrReadLoop sat sys ret)) (xaEnter (sxVal p) (sxVal n) sxDead sxDead sxDead)
+
+# fill p n describes the input prefix copied at addresses [base,p),
+# with n bytes left. A service that returns k>0 copies only [p,p+k).
+# Error words compare above n. Zero (including early EOF) is an error
+# here, but the separate one-byte EOF probe has different semantics.
+def XRRead (d : XShift) (sys : XA4) (base end : Count) (fill : XRLoop) (fail : XAPost) : Prop :=
+  forall (p n : Count) (s : XAState), IsCount p -> IsCount n -> LtN 0 n ->
+    LeN base p -> EqN (addN p n) end -> LtN end (sxWordBase d) -> fill p n s -> forall (k : XARet),
+    (forall (t : XAState), fail t -> k 0 t) ->
+    (forall (e : Count) (t : XAState), LtN n e -> fail t -> k e t) ->
+    (forall (m rest : Count) (t : XAState), IsCount m -> LtN 0 m -> IsCount rest ->
+      EqN (addN m rest) n -> fill (addN p m) rest t -> k m t) -> sys 0 0 p n k s
+
+theorem xrDrop {n m rest : Count} (hm : IsCount m) (pos : LtN 0 m) (hr : IsCount rest)
+    (sum : EqN (addN m rest) n) : LtN rest n :=
+  sum (LtN rest) (nat_zero_add rest hr (fun (x : Count) => LtN x (addN m rest))
+    (nat_add_le_add_right 1 m rest pos))
+
+# The end address never changes. It bounds both the request and the
+# pointer addition even on the final successful iteration.
+def XRAt (base end : Count) (fill next : XRLoop) (n : Count) : Prop :=
+  forall (p : Count) (s : XAState), IsCount p -> LtN 0 n -> LeN base p ->
+    EqN (addN p n) end -> fill p n s -> next p n s
+
+theorem xrProgress (sat : XABin) (op : XASat sat) (base end : Count) (fill next : XRLoop)
+    (ret : XARet) (done : forall (s : XAState), fill end 0 s -> ret 1 s)
+    (p n : Count) (hp : IsCount p) (lower : LeN base p) (cursor : EqN (addN p n) end)
+    (ih : forall (j : Count), IsCount j -> LtN j n -> XRAt base end fill next j)
+    (m rest : Count) (t : XAState) (hm : IsCount m) (pos : LtN 0 m) (hr : IsCount rest)
+    (sum : EqN (addN m rest) n) (copied : fill (addN p m) rest t) :
+    xaEq (sat n m) 0 (ret 1) (next (addN p m) (sat n m)) t :=
+  let q := addN p m;
+  have progressed : EqN (addN q rest) end := nat_trans (addN q rest) (addN p n) end
+    (nat_congr (addN p) (addN m rest) n sum) cursor;
+  have decrease : LtN rest n := xrDrop hm pos hr sum;
+  nat_symm (sat n m) rest (xaMinus op hm hr sum)
+    (fun (r : Count) => xaEq r 0 (ret 1) (next q r) t)
+    (sxSplit hr (xaEq rest 0 (ret 1) (next q rest) t)
+      (fun (e : EqN rest 0) => @xaSame rest 0 (ret 1) (next q rest) t e (done t
+        (nat_trans q (addN q 0) end (nat_symm (addN q 0) q (nat_add_zero q (is_add p m hp hm)))
+          (e (fun (r : Count) => EqN (addN q r) end) progressed)
+          (fun (v : Count) => fill v 0 t) (e (fun (r : Count) => fill q r t) copied))))
+      (fun (more : LtN 0 rest) => @xaDiff rest 0 (ret 1) (next q rest) t (sxPosNE more)
+        (ih rest hr decrease q t (is_add p m hp hm) more
+          (nat_le_trans base p q lower (nat_le_add_right p m hp hm)) progressed copied)))
+
+theorem xrReceiveTotal (d : XShift) (sat : XABin) (sys : XA4) (op : XASat sat)
+    (base len : Count) (hb : IsCount base) (hn : IsCount len) (live : LtN 0 len)
+    (room : LtN (addN base len) (sxWordBase d)) (fill : XRLoop) (fail : XAPost)
+    (read : XRRead d sys base (addN base len) fill fail) (ret : XARet)
+    (bad : forall (t : XAState), fail t -> ret 0 t)
+    (good : forall (t : XAState), fill (addN base len) 0 t -> ret 1 t)
+    (state : XAState) (start : fill base len state) : xrGet sat sys base len ret state :=
+  let end := addN base len;
+  fun (next : XRLoop) (close : forall (q k : Count) (m : XAState),
+    xrReadStep sat sys ret next q k m -> next q k m) =>
+  let walk := XRAt base end fill next;
+  have step : forall (n : Count), IsCount n -> (forall (r : Count), IsCount r -> LtN r n -> walk r) -> walk n :=
+    fun (n : Count) (count : IsCount n) (ih : forall (r : Count), IsCount r -> LtN r n -> walk r)
+      (p : Count) (s : XAState) (hp : IsCount p) (pos : LtN 0 n) (lo : LeN base p)
+      (span : EqN (addN p n) end) (prefix : fill p n s) =>
+    let ok := fun (m : Count) => xaEq (sat n m) 0 (ret 1) (next (addN p m) (sat n m));
+    let got := fun (m : Count) => xaLt n m (ret 0) (ok m);
+    let after := fun (m : Count) => xaEq m 0 (ret 0) (got m);
+    close p n s (read p n s hp count pos lo span room prefix after
+      (fun (t : XAState) (f : fail t) => @xaSame 0 0 (ret 0) (got 0) t (nat_refl 0) (bad t f))
+      (fun (e : Count) (t : XAState) (gt : LtN n e) (f : fail t) =>
+        @xaDiff e 0 (ret 0) (got e) t (sxPosNE (nat_le_trans 1 n e pos (xLeWeak gt)))
+          (@xaLess n e (ret 0) (ok e) t gt (bad t f)))
+      (fun (m r : Count) (t : XAState) (hm : IsCount m) (nz : LtN 0 m) (hr : IsCount r)
+        (sum : EqN (addN m r) n) (copy : fill (addN p m) r t) =>
+        @xaDiff m 0 (ret 0) (got m) t (sxPosNE nz)
+          (@xaMore n m (ret 0) (ok m) t (sum (LeN m) (nat_le_add_right m r hm hr))
+            (xrProgress sat op base end fill next ret good p n hp lo span ih m r t hm nz hr sum copy))));
+  xaDescend walk step len hn base state hb live (nat_le_refl base) (nat_refl end) start

@@ -1,0 +1,63 @@
+import XpsScanPort
+import XpsTransaction
+
+# Observable response rules for an arbitrary exit observer. m is exactly
+# the image of the completed, EOF-checked frame before the read-only scan.
+# None of these clauses assumes a client execution or predicts its branch.
+def XRResult (d : XShift) (rows n : Count) (m : XAState) (closed : XARet) (fail : XAPost)
+    (sent : XRSent) (ret : XARet) : Prop := forall (Z : Prop),
+  ((forall (i : Count) (xs : XHistory), SHValid d rows n 48 1 i -> SMHistory d m rows 48 i xs ->
+     XSubset (xPicked d xs) xNone -> ret 4 m) ->
+   XALeads fail (ret 1) -> (forall (v : Count), XALeads (closed v) (ret 1)) ->
+   (forall (i : Count) (xs : XHistory) (first total w : Count), SHValid d rows n 48 1 i ->
+     SMHistory d m rows 48 i xs -> LtN 0 total -> XDelivered d xs first total w 0 ->
+     Both (forall (len : Count) (t : XAState), LtN len 8 -> sent w len t -> ret 1 t)
+          (XALeads (sent w 8) (ret 0))) -> Z) -> Z
+
+def xrRoute (d : XShift) (send : XA1) (ret : XARet) (w : Count) : XAPost :=
+  xaEq w (sxMaximum d) (ret 3) (xaEq w 0 (ret 4) (send w (fun (r : Count) => ret r)))
+
+theorem xrWord (d : XShift) (law : XDouble d) (rows n p : Count) (m : XAState)
+    (rd : XARead) (wr : XAWrite) (sys : XA4) (live : XRLive) (closed : XARet) (fail : XAPost) (sent : XRSent)
+    (dev : XRDevice d p rd wr sys live closed fail) (write : XRWrite sys p closed fail sent)
+    (create : XRCreate d sys live fail m) (ret : XARet) (policy : XRResult d rows n m closed fail sent ret) :
+    XAAccept d m rows n 48 1 (xrRoute d (xrSend d p rd wr sys) ret) :=
+  fun (i : Count) (xs : XHistory) (a total : Count) (shape : SHValid d rows n 48 1 i)
+    (full : SMHistory d m rows 48 i xs) (summary : XSummary (xPicked d xs) a total)
+    (fields : XFields (xBase32 d) a total) (safe : LtN (xPayload (xBase32 d) a total) (sxMaximum d)) =>
+  let b := xBase32 d;
+  let w := xPayload b a total;
+  let send := xrSend d p rd wr sys w (fun (r : Count) => ret r);
+  have hb : IsCount b := xBaseNat d law;
+  have hw : IsCount w := divrem_count w b total a hb (XFields_decode b a total fields);
+  have word : SXWord d w := both_intro (IsCount w) (LtN w (sxWordBase d)) hw
+    (xLeWeak (XFields_safe b a total fields));
+  have zero : SXWord d 0 := both_intro (IsCount 0) (LtN 0 (sxWordBase d)) is_zero
+    (nat_lt_of_le_of_lt 0 w (sxWordBase d) hw (sxBound word));
+  @xaDiff w (sxMaximum d) (ret 3) (xaEq w 0 (ret 4) send) m (sxStrictNE hw safe)
+    (policy (xaEq w 0 (ret 4) send m)
+      (fun (empty : forall (count : Count) (hist : XHistory), SHValid d rows n 48 1 count ->
+          SMHistory d m rows 48 count hist -> XSubset (xPicked d hist) xNone -> ret 4 m)
+        (error : XALeads fail (ret 1)) (stop : forall (v : Count), XALeads (closed v) (ret 1))
+        (reply : forall (count : Count) (hist : XHistory) (x y v : Count), SHValid d rows n 48 1 count ->
+          SMHistory d m rows 48 count hist -> LtN 0 y -> XDelivered d hist x y v 0 ->
+          Both (forall (len : Count) (t : XAState), LtN len 8 -> sent v len t -> ret 1 t)
+               (XALeads (sent v 8) (ret 0))) =>
+      sxSplit (XSummary_count (xPicked d xs) a total summary) (xaEq w 0 (ret 4) send m)
+        (fun (z : EqN total 0) => xMiss summary z (xaEq w 0 (ret 4) send m)
+          (fun (e : EqN a 0) (none : XSubset (xPicked d xs) xNone) =>
+            @xaSame w 0 (ret 4) send m (nat_symm total 0 z (fun (t : Count) => EqN (xPayload b a t) 0)
+              (nat_symm a 0 e (fun (x : Count) => EqN (xPayload b x 0) 0) (nat_refl 0)))
+              (empty i xs shape full none)))
+        (fun (pos : LtN 0 total) =>
+          have round : XRound b a total w w 0 := xRoundExists hb fields pos;
+          have delivered : XDelivered d xs a total w 0 :=
+            both_intro (XSummary (xPicked d xs) a total) (Both (DivRem w b total a) (EqN 0 0))
+              summary (xRoundExact hb fields round);
+          have ready : LtN 0 w := both_left (LtN 0 w) (Both (EqN w w) (Both (IsCount 0) (EqN (addN w 0) w)))
+            (both_right (XPutEvent (sxWordBase d) 0 w w) (XTakeEvent w w 0) round);
+          @xaDiff w 0 (ret 4) send m (sxPosNE ready)
+            (reply i xs a total w shape full pos delivered (send m)
+              (fun (short : forall (len : Count) (t : XAState), LtN len 8 -> sent w len t -> ret 1 t)
+                (ok : XALeads (sent w 8) (ret 0)) =>
+                xrTotal d p rd wr sys live closed fail sent dev write w word zero round ret error stop short ok m create)))))

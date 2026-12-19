@@ -1,0 +1,62 @@
+import XpsFraming
+import XpsOsImage
+
+# SysV entry to non-returning exit(60,status). The three service laws
+# below describe only the acquisition of input and memory/descriptor
+# ownership. The postcondition rules are separate. They can be instantiated
+# with *any* observer that accepts these disjoint terminal cases.
+def XRInstalled (d : XShift) (rows : Count) (sys : XA4) (live : XRLive) (fail : XAPost)
+    (complete : XARet) : Prop := forall (n : Count) (m : XAState), complete n m ->
+    Both (SMInput d m rows n 48 1) (XRCreate d sys live fail m)
+
+def XROutcomes (d : XShift) (p rows : Count) (header : XRLoop) (broken : XAPost)
+    (complete closed : XARet) (fail : XAPost) (sent : XRSent) (exit : XRExit) : Prop :=
+  forall (Z : Prop),
+    (XALeads broken (exit 60 2) ->
+     (forall (m : XAState), header (addN p 8) 0 m -> EqN (xrLen p m) 0 -> exit 60 2 m) ->
+     (forall (m : XAState), header (addN p 8) 0 m -> LtN (xcRoom d) (xrLen p m) -> exit 60 2 m) ->
+     (forall (n : Count) (m : XAState), complete n m -> XABad d m rows n 48 1 -> exit 60 3 m) ->
+     (forall (n : Count) (m : XAState), complete n m -> XRResult d rows n m closed fail sent (exit 60)) -> Z) -> Z
+
+theorem xrCapacity (d : XShift) (law : XDouble d) : IsCount (xcRoom d) :=
+  is_times 3 (d (d (sxUnit d))) (is_succ 2 xByte2)
+    (xTwiceCount d law (d (sxUnit d)) (xTwiceCount d law (sxUnit d) (smUnitNat d law)))
+
+theorem xrRelayTotal (d : XShift) (law : XDouble d) (p rows : Count)
+    (sat : XABin) (op : XASat sat) (rd : XARead) (wr : XAWrite) (sys scan : XA4)
+    (scanner : XAScanner d scan) (hp : IsCount p) (space : LtN (addN p 16) (sxWordBase d))
+    (bounds : XRBounds d rows) (header : XRLoop) (body : XRBody) (broken : XAPost) (complete : XARet)
+    (read : XRRead d sys p (addN p 8) header broken) (load : XRHeader d p rows rd header body)
+    (frame : XRFrame d rows body sys p broken complete)
+    (live : XRLive) (closed : XARet) (fail : XAPost) (sent : XRSent)
+    (installed : XRInstalled d rows sys live fail complete)
+    (dev : XRDevice d p rd wr sys live closed fail) (write : XRWrite sys p closed fail sent)
+    (exit : XRExit) (policy : XROutcomes d p rows header broken complete closed fail sent exit)
+    (s : XAState) (init : header p 8 s) :
+    xrEnter (xrRelayEntry d p rows sat rd wr sys scan) exit s :=
+  let ret := exit 60;
+  let send := xrSend d p rd wr sys;
+  let route := xrRoute d send ret;
+  let next := fun (n : Count) => scan rows n 48 1 route;
+  have buffer : LtN (addN p 8) (sxWordBase d) :=
+    nat_lt_of_le_of_lt (addN p 8) (addN p 16) (sxWordBase d)
+      (nat_add_le_add_left 8 16 p hp (nat_le_add_right 8 8 xByte8 xByte8)) space;
+  have base : SXWord d rows := both_left (SXWord d rows) (LtN (addN rows (xcRoom d)) (sxWordBase d)) bounds;
+  policy (xrEnter (xrRelayEntry d p rows sat rd wr sys scan) exit s)
+    (fun (bad : XALeads broken (ret 2))
+      (zero : forall (m : XAState), header (addN p 8) 0 m -> EqN (xrLen p m) 0 -> ret 2 m)
+      (large : forall (m : XAState), header (addN p 8) 0 m -> LtN (xcRoom d) (xrLen p m) -> ret 2 m)
+      (invalid : forall (n : Count) (m : XAState), complete n m -> XABad d m rows n 48 1 -> ret 3 m)
+      (out : forall (n : Count) (m : XAState), complete n m -> XRResult d rows n m closed fail sent ret) =>
+    smShare law xrFraming d sat op sys rd p rows hp buffer bounds (xrCapacity d law) header body broken complete read load frame
+      (ret 2) next bad zero large
+      (fun (n : Count) (word : SXWord d n) (pos : LtN 0 n) (room : LeN n (xcRoom d))
+        (m : XAState) (full : complete n m) =>
+        installed n m full (next n m)
+          (fun (fields : SMInput d m rows n 48 1) (start : XRCreate d sys live fail m) =>
+            scanner m rows n 48 1 base word (xaWord48 d law) (xaWord1 d law) fields route
+              (fun (h : XABad d m rows n 48 1) =>
+                let top := sxMaximum d;
+                @xaSame top top (ret 3) (xaEq top 0 (ret 4) (send top (fun (r : Count) => ret r))) m
+                  (nat_refl top) (invalid n m full h))
+              (xrWord d law rows n p m rd wr sys live closed fail sent dev write start ret (out n m full)))) s init)

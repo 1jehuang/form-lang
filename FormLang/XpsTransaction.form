@@ -1,0 +1,152 @@
+import XpsPoll
+import XpsRoundTripCode
+
+# OS operations at the ABI, not successful transactions. live fd c w
+# owns the fd, its counter c and a little-endian reply word w. A failed
+# transfer retains close authority. A close consumes it even on error:
+# only one attempt is promised, not that the OS freed the descriptor.
+# sent w n observes exactly the first n low-order bytes of w on stdout.
+def XRSent : Type2 := Count -> Count -> XAPost
+def XRCreate (d : XShift) (sys : XA4) (live : XRLive) (fail : XAPost) (s : XAState) : Prop :=
+  forall (k : XARet),
+    (forall (r : Count) (t : XAState), LtN (xcLastFd d) r -> fail t -> k r t) ->
+    (forall (fd w : Count) (t : XAState), LeN 2 fd -> LeN fd (xcLastFd d) -> live fd 0 w t -> k fd t) ->
+    sys 290 0 (xaPage 8 0) 0 k s
+
+def XRWrite (sys : XA4) (p : Count) (closed : XARet) (fail : XAPost) (sent : XRSent) : Prop :=
+  forall (w : Count) (s : XAState), closed w s -> forall (k : XARet),
+    (forall (r : Count) (t : XAState), sxNE r 8 -> fail t -> k r t) ->
+    (forall (n : Count) (t : XAState), IsCount n -> LeN n 8 -> sent w n t -> k n t) ->
+    sys 1 1 p 8 k s
+
+def XRDevice (d : XShift) (p : Count) (rd : XARead) (wr : XAWrite) (sys : XA4)
+    (live : XRLive) (closed : XARet) (fail : XAPost) : Prop :=
+  forall (Z : Prop), (
+    XRPollIO rd wr sys (addN p 8) live ->
+    (forall (fd c w v : Count), SXWord d v -> XAStoreRule wr p 0 8 v (live fd c w) (live fd c v)) ->
+    (forall (fd c w : Count), XALoadRule rd p 0 8 w (live fd c w)) ->
+    (forall (fd w : Count), XPutEvent (sxWordBase d) 0 w w ->
+    XRTransfer sys 1 fd p 8 8 (live fd 0 w) (live fd w w) (live fd 0 w)) ->
+    (forall (fd w : Count), XTakeEvent w w 0 ->
+    XRTransfer sys 0 fd p 8 8 (live fd w 0) (live fd 0 w) (live fd w 0)) ->
+    (forall (fd c w : Count), XRTransfer sys 3 fd 0 0 0 (live fd c w) (closed w) fail) -> Z) -> Z
+
+# Operational meanings of the two labels. The error tail never
+# branches back to close. It discards the result and returns 1.
+def xrCleanup (sys : XA4) (ret : XARet) (fd : Count) : XAPost :=
+  xaRun (xrRoundTrip_close (xrSys sys) ret) (xaEnter sxDead sxDead (sxVal fd) sxDead sxDead)
+def xrSend (d : XShift) (p : Count) (rd : XARead) (wr : XAWrite) (sys : XA4)
+    (w : Count) (ret : XARet) : XAPost :=
+  xaRun (xrRoundTrip d p addN rd wr (xrPoll rd wr sys) (xrSys sys) ret (xrCleanup sys ret))
+    (xaEnter (sxVal w) sxDead sxDead sxDead sxDead)
+
+def xrOut (sys : XA4) (p : Count) (ret : XARet) : XAPost :=
+  sys 1 1 p 8 (fun (n : Count) => xaEq n 8 (ret 0) (ret 1))
+def xrFinish (sys : XA4) (p fd : Count) (ret : XARet) : XAPost :=
+  sys 3 fd 0 0 (fun (r : Count) => xaEq r 0 (xrOut sys p ret) (ret 1))
+
+# The only all-success exit. A short final write may expose a prefix:
+# it does not become success and there is no retry or rollback.
+theorem xrOutput (sys : XA4) (p w : Count) (closed : XARet) (fail : XAPost) (sent : XRSent)
+    (write : XRWrite sys p closed fail sent) (ret : XARet)
+    (error : forall (t : XAState), fail t -> ret 1 t)
+    (short : forall (n : Count) (t : XAState), LtN n 8 -> sent w n t -> ret 1 t)
+    (ok : forall (t : XAState), sent w 8 t -> ret 0 t)
+    (s : XAState) (h : closed w s) : xrOut sys p ret s :=
+  let done := fun (n : Count) => xaEq n 8 (ret 0) (ret 1);
+  write w s h done
+    (fun (r : Count) (t : XAState) (ne : sxNE r 8) (f : fail t) => @xaDiff r 8 (ret 0) (ret 1) t ne (error t f))
+    (fun (n : Count) (t : XAState) (hn : IsCount n) (le : LeN n 8) (out : sent w n t) =>
+      nat_le_cases n 8 le (done n t)
+        (fun (eq : EqN n 8) => @xaSame n 8 (ret 0) (ret 1) t eq (ok t (eq (fun (i : Count) => sent w i t) out)))
+        (fun (lt : LtN n 8) => @xaDiff n 8 (ret 0) (ret 1) t (sxStrictNE hn lt) (short n t lt out)))
+
+theorem xrCloseOnce (sys : XA4) (live : XRLive) (closed : XARet) (fail : XAPost) (ret : XARet)
+    (close : forall (fd c w : Count), XRTransfer sys 3 fd 0 0 0 (live fd c w) (closed w) fail)
+    (error : forall (t : XAState), fail t -> ret 1 t)
+    (stop : forall (w : Count) (t : XAState), closed w t -> ret 1 t)
+    (fd c w : Count) (s : XAState) (h : live fd c w s) : xrCleanup sys ret fd s :=
+  close fd c w s h (fun (ignored : Count) => ret 1) (stop w)
+    (fun (r : Count) (t : XAState) (ne : sxNE r 0) (f : fail t) => error t f)
+
+# The following two lemmas are rules for an actual CALL and its
+# immediately following comparison, not assumptions on ready or I/O.
+def XALeads (a k : XAPost) : Prop := forall (t : XAState), a t -> k t
+
+theorem xrTestReady (rd : XARead) (wr : XAWrite) (sys : XA4) (p : Count) (live : XRLive)
+    (poll : XRPollIO rd wr sys p live) (fd c w e : Count) (want : XRReady c e) (he : IsCount e)
+    (stop next : XAPost) (bad : XALeads (live fd c w) stop) (ok : XALeads (live fd c w) next) :
+    XALeads (live fd c w) (xrPoll rd wr sys fd p e (fun (r : Count) => xaEq r 0 stop next)) :=
+  fun (s : XAState) (h : live fd c w s) => xrReadyTotal rd wr sys p live poll fd c w e want he s h
+    (fun (r : Count) => xaEq r 0 stop next)
+    (fun (t : XAState) (m : live fd c w t) => @xaSame 0 0 stop next t (nat_refl 0) (bad t m))
+    (fun (t : XAState) (m : live fd c w t) => @xaDiff 1 0 stop next t xaTrue (ok t m))
+
+theorem xrEight (sys : XA4) (number fd p : Count) (pre good stop next : XAPost)
+    (transfer : XRTransfer sys number fd p 8 8 pre good pre)
+    (bad : XALeads pre stop) (ok : XALeads good next) :
+    XALeads pre (sys number fd p 8 (fun (n : Count) => xaEq n 8 next stop)) :=
+  fun (s : XAState) (h : pre s) => transfer s h (fun (n : Count) => xaEq n 8 next stop)
+    (fun (t : XAState) (m : good t) => @xaSame 8 8 next stop t (nat_refl 8) (ok t m))
+    (fun (r : Count) (t : XAState) (e : sxNE r 8) (m : pre t) => @xaDiff r 8 next stop t e (bad t m))
+
+theorem xrTotal (d : XShift) (p : Count) (rd : XARead) (wr : XAWrite) (sys : XA4)
+    (live : XRLive) (closed : XARet) (fail : XAPost) (sent : XRSent)
+    (dev : XRDevice d p rd wr sys live closed fail) (write : XRWrite sys p closed fail sent)
+    (w : Count) (hw : SXWord d w) (zero : SXWord d 0)
+    (round : Both (XPutEvent (sxWordBase d) 0 w w) (XTakeEvent w w 0)) (ret : XARet)
+    (error : XALeads fail (ret 1)) (stop : forall (v : Count), XALeads (closed v) (ret 1))
+    (short : forall (n : Count) (t : XAState), LtN n 8 -> sent w n t -> ret 1 t)
+    (ok : XALeads (sent w 8) (ret 0)) (s : XAState) (start : XRCreate d sys live fail s) :
+    xrSend d p rd wr sys w ret s :=
+  let target := addN p 8;
+  let poll := xrPoll rd wr sys;
+  let close := xrCleanup sys ret;
+  let last := fun (f : Count) => poll f target 0 (fun (r : Count) => xaEq r 0 (close f) (xrFinish sys p f ret));
+  let compare := fun (f back : Count) => xaEq back w (last f) (close f);
+  let check := fun (f : Count) => xaReadAt 8 rd p 0 (compare f);
+  let read := fun (f : Count) => sys 0 f p 8 (fun (n : Count) => xaEq n 8 (check f) (close f));
+  let clear := fun (f : Count) => xaWriteAt 8 wr p 0 0 (read f);
+  let full := fun (f : Count) => poll f target 1 (fun (r : Count) => xaEq r 0 (close f) (clear f));
+  let send := fun (f : Count) => sys 1 f p 8 (fun (n : Count) => xaEq n 8 (full f) (close f));
+  let put := fun (f : Count) => xaWriteAt 8 wr p 0 w (send f);
+  let first := fun (f : Count) => poll f target 0 (fun (r : Count) => xaEq r 0 (close f) (put f));
+  have plus : XPutEvent (sxWordBase d) 0 w w := both_left (XPutEvent (sxWordBase d) 0 w w) (XTakeEvent w w 0) round;
+  have take : XTakeEvent w w 0 := both_right (XPutEvent (sxWordBase d) 0 w w) (XTakeEvent w w 0) round;
+  have pos : LtN 0 w := both_left (LtN 0 w) (Both (EqN w w) (Both (IsCount 0) (EqN (addN w 0) w))) take;
+  dev (xrSend d p rd wr sys w ret s)
+    (fun (watch : XRPollIO rd wr sys target live)
+      (store : forall (f c a v : Count), SXWord d v -> XAStoreRule wr p 0 8 v (live f c a) (live f c v))
+      (load : forall (f c v : Count), XALoadRule rd p 0 8 v (live f c v))
+      (credit : forall (f v : Count), XPutEvent (sxWordBase d) 0 v v ->
+        XRTransfer sys 1 f p 8 8 (live f 0 v) (live f v v) (live f 0 v))
+      (debit : forall (f v : Count), XTakeEvent v v 0 ->
+        XRTransfer sys 0 f p 8 8 (live f v 0) (live f 0 v) (live f v 0))
+      (finish : forall (f c v : Count), XRTransfer sys 3 f 0 0 0 (live f c v) (closed v) fail) =>
+    start (fun (f : Count) => xaLt (xcLastFd d) f (ret 1) (first f))
+      (fun (r : Count) (t : XAState) (above : LtN (xcLastFd d) r) (failOpen : fail t) =>
+        @xaLess (xcLastFd d) r (ret 1) (first r) t above (error t failOpen))
+      (fun (f old : Count) (t : XAState) (fresh : LeN 2 f) (fits : LeN f (xcLastFd d)) (opened : live f 0 old t) =>
+        let abort := xrCloseOnce sys live closed fail ret finish error stop f;
+        have done : XALeads (live f 0 w) (xrFinish sys p f ret) := fun (a : XAState) (ha : live f 0 w a) =>
+          finish f 0 w a ha (fun (r : Count) => xaEq r 0 (xrOut sys p ret) (ret 1))
+            (fun (b : XAState) (hb : closed w b) => @xaSame 0 0 (xrOut sys p ret) (ret 1) b (nat_refl 0)
+              (xrOutput sys p w closed fail sent write ret error short ok b hb))
+            (fun (r : Count) (b : XAState) (ne : sxNE r 0) (hb : fail b) =>
+              @xaDiff r 0 (xrOut sys p ret) (ret 1) b ne (error b hb));
+        have drained : XALeads (live f 0 w) (last f) :=
+          xrTestReady rd wr sys target live watch f 0 w 0 xrDry is_zero (close f) (xrFinish sys p f ret) (abort 0 w) done;
+        have same : XALeads (live f 0 w) (check f) := fun (a : XAState) (ha : live f 0 w a) =>
+          load f 0 w a ha (compare f) (@xaSame w w (last f) (close f) a (nat_refl w) (drained a ha));
+        have receive : XALeads (live f w 0) (read f) := xrEight sys 0 f p (live f w 0) (live f 0 w)
+          (close f) (check f) (debit f w take) (abort w 0) same;
+        have reset : XALeads (live f w w) (clear f) := fun (a : XAState) (ha : live f w w a) =>
+          store f w w 0 zero a ha (read f) receive;
+        have ready : XALeads (live f w w) (full f) := xrTestReady rd wr sys target live watch f w w 1
+          (xrWet pos) xOne (close f) (clear f) (abort w w) reset;
+        have creditOk : XALeads (live f 0 w) (send f) := xrEight sys 1 f p (live f 0 w) (live f w w)
+          (close f) (full f) (credit f w plus) (abort 0 w) ready;
+        have putOk : XALeads (live f 0 old) (put f) := fun (a : XAState) (ha : live f 0 old a) =>
+          store f 0 old w hw a ha (send f) creditOk;
+        @xaMore (xcLastFd d) f (ret 1) (first f) t fits (xrTestReady rd wr sys target live watch f 0 old 0
+          xrDry is_zero (close f) (put f) (abort 0 old) putOk t opened)))

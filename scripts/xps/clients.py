@@ -82,11 +82,12 @@ def check(elf, symbols, common, code):
         a.mkdir()
         b.mkdir()
         with ThreadPoolExecutor(max_workers=2) as pool:
-            os_proof = pool.submit(receipt, a, 'XpsOsImage', 'XROsImage', 'xr', code,
+            os_proof = pool.submit(receipt, a, 'XpsOs', 'XROsImage', 'xr', code,
                 ('xrABIResult', 'xrJumpPC', 'xrReceiveTargets', 'xrReceiveFlow', 'xrReceive_nextFlow',
                  'xrReadyTargets', 'xrReadyFlow', 'xrRoundTripTargets',
                  'xrRoundTripFlow', 'xrRoundTrip_closeFlow', 'xrRelayTargets',
-                 'xrRelayFlow'),
+                 'xrRelayFlow', 'xrReceiveTotal', 'xrReadyTotal', 'xrCloseOnce',
+                 'xrOutput', 'xrTotal', 'xrWord', 'xrFraming', 'xrRelayTotal'),
                 (8, 19, 0x84, 0xe6, 0x2ff, 0x43c, 0x463))
             efi_proof = pool.submit(receipt, b, 'XpsEfiImage', 'XFEfiImage', 'xf', common[:1867],
                 ('xfABIResult', 'xfInspectPC', 'xfDecimalTargets', 'xfDecimalFlow',
