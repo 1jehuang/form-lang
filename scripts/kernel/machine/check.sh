@@ -348,13 +348,19 @@ if (( kernel )); then
     # Scan from any regular frontier. Also require the exact history law
     # consumed by the installed CALL continuation in Begun.
     bound_law DriveRun DScans dRun dfCarry dfCount dfAccumulator dFeeds dSearch dResolve eEmpty eStop dPrefix &&
+    bound_law ByteCertified BMFact bmFact bmReads bmAllSizes bmTransport bmBack1 bmBack2 bmBack4 bmBack8 &&
+    bound_law ByteBanned BMNoPort bmNoPort &&
     bound_law ExtendBoost EBoost eBoost eAppend eRestart eCarry eOrigin lSource fExecute dContinue &&
     bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
     bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
     bound_law TidInstall TInstall tInstall jLift jUse tUse &&
     bound_law ReturnHalt YStopLaw yStopLaw kmFatalReady hServiceHalt yPanic &
   pids+=("$!")
+  # Convert the *same* table and startup receipt to the byte machine.
+  # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    bound_law ByteReal BMTranslate bmTranslate bmDispatch bmInstall bmSpecialize bmPorts \
+      bmWorld bmLaw bmOld bmBX bmFlags bmOutRam bmUpSetup bmUpGate &&
     bound_law NativePresent NOffer nOffer nPack nRoll &&
     closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
@@ -394,6 +400,7 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Registers Validation Restore &&
+    bound_law ByteService '(BMTranslate -> BMClosed bmExecute)' bmRuntime bmExecute MWDelivered EKernel &&
     closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&
     closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
       kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect &&

@@ -1,0 +1,45 @@
+import ByteTag
+import ByteWord
+import GateState
+
+# RAM, omitted registers, and control/device state are three distinct
+# components, not three separately assumed frame predicates. Reading
+# any component of bmJoin reduces by applying the indicated projection.
+def BMRegs : Type1 := XByte -> XByte -> XByte
+def BMMem (W : Type1) : Type1 := (BMMap W -> BMRegs -> BMMap W -> XByte) -> XByte
+
+def bmJoin (W : Type1) (ram : BMMap W) (reg : BMRegs) (io : BMMap W) : BMMem W :=
+  fun (observe : BMMap W -> BMRegs -> BMMap W -> XByte) => observe ram reg io
+
+def bmRam (W : Type1) (m : BMMem W) (q : W) : XByte :=
+  m (fun (ram : BMMap W) (reg : BMRegs) (io : BMMap W) => ram q)
+def bmRegs (W : Type1) (m : BMMem W) (tag j : XByte) : XByte :=
+  m (fun (ram : BMMap W) (reg : BMRegs) (io : BMMap W) => reg tag j)
+def bmIO (W : Type1) (m : BMMem W) (q : W) : XByte :=
+  m (fun (ram : BMMap W) (reg : BMRegs) (io : BMMap W) => io q)
+
+def bmGet (W : Type1) (lit : XTape -> W) : KGet W (BMMem W) :=
+  fun (tag : XByte) (m : BMMem W) =>
+  lit (x8 (bmRegs W m tag b00)
+    (bmRegs W m tag b01)
+    (bmRegs W m tag b02)
+    (bmRegs W m tag b03)
+    (bmRegs W m tag b04)
+    (bmRegs W m tag b05)
+    (bmRegs W m tag b06)
+    (bmRegs W m tag b07))
+
+def bmPut (W : Type1) (cut : W -> XByte -> XByte) : KPut W (BMMem W) :=
+  fun (tag : XByte) (m : BMMem W) (v : W) =>
+    bmJoin W (bmRam W m)
+      (fun (r j : XByte) => bmTag tag r (cut v j) (bmRegs W m r j)) (bmIO W m)
+
+def bmRd (W : Type1) (inc : W -> W) (lit : XTape -> W) : XByte -> BMMem W -> W -> W :=
+  fun (w : XByte) (m : BMMem W) => bmRead W inc lit w (bmRam W m)
+
+def bmWr (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte) : XByte -> BMMem W -> W -> W -> BMMem W :=
+  fun (w : XByte) (m : BMMem W) (a v : W) =>
+    bmJoin W (bmWrite W eq inc cut w (bmRam W m) a v) (bmRegs W m) (bmIO W m)
+
+def BMCodec (W : Type1) (lit : XTape -> W) (cut : W -> XByte -> XByte) : Prop :=
+  forall (v : W), DEq W (lit (bmLow8 W cut v)) v

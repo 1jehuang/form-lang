@@ -45,6 +45,9 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/RoundTrip.form
 ./form --check scripts/kernel/machine/GatherFile.form
 ./form --check scripts/kernel/machine/GatherKernel.form
+./form --check scripts/kernel/machine/ByteCertified.form
+./form --check scripts/kernel/machine/ByteReal.form
+./form --check scripts/kernel/machine/ByteService.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -467,6 +470,49 @@ startup consumer at matching types. This proof split avoids expanding
 both the entire boot program and the path induction in one Form 0.4.0
 request. The checks over the actual finite record families and rooted
 imports still take seconds, without increasing the checker limits.
+
+### The byte-addressed machine
+
+[ByteReal](../scripts/kernel/machine/ByteReal.form) specializes the same
+loaded-image result, rather than postulating a second execution. It keeps
+both directions of the instruction-table correspondence, the CALL indices
+and the finite history guarantee. The build checks the provider
+`bmTranslate : BMTranslate` and the [consumer](../scripts/kernel/machine/ByteService.form)
+`bmRuntime : BMTranslate -> BMClosed bmExecute`. The latter fixes precisely
+the continuation used by [WholeStatement](../scripts/kernel/machine/WholeStatement.form),
+including the budget and the state reached by boot. The two checks share
+the same definitions but separate the cost of checking the memory laws
+from that of expanding the physical kernel contract.
+
+* [RAM](../scripts/kernel/machine/ByteOperations.form) is a map of addresses
+  to octets. A store updates one, two, four or eight cells in low-byte-first
+  order. The frame law follows from the actual address comparisons, even
+  if the successor function wraps. Reads assemble those cells into
+  zero-extended words. [Readback](../scripts/kernel/machine/ByteCertified.form)
+  proves the four width-specific results after a store, even at a different
+  instruction pointer. This additional result requires a successor that
+  never returns to its starting address within eight steps and a
+  round-tripping word codec. Framing and boot do not require the
+  distinctness premise.
+* [Extra registers](../scripts/kernel/machine/ByteState.form) have a
+  separate tag and byte index. The proof derives the boot argument write
+  and its preservation by stores, flag writes and privileged operations.
+  Devices can inspect the full state but the modeled setup responses can
+  replace only the device state, not RAM or the register file.
+* [Decoder access](../scripts/kernel/machine/BytePort.form) requires a
+  specific setup site or a row of the installed native table at the current
+  state. [ByteBanned](../scripts/kernel/machine/ByteBanned.form) excludes
+  a decoder at an address outside both. A matching site is not evidence
+  that the data guard will succeed.
+
+[The remaining contract](../scripts/kernel/machine/BytePlan.form) includes
+word operations and equality, the codec, layout and protection conditions,
+initial bytes, the native device configuration and its local guard decisions.
+This is a proof for those machine parameters. It does not validate a
+physical processor, derive page mappings from an arbitrary loader, or
+exclude the first refusal. Regression tests corrupt byte offsets, widths,
+register tags, device effects, fetch memory, decoder selection and the
+continuation budget and require rejection at the corresponding judgments.
 
 ### Paying for nested calls
 

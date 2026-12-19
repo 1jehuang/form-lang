@@ -108,6 +108,29 @@ class LinkedBytes(unittest.TestCase):
              'policy e xId mid v i u xs past;', 'eBoost'),
         ])
 
+    def test_byte_memory(self):
+        self.check_mutations([
+            ('ByteMatch', 'ByteCell', 'eq a q XByte c', 'eq a a XByte c', 'bmMiss'),
+            ('ByteReload', 'ByteOperations', 'cut v b07', 'cut v b06', 'bmBack8'),
+            ('ByteReload', 'ByteOperations', 'bmPush4 W eq inc cut m a v q', 'bmPush2 W eq inc cut m a v q', 'bmBack4'),
+            ('ByteRead', 'ByteOperations', 'b00 (m (bmAt7 W inc a))', 'b00 (m (bmAt6 W inc a))', 'bmSame'),
+            ('ByteBX', 'ByteState', 'cut v j', 'cut v b00', 'bmBX'),
+            ('ByteBX', 'ByteState', 'bmTag tag r', 'bmTag tag tag', 'bmFlags'),
+            ('ByteResponses', 'ByteState', 'bmJoin W (bmRam W m)', 'bmJoin W (bmIO W m)', 'bmPutRam'),
+            ('ByteResponses', 'ByteDevice', 'bmResponse W m (out m p v)',
+             'bmJoin W (out m p v) (bmRegs W m) (bmIO W m)', 'bmOutRam'),
+            ('ByteStart', 'BytePort', 'entrySetup small', 'entrySetup big', 'bmUpSetup'),
+            ('ByteBanned', 'BytePort', 'P pc n z d', 'P n n z d', 'bmNoPort'),
+        ])
+
+    def test_byte_specialization(self):
+        # Neither an I/O-backed fetch nor dropping the new run budget
+        # is the specialization of the proved boot and history contract.
+        self.check_mutations([
+            ('ByteApply', 'BytePlan', 'let byte := bmRam W;', 'let byte := bmIO W;', 'bmSpecialize'),
+            ('WholeProceed', 'ByteIssued', '(addr start) s k', '(addr start) s (xMore k)', 'mwThen'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
