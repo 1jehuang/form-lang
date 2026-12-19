@@ -21,7 +21,7 @@ def run(directory, compiler, *args, reject=False):
         raise RuntimeError(f'{args}: {result.stdout[-500:]}')
 
 
-def cases(double, loop, wide):
+def cases(double, loop, wide, edges):
     # ELF64 program header at byte 64, p_filesz at +32. Payload offsets
     # below refer to these specific fixtures, not arbitrary RV64 programs.
     if (double[24] != len(double)*4 - 4096 or double[-1] != 0x73 or
@@ -29,6 +29,19 @@ def cases(double, loop, wide):
             len(wide) <= PAYLOAD+2):
         raise ValueError('unexpected ELF layout or literal recipe')
     yield 'magic', double, 0, 1
+    yield 'entry-address', double, 6, 4
+    # Loaded image starts at word 1024, trap vector at +0x800 bytes.
+    for name, index, expected, mask in [
+            ('entry', 1024, 0x802b7, 1 << 12),
+            ('padding', 1535, 0, 1),
+            ('trap', 1536, 0xb0202373, 1 << 7),
+            ('page-table-link', 3072, 0x20000c01, 1 << 10),
+            ('page-mapping', PAYLOAD-2, 0x200bfcc7, 1 << 10)]:
+        if double[index] != expected:
+            raise ValueError(f'unexpected {name} layout')
+        yield name, double, index, mask
+    shift = next(i for i in range(PAYLOAD, len(edges)) if edges[i] & 0x707f == 0x1013)
+    yield 'shift', edges, shift, 1 << 20
     yield 'filesz', double, 24, 4
     yield 'opcode', double, PAYLOAD, 0x20
     yield 'destination', double, PAYLOAD, 1 << 7
@@ -36,9 +49,11 @@ def cases(double, loop, wide):
     yield 'ecall', double, len(double)-1, 1 << 20
     yield 'wide', wide, len(wide)-2, 1 << 20
     for name, opcode, mask in [('load', 3, 1 << 15), ('store', 35, 1 << 20),
-                               ('branch', 99, 1 << 9), ('back', 111, 1 << 22)]:
+                               ('branch', 99, 1 << 9), ('forward', 111, 1 << 21),
+                               ('back', 111, 1 << 22)]:
         index = next(i for i in range(PAYLOAD, len(loop))
-                     if loop[i] & 127 == opcode and (name != 'back' or loop[i] >> 31))
+                     if loop[i] & 127 == opcode and
+                     (opcode != 111 or bool(loop[i] >> 31) == (name == 'back')))
         yield name, loop, index, mask
 
 
@@ -49,8 +64,16 @@ def test(d, compiler):
     shutil.copyfile(ROOT/'examples/double.form', d/'Double.form')
     (d/'Wide.form').write_text('L 0 1234567890123456789\n'
                               'theorem big : out0 = 1234567890123456789 by affine\n')
+    # Signed low 12 bits, rounded upper carry, sparse shifts and XLEN wraparound.
+    values = [0, 1, 2047, 2048, 2049, 4095, 4096, 6144, 0x7ffff7ff, 0x7ffff800]
+    values.extend((1 << bits) + delta for bits in (31, 32, 48, 63)
+                  for delta in (-2048, -1, 0, 1))
+    values.extend([(1 << 64) - 2048, (1 << 64) - 1])
+    (d/'Edges.form').write_text(
+        ''.join(f'S L {j % 27} {value}\n' for j, value in enumerate(values)) +
+        'L 0 1\ntheorem check : out0 = 1 by affine\n')
     sources = {}
-    for source in ('Double.form', 'KernelReady.form', 'Wide.form'):
+    for source in ('Double.form', 'KernelReady.form', 'Wide.form', 'Edges.form'):
         run(d, compiler, source, source+'.elf')
         data = (d/(source+'.elf')).read_bytes()
         sources[struct.unpack(f'<{len(data)//4}I', data)] = source
