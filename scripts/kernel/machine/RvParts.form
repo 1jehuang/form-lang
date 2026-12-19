@@ -1,0 +1,92 @@
+import RvReady
+
+# A large literal program may need several independent Form source
+# files. Check their join, including every cut point, in Form too.
+# The linker never assumes that a neighboring range has the right
+# length or jump addresses: it requires RVChunk at the two shared
+# indices, for the SAME lookup table and limit. It works for every
+# possible choice of the actual wires, code tapes and row actions.
+def RVConclusion : Type2 := XTape -> XTape -> RVAddRows -> Prop
+def RVParts : Type2 := RVConclusion -> Prop
+
+def rvRange (lab : OLayout) (n i j : XTape) : RVParts :=
+  fun (goal : RVConclusion) => forall (x b : XTape) (g : RVAddRows),
+    RVChunk lab n i j x b g -> goal x b g
+
+def rvPair (a b : RVParts) : RVParts :=
+  fun (goal : RVConclusion) => a (fun (x t : XTape) (g : RVAddRows) =>
+    b (fun (y u : XTape) (f : RVAddRows) => goal (xJoin x y) (xJoin t u) (rvTogether g f)))
+
+def RVConnected (lab : OLayout) (n i j : XTape) (parts : RVParts) : Prop :=
+  forall (goal : RVConclusion), rvRange lab n i j goal -> parts goal
+
+theorem rvSingle (lab : OLayout) (n i j : XTape) : RVConnected lab n i j (rvRange lab n i j) :=
+  fun (goal : RVConclusion) (ok : rvRange lab n i j goal) => ok
+
+theorem rvConnect (lab : OLayout) (n i j k : XTape) (a b : RVParts)
+    (p : RVConnected lab n i j a) (q : RVConnected lab n j k b) :
+    RVConnected lab n i k (rvPair a b) :=
+  fun (goal : RVConclusion) (ok : rvRange lab n i k goal) =>
+    let rest := fun (x t : XTape) (g : RVAddRows) (y u : XTape) (f : RVAddRows) =>
+      goal (xJoin x y) (xJoin t u) (rvTogether g f);
+    p (fun (x t : XTape) (g : RVAddRows) => b (rest x t g))
+      (fun (x t : XTape) (g : RVAddRows) (l : RVChunk lab n i j x t g) =>
+        q (rest x t g) (fun (y u : XTape) (f : RVAddRows) (r : RVChunk lab n j k y u f) =>
+          ok (xJoin x y) (xJoin t u) (rvTogether g f) (rvAppend lab n i j x t g l k y u f r)))
+
+def RVComplete (n stop : XTape) (parts : RVParts) : Prop :=
+  parts (fun (x b : XTape) (g : RVAddRows) => RVImage n x (xJoin b stop))
+
+theorem rvClose (lab : OLayout) (n : XTape) (parts : RVParts) (bound : OCompact n)
+    (base : RVFirst (lab (oShort b00))) (p : RVConnected lab n (oShort b00) n parts) :
+    RVComplete n rvEcall parts :=
+  p (fun (x b : XTape) (g : RVAddRows) => RVImage n x (xJoin b rvEcall))
+    (fun (x b : XTape) (g : RVAddRows) (src : RVChunk lab n (oShort b00) n x b g) =>
+      rvLink lab n x b g bound base src)
+
+# Quote each address once. Conversion verifies both the row-to-byte
+# lookup and the supplied endpoints, then shares the equality across
+# adjacent widths and all relocations in the same interval.
+def RVOffset (value offset : XTape) : Prop :=
+  forall (P : XTape -> Prop), P offset -> P value
+
+theorem rvHere (p : XTape) : RVOffset p p :=
+  fun (P : XTape -> Prop) (h : P p) => h
+
+theorem rvUse (P : XTape -> XTape -> Prop) (a b i j : XTape)
+    (left : RVOffset a i) (right : RVOffset b j) (h : P i j) : P a b :=
+  left (fun (v : XTape) => P v b) (right (P i) h)
+
+theorem rvIntro (lab : OLayout) (n i j k a c x b xs bs : XTape) (u : RVAction) (g : RVAddRows)
+    (fit : OCompact i) (succ : OPlus i (oShort b01) j) (src : RVRecord lab n i x b u)
+    (left : RVOffset (lab i) a) (right : RVOffset (lab j) c) (width : RVSpan a b c)
+    (rest : RVChunk lab n j k xs bs g) :
+    RVChunk lab n i k (xJoin x xs) (xJoin b bs) (rvPush i a c x b u g) :=
+  let P := fun (v w : XTape) => RVChunk lab n i k (xJoin x xs) (xJoin b bs) (rvPush i v w x b u g);
+  let r := rvUse (fun (p q : XTape) => P p q -> P a c) (lab i) (lab j) a c left right (fun (h : P a c) => h);
+  r (RVChunk_row lab n i j k x b xs bs u g fit succ src
+    (rvUse (fun (p q : XTape) => RVSpan p b q) (lab i) (lab j) a c left right width) rest)
+
+theorem rv_forward (lab : OLayout) (limit i dist target : XTape) (a b c d : XByte)
+    (vi : OCompact i) (vd : OCompact dist) (inRange : OWithin target limit)
+    (row : OPlus i dist target) (pc dest : XTape)
+    (p : RVOffset (lab i) pc) (q : RVOffset (lab target) dest)
+    (here : OCompact pc) (there : OCompact dest) (rel : OPlus pc (x4 a b c d) dest) :
+    RVRoute lab limit i b00 dist (xS32 a b c d) dest :=
+  let P := RVRoute lab limit i b00 dist (xS32 a b c d);
+  q (fun (z : XTape) => P z -> P dest) (fun (h : P dest) => h)
+    (RVRoute_forward lab limit i dist target a b c d vi vd inRange row
+      (p OCompact here) (q OCompact there)
+      (rvUse (fun (y z : XTape) => OPlus y (x4 a b c d) z) (lab i) (lab target) pc dest p q rel))
+
+theorem rv_back (lab : OLayout) (limit i dist target : XTape) (a b c d : XByte)
+    (vi : OCompact i) (vd : OCompact dist) (inRange : OWithin target limit)
+    (row : OPlus target dist i) (pc dest : XTape)
+    (p : RVOffset (lab i) pc) (q : RVOffset (lab target) dest)
+    (here : OCompact pc) (there : OCompact dest) (rel : OPlus pc (x4 a b c d) dest) :
+    RVRoute lab limit i b01 dist (xS32 a b c d) dest :=
+  let P := RVRoute lab limit i b01 dist (xS32 a b c d);
+  q (fun (z : XTape) => P z -> P dest) (fun (h : P dest) => h)
+    (RVRoute_back lab limit i dist target a b c d vi vd inRange row
+      (p OCompact here) (q OCompact there)
+      (rvUse (fun (y z : XTape) => OPlus y (x4 a b c d) z) (lab i) (lab target) pc dest p q rel))

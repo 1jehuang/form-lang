@@ -1,0 +1,45 @@
+import RvIsa
+
+# Induction over a RETIRED stream. The only way to extend a proof is a
+# fresh four-byte fetch from the current RAM at the current PC followed
+# by one RVInsn. Bytes are retained even when control is nonsequential.
+def RVPath (W M R : Type1) : Type2 := XTape -> RVStateP W M R
+def RVGo (W M R : Type1) (e : RVWorld W M R) (s : RVPath W M R) : Prop :=
+  forall (m : M) (r : R) (tp pc : W) (w : XTape) (op : RVStep) (rest : XTape),
+    RVRead W M R e m pc w -> RVInsn w op -> op W M R e m r tp pc (s rest) -> s (xJoin w rest) m r tp pc
+
+def RVSteps (W M R : Type1) (e : RVWorld W M R) (final : RVStateP W M R) : RVPath W M R :=
+  fun (b : XTape) (m : M) (r : R) (tp pc : W) => forall (s : RVPath W M R),
+    (forall (a : M) (q : R) (u p : W), final a q u p -> s xEmpty a q u p) ->
+    RVGo W M R e s -> s b m r tp pc
+
+def RVCorrect (text : XTape) (p : RVPlan) : Prop :=
+  forall (W M R : Type1) (e : RVWorld W M R), RVLaws W M R e ->
+    forall (m : M) (r : R) (tp pc : W) (s : RVPath W M R) (rest : XTape), RVGo W M R e s ->
+      RVRead W M R e m pc text ->
+      p W M R e m r pc (xEnd W (rvInc W M R e) pc text)
+        (fun (a : M) (q : R) (n : W) => forall (u : W), s rest a q u n) ->
+      s (xJoin text rest) m r tp pc
+
+# No parametricity assumption about a user-supplied byte fold.
+theorem rvFour (a b c d : XByte) : XFiniteTape (x4 a b c d) :=
+  fun (P : XTape -> Prop) (z : P xEmpty)
+      (h : forall (x : XByte) (t : XTape), P t -> P (xJoin (x1 x) t)) =>
+    h a (x3 b c d) (h b (x2 c d) (h c (x1 d) (h d xEmpty z)))
+
+theorem rvFetch (W M R : Type1) (e : RVWorld W M R) (m : M) (pc : W) (a b c d : XByte) (tail : XTape)
+    (input : RVRead W M R e m pc (xJoin (x4 a b c d) tail)) :
+    XPairP (RVRead W M R e m pc (x4 a b c d)) (RVRead W M R e m (rvNext W M R e pc) tail) :=
+  xLoadedSplit W M (rvByte W M R e) (rvInc W M R e) m (x4 a b c d) tail (rvFour a b c d) pc input
+
+# Push one non-store instruction before a remaining prefix. No assumption
+# that a store preserves instruction memory: SD is the last op of its row.
+theorem rvAhead (W M R : Type1) (e : RVWorld W M R) (s : RVPath W M R) (go : RVGo W M R e s)
+    (m : M) (r : R) (tp pc : W) (a b c d : XByte) (op : RVStep)
+    (tail rest : XTape) (step : RVInsn (x4 a b c d) op)
+    (input : RVRead W M R e m pc (xJoin (x4 a b c d) tail))
+    (next : RVRead W M R e m (rvNext W M R e pc) tail -> op W M R e m r tp pc (s (xJoin tail rest))) :
+    s (xJoin (xJoin (x4 a b c d) tail) rest) m r tp pc :=
+  rvFetch W M R e m pc a b c d tail input (s (xJoin (xJoin (x4 a b c d) tail) rest) m r tp pc)
+    (fun (loaded : RVRead W M R e m pc (x4 a b c d)) (h : RVRead W M R e m (rvNext W M R e pc) tail) =>
+      go m r tp pc (x4 a b c d) op (xJoin tail rest) loaded step (next h))

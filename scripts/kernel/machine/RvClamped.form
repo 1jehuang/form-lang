@@ -1,0 +1,54 @@
+import RvRows
+
+def rvSubText (d a b : XByte) : XTape :=
+  xJoin (rvR b33 b03 b00 b04 a b) (xJoin (rvR b33 b00 b20 d a b)
+    (xJoin (rvI b13 b00 b04 b04 bff b0f) (rvR b33 b07 b00 d d b04)))
+
+theorem rvclampedValue (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) (x y v : W) :
+    RVSame W (rvAlu W M R e b04 v (rvAlu W M R e b01
+      (rvLt W M R e x y W (rvLit W M R e rvOne) (rvLit W M R e xZero)) (rvLit W M R e rvMax)))
+      (rvLt W M R e x y W (rvLit W M R e xZero) v) :=
+  let lit := rvLit W M R e; let alu := rvAlu W M R e;
+  rvLawBit W M R e law x y (fun (t : XBit) =>
+    RVSame W (alu b04 v (alu b01 (t W (lit rvOne) (lit xZero)) (lit rvMax))) (t W (lit xZero) v))
+    (rvBack W (alu b01 (lit rvOne) (lit rvMax)) (lit xZero)
+      (rvLawAdd W M R e law rvOne rvMax xZero (rvPlus b01 b00 b00 b00 b00 b00 b00 b00 bff bff bff bff bff bff bff bff))
+      (fun (u : W) => RVSame W (alu b04 v u) (lit xZero)) (rvLawClear W M R e law v))
+    (rvBack W (alu b01 (lit xZero) (lit rvMax)) (lit rvMax)
+      (rvLawAdd W M R e law xZero rvMax rvMax (rvPlus b00 b00 b00 b00 b00 b00 b00 b00 bff bff bff bff bff bff bff bff))
+      (fun (u : W) => RVSame W (alu b04 v u) v) (rvLawKeep W M R e law v))
+
+theorem rvSubChecked (d a b : XByte) (hd : RVOrdinary d) (ha : RVOrdinary a) (hb : RVOrdinary b) :
+    RVCorrect (rvSubText d a b) (rvPlanSub d a b) :=
+  fun (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e)
+      (m : M) (r : R) (tp pc : W) (s : RVPath W M R) (rest : XTape) (go : RVGo W M R e s)
+      (input : RVRead W M R e m pc (rvSubText d a b)) =>
+    let get := rvGet W M R e; let put := rvPut W M R e; let lit := rvLit W M R e;
+    let alu := rvAlu W M R e; let next := rvNext W M R e;
+    let p := next pc; let q := next p; let n := next q;
+    let x := get a r; let y := get b r; let v := alu b02 x y; let rr := put d v r;
+    let lt := rvLt W M R e x y; let flag := lt W (lit rvOne) (lit xZero);
+    let mask := alu b01 flag (lit rvMax); let result := lt W (lit xZero) v;
+    let last := rvR b33 b07 b00 d d b04;
+    let pair := xJoin (rvI b13 b00 b04 b04 bff b0f) last;
+    let tail := xJoin (rvR b33 b00 b20 d a b) pair;
+    let done := fun (z : R) => s rest m z mask (next n);
+    fun (post : forall (u : W), s rest m (put d result r) u (next n)) =>
+    rvAhead W M R e s go m r tp pc
+      (rvOpFirst b04 b33) (rvOpSecond a b03 b04) (rvOpMix b a)
+      (rvOpPack rvOpZ rvOpZ rvOpZ rvOpZ rvOpZ rvOpZ rvOpZ (rvOp4 b))
+      (rvDo_sltu a b) tail rest (RVInsn_sltu a b ha hb) input
+    (fun (h : RVRead W M R e m p tail) =>
+    rvAhead W M R e s go m r flag p
+      (rvOpFirst d b33) (rvOpSecond a b00 d) (rvOpMix b a)
+      (rvOpPack rvOpZ (rvOp5 b20) rvOpZ rvOpZ rvOpZ rvOpZ rvOpZ (rvOp4 b))
+      (rvDo_sub d a b) pair rest (RVInsn_sub d a b hd ha hb) h
+    (fun (i : RVRead W M R e m q pair) =>
+    rvAhead W M R e s go m rr flag q b13 b02 bf2 bff rvDo_mask last rest RVInsn_mask i
+    (fun (j : RVRead W M R e m n last) =>
+    go m rr mask n last (rvDo_and d d) rest j (RVInsn_and d d hd hd)
+      (rvBack W (get d rr) v (rvLawSee W M R e law d v r)
+        (fun (u : W) => done (put d (alu b04 u mask) rr))
+        (rvBack W (alu b04 v mask) result (rvclampedValue W M R e law x y v)
+          (fun (u : W) => done (put d u rr))
+          (rvBack R (put d result rr) (put d result r) (rvLawLast W M R e law d v result r) done (post mask)))))))

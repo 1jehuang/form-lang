@@ -7,49 +7,8 @@ function reject(why) {
     print "object input: " why > "/dev/stderr"
     exit 1
 }
-function oct(n) {
-    if (n != int(n) || n < 0 || n > 255) reject("octet out of bounds")
-    return sprintf("b%02x", n)
-}
-function oqDigits(n, w,    j,s) {
-    for (j = 0; j < w; j++) {
-        s = s " " oct(n % 256)
-        n = int(n / 256)
-    }
-    if (n) reject("oversized field")
-    return s
-}
-function le(n) { return "(x4" oqDigits(n,4) ")" }
-function low(n) { return "(oCompact" oqDigits(n,3) ")" }
-function plus(x,y) { return "(oPlus32" oqDigits(x,4) oqDigits(y,4) ")" }
-function args(A,i,n,    j,s) {
-    for (j = i; j < i+n; j++) {
-        if (!(j in A)) reject("missing byte")
-        s = s " " oct(A[j])
-    }
-    return s
-}
-function tape(A,i,n) {
-    if (n <= 0 || n > 64) reject("invalid block size")
-    if (n <= 10) return "(x" n args(A,i,n) ")"
-    return "(xJoin (x8" args(A,i,8) ") " tape(A,i+8,n-8) ")"
-}
 function extent(i,n) {
     return "(OExtent_span " le(i-64) " " seg " " le(i+n-64) " " oct(n) " oSize" n " " plus(i-64,n) ")"
-}
-function table(A,    i,s) {
-    s = "(oTable"
-    for (i = 0; i < 32; i++) s = s " " oct((i in A) ? A[i] : 255)
-    return s ")"
-}
-function page(n,k,scale,    i,A,s) {
-    if (k < 5) {
-        for (i = 0; i < 32 && n+i <= rows; i++) A[i] = int((pos[n+i]-64)/scale) % 256
-        return "(oPage " table(A) ")"
-    }
-    s = page(n,k-1,scale)
-    if (n+2^k > rows) return s
-    return "(oSplit" k " " s " " page(n+2^k,k-1,scale) ")"
 }
 function val(i) { return (spill ? "(oSlot " : "(oReg ") oct(home[i]) ")" }
 function dst(i) { return (spill ? "(oToSlot " : "(oToReg ") oct(home[i]) ")" }
@@ -61,7 +20,7 @@ function maps(    i,v,x,r,h,A,g,pin) {
         g = "fun (v : XByte) => " table(A) " (oHigh v)"
     } else g = table(inverse)
     print "def certG : OMap := " g
-    print "def certLab : OLayout := oLabel " page(0,17,1) " " page(0,17,256) " " page(0,17,65536)
+    print "def certLab : OLayout := oLabel " page(0,17,1,64) " " page(0,17,256,64) " " page(0,17,65536,64)
     print "def certN : XTape := " le(rows)
     print "def certR : XTape := (x3 " oct(rc) " " oct(res[0]) " " oct(res[1]) ")"
     print "def certEnd : XTape := " le(size)

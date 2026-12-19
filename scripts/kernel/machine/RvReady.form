@@ -1,0 +1,50 @@
+import RvLocal
+import RvProgress
+
+def RVRecorded (lab : OLayout) (n : XTape) (l : RVSheet) : Prop :=
+  forall (i a c x b : XTape) (u : RVAction), l i a c x b u -> RVRecord lab n i x b u
+
+theorem rvRecorded (lab : OLayout) (n first last wire text : XTape) (g : RVAddRows)
+    (chunk : RVChunk lab n first last wire text g) : RVRecorded lab n (g rvNil) :=
+  chunk (fun (l : OLayout) (bound a c data code : XTape) (t : RVAddRows) =>
+      forall (tail : RVSheet), RVRecorded l bound tail -> RVRecorded l bound (t tail))
+    (fun (l : OLayout) (n i : XTape) (ok : OWithin i n) (tail : RVSheet) (h : RVRecorded l n tail) => h)
+    (fun (l : OLayout) (n i j k x b xs bs : XTape) (u : RVAction) (g : RVAddRows)
+        (fit : OCompact i) (succ : OPlus i (oShort b01) j) (src : RVRecord l n i x b u)
+        (width : RVSpan (l i) b (l j))
+        (ih : forall (tail : RVSheet), RVRecorded l n tail -> RVRecorded l n (g tail))
+        (tail : RVSheet) (h : RVRecorded l n tail) (d a c y w : XTape) (v : RVAction)
+        (at : rvCons i (l i) (l j) x b u (g tail) d a c y w v) =>
+      at (fun (p q r s t : XTape) (z : RVAction) => RVRecord l n p s t z) src (ih tail h))
+    rvNil (fun (i a c x b : XTape) (u : RVAction) (no : rvNil i a c x b u) => no (RVRecord lab n i x b u))
+
+theorem rvReady (lab : OLayout) (n first last wire text : XTape) (g : RVAddRows)
+    (chunk : RVChunk lab n first last wire text g) (start finish payload : XTape)
+    (ground : RVGround start finish payload (g rvNil))
+    (i a c x b : XTape) (u : RVAction) (at : g rvNil i a c x b u)
+    (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc)
+    (rel : RVRelative W M R e loc) (inside : RVContains W (rvInc W M R e) zone (loc start) payload)
+    (m : M) (r : R) (tp : W) (read : RVRead W M R e m (loc start) payload)
+    (store : RVStoreLaw W M R e m) (allow : RVAllows W M R e zone r x) :
+    RVSteps W M R e (RVReached W M R e (loc start) (loc finish) payload
+      (fun (m1 : M) (r1 : R) (v : W) => RVDone W M R e loc u m r (loc a) (loc c) m1 r1 v)) b m r tp (loc a) :=
+  let l := g rvNil;
+  let goal := fun (m1 : M) (r1 : R) (v : W) => RVDone W M R e loc u m r (loc a) (loc c) m1 r1 v;
+  fun (s : RVPath W M R) (base : forall (z : M) (q : R) (t v : W),
+      RVReached W M R e (loc start) (loc finish) payload goal z q t v -> s xEmpty z q t v)
+      (go : RVGo W M R e s) =>
+    ground (s b m r tp (loc a)) (fun (finite : XFiniteTape payload) (ok : RVEnough l)
+        (cover : RVLayout start finish payload l) =>
+      rvLocal lab n i x b u (rvRecorded lab n first last wire text g chunk i a c x b u at)
+        W M R e zone loc m r (loc a) (loc c) store allow (s b m r tp (loc a))
+        (fun (z : M) (q : R) (v : W) (done : goal z q v) (safe : RVSafe W M R e zone m z) =>
+          rvFollow W M R e zone loc start finish payload l s finite ok cover law addr rel inside go
+            i a c x b u m r xEmpty z q v at done safe
+            (fun (bytes : RVRead W M R e z (loc start) payload) (t : W) =>
+              cover W M R e loc addr z bytes (s xEmpty z q t v)
+                (fun (ram : RVInRam W M R e loc l z) (stop : RVRead W M R e z (loc finish) rvEcall) =>
+                  base z q t v (fun (Z : Prop) (k : goal z q v -> XPairP (RVRead W M R e z (loc start) payload)
+                      (RVRead W M R e z (loc finish) rvEcall) -> Z) =>
+                    k done (fun (Y : Prop) (j : RVRead W M R e z (loc start) payload ->
+                      RVRead W M R e z (loc finish) rvEcall -> Y) => j bytes stop)))) read tp))

@@ -20,14 +20,15 @@ sha256sum -c bootstrap/form.sha256
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == 61a904cac6b7c81f9212820bf9abbf0e121d641fe35e3d918fe172c918c564da ]] || {
+[[ ${evidence%% *} == 52cb09397b219c77adf32d763e52961cdf0a5ffb1f63e5ec674be970e60ecb86 ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {
   bash "$src/machine/check.sh" "$root/form" "$@"
 }
 # Exercise the scalar writer in native Form on both paths. These are the
-# four resident leaf objects, NOT components of the Linux-ABI supervisor.
+# four resident object inputs and their scalar RV64 ELF emissions. They
+# are NOT components of the Linux-ABI supervisor.
 # The resident path additionally compares the actual objects it will link
 # with independent reference files. Never use the reference as output.
 scalar_leaves() (
@@ -44,6 +45,8 @@ scalar_leaves() (
     if $reference; then cmp "$d/reference/$name.o" "$d/$name.o"; fi
     ./form --kind form "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
     check_bytes object "$d/$name.rows" "$d/$name.o" "form_$name" "$base" "$returns"
+    ./form --kind elf "FormLang/Kernel$stem.form" "$d/$name.elf" >"$d/$name.elf.log"
+    check_bytes rv64 "$d/$name.rows" "$d/$name.elf"
   }
   leaf Reset 0 void
   leaf Dispatch 0 void

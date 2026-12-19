@@ -1,0 +1,48 @@
+import RvRows
+import RowOffsets
+
+def RVAddress (W : Type1) (inc : W -> W) (loc : XTape -> W) : Prop :=
+  forall (a b : XTape), OCompact a -> OPlus a (oShort b04) b -> RVSame W (inc (inc (inc (inc (loc a))))) (loc b)
+
+def rvextentWord (P : XTape -> XTape -> XTape -> Prop) : Prop :=
+  forall (i j : XTape) (a b c d : XByte), OCompact i -> OPlus i (oShort b04) j -> P i (x4 a b c d) j
+def rvextentJoin (P : XTape -> XTape -> XTape -> Prop) : Prop :=
+  forall (i j k a b : XTape), P i a j -> P j b k -> P i (xJoin a b) k
+
+def RVSpan (a b c : XTape) : Prop :=
+  forall (P : XTape -> XTape -> XTape -> Prop), rvextentWord P -> rvextentJoin P -> P a b c
+
+theorem rvUnit (i j : XTape) (a b c d : XByte) (fit : OCompact i) (step : OPlus i (oShort b04) j) : RVSpan i (x4 a b c d) j :=
+  fun (P : XTape -> XTape -> XTape -> Prop) (w : rvextentWord P) (m : rvextentJoin P) => w i j a b c d fit step
+
+theorem rvMerge (i j k a b : XTape) (l : RVSpan i a j) (r : RVSpan j b k) : RVSpan i (xJoin a b) k :=
+  fun (P : XTape -> XTape -> XTape -> Prop) (w : rvextentWord P) (m : rvextentJoin P) => m i j k a b (l P w m) (r P w m)
+
+theorem rvextentAppend (p w : XTape) (f : XFiniteTape p) (g : XFiniteTape w) : XFiniteTape (xJoin p w) :=
+  fun (P : XTape -> Prop) (z : P xEmpty) (k : forall (a : XByte) (l : XTape), P l -> P (xJoin (x1 a) l)) =>
+    f (fun (q : XTape) => P (xJoin q w)) (g P z k) (fun (a : XByte) (q : XTape) => k a (xJoin q w))
+
+theorem rvSpanFinite (i a j : XTape) (l : RVSpan i a j) : XFiniteTape a :=
+  l (fun (s t u : XTape) => XFiniteTape t)
+    (fun (s u : XTape) (p q r v : XByte) (f : OCompact s) (h : OPlus s (oShort b04) u) => rvFour p q r v)
+    (fun (s u v x y : XTape) => rvextentAppend x y)
+
+def rvextentEnd (W : Type1) (inc : W -> W) (loc : XTape -> W) (i a j : XTape) : Prop :=
+  RVSame W (xEnd W inc (loc i) a) (loc j)
+# Retain finiteness for xEndJoin during the fold.
+def rvextentBoth (E : XTape -> XTape -> XTape -> Prop) (i a j : XTape) : Prop :=
+  forall (Q : Prop), (XFiniteTape a -> E i a j -> Q) -> Q
+
+theorem rvSpanEnd (i a j : XTape) (l : RVSpan i a j) (W : Type1) (inc : W -> W) (loc : XTape -> W) (ok : RVAddress W inc loc) :
+    RVSame W (xEnd W inc (loc i) a) (loc j) :=
+  let E := rvextentEnd W inc loc;
+  l (rvextentBoth E)
+    (fun (s u : XTape) (p q r v : XByte) (f : OCompact s) (h : OPlus s (oShort b04) u)
+      (Q : Prop) (k : XFiniteTape (x4 p q r v) -> E s (x4 p q r v) u -> Q) => k (rvFour p q r v) (ok s u f h))
+    (fun (s u v x y : XTape) (left : rvextentBoth E s x u) (right : rvextentBoth E u y v)
+      (Q : Prop) (k : XFiniteTape (xJoin x y) -> E s (xJoin x y) v -> Q) =>
+      left Q (fun (f : XFiniteTape x) (h : E s x u) =>
+        right Q (fun (g : XFiniteTape y) (e : E u y v) =>
+          k (rvextentAppend x y f g) (fun (P : W -> Prop) (z : P (xEnd W inc (loc s) (xJoin x y))) =>
+            e P (h (fun (t : W) => P (xEnd W inc t y)) (xEndJoin W inc x y f P (loc s) z))))))
+    (E i a j) (fun (f : XFiniteTape a) (h : E i a j) => h)

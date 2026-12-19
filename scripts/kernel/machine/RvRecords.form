@@ -1,0 +1,70 @@
+import RvBuild
+import RvClamped
+import RvScaled
+import RvRoute
+
+# Bind four complete little-endian ISA words. Register bits are computed
+# from the source by adding five; each resulting target must inhabit the
+# ordinary bank. A branch contains both the row distance and its separate
+# machine displacement. No source opcode or padding byte is discarded.
+inductive RVRecord : OLayout -> XTape -> XTape -> XTape -> XTape -> RVAction -> Prop where
+  | literal (lab : OLayout) (limit i : XTape) (d m0 m1 m2 m3 m4 m5 m6 m7 : XByte) (payload : XTape)
+      (build : RVBuild (rvReg d) payload (x8 m0 m1 m2 m3 m4 m5 m6 m7)) :
+      RVRecord lab limit i (oWire b00 d (x8 m0 m1 m2 m3 m4 m5 m6 m7) xZero) payload
+        (rvPlain (rvPlanLiteral (rvReg d) (x8 m0 m1 m2 m3 m4 m5 m6 m7)))
+  | add (lab : OLayout) (limit i : XTape) (d a b : XByte)
+      (hd : RVOrdinary (rvReg d)) (ha : RVOrdinary (rvReg a)) (hb : RVOrdinary (rvReg b)) :
+      RVRecord lab limit i (oSmall b01 d a b) (rvR b33 b00 b00 (rvReg d) (rvReg a) (rvReg b))
+        (rvPlain (rvPlanAdd (rvReg d) (rvReg a) (rvReg b)))
+  | sub (lab : OLayout) (limit i : XTape) (d a b : XByte)
+      (hd : RVOrdinary (rvReg d)) (ha : RVOrdinary (rvReg a)) (hb : RVOrdinary (rvReg b)) :
+      RVRecord lab limit i (oSmall b02 d a b) (rvSubText (rvReg d) (rvReg a) (rvReg b))
+        (rvPlain (rvPlanSub (rvReg d) (rvReg a) (rvReg b)))
+  | load (lab : OLayout) (limit i : XTape) (d a : XByte) (hd : RVOrdinary (rvReg d)) (ha : RVOrdinary (rvReg a)) :
+      RVRecord lab limit i (oSmall b03 d a b00) (rvLdText (rvReg d) (rvReg a))
+        (rvPlain (rvPlanLd (rvReg d) (rvReg a)))
+  | store (lab : OLayout) (limit i : XTape) (a b : XByte) (ha : RVOrdinary (rvReg a)) (hb : RVOrdinary (rvReg b)) :
+      RVRecord lab limit i (oSmall b04 a b b00) (rvSdText (rvReg a) (rvReg b))
+        (rvPlain (rvPlanSd (rvReg a) (rvReg b)))
+  | fence (lab : OLayout) (limit i : XTape) :
+      RVRecord lab limit i (oSmall b05 b00 b00 b00) (x4 b73 b00 b00 b12)
+        (rvPlain rvPlanFence)
+  | branch (lab : OLayout) (limit i : XTape) (d s : XByte) (dist to : XTape) (a b : XByte)
+      (hd : RVOrdinary (rvReg d)) (route : RVRoute lab limit i s dist (rvBVal a b) to) :
+      RVRecord lab limit i (oWire b06 d (oTiny s) (oLong dist)) (rvB (rvReg d) a b)
+        (rvIfZero (rvReg d) to)
+  | jump (lab : OLayout) (limit i : XTape) (s : XByte) (dist to : XTape) (a b c : XByte)
+      (route : RVRoute lab limit i s dist (rvJVal a b c) to) :
+      RVRecord lab limit i (oWire b07 s (oLong dist) xZero) (rvJ a b c)
+        (rvGoTo to)
+
+theorem rvMeaning (lab : OLayout) (limit i : XTape) (wire b : XTape) (u : RVAction)
+    (record : RVRecord lab limit i wire b u) : RVMeaning (lab i) b u :=
+  record (fun (addr : OLayout) (n j data text : XTape) (plan : RVAction) => RVMeaning (addr j) text plan)
+    (fun (lab : OLayout) (limit i : XTape) (d m0 m1 m2 m3 m4 m5 m6 m7 : XByte) (payload : XTape)
+      (build : RVBuild (rvReg d) payload (x8 m0 m1 m2 m3 m4 m5 m6 m7)) =>
+      rvSimple (lab i) payload (rvPlanLiteral (rvReg d) (x8 m0 m1 m2 m3 m4 m5 m6 m7))
+        (rvLiteralChecked (rvReg d) payload (x8 m0 m1 m2 m3 m4 m5 m6 m7) build))
+    (fun (lab : OLayout) (limit i : XTape) (d a b : XByte)
+      (hd : RVOrdinary (rvReg d)) (ha : RVOrdinary (rvReg a)) (hb : RVOrdinary (rvReg b)) =>
+      rvSimple (lab i) (rvR b33 b00 b00 (rvReg d) (rvReg a) (rvReg b)) (rvPlanAdd (rvReg d) (rvReg a) (rvReg b))
+        (rvAddChecked (rvReg d) (rvReg a) (rvReg b) hd ha hb))
+    (fun (lab : OLayout) (limit i : XTape) (d a b : XByte)
+      (hd : RVOrdinary (rvReg d)) (ha : RVOrdinary (rvReg a)) (hb : RVOrdinary (rvReg b)) =>
+      rvSimple (lab i) (rvSubText (rvReg d) (rvReg a) (rvReg b)) (rvPlanSub (rvReg d) (rvReg a) (rvReg b))
+        (rvSubChecked (rvReg d) (rvReg a) (rvReg b) hd ha hb))
+    (fun (lab : OLayout) (limit i : XTape) (d a : XByte) (hd : RVOrdinary (rvReg d)) (ha : RVOrdinary (rvReg a)) =>
+      rvSimple (lab i) (rvLdText (rvReg d) (rvReg a)) (rvPlanLd (rvReg d) (rvReg a))
+        (rvLdChecked (rvReg d) (rvReg a) hd ha))
+    (fun (lab : OLayout) (limit i : XTape) (a b : XByte) (ha : RVOrdinary (rvReg a)) (hb : RVOrdinary (rvReg b)) =>
+      rvSimple (lab i) (rvSdText (rvReg a) (rvReg b)) (rvPlanSd (rvReg a) (rvReg b))
+        (rvSdChecked (rvReg a) (rvReg b) ha hb))
+    (fun (lab : OLayout) (limit i : XTape) =>
+      rvSimple (lab i) (x4 b73 b00 b00 b12) rvPlanFence
+        (rvFenceChecked))
+    (fun (lab : OLayout) (limit i : XTape) (d s : XByte) (dist to : XTape) (a b : XByte)
+      (hd : RVOrdinary (rvReg d)) (route : RVRoute lab limit i s dist (rvBVal a b) to) =>
+      rvConditional lab limit i s dist to (rvReg d) a b hd route)
+    (fun (lab : OLayout) (limit i : XTape) (s : XByte) (dist to : XTape) (a b c : XByte)
+      (route : RVRoute lab limit i s dist (rvJVal a b c) to) =>
+      rvUnconditional lab limit i s dist to a b c route)

@@ -97,8 +97,9 @@ Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
 It checks generated instructions in the supervisor and each Linux tool
 against the same build's source, and checks the entry, service and descriptor
 bytes separately. It also builds and checks the four [scalar resident
-objects](MACHINE-PROOFS.md#native-scalar-sysv-objects). These objects do not
-form part of the supervisor text. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
+objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
+[scalar RV64 payloads](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
+forms part of the supervisor text. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
 joins these code paths from the loaded entry under explicit fetch, ABI,
 memory and hardware conditions. It does not prove those conditions hold
 for every device, request or reachable state. A source pin protects the

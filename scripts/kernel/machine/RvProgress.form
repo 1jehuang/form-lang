@@ -1,0 +1,59 @@
+import RvExecution
+
+# One or more complete words before a suffix satisfying P.
+def RVPred : Type2 := XTape -> Prop
+def RVPush (P Q : RVPred) : Prop := forall (a b c d : XByte) (t : XTape),
+  P t -> Q (xJoin (x4 a b c d) t)
+def RVMore (P : RVPred) : RVPred := fun (t : XTape) => forall (Q : RVPred),
+  RVPush P Q -> RVPush Q Q -> Q t
+def RVCount : Type2 := (RVPred -> RVPred) -> RVPred -> RVPred
+def rvZero : RVCount := fun (f : RVPred -> RVPred) (p : RVPred) => p
+def rvSuccCount (k : RVCount) : RVCount := fun (f : RVPred -> RVPred) (p : RVPred) => f (k f p)
+def RVAtLeast (k : RVCount) : RVPred := k RVMore (fun (t : XTape) => forall (Z : Prop), Z -> Z)
+
+def RVLift (i b j : XTape) : Prop := forall (P Q : RVPred), RVPush P Q -> RVPush Q Q ->
+  forall (t : XTape), P t -> Q (xJoin b t)
+theorem rvSpanLift (i b j : XTape) (span : RVSpan i b j) : RVLift i b j :=
+  span RVLift
+    (fun (u v : XTape) (a h c d : XByte) (fit : OCompact u) (step : OPlus u (oShort b04) v)
+        (P Q : RVPred) (one : RVPush P Q) (more : RVPush Q Q) => one a h c d)
+    (fun (u v w x y : XTape) (left : RVLift u x v) (right : RVLift v y w)
+        (P Q : RVPred) (one : RVPush P Q) (more : RVPush Q Q) (t : XTape) (p : P t) =>
+      left Q Q more more (xJoin y t) (right P Q one more t p))
+
+theorem rvSpanProgress (i b j t : XTape) (span : RVSpan i b j) (k : RVCount) (p : RVAtLeast k t) :
+    RVAtLeast (rvSuccCount k) (xJoin b t) :=
+  fun (Q : RVPred) (one : RVPush (RVAtLeast k) Q) (more : RVPush Q Q) =>
+    rvSpanLift i b j span (RVAtLeast k) Q one more t p
+
+# Same guarded transitions as RVSource, indexed by source visits only.
+def RVVisits (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (l : RVSheet) (goal : M -> R -> W -> Prop) (k : RVCount) (trace : XTape) (m : M) (r : R) (pc : W) : Prop :=
+  forall (s : RVCount -> RVWalk W M R),
+    (forall (a : M) (q : R) (n : W), goal a q n -> s rvZero xEmpty a q n) ->
+    (forall (h : RVCount) (i a c x b : XTape) (u : RVAction) (z : M) (q : R) (tail : XTape) (m1 : M) (r1 : R) (v : W),
+      l i a c x b u -> RVDone W M R e loc u z q (loc a) (loc c) m1 r1 v -> RVSafe W M R e zone z m1 ->
+      s h tail m1 r1 v -> s (rvSuccCount h) (xJoin b tail) z q (loc a)) -> s k trace m r pc
+
+theorem rvProgress (start finish text : XTape) (l : RVSheet) (run : RVExecutes start finish text l) (ok : RVEnough l)
+    (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc)
+    (rel : RVRelative W M R e loc) (inside : RVContains W (rvInc W M R e) zone (loc start) text)
+    (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (k : RVCount) (trace : XTape)
+    (read : RVRead W M R e m (loc start) text)
+    (path : RVVisits W M R e zone loc l goal k trace m r (loc start)) :
+    XPairP (RVSteps W M R e (RVReached W M R e (loc start) (loc finish) text goal) trace m r tp (loc start))
+      (RVAtLeast k trace) :=
+  let src : RVSource W M R e zone loc l goal trace m r (loc start) :=
+    fun (s : RVWalk W M R) (base : forall (a : M) (q : R) (n : W), goal a q n -> s xEmpty a q n)
+        (move : RVMove W M R e zone loc l s) =>
+      path (fun (h : RVCount) => s) base (fun (h : RVCount) => move);
+  let words := path (fun (h : RVCount) (t : XTape) (z : M) (q : R) (v : W) => RVAtLeast h t)
+    (fun (a : M) (q : R) (n : W) (done : goal a q n) (Z : Prop) (p : Z) => p)
+    (fun (h : RVCount) (i a c x b : XTape) (u : RVAction) (z : M) (q : R) (tail : XTape) (m1 : M) (r1 : R) (v : W)
+        (at : l i a c x b u) (step : RVDone W M R e loc u z q (loc a) (loc c) m1 r1 v)
+        (safe : RVSafe W M R e zone z m1) (ih : RVAtLeast h tail) =>
+      ok i a c x b u at (RVAtLeast (rvSuccCount h) (xJoin b tail))
+        (fun (meaning : RVMeaning a b u) (span : RVSpan a b c) => rvSpanProgress a b c tail span h ih));
+  fun (Z : Prop) (both : RVSteps W M R e (RVReached W M R e (loc start) (loc finish) text goal) trace m r tp (loc start) ->
+      RVAtLeast k trace -> Z) => both (run W M R e zone loc law addr rel inside m r tp goal trace read src) words

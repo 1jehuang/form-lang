@@ -1,0 +1,99 @@
+import Octets
+
+# Byte projections numbered from the least significant bit.
+def rvOpBit : Type1 := forall (T : Type), T -> T -> T
+def rvOp0 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => a) z o
+def rvOp1 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => b) z o
+def rvOp2 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => c) z o
+def rvOp3 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => d) z o
+def rvOp4 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => e) z o
+def rvOp5 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => f) z o
+def rvOp6 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => g) z o
+def rvOp7 (u : XByte) : rvOpBit := fun (T : Type) (z o : T) =>
+  u T (fun (h g f e d c b a : T) => h) z o
+def rvOpPack (h g f e d c b a : rvOpBit) : XByte := fun (T : Type)
+    (k : T -> T -> T -> T -> T -> T -> T -> T -> T) (z o : T) =>
+  k (h T z o) (g T z o) (f T z o) (e T z o) (d T z o) (c T z o) (b T z o) (a T z o)
+def rvOpZ : rvOpBit := fun (T : Type) (z o : T) => z
+
+# Shared boundaries: rd/opcode, rs1/funct3/rd, rs2/rs1, funct7/rs2.
+def rvOpFirst (rd op : XByte) : XByte :=
+  rvOpPack (rvOp0 rd) (rvOp6 op) (rvOp5 op) (rvOp4 op) (rvOp3 op) (rvOp2 op) (rvOp1 op) (rvOp0 op)
+def rvOpSecond (rs1 f3 rd : XByte) : XByte :=
+  rvOpPack (rvOp0 rs1) (rvOp2 f3) (rvOp1 f3) (rvOp0 f3) (rvOp4 rd) (rvOp3 rd) (rvOp2 rd) (rvOp1 rd)
+def rvOpMix (hi lo : XByte) : XByte :=
+  rvOpPack (rvOp3 hi) (rvOp2 hi) (rvOp1 hi) (rvOp0 hi) (rvOp4 lo) (rvOp3 lo) (rvOp2 lo) (rvOp1 lo)
+def rvR (op f3 f7 rd rs1 rs2 : XByte) : XTape :=
+  x4 (rvOpFirst rd op) (rvOpSecond rs1 f3 rd) (rvOpMix rs2 rs1)
+    (rvOpPack (rvOp6 f7) (rvOp5 f7) (rvOp4 f7) (rvOp3 f7) (rvOp2 f7) (rvOp1 f7) (rvOp0 f7) (rvOp4 rs2))
+def rvSD (rs1 rs2 : XByte) : XTape := rvR b23 b03 b00 b00 rs1 rs2
+
+# Combine adjacent nibbles across a four-bit shift.
+def rvOpShift (hi lo : XByte) : XByte :=
+  rvOpPack (rvOp3 hi) (rvOp2 hi) (rvOp1 hi) (rvOp0 hi) (rvOp7 lo) (rvOp6 lo) (rvOp5 lo) (rvOp4 lo)
+def rvI (op f3 rd rs1 a b : XByte) : XTape :=
+  x4 (rvOpFirst rd op) (rvOpSecond rs1 f3 rd) (rvOpMix a rs1) (rvOpShift b a)
+def rvU (rd a b c : XByte) : XTape :=
+  x4 (rvOpFirst rd b37) (rvOpMix a rd) (rvOpShift b a) (rvOpShift c b)
+def rvIVal (a b : XByte) : XTape :=
+  let s := xSign (rvOpShift b a);
+  x8 a (rvOpShift s (rvOpShift b a)) s s s s s s
+def rvUVal (a b c : XByte) : XTape :=
+  xS32 b00 (rvOpShift a b00) (rvOpShift b a) (rvOpShift c b)
+
+# B: 12|10:5 above rs2, 4:1|11 in rd. J: 20|10:1|11|19:12.
+# Word deltas in compile.form imply bit 1 is zero as well as bit 0.
+def rvOpHigh (a b : XByte) : XByte :=
+  rvOpPack (rvOp4 b) (rvOp2 b) (rvOp1 b) (rvOp0 b) (rvOp7 a) (rvOp6 a) (rvOp5 a) rvOpZ
+def rvB (rs1 a b : XByte) : XTape :=
+  x4 (rvOpPack (rvOp3 b) (rvOp6 b63) (rvOp5 b63) rvOpZ rvOpZ rvOpZ (rvOp1 b63) (rvOp0 b63))
+    (rvOpPack (rvOp0 rs1) rvOpZ rvOpZ rvOpZ (rvOp4 a) (rvOp3 a) (rvOp2 a) rvOpZ)
+    (rvOpMix b00 rs1) (rvOpHigh a b)
+def rvJ (a b c : XByte) : XTape :=
+  x4 b6f (rvOpPack (rvOp7 b) (rvOp6 b) (rvOp5 b) (rvOp4 b) rvOpZ rvOpZ rvOpZ rvOpZ)
+    (rvOpPack (rvOp3 a) (rvOp2 a) rvOpZ (rvOp3 b) (rvOp3 c) (rvOp2 c) (rvOp1 c) (rvOp0 c))
+    (rvOpPack (rvOp4 c) (rvOp2 b) (rvOp1 b) (rvOp0 b) (rvOp7 a) (rvOp6 a) (rvOp5 a) (rvOp4 a))
+
+def rvOpAligned (a : XByte) : XByte :=
+  rvOpPack (rvOp7 a) (rvOp6 a) (rvOp5 a) (rvOp4 a) (rvOp3 a) (rvOp2 a) rvOpZ rvOpZ
+def rvOpSigned5 (b : XByte) : XByte :=
+  rvOpPack (rvOp4 b) (rvOp4 b) (rvOp4 b) (rvOp4 b) (rvOp3 b) (rvOp2 b) (rvOp1 b) (rvOp0 b)
+def rvBOff (a b : XByte) : XTape :=
+  let h := rvOpSigned5 b; x4 (rvOpAligned a) h (xSign h) (xSign h)
+def rvJOff (a b c : XByte) : XTape :=
+  let h := rvOpSigned5 c; x4 (rvOpAligned a) b h (xSign h)
+def rvBVal (a b : XByte) : XTape :=
+  let h := rvOpSigned5 b; xS32 (rvOpAligned a) h (xSign h) (xSign h)
+def rvJVal (a b c : XByte) : XTape :=
+  let h := rvOpSigned5 c; xS32 (rvOpAligned a) b h (xSign h)
+
+# Concrete full tapes, checked by conversion against literal octets.
+def rvOpSame (a b : XTape) : Type2 := forall (P : XTape -> Type), P a -> P b
+def rvOpRefl (a : XTape) : rvOpSame a a := fun (P : XTape -> Type) (p : P a) => p
+def rvOpTestSub : rvOpSame (rvR b33 b00 b20 b05 b06 b17)
+    (x4 bb3 b02 b73 b41) := rvOpRefl (x4 bb3 b02 b73 b41)
+def rvOpTestStore : rvOpSame (rvSD b05 b17)
+    (x4 b23 bb0 b72 b01) := rvOpRefl (x4 b23 bb0 b72 b01)
+def rvOpTestAddi : rvOpSame (rvI b13 b00 b05 b06 bff b0f)
+    (x4 b93 b02 bf3 bff) := rvOpRefl (x4 b93 b02 bf3 bff)
+def rvOpTestMinusOne : rvOpSame (rvIVal bff b0f)
+    (x8 bff bff bff bff bff bff bff bff) := rvOpRefl (x8 bff bff bff bff bff bff bff bff)
+def rvOpTestLui : rvOpSame (rvU b05 bde bbc bfa)
+    (x4 bb7 be2 bcd bab) := rvOpRefl (x4 bb7 be2 bcd bab)
+def rvOpTestUpper : rvOpSame (rvUVal bde bbc bfa)
+    (x8 b00 be0 bcd bab bff bff bff bff) := rvOpRefl (x8 b00 be0 bcd bab bff bff bff bff)
+def rvOpTestBranch : rvOpSame (rvB b05 bff b1f)
+    (x4 be3 b8e b02 bfe) := rvOpRefl (x4 be3 b8e b02 bfe)
+def rvOpTestJump : rvOpSame (rvJ bff bff b1f)
+    (x4 b6f bf0 bdf bff) := rvOpRefl (x4 b6f bf0 bdf bff)
+def rvOpTestBack : rvOpSame (xJoin (rvBOff b03 b10) (rvJOff b03 b00 b10))
+    (x8 b00 bf0 bff bff b00 b00 bf0 bff) := rvOpRefl (x8 b00 bf0 bff bff b00 b00 bf0 bff)
+def rvOpTestForward : rvOpSame (xJoin (rvBVal b57 be8) (rvJVal b57 ba8 be1))
+    (xJoin (x8 b54 b08 b00 b00 b00 b00 b00 b00) (x8 b54 ba8 b01 b00 b00 b00 b00 b00)) := rvOpRefl (xJoin (x8 b54 b08 b00 b00 b00 b00 b00 b00) (x8 b54 ba8 b01 b00 b00 b00 b00 b00))

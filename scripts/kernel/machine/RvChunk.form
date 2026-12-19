@@ -1,0 +1,39 @@
+import RvRecords
+import RvExecution
+import ObjectLabels
+
+# A chunk may be checked against an open tail. Every row is consecutive
+# (no skipping unused code) and every control edge is resolved through
+# the same label map, including edges outside the current chunk.
+def RVAddRows : Type2 := RVSheet -> RVSheet
+def rvNone : RVAddRows := fun (l : RVSheet) => l
+def rvPush (i a c x b : XTape) (u : RVAction) (g : RVAddRows) : RVAddRows :=
+  fun (l : RVSheet) => rvCons i a c x b u (g l)
+
+inductive RVChunk : OLayout -> XTape -> XTape -> XTape -> XTape -> XTape -> RVAddRows -> Prop where
+  | done (lab : OLayout) (n i : XTape) (bound : OWithin i n) :
+      RVChunk lab n i i xEmpty xEmpty rvNone
+  | row (lab : OLayout) (n i j k x b xs bs : XTape) (u : RVAction) (g : RVAddRows)
+      (fit : OCompact i) (succ : OPlus i (oShort b01) j) (src : RVRecord lab n i x b u)
+      (width : RVSpan (lab i) b (lab j)) (rest : RVChunk lab n j k xs bs g) :
+      RVChunk lab n i k (xJoin x xs) (xJoin b bs) (rvPush i (lab i) (lab j) x b u g)
+
+def rvTogether (g h : RVAddRows) : RVAddRows := fun (l : RVSheet) => g (h l)
+
+theorem rvAppend (lab : OLayout) (n i k x b : XTape) (g : RVAddRows)
+    (h : RVChunk lab n i k x b g) : forall (last data text : XTape) (f : RVAddRows),
+    RVChunk lab n k last data text f ->
+    RVChunk lab n i last (xJoin x data) (xJoin b text) (rvTogether g f) :=
+  h (fun (l : OLayout) (bound a c wire code : XTape) (t : RVAddRows) =>
+      forall (last data text : XTape) (f : RVAddRows), RVChunk l bound c last data text f ->
+        RVChunk l bound a last (xJoin wire data) (xJoin code text) (rvTogether t f))
+    (fun (l : OLayout) (n i : XTape) (ok : OWithin i n)
+        (last data text : XTape) (f : RVAddRows) (suffix : RVChunk l n i last data text f) => suffix)
+    (fun (l : OLayout) (n i j k x b xs bs : XTape) (u : RVAction) (g : RVAddRows)
+        (fit : OCompact i) (succ : OPlus i (oShort b01) j) (src : RVRecord l n i x b u)
+        (width : RVSpan (l i) b (l j))
+        (ih : forall (last data text : XTape) (f : RVAddRows), RVChunk l n k last data text f ->
+          RVChunk l n j last (xJoin xs data) (xJoin bs text) (rvTogether g f))
+        (last data text : XTape) (f : RVAddRows) (suffix : RVChunk l n k last data text f) =>
+      RVChunk_row l n i j last x b (xJoin xs data) (xJoin bs text) u (rvTogether g f)
+        fit succ src width (ih last data text f suffix))

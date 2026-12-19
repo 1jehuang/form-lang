@@ -1,0 +1,54 @@
+import RvRows
+
+def RVSafe (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (m a : M) : Prop :=
+  forall (p : W), zone p -> XSameByte (rvByte W M R e a p) (rvByte W M R e m p)
+
+def RVContains (W : Type1) (inc : W -> W) (zone : W -> Prop) (pc : W) (b : XTape) : Prop :=
+  b (W -> Prop) (fun (x : XByte) (k : W -> Prop) (p : W) => XPairP (zone p) (k (inc p)))
+    (fun (p : W) => forall (Q : Prop), Q -> Q) pc
+
+theorem rvPreserve (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (m a : M) (pc : W) (b : XTape)
+    (finite : XFiniteTape b) (inside : RVContains W (rvInc W M R e) zone pc b)
+    (same : RVSafe W M R e zone m a) (read : RVRead W M R e m pc b) : RVRead W M R e a pc b :=
+  let i := rvInc W M R e;
+  let covers := RVContains W i zone;
+  let loaded := RVRead W M R e;
+  let byte := rvByte W M R e;
+  let goal := fun (t : XTape) => forall (p : W), covers p t -> loaded m p t -> loaded a p t;
+  finite goal
+    (fun (p : W) (z : covers p xEmpty) (h : loaded m p xEmpty) => h)
+    (fun (x : XByte) (t : XTape) (ih : goal t) (p : W)
+        (z : covers p (xJoin (x1 x) t)) (h : loaded m p (xJoin (x1 x) t))
+        (Q : Prop) (k : XSameByte (byte a p) x -> loaded a (i p) t -> Q) =>
+      z Q (fun (here : zone p) (rest : covers (i p) t) =>
+        h Q (fun (head : XSameByte (byte m p) x) (tail : loaded m (i p) t) =>
+          k (head (XSameByte (byte a p)) (same p here)) (ih (i p) rest tail)))) pc inside read
+
+theorem rvNoWrite (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (m : M) : RVSafe W M R e zone m m :=
+  fun (p : W) (z : zone p) (P : XByte -> Prop) (h : P (rvByte W M R e m p)) => h
+
+# Eight obligations, in address order. No assumption that increment is injective.
+def rvprotectionEight (W : Type1) (i : W -> W) (d : W) (P : W -> Prop) (Q : Prop) : Prop :=
+  let j := i (i (i (i d)));
+  P d -> P (i d) -> P (i (i d)) -> P (i (i (i d))) ->
+  P j -> P (i j) -> P (i (i j)) -> P (i (i (i j))) -> Q
+
+def rvprotectionApart (W : Type1) (p q : W) : Prop :=
+  (forall (P : W -> Prop), P p -> P q) -> forall (Q : Prop), Q
+
+theorem rvSafeStore (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (m : M) (d v : W)
+    (law : forall (p : W), rvprotectionEight W (rvInc W M R e) d (rvprotectionApart W p)
+      (XSameByte (rvByte W M R e (rvStore W M R e m d v) p) (rvByte W M R e m p)))
+    (outside : forall (Q : Prop), rvprotectionEight W (rvInc W M R e) d
+      (fun (q : W) => zone q -> forall (T : Prop), T) Q -> Q) :
+    RVSafe W M R e zone m (rvStore W M R e m d v) :=
+  fun (p : W) (z : zone p) =>
+    let i := rvInc W M R e;
+    let j := i (i (i (i d)));
+    let out := fun (q : W) => zone q -> forall (T : Prop), T;
+    let apart := fun (q : W) (o : out q) (eq : forall (P : W -> Prop), P p -> P q) => o (eq zone z);
+    outside (XSameByte (rvByte W M R e (rvStore W M R e m d v) p) (rvByte W M R e m p))
+      (fun (a : out d) (b : out (i d)) (c : out (i (i d))) (f : out (i (i (i d))))
+           (g : out j) (h : out (i j)) (k : out (i (i j))) (l : out (i (i (i j)))) =>
+        law p (apart d a) (apart (i d) b) (apart (i (i d)) c) (apart (i (i (i d))) f)
+          (apart j g) (apart (i j) h) (apart (i (i j)) k) (apart (i (i (i j))) l))
