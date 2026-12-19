@@ -88,3 +88,44 @@ theorem rf_succ_step (B C W Cap K T L : Nat) (g : KGuard L Cap B) (m : Nat -> Na
       (rf_ready_fill B C W Cap K T m P (rmLiftF p) h lay hc kc
         (rf_fill_fits W T m (rmLiftF p) (klTLift u) (lift_block T p m u (le_trans (add T kl80) B p lay pB) src) wu))
       (lift_block T p m u (le_trans (add T kl80) B p lay pB) src) lay hc kc wl nm room f fuel)
+
+# The pool after t interned tables: rfrAt 0, ..., rfrAt (t-1).
+def rfrList (n : Nat) : TL := natRec (fun (x : Nat) => TL) tlnil (fun (x : Nat) (l : TL) => tsnoc l (rfrAt x)) n
+theorem rf_list_len : forall (n : Nat), Eq Nat (tlen (rfrList n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (tlen (rfrList n)) n) (@eq_refl Nat zero)
+    (fun (n : Nat) (ih : Eq Nat (tlen (rfrList n)) n) =>
+      @eq_trans Nat (tlen (rfrList (succ n))) (succ (tlen (rfrList n))) (succ n) (tlen_snoc (rfrAt n) (rfrList n)) (@eq_congr Nat Nat (tlen (rfrList n)) n succ ih))
+def RfGet (n : Nat) : Prop := forall (j : Nat), Lt j n -> Eq TOpt (tget (rfrList n) j) (tsome (rfrAt j))
+theorem rf_list_get : forall (n : Nat), RfGet n :=
+  natInd RfGet (fun (j : Nat) (h : Lt j zero) => holds_no h (Eq TOpt (tget tlnil j) (tsome (rfrAt j))))
+    (fun (n : Nat) (ih : RfGet n) (j : Nat) (h : Lt j (succ n)) =>
+      lt_or_le j n (Eq TOpt (tget (rfrList (succ n)) j) (tsome (rfrAt j)))
+        (fun (l : Lt j n) => @eq_trans TOpt (tget (tsnoc (rfrList n) (rfrAt n)) j) (tget (rfrList n) j) (tsome (rfrAt j))
+          (tget_app_left (rfrList n) (tlcons (rfrAt n) tlnil) j (@eq_symm Nat (tlen (rfrList n)) n (rf_list_len n) (fun (z : Nat) => Lt j z) l)) (ih j l))
+        (fun (k : Le n j) => @eq_subst Nat n j (fun (z : Nat) => Eq TOpt (tget (rfrList (succ n)) z) (tsome (rfrAt z)))
+          (le_antisymm n j k h)
+          (@eq_subst Nat (tlen (rfrList n)) n (fun (z : Nat) => Eq TOpt (tget (tsnoc (rfrList n) (rfrAt n)) z) (tsome (rfrAt n)))
+            (rf_list_len n) (tget_snoc (rfrAt n) (rfrList n)))))
+theorem rf_list_mem (n : Nat) (u : Table) (m : TMem u (rfrList n)) : Ex Nat (fun (j : Nat) => And (Lt j n) (Eq Table u (rfrAt j))) :=
+  (fun (lt : Lt (tidx (rfrList n) u) n) =>
+    fun (R : Prop) (k : forall (j : Nat), And (Lt j n) (Eq Table u (rfrAt j)) -> R) =>
+      k (tidx (rfrList n) u) (@and_intro (Lt (tidx (rfrList n) u) n) (Eq Table u (rfrAt (tidx (rfrList n) u))) lt
+        (kp_some_inj u (rfrAt (tidx (rfrList n) u))
+          (@eq_trans TOpt (tsome u) (tget (rfrList n) (tidx (rfrList n) u)) (tsome (rfrAt (tidx (rfrList n) u)))
+            (@eq_symm TOpt (tget (rfrList n) (tidx (rfrList n) u)) (tsome u) (tidx_get u (rfrList n) (tmem_idx u (rfrList n) m)))
+            (rf_list_get n (tidx (rfrList n) u) lt)))))
+    (@eq_subst Nat (tlen (rfrList n)) n (fun (z : Nat) => Lt (tidx (rfrList n) u) z) (rf_list_len n) (tmem_idx u (rfrList n) m))
+# Freshness: a later table rfrAt s (s < 213) is not in rfrList n for n <= s.
+theorem rf_list_fresh (n s : Nat) (hn : Le n s) (hs : Lt s rfr213) : Not (TMem (rfrAt s) (rfrList n)) :=
+  fun (m : TMem (rfrAt s) (rfrList n)) => rf_list_mem n (rfrAt s) m Falsity
+    (fun (j : Nat) (a : And (Lt j n) (Eq Table (rfrAt s) (rfrAt j))) =>
+      lt_irrefl s Falsity
+        (@eq_subst Nat j s (fun (z : Nat) => Lt z s)
+          (@eq_symm Nat s j (rfr_at_ne s j hs (le_trans (succ j) s rfr213 (le_trans (succ j) n s (@and_left (Lt j n) (Eq Table (rfrAt s) (rfrAt j)) a) hn) (lt_le s rfr213 hs))
+            (@and_right (Lt j n) (Eq Table (rfrAt s) (rfrAt j)) a)))
+          (le_trans (succ j) n s (@and_left (Lt j n) (Eq Table (rfrAt s) (rfrAt j)) a) hn)))
+theorem rf_list_fresh_lift (n : Nat) (hn : Le n rfr213) : Not (TMem (rfrTab kp2 rfr31 three) (rfrList n)) :=
+  fun (m : TMem (rfrTab kp2 rfr31 three) (rfrList n)) => rf_list_mem n (rfrTab kp2 rfr31 three) m Falsity
+    (fun (j : Nat) (a : And (Lt j n) (Eq Table (rfrTab kp2 rfr31 three) (rfrAt j))) =>
+      rfr_tab_ne_lift j (le_trans (succ j) n rfr213 (@and_left (Lt j n) (Eq Table (rfrTab kp2 rfr31 three) (rfrAt j)) a) hn)
+        (@eq_symm Table (rfrTab kp2 rfr31 three) (rfrAt j) (@and_right (Lt j n) (Eq Table (rfrTab kp2 rfr31 three) (rfrAt j)) a)))
