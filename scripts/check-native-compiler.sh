@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 if (( $# > 1 )); then echo 'usage: check-native-compiler.sh [output-directory]' >&2; exit 2; fi
 out=${1:-$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/native-compiler.XXXXXXXX")}
 mkdir -p -- "$out"
-lake build FormLang.Stage2.NativeReject FormLang.Stage2.Bootstrap FormLang.Stage2.SysReloc FormLang.KernelLevel
+lake build FormLang.Stage2.NativeReject FormLang.Stage2.Bootstrap FormLang.Stage2.SysReloc FormLang.KernelLevelFrame
 python3 -B scripts/test-kernel-level.py
 lake env lean scripts/NativeConstant.lean
 lake env lean scripts/NativeBranchFormat.lean

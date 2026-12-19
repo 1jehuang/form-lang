@@ -6,7 +6,7 @@ import XpsUpdate
 def smRules (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Count) (go : SXJump)
     (prog : SXProg) (start end : Count) : Prop :=
   sxRules prog start end d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
-    (SMAnswer d m leaf b size s v) go
+    (SMPost d m leaf b size s v) go
 
 theorem smStartRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Count) (go : SXJump)
     (law : XDouble d) (engine : XEngine d leaf) (hb : IsCount b) (hs : IsCount s)
@@ -14,10 +14,10 @@ theorem smStartRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Cou
     (check : smRules d m leaf b size s v go sxRowsCode sp534 sp769)
     (update : smRules d m leaf b size s v go sxUpdateCode sp769 sp971)
     (advance : SMAdvance d go) (loop : SMLoop go) (shift : SMHigh d go)
-    (pack : SMResult d (SMAnswer d m leaf b size s v) go) (fail : SMFail d (SMAnswer d m leaf b size s v) go) :
+    (pack : SMResult d (SMPost d m leaf b size s v) go) (fail : SMFail d (SMPost d m leaf b size s v) go) :
     SHStart d go b size s v :=
   fun (rows : Count) (header : SHValid d b size s v rows) =>
-    let post := SMAnswer d m leaf b size s v;
+    let post := SMPost d m leaf b size s v;
     let walk := SMWalk d m leaf b size s v rows go;
     have buf : XBuffer b size s rows (addN b size) := shBuffer hb hs header;
     have words : SMWords d m b s rows := input rows header;
@@ -30,7 +30,7 @@ theorem smStartRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Cou
         smShare law smValidate d m b size s v rows i total least xs go
           (scRun d leaf) post law buf top words hi inside past check
           (fun (fault : SMFault d m xs (xPtr b s i)) =>
-            fail (SMAnswer_reject d m leaf b size s v rows i xs header hi inside past fault))
+            fail (smPost law hs (SMAnswer_reject d m leaf b size s v rows i xs header hi inside past fault)))
           (smShare law smUpdate d m leaf b size s v rows i total least xs go post law engine buf words hi inside
             past trace update
             (smShare law smAdvanceRun d m leaf b size s v rows i n go law engine header buf fits hi inside room
@@ -43,11 +43,13 @@ theorem smStartRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Cou
 
 # Unconditional on a good header, good descriptors or a supplied
 # execution. No caller-provided fuel or relation for the inner scanner.
+# Both return sites deliver SMPost: concrete reason or selector trace,
+# plus the unique result classified independently of that trace.
 def SMContract (d : XShift) (leaf : XLeafRun) : Prop :=
   forall (m : SXMem) (b size s v : Count), SXWord d b -> SXWord d size -> SXWord d s -> SXWord d v ->
     SMInput d m b size s v ->
     SXRun sxMap sp188 sp1069 d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
-      (sxArgs sxLarge b size s v sxDead) (SMAnswer d m leaf b size s v)
+      (sxArgs sxLarge b size s v sxDead) (SMPost d m leaf b size s v)
 
 theorem sxMapRun (d : XShift) (leaf : XLeafRun) (law : XDouble d) (engine : XEngine d leaf)
   : SMContract d leaf :=
@@ -57,7 +59,7 @@ theorem sxMapRun (d : XShift) (leaf : XLeafRun) (law : XDouble d) (engine : XEng
     let rd := sxRead m b size;
     let inner := sxORun d rd;
     let clip := scRun d leaf;
-    let post := SMAnswer d m leaf b size s v;
+    let post := SMPost d m leaf b size s v;
     let rule := smRules d m leaf b size s v go;
     let goal := go sp188 (sxArgs sxLarge b size s v sxDead);
     code goal (fun (header : rule sxHeader sp188 sp534) (body : rule sxRowsGraph sp534 sp1069) =>
@@ -68,7 +70,8 @@ theorem sxMapRun (d : XShift) (leaf : XLeafRun) (law : XDouble d) (engine : XEng
             (fun (advance : SMAdvance d go) (loop : SMLoop go) (shift : SMHigh d go)
               (pack : SMResult d post go) (fail : SMFail d post go) =>
               smShare law sxHeaderRun d rd inner clip post go header law b size s v hb hn (sxNat hs) (sxNat hv)
-                (fun (bad : SHInvalid d b size s v) => fail (SMAnswer_header d m leaf b size s v bad))
+                (fun (bad : SHInvalid d b size s v) => fail (smPost law (sxNat hs)
+                  (SMAnswer_header d m leaf b size s v bad)))
                 (smShare law smStartRows d m leaf b size s v go law engine (sxNat hb) (sxNat hs)
                   (sxBound hn) words
                   check update advance loop shift pack fail)))))

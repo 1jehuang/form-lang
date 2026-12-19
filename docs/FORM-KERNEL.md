@@ -126,15 +126,31 @@ natural arithmetic, models mask generation by its period, and redoes lookup
 instead of trusting the variable cache (`cached_param` proves agreement for a
 valid hit). It does not derive a run from machine instructions, verify RAM
 isolation or fuel, or extend the baseline proof to the whole checker.
-The optional [RV64 regression](../scripts/test-kernel-level.py) compares the
-actual cache, pool cursor, every interned word and both global Sort fields
-against the [executable model](../scripts/KernelLevelReplay.lean) on one
-frame with prefilled level storage. This is an observation, not a refinement
-proof. With Lean, and for the regression also Python, `bootstrap/native.elf`
-and RV64 QEMU, run:
+[KernelLevelFrame](../FormLang/KernelLevelFrame.lean) goes from an unsegmented
+list of wire pairs to committed **Sort definitions**. It accepts numeric and
+symbolic Sorts, copies previous transparent globals by one-based index and
+checks the target against the inferred type at commit. `commit_iff` relates
+the scalar comparison to equality under all assignments. No theorem commit
+can succeed in this fragment: the target itself is a Sort, whose **type**
+has a positive level. `accepted` proves closed typing of every committed row.
+`prefix_sound` and `retained` preserve earlier slots and references through
+successful prefixes, even before a later error. This projects canonical
+Sort nodes to level fields. It does not implement binders, applications,
+term-node allocation, garbage collection, or instruction-level behavior.
+
+The [native compiler gate](../scripts/check-native-compiler.sh) now requires
+the [RV64 regression](../scripts/test-kernel-level.py). It compares the
+actual cache, pool cursor, 2,320 interned words and all 26 global Sort fields
+against the [executable model](../scripts/KernelLevelReplay.lean) on a
+13-definition frame and seven failing extensions. An invalid theorem,
+wrong type, zero or forward reference, interrupted level, malformed commit
+and unfinished definition each fail at row 14 without overwriting that row
+or changing the preceding committed values. These are observations on
+prefilled RAM, not a machine refinement proof. With Lean, Python,
+`bootstrap/native.elf` and RV64 QEMU, run:
 
 ```sh
-lake build FormLang.KernelLevel
+lake build FormLang.KernelLevelFrame
 python3 scripts/test-kernel-level.py
 ```
 

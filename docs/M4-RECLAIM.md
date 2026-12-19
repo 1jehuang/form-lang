@@ -44,7 +44,7 @@ exclusive ownership, whole-tree reclamation or a liveness theorem.
 ## Reproduce
 
 From Form with Lake, edition-2024 rustc and a trusted kernel checkout
-(reference `5f8feb9a`):
+(reference `1a194129`):
 
 ```sh
 lake build FormLang.Sys.TsoReclaim
@@ -54,6 +54,10 @@ python3 scripts/check-tso-reclaim.py "${FRAMEKERNEL:-../rust-kernel}"
 The harness extracts x86-64 HAL functions, replaces privileged operations with
 host hooks and compares retirement decisions to Lean. It checks ordering,
 paired PCIDs, full-flush selection and refusal controls including stale ACKs
-and late generation sampling. `partial_flush_stale` shows why cache-only
+and late generation sampling. The hosted probe uses the actual `Unmapped`
+variant and `hands_out_shared` marker, distinguishing cache leaves from
+read-only shared mappings. Counting the modeled reference drops after an ACK
+does not verify the allocator or concurrent reference counts.
+`partial_flush_stale` shows why cache-only
 invalidation is insufficient. This is not a boot or compiler proof. Retain
 [other concurrency checks](M4-RUST-ATOMICS.md).

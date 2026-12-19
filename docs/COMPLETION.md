@@ -52,6 +52,10 @@ lower bound, exhibit an attaining design or report the gap.
 - [ ] M6.2 Prove workload correctness with interference and devices.
 - [ ] M6.3 Include setup, wrappers, allocation, copies, communication, traffic and context switches.
 - [ ] M6.4 Prove prefix memory safety for failed attempts and competitors too.
+  - [x] [Linked supervisor print path](RESIDENT.md#verify-the-linked-supervisor):
+    data and implicit stack attempts, under stable grants. One safe implementation
+    matches the per-input byte-probe lower bound even against unsafe readers.
+    This is not whole-artifact runtime or general allocation safety.
 - [ ] M6.5 Establish reference fidelity and complete competitor coverage per profile.
 - [ ] M6.6 Transfer Pareto, zero safety overhead and requested runtime bounds to the deployed artifact.
 - [ ] M6.7 Obtain independent production approval. The [AVX2 leaf review](LEVENSHTEIN-RELEASE.md) is not registration.
@@ -61,7 +65,10 @@ lower bound, exhibit an attaining design or report the gap.
 [TSO, Rust and native checks](M4-RUST-ATOMICS.md) and [leaf reclamation](M4-RECLAIM.md).
 
 - [ ] M4.1 Generalize allocated CFG, branch and flag simulation beyond supported static images.
-- [ ] M4.2 Complete allocation, address and emitted-byte transfer to TSO. Fixed homes and dynamic GP-relative addresses work without spills.
+- [ ] M4.2 Complete allocation, address and emitted-byte transfer to TSO.
+  - [x] [Allocated GP traces](../FormLang/Backend/X64TsoCfgGpMemory.lean):
+    decoded byte-PC execution, aligned full-width MOVs and earlier FIFO store
+    provenance. Spills, mixed widths and general linked execution remain open.
 - [x] M4.3 Verify automatic fences through loops and joins for supported static CFGs (`Control.Fence.place_safe`, `trace`).
 - [ ] M4.4 Transfer optimized Rust synchronization to linked code beyond selected projections.
 - [ ] M4.5 Extend progress to production locks, queues, wakeups and shootdowns.
@@ -79,6 +86,9 @@ Neither the single-vCPU model proofs nor these tests discharge the whole-machine
 requirements below.
 
 - [ ] M2.1 Verify deployed ELF loading, relocation, fetch and decode.
+  - [x] [Supervisor translation validation](RESIDENT.md#verify-the-linked-supervisor):
+    check all ordinary bodies and calls against the link in the development gate,
+    enforce the pin in the host build and check dynamic fetch for the print path.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
@@ -107,6 +117,10 @@ requirements below.
   - [ ] Extend the process result to other CLI and publication modes. Justify
     deployed path, descriptor, snapshot and syscall behavior against the contract.
 - [ ] M1.5 Connect encoding, ELF and runtime through the actual host and target beyond the scalar machine contracts.
+  - [x] [Symbolic Sort frames](FORM-KERNEL.md#symbolic-level-conversion):
+    prove universal level comparison, declaration commit and previous-slot
+    preservation in the block model. Check the native RV64 pool and globals
+    against the model on acceptance and after malformed extensions.
   - [x] [Ordinary Linux execution](M1-IO.md#ordinary-linux-command) through the
     actual proof and file calls to installed scalar/RVV bytes and their cold,
     live-RAM consumers. Rejection and incomplete measurement are distinct.
