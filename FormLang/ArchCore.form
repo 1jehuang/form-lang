@@ -1,0 +1,99 @@
+import NatExec
+
+# Port of FormLang/Architecture/Core.lean: action-boundary refinement of
+# abstract architectures by compiled statements, over the SysIsa machine and
+# the NatCompiler compiler (the same Stmt, Eval, compile and Steps the
+# production chain uses). Lean's `Spec` structure is passed as its fields
+# (init, enabled, next, safe) plus its two invariant proofs (`initial`,
+# `preserve`), which is the same data. Imports are sibling-only, so this file
+# lives in FormLang/ rather than FormLang/Architecture/.
+
+def SpecInitial : forall (S : Type), (S -> Prop) -> (S -> Prop) -> Prop :=
+  fun (S : Type) (init : S -> Prop) (safe : S -> Prop) => forall (s : S), init s -> safe s
+def SpecPreserve : forall (S A : Type), (S -> A -> Prop) -> (S -> A -> S -> Cost -> Prop) -> (S -> Prop) -> Prop :=
+  fun (S A : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop) =>
+    forall (s : S) (a : A) (t : S) (c : Cost), safe s -> enabled s a -> next s a t c -> safe t
+
+# The proof obligation is indexed by the statement witness used by the image
+# check. Existence of an evaluation rules out vacuous refinement by a stuck program.
+def Implements : forall (S A : Type), (S -> A -> Prop) -> (S -> A -> S -> Cost -> Prop) -> (S -> Prop) ->
+    (MSt -> S) -> (A -> Stmt) -> Prop :=
+  fun (S A : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (view : MSt -> S) (prog : A -> Stmt) =>
+    forall (s : MSt) (a : A), safe (view s) -> enabled (view s) a ->
+      Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval (prog a) s t c) (next (view s) a (view t) c)))
+
+def Run : forall (A : Type), (A -> Stmt) -> MSt -> A -> MSt -> Cost -> Prop :=
+  fun (A : Type) (prog : A -> Stmt) (s : MSt) (a : A) (t : MSt) (c : Cost) =>
+    Steps (compile (prog a)) (ofNat zero) s (ofNat (ilen (compile (prog a)))) t c
+
+theorem implements_total (S A : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (view : MSt -> S) (prog : A -> Stmt) (h : Implements S A enabled next safe view prog)
+    (s : MSt) (a : A) (hs : safe (view s)) (ha : enabled (view s) a) :
+    Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => Run A prog s a t c)) :=
+  fun (Z : Prop) (k : forall (t : MSt), Ex Cost (fun (c : Cost) => Run A prog s a t c) -> Z) =>
+    h s a hs ha Z (fun (t : MSt) (e : Ex Cost (fun (c : Cost) => And (Eval (prog a) s t c) (next (view s) a (view t) c))) =>
+      e Z (fun (c : Cost) (p : And (Eval (prog a) s t c) (next (view s) a (view t) c)) =>
+        k t (ex_intro (fun (c2 : Cost) => Run A prog s a t c2) c (@compile_run (prog a) s t c (@and_left (Eval (prog a) s t c) (next (view s) a (view t) c) p)))))
+
+theorem implements_refines (S A : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe)
+    (view : MSt -> S) (prog : A -> Stmt) (h : Implements S A enabled next safe view prog)
+    (s t : MSt) (a : A) (c : Cost) (hs : safe (view s)) (ha : enabled (view s) a) (run : Run A prog s a t c) :
+    And (next (view s) a (view t) c) (safe (view t)) :=
+  h s a hs ha (And (next (view s) a (view t) c) (safe (view t)))
+    (fun (u : MSt) (e : Ex Cost (fun (k : Cost) => And (Eval (prog a) s u k) (next (view s) a (view u) k))) =>
+      e (And (next (view s) a (view t) c) (safe (view t)))
+        (fun (k : Cost) (p : And (Eval (prog a) s u k) (next (view s) a (view u) k)) =>
+          @steps_det (compile (prog a)) (ofNat zero) (ofNat (ilen (compile (prog a)))) s u t k c (fetch_end (compile (prog a))) (@compile_run (prog a) s u k (@and_left (Eval (prog a) s u k) (next (view s) a (view u) k) p)) run
+            (And (next (view s) a (view t) c) (safe (view t)))
+            (fun (eu : Eq MSt u t) (ek : Eq Cost k c) =>
+              @eq_subst MSt u t (fun (x : MSt) => And (next (view s) a (view x) c) (safe (view x))) eu
+                (@eq_subst Cost k c (fun (y : Cost) => And (next (view s) a (view u) y) (safe (view u))) ek
+                  (@and_intro (next (view s) a (view u) k) (safe (view u))
+                    (@and_right (Eval (prog a) s u k) (next (view s) a (view u) k) p)
+                    (preserve (view s) a (view u) k hs ha (@and_right (Eval (prog a) s u k) (next (view s) a (view u) k) p)))))))
+
+# At each boundary the caller must dispatch an enabled action. No fairness assumed.
+theorem implements_trace (S A : Type) (init : S -> Prop) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (initial : SpecInitial S init safe) (preserve : SpecPreserve S A enabled next safe)
+    (view : MSt -> S) (prog : A -> Stmt) (h : Implements S A enabled next safe view prog)
+    (x : Nat -> MSt) (a : Nat -> A) (c : Nat -> Cost) (start : init (view (x zero)))
+    (dispatch : forall (i : Nat), enabled (view (x i)) (a i))
+    (runs : forall (i : Nat), Run A prog (x i) (a i) (x (succ i)) (c i)) :
+    forall (i : Nat), And (safe (view (x i))) (next (view (x i)) (a i) (view (x (succ i))) (c i)) :=
+  fun (i : Nat) =>
+    and_intro
+      (natInd (fun (j : Nat) => safe (view (x j))) (initial (view (x zero)) start)
+        (fun (j : Nat) (ih : safe (view (x j))) =>
+          and_right (implements_refines S A enabled next safe preserve view prog h (x j) (x (succ j)) (a j) (c j) ih (dispatch j) (runs j))) i)
+      (and_left (implements_refines S A enabled next safe preserve view prog h (x i) (x (succ i)) (a i) (c i)
+        (natInd (fun (j : Nat) => safe (view (x j))) (initial (view (x zero)) start)
+          (fun (j : Nat) (ih : safe (view (x j))) =>
+            and_right (implements_refines S A enabled next safe preserve view prog h (x j) (x (succ j)) (a j) (c j) ih (dispatch j) (runs j))) i)
+        (dispatch i) (runs i)))
+
+# Changing the implementation changes the type of the required evidence.
+# Lean's `Certified` carries a program with its proof. Here the program is an
+# explicit index, so the evidence type names the exact program checked.
+def Certified : forall (S A : Type), (S -> A -> Prop) -> (S -> A -> S -> Cost -> Prop) -> (S -> Prop) ->
+    (MSt -> S) -> (A -> Stmt) -> Prop := Implements
+
+
+# Concrete instance: every action is `sskip`, the view is the identity, and the
+# spec's next relation demands an unchanged state at zero cost.
+def skipNext : MSt -> Nat -> MSt -> Cost -> Prop := fun (s : MSt) (a : Nat) (t : MSt) (c : Cost) => And (Eq MSt s t) (Eq Cost c c0)
+theorem skip_implements :
+    Implements MSt Nat (fun (s : MSt) (a : Nat) => Truth) skipNext (fun (s : MSt) => Truth) (fun (s : MSt) => s) (fun (a : Nat) => sskip) :=
+  fun (s : MSt) (a : Nat) (hs : Truth) (ha : Truth) =>
+    ex_intro (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval sskip s t c) (skipNext s a t c))) s
+      (ex_intro (fun (c : Cost) => And (Eval sskip s s c) (skipNext s a s c)) c0
+        (and_intro (eval_skip s) (and_intro (eq_refl s) (eq_refl c0))))
+# The constant skip trace from the all-zero state is safe and refines skipNext at every boundary.
+def zst : MSt := mst (fun (k : Nat) => zero) (fun (k : Nat) => zero)
+theorem skip_trace : forall (i : Nat), And Truth (skipNext zst zero zst c0) :=
+  implements_trace MSt Nat (fun (s : MSt) => Truth) (fun (s : MSt) (a : Nat) => Truth) skipNext (fun (s : MSt) => Truth)
+    (fun (s : MSt) (h : Truth) => h) (fun (s : MSt) (a : Nat) (t : MSt) (c : Cost) (h : Truth) (e : Truth) (n : skipNext s a t c) => h)
+    (fun (s : MSt) => s) (fun (a : Nat) => sskip) skip_implements
+    (fun (i : Nat) => zst) (fun (i : Nat) => zero) (fun (i : Nat) => c0) truth (fun (i : Nat) => truth)
+    (fun (i : Nat) => compile_run (eval_skip zst))

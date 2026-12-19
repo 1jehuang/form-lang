@@ -1,0 +1,54 @@
+import Temporal
+
+# Companion to FormLang/Temporal.form (the port of Architecture/Temporal.lean).
+# Lean `weakFair.progress` stays OPEN: its last step is
+# Classical.byContradiction on `eventually tau Q n`, i.e. double-negation
+# elimination for `Ex m, n <= m and Q (tau m)`. Form has no classical axiom.
+# Proved here constructively: the same hypotheses give the double negation of
+# the conclusion (`weakFair_progress_nn`). It is weaker than the Lean statement
+# and is NOT claimed as its port. With a decidable Q the gap is Markov's
+# principle over Nat; for undecidable Q it is full double-negation elimination.
+
+theorem le_zero : forall (n : Nat), NatLe n zero -> Eq Nat n zero :=
+  natInd (fun (n : Nat) => NatLe n zero -> Eq Nat n zero)
+    (fun (h : NatLe zero zero) => eq_refl zero)
+    (fun (n : Nat) (ih : NatLe n zero -> Eq Nat n zero) (h : Holds no) => holds_no h (Eq Nat (succ n) zero))
+
+def LeSuccCases : Nat -> Prop := fun (n : Nat) =>
+  forall (m : Nat), NatLe n (succ m) -> Or (Eq Nat n (succ m)) (NatLe n m)
+theorem le_succ_cases : forall (n : Nat), LeSuccCases n :=
+  natInd LeSuccCases
+    (fun (m : Nat) (h : NatLe zero (succ m)) => @or_inr (Eq Nat zero (succ m)) (NatLe zero m) holds_yes)
+    (fun (n : Nat) (ih : LeSuccCases n) =>
+      natInd (fun (m : Nat) => NatLe (succ n) (succ m) -> Or (Eq Nat (succ n) (succ m)) (NatLe (succ n) m))
+        (fun (h : NatLe n zero) =>
+          @or_inl (Eq Nat (succ n) (succ zero)) (NatLe (succ n) zero) (@eq_congr Nat Nat n zero succ (le_zero n h)))
+        (fun (m : Nat) (u : NatLe (succ n) (succ m) -> Or (Eq Nat (succ n) (succ m)) (NatLe (succ n) m)) (h : NatLe n (succ m)) =>
+          ih m h (Or (Eq Nat (succ n) (succ (succ m))) (NatLe (succ n) (succ m)))
+            (fun (e : Eq Nat n (succ m)) => @or_inl (Eq Nat (succ n) (succ (succ m))) (NatLe (succ n) (succ m)) (@eq_congr Nat Nat n (succ m) succ e))
+            (fun (l : NatLe n m) => @or_inr (Eq Nat (succ n) (succ (succ m))) (NatLe (succ n) (succ m)) l)))
+
+theorem weakFair_progress_nn (A : Type) (tau : Nat -> A) (P Q : A -> Prop) (enabled : A -> Prop) (step : A -> A -> Prop)
+    (fair : weakFair A tau enabled step)
+    (ready : forall (s : A), P s -> Not (Q s) -> enabled s)
+    (persist : forall (n : Nat), P (tau n) -> Not (Q (tau n)) -> Or (P (tau (succ n))) (Q (tau (succ n))))
+    (finish : forall (s t : A), P s -> Not (Q s) -> step s t -> Q t)
+    (n : Nat) (hp : P (tau n)) : Not (Not (eventually A tau Q n)) :=
+  fun (never : Not (eventually A tau Q n)) =>
+    (fun (absent : forall (m : Nat), NatLe n m -> Not (Q (tau m))) =>
+      (fun (pending : forall (m : Nat), NatLe n m -> P (tau m)) =>
+        fair n (fun (k : Nat) (hk : NatLe n k) => ready (tau k) (pending k hk) (absent k hk)) Falsity
+          (fun (m : Nat) (hm : And (NatLe n m) (step (tau m) (tau (succ m)))) =>
+            absent (succ m) (natLe_step n m (and_left hm))
+              (finish (tau m) (tau (succ m)) (pending m (and_left hm)) (absent m (and_left hm)) (and_right hm))))
+      (natInd (fun (m : Nat) => NatLe n m -> P (tau m))
+        (fun (h : NatLe n zero) => @eq_subst Nat n zero (fun (x : Nat) => P (tau x)) (le_zero n h) hp)
+        (fun (m : Nat) (ih : NatLe n m -> P (tau m)) (h : NatLe n (succ m)) =>
+          le_succ_cases n m h (P (tau (succ m)))
+            (fun (e : Eq Nat n (succ m)) => @eq_subst Nat n (succ m) (fun (x : Nat) => P (tau x)) e hp)
+            (fun (l : NatLe n m) =>
+              persist m (ih l) (absent m l) (P (tau (succ m)))
+                (fun (p : P (tau (succ m))) => p)
+                (fun (q : Q (tau (succ m))) => absent (succ m) h q (P (tau (succ m))))))))
+    (fun (m : Nat) (le : NatLe n m) (q : Q (tau m)) =>
+      never (ex_intro (fun (x : Nat) => And (NatLe n x) (Q (tau x))) m (and_intro le q)))

@@ -1,0 +1,522 @@
+import NatExec
+import BulkCopyMem
+import NatLin
+
+# Port of FormLang/Sys/KGuest.lean (machine part) on native Nat: gas-metered
+# wordcode. `guest` takes a trusted byte in r0, word address in r1, length in
+# r2 and budget in r3, clobbers r16..19 and returns (success, byte) in r4..5.
+# `kgStep` and `kgInterpret` are Lean's `step` and `interpret` on native Nat
+# (Lean's literals 255 and 256 are `gN255` and `n256`).
+#
+# PROVED: dispatch_spec (kg_dispatch_spec), fetch_spec (kg_fetch_spec), loop_spec
+# (kg_loop_spec), guest_correct (kg_guest_correct), guest_isa (kg_guest_isa),
+# with the same costs and bounds. Restatements, all equivalent: Lean's
+# `l <= min n g` and `loads <= min r2 r3` are two separate bounds; Lean's
+# existentials over cost fields are a `Cost` with field bounds (KgLCv,
+# KgContract); `Ready` and `Output` are kgReady and kgOutput.
+
+def gr16 : Nat := add eight eight
+def gr17 : Nat := succ gr16
+def gr18 : Nat := succ gr17
+def gr19 : Nat := succ gr18
+def gN255 : Nat := pred n256
+def eleven : Nat := succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))
+
+# Lean `step`.
+def kgStep : Nat -> Nat -> ONat := fun (a op : Nat) =>
+  natRec (fun (x : Nat) => ONat) (osome a) (fun (o1 : Nat) (r1 : ONat) =>
+    natRec (fun (x : Nat) => ONat) (osome (natMod (add a one) n256)) (fun (o2 : Nat) (r2 : ONat) =>
+      natRec (fun (x : Nat) => ONat) (osome (natMod (add a gN255) n256)) (fun (o3 : Nat) (r3 : ONat) => onone) o2) o1) op
+def obindN : ONat -> (Nat -> ONat) -> ONat := fun (o : ONat) (k : Nat -> ONat) => onatRec (fun (x : ONat) => ONat) onone k o
+# Lean `interpret`: empty programs succeed even at zero gas.
+def kgInterp : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> ONat := fun (m : Nat -> Nat) (n : Nat) =>
+  natRec (fun (x : Nat) => Nat -> Nat -> Nat -> ONat) (fun (a p g : Nat) => osome a)
+    (fun (k : Nat) (r : Nat -> Nat -> Nat -> ONat) (a p g : Nat) =>
+      natRec (fun (x : Nat) => ONat) onone (fun (g1 : Nat) (u : ONat) => obindN (kgStep a (m p)) (fun (b : Nat) => r b (succ p) g1)) g) n
+def kgInterpret : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> ONat := fun (m : Nat -> Nat) (a p n g : Nat) => kgInterp m n a p g
+
+# Arithmetic on the byte.
+theorem kg_mod_small (n : Nat) : forall (m : Nat), Holds (leb (succ m) n) -> Eq Nat (natMod m n) m :=
+  natInd (fun (m : Nat) => Holds (leb (succ m) n) -> Eq Nat (natMod m n) m)
+    (fun (h : Holds (leb one n)) => eq_refl zero)
+    (fun (m : Nat) (ih : Holds (leb (succ m) n) -> Eq Nat (natMod m n) m) (h : Holds (leb (succ (succ m)) n)) =>
+      @eq_subst Nat m (natMod m n) (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) n) zero (succ z)) (succ m))
+        (@eq_symm Nat (natMod m n) m (ih (bn_leb_trans (succ m) (succ (succ m)) n (bn_leb_add (succ m) one) h)))
+        (@bn_pick_no Nat (beq (succ m) n) zero (succ m)
+          (@bn_beq_ne (succ m) n (fun (e : Eq Nat (succ m) n) =>
+            bn_leb_anti n n (bn_leb_refl n) (@eq_subst Nat (succ m) n (fun (z : Nat) => Holds (leb (succ z) n)) e h)))))
+theorem kg_mod_self (k : Nat) : Eq Nat (natMod (succ k) (succ k)) zero :=
+  @eq_subst Nat k (natMod k (succ k)) (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) (succ k)) zero (succ z)) zero)
+    (@eq_symm Nat (natMod k (succ k)) k (kg_mod_small (succ k) k (bn_leb_refl (succ k))))
+    (@bn_pick_yes Nat (beq (succ k) (succ k)) zero (succ k) (bn_beq_yes (succ k)))
+theorem kg_mod_add (k : Nat) : forall (m : Nat), Eq Nat (natMod (add (succ k) m) (succ k)) (natMod m (succ k)) :=
+  natInd (fun (m : Nat) => Eq Nat (natMod (add (succ k) m) (succ k)) (natMod m (succ k)))
+    (kg_mod_self k)
+    (fun (m : Nat) (ih : Eq Nat (natMod (add (succ k) m) (succ k)) (natMod m (succ k))) =>
+      @eq_congr Nat Nat (natMod (add (succ k) m) (succ k)) (natMod m (succ k)) (fun (z : Nat) => pick Nat (beq (succ z) (succ k)) zero (succ z)) ih)
+theorem kg_n256 : Eq Nat n256 (succ gN255) := eq_refl n256
+theorem kg_wrap_down (k : Nat) (hb : Holds (leb (succ (succ k)) n256)) : Eq Nat (natMod (add (succ k) gN255) n256) k :=
+  @eq_trans Nat (natMod (add (succ k) gN255) n256) (natMod k n256) k
+    (@eq_subst Nat (add n256 k) (add (succ k) gN255) (fun (z : Nat) => Eq Nat (natMod z n256) (natMod k n256))
+      (@eq_trans Nat (add n256 k) (add k n256) (add (succ k) gN255) (nat_add_comm n256 k) (@eq_symm Nat (add (succ k) gN255) (succ (add k gN255)) (bn_succ_add k gN255)))
+      (kg_mod_add gN255 k))
+    (kg_mod_small n256 k (bn_leb_trans (succ k) (succ (succ k)) n256 (bn_leb_add (succ k) one) hb))
+theorem kg_wrap_zero : Eq Nat (natMod (add zero gN255) n256) gN255 :=
+  @eq_trans Nat (natMod (add zero gN255) n256) (add zero gN255) gN255
+    (kg_mod_small n256 (add zero gN255) (@eq_subst Nat gN255 (add zero gN255) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (add zero gN255) gN255 (nat_zero_add gN255)) (bn_leb_refl n256)))
+    (nat_zero_add gN255)
+theorem kg_wrap_top : Eq Nat (natMod (add gN255 one) n256) zero := kg_mod_self gN255
+
+# Statement witnesses. Test zero before each subtraction.
+def kgReject : Stmt := sseq (sseq (sbasic (li two zero)) (sbasic (li four zero))) (sbasic (li five zero))
+def kgD4 : Stmt := sifz five (sbasic (li five gN255)) (sbasic (isub five five gr16))
+def kgD3 : Stmt := sseq (sbasic (isub gr18 gr18 gr16)) (sifz gr18 kgD4 kgReject)
+def kgD2b : Stmt := sifz gr19 (sbasic (li five zero)) (sbasic (iadd five five gr16))
+def kgD2 : Stmt := sseq (sbasic (isub gr19 gr17 five)) kgD2b
+def kgD1 : Stmt := sseq (sbasic (isub gr18 gr18 gr16)) (sifz gr18 kgD2 kgD3)
+def kgDispatch : Stmt := sifz gr18 sskip kgD1
+def kgFetchWord : Stmt :=
+  sseq (sseq (sseq (sbasic (ld gr18 one)) (sbasic (iadd one one gr16))) (sbasic (isub two two gr16))) (sbasic (isub three three gr16))
+def kgLoop : Stmt := swhile two (sifz three kgReject (sseq kgFetchWord kgDispatch))
+def kgInit : Stmt :=
+  sseq (sseq (sseq (sseq (sbasic (li gr16 one)) (sbasic (li gr17 gN255))) (sbasic (li four one))) (sbasic (li five zero))) (sbasic (iadd five zero five))
+def kgGuest : Stmt := sseq kgInit kgLoop
+
+def kgIsSomeN : ONat -> Nat := onatRec (fun (x : ONat) => Nat) zero (fun (v : Nat) => one)
+def kgOutput : MSt -> ONat -> Prop := fun (s : MSt) (v : ONat) => And (Eq Nat (sregs s four) (kgIsSomeN v)) (Eq Nat (sregs s five) (getD v zero))
+
+def kgReady : MSt -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s : MSt) (a p n g : Nat) =>
+  forall (R : Prop), (Holds (leb (succ a) n256) -> Eq Nat (sregs s five) a -> Eq Nat (sregs s one) p -> Eq Nat (sregs s two) n ->
+    Eq Nat (sregs s three) g -> Eq Nat (sregs s four) one -> Eq Nat (sregs s gr16) one -> Eq Nat (sregs s gr17) gN255 -> R) -> R
+theorem kgReady_mk {s : MSt} {a p n g : Nat} (byte : Holds (leb (succ a) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p)
+    (len : Eq Nat (sregs s two) n) (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one)
+    (h17 : Eq Nat (sregs s gr17) gN255) : kgReady s a p n g :=
+  fun (R : Prop) (f : Holds (leb (succ a) n256) -> Eq Nat (sregs s five) a -> Eq Nat (sregs s one) p -> Eq Nat (sregs s two) n ->
+    Eq Nat (sregs s three) g -> Eq Nat (sregs s four) one -> Eq Nat (sregs s gr16) one -> Eq Nat (sregs s gr17) gN255 -> R) => f byte acc ptr len gas ok h16 h17
+
+def kgStepPost : MSt -> Nat -> Nat -> Nat -> ONat -> Prop := fun (t : MSt) (p n g : Nat) (o : ONat) =>
+  onatRec (fun (x : ONat) => Prop) (And (Eq Nat (sregs t two) zero) (kgOutput t onone)) (fun (v : Nat) => kgReady t v p n g) o
+def kgDispPost : MSt -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s : MSt) (a p n g op : Nat) =>
+  Ex MSt (fun (t : MSt) => Ex Nat (fun (i : Nat) => Ex Nat (fun (b : Nat) =>
+    And (Eval kgDispatch s t (mk i zero zero b zero)) (And (Holds (leb i eleven)) (And (Holds (leb b seven))
+      (And (Eq (Nat -> Nat) (smem t) (smem s)) (kgStepPost t p n g (kgStep a op))))))))
+theorem kgDisp_pack {s t : MSt} {c : Cost} (a p n g op : Nat) (e : Eval kgDispatch s t c) (hc : Holds (costBeq c (mk (cInstr c) zero zero (cBranch c) zero)))
+    (hi : Holds (leb (cInstr c) eleven)) (hb : Holds (leb (cBranch c) seven)) (hm : Eq (Nat -> Nat) (smem t) (smem s))
+    (post : kgStepPost t p n g (kgStep a op)) : kgDispPost s a p n g op :=
+  fun (R : Prop) (k : forall (t2 : MSt), Ex Nat (fun (i : Nat) => Ex Nat (fun (b : Nat) =>
+    And (Eval kgDispatch s t2 (mk i zero zero b zero)) (And (Holds (leb i eleven)) (And (Holds (leb b seven))
+      (And (Eq (Nat -> Nat) (smem t2) (smem s)) (kgStepPost t2 p n g (kgStep a op))))))) -> R) =>
+    k t (fun (R2 : Prop) (k2 : forall (i : Nat), Ex Nat (fun (b : Nat) => And (Eval kgDispatch s t (mk i zero zero b zero)) (And (Holds (leb i eleven)) (And (Holds (leb b seven))
+      (And (Eq (Nat -> Nat) (smem t) (smem s)) (kgStepPost t p n g (kgStep a op)))))) -> R2) =>
+      k2 (cInstr c) (fun (R3 : Prop) (k3 : forall (b : Nat), And (Eval kgDispatch s t (mk (cInstr c) zero zero b zero)) (And (Holds (leb (cInstr c) eleven)) (And (Holds (leb b seven))
+        (And (Eq (Nat -> Nat) (smem t) (smem s)) (kgStepPost t p n g (kgStep a op))))) -> R3) =>
+        k3 (cBranch c) (@and_intro (Eval kgDispatch s t (mk (cInstr c) zero zero (cBranch c) zero)) (And (Holds (leb (cInstr c) eleven)) (And (Holds (leb (cBranch c) seven))
+          (And (Eq (Nat -> Nat) (smem t) (smem s)) (kgStepPost t p n g (kgStep a op)))))
+          (@eq_subst Cost c (mk (cInstr c) zero zero (cBranch c) zero) (fun (z : Cost) => Eval kgDispatch s t z) (costBeq_sound c (mk (cInstr c) zero zero (cBranch c) zero) hc) e)
+          (@and_intro (Holds (leb (cInstr c) eleven)) (And (Holds (leb (cBranch c) seven)) (And (Eq (Nat -> Nat) (smem t) (smem s)) (kgStepPost t p n g (kgStep a op)))) hi
+            (@and_intro (Holds (leb (cBranch c) seven)) (And (Eq (Nat -> Nat) (smem t) (smem s)) (kgStepPost t p n g (kgStep a op))) hb
+              (@and_intro (Eq (Nat -> Nat) (smem t) (smem s)) (kgStepPost t p n g (kgStep a op)) hm post))))))
+
+theorem kg_nz {x k : Nat} (h : Eq Nat x (succ k)) : Not (Eq Nat x zero) :=
+  fun (e : Eq Nat x zero) => nat_succ_ne_zero k (@eq_trans Nat (succ k) x zero (@eq_symm Nat x (succ k) h) e)
+theorem kg_sub_one {x y k : Nat} (hx : Eq Nat x (succ k)) (hy : Eq Nat y one) : Eq Nat (natSub x y) k :=
+  @eq_subst Nat one y (fun (w : Nat) => Eq Nat (natSub x w) k) (@eq_symm Nat y one hy)
+    (@eq_subst Nat (succ k) x (fun (w : Nat) => Eq Nat (natSub w one) k) (@eq_symm Nat x (succ k) hx) (eq_refl k))
+
+theorem kg_ez {r : Nat} {s1 : Stmt} {st st2 : MSt} {c : Cost} (t1 : Stmt) (hz : Eq Nat (sregs st r) zero) (h : Eval s1 st st2 c) :
+    Eval (sifz r s1 t1) st st2 (costAdd brC c) := @eval_ifz_z r s1 t1 st st2 c hz h
+theorem kg_enz {r : Nat} {t1 : Stmt} {st st2 : MSt} {c : Cost} (s1 : Stmt) (hz : Not (Eq Nat (sregs st r) zero)) (h : Eval t1 st st2 c) :
+    Eval (sifz r s1 t1) st st2 (costAdd (costAdd brC c) brC) := @eval_ifz_nz r s1 t1 st st2 c hz h
+theorem kg_disp0 (s : MSt) (a p n g : Nat) (h : kgReady s a p n g) (ho : Eq Nat (sregs s gr18) zero) : kgDispPost s a p n g zero :=
+  kgDisp_pack a p n g zero (kg_ez kgD1 ho (eval_skip s)) decide decide decide (eq_refl (smem s)) h
+
+theorem kg_add_one {x y z : Nat} (hx : Eq Nat x z) (hy : Eq Nat y one) : Eq Nat (add x y) (succ z) :=
+  @eq_subst Nat one y (fun (w : Nat) => Eq Nat (add x w) (succ z)) (@eq_symm Nat y one hy) (@eq_congr Nat Nat x z succ hx)
+theorem kg_rn (st : MSt) (r : Nat) (e : Not (Eq Nat (sregs st r) zero)) : Not (Eq Nat (sregs st r) zero) := e
+theorem kg_as {s t : MSt} {c : Cost} (D : Stmt) (e : Eval D s t c) : Eval D s t c := e
+theorem kg_r {v : Nat} (st : MSt) (r : Nat) (e : Eq Nat (sregs st r) v) : Eq Nat (sregs st r) v := e
+theorem kg_n_alt (k j : Nat) : Eq Nat (add (succ k) j) (add (succ j) k) :=
+  @eq_trans Nat (add (succ k) j) (succ (add k j)) (add (succ j) k) (bn_succ_add k j)
+    (@eq_trans Nat (succ (add k j)) (succ (add j k)) (add (succ j) k) (@eq_congr Nat Nat (add k j) (add j k) succ (nat_add_comm k j))
+      (@eq_symm Nat (add (succ j) k) (succ (add j k)) (bn_succ_add j k)))
+theorem kg_sub_k (k j : Nat) : Eq Nat (natSub (add (succ k) j) k) (succ j) :=
+  @eq_subst Nat (add (succ j) k) (add (succ k) j) (fun (z : Nat) => Eq Nat (natSub z k) (succ j)) (@eq_symm Nat (add (succ k) j) (add (succ j) k) (kg_n_alt k j)) (bn_add_sub k (succ j))
+theorem kg_sub_pos (a b : Nat) (h : Holds (leb (succ a) b)) : Not (Eq Nat (natSub b a) zero) :=
+  bn_leb_ex (succ a) b h (Not (Eq Nat (natSub b a) zero))
+    (fun (k : Nat) (e : Eq Nat b (add (succ a) k)) =>
+      @kg_nz (natSub b a) k (@eq_subst Nat (add (succ a) k) b (fun (z : Nat) => Eq Nat (natSub z a) (succ k)) (@eq_symm Nat b (add (succ a) k) e) (kg_sub_k a k)))
+# A byte other than 255 is below 255.
+theorem kg_below (a : Nat) (byte : Holds (leb (succ a) n256)) (ne : Eq Bit (beq a gN255) no) : Holds (leb (succ (succ a)) n256) :=
+  @eq_subst Bit (leb (succ a) n256) (leb (succ (succ a)) n256) Holds
+    (@eq_symm Bit (leb (succ (succ a)) n256) (leb (succ a) n256)
+      (bn_leb_succ_ne (succ a) n256 (fun (e : Eq Nat (succ a) n256) =>
+        yes_ne_no (@eq_subst Nat gN255 a (fun (z : Nat) => Eq Bit (beq a z) no) (@eq_symm Nat a gN255 (@eq_congr Nat Nat (succ a) n256 pred e)) ne (fun (b : Bit) => Same yes b) (@eq_symm Bit (beq a a) yes (bn_beq_yes a))))))
+    byte
+
+def kgB18 : Basic := isub gr18 gr18 gr16
+def kgB19 : Basic := isub gr19 gr17 five
+
+theorem kg_acc (t : MSt) (x v : Nat) (e0 : Eq Nat (sregs t five) x) (ev : Eq Nat x v) : Eq Nat (sregs t five) v := @eq_trans Nat (sregs t five) x v e0 ev
+def kgS2 : MSt -> MSt := fun (s : MSt) => execB kgB19 (execB kgB18 s)
+theorem kg_disp1_top (s : MSt) (p n g : Nat) (ho : Eq Nat (sregs s gr18) (succ zero)) (acc2 : Eq Nat (sregs s five) gN255) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n) (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) :
+    kgDispPost s gN255 p n g one :=
+  kgDisp_pack gN255 p n g one
+    (kg_as kgDispatch (kg_enz sskip (kg_nz ho) (eval_seq (eval_basic kgB18 s)
+      (kg_ez kgD3 (@kg_r zero (execB kgB18 s) gr18 (kg_sub_one ho h16)) (eval_seq (eval_basic kgB19 (execB kgB18 s))
+        (kg_ez (sbasic (iadd five five gr16))
+          (@kg_r zero (kgS2 s) gr19
+            (@eq_subst Nat gN255 (sregs s gr17) (fun (z : Nat) => Eq Nat (natSub z (sregs s five)) zero) (@eq_symm Nat (sregs s gr17) gN255 h17)
+              (@eq_subst Nat gN255 (sregs s five) (fun (z : Nat) => Eq Nat (natSub gN255 z) zero) (@eq_symm Nat (sregs s five) gN255 acc2) (eq_refl zero))))
+          (eval_basic (li five zero) (kgS2 s))))))))
+    decide decide decide (eq_refl (smem s))
+    (@kgReady_mk (execB (li five zero) (kgS2 s)) (natMod (add gN255 one) n256) p n g
+      (@eq_subst Nat zero (natMod (add gN255 one) n256) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (natMod (add gN255 one) n256) zero kg_wrap_top) decide)
+      (kg_acc (execB (li five zero) (kgS2 s)) zero (natMod (add gN255 one) n256) (eq_refl zero) (@eq_symm Nat (natMod (add gN255 one) n256) zero kg_wrap_top)) ptr len gas ok h16 h17)
+theorem kg_disp1_lt (s : MSt) (a p n g : Nat) (ho : Eq Nat (sregs s gr18) (succ zero)) (lt : Holds (leb (succ (succ a)) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n) (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) :
+    kgDispPost s a p n g one :=
+  kgDisp_pack a p n g one
+    (kg_as kgDispatch (kg_enz sskip (kg_nz ho) (eval_seq (eval_basic kgB18 s)
+      (kg_ez kgD3 (@kg_r zero (execB kgB18 s) gr18 (kg_sub_one ho h16)) (eval_seq (eval_basic kgB19 (execB kgB18 s))
+        (kg_enz (sbasic (li five zero))
+          (kg_rn (kgS2 s) gr19
+            (@eq_subst Nat gN255 (sregs s gr17) (fun (z : Nat) => Not (Eq Nat (natSub z (sregs s five)) zero)) (@eq_symm Nat (sregs s gr17) gN255 h17)
+              (@eq_subst Nat a (sregs s five) (fun (z : Nat) => Not (Eq Nat (natSub gN255 z) zero)) (@eq_symm Nat (sregs s five) a acc) (kg_sub_pos a gN255 lt))))
+          (eval_basic (iadd five five gr16) (kgS2 s))))))))
+    decide decide decide (eq_refl (smem s))
+    (@kgReady_mk (execB (iadd five five gr16) (kgS2 s)) (natMod (add a one) n256) p n g
+      (@eq_subst Nat (succ a) (natMod (add a one) n256) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (natMod (succ a) n256) (succ a) (kg_mod_small n256 (succ a) lt)) lt)
+      (kg_acc (execB (iadd five five gr16) (kgS2 s)) (succ a) (natMod (add a one) n256) (kg_add_one acc h16) (@eq_symm Nat (natMod (succ a) n256) (succ a) (kg_mod_small n256 (succ a) lt)))
+      ptr len gas ok h16 h17)
+theorem kg_disp1 (s : MSt) (a p n g : Nat) (h : kgReady s a p n g) (ho : Eq Nat (sregs s gr18) (succ zero)) : kgDispPost s a p n g one :=
+  h (kgDispPost s a p n g one)
+    (fun (byte : Holds (leb (succ a) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n)
+         (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+      bn_bit_cases (beq a gN255) (kgDispPost s a p n g one)
+        (fun (y : Eq Bit (beq a gN255) yes) =>
+          @eq_subst Nat gN255 a (fun (z : Nat) => Eq Nat (sregs s five) z -> kgDispPost s z p n g one)
+            (@eq_symm Nat a gN255 (beq_sound a gN255 y))
+            (fun (acc2 : Eq Nat (sregs s five) gN255) => kg_disp1_top s p n g ho acc2 ptr len gas ok h16 h17) acc)
+        (fun (nn : Eq Bit (beq a gN255) no) => kg_disp1_lt s a p n g ho (kg_below a byte nn) acc ptr len gas ok h16 h17))
+
+def kgS3 : MSt -> MSt := fun (s : MSt) => execB kgB18 (execB kgB18 s)
+theorem kg_disp2_zero (s : MSt) (p n g : Nat) (ho : Eq Nat (sregs s gr18) (succ (succ zero))) (acc : Eq Nat (sregs s five) zero) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n) (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) :
+    kgDispPost s zero p n g two :=
+  kgDisp_pack zero p n g two
+    (kg_as kgDispatch (kg_enz sskip (kg_nz ho) (eval_seq (eval_basic kgB18 s)
+      (kg_enz kgD2 (kg_nz (@kg_r (succ zero) (execB kgB18 s) gr18 (kg_sub_one ho h16))) (eval_seq (eval_basic kgB18 (execB kgB18 s))
+        (kg_ez kgReject (@kg_r zero (kgS3 s) gr18 (kg_sub_one (@kg_r (succ zero) (execB kgB18 s) gr18 (kg_sub_one ho h16)) h16))
+          (kg_ez (sbasic (isub five five gr16)) (@kg_r zero (kgS3 s) five acc) (eval_basic (li five gN255) (kgS3 s)))))))))
+    decide decide decide (eq_refl (smem s))
+    (@kgReady_mk (execB (li five gN255) (kgS3 s)) (natMod (add zero gN255) n256) p n g
+      (@eq_subst Nat gN255 (natMod (add zero gN255) n256) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (natMod (add zero gN255) n256) gN255 kg_wrap_zero) (bn_leb_refl n256))
+      (kg_acc (execB (li five gN255) (kgS3 s)) gN255 (natMod (add zero gN255) n256) (eq_refl gN255) (@eq_symm Nat (natMod (add zero gN255) n256) gN255 kg_wrap_zero))
+      ptr len gas ok h16 h17)
+theorem kg_disp2_succ (s : MSt) (k p n g : Nat) (ho : Eq Nat (sregs s gr18) (succ (succ zero))) (byte : Holds (leb (succ (succ k)) n256)) (acc : Eq Nat (sregs s five) (succ k)) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n) (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) :
+    kgDispPost s (succ k) p n g two :=
+  kgDisp_pack (succ k) p n g two
+    (kg_as kgDispatch (kg_enz sskip (kg_nz ho) (eval_seq (eval_basic kgB18 s)
+      (kg_enz kgD2 (kg_nz (@kg_r (succ zero) (execB kgB18 s) gr18 (kg_sub_one ho h16))) (eval_seq (eval_basic kgB18 (execB kgB18 s))
+        (kg_ez kgReject (@kg_r zero (kgS3 s) gr18 (kg_sub_one (@kg_r (succ zero) (execB kgB18 s) gr18 (kg_sub_one ho h16)) h16))
+          (kg_enz (sbasic (li five gN255)) (kg_nz (@kg_r (succ k) (kgS3 s) five acc)) (eval_basic (isub five five gr16) (kgS3 s)))))))))
+    decide decide decide (eq_refl (smem s))
+    (@kgReady_mk (execB (isub five five gr16) (kgS3 s)) (natMod (add (succ k) gN255) n256) p n g
+      (@eq_subst Nat k (natMod (add (succ k) gN255) n256) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (natMod (add (succ k) gN255) n256) k (kg_wrap_down k byte))
+        (bn_leb_trans (succ k) (succ (succ k)) n256 (bn_leb_add (succ k) one) byte))
+      (kg_acc (execB (isub five five gr16) (kgS3 s)) k (natMod (add (succ k) gN255) n256) (kg_sub_one acc h16) (@eq_symm Nat (natMod (add (succ k) gN255) n256) k (kg_wrap_down k byte)))
+      ptr len gas ok h16 h17)
+theorem kg_disp2 (s : MSt) (p n g : Nat) : forall (a : Nat), kgReady s a p n g -> Eq Nat (sregs s gr18) (succ (succ zero)) -> kgDispPost s a p n g two :=
+  natInd (fun (a : Nat) => kgReady s a p n g -> Eq Nat (sregs s gr18) (succ (succ zero)) -> kgDispPost s a p n g two)
+    (fun (h : kgReady s zero p n g) (ho : Eq Nat (sregs s gr18) (succ (succ zero))) =>
+      h (kgDispPost s zero p n g two)
+        (fun (byte : Holds (leb (succ zero) n256)) (acc : Eq Nat (sregs s five) zero) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n)
+             (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+          kg_disp2_zero s p n g ho acc ptr len gas ok h16 h17))
+    (fun (k : Nat) (ih : kgReady s k p n g -> Eq Nat (sregs s gr18) (succ (succ zero)) -> kgDispPost s k p n g two) (h : kgReady s (succ k) p n g) (ho : Eq Nat (sregs s gr18) (succ (succ zero))) =>
+      h (kgDispPost s (succ k) p n g two)
+        (fun (byte : Holds (leb (succ (succ k)) n256)) (acc : Eq Nat (sregs s five) (succ k)) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n)
+             (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+          kg_disp2_succ s k p n g ho byte acc ptr len gas ok h16 h17))
+
+def kgRj : MSt -> MSt := fun (u : MSt) => execB (li five zero) (execB (li four zero) (execB (li two zero) u))
+theorem kg_reject_eval (u : MSt) : Eval kgReject u (kgRj u) (costAdd (costAdd (bcost (li two zero)) (bcost (li four zero))) (bcost (li five zero))) :=
+  eval_seq (eval_seq (eval_basic (li two zero) u) (eval_basic (li four zero) (execB (li two zero) u))) (eval_basic (li five zero) (execB (li four zero) (execB (li two zero) u)))
+theorem kg_reject_post (u : MSt) (p n g : Nat) : kgStepPost (kgRj u) p n g onone :=
+  @and_intro (Eq Nat (sregs (kgRj u) two) zero) (kgOutput (kgRj u) onone) (eq_refl zero)
+    (@and_intro (Eq Nat (sregs (kgRj u) four) zero) (Eq Nat (sregs (kgRj u) five) zero) (eq_refl zero) (eq_refl zero))
+theorem kg_disp3 (s : MSt) (o a p n g : Nat) (h : kgReady s a p n g) (ho : Eq Nat (sregs s gr18) (succ (succ (succ o)))) : kgDispPost s a p n g (succ (succ (succ o))) :=
+  h (kgDispPost s a p n g (succ (succ (succ o))))
+    (fun (byte : Holds (leb (succ a) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) n)
+         (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+      kgDisp_pack a p n g (succ (succ (succ o)))
+        (kg_as kgDispatch (kg_enz sskip (kg_nz ho) (eval_seq (eval_basic kgB18 s)
+          (kg_enz kgD2 (kg_nz (@kg_r (succ (succ o)) (execB kgB18 s) gr18 (kg_sub_one ho h16))) (eval_seq (eval_basic kgB18 (execB kgB18 s))
+            (kg_enz kgD4 (kg_nz (@kg_r (succ o) (kgS3 s) gr18 (kg_sub_one (@kg_r (succ (succ o)) (execB kgB18 s) gr18 (kg_sub_one ho h16)) h16)))
+              (kg_reject_eval (kgS3 s))))))))
+        decide decide decide (eq_refl (smem s)) (kg_reject_post (kgS3 s) p n g))
+
+def KgDispM : MSt -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s : MSt) (a p n g op : Nat) =>
+  kgReady s a p n g -> Eq Nat (sregs s gr18) op -> kgDispPost s a p n g op
+# Lean `dispatch_spec`.
+theorem kg_dispatch_spec (s : MSt) (a p n g : Nat) : forall (op : Nat), KgDispM s a p n g op :=
+  natInd (KgDispM s a p n g) (kg_disp0 s a p n g)
+    (fun (o1 : Nat) (i1 : KgDispM s a p n g o1) =>
+      natInd (fun (x : Nat) => KgDispM s a p n g (succ x)) (kg_disp1 s a p n g)
+        (fun (o2 : Nat) (i2 : KgDispM s a p n g (succ o2)) =>
+          natInd (fun (x : Nat) => KgDispM s a p n g (succ (succ x))) (fun (h : kgReady s a p n g) (ho : Eq Nat (sregs s gr18) (succ (succ zero))) => kg_disp2 s p n g a h ho)
+            (fun (o3 : Nat) (i3 : KgDispM s a p n g (succ (succ o3))) => kg_disp3 s o3 a p n g) o2) o1)
+
+theorem kg_reg (t : MSt) (r x v : Nat) (e0 : Eq Nat (sregs t r) x) (ev : Eq Nat x v) : Eq Nat (sregs t r) v := @eq_trans Nat (sregs t r) x v e0 ev
+def kgFv : MSt -> MSt := fun (s : MSt) => srun kgFetchWord s
+def KgFetchOk : MSt -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s : MSt) (a p n g : Nat) =>
+  And (Eval kgFetchWord s (kgFv s) (mk four one zero zero zero)) (And (kgReady (kgFv s) a (succ p) n g)
+    (And (Eq Nat (sregs (kgFv s) gr18) (smem s p)) (Eq (Nat -> Nat) (smem (kgFv s)) (smem s))))
+# Lean `fetch_spec`, with the fetched state named.
+theorem kg_fetch_spec (s : MSt) (a p n g : Nat) (h : kgReady s a p (succ n) (succ g)) : KgFetchOk s a p n g :=
+  h (KgFetchOk s a p n g)
+    (fun (byte : Holds (leb (succ a) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) (succ n))
+         (gas : Eq Nat (sregs s three) (succ g)) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+      @and_intro (Eval kgFetchWord s (kgFv s) (mk four one zero zero zero)) (And (kgReady (kgFv s) a (succ p) n g)
+          (And (Eq Nat (sregs (kgFv s) gr18) (smem s p)) (Eq (Nat -> Nat) (smem (kgFv s)) (smem s))))
+        (straight_eval kgFetchWord (eq_refl yes) s)
+        (@and_intro (kgReady (kgFv s) a (succ p) n g) (And (Eq Nat (sregs (kgFv s) gr18) (smem s p)) (Eq (Nat -> Nat) (smem (kgFv s)) (smem s)))
+          (@kgReady_mk (kgFv s) a (succ p) n g byte acc
+            (kg_reg (kgFv s) one (add (sregs s one) (sregs s gr16)) (succ p) (eq_refl (add (sregs s one) (sregs s gr16))) (kg_add_one ptr h16))
+            (kg_reg (kgFv s) two (natSub (sregs s two) (sregs s gr16)) n (eq_refl (natSub (sregs s two) (sregs s gr16))) (kg_sub_one len h16))
+            (kg_reg (kgFv s) three (natSub (sregs s three) (sregs s gr16)) g (eq_refl (natSub (sregs s three) (sregs s gr16))) (kg_sub_one gas h16))
+            ok h16 h17)
+          (@and_intro (Eq Nat (sregs (kgFv s) gr18) (smem s p)) (Eq (Nat -> Nat) (smem (kgFv s)) (smem s))
+            (kg_reg (kgFv s) gr18 (smem s (sregs s one)) (smem s p) (eq_refl (smem s (sregs s one))) (@eq_congr Nat Nat (sregs s one) p (smem s) ptr))
+            (eq_refl (smem s)))))
+
+def kgONatInd : forall (C : ONat -> Prop), C onone -> (forall (n : Nat), C (osome n)) -> forall (o : ONat), C o := %rec
+def n19 : Nat := add eight eleven
+def kgBody : Stmt := sifz three kgReject (sseq kgFetchWord kgDispatch)
+def KgLCv : MSt -> MSt -> Cost -> ONat -> Nat -> Nat -> Prop := fun (s t : MSt) (c : Cost) (v : ONat) (n g : Nat) =>
+  forall (R : Prop), (Eq (Nat -> Nat) (smem t) (smem s) -> kgOutput t v -> Eq Nat (cStore c) zero -> Eq Nat (cFlush c) zero ->
+    Holds (leb (cLoad c) n) -> Holds (leb (cLoad c) g) -> Holds (leb (cInstr c) (add (mul n19 (cLoad c)) seven)) ->
+    Holds (leb (cBranch c) (add (mul eleven (cLoad c)) four)) -> R) -> R
+def KgLC : MSt -> MSt -> Cost -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s t : MSt) (c : Cost) (a p n g : Nat) =>
+  KgLCv s t c (kgInterpret (smem s) a p n g) n g
+theorem kg_lc_mk {s t : MSt} {c : Cost} (a p n g : Nat) (hm : Eq (Nat -> Nat) (smem t) (smem s)) (ho : kgOutput t (kgInterpret (smem s) a p n g))
+    (hs : Eq Nat (cStore c) zero) (hf : Eq Nat (cFlush c) zero) (hn : Holds (leb (cLoad c) n)) (hg : Holds (leb (cLoad c) g))
+    (hi : Holds (leb (cInstr c) (add (mul n19 (cLoad c)) seven))) (hb : Holds (leb (cBranch c) (add (mul eleven (cLoad c)) four))) : KgLC s t c a p n g :=
+  fun (R : Prop) (k : Eq (Nat -> Nat) (smem t) (smem s) -> kgOutput t (kgInterpret (smem s) a p n g) -> Eq Nat (cStore c) zero -> Eq Nat (cFlush c) zero ->
+    Holds (leb (cLoad c) n) -> Holds (leb (cLoad c) g) -> Holds (leb (cInstr c) (add (mul n19 (cLoad c)) seven)) ->
+    Holds (leb (cBranch c) (add (mul eleven (cLoad c)) four)) -> R) => k hm ho hs hf hn hg hi hb
+def KgLP : MSt -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s : MSt) (a p n g : Nat) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval kgLoop s t c) (KgLC s t c a p n g)))
+theorem kg_lp_intro {s t : MSt} {c : Cost} (a p n g : Nat) (e : Eval kgLoop s t c) (h : KgLC s t c a p n g) : KgLP s a p n g :=
+  fun (R : Prop) (k : forall (t2 : MSt), Ex Cost (fun (c2 : Cost) => And (Eval kgLoop s t2 c2) (KgLC s t2 c2 a p n g)) -> R) =>
+    k t (fun (R2 : Prop) (k2 : forall (c2 : Cost), And (Eval kgLoop s t c2) (KgLC s t c2 a p n g) -> R2) =>
+      k2 c (@and_intro (Eval kgLoop s t c) (KgLC s t c a p n g) e h))
+
+theorem kg_lp_mk {s t : MSt} {c : Cost} (a p n g : Nat) (e : Eval kgLoop s t c) (hm : Eq (Nat -> Nat) (smem t) (smem s)) (ho : kgOutput t (kgInterpret (smem s) a p n g))
+    (hs : Eq Nat (cStore c) zero) (hf : Eq Nat (cFlush c) zero) (hn : Holds (leb (cLoad c) n)) (hg : Holds (leb (cLoad c) g))
+    (hi : Holds (leb (cInstr c) (add (mul n19 (cLoad c)) seven))) (hb : Holds (leb (cBranch c) (add (mul eleven (cLoad c)) four))) : KgLP s a p n g :=
+  kg_lp_intro a p n g e (@kg_lc_mk s t c a p n g hm ho hs hf hn hg hi hb)
+# Empty span.
+theorem kg_loop_zero (s : MSt) (a p g : Nat) (h : kgReady s a p zero g) : KgLP s a p zero g :=
+  h (KgLP s a p zero g)
+    (fun (byte : Holds (leb (succ a) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) zero)
+         (gas : Eq Nat (sregs s three) g) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+      kg_lp_mk a p zero g (@eval_w_z two kgBody s len)
+        (eq_refl (smem s)) (@and_intro (Eq Nat (sregs s four) one) (Eq Nat (sregs s five) a) ok acc)
+          (eq_refl zero) (eq_refl zero) decide decide decide decide)
+# Exhausted gas on a nonempty span.
+theorem kg_loop_nogas (s : MSt) (a p n : Nat) (h : kgReady s a p (succ n) zero) : KgLP s a p (succ n) zero :=
+  h (KgLP s a p (succ n) zero)
+    (fun (byte : Holds (leb (succ a) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) (succ n))
+         (gas : Eq Nat (sregs s three) zero) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+      kg_lp_mk a p (succ n) zero (eval_w_nz (kg_nz len) (kg_ez (sseq kgFetchWord kgDispatch) gas (kg_reject_eval s)) (@eval_w_z two kgBody (kgRj s) (eq_refl zero)))
+        (eq_refl (smem s)) (@and_right (Eq Nat (sregs (kgRj s) two) zero) (kgOutput (kgRj s) onone) (kg_reject_post s p (succ n) zero))
+          (eq_refl zero) (eq_refl zero) decide decide decide decide)
+
+def KgDB : MSt -> Nat -> Nat -> Nat -> Nat -> Nat -> MSt -> Nat -> Nat -> Prop := fun (s : MSt) (a p n g op : Nat) (u : MSt) (i b : Nat) =>
+  And (Eval kgDispatch s u (mk i zero zero b zero)) (And (Holds (leb i eleven)) (And (Holds (leb b seven))
+      (And (Eq (Nat -> Nat) (smem u) (smem s)) (kgStepPost u p n g (kgStep a op)))))
+def KgDK : MSt -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop -> Prop := fun (s : MSt) (a p n g op : Nat) (R : Prop) =>
+  forall (u0 : MSt) (i0 b0 : Nat), Eval kgDispatch s u0 (mk i0 zero zero b0 zero) -> Holds (leb i0 eleven) -> Holds (leb b0 seven) ->
+      Eq (Nat -> Nat) (smem u0) (smem s) -> kgStepPost u0 p n g (kgStep a op) -> R
+theorem kg_and5 (A B C D E R : Prop) (h : And A (And B (And C (And D E)))) (k : A -> B -> C -> D -> E -> R) : R :=
+  h R (fun (x : A) (h4 : And B (And C (And D E))) => h4 R (fun (y : B) (h5 : And C (And D E)) => h5 R (fun (z : C) (h6 : And D E) => h6 R (fun (w : D) (v : E) => k x y z w v))))
+theorem kg_db_elim (s : MSt) (a p n g op : Nat) (R : Prop) (k : KgDK s a p n g op R) (u : MSt) (i b : Nat) (h : KgDB s a p n g op u i b) : R :=
+  kg_and5 (Eval kgDispatch s u (mk i zero zero b zero)) (Holds (leb i eleven)) (Holds (leb b seven)) (Eq (Nat -> Nat) (smem u) (smem s)) (kgStepPost u p n g (kgStep a op)) R h (k u i b)
+theorem kgDisp_elim (s : MSt) (a p n g op : Nat) (R : Prop) (d : kgDispPost s a p n g op) (k : KgDK s a p n g op R) : R :=
+  d R (fun (u : MSt) (h1 : Ex Nat (fun (i : Nat) => Ex Nat (fun (b : Nat) => KgDB s a p n g op u i b))) =>
+    h1 R (fun (i : Nat) (h2 : Ex Nat (fun (b : Nat) => KgDB s a p n g op u i b)) =>
+      h2 R (fun (b : Nat) (h3 : KgDB s a p n g op u i b) => kg_db_elim s a p n g op R k u i b h3)))
+
+# A loop run from u whose memory and output are measured against s.
+def KgRest : MSt -> MSt -> ONat -> Nat -> Nat -> Prop := fun (u s : MSt) (v : ONat) (n g : Nat) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval kgLoop u t c) (KgLCv s t c v n g)))
+theorem kg_rest_intro {u t : MSt} {c : Cost} (s : MSt) (v : ONat) (n g : Nat) (e : Eval kgLoop u t c) (h : KgLCv s t c v n g) : KgRest u s v n g :=
+  fun (R : Prop) (k : forall (t2 : MSt), Ex Cost (fun (c2 : Cost) => And (Eval kgLoop u t2 c2) (KgLCv s t2 c2 v n g)) -> R) =>
+    k t (fun (R2 : Prop) (k2 : forall (c2 : Cost), And (Eval kgLoop u t c2) (KgLCv s t c2 v n g) -> R2) =>
+      k2 c (@and_intro (Eval kgLoop u t c) (KgLCv s t c v n g) e h))
+theorem kg_rest_elim {u s : MSt} {v : ONat} {n g : Nat} (R : Prop) (h : KgRest u s v n g) (k : forall (t : MSt) (c : Cost), Eval kgLoop u t c -> KgLCv s t c v n g -> R) : R :=
+  h R (fun (t : MSt) (h1 : Ex Cost (fun (c : Cost) => And (Eval kgLoop u t c) (KgLCv s t c v n g))) =>
+    h1 R (fun (c : Cost) (h2 : And (Eval kgLoop u t c) (KgLCv s t c v n g)) =>
+      h2 R (fun (e : Eval kgLoop u t c) (l : KgLCv s t c v n g) => k t c e l)))
+def KgLoopIH : Nat -> Prop := fun (n : Nat) => forall (s : MSt) (a p g : Nat), kgReady s a p n g -> KgLP s a p n g
+def KgRestM : MSt -> MSt -> Nat -> Nat -> Nat -> ONat -> Prop := fun (s u : MSt) (p n g : Nat) (o : ONat) =>
+  kgStepPost u (succ p) n g o -> KgRest u s (obindN o (fun (b : Nat) => kgInterp (smem s) n b (succ p) g)) n g
+# After one dispatch: rejection leaves a zero-length tail, otherwise recurse.
+theorem kg_rest (s u : MSt) (p n g : Nat) (ih : KgLoopIH n) (mu : Eq (Nat -> Nat) (smem u) (smem s)) : forall (o : ONat), KgRestM s u p n g o :=
+  kgONatInd (KgRestM s u p n g)
+    (fun (post : And (Eq Nat (sregs u two) zero) (kgOutput u onone)) =>
+      kg_rest_intro s onone n g (@eval_w_z two kgBody u (@and_left (Eq Nat (sregs u two) zero) (kgOutput u onone) post))
+        (fun (R : Prop) (k : Eq (Nat -> Nat) (smem u) (smem s) -> kgOutput u onone -> Eq Nat (cStore brC) zero -> Eq Nat (cFlush brC) zero ->
+            Holds (leb (cLoad brC) n) -> Holds (leb (cLoad brC) g) -> Holds (leb (cInstr brC) (add (mul n19 (cLoad brC)) seven)) ->
+            Holds (leb (cBranch brC) (add (mul eleven (cLoad brC)) four)) -> R) =>
+          k mu (@and_right (Eq Nat (sregs u two) zero) (kgOutput u onone) post) (eq_refl zero) (eq_refl zero) decide decide decide decide))
+    (fun (x : Nat) (post : kgReady u x (succ p) n g) =>
+      ih u x (succ p) g post (KgRest u s (kgInterp (smem s) n x (succ p) g) n g)
+        (fun (t : MSt) (h1 : Ex Cost (fun (c : Cost) => And (Eval kgLoop u t c) (KgLC u t c x (succ p) n g))) =>
+          h1 (KgRest u s (kgInterp (smem s) n x (succ p) g) n g)
+            (fun (c : Cost) (h2 : And (Eval kgLoop u t c) (KgLC u t c x (succ p) n g)) =>
+              h2 (KgRest u s (kgInterp (smem s) n x (succ p) g) n g)
+                (fun (e : Eval kgLoop u t c) (l : KgLC u t c x (succ p) n g) =>
+                  l (KgRest u s (kgInterp (smem s) n x (succ p) g) n g)
+                    (fun (hm : Eq (Nat -> Nat) (smem t) (smem u)) (ho : kgOutput t (kgInterpret (smem u) x (succ p) n g)) (hs : Eq Nat (cStore c) zero) (hf : Eq Nat (cFlush c) zero)
+                         (hn : Holds (leb (cLoad c) n)) (hg : Holds (leb (cLoad c) g)) (hi : Holds (leb (cInstr c) (add (mul n19 (cLoad c)) seven)))
+                         (hb : Holds (leb (cBranch c) (add (mul eleven (cLoad c)) four))) =>
+                      kg_rest_intro s (kgInterp (smem s) n x (succ p) g) n g e
+                        (fun (R : Prop) (k : Eq (Nat -> Nat) (smem t) (smem s) -> kgOutput t (kgInterp (smem s) n x (succ p) g) -> Eq Nat (cStore c) zero -> Eq Nat (cFlush c) zero ->
+                            Holds (leb (cLoad c) n) -> Holds (leb (cLoad c) g) -> Holds (leb (cInstr c) (add (mul n19 (cLoad c)) seven)) ->
+                            Holds (leb (cBranch c) (add (mul eleven (cLoad c)) four)) -> R) =>
+                          k (@eq_trans (Nat -> Nat) (smem t) (smem u) (smem s) hm mu)
+                            (@eq_subst (Nat -> Nat) (smem u) (smem s) (fun (z : Nat -> Nat) => kgOutput t (kgInterpret z x (succ p) n g)) mu ho)
+                            hs hf hn hg hi hb))))))
+
+# Cost arithmetic for one loop iteration.
+theorem kg_lk (k x B : Nat) (h : Le x B) : Le (add k x) (add B k) :=
+  rw_le (add x k) (add B k) (add k x) (add B k) (add_comm x k) (eq_refl (add B k)) (add_le_add_r x B h k)
+theorem kg_l2 (x j A B : Nat) (hx : Le x A) (hj : Le j B) : Le (add x j) (add B A) :=
+  rw_le (add x j) (add A B) (add x j) (add B A) (eq_refl (add x j)) (add_comm A B) (add_le_add x A j B hx hj)
+def kgStepC : Nat -> Nat -> Cost := fun (i b : Nat) =>
+  costAdd (costAdd brC (costAdd (costAdd brC (costAdd (mk four one zero zero zero) (mk i zero zero b zero))) brC)) brC
+theorem kg_xi (i b : Nat) (hi : Le i eleven) : Le (cInstr (kgStepC i b)) n19 :=
+  kg_lk one (add one (add four i)) (add (add eleven four) one) (kg_lk one (add four i) (add eleven four) (kg_lk four i eleven hi))
+theorem kg_xb (i b : Nat) (hb : Le b seven) : Le (cBranch (kgStepC i b)) eleven :=
+  kg_lk one (add one (add zero b)) (add (add seven zero) one) (kg_lk one (add zero b) (add seven zero) (kg_lk zero b seven hb))
+theorem kg_lc_step (s t : MSt) (c : Cost) (i b : Nat) (v : ONat) (n g : Nat) (hi : Le i eleven) (hb : Le b seven) (l : KgLCv s t c v n g) :
+    KgLCv s t (costAdd (kgStepC i b) c) v (succ n) (succ g) :=
+  l (KgLCv s t (costAdd (kgStepC i b) c) v (succ n) (succ g))
+    (fun (hm : Eq (Nat -> Nat) (smem t) (smem s)) (ho : kgOutput t v) (hs : Eq Nat (cStore c) zero) (hf : Eq Nat (cFlush c) zero)
+         (hn : Holds (leb (cLoad c) n)) (hg : Holds (leb (cLoad c) g)) (hj : Holds (leb (cInstr c) (add (mul n19 (cLoad c)) seven)))
+         (hd : Holds (leb (cBranch c) (add (mul eleven (cLoad c)) four))) =>
+      fun (R : Prop) (k : Eq (Nat -> Nat) (smem t) (smem s) -> kgOutput t v -> Eq Nat (cStore (costAdd (kgStepC i b) c)) zero -> Eq Nat (cFlush (costAdd (kgStepC i b) c)) zero ->
+          Holds (leb (cLoad (costAdd (kgStepC i b) c)) (succ n)) -> Holds (leb (cLoad (costAdd (kgStepC i b) c)) (succ g)) ->
+          Holds (leb (cInstr (costAdd (kgStepC i b) c)) (add (mul n19 (cLoad (costAdd (kgStepC i b) c))) seven)) ->
+          Holds (leb (cBranch (costAdd (kgStepC i b) c)) (add (mul eleven (cLoad (costAdd (kgStepC i b) c))) four)) -> R) =>
+        k hm ho (eq_trans (zero_add (cStore c)) hs) (eq_trans (zero_add (cFlush c)) hf)
+          (kg_lk one (cLoad c) n hn) (kg_lk one (cLoad c) g hg)
+          (eq_subst (fun (z : Nat) => Le (cInstr (costAdd (kgStepC i b) c)) (add (mul n19 z) seven)) (add_comm (cLoad c) one)
+            (kg_l2 (cInstr (kgStepC i b)) (cInstr c) n19 (add (mul n19 (cLoad c)) seven) (kg_xi i b hi) hj))
+          (eq_subst (fun (z : Nat) => Le (cBranch (costAdd (kgStepC i b) c)) (add (mul eleven z) four)) (add_comm (cLoad c) one)
+            (kg_l2 (cBranch (kgStepC i b)) (cBranch c) eleven (add (mul eleven (cLoad c)) four) (kg_xb i b hb) hd)))
+
+def KgSK : MSt -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s : MSt) (a p n g : Nat) => KgDK (kgFv s) a (succ p) n g (smem s p) (KgLP s a p (succ n) (succ g))
+theorem kg_loop_after (n : Nat) (ih : KgLoopIH n) (s : MSt) (a p g : Nat) (len : Eq Nat (sregs s two) (succ n)) (gas : Eq Nat (sregs s three) (succ g))
+    (fe : Eval kgFetchWord s (kgFv s) (mk four one zero zero zero)) (mv : Eq (Nat -> Nat) (smem (kgFv s)) (smem s)) : KgSK s a p n g :=
+  fun (u : MSt) (i b : Nat) (e : Eval kgDispatch (kgFv s) u (mk i zero zero b zero)) (hi : Holds (leb i eleven)) (hb : Holds (leb b seven))
+      (mu : Eq (Nat -> Nat) (smem u) (smem (kgFv s))) (post : kgStepPost u (succ p) n g (kgStep a (smem s p))) =>
+    @kg_rest_elim u s (obindN (kgStep a (smem s p)) (fun (x : Nat) => kgInterp (smem s) n x (succ p) g)) n g (KgLP s a p (succ n) (succ g))
+      (kg_rest s u p n g ih (@eq_trans (Nat -> Nat) (smem u) (smem (kgFv s)) (smem s) mu mv) (kgStep a (smem s p)) post)
+      (fun (t : MSt) (c : Cost) (tail : Eval kgLoop u t c) (l : KgLCv s t c (obindN (kgStep a (smem s p)) (fun (x : Nat) => kgInterp (smem s) n x (succ p) g)) n g) =>
+        @kg_lp_intro s t (costAdd (kgStepC i b) c) a p (succ n) (succ g)
+          (@eval_w_nz two kgBody s u t (costAdd (costAdd brC (costAdd (mk four one zero zero zero) (mk i zero zero b zero))) brC) c (@kg_nz (sregs s two) n len)
+            (@kg_enz three (sseq kgFetchWord kgDispatch) s u (costAdd (mk four one zero zero zero) (mk i zero zero b zero)) kgReject (@kg_nz (sregs s three) g gas) (@eval_seq kgFetchWord kgDispatch s (kgFv s) u (mk four one zero zero zero) (mk i zero zero b zero) fe e)) tail)
+          (kg_lc_step s t c i b (obindN (kgStep a (smem s p)) (fun (x : Nat) => kgInterp (smem s) n x (succ p) g)) n g hi hb l))
+theorem kg_loop_step (n : Nat) (ih : KgLoopIH n) (s : MSt) (a p g : Nat) (h : kgReady s a p (succ n) (succ g)) : KgLP s a p (succ n) (succ g) :=
+  h (KgLP s a p (succ n) (succ g))
+    (fun (byte : Holds (leb (succ a) n256)) (acc : Eq Nat (sregs s five) a) (ptr : Eq Nat (sregs s one) p) (len : Eq Nat (sregs s two) (succ n))
+         (gas : Eq Nat (sregs s three) (succ g)) (ok : Eq Nat (sregs s four) one) (h16 : Eq Nat (sregs s gr16) one) (h17 : Eq Nat (sregs s gr17) gN255) =>
+      kg_fetch_spec s a p n g h (KgLP s a p (succ n) (succ g))
+        (fun (fe : Eval kgFetchWord s (kgFv s) (mk four one zero zero zero)) (r1 : And (kgReady (kgFv s) a (succ p) n g)
+            (And (Eq Nat (sregs (kgFv s) gr18) (smem s p)) (Eq (Nat -> Nat) (smem (kgFv s)) (smem s)))) =>
+          r1 (KgLP s a p (succ n) (succ g))
+            (fun (hv : kgReady (kgFv s) a (succ p) n g) (r2 : And (Eq Nat (sregs (kgFv s) gr18) (smem s p)) (Eq (Nat -> Nat) (smem (kgFv s)) (smem s))) =>
+              r2 (KgLP s a p (succ n) (succ g))
+                (fun (op : Eq Nat (sregs (kgFv s) gr18) (smem s p)) (mv : Eq (Nat -> Nat) (smem (kgFv s)) (smem s)) =>
+                  kgDisp_elim (kgFv s) a (succ p) n g (smem s p) (KgLP s a p (succ n) (succ g))
+                    (kg_dispatch_spec (kgFv s) a (succ p) n g (smem s p) hv op)
+                    (kg_loop_after n ih s a p g len gas fe mv)))))
+def KgLoopG : Nat -> Nat -> Prop := fun (n g : Nat) => forall (s : MSt) (a p : Nat), kgReady s a p n g -> KgLP s a p n g
+theorem kg_loop_g (n : Nat) (ih : KgLoopIH n) : forall (g : Nat), KgLoopG (succ n) g :=
+  natInd (KgLoopG (succ n)) (fun (s : MSt) (a p : Nat) (h : kgReady s a p (succ n) zero) => kg_loop_nogas s a p n h)
+    (fun (g : Nat) (u : KgLoopG (succ n) g) (s : MSt) (a p : Nat) (h : kgReady s a p (succ n) (succ g)) => kg_loop_step n ih s a p g h)
+# Lean `loop_spec` (bound `l <= min n g` stated as `l <= n` and `l <= g`).
+theorem kg_loop_spec : forall (n : Nat), KgLoopIH n :=
+  natInd KgLoopIH (fun (s : MSt) (a p g : Nat) (h : kgReady s a p zero g) => kg_loop_zero s a p g h)
+    (fun (n : Nat) (ih : KgLoopIH n) (s : MSt) (a p g : Nat) (h : kgReady s a p (succ n) g) => kg_loop_g n ih g s a p h)
+
+def kgTwelve : Nat := add seven five
+def kgIv : MSt -> MSt := fun (s : MSt) => srun kgInit s
+def KgCP : MSt -> Cost -> Nat -> Prop := fun (s : MSt) (c : Cost) (z : Nat) =>
+  And (Le z (sregs s two)) (And (Le z (sregs s three)) (And (Le (cInstr c) (add (mul n19 z) kgTwelve)) (Le (cBranch c) (add (mul eleven z) four))))
+# Lean `Contract` (`loads <= min r2 r3` stated as two bounds).
+def KgContract : MSt -> MSt -> Cost -> Prop := fun (s t : MSt) (c : Cost) =>
+  And (kgOutput t (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)))
+    (And (Eq (Nat -> Nat) (smem t) (smem s)) (And (Eq Nat (cStore c) zero) (And (Eq Nat (cFlush c) zero) (KgCP s c (cLoad c)))))
+def KgGOk : MSt -> Prop := fun (s : MSt) => Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval kgGuest s t c) (KgContract s t c)))
+def kgInitC : Cost := mk five zero zero zero zero
+theorem kg_ready_init (s : MSt) (byte : Holds (leb (succ (sregs s zero)) n256)) : kgReady (kgIv s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three) :=
+  @kgReady_mk (kgIv s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three) byte (eq_refl (sregs s zero)) (eq_refl (sregs s one)) (eq_refl (sregs s two))
+    (eq_refl (sregs s three)) (eq_refl one) (eq_refl one) (eq_refl gN255)
+theorem kg_cp_mk (s : MSt) (c : Cost) (hn : Le (cLoad c) (sregs s two)) (hg : Le (cLoad c) (sregs s three))
+    (hj : Le (cInstr c) (add (mul n19 (cLoad c)) seven)) (hd : Le (cBranch c) (add (mul eleven (cLoad c)) four)) : KgCP s (costAdd kgInitC c) (cLoad c) :=
+  @and_intro (Le (cLoad c) (sregs s two)) (And (Le (cLoad c) (sregs s three)) (And (Le (add five (cInstr c)) (add (mul n19 (cLoad c)) kgTwelve))
+      (Le (add zero (cBranch c)) (add (mul eleven (cLoad c)) four))))
+    hn
+    (@and_intro (Le (cLoad c) (sregs s three)) (And (Le (add five (cInstr c)) (add (mul n19 (cLoad c)) kgTwelve)) (Le (add zero (cBranch c)) (add (mul eleven (cLoad c)) four)))
+      hg
+      (@and_intro (Le (add five (cInstr c)) (add (mul n19 (cLoad c)) kgTwelve)) (Le (add zero (cBranch c)) (add (mul eleven (cLoad c)) four))
+        (kg_l2 five (cInstr c) five (add (mul n19 (cLoad c)) seven) (le_refl five) hj)
+        (rw_le (cBranch c) (add (mul eleven (cLoad c)) four) (add zero (cBranch c)) (add (mul eleven (cLoad c)) four)
+          (eq_symm (zero_add (cBranch c))) (eq_refl (add (mul eleven (cLoad c)) four)) hd)))
+theorem kg_cp_init (s : MSt) (c : Cost) (h : KgCP s (costAdd kgInitC c) (cLoad c)) : KgCP s (costAdd kgInitC c) (cLoad (costAdd kgInitC c)) :=
+  @eq_subst Nat (cLoad c) (add zero (cLoad c)) (KgCP s (costAdd kgInitC c)) (eq_symm (zero_add (cLoad c))) h
+theorem kg_ct_mk (s t : MSt) (c : Cost) (ho : kgOutput t (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)))
+    (hm : Eq (Nat -> Nat) (smem t) (smem s)) (hs : Eq Nat (cStore c) zero) (hf : Eq Nat (cFlush c) zero) (cp : KgCP s (costAdd kgInitC c) (cLoad (costAdd kgInitC c))) :
+    KgContract s t (costAdd kgInitC c) :=
+  @and_intro (kgOutput t (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)))
+    (And (Eq (Nat -> Nat) (smem t) (smem s)) (And (Eq Nat (add zero (cStore c)) zero) (And (Eq Nat (add zero (cFlush c)) zero) (KgCP s (costAdd kgInitC c) (cLoad (costAdd kgInitC c))))))
+    ho
+    (@and_intro (Eq (Nat -> Nat) (smem t) (smem s)) (And (Eq Nat (add zero (cStore c)) zero) (And (Eq Nat (add zero (cFlush c)) zero) (KgCP s (costAdd kgInitC c) (cLoad (costAdd kgInitC c)))))
+      hm
+      (@and_intro (Eq Nat (add zero (cStore c)) zero) (And (Eq Nat (add zero (cFlush c)) zero) (KgCP s (costAdd kgInitC c) (cLoad (costAdd kgInitC c))))
+        (@eq_trans Nat (add zero (cStore c)) (cStore c) zero (zero_add (cStore c)) hs)
+        (@and_intro (Eq Nat (add zero (cFlush c)) zero) (KgCP s (costAdd kgInitC c) (cLoad (costAdd kgInitC c)))
+          (@eq_trans Nat (add zero (cFlush c)) (cFlush c) zero (zero_add (cFlush c)) hf) cp)))
+def KgOutS : MSt -> MSt -> Prop := fun (s t : MSt) => kgOutput t (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three))
+theorem kg_init_mem (s : MSt) : Eq (Nat -> Nat) (smem (kgIv s)) (smem s) := eq_refl (smem s)
+theorem kg_guest_fin (s t : MSt) (c : Cost) (e : Eval kgLoop (kgIv s) t c)
+    (l : KgLC (kgIv s) t c (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) : KgGOk s :=
+  l (KgGOk s)
+    (fun (hm : Eq (Nat -> Nat) (smem t) (smem (kgIv s))) (ho0 : kgOutput t (kgInterpret (smem (kgIv s)) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)))
+         (hs : Eq Nat (cStore c) zero) (hf : Eq Nat (cFlush c) zero)
+         (hn : Le (cLoad c) (sregs s two)) (hg : Le (cLoad c) (sregs s three)) (hj : Le (cInstr c) (add (mul n19 (cLoad c)) seven))
+         (hd : Le (cBranch c) (add (mul eleven (cLoad c)) four)) =>
+      fun (R : Prop) (k : forall (t2 : MSt), Ex Cost (fun (c2 : Cost) => And (Eval kgGuest s t2 c2) (KgContract s t2 c2)) -> R) =>
+        k t (fun (R2 : Prop) (k2 : forall (c2 : Cost), And (Eval kgGuest s t c2) (KgContract s t c2) -> R2) =>
+          k2 (costAdd kgInitC c) (@and_intro (Eval kgGuest s t (costAdd kgInitC c)) (KgContract s t (costAdd kgInitC c))
+            (@eval_seq kgInit kgLoop s (kgIv s) t kgInitC c (straight_eval kgInit (eq_refl yes) s) e)
+            (kg_ct_mk s t c (@eq_subst (Nat -> Nat) (smem (kgIv s)) (smem s) (fun (z : Nat -> Nat) => kgOutput t (kgInterpret z (sregs s zero) (sregs s one) (sregs s two) (sregs s three))) (kg_init_mem s) ho0) (@eq_trans (Nat -> Nat) (smem t) (smem (kgIv s)) (smem s) hm (kg_init_mem s)) hs hf (kg_cp_init s c (kg_cp_mk s c hn hg hj hd))))))
+# Lean `guest_correct`: total execution including invalid words, empty spans and exhaustion.
+theorem kg_guest_correct (s : MSt) (byte : Holds (leb (succ (sregs s zero)) n256)) : KgGOk s :=
+  kg_loop_spec (sregs s two) (kgIv s) (sregs s zero) (sregs s one) (sregs s three) (kg_ready_init s byte) (KgGOk s)
+    (fun (t : MSt) (h1 : Ex Cost (fun (c : Cost) => And (Eval kgLoop (kgIv s) t c) (KgLC (kgIv s) t c (sregs s zero) (sregs s one) (sregs s two) (sregs s three)))) =>
+      h1 (KgGOk s) (fun (c : Cost) (h2 : And (Eval kgLoop (kgIv s) t c) (KgLC (kgIv s) t c (sregs s zero) (sregs s one) (sregs s two) (sregs s three))) =>
+        h2 (KgGOk s) (fun (e : Eval kgLoop (kgIv s) t c) (l : KgLC (kgIv s) t c (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) => kg_guest_fin s t c e l)))
+def KgIOk : MSt -> Prop := fun (s : MSt) => Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) =>
+  And (Steps (compile kgGuest) (ofNat zero) s (ofNat (ilen (compile kgGuest))) t c) (KgContract s t c)))
+# Lean `guest_isa`: the same contract for the compiled instruction list.
+theorem kg_guest_isa (s : MSt) (byte : Holds (leb (succ (sregs s zero)) n256)) : KgIOk s :=
+  kg_guest_correct s byte (KgIOk s)
+    (fun (t : MSt) (h1 : Ex Cost (fun (c : Cost) => And (Eval kgGuest s t c) (KgContract s t c))) =>
+      h1 (KgIOk s) (fun (c : Cost) (h2 : And (Eval kgGuest s t c) (KgContract s t c)) =>
+        h2 (KgIOk s) (fun (e : Eval kgGuest s t c) (k : KgContract s t c) =>
+          fun (R : Prop) (q : forall (t2 : MSt), Ex Cost (fun (c2 : Cost) => And (Steps (compile kgGuest) (ofNat zero) s (ofNat (ilen (compile kgGuest))) t2 c2) (KgContract s t2 c2)) -> R) =>
+            q t (fun (R2 : Prop) (q2 : forall (c2 : Cost), And (Steps (compile kgGuest) (ofNat zero) s (ofNat (ilen (compile kgGuest))) t c2) (KgContract s t c2) -> R2) =>
+              q2 c (@and_intro (Steps (compile kgGuest) (ofNat zero) s (ofNat (ilen (compile kgGuest))) t c) (KgContract s t c) (@compile_run kgGuest s t c e) k)))))

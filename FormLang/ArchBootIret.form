@@ -1,0 +1,130 @@
+import ArchDominance
+import NatDivMod
+
+# Port of FormLang/Architecture/BootIret.lean: saved IRETQ frame fields and the
+# outer-level IRETQ segment/RFLAGS checks for 64-bit code, on native Nat.
+# `x >>> k` is natDiv x (2^k). Lean's Sys.X86Trap.canonical is stated here
+# with the same formula (`a < 2^47 or (2^64 - 2^47 <= a and a < 2^64)`).
+# Lean `Nat x Nat x Nat` is the monomorphic triple `N3`.
+
+def Fields : Type := %type
+def fields : Nat -> Nat -> Nat -> Nat -> Nat -> Fields := %ctor
+def fieldsRec : forall (C : Fields -> Type), (forall (rip cs rflags rsp ss : Nat), C (fields rip cs rflags rsp ss)) -> forall (f : Fields), C f := %rec
+def fRip : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs rflags rsp ss : Nat) => rip)
+def fCs : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs rflags rsp ss : Nat) => cs)
+def fRflags : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs rflags rsp ss : Nat) => rflags)
+def fRsp : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs rflags rsp ss : Nat) => rsp)
+def fSs : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs rflags rsp ss : Nat) => ss)
+
+def shrN : Nat -> Nat -> Nat := fun (w k : Nat) => natDiv w (pow2 k)
+def n4 : Nat := add two two
+def n8 : Nat := add n4 n4
+def n16 : Nat := add n8 n8
+def n32 : Nat := add n16 n16
+def n7 : Nat := add n4 three
+def n9 : Nat := succ n8
+def n12 : Nat := add n8 n4
+def n17 : Nat := succ n16
+def n40 : Nat := add n32 n8
+def n44 : Nat := add n40 n4
+def n45 : Nat := succ n44
+def n47 : Nat := add n45 two
+def n53 : Nat := add (add n32 n16) (add n4 one)
+def n54 : Nat := succ n53
+def n64 : Nat := add n32 n32
+
+# The 2^47 / 2^64 constants are binary N (BinNat), so the executable test
+# never unfolds a unary 2^47. `b47_val`, `b64_val`, `bLo_val` pin them to the
+# unary specification by the general shlK_sound/nsub_sound lemmas.
+def bp : Nat -> N := fun (k : Nat) => shlK k (n1 nz)
+theorem bp_val (k : Nat) : Eq Nat (val (bp k)) (pow2 k) :=
+  @eq_trans Nat (val (bp k)) (mul (pow2 k) one) (pow2 k) (shlK_sound k (n1 nz)) (mul_one (pow2 k))
+def b47 : N := bp n47
+def b64 : N := bp n64
+def bLo : N := nsub b64 b47
+# Binary pins: a drifted constant is refuted by comparing binary digits.
+theorem b47_eq : Eq N b47 (bp n47) := eq_refl (bp n47)
+theorem b64_eq : Eq N b64 (bp n64) := eq_refl (bp n64)
+theorem b47_val : Eq Nat (val b47) (pow2 n47) :=
+  @eq_subst N (bp n47) b47 (fun (x : N) => Eq Nat (val x) (pow2 n47)) (@eq_symm N b47 (bp n47) b47_eq) (bp_val n47)
+theorem b64_val : Eq Nat (val b64) (pow2 n64) :=
+  @eq_subst N (bp n64) b64 (fun (x : N) => Eq Nat (val x) (pow2 n64)) (@eq_symm N b64 (bp n64) b64_eq) (bp_val n64)
+theorem bLo_val : Eq Nat (val bLo) (natSub (pow2 n64) (pow2 n47)) :=
+  @eq_subst Nat (val b47) (pow2 n47) (fun (y : Nat) => Eq Nat (val bLo) (natSub (pow2 n64) y)) b47_val
+    (@eq_subst Nat (val b64) (pow2 n64) (fun (x : Nat) => Eq Nat (val bLo) (natSub x (val b47))) b64_val (nsub_sound b64 b47))
+
+# Generic forms over the three bounds.
+def CanonG : Nat -> Nat -> Nat -> Nat -> Prop := fun (x y z a : Nat) => Or (Lt a x) (And (Holds (leb y a)) (Lt a z))
+def canonBG : Nat -> Nat -> Nat -> Nat -> Bit := fun (x y z a : Nat) => orB (leb (succ a) x) (andB (leb y a) (leb (succ a) z))
+theorem canonG_sound (x y z a : Nat) (h : Holds (canonBG x y z a)) : CanonG x y z a :=
+  or_split (leb (succ a) x) (andB (leb y a) (leb (succ a) z)) h (CanonG x y z a)
+    (fun (l : Lt a x) => @or_inl (Lt a x) (And (Holds (leb y a)) (Lt a z)) l)
+    (fun (r : Holds (andB (leb y a) (leb (succ a) z))) => @or_inr (Lt a x) (And (Holds (leb y a)) (Lt a z)) (and_split (leb y a) (leb (succ a) z) r))
+theorem canonG_complete (x y z a : Nat) (h : CanonG x y z a) : Holds (canonBG x y z a) :=
+  h (Holds (canonBG x y z a))
+    (fun (l : Lt a x) => or_l (leb (succ a) x) (andB (leb y a) (leb (succ a) z)) l)
+    (fun (r : And (Holds (leb y a)) (Lt a z)) => or_r (leb (succ a) x) (andB (leb y a) (leb (succ a) z))
+      (and_mk (leb y a) (leb (succ a) z) (@and_left (Holds (leb y a)) (Lt a z) r) (@and_right (Holds (leb y a)) (Lt a z) r)))
+
+# Lean Sys.X86Trap.canonical: a < 2^47 or (2^64 - 2^47 <= a and a < 2^64).
+def canonical : Nat -> Prop := fun (a : Nat) => CanonG (pow2 n47) (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a
+def canonB : Nat -> Bit := fun (a : Nat) => canonBG (val b47) (val bLo) (val b64) a
+
+def Agree : (Nat -> Nat -> Nat -> Nat -> Prop) -> Nat -> Prop := fun (R : Nat -> Nat -> Nat -> Nat -> Prop) (a : Nat) =>
+  R (val b47) (val bLo) (val b64) a -> R (pow2 n47) (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a
+theorem agree (R : Nat -> Nat -> Nat -> Nat -> Prop) (a : Nat) : Agree R a :=
+  @eq_subst Nat (val b47) (pow2 n47) (fun (x : Nat) => R (val b47) (val bLo) (val b64) a -> R x (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a) b47_val
+    (@eq_subst Nat (val bLo) (natSub (pow2 n64) (pow2 n47)) (fun (y : Nat) => R (val b47) (val bLo) (val b64) a -> R (val b47) y (pow2 n64) a) bLo_val
+      (@eq_subst Nat (val b64) (pow2 n64) (fun (z : Nat) => R (val b47) (val bLo) (val b64) a -> R (val b47) (val bLo) z a) b64_val
+        (fun (h : R (val b47) (val bLo) (val b64) a) => h)))
+theorem agree_back (R : Nat -> Nat -> Nat -> Nat -> Prop) (a : Nat) (h : R (pow2 n47) (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a) :
+    R (val b47) (val bLo) (val b64) a :=
+  agree (fun (x y z b : Nat) => R x y z b -> R (val b47) (val bLo) (val b64) b) a (fun (k : R (val b47) (val bLo) (val b64) a) => k) h
+
+theorem canonB_sound (a : Nat) (h : Holds (canonB a)) : canonical a :=
+  agree (fun (x y z b : Nat) => CanonG x y z b) a (canonG_sound (val b47) (val bLo) (val b64) a h)
+theorem canonB_complete (a : Nat) (h : canonical a) : Holds (canonB a) :=
+  canonG_complete (val b47) (val bLo) (val b64) a (agree_back (fun (x y z b : Nat) => CanonG x y z b) a h)
+# Lean `canonB_iff`.
+theorem canonB_iff (a : Nat) : And (Holds (canonB a) -> canonical a) (canonical a -> Holds (canonB a)) :=
+  @and_intro (Holds (canonB a) -> canonical a) (canonical a -> Holds (canonB a)) (canonB_sound a) (canonB_complete a)
+
+def bitAt : Nat -> Nat -> Bit := fun (w k : Nat) => beq (natMod (shrN w k) two) one
+def present : Nat -> Bit := fun (w : Nat) => bitAt w n47
+def dpl : Nat -> Nat := fun (w : Nat) => natMod (shrN w n45) n4
+def sBit : Nat -> Bit := fun (w : Nat) => bitAt w n44
+def typ : Nat -> Nat := fun (w : Nat) => natMod (shrN w n40) n16
+def lBit : Nat -> Bit := fun (w : Nat) => bitAt w n53
+def dBit : Nat -> Bit := fun (w : Nat) => bitAt w n54
+
+# Selector usable through the GDT: non-null, TI = 0, inside the limit.
+def selOk : Nat -> Nat -> Bit := fun (limit sel : Nat) =>
+  andB (notB (beq (natDiv sel n8) zero)) (andB (beq (natMod (natDiv sel n4) two) zero)
+    (leb (add (mul (natDiv sel n8) n8) n7) limit))
+
+# Segment and RFLAGS checks of IRETQ from 64-bit mode returning to an outer
+# level (RPL(CS) > CPL) with a 64-bit code segment.
+def segOk : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> Nat -> Bit := fun (g : Nat -> Nat) (limit cpl cs ss rflags : Nat) =>
+  andB (selOk limit cs) (andB (leb (succ cpl) (natMod cs n4)) (andB (present (g (natDiv cs n8))) (andB (sBit (g (natDiv cs n8)))
+  (andB (leb n8 (typ (g (natDiv cs n8))))
+  (andB (pick Bit (beq (natMod (natDiv (typ (g (natDiv cs n8))) n4) two) one) (leb (dpl (g (natDiv cs n8))) (natMod cs n4)) (beq (dpl (g (natDiv cs n8))) (natMod cs n4)))
+  (andB (lBit (g (natDiv cs n8))) (andB (notB (dBit (g (natDiv cs n8))))
+  (andB (selOk limit ss) (andB (beq (natMod ss n4) (natMod cs n4)) (andB (present (g (natDiv ss n8))) (andB (sBit (g (natDiv ss n8)))
+  (andB (leb (succ (typ (g (natDiv ss n8)))) n8) (andB (beq (natMod (natDiv (typ (g (natDiv ss n8))) two) two) one)
+  (andB (beq (dpl (g (natDiv ss n8))) (natMod cs n4))
+  (andB (beq (natMod (shrN rflags n17) two) zero) (beq (natMod (shrN rflags one) two) one))))))))))))))))
+
+def iretCheck : (Nat -> Nat) -> Nat -> Nat -> Fields -> Bit := fun (g : Nat -> Nat) (limit cpl : Nat) (f : Fields) =>
+  andB (segOk g limit cpl (fCs f) (fSs f) (fRflags f)) (andB (canonB (fRip f)) (canonB (fRsp f)))
+
+def N3 : Type := %type
+def n3 : Nat -> Nat -> Nat -> N3 := %ctor
+# New CPL, IF and IOPL after a successful IRETQ from CPL 0.
+def iretOutcome : Fields -> N3 := fun (f : Fields) =>
+  n3 (natMod (fCs f) n4) (natMod (shrN (fRflags f) n9) two) (natMod (shrN (fRflags f) n12) n4)
+
+# Concrete instances (small numbers only: unary Nat).
+theorem sel_null_rejected : Same (selOk n64 three) no := fun (P : Bit -> Prop) (h : P no) => h
+theorem sel_ok_16 : Holds (selOk n64 (add n16 three)) := decide
+# Concrete binary check of the constants: (2^64 - 2^47) + 2^47 = 2^64.
+theorem bLo_regress : Holds (neq (nadd bLo b47) b64) := decide

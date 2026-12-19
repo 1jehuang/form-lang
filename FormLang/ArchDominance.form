@@ -1,0 +1,110 @@
+import IsaCost
+
+# Port of FormLang/Architecture/Dominance.lean: an executable dominance test on
+# exact five-resource cost vectors, proved equivalent to Pareto dominance.
+# The cost vector is IsaCost's native `Cost` (the one SysIsa and the compiler
+# use). Lean's `Res` index is `RIx`, `Cost.get` is `cget`, and `Dominates`
+# is FormLang.Pareto's definition at that index: no resource is worse and some
+# resource is strictly better. Lean `mk i l s b` defaults flush to 0.
+
+def RIx : Type := %type
+def rInstr : RIx := %ctor
+def rLoad : RIx := %ctor
+def rStore : RIx := %ctor
+def rBranch : RIx := %ctor
+def rFlush : RIx := %ctor
+def rixRec : forall (C : RIx -> Type), C rInstr -> C rLoad -> C rStore -> C rBranch -> C rFlush -> forall (r : RIx), C r := %rec
+def rixInd : forall (C : RIx -> Prop), C rInstr -> C rLoad -> C rStore -> C rBranch -> C rFlush -> forall (r : RIx), C r := %rec
+def cget : RIx -> Cost -> Nat := fun (r : RIx) (c : Cost) =>
+  rixRec (fun (x : RIx) => Nat) (cInstr c) (cLoad c) (cStore c) (cBranch c) (cFlush c) r
+
+def Dominates : Cost -> Cost -> Prop := fun (a b : Cost) =>
+  And (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b)))
+
+def leAll : Cost -> Cost -> Bit := fun (a b : Cost) =>
+  andB (leb (cInstr a) (cInstr b)) (andB (leb (cLoad a) (cLoad b)) (andB (leb (cStore a) (cStore b))
+    (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)))))
+def ltAny : Cost -> Cost -> Bit := fun (a b : Cost) =>
+  orB (leb (succ (cInstr a)) (cInstr b)) (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b))
+    (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))))
+def beats : Cost -> Cost -> Bit := fun (a b : Cost) => andB (leAll a b) (ltAny a b)
+
+theorem and_mk : forall (a b : Bit), Holds a -> Holds b -> Holds (andB a b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds a -> Holds b -> Holds (andB a b))
+    (fun (b : Bit) (h : Holds yes) (k : Holds b) => k)
+    (fun (b : Bit) (h : Holds no) (k : Holds b) => holds_no h (Holds (andB no b)))
+theorem or_l : forall (a b : Bit), Holds a -> Holds (orB a b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds a -> Holds (orB a b))
+    (fun (b : Bit) (h : Holds yes) => decide)
+    (fun (b : Bit) (h : Holds no) => holds_no h (Holds (orB no b)))
+theorem or_r : forall (a b : Bit), Holds b -> Holds (orB a b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds b -> Holds (orB a b))
+    (fun (b : Bit) (h : Holds b) => decide)
+    (fun (b : Bit) (h : Holds b) => h)
+
+theorem beats_sound (a b : Cost) (h : Holds (beats a b)) : Dominates a b :=
+  and_split (leAll a b) (ltAny a b) h (Dominates a b) (fun (hl : Holds (leAll a b)) (hr : Holds (ltAny a b)) =>
+    and_split (leb (cInstr a) (cInstr b)) (andB (leb (cLoad a) (cLoad b)) (andB (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b))))) hl (Dominates a b)
+      (fun (h1 : Holds (leb (cInstr a) (cInstr b))) (t1 : Holds (andB (leb (cLoad a) (cLoad b)) (andB (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)))))) =>
+        and_split (leb (cLoad a) (cLoad b)) (andB (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)))) t1 (Dominates a b)
+          (fun (h2 : Holds (leb (cLoad a) (cLoad b))) (t2 : Holds (andB (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b))))) =>
+            and_split (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b))) t2 (Dominates a b)
+              (fun (h3 : Holds (leb (cStore a) (cStore b))) (t3 : Holds (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)))) =>
+                and_split (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)) t3 (Dominates a b)
+                  (fun (h4 : Holds (leb (cBranch a) (cBranch b))) (h5 : Holds (leb (cFlush a) (cFlush b))) =>
+                    @and_intro (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b)))
+                      (rixInd (fun (r : RIx) => Holds (leb (cget r a) (cget r b))) h1 h2 h3 h4 h5)
+                      (or_split (leb (succ (cInstr a)) (cInstr b)) (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))))) hr
+                        (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b)))
+                        (fun (l : Lt (cInstr a) (cInstr b)) => ex_intro (fun (r : RIx) => Lt (cget r a) (cget r b)) rInstr l)
+                        (fun (o : Holds (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))))) =>
+                          or_split (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))) o
+                            (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b)))
+                            (fun (l : Lt (cLoad a) (cLoad b)) => ex_intro (fun (r : RIx) => Lt (cget r a) (cget r b)) rLoad l)
+                            (fun (o2 : Holds (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))))) =>
+                              or_split (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))) o2
+                                (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b)))
+                                (fun (l : Lt (cStore a) (cStore b)) => ex_intro (fun (r : RIx) => Lt (cget r a) (cget r b)) rStore l)
+                                (fun (o3 : Holds (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))) =>
+                                  or_split (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)) o3
+                                    (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b)))
+                                    (fun (l : Lt (cBranch a) (cBranch b)) => ex_intro (fun (r : RIx) => Lt (cget r a) (cget r b)) rBranch l)
+                                    (fun (l : Lt (cFlush a) (cFlush b)) => ex_intro (fun (r : RIx) => Lt (cget r a) (cget r b)) rFlush l))))))))))
+
+def LtAt : Cost -> Cost -> RIx -> Prop := fun (a b : Cost) (r : RIx) => Lt (cget r a) (cget r b) -> Holds (ltAny a b)
+theorem lt_any (a b : Cost) : forall (r : RIx), LtAt a b r :=
+  rixInd (LtAt a b)
+    (fun (l : Lt (cInstr a) (cInstr b)) => or_l (leb (succ (cInstr a)) (cInstr b)) (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))))) l)
+    (fun (l : Lt (cLoad a) (cLoad b)) => or_r (leb (succ (cInstr a)) (cInstr b)) (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))))
+      (or_l (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))) l))
+    (fun (l : Lt (cStore a) (cStore b)) => or_r (leb (succ (cInstr a)) (cInstr b)) (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))))
+      (or_r (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))))
+        (or_l (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))) l)))
+    (fun (l : Lt (cBranch a) (cBranch b)) => or_r (leb (succ (cInstr a)) (cInstr b)) (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))))
+      (or_r (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))))
+        (or_r (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))
+          (or_l (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)) l))))
+    (fun (l : Lt (cFlush a) (cFlush b)) => or_r (leb (succ (cInstr a)) (cInstr b)) (orB (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))))
+      (or_r (leb (succ (cLoad a)) (cLoad b)) (orB (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b))))
+        (or_r (leb (succ (cStore a)) (cStore b)) (orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))
+          (or_r (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)) l))))
+
+theorem beats_complete (a b : Cost) (d : Dominates a b) : Holds (beats a b) :=
+  and_mk (leAll a b) (ltAny a b)
+    (and_mk (leb (cInstr a) (cInstr b)) (andB (leb (cLoad a) (cLoad b)) (andB (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)))))
+      (@and_left (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b))) d rInstr)
+      (and_mk (leb (cLoad a) (cLoad b)) (andB (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b))))
+        (@and_left (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b))) d rLoad)
+        (and_mk (leb (cStore a) (cStore b)) (andB (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)))
+          (@and_left (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b))) d rStore)
+          (and_mk (leb (cBranch a) (cBranch b)) (leb (cFlush a) (cFlush b)) (@and_left (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b))) d rBranch) (@and_left (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b))) d rFlush)))))
+    (@and_right (forall (r : RIx), Holds (leb (cget r a) (cget r b))) (Ex RIx (fun (r : RIx) => Lt (cget r a) (cget r b))) d (Holds (ltAny a b)) (fun (r : RIx) (l : Lt (cget r a) (cget r b)) => lt_any a b r l))
+
+# Lean `beats_iff`.
+theorem beats_iff (a b : Cost) : And (Holds (beats a b) -> Dominates a b) (Dominates a b -> Holds (beats a b)) :=
+  @and_intro (Holds (beats a b) -> Dominates a b) (Dominates a b -> Holds (beats a b)) (beats_sound a b) (beats_complete a b)
+
+# Lean examples (decided by evaluation).
+theorem beats_ex_eq : Same (beats (mk one zero zero zero zero) (mk one zero zero zero zero)) no := fun (P : Bit -> Prop) (h : P no) => h
+theorem beats_ex_trade : Same (beats (mk one one zero zero zero) (mk two zero zero zero zero)) no := fun (P : Bit -> Prop) (h : P no) => h
+theorem beats_ex_flush : Holds (beats (mk two zero zero zero zero) (mk two zero zero zero one)) := decide

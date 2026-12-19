@@ -1,0 +1,214 @@
+import X64AbiR
+
+# Port of FormLang/Backend/X64Abi.lean: wrapper_result, wrapper_correct.
+# Restatement: Lean `∀ q ∈ saved, t1.r q = t0.r q` is the indexed form
+# `EpiS t0 t1` (∀ k < 6, register saved[k]); registers are indexed by N and
+# membership `RMem` is up to `val`, so the indexed form is the faithful one.
+
+def ASA : XL -> XL -> Prop := fun (B A : XL) => AllSeq A -> AllSeq B -> AllSeq (xlapp A B)
+theorem allseq_app (B : XL) : forall (A : XL), ASA B A :=
+  xlInd (ASA B) (fun (ha : AllSeq xlnil) (hb : AllSeq B) => hb)
+    (fun (i : XI) (l : XL) (ih : ASA B l) (ha : AllSeq (xlcons i l)) (hb : AllSeq B) =>
+      all_cons1 i (xlapp l B) (@and_left (Holds (seqI i)) (AllSeq l) ha) (ih (@and_right (Holds (seqI i)) (AllSeq l) ha) hb))
+theorem pro_seq (base : N) : AllSeq (pro base) :=
+  allseq_app (x1 (xmovI GP base)) (pushL savedL) (pushL_seq savedL) (all_cons1 (xmovI GP base) xlnil decide truth)
+
+theorem le48 (K sp : Nat) (h : Le (add K n48) sp) : Le n48 sp :=
+  le_trans n48 (add K n48) sp (@eq_subst Nat (add n48 K) (add K n48) (fun (z : Nat) => Le n48 z) (add_comm n48 K) (le_add_r n48 K)) h
+theorem leK (K sp : Nat) (h : Le (add K n48) sp) : Le K sp := le_trans K (add K n48) sp (le_add_r K n48) h
+
+def WM : N -> XSt -> ISt -> XSt -> Prop := fun (base : N) (t0 : XSt) (s2 : ISt) (t1 : XSt) =>
+  forall (a : Nat), Win u64 KBASE (val base) (wframe (val (xr t0 RSP))) a -> forall (p : N),
+    Eq Nat (val p) (natSub (gaddr (val base) a) (val KBASE)) -> Eq Nat (val (mmem (xm t1) p)) (val (ismem s2 a))
+def WRa : XSt -> XSt -> Prop := fun (t0 t1 : XSt) => forall (p : N),
+  Eq Nat (val p) (natSub (val (xr t0 RSP)) (val KBASE)) -> Eq Nat (val (mmem (xm t1) p)) (val (mmem (xm t0) p))
+def WrT : IL -> N -> XL -> XSt -> ISt -> Nat -> XSt -> Prop := fun (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s2 : ISt) (n : Nat) (t1 : XSt) =>
+  And (XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six))
+  (And (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret))
+  (And (EpiS t0 t1)
+  (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP)))
+  (And (WRa t0 t1)
+  (And (Eq Bit (xdf t1) (xdf t0))
+  (And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16)))
+    (WM base t0 s2 t1)))))))
+def WOut : IL -> N -> XL -> XSt -> ISt -> ISt -> Cost -> Nat -> Prop :=
+  fun (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s s2 : ISt) (c : Cost) (n : Nat) =>
+    And (ISteps C (ofNat zero) s (ofNat (illen C)) s2 c) (Ex XSt (WrT C base Fc t0 s2 n))
+
+# Epilogue facts from the body's final relation (t1 = execL epi tB).
+def EpF : N -> XSt -> ISt -> XSt -> Prop := fun (base : N) (t0 : XSt) (s2 : ISt) (t1 : XSt) =>
+  And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP)))
+  (And (WRa t0 t1) (And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1))))
+theorem ep_hle (t0 tB : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP)))
+    (hr : Eq Nat (val (xr tB RSP)) (natSub (val (xr t0 RSP)) n48)) : Le (val KBASE) (val (xr tB RSP)) :=
+  epi_le (val KBASE) (val (xr t0 RSP)) n48 (val (xr tB RSP)) (eq_refl n48) hsp hr
+theorem ep_mem (tB : XSt) (PF : PopF tB) (p : N) : Eq Nat (val (mmem (xm (execL epi tB)) p)) (val (mmem (xm tB) p)) :=
+  @eq_congr Mem Nat (mmem (xm (execL (popL epiL) tB))) (mmem (xm tB)) (fun (M : Mem) => val (M p)) (pf4 tB PF)
+theorem ep_wmG (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (tB : XSt) (s2 : ISt) (PF : PopF tB) (hm : FMem wb kb gp F s2 tB) :
+    forall (a : Nat), Win wb kb gp F a -> forall (p : N), Eq Nat (val p) (natSub (gaddr gp a) (val kb)) -> Eq Nat (val (mmem (xm (execL epi tB)) p)) (val (ismem s2 a)) :=
+  fun (a : Nat) (ha : Win wb kb gp F a) (p : N) (hp : Eq Nat (val p) (natSub (gaddr gp a) (val kb))) =>
+    @eq_trans Nat (val (mmem (xm (execL epi tB)) p)) (val (mmem (xm tB) p)) (val (ismem s2 a)) (ep_mem tB PF p) (hm a ha p hp)
+theorem ep_wm (base : N) (t0 tB : XSt) (s2 : ISt) (PF : PopF tB) (hm : FMem u64 KBASE (val base) (wframe (val (xr t0 RSP))) s2 tB) :
+    WM base t0 s2 (execL epi tB) := ep_wmG u64 KBASE (val base) (wframe (val (xr t0 RSP))) tB s2 PF hm
+# Kernel workaround: instantiating P3T's binder at nz directly exhausts the budget; going through an abstract t2 does not.
+theorem r0G (tB t2 : XSt) (h : forall (q : N), NB q RSP -> Not (RMem q epiL) -> Eq N (xr t2 q) (xr tB q)) : Eq N (xr t2 nz) (xr tB nz) := h nz nz_nb nz_nmem
+theorem ep_r0 (tB : XSt) (s2 : ISt) (PF : PopF tB) (hr : FReg s2 tB) : Eq Nat (val (xr (execL epi tB) nz)) (val (iregs s2 u16)) :=
+  @eq_trans Nat (val (xr (execL epi tB) nz)) (val (xr tB nz)) (val (iregs s2 u16))
+    (@eq_congr N Nat (xr (execL (popL epiL) tB) nz) (xr tB nz) val (r0G tB (execL (popL epiL) tB) (pf3 tB PF)))
+    (hr u16 nz (eq_refl (hosome nz)))
+theorem ep_raG (K sp : Nat) (M0 : Mem) (t0 tB : XSt) (hK : Le K sp) (PF : PopF tB)
+    (hf : forall (p : N), wframeK K sp (val p) -> Eq Nat (val (mmem (xm tB) p)) (val (M0 p)))
+    (ho : forall (p : N), Le (natSub sp K) (val p) -> Eq N (M0 p) (mmem (xm t0) p)) :
+    forall (p : N), Eq Nat (val p) (natSub sp K) -> Eq Nat (val (mmem (xm (execL epi tB)) p)) (val (mmem (xm t0) p)) :=
+  fun (p : N) (hp : Eq Nat (val p) (natSub sp K)) =>
+    @eq_trans Nat (val (mmem (xm (execL epi tB)) p)) (val (mmem (xm tB) p)) (val (mmem (xm t0) p)) (ep_mem tB PF p)
+      (@eq_trans Nat (val (mmem (xm tB) p)) (val (M0 p)) (val (mmem (xm t0) p))
+        (hf p (ra_fr K sp (val p) hK hp))
+        (@eq_congr N Nat (M0 p) (mmem (xm t0) p) val
+          (ho p (@eq_subst Nat (natSub sp K) (val p) (fun (z : Nat) => Le (natSub sp K) z)
+                (@eq_symm Nat (val p) (natSub sp K) hp) (le_refl (natSub sp K))))))
+# Same kernel workaround as r0G: take PuOut through abstract K, sp, m, memories.
+theorem raOG (K sp m : Nat) (M1 M0 : N -> N) (h : forall (p : N), Or (Lt (val p) (natSub (natSub sp m) K)) (Le (natSub sp K) (val p)) -> Eq N (M1 p) (M0 p)) :
+    forall (p : N), Le (natSub sp K) (val p) -> Eq N (M1 p) (M0 p) :=
+  fun (p : N) (hl : Le (natSub sp K) (val p)) => h p (@or_inr (Lt (val p) (natSub (natSub sp m) K)) (Le (natSub sp K) (val p)) hl)
+theorem ep_ra (t0 tB : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0) (PF : PopF tB)
+    (hf : FFrame (wframe (val (xr t0 RSP))) (mmem (xm (tPu t0))) tB) : WRa t0 (execL epi tB) :=
+  ep_raG (val KBASE) (val (xr t0 RSP)) (mmem (xm (tPu t0))) t0 tB (leK (val KBASE) (val (xr t0 RSP)) hsp) PF hf
+    (raOG (val KBASE) (val (xr t0 RSP)) (mul u8 (rlength savedL)) (mmem (xm (tPu t0))) (mmem (xm t0)) (pu_out t0 (pu_facts t0 hsp hc)))
+theorem ep_rsp (t0 tB : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (PF : PopF tB)
+    (hr : Eq Nat (val (xr tB RSP)) (natSub (val (xr t0 RSP)) n48)) : Eq Nat (val (xr (execL epi tB) RSP)) (val (xr t0 RSP)) :=
+  rsp_back (val (xr t0 RSP)) (val (xr tB RSP)) (val (xr (execL epi tB) RSP)) (mul u8 (rlength epiL)) (eq_refl n48)
+    (le48 (val KBASE) (val (xr t0 RSP)) hsp) hr (pf1 tB PF)
+theorem ep_facts (base : N) (t0 tB : XSt) (s2 : ISt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0)
+    (RB : Rel u64 KBASE (val base) (natSub (val (xr t0 RSP)) n48) (wframe (val (xr t0 RSP))) (mmem (xm (tPu t0))) s2 tB) :
+    EpF base t0 s2 (execL epi tB) :=
+  fun (X : Prop) (k : EpiS t0 (execL epi tB) -> And (Eq Nat (val (xr (execL epi tB) RSP)) (val (xr t0 RSP)))
+      (And (WRa t0 (execL epi tB)) (And (Eq Nat (val (xr (execL epi tB) nz)) (val (iregs s2 u16))) (WM base t0 s2 (execL epi tB)))) -> X) =>
+  k (epi_savedG KBASE (val (xr t0 RSP)) t0 (tPu t0) tB (execL epi tB) hsp (r_sp RB) (r_frame RB) (pu_sl t0 (pu_facts t0 hsp hc))
+       (pf2 tB (pop_facts tB (ep_hle t0 tB hsp (r_sp RB)) (r_sup RB))))
+    (@and_intro (Eq Nat (val (xr (execL epi tB) RSP)) (val (xr t0 RSP)))
+      (And (WRa t0 (execL epi tB)) (And (Eq Nat (val (xr (execL epi tB) nz)) (val (iregs s2 u16))) (WM base t0 s2 (execL epi tB))))
+      (ep_rsp t0 tB hsp (pop_facts tB (ep_hle t0 tB hsp (r_sp RB)) (r_sup RB)) (r_sp RB))
+      (@and_intro (WRa t0 (execL epi tB)) (And (Eq Nat (val (xr (execL epi tB) nz)) (val (iregs s2 u16))) (WM base t0 s2 (execL epi tB)))
+        (ep_ra t0 tB hsp hc (pop_facts tB (ep_hle t0 tB hsp (r_sp RB)) (r_sup RB)) (r_frame RB))
+        (@and_intro (Eq Nat (val (xr (execL epi tB) nz)) (val (iregs s2 u16))) (WM base t0 s2 (execL epi tB))
+          (ep_r0 tB s2 (pop_facts tB (ep_hle t0 tB hsp (r_sp RB)) (r_sup RB)) (r_reg RB))
+          (ep_wm base t0 tB s2 (pop_facts tB (ep_hle t0 tB hsp (r_sp RB)) (r_sup RB)) (r_mem RB)))))
+
+# Kernel workaround: assemble WrT through a generic conjunction lemma (abstract propositions).
+theorem mk8 (A B E1 E2 E3 D E4 E5 : Prop) (a : A) (b : B) (d : D) (e : And E1 (And E2 (And E3 (And E4 E5)))) :
+    And A (And B (And E1 (And E2 (And E3 (And D (And E4 E5)))))) :=
+  e (And A (And B (And E1 (And E2 (And E3 (And D (And E4 E5))))))) (fun (e1 : E1) (r1 : And E2 (And E3 (And E4 E5))) =>
+  r1 (And A (And B (And E1 (And E2 (And E3 (And D (And E4 E5))))))) (fun (e2 : E2) (r2 : And E3 (And E4 E5)) =>
+  r2 (And A (And B (And E1 (And E2 (And E3 (And D (And E4 E5))))))) (fun (e3 : E3) (r3 : And E4 E5) =>
+    @and_intro A (And B (And E1 (And E2 (And E3 (And D (And E4 E5)))))) a
+    (@and_intro B (And E1 (And E2 (And E3 (And D (And E4 E5))))) b
+    (@and_intro E1 (And E2 (And E3 (And D (And E4 E5)))) e1
+    (@and_intro E2 (And E3 (And D (And E4 E5))) e2
+    (@and_intro E3 (And D (And E4 E5)) e3
+    (@and_intro D (And E4 E5) d r3))))))))
+theorem mkWT (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s2 : ISt) (n : Nat) (t1 : XSt)
+    (a : XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six)) (b : Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (d : Eq Bit (xdf t1) (xdf t0)) (e : EpF base t0 s2 t1) : WrT C base Fc t0 s2 n t1 :=
+  mk8 (XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six))
+    (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (EpiS t0 t1) (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP)))
+    (WRa t0 t1) (Eq Bit (xdf t1) (xdf t0)) (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1) a b d e
+def TAIL : XL := xlapp epi (x1 xret)
+# The whole function with P = pre ++ epi ++ [ret].
+theorem wr_T2 (C : IL) (base : N) (pre : XL) (hk : Eq Nat (xllen pre) (xstart C (illen C))) (t0 tB : XSt) (s2 : ISt) (n : Nat)
+    (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0)
+    (rB : XSteps (xlapp pre TAIL) (ofNat zero) (execL (pro base) t0) (ofNat (xstart C (illen C))) tB n) (RB : Rel0 base t0 s2 tB) :
+    WrT C base (xlapp (pro base) (xlapp pre TAIL)) t0 s2 n (execL epi tB) :=
+  mkWT C base (xlapp (pro base) (xlapp pre TAIL)) t0 s2 n (execL epi tB)
+    (@xs_glue3 (xlapp (pro base) (xlapp pre TAIL)) t0 (execL (pro base) t0) tB (execL epi tB) (xllen (pro base)) (xstart C (illen C)) (xllen epi) n
+      (r_pre (pro base) (xlapp pre TAIL) t0 (pro_seq base))
+      (r_mid (pro base) (xlapp pre TAIL) (execL (pro base) t0) tB (xstart C (illen C)) n rB)
+      (r_post (pro base) pre epi (x1 xret) (xstart C (illen C)) hk tB (popL_seq epiL)))
+    (ret_at3 (pro base) pre epi (xstart C (illen C)) hk)
+    (@xsteps_df (xlapp (pro base) (xlapp pre TAIL)) (ofNat zero) (ofNat (add (add (xllen (pro base)) (xstart C (illen C))) (xllen epi))) t0 (execL epi tB) (add (add (xllen (pro base)) n) (xllen epi))
+      (@xs_glue3 (xlapp (pro base) (xlapp pre TAIL)) t0 (execL (pro base) t0) tB (execL epi tB) (xllen (pro base)) (xstart C (illen C)) (xllen epi) n
+      (r_pre (pro base) (xlapp pre TAIL) t0 (pro_seq base))
+      (r_mid (pro base) (xlapp pre TAIL) (execL (pro base) t0) tB (xstart C (illen C)) n rB)
+      (r_post (pro base) pre epi (x1 xret) (xstart C (illen C)) hk tB (popL_seq epiL))))
+    (ep_facts base t0 tB s2 hsp hc RB)
+
+theorem wr_T (C : IL) (base : N) (P pre : XL) (hP1 : Eq XL P (xlapp pre TAIL)) (hk : Eq Nat (xllen pre) (xstart C (illen C))) (t0 tB : XSt) (s2 : ISt) (n : Nat)
+    (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0) :
+    XSteps P (ofNat zero) (execL (pro base) t0) (ofNat (xstart C (illen C))) tB n -> Rel0 base t0 s2 tB ->
+    WrT C base (xlapp (pro base) P) t0 s2 n (execL epi tB) :=
+  @eq_subst XL (xlapp pre TAIL) P
+    (fun (Q : XL) => XSteps Q (ofNat zero) (execL (pro base) t0) (ofNat (xstart C (illen C))) tB n -> Rel0 base t0 s2 tB ->
+      WrT C base (xlapp (pro base) Q) t0 s2 n (execL epi tB))
+    (@eq_symm XL P (xlapp pre TAIL) hP1) (wr_T2 C base pre hk t0 tB s2 n hsp hc)
+def WPre : IL -> XL -> XL -> Prop := fun (C : IL) (P pre : XL) => And (Eq XL P (xlapp pre TAIL)) (Eq Nat (xllen pre) (xstart C (illen C)))
+theorem layE (tail : XL) (C : IL) (P : XL) (h : LayB tail C P) (Q : Prop)
+    (k : forall (pre : XL), And (Eq XL P (xlapp pre tail)) (Eq Nat (xllen pre) (xstart C (illen C))) -> Q) : Q := h Q k
+theorem wr_K1 (C : IL) (base : N) (P : XL) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s2 : ISt) (n : Nat)
+    (tB : XSt) (rB : XSteps P (ofNat zero) (execL (pro base) t0) (ofNat (xstart C (illen C))) tB n) (RB : Rel0 base t0 s2 tB) (pre : XL) (hp : WPre C P pre) :
+    WrT C base (xlapp (pro base) P) t0 s2 n (execL epi tB) :=
+  wr_T C base P pre (@and_left (Eq XL P (xlapp pre TAIL)) (Eq Nat (xllen pre) (xstart C (illen C))) hp)
+    (@and_right (Eq XL P (xlapp pre TAIL)) (Eq Nat (xllen pre) (xstart C (illen C))) hp) t0 tB s2 n hsp hcpl rB RB
+theorem wr_K2 (C : IL) (base : N) (P : XL) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s2 : ISt) (n : Nat)
+    (tB : XSt) (rB : XSteps P (ofNat zero) (execL (pro base) t0) (ofNat (xstart C (illen C))) tB n) (RB : Rel0 base t0 s2 tB) (pre : XL) (hp : WPre C P pre) :
+    Ex XSt (WrT C base (xlapp (pro base) P) t0 s2 n) :=
+  ex_intro (WrT C base (xlapp (pro base) P) t0 s2 n) (execL epi tB) (wr_K1 C base P t0 hsp hcpl s2 n tB rB RB pre hp)
+theorem wr_K (C : IL) (base : N) (P : XL) (hP : Eq XLR (lowerA C TAIL) (xlrok P)) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s2 : ISt) (n : Nat)
+    (tB : XSt) (rB : XSteps P (ofNat zero) (execL (pro base) t0) (ofNat (xstart C (illen C))) tB n) (RB : Rel0 base t0 s2 tB) :
+    Ex XSt (WrT C base (xlapp (pro base) P) t0 s2 n) :=
+  layE TAIL C P (@sim_end C TAIL P hP) (Ex XSt (WrT C base (xlapp (pro base) P) t0 s2 n)) (wr_K2 C base P t0 hsp hcpl s2 n tB rB RB)
+theorem bkE (wb : Nat) (kb : N) (gp sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (C : IL) (P : XL) (s2 : ISt) (n : Nat) (t : XSt) (h : BOutG wb kb gp sp F m0 C P s2 n t) (X : Prop)
+    (k : forall (t2 : XSt), XSteps P (ofNat zero) t (ofNat (xstart C (illen C))) t2 n -> Rel wb kb gp sp F m0 s2 t2 -> X) : X := h X k
+theorem wr_B (C : IL) (base : N) (P : XL) (hP : Eq XLR (lowerA C TAIL) (xlrok P)) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s s2 : ISt) (c : Cost) (n : Nat)
+    (h : SRun C u64 KBASE (val base) (wframe (val (xr t0 RSP))) (ofNat zero) s (ofNat (illen C)) s2 c n)
+    (hreg : WReg t0 s) (hword : FWord u64 s) (hmem : WMem base t0 s) (hmword : FMword u64 KBASE (val base) (wframe (val (xr t0 RSP))) s) :
+    Ex XSt (WrT C base (xlapp (pro base) P) t0 s2 n) :=
+  bkE u64 KBASE (val base) (natSub (val (xr t0 RSP)) n48) (wframe (val (xr t0 RSP))) (mmem (xm (tPu t0))) C P s2 n (execL (pro base) t0)
+    (@body_k (val base) (natSub (val (xr t0 RSP)) n48) (wframe (val (xr t0 RSP))) (mmem (xm (tPu t0))) C TAIL P hP s s2 c n h
+      (execL (pro base) t0) (rel0 base t0 s hsp hcpl hreg hword hmem hmword))
+    (Ex XSt (WrT C base (xlapp (pro base) P) t0 s2 n))
+    (wr_K C base P hP t0 hsp hcpl s2 n)
+theorem wr_P (C : IL) (base : N) (P : XL) (hP : Eq XLR (lowerA C TAIL) (xlrok P)) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s s2 : ISt) (c : Cost) (n : Nat)
+    (h : SRun C u64 KBASE (val base) (wframe (val (xr t0 RSP))) (ofNat zero) s (ofNat (illen C)) s2 c n)
+    (hreg : WReg t0 s) (hword : FWord u64 s) (hmem : WMem base t0 s) (hmword : FMword u64 KBASE (val base) (wframe (val (xr t0 RSP))) s) :
+    WOut C base (xlapp (pro base) P) t0 s s2 c n :=
+  @and_intro (ISteps C (ofNat zero) s (ofNat (illen C)) s2 c) (Ex XSt (WrT C base (xlapp (pro base) P) t0 s2 n)) (@srun_toSteps C u64 KBASE (val base) (wframe (val (xr t0 RSP))) (ofNat zero) (ofNat (illen C)) s s2 c n h)
+    (wr_B C base P hP t0 hsp hcpl s s2 c n h hreg hword hmem hmword)
+theorem wouE (C : IL) (base : N) (t0 : XSt) (s s2 : ISt) (c : Cost) (n : Nat) (F1 F2 : XL) (e : Eq XL F1 F2) (w : WOut C base F1 t0 s s2 c n) : WOut C base F2 t0 s s2 c n :=
+  @eq_subst XL F1 F2 (fun (F : XL) => WOut C base F t0 s s2 c n) e w
+# SysV wrapper (G2), Lean wrapper_result.
+theorem wrapper_result (C : IL) (base : N) (Fc : XL) (hF : Eq XLR (fnCode C base) (xlrok Fc)) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s s2 : ISt) (c : Cost) (n : Nat)
+    (h : SRun C u64 KBASE (val base) (wframe (val (xr t0 RSP))) (ofNat zero) s (ofNat (illen C)) s2 c n)
+    (hreg : WReg t0 s) (hword : FWord u64 s) (hmem : WMem base t0 s) (hmword : FMword u64 KBASE (val base) (wframe (val (xr t0 RSP))) s) :
+    WOut C base Fc t0 s s2 c n :=
+  fn_inv C base Fc hF (WOut C base Fc t0 s s2 c n)
+    (fun (hb : Eq Bit (xle W64 base) no) (P : XL) (hP : Eq XLR (lowerA C (xlapp epi (x1 xret))) (xlrok P)) (hFc : Eq XL Fc (xlapp (pro base) P)) =>
+      wouE C base t0 s s2 c n (xlapp (pro base) P) Fc (@eq_symm XL Fc (xlapp (pro base) P) hFc)
+        (wr_P C base P hP t0 hsp hcpl s s2 c n h hreg hword hmem hmword))
+
+# Memory-only projection (Lean wrapper_correct): drops the RAX conjunct.
+def WrTc : IL -> N -> XL -> XSt -> ISt -> Nat -> XSt -> Prop := fun (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s2 : ISt) (n : Nat) (t1 : XSt) =>
+  And (XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six)) (And (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1))))))
+def WOutC : IL -> N -> XL -> XSt -> ISt -> ISt -> Cost -> Nat -> Prop :=
+  fun (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s s2 : ISt) (c : Cost) (n : Nat) =>
+    And (ISteps C (ofNat zero) s (ofNat (illen C)) s2 c) (Ex XSt (WrTc C base Fc t0 s2 n))
+theorem wt_c (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s2 : ISt) (n : Nat) (t1 : XSt) (w : WrT C base Fc t0 s2 n t1) : WrTc C base Fc t0 s2 n t1 :=
+  fun (R : Prop) (k : (XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six)) -> And (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1))))) -> R) =>
+  w R (fun (a : XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six)) (r1 : And (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1))))))) =>
+  r1 R (fun (b : Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (r2 : And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1)))))) =>
+  r2 R (fun (e1 : EpiS t0 t1) (r3 : And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1))))) =>
+  r3 R (fun (e2 : Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (r4 : And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1)))) =>
+  r4 R (fun (e3 : WRa t0 t1) (r5 : And (Eq Bit (xdf t1) (xdf t0)) (And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1))) =>
+  r5 R (fun (d : Eq Bit (xdf t1) (xdf t0)) (r6 : And (Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (WM base t0 s2 t1)) =>
+  r6 R (fun (e4 : Eq Nat (val (xr t1 nz)) (val (iregs s2 u16))) (e5 : WM base t0 s2 t1) =>
+    k a (@and_intro (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1))))) b
+      (@and_intro (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1)))) e1
+      (@and_intro (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1))) e2
+      (@and_intro (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1)) e3 (@and_intro (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1) d e5))))))))))))
+theorem wrapper_correct (C : IL) (base : N) (Fc : XL) (hF : Eq XLR (fnCode C base) (xlrok Fc)) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s s2 : ISt) (c : Cost) (n : Nat)
+    (h : SRun C u64 KBASE (val base) (wframe (val (xr t0 RSP))) (ofNat zero) s (ofNat (illen C)) s2 c n)
+    (hreg : WReg t0 s) (hword : FWord u64 s) (hmem : WMem base t0 s) (hmword : FMword u64 KBASE (val base) (wframe (val (xr t0 RSP))) s) :
+    WOutC C base Fc t0 s s2 c n :=
+  wrapper_result C base Fc hF t0 hsp hcpl s s2 c n h hreg hword hmem hmword (WOutC C base Fc t0 s s2 c n)
+    (fun (st : ISteps C (ofNat zero) s (ofNat (illen C)) s2 c) (ex : Ex XSt (WrT C base Fc t0 s2 n)) =>
+      @and_intro (ISteps C (ofNat zero) s (ofNat (illen C)) s2 c) (Ex XSt (WrTc C base Fc t0 s2 n)) st
+        (ex (Ex XSt (WrTc C base Fc t0 s2 n)) (fun (t1 : XSt) (w : WrT C base Fc t0 s2 n t1) =>
+          ex_intro (WrTc C base Fc t0 s2 n) t1 (wt_c C base Fc t0 s2 n t1 w))))

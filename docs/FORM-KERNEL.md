@@ -271,6 +271,67 @@ constructors, binder-nested `%rec`, and `Holds (beq zero (succ zero))`.
 
 Trusted additions: positivity check, recursor synthesis, iota. No new axioms.
 
+Native declarations normalize their declared type with full delta
+(`force_nf`), never the head-only `force` used for Pi and Sort shape
+checks. A folded alias would otherwise hide a negative occurrence:
+`def Neg : Type := W -> W; def w : Neg -> W := %ctor` was accepted by
+e2ec3ea2. Regression: `test-native-inductive.py` 'negative alias', with a
+mutant that restores the head-only force and must accept it.
+
+#### Parametric families (v1, trusted-base change)
+
+```
+def List : Type -> Type := %type
+def nil : forall (A : Type), List A := %ctor
+def cons : forall (A : Type), A -> List A -> List A := %ctor
+def listRec : forall (A : Type) (C : List A -> Sort u), C (nil A) ->
+  (forall (x : A) (xs : List A), C xs -> C (cons A x xs)) -> forall (l : List A), C l := %rec
+```
+
+- `%type` at `(A1 : Type) -> .. -> (An : Type) -> Type`, `n <= 8`,
+  uniform, closed, non-dependent parameters, no indices. Row word `+2`
+  holds `n` (it held an unread sealed flag; sealing is `9920` alone). Rows
+  stay four words, so the pool cap is unchanged at 2499.
+- `%ctor` must start with exactly `n` binders whose domain is the sort
+  `Type` by node identity after full normalization, and end in exactly
+  `I #(k+n) .. #(k+1)` (the parameters in order, no index instance). Each
+  field domain is that family instance (recursive), a parameter variable,
+  or a closed term free of `I`. Fields never refer to earlier fields. The
+  constructor type then lives in `Type 1`, which no longer bounds field
+  sorts, so a closed Type-sorted field must be small: a native family at
+  full arity or a closed non-dependent arrow of small types or into a
+  proposition. `Type`, `Nat -> Prop` and other large fields are rejected.
+  Not in v1: fields that apply parameters (`A -> A`, `List A` as a non
+  recursive field of another family), nesting, dependent fields.
+- `%rec` must start with the same `n` parameter binders and its motive
+  domain must be headed by `I`. The synthesized type binds the parameters,
+  then `C : I A.. -> Sort s`, and replays field domains with parameter
+  variables shifted to their recursor depth.
+- Iota requires full arity: the recursor applied to `n + 1 + ctors`
+  arguments and the constructor to `n + k`. The fields are the outermost
+  `k` constructor arguments, and the induction hypotheses reuse the
+  recursor's own spine, parameters included. The constructor's own
+  parameter arguments are never read. For a well-typed redex they are
+  convertible with the recursor's: the major has type `I q..` and must
+  convert with `I p..`, and conversion of two spines on the same rigid
+  native head compares arguments pointwise (there is no delta or eta for
+  tags 7/8). So choosing either side yields convertible results and the
+  choice cannot change a verdict.
+
+Regressions in `test-native-inductive.py`: List length and Prod snd by iota
+(and their wrong-value rejections), 8 parameters accepted and 9 rejected,
+a dependent parameter, a param domain of `Prop`, an index-style result,
+swapped parameters, a missing parameter, a field using a field, nested
+and other-instance occurrences, a negative parameter field, large fields,
+and wrong recursor parameter count or minor. Mutants (each must flip its
+case): no field smallness, any parameter order in the result, iota that
+misses recursive fields, head-only force. The field-uses-field check has
+no flipping mutant because smallness already rejects a type-valued field
+(defense in depth).
+
+Trusted delta: parameter telescope check, family instance match, field
+smallness, shifted recursor synthesis, arity-shifted iota. No new axioms.
+
 ## Baseline rewriting
 
 [KernelTyping](../FormLang/KernelTyping.form) allows closed weakening,

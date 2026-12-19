@@ -1,5 +1,6 @@
 """Native inductive types and `by decide`: acceptance and rejection cases."""
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,51 @@ def EqN : Nat -> Nat -> Prop := fun (x : Nat) (y : Nat) => forall (P : Nat -> Pr
 theorem two : EqN (add (succ zero) (succ zero)) (succ (succ zero))
   by term fun (P : Nat -> Prop) (h : P (add (succ zero) (succ zero))) => h
 ''',
+    NAT + 'def Alias : Type := Nat\ndef B : Type := %type\ndef b : Alias -> B := %ctor\n',
 ]
+
+# Parametric families: uniform closed (A : Type) parameters, n <= 8.
+LIST = NAT + REC + '''def EqN : Nat -> Nat -> Prop := fun (x : Nat) (y : Nat) => forall (P : Nat -> Prop), P x -> P y
+def List : Type -> Type := %type
+def nil : forall (A : Type), List A := %ctor
+def cons : forall (A : Type), A -> List A -> List A := %ctor
+'''
+LISTREC = 'def listRec : forall (A : Type) (C : List A -> Type), C (nil A) -> (forall (x : A) (xs : List A), C xs -> C (cons A x xs)) -> forall (l : List A), C l := %rec\n'
+LEN = LIST + LISTREC + '''def len : forall (A : Type), List A -> Nat := fun (A : Type) (l : List A) => listRec A (fun (l : List A) => Nat) zero (fun (x : A) (xs : List A) (r : Nat) => succ r) l
+'''
+PROD = NAT + '''def EqN : Nat -> Nat -> Prop := fun (x : Nat) (y : Nat) => forall (P : Nat -> Prop), P x -> P y
+def Prod : Type -> Type -> Type := %type
+def pair : forall (A : Type) (B : Type), A -> B -> Prod A B := %ctor
+def prodRec : forall (A : Type) (B : Type) (C : Prod A B -> Type), (forall (a : A) (b : B), C (pair A B a b)) -> forall (p : Prod A B), C p := %rec
+def snd : forall (A : Type) (B : Type), Prod A B -> B := fun (A : Type) (B : Type) (p : Prod A B) => prodRec A B (fun (p : Prod A B) => B) (fun (a : A) (b : B) => b) p
+'''
+TWO = 'cons Nat zero (cons Nat zero (nil Nat))'
+PARAMETRIC_ACCEPT = {
+    'list length': LEN + f'theorem t : EqN (len Nat ({TWO})) (succ (succ zero)) by term fun (P : Nat -> Prop) (h : P (len Nat ({TWO}))) => h\n',
+    'prod snd': PROD + 'theorem t : EqN (snd Nat Nat (pair Nat Nat zero (succ zero))) (succ zero) by term fun (P : Nat -> Prop) (h : P (snd Nat Nat (pair Nat Nat zero (succ zero)))) => h\n',
+    'eight parameters': 'def P8 : ' + 'Type -> ' * 8 + 'Type := %type\n',
+    # A closed field written through an alias is checked after normalization.
+    'aliased closed field': NAT + 'def Ty : Type := Nat\ndef L : Type -> Type := %type\ndef n : forall (A : Type), Ty -> L A := %ctor\n',
+    'prop motive': LIST + 'def listInd : forall (A : Type) (C : List A -> Prop), C (nil A) -> (forall (x : A) (xs : List A), C xs -> C (cons A x xs)) -> forall (l : List A), C l := %rec\n',
+}
+PARAMETRIC_REJECT = {
+    'list wrong iota': LEN + f'theorem t : EqN (len Nat ({TWO})) (succ zero) by term fun (P : Nat -> Prop) (h : P (len Nat ({TWO}))) => h\n',
+    'prod wrong iota': PROD + 'theorem t : EqN (snd Nat Nat (pair Nat Nat zero (succ zero))) zero by term fun (P : Nat -> Prop) (h : P (snd Nat Nat (pair Nat Nat zero (succ zero)))) => h\n',
+    'nine parameters': 'def P9 : ' + 'Type -> ' * 9 + 'Type := %type\n',
+    'dependent parameter': 'def D : forall (A : Type), A -> Type := %type\n',
+    'large field': 'def L : Type -> Type := %type\ndef n : forall (A : Type), Type -> L A := %ctor\n',
+    'large function field': LIST + 'def L : Type -> Type := %type\ndef n : forall (A : Type), (Nat -> Prop) -> L A := %ctor\n',
+    'parameter domain differs': LIST + 'def bad : forall (A : Prop), List Nat := %ctor\n',
+    'index result': LIST + 'def bad : forall (A : Type), List Nat := %ctor\n',
+    'swapped parameters': PROD.split('def pair')[0] + 'def pair : forall (A : Type) (B : Type), A -> B -> Prod B A := %ctor\n',
+    'missing parameter': LIST + 'def bad : List Nat := %ctor\n',
+    'field uses field': 'def L : Type -> Type := %type\ndef c : forall (A : Type) (X : Type), X -> L A := %ctor\n',
+    'nested family': LIST + 'def bad : forall (A : Type), List (List A) -> List A := %ctor\n',
+    'other instance': LIST + 'def bad : forall (A : Type), List Nat -> List A := %ctor\n',
+    'negative parameter field': LIST + 'def bad : forall (A : Type), (List A -> A) -> List A := %ctor\n',
+    'recursor parameter count': LIST + 'def r : forall (C : List Nat -> Type), C (nil Nat) -> forall (l : List Nat), C l := %rec\n',
+    'recursor wrong minor': LIST + 'def r : forall (A : Type) (C : List A -> Type), C (nil A) -> (forall (x : A) (xs : List A), C (cons A x xs)) -> forall (l : List A), C l := %rec\n',
+}
 
 REJECT = {
     'wrong iota': NAT + REC + '''def add : Nat -> Nat -> Nat := fun (m : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) m (fun (x : Nat) (r : Nat) => succ r) n
@@ -28,6 +73,12 @@ theorem bad : EqN (add (succ zero) (succ zero)) (succ zero)
   by term fun (P : Nat -> Prop) (h : P (add (succ zero) (succ zero))) => h
 ''',
     'negative': 'def W : Type := %type\ndef w : (W -> W) -> W := %ctor\n',
+    # A folded alias must not hide a negative occurrence (head-only force
+    # in e2ec3ea2 accepted this until native types used the full normal form).
+    'negative alias': 'def W : Type := %type\ndef Neg : Type := W -> W\ndef w : Neg -> W := %ctor\n',
+    'negative alias chain': 'def W : Type := %type\ndef N1 : Type := W -> W\ndef N2 : Type := N1\ndef w : N2 -> W := %ctor\n',
+    'negative alias in codomain': NAT + 'def W : Type := %type\ndef Neg : Type := W -> W\ndef w : (Nat -> Neg) -> W := %ctor\n',
+    'negative alias in argument': 'def W : Type := %type\ndef Id : Type -> Type := fun (A : Type) => A\ndef w : Id (W -> W) -> W := %ctor\n',
     'nested negative': 'def W : Type := %type\ndef w : ((W -> Prop) -> W) -> W := %ctor\n',
     'prop family': 'def W : Prop := %type\n',
     'dependent ctor': 'def W : Type := %type\ndef w : forall (A : Type), A -> W := %ctor\n',
@@ -53,6 +104,12 @@ def main(binary=ROOT/'form'):
             r = check(text)
             assert r.returncode == 0, (text, r)
         for name, text in REJECT.items():
+            r = check(text)
+            assert r.returncode == 1, (name, r)
+        for name, text in PARAMETRIC_ACCEPT.items():
+            r = check(text)
+            assert r.returncode == 0, (name, r)
+        for name, text in PARAMETRIC_REJECT.items():
             r = check(text)
             assert r.returncode == 1, (name, r)
         # Far more than the old 32-family cap: 1248 families with one
@@ -90,6 +147,33 @@ def main(binary=ROOT/'form'):
         r = check(''.join(f'def T{i} : Type := %type\n' for i in range(2498)) + 'def c : T2497 := %ctor\ndef d : T2497 := %ctor\n')
         assert r.returncode == 1 and 'declaration d failed: too many inductive types' in r.stderr, r
     print('native inductive: ok')
+    # Mutants: each weakens one check, and the case it guards must flip.
+    mutants = [
+        ('head-only force', 'p = sp - 2\n[9930] = p\nnode = [p]\ngoto force_nf\nnative_ready:\n',
+         'p = sp - 2\ngoto force\nnative_ready:\n', REJECT['negative alias'], 0),
+        ('no field smallness', 'if [9950] == 0 goto constructor_small\n',
+         'goto constructor_small\n', PARAMETRIC_REJECT['large field'], 0),
+        ('any parameter order', 'if [b + 1] != sub goto family_done\n', '',
+         PARAMETRIC_REJECT['swapped parameters'], 0),
+        ('iota misses recursive fields', 'cut = sub\nq = [p + 3]\ncut = cut + [q + 2]\n',
+         'cut = sub\n', PARAMETRIC_ACCEPT['list length'], 1),
+    ]
+    for name, old, new, case, expect in mutants:
+        with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+            tmp = Path(tmp)
+            shutil.copytree(ROOT/'bootstrap', tmp/'bootstrap')
+            term = tmp/'bootstrap'/'term.form'
+            text = term.read_text()
+            assert text.count(old) == 1, ('mutation site not found', name)
+            term.write_text(text.replace(old, new))
+            bad = tmp/'mutant'
+            r = subprocess.run([binary, '--rebuild', bad], cwd=tmp, text=True, capture_output=True, timeout=600)
+            assert r.returncode == 0 and bad.exists(), (name, r)
+            source = tmp/'Case.form'
+            source.write_text(case)
+            r = subprocess.run([bad, '--check', source], text=True, capture_output=True, timeout=60)
+            assert r.returncode == expect, (name, r)
+        print(f'native inductive mutant caught: {name}')
 
 
 if __name__ == '__main__':

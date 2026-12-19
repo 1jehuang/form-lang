@@ -32,6 +32,10 @@ MUTANTS = [
      '(fun (Q2 : TL) (b : Nat) => krsome Q2 a b) (increment L B Q a)',
      '(fun (Q2 : TL) (b : Nat) => krsome Q2 b a) (increment L B Q a)',
      'finish_spec'),
+    ('KernelLevelFrame',
+     '(fsome (fstore s (mkPair (pFst body) (pFst target))))',
+     '(fsome (fstore s (mkPair (pFst target) (pFst body))))',
+     'commit_stack'),
 ]
 
 

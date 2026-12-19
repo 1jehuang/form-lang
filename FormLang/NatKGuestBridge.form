@@ -1,0 +1,158 @@
+import KServiceWire
+import TsoBinBridge
+import NatKGuest
+
+# Bridge between the binary byte interpreter (ServicePump: gstep, interpret,
+# engine over N and BS) and the unary machine-level one (NatKGuest: kgStep,
+# kgInterp over Nat). `onv` maps a binary option to a unary one by `val`.
+#
+# PROVED: byte_mod (byteOf is % 256 under val), gstep_bridge (gstep ~ kgStep),
+# interp_bridge (interpret ~ kgInterp, by induction on the length, for every
+# memory, accumulator, pointer and gas), engine_bridge (ServicePump.engine is
+# Lean's KInvoke.engine: kgInterpret over loadCode, then UInt8.ofNat).
+# No byte or range hypotheses are needed: the statements hold for all inputs.
+
+def onv : ON -> ONat := ONRec (fun (x : ON) => ONat) onone (fun (v : N) => osome (val v))
+def onInd : forall (C : ON -> Prop), C ONNone -> (forall (v : N), C (ONSome v)) -> forall (x : ON), C x := %rec
+def kbLoad : BS -> Nat -> Nat := fun (code : BS) (i : Nat) => val (bsAt code i)
+
+# r + 256 q leaves remainder r.
+theorem kb_lt (r : Nat) (h : Below r n256) : Holds (leb (succ r) n256) :=
+  h (Holds (leb (succ r) n256)) (fun (e : Nat) (eq : Eq Nat n256 (add r (succ e))) =>
+    @eq_subst Nat (add r (succ e)) n256 (fun (z : Nat) => Holds (leb (succ r) z)) (@eq_symm Nat n256 (add r (succ e)) eq)
+      (@eq_subst Nat (add (succ r) e) (add r (succ e)) (fun (z : Nat) => Holds (leb (succ r) z)) (nat_succ_add r e) (leb_add (succ r) e)))
+def KbML : Nat -> Nat -> Prop := fun (r q : Nat) => Eq Nat (natMod (add r (mul n256 q)) n256) r
+theorem mod_lin (r : Nat) (h : Below r n256) : forall (q : Nat), KbML r q :=
+  natInd (KbML r) (kg_mod_small n256 r (kb_lt r h))
+    (fun (q : Nat) (ih : KbML r q) =>
+      @eq_subst Nat (add n256 (add r (mul n256 q))) (add r (mul n256 (succ q))) (fun (z : Nat) => Eq Nat (natMod z n256) r)
+        (@eq_trans Nat (add n256 (add r (mul n256 q))) (add (add r (mul n256 q)) n256) (add r (mul n256 (succ q)))
+          (nat_add_comm n256 (add r (mul n256 q))) (nat_add_assoc r (mul n256 q) n256))
+        (@eq_trans Nat (natMod (add n256 (add r (mul n256 q))) n256) (natMod (add r (mul n256 q)) n256) r (kg_mod_add gN255 (add r (mul n256 q))) ih))
+
+# byteOf is reduction mod 256.
+theorem byte_mod (y : N) : Eq Nat (val (byteOf y)) (natMod (val y) n256) :=
+  @eq_subst N (lowK eight y) (byteOf y) (fun (z : N) => Eq Nat (val z) (natMod (val y) n256))
+    (@eq_symm N (byteOf y) (lowK eight y) (fN_eta y N (fun (x : N) => lowK eight x)))
+    (@eq_subst Nat (add (val (lowK eight y)) (mul n256 (val (shrK eight y)))) (val y) (fun (z : Nat) => Eq Nat (val (lowK eight y)) (natMod z n256))
+      (@eq_symm Nat (val y) (add (val (lowK eight y)) (mul n256 (val (shrK eight y)))) (split_sound eight y))
+      (@eq_symm Nat (natMod (add (val (lowK eight y)) (mul n256 (val (shrK eight y)))) n256) (val (lowK eight y))
+        (mod_lin (val (lowK eight y)) (lowK_below eight y) (val (shrK eight y)))))
+
+# kgStep as a three-way test on the opcode.
+def KP3 : Bit -> ONat -> Bit -> ONat -> Bit -> ONat -> ONat := fun (b1 : Bit) (x1 : ONat) (b2 : Bit) (x2 : ONat) (b3 : Bit) (x3 : ONat) =>
+  pick ONat b1 x1 (pick ONat b2 x2 (pick ONat b3 x3 onone))
+def KsF : Nat -> Nat -> Prop := fun (x v : Nat) => Eq ONat (kgStep x v)
+  (KP3 (beq v zero) (osome x) (beq v one) (osome (natMod (add x one) n256)) (beq v two) (osome (natMod (add x gN255) n256)))
+theorem ks_pick3 (x : Nat) : forall (v : Nat), KsF x v :=
+  natInd (KsF x) (eq_refl (osome x))
+    (fun (v1 : Nat) (i1 : KsF x v1) => natInd (fun (w : Nat) => KsF x (succ w)) (eq_refl (osome (natMod (add x one) n256)))
+      (fun (v2 : Nat) (i2 : KsF x (succ v2)) => natInd (fun (w : Nat) => KsF x (succ (succ w))) (eq_refl (osome (natMod (add x gN255) n256)))
+        (fun (v3 : Nat) (i3 : KsF x (succ (succ v3))) => eq_refl onone) v2) v1)
+
+def OP3 : Bit -> ON -> Bit -> ON -> Bit -> ON -> ON := fun (b1 : Bit) (x1 : ON) (b2 : Bit) (x2 : ON) (b3 : Bit) (x3 : ON) =>
+  pick ON b1 x1 (pick ON b2 x2 (pick ON b3 x3 ONNone))
+def OvF : ON -> ON -> ON -> Bit -> Bit -> Bit -> Prop := fun (A B C : ON) (b1 b2 b3 : Bit) =>
+  Eq ONat (onv (OP3 b1 A b2 B b3 C)) (KP3 b1 (onv A) b2 (onv B) b3 (onv C))
+theorem onv_pick3 (A B C : ON) : forall (b1 b2 b3 : Bit), OvF A B C b1 b2 b3 :=
+  bitInd (fun (b1 : Bit) => forall (b2 b3 : Bit), OvF A B C b1 b2 b3) (fun (b2 b3 : Bit) => eq_refl (onv A))
+    (bitInd (fun (b2 : Bit) => forall (b3 : Bit), OvF A B C no b2 b3) (fun (b3 : Bit) => eq_refl (onv B))
+      (bitInd (fun (b3 : Bit) => OvF A B C no no b3) (eq_refl (onv C)) (eq_refl onone)))
+
+theorem kp3_cong {b1 c1 b2 c2 b3 c3 : Bit} {x1 y1 x2 y2 x3 y3 : ONat}
+    (e1 : Eq Bit b1 c1) (f1 : Eq ONat x1 y1) (e2 : Eq Bit b2 c2) (f2 : Eq ONat x2 y2) (e3 : Eq Bit b3 c3) (f3 : Eq ONat x3 y3) :
+    Eq ONat (KP3 b1 x1 b2 x2 b3 x3) (KP3 c1 y1 c2 y2 c3 y3) :=
+  @eq_subst ONat x3 y3 (fun (z : ONat) => Eq ONat (KP3 b1 x1 b2 x2 b3 x3) (KP3 c1 y1 c2 y2 c3 z)) f3
+  (@eq_subst Bit b3 c3 (fun (z : Bit) => Eq ONat (KP3 b1 x1 b2 x2 b3 x3) (KP3 c1 y1 c2 y2 z x3)) e3
+  (@eq_subst ONat x2 y2 (fun (z : ONat) => Eq ONat (KP3 b1 x1 b2 x2 b3 x3) (KP3 c1 y1 c2 z b3 x3)) f2
+  (@eq_subst Bit b2 c2 (fun (z : Bit) => Eq ONat (KP3 b1 x1 b2 x2 b3 x3) (KP3 c1 y1 z x2 b3 x3)) e2
+  (@eq_subst ONat x1 y1 (fun (z : ONat) => Eq ONat (KP3 b1 x1 b2 x2 b3 x3) (KP3 c1 z b2 x2 b3 x3)) f1
+  (@eq_subst Bit b1 c1 (fun (z : Bit) => Eq ONat (KP3 b1 x1 b2 x2 b3 x3) (KP3 z x1 b2 x2 b3 x3)) e1
+    (eq_refl (KP3 b1 x1 b2 x2 b3 x3)))))))
+
+# gstep agrees with kgStep under val, for every accumulator and opcode.
+theorem gstep_bridge (a op : N) : Eq ONat (onv (gstep a op)) (kgStep (val a) (val op)) :=
+  @eq_subst ON (OP3 (neq op nz) (ONSome a) (neq op k1) (ONSome (byteOf (nadd a k1))) (neq op k2) (ONSome (byteOf (nadd a k255)))) (gstep a op)
+    (fun (z : ON) => Eq ONat (onv z) (kgStep (val a) (val op)))
+    (@eq_symm ON (gstep a op) (OP3 (neq op nz) (ONSome a) (neq op k1) (ONSome (byteOf (nadd a k1))) (neq op k2) (ONSome (byteOf (nadd a k255))))
+      (fN_eta op ON (fun (o : N) => OP3 (neq o nz) (ONSome a) (neq o k1) (ONSome (byteOf (nadd a k1))) (neq o k2) (ONSome (byteOf (nadd a k255))))))
+    (@eq_trans ONat (onv (OP3 (neq op nz) (ONSome a) (neq op k1) (ONSome (byteOf (nadd a k1))) (neq op k2) (ONSome (byteOf (nadd a k255)))))
+      (KP3 (neq op nz) (osome (val a)) (neq op k1) (osome (val (byteOf (nadd a k1)))) (neq op k2) (osome (val (byteOf (nadd a k255)))))
+      (kgStep (val a) (val op))
+      (onv_pick3 (ONSome a) (ONSome (byteOf (nadd a k1))) (ONSome (byteOf (nadd a k255))) (neq op nz) (neq op k1) (neq op k2))
+      (@eq_trans ONat (KP3 (neq op nz) (osome (val a)) (neq op k1) (osome (val (byteOf (nadd a k1)))) (neq op k2) (osome (val (byteOf (nadd a k255)))))
+        (KP3 (beq (val op) zero) (osome (val a)) (beq (val op) one) (osome (natMod (add (val a) one) n256)) (beq (val op) two) (osome (natMod (add (val a) gN255) n256)))
+        (kgStep (val a) (val op))
+        (kp3_cong (tb_neq_beq op nz) (eq_refl (osome (val a))) (tb_neq_beq op k1)
+          (@eq_congr Nat ONat (val (byteOf (nadd a k1))) (natMod (add (val a) one) n256) osome
+            (@eq_trans Nat (val (byteOf (nadd a k1))) (natMod (val (nadd a k1)) n256) (natMod (add (val a) one) n256) (byte_mod (nadd a k1))
+              (@eq_congr Nat Nat (val (nadd a k1)) (add (val a) one) (fun (z : Nat) => natMod z n256) (nadd_sound a k1))))
+          (tb_neq_beq op k2)
+          (@eq_congr Nat ONat (val (byteOf (nadd a k255))) (natMod (add (val a) gN255) n256) osome
+            (@eq_trans Nat (val (byteOf (nadd a k255))) (natMod (val (nadd a k255)) n256) (natMod (add (val a) gN255) n256) (byte_mod (nadd a k255))
+              (@eq_congr Nat Nat (val (nadd a k255)) (add (val a) gN255) (fun (z : Nat) => natMod z n256) (nadd_sound a k255)))))
+        (@eq_symm ONat (kgStep (val a) (val op))
+          (KP3 (beq (val op) zero) (osome (val a)) (beq (val op) one) (osome (natMod (add (val a) one) n256)) (beq (val op) two) (osome (natMod (add (val a) gN255) n256)))
+          (ks_pick3 (val a) (val op)))))
+
+# Binding commutes with onv.
+def BindB : ON -> (N -> ON) -> (Nat -> ONat) -> Prop := fun (o : ON) (f : N -> ON) (h : Nat -> ONat) =>
+  Eq ONat (onv (onBind o f)) (obindN (onv o) h)
+theorem bind_bridge (f : N -> ON) (h : Nat -> ONat) (hf : forall (v : N), Eq ONat (onv (f v)) (h (val v))) : forall (o : ON), BindB o f h :=
+  onInd (fun (o : ON) => BindB o f h) (eq_refl onone) hf
+
+# The binary interpreter's body, as a function of the remaining length.
+def gI : (Nat -> N) -> Nat -> N -> Nat -> Nat -> ON := fun (m : Nat -> N) (n : Nat) =>
+  natRec (fun (x : Nat) => N -> Nat -> Nat -> ON) (fun (a : N) (p g : Nat) => ONSome a)
+    (fun (k : Nat) (r : N -> Nat -> Nat -> ON) (a : N) (p g : Nat) =>
+      pick ON (isZero g) ONNone (onBind (gstep a (m p)) (fun (b : N) => fN ON b (fun (c : N) => r c (succ p) (pred g))))) n
+def mv : (Nat -> N) -> Nat -> Nat := fun (m : Nat -> N) (i : Nat) => val (m i)
+def IB : (Nat -> N) -> Nat -> Prop := fun (m : Nat -> N) (n : Nat) =>
+  forall (a : N) (p g : Nat), Eq ONat (onv (gI m n a p g)) (kgInterp (mv m) n (val a) p g)
+theorem interp_step (m : Nat -> N) (k : Nat) (ih : IB m k) (a : N) (p : Nat) : forall (g : Nat), Eq ONat (onv (gI m (succ k) a p g)) (kgInterp (mv m) (succ k) (val a) p g) :=
+  natInd (fun (g : Nat) => Eq ONat (onv (gI m (succ k) a p g)) (kgInterp (mv m) (succ k) (val a) p g)) (eq_refl onone)
+    (fun (g1 : Nat) (u : Eq ONat (onv (gI m (succ k) a p g1)) (kgInterp (mv m) (succ k) (val a) p g1)) =>
+      @eq_trans ONat (onv (onBind (gstep a (m p)) (fun (b : N) => fN ON b (fun (c : N) => gI m k c (succ p) g1))))
+        (obindN (onv (gstep a (m p))) (fun (b : Nat) => kgInterp (mv m) k b (succ p) g1))
+        (obindN (kgStep (val a) (mv m p)) (fun (b : Nat) => kgInterp (mv m) k b (succ p) g1))
+        (bind_bridge (fun (b : N) => fN ON b (fun (c : N) => gI m k c (succ p) g1)) (fun (b : Nat) => kgInterp (mv m) k b (succ p) g1)
+          (fun (v : N) => @eq_subst ON (gI m k v (succ p) g1) (fN ON v (fun (c : N) => gI m k c (succ p) g1))
+            (fun (z : ON) => Eq ONat (onv z) (kgInterp (mv m) k (val v) (succ p) g1))
+            (@eq_symm ON (fN ON v (fun (c : N) => gI m k c (succ p) g1)) (gI m k v (succ p) g1) (fN_eta v ON (fun (c : N) => gI m k c (succ p) g1)))
+            (ih v (succ p) g1))
+          (gstep a (m p)))
+        (@eq_congr ONat ONat (onv (gstep a (m p))) (kgStep (val a) (mv m p)) (fun (z : ONat) => obindN z (fun (b : Nat) => kgInterp (mv m) k b (succ p) g1))
+          (gstep_bridge a (m p))))
+theorem interp_bridge (m : Nat -> N) : forall (n : Nat), IB m n :=
+  natInd (IB m) (fun (a : N) (p g : Nat) => eq_refl (osome (val a)))
+    (fun (k : Nat) (ih : IB m k) (a : N) (p g : Nat) => interp_step m k ih a p g)
+
+# interpret ~ kgInterpret, in the argument order of both definitions.
+theorem interpret_bridge (m : Nat -> N) (a : N) (p n g : Nat) :
+    Eq ONat (onv (interpret m a p n g)) (kgInterpret (mv m) (val a) p n g) := interp_bridge m n a p g
+
+# Lean's KInvoke.engine: interpret (loadCode bytes) arg 0 len len, mapped by UInt8.ofNat.
+def kbOut : Nat -> ONat := fun (x : Nat) => osome (natMod x n256)
+def kbEngine : N -> BS -> ONat := fun (arg : N) (code : BS) =>
+  obindN (kgInterpret (kbLoad code) (val arg) zero (bsLenU code) (bsLenU code)) kbOut
+theorem engine_bridge (arg : N) (code : BS) : Eq ONat (onv (engine arg code)) (kbEngine arg code) :=
+  @eq_subst ON (onBind (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v))) (engine arg code)
+    (fun (z : ON) => Eq ONat (onv z) (kbEngine arg code))
+    (@eq_symm ON (engine arg code) (onBind (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v)))
+      (fBS_eta code ON (fun (c : BS) => onBind (interpret (bsAt c) arg zero (bsLenU c) (bsLenU c)) (fun (v : N) => ONSome (byteOf v)))))
+    (@eq_trans ONat (onv (onBind (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v))))
+      (obindN (onv (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code))) kbOut)
+      (kbEngine arg code)
+      (bind_bridge (fun (v : N) => ONSome (byteOf v)) kbOut
+        (fun (v : N) => @eq_congr Nat ONat (val (byteOf v)) (natMod (val v) n256) osome (byte_mod v))
+        (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)))
+      (@eq_congr ONat ONat (onv (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code))) (kgInterpret (kbLoad code) (val arg) zero (bsLenU code) (bsLenU code))
+        (fun (z : ONat) => obindN z kbOut)
+        (interpret_bridge (bsAt code) arg zero (bsLenU code) (bsLenU code))))
+
+# Concrete instances (binary engine): [1, 0] on input 0 returns 1, and
+# opcode 3 is rejected.
+theorem kb_reg_inc : Eq ONat (onv (engine nz (bsCons k1 (bsCons nz bsNil)))) (osome one) := eq_refl (osome one)
+theorem kb_reg_bad : Eq ONat (onv (engine nz (bsCons (n1 k1) bsNil))) onone := eq_refl onone
+# The output map wraps 256 to 0 (UInt8.ofNat).
+theorem kb_reg_out : Eq ONat (kbOut n256) (osome zero) := @eq_congr Nat ONat (natMod n256 n256) zero osome (kg_mod_self gN255)

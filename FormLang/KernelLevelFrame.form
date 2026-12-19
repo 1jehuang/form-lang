@@ -1,0 +1,502 @@
+import KernelLevel
+
+# Flat native declaration frames for the Sort fragment. Port of
+# FormLang/KernelLevelFrame.lean (legacy Lean, frozen).
+#
+# Read legacy and symbolic Sorts, transparent globals and commits directly
+# from pairs. Cells project each tag-0 canonical term pointer to its level
+# field. This is a block model: no claim about interning term nodes, GC,
+# fuel, or physical RAM. Binders and applications fail closed here.
+#
+# Encodings. Lean `Cell = Nat × Nat` is KPair, and `List Cell` / `Wire` is
+# WL. State is the native record FState (mkFS pool globals operands
+# pending), with fPool/fGlob/fOps/fPend. `Option State` is FOpt. Lean `++`
+# is wapp, `l[i]?` is wget (QOpt), `reverse` is wrev, `<+:` is WPrefix,
+# `∈` is WMem. Lean `∀ c ∈ l, Good P c` is AllGood B P l (equivalent by
+# allgood_get / allgood_snoc). Sound and Extends are And-chains of their
+# fields. Lean `proof : Bool` is a Bit. Lean `proof = false` is
+# `Not (Holds proof)` and `w ≠ (8,0)` is `Not (Eq KPair w kfE8)`. The SP
+# test `SB + 2*|ops| > SM` is `leb (succ SM) (SB + (|ops| + |ops|))`.
+# Lean `x.eval ρ = y.eval ρ + 1` is KEvalEq x (kesucc y) (definitional).
+# The conclusion of Lean `accepted` is KAccepted, with KTyping kcnil.
+#
+# Generic device. As in KernelLevel.form, step / check take the opcode base
+# O (1024), pool base B, guard L, the globals cap G (16384), the SP base SB
+# (100000), the SP limit SM (524282) and the tape cap TM (524288) as
+# variables, since unary numerals of that size exhaust the checker budget.
+# The theorems hold for all values of the caps. The production instance
+# (kStep, kCheck with binary literals) is stated and checked at the end.
+
+def FState : Type := %type
+def mkFS : TL -> WL -> WL -> WL -> FState := %ctor
+def fsRec : forall (C : FState -> Type), (forall (p : TL) (g o q : WL), C (mkFS p g o q)) -> forall (s : FState), C s := %rec
+def fPool (s : FState) : TL := fsRec (fun (z : FState) => TL) (fun (p : TL) (g o q : WL) => p) s
+def fGlob (s : FState) : WL := fsRec (fun (z : FState) => WL) (fun (p : TL) (g o q : WL) => g) s
+def fOps (s : FState) : WL := fsRec (fun (z : FState) => WL) (fun (p : TL) (g o q : WL) => o) s
+def fPend (s : FState) : WL := fsRec (fun (z : FState) => WL) (fun (p : TL) (g o q : WL) => q) s
+def FOpt : Type := %type
+def fnone : FOpt := %ctor
+def fsome : FState -> FOpt := %ctor
+def foRec : forall (C : FOpt -> Type), C fnone -> (forall (s : FState), C (fsome s)) -> forall (o : FOpt), C o := %rec
+def foInd : forall (C : FOpt -> Prop), C fnone -> (forall (s : FState), C (fsome s)) -> forall (o : FOpt), C o := %rec
+def roInd : forall (C : ROpt -> Prop), C krnone -> (forall (P : TL) (a b : Nat), C (krsome P a b)) -> forall (o : ROpt), C o := %rec
+def qoInd : forall (C : QOpt -> Prop), C qnone -> (forall (p : KPair), C (qsome p)) -> forall (o : QOpt), C o := %rec
+def pairInd : forall (C : KPair -> Prop), (forall (a b : Nat), C (mkPair a b)) -> forall (p : KPair), C p := %rec
+
+def wapp (l k : WL) : WL := wlRec (fun (x : WL) => WL) k (fun (h : KPair) (t : WL) (r : WL) => wcons h r) l
+def wrevOnto (l : WL) : WL -> WL := wlRec (fun (x : WL) => WL -> WL) (fun (a : WL) => a) (fun (h : KPair) (t : WL) (r : WL -> WL) (a : WL) => r (wcons h a)) l
+def wrev (l : WL) : WL := wrevOnto l wnil
+def wget (l : WL) : Nat -> QOpt := wlRec (fun (x : WL) => Nat -> QOpt) (fun (i : Nat) => qnone)
+  (fun (h : KPair) (t : WL) (r : Nat -> QOpt) (i : Nat) => natRec (fun (z : Nat) => QOpt) (qsome h) (fun (j : Nat) (u : QOpt) => r j) i) l
+def WPrefix (l k : WL) : Prop := Ex WL (fun (u : WL) => Eq WL (wapp l u) k)
+def WMem (c : KPair) (l : WL) : Prop := wlRec (fun (x : WL) => Prop) Falsity (fun (h : KPair) (t : WL) (r : Prop) => Or (Eq KPair c h) r) l
+
+def finitial : FState := mkFS tlnil wnil wnil wnil
+def fpush (s : FState) (P : TL) (c : KPair) : FState := mkFS P (fGlob s) (wcons c (fOps s)) wnil
+def fstore (s : FState) (c : KPair) : FState := mkFS (fPool s) (wapp (fGlob s) (wcons c wnil)) wnil (fPend s)
+def kfCond (G : Nat) (s : FState) (proof : Bit) (body target : KPair) : Bit :=
+  andB (leb (succ (wlen (fGlob s))) G) (andB (orB (notB proof) (isZero (pSnd target))) (beq (pFst target) (pSnd body)))
+def kfCommitOn (G : Nat) (s : FState) (proof : Bit) (l : WL) : FOpt := wlRec (fun (z : WL) => FOpt) fnone (fun (body : KPair) (t : WL) (r : FOpt) =>
+  wlRec (fun (z : WL) => FOpt) fnone (fun (target : KPair) (u : WL) (r2 : FOpt) =>
+    wlRec (fun (z : WL) => FOpt) (pick FOpt (kfCond G s proof body target) (fsome (fstore s (mkPair (pFst body) (pFst target)))) fnone)
+      (fun (v : KPair) (y : WL) (r3 : FOpt) => fnone) u) t) l
+def commit (G : Nat) (s : FState) (proof : Bit) : FOpt := kfCommitOn G s proof (fOps s)
+def kfIs (w : KPair) (a b : Nat) : Bit := andB (beq (pFst w) a) (beq (pSnd w) b)
+def kfRunEnd (L B O : Nat) (s : FState) (w : KPair) : FOpt :=
+  roRec (fun (z : ROpt) => FOpt) fnone (fun (Q : TL) (a b : Nat) => fsome (fpush s Q (mkPair a b))) (run L B O (fPool s) (wrev (wcons w (fPend s))))
+def kfExt (O : Nat) (s : FState) (w : KPair) : Bit :=
+  andB (isZero (pFst w)) (andB (leb O (pSnd w)) (andB (leb (succ (pSnd w)) (add O kv39)) (leb (succ (wlen (fPend s))) kv255)))
+def kfGlobal (s : FState) (w : KPair) : FOpt := qoRec (fun (z : QOpt) => FOpt) fnone (fun (c : KPair) => fsome (fpush s (fPool s) c)) (wget (fGlob s) (pred (pSnd w)))
+def kfLitB (w : KPair) : Bit := andB (isZero (pFst w)) (leb (succ (pSnd w)) kv32)
+def kfGlobB (w : KPair) : Bit := andB (beq (pFst w) (succ (succ zero))) (leb (succ zero) (pSnd w))
+def kfSeven : Nat := succ (succ (succ (succ (succ (succ (succ zero))))))
+def kfEight : Nat := succ kfSeven
+def kfTail (G : Nat) (s : FState) (w : KPair) : FOpt :=
+  pick FOpt (kfIs w kfSeven zero) (commit G s no) (pick FOpt (kfIs w kfEight zero) (commit G s yes) fnone)
+def kfIdle (G : Nat) (s : FState) (w : KPair) : FOpt :=
+  pick FOpt (kfLitB w) (fsome (fpush s (fPool s) (mkPair (pSnd w) (succ (pSnd w)))))
+    (pick FOpt (kfGlobB w) (kfGlobal s w) (kfTail G s w))
+def kfNotEnd (O G : Nat) (s : FState) (w : KPair) : FOpt :=
+  pick FOpt (kfExt O s w) (fsome (mkFS (fPool s) (fGlob s) (fOps s) (wcons w (fPend s)))) (pick FOpt (wIsNil (fPend s)) (kfIdle G s w) fnone)
+def action (L B O G : Nat) (s : FState) (w : KPair) : FOpt := pick FOpt (kfIs w zero (add O kv39)) (kfRunEnd L B O s w) (kfNotEnd O G s w)
+# Two words per operand: `if SB + 2*|ops| > SM then none`.
+def step (L B O G SB SM : Nat) (s : FState) (w : KPair) : FOpt :=
+  pick FOpt (leb (succ SM) (add SB (add (wlen (fOps s)) (wlen (fOps s))))) fnone (action L B O G s w)
+def ffold (L B O G SB SM : Nat) (ws : WL) : FState -> FOpt := wlRec (fun (z : WL) => FState -> FOpt) (fun (s : FState) => fsome s)
+  (fun (w : KPair) (t : WL) (r : FState -> FOpt) (s : FState) => foRec (fun (z : FOpt) => FOpt) fnone r (step L B O G SB SM s w)) ws
+def kfDone (s : FState) : Bit := andB (notB (wIsNil (fGlob s))) (andB (wIsNil (fOps s)) (wIsNil (fPend s)))
+def check (L B O G SB SM TM : Nat) (ws : WL) : FOpt :=
+  pick FOpt (leb (wlen ws) TM) (foRec (fun (z : FOpt) => FOpt) fnone (fun (s : FState) => pick FOpt (kfDone s) (fsome s) fnone) (ffold L B O G SB SM ws finitial)) fnone
+
+def Good (B : Nat) (P : TL) (c : KPair) : Prop := Ex LExpr (fun (x : LExpr) => And (KRef B P (pFst c) x) (KRef B P (pSnd c) (kesucc x)))
+def AllGood (B : Nat) (P : TL) (l : WL) : Prop := wlRec (fun (z : WL) => Prop) Truth (fun (h : KPair) (t : WL) (r : Prop) => And (Good B P h) r) l
+def Sound (C B : Nat) (s : FState) : Prop := And (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s)))
+def Extends (C B : Nat) (s t : FState) : Prop := And (Sound C B t) (And (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t)))
+
+# ---------------------------------------------------------------------------
+# List and option facts.
+def qoIs (o : QOpt) : Bit := qoRec (fun (z : QOpt) => Bit) no (fun (p : KPair) => yes) o
+theorem kf_qnone (c : KPair) (X : Prop) (e : Eq QOpt qnone (qsome c)) : X :=
+  holds_no (@eq_subst QOpt (qsome c) qnone (fun (o : QOpt) => Holds (qoIs o)) (@eq_symm QOpt qnone (qsome c) e) decide) X
+theorem kf_qsome (a b : KPair) (e : Eq QOpt (qsome a) (qsome b)) : Eq KPair a b := @eq_congr QOpt KPair (qsome a) (qsome b) (fun (o : QOpt) => qoRec (fun (z : QOpt) => KPair) a (fun (p : KPair) => p) o) e
+def foIs (o : FOpt) : Bit := foRec (fun (z : FOpt) => Bit) no (fun (s : FState) => yes) o
+theorem kf_fnone (s : FState) (X : Prop) (e : Eq FOpt fnone (fsome s)) : X :=
+  holds_no (@eq_subst FOpt (fsome s) fnone (fun (o : FOpt) => Holds (foIs o)) (@eq_symm FOpt fnone (fsome s) e) decide) X
+theorem kf_fsome (a b : FState) (e : Eq FOpt (fsome a) (fsome b)) : Eq FState a b := @eq_congr FOpt FState (fsome a) (fsome b) (fun (o : FOpt) => foRec (fun (z : FOpt) => FState) a (fun (p : FState) => p) o) e
+theorem wapp_nil : forall (l : WL), Eq WL (wapp l wnil) l :=
+  wlInd (fun (l : WL) => Eq WL (wapp l wnil) l) (@eq_refl WL wnil)
+    (fun (h : KPair) (t : WL) (ih : Eq WL (wapp t wnil) t) => @eq_congr WL WL (wapp t wnil) t (fun (z : WL) => wcons h z) ih)
+theorem wapp_assoc (b c : WL) : forall (a : WL), Eq WL (wapp (wapp a b) c) (wapp a (wapp b c)) :=
+  wlInd (fun (a : WL) => Eq WL (wapp (wapp a b) c) (wapp a (wapp b c))) (@eq_refl WL (wapp b c))
+    (fun (h : KPair) (t : WL) (ih : Eq WL (wapp (wapp t b) c) (wapp t (wapp b c))) => @eq_congr WL WL (wapp (wapp t b) c) (wapp t (wapp b c)) (fun (z : WL) => wcons h z) ih)
+theorem wprefix_refl (l : WL) : WPrefix l l := ex_intro (fun (u : WL) => Eq WL (wapp l u) l) wnil (wapp_nil l)
+theorem wprefix_snoc (l : WL) (c : KPair) : WPrefix l (wapp l (wcons c wnil)) := ex_intro (fun (u : WL) => Eq WL (wapp l u) (wapp l (wcons c wnil))) (wcons c wnil) (@eq_refl WL (wapp l (wcons c wnil)))
+theorem wprefix_trans (a b c : WL) (h : WPrefix a b) (k : WPrefix b c) : WPrefix a c :=
+  h (WPrefix a c) (fun (u : WL) (hu : Eq WL (wapp a u) b) => k (WPrefix a c) (fun (v : WL) (hv : Eq WL (wapp b v) c) =>
+    ex_intro (fun (z : WL) => Eq WL (wapp a z) c) (wapp u v)
+      (@eq_trans WL (wapp a (wapp u v)) (wapp (wapp a u) v) c (@eq_symm WL (wapp (wapp a u) v) (wapp a (wapp u v)) (wapp_assoc u v a))
+        (@eq_subst WL b (wapp a u) (fun (z : WL) => Eq WL (wapp z v) c) (@eq_symm WL (wapp a u) b hu) hv))))
+def KGet (l u : WL) (c : KPair) (i : Nat) : Prop := Eq QOpt (wget l i) (qsome c) -> Eq QOpt (wget (wapp l u) i) (qsome c)
+theorem wget_app (u : WL) (c : KPair) : forall (l : WL) (i : Nat), KGet l u c i :=
+  wlInd (fun (l : WL) => forall (i : Nat), KGet l u c i)
+    (fun (i : Nat) (e : Eq QOpt qnone (qsome c)) => kf_qnone c (Eq QOpt (wget (wapp wnil u) i) (qsome c)) e)
+    (fun (h : KPair) (t : WL) (ih : forall (i : Nat), KGet t u c i) =>
+      natInd (KGet (wcons h t) u c) (fun (e : Eq QOpt (qsome h) (qsome c)) => e) (fun (j : Nat) (r : KGet (wcons h t) u c j) => ih j))
+
+# ---------------------------------------------------------------------------
+# Lean `Good.keep`, `initial_sound`, `Sound.stay`, `Extends.trans`, `pushed`, `stored`.
+theorem good_keep (C B : Nat) (P Q : TL) (c : KPair) (h : Good B P c) (g : KGrows C P Q) : Good B Q c :=
+  h (Good B Q c) (fun (x : LExpr) (hx : And (KRef B P (pFst c) x) (KRef B P (pSnd c) (kesucc x))) =>
+    ex_intro (fun (y : LExpr) => And (KRef B Q (pFst c) y) (KRef B Q (pSnd c) (kesucc y))) x
+      (@and_intro (KRef B Q (pFst c) x) (KRef B Q (pSnd c) (kesucc x))
+        (keep C B P Q (pFst c) x (@and_left (KRef B P (pFst c) x) (KRef B P (pSnd c) (kesucc x)) hx) g)
+        (keep C B P Q (pSnd c) (kesucc x) (@and_right (KRef B P (pFst c) x) (KRef B P (pSnd c) (kesucc x)) hx) g)))
+theorem allgood_keep (C B : Nat) (P Q : TL) (g : KGrows C P Q) : forall (l : WL), AllGood B P l -> AllGood B Q l :=
+  wlInd (fun (l : WL) => AllGood B P l -> AllGood B Q l) (fun (t : Truth) => t)
+    (fun (h : KPair) (t : WL) (ih : AllGood B P t -> AllGood B Q t) (a : And (Good B P h) (AllGood B P t)) =>
+      @and_intro (Good B Q h) (AllGood B Q t) (good_keep C B P Q h (@and_left (Good B P h) (AllGood B P t) a) g) (ih (@and_right (Good B P h) (AllGood B P t) a)))
+theorem allgood_snoc (B : Nat) (P : TL) (c : KPair) (v : Good B P c) : forall (l : WL), AllGood B P l -> AllGood B P (wapp l (wcons c wnil)) :=
+  wlInd (fun (l : WL) => AllGood B P l -> AllGood B P (wapp l (wcons c wnil)))
+    (fun (t : Truth) => @and_intro (Good B P c) Truth v truth)
+    (fun (h : KPair) (t : WL) (ih : AllGood B P t -> AllGood B P (wapp t (wcons c wnil))) (a : And (Good B P h) (AllGood B P t)) =>
+      @and_intro (Good B P h) (AllGood B P (wapp t (wcons c wnil))) (@and_left (Good B P h) (AllGood B P t) a) (ih (@and_right (Good B P h) (AllGood B P t) a)))
+def KAGet (B : Nat) (P : TL) (c : KPair) (h : KPair) (t : WL) (i : Nat) : Prop := And (Good B P h) (AllGood B P t) -> Eq QOpt (wget (wcons h t) i) (qsome c) -> Good B P c
+theorem allgood_get (B : Nat) (P : TL) (c : KPair) : forall (l : WL) (i : Nat), AllGood B P l -> Eq QOpt (wget l i) (qsome c) -> Good B P c :=
+  wlInd (fun (l : WL) => forall (i : Nat), AllGood B P l -> Eq QOpt (wget l i) (qsome c) -> Good B P c)
+    (fun (i : Nat) (a : Truth) (e : Eq QOpt qnone (qsome c)) => kf_qnone c (Good B P c) e)
+    (fun (h : KPair) (t : WL) (ih : forall (i : Nat), AllGood B P t -> Eq QOpt (wget t i) (qsome c) -> Good B P c) =>
+      natInd (KAGet B P c h t)
+        (fun (a : And (Good B P h) (AllGood B P t)) (e : Eq QOpt (qsome h) (qsome c)) => @eq_subst KPair h c (Good B P) (kf_qsome h c e) (@and_left (Good B P h) (AllGood B P t) a))
+        (fun (j : Nat) (r : KAGet B P c h t j) (a : And (Good B P h) (AllGood B P t)) (e : Eq QOpt (wget t j) (qsome c)) => ih j (@and_right (Good B P h) (AllGood B P t) a) e))
+theorem initial_sound (C B : Nat) : Sound C B finitial := @and_intro (KValid C tlnil) (And Truth Truth) (valid_empty C) (@and_intro Truth Truth truth truth)
+theorem sound_stay (C B : Nat) (s : FState) (h : Sound C B s) : Extends C B s s :=
+  @and_intro (Sound C B s) (And (KGrows C (fPool s) (fPool s)) (WPrefix (fGlob s) (fGlob s))) h
+    (@and_intro (KGrows C (fPool s) (fPool s)) (WPrefix (fGlob s) (fGlob s)) (valid_refl C (fPool s) (@and_left (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h)) (wprefix_refl (fGlob s)))
+theorem extends_trans (C B : Nat) (s t r : FState) (h : Extends C B s t) (k : Extends C B t r) : Extends C B s r :=
+  @and_intro (Sound C B r) (And (KGrows C (fPool s) (fPool r)) (WPrefix (fGlob s) (fGlob r))) (@and_left (Sound C B r) (And (KGrows C (fPool t) (fPool r)) (WPrefix (fGlob t) (fGlob r))) k)
+    (@and_intro (KGrows C (fPool s) (fPool r)) (WPrefix (fGlob s) (fGlob r))
+      (grows_trans C (fPool s) (fPool t) (fPool r)
+        (@and_left (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t)) (@and_right (Sound C B t) (And (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t))) h))
+        (@and_left (KGrows C (fPool t) (fPool r)) (WPrefix (fGlob t) (fGlob r)) (@and_right (Sound C B r) (And (KGrows C (fPool t) (fPool r)) (WPrefix (fGlob t) (fGlob r))) k)))
+      (wprefix_trans (fGlob s) (fGlob t) (fGlob r)
+        (@and_right (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t)) (@and_right (Sound C B t) (And (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t))) h))
+        (@and_right (KGrows C (fPool t) (fPool r)) (WPrefix (fGlob t) (fGlob r)) (@and_right (Sound C B r) (And (KGrows C (fPool t) (fPool r)) (WPrefix (fGlob t) (fGlob r))) k))))
+theorem pushed (C B : Nat) (s : FState) (P : TL) (c : KPair) (h : Sound C B s) (grow : KGrows C (fPool s) P) (value : Good B P c) : Extends C B s (fpush s P c) :=
+  @and_intro (Sound C B (fpush s P c)) (And (KGrows C (fPool s) P) (WPrefix (fGlob s) (fGlob s)))
+    (@and_intro (KValid C P) (And (AllGood B P (fGlob s)) (AllGood B P (wcons c (fOps s))))
+      (@and_left (KValid C P) (KPrefix (fPool s) P) grow)
+      (@and_intro (AllGood B P (fGlob s)) (AllGood B P (wcons c (fOps s)))
+        (allgood_keep C B (fPool s) P grow (fGlob s) (@and_left (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s)) (@and_right (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h)))
+        (@and_intro (Good B P c) (AllGood B P (fOps s)) value
+          (allgood_keep C B (fPool s) P grow (fOps s) (@and_right (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s)) (@and_right (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h))))))
+    (@and_intro (KGrows C (fPool s) P) (WPrefix (fGlob s) (fGlob s)) grow (wprefix_refl (fGlob s)))
+theorem stored (C B : Nat) (s : FState) (c : KPair) (h : Sound C B s) (value : Good B (fPool s) c) : Extends C B s (fstore s c) :=
+  @and_intro (Sound C B (fstore s c)) (And (KGrows C (fPool s) (fPool s)) (WPrefix (fGlob s) (wapp (fGlob s) (wcons c wnil))))
+    (@and_intro (KValid C (fPool s)) (And (AllGood B (fPool s) (wapp (fGlob s) (wcons c wnil))) Truth)
+      (@and_left (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h)
+      (@and_intro (AllGood B (fPool s) (wapp (fGlob s) (wcons c wnil))) Truth
+        (allgood_snoc B (fPool s) c value (fGlob s) (@and_left (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s)) (@and_right (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h)))
+        truth))
+    (@and_intro (KGrows C (fPool s) (fPool s)) (WPrefix (fGlob s) (wapp (fGlob s) (wcons c wnil)))
+      (valid_refl C (fPool s) (@and_left (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h)) (wprefix_snoc (fGlob s) c))
+
+# ---------------------------------------------------------------------------
+# Bit facts for the commit guard.
+theorem kf_and_i (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) := @eq_subst Bit yes a (fun (q : Bit) => Holds (andB q b)) (@eq_symm Bit a yes ha) hb
+theorem kf_beq (a b : Nat) (h : Holds (beq a b)) : Eq Nat a b := beq_sound a b h
+theorem kf_beq_refl : forall (n : Nat), Holds (beq n n) := natInd (fun (n : Nat) => Holds (beq n n)) decide (fun (n : Nat) (ih : Holds (beq n n)) => ih)
+theorem kf_beq_c (a b : Nat) (e : Eq Nat a b) : Holds (beq a b) := @eq_subst Nat a b (fun (z : Nat) => Holds (beq a z)) e (kf_beq_refl a)
+theorem kf_or_nz (p : Bit) (n : Nat) (nz : Not (Eq Nat n zero)) (h : Holds (orB (notB p) (isZero n))) : Not (Holds p) :=
+  fun (hp : Holds p) => nz (kl_iszero_t n (hp (fun (q : Bit) => Holds (orB (notB q) (isZero n))) h))
+theorem kf_or_no (p : Bit) (n : Nat) : Not (Holds p) -> Holds (orB (notB p) (isZero n)) :=
+  bitInd (fun (q : Bit) => Not (Holds q) -> Holds (orB (notB q) (isZero n))) (fun (k : Not (Holds yes)) => k decide (Holds (isZero n))) (fun (k : Not (Holds no)) => decide) p
+theorem kf_succ_nz (n : Nat) (e : Eq Nat (succ n) zero) : Falsity := holds_no (@eq_subst Nat zero (succ n) (fun (z : Nat) => Holds (isZero z)) (@eq_symm Nat (succ n) zero e) decide)
+
+# Lean `Good.positive`: a Sort cell has positive type level.
+theorem good_positive (C B : Nat) (pos : Lt zero B) (P : TL) (c : KPair) (ok : KValid C P) (cell : Good B P c) : Not (Eq Nat (pSnd c) zero) :=
+  fun (z : Eq Nat (pSnd c) zero) => cell Falsity (fun (x : LExpr) (hx : And (KRef B P (pFst c) x) (KRef B P (pSnd c) (kesucc x))) =>
+    kf_succ_nz (klEval x (mkEnv zero zero zero zero))
+      (@and_left (Eq Nat (pSnd c) zero -> forall (r : Env), Eq Nat (klEval (kesucc x) r) zero) ((forall (r : Env), Eq Nat (klEval (kesucc x) r) zero) -> Eq Nat (pSnd c) zero)
+        (zero_iff C B pos P (pSnd c) (kesucc x) ok (@and_right (KRef B P (pFst c) x) (KRef B P (pSnd c) (kesucc x)) hx)) z (mkEnv zero zero zero zero)))
+
+def kfStore (s : FState) (body target : KPair) : FState := fstore s (mkPair (pFst body) (pFst target))
+theorem commit_stack (G : Nat) (s : FState) (proof : Bit) (body target : KPair) (stack : Eq WL (fOps s) (wcons body (wcons target wnil))) :
+    Eq FOpt (commit G s proof) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone) :=
+  @eq_subst WL (wcons body (wcons target wnil)) (fOps s) (fun (l : WL) => Eq FOpt (kfCommitOn G s proof l) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone))
+    (@eq_symm WL (fOps s) (wcons body (wcons target wnil)) stack) (@eq_refl FOpt (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone))
+
+# Lean `commit_iff`. `proof = false` is `Not (Holds proof)`.
+def KCommitR (G : Nat) (s t : FState) (proof : Bit) (body target : KPair) (x y : LExpr) : Prop :=
+  And (Lt (wlen (fGlob s)) G) (And (Not (Holds proof)) (And (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target))))
+def kfRest (proof : Bit) (body target : KPair) : Bit := andB (orB (notB proof) (isZero (pSnd target))) (beq (pFst target) (pSnd body))
+theorem commit_fwd (G : Nat) (s t : FState) (proof : Bit) (body target : KPair) (x y : LExpr) (nz : Not (Eq Nat (pSnd target) zero))
+    (comp : KIff (Eq Nat (pFst target) (pSnd body)) (KEvalEq x (kesucc y)))
+    (cs : Eq FOpt (commit G s proof) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone))
+    (e : Eq FOpt (commit G s proof) (fsome t)) : KCommitR G s t proof body target x y :=
+  kl_bcase (kfCond G s proof body target) (KCommitR G s t proof body target x y)
+    (fun (hd : Holds (kfCond G s proof body target)) =>
+      kl_pick_t FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone (fun (z : FOpt) => Eq FOpt z (fsome t) -> KCommitR G s t proof body target x y) hd
+        (fun (e3 : Eq FOpt (fsome (kfStore s body target)) (fsome t)) =>
+          @and_intro (Lt (wlen (fGlob s)) G) (And (Not (Holds proof)) (And (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target))))
+            (kv_and_l (leb (succ (wlen (fGlob s))) G) (kfRest proof body target) hd)
+            (@and_intro (Not (Holds proof)) (And (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target)))
+              (kf_or_nz proof (pSnd target) nz (kv_and_l (orB (notB proof) (isZero (pSnd target))) (beq (pFst target) (pSnd body)) (kv_and_r (leb (succ (wlen (fGlob s))) G) (kfRest proof body target) hd)))
+              (@and_intro (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target))
+                (@and_left (Eq Nat (pFst target) (pSnd body) -> KEvalEq x (kesucc y)) (KEvalEq x (kesucc y) -> Eq Nat (pFst target) (pSnd body)) comp
+                  (kf_beq (pFst target) (pSnd body) (kv_and_r (orB (notB proof) (isZero (pSnd target))) (beq (pFst target) (pSnd body)) (kv_and_r (leb (succ (wlen (fGlob s))) G) (kfRest proof body target) hd))))
+                (@eq_symm FState (kfStore s body target) t (kf_fsome (kfStore s body target) t e3)))))
+        (@eq_trans FOpt (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone) (commit G s proof) (fsome t) (@eq_symm FOpt (commit G s proof) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone) cs) e))
+    (fun (nd : Not (Holds (kfCond G s proof body target))) =>
+      kl_pick_f FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone (fun (z : FOpt) => Eq FOpt z (fsome t) -> KCommitR G s t proof body target x y) nd
+        (kf_fnone t (KCommitR G s t proof body target x y))
+        (@eq_trans FOpt (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone) (commit G s proof) (fsome t) (@eq_symm FOpt (commit G s proof) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone) cs) e))
+theorem commit_bwd (G : Nat) (s t : FState) (proof : Bit) (body target : KPair) (x y : LExpr)
+    (comp : KIff (Eq Nat (pFst target) (pSnd body)) (KEvalEq x (kesucc y)))
+    (cs : Eq FOpt (commit G s proof) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone))
+    (lt : Lt (wlen (fGlob s)) G) (np : Not (Holds proof)) (ev : KEvalEq x (kesucc y)) (et : Eq FState t (kfStore s body target)) : Eq FOpt (commit G s proof) (fsome t) :=
+  @eq_trans FOpt (commit G s proof) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone) (fsome t) cs
+    (kl_pick_t FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone (fun (z : FOpt) => Eq FOpt z (fsome t))
+      (kf_and_i (leb (succ (wlen (fGlob s))) G) (kfRest proof body target) lt
+        (kf_and_i (orB (notB proof) (isZero (pSnd target))) (beq (pFst target) (pSnd body)) (kf_or_no proof (pSnd target) np)
+          (kf_beq_c (pFst target) (pSnd body) (@and_right (Eq Nat (pFst target) (pSnd body) -> KEvalEq x (kesucc y)) (KEvalEq x (kesucc y) -> Eq Nat (pFst target) (pSnd body)) comp ev))))
+      (@eq_congr FState FOpt (kfStore s body target) t fsome (@eq_symm FState t (kfStore s body target) et)))
+theorem commit_iff2 (G : Nat) (s t : FState) (proof : Bit) (body target : KPair) (x y : LExpr) (nz : Not (Eq Nat (pSnd target) zero))
+    (comp : KIff (Eq Nat (pFst target) (pSnd body)) (KEvalEq x (kesucc y)))
+    (cs : Eq FOpt (commit G s proof) (pick FOpt (kfCond G s proof body target) (fsome (kfStore s body target)) fnone)) :
+    KIff (Eq FOpt (commit G s proof) (fsome t)) (KCommitR G s t proof body target x y) :=
+  @and_intro (Eq FOpt (commit G s proof) (fsome t) -> KCommitR G s t proof body target x y) (KCommitR G s t proof body target x y -> Eq FOpt (commit G s proof) (fsome t))
+    (commit_fwd G s t proof body target x y nz comp cs)
+    (fun (k : KCommitR G s t proof body target x y) => k (Eq FOpt (commit G s proof) (fsome t)) (fun (lt : Lt (wlen (fGlob s)) G) (k2 : And (Not (Holds proof)) (And (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target)))) =>
+      k2 (Eq FOpt (commit G s proof) (fsome t)) (fun (np : Not (Holds proof)) (k3 : And (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target))) =>
+        k3 (Eq FOpt (commit G s proof) (fsome t)) (fun (ev : KEvalEq x (kesucc y)) (et : Eq FState t (kfStore s body target)) => commit_bwd G s t proof body target x y comp cs lt np ev et))))
+def SoundOps (C B : Nat) (s : FState) (h : Sound C B s) : AllGood B (fPool s) (fOps s) :=
+  @and_right (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s)) (@and_right (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h)
+def SoundOk (C B : Nat) (s : FState) (h : Sound C B s) : KValid C (fPool s) := @and_left (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h
+def SoundGlob (C B : Nat) (s : FState) (h : Sound C B s) : AllGood B (fPool s) (fGlob s) :=
+  @and_left (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s)) (@and_right (KValid C (fPool s)) (And (AllGood B (fPool s) (fGlob s)) (AllGood B (fPool s) (fOps s))) h)
+theorem stack_good (B : Nat) (P : TL) (s : FState) (body target : KPair) (stack : Eq WL (fOps s) (wcons body (wcons target wnil))) (ops : AllGood B P (fOps s)) : And (Good B P body) (And (Good B P target) Truth) :=
+  @eq_subst WL (fOps s) (wcons body (wcons target wnil)) (AllGood B P) stack ops
+theorem commit_iff (C B G : Nat) (pos : Lt zero B) (s t : FState) (proof : Bit) (body target : KPair) (x y : LExpr) (h : Sound C B s)
+    (stack : Eq WL (fOps s) (wcons body (wcons target wnil))) (dst : KRef B (fPool s) (pFst target) x) (src : KRef B (fPool s) (pSnd body) (kesucc y)) :
+    KIff (Eq FOpt (commit G s proof) (fsome t)) (KCommitR G s t proof body target x y) :=
+  commit_iff2 G s t proof body target x y
+    (good_positive C B pos (fPool s) target (SoundOk C B s h) (@and_left (Good B (fPool s) target) Truth (@and_right (Good B (fPool s) body) (And (Good B (fPool s) target) Truth) (stack_good B (fPool s) s body target stack (SoundOps C B s h)))))
+    (eq_iff C B (fPool s) (pFst target) (pSnd body) x (kesucc y) (SoundOk C B s h) dst src)
+    (commit_stack G s proof body target stack)
+
+# Lean `commit_sound` (private there).
+def KCSR (C B : Nat) (s t : FState) (proof : Bit) : Prop := And (Not (Holds proof)) (Extends C B s t)
+theorem commit_main (C B G : Nat) (pos : Lt zero B) (s t : FState) (proof : Bit) (body target : KPair) (h : Sound C B s)
+    (stack : Eq WL (fOps s) (wcons body (wcons target wnil))) (done : Eq FOpt (commit G s proof) (fsome t)) : KCSR C B s t proof :=
+  (stack_good B (fPool s) s body target stack (SoundOps C B s h)) (KCSR C B s t proof) (fun (gb : Good B (fPool s) body) (rest : And (Good B (fPool s) target) Truth) =>
+    rest (KCSR C B s t proof) (fun (gt : Good B (fPool s) target) (u : Truth) =>
+      gt (KCSR C B s t proof) (fun (x : LExpr) (hx : And (KRef B (fPool s) (pFst target) x) (KRef B (fPool s) (pSnd target) (kesucc x))) =>
+        gb (KCSR C B s t proof) (fun (y : LExpr) (hy : And (KRef B (fPool s) (pFst body) y) (KRef B (fPool s) (pSnd body) (kesucc y))) =>
+          (@and_left (Eq FOpt (commit G s proof) (fsome t) -> KCommitR G s t proof body target x y) (KCommitR G s t proof body target x y -> Eq FOpt (commit G s proof) (fsome t))
+            (commit_iff C B G pos s t proof body target x y h stack (@and_left (KRef B (fPool s) (pFst target) x) (KRef B (fPool s) (pSnd target) (kesucc x)) hx)
+              (@and_right (KRef B (fPool s) (pFst body) y) (KRef B (fPool s) (pSnd body) (kesucc y)) hy)) done)
+          (KCSR C B s t proof) (fun (lt : Lt (wlen (fGlob s)) G) (k2 : And (Not (Holds proof)) (And (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target)))) =>
+            k2 (KCSR C B s t proof) (fun (np : Not (Holds proof)) (k3 : And (KEvalEq x (kesucc y)) (Eq FState t (kfStore s body target))) =>
+              k3 (KCSR C B s t proof) (fun (ev : KEvalEq x (kesucc y)) (et : Eq FState t (kfStore s body target)) =>
+                @and_intro (Not (Holds proof)) (Extends C B s t) np
+                  (@eq_subst FState (kfStore s body target) t (Extends C B s) (@eq_symm FState t (kfStore s body target) et)
+                    (stored C B s (mkPair (pFst body) (pFst target)) h
+                      (ex_intro (fun (z : LExpr) => And (KRef B (fPool s) (pFst body) z) (KRef B (fPool s) (pFst target) (kesucc z))) y
+                        (@and_intro (KRef B (fPool s) (pFst body) y) (KRef B (fPool s) (pFst target) (kesucc y))
+                          (@and_left (KRef B (fPool s) (pFst body) y) (KRef B (fPool s) (pSnd body) (kesucc y)) hy)
+                          (congr B (fPool s) (pFst target) x (kesucc y) (@and_left (KRef B (fPool s) (pFst target) x) (KRef B (fPool s) (pSnd target) (kesucc x)) hx) ev))))))))))))
+def KCSM (C B G : Nat) (s t : FState) (proof : Bit) (l : WL) : Prop := Eq WL (fOps s) l -> Eq FOpt (kfCommitOn G s proof l) (fsome t) -> KCSR C B s t proof
+theorem commit_sound (C B G : Nat) (pos : Lt zero B) (s t : FState) (proof : Bit) (h : Sound C B s) (done : Eq FOpt (commit G s proof) (fsome t)) : KCSR C B s t proof :=
+  wlInd (KCSM C B G s t proof)
+    (fun (e : Eq WL (fOps s) wnil) (d : Eq FOpt fnone (fsome t)) => kf_fnone t (KCSR C B s t proof) d)
+    (fun (body : KPair) (t1 : WL) (ih1 : KCSM C B G s t proof t1) =>
+      wlInd (fun (l1 : WL) => KCSM C B G s t proof (wcons body l1))
+        (fun (e : Eq WL (fOps s) (wcons body wnil)) (d : Eq FOpt fnone (fsome t)) => kf_fnone t (KCSR C B s t proof) d)
+        (fun (target : KPair) (t2 : WL) (ih2 : KCSM C B G s t proof (wcons body t2)) =>
+          wlInd (fun (l2 : WL) => KCSM C B G s t proof (wcons body (wcons target l2)))
+            (fun (e : Eq WL (fOps s) (wcons body (wcons target wnil))) (d : Eq FOpt (kfCommitOn G s proof (wcons body (wcons target wnil))) (fsome t)) => commit_main C B G pos s t proof body target h e done)
+            (fun (v : KPair) (t3 : WL) (ih3 : KCSM C B G s t proof (wcons body (wcons target t3))) (e : Eq WL (fOps s) (wcons body (wcons target (wcons v t3)))) (d : Eq FOpt fnone (fsome t)) => kf_fnone t (KCSR C B s t proof) d)
+            t2) t1)
+    (fOps s) (@eq_refl WL (fOps s)) done
+
+# ---------------------------------------------------------------------------
+# Lean `step_sound`. `w ≠ (8,0)` is `Not (Eq KPair w (mkPair kfEight zero))`.
+def kfE8 : KPair := mkPair kfEight zero
+def KSR (C B : Nat) (s t : FState) (w : KPair) : Prop := And (Extends C B s t) (Not (Eq KPair w kfE8))
+theorem kf_pcase (c : Bit) (x y : FOpt) (t : FState) (R : Prop) (ht : Holds c -> Eq FOpt x (fsome t) -> R) (hf : Not (Holds c) -> Eq FOpt y (fsome t) -> R) (d : Eq FOpt (pick FOpt c x y) (fsome t)) : R :=
+  kl_bcase c R (fun (hc : Holds c) => kl_pick_t FOpt c x y (fun (z : FOpt) => Eq FOpt z (fsome t) -> R) hc (ht hc) d)
+    (fun (nc : Not (Holds c)) => kl_pick_f FOpt c x y (fun (z : FOpt) => Eq FOpt z (fsome t) -> R) nc (hf nc) d)
+theorem kf_ne8 (w : KPair) (c : KPair -> Bit) (h : Holds (c w)) (n8 : Not (Holds (c kfE8))) : Not (Eq KPair w kfE8) :=
+  fun (e : Eq KPair w kfE8) => n8 (@eq_subst KPair w kfE8 (fun (z : KPair) => Holds (c z)) e h)
+theorem kf_none (t : FState) (R : Prop) (d : Eq FOpt fnone (fsome t)) : R := kf_fnone t R d
+theorem kf_ext_to (C B : Nat) (s t u : FState) (e : Eq FOpt (fsome u) (fsome t)) (h : Extends C B s u) : Extends C B s t := @eq_subst FState u t (Extends C B s) (kf_fsome u t e) h
+
+theorem em2_assoc (B : Nat) (Q : TL) (a b : Nat) (x : LExpr) (k : And (KRef B Q a x) (And (KRef B Q b (kesucc x)) (KBounded x kv285))) : And (And (KRef B Q a x) (KRef B Q b (kesucc x))) (KBounded x kv285) :=
+  k (And (And (KRef B Q a x) (KRef B Q b (kesucc x))) (KBounded x kv285)) (fun (p : KRef B Q a x) (q : And (KRef B Q b (kesucc x)) (KBounded x kv285)) => @and_intro (And (KRef B Q a x) (KRef B Q b (kesucc x))) (KBounded x kv285) (@and_intro (KRef B Q a x) (KRef B Q b (kesucc x)) p (@and_left (KRef B Q b (kesucc x)) (KBounded x kv285) q)) (@and_right (KRef B Q b (kesucc x)) (KBounded x kv285) q))
+theorem step_run (L C B : Nat) (g : KGuard L C B) (pos : Lt zero B) (room : Lt kv286 B) (O : Nat) (s t : FState) (w : KPair) (h : Sound C B s)
+    (d : Eq FOpt (kfRunEnd L B O s w) (fsome t)) : Extends C B s t :=
+  roInd (fun (o : ROpt) => Eq ROpt (run L B O (fPool s) (wrev (wcons w (fPend s)))) o -> Eq FOpt (roRec (fun (z : ROpt) => FOpt) fnone (fun (Q : TL) (a b : Nat) => fsome (fpush s Q (mkPair a b))) o) (fsome t) -> Extends C B s t)
+    (fun (r : Eq ROpt (run L B O (fPool s) (wrev (wcons w (fPend s)))) krnone) (dd : Eq FOpt fnone (fsome t)) => kf_none t (Extends C B s t) dd)
+    (fun (Q : TL) (a b : Nat) (r : Eq ROpt (run L B O (fPool s) (wrev (wcons w (fPend s)))) (krsome Q a b)) (dd : Eq FOpt (fsome (fpush s Q (mkPair a b))) (fsome t)) =>
+      (run_sound L C B g pos room O (fPool s) Q a b (SoundOk C B s h) (wrev (wcons w (fPend s))) r) (Extends C B s t)
+        (fun (grow : KGrows C (fPool s) Q) (ex : Ex LExpr (KEmitted B O Q (wrev (wcons w (fPend s))) a b)) =>
+          ex (Extends C B s t) (fun (x : LExpr) (em : KEmitted B O Q (wrev (wcons w (fPend s))) a b x) =>
+            kf_ext_to C B s t (fpush s Q (mkPair a b)) dd
+              (pushed C B s Q (mkPair a b) h grow
+                (ex_intro (fun (z : LExpr) => And (KRef B Q a z) (KRef B Q b (kesucc z))) x
+                  (@and_left (And (KRef B Q a x) (KRef B Q b (kesucc x))) (KBounded x kv285)
+                    (em2_assoc B Q a b x (@and_right (Eq XOpt (parse O (wrev (wcons w (fPend s)))) (xsome x)) (And (KRef B Q a x) (And (KRef B Q b (kesucc x)) (KBounded x kv285))) em))))))))
+    (run L B O (fPool s) (wrev (wcons w (fPend s)))) (@eq_refl ROpt (run L B O (fPool s) (wrev (wcons w (fPend s))))) d
+theorem kf_lt32 (B : Nat) (room : Lt kv286 B) : Lt kv32 B := le_trans (succ kv32) kv286 B decide (lt_le kv286 B room)
+theorem step_lit (C B : Nat) (room : Lt kv286 B) (s t : FState) (w : KPair) (h : Sound C B s) (hc : Holds (kfLitB w))
+    (d : Eq FOpt (fsome (fpush s (fPool s) (mkPair (pSnd w) (succ (pSnd w))))) (fsome t)) : Extends C B s t :=
+  kf_ext_to C B s t (fpush s (fPool s) (mkPair (pSnd w) (succ (pSnd w)))) d
+    (pushed C B s (fPool s) (mkPair (pSnd w) (succ (pSnd w))) h (valid_refl C (fPool s) (SoundOk C B s h))
+      (ex_intro (fun (z : LExpr) => And (KRef B (fPool s) (pSnd w) z) (KRef B (fPool s) (succ (pSnd w)) (kesucc z))) (kelit (pSnd w))
+        (@and_intro (KRef B (fPool s) (pSnd w) (kelit (pSnd w))) (KRef B (fPool s) (succ (pSnd w)) (kesucc (kelit (pSnd w))))
+          (imm_of_eval B (fPool s) (pSnd w) (kelit (pSnd w)) (le_trans (succ (pSnd w)) kv32 B (kv_and_r (isZero (pFst w)) (leb (succ (pSnd w)) kv32) hc) (lt_le kv32 B (kf_lt32 B room)))
+            (fun (r : Env) => @eq_refl Nat (pSnd w)))
+          (imm_of_eval B (fPool s) (succ (pSnd w)) (kesucc (kelit (pSnd w))) (le_trans (succ (succ (pSnd w))) (succ kv32) B (kv_and_r (isZero (pFst w)) (leb (succ (pSnd w)) kv32) hc) (kf_lt32 B room))
+            (fun (r : Env) => @eq_refl Nat (succ (pSnd w)))))))
+theorem step_glob (C B : Nat) (s t : FState) (w : KPair) (h : Sound C B s) (d : Eq FOpt (kfGlobal s w) (fsome t)) : Extends C B s t :=
+  qoInd (fun (o : QOpt) => Eq QOpt (wget (fGlob s) (pred (pSnd w))) o -> Eq FOpt (qoRec (fun (z : QOpt) => FOpt) fnone (fun (c : KPair) => fsome (fpush s (fPool s) c)) o) (fsome t) -> Extends C B s t)
+    (fun (e : Eq QOpt (wget (fGlob s) (pred (pSnd w))) qnone) (dd : Eq FOpt fnone (fsome t)) => kf_none t (Extends C B s t) dd)
+    (fun (c : KPair) (e : Eq QOpt (wget (fGlob s) (pred (pSnd w))) (qsome c)) (dd : Eq FOpt (fsome (fpush s (fPool s) c)) (fsome t)) =>
+      kf_ext_to C B s t (fpush s (fPool s) c) dd (pushed C B s (fPool s) c h (valid_refl C (fPool s) (SoundOk C B s h)) (allgood_get B (fPool s) c (fGlob s) (pred (pSnd w)) (SoundGlob C B s h) e)))
+    (wget (fGlob s) (pred (pSnd w))) (@eq_refl QOpt (wget (fGlob s) (pred (pSnd w)))) d
+theorem step_tail (C B G : Nat) (pos : Lt zero B) (s t : FState) (w : KPair) (h : Sound C B s) (d : Eq FOpt (kfTail G s w) (fsome t)) : KSR C B s t w :=
+  kf_pcase (kfIs w kfSeven zero) (commit G s no) (pick FOpt (kfIs w kfEight zero) (commit G s yes) fnone) t (KSR C B s t w)
+    (fun (hc : Holds (kfIs w kfSeven zero)) (dd : Eq FOpt (commit G s no) (fsome t)) =>
+      @and_intro (Extends C B s t) (Not (Eq KPair w kfE8)) (@and_right (Not (Holds no)) (Extends C B s t) (commit_sound C B G pos s t no h dd))
+        (kf_ne8 w (fun (z : KPair) => kfIs z kfSeven zero) hc holds_no))
+    (fun (nc : Not (Holds (kfIs w kfSeven zero))) (dd : Eq FOpt (pick FOpt (kfIs w kfEight zero) (commit G s yes) fnone) (fsome t)) =>
+      kf_pcase (kfIs w kfEight zero) (commit G s yes) fnone t (KSR C B s t w)
+        (fun (hc : Holds (kfIs w kfEight zero)) (d3 : Eq FOpt (commit G s yes) (fsome t)) => @and_left (Not (Holds yes)) (Extends C B s t) (commit_sound C B G pos s t yes h d3) decide (KSR C B s t w))
+        (fun (nc2 : Not (Holds (kfIs w kfEight zero))) (d3 : Eq FOpt fnone (fsome t)) => kf_none t (KSR C B s t w) d3) dd) d
+theorem step_idle (C B G : Nat) (pos : Lt zero B) (room : Lt kv286 B) (s t : FState) (w : KPair) (h : Sound C B s) (d : Eq FOpt (kfIdle G s w) (fsome t)) : KSR C B s t w :=
+  kf_pcase (kfLitB w) (fsome (fpush s (fPool s) (mkPair (pSnd w) (succ (pSnd w))))) (pick FOpt (kfGlobB w) (kfGlobal s w) (kfTail G s w)) t (KSR C B s t w)
+    (fun (hc : Holds (kfLitB w)) (dd : Eq FOpt (fsome (fpush s (fPool s) (mkPair (pSnd w) (succ (pSnd w))))) (fsome t)) =>
+      @and_intro (Extends C B s t) (Not (Eq KPair w kfE8)) (step_lit C B room s t w h hc dd) (kf_ne8 w kfLitB hc holds_no))
+    (fun (nc : Not (Holds (kfLitB w))) (dd : Eq FOpt (pick FOpt (kfGlobB w) (kfGlobal s w) (kfTail G s w)) (fsome t)) =>
+      kf_pcase (kfGlobB w) (kfGlobal s w) (kfTail G s w) t (KSR C B s t w)
+        (fun (hc : Holds (kfGlobB w)) (d3 : Eq FOpt (kfGlobal s w) (fsome t)) => @and_intro (Extends C B s t) (Not (Eq KPair w kfE8)) (step_glob C B s t w h d3) (kf_ne8 w kfGlobB hc holds_no))
+        (fun (nc2 : Not (Holds (kfGlobB w))) (d3 : Eq FOpt (kfTail G s w) (fsome t)) => step_tail C B G pos s t w h d3) dd) d
+def kfExtSt (s : FState) (w : KPair) : FState := mkFS (fPool s) (fGlob s) (fOps s) (wcons w (fPend s))
+theorem step_notend (C B O G : Nat) (pos : Lt zero B) (room : Lt kv286 B) (s t : FState) (w : KPair) (h : Sound C B s) (d : Eq FOpt (kfNotEnd O G s w) (fsome t)) : KSR C B s t w :=
+  kf_pcase (kfExt O s w) (fsome (kfExtSt s w)) (pick FOpt (wIsNil (fPend s)) (kfIdle G s w) fnone) t (KSR C B s t w)
+    (fun (hc : Holds (kfExt O s w)) (dd : Eq FOpt (fsome (kfExtSt s w)) (fsome t)) =>
+      @and_intro (Extends C B s t) (Not (Eq KPair w kfE8)) (kf_ext_to C B s t (kfExtSt s w) dd (sound_stay C B s h)) (kf_ne8 w (fun (z : KPair) => kfExt O s z) hc holds_no))
+    (fun (nc : Not (Holds (kfExt O s w))) (dd : Eq FOpt (pick FOpt (wIsNil (fPend s)) (kfIdle G s w) fnone) (fsome t)) =>
+      kf_pcase (wIsNil (fPend s)) (kfIdle G s w) fnone t (KSR C B s t w)
+        (fun (hc : Holds (wIsNil (fPend s))) (d3 : Eq FOpt (kfIdle G s w) (fsome t)) => step_idle C B G pos room s t w h d3)
+        (fun (nc2 : Not (Holds (wIsNil (fPend s)))) (d3 : Eq FOpt fnone (fsome t)) => kf_none t (KSR C B s t w) d3) dd) d
+theorem step_sound (L C B O G SB SM : Nat) (g : KGuard L C B) (pos : Lt zero B) (room : Lt kv286 B) (s t : FState) (w : KPair) (h : Sound C B s)
+    (d : Eq FOpt (step L B O G SB SM s w) (fsome t)) : KSR C B s t w :=
+  kf_pcase (leb (succ SM) (add SB (add (wlen (fOps s)) (wlen (fOps s))))) fnone (action L B O G s w) t (KSR C B s t w)
+    (fun (hc : Holds (leb (succ SM) (add SB (add (wlen (fOps s)) (wlen (fOps s)))))) (dd : Eq FOpt fnone (fsome t)) => kf_none t (KSR C B s t w) dd)
+    (fun (nc : Not (Holds (leb (succ SM) (add SB (add (wlen (fOps s)) (wlen (fOps s))))))) (dd : Eq FOpt (action L B O G s w) (fsome t)) =>
+      kf_pcase (kfIs w zero (add O kv39)) (kfRunEnd L B O s w) (kfNotEnd O G s w) t (KSR C B s t w)
+        (fun (hc : Holds (kfIs w zero (add O kv39))) (d3 : Eq FOpt (kfRunEnd L B O s w) (fsome t)) =>
+          @and_intro (Extends C B s t) (Not (Eq KPair w kfE8)) (step_run L C B g pos room O s t w h d3) (kf_ne8 w (fun (z : KPair) => kfIs z zero (add O kv39)) hc holds_no))
+        (fun (nc2 : Not (Holds (kfIs w zero (add O kv39)))) (d3 : Eq FOpt (kfNotEnd O G s w) (fsome t)) => step_notend C B O G pos room s t w h d3) dd) d
+
+# ---------------------------------------------------------------------------
+# Lean `prefix_sound`: any successful prefix, even before a later error.
+def KPR (C B : Nat) (s t : FState) (ws : WL) : Prop := And (Extends C B s t) (Not (WMem kfE8 ws))
+def KPM (L C B O G SB SM : Nat) (ws : WL) : Prop := forall (s t : FState), Sound C B s -> Eq FOpt (ffold L B O G SB SM ws s) (fsome t) -> KPR C B s t ws
+def SoundOf (C B : Nat) (s t : FState) (e : Extends C B s t) : Sound C B t := @and_left (Sound C B t) (And (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t))) e
+def ExtPool (C B : Nat) (s t : FState) (e : Extends C B s t) : KGrows C (fPool s) (fPool t) :=
+  @and_left (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t)) (@and_right (Sound C B t) (And (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t))) e)
+def ExtSlots (C B : Nat) (s t : FState) (e : Extends C B s t) : WPrefix (fGlob s) (fGlob t) :=
+  @and_right (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t)) (@and_right (Sound C B t) (And (KGrows C (fPool s) (fPool t)) (WPrefix (fGlob s) (fGlob t))) e)
+theorem prefix_cons (L C B O G SB SM : Nat) (g : KGuard L C B) (pos : Lt zero B) (room : Lt kv286 B) (w : KPair) (rest : WL) (ih : KPM L C B O G SB SM rest)
+    (s t u : FState) (h : Sound C B s) (first : Eq FOpt (step L B O G SB SM s w) (fsome u)) (more : Eq FOpt (ffold L B O G SB SM rest u) (fsome t)) : KPR C B s t (wcons w rest) :=
+  (step_sound L C B O G SB SM g pos room s u w h first) (KPR C B s t (wcons w rest)) (fun (one : Extends C B s u) (np : Not (Eq KPair w kfE8)) =>
+    (ih u t (SoundOf C B s u one) more) (KPR C B s t (wcons w rest)) (fun (tail : Extends C B u t) (nm : Not (WMem kfE8 rest)) =>
+      @and_intro (Extends C B s t) (Not (WMem kfE8 (wcons w rest))) (extends_trans C B s u t one tail)
+        (fun (m : Or (Eq KPair kfE8 w) (WMem kfE8 rest)) => m Falsity (fun (e : Eq KPair kfE8 w) => np (@eq_symm KPair kfE8 w e)) nm)))
+theorem prefix_sound (L C B O G SB SM : Nat) (g : KGuard L C B) (pos : Lt zero B) (room : Lt kv286 B) : forall (ws : WL), KPM L C B O G SB SM ws :=
+  wlInd (KPM L C B O G SB SM)
+    (fun (s t : FState) (h : Sound C B s) (d : Eq FOpt (fsome s) (fsome t)) =>
+      @and_intro (Extends C B s t) (Not Falsity) (kf_ext_to C B s t s d (sound_stay C B s h)) (fun (f : Falsity) => f))
+    (fun (w : KPair) (rest : WL) (ih : KPM L C B O G SB SM rest) (s t : FState) (h : Sound C B s) =>
+      foInd (fun (o : FOpt) => Eq FOpt (step L B O G SB SM s w) o -> Eq FOpt (foRec (fun (z : FOpt) => FOpt) fnone (ffold L B O G SB SM rest) o) (fsome t) -> KPR C B s t (wcons w rest))
+        (fun (e : Eq FOpt (step L B O G SB SM s w) fnone) (d : Eq FOpt fnone (fsome t)) => kf_none t (KPR C B s t (wcons w rest)) d)
+        (fun (u : FState) (e : Eq FOpt (step L B O G SB SM s w) (fsome u)) (d : Eq FOpt (ffold L B O G SB SM rest u) (fsome t)) => prefix_cons L C B O G SB SM g pos room w rest ih s t u h e d)
+        (step L B O G SB SM s w) (@eq_refl FOpt (step L B O G SB SM s w)))
+
+# Lean `retained`: committed slots keep both level fields after further success.
+theorem retained (L C B O G SB SM : Nat) (g : KGuard L C B) (pos : Lt zero B) (room : Lt kv286 B) (ws tail : WL) (s t : FState) (i : Nat) (c : KPair)
+    (first : Eq FOpt (ffold L B O G SB SM ws finitial) (fsome s)) (hit : Eq QOpt (wget (fGlob s) i) (qsome c)) (more : Eq FOpt (ffold L B O G SB SM tail s) (fsome t)) :
+    And (Eq QOpt (wget (fGlob t) i) (qsome c)) (Good B (fPool t) c) :=
+  (prefix_sound L C B O G SB SM g pos room ws finitial s (initial_sound C B) first) (And (Eq QOpt (wget (fGlob t) i) (qsome c)) (Good B (fPool t) c))
+    (fun (e0 : Extends C B finitial s) (n0 : Not (WMem kfE8 ws)) =>
+      (prefix_sound L C B O G SB SM g pos room tail s t (SoundOf C B finitial s e0) more) (And (Eq QOpt (wget (fGlob t) i) (qsome c)) (Good B (fPool t) c))
+        (fun (ext : Extends C B s t) (n1 : Not (WMem kfE8 tail)) =>
+          @and_intro (Eq QOpt (wget (fGlob t) i) (qsome c)) (Good B (fPool t) c)
+            ((ExtSlots C B s t ext) (Eq QOpt (wget (fGlob t) i) (qsome c)) (fun (u : WL) (eu : Eq WL (wapp (fGlob s) u) (fGlob t)) =>
+              @eq_subst WL (wapp (fGlob s) u) (fGlob t) (fun (z : WL) => Eq QOpt (wget z i) (qsome c)) eu (wget_app u c (fGlob s) i hit)))
+            (good_keep C B (fPool s) (fPool t) c (allgood_get B (fPool s) c (fGlob s) i (SoundGlob C B s (SoundOf C B finitial s e0)) hit) (ExtPool C B s t ext))))
+
+# Lean `accepted`. The raw frame supplies the premise. Every committed pair
+# has closed sort and term derivations for every parameter assignment.
+theorem kf_isnil : forall (l : WL), Holds (wIsNil l) -> Eq WL l wnil :=
+  wlInd (fun (l : WL) => Holds (wIsNil l) -> Eq WL l wnil) (fun (k : Holds yes) => @eq_refl WL wnil)
+    (fun (h : KPair) (t : WL) (ih : Holds (wIsNil t) -> Eq WL t wnil) (k : Holds no) => holds_no k (Eq WL (wcons h t) wnil))
+theorem kf_notnil (l : WL) (k : Holds (notB (wIsNil l))) : Not (Eq WL l wnil) :=
+  fun (e : Eq WL l wnil) => holds_no (@eq_subst WL l wnil (fun (z : WL) => Holds (notB (wIsNil z))) e k)
+def KSlotOK (B : Nat) (t : FState) : Prop := forall (i : Nat) (c : KPair), Eq QOpt (wget (fGlob t) i) (qsome c) -> Ex LExpr (fun (x : LExpr) =>
+  And (KRef B (fPool t) (pFst c) x) (And (KRef B (fPool t) (pSnd c) (kesucc x))
+    (forall (r : Env), And (KTyping kcnil (ksort (klEval x r)) (ksort (succ (klEval x r)))) (KTyping kcnil (ksort (succ (klEval x r))) (ksort (succ (succ (klEval x r))))))))
+def KAccepted (C B : Nat) (ws : WL) (t : FState) : Prop :=
+  And (KValid C (fPool t)) (And (Not (Eq WL (fGlob t) wnil)) (And (Eq WL (fOps t) wnil) (And (Eq WL (fPend t) wnil) (And (Not (WMem kfE8 ws)) (KSlotOK B t)))))
+theorem slots_ok (C B : Nat) (t : FState) (h : Sound C B t) : KSlotOK B t :=
+  fun (i : Nat) (c : KPair) (e : Eq QOpt (wget (fGlob t) i) (qsome c)) =>
+    (allgood_get B (fPool t) c (fGlob t) i (SoundGlob C B t h) e) (Ex LExpr (fun (x : LExpr) =>
+  And (KRef B (fPool t) (pFst c) x) (And (KRef B (fPool t) (pSnd c) (kesucc x))
+    (forall (r : Env), And (KTyping kcnil (ksort (klEval x r)) (ksort (succ (klEval x r)))) (KTyping kcnil (ksort (succ (klEval x r))) (ksort (succ (succ (klEval x r)))))))))
+      (fun (x : LExpr) (hx : And (KRef B (fPool t) (pFst c) x) (KRef B (fPool t) (pSnd c) (kesucc x))) =>
+        ex_intro (fun (y : LExpr) => And (KRef B (fPool t) (pFst c) y) (And (KRef B (fPool t) (pSnd c) (kesucc y))
+          (forall (r : Env), And (KTyping kcnil (ksort (klEval y r)) (ksort (succ (klEval y r)))) (KTyping kcnil (ksort (succ (klEval y r))) (ksort (succ (succ (klEval y r)))))))) x
+          (@and_intro (KRef B (fPool t) (pFst c) x) (And (KRef B (fPool t) (pSnd c) (kesucc x)) (forall (r : Env), And (KTyping kcnil (ksort (klEval x r)) (ksort (succ (klEval x r)))) (KTyping kcnil (ksort (succ (klEval x r))) (ksort (succ (succ (klEval x r)))))))
+            (@and_left (KRef B (fPool t) (pFst c) x) (KRef B (fPool t) (pSnd c) (kesucc x)) hx)
+            (@and_intro (KRef B (fPool t) (pSnd c) (kesucc x)) (forall (r : Env), And (KTyping kcnil (ksort (klEval x r)) (ksort (succ (klEval x r)))) (KTyping kcnil (ksort (succ (klEval x r))) (ksort (succ (succ (klEval x r))))))
+              (@and_right (KRef B (fPool t) (pFst c) x) (KRef B (fPool t) (pSnd c) (kesucc x)) hx)
+              (fun (r : Env) => @and_intro (KTyping kcnil (ksort (klEval x r)) (ksort (succ (klEval x r)))) (KTyping kcnil (ksort (succ (klEval x r))) (ksort (succ (succ (klEval x r)))))
+                (KTyping_sort kcnil (klEval x r)) (KTyping_sort kcnil (succ (klEval x r)))))))
+theorem accepted_done (L C B O G SB SM : Nat) (g : KGuard L C B) (pos : Lt zero B) (room : Lt kv286 B) (ws : WL) (u : FState)
+    (fold : Eq FOpt (ffold L B O G SB SM ws finitial) (fsome u)) (dn : Holds (kfDone u)) : KAccepted C B ws u :=
+  (prefix_sound L C B O G SB SM g pos room ws finitial u (initial_sound C B) fold) (KAccepted C B ws u) (fun (ext : Extends C B finitial u) (nope : Not (WMem kfE8 ws)) =>
+    @and_intro (KValid C (fPool u)) (And (Not (Eq WL (fGlob u) wnil)) (And (Eq WL (fOps u) wnil) (And (Eq WL (fPend u) wnil) (And (Not (WMem kfE8 ws)) (KSlotOK B u)))))
+      (SoundOk C B u (SoundOf C B finitial u ext))
+      (@and_intro (Not (Eq WL (fGlob u) wnil)) (And (Eq WL (fOps u) wnil) (And (Eq WL (fPend u) wnil) (And (Not (WMem kfE8 ws)) (KSlotOK B u))))
+        (kf_notnil (fGlob u) (kv_and_l (notB (wIsNil (fGlob u))) (andB (wIsNil (fOps u)) (wIsNil (fPend u))) dn))
+        (@and_intro (Eq WL (fOps u) wnil) (And (Eq WL (fPend u) wnil) (And (Not (WMem kfE8 ws)) (KSlotOK B u)))
+          (kf_isnil (fOps u) (kv_and_l (wIsNil (fOps u)) (wIsNil (fPend u)) (kv_and_r (notB (wIsNil (fGlob u))) (andB (wIsNil (fOps u)) (wIsNil (fPend u))) dn)))
+          (@and_intro (Eq WL (fPend u) wnil) (And (Not (WMem kfE8 ws)) (KSlotOK B u))
+            (kf_isnil (fPend u) (kv_and_r (wIsNil (fOps u)) (wIsNil (fPend u)) (kv_and_r (notB (wIsNil (fGlob u))) (andB (wIsNil (fOps u)) (wIsNil (fPend u))) dn)))
+            (@and_intro (Not (WMem kfE8 ws)) (KSlotOK B u) nope (slots_ok C B u (SoundOf C B finitial u ext)))))))
+theorem accepted (L C B O G SB SM TM : Nat) (g : KGuard L C B) (pos : Lt zero B) (room : Lt kv286 B) (ws : WL) (t : FState)
+    (done : Eq FOpt (check L B O G SB SM TM ws) (fsome t)) : KAccepted C B ws t :=
+  kf_pcase (leb (wlen ws) TM) (foRec (fun (z : FOpt) => FOpt) fnone (fun (s : FState) => pick FOpt (kfDone s) (fsome s) fnone) (ffold L B O G SB SM ws finitial)) fnone t (KAccepted C B ws t)
+    (fun (hl : Holds (leb (wlen ws) TM)) (d : Eq FOpt (foRec (fun (z : FOpt) => FOpt) fnone (fun (s : FState) => pick FOpt (kfDone s) (fsome s) fnone) (ffold L B O G SB SM ws finitial)) (fsome t)) =>
+      foInd (fun (o : FOpt) => Eq FOpt (ffold L B O G SB SM ws finitial) o -> Eq FOpt (foRec (fun (z : FOpt) => FOpt) fnone (fun (s : FState) => pick FOpt (kfDone s) (fsome s) fnone) o) (fsome t) -> KAccepted C B ws t)
+        (fun (e : Eq FOpt (ffold L B O G SB SM ws finitial) fnone) (dd : Eq FOpt fnone (fsome t)) => kf_none t (KAccepted C B ws t) dd)
+        (fun (u : FState) (e : Eq FOpt (ffold L B O G SB SM ws finitial) (fsome u)) (dd : Eq FOpt (pick FOpt (kfDone u) (fsome u) fnone) (fsome t)) =>
+          kf_pcase (kfDone u) (fsome u) fnone t (KAccepted C B ws t)
+            (fun (dn : Holds (kfDone u)) (d3 : Eq FOpt (fsome u) (fsome t)) => @eq_subst FState u t (KAccepted C B ws) (kf_fsome u t d3) (accepted_done L C B O G SB SM g pos room ws u e dn))
+            (fun (nd : Not (Holds (kfDone u))) (d3 : Eq FOpt fnone (fsome t)) => kf_none t (KAccepted C B ws t) d3) dd)
+        (ffold L B O G SB SM ws finitial) (@eq_refl FOpt (ffold L B O G SB SM ws finitial)) d)
+    (fun (nl : Not (Holds (leb (wlen ws) TM))) (d : Eq FOpt fnone (fsome t)) => kf_none t (KAccepted C B ws t) d) done
+
+# ---------------------------------------------------------------------------
+# Production instance. Lean caps: globals 16384, SP base 100000, SP limit
+# 524282, tape 524288, opcode base 1024 (run end 1063), pool base kB
+# (16760144), guard kLim, capacity k213. Binary literals. The run end
+# agrees with Lean 1063 by kv_op_end (KernelLevel.form).
+def KGv : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))
+def KSBv : N := (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))))))))))))
+def KSMv : N := (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))))))))))))))
+def KTMv : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))))
+def kG : Nat := val KGv
+def kSB : Nat := val KSBv
+def kSM : Nat := val KSMv
+def kTM : Nat := val KTMv
+def kStep (s : FState) (w : KPair) : FOpt := step kLim kB kv1024 kG kSB kSM s w
+def kFold (ws : WL) (s : FState) : FOpt := ffold kLim kB kv1024 kG kSB kSM ws s
+def kCheck (ws : WL) : FOpt := check kLim kB kv1024 kG kSB kSM kTM ws
+def FSound (s : FState) : Prop := Sound k213 kB s
+def FExtends (s t : FState) : Prop := Extends k213 kB s t
+theorem k_commit_iff (s t : FState) (proof : Bit) (body target : KPair) (x y : LExpr) (h : FSound s)
+    (stack : Eq WL (fOps s) (wcons body (wcons target wnil))) (dst : Ref (fPool s) (pFst target) x) (src : Ref (fPool s) (pSnd body) (kesucc y)) :
+    KIff (Eq FOpt (commit kG s proof) (fsome t)) (KCommitR kG s t proof body target x y) :=
+  commit_iff k213 kB kG kp_lt0B s t proof body target x y h stack dst src
+theorem k_step_sound (s t : FState) (w : KPair) (h : FSound s) (d : Eq FOpt (kStep s w) (fsome t)) : And (FExtends s t) (Not (Eq KPair w kfE8)) :=
+  step_sound kLim k213 kB kv1024 kG kSB kSM kp_guard kp_lt0B kv_room s t w h d
+theorem k_prefix_sound (ws : WL) (s t : FState) (h : FSound s) (d : Eq FOpt (kFold ws s) (fsome t)) : And (FExtends s t) (Not (WMem kfE8 ws)) :=
+  prefix_sound kLim k213 kB kv1024 kG kSB kSM kp_guard kp_lt0B kv_room ws s t h d
+theorem k_retained (ws tail : WL) (s t : FState) (i : Nat) (c : KPair) (first : Eq FOpt (kFold ws finitial) (fsome s)) (hit : Eq QOpt (wget (fGlob s) i) (qsome c))
+    (more : Eq FOpt (kFold tail s) (fsome t)) : And (Eq QOpt (wget (fGlob t) i) (qsome c)) (Good kB (fPool t) c) :=
+  retained kLim k213 kB kv1024 kG kSB kSM kp_guard kp_lt0B kv_room ws tail s t i c first hit more
+theorem k_accepted (ws : WL) (t : FState) (done : Eq FOpt (kCheck ws) (fsome t)) : KAccepted k213 kB ws t :=
+  accepted kLim k213 kB kv1024 kG kSB kSM kTM kp_guard kp_lt0B kv_room ws t done

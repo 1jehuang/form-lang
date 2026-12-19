@@ -1,0 +1,228 @@
+import ByteLower
+
+# Port of Sys/ByteMem.lean `lower_sim` (G10): a guarded word run of a lowerable
+# program is simulated by the lowered byte program at the same cost (toBC).
+
+# BEval branch constructors (ByteMach has basic, seq and the loop ones).
+theorem be_ifz_z (B r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost) (h : Eq Nat (bregs st r) zero) (h1 : BEval B s st st2 c) :
+    BEval B (bsifz r s t) st st2 (bcadd bbrC c) :=
+  fun (R : BStmt -> BSt -> BSt -> BCost -> Prop)
+    (kb : forall (b : BBasic) (st : BSt), bok b st -> R (bsbasic b) st (bexec B b st) (bbcost b))
+    (ks : forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), R s st st1 c1 -> R t st1 st2 c2 -> R (bsseq s t) st st2 (bcadd c1 c2))
+    (kz : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (bsifz r s t) st st2 (bcadd bbrC c))
+    (kn : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), NZ (bregs st r) -> R t st st2 c -> R (bsifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC))
+    (wz : forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (bswhile r s) st st bbrC)
+    (wn : forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), NZ (bregs st r) -> R s st st1 c1 -> R (bswhile r s) st1 st2 c2 ->
+      R (bswhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) => kz r s t st st2 c h (h1 R kb ks kz kn wz wn)
+theorem be_ifz_nz (B r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost) (h : NZ (bregs st r)) (h1 : BEval B t st st2 c) :
+    BEval B (bsifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC) :=
+  fun (R : BStmt -> BSt -> BSt -> BCost -> Prop)
+    (kb : forall (b : BBasic) (st : BSt), bok b st -> R (bsbasic b) st (bexec B b st) (bbcost b))
+    (ks : forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), R s st st1 c1 -> R t st1 st2 c2 -> R (bsseq s t) st st2 (bcadd c1 c2))
+    (kz : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (bsifz r s t) st st2 (bcadd bbrC c))
+    (kn : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), NZ (bregs st r) -> R t st st2 c -> R (bsifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC))
+    (wz : forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (bswhile r s) st st bbrC)
+    (wn : forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), NZ (bregs st r) -> R s st st1 c1 -> R (bswhile r s) st1 st2 c2 ->
+      R (bswhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) => kn r s t st st2 c h (h1 R kb ks kz kn wz wn)
+
+# toBC is a cost homomorphism.
+theorem toBC_add (x y : Cost) : Eq BCost (toBC (costAdd x y)) (bcadd (toBC x) (toBC y)) :=
+  costInd (fun (x : Cost) => Eq BCost (toBC (costAdd x y)) (bcadd (toBC x) (toBC y)))
+    (fun (i l s b f : Nat) => costInd (fun (y : Cost) => Eq BCost (toBC (costAdd (mk i l s b f) y)) (bcadd (toBC (mk i l s b f)) (toBC y)))
+      (fun (i2 l2 s2 b2 f2 : Nat) => eq_refl (bmk (add i i2) (add l l2) (add s s2) (add b b2) (add f f2))) y) x
+
+# Option inversion.
+def obIndL : forall (C : OBSt -> Prop), C obnone -> (forall (p : BStmt), C (obsome p)) -> forall (x : OBSt), C x := %rec
+theorem ob_ne (p : BStmt) (e : Eq OBSt obnone (obsome p)) (X : Prop) : X :=
+  yes_ne_no (@eq_congr OBSt Bit obnone (obsome p) (obRec (fun (o : OBSt) => Bit) yes (fun (q : BStmt) => no)) e) X
+theorem ob_inj (p q : BStmt) (e : Eq OBSt (obsome p) (obsome q)) : Eq BStmt p q :=
+  @eq_congr OBSt BStmt (obsome p) (obsome q) (obRec (fun (o : OBSt) => BStmt) p (fun (z : BStmt) => z)) e
+def B2K : OBSt -> OBSt -> (BStmt -> BStmt -> BStmt) -> BStmt -> Prop := fun (x y : OBSt) (f : BStmt -> BStmt -> BStmt) (p : BStmt) =>
+  forall (G : Prop), (forall (p1 p2 : BStmt), Eq OBSt x (obsome p1) -> Eq OBSt y (obsome p2) -> Eq BStmt (f p1 p2) p -> G) -> G
+theorem bind2_inv (f : BStmt -> BStmt -> BStmt) (p : BStmt) (y : OBSt) : forall (x : OBSt), Eq OBSt (obBind2 x y f) (obsome p) -> B2K x y f p :=
+  obIndL (fun (x : OBSt) => Eq OBSt (obBind2 x y f) (obsome p) -> B2K x y f p)
+    (fun (h : Eq OBSt obnone (obsome p)) => ob_ne p h (B2K obnone y f p))
+    (fun (p1 : BStmt) => obIndL (fun (y : OBSt) => Eq OBSt (obBind2 (obsome p1) y f) (obsome p) -> B2K (obsome p1) y f p)
+      (fun (h : Eq OBSt obnone (obsome p)) => ob_ne p h (B2K (obsome p1) obnone f p))
+      (fun (p2 : BStmt) (h : Eq OBSt (obsome (f p1 p2)) (obsome p))
+          (G : Prop) (k : forall (q1 q2 : BStmt), Eq OBSt (obsome p1) (obsome q1) -> Eq OBSt (obsome p2) (obsome q2) -> Eq BStmt (f q1 q2) p -> G) =>
+        k p1 p2 (eq_refl (obsome p1)) (eq_refl (obsome p2)) (ob_inj (f p1 p2) p h)) y)
+def B1K : OBSt -> (BStmt -> BStmt) -> BStmt -> Prop := fun (x : OBSt) (f : BStmt -> BStmt) (p : BStmt) =>
+  forall (G : Prop), (forall (p1 : BStmt), Eq OBSt x (obsome p1) -> Eq BStmt (f p1) p -> G) -> G
+theorem bind1_inv (f : BStmt -> BStmt) (p : BStmt) : forall (x : OBSt), Eq OBSt (obBind1 x f) (obsome p) -> B1K x f p :=
+  obIndL (fun (x : OBSt) => Eq OBSt (obBind1 x f) (obsome p) -> B1K x f p)
+    (fun (h : Eq OBSt obnone (obsome p)) => ob_ne p h (B1K obnone f p))
+    (fun (p1 : BStmt) (h : Eq OBSt (obsome (f p1)) (obsome p)) (G : Prop) (k : forall (q1 : BStmt), Eq OBSt (obsome p1) (obsome q1) -> Eq BStmt (f q1) p -> G) =>
+      k p1 (eq_refl (obsome p1)) (ob_inj (f p1) p h))
+
+# Lowered accesses are aligned (Lean `lowerB_ok`, via Fit64.sub).
+theorem le18 : Holds (leb one eight) by decide
+theorem al8 (x : Nat) : Eq Nat (md eight (mulR eight x)) zero :=
+  @eq_subst Nat (add zero (mulR eight x)) (mulR eight x) (fun (z : Nat) => Eq Nat (md eight z) zero) (bn_zero_add (mulR eight x)) (dvoR eight le18 zero x le18)
+theorem alK (k : SW) (x y : Nat) (e : Eq Nat x y) (h : Eq Nat (natMod y (swBytes k)) zero) : Eq Nat (md (wBytes (swWidth k)) (mulR one x)) zero :=
+  eq_trans (eq_congr (fun (K : Nat) => md K (mulR one x)) (swWB k)) (eq_trans (eq_congr (md (swBytes k)) (eq_trans (mr_one x) e)) h)
+def OkC : Basic -> Prop := fun (bb : Basic) => forall (st : MSt) (b : BSt), BRel st b -> Fit64 bb st -> bok (lowB bb) b
+theorem oLi (rd n : Nat) : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (li rd n) w0 -> bok (bli rd n) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (li rd n) w0) => truth
+theorem oAdd (rd a c : Nat) : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (iadd rd a c) w0 -> bok (badd rd a c) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (iadd rd a c) w0) => truth
+theorem oSub (rd a c : Nat) : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (isub rd a c) w0 -> bok (bsub rd a c) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (isub rd a c) w0) => truth
+theorem oLd (rd ra : Nat) : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (ld rd ra) w0 -> bok (bld w64 eight rd ra) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (ld rd ra) w0) => al8 (bregs b ra)
+theorem oSt (ra rs : Nat) : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (st ra rs) w0 -> bok (bstr w64 eight ra rs) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (st ra rs) w0) => al8 (bregs b ra)
+theorem oFe  : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (fence) w0 -> bok (bfence) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (fence) w0) => truth
+theorem oLdw (k : SW) (rd ra : Nat) : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (ldw k rd ra) w0 -> bok (bld (swWidth k) one rd ra) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (ldw k rd ra) w0) =>
+      alK k (bregs b ra) (sregs w0 ra) (regE w0 b h ra) hf
+theorem oStw (k : SW) (ra rs : Nat) : forall (w0 : MSt) (b : BSt), BRel w0 b -> Fit64 (stw k ra rs) w0 -> bok (bstr (swWidth k) one ra rs) b :=
+  fun (w0 : MSt) (b : BSt) (h : BRel w0 b) (hf : Fit64 (stw k ra rs) w0) =>
+      alK k (bregs b ra) (sregs w0 ra) (regE w0 b h ra) hf
+theorem lowOk : forall (bb : Basic), OkC bb := basicInd OkC oLi oAdd oSub oLd oSt oFe oLdw oStw
+
+# The simulation claim for one run, and the motive (claim plus: a skip run is trivial).
+def BOut : BStmt -> BSt -> BCost -> MSt -> Prop := fun (p : BStmt) (b : BSt) (bc : BCost) (st2 : MSt) =>
+  Ex BSt (fun (b2 : BSt) => And (BEval b256 p b b2 bc) (BRel st2 b2))
+def LSim : Stmt -> MSt -> MSt -> Cost -> Prop := fun (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  forall (p : BStmt) (b : BSt), Eq OBSt (lowS s) (obsome p) -> BRel st b -> BOut p b (toBC c) st2
+def LMot : Stmt -> MSt -> MSt -> Cost -> Prop := fun (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  And (LSim s st st2 c) (Eq Bit (isSkip s) yes -> And (Eq MSt st st2) (Eq Cost c c0))
+theorem exO (p : BStmt) (b b2 : BSt) (bc : BCost) (st2 : MSt) (e : BEval b256 p b b2 bc) (r : BRel st2 b2) : BOut p b bc st2 :=
+  fun (R : Prop) (k : forall (b3 : BSt), And (BEval b256 p b b3 bc) (BRel st2 b3) -> R) => k b2 (@and_intro (BEval b256 p b b2 bc) (BRel st2 b2) e r)
+theorem lmN (s : Stmt) (st st2 : MSt) (c : Cost) (ns : Eq Bit (isSkip s) no) (a : LSim s st st2 c) : LMot s st st2 c :=
+  @and_intro (LSim s st st2 c) (Eq Bit (isSkip s) yes -> And (Eq MSt st st2) (Eq Cost c c0)) a
+    (fun (e : Eq Bit (isSkip s) yes) => @no_yes_false (And (Eq MSt st st2) (Eq Cost c c0)) (@eq_trans Bit no (isSkip s) yes (@eq_symm Bit (isSkip s) no ns) e))
+
+theorem lmB_out (bb : Basic) (st : MSt) (hf : Fit64 bb st) (b : BSt) (hr : BRel st b) : BOut (bsbasic (lowB bb)) b (toBC (bcost bb)) (execB bb st) :=
+  @eq_subst BCost (bbcost (lowB bb)) (toBC (bcost bb)) (fun (z : BCost) => BOut (bsbasic (lowB bb)) b z (execB bb st)) (lowB_cost bb)
+    (exO (bsbasic (lowB bb)) b (bexec b256 (lowB bb) b) (bbcost (lowB bb)) (execB bb st)
+      (be_basic b256 (lowB bb) b (lowOk bb st b hr hf)) (sim_basic bb st b hr hf))
+theorem lmB : GBasic Fit64 LMot :=
+  fun (bb : Basic) (st : MSt) (hf : Fit64 bb st) =>
+    lmN (sbasic bb) st (execB bb st) (bcost bb) (eq_refl no)
+      (fun (p : BStmt) (b : BSt) (hl : Eq OBSt (obsome (bsbasic (lowB bb))) (obsome p)) (hr : BRel st b) =>
+        @eq_subst BStmt (bsbasic (lowB bb)) p (fun (z : BStmt) => BOut z b (toBC (bcost bb)) (execB bb st)) (ob_inj (bsbasic (lowB bb)) p hl)
+          (lmB_out bb st hf b hr))
+theorem lmK : GSkip LMot :=
+  fun (st : MSt) => @and_intro (LSim sskip st st c0) (Eq Bit yes yes -> And (Eq MSt st st) (Eq Cost c0 c0))
+    (fun (p : BStmt) (b : BSt) (hl : Eq OBSt obnone (obsome p)) (hr : BRel st b) => ob_ne p hl (BOut p b (toBC c0) st))
+    (fun (e : Eq Bit yes yes) => @and_intro (Eq MSt st st) (Eq Cost c0 c0) (eq_refl st) (eq_refl c0))
+theorem lmWZ : EvWZ LMot :=
+  fun (r : Nat) (s : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) =>
+    lmN (swhile r s) st st brC (eq_refl no)
+      (fun (p : BStmt) (b : BSt) (hl : Eq OBSt (obBind1 (lowS s) (bswhile r)) (obsome p)) (hr : BRel st b) =>
+        bind1_inv (bswhile r) p (lowS s) hl (BOut p b (toBC brC) st)
+          (fun (p1 : BStmt) (e1 : Eq OBSt (lowS s) (obsome p1)) (ep : Eq BStmt (bswhile r p1) p) =>
+            @eq_subst BStmt (bswhile r p1) p (fun (z : BStmt) => BOut z b (toBC brC) st) ep
+              (exO (bswhile r p1) b b bbrC st (be_wz b256 r p1 b (eq_trans (regE st b hr r) hz)) hr)))
+
+# Branches and sequencing.
+theorem lmZ : EvIfZ LMot :=
+  fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Eq Nat (sregs st r) zero) (h : LMot s st st2 c) =>
+    lmN (sifz r s t) st st2 (costAdd brC c) (eq_refl no)
+      (fun (p : BStmt) (b : BSt) (hl : Eq OBSt (obBind2 (lowS s) (lowS t) (bsifz r)) (obsome p)) (hr : BRel st b) =>
+        bind2_inv (bsifz r) p (lowS t) (lowS s) hl (BOut p b (toBC (costAdd brC c)) st2)
+          (fun (p1 p2 : BStmt) (e1 : Eq OBSt (lowS s) (obsome p1)) (e2 : Eq OBSt (lowS t) (obsome p2)) (ep : Eq BStmt (bsifz r p1 p2) p) =>
+            @and_left (LSim s st st2 c) (Eq Bit (isSkip s) yes -> And (Eq MSt st st2) (Eq Cost c c0)) h p1 b e1 hr (BOut p b (toBC (costAdd brC c)) st2)
+              (fun (b1 : BSt) (a1 : And (BEval b256 p1 b b1 (toBC c)) (BRel st2 b1)) =>
+                @eq_subst BStmt (bsifz r p1 p2) p (fun (z : BStmt) => BOut z b (toBC (costAdd brC c)) st2) ep
+                  (@eq_subst BCost (bcadd bbrC (toBC c)) (toBC (costAdd brC c)) (fun (z : BCost) => BOut (bsifz r p1 p2) b z st2) (@eq_symm BCost (toBC (costAdd brC c)) (bcadd bbrC (toBC c)) (toBC_add brC c))
+                    (exO (bsifz r p1 p2) b b1 (bcadd bbrC (toBC c)) st2
+                      (be_ifz_z b256 r p1 p2 b b1 (toBC c) (eq_trans (regE st b hr r) hz) (@and_left (BEval b256 p1 b b1 (toBC c)) (BRel st2 b1) a1))
+                      (@and_right (BEval b256 p1 b b1 (toBC c)) (BRel st2 b1) a1))))))
+theorem nzR (st : MSt) (b : BSt) (hr : BRel st b) (r : Nat) (hz : Not (Eq Nat (sregs st r) zero)) : NZ (bregs b r) :=
+  fun (e : Eq Nat (bregs b r) zero) => hz (eq_trans (eq_symm (regE st b hr r)) e)
+theorem lmNz : EvIfNz LMot :=
+  fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (h : LMot t st st2 c) =>
+    lmN (sifz r s t) st st2 (costAdd (costAdd brC c) brC) (eq_refl no)
+      (fun (p : BStmt) (b : BSt) (hl : Eq OBSt (obBind2 (lowS s) (lowS t) (bsifz r)) (obsome p)) (hr : BRel st b) =>
+        bind2_inv (bsifz r) p (lowS t) (lowS s) hl (BOut p b (toBC (costAdd (costAdd brC c) brC)) st2)
+          (fun (p1 p2 : BStmt) (e1 : Eq OBSt (lowS s) (obsome p1)) (e2 : Eq OBSt (lowS t) (obsome p2)) (ep : Eq BStmt (bsifz r p1 p2) p) =>
+            @and_left (LSim t st st2 c) (Eq Bit (isSkip t) yes -> And (Eq MSt st st2) (Eq Cost c c0)) h p2 b e2 hr (BOut p b (toBC (costAdd (costAdd brC c) brC)) st2)
+              (fun (b1 : BSt) (a1 : And (BEval b256 p2 b b1 (toBC c)) (BRel st2 b1)) =>
+                @eq_subst BStmt (bsifz r p1 p2) p (fun (z : BStmt) => BOut z b (toBC (costAdd (costAdd brC c) brC)) st2) ep
+                  (@eq_subst BCost (bcadd (bcadd bbrC (toBC c)) bbrC) (toBC (costAdd (costAdd brC c) brC)) (fun (z : BCost) => BOut (bsifz r p1 p2) b z st2)
+                    (@eq_symm BCost (toBC (costAdd (costAdd brC c) brC)) (bcadd (bcadd bbrC (toBC c)) bbrC)
+                      (@eq_trans BCost (toBC (costAdd (costAdd brC c) brC)) (bcadd (toBC (costAdd brC c)) bbrC) (bcadd (bcadd bbrC (toBC c)) bbrC)
+                        (toBC_add (costAdd brC c) brC) (@eq_congr BCost BCost (toBC (costAdd brC c)) (bcadd bbrC (toBC c)) (fun (z : BCost) => bcadd z bbrC) (toBC_add brC c))))
+                    (exO (bsifz r p1 p2) b b1 (bcadd (bcadd bbrC (toBC c)) bbrC) st2
+                      (be_ifz_nz b256 r p1 p2 b b1 (toBC c) (nzR st b hr r hz) (@and_left (BEval b256 p2 b b1 (toBC c)) (BRel st2 b1) a1))
+                      (@and_right (BEval b256 p2 b b1 (toBC c)) (BRel st2 b1) a1))))))
+theorem wcost (c1 c2 : Cost) : Eq BCost (toBC (costAdd (costAdd (costAdd brC c1) brC) c2)) (bcadd (bcadd (bcadd bbrC (toBC c1)) bbrC) (toBC c2)) :=
+  @eq_trans BCost (toBC (costAdd (costAdd (costAdd brC c1) brC) c2)) (bcadd (toBC (costAdd (costAdd brC c1) brC)) (toBC c2))
+    (bcadd (bcadd (bcadd bbrC (toBC c1)) bbrC) (toBC c2))
+    (toBC_add (costAdd (costAdd brC c1) brC) c2)
+    (@eq_congr BCost BCost (toBC (costAdd (costAdd brC c1) brC)) (bcadd (bcadd bbrC (toBC c1)) bbrC) (fun (z : BCost) => bcadd z (toBC c2))
+      (@eq_trans BCost (toBC (costAdd (costAdd brC c1) brC)) (bcadd (toBC (costAdd brC c1)) bbrC) (bcadd (bcadd bbrC (toBC c1)) bbrC)
+        (toBC_add (costAdd brC c1) brC) (@eq_congr BCost BCost (toBC (costAdd brC c1)) (bcadd bbrC (toBC c1)) (fun (z : BCost) => bcadd z bbrC) (toBC_add brC c1))))
+def WC : Cost -> Cost -> Cost := fun (c1 c2 : Cost) => costAdd (costAdd (costAdd brC c1) brC) c2
+theorem lmWN_out (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero))
+    (h1 : LSim s st st1 c1) (h2 : LSim (swhile r s) st1 st2 c2) (p1 : BStmt) (b : BSt)
+    (e1 : Eq OBSt (lowS s) (obsome p1)) (hl : Eq OBSt (lowS (swhile r s)) (obsome (bswhile r p1))) (hr : BRel st b) :
+    BOut (bswhile r p1) b (toBC (WC c1 c2)) st2 :=
+  h1 p1 b e1 hr (BOut (bswhile r p1) b (toBC (WC c1 c2)) st2)
+    (fun (b1 : BSt) (a1 : And (BEval b256 p1 b b1 (toBC c1)) (BRel st1 b1)) =>
+      h2 (bswhile r p1) b1 hl (@and_right (BEval b256 p1 b b1 (toBC c1)) (BRel st1 b1) a1) (BOut (bswhile r p1) b (toBC (WC c1 c2)) st2)
+        (fun (b2 : BSt) (a2 : And (BEval b256 (bswhile r p1) b1 b2 (toBC c2)) (BRel st2 b2)) =>
+          @eq_subst BCost (bcadd (bcadd (bcadd bbrC (toBC c1)) bbrC) (toBC c2)) (toBC (WC c1 c2)) (fun (z : BCost) => BOut (bswhile r p1) b z st2)
+            (@eq_symm BCost (toBC (WC c1 c2)) (bcadd (bcadd (bcadd bbrC (toBC c1)) bbrC) (toBC c2)) (wcost c1 c2))
+            (exO (bswhile r p1) b b2 (bcadd (bcadd (bcadd bbrC (toBC c1)) bbrC) (toBC c2)) st2
+              (be_wnz b256 r p1 b b1 b2 (toBC c1) (toBC c2) (nzR st b hr r hz)
+                (@and_left (BEval b256 p1 b b1 (toBC c1)) (BRel st1 b1) a1) (@and_left (BEval b256 (bswhile r p1) b1 b2 (toBC c2)) (BRel st2 b2) a2))
+              (@and_right (BEval b256 (bswhile r p1) b1 b2 (toBC c2)) (BRel st2 b2) a2))))
+theorem lmWN : EvWNz LMot :=
+  fun (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (h1 : LMot s st st1 c1) (h2 : LMot (swhile r s) st1 st2 c2) =>
+    lmN (swhile r s) st st2 (WC c1 c2) (eq_refl no)
+      (fun (p : BStmt) (b : BSt) (hl : Eq OBSt (obBind1 (lowS s) (bswhile r)) (obsome p)) (hr : BRel st b) =>
+        bind1_inv (bswhile r) p (lowS s) hl (BOut p b (toBC (WC c1 c2)) st2)
+          (fun (p1 : BStmt) (e1 : Eq OBSt (lowS s) (obsome p1)) (ep : Eq BStmt (bswhile r p1) p) =>
+            @eq_subst BStmt (bswhile r p1) p (fun (z : BStmt) => BOut z b (toBC (WC c1 c2)) st2) ep
+              (lmWN_out r s st st1 st2 c1 c2 hz
+                (@and_left (LSim s st st1 c1) (Eq Bit (isSkip s) yes -> And (Eq MSt st st1) (Eq Cost c1 c0)) h1)
+                (@and_left (LSim (swhile r s) st1 st2 c2) (Eq Bit no yes -> And (Eq MSt st1 st2) (Eq Cost c2 c0)) h2)
+                p1 b e1 (@eq_subst BStmt p (bswhile r p1) (fun (z : BStmt) => Eq OBSt (obBind1 (lowS s) (bswhile r)) (obsome z)) (@eq_symm BStmt (bswhile r p1) p ep) hl) hr)))
+
+# Sequencing: either `t` is the empty block (its run is trivial) or both halves lower.
+def SeqQ : Stmt -> Stmt -> MSt -> MSt -> Cost -> BStmt -> BSt -> Bit -> Prop := fun (s t : Stmt) (st st2 : MSt) (c : Cost) (p : BStmt) (b : BSt) (x : Bit) =>
+  Eq Bit (isSkip t) x -> Eq OBSt (pick OBSt x (lowS s) (obBind2 (lowS s) (lowS t) bsseq)) (obsome p) -> BOut p b (toBC c) st2
+theorem seqY (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (h1 : LMot s st st1 c1) (h2 : LMot t st1 st2 c2) (p : BStmt) (b : BSt) (hr : BRel st b) :
+    SeqQ s t st st2 (costAdd c1 c2) p b yes :=
+  fun (ex : Eq Bit (isSkip t) yes) (hl : Eq OBSt (lowS s) (obsome p)) =>
+    @and_right (LSim t st1 st2 c2) (Eq Bit (isSkip t) yes -> And (Eq MSt st1 st2) (Eq Cost c2 c0)) h2 ex
+      (BOut p b (toBC (costAdd c1 c2)) st2) (fun (es : Eq MSt st1 st2) (ec : Eq Cost c2 c0) =>
+          @eq_subst MSt st1 st2 (fun (z : MSt) => BOut p b (toBC (costAdd c1 c2)) z) es
+            (@eq_subst Cost c1 (costAdd c1 c2) (fun (z : Cost) => BOut p b (toBC z) st1)
+              (@eq_symm Cost (costAdd c1 c2) c1 (@eq_trans Cost (costAdd c1 c2) (costAdd c1 c0) c1 (eq_congr (costAdd c1) ec) (cost_add_zero c1)))
+              (@and_left (LSim s st st1 c1) (Eq Bit (isSkip s) yes -> And (Eq MSt st st1) (Eq Cost c1 c0)) h1 p b hl hr)))
+theorem seqN (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (h1 : LMot s st st1 c1) (h2 : LMot t st1 st2 c2) (p : BStmt) (b : BSt) (hr : BRel st b) :
+    SeqQ s t st st2 (costAdd c1 c2) p b no :=
+  fun (ex : Eq Bit (isSkip t) no) (hl : Eq OBSt (obBind2 (lowS s) (lowS t) bsseq) (obsome p)) =>
+    bind2_inv bsseq p (lowS t) (lowS s) hl (BOut p b (toBC (costAdd c1 c2)) st2)
+      (fun (p1 p2 : BStmt) (e1 : Eq OBSt (lowS s) (obsome p1)) (e2 : Eq OBSt (lowS t) (obsome p2)) (ep : Eq BStmt (bsseq p1 p2) p) =>
+        @and_left (LSim s st st1 c1) (Eq Bit (isSkip s) yes -> And (Eq MSt st st1) (Eq Cost c1 c0)) h1 p1 b e1 hr (BOut p b (toBC (costAdd c1 c2)) st2)
+          (fun (b1 : BSt) (a1 : And (BEval b256 p1 b b1 (toBC c1)) (BRel st1 b1)) =>
+            @and_left (LSim t st1 st2 c2) (Eq Bit (isSkip t) yes -> And (Eq MSt st1 st2) (Eq Cost c2 c0)) h2 p2 b1 e2
+              (@and_right (BEval b256 p1 b b1 (toBC c1)) (BRel st1 b1) a1) (BOut p b (toBC (costAdd c1 c2)) st2)
+              (fun (b2 : BSt) (a2 : And (BEval b256 p2 b1 b2 (toBC c2)) (BRel st2 b2)) =>
+                @eq_subst BStmt (bsseq p1 p2) p (fun (z : BStmt) => BOut z b (toBC (costAdd c1 c2)) st2) ep
+                  (@eq_subst BCost (bcadd (toBC c1) (toBC c2)) (toBC (costAdd c1 c2)) (fun (z : BCost) => BOut (bsseq p1 p2) b z st2)
+                    (@eq_symm BCost (toBC (costAdd c1 c2)) (bcadd (toBC c1) (toBC c2)) (toBC_add c1 c2))
+                    (exO (bsseq p1 p2) b b2 (bcadd (toBC c1) (toBC c2)) st2
+                      (be_seq b256 p1 p2 b b1 b2 (toBC c1) (toBC c2) (@and_left (BEval b256 p1 b b1 (toBC c1)) (BRel st1 b1) a1)
+                        (@and_left (BEval b256 p2 b1 b2 (toBC c2)) (BRel st2 b2) a2))
+                      (@and_right (BEval b256 p2 b1 b2 (toBC c2)) (BRel st2 b2) a2))))))
+theorem lmS : EvSeq LMot :=
+  fun (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (h1 : LMot s st st1 c1) (h2 : LMot t st1 st2 c2) =>
+    lmN (sseq s t) st st2 (costAdd c1 c2) (eq_refl no)
+      (fun (p : BStmt) (b : BSt) (hl : Eq OBSt (lowS (sseq s t)) (obsome p)) (hr : BRel st b) =>
+        bitInd (SeqQ s t st st2 (costAdd c1 c2) p b) (seqY s t st st1 st2 c1 c2 h1 h2 p b hr) (seqN s t st st1 st2 c1 c2 h1 h2 p b hr)
+          (isSkip t) (eq_refl (isSkip t)) hl)
+
+# Lean `lower_sim` (G10): every guarded run of a lowerable program is simulated
+# by the lowered byte program, from any representing byte state, at the same cost.
+theorem lower_sim {s : Stmt} {st st2 : MSt} {c : Cost} (h : GEval Fit64 s st st2 c) :
+    forall (p : BStmt) (b : BSt), Eq OBSt (lowS s) (obsome p) -> BRel st b ->
+      Ex BSt (fun (b2 : BSt) => And (BEval b256 p b b2 (toBC c)) (BRel st2 b2)) :=
+  @and_left (LSim s st st2 c) (Eq Bit (isSkip s) yes -> And (Eq MSt st st2) (Eq Cost c c0)) (h LMot lmB lmS lmZ lmNz lmWZ lmWN lmK)
