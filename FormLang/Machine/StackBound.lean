@@ -1,4 +1,4 @@
-import FormLang.Machine.StackRank
+import FormLang.Machine.DepthData
 import FormLang.Machine.Preflight
 
 /-! Stack accounting on the real call chain, not on total instructions
@@ -46,39 +46,63 @@ private theorem earned (good : Good k b) (size : Sized k sz) (entry : Owner k na
   rw [← (SlotFit.enter fit).1]
   exact good.entry s ms a n e
 
+/-- The *same* count both pays for the actual frames and decreases the
+    source-data rank. This avoids identifying two abstract call histories. -/
+theorem accounted (good : Good k b) (size : Sized k sz) (sm : Ceiling top)
+    (chain : Back k sz top m bp sp pc q) :
+    ∃ n, Chain k top m bp sp.toNat pc n ∧ top + b.entry q ≤ sp.toNat + 1800 + 336*n ∧
+      (DepthGraph.accept k = true → DepthData.Records k m bp pc →
+        n + DepthData.credit k m bp pc (DepthGraph.classify k q) ≤ 4) := by
+  induction chain with
+  | start bp e => subst top; exact ⟨0,.boot, Nat.add_le_add_left good.start _,
+      fun _ _ => by rw [Nat.zero_add]; exact DepthData.credit_le ..⟩
+  | trap bp e => subst top; exact ⟨0,.trap, Nat.add_le_add_left good.trap _,
+      fun _ _ => by rw [Nat.zero_add]; exact DepthData.credit_le ..⟩
+  | @call s q vs bp sp prior ms call lay own _ ih =>
+    obtain ⟨_,szEq,hi⟩ := lay
+    obtain ⟨n,links,bound,remaining⟩ := ih
+    rw [saved sm hi] at links bound
+    refine ⟨_,.call ms call (by omega) hi links,?_,?_⟩
+    · have entry := earned good size own
+      have price := good.call s ms q vs call
+      cases e : cut k s q <;> simp only [e, Bool.false_eq_true, ite_false, ite_true] at price ⊢ <;> omega
+    · intro ok data
+      have older := remaining ok (DepthData.previous data ms call)
+      have step := DepthData.charge_le ok data ms call own
+      omega
+
 theorem paid (good : Good k b) (size : Sized k sz) (sm : Ceiling top)
     (chain : Back k sz top m bp sp pc q) :
     ∃ n, Chain k top m bp sp.toNat pc n ∧ top + b.entry q ≤ sp.toNat + 1800 + 336*n := by
-  induction chain with
-  | start bp e => subst top; exact ⟨0,.boot, Nat.add_le_add_left good.start _⟩
-  | trap bp e => subst top; exact ⟨0,.trap, Nat.add_le_add_left good.trap _⟩
-  | @call s q vs bp sp prior ms call lay own _ ih =>
-    obtain ⟨_,szEq,hi⟩ := lay
-    obtain ⟨n,links,bound⟩ := ih
-    rw [saved sm hi] at links bound
-    refine ⟨_,.call ms call (by omega) hi links,?_⟩
-    have entry := earned good size own
-    have price := good.call s ms q vs call
-    cases e : cut k s q <;> simp only [e, Bool.false_eq_true, ite_false, ite_true] at price ⊢ <;> omega
+  obtain ⟨n,c,v,_⟩ := accounted good size sm chain
+  exact ⟨n,c,v⟩
+
+def Pending (k : Kernel.Image) (g : Frame) :=
+  DepthData.Records k g.mem g.bp (readLE g.mem g.sp 8).toNat
+
+def Suspended (k : Kernel.Image) (g : Frame) :=
+  DepthData.Records k g.mem (prev g.mem g.bp) (cont g.mem g.bp)
 
 theorem arriving (good : Good k b) (size : Sized k sz) (sm : Ceiling top)
     (inc : Incoming k sz top g q) :
-    ∃ n, Live k top g n ∧ top + b.entry q ≤ g.sp.toNat + 8 + 1800 + 336*n := by
+    ∃ n, Live k top g n ∧ top + b.entry q ≤ g.sp.toNat + 8 + 1800 + 336*n ∧
+      (DepthGraph.accept k = true → Pending k g → n ≤ 4) := by
   obtain ⟨lo,hi,h⟩ := inc
-  obtain ⟨n,c,u⟩ := paid good size sm h
+  obtain ⟨n,c,u,rank⟩ := accounted good size sm h
   have up := sm.small
   have eq : (g.sp + 8).toNat = g.sp.toNat + 8 := by
     simp only [UInt64.toNat_add,UInt64.toNat_ofNat]; omega
   rw [eq] at c u
-  exact ⟨n,.inl ⟨lo,hi,c⟩,u⟩
+  exact ⟨n,.inl ⟨lo,hi,c⟩,u,fun ok r => Nat.le_trans (Nat.le_add_right ..) (rank ok r)⟩
 
 theorem running (good : Good k b) (size : Sized k sz) (sm : Ceiling top)
     (act : Active k sz top g name) :
-    ∃ n, Live k top g n ∧ top + b.body name ≤ g.sp.toNat + 1800 + 336*n := by
+    ∃ n, Live k top g n ∧ top + b.body name ≤ g.sp.toNat + 1800 + 336*n ∧
+      (DepthGraph.accept k = true → Suspended k g → n ≤ 4) := by
   obtain ⟨⟨lo,fit,hi⟩,q,own,h⟩ := act
-  obtain ⟨n,c,u⟩ := paid good size sm h
+  obtain ⟨n,c,u,rank⟩ := accounted good size sm h
   rw [saved sm hi] at c u
   have := earned good size own
-  exact ⟨n,.inr ⟨lo,by omega,hi,c⟩,by omega⟩
+  exact ⟨n,.inr ⟨lo,by omega,hi,c⟩,by omega,fun ok r => Nat.le_trans (Nat.le_add_right ..) (rank ok r)⟩
 
 end FormLang.Machine.StackBound

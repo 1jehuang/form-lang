@@ -1,3 +1,4 @@
+import FormLang.Machine.VirtualDelivery
 import FormLang.Machine.UserWalk
 import FormLang.Machine.UserWindow
 
@@ -37,7 +38,45 @@ private def check (va : Word) (indices : List Word) (expected : Option Word)
     unless data (UserWindow.alias pa) == 0xa5 && data (direct pa) == 0xa5 && data pa == 0 do
       IO.fail s!"direct alias mismatch at {pa}"
 
+open Session VirtualDelivery
+
+private def deliveryCases : IO Unit := do
+  let h : Word := 0xffff800000000000
+  let mut m : RAM := fun _ => 0
+  -- VA 0x400000 maps the leaf table itself, VA 0x401000 maps data.
+  for (a,x) in ([(0x1000,0x2007),(0x2000,0x3007),(0x3010,0x400007),
+      (0x400000,0x400007),(0x400008,0x500007)] : List (Word × Word)) do
+    m := writeLE m (h+a) x 8
+  let b : Ports.Bank := ⟨fun _ => 0, 99, 0x1000, fun _ => false, fun _ => 0, 0⟩
+  let xs : Bytes := [(0x401ffe,1),(0x401fff,2),(0x401ffe,3)]
+  let log : Bytes := [(0x500ffe,1),(0x500fff,2),(0x500ffe,3)]
+  let p : Packet := {
+    virtual := xs, arrival := .syscall 100 101 (fun i => if i == .rax then 42 else 17),
+    fp := fun i => UInt8.ofNat i.val, fault := 77, error := 6, ip := 11, flags := 12, sp := 13 }
+  for miss in [false,true] do
+    let q := { p with virtual := xs ++ (if miss then [(0x402000,4),(0x401fff,5),(0x403000,6)] else []) }
+    let t := deliver b.cr3 m q.virtual
+    let r := request q m b
+    let after := update r.writes m
+    unless t.log == log && t.denied == (if miss then some (3,0x402000) else none) &&
+        r.writes == log.map (fun (a,x) => (h+a,x)) && after (h+0x500ffe) == 3 &&
+        after (h+0x500fff) == 2 && r.fault == (if miss then 0x402000 else 77) do
+      IO.fail "virtual prefix or CR2 mismatch"
+    match r.arrival with
+    | .vector j e ip fl sp _ =>
+      unless miss && j == 14 && e == 6 && ip == 11 && fl == 12 && sp == 13 do IO.fail "fault frame"
+    | .syscall sp fl _ => unless !miss && sp == 100 && fl == 101 do IO.fail "syscall frame"
+    for i in [.rax,.r11,.r15] do
+      unless regs r.arrival i == regs p.arrival i do IO.fail "register mismatch"
+    for i in ([⟨24,by decide⟩,⟨415,by decide⟩] : List RawControl.Field) do
+      unless r.fp i == p.fp i do IO.fail "FP mismatch"
+  -- No ownership assumption: change byte 2 of PTE 1 before the next walk.
+  let t := deliver b.cr3 m [(0x40000a,0x60),(0x401123,9)]
+  unless walk m b.cr3 0x401123 == some 0x500123 && t.denied == none &&
+      t.log == [(0x40000a,0x60),(0x600123,9)] do IO.fail "stale virtual route"
+
 def run : IO Unit := do
+  deliveryCases
   let va := 0x8080604abc
   let idx := [1,2,3,4]
   check va idx (some 0x400abc)

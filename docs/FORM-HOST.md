@@ -131,6 +131,16 @@ the proof checker, the templates and the target ABI. They do not apply to
 external assembly and linking after `--assembly`, including the final kernel
 image, or to the separate RV64 seed used for differential testing.
 
+Separately, [Target.check](../FormLang/Machine/Target.lean) checks canonical
+ISA rows against a scalar RV64 ELF or a named SysV object. On success,
+`Target.sysv` relates word-level paths to modeled calls and returns for both
+register and spill code. Recovering a path from an exit requires `Defined`,
+including separation from the live caller frame. This does not establish
+that the driver runs the Lean check. The [machine proofs](MACHINE-PROOFS.md)
+also distinguish ordinary x86-64 sites in an admitted Multiboot kernel from arbitrary
+raw assembly. [Supervisor.ordinary](../FormLang/Machine/Ordinary.lean)
+compares outputs at an allowed site under size and state-matching premises.
+
 ## Limits and trust
 
 [The driver](../bootstrap/driver.form) uses the module table at keys 407–463

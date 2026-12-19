@@ -81,8 +81,7 @@ import FormLang.Machine.VectorBoot
 import FormLang.Machine.PagedUser
 import FormLang.Machine.LiveHost
 import FormLang.Machine.ExecProof
-import FormLang.Machine.FullImage
-import FormLang.Machine.UserWriteAtomic
+import FormLang.Machine.Platform
 import FormLang.Machine.ObjectProgress
 import FormLang.Machine.RVProgress
 
@@ -353,3 +352,7 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.TerminalReflection.reflect
 #print axioms FormLang.Machine.IOTrace.agreement
 #print axioms FormLang.Machine.FullImage.verified
+#print axioms FormLang.Machine.DepthGraph.sound
+#print axioms FormLang.Machine.StackBound.accounted
+#print axioms FormLang.Machine.VirtualDelivery.exact_delivery
+#print axioms FormLang.Machine.Platform.execution

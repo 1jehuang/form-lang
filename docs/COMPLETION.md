@@ -91,6 +91,13 @@ The [Linux application supervisor](RESIDENT.md#linux-applications) boots and
 runs [workstation applications](RESIDENT.md#what-runs-and-what-is-checked)
 and [matched benchmarks](RESIDENT.md#compare-this-workload). This is execution
 evidence, not an extension of the fixed resident witness to arbitrary programs.
+
+The [machine proofs](MACHINE-PROOFS.md) concern the 41-module `form-kernel.elf`,
+not the fixed service image `resident.elf`. The [full gate](../scripts/check-resident.sh)
+checks the linked translation. Refinement of open executions assumes depth
+and separation conditions throughout. It does not establish scheduler
+correctness, process isolation or execution on raw hardware.
+
 Neither the single-vCPU model proofs nor these tests discharge the whole-machine
 requirements below.
 

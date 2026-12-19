@@ -385,6 +385,11 @@ behavior. It is not a proof of every CLI mode or an equivalence between
 two kernels. An incomplete instruction or arithmetic audit gives a physical
 prefix, not a refusal or an acceptance.
 
+For the live image, [LiveHost.execute](../FormLang/Machine/LiveHost.lean)
+relates generated module bodies to modeled x86-64 execution under the
+[machine contracts](MACHINE-PROOFS.md). It does not transfer the cold
+command’s control flow or checker soundness to the production frontend.
+
 [Installed truth](../FormLang/Stage2/LinuxStartTruth.lean) relates the raw
 term declarations to their checked witnesses in a fixed nontrivial model,
 conditional on explicit size bounds for the universe hierarchy. This is

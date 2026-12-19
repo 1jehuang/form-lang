@@ -99,6 +99,23 @@ are empty. The plans constrain calls and arguments, not the semantics of
 have a runtime cost. As before, use serialized entry, valid spans and stack,
 DF clear and PCID disabled.
 
+The no-argument build also checks the linked translation of those 41 modules
+in `form-kernel.elf` with [MachineCode](../scripts/MachineCode.lean) in
+`kernel` mode. `build.sh form-kernel` skips that reference check. The
+[resident gate](../scripts/check-resident.sh) uses the full build and runs
+fault and execution tests. The exact witness for `resident.elf` belongs to
+the separate [fixed resident service](#fixed-resident-service).
+
+Given [admission](../FormLang/Machine/Admission.lean),
+[Running.execution](../FormLang/Machine/Running.lean) proves refinement of
+an open execution in the machine model, assuming depth limits and address
+separation at every source step. [PagedUser.execution](../FormLang/Machine/PagedUser.lean)
+derives separation from kernel and user premises for 4 KiB page walks.
+[Platform.execution](../FormLang/Machine/Platform.lean) instead accepts virtual
+user writes and uses local caller values and write ranges in the supervisor.
+Trap events remain external. Neither theorem establishes scheduler correctness,
+process isolation or raw hardware behavior. See [machine proofs](MACHINE-PROOFS.md).
+
 For 0.5.0 we checked all **1,153 required witnesses** with the same
 `--architecture` argument on Linux and inside fresh KVM and QEMU TCG
 guests. All 41 `--proof-frame` outputs (78,410,360 bytes in link order)
