@@ -1,0 +1,60 @@
+import VirtualStack
+import VirtualReturn
+
+# The first six virtual numbers are the actual SysV integer arguments.
+# Other direct input words come from the caller's unconstrained bank;
+# the stack prologue instead pushes zero. Neither case assumes the
+# contents of a frame after a single instruction has executed.
+def VTemp (i : XByte) : Prop := forall (P : XByte -> Prop),
+  P b06 -> P b07 -> P b08 -> P b09 -> P b0a -> P b0b -> P b0c ->
+  P b0d -> P b0e -> P b0f -> P b10 -> P b11 -> P b12 -> P b13 ->
+  P b14 -> P b15 -> P b16 -> P b17 -> P b18 -> P b19 -> P b1a -> P i
+def VInputs (W R : Type1) (get : OGet W R) (bank : R) (c : W) (other r : VRegs W) : Prop :=
+  forall (P : Prop),
+    (VEq W (r b00) (get b07 bank) -> VEq W (r b01) (get b06 bank) ->
+      VEq W (r b02) (get b02 bank) -> VEq W (r b03) c ->
+      VEq W (r b04) (get b08 bank) -> VEq W (r b05) (get b09 bank) ->
+      (forall (i : XByte), VTemp i -> VEq W (r i) (other i)) -> P) -> P
+def VInitial (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (mode : XByte) (f : OMap)
+    (bank : R) (v : W) (r : VRegs W) : Prop :=
+  VPick mode
+    (VInputs W R get bank (get b01 bank) (fun (a : XByte) => get (f a) bank) r)
+    (VInputs W R get bank v (fun (a : XByte) => xLit W M XTest e xZero) r)
+
+def VSaveIn (W R : Type1) (get : OGet W R) (mode : XByte) (bank : R) (base u v : W) (save : VRegs W) : Prop :=
+  VSaved W R get mode bank base u v save
+
+def vDirectFrame (W M : Type1) (e : XEnv W M XTest) (caller target : W) (save : VRegs W) : VShape W M :=
+  let h := vHead W M e;
+  h (save b0f) (h (save b0e) (h (save b0d) (h (save b0c) (h (save b05) (h (save b03)
+    (vTail W M e caller target))))))
+def vSpillFrame (W M : Type1) (e : XEnv W M XTest) (caller target : W) (r : VRegs W) : VShape W M :=
+  let h := vHead W M e;
+  h (r b00) (h (r b01) (h (r b02) (
+  h (r b03) (h (r b04) (h (r b05) (
+  h (r b06) (h (r b07) (h (r b08) (
+  h (r b09) (h (r b0a) (h (r b0b) (
+  h (r b0c) (h (r b0d) (h (r b0e) (
+  h (r b0f) (h (r b10) (h (r b11) (
+  h (r b12) (h (r b13) (h (r b14) (
+  h (r b15) (h (r b16) (h (r b17) (
+  h (r b18) (h (r b19) (h (r b1a) (
+  vTail W M e caller target)))))))))))))))))))))))))))
+
+# Physical R11 is 104 bytes above the last push. The cursor records
+# precisely one qword step per logical index, starting at RSP.
+def vBias (W M : Type1) (e : XEnv W M XTest) (sp : W) : W := vAddr W M e sp b68
+def VCursor (W M : Type1) (e : XEnv W M XTest) (sp : W) (i : XByte) (at : W) : Prop :=
+  forall (P : XByte -> W -> Prop), P b00 sp ->
+    (forall (j : XByte) (p : W), VName j -> P j p -> P (owByte j b01 owZero) (oUp W M XTest e p)) -> P i at
+
+def VArithmetic (W M : Type1) (e : XEnv W M XTest) (sp : W) : Prop :=
+  XPairP (forall (i d : XByte) (a : W), OSlot i d -> OsAddress i d -> VCursor W M e sp i a ->
+      VEq W a (vAddr W M e (vBias W M e sp) d))
+    (forall (a : W), VCursor W M e sp b1b a -> VEq W a (vAddr W M e (vBias W M e sp) b70))
+
+def VFound (W M : Type1) (e : XEnv W M XTest) (sp : W) (m : M) (r : VRegs W) (i : XByte) : Prop :=
+  forall (P : Prop), (forall (a : W), VCursor W M e sp i a -> VEq W (vWord W M e m a) (r i) -> P) -> P
+def VCells (W M : Type1) (e : XEnv W M XTest) (sp caller target : W) (m : M) (r : VRegs W) : Prop :=
+  XPairP (forall (i : XByte), VName i -> VFound W M e sp m r i)
+    (forall (P : Prop), (forall (a : W), VCursor W M e sp b1b a -> vTail W M e caller target a m -> P) -> P)

@@ -1,0 +1,46 @@
+import VirtualPath
+
+# Ordinary placement (xEnd/rel32) and preservation of the loaded object
+# are independent loader/word contracts. The latter is required of the
+# initial keep predicate, NOT supplied again at each step of the path.
+def VLoaded (W M R : Type1) (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W)
+    (l : OSheet) (keep : M -> R -> Prop) : Prop :=
+  forall (m : M) (bank : R), keep m bank -> forall (at b : XTape) (i o p : OStep),
+    l at b i o p -> XLoaded W M byte inc m (loc at) b
+
+def VLinear (W : Type1) (inc : W -> W) (loc : XTape -> W) (l : OSheet) : Prop :=
+  forall (at b next : XTape) (i o p : OStep), l at b i o p -> OExtent at b next ->
+    VEq W (xEnd W inc (loc at) b) (loc next)
+def VRelocated (W M : Type1) (e : XEnv W M XTest) (loc : XTape -> W) (lab : OLayout)
+    (limit : XTape) (code : VCode) : Prop :=
+  forall (i j wire : XTape) (q : VAction), code i j wire q -> VRelative W M e loc lab limit (lab j)
+
+theorem vIsHere (W M R : Type1) (e : XEnv W M XTest) (m : M) (bank : R) (sp pc base fp : W) :
+    OLocated W M R (vBoundary W M R e m bank sp pc base fp) m pc :=
+  fun (k : M -> W -> XTest) (P : XTest -> Prop) (h : P (k m pc)) => h
+
+def VDelivered (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (l : OSheet)
+    (mode : XByte) (f g : OMap) (lab : OLayout) (fp sp base : W) (area : VArea W) (keep : M -> R -> Prop)
+    (end : XTape) (out : M) (u : VRegs W) (h : VHistory) (s : OState W M R) : Prop :=
+  forall (P : Prop), (forall (m : M) (bank : R) (t : XVisits W),
+    VAgree W M R e get fp mode f g area keep out u m bank -> VTrace W loc lab h t ->
+    OSource W M R e get put byte inc loc l oDrop s oDrop (vBoundary W M R e m bank sp (loc (lab end)) base fp) t -> P) -> P
+
+def VLift (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (l : OSheet)
+    (mode : XByte) (f g : OMap) (lab : OLayout) (fp sp base : W) (area : VArea W) (keep : M -> R -> Prop) : VRoute W M :=
+  fun (i : XTape) (ram : M) (r : VRegs W) (end : XTape) (out : M) (u : VRegs W) (h : VHistory) =>
+    forall (m : M) (bank : R), VAgree W M R e get fp mode f g area keep ram r m bank ->
+      VDelivered W M R e get put byte inc loc l mode f g lab fp sp base area keep end out u h (vBoundary W M R e m bank sp (loc (lab i)) base fp)
+
+theorem vLiftStill (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (l : OSheet)
+    (mode : XByte) (f g : OMap) (lab : OLayout) (fp sp base : W) (area : VArea W) (keep : M -> R -> Prop) : VStill W M (VLift W M R e get put byte inc loc l mode f g lab fp sp base area keep) :=
+  fun (i : XTape) (ram : M) (r : VRegs W) (m : M) (bank : R) (inv : VAgree W M R e get fp mode f g area keep ram r m bank)
+      (P : Prop) (k : forall (mem : M) (b : R) (t : XVisits W), VAgree W M R e get fp mode f g area keep ram r mem b ->
+        VTrace W loc lab vStop t -> OSource W M R e get put byte inc loc l oDrop
+          (vBoundary W M R e m bank sp (loc (lab i)) base fp) oDrop
+          (vBoundary W M R e mem b sp (loc (lab i)) base fp) t -> P) =>
+    k m bank (xDone W) inv (vTraceStop W loc lab)
+      (oSourceDone W M R e get put byte inc loc l oDrop (vBoundary W M R e m bank sp (loc (lab i)) base fp))

@@ -251,15 +251,49 @@ sequence of byte fetches and a matching live output for every guarded source
 path. `oFromEntry` executes the prologue from the loaded entry before using the
 continuation. A visit is a block, not a hardware cycle.
 
-This is translation validation with a proof per product. It assumes faithful
-quotation and file reads, the Form checker, the word, memory and register
-operations, and a correctly loaded image. The source path is for the **allocated**
-program; a client must supply ABI, valid access, stack separation and live
-fetch conditions. This is not a proof of the allocator algorithm, the linker,
-concurrent memory ordering, or safety of every caller. The single-root checker
-can reject large objects at Form's resource limits. The standalone compiler's
-existing translation checks do not themselves run this host proof driver.
-The tests include raw opcode fixtures; they do not certify unverified source.
+The final gate starts **before allocation**. For each actual pair of tapes
+Form derives [objectVirtual](../scripts/kernel/machine/VirtualProduct.form)
+from the same certificate. It proves an ordered decoding into operations on
+[original virtual registers and logical memory](../scripts/kernel/machine/VirtualISA.form),
+not just the assigned x86 registers. A row update changes the destination
+and preserves every different name. Heap effects use the source operands,
+widths and scale. Changing an allocation, instruction or slot must still
+satisfy these equations, including when source and destination alias.
+
+[The universal theorem](../scripts/kernel/machine/VirtualLinked.form)
+proves the [calling convention](../scripts/kernel/machine/VirtualSysV.form)
+for **every** such `VProduct`. The driver checks both roots from the same
+snapshot. Checking the generic proof once per batch avoids expanding
+the 27-cell initialization proof together with all the literal operands.
+A missing conclusion in either root rejects the batch.
+
+* Start with the incoming six SysV arguments, a return word and room for
+  the actual pushes. Direct temporaries inherit their assigned registers;
+  spilled temporaries start at zero. [The header](../scripts/kernel/machine/VirtualEntry.form)
+  establishes the saved frame and logical register agreement from the
+  six or 27 pushes. The spill pointer is at SP + 104.
+* Given a [logical path](../scripts/kernel/machine/VirtualPath.form) from
+  row zero to the end, [induction](../scripts/kernel/machine/VirtualExecute.form)
+  produces its actual fetched blocks. No allocated path or target run is
+  supplied. Heap stores must preserve loaded code, saved words, the return
+  address and spill slots. [Separation](../scripts/kernel/machine/VirtualRights.form)
+  is expressed in local read/write laws, not a promise about final registers.
+* [The exit](../scripts/kernel/machine/VirtualClose.form) handles all
+  seven return templates, including the implicit AX result. The physical
+  run includes the header and RET. Its live projection has the specified
+  result words, restored RBX, RBP and R12–R15, caller SP + 8, the original
+  return PC and the logical final heap on the permitted region. This is
+  not equality of dead scratch, flags or the contents of the stack frame.
+
+This proves the correctness of an **accepted allocation**, not that the
+allocation algorithm always succeeds or a source program terminates.
+Assumptions include faithful quotation and file reads, the Form checker,
+word operations, register read/write laws, correct loading and relocation,
+valid accesses, stack space and memory separation. There is no concurrency
+or external linker proof. Large objects can still exceed Form's resource
+limits and are then rejected. The standalone compiler's existing translation
+checks do not themselves run this host proof driver. Raw opcode fixtures in
+the tests are not evidence of verified source.
 
 ## Native scalar RV64
 

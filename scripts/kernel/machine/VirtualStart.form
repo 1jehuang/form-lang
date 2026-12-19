@@ -1,0 +1,50 @@
+import VirtualSequences
+
+# Neither stack pointer is a parameter chosen by a trace. There are six
+# or 27 actual pushes; effective FP remains unchanged or becomes RSP+104.
+def vDirectSP (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (bank : R) (caller base u v : W) : W :=
+  vBottom W M e (vPushRegisters W R get bank base u v) caller
+def vSpillSP (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (bank : R) (caller v : W) : W :=
+  vBottom W M e (vPushArgs W M R e get bank v) caller
+def VAtFrame (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (mode : XByte)
+    (bank : R) (caller base old u v : W) (P : W -> W -> Prop) : Prop :=
+  let s := vSpillSP W M R e get bank caller v;
+  VPick mode (P (vDirectSP W M R e get bank caller base u v) old) (P s (vBias W M e s))
+def VPosition (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (mode : XByte)
+    (bank : R) (caller base old u v : W) (sp fp : W) : Prop :=
+  forall (P : W -> W -> Prop), VAtFrame W M R e get mode bank caller base old u v P -> P sp fp
+
+def vProtect (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (mode : XByte)
+    (safe : M -> Prop) (caller target : W) (save : VRegs W) (sp fp : W) (m : M) (bank : R) : Prop :=
+  XPairP (safe m) (VUnwind W M R e get mode sp fp caller target save m bank)
+
+def VPrepared (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (mode : XByte) (f g : OMap)
+    (area : VArea W) (safe : M -> Prop) (ram : M) (bank : R) (caller base old u v target : W) (save r : VRegs W)
+    (next origin : W) (out : OState W M R) : Prop :=
+  forall (P : OState W M R -> Prop),
+    (forall (sp fp : W), VPosition W M R e get mode bank caller base old u v sp fp ->
+      forall (m : M) (b : R), VAgree W M R e get fp mode f g area
+        (vProtect W M R e get mode safe caller target save sp fp) ram r m b ->
+      P (vBoundary W M R e m b sp next origin fp)) -> P out
+
+def VEnter (mode : XByte) (n : XTape) (p : OStep) : Prop :=
+  forall (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+      (f g : OMap) (area : VArea W) (safe : M -> Prop) (free : W -> Prop) (past : W -> W -> Prop)
+      (ram : M) (bank : R) (caller base old u v target : W) (save r : VRegs W) (pc next : W) (cf zf : XBit),
+    VPushLaw W M e area safe free past -> past caller caller -> safe ram -> VEq W (vWord W M e ram caller) target ->
+    VSaveIn W R get mode bank base u v save -> VInitial W M R e get mode f bank v r ->
+    VRoom W M R e get mode free bank caller base u v ->
+    VPick mode (forall (A : Prop), A -> A) (VArithmetic W M e (vSpillSP W M R e get bank caller v)) ->
+    VPrepared W M R e get mode f g area safe ram bank caller base old u v target save r next (xLit W M XTest e n)
+      (oRun W M R e get put next p (oState W M R ram bank caller pc base old u v cf zf))
+
+theorem vReady (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R)
+    (mode : XByte) (f g : OMap) (area : VArea W) (safe : M -> Prop)
+    (ram m : M) (bank : R) (sp fp caller target : W) (save r : VRegs W)
+    (homes : VMatch W M R e get fp mode f g r m bank) (heap : VHeap W M e area ram m)
+    (clean : safe m) (ret : VUnwind W M R e get mode sp fp caller target save m bank) :
+    VAgree W M R e get fp mode f g area (vProtect W M R e get mode safe caller target save sp fp) ram r m bank :=
+  let keep := vProtect W M R e get mode safe caller target save sp fp;
+  fun (P : Prop) (use : VMatch W M R e get fp mode f g r m bank -> VFrame W M R e area keep ram m bank -> P) =>
+    use homes (fun (Q : Prop) (pair : VHeap W M e area ram m -> keep m bank -> Q) =>
+      pair heap (fun (Z : Prop) (both : safe m -> VUnwind W M R e get mode sp fp caller target save m bank -> Z) => both clean ret))

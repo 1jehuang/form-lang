@@ -1,0 +1,77 @@
+import VirtualHomes
+
+# Stack cells are ordinary qword writes. past sp a identifies older,
+# still-readable aligned stack words at or above sp. free sp admits one
+# push. No rule quantifies over runs, prologues or the final saved frame.
+def vPush (W M : Type1) (e : XEnv W M XTest) (sp : W) (m : M) (x : W) : M :=
+  xWr W M XTest e b08 m (oDown W M XTest e sp) x
+def vWord (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W) : W := xRd W M XTest e b08 m a
+
+def VPushLaw (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (free : W -> Prop) (past : W -> W -> Prop) : Prop :=
+  forall (sp : W), free sp -> forall (ram m : M) (x : W), VHeap W M e area ram m -> safe m ->
+    let d := oDown W M XTest e sp;
+    let new := vPush W M e sp m x;
+    forall (P : Prop),
+      (VEq W (oUp W M XTest e d) sp -> past d d -> (forall (a : W), past sp a -> past d a) ->
+        VEq W (vWord W M e new d) x ->
+        (forall (a : W), past sp a -> VEq W (vWord W M e new a) (vWord W M e m a)) ->
+        VHeap W M e area ram new -> safe new -> P) -> P
+
+def VShape (W M : Type1) : Type1 := W -> M -> Prop
+def vTail (W M : Type1) (e : XEnv W M XTest) (caller target : W) : VShape W M :=
+  fun (sp : W) (m : M) => XPairP (VEq W sp caller) (VEq W (vWord W M e m sp) target)
+def vHead (W M : Type1) (e : XEnv W M XTest) (x : W) (tail : VShape W M) : VShape W M :=
+  fun (sp : W) (m : M) => XPairP (VEq W (vWord W M e m sp) x) (tail (oUp W M XTest e sp) m)
+
+# Strengthen the induction to hold even in any other memory that agrees
+# on the growing stack segment. This prevents quadratic push-pair proofs.
+def VOlder (W M : Type1) (e : XEnv W M XTest) (past : W -> W -> Prop) (sp : W) (m n : M) : Prop :=
+  forall (a : W), past sp a -> VEq W (vWord W M e n a) (vWord W M e m a)
+def VFormed (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (past : W -> W -> Prop) (ram : M) (sp : W) (m : M) (frame : VShape W M) : Prop :=
+  forall (P : Prop), (VHeap W M e area ram m -> safe m ->
+    (forall (n : M), VOlder W M e past sp m n -> frame sp n) -> P) -> P
+
+theorem vFrameBegin (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (past : W -> W -> Prop) (ram : M) (sp target : W)
+    (present : past sp sp) (clean : safe ram) (ret : VEq W (vWord W M e ram sp) target) :
+    VFormed W M e area safe past ram sp ram (vTail W M e sp target) :=
+  fun (P : Prop) (k : VHeap W M e area ram ram -> safe ram ->
+      (forall (n : M), VOlder W M e past sp ram n -> vTail W M e sp target sp n) -> P) =>
+    k (fun (w : XByte) (a : W) (h : area w a) => vSame W (xRd W M XTest e w ram a)) clean
+      (fun (n : M) (same : VOlder W M e past sp ram n)
+          (Q : Prop) (use : VEq W sp sp -> VEq W (vWord W M e n sp) target -> Q) =>
+        use (vSame W sp) (vThen W (vWord W M e n sp) (vWord W M e ram sp) target (same sp present) ret))
+
+theorem vFramePush (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (free : W -> Prop) (past : W -> W -> Prop)
+    (law : VPushLaw W M e area safe free past) (ram : M) (sp : W) (m : M) (frame : VShape W M)
+    (initial : VFormed W M e area safe past ram sp m frame) (space : free sp) (x : W) :
+    VFormed W M e area safe past ram (oDown W M XTest e sp) (vPush W M e sp m x) (vHead W M e x frame) :=
+  let d := oDown W M XTest e sp;
+  let new := vPush W M e sp m x;
+  fun (P : Prop) (k : VHeap W M e area ram new -> safe new ->
+      (forall (n : M), VOlder W M e past d new n -> vHead W M e x frame d n) -> P) =>
+    initial P (fun (heap : VHeap W M e area ram m) (ok : safe m)
+        (tail : forall (n : M), VOlder W M e past sp m n -> frame sp n) =>
+      law sp space ram m x heap ok P
+        (fun (back : VEq W (oUp W M XTest e d) sp) (present : past d d)
+            (grow : forall (a : W), past sp a -> past d a) (head : VEq W (vWord W M e new d) x)
+            (old : VOlder W M e past sp m new) (same : VHeap W M e area ram new) (clean : safe new) =>
+          k same clean
+            (fun (n : M) (later : VOlder W M e past d new n)
+                (Q : Prop) (use : VEq W (vWord W M e n d) x -> frame (oUp W M XTest e d) n -> Q) =>
+              use (vThen W (vWord W M e n d) (vWord W M e new d) x (later d present) head)
+                (vFlip W (oUp W M XTest e d) sp back (fun (p : W) => frame p n)
+                  (tail n (fun (a : W) (h : past sp a) =>
+                    vThen W (vWord W M e n a) (vWord W M e new a) (vWord W M e m a)
+                      (later a (grow a h)) (old a h)))))))
+
+theorem vFrameRead (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (past : W -> W -> Prop) (ram : M) (sp : W) (m : M) (frame : VShape W M)
+    (h : VFormed W M e area safe past ram sp m frame) (P : Prop)
+    (k : VHeap W M e area ram m -> safe m -> frame sp m -> P) : P :=
+  h P (fun (heap : VHeap W M e area ram m) (ok : safe m)
+      (at : forall (n : M), VOlder W M e past sp m n -> frame sp n) =>
+    k heap ok (at m (fun (a : W) (ha : past sp a) => vSame W (vWord W M e m a))))

@@ -1,0 +1,69 @@
+import VirtualCore
+
+# Two ABI representations of *one* logical register file. Agreement only
+# mentions certified entries in the quoted forward and inverse tables.
+def VDirect (W R : Type1) (get : OGet W R) (f g : OMap) (r : VRegs W) (bank : R) : Prop :=
+  forall (i a : XByte), ODHome f g i a -> VEq W (r i) (get a bank)
+def vAddr (W M : Type1) (e : XEnv W M XTest) (fp : W) (d : XByte) : W :=
+  xAlu W M XTest e b01 fp (xLit W M XTest e (xS8 d))
+def vCell (W M : Type1) (e : XEnv W M XTest) (fp : W) (m : M) (d : XByte) : W :=
+  xRd W M XTest e b08 m (vAddr W M e fp d)
+def vWrite (W M : Type1) (e : XEnv W M XTest) (fp : W) (m : M) (d : XByte) (x : W) : M :=
+  xWr W M XTest e b08 m (vAddr W M e fp d) x
+def VStack (W M : Type1) (e : XEnv W M XTest) (fp : W) (f g : OMap) (r : VRegs W) (m : M) : Prop :=
+  forall (i d : XByte), OSHome f g i d -> VEq W (r i) (vCell W M e fp m d)
+def VMatch (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (fp : W)
+    (mode : XByte) (f g : OMap) (r : VRegs W) (m : M) (bank : R) : Prop :=
+  VPick mode (VDirect W R get f g r bank) (VStack W M e fp f g r m)
+
+# Primitive register lenses and read-over-write at (disjoint) qword homes.
+# These laws are local. No preservation by a translated program is assumed.
+def VBank (W R : Type1) (get : OGet W R) (put : OPut W R) : Prop :=
+  forall (a : XByte), OReg a -> forall (bank : R) (x : W),
+    XPairP (VEq W (get a (put a bank x)) x)
+      (forall (b : XByte), OReg b -> VDiff a b -> VEq W (get b (put a bank x)) (get b bank))
+def VSlots (W M : Type1) (e : XEnv W M XTest) (fp : W) : Prop :=
+  forall (i a : XByte), OSlot i a -> forall (m : M) (x : W),
+    XPairP (VEq W (vCell W M e fp (vWrite W M e fp m a x) a) x)
+      (forall (j b : XByte), OSlot j b -> VDiff a b ->
+        VEq W (vCell W M e fp (vWrite W M e fp m a x) b) (vCell W M e fp m b))
+
+# One RAM for the actual stack, the caller-visible arena, code, saved
+# registers and return address. The virtual program has no spill stores.
+def VArea (W : Type1) : Type1 := XByte -> W -> Prop
+def VHeap (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (ram m : M) : Prop :=
+  forall (width : XByte) (a : W), area width a ->
+    VEq W (xRd W M XTest e width ram a) (xRd W M XTest e width m a)
+def VFrame (W M R : Type1) (e : XEnv W M XTest) (area : VArea W) (keep : M -> R -> Prop)
+    (ram m : M) (bank : R) : Prop := XPairP (VHeap W M e area ram m) (keep m bank)
+def VAgree (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (fp : W)
+    (mode : XByte) (f g : OMap) (area : VArea W) (keep : M -> R -> Prop)
+    (ram : M) (r : VRegs W) (m : M) (bank : R) : Prop :=
+  XPairP (VMatch W M R e get fp mode f g r m bank) (VFrame W M R e area keep ram m bank)
+
+# Local effects allowed by the caller. The area is closed under equal
+# writes; a spill doesn't change the area, and vice versa. Separate frame
+# conditions track code, saved words and untouched ABI registers.
+def VRegFrame (W M R : Type1) (put : OPut W R) (keep : M -> R -> Prop) : Prop :=
+  forall (m : M) (bank : R) (a : XByte) (x : W), OReg a -> keep m bank -> keep m (put a bank x)
+def VSlotFrame (W M R : Type1) (e : XEnv W M XTest) (fp : W) (area : VArea W) (keep : M -> R -> Prop) : Prop :=
+  forall (ram m : M) (bank : R) (i d : XByte) (x : W), OSlot i d -> VFrame W M R e area keep ram m bank ->
+    VFrame W M R e area keep ram (vWrite W M e fp m d x) bank
+def VStoreFrame (W M R : Type1) (e : XEnv W M XTest) (area : VArea W) (keep : M -> R -> Prop) : Prop :=
+  forall (ram m : M) (bank : R) (w : XByte) (a x : W), area w a -> VFrame W M R e area keep ram m bank ->
+    VFrame W M R e area keep (xWr W M XTest e w ram a x) (xWr W M XTest e w m a x) bank
+def VSeparate (W M : Type1) (e : XEnv W M XTest) (fp : W) (area : VArea W) : Prop :=
+  forall (m : M) (w : XByte) (a x : W), area w a -> forall (i d : XByte), OSlot i d ->
+    VEq W (vCell W M e fp m d) (vCell W M e fp (xWr W M XTest e w m a x) d)
+def VDirectRule (W M R : Type1) (get : OGet W R) (put : OPut W R) (keep : M -> R -> Prop) : Prop :=
+  XPairP (VBank W R get put) (VRegFrame W M R put keep)
+def VStackRule (W M R : Type1) (e : XEnv W M XTest) (fp : W) (area : VArea W) (keep : M -> R -> Prop) : Prop :=
+  forall (P : Prop), (VSlots W M e fp -> VSlotFrame W M R e fp area keep -> VSeparate W M e fp area -> P) -> P
+def VLaws (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R) (fp : W)
+    (mode : XByte) (area : VArea W) (keep : M -> R -> Prop) : Prop :=
+  XPairP (VStoreFrame W M R e area keep)
+    (VPick mode (VDirectRule W M R get put keep) (VStackRule W M R e fp area keep))
+
+def VAssigned (W : Type1) (f g : OMap) (home : XByte -> XByte -> Prop)
+    (r : VRegs W) (read : XByte -> W) : Prop :=
+  forall (i a : XByte), XPairP (OAt f g i a) (home i a) -> VEq W (r i) (read a)

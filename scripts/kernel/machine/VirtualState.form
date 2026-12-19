@@ -1,0 +1,48 @@
+import VirtualISA
+
+# Scratch and status at a source boundary are dead. oDrop is licensed by
+# the live-in and live-out proofs for each object instruction sequence.
+def vBoundary (W M R : Type1) (e : XEnv W M XTest) (m : M) (bank : R) (sp pc base fp : W) : OState W M R :=
+  let z := xLit W M XTest e xZero;
+  oState W M R m bank sp pc base fp z z xFalse xFalse
+
+def VAfter (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (fp : W)
+    (mode : XByte) (f g : OMap) (area : VArea W) (keep : M -> R -> Prop)
+    (ram : M) (r : VRegs W) (sp pc base : W) (out : OState W M R) : Prop :=
+  forall (P : OState W M R -> Prop),
+    (forall (m : M) (bank : R), VAgree W M R e get fp mode f g area keep ram r m bank ->
+      P (vBoundary W M R e m bank sp pc base fp)) -> P out
+
+theorem vAfter (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (fp : W)
+    (mode : XByte) (f g : OMap) (area : VArea W) (keep : M -> R -> Prop)
+    (ram : M) (r : VRegs W) (m : M) (bank : R) (sp at pc base : W)
+    (inv : VAgree W M R e get fp mode f g area keep ram r m bank) (same : VEq W at pc) :
+    VAfter W M R e get fp mode f g area keep ram r sp pc base (vBoundary W M R e m bank sp at base fp) :=
+  fun (P : OState W M R -> Prop) (k : forall (mem : M) (reg : R), VAgree W M R e get fp mode f g area keep ram r mem reg ->
+      P (vBoundary W M R e mem reg sp pc base fp)) =>
+    vFlip W at pc same (fun (x : W) => P (vBoundary W M R e m bank sp x base fp)) (k m bank inv)
+
+# A loader interprets signed rel32 in its linear address space. Only a
+# displacement with checked addition to a bounded destination is used.
+def VRelative (W M : Type1) (e : XEnv W M XTest) (loc : XTape -> W)
+    (lab : OLayout) (limit next : XTape) : Prop :=
+  forall (target : XTape) (a b c d : XByte), OWithin target limit ->
+    OPlus next (x4 a b c d) (lab target) ->
+    VEq W (xAlu W M XTest e b01 (loc next) (xLit W M XTest e (xS32 a b c d))) (loc (lab target))
+
+def VSim (mode : XByte) (f g : OMap) (lab : OLayout) (limit next : XTape) (q : VAction) (p : OStep) : Prop :=
+  forall (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R) (fp : W)
+      (area : VArea W) (keep : M -> R -> Prop) (loc : XTape -> W) (j : XTape)
+      (ram : M) (r : VRegs W) (m : M) (bank : R) (sp pc base : W),
+    VLaws W M R e get put fp mode area keep -> VAgree W M R e get fp mode f g area keep ram r m bank ->
+    VEq W (loc next) (loc (lab j)) -> VRelative W M e loc lab limit next ->
+    q W M e area base j ram r (fun (mem : M) (s : VRegs W) (dest : XTape) =>
+      VAfter W M R e get fp mode f g area keep mem s sp (loc (lab dest)) base
+        (oRun W M R e get put (loc next) p (vBoundary W M R e m bank sp pc base fp)))
+
+def VBinary (mode : XByte) : Prop := forall (P : XByte -> Prop), P b00 -> P b01 -> P mode
+theorem vBinary (mode : XByte) (f g : OMap) (i : XByte) (v : OVal) (d : ODest)
+    (h : OOperand mode f g i v d) : VBinary mode :=
+  h (fun (md : XByte) (x y : OMap) (n : XByte) (b : OVal) (w : ODest) => VBinary md)
+    (fun (x y : OMap) (n a : XByte) (pin : ODHome x y n a) (P : XByte -> Prop) (u : P b00) (s : P b01) => u)
+    (fun (x y : OMap) (n a : XByte) (pin : OSHome x y n a) (P : XByte -> Prop) (u : P b00) (s : P b01) => s)

@@ -41,6 +41,45 @@ def flip(data, offset):
 
 
 class ObjectBytes(unittest.TestCase):
+    def test_virtual_abi(self):
+        for src in Path(__file__).with_name('machine').glob('*.form'):
+            shutil.copyfile(src, self.d / src.name)
+
+        def check(root):
+            return subprocess.run(['./form', '--check', self.d / f'Virtual{root}.form'],
+                                  env=self.env, text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT)
+
+        cases = [
+            # Even when operands alias, the destination must receive the new value.
+            ('Other', 'VirtualCore', 'VChange', '(s i) x', '(s i) (r i)', 'vAssigned'),
+            ('Reads', 'VirtualHomes', 'vAddr', 'b01 fp', 'b02 fp', 'vRead'),
+            ('Store', 'VirtualISA', 'vStore', 'area w addr', 'area w base', 'vStoreSim'),
+            ('Load', 'VirtualISA', 'vLoad', 'area w addr', 'area b01 addr', 'vLoadSim'),
+            ('Math', 'VirtualISA', 'vSub', 'e b02 (r b)', 'e b01 (r b)', 'vSubSim'),
+            ('Pop', 'VirtualReturn', 'VUnwindD', '(rd s6) target', '(rd s5) target', 'vPopDirect'),
+            ('SpillReturn', 'VirtualReturn', 'VUnwindS', 'fp b70', 'fp b68', 'vSpill0'),
+            ('EnterD', 'VirtualStart', 'vDirectSP', 'v) caller', 'v) base', 'vEnterDirect'),
+            ('GuardD', 'VirtualRights', 'VSeven', 'old (up s5)', 'old s5', 'vgdUnwind'),
+            ('GuardS', 'VirtualRights', 'VSpillStores', 'fp b70', 'fp b68', 'vGuardS'),
+        ]
+        for root, source, definition, old, new, theorem in cases:
+            with self.subTest(theorem=theorem):
+                path = self.d / f'{source}.form'
+                original = path.read_text()
+                start = original.index(f'def {definition} ')
+                body = original[start:].split('\ndef ', 1)[0]
+                self.assertEqual(body.count(old), 1)
+                good = check(root)
+                self.assertEqual(good.returncode, 0, good.stdout)
+                try:
+                    path.write_text(original[:start] + original[start:].replace(old, new, 1))
+                    bad = check(root)
+                    self.assertNotEqual(bad.returncode, 0, bad.stdout)
+                    self.assertIn(f'declaration {theorem} failed type checking', bad.stdout)
+                finally:
+                    path.write_text(original)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -78,6 +117,42 @@ class ObjectBytes(unittest.TestCase):
         else:
             self.assertEqual((p.returncode, p.stdout), (1, ''), p.stderr)
             self.assertEqual(p.stderr.partition('\n')[0], error)
+
+    def test_incomplete_object(self):
+        # Neither a fully checked allocated object alone nor the presence
+        # of all the supporting definitions is sufficient for admission.
+        self.emit('examples/double.form', '2')
+        root = self.d/'machine'
+        shutil.copytree('scripts/kernel/machine', root)
+        args = [self.rows, self.obj, 'leaf', BASE, '2']
+        for file, cut, resume, previous in [
+            ('ObjectQuote.awk', '    print "theorem objectVirtual', '\n}', 'objectLinked'),
+            ('VirtualLinked.form', 'theorem vLinked ', None, 'vArtifact'),
+        ]:
+            with self.subTest(file=file):
+                path = root/file
+                original = path.read_text()
+                self.assertEqual(original.count(cut), 1)
+                start = original.index(cut)
+                end = original.index(resume, start) if resume else len(original)
+                try:
+                    path.write_text(original[:start] + original[end:])
+                    p = subprocess.run(['bash', root/'check.sh', './form', 'object', *args],
+                                       capture_output=True, text=True, timeout=60, env=self.env)
+                    self.assertEqual((p.returncode, p.stdout), (1, ''), p.stderr)
+                    self.assertEqual(p.stderr.partition('\n')[0], PROOF)
+                    self.assertIn(f'checked {previous} by term', p.stderr)
+                finally:
+                    path.write_text(original)
+
+        # Do not announce the first product when a later product fails.
+        wrong = self.d/'wrong.o'
+        wrong.write_bytes(flip(self.elf, self.end-1))
+        p = subprocess.run(['bash', root/'check.sh', './form', 'object', *args,
+                            self.rows, wrong, 'leaf', BASE, '2'],
+                           capture_output=True, text=True, timeout=60, env=self.env)
+        self.assertEqual((p.returncode, p.stdout), (1, ''), p.stderr)
+        self.assertEqual(p.stderr.partition('\n')[0], PROOF)
 
     def test_wrong_jump(self):
         # Even after bypassing the publisher pin in a private copy, a

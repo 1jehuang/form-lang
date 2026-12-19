@@ -1,0 +1,55 @@
+import VirtualStack
+
+# Lists are in execution order. The memory fold writes each physical
+# operand; the frame fold prepends the matched logical value, so the last
+# push becomes the cell at offset zero. Both folds use the same witness.
+def VSeries (W : Type1) : Type2 := forall (T : Type1), (W -> T -> T) -> T -> T
+def vNoPush (W : Type1) : VSeries W := fun (T : Type1) (k : W -> T -> T) (z : T) => z
+def vBefore (W : Type1) (x : W) (xs : VSeries W) : VSeries W :=
+  fun (T : Type1) (k : W -> T -> T) (z : T) => k x (xs T k z)
+def VZip (W : Type1) (src dst : VSeries W) : Prop :=
+  forall (P : VSeries W -> VSeries W -> Prop), P (vNoPush W) (vNoPush W) ->
+    (forall (x y : W) (xs ys : VSeries W), VEq W x y -> P xs ys -> P (vBefore W x xs) (vBefore W y ys)) ->
+    P src dst
+
+def vFill (W M : Type1) (e : XEnv W M XTest) (xs : VSeries W) (k : W -> M -> Prop) : W -> M -> Prop :=
+  xs (W -> M -> Prop) (fun (x : W) (next : W -> M -> Prop) (sp : W) (m : M) =>
+    next (oDown W M XTest e sp) (vPush W M e sp m x)) k
+def vBottom (W M : Type1) (e : XEnv W M XTest) (xs : VSeries W) : W -> W :=
+  xs (W -> W) (fun (x : W) (next : W -> W) (sp : W) => next (oDown W M XTest e sp)) (fun (sp : W) => sp)
+def vSpace (W M : Type1) (e : XEnv W M XTest) (free : W -> Prop) (xs : VSeries W) : W -> Prop :=
+  xs (W -> Prop) (fun (x : W) (next : W -> Prop) (sp : W) => XPairP (free sp) (next (oDown W M XTest e sp)))
+    (fun (sp : W) => forall (P : Prop), P -> P)
+def vLayout (W M : Type1) (e : XEnv W M XTest) (ys : VSeries W) : VShape W M -> VShape W M :=
+  ys (VShape W M -> VShape W M)
+    (fun (y : W) (next : VShape W M -> VShape W M) (f : VShape W M) => next (vHead W M e y f))
+    (fun (f : VShape W M) => f)
+
+def VPushes (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (free : W -> Prop) (past : W -> W -> Prop) (ram : M) (xs ys : VSeries W) : Prop :=
+  forall (sp : W) (m : M) (frame : VShape W M), VFormed W M e area safe past ram sp m frame ->
+    vSpace W M e free xs sp -> forall (k : W -> M -> Prop),
+      (forall (new : M), VFormed W M e area safe past ram (vBottom W M e xs sp) new (vLayout W M e ys frame) ->
+        k (vBottom W M e xs sp) new) ->
+      vFill W M e xs k sp m
+
+theorem vPushes (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (free : W -> Prop) (past : W -> W -> Prop)
+    (law : VPushLaw W M e area safe free past) (ram : M) (src dst : VSeries W) (h : VZip W src dst) :
+    VPushes W M e area safe free past ram src dst :=
+  h (VPushes W M e area safe free past ram)
+    (fun (sp : W) (m : M) (f : VShape W M) (init : VFormed W M e area safe past ram sp m f)
+        (space : vSpace W M e free (vNoPush W) sp) (k : W -> M -> Prop)
+        (use : forall (n : M), VFormed W M e area safe past ram sp n f -> k sp n) => use m init)
+    (fun (x y : W) (xs ys : VSeries W) (same : VEq W x y) (ih : VPushes W M e area safe free past ram xs ys)
+        (sp : W) (m : M) (f : VShape W M) (init : VFormed W M e area safe past ram sp m f)
+        (space : vSpace W M e free (vBefore W x xs) sp) (k : W -> M -> Prop)
+        (use : forall (n : M), VFormed W M e area safe past ram (vBottom W M e xs (oDown W M XTest e sp)) n
+          (vLayout W M e ys (vHead W M e y f)) -> k (vBottom W M e xs (oDown W M XTest e sp)) n) =>
+      let d := oDown W M XTest e sp;
+      let new := vPush W M e sp m x;
+      space (vFill W M e xs k d new)
+        (fun (at : free sp) (rest : vSpace W M e free xs d) =>
+          ih d new (vHead W M e y f)
+            (same (fun (a : W) => VFormed W M e area safe past ram d new (vHead W M e a f))
+              (vFramePush W M e area safe free past law ram sp m f init at x)) rest k use))
