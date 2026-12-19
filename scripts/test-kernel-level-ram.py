@@ -16,6 +16,7 @@ STACK, POOL, END = 16760000, 16760144, 16777216
 # Name -> (committed rows, acceptance bit, interned tables). Require the
 # actual boundaries, not merely agreement between two shortened fixtures.
 CASES = {
+    'continued': (2, 1, 3),
     'interrupted': (1, 0, 2),
     'forged-pointer': (1, 0, 2),
     'full-hit': (72, 1, 213),

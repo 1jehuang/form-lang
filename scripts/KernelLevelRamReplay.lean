@@ -47,11 +47,16 @@ private def capacity (start : Mem) : IO Unit := do
   let (first, base) ← success (parameter start 0 80)
   ensure (base == address 0 && (parameter start 0 79).2.isNone) "initial 80-unit precharge"
   let (second, one) ← success (successor first base 17120)
-  let legacy : Wire := [(0,1),(0,0),(7,0)]
-  -- A malformed interruption does not undo the *earlier* RAM operations.
+  let begun : Wire := [(0,1),(0,0),(7,0),(0,1056),(0,1060)]
+  let rest : Wire := [(0,1063),(0,1056),(0,1063),(7,0)]
+  let (typed, _) ← success (successor second one 17120)
+  let (body, _) ← success (successor typed base 17120)
+  emit "continued" (begun ++ rest) (store body 16760000 base) [(0,1),(base,one)] true
+  -- Insert a single invalid action into the accepted run. Neither failure
+  -- undoes earlier RAM operations or executes the valid continuation.
   let kept := store second 16760000 one
-  emit "interrupted" (legacy ++ [(0,1056),(0,1060),(2,1)]) kept [(0,1)] false
-  emit "forged-pointer" (legacy ++ [(0,1056),(0,1060),(0,address 0)]) kept [(0,1)] false
+  emit "interrupted" (begun ++ [(2,1)] ++ rest) kept [(0,1)] false
+  emit "forged-pointer" (begun ++ [(0,address 0)] ++ rest) kept [(0,1)] false
   -- Each definition adds max(i,n) (just i for n=0) and its next two
   -- successors. Keep these expressions shallow even in the 213th table.
   let groups : List (Param × List Nat) :=
