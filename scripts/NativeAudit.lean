@@ -78,6 +78,7 @@ import FormLang.Machine.RVCold
 import FormLang.Machine.NaturalTrace
 import FormLang.Machine.VectorBoot
 import FormLang.Machine.Ranked
+import FormLang.Machine.LiveHost
 
 /-! Audit every declaration in the imported FormLang modules, including private
 helpers. This checks axiom dependencies, not the scope of a theorem's statement. -/
@@ -288,6 +289,7 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Stage2.ProofGate.Toolchain.Checked.failure
 #print axioms FormLang.Stage2.ProofGate.Toolchain.Outcome.consumed
 #print axioms FormLang.Stage2.ProofGate.Toolchain.end_to_end
+#print axioms FormLang.Machine.LiveHost.execute
 #print axioms FormLang.Backend.X64.Fetched.object_sysv
 #print axioms FormLang.Machine.Target.checked
 #print axioms FormLang.Machine.Target.rv64

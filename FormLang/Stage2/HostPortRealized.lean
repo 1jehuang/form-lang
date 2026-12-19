@@ -93,7 +93,8 @@ theorem Provides.tail (p : Provides bs w body history (ev :: es)) :
 
 variable {initial : State} {s t : Isa.MSt} {code : List Isa.Instr}
 
-theorem Installed.realized (g : Installed bs id start code) (stack : Stack w) {atPC dest : Int}
+theorem Installed.realized {stage : LinuxSeed.Stage}
+    (g : Installed bs id start code stage) (stack : Stack w) {atPC dest : Int}
     (path : Trace true code atPC s dest t es) (rel : Rel w initial s x)
     (events : Fragment service history es) (provide : Provides bs w body history es) :
     ∃ z, Realized bs w service body history (place start atPC) x (place start dest) z es ∧
@@ -123,7 +124,8 @@ theorem Installed.realized (g : Installed bs id start code) (stack : Stack w) {a
       rw [LinuxExec.place_next start (Isa.fetch_some get).1] at tail
       exact ⟨_,.cons before act actual tail,last⟩
 
-theorem Installed.return_realized (g : Installed bs id start code) (stack : Stack w)
+theorem Installed.return_realized {stage : LinuxSeed.Stage}
+    (g : Installed bs id start code stage) (stack : Stack w)
     (entry : Entry w x) (rel : Rel w x s x) (path : Trace true code 0 s code.length t es)
     (contract : Contract service es) (provide : Provides bs w body [] es) {out : NamedScalar.State n}
     (homes : n ≤ 26) (result : NamedScalar.view n t = out) :
@@ -138,7 +140,7 @@ been linked with the reached logical event. No intermediate or final
 registers are inputs to this construction. -/
 theorem verified_realized {p : NamedControl.Program} {src : NamedParse.Bytes}
     {out : NamedScalar.State p.names.length} {h : Nat → Nat}
-    (ok : verify bs = true) (host : 20 ≤ id)
+    {stage : LinuxSeed.Stage} (ok : stage.verify bs = true) (host : 20 ≤ id)
     (source : NamedControl.Admitted src p ∧ LinuxSeed.extract bs id = some p.code)
     (stack : Stack w) (entry : Entry w x) (ram : Mapped w x.mem h)
     (path : SafePath p.body p.body ⟨(NamedScalar.view p.names.length (view w x)).regs,h⟩ [] out es)
@@ -150,7 +152,7 @@ theorem verified_realized {p : NamedControl.Program} {src : NamedParse.Bytes}
   change SafePath p.body p.body (NamedScalar.view p.names.length u) [] out es at path
   have homes := source.1.valid.homes
   obtain ⟨t,trace,result⟩ := path.lower source.1.lowered (rel.fits homes) contract.replies
-  obtain ⟨start,g⟩ := installed ok host source.2
+  obtain ⟨start,g⟩ := installed_at ok host source.2
   obtain ⟨y,run,last⟩ := g.return_realized stack entry rel trace contract provide homes result
   exact ⟨start,y,g.address,run,last⟩
 
