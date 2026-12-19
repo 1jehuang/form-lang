@@ -10,6 +10,8 @@ python3 scripts/kernel/check-imports.py
 ./form --check FormLang/ServicePilotPorts.form >/dev/null
 # Form ports of service-closure leaves (Lean originals stay until the audit is ported).
 for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService KServiceLedger KServiceSession KServiceAdmission; do ./form --check "FormLang/$root.form" >/dev/null; done
+# KResidentRateBucket at the Lean period 1e9: literal pin and mutant.
+python3 -B scripts/check-krate-1e9.py >/dev/null
 # KServiceWire mutants: each copy must be rejected at the named declaration.
 wire_mutant() {
     local name=$1 decl=$2 expr=$3 mut=FormLang/ZzM4Wire$1Mut.form out
