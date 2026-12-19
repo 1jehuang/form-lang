@@ -4,6 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if (( $# > 1 )); then echo 'usage: scripts/check-service-proofs.sh [paired.elf]' >&2; exit 2; fi
 lean --run scripts/kernel/Imports.lean
+# Form ports of the self-contained witness imports (no Lean, no axioms).
+./form --check FormLang/BootPortSetup.form >/dev/null
+./form --check FormLang/ServicePilotPorts.form >/dev/null
 # Form ports of service-closure leaves (Lean originals stay until the audit is ported).
 for root in Temporal TenantTable Bytes; do ./form --check "FormLang/$root.form" >/dev/null; done
 python3 -B scripts/check-service-platform.py --self-test

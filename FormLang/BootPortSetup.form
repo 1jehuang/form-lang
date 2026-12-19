@@ -1,0 +1,206 @@
+import BinNat
+
+# Port of FormLang/Architecture/BootPortSetup.lean: port programming between
+# LIDT and the service call in scripts/formboot/boot.S. Assume successful
+# sequential execution in 64-bit mode of exactly these bytes, without
+# interference. We project to AL, AH, DX and chronological byte OUTs.
+# No claim about reaching the slice, device responses, timing or IRQ delivery.
+# Bytes are 8 explicit bits (msb first), UInt16 is a (lo, hi) byte pair, a
+# ByteArray is a byte list. No axioms.
+
+def B8 : Type := %type
+def byte : Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> B8 := %ctor
+def b8Rec : forall (C : B8 -> Type), (forall (a b c d e f g h : Bit), C (byte a b c d e f g h)) -> forall (x : B8), C x := %rec
+def b8Ind : forall (C : B8 -> Prop), (forall (a b c d e f g h : Bit), C (byte a b c d e f g h)) -> forall (x : B8), C x := %rec
+def x00 : B8 := byte no no no no no no no no
+def x01 : B8 := byte no no no no no no no yes
+def x02 : B8 := byte no no no no no no yes no
+def x03 : B8 := byte no no no no no no yes yes
+def x04 : B8 := byte no no no no no yes no no
+def x0b : B8 := byte no no no no yes no yes yes
+def x11 : B8 := byte no no no yes no no no yes
+def x20 : B8 := byte no no yes no no no no no
+def x21 : B8 := byte no no yes no no no no yes
+def x28 : B8 := byte no no yes no yes no no no
+def x31 : B8 := byte no no yes yes no no no yes
+def x34 : B8 := byte no no yes yes no yes no no
+def x40 : B8 := byte no yes no no no no no no
+def x43 : B8 := byte no yes no no no no yes yes
+def x66 : B8 := byte no yes yes no no yes yes no
+def x80 : B8 := byte yes no no no no no no no
+def x88 : B8 := byte yes no no no yes no no no
+def xa0 : B8 := byte yes no yes no no no no no
+def xa1 : B8 := byte yes no yes no no no no yes
+def xb0 : B8 := byte yes no yes yes no no no no
+def xb8 : B8 := byte yes no yes yes yes no no no
+def xba : B8 := byte yes no yes yes yes no yes no
+def xc0 : B8 := byte yes yes no no no no no no
+def xc2 : B8 := byte yes yes no no no no yes no
+def xe0 : B8 := byte yes yes yes no no no no no
+def xe6 : B8 := byte yes yes yes no no yes yes no
+def xe9 : B8 := byte yes yes yes no yes no no yes
+def xee : B8 := byte yes yes yes no yes yes yes no
+def xf8 : B8 := byte yes yes yes yes yes no no no
+def xf9 : B8 := byte yes yes yes yes yes no no yes
+def xfb : B8 := byte yes yes yes yes yes no yes yes
+def xfe : B8 := byte yes yes yes yes yes yes yes no
+def xff : B8 := byte yes yes yes yes yes yes yes yes
+def beqB8 : B8 -> B8 -> Bit := fun (x y : B8) =>
+  b8Rec (fun (z : B8) => Bit) (fun (a b c d e f g h : Bit) =>
+    b8Rec (fun (z : B8) => Bit) (fun (a2 b2 c2 d2 e2 f2 g2 h2 : Bit) =>
+      andB (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2)
+        (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))))) y) x
+def allB8 : B8 -> Bit := b8Rec (fun (z : B8) => Bit) (fun (a b c d e f g h : Bit) =>
+  andB a (andB b (andB c (andB d (andB e (andB f (andB g h)))))))
+def xorB : Bit -> Bit -> Bit := fun (x y : Bit) => pick Bit x (notB y) y
+# Ripple increment, bit h is least significant.
+def inc8 : B8 -> B8 := b8Rec (fun (z : B8) => B8) (fun (a b c d e f g h : Bit) =>
+  (fun (ch : Bit) => (fun (cg : Bit) => (fun (cf : Bit) => (fun (ce : Bit) => (fun (cd : Bit) => (fun (cc : Bit) => (fun (cb : Bit) =>
+    byte (xorB a cb) (xorB b cc) (xorB c cd) (xorB d ce) (xorB e cf) (xorB f cg) (xorB g ch) (notB h))
+    (andB c cc)) (andB d cd)) (andB e ce)) (andB f cf)) (andB g cg)) (andB h ch)) h)
+
+def W16 : Type := %type
+def w16 : B8 -> B8 -> W16 := %ctor
+def w16Rec : forall (C : W16 -> Type), (forall (lo hi : B8), C (w16 lo hi)) -> forall (x : W16), C x := %rec
+# INC DX wraps at 16 bits.
+def inc16 : W16 -> W16 := w16Rec (fun (z : W16) => W16) (fun (lo hi : B8) => w16 (inc8 lo) (pick B8 (allB8 lo) (inc8 hi) hi))
+
+def BL : Type := %type
+def lnil : BL := %ctor
+def lcons : B8 -> BL -> BL := %ctor
+def blRec : forall (C : BL -> Type), C lnil -> (forall (h : B8) (t : BL), C t -> C (lcons h t)) -> forall (l : BL), C l := %rec
+def blInd : forall (C : BL -> Prop), C lnil -> (forall (h : B8) (t : BL), C t -> C (lcons h t)) -> forall (l : BL), C l := %rec
+def eqL : BL -> BL -> Bit := blRec (fun (l : BL) => BL -> Bit)
+  (blRec (fun (k : BL) => Bit) yes (fun (h : B8) (t : BL) (r : Bit) => no))
+  (fun (h : B8) (t : BL) (r : BL -> Bit) => blRec (fun (k : BL) => Bit) no (fun (h2 : B8) (t2 : BL) (r2 : Bit) => andB (beqB8 h h2) (r t2)))
+def tailL : BL -> BL := blRec (fun (l : BL) => BL) lnil (fun (h : B8) (t r : BL) => t)
+def headL : BL -> B8 := blRec (fun (l : BL) => B8) x00 (fun (h : B8) (t : BL) (r : B8) => h)
+def lenL : BL -> Nat := blRec (fun (l : BL) => Nat) zero (fun (h : B8) (t : BL) (r : Nat) => succ r)
+def dropN : Nat -> BL -> BL := fun (n : Nat) (l : BL) => natRec (fun (x : Nat) => BL) l (fun (x : Nat) (r : BL) => tailL r) n
+# Binary offsets: drop and take by a little-endian N without unary numerals.
+def dropB : N -> BL -> BL := nRec (fun (n : N) => BL -> BL) (fun (l : BL) => l)
+  (fun (n : N) (r : BL -> BL) (l : BL) => r (r l)) (fun (n : N) (r : BL -> BL) (l : BL) => tailL (r (r l)))
+# take k l, with k doubled from a binary count: the prefix length is val k.
+def takeU : Nat -> BL -> BL := natRec (fun (x : Nat) => BL -> BL) (fun (l : BL) => lnil)
+  (fun (x : Nat) (r : BL -> BL) (l : BL) => blRec (fun (k : BL) => BL) lnil (fun (h : B8) (t : BL) (s : BL) => lcons h (r t)) l)
+# ByteArray.extract start stop = take (stop - start) (drop start).
+def start : N := (n1 (n0 (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))
+def span : N := (n1 (n0 (n1 (n1 (n0 (n0 (n1 nz)))))))
+def extract : BL -> BL := fun (b : BL) => takeU (val span) (dropB start b)
+def bytes : BL := (lcons x66 (lcons xba (lcons xfb (lcons x03 (lcons xb0 (lcons x80 (lcons xee (lcons x66 (lcons xba (lcons xf8 (lcons x03 (lcons xb0 (lcons x01 (lcons xee (lcons x66 (lcons xff (lcons xc2 (lcons x31 (lcons xc0 (lcons xee (lcons x66 (lcons xba (lcons xfb (lcons x03 (lcons xb0 (lcons x03 (lcons xee (lcons xb0 (lcons x34 (lcons xe6 (lcons x43 (lcons x66 (lcons xb8 (lcons x0b (lcons xe9 (lcons xe6 (lcons x40 (lcons x88 (lcons xe0 (lcons xe6 (lcons x40 (lcons xb0 (lcons x11 (lcons xe6 (lcons x20 (lcons xe6 (lcons xa0 (lcons xb0 (lcons x20 (lcons xe6 (lcons x21 (lcons xb0 (lcons x28 (lcons xe6 (lcons xa1 (lcons xb0 (lcons x04 (lcons xe6 (lcons x21 (lcons xb0 (lcons x02 (lcons xe6 (lcons xa1 (lcons xb0 (lcons x01 (lcons xe6 (lcons x21 (lcons xe6 (lcons xa1 (lcons xb0 (lcons xff (lcons xe6 (lcons xa1 (lcons xb0 (lcons xfe (lcons xe6 (lcons x21 lnil)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def check : BL -> Bit := fun (b : BL) => eqL (extract b) bytes
+
+def TL : Type := %type
+def trnil : TL := %ctor
+def trcons : W16 -> B8 -> TL -> TL := %ctor
+def tlRec : forall (C : TL -> Type), C trnil -> (forall (p : W16) (v : B8) (t : TL), C t -> C (trcons p v t)) -> forall (l : TL), C l := %rec
+def tappend : TL -> TL -> TL := fun (l k : TL) => tlRec (fun (x : TL) => TL) k (fun (p : W16) (v : B8) (t r : TL) => trcons p v r) l
+def OT : Type := %type
+def runNone : OT := %ctor
+def runSome : TL -> OT := %ctor
+def otRec : forall (C : OT -> Type), C runNone -> (forall (t : TL), C (runSome t)) -> forall (o : OT), C o := %rec
+def omapc : W16 -> B8 -> OT -> OT := fun (p : W16) (v : B8) (o : OT) => otRec (fun (x : OT) => OT) runNone (fun (t : TL) => runSome (trcons p v t)) o
+def uart : TL := (trcons (w16 xfb x03) x80 (trcons (w16 xf8 x03) x01 (trcons (w16 xf9 x03) x00 (trcons (w16 xfb x03) x03 trnil))))
+# UInt8.ofNat (59659 % 256) = 0x0b and UInt8.ofNat (59659 / 256) = 0xe9.
+def pit : TL := (trcons (w16 x43 x00) x34 (trcons (w16 x40 x00) x0b (trcons (w16 x40 x00) xe9 trnil)))
+def pic : TL := (trcons (w16 x20 x00) x11 (trcons (w16 xa0 x00) x11 (trcons (w16 x21 x00) x20 (trcons (w16 xa1 x00) x28 (trcons (w16 x21 x00) x04 (trcons (w16 xa1 x00) x02 (trcons (w16 x21 x00) x01 (trcons (w16 xa1 x00) x01 (trcons (w16 xa1 x00) xff (trcons (w16 x21 x00) xfe trnil))))))))))
+
+# Decode and execute the fragment, rejecting unknown or truncated instructions.
+# Patterns are tried in order. `fuel` bounds the instruction count (each
+# instruction consumes at least one byte, so the length suffices).
+# Decode and execute the fragment, rejecting unknown or truncated instructions.
+# A byte-at-a-time automaton over the list, equivalent to the ordered
+# patterns: 66 BA lo hi (MOV DX), 66 B8 lo hi (MOV AX), B0 v (MOV AL),
+# 88 E0 (MOV AL,AH), 66 FF C2 (INC DX, wraps at 16 bits), 31 C0 (XOR EAX,EAX),
+# EE (OUT DX,AL), E6 p (OUT p,AL). Any other byte or a truncated tail rejects.
+def Mode : Type := %type
+def mIdle : Mode := %ctor
+def m66 : Mode := %ctor
+def mDxLo : Mode := %ctor
+def mDxHi : Mode := %ctor
+def mAxLo : Mode := %ctor
+def mAxHi : Mode := %ctor
+def mAl : Mode := %ctor
+def mMov : Mode := %ctor
+def mInc : Mode := %ctor
+def mXor : Mode := %ctor
+def mOut : Mode := %ctor
+def modeRec : forall (C : Mode -> Type), C mIdle -> C m66 -> C mDxLo -> C mDxHi -> C mAxLo -> C mAxHi -> C mAl -> C mMov -> C mInc -> C mXor -> C mOut -> forall (m : Mode), C m := %rec
+def St : Type := %type
+def mkSt : Mode -> B8 -> B8 -> W16 -> B8 -> St := %ctor
+def stRec : forall (C : St -> Type), (forall (m : Mode) (al ah : B8) (dx : W16) (lo : B8), C (mkSt m al ah dx lo)) -> forall (s : St), C s := %rec
+def SRes : Type := %type
+def srFail : SRes := %ctor
+def srGo : St -> SRes := %ctor
+def srOut : W16 -> B8 -> St -> SRes := %ctor
+def sresRec : forall (C : SRes -> Type), C srFail -> (forall (s : St), C (srGo s)) -> (forall (p : W16) (v : B8) (s : St), C (srOut p v s)) -> forall (r : SRes), C r := %rec
+def when : B8 -> B8 -> SRes -> SRes := fun (x y : B8) (r : SRes) => pick SRes (beqB8 x y) r srFail
+def stepB : B8 -> St -> SRes := fun (h : B8) (s : St) => stRec (fun (s : St) => SRes) (fun (m : Mode) (al ah : B8) (dx : W16) (lo : B8) =>
+  modeRec (fun (m : Mode) => SRes)
+    (pick SRes (beqB8 h x66) (srGo (mkSt m66 al ah dx lo)) (pick SRes (beqB8 h xb0) (srGo (mkSt mAl al ah dx lo)) (pick SRes (beqB8 h x88) (srGo (mkSt mMov al ah dx lo)) (pick SRes (beqB8 h x31) (srGo (mkSt mXor al ah dx lo)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo)) srFail))))))
+    (pick SRes (beqB8 h xba) (srGo (mkSt mDxLo al ah dx lo)) (pick SRes (beqB8 h xb8) (srGo (mkSt mAxLo al ah dx lo)) (when h xff (srGo (mkSt mInc al ah dx lo)))))
+    (srGo (mkSt mDxHi al ah dx h))
+    (srGo (mkSt mIdle al ah (w16 lo h) lo))
+    (srGo (mkSt mAxHi al ah dx h))
+    (srGo (mkSt mIdle lo h dx lo))
+    (srGo (mkSt mIdle h ah dx lo))
+    (when h xe0 (srGo (mkSt mIdle ah ah dx lo)))
+    (when h xc2 (srGo (mkSt mIdle al ah (inc16 dx) lo)))
+    (when h xc0 (srGo (mkSt mIdle x00 x00 dx lo)))
+    (srOut (w16 h x00) al (mkSt mIdle al ah dx lo))
+    m) s
+def idleB : St -> Bit := fun (s : St) => stRec (fun (s : St) => Bit) (fun (m : Mode) (al ah : B8) (dx : W16) (lo : B8) => modeRec (fun (m : Mode) => Bit) yes no no no no no no no no no no m) s
+def runS : BL -> St -> OT := blRec (fun (l : BL) => St -> OT)
+  (fun (s : St) => pick OT (idleB s) (runSome trnil) runNone)
+  (fun (h : B8) (t : BL) (r : St -> OT) (s : St) =>
+    sresRec (fun (x : SRes) => OT) runNone (fun (u : St) => r u) (fun (p : W16) (v : B8) (u : St) => omapc p v (r u)) (stepB h s))
+def Run : Type := BL -> B8 -> B8 -> W16 -> OT
+def run : Run := fun (l : BL) (al ah : B8) (dx : W16) => runS l (mkSt mIdle al ah dx x00)
+
+# Soundness and completeness of the byte-list comparison.
+theorem bitEq_sound : forall (x y : Bit), Holds (beqB x y) -> Same x y :=
+  bitInd (fun (x : Bit) => forall (y : Bit), Holds (beqB x y) -> Same x y)
+    (bitInd (fun (y : Bit) => Holds (beqB yes y) -> Same yes y) (fun (h : Holds yes) => h) (fun (h : Holds no) => holds_no h (Same yes no)))
+    (bitInd (fun (y : Bit) => Holds (beqB no y) -> Same no y) (fun (h : Holds no) => holds_no h (Same no yes)) (fun (h : Holds yes) (P : Bit -> Prop) (p : P no) => p))
+theorem bitEq_refl : forall (x : Bit), Holds (beqB x x) :=
+  bitInd (fun (x : Bit) => Holds (beqB x x)) decide decide
+theorem bitL (a b : Bit) (h : Holds (andB a b)) : Holds a := and_left (and_split a b h)
+theorem bitR (a b : Bit) (h : Holds (andB a b)) : Holds b := and_right (and_split a b h)
+theorem beqB8_sound : forall (x y : B8), Holds (beqB8 x y) -> Eq B8 x y :=
+  b8Ind (fun (x : B8) => forall (y : B8), Holds (beqB8 x y) -> Eq B8 x y) (fun (a b c d e f g h : Bit) =>
+    b8Ind (fun (y : B8) => Holds (beqB8 (byte a b c d e f g h) y) -> Eq B8 (byte a b c d e f g h) y) (fun (a2 b2 c2 d2 e2 f2 g2 h2 : Bit) (hh : Holds (andB (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))))) =>
+      (bitEq_sound a a2 (bitL (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh) (fun (z : Bit) => Eq B8 (byte z b c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a b c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a b c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (bitEq_sound b b2 (bitL (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))) (bitR (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh)) (fun (z : Bit) => Eq B8 (byte a2 z c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a2 b c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a2 b c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (bitEq_sound c c2 (bitL (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))) (bitR (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))) (bitR (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh))) (fun (z : Bit) => Eq B8 (byte a2 b2 z d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a2 b2 c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a2 b2 c d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (bitEq_sound d d2 (bitL (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))) (bitR (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))) (bitR (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))) (bitR (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh)))) (fun (z : Bit) => Eq B8 (byte a2 b2 c2 z e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a2 b2 c2 d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a2 b2 c2 d e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (bitEq_sound e e2 (bitL (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))) (bitR (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))) (bitR (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))) (bitR (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))) (bitR (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh))))) (fun (z : Bit) => Eq B8 (byte a2 b2 c2 d2 z f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a2 b2 c2 d2 e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a2 b2 c2 d2 e f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (bitEq_sound f f2 (bitL (beqB f f2) (andB (beqB g g2) (beqB h h2)) (bitR (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))) (bitR (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))) (bitR (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))) (bitR (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))) (bitR (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh)))))) (fun (z : Bit) => Eq B8 (byte a2 b2 c2 d2 e2 z g h) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a2 b2 c2 d2 e2 f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a2 b2 c2 d2 e2 f g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (bitEq_sound g g2 (bitL (beqB g g2) (beqB h h2) (bitR (beqB f f2) (andB (beqB g g2) (beqB h h2)) (bitR (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))) (bitR (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))) (bitR (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))) (bitR (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))) (bitR (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh))))))) (fun (z : Bit) => Eq B8 (byte a2 b2 c2 d2 e2 f2 z h) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a2 b2 c2 d2 e2 f2 g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a2 b2 c2 d2 e2 f2 g h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (bitEq_sound h h2 (bitR (beqB g g2) (beqB h h2) (bitR (beqB f f2) (andB (beqB g g2) (beqB h h2)) (bitR (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))) (bitR (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))) (bitR (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))) (bitR (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2)))))) (bitR (beqB a a2) (andB (beqB b b2) (andB (beqB c c2) (andB (beqB d d2) (andB (beqB e e2) (andB (beqB f f2) (andB (beqB g g2) (beqB h h2))))))) hh))))))) (fun (z : Bit) => Eq B8 (byte a2 b2 c2 d2 e2 f2 g2 z) (byte a2 b2 c2 d2 e2 f2 g2 h2) -> Eq B8 (byte a2 b2 c2 d2 e2 f2 g2 h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) (fun (k : Eq B8 (byte a2 b2 c2 d2 e2 f2 g2 h) (byte a2 b2 c2 d2 e2 f2 g2 h2)) => k) (eq_refl (byte a2 b2 c2 d2 e2 f2 g2 h2))))))))))))
+theorem and_pair : forall (a b : Bit), Holds a -> Holds b -> Holds (andB a b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds a -> Holds b -> Holds (andB a b))
+    (fun (b : Bit) (ha : Holds yes) (hb : Holds b) => hb) (fun (b : Bit) (ha : Holds no) (hb : Holds b) => holds_no ha (Holds (andB no b)))
+theorem beqB8_refl : forall (x : B8), Holds (beqB8 x x) :=
+  b8Ind (fun (x : B8) => Holds (beqB8 x x)) (fun (a b c d e f g h : Bit) =>
+    (and_pair (beqB a a) (andB (beqB b b) (andB (beqB c c) (andB (beqB d d) (andB (beqB e e) (andB (beqB f f) (andB (beqB g g) (beqB h h))))))) (bitEq_refl a) (and_pair (beqB b b) (andB (beqB c c) (andB (beqB d d) (andB (beqB e e) (andB (beqB f f) (andB (beqB g g) (beqB h h)))))) (bitEq_refl b) (and_pair (beqB c c) (andB (beqB d d) (andB (beqB e e) (andB (beqB f f) (andB (beqB g g) (beqB h h))))) (bitEq_refl c) (and_pair (beqB d d) (andB (beqB e e) (andB (beqB f f) (andB (beqB g g) (beqB h h)))) (bitEq_refl d) (and_pair (beqB e e) (andB (beqB f f) (andB (beqB g g) (beqB h h))) (bitEq_refl e) (and_pair (beqB f f) (andB (beqB g g) (beqB h h)) (bitEq_refl f) (and_pair (beqB g g) (beqB h h) (bitEq_refl g) (bitEq_refl h)))))))))
+theorem eqL_sound : forall (l k : BL), Holds (eqL l k) -> Eq BL l k :=
+  blInd (fun (l : BL) => forall (k : BL), Holds (eqL l k) -> Eq BL l k)
+    (blInd (fun (k : BL) => Holds (eqL lnil k) -> Eq BL lnil k) (fun (h : Holds yes) => @eq_refl BL lnil)
+      (fun (h2 : B8) (t2 : BL) (hi : Holds (eqL lnil t2) -> Eq BL lnil t2) (e : Holds no) => holds_no e (Eq BL lnil (lcons h2 t2))))
+    (fun (h : B8) (t : BL) (hi : forall (k : BL), Holds (eqL t k) -> Eq BL t k) =>
+      blInd (fun (k : BL) => Holds (eqL (lcons h t) k) -> Eq BL (lcons h t) k)
+        (fun (e : Holds no) => holds_no e (Eq BL (lcons h t) lnil))
+        (fun (h2 : B8) (t2 : BL) (hj : Holds (eqL (lcons h t) t2) -> Eq BL (lcons h t) t2) (e : Holds (andB (beqB8 h h2) (eqL t t2))) =>
+          @eq_trans BL (lcons h t) (lcons h2 t) (lcons h2 t2)
+            (@eq_congr B8 BL h h2 (fun (z : B8) => lcons z t) (beqB8_sound h h2 (bitL (beqB8 h h2) (eqL t t2) e)))
+            (@eq_congr BL BL t t2 (lcons h2) (hi t2 (bitR (beqB8 h h2) (eqL t t2) e)))))
+theorem eqL_refl : forall (l : BL), Holds (eqL l l) :=
+  blInd (fun (l : BL) => Holds (eqL l l)) decide
+    (fun (h : B8) (t : BL) (hi : Holds (eqL t t)) => and_pair (beqB8 h h) (eqL t t) (beqB8_refl h) hi)
+
+theorem exact_bytes (b : BL) : Iff (Holds (check b)) (Eq BL (extract b) bytes) :=
+  @and_intro (Holds (check b) -> Eq BL (extract b) bytes) (Eq BL (extract b) bytes -> Holds (check b)) (eqL_sound (extract b) bytes)
+    (fun (e : Eq BL (extract b) bytes) => @eq_subst BL (extract b) bytes (fun (z : BL) => Holds (eqL (extract b) z)) e (eqL_refl (extract b)))
+
+# Rejections: truncated MOV DX and an unknown opcode.
+theorem run_truncated (al ah : B8) (dx : W16) : Eq OT (run (lcons x66 (lcons xba (lcons xfb lnil))) al ah dx) runNone := @eq_refl OT runNone
+theorem run_unknown (al ah : B8) (dx : W16) : Eq OT (run (lcons x00 lnil) al ah dx) runNone := @eq_refl OT runNone
+
+def expected : OT := runSome (tappend uart (tappend pit pic))
+theorem run_bytes (al ah : B8) (dx : W16) : Eq OT (run bytes al ah dx) expected := @eq_refl OT expected
+theorem trace (b : BL) (ok : Holds (check b)) (al ah : B8) (dx : W16) : Eq OT (run (extract b) al ah dx) expected :=
+  @eq_subst BL bytes (extract b) (fun (z : BL) => Eq OT (run z al ah dx) expected)
+    (@eq_symm BL (extract b) bytes (@and_left (Holds (check b) -> Eq BL (extract b) bytes) (Eq BL (extract b) bytes -> Holds (check b)) (exact_bytes b) ok)) (run_bytes al ah dx)
