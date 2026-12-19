@@ -1,0 +1,135 @@
+import TsoPool
+import TsoBinBridge
+
+# Binary (BinNat) executable twin of TsoPool's bitmap words, proved equal to
+# the unary model under `val`. Stage 1: the bitwise core. `bwF` computes on
+# binary words with fuel nlen a + nlen b; `pb_bw` proves it equals TsoPool's
+# unary `bwise` at any fuel covering both operands (so at TsoPool's `fuel`).
+# OPEN (later stages): clear/mark/take/alloc/carve twins and the
+# check-tso-pool.py oracle switch from the legacy lake probe.
+
+theorem pb_bdbl : forall (x : Nat), Eq Nat (bDbl x) (twice x) :=
+  natInd (fun (x : Nat) => Eq Nat (bDbl x) (twice x)) (eq_refl zero)
+    (fun (x : Nat) (ih : Eq Nat (bDbl x) (twice x)) =>
+      @eq_trans Nat (succ (succ (bDbl x))) (succ (succ (twice x))) (succ (add (succ x) x))
+        (@eq_congr Nat Nat (bDbl x) (twice x) (fun (z : Nat) => succ (succ z)) ih)
+        (@eq_symm Nat (succ (add (succ x) x)) (succ (succ (twice x))) (@eq_congr Nat Nat (add (succ x) x) (succ (add x x)) succ (nat_succ_add x x))))
+theorem pb_vbc : forall (a : N), Eq Nat (val a) (bc (low a) (val (shr a))) :=
+  nInd (fun (a : N) => Eq Nat (val a) (bc (low a) (val (shr a)))) (eq_refl zero)
+    (fun (x : N) (ih : Eq Nat (val x) (bc (low x) (val (shr x)))) => @eq_symm Nat (bDbl (val x)) (twice (val x)) (pb_bdbl (val x)))
+    (fun (x : N) (ih : Eq Nat (val x) (bc (low x) (val (shr x)))) =>
+      @eq_congr Nat Nat (twice (val x)) (bDbl (val x)) succ (@eq_symm Nat (bDbl (val x)) (twice (val x)) (pb_bdbl (val x))))
+theorem pb_odd (a : N) : Eq Bit (bOdd (val a)) (low a) :=
+  @eq_subst Nat (bc (low a) (val (shr a))) (val a) (fun (z : Nat) => Eq Bit (bOdd z) (low a))
+    (@eq_symm Nat (val a) (bc (low a) (val (shr a))) (pb_vbc a)) (bc_odd (val (shr a)) (low a))
+theorem pb_half (a : N) : Eq Nat (bHalf (val a)) (val (shr a)) :=
+  @eq_subst Nat (bc (low a) (val (shr a))) (val a) (fun (z : Nat) => Eq Nat (bHalf z) (val (shr a)))
+    (@eq_symm Nat (val a) (bc (low a) (val (shr a))) (pb_vbc a)) (bc_half (val (shr a)) (low a))
+theorem pb_vcons (X : N) : forall (c : Bit), Eq Nat (val (ncons c X)) (bc c (val X)) :=
+  bitInd (fun (c : Bit) => Eq Nat (val (ncons c X)) (bc c (val X)))
+    (@eq_congr Nat Nat (twice (val X)) (bDbl (val X)) succ (@eq_symm Nat (bDbl (val X)) (twice (val X)) (pb_bdbl (val X))))
+    (@eq_symm Nat (bDbl (val X)) (twice (val X)) (pb_bdbl (val X)))
+theorem pb_bc_cong (c d : Bit) (x y : Nat) (ec : Eq Bit c d) (ex : Eq Nat x y) : Eq Nat (bc c x) (bc d y) :=
+  @eq_subst Bit c d (fun (z : Bit) => Eq Nat (bc c x) (bc z y)) ec
+    (@eq_subst Nat x y (fun (z : Nat) => Eq Nat (bc c x) (bc c z)) ex (eq_refl (bc c x)))
+theorem pb_g2 (g : Bit -> Bit -> Bit) (x u y v : Bit) (e1 : Eq Bit x u) (e2 : Eq Bit y v) : Eq Bit (g x y) (g u v) :=
+  @eq_subst Bit x u (fun (z : Bit) => Eq Bit (g x y) (g z v)) e1
+    (@eq_subst Bit y v (fun (z : Bit) => Eq Bit (g x y) (g x z)) e2 (eq_refl (g x y)))
+
+# Binary bitwise operation with explicit fuel.
+def bwF : (Bit -> Bit -> Bit) -> Nat -> N -> N -> N := fun (g : Bit -> Bit -> Bit) (k : Nat) =>
+  natRec (fun (x : Nat) => N -> N -> N) (fun (a b : N) => nz)
+    (fun (j : Nat) (r : N -> N -> N) (a b : N) => ncons (g (low a) (low b)) (r (shr a) (shr b))) k
+def BWS : (Bit -> Bit -> Bit) -> Nat -> Prop := fun (g : Bit -> Bit -> Bit) (k : Nat) =>
+  forall (a b : N), Eq Nat (val (bwF g k a b)) (bwise g k (val a) (val b))
+theorem pb_bw_sound (g : Bit -> Bit -> Bit) : forall (k : Nat), BWS g k :=
+  natInd (BWS g) (fun (a b : N) => eq_refl zero)
+    (fun (k : Nat) (ih : BWS g k) (a b : N) =>
+      @eq_trans Nat (val (ncons (g (low a) (low b)) (bwF g k (shr a) (shr b)))) (bc (g (low a) (low b)) (val (bwF g k (shr a) (shr b))))
+        (bc (g (bOdd (val a)) (bOdd (val b))) (bwise g k (bHalf (val a)) (bHalf (val b))))
+        (pb_vcons (bwF g k (shr a) (shr b)) (g (low a) (low b)))
+        (pb_bc_cong (g (low a) (low b)) (g (bOdd (val a)) (bOdd (val b))) (val (bwF g k (shr a) (shr b))) (bwise g k (bHalf (val a)) (bHalf (val b)))
+          (pb_g2 g (low a) (bOdd (val a)) (low b) (bOdd (val b)) (@eq_symm Bit (bOdd (val a)) (low a) (pb_odd a)) (@eq_symm Bit (bOdd (val b)) (low b) (pb_odd b)))
+          (@eq_trans Nat (val (bwF g k (shr a) (shr b))) (bwise g k (val (shr a)) (val (shr b))) (bwise g k (bHalf (val a)) (bHalf (val b)))
+            (ih (shr a) (shr b))
+            (@eq_subst Nat (val (shr a)) (bHalf (val a)) (fun (z : Nat) => Eq Nat (bwise g k (val (shr a)) (val (shr b))) (bwise g k z (bHalf (val b))))
+              (@eq_symm Nat (bHalf (val a)) (val (shr a)) (pb_half a))
+              (@eq_subst Nat (val (shr b)) (bHalf (val b)) (fun (z : Nat) => Eq Nat (bwise g k (val (shr a)) (val (shr b))) (bwise g k (val (shr a)) z))
+                (@eq_symm Nat (bHalf (val b)) (val (shr b)) (pb_half b)) (eq_refl (bwise g k (val (shr a)) (val (shr b)))))))))
+
+# Fuel beyond the operands' width does not change unary bwise.
+theorem pb_bw00 (g : Bit -> Bit -> Bit) (gz : Eq Bit (g no no) no) : forall (F : Nat), Eq Nat (bwise g F zero zero) zero :=
+  natInd (fun (F : Nat) => Eq Nat (bwise g F zero zero) zero) (eq_refl zero)
+    (fun (F : Nat) (ih : Eq Nat (bwise g F zero zero) zero) => pb_bc_cong (g no no) no (bwise g F zero zero) zero gz ih)
+def PBTR : (Bit -> Bit -> Bit) -> Nat -> Prop := fun (g : Bit -> Bit -> Bit) (k : Nat) =>
+  forall (A B F : Nat), Eq Nat (shK k A) zero -> Eq Nat (shK k B) zero -> Le k F -> Eq Nat (bwise g F A B) (bwise g k A B)
+theorem pb_trunc (g : Bit -> Bit -> Bit) (gz : Eq Bit (g no no) no) : forall (k : Nat), PBTR g k :=
+  natInd (PBTR g)
+    (fun (A B F : Nat) (eA : Eq Nat A zero) (eB : Eq Nat B zero) (le : Le zero F) =>
+      @eq_subst Nat zero A (fun (z : Nat) => Eq Nat (bwise g F z B) (bwise g zero z B)) (@eq_symm Nat A zero eA)
+        (@eq_subst Nat zero B (fun (z : Nat) => Eq Nat (bwise g F zero z) (bwise g zero zero z)) (@eq_symm Nat B zero eB) (pb_bw00 g gz F)))
+    (fun (k : Nat) (ih : PBTR g k) (A B F : Nat) (eA : Eq Nat (shK (succ k) A) zero) (eB : Eq Nat (shK (succ k) B) zero) =>
+      nat_cases F (fun (G : Nat) => Le (succ k) G -> Eq Nat (bwise g G A B) (bwise g (succ k) A B))
+        (fun (h : Le (succ k) zero) => not_succ_le_zero k (Eq Nat (bwise g zero A B) (bwise g (succ k) A B)) h)
+        (fun (F2 : Nat) (h : Le (succ k) (succ F2)) =>
+          pb_bc_cong (g (bOdd A) (bOdd B)) (g (bOdd A) (bOdd B)) (bwise g F2 (bHalf A) (bHalf B)) (bwise g k (bHalf A) (bHalf B))
+            (eq_refl (g (bOdd A) (bOdd B))) (ih (bHalf A) (bHalf B) F2 eA eB h)))
+
+theorem pb_sh00 : forall (j : Nat), Eq Nat (shK j zero) zero :=
+  natInd (fun (j : Nat) => Eq Nat (shK j zero) zero) (eq_refl zero) (fun (j : Nat) (ih : Eq Nat (shK j zero) zero) => ih)
+theorem pb_shlen : forall (a : N), Eq Nat (shK (nlen a) (val a)) zero :=
+  nInd (fun (a : N) => Eq Nat (shK (nlen a) (val a)) zero) (eq_refl zero)
+    (fun (x : N) (ih : Eq Nat (shK (nlen x) (val x)) zero) =>
+      @eq_subst Nat (val x) (bHalf (val (n0 x))) (fun (z : Nat) => Eq Nat (shK (nlen x) z) zero) (@eq_symm Nat (bHalf (val (n0 x))) (val x) (pb_half (n0 x))) ih)
+    (fun (x : N) (ih : Eq Nat (shK (nlen x) (val x)) zero) =>
+      @eq_subst Nat (val x) (bHalf (val (n1 x))) (fun (z : Nat) => Eq Nat (shK (nlen x) z) zero) (@eq_symm Nat (bHalf (val (n1 x))) (val x) (pb_half (n1 x))) ih)
+def SHM : Nat -> Prop := fun (k : Nat) => forall (X : Nat), Eq Nat (shK k X) zero -> forall (j : Nat), Eq Nat (shK (add j k) X) zero
+theorem pb_shmono : forall (k : Nat), SHM k :=
+  natInd SHM
+    (fun (X : Nat) (e : Eq Nat X zero) (j : Nat) => @eq_subst Nat zero X (fun (z : Nat) => Eq Nat (shK j z) zero) (@eq_symm Nat X zero e) (pb_sh00 j))
+    (fun (k : Nat) (ih : SHM k) (X : Nat) (e : Eq Nat (shK (succ k) X) zero) (j : Nat) => ih (bHalf X) e j)
+theorem pb_half2 (Y : Nat) : Eq Nat (bHalf (succ (succ Y))) (succ (bHalf Y)) :=
+  bitInd (fun (z : Bit) => Eq Nat (pick Nat (notB z) (succ (pick Nat z (succ (bHalf Y)) (bHalf Y))) (pick Nat z (succ (bHalf Y)) (bHalf Y))) (succ (bHalf Y)))
+    (eq_refl (succ (bHalf Y))) (eq_refl (succ (bHalf Y))) (bOdd Y)
+def HLP : Nat -> Prop := fun (Y : Nat) => And (Le (bHalf Y) Y) (Le (bHalf (succ Y)) Y)
+theorem pb_hl : forall (Y : Nat), HLP Y :=
+  natInd HLP (@and_intro (Le zero zero) (Le zero zero) decide decide)
+    (fun (Y : Nat) (ih : HLP Y) =>
+      @and_intro (Le (bHalf (succ Y)) (succ Y)) (Le (bHalf (succ (succ Y))) (succ Y))
+        (le_step (bHalf (succ Y)) Y (@and_right (Le (bHalf Y) Y) (Le (bHalf (succ Y)) Y) ih))
+        (@eq_subst Nat (succ (bHalf Y)) (bHalf (succ (succ Y))) (fun (z : Nat) => Le z (succ Y)) (@eq_symm Nat (bHalf (succ (succ Y))) (succ (bHalf Y)) (pb_half2 Y))
+          (@and_left (Le (bHalf Y) Y) (Le (bHalf (succ Y)) Y) ih)))
+theorem pb_halfle (X k : Nat) : Le X (succ k) -> Le (bHalf X) k :=
+  nat_cases X (fun (Z : Nat) => Le Z (succ k) -> Le (bHalf Z) k) (fun (h : Le zero (succ k)) => le_zero k)
+    (fun (Y : Nat) (h : Le (succ Y) (succ k)) => le_trans (bHalf (succ Y)) Y k (@and_right (Le (bHalf Y) Y) (Le (bHalf (succ Y)) Y) (pb_hl Y)) h)
+def SHL : Nat -> Prop := fun (k : Nat) => forall (X : Nat), Le X k -> Eq Nat (shK k X) zero
+theorem pb_shle : forall (k : Nat), SHL k :=
+  natInd SHL (fun (X : Nat) (h : Le X zero) => le_antisymm X zero h (le_zero X))
+    (fun (k : Nat) (ih : SHL k) (X : Nat) (h : Le X (succ k)) => ih (bHalf X) (pb_halfle X k h))
+
+# The binary twin agrees with unary bwise at every fuel covering both operands.
+theorem pb_bw (g : Bit -> Bit -> Bit) (gz : Eq Bit (g no no) no) (a b : N) (F : Nat) (hA : Le (val a) F) (hB : Le (val b) F) :
+    Eq Nat (val (bwF g (add (nlen a) (nlen b)) a b)) (bwise g F (val a) (val b)) :=
+  @eq_trans Nat (val (bwF g (add (nlen a) (nlen b)) a b)) (bwise g (add (nlen a) (nlen b)) (val a) (val b)) (bwise g F (val a) (val b))
+    (pb_bw_sound g (add (nlen a) (nlen b)) a b)
+    (@eq_trans Nat (bwise g (add (nlen a) (nlen b)) (val a) (val b)) (bwise g (add F (add (nlen a) (nlen b))) (val a) (val b)) (bwise g F (val a) (val b))
+      (@eq_symm Nat (bwise g (add F (add (nlen a) (nlen b))) (val a) (val b)) (bwise g (add (nlen a) (nlen b)) (val a) (val b))
+        (pb_trunc g gz (add (nlen a) (nlen b)) (val a) (val b) (add F (add (nlen a) (nlen b)))
+          (@eq_subst Nat (add (nlen b) (nlen a)) (add (nlen a) (nlen b)) (fun (z : Nat) => Eq Nat (shK z (val a)) zero) (add_comm (nlen b) (nlen a))
+            (pb_shmono (nlen a) (val a) (pb_shlen a) (nlen b)))
+          (pb_shmono (nlen b) (val b) (pb_shlen b) (nlen a))
+          (le_add_l F (add (nlen a) (nlen b)))))
+      (pb_trunc g gz F (val a) (val b) (add F (add (nlen a) (nlen b))) (pb_shle F (val a) hA) (pb_shle F (val b) hB) (le_add_r F (add (nlen a) (nlen b)))))
+
+# TsoPool's bAnd/bOr/bXor fuel covers both operands.
+theorem pb_fuel_l (A B : Nat) : Le A (fuel A B) := le_trans A (add A B) (fuel A B) (le_add_r A B) (le_add_r (add A B) n64)
+theorem pb_fuel_r (A B : Nat) : Le B (fuel A B) := le_trans B (add A B) (fuel A B) (le_add_l A B) (le_add_r (add A B) n64)
+def bnAnd : N -> N -> N := fun (a b : N) => bwF andB (add (nlen a) (nlen b)) a b
+def bnOr : N -> N -> N := fun (a b : N) => bwF orB (add (nlen a) (nlen b)) a b
+def bnXor : N -> N -> N := fun (a b : N) => bwF xorBit (add (nlen a) (nlen b)) a b
+theorem pb_and (a b : N) : Eq Nat (val (bnAnd a b)) (bAnd (val a) (val b)) :=
+  pb_bw andB (eq_refl no) a b (fuel (val a) (val b)) (pb_fuel_l (val a) (val b)) (pb_fuel_r (val a) (val b))
+theorem pb_or (a b : N) : Eq Nat (val (bnOr a b)) (bOr (val a) (val b)) :=
+  pb_bw orB (eq_refl no) a b (fuel (val a) (val b)) (pb_fuel_l (val a) (val b)) (pb_fuel_r (val a) (val b))
+theorem pb_xor (a b : N) : Eq Nat (val (bnXor a b)) (bXor (val a) (val b)) :=
+  pb_bw xorBit (eq_refl no) a b (fuel (val a) (val b)) (pb_fuel_l (val a) (val b)) (pb_fuel_r (val a) (val b))

@@ -75,6 +75,7 @@ def main():
     parser.add_argument('kernel', type=Path, nargs='?', default=ROOT.parent / 'rust-kernel')
     src = parser.parse_args().kernel.resolve() / 'crates/hal/src'
     form_gate('TsoPool', '  Rq s (withI (writeP s c zero zero) (aput Bit (pins s) c no))', '  Rq s (withI (writeP s c zero zero) (pins s))', 'pstep_drop')
+    form_gate('TsoPoolBin', '(r (shr a) (shr b))) k', '(r (shr a) (shr a))) k', 'pb_bw_sound')
     rows = [' '.join(map(str, row)) for row in cases()]
     vectors = '\n'.join(rows) + '\n'
 
