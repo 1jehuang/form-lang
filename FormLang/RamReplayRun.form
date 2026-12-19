@@ -7,6 +7,13 @@
 # proved for all memories satisfying the layout hypotheses (KGuard, T+80
 # <= B, C < T, N <= Cap, N <= 213, addresses and words below W), so the
 # concrete fixture (N = 213) is one instance and nothing is unfolded.
+# Lean numbers, all for the memory after 213 steps with a table prepared:
+#   372 = add kl80 (add kl80 rfr212)  re-intern of rfrAt 212 (rf_replay_372)
+#   371 = add kl80 (add rfr79 rfr212) refused (rf_replay_371), >= 372 hits
+#   293 = add kl80 rfr213             fresh lift rfrLift (rf_replay_293)
+#   9914 = 0 is the general param_fail_zero in RamReplayFacts.
+# Offset-0 word bounds (<33 below 212, <34 below 213) are two linear
+# decide checks over the decoding, not over table contents.
 import RamReplayFacts
 import RamReplayFresh
 
@@ -96,3 +103,133 @@ theorem rf_run_exec (B C W Cap T L N : Nat) (g : KGuard L Cap B) (m0 : Nat -> Na
 
 # Regression: three steps build the three lifts of atom (0,0).
 theorem rfl_three : Eq TL (rfrList three) (tsnoc (tsnoc (tsnoc tlnil (rfrAt zero)) (rfrAt one)) (rfrAt two)) := eq_refl (rfrList three)
+
+# Replay pool lookup: slot j of rfrList n holds rfrAt j.
+def RflGet (n : Nat) : Prop := forall (j : Nat), Lt j n -> Eq TOpt (tget (rfrList n) j) (tsome (rfrAt j))
+theorem rfl_get : forall (n : Nat), RflGet n :=
+  natInd RflGet (fun (j : Nat) (l : Lt j zero) => holds_no l (Eq TOpt (tget tlnil j) (tsome (rfrAt j))))
+    (fun (k : Nat) (ih : RflGet k) (j : Nat) (l : Lt j (succ k)) =>
+      kl_lt_succ_cases j k l (Eq TOpt (tget (rfrList (succ k)) j) (tsome (rfrAt j)))
+        (fun (lj : Lt j k) =>
+          @eq_trans TOpt (tget (tapp (rfrList k) (tlcons (rfrAt k) tlnil)) j) (tget (rfrList k) j) (tsome (rfrAt j))
+            (tget_app_left (rfrList k) (tlcons (rfrAt k) tlnil) j (@eq_subst Nat k (tlen (rfrList k)) (fun (z : Nat) => Lt j z) (@eq_symm Nat (tlen (rfrList k)) k (rfl_len k)) lj))
+            (ih j lj))
+        (fun (e : Eq Nat j k) =>
+          @eq_subst Nat (tlen (rfrList k)) j (fun (z : Nat) => Eq TOpt (tget (rfrList (succ k)) z) (tsome (rfrAt z)))
+            (@eq_trans Nat (tlen (rfrList k)) k j (rfl_len k) (@eq_symm Nat j k e))
+            (@eq_subst Nat k (tlen (rfrList k)) (fun (z : Nat) => Eq TOpt (tget (rfrList (succ k)) (tlen (rfrList k))) (tsome (rfrAt z))) (@eq_symm Nat (tlen (rfrList k)) k (rfl_len k)) (tget_snoc (rfrAt k) (rfrList k)))))
+
+# Offset-0 words of the replay tables: below slot 212 they are < 33, below
+# 213 they are < 34 (one linear check each over the decoding).
+def rfr33 : Nat := add rfr31 two
+def rfr212 : Nat := add (mul rfr70 three) two
+def rfrW0 (b q : Nat) : Bit := leb (succ (add (rfrDN (rfrDG q)) (rfrDK q))) b
+def rfrW0c (b n : Nat) : Bit := natRec (fun (x : Nat) => Bit) yes (fun (q : Nat) (r : Bit) => andB (rfrW0 b q) r) n
+def RfrW0S (b n : Nat) : Prop := Holds (rfrW0c b n) -> forall (q : Nat), Lt q n -> Holds (rfrW0 b q)
+theorem rfr_w0_sound (b : Nat) : forall (n : Nat), RfrW0S b n :=
+  natInd (RfrW0S b) (fun (h : Holds yes) (q : Nat) (l : Lt q zero) => holds_no l (Holds (rfrW0 b q)))
+    (fun (n : Nat) (ih : RfrW0S b n) (h : Holds (andB (rfrW0 b n) (rfrW0c b n))) (q : Nat) (l : Lt q (succ n)) =>
+      kl_lt_succ_cases q n l (Holds (rfrW0 b q))
+        (fun (lq : Lt q n) => ih (land_r (rfrW0 b n) (rfrW0c b n) h) q lq)
+        (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Holds (rfrW0 b z)) (@eq_symm Nat q n e) (land_l (rfrW0 b n) (rfrW0c b n) h)))
+theorem rfr_w0_212 : Holds (rfrW0c rfr33 rfr212) by decide
+theorem rfr_w0_213 : Holds (rfrW0c (succ rfr33) rfr213) by decide
+def RfW0Lt (b k : Nat) : Prop := forall (j : Nat), Lt j k -> Lt (klWord (rfrAt j) zero) b
+theorem rfl_w0 (b n : Nat) (c : Holds (rfrW0c b n)) : RfW0Lt b n :=
+  fun (j : Nat) (lj : Lt j n) =>
+    @eq_subst Nat (add (rfrDN (rfrDG j)) (rfrDK j)) (klWord (rfrAt j) zero) (fun (z : Nat) => Lt z b)
+      (@eq_symm Nat (klWord (rfrAt j) zero) (add (rfrDN (rfrDG j)) (rfrDK j)) (rfr_word0 (rfrDI (rfrDG j)) (rfrDN (rfrDG j)) (rfrDK j)))
+      (rfr_w0_sound b n c j lj)
+
+theorem rf_lt_ne (a b : Nat) (h : Lt a b) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => lt_irrefl b Falsity (@eq_subst Nat a b (fun (z : Nat) => Lt z b) e h)
+
+# Every earlier slot differs from u at offset 0, so the scan misses there.
+theorem rfl_words (u : Table) (b n k : Nat) (wb : RfW0Lt b k) (kn : Le k n) (big : Le b (klWord u zero)) : RfWords (rfrList n) u k :=
+  fun (j : Nat) (lj : Lt j k) =>
+    ex_intro (fun (v : Table) => And (Eq TOpt (tget (rfrList n) j) (tsome v)) (Not (Eq Nat (klWord v zero) (klWord u zero)))) (rfrAt j)
+      (@and_intro (Eq TOpt (tget (rfrList n) j) (tsome (rfrAt j))) (Not (Eq Nat (klWord (rfrAt j) zero) (klWord u zero)))
+        (rfl_get n j (le_trans (succ j) k n lj kn))
+        (rf_lt_ne (klWord (rfrAt j) zero) (klWord u zero) (le_trans (succ (klWord (rfrAt j) zero)) b (klWord u zero) (wb j lj) big)))
+
+def rfrLift : Table := rfrTab kp2 rfr31 three
+def rfr4x80 : Nat := mul four kl80
+
+# The fixture after all 213 replay tables, with table u prepared.
+def RfEnd (B C W Cap T L : Nat) (m0 : Nat -> Nat) : Prop :=
+  And (KGuard L Cap B) (And (Le rfr213 Cap) (And (Le four Cap) (And (Le (add T kl80) B) (And (Lt C T)
+    (And (RfSmall B W rfr213) (And (RfWide W rfr213) (RmRep B C W Cap m0 tlnil)))))))
+theorem rf_end_rep (B C W Cap T L : Nat) (m0 : Nat -> Nat) (capN : Le rfr213 Cap) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (small : RfSmall B W rfr213) (wide : RfWide W rfr213) (rep0 : RmRep B C W Cap m0 tlnil) (u : Table) (wu : forall (q : Nat), Lt q kl80 -> Lt (klWord u q) W) :
+    RmRep B C W Cap (rmPrep T (rfMem T C B m0 rfr213) u) (rfrList rfr213) :=
+  rep_filled B C W Cap T (rfMem T C B m0 rfr213) (rfrList rfr213) (fun (r2 : Nat -> Nat) (q : Nat) => klWord u q)
+    (rf_inv B C W Cap T rfr213 m0 capN lay hc small wide rep0 rfr213 (le_refl rfr213)) lay hc
+    (fun (q : Nat) (hq : Lt q kl80) =>
+      @eq_subst Nat (klWord u q) (rmFill (rfMem T C B m0 rfr213) T (fun (r2 : Nat -> Nat) (q2 : Nat) => klWord u q2) kl80 (add T q)) (fun (z : Nat) => Lt z W)
+        (@eq_symm Nat (rmFill (rfMem T C B m0 rfr213) T (fun (r2 : Nat -> Nat) (q2 : Nat) => klWord u q2) kl80 (add T q)) (klWord u q) (fill_inside (rfMem T C B m0 rfr213) T (fun (r2 : Nat -> Nat) (q2 : Nat) => klWord u q2) q kl80 hq))
+        (wu q hq))
+
+theorem rf_cap_fuel (Cap a : Nat) (c4 : Le four Cap) (ha : Le a rfr4x80) : Le a (mul Cap kl80) :=
+  le_trans a rfr4x80 (mul Cap kl80) ha (mul_le_mul_r kl80 four Cap c4)
+
+theorem rf_len213 : Eq Nat (tlen (rfrList rfr213)) rfr213 := rfl_len rfr213
+theorem rf_212_le : Le rfr212 (tlen (rfrList rfr213)) := @eq_subst Nat rfr213 (tlen (rfrList rfr213)) (fun (z : Nat) => Le rfr212 z) (@eq_symm Nat (tlen (rfrList rfr213)) rfr213 rf_len213) (lt_le rfr212 rfr213 (le_refl rfr213))
+theorem rf_212_lt : Lt rfr212 (tlen (rfrList rfr213)) := @eq_subst Nat rfr213 (tlen (rfrList rfr213)) (fun (z : Nat) => Lt rfr212 z) (@eq_symm Nat (tlen (rfrList rfr213)) rfr213 rf_len213) (le_refl rfr213)
+
+# Lean 372: re-interning the last table rfrAt 212 needs 80 + 80 + 212 fuel.
+theorem rf_replay_372 (B C W Cap T L : Nat) (m0 : Nat -> Nat) (capN : Le rfr213 Cap) (c4 : Le four Cap) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (small : RfSmall B W rfr213) (wide : RfWide W rfr213) (rep0 : RmRep B C W Cap m0 tlnil) :
+    Eq Nat (rmRequired (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) T C B Cap) (add kl80 (add kl80 rfr212)) :=
+  rf_required (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) T C B Cap rfr212
+    (rf_bridge_miss B C W Cap T (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfrList rfr213) (rfrAt rfr212) rfr212
+      (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 (rfrAt rfr212) (wide rfr212 (le_refl rfr213)))
+      (prepared T (rfMem T C B m0 rfr213) (rfrAt rfr212))
+      (rfl_words (rfrAt rfr212) rfr33 rfr213 rfr212 (rfl_w0 rfr33 rfr212 rfr_w0_212) (lt_le rfr212 rfr213 (le_refl rfr213)) (le_refl rfr33)) rf_212_le)
+    (rf_bridge_hit B C W Cap T (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfrList rfr213) (rfrAt rfr212) rfr212
+      (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 (rfrAt rfr212) (wide rfr212 (le_refl rfr213)))
+      (prepared T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfl_get rfr213 rfr212 (le_refl rfr213)) rf_212_lt)
+    (le_trans (succ rfr212) rfr213 Cap (le_refl rfr213) capN)
+    (rf_cap_fuel Cap (add rfr212 kl80) c4 decide)
+
+# Lean 371 refused and any fuel 80 + (g + 212) with g >= 80 hits slot 212.
+def rfr79 : Nat := natSub kl80 one
+theorem rf_replay_371 (B C W Cap T L : Nat) (m0 : Nat -> Nat) (capN : Le rfr213 Cap) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (small : RfSmall B W rfr213) (wide : RfWide W rfr213) (rep0 : RmRep B C W Cap m0 tlnil) :
+    Eq RmOut (rmExecute T C B Cap L (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (add kl80 (add rfr79 rfr212))) (rmout (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) nnone) :=
+  rf_execute_short (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) T C B Cap L rfr212 rfr79
+    (rf_bridge_miss B C W Cap T (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfrList rfr213) (rfrAt rfr212) rfr212
+      (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 (rfrAt rfr212) (wide rfr212 (le_refl rfr213)))
+      (prepared T (rfMem T C B m0 rfr213) (rfrAt rfr212))
+      (rfl_words (rfrAt rfr212) rfr33 rfr213 rfr212 (rfl_w0 rfr33 rfr212 rfr_w0_212) (lt_le rfr212 rfr213 (le_refl rfr213)) (le_refl rfr33)) rf_212_le)
+    (rf_bridge_hit B C W Cap T (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfrList rfr213) (rfrAt rfr212) rfr212
+      (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 (rfrAt rfr212) (wide rfr212 (le_refl rfr213)))
+      (prepared T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfl_get rfr213 rfr212 (le_refl rfr213)) rf_212_lt)
+    (le_trans (succ rfr212) rfr213 Cap (le_refl rfr213) capN) decide
+theorem rf_replay_hit (B C W Cap T L : Nat) (m0 : Nat -> Nat) (capN : Le rfr213 Cap) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (small : RfSmall B W rfr213) (wide : RfWide W rfr213) (rep0 : RmRep B C W Cap m0 tlnil) (g : Nat) (big : Le kl80 g) :
+    Eq RmOut (rmExecute T C B Cap L (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (add kl80 (add g rfr212))) (rmout (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (nsome (rfAdr B rfr212))) :=
+  rf_execute_hit (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) T C B Cap L rfr212 g
+    (rf_bridge_miss B C W Cap T (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfrList rfr213) (rfrAt rfr212) rfr212
+      (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 (rfrAt rfr212) (wide rfr212 (le_refl rfr213)))
+      (prepared T (rfMem T C B m0 rfr213) (rfrAt rfr212))
+      (rfl_words (rfrAt rfr212) rfr33 rfr213 rfr212 (rfl_w0 rfr33 rfr212 rfr_w0_212) (lt_le rfr212 rfr213 (le_refl rfr213)) (le_refl rfr33)) rf_212_le)
+    (rf_bridge_hit B C W Cap T (rmPrep T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfrList rfr213) (rfrAt rfr212) rfr212
+      (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 (rfrAt rfr212) (wide rfr212 (le_refl rfr213)))
+      (prepared T (rfMem T C B m0 rfr213) (rfrAt rfr212)) (rfl_get rfr213 rfr212 (le_refl rfr213)) rf_212_lt)
+    (le_trans (succ rfr212) rfr213 Cap (le_refl rfr213) capN) big
+
+# Lean 293: the fresh lift of the last table scans all 213 slots: 80 + 213.
+theorem rf_lift_w0 : Le (succ rfr33) (klWord rfrLift zero) :=
+  @eq_subst Nat (add rfr31 three) (klWord rfrLift zero) (fun (z : Nat) => Le (succ rfr33) z) (@eq_symm Nat (klWord rfrLift zero) (add rfr31 three) (rfr_word0 kp2 rfr31 three)) (le_refl (succ rfr33))
+theorem rf_replay_293 (B C W Cap T L : Nat) (m0 : Nat -> Nat) (capN : Le rfr213 Cap) (c4 : Le four Cap) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (small : RfSmall B W rfr213) (wide : RfWide W rfr213) (rep0 : RmRep B C W Cap m0 tlnil) (wl : forall (q : Nat), Lt q kl80 -> Lt (klWord rfrLift q) W) :
+    Eq Nat (rmRequired (rmPrep T (rfMem T C B m0 rfr213) rfrLift) T C B Cap) (add kl80 rfr213) :=
+  rf_fresh_required (rmPrep T (rfMem T C B m0 rfr213) rfrLift) T C B Cap rfr213
+    (rf_bridge_miss B C W Cap T (rmPrep T (rfMem T C B m0 rfr213) rfrLift) (rfrList rfr213) rfrLift rfr213
+      (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 rfrLift wl)
+      (prepared T (rfMem T C B m0 rfr213) rfrLift)
+      (rfl_words rfrLift (succ rfr33) rfr213 rfr213 (rfl_w0 (succ rfr33) rfr213 rfr_w0_213) (le_refl rfr213) rf_lift_w0)
+      (@eq_subst Nat rfr213 (tlen (rfrList rfr213)) (fun (z : Nat) => Le rfr213 z) (@eq_symm Nat (tlen (rfrList rfr213)) rfr213 rf_len213) (le_refl rfr213)))
+    (@eq_subst Nat (tlen (rfrList rfr213)) rfr213 (fun (z : Nat) => Same (beq (rfAdr B z) (rmPrep T (rfMem T C B m0 rfr213) rfrLift C)) yes) rf_len213
+      (rf_bridge_cursor B C W Cap (rmPrep T (rfMem T C B m0 rfr213) rfrLift) (rfrList rfr213) (rf_end_rep B C W Cap T L m0 capN lay hc small wide rep0 rfrLift wl)))
+    capN (rf_cap_fuel Cap rfr213 c4 decide)
