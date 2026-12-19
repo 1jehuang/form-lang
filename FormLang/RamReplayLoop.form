@@ -29,3 +29,62 @@ theorem rf_ready_append (B C W Cap K T L : Nat) (g : KGuard L Cap B) (m : Nat ->
     (@and_right (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h))
     (le_trans (succ C) T B hc (le_trans T (add T kl80) B (le_add_r T kl80) lay))
     (@and_left (Le (kAddrG B (tlen P)) L -> Lt (tlen P) Cap) (Lt (tlen P) Cap -> Le (kAddrG B (tlen P)) L) (g (tlen P)) room)
+
+# Filling the temp block (prepare or lift) keeps RmReady: the pool lies
+# above T + 80 and the cache slots below C < T.
+theorem rf_ready_fill (B C W Cap K T : Nat) (m : Nat -> Nat) (P : TL) (f : (Nat -> Nat) -> Nat -> Nat) (h : RmReady B C W Cap K m P)
+    (lay : Le (add T kl80) B) (hc : Lt C T) (kc : Le (add K four) C) (nf : forall (q : Nat), Lt q kl80 -> Lt (rmFill m T f kl80 (add T q)) W) :
+    RmReady B C W Cap K (rmFill m T f kl80) P :=
+  @and_intro (RmRep B C W Cap (rmFill m T f kl80) P) (And (KValid Cap P) (RmCache B K (rmFill m T f kl80) P))
+    (rep_filled B C W Cap T m P f (@and_left (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) lay hc nf)
+    (@and_intro (KValid Cap P) (RmCache B K (rmFill m T f kl80) P)
+      (@and_left (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h))
+      (fun (i : Param) =>
+        @eq_symm Nat (rmFill m T f kl80 (add K (rmPIdx i))) (m (add K (rmPIdx i)))
+          (fill_outside m T f (add K (rmPIdx i)) kl80 (@or_inl (Lt (add K (rmPIdx i)) T) (Le (add T kl80) (add K (rmPIdx i))) (slot_lt K C T i kc hc)))
+          (fun (z : Nat) => Not (Eq Nat z zero) -> KRef B P z (keparam i))
+          (@and_right (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) i)))
+
+# One fresh execute: exact result and RmReady on the grown pool.
+def RfExecRes (B C W Cap K T L : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (o : RmOut) : Prop :=
+  And (Eq RmOut o (rmout (rmAppend T C m (kAddrG B (tlen P))) (nsome (kAddrG B (tlen P)))))
+      (RmReady B C W Cap K (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u))
+theorem rf_exec_step (B C W Cap K T L : Nat) (g : KGuard L Cap B) (m : Nat -> Nat) (P : TL) (u : Table) (h : RmReady B C W Cap K m P)
+    (tmp : RmBlock m T u) (lay : Le (add T kl80) B) (hc : Lt C T) (kc : Le (add K four) C) (wl : Lt (add L kl80) W)
+    (nm : Not (TMem u P)) (room : Le (kAddrG B (tlen P)) L) (f : Nat) (fuel : Le (add kl80 (mul (tlen P) kl80)) f) :
+    RfExecRes B C W Cap K T L m P u (rmExecute T C B Cap L m f) :=
+  @and_intro (Eq RmOut (rmExecute T C B Cap L m f) (rmout (rmAppend T C m (kAddrG B (tlen P))) (nsome (kAddrG B (tlen P)))))
+      (RmReady B C W Cap K (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u))
+    (rf_exec_fresh B T C W Cap L m P u (@and_left (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) tmp f fuel (rf_fresh_bit P u nm) room)
+    (rf_ready_append B C W Cap K T L g m P u h tmp lay hc kc wl nm room)
+
+theorem rf_fill_fits (W T : Nat) (m : Nat -> Nat) (f : (Nat -> Nat) -> Nat -> Nat) (u : Table) (tmp : RmBlock (rmFill m T f kl80) T u)
+    (wu : forall (q : Nat), Lt q kl80 -> Lt (klWord u q) W) : forall (q : Nat), Lt q kl80 -> Lt (rmFill m T f kl80 (add T q)) W :=
+  fun (q : Nat) (hq : Lt q kl80) => @eq_symm Nat (rmFill m T f kl80 (add T q)) (klWord u q) (tmp q hq) (fun (z : Nat) => Lt z W) (wu q hq)
+
+# Execute of a prepared table u that is fresh.
+theorem rf_prep_step (B C W Cap K T L : Nat) (g : KGuard L Cap B) (m : Nat -> Nat) (P : TL) (u : Table) (h : RmReady B C W Cap K m P)
+    (lay : Le (add T kl80) B) (hc : Lt C T) (kc : Le (add K four) C) (wl : Lt (add L kl80) W) (wu : forall (q : Nat), Lt q kl80 -> Lt (klWord u q) W)
+    (nm : Not (TMem u P)) (room : Le (kAddrG B (tlen P)) L) (f : Nat) (fuel : Le (add kl80 (mul (tlen P) kl80)) f) :
+    RfExecRes B C W Cap K T L (rmPrep T m u) P u (rmExecute T C B Cap L (rmPrep T m u) f) :=
+  rf_exec_step B C W Cap K T L g (rmPrep T m u) P u
+    (rf_ready_fill B C W Cap K T m P (fun (r : Nat -> Nat) (q : Nat) => klWord u q) h lay hc kc
+      (rf_fill_fits W T m (fun (r : Nat -> Nat) (q : Nat) => klWord u q) u (prepared T m u) wu))
+    (prepared T m u) lay hc kc wl nm room f fuel
+
+theorem rf_succ_no (B p : Nat) (pB : Le B p) : Same (leb (succ p) B) no :=
+  rm_bit_no (leb (succ p) B) (fun (l : Lt p B) => lt_irrefl p Falsity (le_trans (succ p) B p l pB))
+
+# Successor of a pool block p holding u, when its lift is fresh.
+theorem rf_succ_step (B C W Cap K T L : Nat) (g : KGuard L Cap B) (m : Nat -> Nat) (P : TL) (u : Table) (p : Nat) (h : RmReady B C W Cap K m P)
+    (src : RmBlock m p u) (pB : Le B p) (lay : Le (add T kl80) B) (hc : Lt C T) (kc : Le (add K four) C) (wl : Lt (add L kl80) W)
+    (wu : forall (q : Nat), Lt q kl80 -> Lt (klWord (klTLift u) q) W)
+    (nm : Not (TMem (klTLift u) P)) (room : Le (kAddrG B (tlen P)) L) (f : Nat) (fuel : Le (add kl80 (mul (tlen P) kl80)) f) :
+    RfExecRes B C W Cap K T L (rmLift T m p) P (klTLift u) (rmSuccessor T C B Cap L m p f) :=
+  @eq_symm RmOut (rmSuccessor T C B Cap L m p f) (rmExecute T C B Cap L (rmLift T m p) f)
+    (pick_f RmOut (leb (succ p) B) (rmout m (nsome (succ p))) (rmExecute T C B Cap L (rmLift T m p) f) (rf_succ_no B p pB))
+    (fun (o : RmOut) => RfExecRes B C W Cap K T L (rmLift T m p) P (klTLift u) o)
+    (rf_exec_step B C W Cap K T L g (rmLift T m p) P (klTLift u)
+      (rf_ready_fill B C W Cap K T m P (rmLiftF p) h lay hc kc
+        (rf_fill_fits W T m (rmLiftF p) (klTLift u) (lift_block T p m u (le_trans (add T kl80) B p lay pB) src) wu))
+      (lift_block T p m u (le_trans (add T kl80) B p lay pB) src) lay hc kc wl nm room f fuel)
