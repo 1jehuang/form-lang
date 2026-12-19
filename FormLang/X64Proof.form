@@ -1,0 +1,289 @@
+import X64
+
+# Port of FormLang/Backend/X64Proof.lean: a semantics for the x86-64 subset XI
+# over X86's MSt, and the correctness of the lowering `lowerA`.
+#
+# Representation (as X64.form): x86 register numbers and register/memory
+# values are BinNat `N`, Lean Nat equalities between them are value
+# equalities (`NEq x y`, i.e. `val x = val y`). Lean `Option` results are
+# monomorphic options. Restated definitions (same values as Lean's):
+# * `next i pc t` is `omap (intAdd pc) (nd i t)`: the relative offset `nd` of
+#   Lean's match, added to `pc` (Lean's `if zf then pc + o else pc + 1` is
+#   `pc + (if zf then o else 1)`).
+# * `wr (a - b)` (Lean `(Int.ofNat a - b) % 2^64`) is `wsub a b =
+#   lowK 64 (a + 2^64 b - b)`: the argument is nonnegative and congruent to
+#   `a - b` mod 2^64.
+# * `x % 8` is `lowK 3 x`, `256^o * x` is `shlK (8 o) x`, `x / 256^o` is
+#   `shrK (8 o) x`, so `getB w o k = lowK (8k) (shrK (8o) w)` (BinNat
+#   split_sound gives the Nat identities).
+# * Lean's `XSteps` inductive is its Church encoding (least relation closed
+#   under refl and step), with constructor lemmas xs_refl / xs_step.
+
+# ---------------------------------------------------------------------------
+# State.
+def XSt : Type := %type
+def mkXS : MSt -> Bit -> Bit -> Bit -> XSt := %ctor
+def xsRec : forall (C : XSt -> Type), (forall (m : MSt) (cf zf df : Bit), C (mkXS m cf zf df)) -> forall (t : XSt), C t := %rec
+def xsInd : forall (C : XSt -> Prop), (forall (m : MSt) (cf zf df : Bit), C (mkXS m cf zf df)) -> forall (t : XSt), C t := %rec
+def xm : XSt -> MSt := xsRec (fun (t : XSt) => MSt) (fun (m : MSt) (cf zf df : Bit) => m)
+def xcf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : MSt) (cf zf df : Bit) => cf)
+def xzf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : MSt) (cf zf df : Bit) => zf)
+def xdf : XSt -> Bit := xsRec (fun (t : XSt) => Bit) (fun (m : MSt) (cf zf df : Bit) => df)
+def wxm : XSt -> MSt -> XSt := fun (t : XSt) (m : MSt) => mkXS m (xcf t) (xzf t) (xdf t)
+def wflags : XSt -> Bit -> Bit -> XSt := fun (t : XSt) (cf zf : Bit) => mkXS (xm t) cf zf (xdf t)
+
+def xr : XSt -> N -> N := fun (t : XSt) (q : N) => mreg (xm t) q
+def xset : XSt -> N -> N -> XSt := fun (t : XSt) (q v : N) => wxm t (wMreg (xm t) (xupd (mreg (xm t)) q v))
+def x86 : XInsn -> XSt -> XSt := fun (i : XInsn) (t : XSt) => wxm t (scS (xstep i (xm t)))
+
+def N8 : N := n0 (n0 (n0 (n1 nz)))
+def u3 : Nat := three
+def wsub : N -> N -> N := fun (a b : N) => lowK u64 (nsub (nadd a (nmul W64 b)) b)
+def o8 : Nat -> Nat := fun (o : Nat) => mul o u8
+def gB : N -> N -> N -> N := fun (w o k : N) => lowK (o8 (val k)) (shrK (o8 (val o)) w)
+def pB : N -> N -> N -> N -> N := fun (w o k v : N) =>
+  nadd (nsub w (shlK (o8 (val o)) (gB w o k))) (shlK (o8 (val o)) (lowK (o8 (val k)) v))
+def cell : N -> N := fun (pa : N) => nsub pa (lowK u3 pa)
+
+def subLd : N -> N -> N -> XSt -> XSt := fun (k rd ra : N) (t : XSt) =>
+  xrRec (fun (r : XR) => XSt) (fun (o : ON) (tl : Tlb) (c : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => XSt)
+      (wxm t (wPsc (wMmem (wTlb (xm t) tl) m) (fillPsc (xm t) (xr t ra))))
+      (fun (pa : N) => wxm t (wDc (wPsc (wMmem (wTlb (wMreg (xm t) (xupd (mreg (xm t)) rd (gB (m (cell pa)) (lowK u3 pa) k))) tl) m)
+        (fillPsc (xm t) (xr t ra))) (dcAcc (xm t) (xr t ra) pa))) o)
+    (xlate (xm t) (xr t ra) no)
+def subSt : N -> N -> N -> XSt -> XSt := fun (k ra rs : N) (t : XSt) =>
+  xrRec (fun (r : XR) => XSt) (fun (o : ON) (tl : Tlb) (c : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => XSt)
+      (wxm t (wPsc (wMmem (wTlb (xm t) tl) m) (fillPsc (xm t) (xr t ra))))
+      (fun (pa : N) => wxm t (wDc (wPsc (wTlb (wMmem (xm t) (xupd m (cell pa) (pB (m (cell pa)) (lowK u3 pa) k (xr t rs)))) tl)
+        (fillPsc (xm t) (xr t ra))) (dcAcc (xm t) (xr t ra) pa))) o)
+    (xlate (xm t) (xr t ra) yes)
+
+def xexec1 : XI -> XSt -> XSt := fun (i : XI) (t : XSt) => xiRec (fun (i : XI) => XSt)
+  (fun (rd n : N) => x86 (imov rd n) t)
+  (fun (rd a b : N) => x86 (iaddr rd a b) t)
+  (fun (rd b j : N) => xset t rd (nadd (xr t b) (nmul N8 (xr t j))))
+  (fun (rd ra : N) => x86 (ild rd ra) t)
+  (fun (ra rs : N) => x86 (ist ra rs) t)
+  (fun (rd rs : N) => xset t rd (xr t rs))
+  (fun (rd : N) => wflags (xset t rd nz) no yes)
+  (fun (rd rs : N) => wflags (xset t rd (wsub (xr t rd) (xr t rs))) (notB (xle (xr t rs) (xr t rd))) (neq (wsub (xr t rd) (xr t rs)) nz))
+  (fun (rd rs : N) => pick XSt (xcf t) (xset t rd (xr t rs)) t)
+  (fun (r : N) => wflags t no (neq (xr t r) nz))
+  (fun (o : Int) => t)
+  (fun (o : Int) => t)
+  (fun (r : N) => x86 (ist RSP r) (xset t RSP (nsub (xr t RSP) N8)))
+  (fun (r : N) => xset (x86 (ild r RSP) t) RSP (nadd (xr t RSP) N8))
+  (xset t RSP (nadd (xr t RSP) N8))
+  t
+  (fun (k rd ra : N) => subLd k rd ra t)
+  (fun (k ra rs : N) => subSt k ra rs t)
+  i
+
+# Next pc as an offset; `ret` leaves the code image.
+def OI : Type := %type
+def oinone : OI := %ctor
+def oisome : Int -> OI := %ctor
+def oiRec : forall (C : OI -> Type), C oinone -> (forall (x : Int), C (oisome x)) -> forall (o : OI), C o := %rec
+def oiInd : forall (C : OI -> Prop), C oinone -> (forall (x : Int), C (oisome x)) -> forall (o : OI), C o := %rec
+def omap : (Int -> Int) -> OI -> OI := fun (f : Int -> Int) => oiRec (fun (o : OI) => OI) oinone (fun (x : Int) => oisome (f x))
+def oiget : OI -> Int := oiRec (fun (o : OI) => Int) ione (fun (x : Int) => x)
+def nd : XI -> XSt -> OI := fun (i : XI) (t : XSt) => xiRec (fun (i : XI) => OI)
+  (fun (rd n : N) => oisome ione) (fun (rd a b : N) => oisome ione) (fun (rd b j : N) => oisome ione)
+  (fun (rd ra : N) => oisome ione) (fun (ra rs : N) => oisome ione) (fun (rd rs : N) => oisome ione)
+  (fun (rd : N) => oisome ione) (fun (rd rs : N) => oisome ione) (fun (rd rs : N) => oisome ione)
+  (fun (r : N) => oisome ione) (fun (o : Int) => oisome (pick Int (xzf t) o ione)) (fun (o : Int) => oisome o)
+  (fun (r : N) => oisome ione) (fun (r : N) => oisome ione) oinone (oisome ione)
+  (fun (k rd ra : N) => oisome ione) (fun (k ra rs : N) => oisome ione) i
+def next : XI -> Int -> XSt -> OI := fun (i : XI) (pc : Int) (t : XSt) => omap (intAdd pc) (nd i t)
+
+def OXI : Type := %type
+def oxnone : OXI := %ctor
+def oxsome : XI -> OXI := %ctor
+def oxRec : forall (C : OXI -> Type), C oxnone -> (forall (i : XI), C (oxsome i)) -> forall (o : OXI), C o := %rec
+def oxget : XI -> OXI -> XI := fun (d : XI) => oxRec (fun (o : OXI) => XI) d (fun (i : XI) => i)
+def xget : XL -> Nat -> OXI := xlRec (fun (l : XL) => Nat -> OXI) (fun (n : Nat) => oxnone)
+  (fun (x : XI) (t : XL) (r : Nat -> OXI) (n : Nat) => natRec (fun (m : Nat) => OXI) (oxsome x) (fun (m : Nat) (u : OXI) => r m) n)
+def fetchX : XL -> Int -> OXI := fun (P : XL) (pc : Int) => pick OXI (nonneg pc) (xget P (toNat pc)) oxnone
+
+# Execution; the Nat counts retired instructions (Church encoding).
+def XRel : Type := Int -> XSt -> Int -> XSt -> Nat -> Prop
+def XClosed : XL -> XRel -> Prop := fun (P : XL) (R : XRel) =>
+  And (forall (pc : Int) (t : XSt), R pc t pc t zero)
+    (forall (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat),
+      Eq OXI (fetchX P pc) (oxsome i) -> Eq OI (next i pc t) (oisome pc1) -> R pc1 (xexec1 i t) pc2 t2 n -> R pc t pc2 t2 (succ n))
+def XSteps : XL -> XRel := fun (P : XL) (a : Int) (t : XSt) (b : Int) (t2 : XSt) (n : Nat) =>
+  forall (R : XRel), XClosed P R -> R a t b t2 n
+
+def XRefl : XRel -> Prop := fun (R : XRel) => forall (pc : Int) (t : XSt), R pc t pc t zero
+def XStepC : XL -> XRel -> Prop := fun (P : XL) (R : XRel) => forall (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat),
+  Eq OXI (fetchX P pc) (oxsome i) -> Eq OI (next i pc t) (oisome pc1) -> R pc1 (xexec1 i t) pc2 t2 n -> R pc t pc2 t2 (succ n)
+theorem xc_refl (P : XL) (R : XRel) (h : XClosed P R) : XRefl R := @and_left (XRefl R) (XStepC P R) h
+theorem xc_step (P : XL) (R : XRel) (h : XClosed P R) : XStepC P R := @and_right (XRefl R) (XStepC P R) h
+theorem xs_refl (P : XL) (pc : Int) (t : XSt) : XSteps P pc t pc t zero :=
+  fun (R : XRel) (h : XClosed P R) => xc_refl P R h pc t
+theorem xs_step {P : XL} {pc : Int} {t : XSt} {i : XI} {pc1 pc2 : Int} {t2 : XSt} {n : Nat}
+    (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (h : XSteps P pc1 (xexec1 i t) pc2 t2 n) :
+    XSteps P pc t pc2 t2 (succ n) :=
+  fun (R : XRel) (c : XClosed P R) => xc_step P R c pc t i pc1 pc2 t2 n hf hn (h R c)
+
+def TransM : XL -> XRel := fun (P : XL) (a : Int) (t : XSt) (b : Int) (t2 : XSt) (n : Nat) =>
+  forall (c : Int) (t3 : XSt) (m : Nat), XSteps P b t2 c t3 m -> XSteps P a t c t3 (add n m)
+theorem trans_closed (P : XL) : XClosed P (TransM P) :=
+  @and_intro (XRefl (TransM P)) (XStepC P (TransM P))
+    (fun (pc : Int) (t : XSt) (c : Int) (t3 : XSt) (m : Nat) (h : XSteps P pc t c t3 m) =>
+      @eq_subst Nat m (add zero m) (fun (z : Nat) => XSteps P pc t c t3 z) (@eq_symm Nat (add zero m) m (nat_zero_add m)) h)
+    (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat)
+         (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : TransM P pc1 (xexec1 i t) pc2 t2 n)
+         (c : Int) (t3 : XSt) (m : Nat) (h2 : XSteps P pc2 t2 c t3 m) =>
+      @eq_subst Nat (succ (add n m)) (add (succ n) m) (fun (z : Nat) => XSteps P pc t c t3 z)
+        (@eq_symm Nat (add (succ n) m) (succ (add n m)) (nat_succ_add n m))
+        (@xs_step P pc t i pc1 c t3 (add n m) hf hn (ih c t3 m h2)))
+theorem xs_trans {P : XL} {a b c : Int} {t1 t2 t3 : XSt} {n m : Nat}
+    (h1 : XSteps P a t1 b t2 n) (h2 : XSteps P b t2 c t3 m) : XSteps P a t1 c t3 (add n m) :=
+  h1 (TransM P) (trans_closed P) c t3 m h2
+
+theorem xs_one {P : XL} {pc pc1 : Int} {t : XSt} {i : XI}
+    (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) : XSteps P pc t pc1 (xexec1 i t) one :=
+  @xs_step P pc t i pc1 pc1 (xexec1 i t) zero hf hn (xs_refl P pc1 (xexec1 i t))
+
+# ---------------------------------------------------------------------------
+# Relative control transfer: code placed after a prefix runs the same.
+def IsSomeX : OXI -> Prop := oxRec (fun (o : OXI) => Prop) Falsity (fun (i : XI) => Truth)
+def IsSomeI : OI -> Prop := oiRec (fun (o : OI) => Prop) Falsity (fun (i : Int) => Truth)
+theorem oxnone_ne {i : XI} (e : Eq OXI oxnone (oxsome i)) : Falsity := @eq_symm OXI oxnone (oxsome i) e IsSomeX truth
+theorem oinone_ne {x : Int} (e : Eq OI oinone (oisome x)) : Falsity := @eq_symm OI oinone (oisome x) e IsSomeI truth
+theorem oisome_inj {x y : Int} (e : Eq OI (oisome x) (oisome y)) : Eq Int x y := @eq_congr OI Int (oisome x) (oisome y) oiget e
+
+def XGA : XL -> XL -> Prop := fun (P Q : XL) => forall (k : Nat), Eq OXI (xget (xlapp Q P) (add (xllen Q) k)) (xget P k)
+theorem xget_app (P : XL) : forall (Q : XL), XGA P Q :=
+  xlInd (XGA P)
+    (fun (k : Nat) => @eq_subst Nat k (add zero k) (fun (z : Nat) => Eq OXI (xget P z) (xget P k)) (@eq_symm Nat (add zero k) k (nat_zero_add k)) (eq_refl (xget P k)))
+    (fun (x : XI) (Q : XL) (ih : XGA P Q) (k : Nat) =>
+      @eq_subst Nat (succ (add (xllen Q) k)) (add (succ (xllen Q)) k) (fun (z : Nat) => Eq OXI (xget (xlcons x (xlapp Q P)) z) (xget P k))
+        (@eq_symm Nat (add (succ (xllen Q)) k) (succ (add (xllen Q) k)) (nat_succ_add (xllen Q) k)) (ih k))
+
+def FShift : XL -> XL -> XI -> Int -> Prop := fun (P Q : XL) (i : XI) (pc : Int) =>
+  Eq OXI (fetchX P pc) (oxsome i) -> Eq OXI (fetchX (xlapp Q P) (intAdd (ofNat (xllen Q)) pc)) (oxsome i)
+theorem fetch_shift (P Q : XL) (i : XI) : forall (pc : Int), FShift P Q i pc :=
+  intInd (FShift P Q i)
+    (fun (k : Nat) (h : Eq OXI (xget P k) (oxsome i)) =>
+      @eq_trans OXI (xget (xlapp Q P) (add (xllen Q) k)) (xget P k) (oxsome i) (xget_app P Q k) h)
+    (fun (k : Nat) (h : Eq OXI oxnone (oxsome i)) => oxnone_ne h (Eq OXI (fetchX (xlapp Q P) (intAdd (ofNat (xllen Q)) (negSucc k))) (oxsome i)))
+
+def NShift : Int -> Int -> Int -> OI -> Prop := fun (L pc pc1 : Int) (w : OI) =>
+  Eq OI (omap (intAdd pc) w) (oisome pc1) -> Eq OI (omap (intAdd (intAdd L pc)) w) (oisome (intAdd L pc1))
+theorem next_shift (L pc pc1 : Int) : forall (w : OI), NShift L pc pc1 w :=
+  oiInd (NShift L pc pc1)
+    (fun (h : Eq OI oinone (oisome pc1)) => oinone_ne h (Eq OI oinone (oisome (intAdd L pc1))))
+    (fun (o : Int) (h : Eq OI (oisome (intAdd pc o)) (oisome pc1)) =>
+      @eq_congr Int OI (intAdd (intAdd L pc) o) (intAdd L pc1) oisome
+        (@eq_trans Int (intAdd (intAdd L pc) o) (intAdd L (intAdd pc o)) (intAdd L pc1) (int_add_assoc L pc o)
+          (@eq_congr Int Int (intAdd pc o) pc1 (intAdd L) (oisome_inj h))))
+
+def ShiftM : XL -> XL -> XRel := fun (P Q : XL) (a : Int) (t : XSt) (b : Int) (t2 : XSt) (n : Nat) =>
+  XSteps (xlapp Q P) (intAdd (ofNat (xllen Q)) a) t (intAdd (ofNat (xllen Q)) b) t2 n
+theorem shift_closed (P Q : XL) : XClosed P (ShiftM P Q) :=
+  @and_intro (XRefl (ShiftM P Q)) (XStepC P (ShiftM P Q))
+    (fun (pc : Int) (t : XSt) => xs_refl (xlapp Q P) (intAdd (ofNat (xllen Q)) pc) t)
+    (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat)
+         (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : ShiftM P Q pc1 (xexec1 i t) pc2 t2 n) =>
+      @xs_step (xlapp Q P) (intAdd (ofNat (xllen Q)) pc) t i (intAdd (ofNat (xllen Q)) pc1) (intAdd (ofNat (xllen Q)) pc2) t2 n
+        (fetch_shift P Q i pc hf) (next_shift (ofNat (xllen Q)) pc pc1 (nd i t) hn) ih)
+# XSteps.shift
+theorem xs_shift {P : XL} {a b : Int} {t t2 : XSt} {n : Nat} (Q : XL) (h : XSteps P a t b t2 n) :
+    XSteps (xlapp Q P) (intAdd (ofNat (xllen Q)) a) t (intAdd (ofNat (xllen Q)) b) t2 n :=
+  h (ShiftM P Q) (shift_closed P Q)
+
+# ---------------------------------------------------------------------------
+# State lemmas.
+def xsetM : XSt -> N -> N -> XSt := fun (t : XSt) (p v : N) => wxm t (wMmem (xm t) (xupd (mmem (xm t)) p v))
+theorem set_r (t : XSt) (q v p : N) : Eq N (xr (xset t q v) p) (pick N (neq p q) v (xr t p)) := eq_refl (xr (xset t q v) p)
+theorem set_mem (t : XSt) (q v : N) : Eq Mem (mmem (xm (xset t q v))) (mmem (xm t)) := eq_refl (mmem (xm t))
+theorem set_cpl (t : XSt) (q v : N) : Eq N (cpl (xm (xset t q v))) (cpl (xm t)) := eq_refl (cpl (xm t))
+theorem set_cf (t : XSt) (q v : N) : Eq Bit (xcf (xset t q v)) (xcf t) := eq_refl (xcf t)
+theorem set_zf (t : XSt) (q v : N) : Eq Bit (xzf (xset t q v)) (xzf t) := eq_refl (xzf t)
+theorem set_df (t : XSt) (q v : N) : Eq Bit (xdf (xset t q v)) (xdf t) := eq_refl (xdf t)
+theorem setM_r (t : XSt) (p v q : N) : Eq N (xr (xsetM t p v) q) (xr t q) := eq_refl (xr t q)
+theorem setM_mem (t : XSt) (p v : N) : Eq Mem (mmem (xm (xsetM t p v))) (xupd (mmem (xm t)) p v) := eq_refl (xupd (mmem (xm t)) p v)
+theorem setM_cf (t : XSt) (p v : N) : Eq Bit (xcf (xsetM t p v)) (xcf t) := eq_refl (xcf t)
+theorem setM_df (t : XSt) (p v : N) : Eq Bit (xdf (xsetM t p v)) (xdf t) := eq_refl (xdf t)
+theorem setM_cpl (t : XSt) (p v : N) : Eq N (cpl (xm (xsetM t p v))) (cpl (xm t)) := eq_refl (cpl (xm t))
+
+theorem x86_mov (rd n : N) (t : XSt) : Eq XSt (x86 (imov rd n) t) (xset t rd n) := eq_refl (xset t rd n)
+theorem x86_add (rd a b : N) (t : XSt) : Eq XSt (x86 (iaddr rd a b) t) (xset t rd (nadd (xr t a) (xr t b))) :=
+  eq_refl (xset t rd (nadd (xr t a) (xr t b)))
+
+# The kernel direct-map test `b = KBASE <= va` and `u = isUser` as parameters:
+# xstepLd/xstepSt/subLd/subSt are these at b, u (eq_refl), and reduce to a
+# register or memory write at b = yes, u = no.
+def xlB : Bit -> Bit -> MSt -> N -> Bit -> XR := fun (b u : Bit) (s : MSt) (va : N) (wr : Bit) =>
+  pick XR b (mkXR (pick ON u onn (osn (xsub va KBASE))) (tlb s) zero (mmem s))
+    (pick XR (hitOk s va wr) (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr))
+def fpB : Bit -> MSt -> N -> Psc := fun (b : Bit) (s : MSt) (va : N) =>
+  pick Psc b (psc s)
+    (fun (q k key : N) => pick OP (andB (neq q (pcid s)) (andB (xle k (ofU two)) (neq key (pkey va (val k)))))
+      (opRec (fun (o : OP) => OP) (psc s q k key) (fun (p : PE) => psome p) (pre (mmem s) va (val k) three (root s) yes yes no))
+      (psc s q k key))
+def dcB : Bit -> MSt -> N -> Dc := fun (b : Bit) (s : MSt) (pa : N) => pick Dc b (dc s) (dupd (dc s) (cset pa) (osn (ctag pa)))
+def dmB : Bit -> MSt -> N -> Nat := fun (b : Bit) (s : MSt) (pa : N) => pick Nat b zero (dmissOf (dc s) pa)
+
+def ldB : Bit -> Bit -> N -> N -> MSt -> SC := fun (b u : Bit) (rd ra : N) (s : MSt) =>
+  xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fpB b s (mreg s ra))) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fpB b s (mreg s ra))) (dcB b s pa))
+        (cadd (cv one one one zero zero w zero zero) (cd (dmB b s pa)))) o) (xlB b u s (mreg s ra) no)
+def stB : Bit -> Bit -> N -> N -> MSt -> SC := fun (b u : Bit) (ra rs : N) (s : MSt) =>
+  xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fpB b s (mreg s ra))) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fpB b s (mreg s ra))) (dcB b s pa))
+        (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dmB b s pa)))) o) (xlB b u s (mreg s ra) yes)
+def sldB : Bit -> Bit -> N -> N -> N -> XSt -> XSt := fun (b u : Bit) (k rd ra : N) (t : XSt) =>
+  xrRec (fun (r : XR) => XSt) (fun (o : ON) (tl : Tlb) (c : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => XSt)
+      (wxm t (wPsc (wMmem (wTlb (xm t) tl) m) (fpB b (xm t) (xr t ra))))
+      (fun (pa : N) => wxm t (wDc (wPsc (wMmem (wTlb (wMreg (xm t) (xupd (mreg (xm t)) rd (gB (m (cell pa)) (lowK u3 pa) k))) tl) m)
+        (fpB b (xm t) (xr t ra))) (dcB b (xm t) pa))) o)
+    (xlB b u (xm t) (xr t ra) no)
+def sstB : Bit -> Bit -> N -> N -> N -> XSt -> XSt := fun (b u : Bit) (k ra rs : N) (t : XSt) =>
+  xrRec (fun (r : XR) => XSt) (fun (o : ON) (tl : Tlb) (c : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => XSt)
+      (wxm t (wPsc (wMmem (wTlb (xm t) tl) m) (fpB b (xm t) (xr t ra))))
+      (fun (pa : N) => wxm t (wDc (wPsc (wTlb (wMmem (xm t) (xupd m (cell pa) (pB (m (cell pa)) (lowK u3 pa) k (xr t rs)))) tl)
+        (fpB b (xm t) (xr t ra))) (dcB b (xm t) pa))) o)
+    (xlB b u (xm t) (xr t ra) yes)
+
+theorem ld_gen (rd ra : N) (s : MSt) : Eq SC (xstepLd rd ra s) (ldB (xle KBASE (mreg s ra)) (isUser s) rd ra s) := eq_refl (xstepLd rd ra s)
+theorem st_gen (ra rs : N) (s : MSt) : Eq SC (xstepSt ra rs s) (stB (xle KBASE (mreg s ra)) (isUser s) ra rs s) := eq_refl (xstepSt ra rs s)
+
+# Lean `t.m.cpl ≠ 3`.
+def Sup : XSt -> Prop := fun (t : XSt) => Not (NEq (cpl (xm t)) n3)
+theorem user_no (s : MSt) (hc : Not (NEq (cpl s) n3)) : Eq Bit (isUser s) no :=
+  bit_case (isUser s) (Eq Bit (isUser s) no)
+    (fun (hy : Holds (isUser s)) => hc (neq_sound (cpl s) n3 hy) (Eq Bit (isUser s) no))
+    (fun (hn : Same (isUser s) no) => hn)
+
+theorem bu_rw {A : Type} (G : Bit -> Bit -> A) (b u : Bit) (hb : Eq Bit b yes) (hu : Eq Bit u no) : Eq A (G b u) (G yes no) :=
+  @eq_subst Bit no u (fun (z : Bit) => Eq A (G b z) (G yes no)) (@eq_symm Bit u no hu)
+    (@eq_subst Bit yes b (fun (z : Bit) => Eq A (G z no) (G yes no)) (@eq_symm Bit b yes hb) (eq_refl (G yes no)))
+
+# `X86.step` load in the direct map: a register write, nothing else.
+theorem x86_ld {rd ra : N} {t : XSt} (h : Holds (xle KBASE (xr t ra))) (hc : Sup t) :
+    Eq XSt (x86 (ild rd ra) t) (xset t rd (mmem (xm t) (xsub (xr t ra) KBASE))) :=
+  bu_rw (fun (b u : Bit) => wxm t (scS (ldB b u rd ra (xm t)))) (xle KBASE (xr t ra)) (isUser (xm t)) h (user_no (xm t) hc)
+# `X86.step` store in the direct map: one memory word, nothing else.
+theorem x86_st {ra rs : N} {t : XSt} (h : Holds (xle KBASE (xr t ra))) (hc : Sup t) :
+    Eq XSt (x86 (ist ra rs) t) (xsetM t (xsub (xr t ra) KBASE) (xr t rs)) :=
+  bu_rw (fun (b u : Bit) => wxm t (scS (stB b u ra rs (xm t)))) (xle KBASE (xr t ra)) (isUser (xm t)) h (user_no (xm t) hc)
+# Sub-word load in the direct map: a register write, nothing else.
+theorem subLd_dm {k rd ra : N} {t : XSt} (h : Holds (xle KBASE (xr t ra))) (hc : Sup t) :
+    Eq XSt (subLd k rd ra t) (xset t rd (gB (mmem (xm t) (cell (xsub (xr t ra) KBASE))) (lowK u3 (xsub (xr t ra) KBASE)) k)) :=
+  bu_rw (fun (b u : Bit) => sldB b u k rd ra t) (xle KBASE (xr t ra)) (isUser (xm t)) h (user_no (xm t) hc)
+# Sub-word store in the direct map: one memory cell, nothing else.
+theorem subSt_dm {k ra rs : N} {t : XSt} (h : Holds (xle KBASE (xr t ra))) (hc : Sup t) :
+    Eq XSt (subSt k ra rs t) (xsetM t (cell (xsub (xr t ra) KBASE))
+      (pB (mmem (xm t) (cell (xsub (xr t ra) KBASE))) (lowK u3 (xsub (xr t ra) KBASE)) k (xr t rs))) :=
+  bu_rw (fun (b u : Bit) => sstB b u k ra rs t) (xle KBASE (xr t ra)) (isUser (xm t)) h (user_no (xm t) hc)
