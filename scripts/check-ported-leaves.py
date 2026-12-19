@@ -128,6 +128,13 @@ GATES = [
      'def ipN36 : Nat := val (n0 (n0 (n1 (n0 (n0 (n1 nz))))))',
      'def ipN36 : Nat := val (n1 (n1 (n0 (n0 (n0 (n1 nz))))))',
      'ip_execute'),
+    ('ArchBootCarve',
+     ['bc_preserve', 'bc_eager_fit', 'bc_eager_miss', 'bc_evaluate', 'bc_checked', 'bc_exact', 'bc_unique',
+      'bc_selected_guarded', 'bc_comparison', 'bc_allocator_exact', 'bc_ex_price'],
+     # The eager miss is claimed to retire 6 instructions instead of 7.
+     'pick Cost fit hitCost (bcPlanRec (fun (x : BcPlan) => Cost) (mk seven two',
+     'pick Cost fit hitCost (bcPlanRec (fun (x : BcPlan) => Cost) (mk six two',
+     'bc_eager_miss'),
 ]
 
 if __name__ == '__main__':

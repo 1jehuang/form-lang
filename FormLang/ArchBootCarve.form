@@ -1,0 +1,149 @@
+import ArchSynthesis
+import NatKCarve
+
+# Port of FormLang/Architecture/BootCarve.lean: synthesize the cursor load
+# placement for the boot region allocator. The fit label describes the input,
+# never a compile-time assumption about a call.
+# Encoding: Lean's Family is passed as fields (as in ArchBootDispatch).
+# `Separate` is BcSep, the conjunction of NatKCarve's six hypotheses
+# (sr so sf ro rf oflag). Lean `decide (r2 <= remaining s) = fit` is
+# `Eq Bit (leb r2 (kcRemaining s)) fit` and `if fit then Success else Failure`
+# is `pick Prop fit`. `selected` is the head of `common`, defaulting to
+# bcEager on the empty list where Lean discharges emptiness by `simp [unique]`;
+# bc_selected_guarded shows the head is taken. Names carry a bc/Bc prefix.
+# Status: preserve PROVED, eager_eval PROVED, evaluate PROVED, unique PROVED,
+# comparison PROVED, allocator_exact PROVED. No OPEN items, no axioms.
+
+def BcPlan : Type := %type
+def bcEager : BcPlan := %ctor
+def bcGuarded : BcPlan := %ctor
+def bcPlanRec : forall (C : BcPlan -> Type), C bcEager -> C bcGuarded -> forall (p : BcPlan), C p := %rec
+def bcPlanInd : forall (C : BcPlan -> Prop), C bcEager -> C bcGuarded -> forall (p : BcPlan), C p := %rec
+def bcPlanEq : BcPlan -> BcPlan -> Bit := fun (p q : BcPlan) =>
+  bcPlanRec (fun (x : BcPlan) => Bit) (bcPlanRec (fun (y : BcPlan) => Bit) yes no q) (bcPlanRec (fun (y : BcPlan) => Bit) no yes q) p
+
+def bcPre : Stmt := sseq checkCode (sbasic (ld kcN18 zero))
+def bcEagerArm : Stmt := commitCode (sbasic (st three kcN18))
+def bcProgram : BcPlan -> Stmt := fun (p : BcPlan) =>
+  bcPlanRec (fun (x : BcPlan) => Stmt) (sseq bcPre (sifz kcN17 bcEagerArm noCode)) kcCarve p
+
+def BcSep : MSt -> Prop := fun (s : MSt) => And (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))))
+def bcEnabled : MSt -> Bit -> Prop := fun (s : MSt) (fit : Bit) => Eq Bit (leb (sregs s two) (kcRemaining s)) fit
+def bcNext : MSt -> Bit -> MSt -> Cost -> Prop := fun (s : MSt) (fit : Bit) (t : MSt) (c : Cost) =>
+  And (KcPreserved s t) (pick Prop fit (KcSuccess s t) (KcFailure s t))
+def bcView : MSt -> MSt := fun (s : MSt) => s
+
+theorem bc_preserve : SpecPreserve MSt Bit bcEnabled bcNext BcSep :=
+  fun (s : MSt) (fit : Bit) (t : MSt) (c : Cost) (hs : BcSep s) (ha : bcEnabled s fit) (hn : bcNext s fit t c) =>
+    (fun (pres : KcPreserved s t) => (@and_intro (Not (Eq Nat (sregs t zero) (sregs t one))) (And (Not (Eq Nat (sregs t zero) (sregs t three))) (And (Not (Eq Nat (sregs t zero) (sregs t four))) (And (Not (Eq Nat (sregs t one) (sregs t three))) (And (Not (Eq Nat (sregs t one) (sregs t four))) (Not (Eq Nat (sregs t three) (sregs t four))))))) (fun (q : Eq Nat (sregs t zero) (sregs t one)) => (@and_left (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) hs) (@eq_trans Nat (sregs s zero) (sregs t zero) (sregs s one) (@eq_symm Nat (sregs t zero) (sregs s zero) (pres zero (@or_inl (Lt zero kcN16) (Lt kcN18 zero) decide))) (@eq_trans Nat (sregs t zero) (sregs t one) (sregs s one) q (pres one (@or_inl (Lt one kcN16) (Lt kcN18 one) decide))))) (@and_intro (Not (Eq Nat (sregs t zero) (sregs t three))) (And (Not (Eq Nat (sregs t zero) (sregs t four))) (And (Not (Eq Nat (sregs t one) (sregs t three))) (And (Not (Eq Nat (sregs t one) (sregs t four))) (Not (Eq Nat (sregs t three) (sregs t four)))))) (fun (q : Eq Nat (sregs t zero) (sregs t three)) => (@and_left (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) hs)) (@eq_trans Nat (sregs s zero) (sregs t zero) (sregs s three) (@eq_symm Nat (sregs t zero) (sregs s zero) (pres zero (@or_inl (Lt zero kcN16) (Lt kcN18 zero) decide))) (@eq_trans Nat (sregs t zero) (sregs t three) (sregs s three) q (pres three (@or_inl (Lt three kcN16) (Lt kcN18 three) decide))))) (@and_intro (Not (Eq Nat (sregs t zero) (sregs t four))) (And (Not (Eq Nat (sregs t one) (sregs t three))) (And (Not (Eq Nat (sregs t one) (sregs t four))) (Not (Eq Nat (sregs t three) (sregs t four))))) (fun (q : Eq Nat (sregs t zero) (sregs t four)) => (@and_left (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) hs))) (@eq_trans Nat (sregs s zero) (sregs t zero) (sregs s four) (@eq_symm Nat (sregs t zero) (sregs s zero) (pres zero (@or_inl (Lt zero kcN16) (Lt kcN18 zero) decide))) (@eq_trans Nat (sregs t zero) (sregs t four) (sregs s four) q (pres four (@or_inl (Lt four kcN16) (Lt kcN18 four) decide))))) (@and_intro (Not (Eq Nat (sregs t one) (sregs t three))) (And (Not (Eq Nat (sregs t one) (sregs t four))) (Not (Eq Nat (sregs t three) (sregs t four)))) (fun (q : Eq Nat (sregs t one) (sregs t three)) => (@and_left (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) hs)))) (@eq_trans Nat (sregs s one) (sregs t one) (sregs s three) (@eq_symm Nat (sregs t one) (sregs s one) (pres one (@or_inl (Lt one kcN16) (Lt kcN18 one) decide))) (@eq_trans Nat (sregs t one) (sregs t three) (sregs s three) q (pres three (@or_inl (Lt three kcN16) (Lt kcN18 three) decide))))) (@and_intro (Not (Eq Nat (sregs t one) (sregs t four))) (Not (Eq Nat (sregs t three) (sregs t four))) (fun (q : Eq Nat (sregs t one) (sregs t four)) => (@and_left (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))) (@and_right (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) hs))))) (@eq_trans Nat (sregs s one) (sregs t one) (sregs s four) (@eq_symm Nat (sregs t one) (sregs s one) (pres one (@or_inl (Lt one kcN16) (Lt kcN18 one) decide))) (@eq_trans Nat (sregs t one) (sregs t four) (sregs s four) q (pres four (@or_inl (Lt four kcN16) (Lt kcN18 four) decide))))) (fun (q : Eq Nat (sregs t three) (sregs t four)) => (@and_right (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))) (@and_right (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) hs))))) (@eq_trans Nat (sregs s three) (sregs t three) (sregs s four) (@eq_symm Nat (sregs t three) (sregs s three) (pres three (@or_inl (Lt three kcN16) (Lt kcN18 three) decide))) (@eq_trans Nat (sregs t three) (sregs t four) (sregs s four) q (pres four (@or_inl (Lt four kcN16) (Lt kcN18 four) decide)))))))))))
+      (@and_left (KcPreserved s t) (pick Prop fit (KcSuccess s t) (KcFailure s t)) hn)
+
+def bcPrice : BcPlan -> Bit -> Cost := fun (p : BcPlan) (fit : Bit) =>
+  pick Cost fit hitCost (bcPlanRec (fun (x : BcPlan) => Cost) (mk seven two one two zero) missCost p)
+
+def BcEvR : BcPlan -> Bit -> MSt -> Prop := fun (p : BcPlan) (fit : Bit) (s : MSt) =>
+  Ex MSt (fun (t : MSt) => And (Eval (bcProgram p) s t (bcPrice p fit)) (bcNext s fit t (bcPrice p fit)))
+
+theorem bc_lt_of_no (s : MSt) (h : Same (leb (sregs s two) (kcRemaining s)) no) : Lt (kcRemaining s) (sregs s two) :=
+  lt_or_le (kcRemaining s) (sregs s two) (Lt (kcRemaining s) (sregs s two)) (fun (l : Lt (kcRemaining s) (sregs s two)) => l)
+    (fun (g : Le (sregs s two) (kcRemaining s)) => holds_no (h (fun (b : Bit) => Holds b) g) (Lt (kcRemaining s) (sregs s two)))
+
+def bcMissT : MSt -> MSt := fun (s : MSt) => srun noCode (srun bcPre s)
+
+theorem bc_eager_fit (s : MSt) (d : BcSep s) (fit : Le (sregs s two) (kcRemaining s)) : BcEvR bcEager yes s :=
+  @ex_intro MSt (fun (t : MSt) => And (Eval (bcProgram bcEager) s t (bcPrice bcEager yes)) (bcNext s yes t (bcPrice bcEager yes))) (kcCommitted s)
+    (@and_intro (Eval (bcProgram bcEager) s (kcCommitted s) hitCost) (bcNext s yes (kcCommitted s) hitCost)
+      (@eval_seq bcPre (sifz kcN17 bcEagerArm noCode) s (srun bcPre s) (kcCommitted s) (scost bcPre) (costAdd brC (scost bcEagerArm))
+        (straight_eval bcPre (eq_refl yes) s)
+        (@eval_ifz_z kcN17 bcEagerArm noCode (srun bcPre s) (kcCommitted s) (scost bcEagerArm) (sub_eq_zero (kcRemaining s) (sregs s two) fit)
+          (straight_eval bcEagerArm (eq_refl yes) (srun bcPre s))))
+      (@and_intro (KcPreserved s (kcCommitted s)) (KcSuccess s (kcCommitted s)) (committed_pres s) (committed_succ s (@and_left (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d) (@and_left (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d)) (@and_left (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d))) (@and_left (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d)))) (@and_left (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))) (@and_right (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d))))) (@and_right (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))) (@and_right (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d))))))))
+
+theorem bc_eager_miss (s : MSt) (miss : Lt (kcRemaining s) (sregs s two)) : BcEvR bcEager no s :=
+  @ex_intro MSt (fun (t : MSt) => And (Eval (bcProgram bcEager) s t (bcPrice bcEager no)) (bcNext s no t (bcPrice bcEager no))) (bcMissT s)
+    (@and_intro (Eval (bcProgram bcEager) s (bcMissT s) (mk seven two one two zero)) (bcNext s no (bcMissT s) (mk seven two one two zero))
+      (@eval_seq bcPre (sifz kcN17 bcEagerArm noCode) s (srun bcPre s) (bcMissT s) (scost bcPre) (costAdd (costAdd brC (scost noCode)) brC)
+        (straight_eval bcPre (eq_refl yes) s)
+        (@eval_ifz_nz kcN17 bcEagerArm noCode (srun bcPre s) (bcMissT s) (scost noCode)
+          (fun (hz : Eq Nat (natSub (sregs s two) (kcRemaining s)) zero) =>
+            not_lt_le (kcRemaining s) (sregs s two) miss
+              (@eq_subst Nat (add (natSub (sregs s two) (kcRemaining s)) (kcRemaining s)) (kcRemaining s) (fun (z : Nat) => Le (sregs s two) z)
+                (@eq_trans Nat (add (natSub (sregs s two) (kcRemaining s)) (kcRemaining s)) (add zero (kcRemaining s)) (kcRemaining s)
+                  (@eq_congr Nat Nat (natSub (sregs s two) (kcRemaining s)) zero (fun (z : Nat) => add z (kcRemaining s)) hz) (zero_add (kcRemaining s)))
+                (le_sub_add (sregs s two) (kcRemaining s))) Falsity)
+          (straight_eval noCode (eq_refl yes) (srun bcPre s))))
+      (@and_intro (KcPreserved s (bcMissT s)) (KcFailure s (bcMissT s))
+        (fun (i : Nat) (hi : KcScratch i) =>
+          @eq_trans Nat (upd (upd (kcChecked s) kcN18 (kcStart s)) kcN17 zero i) (upd (kcChecked s) kcN18 (kcStart s) i) (sregs s i)
+            (kc_read_other (upd (kcChecked s) kcN18 (kcStart s)) kcN17 zero i (kc_out_k kcN17 i ns17 hi))
+          (@eq_trans Nat (upd (kcChecked s) kcN18 (kcStart s) i) (kcChecked s i) (sregs s i)
+            (kc_read_other (kcChecked s) kcN18 (kcStart s) i (kc_out_k kcN18 i ns18 hi))
+          (@eq_trans Nat (kcChecked s i) (upd (sregs s) kcN16 (kcRemaining s) i) (sregs s i)
+            (kc_read_other (upd (sregs s) kcN16 (kcRemaining s)) kcN17 (natSub (sregs s two) (kcRemaining s)) i (kc_out_k kcN17 i ns17 hi))
+            (kc_read_other (sregs s) kcN16 (kcRemaining s) i (kc_out_k kcN16 i ns16 hi)))))
+        (eq_refl (upd (smem s) (sregs s four) zero))))
+
+# Lean `evaluate` (c = price p fit is folded into the Eval cost).
+theorem bc_evaluate (p : BcPlan) (s : MSt) (fit : Bit) (d : BcSep s) (ha : bcEnabled s fit) : BcEvR p fit s :=
+  bit_cases fit (BcEvR p fit s)
+    (fun (hy : Same fit yes) =>
+      have le : Le (sregs s two) (kcRemaining s) := @eq_trans Bit (leb (sregs s two) (kcRemaining s)) fit yes ha hy;
+      @eq_symm Bit fit yes hy (fun (b : Bit) => BcEvR p b s)
+        (bcPlanInd (fun (q : BcPlan) => BcEvR q yes s) (bc_eager_fit s d le) (carve_fit s (@and_left (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d) (@and_left (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d)) (@and_left (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d))) (@and_left (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d)))) (@and_left (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))) (@and_right (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d))))) (@and_right (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))) (@and_right (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four)))))) (@and_right (Not (Eq Nat (sregs s zero) (sregs s one))) (And (Not (Eq Nat (sregs s zero) (sregs s three))) (And (Not (Eq Nat (sregs s zero) (sregs s four))) (And (Not (Eq Nat (sregs s one) (sregs s three))) (And (Not (Eq Nat (sregs s one) (sregs s four))) (Not (Eq Nat (sregs s three) (sregs s four))))))) d))))) le) p))
+    (fun (hn : Same fit no) =>
+      have miss : Lt (kcRemaining s) (sregs s two) := bc_lt_of_no s (@eq_trans Bit (leb (sregs s two) (kcRemaining s)) fit no ha hn);
+      @eq_symm Bit fit no hn (fun (b : Bit) => BcEvR p b s)
+        (bcPlanInd (fun (q : BcPlan) => BcEvR q no s) (bc_eager_miss s miss) (carve_miss s miss) p))
+
+def bcBuild : BcPlan -> Bit -> Stmt := fun (p : BcPlan) (a : Bit) => bcProgram p
+
+theorem bc_checked : CheckedAll MSt Bit BcPlan bcEnabled bcNext BcSep bcView bcBuild :=
+  fun (p : BcPlan) (s : MSt) (a : Bit) (hs : BcSep s) (ha : bcEnabled s a) =>
+    bc_evaluate p s a hs ha (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval (bcProgram p) s t c) (bcNext s a t c))))
+      (fun (t : MSt) (w : And (Eval (bcProgram p) s t (bcPrice p a)) (bcNext s a t (bcPrice p a))) =>
+        @ex_intro MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (bcProgram p) s u c) (bcNext s a u c))) t
+          (@ex_intro Cost (fun (c : Cost) => And (Eval (bcProgram p) s t c) (bcNext s a t c)) (bcPrice p a) w))
+
+theorem bc_exact : ExactCost MSt Bit BcPlan bcEnabled BcSep bcView bcBuild bcPrice :=
+  fun (p : BcPlan) (s : MSt) (a : Bit) (hs : BcSep s) (ha : bcEnabled s a) =>
+    bc_evaluate p s a hs ha (Ex MSt (fun (t : MSt) => Eval (bcProgram p) s t (bcPrice p a)))
+      (fun (t : MSt) (w : And (Eval (bcProgram p) s t (bcPrice p a)) (bcNext s a t (bcPrice p a))) =>
+        @ex_intro MSt (fun (u : MSt) => Eval (bcProgram p) s u (bcPrice p a)) t
+          (@and_left (Eval (bcProgram p) s t (bcPrice p a)) (bcNext s a t (bcPrice p a)) w))
+
+def bcPool : List BcPlan := consL BcPlan bcEager (consL BcPlan bcGuarded (nilL BcPlan))
+def bcFrontier : Bit -> List BcPlan := fun (fit : Bit) => frontier Bit BcPlan bcPrice fit (fun (p : BcPlan) => yes) bcPool
+def bcCommon : List BcPlan := filter BcPlan (fun (p : BcPlan) => elem BcPlan bcPlanEq p (bcFrontier no)) (bcFrontier yes)
+
+theorem bc_unique : Eq (List BcPlan) bcCommon (consL BcPlan bcGuarded (nilL BcPlan)) := eq_refl (consL BcPlan bcGuarded (nilL BcPlan))
+# Both plans tie on a fit, so only the miss frontier decides.
+theorem bc_frontier_fit : Eq (List BcPlan) (bcFrontier yes) bcPool := eq_refl bcPool
+
+def bcSelected : BcPlan := optGet BcPlan bcEager (headO BcPlan bcCommon)
+theorem bc_selected_guarded : Eq BcPlan bcSelected bcGuarded := eq_refl bcGuarded
+def bcAllocator : Stmt := bcProgram bcSelected
+
+theorem bc_comparison : And (Eq Cost (bcPrice bcSelected yes) (bcPrice bcEager yes)) (Dominates (bcPrice bcSelected no) (bcPrice bcEager no)) :=
+  @and_intro (Eq Cost (bcPrice bcSelected yes) (bcPrice bcEager yes)) (Dominates (bcPrice bcSelected no) (bcPrice bcEager no))
+    (eq_refl hitCost) (beats_sound (bcPrice bcSelected no) (bcPrice bcEager no) holds_yes)
+
+def bcFitOf : MSt -> Bit := fun (s : MSt) => leb (sregs s two) (kcRemaining s)
+def BcExact : MSt -> Prop := fun (s : MSt) =>
+  Ex MSt (fun (t : MSt) => And (Steps (compile bcAllocator) (ofNat zero) s (ofNat (ilen (compile bcAllocator))) t (bcPrice bcSelected (bcFitOf s)))
+    (And (KcPreserved s t) (pick Prop (bcFitOf s) (KcSuccess s t) (KcFailure s t))))
+
+theorem bc_allocator_exact (s : MSt) (d : BcSep s) : BcExact s :=
+  compiled MSt Bit BcPlan bcEnabled bcNext BcSep bc_preserve bcView bcBuild bcPrice bc_checked bc_exact bcSelected s (bcFitOf s) d (eq_refl (bcFitOf s)) (BcExact s)
+    (fun (t : MSt) (w : And (Run Bit (bcBuild bcSelected) s (bcFitOf s) t (bcPrice bcSelected (bcFitOf s)))
+        (And (bcNext s (bcFitOf s) t (bcPrice bcSelected (bcFitOf s))) (BcSep t))) =>
+      @ex_intro MSt (fun (u : MSt) => And (Steps (compile bcAllocator) (ofNat zero) s (ofNat (ilen (compile bcAllocator))) u (bcPrice bcSelected (bcFitOf s)))
+          (And (KcPreserved s u) (pick Prop (bcFitOf s) (KcSuccess s u) (KcFailure s u)))) t
+        (@and_intro (Steps (compile bcAllocator) (ofNat zero) s (ofNat (ilen (compile bcAllocator))) t (bcPrice bcSelected (bcFitOf s)))
+          (And (KcPreserved s t) (pick Prop (bcFitOf s) (KcSuccess s t) (KcFailure s t)))
+          (@and_left (Run Bit (bcBuild bcSelected) s (bcFitOf s) t (bcPrice bcSelected (bcFitOf s))) (And (bcNext s (bcFitOf s) t (bcPrice bcSelected (bcFitOf s))) (BcSep t)) w)
+          (@and_left (bcNext s (bcFitOf s) t (bcPrice bcSelected (bcFitOf s))) (BcSep t)
+            (@and_right (Run Bit (bcBuild bcSelected) s (bcFitOf s) t (bcPrice bcSelected (bcFitOf s))) (And (bcNext s (bcFitOf s) t (bcPrice bcSelected (bcFitOf s))) (BcSep t)) w))))
+
+# Concrete instances: the eager miss pays one extra load, and the guarded plan is
+# strictly cheaper there.
+theorem bc_ex_price : Eq Cost (bcPrice bcEager no) (mk seven two one two zero) := eq_refl (mk seven two one two zero)
