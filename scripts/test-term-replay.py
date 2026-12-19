@@ -1177,7 +1177,8 @@ def hosted(work, modules):
             'Leaves', 'LeafGuard', 'LeafResults', 'LeafProbe', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
         raise ValueError('missing system proof roots')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
-             native.ROOT/'examples/conversion.form', *kernel, native.ROOT/'scripts/LevelLaw.form',
+             native.ROOT/'examples/conversion.form', native.ROOT/'examples/dialogue.form',
+             *kernel, native.ROOT/'scripts/LevelLaw.form',
              LIBRARY/'XpsBounds.form', *migrated(work)]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         results = [emitted(path, Path(tmp)/f'raw{i}') for i, path in enumerate(roots)]

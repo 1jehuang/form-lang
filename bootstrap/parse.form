@@ -570,13 +570,16 @@ action_limit:
 # flag, closing action). Names in scope are trie addresses. An anonymous
 # arrow introduces a zero slot so outer de Bruijn indices shift too.
 tok = 2300000
-# Declaration plus 1536 frames and a candidate at 16148 fit each
-# 7000-word bank (main, let, cursor, domain, operand), ending below 45000.
-# Scope banks at 50000/52000/54000 hold names, let links and shadowed
-# IDs. Trie IDs 1..16384 are globals, live scope addresses are locals.
+# The solution bank ends at 15148576. From 15200000 use five 17000-word
+# banks (main, let, cursor, domain, operand). One declaration plus 4096
+# frames and a candidate take 4*(1+4096+1) = 16392 words per bank.
+# All five end below 15300000, the 4096-pair specialization stack.
+# Scope banks at 50000/55000/60000 hold names, let links and shadowed
+# IDs. Trie IDs 1..16384 are globals, scope addresses are locals and
+# frame addresses are aliases. Level arguments start at 65000.
 # Install before descending and restore on pop. A failed parse stops;
 # the next lex initializes every allocated node, including its ID.
-stack = 10000
+stack = 15200000
 scope = 50000
 out = 1048577
 n = 0
@@ -607,9 +610,9 @@ tok = tok + 9
 stack = stack + 4
 term_start:
 if n >= budget goto invalid
-if stack > 16148 goto deep
+if stack > 15216388 goto deep
 # Start of this operand, independent of grouped-domain replay cursors.
-[stack + 28000] = out
+[stack + 68000] = out
 if [tok] == 18 goto connective
 if [tok] == 4 goto binder
 if [tok] == 5 goto binder
@@ -620,7 +623,7 @@ local_prefix:
 if [tok + 3] != 1 goto ordinary
 if [tok + 6] == 61 goto alias_prefix
 if [tok + 6] != 58 goto ordinary
-[stack + 7001] = [tok + 1]
+[stack + 17001] = [tok + 1]
 [stack] = 6
 [stack + 2] = [tok + 4]
 stack = stack + 4
@@ -637,12 +640,12 @@ goto term_start
 alias_value:
 if [tok] != 59 goto invalid
 # Move the completed value once, before installing the name. Use a
-# tagged frame ID instead of a scope slot: aliases do not bind indices.
+# frame address instead of a scope slot: aliases do not bind indices.
 slot = [stack + 1]
-[stack + 7001] = [slot + 3]
-[slot + 3] = stack + 50000
-[stack + 7002] = scope
-[stack + 7003] = 0
+[stack + 17001] = [slot + 3]
+[slot + 3] = stack
+[stack + 17002] = scope
+[stack + 17003] = 0
 [stack + 2] = peak
 [stack] = 10
 start = [stack + 3]
@@ -659,14 +662,14 @@ base = base + 2
 start = start + 2
 goto alias_move
 alias_ready:
-[stack + 7000] = base
+[stack + 17000] = base
 [4888] = base
 stack = stack + 4
 goto body
 alias_body:
-if [stack + 7003] == 0 goto invalid
+if [stack + 17003] == 0 goto invalid
 slot = [stack + 1]
-[slot + 3] = [stack + 7001]
+[slot + 3] = [stack + 17001]
 goto returned
 ordinary:
 app = 0
@@ -687,19 +690,19 @@ if [tok] != 59 goto invalid
 if n >= budget goto invalid
 # Parallel scope slots point only to live let frames. Their value spans
 # precede every nested rotation and stay fixed until the body closes.
-[scope + 2000] = 0
-if [stack + 7001] != [4994] goto opaque_local
-[scope + 2000] = stack
+[scope + 5000] = 0
+if [stack + 17001] != [4994] goto opaque_local
+[scope + 5000] = stack
 opaque_local:
 slot = [stack + 2]
 [scope] = slot
-[scope + 4000] = [slot + 3]
+[scope + 10000] = [slot + 3]
 [slot + 3] = scope
 scope = scope + 1
 [stack] = 8
 [stack + 2] = peak
-# Parallel stack starting at 17000 stores the value end for local frames.
-[stack + 7000] = out
+# The second bank stores the value end for local frames.
+[stack + 17000] = out
 stack = stack + 4
 [out] = 3
 [out + 1] = 0
@@ -709,7 +712,7 @@ goto body
 local_body:
 scope = scope - 1
 slot = [scope]
-[slot + 3] = [scope + 4000]
+[slot + 3] = [scope + 10000]
 if peak >= [stack + 1] goto local_wrap
 peak = [stack + 1]
 local_wrap:
@@ -723,7 +726,7 @@ if n + 2 > budget goto invalid
 out = out + 2
 # Three word reversals exchange adjacent intervals without extra storage.
 start = [stack + 3]
-slot = [stack + 7000]
+slot = [stack + 17000]
 key = 1
 reverse_span:
 if start + 1 >= slot goto reversed
@@ -735,7 +738,7 @@ start = start + 1
 goto reverse_span
 reversed:
 if key == 3 goto local_apply
-start = [stack + 7000]
+start = [stack + 17000]
 if key == 1 goto reverse_next
 start = [stack + 3]
 reverse_next:
@@ -759,17 +762,17 @@ if tok != [4880] goto invalid
 explicit_group:
 if [tok + 3] != 1 goto invalid
 # Keep the name cursor and first domain action across nested parses.
-[stack + 14000] = tok + 3
-[stack + 21000] = out
+[stack + 34000] = tok + 3
+[stack + 51000] = out
 [stack] = 3
 [stack + 2] = [tok + 4]
 [stack + 3] = tag
 stack = stack + 4
 tok = tok + 6
 group_names:
-if [[stack + 13996] - 3] != 123 goto count_group
+if [[stack + 33996] - 3] != 123 goto count_group
 [4881] = [4881] + 1
-if [4881] > 1024 goto invalid
+if [4881] > 4096 goto invalid
 count_group:
 if [tok] == 58 goto body
 if [tok] != 1 goto invalid
@@ -790,23 +793,22 @@ if [tok] != 1 goto invalid
 val = [tok + 1]
 slot = [val + 3]
 if slot < 50000 goto global
-if slot >= 60000 goto expand_alias
-if [slot + 2000] != 0 goto expand_local
+if slot >= 15200000 goto expand_alias
+if [slot + 5000] != 0 goto expand_local
 tag = 1
 val = scope - slot
 goto write_atom
 expand_alias:
-slot = slot - 50000
-[slot + 7003] = 1
-pc = scope - [slot + 7002]
+[slot + 17003] = 1
+pc = scope - [slot + 17002]
 goto replay_value
 expand_local:
 # Lift past the let itself and every intervening binder.
 pc = scope - slot
-slot = [slot + 2000]
+slot = [slot + 5000]
 replay_value:
 start = [slot + 3]
-base = [slot + 7000]
+base = [slot + 17000]
 width = 0
 goto replay
 global:
@@ -817,7 +819,7 @@ tag = 9
 val = 0
 goto write_atom
 earlier:
-[4882] = [90000 + slot]
+[4882] = [100000 + slot]
 goto global_atom
 # @f cancels insertion on one unshadowed implicit global only. The three
 # reserved image atoms have already been recognized by the lexer.
@@ -828,7 +830,7 @@ tok = tok + 3
 slot = [[tok + 1] + 3]
 if slot == 0 goto invalid
 if slot > globals goto invalid
-if [90000 + slot] == 0 goto invalid
+if [100000 + slot] == 0 goto invalid
 [4882] = 0
 global_atom:
 tag = 2
@@ -852,22 +854,42 @@ base = 10000000 + base + base
 if [base + 3] == 0 goto invalid
 tok = tok + 6
 key = 0
+tmp = 0
 instance_arg:
-[56000 + key] = 0
+[65000 + key] = 0
+[65004 + key] = 0
 if [base + 4 + key] == 0 goto instance_skip
 if [tok - 3] != 26 goto invalid
-[56000 + key] = tok
+[65000 + key] = tok
 instance_scan:
 if [tok] < 20 goto invalid
 if [tok] > 24 goto instance_done
 tok = tok + 3
 goto instance_scan
 instance_done:
+# A single, unchanged parameter needs no substitution. Compare its
+# exact token, not a sample or a presumed universe equivalence.
+slot = [65000 + key]
+if tok != slot + 3 goto changed_level
+if [slot] != 21 goto changed_level
+if [slot + 1] == key goto level_done
+changed_level:
+[65004 + key] = 1
+tmp = 1
+level_done:
 tok = tok + 3
 instance_skip:
 key = key + 1
 if key < 4 goto instance_arg
 if [tok - 3] != 27 goto invalid
+if tmp != 0 goto specialize
+# The entire application is the same global. Keep it shared, including
+# its checked signature, and insert implicit arguments as usual.
+[out] = 2
+[out + 1] = val
+out = out + 2
+n = n + 1
+goto instance_return
 
 # Expand a closed global (T, v) to (fun (x : T) => x) v at the requested
 # levels, not just v. Each original declaration and each specialization
@@ -875,10 +897,11 @@ if [tok - 3] != 27 goto invalid
 # use the same substitution. Monomorphic globals stay ordinary references.
 # Only strictly earlier spans can be replayed. Two scratch words per
 # nesting level, bounded independently of the ordinary action limit.
-start = 60000
+specialize:
+start = 15300000
 pc = 0
 instance_enter:
-if start >= 63072 goto deep
+if start >= 15308192 goto deep
 [start] = pc
 [start + 1] = base
 start = start + 2
@@ -903,7 +926,7 @@ if tag == 2 goto instance_global
 if tag != 0 goto instance_put
 if val < 1056 goto instance_put
 if val >= 1060 goto instance_put
-slot = [56000 + val - 1056]
+slot = [65000 + val - 1056]
 if slot == 0 goto invalid
 instance_level:
 if [slot] >= 26 goto instance_copy
@@ -929,6 +952,17 @@ slot = slot + slot
 slot = 10000000 + slot + slot
 if slot >= base goto invalid
 if [slot + 3] == 0 goto instance_put
+# usage_union includes every indirect use in both the type and body.
+# A changed parameter of the parent may be absent in this dependency.
+key = 0
+instance_dependency:
+if [65004 + key] == 0 goto unchanged_level
+if [slot + 4 + key] != 0 goto changed_global
+unchanged_level:
+key = key + 1
+if key < 4 goto instance_dependency
+goto instance_put
+changed_global:
 base = slot
 goto instance_enter
 instance_put:
@@ -946,7 +980,7 @@ out = out + 2
 n = n + 1
 start = start - 2
 pc = [start]
-if start == 60000 goto instance_return
+if start == 15300000 goto instance_return
 base = [start - 1]
 goto instance_copy
 instance_return:
@@ -1033,7 +1067,7 @@ first:
 peak = tmp
 suffix:
 if n > budget goto invalid
-if peak > 1536 goto deep
+if peak > 4096 goto deep
 if [tok + 2] == 0 goto returned
 if [tok] == 1 goto another
 if [tok] == 20 goto another
@@ -1163,10 +1197,10 @@ if tag == 18 goto emit_head
 # right, so each action shifts at most once per binary connective level.
 if n + 2 > budget goto invalid
 [stack + 1] = peak + 1
-if [stack + 1] > 1536 goto deep
+if [stack + 1] > 4096 goto deep
 slot = out
 shift_left_operand:
-if slot == [stack + 28000] goto first_apply
+if slot == [stack + 68000] goto first_apply
 slot = slot - 2
 [slot + 2] = [slot]
 [slot + 3] = [slot + 1]
@@ -1177,7 +1211,7 @@ first_apply:
 out = out + 2
 n = n + 1
 emit_head:
-slot = [stack + 28000]
+slot = [stack + 68000]
 [slot] = 2
 [slot + 1] = val
 out = out + 2
@@ -1200,7 +1234,7 @@ anonymous:
 [stack] = 15
 goto open
 domain_done:
-if [[stack + 14000] - 3] == 40 goto explicit_done
+if [[stack + 34000] - 3] == 40 goto explicit_done
 if [tok] != 125 goto invalid
 [4880] = tok + 3
 goto domain_ready
@@ -1210,11 +1244,11 @@ domain_ready:
 [stack] = 5
 open:
 if n >= budget goto invalid
-[scope + 2000] = 0
+[scope + 5000] = 0
 slot = [stack + 2]
 [scope] = slot
 if slot == 0 goto anonymous_scope
-[scope + 4000] = [slot + 3]
+[scope + 10000] = [slot + 3]
 [slot + 3] = scope
 anonymous_scope:
 scope = scope + 1
@@ -1225,18 +1259,18 @@ n = n + 1
 [stack + 1] = peak
 tag = [stack + 3]
 stack = stack + 4
-if stack > 16148 goto deep
+if stack > 15216388 goto deep
 if [tok] == 45 goto body
-slot = [stack + 13996] + 3
+slot = [stack + 33996] + 3
 if [slot] == 58 goto group_done
 # Replay the preceding domain under one more binder. OPEN and closes
 # track internal depth, so only free local references shift by one.
-[stack + 14000] = slot
+[stack + 34000] = slot
 [stack + 2] = [slot + 1]
 [stack + 3] = tag
 [stack] = 5
-start = [stack + 20996]
-[stack + 21000] = out
+start = [stack + 50996]
+[stack + 51000] = out
 slot = 0
 pc = 1
 base = out - 2
@@ -1287,7 +1321,7 @@ if n >= budget goto invalid
 scope = scope - 1
 slot = [scope]
 if slot == 0 goto closed_scope
-[slot + 3] = [scope + 4000]
+[slot + 3] = [scope + 10000]
 closed_scope:
 [out] = [stack + 3]
 [out + 1] = 0
@@ -1299,7 +1333,7 @@ wrap:
 peak = peak + 1
 returned:
 if n > budget goto invalid
-if peak > 1536 goto deep
+if peak > 4096 goto deep
 # Reduce only tighter pending operators. Delimiters flush the chain.
 tag = [tok]
 if tag == 45 goto arrow_priority
@@ -1336,7 +1370,7 @@ goto witness
 def_value:
 if [tok] != 61 goto invalid
 witness:
-[90001 + globals] = [4881]
+[100001 + globals] = [4881]
 [4881] = 0
 [4880] = tok + 6
 [heap + 1] = out
@@ -1349,7 +1383,7 @@ if [tok] == 0 goto commit
 if [tok] != 10 goto invalid
 commit:
 if [4881] == 0 goto implicit_checked
-if [4881] != [90001 + globals] goto invalid
+if [4881] != [100001 + globals] goto invalid
 implicit_checked:
 if [4886] != 0 goto infer
 inferred:
@@ -1621,12 +1655,16 @@ goto after_atom
 
 # Infer missing application arguments before recording the global. A 9
 # is a private placeholder, not an action accepted by either kernel.
-# Resolve only variables of a domain pattern against the declared type of
-# a later name or typed application. No proof search. Repeated uses,
+# Match domains against later names and typed applications first, then
+# results against expected types on the RHS. No proof search. Repeated uses,
 # non-pattern parts and the complete application are checked by term.form.
 # Index each completed action by its first word. Index old declarations
 # lazily, at most once; the current one can move when holes expand.
 infer:
+# [4850] is zero during forward inference, then the target hole address.
+# [4853] counts all outstanding holes, including those in subterms.
+[4850] = 0
+[4853] = 0
 [4883] = 14100000
 base = 1048577
 pc = [4887]
@@ -1668,7 +1706,10 @@ if slot > pc goto invalid
 pc = pc + 2
 goto infer_index
 
-# Live binders at 70000 hold domain endpoints, before OPEN. The companion
+# Live binders at 70000 hold domain endpoints, before OPEN. Reserve
+# 4096 actuals from 75001, 4096 match triples at 80000, 4096 evidence
+# arguments from 94001 and 16384 implicit counts from 100001. The
+# scratch term starts at 140001, above the last count. The companion
 # to each application index counts still missing direct arguments on its
 # left spine. Match only on named heads with explicit product types.
 infer_scan:
@@ -1681,14 +1722,18 @@ ch = [pc]
 if ch == 3 goto infer_push
 if ch == 4 goto infer_pop
 if ch == 5 goto infer_pop
+if ch == 9 goto infer_missing
 if ch != 6 goto infer_next
 slot = [pc + 9999998] - 2
 app = [slot + 10000001]
 if [pc - 2] != 9 goto infer_later
 app = app + 1
 goto infer_update
+infer_missing:
+[4853] = [4853] + 1
+goto infer_next
 infer_push:
-if width >= 1536 goto deep
+if width >= 4096 goto deep
 [70000 + width] = pc - 2
 width = width + 1
 goto infer_next
@@ -1737,9 +1782,9 @@ if [key - 4] != 3 goto evidence_arg
 key = key - 6
 goto evidence_type
 evidence_arg:
-if [4862] >= 1536 goto deep
+if [4862] >= 4096 goto deep
 [4862] = [4862] + 1
-[87000 + [4862]] = tmp - 2
+[94000 + [4862]] = tmp - 2
 tmp = key
 goto evidence_peel
 evidence_head:
@@ -1787,6 +1832,7 @@ pc = [4875]
 out = [4876]
 slot = [4877]
 spaced = 0
+if [4850] != 0 goto expected_value
 goto infer_spine
 
 infer_spine:
@@ -1807,8 +1853,11 @@ goto infer_product
 infer_argument:
 if [4885] == 0 goto invalid
 [4885] = [4885] - 1
-if base >= 1536 goto deep
-[72000 + base] = slot - 2
+if base < 4096 goto infer_collect
+if [4850] == 0 goto deep
+if base > 4096 goto deep
+infer_collect:
+[75000 + base] = slot - 2
 base = base + 1
 slot = [slot + 9999998] - 2
 goto infer_peel
@@ -1817,6 +1866,7 @@ val = [slot + 1]
 if [slot] == 2 goto infer_signature
 if [slot] != 1 goto infer_update
 if val > width goto invalid
+[4852] = val
 key = [70000 + width - val]
 goto infer_product
 infer_signature:
@@ -1829,13 +1879,22 @@ infer_product:
 # Each enclosing product ends immediately after its body. Its domain
 # ends just before the OPEN that precedes that body's first action.
 val = base
+if [4850] == 0 goto infer_domain
+# The whole spine is present, not just the arguments before the one
+# supplying evidence. Match the residual result, not the next domain.
+val = val - 1
+if val == 0 goto invalid
+[4851] = key
+if app == 0 goto expected_children
 infer_domain:
 if [key] != 4 goto infer_update
 val = val - 1
 key = key - 2
 if val != 0 goto infer_domain
+if [4850] != 0 goto infer_match
 key = [key + 10000000] - 4
-tmp = 74000
+infer_match:
+tmp = 80000
 tag = 0
 infer_pair:
 if [4885] == 0 goto invalid
@@ -1845,7 +1904,7 @@ if [start] != [key] goto infer_resume
 if [key] == 4 goto infer_binders
 if [key] == 5 goto infer_binders
 if [key] != 6 goto infer_resume
-if tmp >= 86288 goto invalid
+if tmp >= 92288 goto invalid
 [tmp] = key - 2
 [tmp + 1] = start - 2
 [tmp + 2] = tag
@@ -1856,7 +1915,7 @@ goto infer_pair
 # Match function arguments and results under paired binders. The match
 # depth travels with each subproblem, not with the declaration scope.
 infer_binders:
-if tmp >= 86288 goto invalid
+if tmp >= 92288 goto invalid
 [tmp] = key - 2
 [tmp + 1] = start - 2
 [tmp + 2] = tag + 1
@@ -1869,7 +1928,7 @@ val = [key + 1]
 if val <= tag goto infer_resume
 val = val - tag
 if val >= base goto infer_resume
-slot = [72000 + val]
+slot = [75000 + val]
 if [slot] != 9 goto infer_resume
 if [slot + 1] != 0 goto infer_resume
 # Materialize this solution once, in the context of its use. A later
@@ -1889,15 +1948,19 @@ infer_solved:
 key = [4860]
 start = [4861]
 app = app - 1
-if app == 0 goto infer_update
+[4853] = [4853] - 1
+if app != 0 goto infer_resume
+if [4850] != 0 goto expected_children
+goto infer_update
 infer_resume:
-if tmp == 74000 goto infer_update
+if tmp == 80000 goto infer_update
 tmp = tmp - 3
 key = [tmp]
 start = [tmp + 1]
 tag = [tmp + 2]
 goto infer_pair
 infer_update:
+if [4850] != 0 goto invalid
 [pc + 10000001] = app
 infer_next:
 pc = pc + 2
@@ -1966,7 +2029,7 @@ inst_arg:
 [4874] = [4867]
 spaced = [4865]
 val = val - spaced
-key = [87000 + val]
+key = [94000 + val]
 start = [key + 10000000]
 [4865] = 0
 [4866] = 0
@@ -1992,10 +2055,75 @@ inst_done:
 if [4864] == 524000 goto evidence_index
 goto infer_solved
 
-# Publish only ordinary actions via a disjoint staging bank ending
-# below 14100000. Count expanded solutions against the full frame cap.
+# Only revisit a witness if the ordinary pass left holes. Follow one
+# unresolved hole [4850] from the declaration root, reusing the evidence
+# scratch span at each descent. Never guess a type for a bare hole.
 infer_output:
 if width != 0 goto invalid
+if [4853] == 0 goto infer_stage
+[4850] = [heap + 1]
+expected_seek:
+if [4850] >= out goto invalid
+if [[4850]] != 9 goto expected_next
+if [[4850] + 1] == 0 goto expected_root
+expected_next:
+[4850] = [4850] + 2
+goto expected_seek
+expected_root:
+width = 0
+pc = out - 2
+start = [heap + 1] - 2
+expected_value:
+if [4885] == 0 goto invalid
+[4885] = [4885] - 1
+if [4850] < [pc + 10000000] goto invalid
+if [pc] == 6 goto expected_call
+# Pair header or explicit lambdas with products. The two bodies are in
+# the same context; local function types come from the witness domains.
+if [pc] != 5 goto invalid
+if [start] != 4 goto invalid
+if width >= 4096 goto deep
+[70000 + width] = [pc + 9999998] - 4
+width = width + 1
+pc = pc - 2
+start = start - 2
+goto expected_value
+expected_call:
+app = [pc + 10000001]
+slot = pc
+spaced = 0
+[4852] = 0
+goto infer_spine
+expected_children:
+[pc + 10000001] = 0
+if [4853] == 0 goto infer_stage
+if [[4850] + 1] != 0 goto expected_next
+# The target is inside an argument. Instantiate just its domain from
+# [4851] using earlier actual arguments, lifting a local head by [4852].
+key = [4851]
+val = base - 1
+expected_arg:
+if val == 0 goto invalid
+if [key] != 4 goto invalid
+key = key - 2
+pc = [75000 + val]
+if [4850] <= pc goto expected_domain
+val = val - 1
+goto expected_arg
+expected_domain:
+key = [key + 10000000] - 4
+spaced = [4852]
+[4862] = base - 1 - val
+tmp = 0
+expected_actual:
+if tmp == [4862] goto evidence_result
+tmp = tmp + 1
+[94000 + tmp] = [75000 + val + tmp]
+goto expected_actual
+
+# Publish only ordinary actions via a disjoint staging bank ending
+# below 14100000. Count expanded solutions against the full frame cap.
+infer_stage:
 pc = [heap]
 slot = pc
 base = [heap + 1]

@@ -303,6 +303,17 @@ def refuse(kit, work):
     print('PASS no-clobber, missing root, changed registry/proof, wrong host, stale manifest, bad proof and cleanup', flush=True)
 
 
+def indexed_control(work, kit):
+    doc = (kit/'README.md').read_bytes().split(b'## Compose indexed proofs\n')[1]
+    source, = re.findall(rb'```text\n(.*?)```', doc.split(b'\n## ', 1)[0], re.S)
+    path = work/'Walk.form'
+    path.write_bytes(source)
+    run(kit, '--check', path)
+    path.write_bytes(source.replace(b'S j) stays', b'S j) (@stays S i)'))
+    run(kit, '--check', path, error='once failed type checking')
+    print('PASS indexed proof tutorial, wrong tail index rejected', flush=True)
+
+
 def architecture_control(work, kit):
     # Use exactly the two files and pin shipped to a user of the extracted kit.
     doc = (kit/'README.md').read_bytes().split(b'## Require an architecture check\n')[1]
@@ -371,8 +382,9 @@ def publish(dest, version, data):
 
 
 def distribution_controls(work):
-    row = b'015 Form 0.3.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)\n'
-    for host in (b'', row + row, row.replace(b'0.3.0', b'01.2.3'), row.replace(b'.0 ', b' ')):
+    row = b'015 Form 1.2.3 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)\n'
+    version = identity(row, row[4:])
+    for host in (b'', row + row, row.replace(b'1.2.3', b'01.2.3'), row.replace(b'.3 ', b' ')):
         try:
             identity(host, host[4:])
         except AssertionError:
@@ -384,7 +396,7 @@ def distribution_controls(work):
     link.symlink_to('absent')
     for path in (dest, link):
         try:
-            publish(path, '0.3.0', b'test')
+            publish(path, version, b'test')
         except FileExistsError:
             continue
         raise AssertionError('replaced existing destination')
@@ -408,6 +420,7 @@ def test(work):
         raise AssertionError(result.stderr)
     version = identity(entries['bootstrap/host.txt'], result.stdout)
     print(f'version={version} tag=v{version} commit={match[1]}', flush=True)
+    indexed_control(work, kit)
     architecture_control(work, kit)
     cold_controls(work, kit, entries, cold)
     run(kit, '--snapshot', '../reviewed')

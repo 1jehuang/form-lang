@@ -1,9 +1,9 @@
-# Module 59. Church data in Type1, eliminating into Type only.
-# Parameters are Type binders. Fields are atomic types or exactly F params.
-# The core resolves globals and checks every emitted type and definition.
-# Adapted module 47 token trie (3200000..3499999); token columns at
-# 3100000 + 10000*i: kind, start, end, next field, recursive flag.
-# Constructor token addresses at 2100000. Reserve __fk_ for fresh binders.
+# Module 59. Indexed Church families in Type1..Type9, eliminating one
+# level lower. No recursion rule or axiom: every generated declaration
+# is parsed and checked as an ordinary definition. Reserve __fk_ names.
+# Token columns (3100000 + 10000*i, up to 8192 tokens): kind, start,
+# end, next binder, recursive head, index start/end, next arrow domain.
+# Case names and result colons at 2100000 and 2100100. Trie at 3200000.
 registers p end out t ch node link start n family arity count c b head k mode i j a z key
 [75] = 738
 [14504] = 1
@@ -64,7 +64,27 @@ if ch > 90 goto word_end
 if ch >= 65 goto letter
 if ch > 57 goto word_end
 if ch < 48 goto word_end
-if p == start goto halt
+if p != start goto letter
+# Keep numerals as atomic Count indices, including their original span.
+decimal:
+a = key + key
+a = a + a
+a = a + a
+key = a + key + key + ch - 48
+if key > 65535 goto halt
+p = p + 1
+if p == end goto number
+ch = [p]
+if ch < 48 goto number
+if ch <= 57 goto decimal
+if ch == 95 goto halt
+if ch < 65 goto number
+if ch <= 90 goto halt
+if ch < 97 goto number
+if ch <= 122 goto halt
+number:
+ch = 6
+goto token
 letter:
 if p >= start + 63 goto halt
 if p >= start + 7 goto lookup
@@ -114,7 +134,7 @@ if [start + 3] != 101 goto classify
 if [start + 4] < 48 goto classify
 if [start + 4] > 57 goto classify
 if p != start + 5 goto halt
-if [start + 4] != 49 goto halt
+if [start + 4] == 48 goto halt
 ch = 5
 goto token
 # Keyword tokens 1..4: inductive, where, Prop, Type. Use exact base-128
@@ -299,29 +319,47 @@ if [a + 1] != 95 goto family_ok
 if [a + 2] != 102 goto family_ok
 if [a + 3] == 107 goto halt
 family_ok:
+# A trie binding is 1 for the family or a free name, 2 for a parameter,
+# 3+c for an ordinary field of case c (one-based), 103+c for recursion.
+# Free names may not become fields: each handler's type will be copied
+# under every other constructor's binders. Recursive fields change type
+# in the fold, so no later domain or index may depend on one.
 [family + 3] = 1
 t = 3100002
+count = 0
 arity = 0
 parameter:
 if [t] != 40 goto universe
-if arity >= 16 goto halt
-node = [t + 1]
-if node < 3200001 goto halt
-if [node + 3] != 0 goto halt
-[node + 3] = 2
-if [t + 2] != 58 goto halt
-if [t + 3] != 4 goto halt
-if [t + 4] != 41 goto halt
-t = t + 5
+if arity >= 64 goto halt
 arity = arity + 1
-goto parameter
+goto binder
 universe:
 if [t] != 58 goto halt
-if [t + 1] != 5 goto halt
-if [t + 2] != 2 goto halt
 head = t
-t = t + 3
-count = 0
+t = t + 1
+arity = 0
+index:
+node = [t]
+if node != 5 goto index_domain
+if [t + 1] != 45 goto result_sort
+index_domain:
+if arity >= 26 goto halt
+if node == 5 goto index_ok
+if node == 4 goto index_ok
+if node == 3 goto index_ok
+if node < 3200001 goto halt
+if node == family goto halt
+if [node + 3] != 0 goto index_ok
+[node + 3] = 1
+index_ok:
+if [t + 1] != 45 goto halt
+t = t + 2
+arity = arity + 1
+goto index
+result_sort:
+[2100150] = t
+if [t + 1] != 2 goto halt
+t = t + 2
 constructor:
 if [t] != 124 goto halt
 if count >= 26 goto halt
@@ -356,1097 +394,476 @@ t = t + 1
 field:
 if [t] == 58 goto conclusion
 if [t] != 40 goto halt
+binder:
 b = t
 node = [t + 1]
 if node < 3200001 goto halt
-if [node + 3] == 3 goto halt
 if [node + 3] == 2 goto halt
 if [node + 3] == 1 goto halt
 if [node + 3] == count + 3 goto halt
-[node + 3] = count + 3
+if [node + 3] == count + 103 goto halt
 if [t + 2] != 58 goto halt
 t = t + 3
-node = [t]
-if node == family goto recursive
-if node < 3200001 goto halt
-if [node + 3] > 3 goto halt
-if [node + 3] == 0 goto global_type
-goto atomic
-global_type:
-[node + 3] = 3
-atomic:
 [b + 40000] = 0
-t = t + 1
-goto close
-recursive:
-[b + 40000] = 1
-goto arguments
+# At each top-level arrow record the next domain. Only the final
+# codomain may recurse, with all fixed parameters followed by exactly
+# the declared number of (possibly different) indices.
+link = 0
+domain:
+start = t
+if [t] != family goto expression
+if count == 0 goto halt
+if link > 26 goto halt
+goto application
 conclusion:
-b = 0
+b = t
+[2100099 + count] = t
 t = t + 1
 if [t] != family goto halt
-arguments:
+application:
+[b + 40000] = t
 t = t + 1
-i = 3100003
-arg:
-if i >= head goto applied
-if [t] != [i] goto halt
+i = 3100002
+uniform:
+if i == head goto varying
+if [t] != [i + 1] goto halt
 t = t + 1
-i = i + 5
-goto arg
-applied:
-if b != 0 goto close
-if [t] != 0 goto constructor
-goto emit
+i = [i + 30000]
+goto uniform
+varying:
+[b + 50000] = t
+expression:
+n = 0
+k = 0
+atom:
+node = [t]
+if node == 40 goto group
+if node == 41 goto close_group
+if node == 45 goto arrow
+if node == 3 goto accepted
+if node == 4 goto accepted
+if node == 5 goto accepted
+if node == 6 goto accepted
+if node < 3200001 goto domain_end
+if node == family goto halt
+if [node + 3] == count + 3 goto accepted
+if [node + 3] > 2 goto halt
+if [node + 3] != 0 goto accepted
+[node + 3] = 1
+accepted:
+if n != 0 goto step
+k = k + 1
+step:
+t = t + 1
+goto atom
+group:
+if n >= 32 goto halt
+n = n + 1
+if n != 1 goto step
+k = k + 1
+goto step
+close_group:
+if n == 0 goto domain_end
+if [t - 1] == 40 goto halt
+n = n - 1
+goto step
+arrow:
+if n != 0 goto step
+if [b + 40000] != 0 goto halt
+if k == 0 goto halt
+t = t + 1
+[start + 70000] = t
+link = link + 1
+goto domain
+domain_end:
+if n != 0 goto halt
+if [b + 40000] == 0 goto ordinary
+if k != arity goto halt
+[b + 60000] = t
+if [b] == 58 goto next_case
+goto close
+ordinary:
+if k == 0 goto halt
 close:
 if [t] != 41 goto halt
+node = [b + 1]
+if [node + 3] == 1 goto halt
 t = t + 1
 [b + 30000] = t
+if count == 0 goto param_ok
+[node + 3] = count + 3
+if [b + 40000] == 0 goto field
+[node + 3] = count + 103
 goto field
-
-# mode 0: family, 1: introductions, 2: fold. Share the handler telescope.
-emit:
-mode = 0
-c = 0
-# Emit 'def '
-if out + 4 > [14503] goto halt
-[out + 0] = 100
-[out + 1] = 101
-[out + 2] = 102
-[out + 3] = 32
-out = out + 4
-declaration:
-a = [3100001 + 10000]
-z = [3100001 + 20000]
-copy267:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto copy267
-if mode == 0 goto params
-if mode == 2 goto fold_name
-if mode >= 3 goto valid_name
-ctor_name:
-# Emit '_'
-if out + 1 > [14503] goto halt
-[out + 0] = 95
-out = out + 1
-j = [2100000 + c]
-a = [j + 10000]
-z = [j + 20000]
-copy272:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto copy272
-b = j + 1
-goto params
-fold_name:
-# Emit '_fold'
-if out + 5 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 102
-[out + 2] = 111
-[out + 3] = 108
-[out + 4] = 100
-out = out + 5
-params:
-if arity == 0 goto fields
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [3110002]
-z = [head + 19999]
-copy282:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto copy282
-fields:
-if mode == 3 goto value
-if mode == 0 goto definition
-if mode == 2 goto value
-if [b] == 58 goto codomain
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [b + 10000]
-next_field:
-b = [b + 30000]
-if [b] != 58 goto next_field
-z = [b + 19999]
-copy293:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto copy293
-codomain:
-if mode == 4 goto premises
-# Emit ' : '
-if out + 3 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 58
-[out + 2] = 32
-out = out + 3
-goto instance
-value:
-# Emit ' (__fk_x : '
-if out + 11 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 40
-[out + 2] = 95
-[out + 3] = 95
-[out + 4] = 102
-[out + 5] = 107
-[out + 6] = 95
-[out + 7] = 120
-[out + 8] = 32
-[out + 9] = 58
-[out + 10] = 32
-out = out + 11
-instance:
-a = [b + 10001]
-# Use only this constructor's conclusion, not the rest of the declaration.
-j = b + 1 + arity
-z = [j + 20000]
-copy304:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto copy304
-if mode == 3 goto predicate
-if mode == 2 goto eliminate
-# Emit ' := fun (__fk_R : Type) '
-if out + 24 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 58
-[out + 2] = 61
-[out + 3] = 32
-[out + 4] = 102
-[out + 5] = 117
-[out + 6] = 110
-[out + 7] = 32
-[out + 8] = 40
-[out + 9] = 95
-[out + 10] = 95
-[out + 11] = 102
-[out + 12] = 107
-[out + 13] = 95
-[out + 14] = 82
-[out + 15] = 32
-[out + 16] = 58
-[out + 17] = 32
-[out + 18] = 84
-[out + 19] = 121
-[out + 20] = 112
-[out + 21] = 101
-[out + 22] = 41
-[out + 23] = 32
-out = out + 24
-goto handlers
-eliminate:
-# Emit ') (__fk_R : Type) '
-if out + 18 > [14503] goto halt
-[out + 0] = 41
-[out + 1] = 32
-[out + 2] = 40
-[out + 3] = 95
-[out + 4] = 95
-[out + 5] = 102
-[out + 6] = 107
-[out + 7] = 95
-[out + 8] = 82
-[out + 9] = 32
-[out + 10] = 58
-[out + 11] = 32
-[out + 12] = 84
-[out + 13] = 121
-[out + 14] = 112
-[out + 15] = 101
-[out + 16] = 41
-[out + 17] = 32
-out = out + 18
-goto handlers
-definition:
-# Emit ' : Type1 := forall (__fk_R : Type), '
-if out + 36 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 58
-[out + 2] = 32
-[out + 3] = 84
-[out + 4] = 121
-[out + 5] = 112
-[out + 6] = 101
-[out + 7] = 49
-[out + 8] = 32
-[out + 9] = 58
-[out + 10] = 61
-[out + 11] = 32
-[out + 12] = 102
-[out + 13] = 111
-[out + 14] = 114
-[out + 15] = 97
-[out + 16] = 108
-[out + 17] = 108
-[out + 18] = 32
-[out + 19] = 40
-[out + 20] = 95
-[out + 21] = 95
-[out + 22] = 102
-[out + 23] = 107
-[out + 24] = 95
-[out + 25] = 82
-[out + 26] = 32
-[out + 27] = 58
-[out + 28] = 32
-[out + 29] = 84
-[out + 30] = 121
-[out + 31] = 112
-[out + 32] = 101
-[out + 33] = 41
-[out + 34] = 44
-[out + 35] = 32
-out = out + 36
-handlers:
-i = 0
-handler:
-if mode == 0 goto product
-# Emit '(__fk_k'
-if out + 7 > [14503] goto halt
-[out + 0] = 40
-[out + 1] = 95
-[out + 2] = 95
-[out + 3] = 102
-[out + 4] = 107
-[out + 5] = 95
-[out + 6] = 107
-out = out + 7
-if out >= [14503] goto halt
-[out] = 97 + i
-out = out + 1
-# Emit ' : '
-if out + 3 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 58
-[out + 2] = 32
-out = out + 3
-goto domains
-product:
-# Emit '('
-if out + 1 > [14503] goto halt
-[out + 0] = 40
-out = out + 1
-domains:
-j = [2100000 + i] + 1
-domain:
-if [j] == 58 goto range
-if [j + 40000] == 1 goto recurse_type
-k = j + 3
-a = [k + 10000]
-z = [k + 20000]
-copy329:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto copy329
-goto arrow
-recurse_type:
-# Emit '__fk_R'
-if out + 6 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 95
-[out + 2] = 102
-[out + 3] = 107
-[out + 4] = 95
-[out + 5] = 82
-out = out + 6
-arrow:
-# Emit ' -> '
-if out + 4 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 45
-[out + 2] = 62
-[out + 3] = 32
-out = out + 4
-j = [j + 30000]
-goto domain
-range:
-# Emit '__fk_R) '
-if out + 8 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 95
-[out + 2] = 102
-[out + 3] = 107
-[out + 4] = 95
-[out + 5] = 82
-[out + 6] = 41
-[out + 7] = 32
-out = out + 8
-if mode != 0 goto more
-# Emit '-> '
-if out + 3 > [14503] goto halt
-[out + 0] = 45
-[out + 1] = 62
-[out + 2] = 32
-out = out + 3
-more:
-i = i + 1
-if i < count goto handler
-if mode == 0 goto final_type
-if mode == 2 goto fold_body
-# Emit '=> __fk_k'
-if out + 9 > [14503] goto halt
-[out + 0] = 61
-[out + 1] = 62
-[out + 2] = 32
-[out + 3] = 95
-[out + 4] = 95
-[out + 5] = 102
-[out + 6] = 107
-[out + 7] = 95
-[out + 8] = 107
-out = out + 9
-if out >= [14503] goto halt
-[out] = 97 + c
-out = out + 1
-b = [2100000 + c] + 1
-apply_field:
-if [b] == 58 goto done
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-if [b + 40000] == 0 goto variable
-# Emit '('
-if out + 1 > [14503] goto halt
-[out + 0] = 40
-out = out + 1
-variable:
-j = b + 1
-a = [j + 10000]
-z = [j + 20000]
-copy356:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto copy356
-if [b + 40000] == 0 goto advance
-goto pass
-fold_body:
-# Emit ': __fk_R := __fk_x'
-if out + 18 > [14503] goto halt
-[out + 0] = 58
-[out + 1] = 32
-[out + 2] = 95
-[out + 3] = 95
-[out + 4] = 102
-[out + 5] = 107
-[out + 6] = 95
-[out + 7] = 82
-[out + 8] = 32
-[out + 9] = 58
-[out + 10] = 61
-[out + 11] = 32
-[out + 12] = 95
-[out + 13] = 95
-[out + 14] = 102
-[out + 15] = 107
-[out + 16] = 95
-[out + 17] = 120
-out = out + 18
-pass:
-# Emit ' __fk_R'
-if out + 7 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 95
-[out + 2] = 95
-[out + 3] = 102
-[out + 4] = 107
-[out + 5] = 95
-[out + 6] = 82
-out = out + 7
-i = 0
-pass_handler:
-# Emit ' __fk_k'
-if out + 7 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 95
-[out + 2] = 95
-[out + 3] = 102
-[out + 4] = 107
-[out + 5] = 95
-[out + 6] = 107
-out = out + 7
-if out >= [14503] goto halt
-[out] = 97 + i
-out = out + 1
-i = i + 1
-if i < count goto pass_handler
-if mode == 2 goto guards
-# Emit ')'
-if out + 1 > [14503] goto halt
-[out + 0] = 41
-out = out + 1
-advance:
-b = [b + 30000]
-goto apply_field
-final_type:
-# Emit '__fk_R'
-if out + 6 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 95
-[out + 2] = 102
-[out + 3] = 107
-[out + 4] = 95
-[out + 5] = 82
-out = out + 6
-mode = 1
-goto newline
-done:
-c = c + 1
-if c < count goto newline
-mode = 2
-newline:
-# Emit '\ndef '
-if out + 5 > [14503] goto halt
-[out + 0] = 10
-[out + 1] = 100
-[out + 2] = 101
-[out + 3] = 102
-[out + 4] = 32
-out = out + 5
-goto declaration
-# Mode 3: F_valid params value quantifies over P and constructor cases.
-# Mode 4: F_valid_C params fields childProofs (recursive fields in order).
-# Reuse lexer registers n/link/start as a three-letter base-26 index.
-# Even the 8192-token limit is smaller than 26^3.
-guards:
-mode = 3
-c = 0
-goto newline
-valid_name:
-# Emit '_valid'
-if out + 6 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 118
-[out + 2] = 97
-[out + 3] = 108
-[out + 4] = 105
-[out + 5] = 100
-out = out + 6
-if mode == 4 goto ctor_name
-goto params
-predicate:
-# Emit ') : Prop := forall (__fk_P : '
-if out + 29 > [14503] goto halt
-[out + 0] = 41
-[out + 1] = 32
-[out + 2] = 58
-[out + 3] = 32
-[out + 4] = 80
-[out + 5] = 114
-[out + 6] = 111
-[out + 7] = 112
-[out + 8] = 32
-[out + 9] = 58
-[out + 10] = 61
-[out + 11] = 32
-[out + 12] = 102
-[out + 13] = 111
-[out + 14] = 114
-[out + 15] = 97
-[out + 16] = 108
-[out + 17] = 108
-[out + 18] = 32
-[out + 19] = 40
-[out + 20] = 95
-[out + 21] = 95
-[out + 22] = 102
-[out + 23] = 107
-[out + 24] = 95
-[out + 25] = 80
-[out + 26] = 32
-[out + 27] = 58
-[out + 28] = 32
-out = out + 29
-goto motive
-premises:
-j = [2100000 + c] + 1
-n = 97
-link = 97
-start = 97
-premise:
-if [j] == 58 goto premise_end
-if [j + 40000] == 0 goto premise_next
-# Emit ' (__fk_h'
-if out + 8 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 40
-[out + 2] = 95
-[out + 3] = 95
-[out + 4] = 102
-[out + 5] = 107
-[out + 6] = 95
-[out + 7] = 104
-out = out + 8
-if out >= [14503] goto halt
-[out] = n
-out = out + 1
-if out >= [14503] goto halt
-[out] = link
-out = out + 1
-if out >= [14503] goto halt
-[out] = start
-out = out + 1
-# Emit ' : '
-if out + 3 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 58
-[out + 2] = 32
-out = out + 3
-a = [3100001 + 10000]
-z = [3100001 + 20000]
-guard32:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard32
-# Emit '_valid'
-if out + 6 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 118
-[out + 2] = 97
-[out + 3] = 108
-[out + 4] = 105
-[out + 5] = 100
-out = out + 6
-t = 3100003
-guard40:
-if t >= head goto guard40_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [t + 10000]
-z = [t + 20000]
-guard45:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard45
-t = t + 5
-goto guard40
-guard40_end:
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [j + 1 + 10000]
-z = [j + 1 + 20000]
-guard56:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard56
-# Emit ')'
-if out + 1 > [14503] goto halt
-[out + 0] = 41
-out = out + 1
-start = start + 1
-if start <= 122 goto premise_next
-start = 97
-link = link + 1
-if link <= 122 goto premise_next
-link = 97
-n = n + 1
-premise_next:
-j = [j + 30000]
-goto premise
-premise_end:
-# Emit ' : '
-if out + 3 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 58
-[out + 2] = 32
-out = out + 3
-a = [3100001 + 10000]
-z = [3100001 + 20000]
-guard78:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard78
-# Emit '_valid'
-if out + 6 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 118
-[out + 2] = 97
-[out + 3] = 108
-[out + 4] = 105
-[out + 5] = 100
-out = out + 6
-t = 3100003
-guard86:
-if t >= head goto guard86_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [t + 10000]
-z = [t + 20000]
-guard91:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard91
-t = t + 5
-goto guard86
-guard86_end:
-# Emit ' ('
-if out + 2 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 40
-out = out + 2
-i = c
-a = [3100001 + 10000]
-z = [3100001 + 20000]
-guard104:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard104
-# Emit '_'
-if out + 1 > [14503] goto halt
-[out + 0] = 95
-out = out + 1
-t = [2100000 + i]
-a = [t + 10000]
-z = [t + 20000]
-guard113:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard113
-t = 3100003
-guard120:
-if t >= head goto guard120_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [t + 10000]
-z = [t + 20000]
-guard125:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard125
-t = t + 5
-goto guard120
-guard120_end:
-j = [2100000 + i] + 1
-guard135:
-if [j] == 58 goto guard135_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [j + 1 + 10000]
-z = [j + 1 + 20000]
-guard140:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard140
-j = [j + 30000]
-goto guard135
-guard135_end:
-# Emit ') := fun (__fk_P : '
-if out + 19 > [14503] goto halt
-[out + 0] = 41
-[out + 1] = 32
-[out + 2] = 58
-[out + 3] = 61
-[out + 4] = 32
-[out + 5] = 102
-[out + 6] = 117
-[out + 7] = 110
-[out + 8] = 32
-[out + 9] = 40
-[out + 10] = 95
-[out + 11] = 95
-[out + 12] = 102
-[out + 13] = 107
-[out + 14] = 95
-[out + 15] = 80
-[out + 16] = 32
-[out + 17] = 58
-[out + 18] = 32
-out = out + 19
-motive:
-a = [3100001 + 10000]
-z = [3100001 + 20000]
-guard152:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard152
-t = 3100003
-guard159:
-if t >= head goto guard159_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [t + 10000]
-z = [t + 20000]
-guard164:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard164
-t = t + 5
-goto guard159
-guard159_end:
-# Emit ' -> Prop)'
-if out + 9 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 45
-[out + 2] = 62
-[out + 3] = 32
-[out + 4] = 80
-[out + 5] = 114
-[out + 6] = 111
-[out + 7] = 112
-[out + 8] = 41
-out = out + 9
-if mode == 4 goto cases
-# Emit ','
-if out + 1 > [14503] goto halt
-[out + 0] = 44
-out = out + 1
-cases:
-i = 0
-closure:
-if mode == 3 goto anonymous
-# Emit ' (__fk_k'
-if out + 8 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 40
-[out + 2] = 95
-[out + 3] = 95
-[out + 4] = 102
-[out + 5] = 107
-[out + 6] = 95
-[out + 7] = 107
-out = out + 8
-if out >= [14503] goto halt
-[out] = 97 + i
-out = out + 1
-# Emit ' : '
-if out + 3 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 58
-[out + 2] = 32
-out = out + 3
-goto telescope
-anonymous:
-# Emit ' ('
-if out + 2 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 40
-out = out + 2
-telescope:
-j = [2100000 + i] + 1
-if [j] == 58 goto conclusion_term
-# Emit 'forall '
-if out + 7 > [14503] goto halt
-[out + 0] = 102
-[out + 1] = 111
-[out + 2] = 114
-[out + 3] = 97
-[out + 4] = 108
-[out + 5] = 108
-[out + 6] = 32
-out = out + 7
-k = j
-last_field:
-k = [k + 30000]
-if [k] != 58 goto last_field
-a = [j + 10000]
-z = [k - 1 + 20000]
-guard195:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard195
-# Emit ', '
-if out + 2 > [14503] goto halt
-[out + 0] = 44
-[out + 1] = 32
-out = out + 2
-hypothesis:
-if [j + 40000] == 0 goto next_hypothesis
-# Emit '__fk_P '
-if out + 7 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 95
-[out + 2] = 102
-[out + 3] = 107
-[out + 4] = 95
-[out + 5] = 80
-[out + 6] = 32
-out = out + 7
-a = [j + 1 + 10000]
-z = [j + 1 + 20000]
-guard206:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard206
-# Emit ' -> '
-if out + 4 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 45
-[out + 2] = 62
-[out + 3] = 32
-out = out + 4
-next_hypothesis:
-j = [j + 30000]
-if [j] != 58 goto hypothesis
-conclusion_term:
-# Emit '__fk_P ('
-if out + 8 > [14503] goto halt
-[out + 0] = 95
-[out + 1] = 95
-[out + 2] = 102
-[out + 3] = 107
-[out + 4] = 95
-[out + 5] = 80
-[out + 6] = 32
-[out + 7] = 40
-out = out + 8
-a = [3100001 + 10000]
-z = [3100001 + 20000]
-guard220:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard220
-# Emit '_'
-if out + 1 > [14503] goto halt
-[out + 0] = 95
-out = out + 1
-t = [2100000 + i]
-a = [t + 10000]
-z = [t + 20000]
-guard229:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard229
-t = 3100003
-guard236:
-if t >= head goto guard236_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [t + 10000]
-z = [t + 20000]
-guard241:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard241
-t = t + 5
-goto guard236
-guard236_end:
-j = [2100000 + i] + 1
-guard251:
-if [j] == 58 goto guard251_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
-out = out + 1
-a = [j + 1 + 10000]
-z = [j + 1 + 20000]
-guard256:
-if out >= [14503] goto halt
-[out] = [a]
-out = out + 1
-a = a + 1
-if a < z goto guard256
-j = [j + 30000]
-goto guard251
-guard251_end:
-# Emit '))'
-if out + 2 > [14503] goto halt
-[out + 0] = 41
-[out + 1] = 41
-out = out + 2
-if mode == 4 goto next_case
-# Emit ' ->'
-if out + 3 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 45
-[out + 2] = 62
-out = out + 3
+param_ok:
+[node + 3] = 2
+goto parameter
 next_case:
-i = i + 1
-if i < count goto closure
-if mode == 4 goto witness
-# Emit ' __fk_P __fk_x'
-if out + 14 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 95
-[out + 2] = 95
-[out + 3] = 102
-[out + 4] = 107
-[out + 5] = 95
-[out + 6] = 80
-[out + 7] = 32
-[out + 8] = 95
-[out + 9] = 95
-[out + 10] = 102
-[out + 11] = 107
-[out + 12] = 95
-[out + 13] = 120
-out = out + 14
-mode = 4
-goto newline
-witness:
-# Emit ' => __fk_k'
-if out + 10 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 61
-[out + 2] = 62
-[out + 3] = 32
-[out + 4] = 95
-[out + 5] = 95
-[out + 6] = 102
-[out + 7] = 107
-[out + 8] = 95
-[out + 9] = 107
-out = out + 10
+if [t] != 0 goto constructor
+
+# Expand host.txt templates 100..126 into the same declaration stream
+# as hand-written Church terms. Substitutions copy only source spans,
+# never interpret user text as a template. end is now the return stack.
+# 100 family, 101 introductions, 102 fold, 103 predicate, 104 witnesses.
+mode = 100
+c = 0
+b = 0
+t = 0
+i = 0
+end = 2100200
+template:
+p = [1000 + mode]
+if p == 0 goto halt
+character:
+ch = [p]
+p = p + 1
+if ch == 0 goto complete
+if ch == 64 goto placeholder
+literal:
 if out >= [14503] goto halt
-[out] = 97 + c
+[out] = ch
 out = out + 1
-i = c
-j = [2100000 + i] + 1
-guard280:
-if [j] == 58 goto guard280_end
-# Emit ' '
-if out + 1 > [14503] goto halt
-[out + 0] = 32
+goto character
+placeholder:
+ch = [p]
+p = p + 1
+# F/C/f names, P/T original telescopes, p fixed arguments.
+if ch == 70 goto family_name
+if ch == 67 goto case_id
+if ch == 102 goto field_id
+if ch == 80 goto params
+if ch == 84 goto fields
+if ch == 112 goto params_used
+# D index domains, Z/Y declared universe and elimination target.
+if ch == 68 goto index_types
+if ch == 90 goto result_level
+if ch == 89 goto target_level
+# S/s actual result/child indices, r full type, u positive prefix.
+if ch == 83 goto result_indices
+if ch == 115 goto child_indices
+if ch == 114 goto original_type
+if ch == 117 goto prefix_type
+# c case suffix, h fresh validity evidence, x/X binder suffix/type.
+if ch == 99 goto case_suffix
+if ch == 104 goto proof_suffix
+if ch == 120 goto binder_suffix
+if ch == 88 goto binder_type
+# L/H fold handlers, B/K validity cases, G handler arguments.
+if ch == 76 goto products
+if ch == 72 goto handlers
+if ch == 66 goto obligations
+if ch == 75 goto cases
+if ch == 71 goto pass
+# A/V field arguments (raw/folded), E validity premises, N induction
+# hypotheses, W their witnesses, U field binders with recursion mapped.
+if ch == 65 goto raw_fields
+if ch == 86 goto fold_fields
+if ch == 69 goto premises
+if ch == 78 goto hypotheses
+if ch == 87 goto witnesses
+if ch == 85 goto mapped_fields
+# I/i family index binders/values, J/b function domain binders/values.
+if ch == 73 goto index_binders
+if ch == 105 goto index_args
+if ch == 74 goto branch_binders
+if ch == 98 goto branch_args
+# M index quantifier, a/q pointwise lambda/quantifier, v child value,
+# t/d constructor quantifier (original/folded fields).
+if ch == 77 goto motive
+if ch == 97 goto abstract
+if ch == 113 goto quantify
+if ch == 118 goto child_value
+if ch == 116 goto original
+if ch == 100 goto mapped
+goto halt
+family_name:
+a = 3100001
+goto single
+case_id:
+a = [2100000 + c]
+goto single
+field_id:
+a = b + 1
+single:
+z = a + 1
+goto span
+params:
+a = 3100002
+z = head
+goto span
+fields:
+a = [2100000 + c] + 1
+z = [2100100 + c]
+goto span
+params_used:
+j = 3100002
+more_params:
+if j == head goto character
+if out >= [14503] goto halt
+[out] = 32
 out = out + 1
-a = [j + 1 + 10000]
-z = [j + 1 + 20000]
-guard285:
+a = [j + 10001]
+z = [j + 20001]
+j = [j + 30000]
+copy_name:
 if out >= [14503] goto halt
 [out] = [a]
 out = out + 1
 a = a + 1
-if a < z goto guard285
-j = [j + 30000]
-goto guard280
-guard280_end:
-j = [2100000 + c] + 1
-n = 97
-link = 97
-start = 97
-induct:
-if [j] == 58 goto induct_end
-if [j + 40000] == 0 goto induct_next
-# Emit ' (__fk_h'
-if out + 8 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 40
-[out + 2] = 95
-[out + 3] = 95
-[out + 4] = 102
-[out + 5] = 107
-[out + 6] = 95
-[out + 7] = 104
-out = out + 8
+if a < z goto copy_name
+goto more_params
+index_types:
+a = head + 1
+z = [2100150]
+if a == z goto character
+a = [a + 10000]
+z = [z + 10000]
+goto copy
+result_level:
+a = [2100150]
+goto single
+target_level:
+a = [2100150]
+a = [a + 10000]
+if out + 5 > [14503] goto halt
+[out] = 84
+[out + 1] = 121
+[out + 2] = 112
+[out + 3] = 101
+out = out + 4
+if [a + 4] == 49 goto character
+ch = [a + 4] - 1
+goto literal
+result_indices:
+j = [2100100 + c]
+goto indices
+child_indices:
+j = b
+indices:
+a = [j + 50000]
+z = [j + 60000]
+if a == z goto character
 if out >= [14503] goto halt
-[out] = n
+[out] = 32
 out = out + 1
+goto span
+original_type:
+a = b + 3
+z = [b + 30000] - 1
+goto span
+prefix_type:
+a = b + 3
+z = [b + 40000]
+goto span
+case_suffix:
+ch = c + 97
+goto literal
+proof_suffix:
+# 26^3 exceeds the total number of tokens, even with grouped fields.
+if out + 3 > [14503] goto halt
+j = i
+[out] = 97
+[out + 1] = 97
+high:
+if j < 676 goto middle
+j = j - 676
+[out] = [out] + 1
+goto high
+middle:
+if j < 26 goto low
+j = j - 26
+[out + 1] = [out + 1] + 1
+goto middle
+low:
+[out + 2] = 97 + j
+out = out + 3
+goto character
+binder_suffix:
+ch = 97 + i
+goto literal
+binder_type:
+a = t
+if mode == 115 goto single
+z = [t + 70000] - 1
+span:
+if a >= z goto character
+a = [a + 10000]
+z = [z + 19999]
+copy:
+if a >= z goto character
 if out >= [14503] goto halt
-[out] = link
+[out] = [a]
+a = a + 1
 out = out + 1
-if out >= [14503] goto halt
-[out] = start
-out = out + 1
-# Emit ' __fk_P'
-if out + 7 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 95
-[out + 2] = 95
-[out + 3] = 102
-[out + 4] = 107
-[out + 5] = 95
-[out + 6] = 80
-out = out + 7
+goto copy
+
+# Each loop runs over one of the finite constructor, field, index or
+# argument lists. Save the cursor and enclosing loop, never source data.
+# The deepest chain (104 -> 108 -> 113 -> 121 -> 118) uses four frames.
+products:
+key = 105
+goto push
+handlers:
+key = 106
+goto push
+obligations:
+key = 107
+goto push
+cases:
+key = 108
+goto push
+pass:
+key = 109
+goto push
+raw_fields:
+key = 110
+goto push
+fold_fields:
+key = 111
+goto push
+premises:
+key = 112
+goto push
+hypotheses:
+key = 113
+goto push
+witnesses:
+key = 114
+goto push
+mapped_fields:
+key = 125
+goto push
+index_binders:
+key = 115
+goto push
+index_args:
+key = 116
+goto push
+motive:
+if arity == 0 goto character
+key = 117
+goto push
+branch_binders:
+key = 118
+goto push
+branch_args:
+key = 119
+goto push
+abstract:
+if [b + 40000] == b + 3 goto character
+key = 120
+goto push
+quantify:
+if [b + 40000] == b + 3 goto character
+key = 121
+goto push
+child_value:
+if [b + 40000] == b + 3 goto field_id
+key = 122
+goto push
+original:
+if [2100000 + c] + 1 == [2100100 + c] goto character
+key = 123
+goto push
+mapped:
+if [2100000 + c] + 1 == [2100100 + c] goto character
+key = 124
+push:
+if end >= 2100242 goto halt
+[end] = p
+[end + 1] = mode
+[end + 2] = c
+[end + 3] = b
+[end + 4] = i
+[end + 5] = t
+[end + 6] = key
+end = end + 7
+mode = key
+if mode <= 109 goto first_case
+if mode <= 114 goto first_field
+if mode == 125 goto first_field
+if mode <= 116 goto first_index
+if mode == 118 goto first_branch
+if mode == 119 goto first_branch
+goto template
+complete:
+if end == 2100200 goto next_declaration
+mode = [end - 1]
+if mode <= 109 goto more_cases
+if mode <= 114 goto more_fields
+if mode == 125 goto more_fields
+if mode <= 116 goto more_indices
+if mode == 118 goto more_branches
+if mode == 119 goto more_branches
+goto pop
+first_case:
+c = 0
+goto template
+more_cases:
+c = c + 1
+if c < count goto template
+goto pop
+first_field:
+b = [2100000 + c] + 1
 i = 0
-pass_case:
-# Emit ' __fk_k'
-if out + 7 > [14503] goto halt
-[out + 0] = 32
-[out + 1] = 95
-[out + 2] = 95
-[out + 3] = 102
-[out + 4] = 107
-[out + 5] = 95
-[out + 6] = 107
-out = out + 7
-if out >= [14503] goto halt
-[out] = 97 + i
-out = out + 1
+goto each_field
+more_fields:
+b = [b + 30000]
 i = i + 1
-if i < count goto pass_case
-# Emit ')'
-if out + 1 > [14503] goto halt
-[out + 0] = 41
-out = out + 1
-start = start + 1
-if start <= 122 goto induct_next
-start = 97
-link = link + 1
-if link <= 122 goto induct_next
-link = 97
-n = n + 1
-induct_next:
-j = [j + 30000]
-goto induct
-induct_end:
+each_field:
+if [b] == 58 goto pop
+mode = [end - 1]
+if [b + 40000] != 0 goto template
+if mode == 125 goto unmapped
+if mode >= 112 goto more_fields
+mode = 110
+goto template
+unmapped:
+mode = 126
+goto template
+first_index:
+t = head + 1
+i = 0
+goto each_index
+more_indices:
+t = t + 2
+i = i + 1
+each_index:
+if i < arity goto template
+goto pop
+first_branch:
+t = b + 3
+i = 0
+goto each_branch
+more_branches:
+t = [t + 70000]
+i = i + 1
+each_branch:
+if t < [b + 40000] goto template
+pop:
+end = end - 7
+p = [end]
+mode = [end + 1]
+c = [end + 2]
+b = [end + 3]
+i = [end + 4]
+t = [end + 5]
+goto character
+next_declaration:
+if mode == 101 goto repeat
+if mode != 104 goto next_mode
+repeat:
 c = c + 1
 if c < count goto newline
+next_mode:
+if mode == 104 goto success
+mode = mode + 1
+c = 0
+newline:
+if out >= [14503] goto halt
+[out] = 10
+out = out + 1
+goto template
 success:
 [14502] = out
 [75] = 0

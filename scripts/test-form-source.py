@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -342,6 +343,115 @@ def architecture_cases(tmp):
     print('PASS: native architecture evidence, transitive effects, trust and closure pins')
 
 
+def data_cases(check, native):
+    # Compare all five generated declarations to an independent spelling,
+    # including the pointwise induction hypothesis at the CHILD index.
+    family = '''inductive Hop (I : Type) : I -> Type1 where
+  | edge (i j : I) (children : I -> Hop I j) : Hop I i
+'''
+    explicit = '''def Hop (I : Type) (i : I) : Type1 :=
+  forall (R : I -> Type), (forall (a b : I), (I -> R b) -> R a) -> R i
+def Hop_edge (I : Type) (i j : I) (children : I -> Hop I j) : Hop I i :=
+  fun (R : I -> Type) (edge : forall (a b : I), (I -> R b) -> R a) =>
+    edge i j (fun (x : I) => children x R edge)
+def Hop_fold (I : Type) (i : I) (v : Hop I i) (R : I -> Type)
+    (edge : forall (a b : I), (I -> R b) -> R a) : R i := v R edge
+def Hop_valid (I : Type) (i : I) (v : Hop I i) : Prop :=
+  forall (P : forall (a : I), Hop I a -> Prop),
+    (forall (a b : I) (f : I -> Hop I b), (forall (x : I), P b (f x)) -> P a (Hop_edge I a b f)) -> P i v
+def Hop_valid_edge (I : Type) (i j : I) (children : I -> Hop I j)
+    (h : forall (x : I), Hop_valid I j (children x)) : Hop_valid I i (Hop_edge I i j children) :=
+  fun (P : forall (a : I), Hop I a -> Prop)
+    (edge : forall (a b : I) (f : I -> Hop I b), (forall (x : I), P b (f x)) -> P a (Hop_edge I a b f)) =>
+    edge i j children (fun (x : I) => h x P edge)
+'''
+    assert native(family, '--proof-frame') == native(explicit, '--proof-frame')
+    for bad in ('Hop I j -> I', '(Hop I j -> I) -> I', 'I -> Hop I', 'I -> Hop j i',
+                'I -> Hop I j i', 'I -> Hop I (Hop I j)', 'I -> Hop I children',
+                'I -> Hop I __fk_ia', 'I -> Hop I Hop_fold', 'I -> Hop I (j',
+                'I -> ' * 27 + 'Hop I j'):
+        check(family.replace('I -> Hop I j', bad), 'type constructor declaration')
+    check(family.rstrip() + ' children', 'type constructor declaration')
+    check(family.replace('Hop I i', 'Hop I (children i)'), 'type constructor declaration')
+    check(family.replace('I -> Hop I j', 'I -> ' * 26 + 'Hop I j'), imported=5)
+
+    def fixed(n):
+        names = ' '.join(f'A{i}' for i in range(n))
+        return f'inductive Many ({names} : Type) : Type1 where | mk : Many {names}'
+
+    def indexed(n):
+        names = ' '.join(f'i{i}' for i in range(n))
+        return ('inductive Wide (I : Type) : ' + 'I -> '*n +
+                f'Type1 where | mk ({names} : I) : Wide I {names}')
+
+    for family_at, limit in ((fixed, 64), (indexed, 26)):
+        check(family_at(limit), imported=5)
+        check(family_at(limit + 1), 'type constructor declaration')
+
+    # Nested recursion by changing the element type. Pair is itself a
+    # checked family, not an assumed functor or a runtime representation.
+    nested = '''inductive Pair (A : Type1) : Type1 where | mk (x y : A) : Pair A
+inductive Perfect : Type1 -> Type2 where
+  | leaf (A : Type1) (x : A) : Perfect A
+  | grow (A : Type1) (rest : Perfect (Pair A)) : Perfect A
+theorem paired (A : Type1) (x y : A) : Perfect_valid A (Perfect_grow A (Perfect_leaf (Pair A) (Pair_mk A x y))) :=
+  Perfect_valid_grow A (Perfect_leaf (Pair A) (Pair_mk A x y)) (Perfect_valid_leaf (Pair A) (Pair_mk A x y))
+'''
+    check(nested, imported=12)
+    check(nested.replace('rest : Perfect (Pair A)', 'rest : Perfect A'), 'paired failed type checking')
+    counted = '''def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
+inductive Stage : Count -> Type2 where | start : Stage 0 | tick (s : Stage 0) : Stage 1
+theorem one : Stage_valid 1 (Stage_tick Stage_start) := Stage_valid_tick Stage_start Stage_valid_start
+'''
+    check(counted, imported=7)
+    check(counted.replace('Stage_valid 1', 'Stage_valid 0'), 'one failed type checking')
+    check(counted.replace('Stage 1', 'Stage 65536'), 'type constructor declaration')
+    check('''inductive Sized (I A : Type) (z : I) (next : I -> I) : I -> Type1 where
+  | empty : Sized I A z next z
+  | add (i : I) (x : A) (xs : Sized I A z next i) : Sized I A z next (next i)
+inductive Many (A B : Type) : Type1 where
+  | leaf (x : A) : Many A B
+  | fork (l : A -> B -> Many A B) (r : Many A B) (msg : (A -> B) -> B) : Many A B
+''', imported=14)
+
+    dialogue = (ROOT/'examples/dialogue.form').read_text()
+    check(dialogue, imported=7)
+    check(dialogue.replace('ih answer', 'ih s'), 'reaches failed type checking')
+    check(dialogue.replace('Dialogue_valid_done I A k', 'Dialogue_valid_done I A i'),
+          'single failed type checking')
+    program = 'registers x y result\nresult = x + y\n'
+    for options in (('--kind', 'elf'), ('--kind', 'serialized'), ('--kind', 'form'),
+                    ('--object', 'sum', '--return', '2')):
+        assert native(program + dialogue, *options) == native(program, *options)
+    print('PASS: indexed Church folds, pointwise validity, changing type indices and erasure')
+
+
+def sharing_cases(native):
+    # An ordinary global, not a copy of its entire body, at unchanged
+    # universes. The old expander exceeded 524288 actions by layer 13.
+    chain = 'theorem t0 (A : Sort{u}) (P : Prop) (h : P) : P := h\n'
+    for i in range(1, 65):
+        chain += (f'theorem t{i} (A : Sort{{u}}) (P : Prop) (h : P) : P := '
+                  f't{i-1}.{{u}} A P (t{i-1}.{{u}} A P h)\n')
+    frame = native(chain, '--proof-frame')
+    assert frame == native(chain.replace('.{u}', ''), '--proof-frame')
+    assert struct.unpack_from('<Q', frame)[0] == 23 + 64*35
+    # v changes, but the referenced subtree only uses u. Conversely,
+    # a changed u must propagate even through an indirect reference.
+    outer = '''theorem wrap (A : Sort{u}) (B : Sort{v}) (P : Prop) (h : P) : P := t64 A P h
+theorem use (A : Sort{u}) (P : Prop) (h : P) : P := wrap.{u,1} A Prop P h
+'''
+    native(chain + outer, '--proof-frame')
+    native(chain + outer.replace('u,1', 'u,0'), '--proof-frame', error='use failed type checking')
+    sparse = '''def pick {A : Sort{v}} {B : Sort{z}} (x : A) (y : B) : A := x
+def use (A : Sort{v}) (B : Sort{z}) (x : A) (y : B) : A := pick.{v,z} x y
+'''
+    assert native(sparse, '--proof-frame') == native(sparse.replace('.{v,z}', ''), '--proof-frame')
+    native(sparse.replace('.{v,z}', '.{z,v}'), '--proof-frame', error='use failed type checking')
+    native(sparse.replace('.{v,z}', '.{v}'), '--proof-frame', error='invalid term syntax')
+    print('PASS: identity and partial specialization share unchanged checked globals')
+
+
 def main(tmp):
     architecture_cases(tmp)
     source, output = tmp/'test.form', tmp/'out'
@@ -661,6 +771,11 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
             assert result.returncode == 0 and data not in (b'', b'prior'), result
             return data
 
+    data_cases(check, native)
+    sharing_cases(native)
+    for suite in ('test-form-inference.py', 'test-form-tactics.py'):
+        subprocess.run([sys.executable, ROOT/'scripts'/suite], check=True)
+
     lean = 'theorem keep (P : Prop) (h : P) : P := by exact h\n'
     translated = native(lean, '--port').decode()
     assert translated.strip() == 'theorem keep ( P : Prop ) ( h : P ) : P := h', translated
@@ -910,7 +1025,7 @@ theorem shadow (A : Type) (F : A -> Prop) (x : A) (e : F x) (x : A) (P : Prop) (
     explicit = explicit.replace('(e : F x) (x : A)', '(e : F x) (unused : A)').replace('f _ e', 'f x e')
     assert native(inferred, '--proof-frame') == native(explicit, '--proof-frame')
     for bad in ('def bad (A : Type) {x : A} : A := x',
-                'theorem bad (P : Prop) : P -> P := keep _'):
+                'theorem bad (P : Prop) : P -> P := keep _ _'):
         native(inferred + bad, '--proof-frame', error='invalid term syntax')
     for bad in ('{}', '{A : Type)'):
         native(inferred + f'def bad {bad} (x : A) : A := x', '--proof-frame', error='expected Sys program')
@@ -1051,7 +1166,25 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
         return f'def wide ({names} : Prop) : Prop := x0'
 
     check(wide(1024))
-    check(wide(1025), 'invalid or excessive module source or proof expansion')
+    check(wide(4096))
+    check(wide(4097), 'invalid or excessive module source or proof expansion')
+    # The named witness solves the preceding hole from the last argument.
+    # An inline lambda instead forces all 4096 slots through result matching.
+    names = ' '.join(f'b{i}' for i in range(4094))
+    spine = ('def Pr : Prop := forall (P : Prop), P -> P\n'
+             'theorem witness : Pr := fun (P : Prop) (p : P) => p\n'
+             f'theorem wide ({names} R : Prop) (h : R) : R := h\n'
+             'theorem use : Pr := wide ' + 'Pr '*4094)
+    for tail in (' witness', ' (fun (Q : Prop) (q : Q) => q)'):
+        assert native(spine + '_' + tail, '--proof-frame') == native(spine + 'Pr' + tail, '--proof-frame')
+    # Cross the old 1536-frame ceiling using real binders, not just parens.
+    # Replay the alias below them, with and without a same-named shadow.
+    deep = ('def id {A : Type} (x : A) : A := x\n'
+            'def use (A : Type) (x : A) : ' + 'A -> '*3000 + 'A := '
+            'let a := x; fun ' + '(x : A) '*3000 + '=> id a\n')
+    explicit = deep.replace('let a := x; ', '').replace('(x : A) '*3000, '(y : A) '*3000)
+    assert native(deep, '--proof-frame') == native(explicit.replace('id a', '@id A x'), '--proof-frame')
+    native('def depth : Type := ' + '('*4097 + 'Prop' + ')'*4097, '--proof-frame', error='term too deep')
     shadow = ('theorem deep (P Q : Prop) (x : P) (y : Q) : Q := ' +
               'let x : P := x; ' * 150 + 'let x : Q := y; x')
     check(shadow)
