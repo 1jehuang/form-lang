@@ -769,3 +769,79 @@ theorem acc_heap (n : Nat) (m m2 : Heap) (h : Held) (e : Eq Heap m2 m) (p : Acco
   @eq_subst Heap m m2 (fun (z : Heap) => Account n z h) (@eq_symm Heap m2 m e) p
 theorem acc_held (n : Nat) (m : Heap) (h h2 : Held) (e : Eq Held h h2) (p : Account n m h) : Account n m h2 :=
   @eq_subst Held h h2 (fun (z : Held) => Account n m z) e p
+
+# Events (Church encoded), runs and the invariant.
+def EvAcqP : (PS -> PS -> Prop) -> Prop := fun (Rq : PS -> PS -> Prop) => forall (s : PS) (c : Nat) (m2 : Heap),
+  Eq Res (exec1 (cmpxchg three zero zero one) (aregs zero) (pbuf s c) (pm s)) (rsome (upd (aregs zero) three zero) bnil m2) ->
+  Rq s (mkP m2 (pbuf s) (aput Bit (pins s) c yes) (pheld s))
+def EvIssue : Nat -> (PS -> PS -> Prop) -> Prop := fun (n : Nat) (Rq : PS -> PS -> Prop) => forall (s : PS) (c fw f a v : Nat), Holds (pins s c) ->
+  Eq AR (alloc n fw (view s c)) (asome f a v) -> Rq s (withH (writeP s c a v) (grant (pheld s) c f))
+def EvCarve : Nat -> (PS -> PS -> Prop) -> Prop := fun (n : Nat) (Rq : PS -> PS -> Prop) => forall (s : PS) (c cnt e : Nat), Holds (pins s c) ->
+  Eq PO (carve n cnt (view s c)) (psome e) -> Rq s (withH (writeP s c one e) (grantRange (pheld s) c (view s c one) e))
+def EvGiveP : Nat -> (PS -> PS -> Prop) -> Prop := fun (n : Nat) (Rq : PS -> PS -> Prop) => forall (s : PS) (c f : Nat), Holds (pins s c) -> pheld s c f ->
+  And (Lt f (view s c one)) (Holds (release n (view s c) f)) -> Rq s (withH (writeP s c (slot f) (mark (view s c) f)) (revoke (pheld s) f))
+def EvDropP : (PS -> PS -> Prop) -> Prop := fun (Rq : PS -> PS -> Prop) => forall (s : PS) (c : Nat), Holds (pins s c) ->
+  Rq s (withI (writeP s c zero zero) (aput Bit (pins s) c no))
+def EvDrainP : (PS -> PS -> Prop) -> Prop := fun (Rq : PS -> PS -> Prop) => forall (s : PS) (c : Nat) (b : Buf) (m : Heap),
+  TStep (mkTh onil (aregs zero) (pbuf s c)) (pm s) (mkTh onil (aregs zero) b) m -> Rq s (mkP m (aput Buf (pbuf s) c b) (pins s) (pheld s))
+def PEvent : Nat -> PS -> PS -> Prop := fun (n : Nat) (s0 t0 : PS) => forall (Q : PS -> PS -> Prop),
+  EvAcqP Q -> EvIssue n Q -> EvCarve n Q -> EvGiveP n Q -> EvDropP Q -> EvDrainP Q -> Q s0 t0
+def PStepK : Nat -> (PS -> Prop) -> Prop := fun (n : Nat) (Rq : PS -> Prop) => forall (u v : PS), Rq u -> PEvent n u v -> Rq v
+def PRunG : (PS -> PS -> Prop) -> PS -> Prop := fun (St : PS -> PS -> Prop) (s0 : PS) => forall (Rq : PS -> Prop), Rq pstart -> (forall (u v : PS), Rq u -> St u v -> Rq v) -> Rq s0
+theorem prung_init (St : PS -> PS -> Prop) : PRunG St pstart := fun (Rq : PS -> Prop) (z : Rq pstart) (k : forall (u v : PS), Rq u -> St u v -> Rq v) => z
+theorem prung_step (St : PS -> PS -> Prop) (s t : PS) (r : PRunG St s) (e : St s t) : PRunG St t :=
+  fun (Rq : PS -> Prop) (z : Rq pstart) (k : forall (u v : PS), Rq u -> St u v -> Rq v) => k s t (r Rq z k) e
+theorem prung_ind (St : PS -> PS -> Prop) (Rq : PS -> Prop) (z : Rq pstart) (k : forall (u v : PS), Rq u -> St u v -> Rq v) (s : PS) (r : PRunG St s) : Rq s := r Rq z k
+def PRun : Nat -> PS -> Prop := fun (n : Nat) => PRunG (PEvent n)
+theorem prun_init (n : Nat) : PRun n pstart := prung_init (PEvent n)
+theorem prun_step (n : Nat) (s t : PS) (r : PRun n s) (e : PEvent n s t) : PRun n t :=
+  prung_step (PEvent n) s t r e
+
+def PBufIs : PS -> (Nat -> Buf) -> Prop := fun (s : PS) (f : Nat -> Buf) => forall (j : Nat), Eq Buf (pbuf s j) (f j)
+def PInsIs : PS -> (Nat -> Bit) -> Prop := fun (s : PS) (f : Nat -> Bit) => forall (j : Nat), Eq Bit (pins s j) (f j)
+def A4 : Prop -> Prop -> Prop -> Prop -> Prop := fun (a b c d : Prop) => And a (And b (And c d))
+theorem a4_mk (a b c d : Prop) (x : a) (y : b) (z : c) (w : d) : A4 a b c d := @and_intro a (And b (And c d)) x (@and_intro b (And c d) y (@and_intro c d z w))
+theorem a4_1 (a b c d : Prop) (h : A4 a b c d) : a := @and_left a (And b (And c d)) h
+theorem a4_2 (a b c d : Prop) (h : A4 a b c d) : b := @and_left b (And c d) (@and_right a (And b (And c d)) h)
+theorem a4_3 (a b c d : Prop) (h : A4 a b c d) : c := @and_left c d (@and_right b (And c d) (@and_right a (And b (And c d)) h))
+theorem a4_4 (a b c d : Prop) (h : A4 a b c d) : d := @and_right c d (@and_right b (And c d) (@and_right a (And b (And c d)) h))
+def SI : Nat -> PS -> Prop := fun (n : Nat) (s : PS) => A4 (Eq Nat (pm s zero) zero) (Account n (pm s) (pheld s)) (PBufIs s nilB) (PInsIs s out)
+def LockB : Nat -> PS -> Buf -> Prop := fun (n : Nat) (s : PS) (b : Buf) => And (Eq Nat (pm s zero) one) (And (DataOnly b) (Account n (readB b (pm s)) (pheld s)))
+def SL : Nat -> PS -> Nat -> Buf -> Prop := fun (n : Nat) (s : PS) (i : Nat) (b : Buf) => A4 (LockB n s b) Truth (PBufIs s (aput Buf nilB i b)) (PInsIs s (own1 i))
+def SRl : Nat -> PS -> Nat -> Buf -> Prop := fun (n : Nat) (s : PS) (i : Nat) (b : Buf) => A4 (LockB n s b) Truth (PBufIs s (aput Buf nilB i (bsnoc b zero zero))) (PInsIs s out)
+def SLx : Nat -> PS -> Nat -> Prop := fun (n : Nat) (s : PS) (i : Nat) => Ex Buf (SL n s i)
+def SRx : Nat -> PS -> Nat -> Prop := fun (n : Nat) (s : PS) (i : Nat) => Ex Buf (SRl n s i)
+def PSafe : Nat -> PS -> Prop := fun (n : Nat) (s : PS) => Or (SI n s) (Or (Ex Nat (SLx n s)) (Ex Nat (SRx n s)))
+theorem lb_mk (n : Nat) (s : PS) (b : Buf) (z : Eq Nat (pm s zero) one) (d : DataOnly b) (p : Account n (readB b (pm s)) (pheld s)) : LockB n s b :=
+  @and_intro (Eq Nat (pm s zero) one) (And (DataOnly b) (Account n (readB b (pm s)) (pheld s))) z (@and_intro (DataOnly b) (Account n (readB b (pm s)) (pheld s)) d p)
+theorem lb_z (n : Nat) (s : PS) (b : Buf) (l : LockB n s b) : Eq Nat (pm s zero) one := @and_left (Eq Nat (pm s zero) one) (And (DataOnly b) (Account n (readB b (pm s)) (pheld s))) l
+theorem lb_d (n : Nat) (s : PS) (b : Buf) (l : LockB n s b) : DataOnly b :=
+  @and_left (DataOnly b) (Account n (readB b (pm s)) (pheld s)) (@and_right (Eq Nat (pm s zero) one) (And (DataOnly b) (Account n (readB b (pm s)) (pheld s))) l)
+theorem lb_p (n : Nat) (s : PS) (b : Buf) (l : LockB n s b) : Account n (readB b (pm s)) (pheld s) :=
+  @and_right (DataOnly b) (Account n (readB b (pm s)) (pheld s)) (@and_right (Eq Nat (pm s zero) one) (And (DataOnly b) (Account n (readB b (pm s)) (pheld s))) l)
+theorem mk_si (n : Nat) (s : PS) (h : SI n s) : PSafe n s := @or_inl (SI n s) (Or (Ex Nat (SLx n s)) (Ex Nat (SRx n s))) h
+theorem mk_sl (n : Nat) (s : PS) (i : Nat) (b : Buf) (h : SL n s i b) : PSafe n s :=
+  @or_inr (SI n s) (Or (Ex Nat (SLx n s)) (Ex Nat (SRx n s))) (@or_inl (Ex Nat (SLx n s)) (Ex Nat (SRx n s)) (ex_intro (SLx n s) i (ex_intro (SL n s i) b h)))
+theorem mk_sr (n : Nat) (s : PS) (i : Nat) (b : Buf) (h : SRl n s i b) : PSafe n s :=
+  @or_inr (SI n s) (Or (Ex Nat (SLx n s)) (Ex Nat (SRx n s))) (@or_inr (Ex Nat (SLx n s)) (Ex Nat (SRx n s)) (ex_intro (SRx n s) i (ex_intro (SRl n s i) b h)))
+theorem psafe_cases (n : Nat) (s : PS) (G : Prop) (inv : PSafe n s) (k1 : SI n s -> G) (k2 : forall (i : Nat) (b : Buf), SL n s i b -> G) (k3 : forall (i : Nat) (b : Buf), SRl n s i b -> G) : G :=
+  inv G k1 (fun (o : Or (Ex Nat (SLx n s)) (Ex Nat (SRx n s))) => o G
+    (fun (e : Ex Nat (SLx n s)) => e G (fun (i : Nat) (w : SLx n s i) => w G (k2 i)))
+    (fun (e : Ex Nat (SRx n s)) => e G (fun (i : Nat) (w : SRx n s i) => w G (k3 i))))
+
+# Inside-flag helpers, generic over the flag function.
+theorem fl_out (f : Nat -> Bit) (h : forall (j : Nat), Eq Bit (f j) (out j)) (i : Nat) (l : Holds (f i)) (G : Prop) : G :=
+  holds_no (@eq_subst Bit (f i) no Holds (h i) l) G
+theorem fl_own (f : Nat -> Bit) (i0 : Nat) (h : forall (j : Nat), Eq Bit (f j) (own1 i0 j)) (i : Nat) (l : Holds (f i)) : Eq Nat i i0 :=
+  put_cases Bit out i0 yes i (Eq Nat i i0) (fun (ji : Eq Nat i i0) (ej : Eq Bit (aput Bit out i0 yes i) yes) => ji)
+    (fun (ji : Not (Eq Nat i i0)) (ej : Eq Bit (aput Bit out i0 yes i) no) =>
+      holds_no (@eq_subst Bit (f i) no Holds (@eq_trans Bit (f i) (aput Bit out i0 yes i) no (h i) ej) l) (Eq Nat i i0))
+theorem fl_set (f : Nat -> Bit) (h : forall (j : Nat), Eq Bit (f j) (out j)) (i : Nat) : forall (j : Nat), Eq Bit (aput Bit f i yes j) (own1 i j) :=
+  fun (j : Nat) => @eq_subst Bit (out j) (f j) (fun (z : Bit) => Eq Bit (pick Bit (beq j i) yes z) (pick Bit (beq j i) yes (out j)))
+    (@eq_symm Bit (f j) (out j) (h j)) (eq_refl (pick Bit (beq j i) yes (out j)))
+theorem fl_clear (f : Nat -> Bit) (i : Nat) (h : forall (j : Nat), Eq Bit (f j) (own1 i j)) : forall (j : Nat), Eq Bit (aput Bit f i no j) (out j) :=
+  fun (j : Nat) => bit_cases (beq j i) (Eq Bit (aput Bit f i no j) no)
+    (fun (e : Same (beq j i) yes) => @eq_subst Bit yes (beq j i) (fun (w : Bit) => Eq Bit (pick Bit w no (f j)) no) (@eq_symm Bit (beq j i) yes e) (eq_refl no))
+    (fun (e : Same (beq j i) no) => @eq_subst Bit no (beq j i) (fun (w : Bit) => Eq Bit (pick Bit w no (f j)) no) (@eq_symm Bit (beq j i) no e)
+      (@eq_trans Bit (f j) (aput Bit out i yes j) no (h j)
+        (@eq_subst Bit no (beq j i) (fun (w : Bit) => Eq Bit (pick Bit w yes no) no) (@eq_symm Bit (beq j i) no e) (eq_refl no))))
