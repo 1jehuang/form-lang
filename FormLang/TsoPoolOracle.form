@@ -1,0 +1,204 @@
+import TsoPoolWord
+import HexLit
+
+# Form executable oracle for scripts/check-tso-pool.py.
+# pchg/pret/pnext/prem/ppost restate the probe glue of scripts/TsoPoolProbe.lean over the
+# TsoPool model (alloc, take, carve, release, clear, mark, frameAddr). The heap of a snapshot
+# is k |-> val (bget BM k) with BM = [bm0, cursor, bm0, bm1, ...], matching the Lean probe
+# (m 1 = cursor, m a = bm[a-2] with natural subtraction, 0 past the end).
+# bchg is the BinNat twin. po_sound: a snapshot whose bcheck evaluates to yes has model
+# outputs equal to the expected values R X1 X2 and the expected cells E.
+
+def pput : Heap -> Nat -> Nat -> Heap := fun (m : Heap) (a v k : Nat) => pick Nat (beq k a) v (m k)
+def pchg : Nat -> Nat -> Nat -> Nat -> Heap -> AR := fun (op n w f : Nat) (m : Heap) =>
+  pick AR (orB (beq op zero) (beq op four)) (alloc n w m)
+    (pick AR (beq op five) (poRec (fun (o : PO) => AR) anone (fun (v : Nat) => asome (m one) one v) (carve n f m))
+      (pick AR (beq op two) (poRec (fun (o : PO) => AR) anone (fun (g : Nat) => allocK n m (psome g)) (take n w m))
+        (pick AR (andB (orB (beq op three) (leb (succ f) (m one))) (release n m f)) (asome f (slot f) (mark m f)) anone)))
+def ppost : AR -> Heap -> Heap := fun (o : AR) (m : Heap) => arRec (fun (x : AR) => Heap) m (fun (g a v : Nat) => pput m a v) o
+def pretA : AR -> Nat := arRec (fun (x : AR) => Nat) zero (fun (g a v : Nat) => frameAddr n4096 g)
+
+def bchg : Nat -> N -> N -> N -> BL -> BAR := fun (op : Nat) (n w f : N) (bm : BL) =>
+  pick BAR (orB (beq op zero) (beq op four)) (walloc n w bm)
+    (pick BAR (beq op five) (bpoRec (fun (o : BPO) => BAR) banone (fun (v : N) => basome (bget bm one) one v) (bcarve n f bm))
+      (pick BAR (beq op two) (bpoRec (fun (o : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) (wtake n w bm))
+        (pick BAR (andB (orB (beq op three) (nleB (nadd f tbOne) (bget bm one))) (brelease n bm f)) (basome f (bslot f) (bmarkW (bget bm (bslot f)) (val (lowK six f)))) banone)))
+
+def barInd : forall (C : BAR -> Prop), C banone -> (forall (f : N) (a : Nat) (v : N), C (basome f a v)) -> forall (o : BAR), C o := %rec
+theorem po_pick (x y : BAR) : forall (b : Bit), Eq AR (arOf (pick BAR b x y)) (pick AR b (arOf x) (arOf y)) :=
+  bitInd (fun (b : Bit) => Eq AR (arOf (pick BAR b x y)) (pick AR b (arOf x) (arOf y))) (eq_refl (arOf x)) (eq_refl (arOf y))
+theorem po_c3 (X : Type) (b c : Bit) (x x2 y y2 : X) (eb : Eq Bit b c) (ex : Eq X x x2) (ey : Eq X y y2) : Eq X (pick X b x y) (pick X c x2 y2) :=
+  @eq_subst Bit b c (fun (z : Bit) => Eq X (pick X b x y) (pick X z x2 y2)) eb
+    (@eq_subst X x x2 (fun (z : X) => Eq X (pick X b x y) (pick X b z y2)) ex
+      (@eq_congr X X y y2 (pick X b x) ey))
+theorem po_pk (b c : Bit) (x y : BAR) (x2 y2 : AR) (eb : Eq Bit b c) (ex : Eq AR (arOf x) x2) (ey : Eq AR (arOf y) y2) : Eq AR (arOf (pick BAR b x y)) (pick AR c x2 y2) :=
+  @eq_trans AR (arOf (pick BAR b x y)) (pick AR b (arOf x) (arOf y)) (pick AR c x2 y2) (po_pick x y b) (po_c3 AR b c (arOf x) x2 (arOf y) y2 eb ex ey)
+
+# Branch lemmas.
+theorem po_carveB (C : N) (o : BPO) : Eq AR (arOf (bpoRec (fun (x : BPO) => BAR) banone (fun (v : N) => basome C one v) o)) (poRec (fun (x : PO) => AR) anone (fun (v : Nat) => asome (val C) one v) (poOf o)) :=
+  bpoInd (fun (x : BPO) => Eq AR (arOf (bpoRec (fun (y : BPO) => BAR) banone (fun (v : N) => basome C one v) x)) (poRec (fun (y : PO) => AR) anone (fun (v : Nat) => asome (val C) one v) (poOf x)))
+    (eq_refl anone) (fun (v : N) => eq_refl (asome (val C) one (val v))) o
+theorem po_carve (n f : N) (bm : BL) (m : Heap) (h : HRel bm m) :
+    Eq AR (arOf (bpoRec (fun (x : BPO) => BAR) banone (fun (v : N) => basome (bget bm one) one v) (bcarve n f bm))) (poRec (fun (x : PO) => AR) anone (fun (v : Nat) => asome (m one) one v) (carve (val n) (val f) m)) :=
+  @eq_subst PO (poOf (bcarve n f bm)) (carve (val n) (val f) m)
+    (fun (z : PO) => Eq AR (arOf (bpoRec (fun (x : BPO) => BAR) banone (fun (v : N) => basome (bget bm one) one v) (bcarve n f bm))) (poRec (fun (x : PO) => AR) anone (fun (v : Nat) => asome (m one) one v) z))
+    (pb_carve n f bm m h)
+    (@eq_subst Nat (val (bget bm one)) (m one)
+      (fun (c : Nat) => Eq AR (arOf (bpoRec (fun (x : BPO) => BAR) banone (fun (v : N) => basome (bget bm one) one v) (bcarve n f bm))) (poRec (fun (x : PO) => AR) anone (fun (v : Nat) => asome c one v) (poOf (bcarve n f bm))))
+      (h one) (po_carveB (bget bm one) (bcarve n f bm)))
+theorem po_takeB (n : N) (bm : BL) (m : Heap) (h : HRel bm m) (o : BPO) : Eq AR (arOf (bpoRec (fun (x : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) o)) (poRec (fun (x : PO) => AR) anone (fun (g : Nat) => allocK (val n) m (psome g)) (poOf o)) :=
+  bpoInd (fun (x : BPO) => Eq AR (arOf (bpoRec (fun (y : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) x)) (poRec (fun (y : PO) => AR) anone (fun (g : Nat) => allocK (val n) m (psome g)) (poOf x)))
+    (eq_refl anone) (fun (g : N) => pb_allocK n bm m h (bpsome g)) o
+theorem po_take (n w : N) (bm : BL) (m : Heap) (h : HRel bm m) :
+    Eq AR (arOf (bpoRec (fun (x : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) (wtake n w bm))) (poRec (fun (x : PO) => AR) anone (fun (g : Nat) => allocK (val n) m (psome g)) (take (val n) (val w) m)) :=
+  @eq_subst PO (poOf (wtake n w bm)) (take (val n) (val w) m)
+    (fun (z : PO) => Eq AR (arOf (bpoRec (fun (x : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) (wtake n w bm))) (poRec (fun (x : PO) => AR) anone (fun (g : Nat) => allocK (val n) m (psome g)) z))
+    (pw_wtake n w bm m h) (po_takeB n bm m h (wtake n w bm))
+theorem po_lt (f : N) (bm : BL) (m : Heap) (h : HRel bm m) : Eq Bit (nleB (nadd f tbOne) (bget bm one)) (leb (succ (val f)) (m one)) :=
+  @eq_trans Bit (nleB (nadd f tbOne) (bget bm one)) (leb (val (nadd f tbOne)) (val (bget bm one))) (leb (succ (val f)) (m one))
+    (tb_nleB (nadd f tbOne) (bget bm one))
+    (pb_c2 Bit leb (val (nadd f tbOne)) (succ (val f)) (val (bget bm one)) (m one) (nadd_sound f tbOne) (h one))
+theorem po_rel (n f : N) (bm : BL) (m : Heap) (h : HRel bm m) :
+    Eq AR (arOf (basome f (bslot f) (bmarkW (bget bm (bslot f)) (val (lowK six f))))) (asome (val f) (slot (val f)) (mark m (val f))) :=
+  @eq_subst Nat (natMod (val f) n64) (val (lowK six f))
+    (fun (z : Nat) => Eq AR (asome (val f) (bslot f) (val (bmarkW (bget bm (bslot f)) z))) (asome (val f) (slot (val f)) (mark m (val f))))
+    (@eq_symm Nat (val (lowK six f)) (natMod (val f) n64) (pb_mod f))
+    (pb_c2 AR (fun (a v : Nat) => asome (val f) a v) (bslot f) (slot (val f)) (val (bmarkW (bget bm (bslot f)) (natMod (val f) n64))) (mark m (val f))
+      (pb_slot f) (pb_mark m (val f) (bget bm (bslot f)) (pb_cell bm m h f)))
+theorem po_or (a b c : Bit) (e : Eq Bit b c) : Eq Bit (orB a b) (orB a c) := @eq_congr Bit Bit b c (orB a) e
+theorem po_and (a b c d : Bit) (e1 : Eq Bit a b) (e2 : Eq Bit c d) : Eq Bit (andB a c) (andB b d) := pb_g2 andB a b c d e1 e2
+
+theorem po_chg (op : Nat) (n w f : N) (bm : BL) (m : Heap) (h : HRel bm m) : Eq AR (arOf (bchg op n w f bm)) (pchg op (val n) (val w) (val f) m) :=
+  po_pk (orB (beq op zero) (beq op four)) (orB (beq op zero) (beq op four)) (walloc n w bm) (pick BAR (beq op five) (bpoRec (fun (o : BPO) => BAR) banone (fun (v : N) => basome (bget bm one) one v) (bcarve n f bm))
+      (pick BAR (beq op two) (bpoRec (fun (o : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) (wtake n w bm))
+        (pick BAR (andB (orB (beq op three) (nleB (nadd f tbOne) (bget bm one))) (brelease n bm f)) (basome f (bslot f) (bmarkW (bget bm (bslot f)) (val (lowK six f)))) banone)))
+    (alloc (val n) (val w) m)
+    (pick AR (beq op five) (poRec (fun (o : PO) => AR) anone (fun (v : Nat) => asome (m one) one v) (carve (val n) (val f) m))
+      (pick AR (beq op two) (poRec (fun (o : PO) => AR) anone (fun (g : Nat) => allocK (val n) m (psome g)) (take (val n) (val w) m))
+        (pick AR (andB (orB (beq op three) (leb (succ (val f)) (m one))) (release (val n) m (val f))) (asome (val f) (slot (val f)) (mark m (val f))) anone)))
+    (eq_refl (orB (beq op zero) (beq op four))) (pw_alloc n w bm m h)
+    (po_pk (beq op five) (beq op five) (bpoRec (fun (o : BPO) => BAR) banone (fun (v : N) => basome (bget bm one) one v) (bcarve n f bm))
+      (pick BAR (beq op two) (bpoRec (fun (o : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) (wtake n w bm))
+        (pick BAR (andB (orB (beq op three) (nleB (nadd f tbOne) (bget bm one))) (brelease n bm f)) (basome f (bslot f) (bmarkW (bget bm (bslot f)) (val (lowK six f)))) banone))
+      (poRec (fun (o : PO) => AR) anone (fun (v : Nat) => asome (m one) one v) (carve (val n) (val f) m))
+      (pick AR (beq op two) (poRec (fun (o : PO) => AR) anone (fun (g : Nat) => allocK (val n) m (psome g)) (take (val n) (val w) m))
+        (pick AR (andB (orB (beq op three) (leb (succ (val f)) (m one))) (release (val n) m (val f))) (asome (val f) (slot (val f)) (mark m (val f))) anone))
+      (eq_refl (beq op five)) (po_carve n f bm m h)
+      (po_pk (beq op two) (beq op two) (bpoRec (fun (o : BPO) => BAR) banone (fun (g : N) => ballocK n bm (bpsome g)) (wtake n w bm))
+        (pick BAR (andB (orB (beq op three) (nleB (nadd f tbOne) (bget bm one))) (brelease n bm f)) (basome f (bslot f) (bmarkW (bget bm (bslot f)) (val (lowK six f)))) banone)
+        (poRec (fun (o : PO) => AR) anone (fun (g : Nat) => allocK (val n) m (psome g)) (take (val n) (val w) m))
+        (pick AR (andB (orB (beq op three) (leb (succ (val f)) (m one))) (release (val n) m (val f))) (asome (val f) (slot (val f)) (mark m (val f))) anone)
+        (eq_refl (beq op two)) (po_take n w bm m h)
+        (po_pk (andB (orB (beq op three) (nleB (nadd f tbOne) (bget bm one))) (brelease n bm f)) (andB (orB (beq op three) (leb (succ (val f)) (m one))) (release (val n) m (val f)))
+          (basome f (bslot f) (bmarkW (bget bm (bslot f)) (val (lowK six f)))) banone (asome (val f) (slot (val f)) (mark m (val f))) anone
+          (po_and (orB (beq op three) (nleB (nadd f tbOne) (bget bm one))) (orB (beq op three) (leb (succ (val f)) (m one))) (brelease n bm f) (release (val n) m (val f))
+            (po_or (beq op three) (nleB (nadd f tbOne) (bget bm one)) (leb (succ (val f)) (m one)) (po_lt f bm m h))
+            (pb_release n bm m h f))
+          (po_rel n f bm m h) (eq_refl anone))))
+
+# Outputs.
+def b4096 : N := nmul b64 b64
+def bfa : N -> N := fun (g : N) => nadd b4096 (nmul (nadd (nmul (shrK six g) b64) (lowK six g)) b4096)
+theorem po_b64 : Eq Nat (val b64) n64 := pb_pw six
+theorem po_b4096 : Eq Nat (val b4096) n4096 :=
+  @eq_trans Nat (val b4096) (mul (val b64) (val b64)) n4096 (nmul_sound b64 b64) (pb_c2 Nat mul (val b64) n64 (val b64) n64 po_b64 po_b64)
+theorem po_fa (g : N) : Eq Nat (val (bfa g)) (frameAddr n4096 (val g)) :=
+  @eq_trans Nat (val (bfa g)) (add (val b4096) (val (nmul (nadd (nmul (shrK six g) b64) (lowK six g)) b4096))) (frameAddr n4096 (val g))
+    (nadd_sound b4096 (nmul (nadd (nmul (shrK six g) b64) (lowK six g)) b4096))
+    (pb_c2 Nat add (val b4096) n4096 (val (nmul (nadd (nmul (shrK six g) b64) (lowK six g)) b4096)) (mul (add (mul (natDiv (val g) n64) n64) (natMod (val g) n64)) n4096) po_b4096
+      (@eq_trans Nat (val (nmul (nadd (nmul (shrK six g) b64) (lowK six g)) b4096)) (mul (val (nadd (nmul (shrK six g) b64) (lowK six g))) (val b4096)) (mul (add (mul (natDiv (val g) n64) n64) (natMod (val g) n64)) n4096)
+        (nmul_sound (nadd (nmul (shrK six g) b64) (lowK six g)) b4096)
+        (pb_c2 Nat mul (val (nadd (nmul (shrK six g) b64) (lowK six g))) (add (mul (natDiv (val g) n64) n64) (natMod (val g) n64)) (val b4096) n4096
+          (@eq_trans Nat (val (nadd (nmul (shrK six g) b64) (lowK six g))) (add (val (nmul (shrK six g) b64)) (val (lowK six g))) (add (mul (natDiv (val g) n64) n64) (natMod (val g) n64))
+            (nadd_sound (nmul (shrK six g) b64) (lowK six g))
+            (pb_c2 Nat add (val (nmul (shrK six g) b64)) (mul (natDiv (val g) n64) n64) (val (lowK six g)) (natMod (val g) n64)
+              (@eq_trans Nat (val (nmul (shrK six g) b64)) (mul (val (shrK six g)) (val b64)) (mul (natDiv (val g) n64) n64) (nmul_sound (shrK six g) b64)
+                (pb_c2 Nat mul (val (shrK six g)) (natDiv (val g) n64) (val b64) n64 (pb_div g) po_b64))
+              (pb_mod g)))
+          po_b4096)))
+def bretA : BAR -> N := barRec (fun (x : BAR) => N) nz (fun (g : N) (a : Nat) (v : N) => bfa g)
+theorem po_ret (o : BAR) : Eq Nat (val (bretA o)) (pretA (arOf o)) :=
+  barInd (fun (x : BAR) => Eq Nat (val (bretA x)) (pretA (arOf x))) (eq_refl zero) (fun (g : N) (a : Nat) (v : N) => po_fa g) o
+def bpost : BAR -> BL -> Nat -> N := fun (o : BAR) (bm : BL) (k : Nat) => barRec (fun (x : BAR) => N) (bget bm k) (fun (g : N) (a : Nat) (v : N) => pick N (beq k a) v (bget bm k)) o
+theorem po_pickN (x y : N) : forall (b : Bit), Eq Nat (val (pick N b x y)) (pick Nat b (val x) (val y)) :=
+  bitInd (fun (b : Bit) => Eq Nat (val (pick N b x y)) (pick Nat b (val x) (val y))) (eq_refl (val x)) (eq_refl (val y))
+theorem po_post (bm : BL) (m : Heap) (h : HRel bm m) (k : Nat) (o : BAR) : Eq Nat (val (bpost o bm k)) (ppost (arOf o) m k) :=
+  barInd (fun (x : BAR) => Eq Nat (val (bpost x bm k)) (ppost (arOf x) m k)) (h k)
+    (fun (g : N) (a : Nat) (v : N) => @eq_trans Nat (val (pick N (beq k a) v (bget bm k))) (pick Nat (beq k a) (val v) (val (bget bm k))) (pick Nat (beq k a) (val v) (m k))
+      (po_pickN v (bget bm k) (beq k a)) (@eq_congr Nat Nat (val (bget bm k)) (m k) (pick Nat (beq k a) (val v)) (h k))) o
+
+# Model outputs of one probe line.
+def pret : Nat -> Nat -> Nat -> Nat -> Heap -> Nat := fun (op n w f : Nat) (m : Heap) => pretA (pchg op n w f m)
+def pnext : Nat -> Nat -> Nat -> Nat -> Heap -> Nat := fun (op n w f : Nat) (m : Heap) => frameAddr n4096 (ppost (pchg op n w f m) m one)
+def prem : Nat -> Nat -> Nat -> Nat -> Heap -> Nat := fun (op n w f : Nat) (m : Heap) => mul (natSub n (ppost (pchg op n w f m) m one)) n4096
+def pcell : Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Nat := fun (op n w f : Nat) (m : Heap) (j : Nat) => ppost (pchg op n w f m) m (add two j)
+
+# The executable check.
+def bcells : BAR -> BL -> BL -> Nat -> Bit := fun (o : BAR) (bm E : BL) (W : Nat) =>
+  natRec (fun (x : Nat) => Bit) yes (fun (j : Nat) (r : Bit) => andB r (neq (bpost o bm (add two j)) (bget E j))) W
+def bcheck : Nat -> N -> N -> N -> BL -> N -> N -> N -> BL -> Bit := fun (op : Nat) (n w f : N) (bm : BL) (R X1 X2 : N) (E : BL) =>
+  (fun (o : BAR) => andB (andB (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1))
+    (andB (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n))))) (bchg op n w f bm)
+
+# Soundness.
+theorem po_andl (a b : Bit) : Holds (andB a b) -> Holds a :=
+  bitInd (fun (x : Bit) => Holds (andB x b) -> Holds x) (fun (q : Holds b) => holds_yes) (fun (q : Holds no) => q) a
+theorem po_andr (a b : Bit) : Holds (andB a b) -> Holds b :=
+  bitInd (fun (x : Bit) => Holds (andB x b) -> Holds b) (fun (q : Holds b) => q) (fun (q : Holds no) => tb_no_false q (Holds b)) a
+theorem po_neq (a b : N) (q : Holds (neq a b)) : Eq Nat (val a) (val b) :=
+  beq_sound (val a) (val b) (@eq_subst Bit (neq a b) (beq (val a) (val b)) (fun (z : Bit) => Holds z) (tb_neq_beq a b) q)
+def CellsOK : BAR -> BL -> BL -> Nat -> Prop := fun (o : BAR) (bm E : BL) (W : Nat) =>
+  Holds (bcells o bm E W) -> forall (j : Nat), Lt j W -> Eq Nat (val (bpost o bm (add two j))) (val (bget E j))
+theorem po_cells (o : BAR) (bm E : BL) : forall (W : Nat), CellsOK o bm E W :=
+  natInd (CellsOK o bm E) (fun (q : Holds yes) (j : Nat) (lt : Lt j zero) => tb_no_false lt (Eq Nat (val (bpost o bm (add two j))) (val (bget E j))))
+    (fun (W : Nat) (ih : CellsOK o bm E W) (q : Holds (bcells o bm E (succ W))) (j : Nat) (lt : Lt j (succ W)) =>
+      lt_succ_cases j W lt (Eq Nat (val (bpost o bm (add two j))) (val (bget E j)))
+        (fun (l : Lt j W) => ih (po_andl (bcells o bm E W) (neq (bpost o bm (add two W)) (bget E W)) q) j l)
+        (fun (e : Eq Nat j W) => @eq_subst Nat W j (fun (z : Nat) => Eq Nat (val (bpost o bm (add two z))) (val (bget E z))) (@eq_symm Nat j W e)
+          (po_neq (bpost o bm (add two W)) (bget E W) (po_andr (bcells o bm E W) (neq (bpost o bm (add two W)) (bget E W)) q))))
+def bbody : N -> BL -> N -> N -> N -> BL -> BAR -> Bit := fun (n : N) (bm : BL) (R X1 X2 : N) (E : BL) (o : BAR) =>
+  andB (andB (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1)) (andB (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n))))
+def POut : Nat -> Heap -> AR -> N -> N -> N -> BL -> Prop := fun (n : Nat) (m : Heap) (A : AR) (R X1 X2 : N) (E : BL) =>
+  And (Eq Nat (pretA A) (val R)) (And (Eq Nat (frameAddr n4096 (ppost A m one)) (val X1))
+    (And (Eq Nat (mul (natSub n (ppost A m one)) n4096) (val X2)) (forall (j : Nat), Lt j (words n) -> Eq Nat (ppost A m (add two j)) (val (bget E j)))))
+theorem po_gen (n : N) (bm : BL) (m : Heap) (h : HRel bm m) (R X1 X2 : N) (E : BL) (o : BAR) (A : AR) (eA : Eq AR (arOf o) A)
+    (q : Holds (bbody n bm R X1 X2 E o)) : POut (val n) m A R X1 X2 E :=
+  @eq_subst AR (arOf o) A (fun (Z : AR) => POut (val n) m Z R X1 X2 E) eA
+    (@and_intro (Eq Nat (pretA (arOf o)) (val R)) (And (Eq Nat (frameAddr n4096 (ppost (arOf o) m one)) (val X1))
+      (And (Eq Nat (mul (natSub (val n) (ppost (arOf o) m one)) n4096) (val X2)) (forall (j : Nat), Lt j (words (val n)) -> Eq Nat (ppost (arOf o) m (add two j)) (val (bget E j)))))
+      (@eq_trans Nat (pretA (arOf o)) (val (bretA o)) (val R) (@eq_symm Nat (val (bretA o)) (pretA (arOf o)) (po_ret o))
+        (po_neq (bretA o) R (po_andl (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1) (po_andl (andB (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1)) (andB (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n)))) q))))
+      (@and_intro (Eq Nat (frameAddr n4096 (ppost (arOf o) m one)) (val X1))
+        (And (Eq Nat (mul (natSub (val n) (ppost (arOf o) m one)) n4096) (val X2)) (forall (j : Nat), Lt j (words (val n)) -> Eq Nat (ppost (arOf o) m (add two j)) (val (bget E j))))
+        (@eq_trans Nat (frameAddr n4096 (ppost (arOf o) m one)) (val (bfa (bpost o bm one))) (val X1)
+          (@eq_trans Nat (frameAddr n4096 (ppost (arOf o) m one)) (frameAddr n4096 (val (bpost o bm one))) (val (bfa (bpost o bm one)))
+            (@eq_congr Nat Nat (ppost (arOf o) m one) (val (bpost o bm one)) (frameAddr n4096) (@eq_symm Nat (val (bpost o bm one)) (ppost (arOf o) m one) (po_post bm m h one o)))
+            (@eq_symm Nat (val (bfa (bpost o bm one))) (frameAddr n4096 (val (bpost o bm one))) (po_fa (bpost o bm one))))
+          (po_neq (bfa (bpost o bm one)) X1 (po_andr (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1) (po_andl (andB (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1)) (andB (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n)))) q))))
+        (@and_intro (Eq Nat (mul (natSub (val n) (ppost (arOf o) m one)) n4096) (val X2)) (forall (j : Nat), Lt j (words (val n)) -> Eq Nat (ppost (arOf o) m (add two j)) (val (bget E j)))
+          (@eq_trans Nat (mul (natSub (val n) (ppost (arOf o) m one)) n4096) (val (nmul (nsub n (bpost o bm one)) b4096)) (val X2)
+            (@eq_symm Nat (val (nmul (nsub n (bpost o bm one)) b4096)) (mul (natSub (val n) (ppost (arOf o) m one)) n4096)
+              (@eq_trans Nat (val (nmul (nsub n (bpost o bm one)) b4096)) (mul (val (nsub n (bpost o bm one))) (val b4096)) (mul (natSub (val n) (ppost (arOf o) m one)) n4096)
+                (nmul_sound (nsub n (bpost o bm one)) b4096)
+                (pb_c2 Nat mul (val (nsub n (bpost o bm one))) (natSub (val n) (ppost (arOf o) m one)) (val b4096) n4096
+                  (@eq_trans Nat (val (nsub n (bpost o bm one))) (natSub (val n) (val (bpost o bm one))) (natSub (val n) (ppost (arOf o) m one))
+                    (nsub_sound n (bpost o bm one)) (@eq_congr Nat Nat (val (bpost o bm one)) (ppost (arOf o) m one) (natSub (val n)) (po_post bm m h one o)))
+                  po_b4096)))
+            (po_neq (nmul (nsub n (bpost o bm one)) b4096) X2 (po_andl (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n))) (po_andr (andB (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1)) (andB (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n)))) q))))
+          (fun (j : Nat) (lt : Lt j (words (val n))) =>
+            @eq_trans Nat (ppost (arOf o) m (add two j)) (val (bpost o bm (add two j))) (val (bget E j))
+              (@eq_symm Nat (val (bpost o bm (add two j))) (ppost (arOf o) m (add two j)) (po_post bm m h (add two j) o))
+              (po_cells o bm E (val (bwords n)) (po_andr (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n))) (po_andr (andB (neq (bretA o) R) (neq (bfa (bpost o bm one)) X1)) (andB (neq (nmul (nsub n (bpost o bm one)) b4096) X2) (bcells o bm E (val (bwords n)))) q))
+                j (@eq_subst Nat (words (val n)) (val (bwords n)) (fun (z : Nat) => Lt j z) (@eq_symm Nat (val (bwords n)) (words (val n)) (pb_words n)) lt))))))
+# Main theorem: a yes from the executable check gives the model probe outputs.
+theorem po_sound (op : Nat) (n w f : N) (bm : BL) (m : Heap) (h : HRel bm m) (R X1 X2 : N) (E : BL)
+    (q : Holds (bcheck op n w f bm R X1 X2 E)) : POut (val n) m (pchg op (val n) (val w) (val f) m) R X1 X2 E :=
+  po_gen n bm m h R X1 X2 E (bchg op n w f bm) (pchg op (val n) (val w) (val f) m) (po_chg op n w f bm m h) q
+# Snapshot heap: HRel holds by construction.
+def bheap : BL -> Heap := fun (bm : BL) (k : Nat) => val (bget bm k)
+theorem po_hrel (bm : BL) : HRel bm (bheap bm) := fun (k : Nat) => eq_refl (val (bget bm k))
+# One oracle line, stated against the model.
+def PLine : Nat -> N -> N -> N -> BL -> N -> N -> N -> BL -> Prop := fun (op : Nat) (n w f : N) (bm : BL) (R X1 X2 : N) (E : BL) =>
+  POut (val n) (bheap bm) (pchg op (val n) (val w) (val f) (bheap bm)) R X1 X2 E
+theorem po_line (op : Nat) (n w f : N) (bm : BL) (R X1 X2 : N) (E : BL) (q : Holds (bcheck op n w f bm R X1 X2 E)) : PLine op n w f bm R X1 X2 E :=
+  po_sound op n w f bm (bheap bm) (po_hrel bm) R X1 X2 E q

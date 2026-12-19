@@ -487,13 +487,27 @@ which is not a refutation.
    only completeness. Regression: `test-form-budget.py` `choice()`
    (2^47 cases, a still-rejected wrong variant, and a mutant without
    the choice point, which must exhaust).
-5. *Call-by-need majors.* A forced recursor major is put in strong normal
+5. *Head-only force to Pi.* When an application's function type must be
+   a Pi, `force:` unfolds only the head global and re-applies its
+   arguments through intern (result 33, `force_apply`). Only a stuck head
+   falls back to the full delta normal form `force_nf`, which on
+   orangutan's X64AbiS `r0G` exhausted after 165s and now checks in
+   about 28s. Regression: `test-form-budget.py` `force_head()` (two
+   checks, a wrong variant, a mutant that always uses `force_nf`).
+6. *Call-by-need majors.* A forced recursor major is put in strong normal
    form, memoized per hash-consed node. Without this, whnf leaves the
    major's arguments folded and each later iota step re-unfolds them.
    That call-by-name duplication made lazy cost 2.7x eager on Tso
    (8.05M against 2.95M, with 360k unfolds). With the memo, Tso costs
    325k.
-6. *Budget.* Fuel resets at each commit, with a per-frame cap so the
+   *Iota memo.* Every iota contraction built by intern is memoized per
+   (recursor spine, major, tag) in the rewrite memo slots. Iota passes
+   the recursive result eagerly, so without the memo `leb k n` (whose
+   step ignores that result) cost binomial(n, k): `Lt three n260`
+   exhausted, while with the memo it checks in milliseconds. Regression:
+   `test-form-budget.py` `iota_memo()`, including a mutant without the
+   memo, which must exhaust.
+7. *Budget.* Fuel resets at each commit, with a per-frame cap so the
    total stays bounded. The heap stays shared, because hash-consed nodes
    outlive declarations. Exhaustion of fuel, heap or stack always takes
    `exhausted:` and reports 301. Fuel only limits completeness. A larger

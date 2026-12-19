@@ -1,0 +1,164 @@
+import TsoPoolBin
+
+# Word-level take: skip whole bitmap words, scan bits only inside a candidate
+# word. pw_wtake proves it equal to TsoPool's `take` (and hence to the
+# bit-level twin btake) for all inputs, so the oracle can evaluate alloc in
+# O(words + 64) binary steps instead of O(ntot) bit probes.
+
+# ---------------------------------------------------------------------------
+# Model-side block decomposition of fnd.
+def poAdd : Nat -> PO -> PO := fun (B : Nat) (o : PO) => poRec (fun (x : PO) => PO) pnone (fun (x : Nat) => psome (add B x)) o
+def shP : (Nat -> Bit) -> Nat -> Nat -> Bit := fun (p : Nat -> Bit) (B j : Nat) => p (add B j)
+def pcomb : Nat -> PO -> PO -> PO := fun (B : Nat) (o1 o2 : PO) => poRec (fun (x : PO) => PO) (poAdd B o2) (fun (x : Nat) => psome x) o1
+theorem pw_eta (B : Nat) : forall (o : PO), Eq PO (pcomb B o pnone) o :=
+  poInd (fun (o : PO) => Eq PO (pcomb B o pnone) o) (eq_refl pnone) (fun (x : Nat) => eq_refl (psome x))
+theorem pw_pk (B M : Nat) : forall (c : Bit), Eq PO (pick PO c (psome (add B M)) pnone) (poAdd B (pick PO c (psome M) pnone)) :=
+  bitInd (fun (c : Bit) => Eq PO (pick PO c (psome (add B M)) pnone) (poAdd B (pick PO c (psome M) pnone))) (eq_refl (psome (add B M))) (eq_refl pnone)
+theorem pw_step (p : Nat -> Bit) (B M : Nat) : forall (o1 o2 : PO), Eq PO (nx p (add B M) (pcomb B o1 o2)) (pcomb B o1 (nx (shP p B) M o2)) :=
+  poInd (fun (o1 : PO) => forall (o2 : PO), Eq PO (nx p (add B M) (pcomb B o1 o2)) (pcomb B o1 (nx (shP p B) M o2)))
+    (poInd (fun (o2 : PO) => Eq PO (nx p (add B M) (pcomb B pnone o2)) (pcomb B pnone (nx (shP p B) M o2)))
+      (pw_pk B M (p (add B M)))
+      (fun (y : Nat) => eq_refl (psome (add B y))))
+    (fun (x : Nat) (o2 : PO) => eq_refl (psome x))
+theorem pw_fnd_add (p : Nat -> Bit) (B : Nat) : forall (M : Nat), Eq PO (fnd p (add B M)) (pcomb B (fnd p B) (fnd (shP p B) M)) :=
+  natInd (fun (M : Nat) => Eq PO (fnd p (add B M)) (pcomb B (fnd p B) (fnd (shP p B) M)))
+    (@eq_symm PO (pcomb B (fnd p B) pnone) (fnd p B) (pw_eta B (fnd p B)))
+    (fun (M : Nat) (ih : Eq PO (fnd p (add B M)) (pcomb B (fnd p B) (fnd (shP p B) M))) =>
+      @eq_trans PO (nx p (add B M) (fnd p (add B M))) (nx p (add B M) (pcomb B (fnd p B) (fnd (shP p B) M))) (pcomb B (fnd p B) (nx (shP p B) M (fnd (shP p B) M)))
+        (@eq_congr PO PO (fnd p (add B M)) (pcomb B (fnd p B) (fnd (shP p B) M)) (nx p (add B M)) ih)
+        (pw_step p B M (fnd p B) (fnd (shP p B) M)))
+def PExt : (Nat -> Bit) -> (Nat -> Bit) -> Nat -> Prop := fun (p q : Nat -> Bit) (N : Nat) =>
+  (forall (g : Nat), Lt g N -> Eq Bit (p g) (q g)) -> Eq PO (fnd p N) (fnd q N)
+theorem pw_fnd_ext (p q : Nat -> Bit) : forall (N : Nat), PExt p q N :=
+  natInd (PExt p q) (fun (h : forall (g : Nat), Lt g zero -> Eq Bit (p g) (q g)) => eq_refl pnone)
+    (fun (N : Nat) (ih : PExt p q N) (h : forall (g : Nat), Lt g (succ N) -> Eq Bit (p g) (q g)) =>
+      @eq_trans PO (nx p N (fnd p N)) (nx p N (fnd q N)) (nx q N (fnd q N))
+        (@eq_congr PO PO (fnd p N) (fnd q N) (nx p N) (ih (fun (g : Nat) (lt : Lt g N) => h g (le_step (succ g) N lt))))
+        (@eq_subst Bit (p N) (q N) (fun (z : Bit) => Eq PO (nx p N (fnd q N)) (poRec (fun (x : PO) => PO) (pick PO z (psome N) pnone) (fun (x : Nat) => psome x) (fnd q N)))
+          (h N (le_refl (succ N))) (eq_refl (nx p N (fnd q N)))))
+def noP : Nat -> Bit := fun (j : Nat) => no
+theorem pw_fnd_no : forall (N : Nat), Eq PO (fnd noP N) pnone :=
+  natInd (fun (N : Nat) => Eq PO (fnd noP N) pnone) (eq_refl pnone)
+    (fun (N : Nat) (ih : Eq PO (fnd noP N) pnone) => @eq_congr PO PO (fnd noP N) pnone (nx noP N) ih)
+
+# Word loop over the model: block w covers frames [w*64, w*64+64).
+def wR : (Nat -> Bit) -> Nat -> PO := fun (p : Nat -> Bit) (W : Nat) =>
+  natRec (fun (x : Nat) => PO) pnone (fun (w : Nat) (r : PO) => pcomb (mul w n64) r (fnd (shP p (mul w n64)) n64)) W
+theorem pw_wr (p : Nat -> Bit) : forall (W : Nat), Eq PO (wR p W) (fnd p (mul W n64)) :=
+  natInd (fun (W : Nat) => Eq PO (wR p W) (fnd p (mul W n64)))
+    (@eq_subst Nat zero (mul zero n64) (fun (z : Nat) => Eq PO pnone (fnd p z)) (@eq_symm Nat (mul zero n64) zero (zero_mul n64)) (eq_refl pnone))
+    (fun (w : Nat) (ih : Eq PO (wR p w) (fnd p (mul w n64))) =>
+      @eq_trans PO (pcomb (mul w n64) (wR p w) (fnd (shP p (mul w n64)) n64)) (fnd p (add (mul w n64) n64)) (fnd p (mul (succ w) n64))
+        (@eq_trans PO (pcomb (mul w n64) (wR p w) (fnd (shP p (mul w n64)) n64)) (pcomb (mul w n64) (fnd p (mul w n64)) (fnd (shP p (mul w n64)) n64)) (fnd p (add (mul w n64) n64))
+          (@eq_congr PO PO (wR p w) (fnd p (mul w n64)) (fun (z : PO) => pcomb (mul w n64) z (fnd (shP p (mul w n64)) n64)) ih)
+          (@eq_symm PO (fnd p (add (mul w n64) n64)) (pcomb (mul w n64) (fnd p (mul w n64)) (fnd (shP p (mul w n64)) n64)) (pw_fnd_add p (mul w n64) n64)))
+        (@eq_congr Nat PO (add (mul w n64) n64) (mul (succ w) n64) (fnd p) (@eq_symm Nat (mul (succ w) n64) (add (mul w n64) n64) (succ_mul w n64))))
+
+# Inside block W the scan predicate is the word's bit j, gated by fw <= W.
+def qW : Nat -> Heap -> Nat -> Nat -> Bit := fun (fw : Nat) (m : Heap) (W j : Nat) => andB (leb fw W) (tbit (m (add two W)) j)
+theorem pw_blk_model (fw : Nat) (m : Heap) (W : Nat) : Eq PO (fnd (shP (scanP fw m) (mul W n64)) n64) (fnd (qW fw m W) n64) :=
+  pw_fnd_ext (shP (scanP fw m) (mul W n64)) (qW fw m W) n64
+    (fun (g : Nat) (lt : Lt g n64) =>
+      pb_c2 Bit (fun (d mo : Nat) => andB (leb fw d) (tbit (m (add two d)) mo)) (natDiv (add (mul W n64) g) n64) W (natMod (add (mul W n64) g) n64) g
+        (pb_divu W g lt) (pb_modu W g lt))
+
+# ---------------------------------------------------------------------------
+# Binary side.
+def bpAdd : N -> BPO -> BPO := fun (B : N) (o : BPO) => bpoRec (fun (x : BPO) => BPO) bpnone (fun (x : N) => bpsome (nadd B x)) o
+theorem pw_padd (B : N) : forall (o : BPO), Eq PO (poOf (bpAdd B o)) (poAdd (val B) (poOf o)) :=
+  bpoInd (fun (o : BPO) => Eq PO (poOf (bpAdd B o)) (poAdd (val B) (poOf o))) (eq_refl pnone)
+    (fun (x : N) => @eq_congr Nat PO (val (nadd B x)) (add (val B) (val x)) psome (nadd_sound B x))
+def bblk : N -> BPO := fun (c : N) => fsO (bfndS (fun (j : N) => bbit c (val j)) n64)
+def tbP : Nat -> Nat -> Bit := fun (x j : Nat) => tbit x j
+theorem pw_bblk (c : N) : Eq PO (poOf (bblk c)) (fnd (tbP (val c)) n64) :=
+  @and_right (Eq Nat (val (fsC (bfndS (fun (j : N) => bbit c (val j)) n64))) n64) (Eq PO (poOf (bblk c)) (fnd (tbP (val c)) n64))
+    (pb_fnd (fun (j : N) => bbit c (val j)) (tbP (val c)) (fun (f : N) => @eq_symm Bit (tbit (val c) (val f)) (bbit c (val f)) (pb_tbit c (val f))) n64)
+def PSZ : Nat -> Prop := fun (j : Nat) => Eq Nat (shK j zero) zero
+theorem pw_shk0 : forall (j : Nat), PSZ j := natInd PSZ (eq_refl zero) (fun (j : Nat) (ih : PSZ j) => ih)
+theorem pw_tb0 (j : Nat) : Eq Bit (tbit zero j) no := @eq_congr Nat Bit (shK j zero) zero bOdd (pw_shk0 j)
+def gP : Bit -> Nat -> Nat -> Bit := fun (a : Bit) (x j : Nat) => andB a (tbit x j)
+def bwG : Bit -> N -> BPO -> BPO := fun (a : Bit) (c : N) (X : BPO) => pick BPO (andB a (notB (neq c nz))) X bpnone
+theorem pw_zero_cell (c : N) (e : Same (neq c nz) yes) : Eq Nat zero (val c) :=
+  @eq_symm Nat (val c) zero (beq_sound (val c) zero (@eq_subst Bit (neq c nz) (beq (val c) zero) (fun (z : Bit) => Holds z) (tb_neq_beq c nz) e))
+theorem pb_c2po (x y : Nat) (o1 o2 : PO) (e1 : Eq Nat x y) (e2 : Eq PO o1 o2) : Eq PO (poAdd x o1) (poAdd y o2) :=
+  @eq_subst Nat x y (fun (z : Nat) => Eq PO (poAdd x o1) (poAdd z o2)) e1 (@eq_congr PO PO o1 o2 (poAdd x) e2)
+theorem pw_gen (c : N) (W : Nat) (B : N) (eB : Eq Nat (val B) (mul W n64)) : forall (a : Bit),
+    Eq PO (poOf (bwG a c (bpAdd B (bblk c)))) (poAdd (mul W n64) (fnd (gP a (val c)) n64)) :=
+  bitInd (fun (a : Bit) => Eq PO (poOf (bwG a c (bpAdd B (bblk c)))) (poAdd (mul W n64) (fnd (gP a (val c)) n64)))
+    (bit_cases (neq c nz) (Eq PO (poOf (bwG yes c (bpAdd B (bblk c)))) (poAdd (mul W n64) (fnd (gP yes (val c)) n64)))
+      (fun (e : Same (neq c nz) yes) =>
+        @eq_subst Bit yes (neq c nz) (fun (z : Bit) => Eq PO (poOf (pick BPO (notB z) (bpAdd B (bblk c)) bpnone)) (poAdd (mul W n64) (fnd (gP yes (val c)) n64)))
+          (@eq_symm Bit (neq c nz) yes e)
+          (@eq_subst Nat zero (val c) (fun (x : Nat) => Eq PO pnone (poAdd (mul W n64) (fnd (gP yes x) n64))) (pw_zero_cell c e)
+            (@eq_subst PO pnone (fnd (gP yes zero) n64) (fun (o : PO) => Eq PO pnone (poAdd (mul W n64) o))
+              (@eq_symm PO (fnd (gP yes zero) n64) pnone
+                (@eq_trans PO (fnd (gP yes zero) n64) (fnd noP n64) pnone
+                  (pw_fnd_ext (gP yes zero) noP n64 (fun (g : Nat) (lt : Lt g n64) => pw_tb0 g)) (pw_fnd_no n64)))
+              (eq_refl pnone))))
+      (fun (e : Same (neq c nz) no) =>
+        @eq_subst Bit no (neq c nz) (fun (z : Bit) => Eq PO (poOf (pick BPO (notB z) (bpAdd B (bblk c)) bpnone)) (poAdd (mul W n64) (fnd (gP yes (val c)) n64)))
+          (@eq_symm Bit (neq c nz) no e)
+          (@eq_trans PO (poOf (bpAdd B (bblk c))) (poAdd (val B) (poOf (bblk c))) (poAdd (mul W n64) (fnd (gP yes (val c)) n64))
+            (pw_padd B (bblk c))
+            (pb_c2po (val B) (mul W n64) (poOf (bblk c)) (fnd (gP yes (val c)) n64) eB (pw_bblk c)))))
+    (@eq_trans PO pnone (poAdd (mul W n64) (fnd noP n64)) (poAdd (mul W n64) (fnd (gP no (val c)) n64))
+      (@eq_congr PO PO pnone (fnd noP n64) (poAdd (mul W n64)) (@eq_symm PO (fnd noP n64) pnone (pw_fnd_no n64)))
+      (@eq_congr PO PO (fnd noP n64) (fnd (gP no (val c)) n64) (poAdd (mul W n64)) (pw_fnd_ext noP (gP no (val c)) n64 (fun (g : Nat) (lt : Lt g n64) => eq_refl no))))
+
+# Guarded word block at word index wb (cell bslot = 2 + wb).
+def bwblk : (N -> Bit) -> BL -> N -> BPO := fun (G : N -> Bit) (bm : BL) (wb : N) =>
+  bwG (G wb) (bget bm (add two (val wb))) (bpAdd (nmul wb b64) (bblk (bget bm (add two (val wb)))))
+theorem pw_base (wb : N) : Eq Nat (val (nmul wb b64)) (mul (val wb) n64) :=
+  @eq_trans Nat (val (nmul wb b64)) (mul (val wb) (val b64)) (mul (val wb) n64) (nmul_sound wb b64) (@eq_congr Nat Nat (val b64) n64 (mul (val wb)) (pb_pw six))
+def GR : Nat -> (N -> Bit) -> Prop := fun (fw : Nat) (G : N -> Bit) => forall (wb : N), Eq Bit (G wb) (leb fw (val wb))
+theorem pb_wblk (fw : Nat) (G : N -> Bit) (hG : GR fw G) (bm : BL) (m : Heap) (h : HRel bm m) (wb : N) :
+    Eq PO (poOf (bwblk G bm wb)) (poAdd (mul (val wb) n64) (fnd (shP (scanP fw m) (mul (val wb) n64)) n64)) :=
+  @eq_subst Bit (leb fw (val wb)) (G wb)
+    (fun (gb : Bit) => Eq PO (poOf (bwG gb (bget bm (add two (val wb))) (bpAdd (nmul wb b64) (bblk (bget bm (add two (val wb))))))) (poAdd (mul (val wb) n64) (fnd (shP (scanP fw m) (mul (val wb) n64)) n64)))
+    (@eq_symm Bit (G wb) (leb fw (val wb)) (hG wb))
+  (@eq_trans PO (poOf (bwG (leb fw (val wb)) (bget bm (add two (val wb))) (bpAdd (nmul wb b64) (bblk (bget bm (add two (val wb))))))) (poAdd (mul (val wb) n64) (fnd (gP (leb fw (val wb)) (val (bget bm (add two (val wb))))) n64)) (poAdd (mul (val wb) n64) (fnd (shP (scanP fw m) (mul (val wb) n64)) n64))
+    (pw_gen (bget bm (add two (val wb))) (val wb) (nmul wb b64) (pw_base wb) (leb fw (val wb)))
+    (@eq_subst Nat (m (add two (val wb))) (val (bget bm (add two (val wb))))
+      (fun (x : Nat) => Eq PO (poAdd (mul (val wb) n64) (fnd (gP (leb fw (val wb)) x) n64)) (poAdd (mul (val wb) n64) (fnd (shP (scanP fw m) (mul (val wb) n64)) n64)))
+      (@eq_symm Nat (val (bget bm (add two (val wb)))) (m (add two (val wb))) (h (add two (val wb))))
+      (@eq_congr PO PO (fnd (qW fw m (val wb)) n64) (fnd (shP (scanP fw m) (mul (val wb) n64)) n64) (poAdd (mul (val wb) n64))
+        (@eq_symm PO (fnd (shP (scanP fw m) (mul (val wb) n64)) n64) (fnd (qW fw m (val wb)) n64) (pw_blk_model fw m (val wb))))))
+
+# The word loop and the word-level take.
+def bwR : (N -> Bit) -> BL -> Nat -> FS := fun (G : N -> Bit) (bm : BL) (W : Nat) =>
+  natRec (fun (x : Nat) => FS) (mkFS bpnone nz) (fun (w : Nat) (r : FS) => mkFS (bpoRec (fun (x : BPO) => BPO) (bwblk G bm (fsC r)) (fun (x : N) => bpsome x) (fsO r)) (nadd (fsC r) tbOne)) W
+theorem pw_comb (X : BPO) (B : Nat) (Y : PO) (ex : Eq PO (poOf X) (poAdd B Y)) : forall (o : BPO),
+    Eq PO (poOf (bpoRec (fun (x : BPO) => BPO) X (fun (x : N) => bpsome x) o)) (pcomb B (poOf o) Y) :=
+  bpoInd (fun (o : BPO) => Eq PO (poOf (bpoRec (fun (x : BPO) => BPO) X (fun (x : N) => bpsome x) o)) (pcomb B (poOf o) Y)) ex (fun (x : N) => eq_refl (psome (val x)))
+def WI : Nat -> (N -> Bit) -> BL -> Heap -> Nat -> Prop := fun (fw : Nat) (G : N -> Bit) (bm : BL) (m : Heap) (W : Nat) =>
+  And (Eq Nat (val (fsC (bwR G bm W))) W) (Eq PO (poOf (fsO (bwR G bm W))) (wR (scanP fw m) W))
+theorem pw_loop (fw : Nat) (G : N -> Bit) (hG : GR fw G) (bm : BL) (m : Heap) (h : HRel bm m) : forall (W : Nat), WI fw G bm m W :=
+  natInd (WI fw G bm m) (@and_intro (Eq Nat zero zero) (Eq PO pnone pnone) (eq_refl zero) (eq_refl pnone))
+    (fun (w : Nat) (ih : WI fw G bm m w) =>
+      @and_intro (Eq Nat (val (nadd (fsC (bwR G bm w)) tbOne)) (succ w))
+        (Eq PO (poOf (bpoRec (fun (x : BPO) => BPO) (bwblk G bm (fsC (bwR G bm w))) (fun (x : N) => bpsome x) (fsO (bwR G bm w)))) (pcomb (mul w n64) (wR (scanP fw m) w) (fnd (shP (scanP fw m) (mul w n64)) n64)))
+        (@eq_trans Nat (val (nadd (fsC (bwR G bm w)) tbOne)) (add (val (fsC (bwR G bm w))) one) (succ w) (nadd_sound (fsC (bwR G bm w)) tbOne)
+          (@eq_congr Nat Nat (val (fsC (bwR G bm w))) w succ (@and_left (Eq Nat (val (fsC (bwR G bm w))) w) (Eq PO (poOf (fsO (bwR G bm w))) (wR (scanP fw m) w)) ih)))
+        (@eq_trans PO (poOf (bpoRec (fun (x : BPO) => BPO) (bwblk G bm (fsC (bwR G bm w))) (fun (x : N) => bpsome x) (fsO (bwR G bm w))))
+          (pcomb (mul w n64) (poOf (fsO (bwR G bm w))) (fnd (shP (scanP fw m) (mul w n64)) n64))
+          (pcomb (mul w n64) (wR (scanP fw m) w) (fnd (shP (scanP fw m) (mul w n64)) n64))
+          (pw_comb (bwblk G bm (fsC (bwR G bm w))) (mul w n64) (fnd (shP (scanP fw m) (mul w n64)) n64)
+            (@eq_subst Nat (val (fsC (bwR G bm w))) w
+              (fun (z : Nat) => Eq PO (poOf (bwblk G bm (fsC (bwR G bm w)))) (poAdd (mul z n64) (fnd (shP (scanP fw m) (mul z n64)) n64)))
+              (@and_left (Eq Nat (val (fsC (bwR G bm w))) w) (Eq PO (poOf (fsO (bwR G bm w))) (wR (scanP fw m) w)) ih)
+              (pb_wblk fw G hG bm m h (fsC (bwR G bm w))))
+            (fsO (bwR G bm w)))
+          (@eq_congr PO PO (poOf (fsO (bwR G bm w))) (wR (scanP fw m) w) (fun (z : PO) => pcomb (mul w n64) z (fnd (shP (scanP fw m) (mul w n64)) n64))
+            (@and_right (Eq Nat (val (fsC (bwR G bm w))) w) (Eq PO (poOf (fsO (bwR G bm w))) (wR (scanP fw m) w)) ih))))
+def wtake : N -> N -> BL -> BPO := fun (n fw : N) (bm : BL) => fsO (bwR (fun (wb : N) => nleB fw wb) bm (val (bwords n)))
+theorem pw_gr (fw : N) : GR (val fw) (fun (wb : N) => nleB fw wb) := fun (wb : N) => tb_nleB fw wb
+theorem pw_wtake (n fw : N) (bm : BL) (m : Heap) (h : HRel bm m) : Eq PO (poOf (wtake n fw bm)) (take (val n) (val fw) m) :=
+  @eq_trans PO (poOf (wtake n fw bm)) (wR (scanP (val fw) m) (val (bwords n))) (take (val n) (val fw) m)
+    (@and_right (Eq Nat (val (fsC (bwR (fun (wb : N) => nleB fw wb) bm (val (bwords n))))) (val (bwords n))) (Eq PO (poOf (wtake n fw bm)) (wR (scanP (val fw) m) (val (bwords n)))) (pw_loop (val fw) (fun (wb : N) => nleB fw wb) (pw_gr fw) bm m h (val (bwords n))))
+    (@eq_trans PO (wR (scanP (val fw) m) (val (bwords n))) (fnd (scanP (val fw) m) (mul (val (bwords n)) n64)) (take (val n) (val fw) m)
+      (pw_wr (scanP (val fw) m) (val (bwords n)))
+      (@eq_congr Nat PO (val (bwords n)) (words (val n)) (fun (z : Nat) => fnd (scanP (val fw) m) (mul z n64)) (pb_words n)))
+def walloc : N -> N -> BL -> BAR := fun (n fw : N) (bm : BL) => ballocK n bm (wtake n fw bm)
+theorem pw_alloc (n fw : N) (bm : BL) (m : Heap) (h : HRel bm m) : Eq AR (arOf (walloc n fw bm)) (alloc (val n) (val fw) m) :=
+  @eq_subst PO (poOf (wtake n fw bm)) (take (val n) (val fw) m) (fun (z : PO) => Eq AR (arOf (walloc n fw bm)) (allocK (val n) m z)) (pw_wtake n fw bm m h)
+    (pb_allocK n bm m h (wtake n fw bm))

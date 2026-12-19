@@ -80,6 +80,8 @@ def main(binary=ROOT/'form'):
         assert deep.returncode == 0, deep
     print('PASS: lazy delta states 2^47; forcing it exhausts, distinct from refutation')
     choice(binary)
+    iota_memo(binary)
+    force_head(binary)
     mutant(binary)
     imported(binary)
 
@@ -185,6 +187,63 @@ def choice(binary):
         r = run(bad, source, CHOICE.format(k='n47'))
         assert r.returncode != 0 and BUDGET in r.stderr, r
     print('PASS: lazy conversion backs out of a same-head branch and reduces folded majors')
+
+
+# camel's Lt three n260 (ZzHrRepro), reduced to Native: leb k n with an
+# eagerly computed, unused recursive argument recomputes the same iota
+# redexes binomial(n, k) times unless contractions are memoized.
+LEB = '''def leb : Nat -> Nat -> Nat := fun (m : Nat) => natRec (fun (x : Nat) => Nat -> Nat) (fun (n : Nat) => succ zero)
+  (fun (k : Nat) (r : Nat -> Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (s : Nat) => r j) n) m
+def n8 : Nat := succ (succ n6)
+def n16 : Nat := add n8 n8
+def N : Nat := pow2 {e}
+'''
+
+
+def iota_memo(binary):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
+        source = tmp/'Leb.form'
+        ok = 'theorem le (P : Nat -> Prop) (h : P (succ zero)) : P (leb n16 N) := h\n'
+        r = run(binary, source, LEB.format(e='n8') + ok)
+        assert 'checked le by term' in r.stdout, r
+        # Still a refutation: 2^3 < 16.
+        r = run(binary, source, LEB.format(e='(succ (succ (succ zero)))') + ok)
+        assert r.returncode != 0 and 'le failed type checking' in r.stderr, r
+        # Mutant: no iota memo.
+        bad = build_mutant(binary, tmp, 'if a < 2600000 goto iota_plain\n', 'goto iota_plain\n')
+        r = run(bad, source, LEB.format(e='n8') + ok)
+        assert r.returncode != 0 and BUDGET in r.stderr, r
+    print('PASS: iota contractions are memoized, leb k n is not binomial')
+
+
+# orangutan's P3T (X64AbiS r0G), reduced to Native: applying h : T P
+# where T unfolds to a Pi whose body holds a folded huge constant. Forcing
+# the type must unfold only the head, else the instantiated body is
+# normalized and no longer pointer-equal to the folded expected type.
+FORCE = '''def K : Nat := pow2 n47
+def T : (Nat -> Prop) -> Prop := fun (P : Nat -> Prop) => forall (q : Nat), P (add K q)
+theorem inst (P : Nat -> Prop) (h : T P) (q : Nat) : P (add K q) := h q
+theorem lit (P : Nat -> Prop) (h : T P) : P (add K n6) := h n6
+'''
+
+
+def force_head(binary):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
+        source = tmp/'Force.form'
+        r = run(binary, source, FORCE)
+        for name in ('inst', 'lit'):
+            assert f'checked {name} by term' in r.stdout, (name, r)
+        r = run(binary, source, FORCE + 'theorem wrong (P : Nat -> Prop) (h : T P) : P (add K zero) := h n6\n')
+        assert r.returncode != 0 and 'checked wrong' not in r.stdout, r
+        # Mutant: force by full delta normal form.
+        bad = build_mutant(binary, tmp, 'node = [p]\nforce_head:\n', 'node = [p]\ngoto force_nf\nforce_head:\n')
+        r = run(bad, source, FORCE)
+        assert r.returncode != 0 and BUDGET in r.stderr, r
+    print('PASS: forcing a type to a Pi unfolds only its head')
 
 
 if __name__ == '__main__':
