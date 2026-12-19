@@ -1,0 +1,472 @@
+import BinNat
+
+# Core of the X86 port (split from X86.form): the declarations the X64 backend uses.
+
+# Port of FormLang/X86.lean (x86-64 subset with an explicit cost model).
+# Lean `Nat` is BinNat `N`; Lean numeric equality `x = y` on Nat is
+# `NEq x y` (equal `val`), because N admits high zero bits. Names that clash
+# with TsoModel get an `x` prefix (XRes, xupd). Local arithmetic helpers
+# (divP, modP, pow2N, ...) are marked LOCAL for later merging into BinNat.
+
+def NEq : N -> N -> Prop := fun (a b : N) => Eq Nat (val a) (val b)
+
+# LOCAL: n / 2^k and n % 2^k for unary k, and 2^k, all single-use fuel loops.
+def divP : Nat -> N -> N := natRec (fun (k : Nat) => N -> N) (fun (n : N) => n) (fun (k : Nat) (r : N -> N) (n : N) => r (shr n))
+def modP : Nat -> N -> N := natRec (fun (k : Nat) => N -> N) (fun (n : N) => nz) (fun (k : Nat) (r : N -> N) (n : N) => ncons (low n) (r (shr n)))
+def pow2N : Nat -> N := natRec (fun (k : Nat) => N) (n1 nz) (fun (k : Nat) (r : N) => n0 r)
+def mulP : Nat -> N -> N := natRec (fun (k : Nat) => N -> N) (fun (n : N) => n) (fun (k : Nat) (r : N -> N) (n : N) => r (n0 n))
+# Bit k of n.
+def bitAt : Nat -> N -> Bit := fun (k : Nat) (n : N) => low (divP k n)
+
+# Unary constants for shift amounts.
+def u7 : Nat := succ six
+def u8 : Nat := succ u7
+def u9 : Nat := succ u8
+def u12 : Nat := add six six
+def u20 : Nat := add u12 u8
+def u47 : Nat := add (add u20 u20) u7
+def u52 : Nat := add u47 five
+def u59 : Nat := add u52 u7
+def u63 : Nat := add u59 four
+
+
+# ---------------------------------------------------------------------------
+# LOCAL arithmetic (merge into BinNat later).
+def ofU : Nat -> N := natRec (fun (k : Nat) => N) nz (fun (k : Nat) (r : N) => nadd r (n1 nz))
+def xleF : Nat -> N -> N -> Bit -> Bit := natRec (fun (k : Nat) => N -> N -> Bit -> Bit) (fun (a b : N) (c : Bit) => c)
+  (fun (k : Nat) (r : N -> N -> Bit -> Bit) (a b : N) (c : Bit) => r (shr a) (shr b) (pick Bit (beqB (low a) (low b)) c (low b)))
+# a <= b.
+def xle : N -> N -> Bit := fun (a b : N) => xleF (add (nlen a) (nlen b)) a b yes
+def xsubF : Nat -> N -> N -> Bit -> N := natRec (fun (k : Nat) => N -> N -> Bit -> N) (fun (a b : N) (c : Bit) => nz)
+  (fun (k : Nat) (r : N -> N -> Bit -> N) (a b : N) (c : Bit) => ncons (xor3 (low a) (low b) c) (r (shr a) (shr b) (maj (notB (low a)) (low b) c)))
+# Truncated subtraction.
+def xsub : N -> N -> N := fun (a b : N) => pick N (xle b a) (xsubF (add (nlen a) (nlen b)) a b no) nz
+def mulU : Nat -> Nat -> Nat := mul
+
+# ---------------------------------------------------------------------------
+# Resources and costs (unary counts).
+def XRes : Type := %type
+def rinsn : XRes := %ctor
+def rline : XRes := %ctor
+def rload : XRes := %ctor
+def rptw : XRes := %ctor
+def rflush : XRes := %ctor
+def rwalk : XRes := %ctor
+def rfence : XRes := %ctor
+def ribpb : XRes := %ctor
+def rdmiss : XRes := %ctor
+def xresRec : forall (C : XRes -> Type), C rinsn -> C rline -> C rload -> C rptw -> C rflush -> C rwalk -> C rfence -> C ribpb -> C rdmiss -> forall (r : XRes), C r := %rec
+def XCost : Type := XRes -> Nat
+def cv : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> XCost := fun (i l d p f w e b : Nat) => xresRec (fun (r : XRes) => Nat) i l d p f w e b zero
+def cd : Nat -> XCost := fun (k : Nat) => xresRec (fun (r : XRes) => Nat) zero zero zero zero zero zero zero zero k
+def cadd : XCost -> XCost -> XCost := fun (a b : XCost) (r : XRes) => add (a r) (b r)
+
+# ---------------------------------------------------------------------------
+# Options and tables.
+def ON : Type := %type
+def onn : ON := %ctor
+def osn : N -> ON := %ctor
+def onRec : forall (C : ON -> Type), C onn -> (forall (x : N), C (osn x)) -> forall (o : ON), C o := %rec
+def ogetD : ON -> N -> N := fun (o : ON) (d : N) => onRec (fun (o : ON) => N) d (fun (x : N) => x) o
+def PE : Type := %type
+def mkPE : N -> Bit -> Bit -> Bit -> PE := %ctor
+def peRec : forall (C : PE -> Type), (forall (b : N) (w u x : Bit), C (mkPE b w u x)) -> forall (p : PE), C p := %rec
+def OP : Type := %type
+def pnone : OP := %ctor
+def psome : PE -> OP := %ctor
+def opRec : forall (C : OP -> Type), C pnone -> (forall (p : PE), C (psome p)) -> forall (o : OP), C o := %rec
+def Mem : Type := N -> N
+def Tlb : Type := N -> N -> ON
+def Btb : Type := N -> ON
+def Psc : Type := N -> N -> N -> OP
+def Dc : Type := N -> ON
+def xupd : Mem -> N -> N -> Mem := fun (f : Mem) (a v : N) (x : N) => pick N (neq x a) v (f x)
+
+# ---------------------------------------------------------------------------
+# Machine state.
+def XMSt : Type := %type
+
+def mkM : Mem -> Mem -> N -> Tlb -> Btb -> N -> N -> Bit -> Bit -> Bit -> Bit -> N -> Psc -> Dc -> XMSt := %ctor
+def msRec : forall (C : XMSt -> Type), (forall (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc), C (mkM p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13)) -> forall (s : XMSt), C s := %rec
+def mreg : XMSt -> Mem := msRec (fun (s : XMSt) => Mem) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p0)
+def mmem : XMSt -> Mem := msRec (fun (s : XMSt) => Mem) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p1)
+def cr3 : XMSt -> N := msRec (fun (s : XMSt) => N) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p2)
+def tlb : XMSt -> Tlb := msRec (fun (s : XMSt) => Tlb) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p3)
+def btb : XMSt -> Btb := msRec (fun (s : XMSt) => Btb) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p4)
+def specCtrl : XMSt -> N := msRec (fun (s : XMSt) => N) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p5)
+def cpl : XMSt -> N := msRec (fun (s : XMSt) => N) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p6)
+def nxe : XMSt -> Bit := msRec (fun (s : XMSt) => Bit) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p7)
+def smep : XMSt -> Bit := msRec (fun (s : XMSt) => Bit) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p8)
+def smap : XMSt -> Bit := msRec (fun (s : XMSt) => Bit) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p9)
+def ac : XMSt -> Bit := msRec (fun (s : XMSt) => Bit) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p10)
+def pkru : XMSt -> N := msRec (fun (s : XMSt) => N) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p11)
+def psc : XMSt -> Psc := msRec (fun (s : XMSt) => Psc) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p12)
+def dc : XMSt -> Dc := msRec (fun (s : XMSt) => Dc) (fun (p0 : Mem) (p1 : Mem) (p2 : N) (p3 : Tlb) (p4 : Btb) (p5 : N) (p6 : N) (p7 : Bit) (p8 : Bit) (p9 : Bit) (p10 : Bit) (p11 : N) (p12 : Psc) (p13 : Dc) => p13)
+def wMreg : XMSt -> Mem -> XMSt := fun (s : XMSt) (v : Mem) => mkM v (mmem s) (cr3 s) (tlb s) (btb s) (specCtrl s) (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) (psc s) (dc s)
+def wMmem : XMSt -> Mem -> XMSt := fun (s : XMSt) (v : Mem) => mkM (mreg s) v (cr3 s) (tlb s) (btb s) (specCtrl s) (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) (psc s) (dc s)
+def wCr3 : XMSt -> N -> XMSt := fun (s : XMSt) (v : N) => mkM (mreg s) (mmem s) v (tlb s) (btb s) (specCtrl s) (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) (psc s) (dc s)
+def wTlb : XMSt -> Tlb -> XMSt := fun (s : XMSt) (v : Tlb) => mkM (mreg s) (mmem s) (cr3 s) v (btb s) (specCtrl s) (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) (psc s) (dc s)
+def wBtb : XMSt -> Btb -> XMSt := fun (s : XMSt) (v : Btb) => mkM (mreg s) (mmem s) (cr3 s) (tlb s) v (specCtrl s) (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) (psc s) (dc s)
+def wSpecCtrl : XMSt -> N -> XMSt := fun (s : XMSt) (v : N) => mkM (mreg s) (mmem s) (cr3 s) (tlb s) (btb s) v (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) (psc s) (dc s)
+def wPsc : XMSt -> Psc -> XMSt := fun (s : XMSt) (v : Psc) => mkM (mreg s) (mmem s) (cr3 s) (tlb s) (btb s) (specCtrl s) (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) v (dc s)
+def wDc : XMSt -> Dc -> XMSt := fun (s : XMSt) (v : Dc) => mkM (mreg s) (mmem s) (cr3 s) (tlb s) (btb s) (specCtrl s) (cpl s) (nxe s) (smep s) (smap s) (ac s) (pkru s) (psc s) v
+
+# ---------------------------------------------------------------------------
+# Constants, cache geometry and entry bits.
+def u21 : Nat := succ u20
+def nGTAG : N := pow2N u12
+def PT : N := pow2N u20
+def KBASE : N := pow2N u47
+# 0x48 and 0x49 as binary literals.
+def SPEC_CTRL : N := n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))
+def PRED_CMD : N := n1 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))
+def n3 : N := ofU three
+def ctag : N -> N := divP three
+def cset : N -> N := fun (pa : N) => modP u12 (divP three pa)
+def dupd : Dc -> N -> ON -> Dc := fun (c : Dc) (i : N) (x : ON) (j : N) => pick ON (neq j i) x (c j)
+def dmissOf : Dc -> N -> Nat := fun (c : Dc) (pa : N) =>
+  onRec (fun (o : ON) => Nat) one (fun (t : N) => pick Nat (neq t (ctag pa)) zero one) (c (cset pa))
+def pcid : XMSt -> N := fun (s : XMSt) => modP u12 (cr3 s)
+def root : XMSt -> N := fun (s : XMSt) => mulP u12 (divP u12 (cr3 s))
+def vpn : N -> N := divP u12
+def lsh : Nat -> Nat := fun (l : Nat) => add u12 (mulU u9 l)
+def idx : N -> Nat -> N := fun (va : N) (l : Nat) => modP u9 (divP (lsh l) va)
+def present : N -> Bit := low
+def nextBase : N -> N := fun (e : N) => mulP u12 (divP u12 (modP u52 e))
+def xdBit : N -> Bit := bitAt u63
+def pkOf : N -> N := fun (e : N) => modP four (divP u59 e)
+def psBit : N -> Bit := bitAt u7
+def gBit : N -> Bit := bitAt u8
+def wBit : N -> Bit := bitAt one
+def uBit : N -> Bit := bitAt two
+def aBit : N -> Bit := bitAt five
+def dBit : N -> Bit := bitAt six
+def setA : N -> N := fun (e : N) => pick N (aBit e) e (nadd e (pow2N five))
+def setD : N -> N := fun (e : N) => pick N (dBit e) e (nadd e (pow2N six))
+def Leaf : Type := %type
+def mkLeaf : N -> Bit -> Bit -> Bit -> N -> Bit -> N -> Leaf := %ctor
+def leafRec : forall (C : Leaf -> Type), (forall (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N), C (mkLeaf f w u g a x k)) -> forall (L : Leaf), C L := %rec
+def lframe : Leaf -> N := leafRec (fun (L : Leaf) => N) (fun (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N) => f)
+def lw : Leaf -> Bit := leafRec (fun (L : Leaf) => Bit) (fun (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N) => w)
+def lu : Leaf -> Bit := leafRec (fun (L : Leaf) => Bit) (fun (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N) => u)
+def lg : Leaf -> Bit := leafRec (fun (L : Leaf) => Bit) (fun (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N) => g)
+def laddr : Leaf -> N := leafRec (fun (L : Leaf) => N) (fun (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N) => a)
+def lnx : Leaf -> Bit := leafRec (fun (L : Leaf) => Bit) (fun (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N) => x)
+def lpk : Leaf -> N := leafRec (fun (L : Leaf) => N) (fun (f : N) (w u g : Bit) (a : N) (x : Bit) (k : N) => k)
+def OL : Type := %type
+def lnone : OL := %ctor
+def lsome : Leaf -> OL := %ctor
+def olRec : forall (C : OL -> Type), C lnone -> (forall (L : Leaf), C (lsome L)) -> forall (o : OL), C o := %rec
+def WR : Type := %type
+def mkWR : OL -> Nat -> Mem -> WR := %ctor
+def wrRec : forall (C : WR -> Type), (forall (o : OL) (c : Nat) (m : Mem), C (mkWR o c m)) -> forall (r : WR), C r := %rec
+def wbump : WR -> WR := wrRec (fun (r : WR) => WR) (fun (o : OL) (c : Nat) (m : Mem) => mkWR o (succ c) m)
+
+# Level succ l is 1 or 2 exactly when l is 0 or 1.
+def bigLvl : Nat -> Bit := fun (l : Nat) => orB (isZero l) (beq l one)
+def largeFrame : Nat -> N -> N -> N := fun (L : Nat) (va e : N) =>
+  nadd (mulP (lsh L) (divP (lsh L) (modP u52 e))) (mulP u12 (divP u12 (modP (lsh L) va)))
+def walkL : N -> Nat -> N -> Bit -> Bit -> Bit -> Mem -> WR := fun (va : N) =>
+  natRec (fun (l : Nat) => N -> Bit -> Bit -> Bit -> Mem -> WR)
+    (fun (b : N) (w u x : Bit) (m : Mem) => (fun (a : N) => (fun (e : N) =>
+      pick WR (present e)
+        (mkWR (lsome (mkLeaf (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) a (orB x (xdBit e)) (pkOf e))) one (xupd m a (setA e)))
+        (mkWR lnone one m)) (m a)) (nadd b (idx va zero)))
+    (fun (l : Nat) (r : N -> Bit -> Bit -> Bit -> Mem -> WR) (b : N) (w u x : Bit) (m : Mem) => (fun (a : N) => (fun (e : N) =>
+      pick WR (present e)
+        (pick WR (andB (bigLvl l) (psBit e))
+          (mkWR (lsome (mkLeaf (largeFrame (succ l) va e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) a (orB x (xdBit e)) (pkOf e))) one (xupd m a (setA e)))
+          (wbump (r (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (xupd m a (setA e)))))
+        (mkWR lnone one m)) (m a)) (nadd b (idx va (succ l))))
+def pre : Mem -> N -> Nat -> Nat -> N -> Bit -> Bit -> Bit -> OP := fun (m : Mem) (va : N) (k : Nat) =>
+  natRec (fun (l : Nat) => N -> Bit -> Bit -> Bit -> OP)
+    (fun (b : N) (w u x : Bit) => pick OP (beq zero k) (psome (mkPE b w u x)) pnone)
+    (fun (l : Nat) (r : N -> Bit -> Bit -> Bit -> OP) (b : N) (w u x : Bit) =>
+      pick OP (beq (succ l) k) (psome (mkPE b w u x)) ((fun (e : N) =>
+        pick OP (andB (present e) (notB (andB (bigLvl l) (psBit e)))) (r (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e))) pnone)
+        (m (nadd b (idx va (succ l))))))
+def pkey : N -> Nat -> N := fun (va : N) (k : Nat) => divP (add u21 (mulU u9 k)) va
+
+# Walk start point from the paging-structure caches.
+def ST : Type := %type
+def mkST : Nat -> N -> Bit -> Bit -> Bit -> ST := %ctor
+def stRec : forall (C : ST -> Type), (forall (l : Nat) (b : N) (w u x : Bit), C (mkST l b w u x)) -> forall (t : ST), C t := %rec
+def stAt : Nat -> PE -> ST := fun (l : Nat) => peRec (fun (p : PE) => ST) (fun (b : N) (w u x : Bit) => mkST l b w u x)
+def start : XMSt -> N -> ST := fun (s : XMSt) (va : N) =>
+  opRec (fun (o : OP) => ST)
+    (opRec (fun (o : OP) => ST)
+      (opRec (fun (o : OP) => ST) (mkST three (root s) yes yes no) (stAt two) (psc s (pcid s) (ofU two) (pkey va two)))
+      (stAt one) (psc s (pcid s) (ofU one) (pkey va one)))
+    (stAt zero) (psc s (pcid s) nz (pkey va zero))
+def walkFrom : XMSt -> N -> WR := fun (s : XMSt) (va : N) =>
+  stRec (fun (t : ST) => WR) (fun (l : Nat) (b : N) (w u x : Bit) => walkL va l b w u x (mmem s)) (start s va)
+
+def fillPsc : XMSt -> N -> Psc := fun (s : XMSt) (va : N) =>
+  pick Psc (xle KBASE va) (psc s)
+    (fun (q k key : N) => pick OP (andB (neq q (pcid s)) (andB (xle k (ofU two)) (neq key (pkey va (val k)))))
+      (opRec (fun (o : OP) => OP) (psc s q k key) (fun (p : PE) => psome p) (pre (mmem s) va (val k) three (root s) yes yes no))
+      (psc s q k key))
+def pscInv : Psc -> N -> Psc := fun (c : Psc) (q : N) (q2 k key : N) => pick OP (neq q2 q) pnone (c q2 k key)
+
+def enc : Leaf -> Bit -> N := fun (L : Leaf) (d : Bit) =>
+  nadd (nadd (nadd (nadd (nadd (modP u52 (lframe L)) (pick N (lw L) (pow2N one) nz)) (pick N (lu L) (pow2N two) nz))
+    (pick N d (pow2N six) nz)) (mulP u59 (modP four (lpk L)))) (pick N (lnx L) (pow2N u63) nz)
+def fr : N -> N := nextBase
+def look : Tlb -> N -> N -> ON := fun (t : Tlb) (q v : N) => onRec (fun (o : ON) => ON) (t nGTAG v) (fun (f : N) => osn f) (t q v)
+
+def isUser : XMSt -> Bit := fun (s : XMSt) => neq (cpl s) n3
+def allowed : XMSt -> Bit -> Bit -> Bit -> N -> Bit := fun (s : XMSt) (wr w u : Bit) (pk : N) =>
+  andB (orB (notB wr) w) (andB (orB (notB (isUser s)) u) (andB (notB (andB (smap s) (andB (notB (isUser s)) (andB u (notB (ac s))))))
+    (orB (notB u) (andB (notB (bitAt (twice (val pk)) (pkru s))) (orB (notB wr) (notB (bitAt (succ (twice (val pk))) (pkru s))))))))
+def XR : Type := %type
+def mkXR : ON -> Tlb -> Nat -> Mem -> XR := %ctor
+def xrRec : forall (C : XR -> Type), (forall (o : ON) (t : Tlb) (c : Nat) (m : Mem), C (mkXR o t c m)) -> forall (r : XR), C r := %rec
+def xmissL : XMSt -> N -> Bit -> Nat -> Mem -> Leaf -> XR := fun (s : XMSt) (va : N) (wr : Bit) (c : Nat) (m : Mem) (L : Leaf) =>
+  pick XR (allowed s wr (lw L) (lu L) (lpk L))
+    (mkXR (osn (nadd (lframe L) (modP u12 va)))
+      (fun (q v : N) => pick ON (andB (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va))) (osn (enc L (orB wr (dBit (m (laddr L)))))) (tlb s q v))
+      c (pick Mem wr (xupd m (laddr L) (setD (m (laddr L)))) m))
+    (mkXR onn (tlb s) c m)
+def xmiss : XMSt -> N -> Bit -> XR := fun (s : XMSt) (va : N) (wr : Bit) =>
+  wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : Mem) =>
+    olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) (walkFrom s va)
+def hitOk : XMSt -> N -> Bit -> Bit := fun (s : XMSt) (va : N) (wr : Bit) =>
+  onRec (fun (o : ON) => Bit) no (fun (v : N) => orB (notB wr) (dBit v)) (look (tlb s) (pcid s) (vpn va))
+def xlateHit : XMSt -> N -> Bit -> N -> XR := fun (s : XMSt) (va : N) (wr : Bit) (v : N) =>
+  mkXR (pick ON (allowed s wr (wBit v) (uBit v) (pkOf v)) (osn (nadd (fr v) (modP u12 va))) onn) (tlb s) zero (mmem s)
+def xlate : XMSt -> N -> Bit -> XR := fun (s : XMSt) (va : N) (wr : Bit) =>
+  pick XR (xle KBASE va) (mkXR (pick ON (isUser s) onn (osn (xsub va KBASE))) (tlb s) zero (mmem s))
+    (pick XR (hitOk s va wr) (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr))
+
+def dcAcc : XMSt -> N -> N -> Dc := fun (s : XMSt) (va pa : N) => pick Dc (xle KBASE va) (dc s) (dupd (dc s) (cset pa) (osn (ctag pa)))
+def dcMiss : XMSt -> N -> N -> Nat := fun (s : XMSt) (va pa : N) => pick Nat (xle KBASE va) zero (dmissOf (dc s) pa)
+def invPage : Tlb -> N -> N -> Tlb := fun (t : Tlb) (q v : N) (q2 v2 : N) => pick ON (andB (neq q2 q) (neq v2 v)) onn (t q2 v2)
+def invPcid : Tlb -> N -> Tlb := fun (t : Tlb) (q : N) (q2 v2 : N) => pick ON (neq q2 q) onn (t q2 v2)
+
+# Instructions and the step function.
+def XInsn : Type := %type
+def imov : N -> N -> XInsn := %ctor
+def iaddr : N -> N -> N -> XInsn := %ctor
+def ild : N -> N -> XInsn := %ctor
+def ist : N -> N -> XInsn := %ctor
+def imovCr3 : N -> XInsn := %ctor
+def iinvlpg : N -> XInsn := %ctor
+def iinvpcid : N -> N -> N -> XInsn := %ctor
+def ilfence : XInsn := %ctor
+def iwrmsr : XInsn := %ctor
+def xinsnRec : forall (C : XInsn -> Type),
+  (forall (rd v : N), C (imov rd v)) -> (forall (rd a b : N), C (iaddr rd a b)) -> (forall (rd ra : N), C (ild rd ra)) ->
+  (forall (ra rs : N), C (ist ra rs)) -> (forall (rs : N), C (imovCr3 rs)) -> (forall (ra : N), C (iinvlpg ra)) ->
+  (forall (ty rq ra : N), C (iinvpcid ty rq ra)) -> C ilfence -> C iwrmsr -> forall (i : XInsn), C i := %rec
+def SC : Type := %type
+def mkSC : XMSt -> XCost -> SC := %ctor
+def xscRec : forall (C : SC -> Type), (forall (s : XMSt) (c : XCost), C (mkSC s c)) -> forall (r : SC), C r := %rec
+def scS : SC -> XMSt := xscRec (fun (r : SC) => XMSt) (fun (s : XMSt) (c : XCost) => s)
+def c1 : XCost := cv one zero zero zero zero zero zero zero
+def cfl : XCost := cv one zero zero zero one zero zero zero
+def emptyTlb : Tlb := fun (q v : N) => onn
+def emptyPsc : Psc := fun (q k key : N) => pnone
+def emptyBtb : Btb := fun (a : N) => onn
+def p63 : N -> Bit := bitAt u63
+
+def xstepLd : N -> N -> XMSt -> SC := fun (rd ra : N) (s : XMSt) =>
+  (fun (va : N) => xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa))
+        (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o) (xlate s va no)) (mreg s ra)
+def xstepSt : N -> N -> XMSt -> SC := fun (ra rs : N) (s : XMSt) =>
+  (fun (va : N) => xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa))
+        (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o) (xlate s va yes)) (mreg s ra)
+def stepCr3 : N -> XMSt -> SC := fun (rs : N) (s : XMSt) =>
+  (fun (v : N) => (fun (c : N) =>
+    mkSC (wPsc (wTlb (wCr3 s c) (pick Tlb (p63 v) (tlb s) (invPcid (tlb s) (modP u12 c)))) (pick Psc (p63 v) (psc s) (pscInv (psc s) (modP u12 c)))) cfl)
+    (modP u63 v)) (mreg s rs)
+def stepInvlpg : N -> XMSt -> SC := fun (ra : N) (s : XMSt) =>
+  mkSC (wPsc (wTlb s (invPage (invPage (tlb s) (pcid s) (vpn (mreg s ra))) nGTAG (vpn (mreg s ra)))) (pscInv (psc s) (pcid s))) cfl
+def stepInvpcid : N -> N -> N -> XMSt -> SC := fun (ty rq ra : N) (s : XMSt) =>
+  mkSC (wPsc (wTlb s
+      (pick Tlb (neq ty nz) (invPage (tlb s) (modP u12 (mreg s rq)) (vpn (mreg s ra)))
+      (pick Tlb (neq ty (ofU one)) (invPcid (tlb s) (modP u12 (mreg s rq)))
+      (pick Tlb (neq ty (ofU two)) emptyTlb
+      (fun (q v : N) => pick ON (neq q nGTAG) (tlb s q v) onn)))))
+    (pick Psc (xle ty (ofU one)) (pscInv (psc s) (modP u12 (mreg s rq))) emptyPsc)) cfl
+def stepWrmsr : XMSt -> SC := fun (s : XMSt) =>
+  pick SC (neq (mreg s (ofU one)) PRED_CMD)
+    (pick SC (low (mreg s nz)) (mkSC (wBtb s emptyBtb) (cv one zero zero zero zero zero zero one)) (mkSC s c1))
+    (pick SC (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1))
+def xstep : XInsn -> XMSt -> SC := xinsnRec (fun (i : XInsn) => XMSt -> SC)
+  (fun (rd v : N) (s : XMSt) => mkSC (wMreg s (xupd (mreg s) rd v)) c1)
+  (fun (rd a b : N) (s : XMSt) => mkSC (wMreg s (xupd (mreg s) rd (nadd (mreg s a) (mreg s b)))) c1)
+  xstepLd xstepSt stepCr3 stepInvlpg stepInvpcid
+  (fun (s : XMSt) => mkSC s (cv one zero zero zero zero zero one zero))
+  stepWrmsr
+
+# ---------------------------------------------------------------------------
+# Bit reasoning helpers.
+theorem pick_holds {A : Type} (b : Bit) (t f : A) (h : Holds b) : Eq A (pick A b t f) t :=
+  h (fun (x : Bit) => Eq A (pick A x t f) t -> Eq A (pick A b t f) t) (fun (e : Eq A (pick A b t f) t) => e) (eq_refl t)
+def BitCase : Bit -> Prop := fun (b : Bit) => forall (X : Prop), (Holds b -> X) -> (Same b no -> X) -> X
+theorem bit_case : forall (b : Bit), BitCase b :=
+  bitInd BitCase (fun (X : Prop) (y : Holds yes -> X) (n : Same yes no -> X) => y decide)
+    (fun (X : Prop) (y : Holds no -> X) (n : Same no no -> X) => n (fun (P : Bit -> Prop) (h : P no) => h))
+theorem pick_no {A : Type} (b : Bit) (t f : A) (h : Same b no) : Eq A (pick A b t f) f :=
+  h (fun (x : Bit) => Eq A (pick A x t f) f -> Eq A (pick A b t f) f) (fun (e : Eq A (pick A b t f) f) => e) (eq_refl f)
+
+# ---------------------------------------------------------------------------
+# Instruction semantics facts.
+def PB : Type := %type
+def mkPB : Bit -> Nat -> PB := %ctor
+def pbRec : forall (C : PB -> Type), (forall (b : Bit) (h : Nat), C (mkPB b h)) -> forall (p : PB), C p := %rec
+def pbB : PB -> Bit := pbRec (fun (p : PB) => Bit) (fun (b : Bit) (h : Nat) => b)
+def pbH : PB -> Nat := pbRec (fun (p : PB) => Nat) (fun (b : Bit) (h : Nat) => h)
+def pbStep : PB -> PB := pbRec (fun (p : PB) => PB) (fun (b : Bit) (h : Nat) => mkPB (notB b) (pick Nat b (succ h) h))
+def parh : Nat -> PB := natRec (fun (n : Nat) => PB) (mkPB no zero) (fun (n : Nat) (r : PB) => pbStep r)
+theorem holds_elim (P : Bit -> Prop) (b : Bit) (h : Holds b) (p : P yes) : P b :=
+  h (fun (x : Bit) => P x -> P b) (fun (e : P b) => e) p
+theorem twice_succ (u : Nat) : Eq Nat (twice (succ u)) (succ (succ (twice u))) :=
+  @eq_congr Nat Nat (add (succ u) u) (succ (add u u)) succ (nat_succ_add u u)
+theorem parh_twice : forall (u : Nat), Eq PB (parh (twice u)) (mkPB no u) :=
+  natInd (fun (u : Nat) => Eq PB (parh (twice u)) (mkPB no u)) (eq_refl (mkPB no zero))
+    (fun (u : Nat) (ih : Eq PB (parh (twice u)) (mkPB no u)) =>
+      @eq_subst Nat (succ (succ (twice u))) (twice (succ u)) (fun (z : Nat) => Eq PB (parh z) (mkPB no (succ u)))
+        (@eq_symm Nat (twice (succ u)) (succ (succ (twice u))) (twice_succ u))
+        (@eq_congr PB PB (parh (twice u)) (mkPB no u) (fun (p : PB) => pbStep (pbStep p)) ih))
+theorem parh_bit : forall (x : Bit) (u : Nat), Eq PB (parh (add (bval x) (twice u))) (mkPB x u) :=
+  bitInd (fun (x : Bit) => forall (u : Nat), Eq PB (parh (add (bval x) (twice u))) (mkPB x u))
+    (fun (u : Nat) => @eq_subst Nat (succ (twice u)) (add one (twice u)) (fun (z : Nat) => Eq PB (parh z) (mkPB yes u))
+      (nat_add_comm (twice u) one)
+      (@eq_congr PB PB (parh (twice u)) (mkPB no u) pbStep (parh_twice u)))
+    (fun (u : Nat) => @eq_subst Nat (twice u) (add zero (twice u)) (fun (z : Nat) => Eq PB (parh z) (mkPB no u))
+      (@eq_symm Nat (add zero (twice u)) (twice u) (nat_zero_add (twice u))) (parh_twice u))
+theorem bit_split_inj (x y : Bit) (u v : Nat) (e : Eq Nat (add (bval x) (twice u)) (add (bval y) (twice v))) :
+    Eq PB (mkPB x u) (mkPB y v) :=
+  @eq_trans PB (mkPB x u) (parh (add (bval x) (twice u))) (mkPB y v)
+    (@eq_symm PB (parh (add (bval x) (twice u))) (mkPB x u) (parh_bit x u))
+    (@eq_trans PB (parh (add (bval x) (twice u))) (parh (add (bval y) (twice v))) (mkPB y v)
+      (@eq_congr Nat PB (add (bval x) (twice u)) (add (bval y) (twice v)) parh e) (parh_bit y v))
+theorem beqB_refl : forall (z : Bit), Holds (beqB z z) := bitInd (fun (z : Bit) => Holds (beqB z z)) decide decide
+theorem holds_and (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) :=
+  holds_elim (fun (x : Bit) => Holds (andB x b)) a ha hb
+def EqC : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Holds (eqF k a b)
+theorem eqF_complete : forall (k : Nat), EqC k :=
+  natInd EqC (fun (a b : N) (e : Eq Nat (val a) (val b)) => decide)
+    (fun (k : Nat) (ih : EqC k) (a b : N) (e : Eq Nat (val a) (val b)) =>
+      (fun (j : Eq PB (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b)))) =>
+        holds_and (beqB (low a) (low b)) (eqF k (shr a) (shr b))
+          (@eq_subst Bit (low a) (low b) (fun (z : Bit) => Holds (beqB (low a) z))
+            (@eq_congr PB Bit (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b))) pbB j) (beqB_refl (low a)))
+          (ih (shr a) (shr b) (@eq_congr PB Nat (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b))) pbH j)))
+      (bit_split_inj (low a) (low b) (val (shr a)) (val (shr b))
+        (@eq_trans Nat (add (bval (low a)) (twice (val (shr a)))) (val a) (add (bval (low b)) (twice (val (shr b))))
+          (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
+          (@eq_trans Nat (val a) (val b) (add (bval (low b)) (twice (val (shr b)))) e (val_split b)))))
+theorem neq_complete (a b : N) (e : NEq a b) : Holds (neq a b) := eqF_complete (add (nlen a) (nlen b)) a b e
+
+theorem pick_both {A : Type} (P : A -> Prop) (b : Bit) (t f : A) (pt : P t) (pf : P f) : P (pick A b t f) :=
+  bitInd (fun (y : Bit) => P (pick A y t f)) pt pf b
+def SA : Nat -> Nat := fun (x : Nat) => add (succ x) x
+theorem sa_eq (x : Nat) : Eq Nat (succ (twice x)) (SA x) := @eq_symm Nat (SA x) (succ (twice x)) (nat_succ_add x x)
+theorem leb_tt : forall (x y : Nat), Eq Bit (leb (twice x) (twice y)) (leb x y) :=
+  natInd (fun (x : Nat) => forall (y : Nat), Eq Bit (leb (twice x) (twice y)) (leb x y)) (fun (y : Nat) => eq_refl yes)
+    (fun (x : Nat) (ih : forall (y : Nat), Eq Bit (leb (twice x) (twice y)) (leb x y)) =>
+      natInd (fun (y : Nat) => Eq Bit (leb (twice (succ x)) (twice y)) (leb (succ x) y)) (eq_refl no)
+        (fun (y : Nat) (iy : Eq Bit (leb (twice (succ x)) (twice y)) (leb (succ x) y)) =>
+          @eq_subst Nat (succ (twice x)) (SA x) (fun (z : Nat) => Eq Bit (leb z (SA y)) (leb x y)) (sa_eq x)
+            (@eq_subst Nat (succ (twice y)) (SA y) (fun (z : Nat) => Eq Bit (leb (succ (twice x)) z) (leb x y)) (sa_eq y) (ih y))))
+def T23 : Nat -> Prop := fun (x : Nat) => forall (y : Nat),
+  And (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y))
+theorem t2_step (x : Nat) (t3 : forall (y : Nat), Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) :
+    forall (y : Nat), Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y) :=
+  natInd (fun (y : Nat) => Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (eq_refl no)
+    (fun (y : Nat) (iy : Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) =>
+      @eq_subst Nat (succ (twice y)) (SA y) (fun (z : Nat) => Eq Bit (leb (twice x) z) (leb x y)) (sa_eq y) (t3 y))
+theorem leb_t23 : forall (x : Nat), T23 x :=
+  natInd T23
+    (fun (y : Nat) => @and_intro (Eq Bit (leb one (twice y)) (leb one y)) (Eq Bit yes yes)
+      (t2_step zero (fun (y : Nat) => eq_refl yes) y) (eq_refl yes))
+    (fun (x : Nat) (ih : T23 x) =>
+      (fun (t3 : forall (y : Nat), Eq Bit (leb (twice (succ x)) (succ (twice y))) (leb (succ x) y)) =>
+        fun (y : Nat) => @and_intro (Eq Bit (leb (succ (twice (succ x))) (twice y)) (leb (succ (succ x)) y)) (Eq Bit (leb (twice (succ x)) (succ (twice y))) (leb (succ x) y))
+          (t2_step (succ x) t3 y) (t3 y))
+      (fun (y : Nat) => @eq_subst Nat (succ (twice x)) (SA x) (fun (z : Nat) => Eq Bit (leb z (twice y)) (leb (succ x) y)) (sa_eq x)
+        (@and_left (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) (ih y))))
+theorem leb_t2 (x y : Nat) : Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y) :=
+  @and_left (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) (leb_t23 x y)
+theorem leb_t3 (x y : Nat) : Eq Bit (leb (twice x) (succ (twice y))) (leb x y) :=
+  @and_right (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) (leb_t23 x y)
+theorem leb_t5 (x y : Nat) : Eq Bit (leb (succ (succ (twice x))) (twice y)) (leb (succ x) y) :=
+  @eq_subst Nat (twice (succ x)) (succ (succ (twice x))) (fun (z : Nat) => Eq Bit (leb z (twice y)) (leb (succ x) y)) (twice_succ x) (leb_tt (succ x) y)
+
+# xleF compares values.
+def KR : Bit -> Bit -> Bit -> Nat -> Nat -> Prop := fun (la lb c : Bit) (x y : Nat) =>
+  Eq Bit (leb (add (add (twice x) (bval la)) (bval (notB c))) (add (twice y) (bval lb))) (leb (add x (bval (notB (pick Bit (beqB la lb) c lb)))) y)
+theorem xle_key : forall (la lb c : Bit) (x y : Nat), KR la lb c x y :=
+  bitInd (fun (la : Bit) => forall (lb c : Bit) (x y : Nat), KR la lb c x y)
+    (bitInd (fun (lb : Bit) => forall (c : Bit) (x y : Nat), KR yes lb c x y)
+      (bitInd (fun (c : Bit) => forall (x y : Nat), KR yes yes c x y) leb_tt leb_t2)
+      (bitInd (fun (c : Bit) => forall (x y : Nat), KR yes no c x y) leb_t2 leb_t5))
+    (bitInd (fun (lb : Bit) => forall (c : Bit) (x y : Nat), KR no lb c x y)
+      (bitInd (fun (c : Bit) => forall (x y : Nat), KR no yes c x y) leb_t3 leb_tt)
+      (bitInd (fun (c : Bit) => forall (x y : Nat), KR no no c x y) leb_tt leb_t2))
+def XS : Nat -> Prop := fun (k : Nat) => forall (a b : N) (c : Bit), Holds (leb (nlen a) k) -> Holds (leb (nlen b) k) ->
+  Eq Bit (xleF k a b c) (leb (add (val a) (bval (notB c))) (val b))
+theorem vsplit (n : N) : Eq Nat (val n) (add (twice (val (shr n))) (bval (low n))) :=
+  @eq_trans Nat (val n) (add (bval (low n)) (twice (val (shr n)))) (add (twice (val (shr n))) (bval (low n))) (val_split n) (nat_add_comm (bval (low n)) (twice (val (shr n))))
+theorem xleF_val : forall (k : Nat), XS k :=
+  natInd XS
+    (fun (a b : N) (c : Bit) (ha : Holds (leb (nlen a) zero)) (hb : Holds (leb (nlen b) zero)) =>
+      @eq_subst Nat zero (val a) (fun (z : Nat) => Eq Bit c (leb (add z (bval (notB c))) (val b))) (@eq_symm Nat (val a) zero (len0 a ha))
+        (@eq_subst Nat zero (val b) (fun (z : Nat) => Eq Bit c (leb (add zero (bval (notB c))) z)) (@eq_symm Nat (val b) zero (len0 b hb))
+          (bitInd (fun (c : Bit) => Eq Bit c (leb (add zero (bval (notB c))) zero)) (eq_refl yes) (eq_refl no) c)))
+    (fun (k : Nat) (ih : XS k) (a b : N) (c : Bit) (ha : Holds (leb (nlen a) (succ k))) (hb : Holds (leb (nlen b) (succ k))) =>
+      @eq_subst Nat (add (twice (val (shr a))) (bval (low a))) (val a) (fun (z : Nat) => Eq Bit (xleF (succ k) a b c) (leb (add z (bval (notB c))) (val b)))
+        (@eq_symm Nat (val a) (add (twice (val (shr a))) (bval (low a))) (vsplit a))
+        (@eq_subst Nat (add (twice (val (shr b))) (bval (low b))) (val b) (fun (z : Nat) => Eq Bit (xleF (succ k) a b c) (leb (add (add (twice (val (shr a))) (bval (low a))) (bval (notB c))) z))
+          (@eq_symm Nat (val b) (add (twice (val (shr b))) (bval (low b))) (vsplit b))
+          (@eq_trans Bit (xleF k (shr a) (shr b) (pick Bit (beqB (low a) (low b)) c (low b)))
+            (leb (add (val (shr a)) (bval (notB (pick Bit (beqB (low a) (low b)) c (low b))))) (val (shr b)))
+            (leb (add (add (twice (val (shr a))) (bval (low a))) (bval (notB c))) (add (twice (val (shr b))) (bval (low b))))
+            (ih (shr a) (shr b) (pick Bit (beqB (low a) (low b)) c (low b)) (len_shr a k ha) (len_shr b k hb))
+            (@eq_symm Bit (leb (add (add (twice (val (shr a))) (bval (low a))) (bval (notB c))) (add (twice (val (shr b))) (bval (low b))))
+              (leb (add (val (shr a)) (bval (notB (pick Bit (beqB (low a) (low b)) c (low b))))) (val (shr b)))
+              (xle_key (low a) (low b) c (val (shr a)) (val (shr b)))))))
+theorem xle_val (a b : N) : Eq Bit (xle a b) (leb (val a) (val b)) :=
+  xleF_val (add (nlen a) (nlen b)) a b yes (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b))
+
+# ---------------------------------------------------------------------------
+# TLB hits and misses.
+# `va < KBASE` is NLt (val va) (val KBASE), the native-Nat order; below_gen turns it into `xle KBASE va = no`.
+def NLt : Nat -> Nat -> Prop := fun (m n : Nat) => Holds (leb (succ m) n)
+theorem leb_lt_no : forall (n m : Nat), Holds (leb (succ m) n) -> Eq Bit (leb n m) no :=
+  natInd (fun (n : Nat) => forall (m : Nat), Holds (leb (succ m) n) -> Eq Bit (leb n m) no)
+    (fun (m : Nat) (h : Holds no) => holds_no h (Eq Bit yes no))
+    (fun (n : Nat) (ih : forall (m : Nat), Holds (leb (succ m) n) -> Eq Bit (leb n m) no) =>
+      natInd (fun (m : Nat) => Holds (leb (succ m) (succ n)) -> Eq Bit (leb (succ n) m) no) (fun (h : Holds (leb zero n)) => eq_refl no)
+        (fun (m : Nat) (im : Holds (leb (succ m) (succ n)) -> Eq Bit (leb (succ n) m) no) (h : Holds (leb (succ m) n)) => ih m h))
+theorem below_gen (K va : N) (hk : NLt (val va) (val K)) : Eq Bit (xle K va) no :=
+  @eq_trans Bit (xle K va) (leb (val K) (val va)) no (xle_val K va) (leb_lt_no (val K) (val va) hk)
+
+def onInd : forall (C : ON -> Prop), C onn -> (forall (x : N), C (osn x)) -> forall (o : ON), C o := %rec
+def u4 : Nat := four
+def u5 : Nat := five
+def xrInd : forall (C : XR -> Prop), (forall (o : ON) (t : Tlb) (c : Nat) (m : Mem), C (mkXR o t c m)) -> forall (r : XR), C r := %rec
+theorem low_ncons : forall (z : Bit) (Y : N), Eq Bit (low (ncons z Y)) z :=
+  bitInd (fun (z : Bit) => forall (Y : N), Eq Bit (low (ncons z Y)) z) (fun (Y : N) => eq_refl yes) (fun (Y : N) => eq_refl no)
+theorem shr_ncons : forall (z : Bit) (Y : N), Eq N (shr (ncons z Y)) Y :=
+  bitInd (fun (z : Bit) => forall (Y : N), Eq N (shr (ncons z Y)) Y) (fun (Y : N) => eq_refl Y) (fun (Y : N) => eq_refl Y)
+theorem neq_split (x y : N) (h : NEq x y) : Eq PB (mkPB (low x) (val (shr x))) (mkPB (low y) (val (shr y))) :=
+  bit_split_inj (low x) (low y) (val (shr x)) (val (shr y))
+    (@eq_trans Nat (add (bval (low x)) (twice (val (shr x)))) (val x) (add (bval (low y)) (twice (val (shr y))))
+      (@eq_symm Nat (val x) (add (bval (low x)) (twice (val (shr x)))) (val_split x))
+      (@eq_trans Nat (val x) (val y) (add (bval (low y)) (twice (val (shr y)))) h (val_split y)))
+theorem low_neq (x y : N) (h : NEq x y) : Eq Bit (low x) (low y) :=
+  @eq_congr PB Bit (mkPB (low x) (val (shr x))) (mkPB (low y) (val (shr y))) pbB (neq_split x y h)
+theorem shr_neq (x y : N) (h : NEq x y) : NEq (shr x) (shr y) :=
+  @eq_congr PB Nat (mkPB (low x) (val (shr x))) (mkPB (low y) (val (shr y))) pbH (neq_split x y h)
+theorem eq_same (b c : Bit) (h : Eq Bit b c) : Same b c := fun (P : Bit -> Prop) (hp : P b) => @eq_subst Bit b c P h hp
+theorem same_eq (b c : Bit) (h : Same b c) : Eq Bit b c := h (fun (z : Bit) => Eq Bit b z) (eq_refl b)
+theorem neq_refl (a : N) : Eq Bit (neq a a) yes := same_eq (neq a a) yes (neq_complete a a (eq_refl (val a)))
