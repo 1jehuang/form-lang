@@ -202,12 +202,12 @@ theorem prefix_get (a b : TL) (h : KPrefix a b) (i : Nat) (u : Table) (e : Eq TO
 
 # ---------------------------------------------------------------------------
 # Valid pools and growth.
-def KValid (P : TL) : Prop := And (TNodup P) (Le (tlen P) k213)
-def KGrows (P Q : TL) : Prop := And (KValid Q) (KPrefix P Q)
-theorem valid_empty : KValid tlnil := @and_intro Truth (Le zero k213) truth (le_zero k213)
-theorem valid_refl (P : TL) (ok : KValid P) : KGrows P P := @and_intro (KValid P) (KPrefix P P) ok (prefix_refl P)
-theorem grows_trans (P Q R : TL) (h : KGrows P Q) (k : KGrows Q R) : KGrows P R :=
-  @and_intro (KValid R) (KPrefix P R) (@and_left (KValid R) (KPrefix Q R) k) (prefix_trans P Q R (@and_right (KValid Q) (KPrefix P Q) h) (@and_right (KValid R) (KPrefix Q R) k))
+def KValid (C : Nat) (P : TL) : Prop := And (TNodup P) (Le (tlen P) C)
+def KGrows (C : Nat) (P Q : TL) : Prop := And (KValid C Q) (KPrefix P Q)
+theorem valid_empty (C : Nat) : KValid C tlnil := @and_intro Truth (Le zero C) truth (le_zero C)
+theorem valid_refl (C : Nat) (P : TL) (ok : KValid C P) : KGrows C P P := @and_intro (KValid C P) (KPrefix P P) ok (prefix_refl P)
+theorem grows_trans (C : Nat) (P Q R : TL) (h : KGrows C P Q) (k : KGrows C Q R) : KGrows C P R :=
+  @and_intro (KValid C R) (KPrefix P R) (@and_left (KValid C R) (KPrefix Q R) k) (prefix_trans P Q R (@and_right (KValid C Q) (KPrefix P Q) h) (@and_right (KValid C R) (KPrefix Q R) k))
 
 # Live tables: an arm of the all-positive row (mask 15 = klTop) is nonzero.
 def KLive (u : Table) : Prop := Ex Param (fun (i : Param) => Not (Eq Nat (klArmAt (klRow u klTop) i) zero))
@@ -301,10 +301,10 @@ theorem read_eq (B : Nat) (P : TL) (p : Nat) (x : LExpr) (h : KRef B P p x) : Eq
     (fun (i : Nat) (a : Eq Nat p (kAddrG B i)) (sl : Eq TOpt (tget P i) (tsome (klNorm x))) (lv : KLive (klNorm x)) =>
       @eq_subst Nat (kAddrG B i) p (fun (z : Nat) => Eq TOpt (read B P z) (tsome (klNorm x))) (@eq_symm Nat p (kAddrG B i) a)
         (@eq_trans TOpt (read B P (kAddrG B i)) (tget P i) (tsome (klNorm x)) (read_addr B P i) sl))
-theorem keep (B : Nat) (P Q : TL) (p : Nat) (x : LExpr) (h : KRef B P p x) (k : KGrows P Q) : KRef B Q p x :=
+theorem keep (C : Nat) (B : Nat) (P Q : TL) (p : Nat) (x : LExpr) (h : KRef B P p x) (k : KGrows C P Q) : KRef B Q p x :=
   ref_cases B P p x (KRef B Q p x) h (fun (s : Lt p B) (f : Eq Table (klNorm x) (klTLit p)) => ref_imm B Q p x s f)
     (fun (i : Nat) (a : Eq Nat p (kAddrG B i)) (sl : Eq TOpt (tget P i) (tsome (klNorm x))) (lv : KLive (klNorm x)) =>
-      ref_ptr B Q p x i a (prefix_get P Q (@and_right (KValid Q) (KPrefix P Q) k) i (klNorm x) sl) lv)
+      ref_ptr B Q p x i a (prefix_get P Q (@and_right (KValid C Q) (KPrefix P Q) k) i (klNorm x) sl) lv)
 theorem congr (B : Nat) (P : TL) (p : Nat) (x y : LExpr) (h : KRef B P p x) (e : KEvalEq x y) : KRef B P p y :=
   ref_cases B P p x (KRef B P p y) h
     (fun (s : Lt p B) (f : Eq Table (klNorm x) (klTLit p)) => ref_imm B P p y s
@@ -333,7 +333,7 @@ theorem nonzero (B : Nat) (P : TL) (p : Nat) (x : LExpr) (h : KRef B P p x) (nzp
 theorem sound (B : Nat) (P : TL) (a : Nat) (x y : LExpr) (left : KRef B P a x) (right : KRef B P a y) : KEvalEq x y :=
   kl_iff_l (Eq Table (klNorm x) (klNorm y)) (KEvalEq x y) (norm_eq_iff x y)
     (kp_some_inj (klNorm x) (klNorm y) (@eq_trans TOpt (tsome (klNorm x)) (read B P a) (tsome (klNorm y)) (@eq_symm TOpt (read B P a) (tsome (klNorm x)) (read_eq B P a x left)) (read_eq B P a y right)))
-theorem eq_iff (B : Nat) (P : TL) (a b : Nat) (x y : LExpr) (ok : KValid P) (left : KRef B P a x) (right : KRef B P b y) : KIff (Eq Nat a b) (KEvalEq x y) :=
+theorem eq_iff (C : Nat) (B : Nat) (P : TL) (a b : Nat) (x y : LExpr) (ok : KValid C P) (left : KRef B P a x) (right : KRef B P b y) : KIff (Eq Nat a b) (KEvalEq x y) :=
   kl_iff_mk (Eq Nat a b) (KEvalEq x y)
     (fun (e : Eq Nat a b) => sound B P a x y left (@eq_subst Nat b a (fun (z : Nat) => KRef B P z y) (@eq_symm Nat a b e) right))
     (fun (e : KEvalEq x y) => ref_cases B P a x (Eq Nat a b) left
@@ -347,6 +347,65 @@ theorem eq_iff (B : Nat) (P : TL) (a b : Nat) (x y : LExpr) (ok : KValid P) (lef
           (fun (sb : Lt b B) (fb : Eq Table (klNorm x) (klTLit b)) => not_live_lit b (@eq_subst Table (klNorm x) (klTLit b) KLive fb lvi) (Eq Nat a b))
           (fun (j : Nat) (aj : Eq Nat b (kAddrG B j)) (slj : Eq TOpt (tget P j) (tsome (klNorm x))) (lv : KLive (klNorm x)) =>
             @eq_trans Nat a (kAddrG B i) b ai (@eq_trans Nat (kAddrG B i) (kAddrG B j) b
-              (@eq_congr Nat Nat i j (kAddrG B) (nodup_inj P (@and_left (TNodup P) (Le (tlen P) k213) ok) i j (klNorm x) sli slj)) (@eq_symm Nat b (kAddrG B j) aj)))))
-theorem zero_iff (B : Nat) (pos : Lt zero B) (P : TL) (p : Nat) (x : LExpr) (ok : KValid P) (h : KRef B P p x) : KIff (Eq Nat p zero) (forall (r : Env), Eq Nat (klEval x r) zero) :=
-  eq_iff B P p zero x (kelit zero) ok h (ref_imm B P zero (kelit zero) pos (eq_refl (klTLit zero)))
+              (@eq_congr Nat Nat i j (kAddrG B) (nodup_inj P (@and_left (TNodup P) (Le (tlen P) C) ok) i j (klNorm x) sli slj)) (@eq_symm Nat b (kAddrG B j) aj)))))
+theorem zero_iff (C : Nat) (B : Nat) (pos : Lt zero B) (P : TL) (p : Nat) (x : LExpr) (ok : KValid C P) (h : KRef B P p x) : KIff (Eq Nat p zero) (forall (r : Env), Eq Nat (klEval x r) zero) :=
+  eq_iff C B P p zero x (kelit zero) ok h (ref_imm B P zero (kelit zero) pos (eq_refl (klTLit zero)))
+
+# ---------------------------------------------------------------------------
+# Lean `Option (Pool × Nat)`.
+def POpt : Type := %type
+def pnone : POpt := %ctor
+def psome : TL -> Nat -> POpt := %ctor
+def poRec : forall (C : POpt -> Type), C pnone -> (forall (l : TL) (n : Nat), C (psome l n)) -> forall (o : POpt), C o := %rec
+def poL (o : POpt) (d : TL) : TL := poRec (fun (x : POpt) => TL) d (fun (l : TL) (n : Nat) => l) o
+def poN (o : POpt) : Nat := poRec (fun (x : POpt) => Nat) zero (fun (l : TL) (n : Nat) => n) o
+def poIs (o : POpt) : Bit := poRec (fun (x : POpt) => Bit) no (fun (l : TL) (n : Nat) => yes) o
+theorem kp_psome_l (l k : TL) (a b : Nat) (e : Eq POpt (psome l a) (psome k b)) : Eq TL l k := @eq_congr POpt TL (psome l a) (psome k b) (fun (o : POpt) => poL o l) e
+theorem kp_psome_n (l k : TL) (a b : Nat) (e : Eq POpt (psome l a) (psome k b)) : Eq Nat a b := @eq_congr POpt Nat (psome l a) (psome k b) poN e
+theorem kp_pnone_psome (l : TL) (a : Nat) (X : Prop) (e : Eq POpt pnone (psome l a)) : X :=
+  holds_no (@eq_subst POpt (psome l a) pnone (fun (o : POpt) => Holds (poIs o)) (@eq_symm POpt pnone (psome l a) e) decide) X
+# A successful no-growth step: (P, q) = (Q, p).
+theorem kp_fin (C : Nat) (B : Nat) (P Q : TL) (q p : Nat) (z : LExpr) (ok : KValid C P) (r : KRef B P q z) (e : Eq POpt (psome P q) (psome Q p)) : And (KGrows C P Q) (KRef B Q p z) :=
+  @eq_subst TL P Q (fun (w : TL) => And (KGrows C P w) (KRef B w p z)) (kp_psome_l P Q q p e)
+    (@and_intro (KGrows C P P) (KRef B P p z) (valid_refl C P ok) (@eq_subst Nat q p (fun (w : Nat) => KRef B P w z) (kp_psome_n P Q q p e) r))
+
+# `level_lookup`/`level_equal`, with the allocation guard only on misses.
+def intern (L : Nat) (B : Nat) (P : TL) (u : Table) : POpt :=
+  pick POpt (leb (succ (tidx P u)) (tlen P)) (psome P (kAddrG B (tidx P u)))
+    (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone)
+def KGuard (L C : Nat) (B : Nat) : Prop := forall (i : Nat), KIff (Le (kAddrG B i) L) (Lt i C)
+theorem kp_miss1 (L : Nat) (B : Nat) (P Q : TL) (p : Nat) (x : LExpr) (miss : Not (Lt (tidx P (klNorm x)) (tlen P))) (run : Eq POpt (intern L B P (klNorm x)) (psome Q p)) :
+    Eq POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) (psome Q p) :=
+  @eq_trans POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) (intern L B P (klNorm x)) (psome Q p)
+    (@eq_symm POpt (intern L B P (klNorm x)) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone)
+      (kp_pf POpt (leb (succ (tidx P (klNorm x))) (tlen P)) (psome P (kAddrG B (tidx P (klNorm x)))) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) miss)) run
+theorem kp_miss2 (L : Nat) (B : Nat) (P Q : TL) (p : Nat) (x : LExpr) (miss : Not (Lt (tidx P (klNorm x)) (tlen P))) (gd : Le (kAddrG B (tlen P)) L) (run : Eq POpt (intern L B P (klNorm x)) (psome Q p)) :
+    Eq POpt (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) (psome Q p) :=
+  @eq_trans POpt (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) (psome Q p)
+    (@eq_symm POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P)))
+      (kp_pt POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone gd)) (kp_miss1 L B P Q p x miss run)
+theorem intern_spec (L C : Nat) (B : Nat) (g : KGuard L C B) (P Q : TL) (p : Nat) (x : LExpr) (ok : KValid C P) (lv : KLive (klNorm x))
+    (run : Eq POpt (intern L B P (klNorm x)) (psome Q p)) : And (KGrows C P Q) (KRef B Q p x) :=
+  kl_bcase (leb (succ (tidx P (klNorm x))) (tlen P)) (And (KGrows C P Q) (KRef B Q p x))
+    (fun (lt : Lt (tidx P (klNorm x)) (tlen P)) =>
+      kp_fin C B P Q (kAddrG B (tidx P (klNorm x))) p x ok (ref_ptr B P (kAddrG B (tidx P (klNorm x))) x (tidx P (klNorm x)) (eq_refl (kAddrG B (tidx P (klNorm x)))) (tidx_get (klNorm x) P lt) lv)
+        (@eq_trans POpt (psome P (kAddrG B (tidx P (klNorm x)))) (intern L B P (klNorm x)) (psome Q p)
+          (@eq_symm POpt (intern L B P (klNorm x)) (psome P (kAddrG B (tidx P (klNorm x)))) (kp_pt POpt (leb (succ (tidx P (klNorm x))) (tlen P)) (psome P (kAddrG B (tidx P (klNorm x))))
+            (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) lt)) run))
+    (fun (miss : Not (Lt (tidx P (klNorm x)) (tlen P))) =>
+      kl_bcase (leb (kAddrG B (tlen P)) L) (And (KGrows C P Q) (KRef B Q p x))
+        (fun (gd : Le (kAddrG B (tlen P)) L) =>
+          @eq_subst TL (tsnoc P (klNorm x)) Q (fun (w : TL) => And (KGrows C P w) (KRef B w p x))
+            (kp_psome_l (tsnoc P (klNorm x)) Q (kAddrG B (tlen P)) p (kp_miss2 L B P Q p x miss gd run))
+            (@and_intro (KGrows C P (tsnoc P (klNorm x))) (KRef B (tsnoc P (klNorm x)) p x)
+              (@and_intro (KValid C (tsnoc P (klNorm x))) (KPrefix P (tsnoc P (klNorm x)))
+                (@and_intro (TNodup (tsnoc P (klNorm x))) (Le (tlen (tsnoc P (klNorm x))) C)
+                  (nodup_snoc (klNorm x) P (@and_left (TNodup P) (Le (tlen P) C) ok) (fun (m : TMem (klNorm x) P) => miss (tmem_idx (klNorm x) P m)))
+                  (@eq_subst Nat (succ (tlen P)) (tlen (tsnoc P (klNorm x))) (fun (z : Nat) => Le z C) (@eq_symm Nat (tlen (tsnoc P (klNorm x))) (succ (tlen P)) (tlen_snoc (klNorm x) P))
+                    (kl_iff_l (Le (kAddrG B (tlen P)) L) (Lt (tlen P) C) (g (tlen P)) gd)))
+                (prefix_snoc P (klNorm x)))
+              (ref_ptr B (tsnoc P (klNorm x)) p x (tlen P) (@eq_symm Nat (kAddrG B (tlen P)) p (kp_psome_n (tsnoc P (klNorm x)) Q (kAddrG B (tlen P)) p (kp_miss2 L B P Q p x miss gd run))) (tget_snoc (klNorm x) P) lv)))
+        (fun (ng : Not (Le (kAddrG B (tlen P)) L)) => kp_pnone_psome Q p (And (KGrows C P Q) (KRef B Q p x))
+          (@eq_trans POpt pnone (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) (psome Q p)
+            (@eq_symm POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone) pnone (kp_pf POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P (klNorm x)) (kAddrG B (tlen P))) pnone ng))
+            (kp_miss1 L B P Q p x miss run))))
