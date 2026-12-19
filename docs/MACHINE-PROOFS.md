@@ -1,6 +1,7 @@
 # Machine-code proofs
 
-The central guarantee is **translation correctness for admitted bytes**.
+The Lean reference guarantee is **translation correctness for admitted bytes**.
+It is not a claim that Form already checks this entire proof chain.
 The Lean checkers read the files back. Their soundness theorems say what
 execution of *any accepted file* means, not just that one reference binary
 has a particular checksum. Rejection is not a proof of a compiler bug.
@@ -22,7 +23,7 @@ From the repository root, with the pinned Lean toolchain and a built
 `form` executable:
 
 ```sh
-lake build FormLang.Machine.Platform FormLang.Machine.ExecProof \
+lake build FormLang.Machine.LiveImage FormLang.Machine.ExecProof \
   FormLang.Machine.Generated FormLang.Machine.NaturalTrace \
   FormLang.Machine.ObjectGenerated FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
 lake env lean scripts/kernel/MachineAudit.lean
@@ -147,7 +148,7 @@ supervisor `form-kernel.elf`, **not** the separate service fixture
    and finite horizon, [Preflight](../FormLang/Machine/Preflight.lean) gives
    the prefix up to the first unmet sufficient condition. This frontier is
    not itself a hardware exception.
-4. There are two ways to extend the result. `FullImage.Safe` uses bounded
+4. `FullImage.Safe` uses bounded
    outstanding recursive calls, separated pointer writes and translated user
    writes. [Platform.execution](../FormLang/Machine/Platform.lean) instead
    takes virtual user writes and two **source-state** obligations on the
@@ -166,6 +167,24 @@ supervisor `form-kernel.elf`, **not** the separate service fixture
    [PagedUser.fixed](../FormLang/Machine/PagedUser.lean) justifies a snapshot
    only with table ownership. This is not a proof of the user program or of
    hardware fault delivery.
+
+[LiveImage.end_to_end](../FormLang/Machine/LiveImage.lean) removes the
+caller-chain and depth premises. [RankCheck](../FormLang/Machine/RankCheck.lean)
+looks only at the current source operation. A recursive call can require a
+relation on the page-table level, ELF loader flag or descriptor kind. A
+pointer write must avoid code, protected descriptors and the live caller
+stack. The proof [maintains the suspended records](../FormLang/Machine/RankStep.lean)
+across ordinary steps, helpers, interrupt wakeups and repeated traps. At
+every tick with a supervisor CPU state, [ZoneTick](../FormLang/Machine/ZoneTick.lean)
+bounds RSP between `0x16cf50 - 3144` and `0x16d000`, including inside
+prologues and returns. The 3,144 bytes come from a 1,800-byte static price
+and four 336-byte recursion charges.
+
+`LiveImage.result` quantifies over all device and virtual user responses.
+Either all prefixes satisfy the local check and have the above guarantees,
+or there is a first unmet check. The theorem identifies the failing call
+or the first protected byte in the requested write and proves execution up
+to that point. It does not prove that every workload passes those checks.
 
 The model assumes a single core, coherent mapped memory, the specified
 privileged instructions, interrupt and device contracts and the chosen

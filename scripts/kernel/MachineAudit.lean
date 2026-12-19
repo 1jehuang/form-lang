@@ -1,5 +1,6 @@
 import Lean
 import FormLang.Machine.Platform
+import FormLang.Machine.LiveImage
 import FormLang.Machine.ExecProof
 import FormLang.Machine.NaturalTrace
 import FormLang.Machine.ObjectProgress
@@ -51,3 +52,13 @@ example {i f k} (ok : Kernel.admit i f = .ok k) (reset : EndToEnd.World)
     (∀ j < n, Access.Data k (s j)) → (∀ j < n, Platform.Ranges k (s j)) →
       FullImage.Through f k w n :=
   Platform.execution ok reset users n
+
+-- A hook that assumes a correct stack, saved chain or successful machine
+-- execution here would not have this signature.
+open FormLang.Machine in
+example {i f k} (ok : Kernel.admit i f = .ok k) (reset : EndToEnd.World)
+    (users : VirtualDelivery.Responses) (n : Nat) :
+    let w := VirtualDelivery.world reset users
+    let s := EndToEnd.spec f k (SourceClock.sampled f k w)
+    (∀ j < n, RankCheck.check f k (s j) = none) → LiveImage.Through f k w n :=
+  LiveImage.checked ok reset users n
