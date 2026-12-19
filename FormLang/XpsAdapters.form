@@ -60,14 +60,23 @@ def xfShowStub : XABridge (XA3 -> XA3) := xaBridge (XA3 -> XA3)
   (sxCat (xa8 sx48 sx83 sxec 40 sx48 sx89 sxf1 sxff) (xa6 xaBd7 sx48 sx83 sxc4 40 sxc3))
   (fun (display : XA3) (di si dx : Count) => display di si dx)
 
+# Symbolic RVA arithmetic. A unit is 4096 bytes. Factoring the sums at
+# region boundaries keeps the concrete 64 KiB capacity out of unary
+# normalization. Only the slot at RVA 0x2000 carries a DIR64 relocation.
+def xpCell (d : XShift) (image : Count) : Count := addN image (d (sxUnit d))
+def xpReply (d : XShift) (image : Count) : Count := addN (xpCell d image) 8
+def xpBuffer (d : XShift) (image : Count) : Count := addN (xpReply d image) 32
+def xmText (d : XShift) (image : Count) : Count := addN (xpBuffer d image) (xcCap d)
+def xmData (d : XShift) (image : Count) : Count := addN (addN (xpCell d image) (xcCap d)) (sxUnit d)
+
 # MOV through the relocated data word is not LEA. Only the former reads
 # memory. Use the installed image base, not the preferred PE base.
-def xfPtrStub : XABridge (XARead -> Count -> XA0) := xaBridge (XARead -> Count -> XA0)
-  (xa8 sx48 sx8b 5 xaBb7 15 0 0 sxc3) (fun (rd : XARead) (base : Count) => rd (addN base (xaPage 32 0)) 0 8)
-def xfBufferStub : XABridge (Count -> XA0) := xaBridge (Count -> XA0)
-  (xa8 sx48 sx8d 5 xaBd7 15 0 0 sxc3) (fun (base : Count) (k : XARet) => k (addN base (xaPage 32 40)))
-def xfTextStub : XABridge (Count -> XA0) := xaBridge (Count -> XA0)
-  (xa8 sx48 sx8d 5 xaBcf 15 1 0 sxc3) (fun (base : Count) (k : XARet) => k (addN base (xaPage 288 40)))
+def xfPtrStub : XABridge (XARead -> XShift -> Count -> XA0) := xaBridge (XARead -> XShift -> Count -> XA0)
+  (xa8 sx48 sx8b 5 xaBb7 15 0 0 sxc3) (fun (rd : XARead) (d : XShift) (base : Count) => rd (xpCell d base) 0 8)
+def xfBufferStub : XABridge (XShift -> Count -> XA0) := xaBridge (XShift -> Count -> XA0)
+  (xa8 sx48 sx8d 5 xaBd7 15 0 0 sxc3) (fun (d : XShift) (base : Count) (k : XARet) => k (xpBuffer d base))
+def xfTextStub : XABridge (XShift -> Count -> XA0) := xaBridge (XShift -> Count -> XA0)
+  (xa8 sx48 sx8d 5 xaBcf 15 1 0 sxc3) (fun (d : XShift) (base : Count) (k : XARet) => k (xmText d base))
 # Save RBX, query highest basic leaf, then query CPUID.1:EAX only if
 # available. Restoring RBX does not change EAX. No CPU identity premise.
 def xfCpuStub : XABridge (XABin -> XA0) := xaBridge (XABin -> XA0)
@@ -77,15 +86,15 @@ def xfCpuStub : XABridge (XABin -> XA0) := xaBridge (XABin -> XA0)
 def xfEnter : XFEntry := xaABI XFEntry xfEntryStub
 def xfMap : XFMap -> XA3 := xaABI (XFMap -> XA3) xfMapStub
 def xfShow : XA3 -> XA3 := xaABI (XA3 -> XA3) xfShowStub
-def xfPtr : XARead -> Count -> XA0 := xaABI (XARead -> Count -> XA0) xfPtrStub
-def xfBuffer : Count -> XA0 := xaABI (Count -> XA0) xfBufferStub
-def xfText : Count -> XA0 := xaABI (Count -> XA0) xfTextStub
+def xfPtr : XARead -> XShift -> Count -> XA0 := xaABI (XARead -> XShift -> Count -> XA0) xfPtrStub
+def xfBuffer : XShift -> Count -> XA0 := xaABI (XShift -> Count -> XA0) xfBufferStub
+def xfText : XShift -> Count -> XA0 := xaABI (XShift -> Count -> XA0) xfTextStub
 def xfCpu : XABin -> XA0 := xaABI (XABin -> XA0) xfCpuStub
 
 def xfPrefix : SXText := sxCat (xaRaw XFEntry xfEntryStub)
   (sxCat (xaRaw (XFMap -> XA3) xfMapStub) (sxCat (xaRaw (XA3 -> XA3) xfShowStub)
-  (sxCat (xaRaw (XARead -> Count -> XA0) xfPtrStub) (sxCat (xaRaw (Count -> XA0) xfBufferStub)
-  (sxCat (xaRaw (Count -> XA0) xfTextStub) (xaRaw (XABin -> XA0) xfCpuStub))))))
+  (sxCat (xaRaw (XARead -> XShift -> Count -> XA0) xfPtrStub) (sxCat (xaRaw (XShift -> Count -> XA0) xfBufferStub)
+  (sxCat (xaRaw (XShift -> Count -> XA0) xfTextStub) (xaRaw (XABin -> XA0) xfCpuStub))))))
 theorem xfInspectPC : EqN (addN 14 (xaPage 5 xaB43)) xaAtInspect := nat_refl xaAtInspect
 theorem xfCpuPC : EqN (addN xaB63 9) xaB6c := nat_refl xaB6c
 theorem xfPtrPC : EqN (addN xaB49 (xaPage 15 xaBb7)) (xaPage 16 0) := nat_refl (xaPage 16 0)

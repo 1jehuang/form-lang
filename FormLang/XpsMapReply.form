@@ -1,0 +1,72 @@
+import XpsMapResult
+import XpsValidator
+
+# Memory fields are indexed by address and width. Success only grants
+# readable memory, not a valid header or nonoverlapping descriptors.
+def xpSize (p : Count) (t : XAState) : Count := t (addN p 0) 8
+def xpStride (p : Count) (t : XAState) : Count := t (addN p 16) 8
+def xpVersion (p : Count) (t : XAState) : Count := t (addN p 24) 4
+
+def XPSnapshot (d : XShift) (rd : XARead) (wr : XAWrite) (show : XA3)
+    (image console output p buf : Count) (seen : XMObservation) (t : XAState) : Prop :=
+  forall (Z : Prop), (XFWindow d rd t p 32 -> SMInput d t buf (xpSize p t) (xpStride p t) (xpVersion p t) ->
+    XMReady d rd wr show image console output seen t -> Z) -> Z
+
+# The service chooses status and may modify memory. Only a zero status
+# entails new capabilities. got records exactly this invocation's reply.
+def XPReply (d : XShift) (rd : XARead) (wr : XAWrite) (show : XA3) (image console output p buf : Count)
+    (got : XARet) (seen : XMObservation) (k : XARet) : Prop :=
+  forall (status : Count) (t : XAState), SXWord d status -> got status t ->
+    (EqN status 0 -> XPSnapshot d rd wr show image console output p buf seen t) -> k status t
+
+def XPAfter (d : XShift) (cpuid : XABin) (p buf : Count) (got : XARet) (seen : XMObservation) (ret : XARet) : Prop :=
+  forall (Z : Prop), ((forall (s : Count) (m : XAState), got s m -> sxNE s 0 -> ret s m) ->
+    (forall (m : XAState), got 0 m -> XABad d m buf (xpSize p m) (xpStride p m) (xpVersion p m) -> ret (xcBadMap d) m) ->
+    (forall (m : XAState), got 0 m -> XPResult d cpuid seen ret buf (xpSize p m) (xpStride p m) (xpVersion p m) m) -> Z) -> Z
+
+def xpFinish (d : XShift) (shr : XABin) (rd : XARead) (scan : XA4) (print : XA5)
+    (console output p buf : Count) (ret : XARet) (status : Count) : XAPost :=
+  xaEq status 0 (rd p 0 8 (fun (n : Count) => rd p 16 8 (fun (s : Count) => rd p 24 4 (fun (v : Count) =>
+    scan buf n s v (xpReturn d shr print console output n s ret))))) (ret status)
+
+theorem xpFinishTotal (d : XShift) (law : XDouble d) (shr : XABin) (shift : XPShift d shr)
+    (rd : XARead) (wr : XAWrite) (cpuid : XABin) (show : XA3) (image : Count) (seen : XMObservation)
+    (print : XA5) (paper : XMPaper d rd wr cpuid show image seen print)
+    (scan : XA4) (scanner : XAScanner d scan) (console output p buf : Count) (hb : SXWord d buf)
+    (got ret : XARet) (after : XPAfter d cpuid p buf got seen ret) :
+    XPReply d rd wr show image console output p buf got seen (xpFinish d shr rd scan print console output p buf ret) :=
+  fun (status : Count) (t : XAState) (hw : SXWord d status) (reply : got status t)
+    (ok : EqN status 0 -> XPSnapshot d rd wr show image console output p buf seen t) =>
+  let n := xpSize p t;
+  let s := xpStride p t;
+  let v := xpVersion p t;
+  let out := xpReturn d shr print console output n s ret;
+  let go := fun (size stride ver : Count) => scan buf size stride ver (xpReturn d shr print console output size stride ret);
+  let version := fun (size stride : Count) => rd p 24 4 (go size stride);
+  let stride := fun (size : Count) => rd p 16 8 (version size);
+  let size := rd p 0 8 stride;
+  after (xaEq status 0 size (ret status) t)
+    (fun (failure : forall (r : Count) (m : XAState), got r m -> sxNE r 0 -> ret r m)
+      (bad : forall (m : XAState), got 0 m -> XABad d m buf (xpSize p m) (xpStride p m) (xpVersion p m) -> ret (xcBadMap d) m)
+      (result : forall (m : XAState), got 0 m -> XPResult d cpuid seen ret buf (xpSize p m) (xpStride p m) (xpVersion p m) m) =>
+    @xaCheck status 0 size (ret status) t (sxNat hw) is_zero
+      (fun (z : EqN status 0) =>
+        have done : got 0 t := z (fun (x : Count) => got x t) reply;
+        ok z (size t) (fun (w : XFWindow d rd t p 32) (input : SMInput d t buf n s v)
+          (ready : XMReady d rd wr show image console output seen t) =>
+          xfFetch d rd t p 32 0 8 w is_zero xf8 (nat_le_add_right 8 24 xByte8 xfTwentyFour) stride
+            (fun (hn : SXWord d n) =>
+          xfFetch d rd t p 32 16 8 w xByte16 xf8 (nat_le_add_right 24 8 xfTwentyFour xByte8) (version n)
+            (fun (hs : SXWord d s) =>
+          xfFetch d rd t p 32 24 4 w xfTwentyFour xf4
+            (nat_le_add_right 28 4 (is_add 24 4 xfTwentyFour xByte4) xByte4) (go n s)
+            (fun (hv : SXWord d v) =>
+              scanner t buf n s v hb hn hs hv input out
+                (fun (invalid : XABad d t buf n s v) =>
+                  let top := sxMaximum d;
+                  @xaSame top top (ret (xcBadMap d))
+                    (xdQ d n s (fun (rows : Count) => print console output rows s (shr top 32) (fun (r : Count) => ret r)))
+                    t (nat_refl top) (bad t done invalid))
+                (smShare law xpResult d law shr shift rd wr cpuid show image seen print paper console output buf n s v
+                  t ret hn hs ready (result t done)))))))
+      (failure status t reply))
