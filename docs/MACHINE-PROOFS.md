@@ -43,6 +43,8 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/VisitFinal.form
 ./form --check scripts/kernel/machine/ReturnFinal.form
 ./form --check scripts/kernel/machine/RoundTrip.form
+./form --check scripts/kernel/machine/GatherFile.form
+./form --check scripts/kernel/machine/GatherKernel.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -52,8 +54,9 @@ python3 -B scripts/kernel/test_linked_bytes.py -v
 The library checks cover general rules. The driver then applies them
 to one real image. The publisher also checks ordinary code in the launcher,
 builder, packer, seal checker and probes; the longer build includes PortCode.
-A success count is a count of propositions, **not** of instructions, source
-lines or successful boot tests.
+The driver reports both the number of instruction-table leaves and the
+number of linked propositions. Neither measures single x86 instructions,
+source lines or successful boot tests.
 
 * [Source quotation](../scripts/kernel/machine/QuoteSource.awk) reads the
   ordered roots and imports, not generated assembly. It assigns frame slots,
@@ -348,14 +351,59 @@ proves search completeness for the assembled table. [The loader
 proof](../scripts/kernel/machine/NativeLoaded.form) propagates the initial
 span and byte facts to every row; the events need no stored bytes.
 [The execution proof](../scripts/kernel/machine/NativeRun.form) uses this
-table, not an externally supplied answer for each step. The generated
-instruction table and its initial image facts remain separate inputs.
+table, not an externally supplied answer for each step. The
+[panel introduction](../scripts/kernel/machine/NativePresent.form) takes
+twelve panel proofs and prepares the deck in exactly that order.
 
 The publisher requires the constructors at their exact types as well as
-`installedBoard : NService` on the linked file. Separate roots keep the
-finite checks within the native checker's budget. The largest ones
+`installedBoard : NService` on the linked file. `installedHardware` pairs
+that proof with the photograph of the same slots. Separate roots keep
+the finite checks within the native checker's budget. The largest ones
 recheck a whole bank of operations or the full slot layout, so take
 seconds rather than the time for a single decoder.
+
+### From the generated rows to the running kernel
+
+The generated table is no longer an input to the final prefix theorem.
+For each linked file the [driver](../scripts/kernel/machine/Gather.awk)
+quotes a [script](../scripts/kernel/machine/GatherStock.form) of six-field
+records: PC, bytes, input and output register views, statement plan and
+write mask. A leaf comes only from the instruction proof at those indices.
+Prices use that very leaf. The two assembly calls are included; descriptor
+checks are not executable leaves. Priced rows precede other rows, preserving
+order within each group. This order is for search, **not** execution order.
+
+[Induction on the tree](../scripts/kernel/machine/GatherFile.form) gives
+one searchable table before any memory, workload or visit budget is chosen.
+Every row of it is justified by the script, every script leaf is represented,
+and the table has the search and readiness proofs. The loader has one
+pointwise obligation: install and protect the specified byte at each covered
+address of the native and generated tapes. The proof derives both initial
+image predicates from that obligation. It allows overlap and proves that
+covered bytes at the same address agree. It does not prove that an actual
+loader or a particular address interpretation satisfies this obligation.
+
+[The kernel consumer](../scripts/kernel/machine/GatherKernel.form) combines
+this table with the three checked arguments `dRun`, `nFull` and
+`installedHardware`. The result covers every finite suffix budget after
+the physical CALL. It preserves the actual endpoint of the boot execution,
+the live register relation and the code window through the concatenated
+physical trace. It still requires the initial handoff, the word and RAM
+laws, availability and guard decisions for hardware, and the other
+platform assumptions above. It still permits a stop before a refused step.
+
+The full statement input is several MiB, beyond the size of a native Form
+module. [File consumers](../scripts/kernel/machine/GatherFiles.awk) take
+one typed input per checked subtree and return a theorem indexed by their
+ordered concatenation. [Reconciliation](../scripts/kernel/machine/GatherSeal.awk)
+compares the original subjects, leaf order, subtree arguments, per-file
+boundaries and actual term-checker logs. Substitution between separate
+roots relies on this driver, not on a single unbounded checker invocation.
+On the 270-procedure kernel the 9,329 ordinary rows and two calls used 49
+fragments. Checking a fragment takes seconds: Form rechecks its imports and
+the concrete byte, mask and instruction witnesses before the balanced joins.
+The negative tests exclude a repeated sibling proof, a missing leaf, an
+absent file theorem and substituting one file's fragment for another's.
 
 ### Paying for nested calls
 

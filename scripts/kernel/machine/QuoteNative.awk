@@ -112,5 +112,6 @@ function nativeProof(    i,id) {
     print "theorem installedNative : NPhoto nLinkedSlots := expose" id > mounted
     print "theorem finiteNative : nLinkedSlots nFinite := nBounds installedNative" > mounted
     print "theorem installedBoard : NService := nStarted finiteNative" > mounted
+    print "theorem installedHardware : NFact nLinkedSlots NAvailable := nRecord nLinkedSlots NAvailable installedNative installedBoard" > mounted
     if (close(mounted)) reject("native receipt")
 }

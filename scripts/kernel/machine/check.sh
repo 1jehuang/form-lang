@@ -203,6 +203,8 @@ esac
 
 # Inputs to the proof checker are closed: no symbol spelling, file path,
 # comment, string, or other arbitrary token is copied into a proposition.
+images=$(($# / 2))
+: > "$work/budgets"
 while (( $# )); do
   file=$1
   [[ -f $file && $2 =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]]
@@ -211,7 +213,7 @@ while (( $# )); do
   od -An -v -tx1 -- "$file" >"$work/bytes"
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
-      -v rates="$work/Rates.form" -v budgets="$work/budgets" \
+      -v rates="$work/Rates.form" -v budgets="$work/budgets" -v catalog="$work/catalog" \
       -v mounted="$work/Mounted.form" -v tid="$work/Taken.form" -v route="$work/Routed.form" \
       -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" -v exits="$work/Returned.form" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
@@ -235,37 +237,10 @@ if (( kernel )); then
   set -- "$work/priced" "$work/plain"
 fi
 
-# Split below the host source and checker limits. Every price proof uses
-# the preceding checked row, never a second quotation or a free premise.
-awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" '
-  {
-    n=split($0,a,"\t"); charge=(NR<=bound)
-    if (n!=1+charge || a[1]!~/^theorem Bound[0-9]+ : (DReady|EntryMatch|EntryAt) /) exit 1
-    $0=a[1]; $2="Bound" NR
-    if (charge) {
-      if (gsub(/ Bound0 /," " $2 " ",a[2])!=1) exit 1
-      $0=$0 "\ntheorem Weigh" NR " : " a[2]
-    }
-    if (length($0)>110000) exit 1
-    if (!out || charge!=prev || bytes + length($0) > (charge ? 92000 : 117000)) {
-      if (out) close(out)
-      if (!group || charge!=prev || parts>=(charge ? 2 : 3)) {
-        if (group) close(group)
-        group=sprintf("%s/Bundle%04d.form",dir,++groups); parts=0
-      }
-      name=sprintf("Proof%04d",++files); parts++
-      print "import " name > group
-      out=dir "/" name ".form"
-      print "import MachineRows" > out
-      if (charge) print "import Rates\nimport StackTable" > out
-      else if (kernel) print "import DescriptorBytes\nimport GatePC" > out
-      bytes=0; prev=charge
-    }
-    print > out
-    bytes+=length($0)+1
-  }
-  END {if (!NR) exit 1; print NR}
-' "$@" >"$work/expected"
+# Reuse the very same indexed leaf for pricing and dispatch. Split below
+# host limits and generate a typed consumer for the fragments of each ELF.
+awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" -f "$q/Gather.awk" "$@" >"$work/expected"
+awk -v kernel="$kernel" -f "$q/GatherFiles.awk" "$work/sheets" >"$work/Delivered.form"
 
 prove() {
   local part=$1
@@ -336,7 +311,7 @@ if (( kernel )); then
   # Run after the narrower receipts so they keep their own diagnostics.
   closure Mounted seen{Paging,Mode,Vectors,Saves,Router,Validation,Restore,Strings,Output,Registers,Random} \
       nExpose nBounds installedNative finiteNative nMount nInspect nInFile nExactLayout \
-      nRoll nProcess nLaunch nStarted installedBoard
+      nProcess nLaunch nStarted installedBoard nRecord installedHardware
 fi
 for part in "$work"/Bundle*.form; do
   prove "$part" &
@@ -344,6 +319,12 @@ for part in "$work"/Bundle*.form; do
   if (( ${#pids[@]} == 4 )); then join; fi
 done
 join
+# Require the two directions of the table correspondence and the loading
+# proof even for an image with a single fragment. The kernel consumer
+# further uses the board from Mounted, dRun and nFull at their exact types.
+release=()
+if (( kernel )); then release=(gExec gLaunch gBuild gAutomatic gReleased); fi
+closure Delivered gForward gBackward gComplete gJoin gPin gReadTape gReadScript gConsistent gPhoto gProgram "${release[@]}"
 if (( kernel )); then
   # Expensive, independent static theorems share the same concurrency
   # ceiling as the row bundles. All jobs are joined before acceptance.
@@ -363,6 +344,7 @@ if (( kernel )); then
     bound_law ReturnHalt YStopLaw yStopLaw kmFatalReady hServiceHalt yPanic &
   pids+=("$!")
   native_laws Vectors Events &&
+    bound_law NativePresent NOffer nOffer nPack nRoll &&
     closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
     closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
@@ -415,24 +397,9 @@ if (( kernel )); then
   pids+=("$!")
   join
 fi
-awk -v n="$(cat "$work/expected")" -v cost="$priced" '
-  FILENAME==ARGV[1] {need[++k]=$1; next}
-  FILENAME==ARGV[2] && $1=="checked" && $2~/^z[GN][0-9]+$/ {
-    if ($2!=need[++nodes] || $3!="by" || $4!="term") bad=1
-  }
-  $1=="checked" && $2~/^Bound[0-9]+$/ {
-    count++
-    if (due || $2!="Bound" count || $3!="by" || $4!="term") bad=1
-    due=(count<=cost)
-  }
-  $1=="checked" && $2~/^Weigh[0-9]+$/ {
-    if (!due || $2!="Weigh" count || $3!="by" || $4!="term") bad=1
-    fees++; due=0
-  }
-  END {
-    if (bad || !n || count!=n || nodes+0!=k+0 || fees+0!=cost || due) {
-      print "incomplete machine evidence" > "/dev/stderr"; exit 1
-    }
-    print "Form: checked " count " linked machine propositions"
-  }
-' "$work/nodes" "$work"/Bundle*.form.log
+# Replay the original row subjects and every file boundary, independently
+# of the tree builder. Check the logs from every mandatory proof root.
+awk -v n="$(cat "$work/expected")" -v cost="$priced" -v kernel="$kernel" -v images="$images" \
+    -f "$q/GatherSeal.awk" "$work/catalog" "$work/budgets" "$work/claims" \
+    "$work"/Proof*.form "$work"/Bundle*.form "$work/Delivered.form" "$work/nodes" \
+    "$work"/Bundle*.form.log "$work/Delivered.form.log"

@@ -1,0 +1,105 @@
+# Independently replay the cut interfaces, not the proof terms. For each
+# ELF start with the original quotes and the price schedule. Require the
+# exact six-field indices in the leaves, then each of those leaves once
+# in the ordered Gather judgments, then those judgments once in the file
+# theorem. Reconcile the resulting names with the actual checker logs.
+function bad(what) {
+    print "incomplete machine evidence: " what > "/dev/stderr"
+    failed=1; exit 1
+}
+function fields(expr,v) {
+    sub(/ := .*/,"",expr)
+    gsub(/[()]/," ",expr)
+    gsub(/gTree /,"",expr)
+    return split(expr,v," ")
+}
+FILENAME==ARGV[1] {
+    if (NF!=2 || $2<1 || $1<$2) bad("image extent")
+    claims[++files]=$1; rows[files]=$2+2*kernel; total+=$1
+    next
+}
+FILENAME==ARGV[2] { priced[$1]=1; next }
+FILENAME==ARGV[3] {
+    if (!within) image++
+    if ($1!="theorem" || $2!="Bound" (++within) || $3!=":") bad("image claim")
+    i=($2 in priced) ? ++paid : cost+(++plain)
+    if ($4=="DReady") {
+        owner[i]=image; rows[image]--
+        sub(/^theorem Bound[0-9]+ : DReady /,""); sub(/ := .*/,"")
+        subject[i]="def row" i " : GScript := gMark " $0
+    }
+    if (within==claims[image]) {
+        if (rows[image]!=0) bad("row total")
+        within=0
+    }
+    next
+}
+FILENAME~/\/Proof[0-9]+\.form$/ {
+    if ($1=="def" && $2~/^row[0-9]+$/) {
+        if (pending || $0!=subject[seen+1]) bad("row index")
+        leaf[++leaves]=seen+1; pending=1
+    }
+    if ($1=="theorem" && $2~/^Bound[0-9]+$/) {
+        seen++
+        if ($2!="Bound" seen || pending+0!=((seen in owner) ? 1 : 0)) bad("row order")
+        if (pending && ($4!="GValid" || $5!="row" seen || $6!=":=")) bad("row proof")
+        pending=0
+    }
+    next
+}
+FILENAME~/\/Bundle[0-9]+\.form$/ {
+    if ($1!="theorem" || $2!~/^Gather[0-9]+$/) next
+    first=leaf[used+1]; file=owner[first]
+    if (!file || $2!="Gather" first || $3!=":" || $4!="GValid") bad("bundle index")
+    part[++parts]=first
+    sub(/^theorem Gather[0-9]+ : GValid /,"")
+    len=fields($0,v)
+    if (!len) bad("empty bundle")
+    for (j=1;j<=len;j++) {
+        i=leaf[++used]
+        if (file!=owner[i] || v[j]!="row" i) bad("bundle leaf")
+    }
+    next
+}
+FILENAME~/\/Delivered\.form$/ {
+    if ($1=="theorem") {
+        if (openFile || $2!="Delivered" (++delivery)) bad("file order")
+        openFile=1; start=inputs
+    } else if ($1~/^\(Gather/) {
+        i=part[++inputs]
+        if (!openFile || owner[i]!=delivery || $0!="    (Gather" i " : GValid part" i ")") bad("file input")
+    } else if ($1==":") {
+        if (!openFile || $2!=(kernel ? "GReleased" : "GProgram")) bad("file proof")
+        sub(/^    : [A-Za-z]+ /,"")
+        len=fields($0,v)
+        if (!len || len!=inputs-start) bad("file length")
+        for (j=1;j<=len;j++) if (v[j]!="part" part[start+j]) bad("file part")
+        openFile=0
+    }
+    next
+}
+FILENAME~/\/nodes$/ { need[++k]=$1; next }
+$1=="checked" {
+    if ($3!="by" || $4!="term") bad("checker log")
+    if (FILENAME~/\/Bundle0001\.form\.log$/ && $2~/^z[GN][0-9]+$/ && $2!=need[++nodes]) bad("price node")
+    if ($2~/^row[0-9]+$/ && $2!="row" leaf[++named]) bad("unchecked row")
+    if ($2~/^Bound[0-9]+$/) {
+        if (due || $2!="Bound" (++count)) bad("unchecked claim")
+        due=(count<=cost)
+    }
+    if ($2~/^Weigh[0-9]+$/) {
+        if (!due || $2!="Weigh" count) bad("unchecked price")
+        fees++; due=0
+    }
+    if ($2~/^Gather[0-9]+$/ && $2!="Gather" part[++linked]) bad("unchecked bundle")
+    if ($2~/^Delivered[0-9]+$/ && $2!="Delivered" (++done)) bad("unchecked image")
+}
+END {
+    if (failed) exit 1
+    if (files!=images || image!=files || within || !total || total!=n || total!=seen || total!=count ||
+        paid+0!=cost || paid+plain!=total || nodes+0!=k+0 || fees+0!=cost || due || pending || openFile ||
+        !leaves || named!=leaves || leaves!=used || inputs!=parts || linked!=parts || done!=files || delivery!=files)
+        bad("totals")
+    print "Form: checked " leaves " instruction leaves in " parts " fragments of " files " image(s)"
+    print "Form: checked " count " linked machine propositions"
+}

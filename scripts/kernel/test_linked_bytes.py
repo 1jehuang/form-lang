@@ -64,6 +64,66 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_generated_inventory(self):
+        self.check_mutations([
+            ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
+            ('GatherBackward', 'GatherBackward', '=> right m', '=> left m', 'gBackward'),
+            ('GatherJoin', 'GatherJoin', 'join s t l r', 'join s t r l', 'gJoin'),
+            ('GatherComplete', 'GatherComplete', 'join l r hl hr', 'join l l hl hl', 'gComplete'),
+            ('GatherRow', 'GatherRow', 'pair lft rgt', 'pair lft lft', 'gChecked'),
+            ('GatherEight', 'GatherEight', 'gJoin g h hg hh', 'gJoin h g hh hg', 'gOctet'),
+            ('GatherPrint', 'GatherPrint', 'nExpose a b i o', 'nExpose a b o i', 'gPhoto'),
+            ('GatherTape', 'GatherTape', 'ih (inc p)', 'ih p', 'gReadTape'),
+            ('GatherSites', 'GatherSites', '=> h r u', '=> h r l', 'gReadScript'),
+            ('GatherAgree', 'GatherAgree', 'load p b r', 'load p a l', 'gConsistent'),
+        ])
+
+    def test_generated_cuts(self):
+        # Genuine linked bytes and all row/Bound judgments survive. Remove
+        # only a leaf of the search tree, then reuse a sibling's proof.
+        script = self.staged_checker()
+        builder = script.parent / 'Gather.awk'
+        saved = builder.read_text()
+        self.assertEqual(saved.count('if (row) {'), 1)
+        builder.write_text(saved.replace('if (row) {', 'if (row && NR!=1) {'))
+        self.check(LINUX, script=script, error='incomplete machine evidence: bundle index')
+        old = 'v=v " " checked[i]'
+        self.assertEqual(saved.count(old), 1)
+        builder.write_text(saved.replace(old, 'v=v " " checked[i==2 ? 1 : i]'))
+        log = self.check(LINUX, script=script, error=PROOF)
+        self.assertIn('declaration joined1 failed type checking', log)
+        builder.write_text(saved)
+
+        # A well-typed table library with no applied file theorem must fail.
+        consumer = script.parent / 'GatherFiles.awk'
+        text = consumer.read_text()
+        end = 'END { if (failed) exit 1; release() }'
+        self.assertEqual(text.count(end), 1)
+        consumer.write_text(text.replace(end, ''))
+        self.check(LINUX, script=script, error='incomplete machine evidence: totals')
+
+    def test_disjoint_images(self):
+        # A pair of independently valid files share one checker invocation.
+        # Rebinding the second receipt to the first still type-checks in
+        # isolation, but must not pass reconciliation with the quote.
+        script = self.staged_checker()
+        args = ['bash', script, './form', 'linux', LINUX, 'CloseProbe',
+                LINUX.with_name('SessionProbe'), 'SessionProbe']
+        ok = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        self.assertIn('fragments of 2 image', ok.stdout)
+        consumer = script.parent / 'GatherFiles.awk'
+        text = consumer.read_text()
+        self.assertEqual(text.count('key[++count]=$2'), 1)
+        consumer.write_text(text.replace('key[++count]=$2', 'key[++count]=1'))
+        bad = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn(COUNT, bad.stdout)
+        self.assertIn('incomplete machine evidence: file input', bad.stdout)
+
+    def test_hardware_application(self):
+        self.missing_receipt('QuoteNative.awk', 'Mounted', 'installedHardware')
+
     def test_native_inventory(self):
         self.check_mutations([
             ('NativeCount', 'NativeCount', 'dfNo xArg2 knC dfCX', 'dfNo xArg2 knC dfSI', 'dfCount'),
@@ -104,7 +164,7 @@ class LinkedBytes(unittest.TestCase):
     def test_native_omission(self):
         # A valid manifest and all per-site obligations are insufficient
         # without their application to the installed traversal.
-        self.missing_receipt('QuoteNative.awk', 'Mounted', 'installedBoard')
+        self.missing_receipt('QuoteNative.awk', 'Mounted', 'installedBoard', 'installedHardware')
 
     def test_native_dispatch(self):
         self.check_mutations([

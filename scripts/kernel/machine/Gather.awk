@@ -1,0 +1,90 @@
+# Pre-priced proofs come first, and the order inside each class is
+# unchanged. The table is a binary tree over all six fields, not an
+# index constructed from the row count. Each image has its own tree.
+function bad(reason) {
+    print "machine input: gather " reason > "/dev/stderr"
+    failed=1; exit 1
+}
+function midpoint(lo,hi,    n) {
+    n=hi-lo+1
+    return n<=8 ? int((lo+hi)/2) : lo+8*int((n+7)/16)-1
+}
+function gather(lo,hi,    mid,l,r,j,i,u,v) {
+    if (hi-lo==7) {
+        for (i=lo; i<=hi; i++) { u=u " " name[i]; v=v " " checked[i] }
+        links++; j= -links
+        name[j]="script" links; checked[j]="joined" links
+        print "def " name[j] " : GScript := " ordered(lo,hi) > group
+        print "theorem " checked[j] " : GValid " name[j] " := gOctet" u v > group
+        return j
+    }
+    if (lo==hi) return lo
+    mid=midpoint(lo,hi)
+    l=gather(lo,mid); r=gather(mid+1,hi); links++; j= -links
+    name[j]="script" links; checked[j]="joined" links
+    print "def " name[j] " : GScript := gTree " name[l] " " name[r] > group
+    print "theorem " checked[j] " : GValid " name[j] " := gJoin " name[l] " " name[r] " " checked[l] " " checked[r] > group
+    return j
+}
+function ordered(lo,hi,    mid) {
+    if (lo==hi) return "row" serial[lo]
+    mid=midpoint(lo,hi)
+    return "(gTree " ordered(lo,mid) " " ordered(mid+1,hi) ")"
+}
+function flush(    start,end,t) {
+    if (!group) return
+    print "import GatherEight" > group
+    start=first
+    while (start<=rows) {
+        end=start
+        while (end<rows && file[end+1]==file[start]) end++
+        t=gather(start,end)
+        print "theorem Gather" serial[start] " : GValid " ordered(start,end) " := " checked[t] > group
+        print file[start],serial[start],serial[end],end-start+1 > (dir "/sheets")
+        start=end+1
+    }
+    close(group)
+}
+{
+    n=split($0,a,"\t"); charge=(NR<=bound)
+    if (n!=1+charge || a[1]!~/^theorem Bound[0-9]+ : (DReady|EntryMatch|EntryAt) /) bad("claim")
+    $0=a[1]
+    if (!kernel && $2=="Bound1") image++
+    $2="Bound" NR
+    if ($4=="DReady") {
+        if (split($0,b," := ")!=2 || b[2]!~/^dClaim(Call)? /) bad("row")
+        sub(/^theorem Bound[0-9]+ : DReady /,"",b[1])
+        sub(/^dClaim/,"gClaim",b[2])
+        $0="def row" NR " : GScript := gMark " b[1] "\ntheorem Bound" NR " : GValid row" NR " := " b[2]
+        if (charge) {
+            if (gsub(/ Bound0 /," (gChecked row" NR " Bound" NR ") ",a[2])!=1) bad("charge")
+            $0=$0 "\ntheorem Weigh" NR " : " a[2]
+        }
+        row=1
+    } else {
+        if (charge || !kernel) bad("non-instruction")
+        row=0
+    }
+    if (length($0)>110000) bad("size")
+    if (!out || charge!=prev || bytes + length($0) > (charge ? 81000 : 108000)) {
+        if (out) close(out)
+        if (!group || charge!=prev || parts>=2) {
+            flush(); first=rows+1
+            group=sprintf("%s/Bundle%04d.form",dir,++groups); parts=0
+        }
+        part=sprintf("Proof%04d",++files); parts++
+        print "import " part > group
+        out=dir "/" part ".form"
+        print "import MachineRows\nimport GatherRow" > out
+        if (charge) print "import Rates\nimport StackTable" > out
+        else if (kernel) print "import DescriptorBytes\nimport GatePC" > out
+        bytes=0; prev=charge
+    }
+    if (row) {
+        rows++; serial[rows]=NR; file[rows]=kernel?1:image
+        name[rows]="row" NR; checked[rows]="Bound" NR
+    }
+    print > out
+    bytes+=length($0)+1
+}
+END {if (failed || !rows) exit 1; flush(); print NR}
