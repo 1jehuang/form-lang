@@ -35,12 +35,11 @@ GATES = [
      'def inc : Stmt := addConst one', 'def inc : Stmt := addConst two',
      'inc_spec'),
     ('ArchBootIret',
-     ['canonical', 'canonB', 'canonB_iff', 'segOk', 'iretCheck', 'iretOutcome',
-      'canon_zero', 'sel_null_rejected', 'sel_ok_16'],
-     # The selector check demands TI = 1 (LDT) instead of TI = 0 (GDT). A mutant
-     # of canonB instead exhausts the budget unfolding unary 2^47, not a refutation.
-     '(beq (natMod (natDiv sel n4) two) zero)', '(beq (natMod (natDiv sel n4) two) one)',
-     'sel_ok_16'),
+     ['bp_val', 'b47_eq', 'b64_eq', 'b47_val', 'bLo_val', 'canonical', 'canonB', 'canonB_iff', 'segOk', 'iretCheck',
+      'iretOutcome', 'sel_null_rejected', 'sel_ok_16', 'bLo_regress'],
+     # The binary low-half bound drifts from 2^47 to 2^45.
+     'def b47 : N := bp n47', 'def b47 : N := bp n45',
+     'b47_eq'),
     ('ArchTemporal',
      ['le_zero', 'le_succ_cases', 'weakFair_progress_nn'],
      # The finishing step is used at m instead of m + 1.

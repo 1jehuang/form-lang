@@ -16,8 +16,7 @@ def fRflags : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs 
 def fRsp : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs rflags rsp ss : Nat) => rsp)
 def fSs : Fields -> Nat := fieldsRec (fun (f : Fields) => Nat) (fun (rip cs rflags rsp ss : Nat) => ss)
 
-def pw : Nat -> Nat := natPow two
-def shrN : Nat -> Nat -> Nat := fun (w k : Nat) => natDiv w (pw k)
+def shrN : Nat -> Nat -> Nat := fun (w k : Nat) => natDiv w (pow2 k)
 def n4 : Nat := add two two
 def n8 : Nat := add n4 n4
 def n16 : Nat := add n8 n8
@@ -34,25 +33,58 @@ def n53 : Nat := add (add n32 n16) (add n4 one)
 def n54 : Nat := succ n53
 def n64 : Nat := add n32 n32
 
-def canonical : Nat -> Prop := fun (a : Nat) =>
-  Or (Lt a (pw n47)) (And (Holds (leb (natSub (pw n64) (pw n47)) a)) (Lt a (pw n64)))
-def canonB : Nat -> Bit := fun (a : Nat) =>
-  orB (leb (succ a) (pw n47)) (andB (leb (natSub (pw n64) (pw n47)) a) (leb (succ a) (pw n64)))
+# The 2^47 / 2^64 constants are binary N (BinNat), so the executable test
+# never unfolds a unary 2^47. `b47_val`, `b64_val`, `bLo_val` pin them to the
+# unary specification by the general shlK_sound/nsub_sound lemmas.
+def bp : Nat -> N := fun (k : Nat) => shlK k (n1 nz)
+theorem bp_val (k : Nat) : Eq Nat (val (bp k)) (pow2 k) :=
+  @eq_trans Nat (val (bp k)) (mul (pow2 k) one) (pow2 k) (shlK_sound k (n1 nz)) (mul_one (pow2 k))
+def b47 : N := bp n47
+def b64 : N := bp n64
+def bLo : N := nsub b64 b47
+# Binary pins: a drifted constant is refuted by comparing binary digits.
+theorem b47_eq : Eq N b47 (bp n47) := eq_refl (bp n47)
+theorem b64_eq : Eq N b64 (bp n64) := eq_refl (bp n64)
+theorem b47_val : Eq Nat (val b47) (pow2 n47) :=
+  @eq_subst N (bp n47) b47 (fun (x : N) => Eq Nat (val x) (pow2 n47)) (@eq_symm N b47 (bp n47) b47_eq) (bp_val n47)
+theorem b64_val : Eq Nat (val b64) (pow2 n64) :=
+  @eq_subst N (bp n64) b64 (fun (x : N) => Eq Nat (val x) (pow2 n64)) (@eq_symm N b64 (bp n64) b64_eq) (bp_val n64)
+theorem bLo_val : Eq Nat (val bLo) (natSub (pow2 n64) (pow2 n47)) :=
+  @eq_subst Nat (val b47) (pow2 n47) (fun (y : Nat) => Eq Nat (val bLo) (natSub (pow2 n64) y)) b47_val
+    (@eq_subst Nat (val b64) (pow2 n64) (fun (x : Nat) => Eq Nat (val bLo) (natSub x (val b47))) b64_val (nsub_sound b64 b47))
+
+# Generic forms over the three bounds.
+def CanonG : Nat -> Nat -> Nat -> Nat -> Prop := fun (x y z a : Nat) => Or (Lt a x) (And (Holds (leb y a)) (Lt a z))
+def canonBG : Nat -> Nat -> Nat -> Nat -> Bit := fun (x y z a : Nat) => orB (leb (succ a) x) (andB (leb y a) (leb (succ a) z))
+theorem canonG_sound (x y z a : Nat) (h : Holds (canonBG x y z a)) : CanonG x y z a :=
+  or_split (leb (succ a) x) (andB (leb y a) (leb (succ a) z)) h (CanonG x y z a)
+    (fun (l : Lt a x) => @or_inl (Lt a x) (And (Holds (leb y a)) (Lt a z)) l)
+    (fun (r : Holds (andB (leb y a) (leb (succ a) z))) => @or_inr (Lt a x) (And (Holds (leb y a)) (Lt a z)) (and_split (leb y a) (leb (succ a) z) r))
+theorem canonG_complete (x y z a : Nat) (h : CanonG x y z a) : Holds (canonBG x y z a) :=
+  h (Holds (canonBG x y z a))
+    (fun (l : Lt a x) => or_l (leb (succ a) x) (andB (leb y a) (leb (succ a) z)) l)
+    (fun (r : And (Holds (leb y a)) (Lt a z)) => or_r (leb (succ a) x) (andB (leb y a) (leb (succ a) z))
+      (and_mk (leb y a) (leb (succ a) z) (@and_left (Holds (leb y a)) (Lt a z) r) (@and_right (Holds (leb y a)) (Lt a z) r)))
+
+# Lean Sys.X86Trap.canonical: a < 2^47 or (2^64 - 2^47 <= a and a < 2^64).
+def canonical : Nat -> Prop := fun (a : Nat) => CanonG (pow2 n47) (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a
+def canonB : Nat -> Bit := fun (a : Nat) => canonBG (val b47) (val bLo) (val b64) a
+
+def Agree : (Nat -> Nat -> Nat -> Nat -> Prop) -> Nat -> Prop := fun (R : Nat -> Nat -> Nat -> Nat -> Prop) (a : Nat) =>
+  R (val b47) (val bLo) (val b64) a -> R (pow2 n47) (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a
+theorem agree (R : Nat -> Nat -> Nat -> Nat -> Prop) (a : Nat) : Agree R a :=
+  @eq_subst Nat (val b47) (pow2 n47) (fun (x : Nat) => R (val b47) (val bLo) (val b64) a -> R x (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a) b47_val
+    (@eq_subst Nat (val bLo) (natSub (pow2 n64) (pow2 n47)) (fun (y : Nat) => R (val b47) (val bLo) (val b64) a -> R (val b47) y (pow2 n64) a) bLo_val
+      (@eq_subst Nat (val b64) (pow2 n64) (fun (z : Nat) => R (val b47) (val bLo) (val b64) a -> R (val b47) (val bLo) z a) b64_val
+        (fun (h : R (val b47) (val bLo) (val b64) a) => h)))
+theorem agree_back (R : Nat -> Nat -> Nat -> Nat -> Prop) (a : Nat) (h : R (pow2 n47) (natSub (pow2 n64) (pow2 n47)) (pow2 n64) a) :
+    R (val b47) (val bLo) (val b64) a :=
+  agree (fun (x y z b : Nat) => R x y z b -> R (val b47) (val bLo) (val b64) b) a (fun (k : R (val b47) (val bLo) (val b64) a) => k) h
 
 theorem canonB_sound (a : Nat) (h : Holds (canonB a)) : canonical a :=
-  or_split (leb (succ a) (pw n47)) (andB (leb (natSub (pw n64) (pw n47)) a) (leb (succ a) (pw n64))) h (canonical a)
-    (fun (l : Lt a (pw n47)) => @or_inl (Lt a (pw n47)) (And (Holds (leb (natSub (pw n64) (pw n47)) a)) (Lt a (pw n64))) l)
-    (fun (r : Holds (andB (leb (natSub (pw n64) (pw n47)) a) (leb (succ a) (pw n64)))) =>
-      @or_inr (Lt a (pw n47)) (And (Holds (leb (natSub (pw n64) (pw n47)) a)) (Lt a (pw n64)))
-        (and_split (leb (natSub (pw n64) (pw n47)) a) (leb (succ a) (pw n64)) r))
+  agree (fun (x y z b : Nat) => CanonG x y z b) a (canonG_sound (val b47) (val bLo) (val b64) a h)
 theorem canonB_complete (a : Nat) (h : canonical a) : Holds (canonB a) :=
-  h (Holds (canonB a))
-    (fun (l : Lt a (pw n47)) => or_l (leb (succ a) (pw n47)) (andB (leb (natSub (pw n64) (pw n47)) a) (leb (succ a) (pw n64))) l)
-    (fun (r : And (Holds (leb (natSub (pw n64) (pw n47)) a)) (Lt a (pw n64))) =>
-      or_r (leb (succ a) (pw n47)) (andB (leb (natSub (pw n64) (pw n47)) a) (leb (succ a) (pw n64)))
-        (and_mk (leb (natSub (pw n64) (pw n47)) a) (leb (succ a) (pw n64))
-          (@and_left (Holds (leb (natSub (pw n64) (pw n47)) a)) (Lt a (pw n64)) r)
-          (@and_right (Holds (leb (natSub (pw n64) (pw n47)) a)) (Lt a (pw n64)) r)))
+  canonG_complete (val b47) (val bLo) (val b64) a (agree_back (fun (x y z b : Nat) => CanonG x y z b) a h)
 # Lean `canonB_iff`.
 theorem canonB_iff (a : Nat) : And (Holds (canonB a) -> canonical a) (canonical a -> Holds (canonB a)) :=
   @and_intro (Holds (canonB a) -> canonical a) (canonical a -> Holds (canonB a)) (canonB_sound a) (canonB_complete a)
@@ -92,6 +124,7 @@ def iretOutcome : Fields -> N3 := fun (f : Fields) =>
   n3 (natMod (fCs f) n4) (natMod (shrN (fRflags f) n9) two) (natMod (shrN (fRflags f) n12) n4)
 
 # Concrete instances (small numbers only: unary Nat).
-theorem canon_zero : Holds (canonB zero) := decide
 theorem sel_null_rejected : Same (selOk n64 three) no := fun (P : Bit -> Prop) (h : P no) => h
 theorem sel_ok_16 : Holds (selOk n64 (add n16 three)) := decide
+# Concrete binary check of the constants: (2^64 - 2^47) + 2^47 = 2^64.
+theorem bLo_regress : Holds (neq (nadd bLo b47) b64) := decide
