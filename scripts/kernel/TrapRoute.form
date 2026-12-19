@@ -1,0 +1,46 @@
+import TrapFlow
+
+# Fold the expanded XOR bits with disjunction for concrete words.
+def TrapRouteEq (X : Type) (a b : W64) (yes no : W64 -> X) (state : W64) : X :=
+  let B := X -> X -> X;
+  let join := fun (l h : B) (t f : X) => l t (h t f);
+  wPack (wXor a b) B join join join join join join
+    (fun (t f : X) => t) (fun (t f : X) => f) (no state) (yes state)
+
+# Pure saved-vector and CS observations at reserved offsets. Other reads,
+# including the global clock, retain arbitrary effects. With a nonreturning
+# budget handler any postcondition of charge then expiration holds on IRQ.
+def TrapRouteLaw : Prop := forall (X : Type) (ret : W64 -> (W64 -> X))
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (expired : W64 -> X) (halt hex puts syscall : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (page : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (put : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (cr2 : (W64 -> (W64 -> X)) -> (W64 -> X)) (dispatch : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (signal : W64 -> W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (finish : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (schedule : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (self : (W64 -> (W64 -> X)) -> (W64 -> X))
+    (jswitch : W64 -> (W64 -> X)) (arena trace signals fatal frame : W64)
+    (state : W64) (Safe : X -> Prop)
+    (charged : Safe (read64 arena 0x20 (fun (n : W64) => write64 arena 0x20 (plus n 0x1) expired) state)),
+  let read := fun (base off : W64) (k : W64 -> (W64 -> X)) =>
+    TrapRouteEq X off 0x78 (k 0x20) (TrapRouteEq X off 0x90 (k 0x23) (read64 base off k));
+  Safe (Plan_kernelTrap W64 (W64 -> X) (fun (w : W64) => w) ret (TrapRouteEq X) lt
+    plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read
+    write8 write16 write32 write64 (fun (k : W64 -> (W64 -> X)) => expired)
+    halt hex puts syscall page put cr2 dispatch signal finish schedule self jswitch
+    arena trace signals fatal frame state)
+
+theorem TrapRouteChecked : TrapRouteLaw := fun (X : Type) (ret : W64 -> (W64 -> X))
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (expired : W64 -> X) (halt hex puts syscall : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (page : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (put : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (cr2 : (W64 -> (W64 -> X)) -> (W64 -> X)) (dispatch : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (signal : W64 -> W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (finish : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (schedule : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (self : (W64 -> (W64 -> X)) -> (W64 -> X))
+    (jswitch : W64 -> (W64 -> X)) (arena trace signals fatal frame : W64)
+    (state : W64) (Safe : X -> Prop)
+    (charged : Safe (read64 arena 0x20 (fun (n : W64) => write64 arena 0x20 (plus n 0x1) expired) state)) => charged

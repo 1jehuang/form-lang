@@ -74,8 +74,12 @@ frequency or arguments. The strict v2 profile also requires:
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 88 named laws with required types, including register offsets, syscall
-  routing and page policy. An unrelated true theorem does not suffice.
+* 94 named laws with required types. Six of these constrain branches in
+  the actual procedure plans: ELF loader recursion, page-table descent,
+  write denial, nested event probes, the scheduler sweep and timer expiry.
+  They quantify over handlers satisfying explicit branch, read or effect
+  contracts. These local laws do not imply a global recursion bound,
+  fairness or process isolation. An unrelated true theorem does not suffice.
 * Ten universal result equations comparing the actual reflected `word`
   functions with [independent specifications](../scripts/kernel/LeafResults.form).
   For example, `ArchResult_pgPublish` checks every input, not just the

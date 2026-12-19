@@ -1,0 +1,95 @@
+import AddressSpaceFlow
+import Logic
+import Charges
+
+def PageDescentEq (V : Type1) (x y : V) : Prop := forall (Q : V -> Prop), Q x -> Q y
+def PageDescentPath (V : Type1) (off z low path : V) : Prop :=
+  forall (Q : V -> Prop), (PageDescentEq V off z -> Q low) -> (Not (PageDescentEq V off z) -> Q z) -> Q path
+
+# P observes this cut only. Resume ends the observation. Walk consumes
+# one positive rank step and must discharge every possible continuation.
+def PageDescentLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off child page : V)
+    (atRank : V -> Count -> Prop) (n : Count)
+    (positive : atRank level (tick n))
+    (cases : forall (Q : Count -> Prop), Q 0 -> (forall (m : Count), Q (tick m)) -> Q n)
+    (unit : forall (x : V), atRank x 1 -> PageDescentEq V x (lit 0x1))
+    (pred : forall (x : V) (m : Count), atRank x (tick m) -> atRank (sat x (lit 0x1)) m)
+    (P : R -> Prop)
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (Not (PageDescentEq V x y) -> P b) -> P (eq x y a b))
+    (advance : P (resume src dst level low fresh limit (plus off (lit 0x8))))
+    (fail : P (ret (lit 0x0)))
+    (release : forall (k : V -> R), (forall (v : V), P (k v)) -> P (put child k))
+    (copy : forall (k : V -> R), (forall (v : V), P (k v)) -> P (copyBytes page child (lit 0x1000) k))
+    (callSafe : forall (m : Count) (x path : V) (k : V -> R),
+      Not (PageDescentEq V level (lit 0x1)) -> atRank level (tick (tick m)) -> atRank x (tick m) ->
+      PageDescentPath V off (lit 0x0) low path ->
+      (forall (v : V), P (k v)) -> P (walk child page x path fresh k)),
+  P (Plan_spWalk_visit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store copyBytes prefixWords fillWords
+    take put walk resume backed visit src dst level low fresh limit off child page)
+
+theorem PageDescentChecked : PageDescentLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (copyBytes prefixWords fillWords : V -> V -> V -> (V -> R) -> R)
+    (take : (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> V -> V -> R)
+    (backed : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst level low fresh limit off child page : V)
+    (atRank : V -> Count -> Prop) (n : Count)
+    (positive : atRank level (tick n))
+    (cases : forall (Q : Count -> Prop), Q 0 -> (forall (m : Count), Q (tick m)) -> Q n)
+    (unit : forall (x : V), atRank x 1 -> PageDescentEq V x (lit 0x1))
+    (pred : forall (x : V) (m : Count), atRank x (tick m) -> atRank (sat x (lit 0x1)) m)
+    (P : R -> Prop)
+    (branch : forall (x y : V) (a b : R), (PageDescentEq V x y -> P a) -> (Not (PageDescentEq V x y) -> P b) -> P (eq x y a b))
+    (advance : P (resume src dst level low fresh limit (plus off (lit 0x8))))
+    (fail : P (ret (lit 0x0)))
+    (release : forall (k : V -> R), (forall (v : V), P (k v)) -> P (put child k))
+    (copy : forall (k : V -> R), (forall (v : V), P (k v)) -> P (copyBytes page child (lit 0x1000) k))
+    (callSafe : forall (m : Count) (x path : V) (k : V -> R),
+      Not (PageDescentEq V level (lit 0x1)) -> atRank level (tick (tick m)) -> atRank x (tick m) ->
+      PageDescentPath V off (lit 0x0) low path ->
+      (forall (v : V), P (k v)) -> P (walk child page x path fresh k)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := resume src dst level low fresh limit (plus off (lit 0x8));
+  let done := fun (v : V) => next;
+  let leaf := eq dst z (put child done) (copyBytes page child (lit 0x1000) done);
+  let k := fun (v : V) => eq v z (ret z) next;
+  let sub := fun (path : V) => walk child page (sat level one) path fresh k;
+  let deeper := eq off z (sub low) (sub z);
+  branch level one leaf deeper
+    (fun (h : PageDescentEq V level one) =>
+      branch dst z (put child done) (copyBytes page child (lit 0x1000) done)
+        (fun (a : PageDescentEq V dst z) => release done (fun (v : V) => advance))
+        (fun (b : Not (PageDescentEq V dst z)) => copy done (fun (v : V) => advance)))
+    (fun (ne : Not (PageDescentEq V level one)) =>
+      cases (fun (i : Count) => atRank level (tick i) -> P deeper)
+        (fun (u : atRank level (tick 0)) => ne (unit level u) (P deeper))
+        (fun (m : Count) (r : atRank level (tick (tick m))) =>
+          let safe := fun (path : V) (p : PageDescentPath V off z low path) =>
+            callSafe m (sat level one) path k ne r (pred level (tick m) r) p
+              (fun (v : V) => branch v z (ret z) next
+                (fun (a : PageDescentEq V v z) => fail)
+                (fun (b : Not (PageDescentEq V v z)) => advance));
+          branch off z (sub low) (sub z)
+            (fun (a : PageDescentEq V off z) => safe low
+              (fun (Q : V -> Prop) (l : PageDescentEq V off z -> Q low) (r0 : Not (PageDescentEq V off z) -> Q z) => l a))
+            (fun (b : Not (PageDescentEq V off z)) => safe z
+              (fun (Q : V -> Prop) (l : PageDescentEq V off z -> Q low) (r0 : Not (PageDescentEq V off z) -> Q z) => r0 b))) positive)

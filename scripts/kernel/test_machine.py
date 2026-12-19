@@ -814,6 +814,38 @@ class FormApplications(unittest.TestCase):
         self.assertEqual(rejected.stderr, b'declaration ' + declaration + b' failed type checking\n')
         self.assertEqual(frame.read_bytes(), good)
 
+    def test_architecture_behavior_laws(self):
+        # Change both the procedure and its flow plan, leaving callees intact.
+        cases = (
+            ('AddressSpace', 'AddressSpaceFlow', 'PageDescent',
+             'nextLevel = level - 1', 'nextLevel = level - 2',
+             'sat level (lit 0x1)', 'sat level (lit 0x2)'),
+            ('Event', 'EventFlow', 'ProbeDepth',
+             'if maxout == 0 goto ready', 'if maxout == 1 goto ready',
+             'eq capacity z (ret one)', 'eq capacity one (ret one)'),
+            ('Task', 'ScheduleFlow', 'RunQueue',
+             'remaining = remaining - 1', 'remaining = remaining - 2',
+             'sat remaining (lit 0x1)', 'sat remaining (lit 0x2)'),
+            ('Exec', 'ExecFlow', 'LoadDescent',
+             'elfObject interp ctx 1', 'elfObject interp ctx 0',
+             'elfObject interp ctx one', 'elfObject interp ctx z'),
+            ('Supervisor', 'TrapFlow', 'TrapRoute',
+             'if vector == 32 goto tick', 'if vector == 33 goto tick',
+             'eq vector (lit 0x20) tick', 'eq vector (lit 0x21) tick'),
+            ('Pages', 'DemandFlow', 'WalkRights',
+             'if error == 6 goto write', 'if error == 7 goto write',
+             'eq err (lit 0x6)', 'eq err (lit 0x7)'),
+        )
+        for module, flow, law, proc, bad_proc, plan, bad_plan in cases:
+            with self.subTest(law=law):
+                baseline = self._valid_frame(module)
+                for source, old, new in ((module, proc, bad_proc), (flow, plan, bad_plan)):
+                    path = self.cwd / (source + '.form')
+                    raw = path.read_bytes()
+                    self.assertEqual(raw.count(old.encode()), 1, source)
+                    path.write_bytes(raw.replace(old.encode(), new.encode()))
+                self._assert_repinned_rejected(baseline, (law + 'Checked').encode())
+
     def test_pages_requires_publish_result(self):
         baseline = self._valid_frame('Pages')
         results = self.cwd / 'LeafResults.form'
