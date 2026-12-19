@@ -50,8 +50,9 @@ now stops the build. The [kernel builder](RESIDENT.md#what-the-builder-requires)
 requires this on every assembly input. The [kit example](FORM-KIT.md#require-an-architecture-check)
 shows how a changed load fails even when both hashes are updated.
 
-For development, append `--unverified` to waive only missing linkage for
-that invocation. Plain systems and `architecture 1` require it. For v1 use
+For development, append `--unverified` to allow unlinked input for one
+invocation. This also opts out of the RV64 translation check below.
+Plain systems and `architecture 1` require the flag. For v1 use
 an unprefixed digest if pinning. The option cannot accompany a `2:` pin,
 weaken v2, bypass supplied proofs or remove the declaration requirement
 for `--check`. It is unavailable for `--build`, `--port`, `--rebuild`,
@@ -68,6 +69,39 @@ A successful build **can replace an output**. For fresh-only exports and
 bootstrap use new paths. See [self-hosting and audit](#reproduce-a-checkout),
 [bare requests](FORM-BARE.md) and [certification](RUNTIME-RELEASE.md).
 
+## Checking emitted code
+
+A proof about Form instructions does not by itself cover the bytes a CPU
+will fetch. After ordinary admission, the host checks two kinds of pending
+binary **before** it can replace the destination:
+
+* For a default RV64 ELF, [the scalar validator](../bootstrap/compile.form)
+  reads the ISA used by the proof checker. It checks the pinned ELF header,
+  entry and trap templates, load sizes, padding and the complete instruction
+  stream through the final ECALL. It checks literal expansion, register
+  operands and branch destinations using a new map of instruction offsets.
+  Development builds with `--unverified` (including SIMD) skip this step.
+* For direct `--object`, the driver saves the ISA and SysV options before
+  allocation. [The object validator](../bootstrap/elf64.form) checks the
+  resulting x86-64 instructions, register or spill locations, branch targets,
+  return values, sections and symbol information against those inputs. It
+  runs even with `--unverified`.
+
+Missing linkage (994), RV64 disagreement (996) and x86-64 disagreement (998)
+are distinct failures. In the checkout, run the admission and fault tests:
+
+```sh
+python3 scripts/test-verified-default.py
+python3 scripts/test-rv64-link.py
+python3 scripts/test-x64-link.py
+```
+
+These are translation checks on individual outputs, not proofs that the
+validators implement the ISA correctly. They rely on the compiler's snapshot,
+the proof checker, the templates and the target ABI. They do not apply to
+external assembly and linking after `--assembly`, including the final kernel
+image, or to the separate RV64 seed used for differential testing.
+
 ## Limits and trust
 
 [The driver](../bootstrap/driver.form) uses the module table at keys 407–463
@@ -81,7 +115,8 @@ The [SIMD pass](../bootstrap/simd.form) finalizes rows and payload before
 checking. [Proof framing](../bootstrap/proofs.form) supplies the ISA words,
 normalized program and RV64 payload from offset `0x5000`. The parser expands
 quotes into ordinary terms. Correct quotation, staging and output still
-matter: the checker does not independently decode the published file.
+matter: the term checker works on that snapshot. The separate translation
+checks above inspect pending bytes, not the file after installation.
 For `./form SOURCE OUTPUT`, the [ordinary command proof](M1-IO.md#ordinary-linux-command)
 links this snapshot, the actual mode-3 syscall history and the installed ELF.
 It spells out the mount, instruction-audit and local storage assumptions.

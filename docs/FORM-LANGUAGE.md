@@ -19,8 +19,9 @@ including checking and proof export, requires a link to executable input:
   `@source`, `@payload` and unrelated theorems do not qualify.
 
 For development only, append `--unverified` to waive missing linkage for
-one invocation. All supplied checks still run. Admission does not prove
-all emitted machine code correct. See [host limits](FORM-HOST.md).
+one invocation. All supplied proofs still run. The [translation checks](FORM-HOST.md#checking-emitted-code)
+cover default scalar RV64 ELF and direct x86-64 objects, not all generated
+machine code. `--unverified` also opts out of the RV64 check.
 
 ## Registers
 

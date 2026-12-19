@@ -36,13 +36,15 @@ entirely in the guest, give it the compiler, source and both tools:
 "$k" --file /form ./form --file /Probe.form scripts/kernel/Probe.form \
   --elf /usr/bin/as /usr/bin/as --elf /usr/bin/ld /usr/bin/ld \
   -- /bin/sh -ec '
-    /form --assembly /Probe.form demo.s
+    /form --assembly /Probe.form demo.s --unverified
     as -o demo.o demo.s
     ld -z noexecstack -o demo demo.o
     ./demo'
 ```
 
-The last line should be `FORM PROBE PASS`. The shell is the main program,
+The probe is an unlinked test program, so only this invocation opts out.
+The supervisor build below does not. The last line should be `FORM PROBE PASS`.
+The shell is the main program,
 so the launcher includes it automatically. The assembler, linker and their
 libraries are guest inputs. The generated files disappear on exit.
 

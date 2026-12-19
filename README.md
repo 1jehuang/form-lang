@@ -77,6 +77,8 @@ The [register copy proof](FormLang/ReflectedCopy.form#L5-L22) connects all three
 
 An unrelated theorem is not enough. Use a checked result equation, a whole-image proof or a strict [architecture 2 contract](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture). See the [admission rules](docs/FORM-KIT.md#what-form-accepts). Each guarantee depends on what the theorem states and assumes.
 
+Before writing a default scalar RV64 executable or a direct x86-64 object, Form also [checks the emitted bytes](docs/FORM-HOST.md#checking-emitted-code) against the instructions it checked. This does not prove the compiler itself correct or cover external assembly and linking.
+
 ## What does a snapshot cost?
 
 Performance can be part of the specification. You can prove how much work an implementation does, then ask whether any correct implementation could do less.

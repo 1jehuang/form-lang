@@ -11,8 +11,10 @@ Choose fresh paths: success can replace the destination.
 
 These produce prefix Sys words, Form ISA records and a bootable
 [RV64 ELF](FORM-ELF.md). Compilation checks and erases supplied proofs,
-without running or optimizing the [program](FORM-LANGUAGE.md). Plain
-programs build without proofs but `--check` needs declarations.
+without running or optimizing the [program](FORM-LANGUAGE.md). Ordinary
+compilation requires [proof linkage](FORM-LANGUAGE.md#programs-and-proofs)
+by default. For scalar ELF and direct x86-64 objects, the host also
+[checks the pending bytes](FORM-HOST.md#checking-emitted-code).
 [Release certification](RUNTIME-RELEASE.md) is separate.
 
 ## Scalar translation
@@ -64,14 +66,15 @@ index before scaling by eight and traps with `ebreak` on a bad span. This
 excludes UART and out-of-range words, not unowned or inaccessible RAM.
 
 ```sh
-./form examples/simd.form simd.elf
-./form --kind form examples/simd.form simd.bin
+./form examples/simd.form simd.elf --unverified
+./form --kind form examples/simd.form simd.bin --unverified
 qemu-system-riscv64 -M virt -m 256M -bios none -nographic \
   -cpu rv64,v=true,vlen=128,elen=64 -kernel simd.elf
 python3 scripts/test-simd-native.py -v
 ```
 
-These tests require Python 3 and `qemu-system-riscv64` on `PATH`.
+This development example has no proof declarations and vector ELF emission
+is outside the scalar validator. These tests require Python 3 and `qemu-system-riscv64` on `PATH`.
 The [loop](../examples/simd.form) stores `11, 21, 31, 41, 51, 61, 71, 81`
 at words 32 through 39. The monitor prints a retirement count. The Python
 suite inspects stopped RAM in QEMU at VLEN 128, 256 and 512 and compares
@@ -113,8 +116,9 @@ parameters. The values come from the current invocation, not external input.
 
 The folds put the first row or byte outermost and retain zeros. Words use
 shortest binary with the low bit outermost (`z` for 0, `even (odd z)` for 2).
-Expansion consumes kernel resources. Bind reused quotes once with `def`
-and avoid converting large literals to unary `Count`.
+Expansion consumes kernel resources. For whole-image admission, put the
+first `@image` directly in the transport theorem, not an earlier `def`.
+Bind other reused quotes once and avoid converting large literals to unary `Count`.
 
 [ReflectedCopy.form](../FormLang/ReflectedCopy.form) checks all three:
 
