@@ -1,0 +1,46 @@
+import ResetCode
+import ResetCost
+
+# A straight block is a witness for the existing Eval, not a different
+# interpreter. Composition keeps the final state and exact cost together.
+def StraightEval (a : Stmt) (f : MSt -> MSt) (v : Vec) : Prop :=
+  forall (s : MSt), Eval a s (f s) v
+
+theorem straightBasic (b : Basic) : StraightEval (basic b) (execB b) (bcost b) := eval_basic b
+
+theorem straightSeq {a b : Stmt} {f g : MSt -> MSt} {x y : Vec}
+    (l : StraightEval a f x) (r : StraightEval b g y) :
+    StraightEval (sequence a b) (fun (s : MSt) => g (f s)) (addV x y) :=
+  fun (s : MSt) => eval_seq a b s (f s) (g (f s)) x y (l s) (r (f s))
+
+def resetStart (s : MSt) : MSt :=
+  execB (addI 19 0 17) (execB (addI 18 1 17) (execB (li 17 0) (execB (li 16 1) s)))
+def resetStep (s : MSt) : MSt :=
+  execB (subI 18 18 16) (execB (addI 19 19 16) (execB (st 19 17) s))
+
+theorem resetStartEval : StraightEval resetSetup resetStart resetInitCost :=
+  straightSeq (straightBasic (li 16 1)) (straightSeq (straightBasic (li 17 0))
+    (straightSeq (straightBasic (addI 18 1 17)) (straightBasic (addI 19 0 17))))
+
+theorem resetStepEval : StraightEval resetBody resetStep resetBodyCost :=
+  straightSeq (straightBasic (st 19 17))
+    (straightSeq (straightBasic (addI 19 19 16)) (straightBasic (subI 18 18 16)))
+
+# One rule for a whole counted loop. P is indexed by the remaining count
+# and can describe effects relative to *this* iteration's incoming state.
+def CountedRun (r : Count) (body : Stmt) (cost : Vec) (n : Count) (s : MSt) (post : PostS) : Prop :=
+  forall (Z : Prop), (forall (t : MSt), Eval (whilenz r body) s t (loopCharge cost n) -> post t -> Z) -> Z
+
+theorem countedStop (r : Count) (body : Stmt) (cost : Vec) (s : MSt) (post : PostS)
+    (ok : IsStmt body) (zero : Rg s r 0) (done : post s) : CountedRun r body cost 0 s post :=
+  fun (Z : Prop) (k : forall (t : MSt), Eval (whilenz r body) s t brC -> post t -> Z) =>
+    k s (eval_w_z r body s ok (rg_z s r zero)) done
+
+theorem countedMore {body : Stmt} {step : MSt -> MSt} {cost : Vec} {r n : Count} {s : MSt}
+    (exec : StraightEval body step cost) (nz : Rg s r (succN n)) (rest post : PostS)
+    (run : CountedRun r body cost n (step s) rest) (advance : forall (t : MSt), rest t -> post t) :
+    CountedRun r body cost (succN n) s post :=
+  fun (Z : Prop) (k : forall (t : MSt), Eval (whilenz r body) s t (loopCharge cost (succN n)) -> post t -> Z) =>
+    run Z (fun (t : MSt) (tail : Eval (whilenz r body) (step s) t (loopCharge cost n)) (h : rest t) =>
+      k t (eval_w_nz r body s (step s) t cost (loopCharge cost n) (rg_nz s r n nz) (exec s) tail)
+        (advance t h))
