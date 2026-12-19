@@ -1,0 +1,59 @@
+import VirtualABI
+import VirtualState
+
+# The frame required at RET. The caller word is at the original stack
+# pointer. In direct mode six words precede it, in spill mode the biased
+# pointer is 112 bytes below it. All reads use the current common memory.
+def VUnwindD (W M : Type1) (e : XEnv W M XTest) (sp caller target : W) (save : VRegs W) (m : M) : Prop :=
+  let up := oUp W M XTest e;
+  let rd := xRd W M XTest e b08 m;
+  let s1 := up sp;
+  let s2 := up s1;
+  let s3 := up s2;
+  let s4 := up s3;
+  let s5 := up s4;
+  let s6 := up s5;
+  forall (P : Prop),
+    (VEq W (up s6) (up caller) -> VEq W (rd s6) target ->
+      VHigh W (rd s2) (rd s1) (rd sp) save ->
+      VEq W (rd s3) (save b0c) -> VEq W (rd s4) (save b05) -> VEq W (rd s5) (save b03) -> P) -> P
+
+def VUnwindS (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R)
+    (fp caller target : W) (save : VRegs W) (m : M) (bank : R) : Prop :=
+  let s := vAddr W M e fp b70;
+  forall (P : Prop), (VEq W (oUp W M XTest e s) (oUp W M XTest e caller) ->
+    VEq W (xRd W M XTest e b08 m s) target -> VSaved W R get b01 bank fp fp fp save -> P) -> P
+
+def VUnwind (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R)
+    (mode : XByte) (sp fp caller target : W) (save : VRegs W) (m : M) (bank : R) : Prop :=
+  VPick mode (VUnwindD W M e sp caller target save m) (VUnwindS W M R e get fp caller target save m bank)
+
+def VFinal (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (mode : XByte) (ret : XTape)
+    (caller target : W) (save r : VRegs W) (m : M) (out : OState W M R) : Prop :=
+  forall (P : OState W M R -> Prop),
+    (forall (bank : R) (sp pc base fp u v : W), VEq W sp (oUp W M XTest e caller) -> VEq W pc target ->
+      VSaved W R get mode bank base u v save -> VReturned W R get mode ret r bank u ->
+      P (oState W M R m bank sp pc base fp u v xFalse xFalse)) -> P out
+
+def VExit (mode : XByte) (f g : OMap) (ret : XTape) (p : OStep) : Prop :=
+  forall (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+      (sp fp base caller target : W) (save : VRegs W) (r : VRegs W) (m : M) (bank : R) (pc next : W),
+    VBank W R get put -> VDX W R get put ->
+    VMatch W M R e get fp mode f g r m bank -> VUnwind W M R e get mode sp fp caller target save m bank ->
+    VFinal W M R e get mode ret caller target save r m
+      (oRun W M R e get put next p (vBoundary W M R e m bank sp pc base fp))
+
+theorem vVoid (W : Type1) (r : VRegs W) (ax dx : W) : VValues W (x3 b00 b00 b00) r ax dx :=
+  fun (P : XTape -> Prop) (nil : P (x3 b00 b00 b00))
+      (one : forall (i : XByte), VEq W ax (r i) -> P (x3 b01 i b00))
+      (two : forall (i j : XByte), VEq W ax (r i) -> VEq W dx (r j) -> P (x3 b02 i j)) => nil
+theorem vOne (W : Type1) (r : VRegs W) (ax dx : W) (a : XByte) (ha : VEq W ax (r a)) :
+    VValues W (x3 b01 a b00) r ax dx :=
+  fun (P : XTape -> Prop) (nil : P (x3 b00 b00 b00))
+      (one : forall (i : XByte), VEq W ax (r i) -> P (x3 b01 i b00))
+      (two : forall (i j : XByte), VEq W ax (r i) -> VEq W dx (r j) -> P (x3 b02 i j)) => one a ha
+theorem vTwo (W : Type1) (r : VRegs W) (ax dx : W) (a b : XByte)
+    (ha : VEq W ax (r a)) (hb : VEq W dx (r b)) : VValues W (x3 b02 a b) r ax dx :=
+  fun (P : XTape -> Prop) (nil : P (x3 b00 b00 b00))
+      (one : forall (i : XByte), VEq W ax (r i) -> P (x3 b01 i b00))
+      (two : forall (i j : XByte), VEq W ax (r i) -> VEq W dx (r j) -> P (x3 b02 i j)) => two a b ha hb

@@ -1,0 +1,53 @@
+import VirtualProgram
+
+# Observable unallocated history: (index, next sequential index, record).
+# The *selected* destination can differ on jumps and taken branches.
+def VHistory : Type2 := forall (T : Type1), (XTape -> XTape -> XTape -> T -> T) -> T -> T
+def vStop : VHistory := fun (T : Type1) (f : XTape -> XTape -> XTape -> T -> T) (nil : T) => nil
+def vVisit (i j wire : XTape) (tail : VHistory) : VHistory :=
+  fun (T : Type1) (f : XTape -> XTape -> XTape -> T -> T) (nil : T) => f i j wire (tail T f nil)
+
+def VRoute (W M : Type1) : Type2 :=
+  XTape -> M -> VRegs W -> XTape -> M -> VRegs W -> VHistory -> Prop
+def VStill (W M : Type1) (path : VRoute W M) : Prop :=
+  forall (i : XTape) (ram : M) (r : VRegs W), path i ram r i ram r vStop
+def VMoving (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W)
+    (code : VCode) (path : VRoute W M) : Prop :=
+  forall (i j wire : XTape) (q : VAction) (ram : M) (r : VRegs W)
+      (dest : XTape) (mid : M) (s : VRegs W) (end : XTape) (out : M) (u : VRegs W) (h : VHistory),
+    code i j wire q -> VStep W M e area base j q ram r mid s dest ->
+    path dest mid s end out u h -> path i ram r end out u (vVisit i j wire h)
+def VPath (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (code : VCode) : VRoute W M :=
+  fun (i : XTape) (ram : M) (r : VRegs W) (end : XTape) (out : M) (u : VRegs W) (h : VHistory) =>
+    forall (path : VRoute W M), VStill W M path -> VMoving W M e area base code path -> path i ram r end out u h
+
+theorem vStill (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (code : VCode) :
+    VStill W M (VPath W M e area base code) :=
+  fun (i : XTape) (ram : M) (r : VRegs W) (path : VRoute W M) (nil : VStill W M path)
+      (cons : VMoving W M e area base code path) => nil i ram r
+theorem vMoving (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (code : VCode) :
+    VMoving W M e area base code (VPath W M e area base code) :=
+  fun (i j wire : XTape) (q : VAction) (ram : M) (r : VRegs W)
+      (dest : XTape) (mid : M) (s : VRegs W) (end : XTape) (out : M) (u : VRegs W) (h : VHistory)
+      (site : code i j wire q) (step : VStep W M e area base j q ram r mid s dest)
+      (suffix : VPath W M e area base code dest mid s end out u h)
+      (path : VRoute W M) (nil : VStill W M path) (cons : VMoving W M e area base code path) =>
+    cons i j wire q ram r dest mid s end out u h site step (suffix path nil cons)
+
+# The logical trace has a pointwise physical partner. Each visit
+# contributes a fetched block at the image's actual offset for its row.
+def VTrace (W : Type1) (loc : XTape -> W) (lab : OLayout) (h : VHistory) (t : XVisits W) : Prop :=
+  forall (P : VHistory -> XVisits W -> Prop), P vStop (xDone W) ->
+    (forall (i j wire bytes : XTape) (hs : VHistory) (ts : XVisits W), OExtent (lab i) bytes (lab j) -> P hs ts ->
+      P (vVisit i j wire hs) (xVisit W (loc (lab i)) bytes (loc (lab j)) ts)) -> P h t
+theorem vTraceStop (W : Type1) (loc : XTape -> W) (lab : OLayout) : VTrace W loc lab vStop (xDone W) :=
+  fun (P : VHistory -> XVisits W -> Prop) (nil : P vStop (xDone W))
+      (cons : forall (i j wire bytes : XTape) (hs : VHistory) (ts : XVisits W), OExtent (lab i) bytes (lab j) ->
+        P hs ts -> P (vVisit i j wire hs) (xVisit W (loc (lab i)) bytes (loc (lab j)) ts)) => nil
+theorem vTraceStep (W : Type1) (loc : XTape -> W) (lab : OLayout) (i j wire bytes : XTape) (h : VHistory) (t : XVisits W)
+    (size : OExtent (lab i) bytes (lab j)) (rest : VTrace W loc lab h t) :
+    VTrace W loc lab (vVisit i j wire h) (xVisit W (loc (lab i)) bytes (loc (lab j)) t) :=
+  fun (P : VHistory -> XVisits W -> Prop) (nil : P vStop (xDone W))
+      (cons : forall (a b c d : XTape) (hs : VHistory) (ts : XVisits W), OExtent (lab a) d (lab b) ->
+        P hs ts -> P (vVisit a b c hs) (xVisit W (loc (lab a)) d (loc (lab b)) ts)) =>
+    cons i j wire bytes h t size (rest P nil cons)

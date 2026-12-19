@@ -13,7 +13,7 @@ function extent(i,n) {
 function val(i) { return (spill ? "(oSlot " : "(oReg ") oct(home[i]) ")" }
 function dst(i) { return (spill ? "(oToSlot " : "(oToReg ") oct(home[i]) ")" }
 function maps(    i,v,x,r,h,A,g,pin) {
-    print "import ObjectProduct"
+    print "import VirtualProduct"
     print "def certF : OMap := " table(home)
     if (spill) {
         for (i in used) A[home[i]/8] = i+0
@@ -44,7 +44,7 @@ function bind(family,inp,out,proof,    d,lift) {
     if (family == "Flow") lift = "(" lift " " mode ")"
     return "(oInclude " d " (OCpu " mode ") " lift " " seg " " inp " " out " " plan " (" proof "))"
 }
-function oqEntry(    i,n,d,s,x,h,p) {
+function oqEntry(    i,n,d,s,x,h,p,args) {
     x = number64(arena)
     for (i = 16; i >= 2; i -= 2) d = d " b" substr(x,i,2)
     print "def certBase : XTape := (x8" d ")"
@@ -59,6 +59,9 @@ function oqEntry(    i,n,d,s,x,h,p) {
     print "  oLinked " prefix " certBase certR certEnd certData0 certEntry certText0 " plan " certSheet0"
     print "    (" s ") " low(rows) " " extent(64,n)
     print "    " bind("Enter","oId","oDrop",p) " certProof0"
+    args = mode " certN certBase certR certEnd certData0 (xJoin certEntry certText0)"
+    print "theorem objectVirtual : VProduct " args " :="
+    print "  vProduct " args " objectLinked"
 }
 function leave(    i,j,x,y,k,m,n,u,v,suffix,out,view,read,proof) {
     i = rows; j = pos[i]; n = size+64-j

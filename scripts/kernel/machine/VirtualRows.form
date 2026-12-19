@@ -1,0 +1,50 @@
+import VirtualState
+
+# Decoding the four-word scalar ISA independently of allocation and text.
+# A distance is measured in rows from *this* row, even when the physical
+# encoding splits the row into many instructions.
+inductive VTarget : XTape -> XTape -> XByte -> XTape -> XTape -> Prop where
+  | forward (limit idx d t : XTape) (vd : OCompact d) (vt : OWithin t limit) (rel : OPlus idx d t) :
+      VTarget limit idx b00 d t
+  | back (limit idx d t : XTape) (vd : OCompact d) (vt : OWithin t limit) (rel : OPlus t d idx) :
+      VTarget limit idx b01 d t
+
+inductive VDecode : XTape -> XTape -> XTape -> VAction -> Prop where
+  | literal (limit idx : XTape) (a : XByte) (n : XTape) (w : OWord n) :
+      VDecode limit idx (oWire b00 a n xZero) (vLiteral a n)
+  | add (limit idx : XTape) (a b c : XByte) : VDecode limit idx (oSmall b01 a b c) (vAdd a b c)
+  | sub (limit idx : XTape) (a b c : XByte) : VDecode limit idx (oSmall b02 a b c) (vSub a b c)
+  | load (limit idx : XTape) (rd wr arg width : XByte) (scale : OScale)
+      (h : OWidth rd wr arg width scale) (a b : XByte) :
+      VDecode limit idx (oSmall rd a b arg) (vLoad width scale a b)
+  | store (limit idx : XTape) (rd wr arg width : XByte) (scale : OScale)
+      (h : OWidth rd wr arg width scale) (a b : XByte) :
+      VDecode limit idx (oSmall wr a b arg) (vStore width scale a b)
+  | fence (limit idx : XTape) : VDecode limit idx (oSmall b05 b00 b00 b00) vFence
+  | branch (limit idx : XTape) (a dir : XByte) (dist t : XTape) (h : VTarget limit idx dir dist t) :
+      VDecode limit idx (oWire b06 a (oTiny dir) (oLong dist)) (vBranch a t)
+  | jump (limit idx : XTape) (dir : XByte) (dist t : XTape) (h : VTarget limit idx dir dist t) :
+      VDecode limit idx (oWire b07 dir (oLong dist) xZero) (vJump t)
+
+def VTranslated (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next wire : XTape) (p : OStep) : Prop :=
+  forall (P : Prop), (forall (q : VAction), VDecode limit idx wire q ->
+    VSim mode f g lab limit next q p -> P) -> P
+
+def VOffset (lab : OLayout) (limit idx next : XTape) (dir : XByte) (dist off : XTape) : Prop :=
+  forall (P : XTape -> Prop),
+    (forall (t : XTape) (a b c d : XByte), VTarget limit idx dir dist t ->
+      OWithin t limit -> OPlus next (x4 a b c d) (lab t) -> P (xS32 a b c d)) -> P off
+
+theorem vOffset (lab : OLayout) (limit idx next : XTape) (dir : XByte) (dist off : XTape)
+    (h : ODelta lab limit idx next dir dist off) : VOffset lab limit idx next dir dist off :=
+  h VOffset
+    (fun (l : OLayout) (n x y ds t : XTape) (a b c d : XByte) (vd : OCompact ds)
+        (bound : OWithin t n) (row : OPlus x ds t) (rel : OPlus y (x4 a b c d) (l t))
+        (P : XTape -> Prop) (k : forall (z : XTape) (u v w r : XByte), VTarget n x b00 ds z ->
+          OWithin z n -> OPlus y (x4 u v w r) (l z) -> P (xS32 u v w r)) =>
+      k t a b c d (VTarget_forward n x ds t vd bound row) bound rel)
+    (fun (l : OLayout) (n x y ds t : XTape) (a b c d : XByte) (vd : OCompact ds)
+        (bound : OWithin t n) (row : OPlus t ds x) (rel : OPlus y (x4 a b c d) (l t))
+        (P : XTape -> Prop) (k : forall (z : XTape) (u v w r : XByte), VTarget n x b01 ds z ->
+          OWithin z n -> OPlus y (x4 u v w r) (l z) -> P (xS32 u v w r)) =>
+      k t a b c d (VTarget_back n x ds t vd bound row) bound rel)

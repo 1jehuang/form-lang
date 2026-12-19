@@ -1,0 +1,46 @@
+import VirtualPath
+import TraceShape
+
+def vLength (h : VHistory) : XCount :=
+  h XCount (fun (i j wire : XTape) (n : XCount) => xMore n) xNone
+def vActualLength (W : Type1) (t : XVisits W) : XCount :=
+  t XCount (fun (pc : W) (bytes : XTape) (next : W) (n : XCount) => xMore n) xNone
+
+def vlEqual (a b : XCount) : Prop := forall (P : XCount -> Prop), P a -> P b
+
+theorem vTraceLength (W : Type1) (loc : XTape -> W) (lab : OLayout) (h : VHistory) (t : XVisits W)
+    (match : VTrace W loc lab h t) : forall (P : XCount -> Prop), P (vLength h) -> P (vActualLength W t) :=
+  match (fun (hs : VHistory) (ts : XVisits W) => vlEqual (vLength hs) (vActualLength W ts))
+    (fun (P : XCount -> Prop) (p : P xNone) => p)
+    (fun (i j wire bytes : XTape) (hs : VHistory) (ts : XVisits W) (size : OExtent (lab i) bytes (lab j))
+        (ih : vlEqual (vLength hs) (vActualLength W ts)) (P : XCount -> Prop) (p : P (xMore (vLength hs))) =>
+      ih (fun (n : XCount) => P (xMore n)) p)
+
+theorem vlArbitrary (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (code : VCode)
+    (loc : XTape -> W) (lab : OLayout) (i end : XCount -> XTape) (ram out : XCount -> M)
+    (r u : XCount -> VRegs W) (h : XCount -> VHistory) (t : XCount -> XVisits W)
+    (paths : forall (n : XCount), VPath W M e area base code (i n) (ram n) (r n) (end n) (out n) (u n) (h n))
+    (counts : forall (n : XCount), vlEqual n (vLength (h n)))
+    (maps : forall (n : XCount), VPath W M e area base code (i n) (ram n) (r n) (end n) (out n) (u n) (h n) ->
+      VTrace W loc lab (h n) (t n)) : forall (n : XCount), vlEqual n (vActualLength W (t n)) :=
+  fun (n : XCount) (P : XCount -> Prop) (p : P n) =>
+    vTraceLength W loc lab (h n) (t n) (maps n (paths n)) P (counts n P p)
+
+# A nonempty path exposes a code site and a legal first transition.
+theorem vlFirst (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (code : VCode)
+    (i : XTape) (ram : M) (r : VRegs W) (end : XTape) (out : M) (u : VRegs W) (h : VHistory)
+    (path : VPath W M e area base code i ram r end out u h)
+    (R : XTape -> M -> VRegs W -> Prop)
+    (take : forall (a b wire : XTape) (q : VAction) (m : M) (v : VRegs W) (dest : XTape) (mid : M) (s : VRegs W),
+      code a b wire q -> VStep W M e area base b q m v mid s dest -> R a m v) :
+    (vlEqual (vLength h) xNone -> R i ram r) -> R i ram r :=
+  path (fun (a : XTape) (m : M) (v : VRegs W) (z : XTape) (o : M) (w : VRegs W) (hs : VHistory) =>
+      (vlEqual (vLength hs) xNone -> R a m v) -> R a m v)
+    (fun (a : XTape) (m : M) (v : VRegs W) (empty : vlEqual xNone xNone -> R a m v) =>
+      empty (fun (P : XCount -> Prop) (p : P xNone) => p))
+    (fun (a b wire : XTape) (q : VAction) (m : M) (v : VRegs W) (dest : XTape) (mid : M) (s : VRegs W)
+        (z : XTape) (o : M) (w : VRegs W) (hs : VHistory) (site : code a b wire q)
+        (step : VStep W M e area base b q m v mid s dest)
+        (ih : (vlEqual (vLength hs) xNone -> R dest mid s) -> R dest mid s)
+        (empty : vlEqual (vLength (vVisit a b wire hs)) xNone -> R a m v) =>
+      take a b wire q m v dest mid s site step)

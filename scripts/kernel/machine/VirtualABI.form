@@ -1,0 +1,45 @@
+import VirtualHomes
+import VirtualRetNames
+
+# SysV: bank entries 3,5,12 are RBX, RBP, R12. The three other
+# callee-saves R13, R14, R15 are the direct scratch pair (v,u) and base;
+# in stack mode they remain in the bank. AX is u only in stack mode.
+def VLow (W R : Type1) (get : OGet W R) (bank : R) (save : VRegs W) : Prop :=
+  XPairP (VEq W (get b03 bank) (save b03))
+    (XPairP (VEq W (get b05 bank) (save b05)) (VEq W (get b0c bank) (save b0c)))
+def VHigh (W : Type1) (x y z : W) (save : VRegs W) : Prop :=
+  XPairP (VEq W x (save b0d)) (XPairP (VEq W y (save b0e)) (VEq W z (save b0f)))
+def VSaved (W R : Type1) (get : OGet W R) (mode : XByte) (bank : R) (base u v : W) (save : VRegs W) : Prop :=
+  XPairP (VLow W R get bank save)
+    (VPick mode (VHigh W v u base save) (VHigh W (get b0d bank) (get b0e bank) (get b0f bank) save))
+
+def VValues (W : Type1) (ret : XTape) (r : VRegs W) (ax dx : W) : Prop :=
+  forall (P : XTape -> Prop), P (x3 b00 b00 b00) ->
+    (forall (i : XByte), VEq W ax (r i) -> P (x3 b01 i b00)) ->
+    (forall (i j : XByte), VEq W ax (r i) -> VEq W dx (r j) -> P (x3 b02 i j)) -> P ret
+
+def VReturned (W R : Type1) (get : OGet W R) (mode : XByte) (ret : XTape) (r : VRegs W) (bank : R) (u : W) : Prop :=
+  VPick mode (VValues W ret r (get b00 bank) (get b02 bank)) (VValues W ret r u (get b02 bank))
+
+# DX is the sole update of the bank on the stack epilogue. b0d..b0f
+# are not assignable homes, hence this is outside the OReg lens law.
+def VDX (W R : Type1) (get : OGet W R) (put : OPut W R) : Prop :=
+  forall (bank : R) (x : W), VHigh W (get b0d (put b02 bank x)) (get b0e (put b02 bank x))
+    (get b0f (put b02 bank x)) (fun (a : XByte) => get a bank)
+
+def vRestore (W R : Type1) (put : OPut W R) (bank : R) (r12 bp bx : W) : R :=
+  put b03 (put b05 (put b0c bank r12) bp) bx
+def VOutside (a : XByte) : Prop := XPairP (VDiff b03 a) (XPairP (VDiff b05 a) (VDiff b0c a))
+
+theorem vGetHit (W R : Type1) (get : OGet W R) (put : OPut W R) (law : VBank W R get put)
+    (a : XByte) (ha : OReg a) (bank : R) (x : W) : VEq W (get a (put a bank x)) x :=
+  law a ha bank x (VEq W (get a (put a bank x)) x)
+    (fun (h : VEq W (get a (put a bank x)) x)
+      (other : forall (b : XByte), OReg b -> VDiff a b -> VEq W (get b (put a bank x)) (get b bank)) => h)
+theorem vGetMiss (W R : Type1) (get : OGet W R) (put : OPut W R) (law : VBank W R get put)
+    (a b : XByte) (ha : OReg a) (hb : OReg b) (ne : VDiff a b) (bank : R) (x : W) :
+    VEq W (get b (put a bank x)) (get b bank) :=
+  law a ha bank x (VEq W (get b (put a bank x)) (get b bank))
+    (fun (h : VEq W (get a (put a bank x)) x)
+      (other : forall (c : XByte), OReg c -> VDiff a c -> VEq W (get c (put a bank x)) (get c bank)) =>
+      other b hb ne)

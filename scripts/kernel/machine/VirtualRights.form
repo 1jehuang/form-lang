@@ -1,0 +1,47 @@
+import VirtualStart
+
+# Scalar store contracts about memory cells, independent of execution,
+# saved register values, result registers or the return postcondition.
+def VStays (M : Type1) (safe : M -> Prop) (m n : M) : Prop := safe m -> safe n
+def VStableAt (W M : Type1) (e : XEnv W M XTest) (m n : M) (d : W) : Prop :=
+  VEq W (vWord W M e n d) (vWord W M e m d)
+
+def VSeven (W M : Type1) (e : XEnv W M XTest) (sp : W) (m n : M) : Prop :=
+  let up := oUp W M XTest e;
+  let s1 := up sp;
+  let s2 := up s1;
+  let s3 := up s2;
+  let s4 := up s3;
+  let s5 := up s4;
+  let old := VStableAt W M e m n;
+  forall (P : Prop), (old sp -> old s1 -> old s2 -> old s3 -> old s4 -> old s5 -> old (up s5) -> P) -> P
+
+def VReserved (W M : Type1) (e : XEnv W M XTest) (mode : XByte) (sp fp : W) (m n : M) : Prop :=
+  VPick mode (VSeven W M e sp m n) (VStableAt W M e m n (vAddr W M e fp b70))
+
+def VHeapStores (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (mode : XByte) (sp fp : W) : Prop :=
+  forall (ram m : M) (w : XByte) (a x : W), area w a ->
+    let n := xWr W M XTest e w m a x;
+    forall (P : Prop),
+      ((VHeap W M e area ram m -> VHeap W M e area (xWr W M XTest e w ram a x) n) ->
+        VStays M safe m n -> VReserved W M e mode sp fp m n -> P) -> P
+
+def VSpillStores (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (fp : W) : Prop :=
+  forall (ram m : M) (i d : XByte) (x : W), OSlot i d ->
+    let n := vWrite W M e fp m d x;
+    forall (P : Prop), ((VHeap W M e area ram m -> VHeap W M e area ram n) ->
+      VStays M safe m n -> VStableAt W M e m n (vAddr W M e fp b70) -> P) -> P
+
+def VRights (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (safe : M -> Prop)
+    (mode : XByte) (sp fp : W) : Prop :=
+  XPairP (VHeapStores W M e area safe mode sp fp)
+    (VPick mode (forall (A : Prop), A -> A)
+      (XPairP (VSpillStores W M e area safe fp) (XPairP (VSlots W M e fp) (VSeparate W M e fp area))))
+
+def VGuard (mode : XByte) : Prop :=
+  forall (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (sp fp : W) (area : VArea W) (safe : M -> Prop) (caller target : W) (save : VRegs W)
+    (regs : VBank W R get put) (rights : VRights W M e area safe mode sp fp),
+    VLaws W M R e get put fp mode area (vProtect W M R e get mode safe caller target save sp fp)

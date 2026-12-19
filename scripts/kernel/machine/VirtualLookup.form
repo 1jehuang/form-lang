@@ -1,0 +1,44 @@
+import VirtualProgram
+
+def vmSite (m : XByte) (a b : OMap) (addr : OLayout) (n : XTape) (s : OSheet) : VCode :=
+  fun (i j wire : XTape) (q : VAction) => forall (P : Prop),
+    (forall (z : XTape) (p : OStep), s (addr i) z oDrop oDrop p -> OExtent (addr i) z (addr j) ->
+      VSim m a b addr n (addr j) q p -> P) -> P
+
+theorem vmLift (m : XByte) (a b : OMap) (addr : OLayout) (n at bytes : XTape) (input p : OStep)
+    (s : OSheet) (c : VCode) (h : VMap m a b addr n s c) :
+    VMap m a b addr n (oCons at bytes input oDrop p s) c :=
+  fun (i j w : XTape) (q : VAction) (site : c i j w q) (P : Prop)
+      (k : forall (z : XTape) (u : OStep), oCons at bytes input oDrop p s (addr i) z oDrop oDrop u ->
+        OExtent (addr i) z (addr j) -> VSim m a b addr n (addr j) q u -> P) =>
+    h i j w q site P (fun (z : XTape) (u : OStep) (hit : s (addr i) z oDrop oDrop u) =>
+      k z u (fun (Q : OSheet) (head : Q at bytes input oDrop p)
+          (tail : forall (x y : XTape) (r t v : OStep), s x y r t v -> Q x y r t v) =>
+        tail (addr i) z oDrop oDrop u hit))
+
+theorem vMap (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret idx end data text : XTape)
+    (l : OSheet) (code : VCode) (h : VTable mode f g lab limit ret idx end data text l code) :
+    VMap mode f g lab limit l code :=
+  h (fun (m : XByte) (a b : OMap) (addr : OLayout) (n r i e d t : XTape) (s : OSheet) (c : VCode) =>
+      VMap m a b addr n s c)
+    (fun (m : XByte) (a b : OMap) (addr : OLayout) (n r e z : XTape) (o p : OStep)
+        (exit : OLeave m a b r o p) (size : OExtent (addr n) z e)
+        (i j w : XTape) (q : VAction) (site : vNil i j w q) =>
+      site (vmSite m a b addr n (oCons (addr n) z oDrop o p oNil) i j w q))
+    (fun (m : XByte) (a b : OMap) (addr : OLayout) (n r i j e w z d t : XTape)
+        (p : OStep) (s : OSheet) (q : VAction) (c : VCode)
+        (succ : OPlus i (oShort b01) j) (src : VDecode n i w q) (size : OExtent (addr i) z (addr j))
+        (sim : VSim m a b addr n (addr j) q p) (ih : VMap m a b addr n s c)
+        (x y wire : XTape) (v : VAction) (site : vCons i j w q c x y wire v) =>
+      site (vmSite m a b addr n (oCons (addr i) z oDrop oDrop p s))
+        (fun (P : Prop) (k : forall (bytes : XTape) (u : OStep),
+            oCons (addr i) z oDrop oDrop p s (addr i) bytes oDrop oDrop u ->
+            OExtent (addr i) bytes (addr j) -> VSim m a b addr n (addr j) q u -> P) =>
+          k z p (fun (Q : OSheet) (head : Q (addr i) z oDrop oDrop p)
+              (tail : forall (aa bb : XTape) (rr tt vv : OStep), s aa bb rr tt vv -> Q aa bb rr tt vv) => head) size sim)
+        (vmLift m a b addr n (addr i) z oDrop p s c ih))
+
+theorem vWholeMap (mode : XByte) (f g : OMap) (lab : OLayout) (limit hdr : XTape) (p : OStep)
+    (l : OSheet) (code : VCode) (h : VMap mode f g lab limit l code) :
+    VMap mode f g lab limit (oWhole hdr p l) code :=
+  vmLift mode f g lab limit (oShort b00) hdr oId p l code h

@@ -1,0 +1,39 @@
+import VirtualRows
+import ObjectProduct
+
+# A program is a set of (row, successor, serialized record, logical op)
+# sites. Neither membership nor the execution relation uses allocation.
+def VCode : Type2 := XTape -> XTape -> XTape -> VAction -> Prop
+def vNil : VCode := fun (i j wire : XTape) (q : VAction) => forall (P : Prop), P
+def vCons (i j wire : XTape) (q : VAction) (tail : VCode) : VCode :=
+  fun (a b c : XTape) (u : VAction) => forall (P : VCode), P i j wire q ->
+    (forall (n m s : XTape) (v : VAction), tail n m s v -> P n m s v) -> P a b c u
+inductive VProgram : XTape -> XTape -> XTape -> VCode -> Prop where
+  | end (limit : XTape) : VProgram limit limit xEmpty vNil
+  | row (limit i j wire data : XTape) (q : VAction) (tail : VCode)
+      (succ : OPlus i (oShort b01) j) (src : VDecode limit i wire q) (rest : VProgram limit j data tail) :
+      VProgram limit i (xJoin wire data) (vCons i j wire q tail)
+
+# Lock the source program to the *ordered* object suffix. The final RET
+# has a site of its own at limit and consumes no serialized ISA record.
+inductive VTable : XByte -> OMap -> OMap -> OLayout -> XTape -> XTape -> XTape -> XTape ->
+    XTape -> XTape -> OSheet -> VCode -> Prop where
+  | finish (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret end bytes : XTape) (o p : OStep)
+      (exit : OLeave mode f g ret o p) (size : OExtent (lab limit) bytes end) :
+      VTable mode f g lab limit ret limit end xEmpty bytes (oCons (lab limit) bytes oDrop o p oNil) vNil
+  | row (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret i j end wire bytes data text : XTape)
+      (p : OStep) (l : OSheet) (q : VAction) (tail : VCode)
+      (succ : OPlus i (oShort b01) j) (src : VDecode limit i wire q) (size : OExtent (lab i) bytes (lab j))
+      (sim : VSim mode f g lab limit (lab j) q p)
+      (rest : VTable mode f g lab limit ret j end data text l tail) :
+      VTable mode f g lab limit ret i end (xJoin wire data) (xJoin bytes text)
+        (oCons (lab i) bytes oDrop oDrop p l) (vCons i j wire q tail)
+
+def VMap (mode : XByte) (f g : OMap) (lab : OLayout) (limit : XTape) (l : OSheet) (code : VCode) : Prop :=
+  forall (i j wire : XTape) (q : VAction), code i j wire q -> forall (P : Prop),
+    (forall (bytes : XTape) (p : OStep), l (lab i) bytes oDrop oDrop p -> OExtent (lab i) bytes (lab j) ->
+      VSim mode f g lab limit (lab j) q p -> P) -> P
+
+def VLast (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret end : XTape) (l : OSheet) : Prop :=
+  forall (P : Prop), (forall (bytes : XTape) (o p : OStep), l (lab limit) bytes oDrop o p ->
+    OExtent (lab limit) bytes end -> OLeave mode f g ret o p -> P) -> P

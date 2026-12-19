@@ -20,7 +20,7 @@ sha256sum -c bootstrap/form.sha256
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == d579a66dff32ce9a850cda0083c886df9676ea9f3203a89a991815ca86d11aad ]] || {
+[[ ${evidence%% *} == dee563142f4605e386adadb1b157eba2fc551bebf3ab12a5a0fc728391436990 ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {
@@ -33,6 +33,7 @@ check_bytes() {
 # with independent reference files. Never use the reference as output.
 scalar_leaves() (
   cd "$root"
+  local -a products=()
   leaf() {
     local stem=$1 name=${1,,} base=$2 returns=$3
     local -a opts=()
@@ -44,7 +45,7 @@ scalar_leaves() (
     }
     if $reference; then cmp "$d/reference/$name.o" "$d/$name.o"; fi
     ./form --kind form "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
-    check_bytes object "$d/$name.rows" "$d/$name.o" "form_$name" "$base" "$returns"
+    products+=("$d/$name.rows" "$d/$name.o" "form_$name" "$base" "$returns")
     ./form --kind elf "FormLang/Kernel$stem.form" "$d/$name.elf" >"$d/$name.elf.log"
     check_bytes rv64 "$d/$name.rows" "$d/$name.elf"
   }
@@ -52,6 +53,7 @@ scalar_leaves() (
   leaf Dispatch 0 void
   leaf Invoke 0 4,5
   leaf Ready 6291456 20
+  check_bytes object "${products[@]}"
 )
 build_abi() (
   mkdir "$d/abi"

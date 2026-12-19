@@ -1,0 +1,56 @@
+import VirtualHomes
+
+# The ISA has no physical register numbers, frame, spill accesses,
+# displacement fields, live scratch values or encoded machine operations.
+# j is the successor *row index*. Targets are also source row indices.
+def VPost (W M : Type1) : Type2 := M -> VRegs W -> XTape -> Prop
+def VAction : Type2 := forall (W M : Type1), XEnv W M XTest -> VArea W -> W -> XTape ->
+  M -> VRegs W -> VPost W M -> Prop
+
+def vSet (W M : Type1) (r : VRegs W) (a : XByte) (x : W) (ram : M) (j : XTape) (k : VPost W M) : Prop :=
+  forall (s : VRegs W), VChange W r a x s -> k ram s j
+def vLiteral (a : XByte) (lit : XTape) : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    vSet W M r a (xLit W M XTest e lit) ram j k
+def vAdd (a b c : XByte) : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    vSet W M r a (xAlu W M XTest e b01 (r b) (r c)) ram j k
+def vSub (a b c : XByte) : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    let diff := xAlu W M XTest e b02 (r b) (r c);
+    let low := xLt W M XTest e (r b) (r c);
+    vSet W M r a (low W (xLit W M XTest e xZero) diff) ram j k
+def vLoad (w : XByte) (scale : OScale) (a b : XByte) : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    let addr := xAlu W M XTest e b01 base (scale W M XTest e (r b));
+    area w addr -> vSet W M r a (xRd W M XTest e w ram addr) ram j k
+def vStore (w : XByte) (scale : OScale) (a b : XByte) : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    let addr := xAlu W M XTest e b01 base (scale W M XTest e (r a));
+    area w addr -> k (xWr W M XTest e w ram addr (r b)) r j
+def vFence : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    k ram r j
+def vJump (target : XTape) : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    k ram r target
+def VChoice (test : XBit) (yes no dest : XTape) : Prop :=
+  forall (P : XBit -> XTape -> Prop), P xTrue yes -> P xFalse no -> P test dest
+def vBranch (a : XByte) (target : XTape) : VAction :=
+  fun (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W) (j : XTape)
+      (ram : M) (r : VRegs W) (k : VPost W M) =>
+    let test := xEq W M XTest e (r a) (xLit W M XTest e xZero);
+    forall (dest : XTape), VChoice test target j dest -> k ram r dest
+
+# A positive step is elimination of the postcondition transformer. For
+# instance a false address guard gives no step (choose the empty post).
+def VStep (W M : Type1) (e : XEnv W M XTest) (area : VArea W) (base : W)
+    (j : XTape) (q : VAction) (ram : M) (r : VRegs W) (mem : M) (s : VRegs W) (dest : XTape) : Prop :=
+  forall (k : VPost W M), q W M e area base j ram r k -> k mem s dest

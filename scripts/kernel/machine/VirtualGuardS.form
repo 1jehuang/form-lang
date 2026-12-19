@@ -1,0 +1,40 @@
+import VirtualRights
+
+theorem vGuardS (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (sp fp : W) (area : VArea W) (safe : M -> Prop) (caller target : W) (save : VRegs W)
+    (regs : VBank W R get put) (rights : VRights W M e area safe b01 sp fp) :
+    VLaws W M R e get put fp b01 area (vProtect W M R e get b01 safe caller target save sp fp) :=
+  let keep := vProtect W M R e get b01 safe caller target save sp fp;
+  let frame := VFrame W M R e area keep;
+  let heap := VHeap W M e area;
+  let s := vAddr W M e fp b70;
+  let word := fun (m : M) => vWord W M e m s;
+  let up := oUp W M XTest e;
+  let unwind := VUnwindS W M R e get fp caller target save;
+  let lift := fun (ram out m n : M) (b : R) (h : frame ram m b)
+      (step : heap ram m -> heap out n) (stay : VStays M safe m n) (old : VStableAt W M e m n s) =>
+    h (frame out n b) (fun (a : heap ram m) (k : keep m b) =>
+      fun (P : Prop) (p : heap out n -> keep n b -> P) => p (step a)
+        (k (keep n b) (fun (ok : safe m) (u : unwind m b) =>
+          fun (Q : Prop) (q : safe n -> unwind n b -> Q) => q (stay ok)
+            (u (unwind n b) (fun (pos : VEq W (up s) (up caller)) (ret : VEq W (word m) target)
+                (saved : VSaved W R get b01 b fp fp fp save) =>
+              fun (T : Prop) (t : VEq W (up s) (up caller) -> VEq W (word n) target ->
+                  VSaved W R get b01 b fp fp fp save -> T) =>
+                t pos (vThen W (word n) (word m) target old ret) saved)))));
+  let slots := VSlots W M e fp;
+  let sep := VSeparate W M e fp area;
+  let spill := VSpillStores W M e area safe fp;
+  let store := VStoreFrame W M R e area keep;
+  let stack := VStackRule W M R e fp area keep;
+  fun (P : Prop) (p : store -> stack -> P) =>
+    rights P (fun (hs : VHeapStores W M e area safe b01 sp fp) (rest : XPairP spill (XPairP slots sep)) =>
+      p (fun (ram m : M) (b : R) (w : XByte) (a x : W) (ok : area w a) (h : frame ram m b) =>
+        let wr := fun (z : M) => xWr W M XTest e w z a x;
+        hs ram m w a x ok (frame (wr ram) (wr m) b) (lift ram (wr ram) m (wr m) b h))
+      (fun (Q : Prop) (q : slots -> VSlotFrame W M R e fp area keep -> sep -> Q) =>
+        rest Q (fun (ss : spill) (pair : XPairP slots sep) =>
+          pair Q (fun (sl : slots) (dis : sep) => q sl
+            (fun (ram m : M) (b : R) (i d : XByte) (x : W) (ok : OSlot i d) (h : frame ram m b) =>
+              let n := vWrite W M e fp m d x;
+              ss ram m i d x ok (frame ram n b) (lift ram ram m n b h)) dis))))

@@ -72,20 +72,35 @@ case $kind in
     exit 0
     ;;
   object)
-    [[ $# == 5 && -f $1 && -f $2 && $3 =~ ^[A-Za-z_][A-Za-z_0-9]*$ ]]
-    [[ $4 =~ ^([0-9]+|0x[0-9A-Fa-f]+)$ && $5 =~ ^(void|[0-9]+(,[0-9]+)?)$ ]]
-    od -An -tu1 -v -- "$1" > "$work/wire"
-    od -An -tu1 -v -- "$2" > "$work/elf"
-    awk -v symbol="$3" -v arena="$4" -v returns="$5" \
-      -f "$q/QuoteNumbers.awk" -f "$q/ScalarRows.awk" -f "$q/ObjectHomes.awk" -f "$q/ObjectFile.awk" \
-      -f "$q/ObjectQuote.awk" "$work/wire" "$work/elf" > "$work/Leaf.form"
-    if ! "$form" --check "$work/Leaf.form" > "$work/leaf.log" 2>&1 ||
-       ! grep -Fxq 'checked objectLinked by term' "$work/leaf.log"; then
+    # Check every literal VProduct, then its universal elimination once.
+    # Both roots import the same definitions from this private snapshot.
+    (( $# && $# % 5 == 0 ))
+    reports=()
+    while (( $# )); do
+      [[ -f $1 && -f $2 && $3 =~ ^[A-Za-z_][A-Za-z_0-9]*$ ]]
+      [[ $4 =~ ^([0-9]+|0x[0-9A-Fa-f]+)$ && $5 =~ ^(void|[0-9]+(,[0-9]+)?)$ ]]
+      od -An -tu1 -v -- "$1" > "$work/wire"
+      od -An -tu1 -v -- "$2" > "$work/elf"
+      awk -v symbol="$3" -v arena="$4" -v returns="$5" \
+        -f "$q/QuoteNumbers.awk" -f "$q/ScalarRows.awk" -f "$q/ObjectHomes.awk" -f "$q/ObjectFile.awk" \
+        -f "$q/ObjectQuote.awk" "$work/wire" "$work/elf" > "$work/Leaf.form"
+      if ! "$form" --check "$work/Leaf.form" > "$work/leaf.log" 2>&1 ||
+         ! grep -Fxq 'checked objectLinked by term' "$work/leaf.log" ||
+         ! grep -Fxq 'checked objectVirtual by term' "$work/leaf.log"; then
+        echo 'machine proof rejected: scalar object' >&2
+        tail -5 "$work/leaf.log" >&2
+        exit 1
+      fi
+      reports+=("Form: checked scalar object $3, $(($(wc -c < "$1") / 32)) rows")
+      shift 5
+    done
+    if ! "$form" --check "$work/VirtualLinked.form" > "$work/sysv.log" 2>&1 ||
+       ! grep -Fxq 'checked vLinked by term' "$work/sysv.log"; then
       echo 'machine proof rejected: scalar object' >&2
-      tail -5 "$work/leaf.log" >&2
+      tail -5 "$work/sysv.log" >&2
       exit 1
     fi
-    echo "Form: checked scalar object $3, $(($(wc -c < "$1") / 32)) rows"
+    printf '%s\n' "${reports[@]}"
     exit 0
     ;;
   kernel)

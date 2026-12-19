@@ -99,7 +99,10 @@ against the same build's source, and checks the entry, service and descriptor
 bytes separately. It also builds and checks the four [scalar resident
 objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
 [scalar RV64 payloads](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
-forms part of the supervisor text. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
+forms part of the supervisor text. For each resident object, Form checks
+the original virtual registers through register allocation, entry pushes,
+spills and the return to the caller under the documented ABI, memory and
+source-path conditions. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
 joins these code paths from the loaded entry under explicit fetch, ABI,
 memory and hardware conditions. [Startup](MACHINE-PROOFS.md#from-multiboot-to-the-first-generated-instruction)
 constructs a run through the three initialization loops to the linked

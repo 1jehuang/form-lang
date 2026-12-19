@@ -1,0 +1,52 @@
+import VirtualLift
+import VirtualStart
+import VirtualExit
+import VirtualConcat
+
+# Only the caller-visible heap is equated to the logical final RAM.
+# At the actual RET both the saved bank and the result registers matter.
+def VEnding (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (l : OSheet)
+    (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret end : XTape) (area : VArea W) (caller target : W) (save : VRegs W)
+    (out : M) (result : VRegs W) (h : VHistory) (s : OState W M R) : Prop :=
+  forall (P : Prop), (forall (t : XVisits W) (bytes : XTape) (o p : OStep) (m : M) (fin : OState W M R),
+    VTrace W loc lab h t -> l (lab limit) bytes oDrop o p -> OExtent (lab limit) bytes end -> OLeave mode f g ret o p ->
+    VHeap W M e area out m -> VFinal W M R e get mode ret caller target save result m fin ->
+    OSource W M R e get put byte inc loc l oDrop s o fin (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W))) -> P) -> P
+
+theorem vClose (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (l : OSheet)
+    (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret end : XTape) (area : VArea W) (caller target : W) (save : VRegs W)
+    (out : M) (result : VRegs W) (h : VHistory) (s : OState W M R)
+    (fp sp base : W) (safe : M -> Prop) (reg : VBank W R get put) (dx : VDX W R get put)
+    (image : VLoaded W M R byte inc loc l (fun (m : M) (b : R) => safe m))
+    (last : VLast mode f g lab limit ret end l)
+    (body : VDelivered W M R e get put byte inc loc l mode f g lab fp sp base area
+      (vProtect W M R e get mode safe caller target save sp fp) limit out result h s) :
+    VEnding W M R e get put byte inc loc l mode f g lab limit ret end area caller target save out result h s :=
+  fun (P : Prop) (k : forall (t : XVisits W) (bytes : XTape) (o p : OStep) (m : M) (fin : OState W M R),
+    VTrace W loc lab h t -> l (lab limit) bytes oDrop o p -> OExtent (lab limit) bytes end -> OLeave mode f g ret o p ->
+    VHeap W M e area out m -> VFinal W M R e get mode ret caller target save result m fin ->
+    OSource W M R e get put byte inc loc l oDrop s o fin (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W))) -> P) =>
+  body P (fun (m : M) (bank : R) (t : XVisits W)
+      (inv : VAgree W M R e get fp mode f g area (vProtect W M R e get mode safe caller target save sp fp) out result m bank)
+      (trace : VTrace W loc lab h t)
+      (path : OSource W M R e get put byte inc loc l oDrop s oDrop (vBoundary W M R e m bank sp (loc (lab limit)) base fp) t) =>
+  inv P (fun (match : VMatch W M R e get fp mode f g result m bank)
+      (frame : VFrame W M R e area (vProtect W M R e get mode safe caller target save sp fp) out m bank) =>
+  frame P (fun (heap : VHeap W M e area out m) (kept : (vProtect W M R e get mode safe caller target save sp fp) m bank) =>
+  kept P (fun (ok : safe m) (pop : VUnwind W M R e get mode sp fp caller target save m bank) =>
+  last P (fun (bytes : XTape) (o p : OStep) (site : l (lab limit) bytes oDrop o p)
+      (size : OExtent (lab limit) bytes end) (exit : OLeave mode f g ret o p) =>
+    k t bytes o p m (oRun W M R e get put (xEnd W inc (loc (lab limit)) bytes) p (vBoundary W M R e m bank sp (loc (lab limit)) base fp)) trace site size exit heap
+      (vExit mode f g ret o p exit W M R e get put sp fp base caller target save result m bank
+        (loc (lab limit)) (xEnd W inc (loc (lab limit)) bytes) reg dx match pop)
+      (vConcat W M R e get put byte inc loc l oDrop s oDrop (vBoundary W M R e m bank sp (loc (lab limit)) base fp)
+        o (oRun W M R e get put (xEnd W inc (loc (lab limit)) bytes) p (vBoundary W M R e m bank sp (loc (lab limit)) base fp))
+        t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W)) path
+        (oSourceStep W M R e get put byte inc loc l oDrop (vBoundary W M R e m bank sp (loc (lab limit)) base fp)
+          o (oRun W M R e get put (xEnd W inc (loc (lab limit)) bytes) p (vBoundary W M R e m bank sp (loc (lab limit)) base fp))
+          m (lab limit) bytes oDrop o p (xDone W)
+          (vIsHere W M R e m bank sp (loc (lab limit)) base fp)
+          (image m bank ok (lab limit) bytes oDrop o p site) site oBodyFeed
+          (oSourceDone W M R e get put byte inc loc l o (oRun W M R e get put (xEnd W inc (loc (lab limit)) bytes) p (vBoundary W M R e m bank sp (loc (lab limit)) base fp))))))))))
