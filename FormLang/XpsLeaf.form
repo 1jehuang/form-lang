@@ -1,0 +1,89 @@
+import XpsBytes
+import XpsImage
+import XpsOpcodes
+
+# Linked form_page (SysV). This register-only leaf uses RDI, RSI, RDX,
+# RCX as 0..3, R8/R9 as 4/5, and RAX/R10/R11 as 16..18. The six saved
+# registers, R15=0, and the balanced restore are private stack operations.
+# Each sat macro is MOV to R14, XOR R13d,R13d, SUB, CMOVB from R13, MOV.
+# No live value in either scratch register survives a macro boundary.
+# LEA is interpreted as addition *with a required word bound*. Erasing
+# just these obligations gives the natural Form ISA (xlNatural below).
+def XLGate : Type2 := Count -> Prop -> Prop
+def XLNext : Type2 := XBank -> Prop
+def XLStep : Type2 := XShift -> XLGate -> XLNext -> XLNext
+def XLCode : Type3 := forall (T : Type2), (SXText -> XLStep -> T) -> T
+def xlOp (bytes : SXText) (act : XLStep) : XLCode :=
+  fun (T : Type2) (use : SXText -> XLStep -> T) => use bytes act
+def xlBytes (c : XLCode) : SXText := c SXText (fun (b : SXText) (run : XLStep) => b)
+def xlStep (c : XLCode) : XLStep := c XLStep (fun (b : SXText) (run : XLStep) => run)
+def xlThen (i j : XLCode) : XLCode := xlOp (sxCat (xlBytes i) (xlBytes j))
+  (fun (d : XShift) (fit : XLGate) (k : XLNext) => xlStep i d fit (xlStep j d fit k))
+def xlLI (v : XBits) (d : XShift) (fit : XLGate) (k : XLNext) (r : XBank) : Prop :=
+  k (xPut r 16 (v d))
+def xlSat (dst left right : Count) (d : XShift) (fit : XLGate) (k : XLNext) (r : XBank) : Prop :=
+  r left (fun (x : Count) => r right (fun (y : Count) =>
+    forall (v : Count), subW x y v -> k (xPut r dst v)))
+def xlLea (dst left right : Count) (d : XShift) (fit : XLGate) (k : XLNext) (r : XBank) : Prop :=
+  r left (fun (x : Count) => r right (fun (y : Count) =>
+    fit (addN x y) (k (xPut r dst (addN x y)))))
+
+# TEST R10,R10 / JZ +25 skips both MOVABS zeroes and JMP +0. Both
+# targets are the start of the common two-register return sequence.
+def xlZero : SXText := (sxCat (xa8 73 184 0 0 0 0 0 0) (sxCat (xa8 0 0 73 185 0 0 0 0) (sxCat (xa8 0 0 0 0 233 0 0 0) (xa1 0))))
+theorem xlJump : EqN (sxLen xlZero) 25 := nat_refl 25
+def xlTest : XLCode := xlOp (sxCat (sxCat (xa8 77 133 210 15 132 25 0 0) (xa1 0)) xlZero)
+  (fun (d : XShift) (fit : XLGate) (k : XLNext) (r : XBank) =>
+    r 17 (fun (v : Count) => Both (EqN v zeroN -> k r)
+      ((EqN v zeroN -> VoidP) -> k (xPut (xPut r 4 zeroN) 5 zeroN))))
+
+# Closed decoding table. Opcode and effect are projected from one value.
+def xlLower : XLCode :=
+  xlThen (xlOp (sxCat (xa8 83 85 65 84 65 85 65 86) (sxCat (xa8 65 87 73 191 0 0 0 0) (sxCat (xa8 0 0 0 0 72 184 0 1) (xa6 0 0 0 0 0 0)))) (xlLI xLow))
+  (xlThen (xlOp (sxCat (xa8 73 137 198 69 49 237 73 41) (xa8 214 77 15 66 245 76 137 240)) (xlSat 16 16 2))
+  (xlThen (xlOp (xa4 76 141 4 2) (xlLea 4 2 16)) (xlOp (xa4 76 141 12 10) (xlLea 5 2 3))))
+def xlUpper : XLCode :=
+  xlThen (xlOp (sxCat (xa8 72 184 0 0 16 0 0 0) (xa2 0 0)) (xlLI xHigh))
+  (xlThen (xlOp (sxCat (xa8 77 137 206 69 49 237 73 41) (xa8 198 77 15 66 245 77 137 242)) (xlSat 17 5 16))
+  (xlThen (xlOp (sxCat (xa8 77 137 206 69 49 237 77 41) (xa8 214 77 15 66 245 77 137 241)) (xlSat 5 5 17))
+          (xlOp (sxCat (xa8 77 137 206 69 49 237 77 41) (xa8 198 77 15 66 245 77 137 241)) (xlSat 5 5 4))))
+def xlKind : XLCode :=
+  xlThen (xlOp (sxCat (xa8 72 184 7 0 0 0 0 0) (xa2 0 0)) (xlLI xSevenBits))
+  (xlThen (xlOp (sxCat (xa8 73 137 254 69 49 237 73 41) (xa8 198 77 15 66 245 77 137 242)) (xlSat 17 0 16))
+  (xlThen (xlOp (sxCat (xa8 73 137 198 69 49 237 73 41) (xa8 254 77 15 66 245 77 137 243)) (xlSat 18 16 0))
+  (xlThen (xlOp (xa4 79 141 20 26) (xlLea 17 17 18)) (xlOp (xa4 77 141 20 50) (xlLea 17 17 1)))))
+def xlWidth : XLCode :=
+  xlThen (xlOp (sxCat (xa8 72 184 1 0 0 0 0 0) (xa2 0 0)) (xlLI xOneBit))
+  (xlThen (xlOp (sxCat (xa8 73 137 198 69 49 237 77 41) (xa8 206 77 15 66 245 76 137 240)) (xlSat 16 16 5))
+  (xlThen (xlOp (xa4 77 141 20 2) (xlLea 17 17 16)) xlTest))
+def xlProgram : XLCode := xlThen xlLower (xlThen xlUpper (xlThen xlKind xlWidth))
+def xlImage : SXText := sxCat (xlBytes xlProgram) (sxCat (xa8 76 137 192 76 137 202 65 95) (sxCat (xa8 65 94 65 93 65 92 93 91) (xa1 195)))
+def xlRet (post : Count -> Count -> Prop) (r : XBank) : Prop :=
+  r 4 (fun (a : Count) => r 5 (post a))
+def xlFit (d : XShift) (v : Count) (p : Prop) : Prop := Both (LtN v (sxWordBase d)) p
+def xlPlain (v : Count) (p : Prop) : Prop := p
+def xlWP (d : XShift) (check : XLGate) (k r a pages : Count) (post : Count -> Count -> Prop) : Prop :=
+  xlStep xlProgram d check (xlRet post) (xInitial k r a pages)
+
+# Full dataflow, with one test for each live LEA. Definitional reduction
+# checks operands including the old RAX, R8/R9 and both arms of TEST.
+def xlFlow (fit : XLGate) (k r a pages lo hi good unit : Count) (post : Count -> Count -> Prop) : Prop :=
+  forall (diff : Count), subW lo a diff ->
+  fit (addN a diff) (fit (addN a pages) (
+  forall (spill : Count), subW (addN a pages) hi spill ->
+  forall (t : Count), subW (addN a pages) spill t ->
+  forall (n : Count), subW t (addN a diff) n ->
+  forall (u : Count), subW k good u ->
+  forall (v : Count), subW good k v ->
+  fit (addN u v) (fit (addN (addN u v) r) (
+  forall (z : Count), subW unit n z -> fit (xReject u v r z)
+    (Both (EqN (xReject u v r z) zeroN -> post (addN a diff) n)
+      ((EqN (xReject u v r z) zeroN -> VoidP) -> post zeroN zeroN))))))
+
+def XLForm (d : XShift) (fit : XLGate) (k r a pages : Count) (post : Count -> Count -> Prop) : Prop :=
+  xlFlow fit k r a pages (xLow d) (xHigh d) (xSevenBits d) (xOneBit d) post
+theorem xlReduce (d : XShift) (fit : XLGate) (k r a pages : Count) (post : Count -> Count -> Prop)
+    (P : Prop -> Prop) (h : P (XLForm d fit k r a pages post)) : P (xlWP d fit k r a pages post) := h
+theorem xlNatural (d : XShift) (k r a pages : Count) (post : Count -> Count -> Prop)
+    (P : Prop -> Prop) (h : P (xFlow k r a pages (xLow d) (xHigh d) (xSevenBits d) (xOneBit d) post)) :
+    P (xlWP d xlPlain k r a pages post) := xlReduce d xlPlain k r a pages post P h

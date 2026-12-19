@@ -10,16 +10,17 @@ from native import require
 from snapshot import dependencies, ROOT
 
 
-def quote(data):
+def quote(data, prefix='raw'):
     # Independent decimal literals. Never use the machine's sxNN constants,
     # read a disassembler's mnemonics or drop unknown bytes or padding.
-    lines = [f'def octet{b} : Count := {b}' for b in sorted(set(data))]
+    byte = prefix + 'Octet'
+    lines = [f'def {byte}{b} : Count := {b}' for b in sorted(set(data))]
     tail = 'sxNil'
     for i in reversed(range(0, len(data), 24)):
         expr = tail
         for b in reversed(data[i:i+24]):
-            expr = f'(sxByte octet{b} {expr})'
-        tail = f'raw{i}'
+            expr = f'(sxByte {byte}{b} {expr})'
+        tail = f'{prefix}{i}'
         lines.append(f'def {tail} : SXText := {expr}')
     return lines
 
@@ -52,47 +53,47 @@ def native(d, *args):
                   stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
 
 
-def replay(d, frame, names):
+def count_frame(frame, names, last='linked'):
     raw = frame.read_bytes()
-    require(len(raw) >= 8, 'missing scanner proof frame')
+    require(len(raw) >= 8, 'missing native proof frame')
     count, = struct.unpack_from('<Q', raw)
-    require(0 < count <= 524288 and len(raw) == 8 + count * 16, 'bad scanner proof frame')
-    commits = [(i, op) for i, (op, _) in enumerate(struct.iter_unpack('<QQ', memoryview(raw)[8:]))
-               if op in (7, 8)]
-    require(len(commits) == len(names) and names[-3:] == [b'checked raw24 by term',
-            b'checked raw0 by term', b'checked linked by term'], 'unexpected scanner declarations')
-    proofs = sum(op == 8 for _, op in commits)
-    # Each control substitutes one same-typed global in the theorem's
-    # target. Leave its proof and every other declaration untouched.
-    def number(name):
-        return names.index(f'checked {name} by term'.encode()) + 1
+    require(0 < count <= 524288 and len(raw) == 8 + count * 16, 'bad native proof frame')
+    commits = [op for op, _ in struct.iter_unpack('<QQ', memoryview(raw)[8:]) if op in (7, 8)]
+    require(len(commits) == len(names) and names[-1:] == [f'checked {last} by term'.encode()]
+            and commits[-1:] == [8], 'unexpected last proof declaration')
+    return dict(actions=count, declarations=len(names), theorems=commits.count(8))
 
-    def wrong_target(theorem, old, new, uses):
-        index, before, after = map(number, (theorem, old, new))
-        require(0 < before < index and 0 < after < index and commits[index-1][1] == 8,
-                f'bad control for {theorem}')
-        start = 8 + (commits[index-2][0] + 1) * 16
-        end = 8 + commits[index-1][0] * 16
-        refs = [i for i in range(start, end, 16) if struct.unpack_from('<QQ', raw, i) == (2, before)]
-        require(len(refs) == uses, f'unexpected {old} references in {theorem}')
-        changed = bytearray(raw)
-        struct.pack_into('<Q', changed, refs[0]+8, after)
-        path = d / f'wrong-{theorem}.frame'
-        path.write_bytes(changed)
-        return path
 
-    # Drop 24 bytes from the image. Separately, say valid payloads EQUAL
-    # the rejection sentinel instead of being strictly smaller than it.
-    wrong = wrong_target('linked', 'raw0', 'raw24', 2)
-    sentinel = wrong_target('smSafe', 'LtN', 'EqN', 1)
-    proc = sp.run(['lean', '--run', 'scripts/TermReplay.lean', frame, wrong, sentinel], cwd=ROOT,
-                  capture_output=True, timeout=240)
-    expected = (f'ok {len(names)} {proofs}\nreject {len(names)} kernel\n'
-                f'reject {number("smSafe")} kernel\n').encode()
-    require(proc.returncode == 1 and proc.stdout == expected,
-            'independent scanner replay failed: ' + proc.stdout[-240:].decode(errors='replace'))
-    return dict(actions=count, declarations=len(names), theorems=proofs,
-                wrong_image_rejected=True, false_sentinel_rejected=True)
+def reject(d, src, name):
+    proc = native(d, '--check', src)
+    require(proc.returncode == 1 and
+            f'declaration {name} failed type checking'.encode() in proc.stdout.splitlines(),
+            f'{src.stem} accepted or rejected for a different reason than {name}')
+
+
+def chain(page, data, leaf):
+    # Instantiate the x86 selector and scanner together with the very same
+    # reflected @image that the independent concrete cases below compile.
+    return '\n'.join(['import XpsChain', page, *quote(leaf, 'page'), *quote(data), '''theorem linked (d : XShift) (law : XDouble d) : XCScanner raw0 page0 d (XReaches @image d) :=
+  xcScanner raw0 page0 d (XReaches @image d) law (pageEngine d law)
+    (fun (k r a p s n : Count) (P : Prop -> Prop)
+      (h : P (forall (post : Count -> Count -> Prop), XLForm d xlPlain k r a p post -> post s n)) => h)
+    (fun (P : SXText -> Prop) (h : P (smImage (XReaches @image d))) => h)
+    (fun (P : SXText -> Prop) (h : P xlImage) => h)
+'''])
+
+
+def check_chain(d, page, data, leaf):
+    dependencies(d, 'XpsChain')
+    src, frame = d / 'Chain.form', d / 'chain.frame'
+    src.write_text(chain(page, data, leaf))
+    proc = native(d, '--proof-frame', src, frame)
+    names = proc.stdout.splitlines()[:-1]
+    require(proc.returncode == 0 and all(f'checked {n} by term'.encode() in names for n in
+            ('xlReduce', 'xlJump', 'xlGuard', 'xlErase', 'xlEquivalent', 'xlNative', 'xlLinked',
+             'scExecute', 'smLinked', 'xcScanner', 'xcRun', 'pageEngine', 'linked')),
+            'x86 selector and scanner proof failed: ' + proc.stdout[-240:].decode(errors='replace'))
+    return count_frame(frame, names)
 
 
 def verify(d, page, data, reference):
@@ -113,7 +114,21 @@ def verify(d, page, data, reference):
                  'smSentinelOnly', 'smEmptyOnly', 'smSameWord', 'sxMapRun', 'smRunPost', 'smLinked',
                  'sfSuccess', 'sfEmpty', 'sfReject', 'sfRefuse', 'sfLinked', 'pageEngine', 'linked')),
             'could not check linked scanner: ' + proc.stdout[-320:].decode(errors='replace'))
-    return replay(d, frame, names)
+    # Same-typed substitutions. Confirm both fail inside the kernel, not
+    # in parsing, linking, or the later object comparison.
+    wrong = d / 'Short.form'
+    wrong.write_text(src.read_text().replace('SFReceipt raw0', 'SFReceipt raw24'))
+    reject(d, wrong, 'linked')
+    private = d / 'false'
+    private.mkdir()
+    dependencies(private, 'XpsExact')
+    exact = private / 'XpsExact.form'
+    before = 'LtN (xPayload (xBase32 d) x n) (sxMaximum d) :='
+    body = exact.read_text()
+    require(body.count(before) == 1, 'missing safe result bound')
+    exact.write_text(body.replace(before, before.replace('LtN', 'EqN')))
+    reject(private, exact, 'smSafe')
+    return dict(count_frame(frame, names), wrong_image_rejected=True, false_sentinel_rejected=True)
 
 
 def linked_bytes(text, symbols):
@@ -123,8 +138,7 @@ def linked_bytes(text, symbols):
     require(0 <= start < end and end+7 < len(text) and
             symbols['fk_5_overlaps'] == clip+21 and symbols['fk_4_mapSummary'] == clip+188 and
             symbols['form_page'] == clip+1076, 'scanner link drift')
-    # Exclude seven bytes of padding before form_page. The full text and
-    # the object at the leaf symbol are checked by check.build separately.
+    require(text[end:end+7] == b'\xcc' * 7 and end + 7 + 243 <= len(text), 'bad selector boundary')
     return text[start:end]
 
 
@@ -134,22 +148,29 @@ def check(text, symbols, reference):
         d = Path(tmp).resolve()
         page = selector(d)
         audit = verify(d, page, data, reference.resolve())
+        offset = symbols['form_page'] - symbols['efi_main']
+        leaf = text[offset:offset+243]
+        joined = check_chain(d, page, data, leaf)
         # Offsets from clip. Exercise each call, both load paths, flag
         # direction, loop displacements, the minimum and the bad return.
         # Only quoted data changes. Never assemble or launch a mutation.
         mutations = (5, 77, 151, 169, 322, 556, 694, 735, 826, 955, 999, 1063)
 
+        # Exercise LEA, CMOVB, JZ and the register pair at return.
+        selectors = (47, 75, 197, 229)
+
         def refuse(i):
-            altered = bytearray(data)
+            altered = bytearray(data + leaf)
             altered[i] ^= 1
             src = d / f'Changed{i}.form'
-            src.write_text(receipt(page, altered))
-            proc = native(d, '--check', src)
-            require(proc.returncode == 1 and
-                    b'declaration linked failed type checking' in proc.stdout.splitlines(),
-                    f'wrong scanner at +{i} accepted or rejected for a different reason')
+            if i < len(data):
+                src.write_text(receipt(page, altered[:len(data)]))
+            else:
+                src.write_text(chain(page, data, altered[len(data):]))
+            reject(d, src, 'linked')
 
         with ThreadPoolExecutor(max_workers=3) as pool:
-            list(pool.map(refuse, mutations))
-        return dict(bytes=len(data), clip=21, overlaps=167, mapSummary=881,
-                    corruptions_rejected=len(mutations), lean_replay=audit)
+            list(pool.map(refuse, (*mutations, *(len(data) + i for i in selectors))))
+        return dict(bytes=len(data), clip=21, overlaps=167, mapSummary=881, selector=len(leaf),
+                    corruptions_rejected=len(mutations), selector_corruptions_rejected=len(selectors),
+                    native_cases=audit, native_chain=joined)
