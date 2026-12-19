@@ -1,0 +1,582 @@
+import BinNat
+
+# Port of scripts/proof-witness/Pump.lean and the executable definitions it
+# exercises from FormLang/Sys/{KGuest,KService,KInvoke,KServiceWire,
+# KServiceSession,KServiceAdmission,KServicePump,KServiceArbiter,KServiceABI,
+# KServiceMailbox}.lean. Nat, UInt8 and UInt64 are binary naturals `N`
+# (UInt8.ofNat and UInt64.ofNat keep the low 8 or 64 bits), Bool is `Bit`,
+# List UInt8 is `BS`. Each `#guard` becomes a `by decide` theorem. Lean's
+# `Input.packet` carries a length proof; Form constructors take no proof
+# fields, so `packetOk` states the bound and is decided for every packet used.
+# Only the executable model is ported here: the Lean theorems about it stay in
+# the Lean build. No axioms.
+
+# ---------------------------------------------------------------------------
+# Numbers.
+def eight : Nat := succ seven
+def sixtyFour : Nat := natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => add r eight) eight
+def k1 : N := (n1 nz)
+def k2 : N := (n0 (n1 nz))
+def k3 : N := (n1 (n1 nz))
+def k255 : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def k256 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))
+def k268 : N := (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))
+def kMax : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+# The kernel reduces lazily without sharing: a bound value used twice is
+# computed twice. `fN R x k` evaluates x once to constructor form and passes
+# the value to k, so it can then be copied freely. Every type has such a
+# forcer, and each definition forces a value before using it more than once.
+def fN : forall (R : Type), N -> (N -> R) -> R := fun (R : Type) (x : N) =>
+  nRec (fun (z : N) => (N -> R) -> R) (fun (k : N -> R) => k nz)
+    (fun (n : N) (r : (N -> R) -> R) (k : N -> R) => r (fun (v : N) => k (n0 v)))
+    (fun (n : N) (r : (N -> R) -> R) (k : N -> R) => r (fun (v : N) => k (n1 v))) x
+def fBit : forall (R : Type), Bit -> (Bit -> R) -> R := fun (R : Type) (b : Bit) =>
+  bitRec (fun (z : Bit) => (Bit -> R) -> R) (fun (k : Bit -> R) => k yes) (fun (k : Bit -> R) => k no) b
+def isZ : N -> Bit := fun (a : N) => fN Bit a (fun (v : N) => neq v nz)
+def eqN : N -> N -> Bit := fun (a b : N) => fN Bit a (fun (x : N) => fN Bit b (fun (y : N) => neq x y))
+def nle : N -> N -> Bit := fun (a b : N) => fN Bit a (fun (x : N) => fN Bit b (fun (y : N) => isZ (nsub x y)))
+def nlt : N -> N -> Bit := fun (a b : N) => notB (nle b a)
+def nsucc : N -> N := fun (a : N) => fN N a (fun (x : N) => nadd x k1)
+def nsubV : N -> N -> N := fun (a b : N) => fN N a (fun (x : N) => fN N b (fun (y : N) => nsub x y))
+def byteOf : N -> N := fun (a : N) => fN N a (fun (x : N) => lowK eight x)
+def wordOf : N -> N := fun (a : N) => fN N a (fun (x : N) => lowK sixtyFour x)
+def bitNat : Bit -> N := fun (b : Bit) => pick N b k1 nz
+def eqBit : Bit -> Bit -> Bit := beqB
+
+# Byte strings.
+def BS : Type := %type
+def bsNil : BS := %ctor
+def bsCons : N -> BS -> BS := %ctor
+def bsRec : forall (C : BS -> Type), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+def fBS : forall (R : Type), BS -> (BS -> R) -> R := fun (R : Type) (l : BS) =>
+  bsRec (fun (z : BS) => (BS -> R) -> R) (fun (k : BS -> R) => k bsNil)
+    (fun (h : N) (t : BS) (r : (BS -> R) -> R) (k : BS -> R) => fN R h (fun (x : N) => r (fun (u : BS) => k (bsCons x u)))) l
+def bsLen : BS -> N := bsRec (fun (l : BS) => N) nz (fun (h : N) (t : BS) (r : N) => nsucc r)
+def bsLenU : BS -> Nat := bsRec (fun (l : BS) => Nat) zero (fun (h : N) (t : BS) (r : Nat) => succ r)
+def bsTail : BS -> BS := bsRec (fun (l : BS) => BS) bsNil (fun (h : N) (t r : BS) => t)
+def bsHead : BS -> N := bsRec (fun (l : BS) => N) nz (fun (h : N) (t : BS) (r : N) => h)
+# code[i]?.getD 0
+def bsAt : BS -> Nat -> N := fun (l : BS) (i : Nat) => bsHead (natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) i)
+def UC : Type := %type
+def ucNil : UC := %ctor
+def ucCons : N -> BS -> UC := %ctor
+def UCRec : forall (C : UC -> Type), C ucNil -> (forall (h : N) (t : BS), C (ucCons h t)) -> forall (x : UC), C x := %rec
+def uncons : BS -> UC := bsRec (fun (l : BS) => UC) ucNil (fun (h : N) (t : BS) (r : UC) => ucCons h t)
+def bsEq : BS -> BS -> Bit := bsRec (fun (l : BS) => BS -> Bit)
+  (fun (k : BS) => UCRec (fun (u : UC) => Bit) yes (fun (h2 : N) (t2 : BS) => no) (uncons k))
+  (fun (h : N) (t : BS) (r : BS -> Bit) (k : BS) => UCRec (fun (u : UC) => Bit) no (fun (h2 : N) (t2 : BS) => andB (eqN h h2) (r t2)) (uncons k))
+
+# ---------------------------------------------------------------------------
+# KGuest.interpret and KInvoke.engine.
+def ON : Type := %type
+def ONNone : ON := %ctor
+def ONSome : N -> ON := %ctor
+def ONRec : forall (C : ON -> Type), C ONNone -> (forall (v : N), C (ONSome v)) -> forall (x : ON), C x := %rec
+def fON : forall (R : Type), ON -> (ON -> R) -> R := fun (R : Type) (v : ON) =>
+  ONRec (fun (z : ON) => (ON -> R) -> R)
+    (fun (k : ON -> R) => k ONNone)
+    (fun (x0 : N) (k : ON -> R) => fN R x0 (fun (y0 : N) => k (ONSome y0))) v
+def onBind : ON -> (N -> ON) -> ON := fun (o : ON) (k : N -> ON) => ONRec (fun (x : ON) => ON) ONNone (fun (v : N) => k v) o
+# step a op: 0 => some a | 1 => some ((a+1) % 256) | 2 => some ((a+255) % 256) | _ => none
+def gstep : N -> N -> ON := fun (a op : N) => fN ON op (fun (o : N) =>
+  pick ON (neq o nz) (ONSome a)
+    (pick ON (neq o k1) (ONSome (byteOf (nadd a k1)))
+      (pick ON (neq o k2) (ONSome (byteOf (nadd a k255))) ONNone)))
+# interpret m a p n gas: match n, gas with 0,_ => some a | _+1,0 => none
+# | k+1,g+1 => (step a (m p)).bind fun b => interpret m b (p+1) k g
+def interpret : (Nat -> N) -> N -> Nat -> Nat -> Nat -> ON := fun (m : Nat -> N) (a : N) (p n gas : Nat) =>
+  natRec (fun (x : Nat) => N -> Nat -> Nat -> ON) (fun (a : N) (p g : Nat) => ONSome a)
+    (fun (k : Nat) (r : N -> Nat -> Nat -> ON) (a : N) (p g : Nat) =>
+      pick ON (isZero g) ONNone (onBind (gstep a (m p)) (fun (b : N) => fN ON b (fun (c : N) => r c (succ p) (pred g))))) n a p gas
+def engine : N -> BS -> ON := fun (arg : N) (bytes : BS) => fBS ON bytes (fun (code : BS) =>
+  onBind (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v)))
+
+# ---------------------------------------------------------------------------
+# KService.
+def Acc : Type := %type
+def acc : N -> N -> Acc := %ctor
+def AccRec : forall (C : Acc -> Type), (forall (epoch : N) (fuel : N), C (acc epoch fuel)) -> forall (x : Acc), C x := %rec
+def Acc_epoch : Acc -> N := AccRec (fun (x : Acc) => N) (fun (epoch : N) (fuel : N) => epoch)
+def Acc_fuel : Acc -> N := AccRec (fun (x : Acc) => N) (fun (epoch : N) (fuel : N) => fuel)
+def fAcc : forall (R : Type), Acc -> (Acc -> R) -> R := fun (R : Type) (v : Acc) =>
+  AccRec (fun (z : Acc) => (Acc -> R) -> R)
+    (fun (x0 : N) (x1 : N) (k : Acc -> R) => fN R x0 (fun (y0 : N) => fN R x1 (fun (y1 : N) => k (acc y0 y1)))) v
+def Req : Type := %type
+def req : N -> N -> N -> BS -> Bit -> Req := %ctor
+def ReqRec : forall (C : Req -> Type), (forall (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit), C (req owner epoch input code cancel)) -> forall (x : Req), C x := %rec
+def Req_owner : Req -> N := ReqRec (fun (x : Req) => N) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => owner)
+def Req_epoch : Req -> N := ReqRec (fun (x : Req) => N) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => epoch)
+def Req_input : Req -> N := ReqRec (fun (x : Req) => N) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => input)
+def Req_code : Req -> BS := ReqRec (fun (x : Req) => BS) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => code)
+def Req_cancel : Req -> Bit := ReqRec (fun (x : Req) => Bit) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => cancel)
+def fReq : forall (R : Type), Req -> (Req -> R) -> R := fun (R : Type) (v : Req) =>
+  ReqRec (fun (z : Req) => (Req -> R) -> R)
+    (fun (x0 : N) (x1 : N) (x2 : N) (x3 : BS) (x4 : Bit) (k : Req -> R) => fN R x0 (fun (y0 : N) => fN R x1 (fun (y1 : N) => fN R x2 (fun (y2 : N) => fBS R x3 (fun (y3 : BS) => fBit R x4 (fun (y4 : Bit) => k (req y0 y1 y2 y3 y4))))))) v
+def Resp : Type := %type
+def rejected : Resp := %ctor
+def cancelled : Resp := %ctor
+def invalid : Resp := %ctor
+def result : N -> Resp := %ctor
+def RespRec : forall (C : Resp -> Type), C rejected -> C cancelled -> C invalid -> (forall (value : N), C (result value)) -> forall (x : Resp), C x := %rec
+def fResp : forall (R : Type), Resp -> (Resp -> R) -> R := fun (R : Type) (v : Resp) =>
+  RespRec (fun (z : Resp) => (Resp -> R) -> R)
+    (fun (k : Resp -> R) => k rejected)
+    (fun (k : Resp -> R) => k cancelled)
+    (fun (k : Resp -> R) => k invalid)
+    (fun (x0 : N) (k : Resp -> R) => fN R x0 (fun (y0 : N) => k (result y0))) v
+def RA : Type := %type
+def ra : Resp -> Acc -> RA := %ctor
+def RARec : forall (C : RA -> Type), (forall (r : Resp) (a : Acc), C (ra r a)) -> forall (x : RA), C x := %rec
+def RA_r : RA -> Resp := RARec (fun (x : RA) => Resp) (fun (r : Resp) (a : Acc) => r)
+def RA_a : RA -> Acc := RARec (fun (x : RA) => Acc) (fun (r : Resp) (a : Acc) => a)
+def fRA : forall (R : Type), RA -> (RA -> R) -> R := fun (R : Type) (v : RA) =>
+  RARec (fun (z : RA) => (RA -> R) -> R)
+    (fun (x0 : Resp) (x1 : Acc) (k : RA -> R) => fResp R x0 (fun (y0 : Resp) => fAcc R x1 (fun (y1 : Acc) => k (ra y0 y1)))) v
+def RBk : Type := %type
+def rbk : Resp -> (N -> Acc) -> RBk := %ctor
+def RBkRec : forall (C : RBk -> Type), (forall (r : Resp) (s : (N -> Acc)), C (rbk r s)) -> forall (x : RBk), C x := %rec
+def RBk_r : RBk -> Resp := RBkRec (fun (x : RBk) => Resp) (fun (r : Resp) (s : (N -> Acc)) => r)
+def RBk_s : RBk -> (N -> Acc) := RBkRec (fun (x : RBk) => (N -> Acc)) (fun (r : Resp) (s : (N -> Acc)) => s)
+def fRBk : forall (R : Type), RBk -> (RBk -> R) -> R := fun (R : Type) (v : RBk) =>
+  RBkRec (fun (z : RBk) => (RBk -> R) -> R)
+    (fun (x0 : Resp) (x1 : (N -> Acc)) (k : RBk -> R) => fResp R x0 (fun (y0 : Resp) => (fun (y1 : (N -> Acc)) => k (rbk y0 y1)) x1)) v
+# Charge the full submitted length even if an illegal instruction is seen.
+def dispatch : (N -> BS -> ON) -> Acc -> Req -> RA := fun (vm : N -> BS -> ON) (a0 : Acc) (q0 : Req) =>
+  fAcc RA a0 (fun (a : Acc) => fReq RA q0 (fun (q : Req) => fN RA (bsLen (Req_code q)) (fun (len : N) =>
+  pick RA (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a))) (ra rejected a)
+    (pick RA (Req_cancel q) (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
+      (pick RA (orB (nlt k256 len) (nlt (Acc_fuel a) len)) (ra rejected a)
+        (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q)))
+          (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len))))))))
+def applyOne : (N -> BS -> ON) -> (N -> Acc) -> Req -> RBk := fun (vm : N -> BS -> ON) (s : N -> Acc) (q0 : Req) =>
+  fReq RBk q0 (fun (q : Req) => fRA RBk (dispatch vm (s (Req_owner q)) q) (fun (out : RA) =>
+    rbk (RA_r out) (fun (i : N) => pick Acc (eqN i (Req_owner q)) (RA_a out) (s i))))
+
+# ---------------------------------------------------------------------------
+# KServiceWire.
+def ONB : Type := %type
+def ONBNone : ONB := %ctor
+def ONBSome : N -> BS -> ONB := %ctor
+def ONBRec : forall (C : ONB -> Type), C ONBNone -> (forall (n : N) (t : BS), C (ONBSome n t)) -> forall (x : ONB), C x := %rec
+def fONB : forall (R : Type), ONB -> (ONB -> R) -> R := fun (R : Type) (v : ONB) =>
+  ONBRec (fun (z : ONB) => (ONB -> R) -> R)
+    (fun (k : ONB -> R) => k ONBNone)
+    (fun (x0 : N) (x1 : BS) (k : ONB -> R) => fN R x0 (fun (y0 : N) => fBS R x1 (fun (y1 : BS) => k (ONBSome y0 y1)))) v
+def OReq : Type := %type
+def OReqNone : OReq := %ctor
+def OReqSome : Req -> OReq := %ctor
+def OReqRec : forall (C : OReq -> Type), C OReqNone -> (forall (q : Req), C (OReqSome q)) -> forall (x : OReq), C x := %rec
+def fOReq : forall (R : Type), OReq -> (OReq -> R) -> R := fun (R : Type) (v : OReq) =>
+  OReqRec (fun (z : OReq) => (OReq -> R) -> R)
+    (fun (k : OReq -> R) => k OReqNone)
+    (fun (x0 : Req) (k : OReq -> R) => fReq R x0 (fun (y0 : Req) => k (OReqSome y0))) v
+# put w n tail = ofNat n :: put (w-1) (n/256) tail
+def putW : Nat -> N -> BS -> BS := natRec (fun (x : Nat) => N -> BS -> BS) (fun (n : N) (t : BS) => t)
+  (fun (w : Nat) (r : N -> BS -> BS) (n : N) (t : BS) => fN BS n (fun (v : N) => bsCons (lowK eight v) (r (shrK eight v) t)))
+# get w bytes: some (little-endian value, rest), or none if too short.
+def getW : Nat -> BS -> ONB := natRec (fun (x : Nat) => BS -> ONB) (fun (b : BS) => ONBSome nz b)
+  (fun (w : Nat) (r : BS -> ONB) (b : BS) =>
+    UCRec (fun (u : UC) => ONB) ONBNone (fun (h : N) (t : BS) =>
+      ONBRec (fun (x : ONB) => ONB) ONBNone (fun (n : N) (tl : BS) => fN ONB n (fun (v : N) => ONBSome (nadd h (shlK eight v)) tl)) (r t)) (uncons b))
+def wireEncode : Req -> BS := fun (q0 : Req) => fReq BS q0 (fun (q : Req) =>
+  putW eight (Req_epoch q) (bsCons (pick N (Req_cancel q) k1 nz) (bsCons (Req_input q) (putW two (bsLen (Req_code q)) (Req_code q)))))
+# exactSize size code is `code.length = size`.
+def wireDecode : N -> BS -> OReq := fun (owner : N) (packet : BS) =>
+  ONBRec (fun (x : ONB) => OReq) OReqNone (fun (epoch : N) (r0 : BS) =>
+    UCRec (fun (l : UC) => OReq) OReqNone (fun (flag : N) (r1 : BS) =>
+      UCRec (fun (l : UC) => OReq) OReqNone (fun (input : N) (rest : BS) =>
+        ONBRec (fun (x : ONB) => OReq) OReqNone (fun (size0 : N) (code : BS) => fN OReq size0 (fun (size : N) => fN OReq flag (fun (fl : N) =>
+          pick OReq (andB (nle fl k1) (nle size k256))
+            (pick OReq (eqN (bsLen code) size) (OReqSome (req owner epoch input code (neq fl k1))) OReqNone) OReqNone)))
+          (getW two rest)) (uncons r1)) (uncons r0)) (getW eight packet)
+
+# ---------------------------------------------------------------------------
+# KServiceSession and KServiceAdmission.
+def Frame : Type := %type
+def frameMk : N -> BS -> Frame := %ctor
+def FrameRec : forall (C : Frame -> Type), (forall (owner : N) (packet : BS), C (frameMk owner packet)) -> forall (x : Frame), C x := %rec
+def Frame_owner : Frame -> N := FrameRec (fun (x : Frame) => N) (fun (owner : N) (packet : BS) => owner)
+def Frame_packet : Frame -> BS := FrameRec (fun (x : Frame) => BS) (fun (owner : N) (packet : BS) => packet)
+def fFrame : forall (R : Type), Frame -> (Frame -> R) -> R := fun (R : Type) (v : Frame) =>
+  FrameRec (fun (z : Frame) => (Frame -> R) -> R)
+    (fun (x0 : N) (x1 : BS) (k : Frame -> R) => fN R x0 (fun (y0 : N) => fBS R x1 (fun (y1 : BS) => k (frameMk y0 y1)))) v
+def frameDecode : Frame -> OReq := fun (f0 : Frame) => fFrame OReq f0 (fun (f : Frame) => wireDecode (Frame_owner f) (Frame_packet f))
+def frame : Req -> Frame := fun (q0 : Req) => fReq Frame q0 (fun (q : Req) => frameMk (Req_owner q) (wireEncode q))
+def Cred : Type := %type
+def cred : N -> (N -> N) -> Cred := %ctor
+def CredRec : forall (C : Cred -> Type), (forall (slots : N) (tenant : (N -> N)), C (cred slots tenant)) -> forall (x : Cred), C x := %rec
+def Cred_slots : Cred -> N := CredRec (fun (x : Cred) => N) (fun (slots : N) (tenant : (N -> N)) => slots)
+def Cred_tenant : Cred -> (N -> N) := CredRec (fun (x : Cred) => (N -> N)) (fun (slots : N) (tenant : (N -> N)) => tenant)
+def fCred : forall (R : Type), Cred -> (Cred -> R) -> R := fun (R : Type) (v : Cred) =>
+  CredRec (fun (z : Cred) => (Cred -> R) -> R)
+    (fun (x0 : N) (x1 : (N -> N)) (k : Cred -> R) => fN R x0 (fun (y0 : N) => (fun (y1 : (N -> N)) => k (cred y0 y1)) x1)) v
+def OCred : Type := %type
+def OCredNone : OCred := %ctor
+def OCredSome : Cred -> OCred := %ctor
+def OCredRec : forall (C : OCred -> Type), C OCredNone -> (forall (c : Cred), C (OCredSome c)) -> forall (x : OCred), C x := %rec
+def fOCred : forall (R : Type), OCred -> (OCred -> R) -> R := fun (R : Type) (v : OCred) =>
+  OCredRec (fun (z : OCred) => (OCred -> R) -> R)
+    (fun (k : OCred -> R) => k OCredNone)
+    (fun (x0 : Cred) (k : OCred -> R) => fCred R x0 (fun (y0 : Cred) => k (OCredSome y0))) v
+def reserve : Cred -> N -> OCred := fun (c0 : Cred) (i0 : N) => fCred OCred c0 (fun (c : Cred) => fN OCred i0 (fun (i : N) =>
+  fN OCred (Cred_tenant c i) (fun (ti : N) =>
+  pick OCred (orB (isZ (Cred_slots c)) (isZ ti)) OCredNone
+    (OCredSome (cred (nsubV (Cred_slots c) k1) (fun (j : N) => pick N (eqN j i) (nsubV (Cred_tenant c j) k1) (Cred_tenant c j)))))))
+
+# ---------------------------------------------------------------------------
+# KServicePump.
+def State : Type := %type
+def state : N -> N -> N -> Acc -> Acc -> State := %ctor
+def StateRec : forall (C : State -> Type), (forall (slots : N) (aSlots : N) (bSlots : N) (a : Acc) (b : Acc), C (state slots aSlots bSlots a b)) -> forall (x : State), C x := %rec
+def State_slots : State -> N := StateRec (fun (x : State) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (a : Acc) (b : Acc) => slots)
+def State_aSlots : State -> N := StateRec (fun (x : State) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (a : Acc) (b : Acc) => aSlots)
+def State_bSlots : State -> N := StateRec (fun (x : State) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (a : Acc) (b : Acc) => bSlots)
+def State_a : State -> Acc := StateRec (fun (x : State) => Acc) (fun (slots : N) (aSlots : N) (bSlots : N) (a : Acc) (b : Acc) => a)
+def State_b : State -> Acc := StateRec (fun (x : State) => Acc) (fun (slots : N) (aSlots : N) (bSlots : N) (a : Acc) (b : Acc) => b)
+def fState : forall (R : Type), State -> (State -> R) -> R := fun (R : Type) (v : State) =>
+  StateRec (fun (z : State) => (State -> R) -> R)
+    (fun (x0 : N) (x1 : N) (x2 : N) (x3 : Acc) (x4 : Acc) (k : State -> R) => fN R x0 (fun (y0 : N) => fN R x1 (fun (y1 : N) => fN R x2 (fun (y2 : N) => fAcc R x3 (fun (y3 : Acc) => fAcc R x4 (fun (y4 : Acc) => k (state y0 y1 y2 y3 y4))))))) v
+def RS : Type := %type
+def rs : Resp -> State -> RS := %ctor
+def RSRec : forall (C : RS -> Type), (forall (r : Resp) (s : State), C (rs r s)) -> forall (x : RS), C x := %rec
+def RS_r : RS -> Resp := RSRec (fun (x : RS) => Resp) (fun (r : Resp) (s : State) => r)
+def RS_s : RS -> State := RSRec (fun (x : RS) => State) (fun (r : Resp) (s : State) => s)
+def fRS : forall (R : Type), RS -> (RS -> R) -> R := fun (R : Type) (v : RS) =>
+  RSRec (fun (z : RS) => (RS -> R) -> R)
+    (fun (x0 : Resp) (x1 : State) (k : RS -> R) => fResp R x0 (fun (y0 : Resp) => fState R x1 (fun (y1 : State) => k (rs y0 y1)))) v
+def ORS : Type := %type
+def ORSNone : ORS := %ctor
+def ORSSome : RS -> ORS := %ctor
+def ORSRec : forall (C : ORS -> Type), C ORSNone -> (forall (p : RS), C (ORSSome p)) -> forall (x : ORS), C x := %rec
+def fORS : forall (R : Type), ORS -> (ORS -> R) -> R := fun (R : Type) (v : ORS) =>
+  ORSRec (fun (z : ORS) => (ORS -> R) -> R)
+    (fun (k : ORS -> R) => k ORSNone)
+    (fun (x0 : RS) (k : ORS -> R) => fRS R x0 (fun (y0 : RS) => k (ORSSome y0))) v
+def bank : State -> N -> Acc := fun (s : State) (i0 : N) => fN Acc i0 (fun (i : N) =>
+  pick Acc (neq i nz) (State_a s) (pick Acc (neq i k1) (State_b s) (acc nz nz)))
+def credits : State -> Cred := fun (s : State) =>
+  cred (State_slots s) (fun (i0 : N) => fN N i0 (fun (i : N) => pick N (neq i nz) (State_aSlots s) (pick N (neq i k1) (State_bSlots s) nz)))
+def serve : (N -> Acc) -> Frame -> RBk := fun (s : N -> Acc) (f : Frame) =>
+  OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (q : Req) => applyOne engine s q) (frameDecode f)
+def poll : State -> Frame -> ORS := fun (s0 : State) (f0 : Frame) => fState ORS s0 (fun (s : State) => fFrame ORS f0 (fun (f : Frame) =>
+  OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) =>
+    RBkRec (fun (x : RBk) => ORS) (fun (r : Resp) (t : N -> Acc) =>
+      fState ORS (state (Cred_slots c) (Cred_tenant c nz) (Cred_tenant c k1) (t nz) (t k1)) (fun (u : State) => ORSSome (rs r u)))
+      (serve (bank s) f)) (reserve (credits s) (Frame_owner f))))
+def FL : Type := %type
+def flNil : FL := %ctor
+def flCons : Frame -> FL -> FL := %ctor
+def FLRec : forall (C : FL -> Type), C flNil -> (forall (f : Frame) (t : FL), C t -> C (flCons f t)) -> forall (x : FL), C x := %rec
+def Out : Type := %type
+def outNil : Out := %ctor
+def outCons : N -> Resp -> Out -> Out := %ctor
+def OutRec : forall (C : Out -> Type), C outNil -> (forall (i : N) (r : Resp) (t : Out), C t -> C (outCons i r t)) -> forall (x : Out), C x := %rec
+def Drv : Type := %type
+def drv : Out -> State -> FL -> Drv := %ctor
+def DrvRec : forall (C : Drv -> Type), (forall (out : Out) (st : State) (rest : FL), C (drv out st rest)) -> forall (x : Drv), C x := %rec
+def Drv_out : Drv -> Out := DrvRec (fun (x : Drv) => Out) (fun (out : Out) (st : State) (rest : FL) => out)
+def Drv_st : Drv -> State := DrvRec (fun (x : Drv) => State) (fun (out : Out) (st : State) (rest : FL) => st)
+def Drv_rest : Drv -> FL := DrvRec (fun (x : Drv) => FL) (fun (out : Out) (st : State) (rest : FL) => rest)
+def drvCons : N -> Resp -> Drv -> Drv := fun (i : N) (r : Resp) (d : Drv) => DrvRec (fun (x : Drv) => Drv) (fun (out : Out) (st : State) (rest : FL) => drv (outCons i r out) st rest) d
+def drive : State -> FL -> Drv := fun (s : State) (fs : FL) =>
+  FLRec (fun (x : FL) => State -> Drv) (fun (s : State) => drv outNil s flNil)
+    (fun (f0 : Frame) (t : FL) (r : State -> Drv) (s0 : State) => fState Drv s0 (fun (s : State) => fFrame Drv f0 (fun (f : Frame) =>
+      ORSRec (fun (x : ORS) => Drv) (drv outNil s (flCons f t))
+        (fun (p : RS) => RSRec (fun (x : RS) => Drv) (fun (resp : Resp) (u : State) => drvCons (Frame_owner f) resp (r u)) p) (poll s f)))) fs s
+
+# ---------------------------------------------------------------------------
+# KServiceArbiter.
+def OBS : Type := %type
+def OBSNone : OBS := %ctor
+def OBSSome : BS -> OBS := %ctor
+def OBSRec : forall (C : OBS -> Type), C OBSNone -> (forall (b : BS), C (OBSSome b)) -> forall (x : OBS), C x := %rec
+def fOBS : forall (R : Type), OBS -> (OBS -> R) -> R := fun (R : Type) (v : OBS) =>
+  OBSRec (fun (z : OBS) => (OBS -> R) -> R)
+    (fun (k : OBS -> R) => k OBSNone)
+    (fun (x0 : BS) (k : OBS -> R) => fBS R x0 (fun (y0 : BS) => k (OBSSome y0))) v
+def Deliv : Type := %type
+def deliv : Bit -> Resp -> State -> Deliv := %ctor
+def DelivRec : forall (C : Deliv -> Type), (forall (channel : Bit) (reply : Resp) (state : State), C (deliv channel reply state)) -> forall (x : Deliv), C x := %rec
+def Deliv_channel : Deliv -> Bit := DelivRec (fun (x : Deliv) => Bit) (fun (channel : Bit) (reply : Resp) (state : State) => channel)
+def Deliv_reply : Deliv -> Resp := DelivRec (fun (x : Deliv) => Resp) (fun (channel : Bit) (reply : Resp) (state : State) => reply)
+def Deliv_state : Deliv -> State := DelivRec (fun (x : Deliv) => State) (fun (channel : Bit) (reply : Resp) (state : State) => state)
+def fDeliv : forall (R : Type), Deliv -> (Deliv -> R) -> R := fun (R : Type) (v : Deliv) =>
+  DelivRec (fun (z : Deliv) => (Deliv -> R) -> R)
+    (fun (x0 : Bit) (x1 : Resp) (x2 : State) (k : Deliv -> R) => fBit R x0 (fun (y0 : Bit) => fResp R x1 (fun (y1 : Resp) => fState R x2 (fun (y2 : State) => k (deliv y0 y1 y2))))) v
+def ODeliv : Type := %type
+def ODelivNone : ODeliv := %ctor
+def ODelivSome : Deliv -> ODeliv := %ctor
+def ODelivRec : forall (C : ODeliv -> Type), C ODelivNone -> (forall (d : Deliv), C (ODelivSome d)) -> forall (x : ODeliv), C x := %rec
+def fODeliv : forall (R : Type), ODeliv -> (ODeliv -> R) -> R := fun (R : Type) (v : ODeliv) =>
+  ODelivRec (fun (z : ODeliv) => (ODeliv -> R) -> R)
+    (fun (k : ODeliv -> R) => k ODelivNone)
+    (fun (x0 : Deliv) (k : ODeliv -> R) => fDeliv R x0 (fun (y0 : Deliv) => k (ODelivSome y0))) v
+def Ctl : Type := %type
+def ctl : State -> Bit -> Ctl := %ctor
+def CtlRec : forall (C : Ctl -> Type), (forall (state : State) (turn : Bit), C (ctl state turn)) -> forall (x : Ctl), C x := %rec
+def Ctl_state : Ctl -> State := CtlRec (fun (x : Ctl) => State) (fun (state : State) (turn : Bit) => state)
+def Ctl_turn : Ctl -> Bit := CtlRec (fun (x : Ctl) => Bit) (fun (state : State) (turn : Bit) => turn)
+def fCtl : forall (R : Type), Ctl -> (Ctl -> R) -> R := fun (R : Type) (v : Ctl) =>
+  CtlRec (fun (z : Ctl) => (Ctl -> R) -> R)
+    (fun (x0 : State) (x1 : Bit) (k : Ctl -> R) => fState R x0 (fun (y0 : State) => fBit R x1 (fun (y1 : Bit) => k (ctl y0 y1)))) v
+def Tk : Type := %type
+def tk : Bit -> Resp -> Ctl -> Tk := %ctor
+def TkRec : forall (C : Tk -> Type), (forall (i : Bit) (r : Resp) (c : Ctl), C (tk i r c)) -> forall (x : Tk), C x := %rec
+def Tk_i : Tk -> Bit := TkRec (fun (x : Tk) => Bit) (fun (i : Bit) (r : Resp) (c : Ctl) => i)
+def Tk_r : Tk -> Resp := TkRec (fun (x : Tk) => Resp) (fun (i : Bit) (r : Resp) (c : Ctl) => r)
+def Tk_c : Tk -> Ctl := TkRec (fun (x : Tk) => Ctl) (fun (i : Bit) (r : Resp) (c : Ctl) => c)
+def fTk : forall (R : Type), Tk -> (Tk -> R) -> R := fun (R : Type) (v : Tk) =>
+  TkRec (fun (z : Tk) => (Tk -> R) -> R)
+    (fun (x0 : Bit) (x1 : Resp) (x2 : Ctl) (k : Tk -> R) => fBit R x0 (fun (y0 : Bit) => fResp R x1 (fun (y1 : Resp) => fCtl R x2 (fun (y2 : Ctl) => k (tk y0 y1 y2))))) v
+def OTk : Type := %type
+def OTkNone : OTk := %ctor
+def OTkSome : Tk -> OTk := %ctor
+def OTkRec : forall (C : OTk -> Type), C OTkNone -> (forall (t : Tk), C (OTkSome t)) -> forall (x : OTk), C x := %rec
+def fOTk : forall (R : Type), OTk -> (OTk -> R) -> R := fun (R : Type) (v : OTk) =>
+  OTkRec (fun (z : OTk) => (OTk -> R) -> R)
+    (fun (k : OTk -> R) => k OTkNone)
+    (fun (x0 : Tk) (k : OTk -> R) => fTk R x0 (fun (y0 : Tk) => k (OTkSome y0))) v
+def attempt : State -> (Bit -> OBS) -> Bit -> ORS := fun (s : State) (m : Bit -> OBS) (i : Bit) =>
+  OBSRec (fun (x : OBS) => ORS) ORSNone (fun (bytes : BS) => poll s (frameMk (bitNat i) bytes)) (m i)
+def select : State -> (Bit -> OBS) -> Bit -> ODeliv := fun (s0 : State) (m : Bit -> OBS) (t0 : Bit) =>
+  fState ODeliv s0 (fun (s : State) => fBit ODeliv t0 (fun (turn : Bit) =>
+  ORSRec (fun (x : ORS) => ODeliv)
+    (ORSRec (fun (x : ORS) => ODeliv) ODelivNone (fun (p : RS) => RSRec (fun (x : RS) => ODeliv) (fun (r : Resp) (u : State) => ODelivSome (deliv (notB turn) r u)) p) (attempt s m (notB turn)))
+    (fun (p : RS) => RSRec (fun (x : RS) => ODeliv) (fun (r : Resp) (u : State) => ODelivSome (deliv turn r u)) p) (attempt s m turn)))
+def tick : Ctl -> (Bit -> OBS) -> OTk := fun (c0 : Ctl) (m : Bit -> OBS) => fCtl OTk c0 (fun (c : Ctl) =>
+  ODelivRec (fun (x : ODeliv) => OTk) OTkNone
+    (fun (d0 : Deliv) => fDeliv OTk d0 (fun (d : Deliv) => OTkSome (tk (Deliv_channel d) (Deliv_reply d) (ctl (Deliv_state d) (notB (Deliv_channel d))))))
+    (select (Ctl_state c) m (Ctl_turn c)))
+
+# ---------------------------------------------------------------------------
+# KServiceABI.
+def Words : Type := %type
+def words : N -> N -> N -> N -> N -> N -> N -> Bit -> Words := %ctor
+def WordsRec : forall (C : Words -> Type), (forall (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit), C (words slots aSlots bSlots aEpoch aFuel bEpoch bFuel turn)) -> forall (x : Words), C x := %rec
+def Words_slots : Words -> N := WordsRec (fun (x : Words) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => slots)
+def Words_aSlots : Words -> N := WordsRec (fun (x : Words) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => aSlots)
+def Words_bSlots : Words -> N := WordsRec (fun (x : Words) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => bSlots)
+def Words_aEpoch : Words -> N := WordsRec (fun (x : Words) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => aEpoch)
+def Words_aFuel : Words -> N := WordsRec (fun (x : Words) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => aFuel)
+def Words_bEpoch : Words -> N := WordsRec (fun (x : Words) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => bEpoch)
+def Words_bFuel : Words -> N := WordsRec (fun (x : Words) => N) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => bFuel)
+def Words_turn : Words -> Bit := WordsRec (fun (x : Words) => Bit) (fun (slots : N) (aSlots : N) (bSlots : N) (aEpoch : N) (aFuel : N) (bEpoch : N) (bFuel : N) (turn : Bit) => turn)
+def fWords : forall (R : Type), Words -> (Words -> R) -> R := fun (R : Type) (v : Words) =>
+  WordsRec (fun (z : Words) => (Words -> R) -> R)
+    (fun (x0 : N) (x1 : N) (x2 : N) (x3 : N) (x4 : N) (x5 : N) (x6 : N) (x7 : Bit) (k : Words -> R) => fN R x0 (fun (y0 : N) => fN R x1 (fun (y1 : N) => fN R x2 (fun (y2 : N) => fN R x3 (fun (y3 : N) => fN R x4 (fun (y4 : N) => fN R x5 (fun (y5 : N) => fN R x6 (fun (y6 : N) => fBit R x7 (fun (y7 : Bit) => k (words y0 y1 y2 y3 y4 y5 y6 y7)))))))))) v
+def Reply : Type := %type
+def reply : N -> N -> Reply := %ctor
+def ReplyRec : forall (C : Reply -> Type), (forall (tag : N) (val : N), C (reply tag val)) -> forall (x : Reply), C x := %rec
+def Reply_tag : Reply -> N := ReplyRec (fun (x : Reply) => N) (fun (tag : N) (val : N) => tag)
+def Reply_val : Reply -> N := ReplyRec (fun (x : Reply) => N) (fun (tag : N) (val : N) => val)
+def fReply : forall (R : Type), Reply -> (Reply -> R) -> R := fun (R : Type) (v : Reply) =>
+  ReplyRec (fun (z : Reply) => (Reply -> R) -> R)
+    (fun (x0 : N) (x1 : N) (k : Reply -> R) => fN R x0 (fun (y0 : N) => fN R x1 (fun (y1 : N) => k (reply y0 y1)))) v
+def OResp : Type := %type
+def ORespNone : OResp := %ctor
+def ORespSome : Resp -> OResp := %ctor
+def ORespRec : forall (C : OResp -> Type), C ORespNone -> (forall (r : Resp), C (ORespSome r)) -> forall (x : OResp), C x := %rec
+def fOResp : forall (R : Type), OResp -> (OResp -> R) -> R := fun (R : Type) (v : OResp) =>
+  ORespRec (fun (z : OResp) => (OResp -> R) -> R)
+    (fun (k : OResp -> R) => k ORespNone)
+    (fun (x0 : Resp) (k : OResp -> R) => fResp R x0 (fun (y0 : Resp) => k (ORespSome y0))) v
+def unpack : Words -> Ctl := fun (w0 : Words) => fWords Ctl w0 (fun (w : Words) =>
+  ctl (state (Words_slots w) (Words_aSlots w) (Words_bSlots w) (acc (Words_aEpoch w) (Words_aFuel w)) (acc (Words_bEpoch w) (Words_bFuel w))) (Words_turn w))
+def pack : Ctl -> Words := fun (c0 : Ctl) => fCtl Words c0 (fun (c : Ctl) => (fun (s : State) =>
+  words (wordOf (State_slots s)) (wordOf (State_aSlots s)) (wordOf (State_bSlots s)) (wordOf (Acc_epoch (State_a s)))
+    (wordOf (Acc_fuel (State_a s))) (wordOf (Acc_epoch (State_b s))) (wordOf (Acc_fuel (State_b s))) (Ctl_turn c)) (Ctl_state c))
+def abiEncode : Resp -> Reply := RespRec (fun (x : Resp) => Reply) (reply nz nz) (reply k1 nz) (reply k2 nz) (fun (v : N) => reply k3 v)
+def abiDecode : Reply -> OResp := fun (p0 : Reply) => fReply OResp p0 (fun (p : Reply) =>
+  pick OResp (neq (Reply_tag p) k3) (ORespSome (result (Reply_val p)))
+    (pick OResp (notB (neq (Reply_val p) nz)) ORespNone
+      (pick OResp (neq (Reply_tag p) nz) (ORespSome rejected)
+        (pick OResp (neq (Reply_tag p) k1) (ORespSome cancelled)
+          (pick OResp (neq (Reply_tag p) k2) (ORespSome invalid) ORespNone)))))
+def Input : Type := %type
+def overflow : Input := %ctor
+def packet : BS -> Input := %ctor
+def InputRec : forall (C : Input -> Type), C overflow -> (forall (bytes : BS), C (packet bytes)) -> forall (x : Input), C x := %rec
+def fInput : forall (R : Type), Input -> (Input -> R) -> R := fun (R : Type) (v : Input) =>
+  InputRec (fun (z : Input) => (Input -> R) -> R)
+    (fun (k : Input -> R) => k overflow)
+    (fun (x0 : BS) (k : Input -> R) => fBS R x0 (fun (y0 : BS) => k (packet y0))) v
+def inputBytes : Input -> BS := InputRec (fun (x : Input) => BS) bsNil (fun (b : BS) => b)
+# The proof field of Lean's Input.packet: bytes.length <= 268.
+def packetOk : BS -> Prop := fun (b : BS) => Holds (nle (bsLen b) k268)
+def OInput : Type := %type
+def OInputNone : OInput := %ctor
+def OInputSome : Input -> OInput := %ctor
+def OInputRec : forall (C : OInput -> Type), C OInputNone -> (forall (x : Input), C (OInputSome x)) -> forall (x : OInput), C x := %rec
+def fOInput : forall (R : Type), OInput -> (OInput -> R) -> R := fun (R : Type) (v : OInput) =>
+  OInputRec (fun (z : OInput) => (OInput -> R) -> R)
+    (fun (k : OInput -> R) => k OInputNone)
+    (fun (x0 : Input) (k : OInput -> R) => fInput R x0 (fun (y0 : Input) => k (OInputSome y0))) v
+def Adv : Type := %type
+def adv : Bit -> Reply -> Words -> Adv := %ctor
+def AdvRec : forall (C : Adv -> Type), (forall (i : Bit) (p : Reply) (w : Words), C (adv i p w)) -> forall (x : Adv), C x := %rec
+def Adv_i : Adv -> Bit := AdvRec (fun (x : Adv) => Bit) (fun (i : Bit) (p : Reply) (w : Words) => i)
+def Adv_p : Adv -> Reply := AdvRec (fun (x : Adv) => Reply) (fun (i : Bit) (p : Reply) (w : Words) => p)
+def Adv_w : Adv -> Words := AdvRec (fun (x : Adv) => Words) (fun (i : Bit) (p : Reply) (w : Words) => w)
+def fAdv : forall (R : Type), Adv -> (Adv -> R) -> R := fun (R : Type) (v : Adv) =>
+  AdvRec (fun (z : Adv) => (Adv -> R) -> R)
+    (fun (x0 : Bit) (x1 : Reply) (x2 : Words) (k : Adv -> R) => fBit R x0 (fun (y0 : Bit) => fReply R x1 (fun (y1 : Reply) => fWords R x2 (fun (y2 : Words) => k (adv y0 y1 y2))))) v
+def OAdv : Type := %type
+def OAdvNone : OAdv := %ctor
+def OAdvSome : Adv -> OAdv := %ctor
+def OAdvRec : forall (C : OAdv -> Type), C OAdvNone -> (forall (a : Adv), C (OAdvSome a)) -> forall (x : OAdv), C x := %rec
+def fOAdv : forall (R : Type), OAdv -> (OAdv -> R) -> R := fun (R : Type) (v : OAdv) =>
+  OAdvRec (fun (z : OAdv) => (OAdv -> R) -> R)
+    (fun (k : OAdv -> R) => k OAdvNone)
+    (fun (x0 : Adv) (k : OAdv -> R) => fAdv R x0 (fun (y0 : Adv) => k (OAdvSome y0))) v
+def mail : (Bit -> OInput) -> Bit -> OBS := fun (m : Bit -> OInput) (i : Bit) =>
+  OInputRec (fun (x : OInput) => OBS) OBSNone (fun (x : Input) => OBSSome (inputBytes x)) (m i)
+def advance : Words -> (Bit -> OInput) -> OAdv := fun (w : Words) (m : Bit -> OInput) =>
+  OTkRec (fun (x : OTk) => OAdv) OAdvNone (fun (t0 : Tk) => fTk OAdv t0 (fun (t : Tk) => OAdvSome (adv (Tk_i t) (abiEncode (Tk_r t)) (pack (Tk_c t))))) (tick (unpack w) (mail m))
+
+# ---------------------------------------------------------------------------
+# KServiceMailbox.
+def Slot : Type := %type
+def sEmpty : Slot := %ctor
+def sPending : Input -> Slot := %ctor
+def sReady : Reply -> Slot := %ctor
+def SlotRec : forall (C : Slot -> Type), C sEmpty -> (forall (x : Input), C (sPending x)) -> (forall (p : Reply), C (sReady p)) -> forall (x : Slot), C x := %rec
+def fSlot : forall (R : Type), Slot -> (Slot -> R) -> R := fun (R : Type) (v : Slot) =>
+  SlotRec (fun (z : Slot) => (Slot -> R) -> R)
+    (fun (k : Slot -> R) => k sEmpty)
+    (fun (x0 : Input) (k : Slot -> R) => fInput R x0 (fun (y0 : Input) => k (sPending y0)))
+    (fun (x0 : Reply) (k : Slot -> R) => fReply R x0 (fun (y0 : Reply) => k (sReady y0))) v
+def Dev : Type := %type
+def dev : Words -> Slot -> Slot -> Dev := %ctor
+def DevRec : forall (C : Dev -> Type), (forall (words : Words) (a : Slot) (b : Slot), C (dev words a b)) -> forall (x : Dev), C x := %rec
+def Dev_words : Dev -> Words := DevRec (fun (x : Dev) => Words) (fun (words : Words) (a : Slot) (b : Slot) => words)
+def Dev_a : Dev -> Slot := DevRec (fun (x : Dev) => Slot) (fun (words : Words) (a : Slot) (b : Slot) => a)
+def Dev_b : Dev -> Slot := DevRec (fun (x : Dev) => Slot) (fun (words : Words) (a : Slot) (b : Slot) => b)
+def fDev : forall (R : Type), Dev -> (Dev -> R) -> R := fun (R : Type) (v : Dev) =>
+  DevRec (fun (z : Dev) => (Dev -> R) -> R)
+    (fun (x0 : Words) (x1 : Slot) (x2 : Slot) (k : Dev -> R) => fWords R x0 (fun (y0 : Words) => fSlot R x1 (fun (y1 : Slot) => fSlot R x2 (fun (y2 : Slot) => k (dev y0 y1 y2))))) v
+def ODev : Type := %type
+def ODevNone : ODev := %ctor
+def ODevSome : Dev -> ODev := %ctor
+def ODevRec : forall (C : ODev -> Type), C ODevNone -> (forall (d : Dev), C (ODevSome d)) -> forall (x : ODev), C x := %rec
+def TR : Type := %type
+def tr : N -> Reply -> TR := %ctor
+def TRRec : forall (C : TR -> Type), (forall (t : N) (p : Reply), C (tr t p)) -> forall (x : TR), C x := %rec
+def TR_t : TR -> N := TRRec (fun (x : TR) => N) (fun (t : N) (p : Reply) => t)
+def TR_p : TR -> Reply := TRRec (fun (x : TR) => Reply) (fun (t : N) (p : Reply) => p)
+def fTR : forall (R : Type), TR -> (TR -> R) -> R := fun (R : Type) (v : TR) =>
+  TRRec (fun (z : TR) => (TR -> R) -> R)
+    (fun (x0 : N) (x1 : Reply) (k : TR -> R) => fN R x0 (fun (y0 : N) => fReply R x1 (fun (y1 : Reply) => k (tr y0 y1)))) v
+def OTR : Type := %type
+def OTRNone : OTR := %ctor
+def OTRSome : TR -> OTR := %ctor
+def OTRRec : forall (C : OTR -> Type), C OTRNone -> (forall (x : TR), C (OTRSome x)) -> forall (x : OTR), C x := %rec
+def slot : Dev -> Bit -> Slot := fun (d : Dev) (i : Bit) => pick Slot i (Dev_b d) (Dev_a d)
+def put : Dev -> Bit -> Slot -> Dev := fun (d0 : Dev) (i : Bit) (v : Slot) => fDev Dev d0 (fun (d : Dev) =>
+  pick Dev i (dev (Dev_words d) (Dev_a d) v) (dev (Dev_words d) v (Dev_b d)))
+def submit : Dev -> Bit -> Input -> ODev := fun (d0 : Dev) (i : Bit) (x : Input) => fDev ODev d0 (fun (d : Dev) =>
+  SlotRec (fun (s : Slot) => ODev) (ODevSome (put d i (sPending x))) (fun (y : Input) => ODevNone) (fun (p : Reply) => ODevNone) (slot d i))
+def inbox : Dev -> Bit -> OInput := fun (d : Dev) (i : Bit) =>
+  SlotRec (fun (s : Slot) => OInput) OInputNone (fun (x : Input) => OInputSome x) (fun (p : Reply) => OInputNone) (slot d i)
+def ticket : Dev -> Bit -> N := fun (d : Dev) (i : Bit) => pick N i (Words_bSlots (Dev_words d)) (Words_aSlots (Dev_words d))
+def read : Dev -> Bit -> OTR := fun (d0 : Dev) (i : Bit) => fDev OTR d0 (fun (d : Dev) =>
+  SlotRec (fun (s : Slot) => OTR) OTRNone (fun (x : Input) => OTRNone) (fun (p : Reply) => OTRSome (tr (ticket d i) p)) (slot d i))
+def ack : Dev -> Bit -> N -> ODev := fun (d0 : Dev) (i : Bit) (n : N) => fDev ODev d0 (fun (d : Dev) =>
+  OTRRec (fun (x : OTR) => ODev) ODevNone (fun (x : TR) => pick ODev (eqN n (TR_t x)) (ODevSome (put d i sEmpty)) ODevNone) (read d i))
+def service : Dev -> Dev := fun (d0 : Dev) => fDev Dev d0 (fun (d : Dev) =>
+  OAdvRec (fun (x : OAdv) => Dev) d (fun (a0 : Adv) => fAdv Dev a0 (fun (a : Adv) => put (dev (Adv_w a) (Dev_a d) (Dev_b d)) (Adv_i a) (sReady (Adv_p a)))) (advance (Dev_words d) (inbox d)))
+def Ev : Type := %type
+def offer : Bit -> Input -> Ev := %ctor
+def release : Bit -> N -> Ev := %ctor
+def evPoll : Ev := %ctor
+def EvRec : forall (C : Ev -> Type), (forall (i : Bit) (x : Input), C (offer i x)) -> (forall (i : Bit) (n : N), C (release i n)) -> C evPoll -> forall (x : Ev), C x := %rec
+def EL : Type := %type
+def elNil : EL := %ctor
+def elCons : Ev -> EL -> EL := %ctor
+def ELRec : forall (C : EL -> Type), C elNil -> (forall (e : Ev) (t : EL), C t -> C (elCons e t)) -> forall (x : EL), C x := %rec
+def odevGetD : ODev -> Dev -> Dev := fun (o : ODev) (d : Dev) => ODevRec (fun (x : ODev) => Dev) d (fun (e : Dev) => e) o
+# A failed offer or release has no effect.
+def act : Dev -> Ev -> Dev := fun (d0 : Dev) (e : Ev) => fDev Dev d0 (fun (d : Dev) =>
+  EvRec (fun (x : Ev) => Dev) (fun (i : Bit) (x : Input) => odevGetD (submit d i x) d)
+    (fun (i : Bit) (n : N) => odevGetD (ack d i n) d) (service d) e)
+def foldAct : EL -> Dev -> Dev := ELRec (fun (x : EL) => Dev -> Dev) (fun (d : Dev) => d)
+  (fun (e : Ev) (t : EL) (r : Dev -> Dev) (d : Dev) => r (act d e))
+
+# ---------------------------------------------------------------------------
+# Equality deciders.
+def eqResp : Resp -> Resp -> Bit := fun (x y : Resp) =>
+  RespRec (fun (z : Resp) => Bit)
+    (RespRec (fun (z : Resp) => Bit) yes no no (fun (v : N) => no) y)
+    (RespRec (fun (z : Resp) => Bit) no yes no (fun (v : N) => no) y)
+    (RespRec (fun (z : Resp) => Bit) no no yes (fun (v : N) => no) y)
+    (fun (u : N) => RespRec (fun (z : Resp) => Bit) no no no (fun (v : N) => eqN u v) y) x
+def eqAcc : Acc -> Acc -> Bit := fun (x y : Acc) => andB (eqN (Acc_epoch x) (Acc_epoch y)) (eqN (Acc_fuel x) (Acc_fuel y))
+def eqState : State -> State -> Bit := fun (x0 y0 : State) => fState Bit x0 (fun (x : State) => fState Bit y0 (fun (y : State) =>
+  andB (neq (State_slots x) (State_slots y)) (andB (neq (State_aSlots x) (State_aSlots y)) (andB (neq (State_bSlots x) (State_bSlots y))
+    (andB (eqAcc (State_a x) (State_a y)) (eqAcc (State_b x) (State_b y)))))))
+def eqWords : Words -> Words -> Bit := fun (x0 y0 : Words) => fWords Bit x0 (fun (x : Words) => fWords Bit y0 (fun (y : Words) =>
+  andB (neq (Words_slots x) (Words_slots y)) (andB (neq (Words_aSlots x) (Words_aSlots y)) (andB (neq (Words_bSlots x) (Words_bSlots y))
+    (andB (neq (Words_aEpoch x) (Words_aEpoch y)) (andB (neq (Words_aFuel x) (Words_aFuel y)) (andB (neq (Words_bEpoch x) (Words_bEpoch y))
+      (andB (neq (Words_bFuel x) (Words_bFuel y)) (eqBit (Words_turn x) (Words_turn y))))))))))
+def eqReply : Reply -> Reply -> Bit := fun (x y : Reply) => andB (eqN (Reply_tag x) (Reply_tag y)) (eqN (Reply_val x) (Reply_val y))
+def OC : Type := %type
+def ocNil : OC := %ctor
+def ocCons : N -> Resp -> Out -> OC := %ctor
+def OCRec : forall (C : OC -> Type), C ocNil -> (forall (i : N) (r : Resp) (t : Out), C (ocCons i r t)) -> forall (x : OC), C x := %rec
+def outUncons : Out -> OC := OutRec (fun (l : Out) => OC) ocNil (fun (i : N) (r : Resp) (t : Out) (z : OC) => ocCons i r t)
+def eqOut : Out -> Out -> Bit := OutRec (fun (l : Out) => Out -> Bit)
+  (fun (k : Out) => OCRec (fun (u : OC) => Bit) yes (fun (i2 : N) (r2 : Resp) (t2 : Out) => no) (outUncons k))
+  (fun (i : N) (r : Resp) (t : Out) (h : Out -> Bit) (k : Out) =>
+    OCRec (fun (u : OC) => Bit) no (fun (i2 : N) (r2 : Resp) (t2 : Out) => andB (eqN i i2) (andB (eqResp r r2) (h t2))) (outUncons k))
+def flLen : FL -> N := FLRec (fun (l : FL) => N) nz (fun (f : Frame) (t : FL) (r : N) => nsucc r)
+def orsNone : ORS -> Bit := ORSRec (fun (x : ORS) => Bit) yes (fun (p : RS) => no)
+def orsResp : ORS -> Resp -> Bit := fun (o : ORS) (r : Resp) => ORSRec (fun (x : ORS) => Bit) no (fun (p : RS) => eqResp (RS_r p) r) o
+def otkNone : OTk -> Bit := OTkRec (fun (x : OTk) => Bit) yes (fun (t : Tk) => no)
+def otkIs : OTk -> Bit -> Resp -> Bit := fun (o : OTk) (i : Bit) (r : Resp) => OTkRec (fun (x : OTk) => Bit) no (fun (t0 : Tk) => fTk Bit t0 (fun (t : Tk) => andB (eqBit (Tk_i t) i) (eqResp (Tk_r t) r))) o
+def otkChan : OTk -> Bit -> Bit := fun (o : OTk) (i : Bit) => OTkRec (fun (x : OTk) => Bit) no (fun (t : Tk) => eqBit (Tk_i t) i) o
+def otkBind : OTk -> (Ctl -> OTk) -> OTk := fun (o : OTk) (k : Ctl -> OTk) => OTkRec (fun (x : OTk) => OTk) OTkNone (fun (t : Tk) => k (Tk_c t)) o
+def oadvIs : OAdv -> Bit -> Reply -> Words -> Bit := fun (o : OAdv) (i : Bit) (p : Reply) (w : Words) =>
+  OAdvRec (fun (x : OAdv) => Bit) no (fun (a0 : Adv) => fAdv Bit a0 (fun (a : Adv) => andB (eqBit (Adv_i a) i) (andB (eqReply (Adv_p a) p) (eqWords (Adv_w a) w)))) o
+def oadvBind : OAdv -> (Words -> OAdv) -> OAdv := fun (o : OAdv) (k : Words -> OAdv) => OAdvRec (fun (x : OAdv) => OAdv) OAdvNone (fun (a : Adv) => k (Adv_w a)) o
+def orespNone : OResp -> Bit := ORespRec (fun (x : OResp) => Bit) yes (fun (r : Resp) => no)
+def otrIs : OTR -> N -> Reply -> Bit := fun (o : OTR) (t : N) (p : Reply) => OTRRec (fun (x : OTR) => Bit) no (fun (x0 : TR) => fTR Bit x0 (fun (x : TR) => andB (eqN (TR_t x) t) (eqReply (TR_p x) p))) o
+def otrEq : OTR -> OTR -> Bit := fun (o q : OTR) => OTRRec (fun (x : OTR) => Bit) (OTRRec (fun (x : OTR) => Bit) yes (fun (x : TR) => no) q) (fun (x0 : TR) => fTR Bit x0 (fun (x : TR) => otrIs q (TR_t x) (TR_p x))) o
+def odevSome : ODev -> Bit := ODevRec (fun (x : ODev) => Bit) no (fun (d : Dev) => yes)
+
+# ---------------------------------------------------------------------------
+# Pump.lean witnesses.
+def initial : State := (state (n1 (n0 (n0 (n1 nz)))) (n1 (n0 (n1 nz))) (n0 (n0 (n1 nz))) (acc nz (n1 (n1 nz))) (acc nz (n1 nz)))
+def first : Frame := (frame (req nz nz (n1 (n0 (n0 (n1 (n0 (n1 nz)))))) (bsCons (n1 nz) bsNil) no))
+def sample : Drv := drive initial (flCons first (flCons (frame (req (n1 nz) nz nz (bsCons (n0 (n1 nz)) bsNil) no)) (flCons first (flCons (frameMk k1 bsNil) (flCons (frame (req nz (n1 nz) nz (bsCons (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) bsNil) no)) (flCons (frame (req nz (n0 (n1 nz)) (n1 (n1 (n1 nz))) (bsCons (n0 (n1 nz)) bsNil) no)) (flCons (frame (req (n1 nz) (n1 nz) nz bsNil yes)) (flCons (frame (req nz (n1 (n1 nz)) (n1 (n1 (n1 (n1 (n1 nz))))) bsNil no)) (flCons first (flCons first flNil))))))))))
+def sampleOut : Out := (outCons nz (result (n0 (n1 (n0 (n1 (n0 (n1 nz))))))) (outCons (n1 nz) (result (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))) (outCons nz rejected (outCons (n1 nz) rejected (outCons nz invalid (outCons nz (result (n0 (n1 (n1 nz)))) (outCons (n1 nz) cancelled (outCons nz (result (n1 (n1 (n1 (n1 (n1 nz)))))) outNil))))))))
+theorem pump_out : Holds (eqOut (Drv_out sample) sampleOut) by decide
+theorem pump_state : Holds (eqState (Drv_st sample) (state (n1 nz) nz (n1 nz) (acc (n0 (n0 (n1 nz))) nz) (acc (n0 (n1 nz)) nz))) by decide
+theorem pump_rest : Holds (neq (flLen (Drv_rest sample)) k2) by decide
+theorem pump_spent : Holds (orsNone (poll (Drv_st sample) first)) by decide
+theorem pump_unknown : Holds (orsNone (poll initial (frameMk k2 (Frame_packet first)))) by decide
+theorem pump_noslots : Holds (orsNone (poll (state nz (State_aSlots initial) (State_bSlots initial) (State_a initial) (State_b initial)) first)) by decide
+theorem pump_epoch_max : Holds (orsResp (poll (state (State_slots initial) (State_aSlots initial) (State_bSlots initial) (acc kMax k1) (State_b initial)) (frame (req nz (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) nz (bsCons (n1 nz) bsNil) no))) rejected) by decide
+def busy : Bit -> OBS := fun (i : Bit) => pick OBS i (OBSSome (Frame_packet first)) (OBSSome bsNil)
+def start : OTk := tick (ctl initial no) busy
+theorem arb_start : Holds (otkIs start no rejected) by decide
+theorem arb_next : Holds (otkIs (otkBind start (fun (c : Ctl) => tick c busy)) yes (result (n0 (n1 (n0 (n1 (n0 (n1 nz)))))))) by decide
+theorem arb_skip : Holds (otkChan (tick (ctl (state (State_slots initial) nz (State_bSlots initial) (State_a initial) (State_b initial)) no) busy) yes) by decide
+theorem arb_none : Holds (otkNone (tick (ctl (state nz (State_aSlots initial) (State_bSlots initial) (State_a initial) (State_b initial)) yes) busy)) by decide
+def wds : Words := (words (n0 (n1 nz)) (n1 nz) (n1 nz) nz (n1 (n1 nz)) nz (n1 nz) no)
+def boxes : Bit -> OInput := fun (i : Bit) => pick OInput i (OInputSome (packet (Frame_packet first))) (OInputSome overflow)
+theorem first_packet_ok : Holds (nle (bsLen (Frame_packet first)) k268) by decide
+def over : OAdv := advance wds boxes
+theorem abi_over : Holds (oadvIs over no (reply nz nz) (words (n1 nz) nz (n1 nz) nz (n1 (n1 nz)) nz (n1 nz) yes)) by decide
+theorem abi_next : Holds (oadvIs (oadvBind over (fun (x : Words) => advance x boxes)) yes (reply k3 (n0 (n1 (n0 (n1 (n0 (n1 nz))))))) (words nz nz nz nz (n1 (n1 nz)) (n1 nz) nz no)) by decide
+theorem abi_bad_val : Holds (orespNone (abiDecode (reply k2 (n0 (n1 (n0 (n1 (n0 (n1 nz))))))))) by decide
+theorem abi_bad_tag : Holds (orespNone (abiDecode (reply (n0 (n0 (n1 nz))) nz))) by decide
+def device : Dev := dev (words (n1 (n1 nz)) (n0 (n1 nz)) (n1 nz) nz (n1 (n1 nz)) nz (n1 nz) no) sEmpty sEmpty
+def reqIn : Input := packet (Frame_packet first)
+def stalled : Dev := foldAct (elCons (offer no reqIn) (elCons evPoll (elCons (offer no overflow) (elCons (release no nz) (elCons (offer yes reqIn) (elCons evPoll (elCons evPoll elNil))))))) device
+theorem mb_a : Holds (otrIs (read stalled no) k1 (reply k3 (n0 (n1 (n0 (n1 (n0 (n1 nz)))))))) by decide
+theorem mb_b : Holds (otrIs (read stalled yes) nz (reply k3 (n0 (n1 (n0 (n1 (n0 (n1 nz)))))))) by decide
+theorem mb_slots : Holds (neq (Words_slots (Dev_words stalled)) k1) by decide
+def renewed : Dev := foldAct (elCons (release no k1) (elCons (offer no reqIn) (elCons evPoll (elCons (release no k1) elNil)))) stalled
+theorem mb_renew_a : Holds (otrIs (read renewed no) nz (reply nz nz)) by decide
+theorem mb_renew_b : Holds (otrEq (read renewed yes) (read stalled yes)) by decide
+theorem mb_renew_slots : Holds (isZ (Words_slots (Dev_words renewed))) by decide
+theorem mb_ack : Holds (odevSome (ack renewed no nz)) by decide

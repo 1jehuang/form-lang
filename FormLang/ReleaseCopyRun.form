@@ -1,0 +1,90 @@
+import ReleaseCopyBytes
+
+# All finite strings over the two register words followed by ECALL.
+# The zero operand side condition is the local rvCopyAct rule for ADD.
+def copyPlus : RvRegs -> RvRegs := fun (r : RvRegs) => rvCopySum r rvCopyDst rvCopySrc (rvReadReg r rvCopyTmp)
+def CopyRel : Type3 := HBytes -> RvRegs -> RvRegs -> Prop
+def CopyEnd : CopyRel -> Prop := fun (P : CopyRel) => forall (r : RvRegs), P copyStopBytes r r
+def CopyLi : CopyRel -> Prop := fun (P : CopyRel) => forall (h : HBytes) (r : RvRegs) (t : RvRegs),
+  P h (rvCopyMid r) t -> P (hCat copyLiBytes h) r t
+def CopyAdd : CopyRel -> Prop := fun (P : CopyRel) => forall (h : HBytes) (r : RvRegs) (t : RvRegs),
+  EqN (rvReadReg r rvCopyTmp) zeroN -> P h (copyPlus r) t -> P (hCat copyAddBytes h) r t
+def CopyRun : CopyRel := fun (h : HBytes) (r : RvRegs) (t : RvRegs) =>
+  forall (P : CopyRel), CopyEnd P -> CopyLi P -> CopyAdd P -> P h r t
+theorem copyRun : forall (r : RvRegs), CopyRun rvCopyBytes r (rvCopyOut r)
+  by term fun (r : RvRegs) (P : CopyRel) (end : CopyEnd P) (li : CopyLi P) (add : CopyAdd P) =>
+    li (hCat copyAddBytes copyStopBytes) r (rvCopyOut r)
+      (add copyStopBytes (rvCopyMid r) (rvCopyOut r) (rv_copy_mid_zero r) (end (rvCopyOut r)))
+def CopyTask : RBytes -> Prop := fun (b : RBytes) => forall (Z : Prop),
+  (forall (h : HBytes), REq RBytes (copyOctets h) b ->
+    (forall (r : RvRegs), CopyRun h r (rvCopyOut r)) ->
+    (forall (r : RvRegs), RvCopyPost r (rvReadReg r rvCopySrc)) -> Z) -> Z
+theorem copyTask : CopyTask copyActual
+  by term fun (Z : Prop) (k : forall (h : HBytes), REq RBytes (copyOctets h) copyActual ->
+    (forall (r : RvRegs), CopyRun h r (rvCopyOut r)) ->
+    (forall (r : RvRegs), RvCopyPost r (rvReadReg r rvCopySrc)) -> Z) =>
+    k rvCopyBytes (rRefl RBytes copyActual) copyRun
+      (fun (r : RvRegs) => rv_copy_post r (rvReadReg r rvCopySrc) (nat_refl (rvReadReg r rvCopySrc)))
+
+def copyLen : HBytes -> RNum := fun (h : HBytes) => rLength (copyOctets h)
+def copy4 : RNum -> RNum := fun (n : RNum) => rSucc (rSucc (rSucc (rSucc n)))
+def copy8 : RNum := copy4 rFour
+def copy12 : RNum := copy4 copy8
+theorem copyLift : forall (a : RNum) (b : RNum), RLe a b -> RLe (copy4 a) (copy4 b)
+  by term fun (a : RNum) (b : RNum) (h : RLe a b) =>
+    rSuccMono (rSucc (rSucc (rSucc a))) (rSucc (rSucc (rSucc b)))
+      (rSuccMono (rSucc (rSucc a)) (rSucc (rSucc b)) (rSuccMono (rSucc a) (rSucc b) (rSuccMono a b h)))
+theorem copyFourEight : RLe rFour copy8
+  by term copyLift rZero rFour (rZeroLe rFour (rIsSucc rThree (rIsSucc rTwo rIsTwo)))
+def CopyDiff : RvRegs -> RvRegs -> RvReg -> Prop := fun (r : RvRegs) (t : RvRegs) (d : RvReg) =>
+  EqN (rvReadReg r d) (rvReadReg t d) -> VoidP
+def CopyStats : CopyRel := fun (h : HBytes) (r : RvRegs) (t : RvRegs) => forall (Z : Prop),
+  (RLe rFour (copyLen h) -> (forall (d : RvReg), CopyDiff r t d -> RLe copy8 (copyLen h)) ->
+    (CopyDiff r t rvCopyDst -> CopyDiff r t rvCopyTmp -> RLe copy12 (copyLen h)) -> Z) -> Z
+theorem copyBase : CopyEnd CopyStats
+  by term fun (r : RvRegs) (Z : Prop) (k : RLe rFour rFour ->
+    (forall (d : RvReg), CopyDiff r r d -> RLe copy8 rFour) ->
+    (CopyDiff r r rvCopyDst -> CopyDiff r r rvCopyTmp -> RLe copy12 rFour) -> Z) =>
+    k (rLeRefl rFour) (fun (d : RvReg) (bad : CopyDiff r r d) =>
+      bad (nat_refl (rvReadReg r d)) (RLe copy8 rFour))
+      (fun (bad : CopyDiff r r rvCopyDst) (e : CopyDiff r r rvCopyTmp) =>
+        bad (nat_refl (rvReadReg r rvCopyDst)) (RLe copy12 rFour))
+theorem copyStatsLi : CopyLi CopyStats
+  by term fun (h : HBytes) (r : RvRegs) (t : RvRegs)  (tail : CopyStats h (rvCopyMid r) t)
+    (Z : Prop) (k : RLe rFour (copy4 (copyLen h)) ->
+      (forall (d : RvReg), CopyDiff r t d -> RLe copy8 (copy4 (copyLen h))) ->
+      (CopyDiff r t rvCopyDst -> CopyDiff r t rvCopyTmp -> RLe copy12 (copy4 (copyLen h))) -> Z) =>
+    tail Z (fun (l : RLe rFour (copyLen h))
+      (one : forall (d : RvReg), CopyDiff (rvCopyMid r) t d -> RLe copy8 (copyLen h))
+      (two : CopyDiff (rvCopyMid r) t rvCopyDst -> CopyDiff (rvCopyMid r) t rvCopyTmp -> RLe copy12 (copyLen h)) =>
+      k (rLeTrans rFour copy8 (copy4 (copyLen h)) copyFourEight (copyLift rFour (copyLen h) l))
+        (fun (d : RvReg) (e : CopyDiff r t d) => copyLift rFour (copyLen h) l)
+        (fun (a : CopyDiff r t rvCopyDst) (b : CopyDiff r t rvCopyTmp) =>
+          copyLift copy8 (copyLen h) (one rvCopyDst a)))
+theorem copyStatsAdd : CopyAdd CopyStats
+  by term fun (h : HBytes) (r : RvRegs) (t : RvRegs) (zero : EqN (rvReadReg r rvCopyTmp) zeroN) (tail : CopyStats h (copyPlus r) t)
+    (Z : Prop) (k : RLe rFour (copy4 (copyLen h)) ->
+      (forall (d : RvReg), CopyDiff r t d -> RLe copy8 (copy4 (copyLen h))) ->
+      (CopyDiff r t rvCopyDst -> CopyDiff r t rvCopyTmp -> RLe copy12 (copy4 (copyLen h))) -> Z) =>
+    tail Z (fun (l : RLe rFour (copyLen h))
+      (one : forall (d : RvReg), CopyDiff (copyPlus r) t d -> RLe copy8 (copyLen h))
+      (two : CopyDiff (copyPlus r) t rvCopyDst -> CopyDiff (copyPlus r) t rvCopyTmp -> RLe copy12 (copyLen h)) =>
+      k (rLeTrans rFour copy8 (copy4 (copyLen h)) copyFourEight (copyLift rFour (copyLen h) l))
+        (fun (d : RvReg) (e : CopyDiff r t d) => copyLift rFour (copyLen h) l)
+        (fun (a : CopyDiff r t rvCopyDst) (b : CopyDiff r t rvCopyTmp) =>
+          copyLift copy8 (copyLen h) (one rvCopyTmp b)))
+# x5 = x7 = 1 and x6 = 0. Both writes observable on this single input.
+def copyProbe : RvRegs := fun (d : RvReg) => rvCopyMux (rvCopyMatch rvCopyDst d) rvI zeroN
+theorem copyBound : forall (b : RBytes), CopyTask b -> RLe copy12 (rLength b)
+  by term fun (b : RBytes) (task : CopyTask b) => task (RLe copy12 (rLength b))
+    (fun (h : HBytes) (same : REq RBytes (copyOctets h) b)
+      (run : forall (r : RvRegs), CopyRun h r (rvCopyOut r))
+      (post : forall (r : RvRegs), RvCopyPost r (rvReadReg r rvCopySrc)) =>
+      same (fun (s : RBytes) => RLe copy12 (rLength s))
+        (run copyProbe CopyStats copyBase copyStatsLi copyStatsAdd (RLe copy12 (copyLen h))
+          (fun (l : RLe rFour (copyLen h))
+            (one : forall (d : RvReg), CopyDiff copyProbe (rvCopyOut copyProbe) d -> RLe copy8 (copyLen h))
+            (two : CopyDiff copyProbe (rvCopyOut copyProbe) rvCopyDst ->
+              CopyDiff copyProbe (rvCopyOut copyProbe) rvCopyTmp -> RLe copy12 (copyLen h)) =>
+            two (fun (e : EqN zeroN rvI) => nat_symm zeroN rvI e NonzeroN (fun (v : VoidP) => v))
+              (fun (e : EqN rvI zeroN) => e NonzeroN (fun (v : VoidP) => v)))))

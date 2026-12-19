@@ -277,7 +277,7 @@ def parse_terms(text, compiler, root, names, image=b'', *, large=False, program=
     index, code, frame = stage(parser, request, SERIAL, 2*(MAX_ACTIONS if large else MAX_TEXT)+1,
                                large=large, image_claim=image_claim)
     if not frame:
-        reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
+        reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep', 5: 'cannot infer implicit argument'}
         where = names[index-1] if 1 <= index <= len(names) else 'module'
         raise ValueError(f"{reason.get(code, 'invalid term syntax')} in {where}")
     if code or not index or (names and index != len(names)):

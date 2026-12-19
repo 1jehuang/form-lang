@@ -5,7 +5,40 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/m4.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 lake build FormLang FormLang.Sys.TsoRepair
-lake env lean scripts/TsoControlFence.lean
+for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub TsoRepair X86 X64 X64EncG X64EncH TsoIpi; do
+  ./form --check "FormLang/$root.form" >/dev/null
+done
+# Mutant: ld opcode 8B -> 8A must be rejected.
+sed 's/(fun (rd ra : N) => brok (memB (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra))/(fun (rd ra : N) => brok (memB (bscons (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra))/' FormLang/X64.form > FormLang/ZzM4X64Mut.form
+trap 'rm -rf -- "$work" FormLang/ZzM4X64Mut.form FormLang/ZzM4RepMut.form FormLang/ZzM4EncRMut.form FormLang/ZzM4IpiMut.form FormLang/ZzM4RetMut.form' EXIT
+cmp -s FormLang/X64.form FormLang/ZzM4X64Mut.form && { echo "X64 mutant sed did not apply" >&2; exit 1; }
+if ./form --check FormLang/ZzM4X64Mut.form >"$work/x64mut" 2>&1; then echo "X64 mutant accepted" >&2; exit 1; fi
+grep -q enc_ld "$work/x64mut"
+rm -f FormLang/ZzM4X64Mut.form
+# Mutant: TsoRepair must keep the fence before a not-permitted load.
+python3 - <<'PY'
+s = open("FormLang/TsoRepair.form").read()
+old = "(ocons (basic fence) (ocons (basic (ld rd ra)) (go mclean))))"
+assert s.count(old) == 1
+open("FormLang/ZzM4RepMut.form", "w").write(s.replace(old, "(ocons (basic (ld rd ra)) (go mclean)))"))
+PY
+if ./form --check FormLang/ZzM4RepMut.form >"$work/repmut" 2>&1; then echo "TsoRepair mutant accepted" >&2; exit 1; fi
+grep -q insert_spec "$work/repmut"
+rm -f FormLang/ZzM4RepMut.form
+sed 's/(n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))/(n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))/g' FormLang/X64EncR.form > FormLang/ZzM4EncRMut.form
+cmp -s FormLang/X64EncR.form FormLang/ZzM4EncRMut.form && { echo "X64EncR mutant sed did not apply" >&2; exit 1; }
+if ./form --check FormLang/ZzM4EncRMut.form >"$work/encrmut" 2>&1; then echo "X64EncR mutant accepted" >&2; exit 1; fi
+grep -q "rex_canon" "$work/encrmut" || { echo "X64EncR mutant rejected for wrong reason" >&2; cat "$work/encrmut" >&2; exit 1; }
+rm -f FormLang/ZzM4EncRMut.form
+sed 's/(nmin_le_l cap (add t k))/(nmin_le_r cap (add t k))/' FormLang/TsoIpi.form > FormLang/ZzM4IpiMut.form
+cmp -s FormLang/TsoIpi.form FormLang/ZzM4IpiMut.form && { echo "TsoIpi mutant sed did not apply" >&2; exit 1; }
+if ./form --check FormLang/ZzM4IpiMut.form >"$work/ipimut" 2>&1; then echo "TsoIpi mutant accepted" >&2; exit 1; fi
+rm -f FormLang/ZzM4IpiMut.form
+sed '/^  (brok (bscons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) bsnil))/s/(n1 (n1 (n0 (n0/(n0 (n1 (n0 (n0/' FormLang/X64.form > FormLang/ZzM4RetMut.form
+cmp -s FormLang/X64.form FormLang/ZzM4RetMut.form && { echo "xret mutant sed did not apply" >&2; exit 1; }
+if ./form --check FormLang/ZzM4RetMut.form >"$work/retmut" 2>&1; then echo "xret mutant accepted" >&2; exit 1; fi
+grep -q "enc_ret failed type checking" "$work/retmut" || { echo "xret mutant rejected for wrong reason" >&2; cat "$work/retmut" >&2; exit 1; }
+rm -f FormLang/ZzM4RetMut.form
 lake env lean scripts/X64TsoCfg.lean
 lake env lean scripts/X64GuardTrace.lean
 for test in X64TsoCfgGp{,Fence,Alloc}; do

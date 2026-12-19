@@ -1,0 +1,53 @@
+import X64
+import NatLin
+# Lean X64Enc.relAt_target: a well-formed branch at k targets an instruction in
+# [0, |P|], and its displacement relAt reaches the first byte of instruction k + o.
+# 0 <= k + o is stated as nonneg (k + o) = yes and k + o <= |P| as toNat (k + o) <= |P|
+# (equivalent given nonneg, since then k + o = ofNat (toNat (k + o))).
+
+theorem sub_z (B : Nat) : Eq Int (subNatNat B zero) (ofNat B) :=
+  @eq_subst Nat zero (natSub zero B) (fun (m : Nat) => Eq Int (pick Int (isZero m) (ofNat B) (negSucc (pred m))) (ofNat B))
+    (@eq_symm Nat (natSub zero B) zero (zero_sub B)) (eq_refl (ofNat B))
+theorem add_rel (A B : Nat) : Eq Int (intAdd (ofNat A) (subNatNat B A)) (ofNat B) :=
+  @eq_trans Int (intAdd (ofNat A) (subNatNat B A)) (subNatNat B zero) (ofNat B)
+    (@eq_trans Int (intAdd (ofNat A) (subNatNat B A)) (subNatNat (add A B) (add zero A)) (subNatNat B zero)
+      (@eq_subst Int (subNatNat A zero) (ofNat A) (fun (z : Int) => Eq Int (intAdd z (subNatNat B A)) (subNatNat (add A B) (add zero A)))
+        (sub_z A) (add_sub A zero B A))
+      (sub_eq (add A B) (add zero A) B zero
+        (@eq_subst Nat A (add zero A) (fun (z : Nat) => Eq Nat (add A B) (add z B)) (@eq_symm Nat (add zero A) A (zero_add A)) (eq_refl (add A B)))))
+    (sub_z B)
+theorem iz_zero : forall (n : Nat), Eq Bit (isZero n) yes -> Eq Nat n zero :=
+  natInd (fun (n : Nat) => Eq Bit (isZero n) yes -> Eq Nat n zero) (fun (h : Eq Bit yes yes) => eq_refl zero)
+    (fun (n : Nat) (ih : Eq Bit (isZero n) yes -> Eq Nat n zero) (h : Eq Bit no yes) => holds_no (eq_same no yes h) (Eq Nat (succ n) zero))
+theorem iz_le (a b : Nat) (h : Eq Bit (isZero (natSub a b)) yes) : Le a b :=
+  @eq_subst Nat (add (natSub a b) b) b (fun (z : Nat) => Le a z)
+    (@eq_trans Nat (add (natSub a b) b) (add zero b) b
+      (@eq_congr Nat Nat (natSub a b) zero (fun (z : Nat) => add z b) (iz_zero (natSub a b) h)) (zero_add b))
+    (le_sub_add a b)
+theorem and_inv (b : Bit) : forall (a : Bit), Eq Bit (andB a b) yes -> And (Eq Bit a yes) (Eq Bit b yes) :=
+  bitInd (fun (a : Bit) => Eq Bit (andB a b) yes -> And (Eq Bit a yes) (Eq Bit b yes))
+    (fun (h : Eq Bit b yes) => @and_intro (Eq Bit yes yes) (Eq Bit b yes) (eq_refl yes) h)
+    (fun (h : Eq Bit no yes) => holds_no (eq_same no yes h) (And (Eq Bit no yes) (Eq Bit b yes)))
+
+def TgtX : XL -> Nat -> Int -> Int -> Prop := fun (P : XL) (k : Nat) (o r : Int) =>
+  And (Eq Bit (nonneg (intAdd (ofNat k) o)) yes) (And (Le (toNat (intAdd (ofNat k) o)) (xllen P))
+    (Eq Int (intAdd (ofNat (bpos P (succ k))) r) (ofNat (bpos P (toNat (intAdd (ofNat k) o))))))
+theorem tgt_core (P : XL) (k : Nat) (o : Int) (h : Eq Bit (brIn P k o) yes) :
+    TgtX P k o (subNatNat (bpos P (toNat (intAdd (ofNat k) o))) (bpos P (succ k))) :=
+  @and_intro (Eq Bit (nonneg (intAdd (ofNat k) o)) yes) (And (Le (toNat (intAdd (ofNat k) o)) (xllen P))
+      (Eq Int (intAdd (ofNat (bpos P (succ k))) (subNatNat (bpos P (toNat (intAdd (ofNat k) o))) (bpos P (succ k)))) (ofNat (bpos P (toNat (intAdd (ofNat k) o))))))
+    (@and_left (Eq Bit (nonneg (intAdd (ofNat k) o)) yes) (Eq Bit (isZero (natSub (toNat (intAdd (ofNat k) o)) (xllen P))) yes)
+      (and_inv (isZero (natSub (toNat (intAdd (ofNat k) o)) (xllen P))) (nonneg (intAdd (ofNat k) o)) h))
+    (@and_intro (Le (toNat (intAdd (ofNat k) o)) (xllen P))
+      (Eq Int (intAdd (ofNat (bpos P (succ k))) (subNatNat (bpos P (toNat (intAdd (ofNat k) o))) (bpos P (succ k)))) (ofNat (bpos P (toNat (intAdd (ofNat k) o)))))
+      (iz_le (toNat (intAdd (ofNat k) o)) (xllen P)
+        (@and_right (Eq Bit (nonneg (intAdd (ofNat k) o)) yes) (Eq Bit (isZero (natSub (toNat (intAdd (ofNat k) o)) (xllen P))) yes)
+          (and_inv (isZero (natSub (toNat (intAdd (ofNat k) o)) (xllen P))) (nonneg (intAdd (ofNat k) o)) h)))
+      (add_rel (bpos P (succ k)) (bpos P (toNat (intAdd (ofNat k) o)))))
+
+def TgtI : XL -> Nat -> Int -> XI -> Prop := fun (P : XL) (k : Nat) (o : Int) (i : XI) => Eq Bit (brOk P k i) yes -> TgtX P k o (relAt P k i)
+theorem relAt_target (P : XL) (k : Nat) (o : Int) (i : XI) (hi : Or (Eq XI i (xjz o)) (Eq XI i (xjmp o))) (hb : Eq Bit (brOk P k i) yes) :
+    TgtX P k o (relAt P k i) :=
+  hi (TgtX P k o (relAt P k i))
+    (fun (e : Eq XI i (xjz o)) => @eq_subst XI (xjz o) i (TgtI P k o) (@eq_symm XI i (xjz o) e) (tgt_core P k o) hb)
+    (fun (e : Eq XI i (xjmp o)) => @eq_subst XI (xjmp o) i (TgtI P k o) (@eq_symm XI i (xjmp o) e) (tgt_core P k o) hb)

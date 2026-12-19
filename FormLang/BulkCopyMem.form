@@ -1,0 +1,84 @@
+import BulkCopyNat
+
+# Memory facts behind BulkCopy (port of Sys/BulkCopy.lean `Copied`).
+# Lean `if dst <= j /\ j < dst + m then a else b` is `pick Nat (inR dst m j) a b`.
+def inR : Nat -> Nat -> Nat -> Bit := fun (dst m j : Nat) => andB (leb dst j) (leb (succ j) (add dst m))
+def Copied : (Nat -> Nat) -> Nat -> Nat -> Nat -> (Nat -> Nat) -> Prop :=
+  fun (m0 : Nat -> Nat) (dst src m : Nat) (mm : Nat -> Nat) =>
+    forall (j : Nat), Eq Nat (mm j) (pick Nat (inR dst m j) (m0 (add src (natSub j dst))) (m0 j))
+def Disjoint : Nat -> Nat -> Nat -> Prop := fun (dst src n : Nat) =>
+  Or (Holds (leb (add src n) dst)) (Holds (leb (add dst n) src))
+
+theorem copied_zero (m0 : Nat -> Nat) (dst src : Nat) : Copied m0 dst src zero m0 :=
+  fun (j : Nat) => bn_bit_cases (leb dst j)
+    (Eq Nat (m0 j) (pick Nat (inR dst zero j) (m0 (add src (natSub j dst))) (m0 j)))
+    (fun (e : Eq Bit (leb dst j) yes) =>
+      eq_subst (fun (b : Bit) => Eq Nat (m0 j) (pick Nat (andB b (leb (succ j) dst)) (m0 (add src (natSub j dst))) (m0 j)))
+        (eq_symm e)
+        (eq_symm (@bn_pick_no Nat (leb (succ j) dst) (m0 (add src (natSub j dst))) (m0 j)
+          (@bn_leb_false (succ j) dst e))))
+    (fun (e : Eq Bit (leb dst j) no) =>
+      eq_subst (fun (b : Bit) => Eq Nat (m0 j) (pick Nat (andB b (leb (succ j) dst)) (m0 (add src (natSub j dst))) (m0 j)))
+        (eq_symm e) (eq_refl (m0 j)))
+
+theorem copied_at {m0 : Nat -> Nat} {dst src m : Nat} {mm : Nat -> Nat} (h : Copied m0 dst src m mm) (j : Nat) :
+    Eq Nat (mm j) (pick Nat (inR dst m j) (m0 (add src (natSub j dst))) (m0 j)) := h j
+theorem andB_no_left {b : Bit} (x : Bit) (e : Eq Bit b no) : Eq Bit (andB b x) no :=
+  eq_subst (fun (y : Bit) => Eq Bit (andB y x) no) (eq_symm e) (eq_refl no)
+theorem andB_no_right {x : Bit} (b : Bit) (e : Eq Bit x no) : Eq Bit (andB b x) no :=
+  bn_bit_cases b (Eq Bit (andB b x) no)
+    (fun (f : Eq Bit b yes) => eq_subst (fun (y : Bit) => Eq Bit (andB y x) no) (eq_symm f) e)
+    (fun (f : Eq Bit b no) => andB_no_left x f)
+theorem andB_yes {b x : Bit} (e : Eq Bit b yes) (f : Eq Bit x yes) : Eq Bit (andB b x) yes :=
+  eq_subst (fun (y : Bit) => Eq Bit (andB y x) yes) (eq_symm e) f
+
+theorem src_out (dst src n c : Nat) (hd : Disjoint dst src n) (hc : Holds (leb (succ c) n)) :
+    Eq Bit (inR dst c (add src c)) no :=
+  hd (Eq Bit (inR dst c (add src c)) no)
+    (fun (a : Holds (leb (add src n) dst)) =>
+      andB_no_left (leb (succ (add src c)) (add dst c))
+        (@bn_leb_false dst (add src c)
+          (bn_leb_trans (succ (add src c)) (add src n) dst (bn_leb_add_mono_left src (succ c) n hc) a)))
+    (fun (b : Holds (leb (add dst n) src)) =>
+      andB_no_right (leb dst (add src c))
+        (@bn_leb_false (succ (add src c)) (add dst c)
+          (bn_leb_add_mono dst src c
+            (bn_leb_trans dst (add dst n) src (bn_leb_add dst n) b))))
+
+theorem copied_hit (m0 : Nat -> Nat) (dst src n c : Nat) (mm : Nat -> Nat)
+    (hd : Disjoint dst src n) (hc : Holds (leb (succ c) n)) (h : Copied m0 dst src c mm) :
+    Eq Nat (upd mm (add dst c) (mm (add src c)) (add dst c))
+      (pick Nat (inR dst (succ c) (add dst c)) (m0 (add src (natSub (add dst c) dst))) (m0 (add dst c))) :=
+  eq_trans (bn_upd_hit mm (add dst c) (mm (add src c)))
+    (eq_trans
+      (eq_trans (copied_at h (add src c))
+        (@bn_pick_no Nat (inR dst c (add src c)) (m0 (add src (natSub (add src c) dst))) (m0 (add src c))
+          (src_out dst src n c hd hc)))
+      (eq_symm
+        (eq_trans
+          (@bn_pick_yes Nat (inR dst (succ c) (add dst c)) (m0 (add src (natSub (add dst c) dst))) (m0 (add dst c))
+            (@andB_yes (leb dst (add dst c)) (leb (succ (add dst c)) (succ (add dst c)))
+              (bn_leb_add dst c) (bn_leb_refl (add dst c))))
+          (eq_congr m0 (eq_congr (add src) (bn_add_sub_left dst c))))))
+theorem copied_miss (m0 : Nat -> Nat) (dst src c j : Nat) (mm : Nat -> Nat) (h : Copied m0 dst src c mm)
+    (ne : Eq Nat (add dst c) j -> Falsity) :
+    Eq Nat (upd mm (add dst c) (mm (add src c)) j)
+      (pick Nat (inR dst (succ c) j) (m0 (add src (natSub j dst))) (m0 j)) :=
+  eq_trans (bn_upd_miss mm (add dst c) (mm (add src c)) j ne)
+    (@eq_trans Nat (mm j) (pick Nat (inR dst c j) (m0 (add src (natSub j dst))) (m0 j))
+      (pick Nat (inR dst (succ c) j) (m0 (add src (natSub j dst))) (m0 j)) (copied_at h j)
+      (eq_subst (fun (b : Bit) => Eq Nat (pick Nat (inR dst c j) (m0 (add src (natSub j dst))) (m0 j))
+          (pick Nat (andB (leb dst j) b) (m0 (add src (natSub j dst))) (m0 j)))
+        (bn_leb_succ_ne j (add dst c) (fun (q : Eq Nat j (add dst c)) => ne (eq_symm q)))
+        (eq_refl (pick Nat (inR dst c j) (m0 (add src (natSub j dst))) (m0 j)))))
+theorem copied_step (m0 : Nat -> Nat) (dst src n c : Nat) (mm : Nat -> Nat)
+    (hd : Disjoint dst src n) (hc : Holds (leb (succ c) n)) (h : Copied m0 dst src c mm) :
+    Copied m0 dst src (succ c) (upd mm (add dst c) (mm (add src c))) :=
+  fun (j : Nat) => bn_eq_or_ne (add dst c) j
+    (Eq Nat (upd mm (add dst c) (mm (add src c)) j)
+      (pick Nat (inR dst (succ c) j) (m0 (add src (natSub j dst))) (m0 j)))
+    (fun (e : Eq Nat (add dst c) j) =>
+      eq_subst (fun (x : Nat) => Eq Nat (upd mm (add dst c) (mm (add src c)) x)
+          (pick Nat (inR dst (succ c) x) (m0 (add src (natSub x dst))) (m0 x))) e
+        (copied_hit m0 dst src n c mm hd hc h))
+    (fun (ne : Eq Nat (add dst c) j -> Falsity) => copied_miss m0 dst src c j mm h ne)

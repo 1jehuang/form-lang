@@ -1176,7 +1176,7 @@ def architecture_witnesses(model):
     # Native checking validates profile syntax, signatures and closure pins.
     # Independently account for every local witness, never a trusted entry.
     profile = model.read_bytes().decode('ascii').splitlines()
-    version = 2 if model == SYSTEM/'Architecture.form' else 1
+    version = 2 if model in (SYSTEM/'Architecture.form', XPS/'XpsFirmware.form', XPS/'XpsEvent.form') else 1
     if not profile or profile[0] != f'architecture {version}':
         raise ValueError(f'{model}: expected architecture {version}')
     witnesses = {}
@@ -1217,7 +1217,7 @@ def hosted(work, modules):
                 raise ValueError(f'{root}: multiple architecture profiles')
             witnesses[root], owners[root] = expected, model.stem
     # Replay the legacy fixtures' imports and the private v1 device profiles.
-    # Only the supervisor profile is v2; neither list can exempt its modules.
+    # Never exempt a v2 module, including the returning probe and OS relay.
     plain = {'Console', 'LeafProbe', 'Monitor', 'PolicyProbe', 'RouteProbe', 'Stream', 'WordProbe'}
     fixtures = set()
     kernel, marked = [], set()
@@ -1229,7 +1229,7 @@ def hosted(work, modules):
             if path not in owners or f'system implements {owners[path]}'.encode() not in source.splitlines():
                 raise ValueError(f'{path}: unexpected architecture')
             marked.add(path)
-            if owners[path] != 'Architecture':
+            if owners[path] in ('XpsHardware', 'XpsDevices'):
                 fixtures.add(path)
         elif path.parent == SYSTEM and path.stem in plain and b'system' in source.splitlines():
             fixtures.add(path)

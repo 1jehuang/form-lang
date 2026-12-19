@@ -1,0 +1,46 @@
+import XpsMapReply
+
+# Reply is 32 bytes, with an untouched key slot at 8, initially arbitrary.
+# Each store grants just its written value and preservation *before* it.
+# The client, not firmware, discharges nonoverlap and the word bounds.
+def XPBefore (p off : Count) (m t : XAState) : Prop := forall (i w : Count),
+  IsCount i -> IsCount w -> LeN (addN i w) off -> EqN (t (addN p i) w) (m (addN p i) w)
+
+def XPStore (d : XShift) (wr : XAWrite) (p : Count) (own : XAPost) : Prop :=
+  forall (off width value : Count) (m : XAState), own m -> IsCount off ->
+    XEither (EqN width 4) (EqN width 8) -> LeN (addN off width) 32 -> SXWord d value ->
+    (EqN width 4 -> EqN value 0) -> forall (k : XAPost),
+    (forall (t : XAState), own t -> EqN (t (addN p off) width) value -> XPBefore p off m t -> k t) ->
+    wr p off width value k m
+
+theorem xpCapacity (d : XShift) (law : XDouble d) : SXWord d (xcCap d) :=
+  both_intro (IsCount (xcCap d)) (LtN (xcCap d) (sxWordBase d)) (sxCapNat d law)
+    (@smInWord d (sxCap d) law (xFourRaises sxCap sxCapNat d law))
+
+def xpPrepare (d : XShift) (wr : XAWrite) (p : Count) (k : XAPost) : XAPost :=
+  wr p 0 8 (xcCap d) (wr p 16 8 0 (wr p 24 4 0 k))
+
+theorem xpPrepareTotal (d : XShift) (law : XDouble d) (wr : XAWrite) (p : Count)
+    (own : XAPost) (write : XPStore d wr p own) (m : XAState) (start : own m) (k : XAPost)
+    (done : forall (t : XAState), own t -> EqN (xpSize p t) (xcCap d) ->
+      EqN (xpStride p t) 0 -> EqN (xpVersion p t) 0 -> k t) : xpPrepare d wr p k m :=
+  have zero : SXWord d 0 := both_intro (IsCount 0) (LtN 0 (sxWordBase d)) is_zero
+    (@smInWord d 0 law (xHighNat d law));
+  have wide : EqN 8 4 -> EqN (xcCap d) 0 := fun (e : EqN 8 4) =>
+    sxStrictNE xByte4 (nat_le_add_right 5 3 sfFive (is_succ 2 xByte2)) (nat_symm 8 4 e) (EqN (xcCap d) 0);
+  let last := wr p 24 4 0 k;
+  write 0 8 (xcCap d) m start is_zero xf8 (nat_le_add_right 8 24 xByte8 xfTwentyFour)
+    (xpCapacity d law) wide (wr p 16 8 0 last)
+    (fun (a : XAState) (one : own a) (cap : EqN (xpSize p a) (xcCap d)) (f : XPBefore p 0 m a) =>
+    write 16 8 0 a one xByte16 xf8 (nat_le_add_right 24 8 xfTwentyFour xByte8)
+      zero (fun (e : EqN 8 4) => nat_refl 0) last
+      (fun (b : XAState) (two : own b) (stride : EqN (xpStride p b) 0) (g : XPBefore p 16 a b) =>
+      write 24 4 0 b two xfTwentyFour xf4 (nat_le_add_right 28 4 (is_add 24 4 xfTwentyFour xByte4) xByte4)
+        zero (fun (e : EqN 4 4) => nat_refl 0) k
+        (fun (c : XAState) (three : own c) (ver : EqN (xpVersion p c) 0) (h : XPBefore p 24 b c) =>
+          done c three
+            (nat_trans (xpSize p c) (xpSize p b) (xcCap d)
+              (h 0 8 is_zero xByte8 (nat_le_add_right 8 16 xByte8 xByte16))
+              (nat_trans (xpSize p b) (xpSize p a) (xcCap d)
+                (g 0 8 is_zero xByte8 (nat_le_add_right 8 8 xByte8 xByte8)) cap))
+            (nat_trans (xpStride p c) (xpStride p b) 0 (h 16 8 xByte16 xByte8 (nat_le_refl 24)) stride) ver)))

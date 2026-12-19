@@ -1,0 +1,89 @@
+import XpsReceive
+import XpsDelivery
+import XpsRelayCode
+
+# Headers and bodies are separate input prefixes. The second is indexed
+# by the *loaded* length. complete n m is the stable memory projection
+# just after a zero one-byte EOF probe. A non-zero result, including an
+# error, is never treated as EOF. broken has no stdout transaction.
+def XRBody : Type2 := Count -> XRLoop
+def xrLen (p : Count) (m : XAState) : Count := m (addN p 0) 8
+
+# This rule just reads the header. rowBase is the address used at
+# offset zero of the subsequent, not necessarily well-formed body.
+def XRHeader (d : XShift) (p rowBase : Count) (rd : XARead) (header : XRLoop) (body : XRBody) : Prop :=
+  forall (m : XAState), header (addN p 8) 0 m -> forall (k : XARet),
+    (SXWord d (xrLen p m) -> (LtN 0 (xrLen p m) -> LeN (xrLen p m) (xcRoom d) ->
+      body (xrLen p m) rowBase (xrLen p m) m) -> k (xrLen p m) m) -> rd p 0 8 k m
+
+def XRFrame (d : XShift) (rows : Count) (body : XRBody) (sys : XA4) (p : Count)
+    (broken : XAPost) (complete : XARet) : Prop :=
+  forall (n : Count), SXWord d n -> LtN 0 n -> LeN n (xcRoom d) -> Both
+    (XRRead d sys rows (addN rows n) (body n) broken)
+    (XRTransfer sys 0 0 p 1 0 (body n (addN rows n) 0) (complete n) broken)
+
+def XRBounds (d : XShift) (rows : Count) : Prop :=
+  Both (SXWord d rows) (LtN (addN rows (xcRoom d)) (sxWordBase d))
+
+def xrRelayEntry (d : XShift) (p rows : Count) (sat : XABin) (rd : XARead) (wr : XAWrite)
+    (sys scan : XA4) (ret : XARet) : XAPost :=
+  xaRun (xrRelay d p rows rd (xrGet sat sys) (xrSys sys) (xrScan scan) (xrSend d p rd wr sys) ret)
+    (xaEnter sxDead sxDead sxDead sxDead sxDead)
+
+# A protocol combinator over exact byte receives. The failure arm is
+# mandatory even when the user supplied an allegedly complete frame.
+theorem xrReadExact (d : XShift) (sat : XABin) (sys : XA4) (op : XASat sat)
+    (p n : Count) (hp : IsCount p) (hn : IsCount n) (live : LtN 0 n)
+    (room : LtN (addN p n) (sxWordBase d)) (fill : XRLoop) (fail : XAPost)
+    (read : XRRead d sys p (addN p n) fill fail) (stop next : XAPost)
+    (bad : XALeads fail stop) (ok : XALeads (fill (addN p n) 0) next) :
+    XALeads (fill p n) (xrGet sat sys p n (fun (r : Count) => xaEq r 0 stop next)) :=
+  xrReceiveTotal d sat sys op p n hp hn live room fill fail read (fun (r : Count) => xaEq r 0 stop next)
+    (fun (t : XAState) (h : fail t) => @xaSame 0 0 stop next t (nat_refl 0) (bad t h))
+    (fun (t : XAState) (h : fill (addN p n) 0 t) => @xaDiff 1 0 stop next t xaTrue (ok t h))
+
+# All receive, length and EOF branches. The last continuation can only
+# be reached with 1..49152 bytes at the checked row address.
+theorem xrFraming (d : XShift) (sat : XABin) (op : XASat sat) (sys : XA4) (rd : XARead)
+    (p rows : Count) (hp : IsCount p) (buffer : LtN (addN p 8) (sxWordBase d))
+    (bounds : XRBounds d rows) (cap : IsCount (xcRoom d))
+    (header : XRLoop) (body : XRBody) (broken : XAPost) (complete : XARet)
+    (read : XRRead d sys p (addN p 8) header broken) (load : XRHeader d p rows rd header body)
+    (frame : XRFrame d rows body sys p broken complete) (stop : XAPost) (next : XARet)
+    (bad : XALeads broken stop)
+    (zero : forall (m : XAState), header (addN p 8) 0 m -> EqN (xrLen p m) 0 -> stop m)
+    (large : forall (m : XAState), header (addN p 8) 0 m -> LtN (xcRoom d) (xrLen p m) -> stop m)
+    (pass : forall (n : Count), SXWord d n -> LtN 0 n -> LeN n (xcRoom d) -> XALeads (complete n) (next n)) :
+    XALeads (header p 8) (xrGet sat sys p 8 (fun (r : Count) => xaEq r 0 stop
+      (xaReadAt 8 rd p 0 (fun (n : Count) => xaEq n 0 stop (xaLt (xcRoom d) n stop
+        (xrGet sat sys rows n (fun (ok : Count) => xaEq ok 0 stop
+          (sys 0 0 p 1 (fun (e : Count) => xaEq e 0 (next n) stop))))))))) :=
+  let eof := fun (n : Count) => sys 0 0 p 1 (fun (e : Count) => xaEq e 0 (next n) stop);
+  let get := fun (n : Count) => xrGet sat sys rows n (fun (ok : Count) => xaEq ok 0 stop (eof n));
+  let enough := fun (n : Count) => xaLt (xcRoom d) n stop (get n);
+  let check := fun (n : Count) => xaEq n 0 stop (enough n);
+  have base : IsCount rows := sxNat (both_left (SXWord d rows) (LtN (addN rows (xcRoom d)) (sxWordBase d)) bounds);
+  have top : LtN (addN rows (xcRoom d)) (sxWordBase d) :=
+    both_right (SXWord d rows) (LtN (addN rows (xcRoom d)) (sxWordBase d)) bounds;
+  xrReadExact d sat sys op p 8 hp xByte8 (nat_succ_le_succ 0 7 xSeven) buffer header broken read
+    stop (xaReadAt 8 rd p 0 check) bad (fun (m : XAState) (hm : header (addN p 8) 0 m) =>
+      let n := xrLen p m;
+      load m hm check (fun (word : SXWord d n) (start : LtN 0 n -> LeN n (xcRoom d) -> body n rows n m) =>
+        @xaCheck n 0 stop (enough n) m (sxNat word) is_zero (zero m hm)
+          (fun (ne : sxNE n 0) =>
+            have pos : LtN 0 n := xaNZ (sxNat word) ne;
+            @xaCompare (xcRoom d) n stop (get n) m cap (sxNat word) (large m hm)
+              (fun (le : LeN n (xcRoom d)) =>
+                frame n word pos le (get n m)
+                  (fun (input : XRRead d sys rows (addN rows n) (body n) broken)
+                    (probe : XRTransfer sys 0 0 p 1 0 (body n (addN rows n) 0) (complete n) broken) =>
+                    xrReadExact d sat sys op rows n base (sxNat word) pos
+                      (nat_lt_of_le_of_lt (addN rows n) (addN rows (xcRoom d)) (sxWordBase d)
+                        (nat_add_le_add_left n (xcRoom d) rows base le) top)
+                      (body n) broken input stop (eof n) bad
+                      (fun (s : XAState) (full : body n (addN rows n) 0 s) =>
+                        probe s full (fun (e : Count) => xaEq e 0 (next n) stop)
+                          (fun (t : XAState) (h : complete n t) =>
+                            @xaSame 0 0 (next n) stop t (nat_refl 0) (pass n word pos le t h))
+                          (fun (r : Count) (t : XAState) (e : sxNE r 0) (h : broken t) =>
+                            @xaDiff r 0 (next n) stop t e (bad t h))) m (start pos le))))))

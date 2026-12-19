@@ -1,0 +1,163 @@
+import X64Enc
+
+# Value-equality (NEq) congruence for the bit operations used by the decoder.
+theorem ncons_neq (b : Bit) (x y : N) (h : NEq x y) : NEq (ncons b x) (ncons b y) :=
+  @eq_trans Nat (val (ncons b x)) (add (bval b) (twice (val x))) (val (ncons b y)) (val_cons b x)
+    (@eq_trans Nat (add (bval b) (twice (val x))) (add (bval b) (twice (val y))) (val (ncons b y))
+      (@eq_congr Nat Nat (val x) (val y) (fun (z : Nat) => add (bval b) (twice z)) h)
+      (@eq_symm Nat (val (ncons b y)) (add (bval b) (twice (val y))) (val_cons b y)))
+theorem ncons_cong (b c : Bit) (x y : N) (e : Eq Bit b c) (h : NEq x y) : NEq (ncons b x) (ncons c y) :=
+  @eq_subst Bit b c (fun (d : Bit) => NEq (ncons b x) (ncons d y)) e (ncons_neq b x y h)
+theorem shrK_neq : forall (k : Nat) (x y : N), NEq x y -> NEq (shrK k x) (shrK k y) :=
+  natInd (fun (k : Nat) => forall (x y : N), NEq x y -> NEq (shrK k x) (shrK k y)) (fun (x y : N) (h : NEq x y) => h)
+    (fun (k : Nat) (ih : forall (x y : N), NEq x y -> NEq (shrK k x) (shrK k y)) (x y : N) (h : NEq x y) => ih (shr x) (shr y) (shr_neq x y h))
+theorem lowK_neq : forall (k : Nat) (x y : N), NEq x y -> NEq (lowK k x) (lowK k y) :=
+  natInd (fun (k : Nat) => forall (x y : N), NEq x y -> NEq (lowK k x) (lowK k y)) (fun (x y : N) (h : NEq x y) => eq_refl (val nz))
+    (fun (k : Nat) (ih : forall (x y : N), NEq x y -> NEq (lowK k x) (lowK k y)) (x y : N) (h : NEq x y) =>
+      ncons_cong (low x) (low y) (lowK k (shr x)) (lowK k (shr y)) (low_neq x y h) (ih (shr x) (shr y) (shr_neq x y h)))
+
+# Canonical forms: a value below 2^k equals its low k bits.
+def LtP : Nat -> N -> Prop := fun (k : Nat) (x : N) => Eq Bit (leb (val (pow2N k)) (val x)) no
+theorem eqYN (e : Eq Bit yes no) : Falsity := holds_no (@eq_subst Bit yes no (fun (b : Bit) => Holds b) e holds_yes)
+theorem lt1_zero : forall (n : Nat), Eq Bit (leb one n) no -> Eq Nat n zero :=
+  natInd (fun (n : Nat) => Eq Bit (leb one n) no -> Eq Nat n zero) (fun (h : Eq Bit (leb one zero) no) => eq_refl zero)
+    (fun (m : Nat) (ih : Eq Bit (leb one m) no -> Eq Nat m zero) (h : Eq Bit (leb one (succ m)) no) => eqYN h (Eq Nat (succ m) zero))
+theorem ltHalf (P S : Nat) : forall (b : Bit), Eq Bit (leb (twice P) (add (twice S) (bval b))) no -> Eq Bit (leb P S) no :=
+  bitInd (fun (b : Bit) => Eq Bit (leb (twice P) (add (twice S) (bval b))) no -> Eq Bit (leb P S) no)
+    (fun (h : Eq Bit (leb (twice P) (succ (twice S))) no) => @eq_trans Bit (leb P S) (leb (twice P) (succ (twice S))) no (@eq_symm Bit (leb (twice P) (succ (twice S))) (leb P S) (leb_t3 P S)) h)
+    (fun (h : Eq Bit (leb (twice P) (twice S)) no) => @eq_trans Bit (leb P S) (leb (twice P) (twice S)) no (@eq_symm Bit (leb (twice P) (twice S)) (leb P S) (leb_tt P S)) h)
+theorem ltp_shr (k : Nat) (x : N) (h : LtP (succ k) x) : LtP k (shr x) :=
+  ltHalf (val (pow2N k)) (val (shr x)) (low x)
+    (@eq_subst Nat (val x) (add (twice (val (shr x))) (bval (low x))) (fun (z : Nat) => Eq Bit (leb (twice (val (pow2N k))) z) no) (vsplit x) h)
+theorem cons_split (x : N) : NEq x (ncons (low x) (shr x)) :=
+  @eq_trans Nat (val x) (add (bval (low x)) (twice (val (shr x)))) (val (ncons (low x) (shr x))) (val_split x)
+    (@eq_symm Nat (val (ncons (low x) (shr x))) (add (bval (low x)) (twice (val (shr x)))) (val_cons (low x) (shr x)))
+theorem ltp_canon : forall (k : Nat) (x : N), LtP k x -> NEq x (lowK k x) :=
+  natInd (fun (k : Nat) => forall (x : N), LtP k x -> NEq x (lowK k x)) (fun (x : N) (h : LtP zero x) => lt1_zero (val x) h)
+    (fun (k : Nat) (ih : forall (x : N), LtP k x -> NEq x (lowK k x)) (x : N) (h : LtP (succ k) x) =>
+      @eq_trans Nat (val x) (val (ncons (low x) (shr x))) (val (lowK (succ k) x)) (cons_split x)
+        (ncons_neq (low x) (shr x) (lowK k (shr x)) (ih (shr x) (ltp_shr k x h))))
+theorem ltp_hi : forall (k : Nat) (x : N), LtP k x -> NEq (shrK k x) nz :=
+  natInd (fun (k : Nat) => forall (x : N), LtP k x -> NEq (shrK k x) nz) (fun (x : N) (h : LtP zero x) => lt1_zero (val x) h)
+    (fun (k : Nat) (ih : forall (x : N), LtP k x -> NEq (shrK k x) nz) (x : N) (h : LtP (succ k) x) => ih (shr x) (ltp_shr k x h))
+theorem xle_ltp (k : Nat) (x : N) (h : Eq Bit (xle (pow2N k) x) no) : LtP k x :=
+  @eq_trans Bit (leb (val (pow2N k)) (val x)) (xle (pow2N k) x) no (@eq_symm Bit (xle (pow2N k) x) (leb (val (pow2N k)) (val x)) (xle_val (pow2N k) x)) h
+
+# Unique split: val x = A + 2^k * B with A < 2^k gives lowK k x = A and shrK k x = B.
+theorem mul_one_l : forall (n : Nat), Eq Nat (mul one n) n :=
+  natInd (fun (n : Nat) => Eq Nat (mul one n) n) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (mul one n) n) => @eq_congr Nat Nat (mul one n) n succ ih)
+def SplitV : Nat -> N -> N -> N -> Prop := fun (k : Nat) (x A B : N) => Eq Nat (val x) (add (val A) (mul (val (pow2N k)) (val B)))
+theorem split_step (k : Nat) (x A B : N) (hv : SplitV (succ k) x A B) :
+    Eq PB (mkPB (low x) (val (shr x))) (mkPB (low A) (add (val (shr A)) (mul (val (pow2N k)) (val B)))) :=
+  bit_split_inj (low x) (low A) (val (shr x)) (add (val (shr A)) (mul (val (pow2N k)) (val B)))
+    (@eq_trans Nat (add (bval (low x)) (twice (val (shr x)))) (val x) (add (bval (low A)) (twice (add (val (shr A)) (mul (val (pow2N k)) (val B)))))
+      (@eq_symm Nat (val x) (add (bval (low x)) (twice (val (shr x)))) (val_split x))
+      (@eq_trans Nat (val x) (add (val A) (twice (mul (val (pow2N k)) (val B)))) (add (bval (low A)) (twice (add (val (shr A)) (mul (val (pow2N k)) (val B)))))
+        (@eq_trans Nat (val x) (add (val A) (mul (twice (val (pow2N k))) (val B))) (add (val A) (twice (mul (val (pow2N k)) (val B)))) hv
+          (@eq_congr Nat Nat (mul (twice (val (pow2N k))) (val B)) (twice (mul (val (pow2N k)) (val B))) (add (val A)) (mul_twice_l (val (pow2N k)) (val B))))
+        (@eq_subst Nat (add (bval (low A)) (twice (val (shr A)))) (val A)
+          (fun (z : Nat) => Eq Nat (add z (twice (mul (val (pow2N k)) (val B)))) (add (bval (low A)) (twice (add (val (shr A)) (mul (val (pow2N k)) (val B))))))
+          (@eq_symm Nat (val A) (add (bval (low A)) (twice (val (shr A)))) (val_split A))
+          (@eq_trans Nat (add (add (bval (low A)) (twice (val (shr A)))) (twice (mul (val (pow2N k)) (val B))))
+            (add (bval (low A)) (add (twice (val (shr A))) (twice (mul (val (pow2N k)) (val B)))))
+            (add (bval (low A)) (twice (add (val (shr A)) (mul (val (pow2N k)) (val B)))))
+            (nat_add_assoc (bval (low A)) (twice (val (shr A))) (twice (mul (val (pow2N k)) (val B))))
+            (@eq_congr Nat Nat (add (twice (val (shr A))) (twice (mul (val (pow2N k)) (val B)))) (twice (add (val (shr A)) (mul (val (pow2N k)) (val B))))
+              (add (bval (low A))) (@eq_symm Nat (twice (add (val (shr A)) (mul (val (pow2N k)) (val B)))) (add (twice (val (shr A))) (twice (mul (val (pow2N k)) (val B))))
+                (twice_add (val (shr A)) (mul (val (pow2N k)) (val B)))))))))
+theorem split_low_bit (k : Nat) (x A B : N) (hv : SplitV (succ k) x A B) : Eq Bit (low x) (low A) :=
+  @eq_congr PB Bit (mkPB (low x) (val (shr x))) (mkPB (low A) (add (val (shr A)) (mul (val (pow2N k)) (val B)))) pbB (split_step k x A B hv)
+theorem split_shr (k : Nat) (x A B : N) (hv : SplitV (succ k) x A B) : SplitV k (shr x) (shr A) B :=
+  @eq_congr PB Nat (mkPB (low x) (val (shr x))) (mkPB (low A) (add (val (shr A)) (mul (val (pow2N k)) (val B)))) pbH (split_step k x A B hv)
+theorem split_zero (x A B : N) (ha : LtP zero A) (hv : SplitV zero x A B) : NEq x B :=
+  @eq_trans Nat (val x) (add (val A) (mul one (val B))) (val B) hv
+    (@eq_subst Nat zero (val A) (fun (z : Nat) => Eq Nat (add z (mul one (val B))) (val B)) (@eq_symm Nat (val A) zero (lt1_zero (val A) ha))
+      (@eq_trans Nat (add zero (mul one (val B))) (mul one (val B)) (val B) (nat_zero_add (mul one (val B))) (mul_one_l (val B))))
+theorem split_lowK : forall (k : Nat) (x A B : N), LtP k A -> SplitV k x A B -> NEq (lowK k x) A :=
+  natInd (fun (k : Nat) => forall (x A B : N), LtP k A -> SplitV k x A B -> NEq (lowK k x) A)
+    (fun (x A B : N) (ha : LtP zero A) (hv : SplitV zero x A B) => @eq_symm Nat (val A) zero (lt1_zero (val A) ha))
+    (fun (k : Nat) (ih : forall (x A B : N), LtP k A -> SplitV k x A B -> NEq (lowK k x) A) (x A B : N) (ha : LtP (succ k) A) (hv : SplitV (succ k) x A B) =>
+      @eq_trans Nat (val (lowK (succ k) x)) (val (ncons (low A) (shr A))) (val A)
+        (ncons_cong (low x) (low A) (lowK k (shr x)) (shr A) (split_low_bit k x A B hv) (ih (shr x) (shr A) B (ltp_shr k A ha) (split_shr k x A B hv)))
+        (@eq_symm Nat (val A) (val (ncons (low A) (shr A))) (cons_split A)))
+theorem split_shrK : forall (k : Nat) (x A B : N), LtP k A -> SplitV k x A B -> NEq (shrK k x) B :=
+  natInd (fun (k : Nat) => forall (x A B : N), LtP k A -> SplitV k x A B -> NEq (shrK k x) B)
+    split_zero
+    (fun (k : Nat) (ih : forall (x A B : N), LtP k A -> SplitV k x A B -> NEq (shrK k x) B) (x A B : N) (ha : LtP (succ k) A) (hv : SplitV (succ k) x A B) =>
+      ih (shr x) (shr A) B (ltp_shr k A ha) (split_shr k x A B hv))
+
+# Fixed-width bit strings with equal values are equal.
+theorem ncons_inj_b (a b : Bit) (X Y : N) (h : NEq (ncons a X) (ncons b Y)) : Eq Bit a b :=
+  @eq_trans Bit a (low (ncons a X)) b (@eq_symm Bit (low (ncons a X)) a (low_ncons a X))
+    (@eq_trans Bit (low (ncons a X)) (low (ncons b Y)) b (low_neq (ncons a X) (ncons b Y) h) (low_ncons b Y))
+theorem ncons_inj_t (a b : Bit) (X Y : N) (h : NEq (ncons a X) (ncons b Y)) : NEq X Y :=
+  @eq_subst N (shr (ncons b Y)) Y (fun (z : N) => NEq X z) (shr_ncons b Y)
+    (@eq_subst N (shr (ncons a X)) X (fun (z : N) => NEq z (shr (ncons b Y))) (shr_ncons a X) (shr_neq (ncons a X) (ncons b Y) h))
+theorem ncons_eq (a b : Bit) (X Y : N) (e : Eq Bit a b) (f : Eq N X Y) : Eq N (ncons a X) (ncons b Y) :=
+  @eq_subst Bit a b (fun (c : Bit) => Eq N (ncons a X) (ncons c Y)) e (@eq_congr N N X Y (ncons a) f)
+theorem lowK_inj : forall (k : Nat) (x y : N), NEq (lowK k x) (lowK k y) -> Eq N (lowK k x) (lowK k y) :=
+  natInd (fun (k : Nat) => forall (x y : N), NEq (lowK k x) (lowK k y) -> Eq N (lowK k x) (lowK k y))
+    (fun (x y : N) (h : NEq nz nz) => eq_refl nz)
+    (fun (k : Nat) (ih : forall (x y : N), NEq (lowK k x) (lowK k y) -> Eq N (lowK k x) (lowK k y)) (x y : N) (h : NEq (lowK (succ k) x) (lowK (succ k) y)) =>
+      ncons_eq (low x) (low y) (lowK k (shr x)) (lowK k (shr y))
+        (ncons_inj_b (low x) (low y) (lowK k (shr x)) (lowK k (shr y)) h)
+        (ih (shr x) (shr y) (ncons_inj_t (low x) (low y) (lowK k (shr x)) (lowK k (shr y)) h)))
+
+# nadd / nmul respect value equality.
+theorem nadd_neq (a b c d : N) (h1 : NEq a c) (h2 : NEq b d) : NEq (nadd a b) (nadd c d) :=
+  @eq_trans Nat (val (nadd a b)) (add (val a) (val b)) (val (nadd c d)) (nadd_sound a b)
+    (@eq_subst Nat (val c) (val a) (fun (z : Nat) => Eq Nat (add z (val b)) (val (nadd c d))) (@eq_symm Nat (val a) (val c) h1)
+      (@eq_subst Nat (val d) (val b) (fun (z : Nat) => Eq Nat (add (val c) z) (val (nadd c d))) (@eq_symm Nat (val b) (val d) h2)
+        (@eq_symm Nat (val (nadd c d)) (add (val c) (val d)) (nadd_sound c d))))
+theorem nmul_neq (a b c d : N) (h1 : NEq a c) (h2 : NEq b d) : NEq (nmul a b) (nmul c d) :=
+  @eq_trans Nat (val (nmul a b)) (mul (val a) (val b)) (val (nmul c d)) (nmul_sound a b)
+    (@eq_subst Nat (val c) (val a) (fun (z : Nat) => Eq Nat (mul z (val b)) (val (nmul c d))) (@eq_symm Nat (val a) (val c) h1)
+      (@eq_subst Nat (val d) (val b) (fun (z : Nat) => Eq Nat (mul (val c) z) (val (nmul c d))) (@eq_symm Nat (val b) (val d) h2)
+        (@eq_symm Nat (val (nmul c d)) (mul (val c) (val d)) (nmul_sound c d))))
+theorem ltp_shrK : forall (j k : Nat) (x : N), LtP (add k j) x -> LtP k (shrK j x) :=
+  natInd (fun (j : Nat) => forall (k : Nat) (x : N), LtP (add k j) x -> LtP k (shrK j x)) (fun (k : Nat) (x : N) (h : LtP k x) => h)
+    (fun (j : Nat) (ih : forall (k : Nat) (x : N), LtP (add k j) x -> LtP k (shrK j x)) (k : Nat) (x : N) (h : LtP (succ (add k j)) x) =>
+      ih k (shr x) (ltp_shr (add k j) x h))
+
+# Forward split: val x = val (lowK k x) + 2^k * val (shrK k x).
+theorem fsplit_ar (l : Bit) (A P B : Nat) :
+    Eq Nat (add (bval l) (twice (add A (mul P B)))) (add (add (bval l) (twice A)) (mul (twice P) B)) :=
+  @eq_trans Nat (add (bval l) (twice (add A (mul P B)))) (add (bval l) (add (twice A) (twice (mul P B)))) (add (add (bval l) (twice A)) (mul (twice P) B))
+    (@eq_congr Nat Nat (twice (add A (mul P B))) (add (twice A) (twice (mul P B))) (add (bval l)) (twice_add A (mul P B)))
+    (@eq_trans Nat (add (bval l) (add (twice A) (twice (mul P B)))) (add (add (bval l) (twice A)) (twice (mul P B))) (add (add (bval l) (twice A)) (mul (twice P) B))
+      (@eq_symm Nat (add (add (bval l) (twice A)) (twice (mul P B))) (add (bval l) (add (twice A) (twice (mul P B)))) (nat_add_assoc (bval l) (twice A) (twice (mul P B))))
+      (@eq_congr Nat Nat (twice (mul P B)) (mul (twice P) B) (add (add (bval l) (twice A))) (@eq_symm Nat (mul (twice P) B) (twice (mul P B)) (mul_twice_l P B))))
+theorem fsplit : forall (k : Nat) (x : N), SplitV k x (lowK k x) (shrK k x) :=
+  natInd (fun (k : Nat) => forall (x : N), SplitV k x (lowK k x) (shrK k x))
+    (fun (x : N) => @eq_symm Nat (add zero (mul one (val x))) (val x)
+      (@eq_trans Nat (add zero (mul one (val x))) (mul one (val x)) (val x) (nat_zero_add (mul one (val x))) (mul_one_l (val x))))
+    (fun (k : Nat) (ih : forall (x : N), SplitV k x (lowK k x) (shrK k x)) (x : N) =>
+      @eq_trans Nat (val x) (add (bval (low x)) (twice (val (shr x)))) (add (val (lowK (succ k) x)) (mul (val (pow2N (succ k))) (val (shrK (succ k) x))))
+        (val_split x)
+        (@eq_trans Nat (add (bval (low x)) (twice (val (shr x))))
+          (add (bval (low x)) (twice (add (val (lowK k (shr x))) (mul (val (pow2N k)) (val (shrK k (shr x)))))))
+          (add (val (lowK (succ k) x)) (mul (val (pow2N (succ k))) (val (shrK (succ k) x))))
+          (@eq_congr Nat Nat (val (shr x)) (add (val (lowK k (shr x))) (mul (val (pow2N k)) (val (shrK k (shr x))))) (fun (z : Nat) => add (bval (low x)) (twice z)) (ih (shr x)))
+          (@eq_trans Nat (add (bval (low x)) (twice (add (val (lowK k (shr x))) (mul (val (pow2N k)) (val (shrK k (shr x)))))))
+            (add (add (bval (low x)) (twice (val (lowK k (shr x))))) (mul (twice (val (pow2N k))) (val (shrK k (shr x)))))
+            (add (val (lowK (succ k) x)) (mul (val (pow2N (succ k))) (val (shrK (succ k) x))))
+            (fsplit_ar (low x) (val (lowK k (shr x))) (val (pow2N k)) (val (shrK k (shr x))))
+            (@eq_congr Nat Nat (add (bval (low x)) (twice (val (lowK k (shr x))))) (val (lowK (succ k) x))
+              (fun (z : Nat) => add z (mul (twice (val (pow2N k))) (val (shrK k (shr x)))))
+              (@eq_symm Nat (val (ncons (low x) (lowK k (shr x)))) (add (bval (low x)) (twice (val (lowK k (shr x))))) (val_cons (low x) (lowK k (shr x))))))))
+
+# ext (hiB r) (lowK 3 r) recovers a register below 16.
+def hiB : N -> N := fun (r : N) => lowK one (shrK three r)
+theorem hi_canon (r : N) (h : R16 r) : NEq (shrK three r) (hiB r) := ltp_canon one (shrK three r) (ltp_shrK three one r (xle_ltp four r h))
+theorem ext_canon (r : N) (h : R16 r) : NEq (ext (hiB r) (lowK three r)) r :=
+  @eq_trans Nat (val (ext (hiB r) (lowK three r))) (add (mul (val (n0 (n0 (n0 (n1 nz))))) (val (hiB r))) (val (lowK three r))) (val r)
+    (@eq_trans Nat (val (ext (hiB r) (lowK three r))) (add (val (nmul (n0 (n0 (n0 (n1 nz)))) (hiB r))) (val (lowK three r)))
+      (add (mul (val (n0 (n0 (n0 (n1 nz))))) (val (hiB r))) (val (lowK three r)))
+      (nadd_sound (nmul (n0 (n0 (n0 (n1 nz)))) (hiB r)) (lowK three r))
+      (@eq_congr Nat Nat (val (nmul (n0 (n0 (n0 (n1 nz)))) (hiB r))) (mul (val (n0 (n0 (n0 (n1 nz))))) (val (hiB r))) (fun (z : Nat) => add z (val (lowK three r)))
+        (nmul_sound (n0 (n0 (n0 (n1 nz)))) (hiB r))))
+    (@eq_subst Nat (val (shrK three r)) (val (hiB r)) (fun (z : Nat) => Eq Nat (add (mul (val (pow2N three)) z) (val (lowK three r))) (val r)) (hi_canon r h)
+      (@eq_trans Nat (add (mul (val (pow2N three)) (val (shrK three r))) (val (lowK three r))) (add (val (lowK three r)) (mul (val (pow2N three)) (val (shrK three r)))) (val r)
+        (nat_add_comm (mul (val (pow2N three)) (val (shrK three r))) (val (lowK three r)))
+        (@eq_symm Nat (val r) (add (val (lowK three r)) (mul (val (pow2N three)) (val (shrK three r)))) (fsplit three r))))

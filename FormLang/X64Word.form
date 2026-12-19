@@ -1,0 +1,125 @@
+import NatLin
+
+# Word arithmetic for the x64 backend proof (FormLang/X64Proof.form): Nat
+# multiplication laws, uniqueness of division by a power of two, and the
+# value of BinNat `lowK`/`shrK` on a known split. Ports the `omega`/`Nat.mod`
+# reasoning of FormLang/Backend/X64Proof.lean (kbase_mod, sw_in, getB_lt,
+# putB_lt, wr_nat) to explicit Form lemmas.
+
+theorem mul_zero_r (m : Nat) : Eq Nat (mul m zero) zero := eq_refl zero
+theorem mul_succ_r (m n : Nat) : Eq Nat (mul m (succ n)) (add (mul m n) m) := eq_refl (add (mul m n) m)
+
+theorem mul_comm (m : Nat) : forall (n : Nat), Eq Nat (mul m n) (mul n m) :=
+  natInd (fun (n : Nat) => Eq Nat (mul m n) (mul n m)) (@eq_symm Nat (mul zero m) zero (zero_mul m))
+    (fun (n : Nat) (ih : Eq Nat (mul m n) (mul n m)) =>
+      @eq_trans Nat (add (mul m n) m) (add (mul n m) m) (mul (succ n) m)
+        (@eq_congr Nat Nat (mul m n) (mul n m) (fun (z : Nat) => add z m) ih)
+        (@eq_symm Nat (mul (succ n) m) (add (mul n m) m) (succ_mul n m)))
+
+theorem mul_assoc (a b : Nat) : forall (c : Nat), Eq Nat (mul (mul a b) c) (mul a (mul b c)) :=
+  natInd (fun (c : Nat) => Eq Nat (mul (mul a b) c) (mul a (mul b c))) (eq_refl zero)
+    (fun (c : Nat) (ih : Eq Nat (mul (mul a b) c) (mul a (mul b c))) =>
+      @eq_trans Nat (add (mul (mul a b) c) (mul a b)) (add (mul a (mul b c)) (mul a b)) (mul a (add (mul b c) b))
+        (@eq_congr Nat Nat (mul (mul a b) c) (mul a (mul b c)) (fun (z : Nat) => add z (mul a b)) ih)
+        (@eq_symm Nat (mul a (add (mul b c) b)) (add (mul a (mul b c)) (mul a b)) (mul_add_r a (mul b c) b)))
+
+theorem mul_one_l (m : Nat) : Eq Nat (mul one m) m := one_mul m
+
+# `Le m n` as an explicit difference.
+theorem le_diff (m n : Nat) (h : Le m n) : Eq Nat n (add m (natSub n m)) :=
+  @eq_trans Nat n (add (natSub n m) m) (add m (natSub n m)) (@eq_symm Nat (add (natSub n m) m) n (sub_add_le m n h)) (add_comm (natSub n m) m)
+
+theorem below_lt (x P : Nat) (h : Below x P) : Lt x P :=
+  h (Lt x P) (fun (e : Nat) (he : Eq Nat P (add x (succ e))) =>
+    @eq_subst Nat (add x (succ e)) P (fun (z : Nat) => Lt x z) (@eq_symm Nat P (add x (succ e)) he)
+      (le_add_r x e))
+theorem lt_below (x P : Nat) (h : Lt x P) : Below x P :=
+  ex_intro (fun (e : Nat) => Eq Nat P (add x (succ e))) (natSub P (succ x))
+    (@eq_trans Nat P (add (succ x) (natSub P (succ x))) (add x (succ (natSub P (succ x))))
+      (le_diff (succ x) P h) (nat_succ_add x (natSub P (succ x))))
+
+# Uniqueness of quotient and remainder.
+theorem big_contra (P l y z : Nat) (hl : Lt l P) (e : Eq Nat l (add y (add z P))) (X : Prop) : X :=
+  not_lt_le l P hl
+    (@eq_subst Nat (add (add y z) P) l (fun (w : Nat) => Le P w)
+      (@eq_symm Nat l (add (add y z) P) (@eq_trans Nat l (add y (add z P)) (add (add y z) P) e (@eq_symm Nat (add (add y z) P) (add y (add z P)) (add_assoc y z P))))
+      (le_add_l (add y z) P)) X
+def DQ : Nat -> Nat -> Prop := fun (P h1 : Nat) => forall (h2 l1 l2 : Nat), Lt l1 P -> Lt l2 P ->
+  Eq Nat (add l1 (mul P h1)) (add l2 (mul P h2)) -> Eq Nat h1 h2
+theorem dq_uniq (P : Nat) : forall (h1 : Nat), DQ P h1 :=
+  natInd (DQ P)
+    (natInd (fun (h2 : Nat) => forall (l1 l2 : Nat), Lt l1 P -> Lt l2 P -> Eq Nat (add l1 (mul P zero)) (add l2 (mul P h2)) -> Eq Nat zero h2)
+      (fun (l1 l2 : Nat) (a : Lt l1 P) (b : Lt l2 P) (e : Eq Nat l1 l2) => eq_refl zero)
+      (fun (k : Nat) (ih : forall (l1 l2 : Nat), Lt l1 P -> Lt l2 P -> Eq Nat (add l1 (mul P zero)) (add l2 (mul P k)) -> Eq Nat zero k)
+         (l1 l2 : Nat) (a : Lt l1 P) (b : Lt l2 P) (e : Eq Nat l1 (add l2 (add (mul P k) P))) =>
+        big_contra P l1 l2 (mul P k) a e (Eq Nat zero (succ k))))
+    (fun (j : Nat) (ih : DQ P j) =>
+      natInd (fun (h2 : Nat) => forall (l1 l2 : Nat), Lt l1 P -> Lt l2 P -> Eq Nat (add l1 (mul P (succ j))) (add l2 (mul P h2)) -> Eq Nat (succ j) h2)
+        (fun (l1 l2 : Nat) (a : Lt l1 P) (b : Lt l2 P) (e : Eq Nat (add l1 (add (mul P j) P)) l2) =>
+          big_contra P l2 l1 (mul P j) b (@eq_symm Nat (add l1 (add (mul P j) P)) l2 e) (Eq Nat (succ j) zero))
+        (fun (k : Nat) (ih2 : forall (l1 l2 : Nat), Lt l1 P -> Lt l2 P -> Eq Nat (add l1 (mul P (succ j))) (add l2 (mul P k)) -> Eq Nat (succ j) k)
+           (l1 l2 : Nat) (a : Lt l1 P) (b : Lt l2 P) (e : Eq Nat (add l1 (add (mul P j) P)) (add l2 (add (mul P k) P))) =>
+          @eq_congr Nat Nat j k succ (ih k l1 l2 a b
+            (add_cancel_r (add l1 (mul P j)) (add l2 (mul P k)) P
+              (@eq_trans Nat (add (add l1 (mul P j)) P) (add l1 (add (mul P j) P)) (add (add l2 (mul P k)) P) (add_assoc l1 (mul P j) P)
+                (@eq_trans Nat (add l1 (add (mul P j) P)) (add l2 (add (mul P k) P)) (add (add l2 (mul P k)) P) e
+                  (@eq_symm Nat (add (add l2 (mul P k)) P) (add l2 (add (mul P k) P)) (add_assoc l2 (mul P k) P))))))))
+theorem dr_uniq (P h1 h2 l1 l2 : Nat) (a : Lt l1 P) (b : Lt l2 P) (e : Eq Nat (add l1 (mul P h1)) (add l2 (mul P h2))) : Eq Nat l1 l2 :=
+  add_cancel_r l1 l2 (mul P h1)
+    (@eq_subst Nat h2 h1 (fun (z : Nat) => Eq Nat (add l1 (mul P h1)) (add l2 (mul P z)))
+      (@eq_symm Nat h1 h2 (dq_uniq P h1 h2 l1 l2 a b e)) e)
+
+# Value of `lowK`/`shrK` on a known split.
+theorem lowK_eq (k : Nat) (a : N) (l h : Nat) (hl : Lt l (pow2 k)) (e : Eq Nat (val a) (add l (mul (pow2 k) h))) : Eq Nat (val (lowK k a)) l :=
+  dr_uniq (pow2 k) (val (shrK k a)) h (val (lowK k a)) l (below_lt (val (lowK k a)) (pow2 k) (lowK_below k a)) hl
+    (@eq_trans Nat (add (val (lowK k a)) (mul (pow2 k) (val (shrK k a)))) (val a) (add l (mul (pow2 k) h))
+      (@eq_symm Nat (val a) (add (val (lowK k a)) (mul (pow2 k) (val (shrK k a)))) (split_sound k a)) e)
+theorem shrK_eq (k : Nat) (a : N) (l h : Nat) (hl : Lt l (pow2 k)) (e : Eq Nat (val a) (add l (mul (pow2 k) h))) : Eq Nat (val (shrK k a)) h :=
+  dq_uniq (pow2 k) (val (shrK k a)) h (val (lowK k a)) l (below_lt (val (lowK k a)) (pow2 k) (lowK_below k a)) hl
+    (@eq_trans Nat (add (val (lowK k a)) (mul (pow2 k) (val (shrK k a)))) (val a) (add l (mul (pow2 k) h))
+      (@eq_symm Nat (val a) (add (val (lowK k a)) (mul (pow2 k) (val (shrK k a)))) (split_sound k a)) e)
+theorem lowK_small (k : Nat) (a : N) (hl : Lt (val a) (pow2 k)) : Eq Nat (val (lowK k a)) (val a) :=
+  lowK_eq k a (val a) zero hl (eq_refl (val a))
+theorem lowK_resp (k : Nat) (a b : N) (e : Eq Nat (val a) (val b)) : Eq Nat (val (lowK k a)) (val (lowK k b)) :=
+  lowK_eq k a (val (lowK k b)) (val (shrK k b)) (below_lt (val (lowK k b)) (pow2 k) (lowK_below k b))
+    (@eq_trans Nat (val a) (val b) (add (val (lowK k b)) (mul (pow2 k) (val (shrK k b)))) e (split_sound k b))
+theorem shrK_resp (k : Nat) (a b : N) (e : Eq Nat (val a) (val b)) : Eq Nat (val (shrK k a)) (val (shrK k b)) :=
+  shrK_eq k a (val (lowK k b)) (val (shrK k b)) (below_lt (val (lowK k b)) (pow2 k) (lowK_below k b))
+    (@eq_trans Nat (val a) (val b) (add (val (lowK k b)) (mul (pow2 k) (val (shrK k b)))) e (split_sound k b))
+
+theorem pow2_add (a : Nat) : forall (b : Nat), Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)) :=
+  natInd (fun (b : Nat) => Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)))
+    (@eq_symm Nat (mul (pow2 a) one) (pow2 a) (mul_one (pow2 a)))
+    (fun (b : Nat) (ih : Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b))) =>
+      @eq_trans Nat (twice (pow2 (add a b))) (twice (mul (pow2 a) (pow2 b))) (mul (pow2 a) (twice (pow2 b)))
+        (@eq_congr Nat Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)) twice ih)
+        (@eq_symm Nat (mul (pow2 a) (add (pow2 b) (pow2 b))) (add (mul (pow2 a) (pow2 b)) (mul (pow2 a) (pow2 b))) (mul_add_r (pow2 a) (pow2 b) (pow2 b))))
+
+theorem mul_mono_l (n a b : Nat) (h : Le a b) : Le (mul n a) (mul n b) :=
+  rw_le (mul a n) (mul b n) (mul n a) (mul n b) (mul_comm a n) (mul_comm b n) (mul_le_mul_r n a b h)
+
+# x + P*y < P*K when x < P and y < K.
+theorem lt_add_mul (P x y K : Nat) (hx : Lt x P) (hy : Lt y K) : Lt (add x (mul P y)) (mul P K) :=
+  le_trans (succ (add x (mul P y))) (mul P (succ y)) (mul P K)
+    (rw_le (add (succ x) (mul P y)) (add P (mul P y)) (succ (add x (mul P y))) (mul P (succ y))
+      (nat_succ_add x (mul P y)) (add_comm P (mul P y)) (add_le_add_r (succ x) P hx (mul P y)))
+    (mul_mono_l P (succ y) K hy)
+
+# The byte-replacement bound behind Lean's putB_lt: with w = lo + P*mid + (P*K)*hi < (P*K)*R,
+# replacing mid by vm < K keeps the word below (P*K)*R.
+theorem pb_bound (P K R lo mid vm hi : Nat) (hlo : Lt lo P) (hvm : Lt vm K)
+    (hw : Lt (add (add lo (mul P mid)) (mul (mul P K) hi)) (mul (mul P K) R)) :
+    Lt (add (add lo (mul P vm)) (mul (mul P K) hi)) (mul (mul P K) R) :=
+  lt_or_le hi R (Lt (add (add lo (mul P vm)) (mul (mul P K) hi)) (mul (mul P K) R))
+    (fun (hh : Lt hi R) =>
+      le_trans (succ (add (add lo (mul P vm)) (mul (mul P K) hi))) (mul (mul P K) (succ hi)) (mul (mul P K) R)
+        (rw_le (add (succ (add lo (mul P vm))) (mul (mul P K) hi)) (add (mul P K) (mul (mul P K) hi))
+          (succ (add (add lo (mul P vm)) (mul (mul P K) hi))) (mul (mul P K) (succ hi))
+          (nat_succ_add (add lo (mul P vm)) (mul (mul P K) hi)) (add_comm (mul P K) (mul (mul P K) hi))
+          (add_le_add_r (succ (add lo (mul P vm))) (mul P K) (lt_add_mul P lo vm K hlo hvm) (mul (mul P K) hi)))
+        (mul_mono_l (mul P K) (succ hi) R hh))
+    (fun (hh : Le R hi) =>
+      not_lt_le (add (add lo (mul P mid)) (mul (mul P K) hi)) (mul (mul P K) R) hw
+        (le_trans (mul (mul P K) R) (mul (mul P K) hi) (add (add lo (mul P mid)) (mul (mul P K) hi))
+          (mul_mono_l (mul P K) R hi hh) (le_add_l (add lo (mul P mid)) (mul (mul P K) hi)))
+        (Lt (add (add lo (mul P vm)) (mul (mul P K) hi)) (mul (mul P K) R)))

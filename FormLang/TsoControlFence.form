@@ -1,0 +1,569 @@
+import TsoControl
+
+# Forward may-pending analysis and automatic MFENCE placement for immutable
+# `Control` images. Both branch arms participate, including back edges. No
+# alias assumptions, fairness, or bound on dynamic execution. The objective is
+# an empty local FIFO at every ordinary load, not minimality or SC equivalence.
+# Ported from the frozen FormLang/Sys/TsoControlFence.lean. `dbl i` is `2*i`.
+
+def Mask : Type := Nat -> Bit
+
+# Nat lists (`List Nat`).
+def Nl : Type := %type
+def nlnil : Nl := %ctor
+def nlcons : Nat -> Nl -> Nl := %ctor
+def nlRec : forall (C : Nl -> Type), C nlnil -> (forall (h : Nat) (t : Nl), C t -> C (nlcons h t)) -> forall (l : Nl), C l := %rec
+def nlInd : forall (C : Nl -> Prop), C nlnil -> (forall (h : Nat) (t : Nl), C t -> C (nlcons h t)) -> forall (l : Nl), C l := %rec
+def NMem : Nat -> Nl -> Prop := fun (x : Nat) => nlRec (fun (l : Nl) => Prop) Falsity (fun (h : Nat) (t : Nl) (r : Prop) => Or (Eq Nat x h) r)
+def nappend : Nl -> Nl -> Nl := fun (l k : Nl) => nlRec (fun (x : Nl) => Nl) k (fun (h : Nat) (t r : Nl) => nlcons h r) l
+def allB : Nl -> Mask -> Bit := fun (l : Nl) (d : Mask) => nlRec (fun (x : Nl) => Bit) yes (fun (h : Nat) (t : Nl) (r : Bit) => andB (d h) r) l
+def contains : Nl -> Mask := fun (l : Nl) (j : Nat) => nlRec (fun (x : Nl) => Bit) no (fun (h : Nat) (t : Nl) (r : Bit) => orB (beq h j) r) l
+def dbl : Nat -> Nat := natRec (fun (x : Nat) => Nat) zero (fun (k r : Nat) => succ (succ r))
+
+def transfer : Bit -> TOp -> Bit := fun (d : Bit) => topRec (fun (o : TOp) => Bit)
+  (basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => d) (fun (rd a b : Nat) => d) (fun (rd a b : Nat) => d)
+    (fun (rd ra : Nat) => d) (fun (ra rs : Nat) => yes) no (fun (k : SW) (rd ra : Nat) => d) (fun (k : SW) (ra rs : Nat) => d))
+  (fun (rd ra rs : Nat) => no) (fun (rd ra re rn : Nat) => no) (fun (rd ra rs : Nat) => no) no
+
+def edges : Bit -> Nat -> Instr -> Nl := fun (d : Bit) (i : Nat) => instrRec (fun (a : Instr) => Nl)
+  (fun (o : TOp) => pick Nl (transfer d o) (nlcons (succ i) nlnil) nlnil)
+  (fun (r t : Nat) => pick Nl d (nlcons t (nlcons (succ i) nlnil)) nlnil)
+  (fun (t : Nat) => pick Nl d (nlcons t nlnil) nlnil)
+
+def Flow : Instrs -> Mask -> Prop := fun (p : Instrs) (d : Mask) =>
+  forall (i : Nat) (a : Instr), Eq OInstr (iget p i) (isome a) -> forall (j : Nat), NMem j (edges (d i) i a) -> Holds (d j)
+
+# `(List.range p.length).flatMap (edges (d i) i p[i])`, by structural recursion.
+def gop : Mask -> Instrs -> Nat -> Nl := fun (d : Mask) (p : Instrs) => instrsRec (fun (l : Instrs) => Nat -> Nl) (fun (k : Nat) => nlnil)
+  (fun (h : Instr) (t : Instrs) (r : Nat -> Nl) (k : Nat) => nappend (edges (d k) k h) (r (succ k))) p
+def propagate : Instrs -> Mask -> Nl := fun (p : Instrs) (d : Mask) => gop d p zero
+def solve : Instrs -> Nat -> Nl -> Nl := fun (p : Instrs) (n : Nat) => natRec (fun (x : Nat) => Nl -> Nl) (fun (s : Nl) => s)
+  (fun (k : Nat) (r : Nl -> Nl) (s : Nl) => pick Nl (allB (propagate p (contains s)) (contains s)) s (r (propagate p (contains s)))) n
+def full : Mask := fun (k : Nat) => yes
+def dsol : Instrs -> Mask := fun (p : Instrs) => contains (solve p (succ (ilength p)) nlnil)
+# The iteration budget controls precision only. Independently check closure
+# before trusting a candidate, otherwise conservatively mark every PC.
+def dirty : Instrs -> Mask := fun (p : Instrs) => pick Mask (allB (propagate p (dsol p)) (dsol p)) (dsol p) full
+
+theorem holds_pick (c : Bit) (P : Bit -> Prop) (hc : Holds c) (py : P yes) : P c :=
+  bitInd (fun (c : Bit) => Holds c -> P c) (fun (h : Holds yes) => py) (fun (h : Holds no) => holds_no h (P no)) c hc
+theorem bit_cases (b : Bit) (G : Prop) (hy : Same b yes -> G) (hn : Same b no -> G) : G :=
+  bitInd (fun (c : Bit) => Same b c -> G) hy hn b (fun (P : Bit -> Prop) (h : P b) => h)
+theorem succ_add : forall (k i : Nat), Eq Nat (add (succ i) k) (succ (add i k)) :=
+  natInd (fun (k : Nat) => forall (i : Nat), Eq Nat (add (succ i) k) (succ (add i k)))
+    (fun (i : Nat) => eq_refl (succ i))
+    (fun (k : Nat) (ih : forall (i : Nat), Eq Nat (add (succ i) k) (succ (add i k))) (i : Nat) =>
+      @eq_congr Nat Nat (add (succ i) k) (succ (add i k)) succ (ih i))
+theorem zero_add_eq : forall (k : Nat), Eq Nat (add zero k) k :=
+  natInd (fun (k : Nat) => Eq Nat (add zero k) k) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (add zero k) k) => @eq_congr Nat Nat (add zero k) k succ ih)
+theorem mem_app_l (j : Nat) (k : Nl) : forall (l : Nl), NMem j l -> NMem j (nappend l k) :=
+  nlInd (fun (l : Nl) => NMem j l -> NMem j (nappend l k))
+    (fun (f : Falsity) => f (NMem j k))
+    (fun (h : Nat) (t : Nl) (ih : NMem j t -> NMem j (nappend t k)) (m : Or (Eq Nat j h) (NMem j t)) =>
+      m (Or (Eq Nat j h) (NMem j (nappend t k))) (fun (e : Eq Nat j h) => @or_inl (Eq Nat j h) (NMem j (nappend t k)) e)
+        (fun (q : NMem j t) => @or_inr (Eq Nat j h) (NMem j (nappend t k)) (ih q)))
+theorem mem_app_r (j : Nat) (k : Nl) : forall (l : Nl), NMem j k -> NMem j (nappend l k) :=
+  nlInd (fun (l : Nl) => NMem j k -> NMem j (nappend l k))
+    (fun (q : NMem j k) => q)
+    (fun (h : Nat) (t : Nl) (ih : NMem j k -> NMem j (nappend t k)) (q : NMem j k) => @or_inr (Eq Nat j h) (NMem j (nappend t k)) (ih q))
+theorem all_sound (d : Mask) : forall (l : Nl), Holds (allB l d) -> forall (j : Nat), NMem j l -> Holds (d j) :=
+  nlInd (fun (l : Nl) => Holds (allB l d) -> forall (j : Nat), NMem j l -> Holds (d j))
+    (fun (h : Holds yes) (j : Nat) (f : Falsity) => f (Holds (d j)))
+    (fun (h : Nat) (t : Nl) (ih : Holds (allB t d) -> forall (j : Nat), NMem j t -> Holds (d j)) (ok : Holds (andB (d h) (allB t d))) (j : Nat)
+        (m : Or (Eq Nat j h) (NMem j t)) =>
+      m (Holds (d j))
+        (fun (e : Eq Nat j h) => @eq_subst Nat h j (fun (z : Nat) => Holds (d z)) (@eq_symm Nat j h e) (@and_left (Holds (d h)) (Holds (allB t d)) (and_split (d h) (allB t d) ok)))
+        (fun (q : NMem j t) => ih (@and_right (Holds (d h)) (Holds (allB t d)) (and_split (d h) (allB t d) ok)) j q))
+theorem mem_gop (d : Mask) : forall (p : Instrs) (k i : Nat) (a : Instr) (j : Nat), Eq OInstr (iget p i) (isome a) ->
+    NMem j (edges (d (add i k)) (add i k) a) -> NMem j (gop d p k) :=
+  instrsInd (fun (p : Instrs) => forall (k i : Nat) (a : Instr) (j : Nat), Eq OInstr (iget p i) (isome a) -> NMem j (edges (d (add i k)) (add i k) a) -> NMem j (gop d p k))
+    (fun (k i : Nat) (a : Instr) (j : Nat) (e : Eq OInstr inone (isome a)) =>
+      e (oinstrRec (fun (z : OInstr) => Prop) Truth (fun (x : Instr) => Falsity)) truth (NMem j (edges (d (add i k)) (add i k) a) -> NMem j (gop d inil k)))
+    (fun (h : Instr) (t : Instrs) (ih : forall (k i : Nat) (a : Instr) (j : Nat), Eq OInstr (iget t i) (isome a) -> NMem j (edges (d (add i k)) (add i k) a) -> NMem j (gop d t k)) (k : Nat) =>
+      natInd (fun (i : Nat) => forall (a : Instr) (j : Nat), Eq OInstr (iget (icons h t) i) (isome a) -> NMem j (edges (d (add i k)) (add i k) a) -> NMem j (gop d (icons h t) k))
+        (fun (a : Instr) (j : Nat) (e : Eq OInstr (isome h) (isome a)) (m : NMem j (edges (d (add zero k)) (add zero k) a)) =>
+          mem_app_l j (gop d t (succ k)) (edges (d k) k h)
+            (@eq_subst Instr a h (fun (z : Instr) => NMem j (edges (d k) k z))
+              (e (oinstrRec (fun (z : OInstr) => Prop) Truth (fun (x : Instr) => Eq Instr x h)) (eq_refl h))
+              (@eq_subst Nat (add zero k) k (fun (z : Nat) => NMem j (edges (d z) z a)) (zero_add_eq k) m)))
+        (fun (i2 : Nat) (u : forall (a : Instr) (j : Nat), Eq OInstr (iget (icons h t) i2) (isome a) -> NMem j (edges (d (add i2 k)) (add i2 k) a) -> NMem j (gop d (icons h t) k))
+            (a : Instr) (j : Nat) (e : Eq OInstr (iget t i2) (isome a)) (m : NMem j (edges (d (add (succ i2) k)) (add (succ i2) k) a)) =>
+          mem_app_r j (gop d t (succ k)) (edges (d k) k h)
+            (ih (succ k) i2 a j e (@eq_subst Nat (add (succ i2) k) (add i2 (succ k)) (fun (z : Nat) => NMem j (edges (d z) z a)) (succ_add k i2) m))))
+
+theorem dirty_flow (p : Instrs) : Flow p (dirty p) :=
+  bitInd (fun (c : Bit) => (Holds c -> Flow p (dsol p)) -> Flow p (pick Mask c (dsol p) full))
+    (fun (h : Holds yes -> Flow p (dsol p)) => h holds_yes)
+    (fun (h : Holds no -> Flow p (dsol p)) (i : Nat) (a : Instr) (e : Eq OInstr (iget p i) (isome a)) (j : Nat) (m : NMem j (edges yes i a)) => holds_yes)
+    (allB (propagate p (dsol p)) (dsol p))
+    (fun (ok : Holds (allB (propagate p (dsol p)) (dsol p))) (i : Nat) (a : Instr) (e : Eq OInstr (iget p i) (isome a)) (j : Nat) (m : NMem j (edges (dsol p i) i a)) =>
+      all_sound (dsol p) (propagate p (dsol p)) ok j (mem_gop (dsol p) p zero i a j e m))
+
+theorem retire_nil (x : Heap) (w : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap) :
+    forall (b : Buf), Eq Res (retire b (rsome x bnil w)) (rsome r2 b2 n2) -> Eq Buf b2 bnil :=
+  bufInd (fun (b : Buf) => Eq Res (retire b (rsome x bnil w)) (rsome r2 b2 n2) -> Eq Buf b2 bnil)
+    (fun (e : Eq Res (rsome x bnil w) (rsome r2 b2 n2)) => res_some (fun (r : Heap) (y : Buf) (m : Heap) => Eq Buf y bnil) x bnil w r2 b2 n2 e (eq_refl bnil))
+    (fun (a v : Nat) (t : Buf) (ih : Eq Res (retire t (rsome x bnil w)) (rsome r2 b2 n2) -> Eq Buf b2 bnil) (e : Eq Res rnone (rsome r2 b2 n2)) =>
+      res_none (Eq Buf b2 bnil) r2 b2 n2 e)
+def TSG : TOp -> Prop := fun (o : TOp) => forall (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit), Eq Res (exec1 o r b m) (rsome r2 b2 n) ->
+  (Not (Eq Buf b bnil) -> Holds d) -> Not (Eq Buf b2 bnil) -> Holds (transfer d o)
+theorem transfer_sound_all : forall (o : TOp), TSG o :=
+  topInd TSG
+    (basicInd (fun (x : Basic) => TSG (basic x))
+      (fun (rd v : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (rsome (upd r rd v) b m) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        res_some (fun (x : Heap) (y : Buf) (w : Heap) => Not (Eq Buf y bnil) -> Holds d) (upd r rd v) b m r2 b2 n e h ne)
+      (fun (rd x y : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (rsome (upd r rd (add (r x) (r y))) b m) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        res_some (fun (x : Heap) (y : Buf) (w : Heap) => Not (Eq Buf y bnil) -> Holds d) (upd r rd (add (r x) (r y))) b m r2 b2 n e h ne)
+      (fun (rd x y : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (rsome (upd r rd (natSub (r x) (r y))) b m) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        res_some (fun (x : Heap) (y : Buf) (w : Heap) => Not (Eq Buf y bnil) -> Holds d) (upd r rd (natSub (r x) (r y))) b m r2 b2 n e h ne)
+      (fun (rd ra : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (rsome (upd r rd (readB b m (r ra))) b m) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        res_some (fun (x : Heap) (y : Buf) (w : Heap) => Not (Eq Buf y bnil) -> Holds d) (upd r rd (readB b m (r ra))) b m r2 b2 n e h ne)
+      (fun (ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (rsome r (bsnoc b (r ra) (r rs)) m) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) => holds_yes)
+      (fun (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        ne (retire_nil r m r2 b2 n b e) (Holds (transfer d (basic fence))))
+      (fun (k : SW) (rd ra : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res rnone (rsome r2 b2 n)) =>
+        res_none ((Not (Eq Buf b bnil) -> Holds d) -> Not (Eq Buf b2 bnil) -> Holds (transfer d (basic (ldw k rd ra)))) r2 b2 n e)
+      (fun (k : SW) (ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res rnone (rsome r2 b2 n)) =>
+        res_none ((Not (Eq Buf b bnil) -> Holds d) -> Not (Eq Buf b2 bnil) -> Holds (transfer d (basic (stw k ra rs)))) r2 b2 n e))
+    (fun (rd ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (retire b (rsome (upd r rd (m (r ra))) bnil (upd m (r ra) (r rs)))) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        ne (retire_nil (upd r rd (m (r ra))) (upd m (r ra) (r rs)) r2 b2 n b e) (Holds (transfer d (xchg rd ra rs))))
+    (fun (rd ra re rn : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (retire b (rsome (upd r rd (m (r ra))) bnil (pick Heap (beq (m (r ra)) (r re)) (upd m (r ra) (r rn)) m))) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        ne (retire_nil (upd r rd (m (r ra))) (pick Heap (beq (m (r ra)) (r re)) (upd m (r ra) (r rn)) m) r2 b2 n b e) (Holds (transfer d (cmpxchg rd ra re rn))))
+    (fun (rd ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (retire b (rsome (upd r rd (m (r ra))) bnil (upd m (r ra) (add (m (r ra)) (r rs))))) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        ne (retire_nil (upd r rd (m (r ra))) (upd m (r ra) (add (m (r ra)) (r rs))) r2 b2 n b e) (Holds (transfer d (xadd rd ra rs))))
+    (fun (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n)) (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) =>
+        ne (retire_nil r m r2 b2 n b e) (Holds (transfer d mfence)))
+theorem transfer_sound (o : TOp) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (d : Bit) (e : Eq Res (exec1 o r b m) (rsome r2 b2 n))
+    (h : Not (Eq Buf b bnil) -> Holds d) (ne : Not (Eq Buf b2 bnil)) : Holds (transfer d o) :=
+  transfer_sound_all o r b m r2 b2 n d e h ne
+
+def PendOk : Mask -> Cpu -> Prop := fun (d : Mask) (u : Cpu) => Flow (image u) d -> Not (Eq Buf (cbuf u) bnil) -> Holds (d (cpc u))
+theorem cons_ne (a v : Nat) (b : Buf) : Not (Eq Buf (bcons a v b) bnil) :=
+  fun (e : Eq Buf (bcons a v b) bnil) => e (bufRec (fun (z : Buf) => Prop) Falsity (fun (x y : Nat) (t : Buf) (r : Prop) => Truth)) truth
+theorem local_holds (d : Mask) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (act : Local u m v n) (h : PendOk d u) : PendOk d v :=
+  act (fun (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) => PendOk d u -> PendOk d v)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+        (e1 : Eq OInstr (iget p pc) (isome (effect o))) (e2 : Eq Res (exec1 o r b m) (rsome r2 b2 n))
+        (h : PendOk d (mkCpu p pc r b)) (flow : Flow p d) (ne : Not (Eq Buf b2 bnil)) =>
+      flow pc (effect o) e1 (succ pc)
+        (holds_pick (transfer (d pc) o) (fun (c : Bit) => NMem (succ pc) (pick Nl c (nlcons (succ pc) nlnil) nlnil))
+          (transfer_sound o r b m r2 b2 n (d pc) e2 (h flow) ne)
+          (@or_inl (Eq Nat (succ pc) (succ pc)) Falsity (eq_refl (succ pc)))))
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat) (e1 : Eq OInstr (iget p pc) (isome (branchZero a target)))
+        (h : PendOk d (mkCpu p pc r b)) (flow : Flow p d) (ne : Not (Eq Buf b bnil)) =>
+      flow pc (branchZero a target) e1 (pick Nat (beq (r a) zero) target (succ pc))
+        (holds_pick (d pc) (fun (c : Bit) => NMem (pick Nat (beq (r a) zero) target (succ pc)) (pick Nl c (nlcons target (nlcons (succ pc) nlnil)) nlnil))
+          (h flow ne)
+          (pick_both Nat (fun (z : Nat) => NMem z (nlcons target (nlcons (succ pc) nlnil))) (beq (r a) zero) target (succ pc)
+            (@or_inl (Eq Nat target target) (NMem target (nlcons (succ pc) nlnil)) (eq_refl target))
+            (@or_inr (Eq Nat (succ pc) target) (NMem (succ pc) (nlcons (succ pc) nlnil))
+              (@or_inl (Eq Nat (succ pc) (succ pc)) Falsity (eq_refl (succ pc)))))))
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat) (e1 : Eq OInstr (iget p pc) (isome (jump target)))
+        (h : PendOk d (mkCpu p pc r b)) (flow : Flow p d) (ne : Not (Eq Buf b bnil)) =>
+      flow pc (jump target) e1 target
+        (holds_pick (d pc) (fun (c : Bit) => NMem target (pick Nl c (nlcons target nlnil) nlnil)) (h flow ne)
+          (@or_inl (Eq Nat target target) Falsity (eq_refl target))))
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap)
+        (h : PendOk d (mkCpu p pc r (bcons a v b))) (flow : Flow p d) (ne : Not (Eq Buf b bnil)) =>
+      h flow (cons_ne a v b))
+    h
+
+def AllOk : Mask -> Machine -> Prop := fun (d : Mask) (x : Machine) => forall (u : Cpu), UMem u (cpus x) -> PendOk d u
+theorem step_holds (d : Mask) (x y : Machine) (act : CStep x y) (h : AllOk d x) : AllOk d y :=
+  act (AllOk d y) (fun (i : Nat) (k : And (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) =>
+      And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))))) =>
+    @and_right (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))) k (AllOk d y)
+      (fun (u : Cpu) (k2 : Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))) =>
+        k2 (AllOk d y) (fun (n : Heap) (k3 : And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))) =>
+          @eq_subst Machine (mkMachine (uset (cpus x) i u) n) y (AllOk d)
+            (@eq_symm Machine y (mkMachine (uset (cpus x) i u) n) (@and_right (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) k3))
+            (fun (w : Cpu) (q : UMem w (uset (cpus x) i u)) => uset_mem (cpus x) i u w q (PendOk d w)
+              (fun (e : Eq Cpu w u) => @eq_subst Cpu u w (PendOk d) (@eq_symm Cpu w u e)
+                (local_holds d (unth (cpus x) i) (mmem x) u n (@and_left (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) k3)
+                  (h (unth (cpus x) i) (unth_mem (cpus x) i (@and_left (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))) k)))))
+              (fun (q2 : UMem w (cpus x)) => h w q2)))))
+theorem run_holds (d : Mask) (x y : Machine) (run : Run x y) (h : AllOk d x) : AllOk d y :=
+  run (fun (a b : Machine) => AllOk d a -> AllOk d b) (fun (z : Machine) (k : AllOk d z) => k)
+    (fun (a b c : Machine) (s : CStep a b) (ih : AllOk d b -> AllOk d c) (k : AllOk d a) => ih (step_holds d a b s k)) h
+
+def Empty : Machine -> Prop := fun (x : Machine) => forall (u : Cpu), UMem u (cpus x) -> Eq Buf (cbuf u) bnil
+theorem empty_ok (d : Mask) (x : Machine) (empty : Empty x) : AllOk d x :=
+  fun (u : Cpu) (hu : UMem u (cpus x)) (flow : Flow (image u) d) (ne : Not (Eq Buf (cbuf u) bnil)) => ne (empty u hu) (Holds (d (cpc u)))
+
+# Sound at every finite prefix, even for untransformed code.
+theorem pending (x y : Machine) (run : Run x y) (empty : forall (u : Cpu), UMem u (cpus x) -> Eq Buf (cbuf u) bnil)
+    (v : Cpu) (hv : UMem v (cpus y)) (ne : Not (Eq Buf (cbuf v) bnil)) : Holds (dirty (image v) (cpc v)) :=
+  run_holds (dirty (image v)) x y run (empty_ok (dirty (image v)) x empty) v hv (dirty_flow (image v)) ne
+
+def isLoad : Instr -> Bit := instrRec (fun (a : Instr) => Bit)
+  (topRec (fun (o : TOp) => Bit)
+    (basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => no) (fun (rd a b : Nat) => no) (fun (rd a b : Nat) => no)
+      (fun (rd ra : Nat) => yes) (fun (ra rs : Nat) => no) no (fun (k : SW) (rd ra : Nat) => no) (fun (k : SW) (ra rs : Nat) => no))
+    (fun (rd ra rs : Nat) => no) (fun (rd ra re rn : Nat) => no) (fun (rd ra rs : Nat) => no) no)
+  (fun (r t : Nat) => no) (fun (t : Nat) => no)
+
+# A set of conservative insertion sites indexed by original PC.
+def site : Instrs -> Mask := fun (p : Instrs) (i : Nat) => andB (dirty p i) (oinstrRec (fun (z : OInstr) => Bit) no isLoad (iget p i))
+
+def relocate : Instr -> Instr := instrRec (fun (a : Instr) => Instr) (fun (o : TOp) => effect o)
+  (fun (r t : Nat) => branchZero r (dbl t)) (fun (t : Nat) => jump (dbl t))
+
+# Two slots per source PC. Both incoming branch targets and fallthroughs
+# enter the guard. A skip jumps to the payload without changing registers.
+def guardAt : Instrs -> Nat -> Instr := fun (p : Instrs) (k : Nat) => pick Instr (site p k) (effect mfence) (jump (succ (dbl k)))
+def gplace : Instrs -> Instrs -> Nat -> Instrs := fun (p : Instrs) (t : Instrs) => instrsRec (fun (l : Instrs) => Nat -> Instrs) (fun (k : Nat) => inil)
+  (fun (h : Instr) (t : Instrs) (r : Nat -> Instrs) (k : Nat) => icons (guardAt p k) (icons (relocate h) (r (succ k)))) t
+def place : Instrs -> Instrs := fun (p : Instrs) => gplace p p zero
+# `p[i]` for `i < p.length`.
+def ival : Instrs -> Nat -> Instr := fun (p : Instrs) (i : Nat) => oinstrRec (fun (z : OInstr) => Instr) (jump zero) (fun (a : Instr) => a) (iget p i)
+
+theorem guard_gen (p : Instrs) : forall (t : Instrs) (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (dbl i)) (isome (guardAt p (add i k))) :=
+  instrsInd (fun (t : Instrs) => forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (dbl i)) (isome (guardAt p (add i k))))
+    (fun (k i : Nat) (lt : Holds no) => holds_no lt (Eq OInstr (iget (gplace p inil k) (dbl i)) (isome (guardAt p (add i k)))))
+    (fun (h : Instr) (t : Instrs) (ih : forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (dbl i)) (isome (guardAt p (add i k)))) (k : Nat) =>
+      natInd (fun (i : Nat) => Lt i (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (dbl i)) (isome (guardAt p (add i k))))
+        (fun (lt : Holds yes) => @eq_subst Nat k (add zero k) (fun (z : Nat) => Eq OInstr (isome (guardAt p k)) (isome (guardAt p z)))
+          (@eq_symm Nat (add zero k) k (zero_add_eq k)) (eq_refl (isome (guardAt p k))))
+        (fun (i2 : Nat) (u : Lt i2 (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (dbl i2)) (isome (guardAt p (add i2 k)))) (lt : Lt i2 (ilength t)) =>
+          @eq_subst Nat (add i2 (succ k)) (add (succ i2) k) (fun (z : Nat) => Eq OInstr (iget (gplace p t (succ k)) (dbl i2)) (isome (guardAt p z)))
+            (@eq_symm Nat (add (succ i2) k) (add i2 (succ k)) (succ_add k i2)) (ih (succ k) i2 lt)))
+theorem guard (p : Instrs) (i : Nat) (h : Lt i (ilength p)) :
+    Eq OInstr (iget (place p) (dbl i)) (isome (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :=
+  guard_gen p p zero i h
+
+theorem payload_gen (p : Instrs) : forall (t : Instrs) (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (succ (dbl i))) (isome (relocate (ival t i))) :=
+  instrsInd (fun (t : Instrs) => forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (succ (dbl i))) (isome (relocate (ival t i))))
+    (fun (k i : Nat) (lt : Holds no) => holds_no lt (Eq OInstr (iget (gplace p inil k) (succ (dbl i))) (isome (relocate (ival inil i)))))
+    (fun (h : Instr) (t : Instrs) (ih : forall (k i : Nat), Lt i (ilength t) -> Eq OInstr (iget (gplace p t k) (succ (dbl i))) (isome (relocate (ival t i)))) (k : Nat) =>
+      natInd (fun (i : Nat) => Lt i (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (succ (dbl i))) (isome (relocate (ival (icons h t) i))))
+        (fun (lt : Holds yes) => eq_refl (isome (relocate h)))
+        (fun (i2 : Nat) (u : Lt i2 (ilength (icons h t)) -> Eq OInstr (iget (gplace p (icons h t) k) (succ (dbl i2))) (isome (relocate (ival (icons h t) i2)))) (lt : Lt i2 (ilength t)) =>
+          ih (succ k) i2 lt))
+theorem payload (p : Instrs) (i : Nat) (h : Lt i (ilength p)) : Eq OInstr (iget (place p) (succ (dbl i))) (isome (relocate (ival p i))) :=
+  payload_gen p p zero i h
+
+theorem iget_lt : forall (p : Instrs) (i : Nat) (x : Instr), Eq OInstr (iget p i) (isome x) -> Lt i (ilength p) :=
+  instrsInd (fun (p : Instrs) => forall (i : Nat) (x : Instr), Eq OInstr (iget p i) (isome x) -> Lt i (ilength p))
+    (fun (i : Nat) (x : Instr) (e : Eq OInstr inone (isome x)) =>
+      e (oinstrRec (fun (z : OInstr) => Prop) Truth (fun (a : Instr) => Falsity)) truth (Lt i zero))
+    (fun (h : Instr) (t : Instrs) (ih : forall (i : Nat) (x : Instr), Eq OInstr (iget t i) (isome x) -> Lt i (ilength t)) =>
+      natInd (fun (i : Nat) => forall (x : Instr), Eq OInstr (iget (icons h t) i) (isome x) -> Lt i (ilength (icons h t)))
+        (fun (x : Instr) (e : Eq OInstr (isome h) (isome x)) => holds_yes)
+        (fun (j : Nat) (u : forall (x : Instr), Eq OInstr (iget (icons h t) j) (isome x) -> Lt j (ilength (icons h t))) (x : Instr) (e : Eq OInstr (iget t j) (isome x)) =>
+          ih j x e))
+
+# Every actual pending ordinary load of the original program gets a guard.
+theorem pending_guard (x y : Machine) (run : Run x y) (empty : forall (u : Cpu), UMem u (cpus x) -> Eq Buf (cbuf u) bnil)
+    (v : Cpu) (hv : UMem v (cpus y)) (ne : Not (Eq Buf (cbuf v) bnil)) (r a : Nat)
+    (load : Eq OInstr (iget (image v) (cpc v)) (isome (effect (basic (ld r a))))) :
+    Eq OInstr (iget (place (image v)) (dbl (cpc v))) (isome (effect mfence)) :=
+  have hs : Holds (site (image v) (cpc v)) :=
+    @eq_subst OInstr (isome (effect (basic (ld r a)))) (iget (image v) (cpc v))
+      (fun (z : OInstr) => Holds (andB (dirty (image v) (cpc v)) (oinstrRec (fun (w : OInstr) => Bit) no isLoad z)))
+      (@eq_symm OInstr (iget (image v) (cpc v)) (isome (effect (basic (ld r a)))) load)
+      (holds_pick (dirty (image v) (cpc v)) (fun (c : Bit) => Holds (andB c yes)) (pending x y run empty v hv ne) holds_yes);
+  hs (fun (c : Bit) => Eq OInstr (iget (place (image v)) (dbl (cpc v))) (isome (pick Instr c (effect mfence) (jump (succ (dbl (cpc v)))))))
+    (guard (image v) (cpc v) (iget_lt (image v) (cpc v) (effect (basic (ld r a))) load))
+
+theorem transfer_mono (o : TOp) (d b : Bit) : Holds (transfer (andB d b) o) -> Holds (transfer d o) :=
+  topInd (fun (o : TOp) => Holds (transfer (andB d b) o) -> Holds (transfer d o))
+    (basicInd (fun (x : Basic) => Holds (transfer (andB d b) (basic x)) -> Holds (transfer d (basic x)))
+      (fun (rd n : Nat) (h : Holds (andB d b)) => @and_left (Holds d) (Holds b) (and_split d b h))
+      (fun (rd x y : Nat) (h : Holds (andB d b)) => @and_left (Holds d) (Holds b) (and_split d b h))
+      (fun (rd x y : Nat) (h : Holds (andB d b)) => @and_left (Holds d) (Holds b) (and_split d b h))
+      (fun (rd ra : Nat) (h : Holds (andB d b)) => @and_left (Holds d) (Holds b) (and_split d b h))
+      (fun (ra rs : Nat) (h : Holds yes) => h)
+      (fun (h : Holds no) => h)
+      (fun (k : SW) (rd ra : Nat) (h : Holds (andB d b)) => @and_left (Holds d) (Holds b) (and_split d b h))
+      (fun (k : SW) (ra rs : Nat) (h : Holds (andB d b)) => @and_left (Holds d) (Holds b) (and_split d b h)))
+    (fun (rd ra rs : Nat) (h : Holds no) => h)
+    (fun (rd ra re rn : Nat) (h : Holds no) => h)
+    (fun (rd ra rs : Nat) (h : Holds no) => h)
+    (fun (h : Holds no) => h) o
+
+# Parity and half, for `k % 2` and `k / 2`.
+def ev : Nat -> Bit := natRec (fun (x : Nat) => Bit) yes (fun (n : Nat) (r : Bit) => notB r)
+def hf : Nat -> Nat := natRec (fun (x : Nat) => Nat) zero (fun (n r : Nat) => pick Nat (ev n) r (succ r))
+theorem same_symm (x y : Bit) (h : Same x y) : Same y x := h (fun (z : Bit) => Same z x) (fun (P : Bit -> Prop) (q : P x) => q)
+def ParAt : Nat -> Prop := fun (i : Nat) => And (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)))
+theorem par_at (i0 : Nat) : ParAt i0 :=
+  natInd ParAt
+    (@and_intro (Holds yes) (And (Same no no) (And (Eq Nat zero zero) (Eq Nat zero zero))) holds_yes
+      (@and_intro (Same no no) (And (Eq Nat zero zero) (Eq Nat zero zero)) (fun (P : Bit -> Prop) (q : P no) => q)
+        (@and_intro (Eq Nat zero zero) (Eq Nat zero zero) (eq_refl zero) (eq_refl zero))))
+    (fun (i : Nat) (ih : ParAt i) =>
+      have e0 : Holds (ev (dbl i)) := @and_left (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) ih;
+      have r1 : And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)) :=
+        @and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) ih;
+      have e1 : Same (ev (succ (dbl i))) no := @and_left (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)) r1;
+      have h1 : Eq Nat (hf (succ (dbl i))) i := @and_right (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)
+        (@and_right (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)) r1);
+      have e2 : Holds (ev (succ (succ (dbl i)))) := same_symm (ev (succ (dbl i))) no e1 (fun (c : Bit) => Holds (notB c)) holds_yes;
+      have h2 : Eq Nat (hf (succ (succ (dbl i)))) (succ i) :=
+        same_symm (ev (succ (dbl i))) no e1 (fun (c : Bit) => Eq Nat (pick Nat c (hf (succ (dbl i))) (succ (hf (succ (dbl i))))) (succ i))
+          (@eq_congr Nat Nat (hf (succ (dbl i))) i succ h1);
+      have e3 : Same (ev (succ (succ (succ (dbl i))))) no := holds_pick (ev (succ (succ (dbl i)))) (fun (c : Bit) => Same (notB c) no) e2 (fun (P : Bit -> Prop) (q : P no) => q);
+      have h3 : Eq Nat (hf (succ (succ (succ (dbl i))))) (succ i) :=
+        holds_pick (ev (succ (succ (dbl i)))) (fun (c : Bit) => Eq Nat (pick Nat c (hf (succ (succ (dbl i)))) (succ (hf (succ (succ (dbl i)))))) (succ i)) e2 h2;
+      @and_intro (Holds (ev (dbl (succ i)))) (And (Same (ev (succ (dbl (succ i)))) no) (And (Eq Nat (hf (dbl (succ i))) (succ i)) (Eq Nat (hf (succ (dbl (succ i)))) (succ i)))) e2
+        (@and_intro (Same (ev (succ (dbl (succ i)))) no) (And (Eq Nat (hf (dbl (succ i))) (succ i)) (Eq Nat (hf (succ (dbl (succ i)))) (succ i))) e3
+          (@and_intro (Eq Nat (hf (dbl (succ i))) (succ i)) (Eq Nat (hf (succ (dbl (succ i)))) (succ i)) h2 h3)))
+    i0
+
+def lifted : Instrs -> Mask := fun (p : Instrs) (k : Nat) =>
+  pick Bit (ev k) (dirty p (hf k)) (andB (dirty p (hf k)) (notB (site p (hf k))))
+theorem lift_even (p : Instrs) (i : Nat) : Same (lifted p (dbl i)) (dirty p i) :=
+  holds_pick (ev (dbl i)) (fun (c : Bit) => Same (pick Bit c (dirty p (hf (dbl i))) (andB (dirty p (hf (dbl i))) (notB (site p (hf (dbl i)))))) (dirty p i))
+    (@and_left (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i))
+    (@eq_subst Nat i (hf (dbl i)) (fun (z : Nat) => Same (dirty p z) (dirty p i))
+      (@eq_symm Nat (hf (dbl i)) i (@and_left (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)
+        (@and_right (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))
+          (@and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i)))))
+      (fun (P : Bit -> Prop) (q : P (dirty p i)) => q))
+theorem lift_odd (p : Instrs) (i : Nat) : Same (lifted p (succ (dbl i))) (andB (dirty p i) (notB (site p i))) :=
+  same_symm (ev (succ (dbl i))) no
+    (@and_left (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))
+      (@and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i)))
+    (fun (c : Bit) => Same (pick Bit c (dirty p (hf (succ (dbl i)))) (andB (dirty p (hf (succ (dbl i)))) (notB (site p (hf (succ (dbl i))))))) (andB (dirty p i) (notB (site p i))))
+    (@eq_subst Nat i (hf (succ (dbl i))) (fun (z : Nat) => Same (andB (dirty p z) (notB (site p z))) (andB (dirty p i) (notB (site p i))))
+      (@eq_symm Nat (hf (succ (dbl i))) i (@and_right (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)
+        (@and_right (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))
+          (@and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i)))))
+      (fun (P : Bit -> Prop) (q : P (andB (dirty p i) (notB (site p i)))) => q))
+theorem lift_at (p : Instrs) (t : Nat) (h : Holds (dirty p t)) : Holds (lifted p (dbl t)) :=
+  same_symm (lifted p (dbl t)) (dirty p t) (lift_even p t) (fun (c : Bit) => Holds c) h
+
+theorem nmem_pick (j : Nat) (l : Nl) (c : Bit) : NMem j (pick Nl c l nlnil) -> And (Holds c) (NMem j l) :=
+  bitInd (fun (c : Bit) => NMem j (pick Nl c l nlnil) -> And (Holds c) (NMem j l))
+    (fun (m : NMem j l) => @and_intro (Holds yes) (NMem j l) holds_yes m)
+    (fun (m : Falsity) => m (And (Holds no) (NMem j l))) c
+theorem nmem1 (j x : Nat) (m : NMem j (nlcons x nlnil)) : Eq Nat j x :=
+  m (Eq Nat j x) (fun (e : Eq Nat j x) => e) (fun (f : Falsity) => f (Eq Nat j x))
+theorem nmem2 (j x y : Nat) (m : NMem j (nlcons x (nlcons y nlnil))) : Or (Eq Nat j x) (Eq Nat j y) :=
+  m (Or (Eq Nat j x) (Eq Nat j y)) (fun (e : Eq Nat j x) => @or_inl (Eq Nat j x) (Eq Nat j y) e)
+    (fun (k : NMem j (nlcons y nlnil)) => @or_inr (Eq Nat j x) (Eq Nat j y) (nmem1 j y k))
+theorem iget_ival : forall (p : Instrs) (i : Nat), Lt i (ilength p) -> Eq OInstr (iget p i) (isome (ival p i)) :=
+  instrsInd (fun (p : Instrs) => forall (i : Nat), Lt i (ilength p) -> Eq OInstr (iget p i) (isome (ival p i)))
+    (fun (i : Nat) (lt : Holds no) => holds_no lt (Eq OInstr (iget inil i) (isome (ival inil i))))
+    (fun (h : Instr) (t : Instrs) (ih : forall (i : Nat), Lt i (ilength t) -> Eq OInstr (iget t i) (isome (ival t i))) =>
+      natInd (fun (i : Nat) => Lt i (ilength (icons h t)) -> Eq OInstr (iget (icons h t) i) (isome (ival (icons h t) i)))
+        (fun (lt : Holds yes) => eq_refl (isome h))
+        (fun (j : Nat) (u : Lt j (ilength (icons h t)) -> Eq OInstr (iget (icons h t) j) (isome (ival (icons h t) j))) (lt : Lt j (ilength t)) => ih j lt))
+
+def DFlow : Instrs -> Nat -> Instr -> Prop := fun (p : Instrs) (i : Nat) (a : Instr) =>
+  forall (j : Nat), NMem j (edges (dirty p i) i a) -> Holds (dirty p j)
+def PEGoal : Instrs -> Nat -> Bit -> Instr -> Prop := fun (p : Instrs) (i : Nat) (c : Bit) (a : Instr) =>
+  DFlow p i a -> forall (j : Nat), NMem j (edges c (succ (dbl i)) (relocate a)) -> Holds (lifted p j)
+theorem pe_core (p : Instrs) (i : Nat) (c : Bit) (hc : Holds c -> Holds (dirty p i))
+    (tm : forall (o : TOp), Holds (transfer c o) -> Holds (transfer (dirty p i) o)) : forall (a : Instr), PEGoal p i c a :=
+  instrInd (PEGoal p i c)
+    (fun (o : TOp) (flow : DFlow p i (effect o)) (j : Nat) (m : NMem j (pick Nl (transfer c o) (nlcons (dbl (succ i)) nlnil) nlnil)) =>
+      @eq_subst Nat (dbl (succ i)) j (fun (z : Nat) => Holds (lifted p z))
+        (@eq_symm Nat j (dbl (succ i)) (nmem1 j (dbl (succ i)) (@and_right (Holds (transfer c o)) (NMem j (nlcons (dbl (succ i)) nlnil)) (nmem_pick j (nlcons (dbl (succ i)) nlnil) (transfer c o) m))))
+        (lift_at p (succ i) (flow (succ i)
+          (holds_pick (transfer (dirty p i) o) (fun (b : Bit) => NMem (succ i) (pick Nl b (nlcons (succ i) nlnil) nlnil))
+            (tm o (@and_left (Holds (transfer c o)) (NMem j (nlcons (dbl (succ i)) nlnil)) (nmem_pick j (nlcons (dbl (succ i)) nlnil) (transfer c o) m)))
+            (@or_inl (Eq Nat (succ i) (succ i)) Falsity (eq_refl (succ i)))))))
+    (fun (r t : Nat) (flow : DFlow p i (branchZero r t)) (j : Nat) (m : NMem j (pick Nl c (nlcons (dbl t) (nlcons (dbl (succ i)) nlnil)) nlnil)) =>
+      have k : And (Holds c) (NMem j (nlcons (dbl t) (nlcons (dbl (succ i)) nlnil))) := nmem_pick j (nlcons (dbl t) (nlcons (dbl (succ i)) nlnil)) c m;
+      have hd : Holds (dirty p i) := hc (@and_left (Holds c) (NMem j (nlcons (dbl t) (nlcons (dbl (succ i)) nlnil))) k);
+      nmem2 j (dbl t) (dbl (succ i)) (@and_right (Holds c) (NMem j (nlcons (dbl t) (nlcons (dbl (succ i)) nlnil))) k) (Holds (lifted p j))
+        (fun (e : Eq Nat j (dbl t)) => @eq_subst Nat (dbl t) j (fun (z : Nat) => Holds (lifted p z)) (@eq_symm Nat j (dbl t) e)
+          (lift_at p t (flow t (holds_pick (dirty p i) (fun (b : Bit) => NMem t (pick Nl b (nlcons t (nlcons (succ i) nlnil)) nlnil)) hd
+            (@or_inl (Eq Nat t t) (NMem t (nlcons (succ i) nlnil)) (eq_refl t))))))
+        (fun (e : Eq Nat j (dbl (succ i))) => @eq_subst Nat (dbl (succ i)) j (fun (z : Nat) => Holds (lifted p z)) (@eq_symm Nat j (dbl (succ i)) e)
+          (lift_at p (succ i) (flow (succ i) (holds_pick (dirty p i) (fun (b : Bit) => NMem (succ i) (pick Nl b (nlcons t (nlcons (succ i) nlnil)) nlnil)) hd
+            (@or_inr (Eq Nat (succ i) t) (NMem (succ i) (nlcons (succ i) nlnil)) (@or_inl (Eq Nat (succ i) (succ i)) Falsity (eq_refl (succ i)))))))))
+    (fun (t : Nat) (flow : DFlow p i (jump t)) (j : Nat) (m : NMem j (pick Nl c (nlcons (dbl t) nlnil) nlnil)) =>
+      have k : And (Holds c) (NMem j (nlcons (dbl t) nlnil)) := nmem_pick j (nlcons (dbl t) nlnil) c m;
+      @eq_subst Nat (dbl t) j (fun (z : Nat) => Holds (lifted p z)) (@eq_symm Nat j (dbl t) (nmem1 j (dbl t) (@and_right (Holds c) (NMem j (nlcons (dbl t) nlnil)) k)))
+        (lift_at p t (flow t (holds_pick (dirty p i) (fun (b : Bit) => NMem t (pick Nl b (nlcons t nlnil) nlnil))
+          (hc (@and_left (Holds c) (NMem j (nlcons (dbl t) nlnil)) k)) (@or_inl (Eq Nat t t) Falsity (eq_refl t))))))
+
+theorem payload_edges (p : Instrs) (i : Nat) (h : Lt i (ilength p)) (j : Nat) :
+    NMem j (edges (lifted p (succ (dbl i))) (succ (dbl i)) (relocate (ival p i))) -> Holds (lifted p j) :=
+  fun (m : NMem j (edges (lifted p (succ (dbl i))) (succ (dbl i)) (relocate (ival p i)))) =>
+    pe_core p i (andB (dirty p i) (notB (site p i)))
+      (fun (hc : Holds (andB (dirty p i) (notB (site p i)))) => @and_left (Holds (dirty p i)) (Holds (notB (site p i))) (and_split (dirty p i) (notB (site p i)) hc))
+      (fun (o : TOp) => transfer_mono o (dirty p i) (notB (site p i)))
+      (ival p i) (dirty_flow p i (ival p i) (iget_ival p i h)) j
+      (lift_odd p i (fun (c : Bit) => NMem j (edges c (succ (dbl i)) (relocate (ival p i)))) m)
+
+theorem le_pred : forall (X m : Nat), Holds (leb (succ (succ m)) X) -> Holds (leb (succ m) X) :=
+  natInd (fun (X : Nat) => forall (m : Nat), Holds (leb (succ (succ m)) X) -> Holds (leb (succ m) X))
+    (fun (m : Nat) (h : Holds no) => holds_no h (Holds no))
+    (fun (X : Nat) (ih : forall (m : Nat), Holds (leb (succ (succ m)) X) -> Holds (leb (succ m) X)) =>
+      natInd (fun (m : Nat) => Holds (leb (succ (succ m)) (succ X)) -> Holds (leb (succ m) (succ X)))
+        (fun (h : Holds (leb one X)) => holds_yes)
+        (fun (m : Nat) (u : Holds (leb (succ (succ m)) (succ X)) -> Holds (leb (succ m) (succ X))) (h : Holds (leb (succ (succ m)) X)) => ih m h))
+theorem lt_half : forall (n i : Nat), Holds (leb (succ (dbl i)) (dbl n)) -> Holds (leb (succ i) n) :=
+  natInd (fun (n : Nat) => forall (i : Nat), Holds (leb (succ (dbl i)) (dbl n)) -> Holds (leb (succ i) n))
+    (fun (i : Nat) (h : Holds no) => holds_no h (Holds (leb (succ i) zero)))
+    (fun (n : Nat) (ih : forall (i : Nat), Holds (leb (succ (dbl i)) (dbl n)) -> Holds (leb (succ i) n)) =>
+      natInd (fun (i : Nat) => Holds (leb (succ (dbl i)) (dbl (succ n))) -> Holds (leb (succ i) (succ n)))
+        (fun (h : Holds yes) => holds_yes)
+        (fun (i : Nat) (u : Holds (leb (succ (dbl i)) (dbl (succ n))) -> Holds (leb (succ i) (succ n))) (h : Holds (leb (succ (dbl i)) (dbl n))) => ih i h))
+theorem ilength_gplace (p : Instrs) : forall (t : Instrs) (k : Nat), Eq Nat (ilength (gplace p t k)) (dbl (ilength t)) :=
+  instrsInd (fun (t : Instrs) => forall (k : Nat), Eq Nat (ilength (gplace p t k)) (dbl (ilength t)))
+    (fun (k : Nat) => eq_refl zero)
+    (fun (h : Instr) (t : Instrs) (ih : forall (k : Nat), Eq Nat (ilength (gplace p t k)) (dbl (ilength t))) (k : Nat) =>
+      @eq_congr Nat Nat (ilength (gplace p t (succ k))) (dbl (ilength t)) (fun (z : Nat) => succ (succ z)) (ih (succ k)))
+def Split : Nat -> Prop := fun (k : Nat) => Ex Nat (fun (i : Nat) => Or (Eq Nat k (dbl i)) (Eq Nat k (succ (dbl i))))
+theorem split_nat : forall (k : Nat), Split k :=
+  natInd Split
+    (ex_intro (fun (i : Nat) => Or (Eq Nat zero (dbl i)) (Eq Nat zero (succ (dbl i)))) zero (@or_inl (Eq Nat zero zero) (Eq Nat zero one) (eq_refl zero)))
+    (fun (k : Nat) (ih : Split k) => ih (Split (succ k)) (fun (i : Nat) (o : Or (Eq Nat k (dbl i)) (Eq Nat k (succ (dbl i)))) =>
+      o (Split (succ k))
+        (fun (e : Eq Nat k (dbl i)) => ex_intro (fun (j : Nat) => Or (Eq Nat (succ k) (dbl j)) (Eq Nat (succ k) (succ (dbl j)))) i
+          (@or_inr (Eq Nat (succ k) (dbl i)) (Eq Nat (succ k) (succ (dbl i))) (@eq_congr Nat Nat k (dbl i) succ e)))
+        (fun (e : Eq Nat k (succ (dbl i))) => ex_intro (fun (j : Nat) => Or (Eq Nat (succ k) (dbl j)) (Eq Nat (succ k) (succ (dbl j)))) (succ i)
+          (@or_inl (Eq Nat (succ k) (dbl (succ i))) (Eq Nat (succ k) (succ (dbl (succ i)))) (@eq_congr Nat Nat k (succ (dbl i)) succ e)))))
+theorem isome_inj (x y : Instr) (e : Eq OInstr (isome x) (isome y)) : Eq Instr x y :=
+  e (oinstrRec (fun (z : OInstr) => Prop) Truth (fun (w : Instr) => Eq Instr x w)) (eq_refl x)
+
+def SlotBody : Instrs -> Nat -> Instr -> Nat -> Prop := fun (p : Instrs) (k : Nat) (a : Instr) (i : Nat) =>
+  And (Lt i (ilength p)) (Or (And (Eq Nat k (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+    (And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i)))))
+theorem slots (p : Instrs) (k : Nat) (a : Instr) (h : Eq OInstr (iget (place p) k) (isome a)) : Ex Nat (SlotBody p k a) :=
+  have lt : Lt k (dbl (ilength p)) := @eq_subst Nat (ilength (place p)) (dbl (ilength p)) (fun (z : Nat) => Lt k z) (ilength_gplace p p zero) (iget_lt (place p) k a h);
+  split_nat k (Ex Nat (SlotBody p k a)) (fun (i : Nat) (o : Or (Eq Nat k (dbl i)) (Eq Nat k (succ (dbl i)))) =>
+    o (Ex Nat (SlotBody p k a))
+      (fun (e : Eq Nat k (dbl i)) =>
+        have hi : Lt i (ilength p) := lt_half (ilength p) i (@eq_subst Nat k (dbl i) (fun (z : Nat) => Lt z (dbl (ilength p))) e lt);
+        ex_intro (SlotBody p k a) i (@and_intro (Lt i (ilength p)) (Or (And (Eq Nat k (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+            (And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) hi
+          (@or_inl (And (Eq Nat k (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i)))))) (And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))))
+            (@and_intro (Eq Nat k (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) e
+              (isome_inj a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))
+                (@eq_trans OInstr (isome a) (iget (place p) (dbl i)) (isome (pick Instr (site p i) (effect mfence) (jump (succ (dbl i)))))
+                  (@eq_symm OInstr (iget (place p) (dbl i)) (isome a) (@eq_subst Nat k (dbl i) (fun (z : Nat) => Eq OInstr (iget (place p) z) (isome a)) e h))
+                  (guard p i hi)))))))
+      (fun (e : Eq Nat k (succ (dbl i))) =>
+        have hi : Lt i (ilength p) := lt_half (ilength p) i (le_pred (dbl (ilength p)) (dbl i) (@eq_subst Nat k (succ (dbl i)) (fun (z : Nat) => Lt z (dbl (ilength p))) e lt));
+        ex_intro (SlotBody p k a) i (@and_intro (Lt i (ilength p)) (Or (And (Eq Nat k (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+            (And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) hi
+          (@or_inr (And (Eq Nat k (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i)))))) (And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))))
+            (@and_intro (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))) e
+              (isome_inj a (relocate (ival p i))
+                (@eq_trans OInstr (isome a) (iget (place p) (succ (dbl i))) (isome (relocate (ival p i)))
+                  (@eq_symm OInstr (iget (place p) (succ (dbl i))) (isome a) (@eq_subst Nat k (succ (dbl i)) (fun (z : Nat) => Eq OInstr (iget (place p) z) (isome a)) e h))
+                  (payload p i hi))))))))
+
+def GA : Instrs -> Nat -> Bit -> Instr := fun (p : Instrs) (i : Nat) (c : Bit) => pick Instr c (effect mfence) (jump (succ (dbl i)))
+theorem guard_edges (p : Instrs) (i j : Nat) (m : NMem j (edges (lifted p (dbl i)) (dbl i) (GA p i (site p i)))) : Holds (lifted p j) :=
+  bit_cases (site p i) (Holds (lifted p j))
+    (fun (hy : Same (site p i) yes) => hy (fun (c : Bit) => NMem j (edges (lifted p (dbl i)) (dbl i) (GA p i c))) m (Holds (lifted p j)))
+    (fun (hn : Same (site p i) no) =>
+      have k : And (Holds (lifted p (dbl i))) (NMem j (nlcons (succ (dbl i)) nlnil)) :=
+        nmem_pick j (nlcons (succ (dbl i)) nlnil) (lifted p (dbl i)) (hn (fun (c : Bit) => NMem j (edges (lifted p (dbl i)) (dbl i) (GA p i c))) m);
+      have hd : Holds (dirty p i) := lift_even p i (fun (c : Bit) => Holds c) (@and_left (Holds (lifted p (dbl i))) (NMem j (nlcons (succ (dbl i)) nlnil)) k);
+      @eq_subst Nat (succ (dbl i)) j (fun (z : Nat) => Holds (lifted p z))
+        (@eq_symm Nat j (succ (dbl i)) (nmem1 j (succ (dbl i)) (@and_right (Holds (lifted p (dbl i))) (NMem j (nlcons (succ (dbl i)) nlnil)) k)))
+        (same_symm (lifted p (succ (dbl i))) (andB (dirty p i) (notB (site p i))) (lift_odd p i) (fun (c : Bit) => Holds c)
+          (same_symm (site p i) no hn (fun (c : Bit) => Holds (andB (dirty p i) (notB c)))
+            (holds_pick (dirty p i) (fun (c : Bit) => Holds (andB c yes)) hd holds_yes))))
+
+theorem place_flow (p : Instrs) : Flow (place p) (lifted p) :=
+  fun (k : Nat) (a : Instr) (h : Eq OInstr (iget (place p) k) (isome a)) (j : Nat) (m : NMem j (edges (lifted p k) k a)) =>
+    slots p k a h (Holds (lifted p j)) (fun (i : Nat) (sb : SlotBody p k a i) =>
+      @and_right (Lt i (ilength p)) (Or (And (Eq Nat k (dbl i)) (Eq Instr a (GA p i (site p i)))) (And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) sb (Holds (lifted p j))
+        (fun (g : And (Eq Nat k (dbl i)) (Eq Instr a (GA p i (site p i)))) =>
+          guard_edges p i j
+            (@eq_subst Instr a (GA p i (site p i)) (fun (z : Instr) => NMem j (edges (lifted p (dbl i)) (dbl i) z)) (@and_right (Eq Nat k (dbl i)) (Eq Instr a (GA p i (site p i))) g)
+              (@eq_subst Nat k (dbl i) (fun (z : Nat) => NMem j (edges (lifted p z) z a)) (@and_left (Eq Nat k (dbl i)) (Eq Instr a (GA p i (site p i))) g) m)))
+        (fun (g : And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i)))) =>
+          payload_edges p i (@and_left (Lt i (ilength p)) (Or (And (Eq Nat k (dbl i)) (Eq Instr a (GA p i (site p i)))) (And (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) sb) j
+            (@eq_subst Instr a (relocate (ival p i)) (fun (z : Instr) => NMem j (edges (lifted p (succ (dbl i))) (succ (dbl i)) z)) (@and_right (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))) g)
+              (@eq_subst Nat k (succ (dbl i)) (fun (z : Nat) => NMem j (edges (lifted p z) z a)) (@and_left (Eq Nat k (succ (dbl i))) (Eq Instr a (relocate (ival p i))) g) m))))
+
+theorem same_trans (x y z : Bit) (h : Same x y) (k : Same y z) : Same x z := k (fun (w : Bit) => Same x w) h
+theorem load_relocate : forall (x : Instr), Holds (isLoad (relocate x)) -> Holds (isLoad x) :=
+  instrInd (fun (x : Instr) => Holds (isLoad (relocate x)) -> Holds (isLoad x))
+    (fun (o : TOp) (h : Holds (isLoad (effect o))) => h)
+    (fun (r t : Nat) (h : Holds no) => h)
+    (fun (t : Nat) (h : Holds no) => h)
+theorem not_twice (d : Bit) : Same (andB d (notB (andB d yes))) no :=
+  bitInd (fun (c : Bit) => Same (andB c (notB (andB c yes))) no) (fun (P : Bit -> Prop) (q : P no) => q) (fun (P : Bit -> Prop) (q : P no) => q) d
+
+theorem unmarked (p : Instrs) (k r a : Nat) (h : Eq OInstr (iget (place p) k) (isome (effect (basic (ld r a))))) : Same (lifted p k) no :=
+  slots p k (effect (basic (ld r a))) h (Same (lifted p k) no) (fun (i : Nat) (sb : SlotBody p k (effect (basic (ld r a))) i) =>
+    @and_right (Lt i (ilength p)) (Or (And (Eq Nat k (dbl i)) (Eq Instr (effect (basic (ld r a))) (GA p i (site p i)))) (And (Eq Nat k (succ (dbl i))) (Eq Instr (effect (basic (ld r a))) (relocate (ival p i))))) sb
+      (Same (lifted p k) no)
+      (fun (g : And (Eq Nat k (dbl i)) (Eq Instr (effect (basic (ld r a))) (GA p i (site p i)))) =>
+        have hl : Holds (isLoad (GA p i (site p i))) :=
+          @eq_subst Instr (effect (basic (ld r a))) (GA p i (site p i)) (fun (z : Instr) => Holds (isLoad z)) (@and_right (Eq Nat k (dbl i)) (Eq Instr (effect (basic (ld r a))) (GA p i (site p i))) g) holds_yes;
+        bit_cases (site p i) (Same (lifted p k) no)
+          (fun (hy : Same (site p i) yes) => holds_no (hy (fun (c : Bit) => Holds (isLoad (GA p i c))) hl) (Same (lifted p k) no))
+          (fun (hn : Same (site p i) no) => holds_no (hn (fun (c : Bit) => Holds (isLoad (GA p i c))) hl) (Same (lifted p k) no)))
+      (fun (g : And (Eq Nat k (succ (dbl i))) (Eq Instr (effect (basic (ld r a))) (relocate (ival p i)))) =>
+        have hl : Holds (isLoad (ival p i)) := load_relocate (ival p i)
+          (@eq_subst Instr (effect (basic (ld r a))) (relocate (ival p i)) (fun (z : Instr) => Holds (isLoad z)) (@and_right (Eq Nat k (succ (dbl i))) (Eq Instr (effect (basic (ld r a))) (relocate (ival p i))) g) holds_yes);
+        have hi : Lt i (ilength p) := @and_left (Lt i (ilength p)) (Or (And (Eq Nat k (dbl i)) (Eq Instr (effect (basic (ld r a))) (GA p i (site p i)))) (And (Eq Nat k (succ (dbl i))) (Eq Instr (effect (basic (ld r a))) (relocate (ival p i))))) sb;
+        have s1 : Same (andB (dirty p i) (notB (site p i))) no :=
+          @eq_subst OInstr (isome (ival p i)) (iget p i) (fun (z : OInstr) => Same (andB (dirty p i) (notB (andB (dirty p i) (oinstrRec (fun (w : OInstr) => Bit) no isLoad z)))) no)
+            (@eq_symm OInstr (iget p i) (isome (ival p i)) (iget_ival p i hi))
+            (holds_pick (isLoad (ival p i)) (fun (c : Bit) => Same (andB (dirty p i) (notB (andB (dirty p i) c))) no) hl (not_twice (dirty p i)));
+        @eq_subst Nat (succ (dbl i)) k (fun (z : Nat) => Same (lifted p z) no)
+          (@eq_symm Nat k (succ (dbl i)) (@and_left (Eq Nat k (succ (dbl i))) (Eq Instr (effect (basic (ld r a))) (relocate (ival p i))) g))
+          (same_trans (lifted p (succ (dbl i))) (andB (dirty p i) (notB (site p i))) no (lift_odd p i) s1)))
+
+theorem buf_dec (b : Buf) : Or (Eq Buf b bnil) (Not (Eq Buf b bnil)) :=
+  bufInd (fun (b : Buf) => Or (Eq Buf b bnil) (Not (Eq Buf b bnil)))
+    (@or_inl (Eq Buf bnil bnil) (Not (Eq Buf bnil bnil)) (eq_refl bnil))
+    (fun (a v : Nat) (t : Buf) (ih : Or (Eq Buf t bnil) (Not (Eq Buf t bnil))) => @or_inr (Eq Buf (bcons a v t) bnil) (Not (Eq Buf (bcons a v t) bnil)) (cons_ne a v t)) b
+
+theorem safe_from (p : Instrs) (v : Cpu) (image0 : Eq Instrs (image v) (place p)) (r a : Nat)
+    (load : Eq OInstr (iget (image v) (cpc v)) (isome (effect (basic (ld r a)))))
+    (yes0 : Flow (image v) (lifted p) -> Not (Eq Buf (cbuf v) bnil) -> Holds (lifted p (cpc v))) : Eq Buf (cbuf v) bnil :=
+  buf_dec (cbuf v) (Eq Buf (cbuf v) bnil) (fun (e : Eq Buf (cbuf v) bnil) => e)
+    (fun (ne : Not (Eq Buf (cbuf v) bnil)) =>
+      holds_no
+        (same_trans no (lifted p (cpc v)) yes
+          (same_symm (lifted p (cpc v)) no (unmarked p (cpc v) r a (@eq_subst Instrs (image v) (place p) (fun (z : Instrs) => Eq OInstr (iget z (cpc v)) (isome (effect (basic (ld r a))))) image0 load)))
+          (yes0 (@eq_subst Instrs (place p) (image v) (fun (z : Instrs) => Flow z (lifted p)) (@eq_symm Instrs (image v) (place p) image0) (place_flow p)) ne))
+        (Eq Buf (cbuf v) bnil))
+
+# In any machine with initially empty queues, every CPU running a placed
+# image has a drained FIFO whenever it faces a load. Other CPUs need not be
+# transformed. This covers arbitrary PC revisits and flush schedules.
+theorem place_safe (x y : Machine) (run : Run x y) (empty : forall (u : Cpu), UMem u (cpus x) -> Eq Buf (cbuf u) bnil)
+    (v : Cpu) (hv : UMem v (cpus y)) (p : Instrs) (image0 : Eq Instrs (image v) (place p)) (r a : Nat)
+    (load : Eq OInstr (iget (image v) (cpc v)) (isome (effect (basic (ld r a))))) : Eq Buf (cbuf v) bnil :=
+  safe_from p v image0 r a load (run_holds (lifted p) x y run (empty_ok (lifted p) x empty) v hv)
+
+# Runs interleaved with environment steps that may rewrite any shared memory
+# cell, including cells the placed code reads, but no CPU state.
+def EnvRun : Machine -> Machine -> Prop := fun (x y : Machine) =>
+  forall (R : Machine -> Machine -> Prop), (forall (z : Machine), R z z) ->
+    (forall (a b c : Machine), CStep a b -> R b c -> R a c) ->
+    (forall (a b c : Machine), Eq Cpus (cpus b) (cpus a) -> R b c -> R a c) -> R x y
+theorem envrun_refl (x : Machine) : EnvRun x x :=
+  fun (R : Machine -> Machine -> Prop) (r : forall (z : Machine), R z z) (s : forall (a b c : Machine), CStep a b -> R b c -> R a c)
+      (e : forall (a b c : Machine), Eq Cpus (cpus b) (cpus a) -> R b c -> R a c) => r x
+theorem envrun_step (x y z : Machine) (h : CStep x y) (k : EnvRun y z) : EnvRun x z :=
+  fun (R : Machine -> Machine -> Prop) (r : forall (z : Machine), R z z) (s : forall (a b c : Machine), CStep a b -> R b c -> R a c)
+      (e : forall (a b c : Machine), Eq Cpus (cpus b) (cpus a) -> R b c -> R a c) => s x y z h (k R r s e)
+theorem envrun_env (x y z : Machine) (h : Eq Cpus (cpus y) (cpus x)) (k : EnvRun y z) : EnvRun x z :=
+  fun (R : Machine -> Machine -> Prop) (r : forall (z : Machine), R z z) (s : forall (a b c : Machine), CStep a b -> R b c -> R a c)
+      (e : forall (a b c : Machine), Eq Cpus (cpus b) (cpus a) -> R b c -> R a c) => e x y z h (k R r s e)
+
+theorem envrun_images (x y : Machine) (run : EnvRun x y) : Eq Images (images (cpus y)) (images (cpus x)) :=
+  run (fun (a b : Machine) => Eq Images (images (cpus b)) (images (cpus a))) (fun (z : Machine) => eq_refl (images (cpus z)))
+    (fun (a b c : Machine) (s : CStep a b) (ih : Eq Images (images (cpus c)) (images (cpus b))) =>
+      @eq_trans Images (images (cpus c)) (images (cpus b)) (images (cpus a)) ih (run_images a b (run_step a b b s (run_refl b))))
+    (fun (a b c : Machine) (h : Eq Cpus (cpus b) (cpus a)) (ih : Eq Images (images (cpus c)) (images (cpus b))) =>
+      @eq_trans Images (images (cpus c)) (images (cpus b)) (images (cpus a)) ih (@eq_congr Cpus Images (cpus b) (cpus a) images h))
+
+theorem env_holds (d : Mask) (x y : Machine) (run : EnvRun x y) (h : AllOk d x) : AllOk d y :=
+  run (fun (a b : Machine) => AllOk d a -> AllOk d b) (fun (z : Machine) (k : AllOk d z) => k)
+    (fun (a b c : Machine) (s : CStep a b) (ih : AllOk d b -> AllOk d c) (k : AllOk d a) => ih (run_holds d a b (run_step a b b s (run_refl b)) k))
+    (fun (a b c : Machine) (e : Eq Cpus (cpus b) (cpus a)) (ih : AllOk d b -> AllOk d c) (k : AllOk d a) =>
+      ih (@eq_subst Cpus (cpus a) (cpus b) (fun (z : Cpus) => forall (u : Cpu), UMem u z -> PendOk d u) (@eq_symm Cpus (cpus b) (cpus a) e) k)) h
+
+# `place_safe` under arbitrary foreign memory writes between steps. The
+# analysis never consults memory values, so foreign writes cannot fill a FIFO.
+theorem place_safe_env (x y : Machine) (run : EnvRun x y) (empty : forall (u : Cpu), UMem u (cpus x) -> Eq Buf (cbuf u) bnil)
+    (v : Cpu) (hv : UMem v (cpus y)) (p : Instrs) (image0 : Eq Instrs (image v) (place p)) (r a : Nat)
+    (load : Eq OInstr (iget (image v) (cpc v)) (isome (effect (basic (ld r a))))) : Eq Buf (cbuf v) bnil :=
+  safe_from p v image0 r a load (env_holds (lifted p) x y run (empty_ok (lifted p) x empty) v hv)

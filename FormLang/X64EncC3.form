@@ -1,0 +1,132 @@
+import X64EncD
+import X64EncC
+
+# Memory operands: memW with an empty prefix and a one-byte opcode.
+def mwT : Bytes -> N -> N -> Bytes -> Bytes := fun (op : Bytes) (reg base : N) (rest : Bytes) => bsapp (bsapp op (mTailB (lowK three reg) (lowK three base))) rest
+def mwC : Bytes -> N -> Bytes -> N -> N -> Bytes -> Bytes := fun (pre : Bytes) (z : N) (op : Bytes) (reg base : N) (rest : Bytes) =>
+  bsapp (bsapp pre (bscons z (bsapp op (mTailB (lowK three reg) (lowK three base))))) rest
+theorem mw_canon (pre : Bytes) (w W : N) (op : Bytes) (reg base : N) (hw : NEq w W) (hr : R16 reg) (hb : R16 base) (rest : Bytes) :
+    Eq Bytes (bsapp (memW pre w op reg base) rest) (mwC pre (rexB W (hiB reg) (hiB nz) (hiB base)) op reg base rest) :=
+  @eq_congr N Bytes (rex w reg nz base) (rexB W (hiB reg) (hiB nz) (hiB base)) (fun (z : N) => mwC pre z op reg base rest)
+    (rex_canon w W reg nz base hw hr r16_nz hb)
+def mlen : N -> N -> Nat := fun (reg base : N) => bslen (mTailB (lowK three reg) (lowK three base))
+def mE : N -> N -> MR := fun (reg base : N) => mrsome (ext (hiB reg) (lowK three reg)) (omem (ext (hiB base) (lowK three base)) ixnone) (mlen reg base)
+def mD : N -> N -> Bytes -> MR := fun (reg base : N) (rest : Bytes) => dModrm (hiB reg) (n0 nz) (hiB base) (bsapp (mTailB (lowK three reg) (lowK three base)) rest)
+theorem mD_eq (reg base : N) (rest : Bytes) : Eq MR (mD reg base rest) (mE reg base) :=
+  dModrm_mem (hiB reg) (hiB base) reg base rest
+theorem n3_yes (a b c d e f : N) (h1 : NEq a d) (h2 : NEq b e) (h3 : NEq c f) : Eq Bit (n3e a b c d e f) yes :=
+  @eq_subst Bit yes (neq a d) (fun (z : Bit) => Eq Bit (andB z (andB (neq b e) (neq c f))) yes) (@eq_symm Bit (neq a d) yes (neq_yes a d h1))
+    (n2_yes b c e f h2 h3)
+
+def ldRes : N -> N -> DR := fun (rd ra : N) => drsome (xld (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra))) (succ (succ (mlen rd ra)))
+theorem ed_ld_eq (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : Eq DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (ldRes rd ra) :=
+  @eq_subst Bytes (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest)) (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest) (fun (z : Bytes) => Eq DR (dec z) (ldRes rd ra))
+    (@eq_symm Bytes (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest) (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest)) (mw_canon bsnil (n1 nz) (ncons yes nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra (eq_refl (val (n1 nz))) (hrd) (hra) rest))
+    (@eq_trans DR (dec (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest))) (addLen one (dBody no (ncons yes nz) (hiB rd) (n0 nz) (hiB ra) yes (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest))) (ldRes rd ra)
+      (dec_rexB yes (low (shrK three rd)) no (low (shrK three ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest))
+      (@eq_subst MR (mE rd ra) (mD rd ra rest) (fun (m : MR) => Eq DR (addLen one (dRM (n1 nz) yes (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) m)) (ldRes rd ra))
+        (@eq_symm MR (mD rd ra rest) (mE rd ra) (mD_eq rd ra rest))
+        (eq_refl (ldRes rd ra))))
+theorem ed_ld (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : DecIs (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (xld rd ra) (succ (succ (mlen rd ra))) :=
+  @eq_subst DR (ldRes rd ra) (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (fun (d : DR) => DecIs d (xld rd ra) (succ (succ (mlen rd ra))))
+    (@eq_symm DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (ldRes rd ra) (ed_ld_eq rd ra hrd hra rest))
+    (and_intro (n2_yes (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra)) rd ra (ext_canon rd hrd) (ext_canon ra hra)) (eq_refl (succ (succ (mlen rd ra)))))
+
+def stRes : N -> N -> DR := fun (ra rs : N) => drsome (xst (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs))) (succ (succ (mlen rs ra)))
+theorem ed_st_eq (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : Eq DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stRes ra rs) :=
+  @eq_subst Bytes (bscons (rexB (ncons yes nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest)) (bsapp (memW bsnil (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (fun (z : Bytes) => Eq DR (dec z) (stRes ra rs))
+    (@eq_symm Bytes (bsapp (memW bsnil (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (bscons (rexB (ncons yes nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest)) (mw_canon bsnil (n1 nz) (ncons yes nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra (eq_refl (val (n1 nz))) (hrs) (hra) rest))
+    (@eq_trans DR (dec (bscons (rexB (ncons yes nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (addLen one (dBody no (ncons yes nz) (hiB rs) (n0 nz) (hiB ra) yes (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (stRes ra rs)
+      (dec_rexB yes (low (shrK three rs)) no (low (shrK three ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))
+      (@eq_subst MR (mE rs ra) (mD rs ra rest) (fun (m : MR) => Eq DR (addLen one (dRM (n1 nz) yes (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) m)) (stRes ra rs))
+        (@eq_symm MR (mD rs ra rest) (mE rs ra) (mD_eq rs ra rest))
+        (eq_refl (stRes ra rs))))
+theorem ed_st (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : DecIs (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (xst ra rs) (succ (succ (mlen rs ra))) :=
+  @eq_subst DR (stRes ra rs) (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (fun (d : DR) => DecIs d (xst ra rs) (succ (succ (mlen rs ra))))
+    (@eq_symm DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stRes ra rs) (ed_st_eq ra rs hra hrs rest))
+    (and_intro (n2_yes (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs)) ra rs (ext_canon ra hra) (ext_canon rs hrs)) (eq_refl (succ (succ (mlen rs ra)))))
+
+def ldz1Res : N -> N -> DR := fun (rd ra : N) => drsome (xldz (n1 nz) (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra))) (succ (succ (succ (mlen rd ra))))
+theorem ed_ldz1_eq (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : Eq DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (ldz1Res rd ra) :=
+  @eq_subst Bytes (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest)) (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest) (fun (z : Bytes) => Eq DR (dec z) (ldz1Res rd ra))
+    (@eq_symm Bytes (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest) (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest)) (mw_canon bsnil (n1 nz) (ncons yes nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra (eq_refl (val (n1 nz))) (hrd) (hra) rest))
+    (@eq_trans DR (dec (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest))) (addLen one (dBody no (ncons yes nz) (hiB rd) (n0 nz) (hiB ra) yes (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest))) (ldz1Res rd ra)
+      (dec_rexB yes (low (shrK three rd)) no (low (shrK three ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest))
+      (@eq_subst MR (mE rd ra) (mD rd ra rest) (fun (m : MR) => Eq DR (addLen one (d0F2 (n1 nz) yes (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) (bsapp (mTailB (lowK three rd) (lowK three ra)) rest) m)) (ldz1Res rd ra))
+        (@eq_symm MR (mD rd ra rest) (mE rd ra) (mD_eq rd ra rest))
+        (eq_refl (ldz1Res rd ra))))
+theorem ed_ldz1 (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : DecIs (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (xldz (n1 nz) rd ra) (succ (succ (succ (mlen rd ra)))) :=
+  @eq_subst DR (ldz1Res rd ra) (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (fun (d : DR) => DecIs d (xldz (n1 nz) rd ra) (succ (succ (succ (mlen rd ra)))))
+    (@eq_symm DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (ldz1Res rd ra) (ed_ldz1_eq rd ra hrd hra rest))
+    (and_intro (n3_yes (n1 nz) (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra)) (n1 nz) rd ra (eq_refl (val (n1 nz))) (ext_canon rd hrd) (ext_canon ra hra)) (eq_refl (succ (succ (succ (mlen rd ra))))))
+
+def ldz2Res : N -> N -> DR := fun (rd ra : N) => drsome (xldz (n0 (n1 nz)) (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra))) (succ (succ (succ (mlen rd ra))))
+theorem ed_ldz2_eq (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : Eq DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (ldz2Res rd ra) :=
+  @eq_subst Bytes (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest)) (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest) (fun (z : Bytes) => Eq DR (dec z) (ldz2Res rd ra))
+    (@eq_symm Bytes (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest) (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest)) (mw_canon bsnil (n1 nz) (ncons yes nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra (eq_refl (val (n1 nz))) (hrd) (hra) rest))
+    (@eq_trans DR (dec (bscons (rexB (ncons yes nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest))) (addLen one (dBody no (ncons yes nz) (hiB rd) (n0 nz) (hiB ra) yes (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest))) (ldz2Res rd ra)
+      (dec_rexB yes (low (shrK three rd)) no (low (shrK three ra)) (mwT (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra rest))
+      (@eq_subst MR (mE rd ra) (mD rd ra rest) (fun (m : MR) => Eq DR (addLen one (d0F2 (n1 nz) yes (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) (bsapp (mTailB (lowK three rd) (lowK three ra)) rest) m)) (ldz2Res rd ra))
+        (@eq_symm MR (mD rd ra rest) (mE rd ra) (mD_eq rd ra rest))
+        (eq_refl (ldz2Res rd ra))))
+theorem ed_ldz2 (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : DecIs (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (xldz (n0 (n1 nz)) rd ra) (succ (succ (succ (mlen rd ra)))) :=
+  @eq_subst DR (ldz2Res rd ra) (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (fun (d : DR) => DecIs d (xldz (n0 (n1 nz)) rd ra) (succ (succ (succ (mlen rd ra)))))
+    (@eq_symm DR (dec (bsapp (memW bsnil (n1 nz) (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) bsnil)) rd ra) rest)) (ldz2Res rd ra) (ed_ldz2_eq rd ra hrd hra rest))
+    (and_intro (n3_yes (n0 (n1 nz)) (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra)) (n0 (n1 nz)) rd ra (eq_refl (val (n0 (n1 nz)))) (ext_canon rd hrd) (ext_canon ra hra)) (eq_refl (succ (succ (succ (mlen rd ra))))))
+
+def ldz4Res : N -> N -> DR := fun (rd ra : N) => drsome (xldz (n0 (n0 (n1 nz))) (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra))) (succ (succ (mlen rd ra)))
+theorem ed_ldz4_eq (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : Eq DR (dec (bsapp (memW bsnil nz (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (ldz4Res rd ra) :=
+  @eq_subst Bytes (bscons (rexB (ncons no nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest)) (bsapp (memW bsnil nz (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest) (fun (z : Bytes) => Eq DR (dec z) (ldz4Res rd ra))
+    (@eq_symm Bytes (bsapp (memW bsnil nz (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest) (bscons (rexB (ncons no nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest)) (mw_canon bsnil nz (ncons no nz) (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra (eq_refl (val nz)) (hrd) (hra) rest))
+    (@eq_trans DR (dec (bscons (rexB (ncons no nz) (hiB rd) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest))) (addLen one (dBody no (ncons no nz) (hiB rd) (n0 nz) (hiB ra) yes (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest))) (ldz4Res rd ra)
+      (dec_rexB no (low (shrK three rd)) no (low (shrK three ra)) (mwT (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra rest))
+      (@eq_subst MR (mE rd ra) (mD rd ra rest) (fun (m : MR) => Eq DR (addLen one (dRM (n0 nz) yes (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) m)) (ldz4Res rd ra))
+        (@eq_symm MR (mD rd ra rest) (mE rd ra) (mD_eq rd ra rest))
+        (eq_refl (ldz4Res rd ra))))
+theorem ed_ldz4 (rd ra : N) (hrd : R16 rd) (hra : R16 ra) (rest : Bytes) : DecIs (dec (bsapp (memW bsnil nz (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (xldz (n0 (n0 (n1 nz))) rd ra) (succ (succ (mlen rd ra))) :=
+  @eq_subst DR (ldz4Res rd ra) (dec (bsapp (memW bsnil nz (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (fun (d : DR) => DecIs d (xldz (n0 (n0 (n1 nz))) rd ra) (succ (succ (mlen rd ra))))
+    (@eq_symm DR (dec (bsapp (memW bsnil nz (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra) rest)) (ldz4Res rd ra) (ed_ldz4_eq rd ra hrd hra rest))
+    (and_intro (n3_yes (n0 (n0 (n1 nz))) (ext (hiB rd) (lowK three rd)) (ext (hiB ra) (lowK three ra)) (n0 (n0 (n1 nz))) rd ra (eq_refl (val (n0 (n0 (n1 nz))))) (ext_canon rd hrd) (ext_canon ra hra)) (eq_refl (succ (succ (mlen rd ra)))))
+
+def stn1Res : N -> N -> DR := fun (ra rs : N) => drsome (xstn (n1 nz) (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs))) (succ (succ (mlen rs ra)))
+theorem ed_stn1_eq (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : Eq DR (dec (bsapp (memW bsnil nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stn1Res ra rs) :=
+  @eq_subst Bytes (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest)) (bsapp (memW bsnil nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (fun (z : Bytes) => Eq DR (dec z) (stn1Res ra rs))
+    (@eq_symm Bytes (bsapp (memW bsnil nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest)) (mw_canon bsnil nz (ncons no nz) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra (eq_refl (val nz)) (hrs) (hra) rest))
+    (@eq_trans DR (dec (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (addLen one (dBody no (ncons no nz) (hiB rs) (n0 nz) (hiB ra) yes (mwT (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (stn1Res ra rs)
+      (dec_rexB no (low (shrK three rs)) no (low (shrK three ra)) (mwT (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))
+      (@eq_subst MR (mE rs ra) (mD rs ra rest) (fun (m : MR) => Eq DR (addLen one (dRM (n0 nz) yes (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) m)) (stn1Res ra rs))
+        (@eq_symm MR (mD rs ra rest) (mE rs ra) (mD_eq rs ra rest))
+        (eq_refl (stn1Res ra rs))))
+theorem ed_stn1 (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : DecIs (dec (bsapp (memW bsnil nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (xstn (n1 nz) ra rs) (succ (succ (mlen rs ra))) :=
+  @eq_subst DR (stn1Res ra rs) (dec (bsapp (memW bsnil nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (fun (d : DR) => DecIs d (xstn (n1 nz) ra rs) (succ (succ (mlen rs ra))))
+    (@eq_symm DR (dec (bsapp (memW bsnil nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stn1Res ra rs) (ed_stn1_eq ra rs hra hrs rest))
+    (and_intro (n3_yes (n1 nz) (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs)) (n1 nz) ra rs (eq_refl (val (n1 nz))) (ext_canon ra hra) (ext_canon rs hrs)) (eq_refl (succ (succ (mlen rs ra)))))
+
+def stn4Res : N -> N -> DR := fun (ra rs : N) => drsome (xstn (n0 (n0 (n1 nz))) (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs))) (succ (succ (mlen rs ra)))
+theorem ed_stn4_eq (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : Eq DR (dec (bsapp (memW bsnil nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stn4Res ra rs) :=
+  @eq_subst Bytes (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest)) (bsapp (memW bsnil nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (fun (z : Bytes) => Eq DR (dec z) (stn4Res ra rs))
+    (@eq_symm Bytes (bsapp (memW bsnil nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest)) (mw_canon bsnil nz (ncons no nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra (eq_refl (val nz)) (hrs) (hra) rest))
+    (@eq_trans DR (dec (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (addLen one (dBody no (ncons no nz) (hiB rs) (n0 nz) (hiB ra) yes (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (stn4Res ra rs)
+      (dec_rexB no (low (shrK three rs)) no (low (shrK three ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))
+      (@eq_subst MR (mE rs ra) (mD rs ra rest) (fun (m : MR) => Eq DR (addLen one (dRM (n0 nz) yes (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) m)) (stn4Res ra rs))
+        (@eq_symm MR (mD rs ra rest) (mE rs ra) (mD_eq rs ra rest))
+        (eq_refl (stn4Res ra rs))))
+theorem ed_stn4 (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : DecIs (dec (bsapp (memW bsnil nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (xstn (n0 (n0 (n1 nz))) ra rs) (succ (succ (mlen rs ra))) :=
+  @eq_subst DR (stn4Res ra rs) (dec (bsapp (memW bsnil nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (fun (d : DR) => DecIs d (xstn (n0 (n0 (n1 nz))) ra rs) (succ (succ (mlen rs ra))))
+    (@eq_symm DR (dec (bsapp (memW bsnil nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stn4Res ra rs) (ed_stn4_eq ra rs hra hrs rest))
+    (and_intro (n3_yes (n0 (n0 (n1 nz))) (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs)) (n0 (n0 (n1 nz))) ra rs (eq_refl (val (n0 (n0 (n1 nz))))) (ext_canon ra hra) (ext_canon rs hrs)) (eq_refl (succ (succ (mlen rs ra)))))
+
+def stn2Res : N -> N -> DR := fun (ra rs : N) => drsome (xstn (n0 (n1 nz)) (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs))) (succ (succ (succ (mlen rs ra))))
+theorem ed_stn2_eq (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : Eq DR (dec (bsapp (memW (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stn2Res ra rs) :=
+  @eq_subst Bytes (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (bsapp (memW (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (fun (z : Bytes) => Eq DR (dec z) (stn2Res ra rs))
+    (@eq_symm Bytes (bsapp (memW (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest) (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (mw_canon (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (ncons no nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra (eq_refl (val nz)) (hrs) (hra) rest))
+    (@eq_trans DR (dec (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) (bscons (rexB (ncons no nz) (hiB rs) (hiB nz) (hiB ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest)))) (addLen two (dBody yes (ncons no nz) (hiB rs) (n0 nz) (hiB ra) yes (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))) (stn2Res ra rs)
+      (dec_66rexB no (low (shrK three rs)) no (low (shrK three ra)) (mwT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra rest))
+      (@eq_subst MR (mE rs ra) (mD rs ra rest) (fun (m : MR) => Eq DR (addLen two (pick DR (andB (neq (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))) (neq (n0 nz) nz)) (m3map (mNo m) (fun (rg b : N) (n : Nat) => drsome (xstn (n0 (n1 nz)) b rg) (succ n))) drnone)) (stn2Res ra rs))
+        (@eq_symm MR (mD rs ra rest) (mE rs ra) (mD_eq rs ra rest))
+        (eq_refl (stn2Res ra rs))))
+theorem ed_stn2 (ra rs : N) (hra : R16 ra) (hrs : R16 rs) (rest : Bytes) : DecIs (dec (bsapp (memW (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (xstn (n0 (n1 nz)) ra rs) (succ (succ (succ (mlen rs ra)))) :=
+  @eq_subst DR (stn2Res ra rs) (dec (bsapp (memW (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (fun (d : DR) => DecIs d (xstn (n0 (n1 nz)) ra rs) (succ (succ (succ (mlen rs ra)))))
+    (@eq_symm DR (dec (bsapp (memW (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))) bsnil) nz (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs ra) rest)) (stn2Res ra rs) (ed_stn2_eq ra rs hra hrs rest))
+    (and_intro (n3_yes (n0 (n1 nz)) (ext (hiB ra) (lowK three ra)) (ext (hiB rs) (lowK three rs)) (n0 (n1 nz)) ra rs (eq_refl (val (n0 (n1 nz)))) (ext_canon ra hra) (ext_canon rs hrs)) (eq_refl (succ (succ (succ (mlen rs ra))))))
+

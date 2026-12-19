@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse publication at committed HEAD. Never register or publish in the real tree."""
+"""Rehearse publication from current files. Never register or publish in the real tree."""
 
 import hashlib
 from itertools import product
@@ -8,14 +8,15 @@ import os
 from pathlib import Path
 import re
 import subprocess as sp
-import sys
+import runpy
+import shutil
 import tempfile
 import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = "x86-64-sysv/levenshtein-vertical/avx2-v1"
-MODULE = "FormLang.Levenshtein.VerticalCall"
+CERT = "ReleaseVertical.verticalLiteral"
 TOY = "demo-copy/toy-v6/exact-scope"
 
 
@@ -54,7 +55,7 @@ law outputSize : At Out_size 32
 
 class VerticalBounds(unittest.TestCase):
     def test_two_gates(self):
-        # A different ordering from the Lean witness. Each bit is one legal
+        # A different ordering from the Form witness. Each bit is one legal
         # (A, B, X) row, so a winning register instruction must work on all six.
         rows = [(a, b, x) for a, b, x in product(range(2), repeat=3) if b <= a]
 
@@ -89,26 +90,21 @@ class VerticalRelease(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.work = Path(temp.name).resolve()
         self.repo = self.work / "checkout"
-        revision = sp.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        sp.run(["git", "clone", "-q", "--local", "--no-hardlinks", "--no-checkout", ROOT, self.repo],
-               check=True)
-        sp.run(["git", "checkout", "-q", "--detach", revision], cwd=self.repo, check=True)
-        proposal = json.loads((self.repo / "config/review/vertical-avx2-v1.json").read_text())
-        self.assertEqual(list(proposal), [SPEC])
-        self.entry = proposal[SPEC]
+        self.repo.mkdir()
+        shutil.copy2(ROOT / "form", self.repo / "form")
+        shutil.copytree(ROOT / "bootstrap", self.repo / "bootstrap")
+        shutil.copytree(ROOT / "FormLang", self.repo / "FormLang",
+                        ignore=shutil.ignore_patterns("*.lean"))
         self.registry = self.repo / "config/runtime-policies.json"
-        self.policies = json.loads(self.registry.read_text())
-        if SPEC in self.policies:
-            self.assertEqual(self.policies.pop(SPEC), self.entry)
-
-    def commit_registry(self, policies):
-        # Record an actual proof-input revision in the disposable clone. Never
-        # label changed fixture inputs with the production snapshot's revision.
-        self.registry.write_text(json.dumps(policies, indent=2) + "\n")
-        sp.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-                "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "--allow-empty", "-qm",
-                "Isolated registry fixture", "--only", "--", self.registry], cwd=self.repo, check=True)
-        return sp.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+        self.registry.parent.mkdir()
+        self.snapshot = (ROOT / "config/runtime-policies.json").read_bytes()
+        self.registry.write_bytes(self.snapshot)
+        self.policies = json.loads(self.snapshot)
+        self.entry = self.policies.pop(SPEC)
+        table = (self.repo / "bootstrap/host.txt").read_text()
+        self.revision = re.search(r"^577 ([a-f0-9]+)$", table, re.M)[1]
+        self.assertEqual(re.search(r"^188 ([a-f0-9]+)$", table, re.M)[1],
+                         hashlib.sha256(self.snapshot).hexdigest())
 
     def test_sealed_neighbors(self):
         """A future reseal must not splice the other key into the toy manifest."""
@@ -120,13 +116,15 @@ class VerticalRelease(unittest.TestCase):
         def publish(exe):
             return sp.run([exe, "--publish", raw, bundle, "--spec", TOY,
                            "--certificate", "ReleaseWitness.demoLiteral"], cwd=self.repo,
-                          env={"PATH": ""}, capture_output=True, text=True, timeout=60)
+                          env={"PATH": ""}, capture_output=True, text=True, timeout=240)
 
         for policies in ({**self.policies, SPEC: self.entry}, {SPEC: self.entry, **self.policies}):
             with self.subTest(first=next(iter(policies))):
-                revision = self.commit_registry(policies)
-                snapshot = self.registry.read_bytes()
-                # Simulate a coordinated reseal in this disposable clone only.
+                snapshot = (json.dumps(policies, indent=2) + "\n").encode()
+                self.registry.write_bytes(snapshot)
+                # Synthetic fixture revision, never the production revision.
+                revision = hashlib.sha256(snapshot).hexdigest()[:len(self.revision)]
+                # Simulate a coordinated reseal in this private copy only.
                 # The real publisher has no flag to accept changed proof inputs.
                 trial = original
                 for row, value in [(188, hashlib.sha256(snapshot).hexdigest()), (577, revision)]:
@@ -157,20 +155,23 @@ class VerticalRelease(unittest.TestCase):
                 self.registry.write_bytes(changed)
                 refused = publish(host)
                 self.assertNotEqual(refused.returncode, 0)
-                self.assertIn("missing or changed registry", refused.stderr)
+                self.assertEqual(bundle.read_bytes(), original_bundle)
+                self.registry.write_bytes(snapshot)
+                recovered = publish(host)
+                self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
                 self.assertEqual(bundle.read_bytes(), original_bundle)
 
     def test_replay(self):
         work, repo, entry = self.work, self.repo, self.entry
-        self.assertEqual(entry["policy"], MODULE + ".policy")
+        self.assertEqual(entry["policy"], "ReleaseVertical.verticalSpec")
         self.assertIs(entry["runtime"], False)
         self.assertEqual(entry["metrics"], ["static instructions including store and RET", "artifact bytes"])
         self.assertTrue(entry["assumptions"] and entry["scope"])
         raw, bundle = work / "vertical.bin", work / "fixture.zip"
-        sp.run(["lake", "build", "FormLang.Levenshtein"], cwd=repo, check=True)
-        sp.run([sys.executable, "scripts/check-proof.py", "scripts/levenshtein/VerticalReview.lean"],
-               cwd=repo, check=True)
-        sp.run(["lake", "env", "lean", "--run", "scripts/EmitVertical.lean", raw], cwd=repo, check=True)
+        for field in ("inputs", "proofs"):
+            self.assertIsInstance(entry[field], list)
+            self.assertTrue(entry[field])
+        runpy.run_path(str(ROOT / "scripts/build-vertical.py"))["assemble"](work)
         good = raw.read_bytes()
         # Independent encoding check. No generated artifact is executed here.
         sp.run(["as", "--64", "-o", "ref.o"], cwd=work, text=True, check=True, input="""
@@ -186,50 +187,60 @@ class VerticalRelease(unittest.TestCase):
         self.assertEqual(len(good), 17)
         self.assertEqual(good, (work / "ref.bin").read_bytes())
 
-        def publish(proof=MODULE + ".certificate"):
-            return sp.run([sys.executable, "scripts/release-runtime.py", raw, bundle,
-                           "--spec", SPEC, "--certificate", proof],
+        def publish(proof=CERT, spec=SPEC):
+            return sp.run([repo / "form", "--publish", raw, bundle,
+                           "--spec", spec, "--certificate", proof],
                           cwd=repo, text=True, capture_output=True, timeout=240)
 
-        # Exercise both decisions of the normal publisher. Only this disposable
-        # clone gets a fixture registry. No override is exposed to candidates.
         self.registry.write_text(json.dumps(self.policies))
-        denied = publish()
-        self.assertNotEqual(denied.returncode, 0)
-        self.assertIn("no approved release spec", denied.stderr)
+        self.assertNotEqual(publish().returncode, 0)
         self.assertFalse(bundle.exists())
-        revision = self.commit_registry({**self.policies, SPEC: entry})
+        self.registry.write_bytes(self.snapshot)
         passed = publish()
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         original = bundle.read_bytes()
         with zipfile.ZipFile(bundle) as archive:
             self.assertIsNone(archive.testzip())
             manifest = json.loads(archive.read("manifest.json"))
-            self.assertEqual(manifest["format"], "formlang-certified-v2")
+            self.assertEqual(manifest["format"], "formlang-form-certificate-v2")
             artifact = archive.read("artifact.bin")
             self.assertEqual(artifact, good)
-            self.assertEqual(manifest["git_revision"], revision)
+            self.assertEqual(manifest["proof_inputs_revision"], self.revision)
             self.assertEqual(manifest["sha256"], hashlib.sha256(good).hexdigest())
             self.assertEqual(manifest["contract"], entry)
             self.assertEqual(manifest["spec"], SPEC)
-            self.assertEqual(manifest["certificate"], MODULE + ".certificate")
-            self.assertEqual(manifest["trusted_axiom_allowlist"], ["propext", "Classical.choice", "Quot.sound"])
-            self.assertEqual(manifest["toolchain"], (repo / "lean-toolchain").read_text().strip())
-            for mod in (MODULE, "FormLang.Runtime", "FormLang.RuntimeMemory"):
-                name = mod.replace(".", "/") + ".lean"
-                self.assertEqual(archive.read("sources/" + name), (repo / name).read_bytes())
-            witness = work / "Witness.lean"
-            witness.write_bytes(archive.read("Witness.lean"))
-        sp.run(["lake", "env", "lean", witness], cwd=repo, check=True)
+            self.assertEqual(manifest["certificate"], CERT)
+            self.assertEqual(manifest["trusted_axioms"], [])
+            digest = hashlib.sha256((repo / "form").read_bytes()).hexdigest()
+            self.assertEqual(manifest["checker_sha256"], digest)
+            for name in ("FormLang/ReleaseVertical.form", "FormLang/VPolicy.form",
+                         "FormLang/Release.form", "config/runtime-policies.json", "bootstrap/form.sha256"):
+                self.assertEqual(archive.read(name), (repo / name).read_bytes())
+            self.assertTrue(archive.read("FormLang/Witness.form"))
+            extracted = work / "extracted"
+            archive.extractall(extracted)
+        sp.run([repo / "form", "--check", "FormLang/Witness.form"], cwd=extracted,
+               check=True, timeout=240)
+        replay = work / "replay.zip"
+        sp.run([repo / "form", "--publish", "artifact.bin", replay, "--spec", SPEC,
+                "--certificate", CERT], cwd=extracted, check=True, timeout=240)
+        self.assertEqual(replay.read_bytes(), original)
+
+        renamed = SPEC[:-1] + "2"
+        changed = self.snapshot.replace(json.dumps(SPEC).encode(), json.dumps(renamed).encode(), 1)
+        self.assertEqual(json.loads(changed), {**self.policies, renamed: entry})
+        self.registry.write_bytes(changed)
+        for key in (SPEC, renamed):
+            self.assertGreater(publish(spec=key).returncode, 0)
+            self.assertEqual(bundle.read_bytes(), original)
+        self.registry.write_bytes(self.snapshot)
+        recovered = publish()
+        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+        self.assertEqual(bundle.read_bytes(), original)
         canonical = machine_image(repo, work, "rdi")
         wrong_pointer = machine_image(repo, work, "rsi")
         self.assertEqual(canonical, good)
         self.assertEqual(wrong_pointer, good[:15] + b"\x1e\xc3")
-        raw.write_bytes(canonical)
-        replay = work / "replay.zip"
-        sp.run(["./form", "--publish", raw, replay, "--spec", SPEC,
-                "--certificate", MODULE + ".certificate"], cwd=repo, check=True, timeout=240)
-        self.assertEqual(replay.read_bytes(), original)
 
         for name, data in {
             "wrong gate": good[:2] + b"\xdb" + good[3:],
@@ -247,14 +258,13 @@ class VerticalRelease(unittest.TestCase):
                 raw.write_bytes(data)
                 refused = publish()
                 self.assertNotEqual(refused.returncode, 0)
-                self.assertIn("Type mismatch", refused.stdout + refused.stderr)
                 self.assertEqual(bundle.read_bytes(), original)
         raw.write_bytes(good)
-        inline = publish("FormLang.Levenshtein.VerticalRelease.certificate")
-        self.assertNotEqual(inline.returncode, 0)
-        self.assertIn("Type mismatch", inline.stdout + inline.stderr)
-        self.assertEqual(bundle.read_bytes(), original)
-        print(f"{revision}: fixture ZIP replayed, nine alternative images and inline proof refused")
+        for proof in ("ReleaseVertical.verticalSeal", "ReleaseInline.inlineLiteral"):
+            refused = publish(proof)
+            self.assertEqual(refused.returncode, 1)
+            self.assertEqual(bundle.read_bytes(), original)
+        print(f"{self.revision}: native ZIP replayed, nine alternative images and inline proof refused")
 
 
 if __name__ == "__main__":

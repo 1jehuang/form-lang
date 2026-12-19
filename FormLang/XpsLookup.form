@@ -1,0 +1,79 @@
+import XpsValidator
+import XpsSignatures
+
+# These are fields of the *initial* system, boot and console tables.
+# Never replace them with an invented list of successful services.
+def xpBoot (m : XAState) (sys : Count) : Count := m (addN sys sx60) 8
+def xpFunction (m : XAState) (sys : Count) : Count := m (addN (xpBoot m sys) 56) 8
+def xpConsole (m : XAState) (sys : Count) : Count := m (addN sys sx40) 8
+def xpOutput (m : XAState) (sys : Count) : Count := m (addN (xpConsole m sys) 8) 8
+
+def XPSystem (d : XShift) (mask xor shr : XABin) (m : XAState) (sys : Count) : Prop :=
+  XFValid d mask xor shr m sys (xcSystem d) sx68
+def XPBoot (d : XShift) (mask xor shr : XABin) (m : XAState) (sys : Count) : Prop :=
+  XFValid d mask xor shr m (xpBoot m sys) (xcBoot d) sx40
+
+# A non-null console interface, unlike the two checked EFI tables, has
+# no length field. Its 16-byte prefix is a firmware accessibility premise.
+structure XPViews (d : XShift) (mask xor shr : XABin) (rd : XARead) (m : XAState) (sys : Count) : Prop where
+  system : XFView d mask rd m sys;
+  boot : XPSystem d mask xor shr m sys -> XFView d mask rd m (xpBoot m sys);
+  console : XPSystem d mask xor shr m sys -> XPBoot d mask xor shr m sys ->
+    sxNE (xpFunction m sys) 0 -> sxNE (xpConsole m sys) 0 -> XFWindow d rd m (xpConsole m sys) 16
+
+# Outcome obligations, not additional access rights. No map call is
+# needed in any of these five cases. No assumption of good checksums.
+structure XPEarly (d : XShift) (mask xor shr : XABin) (m : XAState) (sys : Count) (ret : XARet) : Prop where
+  system : XFInvalid d mask xor shr m sys (xcSystem d) sx68 -> ret (xcBadTable d) m;
+  boot : XPSystem d mask xor shr m sys ->
+    XFInvalid d mask xor shr m (xpBoot m sys) (xcBoot d) sx40 -> ret (xcBadTable d) m;
+  function : XPSystem d mask xor shr m sys -> XPBoot d mask xor shr m sys ->
+    EqN (xpFunction m sys) 0 -> ret (xcBadTable d) m;
+  console : XPSystem d mask xor shr m sys -> XPBoot d mask xor shr m sys -> sxNE (xpFunction m sys) 0 ->
+    EqN (xpConsole m sys) 0 -> ret (xcMissing d) m;
+  output : XPSystem d mask xor shr m sys -> XPBoot d mask xor shr m sys -> sxNE (xpFunction m sys) 0 ->
+    sxNE (xpConsole m sys) 0 -> EqN (xpOutput m sys) 0 -> ret (xcMissing d) m
+
+def XPFound (d : XShift) (mask xor shr : XABin) (m : XAState) (sys : Count) (P : Prop) : Prop :=
+  XPSystem d mask xor shr m sys -> XPBoot d mask xor shr m sys -> sxNE (xpFunction m sys) 0 ->
+    sxNE (xpConsole m sys) 0 -> sxNE (xpOutput m sys) 0 -> P
+
+def XPNext : Type2 := Count -> Count -> Count -> XAPost
+def xpLook (d : XShift) (rd : XARead) (sys boot : Count) (ret : XARet) (next : XPNext) : XAPost :=
+  rd boot 56 8 (fun (fn : Count) => xaEq fn 0 (ret (xcBadTable d))
+    (rd sys sx40 8 (fun (console : Count) => xaEq console 0 (ret (xcMissing d))
+      (rd console 8 8 (fun (output : Count) => xaEq output 0 (ret (xcMissing d)) (next fn console output))))))
+
+theorem xp56 : IsCount 56 := is_add 32 24 xByte32 xfTwentyFour
+theorem xp64 : IsCount sx40 := is_add 32 32 xByte32 xByte32
+theorem xp96 : IsCount sx60 := is_add sx40 32 xp64 xByte32
+theorem xp104 : IsCount sx68 := is_add sx60 8 xp96 xByte8
+
+theorem xpLookup (d : XShift) (mask xor shr : XABin) (rd : XARead) (m : XAState) (sys : Count)
+    (ret : XARet) (next : XPNext) (views : XPViews d mask xor shr rd m sys) (early : XPEarly d mask xor shr m sys ret)
+    (pass : XPFound d mask xor shr m sys (next (xpFunction m sys) (xpConsole m sys) (xpOutput m sys) m))
+    (a : XPSystem d mask xor shr m sys) (w : XFWindow d rd m sys sx68)
+    (b : XPBoot d mask xor shr m sys) (u : XFWindow d rd m (xpBoot m sys) sx40) :
+    xpLook d rd sys (xpBoot m sys) ret next m :=
+  let bad := ret (xcBadTable d);
+  let missing := ret (xcMissing d);
+  let fn := xpFunction m sys;
+  let con := xpConsole m sys;
+  let out := xpOutput m sys;
+  let run := fun (f c o : Count) => xaEq o 0 missing (next f c o);
+  let output := fun (f c : Count) => rd c 8 8 (run f c);
+  let check := fun (f c : Count) => xaEq c 0 missing (output f c);
+  let console := fun (f : Count) => rd sys sx40 8 (check f);
+  xfFetch d rd m (xpBoot m sys) sx40 56 8 u xp56 xf8 (nat_le_refl sx40)
+    (fun (f : Count) => xaEq f 0 bad (console f)) (fun (hf : SXWord d fn) =>
+    @xaCheck fn 0 bad (console fn) m (sxNat hf) is_zero (XPEarly_function d mask xor shr m sys ret early a b)
+      (fun (present : sxNE fn 0) =>
+        xfFetch d rd m sys sx68 sx40 8 w xp64 xf8 (nat_le_add_right sx48 32 (is_add sx40 8 xp64 xByte8) xByte32)
+          (check fn) (fun (hc : SXWord d con) =>
+          @xaCheck con 0 missing (output fn con) m (sxNat hc) is_zero
+            (XPEarly_console d mask xor shr m sys ret early a b present)
+            (fun (live : sxNE con 0) =>
+              xfFetch d rd m con 16 8 8 (XPViews_console d mask xor shr rd m sys views a b present live)
+                xByte8 xf8 (nat_le_refl 16) (run fn con) (fun (ho : SXWord d out) =>
+                @xaCheck out 0 missing (next fn con out) m (sxNat ho) is_zero
+                  (XPEarly_output d mask xor shr m sys ret early a b present live) (pass a b present live))))))

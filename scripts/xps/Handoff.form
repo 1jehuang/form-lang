@@ -1,27 +1,10 @@
+import XpsWords
 system implements XpsEvent
 # Single little-endian byte length, then 1..1024 complete 48-byte rows.
 # Only public fixtures go to guests. Host physical ranges are data, never
 # pointers. This unprivileged ELF calls the scanner, not the EFI entry.
 space rows 49152
 space reply 16
-machine .text
-machine .globl _start
-machine _start:
-machine fk_0_osEntry:
-machine call fk_0_relay
-machine mov %rax,%rdi
-machine mov $60,%eax
-machine syscall
-machine ud2
-
-machine fk_4_osScan:
-machine jmp fk_4_mapSummary
-
-# Number last. Read, write, close, poll, eventfd2, no privileged calls.
-machine fk_4_osCall:
-machine mov %rcx,%rax
-machine syscall
-machine ret
 
 proc receive ptr left
 local size
@@ -109,3 +92,86 @@ return 3
 empty:
 return 4
 end
+
+# Independent architecture-2 plans. Call effects and loop cuts stay explicit.
+
+def Plan_receive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> (V -> R) -> R)
+    (tonext : V -> V -> R)
+    (ptr left : V) : R :=
+  tonext ptr left
+
+def Plan_receive_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> (V -> R) -> R)
+    (tonext : V -> V -> R)
+    (ptr left : V) : R :=
+  sys (lit 0x0) ptr left (lit 0x0) (fun (n : V) =>
+    eq n (lit 0x0) (ret (lit 0x0)) (lt left n (ret (lit 0x0))
+      (eq (sat left n) (lit 0x0) (ret (lit 0x1)) (tonext (plus ptr n) (sat left n)))))
+
+def Plan_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> (V -> R) -> R)
+    (fd target want : V) : R :=
+  write32 target (lit 0x0) fd (write16 target (lit 0x4) (lit 0x1) (write16 target (lit 0x6) (lit 0x0)
+    (sys target (lit 0x1) (lit 0x0) (lit 0x7) (fun (r : V) => eq r want
+      (read16 target (lit 0x6) (fun (mask : V) => eq mask want (ret (lit 0x1)) (ret (lit 0x0)))) (ret (lit 0x0))))))
+
+def Plan_roundTrip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (poll : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> (V -> R) -> R)
+    (toclose : V -> R)
+    (reply value : V) : R :=
+  sys (lit 0x0) (lit 0x800) (lit 0x0) (lit 0x122) (fun (fd : V) => lt (lit 0x7fffffff) fd (ret (lit 0x1))
+    (poll fd (plus reply (lit 0x8)) (lit 0x0) (fun (ok : V) => eq ok (lit 0x0) (toclose fd)
+    (write64 reply (lit 0x0) value (sys fd reply (lit 0x8) (lit 0x1) (fun (sent : V) => eq sent (lit 0x8)
+    (poll fd (plus reply (lit 0x8)) (lit 0x1) (fun (full : V) => eq full (lit 0x0) (toclose fd)
+    (write64 reply (lit 0x0) (lit 0x0) (sys fd reply (lit 0x8) (lit 0x0) (fun (got : V) => eq got (lit 0x8)
+    (read64 reply (lit 0x0) (fun (back : V) => eq back value
+    (poll fd (plus reply (lit 0x8)) (lit 0x0) (fun (drained : V) => eq drained (lit 0x0) (toclose fd)
+    (sys fd (lit 0x0) (lit 0x0) (lit 0x3) (fun (closed : V) => eq closed (lit 0x0)
+    (sys (lit 0x1) reply (lit 0x8) (lit 0x1) (fun (n : V) => eq n (lit 0x8) (ret (lit 0x0)) (ret (lit 0x1)))) (ret (lit 0x1))))))
+      (toclose fd))) (toclose fd)))))) (toclose fd)))))))
+
+def Plan_roundTrip_close (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (poll : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> (V -> R) -> R)
+    (toclose : V -> R)
+    (reply fd : V) : R :=
+  sys fd (lit 0x0) (lit 0x0) (lit 0x3) (fun (ignored : V) => ret (lit 0x1))
+
+def Plan_relay (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (get : V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> (V -> R) -> R)
+    (send : V -> (V -> R) -> R)
+    (reply rows : V) : R :=
+  get reply (lit 0x8) (fun (ok : V) => eq ok (lit 0x0) (ret (lit 0x2))
+    (read64 reply (lit 0x0) (fun (n : V) => eq n (lit 0x0) (ret (lit 0x2)) (lt (lit 0xc000) n (ret (lit 0x2))
+    (get rows n (fun (all : V) => eq all (lit 0x0) (ret (lit 0x2))
+    (sys (lit 0x0) reply (lit 0x1) (lit 0x0) (fun (eof : V) => eq eof (lit 0x0)
+    (scan rows n (lit 0x30) (lit 0x1) (fun (word : V) => eq word (lit 0xffffffffffffffff) (ret (lit 0x3))
+      (eq word (lit 0x0) (ret (lit 0x4)) (send word (fun (v : V) => ret v))))) (ret (lit 0x2))))))))))

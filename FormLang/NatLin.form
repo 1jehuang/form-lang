@@ -1,0 +1,277 @@
+import NatDivMod
+
+# Native-Nat linear order and arithmetic library (Lean Nat.le/add/sub
+# lemmas used by `omega`), proved by induction. No axioms, no decide on
+# concrete numbers. Le m n is Holds (leb m n).
+
+def Le : Nat -> Nat -> Prop := fun (m n : Nat) => Holds (leb m n)
+
+theorem bit_cases (b : Bit) (P : Prop) (hy : Same b yes -> P) (hn : Same b no -> P) : P :=
+  bitInd (fun (c : Bit) => Same b c -> P) hy hn b (fun (Q : Bit -> Prop) (z : Q b) => z)
+theorem nat_cases (n : Nat) (P : Nat -> Prop) (hz : P zero) (hs : forall (k : Nat), P (succ k)) : P n :=
+  natInd P hz (fun (k : Nat) (u : P k) => hs k) n
+theorem succ_ne_zero (n : Nat) (X : Prop) (h : Eq Nat (succ n) zero) : X :=
+  h (natRec (fun (x : Nat) => Prop) Falsity (fun (x : Nat) (r : Prop) => Truth)) truth X
+theorem zero_ne_succ (n : Nat) (X : Prop) (h : Eq Nat zero (succ n)) : X :=
+  succ_ne_zero n X (@eq_symm Nat zero (succ n) h)
+theorem succ_inj (m n : Nat) (h : Eq Nat (succ m) (succ n)) : Eq Nat m n := @eq_congr Nat Nat (succ m) (succ n) pred h
+
+theorem le_refl : forall (n : Nat), Le n n :=
+  natInd (fun (n : Nat) => Le n n) decide (fun (n : Nat) (ih : Le n n) => ih)
+theorem le_zero (n : Nat) : Le zero n := decide
+theorem not_succ_le_zero (n : Nat) (X : Prop) (h : Le (succ n) zero) : X := holds_no h X
+theorem le_step : forall (m n : Nat), Le m n -> Le m (succ n) :=
+  natInd (fun (m : Nat) => forall (n : Nat), Le m n -> Le m (succ n))
+    (fun (n : Nat) (h : Le zero n) => decide)
+    (fun (m : Nat) (ih : forall (n : Nat), Le m n -> Le m (succ n)) (n : Nat) =>
+      nat_cases n (fun (j : Nat) => Le (succ m) j -> Le (succ m) (succ j))
+        (fun (h : Le (succ m) zero) => not_succ_le_zero m (Le m zero) h)
+        (fun (j : Nat) (h : Le m j) => ih j h))
+theorem le_succ (n : Nat) : Le n (succ n) := le_step n n (le_refl n)
+theorem le_trans : forall (a b c : Nat), Le a b -> Le b c -> Le a c :=
+  natInd (fun (a : Nat) => forall (b c : Nat), Le a b -> Le b c -> Le a c)
+    (fun (b c : Nat) (x : Le zero b) (y : Le b c) => decide)
+    (fun (a : Nat) (ih : forall (b c : Nat), Le a b -> Le b c -> Le a c) (b c : Nat) =>
+      nat_cases b (fun (b1 : Nat) => Le (succ a) b1 -> Le b1 c -> Le (succ a) c)
+        (fun (x : Le (succ a) zero) (y : Le zero c) => not_succ_le_zero a (Le (succ a) c) x)
+        (fun (b1 : Nat) => nat_cases c (fun (c1 : Nat) => Le (succ a) (succ b1) -> Le (succ b1) c1 -> Le (succ a) c1)
+          (fun (x : Le a b1) (y : Le (succ b1) zero) => not_succ_le_zero b1 (Le (succ a) zero) y)
+          (fun (c1 : Nat) (x : Le a b1) (y : Le b1 c1) => ih b1 c1 x y)))
+theorem le_total : forall (m n : Nat), Or (Le m n) (Le n m) :=
+  natInd (fun (m : Nat) => forall (n : Nat), Or (Le m n) (Le n m))
+    (fun (n : Nat) => @or_inl (Le zero n) (Le n zero) decide)
+    (fun (m : Nat) (ih : forall (n : Nat), Or (Le m n) (Le n m)) (n : Nat) =>
+      nat_cases n (fun (j : Nat) => Or (Le (succ m) j) (Le j (succ m)))
+        (@or_inr (Le (succ m) zero) (Le zero (succ m)) decide)
+        (fun (j : Nat) => ih j))
+theorem le_of_not_le (m n : Nat) (h : Not (Le m n)) : Le n m :=
+  le_total m n (Le n m) (fun (x : Le m n) => h x (Le n m)) (fun (x : Le n m) => x)
+theorem le_antisymm : forall (m n : Nat), Le m n -> Le n m -> Eq Nat m n :=
+  natInd (fun (m : Nat) => forall (n : Nat), Le m n -> Le n m -> Eq Nat m n)
+    (fun (n : Nat) => nat_cases n (fun (j : Nat) => Le zero j -> Le j zero -> Eq Nat zero j)
+      (fun (x y : Holds yes) => eq_refl zero)
+      (fun (j : Nat) (x : Le zero (succ j)) (y : Le (succ j) zero) => not_succ_le_zero j (Eq Nat zero (succ j)) y))
+    (fun (m : Nat) (ih : forall (n : Nat), Le m n -> Le n m -> Eq Nat m n) (n : Nat) =>
+      nat_cases n (fun (j : Nat) => Le (succ m) j -> Le j (succ m) -> Eq Nat (succ m) j)
+        (fun (x : Le (succ m) zero) (y : Le zero (succ m)) => not_succ_le_zero m (Eq Nat (succ m) zero) x)
+        (fun (j : Nat) (x : Le m j) (y : Le j m) => @eq_congr Nat Nat m j succ (ih j x y)))
+theorem le_of_eq (m n : Nat) (h : Eq Nat m n) : Le m n := @eq_subst Nat m n (fun (z : Nat) => Le m z) h (le_refl m)
+theorem lt_irrefl (n : Nat) (X : Prop) (h : Lt n n) : X :=
+  natInd (fun (k : Nat) => Lt k k -> X) (fun (u : Holds no) => holds_no u X) (fun (k : Nat) (ih : Lt k k -> X) (u : Lt k k) => ih u) n h
+theorem lt_le (m n : Nat) (h : Lt m n) : Le m n := le_trans m (succ m) n (le_succ m) h
+theorem lt_or_le : forall (m n : Nat), Or (Lt m n) (Le n m) :=
+  natInd (fun (m : Nat) => forall (n : Nat), Or (Lt m n) (Le n m))
+    (fun (n : Nat) => nat_cases n (fun (j : Nat) => Or (Lt zero j) (Le j zero))
+      (@or_inr (Lt zero zero) (Le zero zero) decide)
+      (fun (j : Nat) => @or_inl (Lt zero (succ j)) (Le (succ j) zero) decide))
+    (fun (m : Nat) (ih : forall (n : Nat), Or (Lt m n) (Le n m)) (n : Nat) =>
+      nat_cases n (fun (j : Nat) => Or (Lt (succ m) j) (Le j (succ m)))
+        (@or_inr (Lt (succ m) zero) (Le zero (succ m)) decide)
+        (fun (j : Nat) => ih j))
+theorem not_lt_le (m n : Nat) (h : Lt m n) (g : Le n m) (X : Prop) : X :=
+  lt_irrefl m X (le_trans (succ m) n m h g)
+
+# Addition.
+theorem zero_add : forall (n : Nat), Eq Nat (add zero n) n :=
+  natInd (fun (n : Nat) => Eq Nat (add zero n) n) (eq_refl zero) (fun (n : Nat) (ih : Eq Nat (add zero n) n) => @eq_congr Nat Nat (add zero n) n succ ih)
+theorem succ_add : forall (n m : Nat), Eq Nat (add (succ m) n) (succ (add m n)) :=
+  natInd (fun (n : Nat) => forall (m : Nat), Eq Nat (add (succ m) n) (succ (add m n))) (fun (m : Nat) => eq_refl (succ m))
+    (fun (n : Nat) (ih : forall (m : Nat), Eq Nat (add (succ m) n) (succ (add m n))) (m : Nat) => @eq_congr Nat Nat (add (succ m) n) (succ (add m n)) succ (ih m))
+theorem add_comm (m : Nat) : forall (n : Nat), Eq Nat (add m n) (add n m) :=
+  natInd (fun (n : Nat) => Eq Nat (add m n) (add n m)) (@eq_symm Nat (add zero m) m (zero_add m))
+    (fun (n : Nat) (ih : Eq Nat (add m n) (add n m)) =>
+      @eq_trans Nat (succ (add m n)) (succ (add n m)) (add (succ n) m) (@eq_congr Nat Nat (add m n) (add n m) succ ih) (@eq_symm Nat (add (succ n) m) (succ (add n m)) (succ_add m n)))
+theorem add_assoc (a b : Nat) : forall (c : Nat), Eq Nat (add (add a b) c) (add a (add b c)) :=
+  natInd (fun (c : Nat) => Eq Nat (add (add a b) c) (add a (add b c))) (eq_refl (add a b))
+    (fun (c : Nat) (ih : Eq Nat (add (add a b) c) (add a (add b c))) => @eq_congr Nat Nat (add (add a b) c) (add a (add b c)) succ ih)
+theorem le_add_r (m : Nat) : forall (k : Nat), Le m (add m k) :=
+  natInd (fun (k : Nat) => Le m (add m k)) (le_refl m) (fun (k : Nat) (ih : Le m (add m k)) => le_step m (add m k) ih)
+theorem le_add_l (m : Nat) : forall (k : Nat), Le k (add m k) :=
+  natInd (fun (k : Nat) => Le k (add m k)) decide (fun (k : Nat) (ih : Le k (add m k)) => ih)
+theorem add_le_add_r (a b : Nat) (h : Le a b) : forall (c : Nat), Le (add a c) (add b c) :=
+  natInd (fun (c : Nat) => Le (add a c) (add b c)) h (fun (c : Nat) (ih : Le (add a c) (add b c)) => ih)
+theorem add_le_cancel_r (a b : Nat) : forall (c : Nat), Le (add a c) (add b c) -> Le a b :=
+  natInd (fun (c : Nat) => Le (add a c) (add b c) -> Le a b) (fun (h : Le a b) => h) (fun (c : Nat) (ih : Le (add a c) (add b c) -> Le a b) => ih)
+theorem rw_le (a b c d : Nat) (ea : Eq Nat a c) (eb : Eq Nat b d) (h : Le a b) : Le c d :=
+  @eq_subst Nat b d (fun (z : Nat) => Le c z) eb (@eq_subst Nat a c (fun (z : Nat) => Le z b) ea h)
+theorem add_le_add_l (a b c : Nat) (h : Le a b) : Le (add c a) (add c b) :=
+  rw_le (add a c) (add b c) (add c a) (add c b) (add_comm a c) (add_comm b c) (add_le_add_r a b h c)
+theorem add_le_add (a b c d : Nat) (x : Le a b) (y : Le c d) : Le (add a c) (add b d) :=
+  le_trans (add a c) (add b c) (add b d) (add_le_add_r a b x c) (add_le_add_l c d b y)
+theorem add_le_cancel_l (a b c : Nat) (h : Le (add c a) (add c b)) : Le a b :=
+  add_le_cancel_r a b c (rw_le (add c a) (add c b) (add a c) (add b c) (add_comm c a) (add_comm c b) h)
+
+# Truncated subtraction.
+theorem zero_sub : forall (n : Nat), Eq Nat (natSub zero n) zero :=
+  natInd (fun (n : Nat) => Eq Nat (natSub zero n) zero) (eq_refl zero) (fun (n : Nat) (ih : Eq Nat (natSub zero n) zero) => @eq_congr Nat Nat (natSub zero n) zero pred ih)
+theorem sub_add_le : forall (n m : Nat), Le n m -> Eq Nat (add (natSub m n) n) m :=
+  natInd (fun (n : Nat) => forall (m : Nat), Le n m -> Eq Nat (add (natSub m n) n) m) (fun (m : Nat) (h : Le zero m) => eq_refl m)
+    (fun (n : Nat) (ih : forall (m : Nat), Le n m -> Eq Nat (add (natSub m n) n) m) (m : Nat) =>
+      nat_cases m (fun (j : Nat) => Le (succ n) j -> Eq Nat (add (natSub j (succ n)) (succ n)) j)
+        (fun (h : Le (succ n) zero) => not_succ_le_zero n (Eq Nat (add (natSub zero (succ n)) (succ n)) zero) h)
+        (fun (j : Nat) (h : Le n j) => @eq_subst Nat (natSub j n) (natSub (succ j) (succ n)) (fun (z : Nat) => Eq Nat (succ (add z n)) (succ j))
+          (@eq_symm Nat (natSub (succ j) (succ n)) (natSub j n) (sub_succ_succ j n)) (@eq_congr Nat Nat (add (natSub j n) n) j succ (ih j h))))
+theorem add_sub_cancel (m : Nat) : forall (n : Nat), Eq Nat (natSub (add m n) n) m :=
+  natInd (fun (n : Nat) => Eq Nat (natSub (add m n) n) m) (eq_refl m)
+    (fun (n : Nat) (ih : Eq Nat (natSub (add m n) n) m) => @eq_trans Nat (natSub (succ (add m n)) (succ n)) (natSub (add m n) n) m (sub_succ_succ (add m n) n) ih)
+theorem sub_eq_zero : forall (n m : Nat), Le m n -> Eq Nat (natSub m n) zero :=
+  natInd (fun (n : Nat) => forall (m : Nat), Le m n -> Eq Nat (natSub m n) zero)
+    (fun (m : Nat) => nat_cases m (fun (j : Nat) => Le j zero -> Eq Nat (natSub j zero) zero) (fun (h : Le zero zero) => eq_refl zero)
+      (fun (j : Nat) (h : Le (succ j) zero) => not_succ_le_zero j (Eq Nat (succ j) zero) h))
+    (fun (n : Nat) (ih : forall (m : Nat), Le m n -> Eq Nat (natSub m n) zero) (m : Nat) =>
+      nat_cases m (fun (j : Nat) => Le j (succ n) -> Eq Nat (natSub j (succ n)) zero) (fun (h : Le zero (succ n)) => zero_sub (succ n))
+        (fun (j : Nat) (h : Le j n) => @eq_trans Nat (natSub (succ j) (succ n)) (natSub j n) zero (sub_succ_succ j n) (ih j h)))
+theorem sub_le : forall (n m : Nat), Le (natSub m n) m :=
+  natInd (fun (n : Nat) => forall (m : Nat), Le (natSub m n) m) (fun (m : Nat) => le_refl m)
+    (fun (n : Nat) (ih : forall (m : Nat), Le (natSub m n) m) (m : Nat) =>
+      nat_cases m (fun (j : Nat) => Le (natSub j (succ n)) j) (le_of_eq (natSub zero (succ n)) zero (zero_sub (succ n)))
+        (fun (j : Nat) => rw_le (natSub j n) (succ j) (natSub (succ j) (succ n)) (succ j) (@eq_symm Nat (natSub (succ j) (succ n)) (natSub j n) (sub_succ_succ j n)) (eq_refl (succ j))
+          (le_step (natSub j n) j (ih j))))
+# a <= b + c  iff  a - c <= b.
+theorem sub_le_iff (a c b : Nat) (h : Le a (add b c)) : Le (natSub a c) b :=
+  lt_or_le a c (Le (natSub a c) b)
+    (fun (x : Lt a c) => rw_le zero b (natSub a c) b (@eq_symm Nat (natSub a c) zero (sub_eq_zero c a (lt_le a c x))) (eq_refl b) (le_zero b))
+    (fun (x : Le c a) => add_le_cancel_r (natSub a c) b c (rw_le a (add b c) (add (natSub a c) c) (add b c) (@eq_symm Nat (add (natSub a c) c) a (sub_add_le c a x)) (eq_refl (add b c)) h))
+theorem le_sub_add (a c : Nat) : Le a (add (natSub a c) c) :=
+  lt_or_le a c (Le a (add (natSub a c) c))
+    (fun (x : Lt a c) => le_trans a c (add (natSub a c) c) (lt_le a c x) (le_add_l (natSub a c) c))
+    (fun (x : Le c a) => le_of_eq a (add (natSub a c) c) (@eq_symm Nat (add (natSub a c) c) a (sub_add_le c a x)))
+
+# Reflective commutative-monoid normalizer for Nat sums: rearrangements of
+# add-terms are proved by `ac_eq env e1 e2 decide`. den env e reduces to
+# the add-term itself, so the conclusion matches goals by conversion. The
+# check counts each atom's occurrences per env index, which stays
+# polynomial under the kernel evaluator.
+def NL : Type := %type
+def lnil : NL := %ctor
+def lcons : Nat -> NL -> NL := %ctor
+def nlRec : forall (C : NL -> Type), C lnil -> (forall (h : Nat) (t : NL), C t -> C (lcons h t)) -> forall (l : NL), C l := %rec
+def nlInd : forall (C : NL -> Prop), C lnil -> (forall (h : Nat) (t : NL), C t -> C (lcons h t)) -> forall (l : NL), C l := %rec
+def lget : NL -> Nat -> Nat := nlRec (fun (x : NL) => Nat -> Nat) (fun (i : Nat) => zero)
+  (fun (h : Nat) (t : NL) (r : Nat -> Nat) (i : Nat) => natRec (fun (x : Nat) => Nat) h (fun (j u : Nat) => r j) i)
+def AE : Type := %type
+def ae0 : AE := %ctor
+def aat : Nat -> AE := %ctor
+def apl : AE -> AE -> AE := %ctor
+def aeRec : forall (C : AE -> Type), C ae0 -> (forall (k : Nat), C (aat k)) -> (forall (a b : AE), C a -> C b -> C (apl a b)) -> forall (e : AE), C e := %rec
+def aeInd : forall (C : AE -> Prop), C ae0 -> (forall (k : Nat), C (aat k)) -> (forall (a b : AE), C a -> C b -> C (apl a b)) -> forall (e : AE), C e := %rec
+def den : NL -> AE -> Nat := fun (env : NL) => aeRec (fun (x : AE) => Nat) zero (fun (k : Nat) => lget env k) (fun (a b : AE) (x y : Nat) => add x y)
+theorem land_l (x y : Bit) : Holds (andB x y) -> Holds x :=
+  bitInd (fun (x : Bit) => Holds (andB x y) -> Holds x) (fun (h : Holds (andB yes y)) => holds_yes) (fun (h : Holds no) => h) x
+theorem land_r (x y : Bit) : Holds (andB x y) -> Holds y :=
+  bitInd (fun (x : Bit) => Holds (andB x y) -> Holds y) (fun (h : Holds y) => h) (fun (h : Holds no) => holds_no h (Holds y)) x
+theorem add_swap (a b c : Nat) : Eq Nat (add a (add b c)) (add b (add a c)) :=
+  @eq_trans Nat (add a (add b c)) (add (add a b) c) (add b (add a c)) (@eq_symm Nat (add (add a b) c) (add a (add b c)) (add_assoc a b c))
+    (@eq_trans Nat (add (add a b) c) (add (add b a) c) (add b (add a c)) (@eq_congr Nat Nat (add a b) (add b a) (fun (z : Nat) => add z c) (add_comm a b)) (add_assoc b a c))
+theorem add_swap4 (a b c d : Nat) : Eq Nat (add (add a b) (add c d)) (add (add a c) (add b d)) :=
+  @eq_trans Nat (add (add a b) (add c d)) (add a (add b (add c d))) (add (add a c) (add b d)) (add_assoc a b (add c d))
+    (@eq_trans Nat (add a (add b (add c d))) (add a (add c (add b d))) (add (add a c) (add b d))
+      (@eq_congr Nat Nat (add b (add c d)) (add c (add b d)) (add a) (add_swap b c d))
+      (@eq_symm Nat (add (add a c) (add b d)) (add a (add c (add b d))) (add_assoc a c (add b d))))
+# Equational helpers.
+theorem add_eq2 (a b c d : Nat) (x : Eq Nat a b) (y : Eq Nat c d) : Eq Nat (add a c) (add b d) :=
+  @eq_subst Nat c d (fun (z : Nat) => Eq Nat (add a c) (add b z)) y (@eq_congr Nat Nat a b (fun (z : Nat) => add z c) x)
+theorem add_le2 (a b c d : Nat) (x : Le a b) (y : Le c d) : Le (add a c) (add b d) := add_le_add a b c d x y
+theorem add_cancel_r (a b c : Nat) (h : Eq Nat (add a c) (add b c)) : Eq Nat a b :=
+  le_antisymm a b (add_le_cancel_r a b c (le_of_eq (add a c) (add b c) h)) (add_le_cancel_r b a c (le_of_eq (add b c) (add a c) (@eq_symm Nat (add a c) (add b c) h)))
+theorem le_sub_of_add (a b c : Nat) (h : Eq Nat (add a c) b) : Eq Nat (natSub b c) a :=
+  @eq_subst Nat (add a c) b (fun (z : Nat) => Eq Nat (natSub z c) a) h (add_sub_cancel a c)
+theorem bit_no_not (b : Bit) (h : Same b no) (g : Holds b) (X : Prop) : X :=
+  yes_ne_no (@eq_trans Bit yes b no (@eq_symm Bit b yes g) h) X
+
+# Counting normalizer state: atom occurrence counts and env-weighted sums.
+def delta : Nat -> Nat -> Nat := fun (j k : Nat) => pick Nat (beq j k) one zero
+def cnt : AE -> Nat -> Nat := aeRec (fun (x : AE) => Nat -> Nat) (fun (k : Nat) => zero) delta
+  (fun (a b : AE) (x y : Nat -> Nat) (k : Nat) => add (x k) (y k))
+def wsum : NL -> (Nat -> Nat) -> Nat := nlRec (fun (x : NL) => (Nat -> Nat) -> Nat) (fun (f : Nat -> Nat) => zero)
+  (fun (v : Nat) (t : NL) (r : (Nat -> Nat) -> Nat) (f : Nat -> Nat) => add (mul v (f zero)) (r (fun (k : Nat) => f (succ k))))
+def cntEq : NL -> (Nat -> Nat) -> (Nat -> Nat) -> Bit := nlRec (fun (x : NL) => (Nat -> Nat) -> (Nat -> Nat) -> Bit) (fun (f g : Nat -> Nat) => yes)
+  (fun (v : Nat) (t : NL) (r : (Nat -> Nat) -> (Nat -> Nat) -> Bit) (f g : Nat -> Nat) => andB (beq (f zero) (g zero)) (r (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))))
+
+theorem wsum_zero : forall (env : NL), Eq Nat (wsum env (fun (k : Nat) => zero)) zero :=
+  nlInd (fun (env : NL) => Eq Nat (wsum env (fun (k : Nat) => zero)) zero) (eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : Eq Nat (wsum t (fun (k : Nat) => zero)) zero) =>
+      @eq_trans Nat (add zero (wsum t (fun (k : Nat) => zero))) (wsum t (fun (k : Nat) => zero)) zero (zero_add (wsum t (fun (k : Nat) => zero))) ih)
+theorem wsum_delta : forall (env : NL), forall (j : Nat), Eq Nat (wsum env (delta j)) (lget env j) :=
+  nlInd (fun (env : NL) => forall (j : Nat), Eq Nat (wsum env (delta j)) (lget env j)) (fun (j : Nat) => eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : forall (j : Nat), Eq Nat (wsum t (delta j)) (lget t j)) (j : Nat) =>
+      nat_cases j (fun (i : Nat) => Eq Nat (wsum (lcons v t) (delta i)) (lget (lcons v t) i))
+        (@eq_trans Nat (add (mul v one) (wsum t (fun (k : Nat) => zero))) (add v zero) v
+          (add_eq2 (mul v one) v (wsum t (fun (k : Nat) => zero)) zero (zero_add v) (wsum_zero t)) (eq_refl v))
+        (fun (i : Nat) => @eq_trans Nat (add zero (wsum t (delta i))) (wsum t (delta i)) (lget t i) (zero_add (wsum t (delta i))) (ih i)))
+theorem wsum_add : forall (env : NL), forall (f g : Nat -> Nat), Eq Nat (wsum env (fun (k : Nat) => add (f k) (g k))) (add (wsum env f) (wsum env g)) :=
+  nlInd (fun (env : NL) => forall (f g : Nat -> Nat), Eq Nat (wsum env (fun (k : Nat) => add (f k) (g k))) (add (wsum env f) (wsum env g)))
+    (fun (f g : Nat -> Nat) => eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : forall (f g : Nat -> Nat), Eq Nat (wsum t (fun (k : Nat) => add (f k) (g k))) (add (wsum t f) (wsum t g))) (f g : Nat -> Nat) =>
+      @eq_trans Nat (add (mul v (add (f zero) (g zero))) (wsum t (fun (k : Nat) => add (f (succ k)) (g (succ k)))))
+        (add (add (mul v (f zero)) (mul v (g zero))) (add (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k)))))
+        (add (add (mul v (f zero)) (wsum t (fun (k : Nat) => f (succ k)))) (add (mul v (g zero)) (wsum t (fun (k : Nat) => g (succ k)))))
+        (add_eq2 (mul v (add (f zero) (g zero))) (add (mul v (f zero)) (mul v (g zero)))
+          (wsum t (fun (k : Nat) => add (f (succ k)) (g (succ k)))) (add (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k))))
+          (mul_add_r v (f zero) (g zero)) (ih (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))))
+        (add_swap4 (mul v (f zero)) (mul v (g zero)) (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k)))))
+theorem den_cnt (env : NL) : forall (e : AE), Eq Nat (den env e) (wsum env (cnt e)) :=
+  aeInd (fun (e : AE) => Eq Nat (den env e) (wsum env (cnt e)))
+    (@eq_symm Nat (wsum env (fun (k : Nat) => zero)) zero (wsum_zero env))
+    (fun (j : Nat) => @eq_symm Nat (wsum env (delta j)) (lget env j) (wsum_delta env j))
+    (fun (a b : AE) (x : Eq Nat (den env a) (wsum env (cnt a))) (y : Eq Nat (den env b) (wsum env (cnt b))) =>
+      @eq_trans Nat (add (den env a) (den env b)) (add (wsum env (cnt a)) (wsum env (cnt b))) (wsum env (cnt (apl a b)))
+        (add_eq2 (den env a) (wsum env (cnt a)) (den env b) (wsum env (cnt b)) x y)
+        (@eq_symm Nat (wsum env (cnt (apl a b))) (add (wsum env (cnt a)) (wsum env (cnt b))) (wsum_add env (cnt a) (cnt b))))
+theorem wsum_ext : forall (env : NL), forall (f g : Nat -> Nat), Holds (cntEq env f g) -> Eq Nat (wsum env f) (wsum env g) :=
+  nlInd (fun (env : NL) => forall (f g : Nat -> Nat), Holds (cntEq env f g) -> Eq Nat (wsum env f) (wsum env g))
+    (fun (f g : Nat -> Nat) (h : Holds yes) => eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : forall (f g : Nat -> Nat), Holds (cntEq t f g) -> Eq Nat (wsum t f) (wsum t g)) (f g : Nat -> Nat)
+        (h : Holds (andB (beq (f zero) (g zero)) (cntEq t (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))))) =>
+      add_eq2 (mul v (f zero)) (mul v (g zero)) (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k)))
+        (@eq_congr Nat Nat (f zero) (g zero) (mul v) (beq_sound (f zero) (g zero) (land_l (beq (f zero) (g zero)) (cntEq t (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))) h)))
+        (ih (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k)) (land_r (beq (f zero) (g zero)) (cntEq t (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))) h)))
+theorem ac_eq (env : NL) (e1 e2 : AE) (h : Holds (cntEq env (cnt e1) (cnt e2))) : Eq Nat (den env e1) (den env e2) :=
+  @eq_trans Nat (den env e1) (wsum env (cnt e1)) (den env e2) (den_cnt env e1)
+    (@eq_trans Nat (wsum env (cnt e1)) (wsum env (cnt e2)) (den env e2) (wsum_ext env (cnt e1) (cnt e2) h)
+      (@eq_symm Nat (den env e2) (wsum env (cnt e2)) (den_cnt env e2)))
+# Regression: (a + b) + c = c + (b + a) by reflection.
+theorem reg_ac (a b c : Nat) : Eq Nat (add (add a b) c) (add c (add b a)) :=
+  ac_eq (lcons a (lcons b (lcons c lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat two) (apl (aat one) (aat zero))) decide
+
+# Multiplication (mul m n recurses on n).
+theorem zero_mul : forall (n : Nat), Eq Nat (mul zero n) zero :=
+  natInd (fun (n : Nat) => Eq Nat (mul zero n) zero) (eq_refl zero) (fun (n : Nat) (ih : Eq Nat (mul zero n) zero) => ih)
+theorem succ_mul_step (m n : Nat) (ih : Eq Nat (mul (succ m) n) (add (mul m n) n)) : Eq Nat (mul (succ m) (succ n)) (add (mul m (succ n)) (succ n)) :=
+  @eq_trans Nat (succ (add (mul (succ m) n) m)) (succ (add (add (mul m n) n) m)) (succ (add (add (mul m n) m) n))
+    (@eq_congr Nat Nat (mul (succ m) n) (add (mul m n) n) (fun (z : Nat) => succ (add z m)) ih)
+    (@eq_congr Nat Nat (add (add (mul m n) n) m) (add (add (mul m n) m) n) succ
+      (ac_eq (lcons (mul m n) (lcons n (lcons m lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat zero) (aat two)) (aat one)) decide))
+theorem succ_mul (m : Nat) : forall (n : Nat), Eq Nat (mul (succ m) n) (add (mul m n) n) :=
+  natInd (fun (n : Nat) => Eq Nat (mul (succ m) n) (add (mul m n) n)) (eq_refl zero) (succ_mul_step m)
+theorem le_mul_succ (m n : Nat) : Le n (mul (succ m) n) :=
+  rw_le n (add (mul m n) n) n (mul (succ m) n) (eq_refl n) (@eq_symm Nat (mul (succ m) n) (add (mul m n) n) (succ_mul m n)) (le_add_l (mul m n) n)
+def MulMonoP : Nat -> Prop := fun (n : Nat) => forall (a b : Nat), Le a b -> Le (mul a n) (mul b n)
+theorem mul_mono_z (a b : Nat) (h : Le a b) : Le (mul a zero) (mul b zero) := decide
+theorem mul_mono_s (n : Nat) (ih : MulMonoP n) (a b : Nat) (h : Le a b) : Le (mul a (succ n)) (mul b (succ n)) := add_le_add (mul a n) (mul b n) a b (ih a b h) h
+theorem mul_le_mul_r : forall (n : Nat), MulMonoP n := natInd MulMonoP mul_mono_z mul_mono_s
+theorem add_mul_r (n : Nat) : forall (b a : Nat), Eq Nat (mul (add a b) n) (add (mul a n) (mul b n)) :=
+  natInd (fun (b : Nat) => forall (a : Nat), Eq Nat (mul (add a b) n) (add (mul a n) (mul b n)))
+    (fun (a : Nat) => @eq_symm Nat (add (mul a n) (mul zero n)) (mul a n) (@eq_congr Nat Nat (mul zero n) zero (add (mul a n)) (zero_mul n)))
+    (fun (b : Nat) (ih : forall (a : Nat), Eq Nat (mul (add a b) n) (add (mul a n) (mul b n))) (a : Nat) =>
+      @eq_trans Nat (mul (succ (add a b)) n) (add (mul (add a b) n) n) (add (mul a n) (mul (succ b) n)) (succ_mul (add a b) n)
+        (@eq_trans Nat (add (mul (add a b) n) n) (add (add (mul a n) (mul b n)) n) (add (mul a n) (mul (succ b) n))
+          (@eq_congr Nat Nat (mul (add a b) n) (add (mul a n) (mul b n)) (fun (z : Nat) => add z n) (ih a))
+          (@eq_trans Nat (add (add (mul a n) (mul b n)) n) (add (mul a n) (add (mul b n) n)) (add (mul a n) (mul (succ b) n)) (add_assoc (mul a n) (mul b n) n)
+            (@eq_congr Nat Nat (add (mul b n) n) (mul (succ b) n) (add (mul a n)) (@eq_symm Nat (mul (succ b) n) (add (mul b n) n) (succ_mul b n))))))
+
+# min.
+def nmin : Nat -> Nat -> Nat := fun (a b : Nat) => pick Nat (leb a b) a b
+theorem nmin_le_l (a b : Nat) : Le (nmin a b) a :=
+  bit_cases (leb a b) (Le (nmin a b) a)
+    (fun (e : Same (leb a b) yes) => @eq_symm Bit (leb a b) yes e (fun (z : Bit) => Le (pick Nat z a b) a) (le_refl a))
+    (fun (e : Same (leb a b) no) => @eq_symm Bit (leb a b) no e (fun (z : Bit) => Le (pick Nat z a b) a)
+      (le_of_not_le a b (bit_no_not (leb a b) e)))
+theorem nmin_le_r (a b : Nat) : Le (nmin a b) b :=
+  bit_cases (leb a b) (Le (nmin a b) b)
+    (fun (e : Same (leb a b) yes) => @eq_symm Bit (leb a b) yes e (fun (z : Bit) => Le (pick Nat z a b) b) e)
+    (fun (e : Same (leb a b) no) => @eq_symm Bit (leb a b) no e (fun (z : Bit) => Le (pick Nat z a b) b) (le_refl b))
+theorem nmin_eq_r (a b : Nat) (h : Le b a) : Eq Nat (nmin a b) b :=
+  bit_cases (leb a b) (Eq Nat (nmin a b) b)
+    (fun (e : Same (leb a b) yes) => @eq_symm Bit (leb a b) yes e (fun (z : Bit) => Eq Nat (pick Nat z a b) b) (le_antisymm a b e h))
+    (fun (e : Same (leb a b) no) => @eq_symm Bit (leb a b) no e (fun (z : Bit) => Eq Nat (pick Nat z a b) b) (eq_refl b))

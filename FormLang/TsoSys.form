@@ -1,0 +1,50 @@
+import TsoSC
+import Tso
+
+# Lowering straight-line `Sys` code to TSO thread code (port of `ofStmt`,
+# `thread` in FormLang/Sys/Tso.lean and `checkSys` in FormLang/Sys/TsoFence.lean).
+# `SStmt` is the native-Nat shape of `Compiler.Stmt`. Raw `asm` keeps only whether
+# its instruction list is empty (`yes`): only the empty block lowers, all other
+# asm fails closed, as in Lean. The `Sys` monad's `gen` is not ported: `sbGen`
+# below is the generated statement, and `sbSys_thread` pins its lowering.
+def SStmt : Type := %type
+def sbasic : Basic -> SStmt := %ctor
+def sseq : SStmt -> SStmt -> SStmt := %ctor
+def sifz : Nat -> SStmt -> SStmt -> SStmt := %ctor
+def swhilenz : Nat -> SStmt -> SStmt := %ctor
+def sasm : Bit -> SStmt := %ctor
+def sstmtRec : forall (C : SStmt -> Type), (forall (b : Basic), C (sbasic b)) ->
+  (forall (s t : SStmt), C s -> C t -> C (sseq s t)) -> (forall (r : Nat) (s t : SStmt), C s -> C t -> C (sifz r s t)) ->
+  (forall (r : Nat) (s : SStmt), C s -> C (swhilenz r s)) -> (forall (e : Bit), C (sasm e)) -> forall (x : SStmt), C x := %rec
+
+# `ofStmt s = some (opsS s)` exactly when `okS s` holds, and is `none` otherwise.
+def okS : SStmt -> Bit := sstmtRec (fun (x : SStmt) => Bit) (fun (b : Basic) => yes)
+  (fun (s t : SStmt) (a c : Bit) => andB a c) (fun (r : Nat) (s t : SStmt) (a c : Bit) => no)
+  (fun (r : Nat) (s : SStmt) (a : Bit) => no) (fun (e : Bit) => e)
+def opsS : SStmt -> Ops := sstmtRec (fun (x : SStmt) => Ops) (fun (b : Basic) => ops1 (basic b))
+  (fun (s t : SStmt) (a c : Ops) => oappend a c) (fun (r : Nat) (s t : SStmt) (a c : Ops) => onil)
+  (fun (r : Nat) (s : SStmt) (a : Ops) => onil) (fun (e : Bit) => onil)
+
+# Do not silently drop a branch, loop, or unsupported width.
+def checkSys : SStmt -> Bit := fun (s : SStmt) => andB (okS s) (scan (opsS s) mclean)
+theorem checkSys_iff (s : SStmt) (h : Holds (checkSys s)) : And (Holds (okS s)) (Holds (scan (opsS s) mclean)) :=
+  and_split (okS s) (scan (opsS s) mclean) h
+
+# The fenced SB thread: x <- imm X; y <- imm Y; one <- imm 1; store x one; fence; load y.
+def sixteen : Nat := add seven (add seven two)
+def sbGen : SStmt := sseq (sseq (sseq (sseq (sseq (sbasic (li sixteen X)) (sbasic (li (succ sixteen) Y)))
+  (sbasic (li (add sixteen two) one))) (sbasic (st sixteen (add sixteen two)))) (sbasic fence)) (sbasic (ld (add sixteen three) (succ sixteen)))
+theorem sbSys_ok : Holds (okS sbGen) by decide
+theorem sbSys_thread : Eq Ops (opsS sbGen)
+    (ocons (basic (li sixteen X)) (ocons (basic (li (succ sixteen) Y)) (ocons (basic (li (add sixteen two) one))
+      (ocons (basic (st sixteen (add sixteen two))) (ocons (basic fence) (ops1 (basic (ld (add sixteen three) (succ sixteen))))))))) :=
+  eq_refl (opsS sbGen)
+theorem sbSys_check : Holds (checkSys sbGen) by decide
+# Negative controls: a loop, a branch and nonempty asm never pass.
+theorem loop_rejected : Holds (notB (checkSys (swhilenz zero sbGen))) by decide
+theorem ifz_rejected : Holds (notB (checkSys (sifz zero sbGen sbGen))) by decide
+theorem asm_rejected : Holds (notB (checkSys (sseq sbGen (sasm no)))) by decide
+# Without the fence the store-then-load hazard is flagged.
+def sbNoFence : SStmt := sseq (sseq (sseq (sseq (sbasic (li sixteen X)) (sbasic (li (succ sixteen) Y)))
+  (sbasic (li (add sixteen two) one))) (sbasic (st sixteen (add sixteen two)))) (sbasic (ld (add sixteen three) (succ sixteen)))
+theorem nofence_rejected : Holds (notB (checkSys sbNoFence)) by decide

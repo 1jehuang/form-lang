@@ -1,0 +1,73 @@
+import XpsClientRules
+import XpsReadyCode
+
+# Primitive machine/environment rules. Each is polymorphic in the
+# continuation. None mentions caller execution, a loop or an exit.
+def XAStoreRule (wr : XAWrite) (p off size value : Count) (pre post : XAPost) : Prop :=
+  forall (s : XAState), pre s -> forall (k : XAPost),
+    (forall (t : XAState), post t -> k t) -> wr p off size value k s
+def XALoadRule (rd : XARead) (p off size value : Count) (pre : XAPost) : Prop :=
+  forall (s : XAState), pre s -> forall (k : XARet), k value s -> rd p off size k s
+
+def XRTransfer (sys : XA4) (number a b c expect : Count) (pre good fail : XAPost) : Prop :=
+  forall (s : XAState), pre s -> forall (k : XARet),
+    (forall (t : XAState), good t -> k expect t) ->
+    (forall (r : Count) (t : XAState), sxNE r expect -> fail t -> k r t) ->
+    sys number a b c k s
+
+# A live fd owns a fresh ordinary event counter, an exclusive reply
+# word and eight disjoint bytes of poll storage. Staging preserves the
+# word. A successful poll observes the ordinary counter without draining it.
+def XRLive : Type2 := Count -> Count -> Count -> XAPost
+def XRReady (c expected : Count) : Prop := forall (Z : Prop),
+  (EqN c 0 -> EqN expected 0 -> Z) -> (LtN 0 c -> EqN expected 1 -> Z) -> Z
+theorem xrDry : XRReady 0 0 := fun (Z : Prop) (l : EqN 0 0 -> EqN 0 0 -> Z)
+    (r : LtN 0 0 -> EqN 0 1 -> Z) => l (nat_refl 0) (nat_refl 0)
+theorem xrWet {w : Count} (pos : LtN 0 w) : XRReady w 1 :=
+  fun (Z : Prop) (l : EqN w 0 -> EqN 1 0 -> Z) (r : LtN 0 w -> EqN 1 1 -> Z) => r pos (nat_refl 1)
+
+def XRPollIO (rd : XARead) (wr : XAWrite) (sys : XA4) (target : Count) (live : XRLive) : Prop :=
+  forall (fd c w e : Count), XRReady c e -> forall (Z : Prop),
+    (forall (owner request pending : XAPost) (seen : Count -> XAPost),
+      XAStoreRule wr target 0 4 fd (live fd c w) owner ->
+      XAStoreRule wr target 4 2 1 owner request -> XAStoreRule wr target 6 2 0 request pending ->
+      (forall (s : XAState), pending s -> forall (k : XARet),
+        (forall (mask : Count) (t : XAState), IsCount mask -> seen mask t -> k e t) ->
+        (forall (r : Count) (t : XAState), sxNE r e -> live fd c w t -> k r t) -> sys 7 target 1 0 k s) ->
+      (forall (mask : Count) (t : XAState), seen mask t -> live fd c w t) ->
+      (forall (mask : Count), XALoadRule rd target 6 2 mask (seen mask)) -> Z) -> Z
+
+def xrPoll (rd : XARead) (wr : XAWrite) (sys : XA4) (fd p e : Count) (ret : XARet) : XAPost :=
+  xaRun (xrReady rd wr (xrSys sys) ret) (xaEnter (sxVal fd) (sxVal p) (sxVal e) sxDead sxDead)
+
+theorem xrReadyTotal (rd : XARead) (wr : XAWrite) (sys : XA4) (target : Count) (live : XRLive)
+    (poll : XRPollIO rd wr sys target live) (fd c w e : Count) (expected : XRReady c e) (he : IsCount e)
+    (s : XAState) (own : live fd c w s) (ret : XARet)
+    (bad : forall (t : XAState), live fd c w t -> ret 0 t)
+    (ok : forall (t : XAState), live fd c w t -> ret 1 t) : xrPoll rd wr sys fd target e ret s :=
+  let current := live fd c w;
+  let checked := fun (mask : Count) => xaEq mask e (ret 1) (ret 0);
+  let load := xaReadAt 2 rd target 6 checked;
+  let after := fun (r : Count) => xaEq r e load (ret 0);
+  let wait := sys 7 target 1 0 after;
+  let clear := xaWriteAt 2 wr target 6 0 wait;
+  poll fd c w e expected (xrPoll rd wr sys fd target e ret s)
+    (fun (owner request pending : XAPost) (seen : Count -> XAPost)
+      (id : XAStoreRule wr target 0 4 fd current owner)
+      (ask : XAStoreRule wr target 4 2 1 owner request) (init : XAStoreRule wr target 6 2 0 request pending)
+      (call : forall (m : XAState), pending m -> forall (k : XARet),
+        (forall (mask : Count) (t : XAState), IsCount mask -> seen mask t -> k e t) ->
+        (forall (r : Count) (t : XAState), sxNE r e -> current t -> k r t) -> sys 7 target 1 0 k m)
+      (back : forall (mask : Count) (t : XAState), seen mask t -> current t)
+      (read : forall (mask : Count), XALoadRule rd target 6 2 mask (seen mask)) =>
+    id s own (xaWriteAt 2 wr target 4 1 clear) (fun (a : XAState) (ha : owner a) =>
+    ask a ha clear (fun (b : XAState) (hb : request b) =>
+    init b hb wait (fun (m : XAState) (hm : pending m) =>
+    call m hm after
+      (fun (mask : Count) (t : XAState) (hn : IsCount mask) (h : seen mask t) =>
+        @xaSame e e load (ret 0) t (nat_refl e) (read mask t h checked
+          (@xaCheck mask e (ret 1) (ret 0) t hn he
+            (fun (yes : EqN mask e) => ok t (back mask t h))
+            (fun (no : sxNE mask e) => bad t (back mask t h)))))
+      (fun (r : Count) (t : XAState) (ne : sxNE r e) (h : current t) =>
+        @xaDiff r e load (ret 0) t ne (bad t h))))))

@@ -1,0 +1,233 @@
+import BulkCopyNat
+
+# Native-Nat multiplication and division by a positive base, the arithmetic
+# under ByteMem (port prerequisite for FormLang/Sys/ByteMem.lean `%`, `/`, `*`).
+# `mulR B q` is `B * q`. `md B n`, `dv B n` are `n % B`, `n / B`, computed by
+# counting up with a wrap at `B`, so every lemma is structural in `n`.
+def mulR : Nat -> Nat -> Nat := fun (a : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => add r a) n
+def md : Nat -> Nat -> Nat := fun (B : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => pick Nat (beq (succ r) B) zero (succ r)) n
+def dv : Nat -> Nat -> Nat := fun (B : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => pick Nat (beq (succ (md B x)) B) (succ r) r) n
+
+# Division law: `n = n % B + B * (n / B)` and `n % B < B`.
+def DM : Nat -> Nat -> Prop := fun (B n : Nat) => And (Eq Nat (add (md B n) (mulR B (dv B n))) n) (Holds (leb (succ (md B n)) B))
+def DMStep : Nat -> Nat -> Nat -> Nat -> Bit -> Prop := fun (B n a q : Nat) (c : Bit) =>
+  Eq Bit (beq (succ a) B) c ->
+    And (Eq Nat (add (pick Nat c zero (succ a)) (mulR B (pick Nat c (succ q) q))) (succ n)) (Holds (leb (succ (pick Nat c zero (succ a))) B))
+theorem beq_ne_of_no (a b : Nat) (e : Eq Bit (beq a b) no) (h : Eq Nat a b) : Falsity := bn_no_holds e (beq_complete a b h)
+theorem dm_step (B : Nat) (hB : Holds (leb one B)) (n a q : Nat)
+    (ih1 : Eq Nat (add a (mulR B q)) n) (ih2 : Holds (leb (succ a) B)) : forall (c : Bit), DMStep B n a q c :=
+  bitInd (DMStep B n a q)
+    (fun (e : Eq Bit (beq (succ a) B) yes) =>
+      @and_intro (Eq Nat (add zero (add (mulR B q) B)) (succ n)) (Holds (leb one B))
+        (@eq_trans Nat (add zero (add (mulR B q) B)) (add (mulR B q) B) (succ n) (bn_zero_add (add (mulR B q) B))
+          (@eq_subst Nat (succ a) B (fun (z : Nat) => Eq Nat (add (mulR B q) z) (succ n)) (beq_sound (succ a) B e)
+            (@eq_congr Nat Nat (add (mulR B q) a) n succ
+              (@eq_trans Nat (add (mulR B q) a) (add a (mulR B q)) n (bn_add_comm (mulR B q) a) ih1))))
+        hB)
+    (fun (e : Eq Bit (beq (succ a) B) no) =>
+      @and_intro (Eq Nat (add (succ a) (mulR B q)) (succ n)) (Holds (leb (succ (succ a)) B))
+        (@eq_trans Nat (add (succ a) (mulR B q)) (succ (add a (mulR B q))) (succ n) (bn_succ_add a (mulR B q))
+          (@eq_congr Nat Nat (add a (mulR B q)) n succ ih1))
+        (@eq_subst Bit (leb (succ a) B) (leb (succ (succ a)) B) Holds
+          (@eq_symm Bit (leb (succ (succ a)) B) (leb (succ a) B) (bn_leb_succ_ne (succ a) B (beq_ne_of_no (succ a) B e))) ih2))
+theorem dm (B : Nat) (hB : Holds (leb one B)) : forall (n : Nat), DM B n :=
+  natInd (DM B) (@and_intro (Eq Nat zero zero) (Holds (leb one B)) (eq_refl zero) hB)
+    (fun (n : Nat) (ih : DM B n) =>
+      dm_step B hB n (md B n) (dv B n)
+        (@and_left (Eq Nat (add (md B n) (mulR B (dv B n))) n) (Holds (leb (succ (md B n)) B)) ih)
+        (@and_right (Eq Nat (add (md B n) (mulR B (dv B n))) n) (Holds (leb (succ (md B n)) B)) ih)
+        (beq (succ (md B n)) B) (eq_refl (beq (succ (md B n)) B)))
+
+def sixteenB : Nat := add seven (add seven two)
+def b256 : Nat := mulR sixteenB sixteenB
+theorem b256_pos : Holds (leb one b256) by decide
+
+# Uniqueness: a remainder below `B` and its quotient are determined.
+theorem big_absurd (B a a2 M : Nat) (ha : Holds (leb (succ a) B)) (e : Eq Nat a (add a2 (add M B))) : Falsity :=
+  bn_leb_anti a a (bn_leb_refl a)
+    (bn_leb_trans (succ a) B a ha
+      (@eq_subst Nat (add a2 (add M B)) a (fun (z : Nat) => Holds (leb B z)) (@eq_symm Nat a (add a2 (add M B)) e)
+        (@eq_subst Nat (add B (add a2 M)) (add a2 (add M B)) (fun (z : Nat) => Holds (leb B z))
+          (@eq_trans Nat (add B (add a2 M)) (add (add a2 M) B) (add a2 (add M B)) (bn_add_comm B (add a2 M)) (bn_add_assoc a2 M B))
+          (bn_leb_add B (add a2 M)))))
+def Uniq : Nat -> Nat -> Prop := fun (B q : Nat) => forall (q2 a a2 : Nat), Holds (leb (succ a) B) -> Holds (leb (succ a2) B) ->
+  Eq Nat (add a (mulR B q)) (add a2 (mulR B q2)) -> Eq Nat q q2
+theorem quot_unique (B : Nat) : forall (q : Nat), Uniq B q :=
+  natInd (Uniq B)
+    (natInd (fun (q2 : Nat) => forall (a a2 : Nat), Holds (leb (succ a) B) -> Holds (leb (succ a2) B) -> Eq Nat (add a zero) (add a2 (mulR B q2)) -> Eq Nat zero q2)
+      (fun (a a2 : Nat) (ha : Holds (leb (succ a) B)) (hb : Holds (leb (succ a2) B)) (e : Eq Nat a a2) => eq_refl zero)
+      (fun (q2 : Nat) (ih : forall (a a2 : Nat), Holds (leb (succ a) B) -> Holds (leb (succ a2) B) -> Eq Nat (add a zero) (add a2 (mulR B q2)) -> Eq Nat zero q2)
+        (a a2 : Nat) (ha : Holds (leb (succ a) B)) (hb : Holds (leb (succ a2) B)) (e : Eq Nat a (add a2 (add (mulR B q2) B))) =>
+        big_absurd B a a2 (mulR B q2) ha e (Eq Nat zero (succ q2))))
+    (fun (q : Nat) (ih : Uniq B q) =>
+      natInd (fun (q2 : Nat) => forall (a a2 : Nat), Holds (leb (succ a) B) -> Holds (leb (succ a2) B) -> Eq Nat (add a (mulR B (succ q))) (add a2 (mulR B q2)) -> Eq Nat (succ q) q2)
+        (fun (a a2 : Nat) (ha : Holds (leb (succ a) B)) (hb : Holds (leb (succ a2) B)) (e : Eq Nat (add a (add (mulR B q) B)) a2) =>
+          big_absurd B a2 a (mulR B q) hb (@eq_symm Nat (add a (add (mulR B q) B)) a2 e) (Eq Nat (succ q) zero))
+        (fun (q2 : Nat) (ih2 : forall (a a2 : Nat), Holds (leb (succ a) B) -> Holds (leb (succ a2) B) -> Eq Nat (add a (mulR B (succ q))) (add a2 (mulR B q2)) -> Eq Nat (succ q) q2)
+          (a a2 : Nat) (ha : Holds (leb (succ a) B)) (hb : Holds (leb (succ a2) B)) (e : Eq Nat (add a (add (mulR B q) B)) (add a2 (add (mulR B q2) B))) =>
+          @eq_congr Nat Nat q q2 succ
+            (ih q2 a a2 ha hb
+              (bn_add_right_cancel B (add a (mulR B q)) (add a2 (mulR B q2))
+                (@eq_trans Nat (add (add a (mulR B q)) B) (add a (add (mulR B q) B)) (add (add a2 (mulR B q2)) B) (bn_add_assoc a (mulR B q) B)
+                  (@eq_trans Nat (add a (add (mulR B q) B)) (add a2 (add (mulR B q2) B)) (add (add a2 (mulR B q2)) B) e
+                    (@eq_symm Nat (add (add a2 (mulR B q2)) B) (add a2 (add (mulR B q2) B)) (bn_add_assoc a2 (mulR B q2) B))))))))
+theorem rem_unique (B a a2 q : Nat) (e : Eq Nat (add a (mulR B q)) (add a2 (mulR B q))) : Eq Nat a a2 :=
+  bn_add_right_cancel (mulR B q) a a2
+    (@eq_trans Nat (add a (mulR B q)) (add a2 (mulR B q)) (add a2 (mulR B q)) e (eq_refl (add a2 (mulR B q))))
+
+# Hence `(a + B q) / B = q` and `(a + B q) % B = a` for `a < B`.
+def DivModOf : Nat -> Nat -> Nat -> Prop := fun (B a q : Nat) =>
+  And (Eq Nat (dv B (add a (mulR B q))) q) (Eq Nat (md B (add a (mulR B q))) a)
+theorem divmod_of (B : Nat) (hB : Holds (leb one B)) (a q : Nat) (ha : Holds (leb (succ a) B)) : DivModOf B a q :=
+  dm B hB (add a (mulR B q)) (DivModOf B a q)
+    (fun (e : Eq Nat (add (md B (add a (mulR B q))) (mulR B (dv B (add a (mulR B q))))) (add a (mulR B q)))
+         (hm : Holds (leb (succ (md B (add a (mulR B q)))) B)) =>
+      @and_intro (Eq Nat (dv B (add a (mulR B q))) q) (Eq Nat (md B (add a (mulR B q))) a)
+        (quot_unique B (dv B (add a (mulR B q))) q (md B (add a (mulR B q))) a hm ha e)
+        (rem_unique B (md B (add a (mulR B q))) a q
+          (@eq_subst Nat (dv B (add a (mulR B q))) q
+            (fun (z : Nat) => Eq Nat (add (md B (add a (mulR B q))) (mulR B z)) (add a (mulR B q)))
+            (quot_unique B (dv B (add a (mulR B q))) q (md B (add a (mulR B q))) a hm ha e) e)))
+
+# ---- Little-endian byte windows (ByteMem `rdLE`, `wrLE`), over a base `B > 0`
+# (bytes: `B = B`). Kept generic: the checker must not unfold a concrete `B`.
+def Mem : Type := Nat -> Nat
+def rdLE : Nat -> Nat -> Mem -> Nat -> Nat := fun (B k : Nat) =>
+  natRec (fun (x : Nat) => Mem -> Nat -> Nat) (fun (m : Mem) (a : Nat) => zero)
+    (fun (j : Nat) (r : Mem -> Nat -> Nat) (m : Mem) (a : Nat) => add (md B (m a)) (mulR B (r m (succ a)))) k
+def wrLE : Nat -> Nat -> Mem -> Nat -> Nat -> Mem := fun (B k : Nat) =>
+  natRec (fun (x : Nat) => Mem -> Nat -> Nat -> Mem) (fun (m : Mem) (a v : Nat) => m)
+    (fun (j : Nat) (r : Mem -> Nat -> Nat -> Mem) (m : Mem) (a v : Nat) => upd (r m (succ a) (dv B v)) a (md B v)) k
+
+theorem byte_lt (B : Nat) (hB : Holds (leb one B)) (n : Nat) : Holds (leb (succ (md B n)) B) :=
+  @and_right (Eq Nat (add (md B n) (mulR B (dv B n))) n) (Holds (leb (succ (md B n)) B)) (dm B hB n)
+theorem leb_succ_self (d : Nat) : Holds (leb d (succ d)) := bn_leb_add d one
+theorem lt_ne (x d : Nat) (h : Holds (leb (succ x) d)) (e : Eq Nat d x) : Falsity :=
+  bn_leb_anti x x (bn_leb_refl x) (@eq_subst Nat d x (fun (z : Nat) => Holds (leb (succ x) z)) e h)
+
+# Writes leave bytes below the window unchanged.
+def LowG : Nat -> Mem -> Nat -> Nat -> Prop := fun (B : Nat) (m : Mem) (x k : Nat) => forall (d v : Nat), Holds (leb (succ x) d) -> Eq Nat (wrLE B k m d v x) (m x)
+theorem wrLE_low (B : Nat) (m : Mem) (x : Nat) : forall (k : Nat), LowG B m x k :=
+  natInd (LowG B m x) (fun (d v : Nat) (h : Holds (leb (succ x) d)) => @eq_refl Nat (m x))
+    (fun (k : Nat) (ih : LowG B m x k) (d v : Nat) (h : Holds (leb (succ x) d)) =>
+      @eq_trans Nat (upd (wrLE B k m (succ d) (dv B v)) d (md B v) x) (wrLE B k m (succ d) (dv B v) x) (m x)
+        (bn_upd_miss (wrLE B k m (succ d) (dv B v)) d (md B v) x (lt_ne x d h))
+        (ih (succ d) (dv B v) (bn_leb_trans (succ x) d (succ d) h (leb_succ_self d))))
+
+# Writes leave bytes at or above `d + k` unchanged.
+def HighG : Nat -> Mem -> Nat -> Nat -> Prop := fun (B : Nat) (m : Mem) (x k : Nat) => forall (d v : Nat), Holds (leb (add d k) x) -> Eq Nat (wrLE B k m d v x) (m x)
+theorem wrLE_high (B : Nat) (m : Mem) (x : Nat) : forall (k : Nat), HighG B m x k :=
+  natInd (HighG B m x) (fun (d v : Nat) (h : Holds (leb (add d zero) x)) => @eq_refl Nat (m x))
+    (fun (k : Nat) (ih : HighG B m x k) (d v : Nat) (h : Holds (leb (add d (succ k)) x)) =>
+      @eq_trans Nat (upd (wrLE B k m (succ d) (dv B v)) d (md B v) x) (wrLE B k m (succ d) (dv B v) x) (m x)
+        (bn_upd_miss (wrLE B k m (succ d) (dv B v)) d (md B v) x
+          (fun (e : Eq Nat d x) => bn_leb_anti x d (@eq_subst Nat d x (fun (z : Nat) => Holds (leb z d)) e (bn_leb_refl d))
+            (bn_leb_trans (succ d) (add d (succ k)) x (bn_leb_add_mono_left d one (succ k) decide) h)))
+        (ih (succ d) (dv B v)
+          (@eq_subst Nat (add d (succ k)) (add (succ d) k) (fun (z : Nat) => Holds (leb z x))
+            (@eq_symm Nat (add (succ d) k) (add d (succ k)) (bn_succ_add d k)) h)))
+
+# Copy of `k` bytes: storing what was loaded from `s` puts `s`'s bytes at `d`
+# (ByteMem `wrLE_rdLE`, inside the window; outside is `wrLE_low`/`wrLE_high`).
+def HitG : Nat -> Mem -> Mem -> Nat -> Prop := fun (B : Nat) (m m0 : Mem) (k : Nat) => forall (d s i : Nat), Holds (leb (succ i) k) ->
+  Eq Nat (wrLE B k m d (rdLE B k m0 s) (add d i)) (md B (m0 (add s i)))
+theorem wrLE_rdLE_hit (B : Nat) (hB : Holds (leb one B)) (m m0 : Mem) : forall (k : Nat), HitG B m m0 k :=
+  natInd (HitG B m m0)
+    (fun (d s i : Nat) (h : Holds no) => holds_no h (Eq Nat (wrLE B zero m d (rdLE B zero m0 s) (add d i)) (md B (m0 (add s i)))))
+    (fun (k : Nat) (ih : HitG B m m0 k) (d s : Nat) =>
+      dm B hB (m0 s) (forall (i : Nat), Holds (leb (succ i) (succ k)) -> Eq Nat (wrLE B (succ k) m d (rdLE B (succ k) m0 s) (add d i)) (md B (m0 (add s i))))
+        (fun (e0 : Eq Nat (add (md B (m0 s)) (mulR B (dv B (m0 s)))) (m0 s)) (hb : Holds (leb (succ (md B (m0 s))) B)) =>
+          divmod_of B hB (md B (m0 s)) (rdLE B k m0 (succ s)) hb
+            (forall (i : Nat), Holds (leb (succ i) (succ k)) -> Eq Nat (wrLE B (succ k) m d (rdLE B (succ k) m0 s) (add d i)) (md B (m0 (add s i))))
+            (fun (eq1 : Eq Nat (dv B (rdLE B (succ k) m0 s)) (rdLE B k m0 (succ s))) (eq2 : Eq Nat (md B (rdLE B (succ k) m0 s)) (md B (m0 s))) =>
+              natInd (fun (i : Nat) => Holds (leb (succ i) (succ k)) -> Eq Nat (wrLE B (succ k) m d (rdLE B (succ k) m0 s) (add d i)) (md B (m0 (add s i))))
+                (fun (h : Holds yes) =>
+                  @eq_trans Nat (upd (wrLE B k m (succ d) (dv B (rdLE B (succ k) m0 s))) d (md B (rdLE B (succ k) m0 s)) d) (md B (rdLE B (succ k) m0 s)) (md B (m0 s))
+                    (bn_upd_hit (wrLE B k m (succ d) (dv B (rdLE B (succ k) m0 s))) d (md B (rdLE B (succ k) m0 s))) eq2)
+                (fun (j : Nat) (u : Holds (leb (succ j) (succ k)) -> Eq Nat (wrLE B (succ k) m d (rdLE B (succ k) m0 s) (add d j)) (md B (m0 (add s j))))
+                  (h : Holds (leb (succ j) k)) =>
+                  @eq_trans Nat (upd (wrLE B k m (succ d) (dv B (rdLE B (succ k) m0 s))) d (md B (rdLE B (succ k) m0 s)) (add d (succ j)))
+                    (wrLE B k m (succ d) (dv B (rdLE B (succ k) m0 s)) (add d (succ j))) (md B (m0 (add s (succ j))))
+                    (bn_upd_miss (wrLE B k m (succ d) (dv B (rdLE B (succ k) m0 s))) d (md B (rdLE B (succ k) m0 s)) (add d (succ j))
+                      (fun (e : Eq Nat d (add d (succ j))) => bn_add_succ_ne d j (@eq_symm Nat d (add d (succ j)) e)))
+                    (@eq_subst Nat (rdLE B k m0 (succ s)) (dv B (rdLE B (succ k) m0 s))
+                      (fun (z : Nat) => Eq Nat (wrLE B k m (succ d) z (add d (succ j))) (md B (m0 (add s (succ j)))))
+                      (@eq_symm Nat (dv B (rdLE B (succ k) m0 s)) (rdLE B k m0 (succ s)) eq1)
+                      (@eq_subst Nat (add (succ d) j) (add d (succ j))
+                        (fun (z : Nat) => Eq Nat (wrLE B k m (succ d) (rdLE B k m0 (succ s)) z) (md B (m0 (add s (succ j)))))
+                        (bn_succ_add d j)
+                        (@eq_subst Nat (add (succ s) j) (add s (succ j))
+                          (fun (z : Nat) => Eq Nat (wrLE B k m (succ d) (rdLE B k m0 (succ s)) (add (succ d) j)) (md B (m0 z)))
+                          (bn_succ_add s j)
+                          (ih (succ d) (succ s) j h))))))))
+
+# A read only depends on the `k` bytes it covers (ByteMem `rdLE_congr`).
+def Agree : Mem -> Mem -> Nat -> Nat -> Prop := fun (m m2 : Mem) (a k : Nat) =>
+  forall (x : Nat), Holds (leb a x) -> Holds (leb (succ x) (add a k)) -> Eq Nat (m x) (m2 x)
+def CongrG : Nat -> Mem -> Mem -> Nat -> Prop := fun (B : Nat) (m m2 : Mem) (k : Nat) =>
+  forall (a : Nat), Agree m m2 a k -> Eq Nat (rdLE B k m a) (rdLE B k m2 a)
+theorem rdLE_congr (B : Nat) (m m2 : Mem) : forall (k : Nat), CongrG B m m2 k :=
+  natInd (CongrG B m m2) (fun (a : Nat) (h : Agree m m2 a zero) => eq_refl zero)
+    (fun (k : Nat) (ih : CongrG B m m2 k) (a : Nat) (h : Agree m m2 a (succ k)) =>
+      @eq_subst Nat (m a) (m2 a)
+        (fun (z : Nat) => Eq Nat (add (md B (m a)) (mulR B (rdLE B k m (succ a)))) (add (md B z) (mulR B (rdLE B k m2 (succ a)))))
+        (h a (bn_leb_refl a) (bn_leb_add a k))
+        (@eq_congr Nat Nat (rdLE B k m (succ a)) (rdLE B k m2 (succ a)) (fun (z : Nat) => add (md B (m a)) (mulR B z))
+          (ih (succ a) (fun (x : Nat) (l : Holds (leb (succ a) x)) (r : Holds (leb (succ x) (add (succ a) k))) =>
+            h x (bn_leb_trans a (succ a) x (leb_succ_self a) l)
+              (@eq_subst Nat (add (succ a) k) (add a (succ k)) (fun (z : Nat) => Holds (leb (succ x) z)) (bn_succ_add a k) r)))))
+
+# Reading back a write (ByteMem `rdLE_wrLE`), with `v % B^k` as the
+# digit truncation `trunc B k v` (the low `k` base-`B` digits of `v`).
+def trunc : Nat -> Nat -> Nat -> Nat := fun (B k : Nat) =>
+  natRec (fun (x : Nat) => Nat -> Nat) (fun (v : Nat) => zero)
+    (fun (j : Nat) (r : Nat -> Nat) (v : Nat) => add (md B v) (mulR B (r (dv B v)))) k
+theorem md_idem (B : Nat) (hB : Holds (leb one B)) (v : Nat) : Eq Nat (md B (md B v)) (md B v) :=
+  divmod_of B hB (md B v) zero (byte_lt B hB v) (Eq Nat (md B (md B v)) (md B v))
+    (fun (p : Eq Nat (dv B (md B v)) zero) (q : Eq Nat (md B (md B v)) (md B v)) => q)
+def RWG : Nat -> Mem -> Nat -> Prop := fun (B : Nat) (m : Mem) (k : Nat) =>
+  forall (a v : Nat), Eq Nat (rdLE B k (wrLE B k m a v) a) (trunc B k v)
+theorem rdLE_wrLE (B : Nat) (hB : Holds (leb one B)) (m : Mem) : forall (k : Nat), RWG B m k :=
+  natInd (RWG B m) (fun (a v : Nat) => eq_refl zero)
+    (fun (k : Nat) (ih : RWG B m k) (a v : Nat) =>
+      @eq_subst Nat (md B (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a)) (md B v)
+        (fun (z : Nat) => Eq Nat (add (md B (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a)) (mulR B (rdLE B k (upd (wrLE B k m (succ a) (dv B v)) a (md B v)) (succ a)))) (add z (mulR B (trunc B k (dv B v)))))
+        (@eq_trans Nat (md B (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a)) (md B (md B v)) (md B v)
+          (@eq_congr Nat Nat (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a) (md B v) (md B) (bn_upd_hit (wrLE B k m (succ a) (dv B v)) a (md B v)))
+          (md_idem B hB v))
+        (@eq_congr Nat Nat (rdLE B k (upd (wrLE B k m (succ a) (dv B v)) a (md B v)) (succ a)) (trunc B k (dv B v))
+          (fun (z : Nat) => add (md B (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a)) (mulR B z))
+          (@eq_trans Nat (rdLE B k (upd (wrLE B k m (succ a) (dv B v)) a (md B v)) (succ a)) (rdLE B k (wrLE B k m (succ a) (dv B v)) (succ a)) (trunc B k (dv B v))
+            (rdLE_congr B (upd (wrLE B k m (succ a) (dv B v)) a (md B v)) (wrLE B k m (succ a) (dv B v)) k (succ a)
+              (fun (x : Nat) (l : Holds (leb (succ a) x)) (r : Holds (leb (succ x) (add (succ a) k))) =>
+                bn_upd_miss (wrLE B k m (succ a) (dv B v)) a (md B v) x
+                  (fun (e : Eq Nat a x) => lt_ne a x l (@eq_symm Nat a x e))))
+            (ih (succ a) (dv B v)))))
+
+# A `k`-byte read is below `B^k` (ByteMem `rdLE_lt`).
+def pw : Nat -> Nat -> Nat := fun (B k : Nat) => natRec (fun (x : Nat) => Nat) one (fun (j r : Nat) => mulR B r) k
+theorem mul_add (B r : Nat) : forall (k : Nat), Eq Nat (mulR B (add r k)) (add (mulR B r) (mulR B k)) :=
+  natInd (fun (k : Nat) => Eq Nat (mulR B (add r k)) (add (mulR B r) (mulR B k))) (eq_refl (mulR B r))
+    (fun (k : Nat) (ih : Eq Nat (mulR B (add r k)) (add (mulR B r) (mulR B k))) =>
+      @eq_trans Nat (add (mulR B (add r k)) B) (add (add (mulR B r) (mulR B k)) B) (add (mulR B r) (add (mulR B k) B))
+        (@eq_congr Nat Nat (mulR B (add r k)) (add (mulR B r) (mulR B k)) (fun (z : Nat) => add z B) ih)
+        (bn_add_assoc (mulR B r) (mulR B k) B))
+theorem mul_mono (B r P : Nat) (h : Holds (leb r P)) : Holds (leb (mulR B r) (mulR B P)) :=
+  bn_leb_ex r P h (Holds (leb (mulR B r) (mulR B P))) (fun (i : Nat) (e : Eq Nat P (add r i)) =>
+    @bn_leb_of (mulR B r) (mulR B P) (mulR B i)
+      (@eq_trans Nat (mulR B P) (mulR B (add r i)) (add (mulR B r) (mulR B i))
+        (@eq_congr Nat Nat P (add r i) (mulR B) e) (mul_add B r i)))
+def LtG : Nat -> Mem -> Nat -> Prop := fun (B : Nat) (m : Mem) (k : Nat) =>
+  forall (a : Nat), Holds (leb (succ (rdLE B k m a)) (pw B k))
+theorem rdLE_lt (B : Nat) (hB : Holds (leb one B)) (m : Mem) : forall (k : Nat), LtG B m k :=
+  natInd (LtG B m) (fun (a : Nat) => bn_leb_refl one)
+    (fun (k : Nat) (ih : LtG B m k) (a : Nat) =>
+      bn_leb_trans (succ (add (md B (m a)) (mulR B (rdLE B k m (succ a))))) (add B (mulR B (rdLE B k m (succ a)))) (mulR B (pw B k))
+        (@eq_subst Nat (add (succ (md B (m a))) (mulR B (rdLE B k m (succ a)))) (succ (add (md B (m a)) (mulR B (rdLE B k m (succ a)))))
+          (fun (z : Nat) => Holds (leb z (add B (mulR B (rdLE B k m (succ a))))))
+          (bn_succ_add (md B (m a)) (mulR B (rdLE B k m (succ a))))
+          (bn_leb_add_mono (succ (md B (m a))) B (mulR B (rdLE B k m (succ a))) (byte_lt B hB (m a))))
+        (@eq_subst Nat (add (mulR B (rdLE B k m (succ a))) B) (add B (mulR B (rdLE B k m (succ a))))
+          (fun (z : Nat) => Holds (leb z (mulR B (pw B k))))
+          (bn_add_comm (mulR B (rdLE B k m (succ a))) B)
+          (mul_mono B (succ (rdLE B k m (succ a))) (pw B k) (ih (succ a)))))

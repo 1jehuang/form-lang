@@ -1,0 +1,438 @@
+import ByteNat
+
+# Port of Sys/ByteMem.lean, machine part: a byte-addressed machine with
+# loads/stores of width 1/2/4/8, structured control and an exact-cost
+# big-step semantics. Costs are SysIsa's native `BCost`. The byte base is a
+# parameter `B` (bytes: `b256`), see ByteNat.
+
+# Five-count cost vectors (instr, load, store, branch, flush), the same shape
+# as SysIsa's `Cost`, kept local: importing SysIsa exhausts the checker heap
+# for the concrete-register reasoning below.
+def BCost : Type := %type
+def bmk : Nat -> Nat -> Nat -> Nat -> Nat -> BCost := %ctor
+def bcostRec : forall (C : BCost -> Type), (forall (i l s b f : Nat), C (bmk i l s b f)) -> forall (c : BCost), C c := %rec
+def bcI : BCost -> Nat := bcostRec (fun (c : BCost) => Nat) (fun (i l s b f : Nat) => i)
+def bcL : BCost -> Nat := bcostRec (fun (c : BCost) => Nat) (fun (i l s b f : Nat) => l)
+def bcS : BCost -> Nat := bcostRec (fun (c : BCost) => Nat) (fun (i l s b f : Nat) => s)
+def bcB : BCost -> Nat := bcostRec (fun (c : BCost) => Nat) (fun (i l s b f : Nat) => b)
+def bcF : BCost -> Nat := bcostRec (fun (c : BCost) => Nat) (fun (i l s b f : Nat) => f)
+def bc0 : BCost := bmk zero zero zero zero zero
+def bcadd : BCost -> BCost -> BCost := fun (x y : BCost) =>
+  bmk (add (bcI x) (bcI y)) (add (bcL x) (bcL y)) (add (bcS x) (bcS y)) (add (bcB x) (bcB y)) (add (bcF x) (bcF y))
+def bbrC : BCost := bmk one zero zero one zero
+
+def Width : Type := %type
+def w8 : Width := %ctor
+def w16 : Width := %ctor
+def w32 : Width := %ctor
+def w64 : Width := %ctor
+def widthRec : forall (C : Width -> Type), C w8 -> C w16 -> C w32 -> C w64 -> forall (w : Width), C w := %rec
+def wBytes : Width -> Nat := widthRec (fun (w : Width) => Nat) one two four (add four four)
+def Aligned : Width -> Nat -> Prop := fun (w : Width) (a : Nat) => Eq Nat (md (wBytes w) a) zero
+
+def BSt : Type := %type
+def bst : (Nat -> Nat) -> Mem -> BSt := %ctor
+def bstRec : forall (C : BSt -> Type), (forall (r : Nat -> Nat) (m : Mem), C (bst r m)) -> forall (s : BSt), C s := %rec
+def bregs : BSt -> Nat -> Nat := bstRec (fun (s : BSt) => Nat -> Nat) (fun (r : Nat -> Nat) (m : Mem) => r)
+def bmem : BSt -> Mem := bstRec (fun (s : BSt) => Mem) (fun (r : Nat -> Nat) (m : Mem) => m)
+
+# Every cell holds a byte.
+def WF : Nat -> Mem -> Prop := fun (B : Nat) (m : Mem) => forall (x : Nat), Holds (leb (succ (m x)) B)
+
+def BBasic : Type := %type
+def bli : Nat -> Nat -> BBasic := %ctor
+def badd : Nat -> Nat -> Nat -> BBasic := %ctor
+def bsub : Nat -> Nat -> Nat -> BBasic := %ctor
+def bld : Width -> Nat -> Nat -> Nat -> BBasic := %ctor
+def bstr : Width -> Nat -> Nat -> Nat -> BBasic := %ctor
+def bfence : BBasic := %ctor
+def bbRec : forall (C : BBasic -> Type),
+  (forall (rd n : Nat), C (bli rd n)) -> (forall (rd a b : Nat), C (badd rd a b)) -> (forall (rd a b : Nat), C (bsub rd a b)) ->
+  (forall (w : Width) (sc rd ra : Nat), C (bld w sc rd ra)) -> (forall (w : Width) (sc ra rs : Nat), C (bstr w sc ra rs)) -> C bfence ->
+  forall (x : BBasic), C x := %rec
+def bbInd : forall (C : BBasic -> Prop),
+  (forall (rd n : Nat), C (bli rd n)) -> (forall (rd a b : Nat), C (badd rd a b)) -> (forall (rd a b : Nat), C (bsub rd a b)) ->
+  (forall (w : Width) (sc rd ra : Nat), C (bld w sc rd ra)) -> (forall (w : Width) (sc ra rs : Nat), C (bstr w sc ra rs)) -> C bfence ->
+  forall (x : BBasic), C x := %rec
+
+# Alignment precondition.
+def bok : BBasic -> BSt -> Prop := bbRec (fun (x : BBasic) => BSt -> Prop)
+  (fun (rd n : Nat) (s : BSt) => Truth) (fun (rd a b : Nat) (s : BSt) => Truth) (fun (rd a b : Nat) (s : BSt) => Truth)
+  (fun (w : Width) (sc rd ra : Nat) (s : BSt) => Aligned w (mulR sc (bregs s ra)))
+  (fun (w : Width) (sc ra rs : Nat) (s : BSt) => Aligned w (mulR sc (bregs s ra)))
+  (fun (s : BSt) => Truth)
+
+def bexec : Nat -> BBasic -> BSt -> BSt := fun (B : Nat) => bbRec (fun (x : BBasic) => BSt -> BSt)
+  (fun (rd n : Nat) (s : BSt) => bst (upd (bregs s) rd n) (bmem s))
+  (fun (rd a b : Nat) (s : BSt) => bst (upd (bregs s) rd (add (bregs s a) (bregs s b))) (bmem s))
+  (fun (rd a b : Nat) (s : BSt) => bst (upd (bregs s) rd (natSub (bregs s a) (bregs s b))) (bmem s))
+  (fun (w : Width) (sc rd ra : Nat) (s : BSt) => bst (upd (bregs s) rd (rdLE B (wBytes w) (bmem s) (mulR sc (bregs s ra)))) (bmem s))
+  (fun (w : Width) (sc ra rs : Nat) (s : BSt) => bst (bregs s) (wrLE B (wBytes w) (bmem s) (mulR sc (bregs s ra)) (bregs s rs)))
+  (fun (s : BSt) => s)
+
+def bbcost : BBasic -> BCost := bbRec (fun (x : BBasic) => BCost)
+  (fun (rd n : Nat) => bmk one zero zero zero zero) (fun (rd a b : Nat) => bmk one zero zero zero zero) (fun (rd a b : Nat) => bmk one zero zero zero zero)
+  (fun (w : Width) (sc rd ra : Nat) => bmk one one zero zero zero) (fun (w : Width) (sc ra rs : Nat) => bmk one zero one zero zero)
+  (bmk one zero zero zero one)
+
+# Stores keep memory well formed (ByteMem `bexec_wf`).
+def WrWF : Nat -> Mem -> Nat -> Prop := fun (B : Nat) (m : Mem) (k : Nat) =>
+  forall (a v : Nat), WF B (wrLE B k m a v)
+theorem wrLE_wf (B : Nat) (hB : Holds (leb one B)) (m : Mem) (h : WF B m) : forall (k : Nat), WrWF B m k :=
+  natInd (WrWF B m) (fun (a v : Nat) => h)
+    (fun (k : Nat) (ih : WrWF B m k) (a v : Nat) (x : Nat) =>
+      bn_eq_or_ne a x (Holds (leb (succ (upd (wrLE B k m (succ a) (dv B v)) a (md B v) x)) B))
+        (fun (e : Eq Nat a x) =>
+          @eq_subst Nat a x (fun (z : Nat) => Holds (leb (succ (upd (wrLE B k m (succ a) (dv B v)) a (md B v) z)) B)) e
+            (@eq_subst Nat (md B v) (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a) (fun (z : Nat) => Holds (leb (succ z) B))
+              (@eq_symm Nat (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a) (md B v) (bn_upd_hit (wrLE B k m (succ a) (dv B v)) a (md B v)))
+              (byte_lt B hB v)))
+        (fun (ne : Eq Nat a x -> Falsity) =>
+          @eq_subst Nat (wrLE B k m (succ a) (dv B v) x) (upd (wrLE B k m (succ a) (dv B v)) a (md B v) x) (fun (z : Nat) => Holds (leb (succ z) B))
+            (@eq_symm Nat (upd (wrLE B k m (succ a) (dv B v)) a (md B v) x) (wrLE B k m (succ a) (dv B v) x) (bn_upd_miss (wrLE B k m (succ a) (dv B v)) a (md B v) x ne))
+            (ih (succ a) (dv B v) x)))
+theorem bexec_wf (B : Nat) (hB : Holds (leb one B)) : forall (b : BBasic), forall (s : BSt), WF B (bmem s) -> WF B (bmem (bexec B b s)) :=
+  bbInd (fun (b : BBasic) => forall (s : BSt), WF B (bmem s) -> WF B (bmem (bexec B b s)))
+    (fun (rd n : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (rd a b : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (rd a b : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (w : Width) (sc rd ra : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (w : Width) (sc ra rs : Nat) (s : BSt) (h : WF B (bmem s)) =>
+      wrLE_wf B hB (bmem s) h (wBytes w) (mulR sc (bregs s ra)) (bregs s rs))
+    (fun (s : BSt) (h : WF B (bmem s)) => h)
+
+# Structured statements and the exact-cost big-step semantics.
+def BStmt : Type := %type
+def sbasic : BBasic -> BStmt := %ctor
+def sseq : BStmt -> BStmt -> BStmt := %ctor
+def sifz : Nat -> BStmt -> BStmt -> BStmt := %ctor
+def swhile : Nat -> BStmt -> BStmt := %ctor
+def stmtRec : forall (C : BStmt -> Type), (forall (b : BBasic), C (sbasic b)) ->
+  (forall (s t : BStmt), C s -> C t -> C (sseq s t)) -> (forall (r : Nat) (s t : BStmt), C s -> C t -> C (sifz r s t)) ->
+  (forall (r : Nat) (s : BStmt), C s -> C (swhile r s)) -> forall (x : BStmt), C x := %rec
+
+def NZ : Nat -> Prop := fun (n : Nat) => Eq Nat n zero -> Falsity
+def BEval : Nat -> BStmt -> BSt -> BSt -> BCost -> Prop := fun (B : Nat) (p : BStmt) (s0 : BSt) (s1 : BSt) (c : BCost) =>
+  forall (R : BStmt -> BSt -> BSt -> BCost -> Prop),
+    (forall (b : BBasic) (st : BSt), bok b st -> R (sbasic b) st (bexec B b st) (bbcost b)) ->
+    (forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), R s st st1 c1 -> R t st1 st2 c2 -> R (sseq s t) st st2 (bcadd c1 c2)) ->
+    (forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (sifz r s t) st st2 (bcadd bbrC c)) ->
+    (forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), NZ (bregs st r) -> R t st st2 c -> R (sifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC)) ->
+    (forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (swhile r s) st st bbrC) ->
+    (forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), NZ (bregs st r) -> R s st st1 c1 -> R (swhile r s) st1 st2 c2 ->
+      R (swhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) ->
+    R p s0 s1 c
+
+# A misaligned access has no run (ByteMem `misaligned_stuck`).
+def OkIfBasic : BStmt -> BSt -> Prop := stmtRec (fun (x : BStmt) => BSt -> Prop)
+  (fun (b : BBasic) (st : BSt) => bok b st)
+  (fun (s t : BStmt) (x y : BSt -> Prop) (st : BSt) => Truth)
+  (fun (r : Nat) (s t : BStmt) (x y : BSt -> Prop) (st : BSt) => Truth)
+  (fun (r : Nat) (s : BStmt) (x : BSt -> Prop) (st : BSt) => Truth)
+theorem misaligned_stuck (B : Nat) (b : BBasic) (st st2 : BSt) (c : BCost) (h : bok b st -> Falsity) (e : BEval B (sbasic b) st st2 c) : Falsity :=
+  h (e (fun (p : BStmt) (s0 s1 : BSt) (bc0 : BCost) => OkIfBasic p s0)
+    (fun (b2 : BBasic) (st0 : BSt) (o : bok b2 st0) => o)
+    (fun (s t : BStmt) (a b3 d : BSt) (c1 c2 : BCost) (x : OkIfBasic s a) (y : OkIfBasic t b3) => truth)
+    (fun (r : Nat) (s t : BStmt) (a d : BSt) (c1 : BCost) (z : Eq Nat (bregs a r) zero) (x : OkIfBasic s a) => truth)
+    (fun (r : Nat) (s t : BStmt) (a d : BSt) (c1 : BCost) (z : NZ (bregs a r)) (x : OkIfBasic t a) => truth)
+    (fun (r : Nat) (s : BStmt) (a : BSt) (z : Eq Nat (bregs a r) zero) => truth)
+    (fun (r : Nat) (s : BStmt) (a b3 d : BSt) (c1 c2 : BCost) (z : NZ (bregs a r)) (x : OkIfBasic s a) (y : OkIfBasic (swhile r s) b3) => truth))
+
+# BEval constructors.
+theorem be_basic (B : Nat) (b : BBasic) (st : BSt) (h : bok b st) : BEval B (sbasic b) st (bexec B b st) (bbcost b) :=
+  fun (R : BStmt -> BSt -> BSt -> BCost -> Prop)
+    (kb : forall (b : BBasic) (st : BSt), bok b st -> R (sbasic b) st (bexec B b st) (bbcost b))
+    (ks : forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), R s st st1 c1 -> R t st1 st2 c2 -> R (sseq s t) st st2 (bcadd c1 c2))
+    (kz : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (sifz r s t) st st2 (bcadd bbrC c))
+    (kn : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), NZ (bregs st r) -> R t st st2 c -> R (sifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC))
+    (wz : forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (swhile r s) st st bbrC)
+    (wn : forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), NZ (bregs st r) -> R s st st1 c1 -> R (swhile r s) st1 st2 c2 ->
+      R (swhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) => kb b st h
+theorem be_seq (B : Nat) (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost) (h1 : BEval B s st st1 c1) (h2 : BEval B t st1 st2 c2) :
+    BEval B (sseq s t) st st2 (bcadd c1 c2) :=
+  fun (R : BStmt -> BSt -> BSt -> BCost -> Prop)
+    (kb : forall (b : BBasic) (st : BSt), bok b st -> R (sbasic b) st (bexec B b st) (bbcost b))
+    (ks : forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), R s st st1 c1 -> R t st1 st2 c2 -> R (sseq s t) st st2 (bcadd c1 c2))
+    (kz : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (sifz r s t) st st2 (bcadd bbrC c))
+    (kn : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), NZ (bregs st r) -> R t st st2 c -> R (sifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC))
+    (wz : forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (swhile r s) st st bbrC)
+    (wn : forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), NZ (bregs st r) -> R s st st1 c1 -> R (swhile r s) st1 st2 c2 ->
+      R (swhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) => ks s t st st1 st2 c1 c2 (h1 R kb ks kz kn wz wn) (h2 R kb ks kz kn wz wn)
+theorem be_wz (B r : Nat) (s : BStmt) (st : BSt) (h : Eq Nat (bregs st r) zero) : BEval B (swhile r s) st st bbrC :=
+  fun (R : BStmt -> BSt -> BSt -> BCost -> Prop)
+    (kb : forall (b : BBasic) (st : BSt), bok b st -> R (sbasic b) st (bexec B b st) (bbcost b))
+    (ks : forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), R s st st1 c1 -> R t st1 st2 c2 -> R (sseq s t) st st2 (bcadd c1 c2))
+    (kz : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (sifz r s t) st st2 (bcadd bbrC c))
+    (kn : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), NZ (bregs st r) -> R t st st2 c -> R (sifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC))
+    (wz : forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (swhile r s) st st bbrC)
+    (wn : forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), NZ (bregs st r) -> R s st st1 c1 -> R (swhile r s) st1 st2 c2 ->
+      R (swhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) => wz r s st h
+theorem be_wnz (B r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost) (h : NZ (bregs st r)) (h1 : BEval B s st st1 c1) (h2 : BEval B (swhile r s) st1 st2 c2) :
+    BEval B (swhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2) :=
+  fun (R : BStmt -> BSt -> BSt -> BCost -> Prop)
+    (kb : forall (b : BBasic) (st : BSt), bok b st -> R (sbasic b) st (bexec B b st) (bbcost b))
+    (ks : forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), R s st st1 c1 -> R t st1 st2 c2 -> R (sseq s t) st st2 (bcadd c1 c2))
+    (kz : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (sifz r s t) st st2 (bcadd bbrC c))
+    (kn : forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : BCost), NZ (bregs st r) -> R t st st2 c -> R (sifz r s t) st st2 (bcadd (bcadd bbrC c) bbrC))
+    (wz : forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (swhile r s) st st bbrC)
+    (wn : forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : BCost), NZ (bregs st r) -> R s st st1 c1 -> R (swhile r s) st1 st2 c2 ->
+      R (swhile r s) st st2 (bcadd (bcadd (bcadd bbrC c1) bbrC) c2)) => wn r s st st1 st2 c1 c2 h (h1 R kb ks kz kn wz wn) (h2 R kb ks kz kn wz wn)
+
+# Straight-line code (ByteMem `bsrun`, `bscost`, `BOk`, `bstraight_eval`).
+def bsrun : Nat -> BStmt -> BSt -> BSt := fun (B : Nat) => stmtRec (fun (x : BStmt) => BSt -> BSt)
+  (fun (b : BBasic) (st : BSt) => bexec B b st)
+  (fun (s t : BStmt) (x y : BSt -> BSt) (st : BSt) => y (x st))
+  (fun (r : Nat) (s t : BStmt) (x y : BSt -> BSt) (st : BSt) => st)
+  (fun (r : Nat) (s : BStmt) (x : BSt -> BSt) (st : BSt) => st)
+def bscost : BStmt -> BCost := stmtRec (fun (x : BStmt) => BCost)
+  (fun (b : BBasic) => bbcost b) (fun (s t : BStmt) (x y : BCost) => bcadd x y)
+  (fun (r : Nat) (s t : BStmt) (x y : BCost) => bc0) (fun (r : Nat) (s : BStmt) (x : BCost) => bc0)
+def BOk : Nat -> BStmt -> BSt -> Prop := fun (B : Nat) => stmtRec (fun (x : BStmt) => BSt -> Prop)
+  (fun (b : BBasic) (st : BSt) => bok b st)
+  (fun (s t : BStmt) (x y : BSt -> Prop) (st : BSt) => And (x st) (y (bsrun B s st)))
+  (fun (r : Nat) (s t : BStmt) (x y : BSt -> Prop) (st : BSt) => Falsity)
+  (fun (r : Nat) (s : BStmt) (x : BSt -> Prop) (st : BSt) => Falsity)
+def SG : Nat -> BStmt -> Prop := fun (B : Nat) (p : BStmt) => forall (st : BSt), BOk B p st -> BEval B p st (bsrun B p st) (bscost p)
+def stmtInd : forall (C : BStmt -> Prop), (forall (b : BBasic), C (sbasic b)) ->
+  (forall (s t : BStmt), C s -> C t -> C (sseq s t)) -> (forall (r : Nat) (s t : BStmt), C s -> C t -> C (sifz r s t)) ->
+  (forall (r : Nat) (s : BStmt), C s -> C (swhile r s)) -> forall (x : BStmt), C x := %rec
+theorem bstraight_eval (B : Nat) : forall (p : BStmt), SG B p :=
+  stmtInd (SG B)
+    (fun (b : BBasic) (st : BSt) (h : bok b st) => be_basic B b st h)
+    (fun (s t : BStmt) (ihs : SG B s) (iht : SG B t) (st : BSt) (h : And (BOk B s st) (BOk B t (bsrun B s st))) =>
+      h (BEval B (sseq s t) st (bsrun B t (bsrun B s st)) (bcadd (bscost s) (bscost t)))
+        (fun (a : BOk B s st) (b : BOk B t (bsrun B s st)) =>
+          be_seq B s t st (bsrun B s st) (bsrun B t (bsrun B s st)) (bscost s) (bscost t) (ihs st a) (iht (bsrun B s st) b)))
+    (fun (r : Nat) (s t : BStmt) (x : SG B s) (y : SG B t) (st : BSt) (h : Falsity) => h (BEval B (sifz r s t) st st bc0))
+    (fun (r : Nat) (s : BStmt) (x : SG B s) (st : BSt) (h : Falsity) => h (BEval B (swhile r s) st st bc0))
+
+# Exact loop rule (ByteMem `bwhile_exact`): `n` iterations of a body of
+# cost `c` cost `loopC n (bbrC + c + bbrC)`, i.e. `n * (bbrC + c + bbrC) + bbrC`.
+def loopC : Nat -> BCost -> BCost := fun (n : Nat) (x : BCost) => natRec (fun (j : Nat) => BCost) bbrC (fun (j : Nat) (r : BCost) => bcadd x r) n
+def WG : Nat -> Nat -> BStmt -> BCost -> (Nat -> BSt -> Prop) -> Nat -> Prop := fun (B r : Nat) (body : BStmt) (c : BCost) (I : Nat -> BSt -> Prop) (n : Nat) =>
+  forall (st : BSt), I n st -> Ex BSt (fun (st2 : BSt) => And (BEval B (swhile r body) st st2 (loopC n (bcadd (bcadd bbrC c) bbrC))) (I zero st2))
+theorem bwhile_exact (B r : Nat) (body : BStmt) (c : BCost) (I : Nat -> BSt -> Prop)
+    (h0 : forall (st : BSt), I zero st -> Eq Nat (bregs st r) zero)
+    (hs : forall (k : Nat) (st : BSt), I (succ k) st -> And (NZ (bregs st r)) (Ex BSt (fun (st2 : BSt) => And (BEval B body st st2 c) (I k st2)))) :
+    forall (n : Nat), WG B r body c I n :=
+  natInd (WG B r body c I)
+    (fun (st : BSt) (h : I zero st) =>
+      ex_intro (fun (st2 : BSt) => And (BEval B (swhile r body) st st2 bbrC) (I zero st2)) st
+        (and_intro (be_wz B r body st (h0 st h)) h))
+    (fun (n : Nat) (ih : WG B r body c I n) (st : BSt) (h : I (succ n) st) =>
+      hs n st h (Ex BSt (fun (st2 : BSt) => And (BEval B (swhile r body) st st2 (loopC (succ n) (bcadd (bcadd bbrC c) bbrC))) (I zero st2)))
+        (fun (nz : NZ (bregs st r)) (ex : Ex BSt (fun (st2 : BSt) => And (BEval B body st st2 c) (I n st2))) =>
+          ex (Ex BSt (fun (st2 : BSt) => And (BEval B (swhile r body) st st2 (loopC (succ n) (bcadd (bcadd bbrC c) bbrC))) (I zero st2)))
+            (fun (st1 : BSt) (p1 : And (BEval B body st st1 c) (I n st1)) =>
+              p1 (Ex BSt (fun (st2 : BSt) => And (BEval B (swhile r body) st st2 (loopC (succ n) (bcadd (bcadd bbrC c) bbrC))) (I zero st2)))
+                (fun (hb : BEval B body st st1 c) (i1 : I n st1) =>
+                  ih st1 i1 (Ex BSt (fun (st2 : BSt) => And (BEval B (swhile r body) st st2 (loopC (succ n) (bcadd (bcadd bbrC c) bbrC))) (I zero st2)))
+                    (fun (st2 : BSt) (p2 : And (BEval B (swhile r body) st1 st2 (loopC n (bcadd (bcadd bbrC c) bbrC))) (I zero st2)) =>
+                      p2 (Ex BSt (fun (st3 : BSt) => And (BEval B (swhile r body) st st3 (loopC (succ n) (bcadd (bcadd bbrC c) bbrC))) (I zero st3)))
+                        (fun (hw : BEval B (swhile r body) st1 st2 (loopC n (bcadd (bcadd bbrC c) bbrC))) (i2 : I zero st2) =>
+                          ex_intro (fun (st3 : BSt) => And (BEval B (swhile r body) st st3 (loopC (succ n) (bcadd (bcadd bbrC c) bbrC))) (I zero st3)) st2
+                            (and_intro (be_wnz B r body st st1 st2 c (loopC n (bcadd (bcadd bbrC c) bbrC)) nz hb hw) i2)))))))
+
+# ---- `bulkCopy8` (ByteMem): word-granular copy of `r2` words from word
+# address `r1` to word address `r0`, via 8-byte loads and stores.
+def eightB : Nat := add four four
+# Scratch registers. The Lean code uses r16..r21; here they are r3..r8, since
+# deciding (dis)equalities of larger unary numerals exhausts the checker heap.
+def rOne : Nat := three
+def rZero : Nat := succ rOne
+def rCnt : Nat := succ rZero
+def rDst : Nat := succ rCnt
+def rSrc : Nat := succ rDst
+def rTmp : Nat := succ rSrc
+theorem ne_rTmp_rOne : Eq Nat rTmp rOne -> Falsity := fun (e : Eq Nat rTmp rOne) =>
+  @bn_no_holds (beq rTmp rOne) (@eq_refl Bit no) (@eq_subst Nat rTmp rOne (fun (z : Nat) => Holds (beq rTmp z)) e (@eq_refl Bit yes))
+theorem ne_rTmp_rCnt : Eq Nat rTmp rCnt -> Falsity := fun (e : Eq Nat rTmp rCnt) =>
+  @bn_no_holds (beq rTmp rCnt) (@eq_refl Bit no) (@eq_subst Nat rTmp rCnt (fun (z : Nat) => Holds (beq rTmp z)) e (@eq_refl Bit yes))
+theorem ne_rTmp_rDst : Eq Nat rTmp rDst -> Falsity := fun (e : Eq Nat rTmp rDst) =>
+  @bn_no_holds (beq rTmp rDst) (@eq_refl Bit no) (@eq_subst Nat rTmp rDst (fun (z : Nat) => Holds (beq rTmp z)) e (@eq_refl Bit yes))
+theorem ne_rTmp_rSrc : Eq Nat rTmp rSrc -> Falsity := fun (e : Eq Nat rTmp rSrc) =>
+  @bn_no_holds (beq rTmp rSrc) (@eq_refl Bit no) (@eq_subst Nat rTmp rSrc (fun (z : Nat) => Holds (beq rTmp z)) e (@eq_refl Bit yes))
+theorem ne_rDst_rOne : Eq Nat rDst rOne -> Falsity := fun (e : Eq Nat rDst rOne) =>
+  @bn_no_holds (beq rDst rOne) (@eq_refl Bit no) (@eq_subst Nat rDst rOne (fun (z : Nat) => Holds (beq rDst z)) e (@eq_refl Bit yes))
+theorem ne_rDst_rCnt : Eq Nat rDst rCnt -> Falsity := fun (e : Eq Nat rDst rCnt) =>
+  @bn_no_holds (beq rDst rCnt) (@eq_refl Bit no) (@eq_subst Nat rDst rCnt (fun (z : Nat) => Holds (beq rDst z)) e (@eq_refl Bit yes))
+theorem ne_rDst_rSrc : Eq Nat rDst rSrc -> Falsity := fun (e : Eq Nat rDst rSrc) =>
+  @bn_no_holds (beq rDst rSrc) (@eq_refl Bit no) (@eq_subst Nat rDst rSrc (fun (z : Nat) => Holds (beq rDst z)) e (@eq_refl Bit yes))
+theorem ne_rDst_rTmp : Eq Nat rDst rTmp -> Falsity := fun (e : Eq Nat rDst rTmp) =>
+  @bn_no_holds (beq rDst rTmp) (@eq_refl Bit no) (@eq_subst Nat rDst rTmp (fun (z : Nat) => Holds (beq rDst z)) e (@eq_refl Bit yes))
+theorem ne_rSrc_rOne : Eq Nat rSrc rOne -> Falsity := fun (e : Eq Nat rSrc rOne) =>
+  @bn_no_holds (beq rSrc rOne) (@eq_refl Bit no) (@eq_subst Nat rSrc rOne (fun (z : Nat) => Holds (beq rSrc z)) e (@eq_refl Bit yes))
+theorem ne_rSrc_rCnt : Eq Nat rSrc rCnt -> Falsity := fun (e : Eq Nat rSrc rCnt) =>
+  @bn_no_holds (beq rSrc rCnt) (@eq_refl Bit no) (@eq_subst Nat rSrc rCnt (fun (z : Nat) => Holds (beq rSrc z)) e (@eq_refl Bit yes))
+theorem ne_rSrc_rDst : Eq Nat rSrc rDst -> Falsity := fun (e : Eq Nat rSrc rDst) =>
+  @bn_no_holds (beq rSrc rDst) (@eq_refl Bit no) (@eq_subst Nat rSrc rDst (fun (z : Nat) => Holds (beq rSrc z)) e (@eq_refl Bit yes))
+theorem ne_rSrc_rTmp : Eq Nat rSrc rTmp -> Falsity := fun (e : Eq Nat rSrc rTmp) =>
+  @bn_no_holds (beq rSrc rTmp) (@eq_refl Bit no) (@eq_subst Nat rSrc rTmp (fun (z : Nat) => Holds (beq rSrc z)) e (@eq_refl Bit yes))
+theorem ne_rCnt_rOne : Eq Nat rCnt rOne -> Falsity := fun (e : Eq Nat rCnt rOne) =>
+  @bn_no_holds (beq rCnt rOne) (@eq_refl Bit no) (@eq_subst Nat rCnt rOne (fun (z : Nat) => Holds (beq rCnt z)) e (@eq_refl Bit yes))
+theorem ne_rCnt_rDst : Eq Nat rCnt rDst -> Falsity := fun (e : Eq Nat rCnt rDst) =>
+  @bn_no_holds (beq rCnt rDst) (@eq_refl Bit no) (@eq_subst Nat rCnt rDst (fun (z : Nat) => Holds (beq rCnt z)) e (@eq_refl Bit yes))
+theorem ne_rCnt_rSrc : Eq Nat rCnt rSrc -> Falsity := fun (e : Eq Nat rCnt rSrc) =>
+  @bn_no_holds (beq rCnt rSrc) (@eq_refl Bit no) (@eq_subst Nat rCnt rSrc (fun (z : Nat) => Holds (beq rCnt z)) e (@eq_refl Bit yes))
+theorem ne_rCnt_rTmp : Eq Nat rCnt rTmp -> Falsity := fun (e : Eq Nat rCnt rTmp) =>
+  @bn_no_holds (beq rCnt rTmp) (@eq_refl Bit no) (@eq_subst Nat rCnt rTmp (fun (z : Nat) => Holds (beq rCnt z)) e (@eq_refl Bit yes))
+def body8 : BStmt :=
+  sseq (sseq (sseq (sseq (sbasic (bld w64 eightB rTmp rSrc)) (sbasic (bstr w64 eightB rDst rTmp)))
+    (sbasic (badd rDst rDst rOne))) (sbasic (badd rSrc rSrc rOne))) (sbasic (bsub rCnt rCnt rOne))
+def prelude8 : BStmt :=
+  sseq (sseq (sseq (sseq (sbasic (bli rOne one)) (sbasic (bli rZero zero))) (sbasic (badd rCnt two rZero)))
+    (sbasic (badd rDst zero rZero))) (sbasic (badd rSrc one rZero))
+def bulkCopy8 : BStmt := sseq prelude8 (swhile rCnt body8)
+
+
+# Order helpers.
+theorem lt_le (x y z : Nat) (h : Lt x y) (k : Holds (leb y z)) : Lt x z := bn_leb_trans (succ x) y z h k
+theorem lt_add_l (a j k : Nat) (h : Lt j k) : Lt (add a j) (add a k) := bn_leb_add_mono_left a (succ j) k h
+theorem lt_or_ge (j m : Nat) : Or (Lt j m) (Holds (leb m j)) :=
+  bn_bit_cases (leb (succ j) m) (Or (Lt j m) (Holds (leb m j)))
+    (fun (e : Eq Bit (leb (succ j) m) yes) => @or_inl (Lt j m) (Holds (leb m j)) e)
+    (fun (e : Eq Bit (leb (succ j) m) no) => @or_inr (Lt j m) (Holds (leb m j)) (bn_leb_no (succ j) m e))
+theorem eight_pos : Holds (leb one eightB) := eq_refl yes
+theorem md_small (B : Nat) (hB : Holds (leb one B)) (y : Nat) (h : Lt y B) : Eq Nat (md B y) y :=
+  divmod_of B hB y zero h (Eq Nat (md B y) y) (fun (p : Eq Nat (dv B y) zero) (q : Eq Nat (md B y) y) => q)
+theorem aligned8 (y : Nat) : Aligned w64 (mulR eightB y) :=
+  @eq_subst Nat (add zero (mulR eightB y)) (mulR eightB y) (fun (z : Nat) => Eq Nat (md eightB z) zero) (bn_zero_add (mulR eightB y))
+    (divmod_of eightB eight_pos zero y (eq_refl yes) (Eq Nat (md eightB (add zero (mulR eightB y))) zero)
+      (fun (p : Eq Nat (dv eightB (add zero (mulR eightB y))) y) (q : Eq Nat (md eightB (add zero (mulR eightB y))) zero) => q))
+
+# Copied prefix: words `[dst, dst + i)` hold `src`'s, all bytes outside
+# `[8dst, 8dst + 8i)` unchanged.
+def Out : Nat -> Nat -> Nat -> Prop := fun (D L x : Nat) => Or (Lt x D) (Holds (leb (add D L) x))
+def Cop : Mem -> Nat -> Nat -> Nat -> Mem -> Prop := fun (m0 : Mem) (dst src i : Nat) (M : Mem) =>
+  And (forall (j : Nat), Lt j (mulR eightB i) -> Eq Nat (M (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j)))
+      (forall (x : Nat), Out (mulR eightB dst) (mulR eightB i) x -> Eq Nat (M x) (m0 x))
+def Disj : Nat -> Nat -> Nat -> Prop := fun (dst src n : Nat) => Or (Holds (leb (add src n) dst)) (Holds (leb (add dst n) src))
+
+# The source bytes of the next word are outside the copied prefix.
+theorem src_out (dst src n i j2 : Nat) (hi : Lt i n) (hj : Lt j2 eightB) (hd : Disj dst src n) : Out (mulR eightB dst) (mulR eightB i) (add (mulR eightB (add src i)) j2) :=
+  hd (Out (mulR eightB dst) (mulR eightB i) (add (mulR eightB (add src i)) j2))
+    (fun (h : Holds (leb (add src n) dst)) => @or_inl (Lt (add (mulR eightB (add src i)) j2) (mulR eightB dst)) (Holds (leb (add (mulR eightB dst) (mulR eightB i)) (add (mulR eightB (add src i)) j2)))
+      (lt_le (add (mulR eightB (add src i)) j2) (add (mulR eightB (add src i)) eightB) (mulR eightB dst) (lt_add_l (mulR eightB (add src i)) j2 eightB hj)
+        (bn_leb_trans (mulR eightB (add src (succ i))) (mulR eightB (add src n)) (mulR eightB dst)
+          (mul_mono eightB (add src (succ i)) (add src n) (bn_leb_add_mono_left src (succ i) n hi))
+          (mul_mono eightB (add src n) dst h))))
+    (fun (h : Holds (leb (add dst n) src)) => @or_inr (Lt (add (mulR eightB (add src i)) j2) (mulR eightB dst)) (Holds (leb (add (mulR eightB dst) (mulR eightB i)) (add (mulR eightB (add src i)) j2)))
+      (@eq_subst Nat (mulR eightB (add dst i)) (add (mulR eightB dst) (mulR eightB i)) (fun (z : Nat) => Holds (leb z (add (mulR eightB (add src i)) j2))) (mul_add eightB dst i)
+        (bn_leb_trans (mulR eightB (add dst i)) (mulR eightB (add src i)) (add (mulR eightB (add src i)) j2)
+          (mul_mono eightB (add dst i) (add src i)
+            (bn_leb_trans (add dst i) (add dst n) (add src i) (bn_leb_add_mono_left dst i n (bn_leb_trans i (succ i) n (leb_succ_self i) hi))
+              (bn_leb_trans (add dst n) src (add src i) h (bn_leb_add src i))))
+          (bn_leb_add (mulR eightB (add src i)) j2))))
+
+theorem leb_cancel_r (a b : Nat) : forall (c : Nat), Holds (leb (add a c) (add b c)) -> Holds (leb a b) :=
+  natInd (fun (c : Nat) => Holds (leb (add a c) (add b c)) -> Holds (leb a b))
+    (fun (h : Holds (leb a b)) => h)
+    (fun (c : Nat) (ih : Holds (leb (add a c) (add b c)) -> Holds (leb a b)) (h : Holds (leb (add a c) (add b c))) => ih h)
+theorem lt_cancel_l (c a b : Nat) (h : Lt (add c a) (add c b)) : Lt a b :=
+  leb_cancel_r (succ a) b c
+    (@eq_subst Nat (add c b) (add b c) (fun (z : Nat) => Holds (leb (add (succ a) c) z)) (bn_add_comm c b)
+      (@eq_subst Nat (succ (add c a)) (add (succ a) c) (fun (z : Nat) => Holds (leb z (add c b)))
+        (@eq_trans Nat (succ (add c a)) (succ (add a c)) (add (succ a) c)
+          (@eq_congr Nat Nat (add c a) (add a c) succ (bn_add_comm c a)) (@eq_symm Nat (add (succ a) c) (succ (add a c)) (bn_succ_add a c)))
+        h))
+# `8 (d + i) + j2 = 8 d + (8 i + j2)`
+theorem shift8 (d i j2 : Nat) : Eq Nat (add (mulR eightB (add d i)) j2) (add (mulR eightB d) (add (mulR eightB i) j2)) :=
+  @eq_trans Nat (add (mulR eightB (add d i)) j2) (add (add (mulR eightB d) (mulR eightB i)) j2) (add (mulR eightB d) (add (mulR eightB i) j2))
+    (@eq_congr Nat Nat (mulR eightB (add d i)) (add (mulR eightB d) (mulR eightB i)) (fun (z : Nat) => add z j2) (mul_add eightB d i))
+    (bn_add_assoc (mulR eightB d) (mulR eightB i) j2)
+
+theorem cop_low (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hin : forall (j : Nat), Lt j (mulR eightB i) -> Eq Nat (M (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j))) (j : Nat) (l : Lt j (mulR eightB i)) : Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j)) :=
+  @eq_trans Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB dst) j)) (M (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j))
+    (wrLE_low B M (add (mulR eightB dst) j) eightB (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))
+      (@eq_subst Nat (add (mulR eightB dst) (mulR eightB i)) (mulR eightB (add dst i)) (fun (z : Nat) => Lt (add (mulR eightB dst) j) z) (@eq_symm Nat (mulR eightB (add dst i)) (add (mulR eightB dst) (mulR eightB i)) (mul_add eightB dst i))
+        (lt_add_l (mulR eightB dst) j (mulR eightB i) l)))
+    (hin j l)
+theorem cop_hit (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hout : forall (x : Nat), Out (mulR eightB dst) (mulR eightB i) x -> Eq Nat (M x) (m0 x)) (j2 : Nat) (h2 : Lt j2 eightB) : Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB (add dst i)) j2)) (m0 (add (mulR eightB (add src i)) j2)) :=
+  @eq_trans Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB (add dst i)) j2)) (md B (M (add (mulR eightB (add src i)) j2))) (m0 (add (mulR eightB (add src i)) j2))
+    (wrLE_rdLE_hit B hB M M eightB (mulR eightB (add dst i)) (mulR eightB (add src i)) j2 h2)
+    (@eq_subst Nat (m0 (add (mulR eightB (add src i)) j2)) (M (add (mulR eightB (add src i)) j2)) (fun (z : Nat) => Eq Nat (md B z) (m0 (add (mulR eightB (add src i)) j2)))
+      (@eq_symm Nat (M (add (mulR eightB (add src i)) j2)) (m0 (add (mulR eightB (add src i)) j2)) (hout (add (mulR eightB (add src i)) j2) (src_out dst src n i j2 hi h2 hd)))
+      (md_small B hB (m0 (add (mulR eightB (add src i)) j2)) (hwf (add (mulR eightB (add src i)) j2))))
+theorem cop_out (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hout : forall (x : Nat), Out (mulR eightB dst) (mulR eightB i) x -> Eq Nat (M x) (m0 x)) (x : Nat) (ho : Out (mulR eightB dst) (add (mulR eightB i) eightB) x) : Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) x) (m0 x) :=
+  ho (Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) x) (m0 x))
+    (fun (l : Lt x (mulR eightB dst)) =>
+      @eq_trans Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) x) (M x) (m0 x)
+        (wrLE_low B M x eightB (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i))) (lt_le x (mulR eightB dst) (mulR eightB (add dst i)) l (mul_mono eightB dst (add dst i) (bn_leb_add dst i))))
+        (hout x (@or_inl (Lt x (mulR eightB dst)) (Holds (leb (add (mulR eightB dst) (mulR eightB i)) x)) l)))
+    (fun (r : Holds (leb (add (mulR eightB dst) (add (mulR eightB i) eightB)) x)) =>
+      @eq_trans Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) x) (M x) (m0 x)
+        (wrLE_high B M x eightB (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))
+          (@eq_subst Nat (add (mulR eightB dst) (add (mulR eightB i) eightB)) (add (mulR eightB (add dst i)) eightB) (fun (z : Nat) => Holds (leb z x))
+            (@eq_symm Nat (add (mulR eightB (add dst i)) eightB) (add (mulR eightB dst) (add (mulR eightB i) eightB)) (shift8 dst i eightB)) r))
+        (hout x (@or_inr (Lt x (mulR eightB dst)) (Holds (leb (add (mulR eightB dst) (mulR eightB i)) x))
+          (bn_leb_trans (add (mulR eightB dst) (mulR eightB i)) (add (mulR eightB dst) (add (mulR eightB i) eightB)) x
+            (@eq_subst Nat (add (add (mulR eightB dst) (mulR eightB i)) eightB) (add (mulR eightB dst) (add (mulR eightB i) eightB)) (fun (z : Nat) => Holds (leb (add (mulR eightB dst) (mulR eightB i)) z))
+              (bn_add_assoc (mulR eightB dst) (mulR eightB i) eightB) (bn_leb_add (add (mulR eightB dst) (mulR eightB i)) eightB))
+            r))))
+theorem cop_ge (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hout : forall (x : Nat), Out (mulR eightB dst) (mulR eightB i) x -> Eq Nat (M x) (m0 x)) (j : Nat) (hj : Lt j (add (mulR eightB i) eightB)) (hg : Holds (leb (mulR eightB i) j)) : Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j)) :=
+  bn_leb_ex (mulR eightB i) j hg (Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j)))
+    (fun (j2 : Nat) (hej : Eq Nat j (add (mulR eightB i) j2)) =>
+      @eq_subst Nat (add (mulR eightB i) j2) j (fun (z : Nat) => Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB dst) z)) (m0 (add (mulR eightB src) z))) (@eq_symm Nat j (add (mulR eightB i) j2) hej)
+        (@eq_subst Nat (add (mulR eightB (add dst i)) j2) (add (mulR eightB dst) (add (mulR eightB i) j2)) (fun (z : Nat) => Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) z) (m0 (add (mulR eightB src) (add (mulR eightB i) j2)))) (shift8 dst i j2)
+          (@eq_subst Nat (add (mulR eightB (add src i)) j2) (add (mulR eightB src) (add (mulR eightB i) j2)) (fun (z : Nat) => Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB (add dst i)) j2)) (m0 z)) (shift8 src i j2)
+            (cop_hit B hB m0 M hwf dst src n i hi hd hout j2
+              (lt_cancel_l (mulR eightB i) j2 eightB (@eq_subst Nat j (add (mulR eightB i) j2) (fun (z : Nat) => Lt z (add (mulR eightB i) eightB)) hej hj))))))
+theorem copy_step (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat)
+    (hi : Lt i n) (hd : Disj dst src n) (hc : Cop m0 dst src i M) : Cop m0 dst src (succ i) (wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) :=
+  hc (Cop m0 dst src (succ i) (wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))))
+    (fun (hin : forall (j : Nat), Lt j (mulR eightB i) -> Eq Nat (M (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j)))
+         (hout : forall (x : Nat), Out (mulR eightB dst) (mulR eightB i) x -> Eq Nat (M x) (m0 x)) =>
+      @and_intro (forall (j : Nat), Lt j (add (mulR eightB i) eightB) -> Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j)))
+                 (forall (x : Nat), Out (mulR eightB dst) (add (mulR eightB i) eightB) x -> Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) x) (m0 x))
+        (fun (j : Nat) (hj : Lt j (add (mulR eightB i) eightB)) =>
+          lt_or_ge j (mulR eightB i) (Eq Nat ((wrLE B eightB M (mulR eightB (add dst i)) (rdLE B eightB M (mulR eightB (add src i)))) (add (mulR eightB dst) j)) (m0 (add (mulR eightB src) j)))
+            (fun (hl : Lt j (mulR eightB i)) => cop_low B hB m0 M hwf dst src n i hi hd hin j hl)
+            (fun (hg : Holds (leb (mulR eightB i) j)) => cop_ge B hB m0 M hwf dst src n i hi hd hout j hj hg))
+        (cop_out B hB m0 M hwf dst src n i hi hd hout))
+
+# Loop invariant: `i` words copied, `k` to go.
+def I8 : Mem -> Nat -> Nat -> Nat -> Nat -> BSt -> Nat -> Prop := fun (m0 : Mem) (dst src n k : Nat) (st : BSt) (i : Nat) =>
+  forall (Rr : Prop), (Eq Nat (add i k) n -> Eq Nat (bregs st rOne) one -> Eq Nat (bregs st rCnt) k -> Eq Nat (bregs st rDst) (add dst i) -> Eq Nat (bregs st rSrc) (add src i) -> Cop m0 dst src i (bmem st) -> Rr) -> Rr
+def Inv8 : Mem -> Nat -> Nat -> Nat -> Nat -> BSt -> Prop := fun (m0 : Mem) (dst src n k : Nat) (st : BSt) =>
+  Ex Nat (I8 m0 dst src n k st)
+theorem i8_intro (m0 : Mem) (dst src n k : Nat) (st : BSt) (i : Nat) (e : Eq Nat (add i k) n) (h16 : Eq Nat (bregs st rOne) one)
+    (h18 : Eq Nat (bregs st rCnt) k) (h19 : Eq Nat (bregs st rDst) (add dst i)) (h20 : Eq Nat (bregs st rSrc) (add src i))
+    (hc : Cop m0 dst src i (bmem st)) : Inv8 m0 dst src n k st :=
+  ex_intro (I8 m0 dst src n k st) i (fun (Rr : Prop) (kk : Eq Nat (add i k) n -> Eq Nat (bregs st rOne) one -> Eq Nat (bregs st rCnt) k -> Eq Nat (bregs st rDst) (add dst i) -> Eq Nat (bregs st rSrc) (add src i) -> Cop m0 dst src i (bmem st) -> Rr) => kk e h16 h18 h19 h20 hc)
+
+theorem body8_ok (B : Nat) (st : BSt) : BOk B body8 st :=
+  and_intro (and_intro (and_intro (and_intro (aligned8 (bregs st rSrc)) (aligned8 (bregs st rDst))) truth) truth) truth
+
+# One iteration, instruction by instruction. Concrete register equalities
+# are not left to conversion (a single `bsrun` of the body, or even one hit
+# on a concrete `upd`, exhausts the checker budget): register effects go
+# through generic hit/miss lemmas and decided disequalities.
+def S5 : BSt -> Nat -> Nat -> Nat -> Nat -> Nat -> Mem -> Prop := fun (st : BSt) (a b c d e : Nat) (mm : Mem) =>
+  forall (Rr : Prop), (Eq Nat (bregs st rOne) a -> Eq Nat (bregs st rCnt) b -> Eq Nat (bregs st rDst) c -> Eq Nat (bregs st rSrc) d ->
+    Eq Nat (bregs st rTmp) e -> Eq Mem (bmem st) mm -> Rr) -> Rr
+theorem s5_intro (st : BSt) (a b c d e : Nat) (mm : Mem) (h16 : Eq Nat (bregs st rOne) a) (h18 : Eq Nat (bregs st rCnt) b) (h19 : Eq Nat (bregs st rDst) c)
+    (h20 : Eq Nat (bregs st rSrc) d) (h21 : Eq Nat (bregs st rTmp) e) (hm : Eq Mem (bmem st) mm) : S5 st a b c d e mm :=
+  fun (Rr : Prop) (kk : Eq Nat (bregs st rOne) a -> Eq Nat (bregs st rCnt) b -> Eq Nat (bregs st rDst) c -> Eq Nat (bregs st rSrc) d ->
+    Eq Nat (bregs st rTmp) e -> Eq Mem (bmem st) mm -> Rr) => kk h16 h18 h19 h20 h21 hm
+
+# Generic register effects.
+theorem add_hit (B rd a b : Nat) (st : BSt) : Eq Nat (bregs (bexec B (badd rd a b) st) rd) (add (bregs st a) (bregs st b)) :=
+  bn_upd_hit (bregs st) rd (add (bregs st a) (bregs st b))
+theorem add_miss (B rd a b k : Nat) (st : BSt) (ne : Eq Nat rd k -> Falsity) : Eq Nat (bregs (bexec B (badd rd a b) st) k) (bregs st k) :=
+  bn_upd_miss (bregs st) rd (add (bregs st a) (bregs st b)) k ne
+theorem sub_hit (B rd a b : Nat) (st : BSt) : Eq Nat (bregs (bexec B (bsub rd a b) st) rd) (natSub (bregs st a) (bregs st b)) :=
+  bn_upd_hit (bregs st) rd (natSub (bregs st a) (bregs st b))
+theorem sub_miss (B rd a b k : Nat) (st : BSt) (ne : Eq Nat rd k -> Falsity) : Eq Nat (bregs (bexec B (bsub rd a b) st) k) (bregs st k) :=
+  bn_upd_miss (bregs st) rd (natSub (bregs st a) (bregs st b)) k ne
+theorem ld_hit (B : Nat) (w : Width) (sc rd ra : Nat) (st : BSt) :
+    Eq Nat (bregs (bexec B (bld w sc rd ra) st) rd) (rdLE B (wBytes w) (bmem st) (mulR sc (bregs st ra))) :=
+  bn_upd_hit (bregs st) rd (rdLE B (wBytes w) (bmem st) (mulR sc (bregs st ra)))
+theorem ld_miss (B : Nat) (w : Width) (sc rd ra k : Nat) (st : BSt) (ne : Eq Nat rd k -> Falsity) :
+    Eq Nat (bregs (bexec B (bld w sc rd ra) st) k) (bregs st k) :=
+  bn_upd_miss (bregs st) rd (rdLE B (wBytes w) (bmem st) (mulR sc (bregs st ra))) k ne
+theorem st_regs (B : Nat) (w : Width) (sc ra rs k : Nat) (st : BSt) : Eq Nat (bregs (bexec B (bstr w sc ra rs) st) k) (bregs st k) := @eq_refl Nat (bregs st k)
+theorem st_mem (B : Nat) (w : Width) (sc ra rs : Nat) (st : BSt) :
+    Eq Mem (bmem (bexec B (bstr w sc ra rs) st)) (wrLE B (wBytes w) (bmem st) (mulR sc (bregs st ra)) (bregs st rs)) := @eq_refl Mem (bmem (bexec B (bstr w sc ra rs) st))
+theorem add_mem (B rd a b : Nat) (st : BSt) : Eq Mem (bmem (bexec B (badd rd a b) st)) (bmem st) := @eq_refl Mem (bmem st)
+theorem sub_mem (B rd a b : Nat) (st : BSt) : Eq Mem (bmem (bexec B (bsub rd a b) st)) (bmem st) := @eq_refl Mem (bmem st)
+theorem ld_mem (B : Nat) (w : Width) (sc rd ra : Nat) (st : BSt) : Eq Mem (bmem (bexec B (bld w sc rd ra) st)) (bmem st) := @eq_refl Mem (bmem st)

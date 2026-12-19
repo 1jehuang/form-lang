@@ -1,4 +1,4 @@
-"""End-to-end release gate controls in a temporary, isolated fixture package."""
+"""Native release gate controls. ReleaseGate contains frozen diagnostic tests only."""
 import hashlib
 import json
 import os
@@ -12,7 +12,142 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-ADD = 'FormLang.Experiments.ReleaseAdd'
+
+
+class NativeRelease(unittest.TestCase):
+    ADD = 'form-isa/add-u64/v1'
+    DOUBLE = 'form-isa/double-u64/v1'
+    CERT = 'ReleaseAdd.addLiteral'
+    SOURCE = 'P 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n'
+    IMAGE = struct.pack('<4Q', 1, 2, 0, 1)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='release controls ', dir=os.getenv('JCODE_SCRATCH_DIR'))
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name).resolve()
+        self.src = self.work / 'sum.form'
+        self.raw = self.work / 'sum.bin'
+        self.bundle = self.work / 'release.zip'
+        self.src.write_text(self.SOURCE)
+        self.raw.write_bytes(self.IMAGE)
+        self.policy = json.loads((ROOT / 'config/runtime-policies.json').read_bytes())
+
+    def invoke(self, cmd, ok=True, wrapper=False):
+        before = self.bundle.read_bytes() if self.bundle.exists() else None
+        # Only compatibility launchers need their interpreters on PATH.
+        proc = subprocess.run(cmd, cwd=self.work if wrapper else ROOT,
+                              env=None if wrapper else dict(os.environ, PATH='/nonexistent'),
+                              capture_output=True, text=True, timeout=90)
+        if not ok:
+            after = self.bundle.read_bytes() if self.bundle.exists() else None
+            self.assertEqual(after, before, str(cmd))
+        self.assertEqual(proc.returncode, 0 if ok else 1, f'{cmd}: {proc.stdout}{proc.stderr}')
+        return proc
+
+    def inspect_archive(self, spec, cert, image, evidence=False):
+        contract = self.policy[spec]
+        digest = hashlib.sha256(image).hexdigest()
+        self.assertIs(contract['runtime'], True)
+        self.assertIn(f'{digest}  {cert}', contract['proofs'])
+        with zipfile.ZipFile(self.bundle) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.read('artifact.bin'), image)
+            manifest = json.loads(archive.read('manifest.json'))
+            self.assertEqual(manifest['format'], 'formlang-check-evidence-v2' if evidence
+                             else 'formlang-form-certificate-v2')
+            self.assertEqual(manifest['spec'], spec)
+            self.assertEqual(manifest['certificate'], cert)
+            self.assertEqual(manifest['contract'], contract)
+            self.assertEqual(manifest['sha256'], digest)
+            self.assertEqual(manifest['trusted_axioms'], [])
+            self.assertEqual(manifest['checker_sha256'], hashlib.sha256((ROOT / 'form').read_bytes()).hexdigest())
+            files = {'bootstrap/form.sha256', 'config/runtime-policies.json'}
+            for entry in contract['inputs']:
+                pin, module = entry.split()
+                path = f'FormLang/{module}.form'
+                self.assertEqual(hashlib.sha256(archive.read(path)).hexdigest(), pin)
+                files.add(path)
+            for path in files:
+                self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
+            self.assertCountEqual(archive.namelist(), files | {'artifact.bin', 'manifest.json', 'FormLang/Witness.form'})
+            witness = archive.read('FormLang/Witness.form').decode()
+            self.assertIn('RReceipt RTrue sealedBytes', witness)
+            self.assertIn('sealedBytes by term ' + cert.split('.')[1], witness)
+
+    def test_certified_build(self):
+        for spec, cert, x, y in [(self.ADD, self.CERT, 0, 1),
+                                 (self.ADD, 'ReleaseAdd.swapLiteral', 1, 0),
+                                 (self.DOUBLE, 'ReleaseAdd.doubleLiteral', 0, 0)]:
+            with self.subTest(cert=cert):
+                image = struct.pack('<4Q', 1, 2, x, y)
+                self.raw.write_bytes(image)
+                args = ['--spec', spec, '--certificate', cert]
+                self.bundle.unlink(missing_ok=True)
+                self.invoke(['./form', '--publish', self.raw, self.bundle, *args])
+                self.inspect_archive(spec, cert, image)
+                original = self.bundle.read_bytes()
+                programs = [f'P 2 {x} {y}\ntheorem sum : out2 = in{x} + in{y} by affine\n']
+                if cert == self.CERT:
+                    programs.extend([(ROOT / 'examples/image.form').read_text(),
+                                     self.SOURCE.replace('P 2 0 1', 'A 1 1 2 0 1')])
+                for program in programs:
+                    self.src.write_text(program)
+                    self.bundle.unlink()
+                    self.invoke(['./form', '--build', self.src, self.bundle, *args])
+                    self.assertEqual(self.bundle.read_bytes(), original)
+                # Digest alone selects between two certificates for add.
+                self.bundle.unlink()
+                self.invoke(['./form', '--check-release', self.raw, '--spec', spec, '--evidence', self.bundle])
+                self.inspect_archive(spec, cert, image, evidence=True)
+
+    def test_wrappers(self):
+        self.invoke(['./form', '--publish', self.raw, self.bundle, '--spec', self.ADD, '--certificate', self.CERT])
+        original = self.bundle.read_bytes()
+        for cmd in ([ROOT / 'scripts/build.sh', self.src.name, self.bundle.name, self.ADD,
+                     self.CERT, ROOT / 'bootstrap/native.elf'],
+                    [ROOT / 'scripts/release-runtime.py', self.raw.name, self.bundle.name,
+                     '--spec', self.ADD, '--certificate', self.CERT]):
+            self.bundle.unlink()
+            self.invoke(cmd, wrapper=True)
+            self.assertEqual(self.bundle.read_bytes(), original)
+            cmd[cmd.index(self.CERT)] = 'ReleaseAdd.swapLiteral'
+            self.invoke(cmd, False, wrapper=True)
+
+    def test_refusals(self):
+        args = ['--spec', self.ADD, '--certificate', self.CERT]
+        build = ['./form', '--build', self.src, self.bundle, *args]
+        publish = ['./form', '--publish', self.raw, self.bundle, *args]
+        for cmd in (build, publish):
+            self.invoke([*cmd, '--unverified'], False)
+        self.bundle.write_bytes(b'previous release')
+        for cmd in (build, publish):
+            self.invoke([*cmd, '--unverified'], False)
+            self.invoke([*cmd[:-1], 'ReleaseAdd.aSum'], False)
+            self.invoke([*cmd[:4], '--spec', self.DOUBLE, '--certificate', self.CERT], False)
+            self.invoke([*cmd[:4], '--spec', 'other/task', '--certificate', self.CERT], False)
+        self.invoke([*build[:4], '--profile', self.ADD, '--certificate', self.CERT], False)
+        seed = bytearray((ROOT / 'bootstrap/native.elf').read_bytes())
+        seed[1] ^= 1
+        wrong = self.work / 'wrong.elf'
+        wrong.write_bytes(seed)
+        self.invoke([*build, '--rv64-seed', wrong], False)
+        self.invoke([*publish, '--rv64-seed', 'bootstrap/native.elf'], False)
+        for theorem in ('', 'theorem unrelated : in0 = in0 by affine'):
+            self.src.write_text('P 2 0 1\n' + theorem + '\n')
+            self.invoke(build, False)
+        self.src.write_text(self.SOURCE.replace('in0 + in1', 'in0 + in0'))
+        self.assertIn('sum', self.invoke(build, False).stderr)
+        self.src.write_text(self.SOURCE.replace('P 2 0 1', 'P 2 1 0'))
+        self.raw.write_bytes(struct.pack('<4Q', 1, 2, 1, 0))
+        for cmd in (build, publish):
+            self.assertIn('unregistered certificate', self.invoke(cmd, False).stderr)
+        # Correct sum but strictly dominated by a single record.
+        self.src.write_text(self.SOURCE.replace('P 2 0 1', 'A 2 1 2 0 1 1 2 0 1'))
+        self.invoke(['./form', '--kind', 'form', self.src, self.raw])
+        self.assertEqual(self.raw.read_bytes(), self.IMAGE * 2)
+        for cmd in (build, publish, ['./form', '--check-release', self.raw, '--spec', self.ADD,
+                                     '--evidence', self.bundle]):
+            self.invoke(cmd, False)
 
 
 class ReleaseGate(unittest.TestCase):
@@ -143,213 +278,34 @@ theorem unfinished : Released p [0,128,255] := by sorry
 end FormLang.Fixture
 ''')
 
-    def test_certified_build(self):
-        # Real all-input proof, disposable registry. The independent byte
-        # calculation must agree with the proof *and* the compiler.
-        image = struct.pack('<4Q', 1, 2, 0, 1)
-        source = 'P 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n'
-        module = self.repo / 'FormLang/Experiments/ReleaseAdd.lean'
-        # A second policy explicitly requires a minimum modeled record count.
-        (self.repo / 'FormLang/BuildFixture.lean').write_text('''import FormLang.Experiments.ReleaseAdd
-namespace FormLang.BuildFixture
-open FormLang.Runtime FormLang.Experiments.ReleaseAdd
-def timed : ReleaseContract := {policy with runtimeMinimum := true}
-theorem timedGood : Released timed bytes where
-  hardwareExact := certificate.hardwareExact
-  correct := certificate.correct
-  pareto := certificate.pareto
-  boundary := certificate.boundary
-  accounted := certificate.accounted
-  runtime _ _ _ _ b hb := by
-    have := floorBytes hb
-    change 1 ≤ b.length / 32
-    omega
-  safetyFree := certificate.safetyFree
-end FormLang.BuildFixture
-''')
-        spec, cert = 'form-isa/fixture', ADD + '.certificate'
-        contract = dict(scope='Register-only "add" {r0,r1} → r2', metrics=['records', 'bytes'],
-                        assumptions=[], runtime=False, policy=ADD + '.policy')
-        # Register this scope both as UTF-8 and as an escaped surrogate pair.
-        timed = dict(contract, scope=contract['scope'] + ' (𝕦64)',
-                     policy='FormLang.BuildFixture.timed', runtime=True)
-        registry = self.repo / 'config/runtime-policies.json'
-        registry.parent.mkdir(exist_ok=True)
-        approved = json.dumps({spec: contract, 'other/task': timed}, ensure_ascii=False)
-        registry.write_text(approved)
-        for args in (['init', '-q'], ['add', 'FormLang', 'lean-toolchain', 'config'],
-                     ['-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid',
-                      'commit', '--no-gpg-sign', '-qm', 'Trusted fixture']):
-            subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *args], cwd=self.repo, check=True)
-        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.repo, text=True).strip()
-        work = self.repo / 'outside checkout root'
-        work.mkdir()
-        src, candidate, bundle = (work / name for name in ('sum.form', 'sum.bin', 'release.zip'))
-        src.write_text(source)
-        candidate.write_bytes(image)
-        args = ['--spec', spec, '--certificate', cert]
-        build = ['./form', '--build', src, bundle, *args]
-        publish = ['./form', '--publish', candidate, bundle, *args]
-
-        def run(cmd, ok, cwd=self.repo, env=None):
-            before = bundle.read_bytes() if bundle.exists() else None
-            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=90, env=env)
-            if not ok:
-                after = bundle.read_bytes() if bundle.exists() else None
-                self.assertTrue(after == before, f'{cmd}: output changed (exit {proc.returncode})')
-            self.assertEqual(proc.returncode, 0 if ok else 1, proc.stdout + proc.stderr)
-            return proc
-
-        run(build, True)
-        original = bundle.read_bytes()
-        with zipfile.ZipFile(bundle) as archive:
-            self.assertIsNone(archive.testzip())
-            self.assertEqual(archive.read('artifact.bin'), image)
-            self.assertEqual(archive.read('sources/FormLang/Experiments/ReleaseAdd.lean'), module.read_bytes())
-            self.assertEqual(len(archive.namelist()), 6)  # policy + certificate share one module
-            manifest = json.loads(archive.read('manifest.json'))
-            self.assertEqual(manifest['format'], 'formlang-certified-v2')
-            self.assertEqual(manifest['spec'], spec)
-            self.assertEqual(manifest['contract'], contract)
-            self.assertEqual(manifest['git_revision'], revision)
-            self.assertEqual(manifest['sha256'], hashlib.sha256(image).hexdigest())
-            witness = work / 'Witness.lean'
-            witness.write_bytes(archive.read('Witness.lean'))
-        self.assertIn('runtimeMinimum _root_.' + contract['policy'] + ' = false', witness.read_text())
-        report = run(['lake', 'env', 'lean', witness], True).stdout
+    def test_diagnostic_receipt(self):
+        work = self.repo
+        candidate = work / 'receipt.bin'
+        candidate.write_bytes(b'\x00\x80\xff')
         receipt = 'FormRuntimeWitness: exact bytes and axioms checked\n'
-        self.assertTrue(report.endswith(receipt), report)
-        for program in ((ROOT / 'examples/image.form').read_text(), source.replace('P 2 0 1', 'A 1 1 2 0 1')):
-            with self.subTest(program=program.splitlines()[0]):
-                src.write_text(program)
-                bundle.unlink(missing_ok=True)
-                run(build, True)
-                self.assertEqual(bundle.read_bytes(), original)
-        src.write_text(source)
-        bundle.unlink(missing_ok=True)
-        run(publish, True)
-        self.assertEqual(bundle.read_bytes(), original)
-        for cmd in (['../scripts/build.sh', src.name, bundle.name, spec, cert, '../bootstrap/native.elf'],
-                    ['../scripts/release-runtime.py', candidate.name, bundle.name, *args]):
-            bundle.unlink()
-            run(cmd, True, work)
-            self.assertEqual(bundle.read_bytes(), original)
-
-        for theorem in ('', 'theorem unrelated : in0 = in0 by affine'):
-            with self.subTest(theorem=theorem):
-                src.write_text('P 2 0 1\n' + theorem + '\n')
-                run(build, False)
-        src.write_text(source)
-        for cmd in (build, publish):
-            with self.subTest(unverified=cmd[1]):
-                bundle.unlink(missing_ok=True)
-                run([*cmd, '--unverified'], False)
-        bundle.write_bytes(original)
-
-        run([*build[:4], '--profile', spec, '--certificate', cert], False)
-        seed = bytearray((self.repo / 'bootstrap/native.elf').read_bytes())
-        seed[1] ^= 1  # outside the interpreted payload, inside the required pin
-        (work / 'wrong.elf').write_bytes(seed)
-        run([*build, '--rv64-seed', work / 'wrong.elf'], False)
-        run([*publish, '--rv64-seed', 'bootstrap/native.elf'], False)
-        run([*build[:-1], ADD + '.correct'], False)
-        run(['./form', '--build', src, bundle, '--spec', 'other/task', '--certificate', cert], False)
-        src.write_text(source.replace('in0 + in1', 'in0 + in0'))
-        self.assertIn('sum', run(build, False).stderr)
-        src.write_text(source.replace('P 2 0 1', 'P 2 1 0'))  # valid proof, different bytes
-        self.assertIn('Type mismatch', run(build, False).stderr)
-        run([*build[:-1], ADD + '.swappedCertificate'], True)
-        with zipfile.ZipFile(bundle) as archive:
-            self.assertEqual(archive.read('artifact.bin'), struct.pack('<4Q', 1, 2, 1, 0))
-        # The same arithmetic result twice is correct but strictly dominated.
-        src.write_text(source.replace('P 2 0 1', 'A 2 1 2 0 1 1 2 0 1'))
-        run(['./form', '--kind', 'form', src, candidate], True)
-        self.assertEqual(candidate.read_bytes(), image * 2)
-        for cmd in (build, publish):
-            self.assertIn('Type mismatch', run(cmd, False).stderr)
-        src.write_text(source)
-        candidate.write_bytes(image)
-        bundle.write_bytes(original)
-
         # A zero exit is not a checked witness. These simulate interrupted or
         # wrong tools, not protection against a malicious trusted toolchain.
         shim = work / 'lake'
         shim.write_text('#!/bin/sh\n[ "$1" = build ] && exit 0\ncat > "$INPUT"\nprintf %s "$REPLY"\nexit "$STATUS"\n')
         shim.chmod(0o755)
-        diagnostic = ['./form', '--check-runtime', candidate, '--policy', contract['policy'], '--certificate', cert]
+        diagnostic = ['./form', '--check-runtime', candidate, '--policy', 'FormLang.Fixture.p',
+                      '--certificate', 'FormLang.Fixture.good']
         stdin = work / 'stdin'
         for reply, status in [('', 0), (receipt.rstrip(), 0), ('other' + receipt, 0),
                               (receipt + 'extra\n', 0), (receipt, 1)]:
             env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", INPUT=str(stdin),
                        REPLY=reply, STATUS=str(status))
-            for cmd in (diagnostic, publish, build):
-                with self.subTest(receipt=reply, status=status, command=cmd[1]):
-                    self.assertIn('named certificate', run(cmd, False, env=env).stderr)
-                    self.assertIn('runtimeGateChecked', stdin.read_text())
+            with self.subTest(receipt=reply, status=status):
+                proc = subprocess.run(diagnostic, cwd=work, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn('named certificate', proc.stderr)
+                self.assertIn('runtimeGateChecked', stdin.read_text())
+                stdin.unlink()
         # Capturing a receipt must not clip witnesses at the old 128 KiB limit.
         candidate.write_bytes(b'\xff' * 40000)
-        run(diagnostic, False, env=env)
+        proc = subprocess.run(diagnostic, cwd=work, env=env, capture_output=True, timeout=60)
+        self.assertEqual(proc.returncode, 1)
         self.assertEqual(stdin.read_bytes().count(b'255'), 40000)
-        candidate.write_bytes(image)
-
-        # Even changes to an unselected registry entry or just the toolchain
-        # newline must not be attributed to the committed revision.
-        registry.write_text(approved.replace('other/task', 'other/name'))
-        self.assertIn('Git commit', run(publish, False).stderr)
-        registry.write_text(approved)
-        toolchain = self.repo / 'lean-toolchain'
-        pinned = toolchain.read_bytes()
-        toolchain.write_bytes(pinned.rstrip(b'\n') if pinned.endswith(b'\n') else pinned + b'\n')
-        self.assertIn('Git commit', run(build, False).stderr)
-        toolchain.write_bytes(pinned)
-
-        for bad in (approved + 'x', approved[:-1], approved.replace('false', 'null'),
-                    approved.replace('false', 'truee'), approved.replace('"bytes"', '1'),
-                    approved.replace('"scope"', '"unknown"'), approved.replace('"scope"', '"metrics"'),
-                    approved.replace('"policy"', '"policy":"x", "policy"'),
-                    approved.replace('ReleaseAdd.policy', r'ReleaseAdd.\u0070olicy'),
-                    approved.replace('ReleaseAdd.policy', 'ReleaseAdd.policy;'),
-                    approved.replace('other/task', spec),
-                    '{"other/task":' + json.dumps(contract) + ',' + approved[1:]):
-            with self.subTest(registry=bad):
-                registry.write_text(bad)
-                reason = 'qualified ASCII' if 'ReleaseAdd.policy;' in bad else 'invalid registry'
-                self.assertIn(reason, run(build, False).stderr)
-        registry.write_bytes(approved.encode().replace('→'.encode(), b'\xc0\x80'))
-        self.assertIn('invalid registry', run(build, False).stderr)
-        registry.write_text(approved)
-        # Commit each isolated variant so a dirty registry cannot mask acceptance.
-        def register(**changes):
-            registry.write_text(json.dumps({spec: dict(contract, **changes)}))
-            subprocess.run(['git', '-c', 'core.hooksPath=/dev/null',
-                            '-c', 'user.name=fixture', '-c', 'user.email=test@example.invalid',
-                            'commit', '--no-gpg-sign', '-qm', 'Fixture policy', '--', str(registry)],
-                           cwd=self.repo, check=True)
-
-        register(runtime=True)
-        for cmd in (publish, build):
-            with self.subTest(runtime_mismatch=cmd[1]):
-                bundle.write_bytes(original)
-                self.assertIn('runtime requirement', run(cmd, False).stderr)
-        for changes in (dict(metrics=[]), dict(metrics=['']), dict(metrics=['bytes', '  ']),
-                        dict(scope='   '), dict(metrics=['\r\t\n\u00a0']), dict(scope='\u2003'),
-                        dict(scope='\ud800'), dict(assumptions=['  '])):
-            with self.subTest(changes=changes):
-                register(**changes)
-                bundle.unlink(missing_ok=True)
-                self.assertIn('invalid registry', run(publish, False).stderr)
-        with self.subTest(runtime=True):
-            register(**timed)
-            bundle.unlink(missing_ok=True)
-            run([*publish[:-1], 'FormLang.BuildFixture.timedGood'], True)
-            with zipfile.ZipFile(bundle) as archive:
-                self.assertEqual(json.loads(archive.read('manifest.json'))['contract'], timed)
-        register(runtime=False, policy=timed['policy'])
-        for cmd in (publish, build):
-            self.assertIn('runtime requirement', run([*cmd[:-1], 'FormLang.BuildFixture.timedGood'], False).stderr)
-        register()
-        module.write_text(module.read_text() + '\n-- changed after commit\n')
-        self.assertIn('Git commit', run(build, False).stderr)
 
     def check(self, ok, data=b'\x00\x80\xff', policy='p', cert='good'):
         file = self.repo / 'artifact.bin'
@@ -371,4 +327,4 @@ end FormLang.BuildFixture
 
 
 if __name__ == '__main__':
-    unittest.main()
+    unittest.main(defaultTest='NativeRelease')

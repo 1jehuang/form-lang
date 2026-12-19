@@ -1,0 +1,338 @@
+import TsoControlFence
+
+# Every interleaving of guarded static-PC programs is a source interleaving up
+# to stutters, including guard stalls and separately visible FIFO flushes (port
+# of the frozen FormLang/Sys/TsoControlProjection.lean). The reverse direction
+# is not claimed: fences may exclude source outcomes. `Prefix.Trace` and
+# `Prefix.Aligned` over machines are `MTrace`/`MAligned` here.
+
+def machineInd : forall (C : Machine -> Prop), (forall (u : Cpus) (m : Heap), C (mkMachine u m)) -> forall (x : Machine), C x := %rec
+
+def umap : (Cpu -> Cpu) -> Cpus -> Cpus := fun (f : Cpu -> Cpu) => cpusRec (fun (l : Cpus) => Cpus) unil (fun (h : Cpu) (t : Cpus) (r : Cpus) => ucons (f h) r)
+def instrument : Cpu -> Cpu := cpuRec (fun (u : Cpu) => Cpu) (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) => mkCpu (place p) (dbl pc) r b)
+def transform : Machine -> Machine := machineRec (fun (x : Machine) => Machine) (fun (u : Cpus) (m : Heap) => mkMachine (umap instrument u) m)
+def erase : Instrs -> Cpu -> Cpu := fun (p : Instrs) => cpuRec (fun (u : Cpu) => Cpu) (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) => mkCpu p (hf pc) r b)
+
+# ---- Constructor discrimination and injectivity.
+def isEff : Instr -> Prop := instrRec (fun (a : Instr) => Prop) (fun (o : TOp) => Truth) (fun (r t : Nat) => Falsity) (fun (t : Nat) => Falsity)
+def isBr : Instr -> Prop := instrRec (fun (a : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (r t : Nat) => Truth) (fun (t : Nat) => Falsity)
+def isJmp : Instr -> Prop := instrRec (fun (a : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (r t : Nat) => Falsity) (fun (t : Nat) => Truth)
+theorem eff_inj (o o2 : TOp) (e : Eq Instr (effect o) (effect o2)) : Eq TOp o o2 :=
+  e (instrRec (fun (a : Instr) => Prop) (fun (z : TOp) => Eq TOp o z) (fun (r t : Nat) => Falsity) (fun (t : Nat) => Falsity)) (eq_refl o)
+theorem br_inj (a t a2 t2 : Nat) (e : Eq Instr (branchZero a t) (branchZero a2 t2)) : And (Eq Nat a a2) (Eq Nat t t2) :=
+  e (instrRec (fun (z : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (x y : Nat) => And (Eq Nat a x) (Eq Nat t y)) (fun (y : Nat) => Falsity))
+    (@and_intro (Eq Nat a a) (Eq Nat t t) (eq_refl a) (eq_refl t))
+theorem jmp_inj (t t2 : Nat) (e : Eq Instr (jump t) (jump t2)) : Eq Nat t t2 :=
+  e (instrRec (fun (z : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (x y : Nat) => Falsity) (fun (y : Nat) => Eq Nat t y)) (eq_refl t)
+theorem eff_mfence_ex (o : TOp) (e : Eq TOp o mfence) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap)
+    (run : Eq Res (exec1 o r b m) (rsome r2 b2 n)) : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n) :=
+  @eq_subst TOp o mfence (fun (z : TOp) => Eq Res (exec1 z r b m) (rsome r2 b2 n)) e run
+
+# ---- `k / 2` on the two slots of source PC `i`.
+theorem hf_even (i : Nat) : Eq Nat (hf (dbl i)) i :=
+  @and_left (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)
+    (@and_right (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))
+      (@and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i)))
+theorem hf_odd (i : Nat) : Eq Nat (hf (succ (dbl i))) i :=
+  @and_right (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)
+    (@and_right (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))
+      (@and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i)))
+theorem hf_pick (t i : Nat) : forall (c : Bit), Eq Nat (hf (pick Nat c (dbl t) (dbl (succ i)))) (pick Nat c t (succ i)) :=
+  bitInd (fun (c : Bit) => Eq Nat (hf (pick Nat c (dbl t) (dbl (succ i)))) (pick Nat c t (succ i))) (hf_even t) (hf_even (succ i))
+
+theorem local_pcs (p : Instrs) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (i j x y : Nat)
+    (h : Local (mkCpu p i r b) m (mkCpu p j r2 b2) n) (ex : Eq Nat x i) (ey : Eq Nat y j) : Local (mkCpu p x r b) m (mkCpu p y r2 b2) n :=
+  @eq_subst Nat i x (fun (z : Nat) => Local (mkCpu p z r b) m (mkCpu p y r2 b2) n) (@eq_symm Nat x i ex)
+    (@eq_subst Nat j y (fun (z : Nat) => Local (mkCpu p i r b) m (mkCpu p z r2 b2) n) (@eq_symm Nat y j ey) h)
+theorem same_pcs (p : Instrs) (r : Heap) (b : Buf) (i x y : Nat) (ex : Eq Nat x i) (ey : Eq Nat y i) : Eq Cpu (mkCpu p x r b) (mkCpu p y r b) :=
+  @eq_subst Nat i y (fun (z : Nat) => Eq Cpu (mkCpu p x r b) (mkCpu p z r b)) (@eq_symm Nat y i ey)
+    (@eq_subst Nat i x (fun (z : Nat) => Eq Cpu (mkCpu p z r b) (mkCpu p i r b)) (@eq_symm Nat x i ex) (eq_refl (mkCpu p i r b)))
+
+# ---- One guarded local step projects to a stutter or one source local step.
+def PG : Instrs -> Cpu -> Heap -> Cpu -> Heap -> Prop := fun (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) =>
+  Or (And (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n)) (Local (erase p u) m (erase p v) n)
+theorem pg_left (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (e : Eq Cpu (erase p u) (erase p v)) (h : Eq Heap m n) : PG p u m v n :=
+  @or_inl (And (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n)) (Local (erase p u) m (erase p v) n)
+    (@and_intro (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n) e h)
+theorem pg_right (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (h : Local (erase p u) m (erase p v) n) : PG p u m v n :=
+  @or_inr (And (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n)) (Local (erase p u) m (erase p v) n) h
+
+# Results are stated over an arbitrary `p'` (the guarded image), irrelevant to `erase`.
+theorem eff_guard (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+    (run : Eq Res (exec1 o r b m) (rsome r2 b2 n))
+    (ea : Eq Instr (effect o) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :
+    PG p (mkCpu q (dbl i) r b) m (mkCpu q (succ (dbl i)) r2 b2) n :=
+  bit_cases (site p i) (PG p (mkCpu q (dbl i) r b) m (mkCpu q (succ (dbl i)) r2 b2) n)
+    (fun (hy : Same (site p i) yes) =>
+      have eo : Eq TOp o mfence := eff_inj o mfence (hy (fun (c : Bit) => Eq Instr (effect o) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea);
+      have rr : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n) := eff_mfence_ex o eo r b m r2 b2 n run;
+      bufInd (fun (bb : Buf) => Eq Res (retire bb (rsome r bnil m)) (rsome r2 b2 n) -> PG p (mkCpu q (dbl i) r bb) m (mkCpu q (succ (dbl i)) r2 b2) n)
+        (fun (e : Eq Res (rsome r bnil m) (rsome r2 b2 n)) =>
+          res_some (fun (x : Heap) (y : Buf) (w : Heap) => PG p (mkCpu q (dbl i) r bnil) m (mkCpu q (succ (dbl i)) x y) w) r bnil m r2 b2 n e
+            (pg_left p (mkCpu q (dbl i) r bnil) m (mkCpu q (succ (dbl i)) r bnil) m
+              (same_pcs p r bnil i (hf (dbl i)) (hf (succ (dbl i))) (hf_even i) (hf_odd i)) (eq_refl m)))
+        (fun (a v : Nat) (t : Buf) (ih : Eq Res (retire t (rsome r bnil m)) (rsome r2 b2 n) -> PG p (mkCpu q (dbl i) r t) m (mkCpu q (succ (dbl i)) r2 b2) n)
+            (e : Eq Res rnone (rsome r2 b2 n)) =>
+          res_none (PG p (mkCpu q (dbl i) r (bcons a v t)) m (mkCpu q (succ (dbl i)) r2 b2) n) r2 b2 n e)
+        b rr)
+    (fun (hn : Same (site p i) no) =>
+      hn (fun (c : Bit) => Eq Instr (effect o) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isEff truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q (succ (dbl i)) r2 b2) n))
+
+theorem eff_payload (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+    (run : Eq Res (exec1 o r b m) (rsome r2 b2 n)) :
+    forall (a : Instr), Eq OInstr (iget p i) (isome a) -> Eq Instr (effect o) (relocate a) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n :=
+  instrInd (fun (a : Instr) => Eq OInstr (iget p i) (isome a) -> Eq Instr (effect o) (relocate a) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n)
+    (fun (o2 : TOp) (g : Eq OInstr (iget p i) (isome (effect o2))) (ea : Eq Instr (effect o) (effect o2)) =>
+      pg_right p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n
+        (local_pcs p r b m r2 b2 n i (succ i) (hf (succ (dbl i))) (hf (dbl (succ i)))
+          (local_effect p i r b m o r2 b2 n
+            (@eq_subst TOp o2 o (fun (z : TOp) => Eq OInstr (iget p i) (isome (effect z))) (@eq_symm TOp o o2 (eff_inj o o2 ea)) g) run)
+          (hf_odd i) (hf_even (succ i))))
+    (fun (x t : Nat) (g : Eq OInstr (iget p i) (isome (branchZero x t))) (ea : Eq Instr (effect o) (branchZero x (dbl t))) =>
+      ea isEff truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n))
+    (fun (t : Nat) (g : Eq OInstr (iget p i) (isome (jump t))) (ea : Eq Instr (effect o) (jump (dbl t))) =>
+      ea isEff truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n))
+
+theorem br_payload (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat) :
+    forall (x : Instr), Eq OInstr (iget p i) (isome x) -> Eq Instr (branchZero a target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m :=
+  instrInd (fun (x : Instr) => Eq OInstr (iget p i) (isome x) -> Eq Instr (branchZero a target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m)
+    (fun (o : TOp) (g : Eq OInstr (iget p i) (isome (effect o))) (ea : Eq Instr (branchZero a target) (effect o)) =>
+      ea isBr truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m))
+    (fun (ra t : Nat) (g : Eq OInstr (iget p i) (isome (branchZero ra t))) (ea : Eq Instr (branchZero a target) (branchZero ra (dbl t))) =>
+      have inj : And (Eq Nat a ra) (Eq Nat target (dbl t)) := br_inj a target ra (dbl t) ea;
+      have g2 : Eq OInstr (iget p i) (isome (branchZero a t)) :=
+        @eq_subst Nat ra a (fun (z : Nat) => Eq OInstr (iget p i) (isome (branchZero z t))) (@eq_symm Nat a ra (@and_left (Eq Nat a ra) (Eq Nat target (dbl t)) inj)) g;
+      @eq_subst Nat (dbl t) target (fun (z : Nat) => PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) z (succ (succ (dbl i)))) r b) m)
+        (@eq_symm Nat target (dbl t) (@and_right (Eq Nat a ra) (Eq Nat target (dbl t)) inj))
+        (pg_right p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) (dbl t) (dbl (succ i))) r b) m
+          (local_pcs p r b m r b m i (pick Nat (beq (r a) zero) t (succ i)) (hf (succ (dbl i))) (hf (pick Nat (beq (r a) zero) (dbl t) (dbl (succ i))))
+            (local_branch p i r b m a t g2) (hf_odd i) (hf_pick t i (beq (r a) zero)))))
+    (fun (t : Nat) (g : Eq OInstr (iget p i) (isome (jump t))) (ea : Eq Instr (branchZero a target) (jump (dbl t))) =>
+      ea isBr truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m))
+
+theorem br_guard (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (a target pc2 : Nat)
+    (ea : Eq Instr (branchZero a target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :
+    PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m :=
+  bit_cases (site p i) (PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m)
+    (fun (hy : Same (site p i) yes) =>
+      hy (fun (c : Bit) => Eq Instr (branchZero a target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isBr truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m))
+    (fun (hn : Same (site p i) no) =>
+      hn (fun (c : Bit) => Eq Instr (branchZero a target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isBr truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m))
+
+theorem jmp_guard (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat)
+    (ea : Eq Instr (jump target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :
+    PG p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m :=
+  bit_cases (site p i) (PG p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m)
+    (fun (hy : Same (site p i) yes) =>
+      hy (fun (c : Bit) => Eq Instr (jump target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isJmp truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m))
+    (fun (hn : Same (site p i) no) =>
+      have et : Eq Nat target (succ (dbl i)) :=
+        jmp_inj target (succ (dbl i)) (hn (fun (c : Bit) => Eq Instr (jump target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea);
+      pg_left p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m
+        (same_pcs p r b i (hf (dbl i)) (hf target) (hf_even i)
+          (@eq_subst Nat (succ (dbl i)) target (fun (z : Nat) => Eq Nat (hf z) i) (@eq_symm Nat target (succ (dbl i)) et) (hf_odd i)))
+        (eq_refl m))
+
+theorem jmp_payload (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat) :
+    forall (x : Instr), Eq OInstr (iget p i) (isome x) -> Eq Instr (jump target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m :=
+  instrInd (fun (x : Instr) => Eq OInstr (iget p i) (isome x) -> Eq Instr (jump target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m)
+    (fun (o : TOp) (g : Eq OInstr (iget p i) (isome (effect o))) (ea : Eq Instr (jump target) (effect o)) =>
+      ea isJmp truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m))
+    (fun (ra t : Nat) (g : Eq OInstr (iget p i) (isome (branchZero ra t))) (ea : Eq Instr (jump target) (branchZero ra (dbl t))) =>
+      ea isJmp truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m))
+    (fun (t : Nat) (g : Eq OInstr (iget p i) (isome (jump t))) (ea : Eq Instr (jump target) (jump (dbl t))) =>
+      pg_right p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m
+        (local_pcs p r b m r b m i t (hf (succ (dbl i))) (hf target) (local_jump p i r b m t g) (hf_odd i)
+          (@eq_subst Nat (dbl t) target (fun (z : Nat) => Eq Nat (hf z) t) (@eq_symm Nat target (dbl t) (jmp_inj target (dbl t) ea)) (hf_even t))))
+
+# Slot analysis of a fetched guarded instruction, with `pc` rewritten.
+def Slot : Instrs -> Nat -> Instr -> Prop := fun (p : Instrs) (pc : Nat) (a : Instr) => Ex Nat (SlotBody p pc a)
+theorem slot_cases (p : Instrs) (pc : Nat) (a : Instr) (G : Nat -> Prop)
+    (h : Slot p pc a)
+    (kg : forall (i : Nat), Lt i (ilength p) -> Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i)))) -> G (dbl i))
+    (kp : forall (i : Nat), Lt i (ilength p) -> Eq Instr a (relocate (ival p i)) -> G (succ (dbl i))) : G pc :=
+  h (G pc) (fun (i : Nat) (s : SlotBody p pc a i) =>
+    @and_right (Lt i (ilength p)) (Or (And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+        (And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) s (G pc)
+      (fun (c : And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i)))))) =>
+        @eq_subst Nat (dbl i) pc G (@eq_symm Nat pc (dbl i) (@and_left (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) c))
+          (kg i (@and_left (Lt i (ilength p)) (Or (And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+              (And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) s)
+            (@and_right (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) c)))
+      (fun (c : And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i)))) =>
+        @eq_subst Nat (succ (dbl i)) pc G (@eq_symm Nat pc (succ (dbl i)) (@and_left (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))) c))
+          (kp i (@and_left (Lt i (ilength p)) (Or (And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+              (And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) s)
+            (@and_right (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))) c))))
+theorem fetch_slot (p q : Instrs) (pc : Nat) (a : Instr) (img : Eq Instrs q (place p)) (e : Eq OInstr (iget q pc) (isome a)) : Slot p pc a :=
+  slots p pc a (@eq_subst Instrs q (place p) (fun (z : Instrs) => Eq OInstr (iget z pc) (isome a)) img e)
+
+def PLR : Instrs -> LRel := fun (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) => Eq Instrs (image u) (place p) -> PG p u m v n
+theorem project_local (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (img : Eq Instrs (image u) (place p)) (step : Local u m v n) : PG p u m v n :=
+  step (PLR p)
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+        (e1 : Eq OInstr (iget q pc) (isome (effect o))) (e2 : Eq Res (exec1 o r b m) (rsome r2 b2 n)) (img : Eq Instrs q (place p)) =>
+      slot_cases p pc (effect o) (fun (z : Nat) => PG p (mkCpu q z r b) m (mkCpu q (succ z) r2 b2) n) (fetch_slot p q pc (effect o) img e1)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (effect o) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) =>
+          eff_guard p q i r b m o r2 b2 n e2 ea)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (effect o) (relocate (ival p i))) =>
+          eff_payload p q i r b m o r2 b2 n e2 (ival p i) (iget_ival p i hi) ea))
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat)
+        (e1 : Eq OInstr (iget q pc) (isome (branchZero a target))) (img : Eq Instrs q (place p)) =>
+      slot_cases p pc (branchZero a target) (fun (z : Nat) => PG p (mkCpu q z r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ z)) r b) m)
+        (fetch_slot p q pc (branchZero a target) img e1)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (branchZero a target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) =>
+          br_guard p q i r b m a target (pick Nat (beq (r a) zero) target (succ (dbl i))) ea)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (branchZero a target) (relocate (ival p i))) =>
+          br_payload p q i r b m a target (ival p i) (iget_ival p i hi) ea))
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat)
+        (e1 : Eq OInstr (iget q pc) (isome (jump target))) (img : Eq Instrs q (place p)) =>
+      slot_cases p pc (jump target) (fun (z : Nat) => PG p (mkCpu q z r b) m (mkCpu q target r b) m) (fetch_slot p q pc (jump target) img e1)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (jump target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) =>
+          jmp_guard p q i r b m target ea)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (jump target) (relocate (ival p i))) =>
+          jmp_payload p q i r b m target (ival p i) (iget_ival p i hi) ea))
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap) (img : Eq Instrs q (place p)) =>
+      pg_right p (mkCpu q pc r (bcons a v b)) m (mkCpu q pc r b) (upd m a v) (local_flush p (hf pc) r a v b m))
+    img
+
+# Machine-level projection. `Projects s t` relates a source machine to its
+# guarded image: equal shared memory and a pointwise CPU relation (`CP`, the
+# structural form of Lean's length equality plus per-index `cpu` field).
+def CR : Cpu -> Cpu -> Prop := fun (a b : Cpu) => And (Eq Instrs (image b) (place (image a))) (Eq Cpu a (erase (image a) b))
+def CP : Cpus -> Cpus -> Prop := cpusRec (fun (l : Cpus) => Cpus -> Prop)
+  (cpusRec (fun (k : Cpus) => Prop) Truth (fun (b : Cpu) (k : Cpus) (r : Prop) => Falsity))
+  (fun (a : Cpu) (l : Cpus) (r : Cpus -> Prop) => cpusRec (fun (k : Cpus) => Prop) Falsity (fun (b : Cpu) (k : Cpus) (q : Prop) => And (CR a b) (r k)))
+def Projects : Machine -> Machine -> Prop := fun (s t : Machine) => And (Eq Heap (mmem s) (mmem t)) (CP (cpus s) (cpus t))
+def Sample : Machine -> Machine -> Prop := fun (a b : Machine) => Or (Eq Machine a b) (CStep a b)
+
+theorem cp_nth : forall (l k : Cpus), CP l k -> forall (i : Nat), Lt i (ulength k) -> And (Lt i (ulength l)) (CR (unth l i) (unth k i)) :=
+  cpusInd (fun (l : Cpus) => forall (k : Cpus), CP l k -> forall (i : Nat), Lt i (ulength k) -> And (Lt i (ulength l)) (CR (unth l i) (unth k i)))
+    (cpusInd (fun (k : Cpus) => CP unil k -> forall (i : Nat), Lt i (ulength k) -> And (Lt i (ulength unil)) (CR (unth unil i) (unth k i)))
+      (fun (h : Truth) (i : Nat) (lt : Holds no) => holds_no lt (And (Lt i (ulength unil)) (CR (unth unil i) (unth unil i))))
+      (fun (b : Cpu) (k : Cpus) (ih : CP unil k -> forall (i : Nat), Lt i (ulength k) -> And (Lt i (ulength unil)) (CR (unth unil i) (unth k i))) (h : Falsity) (i : Nat) (lt : Lt i (ulength (ucons b k))) =>
+        h (And (Lt i (ulength unil)) (CR (unth unil i) (unth (ucons b k) i)))))
+    (fun (a : Cpu) (l : Cpus) (ih : forall (k : Cpus), CP l k -> forall (i : Nat), Lt i (ulength k) -> And (Lt i (ulength l)) (CR (unth l i) (unth k i))) =>
+      cpusInd (fun (k : Cpus) => CP (ucons a l) k -> forall (i : Nat), Lt i (ulength k) -> And (Lt i (ulength (ucons a l))) (CR (unth (ucons a l) i) (unth k i)))
+        (fun (h : Falsity) (i : Nat) (lt : Lt i (ulength unil)) => h (And (Lt i (ulength (ucons a l))) (CR (unth (ucons a l) i) (unth unil i))))
+        (fun (b : Cpu) (k : Cpus) (u : CP (ucons a l) k -> forall (i : Nat), Lt i (ulength k) -> And (Lt i (ulength (ucons a l))) (CR (unth (ucons a l) i) (unth k i))) (h : And (CR a b) (CP l k)) =>
+          natInd (fun (i : Nat) => Lt i (ulength (ucons b k)) -> And (Lt i (ulength (ucons a l))) (CR (unth (ucons a l) i) (unth (ucons b k) i)))
+            (fun (lt : Holds yes) => @and_intro (Holds yes) (CR a b) lt (@and_left (CR a b) (CP l k) h))
+            (fun (j : Nat) (w : Lt j (ulength (ucons b k)) -> And (Lt j (ulength (ucons a l))) (CR (unth (ucons a l) j) (unth (ucons b k) j))) (lt : Lt j (ulength k)) =>
+              ih k (@and_right (CR a b) (CP l k) h) j lt)))
+
+theorem cp_set : forall (l k : Cpus), CP l k -> forall (i : Nat) (a b : Cpu), CR a b -> CP (uset l i a) (uset k i b) :=
+  cpusInd (fun (l : Cpus) => forall (k : Cpus), CP l k -> forall (i : Nat) (a b : Cpu), CR a b -> CP (uset l i a) (uset k i b))
+    (cpusInd (fun (k : Cpus) => CP unil k -> forall (i : Nat) (a b : Cpu), CR a b -> CP (uset unil i a) (uset k i b))
+      (fun (h : Truth) (i : Nat) (a b : Cpu) (c : CR a b) => h)
+      (fun (y : Cpu) (k : Cpus) (ih : CP unil k -> forall (i : Nat) (a b : Cpu), CR a b -> CP (uset unil i a) (uset k i b)) (h : Falsity) (i : Nat) (a b : Cpu) (c : CR a b) =>
+        h (CP (uset unil i a) (uset (ucons y k) i b))))
+    (fun (x : Cpu) (l : Cpus) (ih : forall (k : Cpus), CP l k -> forall (i : Nat) (a b : Cpu), CR a b -> CP (uset l i a) (uset k i b)) =>
+      cpusInd (fun (k : Cpus) => CP (ucons x l) k -> forall (i : Nat) (a b : Cpu), CR a b -> CP (uset (ucons x l) i a) (uset k i b))
+        (fun (h : Falsity) (i : Nat) (a b : Cpu) (c : CR a b) => h (CP (uset (ucons x l) i a) (uset unil i b)))
+        (fun (y : Cpu) (k : Cpus) (u : CP (ucons x l) k -> forall (i : Nat) (a b : Cpu), CR a b -> CP (uset (ucons x l) i a) (uset k i b)) (h : And (CR x y) (CP l k)) =>
+          natInd (fun (i : Nat) => forall (a b : Cpu), CR a b -> CP (uset (ucons x l) i a) (uset (ucons y k) i b))
+            (fun (a b : Cpu) (c : CR a b) => @and_intro (CR a b) (CP l k) c (@and_right (CR x y) (CP l k) h))
+            (fun (j : Nat) (w : forall (a b : Cpu), CR a b -> CP (uset (ucons x l) j a) (uset (ucons y k) j b)) (a b : Cpu) (c : CR a b) =>
+              @and_intro (CR x y) (CP (uset l j a) (uset k j b)) (@and_left (CR x y) (CP l k) h) (ih k (@and_right (CR x y) (CP l k) h) j a b c))))
+
+theorem image_erase (p : Instrs) : forall (u : Cpu), Eq Instrs (image (erase p u)) p :=
+  cpuInd (fun (u : Cpu) => Eq Instrs (image (erase p u)) p) (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) => eq_refl p)
+theorem cr_init : forall (a : Cpu), CR a (instrument a) :=
+  cpuInd (fun (a : Cpu) => CR a (instrument a)) (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) =>
+    @and_intro (Eq Instrs (place p) (place p)) (Eq Cpu (mkCpu p pc r b) (mkCpu p (hf (dbl pc)) r b)) (eq_refl (place p))
+      (eq_subst (fun (z : Nat) => Eq Cpu (mkCpu p pc r b) (mkCpu p z r b)) (eq_symm (hf_even pc)) (eq_refl (mkCpu p pc r b))))
+theorem cp_init : forall (u : Cpus), CP u (umap instrument u) :=
+  cpusInd (fun (u : Cpus) => CP u (umap instrument u)) truth
+    (fun (h : Cpu) (t : Cpus) (ih : CP t (umap instrument t)) => @and_intro (CR h (instrument h)) (CP t (umap instrument t)) (cr_init h) ih)
+theorem initial (s : Machine) : Projects s (transform s) :=
+  machineInd (fun (s : Machine) => Projects s (transform s))
+    (fun (u : Cpus) (m : Heap) => @and_intro (Eq Heap m m) (CP u (umap instrument u)) (eq_refl m) (cp_init u)) s
+theorem mk_eta (x : Machine) : Eq Machine (mkMachine (cpus x) (mmem x)) x :=
+  machineInd (fun (x : Machine) => Eq Machine (mkMachine (cpus x) (mmem x)) x) (fun (u : Cpus) (m : Heap) => eq_refl (mkMachine u m)) x
+
+theorem pstep_intro (x : Machine) (i : Nat) (u : Cpu) (n : Heap) (hi : Lt i (ulength (cpus x)))
+    (l : Local (unth (cpus x) i) (mmem x) u n) : CStep x (mkMachine (uset (cpus x) i u) n) :=
+  ex_intro (fun (j : Nat) => And (Lt j (ulength (cpus x))) (Ex Cpu (fun (w : Cpu) => Ex Heap (fun (k : Heap) =>
+      And (Local (unth (cpus x) j) (mmem x) w k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) j w) k)))))) i
+    (@and_intro (Lt i (ulength (cpus x))) (Ex Cpu (fun (w : Cpu) => Ex Heap (fun (k : Heap) =>
+        And (Local (unth (cpus x) i) (mmem x) w k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i w) k))))) hi
+      (ex_intro (fun (w : Cpu) => Ex Heap (fun (k : Heap) =>
+          And (Local (unth (cpus x) i) (mmem x) w k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i w) k)))) u
+        (ex_intro (fun (k : Heap) => And (Local (unth (cpus x) i) (mmem x) u k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i u) k))) n
+          (@and_intro (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i u) n)) l
+            (eq_refl (mkMachine (uset (cpus x) i u) n))))))
+
+def PGoal : Machine -> Machine -> Prop := fun (s v : Machine) => Ex Machine (fun (u : Machine) => And (Sample s u) (Projects u v))
+theorem step_core (s t : Machine) (i : Nat) (y : Cpu) (n : Heap) (p : Projects s t) (ht : Lt i (ulength (cpus t)))
+    (ls : Local (unth (cpus t) i) (mmem t) y n) : PGoal s (mkMachine (uset (cpus t) i y) n) :=
+  have c : And (Lt i (ulength (cpus s))) (CR (unth (cpus s) i) (unth (cpus t) i)) :=
+    cp_nth (cpus s) (cpus t) (@and_right (Eq Heap (mmem s) (mmem t)) (CP (cpus s) (cpus t)) p) i ht;
+  have hs : Lt i (ulength (cpus s)) := @and_left (Lt i (ulength (cpus s))) (CR (unth (cpus s) i) (unth (cpus t) i)) c;
+  have cr : CR (unth (cpus s) i) (unth (cpus t) i) := @and_right (Lt i (ulength (cpus s))) (CR (unth (cpus s) i) (unth (cpus t) i)) c;
+  have img : Eq Instrs (image (unth (cpus t) i)) (place (image (unth (cpus s) i))) := @and_left (Eq Instrs (image (unth (cpus t) i)) (place (image (unth (cpus s) i)))) (Eq Cpu (unth (cpus s) i) (erase (image (unth (cpus s) i)) (unth (cpus t) i))) cr;
+  have es : Eq Cpu (unth (cpus s) i) (erase (image (unth (cpus s) i)) (unth (cpus t) i)) := @and_right (Eq Instrs (image (unth (cpus t) i)) (place (image (unth (cpus s) i)))) (Eq Cpu (unth (cpus s) i) (erase (image (unth (cpus s) i)) (unth (cpus t) i))) cr;
+  have em : Eq Heap (mmem s) (mmem t) := @and_left (Eq Heap (mmem s) (mmem t)) (CP (cpus s) (cpus t)) p;
+  have crz : CR (erase (image (unth (cpus s) i)) y) y :=
+    eq_subst (fun (w : Instrs) => And (Eq Instrs (image y) (place w)) (Eq Cpu (erase (image (unth (cpus s) i)) y) (erase w y))) (eq_symm (image_erase (image (unth (cpus s) i)) y))
+      (@and_intro (Eq Instrs (image y) (place (image (unth (cpus s) i)))) (Eq Cpu (erase (image (unth (cpus s) i)) y) (erase (image (unth (cpus s) i)) y)) (eq_trans (local_image (unth (cpus t) i) (mmem t) y n ls) img) (eq_refl (erase (image (unth (cpus s) i)) y)));
+  have proj : Projects (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n) (mkMachine (uset (cpus t) i y) n) :=
+    @and_intro (Eq Heap n n) (CP (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) (uset (cpus t) i y)) (eq_refl n)
+      (cp_set (cpus s) (cpus t) (@and_right (Eq Heap (mmem s) (mmem t)) (CP (cpus s) (cpus t)) p) i (erase (image (unth (cpus s) i)) y) y crz);
+  project_local (image (unth (cpus s) i)) (unth (cpus t) i) (mmem t) y n img ls (PGoal s (mkMachine (uset (cpus t) i y) n))
+    (fun (h : And (Eq Cpu (erase (image (unth (cpus s) i)) (unth (cpus t) i)) (erase (image (unth (cpus s) i)) y)) (Eq Heap (mmem t) n)) =>
+      have q0 : Eq Machine s (mkMachine (uset (cpus s) i (unth (cpus s) i)) (mmem s)) :=
+        eq_subst (fun (w : Cpus) => Eq Machine s (mkMachine w (mmem s))) (eq_symm (uset_nth (cpus s) i)) (eq_symm (mk_eta s));
+      have q1 : Eq Machine s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) (mmem s)) :=
+        eq_subst (fun (w : Cpu) => Eq Machine s (mkMachine (uset (cpus s) i w) (mmem s))) (eq_trans es (@and_left (Eq Cpu (erase (image (unth (cpus s) i)) (unth (cpus t) i)) (erase (image (unth (cpus s) i)) y)) (Eq Heap (mmem t) n) h)) q0;
+      have q2 : Eq Machine s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n) :=
+        eq_subst (fun (w : Heap) => Eq Machine s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) w)) (eq_trans em (@and_right (Eq Cpu (erase (image (unth (cpus s) i)) (unth (cpus t) i)) (erase (image (unth (cpus s) i)) y)) (Eq Heap (mmem t) n) h)) q1;
+      ex_intro (fun (u : Machine) => And (Sample s u) (Projects u (mkMachine (uset (cpus t) i y) n))) (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)
+        (@and_intro (Sample s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)) (Projects (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n) (mkMachine (uset (cpus t) i y) n)) (@or_inl (Eq Machine s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)) (CStep s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)) q2) proj))
+    (fun (h : Local (erase (image (unth (cpus s) i)) (unth (cpus t) i)) (mmem t) (erase (image (unth (cpus s) i)) y) n) =>
+      have l2 : Local (unth (cpus s) i) (mmem s) (erase (image (unth (cpus s) i)) y) n :=
+        eq_subst (fun (w : Cpu) => Local w (mmem s) (erase (image (unth (cpus s) i)) y) n) (eq_symm es) (eq_subst (fun (w : Heap) => Local (erase (image (unth (cpus s) i)) (unth (cpus t) i)) w (erase (image (unth (cpus s) i)) y) n) (eq_symm em) h);
+      ex_intro (fun (u : Machine) => And (Sample s u) (Projects u (mkMachine (uset (cpus t) i y) n))) (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)
+        (@and_intro (Sample s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)) (Projects (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n) (mkMachine (uset (cpus t) i y) n)) (@or_inr (Eq Machine s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)) (CStep s (mkMachine (uset (cpus s) i (erase (image (unth (cpus s) i)) y)) n)) (pstep_intro s i (erase (image (unth (cpus s) i)) y) n hs l2)) proj))
+
+theorem project_step (s t v : Machine) (p : Projects s t) (act : CStep t v) : PGoal s v :=
+  act (PGoal s v) (fun (i : Nat) (k : And (Lt i (ulength (cpus t))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) =>
+      And (Local (unth (cpus t) i) (mmem t) u n) (Eq Machine v (mkMachine (uset (cpus t) i u) n)))))) =>
+    @and_right (Lt i (ulength (cpus t))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus t) i) (mmem t) u n) (Eq Machine v (mkMachine (uset (cpus t) i u) n))))) k
+      (PGoal s v)
+      (fun (y : Cpu) (k2 : Ex Heap (fun (n : Heap) => And (Local (unth (cpus t) i) (mmem t) y n) (Eq Machine v (mkMachine (uset (cpus t) i y) n)))) =>
+        k2 (PGoal s v) (fun (n : Heap) (k3 : And (Local (unth (cpus t) i) (mmem t) y n) (Eq Machine v (mkMachine (uset (cpus t) i y) n))) =>
+          eq_subst (fun (w : Machine) => PGoal s w)
+            (eq_symm (@and_right (Local (unth (cpus t) i) (mmem t) y n) (Eq Machine v (mkMachine (uset (cpus t) i y) n)) k3))
+            (step_core s t i y n p (@and_left (Lt i (ulength (cpus t))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus t) i) (mmem t) u n) (Eq Machine v (mkMachine (uset (cpus t) i u) n))))) k)
+              (@and_left (Local (unth (cpus t) i) (mmem t) y n) (Eq Machine v (mkMachine (uset (cpus t) i y) n)) k3)))))
+
+# Every guarded run projects to a source run ending in a projected state.
+def RGoal : Machine -> Machine -> Prop := fun (a b : Machine) => forall (c : Machine), Projects c a -> Ex Machine (fun (u : Machine) => And (Run c u) (Projects u b))
+theorem run_project_all (a b : Machine) (run : Run a b) : RGoal a b :=
+  run RGoal
+    (fun (z : Machine) (c : Machine) (p : Projects c z) =>
+      ex_intro (fun (u : Machine) => And (Run c u) (Projects u z)) c (@and_intro (Run c c) (Projects c z) (run_refl c) p))
+    (fun (x y w : Machine) (act : CStep x y) (ih : RGoal y w) (c : Machine) (p : Projects c x) =>
+      project_step c x y p act (Ex Machine (fun (u : Machine) => And (Run c u) (Projects u w)))
+        (fun (d : Machine) (k : And (Sample c d) (Projects d y)) =>
+          ih d (@and_right (Sample c d) (Projects d y) k) (Ex Machine (fun (u : Machine) => And (Run c u) (Projects u w)))
+            (fun (u : Machine) (k2 : And (Run d u) (Projects u w)) =>
+              ex_intro (fun (u : Machine) => And (Run c u) (Projects u w)) u
+                (@and_intro (Run c u) (Projects u w)
+                  (@and_left (Sample c d) (Projects d y) k (Run c u)
+                    (fun (e : Eq Machine c d) => eq_subst (fun (q : Machine) => Run q u) (eq_symm e) (@and_left (Run d u) (Projects u w) k2))
+                    (fun (st : CStep c d) => run_step c d u st (@and_left (Run d u) (Projects u w) k2)))
+                  (@and_right (Run d u) (Projects u w) k2)))))
+theorem refinement (s t : Machine) (run : Run (transform s) t) : Ex Machine (fun (u : Machine) => And (Run s u) (Projects u t)) :=
+  run_project_all (transform s) t run s (initial s)

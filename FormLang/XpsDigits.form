@@ -1,0 +1,102 @@
+import XpsMessage
+import XpsDecimalCode
+
+# Least set of terminating entries for the two decimal back edges.
+def XDLoop : Type2 := Count -> Count -> Count -> XAPost
+def xfDecimalRun (d : XShift) (toskip : XDLoop) (out n : Count) : XAPost :=
+  xaRun (xfDecimal d toskip) (xaEnter (sxVal out) (sxVal n) sxDead sxDead sxDead)
+
+def xfDecimal_skipRun (quot : XA2) (toskip : XDLoop) (todigits : XDLoop) (out n divisor : Count) : XAPost :=
+  xaRun (xfDecimal_skip quot toskip todigits) (sxFrame sxSmall
+    (sxVal out) (sxVal n) (sxVal divisor) sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead)
+
+def xfDecimal_digitsRun (plus : XABin) (quot : XA2) (rem : XA2) (wr : XAWrite) (ret : XARet) (todigits : XDLoop) (out n divisor : Count) : XAPost :=
+  xaRun (xfDecimal_digits plus quot rem wr ret todigits) (sxFrame sxSmall
+    (sxVal out) (sxVal n) (sxVal divisor) sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead)
+
+def XDEmit (d : XShift) (wr : XAWrite) (ret : XARet) (digits : XDLoop) : Prop :=
+  forall (p n q : Count) (m : XAState),
+    xfDecimal_digitsRun addN (xdQ d) (xdR d) wr ret digits p n q m -> digits p n q m
+
+def xdNumber (d : XShift) (wr : XAWrite) (p n : Count) (ret : XARet) (m : XAState) : Prop :=
+  forall (skip digits : XDLoop), XDEmit d wr ret digits ->
+    (forall (a x q : Count) (s : XAState), xfDecimal_skipRun (xdQ d) skip digits a x q s -> skip a x q s) ->
+    xfDecimalRun d skip p n m
+
+# Independent mathematical representation. A one-place suffix spells
+# its value. Every longer suffix has the specified leading coefficient
+# of the next power of ten and an exactly one-place-shorter remainder.
+def xdChar (q : Count) : Count := addN q 48
+def xdPush (text : SXText) (q : Count) : SXText := xmSnoc text (xdChar q)
+def XDRelation : Type2 := Count -> Count -> Count -> SXText -> SXText -> Prop
+def XDUnit (R : XDRelation) : Prop := forall (n : Count) (a : SXText), IsCount n -> LtN n 10 -> R 1 1 n a (xdPush a n)
+def XDHigher (R : XDRelation) : Prop := forall (place k n q r : Count) (a b : SXText),
+  XDPlace place k -> LtN q 10 -> DivRem n (timesI 10 place) q r -> R place k r (xdPush a q) b ->
+    R (timesI 10 place) (succN k) n a b
+
+def XDSpell (place k n : Count) (a b : SXText) : Prop :=
+  forall (R : XDRelation), XDUnit R -> XDHigher R -> R place k n a b
+
+theorem xdUnit (n : Count) (a : SXText) (hn : IsCount n) (lt : LtN n 10) : XDSpell 1 1 n a (xdPush a n) :=
+  fun (R : XDRelation) (unit : XDUnit R) (more : XDHigher R) => unit n a hn lt
+theorem xdHigher (p k n q r : Count) (a b : SXText) (place : XDPlace p k) (lt : LtN q 10)
+    (div : DivRem n (timesI 10 p) q r) (rest : XDSpell p k r (xdPush a q) b) :
+    XDSpell (timesI 10 p) (succN k) n a b :=
+  fun (R : XDRelation) (unit : XDUnit R) (more : XDHigher R) => more p k n q r a b place lt div (rest R unit more)
+
+theorem xdOneRemainder (n : Count) (hn : IsCount n) : DivRem n 1 n 0 :=
+  divrem_intro n 1 n 0 hn is_zero (nat_le_refl 1)
+    (count_ind (fun (v : Count) => EqN (addN (timesI v 1) 0) v) (nat_refl 0)
+      (fun (v : Count) (hv : IsCount v) (h : EqN (addN (timesI v 1) 0) v) =>
+        nat_congr succN (addN (timesI v 1) 0) v h) n hn)
+theorem xdLast : DivRem 1 10 0 1 := divrem_intro 1 10 0 1 is_zero xOne
+  (nat_le_add_right 2 8 xByte2 xByte8) (nat_refl 1)
+
+theorem xdWordTen (d : XShift) (law : XDouble d) : SXWord d 10 :=
+  both_intro (IsCount 10) (LtN 10 (sxWordBase d)) xdTen
+    (@smInWord d 10 law (@sfBound d 10 law (nat_le_add_right 10 38 xdTen
+      (is_add 32 6 xByte32 (is_add 4 2 xByte4 xByte2)))))
+theorem xdSmaller {d : XShift} {n v : Count} (nw : SXWord d n) (hv : IsCount v) (lt : LtN v n) : SXWord d v :=
+  both_intro (IsCount v) (LtN v (sxWordBase d)) hv
+    (nat_lt_of_le_of_lt v n (sxWordBase d) (xLeWeak lt) (sxBound nw))
+
+theorem xdCoefficient {n p q r : Count} (hp : IsCount p) (top : LtN n (timesI 10 p))
+    (div : DivRem n p q r) : LtN q 10 :=
+  let h := divrem_low n p q r hp div;
+  sxCompare xdTen (both_left (IsCount q) (Both (IsCount r) (Both (LtN r p) (EqN (addN (timesI q p) r) n))) div)
+    (LtN q 10) (fun (le : LeN 10 q) =>
+      nat_lt_irrefl (timesI 10 p) (is_times 10 p xdTen hp)
+        (nat_lt_of_le_of_lt (timesI 10 p) n (timesI 10 p)
+          (nat_le_trans (timesI 10 p) (timesI q p) n (times_mono 10 q p xdTen hp le) h) top) (LtN q 10))
+    (fun (lt : LtN q 10) => lt)
+
+theorem xdAscii {q : Count} (lt : LtN q 10) : LtN (xdChar q) sx80 :=
+  nat_le_trans (succN (xdChar q)) 58 sx80 (nat_add_le_add_right (succN q) 10 48 lt)
+    (nat_le_add_right 58 70 (is_add 10 48 xdTen (is_add 8 40 xByte8 sfForty))
+      (is_add 64 6 (is_add 32 32 xByte32 xByte32) (is_add 4 2 xByte4 xByte2)))
+
+# One complete linked iteration. DIV and REM use the very same
+# dividend and divisor on either side of the UTF-16 store.
+theorem xdEmit (d : XShift) (law : XDouble d) (wr : XAWrite) (base : Count) (own : XMOwn)
+    (buf : XMBuf d base wr own) (ret : XARet) (digits : XDLoop) (emit : XDEmit d wr ret digits)
+    (p used n b q r next low : Count) (text : SXText) (m : XAState)
+    (cur : XMCursor base p used text own m) (room : LtN used sx80) (word : SXWord d n) (den : SXWord d b)
+    (part : DivRem n b q r) (digit : LtN q 10) (lower : DivRem b 10 next low)
+    (done : forall (t : XAState), XMCursor base (addN p 2) (succN used) (xdPush text q) own t ->
+      xaEq next 0 (ret (addN p 2)) (digits (addN p 2) r next) t) : digits p n b m :=
+  let out := addN p 2;
+  let finish := fun (v w : Count) => xaEq w 0 (ret out) (digits out v w);
+  let dec := fun (v : Count) => xdQ d b 10 (finish v);
+  let rest := xdR d n b dec;
+  let write := fun (c : Count) => xaWriteAt 2 wr p 0 (xdChar c) rest;
+  have hq : IsCount q := both_left (IsCount q) (Both (IsCount r) (Both (LtN r b) (EqN (addN (timesI q b) r) n))) part;
+  emit p n b m (smShare law xdDivide d xaLeft n b q r word den part write m
+    (smShare law xmStore d base wr own buf p used (xdChar q) text m cur room
+      (is_add q 48 hq (is_add 8 40 xByte8 sfForty)) (xdAscii digit) rest
+      (fun (t : XAState) (h : XMCursor base out (succN used) (xdPush text q) own t) =>
+        smShare law xdDivide d xaRight n b q r word den part dec t
+          (smShare law xdDivide d xaLeft b 10 next low den (xdWordTen d law) lower (finish r) t (done t h)))))

@@ -1,0 +1,187 @@
+import SysIsa
+
+# Port of FormLang/Compiler.lean on native Nat: source statements, their exact
+# cost semantics `Eval`, and the verified compiler to the SysIsa machine.
+# `compile_correct`: every source run is an ISA run of the compiled code, placed
+# anywhere in any code image, with the same final state and exactly the same cost.
+
+def Stmt : Type := %type
+def sbasic : Basic -> Stmt := %ctor
+def sseq : Stmt -> Stmt -> Stmt := %ctor
+def sifz : Nat -> Stmt -> Stmt -> Stmt := %ctor
+def swhile : Nat -> Stmt -> Stmt := %ctor
+def sasm : IList -> Stmt := %ctor
+def stmtRec : forall (C : Stmt -> Type), (forall (b : Basic), C (sbasic b)) -> (forall (s t : Stmt), C s -> C t -> C (sseq s t)) ->
+  (forall (r : Nat) (s t : Stmt), C s -> C t -> C (sifz r s t)) -> (forall (r : Nat) (s : Stmt), C s -> C (swhile r s)) ->
+  (forall (D : IList), C (sasm D)) -> forall (s : Stmt), C s := %rec
+def stmtInd : forall (C : Stmt -> Prop), (forall (b : Basic), C (sbasic b)) -> (forall (s t : Stmt), C s -> C t -> C (sseq s t)) ->
+  (forall (r : Nat) (s t : Stmt), C s -> C t -> C (sifz r s t)) -> (forall (r : Nat) (s : Stmt), C s -> C (swhile r s)) ->
+  (forall (D : IList), C (sasm D)) -> forall (s : Stmt), C s := %rec
+
+def one1 : Instr -> IList := fun (i : Instr) => icons i inil
+def compile : Stmt -> IList := stmtRec (fun (s : Stmt) => IList)
+  (fun (b : Basic) => one1 (ib b))
+  (fun (s t : Stmt) (cs ct : IList) => iapp cs ct)
+  (fun (r : Nat) (s t : Stmt) (cs ct : IList) =>
+    iapp (iapp (iapp (one1 (bz r (ofNat (add (ilen ct) two)))) ct) (one1 (jmp (ofNat (add (ilen cs) one))))) cs)
+  (fun (r : Nat) (s : Stmt) (cs : IList) =>
+    iapp (iapp (one1 (bz r (ofNat (add (ilen cs) two)))) cs) (one1 (jmp (negSucc (ilen cs)))))
+  (fun (D : IList) => D)
+
+# Source big-step semantics with exact costs (divergence = no derivation).
+def EvBasic : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (b : Basic) (st : MSt), R (sbasic b) st (execB b st) (bcost b)
+def EvSeq : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost), R s st st1 c1 -> R t st1 st2 c2 -> R (sseq s t) st st2 (cadd c1 c2)
+def EvIfZ : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost), Eq Nat (sregs st r) zero -> R s st st2 c -> R (sifz r s t) st st2 (cadd brC c)
+def EvIfNz : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost), Not (Eq Nat (sregs st r) zero) -> R t st st2 c -> R (sifz r s t) st st2 (cadd (cadd brC c) brC)
+def EvWZ : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (r : Nat) (s : Stmt) (st : MSt), Eq Nat (sregs st r) zero -> R (swhile r s) st st brC
+def EvWNz : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost), Not (Eq Nat (sregs st r) zero) -> R s st st1 c1 ->
+    R (swhile r s) st1 st2 c2 -> R (swhile r s) st st2 (cadd (cadd (cadd brC c1) brC) c2)
+def EvAsm : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (D : IList) (st st2 : MSt) (c : Cost), Steps D (ofNat zero) st (ofNat (ilen D)) st2 c -> R (sasm D) st st2 c
+def Eval : Stmt -> MSt -> MSt -> Cost -> Prop := fun (s0 : Stmt) (st0 : MSt) (st9 : MSt) (c9 : Cost) =>
+  forall (R : Stmt -> MSt -> MSt -> Cost -> Prop), EvBasic R -> EvSeq R -> EvIfZ R -> EvIfNz R -> EvWZ R -> EvWNz R -> EvAsm R -> R s0 st0 st9 c9
+
+theorem eval_basic (b : Basic) (st : MSt) : Eval (sbasic b) st (execB b st) (bcost b) := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : EvBasic R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : EvAsm R) => p1 b st
+theorem eval_seq {s t : Stmt} {st st1 st2 : MSt} {c1 c2 : Cost} (h1 : Eval s st st1 c1) (h2 : Eval t st1 st2 c2) : Eval (sseq s t) st st2 (cadd c1 c2) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : EvBasic R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : EvAsm R) => p2 s t st st1 st2 c1 c2 (h1 R p1 p2 p3 p4 p5 p6 p7) (h2 R p1 p2 p3 p4 p5 p6 p7)
+theorem eval_ifz_z {r : Nat} {s t : Stmt} {st st2 : MSt} {c : Cost} (hz : Eq Nat (sregs st r) zero) (h : Eval s st st2 c) : Eval (sifz r s t) st st2 (cadd brC c) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : EvBasic R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : EvAsm R) => p3 r s t st st2 c hz (h R p1 p2 p3 p4 p5 p6 p7)
+theorem eval_ifz_nz {r : Nat} {s t : Stmt} {st st2 : MSt} {c : Cost} (hz : Not (Eq Nat (sregs st r) zero)) (h : Eval t st st2 c) : Eval (sifz r s t) st st2 (cadd (cadd brC c) brC) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : EvBasic R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : EvAsm R) => p4 r s t st st2 c hz (h R p1 p2 p3 p4 p5 p6 p7)
+theorem eval_w_z {r : Nat} {s : Stmt} {st : MSt} (hz : Eq Nat (sregs st r) zero) : Eval (swhile r s) st st brC := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : EvBasic R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : EvAsm R) => p5 r s st hz
+theorem eval_w_nz {r : Nat} {s : Stmt} {st st1 st2 : MSt} {c1 c2 : Cost} (hz : Not (Eq Nat (sregs st r) zero)) (h1 : Eval s st st1 c1) (h2 : Eval (swhile r s) st1 st2 c2) :
+    Eval (swhile r s) st st2 (cadd (cadd (cadd brC c1) brC) c2) := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : EvBasic R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : EvAsm R) => p6 r s st st1 st2 c1 c2 hz (h1 R p1 p2 p3 p4 p5 p6 p7) (h2 R p1 p2 p3 p4 p5 p6 p7)
+theorem eval_asm {D : IList} {st st2 : MSt} {c : Cost} (h : Steps D (ofNat zero) st (ofNat (ilen D)) st2 c) : Eval (sasm D) st st2 c := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : EvBasic R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : EvAsm R) => p7 D st st2 c h
+
+# ---------------------------------------------------------------------------
+# Arithmetic of code positions.
+theorem int_add_zero (x : Int) : Eq Int (intAdd x (ofNat zero)) x :=
+  intInd (fun (x : Int) => Eq Int (intAdd x (ofNat zero)) x) (fun (n : Nat) => eq_refl (ofNat n)) (fun (n : Nat) => eq_refl (negSucc n)) x
+theorem cancel_neg (n : Nat) : Eq Int (intAdd (ofNat (succ n)) (negSucc n)) (ofNat zero) :=
+  @eq_subst Nat zero (natSub (succ n) (succ n)) (fun (z : Nat) => Eq Int (pick Int (isZero z) (ofNat z) (negSucc (pred z))) (ofNat zero))
+    (@eq_symm Nat (natSub (succ n) (succ n)) zero (sub_self (succ n))) (eq_refl (ofNat zero))
+theorem len3 (x y : Instr) (L : IList) : Eq Nat (ilen (iapp (iapp (one1 x) L) (one1 y))) (add (ilen L) two) := ilen_app (one1 y) (icons x L)
+theorem end_app (pos : Int) (A B : IList) : Eq Int (intAdd (intAdd pos (ofNat (ilen A))) (ofNat (ilen B))) (intAdd pos (ofNat (ilen (iapp A B)))) :=
+  @eq_trans Int (intAdd (intAdd pos (ofNat (ilen A))) (ofNat (ilen B))) (intAdd pos (ofNat (add (ilen A) (ilen B)))) (intAdd pos (ofNat (ilen (iapp A B))))
+    (int_add_assoc pos (ofNat (ilen A)) (ofNat (ilen B)))
+    (@eq_congr Nat Int (add (ilen A) (ilen B)) (ilen (iapp A B)) (fun (z : Nat) => intAdd pos (ofNat z)) (@eq_symm Nat (ilen (iapp A B)) (add (ilen A) (ilen B)) (ilen_app B A)))
+theorem jmp_end (pos : Int) (A : IList) (j : Instr) (B : IList) :
+    Eq Int (intAdd (intAdd pos (ofNat (ilen A))) (ofNat (add (ilen B) one))) (intAdd pos (ofNat (ilen (iapp (iapp A (one1 j)) B)))) :=
+  @eq_trans Int (intAdd (intAdd pos (ofNat (ilen A))) (ofNat (add (ilen B) one))) (intAdd (intAdd pos (ofNat (ilen A))) (ofNat (add one (ilen B))))
+    (intAdd pos (ofNat (ilen (iapp (iapp A (one1 j)) B))))
+    (@eq_congr Nat Int (add (ilen B) one) (add one (ilen B)) (fun (z : Nat) => intAdd (intAdd pos (ofNat (ilen A))) (ofNat z)) (nat_add_comm (ilen B) one))
+    (@eq_trans Int (intAdd (intAdd pos (ofNat (ilen A))) (ofNat (add one (ilen B)))) (intAdd (intAdd (intAdd pos (ofNat (ilen A))) (ofNat one)) (ofNat (ilen B)))
+      (intAdd pos (ofNat (ilen (iapp (iapp A (one1 j)) B))))
+      (@eq_symm Int (intAdd (intAdd (intAdd pos (ofNat (ilen A))) (ofNat one)) (ofNat (ilen B))) (intAdd (intAdd pos (ofNat (ilen A))) (ofNat (add one (ilen B))))
+        (int_add_assoc (intAdd pos (ofNat (ilen A))) (ofNat one) (ofNat (ilen B))))
+      (@eq_trans Int (intAdd (intAdd (intAdd pos (ofNat (ilen A))) (ofNat one)) (ofNat (ilen B))) (intAdd (intAdd pos (ofNat (ilen (iapp A (one1 j))))) (ofNat (ilen B)))
+        (intAdd pos (ofNat (ilen (iapp (iapp A (one1 j)) B))))
+        (@eq_congr Int Int (intAdd (intAdd pos (ofNat (ilen A))) (ofNat one)) (intAdd pos (ofNat (ilen (iapp A (one1 j))))) (fun (z : Int) => intAdd z (ofNat (ilen B)))
+          (end_app pos A (one1 j)))
+        (end_app pos (iapp A (one1 j)) B)))
+theorem back_end (pos : Int) (n : Nat) : Eq Int (intAdd (intAdd pos (ofNat (succ n))) (negSucc n)) pos :=
+  @eq_trans Int (intAdd (intAdd pos (ofNat (succ n))) (negSucc n)) (intAdd pos (ofNat zero)) pos
+    (@eq_trans Int (intAdd (intAdd pos (ofNat (succ n))) (negSucc n)) (intAdd pos (intAdd (ofNat (succ n)) (negSucc n))) (intAdd pos (ofNat zero))
+      (int_add_assoc pos (ofNat (succ n)) (negSucc n))
+      (@eq_congr Int Int (intAdd (ofNat (succ n)) (negSucc n)) (ofNat zero) (intAdd pos) (cancel_neg n)))
+    (int_add_zero pos)
+
+# CodeAt.one and step_one.
+theorem codeAt_one {C : IList} {p : Int} {i : Instr} (h : CodeAt C p (one1 i)) : Eq OInstr (fetch C p) (isome i) :=
+  @eq_subst Int (intAdd p (ofNat zero)) p (fun (z : Int) => Eq OInstr (fetch C z) (isome i)) (int_add_zero p)
+    (@codeAt_fetch C (one1 i) p (ofNat zero) i h (eq_refl (isome i)))
+theorem step_one {C : IList} {p : Int} {i : Instr} (st : MSt) (h : CodeAt C p (one1 i)) : Steps C p st (stepPc i p st) (stepSt i st) (stepC i) :=
+  @steps_single C p st i (codeAt_one h)
+theorem beq_zero_yes {x : Nat} (h : Eq Nat x zero) : Eq Bit (beq x zero) yes := @eq_subst Nat zero x (fun (z : Nat) => Eq Bit (beq z zero) yes) (@eq_symm Nat x zero h) (eq_refl yes)
+theorem beq_nz : forall (x : Nat), Not (Eq Nat x zero) -> Eq Bit (beq x zero) no :=
+  natInd (fun (x : Nat) => Not (Eq Nat x zero) -> Eq Bit (beq x zero) no)
+    (fun (h : Not (Eq Nat zero zero)) => h (eq_refl zero) (Eq Bit yes no))
+    (fun (k : Nat) (u : Not (Eq Nat k zero) -> Eq Bit (beq k zero) no) (h : Not (Eq Nat (succ k) zero)) => eq_refl no)
+theorem bz_taken {C : IList} {p : Int} {r : Nat} {d : Int} (st : MSt) (hc : CodeAt C p (one1 (bz r d))) (hz : Eq Nat (sregs st r) zero) :
+    Steps C p st (intAdd p d) st brC :=
+  @eq_subst Bit (beq (sregs st r) zero) yes (fun (bb : Bit) => Steps C p st (pick Int bb (intAdd p d) (intAdd p ione)) st brC) (beq_zero_yes hz) (step_one st hc)
+theorem bz_fall {C : IList} {p : Int} {r : Nat} {d : Int} (st : MSt) (hc : CodeAt C p (one1 (bz r d))) (hz : Not (Eq Nat (sregs st r) zero)) :
+    Steps C p st (intAdd p ione) st brC :=
+  @eq_subst Bit (beq (sregs st r) zero) no (fun (bb : Bit) => Steps C p st (pick Int bb (intAdd p d) (intAdd p ione)) st brC) (beq_nz (sregs st r) hz) (step_one st hc)
+
+def CC : Stmt -> MSt -> MSt -> Cost -> Prop := fun (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  forall (C : IList) (pos : Int), CodeAt C pos (compile s) -> Steps C pos st (intAdd pos (ofNat (ilen (compile s)))) st2 c
+
+theorem ccE {s : Stmt} {st st2 : MSt} {c : Cost} (h : CC s st st2 c) (C : IList) (pos : Int) (hc : CodeAt C pos (compile s)) :
+    Steps C pos st (intAdd pos (ofNat (ilen (compile s)))) st2 c := h C pos hc
+theorem cc_basic : EvBasic CC := fun (b : Basic) (st : MSt) (C : IList) (pos : Int) (hc : CodeAt C pos (one1 (ib b))) => step_one st hc
+theorem cc_seq : EvSeq CC := fun (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (ih1 : CC s st st1 c1) (ih2 : CC t st1 st2 c2) (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (compile s) (compile t))) =>
+  steps_cast (steps_trans (ccE ih1 C pos (codeAt_left hc)) (ccE ih2 C (intAdd pos (ofNat (ilen (compile s)))) (codeAt_right hc)))
+    (eq_refl pos) (end_app pos (compile s) (compile t)) (eq_refl (cadd c1 c2))
+theorem cc_ifz : EvIfZ CC := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Eq Nat (sregs st r) zero) (ih : CC s st st2 c) (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (one1 (jmp (ofNat (add (ilen (compile s)) one))))) (compile s))) =>
+  steps_cast
+    (steps_trans
+      (steps_cast (bz_taken st (codeAt_left (codeAt_left (codeAt_left hc))) hz) (eq_refl pos)
+        (@eq_congr Nat Int (add (ilen (compile t)) two) (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (one1 (jmp (ofNat (add (ilen (compile s)) one))))))
+          (fun (z : Nat) => intAdd pos (ofNat z))
+          (@eq_symm Nat (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (one1 (jmp (ofNat (add (ilen (compile s)) one)))))) (add (ilen (compile t)) two)
+            (len3 (bz r (ofNat (add (ilen (compile t)) two))) (jmp (ofNat (add (ilen (compile s)) one))) (compile t))))
+        (eq_refl brC))
+      (ccE ih C (intAdd pos (ofNat (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (one1 (jmp (ofNat (add (ilen (compile s)) one)))))))) (codeAt_right hc)))
+    (eq_refl pos)
+    (end_app pos (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (one1 (jmp (ofNat (add (ilen (compile s)) one))))) (compile s))
+    (eq_refl (cadd brC c))
+theorem cc_ifnz : EvIfNz CC := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (ih : CC t st st2 c) (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (one1 (jmp (ofNat (add (ilen (compile s)) one))))) (compile s))) =>
+  steps_cast
+    (steps_trans
+      (steps_trans (bz_fall st (codeAt_left (codeAt_left (codeAt_left hc))) hz)
+        (steps_cast (ccE ih C (intAdd pos ione) (codeAt_right (codeAt_left (codeAt_left hc)))) (eq_refl (intAdd pos ione))
+          (end_app pos (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (eq_refl c)))
+      (step_one st2 (codeAt_right (codeAt_left hc))))
+    (eq_refl pos)
+    (jmp_end pos (iapp (one1 (bz r (ofNat (add (ilen (compile t)) two)))) (compile t)) (jmp (ofNat (add (ilen (compile s)) one))) (compile s))
+    (eq_refl (cadd (cadd brC c) brC))
+theorem cc_wz : EvWZ CC := fun (r : Nat) (s : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s))))))) =>
+  steps_cast (bz_taken st (codeAt_left (codeAt_left hc)) hz) (eq_refl pos)
+    (@eq_congr Nat Int (add (ilen (compile s)) two) (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s)))))))
+      (fun (z : Nat) => intAdd pos (ofNat z))
+      (@eq_symm Nat (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s))))))) (add (ilen (compile s)) two)
+        (len3 (bz r (ofNat (add (ilen (compile s)) two))) (jmp (negSucc (ilen (compile s)))) (compile s))))
+    (eq_refl brC)
+theorem cc_wnz : EvWNz CC := fun (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (ih1 : CC s st st1 c1) (ih2 : CC (swhile r s) st1 st2 c2) (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s))))))) =>
+  steps_trans
+    (steps_trans
+      (steps_trans (bz_fall st (codeAt_left (codeAt_left hc)) hz)
+        (steps_cast (ccE ih1 C (intAdd pos ione) (codeAt_right (codeAt_left hc))) (eq_refl (intAdd pos ione))
+          (end_app pos (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (eq_refl c1)))
+      (steps_cast (step_one st1 (codeAt_right hc)) (eq_refl (intAdd pos (ofNat (succ (ilen (compile s)))))) (back_end pos (ilen (compile s))) (eq_refl brC)))
+    (ccE ih2 C pos hc)
+theorem cc_asm : EvAsm CC := fun (D : IList) (st st2 : MSt) (c : Cost) (hs : Steps D (ofNat zero) st (ofNat (ilen D)) st2 c) (C : IList) (pos : Int) (hc : CodeAt C pos D) =>
+  steps_cast (steps_shift hc hs) (int_add_zero pos) (eq_refl (intAdd pos (ofNat (ilen D)))) (eq_refl c)
+
+# **Compiler correctness with exact cost preservation.**
+theorem compile_correct {s : Stmt} {st st2 : MSt} {c : Cost} (h : Eval s st st2 c) :
+    forall (C : IList) (pos : Int), CodeAt C pos (compile s) -> Steps C pos st (intAdd pos (ofNat (ilen (compile s)))) st2 c :=
+  h CC cc_basic cc_seq cc_ifz cc_ifnz cc_wz cc_wnz cc_asm
+
+# Whole-program form: the compiled image runs from pc 0 to its end.
+theorem compile_run {s : Stmt} {st st2 : MSt} {c : Cost} (h : Eval s st st2 c) :
+    Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c :=
+  steps_cast (compile_correct h (compile s) (ofNat zero) (codeAt_self (compile s))) (eq_refl (ofNat zero))
+    (@eq_congr Nat Int (add zero (ilen (compile s))) (ilen (compile s)) ofNat (nat_zero_add (ilen (compile s)))) (eq_refl c)
+
+# **The machine agrees with the source, exactly.**
+theorem machine_eq_source {s : Stmt} {st st2 st3 : MSt} {c c2 : Cost} (h : Eval s st st2 c)
+    (hm : Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st3 c2) : And (Eq MSt st3 st2) (Eq Cost c2 c) :=
+  steps_det (fetch_end (compile s)) hm (compile_run h)
+
+# **Source determinism** (Eval.det), via the machine.
+theorem eval_det {s : Stmt} {st st1 st2 : MSt} {c1 c2 : Cost} (h1 : Eval s st st1 c1) (h2 : Eval s st st2 c2) :
+    And (Eq MSt st1 st2) (Eq Cost c1 c2) :=
+  steps_det (fetch_end (compile s)) (compile_run h1) (compile_run h2)
+
+# **Separate compilation.**
+theorem link {s t : Stmt} {st st1 st2 : MSt} {c1 c2 : Cost} (h1 : Eval s st st1 c1) (h2 : Eval t st1 st2 c2) :
+    Steps (iapp (compile s) (compile t)) (ofNat zero) st (ofNat (ilen (iapp (compile s) (compile t)))) st2 (cadd c1 c2) :=
+  compile_run (eval_seq h1 h2)

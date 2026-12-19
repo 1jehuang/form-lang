@@ -1,17 +1,33 @@
 # Read back only tar.form's deterministic format. Caller supplies its validated
 # [8800] descriptors at 1000000 (sorted form-linux-x86_64/ paths, disjoint
-# from scratch). Gzip at 14300000, length [8802]. Ignore table on failure.
-# [8803] = 1 publishes data pointers into the fresh tar at 22700000.
-registers p q x y z a b c d stop out limit item count name size field end value sum base
+# from scratch). Packed gzip at 16600000, length [8802]. Ignore table on failure.
+# [8803] = 1 publishes data pointers into the fresh tar at 18840000.
+registers p q x y z a b c d stop out limit item count name size field end value sum base wire left
 
 [8803] = 0
 count = [8800]
 if count < 1 goto halt
 if count > 4096 goto halt
 if [8802] < 20 goto halt
-if [8802] > 8388608 goto halt
-p = 14300000
-stop = p + [8802] - 8
+if [8802] > 12582912 goto halt
+wire = 16600000
+left = [8802] - 8
+# Carry the bit and canonical-run state across windows. The lookahead
+# always includes eight bytes, so a trailer can start at any offset.
+window:
+p = 18200000
+stop = 524288
+if left > stop goto load
+stop = left
+load:
+left = left - stop
+[9995] = p
+[9996] = wire
+[9997] = stop + 8
+[9998] = 1
+[9999] = 6
+stop = p + stop
+if wire != 16600000 goto loaded
 if [p] != 31 goto halt
 if [p + 1] != 139 goto halt
 if [p + 2] != 8 goto halt
@@ -26,29 +42,29 @@ if x < 9 goto flags
 # previous answer and appending the parity difference. Row zero is identity.
 x = 0
 y = 0
-q = 14200000
+q = 16500000
 pairs:
-[14266000 + x] = q
-[14266001 + x] = q + 256
-[14266300 + x] = y
-[14266301 + x] = y
-[14266600 + x] = 0
-[14266601 + x] = 128
-[14200000 + x] = x
-[14200001 + x] = x + 1
+[16566000 + x] = q
+[16566001 + x] = q + 256
+[16566300 + x] = y
+[16566301 + x] = y
+[16566600 + x] = 0
+[16566601 + x] = 128
+[16500000 + x] = x
+[16500001 + x] = x + 1
 q = q + 512
 x = x + 2
 y = y + 1
 if x < 256 goto pairs
 x = 1
 row:
-q = [14266000 + [14266300 + x]]
-base = [14266000 + x]
+q = [16566000 + [16566300 + x]]
+base = [16566000 + x]
 y = 0
 column:
 z = [q + y]
 z = z + z
-if [14266600 + x] == 0 goto even
+if [16566600 + x] == 0 goto even
 [base] = z + 1
 [base + 1] = z
 goto advance
@@ -72,28 +88,28 @@ c = 0
 d = 0
 y = 8
 bit:
-z = [14266600 + a]
-a = [14266300 + a] + [14266600 + b]
-b = [14266300 + b] + [14266600 + c]
-c = [14266300 + c] + [14266600 + d]
-d = [14266300 + d]
+z = [16566600 + a]
+a = [16566300 + a] + [16566600 + b]
+b = [16566300 + b] + [16566600 + c]
+c = [16566300 + c] + [16566600 + d]
+d = [16566300 + d]
 if z == 0 goto shifted
-a = [[14266000 + 32] + a]
-b = [[14266000 + 131] + b]
-c = [[14266000 + 184] + c]
-d = [[14266000 + 237] + d]
+a = [[16566000 + 32] + a]
+b = [[16566000 + 131] + b]
+c = [[16566000 + 184] + c]
+d = [[16566000 + 237] + d]
 shifted:
 y = y - 1
 if y != 0 goto bit
-[14267000 + x] = [14266000 + a]
-[14267300 + x] = [14266000 + b]
-[14267600 + x] = [14266000 + c]
-[14267900 + x] = d
+[16567000 + x] = [16566000 + a]
+[16567300 + x] = [16566000 + b]
+[16567600 + x] = [16566000 + c]
+[16567900 + x] = d
 x = x + 1
 if x < 256 goto remainder
 
 p = p + 10
-out = 22700000
+out = 18840000
 a = 255
 b = 255
 c = 255
@@ -109,17 +125,21 @@ end = field
 value = 0
 read_bit:
 if limit != 0 goto available
-if p >= stop goto halt
+if p < stop goto loaded
+if left == 0 goto halt
+wire = wire + 65536
+goto window
+loaded:
 q = [p]
 if q > 255 goto halt
 p = p + 1
 limit = 8
 available:
 value = value + value
-if [14266600 + q] == 0 goto low
+if [16566600 + q] == 0 goto low
 value = value + 1
 low:
-q = [14266300 + q]
+q = [16566300 + q]
 limit = limit - 1
 end = end - 1
 if end != 0 goto read_bit
@@ -134,7 +154,7 @@ goto read_field
 prefix:
 if value == 0 goto finish
 if value > 8 goto longer
-if out == 22700000 goto halt
+if out == 18840000 goto halt
 if sum != 0 goto halt
 base = value + 2
 field = 5
@@ -159,7 +179,7 @@ y = value - 256
 # A short copy seals the run as if both residual literals were used.
 literal:
 base = 1
-if out == 22700000 goto fresh
+if out == 18840000 goto fresh
 if [out - 1] != y goto fresh
 if sum >= 2 goto halt
 sum = sum + 1
@@ -173,14 +193,14 @@ y = [out - 1]
 if base == 10 goto emit
 sum = 2
 emit:
-if out + base > 33185760 goto halt
+if out + base > 33520064 goto halt
 stream:
 [out] = y
-x = [[14266000 + a] + y]
-a = [[14267000 + x] + b]
-b = [[14267300 + x] + c]
-c = [[14267600 + x] + d]
-d = [14267900 + x]
+x = [[16566000 + a] + y]
+a = [[16567000 + x] + b]
+b = [[16567300 + x] + c]
+c = [[16567600 + x] + d]
+d = [16567900 + x]
 out = out + 1
 base = base - 1
 if base != 0 goto stream
@@ -188,6 +208,7 @@ goto symbol
 finish:
 if q != 0 goto halt
 if p != stop goto halt
+if left != 0 goto halt
 if [p] != 255 - a goto halt
 if [p + 1] != 255 - b goto halt
 if [p + 2] != 255 - c goto halt
@@ -211,11 +232,11 @@ high:
 y = y + y
 z = z - 1
 if z != 0 goto high
-if x + y != out - 22700000 goto halt
+if x + y != out - 18840000 goto halt
 
 # Every header starts on a record boundary. Reserve the two end records
 # before reading even the first name. Compare the full NUL-padded field.
-base = 22700000
+base = 18840000
 item = 1000000
 header:
 if base + 1536 > out goto halt

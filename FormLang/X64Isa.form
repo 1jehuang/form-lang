@@ -1,0 +1,153 @@
+import BinNat
+
+# Native-Nat port of FormLang/Cost.lean and FormLang/Isa.lean: a small ISA
+# with exact per-instruction costs, shared by the X86/X64 backend ports.
+# Registers and memory are `Nat -> Nat` (`Heap`), with `upd` and the `Basic`
+# and `SW` constructors of TsoModel (Lean's Tso uses the same `Isa.Basic`).
+
+# ---------------------------------------------------------------------------
+# Int, as Lean's `ofNat n | negSucc n`, with Lean's addition.
+def Int : Type := %type
+def ofNat : Nat -> Int := %ctor
+def negSucc : Nat -> Int := %ctor
+def intRec : forall (C : Int -> Type), (forall (n : Nat), C (ofNat n)) -> (forall (n : Nat), C (negSucc n)) -> forall (x : Int), C x := %rec
+def intInd : forall (C : Int -> Prop), (forall (n : Nat), C (ofNat n)) -> (forall (n : Nat), C (negSucc n)) -> forall (x : Int), C x := %rec
+def subNatNat : Nat -> Nat -> Int := fun (m n : Nat) => pick Int (isZero (natSub n m)) (ofNat (natSub m n)) (negSucc (pred (natSub n m)))
+def intAdd : Int -> Int -> Int := fun (x y : Int) =>
+  intRec (fun (z : Int) => Int)
+    (fun (a : Nat) => intRec (fun (z : Int) => Int) (fun (b : Nat) => ofNat (add a b)) (fun (b : Nat) => subNatNat a (succ b)) y)
+    (fun (a : Nat) => intRec (fun (z : Int) => Int) (fun (b : Nat) => subNatNat b (succ a)) (fun (b : Nat) => negSucc (succ (add a b))) y) x
+def ipos : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => n) (fun (n : Nat) => zero)
+def ineg : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => zero) (fun (n : Nat) => succ n)
+# `Int.toNat` and `0 <= x`.
+def toNat : Int -> Nat := ipos
+def nonneg : Int -> Bit := intRec (fun (z : Int) => Bit) (fun (n : Nat) => yes) (fun (n : Nat) => no)
+def ione : Int := ofNat one
+
+theorem int_eta : forall (x : Int), Eq Int x (subNatNat (ipos x) (ineg x)) :=
+  intInd (fun (x : Int) => Eq Int x (subNatNat (ipos x) (ineg x)))
+    (fun (n : Nat) => @eq_subst Nat zero (natSub zero n) (fun (z : Nat) => Eq Int (ofNat n) (pick Int (isZero z) (ofNat n) (negSucc (pred z))))
+      (@eq_symm Nat (natSub zero n) zero (sub_zero_left n)) (eq_refl (ofNat n)))
+    (fun (n : Nat) => eq_refl (negSucc n))
+theorem sub_shift (a b : Nat) : forall (k : Nat), Eq Int (subNatNat (add a k) (add b k)) (subNatNat a b) :=
+  fun (k : Nat) =>
+    @eq_subst Nat (natSub a b) (natSub (add a k) (add b k)) (fun (z : Nat) => Eq Int (pick Int (isZero (natSub (add b k) (add a k))) (ofNat z) (negSucc (pred (natSub (add b k) (add a k))))) (subNatNat a b))
+      (@eq_symm Nat (natSub (add a k) (add b k)) (natSub a b) (sub_add_cancel k a b))
+      (@eq_subst Nat (natSub b a) (natSub (add b k) (add a k)) (fun (z : Nat) => Eq Int (pick Int (isZero z) (ofNat (natSub a b)) (negSucc (pred z))) (subNatNat a b))
+        (@eq_symm Nat (natSub (add b k) (add a k)) (natSub b a) (sub_add_cancel k b a)) (eq_refl (subNatNat a b)))
+theorem sub_eq (a b c d : Nat) (e : Eq Nat (add a d) (add b c)) : Eq Int (subNatNat a b) (subNatNat c d) :=
+  @eq_trans Int (subNatNat a b) (subNatNat (add a d) (add b d)) (subNatNat c d)
+    (@eq_symm Int (subNatNat (add a d) (add b d)) (subNatNat a b) (sub_shift a b d))
+    (@eq_subst Nat (add b c) (add a d) (fun (z : Nat) => Eq Int (subNatNat z (add b d)) (subNatNat c d)) (@eq_symm Nat (add a d) (add b c) e)
+      (@eq_subst Nat (add c b) (add b c) (fun (z : Nat) => Eq Int (subNatNat z (add b d)) (subNatNat c d)) (nat_add_comm c b)
+        (@eq_subst Nat (add d b) (add b d) (fun (z : Nat) => Eq Int (subNatNat (add c b) z) (subNatNat c d)) (nat_add_comm d b) (sub_shift c d b))))
+
+theorem add_norm (x y : Int) : Eq Int (intAdd x y) (subNatNat (add (ipos x) (ipos y)) (add (ineg x) (ineg y))) :=
+  intInd (fun (x : Int) => Eq Int (intAdd x y) (subNatNat (add (ipos x) (ipos y)) (add (ineg x) (ineg y))))
+    (fun (a : Nat) => intInd (fun (y : Int) => Eq Int (intAdd (ofNat a) y) (subNatNat (add a (ipos y)) (add zero (ineg y))))
+      (fun (b : Nat) => @eq_subst Nat zero (natSub zero (add a b)) (fun (z : Nat) => Eq Int (ofNat (add a b)) (pick Int (isZero z) (ofNat (add a b)) (negSucc (pred z))))
+        (@eq_symm Nat (natSub zero (add a b)) zero (sub_zero_left (add a b))) (eq_refl (ofNat (add a b))))
+      (fun (b : Nat) => @eq_subst Nat (succ b) (add zero (succ b)) (fun (z : Nat) => Eq Int (subNatNat a (succ b)) (subNatNat a z))
+        (@eq_symm Nat (add zero (succ b)) (succ b) (nat_zero_add (succ b))) (eq_refl (subNatNat a (succ b))))
+      y)
+    (fun (a : Nat) => intInd (fun (y : Int) => Eq Int (intAdd (negSucc a) y) (subNatNat (add zero (ipos y)) (add (succ a) (ineg y))))
+      (fun (b : Nat) => @eq_subst Nat b (add zero b) (fun (z : Nat) => Eq Int (subNatNat b (succ a)) (subNatNat z (succ a)))
+        (@eq_symm Nat (add zero b) b (nat_zero_add b)) (eq_refl (subNatNat b (succ a))))
+      (fun (b : Nat) => @eq_subst Nat (succ (add a b)) (add (succ a) b) (fun (z : Nat) => Eq Int (negSucc (succ (add a b))) (subNatNat zero (succ z)))
+        (@eq_symm Nat (add (succ a) b) (succ (add a b)) (nat_succ_add a b)) (eq_refl (negSucc (succ (add a b)))))
+      y) x
+
+theorem sn_ge (b k : Nat) : Eq Int (subNatNat (add b k) b) (ofNat k) :=
+  @eq_subst Nat zero (natSub b (add b k)) (fun (z : Nat) => Eq Int (pick Int (isZero z) (ofNat (natSub (add b k) b)) (negSucc (pred z))) (ofNat k))
+    (@eq_symm Nat (natSub b (add b k)) zero (sub_le_zero b k))
+    (@eq_congr Nat Int (natSub (add b k) b) k ofNat (add_sub_left b k))
+theorem sn_lt (a j : Nat) : Eq Int (subNatNat a (add a (succ j))) (negSucc j) :=
+  @eq_subst Nat (succ j) (natSub (add a (succ j)) a) (fun (z : Nat) => Eq Int (pick Int (isZero z) (ofNat (natSub a (add a (succ j)))) (negSucc (pred z))) (negSucc j))
+    (@eq_symm Nat (natSub (add a (succ j)) a) (succ j) (add_sub_left a (succ j))) (eq_refl (negSucc j))
+
+def PN : Nat -> Nat -> Prop := fun (a b : Nat) => Eq Nat (add a (ineg (subNatNat a b))) (add b (ipos (subNatNat a b)))
+theorem pn (a b : Nat) : PN a b :=
+  dich a b (PN a b)
+    (fun (l : Ex Nat (fun (k : Nat) => Eq Nat b (add a k))) => l (PN a b) (fun (k : Nat) (e : Eq Nat b (add a k)) =>
+      @eq_subst Nat (add a k) b (fun (z : Nat) => PN a z) (@eq_symm Nat b (add a k) e)
+        (natInd (fun (k : Nat) => PN a (add a k))
+          (@eq_subst Int (ofNat zero) (subNatNat a a) (fun (s : Int) => Eq Nat (add a (ineg s)) (add a (ipos s)))
+            (@eq_symm Int (subNatNat (add a zero) a) (ofNat zero) (sn_ge a zero)) (eq_refl a))
+          (fun (j : Nat) (u : PN a (add a j)) =>
+            @eq_subst Int (negSucc j) (subNatNat a (add a (succ j))) (fun (s : Int) => Eq Nat (add a (ineg s)) (add (add a (succ j)) (ipos s)))
+              (@eq_symm Int (subNatNat a (add a (succ j))) (negSucc j) (sn_lt a j)) (eq_refl (add a (succ j))))
+          k)))
+    (fun (r : Ex Nat (fun (k : Nat) => Eq Nat a (add b (succ k)))) => r (PN a b) (fun (k : Nat) (e : Eq Nat a (add b (succ k))) =>
+      @eq_subst Nat (add b (succ k)) a (fun (z : Nat) => PN z b) (@eq_symm Nat a (add b (succ k)) e)
+        (@eq_subst Int (ofNat (succ k)) (subNatNat (add b (succ k)) b) (fun (s : Int) => Eq Nat (add (add b (succ k)) (ineg s)) (add b (ipos s)))
+          (@eq_symm Int (subNatNat (add b (succ k)) b) (ofNat (succ k)) (sn_ge b (succ k))) (eq_refl (add b (succ k))))))
+
+theorem add4 (p q r s : Nat) : Eq Nat (add (add p q) (add r s)) (add (add p r) (add q s)) :=
+  @eq_trans Nat (add (add p q) (add r s)) (add p (add q (add r s))) (add (add p r) (add q s)) (nat_add_assoc p q (add r s))
+    (@eq_trans Nat (add p (add q (add r s))) (add p (add r (add q s))) (add (add p r) (add q s))
+      (@eq_congr Nat Nat (add q (add r s)) (add r (add q s)) (add p)
+        (@eq_trans Nat (add q (add r s)) (add (add q r) s) (add r (add q s)) (@eq_symm Nat (add (add q r) s) (add q (add r s)) (nat_add_assoc q r s))
+          (@eq_trans Nat (add (add q r) s) (add (add r q) s) (add r (add q s)) (@eq_congr Nat Nat (add q r) (add r q) (fun (z : Nat) => add z s) (nat_add_comm q r))
+            (nat_add_assoc r q s))))
+      (@eq_symm Nat (add (add p r) (add q s)) (add p (add r (add q s))) (nat_add_assoc p r (add q s))))
+
+theorem add_sub (a b c d : Nat) : Eq Int (intAdd (subNatNat a b) (subNatNat c d)) (subNatNat (add a c) (add b d)) :=
+  @eq_trans Int (intAdd (subNatNat a b) (subNatNat c d))
+    (subNatNat (add (ipos (subNatNat a b)) (ipos (subNatNat c d))) (add (ineg (subNatNat a b)) (ineg (subNatNat c d)))) (subNatNat (add a c) (add b d))
+    (add_norm (subNatNat a b) (subNatNat c d))
+    (sub_eq (add (ipos (subNatNat a b)) (ipos (subNatNat c d))) (add (ineg (subNatNat a b)) (ineg (subNatNat c d))) (add a c) (add b d)
+      (@eq_trans Nat (add (add (ipos (subNatNat a b)) (ipos (subNatNat c d))) (add b d))
+        (add (add (ipos (subNatNat a b)) b) (add (ipos (subNatNat c d)) d)) (add (add (ineg (subNatNat a b)) (ineg (subNatNat c d))) (add a c))
+        (add4 (ipos (subNatNat a b)) (ipos (subNatNat c d)) b d)
+        (@eq_trans Nat (add (add (ipos (subNatNat a b)) b) (add (ipos (subNatNat c d)) d)) (add (add a (ineg (subNatNat a b))) (add c (ineg (subNatNat c d))))
+          (add (add (ineg (subNatNat a b)) (ineg (subNatNat c d))) (add a c))
+          (@eq_subst Nat (add b (ipos (subNatNat a b))) (add (ipos (subNatNat a b)) b)
+            (fun (z : Nat) => Eq Nat (add z (add (ipos (subNatNat c d)) d)) (add (add a (ineg (subNatNat a b))) (add c (ineg (subNatNat c d)))))
+            (nat_add_comm b (ipos (subNatNat a b)))
+            (@eq_subst Nat (add d (ipos (subNatNat c d))) (add (ipos (subNatNat c d)) d)
+              (fun (z : Nat) => Eq Nat (add (add b (ipos (subNatNat a b))) z) (add (add a (ineg (subNatNat a b))) (add c (ineg (subNatNat c d)))))
+              (nat_add_comm d (ipos (subNatNat c d)))
+              (@eq_subst Nat (add a (ineg (subNatNat a b))) (add b (ipos (subNatNat a b)))
+                (fun (z : Nat) => Eq Nat (add z (add d (ipos (subNatNat c d)))) (add (add a (ineg (subNatNat a b))) (add c (ineg (subNatNat c d)))))
+                (pn a b)
+                (@eq_subst Nat (add c (ineg (subNatNat c d))) (add d (ipos (subNatNat c d)))
+                  (fun (z : Nat) => Eq Nat (add (add a (ineg (subNatNat a b))) z) (add (add a (ineg (subNatNat a b))) (add c (ineg (subNatNat c d)))))
+                  (pn c d) (eq_refl (add (add a (ineg (subNatNat a b))) (add c (ineg (subNatNat c d)))))))))
+          (@eq_trans Nat (add (add a (ineg (subNatNat a b))) (add c (ineg (subNatNat c d)))) (add (add a c) (add (ineg (subNatNat a b)) (ineg (subNatNat c d))))
+            (add (add (ineg (subNatNat a b)) (ineg (subNatNat c d))) (add a c))
+            (add4 a (ineg (subNatNat a b)) c (ineg (subNatNat c d)))
+            (nat_add_comm (add a c) (add (ineg (subNatNat a b)) (ineg (subNatNat c d))))))))
+
+theorem int_add_assoc (x y z : Int) : Eq Int (intAdd (intAdd x y) z) (intAdd x (intAdd y z)) :=
+  @eq_trans Int (intAdd (intAdd x y) z) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))) (intAdd x (intAdd y z))
+    (@eq_subst Int (subNatNat (add (ipos x) (ipos y)) (add (ineg x) (ineg y))) (intAdd x y)
+      (fun (w : Int) => Eq Int (intAdd w z) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))))
+      (@eq_symm Int (intAdd x y) (subNatNat (add (ipos x) (ipos y)) (add (ineg x) (ineg y))) (add_norm x y))
+      (@eq_subst Int (subNatNat (ipos z) (ineg z)) z
+        (fun (w : Int) => Eq Int (intAdd (subNatNat (add (ipos x) (ipos y)) (add (ineg x) (ineg y))) w) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))))
+        (@eq_symm Int z (subNatNat (ipos z) (ineg z)) (int_eta z))
+        (add_sub (add (ipos x) (ipos y)) (add (ineg x) (ineg y)) (ipos z) (ineg z))))
+    (@eq_symm Int (intAdd x (intAdd y z)) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z)))
+      (@eq_subst Int (subNatNat (add (ipos y) (ipos z)) (add (ineg y) (ineg z))) (intAdd y z)
+        (fun (w : Int) => Eq Int (intAdd x w) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))))
+        (@eq_symm Int (intAdd y z) (subNatNat (add (ipos y) (ipos z)) (add (ineg y) (ineg z))) (add_norm y z))
+        (@eq_subst Int (subNatNat (ipos x) (ineg x)) x
+          (fun (w : Int) => Eq Int (intAdd w (subNatNat (add (ipos y) (ipos z)) (add (ineg y) (ineg z)))) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))))
+          (@eq_symm Int x (subNatNat (ipos x) (ineg x)) (int_eta x))
+          (@eq_trans Int (intAdd (subNatNat (ipos x) (ineg x)) (subNatNat (add (ipos y) (ipos z)) (add (ineg y) (ineg z))))
+            (subNatNat (add (ipos x) (add (ipos y) (ipos z))) (add (ineg x) (add (ineg y) (ineg z))))
+            (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z)))
+            (add_sub (ipos x) (ineg x) (add (ipos y) (ipos z)) (add (ineg y) (ineg z)))
+            (@eq_subst Nat (add (add (ipos x) (ipos y)) (ipos z)) (add (ipos x) (add (ipos y) (ipos z)))
+              (fun (u : Nat) => Eq Int (subNatNat u (add (ineg x) (add (ineg y) (ineg z)))) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))))
+              (nat_add_assoc (ipos x) (ipos y) (ipos z))
+              (@eq_subst Nat (add (add (ineg x) (ineg y)) (ineg z)) (add (ineg x) (add (ineg y) (ineg z)))
+                (fun (u : Nat) => Eq Int (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) u) (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))))
+                (nat_add_assoc (ineg x) (ineg y) (ineg z))
+                (eq_refl (subNatNat (add (add (ipos x) (ipos y)) (ipos z)) (add (add (ineg x) (ineg y)) (ineg z))))))))))
+
+theorem int_add_comm (x y : Int) : Eq Int (intAdd x y) (intAdd y x) :=
+  @eq_trans Int (intAdd x y) (subNatNat (add (ipos x) (ipos y)) (add (ineg x) (ineg y))) (intAdd y x) (add_norm x y)
+    (@eq_subst Nat (add (ipos y) (ipos x)) (add (ipos x) (ipos y)) (fun (u : Nat) => Eq Int (subNatNat u (add (ineg x) (ineg y))) (intAdd y x)) (nat_add_comm (ipos y) (ipos x))
+      (@eq_subst Nat (add (ineg y) (ineg x)) (add (ineg x) (ineg y)) (fun (u : Nat) => Eq Int (subNatNat (add (ipos y) (ipos x)) u) (intAdd y x)) (nat_add_comm (ineg y) (ineg x))
+        (@eq_symm Int (intAdd y x) (subNatNat (add (ipos y) (ipos x)) (add (ineg y) (ineg x))) (add_norm y x))))

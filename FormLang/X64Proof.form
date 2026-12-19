@@ -1,0 +1,684 @@
+import X64ProofA
+
+# Port of FormLang/Backend/X64Proof.lean, part 2 (sub-word cases and the
+# compiler theorem). Part 1 is X64ProofA.form (split for the 128 KiB source
+# limit); its header lists the restatements.
+# ---------------------------------------------------------------------------
+# Sub-word accesses: alignment arithmetic (Lean kbase_mod, sw_in, getB_lt).
+def swInd : forall (C : SW -> Prop), C b1 -> C b2 -> C b4 -> forall (k : SW), C k := %rec
+theorem mul8_add (a b : Nat) : Eq Nat (mul u8 (add a b)) (add (mul u8 a) (mul u8 b)) :=
+  @eq_trans Nat (mul u8 (add a b)) (mul (add a b) u8) (add (mul u8 a) (mul u8 b)) (mul_comm u8 (add a b))
+    (@eq_trans Nat (mul (add a b) u8) (add (mul a u8) (mul b u8)) (add (mul u8 a) (mul u8 b)) (add_mul_r u8 b a)
+      (add_eq2 (mul a u8) (mul u8 a) (mul b u8) (mul u8 b) (mul_comm a u8) (mul_comm b u8)))
+theorem lt_add8 (x : Nat) : Lt x (add x u8) := le_add_r x u7
+theorem le_cancel8 (c m : Nat) (h : Le (mul u8 c) (mul u8 m)) : Le c m :=
+  lt_or_le m c (Le c m)
+    (fun (l : Lt m c) => not_lt_le (mul u8 m) (mul u8 c)
+      (le_trans (succ (mul u8 m)) (add (mul u8 m) u8) (mul u8 c) (lt_add8 (mul u8 m)) (mul_mono_l u8 (succ m) c l)) h (Le c m))
+    (fun (l : Le c m) => l)
+# (8g + 8w) - 8c = 8 (g + w - c) once 8c <= 8g + 8w.
+theorem d8 (X g w c : Nat) (hX : Eq Nat X (mul u8 (add g w))) (hle : Le (mul u8 c) X) :
+    Eq Nat (natSub X (mul u8 c)) (mul u8 (natSub (add g w) c)) :=
+  le_sub_of_add (mul u8 (natSub (add g w) c)) X (mul u8 c)
+    (@eq_trans Nat (add (mul u8 (natSub (add g w) c)) (mul u8 c)) (mul u8 (add (natSub (add g w) c) c)) X
+      (@eq_symm Nat (mul u8 (add (natSub (add g w) c) c)) (add (mul u8 (natSub (add g w) c)) (mul u8 c)) (mul8_add (natSub (add g w) c) c))
+      (@eq_trans Nat (mul u8 (add (natSub (add g w) c) c)) (mul u8 (add g w)) X
+        (@eq_congr Nat Nat (add (natSub (add g w) c) c) (add g w) (fun (z : Nat) => mul u8 z)
+          (sub_add_le c (add g w) (le_cancel8 c (add g w) (@eq_subst Nat X (mul u8 (add g w)) (fun (z : Nat) => Le (mul u8 c) z) hX hle))))
+        (@eq_symm Nat X (mul u8 (add g w)) hX)))
+theorem pow2_pos : forall (d : Nat), Le one (pow2 d) :=
+  natInd (fun (d : Nat) => Le one (pow2 d)) (le_refl one)
+    (fun (d : Nat) (ih : Le one (pow2 d)) => le_trans one (pow2 d) (add (pow2 d) (pow2 d)) ih (le_add_r (pow2 d) (pow2 d)))
+theorem pow2_mono (a b : Nat) (h : Le a b) : Le (pow2 a) (pow2 b) :=
+  @eq_subst Nat (add a (natSub b a)) b (fun (z : Nat) => Le (pow2 a) (pow2 z)) (@eq_symm Nat b (add a (natSub b a)) (le_diff a b h))
+    (@eq_subst Nat (mul (pow2 a) (pow2 (natSub b a))) (pow2 (add a (natSub b a))) (fun (z : Nat) => Le (pow2 a) z)
+      (@eq_symm Nat (pow2 (add a (natSub b a))) (mul (pow2 a) (pow2 (natSub b a))) (pow2_add a (natSub b a)))
+      (@eq_subst Nat (add zero (pow2 a)) (pow2 a) (fun (z : Nat) => Le z (mul (pow2 a) (pow2 (natSub b a)))) (zero_add (pow2 a))
+        (mul_mono_l (pow2 a) one (pow2 (natSub b a)) (pow2_pos (natSub b a)))))
+def n4 : N := n0 (n0 (n1 nz))
+def SwFit : SW -> Prop := fun (k : SW) => Le (val (swBy k)) (val n4)
+theorem sw_fit4 : forall (k : SW), SwFit k :=
+  swInd SwFit (fun (P : Bit -> Prop) (x : P yes) => x) (fun (P : Bit -> Prop) (x : P yes) => x) (fun (P : Bit -> Prop) (x : P yes) => x)
+theorem sw_fit (k : SW) : Le (o8 (val (swBy k))) u64 :=
+  le_trans (o8 (val (swBy k))) (mul (val n4) u8) u64 (mul_le_mul_r u8 (val (swBy k)) (val n4) (sw_fit4 k))
+    (@eq_subst Nat u32 (mul (val n4) u8) (fun (z : Nat) => Le z u64) (eq_refl u32) (le_add_r u32 u32))
+# Lean getB_lt: a loaded sub-word fits a word.
+theorem gB_lt {wb : Nat} (hwb : Eq Nat wb u64) (w o : N) (k : SW) : Lt (val (gB w o (swBy k))) (pow2 wb) :=
+  le_trans (succ (val (gB w o (swBy k)))) (pow2 (o8 (val (swBy k)))) (pow2 wb)
+    (below_lt (val (gB w o (swBy k))) (pow2 (o8 (val (swBy k)))) (lowK_below (o8 (val (swBy k))) (shrK (o8 (val o)) w)))
+    (pow2_mono (o8 (val (swBy k))) wb (@eq_subst Nat u64 wb (fun (z : Nat) => Le (o8 (val (swBy k))) z) (@eq_symm Nat wb u64 hwb) (sw_fit k)))
+theorem gB_resp (w1 w2 o1 o2 k : N) (ew : Eq Nat (val w1) (val w2)) (eo : Eq Nat (val o1) (val o2)) : Eq Nat (val (gB w1 o1 k)) (val (gB w2 o2 k)) :=
+  @eq_subst Nat (val o1) (val o2) (fun (z : Nat) => Eq Nat (val (gB w1 o1 k)) (val (lowK (o8 (val k)) (shrK (o8 z) w2)))) eo
+    (lowK_resp (o8 (val k)) (shrK (o8 (val o1)) w1) (shrK (o8 (val o1)) w2) (shrK_resp (o8 (val o1)) w1 w2 ew))
+
+# Lean kbase_mod/omega for sub-word addresses: with gp = 8g, kb = 8c and
+# x = lo + 8h, the direct-map address gp + x - kb has offset lo and cell 8(g+h-c).
+theorem pa_arith (g h c lo : Nat) (hle : Le (mul u8 c) (add (mul u8 g) (mul u8 h))) :
+    Eq Nat (natSub (add (mul u8 g) (add lo (mul u8 h))) (mul u8 c)) (add lo (mul u8 (natSub (add g h) c))) :=
+  le_sub_of_add (add lo (mul u8 (natSub (add g h) c))) (add (mul u8 g) (add lo (mul u8 h))) (mul u8 c)
+    (@eq_trans Nat (add (add lo (mul u8 (natSub (add g h) c))) (mul u8 c)) (add lo (add (mul u8 (natSub (add g h) c)) (mul u8 c))) (add (mul u8 g) (add lo (mul u8 h)))
+      (add_assoc lo (mul u8 (natSub (add g h) c)) (mul u8 c))
+      (@eq_trans Nat (add lo (add (mul u8 (natSub (add g h) c)) (mul u8 c))) (add lo (mul u8 (add (natSub (add g h) c) c))) (add (mul u8 g) (add lo (mul u8 h)))
+        (@eq_congr Nat Nat (add (mul u8 (natSub (add g h) c)) (mul u8 c)) (mul u8 (add (natSub (add g h) c) c)) (fun (z : Nat) => add lo z)
+          (@eq_symm Nat (mul u8 (add (natSub (add g h) c) c)) (add (mul u8 (natSub (add g h) c)) (mul u8 c)) (mul8_add (natSub (add g h) c) c)))
+        (@eq_trans Nat (add lo (mul u8 (add (natSub (add g h) c) c))) (add lo (mul u8 (add g h))) (add (mul u8 g) (add lo (mul u8 h)))
+          (@eq_congr Nat Nat (add (natSub (add g h) c) c) (add g h) (fun (z : Nat) => add lo (mul u8 z))
+            (sub_add_le c (add g h) (le_cancel8 c (add g h)
+              (@eq_subst Nat (add (mul u8 g) (mul u8 h)) (mul u8 (add g h)) (fun (z : Nat) => Le (mul u8 c) z)
+                (@eq_symm Nat (mul u8 (add g h)) (add (mul u8 g) (mul u8 h)) (mul8_add g h)) hle))))
+          (@eq_trans Nat (add lo (mul u8 (add g h))) (add lo (add (mul u8 g) (mul u8 h))) (add (mul u8 g) (add lo (mul u8 h)))
+            (@eq_congr Nat Nat (mul u8 (add g h)) (add (mul u8 g) (mul u8 h)) (fun (z : Nat) => add lo z) (mul8_add g h))
+            (@eq_trans Nat (add lo (add (mul u8 g) (mul u8 h))) (add (add lo (mul u8 g)) (mul u8 h)) (add (mul u8 g) (add lo (mul u8 h)))
+              (@eq_symm Nat (add (add lo (mul u8 g)) (mul u8 h)) (add lo (add (mul u8 g) (mul u8 h))) (add_assoc lo (mul u8 g) (mul u8 h)))
+              (@eq_trans Nat (add (add lo (mul u8 g)) (mul u8 h)) (add (add (mul u8 g) lo) (mul u8 h)) (add (mul u8 g) (add lo (mul u8 h)))
+                (@eq_congr Nat Nat (add lo (mul u8 g)) (add (mul u8 g) lo) (fun (z : Nat) => add z (mul u8 h)) (add_comm lo (mul u8 g)))
+                (add_assoc (mul u8 g) lo (mul u8 h))))))))
+def PaD : Nat -> N -> Nat -> Nat := fun (g : Nat) (x : N) (c : Nat) => natSub (add g (wq x)) c
+theorem pa_val (pa x : N) (g c : Nat)
+    (hp : Eq Nat (val pa) (natSub (add (mul u8 g) (val x)) (mul u8 c))) (hle : Le (mul u8 c) (add (mul u8 g) (mul u8 (wq x)))) :
+    Eq Nat (val pa) (add (val (lowK u3 x)) (mul u8 (PaD g x c))) :=
+  @eq_trans Nat (val pa) (natSub (add (mul u8 g) (val x)) (mul u8 c)) (add (val (lowK u3 x)) (mul u8 (PaD g x c))) hp
+    (@eq_subst Nat (add (val (lowK u3 x)) (mul (pow2 u3) (val (shrK u3 x)))) (val x)
+      (fun (z : Nat) => Eq Nat (natSub (add (mul u8 g) z) (mul u8 c)) (add (val (lowK u3 x)) (mul u8 (PaD g x c))))
+      (@eq_symm Nat (val x) (add (val (lowK u3 x)) (mul (pow2 u3) (val (shrK u3 x)))) (split_sound u3 x))
+      (pa_arith g (wq x) c (val (lowK u3 x)) hle))
+theorem pa_low (pa x : N) (g c : Nat)
+    (hp : Eq Nat (val pa) (natSub (add (mul u8 g) (val x)) (mul u8 c))) (hle : Le (mul u8 c) (add (mul u8 g) (mul u8 (wq x)))) :
+    Eq Nat (val (lowK u3 pa)) (val (lowK u3 x)) :=
+  lowK_eq u3 pa (val (lowK u3 x)) (PaD g x c) (below_lt (val (lowK u3 x)) (pow2 u3) (lowK_below u3 x)) (pa_val pa x g c hp hle)
+theorem sub_add_self (a b : Nat) : Eq Nat (natSub (add a b) a) b := le_sub_of_add b (add a b) a (add_comm b a)
+theorem pa_cell (pa x : N) (g c : Nat)
+    (hp : Eq Nat (val pa) (natSub (add (mul u8 g) (val x)) (mul u8 c))) (hle : Le (mul u8 c) (add (mul u8 g) (mul u8 (wq x)))) :
+    Eq Nat (val (cell pa)) (natSub (add (mul u8 g) (mul u8 (wq x))) (mul u8 c)) :=
+  @eq_trans Nat (val (cell pa)) (natSub (val pa) (val (lowK u3 pa))) (natSub (add (mul u8 g) (mul u8 (wq x))) (mul u8 c)) (nsub_sound pa (lowK u3 pa))
+    (@eq_subst Nat (val (lowK u3 x)) (val (lowK u3 pa)) (fun (z : Nat) => Eq Nat (natSub (val pa) z) (natSub (add (mul u8 g) (mul u8 (wq x))) (mul u8 c)))
+      (@eq_symm Nat (val (lowK u3 pa)) (val (lowK u3 x)) (pa_low pa x g c hp hle))
+      (@eq_subst Nat (add (val (lowK u3 x)) (mul u8 (PaD g x c))) (val pa) (fun (z : Nat) => Eq Nat (natSub z (val (lowK u3 x))) (natSub (add (mul u8 g) (mul u8 (wq x))) (mul u8 c)))
+        (@eq_symm Nat (val pa) (add (val (lowK u3 x)) (mul u8 (PaD g x c))) (pa_val pa x g c hp hle))
+        (@eq_trans Nat (natSub (add (val (lowK u3 x)) (mul u8 (PaD g x c))) (val (lowK u3 x))) (mul u8 (PaD g x c)) (natSub (add (mul u8 g) (mul u8 (wq x))) (mul u8 c))
+          (sub_add_self (val (lowK u3 x)) (mul u8 (PaD g x c)))
+          (@eq_symm Nat (natSub (add (mul u8 g) (mul u8 (wq x))) (mul u8 c)) (mul u8 (PaD g x c))
+            (d8 (add (mul u8 g) (mul u8 (wq x))) g (wq x) c (@eq_symm Nat (mul u8 (add g (wq x))) (add (mul u8 g) (mul u8 (wq x))) (mul8_add g (wq x))) hle)))))
+
+# gp, kb given as multiples of 8 (Lean `hg` and kbase_mod).
+def PaG : Nat -> Nat -> N -> N -> Prop := fun (gp kv : Nat) (pa x : N) =>
+  Eq Nat (val pa) (natSub (add gp (val x)) kv) -> Le kv (gaddr gp (wq x)) ->
+    And (Eq Nat (val (lowK u3 pa)) (val (lowK u3 x))) (Eq Nat (val (cell pa)) (natSub (gaddr gp (wq x)) kv))
+theorem pa_facts (pa x : N) (gp kv g c : Nat) (hg : Eq Nat gp (mul u8 g)) (hc : Eq Nat kv (mul u8 c)) : PaG gp kv pa x :=
+  @eq_subst Nat (mul u8 g) gp (fun (z : Nat) => PaG z kv pa x) (@eq_symm Nat gp (mul u8 g) hg)
+    (@eq_subst Nat (mul u8 c) kv (fun (z : Nat) => PaG (mul u8 g) z pa x) (@eq_symm Nat kv (mul u8 c) hc)
+      (fun (hp : Eq Nat (val pa) (natSub (add (mul u8 g) (val x)) (mul u8 c))) (hle : Le (mul u8 c) (add (mul u8 g) (mul u8 (wq x)))) =>
+        @and_intro (Eq Nat (val (lowK u3 pa)) (val (lowK u3 x))) (Eq Nat (val (cell pa)) (natSub (add (mul u8 g) (mul u8 (wq x))) (mul u8 c)))
+          (pa_low pa x g c hp hle) (pa_cell pa x g c hp hle)))
+theorem wq_le (x : N) : Le (mul u8 (wq x)) (val x) :=
+  @eq_subst Nat (add (val (lowK u3 x)) (mul (pow2 u3) (val (shrK u3 x)))) (val x) (fun (z : Nat) => Le (mul u8 (wq x)) z)
+    (@eq_symm Nat (val x) (add (val (lowK u3 x)) (mul (pow2 u3) (val (shrK u3 x)))) (split_sound u3 x))
+    (le_add_l (val (lowK u3 x)) (mul u8 (wq x)))
+
+# `lea T, [GP + qa]` (Lean x86_add on T).
+def laT : XSt -> N -> XSt := fun (t : XSt) (qa : N) => xset t T (nadd (xr t GP) (xr t qa))
+theorem la_val {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N}
+    (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) : Eq Nat (val (xr (laT t qa) T)) (add gp (val (iregs s ra))) :=
+  @eq_trans Nat (val (xr (laT t qa) T)) (val (nadd (xr t GP) (xr t qa))) (add gp (val (iregs s ra)))
+    (@eq_congr N Nat (xr (laT t qa) T) (nadd (xr t GP) (xr t qa)) val (set_same t T (nadd (xr t GP) (xr t qa)) T t_t))
+    (@eq_trans Nat (val (nadd (xr t GP) (xr t qa))) (add (val (xr t GP)) (val (xr t qa))) (add gp (val (iregs s ra)))
+      (nadd_sound (xr t GP) (xr t qa))
+      (add_eq2 (val (xr t GP)) gp (val (xr t qa)) (val (iregs s ra)) (r_gp hR) (r_reg hR ra qa ha)))
+theorem la_rel {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {qa : N}
+    (hR : Rel wb kb gp sp F m0 s t) : Rel wb kb gp sp F m0 s (laT t qa) :=
+  @rel_congr wb kb gp sp F m0 s t (laT t qa) hR
+    (fun (q : N) (hu : NB q U) (ht : NB q T) => @eq_congr N Nat (xr (laT t qa) q) (xr t q) val (set_other t T (nadd (xr t GP) (xr t qa)) q ht))
+    (eq_refl (mmem (xm t))) (eq_refl (cpl (xm t)))
+theorem la_le {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N}
+    (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hw : Win wb kb gp F (wq (iregs s ra))) : Le (val kb) (val (xr (laT t qa) T)) :=
+  @eq_subst Nat (add gp (val (iregs s ra))) (val (xr (laT t qa) T)) (fun (z : Nat) => Le (val kb) z)
+    (@eq_symm Nat (val (xr (laT t qa) T)) (add gp (val (iregs s ra))) (@la_val wb kb gp sp F m0 s t ra qa hR ha))
+    (le_trans (val kb) (gaddr gp (wq (iregs s ra))) (add gp (val (iregs s ra))) (@win_le wb kb gp F (wq (iregs s ra)) hw)
+      (add_le_add gp gp (mul u8 (wq (iregs s ra))) (val (iregs s ra)) (le_refl gp) (wq_le (iregs s ra))))
+def laPa : XSt -> N -> N := fun (t : XSt) (qa : N) => xsub (xr (laT t qa) T) KBASE
+theorem la_pa {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N}
+    (hK : Eq N kb KBASE) (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hw : Win wb kb gp F (wq (iregs s ra))) :
+    Eq Nat (val (laPa t qa)) (natSub (add gp (val (iregs s ra))) (val kb)) :=
+  @eq_subst Nat (val (xr (laT t qa) T)) (add gp (val (iregs s ra))) (fun (z : Nat) => Eq Nat (val (laPa t qa)) (natSub z (val kb)))
+    (@la_val wb kb gp sp F m0 s t ra qa hR ha) (@kb_sub kb (xr (laT t qa) T) hK (@la_le wb kb gp sp F m0 s t ra qa hR ha hw))
+theorem swin_w {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {k : SW} {x : N} (h : SubWin wb kb gp F k x) : Win wb kb gp F (wq x) :=
+  @and_left (Win wb kb gp F (wq x)) (And (Eq Nat (val (lowK (swLg k) x)) zero) (Ex Nat (fun (g : Nat) => Eq Nat gp (mul u8 g)))) h
+theorem swin_g {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {k : SW} {x : N} (h : SubWin wb kb gp F k x) : Ex Nat (fun (g : Nat) => Eq Nat gp (mul u8 g)) :=
+  @and_right (Eq Nat (val (lowK (swLg k) x)) zero) (Ex Nat (fun (g : Nat) => Eq Nat gp (mul u8 g)))
+    (@and_right (Win wb kb gp F (wq x)) (And (Eq Nat (val (lowK (swLg k) x)) zero) (Ex Nat (fun (g : Nat) => Eq Nat gp (mul u8 g)))) h)
+# Both direct-map facts for the sub-word address.
+theorem la_facts {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N} {c : Nat} {k : SW}
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hs : SubWin wb kb gp F k (iregs s ra)) :
+    And (Eq Nat (val (lowK u3 (laPa t qa))) (val (lowK u3 (iregs s ra)))) (Eq Nat (val (cell (laPa t qa))) (natSub (gaddr gp (wq (iregs s ra))) (val kb))) :=
+  @swin_g wb kb gp F k (iregs s ra) hs
+    (And (Eq Nat (val (lowK u3 (laPa t qa))) (val (lowK u3 (iregs s ra)))) (Eq Nat (val (cell (laPa t qa))) (natSub (gaddr gp (wq (iregs s ra))) (val kb))))
+    (fun (g : Nat) (hg : Eq Nat gp (mul u8 g)) =>
+      pa_facts (laPa t qa) (iregs s ra) gp (val kb) g c hg hc
+        (@la_pa wb kb gp sp F m0 s t ra qa hK hR ha (@swin_w wb kb gp F k (iregs s ra) hs))
+        (@win_le wb kb gp F (wq (iregs s ra)) (@swin_w wb kb gp F k (iregs s ra) hs)))
+
+# Lean sim_basic, `ldw` case. Safe = SubWin; `hc` is kbase_mod for kb.
+def ldV : XSt -> N -> SW -> N := fun (t : XSt) (qa : N) (k : SW) => gB (mmem (xm t) (cell (laPa t qa))) (lowK u3 (laPa t qa)) (swBy k)
+theorem ldw_post {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa qd : N} {k : SW}
+    (hK : Eq N kb KBASE) (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hw : Win wb kb gp F (wq (iregs s ra))) :
+    Eq XSt (subLd (swBy k) qd T (x86 (iaddr T GP qa) t)) (xset (laT t qa) qd (ldV t qa k)) :=
+  @eq_trans XSt (subLd (swBy k) qd T (x86 (iaddr T GP qa) t)) (subLd (swBy k) qd T (laT t qa)) (xset (laT t qa) qd (ldV t qa k))
+    (@eq_congr XSt XSt (x86 (iaddr T GP qa) t) (laT t qa) (subLd (swBy k) qd T) (x86_add T GP qa t))
+    (@subLd_dm (swBy k) qd T (laT t qa) (@kb_le kb (xr (laT t qa) T) hK (@la_le wb kb gp sp F m0 s t ra qa hR ha hw)) (r_sup (@la_rel wb kb gp sp F m0 s t qa hR)))
+theorem ldV_eq {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N} {c : Nat} {k : SW}
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hs : SubWin wb kb gp F k (iregs s ra)) :
+    Eq Nat (val (ldV t qa k)) (val (gB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k))) :=
+  @la_facts wb kb gp sp F m0 s t ra qa c k hK hc hR ha hs
+    (Eq Nat (val (ldV t qa k)) (val (gB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k))))
+    (fun (eo : Eq Nat (val (lowK u3 (laPa t qa))) (val (lowK u3 (iregs s ra)))) (ec : Eq Nat (val (cell (laPa t qa))) (natSub (gaddr gp (wq (iregs s ra))) (val kb))) =>
+      gB_resp (mmem (xm t) (cell (laPa t qa))) (imem s (wq (iregs s ra))) (lowK u3 (laPa t qa)) (wo (iregs s ra)) (swBy k)
+        (r_mem hR (wq (iregs s ra)) (@swin_w wb kb gp F k (iregs s ra) hs) (cell (laPa t qa)) ec) eo)
+theorem sim_ldw {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {k : SW} {rd ra : Nat} {L : XL} {c : Nat}
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64)
+    (hL : Eq XLR (lowerB (ldw k rd ra)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
+    (hs : SubWin wb kb gp F k (iregs s ra)) : SimB wb kb gp sp F m0 (ldw k rd ra) s t L :=
+  @lowerB_ldw k rd ra L hL (SimB wb kb gp sp F m0 (ldw k rd ra) s t L) (fun (qd : N) (e1 : Ex N (fun (qa : N) =>
+      And (HQ rd qd) (And (HQ ra qa) (Eq XL L (x2 (xlea T GP qa) (xldz (swBy k) qd T)))))) =>
+    e1 (SimB wb kb gp sp F m0 (ldw k rd ra) s t L) (fun (qa : N) (hh : And (HQ rd qd) (And (HQ ra qa) (Eq XL L (x2 (xlea T GP qa) (xldz (swBy k) qd T))))) =>
+      hh (SimB wb kb gp sp F m0 (ldw k rd ra) s t L) (fun (hd : HQ rd qd) (hh2 : And (HQ ra qa) (Eq XL L (x2 (xlea T GP qa) (xldz (swBy k) qd T)))) =>
+        hh2 (SimB wb kb gp sp F m0 (ldw k rd ra) s t L) (fun (ha : HQ ra qa) (eL : Eq XL L (x2 (xlea T GP qa) (xldz (swBy k) qd T))) =>
+          @eq_subst XL (x2 (xlea T GP qa) (xldz (swBy k) qd T)) L (fun (z : XL) => SimB wb kb gp sp F m0 (ldw k rd ra) s t z)
+            (@eq_symm XL L (x2 (xlea T GP qa) (xldz (swBy k) qd T)) eL)
+            (@and_intro (Rel wb kb gp sp F m0 (iset s rd (gB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k))) (subLd (swBy k) qd T (x86 (iaddr T GP qa) t)))
+              (And (Holds yes) (And (Holds yes) Truth))
+              (@eq_subst XSt (xset (laT t qa) qd (ldV t qa k)) (subLd (swBy k) qd T (x86 (iaddr T GP qa) t))
+                (fun (z : XSt) => Rel wb kb gp sp F m0 (iset s rd (gB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k))) z)
+                (@eq_symm XSt (subLd (swBy k) qd T (x86 (iaddr T GP qa) t)) (xset (laT t qa) qd (ldV t qa k))
+                  (@ldw_post wb kb gp sp F m0 s t ra qa qd k hK hR ha (@swin_w wb kb gp F k (iregs s ra) hs)))
+                (@rel_ival wb kb gp sp F m0 s (xset (laT t qa) qd (ldV t qa k)) rd (ldV t qa k) (gB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k))
+                  (@rel_set wb kb gp sp F m0 s (laT t qa) rd qd (ldV t qa k) (@la_rel wb kb gp sp F m0 s t qa hR) hd
+                    (@gB_lt wb hwb (mmem (xm t) (cell (laPa t qa))) (lowK u3 (laPa t qa)) k))
+                  (@ldV_eq wb kb gp sp F m0 s t ra qa c k hK hc hR ha hs)))
+              (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
+                (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))))))
+
+# ---------------------------------------------------------------------------
+# Sub-word stores: Lean sw_in and putB_lt.
+theorem mul_add_l (P a b : Nat) : Eq Nat (mul P (add a b)) (add (mul P a) (mul P b)) :=
+  @eq_trans Nat (mul P (add a b)) (mul (add a b) P) (add (mul P a) (mul P b)) (mul_comm P (add a b))
+    (@eq_trans Nat (mul (add a b) P) (add (mul a P) (mul b P)) (add (mul P a) (mul P b)) (add_mul_r P b a)
+      (add_eq2 (mul a P) (mul P a) (mul b P) (mul P b) (mul_comm a P) (mul_comm b P)))
+theorem sw3 (a x y : Nat) : Eq Nat (add (add a y) x) (add (add a x) y) :=
+  @eq_trans Nat (add (add a y) x) (add a (add y x)) (add (add a x) y) (add_assoc a y x)
+    (@eq_trans Nat (add a (add y x)) (add a (add x y)) (add (add a x) y)
+      (@eq_congr Nat Nat (add y x) (add x y) (fun (z : Nat) => add a z) (add_comm y x))
+      (@eq_symm Nat (add (add a x) y) (add a (add x y)) (add_assoc a x y)))
+# lo + P*(mid + K*hi) = (lo + P*mid) + (P*K)*hi.
+theorem wdec (lo mid hi P K : Nat) :
+    Eq Nat (add lo (mul P (add mid (mul K hi)))) (add (add lo (mul P mid)) (mul (mul P K) hi)) :=
+  @eq_trans Nat (add lo (mul P (add mid (mul K hi)))) (add lo (add (mul P mid) (mul (mul P K) hi))) (add (add lo (mul P mid)) (mul (mul P K) hi))
+    (@eq_congr Nat Nat (mul P (add mid (mul K hi))) (add (mul P mid) (mul (mul P K) hi)) (fun (z : Nat) => add lo z)
+      (@eq_trans Nat (mul P (add mid (mul K hi))) (add (mul P mid) (mul P (mul K hi))) (add (mul P mid) (mul (mul P K) hi)) (mul_add_l P mid (mul K hi))
+        (@eq_congr Nat Nat (mul P (mul K hi)) (mul (mul P K) hi) (fun (z : Nat) => add (mul P mid) z) (@eq_symm Nat (mul (mul P K) hi) (mul P (mul K hi)) (mul_assoc P K hi)))))
+    (@eq_symm Nat (add (add lo (mul P mid)) (mul (mul P K) hi)) (add lo (add (mul P mid) (mul (mul P K) hi))) (add_assoc lo (mul P mid) (mul (mul P K) hi)))
+def PwA : N -> Nat := fun (o : N) => o8 (val o)
+def PwLo : N -> N -> Nat := fun (w o : N) => val (lowK (PwA o) w)
+def PwHi : N -> N -> N -> Nat := fun (w o k : N) => val (shrK (o8 (val k)) (shrK (PwA o) w))
+# val w = (lo + P*mid) + (P*K)*hi with mid = getB w o k.
+theorem w_split (w o k : N) :
+    Eq Nat (val w) (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) :=
+  @eq_trans Nat (val w) (add (PwLo w o) (mul (pow2 (PwA o)) (val (shrK (PwA o) w))))
+    (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))
+    (split_sound (PwA o) w)
+    (@eq_trans Nat (add (PwLo w o) (mul (pow2 (PwA o)) (val (shrK (PwA o) w))))
+      (add (PwLo w o) (mul (pow2 (PwA o)) (add (val (gB w o k)) (mul (pow2 (o8 (val k))) (PwHi w o k)))))
+      (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))
+      (@eq_congr Nat Nat (val (shrK (PwA o) w)) (add (val (gB w o k)) (mul (pow2 (o8 (val k))) (PwHi w o k))) (fun (z : Nat) => add (PwLo w o) (mul (pow2 (PwA o)) z))
+        (split_sound (o8 (val k)) (shrK (PwA o) w)))
+      (wdec (PwLo w o) (val (gB w o k)) (PwHi w o k) (pow2 (PwA o)) (pow2 (o8 (val k)))))
+# val (putB w o k v) = (lo + P*vm) + (P*K)*hi.
+theorem pB_split (w o k v : N) :
+    Eq Nat (val (pB w o k v)) (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) :=
+  @eq_trans Nat (val (pB w o k v))
+    (add (natSub (val w) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v))))
+    (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))
+    (@eq_trans Nat (val (pB w o k v)) (add (val (nsub w (shlK (PwA o) (gB w o k)))) (val (shlK (PwA o) (lowK (o8 (val k)) v))))
+      (add (natSub (val w) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v))))
+      (nadd_sound (nsub w (shlK (PwA o) (gB w o k))) (shlK (PwA o) (lowK (o8 (val k)) v)))
+      (add_eq2 (val (nsub w (shlK (PwA o) (gB w o k)))) (natSub (val w) (mul (pow2 (PwA o)) (val (gB w o k))))
+        (val (shlK (PwA o) (lowK (o8 (val k)) v))) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))
+        (@eq_trans Nat (val (nsub w (shlK (PwA o) (gB w o k)))) (natSub (val w) (val (shlK (PwA o) (gB w o k)))) (natSub (val w) (mul (pow2 (PwA o)) (val (gB w o k))))
+          (nsub_sound w (shlK (PwA o) (gB w o k)))
+          (@eq_congr Nat Nat (val (shlK (PwA o) (gB w o k))) (mul (pow2 (PwA o)) (val (gB w o k))) (fun (z : Nat) => natSub (val w) z) (shlK_sound (PwA o) (gB w o k))))
+        (shlK_sound (PwA o) (lowK (o8 (val k)) v))))
+    (@eq_subst Nat (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) (val w)
+      (fun (z : Nat) => Eq Nat (add (natSub z (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v))))
+        (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))))
+      (@eq_symm Nat (val w) (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) (w_split w o k))
+      (@eq_subst Nat (add (PwLo w o) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))
+        (natSub (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) (mul (pow2 (PwA o)) (val (gB w o k))))
+        (fun (z : Nat) => Eq Nat (add z (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v))))
+          (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))))
+        (@eq_symm Nat (natSub (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) (mul (pow2 (PwA o)) (val (gB w o k))))
+          (add (PwLo w o) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))
+          (le_sub_of_add (add (PwLo w o) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))
+            (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) (mul (pow2 (PwA o)) (val (gB w o k)))
+            (sw3 (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))))
+        (sw3 (PwLo w o) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))))
+def SQ0 : Nat -> Nat -> N -> Nat := fun (l j : Nat) (x : N) => val (lowK j (shrK l x))
+def SQ1 : Nat -> Nat -> N -> Nat := fun (l j : Nat) (x : N) => val (shrK j (shrK l x))
+# x % 2^l = 0 and l + j = 3 give x % 8 = 2^l * q0 with q0 < 2^j.
+theorem sw_x (l j : Nat) (x : N) (hz : Eq Nat (val (lowK l x)) zero) (e8 : Eq Nat (mul (pow2 l) (pow2 j)) (pow2 u3)) :
+    Eq Nat (val x) (add (mul (pow2 l) (SQ0 l j x)) (mul (pow2 u3) (SQ1 l j x))) :=
+  @eq_trans Nat (val x) (mul (pow2 l) (val (shrK l x))) (add (mul (pow2 l) (SQ0 l j x)) (mul (pow2 u3) (SQ1 l j x)))
+    (@eq_trans Nat (val x) (add (val (lowK l x)) (mul (pow2 l) (val (shrK l x)))) (mul (pow2 l) (val (shrK l x))) (split_sound l x)
+      (@eq_trans Nat (add (val (lowK l x)) (mul (pow2 l) (val (shrK l x)))) (add zero (mul (pow2 l) (val (shrK l x)))) (mul (pow2 l) (val (shrK l x)))
+        (@eq_congr Nat Nat (val (lowK l x)) zero (fun (z : Nat) => add z (mul (pow2 l) (val (shrK l x)))) hz) (zero_add (mul (pow2 l) (val (shrK l x))))))
+    (@eq_trans Nat (mul (pow2 l) (val (shrK l x))) (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x)))) (add (mul (pow2 l) (SQ0 l j x)) (mul (pow2 u3) (SQ1 l j x)))
+      (@eq_congr Nat Nat (val (shrK l x)) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x))) (fun (z : Nat) => mul (pow2 l) z) (split_sound j (shrK l x)))
+      (@eq_trans Nat (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x)))) (add (mul (pow2 l) (SQ0 l j x)) (mul (mul (pow2 l) (pow2 j)) (SQ1 l j x)))
+        (add (mul (pow2 l) (SQ0 l j x)) (mul (pow2 u3) (SQ1 l j x)))
+        (@eq_trans Nat (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x)))) (add zero (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x)))))
+          (add (mul (pow2 l) (SQ0 l j x)) (mul (mul (pow2 l) (pow2 j)) (SQ1 l j x)))
+          (@eq_symm Nat (add zero (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x))))) (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x)))) (zero_add (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x))))))
+          (@eq_trans Nat (add zero (mul (pow2 l) (add (SQ0 l j x) (mul (pow2 j) (SQ1 l j x))))) (add (add zero (mul (pow2 l) (SQ0 l j x))) (mul (mul (pow2 l) (pow2 j)) (SQ1 l j x)))
+            (add (mul (pow2 l) (SQ0 l j x)) (mul (mul (pow2 l) (pow2 j)) (SQ1 l j x)))
+            (wdec zero (SQ0 l j x) (SQ1 l j x) (pow2 l) (pow2 j))
+            (@eq_congr Nat Nat (add zero (mul (pow2 l) (SQ0 l j x))) (mul (pow2 l) (SQ0 l j x)) (fun (z : Nat) => add z (mul (mul (pow2 l) (pow2 j)) (SQ1 l j x))) (zero_add (mul (pow2 l) (SQ0 l j x))))))
+        (@eq_congr Nat Nat (mul (pow2 l) (pow2 j)) (pow2 u3) (fun (z : Nat) => add (mul (pow2 l) (SQ0 l j x)) (mul z (SQ1 l j x))) e8)))
+theorem sw_b (l j : Nat) (x : N) (e8 : Eq Nat (mul (pow2 l) (pow2 j)) (pow2 u3)) : Le (mul (pow2 l) (succ (SQ0 l j x))) (pow2 u3) :=
+  @eq_subst Nat (mul (pow2 l) (pow2 j)) (pow2 u3) (fun (z : Nat) => Le (mul (pow2 l) (succ (SQ0 l j x))) z) e8
+    (mul_mono_l (pow2 l) (succ (SQ0 l j x)) (pow2 j) (below_lt (SQ0 l j x) (pow2 j) (lowK_below j (shrK l x))))
+theorem sw_gen (l j : Nat) (x : N) (hz : Eq Nat (val (lowK l x)) zero) (hlj : Eq Nat (add l j) u3) :
+    Le (add (val (lowK u3 x)) (pow2 l)) u8 :=
+  @eq_subst Nat (mul (pow2 l) (SQ0 l j x)) (val (lowK u3 x)) (fun (z : Nat) => Le (add z (pow2 l)) u8)
+    (@eq_symm Nat (val (lowK u3 x)) (mul (pow2 l) (SQ0 l j x))
+      (lowK_eq u3 x (mul (pow2 l) (SQ0 l j x)) (SQ1 l j x)
+        (le_trans (succ (mul (pow2 l) (SQ0 l j x))) (mul (pow2 l) (succ (SQ0 l j x))) (pow2 u3)
+          (add_le_add (mul (pow2 l) (SQ0 l j x)) (mul (pow2 l) (SQ0 l j x)) one (pow2 l) (le_refl (mul (pow2 l) (SQ0 l j x))) (pow2_pos l))
+          (sw_b l j x (@eq_trans Nat (mul (pow2 l) (pow2 j)) (pow2 (add l j)) (pow2 u3) (@eq_symm Nat (pow2 (add l j)) (mul (pow2 l) (pow2 j)) (pow2_add l j)) (@eq_congr Nat Nat (add l j) u3 pow2 hlj))))
+        (sw_x l j x hz (@eq_trans Nat (mul (pow2 l) (pow2 j)) (pow2 (add l j)) (pow2 u3) (@eq_symm Nat (pow2 (add l j)) (mul (pow2 l) (pow2 j)) (pow2_add l j)) (@eq_congr Nat Nat (add l j) u3 pow2 hlj)))))
+    (sw_b l j x (@eq_trans Nat (mul (pow2 l) (pow2 j)) (pow2 (add l j)) (pow2 u3) (@eq_symm Nat (pow2 (add l j)) (mul (pow2 l) (pow2 j)) (pow2_add l j)) (@eq_congr Nat Nat (add l j) u3 pow2 hlj)))
+def SwIn : SW -> Prop := fun (k : SW) => forall (x : N), Eq Nat (val (lowK (swLg k) x)) zero -> Le (add (val (lowK u3 x)) (val (swBy k))) u8
+# Lean sw_in.
+theorem sw_in : forall (k : SW), SwIn k :=
+  swInd SwIn (fun (x : N) (h : Eq Nat (val (lowK zero x)) zero) => sw_gen zero three x h (eq_refl u3))
+    (fun (x : N) (h : Eq Nat (val (lowK one x)) zero) => sw_gen one two x h (eq_refl u3))
+    (fun (x : N) (h : Eq Nat (val (lowK two x)) zero) => sw_gen two one x h (eq_refl u3))
+# Lean putB_lt.
+theorem ab_le (o k : N) (h : Le (add (val o) (val k)) u8) : Le (add (PwA o) (o8 (val k))) u64 :=
+  @eq_subst Nat (mul (add (val o) (val k)) u8) (add (PwA o) (o8 (val k))) (fun (z : Nat) => Le z u64) (add_mul_r u8 (val k) (val o))
+    (@eq_subst Nat (mul u8 u8) u64 (fun (z : Nat) => Le (mul (add (val o) (val k)) u8) z) (eq_refl u64) (mul_le_mul_r u8 (add (val o) (val k)) u8 h))
+def PwR : N -> N -> Nat := fun (o k : N) => natSub u64 (add (PwA o) (o8 (val k)))
+theorem pkr (o k : N) (h : Le (add (val o) (val k)) u8) : Eq Nat (pow2 u64) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k))) :=
+  @eq_subst Nat (add (add (PwA o) (o8 (val k))) (PwR o k)) u64
+    (fun (z : Nat) => Eq Nat (pow2 z) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k))))
+    (@eq_trans Nat (add (add (PwA o) (o8 (val k))) (PwR o k)) (add (PwR o k) (add (PwA o) (o8 (val k)))) u64
+      (add_comm (add (PwA o) (o8 (val k))) (PwR o k)) (sub_add_le (add (PwA o) (o8 (val k))) u64 (ab_le o k h)))
+    (@eq_trans Nat (pow2 (add (add (PwA o) (o8 (val k))) (PwR o k))) (mul (pow2 (add (PwA o) (o8 (val k)))) (pow2 (PwR o k)))
+      (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k)))
+      (pow2_add (add (PwA o) (o8 (val k))) (PwR o k))
+      (@eq_congr Nat Nat (pow2 (add (PwA o) (o8 (val k)))) (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (fun (z : Nat) => mul z (pow2 (PwR o k))) (pow2_add (PwA o) (o8 (val k)))))
+theorem pB_lt {wb : Nat} (hwb : Eq Nat wb u64) (w o k v : N) (hw : Lt (val w) (pow2 wb)) (h : Le (add (val o) (val k)) u8) : Lt (val (pB w o k v)) (pow2 wb) :=
+  @eq_subst Nat u64 wb (fun (z : Nat) => Lt (val (pB w o k v)) (pow2 z)) (@eq_symm Nat wb u64 hwb)
+    (@eq_subst Nat (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k))) (pow2 u64) (fun (z : Nat) => Lt (val (pB w o k v)) z)
+      (@eq_symm Nat (pow2 u64) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k))) (pkr o k h))
+      (@eq_subst Nat (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) (val (pB w o k v))
+        (fun (z : Nat) => Lt z (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k))))
+        (@eq_symm Nat (val (pB w o k v)) (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k))) (pB_split w o k v))
+        (pb_bound (pow2 (PwA o)) (pow2 (o8 (val k))) (pow2 (PwR o k)) (PwLo w o) (val (gB w o k)) (val (lowK (o8 (val k)) v)) (PwHi w o k)
+          (below_lt (PwLo w o) (pow2 (PwA o)) (lowK_below (PwA o) w))
+          (below_lt (val (lowK (o8 (val k)) v)) (pow2 (o8 (val k))) (lowK_below (o8 (val k)) v))
+          (@eq_subst Nat (val w) (add (add (PwLo w o) (mul (pow2 (PwA o)) (val (gB w o k)))) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (PwHi w o k)))
+            (fun (z : Nat) => Lt z (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k)))) (w_split w o k)
+            (@eq_subst Nat (pow2 u64) (mul (mul (pow2 (PwA o)) (pow2 (o8 (val k)))) (pow2 (PwR o k))) (fun (z : Nat) => Lt (val w) z) (pkr o k h)
+              (@eq_subst Nat wb u64 (fun (z : Nat) => Lt (val w) (pow2 z)) hwb hw))))))
+# putB respects values.
+def PV : Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (kv wv ov gv lv : Nat) => add (natSub wv (mul (pow2 (o8 ov)) gv)) (mul (pow2 (o8 ov)) lv)
+theorem pB_v (w o k v : N) : Eq Nat (val (pB w o k v)) (PV (val k) (val w) (val o) (val (gB w o k)) (val (lowK (o8 (val k)) v))) :=
+  @eq_trans Nat (val (pB w o k v)) (add (val (nsub w (shlK (PwA o) (gB w o k)))) (val (shlK (PwA o) (lowK (o8 (val k)) v))))
+    (PV (val k) (val w) (val o) (val (gB w o k)) (val (lowK (o8 (val k)) v)))
+    (nadd_sound (nsub w (shlK (PwA o) (gB w o k))) (shlK (PwA o) (lowK (o8 (val k)) v)))
+    (add_eq2 (val (nsub w (shlK (PwA o) (gB w o k)))) (natSub (val w) (mul (pow2 (PwA o)) (val (gB w o k))))
+      (val (shlK (PwA o) (lowK (o8 (val k)) v))) (mul (pow2 (PwA o)) (val (lowK (o8 (val k)) v)))
+      (@eq_trans Nat (val (nsub w (shlK (PwA o) (gB w o k)))) (natSub (val w) (val (shlK (PwA o) (gB w o k)))) (natSub (val w) (mul (pow2 (PwA o)) (val (gB w o k))))
+        (nsub_sound w (shlK (PwA o) (gB w o k)))
+        (@eq_congr Nat Nat (val (shlK (PwA o) (gB w o k))) (mul (pow2 (PwA o)) (val (gB w o k))) (fun (z : Nat) => natSub (val w) z) (shlK_sound (PwA o) (gB w o k))))
+      (shlK_sound (PwA o) (lowK (o8 (val k)) v)))
+theorem pB_resp (w1 w2 o1 o2 k v1 v2 : N) (ew : Eq Nat (val w1) (val w2)) (eo : Eq Nat (val o1) (val o2)) (ev : Eq Nat (val v1) (val v2)) :
+    Eq Nat (val (pB w1 o1 k v1)) (val (pB w2 o2 k v2)) :=
+  @eq_trans Nat (val (pB w1 o1 k v1)) (PV (val k) (val w1) (val o1) (val (gB w1 o1 k)) (val (lowK (o8 (val k)) v1))) (val (pB w2 o2 k v2)) (pB_v w1 o1 k v1)
+    (@eq_subst Nat (val (lowK (o8 (val k)) v2)) (val (lowK (o8 (val k)) v1))
+      (fun (z : Nat) => Eq Nat (PV (val k) (val w1) (val o1) (val (gB w1 o1 k)) z) (val (pB w2 o2 k v2))) (@eq_symm Nat (val (lowK (o8 (val k)) v1)) (val (lowK (o8 (val k)) v2)) (lowK_resp (o8 (val k)) v1 v2 ev))
+      (@eq_subst Nat (val (gB w2 o2 k)) (val (gB w1 o1 k))
+        (fun (z : Nat) => Eq Nat (PV (val k) (val w1) (val o1) z (val (lowK (o8 (val k)) v2))) (val (pB w2 o2 k v2))) (@eq_symm Nat (val (gB w1 o1 k)) (val (gB w2 o2 k)) (gB_resp w1 w2 o1 o2 k ew eo))
+        (@eq_subst Nat (val o2) (val o1)
+          (fun (z : Nat) => Eq Nat (PV (val k) (val w1) z (val (gB w2 o2 k)) (val (lowK (o8 (val k)) v2))) (val (pB w2 o2 k v2))) (@eq_symm Nat (val o1) (val o2) eo)
+          (@eq_subst Nat (val w2) (val w1)
+            (fun (z : Nat) => Eq Nat (PV (val k) z (val o2) (val (gB w2 o2 k)) (val (lowK (o8 (val k)) v2))) (val (pB w2 o2 k v2))) (@eq_symm Nat (val w1) (val w2) ew)
+            (@eq_symm Nat (val (pB w2 o2 k v2)) (PV (val k) (val w2) (val o2) (val (gB w2 o2 k)) (val (lowK (o8 (val k)) v2))) (pB_v w2 o2 k v2))))))
+
+# Lean sim_basic, `stw` case. Safe = SubWin; `hc` is kbase_mod for kb.
+def stV : XSt -> N -> N -> SW -> N := fun (t : XSt) (qa qs : N) (k : SW) =>
+  pB (mmem (xm t) (cell (laPa t qa))) (lowK u3 (laPa t qa)) (swBy k) (xr (laT t qa) qs)
+def stI : ISt -> Nat -> Nat -> SW -> N := fun (s : ISt) (ra rs : Nat) (k : SW) =>
+  pB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k) (iregs s rs)
+theorem stw_post {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa qs : N} {k : SW}
+    (hK : Eq N kb KBASE) (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hw : Win wb kb gp F (wq (iregs s ra))) :
+    Eq XSt (subSt (swBy k) T qs (x86 (iaddr T GP qa) t)) (xsetM (laT t qa) (cell (laPa t qa)) (stV t qa qs k)) :=
+  @eq_trans XSt (subSt (swBy k) T qs (x86 (iaddr T GP qa) t)) (subSt (swBy k) T qs (laT t qa)) (xsetM (laT t qa) (cell (laPa t qa)) (stV t qa qs k))
+    (@eq_congr XSt XSt (x86 (iaddr T GP qa) t) (laT t qa) (subSt (swBy k) T qs) (x86_add T GP qa t))
+    (@subSt_dm (swBy k) T qs (laT t qa) (@kb_le kb (xr (laT t qa) T) hK (@la_le wb kb gp sp F m0 s t ra qa hR ha hw)) (r_sup (@la_rel wb kb gp sp F m0 s t qa hR)))
+theorem swin_a {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {k : SW} {x : N} (h : SubWin wb kb gp F k x) : Eq Nat (val (lowK (swLg k) x)) zero :=
+  @and_left (Eq Nat (val (lowK (swLg k) x)) zero) (Ex Nat (fun (g : Nat) => Eq Nat gp (mul u8 g)))
+    (@and_right (Win wb kb gp F (wq x)) (And (Eq Nat (val (lowK (swLg k) x)) zero) (Ex Nat (fun (g : Nat) => Eq Nat gp (mul u8 g)))) h)
+theorem stw_rel {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {k : SW} {ra rs : Nat} {qa qs : N} {c : Nat}
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64) (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hq : HQ rs qs)
+    (hs : SubWin wb kb gp F k (iregs s ra)) :
+    Rel wb kb gp sp F m0 (isetM s (wq (iregs s ra)) (stI s ra rs k)) (xsetM (laT t qa) (cell (laPa t qa)) (stV t qa qs k)) :=
+  @la_facts wb kb gp sp F m0 s t ra qa c k hK hc hR ha hs
+    (Rel wb kb gp sp F m0 (isetM s (wq (iregs s ra)) (stI s ra rs k)) (xsetM (laT t qa) (cell (laPa t qa)) (stV t qa qs k)))
+    (fun (eo : Eq Nat (val (lowK u3 (laPa t qa))) (val (lowK u3 (iregs s ra)))) (ec : Eq Nat (val (cell (laPa t qa))) (natSub (gaddr gp (wq (iregs s ra))) (val kb))) =>
+      @rel_st wb kb gp sp F m0 s (laT t qa) (wq (iregs s ra)) (cell (laPa t qa)) (stV t qa qs k) (stI s ra rs k)
+        (@la_rel wb kb gp sp F m0 s t qa hR) (@swin_w wb kb gp F k (iregs s ra) hs) ec
+        (pB_resp (mmem (xm t) (cell (laPa t qa))) (imem s (wq (iregs s ra))) (lowK u3 (laPa t qa)) (wo (iregs s ra)) (swBy k) (xr (laT t qa) qs) (iregs s rs)
+          (r_mem hR (wq (iregs s ra)) (@swin_w wb kb gp F k (iregs s ra) hs) (cell (laPa t qa)) ec) eo
+          (r_reg (@la_rel wb kb gp sp F m0 s t qa hR) rs qs hq))
+        (@pB_lt wb hwb (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k) (iregs s rs)
+          (r_mword hR (wq (iregs s ra)) (@swin_w wb kb gp F k (iregs s ra) hs))
+          (sw_in k (iregs s ra) (@swin_a wb kb gp F k (iregs s ra) hs))))
+theorem sim_stw {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {k : SW} {ra rs : Nat} {L : XL} {c : Nat}
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64)
+    (hL : Eq XLR (lowerB (stw k ra rs)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
+    (hs : SubWin wb kb gp F k (iregs s ra)) : SimB wb kb gp sp F m0 (stw k ra rs) s t L :=
+  @lowerB_stw k ra rs L hL (SimB wb kb gp sp F m0 (stw k ra rs) s t L) (fun (qa : N) (e1 : Ex N (fun (qs : N) =>
+      And (HQ ra qa) (And (HQ rs qs) (Eq XL L (x2 (xlea T GP qa) (xstn (swBy k) T qs)))))) =>
+    e1 (SimB wb kb gp sp F m0 (stw k ra rs) s t L) (fun (qs : N) (hh : And (HQ ra qa) (And (HQ rs qs) (Eq XL L (x2 (xlea T GP qa) (xstn (swBy k) T qs))))) =>
+      hh (SimB wb kb gp sp F m0 (stw k ra rs) s t L) (fun (ha : HQ ra qa) (hh2 : And (HQ rs qs) (Eq XL L (x2 (xlea T GP qa) (xstn (swBy k) T qs)))) =>
+        hh2 (SimB wb kb gp sp F m0 (stw k ra rs) s t L) (fun (hq : HQ rs qs) (eL : Eq XL L (x2 (xlea T GP qa) (xstn (swBy k) T qs))) =>
+          @eq_subst XL (x2 (xlea T GP qa) (xstn (swBy k) T qs)) L (fun (z : XL) => SimB wb kb gp sp F m0 (stw k ra rs) s t z)
+            (@eq_symm XL L (x2 (xlea T GP qa) (xstn (swBy k) T qs)) eL)
+            (@and_intro (Rel wb kb gp sp F m0 (isetM s (wq (iregs s ra)) (stI s ra rs k)) (subSt (swBy k) T qs (x86 (iaddr T GP qa) t)))
+              (And (Holds yes) (And (Holds yes) Truth))
+              (@eq_subst XSt (xsetM (laT t qa) (cell (laPa t qa)) (stV t qa qs k)) (subSt (swBy k) T qs (x86 (iaddr T GP qa) t))
+                (fun (z : XSt) => Rel wb kb gp sp F m0 (isetM s (wq (iregs s ra)) (stI s ra rs k)) z)
+                (@eq_symm XSt (subSt (swBy k) T qs (x86 (iaddr T GP qa) t)) (xsetM (laT t qa) (cell (laPa t qa)) (stV t qa qs k))
+                  (@stw_post wb kb gp sp F m0 s t ra qa qs k hK hR ha (@swin_w wb kb gp F k (iregs s ra) hs)))
+                (@stw_rel wb kb gp sp F m0 s t k ra rs qa qs c hK hc hwb hR ha hq hs))
+              (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
+                (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))))))
+
+# ---------------------------------------------------------------------------
+# Lean sim_basic. Restatement: Lean's `Safe E (.basic b) s` is SafeB; the width
+# and KBASE facts are the exact hypotheses hK hc hwb hN hW (see the header).
+def SafeB : Nat -> N -> Nat -> (Nat -> Prop) -> Basic -> ISt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) =>
+  basicRec (fun (b : Basic) => ISt -> Prop)
+    (fun (rd n : Nat) (s : ISt) => Truth)
+    (fun (rd a b : Nat) (s : ISt) => Lt (add (val (iregs s a)) (val (iregs s b))) (pow2 wb))
+    (fun (rd a b : Nat) (s : ISt) => Truth)
+    (fun (rd ra : Nat) (s : ISt) => Win wb kb gp F (val (iregs s ra)))
+    (fun (ra rs : Nat) (s : ISt) => Win wb kb gp F (val (iregs s ra)))
+    (fun (s : ISt) => Truth)
+    (fun (k : SW) (rd ra : Nat) (s : ISt) => SubWin wb kb gp F k (iregs s ra))
+    (fun (k : SW) (ra rs : Nat) (s : ISt) => SubWin wb kb gp F k (iregs s ra))
+def SimBP : Nat -> N -> Nat -> Nat -> (Nat -> Prop) -> (Nat -> Nat) -> Basic -> Prop :=
+  fun (wb : Nat) (kb : N) (gp sp : Nat) (F : Nat -> Prop) (m0 : Nat -> Nat) (b : Basic) =>
+    forall (s : ISt) (t : XSt) (L : XL), Eq XLR (lowerB b) (xlrok L) -> Rel wb kb gp sp F m0 s t -> SafeB wb kb gp F b s -> SimB wb kb gp sp F m0 b s t L
+theorem sim_basic {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {wn : N} {c : Nat}
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) :
+    forall (b : Basic), SimBP wb kb gp sp F m0 b :=
+  basicInd (SimBP wb kb gp sp F m0)
+    (fun (rd n : Nat) (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB (li rd n)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) (hs : Truth) =>
+      @sim_li wb kb gp sp F m0 s t wn rd n L hN hW hL hR)
+    (fun (rd a b : Nat) (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB (iadd rd a b)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
+        (hs : Lt (add (val (iregs s a)) (val (iregs s b))) (pow2 wb)) =>
+      @sim_add wb kb gp sp F m0 s t rd a b L hL hR hs)
+    (fun (rd a b : Nat) (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB (isub rd a b)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) (hs : Truth) =>
+      @sim_sub wb kb gp sp F m0 s t wn rd a b L hwb hN hW hL hR)
+    (fun (rd ra : Nat) (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB (ld rd ra)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) (hs : Win wb kb gp F (val (iregs s ra))) =>
+      @sim_ld wb kb gp sp F m0 s t rd ra L hK hL hR hs)
+    (fun (ra rs : Nat) (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB (st ra rs)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) (hs : Win wb kb gp F (val (iregs s ra))) =>
+      @sim_st wb kb gp sp F m0 s t ra rs L hK hL hR hs)
+    (fun (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB fence) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) (hs : Truth) =>
+      @sim_fence wb kb gp sp F m0 s t L hL hR)
+    (fun (k : SW) (rd ra : Nat) (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB (ldw k rd ra)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) (hs : SubWin wb kb gp F k (iregs s ra)) =>
+      @sim_ldw wb kb gp sp F m0 s t k rd ra L c hK hc hwb hL hR hs)
+    (fun (k : SW) (ra rs : Nat) (s : ISt) (t : XSt) (L : XL) (hL : Eq XLR (lowerB (stw k ra rs)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t) (hs : SubWin wb kb gp F k (iregs s ra)) =>
+      @sim_stw wb kb gp sp F m0 s t k ra rs L c hK hc hwb hL hR hs)
+
+
+# ---------------------------------------------------------------------------
+# Lean next_seq / run_seq. Restatement: `P = pre ++ L ++ post` is
+# `Eq XL P (xlapp pre (xlapp L post))`, `∀ i ∈ L, isSeq i` is `AllSeq L`.
+def NSq : Int -> XSt -> XI -> Prop := fun (pc : Int) (t : XSt) (i : XI) =>
+  Holds (seqI i) -> Eq OI (next i pc t) (oisome (intAdd pc ione))
+theorem next_seq (pc : Int) (t : XSt) : forall (i : XI), NSq pc t i :=
+  xiInd (NSq pc t)
+    (fun (rd n : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (rd a b : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (rd b j : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (rd ra : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (ra rs : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (rd rs : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (rd : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (rd rs : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (rd rs : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (r : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (o : Int) (h : Holds no) => holds_no h (Eq OI (next (xjz o) pc t) (oisome (intAdd pc ione))))
+    (fun (o : Int) (h : Holds no) => holds_no h (Eq OI (next (xjmp o) pc t) (oisome (intAdd pc ione))))
+    (fun (r : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (r : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (h : Holds no) => holds_no h (Eq OI (next xret pc t) (oisome (intAdd pc ione))))
+    (fun (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (k rd ra : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+    (fun (k ra rs : N) (h : Holds yes) => eq_refl (oisome (intAdd pc ione)))
+
+theorem one_add (n : Nat) : Eq Nat (add one n) (succ n) :=
+  @eq_trans Nat (add one n) (succ (add zero n)) (succ n) (nat_succ_add zero n) (@eq_congr Nat Nat (add zero n) n succ (nat_zero_add n))
+
+theorem rs_step {Q : XL} {i : XI} {t v : XSt} {n : Nat} (hs : Holds (seqI i)) (h : XSteps Q (ofNat zero) (xexec1 i t) (ofNat n) v n) :
+    XSteps (xlcons i Q) (ofNat zero) t (ofNat (add one n)) v (add one n) :=
+  @xs_trans (xlcons i Q) (ofNat zero) ione (ofNat (add one n)) t (xexec1 i t) v one n
+    (@xs_one (xlcons i Q) (ofNat zero) ione t i (eq_refl (oxsome i)) (next_seq (ofNat zero) t i hs))
+    (@xs_shift Q (ofNat zero) (ofNat n) (xexec1 i t) v n (x1 i) h)
+
+def RSq : XL -> XL -> Prop := fun (post L : XL) => forall (t u : XSt), Eq XSt (execL L t) u -> AllSeq L ->
+  XSteps (xlapp L post) (ofNat zero) t (ofNat (xllen L)) u (xllen L)
+theorem rs_c2 (post : XL) (i : XI) (L : XL) (t u : XSt) (hs : Holds (seqI i))
+    (hL : XSteps (xlapp L post) (ofNat zero) (xexec1 i t) (ofNat (xllen L)) u (xllen L)) :
+    XSteps (xlcons i (xlapp L post)) (ofNat zero) t (ofNat (succ (xllen L))) u (succ (xllen L)) :=
+  @eq_subst Nat (add one (xllen L)) (succ (xllen L))
+    (fun (z : Nat) => XSteps (xlcons i (xlapp L post)) (ofNat zero) t (ofNat z) u z) (one_add (xllen L))
+    (@rs_step (xlapp L post) i t u (xllen L) hs hL)
+theorem rs_cons (post : XL) (i : XI) (L : XL)
+    (ih : forall (t u : XSt), Eq XSt (execL L t) u -> AllSeq L -> XSteps (xlapp L post) (ofNat zero) t (ofNat (xllen L)) u (xllen L))
+    (t u : XSt) (e : Eq XSt (execL L (xexec1 i t)) u) (hs : Holds (seqI i)) (hL : AllSeq L) :
+    XSteps (xlcons i (xlapp L post)) (ofNat zero) t (ofNat (succ (xllen L))) u (succ (xllen L)) :=
+  rs_c2 post i L t u hs (ih (xexec1 i t) u e hL)
+theorem rs_cons2 (post : XL) (i : XI) (L : XL) (ih : RSq post L) : RSq post (xlcons i L) :=
+  fun (t u : XSt) (e : Eq XSt (execL (xlcons i L) t) u) (h : AllSeq (xlcons i L)) =>
+    rs_cons post i L ih t u e (@and_left (Holds (seqI i)) (AllSeq L) h) (@and_right (Holds (seqI i)) (AllSeq L) h)
+theorem run_seq0 (post : XL) : forall (L : XL), RSq post L :=
+  xlInd (RSq post)
+    (fun (t u : XSt) (e : Eq XSt t u) (h : Truth) => @eq_subst XSt t u (fun (v : XSt) => XSteps post (ofNat zero) t (ofNat zero) v zero) e (xs_refl post (ofNat zero) t))
+    (rs_cons2 post)
+theorem run_seq (P post pre L : XL) (t : XSt) (hP : Eq XL P (xlapp pre (xlapp L post))) (hs : AllSeq L) :
+    XSteps P (ofNat (xllen pre)) t (ofNat (add (xllen pre) (xllen L))) (execL L t) (xllen L) :=
+  @eq_subst XL (xlapp pre (xlapp L post)) P (fun (Q : XL) => XSteps Q (ofNat (xllen pre)) t (ofNat (add (xllen pre) (xllen L))) (execL L t) (xllen L))
+    (@eq_symm XL P (xlapp pre (xlapp L post)) hP)
+    (@xs_shift (xlapp L post) (ofNat zero) (ofNat (xllen L)) t (execL L t) (xllen L) pre (run_seq0 post L t (execL L t) (eq_refl (execL L t)) hs))
+
+# ---------------------------------------------------------------------------
+# List facts and lowerI inversion.
+def LA : XL -> Prop := fun (a : XL) => forall (b : XL), Eq Nat (xllen (xlapp a b)) (add (xllen a) (xllen b))
+theorem xllen_app : forall (a : XL), LA a :=
+  xlInd LA
+    (fun (b : XL) => @eq_symm Nat (add zero (xllen b)) (xllen b) (nat_zero_add (xllen b)))
+    (fun (x : XI) (a : XL) (ih : LA a) (b : XL) =>
+      @eq_trans Nat (succ (xllen (xlapp a b))) (succ (add (xllen a) (xllen b))) (add (succ (xllen a)) (xllen b))
+        (@eq_congr Nat Nat (xllen (xlapp a b)) (add (xllen a) (xllen b)) succ (ih b))
+        (@eq_symm Nat (add (succ (xllen a)) (xllen b)) (succ (add (xllen a) (xllen b))) (nat_succ_add (xllen a) (xllen b))))
+def AA : XL -> XL -> XL -> Prop := fun (b c a : XL) => Eq XL (xlapp a (xlapp b c)) (xlapp (xlapp a b) c)
+theorem xlapp_assoc (b c : XL) : forall (a : XL), AA b c a :=
+  xlInd (AA b c) (eq_refl (xlapp b c))
+    (fun (x : XI) (a : XL) (ih : AA b c a) => @eq_congr XL XL (xlapp a (xlapp b c)) (xlapp (xlapp a b) c) (xlcons x) ih)
+
+def XBI : (XL -> XLR) -> XL -> XLR -> Prop := fun (f : XL -> XLR) (P : XL) (r : XLR) =>
+  Eq XLR (xbind r f) (xlrok P) -> Ex XL (fun (b : XL) => And (Eq XLR r (xlrok b)) (Eq XLR (f b) (xlrok P)))
+theorem xbind_inv (f : XL -> XLR) (P : XL) : forall (r : XLR), XBI f P r :=
+  xlrInd (XBI f P)
+    (fun (b : XL) (h : Eq XLR (f b) (xlrok P)) => ex_intro (fun (c : XL) => And (Eq XLR (xlrok b) (xlrok c)) (Eq XLR (f c) (xlrok P))) b
+      (@and_intro (Eq XLR (xlrok b) (xlrok b)) (Eq XLR (f b) (xlrok P)) (eq_refl (xlrok b)) h))
+    (fun (h : Eq XLR xlrerr (xlrok P)) => @xlrerr_ne P h (Ex XL (fun (b : XL) => And (Eq XLR xlrerr (xlrok b)) (Eq XLR (f b) (xlrok P)))))
+
+def IBI : (Int -> XLR) -> XL -> IR -> Prop := fun (f : Int -> XLR) (P : XL) (r : IR) =>
+  Eq XLR (ibind r f) (xlrok P) -> Ex Int (fun (o : Int) => And (Eq IR r (irok o)) (Eq XLR (f o) (xlrok P)))
+def irIndP : forall (C : IR -> Prop), (forall (v : Int), C (irok v)) -> C irerr -> forall (r : IR), C r := %rec
+theorem ibind_inv (f : Int -> XLR) (P : XL) : forall (r : IR), IBI f P r :=
+  irIndP (IBI f P)
+    (fun (o : Int) (h : Eq XLR (f o) (xlrok P)) => ex_intro (fun (c : Int) => And (Eq IR (irok o) (irok c)) (Eq XLR (f c) (xlrok P))) o
+      (@and_intro (Eq IR (irok o) (irok o)) (Eq XLR (f o) (xlrok P)) (eq_refl (irok o)) h))
+    (fun (h : Eq XLR xlrerr (xlrok P)) => @xlrerr_ne P h (Ex Int (fun (o : Int) => And (Eq IR irerr (irok o)) (Eq XLR (f o) (xlrok P)))))
+
+# Lean lowerI_bz / lowerI_jmp / lowerI_len (existentials as CPS eliminators).
+def bzSeq : N -> Int -> XL := fun (q : N) (o : Int) => x2 (xtest q) (xjz (intAdd o (negSucc zero)))
+def BZI : IL -> Nat -> Nat -> Int -> XL -> Prop := fun (C : IL) (pc r : Nat) (d : Int) (L : XL) => forall (X : Prop),
+  (forall (q : N) (o : Int), HQ r q -> Eq IR (tgt C pc d) (irok o) -> Eq XL L (bzSeq q o) -> X) -> X
+theorem lowerI_bz {C : IL} {pc r : Nat} {d : Int} {L : XL} (h : Eq XLR (lowerI C pc (ibz r d)) (xlrok L)) : BZI C pc r d L :=
+  fun (X : Prop) (k : forall (q : N) (o : Int), HQ r q -> Eq IR (tgt C pc d) (irok o) -> Eq XL L (bzSeq q o) -> X) =>
+    hbind_inv (fun (q : N) => ibind (tgt C pc d) (fun (o : Int) => xlrok (bzSeq q o))) L (homeO r) h X
+      (fun (q : N) (hq : And (HQ r q) (Eq XLR (ibind (tgt C pc d) (fun (o : Int) => xlrok (bzSeq q o))) (xlrok L))) =>
+        ibind_inv (fun (o : Int) => xlrok (bzSeq q o)) L (tgt C pc d)
+          (@and_right (HQ r q) (Eq XLR (ibind (tgt C pc d) (fun (o : Int) => xlrok (bzSeq q o))) (xlrok L)) hq) X
+          (fun (o : Int) (ho : And (Eq IR (tgt C pc d) (irok o)) (Eq XLR (xlrok (bzSeq q o)) (xlrok L))) =>
+            k q o (@and_left (HQ r q) (Eq XLR (ibind (tgt C pc d) (fun (o : Int) => xlrok (bzSeq q o))) (xlrok L)) hq)
+              (@and_left (Eq IR (tgt C pc d) (irok o)) (Eq XLR (xlrok (bzSeq q o)) (xlrok L)) ho)
+              (@eq_symm XL (bzSeq q o) L (@xlrok_inj (bzSeq q o) L (@and_right (Eq IR (tgt C pc d) (irok o)) (Eq XLR (xlrok (bzSeq q o)) (xlrok L)) ho)))))
+def JMI : IL -> Nat -> Int -> XL -> Prop := fun (C : IL) (pc : Nat) (d : Int) (L : XL) => forall (X : Prop),
+  (forall (o : Int), Eq IR (tgt C pc d) (irok o) -> Eq XL L (x1 (xjmp o)) -> X) -> X
+theorem lowerI_jmp {C : IL} {pc : Nat} {d : Int} {L : XL} (h : Eq XLR (lowerI C pc (ijmp d)) (xlrok L)) : JMI C pc d L :=
+  fun (X : Prop) (k : forall (o : Int), Eq IR (tgt C pc d) (irok o) -> Eq XL L (x1 (xjmp o)) -> X) =>
+    ibind_inv (fun (o : Int) => xlrok (x1 (xjmp o))) L (tgt C pc d) h X
+      (fun (o : Int) (ho : And (Eq IR (tgt C pc d) (irok o)) (Eq XLR (xlrok (x1 (xjmp o))) (xlrok L))) =>
+        k o (@and_left (Eq IR (tgt C pc d) (irok o)) (Eq XLR (xlrok (x1 (xjmp o))) (xlrok L)) ho)
+          (@eq_symm XL (x1 (xjmp o)) L (@xlrok_inj (x1 (xjmp o)) L (@and_right (Eq IR (tgt C pc d) (irok o)) (Eq XLR (xlrok (x1 (xjmp o))) (xlrok L)) ho))))
+def LLn : IL -> Nat -> XL -> IIns -> Prop := fun (C : IL) (pc : Nat) (L : XL) (i : IIns) =>
+  Eq XLR (lowerI C pc i) (xlrok L) -> Eq Nat (xllen L) (xLen i)
+theorem lowerI_len0 (C : IL) (pc : Nat) (L : XL) : forall (i : IIns), LLn C pc L i :=
+  iiInd (LLn C pc L)
+    (fun (b : Basic) (h : Eq XLR (lowerB b) (xlrok L)) =>
+      @eq_subst XLR (xlrok L) (lowerB b) (fun (z : XLR) => Eq Nat (xllen L) (xlrRec (fun (r : XLR) => Nat) xllen zero z))
+        (@eq_symm XLR (lowerB b) (xlrok L) h) (eq_refl (xllen L)))
+    (fun (r : Nat) (d : Int) (h : Eq XLR (lowerI C pc (ibz r d)) (xlrok L)) =>
+      @lowerI_bz C pc r d L h (Eq Nat (xllen L) two)
+        (fun (q : N) (o : Int) (hq : HQ r q) (ho : Eq IR (tgt C pc d) (irok o)) (e : Eq XL L (bzSeq q o)) =>
+          @eq_subst XL (bzSeq q o) L (fun (z : XL) => Eq Nat (xllen z) two) (@eq_symm XL L (bzSeq q o) e) (eq_refl two)))
+    (fun (d : Int) (h : Eq XLR (lowerI C pc (ijmp d)) (xlrok L)) =>
+      @lowerI_jmp C pc d L h (Eq Nat (xllen L) one)
+        (fun (o : Int) (ho : Eq IR (tgt C pc d) (irok o)) (e : Eq XL L (x1 (xjmp o))) =>
+          @eq_subst XL (x1 (xjmp o)) L (fun (z : XL) => Eq Nat (xllen z) one) (@eq_symm XL L (x1 (xjmp o)) e) (eq_refl one)))
+theorem lowerI_len {C : IL} {pc : Nat} {i : IIns} {L : XL} (h : Eq XLR (lowerI C pc i) (xlrok L)) : Eq Nat (xllen L) (xLen i) :=
+  lowerI_len0 C pc L i h
+
+# ---------------------------------------------------------------------------
+# Lean lowerFrom_layout. Restatement: `L[j]` with `j < L.length` is
+# `ilget L j = oiisome i`; `((L.take j).map xLen).sum` is `xstart L j`.
+def OII : Type := %type
+def oiinone : OII := %ctor
+def oiisome : IIns -> OII := %ctor
+def oiiRec : forall (C : OII -> Type), C oiinone -> (forall (i : IIns), C (oiisome i)) -> forall (o : OII), C o := %rec
+def oiiget : OII -> IIns := oiiRec (fun (o : OII) => IIns) (ijmp ione) (fun (i : IIns) => i)
+def IsSomeII : OII -> Prop := oiiRec (fun (o : OII) => Prop) Falsity (fun (i : IIns) => Truth)
+theorem oiinone_ne {i : IIns} (e : Eq OII oiinone (oiisome i)) : Falsity := @eq_symm OII oiinone (oiisome i) e IsSomeII truth
+theorem oiisome_inj {x y : IIns} (e : Eq OII (oiisome x) (oiisome y)) : Eq IIns x y := @eq_congr OII IIns (oiisome x) (oiisome y) oiiget e
+def ilget : IL -> Nat -> OII := ilRec (fun (l : IL) => Nat -> OII) (fun (n : Nat) => oiinone)
+  (fun (x : IIns) (t : IL) (r : Nat -> OII) (n : Nat) => natRec (fun (m : Nat) => OII) (oiisome x) (fun (m : Nat) (u : OII) => r m) n)
+
+def Slot : IL -> Nat -> IIns -> Nat -> XL -> Prop := fun (C : IL) (m : Nat) (i : IIns) (n : Nat) (P : XL) =>
+  Ex XL (fun (b : XL) => Ex XL (fun (pre : XL) => Ex XL (fun (post : XL) =>
+    And (Eq XLR (lowerI C m i) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) n)))))
+def SlotK : IL -> Nat -> IIns -> Nat -> XL -> XL -> XL -> XL -> Prop := fun (C : IL) (m : Nat) (i : IIns) (n : Nat) (P b pre post : XL) =>
+  And (Eq XLR (lowerI C m i) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) n))
+theorem mkSlot {C : IL} {m : Nat} {i : IIns} {n : Nat} {P : XL} (b pre post : XL) (h : SlotK C m i n P b pre post) : Slot C m i n P :=
+  ex_intro (fun (b2 : XL) => Ex XL (fun (pre2 : XL) => Ex XL (fun (post2 : XL) => SlotK C m i n P b2 pre2 post2))) b
+    (ex_intro (fun (pre2 : XL) => Ex XL (fun (post2 : XL) => SlotK C m i n P b pre2 post2)) pre
+      (ex_intro (fun (post2 : XL) => SlotK C m i n P b pre post2) post h))
+theorem slot_elim {C : IL} {m : Nat} {i : IIns} {n : Nat} {P : XL} (h : Slot C m i n P) (X : Prop)
+    (k : forall (b pre post : XL), SlotK C m i n P b pre post -> X) : X :=
+  h X (fun (b : XL) (h1 : Ex XL (fun (pre : XL) => Ex XL (fun (post : XL) => SlotK C m i n P b pre post))) =>
+    h1 X (fun (pre : XL) (h2 : Ex XL (fun (post : XL) => SlotK C m i n P b pre post)) =>
+      h2 X (fun (post : XL) (h3 : SlotK C m i n P b pre post) => k b pre post h3)))
+
+theorem slot_pre {C : IL} {m : Nat} {i : IIns} {n c : Nat} {P : XL} (b0 : XL) (hl : Eq Nat (xllen b0) c) (h : Slot C m i n P) :
+    Slot C m i (add c n) (xlapp b0 P) :=
+  @slot_elim C m i n P h (Slot C m i (add c n) (xlapp b0 P))
+    (fun (b pre post : XL) (s : SlotK C m i n P b pre post) =>
+      @mkSlot C m i (add c n) (xlapp b0 P) b (xlapp b0 pre) post
+        (@and_intro (Eq XLR (lowerI C m i) (xlrok b)) (And (Eq XL (xlapp b0 P) (xlapp (xlapp b0 pre) (xlapp b post))) (Eq Nat (xllen (xlapp b0 pre)) (add c n)))
+          (@and_left (Eq XLR (lowerI C m i) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) n)) s)
+          (@and_intro (Eq XL (xlapp b0 P) (xlapp (xlapp b0 pre) (xlapp b post))) (Eq Nat (xllen (xlapp b0 pre)) (add c n))
+            (@eq_trans XL (xlapp b0 P) (xlapp b0 (xlapp pre (xlapp b post))) (xlapp (xlapp b0 pre) (xlapp b post))
+              (@eq_congr XL XL P (xlapp pre (xlapp b post)) (xlapp b0)
+                (@and_left (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) n)
+                  (@and_right (Eq XLR (lowerI C m i) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) n)) s)))
+              (xlapp_assoc pre (xlapp b post) b0))
+            (@eq_trans Nat (xllen (xlapp b0 pre)) (add (xllen b0) (xllen pre)) (add c n) (xllen_app b0 pre)
+              (@eq_subst Nat (xllen b0) c (fun (z : Nat) => Eq Nat (add (xllen b0) (xllen pre)) (add z n)) hl
+                (@eq_congr Nat Nat (xllen pre) n (add (xllen b0))
+                  (@and_right (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) n)
+                    (@and_right (Eq XLR (lowerI C m i) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) n)) s))))))))
+
+def LayA : IL -> IL -> Nat -> XL -> Prop := fun (C L : IL) (k : Nat) (P : XL) =>
+  forall (j : Nat) (i : IIns), Eq OII (ilget L j) (oiisome i) -> Slot C (add k j) i (xstart L j) P
+def LayB : XL -> IL -> XL -> Prop := fun (tail : XL) (L : IL) (P : XL) =>
+  Ex XL (fun (pre : XL) => And (Eq XL P (xlapp pre tail)) (Eq Nat (xllen pre) (xstart L (illen L))))
+def Lay : IL -> XL -> IL -> Prop := fun (C : IL) (tail : XL) (L : IL) =>
+  forall (k : Nat) (P : XL), Eq XLR (lowerFromF C tail L k) (xlrok P) -> And (LayA C L k P) (LayB tail L P)
+
+theorem layB_cons {tail R b0 : XL} {L : IL} {i : IIns} (hl : Eq Nat (xllen b0) (xLen i)) (h : LayB tail L R) : LayB tail (ilcons i L) (xlapp b0 R) :=
+  h (LayB tail (ilcons i L) (xlapp b0 R))
+    (fun (pre : XL) (hp : And (Eq XL R (xlapp pre tail)) (Eq Nat (xllen pre) (xstart L (illen L)))) =>
+      ex_intro (fun (q : XL) => And (Eq XL (xlapp b0 R) (xlapp q tail)) (Eq Nat (xllen q) (add (xLen i) (xstart L (illen L))))) (xlapp b0 pre)
+        (@and_intro (Eq XL (xlapp b0 R) (xlapp (xlapp b0 pre) tail)) (Eq Nat (xllen (xlapp b0 pre)) (add (xLen i) (xstart L (illen L))))
+          (@eq_trans XL (xlapp b0 R) (xlapp b0 (xlapp pre tail)) (xlapp (xlapp b0 pre) tail)
+            (@eq_congr XL XL R (xlapp pre tail) (xlapp b0) (@and_left (Eq XL R (xlapp pre tail)) (Eq Nat (xllen pre) (xstart L (illen L))) hp))
+            (xlapp_assoc pre tail b0))
+          (@eq_trans Nat (xllen (xlapp b0 pre)) (add (xllen b0) (xllen pre)) (add (xLen i) (xstart L (illen L))) (xllen_app b0 pre)
+            (@eq_subst Nat (xllen b0) (xLen i) (fun (z : Nat) => Eq Nat (add (xllen b0) (xllen pre)) (add z (xstart L (illen L)))) hl
+              (@eq_congr Nat Nat (xllen pre) (xstart L (illen L)) (add (xllen b0))
+                (@and_right (Eq XL R (xlapp pre tail)) (Eq Nat (xllen pre) (xstart L (illen L))) hp))))))
+
+def LAj : IL -> IL -> IIns -> Nat -> XL -> Nat -> Prop := fun (C L : IL) (i : IIns) (k : Nat) (P : XL) (j : Nat) =>
+  forall (i2 : IIns), Eq OII (ilget (ilcons i L) j) (oiisome i2) -> Slot C (add k j) i2 (xstart (ilcons i L) j) P
+theorem layA_cons {C L : IL} {i : IIns} {k : Nat} {b0 R : XL} (hb : Eq XLR (lowerI C k i) (xlrok b0)) (ih : LayA C L (succ k) R) :
+    LayA C (ilcons i L) k (xlapp b0 R) :=
+  natInd (LAj C L i k (xlapp b0 R))
+    (fun (i2 : IIns) (hj : Eq OII (oiisome i) (oiisome i2)) =>
+      @mkSlot C k i2 zero (xlapp b0 R) b0 xlnil R
+        (@and_intro (Eq XLR (lowerI C k i2) (xlrok b0)) (And (Eq XL (xlapp b0 R) (xlapp b0 R)) (Eq Nat zero zero))
+          (@eq_subst IIns i i2 (fun (z : IIns) => Eq XLR (lowerI C k z) (xlrok b0)) (@oiisome_inj i i2 hj) hb)
+          (@and_intro (Eq XL (xlapp b0 R) (xlapp b0 R)) (Eq Nat zero zero) (eq_refl (xlapp b0 R)) (eq_refl zero))))
+    (fun (j : Nat) (u : LAj C L i k (xlapp b0 R) j) (i2 : IIns) (hj : Eq OII (ilget L j) (oiisome i2)) =>
+      @slot_pre C (succ (add k j)) i2 (xstart L j) (xLen i) R b0 (@lowerI_len C k i b0 hb)
+        (@eq_subst Nat (add (succ k) j) (succ (add k j)) (fun (z : Nat) => Slot C z i2 (xstart L j) R) (nat_succ_add k j) (ih j i2 hj)))
+
+theorem lowerFrom_layout (C : IL) (tail : XL) : forall (L : IL), Lay C tail L :=
+  ilInd (Lay C tail)
+    (fun (k : Nat) (P : XL) (h : Eq XLR (xlrok tail) (xlrok P)) =>
+      @eq_subst XL tail P (fun (Q : XL) => And (LayA C ilnil k Q) (LayB tail ilnil Q)) (@xlrok_inj tail P h)
+        (@and_intro (LayA C ilnil k tail) (LayB tail ilnil tail)
+          (fun (j : Nat) (i : IIns) (e : Eq OII oiinone (oiisome i)) => @oiinone_ne i e (Slot C (add k j) i (xstart ilnil j) tail))
+          (ex_intro (fun (q : XL) => And (Eq XL tail (xlapp q tail)) (Eq Nat (xllen q) zero)) xlnil
+            (@and_intro (Eq XL tail tail) (Eq Nat zero zero) (eq_refl tail) (eq_refl zero)))))
+    (fun (i : IIns) (L : IL) (ih : Lay C tail L) (k : Nat) (P : XL)
+         (h : Eq XLR (xbind (lowerI C k i) (fun (b : XL) => xbind (lowerFromF C tail L (succ k)) (fun (q : XL) => xlrok (xlapp b q)))) (xlrok P)) =>
+      xbind_inv (fun (b : XL) => xbind (lowerFromF C tail L (succ k)) (fun (q : XL) => xlrok (xlapp b q))) P (lowerI C k i) h
+        (And (LayA C (ilcons i L) k P) (LayB tail (ilcons i L) P))
+        (fun (b0 : XL) (hb : And (Eq XLR (lowerI C k i) (xlrok b0)) (Eq XLR (xbind (lowerFromF C tail L (succ k)) (fun (q : XL) => xlrok (xlapp b0 q))) (xlrok P))) =>
+          xbind_inv (fun (q : XL) => xlrok (xlapp b0 q)) P (lowerFromF C tail L (succ k))
+            (@and_right (Eq XLR (lowerI C k i) (xlrok b0)) (Eq XLR (xbind (lowerFromF C tail L (succ k)) (fun (q : XL) => xlrok (xlapp b0 q))) (xlrok P)) hb)
+            (And (LayA C (ilcons i L) k P) (LayB tail (ilcons i L) P))
+            (fun (R : XL) (hR : And (Eq XLR (lowerFromF C tail L (succ k)) (xlrok R)) (Eq XLR (xlrok (xlapp b0 R)) (xlrok P))) =>
+              @eq_subst XL (xlapp b0 R) P (fun (Q : XL) => And (LayA C (ilcons i L) k Q) (LayB tail (ilcons i L) Q))
+                (@xlrok_inj (xlapp b0 R) P (@and_right (Eq XLR (lowerFromF C tail L (succ k)) (xlrok R)) (Eq XLR (xlrok (xlapp b0 R)) (xlrok P)) hR))
+                (ih (succ k) R (@and_left (Eq XLR (lowerFromF C tail L (succ k)) (xlrok R)) (Eq XLR (xlrok (xlapp b0 R)) (xlrok P)) hR)
+                  (And (LayA C (ilcons i L) k (xlapp b0 R)) (LayB tail (ilcons i L) (xlapp b0 R)))
+                  (fun (la : LayA C L (succ k) R) (lb : LayB tail L R) =>
+                    @and_intro (LayA C (ilcons i L) k (xlapp b0 R)) (LayB tail (ilcons i L) (xlapp b0 R))
+                      (@layA_cons C L i k b0 R (@and_left (Eq XLR (lowerI C k i) (xlrok b0)) (Eq XLR (xbind (lowerFromF C tail L (succ k)) (fun (q : XL) => xlrok (xlapp b0 q))) (xlrok P)) hb) la)
+                      (@layB_cons tail R b0 L i (@lowerI_len C k i b0 (@and_left (Eq XLR (lowerI C k i) (xlrok b0)) (Eq XLR (xbind (lowerFromF C tail L (succ k)) (fun (q : XL) => xlrok (xlapp b0 q))) (xlrok P)) hb)) lb))))))

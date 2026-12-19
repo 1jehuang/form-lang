@@ -1,12 +1,14 @@
 # One deterministic ustar archive in a single fixed-DEFLATE gzip member.
 # [8800] = file count, descriptors at 1000000: full name pointer, data
-# pointer, byte length, mode. Input is widened bytes in [100000,12195760)
+# pointer, byte length, mode. Input is widened bytes in [100000,16390064)
 # excluding the descriptor reservation (names below 10000000). No file
 # service may run until readback finishes. Caller includes any distribution
 # prefix and supplies regular files in strictly increasing ASCII order.
-# [8801] = success, [8802] = gzip length at 14300000 (ignore on failure).
+# [8801] = success, [8802] = gzip bytes packed at 16600000 (ignore on failure).
 # Scratch: prefix flags 8820..8919, octal weights 8920..8930, XOR and
-# CRC tables from 14100000, raw tar from 22700000. No host commands.
+# CRC tables from 16400000. Keep originals intact for readback. To fit
+# 14 MiB raw at 18840000, pack the wire in 512 KiB chunks. The window at
+# 18200000 includes an extra 8 cells for a straddling CRC/ISIZE trailer.
 registers entries index item name data size p q x y start out local state value dest c0 c1 c2 c3 limit bound
 
 [8801] = 0
@@ -28,7 +30,7 @@ goto weights
 begin:
 index = 0
 item = 1000000
-out = 22700000
+out = 18840000
 [8820] = 0
 file:
 name = [item]
@@ -48,13 +50,13 @@ if data < 100000 goto halt
 if size > 8388608 goto halt
 if data < 1000000 goto lower
 if data < 1016384 goto halt
-if data >= 12195760 goto halt
-if data + size > 12195760 goto halt
+if data >= 16390064 goto halt
+if data + size > 16390064 goto halt
 goto reserve
 lower:
 if data + size > 1000000 goto halt
 reserve:
-# Reserve header, rounded data and two terminal records in 10485760
+# Reserve header, rounded data and two terminal records in 14680064
 # cells (20480 records). Bound the gzip stream separately.
 local = out
 limit = local + 512
@@ -63,7 +65,7 @@ if limit >= local + 512 + size goto reserved
 limit = limit + 512
 goto round
 reserved:
-if limit + 1024 > 33185760 goto halt
+if limit + 1024 > 33520064 goto halt
 clear:
 [out] = 0
 out = out + 1
@@ -209,14 +211,14 @@ if out < limit goto terminal
 # Build byte row addresses, floor(b/2) and the carry into the next byte.
 x = 0
 y = 0
-p = 14100000
+p = 16400000
 rows:
-[14166000 + x] = p
-[14166001 + x] = p + 256
-[14166300 + x] = y
-[14166301 + x] = y
-[14166600 + x] = 0
-[14166601 + x] = 128
+[16466000 + x] = p
+[16466001 + x] = p + 256
+[16466300 + x] = y
+[16466301 + x] = y
+[16466600 + x] = 0
+[16466601 + x] = 128
 x = x + 2
 y = y + 1
 p = p + 512
@@ -224,13 +226,13 @@ if x < 256 goto rows
 
 # Grow an n by n XOR table to 2n by 2n. The off-diagonal quadrants
 # differ by the new high bit. The opposite diagonal is a direct copy.
-[14100000] = 0
+[16400000] = 0
 size = 1
 square:
 x = 0
 row:
-p = [14166000 + x]
-q = [14166000 + x + size]
+p = [16466000 + x]
+q = [16466000 + x + size]
 y = 0
 column:
 value = [p + y]
@@ -249,10 +251,10 @@ if size < 256 goto square
 # Table T[128] is the polynomial. Halving the basis bit shifts its CRC
 # right and XORs the polynomial iff the discarded low bit was set.
 # Combine this contribution with every already-known higher-bit subset.
-[14167000] = 0
-[14167300] = 0
-[14167600] = 0
-[14167900] = 0
+[16467000] = 0
+[16467300] = 0
+[16467600] = 0
+[16467900] = 0
 c0 = 32
 c1 = 131
 c2 = 184
@@ -262,36 +264,38 @@ basis:
 x = 0
 subset:
 y = x + size
-[14167000 + y] = [[14166000 + c0] + [14167000 + x]]
-[14167300 + y] = [[14166000 + c1] + [14167300 + x]]
-[14167600 + y] = [[14166000 + c2] + [14167600 + x]]
-[14167900 + y] = [[14166000 + c3] + [14167900 + x]]
+[16467000 + y] = [[16466000 + c0] + [16467000 + x]]
+[16467300 + y] = [[16466000 + c1] + [16467300 + x]]
+[16467600 + y] = [[16466000 + c2] + [16467600 + x]]
+[16467900 + y] = [[16466000 + c3] + [16467900 + x]]
 x = y + size
 if x < 256 goto subset
 if size == 1 goto row_tables
-size = [14166300 + size]
-x = [14166600 + c0]
-c0 = [14166300 + c0] + [14166600 + c1]
-c1 = [14166300 + c1] + [14166600 + c2]
-c2 = [14166300 + c2] + [14166600 + c3]
-c3 = [14166300 + c3]
+size = [16466300 + size]
+x = [16466600 + c0]
+c0 = [16466300 + c0] + [16466600 + c1]
+c1 = [16466300 + c1] + [16466600 + c2]
+c2 = [16466300 + c2] + [16466600 + c3]
+c3 = [16466300 + c3]
 if x == 0 goto basis
-c0 = [[14166000 + c0] + 32]
-c1 = [[14166000 + c1] + 131]
-c2 = [[14166000 + c2] + 184]
-c3 = [[14166000 + c3] + 237]
+c0 = [[16466000 + c0] + 32]
+c1 = [[16466000 + c1] + 131]
+c2 = [[16466000 + c2] + 184]
+c3 = [[16466000 + c3] + 237]
 goto basis
 row_tables:
 x = 0
 lookup:
-[14167000 + x] = [14166000 + [14167000 + x]]
-[14167300 + x] = [14166000 + [14167300 + x]]
-[14167600 + x] = [14166000 + [14167600 + x]]
+[16467000 + x] = [16466000 + [16467000 + x]]
+[16467300 + x] = [16466000 + [16467300 + x]]
+[16467600 + x] = [16466000 + [16467600 + x]]
 x = x + 1
 if x < 256 goto lookup
 
 # Gzip: no optional fields, timestamp or extra flags. OS = Unix.
-out = 14300000
+out = 18200000
+[8931] = 16600000
+[8932] = 0
 [out] = 31
 [out + 1] = 139
 [out + 2] = 8
@@ -313,18 +317,18 @@ c3 = 255
 x = 0
 y = 1
 powers:
-[14168200 + x] = y
+[16468200 + x] = y
 y = y + y
 x = x + 1
 if x < 12 goto powers
 dest = 3
 state = 8
-p = 22700000
+p = 18840000
 symbol:
 if p == limit goto end_code
 y = [p]
 q = p + 1
-if p == 22700000 goto literal
+if p == 18840000 goto literal
 if [p - 1] != y goto literal
 repeat:
 if q == limit goto measured_run
@@ -358,7 +362,7 @@ value = 0
 size = 7
 bits:
 size = size - 1
-x = [14168200 + size]
+x = [16468200 + size]
 if value < x goto zero_bit
 value = value - x
 dest = dest + state
@@ -366,28 +370,37 @@ zero_bit:
 state = state + state
 if state < 256 goto more_bits
 # Reserve the trailer before every byte, independently of the raw cap.
-if out >= 22688600 goto halt
+if [8932] + out - 18200000 >= 12582904 goto halt
 [out] = dest
 out = out + 1
 dest = 0
 state = 1
+if out < 18724288 goto more_bits
+[9995] = [8931]
+[9996] = 18200000
+[9997] = 524288
+[9998] = 1
+[9999] = 5
+[8931] = [8931] + 65536
+[8932] = [8932] + 524288
+out = 18200000
 more_bits:
 if size != 0 goto bits
 if p == limit goto finish
 # CRC over all original bytes, including repeated bytes and tar padding.
 stream:
 y = [p]
-x = [[14166000 + c0] + y]
-c0 = [[14167000 + x] + c1]
-c1 = [[14167300 + x] + c2]
-c2 = [[14167600 + x] + c3]
-c3 = [14167900 + x]
+x = [[16466000 + c0] + y]
+c0 = [[16467000 + x] + c1]
+c1 = [[16467300 + x] + c2]
+c2 = [[16467600 + x] + c3]
+c3 = [16467900 + x]
 p = p + 1
 if p < q goto stream
 goto symbol
 finish:
 if state == 1 goto crc
-if out >= 22688600 goto halt
+if [8932] + out - 18200000 >= 12582904 goto halt
 [out] = dest
 out = out + 1
 crc:
@@ -396,7 +409,7 @@ crc:
 [out + 2] = 255 - c2
 [out + 3] = 255 - c3
 # ISIZE is below 2^24 and a multiple of 512.
-value = limit - 22700000
+value = limit - 18840000
 x = 0
 y = 0
 high:
@@ -414,6 +427,11 @@ trailer:
 [out + 5] = y
 [out + 6] = x
 [out + 7] = 0
-[8802] = out + 8 - 14300000
+[9995] = [8931]
+[9996] = 18200000
+[9997] = out + 8 - 18200000
+[9998] = 1
+[9999] = 5
+[8802] = [8932] + out + 8 - 18200000
 [8801] = 1
 halt:

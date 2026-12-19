@@ -1,4 +1,5 @@
 import Layout
+import XpsWords
 system implements XpsFirmware
 # UEFI x64 application. Only two firmware calls: GetMemoryMap into our
 # own aligned image buffer, then OutputString. Return to the caller. Never
@@ -8,83 +9,6 @@ const BadTable 0x8000000000000002
 const BadMap 0x8000000000000021
 const NoOutput 0x8000000000000003
 
-# Microsoft x64 -> integer-only SysV. Preserve nonvolatile RDI/RSI across
-# Form code. SysV RBX/RBP/R12-R15 are preserved, no SIMD state is used.
-machine .text
-machine .globl efi_main
-machine efi_main:
-machine fk_2_efiMain:
-machine pushq %rdi
-machine pushq %rsi
-machine subq $8,%rsp
-machine movq %rdx,%rdi
-machine call fk_1_inspect
-machine addq $8,%rsp
-machine popq %rsi
-machine popq %rdi
-machine ret
-
-# (function, reply, buffer) -> EFI_STATUS. Four shadow slots before the
-# fifth argument, and an aligned stack at the call instruction.
-machine fk_3_readMap:
-machine subq $40,%rsp
-machine movq %rsi,%rcx
-machine leaq @{Reply_key}(%rsi),%r8
-machine leaq @{Reply_stride}(%rsi),%r9
-machine leaq @{Reply_version}(%rsi),%rax
-machine movq %rax,32(%rsp)
-machine call *%rdi
-machine addq $40,%rsp
-machine ret
-
-# (OutputString, protocol, UTF-16 message). RDX already holds the message.
-machine fk_3_show:
-machine subq $40,%rsp
-machine movq %rsi,%rcx
-machine call *%rdi
-machine addq $40,%rsp
-machine ret
-
-# One used DIR64 relocation exercises PE rebasing under the loader. BSS
-# contains only private map data and the output string, not the stack.
-machine .data
-machine .balign 8
-machine replyAddress:
-machine .quad reply
-machine .bss
-machine .balign 8
-machine reply:
-machine .zero @{Reply_size}
-machine snapshot:
-machine .zero @{Capacity}
-machine message:
-machine .zero 256
-machine .text
-machine fk_0_replyPtr:
-machine movq replyAddress(%rip),%rax
-machine ret
-machine fk_0_mapPtr:
-machine leaq snapshot(%rip),%rax
-machine ret
-machine fk_0_messagePtr:
-machine leaq message(%rip),%rax
-machine ret
-# Architectural CPUID.1:EAX signature, not a unique ID or a model check.
-# The booting CPU need not match a preselected SKU (e.g. OVMF under TCG).
-machine .globl cpuSignature
-machine cpuSignature:
-machine fk_0_cpuSignature:
-machine pushq %rbx
-machine xorl %eax,%eax
-machine cpuid
-machine testl %eax,%eax
-machine jz noSignature
-machine movl $1,%eax
-machine xorl %ecx,%ecx
-machine cpuid
-machine noSignature:
-machine popq %rbx
-machine ret
 string banner "FORM UEFI v1 cpu rows stride pages: "
 
 # Write a decimal UINTN and return the first unused byte. The caller
@@ -233,3 +157,203 @@ return NoOutput
 malformed:
 return BadMap
 end
+
+# Independent architecture-2 plans. Call effects and loop cuts stay explicit.
+
+def Plan_decimal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toskip : V -> V -> V -> R)
+    (todigits : V -> V -> V -> R)
+    (out n : V) : R :=
+  toskip out n (lit 0x8ac7230489e80000)
+
+def Plan_decimal_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toskip : V -> V -> V -> R)
+    (todigits : V -> V -> V -> R)
+    (out n divisor : V) : R :=
+  eq divisor (lit 0x1) (todigits out n divisor)
+    (lt n divisor (quot divisor (lit 0xa) (fun (next : V) => toskip out n next))
+      (todigits out n divisor))
+
+def Plan_decimal_digits (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toskip : V -> V -> V -> R)
+    (todigits : V -> V -> V -> R)
+    (out n divisor : V) : R :=
+  quot n divisor (fun (digit : V) => write16 out (lit 0x0) (plus digit (lit 0x30))
+    (rem n divisor (fun (rest : V) => quot divisor (lit 0xa) (fun (next : V) =>
+      eq next (lit 0x0) (ret (plus out (lit 0x2))) (todigits (plus out (lit 0x2)) rest next)))))
+
+def Plan_report (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (message : (V -> R) -> R)
+    (cpuid : (V -> R) -> R)
+    (number : V -> V -> (V -> R) -> R)
+    (display : V -> V -> V -> (V -> R) -> R)
+    (tocopy : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (tofields : V -> V -> V -> V -> V -> V -> V -> R)
+    (banner console output rows stride pages : V) : R :=
+  message (fun (text : V) => tocopy console output rows stride pages text text banner)
+
+def Plan_report_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (message : (V -> R) -> R)
+    (cpuid : (V -> R) -> R)
+    (number : V -> V -> (V -> R) -> R)
+    (display : V -> V -> V -> (V -> R) -> R)
+    (tocopy : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (tofields : V -> V -> V -> V -> V -> V -> V -> R)
+    (banner console output rows stride pages text out src : V) : R :=
+  read8 src (lit 0x0) (fun (ch : V) => eq ch (lit 0x0) (tofields console output rows stride pages text out)
+    (write16 out (lit 0x0) ch (tocopy console output rows stride pages text (plus out (lit 0x2)) (plus src (lit 0x1)))))
+
+def Plan_report_fields (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (message : (V -> R) -> R)
+    (cpuid : (V -> R) -> R)
+    (number : V -> V -> (V -> R) -> R)
+    (display : V -> V -> V -> (V -> R) -> R)
+    (tocopy : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (tofields : V -> V -> V -> V -> V -> V -> V -> R)
+    (banner console output rows stride pages text out : V) : R :=
+  cpuid (fun (cpu : V) => number out cpu (fun (a : V) => write16 a (lit 0x0) (lit 0x20)
+    (number (plus a (lit 0x2)) rows (fun (b : V) => write16 b (lit 0x0) (lit 0x20)
+    (number (plus b (lit 0x2)) stride (fun (c : V) => write16 c (lit 0x0) (lit 0x20)
+    (number (plus c (lit 0x2)) pages (fun (d : V) => write16 d (lit 0x0) (lit 0xd)
+    (write16 (plus d (lit 0x2)) (lit 0x0) (lit 0xa) (write16 (plus (plus d (lit 0x2)) (lit 0x2)) (lit 0x0) (lit 0x0)
+      (display output console text (fun (r : V) => ret r))))))))))))
+
+def Plan_tableValid (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toscan : V -> V -> V -> V -> R)
+    (toread : V -> V -> V -> V -> R)
+    (toupdate : V -> V -> V -> V -> V -> R)
+    (tostep : V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> R)
+    (ptr sig required : V) : R :=
+  eq ptr (lit 0x0) (ret (lit 0x0)) (eq (band ptr (lit 0x7)) (lit 0x0)
+    (lt (plus ptr (lit 0x18)) ptr (ret (lit 0x0))
+    (read64 ptr (lit 0x0) (fun (s : V) => eq s sig
+    (read32 ptr (lit 0x8) (fun (rev : V) => eq (shr rev (lit 0x10)) (lit 0x2)
+    (read32 ptr (lit 0x14) (fun (pad : V) => eq pad (lit 0x0)
+    (read32 ptr (lit 0xc) (fun (size : V) => lt size required (ret (lit 0x0))
+      (lt (lit 0x1000) size (ret (lit 0x0)) (lt (plus ptr size) ptr (ret (lit 0x0))
+        (toscan ptr size (lit 0x0) (lit 0xffffffff)))))) (ret (lit 0x0)))) (ret (lit 0x0)))) (ret (lit 0x0))))) (ret (lit 0x0)))
+
+def Plan_tableValid_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toscan : V -> V -> V -> V -> R)
+    (toread : V -> V -> V -> V -> R)
+    (toupdate : V -> V -> V -> V -> V -> R)
+    (tostep : V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> R)
+    (ptr size offset crc : V) : R :=
+  lt offset (lit 0x10) (toread ptr size offset crc)
+    (lt offset (lit 0x14) (toupdate ptr size offset crc (lit 0x0)) (toread ptr size offset crc))
+
+def Plan_tableValid_read (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toscan : V -> V -> V -> V -> R)
+    (toread : V -> V -> V -> V -> R)
+    (toupdate : V -> V -> V -> V -> V -> R)
+    (tostep : V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> R)
+    (ptr size offset crc : V) : R :=
+  read8 (plus ptr offset) (lit 0x0) (fun (b : V) => toupdate ptr size offset crc b)
+
+def Plan_tableValid_update (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toscan : V -> V -> V -> V -> R)
+    (toread : V -> V -> V -> V -> R)
+    (toupdate : V -> V -> V -> V -> V -> R)
+    (tostep : V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> R)
+    (ptr size offset crc byte : V) : R :=
+  tostep ptr size offset (bxor crc byte) (lit 0x8)
+
+def Plan_tableValid_step (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toscan : V -> V -> V -> V -> R)
+    (toread : V -> V -> V -> V -> R)
+    (toupdate : V -> V -> V -> V -> V -> R)
+    (tostep : V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> R)
+    (ptr size offset crc n : V) : R :=
+  eq (band crc (lit 0x1)) (lit 0x0) (tonext ptr size offset (shr crc (lit 0x1)) n)
+    (tonext ptr size offset (bxor (shr crc (lit 0x1)) (lit 0xedb88320)) n)
+
+def Plan_tableValid_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toscan : V -> V -> V -> V -> R)
+    (toread : V -> V -> V -> V -> R)
+    (toupdate : V -> V -> V -> V -> V -> R)
+    (tostep : V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> R)
+    (ptr size offset crc n : V) : R :=
+  eq (sat n (lit 0x1)) (lit 0x0)
+    (lt (plus offset (lit 0x1)) size (toscan ptr size (plus offset (lit 0x1)) crc)
+      (read32 ptr (lit 0x10) (fun (v : V) => eq v (bxor crc (lit 0xffffffff)) (ret (lit 0x1)) (ret (lit 0x0)))))
+    (tostep ptr size offset crc (sat n (lit 0x1)))
+
+def Plan_inspect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (check : V -> V -> V -> (V -> R) -> R)
+    (reply : (V -> R) -> R)
+    (mapPtr : (V -> R) -> R)
+    (get : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> (V -> R) -> R)
+    (print : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (systemTable : V) : R :=
+  check systemTable (lit 0x5453595320494249) (lit 0x68) (fun (a : V) => eq a (lit 0x0) (ret (lit 0x8000000000000002))
+    (read64 systemTable (lit 0x60) (fun (boot : V) =>
+    check boot (lit 0x56524553544f4f42) (lit 0x40) (fun (b : V) => eq b (lit 0x0) (ret (lit 0x8000000000000002))
+    (read64 boot (lit 0x38) (fun (fn : V) => eq fn (lit 0x0) (ret (lit 0x8000000000000002))
+    (read64 systemTable (lit 0x40) (fun (console : V) => eq console (lit 0x0) (ret (lit 0x8000000000000003))
+    (read64 console (lit 0x8) (fun (output : V) => eq output (lit 0x0) (ret (lit 0x8000000000000003))
+    (reply (fun (p : V) => mapPtr (fun (buf : V) =>
+    write64 p (lit 0x0) (lit 0x10000) (write64 p (lit 0x10) (lit 0x0) (write32 p (lit 0x18) (lit 0x0)
+    (get fn p buf (fun (status : V) => eq status (lit 0x0)
+    (read64 p (lit 0x0) (fun (n : V) => read64 p (lit 0x10) (fun (s : V) => read32 p (lit 0x18) (fun (v : V) =>
+    scan buf n s v (fun (word : V) => eq word (lit 0xffffffffffffffff) (ret (lit 0x8000000000000021))
+      (quot n s (fun (rows : V) => print console output rows s (shr word (lit 0x20)) (fun (r : V) => ret r))))))))
+      (ret status))))))))))))))))))

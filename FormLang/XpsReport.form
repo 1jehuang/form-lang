@@ -1,0 +1,49 @@
+import XpsFormat
+
+# A caller only supplies this service/memory capability; it needn't
+# supply any reported string or even promise success of OutputString.
+def XMReady (d : XShift) (rd : XARead) (wr : XAWrite) (show : XA3) (image console output : Count)
+    (observed : XMObservation) (m : XAState) : Prop := forall (Z : Prop),
+  (forall (own : XMOwn) (source : XMSource), XMBuf d (xmText d image) wr own -> own 0 sxNil m ->
+    source (xmData d image) xmBanner -> XMEnd rd own source -> XMRead d rd own source ->
+    XMService show (xmText d image) console output own observed -> Z) -> Z
+
+def XMPaper (d : XShift) (rd : XARead) (wr : XAWrite) (cpuid : XABin) (show : XA3) (image : Count)
+    (observed : XMObservation) (report : XA5) : Prop :=
+  forall (console output rows stride pages : Count) (m : XAState), SXWord d rows -> SXWord d stride -> SXWord d pages ->
+    XMReady d rd wr show image console output observed m -> forall (ret : XARet),
+    XMReport cpuid rows stride pages observed ret -> report console output rows stride pages ret m
+
+# The sole recursive edge is COPY. FIELDS calls the actual decimal loop
+# and both ABI bridges; report's entry uses the installed LEA addresses.
+def xmPrint (d : XShift) (rd : XARead) (wr : XAWrite) (cpuid : XABin) (show : XA3) (image : Count)
+    (console output rows stride pages : Count) (ret : XARet) (m : XAState) : Prop :=
+  let fields := xfReport_fieldsRun addN wr (xfCpu cpuid) (xdNumber d wr) (xfShow show) ret;
+  forall (copy : XMCopy), (forall (a b c e f text p src : Count) (t : XAState),
+    xfReport_copyRun addN rd wr copy fields a b c e f text p src t -> copy a b c e f text p src t) ->
+    xfReportRun (xmData d image) (xfText d image) copy console output rows stride pages m
+
+theorem xmReportTotal (d : XShift) (law : XDouble d) (rd : XARead) (wr : XAWrite) (cpuid : XABin)
+    (show : XA3) (image : Count) (observed : XMObservation) (seed : XDSeed d)
+    (limit : SXWord d (cpuid 0 0)) (sig : SXWord d (cpuid 1 0))
+    (hb : IsCount (xmData d image)) (room : LtN (addN (xmData d image) 36) (sxWordBase d)) :
+    XMPaper d rd wr cpuid show image observed (xmPrint d rd wr cpuid show image) :=
+  let base := xmText d image;
+  let banner := xmData d image;
+  fun (console output rows stride pages : Count) (m : XAState) (hr : SXWord d rows) (hs : SXWord d stride)
+    (hp : SXWord d pages) (ready : XMReady d rd wr show image console output observed m) (ret : XARet)
+    (result : XMReport cpuid rows stride pages observed ret) =>
+  let number := xdNumber d wr;
+  let fields := xfReport_fieldsRun addN wr (xfCpu cpuid) number (xfShow show) ret;
+  let write := fields console output rows stride pages base;
+  fun (copy : XMCopy) (rule : forall (a b c e f text p src : Count) (t : XAState),
+    xfReport_copyRun addN rd wr copy fields a b c e f text p src t -> copy a b c e f text p src t) =>
+  let go := copy console output rows stride pages base;
+  ready (go base banner m)
+    (fun (own : XMOwn) (source : XMSource) (buf : XMBuf d base wr own) (empty : own 0 sxNil m)
+      (literal : source banner xmBanner) (nul : XMEnd rd own source) (load : XMRead d rd own source)
+      (call : XMService show base console output own observed) =>
+      smShare law xmStart d law rd wr base own buf source write go
+        (rule console output rows stride pages base) load nul banner literal hb room m empty
+        (smShare law xmFieldsTotal d law wr base own buf number (smShare law xdNumberTotal d law wr base own buf seed)
+          cpuid limit sig show console output observed call rows stride pages hr hs hp ret result))

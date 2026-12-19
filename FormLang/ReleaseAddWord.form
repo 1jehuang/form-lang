@@ -1,0 +1,62 @@
+import Release
+
+# Residues via their action on every pointed cyclic orbit of period
+# dividing 2^64. This is equality modulo 2^64: full cycles return to
+# the seed, and the orbit of successor on 64-bit words distinguishes
+# all residues. Addition composes the two actions (rAdd), not saturation.
+# Index powers relationally so normalization never expands 2^64.
+def APower : RNum -> RNum -> Prop := fun (e : RNum) (n : RNum) =>
+  forall (P : RNum -> RNum -> Prop), P rZero rOne ->
+    (forall (i : RNum) (m : RNum), P i m -> P (rSucc i) (rMul m rTwo)) -> P e n
+theorem aPowerNat : forall (e : RNum) (n : RNum), APower e n -> RIsNum n
+  by term fun (e : RNum) (n : RNum) (h : APower e n) =>
+    h (fun (i : RNum) (m : RNum) => RIsNum m) rIsOne
+      (fun (i : RNum) (m : RNum) (hm : RIsNum m) => rIsMul m rTwo hm rIsTwo)
+theorem aPowerExists : forall (e : RNum), RIsNum e -> RExists RNum (APower e)
+  by term fun (e : RNum) (he : RIsNum e) => he (fun (i : RNum) => RExists RNum (APower i))
+    (rWitness RNum (APower rZero) rOne (fun (P : RNum -> RNum -> Prop) (z : P rZero rOne)
+      (s : forall (j : RNum) (m : RNum), P j m -> P (rSucc j) (rMul m rTwo)) => z))
+    (fun (i : RNum) (ih : RExists RNum (APower i)) => ih (RExists RNum (APower (rSucc i)))
+      (fun (m : RNum) (h : APower i m) => rWitness RNum (APower (rSucc i)) (rMul m rTwo)
+        (fun (P : RNum -> RNum -> Prop) (z : P rZero rOne)
+          (s : forall (j : RNum) (v : RNum), P j v -> P (rSucc j) (rMul v rTwo)) => s i m (h P z s))))
+def a63 : RNum := rMul (rAdd rFour rThree) (rSucc (rMul rFour rTwo))
+def AEqSmall : forall (X : Type), X -> X -> Prop := fun (X : Type) (x : X) (y : X) => forall (P : X -> Prop), P x -> P y
+theorem aReflSmall : forall (X : Type) (x : X), AEqSmall X x x by term fun (X : Type) (x : X) (P : X -> Prop) (h : P x) => h
+def APeriod : forall (X : Type), (X -> X) -> X -> Prop := fun (X : Type) (f : X -> X) (z : X) =>
+  forall (m : RNum), APower a63 m -> AEqSmall X (rMul m rTwo X f z) z
+def AEq64 : RNum -> RNum -> Prop := fun (x : RNum) (y : RNum) =>
+  forall (X : Type) (f : X -> X) (z : X), APeriod X f z -> AEqSmall X (x X f z) (y X f z)
+theorem aEqRefl : forall (n : RNum), AEq64 n n
+  by term fun (n : RNum) (X : Type) (f : X -> X) (z : X) (h : APeriod X f z) =>
+    aReflSmall X (n X f z)
+theorem aWrap : forall (m : RNum), APower a63 m -> forall (n : RNum), AEq64 (rAdd n (rMul m rTwo)) n
+  by term fun (m : RNum) (hm : APower a63 m) (n : RNum) (X : Type) (f : X -> X) (z : X) (h : APeriod X f z) =>
+    h m hm (fun (v : X) => AEqSmall X (n X f (rMul m rTwo X f z)) (n X f v)) (aReflSmall X (n X f (rMul m rTwo X f z)))
+theorem aSlide : forall (X : Type) (f : X -> X) (z : X) (n : RNum), RIsNum n ->
+    AEqSmall X (f (n X f z)) (n X f (f z))
+  by term fun (X : Type) (f : X -> X) (z : X) (n : RNum) (h : RIsNum n) =>
+    h (fun (m : RNum) => AEqSmall X (f (m X f z)) (m X f (f z))) (aReflSmall X (f z))
+      (fun (m : RNum) (ih : AEqSmall X (f (m X f z)) (m X f (f z))) =>
+        ih (fun (v : X) => AEqSmall X (f (f (m X f z))) (f v)) (aReflSmall X (f (f (m X f z)))))
+theorem aEqComm : forall (x : RNum) (y : RNum), RIsNum x -> RIsNum y -> AEq64 (rAdd x y) (rAdd y x)
+  by term fun (x : RNum) (y : RNum) (hx : RIsNum x) (hy : RIsNum y)
+    (X : Type) (f : X -> X) (z : X) (h : APeriod X f z) =>
+    hx (fun (m : RNum) => AEqSmall X (m X f (y X f z)) (y X f (m X f z))) (aReflSmall X (y X f z))
+      (fun (m : RNum) (ih : AEqSmall X (m X f (y X f z)) (y X f (m X f z))) =>
+        aSlide X f (m X f z) y hy (fun (v : X) => AEqSmall X (f (m X f (y X f z))) v)
+          (ih (fun (v : X) => AEqSmall X (f (m X f (y X f z))) (f v)) (aReflSmall X (f (m X f (y X f z))))))
+
+# A two-cycle separates one from zero without evaluating 2^64 steps.
+def ABit : Type := Prop -> Prop -> Prop
+def aOff : ABit := fun (x : Prop) (y : Prop) => x
+def aFlip : ABit -> ABit := fun (b : ABit) (x : Prop) (y : Prop) => b y x
+theorem aEven : forall (n : RNum), RIsNum n -> AEqSmall ABit (rMul n rTwo ABit aFlip aOff) aOff
+  by term fun (n : RNum) (hn : RIsNum n) =>
+    hn (fun (m : RNum) => AEqSmall ABit (rMul m rTwo ABit aFlip aOff) aOff) (aReflSmall ABit aOff)
+      (fun (m : RNum) (ih : AEqSmall ABit (rMul m rTwo ABit aFlip aOff) aOff) =>
+        ih (fun (v : ABit) => AEqSmall ABit (aFlip (aFlip (rMul m rTwo ABit aFlip aOff))) (aFlip (aFlip v)))
+          (aReflSmall ABit (aFlip (aFlip (rMul m rTwo ABit aFlip aOff)))))
+theorem aEqBad : AEq64 rOne rZero -> RFalse
+  by term fun (h : AEq64 rOne rZero) => h ABit aFlip aOff (fun (m : RNum) (hm : APower a63 m) => aEven m (aPowerNat a63 m hm))
+    (fun (b : ABit) => b RFalse RTrue) rTrue

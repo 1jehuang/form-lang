@@ -1,0 +1,125 @@
+import XpsCrc
+import XpsSizes
+
+# Read permission for a stable span. The client has to discharge every
+# width and offset, including fields used *after* the CRC has passed.
+def XFWindow (d : XShift) (rd : XARead) (m : XAState) (p len : Count) : Prop :=
+  forall (off width : Count), IsCount off -> XEither (EqN width 4) (EqN width 8) -> LeN (addN off width) len ->
+    Both (SXWord d (m (addN p off) width)) (XFLoad rd m p off width)
+
+theorem xfFetch (d : XShift) (rd : XARead) (m : XAState) (p len off width : Count)
+    (h : XFWindow d rd m p len) (ho : IsCount off) (size : XEither (EqN width 4) (EqN width 8))
+    (fits : LeN (addN off width) len) (k : XARet)
+    (next : SXWord d (m (addN p off) width) -> k (m (addN p off) width) m) : rd p off width k m :=
+  h off width ho size fits (rd p off width k m)
+    (fun (word : SXWord d (m (addN p off) width)) (load : XFLoad rd m p off width) => load k (next word))
+
+theorem xf4 : XEither (EqN 4 4) (EqN 4 8) := xInL (EqN 4 4) (EqN 4 8) (nat_refl 4)
+theorem xf8 : XEither (EqN 8 4) (EqN 8 8) := xInR (EqN 8 4) (EqN 8 8) (nat_refl 8)
+theorem xfTwelve : IsCount 12 := is_add 8 4 xByte8 xByte4
+theorem xfTwentyFour : IsCount 24 := is_add 16 8 xByte16 xByte8
+
+def xfSize (m : XAState) (p : Count) : Count := m (addN p 12) 4
+structure XFGuard (d : XShift) (band shr : XABin) (m : XAState) (p sig need : Count) : Prop where
+  nonnull : sxNE p 0; aligned : EqN (band p 7) 0; prefix : LtN (addN p 24) (sxWordBase d);
+  signature : EqN (m (addN p 0) 8) sig; version : EqN (shr (m (addN p 8) 4) 16) 2;
+  reserved : EqN (m (addN p 20) 4) 0; enough : LeN need (xfSize m p); extent : LeN (xfSize m p) (sxUnit d);
+  nowrap : LtN (addN p (xfSize m p)) (sxWordBase d)
+
+# A table result exposes the selected signature, version and bounds and
+# the CRC recurrence over the very same bytes. A refusal supplies a
+# violated guard or the actual final CRC and its mismatch, not just 0.
+def XFValid (d : XShift) (band bxor shr : XABin) (m : XAState) (p sig need : Count) : Prop :=
+  forall (Z : Prop), (forall (x : Count), XFGuard d band shr m p sig need ->
+    XFFold d band bxor shr m p (xfSize m p) x -> EqN (m (addN p 16) 4) (bxor x (xcCRC d)) -> Z) -> Z
+
+def XFInvalid (d : XShift) (band bxor shr : XABin) (m : XAState) (p sig need : Count) : Prop :=
+  forall (Z : Prop), ((XFGuard d band shr m p sig need -> VoidP) -> Z) ->
+    (forall (x : Count), XFGuard d band shr m p sig need -> XFFold d band bxor shr m p (xfSize m p) x ->
+      sxNE (m (addN p 16) 4) (bxor x (xcCRC d)) -> Z) -> Z
+
+# Permission, not validity. No unaligned, null, or wrapped header
+# triggers even a fixed-prefix load. A large size grants no byte range.
+def XFView (d : XShift) (band : XABin) (rd : XARead) (m : XAState) (p : Count) : Prop :=
+  sxNE p 0 -> EqN (band p 7) 0 -> LtN (addN p 24) (sxWordBase d) ->
+    Both (XFWindow d rd m p 24)
+      (LeN 24 (xfSize m p) -> LeN (xfSize m p) (sxUnit d) -> LtN (addN p (xfSize m p)) (sxWordBase d) ->
+        Both (XFBytes rd m p (xfSize m p)) (XFWindow d rd m p (xfSize m p)))
+
+def XFCarry (d : XShift) (plus : XABin) : Prop := forall (x y : Count),
+  SXWord d x -> SXWord d y -> LeN (sxWordBase d) (addN x y) -> Both (IsCount (plus x y)) (EqN (addN (sxWordBase d) (plus x y)) (addN x y))
+
+# Do not assume the addition didn't wrap. The concrete unsigned JB
+# comparison detects carry using only the word addition equation.
+theorem xfLimit (d : XShift) (law : XDouble d) (plus : XABin) (plain : XFAdd d plus) (carry : XFCarry d plus)
+    (p len : Count) (hp : SXWord d p) (hn : SXWord d len) (bad good : XAPost) (m : XAState)
+    (fail : LeN (sxWordBase d) (addN p len) -> bad m)
+    (pass : LtN (addN p len) (sxWordBase d) -> good m) : xaLt (plus p len) p bad good m :=
+  let sum := addN p len;
+  let base := sxWordBase d;
+  let v := plus p len;
+  sxCompare (sxModNat law) (is_add p len (sxNat hp) (sxNat hn)) (xaLt v p bad good m)
+    (fun (wrap : LeN base sum) =>
+      have hv : IsCount v := both_left (IsCount v) (EqN (addN base v) sum) (carry p len hp hn wrap);
+      have sumEq : EqN (addN base v) sum := both_right (IsCount v) (EqN (addN base v) sum) (carry p len hp hn wrap);
+      sxWrapped law hp hn wrap (fun (x : Count) => LtN x p) (fun (x : Count) (lt : LtN x p) => lt)
+        (xaLt v p bad good m)
+        (fun (fit : LtN sum base) (unused : LtN sum p) =>
+          nat_lt_irrefl base (sxModNat law) (nat_lt_of_le_of_lt base sum base wrap fit) (xaLt v p bad good m))
+        (fun (x : Count) (word : SXWord d x) (eq : EqN (addN base x) sum) (lt : LtN x p) =>
+          @xaLess v p bad good m (cancel_prefix base (sxModNat law) x v (sxNat word) hv
+            (nat_trans (addN base x) sum (addN base v) eq (nat_symm (addN base v) sum sumEq))
+            (fun (r : Count) => LtN r p) lt) (fail wrap)))
+    (fun (fit : LtN sum base) => @xaMore v p bad good m
+      (nat_symm v sum (plain p len (sxNat hp) (sxNat hn) fit) (LeN p)
+        (nat_le_add_right p len (sxNat hp) (sxNat hn))) (pass fit))
+
+theorem xfWord24 (d : XShift) (law : XDouble d) : SXWord d 24 :=
+  both_intro (IsCount 24) (LtN 24 (sxWordBase d)) xfTwentyFour
+    (@smInWord d 24 law (@sfBound d 24 law (nat_le_add_right 24 24 xfTwentyFour xfTwentyFour)))
+
+theorem xfContrary {x y : Count} (hy : IsCount y) (lt : LtN x y) (le : LeN y x) : VoidP :=
+  nat_lt_irrefl y hy (nat_lt_of_le_of_lt y x y le lt)
+
+theorem xfNarrow {d : XShift} {rd : XARead} {m : XAState} {p len need : Count}
+    (w : XFWindow d rd m p len) (fits : LeN need len) : XFWindow d rd m p need :=
+  fun (off width : Count) (ho : IsCount off) (size : XEither (EqN width 4) (EqN width 8))
+    (le : LeN (addN off width) need) => w off width ho size (nat_le_trans (addN off width) need len le fits)
+
+theorem xfConfirm (d : XShift) (law : XDouble d) (plus sat band bxor shr : XABin) (rd : XARead)
+    (plain : XFAdd d plus) (sub : XASat sat) (masked : XFNatural band) (xor : XFNatural bxor)
+    (p sig need : Count) (m : XAState) (hp : SXWord d p) (len : SXWord d (xfSize m p))
+    (large : LeN 24 need) (view : XFView d band rd m p) (guards : XFGuard d band shr m p sig need)
+    (ret : XARet) (fail : XFInvalid d band bxor shr m p sig need -> ret 0 m)
+    (pass : XFValid d band bxor shr m p sig need -> XFWindow d rd m p need -> ret 1 m) :
+    xfLoop d plus sat band bxor shr rd ret p (xfSize m p) 0 (xcCRC d) m :=
+  let size := xfSize m p;
+  let guard := XFGuard d band shr m p sig need;
+  let fold := XFFold d band bxor shr m p size;
+  let crc := m (addN p 16) 4;
+  let goal := xfLoop d plus sat band bxor shr rd ret p size 0 (xcCRC d) m;
+  have lo : LeN need size := XFGuard_enough d band shr m p sig need guards;
+  have fits : LeN 24 size := nat_le_trans 24 need size large lo;
+  have live : LtN 0 size := nat_le_trans 1 24 size
+    (nat_le_trans 1 8 24 sfEight (nat_le_add_right 8 16 xByte8 xByte16)) fits;
+  have top : LtN (addN p size) (sxWordBase d) := XFGuard_nowrap d band shr m p sig need guards;
+  view (XFGuard_nonnull d band shr m p sig need guards) (XFGuard_aligned d band shr m p sig need guards)
+    (XFGuard_prefix d band shr m p sig need guards) goal
+    (fun (header : XFWindow d rd m p 24)
+      (mapped : LeN 24 size -> LeN size (sxUnit d) -> LtN (addN p size) (sxWordBase d) ->
+        Both (XFBytes rd m p size) (XFWindow d rd m p size)) =>
+      mapped fits (XFGuard_extent d band shr m p sig need guards) top goal
+        (fun (bytes : XFBytes rd m p size) (range : XFWindow d rd m p size) =>
+          header 16 4 xByte16 xf4 (nat_le_add_right 20 4 xfTwenty xByte4) goal
+            (fun (hw : SXWord d crc) (read : XFLoad rd m p 16 4) =>
+              smShare law xfCrcTotal d law plus sat band bxor shr rd ret plain sub masked p size m (sxNat hp)
+                len live top bytes read
+                (fun (x : Count) (calculated : fold x) =>
+                  @xaCheck crc (bxor x (xcCRC d)) (ret 1) (ret 0) m (sxNat hw) (xor x (xcCRC d))
+                    (fun (eq : EqN crc (bxor x (xcCRC d))) => pass
+                      (fun (Z : Prop) (k : forall (value : Count), guard -> fold value -> EqN crc (bxor value (xcCRC d)) -> Z) =>
+                        k x guards calculated eq) (xfNarrow range lo))
+                    (fun (ne : sxNE crc (bxor x (xcCRC d))) => fail
+                      (fun (Z : Prop) (g : (guard -> VoidP) -> Z)
+                        (k : forall (value : Count), guard -> fold value -> sxNE crc (bxor value (xcCRC d)) -> Z) =>
+                        k x guards calculated ne))))))

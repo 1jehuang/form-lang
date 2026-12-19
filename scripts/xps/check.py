@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Development gate for the returning XPS UEFI probe. Never installs an image."""
+"""Native XPS proofs and observations for the EFI probe and OS relay. Never installs an image."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 
+import clients
 import hardware
 import native
 import scan
@@ -23,8 +24,9 @@ from native import BANNER, HERE, require
 
 ROOT = HERE.parents[1]
 FORM = ROOT / 'form'
-EVENT = 'f4f200a7fa9ffc8283ceb7493feeede06a75adf5ed82878e9290830ba403c2b6 Handoff'
-FIRMWARE = '0f92d7d0f624f4ba2be5a1f31e476b478a7bbb8bab506200208b8348ef4c0afa Probe Map'
+EVENT = '2:eb48713d84ad1b03d0e037c74ae663e140d9802ad7bc24c4e8d08cb70594aed8 HandoffEntry Handoff'
+FIRMWARE = ('2:6bc7902e7d12580a8bc50aee5e41c72c8f18d28830589af4db3e74caa44962fb '
+            'ProbeEntry Probe MapEntry Map')
 OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 
 
@@ -101,20 +103,42 @@ def validate(image, text, leaf, offset):
         require(image[raw:raw+n] == data.ljust(n, bytes([pad])), f'bad {name} bytes')
         raw += n
     require(len(image) == raw, 'trailing or missing image data')
+    # .rodata and .reloc are the last two 512-byte records just checked.
+    return image[raw-1024:raw-1024+len(BANNER)+1]
+
+
+def assembly(d, stem, profile):
+    # Isolate raw ABI bridges from ordinary procedures. Each module is
+    # checked against the same complete v2 profile before assembly.
+    parts = []
+    for name in (stem + 'Entry', stem):
+        part = d / (name + '.part.s')
+        run(d, FORM, '--assembly', '--architecture', profile, HERE / (name + '.form'), part)
+        parts.append(part.read_bytes())
+    (d / (stem + '.s')).write_bytes(b''.join(parts))
 
 
 def build(d):
-    run(ROOT, 'lake', 'build', 'FormLang.Experiments.XpsClip', timeout=300)
-    run(ROOT, 'lake', 'env', 'lean', '--run', HERE / 'emit.lean', d / 'reference.o', d / 'adapters.json')
-    adapters = json.loads((d / 'adapters.json').read_text())
+    # Keep a fixed independent object reference across the migration. The
+    # instruction semantics are proved against fresh bytes, not this hash.
+    run(d, FORM, '--object', 'form_page', '--return', '4,5', ROOT / 'FormLang/XpsPage.form', 'reference.o')
+    require(digest((d / 'reference.o').read_bytes()) ==
+            '7703a3e0d9e4a8d1db422719d7dc06196f17890551aa8e01b60a7531054a3a72', 'page object drift')
+    adapters = {
+        'efi_main': dict(rva=0x1000, direct=0x1551,
+                         bytes=bytes.fromhex('57564883ec084889d7e8430500004883c4085e5fc3')),
+        'fk_3_readMap': dict(rva=0x1015, direct=None, bytes=bytes.fromhex(
+            '4883ec284889f14c8d46084c8d4e10488d46184889442420ffd74883c428c3')),
+        'fk_3_show': dict(rva=0x1034, direct=None, bytes=bytes.fromhex('4883ec284889f1ffd74883c428c3')),
+        'fk_4_clip': dict(rva=0x174c, direct=0x1b80,
+                          bytes=bytes.fromhex('4883ec08e82b0400004883c40848c1e2204809d0c3')),
+    }
     run(d, FORM, '--check', HERE / 'Layout.form')
     run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
         ROOT / 'FormLang/XpsPage.form', 'page.o')
     require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
-    # These two firmware adapters have no v2 flow models. The linked
-    # page object above and the independent byte checks stay mandatory.
     for stem in ('Probe', 'Map'):
-        run(d, FORM, '--assembly', '--unverified', '--architecture', FIRMWARE, HERE / (stem + '.form'), stem + '.s')
+        assembly(d, stem, FIRMWARE)
         for target, extension in [('x86_64-pc-win32', '.obj'), ('x86_64-linux-gnu', '.o')]:
             run(d, 'clang', '-target', target, '-c', stem + '.s', '-o', stem + extension)
     run(d, 'objcopy', '-O', 'pe-x86-64', '-j', '.text', 'page.o', 'Page.obj')
@@ -133,7 +157,7 @@ def build(d):
             symbols['reply'] == 0x2008 and symbols['banner'] == 0x13000, 'ELF layout drift')
     offset = symbols['form_page'] - symbols['efi_main']
     image = (d / 'Probe.efi').read_bytes()
-    validate(image, text, leaf, offset)
+    banner = validate(image, text, leaf, offset)
     check_adapters(text, symbols, adapters)
     # An assembly change shared by both links passes their equality test.
     # Check the independent byte and direct-target gates on private copies.
@@ -150,12 +174,12 @@ def build(d):
     first = pe + 24 + 240
     # Mutate only private copies. Never launch changed code.
     for i in (pe+4, pe+24+16, pe+24+68, pe+24+120, first+36, 1024, 1024+offset,
-              len(image)-1536, len(image)-504):
+              len(image)-1536, len(image)-1024, len(image)-1024+len(BANNER), len(image)-504):
         bad = bytearray(image)
         bad[i] ^= 1
         require_rejection(validate, bad, text, leaf, offset, label=f'PE mutation at {i}')
     spans = {name: len(record['bytes']) for name, record in adapters.items()}
-    return image, text, dict(spans, form_page=len(leaf))
+    return image, text, dict(spans, form_page=len(leaf)), banner
 
 
 def kernel_build(d):
@@ -186,7 +210,7 @@ def check_jump(code, start, target):
 def link_relay(d, text):
     # Same Map.o and page.o. Probe.o stays in the link to preserve all
     # displacements. Only the scan is called here, never the EFI entry.
-    run(d, FORM, '--assembly', '--unverified', '--architecture', EVENT, HERE / 'Handoff.form', 'Handoff.s')
+    assembly(d, 'Handoff', EVENT)
     run(d, 'as', '--64', '-o', 'Handoff.o', 'Handoff.s')
     run(d, 'ld', '-z', 'noexecstack', '-T', HERE / 'twin.ld', 'Probe.o', 'Map.o', 'page.o',
         'Handoff.o', '-o', 'relay')
@@ -312,28 +336,12 @@ def digest(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def confirm_snapshot(rows, word):
-    # Only numeric literals, not sysfs strings. Do not save physical ranges
-    # or include them in diagnostics. The word came from native mapSummary.
-    data = ','.join(f'⟨{k:d},{attr >> 63:d},{base // 4096:d},{pages:d}⟩'
-                    for k, base, pages, attr in rows)
-    source = f'''import FormLang.Experiments.XpsClip
-open FormLang.Experiments.XpsPage FormLang.Experiments.XpsABI
-def rows : List Row := [{data}]
-example : Confirmed rows {word & 0xffffffff:d} {word >> 32:d} := by
-  apply confirm <;> decide +kernel
-'''
-    p = sp.run(['lake', 'env', 'lean', '--stdin'], cwd=ROOT, timeout=90,
-               input=source.encode(), stdout=sp.PIPE, stderr=sp.STDOUT)
-    require(p.returncode == 0, 'Lean did not confirm the normalized snapshot and native result')
-
-
 def check(d, portable, scanner_only=False):
     form_hash = digest(FORM.read_bytes())
     firmware_hash = None if scanner_only else digest(OVMF.read_bytes())
     if not portable and not scanner_only:
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
-    image, text, spans = build(d)
+    image, text, spans, banner = build(d)
     symbols = linked_symbols(d, 'twin.so')
     scanner = scan.check(text, symbols, d / 'reference.o')
     targets = ('fk_4_clip', 'fk_5_overlaps', 'fk_4_mapSummary', 'form_page')
@@ -343,8 +351,12 @@ def check(d, portable, scanner_only=False):
         require_rejection(scan.linked_bytes, text, moved, label=f'shifted {name}')
     scanner['displacements_rejected'] = len(targets)
     app = link_relay(d, text)
-    evidence = dict(architecture=FIRMWARE, efi_sha256=digest(image), text_sha256=digest(text),
-                    text_bytes=len(text), scanner=scanner, lean_span_bytes=spans,
+    relay = app.read_bytes()
+    callers = clients.check(relay, linked_symbols(d, app), text, section(d, app, '.text'), banner)
+    require((d / 'Probe.efi').read_bytes() == image and app.read_bytes() == relay, 'changed after verification')
+    evidence = dict(architecture=FIRMWARE, os_architecture=EVENT, clients=callers,
+                    efi_sha256=digest(image), text_sha256=digest(text), text_bytes=len(text),
+                    scanner=scanner, reference_spans=spans,
                     form_sha256=form_hash, physical_boot=False)
     if scanner_only:
         require(digest(FORM.read_bytes()) == form_hash, 'Form changed during scanner check')
@@ -361,8 +373,9 @@ def check(d, portable, scanner_only=False):
     else:
         report, rows, word = native.check(d, text)
         receipt = host_readback(app, rows, word)
-        confirm_snapshot(rows, word)
-        evidence['xps'] = dict(report, kernel_confirmed_snapshot=True, form_snapshot=receipt,
+        # Independently re-check the normalized snapshot without the program or reply.
+        snapshot.verify(snapshot.certificate(rows, word))
+        evidence['xps'] = dict(report, form_confirmed_snapshot=True, form_snapshot=receipt,
                                hardware=hardware.check(d))
     evidence['handoff'] = handoff(d, app, text, portable)
     boots = []
@@ -388,7 +401,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--portable', action='store_true', help='fixture and TCG, no XPS claim')
     mode.add_argument('--scanner-only', action='store_true',
-                      help='link and verify the scanner without running images, guests or host probes')
+                      help='verify scanner and both callers without launching images or guests')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='form-xps-', dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
         print(json.dumps(check(Path(work).resolve(), args.portable, args.scanner_only), indent=2, sort_keys=True))

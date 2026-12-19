@@ -1,5 +1,7 @@
 # Service proofs and test gates
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 Use [SERVERLESS](SERVERLESS.md) to run the service. The [paired image](SERVICE-PLATFORM.md#standalone-boundary)
 has one preloaded pair per boot. The [mailbox pilot](#volatile-mailbox-pilot)
 tests post-boot intake separately. Neither establishes the [Form Kernel](RESIDENT.md)

@@ -1,15 +1,15 @@
 # Levenshtein proofs and AVX2 review
 
-**Not approved for publication.** Only `demo-copy/toy-v6/exact-scope` is
-[registered](../config/runtime-policies.json). Neither `Released` proofs nor
-technical review authorize the [proposed AVX2 release spec](../config/review/vertical-avx2-v1.json).
-See [release rules](RUNTIME-RELEASE.md).
+Two byte sequences are [registered](../config/runtime-policies.json) in
+this checkout: one 12-byte **inline** register block and a 17-byte
+**callable** leaf. Each has its own native Form proof. Neither the full
+edit-distance implementation nor an arbitrary equivalent instruction
+stream is certified. The [release rules](RUNTIME-RELEASE.md) apply to
+the complete artifact at the selected boundary.
 
-Use `lake build` and `import FormLang` for [FormLang.Levenshtein](../FormLang/Levenshtein.lean).
-The `Fn … .full` results `distance_optimal`, `schedule_optimal` and
-`vertical_optimal` have **different competitors and units**. Their costs do
-not add up to a whole-program minimum. The parallel native Form proofs are
-constructive relations in `Prop`, not extracted Lean functions.
+The rolling-row, scheduling and vertical-update results have different
+competitors and units. Their costs do not add up to a whole-program
+minimum. Lean references below are frozen legacy, not publication inputs.
 
 ## Rolling rows
 
@@ -58,12 +58,33 @@ for file in FormLang/Nine*.form; do ./form --check "$file" || exit 1; done
 ## Inline AVX2 block
 
 Given `A = ~PH`, `B = MH`, `X = Eq | Mv` with `B & A = B`, compute
-`M = X & ~A` and `P = ~(X | ~A) | B` bitwise. [Vertical.generator](../FormLang/Levenshtein/Vertical.lean)
-can inspect the existing prefix but not future inputs. YMM6,5,3 hold A,B,X.
-It writes fresh `(P,M)` destinations and preserves all other projected
-registers. The four tested pairs are `(0,1)`, `(9,10)`, `(11,12)`, `(7,8)`.
-`verticalBlock` packages a **3-instruction, 12-byte** update. It has no data
-access, stack or return. Do not call it as a function.
+`M = X & ~A` and `P = ~(X | ~A) | B` bitwise. YMM6,5,3 hold A,B,X.
+[inlineLiteral](../FormLang/ReleaseInline.form) certifies YMM0 = P and
+YMM1 = M, preserving the other projected vector registers. Only this
+placement is approved, not the benchmark's (9,10), (11,12) or (7,8).
+The block costs **3 instructions, 12 bytes**, with no stack, data
+access or return. Do not call it as a function.
+
+```text
+c5 cd df cb  c5 d5 df c3  c5 fd df c6
+```
+
+Assemble and certify the fragment without executing it. Feed only the
+text bytes to Form, not the object header or a wrapper with a return.
+
+```sh
+d=$(mktemp -d)
+as --64 -o "$d/inline.o" <<'ASM'
+.intel_syntax noprefix
+.text
+vpandn ymm1, ymm6, ymm3
+vpandn ymm0, ymm5, ymm3
+vpandn ymm0, ymm0, ymm6
+ASM
+objcopy -j .text -O binary "$d/inline.o" "$d/inline.bin"
+PATH='' ./form --publish "$d/inline.bin" "$d/inline.zip" \
+  --spec x86-64-inline/levenshtein-vertical/avx2-v1 --certificate ReleaseInline.inlineLiteral
+```
 
 Competitors use bare VEX2/VEX3 register-only 256-bit VPAND, VPANDN, VPOR
 or VPXOR. The decoder must consume the entire stream before entry. Failure
@@ -79,8 +100,8 @@ four bytes. Three VPANDNs attain both minima.
 
 ## Callable AVX2 leaf
 
-[VerticalCall.certificate](../FormLang/Levenshtein/VerticalCall.lean)
-proves `Runtime.Released` for `verticalCall` from entry through near `RET`,
+[verticalLiteral](../FormLang/ReleaseVertical.form) certifies the callable
+`form_vertical` bytes from entry through near `RET`,
 **5 instructions, 17 bytes**:
 
 ```text
@@ -129,12 +150,14 @@ favor the longer program (`no_runtime_upgrade`).
 ./form --check FormLang/VPolicyAccess.form
 ./form --check FormLang/VPolicyReject.form
 ./form --check FormLang/VPolicyClients.form
+./form --check FormLang/ReleaseInline.form
+./form --check FormLang/ReleaseVertical.form
 ```
 
 [vVerticalAVX2](../FormLang/VerticalReview.form) checks the whole literal
 `vCallBytes` against `VReview`, not an external file or digest. `VProgram`
 indexes bytes, gate count, store phase and latched value. `vAllLower` bounds
-every functional rival. The inline native client covers stream 0 only.
+every functional rival. The inline spec covers stream 0 only.
 `VCaller`, `VPlaced` and `VInput` supply valid spans, physical bit labels
 with inverse output placement, and register premises. The caller must relate
 them to actual mappings, permissions, RAM and registers.
@@ -147,33 +170,37 @@ on results, return and access. `vpCountNat` is total on artifacts and
 excludes admission and bills two instructions plus the separate actual
 length metric. Store plus RET alone also costs two but parses successfully.
 The converse from every scanner success to `VProgram` is open. The grammar,
-not scanner success alone, determines competitors. No identity with the
-Lean decoder, publisher comparator or physical CPU is proved.
+not scanner success alone, determines competitors. `verticalOpen` constructs
+the bound and the corresponding `VPLeaf` together; the publisher need not
+assume a limit witness. `inlineSpecApproval` and `verticalSpecApproval` each
+imply the full release judgment for their exact bytes, both with `RFalse`.
+No identity with a physical CPU or general decoder is proved.
 
 ## Build and check
 
-Use a trusted Git checkout, [pinned Lean](../lean-toolchain), Python 3.10+,
-GNU binutils and GCC on x86-64 Linux. Executing the example or native tests
-requires AVX2. The builder needs a new output directory:
+Use this checkout, Python 3.10+, GNU binutils and GCC on Linux x86-64.
+Use a **new** output directory. The builder checks a pinned architecture-2
+[Form source](../examples/levenshtein/Vertical.form) with an output-layout
+law, assembles it, and matches the `form_vertical` symbol in both the object
+and linked executable. The layout law alone proves no machine behavior.
+The builder must also publish the actual bytes with the approved proof
+before exposing the output directory.
 
 ```sh
 d=$(mktemp -d)
 python3 scripts/build-vertical.py "$d/build"
-"$d/build/distance" kitten sitting  # 3
 objdump -Mintel --disassemble=form_vertical "$d/build/distance"
+PATH='' ./form --publish "$d/build/vertical.bin" "$d/vertical.zip" \
+  --spec x86-64-sysv/levenshtein-vertical/avx2-v1 \
+  --certificate ReleaseVertical.verticalLiteral
+cmp "$d/build/vertical.zip" "$d/vertical.zip"
 ```
 
-It checks the Lean-emitted `vertical.bin` via `--check-runtime` and compares
-the symbol in `vertical.o` and the final ELF. The [C example](../examples/levenshtein/distance.c)
+Only on an AVX2-capable host, run `"$d/build/distance" kitten sitting`
+(expected: 3) or `python3 scripts/test-vertical-native.py`. The [C example](../examples/levenshtein/distance.c)
 uses one lane and requires the shorter argument to fit in 64 bytes. For four
 lanes include [vertical.h](../examples/levenshtein/vertical.h), compile with
-`-mavx2` and link `vertical.o`. This publication attempt must **refuse**:
-
-```sh
-./form --publish "$d/build/vertical.bin" "$d/vertical.zip" \
-  --spec x86-64-sysv/levenshtein-vertical/avx2-v1 \
-  --certificate FormLang.Levenshtein.VerticalCall.certificate
-```
+`-mavx2` and link `vertical.o`. The ZIP certifies the leaf, not this caller.
 
 ## Technical review
 
@@ -197,32 +224,25 @@ and state premises: 2A pp. 2-29, 3-226, 3-251 and 2D p. 6-70.
 traces in both directions, including the intermediate store for calls.
 Decoding, framing, task, prices and world assumptions are shared.
 
+These historical checks observed 216 inline sites across three legacy
+emitters. GNU objdump 2.47 agreed on 73,745 encodings. On an Intel Core
+Ultra X9 388H the review observed 133,312 calls across all alignments, 70
+guarded boundary/ABI cases and 280 CLI comparisons against scalar DP.
+These observations are not proofs or approval of the other placements.
+
+Current certificate regressions (no AVX2 execution):
+
 ```sh
-python3 scripts/test-levenshtein-release.py
-python3 scripts/test-vertical-decode.py
-python3 scripts/test-vertical-native.py
+python3 scripts/test-inline-release.py
 python3 scripts/test-vertical-release.py -v
-python3 scripts/test-runtime-release.py
-python3 scripts/test-runtime-publish.py
-python3 scripts/test-portable-release.py
-python3 scripts/check-linux-seed.py  # independent RV64/QEMU reconstruction
 ```
 
-The inline test checks assembled sites and rejects changed streams, not
-fused schedules or caller premises. GNU objdump 2.47 agreed on 73,745
-encodings. On an Intel Core Ultra X9 388H the review observed 133,312 calls
-across all alignments, 70 guarded boundary/ABI cases and 280 CLI comparisons
-against scalar DP. These observations are not proofs. The release rehearsal
-uses disposable commits at `HEAD` to check refusal, fixture ZIP replay and
-rejection of alternate bytes or proof. It also assembles two `machine`
-leaves, each with its own strict architecture pin and output-layout law.
-Both pass local checks. Only the store through RDI produces the certified
-17 bytes; changing the pointer to RSI fails publication even after repinning.
-
-Adding a registry key breaks the toy seal. Any authorized change must
-coordinate the registry digest and proof
-revision (`bootstrap/host.txt` keys 188 and 577), portable provenance, host
-rebuild and rechecking both specs.
+They exercise assembly, extracted witness replay, refused certificate and
+image substitutions, and private registry edits. Two callable `machine`
+leaves each pass with their own strict architecture pin and output-layout
+law. Only the store through RDI produces the certified 17 bytes; changing
+the pointer to RSI fails publication even after repinning. The historical
+proposal is not read by the publisher. See [how to add a spec](RUNTIME-RELEASE.md#registering-a-native-spec).
 
 The caller's CALL, fetch, continuation, toolchain, ELF and Myers driver are
 outside the leaf. Certifying the benchmark still needs end-to-end batch,

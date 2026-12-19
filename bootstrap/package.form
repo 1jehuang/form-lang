@@ -124,11 +124,11 @@ revision = 0
 cursor = 1100000
 # Use one bounded file slot. Save and hash the exact bytes in the future
 # tar arena. No file service scratch is live there, even on a size+1 read.
-# After the read phase the widened payloads end at or before 12195760.
-# The codec uses tables in [14100000,14300000), at most 8 MiB of gzip
-# from 14300000 (end <= 22688608), and 10 MiB of raw tar from 22700000
-# (end <= 33185760, below the 33554432-word RAM ceiling).
-data = 22700000
+# After the read phase the widened payloads end at or before 16390064.
+# Tables [16400000,16600000), packed gzip [16600000,18172864),
+# a 512 KiB window plus trailer [18200000,18724296), and 14 MiB
+# of raw tar [18840000,33520064) fit in the 33554432-word RAM.
+data = 18840000
 file:
 if item == limit goto recorded
 id = [item + 2]
@@ -156,7 +156,7 @@ goto read
 got:
 size = [50006]
 if size == 0 goto halt
-if data + size > 33185760 goto halt
+if data + size > 33520064 goto halt
 p = 0
 save:
 [data + p] = [1710000 + p]
@@ -209,6 +209,11 @@ if [9010 + p] != [q + p] goto halt
 p = p + 1
 if p < 64 goto compare_pin
 [8813] = [8813] + 1
+if index != 178 goto output_hash
+# Retain the registry whose digest we just checked. Its complete span
+# stays in the high arena until all transitive pins have been verified.
+[7784] = data
+[7785] = size
 output_hash:
 p = 0
 hex:
@@ -228,7 +233,7 @@ if [p] != 0 goto relative
 [cursor] = 10
 cursor = cursor + 1
 # Address after the move below, disjoint from manifest and revision.
-[item + 1] = data - 22700000 + 1710000
+[item + 1] = data - 18840000 + 1710000
 [item + 2] = size
 data = data + size
 goto advance
@@ -244,10 +249,14 @@ goto file
 recorded:
 [75] = 643
 if [8813] != 10 goto halt
+if cursor > 1710000 goto halt
+[7726] = 4
+[7786] = cursor
+[9999] = 38
+if [75] != 0 goto halt
 [75] = 628
 if digest == 0 goto halt
 if revision == 0 goto halt
-if cursor > 1710000 goto halt
 size = cursor - 1100000
 [digest + 1] = 1100000
 [digest + 2] = size
@@ -281,13 +290,13 @@ if p < 64 goto identity
 [revision + 2] = 65
 
 # All file reads are complete. Their scratch can now hold the tail of
-# the saved payloads (up to 1710000 + 10485760). No file operation until
+# the saved payloads (up to 1710000 + 14680064). No file operation until
 # the readback has compared every byte and repointed all descriptors.
 p = 0
 relocate:
-[1710000 + p] = [22700000 + p]
+[1710000 + p] = [18840000 + p]
 p = p + 1
-if 22700000 + p < data goto relocate
+if 18840000 + p < data goto relocate
 
 # Decode into a different arena, compare every entry and run only the
 # decoded snapshot. Child cwd, output directory and scratch are private.
@@ -301,13 +310,15 @@ if [8803] != 1 goto halt
 if [8804] != 1 goto halt
 size = [8802]
 if size == 0 goto halt
-if size > 8388608 goto halt
-input = 1100000
-p = 0
-archive:
-[input + p] = [14300000 + p]
-p = p + 1
-if p < size goto archive
+if size > 12582912 goto halt
+# Only now are the window and decoded contents dead. The expanded
+# wire ends before 30782912, disjoint from file staging and readback.
+input = 18200000
+[9995] = input
+[9996] = 16600000
+[9997] = size
+[9998] = 1
+[9999] = 6
 goto publish
 
 # RAM monitor transport: sorted relative ASCII name, NUL, unmodified

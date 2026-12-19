@@ -1,0 +1,112 @@
+import ResetProof
+
+# Reachable loop headers: include entry and close under every enabled
+# iteration, without requiring the store address to be valid to advance.
+def RsPrefix (s t : MSt) : Prop := forall (P : MSt -> Prop), P s ->
+  (forall (u : MSt), P u -> NZReg 18 u -> P (resetStep u)) -> P t
+
+def RsSafe (allow : Count -> Prop) (s : MSt) : Prop := forall (t : MSt),
+  RsPrefix s t -> NZReg 18 t -> forall (j : Count), regs t 19 j ->
+  Both (allow j) (Both (Rg t 17 0) (Reads (mem (execB (st 19 17) t)) j 0))
+
+def RsOwn (a : Count -> Prop) (b n : Count) : Prop :=
+  forall (j : Count), LeN b j -> LtN j (addN b n) -> a j
+
+def RsInd (n : Count) : Prop := forall (a : Count -> Prop) (b : Count) (s : MSt),
+  IsCount b -> RsOwn a b n -> ResetReady b n s -> RsSafe a s
+
+theorem rsClose (a : Count -> Prop) (s : MSt)
+    (here : NZReg 18 s -> forall (j : Count), regs s 19 j ->
+      Both (a j) (Both (Rg s 17 0) (Reads (mem (execB (st 19 17) s)) j 0)))
+    (tail : NZReg 18 s -> RsSafe a (resetStep s)) : RsSafe a s :=
+  let now := fun (u : MSt) => NZReg 18 u -> forall (j : Count), regs u 19 j ->
+    Both (a j) (Both (Rg u 17 0) (Reads (mem (execB (st 19 17) u)) j 0));
+  let inv := fun (u : MSt) => Both (now u) (NZReg 18 u -> RsSafe a (resetStep u));
+  fun (t : MSt) (p : RsPrefix s t) => both_left (now t) (NZReg 18 t -> RsSafe a (resetStep t))
+    (p inv (both_intro (now s) (NZReg 18 s -> RsSafe a (resetStep s)) here tail)
+      (fun (u : MSt) (h : inv u) (nz : NZReg 18 u) =>
+        let v := resetStep u;
+        have rest : RsSafe a v := both_right (now u) (NZReg 18 u -> RsSafe a v) h nz;
+        both_intro (now v) (NZReg 18 v -> RsSafe a (resetStep v))
+          (rest v (fun (P : MSt -> Prop) (z : P v) (f : forall (w : MSt), P w -> NZReg 18 w -> P (resetStep w)) => z))
+          (fun (go : NZReg 18 v) (w : MSt) (q : RsPrefix (resetStep v) w) =>
+            rest w (fun (P : MSt -> Prop) (z : P v) (f : forall (x : MSt), P x -> NZReg 18 x -> P (resetStep x)) =>
+              q P (f v z go) f))))
+
+theorem rsEmpty : RsInd 0 :=
+  fun (a : Count -> Prop) (b : Count) (s : MSt) (hb : IsCount b) (own : RsOwn a b 0) (ready : ResetReady b 0 s) =>
+    ready (RsSafe a s) (fun (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 0) (addr : Rg s 19 b) =>
+      rsClose a s (fun (nz : NZReg 18 s) => nz (rg_z s 18 left)
+        (forall (j : Count), regs s 19 j -> Both (a j) (Both (Rg s 17 0) (Reads (mem (execB (st 19 17) s)) j 0))))
+        (fun (nz : NZReg 18 s) => nz (rg_z s 18 left) (RsSafe a (resetStep s))))
+
+theorem rsNext (n : Count) (hn : IsCount n) (ih : RsInd n) : RsInd (succN n) :=
+  fun (a : Count -> Prop) (b : Count) (s : MSt) (hb : IsCount b) (own : RsOwn a b (succN n))
+      (ready : ResetReady b (succN n) s) =>
+    let top := addN (succN b) n;
+    have same : EqN top (addN b (succN n)) := nat_symm (addN b (succN n)) top (nat_add_succ b n hb);
+    have auth : a b := own b (nat_le_refl b)
+      (same (LtN b) (nat_le_add_right (succN b) n (is_succ b hb) hn));
+    have rest : RsOwn a (succN b) n := fun (j : Count) (l : LtN b j) (r : LtN j top) =>
+      own j (nat_le_trans b (succN b) j (nat_le_step b b (nat_le_refl b)) l) (same (LtN j) r);
+    ready (RsSafe a s) (fun (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 (succN n)) (addr : Rg s 19 b) =>
+      let u := resetStep s;
+      resetAdvance b n s hb hn one zero left addr (RsSafe a s)
+        (fun (next : ResetReady (succN b) n u) (frame : ResetFrame s u) (first : Reads (mem u) b 0)
+            (kept : forall (j : Count), Diff b j -> SameSlot (mem s) (mem u) j) =>
+          rsClose a s (fun (nz : NZReg 18 s) (j : Count) (read : regs s 19 j) =>
+            uniqueW (regs s 19) b addr j read (fun (i : Count) =>
+              Both (a i) (Both (Rg s 17 0) (Reads (mem (execB (st 19 17) s)) i 0)))
+              (both_intro (a b) (Both (Rg s 17 0) (Reads (mem u) b 0)) auth
+                (both_intro (Rg s 17 0) (Reads (mem u) b 0) zero first)))
+            (fun (nz : NZReg 18 s) => ih a (succN b) u (is_succ b hb) rest next)))
+
+def RsAccess : Prop := forall (a : Count -> Prop) (b n : Count) (s : MSt),
+  IsCount b -> IsCount n -> RsOwn a b n -> Rg s 0 b -> Rg s 1 n -> RsSafe a (resetStart s)
+
+theorem rsAccess : RsAccess :=
+  fun (a : Count -> Prop) (b n : Count) (s : MSt) (hb : IsCount b) (hn : IsCount n)
+      (own : RsOwn a b n) (base : Rg s 0 b) (len : Rg s 1 n) =>
+    resetInit s b n hb hn base len (RsSafe a (resetStart s))
+      (fun (ready : ResetReady b n (resetStart s)) (frame : ResetFrame s (resetStart s)) =>
+        count_ind RsInd rsEmpty rsNext n hn a b (resetStart s) hb own ready)
+
+# Converse: every word in the span actually occurs at an enabled header.
+def RsHit (s : MSt) (j : Count) : Prop := forall (P : Prop),
+  (forall (t : MSt), RsPrefix s t -> NZReg 18 t -> Rg t 19 j -> P) -> P
+
+def RsCover (n : Count) : Prop := forall (b : Count) (s : MSt),
+  IsCount b -> ResetReady b n s -> RsOwn (RsHit s) b n
+
+theorem rsCoverZero : RsCover 0 :=
+  fun (b : Count) (s : MSt) (hb : IsCount b) (ready : ResetReady b 0 s)
+      (j : Count) (l : LeN b j) (r : LtN j (addN b 0)) =>
+    nat_not_lt_of_ge b j hb l (nat_add_zero b hb (LtN j) r) (RsHit s j)
+
+theorem rsCoverStep (n : Count) (hn : IsCount n) (ih : RsCover n) : RsCover (succN n) :=
+  fun (b : Count) (s : MSt) (hb : IsCount b) (ready : ResetReady b (succN n) s)
+      (j : Count) (l : LeN b j) (r : LtN j (addN b (succN n))) =>
+    ready (RsHit s j) (fun (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 (succN n)) (addr : Rg s 19 b) =>
+      let u := resetStep s;
+      have nz : NZReg 18 s := rg_nz s 18 n left;
+      nat_le_cases b j l (RsHit s j)
+        (fun (eq : EqN b j) (P : Prop) (k : forall (t : MSt), RsPrefix s t -> NZReg 18 t -> Rg t 19 j -> P) =>
+          k s (fun (Q : MSt -> Prop) (z : Q s) (f : forall (t : MSt), Q t -> NZReg 18 t -> Q (resetStep t)) => z)
+            nz (rg_eq s 19 b j eq addr))
+        (fun (lt : LtN b j) => resetAdvance b n s hb hn one zero left addr (RsHit s j)
+          (fun (next : ResetReady (succN b) n u) (frame : ResetFrame s u) (first : Reads (mem u) b 0)
+              (kept : forall (i : Count), Diff b i -> SameSlot (mem s) (mem u) i)
+              (P : Prop) (k : forall (t : MSt), RsPrefix s t -> NZReg 18 t -> Rg t 19 j -> P) =>
+            ih (succN b) u (is_succ b hb) next j lt (nat_add_succ b n hb (LtN j) r) P
+              (fun (t : MSt) (q : RsPrefix u t) => k t
+                (fun (Q : MSt -> Prop) (z : Q s) (f : forall (v : MSt), Q v -> NZReg 18 v -> Q (resetStep v)) =>
+                  q Q (f s z nz) f)))))
+
+def RsFootprint : Prop := forall (s : MSt) (b n : Count),
+  IsCount b -> IsCount n -> Rg s 0 b -> Rg s 1 n -> RsOwn (RsHit (resetStart s)) b n
+
+theorem rsFootprint : RsFootprint :=
+  fun (s : MSt) (b n : Count) (hb : IsCount b) (hn : IsCount n) (base : Rg s 0 b) (len : Rg s 1 n) =>
+    resetInit s b n hb hn base len (RsOwn (RsHit (resetStart s)) b n)
+      (fun (ready : ResetReady b n (resetStart s)) (frame : ResetFrame s (resetStart s)) =>
+        count_ind RsCover rsCoverZero rsCoverStep n hn b (resetStart s) hb ready)

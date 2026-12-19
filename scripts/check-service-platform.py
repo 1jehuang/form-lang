@@ -30,7 +30,7 @@ SNAPSHOT = {
     CONSOLE: 'c1c87743349f03bc6b8e83fd8a832a6e28b210f1d22cd1e4ba4424437d9ae967',
     LIFECYCLE: '8d1bd570b1ec7cba04c354004e8fea234f3387aa955aefc557bb489d38c7f95f',
     ISOLATION: 'd614035034ed5bacf872ff8f4f7d437e16830d5117022b60dd11b86171814096',
-    POLICIES: '374f1948f28166aa627d1f6c5b1f869df6816889b8748d4265498171c3965827',
+    POLICIES: 'b0dd44e6b9fc0f8cdab0e8eabcc803acc91a94c43e88d09072cf13085317fc75',
     TARGET: 'f5ffbb2b2841bcff72044f8b2d417c3ae65aa1ed5c5b4d640f94c7c6c3dd126d',
     BASELINE: 'fd35af107ec0bcb72ead45bd76aeaee752f8f928908a7d9859d2685c354b37c5',
     'scripts/service-platform/sample.py': '0a2fad82ea3712dcd9227401a49920c209d41567b963e84206046d8239489d8c',
@@ -69,7 +69,7 @@ GAPS = {
                'Crash and power reset recovery with scrubbing, durable epochs and rollback protection.'),
     'timing_speculation': (ISOLATION, 'count_discloses relates guest work to the bitset result.',
                            'Reviewed observer model covering timing, caches, contention and speculative leakage.'),
-    'review': (POLICIES, 'Only demo-copy/toy-v6/exact-scope is registered.',
+    'review': (POLICIES, 'No physical SERVICE target or complete service artifact is registered.',
                'Independent review of a versioned physical target, artifact, assumptions and evidence.'),
 }
 

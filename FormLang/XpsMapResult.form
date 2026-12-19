@@ -1,0 +1,60 @@
+import XpsReport
+import XpsScanPort
+
+# For unsigned DIV with RDX=0 the quotient cannot overflow. Derive
+# this for both uses, rather than assuming the reported quantities fit.
+theorem xpLower (q b : Count) (hq : IsCount q) (pos : LtN 0 b) : LeN q (timesI q b) :=
+  count_ind (fun (n : Count) => LeN n (timesI n b)) (nat_le_refl 0)
+    (fun (n : Count) (hn : IsCount n) (ih : LeN n (timesI n b)) =>
+      nat_le_trans (succN n) (succN (timesI n b)) (timesI (succN n) b)
+        (nat_succ_le_succ n (timesI n b) ih) (nat_add_le_add_right 1 b (timesI n b) pos)) q hq
+
+theorem xpQuotient {d : XShift} {n b q r : Count} (hn : SXWord d n) (hb : IsCount b)
+    (split : DivRem n b q r) : SXWord d q :=
+  divrem_elim n b q r split (SXWord d q)
+    (fun (hq : IsCount q) (hr : IsCount r) (lt : LtN r b) (eq : EqN (addN (timesI q b) r) n) =>
+      both_intro (IsCount q) (LtN q (sxWordBase d)) hq
+        (nat_lt_of_le_of_lt q n (sxWordBase d)
+          (nat_le_trans q (timesI q b) n
+            (xpLower q b hq (nat_le_trans 1 (succN r) b (nat_succ_le_succ 0 r hr) lt))
+            (divrem_low n b q r hb split)) (sxBound hn)))
+
+# Semantics of the only high-half extraction in inspect: SHR $32.
+# No assumption tying SHR to the scanner, CPUID or descriptor table.
+def XPShift (d : XShift) (shr : XABin) : Prop := forall (w q r : Count),
+  SXWord d w -> DivRem w (xBase32 d) q r -> EqN (shr w 32) q
+
+def XPResult (d : XShift) (cpuid : XABin) (seen : XMObservation) (ret : XARet)
+    (buf n stride ver : Count) (m : XAState) : Prop :=
+  forall (rows : Count) (xs : XHistory) (first pages : Count),
+    SHValid d buf n stride ver rows -> SMHistory d m buf stride rows xs ->
+    XSummary (xPicked d xs) first pages -> XMReport cpuid rows stride pages seen ret
+
+def xpReturn (d : XShift) (shr : XABin) (print : XA5) (console output n stride : Count)
+    (ret : XARet) (w : Count) : XAPost :=
+  xaEq w (sxMaximum d) (ret (xcBadMap d))
+    (xdQ d n stride (fun (rows : Count) => print console output rows stride (shr w 32) (fun (r : Count) => ret r)))
+
+theorem xpResult (d : XShift) (law : XDouble d) (shr : XABin) (shift : XPShift d shr)
+    (rd : XARead) (wr : XAWrite) (cpuid : XABin) (show : XA3) (image : Count) (seen : XMObservation)
+    (print : XA5) (paper : XMPaper d rd wr cpuid show image seen print)
+    (console output buf n stride ver : Count) (m : XAState) (ret : XARet)
+    (hn : SXWord d n) (hs : SXWord d stride) (ready : XMReady d rd wr show image console output seen m)
+    (result : XPResult d cpuid seen ret buf n stride ver m) :
+    XAAccept d m buf n stride ver (xpReturn d shr print console output n stride ret) :=
+  fun (rows : Count) (xs : XHistory) (a pages : Count) (shape : SHValid d buf n stride ver rows)
+    (full : SMHistory d m buf stride rows xs) (summary : XSummary (xPicked d xs) a pages)
+    (fields : XFields (xBase32 d) a pages) (safe : LtN (xPayload (xBase32 d) a pages) (sxMaximum d)) =>
+  let b := xBase32 d;
+  let w := xPayload b a pages;
+  let send := fun (p count : Count) => print console output count stride p (fun (r : Count) => ret r);
+  have hb : IsCount b := xBaseNat d law;
+  have decode : DivRem w b pages a := XFields_decode b a pages fields;
+  have hw : IsCount w := divrem_count w b pages a hb decode;
+  have word : SXWord d w := both_intro (IsCount w) (LtN w (sxWordBase d)) hw (xLeWeak (XFields_safe b a pages fields));
+  have exact : DivRem n stride rows 0 := SHValid_divided d buf n stride ver rows shape;
+  @xaDiff w (sxMaximum d) (ret (xcBadMap d)) (xdQ d n stride (send (shr w 32))) m (sxStrictNE hw safe)
+    (xdDivide d xaLeft n stride rows 0 hn hs exact (send (shr w 32)) m
+      (nat_symm (shr w 32) pages (shift w pages a word decode) (fun (p : Count) => send p rows m)
+        (paper console output rows stride pages m (xpQuotient hn (sxNat hs) exact) hs (xpQuotient word hb decode)
+          ready ret (result rows xs a pages shape full summary))))

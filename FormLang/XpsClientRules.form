@@ -1,0 +1,56 @@
+import XpsAdapters
+import XpsMapWords
+
+# Common rules for closing a finite client execution. Branches require
+# actual evidence. There is no implicit success path or branch oracle.
+theorem xaSame {x y : Count} {l r : XAPost} {s : XAState}
+    (e : EqN x y) (run : l s) : xaEq x y l r s :=
+  sxYes (EqN x y) (sxNE x y) (l s) (r s) e run
+theorem xaDiff {x y : Count} {l r : XAPost} {s : XAState}
+    (e : sxNE x y) (run : r s) : xaEq x y l r s :=
+  sxNo (EqN x y) (sxNE x y) (l s) (r s) e run
+theorem xaLess {x y : Count} {l r : XAPost} {s : XAState}
+    (e : LtN x y) (run : l s) : xaLt x y l r s :=
+  sxYes (LtN x y) (LeN y x) (l s) (r s) e run
+theorem xaMore {x y : Count} {l r : XAPost} {s : XAState}
+    (e : LeN y x) (run : r s) : xaLt x y l r s :=
+  sxNo (LtN x y) (LeN y x) (l s) (r s) e run
+
+theorem xaCheck {x y : Count} {l r : XAPost} {s : XAState}
+    (hx : IsCount x) (hy : IsCount y) (yes : EqN x y -> l s) (no : sxNE x y -> r s) :
+    xaEq x y l r s :=
+  sxDecide hx hy (xaEq x y l r s)
+    (fun (e : EqN x y) => @xaSame x y l r s e (yes e))
+    (fun (e : sxNE x y) => @xaDiff x y l r s e (no e))
+theorem xaCompare {x y : Count} {l r : XAPost} {s : XAState}
+    (hx : IsCount x) (hy : IsCount y) (yes : LtN x y -> l s) (no : LeN y x -> r s) :
+    xaLt x y l r s :=
+  sxCompare hy hx (xaLt x y l r s)
+    (fun (e : LeN y x) => @xaMore x y l r s e (no e))
+    (fun (e : LtN x y) => @xaLess x y l r s e (yes e))
+
+theorem xaNZ {x : Count} (hx : IsCount x) (ne : sxNE x 0) : LtN 0 x :=
+  sxSplit hx (LtN 0 x) (fun (e : EqN x 0) => ne e (LtN 0 x)) (fun (l : LtN 0 x) => l)
+theorem xaTrue : sxNE 1 0 := sxPosNE (nat_le_refl 1)
+
+# Saturation is only used where subtrahend + remainder = dividend.
+# ADD uses the natural sum on paths with a proved non-wrapping bound.
+def XASat (sat : XABin) : Prop := forall (n k : Count), IsCount n -> IsCount k ->
+  EqN (sat (addN n k) n) k
+
+theorem xaMinus {sat : XABin} {total n k : Count} (op : XASat sat)
+    (hn : IsCount n) (hk : IsCount k) (sum : EqN (addN n k) total) : EqN (sat total n) k :=
+  sum (fun (x : Count) => EqN (sat x n) k) (op n k hn hk)
+
+# Strong induction on an unsigned rank. Only strictly smaller cuts
+# are reusable, even when a callee can change the entire shared state.
+theorem xaDescend (P : Count -> Prop)
+    (step : forall (i : Count), IsCount i -> (forall (j : Count), IsCount j -> LtN j i -> P j) -> P i)
+    (n : Count) (hn : IsCount n) : P n :=
+  let Q := fun (m : Count) => forall (i : Count), IsCount i -> LtN i m -> P i;
+  have base : Q 0 := fun (i : Count) (hi : IsCount i) (lt : LtN i 0) => nat_not_succ_le_zero i lt (P i);
+  have up : forall (m : Count), IsCount m -> Q m -> Q (succN m) :=
+    fun (m : Count) (hm : IsCount m) (ih : Q m) (i : Count) (hi : IsCount i) (lt : LtN i (succN m)) =>
+      step i hi (fun (j : Count) (hj : IsCount j) (less : LtN j i) =>
+        ih j hj (nat_le_trans (succN j) i m less (nat_le_of_succ_le_succ i m hi hm lt)));
+  step n hn (count_ind Q base up n hn)

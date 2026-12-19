@@ -64,7 +64,7 @@ These are ways of working with Form, not four mandatory compiler stages.
 
 **A release certifies the final bytes, not how they were written.** Native and Assembly face the same [universal release gates](docs/RUNTIME-RELEASE.md#review-obligations): exact specification scope, functional correctness, memory safety, boundary and resource accounting, Pareto optimality, zero-cost safety and, when required, minimum modeled runtime. In-scope adapters count. A search result or a benchmark cannot replace a proof.
 
-Ordinary builds check the proofs you supply. **They do not grant release approval.** A **release spec** fixes the task, allowed environments, and costs to compare. Form has proofs for toy copy-and-halt, [64-bit ADD](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), and a [17-byte AVX2 function](docs/LEVENSHTEIN-RELEASE.md). Only the toy spec is [approved for publication](config/runtime-policies.json): `--spec demo-copy/toy-v6/exact-scope`. No Form ISA or physical CPU spec is approved.
+An ordinary build checks its source proofs. **Certified publication also requires an approved spec and a proof about the actual bytes.** A release spec fixes the task, allowed environments, competitors and costs. This checkout’s [registry](config/runtime-policies.json) covers seven exact images under six specs: the toy copy, [wrapping addition in either operand order and doubling](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), an [RV64 copy payload](FormLang/ReleaseCopy.form), and [inline and callable AVX2 updates](docs/LEVENSHTEIN-RELEASE.md). These are component certificates, not approvals of a processor or an entire application.
 
 ## Quickstart
 
@@ -151,7 +151,19 @@ cmp "$d/native.bin" "$d/assembly.bin"
 ./form --check FormLang/SysRelease.form
 ```
 
-The last command checks the [Form proof](FormLang/SysRelease.form): portable Sys and assembly can produce the same set of releasable artifacts under the same translation and contract. There is also a [Lean reference proof](FormLang/Sys/Release.lean). In the [worked ADD model](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), either operand order is optimal and needs a proof for its own bytes. **Doing the same addition twice is correct but fails the model’s optimality test**: it takes an extra instruction and twice the space.
+The last command checks the [Form proof](FormLang/SysRelease.form): portable Sys and assembly can produce the same set of releasable artifacts under the same translation and contract. In the [worked ADD model](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), either operand order is optimal and needs a proof for its own bytes. **Doing the same addition twice is correct but fails the model’s optimality test**: it takes an extra instruction and twice the space.
+
+To certify both programs in **this checkout**, run the following in the same shell. The ZIPs match because they certify the same bytes. The 0.4.0 download predates these additional specs.
+
+```sh
+PATH='' ./form --build examples/image.form "$d/sum.zip" \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
+PATH='' ./form --publish "$d/assembly.bin" "$d/replay.zip" \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
+cmp "$d/sum.zip" "$d/replay.zip"
+```
+
+Run [the release checks](docs/RUNTIME-RELEASE.md#reproduce-the-release-checks) with `bash scripts/check-release.sh`. The native checker refuses altered bytes, a weaker theorem or a mismatched runtime requirement before replacing the output.
 
 ### What does a snapshot cost?
 
@@ -198,13 +210,13 @@ PATH='' ./form --bootstrap "$d/build"
 PATH='' "$d/build/form3" --audit
 ```
 
-Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
+Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. Form is built, proved and checked end to end in Form. The remaining Lean sources are frozen legacy being ported, and no new Lean is accepted (`scripts/check-lean-frozen.py`). To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
 ## What remains open
 
 The kernel’s source checks stop at a return or loop boundary and trust 23 raw interfaces in `Entry.form`. A separate [Lean proof](FormLang/Machine/FullImage.lean#L89-L110) connects accepted supervisor images to a model CPU. It covers runs of arbitrary length if every step meets the stack depth and memory access conditions. It doesn’t establish every syscall guarantee or isolation on physical hardware.
 
-[Release certification](docs/RUNTIME-RELEASE.md) goes beyond an ordinary build. It requires proof of correctness, memory safety and optimality for the exact bytes under a reviewed contract. Only a toy copy task has passed. No Form instruction set or physical CPU is approved for production certification.
+[Release certification](docs/RUNTIME-RELEASE.md) applies only within each listed spec. The [kernel reset proof](docs/RUNTIME-RELEASE.md#what-the-kernel-reset-proof-covers) covers a 288-byte image, including every reachable store and a minimum number of single-word writes when all target words start nonzero. This is a component proof, not release approval. Neither the whole kernel nor the compiler has passed all release gates, and instruction counts are not hardware timings.
 
 ## Contributing
 
@@ -214,4 +226,4 @@ See [Contributing](CONTRIBUTING.md) for the checks to run and what to include in
 
 Form is source-available under the [FormLang Community License 1.0](LICENSE). Evaluation, learning, research, development and testing outside production are permitted regardless of valuation. Production use has eligibility requirements, including a US$200 million valuation threshold that also applies to controlling parents. See the license for the full terms.
 
-[Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Form Kernel](docs/RESIDENT.md) · [Paired demo](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)
+[Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Legacy Lean (frozen)](docs/LEAN-REFERENCE.md) · [Form Kernel](docs/RESIDENT.md) · [Paired demo](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)

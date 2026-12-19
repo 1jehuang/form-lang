@@ -1,0 +1,124 @@
+import Native
+import Arithmetic
+
+# Correspondence between Core's Church loop numerals (`Count`, which lives in
+# Type2 and cannot be instantiated at the native `Nat : Type` without
+# universe promotion) and native `Nat`. `Rep n c` is the least relation
+# containing (zero, zeroN) and closed under successor. It is a bijection
+# between Nat and genuine numerals (`IsCount`) that commutes with addition,
+# so native-Nat developments (Tso, X64) transfer to the Count-valued ones
+# (Isa.form, Arithmetic) and back. No parametricity or funext is assumed.
+def Rep : Nat -> Count -> Prop := fun (n : Nat) (c : Count) =>
+  forall (R : Nat -> Count -> Prop), R zero zeroN -> (forall (m : Nat) (d : Count), R m d -> R (succ m) (succN d)) -> R n c
+theorem rep_zero : Rep zero zeroN :=
+  fun (R : Nat -> Count -> Prop) (z : R zero zeroN) (s : forall (m : Nat) (d : Count), R m d -> R (succ m) (succN d)) => z
+theorem rep_succ (n : Nat) (c : Count) (h : Rep n c) : Rep (succ n) (succN c) :=
+  fun (R : Nat -> Count -> Prop) (z : R zero zeroN) (s : forall (m : Nat) (d : Count), R m d -> R (succ m) (succN d)) => s n c (h R z s)
+
+def BAnd : Prop -> Prop -> Prop := fun (P Q : Prop) => forall (R : Prop), (P -> Q -> R) -> R
+theorem band_intro {P Q : Prop} (p : P) (q : Q) : BAnd P Q := fun (R : Prop) (k : P -> Q -> R) => k p q
+theorem band_left {P Q : Prop} (h : BAnd P Q) : P := h P (fun (p : P) (q : Q) => p)
+theorem band_right {P Q : Prop} (h : BAnd P Q) : Q := h Q (fun (p : P) (q : Q) => q)
+def ExN : (Nat -> Prop) -> Prop := fun (P : Nat -> Prop) => forall (G : Prop), (forall (n : Nat), P n -> G) -> G
+theorem exn_intro (P : Nat -> Prop) (n : Nat) (p : P n) : ExN P := fun (G : Prop) (k : forall (m : Nat), P m -> G) => k n p
+
+# Existential over Count, impredicatively in Prop.
+def ExC : (Count -> Prop) -> Prop := fun (P : Count -> Prop) => forall (G : Prop), (forall (c : Count), P c -> G) -> G
+
+def NatPred : Nat -> Nat := natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => x)
+theorem succ_inj (m n : Nat) (e : EqNat (succ m) (succ n)) : EqNat m n := e (fun (z : Nat) => EqNat m (NatPred z)) (eqNat_refl m)
+def IsZ : Nat -> Prop := natRec (fun (x : Nat) => Prop) Truth (fun (x : Nat) (r : Prop) => Falsity)
+theorem zero_ne_succ (n : Nat) (e : EqNat zero (succ n)) : Falsity := e IsZ truth
+theorem eqnat_symm (m n : Nat) (e : EqNat m n) : EqNat n m := e (fun (z : Nat) => EqNat z m) (eqNat_refl m)
+
+theorem rep_count (n : Nat) (c : Count) (h : Rep n c) : IsCount c :=
+  h (fun (m : Nat) (d : Count) => IsCount d) is_zero (fun (m : Nat) (d : Count) (k : IsCount d) => is_succ d k)
+
+# Inversion. A numeral for `succ n` is the successor of a numeral for `n`.
+def RepInv : Nat -> Count -> Prop := fun (n : Nat) (c : Count) =>
+  BAnd (Rep n c) (forall (m : Nat), EqNat n (succ m) -> ExC (fun (d : Count) => BAnd (Rep m d) (EqN c (succN d))))
+theorem rep_inv (n : Nat) (c : Count) (h : Rep n c) : RepInv n c :=
+  h RepInv
+    (@band_intro (Rep zero zeroN) (forall (m : Nat), EqNat zero (succ m) -> ExC (fun (d : Count) => BAnd (Rep m d) (EqN zeroN (succN d)))) rep_zero
+      (fun (m : Nat) (e : EqNat zero (succ m)) => zero_ne_succ m e (ExC (fun (d : Count) => BAnd (Rep m d) (EqN zeroN (succN d))))))
+    (fun (k : Nat) (d : Count) (ih : RepInv k d) =>
+      @band_intro (Rep (succ k) (succN d)) (forall (m : Nat), EqNat (succ k) (succ m) -> ExC (fun (x : Count) => BAnd (Rep m x) (EqN (succN d) (succN x))))
+        (rep_succ k d (@band_left (Rep k d) (forall (m : Nat), EqNat k (succ m) -> ExC (fun (x : Count) => BAnd (Rep m x) (EqN d (succN x)))) ih))
+        (fun (m : Nat) (e : EqNat (succ k) (succ m)) (G : Prop) (g : forall (x : Count), BAnd (Rep m x) (EqN (succN d) (succN x)) -> G) =>
+          g d (@band_intro (Rep m d) (EqN (succN d) (succN d))
+            (succ_inj k m e (fun (z : Nat) => Rep z d) (@band_left (Rep k d) (forall (m : Nat), EqNat k (succ m) -> ExC (fun (x : Count) => BAnd (Rep m x) (EqN d (succN x)))) ih))
+            (nat_refl (succN d)))))
+theorem rep_zero_inv (c : Count) (h : Rep zero c) : EqN c zeroN :=
+  h (fun (n : Nat) (d : Count) => EqNat n zero -> EqN d zeroN)
+    (fun (e : EqNat zero zero) => nat_refl zeroN)
+    (fun (m : Nat) (d : Count) (u : EqNat m zero -> EqN d zeroN) (e : EqNat (succ m) zero) =>
+      zero_ne_succ m (eqnat_symm (succ m) zero e) (EqN (succN d) zeroN))
+    (eqNat_refl zero)
+
+# Functional: a Nat has one numeral.
+theorem rep_func : forall (n : Nat) (c d : Count), Rep n c -> Rep n d -> EqN c d :=
+  natInd (fun (n : Nat) => forall (c d : Count), Rep n c -> Rep n d -> EqN c d)
+    (fun (c d : Count) (hc : Rep zero c) (hd : Rep zero d) =>
+      nat_trans c zeroN d (rep_zero_inv c hc) (nat_symm d zeroN (rep_zero_inv d hd)))
+    (fun (n : Nat) (ih : forall (c d : Count), Rep n c -> Rep n d -> EqN c d) (c d : Count) (hc : Rep (succ n) c) (hd : Rep (succ n) d) =>
+      @band_right (Rep (succ n) c) (forall (m : Nat), EqNat (succ n) (succ m) -> ExC (fun (x : Count) => BAnd (Rep m x) (EqN c (succN x)))) (rep_inv (succ n) c hc)
+        n (eqNat_refl (succ n)) (EqN c d) (fun (x : Count) (kx : BAnd (Rep n x) (EqN c (succN x))) =>
+      @band_right (Rep (succ n) d) (forall (m : Nat), EqNat (succ n) (succ m) -> ExC (fun (y : Count) => BAnd (Rep m y) (EqN d (succN y)))) (rep_inv (succ n) d hd)
+        n (eqNat_refl (succ n)) (EqN c d) (fun (y : Count) (ky : BAnd (Rep n y) (EqN d (succN y))) =>
+          nat_trans c (succN x) d (@band_right (Rep n x) (EqN c (succN x)) kx)
+            (nat_trans (succN x) (succN y) d (nat_congr succN x y (ih x y (@band_left (Rep n x) (EqN c (succN x)) kx) (@band_left (Rep n y) (EqN d (succN y)) ky)))
+              (nat_symm d (succN y) (@band_right (Rep n y) (EqN d (succN y)) ky))))))
+
+# Total on Nat, onto the genuine numerals.
+theorem rep_total (n : Nat) : ExC (fun (c : Count) => Rep n c) :=
+  natInd (fun (n : Nat) => ExC (fun (c : Count) => Rep n c))
+    (fun (G : Prop) (g : forall (c : Count), Rep zero c -> G) => g zeroN rep_zero)
+    (fun (n : Nat) (ih : ExC (fun (c : Count) => Rep n c)) (G : Prop) (g : forall (c : Count), Rep (succ n) c -> G) =>
+      ih G (fun (c : Count) (h : Rep n c) => g (succN c) (rep_succ n c h))) n
+theorem rep_onto : forall (c : Count), IsCount c -> ExN (fun (n : Nat) => Rep n c) :=
+  count_ind (fun (c : Count) => ExN (fun (n : Nat) => Rep n c))
+    (exn_intro (fun (n : Nat) => Rep n zeroN) zero rep_zero)
+    (fun (c : Count) (hc : IsCount c) (ih : ExN (fun (n : Nat) => Rep n c)) =>
+      ih (ExN (fun (n : Nat) => Rep n (succN c))) (fun (n : Nat) (h : Rep n c) => exn_intro (fun (k : Nat) => Rep k (succN c)) (succ n) (rep_succ n c h)))
+
+theorem succ_ne_zeroN (x : Count) (e : EqN (succN x) zeroN) : Falsity :=
+  fun (Z : Prop) => e NonzeroN (fun (v : VoidP) => v) Z
+
+# Injective: a numeral denotes one Nat.
+theorem rep_inj : forall (m n : Nat) (c : Count), Rep m c -> Rep n c -> EqNat m n :=
+  natInd (fun (m : Nat) => forall (n : Nat) (c : Count), Rep m c -> Rep n c -> EqNat m n)
+    (natInd (fun (n : Nat) => forall (c : Count), Rep zero c -> Rep n c -> EqNat zero n)
+      (fun (c : Count) (h : Rep zero c) (k : Rep zero c) => eqNat_refl zero)
+      (fun (n : Nat) (u : forall (c : Count), Rep zero c -> Rep n c -> EqNat zero n) (c : Count) (h : Rep zero c) (k : Rep (succ n) c) =>
+        @band_right (Rep (succ n) c) (forall (m : Nat), EqNat (succ n) (succ m) -> ExC (fun (x : Count) => BAnd (Rep m x) (EqN c (succN x)))) (rep_inv (succ n) c k)
+          n (eqNat_refl (succ n)) (EqNat zero (succ n)) (fun (x : Count) (kx : BAnd (Rep n x) (EqN c (succN x))) =>
+            succ_ne_zeroN x (nat_trans (succN x) c zeroN (nat_symm c (succN x) (@band_right (Rep n x) (EqN c (succN x)) kx)) (rep_zero_inv c h)) (EqNat zero (succ n)))))
+    (fun (m : Nat) (ih : forall (n : Nat) (c : Count), Rep m c -> Rep n c -> EqNat m n) =>
+      natInd (fun (n : Nat) => forall (c : Count), Rep (succ m) c -> Rep n c -> EqNat (succ m) n)
+        (fun (c : Count) (h : Rep (succ m) c) (k : Rep zero c) =>
+          @band_right (Rep (succ m) c) (forall (j : Nat), EqNat (succ m) (succ j) -> ExC (fun (x : Count) => BAnd (Rep j x) (EqN c (succN x)))) (rep_inv (succ m) c h)
+            m (eqNat_refl (succ m)) (EqNat (succ m) zero) (fun (x : Count) (kx : BAnd (Rep m x) (EqN c (succN x))) =>
+              succ_ne_zeroN x (nat_trans (succN x) c zeroN (nat_symm c (succN x) (@band_right (Rep m x) (EqN c (succN x)) kx)) (rep_zero_inv c k)) (EqNat (succ m) zero)))
+        (fun (n : Nat) (u : forall (c : Count), Rep (succ m) c -> Rep n c -> EqNat (succ m) n) (c : Count) (h : Rep (succ m) c) (k : Rep (succ n) c) =>
+          @band_right (Rep (succ m) c) (forall (j : Nat), EqNat (succ m) (succ j) -> ExC (fun (x : Count) => BAnd (Rep j x) (EqN c (succN x)))) (rep_inv (succ m) c h)
+            m (eqNat_refl (succ m)) (EqNat (succ m) (succ n)) (fun (x : Count) (kx : BAnd (Rep m x) (EqN c (succN x))) =>
+          @band_right (Rep (succ n) c) (forall (j : Nat), EqNat (succ n) (succ j) -> ExC (fun (y : Count) => BAnd (Rep j y) (EqN c (succN y)))) (rep_inv (succ n) c k)
+            n (eqNat_refl (succ n)) (EqNat (succ m) (succ n)) (fun (y : Count) (ky : BAnd (Rep n y) (EqN c (succN y))) =>
+              congSucc m n (ih n x (@band_left (Rep m x) (EqN c (succN x)) kx)
+                (nat_succ_inj y x (rep_count n y (@band_left (Rep n y) (EqN c (succN y)) ky)) (rep_count m x (@band_left (Rep m x) (EqN c (succN x)) kx))
+                  (nat_trans (succN y) c (succN x) (nat_symm c (succN y) (@band_right (Rep n y) (EqN c (succN y)) ky)) (@band_right (Rep m x) (EqN c (succN x)) kx))
+                  (fun (z : Count) => Rep n z) (@band_left (Rep n y) (EqN c (succN y)) ky)))))))
+
+# Addition corresponds: native `add` (recursing on its right operand) and
+# `addN` (concatenating schedules).
+theorem rep_add (a : Nat) (x : Count) (ha : Rep a x) (b : Nat) (y : Count) (hb : Rep b y) : Rep (add a b) (addN x y) :=
+  hb (fun (n : Nat) (d : Count) => Rep (add a n) (addN x d)) ha
+    (fun (m : Nat) (d : Count) (ih : Rep (add a m) (addN x d)) =>
+      nat_symm (addN x (succN d)) (succN (addN x d)) (nat_add_succ x d (rep_count a x ha))
+        (fun (z : Count) => Rep (succ (add a m)) z) (rep_succ (add a m) (addN x d) ih))
+
+# Equal numerals have the same Nat, equal Nats the same numeral.
+theorem rep_eq (m n : Nat) (c d : Count) (hm : Rep m c) (hn : Rep n d) (e : EqN c d) : EqNat m n :=
+  rep_inj m n d (e (fun (z : Count) => Rep m z) hm) hn
+theorem rep_eqN (m n : Nat) (c d : Count) (hm : Rep m c) (hn : Rep n d) (e : EqNat m n) : EqN c d :=
+  rep_func n c d (e (fun (z : Nat) => Rep z c) hm) hn

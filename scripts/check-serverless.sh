@@ -20,6 +20,9 @@ trap 'rm -f -- "$log"' EXIT
 lake build FormLang.Backend.X64DistanceResume FormLang.Backend.X64Bitset \
     FormLang.Sys.KReservation FormLang.Sys.KBuffer FormLang.Backend.X64Reference >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/kdistance/Check.lean
+# KReservation is proved in Form. The lake target above stays only because
+# scripts/serverless/Audit.lean and KServiceRecovery still import the Lean module.
+./form --check FormLang/NatKReservation.form >/dev/null
 python3 scripts/kbuffer/check.py
 scripts/kprocess/check.sh
 bash scripts/kproc/check.sh

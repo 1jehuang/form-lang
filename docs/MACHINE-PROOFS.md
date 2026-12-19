@@ -1,5 +1,7 @@
 # Machine-code proofs
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 Form checks **fetched execution from the loaded kernel entry** as well as
 **linked x86-64 statement traces, scalar SysV objects and scalar RV64 payloads** in the kernel build. The legacy checks cover additional targets and execution properties.
 These are not a claim that Form already checks the entire proof chain.

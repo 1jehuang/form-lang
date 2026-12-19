@@ -1,0 +1,85 @@
+import Bytes
+
+# Port of FormLang/Hardware/SysVLeaf.lean. Ordinary SysV AMD64 user-mode leaf
+# boundary, base 16-byte stack alignment (x86-64 psABI 1.0 3.2.1-3.2.3).
+# Excludes stack-passed vectors, varargs, floating-point environment,
+# unwinding, and kernel onEntry. This is the integer register/stack/DF
+# projection, not a complete ABI verifier. UInt64 values are Bytes words;
+# `x.toNat % 16` is `toNat four x` (the low-4-bit word, see toNat_mod).
+
+def Gpr : Type := %type
+def rax : Gpr := %ctor
+def rcx : Gpr := %ctor
+def rdx : Gpr := %ctor
+def rbx : Gpr := %ctor
+def rsp : Gpr := %ctor
+def rbp : Gpr := %ctor
+def rsi : Gpr := %ctor
+def rdi : Gpr := %ctor
+def r8 : Gpr := %ctor
+def r9 : Gpr := %ctor
+def r10 : Gpr := %ctor
+def r11 : Gpr := %ctor
+def r12 : Gpr := %ctor
+def r13 : Gpr := %ctor
+def r14 : Gpr := %ctor
+def r15 : Gpr := %ctor
+def gprRec : forall (C : Gpr -> Type), C rax -> C rcx -> C rdx -> C rbx -> C rsp -> C rbp -> C rsi -> C rdi -> C r8 -> C r9 -> C r10 -> C r11 -> C r12 -> C r13 -> C r14 -> C r15 -> forall (g : Gpr), C g := %rec
+def gprInd : forall (C : Gpr -> Prop), C rax -> C rcx -> C rdx -> C rbx -> C rsp -> C rbp -> C rsi -> C rdi -> C r8 -> C r9 -> C r10 -> C r11 -> C r12 -> C r13 -> C r14 -> C r15 -> forall (g : Gpr), C g := %rec
+def isRsp : Gpr -> Bit := gprRec (fun (g : Gpr) => Bit) no no no no yes no no no no no no no no no no no
+def isRax : Gpr -> Bit := gprRec (fun (g : Gpr) => Bit) yes no no no no no no no no no no no no no no no
+def isSaved : Gpr -> Bit := gprRec (fun (g : Gpr) => Bit) no no no yes no yes no no no no no no yes yes yes yes
+def GL : Type := %type
+def gnil : GL := %ctor
+def gcons : Gpr -> GL -> GL := %ctor
+def glRec : forall (C : GL -> Type), C gnil -> (forall (h : Gpr) (t : GL), C t -> C (gcons h t)) -> forall (l : GL), C l := %rec
+def MemG : Gpr -> GL -> Prop := fun (x : Gpr) => glRec (fun (l : GL) => Prop) Falsity (fun (h : Gpr) (t : GL) (r : Prop) => Or (Eq Gpr x h) r)
+def saved : GL := (gcons rbx (gcons rbp (gcons r12 (gcons r13 (gcons r14 (gcons r15 gnil))))))
+def args : GL := (gcons rdi (gcons rsi (gcons rdx (gcons rcx (gcons r8 (gcons r9 gnil))))))
+
+# Every member of `saved` is flagged by isSaved.
+def Flag : Gpr -> Prop := fun (x : Gpr) => Holds (isSaved x)
+theorem mem_flag (r : Gpr) : MemG r saved -> Flag r :=
+  fun (o : Or (Eq Gpr r rbx) (MemG r (gcons rbp (gcons r12 (gcons r13 (gcons r14 (gcons r15 gnil))))))) => o (Flag r) (fun (e : Eq Gpr r rbx) => @eq_subst Gpr rbx r Flag (@eq_symm Gpr r rbx e) holds_yes) (fun (o : Or (Eq Gpr r rbp) (MemG r (gcons r12 (gcons r13 (gcons r14 (gcons r15 gnil)))))) => o (Flag r) (fun (e : Eq Gpr r rbp) => @eq_subst Gpr rbp r Flag (@eq_symm Gpr r rbp e) holds_yes) (fun (o : Or (Eq Gpr r r12) (MemG r (gcons r13 (gcons r14 (gcons r15 gnil))))) => o (Flag r) (fun (e : Eq Gpr r r12) => @eq_subst Gpr r12 r Flag (@eq_symm Gpr r r12 e) holds_yes) (fun (o : Or (Eq Gpr r r13) (MemG r (gcons r14 (gcons r15 gnil)))) => o (Flag r) (fun (e : Eq Gpr r r13) => @eq_subst Gpr r13 r Flag (@eq_symm Gpr r r13 e) holds_yes) (fun (o : Or (Eq Gpr r r14) (MemG r (gcons r15 gnil))) => o (Flag r) (fun (e : Eq Gpr r r14) => @eq_subst Gpr r14 r Flag (@eq_symm Gpr r r14 e) holds_yes) (fun (o : Or (Eq Gpr r r15) (MemG r gnil)) => o (Flag r) (fun (e : Eq Gpr r r15) => @eq_subst Gpr r15 r Flag (@eq_symm Gpr r r15 e) holds_yes) (fun (f : Falsity) => f (Flag r)))))))
+
+def St : Type := %type
+def mkSt : (Gpr -> N) -> N -> Bit -> St := %ctor
+def stRec : forall (C : St -> Type), (forall (g : Gpr -> N) (p : N) (d : Bit), C (mkSt g p d)) -> forall (s : St), C s := %rec
+def sreg : St -> Gpr -> N := stRec (fun (s : St) => Gpr -> N) (fun (g : Gpr -> N) (p : N) (d : Bit) => g)
+def rip : St -> N := stRec (fun (s : St) => N) (fun (g : Gpr -> N) (p : N) (d : Bit) => p)
+def df : St -> Bit := stRec (fun (s : St) => Bit) (fun (g : Gpr -> N) (p : N) (d : Bit) => d)
+
+# RSP points at the return address at onEntry. The caller supplies readable
+# stack and a valid return target; this predicate does not establish either.
+def onEntry : St -> Prop := fun (s : St) => And (Eq Nat (toNat four (sreg s rsp)) w8) (Eq Bit (df s) no)
+def returned : St -> St -> N -> Prop := fun (before after : St) (address : N) =>
+  And (forall (r : Gpr), MemG r saved -> Eq N (sreg after r) (sreg before r))
+    (And (Eq N (sreg after rsp) (uadd w64 (sreg before rsp) h8)) (And (Eq N (rip after) address) (Eq Bit (df after) no)))
+# Integer return and near RET effects projected onto the exposed state.
+def finish : St -> N -> N -> St := fun (s : St) (value address : N) =>
+  mkSt (fun (r : Gpr) => pick N (isRsp r) (uadd w64 (sreg s rsp) h8) (pick N (isRax r) value (sreg s r))) address (df s)
+
+theorem finish_saved (s : St) (v addr : N) : forall (r : Gpr), MemG r saved -> Eq N (sreg (finish s v addr) r) (sreg s r) :=
+  gprInd (fun (r : Gpr) => MemG r saved -> Eq N (sreg (finish s v addr) r) (sreg s r))
+    (fun (m : MemG rax saved) => holds_no (mem_flag rax m) (Eq N (sreg (finish s v addr) rax) (sreg s rax)))
+    (fun (m : MemG rcx saved) => eq_refl (sreg s rcx))
+    (fun (m : MemG rdx saved) => eq_refl (sreg s rdx))
+    (fun (m : MemG rbx saved) => eq_refl (sreg s rbx))
+    (fun (m : MemG rsp saved) => holds_no (mem_flag rsp m) (Eq N (sreg (finish s v addr) rsp) (sreg s rsp)))
+    (fun (m : MemG rbp saved) => eq_refl (sreg s rbp))
+    (fun (m : MemG rsi saved) => eq_refl (sreg s rsi))
+    (fun (m : MemG rdi saved) => eq_refl (sreg s rdi))
+    (fun (m : MemG r8 saved) => eq_refl (sreg s r8))
+    (fun (m : MemG r9 saved) => eq_refl (sreg s r9))
+    (fun (m : MemG r10 saved) => eq_refl (sreg s r10))
+    (fun (m : MemG r11 saved) => eq_refl (sreg s r11))
+    (fun (m : MemG r12 saved) => eq_refl (sreg s r12))
+    (fun (m : MemG r13 saved) => eq_refl (sreg s r13))
+    (fun (m : MemG r14 saved) => eq_refl (sreg s r14))
+    (fun (m : MemG r15 saved) => eq_refl (sreg s r15))
+theorem finish_ok (s : St) (v addr : N) (h : onEntry s) :
+    And (returned s (finish s v addr) addr) (Eq N (sreg (finish s v addr) rax) v) :=
+  and_intro
+    (and_intro (finish_saved s v addr)
+      (and_intro (eq_refl (uadd w64 (sreg s rsp) h8)) (and_intro (eq_refl addr) (@and_right (Eq Nat (toNat four (sreg s rsp)) w8) (Eq Bit (df s) no) h))))
+    (eq_refl v)

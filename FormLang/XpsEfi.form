@@ -1,0 +1,62 @@
+import XpsInspect
+import XpsSetup
+
+# The firmware entry has four live inputs: handle and system table in
+# RCX/RDX, saved RDI/RSI. Only the system table is passed to inspect.
+# The validator and reporter here are executions, not service axioms.
+def xpEntry (d : XShift) (plus sat mask xor shr : XABin) (rd : XARead) (wr : XAWrite)
+    (cpuid : XABin) (get : XFMap) (show : XA3) (image : Count) (scan : XA4) : XA1 :=
+  xpRun d shr rd wr (xfCheck d plus sat mask xor shr rd) get image scan (xmPrint d rd wr cpuid show image)
+
+def xpRestore (ret : XFReturn) (di si status : Count) : XAPost := ret status di si
+
+# xpEfiTotal below uses Leibniz elimination to avoid normalizing all
+# three execution trees at every use. Choose P check print to be the
+# xfEnter proposition in take and take to be identity. This yields
+# xfEnter (xpEntry ...) at the actual two compiled callees. No caller
+# correctness premise is left for either check or print.
+
+# Eliminate both local procedures at arbitrary return predicates. This
+# factors the bytecode projection out of higher-order normalization.
+theorem xpLink (d : XShift) (law : XDouble d) (plus sat mask xor shr : XABin)
+    (plain : XFAdd d plus) (carry : XFCarry d plus) (sub : XASat sat) (masked : XFNatural mask)
+    (mix : XFNatural xor) (shift : XFNatural shr) (rd : XARead) (wr : XAWrite) (cpuid : XABin)
+    (show : XA3) (image : Count) (seen : XMObservation) (limit : SXWord d (cpuid 0 0))
+    (sig : SXWord d (cpuid 1 0)) (seed : XDSeed d) (data : IsCount (xmData d image))
+    (end : LtN (addN (xmData d image) 36) (sxWordBase d)) (P : XA3 -> XA5 -> Prop)
+    (use : forall (check : XA3) (print : XA5), XFValidator d mask xor shr rd check ->
+      XMPaper d rd wr cpuid show image seen print -> P check print) :
+    P (xfCheck d plus sat mask xor shr rd) (xmPrint d rd wr cpuid show image) :=
+  use (xfCheck d plus sat mask xor shr rd) (xmPrint d rd wr cpuid show image)
+    (smShare law xfTableTotal d law plus sat mask xor shr rd plain carry sub masked mix shift)
+    (smShare law xmReportTotal d law rd wr cpuid show image seen seed limit sig data end)
+
+# Consume the exact installation evidence from xpInstall, plus the
+# independent xdSeed and xaCallMap proofs. No internal arithmetic or
+# per-region fit argument remains to supply at this entry.
+theorem xpEfiTotal (d : XShift) (law : XDouble d) (plus sat mask xor shr : XABin)
+    (rd : XARead) (wr : XAWrite) (cpuid : XABin) (get : XFMap) (show : XA3) (image : Count)
+    (limit : SXWord d (cpuid 0 0)) (sig : SXWord d (cpuid 1 0)) (seed : XDSeed d)
+    (scan : XA4) (scanner : XAScanner d scan)
+    (setup : XPSetup d plus sat mask xor shr image)
+    (handle sys di si : Count) (hw : SXWord d sys) (m : XAState) (views : XPViews d mask xor shr rd m sys)
+    (addr : XPRelocated d rd image m) (got : XARet) (seen : XMObservation)
+    (ports : XPFound d mask xor shr m sys (XPServices d rd wr get show image
+      (xpFunction m sys) (xpConsole m sys) (xpOutput m sys) got seen m))
+    (ret : XFReturn) (early : XPEarly d mask xor shr m sys (xpRestore ret di si))
+    (late : XPFound d mask xor shr m sys (XPAfter d cpuid (xpReply d image) (xpBuffer d image) got seen (xpRestore ret di si)))
+    (P : XA3 -> XA5 -> Prop) (take : forall (check : XA3) (print : XA5),
+      xfEnter (xpRun d shr rd wr check get image scan print) handle sys di si ret m -> P check print) :
+    P (xfCheck d plus sat mask xor shr rd) (xmPrint d rd wr cpuid show image) :=
+  setup
+    (P (xfCheck d plus sat mask xor shr rd) (xmPrint d rd wr cpuid show image))
+    (fun (plain : XFAdd d plus) (carry : XFCarry d plus) (sub : XASat sat) (masked : XFNatural mask)
+      (mix : XFNatural xor) (shift : XFNatural shr) (high : XPShift d shr)
+      (hb : SXWord d (xpBuffer d image)) (data : IsCount (xmData d image))
+      (end : LtN (addN (xmData d image) 36) (sxWordBase d)) =>
+      smShare law xpLink d law plus sat mask xor shr plain carry sub masked mix shift rd wr cpuid show image seen
+        limit sig seed data end P
+        (fun (check : XA3) (print : XA5) (valid : XFValidator d mask xor shr rd check)
+          (paper : XMPaper d rd wr cpuid show image seen print) =>
+          take check print (smShare law xpInspectTotal d law mask xor shr high rd wr cpuid get show image got seen check valid scan scanner
+            print paper sys hw m (xpRestore ret di si) hb views addr ports early late)))

@@ -1,0 +1,78 @@
+import TsoControlFence
+
+# Regression tests for MFENCE placement, ported from the frozen scripts/TsoControlFence.lean.
+
+theorem same_no (x : Bit) (h : Holds (notB x)) : Same x no :=
+  bitInd (fun (c : Bit) => Holds (notB c) -> Same c no) (fun (k : Holds no) => holds_no k (Same yes no))
+    (fun (k : Holds yes) (P : Bit -> Prop) (q : P no) => q) x h
+
+def tld : Instr := effect (basic (ld two one))
+def tst : Instr := effect (basic (st zero three))
+
+# The initial load is hazardous only via the back edge.
+def loop : Instrs := icons tld (icons tst (icons (branchZero two zero) inil))
+theorem loop_site : Holds (site loop zero) := decide
+theorem loop_guard : Eq OInstr (iget (place loop) zero) (isome (effect mfence)) :=
+  loop_site (fun (c : Bit) => Eq OInstr (iget (place loop) zero) (isome (pick Instr c (effect mfence) (jump one))))
+    (guard loop zero decide)
+theorem loop_payload : Eq OInstr (iget (place loop) five) (isome (branchZero two zero)) := payload loop two decide
+
+# One arm skips the store. Both incoming edges must enter the guard.
+def join : Instrs := icons (branchZero four three) (icons tst (icons (jump three) (icons tld inil)))
+theorem join_site : Holds (site join three) := decide
+theorem join_branch : Eq OInstr (iget (place join) one) (isome (branchZero four six)) := payload join zero decide
+theorem join_jump : Eq OInstr (iget (place join) five) (isome (jump six)) := payload join two decide
+theorem join_guard : Eq OInstr (iget (place join) six) (isome (effect mfence)) :=
+  join_site (fun (c : Bit) => Eq OInstr (iget (place join) six) (isome (pick Instr c (effect mfence) (jump seven))))
+    (guard join three decide)
+
+# Dirty input to a branch must reach both successors, not just fallthrough.
+theorem both_arms1 : Holds (site (icons tst (icons (branchZero four three) (icons (effect mfence) (icons tld inil)))) three) := decide
+theorem both_arms2 : Holds (site (icons tst (icons (branchZero four three) (icons tld (icons (effect mfence) inil)))) two) := decide
+
+# No extra fences on clean paths, including cycles and a draining RMW.
+theorem clean_cycle : Same (site (icons tld (icons tst (icons (effect mfence) (icons (jump zero) inil)))) zero) no := same_no (site (icons tld (icons tst (icons (effect mfence) (icons (jump zero) inil)))) zero) decide
+theorem clean_fence : Same (site (icons tst (icons (effect (basic fence)) (icons tld inil))) two) no := same_no (site (icons tst (icons (effect (basic fence)) (icons tld inil))) two) decide
+theorem clean_xchg : Same (site (icons tst (icons (effect (xchg one two three)) (icons tld inil))) two) no := same_no (site (icons tst (icons (effect (xchg one two three)) (icons tld inil))) two) decide
+theorem skip_guard : Eq OInstr (iget (place (icons tld inil)) zero) (isome (jump one)) :=
+  same_no (site (icons tld inil) zero) decide (fun (c : Bit) => Eq OInstr (iget (place (icons tld inil)) zero) (isome (pick Instr c (effect mfence) (jump one))))
+    (guard (icons tld inil) zero decide)
+
+# A real control step returns to the guard with a pending store. Flush and
+# MFENCE are separately scheduled before the load becomes current.
+def tcpu : Nat -> Buf -> Cpu := fun (pc : Nat) (b : Buf) => mkCpu (place loop) pc (fun (k : Nat) => zero) b
+def b00 : Buf := bcons zero zero bnil
+
+theorem back_edge (m : Heap) : Local (tcpu five b00) m (tcpu zero b00) m :=
+  local_branch (place loop) five (fun (k : Nat) => zero) b00 m two zero loop_payload
+theorem guard_flush (m : Heap) : Local (tcpu zero b00) m (tcpu zero bnil) (upd m zero zero) :=
+  local_flush (place loop) zero (fun (k : Nat) => zero) zero zero bnil m
+theorem guard_fence (m : Heap) : Local (tcpu zero bnil) m (tcpu one bnil) m :=
+  local_effect (place loop) zero (fun (k : Nat) => zero) bnil m mfence (fun (k : Nat) => zero) bnil m loop_guard
+    (eq_refl (rsome (fun (k : Nat) => zero) bnil m))
+
+# The guarded loop's PC 5 is the original back-edge PC 2. A scheduled
+# flush at the guard is not erased, but the empty-buffer MFENCE is.
+def before : Heap -> Machine := fun (m : Heap) => mkMachine (ucons (tcpu five b00) unil) m
+def after : Heap -> Machine := fun (m : Heap) => mkMachine (ucons (tcpu one bnil) unil) (upd m zero zero)
+
+theorem cstep_intro (x : Machine) (i : Nat) (u : Cpu) (n : Heap) (hi : Lt i (ulength (cpus x)))
+    (l : Local (unth (cpus x) i) (mmem x) u n) : CStep x (mkMachine (uset (cpus x) i u) n) :=
+  ex_intro (fun (j : Nat) => And (Lt j (ulength (cpus x))) (Ex Cpu (fun (w : Cpu) => Ex Heap (fun (k : Heap) =>
+      And (Local (unth (cpus x) j) (mmem x) w k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) j w) k)))))) i
+    (@and_intro (Lt i (ulength (cpus x))) (Ex Cpu (fun (w : Cpu) => Ex Heap (fun (k : Heap) =>
+        And (Local (unth (cpus x) i) (mmem x) w k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i w) k))))) hi
+      (ex_intro (fun (w : Cpu) => Ex Heap (fun (k : Heap) =>
+          And (Local (unth (cpus x) i) (mmem x) w k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i w) k)))) u
+        (ex_intro (fun (k : Heap) => And (Local (unth (cpus x) i) (mmem x) u k) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i u) k))) n
+          (@and_intro (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine (mkMachine (uset (cpus x) i u) n) (mkMachine (uset (cpus x) i u) n)) l
+            (eq_refl (mkMachine (uset (cpus x) i u) n))))))
+
+theorem guarded_run (m : Heap) : Run (before m) (after m) :=
+  run_step (before m) (mkMachine (ucons (tcpu zero b00) unil) m) (after m)
+    (cstep_intro (before m) zero (tcpu zero b00) m decide (back_edge m))
+    (run_step (mkMachine (ucons (tcpu zero b00) unil) m) (mkMachine (ucons (tcpu zero bnil) unil) (upd m zero zero)) (after m)
+      (cstep_intro (mkMachine (ucons (tcpu zero b00) unil) m) zero (tcpu zero bnil) (upd m zero zero) decide (guard_flush m))
+      (run_step (mkMachine (ucons (tcpu zero bnil) unil) (upd m zero zero)) (after m) (after m)
+        (cstep_intro (mkMachine (ucons (tcpu zero bnil) unil) (upd m zero zero)) zero (tcpu one bnil) (upd m zero zero) decide (guard_fence (upd m zero zero)))
+        (run_refl (after m))))

@@ -1,0 +1,59 @@
+import TsoModel
+
+# Port of FormLang/Architecture/Temporal.lean (trace operators and progress).
+# Lean's `≤` on Nat is `Holds (leb m n)`. The Lean default `start := 0` is an
+# explicit argument here. `weakFair.progress` is NOT ported: its Lean proof
+# uses Classical.byContradiction and Form has no classical axiom. It stays open.
+
+def NatLe : Nat -> Nat -> Prop := fun (m n : Nat) => Holds (leb m n)
+theorem natLe_refl : forall (m : Nat), NatLe m m :=
+  natInd (fun (m : Nat) => NatLe m m) holds_yes (fun (m : Nat) (ih : NatLe m m) => ih)
+theorem natLe_step : forall (m k : Nat), NatLe m k -> NatLe m (succ k) :=
+  natInd (fun (m : Nat) => forall (k : Nat), NatLe m k -> NatLe m (succ k))
+    (fun (k : Nat) (h : Holds yes) => holds_yes)
+    (fun (m : Nat) (ih : forall (k : Nat), NatLe m k -> NatLe m (succ k)) =>
+      natInd (fun (k : Nat) => NatLe (succ m) k -> NatLe (succ m) (succ k))
+        (fun (h : Holds no) => holds_no h (NatLe m zero))
+        (fun (k : Nat) (u : NatLe (succ m) k -> NatLe (succ m) (succ k)) (h : NatLe m k) => ih k h))
+theorem natLe_trans : forall (m n k : Nat), NatLe m n -> NatLe n k -> NatLe m k :=
+  natInd (fun (m : Nat) => forall (n k : Nat), NatLe m n -> NatLe n k -> NatLe m k)
+    (fun (n k : Nat) (h : Holds yes) (g : NatLe n k) => holds_yes)
+    (fun (m : Nat) (ih : forall (n k : Nat), NatLe m n -> NatLe n k -> NatLe m k) =>
+      natInd (fun (n : Nat) => forall (k : Nat), NatLe (succ m) n -> NatLe n k -> NatLe (succ m) k)
+        (fun (k : Nat) (h : Holds no) (g : NatLe zero k) => holds_no h (NatLe (succ m) k))
+        (fun (n : Nat) (u : forall (k : Nat), NatLe (succ m) n -> NatLe n k -> NatLe (succ m) k) =>
+          natInd (fun (k : Nat) => NatLe (succ m) (succ n) -> NatLe (succ n) k -> NatLe (succ m) k)
+            (fun (h : NatLe m n) (g : Holds no) => holds_no g (NatLe (succ m) zero))
+            (fun (k : Nat) (v : NatLe (succ m) (succ n) -> NatLe (succ n) k -> NatLe (succ m) k) (h : NatLe m n) (g : NatLe n k) =>
+              ih n k h g)))
+
+# Infinite state sequence, indexed from zero. Both suffix operators include
+# the starting instant.
+def always : forall (A : Type), (Nat -> A) -> (A -> Prop) -> Nat -> Prop :=
+  fun (A : Type) (tau : Nat -> A) (P : A -> Prop) (start : Nat) => forall (n : Nat), NatLe start n -> P (tau n)
+def eventually : forall (A : Type), (Nat -> A) -> (A -> Prop) -> Nat -> Prop :=
+  fun (A : Type) (tau : Nat -> A) (P : A -> Prop) (start : Nat) => Ex Nat (fun (n : Nat) => And (NatLe start n) (P (tau n)))
+def leadsTo : forall (A : Type), (Nat -> A) -> (A -> Prop) -> (A -> Prop) -> Prop :=
+  fun (A : Type) (tau : Nat -> A) (P Q : A -> Prop) => forall (n : Nat), P (tau n) -> eventually A tau Q n
+# On every continuously enabled suffix, the action takes a step.
+def weakFair : forall (A : Type), (Nat -> A) -> (A -> Prop) -> (A -> A -> Prop) -> Prop :=
+  fun (A : Type) (tau : Nat -> A) (enabled : A -> Prop) (step : A -> A -> Prop) =>
+    forall (n : Nat), always A tau enabled n -> Ex Nat (fun (m : Nat) => And (NatLe n m) (step (tau m) (tau (succ m))))
+
+theorem leadsTo_of_imp (A : Type) (tau : Nat -> A) (P Q : A -> Prop) (h : forall (s : A), P s -> Q s) : leadsTo A tau P Q :=
+  fun (n : Nat) (hp : P (tau n)) =>
+    ex_intro (fun (x : Nat) => And (NatLe n x) (Q (tau x))) n (and_intro (natLe_refl n) (h (tau n) hp))
+
+theorem leadsTo_trans (A : Type) (tau : Nat -> A) (P Q R : A -> Prop) (h : leadsTo A tau P Q) (g : leadsTo A tau Q R) : leadsTo A tau P R :=
+  fun (n : Nat) (hp : P (tau n)) (Z : Prop) (k : forall (x : Nat), And (NatLe n x) (R (tau x)) -> Z) =>
+    h n hp Z (fun (m : Nat) (hm : And (NatLe n m) (Q (tau m))) =>
+      g m (and_right hm) Z (fun (j : Nat) (hj : And (NatLe m j) (R (tau j))) =>
+        k j (and_intro (natLe_trans n m j (and_left hm) (and_left hj)) (and_right hj))))
+
+# Project progress through a state map with compatible trigger and goal.
+theorem leadsTo_project (A B : Type) (tau : Nat -> A) (P Q : A -> Prop) (h : leadsTo A tau P Q) (f : A -> B) (TA TB : B -> Prop)
+    (trigger : forall (s : A), TA (f s) -> P s) (goal : forall (s : A), Q s -> TB (f s)) :
+    leadsTo B (fun (n : Nat) => f (tau n)) TA TB :=
+  fun (n : Nat) (ha : TA (f (tau n))) (Z : Prop) (k : forall (x : Nat), And (NatLe n x) (TB (f (tau x))) -> Z) =>
+    h n (trigger (tau n) ha) Z (fun (m : Nat) (hm : And (NatLe n m) (Q (tau m))) =>
+      k m (and_intro (and_left hm) (goal (tau m) (and_right hm))))

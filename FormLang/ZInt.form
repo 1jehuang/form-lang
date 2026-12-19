@@ -1,0 +1,57 @@
+import ByteNat
+
+# Minimal Lean Int for service-proof ports (KResidentRateBucket). The
+# constructors match Lean: zof n = Int.ofNat n, zneg n = Int.negSucc n = -(n+1).
+# Only what the ports need: sub, toNat, le and max, with the defining equations
+# as theorems.
+
+def Z : Type := %type
+def zof : Nat -> Z := %ctor
+def zneg : Nat -> Z := %ctor
+def zRec : forall (C : Z -> Type), (forall (n : Nat), C (zof n)) -> (forall (n : Nat), C (zneg n)) -> forall (z : Z), C z := %rec
+def zInd : forall (C : Z -> Prop), (forall (n : Nat), C (zof n)) -> (forall (n : Nat), C (zneg n)) -> forall (z : Z), C z := %rec
+
+# Lean Int.subNatNat m n = m - n as an integer.
+def subNN : Nat -> Nat -> Z := fun (m n : Nat) =>
+  natRec (fun (x : Nat) => Z) (zof (natSub m n)) (fun (k : Nat) (r : Z) => zneg k) (natSub n m)
+def zngNat : Nat -> Z := fun (n : Nat) => natRec (fun (x : Nat) => Z) (zof zero) (fun (k : Nat) (r : Z) => zneg k) n
+def zneg_ : Z -> Z := zRec (fun (x : Z) => Z) zngNat (fun (n : Nat) => zof (succ n))
+def zadd : Z -> Z -> Z := zRec (fun (x : Z) => Z -> Z)
+  (fun (m : Nat) => zRec (fun (y : Z) => Z) (fun (n : Nat) => zof (add m n)) (fun (n : Nat) => subNN m (succ n)))
+  (fun (m : Nat) => zRec (fun (y : Z) => Z) (fun (n : Nat) => subNN n (succ m)) (fun (n : Nat) => zneg (succ (add m n))))
+def zsub : Z -> Z -> Z := fun (a b : Z) => zadd a (zneg_ b)
+def ztoNat : Z -> Nat := zRec (fun (x : Z) => Nat) (fun (n : Nat) => n) (fun (n : Nat) => zero)
+# a <= b iff b - a is nonnegative (Lean Int.le).
+def NonNeg : Z -> Prop := zRec (fun (x : Z) => Prop) (fun (n : Nat) => Truth) (fun (n : Nat) => Falsity)
+def zleb : Z -> Z -> Bit := fun (a b : Z) => zRec (fun (x : Z) => Bit) (fun (n : Nat) => yes) (fun (n : Nat) => no) (zsub b a)
+def ZLe : Z -> Z -> Prop := fun (a b : Z) => NonNeg (zsub b a)
+def zmax : Z -> Z -> Z := fun (a b : Z) => pick Z (zleb a b) b a
+
+theorem zleb_sound (a b : Z) (h : Holds (zleb a b)) : ZLe a b :=
+  zInd (fun (d : Z) => Holds (zRec (fun (x : Z) => Bit) (fun (n : Nat) => yes) (fun (n : Nat) => no) d) -> NonNeg d)
+    (fun (n : Nat) (u : Holds yes) => truth) (fun (n : Nat) (u : Holds no) => holds_no u (NonNeg (zneg n))) (zsub b a) h
+theorem zleb_complete (a b : Z) (h : ZLe a b) : Holds (zleb a b) :=
+  zInd (fun (d : Z) => NonNeg d -> Holds (zRec (fun (x : Z) => Bit) (fun (n : Nat) => yes) (fun (n : Nat) => no) d))
+    (fun (n : Nat) (u : Truth) => decide) (fun (n : Nat) (u : Falsity) => u (Holds no)) (zsub b a) h
+
+# max picks b when a <= b and a otherwise (Int.max_eq_right / max_eq_left).
+theorem zmax_right (a b : Z) (h : ZLe a b) : Eq Z (zmax a b) b :=
+  @bn_pick_yes Z (zleb a b) b a (zleb_complete a b h)
+theorem zmax_left (a b : Z) (h : Eq Bit (zleb a b) no) : Eq Z (zmax a b) a :=
+  @bn_pick_no Z (zleb a b) b a h
+
+# A difference with a nonpositive result has toNat 0: (now - u).toNat = 0
+# when now <= u. Lean's statement holds for any now <= u, proved here from
+# the sign of u - now.
+def ZNP : Z -> Prop := fun (d : Z) => Eq Nat (ztoNat (zneg_ d)) zero
+theorem znp_of_nonneg : forall (d : Z), NonNeg d -> ZNP d :=
+  zInd (fun (d : Z) => NonNeg d -> ZNP d)
+    (natInd (fun (n : Nat) => NonNeg (zof n) -> ZNP (zof n)) (fun (u : Truth) => eq_refl zero)
+      (fun (n : Nat) (ih : NonNeg (zof n) -> ZNP (zof n)) (u : Truth) => eq_refl zero))
+    (fun (n : Nat) (u : Falsity) => u (ZNP (zneg n)))
+
+# Regressions.
+theorem zreg_sub : Eq Z (zsub (zof three) (zof (succ (succ (succ (succ (succ zero))))))) (zneg one) := eq_refl (zneg one)
+theorem zreg_tonat : Eq Nat (ztoNat (zsub (zof two) (zof three))) zero := eq_refl zero
+theorem zreg_le : Holds (zleb (zneg two) (zof zero)) := decide
+theorem zreg_max : Eq Z (zmax (zneg two) (zof one)) (zof one) := eq_refl (zof one)

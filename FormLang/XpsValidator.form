@@ -1,0 +1,95 @@
+import XpsTables
+
+# All early exits include a specific refutation of the conjunction of
+# header checks. Bounds below discharge the *whole* 8/4-byte accesses.
+theorem xfGuards (d : XShift) (law : XDouble d) (plus band shr : XABin) (rd : XARead) (ret : XARet)
+    (scan : XFScan) (plain : XFAdd d plus) (carry : XFCarry d plus) (masked : XFNatural band) (shift : XFNatural shr)
+    (p sig need : Count) (m : XAState) (hp : SXWord d p) (hs : IsCount sig) (hn : IsCount need)
+    (view : XFView d band rd m p)
+    (bad : (XFGuard d band shr m p sig need -> VoidP) -> ret 0 m)
+    (pass : SXWord d (xfSize m p) -> XFGuard d band shr m p sig need -> scan p (xfSize m p) 0 (xcCRC d) m) :
+    xfTableValidRun d plus band shr rd ret scan p sig need m :=
+  let guard := XFGuard d band shr m p sig need;
+  let fail := ret 0;
+  let cap := sxUnit d;
+  let top := sxWordBase d;
+  let n := xfSize m p;
+  let s := m (addN p 0) 8;
+  let rev := m (addN p 8) 4;
+  let pad := m (addN p 20) 4;
+  let crc := fun (len : Count) => scan p len 0 (xcCRC d);
+  let fit := fun (len : Count) => xaLt (plus p len) p fail (crc len);
+  let limit := fun (len : Count) => xaLt cap len fail (fit len);
+  let size := fun (len : Count) => xaLt len need fail (limit len);
+  let getSize := xaReadAt 4 rd p 12 size;
+  let zero := fun (v : Count) => xaEq v 0 getSize fail;
+  let getPad := xaReadAt 4 rd p 20 zero;
+  let version := fun (v : Count) => xaEq (shr v 16) 2 getPad fail;
+  let getVersion := xaReadAt 4 rd p 8 version;
+  let signature := fun (v : Count) => xaEq v sig getVersion fail;
+  let getSig := xaReadAt 8 rd p 0 signature;
+  let prefix := xaLt (plus p 24) p fail getSig;
+  let aligned := xaEq (band p 7) 0 prefix fail;
+  have fields : sxNE p 0 -> EqN (band p 7) 0 -> LtN (addN p 24) top -> XFWindow d rd m p 24 -> getSig m :=
+    fun (nz : sxNE p 0) (align : EqN (band p 7) 0) (first : LtN (addN p 24) top) (w : XFWindow d rd m p 24) =>
+    xfFetch d rd m p 24 0 8 w is_zero xf8 (nat_le_add_right 8 16 xByte8 xByte16)
+      (fun (v : Count) (t : XAState) => signature v t) (fun (hw : SXWord d s) =>
+    @xaCheck s sig getVersion fail m (sxNat hw) hs
+      (fun (id : EqN s sig) =>
+    xfFetch d rd m p 24 8 4 w xByte8 xf4 (nat_le_add_right 12 12 xfTwelve xfTwelve)
+      (fun (v : Count) (t : XAState) => version v t) (fun (hr : SXWord d rev) =>
+    @xaCheck (shr rev 16) 2 getPad fail m (shift rev 16) xByte2
+      (fun (major : EqN (shr rev 16) 2) =>
+    xfFetch d rd m p 24 20 4 w xfTwenty xf4 (nat_le_refl 24)
+      (fun (v : Count) (t : XAState) => zero v t) (fun (hz : SXWord d pad) =>
+    @xaCheck pad 0 getSize fail m (sxNat hz) is_zero
+      (fun (reserved : EqN pad 0) =>
+    xfFetch d rd m p 24 12 4 w xfTwelve xf4 (nat_le_add_right 16 8 xByte16 xByte8)
+      (fun (v : Count) (t : XAState) => size v t) (fun (len : SXWord d n) =>
+    @xaCompare n need fail (limit n) m (sxNat len) hn
+      (fun (short : LtN n need) => bad (fun (g : guard) =>
+        xfContrary hn short (XFGuard_enough d band shr m p sig need g)))
+      (fun (lo : LeN need n) => @xaCompare cap n fail (fit n) m (smUnitNat d law) (sxNat len)
+        (fun (long : LtN cap n) => bad (fun (g : guard) =>
+          xfContrary (sxNat len) long (XFGuard_extent d band shr m p sig need g)))
+        (fun (hi : LeN n cap) => smShare law xfLimit d law plus plain carry p n hp len fail (crc n) m
+          (fun (over : LeN top (addN p n)) => bad (fun (g : guard) =>
+            xfContrary (sxModNat law) (XFGuard_nowrap d band shr m p sig need g) over))
+          (fun (fits : LtN (addN p n) top) => pass len
+            (XFGuard_mk d band shr m p sig need nz align first id major reserved lo hi fits))))))
+      (fun (dirty : sxNE pad 0) => bad (fun (g : guard) => dirty (XFGuard_reserved d band shr m p sig need g)))))
+      (fun (old : sxNE (shr rev 16) 2) => bad (fun (g : guard) => old (XFGuard_version d band shr m p sig need g)))))
+      (fun (wrong : sxNE s sig) => bad (fun (g : guard) => wrong (XFGuard_signature d band shr m p sig need g))));
+  @xaCheck p 0 fail aligned m (sxNat hp) is_zero
+    (fun (null : EqN p 0) => bad (fun (g : guard) => XFGuard_nonnull d band shr m p sig need g null))
+    (fun (nz : sxNE p 0) => @xaCheck (band p 7) 0 prefix fail m (masked p 7) is_zero
+      (fun (align : EqN (band p 7) 0) => smShare law xfLimit d law plus plain carry p 24 hp (xfWord24 d law) fail getSig m
+        (fun (over : LeN top (addN p 24)) => bad (fun (g : guard) =>
+          xfContrary (sxModNat law) (XFGuard_prefix d band shr m p sig need g) over))
+        (fun (first : LtN (addN p 24) top) => view nz align first (getSig m)
+          (fun (w : XFWindow d rd m p 24)
+            (rest : LeN 24 n -> LeN n cap -> LtN (addN p n) top -> Both (XFBytes rd m p n) (XFWindow d rd m p n)) =>
+            fields nz align first w)))
+      (fun (e : sxNE (band p 7) 0) => bad (fun (g : guard) => e (XFGuard_aligned d band shr m p sig need g))))
+
+def XFValidator (d : XShift) (band bxor shr : XABin) (rd : XARead) (check : XA3) : Prop :=
+  forall (p sig need : Count) (m : XAState), SXWord d p -> IsCount sig -> IsCount need -> LeN 24 need ->
+    XFView d band rd m p -> forall (ret : XARet),
+    (XFInvalid d band bxor shr m p sig need -> ret 0 m) ->
+    (XFValid d band bxor shr m p sig need -> XFWindow d rd m p need -> ret 1 m) -> check p sig need ret m
+
+theorem xfTableTotal (d : XShift) (law : XDouble d) (plus sat band bxor shr : XABin) (rd : XARead)
+    (plain : XFAdd d plus) (carry : XFCarry d plus) (sub : XASat sat)
+    (masked : XFNatural band) (xor : XFNatural bxor) (shift : XFNatural shr) :
+    XFValidator d band bxor shr rd (xfCheck d plus sat band bxor shr rd) :=
+  fun (p sig need : Count) (m : XAState) (hp : SXWord d p) (hs : IsCount sig) (hn : IsCount need) (large : LeN 24 need)
+    (view : XFView d band rd m p) (ret : XARet) (bad : XFInvalid d band bxor shr m p sig need -> ret 0 m)
+    (pass : XFValid d band bxor shr m p sig need -> XFWindow d rd m p need -> ret 1 m) =>
+  let guard := XFGuard d band shr m p sig need;
+  smShare law xfGuards d law plus band shr rd ret (xfLoop d plus sat band bxor shr rd ret) plain carry masked shift
+    p sig need m hp hs hn view
+    (fun (invalid : guard -> VoidP) => bad (fun (Z : Prop) (left : (guard -> VoidP) -> Z)
+      (right : forall (x : Count), guard -> XFFold d band bxor shr m p (xfSize m p) x ->
+        sxNE (m (addN p 16) 4) (bxor x (xcCRC d)) -> Z) => left invalid))
+    (fun (len : SXWord d (xfSize m p)) (g : guard) => smShare law xfConfirm d law plus sat band bxor shr rd
+      plain sub masked xor p sig need m hp len large view g ret bad pass)

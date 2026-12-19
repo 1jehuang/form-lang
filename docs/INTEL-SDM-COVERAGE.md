@@ -1,10 +1,13 @@
 # Intel SDM coverage and hardware models
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 Lean checks consequences of a transcription, **not** Intel conformance or
 silicon behavior. Independent review of the packed-add transcription is
 pending. Record the document digests, theorem names, scope and reviewed
-revision before broadening the claim. No CPU release spec is approved under the
-[release rules](RUNTIME-RELEASE.md).
+revision before broadening the claim. The [two AVX2 component approvals](LEVENSHTEIN-RELEASE.md)
+are conditional on their instruction models, not certification of silicon,
+a whole execution platform or hardware timing. See the [release rules](RUNTIME-RELEASE.md).
 
 ## Machine targets
 

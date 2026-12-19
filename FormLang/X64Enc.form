@@ -1,0 +1,294 @@
+import X64
+
+# Port of FormLang/Backend/X64Enc.lean: an SDM decoder `dec` for the emitted
+# subset, and the proof that `xenc` is decoded back by it.
+#
+# Conventions as in X64.form: bytes, registers and constants are BinNat N.
+# Lean `List Nat` byte strings are `Bytes`, Lean `Option (A x B)` results are
+# monomorphic options. Because N has non-canonical numerals, Lean's
+# `dec bs = some (i, n)` on XInstr is `DecIs (dec bs) i n`: dec returns
+# some (j, n) with `xeqB j i = yes`, comparing N fields by value (neq) and
+# Int fields exactly, as NEq does in X86.form.
+
+def bmatch : forall (A : Type), Bytes -> A -> (N -> Bytes -> A) -> A :=
+  fun (A : Type) (l : Bytes) (z : A) (f : N -> Bytes -> A) => bytesRec (fun (x : Bytes) => A) z (fun (b : N) (t : Bytes) (r : A) => f b t) l
+
+# ---------------------------------------------------------------------------
+# Decoder result types.
+
+def OIx : Type := %type
+def ixnone : OIx := %ctor
+def ixsome : N -> N -> OIx := %ctor
+def oixRec : forall (C : OIx -> Type), C ixnone -> (forall (i s : N), C (ixsome i s)) -> forall (o : OIx), C o := %rec
+def Opnd : Type := %type
+def oreg : N -> Opnd := %ctor
+def omem : N -> OIx -> Opnd := %ctor
+def opndRec : forall (C : Opnd -> Type), (forall (r : N), C (oreg r)) -> (forall (b : N) (x : OIx), C (omem b x)) -> forall (o : Opnd), C o := %rec
+def MR : Type := %type
+def mrnone : MR := %ctor
+def mrsome : N -> Opnd -> Nat -> MR := %ctor
+def mrRec : forall (C : MR -> Type), C mrnone -> (forall (rg : N) (o : Opnd) (n : Nat), C (mrsome rg o n)) -> forall (m : MR), C m := %rec
+def M3 : Type := %type
+def m3none : M3 := %ctor
+def m3some : N -> N -> Nat -> M3 := %ctor
+def m3Rec : forall (C : M3 -> Type), C m3none -> (forall (a b : N) (n : Nat), C (m3some a b n)) -> forall (m : M3), C m := %rec
+def M5 : Type := %type
+def m5none : M5 := %ctor
+def m5some : N -> N -> N -> N -> Nat -> M5 := %ctor
+def m5Rec : forall (C : M5 -> Type), C m5none -> (forall (a b c d : N) (n : Nat), C (m5some a b c d n)) -> forall (m : M5), C m := %rec
+def DR : Type := %type
+def drnone : DR := %ctor
+def drsome : XI -> Nat -> DR := %ctor
+def drRec : forall (C : DR -> Type), C drnone -> (forall (i : XI) (n : Nat), C (drsome i n)) -> forall (d : DR), C d := %rec
+def drInd : forall (C : DR -> Prop), C drnone -> (forall (i : XI) (n : Nat), C (drsome i n)) -> forall (d : DR), C d := %rec
+
+def m3map : M3 -> (N -> N -> Nat -> DR) -> DR := fun (m : M3) (f : N -> N -> Nat -> DR) => m3Rec (fun (x : M3) => DR) drnone f m
+def irmap : IR -> (Int -> DR) -> DR := fun (m : IR) (f : Int -> DR) => irRec (fun (x : IR) => DR) f drnone m
+def ohmap : OHN -> (N -> DR) -> DR := fun (m : OHN) (f : N -> DR) => ohRec (fun (x : OHN) => DR) drnone f m
+
+def isRex : N -> Bit := fun (b : N) => andB (xle (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) b) (notB (xle (n0 (n0 (n0 (n0 (n1 (n0 (n1 nz))))))) b))
+def inRange : N -> N -> N -> Bit := fun (lo hi b : N) => andB (xle lo b) (notB (xle hi b))
+
+# leN : List Nat -> Nat, b :: t => b + 256 * leN t.
+def leC : N -> N -> N := fun (b r : N) => nadd b (shlK u8 r)
+def leN4 : N -> N -> N -> N -> N := fun (a b c d : N) => leC a (leC b (leC c (leC d nz)))
+def leN8 : N -> N -> N -> N -> N -> N -> N -> N -> N := fun (a b c d e f g h : N) =>
+  leC a (leC b (leC c (leC d (leC e (leC f (leC g (leC h nz)))))))
+
+# s32 n = if n < 2^31 then n else n - 2^32 (Lean Int subtraction).
+# The Nat payloads are masked to 0 off-branch so that strong evaluation never
+# builds the unary value of an unselected branch.
+def borB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a yes b
+def s32c : N -> Bit := fun (n : N) => notB (xle (pow2N u31) n)
+def s32w : N -> Bit := fun (n : N) => xle (pow2N u32) n
+def s32 : N -> Int := fun (n : N) =>
+  pick Int (s32c n) (ofNat (val (pick N (s32c n) n nz)))
+    (pick Int (s32w n) (ofNat (val (pick N (s32w n) (nsub n (pow2N u32)) nz)))
+      (negSucc (val (pick N (borB (s32c n) (s32w n)) nz (nsub (nsub (pow2N u32) (n1 nz)) n)))))
+
+def b8 : N -> N := fun (b : N) => lowK three b
+def mid3 : N -> N := fun (m : N) => lowK three (shrK three m)
+def ext : N -> N -> N := fun (e r : N) => nadd (nmul (n0 (n0 (n0 (n1 nz)))) e) r
+
+# ModRM (+ SIB, + disp8 = 0): reg field, operand, bytes consumed.
+def dSib2 : N -> N -> N -> N -> N -> N -> Bytes -> MR := fun (md rg ix sc base s8 : N) (t2 : Bytes) =>
+  pick MR (neq md nz)
+    (pick MR (neq s8 (n1 (n0 (n1 nz)))) mrnone (mrsome rg (omem base (pick OIx (neq ix (n0 (n0 (n1 nz)))) ixnone (ixsome ix sc))) two))
+    (bmatch MR t2 mrnone (fun (d : N) (u : Bytes) =>
+      pick MR (neq d nz) (mrsome rg (omem base (pick OIx (neq ix (n0 (n0 (n1 nz)))) ixnone (ixsome ix sc))) three) mrnone))
+def dSib : N -> N -> N -> N -> N -> Bytes -> MR := fun (xb bb md rg s : N) (t2 : Bytes) =>
+  dSib2 md rg (ext xb (mid3 s)) (shrK six s) (ext bb (b8 s)) (b8 s) t2
+def dM3 : N -> N -> Bytes -> N -> N -> N -> N -> MR := fun (xb bb : N) (t : Bytes) (md rg rmr rm : N) =>
+  pick MR (neq md (n1 (n1 nz))) (mrsome rg (oreg rmr) one)
+  (pick MR (neq md (n0 (n1 nz))) mrnone
+  (pick MR (neq rm (n0 (n0 (n1 nz)))) (bmatch MR t mrnone (fun (s : N) (t2 : Bytes) => dSib xb bb md rg s t2))
+  (pick MR (neq md nz) (pick MR (neq rm (n1 (n0 (n1 nz)))) mrnone (mrsome rg (omem rmr ixnone) one))
+  (bmatch MR t mrnone (fun (d : N) (u : Bytes) => pick MR (neq d nz) (mrsome rg (omem rmr ixnone) two) mrnone)))))
+def dModrm : N -> N -> N -> Bytes -> MR := fun (rb xb bb : N) (l : Bytes) =>
+  bmatch MR l mrnone (fun (m : N) (t : Bytes) => dM3 xb bb t (shrK six m) (ext rb (mid3 m)) (ext bb (b8 m)) (b8 m))
+
+def mNo : MR -> M3 := mrRec (fun (m : MR) => M3) m3none (fun (rg : N) (o : Opnd) (n : Nat) =>
+  opndRec (fun (x : Opnd) => M3) (fun (r : N) => m3none)
+    (fun (b : N) (x : OIx) => oixRec (fun (y : OIx) => M3) (m3some rg b n) (fun (i s : N) => m3none) x) o)
+def mIx : MR -> M5 := mrRec (fun (m : MR) => M5) m5none (fun (rg : N) (o : Opnd) (n : Nat) =>
+  opndRec (fun (x : Opnd) => M5) (fun (r : N) => m5none)
+    (fun (b : N) (x : OIx) => oixRec (fun (y : OIx) => M5) m5none (fun (i s : N) => m5some rg b i s n) x) o)
+def mReg : MR -> M3 := mrRec (fun (m : MR) => M3) m3none (fun (rg : N) (o : Opnd) (n : Nat) =>
+  opndRec (fun (x : Opnd) => M3) (fun (r : N) => m3some rg r n) (fun (b : N) (x : OIx) => m3none) o)
+
+def rel4 : Bytes -> IR := fun (l : Bytes) =>
+  bmatch IR l irerr (fun (a : N) (t1 : Bytes) => bmatch IR t1 irerr (fun (b : N) (t2 : Bytes) =>
+  bmatch IR t2 irerr (fun (c : N) (t3 : Bytes) => bmatch IR t3 irerr (fun (d : N) (t4 : Bytes) => irok (s32 (leN4 a b c d))))))
+def imm8 : Bytes -> OHN := fun (l : Bytes) =>
+  bmatch OHN l honone (fun (a : N) (t1 : Bytes) => bmatch OHN t1 honone (fun (b : N) (t2 : Bytes) =>
+  bmatch OHN t2 honone (fun (c : N) (t3 : Bytes) => bmatch OHN t3 honone (fun (d : N) (t4 : Bytes) =>
+  bmatch OHN t4 honone (fun (e : N) (t5 : Bytes) => bmatch OHN t5 honone (fun (f : N) (t6 : Bytes) =>
+  bmatch OHN t6 honone (fun (g : N) (t7 : Bytes) => bmatch OHN t7 honone (fun (h : N) (t8 : Bytes) =>
+    hosome (leN8 a b c d e f g h)))))))))
+# t2.head? = some 0xF0
+def headIs : Bytes -> N -> Bit := fun (l : Bytes) (v : N) => bmatch Bit l no (fun (x : N) (t : Bytes) => neq x v)
+
+# Two-byte opcodes 0F xx.
+def d0F2 : N -> Bit -> N -> Bytes -> MR -> DR := fun (wb : N) (hx : Bit) (op2 : N) (t2 : Bytes) (mr : MR) =>
+  pick DR (neq op2 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))) (pick DR hx drnone (irmap (rel4 t2) (fun (o : Int) => drsome (xjz o) six)))
+  (pick DR (andB (neq op2 (n0 (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz))))))))) (andB (notB hx) (headIs t2 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 nz))))))))))) (drsome xmfence three)
+  (pick DR (andB (neq op2 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) (neq wb (n1 nz))) (m3map (mReg mr) (fun (rg r : N) (n : Nat) => drsome (xcmovb rg r) (add n two)))
+  (pick DR (andB (neq op2 (n0 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz))))))))) (neq wb (n1 nz))) (m3map (mNo mr) (fun (rg b : N) (n : Nat) => drsome (xldz (n1 nz) rg b) (add n two)))
+  (pick DR (andB (neq op2 (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 nz))))))))) (neq wb (n1 nz))) (m3map (mNo mr) (fun (rg b : N) (n : Nat) => drsome (xldz (n0 (n1 nz)) rg b) (add n two)))
+  drnone))))
+def d0F : N -> N -> N -> N -> Bit -> Bytes -> DR := fun (wb rb xb bb : N) (hx : Bit) (l : Bytes) =>
+  bmatch DR l drnone (fun (op2 : N) (t2 : Bytes) => d0F2 wb hx op2 t2 (dModrm rb xb bb t2))
+
+# One-byte opcodes with a ModRM byte.
+def m5lea : M5 -> DR := m5Rec (fun (m : M5) => DR) drnone (fun (rg b i sc : N) (n : Nat) =>
+  pick DR (neq sc nz) (drsome (xlea rg b i) (succ n)) (pick DR (neq sc (n1 (n1 nz))) (drsome (xleaS rg b i) (succ n)) drnone))
+def dRM : N -> Bit -> N -> MR -> DR := fun (wb : N) (hx : Bit) (op : N) (mr : MR) =>
+  pick DR (neq op (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))
+    (pick DR (neq wb (n1 nz))
+      (m3Rec (fun (x : M3) => DR) (m3map (mNo mr) (fun (rg b : N) (n : Nat) => drsome (xst b rg) (succ n)))
+        (fun (rg r : N) (n : Nat) => drsome (xmovR r rg) (succ n)) (mReg mr))
+      (m3map (mNo mr) (fun (rg b : N) (n : Nat) => drsome (xstn (n0 (n0 (n1 nz))) b rg) (succ n))))
+  (pick DR (andB (neq op (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))) (andB (neq wb nz) hx)) (m3map (mNo mr) (fun (rg b : N) (n : Nat) => drsome (xstn (n1 nz) b rg) (succ n)))
+  (pick DR (neq op (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))
+    (pick DR (neq wb (n1 nz)) (m3map (mNo mr) (fun (rg b : N) (n : Nat) => drsome (xld rg b) (succ n)))
+      (m3map (mNo mr) (fun (rg b : N) (n : Nat) => drsome (xldz (n0 (n0 (n1 nz))) rg b) (succ n))))
+  (pick DR (andB (neq op (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))))) (neq wb (n1 nz))) (m5lea (mIx mr))
+  (pick DR (andB (neq op (n1 (n0 (n0 (n1 (n0 (n1 nz))))))) (neq wb (n1 nz))) (m3map (mReg mr) (fun (rg r : N) (n : Nat) => drsome (xsubR r rg) (succ n)))
+  (pick DR (andB (neq op (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))) (neq wb (n1 nz))) (m3map (mReg mr) (fun (rg r : N) (n : Nat) => pick DR (neq r rg) (drsome (xtest r) (succ n)) drnone))
+  (pick DR (andB (neq op (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) (neq wb nz)) (m3map (mReg mr) (fun (rg r : N) (n : Nat) => pick DR (neq r rg) (drsome (xzero r) (succ n)) drnone))
+  drnone))))))
+
+def plain3 : N -> N -> N -> Bit := fun (wb rb xb : N) => andB (neq wb nz) (andB (neq rb nz) (neq xb nz))
+def dBody2 : Bit -> N -> N -> N -> N -> Bit -> N -> Bytes -> DR := fun (p66 : Bit) (wb rb xb bb : N) (hx : Bit) (op : N) (t : Bytes) =>
+  pick DR p66
+    (pick DR (andB (neq op (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))) (neq wb nz)) (m3map (mNo (dModrm rb xb bb t)) (fun (rg b : N) (n : Nat) => drsome (xstn (n0 (n1 nz)) b rg) (succ n))) drnone)
+  (pick DR (neq op (n1 (n1 (n1 (n1 nz))))) (d0F wb rb xb bb hx t)
+  (pick DR (andB (inRange (n0 (n0 (n0 (n0 (n1 (n0 (n1 nz))))))) (n0 (n0 (n0 (n1 (n1 (n0 (n1 nz))))))) op) (plain3 wb rb xb)) (drsome (xpush (ext bb (nsub op (n0 (n0 (n0 (n0 (n1 (n0 (n1 nz)))))))))) one)
+  (pick DR (andB (inRange (n0 (n0 (n0 (n1 (n1 (n0 (n1 nz))))))) (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) op) (plain3 wb rb xb)) (drsome (xpop (ext bb (nsub op (n0 (n0 (n0 (n1 (n1 (n0 (n1 nz)))))))))) one)
+  (pick DR (andB (neq op (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))) (notB hx)) (drsome xret one)
+  (pick DR (andB (neq op (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))))) (notB hx)) (irmap (rel4 t) (fun (o : Int) => drsome (xjmp o) five))
+  (pick DR (andB (inRange (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) op) (neq wb (n1 nz))) (ohmap (imm8 t) (fun (n : N) => drsome (xmovI (ext bb (nsub op (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))))) n) (succ u8)))
+  (dRM wb hx op (dModrm rb xb bb t))))))))
+def dBody : Bit -> N -> N -> N -> N -> Bit -> Bytes -> DR := fun (p66 : Bit) (wb rb xb bb : N) (hx : Bit) (l : Bytes) =>
+  bmatch DR l drnone (fun (op : N) (t : Bytes) => dBody2 p66 wb rb xb bb hx op t)
+
+def addLen : Nat -> DR -> DR := fun (k : Nat) => drRec (fun (d : DR) => DR) drnone (fun (i : XI) (n : Nat) => drsome i (add n k))
+
+def rbit : Nat -> N -> N := fun (k : Nat) (c : N) => lowK one (shrK k c)
+def dRex : Bit -> Bit -> Bit -> N -> Bytes -> DR := fun (p : Bit) (hx : Bit) (h : Bit) (c : N) (t : Bytes) =>
+  dBody p (rbit three c) (rbit two c) (rbit one c) (rbit zero c) h t
+
+# Decode one instruction: the instruction (branch displacements in bytes) and its length.
+def dec : Bytes -> DR := fun (l : Bytes) => bmatch DR l drnone (fun (b : N) (t : Bytes) =>
+  pick DR (neq b (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))))
+    (bmatch DR t drnone (fun (c : N) (t2 : Bytes) =>
+      pick DR (isRex c) (addLen two (dRex yes yes yes c t2)) (addLen one (dBody yes nz nz nz nz no t))))
+    (pick DR (isRex b) (addLen one (dRex no yes yes b t)) (dBody no nz nz nz nz no (bscons b t))))
+
+# ---------------------------------------------------------------------------
+# Well-formed instructions and value equality.
+
+def R16 : N -> Prop := fun (r : N) => Eq Bit (xle (n0 (n0 (n0 (n0 (n1 nz))))) r) no
+def NE4 : N -> Prop := fun (r : N) => NEq r (n0 (n0 (n1 nz))) -> Falsity
+def K124 : N -> Prop := fun (k : N) => Or (NEq k (n1 nz)) (Or (NEq k (n0 (n1 nz))) (NEq k (n0 (n0 (n1 nz)))))
+def XOk : XI -> Prop := xiRec (fun (i : XI) => Prop)
+  (fun (rd n : N) => And (R16 rd) (Eq Bit (xle W64 n) no))
+  (fun (rd a b : N) => And (R16 rd) (And (R16 a) (And (R16 b) (NE4 b))))
+  (fun (rd a b : N) => And (R16 rd) (And (R16 a) (And (R16 b) (NE4 b))))
+  (fun (a b : N) => And (R16 a) (R16 b)) (fun (a b : N) => And (R16 a) (R16 b)) (fun (a b : N) => And (R16 a) (R16 b))
+  (fun (r : N) => R16 r)
+  (fun (a b : N) => And (R16 a) (R16 b)) (fun (a b : N) => And (R16 a) (R16 b))
+  (fun (r : N) => R16 r) (fun (o : Int) => Truth) (fun (o : Int) => Truth)
+  (fun (r : N) => R16 r) (fun (r : N) => R16 r) Truth Truth
+  (fun (k a b : N) => And (K124 k) (And (R16 a) (R16 b)))
+  (fun (k a b : N) => And (K124 k) (And (R16 a) (R16 b)))
+
+def withRel : Int -> XI -> XI := fun (rel : Int) (i : XI) => xiRec (fun (x : XI) => XI)
+  (fun (rd n : N) => xmovI rd n) (fun (rd a b : N) => xlea rd a b) (fun (rd b j : N) => xleaS rd b j)
+  (fun (rd ra : N) => xld rd ra) (fun (ra rs : N) => xst ra rs) (fun (rd rs : N) => xmovR rd rs)
+  (fun (rd : N) => xzero rd) (fun (rd rs : N) => xsubR rd rs) (fun (rd rs : N) => xcmovb rd rs)
+  (fun (r : N) => xtest r) (fun (o : Int) => xjz rel) (fun (o : Int) => xjmp rel)
+  (fun (r : N) => xpush r) (fun (r : N) => xpop r) xret xmfence
+  (fun (k rd ra : N) => xldz k rd ra) (fun (k ra rs : N) => xstn k ra rs) i
+
+def ieq : Int -> Int -> Bit := fun (x y : Int) => intRec (fun (z : Int) => Bit)
+  (fun (m : Nat) => intRec (fun (z : Int) => Bit) (fun (n : Nat) => beq m n) (fun (n : Nat) => no) y)
+  (fun (m : Nat) => intRec (fun (z : Int) => Bit) (fun (n : Nat) => no) (fun (n : Nat) => beq m n) y) x
+
+# xeqB i j: same constructor, N fields equal in value, Int fields equal.
+def n2 : N -> N -> N -> N -> Bit := fun (a b c d : N) => andB (neq a c) (neq b d)
+def n3e : N -> N -> N -> N -> N -> N -> Bit := fun (a b c d e f : N) => andB (neq a d) (andB (neq b e) (neq c f))
+def xeqB : XI -> XI -> Bit := fun (i : XI) => xiRec (fun (x : XI) => XI -> Bit)
+  (fun (a b : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => n2 a b c d) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a b c : N) => xiRec (fun (x : XI) => Bit) (fun (d e : N) => no) (fun (d e f : N) => n3e a b c d e f) (fun (d e f : N) => no)
+    (fun (d e : N) => no) (fun (d e : N) => no) (fun (d e : N) => no) (fun (d : N) => no) (fun (d e : N) => no) (fun (d e : N) => no)
+    (fun (d : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (d : N) => no) (fun (d : N) => no) no no
+    (fun (d e f : N) => no) (fun (d e f : N) => no))
+  (fun (a b c : N) => xiRec (fun (x : XI) => Bit) (fun (d e : N) => no) (fun (d e f : N) => no) (fun (d e f : N) => n3e a b c d e f)
+    (fun (d e : N) => no) (fun (d e : N) => no) (fun (d e : N) => no) (fun (d : N) => no) (fun (d e : N) => no) (fun (d e : N) => no)
+    (fun (d : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (d : N) => no) (fun (d : N) => no) no no
+    (fun (d e f : N) => no) (fun (d e f : N) => no))
+  (fun (a b : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => n2 a b c d) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a b : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => n2 a b c d) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a b : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => n2 a b c d) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => neq a c) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a b : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => n2 a b c d) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a b : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => n2 a b c d)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => neq a c) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (p : Int) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => ieq p o) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (p : Int) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => ieq p o) (fun (c : N) => no) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => neq a c) (fun (c : N) => no) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a : N) => xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => neq a c) no no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) yes no
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (xiRec (fun (x : XI) => Bit) (fun (c d : N) => no) (fun (c d e : N) => no) (fun (c d e : N) => no)
+    (fun (c d : N) => no) (fun (c d : N) => no) (fun (c d : N) => no) (fun (c : N) => no) (fun (c d : N) => no) (fun (c d : N) => no)
+    (fun (c : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (c : N) => no) (fun (c : N) => no) no yes
+    (fun (c d e : N) => no) (fun (c d e : N) => no))
+  (fun (a b c : N) => xiRec (fun (x : XI) => Bit) (fun (d e : N) => no) (fun (d e f : N) => no) (fun (d e f : N) => no)
+    (fun (d e : N) => no) (fun (d e : N) => no) (fun (d e : N) => no) (fun (d : N) => no) (fun (d e : N) => no) (fun (d e : N) => no)
+    (fun (d : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (d : N) => no) (fun (d : N) => no) no no
+    (fun (d e f : N) => n3e a b c d e f) (fun (d e f : N) => no))
+  (fun (a b c : N) => xiRec (fun (x : XI) => Bit) (fun (d e : N) => no) (fun (d e f : N) => no) (fun (d e f : N) => no)
+    (fun (d e : N) => no) (fun (d e : N) => no) (fun (d e : N) => no) (fun (d : N) => no) (fun (d e : N) => no) (fun (d e : N) => no)
+    (fun (d : N) => no) (fun (o : Int) => no) (fun (o : Int) => no) (fun (d : N) => no) (fun (d : N) => no) no no
+    (fun (d e f : N) => no) (fun (d e f : N) => n3e a b c d e f))
+  i
+
+# Lean `dec bs = some (i, n)` up to value equality of N fields.
+def DecIs : DR -> XI -> Nat -> Prop := fun (d : DR) (i : XI) (n : Nat) =>
+  drRec (fun (x : DR) => Prop) Falsity (fun (j : XI) (m : Nat) => And (Eq Bit (xeqB j i) yes) (Eq Nat m n)) d
+def decIsB : DR -> XI -> Nat -> Bit := fun (d : DR) (i : XI) (n : Nat) =>
+  drRec (fun (x : DR) => Bit) no (fun (j : XI) (m : Nat) => andB (xeqB j i) (beq m n)) d
+
+# ---------------------------------------------------------------------------
+# Probes: decode the encodings (with an arbitrary tail).
+
+def encDec : Int -> XI -> Bytes -> Bit := fun (rel : Int) (i : XI) (rest : Bytes) =>
+  brRec (fun (r : BR) => Bit) (fun (bs : Bytes) => decIsB (dec (bsapp bs rest)) (withRel rel i) (bslen bs)) no (xenc rel i)
+
+theorem p_ret (rest : Bytes) : Holds (encDec z00 xret rest) := decide
+theorem p_ld (rest : Bytes) : Holds (encDec z00 (xld nz (n1 (n0 (n1 (n1 nz))))) rest) := decide
+theorem p_lea (rest : Bytes) : Holds (encDec z00 (xlea T (n1 (n0 (n1 (n1 nz)))) (n1 (n0 (n0 (n1 nz))))) rest) := decide
+theorem p_stn2 (rest : Bytes) : Holds (encDec z00 (xstn (n0 (n1 nz)) T (n0 (n1 (n1 nz)))) rest) := decide
+theorem p_jz (rest : Bytes) : Holds (encDec (negSucc four) (xjz z00) rest) := decide
+theorem p_zero (rest : Bytes) : Holds (encDec z00 (xzero U) rest) := decide
+theorem p_movI (rest : Bytes) : Holds (encDec z00 (xmovI GP (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) rest) := decide

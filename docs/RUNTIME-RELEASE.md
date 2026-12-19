@@ -1,14 +1,29 @@
 # What release certification means
 
+> The six registered specs below use native Form proofs. Historical Lean interfaces are [frozen legacy](COMPLETION.md#m5-form-end-to-end-retire-lean), not required for these commands.
+
 A **release spec** says what the artifact must do, in which environments,
 and against which alternatives and costs it is compared. A proof shows
 that particular bytes meet the spec. Approval is a separate decision:
 `--spec KEY` selects an entry in the reviewed registry, not an arbitrary proof.
 
-Only `demo-copy/toy-v6/exact-scope` is approved in the
-[registry](../config/runtime-policies.json). It admits exactly `01 00` in a
-toy copy-and-halt model. **No Form ISA or physical CPU release spec is approved.**
-A checked program, reproducible kit or passing benchmark is not a release.
+This checkout approves **six specs and seven exact images** in the
+[registry](../config/runtime-policies.json). The 0.4.0 kit predates the new
+entries. A successful development build, search or benchmark is not approval.
+
+| `--spec` | `--certificate` | Exactly what is priced |
+| --- | --- | --- |
+| `form-isa/add-u64/v1` | `ReleaseAdd.addLiteral` or `ReleaseAdd.swapLiteral` | r0 + r1 into r2 in either operand order, 1 executed ADD record, 32 bytes |
+| `form-isa/double-u64/v1` | `ReleaseAdd.doubleLiteral` | r0 + r0 into r2, 1 executed ADD record, 32 bytes |
+| `rv64/copy-zero/v1` | `ReleaseCopy.copyLiteral` | x5 into x6, clear x7, 12 bytes including ECALL |
+| `x86-64-inline/levenshtein-vertical/avx2-v1` | `ReleaseInline.inlineLiteral` | Fallthrough register update in placement (0,1), 3 instructions, 12 bytes |
+| `x86-64-sysv/levenshtein-vertical/avx2-v1` | `ReleaseVertical.verticalLiteral` | Callable AVX2 leaf including store and RET, 5 instructions, 17 bytes |
+| `demo-copy/toy-v6/exact-scope` | `ReleaseWitness.demoLiteral` | Toy copy-and-halt `01 00` only, 2 bytes and modeled cycles |
+
+Only the toy and Form ISA specs require minimum **modeled runtime**.
+For ADD it means executed records. None certifies physical timing. The
+AVX2 and RV64 certificates use explicit instruction and environment models,
+not an approval of the CPU, loader, caller or application.
 
 ## One decision about final bytes
 
@@ -35,108 +50,169 @@ Check [sys_release_iff_asm](../FormLang/SysRelease.form) with
 `./form --check FormLang/SysRelease.form`. For any common relation between
 portable code and final bytes, well-formed Sys and assembly have the same
 set of releasable images. Sys can emit any well-formed ISA list with
-`asm`; compiling well-formed Sys produces such a list. In the Lean reference,
-[Sys.released_iff_isa](../FormLang/Sys/Release.lean) gives the corresponding
-result for a common partial packer and contract. `inline_eval_iff` also preserves
-the final state and resource vector of a terminating evaluation. This is
-not a theorem about arbitrary `machine` strings, loaders or native CPUs.
+`asm`; compiling well-formed Sys produces such a list. This is not a theorem
+about arbitrary `machine` strings, loaders or native CPUs.
 
 ## One ADD, two surfaces
 
-From a trusted **full checkout** with the pinned Lean toolchain:
+In a trusted checkout, build a native program directly into a certificate.
+Then publish the packed output of its assembly equivalent. Their ZIPs must
+be identical. No external prover, Git access or executable on PATH is needed
+by the Form commands.
 
 ```sh
 d=$(mktemp -d)
-printf 'P 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n' > "$d/sys.form"
 printf 'A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n' > "$d/asm.form"
-./form --kind form "$d/sys.form" "$d/sys.bin"
-./form --kind form "$d/asm.form" "$d/asm.bin"
-cmp "$d/sys.bin" "$d/asm.bin"
-./form --check-runtime "$d/sys.bin" --policy FormLang.Experiments.ReleaseAdd.policy \
-  --certificate FormLang.Experiments.ReleaseAdd.certificate
+PATH='' ./form --build examples/image.form "$d/sys.zip" \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
+PATH='' ./form --kind form "$d/asm.form" "$d/asm.bin"
+PATH='' ./form --publish "$d/asm.bin" "$d/asm.zip" \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
+cmp "$d/sys.zip" "$d/asm.zip"
+PATH='' ./form --check-release "$d/asm.bin" --spec form-isa/add-u64/v1
 ```
 
-This opt-in policy check does not approve the ADD spec. The [ADD model](../FormLang/Experiments/ReleaseAdd.lean)
-permits any finite sequence of ADDs writing `r2` from `r0` or `r1` in either
-operand position. All initial register values are arbitrary 64-bit words.
-Only the two single-record operand orders compute the sum at minimum cost:
-one record, 32 bytes. Swapping the operands needs `swappedCertificate`;
-repeating the ADD is functionally correct but strictly dominated. There are
-no data accesses or wrappers in this model, and no hardware timing claim.
-[ReleaseSurfaces.lean](../scripts/ReleaseSurfaces.lean) proves the exact
-classification through the ISA assembler and eight-byte host word packer,
-including the low-64-bit interpretation of the ADD result.
+The [ADD spec](../FormLang/ReleaseAdd.form) allows all finite sequences of
+ADD records writing `r2` from `r0` or `r1` in either operand position. The
+[words](../FormLang/ReleaseAddWord.form) use addition modulo 2^64. Initial
+register values are arbitrary. [aRunExact](../FormLang/ReleaseAddRun.form)
+relates whole-program evaluation to sequential execution in both directions
+and gives the exact step count. Both operand orders for sum attain one
+record and 32 bytes. Swapping requires `ReleaseAdd.swapLiteral`. Doubling
+uses `r0` twice, so use the separate doubling spec, not the sum spec.
+[Repeating a correct ADD](../FormLang/ReleaseAddControls.form) still gives
+the right answer but is strictly dominated. There is no data memory or
+wrapper here. Only records, not CPU cycles, are charged as runtime.
+
+`--build` takes only `form-isa/` keys. It checks the 42,700-byte RV64 compiler
+seed against its pin. The full checkout supplies `bootstrap/native.elf`.
+In the standalone [kit](FORM-KIT.md), first run `./form --bootstrap "$d/compilers"`
+and append `--rv64-seed "$d/compilers/native3.elf"` to `--build`.
+
+Use named registers for the other two images. The first program still
+computes a sum, but its operand order changes the packed bytes. The
+second doubles one register; [examples/double.form](../examples/double.form)
+computes a different expression and is **not** covered by this spec.
+
+```sh
+d=$(mktemp -d)
+printf 'registers x y result\nresult = y + x\ntheorem sum : out2 = in1 + in0 by affine\n' > "$d/swap.form"
+printf 'registers x y result\nresult = x + x\ntheorem twice : out2 = in0 + in0 by affine\n' > "$d/twice.form"
+PATH='' ./form --build "$d/swap.form" "$d/swap.zip" \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.swapLiteral
+PATH='' ./form --build "$d/twice.form" "$d/twice.zip" \
+  --spec form-isa/double-u64/v1 --certificate ReleaseAdd.doubleLiteral
+```
+
+## Compiler output: RV64 copy and zero
+
+```sh
+d=$(mktemp -d)
+./form FormLang/ReflectedCopy.form "$d/copy.elf"
+dd if="$d/copy.elf" of="$d/copy.bin" bs=1 skip=20480 status=none
+PATH='' ./form --publish "$d/copy.bin" "$d/copy.zip" \
+  --spec rv64/copy-zero/v1 --certificate ReleaseCopy.copyLiteral
+```
+
+This certifies the complete payload from offset `0x5000`, not the ELF.
+The [spec](../FormLang/ReleaseCopy.form) compares all finite streams over
+`ADDI x7,x0,0` and `ADD x6,x5,x7` followed by ECALL, starting from an
+arbitrary register file. The model requires the right operand of ADD to be
+zero. Both updates are necessary. Instruction bytes are immutable and
+executable; handling the trap and loading the ELF are outside the contract.
+[The regression](../scripts/test-copy-release.py) also applies `copyReflected`
+to the compiler's own `@payload` proof, checks the emitted suffix and rejects
+a changed program and a changed byte.
 
 ## Publish and replay the toy
 
-**Migration:** Use `--spec` instead of `--profile`. Release and evidence
-manifest formats now end in `-v2` instead of `-v1` and use `spec` instead
-of `profile`. There are no aliases. Replay old archives with the matching
-trusted historical checker. In Lean, use `Runtime.Spec` and `.spec` for
-the task and timing model of a single world. The full contract is still
-`Runtime.ReleaseContract`; the diagnostic `--policy` option is unchanged.
-
-In a trusted checkout or kit on Linux x86-64, use fresh names:
-
 ```sh
-printf '\001\000' > candidate.bin
-PATH='' ./form --publish candidate.bin copy.zip --spec demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
+d=$(mktemp -d)
+printf '\001\000' > "$d/candidate.bin"
+PATH='' ./form --publish "$d/candidate.bin" "$d/copy.zip" \
+  --spec demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
 ```
 
-The [publisher](../bootstrap/publish.form) checks the full candidate snapshot,
-registry, proof sources, comparator and checker pin. The ZIP contains
-`artifact.bin`, `manifest.json`, eight Form proof sources, comparator,
-registry and checker digest. It records the reviewed proof-input revision,
-not live HEAD. It is neither a signature nor a copy of the checker. To replay,
-unpack a trusted bundle into a fresh directory, rerun with the matching
-trusted `form`, `artifact.bin` and a new ZIP name, then compare whole ZIPs.
+The [original publisher](../bootstrap/publish.form) checks the complete
+candidate snapshot, proof sources, comparator, registry and checker pin.
+Its ZIP contains eight Form proof sources and the comparator alongside
+the artifact, registry, manifest and checker digest. The toy accepts only
+`01 00`; its archive has a 1 MiB ceiling. See [the toy proof](#why-only-one-toy-copy-passes).
 
-For the toy, the artifact and the **whole ZIP** each have a 1 MiB ceiling. A fitting input
-may not fit the archive. Publication checks staged bytes before one rename.
-Refusal preserves the destination under the [file assumptions](FORM-PROCESS.md#file-publication-and-reboot).
+## Check, publish and replay
 
-| Other interface | Scope |
-| --- | --- |
-| `--publish` with `FormLang.Experiments.RuntimeReleaseDemo.fullCert` | Also requires Git and [live Lake checks](FORM-PROCESS.md#git-and-lake-calls) of the pinned [witness](../scripts/ReleaseWitness.lean) against one revision. Exact theorem and admission equivalence, only `propext`, `Classical.choice` and `Quot.sound` transitively. No fallback. |
-| `--check-release CANDIDATE --spec KEY [--evidence ZIP]` | Sealed Form check. Evidence is not publication. |
-| `--check-runtime CANDIDATE --policy MODULE.policy --certificate MODULE.proof` | Live Lean diagnostic only. |
-| `--build SOURCE ZIP --spec form-isa/KEY --certificate MODULE.proof [--rv64-seed ELF]` | Requires approval. Passes the packed image to the named witness. A supplied seed must match the 42700-byte pin. `config/review/` cannot authorize this. |
+* `--check-release CANDIDATE --spec KEY [--evidence ZIP]` verifies the
+  image, selecting the matching proof. The optional `formlang-check-evidence-v2`
+  archive is evidence, **not** publication.
+* `--publish CANDIDATE ZIP --spec KEY --certificate MODULE.proof` checks
+  the exact choice of proof and produces `formlang-form-certificate-v2`.
+  `--build` does the same for a checked, freshly compiled Form ISA image.
+  A refusal preserves the destination under the [file assumptions](FORM-PROCESS.md#file-publication-and-reboot).
+* To replay a native certificate, unpack a trusted bundle into a fresh
+  directory. Use an independently trusted matching Form executable, not
+  a binary supplied by the bundle. Check the checker hash. For non-toy
+  bundles, run `/path/to/form --check FormLang/Witness.form` there. Then
+  rerun `/path/to/form --publish artifact.bin replay.zip` with the same
+  `--spec` and `--certificate` and compare **the entire ZIP**. Checking a
+  witness alone does not compare the separate file `artifact.bin`.
 
-Trust the seed, checkout, registry and publication directory. Live checks
-also trust the toolchain, environment and caches. Never run untrusted Lean.
+An archive is not a signature. Trust the checker, reviewed inputs and
+publication directory. Use `--spec`, not the retired `--profile`; v2 manifests
+use `spec` instead of `profile`. Replay old archives with the corresponding
+historical tool. The legacy `--check-runtime` diagnostic and the explicitly
+requested toy certificate `FormLang.Experiments.RuntimeReleaseDemo.fullCert`
+still involve [external tools](FORM-PROCESS.md#git-and-lake-calls). Neither
+is a fallback or an approval route for new specs.
 
-## Registered Lean policies
+## Registering a native spec
 
-For non-toy publication the [registry reader](../bootstrap/registry.form)
-selects exactly one reviewed spec. Its `policy` names a Lean contract.
-`scope` must be nonblank. `metrics` must be nonempty; `assumptions` may be
-empty. Every entry in either list must be a nonblank string. No unknown
-or duplicate fields are accepted. These labels are for human review: the
-checker cannot tell whether prose describes the right real-world problem.
+1. Specify the task, worlds, reference view, safety and cost model. Prove
+   [the obligations below](#review-obligations) in Form. Expose a predicate
+   such as `addSpec : RBytes -> Prop`, a theorem `addSpecApproval : RApproval addSpec RTrue`
+   (or `RFalse` if minimum runtime is not required), and a theorem for each
+   exact byte list in the same module. An approval must imply **all** of
+   `Released`, not merely a successful parse or plausible cost.
+2. Record the qualified `policy` (for example `ReleaseAdd.addSpec`), nonblank
+   `scope`, nonempty `metrics` and `assumptions` lists, and boolean `runtime` in
+   the [registry](../config/runtime-policies.json). The `proofs` list maps
+   each unique candidate SHA-256 to `Module.theorem`. The `inputs` list pins
+   the exact transitive Form import closure, including the module itself,
+   sorted by module stem. Each string is 64 lowercase hexadecimal digits,
+   **two spaces**, then the theorem or stem. Reserve `Witness` for the
+   generated root. The limits are 32 proof rows and 123 source rows per spec.
+3. Review the correspondence to real inputs, implementation, competitors,
+   hardware assumptions and units. The checker does not interpret prose or
+   establish that a model describes the intended problem. Commit the reviewed
+   inputs and registry together. Pin the registry SHA-256 and this revision
+   at keys 188 and 577 of [host.txt](../bootstrap/host.txt), respectively.
+   Rebuild and verify the host and checker pin; rerun the full matrix including
+   the toy, replay and mutation tests. Changing only a JSON file is insufficient.
+   [check-release-inputs.py](../scripts/check-release-inputs.py) checks the
+   files and exact closure against Git. It does not grant approval.
 
-The [generated witness](../bootstrap/runtime.form) checks the exact named
-proof against the literal bytes, audits its transitive axioms and requires
-the policy's `runtimeMinimum` to equal the registry's `runtime` boolean.
-Both directions matter: the manifest must neither add nor drop a runtime
-claim. The diagnostic `--check-runtime` has no registry to compare. Live
-checks require a successful process **and** its exact final receipt line.
+At publication, the [registry reader](../bootstrap/registry.form) uses the
+pinned snapshot, not `config/review/` or a caller-supplied policy. The
+[publisher](../bootstrap/contract.form) encodes **each candidate octet** as
+a term in `FormLang/Witness.form`. The digest selects the proof; it does not
+supply its conclusion. `sealedSpec` checks the runtime requirement in both
+directions. `sealedImage` checks the selected theorem against those exact
+bytes. `admitted` pairs them, and [rReceipt](../FormLang/ReleaseSeal.form)
+derives the full release judgment. Imports are resolved only from the
+pinned snapshot. The ZIP carries that snapshot, the generated witness,
+`artifact.bin`, `manifest.json`, registry and `bootstrap/form.sha256`. The
+recorded revision is the reviewed proof input revision, **not** live HEAD.
 
-The [publisher](../bootstrap/contract.form) checks the entire registry,
-`lean-toolchain`, the named policy and proof modules, `Runtime` and
-`RuntimeMemory` against one Git commit. The ZIP contains the checked bytes,
-the generated witness, those Lean source files and a manifest identifying
-the selected entry, toolchain and revision. This is not a snapshot of every
-transitive import. Replay in the matching trusted checkout. The live path
-limits the artifact to 1 MiB and the ZIP to 8 MiB; source, witness and
-tool limits can refuse smaller inputs too. There is no fallback to a
-different witness or policy.
+For these non-toy entries, allow 1–4,096 candidate bytes, 131,072 bytes per
+source or registry, and 786,432 total source bytes including the generated
+root. The normal proof budgets still apply. The host ZIP is bounded at 128
+entries and 8 MiB. A fitting candidate can still exceed a checker or archive
+limit. Budget exhaustion is a refusal, not a proof of incorrectness.
 
 ## Review obligations
 
 Fix the task, inputs, initial state, effects, progress, allowed worlds,
 competitors, metrics and external assumptions **before** comparing bytes.
-[Runtime.Released](../FormLang/Runtime.lean) and its [Form encoding](../FormLang/Release.form)
-require nonempty worlds, cases and metrics. For every allowed world:
+[Released](../FormLang/Release.form) requires nonempty worlds, cases and metrics. For every allowed world:
 
 1. **Exact scope.** The reviewed reference and permitted views correspond
    both ways, including behavior, costs, boundaries and attempted accesses
@@ -152,13 +228,13 @@ require nonempty worlds, cases and metrics. For every allowed world:
    crossing costs, including wrappers, allocation and copies.
 4. **Optimality.** No globally correct rival may improve one metric without
    worsening another on that case. If requested, prove minimum modeled
-   cycles too. Measurements do not suffice.
+   runtime in the specified units too. Measurements do not suffice.
 5. **Zero-cost safety.** Each functional competitor, even unsafe, must have
    one safe correct replacement no worse across *all* cases, metrics and
    cycles. `paretoFunctional` and `runtimeFunctional` then apply even to
    unsafe rivals. `rejectsCostlySafety` rules out release if this fails.
 
-## Why only one program passes
+## Why only one toy copy passes
 
 [ReleaseToy](../FormLang/ReleaseToy.form) has two legal terminating copies.
 Every executed copy reads initialized byte 0 and writes byte 1. `dAttemptsValid`
@@ -178,11 +254,38 @@ primitives represent physical hardware.
 
 ## Reproduce the release checks
 
-Run `bash scripts/check-release.sh` from a trusted, committed checkout with
-Git, Python, Lean/Lake, GNU binutils and QEMU RV64. This is also part of
-`scripts/reference-bootstrap.sh --check-reference`. It checks both witnesses,
-the packed ADD proof, sealed replay and refusal, and the [AVX2 example](LEVENSHTEIN-RELEASE.md#technical-review).
-Tests of successful non-toy publication use disposable Git repositories,
-not the shipped registry. They compare complete ZIPs and check that refusals
-leave prior outputs intact. The AVX2 proposal is a static leaf spec, not
-a whole-executable or cycle certificate.
+Run `bash scripts/check-release.sh` in a trusted checkout with Python 3,
+Git history for the pinned revision, GNU binutils and QEMU RV64. It checks
+the registered specs, both ADD surfaces, exact witness and archive replay,
+changed compiler output and wrong proof, runtime and metadata controls.
+Private test registries and rebuilt hosts are confined to temporary
+folders. No external prover is needed. For AVX2 hardware observations run
+[the native example tests](LEVENSHTEIN-RELEASE.md#build-and-check) separately.
+
+## What the kernel reset proof covers
+
+The [reset check](../scripts/test-reset-release.py) compiles
+`KernelReset.form` with ordinary proof checking. It binds **all 288 emitted
+bytes** and the compiler's `@image` to
+[ResetComponent](../FormLang/ReleaseResetLink.form). The test also changes
+the store address register and, separately, a high byte of the last word.
+Neither altered image may inherit the theorem.
+
+* [Execution](../FormLang/ReleaseReset.form) covers an arbitrary installed
+  image of these rows, or their installation over old instruction memory.
+  For natural word index `b` and count `n`, a decoded run exists. Every
+  completion clears exactly `[b,b+n)`, preserves other memory, and charges
+  `n` stores, including zero for an empty interval.
+* [Every reachable fetch](../FormLang/ReleaseResetFetch.form) excludes data
+  loads. A store can only be the zero write through r19. Assuming the range
+  fits the stated writable allocation, the proof establishes validity at
+  each such attempt, not just at return.
+* [The loop's own execution](../FormLang/ReleaseResetTrace.form) is a trace
+  in the [single-word cost model](../FormLang/ReleaseResetFloor.form).
+  A free step preserves every observed slot; a paid step may change one.
+  If **all** `n` words start nonzero, every rival that clears the range and
+  satisfies the frame condition needs at least `n` paid steps.
+
+This is a **component proof, not release approval**. The lower bound is not
+for already-zero words, vector stores, elapsed cycles or every release cost.
+Neither the whole kernel nor the compiler has a release certificate.

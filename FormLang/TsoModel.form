@@ -1,0 +1,556 @@
+import Native
+
+# x86-TSO model for Sys threads over native Nat (port of FormLang/Sys/Tso.lean,
+# data and executable part). One shared memory, one FIFO store buffer per CPU.
+# Lean `List (Nat x Nat)`, `Option` and `List X` become monomorphic native
+# families because the kernel has no parameterized inductives.
+
+# Logic.
+def And : Prop -> Prop -> Prop := fun (P Q : Prop) => forall (R : Prop), (P -> Q -> R) -> R
+def Or : Prop -> Prop -> Prop := fun (P Q : Prop) => forall (R : Prop), (P -> R) -> (Q -> R) -> R
+def Not : Prop -> Prop := fun (P : Prop) => P -> Falsity
+def Ex : forall (A : Type), (A -> Prop) -> Prop := fun (A : Type) (P : A -> Prop) => forall (R : Prop), (forall (x : A), P x -> R) -> R
+def Eq : forall (A : Type), A -> A -> Prop := fun (A : Type) (x y : A) => forall (P : A -> Prop), P x -> P y
+theorem and_intro {P Q : Prop} (p : P) (q : Q) : And P Q := fun (R : Prop) (k : P -> Q -> R) => k p q
+theorem and_left {P Q : Prop} (h : And P Q) : P := h P (fun (p : P) (q : Q) => p)
+theorem and_right {P Q : Prop} (h : And P Q) : Q := h Q (fun (p : P) (q : Q) => q)
+theorem or_inl {P Q : Prop} (p : P) : Or P Q := fun (R : Prop) (l : P -> R) (r : Q -> R) => l p
+theorem or_inr {P Q : Prop} (q : Q) : Or P Q := fun (R : Prop) (l : P -> R) (r : Q -> R) => r q
+theorem ex_intro {A : Type} (P : A -> Prop) (x : A) (p : P x) : Ex A P := fun (R : Prop) (k : forall (y : A), P y -> R) => k x p
+theorem eq_refl {A : Type} (x : A) : Eq A x x := fun (P : A -> Prop) (h : P x) => h
+theorem eq_symm {A : Type} {x y : A} (h : Eq A x y) : Eq A y x := h (fun (z : A) => Eq A z x) (eq_refl x)
+theorem eq_trans {A : Type} {x y z : A} (h : Eq A x y) (k : Eq A y z) : Eq A x z := k (Eq A x) h
+theorem eq_congr {A B : Type} {x y : A} (f : A -> B) (h : Eq A x y) : Eq B (f x) (f y) := h (fun (z : A) => Eq B (f x) (f z)) (eq_refl (f x))
+theorem eq_subst {A : Type} {x y : A} (P : A -> Prop) (h : Eq A x y) (p : P x) : P y := h P p
+
+# Bit helpers.
+def notB : Bit -> Bit := fun (b : Bit) => pick Bit b no yes
+def orB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a yes b
+def implB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a b yes
+theorem holds_yes : Holds yes := decide
+theorem and_split : forall (a b : Bit), Holds (andB a b) -> And (Holds a) (Holds b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (andB a b) -> And (Holds a) (Holds b))
+    (fun (b : Bit) (h : Holds b) => and_intro holds_yes h)
+    (fun (b : Bit) (h : Holds no) => holds_no h (And (Holds no) (Holds b)))
+theorem impl_use : forall (a b : Bit), Holds (implB a b) -> Holds a -> Holds b :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (implB a b) -> Holds a -> Holds b)
+    (fun (b : Bit) (h : Holds b) (u : Holds yes) => h)
+    (fun (b : Bit) (h : Holds yes) (u : Holds no) => holds_no u (Holds b))
+theorem or_split : forall (a b : Bit), Holds (orB a b) -> Or (Holds a) (Holds b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (orB a b) -> Or (Holds a) (Holds b))
+    (fun (b : Bit) (h : Holds yes) => @or_inl (Holds yes) (Holds b) h)
+    (fun (b : Bit) (h : Holds b) => @or_inr (Holds no) (Holds b) h)
+theorem not_use : forall (a : Bit), Holds (notB a) -> Holds a -> Falsity :=
+  bitInd (fun (a : Bit) => Holds (notB a) -> Holds a -> Falsity)
+    (fun (h : Holds no) (u : Holds yes) => holds_no h)
+    (fun (h : Holds yes) (u : Holds no) => holds_no u)
+theorem beq_refl : forall (n : Nat), Holds (beq n n) :=
+  natInd (fun (n : Nat) => Holds (beq n n)) decide (fun (n : Nat) (ih : Holds (beq n n)) => ih)
+theorem beq_complete (m n : Nat) (e : EqNat m n) : Holds (beq m n) := e (fun (x : Nat) => Holds (beq m x)) (beq_refl m)
+
+# Nat helpers.
+def pred : Nat -> Nat := natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => x)
+def natSub : Nat -> Nat -> Nat := fun (m n : Nat) => natRec (fun (x : Nat) => Nat) m (fun (x r : Nat) => pred r) n
+def leb : Nat -> Nat -> Bit := fun (m : Nat) => natRec (fun (x : Nat) => Nat -> Bit) (fun (n : Nat) => yes)
+  (fun (k : Nat) (r : Nat -> Bit) (n : Nat) => natRec (fun (x : Nat) => Bit) no (fun (j : Nat) (s : Bit) => r j) n) m
+def Lt : Nat -> Nat -> Prop := fun (m n : Nat) => Holds (leb (succ m) n)
+def Heap : Type := Nat -> Nat
+def four : Nat := succ three
+def five : Nat := succ four
+def six : Nat := succ five
+def seven : Nat := succ six
+
+# ISA basic instructions (FormLang/Isa.lean `SW`, `Basic`).
+def SW : Type := %type
+def b1 : SW := %ctor
+def b2 : SW := %ctor
+def b4 : SW := %ctor
+def swRec : forall (C : SW -> Type), C b1 -> C b2 -> C b4 -> forall (s : SW), C s := %rec
+def Basic : Type := %type
+def li : Nat -> Nat -> Basic := %ctor
+def iadd : Nat -> Nat -> Nat -> Basic := %ctor
+def isub : Nat -> Nat -> Nat -> Basic := %ctor
+def ld : Nat -> Nat -> Basic := %ctor
+def st : Nat -> Nat -> Basic := %ctor
+def fence : Basic := %ctor
+def ldw : SW -> Nat -> Nat -> Basic := %ctor
+def stw : SW -> Nat -> Nat -> Basic := %ctor
+def basicRec : forall (C : Basic -> Type),
+  (forall (rd n : Nat), C (li rd n)) -> (forall (rd a b : Nat), C (iadd rd a b)) ->
+  (forall (rd a b : Nat), C (isub rd a b)) -> (forall (rd ra : Nat), C (ld rd ra)) ->
+  (forall (ra rs : Nat), C (st ra rs)) -> C fence ->
+  (forall (k : SW) (rd ra : Nat), C (ldw k rd ra)) -> (forall (k : SW) (ra rs : Nat), C (stw k ra rs)) ->
+  forall (x : Basic), C x := %rec
+def basicInd : forall (C : Basic -> Prop),
+  (forall (rd n : Nat), C (li rd n)) -> (forall (rd a b : Nat), C (iadd rd a b)) ->
+  (forall (rd a b : Nat), C (isub rd a b)) -> (forall (rd ra : Nat), C (ld rd ra)) ->
+  (forall (ra rs : Nat), C (st ra rs)) -> C fence ->
+  (forall (k : SW) (rd ra : Nat), C (ldw k rd ra)) -> (forall (k : SW) (ra rs : Nat), C (stw k ra rs)) ->
+  forall (x : Basic), C x := %rec
+
+# Thread operations.
+def TOp : Type := %type
+def basic : Basic -> TOp := %ctor
+def xchg : Nat -> Nat -> Nat -> TOp := %ctor
+def cmpxchg : Nat -> Nat -> Nat -> Nat -> TOp := %ctor
+def xadd : Nat -> Nat -> Nat -> TOp := %ctor
+def mfence : TOp := %ctor
+def topRec : forall (C : TOp -> Type), (forall (b : Basic), C (basic b)) ->
+  (forall (rd ra rs : Nat), C (xchg rd ra rs)) -> (forall (rd ra re rn : Nat), C (cmpxchg rd ra re rn)) ->
+  (forall (rd ra rs : Nat), C (xadd rd ra rs)) -> C mfence -> forall (o : TOp), C o := %rec
+def topInd : forall (C : TOp -> Prop), (forall (b : Basic), C (basic b)) ->
+  (forall (rd ra rs : Nat), C (xchg rd ra rs)) -> (forall (rd ra re rn : Nat), C (cmpxchg rd ra re rn)) ->
+  (forall (rd ra rs : Nat), C (xadd rd ra rs)) -> C mfence -> forall (o : TOp), C o := %rec
+
+# Thread code (`List TOp`).
+def Ops : Type := %type
+def onil : Ops := %ctor
+def ocons : TOp -> Ops -> Ops := %ctor
+def opsRec : forall (C : Ops -> Type), C onil -> (forall (o : TOp) (t : Ops), C t -> C (ocons o t)) -> forall (l : Ops), C l := %rec
+def opsInd : forall (C : Ops -> Prop), C onil -> (forall (o : TOp) (t : Ops), C t -> C (ocons o t)) -> forall (l : Ops), C l := %rec
+def oappend : Ops -> Ops -> Ops := fun (l k : Ops) => opsRec (fun (x : Ops) => Ops) k (fun (o : TOp) (t r : Ops) => ocons o r) l
+
+# Store buffer (`List (Nat x Nat)`, oldest first).
+def Buf : Type := %type
+def bnil : Buf := %ctor
+def bcons : Nat -> Nat -> Buf -> Buf := %ctor
+def bufRec : forall (C : Buf -> Type), C bnil -> (forall (a v : Nat) (t : Buf), C t -> C (bcons a v t)) -> forall (l : Buf), C l := %rec
+def bufInd : forall (C : Buf -> Prop), C bnil -> (forall (a v : Nat) (t : Buf), C t -> C (bcons a v t)) -> forall (l : Buf), C l := %rec
+def bsnoc : Buf -> Nat -> Nat -> Buf := fun (l : Buf) (a v : Nat) => bufRec (fun (x : Buf) => Buf) (bcons a v bnil) (fun (x y : Nat) (t r : Buf) => bcons x y r) l
+def isNilB : Buf -> Bit := bufRec (fun (x : Buf) => Bit) yes (fun (a v : Nat) (t : Buf) (r : Bit) => no)
+
+# Option Nat.
+def ONat : Type := %type
+def onone : ONat := %ctor
+def osome : Nat -> ONat := %ctor
+def onatRec : forall (C : ONat -> Type), C onone -> (forall (n : Nat), C (osome n)) -> forall (o : ONat), C o := %rec
+def getD : ONat -> Nat -> Nat := fun (o : ONat) (d : Nat) => onatRec (fun (x : ONat) => Nat) d (fun (n : Nat) => n) o
+
+# A CPU: remaining code, registers, store buffer.
+def Th : Type := %type
+def mkTh : Ops -> Heap -> Buf -> Th := %ctor
+def thRec : forall (C : Th -> Type), (forall (p : Ops) (r : Heap) (b : Buf), C (mkTh p r b)) -> forall (t : Th), C t := %rec
+def thInd : forall (C : Th -> Prop), (forall (p : Ops) (r : Heap) (b : Buf), C (mkTh p r b)) -> forall (t : Th), C t := %rec
+def prog : Th -> Ops := thRec (fun (t : Th) => Ops) (fun (p : Ops) (r : Heap) (b : Buf) => p)
+def regs : Th -> Heap := thRec (fun (t : Th) => Heap) (fun (p : Ops) (r : Heap) (b : Buf) => r)
+def buf : Th -> Buf := thRec (fun (t : Th) => Buf) (fun (p : Ops) (r : Heap) (b : Buf) => b)
+
+def Ths : Type := %type
+def tnil : Ths := %ctor
+def tcons : Th -> Ths -> Ths := %ctor
+def thsRec : forall (C : Ths -> Type), C tnil -> (forall (h : Th) (t : Ths), C t -> C (tcons h t)) -> forall (l : Ths), C l := %rec
+def thsInd : forall (C : Ths -> Prop), C tnil -> (forall (h : Th) (t : Ths), C t -> C (tcons h t)) -> forall (l : Ths), C l := %rec
+def tlength : Ths -> Nat := thsRec (fun (l : Ths) => Nat) zero (fun (h : Th) (t : Ths) (r : Nat) => succ r)
+def thDefault : Th := mkTh onil (fun (k : Nat) => zero) bnil
+# `l.getD i default` and `l[i]` (the latter is only used under `i < length`).
+def nth : Ths -> Nat -> Th := thsRec (fun (l : Ths) => Nat -> Th) (fun (i : Nat) => thDefault)
+  (fun (h : Th) (t : Ths) (r : Nat -> Th) (i : Nat) => natRec (fun (x : Nat) => Th) h (fun (j : Nat) (s : Th) => r j) i)
+def tset : Ths -> Nat -> Th -> Ths := fun (l : Ths) => thsRec (fun (l : Ths) => Nat -> Th -> Ths) (fun (i : Nat) (x : Th) => tnil)
+  (fun (h : Th) (t : Ths) (r : Nat -> Th -> Ths) (i : Nat) (x : Th) => natRec (fun (y : Nat) => Ths) (tcons x t) (fun (j : Nat) (s : Ths) => tcons h (r j x)) i) l
+
+def Cfg : Type := %type
+def mkCfg : Ths -> Heap -> Cfg := %ctor
+def cfgRec : forall (C : Cfg -> Type), (forall (t : Ths) (m : Heap), C (mkCfg t m)) -> forall (c : Cfg), C c := %rec
+def cfgInd : forall (C : Cfg -> Prop), (forall (t : Ths) (m : Heap), C (mkCfg t m)) -> forall (c : Cfg), C c := %rec
+def ths : Cfg -> Ths := cfgRec (fun (c : Cfg) => Ths) (fun (t : Ths) (m : Heap) => t)
+def mem : Cfg -> Heap := cfgRec (fun (c : Cfg) => Heap) (fun (t : Ths) (m : Heap) => m)
+
+# Option (regs, buf, mem).
+def Res : Type := %type
+def rnone : Res := %ctor
+def rsome : Heap -> Buf -> Heap -> Res := %ctor
+def resRec : forall (C : Res -> Type), C rnone -> (forall (r : Heap) (b : Buf) (m : Heap), C (rsome r b m)) -> forall (x : Res), C x := %rec
+def resInd : forall (C : Res -> Prop), C rnone -> (forall (r : Heap) (b : Buf) (m : Heap), C (rsome r b m)) -> forall (x : Res), C x := %rec
+
+# Load with store forwarding: newest own buffered store to `a`, else memory.
+def readB : Buf -> Heap -> Nat -> Nat := fun (b : Buf) (m : Heap) (a : Nat) =>
+  getD (bufRec (fun (x : Buf) => ONat -> ONat) (fun (acc : ONat) => acc)
+    (fun (x v : Nat) (t : Buf) (r : ONat -> ONat) (acc : ONat) => r (pick ONat (beq x a) (osome v) acc)) b onone) (m a)
+
+# Effect of the next operation, if it may retire now. `retire` retires only on an empty buffer.
+def retire : Buf -> Res -> Res := fun (b : Buf) (x : Res) => pick Res (isNilB b) x rnone
+def exec1 : TOp -> Heap -> Buf -> Heap -> Res := fun (o : TOp) (r : Heap) (b : Buf) (m : Heap) =>
+  topRec (fun (o : TOp) => Res)
+    (basicRec (fun (x : Basic) => Res)
+      (fun (rd n : Nat) => rsome (upd r rd n) b m)
+      (fun (rd x y : Nat) => rsome (upd r rd (add (r x) (r y))) b m)
+      (fun (rd x y : Nat) => rsome (upd r rd (natSub (r x) (r y))) b m)
+      (fun (rd ra : Nat) => rsome (upd r rd (readB b m (r ra))) b m)
+      (fun (ra rs : Nat) => rsome r (bsnoc b (r ra) (r rs)) m)
+      (retire b (rsome r bnil m))
+      (fun (k : SW) (rd ra : Nat) => rnone)
+      (fun (k : SW) (ra rs : Nat) => rnone))
+    (fun (rd ra rs : Nat) => retire b (rsome (upd r rd (m (r ra))) bnil (upd m (r ra) (r rs))))
+    (fun (rd ra re rn : Nat) => retire b (rsome (upd r rd (m (r ra))) bnil (pick Heap (beq (m (r ra)) (r re)) (upd m (r ra) (r rn)) m)))
+    (fun (rd ra rs : Nat) => retire b (rsome (upd r rd (m (r ra))) bnil (upd m (r ra) (add (m (r ra)) (r rs)))))
+    (retire b (rsome r bnil m)) o
+
+# One CPU-local transition against shared memory.
+def TStep : Th -> Heap -> Th -> Heap -> Prop := fun (t : Th) (m : Heap) (t2 : Th) (m2 : Heap) =>
+  forall (R : Th -> Heap -> Th -> Heap -> Prop),
+    (forall (p : Ops) (r : Heap) (a v : Nat) (rest : Buf) (n : Heap), R (mkTh p r (bcons a v rest)) n (mkTh p r rest) (upd n a v)) ->
+    (forall (o : TOp) (p : Ops) (r : Heap) (b : Buf) (n : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap),
+      Eq Res (exec1 o r b n) (rsome r2 b2 n2) -> R (mkTh (ocons o p) r b) n (mkTh p r2 b2) n2) ->
+    R t m t2 m2
+theorem tstep_flush (p : Ops) (r : Heap) (a v : Nat) (rest : Buf) (n : Heap) : TStep (mkTh p r (bcons a v rest)) n (mkTh p r rest) (upd n a v) :=
+  fun (R : Th -> Heap -> Th -> Heap -> Prop)
+    (f : forall (p : Ops) (r : Heap) (a v : Nat) (rest : Buf) (n : Heap), R (mkTh p r (bcons a v rest)) n (mkTh p r rest) (upd n a v))
+    (x : forall (o : TOp) (p : Ops) (r : Heap) (b : Buf) (n : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap),
+      Eq Res (exec1 o r b n) (rsome r2 b2 n2) -> R (mkTh (ocons o p) r b) n (mkTh p r2 b2) n2) => f p r a v rest n
+theorem tstep_exec (o : TOp) (p : Ops) (r : Heap) (b : Buf) (n : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap)
+    (e : Eq Res (exec1 o r b n) (rsome r2 b2 n2)) : TStep (mkTh (ocons o p) r b) n (mkTh p r2 b2) n2 :=
+  fun (R : Th -> Heap -> Th -> Heap -> Prop)
+    (f : forall (p : Ops) (r : Heap) (a v : Nat) (rest : Buf) (n : Heap), R (mkTh p r (bcons a v rest)) n (mkTh p r rest) (upd n a v))
+    (x : forall (o : TOp) (p : Ops) (r : Heap) (b : Buf) (n : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap),
+      Eq Res (exec1 o r b n) (rsome r2 b2 n2) -> R (mkTh (ocons o p) r b) n (mkTh p r2 b2) n2) => x o p r b n r2 b2 n2 e
+
+# A system step: some CPU `i < length` takes a local step.
+def Step : Cfg -> Cfg -> Prop := fun (c d : Cfg) =>
+  Ex Nat (fun (i : Nat) => And (Lt i (tlength (ths c))) (Ex Th (fun (t : Th) => Ex Heap (fun (m : Heap) =>
+    And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m))))))
+
+def Reach : Cfg -> Cfg -> Prop := fun (c d : Cfg) =>
+  forall (R : Cfg -> Cfg -> Prop), (forall (x : Cfg), R x x) ->
+    (forall (x y z : Cfg), Step x y -> R y z -> R x z) -> R c d
+theorem reach_refl (c : Cfg) : Reach c c :=
+  fun (R : Cfg -> Cfg -> Prop) (r : forall (x : Cfg), R x x) (s : forall (x y z : Cfg), Step x y -> R y z -> R x z) => r c
+theorem reach_step (c d e : Cfg) (h : Step c d) (k : Reach d e) : Reach c e :=
+  fun (R : Cfg -> Cfg -> Prop) (r : forall (x : Cfg), R x x) (s : forall (x y z : Cfg), Step x y -> R y z -> R x z) => s c d e h (k R r s)
+
+# Executable successors.
+def TMs : Type := %type
+def tmnil : TMs := %ctor
+def tmcons : Th -> Heap -> TMs -> TMs := %ctor
+def tmsRec : forall (C : TMs -> Type), C tmnil -> (forall (t : Th) (m : Heap) (l : TMs), C l -> C (tmcons t m l)) -> forall (l : TMs), C l := %rec
+def tmsInd : forall (C : TMs -> Prop), C tmnil -> (forall (t : Th) (m : Heap) (l : TMs), C l -> C (tmcons t m l)) -> forall (l : TMs), C l := %rec
+def tmappend : TMs -> TMs -> TMs := fun (l k : TMs) => tmsRec (fun (x : TMs) => TMs) k (fun (t : Th) (m : Heap) (x r : TMs) => tmcons t m r) l
+def tsucc : Th -> Heap -> TMs := fun (t : Th) (m : Heap) =>
+  thRec (fun (t : Th) => TMs) (fun (p : Ops) (r : Heap) (b : Buf) =>
+    tmappend
+      (bufRec (fun (x : Buf) => TMs) tmnil (fun (a v : Nat) (rest : Buf) (u : TMs) => tmcons (mkTh p r rest) (upd m a v) tmnil) b)
+      (opsRec (fun (x : Ops) => TMs) tmnil (fun (o : TOp) (q : Ops) (u : TMs) =>
+        resRec (fun (x : Res) => TMs) tmnil (fun (r2 : Heap) (b2 : Buf) (m2 : Heap) => tmcons (mkTh q r2 b2) m2 tmnil) (exec1 o r b m)) p)) t
+
+def Cfgs : Type := %type
+def cnil : Cfgs := %ctor
+def ccons : Cfg -> Cfgs -> Cfgs := %ctor
+def cfgsRec : forall (C : Cfgs -> Type), C cnil -> (forall (h : Cfg) (t : Cfgs), C t -> C (ccons h t)) -> forall (l : Cfgs), C l := %rec
+def cfgsInd : forall (C : Cfgs -> Prop), C cnil -> (forall (h : Cfg) (t : Cfgs), C t -> C (ccons h t)) -> forall (l : Cfgs), C l := %rec
+def cappend : Cfgs -> Cfgs -> Cfgs := fun (l k : Cfgs) => cfgsRec (fun (x : Cfgs) => Cfgs) k (fun (h : Cfg) (x r : Cfgs) => ccons h r) l
+def cmap : (Th -> Ths) -> TMs -> Cfgs := fun (f : Th -> Ths) => tmsRec (fun (x : TMs) => Cfgs) cnil (fun (t : Th) (m : Heap) (x : TMs) (r : Cfgs) => ccons (mkCfg (f t) m) r)
+# Successors of CPU i for every i, in index order: the zipper `pre` rebuilds the prefix.
+def succsAt : Heap -> Ths -> (Ths -> Ths) -> Cfgs := fun (m : Heap) =>
+  thsRec (fun (l : Ths) => (Ths -> Ths) -> Cfgs) (fun (pre : Ths -> Ths) => cnil)
+    (fun (h : Th) (t : Ths) (r : (Ths -> Ths) -> Cfgs) (pre : Ths -> Ths) =>
+      cappend (cmap (fun (x : Th) => pre (tcons x t)) (tsucc h m)) (r (fun (l : Ths) => pre (tcons h l))))
+def succs : Cfg -> Cfgs := fun (c : Cfg) => succsAt (mem c) (ths c) (fun (l : Ths) => l)
+
+# A run has finished: no code left and all buffers retire.
+def isNilO : Ops -> Bit := opsRec (fun (x : Ops) => Bit) yes (fun (o : TOp) (t : Ops) (r : Bit) => no)
+def finalB : Cfg -> Bit := fun (c : Cfg) => thsRec (fun (l : Ths) => Bit) yes
+  (fun (h : Th) (t : Ths) (r : Bit) => andB (andB (isNilO (prog h)) (isNilB (buf h))) r) (ths c)
+def Final : Cfg -> Prop := fun (c : Cfg) => Holds (finalB c)
+
+# Measure: 2 * |prog| + |buf| summed over CPUs (an upper bound on run length).
+def olen : Ops -> Nat := opsRec (fun (x : Ops) => Nat) zero (fun (o : TOp) (t : Ops) (r : Nat) => succ (succ r))
+def blen : Buf -> Nat := bufRec (fun (x : Buf) => Nat) zero (fun (a v : Nat) (t : Buf) (r : Nat) => succ r)
+def measure : Cfg -> Nat := fun (c : Cfg) => thsRec (fun (l : Ths) => Nat) zero
+  (fun (h : Th) (t : Ths) (r : Nat) => add (add (olen (prog h)) (blen (buf h))) r) (ths c)
+
+# Enumeration checkers. `chkAll` at fuel 0 also demands no successors, so it is
+# sound for every fuel, and complete once fuel bounds the run length.
+def allC : (Cfg -> Bit) -> Cfgs -> Bit := fun (f : Cfg -> Bit) => cfgsRec (fun (x : Cfgs) => Bit) yes (fun (h : Cfg) (t : Cfgs) (r : Bit) => andB (f h) r)
+def anyC : (Cfg -> Bit) -> Cfgs -> Bit := fun (f : Cfg -> Bit) => cfgsRec (fun (x : Cfgs) => Bit) no (fun (h : Cfg) (t : Cfgs) (r : Bit) => orB (f h) r)
+def isNilC : Cfgs -> Bit := cfgsRec (fun (x : Cfgs) => Bit) yes (fun (h : Cfg) (t : Cfgs) (r : Bit) => no)
+def chkAll : (Cfg -> Bit) -> Nat -> Cfg -> Bit := fun (P : Cfg -> Bit) (n : Nat) =>
+  natRec (fun (x : Nat) => Cfg -> Bit)
+    (fun (c : Cfg) => andB (implB (finalB c) (P c)) (isNilC (succs c)))
+    (fun (k : Nat) (r : Cfg -> Bit) (c : Cfg) => andB (implB (finalB c) (P c)) (allC r (succs c))) n
+def chkEx : (Cfg -> Bit) -> Nat -> Cfg -> Bit := fun (P : Cfg -> Bit) (n : Nat) =>
+  natRec (fun (x : Nat) => Cfg -> Bit)
+    (fun (c : Cfg) => andB (finalB c) (P c))
+    (fun (k : Nat) (r : Cfg -> Bit) (c : Cfg) => orB (andB (finalB c) (P c)) (anyC r (succs c))) n
+
+# Register `k` of CPU `i`.
+def reg : Cfg -> Nat -> Nat -> Nat := fun (c : Cfg) (i k : Nat) => regs (nth (ths c) i) k
+# Litmus register file: 1 holds address x = 0, 2 holds y = 1, 3 holds 1.
+def r0 : Heap := fun (k : Nat) => pick Nat (beq k two) one (pick Nat (beq k three) one zero)
+def Progs : Type := %type
+def pnil : Progs := %ctor
+def pcons : Ops -> Progs -> Progs := %ctor
+def progsRec : forall (C : Progs -> Type), C pnil -> (forall (h : Ops) (t : Progs), C t -> C (pcons h t)) -> forall (l : Progs), C l := %rec
+def init : Progs -> Cfg := fun (ps : Progs) =>
+  mkCfg (progsRec (fun (x : Progs) => Ths) tnil (fun (p : Ops) (t : Progs) (r : Ths) => tcons (mkTh p r0 bnil) r) ps) (fun (k : Nat) => zero)
+
+# ---- Membership.
+def MemC : Cfg -> Cfgs -> Prop := fun (x : Cfg) => cfgsRec (fun (l : Cfgs) => Prop) Falsity (fun (h : Cfg) (t : Cfgs) (r : Prop) => Or (Eq Cfg x h) r)
+def MemTM : Th -> Heap -> TMs -> Prop := fun (x : Th) (n : Heap) => tmsRec (fun (l : TMs) => Prop) Falsity
+  (fun (h : Th) (hm : Heap) (l : TMs) (r : Prop) => Or (And (Eq Th x h) (Eq Heap n hm)) r)
+
+theorem allC_mem (f : Cfg -> Bit) (x : Cfg) : forall (l : Cfgs), Holds (allC f l) -> MemC x l -> Holds (f x) :=
+  cfgsInd (fun (l : Cfgs) => Holds (allC f l) -> MemC x l -> Holds (f x))
+    (fun (a : Holds yes) (m : Falsity) => m (Holds (f x)))
+    (fun (h : Cfg) (t : Cfgs) (ih : Holds (allC f t) -> MemC x t -> Holds (f x)) (a : Holds (andB (f h) (allC f t))) (m : Or (Eq Cfg x h) (MemC x t)) =>
+      m (Holds (f x)) (fun (e : Eq Cfg x h) => eq_subst (fun (z : Cfg) => Holds (f z)) (eq_symm e) (and_left (and_split (f h) (allC f t) a)))
+        (fun (k : MemC x t) => ih (and_right (and_split (f h) (allC f t) a)) k))
+theorem nilC_mem (x : Cfg) : forall (l : Cfgs), Holds (isNilC l) -> MemC x l -> Falsity :=
+  cfgsInd (fun (l : Cfgs) => Holds (isNilC l) -> MemC x l -> Falsity)
+    (fun (a : Holds yes) (m : Falsity) => m)
+    (fun (h : Cfg) (t : Cfgs) (ih : Holds (isNilC t) -> MemC x t -> Falsity) (a : Holds no) (m : Or (Eq Cfg x h) (MemC x t)) => holds_no a)
+theorem anyC_mem (f : Cfg -> Bit) : forall (l : Cfgs), Holds (anyC f l) -> Ex Cfg (fun (y : Cfg) => And (MemC y l) (Holds (f y))) :=
+  cfgsInd (fun (l : Cfgs) => Holds (anyC f l) -> Ex Cfg (fun (y : Cfg) => And (MemC y l) (Holds (f y))))
+    (fun (a : Holds no) => holds_no a (Ex Cfg (fun (y : Cfg) => And (MemC y cnil) (Holds (f y)))))
+    (fun (h : Cfg) (t : Cfgs) (ih : Holds (anyC f t) -> Ex Cfg (fun (y : Cfg) => And (MemC y t) (Holds (f y)))) (a : Holds (orB (f h) (anyC f t))) =>
+      or_split (f h) (anyC f t) a (Ex Cfg (fun (y : Cfg) => And (MemC y (ccons h t)) (Holds (f y))))
+        (fun (u : Holds (f h)) => ex_intro (fun (y : Cfg) => And (MemC y (ccons h t)) (Holds (f y))) h
+          (@and_intro (MemC h (ccons h t)) (Holds (f h)) (@or_inl (Eq Cfg h h) (MemC h t) (eq_refl h)) u))
+        (fun (u : Holds (anyC f t)) => ih u (Ex Cfg (fun (y : Cfg) => And (MemC y (ccons h t)) (Holds (f y))))
+          (fun (y : Cfg) (w : And (MemC y t) (Holds (f y))) => ex_intro (fun (y : Cfg) => And (MemC y (ccons h t)) (Holds (f y))) y
+            (@and_intro (MemC y (ccons h t)) (Holds (f y)) (@or_inr (Eq Cfg y h) (MemC y t) (and_left w)) (and_right w)))))
+theorem mem_cappend_left (x : Cfg) (k : Cfgs) : forall (l : Cfgs), MemC x l -> MemC x (cappend l k) :=
+  cfgsInd (fun (l : Cfgs) => MemC x l -> MemC x (cappend l k))
+    (fun (m : Falsity) => m (MemC x k))
+    (fun (h : Cfg) (t : Cfgs) (ih : MemC x t -> MemC x (cappend t k)) (m : Or (Eq Cfg x h) (MemC x t)) =>
+      m (MemC x (cappend (ccons h t) k)) (fun (e : Eq Cfg x h) => @or_inl (Eq Cfg x h) (MemC x (cappend t k)) e)
+        (fun (u : MemC x t) => @or_inr (Eq Cfg x h) (MemC x (cappend t k)) (ih u)))
+theorem mem_cappend_right (x : Cfg) (k : Cfgs) : forall (l : Cfgs), MemC x k -> MemC x (cappend l k) :=
+  cfgsInd (fun (l : Cfgs) => MemC x k -> MemC x (cappend l k))
+    (fun (m : MemC x k) => m)
+    (fun (h : Cfg) (t : Cfgs) (ih : MemC x k -> MemC x (cappend t k)) (m : MemC x k) => @or_inr (Eq Cfg x h) (MemC x (cappend t k)) (ih m))
+theorem mem_cappend_split (x : Cfg) (k : Cfgs) : forall (l : Cfgs), MemC x (cappend l k) -> Or (MemC x l) (MemC x k) :=
+  cfgsInd (fun (l : Cfgs) => MemC x (cappend l k) -> Or (MemC x l) (MemC x k))
+    (fun (m : MemC x k) => @or_inr Falsity (MemC x k) m)
+    (fun (h : Cfg) (t : Cfgs) (ih : MemC x (cappend t k) -> Or (MemC x t) (MemC x k)) (m : Or (Eq Cfg x h) (MemC x (cappend t k))) =>
+      m (Or (MemC x (ccons h t)) (MemC x k))
+        (fun (e : Eq Cfg x h) => @or_inl (MemC x (ccons h t)) (MemC x k) (@or_inl (Eq Cfg x h) (MemC x t) e))
+        (fun (u : MemC x (cappend t k)) => ih u (Or (MemC x (ccons h t)) (MemC x k))
+          (fun (v : MemC x t) => @or_inl (MemC x (ccons h t)) (MemC x k) (@or_inr (Eq Cfg x h) (MemC x t) v))
+          (fun (v : MemC x k) => @or_inr (MemC x (ccons h t)) (MemC x k) v)))
+theorem mem_tmappend_right (x : Th) (n : Heap) (k : TMs) : forall (l : TMs), MemTM x n k -> MemTM x n (tmappend l k) :=
+  tmsInd (fun (l : TMs) => MemTM x n k -> MemTM x n (tmappend l k))
+    (fun (m : MemTM x n k) => m)
+    (fun (h : Th) (hm : Heap) (t : TMs) (ih : MemTM x n k -> MemTM x n (tmappend t k)) (m : MemTM x n k) =>
+      @or_inr (And (Eq Th x h) (Eq Heap n hm)) (MemTM x n (tmappend t k)) (ih m))
+theorem mem_tmappend_split (x : Th) (n : Heap) (k : TMs) : forall (l : TMs), MemTM x n (tmappend l k) -> Or (MemTM x n l) (MemTM x n k) :=
+  tmsInd (fun (l : TMs) => MemTM x n (tmappend l k) -> Or (MemTM x n l) (MemTM x n k))
+    (fun (m : MemTM x n k) => @or_inr Falsity (MemTM x n k) m)
+    (fun (h : Th) (hm : Heap) (t : TMs) (ih : MemTM x n (tmappend t k) -> Or (MemTM x n t) (MemTM x n k))
+        (m : Or (And (Eq Th x h) (Eq Heap n hm)) (MemTM x n (tmappend t k))) =>
+      m (Or (MemTM x n (tmcons h hm t)) (MemTM x n k))
+        (fun (e : And (Eq Th x h) (Eq Heap n hm)) => @or_inl (MemTM x n (tmcons h hm t)) (MemTM x n k) (@or_inl (And (Eq Th x h) (Eq Heap n hm)) (MemTM x n t) e))
+        (fun (u : MemTM x n (tmappend t k)) => ih u (Or (MemTM x n (tmcons h hm t)) (MemTM x n k))
+          (fun (v : MemTM x n t) => @or_inl (MemTM x n (tmcons h hm t)) (MemTM x n k) (@or_inr (And (Eq Th x h) (Eq Heap n hm)) (MemTM x n t) v))
+          (fun (v : MemTM x n k) => @or_inr (MemTM x n (tmcons h hm t)) (MemTM x n k) v)))
+theorem cmap_mem (f : Th -> Ths) (x : Th) (n : Heap) : forall (l : TMs), MemTM x n l -> MemC (mkCfg (f x) n) (cmap f l) :=
+  tmsInd (fun (l : TMs) => MemTM x n l -> MemC (mkCfg (f x) n) (cmap f l))
+    (fun (m : Falsity) => m (MemC (mkCfg (f x) n) cnil))
+    (fun (h : Th) (hm : Heap) (t : TMs) (ih : MemTM x n t -> MemC (mkCfg (f x) n) (cmap f t)) (m : Or (And (Eq Th x h) (Eq Heap n hm)) (MemTM x n t)) =>
+      m (MemC (mkCfg (f x) n) (cmap f (tmcons h hm t)))
+        (fun (e : And (Eq Th x h) (Eq Heap n hm)) => @or_inl (Eq Cfg (mkCfg (f x) n) (mkCfg (f h) hm)) (MemC (mkCfg (f x) n) (cmap f t))
+          (eq_subst (fun (z : Heap) => Eq Cfg (mkCfg (f x) n) (mkCfg (f h) z)) (and_right e)
+            (eq_subst (fun (z : Th) => Eq Cfg (mkCfg (f x) n) (mkCfg (f z) n)) (and_left e) (eq_refl (mkCfg (f x) n)))))
+        (fun (u : MemTM x n t) => @or_inr (Eq Cfg (mkCfg (f x) n) (mkCfg (f h) hm)) (MemC (mkCfg (f x) n) (cmap f t)) (ih u)))
+def CmapPre : (Th -> Ths) -> Cfg -> TMs -> Prop := fun (f : Th -> Ths) (y : Cfg) (l : TMs) =>
+  Ex Th (fun (t : Th) => Ex Heap (fun (n : Heap) => And (MemTM t n l) (Eq Cfg y (mkCfg (f t) n))))
+theorem cmap_inv (f : Th -> Ths) (y : Cfg) : forall (l : TMs), MemC y (cmap f l) -> CmapPre f y l :=
+  tmsInd (fun (l : TMs) => MemC y (cmap f l) -> CmapPre f y l)
+    (fun (m : Falsity) => m (CmapPre f y tmnil))
+    (fun (h : Th) (hm : Heap) (t : TMs) (ih : MemC y (cmap f t) -> CmapPre f y t) (m : Or (Eq Cfg y (mkCfg (f h) hm)) (MemC y (cmap f t))) =>
+      m (CmapPre f y (tmcons h hm t))
+        (fun (e : Eq Cfg y (mkCfg (f h) hm)) => ex_intro (fun (t2 : Th) => Ex Heap (fun (n : Heap) => And (MemTM t2 n (tmcons h hm t)) (Eq Cfg y (mkCfg (f t2) n)))) h
+          (ex_intro (fun (n : Heap) => And (MemTM h n (tmcons h hm t)) (Eq Cfg y (mkCfg (f h) n))) hm
+            (@and_intro (MemTM h hm (tmcons h hm t)) (Eq Cfg y (mkCfg (f h) hm))
+              (@or_inl (And (Eq Th h h) (Eq Heap hm hm)) (MemTM h hm t) (@and_intro (Eq Th h h) (Eq Heap hm hm) (eq_refl h) (eq_refl hm))) e)))
+        (fun (u : MemC y (cmap f t)) => ih u (CmapPre f y (tmcons h hm t))
+          (fun (t2 : Th) (w : Ex Heap (fun (n : Heap) => And (MemTM t2 n t) (Eq Cfg y (mkCfg (f t2) n)))) =>
+            w (CmapPre f y (tmcons h hm t)) (fun (n : Heap) (v : And (MemTM t2 n t) (Eq Cfg y (mkCfg (f t2) n))) =>
+              ex_intro (fun (t3 : Th) => Ex Heap (fun (n2 : Heap) => And (MemTM t3 n2 (tmcons h hm t)) (Eq Cfg y (mkCfg (f t3) n2)))) t2
+                (ex_intro (fun (n2 : Heap) => And (MemTM t2 n2 (tmcons h hm t)) (Eq Cfg y (mkCfg (f t2) n2))) n
+                  (@and_intro (MemTM t2 n (tmcons h hm t)) (Eq Cfg y (mkCfg (f t2) n))
+                    (@or_inr (And (Eq Th t2 h) (Eq Heap n hm)) (MemTM t2 n t) (and_left v)) (and_right v)))))))
+
+# ---- The successor enumeration is exactly the step relation.
+def ZipPre : Heap -> Ths -> (Ths -> Ths) -> Cfg -> Prop := fun (m : Heap) (l : Ths) (pre : Ths -> Ths) (y : Cfg) =>
+  Ex Nat (fun (i : Nat) => And (Lt i (tlength l)) (Ex Th (fun (t : Th) => Ex Heap (fun (n : Heap) =>
+    And (MemTM t n (tsucc (nth l i) m)) (Eq Cfg y (mkCfg (pre (tset l i t)) n))))))
+theorem zip_mem (m : Heap) : forall (l : Ths) (pre : Ths -> Ths) (i : Nat), Lt i (tlength l) ->
+    forall (t : Th) (n : Heap), MemTM t n (tsucc (nth l i) m) -> MemC (mkCfg (pre (tset l i t)) n) (succsAt m l pre) :=
+  thsInd (fun (l : Ths) => forall (pre : Ths -> Ths) (i : Nat), Lt i (tlength l) ->
+      forall (t : Th) (n : Heap), MemTM t n (tsucc (nth l i) m) -> MemC (mkCfg (pre (tset l i t)) n) (succsAt m l pre))
+    (fun (pre : Ths -> Ths) (i : Nat) (lt : Holds no) => holds_no lt (forall (t : Th) (n : Heap), MemTM t n (tsucc (nth tnil i) m) -> MemC (mkCfg (pre (tset tnil i t)) n) cnil))
+    (fun (h : Th) (tl : Ths) (ih : forall (pre : Ths -> Ths) (i : Nat), Lt i (tlength tl) ->
+        forall (t : Th) (n : Heap), MemTM t n (tsucc (nth tl i) m) -> MemC (mkCfg (pre (tset tl i t)) n) (succsAt m tl pre)) (pre : Ths -> Ths) =>
+      natInd (fun (i : Nat) => Lt i (tlength (tcons h tl)) ->
+          forall (t : Th) (n : Heap), MemTM t n (tsucc (nth (tcons h tl) i) m) -> MemC (mkCfg (pre (tset (tcons h tl) i t)) n) (succsAt m (tcons h tl) pre))
+        (fun (lt : Holds yes) (t : Th) (n : Heap) (u : MemTM t n (tsucc h m)) =>
+          mem_cappend_left (mkCfg (pre (tcons t tl)) n) (succsAt m tl (fun (k : Ths) => pre (tcons h k))) (cmap (fun (x : Th) => pre (tcons x tl)) (tsucc h m))
+            (cmap_mem (fun (x : Th) => pre (tcons x tl)) t n (tsucc h m) u))
+        (fun (j : Nat) (u : Lt j (tlength (tcons h tl)) -> forall (t : Th) (n : Heap), MemTM t n (tsucc (nth (tcons h tl) j) m) -> MemC (mkCfg (pre (tset (tcons h tl) j t)) n) (succsAt m (tcons h tl) pre))
+            (lt : Lt j (tlength tl)) (t : Th) (n : Heap) (w : MemTM t n (tsucc (nth tl j) m)) =>
+          mem_cappend_right (mkCfg (pre (tcons h (tset tl j t))) n) (succsAt m tl (fun (k : Ths) => pre (tcons h k))) (cmap (fun (x : Th) => pre (tcons x tl)) (tsucc h m))
+            (ih (fun (k : Ths) => pre (tcons h k)) j lt t n w)))
+theorem zip_inv (m : Heap) (y : Cfg) : forall (l : Ths) (pre : Ths -> Ths), MemC y (succsAt m l pre) -> ZipPre m l pre y :=
+  thsInd (fun (l : Ths) => forall (pre : Ths -> Ths), MemC y (succsAt m l pre) -> ZipPre m l pre y)
+    (fun (pre : Ths -> Ths) (u : Falsity) => u (ZipPre m tnil pre y))
+    (fun (h : Th) (tl : Ths) (ih : forall (pre : Ths -> Ths), MemC y (succsAt m tl pre) -> ZipPre m tl pre y) (pre : Ths -> Ths)
+        (u : MemC y (cappend (cmap (fun (x : Th) => pre (tcons x tl)) (tsucc h m)) (succsAt m tl (fun (k : Ths) => pre (tcons h k))))) =>
+      mem_cappend_split y (succsAt m tl (fun (k : Ths) => pre (tcons h k))) (cmap (fun (x : Th) => pre (tcons x tl)) (tsucc h m)) u (ZipPre m (tcons h tl) pre y)
+        (fun (v : MemC y (cmap (fun (x : Th) => pre (tcons x tl)) (tsucc h m))) =>
+          cmap_inv (fun (x : Th) => pre (tcons x tl)) y (tsucc h m) v (ZipPre m (tcons h tl) pre y)
+            (fun (t : Th) (w : Ex Heap (fun (n : Heap) => And (MemTM t n (tsucc h m)) (Eq Cfg y (mkCfg (pre (tcons t tl)) n)))) =>
+              w (ZipPre m (tcons h tl) pre y) (fun (n : Heap) (z : And (MemTM t n (tsucc h m)) (Eq Cfg y (mkCfg (pre (tcons t tl)) n))) =>
+                ex_intro (fun (i : Nat) => And (Lt i (tlength (tcons h tl))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (n2 : Heap) =>
+                    And (MemTM t2 n2 (tsucc (nth (tcons h tl) i) m)) (Eq Cfg y (mkCfg (pre (tset (tcons h tl) i t2)) n2)))))) zero
+                  (@and_intro (Lt zero (tlength (tcons h tl))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (n2 : Heap) =>
+                      And (MemTM t2 n2 (tsucc h m)) (Eq Cfg y (mkCfg (pre (tcons t2 tl)) n2))))) holds_yes
+                    (ex_intro (fun (t2 : Th) => Ex Heap (fun (n2 : Heap) => And (MemTM t2 n2 (tsucc h m)) (Eq Cfg y (mkCfg (pre (tcons t2 tl)) n2)))) t
+                      (ex_intro (fun (n2 : Heap) => And (MemTM t n2 (tsucc h m)) (Eq Cfg y (mkCfg (pre (tcons t tl)) n2))) n z))))))
+        (fun (v : MemC y (succsAt m tl (fun (k : Ths) => pre (tcons h k)))) =>
+          ih (fun (k : Ths) => pre (tcons h k)) v (ZipPre m (tcons h tl) pre y)
+            (fun (i : Nat) (w : And (Lt i (tlength tl)) (Ex Th (fun (t2 : Th) => Ex Heap (fun (n2 : Heap) =>
+                And (MemTM t2 n2 (tsucc (nth tl i) m)) (Eq Cfg y (mkCfg (pre (tcons h (tset tl i t2))) n2)))))) =>
+              ex_intro (fun (i2 : Nat) => And (Lt i2 (tlength (tcons h tl))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (n2 : Heap) =>
+                  And (MemTM t2 n2 (tsucc (nth (tcons h tl) i2) m)) (Eq Cfg y (mkCfg (pre (tset (tcons h tl) i2 t2)) n2)))))) (succ i) w)))
+
+theorem tstep_mem (t : Th) (m : Heap) (t2 : Th) (m2 : Heap) (s : TStep t m t2 m2) : MemTM t2 m2 (tsucc t m) :=
+  s (fun (a : Th) (b : Heap) (c : Th) (d : Heap) => MemTM c d (tsucc a b))
+    (fun (p : Ops) (r : Heap) (a v : Nat) (rest : Buf) (n : Heap) =>
+      @or_inl (And (Eq Th (mkTh p r rest) (mkTh p r rest)) (Eq Heap (upd n a v) (upd n a v))) (MemTM (mkTh p r rest) (upd n a v) (tmappend tmnil
+        (opsRec (fun (x : Ops) => TMs) tmnil (fun (o : TOp) (q : Ops) (u : TMs) =>
+          resRec (fun (x : Res) => TMs) tmnil (fun (r2 : Heap) (b2 : Buf) (m3 : Heap) => tmcons (mkTh q r2 b2) m3 tmnil) (exec1 o r (bcons a v rest) n)) p)))
+        (@and_intro (Eq Th (mkTh p r rest) (mkTh p r rest)) (Eq Heap (upd n a v) (upd n a v)) (eq_refl (mkTh p r rest)) (eq_refl (upd n a v))))
+    (fun (o : TOp) (p : Ops) (r : Heap) (b : Buf) (n : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap) (e : Eq Res (exec1 o r b n) (rsome r2 b2 n2)) =>
+      mem_tmappend_right (mkTh p r2 b2) n2
+        (resRec (fun (x : Res) => TMs) tmnil (fun (r3 : Heap) (b3 : Buf) (m3 : Heap) => tmcons (mkTh p r3 b3) m3 tmnil) (exec1 o r b n))
+        (bufRec (fun (x : Buf) => TMs) tmnil (fun (a v : Nat) (rest : Buf) (u : TMs) => tmcons (mkTh (ocons o p) r rest) (upd n a v) tmnil) b)
+        (eq_subst (fun (x : Res) => MemTM (mkTh p r2 b2) n2 (resRec (fun (x : Res) => TMs) tmnil (fun (r3 : Heap) (b3 : Buf) (m3 : Heap) => tmcons (mkTh p r3 b3) m3 tmnil) x))
+          (eq_symm e)
+          (@or_inl (And (Eq Th (mkTh p r2 b2) (mkTh p r2 b2)) (Eq Heap n2 n2)) Falsity
+            (@and_intro (Eq Th (mkTh p r2 b2) (mkTh p r2 b2)) (Eq Heap n2 n2) (eq_refl (mkTh p r2 b2)) (eq_refl n2)))))
+def flushPart : Ops -> Heap -> Heap -> Buf -> TMs := fun (p : Ops) (r m : Heap) =>
+  bufRec (fun (x : Buf) => TMs) tmnil (fun (a v : Nat) (rest : Buf) (u : TMs) => tmcons (mkTh p r rest) (upd m a v) tmnil)
+def resPart : Ops -> Res -> TMs := fun (q : Ops) => resRec (fun (x : Res) => TMs) tmnil (fun (r2 : Heap) (b2 : Buf) (m3 : Heap) => tmcons (mkTh q r2 b2) m3 tmnil)
+def execPart : Heap -> Buf -> Heap -> Ops -> TMs := fun (r : Heap) (b : Buf) (m : Heap) =>
+  opsRec (fun (x : Ops) => TMs) tmnil (fun (o : TOp) (q : Ops) (u : TMs) => resPart q (exec1 o r b m))
+theorem flush_inv (p : Ops) (r m : Heap) (t2 : Th) (m2 : Heap) : forall (b : Buf), MemTM t2 m2 (flushPart p r m b) -> TStep (mkTh p r b) m t2 m2 :=
+  bufInd (fun (b : Buf) => MemTM t2 m2 (flushPart p r m b) -> TStep (mkTh p r b) m t2 m2)
+    (fun (u : Falsity) => u (TStep (mkTh p r bnil) m t2 m2))
+    (fun (a v : Nat) (rest : Buf) (ih : MemTM t2 m2 (flushPart p r m rest) -> TStep (mkTh p r rest) m t2 m2)
+        (u : Or (And (Eq Th t2 (mkTh p r rest)) (Eq Heap m2 (upd m a v))) Falsity) =>
+      u (TStep (mkTh p r (bcons a v rest)) m t2 m2)
+        (fun (e : And (Eq Th t2 (mkTh p r rest)) (Eq Heap m2 (upd m a v))) =>
+          eq_subst (fun (z : Th) => TStep (mkTh p r (bcons a v rest)) m z m2) (eq_symm (and_left e))
+            (eq_subst (fun (z : Heap) => TStep (mkTh p r (bcons a v rest)) m (mkTh p r rest) z) (eq_symm (and_right e)) (tstep_flush p r a v rest m)))
+        (fun (f : Falsity) => f (TStep (mkTh p r (bcons a v rest)) m t2 m2)))
+theorem res_inv (o : TOp) (q : Ops) (r : Heap) (b : Buf) (m : Heap) (t2 : Th) (m2 : Heap) :
+    forall (x : Res), Eq Res (exec1 o r b m) x -> MemTM t2 m2 (resPart q x) -> TStep (mkTh (ocons o q) r b) m t2 m2 :=
+  resInd (fun (x : Res) => Eq Res (exec1 o r b m) x -> MemTM t2 m2 (resPart q x) -> TStep (mkTh (ocons o q) r b) m t2 m2)
+    (fun (e : Eq Res (exec1 o r b m) rnone) (u : Falsity) => u (TStep (mkTh (ocons o q) r b) m t2 m2))
+    (fun (r3 : Heap) (b3 : Buf) (m3 : Heap) (e : Eq Res (exec1 o r b m) (rsome r3 b3 m3)) (u : Or (And (Eq Th t2 (mkTh q r3 b3)) (Eq Heap m2 m3)) Falsity) =>
+      u (TStep (mkTh (ocons o q) r b) m t2 m2)
+        (fun (w : And (Eq Th t2 (mkTh q r3 b3)) (Eq Heap m2 m3)) =>
+          eq_subst (fun (z : Th) => TStep (mkTh (ocons o q) r b) m z m2) (eq_symm (and_left w))
+            (eq_subst (fun (z : Heap) => TStep (mkTh (ocons o q) r b) m (mkTh q r3 b3) z) (eq_symm (and_right w)) (tstep_exec o q r b m r3 b3 m3 e)))
+        (fun (f : Falsity) => f (TStep (mkTh (ocons o q) r b) m t2 m2)))
+theorem exec_inv (r : Heap) (b : Buf) (m : Heap) (t2 : Th) (m2 : Heap) : forall (p : Ops), MemTM t2 m2 (execPart r b m p) -> TStep (mkTh p r b) m t2 m2 :=
+  opsInd (fun (p : Ops) => MemTM t2 m2 (execPart r b m p) -> TStep (mkTh p r b) m t2 m2)
+    (fun (u : Falsity) => u (TStep (mkTh onil r b) m t2 m2))
+    (fun (o : TOp) (q : Ops) (ih : MemTM t2 m2 (execPart r b m q) -> TStep (mkTh q r b) m t2 m2) (u : MemTM t2 m2 (resPart q (exec1 o r b m))) =>
+      res_inv o q r b m t2 m2 (exec1 o r b m) (eq_refl (exec1 o r b m)) u)
+theorem mem_tstep (m : Heap) (t2 : Th) (m2 : Heap) : forall (t : Th), MemTM t2 m2 (tsucc t m) -> TStep t m t2 m2 :=
+  thInd (fun (t : Th) => MemTM t2 m2 (tsucc t m) -> TStep t m t2 m2)
+    (fun (p : Ops) (r : Heap) (b : Buf) (u : MemTM t2 m2 (tmappend (flushPart p r m b) (execPart r b m p))) =>
+      mem_tmappend_split t2 m2 (execPart r b m p) (flushPart p r m b) u (TStep (mkTh p r b) m t2 m2)
+        (flush_inv p r m t2 m2 b) (exec_inv r b m t2 m2 p))
+
+theorem step_mem (c d : Cfg) (s : Step c d) : MemC d (succs c) :=
+  s (MemC d (succs c)) (fun (i : Nat) (w : And (Lt i (tlength (ths c))) (Ex Th (fun (t : Th) => Ex Heap (fun (m : Heap) =>
+      And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m)))))) =>
+    and_right w (MemC d (succs c)) (fun (t : Th) (w2 : Ex Heap (fun (m : Heap) => And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m)))) =>
+      w2 (MemC d (succs c)) (fun (m : Heap) (z : And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m))) =>
+        eq_subst (fun (y : Cfg) => MemC y (succs c)) (eq_symm (and_right z))
+          (zip_mem (mem c) (ths c) (fun (l : Ths) => l) i (and_left w) t m (tstep_mem (nth (ths c) i) (mem c) t m (and_left z))))))
+theorem mem_step (c d : Cfg) (u : MemC d (succs c)) : Step c d :=
+  zip_inv (mem c) d (ths c) (fun (l : Ths) => l) u (Step c d)
+    (fun (i : Nat) (w : And (Lt i (tlength (ths c))) (Ex Th (fun (t : Th) => Ex Heap (fun (n : Heap) =>
+        And (MemTM t n (tsucc (nth (ths c) i) (mem c))) (Eq Cfg d (mkCfg (tset (ths c) i t) n)))))) =>
+      and_right w (Step c d) (fun (t : Th) (w2 : Ex Heap (fun (n : Heap) => And (MemTM t n (tsucc (nth (ths c) i) (mem c))) (Eq Cfg d (mkCfg (tset (ths c) i t) n)))) =>
+        w2 (Step c d) (fun (n : Heap) (z : And (MemTM t n (tsucc (nth (ths c) i) (mem c))) (Eq Cfg d (mkCfg (tset (ths c) i t) n))) =>
+          ex_intro (fun (i2 : Nat) => And (Lt i2 (tlength (ths c))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) =>
+              And (TStep (nth (ths c) i2) (mem c) t2 m2) (Eq Cfg d (mkCfg (tset (ths c) i2 t2) m2)))))) i
+            (@and_intro (Lt i (tlength (ths c))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) =>
+                And (TStep (nth (ths c) i) (mem c) t2 m2) (Eq Cfg d (mkCfg (tset (ths c) i t2) m2))))) (and_left w)
+              (ex_intro (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) => And (TStep (nth (ths c) i) (mem c) t2 m2) (Eq Cfg d (mkCfg (tset (ths c) i t2) m2)))) t
+                (ex_intro (fun (m2 : Heap) => And (TStep (nth (ths c) i) (mem c) t m2) (Eq Cfg d (mkCfg (tset (ths c) i t) m2))) n
+                  (@and_intro (TStep (nth (ths c) i) (mem c) t n) (Eq Cfg d (mkCfg (tset (ths c) i t) n))
+                    (mem_tstep (mem c) t n (nth (ths c) i) (and_left z)) (and_right z))))))))
+def Iff : Prop -> Prop -> Prop := fun (P Q : Prop) => And (P -> Q) (Q -> P)
+theorem tstep_iff (t : Th) (m : Heap) (t2 : Th) (m2 : Heap) : Iff (TStep t m t2 m2) (MemTM t2 m2 (tsucc t m)) :=
+  @and_intro (TStep t m t2 m2 -> MemTM t2 m2 (tsucc t m)) (MemTM t2 m2 (tsucc t m) -> TStep t m t2 m2) (tstep_mem t m t2 m2) (mem_tstep m t2 m2 t)
+theorem step_iff (c d : Cfg) : Iff (Step c d) (MemC d (succs c)) :=
+  @and_intro (Step c d -> MemC d (succs c)) (MemC d (succs c) -> Step c d) (step_mem c d) (mem_step c d)
+
+# ---- Deciding properties of every / some finished run by enumeration.
+theorem chk_head (P : Cfg -> Bit) (c : Cfg) : forall (n : Nat), Holds (chkAll P n c) -> Holds (implB (finalB c) (P c)) :=
+  natInd (fun (n : Nat) => Holds (chkAll P n c) -> Holds (implB (finalB c) (P c)))
+    (fun (h : Holds (andB (implB (finalB c) (P c)) (isNilC (succs c)))) => and_left (and_split (implB (finalB c) (P c)) (isNilC (succs c)) h))
+    (fun (k : Nat) (ih : Holds (chkAll P k c) -> Holds (implB (finalB c) (P c))) (h : Holds (andB (implB (finalB c) (P c)) (allC (chkAll P k) (succs c)))) =>
+      and_left (and_split (implB (finalB c) (P c)) (allC (chkAll P k) (succs c)) h))
+theorem forall_final_of_check (P : Cfg -> Prop) (Pb : Cfg -> Bit) (sound : forall (d : Cfg), Holds (Pb d) -> P d)
+    (c : Cfg) (n : Nat) (h : Holds (chkAll Pb n c)) : forall (d : Cfg), Reach c d -> Final d -> P d :=
+  fun (d : Cfg) (r : Reach c d) =>
+    r (fun (x z : Cfg) => forall (n : Nat), Holds (chkAll Pb n x) -> Final z -> P z)
+      (fun (x : Cfg) (n : Nat) (h : Holds (chkAll Pb n x)) (f : Final x) => sound x (impl_use (finalB x) (Pb x) (chk_head Pb x n h) f))
+      (fun (x y z : Cfg) (s : Step x y) (ih : forall (n : Nat), Holds (chkAll Pb n y) -> Final z -> P z) =>
+        natInd (fun (n : Nat) => Holds (chkAll Pb n x) -> Final z -> P z)
+          (fun (h : Holds (andB (implB (finalB x) (Pb x)) (isNilC (succs x)))) =>
+            nilC_mem y (succs x) (and_right (and_split (implB (finalB x) (Pb x)) (isNilC (succs x)) h)) (step_mem x y s) (Final z -> P z))
+          (fun (k : Nat) (u : Holds (chkAll Pb k x) -> Final z -> P z) (h : Holds (andB (implB (finalB x) (Pb x)) (allC (chkAll Pb k) (succs x)))) =>
+            ih k (allC_mem (chkAll Pb k) y (succs x) (and_right (and_split (implB (finalB x) (Pb x)) (allC (chkAll Pb k) (succs x)) h)) (step_mem x y s))))
+      n h
+def SomeFinal : Cfg -> (Cfg -> Prop) -> Prop := fun (c : Cfg) (P : Cfg -> Prop) => Ex Cfg (fun (d : Cfg) => And (Reach c d) (And (Final d) (P d)))
+theorem exists_head (P : Cfg -> Prop) (Pb : Cfg -> Bit) (sound : forall (d : Cfg), Holds (Pb d) -> P d) (c : Cfg)
+    (h : Holds (andB (finalB c) (Pb c))) : SomeFinal c P :=
+  ex_intro (fun (d : Cfg) => And (Reach c d) (And (Final d) (P d))) c
+    (@and_intro (Reach c c) (And (Final c) (P c)) (reach_refl c)
+      (@and_intro (Final c) (P c) (and_left (and_split (finalB c) (Pb c) h)) (sound c (and_right (and_split (finalB c) (Pb c) h)))))
+theorem exists_final_of_check (P : Cfg -> Prop) (Pb : Cfg -> Bit) (sound : forall (d : Cfg), Holds (Pb d) -> P d) :
+    forall (n : Nat) (c : Cfg), Holds (chkEx Pb n c) -> SomeFinal c P :=
+  natInd (fun (n : Nat) => forall (c : Cfg), Holds (chkEx Pb n c) -> SomeFinal c P)
+    (exists_head P Pb sound)
+    (fun (k : Nat) (ih : forall (c : Cfg), Holds (chkEx Pb k c) -> SomeFinal c P) (c : Cfg) (h : Holds (orB (andB (finalB c) (Pb c)) (anyC (chkEx Pb k) (succs c)))) =>
+      or_split (andB (finalB c) (Pb c)) (anyC (chkEx Pb k) (succs c)) h (SomeFinal c P)
+        (exists_head P Pb sound c)
+        (fun (a : Holds (anyC (chkEx Pb k) (succs c))) =>
+          anyC_mem (chkEx Pb k) (succs c) a (SomeFinal c P) (fun (y : Cfg) (w : And (MemC y (succs c)) (Holds (chkEx Pb k y))) =>
+            ih y (and_right w) (SomeFinal c P) (fun (d : Cfg) (v : And (Reach y d) (And (Final d) (P d))) =>
+              ex_intro (fun (d2 : Cfg) => And (Reach c d2) (And (Final d2) (P d2))) d
+                (@and_intro (Reach c d) (And (Final d) (P d)) (reach_step c y d (mem_step c y (and_left w)) (and_left v)) (and_right v))))))
+
+# ---- Explicit witnesses. `nthC (succs c) i` is the i-th successor of `c`;
+# `step_nth` turns a decided index bound into a `Step`. Chaining these with
+# `somefinal_back` gives a reachable final witness whose proof stays the size
+# of the schedule, unlike `exists_final_of_check`, whose normal form replays
+# the whole search (too large for the kernel's fuel on IRIW).
+def nthB : (Cfg -> Bit) -> Cfgs -> Nat -> Bit := fun (f : Cfg -> Bit) (l : Cfgs) =>
+  cfgsRec (fun (x : Cfgs) => Nat -> Bit) (fun (i : Nat) => no)
+    (fun (h : Cfg) (t : Cfgs) (r : Nat -> Bit) (i : Nat) => natRec (fun (x : Nat) => Bit) (f h) (fun (j : Nat) (u : Bit) => r j) i) l
+def cfg0 : Cfg := mkCfg tnil (fun (k : Nat) => zero)
+def nthC : Cfgs -> Nat -> Cfg := fun (l : Cfgs) =>
+  cfgsRec (fun (x : Cfgs) => Nat -> Cfg) (fun (i : Nat) => cfg0)
+    (fun (h : Cfg) (t : Cfgs) (r : Nat -> Cfg) (i : Nat) => natRec (fun (x : Nat) => Cfg) h (fun (j : Nat) (u : Cfg) => r j) i) l
+def yesC : Cfg -> Bit := fun (y : Cfg) => yes
+theorem nthC_mem : forall (l : Cfgs) (i : Nat), Holds (nthB yesC l i) -> MemC (nthC l i) l :=
+  cfgsInd (fun (l : Cfgs) => forall (i : Nat), Holds (nthB yesC l i) -> MemC (nthC l i) l)
+    (fun (i : Nat) (a : Holds no) => holds_no a (MemC (nthC cnil i) cnil))
+    (fun (h : Cfg) (t : Cfgs) (ih : forall (i : Nat), Holds (nthB yesC t i) -> MemC (nthC t i) t) =>
+      natInd (fun (i : Nat) => Holds (nthB yesC (ccons h t) i) -> MemC (nthC (ccons h t) i) (ccons h t))
+        (fun (u : Holds yes) => @or_inl (Eq Cfg h h) (MemC h t) (eq_refl h))
+        (fun (j : Nat) (v : Holds (nthB yesC (ccons h t) j) -> MemC (nthC (ccons h t) j) (ccons h t)) (u : Holds (nthB yesC t j)) =>
+          @or_inr (Eq Cfg (nthC t j) h) (MemC (nthC t j) t) (ih j u)))
+theorem somefinal_back (P : Cfg -> Prop) (c d : Cfg) (s : Step c d) (h : SomeFinal d P) : SomeFinal c P :=
+  h (SomeFinal c P) (fun (e : Cfg) (v : And (Reach d e) (And (Final e) (P e))) =>
+    ex_intro (fun (e2 : Cfg) => And (Reach c e2) (And (Final e2) (P e2))) e
+      (@and_intro (Reach c e) (And (Final e) (P e)) (reach_step c d e s (and_left v)) (and_right v)))
+theorem step_nth (c : Cfg) (i : Nat) (ok : Holds (nthB yesC (succs c) i)) : Step c (nthC (succs c) i) :=
+  mem_step c (nthC (succs c) i) (nthC_mem (succs c) i ok)

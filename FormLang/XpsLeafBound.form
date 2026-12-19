@@ -1,0 +1,164 @@
+import XpsLeaf
+import XpsSizes
+import XpsClip
+
+# Every SUB followed by CMOVB produces a value below the minuend.
+theorem xlSatLe {a b v : Count} (ha : IsCount a) (hb : IsCount b) (h : subW a b v) : LeN v a :=
+  h (fun (x : Count) => LeN x a) (fun (le : LeN a b) => ha)
+    (fun (x : Count) (hx : IsCount x) (e : EqN (addN b x) a) => e (LeN x) (nat_le_add_left b x hb hx))
+
+# Bound the three rejection sums by 2, 3, 4 times the radix respectively.
+theorem xlAddBound {a b n base : Count} (ha : IsCount a) (hb : IsCount b)
+    (left : LeN a (timesI n base)) (right : LeN b base) : LeN (addN a b) (timesI (succN n) base) :=
+  nat_add_comm b a hb ha (fun (v : Count) => LeN v (timesI (succN n) base))
+    (nat_add_le_add b a base (timesI n base) hb right left)
+theorem xlSpace {d : XShift} {x n : Count} (law : XDouble d) (hn : IsCount n) (small : LeN n 48)
+    (bound : LeN x (timesI n (xBase32 d))) : LtN x (sxWordBase d) :=
+  nat_lt_of_le_of_lt x (sxLimit d) (sxWordBase d)
+    (nat_le_trans x (timesI n (xBase32 d)) (sxLimit d) bound
+      (times_mono n (xHigh d) (xBase32 d) hn (xBaseNat d law) (sfBound law small))) (smLimitFits d law)
+
+theorem xlCheck {d : XShift} {x : Count} {P : Prop} (fit : LtN x (sxWordBase d)) (next : P) :
+    xlFit d x P := both_intro (LtN x (sxWordBase d)) P fit next
+theorem xlDrop {d : XShift} {x : Count} {P : Prop} (h : xlFit d x P) : P :=
+  both_right (LtN x (sxWordBase d)) P h
+
+theorem xlMask {d : XShift} {k r u v : Count} (law : XDouble d) (hk : IsCount k) (hr : IsCount r)
+    (small : LtN k (xBase32 d)) (bit : LeN r 1) (left : subW k (xSevenBits d) u)
+    (right : subW (xSevenBits d) k v) (n : Count) (hn : IsCount n) (P : Count -> Prop)
+    (next : forall (z : Count), subW (xOneBit d) n z -> P z) :
+    xlFit d (addN u v) (xlFit d (addN (addN u v) r)
+      (forall (z : Count), subW (xOneBit d) n z -> xlFit d (xReject u v r z) (P z))) :=
+  let base := xBase32 d;
+  let seven := xSevenBits d;
+  let unit := xOneBit d;
+  have hb : IsCount base := xBaseNat d law;
+  have h7 : IsCount seven := xSevenBitValue d law IsCount xSeven;
+  have one : LeN 1 base := smBasePos d law;
+  have eight : LeN 8 48 := nat_le_add_right 8 40 xByte8 sfForty;
+  have four : LeN 4 48 := nat_le_trans 4 8 48 (nat_le_add_right 4 4 xByte4 xByte4) eight;
+  have three : LeN 3 48 := nat_le_trans 3 4 48 (nat_le_step 3 3 (nat_le_refl 3)) four;
+  have two : LeN 2 48 := nat_le_trans 2 3 48 (nat_le_step 2 2 (nat_le_refl 2)) three;
+  have lo : LeN u base := nat_le_trans u k base (xlSatLe hk h7 left) (xLeWeak small);
+  have hi : LeN v base := nat_le_trans v seven base (xlSatLe h7 hk right)
+    (xSevenBitValue d law (fun (x : Count) => LeN x base)
+      (xLeWeak (smBelowBase law (sfBound law (nat_le_trans 7 8 48 (xLeWeak xSevenLtEight) eight)))));
+  have hsum : IsCount (addN u v) := is_add u v (xSubNat left) (xSubNat right);
+  have b2 : LeN (addN u v) (timesI 2 base) := @xlAddBound u v 1 base (xSubNat left) (xSubNat right)
+    (nat_symm (addN base zeroN) base (nat_add_zero base hb) (LeN u) lo) hi;
+  have b3 : LeN (addN (addN u v) r) (timesI 3 base) := xlAddBound hsum hr b2 (nat_le_trans r 1 base bit one);
+  @xlCheck d (addN u v) (xlFit d (addN (addN u v) r) (forall (z : Count), subW unit n z -> xlFit d (xReject u v r z) (P z)))
+    (xlSpace law xByte2 two b2) (@xlCheck d (addN (addN u v) r) (forall (z : Count), subW unit n z -> xlFit d (xReject u v r z) (P z))
+      (xlSpace law (is_succ 2 xByte2) three b3)
+    (fun (z : Count) (sub : subW unit n z) =>
+      have last : LeN z base := nat_le_trans z unit base (xlSatLe (xOneBitValue d law IsCount xOne) hn sub)
+        (xOneBitValue d law (fun (x : Count) => LeN x base) one);
+      @xlCheck d (xReject u v r z) (P z) (xlSpace law xByte4 four (xlAddBound (is_add (addN u v) r hsum hr) (xSubNat sub) b3 last))
+        (next z sub)))
+
+# Relate both executions for arbitrary postconditions, not just success.
+def xlExit (a diff r n u v : Count) (post : Count -> Count -> Prop) (z : Count) : Prop :=
+  Both (EqN (xReject u v r z) zeroN -> post (addN a diff) n)
+    ((EqN (xReject u v r z) zeroN -> VoidP) -> post zeroN zeroN)
+
+def xlTail (d : XShift) (k r a pages diff : Count) (post : Count -> Count -> Prop) : Prop :=
+  forall (spill : Count), subW (addN a pages) (xHigh d) spill ->
+  forall (t : Count), subW (addN a pages) spill t ->
+  forall (n : Count), subW t (addN a diff) n ->
+  forall (u : Count), subW k (xSevenBits d) u ->
+  forall (v : Count), subW (xSevenBits d) k v ->
+  xlFit d (addN u v) (xlFit d (addN (addN u v) r)
+    (forall (z : Count), subW (xOneBit d) n z -> xlFit d (xReject u v r z) (xlExit a diff r n u v post z)))
+
+theorem xlGuard {d : XShift} {k r a pages : Count} (law : XDouble d) (args : SCArgs d k r a pages)
+    (post : Count -> Count -> Prop) (h : XLForm d xlPlain k r a pages post) :
+    XLForm d (xlFit d) k r a pages post :=
+  fun (diff : Count) (low : subW (xLow d) a diff) =>
+    have input : XInput k r a pages := SCArgs_input d k r a pages args;
+    have ha : IsCount a := XInput_first k r a pages input;
+    have limit : LeN (addN a pages) (sxLimit d) := SCArgs_limit d k r a pages args;
+    have base : LeN a (sxLimit d) := nat_le_trans a (addN a pages) (sxLimit d)
+      (nat_le_add_right a pages ha (XInput_size k r a pages input)) limit;
+    have floor : LeN (xLow d) (sxLimit d) := nat_le_trans (xLow d) (xHigh d) (sxLimit d)
+      (@xLeWeak (xLow d) (xHigh d) (smShare law sfWindow d law)) (smShare law sfLimit d law);
+    have least : LeN (addN a diff) (sxLimit d) :=
+      XMax_least a (xLow d) (addN a diff) (xSubLow ha low) (sxLimit d) base floor;
+    let tail := xlTail d k r a pages diff post;
+    @xlCheck d (addN a diff) (xlFit d (addN a pages) tail)
+      (nat_lt_of_le_of_lt (addN a diff) (sxLimit d) (sxWordBase d) least (smLimitFits d law))
+      (@xlCheck d (addN a pages) tail
+        (nat_lt_of_le_of_lt (addN a pages) (sxLimit d) (sxWordBase d) limit (smLimitFits d law))
+        (fun (spill : Count) (upper : subW (addN a pages) (xHigh d) spill)
+          (t : Count) (cap : subW (addN a pages) spill t) (n : Count) (width : subW t (addN a diff) n)
+          (u : Count) (kd : subW k (xSevenBits d) u) (v : Count) (dk : subW (xSevenBits d) k v) =>
+          xlMask law (XInput_kind k r a pages input) (XInput_runtime k r a pages input)
+            (SCArgs_narrow d k r a pages args) (SCArgs_flag d k r a pages args) kd dk n (xSubNat width)
+            (xlExit a diff r n u v post) (h diff low spill upper t cap n width u kd v dk)))
+
+theorem xlErase (d : XShift) (k r a pages : Count) (post : Count -> Count -> Prop)
+    (h : XLForm d (xlFit d) k r a pages post) : XLForm d xlPlain k r a pages post :=
+  fun (diff : Count) (low : subW (xLow d) a diff) (spill : Count) (upper : subW (addN a pages) (xHigh d) spill)
+      (t : Count) (cap : subW (addN a pages) spill t) (n : Count) (width : subW t (addN a diff) n)
+      (u : Count) (kd : subW k (xSevenBits d) u) (v : Count) (dk : subW (xSevenBits d) k v)
+      (z : Count) (short : subW (xOneBit d) n z) =>
+    let tail := xlTail d k r a pages diff post;
+    let rest := forall (w : Count), subW (xOneBit d) n w -> xlFit d (xReject u v r w) (xlExit a diff r n u v post w);
+    have run : tail := @xlDrop d (addN a pages) tail
+      (@xlDrop d (addN a diff) (xlFit d (addN a pages) tail) (h diff low));
+    have end : rest := @xlDrop d (addN (addN u v) r) rest
+      (@xlDrop d (addN u v) (xlFit d (addN (addN u v) r) rest) (run spill upper t cap n width u kd v dk));
+    @xlDrop d (xReject u v r z) (xlExit a diff r n u v post z) (end z short)
+
+# The production receipt discharges XLReflect by reducing the real @image.
+def XLReflect (d : XShift) (leaf : XLeafRun) : Prop := forall (k r a pages s n : Count),
+  forall (P : Prop -> Prop), P (forall (post : Count -> Count -> Prop), XLForm d xlPlain k r a pages post -> post s n) ->
+    P (leaf k r a pages s n)
+def xlRun (d : XShift) (k r a pages s n : Count) : Prop :=
+  forall (post : Count -> Count -> Prop), xlWP d (xlFit d) k r a pages post -> post s n
+
+def XLEquivalent (d : XShift) (leaf : XLeafRun) : Prop :=
+  forall (k r a pages : Count), SCArgs d k r a pages -> forall (s n : Count),
+    Both (leaf k r a pages s n -> xlRun d k r a pages s n) (xlRun d k r a pages s n -> leaf k r a pages s n)
+
+theorem xlEquivalent (d : XShift) (law : XDouble d) (leaf : XLeafRun) (link : XLReflect d leaf) :
+    XLEquivalent d leaf :=
+  fun (k r a pages : Count) (args : SCArgs d k r a pages) (s n : Count) =>
+    let run := xlRun d k r a pages s n;
+    let bare := forall (post : Count -> Count -> Prop), XLForm d xlPlain k r a pages post -> post s n;
+    link k r a pages s n (fun (p : Prop) => Both (p -> run) (run -> p))
+      (both_intro (bare -> run) (run -> bare)
+        (fun (h : bare) (post : Count -> Count -> Prop) =>
+          xlReduce d (xlFit d) k r a pages post (fun (p : Prop) => p -> post s n)
+            (fun (wp : XLForm d (xlFit d) k r a pages post) => h post (xlErase d k r a pages post wp)))
+        (fun (h : run) (post : Count -> Count -> Prop) (wp : XLForm d xlPlain k r a pages post) =>
+          h post (xlReduce d (xlFit d) k r a pages post (fun (p : Prop) => p) (xlGuard law args post wp))))
+
+# Native existence and correctness are consequences, not a caller premise.
+def XLNative (d : XShift) : Prop := forall (k r a pages : Count), SCArgs d k r a pages ->
+  Both (XCanRun (xlRun d) k r a pages) (XAllRuns d (xlRun d) k r a pages)
+theorem xlNative (d : XShift) (leaf : XLeafRun) (eng : XEngine d leaf) (same : XLEquivalent d leaf) :
+    XLNative d :=
+  fun (k r a pages : Count) (args : SCArgs d k r a pages) =>
+    let cpu := xlRun d;
+    let run := XCanRun cpu k r a pages;
+    let correct := XAllRuns d cpu k r a pages;
+    eng k r a pages (SCArgs_input d k r a pages args) (Both run correct)
+      (fun (can : XCanRun leaf k r a pages) (all : XAllRuns d leaf k r a pages) => both_intro run correct
+        (fun (Z : Prop) (emit : forall (s n : Count), cpu k r a pages s n -> Z) =>
+          can Z (fun (s n : Count) (h : leaf k r a pages s n) =>
+            let l := leaf k r a pages s n;
+            let t := cpu k r a pages s n;
+            emit s n (both_left (l -> t) (t -> l) (same k r a pages args s n) h)))
+        (fun (s n : Count) (h : cpu k r a pages s n) =>
+          let l := leaf k r a pages s n;
+          let t := cpu k r a pages s n;
+          all s n (both_right (l -> t) (t -> l) (same k r a pages args s n) h)))
+
+structure XLChecked (bytes : SXText) (d : XShift) (leaf : XLeafRun) : Prop where
+  code : SXSame xlImage bytes; target : EqN (sxLen xlZero) 25;
+  exact : XLEquivalent d leaf; native : XLNative d
+
+theorem xlLinked (bytes : SXText) (d : XShift) (leaf : XLeafRun) (law : XDouble d)
+    (eng : XEngine d leaf) (reflect : XLReflect d leaf) (code : SXSame xlImage bytes) : XLChecked bytes d leaf :=
+  have same : XLEquivalent d leaf := smShare law xlEquivalent d law leaf reflect;
+  XLChecked_mk bytes d leaf code xlJump same (xlNative d leaf eng same)

@@ -1,0 +1,51 @@
+import ReleaseResetFloor
+
+# Keep the observer fixed as the cursor advances. Shift the continuation's
+# count by one so the tail starts after the actual first store.
+def RsTraceLoop (n : Count) : Prop := forall (o b : Count) (s : MSt),
+  IsCount b -> ResetReady b n s -> CountedRun 18 resetBody resetBodyCost n s
+    (fun (t : MSt) => RsTrace o (mem s) (mem t) n)
+
+theorem rsTraceLoop : forall (n : Count), IsCount n -> RsTraceLoop n :=
+  count_ind RsTraceLoop
+    (fun (o b : Count) (s : MSt) (hb : IsCount b) (ready : ResetReady b 0 s) =>
+      let post := fun (t : MSt) => RsTrace o (mem s) (mem t) 0;
+      ready (CountedRun 18 resetBody resetBodyCost 0 s post)
+        (fun (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 0) (addr : Rg s 19 b) =>
+          countedStop 18 resetBody resetBodyCost s post (wire_stmt_is resetBody resetBodyWire) left
+            (fun (P : Regs -> Count -> Prop) (z : P (mem s) 0) (f : RsFree o P) (p : RsPay o P) => z)))
+    (fun (n : Count) (hn : IsCount n) (ih : RsTraceLoop n) (o b : Count) (s : MSt)
+        (hb : IsCount b) (ready : ResetReady b (succN n) s) =>
+      let u := resetStep s;
+      let post := fun (t : MSt) => RsTrace o (mem s) (mem t) (succN n);
+      let tail := fun (t : MSt) => RsTrace o (mem u) (mem t) n;
+      let goal := CountedRun 18 resetBody resetBodyCost (succN n) s post;
+      ready goal (fun (one : Rg s 16 1) (zero : Rg s 17 0) (left : Rg s 18 (succN n)) (addr : Rg s 19 b) =>
+        resetAdvance b n s hb hn one zero left addr goal
+          (fun (next : ResetReady (succN b) n u) (frame : ResetFrame s u) (first : Reads (mem u) b 0)
+              (kept : forall (j : Count), Diff b j -> SameSlot (mem s) (mem u) j) =>
+            countedMore resetStepEval left tail post (ih o (succN b) u (is_succ b hb) next)
+              (fun (t : MSt) (r : tail t) (P : Regs -> Count -> Prop) (z : P (mem s) 0)
+                  (f : RsFree o P) (p : RsPay o P) =>
+                r (fun (x : Regs) (i : Count) => P x (succN i))
+                  (p (mem s) (mem u) 0 b z hb (fun (j : Count) (l : LeN o j) => kept j))
+                  (fun (x y : Regs) (i : Count) => f x y (succN i))
+                  (fun (x y : Regs) (i : Count) => p x y (succN i))))))
+
+theorem rsTraceActual (m : Regs) (p : Count) (at : At m p (assemble resetCode))
+    (s : MSt) (b n : Count) (hb : IsCount b) (hn : IsCount n) (base : Rg s 0 b) (len : Rg s 1 n)
+    (t : MSt) (v : Vec) (run : BinaryRun m p resetCode s t v) : RsTrace b (mem s) (mem t) (v storeR) :=
+  let u := resetStart s;
+  let post := fun (w : MSt) (x : Vec) => RsTrace b (mem s) (mem w) (x storeR);
+  let goal := post t v;
+  resetInit s b n hb hn base len goal (fun (ready : ResetReady b n u) (init : ResetFrame s u) =>
+    rsTraceLoop n hn b b u hb ready goal
+      (fun (w : MSt) (e : Eval resetLoop u w (loopCharge resetBodyCost n)) (r : RsTrace b (mem u) (mem w) n) =>
+        let x := resetCharge n;
+        let exec := eval_seq resetSetup resetLoop s u w resetInitCost (loopCharge resetBodyCost n) (resetStartEval s) e;
+        binary_eq_source resetStmt resetWire m p at s w x exec t v run
+          (fun (a : MSt) (y : Vec) => post a y -> goal) (fun (q : goal) => q)
+          (resetPrice n hn (post w x)
+            (fun (a : EqN (x instrR) (addN 5 (timesI n 5))) (l : EqN (x loadR) 0) (c : EqN (x storeR) n)
+                (j : EqN (x branchR) (addN 1 (timesI n 2))) (f : EqN (x flushR) 0) =>
+              nat_symm (x storeR) n c (RsTrace b (mem s) (mem w)) r))))

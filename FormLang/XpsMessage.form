@@ -1,0 +1,62 @@
+import XpsPlaces
+
+# The only console store instruction is MOV CX,(RAX). A cursor carries
+# the exact byte offset and number of initialized UTF-16 code units.
+# history is the complete prefix, including all previous decimal fields.
+def XMOwn : Type2 := Count -> SXText -> XAPost
+def xmSnoc (history : SXText) (c : Count) : SXText := sxCat history (xa1 c)
+def xmOffset (base n : Count) : Count := addN base (timesI n 2)
+structure XMCursor (base p n : Count) (history : SXText) (own : XMOwn) (m : XAState) : Prop where
+  used : IsCount n; address : EqN p (xmOffset base n); prefix : own n history m
+
+def XMStoreRule (d : XShift) (base : Count) (wr : XAWrite) (own : XMOwn) : Prop :=
+  forall (p n c : Count) (history : SXText) (m : XAState), IsCount n -> LtN n sx80 ->
+    EqN p (xmOffset base n) -> LtN (addN p 2) (sxWordBase d) -> IsCount c -> LtN c sx80 ->
+    own n history m -> forall (k : XAPost), (forall (t : XAState), own (succN n) (xmSnoc history c) t -> k t) ->
+    wr p 0 2 c k m
+
+structure XMBuf (d : XShift) (base : Count) (wr : XAWrite) (own : XMOwn) : Prop where
+  address : IsCount base; room : LtN (xmOffset base sx80) (sxWordBase d);
+  write : XMStoreRule d base wr own
+
+theorem xmHere (base : Count) (own : XMOwn) (m : XAState) (hb : IsCount base) (empty : own 0 sxNil m) :
+    XMCursor base base 0 sxNil own m :=
+  XMCursor_mk base base 0 sxNil own m is_zero (nat_symm (xmOffset base 0) base (nat_add_zero base hb)) empty
+
+theorem xmStore (d : XShift) (base : Count) (wr : XAWrite) (own : XMOwn) (buf : XMBuf d base wr own)
+    (p n c : Count) (history : SXText) (m : XAState) (cur : XMCursor base p n history own m)
+    (live : LtN n sx80) (hc : IsCount c) (small : LtN c sx80) (k : XAPost)
+    (done : forall (t : XAState), XMCursor base (addN p 2) (succN n) (xmSnoc history c) own t -> k t) :
+    xaWriteAt 2 wr p 0 c k m :=
+  have hn : IsCount n := XMCursor_used base p n history own m cur;
+  have addr : EqN p (xmOffset base n) := XMCursor_address base p n history own m cur;
+  have inc : EqN (addN p 2) (xmOffset base (succN n)) :=
+    nat_trans (addN p 2) (addN (xmOffset base n) 2) (xmOffset base (succN n))
+      (nat_congr (fun (a : Count) => addN a 2) p (xmOffset base n) addr)
+      (nat_congr (addN base) (addN (timesI n 2) 2) (addN 2 (timesI n 2))
+        (nat_add_comm (timesI n 2) 2 (is_times n 2 hn xByte2) xByte2));
+  have fits : LeN (addN p 2) (xmOffset base sx80) := nat_symm (addN p 2) (xmOffset base (succN n)) inc
+    (fun (q : Count) => LeN q (xmOffset base sx80))
+    (nat_add_le_add_left (timesI (succN n) 2) (timesI sx80 2) base (XMBuf_address d base wr own buf)
+      (times_mono (succN n) sx80 2 (is_succ n hn) xByte2 live));
+  have room : LtN (addN p 2) (sxWordBase d) := nat_lt_of_le_of_lt (addN p 2) (xmOffset base sx80)
+    (sxWordBase d) fits (XMBuf_room d base wr own buf);
+  XMBuf_write d base wr own buf p n c history m hn live addr room hc small
+    (XMCursor_prefix base p n history own m cur) (fun (t : XAState) => k t)
+    (fun (t : XAState) (out : own (succN n) (xmSnoc history c) t) =>
+      done t (XMCursor_mk base (addN p 2) (succN n) (xmSnoc history c) own t (is_succ n hn) inc out))
+
+# DIV is a partial instruction, not an arbitrary quotient function.
+# Its upper dividend is zero and both input registers must be words.
+def XDResult : Type2 := Count -> Count -> Count
+def xdDiv (d : XShift) (select : XDResult) (x b : Count) (out : XARet) (m : XAState) : Prop :=
+  Both (SXWord d x) (Both (SXWord d b) (SXDiv x b (fun (q r : Count) => out (select q r) m)))
+def xdQ (d : XShift) : XA2 := xdDiv d xaLeft
+def xdR (d : XShift) : XA2 := xdDiv d xaRight
+
+theorem xdDivide (d : XShift) (select : XDResult) (x b q r : Count) (hx : SXWord d x) (hb : SXWord d b)
+    (div : DivRem x b q r) (out : XARet) (m : XAState) (next : out (select q r) m) :
+    xdDiv d select x b out m :=
+  let k := fun (u v : Count) => out (select u v) m;
+  both_intro (SXWord d x) (Both (SXWord d b) (SXDiv x b k)) hx
+    (both_intro (SXWord d b) (SXDiv x b k) hb (sxDiv k div next))
