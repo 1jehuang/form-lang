@@ -1,0 +1,74 @@
+import Footprint
+import BinaryRows
+import ControlRows
+
+theorem fOpOK (tag : XByte) (v w : XVal) (dst : XTape) : FPlan (sBinary (sOp tag) v w dst) (fSlot dst) :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop)
+      (stores : FStores W M e ok keep) (choice : FChoice W M e)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (permit : (fSlot dst) W M e ok m bp sp) =>
+  let a := v W M XTest e m bp;
+  let b := w W M XTest e m bp;
+  let addr := xAlu W M XTest e b01 bp (xLit W M XTest e dst);
+  let value := xAlu W M XTest e tag a b;
+  fQuiet W M e m bp sp keep (xWr W M XTest e b08 m addr value) bp sp pc
+    (stores b08 m addr value h permit)
+
+theorem fSatOK (v w : XVal) (dst : XTape) : FPlan (sBinary sSat v w dst) (fSlot dst) :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop)
+      (stores : FStores W M e ok keep) (choice : FChoice W M e)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (permit : (fSlot dst) W M e ok m bp sp) =>
+  let a := v W M XTest e m bp;
+  let b := w W M XTest e m bp;
+  let addr := xAlu W M XTest e b01 bp (xLit W M XTest e dst);
+  let value := xLt W M XTest e a b W (xLit W M XTest e xZero) (xAlu W M XTest e b02 a b);
+  fQuiet W M e m bp sp keep (xWr W M XTest e b08 m addr value) bp sp pc
+    (stores b08 m addr value h permit)
+
+theorem fUnsignedOK (tag : XByte) (v w : XVal) (dst : XTape) : FPlan (sBinary (sUnsigned tag) v w dst) (fSlot dst) :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop)
+      (stores : FStores W M e ok keep) (choice : FChoice W M e)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (permit : (fSlot dst) W M e ok m bp sp) =>
+  let a := v W M XTest e m bp;
+  let b := w W M XTest e m bp;
+  let addr := xAlu W M XTest e b01 bp (xLit W M XTest e dst);
+  let value := xWide W M XTest e tag (xLit W M XTest e xZero) a b;
+  # Only the success branch invokes stores.
+  choice b (fun (bit : XBit) => FOutcome W M e m bp sp keep (fun (k : XOut W M XTest) =>
+    bit XTest (xSilent W M XTest e k (xWr W M XTest e b08 m addr value) bp sp pc)
+      (xFault W M XTest e m bp sp)))
+  (fQuiet W M e m bp sp keep (xWr W M XTest e b08 m addr value) bp sp pc
+    (stores b08 m addr value h permit))
+  (fun (P : XState W M -> Prop) (ret : forall (a : M) (b c d u v w x y z r : W) (f g : XBit), keep a ->
+      P (xState W M a b c d u v w x y z r f g)) (fault : P (fFault W M e m bp sp)) => fault)
+
+theorem fJumpOK (d : XTape) : FPlan (sJump d) fNone :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop)
+      (stores : FStores W M e ok keep) (choice : FChoice W M e)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (permit : fNone W M e ok m bp sp) =>
+  let target := xAlu W M XTest e b01 pc (xLit W M XTest e d);
+  fQuiet W M e m bp sp keep m bp sp target h
+
+theorem fBranchOK (cc : XCond) (v w : XVal) (d : XTape) : FPlan (sBranch cc v w d) fNone :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop)
+      (stores : FStores W M e ok keep) (choice : FChoice W M e)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (permit : fNone W M e ok m bp sp) =>
+  let a := v W M XTest e m bp;
+  let b := w W M XTest e m bp;
+  let target := xAlu W M XTest e b01 pc (xLit W M XTest e d);
+  fQuiet W M e m bp sp keep m bp sp (cc (xLt W M XTest e a b) (xEq W M XTest e a b) W target pc) h
+
+theorem fReturnOK (v : XVal) : FPlan (sReturn v) fNone :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop)
+      (stores : FStores W M e ok keep) (choice : FChoice W M e)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (h : keep m) (permit : fNone W M e ok m bp sp) =>
+  let z := xLit W M XTest e xZero;
+  let eight := xLit W M XTest e xEight;
+  let slot := xAlu W M XTest e b01 bp eight;
+  fDone W M e m bp sp keep m (xRd W M XTest e b08 m bp) (xAlu W M XTest e b01 slot eight)
+    (xRd W M XTest e b08 m slot) (v W M XTest e m bp) z z z z z z xFalse xFalse h

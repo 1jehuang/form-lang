@@ -1,0 +1,35 @@
+import FrameBytes
+import FrameStopped
+import GateMemory
+
+# The test is at the source cut. In particular it is not a predicate
+# on the result of running the decoder or on the successor's RAM.
+def FGuard (W M : Type1) (e : XEnv W M XTest) (g : FMask) (ok : FPermit W)
+    (m : M) (pc : W) (s : XState W M) : Prop :=
+  forall (P : XState W M -> Prop),
+    (forall (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+      g W M e ok m bp sp -> P (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) -> P s
+
+theorem fGuard (W M : Type1) (e : XEnv W M XTest) (g : FMask) (ok : FPermit W)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (h : g W M e ok m bp sp) :
+    FGuard W M e g ok m pc (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) :=
+  fun (P : XState W M -> Prop)
+    (k : forall (b c u v w x y z r : W) (f a : XBit),
+      g W M e ok m b c -> P (xState W M m b c pc u v w x y z r f a)) =>
+    k bp sp ax di si dx cx r8 r9 cf zf h
+
+# This is per reached site. The environment, permits and registers
+# may all change between visits. A fault cannot supply a new PC.
+theorem fEffect (W M : Type1) (e : XEnv W M XTest) (p : XStep) (g : FMask)
+    (plan : FPlan p g) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (law : FWriteLaw W M e byte inc) (bits : FChoice W M e) (m : M) (pc n : W) (s : XState W M)
+    (guard : FGuard W M e g (fAway W inc win) m pc s) :
+    KMFixed W M byte win m (kRun W M (kPlain W M e n p) s) :=
+  guard (fun (t : XState W M) => KMFixed W M byte win m (kRun W M (kPlain W M e n p) t))
+    (fun (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit) (ok : g W M e (fAway W inc win) m bp sp) =>
+      let keep := FKeep W M byte win m;
+      let start := fun (q : W) (inWindow : win q) (P : XByte -> Prop) (h : P (byte m q)) => h;
+      fOutcomeAt W M e m bp sp keep
+        (fun (k : XOut W M XTest) => p W M XTest e k m bp sp n ax di si dx cx r8 r9 cf zf)
+        (plan W M e (fAway W inc win) keep (fStores W M e byte inc win m law) bits
+          m bp sp n ax di si dx cx r8 r9 cf zf start ok))

@@ -82,7 +82,7 @@ function memory(mode,w,h,    n,d,r,b,a) {
 function site(at,n) {
     return "(x8 " le32(at) " b00 b00 b00 b00) " tape(at,n)
 }
-function claim(kind,args,view,lemma,okArgs,    stmt,loc,input,call,obs,used,proof) {
+function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,obs,used,proof) {
     if (!proving) return
     stmt="s" kind args
     if (args!="") stmt="(" stmt ")"
@@ -93,7 +93,15 @@ function claim(kind,args,view,lemma,okArgs,    stmt,loc,input,call,obs,used,proo
     used=call?"(xThen " stmt " " obs ")":stmt
     proof=" (x" (lemma?lemma:kind) "OK" (lemma?okArgs:args) parts evidence ")"
     proof=proof " (xReads" kind args ") xVisible" substr(obs,2)
-    emit("XReady " loc " " input " " obs " " used " := " (call?"xReadyCall ":"xReady ") loc " "         (call?"":input " ") obs " " stmt proof)
+    if (guard=="") {
+        if (call || kind=="EnterBare" || kind=="Enter0") guard="fTop"
+        else if (kind~/^Enter[1-6]$/) guard="f" kind
+        else if (kind=="Jump" || kind=="Branch" || kind=="Return") guard="fNone"
+        else reject("missing write footprint for " kind)
+    }
+    if (writes=="") writes="(f" kind "OK" args ")"
+    emit("FReady " loc " " input " " obs " " used " " guard " := " \
+         (call?"fClaimCall ":"fClaim ") loc " " (call?"":input " ") obs " " stmt " " guard proof " " writes)
 }
 function binary(f,    u,v,w,d,k) {
     u=readVal("ax",f[4]); v=readVal("cx",f[5]); k=f[3]
@@ -101,7 +109,7 @@ function binary(f,    u,v,w,d,k) {
     pc+=aluSize[k]; d=putVal(f[2])
     if (!proving) return
     w=" " u " " v " " d
-    claim("Binary"," " calc[k] w,"",proof[k],w)
+    claim("Binary"," " calc[k] w,"",proof[k],w,"(fSlot " d ")","(" aluGuard[k] w ")")
 }
 function enter(arity,size,    n,z,b,d) {
     n=16*int((size+1)/2); pc+=4
@@ -146,20 +154,20 @@ function translate(line,    f,n,k,u,v,w,d,t,b) {
     if (k=="enter") enter(f[3],f[4])
     else if (k=="binary") binary(f)
     else if (k=="jump" || k=="branch" || k=="call") transfer(f,n)
-    else if (k=="capture") { d=putVal(f[2]); claim("Capture"," " d) }
-    else if (k=="assign") { v=readVal("ax",f[3]); d=putVal(f[2]); claim("Assign"," " v " " d) }
+    else if (k=="capture") { d=putVal(f[2]); claim("Capture"," " d,"","","","(fSlot " d ")") }
+    else if (k=="assign") { v=readVal("ax",f[3]); d=putVal(f[2]); claim("Assign"," " v " " d,"","","","(fSlot " d ")") }
     else if (k=="leave") { v=readVal("ax",f[2]); pc+=2; claim("Return"," " v,"xKeep") }
     else if (k=="addr") {
         if (!proving) { pc+=7; putVal(f[2]); return }
         if (!(f[3] in globalAddress)) reject("non-data address " f[3])
         b=take(7); d=globalAddress[f[3]]-pc; t=signedWord(d,0)
-        ins(b,"xLEA " t,"lea " le32(d)); w=putVal(f[2]); claim("Address"," " t " " w)
+        ins(b,"xLEA " t,"lea " le32(d)); w=putVal(f[2]); claim("Address"," " t " " w,"","","","(fSlot " w ")")
     } else if (k=="load") {
         v=readVal("ax",f[4]); d=memory("Load",f[3],f[5]); w=putVal(f[2])
-        claim("Load"," b0" f[3]/8 " " v " " d " " w)
+        claim("Load"," b0" f[3]/8 " " v " " d " " w,"","","","(fSlot " w ")")
     } else if (k=="store") {
         u=readVal("ax",f[3]); v=readVal("cx",f[4]); d=memory("Store",f[2],f[5])
-        claim("Store"," b0" f[2]/8 " " u " " v " " d)
+        claim("Store"," b0" f[2]/8 " " u " " v " " d,"","","","(fTarget b0" f[2]/8 " " u " " d ")")
     } else reject("unsupported statement: " line)
 }
 BEGIN {
@@ -167,15 +175,15 @@ BEGIN {
     readSize[8]=4; readSize[16]=4; readSize[32]=2; readSize[64]=3
     writeSize[8]=2; writeSize[16]=3; writeSize[32]=2; writeSize[64]=3
     cc["=="]="Eq"; cc["!="]="Ne"; cc["<"]="Lt"; cc[">"]="Gt"; cc["<="]="Le"; cc[">="]="Ge"
-    aluSize["+"]=3; proof["+"]="Add"; calc["+"]="(sOp b01)"
-    aluSize["-"]=9; proof["-"]="Sat"; calc["-"]="sSat"
-    aluSize["-%"]=3; proof["-%"]="Wrap"; calc["-%"]="(sOp b02)"
-    aluSize["*"]=4; proof["*"]="Mul"; calc["*"]="(sOp b03)"
-    aluSize["/"]=5; proof["/"]="Div"; calc["/"]="(sUnsigned b01)"
-    aluSize["%"]=8; proof["%"]="Rem"; calc["%"]="(sUnsigned b02)"
-    aluSize["&"]=3; proof["&"]="And"; calc["&"]="(sOp b04)"
-    aluSize["|"]=3; proof["|"]="Or"; calc["|"]="(sOp b05)"
-    aluSize["^"]=3; proof["^"]="Xor"; calc["^"]="(sOp b06)"
-    aluSize["<<"]=3; proof["<<"]="Shl"; calc["<<"]="(sOp b07)"
-    aluSize[">>"]=3; proof[">>"]="Shr"; calc[">>"]="(sOp b08)"
+    aluSize["+"]=3; proof["+"]="Add"; calc["+"]="(sOp b01)"; aluGuard["+"]="fOpOK b01"
+    aluSize["-"]=9; proof["-"]="Sat"; calc["-"]="sSat"; aluGuard["-"]="fSatOK"
+    aluSize["-%"]=3; proof["-%"]="Wrap"; calc["-%"]="(sOp b02)"; aluGuard["-%"]="fOpOK b02"
+    aluSize["*"]=4; proof["*"]="Mul"; calc["*"]="(sOp b03)"; aluGuard["*"]="fOpOK b03"
+    aluSize["/"]=5; proof["/"]="Div"; calc["/"]="(sUnsigned b01)"; aluGuard["/"]="fUnsignedOK b01"
+    aluSize["%"]=8; proof["%"]="Rem"; calc["%"]="(sUnsigned b02)"; aluGuard["%"]="fUnsignedOK b02"
+    aluSize["&"]=3; proof["&"]="And"; calc["&"]="(sOp b04)"; aluGuard["&"]="fOpOK b04"
+    aluSize["|"]=3; proof["|"]="Or"; calc["|"]="(sOp b05)"; aluGuard["|"]="fOpOK b05"
+    aluSize["^"]=3; proof["^"]="Xor"; calc["^"]="(sOp b06)"; aluGuard["^"]="fOpOK b06"
+    aluSize["<<"]=3; proof["<<"]="Shl"; calc["<<"]="(sOp b07)"; aluGuard["<<"]="fOpOK b07"
+    aluSize[">>"]=3; proof[">>"]="Shr"; calc[">>"]="(sOp b08)"; aluGuard[">>"]="fOpOK b08"
 }

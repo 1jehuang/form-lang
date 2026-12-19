@@ -125,7 +125,7 @@ done
 # Split below the host source limit. Each independent chunk must return
 # exactly one checked theorem for every requested row, in order.
 awk -v dir="$work" -v kernel="$kernel" '
-  !/^theorem Bound[0-9]+ : (XReady|EntryMatch|EntryAt) / || length($0)>110000 {exit 1}
+  !/^theorem Bound[0-9]+ : (FReady|EntryMatch|EntryAt) / || length($0)>110000 {exit 1}
   {
     if (!out || bytes + length($0) > 117000) {
       if (out) close(out)
@@ -179,6 +179,9 @@ closure() {
   done
 }
 if (( kernel )); then
+  closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret
+  closure ServiceMasks rServiceMasksChecked randomFramewallRead RegisterFramekSaveFP
+  closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot
   closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy
   closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
     kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect

@@ -1,0 +1,57 @@
+import Trace
+
+# A local contract on actual source plans, independent of fetch, the
+# decoder, any traces and even the property of RAM being protected.
+# The write filter sees the incoming frame and the computed addresses;
+# it does not get to see the post-state or the truth of the postcondition.
+def FPermit (W : Type1) : Type1 := XByte -> W -> Prop
+def FMask : Type2 := forall (W M : Type1), XEnv W M XTest -> FPermit W -> M -> W -> W -> Prop
+
+def FStores (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop) : Prop :=
+  forall (w : XByte) (m : M) (a v : W), keep m -> ok w a -> keep (xWr W M XTest e w m a v)
+
+# Only the comparison that selects a continuation (#DE vs result)
+# needs the two-valued interpretation to establish a concrete outcome.
+def FChoice (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (v : W) (P : XBit -> Prop), P xTrue -> P xFalse -> P (xLt W M XTest e (xLit W M XTest e xZero) v)
+
+def fFault (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp : W) : XState W M :=
+  fun (k : XOut W M XTest) => xFault W M XTest e m bp sp
+
+def FOutcome (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp : W) (keep : M -> Prop)
+    (s : XState W M) : Prop :=
+  forall (P : XState W M -> Prop),
+    (forall (a : M) (b c d u v w x y z r : W) (f g : XBit), keep a ->
+      P (xState W M a b c d u v w x y z r f g)) ->
+    P (fFault W M e m bp sp) -> P s
+
+def FPlan (p : XStep) (guard : FMask) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop),
+    FStores W M e ok keep -> FChoice W M e ->
+    forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+      keep m -> guard W M e ok m bp sp ->
+      FOutcome W M e m bp sp keep (fun (k : XOut W M XTest) =>
+        p W M XTest e k m bp sp pc ax di si dx cx r8 r9 cf zf)
+
+theorem fDone (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp : W) (keep : M -> Prop)
+    (a : M) (b c d u v w x y z r : W) (f g : XBit) (h : keep a) :
+    FOutcome W M e m bp sp keep (xState W M a b c d u v w x y z r f g) :=
+  fun (P : XState W M -> Prop) (ret : forall (a : M) (b c d u v w x y z r : W) (f g : XBit), keep a ->
+      P (xState W M a b c d u v w x y z r f g)) (fault : P (fFault W M e m bp sp)) =>
+    ret a b c d u v w x y z r f g h
+
+theorem fQuiet (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp : W) (keep : M -> Prop)
+    (a : M) (b c d : W) (h : keep a) :
+    FOutcome W M e m bp sp keep (fun (k : XOut W M XTest) => xSilent W M XTest e k a b c d) :=
+  let z := xLit W M XTest e xZero;
+  fDone W M e m bp sp keep a b c d z z z z z z z xFalse xFalse h
+
+def fNone : FMask := fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m : M) (bp sp : W) =>
+  forall (Z : Prop), Z -> Z
+
+def fSlot (dst : XTape) : FMask :=
+  fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m : M) (bp sp : W) =>
+    ok b08 (xAlu W M XTest e b01 bp (xLit W M XTest e dst))
+
+def fTop : FMask := fun (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m : M) (bp sp : W) =>
+  ok b08 (xAlu W M XTest e b02 sp (xLit W M XTest e xEight))

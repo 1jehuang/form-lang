@@ -1,0 +1,70 @@
+import FrameRun
+import GateStart
+import SetupMasks
+
+# The initial image IS the RAM at the actual entry. The caller does not
+# owe a proof of agreement after reset: derive it by checking the twelve
+# written dwords, then transfer the remainder from that same image.
+def FColdLaw (W M : Type1) (raw : KIndex W M) (r : RBook W M) : Prop :=
+  forall (addr : XTape -> W) (rows : FSheet)
+    (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (env : M -> W -> XTape -> XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (checked : FCertified rows)
+    (s : XState W M) (m : M) (here : XLocated W M s m (addr pcSetup))
+    (bytes : XLoaded W M byte inc m (addr pcSetup) entrySetup)
+    (mode : port m (addr pcSetup) (xEnd W inc (addr pcSetup) entrySetup) (env m (addr pcSetup) entrySetup)
+      (kgDecode W M (env m (addr pcSetup) entrySetup) get put))
+    (law : FWriteLaw W M (env m (addr pcSetup) entrySetup) byte inc)
+    (guard : RGuard W M (fAway W inc win) (FKeep W M byte win m)
+      (pageFrameSetupMask W M (env m (addr pcSetup) entrySetup) get put) m (addr pcSetup) s)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (prefix : FSource W M addr rows raw port r byte inc win m env
+      (env m (addr pcSetup) entrySetup) xId (kRun W M (kgSetup W M (env m (addr pcSetup) entrySetup) get put) s)
+      z last t h),
+    FReaches W M (kMachine W M port) (xFetch W M byte inc env) byte win m s z last t
+      (xVisit W (addr pcSetup) entrySetup (xEnd W inc (addr pcSetup) entrySetup) h)
+
+theorem fCold (W M : Type1) (raw : KIndex W M) (r : RBook W M)
+    (cold : KColdLaw W M raw) (devices : RChecked W M r) : FColdLaw W M raw r :=
+  fun (addr : XTape -> W) (rows : FSheet)
+    (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (env : M -> W -> XTape -> XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (checked : FCertified rows)
+    (s : XState W M) (m : M) (here : XLocated W M s m (addr pcSetup))
+    (bytes : XLoaded W M byte inc m (addr pcSetup) entrySetup)
+    (mode : port m (addr pcSetup) (xEnd W inc (addr pcSetup) entrySetup) (env m (addr pcSetup) entrySetup)
+      (kgDecode W M (env m (addr pcSetup) entrySetup) get put))
+    (law : FWriteLaw W M (env m (addr pcSetup) entrySetup) byte inc)
+    (guard : RGuard W M (fAway W inc win) (FKeep W M byte win m)
+      (pageFrameSetupMask W M (env m (addr pcSetup) entrySetup) get put) m (addr pcSetup) s)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (prefix : FSource W M addr rows raw port r byte inc win m env
+      (env m (addr pcSetup) entrySetup) xId (kRun W M (kgSetup W M (env m (addr pcSetup) entrySetup) get put) s)
+      z last t h) =>
+  let pc := addr pcSetup;
+  let e := env m pc entrySetup;
+  let setup := kgSetup W M e get put;
+  let g := pageFrameSetupMask W M e get put;
+  let same := rEffect W M e setup g (pageFrameSetup W M e get put) byte inc win law m pc s guard;
+  let cpu := kMachine W M port;
+  let fetch := xFetch W M byte inc env;
+  let db := (kLive W M addr (fForget rows) raw port);
+  let path := xVisit W pc entrySetup (xEnd W inc pc entrySetup) h;
+  let start := kRun W M setup s;
+  fTransferPath W M addr rows raw port r byte inc win m env checked devices e xId start z last t h prefix same
+    (FReaches W M cpu fetch byte win m s z last t path)
+    (fun (stop : KMFixed W M byte win m t) (run : KSource W M fetch db e xId start z last t h) =>
+      fPhysical W M cpu fetch byte win m s z last t path stop
+        (cold addr byte inc env port get put (fForget rows) (fCertified rows checked) s m here bytes mode
+          z last t h run))
+
+# The normal build checks kFromBoot, rTrapMasksChecked and
+# rServiceMasksChecked as separate closed roots. Use them here at
+# kFixed, rTrapMasks and rServiceMasks respectively. The three proof
+# terms carry no site, state, or execution arguments.
+theorem fFromBoot (W M : Type1) (raw : KIndex W M) (cold : KColdLaw W M raw)
+    (trap service : RBook W M) (th : RChecked W M trap) (sh : RChecked W M service) :
+    FColdLaw W M raw (rUnion W M (rSetupMasks W M) (rUnion W M trap service)) :=
+  fCold W M raw (rUnion W M (rSetupMasks W M) (rUnion W M trap service)) cold
+    (rBoth W M (rSetupMasks W M) (rUnion W M trap service) (rSetupMasksChecked W M)
+      (rBoth W M trap service th sh))

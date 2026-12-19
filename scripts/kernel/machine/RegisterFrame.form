@@ -1,0 +1,221 @@
+import RawFrame
+import RegisterGate
+
+# One primitive event at a fixed tag. The arguments are arbitrary words.
+def RegisterFrameEvent (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) (keep : M -> Prop) (tag : XByte) : Prop :=
+  forall (u : M) (x y z : W), keep u -> keep (emit tag u x y z)
+
+# Chain qword permissions while threading the next address into the tail.
+def RegisterFrameSpan (W : Type1) : Type1 := W -> (W -> Prop) -> Prop
+def RegisterFrameTwice (W : Type1) (p : RegisterFrameSpan W) : RegisterFrameSpan W :=
+  fun (a : W) (k : W -> Prop) => p a (fun (b : W) => p b k)
+def RegisterFrameWord (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) : RegisterFrameSpan W :=
+  fun (a : W) (k : W -> Prop) => forall (P : Prop),
+    (ok b08 a -> k (xAlu W M XTest e b01 a (xLit W M XTest e xEight)) -> P) -> P
+
+# Six doublings cover 64 consecutive qwords starting at the incoming DI.
+def RegisterFrameArea (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (a : W) : Prop :=
+  (RegisterFrameTwice W (RegisterFrameTwice W (RegisterFrameTwice W (RegisterFrameTwice W (RegisterFrameTwice W (RegisterFrameTwice W (RegisterFrameWord W M e ok)))))))
+    a (fun (endAddr : W) => forall (P : Prop), P -> P)
+
+# FXSAVE is a device primitive, not an xWr. Its conditional frame law
+# requires both the store contract and the complete destination footprint.
+def RegisterFrameSave (W M : Type1) (e : XEnv W M XTest) (emit : XByte -> M -> W -> W -> W -> M) (ok : FPermit W) (keep : M -> Prop) : Prop :=
+  FStores W M e ok keep -> forall (u : M) (a y z : W), keep u ->
+    RegisterFrameArea W M e ok a -> keep (emit b07 u a y z)
+
+def RegisterFramekSetGSMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b30 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekSetGS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSetGSPlan) xDrop) (RegisterFramekSetGSMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekSetGSMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b30 m (lo (lit (x4 b01 b01 b00 bc0))) (lo (lo di)) (lo (hi di))) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b30 m (lo (lit (x4 b01 b01 b00 bc0))) (lo (lo di)) (lo (hi di))) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b30)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b30 m (lo (lit (x4 b01 b01 b00 bc0))) (lo (lo di)) (lo (hi di))) sp (lit rrZero) (lit rrZero) (first m (lo (lit (x4 b01 b01 b00 bc0))) (lo (lo di)) (lo (hi di)) hm)))
+
+def RegisterFramekSetFSMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b30 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekSetFS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSetFSPlan) xDrop) (RegisterFramekSetFSMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekSetFSMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b30 m (lo (lit (x4 b00 b01 b00 bc0))) (lo (lo di)) (lo (hi di))) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b30 m (lo (lit (x4 b00 b01 b00 bc0))) (lo (lo di)) (lo (hi di))) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b30)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b30 m (lo (lit (x4 b00 b01 b00 bc0))) (lo (lo di)) (lo (hi di))) sp (lit rrZero) (lit rrZero) (first m (lo (lit (x4 b00 b01 b00 bc0))) (lo (lo di)) (lo (hi di)) hm)))
+
+def RegisterFramekGetGSMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b32 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekGetGS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkGetGSPlan) xKeep) (RegisterFramekGetGSMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekGetGSMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b32 m (lo (lit (x4 b01 b01 b00 bc0))) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b32 m (lo (lit (x4 b01 b01 b00 bc0))) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b32)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b32 m (lo (lit (x4 b01 b01 b00 bc0))) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m (lo (lit (x4 b01 b01 b00 bc0))) (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramekGetFSMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b32 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekGetFS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkGetFSPlan) xKeep) (RegisterFramekGetFSMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekGetFSMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b32 m (lo (lit (x4 b00 b01 b00 bc0))) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b32 m (lo (lit (x4 b00 b01 b00 bc0))) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b32)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b32 m (lo (lit (x4 b00 b01 b00 bc0))) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m (lo (lit (x4 b00 b01 b00 bc0))) (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramekClockMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b31 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekClock (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkClockPlan) xKeep) (RegisterFramekClockMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekClockMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b31 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b31 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b31)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b31 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m (lit rrZero) (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramereadFaultMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b02 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramereadFault (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrreadFaultPlan) xKeep) (RegisterFramereadFaultMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramereadFaultMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b02 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b02 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b02)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b02 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m (lit rrZero) (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramekRootMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b03 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekRoot (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkRootPlan) xKeep) (RegisterFramekRootMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekRootMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b03 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b03 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b03)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b03 m (lit rrZero) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m (lit rrZero) (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramekSwitchMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b22 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekSwitch (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSwitchPlan) xDrop) (RegisterFramekSwitchMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekSwitchMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b22 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b22 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b22)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b22 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m di (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramekInvalidateMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b01 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekInvalidate (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkInvalidatePlan) xDrop) (RegisterFramekInvalidateMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekInvalidateMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b01 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b01 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b01)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b01 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m di (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramekSaveFPMask (W M : Type1) (e : XEnv W M XTest) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameSave W M e emit ok keep ->
+      RegisterFrameArea W M e ok di ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekSaveFP (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSaveFPPlan) xDrop) (RegisterFramekSaveFPMask W M e emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekSaveFPMask W M e emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b07 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b07 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (save : RegisterFrameSave W M e emit ok keep)
+        (area : RegisterFrameArea W M e ok di)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b07 m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (save stores m di (lit rrZero) (lit rrZero) hm area)))
+
+def RegisterFramekLoadFPMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b0f ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekLoadFP (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkLoadFPPlan) xDrop) (RegisterFramekLoadFPMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekLoadFPMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b0f m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b0f m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b0f)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b0f m di (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (first m di (lit rrZero) (lit rrZero) hm)))
+
+def RegisterFramekFlushMask (W M : Type1) (emit : XByte -> M -> W -> W -> W -> M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (P : Prop), (RegisterFrameEvent W M emit keep b03 ->
+      RegisterFrameEvent W M emit keep b22 ->
+      RegisterFrameEvent W M emit keep bc3 -> P) -> P
+
+theorem RegisterFramekFlush (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    RPlan W M e (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkFlushPlan) xDrop) (RegisterFramekFlushMask W M emit) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (stores : FStores W M e ok keep)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (hm : keep m)
+    (laws : RegisterFramekFlushMask W M emit ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    rDone (keep (emit bc3 (emit b22 (emit b03 m (lit rrZero) (lit rrZero) (lit rrZero)) (fetch b03 m (lit rrZero)) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+      (laws (keep (emit bc3 (emit b22 (emit b03 m (lit rrZero) (lit rrZero) (lit rrZero)) (fetch b03 m (lit rrZero)) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero)))
+        (fun (first : RegisterFrameEvent W M emit keep b03)
+        (reload : RegisterFrameEvent W M emit keep b22)
+        (ret : RegisterFrameEvent W M emit keep bc3) =>
+          ret (emit b22 (emit b03 m (lit rrZero) (lit rrZero) (lit rrZero)) (fetch b03 m (lit rrZero)) (lit rrZero) (lit rrZero)) sp (lit rrZero) (lit rrZero) (reload (emit b03 m (lit rrZero) (lit rrZero) (lit rrZero)) (fetch b03 m (lit rrZero)) (lit rrZero) (lit rrZero) (first m (lit rrZero) (lit rrZero) (lit rrZero) hm))))

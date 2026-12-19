@@ -1,0 +1,76 @@
+import FrameTable
+import FrameResult
+import RawIndex
+import GateLinked
+
+theorem rEffect (W M : Type1) (e : XEnv W M XTest) (p : KOp W M) (g : RMask W M)
+    (plan : RPlan W M e p g) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (law : FWriteLaw W M e byte inc) (m : M) (pc : W) (s : XState W M)
+    (guard : RGuard W M (fAway W inc win) (FKeep W M byte win m) g m pc s) :
+    KMFixed W M byte win m (kRun W M p s) :=
+  guard (fun (t : XState W M) => KMFixed W M byte win m (kRun W M p t))
+    (fun (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+        (h : g (fAway W inc win) (FKeep W M byte win m) m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+      let keep := FKeep W M byte win m;
+      let start := fun (q : W) (w : win q) (P : XByte -> Prop) (v : P (byte m q)) => v;
+      rAt W M keep (kRun W M p (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))
+        (plan (fAway W inc win) keep (fStores W M e byte inc win m law)
+          m bp sp pc ax di si dx cx r8 r9 cf zf start h))
+
+# Select a row and check its incoming permissions. There is no target
+# path, successor RAM, successful readback or post-state premise.
+def FVisit (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (s : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+    (i o : XStep) (p : KOp W M) : Prop :=
+  forall (P : W -> KOp W M -> Prop),
+    (forall (a : XTape) (x : XStep) (g : FMask) (h : rows a b i o x g)
+        (bits : FChoice W M e) (cut : FGuard W M e g (fAway W inc win) m (addr a) s),
+      P (addr a) (kPlain W M e n x)) ->
+    (forall (a : XTape) (d : KDecode W M) (g : RMask W M)
+        (h : kCombine W M raw (kEvents W M) a d e b i o p) (enabled : port m (addr a) n e d)
+        (test : r e p g) (cut : RGuard W M (fAway W inc win) (FKeep W M byte win m) g m (addr a) s),
+      P (addr a) p) -> P pc p
+
+theorem fLookup (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (s : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+    (i o : XStep) (p : KOp W M) (site : FVisit W M addr rows raw port r byte inc win s m pc b n e i o p) :
+    kLive W M addr (fForget rows) raw port m pc b n e i o p :=
+  site (fun (q : W) (y : KOp W M) => kLive W M addr (fForget rows) raw port m q b n e i o y)
+    (fun (a : XTape) (x : XStep) (g : FMask) (h : rows a b i o x g)
+        (bits : FChoice W M e) (cut : FGuard W M e g (fAway W inc win) m (addr a) s)
+        (P : W -> KOp W M -> Prop)
+        (plain : forall (z : XStep), xImage W addr (fForget rows) (addr a) b i o z ->
+          P (addr a) (kPlain W M e n z))
+        (spec : forall (u : XTape) (d : KDecode W M),
+          kCombine W M raw (kEvents W M) u d e b i o (kPlain W M e n x) ->
+          port m (addr u) n e d -> P (addr u) (kPlain W M e n x)) =>
+      plain x (fun (L : W -> Prop) (pick : forall (u : XTape), fForget rows u b i o x -> L (addr u)) =>
+        pick a (fun (Q : Prop) (choose : forall (f : FMask), rows a b i o x f -> Q) => choose g h)))
+    (fun (a : XTape) (d : KDecode W M) (g : RMask W M)
+        (h : kCombine W M raw (kEvents W M) a d e b i o p) (enabled : port m (addr a) n e d)
+        (test : r e p g) (cut : RGuard W M (fAway W inc win) (FKeep W M byte win m) g m (addr a) s)
+        (P : W -> KOp W M -> Prop)
+        (plain : forall (z : XStep), xImage W addr (fForget rows) (addr a) b i o z ->
+          P (addr a) (kPlain W M e n z))
+        (spec : forall (u : XTape) (cpu : KDecode W M),
+          kCombine W M raw (kEvents W M) u cpu e b i o p -> port m (addr u) n e cpu -> P (addr u) p) =>
+      spec a d h enabled)
+
+theorem fFixed (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (checked : FCertified rows) (devices : RChecked W M r)
+    (s : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+    (i o : XStep) (p : KOp W M) (law : FWriteLaw W M e byte inc)
+    (site : FVisit W M addr rows raw port r byte inc win s m pc b n e i o p) : KMFixed W M byte win m (kRun W M p s) :=
+  site (fun (q : W) (y : KOp W M) => KMFixed W M byte win m (kRun W M y s))
+    (fun (a : XTape) (x : XStep) (g : FMask) (h : rows a b i o x g)
+        (bits : FChoice W M e) (cut : FGuard W M e g (fAway W inc win) m (addr a) s) =>
+      checked a b i o x g h (KMFixed W M byte win m (kRun W M (kPlain W M e n x) s))
+        (fun (ready : XReady a b i o x) (plan : FPlan x g) =>
+          fEffect W M e x g plan byte inc win law bits m (addr a) n s cut))
+    (fun (a : XTape) (d : KDecode W M) (g : RMask W M)
+        (h : kCombine W M raw (kEvents W M) a d e b i o p) (enabled : port m (addr a) n e d)
+        (test : r e p g) (cut : RGuard W M (fAway W inc win) (FKeep W M byte win m) g m (addr a) s) =>
+      rEffect W M e p g (devices e p g test) byte inc win law m (addr a) s cut)
