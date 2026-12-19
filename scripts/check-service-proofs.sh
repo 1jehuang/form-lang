@@ -8,7 +8,7 @@ lean --run scripts/kernel/Imports.lean
 ./form --check FormLang/BootPortSetup.form >/dev/null
 ./form --check FormLang/ServicePilotPorts.form >/dev/null
 # Form ports of service-closure leaves (Lean originals stay until the audit is ported).
-for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService KServiceLedger KServiceSession; do ./form --check "FormLang/$root.form" >/dev/null; done
+for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService KServiceLedger KServiceSession KServiceAdmission; do ./form --check "FormLang/$root.form" >/dev/null; done
 # KServiceWire mutants: each copy must be rejected at the named declaration.
 wire_mutant() {
     local name=$1 decl=$2 expr=$3 mut=FormLang/ZzM4Wire$1Mut.form out
@@ -27,6 +27,13 @@ if cmp -s FormLang/KServiceSession.form "$sess_mut"; then rm -f -- "$sess_mut"; 
 if sess_out=$(./form --check "$sess_mut" 2>&1); then rm -f -- "$sess_mut"; echo "session mutant was accepted" >&2; exit 1; fi
 rm -f -- "$sess_mut"
 grep -q "declaration pg_bad failed" <<<"$sess_out" || { echo "session mutant rejected elsewhere: $sess_out" >&2; exit 1; }
+# KServiceAdmission mutant: reserve must spend a global slot.
+adm_mut=FormLang/ZzM4AdmMut.form
+sed 's/=> cr (pred (Cr_s c)) (fun/=> cr (Cr_s c) (fun/' FormLang/KServiceAdmission.form >"$adm_mut"
+if cmp -s FormLang/KServiceAdmission.form "$adm_mut"; then rm -f -- "$adm_mut"; echo "admission mutant did not apply" >&2; exit 1; fi
+if adm_out=$(./form --check "$adm_mut" 2>&1); then rm -f -- "$adm_mut"; echo "admission mutant was accepted" >&2; exit 1; fi
+rm -f -- "$adm_mut"
+grep -q "declaration acc_take failed" <<<"$adm_out" || { echo "admission mutant rejected elsewhere: $adm_out" >&2; exit 1; }
 python3 -B scripts/check-service-platform.py --self-test
 log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-proof.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
