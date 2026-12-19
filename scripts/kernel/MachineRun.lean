@@ -1,5 +1,6 @@
 import FormLang.Machine.BareCPU
 import FormLang.Machine.StackBound
+import FormLang.Machine.SourceClock
 
 /-! Executable regressions of the proved machines. Not a proof by testing. -/
 namespace FormLang.Machine.TestWorld
@@ -176,6 +177,63 @@ def bareRefuse (f : File) (arg : Word) : IO Unit := do
     | _ => throw <| IO.userError s!"unexpected bare exit at {j}"
   throw <| IO.userError "bare refusal timeout"
 
+/-- Two concrete continuations from a user delivery, not a claim that this
+    fixture is reachable from every boot. At each source boundary compare
+    live RIP, BP, SP and all port records, including silence between cuts. -/
+private def handler (f : File) (k : Kernel.Image) (timer : Bool) : IO Unit := do
+  let w := world 0
+  let tag := if timer then "IRQ32 tick limit, HLT 124" else "gettid 42 to user"
+  -- Seed one running task in the linked taskMap. Leave the budget at zero.
+  let some base := k.program.layout.globals.lookup "taskMap" | throw <| IO.userError "taskMap"
+  let tab := UInt64.ofNat base
+  let mut m := BootRAM.pushed f w.ram
+  for (p,v) in ([(tab,0x300000),(tab+8,0x300000),(0x300000,1),
+      (0x300008,42),(0x300010,0x300000)] : List (Word × Word)) do
+    m := writeLE m p v 8
+  let regs : TrapStart.GPR := fun r => if r == .rax then 186 else if r == .rcx then 0x2222222 else 7
+  let arrival := if timer then UserEntry.Arrival.vector ⟨32,by decide⟩ 0 0x2222222 0x202 0x731000 regs
+    else .syscall 0x731000 0x202 regs
+  let r : Session.Request := ⟨[],arrival,w.bank.fp,0⟩
+  let valid (u : TrapReturn.User) := u.regs .rax == 42 && u.regs .rbx == 7 &&
+    u.ip == 0x2222222 && u.regs .rcx == u.ip && u.regs .r11 == 0x202 &&
+    u.sp == 0x731000 && u.flags == 0x202 && u.cs == 35 && u.ss == 27
+  let body := "Form Kernel: tick limit\n".toUTF8.data.toList
+  let want : List RawConsole.Event := [.byte 32 32] ++
+    (body.flatMap fun c => [3,1,0,c].map RawConsole.serial) ++
+    [RawConsole.serial 4,RawConsole.serial 1,RawConsole.serial 0,RawConsole.serial 124,
+      .dword 0xf4 125]
+  let mut s := Session.resume k r m w.bank
+  let some init := Session.deliver f r m w.bank | throw <| IO.userError s!"{tag} delivery"
+  let mut t := init
+  let mut ticks := 0
+  let mut log := []
+  for j in [:600] do
+    let events ← bytes t.out.events
+    unless events == (← bytes s.out.events) do throw <| IO.userError s!"{tag} events {j}"
+    log := log ++ events
+    match s.out.next, t.out.next with
+    | .inside x, .inside (pc,c) =>
+      unless pc == x.pc && c.f.sp == x.frame.sp && c.f.bp == x.frame.bp do
+        throw <| IO.userError s!"{tag} control {j}"
+      let e := w.input ticks
+      unless Preflight.check f k s e do throw <| IO.userError s!"{tag} guard at {pc}"
+      let width := SourceClock.width k s
+      for i in [:width] do
+        let some u := BareCPU.step f (w.input ticks) t | throw <| IO.userError s!"{tag} step {ticks}"
+        if i+1 < width && !u.out.events.isEmpty then throw <| IO.userError s!"{tag} interior output"
+        t := u
+        ticks := ticks + 1
+      s := Session.advance k e s
+      continue
+    | .outside (.user a) _, .outside (.user b) _ =>
+      unless !timer && log.isEmpty && valid a && valid b do throw <| IO.userError s!"{tag} register return"
+    | .outside .halt _, .outside .halt _ =>
+      unless timer && log == want do throw <| IO.userError s!"{tag} halt trace"
+    | _, _ => throw <| IO.userError s!"{tag} exit mismatch"
+    IO.println s!"PASS: {tag} ({j} guarded statements, {ticks} bare steps)"
+    return
+  throw <| IO.userError s!"{tag} timeout"
+
 end FormLang.Machine.TestWorld
 
 open FormLang.Machine TestWorld
@@ -193,6 +251,8 @@ def main (args : List String) : IO Unit := do
   IO.println s!"PASS: stack start {b.entry k.start}, trap {b.entry k.trap}, charge 336"
   guardTests f
   deliveries f k
+  handler f k false
+  handler f k true
   refuse f k 0
   refuse f k 0xffffffff
   bareRefuse f 0

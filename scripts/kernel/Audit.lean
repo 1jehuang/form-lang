@@ -8,6 +8,9 @@ import FormLang.Architecture.ServiceResidentSwitchCount
 import FormLang.Architecture.ServiceResidentWipeBound
 import FormLang.Sys.KReadyProgressScan
 import FormLang.Sys.KResidentRate
+import FormLang.Machine.FullImage
+import FormLang.Machine.ExecProof
+import FormLang.Machine.NaturalTrace
 
 /-! Fail closed on any missing source import, stale module or unexpected
 axiom. Audit every declaration in the resident closure, including private
@@ -37,6 +40,12 @@ run_meta do
   for mod in env.header.moduleNames, data in env.header.moduleData do
     if families.any (fun (ns,stem) => mod.toString.startsWith (ns.toString ++ "." ++ stem)) then
       unless modules.contains mod do throwError m!"no resident source for loaded module {mod}"
+    -- NativeAudit inventories the entire machine tree, including the Linux
+    -- host and RV64 backends. Here include the linked supervisor and leaves.
+    if (`FormLang.Machine).isPrefixOf mod then
+      modules := modules.insert mod
+      sources := sources + 1
+    if modules.contains mod then
       for root in data.constNames do
         decls := decls + 1
         for ax in ← collectAxioms root do
@@ -44,3 +53,14 @@ run_meta do
             throwError m!"unexpected axiom {ax} in {root} from {mod}"
   unless decls > 0 do throwError "empty resident audit"
   logInfo m!"Resident: audited {decls} declarations across {sources} source modules"
+
+-- Prevent a new target-success or execution-trace premise at the gate.
+open FormLang.Machine in
+example {i f k} (ok : Kernel.admit i f = .ok k) (w : EndToEnd.World) (n : Nat) :
+    FullImage.Through f k w (Preflight.first f k (SourceClock.sampled f k w) n).index :=
+  ((FullImage.verified ok).bounded w n).2.2
+
+open FormLang.Machine in
+example {i f k} (ok : Kernel.admit i f = .ok k) (w : EndToEnd.World)
+    (safe : FullImage.Safe f k w) (n : Nat) : FullImage.Through f k w n :=
+  (FullImage.verified ok).running w safe n
