@@ -1,0 +1,46 @@
+import ObjectMachine
+import FetchView
+
+# Source tables are indexed by text offsets. Relocation into memory
+# supplies a load base, an increment, and a byte reader. The table is
+# unavailable to the physical transition.
+def OSheet : Type2 := XTape -> XTape -> OStep -> OStep -> OStep -> Prop
+def OState (W M R : Type1) : Type2 := OOut W M R XTest -> XTest
+def oState (W M R : Type1) (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) : OState W M R :=
+  fun (k : OOut W M R XTest) => k m r sp pc base fp u v cf zf
+def oFall (W M R : Type1) (n : W) (k : OOut W M R XTest) : OOut W M R XTest :=
+  fun (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) => k m r sp n base fp u v cf zf
+def oRun (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (n : W) (p : OStep) (s : OState W M R) : OState W M R :=
+  fun (k : OOut W M R XTest) => s (oFall W M R n (p W M R XTest e get put k))
+def oHead (W M R : Type1) (obs : M -> R -> W -> W -> W -> W -> XTest) : OOut W M R XTest :=
+  fun (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) => obs m r sp pc base fp
+def OLocated (W M R : Type1) (s : OState W M R) (m : M) (pc : W) : Prop :=
+  forall (k : M -> W -> XTest), XTestEq (s (oHead W M R
+    (fun (mem : M) (r : R) (sp at base fp : W) => k mem at))) (k m pc)
+def OLive (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (o : OStep) (s t : OState W M R) : Prop :=
+  forall (k : OOut W M R XTest), XTestEq (s k) (t (o W M R XTest e get put k))
+def OOutEq (W M R : Type1) (a b : OOut W M R XTest) : Prop :=
+  forall (P : OOut W M R XTest -> Prop), P a -> P b
+def OView (o : OStep) : Prop := forall (W M R : Type1) (e : XEnv W M XTest)
+    (get : OGet W R) (put : OPut W R) (k : M -> R -> W -> W -> W -> W -> XTest),
+  OOutEq W M R (o W M R XTest e get put (oHead W M R k)) (oHead W M R k)
+def OFeeds (o i : OStep) : Prop := forall (W M R : Type1) (e : XEnv W M XTest)
+    (get : OGet W R) (put : OPut W R) (n : W) (k : OOut W M R XTest),
+  OOutEq W M R (o W M R XTest e get put (oFall W M R n (i W M R XTest e get put k)))
+    (oFall W M R n (i W M R XTest e get put k))
+
+theorem oVisible : OView oId := fun (W M R : Type1) (e : XEnv W M XTest)
+    (get : OGet W R) (put : OPut W R) (k : M -> R -> W -> W -> W -> W -> XTest)
+    (P : OOut W M R XTest -> Prop) (h : P (oHead W M R k)) => h
+theorem oBodyView : OView oDrop := oVisible
+theorem oRegView : OView ogHide := oVisible
+theorem oSlotView : OView orKeep := oVisible
+theorem oFresh (i : OStep) : OFeeds oId i := fun (W M R : Type1) (e : XEnv W M XTest)
+    (get : OGet W R) (put : OPut W R) (n : W) (k : OOut W M R XTest)
+    (P : OOut W M R XTest -> Prop) (h : P (oFall W M R n (i W M R XTest e get put k))) => h
+theorem oBodyFeed : OFeeds oDrop oDrop := oFresh oDrop
+
+def OChecked (mode : XByte) (l : OSheet) : Prop := forall (at b : XTape) (i o p : OStep),
+  l at b i o p -> XPairP (OBound (OCpu mode) b i o p) (OView o)

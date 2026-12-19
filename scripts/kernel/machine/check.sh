@@ -16,6 +16,23 @@ cp "$q"/*.form "$work/"
 # The ordered roots must be the ones checked by this build, not a list
 # supplied by the candidate or inferred from its exported symbols.
 case $kind in
+  object)
+    [[ $# == 5 && -f $1 && -f $2 && $3 =~ ^[A-Za-z_][A-Za-z_0-9]*$ ]]
+    [[ $4 =~ ^([0-9]+|0x[0-9A-Fa-f]+)$ && $5 =~ ^(void|[0-9]+(,[0-9]+)?)$ ]]
+    od -An -tu1 -v -- "$1" > "$work/wire"
+    od -An -tu1 -v -- "$2" > "$work/elf"
+    awk -v symbol="$3" -v arena="$4" -v returns="$5" \
+      -f "$q/QuoteNumbers.awk" -f "$q/ObjectHomes.awk" -f "$q/ObjectFile.awk" \
+      -f "$q/ObjectQuote.awk" "$work/wire" "$work/elf" > "$work/Leaf.form"
+    if ! "$form" --check "$work/Leaf.form" > "$work/leaf.log" 2>&1 ||
+       ! grep -Fxq 'checked objectLinked by term' "$work/leaf.log"; then
+      echo 'machine proof rejected: scalar object' >&2
+      tail -5 "$work/leaf.log" >&2
+      exit 1
+    fi
+    echo "Form: checked scalar object $3, $(($(wc -c < "$1") / 32)) rows"
+    exit 0
+    ;;
   kernel)
     [[ $# == 1 ]]
     kernel=1

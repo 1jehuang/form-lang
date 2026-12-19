@@ -1,0 +1,131 @@
+import ObjectView
+
+theorem oLocated (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (l : OStep) (s t : OState W M R) (m : M) (pc : W) (view : OView l)
+    (live : OLive W M R e get put l s t) (here : OLocated W M R s m pc) : OLocated W M R t m pc :=
+  fun (k : M -> W -> XTest) =>
+    view W M R e get put (fun (a : M) (r : R) (sp x base fp : W) => k a x)
+      (fun (z : OOut W M R XTest) => XTestEq (t z) (k m pc))
+      (live (oHead W M R (fun (a : M) (r : R) (sp x base fp : W) => k a x))
+        (fun (y : XTest) => XTestEq y (k m pc)) (here k))
+
+theorem oErase (l i p : OStep) (f : OFeeds l i) (r : OReads i p) : OFeeds l p :=
+  r (fun (a : OStep) => OFeeds l a -> OFeeds l p)
+    (fun (h : OFeeds l p) => h)
+    (fun (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+      (n : W) (k : OOut W M R XTest) => f W M R e get put n (p W M R XTest e get put k))
+
+theorem oMoved (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (l i o u : OStep) (s t : OState W M R) (n : W) (live : OLive W M R e get put l s t)
+    (f : OFeeds l i) (r : OReads i (oThen u o)) : OLive W M R e get put o
+      (oRun W M R e get put n (oThen u o) s) (oRun W M R e get put n u t) :=
+  fun (k : OOut W M R XTest) => oErase l i (oThen u o) f r W M R e get put n k
+    (fun (z : OOut W M R XTest) => XTestEq (oRun W M R e get put n (oThen u o) s k) (t z))
+    (live (oFall W M R n (oThen u o W M R XTest e get put k)))
+
+def OMatched (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R) (n : W) (s t : OState W M R) (mode : XByte) (b : XTape) (o p : OStep) : Prop :=
+  forall (Q : Prop), (forall (a : OStep), OCpu mode b a ->
+    OLive W M R e get put o (oRun W M R e get put n p s) (oRun W M R e get put n a t) -> Q) -> Q
+
+theorem oMatched (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R) (n : W) (s t : OState W M R) (mode : XByte) (b : XTape) (prev i o p : OStep)
+    (live : OLive W M R e get put prev s t) (feed : OFeeds prev i) (row : OBound (OCpu mode) b i o p) :
+    OMatched W M R e get put n s t mode b o p :=
+  row (OMatched W M R e get put n s t mode b o p)
+    (fun (correct : OCorrect (OCpu mode) b o p) (read : OReads i p) =>
+      correct (fun (g : OStep) => OReads i g -> OMatched W M R e get put n s t mode b o g)
+        (fun (a : OStep) (cpu : OCpu mode b a) (r : OReads i (oThen a o)) (Q : Prop)
+            (use : forall (u : OStep), OCpu mode b u ->
+              OLive W M R e get put o (oRun W M R e get put n (oThen a o) s) (oRun W M R e get put n u t) -> Q) =>
+          use a cpu (oMoved W M R e get put prev i o a s t n live feed r)) read)
+
+def OPath (W M R : Type1) : Type2 := OState W M R -> OState W M R -> XVisits W -> Prop
+def OStopRun (W M R : Type1) (r : OPath W M R) : Prop := forall (s : OState W M R), r s s (xDone W)
+def ONext (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) (r : OPath W M R) : Prop :=
+  forall (s : OState W M R) (t : OState W M R) (m : M) (pc : W) (b : XTape) (a : OStep) (rest : XVisits W)
+    (here : OLocated W M R s m pc)
+    (load : XLoaded W M byte inc m pc b) (cpu : OCpu mode b a),
+    r (oRun W M R e get put (xEnd W inc pc b) a s) t rest -> r s t (xVisit W pc b (xEnd W inc pc b) rest)
+def OPhysical (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) : OPath W M R :=
+  fun (s : OState W M R) (t : OState W M R) (h : XVisits W) =>
+    forall (r : OPath W M R) (base : OStopRun W M R r) (next : ONext W M R e get put byte inc mode r), r s t h
+
+theorem oPhysicalDone (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) : OStopRun W M R (OPhysical W M R e get put byte inc mode) :=
+  fun (s : OState W M R) (r : OPath W M R) (base : OStopRun W M R r) (next : ONext W M R e get put byte inc mode r) => base s
+
+theorem oPhysicalStep (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) : ONext W M R e get put byte inc mode (OPhysical W M R e get put byte inc mode) :=
+  fun (s : OState W M R) (t : OState W M R) (m : M) (pc : W) (b : XTape) (a : OStep) (rest : XVisits W)
+    (here : OLocated W M R s m pc)
+    (load : XLoaded W M byte inc m pc b) (cpu : OCpu mode b a)
+    (tail : OPhysical W M R e get put byte inc mode (oRun W M R e get put (xEnd W inc pc b) a s) t rest)
+    (r : OPath W M R) (base : OStopRun W M R r) (next : ONext W M R e get put byte inc mode r) =>
+    next s t m pc b a rest here load cpu (tail r base next)
+
+def OSPath (W M R : Type1) : Type2 := OStep -> OState W M R -> OStep -> OState W M R -> XVisits W -> Prop
+def OSeed (W M R : Type1) (r : OSPath W M R) : Prop := forall (prev : OStep) (s : OState W M R), r prev s prev s (xDone W)
+def OAdvance (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (sheet : OSheet) (r : OSPath W M R) : Prop :=
+  forall (prev : OStep) (s : OState W M R) (out : OStep) (t : OState W M R) (m : M) (at b : XTape) (i o p : OStep) (rest : XVisits W)
+    (here : OLocated W M R s m (loc at))
+    (load : XLoaded W M byte inc m (loc at) b) (site : sheet at b i o p) (feed : OFeeds prev i),
+    r o (oRun W M R e get put (xEnd W inc (loc at) b) p s) out t rest -> r prev s out t (xVisit W (loc at) b (xEnd W inc (loc at) b) rest)
+def OSource (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (sheet : OSheet) : OSPath W M R :=
+  fun (prev : OStep) (s : OState W M R) (out : OStep) (t : OState W M R) (h : XVisits W) =>
+    forall (r : OSPath W M R) (base : OSeed W M R r) (next : OAdvance W M R e get put byte inc loc sheet r), r prev s out t h
+
+theorem oSourceDone (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (sheet : OSheet) : OSeed W M R (OSource W M R e get put byte inc loc sheet) :=
+  fun (prev : OStep) (s : OState W M R) (r : OSPath W M R) (base : OSeed W M R r) (next : OAdvance W M R e get put byte inc loc sheet r) => base prev s
+
+theorem oSourceStep (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (sheet : OSheet) : OAdvance W M R e get put byte inc loc sheet (OSource W M R e get put byte inc loc sheet) :=
+  fun (prev : OStep) (s : OState W M R) (out : OStep) (t : OState W M R) (m : M) (at b : XTape) (i o p : OStep) (rest : XVisits W)
+    (here : OLocated W M R s m (loc at))
+    (load : XLoaded W M byte inc m (loc at) b) (site : sheet at b i o p) (feed : OFeeds prev i)
+    (tail : OSource W M R e get put byte inc loc sheet o (oRun W M R e get put (xEnd W inc (loc at) b) p s) out t rest)
+    (r : OSPath W M R) (base : OSeed W M R r) (next : OAdvance W M R e get put byte inc loc sheet r) =>
+    next prev s out t m at b i o p rest here load site feed (tail r base next)
+
+def OResult (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) (s : OState W M R) (out : OStep) (t : OState W M R) (h : XVisits W) : Prop :=
+  forall (Q : Prop), (forall (u : OState W M R), OPhysical W M R e get put byte inc mode s u h -> OView out -> OLive W M R e get put out t u -> Q) -> Q
+
+def OTransfer (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) : OSPath W M R :=
+  fun (prev : OStep) (s : OState W M R) (out : OStep) (t : OState W M R) (h : XVisits W) =>
+    forall (v : OState W M R), OView prev -> OLive W M R e get put prev s v -> OResult W M R e get put byte inc mode v out t h
+
+theorem oRefine (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) (loc : XTape -> W) (sheet : OSheet) (checked : OChecked mode sheet)
+    (prev : OStep) (s : OState W M R) (out : OStep) (t : OState W M R) (h : XVisits W)
+    (src : OSource W M R e get put byte inc loc sheet prev s out t h) : OTransfer W M R e get put byte inc mode prev s out t h :=
+  src (OTransfer W M R e get put byte inc mode)
+    (fun (l : OStep) (a v : OState W M R) (view : OView l) (live : OLive W M R e get put l a v) (Q : Prop)
+        (use : forall (u : OState W M R), OPhysical W M R e get put byte inc mode v u (xDone W) -> OView l -> OLive W M R e get put l a u -> Q) =>
+      use v (oPhysicalDone W M R e get put byte inc mode v) view live)
+    (fun (l : OStep) (a : OState W M R) (last : OStep) (z : OState W M R) (m : M) (at b : XTape)
+        (i o p : OStep) (rest : XVisits W) (here : OLocated W M R a m (loc at))
+        (load : XLoaded W M byte inc m (loc at) b) (site : sheet at b i o p) (feed : OFeeds l i)
+        (ih : OTransfer W M R e get put byte inc mode o (oRun W M R e get put (xEnd W inc (loc at) b) p a) last z rest)
+        (v : OState W M R) (view : OView l) (live : OLive W M R e get put l a v) (Q : Prop)
+        (use : forall (u : OState W M R), OPhysical W M R e get put byte inc mode v u (xVisit W (loc at) b (xEnd W inc (loc at) b) rest) ->
+          OView last -> OLive W M R e get put last z u -> Q) =>
+      checked at b i o p site Q (fun (row : OBound (OCpu mode) b i o p) (visible : OView o) =>
+        oMatched W M R e get put (xEnd W inc (loc at) b) a v mode b l i o p live feed row Q
+          (fun (ins : OStep) (cpu : OCpu mode b ins)
+              (step : OLive W M R e get put o (oRun W M R e get put (xEnd W inc (loc at) b) p a) (oRun W M R e get put (xEnd W inc (loc at) b) ins v)) =>
+            ih (oRun W M R e get put (xEnd W inc (loc at) b) ins v) visible step Q
+              (fun (u : OState W M R) (tail : OPhysical W M R e get put byte inc mode (oRun W M R e get put (xEnd W inc (loc at) b) ins v) u rest) =>
+                use u (oPhysicalStep W M R e get put byte inc mode v u m (loc at) b ins rest
+                  (oLocated W M R e get put l a v m (loc at) view live here) load cpu tail)))))
+
+theorem oExecute (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) (loc : XTape -> W) (sheet : OSheet) (checked : OChecked mode sheet)
+    (s : OState W M R) (out : OStep) (t : OState W M R) (h : XVisits W)
+    (src : OSource W M R e get put byte inc loc sheet oId s out t h) : OResult W M R e get put byte inc mode s out t h :=
+  oRefine W M R e get put byte inc mode loc sheet checked oId s out t h src s oVisible
+    (fun (k : OOut W M R XTest) (P : XTest -> Prop) (a : P (s k)) => a)

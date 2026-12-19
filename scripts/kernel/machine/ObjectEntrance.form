@@ -1,0 +1,186 @@
+import ObjectEffect
+
+def oDown (W M T : Type1) (e : XEnv W M T) (sp : W) : W :=
+  xAlu W M T e b02 sp (xLit W M T e (xS8 b08))
+def oUp (W M T : Type1) (e : XEnv W M T) (sp : W) : W :=
+  xAlu W M T e b01 sp (xLit W M T e (xS8 b08))
+
+def oeXor : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (xLit W M T e xZero) v xFalse xTrue
+
+def oeLea : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base (xAlu W M T e b01 sp (xLit W M T e (xS8 b68))) u v cf zf
+
+def oeMov (n : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc (xLit W M T e n) fp u v cf zf
+
+def OeSrc : Type2 := forall (W R : Type1), OGet W R -> R -> W -> W -> W -> W
+def oePush (src : OeSrc) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let a := oDown W M T e sp;
+  k (xWr W M T e b08 m a (src W R get r base u v)) r a pc base fp u v cf zf
+
+# Interpret the same opcode sequence as bytes or as machine operations.
+def oeP53 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b03 r)
+def oeP55 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b05 r)
+def oeP4154 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b0c r)
+def oeP4155 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => v)
+def oeP4156 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => u)
+def oeP4157 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => base)
+def oeP50 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => u)
+def oeP4151 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b09 r)
+def oeP4150 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b08 r)
+def oeP51 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => v)
+def oeP52 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b02 r)
+def oeP56 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b06 r)
+def oeP57 : OStep := oePush (fun (W R : Type1) (get : OGet W R) (r : R) (base u v : W) => get b07 r)
+
+def oeDirectCode (n : XTape) (A : Type2) (op : XTape -> OStep -> A) (cat : A -> A -> A) : A :=
+  cat (op (x1 b53) oeP53)
+  (cat (op (x1 b55) oeP55)
+  (cat (op (x2 b41 b54) oeP4154)
+  (cat (op (x2 b41 b55) oeP4155)
+  (cat (op (x2 b41 b56) oeP4156)
+  (cat (op (x2 b41 b57) oeP4157) (
+  op (xJoin (x2 b49 bbf) n) (oeMov n)))))))
+def oeDirectBytes (n : XTape) : XTape := oeDirectCode n XTape (fun (b : XTape) (s : OStep) => b) xJoin
+def oeDirectRun (n : XTape) : OStep := oeDirectCode n OStep (fun (b : XTape) (s : OStep) => s) oThen
+def ODEnter (b : XTape) (s : OStep) : Prop := forall (P : ODecode),
+  (forall (n : XTape), OWord n -> P (oeDirectBytes n) (oeDirectRun n)) -> P b s
+
+def oeDirectPlan (n : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  let down := oDown W M T e;
+  let store := xWr W M T e b08;
+  let s1 := down sp;
+  let m1 := store m s1 (get b03 r);
+  let s2 := down s1;
+  let m2 := store m1 s2 (get b05 r);
+  let s3 := down s2;
+  let m3 := store m2 s3 (get b0c r);
+  let s4 := down s3;
+  let m4 := store m3 s4 (v);
+  let s5 := down s4;
+  let m5 := store m4 s5 (u);
+  let s6 := down s5;
+  let m6 := store m5 s6 (base);
+  k m6 r s6 pc (xLit W M T e n) fp z z xFalse xFalse
+
+theorem oeDirect (n : XTape) (hn : OWord n) : OBound ODEnter (oeDirectBytes n) oId oDrop (oeDirectPlan n) :=
+  oSeal ODEnter (oeDirectBytes n) oId oDrop (oeDirectPlan n)
+    (oExact ODEnter (oeDirectBytes n) oDrop (oeDirectRun n)
+      (fun (P : ODecode) (h : forall (v : XTape), OWord v -> P (oeDirectBytes v) (oeDirectRun v)) => h n hn))
+    (oReads (oeDirectPlan n))
+
+def oeSpillCode (n : XTape) (A : Type2) (op : XTape -> OStep -> A) (cat : A -> A -> A) : A :=
+  cat (op (x2 b31 bc0) oeXor)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x1 b50) oeP50)
+  (cat (op (x2 b41 b51) oeP4151)
+  (cat (op (x2 b41 b50) oeP4150)
+  (cat (op (x1 b51) oeP51)
+  (cat (op (x1 b52) oeP52)
+  (cat (op (x1 b56) oeP56)
+  (cat (op (x1 b57) oeP57)
+  (cat (op (x5 b4c b8d b5c b24 b68) oeLea) (
+  op (xJoin (x2 b49 bba) n) (oeMov n))))))))))))))))))))))))))))))
+def oeSpillBytes (n : XTape) : XTape := oeSpillCode n XTape (fun (b : XTape) (s : OStep) => b) xJoin
+def oeSpillRun (n : XTape) : OStep := oeSpillCode n OStep (fun (b : XTape) (s : OStep) => s) oThen
+def OSEnter (b : XTape) (s : OStep) : Prop := forall (P : ODecode),
+  (forall (n : XTape), OWord n -> P (oeSpillBytes n) (oeSpillRun n)) -> P b s
+
+def oeSpillPlan (n : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  let down := oDown W M T e;
+  let store := xWr W M T e b08;
+  let s1 := down sp;
+  let m1 := store m s1 (z);
+  let s2 := down s1;
+  let m2 := store m1 s2 (z);
+  let s3 := down s2;
+  let m3 := store m2 s3 (z);
+  let s4 := down s3;
+  let m4 := store m3 s4 (z);
+  let s5 := down s4;
+  let m5 := store m4 s5 (z);
+  let s6 := down s5;
+  let m6 := store m5 s6 (z);
+  let s7 := down s6;
+  let m7 := store m6 s7 (z);
+  let s8 := down s7;
+  let m8 := store m7 s8 (z);
+  let s9 := down s8;
+  let m9 := store m8 s9 (z);
+  let s10 := down s9;
+  let m10 := store m9 s10 (z);
+  let s11 := down s10;
+  let m11 := store m10 s11 (z);
+  let s12 := down s11;
+  let m12 := store m11 s12 (z);
+  let s13 := down s12;
+  let m13 := store m12 s13 (z);
+  let s14 := down s13;
+  let m14 := store m13 s14 (z);
+  let s15 := down s14;
+  let m15 := store m14 s15 (z);
+  let s16 := down s15;
+  let m16 := store m15 s16 (z);
+  let s17 := down s16;
+  let m17 := store m16 s17 (z);
+  let s18 := down s17;
+  let m18 := store m17 s18 (z);
+  let s19 := down s18;
+  let m19 := store m18 s19 (z);
+  let s20 := down s19;
+  let m20 := store m19 s20 (z);
+  let s21 := down s20;
+  let m21 := store m20 s21 (z);
+  let s22 := down s21;
+  let m22 := store m21 s22 (get b09 r);
+  let s23 := down s22;
+  let m23 := store m22 s23 (get b08 r);
+  let s24 := down s23;
+  let m24 := store m23 s24 (v);
+  let s25 := down s24;
+  let m25 := store m24 s25 (get b02 r);
+  let s26 := down s25;
+  let m26 := store m25 s26 (get b06 r);
+  let s27 := down s26;
+  let m27 := store m26 s27 (get b07 r);
+  k m27 r s27 pc (xLit W M T e n) (xAlu W M T e b01 s27 (xLit W M T e (xS8 b68))) z z xFalse xFalse
+
+theorem oeSpill (n : XTape) (hn : OWord n) : OBound OSEnter (oeSpillBytes n) oId oDrop (oeSpillPlan n) :=
+  oSeal OSEnter (oeSpillBytes n) oId oDrop (oeSpillPlan n)
+    (oExact OSEnter (oeSpillBytes n) oDrop (oeSpillRun n)
+      (fun (P : ODecode) (h : forall (v : XTape), OWord v -> P (oeSpillBytes v) (oeSpillRun v)) => h n hn))
+    (oReads (oeSpillPlan n))

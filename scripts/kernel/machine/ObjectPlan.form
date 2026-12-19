@@ -1,0 +1,61 @@
+import ObjectEffect
+
+# Scalar Form ISA on allocated homes. Read every operand from the old
+# state. A logical word address scales by eight; a subword address does
+# not. Even the spill slots are the actual eight-byte RAM locations.
+def OVal : Type2 := forall (W M R T : Type1), XEnv W M T -> OGet W R -> M -> R -> W -> W
+def ODest : Type2 := forall (W M R T : Type1), XEnv W M T -> OGet W R -> OPut W R ->
+  OOut W M R T -> M -> R -> W -> W -> W -> W -> W -> T
+def oReg (a : XByte) : OVal := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R)
+    (m : M) (r : R) (fp : W) =>
+  get a r
+def oToReg (a : XByte) : ODest := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R)
+    (k : OOut W M R T) (m : M) (r : R) (sp pc base fp value : W) =>
+  let z := xLit W M T e xZero;
+  k m (put a r value) sp pc base fp z z xFalse xFalse
+def oSlot (d : XByte) : OVal := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R)
+    (m : M) (r : R) (fp : W) =>
+  xRd W M T e b08 m (xAlu W M T e b01 fp (xLit W M T e (xS8 d)))
+def oToSlot (d : XByte) : ODest := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R)
+    (k : OOut W M R T) (m : M) (r : R) (sp pc base fp value : W) =>
+  let z := xLit W M T e xZero;
+  k (xWr W M T e b08 m (xAlu W M T e b01 fp (xLit W M T e (xS8 d))) value)
+    r sp pc base fp z z xFalse xFalse
+
+def oConst (a : ODest) (n : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  a W M R T e get put k m r sp pc base fp (xLit W M T e n)
+def oAdd (a : ODest) (b c : OVal) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  a W M R T e get put k m r sp pc base fp
+    (xAlu W M T e b01 (b W M R T e get m r fp) (c W M R T e get m r fp))
+def oSub (a : ODest) (b c : OVal) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let x := b W M R T e get m r fp;
+  let y := c W M R T e get m r fp;
+  a W M R T e get put k m r sp pc base fp
+    (xLt W M T e x y W (xLit W M T e xZero) (xAlu W M T e b02 x y))
+
+def OScale : Type2 := forall (W M T : Type1), XEnv W M T -> W -> W
+def oOne : OScale := fun (W M T : Type1) (e : XEnv W M T) (x : W) => x
+def oEight : OScale := fun (W M T : Type1) (e : XEnv W M T) (x : W) =>
+  xAlu W M T e b03 x (xLit W M T e (xS8 b08))
+def oLoad (wide : XByte) (scale : OScale) (a : ODest) (b : OVal) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let addr := xAlu W M T e b01 base (scale W M T e (b W M R T e get m r fp));
+  a W M R T e get put k m r sp pc base fp (xRd W M T e wide m addr)
+def oStore (wide : XByte) (scale : OScale) (a b : OVal) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let addr := xAlu W M T e b01 base (scale W M T e (a W M R T e get m r fp));
+  let z := xLit W M T e xZero;
+  k (xWr W M T e wide m addr (b W M R T e get m r fp)) r sp pc base fp z z xFalse xFalse
+
+def oJump (off : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  k m r sp (xAlu W M T e b01 pc (xLit W M T e off)) base fp z z xFalse xFalse
+def oBranch (a : OVal) (off : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  let test := xEq W M T e (a W M R T e get m r fp) z;
+  k m r sp (test W (xAlu W M T e b01 pc (xLit W M T e off)) pc) base fp z z xFalse xFalse

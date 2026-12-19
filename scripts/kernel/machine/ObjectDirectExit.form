@@ -1,0 +1,109 @@
+import ObjectEffect
+import ObjectFields
+
+def ogHide : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp u v xFalse xFalse
+
+def ogMov (a d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m (put d r (get a r)) sp pc base fp u v cf zf
+
+def ogPop15 : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let w := xRd W M T e b08 m sp;
+  let next := xAlu W M T e b01 sp (xLit W M T e (xS8 b08));
+  k m r next pc w fp u v cf zf
+
+def ogPop14 : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let w := xRd W M T e b08 m sp;
+  let next := xAlu W M T e b01 sp (xLit W M T e (xS8 b08));
+  k m r next pc base fp w v cf zf
+
+def ogPop13 : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let w := xRd W M T e b08 m sp;
+  let next := xAlu W M T e b01 sp (xLit W M T e (xS8 b08));
+  k m r next pc base fp u w cf zf
+
+def ogPop (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let w := xRd W M T e b08 m sp;
+  let next := xAlu W M T e b01 sp (xLit W M T e (xS8 b08));
+  k m (put d r w) next pc base fp u v cf zf
+
+def ogRet : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let w := xRd W M T e b08 m sp;
+  let next := xAlu W M T e b01 sp (xLit W M T e (xS8 b08));
+  k m r next w base fp u v cf zf
+
+def ogRestore : OStep := oThen ogPop15 (oThen ogPop14 (oThen ogPop13
+  (oThen (ogPop b0c) (oThen (ogPop b05) (oThen (ogPop b03) ogRet)))))
+def ogBytes0 : XTape := xJoin (x8 b41 b5f b41 b5e b41 b5d b41 b5c) (x3 b5d b5b bc3)
+def ogMoveBytes (a d : XByte) : XTape := x3 (oRex b08 a b00 d) b89 (oMod bc0 a d)
+def ogBytes1 (a : XByte) : XTape := xJoin (ogMoveBytes a b00) ogBytes0
+def ogBytes2 (a b : XByte) : XTape := xJoin (ogMoveBytes a b00) (xJoin (ogMoveBytes b b02) ogBytes0)
+
+inductive ODReturn : XTape -> OStep -> Prop where
+  | ogDecode0 : ODReturn (ogBytes0) ogRestore
+  | ogDecode1 (a : XByte) (ha : OReg a) : ODReturn (ogBytes1 a) (oThen (ogMov a b00) ogRestore)
+  | ogDecode2 (a b : XByte) (ha : OReg a) (hb : OReg b) : ODReturn (ogBytes2 a b) (oThen (ogMov a b00) (oThen (ogMov b b02) ogRestore))
+
+# Saved words in ascending stack order, then the caller PC.
+def ogPlan0 : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let inc := xAlu W M T e b01;
+  let stride := xLit W M T e (xS8 b08);
+  let rd := xRd W M T e b08 m;
+  let s0 := sp;
+  let s1 := inc s0 stride;
+  let s2 := inc s1 stride;
+  let s3 := inc s2 stride;
+  let s4 := inc s3 stride;
+  let s5 := inc s4 stride;
+  let s6 := inc s5 stride;
+  let s7 := inc s6 stride;
+  let bank := put b03 (put b05 (put b0c r (rd s3)) (rd s4)) (rd s5);
+  k m bank s7 (rd s6) (rd s0) fp (rd s1) (rd s2) xFalse xFalse
+
+def ogPlan1 (a : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  ogPlan0 W M R T e get put k m (put b00 r (get a r)) sp pc base fp u v cf zf
+
+def ogPlan2 (a b : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let first := put b00 r (get a r);
+  ogPlan0 W M R T e get put k m (put b02 first (get b first)) sp pc base fp u v cf zf
+
+theorem ogReturn0 : OBound ODReturn (ogBytes0) oDrop ogHide (ogPlan0) :=
+  oSeal ODReturn (ogBytes0) oDrop ogHide (ogPlan0)
+    (oExact ODReturn (ogBytes0) ogHide ogRestore (ODReturn_ogDecode0))
+    (fun (P : OStep -> Prop) (h : P (ogPlan0)) => h)
+
+theorem ogReturn1 (a : XByte) (ha : OReg a) : OBound ODReturn (ogBytes1 a) oDrop ogHide (ogPlan1 a) :=
+  oSeal ODReturn (ogBytes1 a) oDrop ogHide (ogPlan1 a)
+    (oExact ODReturn (ogBytes1 a) ogHide (oThen (ogMov a b00) ogRestore) (ODReturn_ogDecode1 a ha))
+    (fun (P : OStep -> Prop) (h : P (ogPlan1 a)) => h)
+
+theorem ogReturn2 (a b : XByte) (ha : OReg a) (hb : OReg b) : OBound ODReturn (ogBytes2 a b) oDrop ogHide (ogPlan2 a b) :=
+  oSeal ODReturn (ogBytes2 a b) oDrop ogHide (ogPlan2 a b)
+    (oExact ODReturn (ogBytes2 a b) ogHide (oThen (ogMov a b00) (oThen (ogMov b b02) ogRestore)) (ODReturn_ogDecode2 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (ogPlan2 a b)) => h)
+
+theorem ogHideOnly (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit)
+    (P : T -> Prop) (h : P (k m r sp pc base fp u v xFalse xFalse)) :
+    P (ogHide W M R T e get put k m r sp pc base fp u v cf zf) := h

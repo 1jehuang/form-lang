@@ -1,0 +1,54 @@
+import ObjectPlan
+import ObjectFields
+
+# The PC here is the end of the complete row; Jcc is the last
+# instruction. The test ANDs a register with itself, or compares an
+# eight-byte slot with immediate zero. Only ZF reaches the Jcc.
+def ocTest (r0 : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp u v xFalse (xEq W M T e (get r0 r) (xLit W M T e xZero))
+def ocCmp (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let addr := xAlu W M T e b01 fp (xLit W M T e (xS8 d));
+  k m r sp pc base fp u v xFalse (xEq W M T e (xRd W M T e b08 m addr) (xLit W M T e xZero))
+def ocJz (a b c d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let target := xAlu W M T e b01 pc (xLit W M T e (xS32 a b c d));
+  k m r sp (zf W target pc) base fp u v cf zf
+def ocJmp (a b c d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp (xAlu W M T e b01 pc (xLit W M T e (xS32 a b c d))) base fp u v cf zf
+
+# MFENCE leaves the sequential state alone. This is not a memory-model
+# theorem for racing threads or asynchronous DMA.
+inductive OFlow : XTape -> OStep -> Prop where
+  | mfence : OFlow (x3 b0f bae bf0) oId
+  | jump (a b c d : XByte) : OFlow (x5 be9 a b c d) (ocJmp a b c d)
+def ocDirect (t a b c d : XByte) : XTape :=
+  x9 (oRex b08 t b00 t) b85 (oMod bc0 t t) b0f b84 a b c d
+def ocStack (s a b c d : XByte) : XTape :=
+  xJoin (x5 b49 b83 b7b s b00) (x6 b0f b84 a b c d)
+inductive ODTest : XTape -> OStep -> Prop where
+  | branch (t a b c d : XByte) (h : OReg t) :
+      ODTest (ocDirect t a b c d) (oThen (ocTest t) (ocJz a b c d))
+inductive OSTest : XTape -> OStep -> Prop where
+  | branch (t a b c d : XByte) : OSTest (ocStack t a b c d) (oThen (ocCmp t) (ocJz a b c d))
+
+theorem ocFence : OBound OFlow (x3 b0f bae bf0) oDrop oDrop oDrop :=
+  oSeal OFlow (x3 b0f bae bf0) oDrop oDrop oDrop
+    (oExact OFlow (x3 b0f bae bf0) oDrop oId OFlow_mfence)
+    (fun (P : OStep -> Prop) (h : P oDrop) => h)
+theorem ocJump (a b c d : XByte) : OBound OFlow (x5 be9 a b c d) oDrop oDrop (oJump (xS32 a b c d)) :=
+  oSeal OFlow (x5 be9 a b c d) oDrop oDrop (oJump (xS32 a b c d))
+    (oExact OFlow (x5 be9 a b c d) oDrop (ocJmp a b c d) (OFlow_jump a b c d))
+    (fun (P : OStep -> Prop) (h : P (oJump (xS32 a b c d))) => h)
+theorem ocReg (t a b c d : XByte) (ht : OReg t) :
+    OBound ODTest (ocDirect t a b c d) oDrop oDrop (oBranch (oReg t) (xS32 a b c d)) :=
+  oSeal ODTest (ocDirect t a b c d) oDrop oDrop (oBranch (oReg t) (xS32 a b c d))
+    (oExact ODTest (ocDirect t a b c d) oDrop (oThen (ocTest t) (ocJz a b c d)) (ODTest_branch t a b c d ht))
+    (fun (P : OStep -> Prop) (h : P (oBranch (oReg t) (xS32 a b c d))) => h)
+theorem ocSpill (t a b c d : XByte) :
+    OBound OSTest (ocStack t a b c d) oDrop oDrop (oBranch (oSlot t) (xS32 a b c d)) :=
+  oSeal OSTest (ocStack t a b c d) oDrop oDrop (oBranch (oSlot t) (xS32 a b c d))
+    (oExact OSTest (ocStack t a b c d) oDrop (oThen (ocCmp t) (ocJz a b c d)) (OSTest_branch t a b c d))
+    (fun (P : OStep -> Prop) (h : P (oBranch (oSlot t) (xS32 a b c d))) => h)

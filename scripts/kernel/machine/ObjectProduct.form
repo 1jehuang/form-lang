@@ -1,0 +1,57 @@
+import ObjectBody
+import ObjectRuns
+import ObjectLabels
+
+# Link the first fetch explicitly. The continuation starts AFTER the
+# actual saves, spills and arena-base initialization. The physical path
+# includes them; the caller need not supply a target transition.
+def oWhole (hdr : XTape) (p : OStep) (l : OSheet) : OSheet :=
+  oCons (oShort b00) hdr oId oDrop p l
+theorem oBegin (hdr : XTape) (p : OStep) (l : OSheet) :
+    oWhole hdr p l (oShort b00) hdr oId oDrop p :=
+  fun (P : OSheet) (here : P (oShort b00) hdr oId oDrop p)
+      (rest : forall (a b : XTape) (i o q : OStep), l a b i o q -> P a b i o q) => here
+
+def OStarts (mode : XByte) (hdr : XTape) (p : OStep) (l : OSheet) : Prop :=
+  forall (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+      (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (s : OState W M R) (m : M)
+      (out : OStep) (t : OState W M R) (rest : XVisits W),
+    OLocated W M R s m (loc (oShort b00)) -> XLoaded W M byte inc m (loc (oShort b00)) hdr ->
+    OSource W M R e get put byte inc loc (oWhole hdr p l) oDrop
+      (oRun W M R e get put (xEnd W inc (loc (oShort b00)) hdr) p s) out t rest ->
+    OResult W M R e get put byte inc mode s out t
+      (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) rest)
+
+theorem oFromEntry (mode : XByte) (hdr : XTape) (p : OStep) (l : OSheet)
+    (checked : OChecked mode (oWhole hdr p l)) : OStarts mode hdr p l :=
+  fun (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+      (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (s : OState W M R) (m : M)
+      (out : OStep) (t : OState W M R) (rest : XVisits W)
+      (here : OLocated W M R s m (loc (oShort b00))) (load : XLoaded W M byte inc m (loc (oShort b00)) hdr)
+      (tail : OSource W M R e get put byte inc loc (oWhole hdr p l) oDrop
+        (oRun W M R e get put (xEnd W inc (loc (oShort b00)) hdr) p s) out t rest) =>
+    oExecute W M R e get put byte inc mode loc (oWhole hdr p l) checked s out t
+      (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) rest)
+      (oSourceStep W M R e get put byte inc loc (oWhole hdr p l) oId s out t m (oShort b00) hdr
+        oId oDrop p rest here load (oBegin hdr p l) (oFresh oId) tail)
+
+# The object-level assertion retains the entire wire program, actual text,
+# allocation and linked table that the running theorem uses.
+inductive OProduct : XByte -> XTape -> XTape -> XTape -> XTape -> XTape -> XTape -> Prop where
+  | made (mode : XByte) (f g : OMap) (lab : OLayout) (limit base ret end data hdr body : XTape)
+      (p : OStep) (l : OSheet) (src : OEntry mode base p) (bound : OCompact limit)
+      (width : OExtent (oShort b00) hdr (lab (oShort b00)))
+      (tail : OSuffix mode f g lab limit ret (oShort b00) end data body l)
+      (all : OChecked mode (oWhole hdr p l)) (execution : OStarts mode hdr p l) :
+      OProduct mode limit base ret end data (xJoin hdr body)
+
+theorem oLinked (mode : XByte) (f g : OMap) (lab : OLayout) (limit base ret end data hdr body : XTape)
+    (p : OStep) (l : OSheet) (src : OEntry mode base p) (bound : OCompact limit)
+    (width : OExtent (oShort b00) hdr (lab (oShort b00)))
+    (run : OBound (OCpu mode) hdr oId oDrop p)
+    (tail : OSuffix mode f g lab limit ret (oShort b00) end data body l) :
+    OProduct mode limit base ret end data (xJoin hdr body) :=
+  let ok := oConsChecked mode (oShort b00) hdr oId oDrop p l run oBodyView
+    (oSuffixChecked mode f g lab limit ret (oShort b00) end data body l tail);
+  OProduct_made mode f g lab limit base ret end data hdr body p l src bound width tail ok
+    (oFromEntry mode hdr p l ok)

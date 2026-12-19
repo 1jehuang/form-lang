@@ -1,0 +1,51 @@
+import ObjectSource
+
+# Every interval starts exactly at the previous interval's end. Every
+# branch target, including the return site, uses that SAME label map.
+inductive OExtent : XTape -> XTape -> XTape -> Prop where
+  | span (pc bytes next : XTape) (size : XByte) (width : OSize (oCount bytes) size)
+      (after : OPlus pc (oShort size) next) : OExtent pc bytes next
+
+def oNil : OSheet := fun (a b : XTape) (i o p : OStep) => forall (Q : Prop), Q
+def oCons (at b : XTape) (i o p : OStep) (l : OSheet) : OSheet :=
+  fun (x y : XTape) (r s t : OStep) => forall (P : OSheet), P at b i o p ->
+    (forall (a c : XTape) (j k u : OStep), l a c j k u -> P a c j k u) -> P x y r s t
+
+theorem oNone (mode : XByte) : OChecked mode oNil :=
+  fun (at b : XTape) (i o p : OStep) (h : oNil at b i o p) =>
+    h (XPairP (OBound (OCpu mode) b i o p) (OView o))
+theorem oConsChecked (mode : XByte) (at b : XTape) (i o p : OStep) (l : OSheet)
+    (run : OBound (OCpu mode) b i o p) (view : OView o) (tail : OChecked mode l) :
+    OChecked mode (oCons at b i o p l) :=
+  fun (x y : XTape) (r s t : OStep) (h : oCons at b i o p l x y r s t) =>
+    h (fun (a c : XTape) (j k u : OStep) => XPairP (OBound (OCpu mode) c j k u) (OView k))
+      (fun (Q : Prop) (f : OBound (OCpu mode) b i o p -> OView o -> Q) => f run view) tail
+
+# Chain the serialized rows and the complete target text in lockstep,
+# preserving both the declaration order and the byte-addressed sheet.
+inductive OSuffix : XByte -> OMap -> OMap -> OLayout -> XTape -> XTape -> XTape -> XTape -> XTape -> XTape -> OSheet -> Prop where
+  | finish (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret end bytes : XTape) (o p : OStep)
+      (src : OLeave mode f g ret o p) (width : OExtent (lab limit) bytes end)
+      (run : OBound (OCpu mode) bytes oDrop o p) (view : OView o) :
+      OSuffix mode f g lab limit ret limit end xEmpty bytes (oCons (lab limit) bytes oDrop o p oNil)
+  | row (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret idx j end wire bytes data text : XTape)
+      (p : OStep) (l : OSheet) (succ : OPlus idx (oShort b01) j)
+      (src : OStatement mode f g lab limit idx (lab j) wire p)
+      (width : OExtent (lab idx) bytes (lab j)) (run : OBound (OCpu mode) bytes oDrop oDrop p)
+      (rest : OSuffix mode f g lab limit ret j end data text l) :
+      OSuffix mode f g lab limit ret idx end (xJoin wire data) (xJoin bytes text)
+        (oCons (lab idx) bytes oDrop oDrop p l)
+
+theorem oSuffixChecked (mode : XByte) (f g : OMap) (lab : OLayout)
+    (limit ret idx end data text : XTape) (l : OSheet)
+    (h : OSuffix mode f g lab limit ret idx end data text l) : OChecked mode l :=
+  h (fun (m : XByte) (a b : OMap) (addr : OLayout) (n r j e d t : XTape) (s : OSheet) => OChecked m s)
+    (fun (m : XByte) (a b : OMap) (addr : OLayout) (n r e z : XTape) (o p : OStep)
+        (src : OLeave m a b r o p) (size : OExtent (addr n) z e)
+        (ok : OBound (OCpu m) z oDrop o p) (view : OView o) =>
+      oConsChecked m (addr n) z oDrop o p oNil ok view (oNone m))
+    (fun (m : XByte) (a b : OMap) (addr : OLayout) (n r i j e x z d t : XTape)
+        (p : OStep) (s : OSheet) (succ : OPlus i (oShort b01) j)
+        (src : OStatement m a b addr n i (addr j) x p) (size : OExtent (addr i) z (addr j))
+        (ok : OBound (OCpu m) z oDrop oDrop p) (tail : OChecked m s) =>
+      oConsChecked m (addr i) z oDrop oDrop p s ok oBodyView tail)

@@ -20,12 +20,36 @@ sha256sum -c bootstrap/form.sha256
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == a07b3928ab4327bdc805e6a5436fcc7a76b2ce7c861e5c216528bf663393a9ec ]] || {
+[[ ${evidence%% *} == a4aac5a47e031b432a41da735a2b429ffd3e353a4bad1dea99887caf2a99448d ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {
   bash "$src/machine/check.sh" "$root/form" "$@"
 }
+# Exercise the scalar writer in native Form on both paths. These are the
+# four resident leaf objects, NOT components of the Linux-ABI supervisor.
+# The resident path additionally compares the actual objects it will link
+# with independent reference files. Never use the reference as output.
+scalar_leaves() (
+  cd "$root"
+  leaf() {
+    local stem=$1 name=${1,,} base=$2 returns=$3
+    local -a opts=()
+    if [[ $base != 0 ]]; then opts+=(--base "$base"); fi
+    if [[ $returns != void ]]; then opts+=(--return "$returns"); fi
+    if ! $reference; then
+      ./form --object "form_$name" "${opts[@]}" "FormLang/Kernel$stem.form" "$d/$name.o" >"$d/$name.form.log" || {
+        tail -10 "$d/$name.form.log"; return 1;
+      }
+      ./form --kind form "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
+    fi
+    check_bytes object "$d/$name.rows" "$d/$name.o" "form_$name" "$base" "$returns"
+  }
+  leaf Reset 0 void
+  leaf Dispatch 0 void
+  leaf Invoke 0 4,5
+  leaf Ready 6291456 20
+)
 build_abi() (
   mkdir "$d/abi"
   cd "$d/abi"
@@ -55,6 +79,7 @@ build_abi() (
   assemble_unlinked Build
   ld -z noexecstack -o Build Build.o
   check_systems "$d/abi/Build" Build
+  if ! $reference; then scalar_leaves; fi
   ./Build "$root/form" "$src" >kernel.log || { tail -10 kernel.log; exit 1; }
   # The Multiboot header must be at the beginning of .text, inside the
   # first 8 KiB. Keep kernel storage out of the entire user range.
@@ -147,6 +172,7 @@ python3 -B scripts/kernel/objects.py "$d" Reset Dispatch Invoke Ready
 for stem in Reset Dispatch Invoke Ready; do
   ./form --kind form "FormLang/Kernel$stem.form" "$d/${stem,,}.rows" >"$d/${stem,,}.rows.log"
 done
+scalar_leaves
 # Re-decode the actual relocatables against the checked four-word ISA, not
 # just the other encoder. The ABI contract is part of each comparison.
 lake env lean --run scripts/MachineCode.lean \
