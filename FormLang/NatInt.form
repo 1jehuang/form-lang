@@ -1,0 +1,244 @@
+import NatLin
+
+# Native integers in Lean's canonical form (`Int.ofNat n`, `Int.negSucc n`)
+# with order, subtraction, addition, `max` and `toNat`. Each operation goes
+# through `subNN m n` (the integer m - n), and every integer x denotes the
+# pair (ipp x, imm x) with x = ipp x - imm x, so order and arithmetic facts
+# reduce to NatLin lemmas. No axioms, no decide on symbolic numbers.
+
+def Int : Type := %type
+def ofNat : Nat -> Int := %ctor
+def negSucc : Nat -> Int := %ctor
+def intRec : forall (C : Int -> Type), (forall (n : Nat), C (ofNat n)) -> (forall (n : Nat), C (negSucc n)) -> forall (z : Int), C z := %rec
+def intInd : forall (C : Int -> Prop), (forall (n : Nat), C (ofNat n)) -> (forall (n : Nat), C (negSucc n)) -> forall (z : Int), C z := %rec
+
+def ipp : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => n) (fun (n : Nat) => zero)
+def imm : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => zero) (fun (n : Nat) => succ n)
+def toNat : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => n) (fun (n : Nat) => zero)
+
+# m - n as an integer.
+def subNN : Nat -> Nat -> Int := fun (m n : Nat) => pick Int (leb n m) (ofNat (natSub m n)) (negSucc (pred (natSub n m)))
+def zsub : Int -> Int -> Int := fun (a b : Int) => subNN (add (ipp a) (imm b)) (add (imm a) (ipp b))
+def zadd : Int -> Int -> Int := fun (a b : Int) => subNN (add (ipp a) (ipp b)) (add (imm a) (imm b))
+def ileb : Int -> Int -> Bit := fun (a b : Int) => leb (add (ipp a) (imm b)) (add (ipp b) (imm a))
+def ILe : Int -> Int -> Prop := fun (a b : Int) => Holds (ileb a b)
+def ILt : Int -> Int -> Prop := fun (a b : Int) => Lt (add (ipp a) (imm b)) (add (ipp b) (imm a))
+def imax : Int -> Int -> Int := fun (a b : Int) => pick Int (ileb a b) b a
+
+# Case split on a computed bit.
+theorem bit_split (b : Bit) (G : Bit -> Prop) (hy : Holds b -> G yes) (hn : Same b no -> G no) : G b :=
+  bitInd (fun (c : Bit) => Same b c -> G c) hy hn b (fun (Q : Bit -> Prop) (z : Q b) => z)
+theorem pick_t (A : Type) (b : Bit) (x y : A) (h : Holds b) : Eq A (pick A b x y) x :=
+  @eq_symm A x (pick A b x y) (h (fun (c : Bit) => Eq A (pick A c x y) (pick A b x y)) (eq_refl (pick A b x y)))
+theorem pick_f (A : Type) (b : Bit) (x y : A) (h : Same b no) : Eq A (pick A b x y) y :=
+  @eq_symm A y (pick A b x y) (h (fun (c : Bit) => Eq A (pick A c x y) (pick A b x y)) (eq_refl (pick A b x y)))
+theorem no_not_holds (b : Bit) (h : Same b no) : Not (Holds b) :=
+  fun (g : Holds b) => bit_no_not b h g Falsity
+
+theorem sub_pos_succ (n m : Nat) (h : Not (Le n m)) : Eq Nat (succ (pred (natSub n m))) (natSub n m) :=
+  nat_cases (natSub n m) (fun (k : Nat) => Eq Nat (natSub n m) k -> Eq Nat (succ (pred k)) k)
+    (fun (e : Eq Nat (natSub n m) zero) =>
+      h (@eq_subst Nat (add (natSub n m) m) n (fun (z : Nat) => Le z m) (sub_add_le m n (le_of_not_le n m h))
+          (@eq_subst Nat m (add (natSub n m) m) (fun (z : Nat) => Le z m)
+            (@eq_trans Nat m (add zero m) (add (natSub n m) m) (@eq_symm Nat (add zero m) m (zero_add m))
+              (@eq_congr Nat Nat zero (natSub n m) (fun (z : Nat) => add z m) (@eq_symm Nat (natSub n m) zero e)))
+            (le_refl m)))
+        (Eq Nat (succ (pred zero)) zero))
+    (fun (k : Nat) (e : Eq Nat (natSub n m) (succ k)) => eq_refl (succ k))
+    (eq_refl (natSub n m))
+
+# The pair law: subNN m n denotes m - n.
+theorem pm_sub (m n : Nat) : Eq Nat (add (ipp (subNN m n)) n) (add (imm (subNN m n)) m) :=
+  bit_split (leb n m) (fun (c : Bit) => Eq Nat (add (ipp (pick Int c (ofNat (natSub m n)) (negSucc (pred (natSub n m))))) n) (add (imm (pick Int c (ofNat (natSub m n)) (negSucc (pred (natSub n m))))) m))
+    (fun (h : Holds (leb n m)) => @eq_trans Nat (add (natSub m n) n) m (add zero m) (sub_add_le n m h) (@eq_symm Nat (add zero m) m (zero_add m)))
+    (fun (h : Same (leb n m) no) =>
+      @eq_trans Nat (add zero n) n (add (succ (pred (natSub n m))) m) (zero_add n)
+        (@eq_symm Nat (add (succ (pred (natSub n m))) m) n
+          (@eq_trans Nat (add (succ (pred (natSub n m))) m) (add (natSub n m) m) n
+            (@eq_congr Nat Nat (succ (pred (natSub n m))) (natSub n m) (fun (z : Nat) => add z m) (sub_pos_succ n m (no_not_holds (leb n m) h)))
+            (sub_add_le m n (le_of_not_le n m (no_not_holds (leb n m) h))))))
+theorem toNat_subNN (m n : Nat) : Eq Nat (toNat (subNN m n)) (natSub m n) :=
+  bit_split (leb n m) (fun (c : Bit) => Eq Nat (toNat (pick Int c (ofNat (natSub m n)) (negSucc (pred (natSub n m))))) (natSub m n))
+    (fun (h : Holds (leb n m)) => eq_refl (natSub m n))
+    (fun (h : Same (leb n m) no) => @eq_symm Nat (natSub m n) zero (sub_eq_zero n m (le_of_not_le n m (no_not_holds (leb n m) h))))
+theorem toNat_zsub (a b : Int) : Eq Nat (toNat (zsub a b)) (natSub (add (ipp a) (imm b)) (add (imm a) (ipp b))) :=
+  toNat_subNN (add (ipp a) (imm b)) (add (imm a) (ipp b))
+# zadd t (ofNat k) denotes t + k.
+theorem pm_add (t : Int) (k : Nat) : Eq Nat (add (ipp (zadd t (ofNat k))) (imm t)) (add (imm (zadd t (ofNat k))) (add (ipp t) k)) :=
+  pm_sub (add (ipp t) k) (imm t)
+
+# Regressions on small numbers.
+theorem reg_zsub : Holds (beq (toNat (zsub (ofNat five) (negSucc one))) seven) := decide
+theorem reg_zsub_neg : Holds (beq (toNat (zsub (ofNat one) (ofNat five))) zero) := decide
+theorem reg_imax : Holds (beq (ipp (imax (negSucc two) (ofNat three))) three) := decide
+theorem reg_zadd : Holds (beq (imm (zadd (negSucc four) (ofNat two))) three) := decide
+
+# Linear-arithmetic glue: cancel a common summand after rearranging.
+theorem lin_cancel (A B L R K : Nat) (h : Le A B) (e1 : Eq Nat A (add L K)) (e2 : Eq Nat B (add R K)) : Le L R :=
+  add_le_cancel_r L R K (rw_le A B (add L K) (add R K) e1 e2 h)
+theorem sub_mono (X C Y D : Nat) (h : Le (add X D) (add Y C)) : Le (natSub X C) (natSub Y D) :=
+  sub_le_iff X C (natSub Y D)
+    (add_le_cancel_r X (add (natSub Y D) C) D
+      (le_trans (add X D) (add Y C) (add (add (natSub Y D) C) D) h
+        (rw_le (add Y C) (add (add (natSub Y D) D) C) (add Y C) (add (add (natSub Y D) C) D)
+          (eq_refl (add Y C)) (ac_eq (lcons (natSub Y D) (lcons D (lcons C lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat zero) (aat two)) (aat one)) decide)
+          (add_le_add_r Y (add (natSub Y D) D) (le_sub_add Y D) C))))
+theorem sub_add_sub (X C Y D Z E : Nat) (hc : Le C X) (hd : Le D Y) (e : Eq Nat (add (add X Y) E) (add (add Z C) D)) :
+    Eq Nat (add (natSub X C) (natSub Y D)) (natSub Z E) :=
+  @eq_symm Nat (natSub Z E) (add (natSub X C) (natSub Y D))
+    (le_sub_of_add (add (natSub X C) (natSub Y D)) Z E
+      (add_cancel_r (add (add (natSub X C) (natSub Y D)) E) Z (add C D)
+        (@eq_trans Nat (add (add (add (natSub X C) (natSub Y D)) E) (add C D)) (add (add (add (natSub X C) C) (add (natSub Y D) D)) E) (add Z (add C D))
+          (ac_eq (lcons (natSub X C) (lcons (natSub Y D) (lcons E (lcons C (lcons D lnil))))) (apl (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat three) (aat four))) (apl (apl (apl (aat zero) (aat three)) (apl (aat one) (aat four))) (aat two)) decide)
+          (@eq_trans Nat (add (add (add (natSub X C) C) (add (natSub Y D) D)) E) (add (add X Y) E) (add Z (add C D))
+            (add_eq2 (add (add (natSub X C) C) (add (natSub Y D) D)) (add X Y) E E
+              (add_eq2 (add (natSub X C) C) X (add (natSub Y D) D) Y (sub_add_le C X hc) (sub_add_le D Y hd)) (eq_refl E))
+            (@eq_trans Nat (add (add X Y) E) (add (add Z C) D) (add Z (add C D)) e (ac_eq (lcons Z (lcons C (lcons D lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat zero) (apl (aat one) (aat two))) decide))))))
+
+theorem ile_refl (a : Int) : ILe a a := le_refl (add (ipp a) (imm a))
+theorem ile_total (a b : Int) : Or (ILe a b) (ILe b a) := le_total (add (ipp a) (imm b)) (add (ipp b) (imm a))
+theorem not_ile (a b : Int) (h : Not (ILe a b)) : ILe b a := le_of_not_le (add (ipp a) (imm b)) (add (ipp b) (imm a)) h
+theorem ilt_ile (a b : Int) (h : ILt a b) : ILe a b := lt_le (add (ipp a) (imm b)) (add (ipp b) (imm a)) h
+theorem lin_trans (a1 a2 b1 b2 c1 c2 : Nat) (x : Le (add a1 b2) (add b1 a2)) (y : Le (add b1 c2) (add c1 b2)) : Le (add a1 c2) (add c1 a2) :=
+  lin_cancel (add (add a1 b2) (add b1 c2)) (add (add b1 a2) (add c1 b2)) (add a1 c2) (add c1 a2) (add b1 b2)
+    (add_le2 (add a1 b2) (add b1 a2) (add b1 c2) (add c1 b2) x y)
+    (ac_eq (lcons a1 (lcons b2 (lcons b1 (lcons c2 lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat zero) (aat three)) (apl (aat two) (aat one))) decide)
+    (ac_eq (lcons b1 (lcons a2 (lcons c1 (lcons b2 lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat two) (aat one)) (apl (aat zero) (aat three))) decide)
+theorem ile_trans (a b c : Int) (x : ILe a b) (y : ILe b c) : ILe a c := lin_trans (ipp a) (imm a) (ipp b) (imm b) (ipp c) (imm c) x y
+theorem ilt_le_trans (a b c : Int) (x : ILt a b) (y : ILe b c) : ILt a c := lin_trans (ipp a) (imm a) (ipp b) (succ (imm b)) (ipp c) (succ (imm c)) x y
+theorem ile_lt_trans (a b c : Int) (x : ILe a b) (y : ILt b c) : ILt a c := lin_trans (ipp a) (imm a) (ipp b) (imm b) (ipp c) (succ (imm c)) x y
+theorem ilt_irrefl (a : Int) (X : Prop) (h : ILt a a) : X := lt_irrefl (add (ipp a) (imm a)) X h
+
+# max
+theorem imax_l (a b : Int) : ILe a (imax a b) :=
+  bit_split (ileb a b) (fun (c : Bit) => ILe a (pick Int c b a)) (fun (h : Holds (ileb a b)) => h) (fun (h : Same (ileb a b) no) => ile_refl a)
+theorem imax_r (a b : Int) : ILe b (imax a b) :=
+  bit_split (ileb a b) (fun (c : Bit) => ILe b (pick Int c b a)) (fun (h : Holds (ileb a b)) => ile_refl b)
+    (fun (h : Same (ileb a b) no) => not_ile a b (no_not_holds (ileb a b) h))
+theorem imax_eq_r (a b : Int) (h : ILe a b) : Eq Int (imax a b) b := pick_t Int (ileb a b) b a h
+theorem imax_eq_l (a b : Int) (h : Not (ILe a b)) : Eq Int (imax a b) a :=
+  bit_split (ileb a b) (fun (c : Bit) => Eq Int (pick Int c b a) a) (fun (g : Holds (ileb a b)) => h g (Eq Int b a)) (fun (g : Same (ileb a b) no) => eq_refl a)
+
+# toNat of differences
+theorem toNat_nonpos (a b : Int) (h : ILe a b) : Eq Nat (toNat (zsub a b)) zero :=
+  @eq_trans Nat (toNat (zsub a b)) (natSub (add (ipp a) (imm b)) (add (imm a) (ipp b))) zero (toNat_zsub a b)
+    (sub_eq_zero (add (imm a) (ipp b)) (add (ipp a) (imm b))
+      (rw_le (add (ipp a) (imm b)) (add (ipp b) (imm a)) (add (ipp a) (imm b)) (add (imm a) (ipp b)) (eq_refl (add (ipp a) (imm b))) (add_comm (ipp b) (imm a)) h))
+theorem toNat_anti (h a b : Int) (hab : ILe a b) : Le (toNat (zsub h b)) (toNat (zsub h a)) :=
+  rw_le (natSub (add (ipp h) (imm b)) (add (imm h) (ipp b))) (natSub (add (ipp h) (imm a)) (add (imm h) (ipp a)))
+    (toNat (zsub h b)) (toNat (zsub h a))
+    (@eq_symm Nat (toNat (zsub h b)) (natSub (add (ipp h) (imm b)) (add (imm h) (ipp b))) (toNat_zsub h b))
+    (@eq_symm Nat (toNat (zsub h a)) (natSub (add (ipp h) (imm a)) (add (imm h) (ipp a))) (toNat_zsub h a))
+    (sub_mono (add (ipp h) (imm b)) (add (imm h) (ipp b)) (add (ipp h) (imm a)) (add (imm h) (ipp a))
+      (rw_le (add (add (ipp a) (imm b)) (add (ipp h) (imm h))) (add (add (ipp b) (imm a)) (add (ipp h) (imm h)))
+        (add (add (ipp h) (imm b)) (add (imm h) (ipp a))) (add (add (ipp h) (imm a)) (add (imm h) (ipp b)))
+        (ac_eq (lcons (ipp a) (lcons (imm b) (lcons (ipp h) (lcons (imm h) lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat two) (aat one)) (apl (aat three) (aat zero))) decide)
+        (ac_eq (lcons (ipp b) (lcons (imm a) (lcons (ipp h) (lcons (imm h) lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat two) (aat one)) (apl (aat three) (aat zero))) decide)
+        (add_le_add_r (add (ipp a) (imm b)) (add (ipp b) (imm a)) hab (add (ipp h) (imm h)))))
+theorem toNat_split (u t h : Int) (ut : ILe u t) (th : ILe t h) :
+    Eq Nat (add (toNat (zsub t u)) (toNat (zsub h t))) (toNat (zsub h u)) :=
+  @eq_trans Nat (add (toNat (zsub t u)) (toNat (zsub h t)))
+    (add (natSub (add (ipp t) (imm u)) (add (imm t) (ipp u))) (natSub (add (ipp h) (imm t)) (add (imm h) (ipp t)))) (toNat (zsub h u))
+    (add_eq2 (toNat (zsub t u)) (natSub (add (ipp t) (imm u)) (add (imm t) (ipp u))) (toNat (zsub h t)) (natSub (add (ipp h) (imm t)) (add (imm h) (ipp t)))
+      (toNat_zsub t u) (toNat_zsub h t))
+    (@eq_trans Nat (add (natSub (add (ipp t) (imm u)) (add (imm t) (ipp u))) (natSub (add (ipp h) (imm t)) (add (imm h) (ipp t))))
+      (natSub (add (ipp h) (imm u)) (add (imm h) (ipp u))) (toNat (zsub h u))
+      (sub_add_sub (add (ipp t) (imm u)) (add (imm t) (ipp u)) (add (ipp h) (imm t)) (add (imm h) (ipp t)) (add (ipp h) (imm u)) (add (imm h) (ipp u))
+        (rw_le (add (ipp u) (imm t)) (add (ipp t) (imm u)) (add (imm t) (ipp u)) (add (ipp t) (imm u)) (add_comm (ipp u) (imm t)) (eq_refl (add (ipp t) (imm u))) ut)
+        (rw_le (add (ipp t) (imm h)) (add (ipp h) (imm t)) (add (imm h) (ipp t)) (add (ipp h) (imm t)) (add_comm (ipp t) (imm h)) (eq_refl (add (ipp h) (imm t))) th)
+        (ac_eq (lcons (ipp t) (lcons (imm u) (lcons (ipp h) (lcons (imm t) (lcons (imm h) (lcons (ipp u) lnil)))))) (apl (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (aat four) (aat five))) (apl (apl (apl (aat two) (aat one)) (apl (aat three) (aat five))) (apl (aat four) (aat zero))) decide))
+      (@eq_symm Nat (toNat (zsub h u)) (natSub (add (ipp h) (imm u)) (add (imm h) (ipp u))) (toNat_zsub h u)))
+theorem toNat_max_split (t u hi : Int) (th : ILe t hi) :
+    Le (add (toNat (zsub t u)) (toNat (zsub hi (imax t u)))) (toNat (zsub hi u)) :=
+  bit_split (ileb t u) (fun (c : Bit) => Le (add (toNat (zsub t u)) (toNat (zsub hi (pick Int c u t)))) (toNat (zsub hi u)))
+    (fun (h : Holds (ileb t u)) =>
+      le_of_eq (add (toNat (zsub t u)) (toNat (zsub hi u))) (toNat (zsub hi u))
+        (@eq_trans Nat (add (toNat (zsub t u)) (toNat (zsub hi u))) (add zero (toNat (zsub hi u))) (toNat (zsub hi u))
+          (add_eq2 (toNat (zsub t u)) zero (toNat (zsub hi u)) (toNat (zsub hi u)) (toNat_nonpos t u h) (eq_refl (toNat (zsub hi u))))
+          (zero_add (toNat (zsub hi u)))))
+    (fun (h : Same (ileb t u) no) =>
+      le_of_eq (add (toNat (zsub t u)) (toNat (zsub hi t))) (toNat (zsub hi u))
+        (toNat_split u t hi (not_ile t u (no_not_holds (ileb t u) h)) th))
+
+# t + k for a natural k
+theorem toNat_zadd_sub (t : Int) (k : Nat) : Eq Nat (toNat (zsub (zadd t (ofNat k)) t)) k :=
+  @eq_trans Nat (toNat (zsub (zadd t (ofNat k)) t)) (natSub (add (ipp (zadd t (ofNat k))) (imm t)) (add (imm (zadd t (ofNat k))) (ipp t))) k
+    (toNat_zsub (zadd t (ofNat k)) t)
+    (le_sub_of_add k (add (ipp (zadd t (ofNat k))) (imm t)) (add (imm (zadd t (ofNat k))) (ipp t))
+      (@eq_trans Nat (add k (add (imm (zadd t (ofNat k))) (ipp t))) (add (imm (zadd t (ofNat k))) (add (ipp t) k)) (add (ipp (zadd t (ofNat k))) (imm t))
+        (ac_eq (lcons k (lcons (imm (zadd t (ofNat k))) (lcons (ipp t) lnil))) (apl (aat zero) (apl (aat one) (aat two))) (apl (aat one) (apl (aat two) (aat zero))) decide)
+        (@eq_symm Nat (add (ipp (zadd t (ofNat k))) (imm t)) (add (imm (zadd t (ofNat k))) (add (ipp t) k)) (pm_add t k))))
+theorem ile_zadd (t : Int) (k : Nat) : ILe t (zadd t (ofNat k)) :=
+  rw_le (add (add (ipp t) (imm (zadd t (ofNat k)))) zero) (add (add (ipp t) (imm (zadd t (ofNat k)))) k)
+    (add (ipp t) (imm (zadd t (ofNat k)))) (add (ipp (zadd t (ofNat k))) (imm t))
+    (eq_refl (add (ipp t) (imm (zadd t (ofNat k)))))
+    (@eq_trans Nat (add (add (ipp t) (imm (zadd t (ofNat k)))) k) (add (imm (zadd t (ofNat k))) (add (ipp t) k)) (add (ipp (zadd t (ofNat k))) (imm t))
+      (ac_eq (lcons (ipp t) (lcons (imm (zadd t (ofNat k))) (lcons k lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat one) (apl (aat zero) (aat two))) decide)
+      (@eq_symm Nat (add (ipp (zadd t (ofNat k))) (imm t)) (add (imm (zadd t (ofNat k))) (add (ipp t) k)) (pm_add t k)))
+    (add_le_add_l zero k (add (ipp t) (imm (zadd t (ofNat k)))) (le_zero k))
+theorem ilt_zadd (t : Int) (k : Nat) (pos : Lt zero k) : ILt t (zadd t (ofNat k)) :=
+  rw_le (add (add (ipp t) (imm (zadd t (ofNat k)))) one) (add (add (ipp t) (imm (zadd t (ofNat k)))) k)
+    (add (add (ipp t) (imm (zadd t (ofNat k)))) one) (add (ipp (zadd t (ofNat k))) (imm t))
+    (eq_refl (add (add (ipp t) (imm (zadd t (ofNat k)))) one))
+    (@eq_trans Nat (add (add (ipp t) (imm (zadd t (ofNat k)))) k) (add (imm (zadd t (ofNat k))) (add (ipp t) k)) (add (ipp (zadd t (ofNat k))) (imm t))
+      (ac_eq (lcons (ipp t) (lcons (imm (zadd t (ofNat k))) (lcons k lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat one) (apl (aat zero) (aat two))) decide)
+      (@eq_symm Nat (add (ipp (zadd t (ofNat k))) (imm t)) (add (imm (zadd t (ofNat k))) (add (ipp t) k)) (pm_add t k)))
+    (add_le_add_l one k (add (ipp t) (imm (zadd t (ofNat k)))) pos)
+theorem not_zadd_le (t : Int) (k : Nat) (pos : Lt zero k) : Not (ILe (zadd t (ofNat k)) t) :=
+  fun (h : ILe (zadd t (ofNat k)) t) => ilt_irrefl t Falsity (ilt_le_trans t (zadd t (ofNat k)) t (ilt_zadd t k pos) h)
+# Shifting both sides of an order by denoted sums.
+theorem lin_shift (ps ms ps2 ms2 x1 x2 m1 m2 : Nat) (h : Le (add x1 m2) (add x2 m1))
+    (eA : Eq Nat (add ps m1) (add ms x1)) (eB : Eq Nat (add ps2 m2) (add ms2 x2)) : Le (add ps ms2) (add ps2 ms) :=
+  lin_cancel (add (add ps m1) (add ms2 m2)) (add (add ps2 m2) (add ms m1)) (add ps ms2) (add ps2 ms) (add m1 m2)
+    (rw_le (add (add ms ms2) (add x1 m2)) (add (add ms ms2) (add x2 m1)) (add (add ps m1) (add ms2 m2)) (add (add ps2 m2) (add ms m1))
+      (@eq_trans Nat (add (add ms ms2) (add x1 m2)) (add (add ms x1) (add ms2 m2)) (add (add ps m1) (add ms2 m2))
+        (ac_eq (lcons ms (lcons ms2 (lcons x1 (lcons m2 lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat zero) (aat two)) (apl (aat one) (aat three))) decide)
+        (add_eq2 (add ms x1) (add ps m1) (add ms2 m2) (add ms2 m2) (@eq_symm Nat (add ps m1) (add ms x1) eA) (eq_refl (add ms2 m2))))
+      (@eq_trans Nat (add (add ms ms2) (add x2 m1)) (add (add ms2 x2) (add ms m1)) (add (add ps2 m2) (add ms m1))
+        (ac_eq (lcons ms (lcons ms2 (lcons x2 (lcons m1 lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat one) (aat two)) (apl (aat zero) (aat three))) decide)
+        (add_eq2 (add ms2 x2) (add ps2 m2) (add ms m1) (add ms m1) (@eq_symm Nat (add ps2 m2) (add ms2 x2) eB) (eq_refl (add ms m1))))
+      (add_le_add_l (add x1 m2) (add x2 m1) (add ms ms2) h))
+    (ac_eq (lcons ps (lcons m1 (lcons ms2 (lcons m2 lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat zero) (aat two)) (apl (aat one) (aat three))) decide)
+    (ac_eq (lcons ps2 (lcons m2 (lcons ms (lcons m1 lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat zero) (aat two)) (apl (aat three) (aat one))) decide)
+theorem lin_comp (p2 m2 p1 m1 mt pt a b : Nat) (e2 : Eq Nat (add p2 m1) (add m2 (add p1 b))) (e1 : Eq Nat (add p1 mt) (add m1 (add pt a))) :
+    Eq Nat (add p2 mt) (add m2 (add pt (add b a))) :=
+  add_cancel_r (add p2 mt) (add m2 (add pt (add b a))) (add m1 p1)
+    (@eq_trans Nat (add (add p2 mt) (add m1 p1)) (add (add p2 m1) (add p1 mt)) (add (add m2 (add pt (add b a))) (add m1 p1))
+      (ac_eq (lcons p2 (lcons mt (lcons m1 (lcons p1 lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three))) (apl (apl (aat zero) (aat two)) (apl (aat three) (aat one))) decide)
+      (@eq_trans Nat (add (add p2 m1) (add p1 mt)) (add (add m2 (add p1 b)) (add m1 (add pt a))) (add (add m2 (add pt (add b a))) (add m1 p1))
+        (add_eq2 (add p2 m1) (add m2 (add p1 b)) (add p1 mt) (add m1 (add pt a)) e2 e1)
+        (ac_eq (lcons m2 (lcons p1 (lcons b (lcons m1 (lcons pt (lcons a lnil)))))) (apl (apl (aat zero) (apl (aat one) (aat two))) (apl (aat three) (apl (aat four) (aat five)))) (apl (apl (aat zero) (apl (aat four) (apl (aat two) (aat five)))) (apl (aat three) (aat one))) decide)))
+
+theorem zadd_mono (a b : Int) (k : Nat) (ab : ILe a b) : ILe (zadd a (ofNat k)) (zadd b (ofNat k)) :=
+  lin_shift (ipp (zadd a (ofNat k))) (imm (zadd a (ofNat k))) (ipp (zadd b (ofNat k))) (imm (zadd b (ofNat k)))
+    (add (ipp a) k) (add (ipp b) k) (imm a) (imm b)
+    (rw_le (add (add (ipp a) (imm b)) k) (add (add (ipp b) (imm a)) k) (add (add (ipp a) k) (imm b)) (add (add (ipp b) k) (imm a))
+      (ac_eq (lcons (ipp a) (lcons (imm b) (lcons k lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat zero) (aat two)) (aat one)) decide) (ac_eq (lcons (ipp b) (lcons (imm a) (lcons k lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat zero) (aat two)) (aat one)) decide)
+      (add_le_add_r (add (ipp a) (imm b)) (add (ipp b) (imm a)) ab k))
+    (pm_add a k) (pm_add b k)
+theorem zadd_mono_k (t : Int) (a b : Nat) (ab : Le a b) : ILe (zadd t (ofNat a)) (zadd t (ofNat b)) :=
+  lin_shift (ipp (zadd t (ofNat a))) (imm (zadd t (ofNat a))) (ipp (zadd t (ofNat b))) (imm (zadd t (ofNat b)))
+    (add (ipp t) a) (add (ipp t) b) (imm t) (imm t)
+    (add_le_add_r (add (ipp t) a) (add (ipp t) b) (add_le_add_l a b (ipp t) ab) (imm t))
+    (pm_add t a) (pm_add t b)
+theorem zadd_assoc_mono (t : Int) (a b : Nat) : ILe (zadd (zadd t (ofNat a)) (ofNat b)) (zadd t (ofNat (add b a))) :=
+  lin_shift (ipp (zadd (zadd t (ofNat a)) (ofNat b))) (imm (zadd (zadd t (ofNat a)) (ofNat b))) (ipp (zadd t (ofNat (add b a)))) (imm (zadd t (ofNat (add b a))))
+    (add (ipp t) (add b a)) (add (ipp t) (add b a)) (imm t) (imm t)
+    (le_refl (add (add (ipp t) (add b a)) (imm t)))
+    (lin_comp (ipp (zadd (zadd t (ofNat a)) (ofNat b))) (imm (zadd (zadd t (ofNat a)) (ofNat b))) (ipp (zadd t (ofNat a))) (imm (zadd t (ofNat a)))
+      (imm t) (ipp t) a b (pm_add (zadd t (ofNat a)) b) (pm_add t a))
+    (pm_add t (add b a))
+theorem zadd_mono_le (x a b : Int) (k : Nat) (hx : ILe x (zadd a (ofNat k))) (ab : ILe a b) : ILe x (zadd b (ofNat k)) :=
+  ile_trans x (zadd a (ofNat k)) (zadd b (ofNat k)) hx (zadd_mono a b k ab)
+theorem zadd_le_k (x t : Int) (a b : Nat) (hx : ILe x (zadd t (ofNat a))) (ab : Le a b) : ILe x (zadd t (ofNat b)) :=
+  ile_trans x (zadd t (ofNat a)) (zadd t (ofNat b)) hx (zadd_mono_k t a b ab)
+theorem zadd_assoc_le (x t : Int) (a b : Nat) (hx : ILe x (zadd (zadd t (ofNat a)) (ofNat b))) : ILe x (zadd t (ofNat (add b a))) :=
+  ile_trans x (zadd (zadd t (ofNat a)) (ofNat b)) (zadd t (ofNat (add b a))) hx (zadd_assoc_mono t a b)
+# 0 + d as an integer is below d.
+theorem zadd_zero_le (d : Nat) : ILe (zadd (ofNat zero) (ofNat d)) (ofNat d) :=
+  le_of_eq (ipp (zadd (ofNat zero) (ofNat d))) (add d (imm (zadd (ofNat zero) (ofNat d))))
+    (@eq_trans Nat (ipp (zadd (ofNat zero) (ofNat d))) (add (imm (zadd (ofNat zero) (ofNat d))) (add zero d)) (add d (imm (zadd (ofNat zero) (ofNat d))))
+      (pm_add (ofNat zero) d)
+      (@eq_trans Nat (add (imm (zadd (ofNat zero) (ofNat d))) (add zero d)) (add (imm (zadd (ofNat zero) (ofNat d))) d) (add d (imm (zadd (ofNat zero) (ofNat d))))
+        (@eq_congr Nat Nat (add zero d) d (add (imm (zadd (ofNat zero) (ofNat d)))) (zero_add d))
+        (add_comm (imm (zadd (ofNat zero) (ofNat d))) d)))

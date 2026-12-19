@@ -139,7 +139,9 @@ theorem le_sub_add (a c : Nat) : Le a (add (natSub a c) c) :=
 
 # Reflective commutative-monoid normalizer for Nat sums: rearrangements of
 # add-terms are proved by `ac_eq env e1 e2 decide`. den env e reduces to
-# the add-term itself, so the conclusion matches goals by conversion.
+# the add-term itself, so the conclusion matches goals by conversion. The
+# check counts each atom's occurrences per env index, which stays
+# polynomial under the kernel evaluator.
 def NL : Type := %type
 def lnil : NL := %ctor
 def lcons : Nat -> NL -> NL := %ctor
@@ -154,15 +156,6 @@ def apl : AE -> AE -> AE := %ctor
 def aeRec : forall (C : AE -> Type), C ae0 -> (forall (k : Nat), C (aat k)) -> (forall (a b : AE), C a -> C b -> C (apl a b)) -> forall (e : AE), C e := %rec
 def aeInd : forall (C : AE -> Prop), C ae0 -> (forall (k : Nat), C (aat k)) -> (forall (a b : AE), C a -> C b -> C (apl a b)) -> forall (e : AE), C e := %rec
 def den : NL -> AE -> Nat := fun (env : NL) => aeRec (fun (x : AE) => Nat) zero (fun (k : Nat) => lget env k) (fun (a b : AE) (x y : Nat) => add x y)
-def lapp : NL -> NL -> NL := fun (l k : NL) => nlRec (fun (x : NL) => NL) k (fun (h : Nat) (t r : NL) => lcons h r) l
-def flat : AE -> NL := aeRec (fun (x : AE) => NL) lnil (fun (k : Nat) => lcons k lnil) (fun (a b : AE) (x y : NL) => lapp x y)
-def lsum : NL -> NL -> Nat := fun (env : NL) => nlRec (fun (x : NL) => Nat) zero (fun (h : Nat) (t : NL) (r : Nat) => add (lget env h) r)
-def lins : Nat -> NL -> NL := fun (k : Nat) => nlRec (fun (x : NL) => NL) (lcons k lnil)
-  (fun (h : Nat) (t r : NL) => pick NL (leb k h) (lcons k (lcons h t)) (lcons h r))
-def lsort : NL -> NL := nlRec (fun (x : NL) => NL) lnil (fun (h : Nat) (t r : NL) => lins h r)
-def leq : NL -> NL -> Bit := nlRec (fun (x : NL) => NL -> Bit) (nlRec (fun (x : NL) => Bit) yes (fun (h : Nat) (t : NL) (r : Bit) => no))
-  (fun (h : Nat) (t : NL) (r : NL -> Bit) => nlRec (fun (x : NL) => Bit) no (fun (h2 : Nat) (t2 : NL) (u : Bit) => andB (beq h h2) (r t2)))
-
 theorem land_l (x y : Bit) : Holds (andB x y) -> Holds x :=
   bitInd (fun (x : Bit) => Holds (andB x y) -> Holds x) (fun (h : Holds (andB yes y)) => holds_yes) (fun (h : Holds no) => h) x
 theorem land_r (x y : Bit) : Holds (andB x y) -> Holds y :=
@@ -170,52 +163,11 @@ theorem land_r (x y : Bit) : Holds (andB x y) -> Holds y :=
 theorem add_swap (a b c : Nat) : Eq Nat (add a (add b c)) (add b (add a c)) :=
   @eq_trans Nat (add a (add b c)) (add (add a b) c) (add b (add a c)) (@eq_symm Nat (add (add a b) c) (add a (add b c)) (add_assoc a b c))
     (@eq_trans Nat (add (add a b) c) (add (add b a) c) (add b (add a c)) (@eq_congr Nat Nat (add a b) (add b a) (fun (z : Nat) => add z c) (add_comm a b)) (add_assoc b a c))
-theorem lsum_app (env : NL) (k : NL) : forall (l : NL), Eq Nat (lsum env (lapp l k)) (add (lsum env l) (lsum env k)) :=
-  nlInd (fun (l : NL) => Eq Nat (lsum env (lapp l k)) (add (lsum env l) (lsum env k))) (@eq_symm Nat (add zero (lsum env k)) (lsum env k) (zero_add (lsum env k)))
-    (fun (h : Nat) (t : NL) (ih : Eq Nat (lsum env (lapp t k)) (add (lsum env t) (lsum env k))) =>
-      @eq_trans Nat (add (lget env h) (lsum env (lapp t k))) (add (lget env h) (add (lsum env t) (lsum env k))) (add (add (lget env h) (lsum env t)) (lsum env k))
-        (@eq_congr Nat Nat (lsum env (lapp t k)) (add (lsum env t) (lsum env k)) (add (lget env h)) ih)
-        (@eq_symm Nat (add (add (lget env h) (lsum env t)) (lsum env k)) (add (lget env h) (add (lsum env t) (lsum env k))) (add_assoc (lget env h) (lsum env t) (lsum env k))))
-theorem den_flat (env : NL) : forall (e : AE), Eq Nat (den env e) (lsum env (flat e)) :=
-  aeInd (fun (e : AE) => Eq Nat (den env e) (lsum env (flat e))) (eq_refl zero) (fun (k : Nat) => eq_refl (lget env k))
-    (fun (a b : AE) (ia : Eq Nat (den env a) (lsum env (flat a))) (ib : Eq Nat (den env b) (lsum env (flat b))) =>
-      @eq_trans Nat (add (den env a) (den env b)) (add (lsum env (flat a)) (lsum env (flat b))) (lsum env (lapp (flat a) (flat b)))
-        (@eq_trans Nat (add (den env a) (den env b)) (add (lsum env (flat a)) (den env b)) (add (lsum env (flat a)) (lsum env (flat b)))
-          (@eq_congr Nat Nat (den env a) (lsum env (flat a)) (fun (z : Nat) => add z (den env b)) ia)
-          (@eq_congr Nat Nat (den env b) (lsum env (flat b)) (add (lsum env (flat a))) ib))
-        (@eq_symm Nat (lsum env (lapp (flat a) (flat b))) (add (lsum env (flat a)) (lsum env (flat b))) (lsum_app env (flat b) (flat a))))
-theorem lsum_ins (env : NL) (k : Nat) : forall (l : NL), Eq Nat (lsum env (lins k l)) (add (lget env k) (lsum env l)) :=
-  nlInd (fun (l : NL) => Eq Nat (lsum env (lins k l)) (add (lget env k) (lsum env l))) (eq_refl (lget env k))
-    (fun (h : Nat) (t : NL) (ih : Eq Nat (lsum env (lins k t)) (add (lget env k) (lsum env t))) =>
-      bitInd (fun (b : Bit) => Eq Nat (lsum env (pick NL b (lcons k (lcons h t)) (lcons h (lins k t)))) (add (lget env k) (add (lget env h) (lsum env t))))
-        (eq_refl (add (lget env k) (add (lget env h) (lsum env t))))
-        (@eq_trans Nat (add (lget env h) (lsum env (lins k t))) (add (lget env h) (add (lget env k) (lsum env t))) (add (lget env k) (add (lget env h) (lsum env t)))
-          (@eq_congr Nat Nat (lsum env (lins k t)) (add (lget env k) (lsum env t)) (add (lget env h)) ih) (add_swap (lget env h) (lget env k) (lsum env t)))
-        (leb k h))
-theorem lsum_sort (env : NL) : forall (l : NL), Eq Nat (lsum env (lsort l)) (lsum env l) :=
-  nlInd (fun (l : NL) => Eq Nat (lsum env (lsort l)) (lsum env l)) (eq_refl zero)
-    (fun (h : Nat) (t : NL) (ih : Eq Nat (lsum env (lsort t)) (lsum env t)) =>
-      @eq_trans Nat (lsum env (lins h (lsort t))) (add (lget env h) (lsum env (lsort t))) (add (lget env h) (lsum env t))
-        (lsum_ins env h (lsort t)) (@eq_congr Nat Nat (lsum env (lsort t)) (lsum env t) (add (lget env h)) ih))
-theorem leq_sound : forall (l k : NL), Holds (leq l k) -> Eq NL l k :=
-  nlInd (fun (l : NL) => forall (k : NL), Holds (leq l k) -> Eq NL l k)
-    (fun (k : NL) => nlInd (fun (k : NL) => Holds (leq lnil k) -> Eq NL lnil k) (fun (u : Holds yes) => eq_refl lnil)
-      (fun (h : Nat) (t : NL) (v : Holds (leq lnil t) -> Eq NL lnil t) (u : Holds no) => holds_no u (Eq NL lnil (lcons h t))) k)
-    (fun (h : Nat) (t : NL) (ih : forall (k : NL), Holds (leq t k) -> Eq NL t k) (k : NL) =>
-      nlInd (fun (k : NL) => Holds (leq (lcons h t) k) -> Eq NL (lcons h t) k) (fun (u : Holds no) => holds_no u (Eq NL (lcons h t) lnil))
-        (fun (h2 : Nat) (t2 : NL) (v : Holds (leq (lcons h t) t2) -> Eq NL (lcons h t) t2) (u : Holds (andB (beq h h2) (leq t t2))) =>
-          @eq_subst Nat h h2 (fun (z : Nat) => Eq NL (lcons h t) (lcons z t2)) (beq_sound h h2 (land_l (beq h h2) (leq t t2) u))
-            (@eq_congr NL NL t t2 (lcons h) (ih t2 (land_r (beq h h2) (leq t t2) u)))) k)
-theorem ac_eq (env : NL) (e1 e2 : AE) (h : Holds (leq (lsort (flat e1)) (lsort (flat e2)))) : Eq Nat (den env e1) (den env e2) :=
-  @eq_trans Nat (den env e1) (lsum env (lsort (flat e1))) (den env e2)
-    (@eq_trans Nat (den env e1) (lsum env (flat e1)) (lsum env (lsort (flat e1))) (den_flat env e1) (@eq_symm Nat (lsum env (lsort (flat e1))) (lsum env (flat e1)) (lsum_sort env (flat e1))))
-    (@eq_subst NL (lsort (flat e2)) (lsort (flat e1)) (fun (z : NL) => Eq Nat (lsum env z) (den env e2))
-      (@eq_symm NL (lsort (flat e1)) (lsort (flat e2)) (leq_sound (lsort (flat e1)) (lsort (flat e2)) h))
-      (@eq_trans Nat (lsum env (lsort (flat e2))) (lsum env (flat e2)) (den env e2) (lsum_sort env (flat e2)) (@eq_symm Nat (den env e2) (lsum env (flat e2)) (den_flat env e2))))
-# Regression: (a + b) + c = c + (b + a) by reflection.
-theorem reg_ac (a b c : Nat) : Eq Nat (add (add a b) c) (add c (add b a)) :=
-  ac_eq (lcons a (lcons b (lcons c lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat two) (apl (aat one) (aat zero))) decide
-
+theorem add_swap4 (a b c d : Nat) : Eq Nat (add (add a b) (add c d)) (add (add a c) (add b d)) :=
+  @eq_trans Nat (add (add a b) (add c d)) (add a (add b (add c d))) (add (add a c) (add b d)) (add_assoc a b (add c d))
+    (@eq_trans Nat (add a (add b (add c d))) (add a (add c (add b d))) (add (add a c) (add b d))
+      (@eq_congr Nat Nat (add b (add c d)) (add c (add b d)) (add a) (add_swap b c d))
+      (@eq_symm Nat (add (add a c) (add b d)) (add a (add c (add b d))) (add_assoc a c (add b d))))
 # Equational helpers.
 theorem add_eq2 (a b c d : Nat) (x : Eq Nat a b) (y : Eq Nat c d) : Eq Nat (add a c) (add b d) :=
   @eq_subst Nat c d (fun (z : Nat) => Eq Nat (add a c) (add b z)) y (@eq_congr Nat Nat a b (fun (z : Nat) => add z c) x)
@@ -226,6 +178,61 @@ theorem le_sub_of_add (a b c : Nat) (h : Eq Nat (add a c) b) : Eq Nat (natSub b 
   @eq_subst Nat (add a c) b (fun (z : Nat) => Eq Nat (natSub z c) a) h (add_sub_cancel a c)
 theorem bit_no_not (b : Bit) (h : Same b no) (g : Holds b) (X : Prop) : X :=
   yes_ne_no (@eq_trans Bit yes b no (@eq_symm Bit b yes g) h) X
+
+# Counting normalizer state: atom occurrence counts and env-weighted sums.
+def delta : Nat -> Nat -> Nat := fun (j k : Nat) => pick Nat (beq j k) one zero
+def cnt : AE -> Nat -> Nat := aeRec (fun (x : AE) => Nat -> Nat) (fun (k : Nat) => zero) delta
+  (fun (a b : AE) (x y : Nat -> Nat) (k : Nat) => add (x k) (y k))
+def wsum : NL -> (Nat -> Nat) -> Nat := nlRec (fun (x : NL) => (Nat -> Nat) -> Nat) (fun (f : Nat -> Nat) => zero)
+  (fun (v : Nat) (t : NL) (r : (Nat -> Nat) -> Nat) (f : Nat -> Nat) => add (mul v (f zero)) (r (fun (k : Nat) => f (succ k))))
+def cntEq : NL -> (Nat -> Nat) -> (Nat -> Nat) -> Bit := nlRec (fun (x : NL) => (Nat -> Nat) -> (Nat -> Nat) -> Bit) (fun (f g : Nat -> Nat) => yes)
+  (fun (v : Nat) (t : NL) (r : (Nat -> Nat) -> (Nat -> Nat) -> Bit) (f g : Nat -> Nat) => andB (beq (f zero) (g zero)) (r (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))))
+
+theorem wsum_zero : forall (env : NL), Eq Nat (wsum env (fun (k : Nat) => zero)) zero :=
+  nlInd (fun (env : NL) => Eq Nat (wsum env (fun (k : Nat) => zero)) zero) (eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : Eq Nat (wsum t (fun (k : Nat) => zero)) zero) =>
+      @eq_trans Nat (add zero (wsum t (fun (k : Nat) => zero))) (wsum t (fun (k : Nat) => zero)) zero (zero_add (wsum t (fun (k : Nat) => zero))) ih)
+theorem wsum_delta : forall (env : NL), forall (j : Nat), Eq Nat (wsum env (delta j)) (lget env j) :=
+  nlInd (fun (env : NL) => forall (j : Nat), Eq Nat (wsum env (delta j)) (lget env j)) (fun (j : Nat) => eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : forall (j : Nat), Eq Nat (wsum t (delta j)) (lget t j)) (j : Nat) =>
+      nat_cases j (fun (i : Nat) => Eq Nat (wsum (lcons v t) (delta i)) (lget (lcons v t) i))
+        (@eq_trans Nat (add (mul v one) (wsum t (fun (k : Nat) => zero))) (add v zero) v
+          (add_eq2 (mul v one) v (wsum t (fun (k : Nat) => zero)) zero (zero_add v) (wsum_zero t)) (eq_refl v))
+        (fun (i : Nat) => @eq_trans Nat (add zero (wsum t (delta i))) (wsum t (delta i)) (lget t i) (zero_add (wsum t (delta i))) (ih i)))
+theorem wsum_add : forall (env : NL), forall (f g : Nat -> Nat), Eq Nat (wsum env (fun (k : Nat) => add (f k) (g k))) (add (wsum env f) (wsum env g)) :=
+  nlInd (fun (env : NL) => forall (f g : Nat -> Nat), Eq Nat (wsum env (fun (k : Nat) => add (f k) (g k))) (add (wsum env f) (wsum env g)))
+    (fun (f g : Nat -> Nat) => eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : forall (f g : Nat -> Nat), Eq Nat (wsum t (fun (k : Nat) => add (f k) (g k))) (add (wsum t f) (wsum t g))) (f g : Nat -> Nat) =>
+      @eq_trans Nat (add (mul v (add (f zero) (g zero))) (wsum t (fun (k : Nat) => add (f (succ k)) (g (succ k)))))
+        (add (add (mul v (f zero)) (mul v (g zero))) (add (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k)))))
+        (add (add (mul v (f zero)) (wsum t (fun (k : Nat) => f (succ k)))) (add (mul v (g zero)) (wsum t (fun (k : Nat) => g (succ k)))))
+        (add_eq2 (mul v (add (f zero) (g zero))) (add (mul v (f zero)) (mul v (g zero)))
+          (wsum t (fun (k : Nat) => add (f (succ k)) (g (succ k)))) (add (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k))))
+          (mul_add_r v (f zero) (g zero)) (ih (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))))
+        (add_swap4 (mul v (f zero)) (mul v (g zero)) (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k)))))
+theorem den_cnt (env : NL) : forall (e : AE), Eq Nat (den env e) (wsum env (cnt e)) :=
+  aeInd (fun (e : AE) => Eq Nat (den env e) (wsum env (cnt e)))
+    (@eq_symm Nat (wsum env (fun (k : Nat) => zero)) zero (wsum_zero env))
+    (fun (j : Nat) => @eq_symm Nat (wsum env (delta j)) (lget env j) (wsum_delta env j))
+    (fun (a b : AE) (x : Eq Nat (den env a) (wsum env (cnt a))) (y : Eq Nat (den env b) (wsum env (cnt b))) =>
+      @eq_trans Nat (add (den env a) (den env b)) (add (wsum env (cnt a)) (wsum env (cnt b))) (wsum env (cnt (apl a b)))
+        (add_eq2 (den env a) (wsum env (cnt a)) (den env b) (wsum env (cnt b)) x y)
+        (@eq_symm Nat (wsum env (cnt (apl a b))) (add (wsum env (cnt a)) (wsum env (cnt b))) (wsum_add env (cnt a) (cnt b))))
+theorem wsum_ext : forall (env : NL), forall (f g : Nat -> Nat), Holds (cntEq env f g) -> Eq Nat (wsum env f) (wsum env g) :=
+  nlInd (fun (env : NL) => forall (f g : Nat -> Nat), Holds (cntEq env f g) -> Eq Nat (wsum env f) (wsum env g))
+    (fun (f g : Nat -> Nat) (h : Holds yes) => eq_refl zero)
+    (fun (v : Nat) (t : NL) (ih : forall (f g : Nat -> Nat), Holds (cntEq t f g) -> Eq Nat (wsum t f) (wsum t g)) (f g : Nat -> Nat)
+        (h : Holds (andB (beq (f zero) (g zero)) (cntEq t (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))))) =>
+      add_eq2 (mul v (f zero)) (mul v (g zero)) (wsum t (fun (k : Nat) => f (succ k))) (wsum t (fun (k : Nat) => g (succ k)))
+        (@eq_congr Nat Nat (f zero) (g zero) (mul v) (beq_sound (f zero) (g zero) (land_l (beq (f zero) (g zero)) (cntEq t (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))) h)))
+        (ih (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k)) (land_r (beq (f zero) (g zero)) (cntEq t (fun (k : Nat) => f (succ k)) (fun (k : Nat) => g (succ k))) h)))
+theorem ac_eq (env : NL) (e1 e2 : AE) (h : Holds (cntEq env (cnt e1) (cnt e2))) : Eq Nat (den env e1) (den env e2) :=
+  @eq_trans Nat (den env e1) (wsum env (cnt e1)) (den env e2) (den_cnt env e1)
+    (@eq_trans Nat (wsum env (cnt e1)) (wsum env (cnt e2)) (den env e2) (wsum_ext env (cnt e1) (cnt e2) h)
+      (@eq_symm Nat (den env e2) (wsum env (cnt e2)) (den_cnt env e2)))
+# Regression: (a + b) + c = c + (b + a) by reflection.
+theorem reg_ac (a b c : Nat) : Eq Nat (add (add a b) c) (add c (add b a)) :=
+  ac_eq (lcons a (lcons b (lcons c lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat two) (apl (aat one) (aat zero))) decide
 
 # Multiplication (mul m n recurses on n).
 theorem zero_mul : forall (n : Nat), Eq Nat (mul zero n) zero :=
