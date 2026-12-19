@@ -263,6 +263,11 @@ GATES = [
      # The unsafe exit (no to yes) is claimed to be a checked edge.
      'rc_ex_checked : Eq Bit (rcCheckedB no yes) no := eq_refl no', 'rc_ex_checked : Eq Bit (rcCheckedB no yes) yes := eq_refl yes',
      'rc_ex_checked'),
+    ('ExpMatrixWidth',
+     ['mw_take_append_drop', 'mw_length_drop', 'mw_ceil_le', 'mw_lower', 'mw_fill_spec', 'mw_tight', 'mw_ceil32', 'mw_width32', 'mw_width33', 'mw_ex_fill'],
+     # The second slot of fill 2 2 [1, 2, 3] is claimed to hold two positions.
+     'mwL) one))) one := eq_refl one', 'mwL) one))) two := eq_refl two',
+     'mw_ex_fill'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
