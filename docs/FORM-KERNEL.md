@@ -718,6 +718,19 @@ under the byte cap can still be refused with a named reason:
 just over the old 786432-byte cap, and removes each bound check in a
 mutant to confirm the message is lost.
 
+Open:
+
+* A 1.5 MiB closure needs a host memory redesign. Expanded jobs must stay in
+  host [1000000, 2100000) below the ISA copy, and every other host window
+  of that size is used by modules that run after compilation.
+* Option B from the closure-cap design review, the alternative to the
+  relocation plan that shipped in 5d763b65, is not started.
+
+Known failure: `scripts/test-proof-replay.py` stops in `cross_build`
+because `bootstrap/zero/monitor.hex` exits 1 on the cold tree. The same
+monitor run on an extract of 5d763b65~ (`git archive`, with `core/`
+programs copied in) also exits 1, so the failure predates the cap change.
+
 ## Per-declaration budget
 
 As implemented (bootstrap/term.form). Every commit resets `fuel` to the
