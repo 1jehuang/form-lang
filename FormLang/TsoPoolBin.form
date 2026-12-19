@@ -234,3 +234,72 @@ theorem pb_div (f : N) : Eq Nat (val (shrK six f)) (natDiv (val f) n64) :=
 theorem pb_mod (f : N) : Eq Nat (val (lowK six f)) (natMod (val f) n64) :=
   @eq_subst Nat (add (mul (val (shrK six f)) n64) (val (lowK six f))) (val f) (fun (z : Nat) => Eq Nat (val (lowK six f)) (natMod z n64)) (pb_rep f)
     (@eq_symm Nat (natMod (add (mul (val (shrK six f)) n64) (val (lowK six f))) n64) (val (lowK six f)) (pb_modu (val (shrK six f)) (val (lowK six f)) (pb_lowlt f)))
+
+# ---------------------------------------------------------------------------
+# Stage 4a: heap correspondence, bit reads, release and carve twins.
+# The twin heap is a cell list; HRel says it denotes the model heap.
+def HRel : BL -> Heap -> Prop := fun (bm : BL) (m : Heap) => forall (k : Nat), Eq Nat (val (bget bm k)) (m k)
+theorem pb_c2 (X : Type) (g : Nat -> Nat -> X) (a b c d : Nat) (e1 : Eq Nat a b) (e2 : Eq Nat c d) : Eq X (g a c) (g b d) :=
+  @eq_subst Nat a b (fun (z : Nat) => Eq X (g a c) (g z d)) e1 (@eq_subst Nat c d (fun (z : Nat) => Eq X (g a c) (g a z)) e2 (eq_refl (g a c)))
+theorem pb_cbn (X : Type) (g : Bit -> Nat -> X) (a b : Bit) (c d : Nat) (e1 : Eq Bit a b) (e2 : Eq Nat c d) : Eq X (g a c) (g b d) :=
+  @eq_subst Bit a b (fun (z : Bit) => Eq X (g a c) (g z d)) e1 (@eq_subst Nat c d (fun (z : Nat) => Eq X (g a c) (g a z)) e2 (eq_refl (g a c)))
+def bslot : N -> Nat := fun (f : N) => add two (val (shrK six f))
+theorem pb_slot (f : N) : Eq Nat (bslot f) (slot (val f)) := @eq_congr Nat Nat (val (shrK six f)) (natDiv (val f) n64) (fun (z : Nat) => add two z) (pb_div f)
+def PSK : Nat -> Prop := fun (j : Nat) => forall (w : N), Eq Nat (shK j (val w)) (val (shrK j w))
+theorem pb_shK : forall (j : Nat), PSK j :=
+  natInd PSK (fun (w : N) => eq_refl (val w))
+    (fun (j : Nat) (ih : PSK j) (w : N) =>
+      @eq_trans Nat (shK j (bHalf (val w))) (shK j (val (shr w))) (val (shrK j (shr w)))
+        (@eq_congr Nat Nat (bHalf (val w)) (val (shr w)) (shK j) (pb_half w)) (ih (shr w)))
+def bbit : N -> Nat -> Bit := fun (w : N) (j : Nat) => low (shrK j w)
+theorem pb_tbit (w : N) (j : Nat) : Eq Bit (tbit (val w) j) (bbit w j) :=
+  @eq_trans Bit (bOdd (shK j (val w))) (bOdd (val (shrK j w))) (low (shrK j w))
+    (@eq_congr Nat Bit (shK j (val w)) (val (shrK j w)) bOdd (pb_shK j w)) (pb_odd (shrK j w))
+def bbitP : BL -> N -> Bit := fun (bm : BL) (f : N) => bbit (bget bm (bslot f)) (val (lowK six f))
+theorem pb_cell (bm : BL) (m : Heap) (h : HRel bm m) (f : N) : Eq Nat (val (bget bm (bslot f))) (m (slot (val f))) :=
+  @eq_trans Nat (val (bget bm (bslot f))) (m (bslot f)) (m (slot (val f))) (h (bslot f)) (@eq_congr Nat Nat (bslot f) (slot (val f)) m (pb_slot f))
+theorem pb_bitP (bm : BL) (m : Heap) (h : HRel bm m) (f : N) : Eq Bit (bbitP bm f) (bitP m (val f)) :=
+  @eq_trans Bit (bbitP bm f) (tbit (val (bget bm (bslot f))) (val (lowK six f))) (bitP m (val f))
+    (@eq_symm Bit (tbit (val (bget bm (bslot f))) (val (lowK six f))) (bbitP bm f) (pb_tbit (bget bm (bslot f)) (val (lowK six f))))
+    (pb_c2 Bit tbit (val (bget bm (bslot f))) (m (slot (val f))) (val (lowK six f)) (natMod (val f) n64) (pb_cell bm m h f) (pb_mod f))
+def b63 : N := bones six
+def bwords : N -> N := fun (n : N) => shrK six (nadd n b63)
+theorem pb_words (n : N) : Eq Nat (val (bwords n)) (words (val n)) :=
+  @eq_trans Nat (val (bwords n)) (natDiv (val (nadd n b63)) n64) (words (val n)) (pb_div (nadd n b63))
+    (@eq_congr Nat Nat (val (nadd n b63)) (add (val n) n63) (fun (z : Nat) => natDiv z n64)
+      (@eq_trans Nat (val (nadd n b63)) (add (val n) (val b63)) (add (val n) n63) (nadd_sound n b63)
+        (@eq_congr Nat Nat (val b63) n63 (fun (z : Nat) => add (val n) z) (pb_ones six))))
+def brelease : N -> BL -> N -> Bit := fun (n : N) (bm : BL) (f : N) => andB (nleB (nadd (shrK six f) tbOne) (bwords n)) (notB (bbitP bm f))
+theorem pb_release (n : N) (bm : BL) (m : Heap) (h : HRel bm m) (f : N) : Eq Bit (brelease n bm f) (release (val n) m (val f)) :=
+  pb_g2 andB (nleB (nadd (shrK six f) tbOne) (bwords n)) (leb (succ (natDiv (val f) n64)) (words (val n))) (notB (bbitP bm f)) (notB (bitP m (val f)))
+    (@eq_trans Bit (nleB (nadd (shrK six f) tbOne) (bwords n)) (leb (val (nadd (shrK six f) tbOne)) (val (bwords n))) (leb (succ (natDiv (val f) n64)) (words (val n)))
+      (tb_nleB (nadd (shrK six f) tbOne) (bwords n))
+      (pb_c2 Bit leb (val (nadd (shrK six f) tbOne)) (succ (natDiv (val f) n64)) (val (bwords n)) (words (val n))
+        (@eq_trans Nat (val (nadd (shrK six f) tbOne)) (add (val (shrK six f)) one) (succ (natDiv (val f) n64)) (nadd_sound (shrK six f) tbOne)
+          (@eq_congr Nat Nat (val (shrK six f)) (natDiv (val f) n64) succ (pb_div f)))
+        (pb_words n)))
+    (@eq_congr Bit Bit (bbitP bm f) (bitP m (val f)) notB (pb_bitP bm m h f))
+
+def BPO : Type := %type
+def bpnone : BPO := %ctor
+def bpsome : N -> BPO := %ctor
+def bpoRec : forall (C : BPO -> Type), C bpnone -> (forall (n : N), C (bpsome n)) -> forall (o : BPO), C o := %rec
+def poOf : BPO -> PO := bpoRec (fun (o : BPO) => PO) pnone (fun (n : N) => psome (val n))
+theorem pb_po_pick (x y : BPO) : forall (b : Bit), Eq PO (poOf (pick BPO b x y)) (pick PO b (poOf x) (poOf y)) :=
+  bitInd (fun (b : Bit) => Eq PO (poOf (pick BPO b x y)) (pick PO b (poOf x) (poOf y))) (eq_refl (poOf x)) (eq_refl (poOf y))
+theorem pb_curc (bm : BL) (m : Heap) (h : HRel bm m) (c : N) : Eq Nat (val (nadd (bget bm one) c)) (add (m one) (val c)) :=
+  @eq_trans Nat (val (nadd (bget bm one) c)) (add (val (bget bm one)) (val c)) (add (m one) (val c)) (nadd_sound (bget bm one) c)
+    (@eq_congr Nat Nat (val (bget bm one)) (m one) (fun (z : Nat) => add z (val c)) (h one))
+def bcarve : N -> N -> BL -> BPO := fun (n c : N) (bm : BL) =>
+  pick BPO (andB (nleB tbOne c) (nleB (nadd (bget bm one) c) n)) (bpsome (nadd (bget bm one) c)) bpnone
+theorem pb_carve (n c : N) (bm : BL) (m : Heap) (h : HRel bm m) : Eq PO (poOf (bcarve n c bm)) (carve (val n) (val c) m) :=
+  @eq_trans PO (poOf (bcarve n c bm)) (pick PO (andB (nleB tbOne c) (nleB (nadd (bget bm one) c) n)) (psome (val (nadd (bget bm one) c))) pnone) (carve (val n) (val c) m)
+    (pb_po_pick (bpsome (nadd (bget bm one) c)) bpnone (andB (nleB tbOne c) (nleB (nadd (bget bm one) c) n)))
+    (pb_cbn PO (fun (b : Bit) (x : Nat) => pick PO b (psome x) pnone) (andB (nleB tbOne c) (nleB (nadd (bget bm one) c) n)) (andB (leb one (val c)) (leb (add (m one) (val c)) (val n)))
+      (val (nadd (bget bm one) c)) (add (m one) (val c))
+      (pb_g2 andB (nleB tbOne c) (leb one (val c)) (nleB (nadd (bget bm one) c) n) (leb (add (m one) (val c)) (val n))
+        (tb_nleB tbOne c)
+        (@eq_trans Bit (nleB (nadd (bget bm one) c) n) (leb (val (nadd (bget bm one) c)) (val n)) (leb (add (m one) (val c)) (val n))
+          (tb_nleB (nadd (bget bm one) c) n)
+          (@eq_congr Nat Bit (val (nadd (bget bm one) c)) (add (m one) (val c)) (fun (z : Nat) => leb z (val n)) (pb_curc bm m h c))))
+      (pb_curc bm m h c))
