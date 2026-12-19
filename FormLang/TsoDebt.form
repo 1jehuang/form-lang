@@ -736,3 +736,50 @@ theorem round_replay (s b cap p hi : Nat) (m : Heap) (h : Boundary s b cap p hi 
               round_ss s b cap p hi m (refill cap p now m) cpu x y g u z n f hr ex et (refill_slot cpu cap p now m)))
         (eq_refl (refill cap p now m one)))
     (eq_refl (m (add four (slot cpu))))
+
+# ---------------------------------------------------------------------------
+# Small division facts for the liveness part.
+def SDP : Nat -> Nat -> Prop := fun (p x : Nat) => Lt x p -> And (Eq Nat (natMod x p) x) (Eq Nat (natDiv x p) zero)
+theorem pick_no (b : Bit) (X Y : Nat) (h : Same b no) : Eq Nat (pick Nat b X Y) Y :=
+  @eq_subst Bit no b (fun (z : Bit) => Eq Nat (pick Nat z X Y) Y) (@eq_symm Bit b no h) (eq_refl Y)
+theorem sdm_step (p x : Nat) (ih : SDP p x) (h : Lt (succ x) p) : And (Eq Nat (natMod (succ x) p) (succ x)) (Eq Nat (natDiv (succ x) p) zero) :=
+  ih (le_trans (succ x) (succ (succ x)) p (le_succ (succ x)) h) (And (Eq Nat (natMod (succ x) p) (succ x)) (Eq Nat (natDiv (succ x) p) zero))
+    (fun (em : Eq Nat (natMod x p) x) (ed : Eq Nat (natDiv x p) zero) =>
+      @and_intro (Eq Nat (natMod (succ x) p) (succ x)) (Eq Nat (natDiv (succ x) p) zero)
+        (@eq_subst Nat x (natMod x p) (fun (q : Nat) => Eq Nat (pick Nat (beq (succ q) p) zero (succ q)) (succ x)) (@eq_symm Nat (natMod x p) x em)
+          (pick_no (beq (succ x) p) zero (succ x) (dbeq_no (succ x) p (dne_lt (succ x) p h))))
+        (@eq_trans Nat (pick Nat (beq (succ (natMod x p)) p) (succ (natDiv x p)) (natDiv x p)) (natDiv x p) zero
+          (@eq_subst Nat x (natMod x p) (fun (q : Nat) => Eq Nat (pick Nat (beq (succ q) p) (succ (natDiv x p)) (natDiv x p)) (natDiv x p)) (@eq_symm Nat (natMod x p) x em)
+            (pick_no (beq (succ x) p) (succ (natDiv x p)) (natDiv x p) (dbeq_no (succ x) p (dne_lt (succ x) p h))))
+          ed))
+theorem small_dm (p : Nat) : forall (x : Nat), SDP p x :=
+  natInd (SDP p) (fun (h : Lt zero p) => @and_intro (Eq Nat (natMod zero p) zero) (Eq Nat (natDiv zero p) zero) (eq_refl zero) (eq_refl zero)) (sdm_step p)
+theorem div_small (x p : Nat) (h : Lt x p) : Eq Nat (natDiv x p) zero :=
+  small_dm p x h (Eq Nat (natDiv x p) zero) (fun (a : Eq Nat (natMod x p) x) (b : Eq Nat (natDiv x p) zero) => b)
+def DSP : Nat -> Prop := fun (q : Nat) => Lt zero q -> Eq Nat (natDiv q q) one
+theorem div_self_s (q : Nat) : Eq Nat (natDiv (succ q) (succ q)) one :=
+  small_dm (succ q) q (le_refl (succ q)) (Eq Nat (natDiv (succ q) (succ q)) one)
+    (fun (em : Eq Nat (natMod q (succ q)) q) (ed : Eq Nat (natDiv q (succ q)) zero) =>
+      @eq_trans Nat (pick Nat (beq (succ (natMod q (succ q))) (succ q)) (succ (natDiv q (succ q))) (natDiv q (succ q))) (succ (natDiv q (succ q))) one
+        (@eq_subst Nat q (natMod q (succ q)) (fun (r : Nat) => Eq Nat (pick Nat (beq (succ r) (succ q)) (succ (natDiv q (succ q))) (natDiv q (succ q))) (succ (natDiv q (succ q))))
+          (@eq_symm Nat (natMod q (succ q)) q em) (pickN_refl (succ q) (succ (natDiv q (succ q))) (natDiv q (succ q))))
+        (@eq_congr Nat Nat (natDiv q (succ q)) zero succ ed))
+theorem div_self (p : Nat) (hp : Lt zero p) : Eq Nat (natDiv p p) one :=
+  nat_cases p DSP (fun (h : Lt zero zero) => lt_irrefl zero (Eq Nat (natDiv zero zero) one) h) (fun (q : Nat) (h : Lt zero (succ q)) => div_self_s q) hp
+theorem sub_succ_le (now l : Nat) (h : Le l now) : Eq Nat (natSub (succ now) l) (succ (natSub now l)) :=
+  le_sub_of_add (succ (natSub now l)) (succ now) l
+    (@eq_trans Nat (add (succ (natSub now l)) l) (succ (add (natSub now l) l)) (succ now) (succ_add l (natSub now l))
+      (@eq_congr Nat Nat (add (natSub now l) l) now succ (sub_add_le l now h)))
+theorem sub_lt (l now p : Nat) (hp : Lt zero p) (h : Lt now (add l p)) : Lt (natSub now l) p :=
+  lt_or_le now l (Lt (natSub now l) p)
+    (fun (x : Lt now l) => rw_le one p (succ (natSub now l)) p
+      (@eq_congr Nat Nat zero (natSub now l) succ (@eq_symm Nat (natSub now l) zero (sub_eq_zero l now (lt_le now l x)))) (eq_refl p) hp)
+    (fun (x : Le l now) => rw_le (natSub (succ now) l) p (succ (natSub now l)) p (sub_succ_le now l x) (eq_refl p)
+      (sub_le_iff (succ now) l p (rw_le (succ now) (add l p) (succ now) (add p l) (eq_refl (succ now)) (add_comm l p) h)))
+theorem mint_zero (l now p : Nat) (hp : Lt zero p) (h : Lt now (add l p)) : Eq Nat (mint l now p) zero :=
+  div_small (natSub now l) p (sub_lt l now p hp h)
+theorem mint_period (l p : Nat) (hp : Lt zero p) : Eq Nat (mint l (add l p) p) one :=
+  @eq_trans Nat (natDiv (natSub (add l p) l) p) (natDiv p p) one
+    (@eq_congr Nat Nat (natSub (add l p) l) p (fun (q : Nat) => natDiv q p)
+      (@eq_trans Nat (natSub (add l p) l) (natSub (add p l) l) p (@eq_congr Nat Nat (add l p) (add p l) (fun (q : Nat) => natSub q l) (add_comm l p)) (add_sub_cancel p l)))
+    (div_self p hp)
