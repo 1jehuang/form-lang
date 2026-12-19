@@ -32,12 +32,12 @@ def literal(data):
 
 def check(directory, kernel, data, reject=False):
     path = directory / "ResetLink.form"
-    path.write_text(f"""import ReleaseReset
+    path.write_text(f"""import ReleaseResetLink
 {kernel}
 
-theorem resetSnapshot : ResetExecution (rsBytes @image) := resetExecution
+theorem resetSnapshot : ResetComponent (rsBytes @image) := resetComponent
 {literal(data)}
-theorem resetEmittedExecution : ResetExecution resetEmitted := resetSnapshot
+theorem resetEmittedExecution : ResetComponent resetEmitted := resetSnapshot
 theorem resetEmittedImage : REq RBytes resetEmitted (rsBytes @image) := rRefl RBytes resetEmitted
 """)
     result = form("--check", path)
@@ -60,10 +60,12 @@ def main():
         source = directory / "KernelReset.form"
         output = directory / "reset.bin"
         build = form("--kind", "form", source, output)
-        if build.returncode or "checked reset_contract by term" not in build.stdout:
+        if build.returncode or "checked reset_contract by term" not in build.stdout.splitlines():
             raise RuntimeError(build.stdout[-800:])
         kernel = source.read_text()
         data = output.read_bytes()
+        if len(data) != 288:
+            raise RuntimeError(f"expected 288 packed bytes, got {len(data)}")
         check(directory, kernel, data)
         # PC 5, field A: store through r18 instead of r19. Leave the entire
         # checked source and @image intact, changing only the emitted literal.
@@ -73,7 +75,13 @@ def main():
         drift = bytearray(data)
         drift[offset] = 18
         check(directory, kernel, drift, reject=True)
-        print(f"KernelReset: {len(data)} bytes linked to @image and ResetExecution, address drift rejected")
+        # The small instruction fields do not entitle the proof to ignore
+        # any of the seven high octets of a packed word.
+        drift = bytearray(data)
+        drift[-1] ^= 0x80
+        check(directory, kernel, drift, reject=True)
+        print(f"KernelReset: {len(data)} bytes linked to @image, totality, decoded store safety "
+              "and dirty-range store minimum; address and high-octet drift rejected")
 
 
 if __name__ == "__main__":
