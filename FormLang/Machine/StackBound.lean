@@ -22,8 +22,10 @@ inductive Chain (k : Kernel.Image) (top : Nat) (m : RAM) : Word → Nat → Nat 
 
 /-- Read the return slot of an incoming or an established frame. -/
 def Live (k : Kernel.Image) (top : Nat) (g : Frame) (n : Nat) :=
-  Chain k top g.mem g.bp (g.sp.toNat+8) (readLE g.mem g.sp 8).toNat n ∨
-  Chain k top g.mem (prev g.mem g.bp) (g.bp.toNat+16) (cont g.mem g.bp) n
+  (floor ≤ g.sp.toNat ∧ g.sp.toNat + 8 ≤ top ∧
+    Chain k top g.mem g.bp (g.sp.toNat+8) (readLE g.mem g.sp 8).toNat n) ∨
+  (floor ≤ g.sp.toNat ∧ g.sp.toNat ≤ g.bp.toNat ∧ g.bp.toNat + 16 ≤ top ∧
+    Chain k top g.mem (prev g.mem g.bp) (g.bp.toNat+16) (cont g.mem g.bp) n)
 
 def Shallow (k : Kernel.Image) (top : Nat) (g : Frame) :=
   ∀ n, Live k top g n → n ≤ 773
@@ -62,21 +64,21 @@ theorem paid (good : Good k b) (size : Sized k sz) (sm : Ceiling top)
 theorem arriving (good : Good k b) (size : Sized k sz) (sm : Ceiling top)
     (inc : Incoming k sz top g q) :
     ∃ n, Live k top g n ∧ top + b.entry q ≤ g.sp.toNat + 8 + 1800 + 336*n := by
-  obtain ⟨_,hi,h⟩ := inc
+  obtain ⟨lo,hi,h⟩ := inc
   obtain ⟨n,c,u⟩ := paid good size sm h
   have up := sm.small
   have eq : (g.sp + 8).toNat = g.sp.toNat + 8 := by
     simp only [UInt64.toNat_add,UInt64.toNat_ofNat]; omega
   rw [eq] at c u
-  exact ⟨n,.inl c,u⟩
+  exact ⟨n,.inl ⟨lo,hi,c⟩,u⟩
 
 theorem running (good : Good k b) (size : Sized k sz) (sm : Ceiling top)
     (act : Active k sz top g name) :
     ∃ n, Live k top g n ∧ top + b.body name ≤ g.sp.toNat + 1800 + 336*n := by
-  obtain ⟨⟨_,fit,hi⟩,q,own,h⟩ := act
+  obtain ⟨⟨lo,fit,hi⟩,q,own,h⟩ := act
   obtain ⟨n,c,u⟩ := paid good size sm h
   rw [saved sm hi] at c u
   have := earned good size own
-  exact ⟨n,.inr c,by omega⟩
+  exact ⟨n,.inr ⟨lo,by omega,hi,c⟩,by omega⟩
 
 end FormLang.Machine.StackBound

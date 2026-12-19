@@ -16,6 +16,14 @@ def cut (k : Kernel.Image) (s : Site) (q : Nat) : Bool :=
   | "evScan" => targets "fdReady"
   | _ => false
 
+/-- Include the pushed return word. The timer reserves 192 more bytes
+    for the interruption. Sampling can spill one register. The other
+    primitive contracts require no additional space below the incoming SP. -/
+def need : Primitives.Op → Nat
+  | .control .idle => 200
+  | .entropy => 16
+  | _ => 8
+
 structure Good (k : Kernel.Image) (b : Price) : Prop where
   start : b.entry k.start ≤ 1800
   trap : b.entry k.trap ≤ 1800
@@ -24,7 +32,7 @@ structure Good (k : Kernel.Image) (b : Price) : Prop where
   call : ∀ s ∈ k.sites, ∀ q vs, s.stmt = .call q vs →
     b.entry q ≤ b.body s.owner + (if cut k s q then 336 else 0)
   minimum : ∀ s ∈ k.sites, ∀ q vs, s.stmt = .call q vs → 8 ≤ b.entry q
-  port : ∀ o ∈ Primitives.ops k.raw, 200 ≤ b.entry (o.pc k.raw)
+  port : ∀ o ∈ Primitives.ops k.raw, need o ≤ b.entry (o.pc k.raw)
 
 /-- Bounded relaxation only guesses a witness. Failure to converge cannot certify it. -/
 def price (k : Kernel.Image) : Price := Id.run do
@@ -36,7 +44,7 @@ def price (k : Kernel.Image) : Price := Id.run do
     | _ => none
   let mut costs : Std.HashMap Nat Nat := {}
   for o in Primitives.ops k.raw do
-    costs := costs.insert (o.pc k.raw) 200
+    costs := costs.insert (o.pc k.raw) (need o)
   let mut bodies : Std.HashMap String Nat := {}
   for _ in [:24] do
     for (pc, name, base) in entries do
@@ -56,7 +64,7 @@ def accept (k : Kernel.Image) : Bool :=
   let b := price k
   decide (b.entry k.start ≤ 1800) && decide (b.entry k.trap ≤ 1800) &&
     k.sites.all (valid k b) &&
-    (Primitives.ops k.raw).all fun o => decide (200 ≤ b.entry (o.pc k.raw))
+    (Primitives.ops k.raw).all fun o => decide (need o ≤ b.entry (o.pc k.raw))
 
 theorem sound {k} (h : accept k = true) : Good k (price k) := by
   simp only [accept, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
