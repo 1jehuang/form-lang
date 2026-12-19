@@ -196,6 +196,14 @@ private theorem fastFlags (x : W) (h : (x &&& 0xfffffffffffff528) = 0)
   rw [b, BitVec.and_or_distrib_right, BitVec.and_assoc, BitVec.or_assoc, ← keep]
   rfl
 
+private theorem restored (f : Frame) (c : Bool) :
+    restore (force f) c = Stack.mk 120 c (fun r => f (8 * r.ctorIdx)) := by
+  obtain ⟨off, cf, regs, _⟩ := popped f c
+  generalize restore (force f) c = p at off cf regs ⊢
+  cases p
+  simp only [Stack.mk.injEq]
+  exact ⟨off, cf, funext regs⟩
+
 theorem equivalent (s : Saved) (f : Frame) (h : carry s f = true) :
     sysret (force f) (restore (force f) true) = iret (force f) (restore (force f) true) := by
   simp [carry,force,and_assoc] at h
@@ -205,8 +213,9 @@ theorem equivalent (s : Saved) (f : Frame) (h : carry s f = true) :
     rw [← d] at e
     rw [← g, ← d, ← e]
     exact fastFlags _ k e
+  rw [restored]
   suffices ∀ (r : Reg → W), User.mk r (f 96) 35 ((f 32 &&& 0x3c7fd7) ||| 2) (f 160) 27 =
-      User.mk r (f 136) 35 (clean (f 152)) (f 160) 27 from this (restore (force f) true).regs
+      User.mk r (f 136) 35 (clean (f 152)) (f 160) 27 from this (fun r => f (8 * r.ctorIdx))
   intro r
   rw [ip,fl]
 
@@ -222,9 +231,7 @@ def expected (f : Frame) : User :=
 
 theorem forced (f : Frame) (c : Bool) :
     iret (force f) (restore (force f) c) = expected f := by
-  have r := funext (popped f c).2.2.1
-  change User.mk (restore (force f) c).regs (f 136) 35 (clean (f 152)) (f 160) 27 = _
-  rw [r]
+  rw [restored]
   rfl
 
 theorem validation (s : Saved) (f : Frame) : validate s f =
