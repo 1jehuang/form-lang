@@ -83,11 +83,11 @@ def check_publication(kit, name):
 
 
 def cross_build(work):
-    """Rebuild the exact current host with the checked, fixed control programs.
+    """Cross-build with the six reference control programs and all live resources.
 
-    The mounted names are the manifest keys of LinuxSeed.Stage.core.  This is
-    a build stage only; no legacy command mode is installed or selected by
-    the frontend.  The direct, current-source monitor test below is separate.
+    This is an executable comparison, not a proof of the reference driver.
+    No legacy command mode is installed or selected by the frontend. The
+    direct, current-source monitor test below is separate.
     """
     mount = work/'cold'
     tree = mount/'bootstrap'
@@ -100,26 +100,49 @@ def cross_build(work):
     monitor = mount/'monitor'
     monitor.write_bytes(bytes.fromhex((tree/'zero/monitor.hex').read_text()))
     monitor.chmod(0o700)
-    image = subprocess.run([monitor], cwd=mount, env={'PATH': ''}, stdout=subprocess.PIPE,
-                           check=True, timeout=90).stdout
-    core, rebuilt = mount/'core', mount/'rebuilt'
-    core.write_bytes(image)
-    core.chmod(0o700)
-    # The running compiler is the isolated first stage. Its inputs here are
-    # ALL the live sources, not the copies mounted for the monitor above.
-    subprocess.run([core, '--rebuild', rebuilt, '--reference', 'form'], cwd=ROOT,
-                   stdout=subprocess.PIPE, env={'PATH': ''}, timeout=90, check=True)
-    if rebuilt.read_bytes() != (ROOT/'form').read_bytes():
-        raise AssertionError('first stage did not reproduce the entire installed host')
+
+    def rebuild(core, rebuilt):
+        image = subprocess.run([monitor], cwd=mount, env={'PATH': ''}, stdout=subprocess.PIPE,
+                               check=True, timeout=90).stdout
+        core.write_bytes(image)
+        core.chmod(0o700)
+        # The running compiler is the isolated first stage. Its inputs here are
+        # ALL the live sources, not the copies mounted for the monitor above.
+        subprocess.run([core, '--rebuild', rebuilt, '--reference', 'form'], cwd=ROOT,
+                       stdout=subprocess.PIPE, env={'PATH': ''}, timeout=90, check=True)
+        if rebuilt.read_bytes() != (ROOT/'form').read_bytes():
+            raise AssertionError('first stage did not reproduce the entire installed host')
+
+    core = mount/'core'
+    rebuild(core, mount/'rebuilt')
+    # Fill a non-boot resource in the isolated first stage only. Its driver
+    # must index through the last LF and leave room for the zero sentinel.
+    table = tree/'host.txt'
+    raw = table.read_bytes()
+    if raw.count(b'\n843 ') != 1 or len(raw) > 32999:
+        raise AssertionError('unexpected resource table')
+    full = raw.replace(b'\n843 ', b'\n843 ' + b'x' * (32999 - len(raw)))
+    if full != raw:
+        table.write_bytes(full)
+        rebuild(mount/'full', mount/'rebuilt-full')
+    table.write_bytes(full.replace(b'\n843 ', b'\n843 x'))
+    over = subprocess.run([monitor], cwd=mount, env={'PATH': ''}, capture_output=True, timeout=90)
+    if over.returncode != 1 or over.stdout:
+        raise AssertionError('oversize table did not fail before compiler emission')
     return core
 
 
 def check(kit):
-    def run(*args, ok=True, host='./form', fail_at=None):
+    def run(*args, ok=True, host='./form', fail_at=None, error=None):
+        if fail_at is not None:
+            error = f'declaration {fail_at} failed type checking'
+        # The serial whole-library audit can exceed 15 minutes. This is a
+        # wall-clock bound only; the compiler's per-proof budgets are unchanged.
+        timeout = 7200 if args[0] == '--audit' else 240
         result = subprocess.run([host, *args], cwd=kit, env={'PATH': ''},
-                                capture_output=True, text=True, timeout=900 if args[0] == '--audit' else 240)
-        if (result.returncode != (0 if ok and fail_at is None else 1) or
-                (fail_at and f'declaration {fail_at} failed type checking' not in result.stderr)):
+                                capture_output=True, text=True, timeout=timeout)
+        if (result.returncode != (0 if ok and error is None else 1) or
+                (error is not None and error not in result.stderr)):
             raise AssertionError((args, result.returncode, result.stdout[-500:], result.stderr))
         return result.stdout
 
@@ -305,15 +328,18 @@ def check(kit):
     run('--audit', host='./out/form3', ok=False)
     extra.unlink()
 
-    # Exercise the large aggregate frame through the last action, not only
-    # long comments. One over-budget root and a late type error must fail.
+    # Eight 128 KiB files fill the 1 MiB closure. Keep six dense batches to
+    # exercise the last action without exceeding the separate action budget.
+    (kit/'Pad.form').write_text(' ' * 131072)
+    (kit/'Fill.form').write_text('import Pad\n'.ljust(131072))
     for i in range(6):
         text = 'def P : Type := Prop\n' if not i else f'import F{i-1}\n'
         if i == 5:
-            text += 'F\n'
+            text += 'import Fill\nF\n'
         text += ''.join(f'def T{i}_{j} : Type := ' + 'P->'*80 + 'P\n' for j in range(350))
         (kit/f'F{i}.form').write_text(text.ljust(131072))
-    if len(run('--check', 'F5.form', '--unverified').splitlines()) != 2101:
+    report = run('--check', 'F5.form', '--unverified').splitlines()
+    if len(report) != 2101 or report[-1] != 'checked T5_349 by term':
         raise AssertionError('truncated term batch')
     run('--kind', 'form', 'F5.form', 'out/limit.bin', '--unverified')
     if (kit/'out/limit.bin').read_bytes() != struct.pack('<4Q', 5, 0, 0, 0):
@@ -324,10 +350,14 @@ def check(kit):
     # length of the root or putting a program in an imported file.
     (kit/'Extra.form').write_text('#')
     last.write_text(('import Extra\n' + text)[:131072])
-    run('--check', 'F5.form', '--unverified', ok=False)
+    over = 'import closure exceeds 1048576 source bytes'
+    run('--check', 'F5.form', '--unverified', error=over)
+    run('--kind', 'form', 'F5.form', 'out/over', '--unverified', error=over)
+    if (kit/'out/over').exists():
+        raise AssertionError('published an oversized import closure')
     last.write_text(text.replace('T5_349 : Type', 'T5_349 : Prop'))
-    run('--check', 'F5.form', '--unverified', ok=False)
-    run('--kind', 'form', 'F5.form', 'out/rejected', '--unverified', ok=False)
+    run('--check', 'F5.form', '--unverified', fail_at='T5_349')
+    run('--kind', 'form', 'F5.form', 'out/rejected', '--unverified', fail_at='T5_349')
     if (kit/'out/rejected').exists():
         raise AssertionError('published with an invalid final declaration')
     (kit/'input').write_bytes(b'\x01\x00')
