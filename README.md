@@ -23,7 +23,9 @@ The compiler’s main job is to check the mathematics. Most `.form` files in the
 
 ## Quickstart
 
-The checkout builds **Form 0.4.0**. Try `./form --check examples/dialogue.form` to see a proof about a [branching protocol indexed by its start and end states](docs/FORM-LANGUAGE.md#indexed-church-data). For the previous release on **Linux x86-64**, download the [Form 0.2.0 development kit](https://github.com/1jehuang/form-lang/releases/tag/v0.2.0) and `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+The checkout builds **Form 0.4.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). Try `./form --check examples/dialogue.form` to check a proof about a [branching protocol indexed by its start and end states](docs/FORM-LANGUAGE.md#indexed-church-data).
+
+For the previous release on **Linux x86-64**, download the [Form 0.2.0 development kit](https://github.com/1jehuang/form-lang/releases/tag/v0.2.0) and `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
 Here’s a program and a proof about it:
 

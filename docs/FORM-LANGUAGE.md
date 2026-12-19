@@ -688,6 +688,12 @@ indirectly, also stay shared. This is a syntax check, not a new conversion
 rule: `max(u,u)` still requires expansion. Repeated nontrivial substitutions
 can exhaust storage even for a short file. The ordinary checker checks the result.
 
+In the [sharing regression](../scripts/test-form-source.py), each new theorem
+calls the previous one twice at `.{u}`. With 12 layers the proof frame fell
+from 507,335 actions in 0.3.0 to 443 in 0.4.0. Each additional layer in this
+example costs 35 actions, so 64 layers take 2,263. These are checker input
+sizes, not runtime instructions.
+
 In [BurstLaw.form](../scripts/kernel/BurstLaw.form), `burstTags.{3,2}`
 tracks the last channel with `Count` state. `burstTags.{1,2}` instead
 accumulates payload obligations with `Prop` state. Both use `Count` values.
