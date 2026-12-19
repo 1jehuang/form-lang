@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run after lake build FormLang.Sys.TsoDebt. Optional trusted rust-kernel root.
+"""Checks FormLang/TsoDebt.form with ./form plus a mutant; the Rust oracle is still the
+legacy Lean probe (lake). Optional trusted rust-kernel root.
 
 Compile actual production modules (not cfg(test)) and compare against Lean
 chargeOn/round at each public call boundary. Host stubs only for the platform:
@@ -9,10 +10,30 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def form_gate(root, old, new, decl):
+    """./form --check FormLang/{root}.form, then a copy-based mutant that must fail at decl."""
+    subprocess.run(['./form', '--check', f'FormLang/{root}.form'], cwd=ROOT, check=True,
+                   stdout=subprocess.DEVNULL)
+    src = (ROOT / f'FormLang/{root}.form').read_text()
+    if src.count(old) != 1:
+        raise SystemExit(f'{root} mutant anchor drift: {old}')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        work = Path(tmp)
+        shutil.copytree(ROOT / 'FormLang', work / 'FormLang', ignore=shutil.ignore_patterns('*.lean', '*.olean'))
+        shutil.copy2(ROOT / 'form', work / 'form')
+        (work / f'FormLang/{root}.form').write_text(src.replace(old, new))
+        r = subprocess.run(['./form', '--check', f'FormLang/{root}.form'], cwd=work,
+                           capture_output=True, text=True)
+        if r.returncode == 0 or f'declaration {decl} failed type checking' not in r.stdout + r.stderr:
+            raise SystemExit(f'{root} mutant not rejected at {decl}: {(r.stdout + r.stderr)[-500:]}')
+    print(f'{root}.form checked; mutant rejected at {decl}')
 
 RUST = r'''
 mod sync;
@@ -126,6 +147,7 @@ def check_sites(kernel):
 
 
 def check(kernel, work):
+    form_gate('TsoDebt', '  pick Heap (beq (m one) zero) (bump (bump (bump m two) three) (add four (slot cpu)))', '  pick Heap (beq (m one) zero) (bump (bump m two) (add four (slot cpu)))', 'charge_replay')
     check_sites(kernel)
     src = kernel / 'crates/hal/src'
     for name in ('sync.rs', 'ipi_charge.rs', 'ipi_bucket.rs'):

@@ -8,6 +8,12 @@ import TsoAlloc
 # bitmap word w. `take` flattens the word loop and trailing_zeros into a bit
 # scan. Any start word (even a stale hint) is safe. Each owner may hold many
 # frames. No payload, mapping, compiler or Rust refinement claim.
+#
+# OPEN (classical): Lean `exhausted` concludes `forall g < n, Ex j, h j g`
+# for an arbitrary Prop relation h, via Classical.byContradiction. Form proves
+# exhausted_nn with identical hypotheses and conclusion
+# `Not (forall j, Not (h j g))` (double negation, strictly weaker). The Ex form
+# needs classical logic and stays open. The contract is not changed.
 
 # ---------------------------------------------------------------------------
 # Binary structure of unary Nat: doubling, parity, halving, bit test.
@@ -1141,3 +1147,26 @@ theorem event_realized_p (n : Nat) (s t : PS) (ev : PEventG (alloc n) (carve n) 
       real_w s2 c (slot f) (mark (view s2 c) f) (revoke (pheld s2) f))
     (fun (s2 : PS) (c : Nat) (l : Holds (pins s2 c)) => real_d s2 c (aput Bit (pins s2) c no))
     real_drain_p
+
+# Generic event constructors for PEventG (recycle_observed groundwork).
+# recycle_observed itself (Run 65 witness) is OPEN: the closed-numeral carve over 65 cells exhausts the checker budget.
+theorem pe_acq (al : Nat -> Heap -> AR) (cv : Nat -> Heap -> PO) (rl : Heap -> Nat -> Bit) (s : PS) (c : Nat)
+    (e : Eq Res (exec1 (cmpxchg three zero zero one) (aregs zero) (pbuf s c) (pm s)) (rsome (upd (aregs zero) three zero) bnil (upd (pm s) zero one))) :
+    PEventG al cv rl s (mkP (upd (pm s) zero one) (pbuf s) (aput Bit (pins s) c yes) (pheld s)) :=
+  fun (Q : PS -> PS -> Prop) (a1 : EvAcqP Q) (a2 : EvIssue al Q) (a3 : EvCarve cv Q) (a4 : EvGiveP rl Q) (a5 : EvDropP Q) (a6 : EvDrainP Q) => a1 s c (upd (pm s) zero one) e
+theorem pe_carve (al : Nat -> Heap -> AR) (cv : Nat -> Heap -> PO) (rl : Heap -> Nat -> Bit) (s : PS) (c k ev : Nat) (l : Holds (pins s c)) (ok : Eq PO (cv k (view s c)) (psome ev)) :
+    PEventG al cv rl s (withH (writeP s c one ev) (grantRange (pheld s) c (view s c one) ev)) :=
+  fun (Q : PS -> PS -> Prop) (a1 : EvAcqP Q) (a2 : EvIssue al Q) (a3 : EvCarve cv Q) (a4 : EvGiveP rl Q) (a5 : EvDropP Q) (a6 : EvDrainP Q) => a3 s c k ev l ok
+theorem pe_give (al : Nat -> Heap -> AR) (cv : Nat -> Heap -> PO) (rl : Heap -> Nat -> Bit) (s : PS) (c f : Nat) (l : Holds (pins s c)) (own : pheld s c f) (ok : And (Lt f (view s c one)) (Holds (rl (view s c) f))) :
+    PEventG al cv rl s (withH (writeP s c (slot f) (mark (view s c) f)) (revoke (pheld s) f)) :=
+  fun (Q : PS -> PS -> Prop) (a1 : EvAcqP Q) (a2 : EvIssue al Q) (a3 : EvCarve cv Q) (a4 : EvGiveP rl Q) (a5 : EvDropP Q) (a6 : EvDrainP Q) => a4 s c f l own ok
+theorem pe_drop (al : Nat -> Heap -> AR) (cv : Nat -> Heap -> PO) (rl : Heap -> Nat -> Bit) (s : PS) (c : Nat) (l : Holds (pins s c)) : PEventG al cv rl s (withI (writeP s c zero zero) (aput Bit (pins s) c no)) :=
+  fun (Q : PS -> PS -> Prop) (a1 : EvAcqP Q) (a2 : EvIssue al Q) (a3 : EvCarve cv Q) (a4 : EvGiveP rl Q) (a5 : EvDropP Q) (a6 : EvDrainP Q) => a5 s c l
+theorem pe_flush (al : Nat -> Heap -> AR) (cv : Nat -> Heap -> PO) (rl : Heap -> Nat -> Bit) (s : PS) (c a v : Nat) (b : Buf) (eb : Eq Buf (pbuf s c) (bcons a v b)) : PEventG al cv rl s (mkP (upd (pm s) a v) (aput Buf (pbuf s) c b) (pins s) (pheld s)) :=
+  fun (Q : PS -> PS -> Prop) (a1 : EvAcqP Q) (a2 : EvIssue al Q) (a3 : EvCarve cv Q) (a4 : EvGiveP rl Q) (a5 : EvDropP Q) (a6 : EvDrainP Q) =>
+    a6 s c b (upd (pm s) a v)
+      (@eq_subst Buf (bcons a v b) (pbuf s c) (fun (z : Buf) => TStep (mkTh onil (aregs zero) z) (pm s) (mkTh onil (aregs zero) b) (upd (pm s) a v))
+        (@eq_symm Buf (pbuf s c) (bcons a v b) eb) (tstep_flush onil (aregs zero) a v b (pm s)))
+theorem pe_issue (al : Nat -> Heap -> AR) (cv : Nat -> Heap -> PO) (rl : Heap -> Nat -> Bit) (s : PS) (c fw f a v : Nat) (l : Holds (pins s c)) (ok : Eq AR (al fw (view s c)) (asome f a v)) :
+    PEventG al cv rl s (withH (writeP s c a v) (grant (pheld s) c f)) :=
+  fun (Q : PS -> PS -> Prop) (a1 : EvAcqP Q) (a2 : EvIssue al Q) (a3 : EvCarve cv Q) (a4 : EvGiveP rl Q) (a5 : EvDropP Q) (a6 : EvDrainP Q) => a2 s c fw f a v l ok

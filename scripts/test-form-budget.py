@@ -80,6 +80,7 @@ def main(binary=ROOT/'form'):
         assert deep.returncode == 0, deep
     print('PASS: lazy delta states 2^47; forcing it exhausts, distinct from refutation')
     imported(binary)
+    mutant(binary)
 
 
 GARBAGE = '''def gdbl : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k : Nat) (r : Nat) => succ (succ r))
@@ -107,6 +108,36 @@ def imported(binary):
                                capture_output=True, timeout=900)
             assert r.returncode == 0 and 'checked compile_correct_k by term' in r.stdout, (name, r.stderr)
     print('PASS: lemmas after a large import check, also after a dirty heap')
+
+
+RETRY_BUG = 'failed: checker bug, retry stack differs from declaration start'
+
+
+def mutant(binary):
+    """The retry asserts sp and floor equal their declaration-start values.
+    A kernel that restores sp + 1 must abort with its own verdict, never
+    reporting a refutation or exhaustion."""
+    restore = 'floor = [9948]\nsp = [9947]\n'
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        shutil.copytree(ROOT/'bootstrap', tmp/'bootstrap')
+        term = tmp/'bootstrap'/'term.form'
+        text = term.read_text()
+        assert text.count(restore) == 1, 'retry restore not found'
+        term.write_text(text.replace(restore, 'floor = [9948]\nsp = [9947] + 1\n'))
+        bad = tmp/'mutant'
+        r = subprocess.run([binary, '--rebuild', bad], cwd=tmp, text=True,
+                           capture_output=True, timeout=600)
+        assert r.returncode == 0 and bad.exists(), r
+        shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
+        source = tmp/'Budget.form'
+        source.write_text(PRELUDE + 'def big : Nat := pow2 n47\n'
+                          'theorem forced (P : Nat -> Prop) (h : P (add big zero)) : P (add zero big) := h\n')
+        r = subprocess.run([bad, '--check', source], text=True,
+                           capture_output=True, timeout=120)
+        assert r.returncode != 0 and RETRY_BUG in r.stderr, r
+        assert BUDGET not in r.stderr and 'failed type checking' not in r.stderr, r
+    print('PASS: a broken retry stack restore aborts with its own verdict')
 
 
 if __name__ == '__main__':
