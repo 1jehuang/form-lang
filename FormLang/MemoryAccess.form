@@ -1,0 +1,276 @@
+import Bytes
+
+# Port of FormLang/Hardware/MemoryAccess.lean. Sequential ordinary RAM, with a
+# fixed translation and permission environment throughout one operation. No
+# MMIO, atomicity against other agents, page-table walks or hardware
+# exception priority is implied. Bounds are exclusive. No axioms.
+# Encoding: addresses are Nat. Bytes (UInt8) and stored/loaded values are
+# BinNat N, so `v / 256` is `shrK w8 v` and `v / 256^i` is `shrK (mul w8 i) v`
+# (exact binary right shifts). `ps[i]` with `i < ps.length` is `anth ps i`.
+# `Except Error X` is ExN (X = Nat) or ExL (X = List Nat).
+
+def Access : Type := %type
+def aread : Access := %ctor
+def awrite : Access := %ctor
+def accRec : forall (C : Access -> Type), C aread -> C awrite -> forall (x : Access), C x := %rec
+def Region : Type := %type
+def ram : Region := %ctor
+def device : Region := %ctor
+def regRec : forall (C : Region -> Type), C ram -> C device -> forall (x : Region), C x := %rec
+def isRam : Region -> Bit := regRec (fun (x : Region) => Bit) yes no
+def Mapping : Type := %type
+def mkMapping : Nat -> Bit -> Bit -> Region -> Mapping := %ctor
+def mapRec : forall (C : Mapping -> Type), (forall (p : Nat) (r w : Bit) (g : Region), C (mkMapping p r w g)) -> forall (x : Mapping), C x := %rec
+def physical : Mapping -> Nat := mapRec (fun (x : Mapping) => Nat) (fun (p : Nat) (r w : Bit) (g : Region) => p)
+def readable : Mapping -> Bit := mapRec (fun (x : Mapping) => Bit) (fun (p : Nat) (r w : Bit) (g : Region) => r)
+def writable : Mapping -> Bit := mapRec (fun (x : Mapping) => Bit) (fun (p : Nat) (r w : Bit) (g : Region) => w)
+def region : Mapping -> Region := mapRec (fun (x : Mapping) => Region) (fun (p : Nat) (r w : Bit) (g : Region) => g)
+def OM : Type := %type
+def mnone : OM := %ctor
+def msome : Mapping -> OM := %ctor
+def omRec : forall (C : OM -> Type), C mnone -> (forall (m : Mapping), C (msome m)) -> forall (x : OM), C x := %rec
+def Env : Type := %type
+def mkEnv : Nat -> Nat -> (Nat -> OM) -> Env := %ctor
+def envRec : forall (C : Env -> Type), (forall (v p : Nat) (t : Nat -> OM), C (mkEnv v p t)) -> forall (x : Env), C x := %rec
+def virtualLimit : Env -> Nat := envRec (fun (x : Env) => Nat) (fun (v p : Nat) (t : Nat -> OM) => v)
+def physicalLimit : Env -> Nat := envRec (fun (x : Env) => Nat) (fun (v p : Nat) (t : Nat -> OM) => p)
+def translate : Env -> Nat -> OM := envRec (fun (x : Env) => Nat -> OM) (fun (v p : Nat) (t : Nat -> OM) => t)
+
+def Fault : Type := %type
+def virtualBounds : Fault := %ctor
+def unmapped : Fault := %ctor
+def permission : Fault := %ctor
+def physicalBounds : Fault := %ctor
+def Error : Type := %type
+def fault : Fault -> Nat -> Error := %ctor
+def unsupportedDevice : Nat -> Error := %ctor
+def Ram : Type := Nat -> N
+
+def AL : Type := %type
+def anil : AL := %ctor
+def acons : Nat -> AL -> AL := %ctor
+def alRec : forall (C : AL -> Type), C anil -> (forall (p : Nat) (t : AL), C t -> C (acons p t)) -> forall (l : AL), C l := %rec
+def alInd : forall (C : AL -> Prop), C anil -> (forall (p : Nat) (t : AL), C t -> C (acons p t)) -> forall (l : AL), C l := %rec
+def alen : AL -> Nat := alRec (fun (x : AL) => Nat) zero (fun (p : Nat) (t : AL) (r : Nat) => succ r)
+def anth : AL -> Nat -> Nat := alRec (fun (x : AL) => Nat -> Nat) (fun (i : Nat) => zero)
+  (fun (p : Nat) (t : AL) (r : Nat -> Nat) (i : Nat) => natRec (fun (x : Nat) => Nat) p (fun (j u : Nat) => r j) i)
+def AMem : Nat -> AL -> Prop := fun (q : Nat) => alRec (fun (x : AL) => Prop) Falsity (fun (p : Nat) (t : AL) (r : Prop) => Or (Eq Nat q p) r)
+def Nodup : AL -> Prop := alRec (fun (x : AL) => Prop) Truth (fun (p : Nat) (t : AL) (r : Prop) => And (Not (AMem p t)) r)
+
+def ExN : Type := %type
+def okN : Nat -> ExN := %ctor
+def errN : Error -> ExN := %ctor
+def exnRec : forall (C : ExN -> Type), (forall (x : Nat), C (okN x)) -> (forall (e : Error), C (errN e)) -> forall (x : ExN), C x := %rec
+def exnInd : forall (C : ExN -> Prop), (forall (x : Nat), C (okN x)) -> (forall (e : Error), C (errN e)) -> forall (x : ExN), C x := %rec
+def ExL : Type := %type
+def okL : AL -> ExL := %ctor
+def errL : Error -> ExL := %ctor
+def exlRec : forall (C : ExL -> Type), (forall (x : AL), C (okL x)) -> (forall (e : Error), C (errL e)) -> forall (x : ExL), C x := %rec
+def exlInd : forall (C : ExL -> Prop), (forall (x : AL), C (okL x)) -> (forall (e : Error), C (errL e)) -> forall (x : ExL), C x := %rec
+def bindN : ExN -> (Nat -> ExL) -> ExL := fun (m : ExN) (f : Nat -> ExL) => exnRec (fun (x : ExN) => ExL) f (fun (e : Error) => errL e) m
+def bindL : ExL -> (AL -> ExL) -> ExL := fun (m : ExL) (f : AL -> ExL) => exlRec (fun (x : ExL) => ExL) f (fun (e : Error) => errL e) m
+def getL : ExL -> AL := exlRec (fun (x : ExL) => AL) (fun (x : AL) => x) (fun (e : Error) => anil)
+def getN : ExN -> Nat := exnRec (fun (x : ExN) => Nat) (fun (x : Nat) => x) (fun (e : Error) => zero)
+def isErrL : ExL -> Prop := exlRec (fun (x : ExL) => Prop) (fun (x : AL) => Falsity) (fun (e : Error) => Truth)
+def isErrN : ExN -> Prop := exnRec (fun (x : ExN) => Prop) (fun (x : Nat) => Falsity) (fun (e : Error) => Truth)
+def isSuccP : Nat -> Prop := natRec (fun (x : Nat) => Prop) Falsity (fun (x : Nat) (r : Prop) => Truth)
+
+def perm : Access -> Mapping -> Bit := fun (k : Access) (m : Mapping) => accRec (fun (x : Access) => Bit) (readable m) (writable m) k
+def check : Env -> Access -> Nat -> ExN := fun (e : Env) (k : Access) (a : Nat) =>
+  pick ExN (leb (virtualLimit e) a) (errN (fault virtualBounds a))
+    (omRec (fun (x : OM) => ExN) (errN (fault unmapped a))
+      (fun (m : Mapping) => pick ExN (notB (perm k m)) (errN (fault permission a))
+        (pick ExN (leb (physicalLimit e) (physical m)) (errN (fault physicalBounds a))
+          (pick ExN (isRam (region m)) (okN (physical m)) (errN (unsupportedDevice a)))))
+      (translate e a))
+
+# Check consecutive virtual bytes, never assuming consecutive physical bytes.
+def rstep : Env -> Access -> Nat -> (Nat -> ExL) -> ExL := fun (e : Env) (k : Access) (a : Nat) (r : Nat -> ExL) =>
+  bindN (check e k a) (fun (p : Nat) => bindL (r (succ a)) (fun (ps : AL) => okL (acons p ps)))
+def resolveF : Env -> Access -> Nat -> Nat -> ExL := fun (e : Env) (k : Access) =>
+  natRec (fun (x : Nat) => Nat -> ExL) (fun (a : Nat) => okL anil) (fun (n : Nat) (r : Nat -> ExL) (a : Nat) => rstep e k a r)
+def resolve : Env -> Access -> Nat -> Nat -> ExL := fun (e : Env) (k : Access) (a n : Nat) => resolveF e k n a
+
+theorem add_succ_l : forall (j a : Nat), Eq Nat (add (succ a) j) (succ (add a j)) :=
+  natInd (fun (j : Nat) => forall (a : Nat), Eq Nat (add (succ a) j) (succ (add a j))) (fun (a : Nat) => eq_refl (succ a))
+    (fun (j : Nat) (ih : forall (a : Nat), Eq Nat (add (succ a) j) (succ (add a j))) (a : Nat) => @eq_congr Nat Nat (add (succ a) j) (succ (add a j)) succ (ih a))
+
+def OkSpec : Env -> Access -> Nat -> Nat -> AL -> Prop := fun (e : Env) (k : Access) (a n : Nat) (ps : AL) =>
+  And (Eq Nat (alen ps) n) (forall (i : Nat), Lt i (alen ps) -> Eq ExN (check e k (add a i)) (okN (anth ps i)))
+
+# Forward direction of resolve_ok_iff.
+def FwdP : Env -> Access -> Nat -> Prop := fun (e : Env) (k : Access) (n : Nat) =>
+  forall (a : Nat) (ps : AL), Eq ExL (resolve e k a n) (okL ps) -> OkSpec e k a n ps
+theorem resolve_fwd (e : Env) (k : Access) : forall (n : Nat), FwdP e k n :=
+  natInd (FwdP e k)
+    (fun (a : Nat) (ps : AL) (h : Eq ExL (okL anil) (okL ps)) =>
+      @eq_subst AL anil ps (fun (z : AL) => OkSpec e k a zero z) (@eq_congr ExL AL (okL anil) (okL ps) getL h)
+        (@and_intro (Eq Nat zero zero) (forall (i : Nat), Lt i zero -> Eq ExN (check e k (add a i)) (okN (anth anil i))) (eq_refl zero)
+          (fun (i : Nat) (lt : Holds no) => holds_no lt (Eq ExN (check e k (add a i)) (okN (anth anil i))))))
+    (fun (n : Nat) (ih : FwdP e k n) (a : Nat) (ps : AL) =>
+      exnInd (fun (r : ExN) => Eq ExN (check e k a) r -> Eq ExL (rstep e k a (resolveF e k n)) (okL ps) -> OkSpec e k a (succ n) ps)
+        (fun (p : Nat) (hc : Eq ExN (check e k a) (okN p)) (h : Eq ExL (rstep e k a (resolveF e k n)) (okL ps)) =>
+          exlInd (fun (r : ExL) => Eq ExL (resolve e k (succ a) n) r -> OkSpec e k a (succ n) ps)
+            (fun (qs : AL) (hr : Eq ExL (resolve e k (succ a) n) (okL qs)) =>
+              (fun (hps : Eq AL (acons p qs) ps) =>
+                @eq_subst AL (acons p qs) ps (fun (z : AL) => OkSpec e k a (succ n) z) hps
+                  (ih (succ a) qs hr (OkSpec e k a (succ n) (acons p qs))
+                    (fun (hl : Eq Nat (alen qs) n) (ht : forall (i : Nat), Lt i (alen qs) -> Eq ExN (check e k (add (succ a) i)) (okN (anth qs i))) =>
+                      @and_intro (Eq Nat (succ (alen qs)) (succ n)) (forall (i : Nat), Lt i (succ (alen qs)) -> Eq ExN (check e k (add a i)) (okN (anth (acons p qs) i)))
+                        (@eq_congr Nat Nat (alen qs) n succ hl)
+                        (fun (i : Nat) => natInd (fun (j : Nat) => Lt j (succ (alen qs)) -> Eq ExN (check e k (add a j)) (okN (anth (acons p qs) j)))
+                          (fun (u : Lt zero (succ (alen qs))) => hc)
+                          (fun (j : Nat) (v : Lt j (succ (alen qs)) -> Eq ExN (check e k (add a j)) (okN (anth (acons p qs) j))) (lt : Lt j (alen qs)) =>
+                            @eq_subst Nat (add (succ a) j) (succ (add a j)) (fun (z : Nat) => Eq ExN (check e k z) (okN (anth qs j))) (add_succ_l j a) (ht j lt)) i))))
+                (@eq_congr ExL AL (okL (acons p qs)) (okL ps) getL
+                  (@eq_subst ExL (resolve e k (succ a) n) (okL qs) (fun (z : ExL) => Eq ExL (bindL z (fun (t : AL) => okL (acons p t))) (okL ps)) hr
+                    (@eq_subst ExN (check e k a) (okN p) (fun (z : ExN) => Eq ExL (bindN z (fun (q : Nat) => bindL (resolve e k (succ a) n) (fun (t : AL) => okL (acons q t)))) (okL ps)) hc h))))
+            (fun (x : Error) (hr : Eq ExL (resolve e k (succ a) n) (errL x)) =>
+              @eq_subst ExL (resolve e k (succ a) n) (errL x) (fun (z : ExL) => Eq ExL (bindL z (fun (t : AL) => okL (acons p t))) (okL ps)) hr
+                (@eq_subst ExN (check e k a) (okN p) (fun (z : ExN) => Eq ExL (bindN z (fun (q : Nat) => bindL (resolve e k (succ a) n) (fun (t : AL) => okL (acons q t)))) (okL ps)) hc h)
+                isErrL truth (OkSpec e k a (succ n) ps))
+            (resolve e k (succ a) n) (eq_refl (resolve e k (succ a) n)))
+        (fun (x : Error) (hc : Eq ExN (check e k a) (errN x)) (h : Eq ExL (rstep e k a (resolveF e k n)) (okL ps)) =>
+          @eq_subst ExN (check e k a) (errN x) (fun (z : ExN) => Eq ExL (bindN z (fun (q : Nat) => bindL (resolve e k (succ a) n) (fun (t : AL) => okL (acons q t)))) (okL ps)) hc h
+            isErrL truth (OkSpec e k a (succ n) ps))
+        (check e k a) (eq_refl (check e k a)))
+
+# Backward direction.
+def BwdP : Env -> Access -> Nat -> Prop := fun (e : Env) (k : Access) (n : Nat) =>
+  forall (a : Nat) (ps : AL), OkSpec e k a n ps -> Eq ExL (resolve e k a n) (okL ps)
+theorem resolve_bwd (e : Env) (k : Access) : forall (n : Nat), BwdP e k n :=
+  natInd (BwdP e k)
+    (fun (a : Nat) => alInd (fun (ps : AL) => OkSpec e k a zero ps -> Eq ExL (okL anil) (okL ps))
+      (fun (s : OkSpec e k a zero anil) => eq_refl (okL anil))
+      (fun (p : Nat) (t : AL) (u : OkSpec e k a zero t -> Eq ExL (okL anil) (okL t)) (s : OkSpec e k a zero (acons p t)) =>
+        s (Eq ExL (okL anil) (okL (acons p t)))
+          (fun (hl : Eq Nat (succ (alen t)) zero) (ht : forall (i : Nat), Lt i (succ (alen t)) -> Eq ExN (check e k (add a i)) (okN (anth (acons p t) i))) =>
+            hl isSuccP truth (Eq ExL (okL anil) (okL (acons p t))))))
+    (fun (n : Nat) (ih : BwdP e k n) (a : Nat) => alInd (fun (ps : AL) => OkSpec e k a (succ n) ps -> Eq ExL (rstep e k a (resolveF e k n)) (okL ps))
+      (fun (s : OkSpec e k a (succ n) anil) =>
+        s (Eq ExL (rstep e k a (resolveF e k n)) (okL anil))
+          (fun (hl : Eq Nat zero (succ n)) (ht : forall (i : Nat), Lt i zero -> Eq ExN (check e k (add a i)) (okN (anth anil i))) =>
+            @eq_symm Nat zero (succ n) hl isSuccP truth (Eq ExL (rstep e k a (resolveF e k n)) (okL anil))))
+      (fun (p : Nat) (qs : AL) (u : OkSpec e k a (succ n) qs -> Eq ExL (rstep e k a (resolveF e k n)) (okL qs)) (s : OkSpec e k a (succ n) (acons p qs)) =>
+        s (Eq ExL (rstep e k a (resolveF e k n)) (okL (acons p qs)))
+          (fun (hl : Eq Nat (succ (alen qs)) (succ n)) (ht : forall (i : Nat), Lt i (succ (alen qs)) -> Eq ExN (check e k (add a i)) (okN (anth (acons p qs) i))) =>
+            (fun (hr : Eq ExL (resolve e k (succ a) n) (okL qs)) =>
+              @eq_subst ExN (okN p) (check e k a) (fun (z : ExN) => Eq ExL (bindN z (fun (q : Nat) => bindL (resolve e k (succ a) n) (fun (t : AL) => okL (acons q t)))) (okL (acons p qs)))
+                (@eq_symm ExN (check e k a) (okN p) (ht zero decide))
+                (@eq_subst ExL (okL qs) (resolve e k (succ a) n) (fun (z : ExL) => Eq ExL (bindL z (fun (t : AL) => okL (acons p t))) (okL (acons p qs)))
+                  (@eq_symm ExL (resolve e k (succ a) n) (okL qs) hr) (eq_refl (okL (acons p qs)))))
+            (ih (succ a) qs
+              (@and_intro (Eq Nat (alen qs) n) (forall (i : Nat), Lt i (alen qs) -> Eq ExN (check e k (add (succ a) i)) (okN (anth qs i)))
+                (@eq_congr Nat Nat (succ (alen qs)) (succ n) pred hl)
+                (fun (j : Nat) (lt : Lt j (alen qs)) =>
+                  @eq_subst Nat (succ (add a j)) (add (succ a) j) (fun (z : Nat) => Eq ExN (check e k z) (okN (anth qs j)))
+                    (@eq_symm Nat (add (succ a) j) (succ (add a j)) (add_succ_l j a)) (ht (succ j) lt)))))))
+
+theorem resolve_ok_iff (e : Env) (k : Access) (a n : Nat) (ps : AL) :
+    Iff (Eq ExL (resolve e k a n) (okL ps)) (And (Eq Nat (alen ps) n) (forall (i : Nat), Lt i (alen ps) -> Eq ExN (check e k (add a i)) (okN (anth ps i)))) :=
+  @and_intro (Eq ExL (resolve e k a n) (okL ps) -> OkSpec e k a n ps) (OkSpec e k a n ps -> Eq ExL (resolve e k a n) (okL ps))
+    (resolve_fwd e k n a ps) (resolve_bwd e k n a ps)
+
+# First failing byte determines the error.
+def Before : Env -> Access -> Nat -> Nat -> Prop := fun (e : Env) (k : Access) (a offset : Nat) =>
+  forall (i : Nat), Lt i offset -> Ex Nat (fun (p : Nat) => Eq ExN (check e k (add a i)) (okN p))
+def FirstP : Env -> Access -> Nat -> Error -> Nat -> Prop := fun (e : Env) (k : Access) (tail : Nat) (err : Error) (offset : Nat) =>
+  forall (a : Nat), Before e k a offset -> Eq ExN (check e k (add a offset)) (errN err) -> Eq ExL (resolve e k a (add (add offset (succ zero)) tail)) (errL err)
+theorem first_failure_all (e : Env) (k : Access) (tail : Nat) (err : Error) : forall (offset : Nat), FirstP e k tail err offset :=
+  natInd (FirstP e k tail err)
+    (fun (a : Nat) (before : Before e k a zero) (bad : Eq ExN (check e k a) (errN err)) =>
+      @eq_subst Nat (succ (add zero tail)) (add (succ zero) tail) (fun (z : Nat) => Eq ExL (resolve e k a z) (errL err))
+        (@eq_symm Nat (add (succ zero) tail) (succ (add zero tail)) (add_succ_l tail zero))
+        (@eq_subst ExN (errN err) (check e k a) (fun (z : ExN) => Eq ExL (bindN z (fun (q : Nat) => bindL (resolve e k (succ a) (add zero tail)) (fun (t : AL) => okL (acons q t)))) (errL err))
+          (@eq_symm ExN (check e k a) (errN err) bad) (eq_refl (errL err))))
+    (fun (i : Nat) (ih : FirstP e k tail err i) (a : Nat) (before : Before e k a (succ i)) (bad : Eq ExN (check e k (succ (add a i))) (errN err)) =>
+      (fun (hr : Eq ExL (resolve e k (succ a) (add (succ i) tail)) (errL err)) =>
+        before zero decide (Eq ExL (resolve e k a (add (succ (succ i)) tail)) (errL err))
+          (fun (p : Nat) (hp : Eq ExN (check e k a) (okN p)) =>
+            @eq_subst Nat (succ (add (succ i) tail)) (add (succ (succ i)) tail) (fun (z : Nat) => Eq ExL (resolve e k a z) (errL err))
+              (@eq_symm Nat (add (succ (succ i)) tail) (succ (add (succ i) tail)) (add_succ_l tail (succ i)))
+              (@eq_subst ExN (okN p) (check e k a) (fun (z : ExN) => Eq ExL (bindN z (fun (q : Nat) => bindL (resolve e k (succ a) (add (succ i) tail)) (fun (t : AL) => okL (acons q t)))) (errL err))
+                (@eq_symm ExN (check e k a) (okN p) hp)
+                (@eq_subst ExL (errL err) (resolve e k (succ a) (add (succ i) tail)) (fun (z : ExL) => Eq ExL (bindL z (fun (t : AL) => okL (acons p t))) (errL err))
+                  (@eq_symm ExL (resolve e k (succ a) (add (succ i) tail)) (errL err) hr) (eq_refl (errL err))))))
+      (ih (succ a)
+        (fun (j : Nat) (lt : Lt j i) =>
+          @eq_subst Nat (succ (add a j)) (add (succ a) j) (fun (z : Nat) => Ex Nat (fun (p : Nat) => Eq ExN (check e k z) (okN p)))
+            (@eq_symm Nat (add (succ a) j) (succ (add a j)) (add_succ_l j a)) (before (succ j) lt))
+        (@eq_subst Nat (succ (add a i)) (add (succ a) i) (fun (z : Nat) => Eq ExN (check e k z) (errN err))
+          (@eq_symm Nat (add (succ a) i) (succ (add a i)) (add_succ_l i a)) bad)))
+theorem first_failure (e : Env) (k : Access) (a offset tail : Nat) (err : Error)
+    (before : forall (i : Nat), Lt i offset -> Ex Nat (fun (p : Nat) => Eq ExN (check e k (add a i)) (okN p)))
+    (bad : Eq ExN (check e k (add a offset)) (errN err)) :
+    Eq ExL (resolve e k a (add (add offset (succ zero)) tail)) (errL err) :=
+  first_failure_all e k tail err offset a before bad
+
+# Little-endian decode/encode through the resolved physical bytes.
+def decode : Ram -> AL -> N := fun (mem : Ram) => alRec (fun (x : AL) => N) nz
+  (fun (p : Nat) (t : AL) (r : N) => nadd (lowK w8 (mem p)) (shlK w8 r))
+def upd8 : Ram -> Nat -> N -> Ram := fun (mem : Ram) (p : Nat) (v : N) (q : Nat) => pick N (beq q p) (ofNat w8 v) (mem q)
+def encodeF : AL -> Ram -> N -> Ram := alRec (fun (x : AL) => Ram -> N -> Ram) (fun (mem : Ram) (v : N) => mem)
+  (fun (p : Nat) (t : AL) (r : Ram -> N -> Ram) (mem : Ram) (v : N) => r (upd8 mem p v) (shrK w8 v))
+def encode : Ram -> N -> AL -> Ram := fun (mem : Ram) (v : N) (ps : AL) => encodeF ps mem v
+
+def ExV : Type := %type
+def okV : N -> ExV := %ctor
+def errV : Error -> ExV := %ctor
+def ExR : Type := %type
+def okR : Ram -> ExR := %ctor
+def errR : Error -> ExR := %ctor
+def load : Env -> Ram -> Nat -> Nat -> ExV := fun (e : Env) (mem : Ram) (a n : Nat) =>
+  exlRec (fun (x : ExL) => ExV) (fun (ps : AL) => okV (decode mem ps)) (fun (x : Error) => errV x) (resolve e aread a n)
+def store : Env -> Ram -> Nat -> Nat -> N -> ExR := fun (e : Env) (mem : Ram) (a n : Nat) (v : N) =>
+  exlRec (fun (x : ExL) => ExR) (fun (ps : AL) => okR (encode mem v ps)) (fun (x : Error) => errR x) (resolve e awrite a n)
+
+theorem pick_ne (q p : Nat) (x y : N) (ne : Not (Eq Nat q p)) : Eq N (pick N (beq q p) x y) y :=
+  bitInd (fun (b : Bit) => Same (beq q p) b -> Eq N (pick N b x y) y)
+    (fun (h : Same (beq q p) yes) => ne (beq_sound q p h) (Eq N x y))
+    (fun (h : Same (beq q p) no) => eq_refl y) (beq q p) (fun (P : Bit -> Prop) (z : P (beq q p)) => z)
+
+def FrameP : AL -> Prop := fun (ps : AL) => forall (mem : Ram) (v : N) (q : Nat), Not (AMem q ps) -> Eq N (encode mem v ps q) (mem q)
+theorem encode_frame_all : forall (ps : AL), FrameP ps :=
+  alInd FrameP (fun (mem : Ram) (v : N) (q : Nat) (o : Not Falsity) => eq_refl (mem q))
+    (fun (p : Nat) (t : AL) (ih : FrameP t) (mem : Ram) (v : N) (q : Nat) (o : Not (Or (Eq Nat q p) (AMem q t))) =>
+      @eq_trans N (encode (upd8 mem p v) (shrK w8 v) t q) (upd8 mem p v q) (mem q)
+        (ih (upd8 mem p v) (shrK w8 v) q (fun (m : AMem q t) => o (@or_inr (Eq Nat q p) (AMem q t) m)))
+        (pick_ne q p (ofNat w8 v) (mem q) (fun (h : Eq Nat q p) => o (@or_inl (Eq Nat q p) (AMem q t) h))))
+theorem encode_frame (ps : AL) (mem : Ram) (v : N) (q : Nat) (outside : Not (AMem q ps)) : Eq N (encode mem v ps q) (mem q) :=
+  encode_frame_all ps mem v q outside
+
+theorem shrK_add (k : Nat) : forall (m : Nat) (a : N), Eq N (shrK (add k m) a) (shrK k (shrK m a)) :=
+  natInd (fun (m : Nat) => forall (a : N), Eq N (shrK (add k m) a) (shrK k (shrK m a))) (fun (a : N) => eq_refl (shrK k a))
+    (fun (m : Nat) (ih : forall (a : N), Eq N (shrK (add k m) a) (shrK k (shrK m a))) (a : N) => ih (shr a))
+
+# On nonaliasing translations, every stored byte has the specified value.
+def ByteP : AL -> Prop := fun (ps : AL) => forall (mem : Ram) (v : N) (i : Nat), Nodup ps -> Lt i (alen ps) ->
+  Eq N (encode mem v ps (anth ps i)) (ofNat w8 (shrK (mul w8 i) v))
+theorem encode_byte_all : forall (ps : AL), ByteP ps :=
+  alInd ByteP
+    (fun (mem : Ram) (v : N) (i : Nat) (u : Truth) (hi : Holds no) => holds_no hi (Eq N (mem (anth anil i)) (ofNat w8 (shrK (mul w8 i) v))))
+    (fun (p : Nat) (t : AL) (ih : ByteP t) (mem : Ram) (v : N) (i : Nat) (u : And (Not (AMem p t)) (Nodup t)) =>
+      u (Lt i (succ (alen t)) -> Eq N (encode mem v (acons p t) (anth (acons p t) i)) (ofNat w8 (shrK (mul w8 i) v)))
+        (fun (fresh : Not (AMem p t)) (nd : Nodup t) =>
+          natInd (fun (j : Nat) => Lt j (succ (alen t)) -> Eq N (encode mem v (acons p t) (anth (acons p t) j)) (ofNat w8 (shrK (mul w8 j) v)))
+            (fun (hi : Lt zero (succ (alen t))) =>
+              @eq_trans N (encode (upd8 mem p v) (shrK w8 v) t p) (upd8 mem p v p) (ofNat w8 v)
+                (encode_frame t (upd8 mem p v) (shrK w8 v) p fresh)
+                (@eq_symm Bit (beq p p) yes (beq_refl p) (fun (b : Bit) => Eq N (pick N b (ofNat w8 v) (mem p)) (ofNat w8 v)) (eq_refl (ofNat w8 v))))
+            (fun (j : Nat) (w : Lt j (succ (alen t)) -> Eq N (encode mem v (acons p t) (anth (acons p t) j)) (ofNat w8 (shrK (mul w8 j) v))) (hi : Lt j (alen t)) =>
+              @eq_trans N (encode (upd8 mem p v) (shrK w8 v) t (anth t j)) (ofNat w8 (shrK (mul w8 j) (shrK w8 v))) (ofNat w8 (shrK (mul w8 (succ j)) v))
+                (ih (upd8 mem p v) (shrK w8 v) j nd hi)
+                (@eq_congr N N (shrK (mul w8 j) (shrK w8 v)) (shrK (add (mul w8 j) w8) v) (ofNat w8)
+                  (@eq_symm N (shrK (add (mul w8 j) w8) v) (shrK (mul w8 j) (shrK w8 v)) (shrK_add (mul w8 j) w8 v)))) i))
+theorem encode_byte (ps : AL) (unique : Nodup ps) (mem : Ram) (v : N) (i : Nat) (hi : Lt i (alen ps)) :
+    Eq N (encode mem v ps (anth ps i)) (ofNat w8 (shrK (mul w8 i) v)) :=
+  encode_byte_all ps mem v i unique hi
+
+# Regressions: a two-byte store then load round-trips on an identity map.
+def idEnv : Env := mkEnv four four (fun (a : Nat) => msome (mkMapping a yes yes ram))
+def ram0 : Ram := fun (q : Nat) => nz
+def v16 : N := hx2 (hx hb he) (hx he hf)
+def ram1 : Ram := encode ram0 v16 (acons one (acons two anil))
+theorem reg_resolve : Eq ExL (resolve idEnv awrite one two) (okL (acons one (acons two anil))) := by rfl
+theorem reg_load : Eq ExV (load idEnv ram1 one two) (okV v16) := by rfl
+theorem reg_fault : Eq ExL (resolve idEnv aread three two) (errL (fault virtualBounds four)) := by rfl
