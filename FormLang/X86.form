@@ -274,3 +274,72 @@ def dcAcc : MSt -> N -> N -> Dc := fun (s : MSt) (va pa : N) => pick Dc (xle KBA
 def dcMiss : MSt -> N -> N -> Nat := fun (s : MSt) (va pa : N) => pick Nat (xle KBASE va) zero (dmissOf (dc s) pa)
 def invPage : Tlb -> N -> N -> Tlb := fun (t : Tlb) (q v : N) (q2 v2 : N) => pick ON (andB (neq q2 q) (neq v2 v)) onn (t q2 v2)
 def invPcid : Tlb -> N -> Tlb := fun (t : Tlb) (q : N) (q2 v2 : N) => pick ON (neq q2 q) onn (t q2 v2)
+
+# Instructions and the step function.
+def XInsn : Type := %type
+def imov : N -> N -> XInsn := %ctor
+def iaddr : N -> N -> N -> XInsn := %ctor
+def ild : N -> N -> XInsn := %ctor
+def ist : N -> N -> XInsn := %ctor
+def imovCr3 : N -> XInsn := %ctor
+def iinvlpg : N -> XInsn := %ctor
+def iinvpcid : N -> N -> N -> XInsn := %ctor
+def ilfence : XInsn := %ctor
+def iwrmsr : XInsn := %ctor
+def xinsnRec : forall (C : XInsn -> Type),
+  (forall (rd v : N), C (imov rd v)) -> (forall (rd a b : N), C (iaddr rd a b)) -> (forall (rd ra : N), C (ild rd ra)) ->
+  (forall (ra rs : N), C (ist ra rs)) -> (forall (rs : N), C (imovCr3 rs)) -> (forall (ra : N), C (iinvlpg ra)) ->
+  (forall (ty rq ra : N), C (iinvpcid ty rq ra)) -> C ilfence -> C iwrmsr -> forall (i : XInsn), C i := %rec
+def xinsnInd : forall (C : XInsn -> Prop),
+  (forall (rd v : N), C (imov rd v)) -> (forall (rd a b : N), C (iaddr rd a b)) -> (forall (rd ra : N), C (ild rd ra)) ->
+  (forall (ra rs : N), C (ist ra rs)) -> (forall (rs : N), C (imovCr3 rs)) -> (forall (ra : N), C (iinvlpg ra)) ->
+  (forall (ty rq ra : N), C (iinvpcid ty rq ra)) -> C ilfence -> C iwrmsr -> forall (i : XInsn), C i := %rec
+def SC : Type := %type
+def mkSC : MSt -> XCost -> SC := %ctor
+def xscRec : forall (C : SC -> Type), (forall (s : MSt) (c : XCost), C (mkSC s c)) -> forall (r : SC), C r := %rec
+def xscInd : forall (C : SC -> Prop), (forall (s : MSt) (c : XCost), C (mkSC s c)) -> forall (r : SC), C r := %rec
+def scS : SC -> MSt := xscRec (fun (r : SC) => MSt) (fun (s : MSt) (c : XCost) => s)
+def scC : SC -> XCost := xscRec (fun (r : SC) => XCost) (fun (s : MSt) (c : XCost) => c)
+
+def c1 : XCost := cv one zero zero zero zero zero zero zero
+def cfl : XCost := cv one zero zero zero one zero zero zero
+def emptyTlb : Tlb := fun (q v : N) => onn
+def emptyPsc : Psc := fun (q k key : N) => pnone
+def emptyBtb : Btb := fun (a : N) => onn
+def p63 : N -> Bit := bitAt u63
+
+def xstepLd : N -> N -> MSt -> SC := fun (rd ra : N) (s : MSt) =>
+  (fun (va : N) => xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa))
+        (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o) (xlate s va no)) (mreg s ra)
+def xstepSt : N -> N -> MSt -> SC := fun (ra rs : N) (s : MSt) =>
+  (fun (va : N) => xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa))
+        (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o) (xlate s va yes)) (mreg s ra)
+def stepCr3 : N -> MSt -> SC := fun (rs : N) (s : MSt) =>
+  (fun (v : N) => (fun (c : N) =>
+    mkSC (wPsc (wTlb (wCr3 s c) (pick Tlb (p63 v) (tlb s) (invPcid (tlb s) (modP u12 c)))) (pick Psc (p63 v) (psc s) (pscInv (psc s) (modP u12 c)))) cfl)
+    (modP u63 v)) (mreg s rs)
+def stepInvlpg : N -> MSt -> SC := fun (ra : N) (s : MSt) =>
+  mkSC (wPsc (wTlb s (invPage (invPage (tlb s) (pcid s) (vpn (mreg s ra))) nGTAG (vpn (mreg s ra)))) (pscInv (psc s) (pcid s))) cfl
+def stepInvpcid : N -> N -> N -> MSt -> SC := fun (ty rq ra : N) (s : MSt) =>
+  mkSC (wPsc (wTlb s
+      (pick Tlb (neq ty nz) (invPage (tlb s) (modP u12 (mreg s rq)) (vpn (mreg s ra)))
+      (pick Tlb (neq ty (ofU one)) (invPcid (tlb s) (modP u12 (mreg s rq)))
+      (pick Tlb (neq ty (ofU two)) emptyTlb
+      (fun (q v : N) => pick ON (neq q nGTAG) (tlb s q v) onn)))))
+    (pick Psc (xle ty (ofU one)) (pscInv (psc s) (modP u12 (mreg s rq))) emptyPsc)) cfl
+def stepWrmsr : MSt -> SC := fun (s : MSt) =>
+  pick SC (neq (mreg s (ofU one)) PRED_CMD)
+    (pick SC (low (mreg s nz)) (mkSC (wBtb s emptyBtb) (cv one zero zero zero zero zero zero one)) (mkSC s c1))
+    (pick SC (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1))
+def xstep : XInsn -> MSt -> SC := xinsnRec (fun (i : XInsn) => MSt -> SC)
+  (fun (rd v : N) (s : MSt) => mkSC (wMreg s (xupd (mreg s) rd v)) c1)
+  (fun (rd a b : N) (s : MSt) => mkSC (wMreg s (xupd (mreg s) rd (nadd (mreg s a) (mreg s b)))) c1)
+  xstepLd xstepSt stepCr3 stepInvlpg stepInvpcid
+  (fun (s : MSt) => mkSC s (cv one zero zero zero zero zero one zero))
+  stepWrmsr
