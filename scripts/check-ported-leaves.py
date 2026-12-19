@@ -108,6 +108,13 @@ GATES = [
      '    (sbasic (li krR18 three))) (sbasic (li krR19 one))) (sbasic (li krR20 zero)))',
      '    (sbasic (li krR18 two))) (sbasic (li krR19 one))) (sbasic (li krR20 zero)))',
      'kr_schedule_spec'),
+    ('NatMod',
+     ['nmod_beq_no', 'nmod_of_lt', 'nmod_lt', 'nmod_idem', 'nmod_succ_mod', 'nmod_shift', 'nmod_self',
+      'nmod_add_self', 'nmod_lt_succ_cases', 'nmod_reg'],
+     # The regression claims 10 % 3 = 2.
+     'Holds (beq (natMod (add seven three) three) one)',
+     'Holds (beq (natMod (add seven three) three) two)',
+     'nmod_reg'),
     ('ArchBootDispatch',
      ['bd_retire', 'dpreserve', 'bd_evaluate', 'dchecked', 'dexact', 'bd_unique', 'selected_forward', 'bd_dominates',
       'selected_eval', 'dispatch_exact', 'dispatch_isa', 'ex_price'],
