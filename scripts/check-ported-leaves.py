@@ -26,6 +26,14 @@ GATES = [
      'pick Nat (beq level four) n2048 n4096',
      'pick Nat (beq level four) zero n4096',
      'sp_cases'),
+    ('PList',
+     ['List', 'Option', 'Prod', 'length', 'append', 'map', 'filter', 'flatMap', 'all', 'any', 'Mem',
+      'eraseDups', 'mem_append', 'mem_map', 'mem_filter', 'mem_flatMap', 'all_true', 'mem_eraseDups',
+      'ex_eraseDups', 'ex_flatMap', 'ex_filter', 'ex_all', 'ex_snd'],
+     # filter keeps rejected elements too.
+     'pick (List A) (p x) (consL A x r) r',
+     'pick (List A) (p x) (consL A x r) (consL A x r)',
+     'mem_filter'),
 ]
 
 if __name__ == '__main__':
