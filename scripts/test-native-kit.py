@@ -20,6 +20,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = 'form-linux-x86_64/'
+TAR_LIMIT = 10 * 1024 * 1024
 
 
 def run(kit, *args, error=None, executable='./form'):
@@ -119,7 +120,7 @@ def canonical(entries):
         tar.extend(entries[name])
         tar.extend(bytes(-header.size % 512))
     tar.extend(bytes(1024))
-    if len(tar) > 9_830_400:
+    if len(tar) > TAR_LIMIT:
         raise AssertionError('kit exceeds tar capacity')
     gzip = bytearray.fromhex('1f 8b 08 00 00 00 00 00 00 03')
     fixed_block(tar, gzip)
@@ -237,8 +238,8 @@ def codec_controls(work, kit, commit):
 
     # Two identical members, two headers, two terminal records. Overflow
     # by one payload byte requires another record, despite ample wire space.
-    n = (9_830_400 - 2048) // 2
-    if len(zlib.decompress(pack(bytes(n)), 31)) != 9_830_400:
+    n = (TAR_LIMIT - 2048) // 2
+    if len(zlib.decompress(pack(bytes(n)), 31)) != TAR_LIMIT:
         raise AssertionError('raw archive limit')
     pack(bytes(n+1), 4)
     # Replacing four alternating literals in both copies adds eight bits
@@ -351,6 +352,29 @@ def architecture_control(work, kit):
     print('PASS pinned kit example, stale source and re-pinned wrong load rejected', flush=True)
 
 
+def release_control(work, kit):
+    # Use the unpacked library and host, not the checkout or a Lean cache.
+    run(kit, '--check', 'FormLang/SysRelease.form')
+    asm = work/'asm.form'
+    asm.write_text('A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n')
+    run(kit, '--kind', 'form', 'examples/image.form', work/'native.bin')
+    run(kit, '--kind', 'form', asm, work/'asm.bin')
+    if (work/'native.bin').read_bytes() != (work/'asm.bin').read_bytes():
+        raise AssertionError('portable ADD images differ')
+
+    candidate, bundle = work/'toy.bin', work/'toy.zip'
+    candidate.write_bytes(b'\x01\x00')
+    args = [bundle, '--profile', 'demo-copy/toy-v6/exact-scope',
+            '--certificate', 'ReleaseWitness.demoLiteral']
+    run(kit, '--publish', candidate, *args)
+    expected = bundle.read_bytes()
+    for other in (work/'native.bin', work/'asm.bin'):
+        run(kit, '--publish', other, *args, error='two-byte toy candidate')
+        if bundle.read_bytes() != expected:
+            raise AssertionError('unapproved ADD replaced the toy release')
+    print('PASS standalone release proof, equal ADD images, no publication authority', flush=True)
+
+
 def identity(host, stdout):
     rows = [line for line in host.split(b'\n') if line.startswith(b'015')]
     number = rb'(?:0|[1-9][0-9]*)'
@@ -422,6 +446,7 @@ def test(work):
     print(f'version={version} tag=v{version} commit={match[1]}', flush=True)
     indexed_control(work, kit)
     architecture_control(work, kit)
+    release_control(work, kit)
     cold_controls(work, kit, entries, cold)
     run(kit, '--snapshot', '../reviewed')
     if (work/'reviewed').read_bytes() != entries['KIT.sha256']:

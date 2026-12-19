@@ -258,7 +258,7 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    record boundaries and the final padding. The reader rejects even a
    decompressible alternative encoding of the same bytes.
    Limits: 4096 entries, 99-byte full names, 6,400,000 bytes per hashed file,
-   9,830,400 bytes of USTAR including headers and padding, 8 MiB of gzip
+   10 MiB of USTAR including headers and padding, 8 MiB of gzip
    including framing. Inputs must be nonempty regular files.
 3. [Readback](../bootstrap/untar.form) checks framing, CRC, headers, padding
    and contents. [The kit runner](../bootstrap/kitrun.form) extracts into a

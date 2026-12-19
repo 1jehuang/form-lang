@@ -120,6 +120,7 @@ def Stage.sources (s : Stage) : List Source :=
    seedFile(37, "bootstrap/simd.form", true),
    seedFile(38, "bootstrap/registry.form", true),
    seedFile(39, "bootstrap/contract.form", true),
+   -- One kit codec: a 10 MiB raw tar arena, 8 MiB wire image and checked readback.
    seedFile(40, "bootstrap/tar.form", true),
    seedFile(41, "bootstrap/package.form", true),
    seedFile(42, "bootstrap/untar.form", true),
