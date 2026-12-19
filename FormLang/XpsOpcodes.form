@@ -1,0 +1,81 @@
+import XpsHomes
+
+# Unsigned 64-bit operations. Leave doubling opaque to avoid reducing
+# Church numerals with 2^64 successors. d is instantiated under XDouble.
+def sxWordBase (d : XShift) : Count := timesI (xBase32 d) (xBase32 d)
+def sxUnit (d : XShift) : Count := xFourMore xLow d
+def sxLimit (d : XShift) : Count := timesI (xHigh d) (xBase32 d)
+def sxMaximum (d : XShift) : Count := predN (sxWordBase d)
+def SXWord (d : XShift) (x : Count) : Prop := Both (IsCount x) (LtN x (sxWordBase d))
+
+# Execution witnesses, not implications conditional on the existence of
+# arithmetic results. A wrapped sum needs its reduced word and carry
+# equation. Each selected branch needs evidence for the comparison.
+def SXChoice (p q yes no : Prop) : Prop := forall (Z : Prop), (p -> yes -> Z) -> (q -> no -> Z) -> Z
+theorem sxYes (p q yes no : Prop) (h : p) (run : yes) : SXChoice p q yes no :=
+  fun (Z : Prop) (l : p -> yes -> Z) (r : q -> no -> Z) => l h run
+theorem sxNo (p q yes no : Prop) (h : q) (run : no) : SXChoice p q yes no :=
+  fun (Z : Prop) (l : p -> yes -> Z) (r : q -> no -> Z) => r h run
+
+def SXPlus (d : XShift) (x y : Count) (k : XSet) : Prop := forall (Z : Prop),
+  (LtN (addN x y) (sxWordBase d) -> k (addN x y) -> Z) ->
+  (forall (v : Count), SXWord d v -> EqN (addN (sxWordBase d) v) (addN x y) -> k v -> Z) -> Z
+theorem sxPlain {d : XShift} {x y : Count} (k : XSet) (h : LtN (addN x y) (sxWordBase d))
+    (next : k (addN x y)) : SXPlus d x y k :=
+  fun (Z : Prop) (l : LtN (addN x y) (sxWordBase d) -> k (addN x y) -> Z)
+    (r : forall (v : Count), SXWord d v -> EqN (addN (sxWordBase d) v) (addN x y) -> k v -> Z) => l h next
+
+def SXDiv (x b : Count) (k : Count -> Count -> Prop) : Prop := forall (Z : Prop),
+  (forall (q r : Count), DivRem x b q r -> k q r -> Z) -> Z
+theorem sxDiv {x b q r : Count} (k : Count -> Count -> Prop) (h : DivRem x b q r)
+    (next : k q r) : SXDiv x b k :=
+  fun (Z : Prop) (use : forall (u v : Count), DivRem x b u v -> k u v -> Z) => use q r h next
+
+def sxAdd : SXInst := sxInst (sxByte sx48 (sxByte sx01 (sxByte sxc8 sxNil)))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => c (fun (y : Count) => SXPlus d x y (fun (v : Count) => k (sxVal v) c f))))
+# Only known constant CL shifts are used. Include MOV RCX and SHR as one.
+def sxShr12 : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sx0c (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sxd3 (sxByte sxe8 sxNil))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => SXDiv x (sxUnit d) (fun (q r : Count) => k (sxVal q) (sxVal 12) f)))
+
+def sxLoad (bs : SXText) (off bytes : Count) : SXInst := sxInst bs
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (ptr : Count) => rd ptr off bytes (fun (v : Count) => k (sxVal v) c f)))
+def sxPhysical : SXInst := sxLoad (sxByte sx48 (sxByte sx8b (sxByte sx40 (sxByte sx08 sxNil)))) 8 8
+def sxPages : SXInst := sxLoad (sxByte sx48 (sxByte sx8b (sxByte sx40 (sxByte sx18 sxNil)))) 24 8
+def sxKind : SXInst := sxLoad (sxByte sx8b (sxByte sx00 sxNil)) 0 4
+def sxAttrs : SXInst := sxLoad (sxByte sx48 (sxByte sx8b (sxByte sx40 (sxByte sx20 sxNil)))) 32 8
+
+def sxAXimm (v : Count) : SXInst := sxLocal
+  (sxByte sx48 (sxByte sxc7 (sxByte sxc0 (sxByte v (sxByte sx00 (sxByte sx00 (sxByte sx00 sxNil)))))))
+  (fun (k : SXNext) (a c : SXCell) => k (sxVal v) c)
+def sxCXimm (v : Count) : SXInst := sxLocal
+  (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte v (sxByte sx00 (sxByte sx00 (sxByte sx00 sxNil)))))))
+  (fun (k : SXNext) (a c : SXCell) => k a (sxVal v))
+
+# Unsigned CMP RAX,RCX immediately followed by Jcc. Short forward jumps
+# add the displacement byte to next RIP. The sole short backward branch
+# checks the signed equation with 256 on the other side.
+def SXCompare : Type2 := Count -> Count -> Prop
+def sxNE (x y : Count) : Prop := EqN x y -> VoidP
+def sxAbove (x y : Count) : Prop := LtN y x
+def sxAtLeast (x y : Count) : Prop := LeN y x
+def sxCmp (tail : SXText) (delta : Count) (p q : SXCompare) : SXInst :=
+  sxInst (sxByte sx48 (sxByte sx39 (sxByte sxc8 tail)))
+    (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+      (k : SXNext) (a c : SXCell) (f : SXFrame) => a (fun (x : Count) => c (fun (y : Count) =>
+        SXChoice (p x y) (q x y) (go (addN end delta) f) (k a c f))))
+def sxShort (op v : Count) : SXText := sxByte op (sxByte v sxNil)
+def sxJE (v : Count) : SXInst := sxCmp (sxShort sx74 v) v EqN sxNE
+def sxJAE (v : Count) : SXInst := sxCmp (sxShort sx73 v) v sxAtLeast LtN
+def sxJA (v : Count) : SXInst := sxCmp (sxShort sx77 v) v sxAbove LeN
+def sxJBE (v : Count) : SXInst := sxCmp (sxShort sx76 v) v LeN sxAbove
+
+def sxBack : SXInst := sxInst (sxByte sxeb (sxByte sx8f sxNil))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    Both (EqN (addN end sx8f) (addN 57 sxRadix)) (go 57 f))

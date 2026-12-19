@@ -1,0 +1,176 @@
+import XpsPrefix
+
+# The only live local varying at the loop head is the cursor. Quantify
+# over the three dead homes instead of assuming they were zeroed. A
+# backedge proof must re-establish the head at the *incremented* pointer.
+def SOAt (go : SXJump) (pc b cur s l r p : Count) : Prop := forall (a n v : SXCell),
+  go pc (sxOFrame b cur s l r p a n v)
+
+theorem soStop (post : XSet) (go : SXJump) (b cur s l r : Count) (head : SOHead go)
+    (clear : SOClear post go) (result : post zeroN) : SOAt go 57 b cur s l r cur :=
+  fun (a n v : SXCell) => head b cur s l r cur a n v
+    (let f := sxOFrame b cur s l r cur a n v;
+     sxYes (EqN cur cur) (sxNE cur cur) (go 179 f) (go 70 f) (nat_refl cur) (clear f result))
+
+theorem soAdvance (d : XShift) (go : SXJump) (b cur s l r p : Count) (advance : SONext d go)
+    (room : LtN (addN p s) (sxWordBase d)) (next : SOAt go 57 b cur s l r (addN p s)) :
+    SOAt go 153 b cur s l r p :=
+  fun (a n v : SXCell) => advance b cur s l r p a n v room (next a n v)
+
+# The second load occurs only on the strict lower branch of JAE.
+# The final JA is strict too: equality of endpoints is not a conflict.
+theorem soFinishRow (d : XShift) (m : SXMem) (b size cur s l r p q : Count)
+    (post : XSet) (go : SXJump) (last : SOEnd d (sxRead m b size) go) (hit : SOHit post go)
+    (hl : IsCount l) (read : XRead b size (addN b size) p 24 8) (old : SXOld d m p q)
+    (miss : LeN (addN q (sxN m p)) l -> SOAt go 153 b cur s l r p)
+    (found : LtN l (addN q (sxN m p)) -> post 1) (n v : SXCell) :
+    go 113 (sxOFrame b cur s l r p (sxVal q) n v) :=
+  let end := addN q (sxN m p);
+  let after := sxOFrame b cur s l r p (sxVal q) (sxVal (sxN m p)) (sxVal end);
+  have hn : IsCount end := is_add q (sxN m p) (SXOld_first d m p q old) (SXOld_width d m p q old);
+  have test : SOLast go b cur s l r p q (sxN m p) end :=
+    @sxCompare end l hn hl (SOLast go b cur s l r p q (sxN m p) end)
+      (fun (no : LeN end l) => sxNo (LtN l end) (LeN end l) (go 170 after) (go 153 after) no
+        (miss no (sxVal q) (sxVal (sxN m p)) (sxVal end)))
+      (fun (yes : LtN l end) => sxYes (LtN l end) (LeN end l) (go 170 after) (go 153 after) yes
+        (hit after (found yes)));
+  last b cur s l r p q n v (@sxReadOK b size p 24 8 m (fun (pages : Count) =>
+    SXPlus d q pages (SOLast go b cur s l r p q pages)) read
+    (@sxPlain d q (sxN m p) (SOLast go b cur s l r p q (sxN m p)) (SXOld_fits d m p q old) test))
+
+theorem soRow (d : XShift) (m : SXMem) (b size cur s l r p q : Count)
+    (post : XSet) (go : SXJump) (head : SOHead go) (probe : SOProbe d (sxRead m b size) go)
+    (last : SOEnd d (sxRead m b size) go) (hit : SOHit post go)
+    (hl : IsCount l) (hr : IsCount r) (before : sxNE p cur)
+    (read : XReads b size (addN b size) p) (old : SXOld d m p q)
+    (miss : XOutside l r q (addN q (sxN m p)) -> SOAt go 153 b cur s l r p)
+    (found : LtN q r -> LtN l (addN q (sxN m p)) -> post 1) : SOAt go 57 b cur s l r p :=
+  fun (a n v : SXCell) =>
+    let f := sxOFrame b cur s l r p a n v;
+    let g := sxOFrame b cur s l r p (sxVal q) n v;
+    let end := addN q (sxN m p);
+    let check := SOFirst go b cur s l r p n v;
+    have test : check q zeroN := sxCompare hr (SXOld_first d m p q old) (check q zeroN)
+      (fun (high : LeN r q) => sxYes (LeN r q) (LtN q r) (go 153 g) (go 113 g) high
+        (miss (xInL (LeN r q) (LeN end l) high) (sxVal q) n v))
+      (fun (low : LtN q r) => sxNo (LeN r q) (LtN q r) (go 153 g) (go 113 g) low
+        (soFinishRow d m b size cur s l r p q post go last hit hl
+          (XReads_pages b size (addN b size) p read) old
+          (fun (le : LeN end l) => miss (xInR (LeN r q) (LeN end l) le)) (found low) n v));
+    head b cur s l r p a n v (sxNo (EqN p cur) (sxNE p cur) (go 179 f) (go 70 f) before
+      (probe b cur s l r p a n v (sxReadOK m (fun (word : Count) => SXDiv word (sxUnit d) check)
+        (XReads_physical b size (addN b size) p read) (sxDiv check (SXOld_aligned d m p q old) test))))
+
+# Build the run through a prefix of j old rows in forward address order.
+# The continuation on a clear prefix starts at row j. The conflict case
+# returns immediately, so it does not require any later reads to succeed.
+def SOWalk (d : XShift) (m : SXMem) (b s j : Count) (xs : XHistory) : Prop :=
+  forall (size rows i l r : Count) (post : XSet) (go : SXJump),
+    XBuffer b size s rows (addN b size) -> LtN (addN b size) (sxWordBase d) ->
+    LeN j i -> LtN i rows -> IsCount l -> IsCount r -> LtN l r ->
+    SOHead go -> SOProbe d (sxRead m b size) go -> SOEnd d (sxRead m b size) go ->
+    SONext d go -> SOHit post go -> (SXConflict xs l r -> post 1) ->
+    (XClear xs l r -> SOAt go 57 b (xPtr b s i) s l r (xPtr b s j)) ->
+    SOAt go 57 b (xPtr b s i) s l r b
+
+theorem soEmpty (d : XShift) (m : SXMem) (b s : Count) : SOWalk d m b s zeroN xBoot :=
+  fun (size rows i l r : Count) (post : XSet) (go : SXJump)
+    (buf : XBuffer b size s rows (addN b size)) (top : LtN (addN b size) (sxWordBase d))
+    (le : LeN zeroN i) (inside : LtN i rows) (hl : IsCount l) (hr : IsCount r) (live : LtN l r)
+    (head : SOHead go) (probe : SOProbe d (sxRead m b size) go) (last : SOEnd d (sxRead m b size) go)
+    (advance : SONext d go) (hit : SOHit post go) (found : SXConflict xBoot l r -> post 1)
+    (clear : XClear xBoot l r -> SOAt go 57 b (xPtr b s i) s l r (xPtr b s zeroN)) =>
+  nat_add_zero b (XBuffer_ptr b size s rows (addN b size) buf)
+    (SOAt go 57 b (xPtr b s i) s l r) (clear (XClear_nil l r))
+
+theorem soMore (d : XShift) (m : SXMem) (b s j : Count) (xs : XHistory) (k tag q : Count)
+    (hj : IsCount j) (old : SXOld d m (xPtr b s j) q) (ih : SOWalk d m b s j xs) :
+    SOWalk d m b s (succN j) (xPush xs k tag q (sxN m (xPtr b s j))) :=
+  fun (size rows i l r : Count) (post : XSet) (go : SXJump)
+    (buf : XBuffer b size s rows (addN b size)) (top : LtN (addN b size) (sxWordBase d))
+    (before : LtN j i) (inside : LtN i rows) (hl : IsCount l) (hr : IsCount r) (live : LtN l r)
+    (head : SOHead go) (probe : SOProbe d (sxRead m b size) go) (last : SOEnd d (sxRead m b size) go)
+    (advance : SONext d go) (hit : SOHit post go)
+    (found : SXConflict (xPush xs k tag q (sxN m (xPtr b s j))) l r -> post 1)
+    (clear : XClear (xPush xs k tag q (sxN m (xPtr b s j))) l r ->
+      SOAt go 57 b (xPtr b s i) s l r (xPtr b s (succN j))) =>
+  let cur := xPtr b s i;
+  let p := xPtr b s j;
+  let n := sxN m p;
+  have inc : EqN (addN p s) (xPtr b s (succN j)) := xPtrAdvance buf hj;
+  have following : LtN (succN j) rows := nat_lt_of_le_of_lt (succN j) i rows before inside;
+  have room : LtN (addN p s) (sxWordBase d) :=
+    nat_symm (addN p s) (xPtr b s (succN j)) inc (fun (v : Count) => LtN v (sxWordBase d))
+      (nat_lt_of_le_of_lt (xPtr b s (succN j)) (addN b size) (sxWordBase d)
+        (xLeWeak (xCursorIn buf (is_succ j hj) following)) top);
+  ih size rows i l r post go buf top (xLeWeak before) inside hl hr live head probe last advance hit
+    (fun (bad : SXConflict xs l r) => found (sxKeepConflict xs l r k tag q n bad))
+    (fun (past : XClear xs l r) => xPriorReads buf hj before inside (SOAt go 57 b cur s l r p)
+      (fun (lt : LtN p cur) (reads : XReads b size (addN b size) p) =>
+        soRow d m b size cur s l r p q post go head probe last hit hl hr
+          (sxStrictNE (sxPointer buf hj) lt) reads old
+          (fun (apart : XOutside l r q (addN q n)) =>
+            soAdvance d go b cur s l r p advance room
+              (nat_symm (addN p s) (xPtr b s (succN j)) inc (SOAt go 57 b cur s l r)
+                (clear (XClear_more xs k tag q n l r apart past))))
+          (fun (left : LtN q r) (right : LtN l (addN q n)) =>
+            found (sxNewConflict xs l r k tag q n hl (SXOld_first d m p q old) live
+              (SXOld_positive d m p q old) left right))))
+
+theorem soWalk {d : XShift} {m : SXMem} {b s j : Count} {xs : XHistory}
+    (rows : SXPrefix d m b s j xs) : SOWalk d m b s j xs := rows SOWalk soEmpty soMore
+
+# Total call rule used at mapSummary's actual CALL. If the prefix is
+# empty, JE takes the clear return without executing a load. At every
+# other prefix we have proved that JE is false until the true cursor.
+theorem sxOverlapsRun {d : XShift} {m : SXMem} {b size s rows i : Count} {xs : XHistory}
+    (buf : XBuffer b size s rows (addN b size)) (top : LtN (addN b size) (sxWordBase d))
+    (prefix : SXPrefix d m b s i xs) (inside : LtN i rows) (l r : Count)
+    (hl : IsCount l) (hr : IsCount r) (live : LtN l r) (post : XSet)
+    (ok : XClear xs l r -> post zeroN) (bad : SXConflict xs l r -> post 1) :
+    sxORun d (sxRead m b size) b (xPtr b s i) s l r post :=
+  let cur := xPtr b s i;
+  let rd := sxRead m b size;
+  fun (go : SXJump) (rules : sxRules sxOverlaps 21 188 d rd sxNoCall sxNoCall post go) =>
+  sxOverlapsOpen d rd post go rules (go 21 (sxArgs sxSmall b cur s l (sxVal r)))
+    (fun (entry : SOEntry go) (head : SOHead go) (probe : SOProbe d rd go) (end : SOEnd d rd go)
+      (advance : SONext d go) (hit : SOHit post go) (clear : SOClear post go) =>
+      entry b cur s l r (soWalk prefix size rows i l r post go buf top (nat_le_refl i) inside hl hr live
+        head probe end advance hit bad
+        (fun (clean : XClear xs l r) => soStop post go b cur s l r head clear (ok clean))
+        sxDead sxDead sxDead))
+
+def SOResult (xs : XHistory) (l r v : Count) : Prop :=
+  SXChoice (XClear xs l r) (SXConflict xs l r) (EqN v zeroN) (EqN v 1)
+
+theorem soExact {d : XShift} {m : SXMem} {b size s rows i : Count} {xs : XHistory}
+    (buf : XBuffer b size s rows (addN b size)) (top : LtN (addN b size) (sxWordBase d))
+    (prefix : SXPrefix d m b s i xs) (inside : LtN i rows) (l r : Count)
+    (hl : IsCount l) (hr : IsCount r) (live : LtN l r) :
+    sxORun d (sxRead m b size) b (xPtr b s i) s l r (SOResult xs l r) :=
+  sxOverlapsRun buf top prefix inside l r hl hr live (SOResult xs l r)
+    (fun (c : XClear xs l r) => sxYes (XClear xs l r) (SXConflict xs l r)
+      (EqN zeroN zeroN) (EqN zeroN 1) c (nat_refl zeroN))
+    (fun (h : SXConflict xs l r) => sxNo (XClear xs l r) (SXConflict xs l r)
+      (EqN 1 zeroN) (EqN 1 1) h (nat_refl 1))
+
+# The two implications exclude a vacuous or ambiguous result description.
+theorem soClearOnly {xs : XHistory} {l r v : Count} (h : SOResult xs l r v) (c : XClear xs l r) : EqN v zeroN :=
+  h (EqN v zeroN) (fun (a : XClear xs l r) (e : EqN v zeroN) => e)
+    (fun (a : SXConflict xs l r) (e : EqN v 1) => @sxExclusive xs l r c a (EqN v zeroN))
+theorem soConflictOnly {xs : XHistory} {l r v : Count} (h : SOResult xs l r v) (c : SXConflict xs l r) : EqN v 1 :=
+  h (EqN v 1) (fun (a : XClear xs l r) (e : EqN v zeroN) => @sxExclusive xs l r a c (EqN v 1))
+    (fun (a : SXConflict xs l r) (e : EqN v 1) => e)
+
+# Fix the decoded graph by name on BOTH sides. It is not enough to
+# exhibit some transformer with the observed byte projection.
+def SOContract : Prop :=
+  forall (d : XShift) (m : SXMem) (b size s rows i : Count) (xs : XHistory),
+    XBuffer b size s rows (addN b size) -> LtN (addN b size) (sxWordBase d) ->
+    SXPrefix d m b s i xs -> LtN i rows -> forall (l r : Count),
+    IsCount l -> IsCount r -> LtN l r ->
+    SXRun sxOverlaps 21 188 d (sxRead m b size) sxNoCall sxNoCall
+      (sxArgs sxSmall b (xPtr b s i) s l (sxVal r)) (SOResult xs l r)
+def SOChecked (bytes : SXText) : Prop := Both (SXSame (sxImage sxOverlaps) bytes) SOContract
+theorem soLinked (bytes : SXText) (same : SXSame (sxImage sxOverlaps) bytes) : SOChecked bytes :=
+  both_intro (SXSame (sxImage sxOverlaps) bytes) SOContract same @soExact

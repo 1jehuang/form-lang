@@ -1,0 +1,145 @@
+import XpsOpcodes
+
+# Complete 167-byte body. PCs are relative to the start of clip. Each
+# branch closes a block, including the rel8 JMP back to the cursor test.
+# +21..57
+def soEntry : SXInst :=
+  sxSeq sxEnterS (sxSeq (sxAx sxH1) (sxSave sxH6))
+# +57..70
+def soHead : SXInst :=
+  sxSeq (sxAx sxH6) (sxSeq (sxCx sxH2) (sxJE sx6d))
+# +70..113
+def soProbe : SXInst :=
+  sxSeq (sxAx sxH6) (sxSeq sxPhysical (sxSeq (sxSave sxH7) (sxSeq (sxAx sxH7)
+    (sxSeq sxShr12 (sxSeq (sxSave sxH7) (sxSeq (sxAx sxH7) (sxSeq (sxCx sxH5) (sxJAE sx28))))))))
+# +113..153
+def soEnd : SXInst :=
+  sxSeq (sxAx sxH6) (sxSeq sxPages (sxSeq (sxSave sxH8) (sxSeq (sxAx sxH7)
+    (sxSeq (sxCx sxH8) (sxSeq sxAdd (sxSeq (sxSave sxH9) (sxSeq (sxAx sxH9) (sxSeq (sxCx sxH4) (sxJA sx11)))))))))
+# +153..170
+def soNext : SXInst :=
+  sxSeq (sxAx sxH6) (sxSeq (sxCx sxH3) (sxSeq sxAdd (sxSeq (sxSave sxH6) sxBack)))
+# +170..179
+def soHit : SXInst :=
+  sxSeq (sxAXimm sx01) sxRet
+# +179..188
+def soClear : SXInst :=
+  sxSeq (sxAXimm sx00) sxRet
+
+def sxOverlapsAt170 : SXProg := sxLink 179 (sxBlock soHit) (sxBlock soClear)
+def sxOverlapsAt153 : SXProg := sxLink 170 (sxBlock soNext) sxOverlapsAt170
+def sxOverlapsAt113 : SXProg := sxLink 153 (sxBlock soEnd) sxOverlapsAt153
+def sxOverlapsAt70 : SXProg := sxLink 113 (sxBlock soProbe) sxOverlapsAt113
+def sxOverlapsAt57 : SXProg := sxLink 70 (sxBlock soHead) sxOverlapsAt70
+def sxOverlaps : SXProg := sxLink 57 (sxBlock soEntry) sxOverlapsAt57
+
+# The scanner uses this memory projection. Even if the memory function
+# gives a value elsewhere, a completed load needs the full access bound.
+def SXMem : Type2 := Count -> Count -> Count
+def sxRead (mem : SXMem) (base size ptr off width : Count) (k : XSet) : Prop :=
+  Both (XRead base size (addN base size) ptr off width) (k (mem (addN ptr off) width))
+def sxNoCall (x y z t u : Count) (k : XSet) : Prop := VoidP
+
+def sxOFrame (base cur stride lo hi ptr : Count) (a n v : SXCell) : SXFrame :=
+  sxFrame sxSmall (sxVal base) (sxVal cur) (sxVal stride) (sxVal lo) (sxVal hi)
+    (sxVal ptr) a n v sxDead sxDead sxDead sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead
+
+def sxORun (d : XShift) (rd : SXLoad) (base cur stride lo hi : Count) (post : XSet) : Prop :=
+  SXRun sxOverlaps 21 188 d rd sxNoCall sxNoCall (sxArgs sxSmall base cur stride lo (sxVal hi)) post
+
+# Normalize each basic block to its live inputs. These are conversion
+# proofs, not extra rules. The kernel checks pc+length, flag direction,
+# every displacement, stack read/write and the resulting continuations.
+def SOTest (go : SXJump) (b cur s l r p : Count) (a n v : SXCell) : Prop :=
+  SXChoice (EqN p cur) (sxNE p cur) (go 179 (sxOFrame b cur s l r p a n v))
+    (go 70 (sxOFrame b cur s l r p a n v))
+def SOFirst (go : SXJump) (b cur s l r p : Count) (n v : SXCell) (q rem : Count) : Prop :=
+  SXChoice (LeN r q) (LtN q r) (go 153 (sxOFrame b cur s l r p (sxVal q) n v))
+    (go 113 (sxOFrame b cur s l r p (sxVal q) n v))
+def SOLast (go : SXJump) (b cur s l r p q pages end : Count) : Prop :=
+  SXChoice (LtN l end) (LeN end l)
+    (go 170 (sxOFrame b cur s l r p (sxVal q) (sxVal pages) (sxVal end)))
+    (go 153 (sxOFrame b cur s l r p (sxVal q) (sxVal pages) (sxVal end)))
+
+def SOEntry (go : SXJump) : Prop := forall (b cur s l r : Count),
+  go 57 (sxOFrame b cur s l r b sxDead sxDead sxDead) -> go 21 (sxArgs sxSmall b cur s l (sxVal r))
+def SOHead (go : SXJump) : Prop := forall (b cur s l r p : Count) (a n v : SXCell),
+  SOTest go b cur s l r p a n v -> go 57 (sxOFrame b cur s l r p a n v)
+def SOProbe (d : XShift) (rd : SXLoad) (go : SXJump) : Prop :=
+  forall (b cur s l r p : Count) (a n v : SXCell),
+    rd p 8 8 (fun (word : Count) => SXDiv word (sxUnit d) (SOFirst go b cur s l r p n v)) ->
+    go 70 (sxOFrame b cur s l r p a n v)
+def SOEnd (d : XShift) (rd : SXLoad) (go : SXJump) : Prop :=
+  forall (b cur s l r p q : Count) (n v : SXCell),
+    rd p 24 8 (fun (pages : Count) => SXPlus d q pages (SOLast go b cur s l r p q pages)) ->
+    go 113 (sxOFrame b cur s l r p (sxVal q) n v)
+def SONext (d : XShift) (go : SXJump) : Prop := forall (b cur s l r p : Count) (a n v : SXCell),
+  LtN (addN p s) (sxWordBase d) -> go 57 (sxOFrame b cur s l r (addN p s) a n v) ->
+  go 153 (sxOFrame b cur s l r p a n v)
+def SOHit (post : XSet) (go : SXJump) : Prop := forall (f : SXFrame), post 1 -> go 170 f
+def SOClear (post : XSet) (go : SXJump) : Prop := forall (f : SXFrame), post zeroN -> go 179 f
+
+theorem soEntryStep (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock soEntry) 21 57 d rd sxNoCall sxNoCall post go) : SOEntry go :=
+  fun (b cur s l r : Count)
+    (next : go 57 (sxOFrame b cur s l r b sxDead sxDead sxDead)) =>
+    h (nat_refl 57) (sxArgs sxSmall b cur s l (sxVal r)) next
+theorem soHeadStep (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock soHead) 57 70 d rd sxNoCall sxNoCall post go) : SOHead go :=
+  fun (b cur s l r p : Count) (a n v : SXCell)
+    (next : SOTest go b cur s l r p a n v) =>
+    h (nat_refl 70) (sxOFrame b cur s l r p a n v) next
+theorem soProbeStep (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock soProbe) 70 113 d rd sxNoCall sxNoCall post go) : SOProbe d rd go :=
+  fun (b cur s l r p : Count) (a n v : SXCell)
+    (next : rd p 8 8 (fun (word : Count) => SXDiv word (sxUnit d) (SOFirst go b cur s l r p n v))) =>
+    h (nat_refl 113) (sxOFrame b cur s l r p a n v) next
+theorem soEndStep (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock soEnd) 113 153 d rd sxNoCall sxNoCall post go) : SOEnd d rd go :=
+  fun (b cur s l r p q : Count) (n v : SXCell)
+    (next : rd p 24 8 (fun (pages : Count) => SXPlus d q pages (SOLast go b cur s l r p q pages))) =>
+    h (nat_refl 153) (sxOFrame b cur s l r p (sxVal q) n v) next
+theorem soNextStep (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock soNext) 153 170 d rd sxNoCall sxNoCall post go) : SONext d go :=
+  fun (b cur s l r p : Count) (a n v : SXCell)
+    (safe : LtN (addN p s) (sxWordBase d)) (next : go 57 (sxOFrame b cur s l r (addN p s) a n v)) =>
+    h (nat_refl 170) (sxOFrame b cur s l r p a n v) (@sxPlain d p s (fun (x : Count) => Both (EqN (addN 170 sx8f) (addN 57 sxRadix))
+      (go 57 (sxOFrame b cur s l r x a n v))) safe
+      (both_intro (EqN (addN 170 sx8f) (addN 57 sxRadix)) (go 57 (sxOFrame b cur s l r (addN p s) a n v))
+        (nat_refl (addN 57 sxRadix)) next))
+theorem soHitStep (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock soHit) 170 179 d rd sxNoCall sxNoCall post go) : SOHit post go :=
+  h (nat_refl 179)
+theorem soClearStep (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock soClear) 179 188 d rd sxNoCall sxNoCall post go) : SOClear post go :=
+  h (nat_refl 188)
+
+theorem sxOverlapsOpen (d : XShift) (rd : SXLoad) (post : XSet) (go : SXJump)
+    (h0 : sxRules sxOverlaps 21 188 d rd sxNoCall sxNoCall post go) (Z : Prop)
+    (use : SOEntry go ->
+      SOHead go ->
+      SOProbe d rd go ->
+      SOEnd d rd go ->
+      SONext d go ->
+      SOHit post go ->
+      SOClear post go -> Z) : Z :=
+  h0 Z (fun (b0 : sxRules (sxBlock soEntry) 21 57 d rd sxNoCall sxNoCall post go)
+    (h1 : sxRules sxOverlapsAt57 57 188 d rd sxNoCall sxNoCall post go) =>
+  h1 Z (fun (b1 : sxRules (sxBlock soHead) 57 70 d rd sxNoCall sxNoCall post go)
+    (h2 : sxRules sxOverlapsAt70 70 188 d rd sxNoCall sxNoCall post go) =>
+  h2 Z (fun (b2 : sxRules (sxBlock soProbe) 70 113 d rd sxNoCall sxNoCall post go)
+    (h3 : sxRules sxOverlapsAt113 113 188 d rd sxNoCall sxNoCall post go) =>
+  h3 Z (fun (b3 : sxRules (sxBlock soEnd) 113 153 d rd sxNoCall sxNoCall post go)
+    (h4 : sxRules sxOverlapsAt153 153 188 d rd sxNoCall sxNoCall post go) =>
+  h4 Z (fun (b4 : sxRules (sxBlock soNext) 153 170 d rd sxNoCall sxNoCall post go)
+    (h5 : sxRules sxOverlapsAt170 170 188 d rd sxNoCall sxNoCall post go) =>
+  h5 Z (fun (b5 : sxRules (sxBlock soHit) 170 179 d rd sxNoCall sxNoCall post go)
+    (b6 : sxRules (sxBlock soClear) 179 188 d rd sxNoCall sxNoCall post go) =>
+    use (soEntryStep d rd post go b0)
+      (soHeadStep d rd post go b1)
+      (soProbeStep d rd post go b2)
+      (soEndStep d rd post go b3)
+      (soNextStep d rd post go b4)
+      (soHitStep d rd post go b5)
+      (soClearStep d rd post go b6)))))))

@@ -1,0 +1,67 @@
+import XpsOctets
+
+# Straight-line x86-64 blocks, terminating in a branch, a return or the
+# next block. Each constructor supplies BOTH bytes and a precondition
+# transformer. A block is executed at its measured relative PC. The end PC
+# is checked against the entire emitted length, including any displacement.
+# This is a closed instruction subset, not an arbitrary x86 decoder.
+#
+# Use the SysV frame projection: a disjoint writable stack with room for
+# saved RBP, return addresses, all locals and the nested calls. PUSH/MOV/SUB
+# establishes the frame. LEAVE/RET consumes the same private frame. No
+# instruction here can address the saved words through a local. Slots past
+# the short frame have false precondition even for writes. An uninitialized
+# cell has false read precondition. Only RAX and RCX live across ordinary
+# straight-line operations. Other argument registers are consumed at entry
+# or materialized by exact call and division sequences. Block boundaries
+# forget scratch registers. All other nonvolatile registers are untouched.
+def SXCell : Type2 := (Count -> Prop) -> Prop
+def sxDead (k : XSet) : Prop := VoidP
+def sxVal (n : Count) (k : XSet) : Prop := k n
+def sxSmall (p : Prop) : Prop := VoidP
+def sxLarge (p : Prop) : Prop := p
+
+def SXTup : Type2 := (Prop -> Prop) ->
+  SXCell -> SXCell -> SXCell -> SXCell -> SXCell -> SXCell -> SXCell ->
+  SXCell -> SXCell -> SXCell -> SXCell -> SXCell -> SXCell -> SXCell ->
+  SXCell -> SXCell -> SXCell -> SXCell -> SXCell -> SXCell -> SXCell -> Prop
+def SXFrame : Type2 := SXTup -> Prop
+def sxFrame (w : Prop -> Prop) (a b c d e f g h i j k l m n o p q r s t u : SXCell) : SXFrame :=
+  fun (use : SXTup) => use w a b c d e f g h i j k l m n o p q r s t u
+
+def SXNext : Type2 := SXCell -> SXCell -> SXFrame -> Prop
+def SXJump : Type2 := Count -> SXFrame -> Prop
+def SXLoad : Type2 := Count -> Count -> Count -> XSet -> Prop
+def SXCall : Type2 := Count -> Count -> Count -> Count -> Count -> XSet -> Prop
+def SXOp : Type2 := XShift -> SXLoad -> SXCall -> SXCall -> XSet -> Count -> SXJump -> SXNext -> SXNext
+def SXInst : Type3 := forall (T : Type2), (SXText -> SXOp -> T) -> T
+def sxInst (b : SXText) (op : SXOp) : SXInst := fun (T : Type2) (f : SXText -> SXOp -> T) => f b op
+def sxBytes (i : SXInst) : SXText := i SXText (fun (b : SXText) (op : SXOp) => b)
+def sxOp (i : SXInst) : SXOp := i SXOp (fun (b : SXText) (op : SXOp) => op)
+def sxSeq (i j : SXInst) : SXInst :=
+  sxInst (sxCat (sxBytes i) (sxBytes j))
+    (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump) =>
+      fun (k : SXNext) => sxOp i d rd inner clip out end go (sxOp j d rd inner clip out end go k))
+def sxLocal (b : SXText) (op : SXNext -> SXNext) : SXInst :=
+  sxInst b (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump) => op)
+def sxFall (go : SXJump) (end : Count) (a c : SXCell) : SXFrame -> Prop := go end
+
+# A closed set of entries contains a state whenever the complete block
+# can return its postcondition or take a justified edge to the set. The
+# intersection of ALL such sets is the least one: induction must build a
+# finite execution, not assume a back edge has already terminated.
+def SXRules : Type2 := Count -> Count -> XShift -> SXLoad -> SXCall -> SXCall -> XSet -> SXJump -> Prop
+def SXProg : Type3 := forall (T : Type2), (SXText -> SXRules -> T) -> T
+def sxProg (b : SXText) (r : SXRules) : SXProg := fun (T : Type2) (f : SXText -> SXRules -> T) => f b r
+def sxImage (p : SXProg) : SXText := p SXText (fun (b : SXText) (r : SXRules) => b)
+def sxRules (p : SXProg) : SXRules := p SXRules (fun (b : SXText) (r : SXRules) => r)
+def sxBlock (i : SXInst) : SXProg := sxProg (sxBytes i)
+  (fun (pc end : Count) (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (go : SXJump) =>
+    EqN (addN pc (sxLen (sxBytes i))) end -> forall (f : SXFrame),
+      sxOp i d rd inner clip out end go (sxFall go end) sxDead sxDead f -> go pc f)
+def sxLink (cut : Count) (l r : SXProg) : SXProg := sxProg (sxCat (sxImage l) (sxImage r))
+  (fun (pc end : Count) (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (go : SXJump) =>
+    Both (sxRules l pc cut d rd inner clip out go) (sxRules r cut end d rd inner clip out go))
+def SXRun (p : SXProg) (pc end : Count) (d : XShift) (rd : SXLoad) (inner clip : SXCall)
+    (f : SXFrame) (out : XSet) : Prop :=
+  forall (go : SXJump), sxRules p pc end d rd inner clip out go -> go pc f

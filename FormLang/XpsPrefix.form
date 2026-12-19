@@ -1,0 +1,68 @@
+import XpsOverlapCode
+
+# Read-only projections of one byte-addressed, stable little-endian map.
+# mem(address,width) returns an unsigned word. Only sxRead can introduce
+# an executed load. Its range proof covers the last byte, not just ptr.
+def sxPA (m : SXMem) (p : Count) : Count := m (addN p 8) 8
+def sxN (m : SXMem) (p : Count) : Count := m (addN p 24) 8
+def sxType (m : SXMem) (p : Count) : Count := m (addN p 0) 4
+def sxFlags (m : SXMem) (p : Count) : Count := m (addN p 32) 8
+
+theorem sxReadOK {b size p off width : Count} (m : SXMem) (k : XSet)
+    (ok : XRead b size (addN b size) p off width) (run : k (m (addN p off) width)) :
+    sxRead m b size p off width k :=
+  both_intro (XRead b size (addN b size) p off width) (k (m (addN p off) width)) ok run
+
+theorem sxCompare {x y : Count} (hx : IsCount x) (hy : IsCount y) (Z : Prop)
+    (low : LeN x y -> Z) (high : LtN y x -> Z) : Z :=
+  nat_le_total x hx y hy Z low (fun (h : LeN y x) => nat_le_cases y x h Z
+    (fun (eq : EqN y x) => low (eq (fun (v : Count) => LeN v y) (nat_le_refl y))) high)
+
+theorem sxStrictNE {a b : Count} (ha : IsCount a) (h : LtN a b) : sxNE a b :=
+  fun (eq : EqN a b) => nat_lt_irrefl a ha (nat_symm a b eq (LtN a) h)
+
+theorem sxPointer {b size s rows i : Count} (buf : XBuffer b size s rows (addN b size))
+    (hi : IsCount i) : IsCount (xPtr b s i) := is_add b (timesI i s)
+  (XBuffer_ptr b size s rows (addN b size) buf)
+  (is_times i s hi (XBuffer_step b size s rows (addN b size) buf))
+
+# The inner scan only needs physical fields of the previously checked
+# prefix. No assumption that previous rows are in ascending address order,
+# selected by clip, or even disjoint from one another. The memory addresses
+# and counts in the history are fixed by the cursor index, not a list of
+# answers supplied to the machine.
+structure SXOld (d : XShift) (m : SXMem) (p a : Count) : Prop where
+  aligned : DivRem (sxPA m p) (sxUnit d) a zeroN;
+  first : IsCount a; width : IsCount (sxN m p); positive : LtN zeroN (sxN m p);
+  fits : LtN (addN a (sxN m p)) (sxWordBase d)
+
+inductive SXPrefix : XShift -> SXMem -> Count -> Count -> Count -> XHistory -> Prop where
+  | empty (d : XShift) (m : SXMem) (b s : Count) : SXPrefix d m b s zeroN xBoot
+  | more (d : XShift) (m : SXMem) (b s j : Count) (xs : XHistory) (k r a : Count)
+      (hj : IsCount j) (row : SXOld d m (xPtr b s j) a) (past : SXPrefix d m b s j xs) :
+      SXPrefix d m b s (succN j) (xPush xs k r a (sxN m (xPtr b s j)))
+
+# Strong failure result: exhibit a shared page, not merely the absence of
+# evidence for XClear. This is incompatible with success by xOverlapDenied.
+def SXConflict (xs : XHistory) (lo hi : Count) : Prop := forall (Z : Prop),
+  (forall (p : Count), IsCount p -> xRange lo hi p -> xPhysicalPages xs p -> Z) -> Z
+
+theorem sxExclusive {xs : XHistory} {lo hi : Count} (c : XClear xs lo hi) (bad : SXConflict xs lo hi) : VoidP :=
+  bad VoidP (fun (p : Count) (hp : IsCount p) (new : xRange lo hi p) (old : xPhysicalPages xs p) =>
+    @xOverlapDenied xs lo hi p hp new old c)
+
+theorem sxKeepConflict (xs : XHistory) (lo hi k r a n : Count) (h : SXConflict xs lo hi) :
+    SXConflict (xPush xs k r a n) lo hi :=
+  fun (Z : Prop) (hit : forall (p : Count), IsCount p -> xRange lo hi p -> xPhysicalPages (xPush xs k r a n) p -> Z) =>
+    h Z (fun (p : Count) (hp : IsCount p) (new : xRange lo hi p) (old : xPhysicalPages xs p) =>
+      hit p hp new (xInR (xSpan a n p) (xPhysicalPages xs p) old))
+
+theorem sxNewConflict (xs : XHistory) (lo hi k r a n : Count) (hl : IsCount lo) (ha : IsCount a)
+    (live : LtN lo hi) (pos : LtN zeroN n) (left : LtN a hi) (right : LtN lo (addN a n)) :
+    SXConflict (xPush xs k r a n) lo hi :=
+  fun (Z : Prop) (hit : forall (p : Count), IsCount p -> xRange lo hi p -> xPhysicalPages (xPush xs k r a n) p -> Z) =>
+    nat_le_total lo hl a ha Z
+      (fun (le : LeN lo a) => hit a ha (xRangeMake le left)
+        (xInL (xSpan a n a) (xPhysicalPages xs a) (@xNonempty a n ha pos)))
+      (fun (le : LeN a lo) => hit lo hl (xRangeMake (nat_le_refl lo) live)
+        (xInL (xSpan a n lo) (xPhysicalPages xs lo) (xRangeMake le right)))

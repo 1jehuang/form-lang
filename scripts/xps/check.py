@@ -17,6 +17,7 @@ import time
 
 import hardware
 import native
+import scan
 import snapshot
 from native import BANNER, HERE, require
 
@@ -37,6 +38,11 @@ def run(cwd, *cmd, timeout=90):
 def section(d, obj, name):
     run(d, 'objcopy', '-O', 'binary', '-j', name, obj, 'section.bin')
     return (d / 'section.bin').read_bytes()
+
+
+def linked_symbols(d, obj):
+    lines = run(d, 'nm', '--defined-only', obj).decode().splitlines()
+    return {n: int(a, 16) for a, _, n in (line.split() for line in lines)}
 
 
 def check_adapters(text, symbols, adapters):
@@ -120,8 +126,7 @@ def build(d):
         '-l:twin.so', '-lz', '-o', 'fixture.so')
     text = section(d, 'twin.so', '.formcode')
     leaf = section(d, 'reference.o', '.text')
-    symbols = {name: int(address, 16) for address, _, name in
-               (line.split() for line in run(d, 'nm', '--defined-only', 'twin.so').decode().splitlines())}
+    symbols = linked_symbols(d, 'twin.so')
     require(symbols['efi_main'] == 0x1000 and symbols['replyAddress'] == 0x2000 and
             symbols['reply'] == 0x2008 and symbols['banner'] == 0x13000, 'ELF layout drift')
     offset = symbols['form_page'] - symbols['efi_main']
@@ -183,8 +188,7 @@ def link_relay(d, text):
         'Handoff.o', '-o', 'relay')
     app = d / 'relay'
     require(section(d, app, '.formcode') == text, 'guest firmware code differs')
-    symbols = run(d, 'nm', '--defined-only', app).decode().splitlines()
-    syms = {n: int(a, 16) for a, _, n in (line.split() for line in symbols)}
+    syms = linked_symbols(d, app)
     start, target = syms['fk_4_osScan'], syms['fk_4_mapSummary']
     require(0 <= target - syms['efi_main'] < len(text) and target == syms['mapSummary'],
             'unexpected guest scan entry')
@@ -325,10 +329,11 @@ def check(d, portable):
     if not portable:
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
     image, text, spans = build(d)
+    scanner = scan.check(text, linked_symbols(d, 'twin.so'))
     media(d, image)
     app = link_relay(d, text)
     evidence = dict(architecture=FIRMWARE, efi_sha256=digest(image), text_sha256=digest(text),
-                    text_bytes=len(text), lean_span_bytes=spans, ovmf_sha256=firmware_hash,
+                    text_bytes=len(text), scanner=scanner, lean_span_bytes=spans, ovmf_sha256=firmware_hash,
                     form_sha256=form_hash, physical_boot=False, snapshot_controls=snapshot.controls())
     if portable:
         probe = native.Probe(d, text)
