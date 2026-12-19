@@ -5,11 +5,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from objects import LEAVES, ROOT, build_leaf, references
-from form_objects import checked_fixture
+from form_objects import checked_fixture, checked_object
 from kernel_artifacts import prove
 from serverless.objects import main as build_guest
+
+CONTRACT = 'theorem reset_contract : ResetContract (imageWords @image) := resetVerified'
 
 
 class LeafTests(unittest.TestCase):
@@ -34,6 +37,14 @@ class LeafTests(unittest.TestCase):
 
     def build(self):
         build_leaf(self.work, 'Reset', self.source)
+
+    def same_object_without_gate(self, text):
+        # Run the real checker and reference comparison without build_leaf's policy.
+        self.source.write_text(text)
+        log = checked_object(self.work, 'form_reset', self.source, name='reset')
+        self.assertEqual(self.out.read_bytes(), self.expected)
+        self.out.unlink()
+        return log.splitlines()
 
     def test_positive_and_stale_output(self):
         self.build()
@@ -77,6 +88,58 @@ class LeafTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "row claim"):
             self.build()
         self.assertFalse(self.out.exists())
+
+    def test_missing_or_weakened_reset_contract(self):
+        # Even another checked row claim with the right name and @ count is not behavior.
+        weaker = ('theorem reset_contract (P : Words -> Prop) (h : P resetRows) '
+                  ': P (imageWords @image) := h')
+        for replacement, count in (('', 0), (weaker, 1)):
+            with self.subTest(replacement=replacement):
+                log = self.same_object_without_gate(self.original.replace(CONTRACT, replacement))
+                self.assertEqual(log.count('checked reset_contract by term'), count)
+                with self.assertRaisesRegex(ValueError, 'reset_contract'):
+                    self.build()
+                self.assertFalse(self.out.exists())
+
+    def test_reset_contract_source_and_order(self):
+        prefix = self.original.replace(CONTRACT, '')
+        early = prefix.replace('theorem reset_image', CONTRACT + '\ntheorem reset_image')
+        for text in (early, self.original + CONTRACT + '\n', self.original.replace('import ResetProof', '')):
+            self.source.write_text(text)
+            with self.assertRaisesRegex(ValueError, 'reset_contract'):
+                self.build()
+            self.assertFalse(self.out.exists())
+
+    def test_coordinated_edit_same_object(self):
+        # Change the base input and BOTH independent rows. Virtual r6 takes
+        # r0's vacated x86 home, so only the behavior proof detects this here.
+        changed = (self.original.replace('S P 19 0 17', 'S P 19 6 17')
+                   .replace('quad 1 19 0 17', 'quad 1 19 6 17')
+                   .replace('row w1 w19 w0 w17', 'row w1 w19 w6 w17'))
+        log = self.same_object_without_gate(changed.replace(CONTRACT, ''))
+        self.assertIn('checked reset_raw_image by term', log)
+        self.assertIn('checked reset_image by term', log)
+        self.source.write_text(changed)
+        with self.assertRaisesRegex(RuntimeError, 'Form object check failed'):
+            self.build()
+        self.assertFalse(self.out.exists())
+
+    def test_missing_or_duplicate_checker_entry(self):
+        for stem, (claim, _, _, _) in LEAVES.items():
+            source = self.work / f'Kernel{stem}.form'
+            names = [f'{stem.lower()}_raw_image', claim]
+            if stem == 'Reset':
+                names.append('reset_contract')
+            log = ''.join(f'checked {name} by term\n' for name in names)
+            with patch('objects.checked_object', return_value=log) as check, patch('builtins.print'):
+                build_leaf(self.work, stem, source)
+                for name in names:
+                    line = f'checked {name} by term\n'
+                    for bad in ('', 'un' + line, line * 2):
+                        with self.subTest(name=name, bad=bad):
+                            check.return_value = log.replace(line, bad)
+                            with self.assertRaisesRegex(ValueError, name):
+                                build_leaf(self.work, stem, source)
 
     def test_wrong_program_and_coordinated_edit(self):
         # The second edit satisfies its own row claim but not the Lean reference.

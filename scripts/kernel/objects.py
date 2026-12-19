@@ -43,14 +43,22 @@ def build_leaf(directory, stem, source):
     raw = f'theorem {raw_claim} (P : ImageFold -> Prop) (h : P {name}Raw) : P @image := h'
     text = source.read_text()
     lines = text.splitlines()
-    if (lines.count(raw) != 1 or lines.count(theorem) != 1 or text.count('@') != 2
-            or lines.index(raw) >= lines.index(theorem)):
+    if lines.count(raw) != 1 or lines.count(theorem) != 1 or lines.index(raw) >= lines.index(theorem):
         raise ValueError(f'{stem}: missing or changed row claims {raw_claim}, {claim}')
+    claims = [raw_claim, claim]
+    if stem == 'Reset':
+        contract = 'theorem reset_contract : ResetContract (imageWords @image) := resetVerified'
+        if lines.count('import ResetProof') != 1 or lines.count(contract) != 1 or lines[-1] != contract:
+            raise ValueError('Reset: require the reviewed reset_contract after both row claims')
+        claims.append('reset_contract')
+    if text.count('@') != len(claims):
+        raise ValueError(f'{stem}: unexpected image use outside row claims and contracts')
     log = checked_object(directory, f'form_{name}', source, name=name, base=base, returns=returns)
-    for required in (raw_claim, claim):
-        if log.splitlines().count(f'checked {required} by term') != 1:
-            raise ValueError(f'{stem}: unchecked row claim {required}')
-    print(f'PASS: {stem} Form object and {raw_claim}, {claim}')
+    checked = log.splitlines()
+    for required in claims:
+        if checked.count(f'checked {required} by term') != 1:
+            raise ValueError(f'{stem}: expected one checked claim {required}')
+    print(f'PASS: {stem} Form object and {", ".join(claims)}')
 
 
 def build_leaves(directory, leaves):
