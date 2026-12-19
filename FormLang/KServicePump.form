@@ -625,3 +625,157 @@ theorem refines : forall (fs : FL) (s : State), FLB fs -> RefP s fs :=
                         (ih t (@and_right (AllB (FR_p (toFR f))) (FAB (toSFL fs)) h)))))
             p)
           (poll s f) (eq_refl (poll s f))))
+
+# ---------------------------------------------------------------------------
+# PFits: every stored counter is below 2^64 (val x <= val kMax = 2^64 - 1).
+# Lean: slots < 2^64 and for all i, tenant i, (bank i).epoch, (bank i).fuel < 2^64.
+def KLe : N -> Prop := fun (x : N) => Holds (leb (val x) (val kMax))
+def AF : Acc -> Prop := fun (a : Acc) => And (KLe (Acc_epoch a)) (KLe (Acc_fuel a))
+def BF : (N -> Acc) -> Prop := fun (b : N -> Acc) => forall (j : N), AF (b j)
+def CF : Cred -> Prop := fun (c : Cred) => And (KLe (Cred_slots c)) (forall (j : N), KLe (Cred_tenant c j))
+def OCF : OCred -> Prop := fun (o : OCred) => OCredRec (fun (x : OCred) => Prop) Truth (fun (c : Cred) => CF c) o
+def PFits : State -> Prop := fun (s : State) =>
+  And (KLe (State_slots s)) (forall (i : N), And (KLe (Cred_tenant (credits s) i)) (AF (bank s i)))
+def EpP : RA -> Prop := fun (d : RA) => KLe (Acc_epoch (RA_a d))
+
+theorem kp_pp (A : Type) (P : A -> Prop) (x y : A) (hx : P x) (hy : P y) : forall (b : Bit), P (pick A b x y) :=
+  bitInd (fun (b : Bit) => P (pick A b x y)) hx hy
+theorem kp_le_split : forall (m n : Nat), Holds (leb m n) -> Or (Eq Nat m n) (Holds (leb (succ m) n)) :=
+  natInd (fun (m : Nat) => forall (n : Nat), Holds (leb m n) -> Or (Eq Nat m n) (Holds (leb (succ m) n)))
+    (natInd (fun (n : Nat) => Holds (leb zero n) -> Or (Eq Nat zero n) (Holds (leb (succ zero) n)))
+      (fun (h : Holds (leb zero zero)) => @or_inl (Eq Nat zero zero) (Holds (leb (succ zero) zero)) (eq_refl zero))
+      (fun (n : Nat) (ih : Holds (leb zero n) -> Or (Eq Nat zero n) (Holds (leb (succ zero) n))) (h : Holds (leb zero (succ n))) =>
+        @or_inr (Eq Nat zero (succ n)) (Holds (leb (succ zero) (succ n))) holds_yes))
+    (fun (m : Nat) (ih : forall (n : Nat), Holds (leb m n) -> Or (Eq Nat m n) (Holds (leb (succ m) n))) =>
+      natInd (fun (n : Nat) => Holds (leb (succ m) n) -> Or (Eq Nat (succ m) n) (Holds (leb (succ (succ m)) n)))
+        (fun (h : Holds (leb (succ m) zero)) => holds_no h (Or (Eq Nat (succ m) zero) (Holds (leb (succ (succ m)) zero))))
+        (fun (n : Nat) (u : Holds (leb (succ m) n) -> Or (Eq Nat (succ m) n) (Holds (leb (succ (succ m)) n))) (h : Holds (leb (succ m) (succ n))) =>
+          ih n h (Or (Eq Nat (succ m) (succ n)) (Holds (leb (succ (succ m)) (succ n))))
+            (fun (e : Eq Nat m n) => @or_inl (Eq Nat (succ m) (succ n)) (Holds (leb (succ (succ m)) (succ n))) (@eq_congr Nat Nat m n succ e))
+            (fun (g : Holds (leb (succ m) n)) => @or_inr (Eq Nat (succ m) (succ n)) (Holds (leb (succ (succ m)) (succ n))) g)))
+theorem kp_drest_ep (vm : N -> BS -> ON) (a : Acc) (q : Req) (len : N) (h0 : KLe (Acc_epoch a)) (hs : KLe (nsucc (Acc_epoch a))) : EpP (drest vm a q len) :=
+  kp_pp RA EpP (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
+    (pick RA (orB (nlt k256 len) (nlt (Acc_fuel a) len)) (ra rejected a)
+      (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len))))
+    hs
+    (kp_pp RA EpP (ra rejected a) (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len)))
+      h0 hs (orB (nlt k256 len) (nlt (Acc_fuel a) len)))
+    (Req_cancel q)
+theorem kp_ep_lt (vm : N -> BS -> ON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) (h : Holds (leb (succ (val (Acc_epoch a))) (val kMax))) :
+    EpP (dbody vm a q (bsLen (Req_code q))) :=
+  kp_pp RA EpP (ra rejected a) (drest vm a q (bsLen (Req_code q))) h0
+    (kp_drest_ep vm a q (bsLen (Req_code q)) h0
+      (@eq_subst Nat (succ (val (Acc_epoch a))) (val (nsucc (Acc_epoch a))) (fun (z : Nat) => Holds (leb z (val kMax)))
+        (@eq_symm Nat (val (nsucc (Acc_epoch a))) (succ (val (Acc_epoch a))) (nsucc_val (Acc_epoch a))) h))
+    (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a)))
+theorem kp_ep_eq (vm : N -> BS -> ON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) (hn : Holds (nle kMax (Acc_epoch a))) :
+    EpP (dbody vm a q (bsLen (Req_code q))) :=
+  bitInd (fun (b : Bit) => Holds b -> EpP (pick RA (orB (notB (neq (Req_epoch q) (Acc_epoch a))) b) (ra rejected a) (drest vm a q (bsLen (Req_code q)))))
+    (fun (u : Holds yes) => bitInd (fun (x : Bit) => EpP (pick RA (orB x yes) (ra rejected a) (drest vm a q (bsLen (Req_code q))))) h0 h0 (notB (neq (Req_epoch q) (Acc_epoch a))))
+    (fun (u : Holds no) => holds_no u (EpP (pick RA (orB (notB (neq (Req_epoch q) (Acc_epoch a))) no) (ra rejected a) (drest vm a q (bsLen (Req_code q))))))
+    (nle kMax (Acc_epoch a)) hn
+theorem kp_disp_ep (vm : N -> BS -> ON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) : EpP (dispatch vm a q) :=
+  @eq_subst RA (dbody vm a q (bsLen (Req_code q))) (dispatch vm a q) EpP
+    (@eq_symm RA (dispatch vm a q) (dbody vm a q (bsLen (Req_code q))) (disp_eq vm a q))
+    (kp_le_split (val (Acc_epoch a)) (val kMax) h0 (EpP (dbody vm a q (bsLen (Req_code q))))
+      (fun (e : Eq Nat (val (Acc_epoch a)) (val kMax)) => kp_ep_eq vm a q h0
+        (@and_right (Holds (nle kMax (Acc_epoch a)) -> Holds (leb (val kMax) (val (Acc_epoch a)))) (Holds (leb (val kMax) (val (Acc_epoch a))) -> Holds (nle kMax (Acc_epoch a)))
+          (nle_iff kMax (Acc_epoch a))
+          (@eq_subst Nat (val kMax) (val (Acc_epoch a)) (fun (z : Nat) => Holds (leb (val kMax) z)) (@eq_symm Nat (val (Acc_epoch a)) (val kMax) e) (leb_refl (val kMax)))))
+      (fun (g : Holds (leb (succ (val (Acc_epoch a))) (val kMax))) => kp_ep_lt vm a q h0 g))
+theorem kp_disp_af (vm : N -> BS -> ON) (a : Acc) (q : Req) (h : AF a) : AF (RA_a (dispatch vm a q)) :=
+  @and_intro (KLe (Acc_epoch (RA_a (dispatch vm a q)))) (KLe (Acc_fuel (RA_a (dispatch vm a q))))
+    (kp_disp_ep vm a q (@and_left (KLe (Acc_epoch a)) (KLe (Acc_fuel a)) h))
+    (leb_trans (val (Acc_fuel (RA_a (dispatch vm a q)))) (val (Acc_fuel a)) (val kMax)
+      (@and_left (Holds (leb (val (Acc_fuel (RA_a (dispatch vm a q)))) (val (Acc_fuel a)))) (Holds (leb (val (Acc_epoch a)) (val (Acc_epoch (RA_a (dispatch vm a q)))))) (budget vm a q))
+      (@and_right (KLe (Acc_epoch a)) (KLe (Acc_fuel a)) h))
+theorem kp_serve_bf (b : N -> Acc) (hb : BF b) (f : Frame) : BF (RBk_s (serve b f)) :=
+  oreqInd (fun (o : OReq) => BF (RBk_s (OReqRec (fun (x : OReq) => RBk) (rbk rejected b) (fun (q : Req) => applyOne engine b q) o)))
+    hb
+    (fun (q : Req) => @eq_subst RBk (rbk (RA_r (dOwn engine b q)) (bupd b q (RA_a (dOwn engine b q)))) (applyOne engine b q) (fun (z : RBk) => BF (RBk_s z))
+      (@eq_symm RBk (applyOne engine b q) (rbk (RA_r (dOwn engine b q)) (bupd b q (RA_a (dOwn engine b q)))) (apply_eq engine b q))
+      (fun (j : N) => kp_pp Acc AF (RA_a (dOwn engine b q)) (b j) (kp_disp_af engine (b (Req_owner q)) q (hb (Req_owner q))) (hb j) (eqN j (Req_owner q))))
+    (frameDecode f)
+theorem kp_dec_le (x : N) (h : KLe x) : KLe (nsubV x k1) :=
+  leb_trans (val (nsubV x k1)) (val x) (val kMax)
+    (@eq_subst Nat (natSub (val x) (val k1)) (val (nsubV x k1)) (fun (z : Nat) => Holds (leb z (val x)))
+      (@eq_symm Nat (val (nsubV x k1)) (natSub (val x) (val k1)) (nsubV_val x k1)) (ks_sub_le (val x) (val k1)))
+    h
+theorem kp_res_cf (a : N) (t : N -> N) (i : N) (hc : CF (cred a t)) : OCF (kpBody a t i) :=
+  kp_pp OCred OCF OCredNone (OCredSome (cred (nsubV a k1) (fun (j : N) => pick N (eqN j i) (nsubV (t j) k1) (t j)))) truth
+    (@and_intro (KLe (nsubV a k1)) (forall (j : N), KLe (pick N (eqN j i) (nsubV (t j) k1) (t j)))
+      (kp_dec_le a (@and_left (KLe a) (forall (j : N), KLe (t j)) hc))
+      (fun (j : N) => kp_pp N KLe (nsubV (t j) k1) (t j) (kp_dec_le (t j) (@and_right (KLe a) (forall (j1 : N), KLe (t j1)) hc j)) (@and_right (KLe a) (forall (j1 : N), KLe (t j1)) hc j) (eqN j i)))
+    (orB (isZ a) (isZ (t i)))
+theorem kp_res_some (s : State) (i : N) (c : Cred) (fit : PFits s) (e : Eq OCred (reserve (credits s) i) (OCredSome c)) : CF c :=
+  @eq_subst OCred (reserve (credits s) i) (OCredSome c) OCF e
+    (@eq_subst OCred (kpBody (State_slots s) (Cred_tenant (credits s)) i) (reserve (credits s) i) OCF
+      (@eq_symm OCred (reserve (credits s) i) (kpBody (State_slots s) (Cred_tenant (credits s)) i) (kp_reserve_eq (State_slots s) (Cred_tenant (credits s)) i))
+      (kp_res_cf (State_slots s) (Cred_tenant (credits s)) i
+        (@and_intro (KLe (State_slots s)) (forall (j : N), KLe (Cred_tenant (credits s) j))
+          (@and_left (KLe (State_slots s)) (forall (j : N), And (KLe (Cred_tenant (credits s) j)) (AF (bank s j))) fit)
+          (fun (j : N) => @and_left (KLe (Cred_tenant (credits s) j)) (AF (bank s j))
+            (@and_right (KLe (State_slots s)) (forall (j1 : N), And (KLe (Cred_tenant (credits s) j1)) (AF (bank s j1))) fit j)))))
+theorem kp_af0 : AF (acc nz nz) := @and_intro (KLe nz) (KLe nz) holds_yes holds_yes
+theorem kp_ts_fits (c : Cred) (t : N -> Acc) (hc : CF c) (hb : BF t) : PFits (kpTS c t) :=
+  @and_intro (KLe (Cred_slots c)) (forall (i : N), And (KLe (Cred_tenant (credits (kpTS c t)) i)) (AF (bank (kpTS c t) i)))
+    (@and_left (KLe (Cred_slots c)) (forall (j : N), KLe (Cred_tenant c j)) hc)
+    (fun (i : N) => @and_intro (KLe (Cred_tenant (credits (kpTS c t)) i)) (AF (bank (kpTS c t) i))
+      (@eq_subst N (pick N (neq i nz) (Cred_tenant c nz) (pick N (neq i k1) (Cred_tenant c k1) nz)) (Cred_tenant (credits (kpTS c t)) i) KLe
+        (@eq_symm N (kTS (kpTS c t) i) (pick N (neq i nz) (Cred_tenant c nz) (pick N (neq i k1) (Cred_tenant c k1) nz)) (kp_ts (kpTS c t) i))
+        (kp_pp N KLe (Cred_tenant c nz) (pick N (neq i k1) (Cred_tenant c k1) nz) (@and_right (KLe (Cred_slots c)) (forall (j : N), KLe (Cred_tenant c j)) hc nz)
+          (kp_pp N KLe (Cred_tenant c k1) nz (@and_right (KLe (Cred_slots c)) (forall (j : N), KLe (Cred_tenant c j)) hc k1) holds_yes (neq i k1)) (neq i nz)))
+      (@eq_subst Acc (pick Acc (neq i nz) (t nz) (pick Acc (neq i k1) (t k1) (acc nz nz))) (bank (kpTS c t) i) AF
+        (@eq_symm Acc (bank (kpTS c t) i) (pick Acc (neq i nz) (t nz) (pick Acc (neq i k1) (t k1) (acc nz nz))) (kp_bk (kpTS c t) i))
+        (kp_pp Acc AF (t nz) (pick Acc (neq i k1) (t k1) (acc nz nz)) (hb nz) (kp_pp Acc AF (t k1) (acc nz nz) (hb k1) kp_af0 (neq i k1)) (neq i nz))))
+theorem kp_pf_some (s : State) (f : Frame) (r : Resp) (t : State) (c : Cred) (r1 : Resp) (t1 : N -> Acc)
+    (ok : Eq ORS (poll s f) (ORSSome (rs r t))) (fit : PFits s) (e : Eq OCred (reserve (credits s) (Frame_owner f)) (OCredSome c))
+    (h : Eq RBk (serve (bank s) f) (rbk r1 t1)) : PFits t :=
+  @eq_subst State (kpTS c t1) t PFits
+    (@eq_congr ORS State (ORSSome (rs r1 (kpTS c t1))) (ORSSome (rs r t)) (fun (x : ORS) => ORSRec (fun (y : ORS) => State) t (fun (p : RS) => RS_s p) x)
+      (@eq_trans ORS (ORSSome (rs r1 (kpTS c t1))) (poll s f) (ORSSome (rs r t))
+        (@eq_symm ORS (poll s f) (ORSSome (rs r1 (kpTS c t1)))
+          (@eq_trans ORS (poll s f) (kpPB s f (reserve (credits s) (Frame_owner f))) (ORSSome (rs r1 (kpTS c t1))) (kp_poll_eq s f)
+            (@eq_trans ORS (kpPB s f (reserve (credits s) (Frame_owner f))) (kpG s f c) (ORSSome (rs r1 (kpTS c t1)))
+              (@eq_congr OCred ORS (reserve (credits s) (Frame_owner f)) (OCredSome c) (kpPB s f) e)
+              (kp_G_rbk s f c r1 t1 h))))
+        ok))
+    (kp_ts_fits c t1 (kp_res_some s (Frame_owner f) c fit e)
+      (@eq_subst (N -> Acc) (RBk_s (serve (bank s) f)) t1 BF (@eq_congr RBk (N -> Acc) (serve (bank s) f) (rbk r1 t1) RBk_s h)
+        (kp_serve_bf (bank s) (fun (j : N) => @and_right (KLe (Cred_tenant (credits s) j)) (AF (bank s j))
+          (@and_right (KLe (State_slots s)) (forall (j1 : N), And (KLe (Cred_tenant (credits s) j1)) (AF (bank s j1))) fit j)) f)))
+
+# poll_fits (Lean statement, no packet hypothesis needed).
+theorem poll_fits (s : State) (f : Frame) (r : Resp) (t : State) (ok : Eq ORS (poll s f) (ORSSome (rs r t))) (fit : PFits s) : PFits t :=
+  kpOCredInd (fun (o : OCred) => Eq OCred (reserve (credits s) (Frame_owner f)) o -> PFits t)
+    (fun (e : Eq OCred (reserve (credits s) (Frame_owner f)) OCredNone) =>
+      @eq_subst ORS ORSNone (ORSSome (rs r t)) (ORSRec (fun (x : ORS) => Prop) Truth (fun (p : RS) => Falsity))
+        (@eq_trans ORS ORSNone (poll s f) (ORSSome (rs r t))
+          (@eq_symm ORS (poll s f) ORSNone
+            (@and_right (Eq ORS (poll s f) ORSNone -> Eq OCred (reserve (credits s) (Frame_owner f)) OCredNone)
+              (Eq OCred (reserve (credits s) (Frame_owner f)) OCredNone -> Eq ORS (poll s f) ORSNone) (blocked_exec s f) e))
+          ok)
+        truth (PFits t))
+    (fun (c : Cred) (e : Eq OCred (reserve (credits s) (Frame_owner f)) (OCredSome c)) =>
+      kpRBkInd (fun (x : RBk) => Eq RBk (serve (bank s) f) x -> PFits t)
+        (fun (r1 : Resp) (t1 : N -> Acc) (h : Eq RBk (serve (bank s) f) (rbk r1 t1)) => kp_pf_some s f r t c r1 t1 ok fit e h)
+        (serve (bank s) f) (eq_refl (serve (bank s) f)))
+    (reserve (credits s) (Frame_owner f)) (eq_refl (reserve (credits s) (Frame_owner f)))
+
+# drive_fits (Lean statement).
+theorem drive_fits : forall (fs : FL) (s : State), PFits s -> PFits (Drv_st (drive s fs)) :=
+  kpFLInd (fun (fs : FL) => forall (s : State), PFits s -> PFits (Drv_st (drive s fs)))
+    (fun (s : State) (h : PFits s) => h)
+    (fun (f : Frame) (fs : FL) (ih : forall (s : State), PFits s -> PFits (Drv_st (drive s fs))) (s : State) (h : PFits s) =>
+      @eq_subst Drv (kDr s f fs (poll s f)) (drive s (flCons f fs)) (fun (d : Drv) => PFits (Drv_st d))
+        (@eq_symm Drv (drive s (flCons f fs)) (kDr s f fs (poll s f)) (kp_drive_eq s f fs))
+        (kpORSInd (fun (o : ORS) => Eq ORS (poll s f) o -> PFits (Drv_st (kDr s f fs o)))
+          (fun (e : Eq ORS (poll s f) ORSNone) => h)
+          (fun (p : RS) => kpRSInd (fun (x : RS) => Eq ORS (poll s f) (ORSSome x) -> PFits (Drv_st (kDr s f fs (ORSSome x))))
+            (fun (r : Resp) (t : State) (e : Eq ORS (poll s f) (ORSSome (rs r t))) =>
+              @eq_subst Drv (drv (outCons (Frame_owner f) r (Drv_out (drive t fs))) (Drv_st (drive t fs)) (Drv_rest (drive t fs))) (drvCons (Frame_owner f) r (drive t fs))
+                (fun (d : Drv) => PFits (Drv_st d))
+                (@eq_symm Drv (drvCons (Frame_owner f) r (drive t fs)) (drv (outCons (Frame_owner f) r (Drv_out (drive t fs))) (Drv_st (drive t fs)) (Drv_rest (drive t fs))) (kp_dc (Frame_owner f) r (drive t fs)))
+                (ih t (poll_fits s f r t e h)))
+            p)
+          (poll s f) (eq_refl (poll s f))))
