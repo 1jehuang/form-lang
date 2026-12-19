@@ -100,6 +100,13 @@ GATES = [
      'add r (pick Nat (siHit (tevent t n) v) one zero)',
      'add r (pick Nat (siHit (tevent t n) v) zero one)',
      'ticks_le_add'),
+    ('ArchServicePilotTlbKeep',
+     ['xmiss_other', 'xlate_other', 'xlate_hit', 'look_other', 'step_cr3', 'step_keep', 'run_keep', 'urun_keep',
+      'user_sup_any', 'ex_addr', 'ex_urun'],
+     # The first instruction is a data move, so the user run does not stop.
+     '(xcons (imovCr3 nz) (xcons (ild nz nz) xnil))',
+     '(xcons (imov nz one) (xcons (ild nz nz) xnil))',
+     'ex_urun'),
 ]
 
 if __name__ == '__main__':

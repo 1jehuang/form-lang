@@ -1,0 +1,303 @@
+import X86
+import NatLin
+
+# Port of FormLang/Architecture/ServicePilotTlbKeep.lean: TLB entries kept by
+# translations. A translation of va only touches TLB keys at vpn va, and a
+# usable hit leaves the TLB unchanged, so supervisor fills on other pages
+# survive any sequence of user loads and stores.
+# Conventions: Lean Nat `v ≠ vpn va` is `Not (NEq v (vpn va))`; Lean Nat
+# equalities in conclusions (cr3) are proved as the stronger `Eq N`. Lean
+# `List Insn` is the local list XL with `xnth` (Lean `is[k]`, stated as
+# `xnth is k = isome i`) and `xtake`. Lean's `if Data i` uses the decision
+# procedure `tk_dataB`, proved equivalent by tk_data_of/tk_not_data.
+
+theorem tk_neq_no (a b : N) (ne : Not (NEq a b)) : Same (neq a b) no :=
+  bit_cases (neq a b) (Same (neq a b) no) (fun (hy : Same (neq a b) yes) => ne (neq_sound a b hy) (Same (neq a b) no)) (fun (hn : Same (neq a b) no) => hn)
+theorem tk_and_no (c b : Bit) (h : Same b no) : Same (andB c b) no :=
+  bit_cases c (Same (andB c b) no)
+    (fun (hc : Same c yes) => @eq_symm Bit c yes hc (fun (z : Bit) => Same (andB z b) no) h)
+    (fun (hc : Same c no) => @eq_symm Bit c no hc (fun (z : Bit) => Same (andB z b) no) (eq_refl no))
+theorem tk_pick_xr (b : Bit) (x y : XR) (P : XR -> Prop) (hx : P x) (hy : P y) : P (pick XR b x y) :=
+  bit_cases b (P (pick XR b x y))
+    (fun (e : Same b yes) => @eq_symm Bit b yes e (fun (z : Bit) => P (pick XR z x y)) hx)
+    (fun (e : Same b no) => @eq_symm Bit b no e (fun (z : Bit) => P (pick XR z x y)) hy)
+
+# The allowed branch of xmissL.
+def tk_X : MSt -> N -> Bit -> Nat -> Mem -> Leaf -> XR := fun (s : MSt) (va : N) (wr : Bit) (c : Nat) (m : Mem) (L : Leaf) =>
+  mkXR (osn (nadd (lframe L) (modP u12 va)))
+    (fun (q v : N) => pick ON (andB (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va))) (osn (enc L (orB wr (dBit (m (laddr L)))))) (tlb s q v))
+    c (pick Mem wr (xupd m (laddr L) (setD (m (laddr L)))) m)
+
+theorem xmiss_other (s : MSt) (va : N) (wr : Bit) (q v : N) (ne : Not (NEq v (vpn va))) :
+    Eq ON (xtlb (xmiss s va wr) q v) (tlb s q v) :=
+  wrInd (fun (r : WR) => Eq ON (xtlb (wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : Mem) =>
+      olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) r) q v) (tlb s q v))
+    (fun (o : OL) (c : Nat) (m : Mem) =>
+      olInd (fun (o : OL) => Eq ON (xtlb (olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) q v) (tlb s q v))
+        (eq_refl (tlb s q v))
+        (fun (L : Leaf) =>
+          tk_pick_xr (allowed s wr (lw L) (lu L) (lpk L)) (tk_X s va wr c m L) (mkXR onn (tlb s) c m)
+            (fun (r : XR) => Eq ON (xtlb r q v) (tlb s q v))
+            (@eq_symm Bit (andB (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va))) no
+              (tk_and_no (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va)) (tk_neq_no v (vpn va) ne))
+              (fun (z : Bit) => Eq ON (pick ON z (osn (enc L (orB wr (dBit (m (laddr L)))))) (tlb s q v)) (tlb s q v)) (eq_refl (tlb s q v)))
+            (eq_refl (tlb s q v)))
+        o)
+    (walkFrom s va)
+
+def tk_X0 : MSt -> N -> XR := fun (s : MSt) (va : N) => mkXR (pick ON (isUser s) onn (osn (xsub va KBASE))) (tlb s) zero (mmem s)
+def tk_H : MSt -> N -> Bit -> XR := fun (s : MSt) (va : N) (wr : Bit) => xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)
+
+theorem xlate_other (s : MSt) (va : N) (wr : Bit) (q v : N) (ne : Not (NEq v (vpn va))) :
+    Eq ON (xtlb (xlate s va wr) q v) (tlb s q v) :=
+  tk_pick_xr (xle KBASE va) (tk_X0 s va) (pick XR (hitOk s va wr) (tk_H s va wr) (xmiss s va wr)) (fun (r : XR) => Eq ON (xtlb r q v) (tlb s q v))
+    (eq_refl (tlb s q v))
+    (tk_pick_xr (hitOk s va wr) (tk_H s va wr) (xmiss s va wr) (fun (r : XR) => Eq ON (xtlb r q v) (tlb s q v))
+      (eq_refl (tlb s q v)) (xmiss_other s va wr q v ne))
+
+# A usable hit never changes the TLB.
+theorem xlate_hit (s : MSt) (va : N) (wr : Bit) (h : Holds (hitOk s va wr)) : Eq Tlb (xtlb (xlate s va wr)) (tlb s) :=
+  tk_pick_xr (xle KBASE va) (tk_X0 s va) (pick XR (hitOk s va wr) (tk_H s va wr) (xmiss s va wr)) (fun (r : XR) => Eq Tlb (xtlb r) (tlb s))
+    (eq_refl (tlb s))
+    (@eq_symm Bit (hitOk s va wr) yes h (fun (z : Bit) => Eq Tlb (xtlb (pick XR z (tk_H s va wr) (xmiss s va wr))) (tlb s)) (eq_refl (tlb s)))
+
+def tk_lk : ON -> ON -> ON := fun (g o : ON) => onRec (fun (x : ON) => ON) g (fun (f : N) => osn f) o
+theorem look_other (s : MSt) (va : N) (wr : Bit) (q v : N) (ne : Not (NEq v (vpn va))) :
+    Eq ON (look (xtlb (xlate s va wr)) q v) (look (tlb s) q v) :=
+  let T := xtlb (xlate s va wr);
+  @eq_symm ON (T q v) (tlb s q v) (xlate_other s va wr q v ne) (fun (z : ON) => Eq ON (tk_lk (T nGTAG v) z) (look (tlb s) q v))
+    (@eq_symm ON (T nGTAG v) (tlb s nGTAG v) (xlate_other s va wr nGTAG v ne) (fun (z : ON) => Eq ON (tk_lk z (tlb s q v)) (look (tlb s) q v))
+      (eq_refl (look (tlb s) q v)))
+
+# Unprivileged data instructions; invlpg, invpcid, movCr3 and wrmsr excluded.
+def Data : XInsn -> Prop := xinsnRec (fun (i : XInsn) => Prop)
+  (fun (rd v : N) => Truth) (fun (rd a b : N) => Truth) (fun (rd ra : N) => Truth) (fun (ra rs : N) => Truth)
+  (fun (rs : N) => Falsity) (fun (ra : N) => Falsity) (fun (ty rq ra : N) => Falsity) Falsity Falsity
+def tk_dataB : XInsn -> Bit := xinsnRec (fun (i : XInsn) => Bit)
+  (fun (rd v : N) => yes) (fun (rd a b : N) => yes) (fun (rd ra : N) => yes) (fun (ra rs : N) => yes)
+  (fun (rs : N) => no) (fun (ra : N) => no) (fun (ty rq ra : N) => no) no no
+theorem tk_data_of : forall (i : XInsn), Holds (tk_dataB i) -> Data i :=
+  xinsnInd (fun (i : XInsn) => Holds (tk_dataB i) -> Data i)
+    (fun (rd v : N) (h : Holds yes) => truth) (fun (rd a b : N) (h : Holds yes) => truth)
+    (fun (rd ra : N) (h : Holds yes) => truth) (fun (ra rs : N) (h : Holds yes) => truth)
+    (fun (rs : N) (h : Holds no) => holds_no h) (fun (ra : N) (h : Holds no) => holds_no h)
+    (fun (ty rq ra : N) (h : Holds no) => holds_no h) (fun (h : Holds no) => holds_no h) (fun (h : Holds no) => holds_no h)
+
+# Load / store continuations of xstepLd / xstepSt after translation.
+def tk_ldK : MSt -> N -> N -> ON -> Tlb -> Nat -> Mem -> SC := fun (s : MSt) (rd va : N) (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa))
+        (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o
+def tk_stK : MSt -> N -> N -> ON -> Tlb -> Nat -> Mem -> SC := fun (s : MSt) (rs va : N) (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    onRec (fun (o : ON) => SC)
+      (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
+      (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa))
+        (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o
+
+def tk_KP : (ON -> Tlb -> Nat -> Mem -> SC) -> MSt -> Prop := fun (K : ON -> Tlb -> Nat -> Mem -> SC) (s : MSt) =>
+  forall (r : XR), And (Eq N (cr3 (scS (xrRec (fun (r : XR) => SC) K r))) (cr3 s))
+    (forall (q v : N), Eq ON (tlb (scS (xrRec (fun (r : XR) => SC) K r)) q v) (xtlb r q v))
+theorem tk_ld_k (s : MSt) (rd va : N) : tk_KP (tk_ldK s rd va) s :=
+  xrInd (fun (r : XR) => And (Eq N (cr3 (scS (xrRec (fun (r : XR) => SC) (tk_ldK s rd va) r))) (cr3 s))
+      (forall (q v : N), Eq ON (tlb (scS (xrRec (fun (r : XR) => SC) (tk_ldK s rd va) r)) q v) (xtlb r q v)))
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+      onInd (fun (o : ON) => And (Eq N (cr3 (scS (tk_ldK s rd va o t w m))) (cr3 s)) (forall (q v : N), Eq ON (tlb (scS (tk_ldK s rd va o t w m)) q v) (t q v)))
+        (@and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
+        (fun (pa : N) => @and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
+        o)
+theorem tk_st_k (s : MSt) (rs va : N) : tk_KP (tk_stK s rs va) s :=
+  xrInd (fun (r : XR) => And (Eq N (cr3 (scS (xrRec (fun (r : XR) => SC) (tk_stK s rs va) r))) (cr3 s))
+      (forall (q v : N), Eq ON (tlb (scS (xrRec (fun (r : XR) => SC) (tk_stK s rs va) r)) q v) (xtlb r q v)))
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+      onInd (fun (o : ON) => And (Eq N (cr3 (scS (tk_stK s rs va o t w m))) (cr3 s)) (forall (q v : N), Eq ON (tlb (scS (tk_stK s rs va o t w m)) q v) (t q v)))
+        (@and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
+        (fun (pa : N) => @and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
+        o)
+
+def StepCr3 : XInsn -> MSt -> Prop := fun (i : XInsn) (s : MSt) => Eq N (cr3 (scS (xstep i s))) (cr3 s)
+theorem step_cr3 (i : XInsn) (d : Data i) (s : MSt) : StepCr3 i s :=
+  xinsnInd (fun (i : XInsn) => Data i -> StepCr3 i s)
+    (fun (rd v : N) (d : Truth) => eq_refl (cr3 s)) (fun (rd a b : N) (d : Truth) => eq_refl (cr3 s))
+    (fun (rd ra : N) (d : Truth) => @and_left (Eq N (cr3 (scS (xstep (ild rd ra) s))) (cr3 s))
+      (forall (q v : N), Eq ON (tlb (scS (xstep (ild rd ra) s)) q v) (xtlb (xlate s (mreg s ra) no) q v))
+      (tk_ld_k s rd (mreg s ra) (xlate s (mreg s ra) no)))
+    (fun (ra rs : N) (d : Truth) => @and_left (Eq N (cr3 (scS (xstep (ist ra rs) s))) (cr3 s))
+      (forall (q v : N), Eq ON (tlb (scS (xstep (ist ra rs) s)) q v) (xtlb (xlate s (mreg s ra) yes) q v))
+      (tk_st_k s rs (mreg s ra) (xlate s (mreg s ra) yes)))
+    (fun (rs : N) (d : Falsity) => d (StepCr3 (imovCr3 rs) s)) (fun (ra : N) (d : Falsity) => d (StepCr3 (iinvlpg ra) s))
+    (fun (ty rq ra : N) (d : Falsity) => d (StepCr3 (iinvpcid ty rq ra) s)) (fun (d : Falsity) => d (StepCr3 ilfence s))
+    (fun (d : Falsity) => d (StepCr3 iwrmsr s)) i d
+
+# Virtual address translated by a data step, if any.
+def tk_addr : XInsn -> MSt -> ON := xinsnRec (fun (i : XInsn) => MSt -> ON)
+  (fun (rd v : N) (s : MSt) => onn) (fun (rd a b : N) (s : MSt) => onn) (fun (rd ra : N) (s : MSt) => osn (mreg s ra))
+  (fun (ra rs : N) (s : MSt) => osn (mreg s ra)) (fun (rs : N) (s : MSt) => onn) (fun (ra : N) (s : MSt) => onn)
+  (fun (ty rq ra : N) (s : MSt) => onn) (fun (s : MSt) => onn) (fun (s : MSt) => onn)
+
+def Away : XInsn -> MSt -> N -> Prop := fun (i : XInsn) (s : MSt) (v : N) => forall (a : N), Eq ON (tk_addr i s) (osn a) -> Not (NEq v (vpn a))
+def StepKeep : XInsn -> MSt -> N -> N -> Prop := fun (i : XInsn) (s : MSt) (q v : N) => Eq ON (tlb (scS (xstep i s)) q v) (tlb s q v)
+
+# A data step keeps the TLB entry at page v unless it accesses page v.
+theorem step_keep (i : XInsn) (d : Data i) (s : MSt) (q v : N) (ne : Away i s v) : StepKeep i s q v :=
+  xinsnInd (fun (i : XInsn) => Data i -> Away i s v -> StepKeep i s q v)
+    (fun (rd w : N) (d : Truth) (ne : Away (imov rd w) s v) => eq_refl (tlb s q v))
+    (fun (rd a b : N) (d : Truth) (ne : Away (iaddr rd a b) s v) => eq_refl (tlb s q v))
+    (fun (rd ra : N) (d : Truth) (ne : Away (ild rd ra) s v) =>
+      @eq_trans ON (tlb (scS (xstep (ild rd ra) s)) q v) (xtlb (xlate s (mreg s ra) no) q v) (tlb s q v)
+        (@and_right (Eq N (cr3 (scS (xstep (ild rd ra) s))) (cr3 s))
+          (forall (q2 v2 : N), Eq ON (tlb (scS (xstep (ild rd ra) s)) q2 v2) (xtlb (xlate s (mreg s ra) no) q2 v2))
+          (tk_ld_k s rd (mreg s ra) (xlate s (mreg s ra) no)) q v)
+        (xlate_other s (mreg s ra) no q v (ne (mreg s ra) (eq_refl (osn (mreg s ra))))))
+    (fun (ra rs : N) (d : Truth) (ne : Away (ist ra rs) s v) =>
+      @eq_trans ON (tlb (scS (xstep (ist ra rs) s)) q v) (xtlb (xlate s (mreg s ra) yes) q v) (tlb s q v)
+        (@and_right (Eq N (cr3 (scS (xstep (ist ra rs) s))) (cr3 s))
+          (forall (q2 v2 : N), Eq ON (tlb (scS (xstep (ist ra rs) s)) q2 v2) (xtlb (xlate s (mreg s ra) yes) q2 v2))
+          (tk_st_k s rs (mreg s ra) (xlate s (mreg s ra) yes)) q v)
+        (xlate_other s (mreg s ra) yes q v (ne (mreg s ra) (eq_refl (osn (mreg s ra))))))
+    (fun (rs : N) (d : Falsity) (ne : Away (imovCr3 rs) s v) => d (StepKeep (imovCr3 rs) s q v))
+    (fun (ra : N) (d : Falsity) (ne : Away (iinvlpg ra) s v) => d (StepKeep (iinvlpg ra) s q v))
+    (fun (ty rq ra : N) (d : Falsity) (ne : Away (iinvpcid ty rq ra) s v) => d (StepKeep (iinvpcid ty rq ra) s q v))
+    (fun (d : Falsity) (ne : Away ilfence s v) => d (StepKeep ilfence s q v))
+    (fun (d : Falsity) (ne : Away iwrmsr s v) => d (StepKeep iwrmsr s q v)) i d ne
+
+# Lean `List Insn`, `is[k]?`, `take`, membership.
+def XL : Type := %type
+def xnil : XL := %ctor
+def xcons : XInsn -> XL -> XL := %ctor
+def xlRec : forall (C : XL -> Type), C xnil -> (forall (i : XInsn) (is : XL), C is -> C (xcons i is)) -> forall (l : XL), C l := %rec
+def xlInd : forall (C : XL -> Prop), C xnil -> (forall (i : XInsn) (is : XL), C is -> C (xcons i is)) -> forall (l : XL), C l := %rec
+def OI : Type := %type
+def inone : OI := %ctor
+def isome : XInsn -> OI := %ctor
+def xnth : XL -> Nat -> OI := xlRec (fun (l : XL) => Nat -> OI) (fun (k : Nat) => inone)
+  (fun (i : XInsn) (is : XL) (r : Nat -> OI) (k : Nat) => natRec (fun (k : Nat) => OI) (isome i) (fun (k2 : Nat) (u : OI) => r k2) k)
+def xtake : XL -> Nat -> XL := xlRec (fun (l : XL) => Nat -> XL) (fun (k : Nat) => xnil)
+  (fun (i : XInsn) (is : XL) (r : Nat -> XL) (k : Nat) => natRec (fun (k : Nat) => XL) xnil (fun (k2 : Nat) (u : XL) => xcons i (r k2)) k)
+def XMem : XInsn -> XL -> Prop := fun (j : XInsn) (l : XL) => xlRec (fun (l : XL) => Prop) Falsity (fun (i : XInsn) (is : XL) (r : Prop) => Or (Eq XInsn j i) r) l
+
+# Run a list of instructions.
+def xrun : XL -> MSt -> MSt := xlRec (fun (l : XL) => MSt -> MSt) (fun (s : MSt) => s)
+  (fun (i : XInsn) (is : XL) (r : MSt -> MSt) (s : MSt) => r (scS (xstep i s)))
+
+def Keeps : MSt -> MSt -> N -> Prop := fun (t s : MSt) (v : N) =>
+  And (forall (q : N), Eq ON (tlb t q v) (tlb s q v)) (Eq N (cr3 t) (cr3 s))
+def AllData : XL -> Prop := fun (l : XL) => forall (i : XInsn), XMem i l -> Data i
+def NeverAt : XL -> MSt -> N -> Prop := fun (l : XL) (s : MSt) (v : N) =>
+  forall (k : Nat) (i : XInsn), Eq OI (xnth l k) (isome i) -> Away i (xrun (xtake l k) s) v
+
+# Every TLB entry at page v survives a data-only run that never translates an
+# address on page v; CR3 (hence PCID) is unchanged.
+theorem run_keep : forall (is : XL) (s : MSt) (v : N), AllData is -> NeverAt is s v -> Keeps (xrun is s) s v :=
+  xlInd (fun (is : XL) => forall (s : MSt) (v : N), AllData is -> NeverAt is s v -> Keeps (xrun is s) s v)
+    (fun (s : MSt) (v : N) (d : AllData xnil) (ne : NeverAt xnil s v) =>
+      @and_intro (forall (q : N), Eq ON (tlb s q v) (tlb s q v)) (Eq N (cr3 s) (cr3 s)) (fun (q : N) => eq_refl (tlb s q v)) (eq_refl (cr3 s)))
+    (fun (i : XInsn) (is : XL) (ih : forall (s : MSt) (v : N), AllData is -> NeverAt is s v -> Keeps (xrun is s) s v)
+        (s : MSt) (v : N) (d : AllData (xcons i is)) (ne : NeverAt (xcons i is) s v) =>
+      let s1 := scS (xstep i s);
+      have d0 : Data i := d i (@or_inl (Eq XInsn i i) (XMem i is) (eq_refl i));
+      have k : Keeps (xrun is s1) s1 v :=
+        ih s1 v (fun (j : XInsn) (m : XMem j is) => d j (@or_inr (Eq XInsn j i) (XMem j is) m))
+          (fun (n : Nat) (j : XInsn) (e : Eq OI (xnth is n) (isome j)) => ne (succ n) j e);
+      have a0 : Away i s v := ne zero i (eq_refl (isome i));
+      @and_intro (forall (q : N), Eq ON (tlb (xrun is s1) q v) (tlb s q v)) (Eq N (cr3 (xrun is s1)) (cr3 s))
+        (fun (q : N) => @eq_trans ON (tlb (xrun is s1) q v) (tlb s1 q v) (tlb s q v)
+          (@and_left (forall (q2 : N), Eq ON (tlb (xrun is s1) q2 v) (tlb s1 q2 v)) (Eq N (cr3 (xrun is s1)) (cr3 s1)) k q)
+          (step_keep i d0 s q v a0))
+        (@eq_trans N (cr3 (xrun is s1)) (cr3 s1) (cr3 s)
+          (@and_right (forall (q2 : N), Eq ON (tlb (xrun is s1) q2 v) (tlb s1 q2 v)) (Eq N (cr3 (xrun is s1)) (cr3 s1)) k)
+          (step_cr3 i d0 s)))
+
+# CPL-3 execution: a privileged instruction raises #GP before any effect, so
+# the user run stops there.
+def urun : XL -> MSt -> MSt := xlRec (fun (l : XL) => MSt -> MSt) (fun (s : MSt) => s)
+  (fun (i : XInsn) (is : XL) (r : MSt -> MSt) (s : MSt) => pick MSt (tk_dataB i) (r (scS (xstep i s))) s)
+
+# Page v is never translated by the executed prefix of a user run.
+def Avoids : N -> XL -> MSt -> Prop := fun (v : N) => xlRec (fun (l : XL) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (i : XInsn) (is : XL) (r : MSt -> Prop) (s : MSt) => Data i -> And (Away i s v) (r (scS (xstep i s))))
+
+theorem urun_keep (v : N) : forall (is : XL) (s : MSt), Avoids v is s -> Keeps (urun is s) s v :=
+  xlInd (fun (is : XL) => forall (s : MSt), Avoids v is s -> Keeps (urun is s) s v)
+    (fun (s : MSt) (h : Truth) =>
+      @and_intro (forall (q : N), Eq ON (tlb s q v) (tlb s q v)) (Eq N (cr3 s) (cr3 s)) (fun (q : N) => eq_refl (tlb s q v)) (eq_refl (cr3 s)))
+    (fun (i : XInsn) (is : XL) (ih : forall (s : MSt), Avoids v is s -> Keeps (urun is s) s v) (s : MSt)
+        (h : Data i -> And (Away i s v) (Avoids v is (scS (xstep i s)))) =>
+      let s1 := scS (xstep i s);
+      bit_cases (tk_dataB i) (Keeps (pick MSt (tk_dataB i) (urun is s1) s) s v)
+        (fun (hy : Same (tk_dataB i) yes) =>
+          have d : Data i := tk_data_of i hy;
+          have hp : And (Away i s v) (Avoids v is s1) := h d;
+          have k : Keeps (urun is s1) s1 v := ih s1 (@and_right (Away i s v) (Avoids v is s1) hp);
+          @eq_symm Bit (tk_dataB i) yes hy (fun (z : Bit) => Keeps (pick MSt z (urun is s1) s) s v)
+            (@and_intro (forall (q : N), Eq ON (tlb (urun is s1) q v) (tlb s q v)) (Eq N (cr3 (urun is s1)) (cr3 s))
+              (fun (q : N) => @eq_trans ON (tlb (urun is s1) q v) (tlb s1 q v) (tlb s q v)
+                (@and_left (forall (q2 : N), Eq ON (tlb (urun is s1) q2 v) (tlb s1 q2 v)) (Eq N (cr3 (urun is s1)) (cr3 s1)) k q)
+                (step_keep i d s q v (@and_left (Away i s v) (Avoids v is s1) hp)))
+              (@eq_trans N (cr3 (urun is s1)) (cr3 s1) (cr3 s)
+                (@and_right (forall (q2 : N), Eq ON (tlb (urun is s1) q2 v) (tlb s1 q2 v)) (Eq N (cr3 (urun is s1)) (cr3 s1)) k)
+                (step_cr3 i d s))))
+        (fun (hn : Same (tk_dataB i) no) =>
+          @eq_symm Bit (tk_dataB i) no hn (fun (z : Bit) => Keeps (pick MSt z (urun is s1) s) s v)
+            (@and_intro (forall (q : N), Eq ON (tlb s q v) (tlb s q v)) (Eq N (cr3 s) (cr3 s)) (fun (q : N) => eq_refl (tlb s q v)) (eq_refl (cr3 s)))))
+
+# ---- user_sup_any ----------------------------------------------------------
+theorem tk_allowed_no (s : MSt) (iu : Holds (isUser s)) (wr w : Bit) (pk : N) : Same (allowed s wr w no pk) no :=
+  tk_and_no (orB (notB wr) w)
+    (andB (orB (notB (isUser s)) no) (andB (notB (andB (smap s) (andB (notB (isUser s)) (andB no (notB (ac s))))))
+      (orB (notB no) (andB (notB (bitAt (twice (val pk)) (pkru s))) (orB (notB wr) (notB (bitAt (succ (twice (val pk))) (pkru s))))))))
+    (@eq_symm Bit (isUser s) yes iu (fun (z : Bit) => Same (andB (orB (notB z) no) (andB (notB (andB (smap s) (andB (notB (isUser s)) (andB no (notB (ac s))))))
+      (orB (notB no) (andB (notB (bitAt (twice (val pk)) (pkru s))) (orB (notB wr) (notB (bitAt (succ (twice (val pk))) (pkru s)))))))) no)
+      (eq_refl no))
+theorem tk_allowed_u (s : MSt) (iu : Holds (isUser s)) (wr w u : Bit) (pk : N) (hu : Same u no) : Same (allowed s wr w u pk) no :=
+  @eq_symm Bit u no hu (fun (z : Bit) => Same (allowed s wr w z pk) no) (tk_allowed_no s iu wr w pk)
+
+def WalkU : MSt -> N -> Prop := fun (s : MSt) (va : N) =>
+  forall (L : Leaf) (c : Nat) (m : Mem), Eq WR (walkFrom s va) (mkWR (lsome L) c m) -> Eq Bit (lu L) no
+def CacheU : MSt -> N -> Prop := fun (s : MSt) (va : N) =>
+  forall (f : N), Eq ON (look (tlb s) (pcid s) (vpn va)) (osn f) -> Eq Bit (uBit f) no
+def MissF : MSt -> N -> Bit -> WR -> Prop := fun (s : MSt) (va : N) (wr : Bit) (r : WR) =>
+  Eq WR (walkFrom s va) r -> Eq ON (xpa (wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : Mem) =>
+    olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) r)) onn
+
+theorem tk_miss_fault (s : MSt) (va : N) (wr : Bit) (iu : Holds (isUser s)) (hw : WalkU s va) : Eq ON (xpa (xmiss s va wr)) onn :=
+  wrInd (MissF s va wr)
+    (fun (o : OL) (c : Nat) (m : Mem) =>
+      olInd (fun (o : OL) => MissF s va wr (mkWR o c m))
+        (fun (e : Eq WR (walkFrom s va) (mkWR lnone c m)) => eq_refl onn)
+        (fun (L : Leaf) (e : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) =>
+          @eq_symm Bit (allowed s wr (lw L) (lu L) (lpk L)) no (tk_allowed_u s iu wr (lw L) (lu L) (lpk L) (hw L c m e))
+            (fun (z : Bit) => Eq ON (xpa (pick XR z (tk_X s va wr c m L) (mkXR onn (tlb s) c m))) onn) (eq_refl onn))
+        o)
+    (walkFrom s va) (eq_refl (walkFrom s va))
+
+def HitF : MSt -> N -> Bit -> ON -> Prop := fun (s : MSt) (va : N) (wr : Bit) (o : ON) =>
+  (forall (f : N), Eq ON o (osn f) -> Eq Bit (uBit f) no) ->
+    Eq ON (xpa (pick XR (onRec (fun (x : ON) => Bit) no (fun (x : N) => orB (notB wr) (dBit x)) o) (xlateHit s va wr (ogetD o nz)) (xmiss s va wr))) onn
+
+theorem tk_hit_fault (s : MSt) (va : N) (wr : Bit) (iu : Holds (isUser s)) (hw : WalkU s va) : forall (o : ON), HitF s va wr o :=
+  onInd (HitF s va wr)
+    (fun (h : forall (f : N), Eq ON onn (osn f) -> Eq Bit (uBit f) no) => tk_miss_fault s va wr iu hw)
+    (fun (f : N) (h : forall (g : N), Eq ON (osn f) (osn g) -> Eq Bit (uBit g) no) =>
+      tk_pick_xr (orB (notB wr) (dBit f)) (xlateHit s va wr f) (xmiss s va wr) (fun (r : XR) => Eq ON (xpa r) onn)
+        (@eq_symm Bit (allowed s wr (wBit f) (uBit f) (pkOf f)) no (tk_allowed_u s iu wr (wBit f) (uBit f) (pkOf f) (h f (eq_refl (osn f))))
+          (fun (z : Bit) => Eq ON (pick ON z (osn (nadd (fr f) (modP u12 va))) onn) onn) (eq_refl onn))
+        (tk_miss_fault s va wr iu hw))
+
+theorem tk_kbase_no (va : N) (hk : Lt (val va) (val KBASE)) : Same (xle KBASE va) no :=
+  bit_cases (leb (val KBASE) (val va)) (Same (xle KBASE va) no)
+    (fun (hy : Same (leb (val KBASE) (val va)) yes) => not_lt_le (val va) (val KBASE) hk hy (Same (xle KBASE va) no))
+    (fun (hn : Same (leb (val KBASE) (val va)) no) => @eq_trans Bit (xle KBASE va) (leb (val KBASE) (val va)) no (xle_val KBASE va) hn)
+
+# A CPL-3 access below KBASE to a page whose cached entry and walked leaf both
+# have U clear faults, whether it hits or misses.
+theorem user_sup_any (s : MSt) (va : N) (wr : Bit) (hk : Lt (val va) (val KBASE)) (hu : NEq (cpl s) n3)
+    (hc : CacheU s va) (hw : WalkU s va) : Eq ON (xpa (xlate s va wr)) onn :=
+  @eq_symm Bit (xle KBASE va) no (tk_kbase_no va hk)
+    (fun (z : Bit) => Eq ON (xpa (pick XR z (tk_X0 s va) (pick XR (hitOk s va wr) (tk_H s va wr) (xmiss s va wr)))) onn)
+    (tk_hit_fault s va wr (neq_complete (cpl s) n3 hu) hw (look (tlb s) (pcid s) (vpn va)) hc)
+
+# Concrete instances: a store translates its address register; a privileged
+# first instruction stops the user run at once.
+theorem ex_addr (s : MSt) : Eq ON (tk_addr (ist (ofU one) (ofU two)) s) (osn (mreg s (ofU one))) := eq_refl (osn (mreg s (ofU one)))
+theorem ex_urun (s : MSt) : Eq MSt (urun (xcons (imovCr3 nz) (xcons (ild nz nz) xnil)) s) s := eq_refl s
