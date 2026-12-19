@@ -238,6 +238,11 @@ GATES = [
      'three seven no) three := eq_refl three',
      'three seven no) seven := eq_refl seven',
      'tuo_ex_bit_no'),
+    ('SysVDisp8',
+     ['svN', 'svAt', 'svCons', 'svStep', 'svDecodeF', 'svDecode', 'svBytes', 'svExpected', 'sv_decoded'],
+     # The rsi load is claimed to use offset 7 instead of 8.
+     'svP six eight', 'svP six seven',
+     'sv_decoded'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
