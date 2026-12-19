@@ -1,0 +1,343 @@
+import NatCompiler
+
+# Port of FormLang/Sys/Exec.lean on native Nat: a fuel-bounded interpreter for
+# `Stmt` with exact cost (`exec`, `exec_sound`), straight-line code whose cost
+# is a closed function of the code (`straight_eval`, `straight_cost`), the
+# exact loop rule (`while_exact`) and Hoare triples with exact cost.
+# Lean's `Option (MSt x Cost Res)` is `ORes`. Interpreter soundness is proved
+# through `Lift Q o` ("if `o` is a result then `Q` holds of it"), which needs no
+# inversion of `bind`/`map`.
+
+# ---------------------------------------------------------------------------
+# `n` copies of a cost vector.
+def nsm : Nat -> Cost -> Cost := fun (n : Nat) (c : Cost) => natRec (fun (k : Nat) => Cost) c0 (fun (k : Nat) (r : Cost) => cadd c r) n
+
+theorem nat_succ_mul (n : Nat) : forall (x : Nat), Eq Nat (mul (succ n) x) (add (mul n x) x) :=
+  natInd (fun (x : Nat) => Eq Nat (mul (succ n) x) (add (mul n x) x)) (eq_refl zero)
+    (fun (x : Nat) (ih : Eq Nat (mul (succ n) x) (add (mul n x) x)) =>
+      @eq_congr Nat Nat (add (mul (succ n) x) n) (add (add (mul n x) n) x) succ
+        (@eq_trans Nat (add (mul (succ n) x) n) (add (add (mul n x) x) n) (add (add (mul n x) n) x)
+          (@eq_congr Nat Nat (mul (succ n) x) (add (mul n x) x) (fun (z : Nat) => add z n) ih)
+          (@eq_trans Nat (add (add (mul n x) x) n) (add (mul n x) (add x n)) (add (add (mul n x) n) x)
+            (nat_add_assoc (mul n x) x n)
+            (@eq_trans Nat (add (mul n x) (add x n)) (add (mul n x) (add n x)) (add (add (mul n x) n) x)
+              (@eq_congr Nat Nat (add x n) (add n x) (fun (z : Nat) => add (mul n x) z) (nat_add_comm x n))
+              (@eq_symm Nat (add (add (mul n x) n) x) (add (mul n x) (add n x)) (nat_add_assoc (mul n x) n x))))))
+
+theorem nat_zero_mul : forall (x : Nat), Eq Nat (mul zero x) zero :=
+  natInd (fun (x : Nat) => Eq Nat (mul zero x) zero) (eq_refl zero) (fun (x : Nat) (ih : Eq Nat (mul zero x) zero) => ih)
+
+# Generic `nsm_get`: for any additive count projection `p`, `p (nsm n c) = n * p c`.
+theorem nsm_proj (p : Cost -> Nat) (h0 : Eq Nat (p c0) zero) (hadd : forall (a b : Cost), Eq Nat (p (cadd a b)) (add (p a) (p b))) (c : Cost) :
+    forall (n : Nat), Eq Nat (p (nsm n c)) (mul n (p c)) :=
+  natInd (fun (n : Nat) => Eq Nat (p (nsm n c)) (mul n (p c)))
+    (@eq_trans Nat (p c0) zero (mul zero (p c)) h0 (@eq_symm Nat (mul zero (p c)) zero (nat_zero_mul (p c))))
+    (fun (n : Nat) (ih : Eq Nat (p (nsm n c)) (mul n (p c))) =>
+      @eq_trans Nat (p (cadd c (nsm n c))) (add (p c) (p (nsm n c))) (mul (succ n) (p c)) (hadd c (nsm n c))
+        (@eq_trans Nat (add (p c) (p (nsm n c))) (add (p c) (mul n (p c))) (mul (succ n) (p c))
+          (@eq_congr Nat Nat (p (nsm n c)) (mul n (p c)) (fun (z : Nat) => add (p c) z) ih)
+          (@eq_trans Nat (add (p c) (mul n (p c))) (add (mul n (p c)) (p c)) (mul (succ n) (p c))
+            (nat_add_comm (p c) (mul n (p c)))
+            (@eq_symm Nat (mul (succ n) (p c)) (add (mul n (p c)) (p c)) (nat_succ_mul n (p c))))))
+
+# nsm_get, one theorem per resource.
+theorem nsm_get_instr (n : Nat) (c : Cost) : Eq Nat (cInstr (nsm n c)) (mul n (cInstr c)) :=
+  nsm_proj cInstr (eq_refl zero) (fun (a b : Cost) => eq_refl (add (cInstr a) (cInstr b))) c n
+theorem nsm_get_load (n : Nat) (c : Cost) : Eq Nat (cLoad (nsm n c)) (mul n (cLoad c)) :=
+  nsm_proj cLoad (eq_refl zero) (fun (a b : Cost) => eq_refl (add (cLoad a) (cLoad b))) c n
+theorem nsm_get_store (n : Nat) (c : Cost) : Eq Nat (cStore (nsm n c)) (mul n (cStore c)) :=
+  nsm_proj cStore (eq_refl zero) (fun (a b : Cost) => eq_refl (add (cStore a) (cStore b))) c n
+theorem nsm_get_branch (n : Nat) (c : Cost) : Eq Nat (cBranch (nsm n c)) (mul n (cBranch c)) :=
+  nsm_proj cBranch (eq_refl zero) (fun (a b : Cost) => eq_refl (add (cBranch a) (cBranch b))) c n
+theorem nsm_get_flush (n : Nat) (c : Cost) : Eq Nat (cFlush (nsm n c)) (mul n (cFlush c)) :=
+  nsm_proj cFlush (eq_refl zero) (fun (a b : Cost) => eq_refl (add (cFlush a) (cFlush b))) c n
+
+# The empty statement.
+def sskip : Stmt := sasm inil
+theorem eval_skip (st : MSt) : Eval sskip st st c0 := @eval_asm inil st st c0 (steps_refl inil (ofNat zero) st)
+
+# ---------------------------------------------------------------------------
+# Interpreter results.
+def ORes : Type := %type
+def xnone : ORes := %ctor
+def xsome : MSt -> Cost -> ORes := %ctor
+def oresRec : forall (C : ORes -> Type), C xnone -> (forall (s : MSt) (c : Cost), C (xsome s c)) -> forall (o : ORes), C o := %rec
+def oresInd : forall (C : ORes -> Prop), C xnone -> (forall (s : MSt) (c : Cost), C (xsome s c)) -> forall (o : ORes), C o := %rec
+
+def obind : ORes -> (MSt -> Cost -> ORes) -> ORes := fun (o : ORes) (k : MSt -> Cost -> ORes) =>
+  oresRec (fun (x : ORes) => ORes) xnone k o
+def omapC : (Cost -> Cost) -> ORes -> ORes := fun (g : Cost -> Cost) (o : ORes) =>
+  oresRec (fun (x : ORes) => ORes) xnone (fun (s : MSt) (c : Cost) => xsome s (g c)) o
+
+# `Lift Q o`: if `o` is a result then `Q` holds of it.
+def Lift : (MSt -> Cost -> Prop) -> ORes -> Prop := fun (Q : MSt -> Cost -> Prop) (o : ORes) =>
+  oresRec (fun (x : ORes) => Prop) Truth Q o
+
+theorem lift_bind (P Q : MSt -> Cost -> Prop) (k : MSt -> Cost -> ORes) (hk : forall (a : MSt) (c : Cost), P a c -> Lift Q (k a c)) :
+    forall (o : ORes), Lift P o -> Lift Q (obind o k) :=
+  oresInd (fun (o : ORes) => Lift P o -> Lift Q (obind o k)) (fun (h : Truth) => truth) hk
+theorem lift_map (P Q : MSt -> Cost -> Prop) (g : Cost -> Cost) (hg : forall (a : MSt) (c : Cost), P a c -> Q a (g c)) :
+    forall (o : ORes), Lift P o -> Lift Q (omapC g o) :=
+  oresInd (fun (o : ORes) => Lift P o -> Lift Q (omapC g o)) (fun (h : Truth) => truth) hg
+
+# Branching on `x = 0`, as the interpreter does.
+theorem pick_lift (Q : MSt -> Cost -> Prop) (A B : ORes) : forall (x : Nat),
+    (Eq Nat x zero -> Lift Q A) -> (Not (Eq Nat x zero) -> Lift Q B) -> Lift Q (pick ORes (beq x zero) A B) :=
+  natInd (fun (x : Nat) => (Eq Nat x zero -> Lift Q A) -> (Not (Eq Nat x zero) -> Lift Q B) -> Lift Q (pick ORes (beq x zero) A B))
+    (fun (ha : Eq Nat zero zero -> Lift Q A) (hb : Not (Eq Nat zero zero) -> Lift Q B) => ha (eq_refl zero))
+    (fun (n : Nat) (ih : (Eq Nat n zero -> Lift Q A) -> (Not (Eq Nat n zero) -> Lift Q B) -> Lift Q (pick ORes (beq n zero) A B))
+      (ha : Eq Nat (succ n) zero -> Lift Q A) (hb : Not (Eq Nat (succ n) zero) -> Lift Q B) => hb (nat_succ_ne_zero n))
+
+theorem zero_or_nz : forall (x : Nat), Or (Eq Nat x zero) (Not (Eq Nat x zero)) :=
+  natInd (fun (x : Nat) => Or (Eq Nat x zero) (Not (Eq Nat x zero))) (@or_inl (Eq Nat zero zero) (Not (Eq Nat zero zero)) (eq_refl zero))
+    (fun (n : Nat) (ih : Or (Eq Nat n zero) (Not (Eq Nat n zero))) => @or_inr (Eq Nat (succ n) zero) (Not (Eq Nat (succ n) zero)) (nat_succ_ne_zero n))
+
+# ---------------------------------------------------------------------------
+# Fuel-bounded interpreter. Each recursive call consumes one unit of fuel.
+def execStep : (Stmt -> MSt -> ORes) -> Stmt -> MSt -> ORes := fun (E : Stmt -> MSt -> ORes) =>
+  stmtRec (fun (x : Stmt) => MSt -> ORes)
+    (fun (b : Basic) (st : MSt) => xsome (execB b st) (bcost b))
+    (fun (s t : Stmt) (rs rt : MSt -> ORes) (st : MSt) => obind (E s st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => cadd c1 c2) (E t st1)))
+    (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> ORes) (st : MSt) =>
+      pick ORes (beq (sregs st r) zero) (omapC (fun (c : Cost) => cadd brC c) (E s st)) (omapC (fun (c : Cost) => cadd (cadd brC c) brC) (E t st)))
+    (fun (r : Nat) (s : Stmt) (rs : MSt -> ORes) (st : MSt) =>
+      pick ORes (beq (sregs st r) zero) (xsome st brC)
+        (obind (E s st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => cadd (cadd (cadd brC c1) brC) c2) (E (swhile r s) st1))))
+    (fun (D : IList) (st : MSt) => ilistRec (fun (l : IList) => ORes) (xsome st c0) (fun (x : Instr) (t : IList) (o : ORes) => xnone) D)
+def exec : Nat -> Stmt -> MSt -> ORes := natRec (fun (f : Nat) => Stmt -> MSt -> ORes)
+  (fun (s : Stmt) (st : MSt) => xnone) (fun (f : Nat) (E : Stmt -> MSt -> ORes) => execStep E)
+
+def ExecOk : Nat -> Prop := fun (f : Nat) => forall (s : Stmt) (st : MSt), Lift (Eval s st) (exec f s st)
+
+theorem exec_ok_succ (f : Nat) (ih : ExecOk f) : ExecOk (succ f) :=
+  stmtInd (fun (s : Stmt) => forall (st : MSt), Lift (Eval s st) (exec (succ f) s st))
+    (fun (b : Basic) (st : MSt) => eval_basic b st)
+    (fun (s t : Stmt) (hs : forall (st : MSt), Lift (Eval s st) (exec (succ f) s st)) (ht : forall (st : MSt), Lift (Eval t st) (exec (succ f) t st)) (st : MSt) =>
+      lift_bind (Eval s st) (Eval (sseq s t) st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => cadd c1 c2) (exec f t st1))
+        (fun (st1 : MSt) (c1 : Cost) (h1 : Eval s st st1 c1) =>
+          lift_map (Eval t st1) (Eval (sseq s t) st) (fun (c2 : Cost) => cadd c1 c2)
+            (fun (st2 : MSt) (c2 : Cost) (h2 : Eval t st1 st2 c2) => @eval_seq s t st st1 st2 c1 c2 h1 h2) (exec f t st1) (ih t st1))
+        (exec f s st) (ih s st))
+    (fun (r : Nat) (s t : Stmt) (hs : forall (st : MSt), Lift (Eval s st) (exec (succ f) s st)) (ht : forall (st : MSt), Lift (Eval t st) (exec (succ f) t st)) (st : MSt) =>
+      pick_lift (Eval (sifz r s t) st) (omapC (fun (c : Cost) => cadd brC c) (exec f s st)) (omapC (fun (c : Cost) => cadd (cadd brC c) brC) (exec f t st)) (sregs st r)
+        (fun (hz : Eq Nat (sregs st r) zero) => lift_map (Eval s st) (Eval (sifz r s t) st) (fun (c : Cost) => cadd brC c)
+          (fun (st2 : MSt) (c : Cost) (h : Eval s st st2 c) => @eval_ifz_z r s t st st2 c hz h) (exec f s st) (ih s st))
+        (fun (hz : Not (Eq Nat (sregs st r) zero)) => lift_map (Eval t st) (Eval (sifz r s t) st) (fun (c : Cost) => cadd (cadd brC c) brC)
+          (fun (st2 : MSt) (c : Cost) (h : Eval t st st2 c) => @eval_ifz_nz r s t st st2 c hz h) (exec f t st) (ih t st)))
+    (fun (r : Nat) (s : Stmt) (hs : forall (st : MSt), Lift (Eval s st) (exec (succ f) s st)) (st : MSt) =>
+      pick_lift (Eval (swhile r s) st) (xsome st brC)
+        (obind (exec f s st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => cadd (cadd (cadd brC c1) brC) c2) (exec f (swhile r s) st1))) (sregs st r)
+        (fun (hz : Eq Nat (sregs st r) zero) => @eval_w_z r s st hz)
+        (fun (hz : Not (Eq Nat (sregs st r) zero)) =>
+          lift_bind (Eval s st) (Eval (swhile r s) st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => cadd (cadd (cadd brC c1) brC) c2) (exec f (swhile r s) st1))
+            (fun (st1 : MSt) (c1 : Cost) (h1 : Eval s st st1 c1) =>
+              lift_map (Eval (swhile r s) st1) (Eval (swhile r s) st) (fun (c2 : Cost) => cadd (cadd (cadd brC c1) brC) c2)
+                (fun (st2 : MSt) (c2 : Cost) (h2 : Eval (swhile r s) st1 st2 c2) => @eval_w_nz r s st st1 st2 c1 c2 hz h1 h2)
+                (exec f (swhile r s) st1) (ih (swhile r s) st1))
+            (exec f s st) (ih s st)))
+    (fun (D : IList) (st : MSt) =>
+      ilistInd (fun (l : IList) => Lift (Eval (sasm l) st) (ilistRec (fun (l2 : IList) => ORes) (xsome st c0) (fun (x : Instr) (t : IList) (o : ORes) => xnone) l))
+        (eval_skip st) (fun (x : Instr) (t : IList) (h : Lift (Eval (sasm t) st) (ilistRec (fun (l2 : IList) => ORes) (xsome st c0) (fun (x2 : Instr) (t2 : IList) (o : ORes) => xnone) t)) => truth) D)
+
+theorem exec_ok : forall (f : Nat), ExecOk f :=
+  natInd ExecOk (fun (s : Stmt) (st : MSt) => truth) exec_ok_succ
+
+# **Interpreter soundness**: every interpreter result is a source derivation,
+# hence (via `compile_correct`) the exact ISA behaviour and cost.
+theorem exec_sound : forall (f : Nat) (s : Stmt) (st st2 : MSt) (c : Cost), Eq ORes (exec f s st) (xsome st2 c) -> Eval s st st2 c :=
+  fun (f : Nat) (s : Stmt) (st st2 : MSt) (c : Cost) (h : Eq ORes (exec f s st) (xsome st2 c)) =>
+    @eq_subst ORes (exec f s st) (xsome st2 c) (Lift (Eval s st)) h (exec_ok f s st)
+
+# ---------------------------------------------------------------------------
+# Straight-line code: cost is a closed function of the code.
+def nilB : IList -> Bit := ilistRec (fun (l : IList) => Bit) yes (fun (x : Instr) (t : IList) (r : Bit) => no)
+def Straight : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit)
+  (fun (b : Basic) => yes) (fun (s t : Stmt) (a b : Bit) => andB a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => no) (fun (r : Nat) (s : Stmt) (a : Bit) => no) nilB
+def srun : Stmt -> MSt -> MSt := stmtRec (fun (s : Stmt) => MSt -> MSt)
+  (fun (b : Basic) (st : MSt) => execB b st) (fun (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => rt (rs st))
+  (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => st) (fun (r : Nat) (s : Stmt) (rs : MSt -> MSt) (st : MSt) => st)
+  (fun (D : IList) (st : MSt) => st)
+def scost : Stmt -> Cost := stmtRec (fun (s : Stmt) => Cost)
+  (fun (b : Basic) => bcost b) (fun (s t : Stmt) (a b : Cost) => cadd a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Cost) => c0) (fun (r : Nat) (s : Stmt) (a : Cost) => c0) (fun (D : IList) => c0)
+
+theorem no_yes_false {X : Prop} (h : Eq Bit no yes) : X := yes_ne_no (@eq_symm Bit no yes h) X
+theorem andB_left : forall (a b : Bit), Eq Bit (andB a b) yes -> Eq Bit a yes :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Eq Bit (andB a b) yes -> Eq Bit a yes)
+    (fun (b : Bit) (h : Eq Bit b yes) => eq_refl yes) (fun (b : Bit) (h : Eq Bit no yes) => h)
+theorem andB_right : forall (a b : Bit), Eq Bit (andB a b) yes -> Eq Bit b yes :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Eq Bit (andB a b) yes -> Eq Bit b yes)
+    (fun (b : Bit) (h : Eq Bit b yes) => h) (fun (b : Bit) (h : Eq Bit no yes) => @no_yes_false (Eq Bit b yes) h)
+
+def StraightOk : Stmt -> Prop := fun (s : Stmt) => Eq Bit (Straight s) yes -> forall (st : MSt), Eval s st (srun s st) (scost s)
+theorem straight_eval : forall (s : Stmt), Eq Bit (Straight s) yes -> forall (st : MSt), Eval s st (srun s st) (scost s) :=
+  stmtInd StraightOk
+    (fun (b : Basic) (h : Eq Bit yes yes) (st : MSt) => eval_basic b st)
+    (fun (s t : Stmt) (hs : StraightOk s) (ht : StraightOk t) (h : Eq Bit (andB (Straight s) (Straight t)) yes) (st : MSt) =>
+      @eval_seq s t st (srun s st) (srun t (srun s st)) (scost s) (scost t)
+        (hs (andB_left (Straight s) (Straight t) h) st) (ht (andB_right (Straight s) (Straight t) h) (srun s st)))
+    (fun (r : Nat) (s t : Stmt) (hs : StraightOk s) (ht : StraightOk t) (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (sifz r s t) st st c0) h)
+    (fun (r : Nat) (s : Stmt) (hs : StraightOk s) (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (swhile r s) st st c0) h)
+    (ilistInd (fun (D : IList) => StraightOk (sasm D))
+      (fun (h : Eq Bit yes yes) (st : MSt) => eval_skip st)
+      (fun (x : Instr) (t : IList) (ih : StraightOk (sasm t)) (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (sasm (icons x t)) st st c0) h))
+
+# Exact cost of straight-line code, for every state.
+theorem straight_cost {s : Stmt} {st st2 : MSt} {c : Cost} (hs : Eq Bit (Straight s) yes) (h : Eval s st st2 c) :
+    And (Eq Cost c (scost s)) (Eq MSt st2 (srun s st)) :=
+  @eval_det s st st2 (srun s st) c (scost s) h (straight_eval s hs st) (And (Eq Cost c (scost s)) (Eq MSt st2 (srun s st)))
+    (fun (h1 : Eq MSt st2 (srun s st)) (h2 : Eq Cost c (scost s)) => @and_intro (Eq Cost c (scost s)) (Eq MSt st2 (srun s st)) h2 h1)
+
+# ---------------------------------------------------------------------------
+# **Exact loop rule.** `I k st`: the loop has exactly `k` iterations left.
+def WhileOk : Nat -> Stmt -> Cost -> (Nat -> MSt -> Prop) -> Nat -> Prop := fun (r : Nat) (body : Stmt) (c : Cost) (I : Nat -> MSt -> Prop) (n : Nat) =>
+  forall (st : MSt), I n st -> Ex MSt (fun (st2 : MSt) => And (Eval (swhile r body) st st2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st2))
+
+theorem while_exact {r : Nat} {body : Stmt} {c : Cost} (I : Nat -> MSt -> Prop)
+    (h0 : forall (st : MSt), I zero st -> Eq Nat (sregs st r) zero)
+    (hs : forall (k : Nat) (st : MSt), I (succ k) st -> And (Not (Eq Nat (sregs st r) zero)) (Ex MSt (fun (st2 : MSt) => And (Eval body st st2 c) (I k st2)))) :
+    forall (n : Nat) (st : MSt), I n st -> Ex MSt (fun (st2 : MSt) => And (Eval (swhile r body) st st2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st2)) :=
+  natInd (WhileOk r body c I)
+    (fun (st : MSt) (h : I zero st) =>
+      @ex_intro MSt (fun (st2 : MSt) => And (Eval (swhile r body) st st2 (cadd c0 brC)) (I zero st2)) st
+        (@and_intro (Eval (swhile r body) st st (cadd c0 brC)) (I zero st)
+          (@eq_subst Cost brC (cadd c0 brC) (fun (z : Cost) => Eval (swhile r body) st st z) (@eq_symm Cost (cadd c0 brC) brC (cost_zero_add brC))
+            (@eval_w_z r body st (h0 st h)))
+          h))
+    (fun (n : Nat) (ih : WhileOk r body c I n) (st : MSt) (h : I (succ n) st) =>
+      hs n st h (Ex MSt (fun (st2 : MSt) => And (Eval (swhile r body) st st2 (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)) (I zero st2)))
+        (fun (hnz : Not (Eq Nat (sregs st r) zero)) (he : Ex MSt (fun (st2 : MSt) => And (Eval body st st2 c) (I n st2))) =>
+          he (Ex MSt (fun (st2 : MSt) => And (Eval (swhile r body) st st2 (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)) (I zero st2)))
+            (fun (st1 : MSt) (hp : And (Eval body st st1 c) (I n st1)) =>
+              hp (Ex MSt (fun (st2 : MSt) => And (Eval (swhile r body) st st2 (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)) (I zero st2)))
+                (fun (hb : Eval body st st1 c) (h1 : I n st1) =>
+                  ih st1 h1 (Ex MSt (fun (st2 : MSt) => And (Eval (swhile r body) st st2 (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)) (I zero st2)))
+                    (fun (st2 : MSt) (hq : And (Eval (swhile r body) st1 st2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st2)) =>
+                      hq (Ex MSt (fun (st3 : MSt) => And (Eval (swhile r body) st st3 (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)) (I zero st3)))
+                        (fun (hw : Eval (swhile r body) st1 st2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (h2 : I zero st2) =>
+                          @ex_intro MSt (fun (st3 : MSt) => And (Eval (swhile r body) st st3 (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)) (I zero st3)) st2
+                            (@and_intro (Eval (swhile r body) st st2 (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)) (I zero st2)
+                              (@eq_subst Cost (cadd (cadd (cadd brC c) brC) (cadd (nsm n (cadd (cadd brC c) brC)) brC))
+                                (cadd (nsm (succ n) (cadd (cadd brC c) brC)) brC)
+                                (fun (z : Cost) => Eval (swhile r body) st st2 z)
+                                (@eq_symm Cost (cadd (cadd (cadd (cadd brC c) brC) (nsm n (cadd (cadd brC c) brC))) brC)
+                                  (cadd (cadd (cadd brC c) brC) (cadd (nsm n (cadd (cadd brC c) brC)) brC))
+                                  (cost_add_assoc (cadd (cadd brC c) brC) (nsm n (cadd (cadd brC c) brC)) brC))
+                                (@eval_w_nz r body st st1 st2 c (cadd (nsm n (cadd (cadd brC c) brC)) brC) hnz hb hw))
+                              h2)))))))
+
+# ---------------------------------------------------------------------------
+# Hoare triples with exact cost (total correctness).
+def Triple : (MSt -> Prop) -> Stmt -> (MSt -> Cost -> Prop) -> Prop := fun (P : MSt -> Prop) (s : Stmt) (Q : MSt -> Cost -> Prop) =>
+  forall (st : MSt), P st -> Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval s st st2 c) (Q st2 c)))
+
+theorem triple_intro {s : Stmt} {st : MSt} (Q : MSt -> Cost -> Prop) (st2 : MSt) (c : Cost) (e : Eval s st st2 c) (q : Q st2 c) :
+    Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval s st st3 c2) (Q st3 c2))) :=
+  @ex_intro MSt (fun (st3 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval s st st3 c2) (Q st3 c2))) st2
+    (@ex_intro Cost (fun (c2 : Cost) => And (Eval s st st2 c2) (Q st2 c2)) c (@and_intro (Eval s st st2 c) (Q st2 c) e q))
+
+# Elimination of a triple's result.
+theorem triple_elim {s : Stmt} {st : MSt} {Q : MSt -> Cost -> Prop} {R : Prop}
+    (h : Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval s st st2 c) (Q st2 c))))
+    (k : forall (st2 : MSt) (c : Cost), Eval s st st2 c -> Q st2 c -> R) : R :=
+  h R (fun (st2 : MSt) (h2 : Ex Cost (fun (c : Cost) => And (Eval s st st2 c) (Q st2 c))) =>
+    h2 R (fun (c : Cost) (h3 : And (Eval s st st2 c) (Q st2 c)) => h3 R (k st2 c)))
+
+theorem triple_basic (b : Basic) (Q : MSt -> Cost -> Prop) : Triple (fun (st : MSt) => Q (execB b st) (bcost b)) (sbasic b) Q :=
+  fun (st : MSt) (h : Q (execB b st) (bcost b)) => @triple_intro (sbasic b) st Q (execB b st) (bcost b) (eval_basic b st) h
+
+theorem triple_seq {P : MSt -> Prop} {s t : Stmt} {R : MSt -> Cost -> Prop} {Q : MSt -> Cost -> Prop}
+    (hs : Triple P s R) (ht : forall (c1 : Cost), Triple (fun (st : MSt) => R st c1) t (fun (st : MSt) (c2 : Cost) => Q st (cadd c1 c2))) :
+    Triple P (sseq s t) Q :=
+  fun (st : MSt) (h : P st) =>
+    @triple_elim s st R (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (sseq s t) st st3 c) (Q st3 c)))) (hs st h)
+      (fun (st1 : MSt) (c1 : Cost) (e1 : Eval s st st1 c1) (r1 : R st1 c1) =>
+        @triple_elim t st1 (fun (st : MSt) (c2 : Cost) => Q st (cadd c1 c2)) (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (sseq s t) st st3 c) (Q st3 c))))
+          (ht c1 st1 r1)
+          (fun (st2 : MSt) (c2 : Cost) (e2 : Eval t st1 st2 c2) (q : Q st2 (cadd c1 c2)) =>
+            @triple_intro (sseq s t) st Q st2 (cadd c1 c2) (@eval_seq s t st st1 st2 c1 c2 e1 e2) q))
+
+theorem triple_ifz {P : MSt -> Prop} {r : Nat} {s t : Stmt} {Q : MSt -> Cost -> Prop}
+    (hs : Triple (fun (st : MSt) => And (P st) (Eq Nat (sregs st r) zero)) s (fun (st : MSt) (c : Cost) => Q st (cadd brC c)))
+    (ht : Triple (fun (st : MSt) => And (P st) (Not (Eq Nat (sregs st r) zero))) t (fun (st : MSt) (c : Cost) => Q st (cadd (cadd brC c) brC))) :
+    Triple P (sifz r s t) Q :=
+  fun (st : MSt) (h : P st) =>
+    zero_or_nz (sregs st r) (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (sifz r s t) st st3 c) (Q st3 c))))
+      (fun (hr : Eq Nat (sregs st r) zero) =>
+        @triple_elim s st (fun (st : MSt) (c : Cost) => Q st (cadd brC c)) (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (sifz r s t) st st3 c) (Q st3 c))))
+          (hs st (@and_intro (P st) (Eq Nat (sregs st r) zero) h hr))
+          (fun (st2 : MSt) (c : Cost) (e : Eval s st st2 c) (q : Q st2 (cadd brC c)) =>
+            @triple_intro (sifz r s t) st Q st2 (cadd brC c) (@eval_ifz_z r s t st st2 c hr e) q))
+      (fun (hr : Not (Eq Nat (sregs st r) zero)) =>
+        @triple_elim t st (fun (st : MSt) (c : Cost) => Q st (cadd (cadd brC c) brC)) (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (sifz r s t) st st3 c) (Q st3 c))))
+          (ht st (@and_intro (P st) (Not (Eq Nat (sregs st r) zero)) h hr))
+          (fun (st2 : MSt) (c : Cost) (e : Eval t st st2 c) (q : Q st2 (cadd (cadd brC c) brC)) =>
+            @triple_intro (sifz r s t) st Q st2 (cadd (cadd brC c) brC) (@eval_ifz_nz r s t st st2 c hr e) q))
+
+theorem triple_conseq {P P2 : MSt -> Prop} {s : Stmt} {Q Q2 : MSt -> Cost -> Prop}
+    (hp : forall (st : MSt), P2 st -> P st) (h : Triple P s Q) (hq : forall (st : MSt) (c : Cost), Q st c -> Q2 st c) : Triple P2 s Q2 :=
+  fun (st : MSt) (hp2 : P2 st) =>
+    @triple_elim s st Q (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c : Cost) => And (Eval s st st3 c) (Q2 st3 c)))) (h st (hp st hp2))
+      (fun (st2 : MSt) (c : Cost) (e : Eval s st st2 c) (q : Q st2 c) => @triple_intro s st Q2 st2 c e (hq st2 c q))
+
+# Exact loop rule as a triple.
+theorem triple_whilenz {r : Nat} {body : Stmt} {c : Cost} (I : Nat -> MSt -> Prop)
+    (h0 : forall (st : MSt), I zero st -> Eq Nat (sregs st r) zero)
+    (hs : forall (k : Nat), Triple (fun (st : MSt) => I (succ k) st) body (fun (st2 : MSt) (c2 : Cost) => And (Eq Cost c2 c) (I k st2)))
+    (hnz : forall (k : Nat) (st : MSt), I (succ k) st -> Not (Eq Nat (sregs st r) zero)) (n : Nat) :
+    Triple (I n) (swhile r body) (fun (st : MSt) (c2 : Cost) => And (Eq Cost c2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st)) :=
+  fun (st : MSt) (h : I n st) =>
+    @while_exact r body c I h0
+      (fun (k : Nat) (st1 : MSt) (hi : I (succ k) st1) =>
+        @and_intro (Not (Eq Nat (sregs st1 r) zero)) (Ex MSt (fun (st2 : MSt) => And (Eval body st1 st2 c) (I k st2))) (hnz k st1 hi)
+          (@triple_elim body st1 (fun (st2 : MSt) (c2 : Cost) => And (Eq Cost c2 c) (I k st2)) (Ex MSt (fun (st2 : MSt) => And (Eval body st1 st2 c) (I k st2)))
+            (hs k st1 hi)
+            (fun (st2 : MSt) (c2 : Cost) (e : Eval body st1 st2 c2) (q : And (Eq Cost c2 c) (I k st2)) =>
+              q (Ex MSt (fun (st3 : MSt) => And (Eval body st1 st3 c) (I k st3)))
+                (fun (hc : Eq Cost c2 c) (hi2 : I k st2) =>
+                  @ex_intro MSt (fun (st3 : MSt) => And (Eval body st1 st3 c) (I k st3)) st2
+                    (@and_intro (Eval body st1 st2 c) (I k st2) (@eq_subst Cost c2 c (fun (z : Cost) => Eval body st1 st2 z) hc e) hi2)))))
+      n st h
+      (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (swhile r body) st st3 c2) (And (Eq Cost c2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st3)))))
+      (fun (st2 : MSt) (hw : And (Eval (swhile r body) st st2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st2)) =>
+        hw (Ex MSt (fun (st3 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (swhile r body) st st3 c2) (And (Eq Cost c2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st3)))))
+          (fun (e : Eval (swhile r body) st st2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (i : I zero st2) =>
+            @triple_intro (swhile r body) st (fun (st3 : MSt) (c2 : Cost) => And (Eq Cost c2 (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st3))
+              st2 (cadd (nsm n (cadd (cadd brC c) brC)) brC) e
+              (@and_intro (Eq Cost (cadd (nsm n (cadd (cadd brC c) brC)) brC) (cadd (nsm n (cadd (cadd brC c) brC)) brC)) (I zero st2)
+                (eq_refl (cadd (nsm n (cadd (cadd brC c) brC)) brC)) i)))
+
+# Straight-line code: exact cost is `scost`, final state is `srun`.
+theorem triple_straight {s : Stmt} (hs : Eq Bit (Straight s) yes) (Q : MSt -> Cost -> Prop) :
+    Triple (fun (st : MSt) => Q (srun s st) (scost s)) s Q :=
+  fun (st : MSt) (h : Q (srun s st) (scost s)) => @triple_intro s st Q (srun s st) (scost s) (straight_eval s hs st) h
+
+# Triples transfer to the machine: same final state, same exact cost.
+theorem triple_isa {P : MSt -> Prop} {s : Stmt} {Q : MSt -> Cost -> Prop} (h : Triple P s Q) (st : MSt) (hp : P st) :
+    Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c) (Q st2 c))) :=
+  @triple_elim s st Q (Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c) (Q st2 c)))) (h st hp)
+    (fun (st2 : MSt) (c : Cost) (e : Eval s st st2 c) (q : Q st2 c) =>
+      @ex_intro MSt (fun (st3 : MSt) => Ex Cost (fun (c2 : Cost) => And (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st3 c2) (Q st3 c2))) st2
+        (@ex_intro Cost (fun (c2 : Cost) => And (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c2) (Q st2 c2)) c
+          (@and_intro (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c) (Q st2 c) (@compile_run s st st2 c e) q)))
+
+# ---------------------------------------------------------------------------
+# Cost equality is decidable (Lean's `DecidableEq (Cost Res)` / `simp_cost`).
+def costBeq : Cost -> Cost -> Bit := fun (a b : Cost) =>
+  andB (beq (cInstr a) (cInstr b)) (andB (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))))
+theorem costBeq_sound (a b : Cost) (h : Holds (costBeq a b)) : Eq Cost a b :=
+  and_split (beq (cInstr a) (cInstr b)) (andB (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b))))) h (Eq Cost a b)
+    (fun (h1 : Holds (beq (cInstr a) (cInstr b))) (r1 : Holds (andB (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))))) =>
+      and_split (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))) r1 (Eq Cost a b)
+        (fun (h2 : Holds (beq (cLoad a) (cLoad b))) (r2 : Holds (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b))))) =>
+          and_split (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b))) r2 (Eq Cost a b)
+            (fun (h3 : Holds (beq (cStore a) (cStore b))) (r3 : Holds (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))) =>
+              and_split (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)) r3 (Eq Cost a b)
+                (fun (h4 : Holds (beq (cBranch a) (cBranch b))) (h5 : Holds (beq (cFlush a) (cFlush b))) =>
+                  @cost_ext a b (beq_sound (cInstr a) (cInstr b) h1) (beq_sound (cLoad a) (cLoad b) h2) (beq_sound (cStore a) (cStore b) h3)
+                    (beq_sound (cBranch a) (cBranch b) h4) (beq_sound (cFlush a) (cFlush b) h5)))))
+
+# Regressions: the interpreter runs straight-line code and the loop rule's cost.
+theorem exec_skip_regress : Holds (pick Bit (oresRec (fun (o : ORes) => Bit) no (fun (s : MSt) (c : Cost) => costBeq c c0) (exec one sskip (mst (fun (k : Nat) => zero) (fun (k : Nat) => zero)))) yes no) by decide
+theorem nsm_regress : Holds (costBeq (nsm two brC) (mk two zero zero two zero)) by decide
