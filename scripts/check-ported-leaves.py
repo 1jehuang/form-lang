@@ -304,7 +304,7 @@ GATES = [
      '(orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x)))\n', '(orB (e (own (snd Bit Nat x)) u) yes)\n',
      'qc_inv_step'),
     ('RamReplayFacts',
-     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3', 'rfAdr', 'RfMiss', 'RfHit', 'RfMisA', 'rf_mis_agree', 'rf_mis_miss', 'RfRes', 'RfScan', 'rf_scan', 'rf_nmin80', 'rf_required_g', 'rf_required', 'rf_lookup', 'rf_execute_hit', 'rf_execute_short', 'RfFRes', 'RfFresh', 'rf_fresh', 'rf_fresh_required', 'rf_execute_full', 'rf_successor_pool', 'rf_adr_eq', 'rf_cursor_ne', 'RfWords', 'rf_bridge_miss', 'rf_bridge_hit', 'rf_bridge_cursor'],
+     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3', 'rfAdr', 'RfMiss', 'RfHit', 'RfMisA', 'rf_mis_agree', 'rf_mis_miss', 'RfRes', 'RfScan', 'rf_scan', 'rf_nmin80', 'rf_required_g', 'rf_required', 'rf_lookup', 'rf_execute_hit', 'rf_execute_short', 'RfFRes', 'RfFresh', 'rf_fresh', 'rf_fresh_required', 'rf_execute_full', 'rf_successor_pool', 'rf_adr_eq', 'rf_cursor_ne', 'RfWords', 'rf_bridge_miss', 'rf_bridge_hit', 'rf_bridge_cursor', 'rf_intern_fresh', 'rf_realize_snoc', 'rf_exec_fresh', 'rf_post_fresh', 'rf_fresh_bit', 'rf_step_fresh'],
      # A refused parameter call claims to publish a nonzero cache entry.
      '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) zero :=', '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) one :=',
      'param_fail_zero'),
@@ -406,6 +406,21 @@ GATES = [
      '(pick Nat (beq op two) (bvXor n x y) (bvAnd n (bvNot n x) y)))',
      '(pick Nat (beq op two) (bvXor n x y) (bvOr n (bvNot n x) y)))',
      'mo_gate_val'),
+    ('RamReplayFresh',
+     ['rfr_lift_arm', 'rfr_lift_base', 'rfr_lift_pick', 'rfr_sig', 'rfr_word0', 'rfr_cancel', 'rfr_inj', 'rfrDN', 'rfrAt', 'rfr_at_def0', 'rfr_at_def92', 'rfr_at_def93', 'rfr_at_def212', 'rfr_chk_sound', 'rfr_chk', 'rfr_ok', 'rfr_enc_dec', 'rfr_dk_lt', 'rfr_at_ne', 'rfr_tab_ne_lift'],
+     # The last replay group's constant is off by one, so the fixed table at index 212 must reject.
+     '(natSub g rfr62) rfr31))', '(natSub g rfr62) rfr30))',
+     'rfr_at_def212'),
+    ('RamReplayOff79',
+     ['r79L', 'r79R', 'r79', 'r79_val', 'r79_lt', 'r79_L', 'r79_R', 'r79_arm_L', 'r79_arm_R', 'r79_below', 'r79_same', 'r79_diff', 'r79_ne'],
+     # The right table joins the wrong parameter, so its offset-79 word must reject.
+     '(klTJoin kjimax (klTParam kp3) (klTParam kp0))', '(klTJoin kjimax (klTParam kp2) (klTParam kp0))',
+     'r79_R'),
+    ('MyersGates',
+     ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
+     # mh uses OR instead of AND.
+     'def mgMh : Nat := bvAnd mgW mgPv mgXh', 'def mgMh : Nat := bvOr mgW mgPv mgXh',
+     'mg_mh_val'),
 ]
 
 if __name__ == '__main__':
