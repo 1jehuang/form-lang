@@ -178,6 +178,26 @@ theorem denied_write (f : Fixture) (bad : f ∈ badWrite) :
   simp [badWrite] at bad
   rcases bad with rfl | rfl <;> exact ⟨by decide,writeAttempt _,flushAttempt _,by decide⟩
 
+/-- Numeric safety and even source confinement do not grant authority. In
+each counterexample the last sample is reached without taking the bad step. -/
+theorem counterexamples : Alloc.Images src bytes ∧ Alloc.Entry 4096 src zero ∧
+    Safe 4096 src ∧ Confined win src ∧
+    ∀ f ∈ badRead ++ badWrite, ∃ ys y e, Prefix.Trace (ByteStep bytes)
+      (project (compileMachine 4096 (transform (Homes.allocate src)) zero)) ys ∧
+      ys.getLast? = some y ∧ Attempted f.grant bytes y e ∧ ¬Valid W64 e := by
+  obtain ⟨safe,bound⟩ := check_sound entry (by intro write; cases write <;> decide) sourceOK
+  refine ⟨images,entry,safe,bound,fun f hf => ?_⟩
+  rcases List.mem_append.mp hf with read | write
+  · obtain ⟨_,attempted,invalid⟩ := denied_read f read
+    exact ⟨_,_,_,toLoad (.stop _),rfl,attempted,invalid⟩
+  · obtain ⟨_,attempted,_,invalid⟩ := denied_write f write
+    exact ⟨_,_,_,toStore (.stop _),rfl,attempted,invalid⟩
+
+/-- Reuse or revocation cannot be hidden by an earlier valid enqueue. -/
+theorem stale_at_flush (q : Grant) (stale : q.gpToken ≠ q.region.token) :
+    Attempted q bytes (one halted) (word q true 4112) ∧ ¬Valid W64 (word q true 4112) :=
+  ⟨flushAttempt q,fun valid => stale valid.2.1⟩
+
 /-- The write window cannot be shortened to two words. Neither the entry,
 the sum nor a load result may be assigned a falsely small upper bound. -/
 private def controls : Bool :=
@@ -192,7 +212,7 @@ open Lean in
 run_meta do
   for n in #[``check_sound, ``checkGrant_iff, ``decoded_iff, ``certified, ``checked,
       ``every_attempt, ``History.flush, ``History.enqueued, ``Enqueue.attempted,
-      ``pre_attempts, ``fifo, ``denied_read, ``denied_write] do
+      ``pre_attempts, ``fifo, ``denied_read, ``denied_write, ``counterexamples, ``stale_at_flush] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
