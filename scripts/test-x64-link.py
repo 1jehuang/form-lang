@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise the strict native x86-64 object gate with one private faulty rebuild."""
+"""Execute proof-linked SysV objects, then reject corruptions in one private rebuild."""
 import argparse
+import ctypes as ct
+from itertools import permutations, product
 from pathlib import Path
+from random import Random
 import shutil
 import struct
 import subprocess
@@ -19,6 +22,73 @@ def run(directory, compiler, *args, reject=False):
             raise RuntimeError(f'{args}: expected translation rejection: {result.stdout[-500:]}')
     elif result.returncode:
         raise RuntimeError(f'{args}: {result.stdout[-500:]}')
+
+
+class Pair(ct.Structure):
+    _fields_ = [('first', ct.c_uint64), ('second', ct.c_uint64)]
+
+
+def execute(d, compiler):
+    """Compare live SysV calls with the equations, not another encoder."""
+    mask = (1 << 64) - 1
+    functions, objects, modes = [], [], set()
+
+    def emit(ops, claims, expected):
+        symbol = f'calc{len(objects)}'
+        source = ''.join(f'S {op}\n' for op in ops[:-1]) + ops[-1] + '\n'
+        for i, (reg, rhs) in enumerate(claims):
+            source += f'theorem result{i} : out{reg} = {rhs} by affine\n'
+        (d/'Calc.form').write_text(source)
+        obj = symbol + '.o'
+        results = ','.join(str(reg) for reg, _ in claims)
+        run(d, compiler, '--object', symbol, '--base', '4096', '--return', results,
+            'Calc.form', obj)
+        modes.add((d/obj).read_bytes()[TEXT])
+        objects.append(obj)
+        functions.append((symbol, len(claims), expected))
+
+    # Exhaust argument aliases, including overwrites and both orders of the
+    # RAX/RDX moves. Equations refer to the original argument values.
+    for dest, a, b in product(range(6), repeat=3):
+        emit([f'P {dest} {a} {b}'], [(dest, f'in{a} + in{b}')],
+             lambda x, a=a, b=b: (x[a] + x[b],))
+    for a, b in permutations(range(6), 2):
+        emit([f'P {a} {b} {a}', f'P {b} {a} {b}'],
+             [(a, f'in{a} + in{b}'), (b, f'in{a} + in{b} + in{b}')],
+             lambda x, a=a, b=b: (x[a] + x[b], x[a] + 2*x[b]))
+
+    # Compute with each extended slot by itself and under stack pressure.
+    fill = [f'L {r} {mask-r}' for r in range(6, 27)]
+    for r in range(6, 27):
+        rhs = f'in3 + in2 + {mask-r}'
+        for init in ([f'L {r} {mask-r}'], fill):
+            emit(init + [f'P {r} {r} 2', f'P {r} 3 {r}'], [(r, rhs)],
+                 lambda x, r=r: (x[3] + x[2] + mask-r,))
+        emit(fill + [f'P {r} {r} 2', f'P 4 3 {r}', 'P 1 4 4'],
+             [(4, rhs), (1, f'{rhs} + {rhs}')],
+             lambda x, r=r: (x[3] + x[2] + mask-r, 2*(x[3] + x[2] + mask-r)))
+    if modes != {0x53, 0x31}:
+        raise AssertionError('expected register and spill prologues')
+
+    # Link only the clean proof-checked fixtures, never the fault injections.
+    subprocess.run(['ld', '-shared', '-z', 'noexecstack', '-o', 'calc.so', *objects],
+                   cwd=d, check=True, timeout=30)
+    lib = ct.CDLL(str((d/'calc.so').resolve()))
+    rng = Random(0xc0ffee)
+    inputs = [(v,)*6 for v in (0, 1, 2, mask, mask >> 1, 1 << 63)]
+    inputs.extend([tuple(range(6)), tuple(mask-i for i in range(6))])
+    inputs.extend(tuple(rng.getrandbits(64) for _ in range(6)) for _ in range(128))
+    for symbol, count, expected in functions:
+        f = getattr(lib, symbol)
+        f.argtypes = [ct.c_uint64]*6
+        f.restype = ct.c_uint64 if count == 1 else Pair
+        for args in inputs:
+            result = f(*args)
+            actual = (result,) if count == 1 else (result.first, result.second)
+            want = tuple(v & mask for v in expected(args))
+            if actual != want:
+                raise AssertionError((symbol, args, actual, want))
+    print(f'PASS {len(functions)} checked objects, {len(inputs)*len(functions)} native calls')
 
 
 def cases(double, spill, loop, pair):
@@ -102,4 +172,6 @@ if __name__ == '__main__':
     parser.add_argument('--compiler', type=Path, default=ROOT/'form')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='x64-link-') as tmp:
-        test(Path(tmp), args.compiler.resolve())
+        compiler = args.compiler.resolve()
+        execute(Path(tmp), compiler)
+        test(Path(tmp), compiler)
