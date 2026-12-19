@@ -5,16 +5,26 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/m4.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 lake build FormLang FormLang.Sys.TsoRepair
-for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub X86 X64; do
+for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub TsoRepair X86 X64; do
   ./form --check "FormLang/$root.form" >/dev/null
 done
 # Mutant: ld opcode 8B -> 8A must be rejected.
 sed 's/(fun (rd ra : N) => brok (memB (bscons (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra))/(fun (rd ra : N) => brok (memB (bscons (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rd ra))/' FormLang/X64.form > FormLang/ZzM4X64Mut.form
-trap 'rm -rf -- "$work" FormLang/ZzM4X64Mut.form' EXIT
+trap 'rm -rf -- "$work" FormLang/ZzM4X64Mut.form FormLang/ZzM4RepMut.form' EXIT
 cmp -s FormLang/X64.form FormLang/ZzM4X64Mut.form && { echo "X64 mutant sed did not apply" >&2; exit 1; }
 if ./form --check FormLang/ZzM4X64Mut.form >"$work/x64mut" 2>&1; then echo "X64 mutant accepted" >&2; exit 1; fi
 grep -q enc_ld "$work/x64mut"
 rm -f FormLang/ZzM4X64Mut.form
+# Mutant: TsoRepair must keep the fence before a not-permitted load.
+python3 - <<'PY'
+s = open("FormLang/TsoRepair.form").read()
+old = "(ocons (basic fence) (ocons (basic (ld rd ra)) (go mclean))))"
+assert s.count(old) == 1
+open("FormLang/ZzM4RepMut.form", "w").write(s.replace(old, "(ocons (basic (ld rd ra)) (go mclean)))"))
+PY
+if ./form --check FormLang/ZzM4RepMut.form >"$work/repmut" 2>&1; then echo "TsoRepair mutant accepted" >&2; exit 1; fi
+grep -q insert_spec "$work/repmut"
+rm -f FormLang/ZzM4RepMut.form
 lake env lean scripts/X64TsoCfg.lean
 lake env lean scripts/X64GuardTrace.lean
 for test in X64TsoCfgGp{,Fence,Alloc}; do
