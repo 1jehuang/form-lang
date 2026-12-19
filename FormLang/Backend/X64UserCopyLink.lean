@@ -81,7 +81,7 @@ theorem decode (ok : m.check = true) (h : fetchX ucCode k = some i) :
   rw [Image.fetch,ite_eq_left ge,sub]
   exact (encodeAll_dec (code ok) wellFormed).2 k.toNat hk
 
-private theorem after (m : Image) (h : fetchX ucCode k = some i) :
+theorem after (m : Image) (h : fetchX ucCode k = some i) :
     m.loc k + blen i = m.loc (k+1) := by
   obtain ⟨ge,hk,rfl⟩ := index h
   have hs : (k+1).toNat = k.toNat+1 := by omega
@@ -154,14 +154,18 @@ private theorem same_effect (o : Int) (i : XInstr) (t : XSt) :
 
 variable {user : Nat → Option Nat} {u : XSt} {c : Nat}
 
+theorem issue (ok : m.check = true) (fetch : fetchX ucCode k = some i)
+    (other : ¬UserLd i t) (step : next i k t = some q) :
+    tick m user (m.loc k) t = some (m.loc q,exec1 i t,1) := by
+  obtain ⟨read,valid⟩ := decode ok fetch
+  rw [← (same_effect (relAt ucCode k.toNat i) i t).1]
+  exact ordinary read (mt (same_effect _ i t).2.mp other) (pc_step m fetch valid step)
+
 theorem simulate (ok : m.check = true) (h : FSteps ucCode ucTable user k t q u c) :
     Run m user (m.loc k) t (m.loc q) u c := by
   induction h with
   | refl => exact .stop
-  | @step pc state ins _ _ _ _ fetch other step _ ih =>
-    obtain ⟨read,valid⟩ := decode ok fetch
-    have eq := same_effect (relAt ucCode pc.toNat ins) ins state
-    exact .step (ordinary read (mt eq.2.mp other) (pc_step m fetch valid step)) (eq.1.symm ▸ ih)
+  | step fetch other step _ ih => exact .step (issue ok fetch other step) ih
   | uld fetch low value _ ih =>
     have read := (decode ok fetch).1
     rw [← after m fetch] at ih
