@@ -1,0 +1,64 @@
+import ByteZero
+import ByteGEval
+
+# Port of Sys/ByteMem.lean, lowering of word programs (Stmt, NatExec) to the
+# byte machine (BStmt, ByteMach) with base b256. Names: Lean lowerB/lower are
+# lowB/lowS (X64.form has its own lowerB). ByteMach keeps its own cost record
+# BCost with the same five counts as Cost; toBC is the field-wise bijection.
+
+def toBC : Cost -> BCost := costRec (fun (c : Cost) => BCost) (fun (i l s b f : Nat) => bmk i l s b f)
+
+def swWidth : SW -> Width := swRec (fun (k : SW) => Width) w8 w16 w32
+
+def lowB : Basic -> BBasic := basicRec (fun (x : Basic) => BBasic)
+  (fun (rd n : Nat) => bli rd n) (fun (rd a b : Nat) => badd rd a b) (fun (rd a b : Nat) => bsub rd a b)
+  (fun (rd ra : Nat) => bld w64 eight rd ra) (fun (ra rs : Nat) => bstr w64 eight ra rs) bfence
+  (fun (k : SW) (rd ra : Nat) => bld (swWidth k) one rd ra) (fun (k : SW) (ra rs : Nat) => bstr (swWidth k) one ra rs)
+
+# Lean `Option BStmt`.
+def OBSt : Type := %type
+def obnone : OBSt := %ctor
+def obsome : BStmt -> OBSt := %ctor
+def obRec : forall (C : OBSt -> Type), C obnone -> (forall (p : BStmt), C (obsome p)) -> forall (x : OBSt), C x := %rec
+def obBind2 : OBSt -> OBSt -> (BStmt -> BStmt -> BStmt) -> OBSt := fun (x y : OBSt) (f : BStmt -> BStmt -> BStmt) =>
+  obRec (fun (o : OBSt) => OBSt) obnone (fun (p : BStmt) => obRec (fun (o : OBSt) => OBSt) obnone (fun (q : BStmt) => obsome (f p q)) y) x
+def obBind1 : OBSt -> (BStmt -> BStmt) -> OBSt := fun (x : OBSt) (f : BStmt -> BStmt) =>
+  obRec (fun (o : OBSt) => OBSt) obnone (fun (p : BStmt) => obsome (f p)) x
+# `asm []` test (Lean's `.seq s (.asm [])` clause).
+def isSkip : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit) (fun (b : Basic) => no) (fun (s t : Stmt) (a b : Bit) => no)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => no) (fun (r : Nat) (s : Stmt) (a : Bit) => no)
+  (fun (D : IList) => ilistRec (fun (l : IList) => Bit) yes (fun (x : Instr) (t : IList) (p : Bit) => no) D)
+
+def lowS : Stmt -> OBSt := stmtRec (fun (s : Stmt) => OBSt)
+  (fun (b : Basic) => obsome (bsbasic (lowB b)))
+  (fun (s t : Stmt) (ls lt : OBSt) => pick OBSt (isSkip t) ls (obBind2 ls lt bsseq))
+  (fun (r : Nat) (s t : Stmt) (ls lt : OBSt) => obBind2 ls lt (bsifz r))
+  (fun (r : Nat) (s : Stmt) (ls : OBSt) => obBind1 ls (bswhile r))
+  (fun (D : IList) => obnone)
+
+# Lean lowerB_cost.
+theorem lowB_cost : forall (b : Basic), Eq BCost (bbcost (lowB b)) (toBC (bcost b)) :=
+  basicInd (fun (b : Basic) => Eq BCost (bbcost (lowB b)) (toBC (bcost b)))
+    (fun (rd n : Nat) => eq_refl (bmk one zero zero zero zero)) (fun (rd a b : Nat) => eq_refl (bmk one zero zero zero zero))
+    (fun (rd a b : Nat) => eq_refl (bmk one zero zero zero zero)) (fun (rd ra : Nat) => eq_refl (bmk one one zero zero zero))
+    (fun (ra rs : Nat) => eq_refl (bmk one zero one zero zero)) (eq_refl (bmk one zero zero zero one))
+    (fun (k : SW) (rd ra : Nat) => eq_refl (bmk one one zero zero zero)) (fun (k : SW) (ra rs : Nat) => eq_refl (bmk one zero one zero zero))
+
+def SubAl : Basic -> (Nat -> Nat) -> Prop := basicRec (fun (x : Basic) => (Nat -> Nat) -> Prop)
+  (fun (rd n : Nat) (r : Nat -> Nat) => Truth) (fun (rd a b : Nat) (r : Nat -> Nat) => Truth) (fun (rd a b : Nat) (r : Nat -> Nat) => Truth)
+  (fun (rd ra : Nat) (r : Nat -> Nat) => Truth) (fun (ra rs : Nat) (r : Nat -> Nat) => Truth) (fun (r : Nat -> Nat) => Truth)
+  (fun (k : SW) (rd ra : Nat) (r : Nat -> Nat) => Eq Nat (natMod (r ra) (swBytes k)) zero)
+  (fun (k : SW) (ra rs : Nat) (r : Nat -> Nat) => Eq Nat (natMod (r ra) (swBytes k)) zero)
+
+# The 64-bit word view of a byte memory: word `a` is bytes [8a, 8a+8).
+def wordView : Mem -> Nat -> Nat := fun (m : Mem) (a : Nat) => rdLE b256 eight m (mulR eight a)
+
+# Every executed store writes a value below 2^64 (= b256^8), every sub-word access is aligned.
+def Fit64 : Basic -> MSt -> Prop := fun (b : Basic) (st : MSt) => basicRec (fun (x : Basic) => Prop)
+  (fun (rd n : Nat) => Truth) (fun (rd a c : Nat) => Truth) (fun (rd a c : Nat) => Truth)
+  (fun (rd ra : Nat) => Truth) (fun (ra rs : Nat) => Lt (sregs st rs) (pw b256 eight)) Truth
+  (fun (k : SW) (rd ra : Nat) => Eq Nat (natMod (sregs st ra) (swBytes k)) zero)
+  (fun (k : SW) (ra rs : Nat) => Eq Nat (natMod (sregs st ra) (swBytes k)) zero) b
+
+def BRel : MSt -> BSt -> Prop := fun (st : MSt) (b : BSt) =>
+  And (Eq (Nat -> Nat) (bregs b) (sregs st)) (And (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a)))
