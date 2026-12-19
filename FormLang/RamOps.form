@@ -353,3 +353,145 @@ theorem parameter_eq (B C W Cap T L K : Nat) (m : Nat -> Nat) (P : TL) (i : Para
               (cached_param L Cap B P (m (add K (rmPIdx i))) i (@and_left (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h))
                 (@and_right (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) i (rm_beq_ne (m (add K (rmPIdx i))) zero hit))))
             (expand_same T C B m P (m (add K (rmPIdx i)))))))
+
+theorem add_cancel_l (K x y : Nat) (e : Eq Nat (add K x) (add K y)) : Eq Nat x y :=
+  @eq_trans Nat x (natSub (add K x) K) y
+    (@eq_symm Nat (natSub (add K x) K) x (@eq_subst Nat (add x K) (add K x) (fun (z : Nat) => Eq Nat (natSub z K) x) (add_comm x K) (add_sub_cancel x K)))
+    (@eq_subst Nat (add K y) (add K x) (fun (z : Nat) => Eq Nat (natSub z K) y) (@eq_symm Nat (add K x) (add K y) e)
+      (@eq_subst Nat (add y K) (add K y) (fun (z : Nat) => Eq Nat (natSub z K) y) (add_comm y K) (add_sub_cancel y K)))
+theorem slot_lt_c (K C : Nat) (j : Param) (kc : Le (add K four) C) : Lt (add K (rmPIdx j)) C :=
+  le_trans (succ (add K (rmPIdx j))) (add K four) C (add_le_add_l (succ (rmPIdx j)) four K (pidx_lt j)) kc
+theorem slot_lt (K C X : Nat) (j : Param) (kc : Le (add K four) C) (cx : Lt C X) : Lt (add K (rmPIdx j)) X :=
+  le_trans (succ (add K (rmPIdx j))) (succ C) X (le_trans (succ (add K (rmPIdx j))) C (succ C) (slot_lt_c K C j kc) (le_succ C)) cx
+theorem slot_ne_c (K C : Nat) (j : Param) (kc : Le (add K four) C) : Not (Eq Nat C (add K (rmPIdx j))) := rm_gt_ne C (add K (rmPIdx j)) (slot_lt_c K C j kc)
+
+theorem c_lt_pool (B C T : Nat) (n : Nat) (hc : Lt C T) (lay : Le (add T kl80) B) : Lt C (kAddrG B n) :=
+  le_trans (succ C) T (kAddrG B n) hc (le_trans T (add T kl80) (kAddrG B n) (le_add_r T kl80) (le_trans (add T kl80) B (kAddrG B n) lay (address_base B n)))
+
+# Lean Ready.save: storing the fresh pointer keeps every other cache slot.
+theorem cache_store (B C W Cap T K : Nat) (m s : Nat -> Nat) (P Q : TL) (i : Param) (p : Nat) (ch : RmCache B K m P)
+    (frame : RmFrame B C (rmPrep T m (klTParam i)) s P Q) (grow : KGrows Cap P Q) (ref : KRef B Q p (keparam i))
+    (kc : Le (add K four) C) (hc : Lt C T) (lay : Le (add T kl80) B) : RmCache B K (upd s (add K (rmPIdx i)) p) Q :=
+  fun (j : Param) (nz : Not (Eq Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx j))) zero)) =>
+    bit_cases (beq (add K (rmPIdx i)) (add K (rmPIdx j))) (KRef B Q (upd s (add K (rmPIdx i)) p (add K (rmPIdx j))) (keparam j))
+      (fun (y : Same (beq (add K (rmPIdx i)) (add K (rmPIdx j))) yes) =>
+        @eq_subst Nat (add K (rmPIdx i)) (add K (rmPIdx j)) (fun (z : Nat) => KRef B Q (upd s (add K (rmPIdx i)) p z) (keparam j))
+          (beq_sound (add K (rmPIdx i)) (add K (rmPIdx j)) y)
+          (@eq_subst Nat p (upd s (add K (rmPIdx i)) p (add K (rmPIdx i))) (fun (z : Nat) => KRef B Q z (keparam j))
+            (@eq_symm Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx i))) p (rm_store_hit s (add K (rmPIdx i)) p))
+            (@eq_subst Param i j (fun (z : Param) => KRef B Q p (keparam z))
+              (pidx_inj i j (add_cancel_l K (rmPIdx i) (rmPIdx j) (beq_sound (add K (rmPIdx i)) (add K (rmPIdx j)) y))) ref)))
+      (fun (n : Same (beq (add K (rmPIdx i)) (add K (rmPIdx j))) no) =>
+        (fun (same : Eq Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx j))) (m (add K (rmPIdx j)))) =>
+          @eq_subst Nat (m (add K (rmPIdx j))) (upd s (add K (rmPIdx i)) p (add K (rmPIdx j))) (fun (z : Nat) => KRef B Q z (keparam j))
+            (@eq_symm Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx j))) (m (add K (rmPIdx j))) same)
+            (keep Cap B P Q (m (add K (rmPIdx j))) (keparam j)
+              (ch j (fun (z : Eq Nat (m (add K (rmPIdx j))) zero) => nz (@eq_trans Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx j))) (m (add K (rmPIdx j))) zero same z)))
+              grow))
+          (@eq_trans Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx j))) (s (add K (rmPIdx j))) (m (add K (rmPIdx j)))
+            (rm_store_miss s (add K (rmPIdx i)) (add K (rmPIdx j)) p (rm_beq_ne (add K (rmPIdx i)) (add K (rmPIdx j)) n))
+            (@eq_trans Nat (s (add K (rmPIdx j))) (rmPrep T m (klTParam i) (add K (rmPIdx j))) (m (add K (rmPIdx j)))
+              (frame (add K (rmPIdx j)) (slot_ne_c K C j kc)
+                (@or_inl (Lt (add K (rmPIdx j)) (kAddrG B (tlen P))) (Le (kAddrG B (tlen Q)) (add K (rmPIdx j))) (slot_lt K C (kAddrG B (tlen P)) j kc (c_lt_pool B C T (tlen P) hc lay))))
+              (fill_outside m T (fun (r : Nat -> Nat) (q : Nat) => klWord (klTParam i) q) (add K (rmPIdx j)) kl80
+                (@or_inl (Lt (add K (rmPIdx j)) T) (Le (add T kl80) (add K (rmPIdx j))) (slot_lt K C T j kc hc))))))
+
+theorem post_small (B C W Cap : Nat) (m s : Nat -> Nat) (P Q : TL) (u : Table) (p : Nat) (post : RmPost B C W Cap m s P Q u p) : Lt p W :=
+  @and_left (Ex Nat (RmSlot B Q u p)) (RmFrame B C m s P Q) (@and_right (KPrefix P Q) (And (Ex Nat (RmSlot B Q u p)) (RmFrame B C m s P Q)) (@and_right (RmRep B C W Cap s Q) (And (KPrefix P Q) (And (Ex Nat (RmSlot B Q u p)) (RmFrame B C m s P Q))) post))
+    (Lt p W)
+    (fun (j : Nat) (sl : RmSlot B Q u p j) =>
+      le_trans (succ p) (succ (s C)) W
+        (@eq_subst Nat (kAddrG B j) p (fun (z : Nat) => Le z (s C)) (@eq_symm Nat p (kAddrG B j) (@and_left (Eq Nat p (kAddrG B j)) (Eq TOpt (tget Q j) (tsome u)) sl))
+          (@eq_subst Nat (kAddrG B (tlen Q)) (s C) (fun (z : Nat) => Le (kAddrG B j) z) (@eq_symm Nat (s C) (kAddrG B (tlen Q)) (rep_cursor (@and_left (RmRep B C W Cap s Q) (And (KPrefix P Q) (And (Ex Nat (RmSlot B Q u p)) (RmFrame B C m s P Q))) post)))
+            (le_trans (kAddrG B j) (add (kAddrG B j) kl80) (kAddrG B (tlen Q)) (le_add_r (kAddrG B j) kl80)
+              (address_mono B j (tlen Q) (tget_some_lt Q j u (@and_right (Eq Nat p (kAddrG B j)) (Eq TOpt (tget Q j) (tsome u)) sl))))))
+        (rep_fits (@and_left (RmRep B C W Cap s Q) (And (KPrefix P Q) (And (Ex Nat (RmSlot B Q u p)) (RmFrame B C m s P Q))) post) C))
+
+def RmParamRes (B C W Cap K L : Nat) (r : Nat -> Nat) (P : TL) (i : Param) (p : Nat) : Prop :=
+  Ex TL (fun (Q : TL) => And (Eq POpt (intern L B P (klTParam i)) (psome Q p)) (And (RmReady B C W Cap K r Q) (And (KGrows Cap P Q) (And (KRef B Q p (keparam i)) (Eq Nat (r (add K (rmPIdx i))) p)))))
+
+theorem param_store (B C W Cap T K L : Nat) (g : KGuard L Cap B) (m s : Nat -> Nat) (P Q : TL) (i : Param) (p : Nat) (h : RmReady B C W Cap K m P)
+    (call : Eq POpt (intern L B P (klTParam i)) (psome Q p)) (post : RmPost B C W Cap (rmPrep T m (klTParam i)) s P Q (klTParam i) p)
+    (kc : Le (add K four) C) (hc : Lt C T) (lay : Le (add T kl80) B) : RmParamRes B C W Cap K L (upd s (add K (rmPIdx i)) p) P i p :=
+  (fun (gr : And (KGrows Cap P Q) (KRef B Q p (keparam i))) =>
+    ex_intro (fun (Q : TL) => And (Eq POpt (intern L B P (klTParam i)) (psome Q p)) (And (RmReady B C W Cap K (upd s (add K (rmPIdx i)) p) Q) (And (KGrows Cap P Q) (And (KRef B Q p (keparam i)) (Eq Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx i))) p))))) Q
+      (@and_intro (Eq POpt (intern L B P (klTParam i)) (psome Q p)) (And (RmReady B C W Cap K (upd s (add K (rmPIdx i)) p) Q) (And (KGrows Cap P Q) (And (KRef B Q p (keparam i)) (Eq Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx i))) p)))) call
+        (@and_intro (RmReady B C W Cap K (upd s (add K (rmPIdx i)) p) Q) (And (KGrows Cap P Q) (And (KRef B Q p (keparam i)) (Eq Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx i))) p)))
+          (@and_intro (RmRep B C W Cap (upd s (add K (rmPIdx i)) p) Q) (And (KValid Cap Q) (RmCache B K (upd s (add K (rmPIdx i)) p) Q))
+            (rep_store B C W Cap s Q (@and_left (RmRep B C W Cap s Q) (And (KPrefix P Q) (And (Ex Nat (RmSlot B Q (klTParam i) p)) (RmFrame B C (rmPrep T m (klTParam i)) s P Q))) post)
+              (add K (rmPIdx i)) p (slot_ne_c K C i kc) (slot_lt K C B i kc (le_trans (succ C) T B hc (le_trans T (add T kl80) B (le_add_r T kl80) lay)))
+              (post_small B C W Cap (rmPrep T m (klTParam i)) s P Q (klTParam i) p post))
+            (@and_intro (KValid Cap Q) (RmCache B K (upd s (add K (rmPIdx i)) p) Q) (@and_left (KValid Cap Q) (KPrefix P Q) (@and_left (KGrows Cap P Q) (KRef B Q p (keparam i)) gr))
+              (cache_store B C W Cap T K m s P Q i p (@and_right (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h))
+                (@and_right (Ex Nat (RmSlot B Q (klTParam i) p)) (RmFrame B C (rmPrep T m (klTParam i)) s P Q) (@and_right (KPrefix P Q) (And (Ex Nat (RmSlot B Q (klTParam i) p)) (RmFrame B C (rmPrep T m (klTParam i)) s P Q)) (@and_right (RmRep B C W Cap s Q) (And (KPrefix P Q) (And (Ex Nat (RmSlot B Q (klTParam i) p)) (RmFrame B C (rmPrep T m (klTParam i)) s P Q))) post)))
+                (@and_left (KGrows Cap P Q) (KRef B Q p (keparam i)) gr) (@and_right (KGrows Cap P Q) (KRef B Q p (keparam i)) gr) kc hc lay)))
+          (@and_intro (KGrows Cap P Q) (And (KRef B Q p (keparam i)) (Eq Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx i))) p)) (@and_left (KGrows Cap P Q) (KRef B Q p (keparam i)) gr)
+            (@and_intro (KRef B Q p (keparam i)) (Eq Nat (upd s (add K (rmPIdx i)) p (add K (rmPIdx i))) p) (@and_right (KGrows Cap P Q) (KRef B Q p (keparam i)) gr)
+              (rm_store_hit s (add K (rmPIdx i)) p))))))
+    (intern_spec L Cap B g P Q p (keparam i) (@and_left (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h)) (live_param i) call)
+
+def rmoutInd : forall (D : RmOut -> Prop), (forall (m : Nat -> Nat) (o : NOpt), D (rmout m o)) -> forall (x : RmOut), D x := %rec
+def rmNoInd : forall (D : NOpt -> Prop), D nnone -> (forall (d : Nat), D (nsome d)) -> forall (o : NOpt), D o := %rec
+def RmRemG (B C W Cap K L : Nat) (E : RmOut) (a : Nat) (r : Nat -> Nat) (P : TL) (i : Param) (p : Nat) (o : RmOut) : Prop :=
+  Eq RmOut E o -> Eq RmOut (rmRemember a o) (rmout r (nsome p)) -> RmParamRes B C W Cap K L r P i p
+
+theorem param_miss (B C W Cap T K L : Nat) (g : KGuard L Cap B) (m r : Nat -> Nat) (P : TL) (i : Param) (p f : Nat) (h : RmReady B C W Cap K m P)
+    (kc : Le (add K four) C) (hc : Lt C T) (lay : Le (add T kl80) B) (wl : Lt (add L kl80) W) (nf : RmPrepFits T W m i)
+    (ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r (nsome p))) (miss : Same (beq (m (add K (rmPIdx i))) zero) yes) : RmParamRes B C W Cap K L r P i p :=
+ 
+      rmoutInd (RmRemG B C W Cap K L (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f) (add K (rmPIdx i)) r P i p)
+        (fun (s : Nat -> Nat) (v : NOpt) =>
+          rmNoInd (fun (w : NOpt) => RmRemG B C W Cap K L (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f) (add K (rmPIdx i)) r P i p (rmout s w))
+            (fun (xe : Eq RmOut (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f) (rmout s nnone)) (rr : Eq RmOut (rmout s nnone) (rmout r (nsome p))) =>
+              no_some_none p (RmParamRes B C W Cap K L r P i p) (@eq_symm NOpt nnone (nsome p) (@eq_congr RmOut NOpt (rmout s nnone) (rmout r (nsome p)) rmPtr rr)))
+            (fun (q : Nat) (xe : Eq RmOut (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f) (rmout s (nsome q))) (rr : Eq RmOut (rmout (upd s (add K (rmPIdx i)) q) (nsome q)) (rmout r (nsome p))) =>
+              @eq_subst Nat q p (fun (z : Nat) => RmParamRes B C W Cap K L r P i z) (no_some_inj q p (@eq_congr RmOut NOpt (rmout (upd s (add K (rmPIdx i)) q) (nsome q)) (rmout r (nsome p)) rmPtr rr))
+                (@eq_subst (Nat -> Nat) (upd s (add K (rmPIdx i)) q) r (fun (z : Nat -> Nat) => RmParamRes B C W Cap K L z P i q)
+                  (@eq_congr RmOut (Nat -> Nat) (rmout (upd s (add K (rmPIdx i)) q) (nsome q)) (rmout r (nsome p)) rmMem rr)
+                  (@and_right (Le (rmRequired (rmPrep T m (klTParam i)) T C B Cap) f) (RmGot B T C W Cap L (rmPrep T m (klTParam i)) s P (klTParam i) q)
+                    (execute_post B T C W Cap L (rmPrep T m (klTParam i)) s P (klTParam i) q f g
+                      (rep_filled B C W Cap T m P (fun (r : Nat -> Nat) (q : Nat) => klWord (klTParam i) q) (@and_left (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) lay hc nf)
+                      (prepared T m (klTParam i)) lay (le_trans (succ C) T B hc (le_trans T (add T kl80) B (le_add_r T kl80) lay)) wl xe)
+                    (RmParamRes B C W Cap K L (upd s (add K (rmPIdx i)) q) P i q)
+                    (fun (Q : TL) (gq : And (Eq POpt (intern L B P (klTParam i)) (psome Q q)) (And (Eq (Nat -> Nat) s (rmRealize T C B (rmPrep T m (klTParam i)) P Q)) (RmPost B C W Cap (rmPrep T m (klTParam i)) s P Q (klTParam i) q))) =>
+                      param_store B C W Cap T K L g m s P Q i q h
+                        (@and_left (Eq POpt (intern L B P (klTParam i)) (psome Q q)) (And (Eq (Nat -> Nat) s (rmRealize T C B (rmPrep T m (klTParam i)) P Q)) (RmPost B C W Cap (rmPrep T m (klTParam i)) s P Q (klTParam i) q)) gq)
+                        (@and_right (Eq (Nat -> Nat) s (rmRealize T C B (rmPrep T m (klTParam i)) P Q)) (RmPost B C W Cap (rmPrep T m (klTParam i)) s P Q (klTParam i) q)
+                          (@and_right (Eq POpt (intern L B P (klTParam i)) (psome Q q)) (And (Eq (Nat -> Nat) s (rmRealize T C B (rmPrep T m (klTParam i)) P Q)) (RmPost B C W Cap (rmPrep T m (klTParam i)) s P Q (klTParam i) q)) gq))
+                        kc hc lay))))
+            v)
+        (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f) (eq_refl (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f))
+        (@eq_trans RmOut (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmParameter T C B Cap L K m i f) (rmout r (nsome p))
+          (@eq_symm RmOut (rmParameter T C B Cap L K m i f) (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f))
+            (pick_t RmOut (beq (m (add K (rmPIdx i))) zero) (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmout m (nsome (m (add K (rmPIdx i))))) miss))
+          ran)
+theorem param_hit (B C W Cap T K L : Nat) (g : KGuard L Cap B) (m r : Nat -> Nat) (P : TL) (i : Param) (p f : Nat) (h : RmReady B C W Cap K m P)
+    (kc : Le (add K four) C) (hc : Lt C T) (lay : Le (add T kl80) B) (wl : Lt (add L kl80) W) (nf : RmPrepFits T W m i)
+    (ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r (nsome p))) (hit : Same (beq (m (add K (rmPIdx i))) zero) no) : RmParamRes B C W Cap K L r P i p :=
+ 
+      (fun (rr : Eq RmOut (rmout m (nsome (m (add K (rmPIdx i))))) (rmout r (nsome p))) =>
+        @eq_subst Nat (m (add K (rmPIdx i))) p (fun (z : Nat) => RmParamRes B C W Cap K L r P i z)
+          (no_some_inj (m (add K (rmPIdx i))) p (@eq_congr RmOut NOpt (rmout m (nsome (m (add K (rmPIdx i))))) (rmout r (nsome p)) rmPtr rr))
+          (@eq_subst (Nat -> Nat) m r (fun (z : Nat -> Nat) => RmParamRes B C W Cap K L z P i (m (add K (rmPIdx i))))
+            (@eq_congr RmOut (Nat -> Nat) (rmout m (nsome (m (add K (rmPIdx i))))) (rmout r (nsome p)) rmMem rr)
+            ((fun (ok : KValid Cap P) (ref : KRef B P (m (add K (rmPIdx i))) (keparam i)) =>
+              ex_intro (fun (Q : TL) => And (Eq POpt (intern L B P (klTParam i)) (psome Q (m (add K (rmPIdx i))))) (And (RmReady B C W Cap K m Q) (And (KGrows Cap P Q) (And (KRef B Q (m (add K (rmPIdx i))) (keparam i)) (Eq Nat (m (add K (rmPIdx i))) (m (add K (rmPIdx i)))))))) P
+                (@and_intro (Eq POpt (intern L B P (klTParam i)) (psome P (m (add K (rmPIdx i))))) (And (RmReady B C W Cap K m P) (And (KGrows Cap P P) (And (KRef B P (m (add K (rmPIdx i))) (keparam i)) (Eq Nat (m (add K (rmPIdx i))) (m (add K (rmPIdx i)))))))
+                  (cached_param L Cap B P (m (add K (rmPIdx i))) i ok ref)
+                  (@and_intro (RmReady B C W Cap K m P) (And (KGrows Cap P P) (And (KRef B P (m (add K (rmPIdx i))) (keparam i)) (Eq Nat (m (add K (rmPIdx i))) (m (add K (rmPIdx i)))))) h
+                    (@and_intro (KGrows Cap P P) (And (KRef B P (m (add K (rmPIdx i))) (keparam i)) (Eq Nat (m (add K (rmPIdx i))) (m (add K (rmPIdx i))))) (valid_refl Cap P ok)
+                      (@and_intro (KRef B P (m (add K (rmPIdx i))) (keparam i)) (Eq Nat (m (add K (rmPIdx i))) (m (add K (rmPIdx i)))) ref (eq_refl (m (add K (rmPIdx i)))))))))
+              (@and_left (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h))
+              (@and_right (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) i (rm_beq_ne (m (add K (rmPIdx i))) zero hit)))))
+        (@eq_trans RmOut (rmout m (nsome (m (add K (rmPIdx i))))) (rmParameter T C B Cap L K m i f) (rmout r (nsome p))
+          (@eq_symm RmOut (rmParameter T C B Cap L K m i f) (rmout m (nsome (m (add K (rmPIdx i)))))
+            (pick_f RmOut (beq (m (add K (rmPIdx i))) zero) (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmout m (nsome (m (add K (rmPIdx i))))) hit))
+          ran)
+
+# Lean parameter_sound: a returned field is the abstract interner result,
+# the memory stays ready for the grown pool and the cache slot holds it.
+theorem parameter_sound (B C W Cap T K L : Nat) (g : KGuard L Cap B) (m r : Nat -> Nat) (P : TL) (i : Param) (p f : Nat) (h : RmReady B C W Cap K m P)
+    (kc : Le (add K four) C) (hc : Lt C T) (lay : Le (add T kl80) B) (wl : Lt (add L kl80) W) (nf : RmPrepFits T W m i)
+    (ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r (nsome p))) : RmParamRes B C W Cap K L r P i p :=
+  bit_cases (beq (m (add K (rmPIdx i))) zero) (RmParamRes B C W Cap K L r P i p)
+    (param_miss B C W Cap T K L g m r P i p f h kc hc lay wl nf ran) (param_hit B C W Cap T K L g m r P i p f h kc hc lay wl nf ran)
