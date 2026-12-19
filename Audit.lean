@@ -43,6 +43,7 @@ open FormLang
 #print axioms FormLang.Backend.KernelPrint.prefix_safe
 #print axioms FormLang.Backend.KernelPrint.lower
 #print axioms FormLang.Backend.KernelPrint.linked
+#print axioms FormLang.Backend.KernelPrint.Site.checked
 #print axioms FormLang.Stage2.NativeEncoding.word_exec
 #print axioms FormLang.Stage2.NativeProof.template_correct
 #print axioms FormLang.Architecture.BootCacheData.Ready.store

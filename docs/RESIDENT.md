@@ -120,7 +120,7 @@ From the repository root, after building, run:
 ```sh
 python3 -B scripts/kernel/linked.py
 python3 -B scripts/kernel/test_linked.py -v
-lake build FormLang.Backend.X64KernelPrintCost
+lake build FormLang.Backend.X64KernelPrintSites
 lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
 ```
 
@@ -138,6 +138,16 @@ proof, an x86 semantics proof or hardware attestation.
 For each of six calls to `kPuts`, a backwards walk through every predecessor
 requires an immutable string definition. It checks the linked terminators and
 the loop shape. Across those calls the largest input including NUL is 43 bytes.
+The checker emits **all ten** reaching definitions with `--print-sites`,
+including five feeding one shared error call. For each, the Lean
+[site checker](../FormLang/Backend/X64KernelPrintSites.lean) reads the
+RIP-relative LEA, stack store and argument reload, checks the same frame
+slot and signed CALL target, then compares the payload and NUL with the
+read-only file image. `Site.checked` obtains the input precondition and
+43-read bound from these checks under the named data mapping. The regression
+rejects 468 one-byte mutations across the ten rows (some offsets recur).
+The source predecessor walk and frame preservation between the two snippets
+remain separate assumptions, not a proof of the caller's entire execution.
 
 [KernelPrint](../FormLang/Backend/X64KernelPrint.lean) models the 78 bytes of
 `kPuts` and 17 bytes of `putByte`. `PrintCheck` compares both ranges in this

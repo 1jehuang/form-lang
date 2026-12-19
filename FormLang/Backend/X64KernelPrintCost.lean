@@ -172,17 +172,22 @@ def reference (p : Nat) : Rival p where
   depends m m' := depends m m' p _
   correct _ _ bounds h := congrArg Prod.snd (inspect_exact h _ (by omega))
 
-/-- Combined file, safety and lower-bound contract. The extra address is
-only needed for the alternative input, never read by the candidate. -/
-theorem linked {image : ByteArray} (accepted : admit image = true) (m : Memory) (s : State)
-    (xs : List UInt8) (room : s.di + xs.length + 1 < 2^64) (h : Literal m s.di xs) :
+/-- Observations and prefix obligations for a complete invocation. -/
+def Contract (image : ByteArray) (m : Memory) (s : State) (xs : List UInt8) : Prop :=
     let start := {s with pc := puts, sp := 32, reads := [], port := []}
     let cost := 23 * xs.length + 14
     (∃ t, fileRun image m cost start = some t ∧ t.pc = s.back ∧ t.sp = 40 ∧ t.bp = s.bp ∧
       t.ax = 0 ∧ t.port.reverse = xs.flatMap packet ∧ t.reads.length = xs.length + 1 ∧
       ∀ r : Rival s.di, t.reads.length ≤ (r.reads m).length) ∧
     ∀ j ≤ cost, ∃ u, fileRun image m j start = some u ∧
-      ∀ a ∈ u.reads, s.di ≤ a ∧ a ≤ s.di + xs.length ∧ ∃ b, m a = some b := by
+      ∀ a ∈ u.reads, s.di ≤ a ∧ a ≤ s.di + xs.length ∧ ∃ b, m a = some b
+
+/-- Combined file, safety and lower-bound contract. The extra address is
+only needed for the alternative input, never read by the candidate. -/
+theorem linked {image : ByteArray} (accepted : admit image = true) (m : Memory) (s : State)
+    (xs : List UInt8) (room : s.di + xs.length + 1 < 2^64) (h : Literal m s.di xs) :
+    Contract image m s xs := by
+  unfold Contract
   intro start cost
   have limit : s.di + xs.length < 2^64 := by omega
   constructor

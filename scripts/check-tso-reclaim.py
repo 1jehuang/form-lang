@@ -38,17 +38,21 @@ for fn in ['flush_root_cpus', 'flush_all_cpus_scoped']:
     ordered(item(tlb, 'pub fn ' + fn + '('), 'hw::flush_all();', 'flush_page_targets(')
 ordered(item(tlb, 'fn flush_page_targets('), 'acquire_step(&mut w)', 'w.guard else',
         'shootdown_rounds(&mut generation, &mut a, va, SPINS, TIMEOUT_RETRIES)')
-ordered(item(tlb[tlb.index('impl Responder for X86Responder'):], '    fn flush_all('),
-        'hw::flush_all();', 'prune_roots(')
+responder = item(tlb, 'impl Responder for X86Responder {')
+ordered(item(responder, '    fn read_gen(&mut self)'), 'GEN.read()')
+ordered(item(responder, '    fn flush_all('), 'hw::flush_all();', 'prune_roots(')
+ordered(item(responder, '    fn ack('), 'GEN.ack(cpu, generation);')
 
-modules = ('tlb_ack', 'tlb_protocol', 'rootset_plan', 'tlb_plan', 'pcid_reuse', 'tlb_retire')
+modules = ('tlb_ack', 'tlb_protocol', 'rootset_plan', 'tlb_plan', 'pcid_reuse', 'tlb_retire', 'pt_core')
 mutants = [
     ('tlb_retire', 'leaf_seq < ack_seq', 'leaf_seq <= ack_seq', 'saturated'),
     ('tlb_retire', 'ok && leaf_root == ack_root', 'ok && leaf_root != 0', 'wrong-root'),
     ('tlb_retire', 'ok && leaf_root == ack_root', 'true && leaf_root == ack_root', 'timeout'),
     ('tlb_ack', 'target && acked < g', 'target && acked + 1 < g', 'old-ack'),
-    ('tlb_protocol', 'let g = r.read_gen();\n    r.flush_all();',
+    ('tlb_ack', 'let g = r.read_gen();\n    r.flush_all();',
      'r.flush_all();\n    let g = r.read_gen();', 'late-sample'),
+    ('pt_core', 'let eligible = e & FLAG_SHARED != 0 && e & (COW_SOFT | FLAG_WRITABLE) == 0;',
+     'let eligible = e & FLAG_SHARED != 0 && e & FLAG_WRITABLE == 0;', 'shared-marker'),
     ('pcid_reuse', '(p, p | USER_BIT)', '(p, p)', 'partner'),
     ('tlb_plan', '        FlushOp::InvpcidAll\n', '        FlushOp::Cr3Reload\n', 'full'),
 ]
@@ -58,7 +62,8 @@ with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
     for name in modules:
         shutil.copyfile(src / (name + '.rs'), work / (name + '.rs'))
     (work / 'paging_items.rs').write_text('\n'.join(item(paging, key) for key in (
-        'pub struct StaleLeaf ', 'pub struct FlushAck ', 'fn stale_tick()', 'fn stale_tick_from(')))
+        'pub enum Unmapped ', 'pub struct StaleLeaf ', 'pub struct FlushAck ',
+        'fn stale_tick()', 'fn stale_tick_from(')))
     (work / 'active.rs').write_text('\n'.join(item(paging, '    pub fn ' + name + '(')
         for name in ('unmap_4k_stale', 'flush_stale', 'retire_stale')))
     shutil.copyfile(HERE / 'tso-reclaim.rs', work / 'main.rs')

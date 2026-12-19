@@ -4,43 +4,50 @@ mod sync {
     pub use std::sync::atomic::*;
 }
 mod pcid_reuse;
+mod pt_core;
 mod rootset_plan;
 mod tlb_ack;
 mod tlb_plan;
 mod tlb_protocol;
 mod tlb_retire;
-use sync::{AtomicU64, Ordering};
+use pt_core::hands_out_shared;
+use sync::{AtomicBool, AtomicU64, Ordering};
 use tlb_plan::{FlushCaps, FlushOp, plan_all};
 use tlb_protocol::{GenCells, Initiator, Responder, respond};
-use tlb_retire::{Reclaim, may_retire, reclaim_leaf};
+use tlb_retire::{Reclaim, may_retire};
 
 const ROOT: u64 = 0x1000;
 const OLD: u64 = 0x3000;
+const PRIVATE: u64 = pt_core::USER_MIN;
+const CACHE: u64 = PRIVATE + 0x1000;
+const SHM: u64 = CACHE + 0x1000;
 static STALE_SEQ: AtomicU64 = AtomicU64::new(1);
+static EXPECT_SHARED_DROP: AtomicBool = AtomicBool::new(false);
+pub struct PhysFrame(u64);
+impl PhysFrame {
+    fn from_cleared_leaf(x: u64) -> Self {
+        Self(x)
+    }
+}
 include!("paging_items.rs");
 
 // Host backing for the x86_64 paging adapters. No shared frame allocator.
 mod active {
     use super::*;
-    pub enum Unmapped {
-        Owned(u64),
-        Shared(u64),
-    }
-    struct PhysFrame;
-    impl PhysFrame {
-        fn from_cleared_leaf(x: u64) -> u64 {
-            x
-        }
-    }
     mod mm {
-        pub struct SharedFrame;
+        use super::*;
+        pub struct SharedFrame(u64);
         impl SharedFrame {
-            pub fn from_shared_leaf(x: u64) -> u64 {
-                x
+            pub fn from_shared_leaf(x: u64) -> Self {
+                Self(x)
             }
         }
-        pub fn shared_dec(_: u64) {
-            panic!("unexpected shared release")
+        pub fn shared_dec(frame: SharedFrame) {
+            assert_eq!(frame.0, OLD);
+            assert!(
+                EXPECT_SHARED_DROP.swap(false, Ordering::SeqCst),
+                "unexpected shared release"
+            );
         }
     }
     fn read_cr3() -> u64 {
@@ -57,15 +64,18 @@ mod active {
     struct ActiveTables;
     mod walk {
         use super::*;
-        pub(super) fn unmap_4k_entry_in(_: &mut ActiveTables, root: u64, _: u64) -> Option<u64> {
+        pub(super) fn unmap_4k_entry_in(_: &mut ActiveTables, root: u64, va: u64) -> Option<u64> {
             assert_eq!(root, ROOT);
-            Some(OLD | tlb_retire::FLAG_PRESENT)
+            let flags = match va {
+                PRIVATE => pt_core::PageFlags::USER_RW.0,
+                CACHE => pt_core::PageFlags::USER_RO.0 | pt_core::FLAG_SHARED,
+                SHM => pt_core::PageFlags::USER_RO.0 | pt_core::FLAG_SHARED | pt_core::FLAG_SHM,
+                _ => return None,
+            };
+            Some(OLD | flags)
         }
     }
     include!("active.rs");
-}
-fn hands_out_shared(_: u64) -> bool {
-    false
 }
 
 // Three CPUs. First attempt delayed on CPU 1, then its old ACK arrives on
@@ -133,7 +143,7 @@ mod tlb {
         }
     }
     impl Responder for Machine {
-        fn read_gen(&self) -> u64 {
+        fn read_gen(&mut self) -> u64 {
             self.cells().read()
         }
         fn flush_all(&mut self) {
@@ -159,7 +169,7 @@ mod tlb {
 
 struct Race(u64, u64);
 impl Responder for Race {
-    fn read_gen(&self) -> u64 {
+    fn read_gen(&mut self) -> u64 {
         self.0
     }
     fn flush_all(&mut self) {
@@ -205,12 +215,12 @@ fn main() {
         }
     }
     use active::*;
-    let clear = || unmap_4k_stale(0x4000).unwrap();
+    let clear = || unmap_4k_stale(PRIVATE).unwrap();
     let leaf = clear();
     let ok = flush_stale(ROOT);
     assert!(matches!(
         retire_stale(leaf, &ok),
-        Some(Unmapped::Owned(OLD))
+        Some(Unmapped::Owned(PhysFrame(OLD)))
     ));
     tlb::M.with_borrow(|m| assert_eq!(m.round, 2));
     assert!(retire_stale(clear(), &ok).is_none(), "earlier receipt");
@@ -223,7 +233,24 @@ fn main() {
         retire_stale(clear(), &flush_stale(ROOT)).is_none(),
         "timeout"
     );
+    let shared = unmap_4k_stale(CACHE).unwrap();
+    assert!(retire_stale(shared, &flush_stale(ROOT)).is_none(), "timeout");
     tlb::M.with_borrow_mut(|m| m.drop = false);
+    // Both drop a reference after ACK. Only a cache leaf returns the unit marker.
+    for va in [CACHE, SHM] {
+        let leaf = unmap_4k_stale(va).unwrap();
+        let receipt = flush_stale(ROOT);
+        EXPECT_SHARED_DROP.store(true, Ordering::SeqCst);
+        let result = retire_stale(leaf, &receipt);
+        assert!(
+            !EXPECT_SHARED_DROP.load(Ordering::SeqCst),
+            "missing shared release"
+        );
+        assert!(
+            matches!((va, result), (CACHE, Some(Unmapped::Shared)) | (SHM, None)),
+            "shared-marker"
+        );
+    }
     STALE_SEQ.store(u64::MAX, Ordering::SeqCst);
     assert!(
         retire_stale(clear(), &flush_stale(ROOT)).is_none(),
