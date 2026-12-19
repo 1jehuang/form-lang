@@ -1,0 +1,288 @@
+import TsoAlloc
+
+# FRAME_ALLOC over arbitrarily many 64-bit words. Port of FormLang/Sys/TsoPool.lean
+# (legacy Lean, frozen). Projection of rust-kernel 5f8feb9a,
+# crates/hal/src/{mm,frame_bitmap,frame_bump}.rs: one initially fresh,
+# contiguous, aligned n-page region, minimal covering bitmap, empty stack, no
+# address overflow. Address 0 is the lock, 1 the bump cursor (in pages), 2+w is
+# bitmap word w. `take` flattens the word loop and trailing_zeros into a bit
+# scan. Any start word (even a stale hint) is safe. Each owner may hold many
+# frames. No payload, mapping, compiler or Rust refinement claim.
+
+# ---------------------------------------------------------------------------
+# Binary structure of unary Nat: doubling, parity, halving, bit test.
+def bDbl : Nat -> Nat := natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => succ (succ r))
+def bOdd : Nat -> Bit := natRec (fun (x : Nat) => Bit) no (fun (x : Nat) (r : Bit) => notB r)
+def bHalf : Nat -> Nat := natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => pick Nat (bOdd x) (succ r) r)
+def bc : Bit -> Nat -> Nat := fun (c : Bit) (x : Nat) => pick Nat c (succ (bDbl x)) (bDbl x)
+
+def DblP : Nat -> Prop := fun (q : Nat) => And (Eq Bit (bOdd (bDbl q)) no) (Eq Nat (bHalf (bDbl q)) q)
+def DblS : Nat -> Bit -> Nat -> Prop := fun (q : Nat) (z : Bit) (h : Nat) =>
+  And (Eq Bit (notB (notB z)) no) (Eq Nat (pick Nat (notB z) (succ (pick Nat z (succ h) h)) (pick Nat z (succ h) h)) (succ q))
+theorem dbl_facts : forall (q : Nat), DblP q :=
+  natInd DblP (@and_intro (Eq Bit no no) (Eq Nat zero zero) (eq_refl no) (eq_refl zero))
+    (fun (q : Nat) (ih : DblP q) =>
+      @eq_subst Bit no (bOdd (bDbl q)) (fun (z : Bit) => DblS q z (bHalf (bDbl q)))
+        (@eq_symm Bit (bOdd (bDbl q)) no (@and_left (Eq Bit (bOdd (bDbl q)) no) (Eq Nat (bHalf (bDbl q)) q) ih))
+        (@eq_subst Nat q (bHalf (bDbl q)) (fun (h : Nat) => DblS q no h)
+          (@eq_symm Nat (bHalf (bDbl q)) q (@and_right (Eq Bit (bOdd (bDbl q)) no) (Eq Nat (bHalf (bDbl q)) q) ih))
+          (@and_intro (Eq Bit no no) (Eq Nat (succ q) (succ q)) (eq_refl no) (eq_refl (succ q)))))
+theorem dbl_odd (q : Nat) : Eq Bit (bOdd (bDbl q)) no := @and_left (Eq Bit (bOdd (bDbl q)) no) (Eq Nat (bHalf (bDbl q)) q) (dbl_facts q)
+theorem dbl_half (q : Nat) : Eq Nat (bHalf (bDbl q)) q := @and_right (Eq Bit (bOdd (bDbl q)) no) (Eq Nat (bHalf (bDbl q)) q) (dbl_facts q)
+theorem sdbl_odd (q : Nat) : Eq Bit (bOdd (succ (bDbl q))) yes :=
+  @eq_subst Bit no (bOdd (bDbl q)) (fun (z : Bit) => Eq Bit (notB z) yes) (@eq_symm Bit (bOdd (bDbl q)) no (dbl_odd q)) (eq_refl yes)
+theorem sdbl_half (q : Nat) : Eq Nat (bHalf (succ (bDbl q))) q :=
+  @eq_subst Bit no (bOdd (bDbl q)) (fun (z : Bit) => Eq Nat (pick Nat z (succ (bHalf (bDbl q))) (bHalf (bDbl q))) q)
+    (@eq_symm Bit (bOdd (bDbl q)) no (dbl_odd q)) (dbl_half q)
+theorem bc_odd (x : Nat) : forall (c : Bit), Eq Bit (bOdd (bc c x)) c :=
+  bitInd (fun (c : Bit) => Eq Bit (bOdd (bc c x)) c) (sdbl_odd x) (dbl_odd x)
+theorem bc_half (x : Nat) : forall (c : Bit), Eq Nat (bHalf (bc c x)) x :=
+  bitInd (fun (c : Bit) => Eq Nat (bHalf (bc c x)) x) (sdbl_half x) (dbl_half x)
+def DS : Bit -> Prop := fun (b : Bit) => forall (n h : Nat), Eq Nat n (bc b h) -> Eq Nat (succ n) (bc (notB b) (pick Nat b (succ h) h))
+theorem decomp_step : forall (b : Bit), DS b :=
+  bitInd DS
+    (fun (n h : Nat) (e : Eq Nat n (succ (bDbl h))) => @eq_congr Nat Nat n (succ (bDbl h)) succ e)
+    (fun (n h : Nat) (e : Eq Nat n (bDbl h)) => @eq_congr Nat Nat n (bDbl h) succ e)
+theorem decomp : forall (n : Nat), Eq Nat n (bc (bOdd n) (bHalf n)) :=
+  natInd (fun (n : Nat) => Eq Nat n (bc (bOdd n) (bHalf n))) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat n (bc (bOdd n) (bHalf n))) => decomp_step (bOdd n) n (bHalf n) ih)
+
+def shK : Nat -> Nat -> Nat := fun (k : Nat) =>
+  natRec (fun (x : Nat) => Nat -> Nat) (fun (n : Nat) => n) (fun (j : Nat) (r : Nat -> Nat) (n : Nat) => r (bHalf n)) k
+def tbit : Nat -> Nat -> Bit := fun (n k : Nat) => bOdd (shK k n)
+theorem tbit_zero : forall (k : Nat), Eq Bit (tbit zero k) no :=
+  natInd (fun (k : Nat) => Eq Bit (tbit zero k) no) (eq_refl no) (fun (k : Nat) (ih : Eq Bit (tbit zero k) no) => ih)
+theorem tbit_bc0 (c : Bit) (x : Nat) : Eq Bit (tbit (bc c x) zero) c := bc_odd x c
+theorem tbit_bcs (c : Bit) (x k : Nat) : Eq Bit (tbit (bc c x) (succ k)) (tbit x k) :=
+  @eq_subst Nat x (bHalf (bc c x)) (fun (z : Nat) => Eq Bit (tbit z k) (tbit x k)) (@eq_symm Nat (bHalf (bc c x)) x (bc_half x c)) (eq_refl (tbit x k))
+
+# Bitwise operation with fuel F; exact on every bit below F.
+def bwise : (Bit -> Bit -> Bit) -> Nat -> Nat -> Nat -> Nat := fun (g : Bit -> Bit -> Bit) (F : Nat) =>
+  natRec (fun (x : Nat) => Nat -> Nat -> Nat) (fun (a b : Nat) => zero)
+    (fun (j : Nat) (r : Nat -> Nat -> Nat) (a b : Nat) => bc (g (bOdd a) (bOdd b)) (r (bHalf a) (bHalf b))) F
+def TBW : (Bit -> Bit -> Bit) -> Nat -> Prop := fun (g : Bit -> Bit -> Bit) (k : Nat) =>
+  forall (F a b : Nat), Lt k F -> Eq Bit (tbit (bwise g F a b) k) (g (tbit a k) (tbit b k))
+theorem tbit_bwise (g : Bit -> Bit -> Bit) : forall (k : Nat), TBW g k :=
+  natInd (TBW g)
+    (fun (F a b : Nat) => nat_cases F (fun (G : Nat) => Lt zero G -> Eq Bit (tbit (bwise g G a b) zero) (g (tbit a zero) (tbit b zero)))
+      (fun (lt : Lt zero zero) => holds_any (Eq Bit (tbit (bwise g zero a b) zero) (g (tbit a zero) (tbit b zero))) lt)
+      (fun (F2 : Nat) (lt : Lt zero (succ F2)) => bc_odd (bwise g F2 (bHalf a) (bHalf b)) (g (bOdd a) (bOdd b))))
+    (fun (k : Nat) (ih : TBW g k) (F a b : Nat) =>
+      nat_cases F (fun (G : Nat) => Lt (succ k) G -> Eq Bit (tbit (bwise g G a b) (succ k)) (g (tbit a (succ k)) (tbit b (succ k))))
+        (fun (lt : Lt (succ k) zero) => holds_any (Eq Bit (tbit (bwise g zero a b) (succ k)) (g (tbit a (succ k)) (tbit b (succ k)))) lt)
+        (fun (F2 : Nat) (lt : Lt (succ k) (succ F2)) =>
+          @eq_subst Nat (bwise g F2 (bHalf a) (bHalf b)) (bHalf (bwise g (succ F2) a b))
+            (fun (z : Nat) => Eq Bit (tbit z k) (g (tbit (bHalf a) k) (tbit (bHalf b) k)))
+            (@eq_symm Nat (bHalf (bwise g (succ F2) a b)) (bwise g F2 (bHalf a) (bHalf b)) (bc_half (bwise g F2 (bHalf a) (bHalf b)) (g (bOdd a) (bOdd b))))
+            (ih F2 (bHalf a) (bHalf b) lt)))
+
+def pw2 : Nat -> Nat := natRec (fun (x : Nat) => Nat) one (fun (x r : Nat) => bDbl r)
+def TPW : Nat -> Prop := fun (k : Nat) => forall (j : Nat), Eq Bit (tbit (pw2 k) j) (beq j k)
+theorem tbit_pw2 : forall (k : Nat), TPW k :=
+  natInd TPW
+    (fun (j : Nat) => nat_cases j (fun (i : Nat) => Eq Bit (tbit (pw2 zero) i) (beq i zero)) (eq_refl yes)
+      (fun (i : Nat) => tbit_zero i))
+    (fun (k : Nat) (ih : TPW k) (j : Nat) => nat_cases j (fun (i : Nat) => Eq Bit (tbit (pw2 (succ k)) i) (beq i (succ k)))
+      (tbit_bc0 no (pw2 k))
+      (fun (i : Nat) => @eq_trans Bit (tbit (bc no (pw2 k)) (succ i)) (tbit (pw2 k) i) (beq i k) (tbit_bcs no (pw2 k) i) (ih i)))
+theorem pw2_pos : forall (k : Nat), Eq Nat (pw2 k) (succ (pred (pw2 k))) :=
+  natInd (fun (k : Nat) => Eq Nat (pw2 k) (succ (pred (pw2 k)))) (eq_refl one)
+    (fun (k : Nat) (ih : Eq Nat (pw2 k) (succ (pred (pw2 k)))) =>
+      @eq_subst Nat (succ (pred (pw2 k))) (pw2 k) (fun (z : Nat) => Eq Nat (bDbl z) (succ (pred (bDbl z))))
+        (@eq_symm Nat (pw2 k) (succ (pred (pw2 k))) ih) (eq_refl (bDbl (succ (pred (pw2 k))))))
+theorem ones_succ (k : Nat) : Eq Nat (pred (pw2 (succ k))) (bc yes (pred (pw2 k))) :=
+  @eq_subst Nat (succ (pred (pw2 k))) (pw2 k) (fun (z : Nat) => Eq Nat (pred (bDbl z)) (bc yes (pred (pw2 k))))
+    (@eq_symm Nat (pw2 k) (succ (pred (pw2 k))) (pw2_pos k)) (eq_refl (bc yes (pred (pw2 k))))
+def TON : Nat -> Prop := fun (k : Nat) => forall (j : Nat), Eq Bit (tbit (pred (pw2 k)) j) (leb (succ j) k)
+theorem tbit_ones : forall (k : Nat), TON k :=
+  natInd TON (fun (j : Nat) => tbit_zero j)
+    (fun (k : Nat) (ih : TON k) (j : Nat) =>
+      @eq_subst Nat (bc yes (pred (pw2 k))) (pred (pw2 (succ k))) (fun (z : Nat) => Eq Bit (tbit z j) (leb (succ j) (succ k)))
+        (@eq_symm Nat (pred (pw2 (succ k))) (bc yes (pred (pw2 k))) (ones_succ k))
+        (nat_cases j (fun (i : Nat) => Eq Bit (tbit (bc yes (pred (pw2 k))) i) (leb (succ i) (succ k)))
+          (tbit_bc0 yes (pred (pw2 k)))
+          (fun (i : Nat) => @eq_trans Bit (tbit (bc yes (pred (pw2 k))) (succ i)) (tbit (pred (pw2 k)) i) (leb (succ i) k) (tbit_bcs yes (pred (pw2 k)) i) (ih i))))
+
+# ---------------------------------------------------------------------------
+# Division by a positive divisor (NatDivMod natDiv / natMod are Lean / and %).
+def LN : Nat -> Prop := fun (r : Nat) => forall (p : Nat), Holds (leb r p) -> Same (beq r p) no -> Holds (leb (succ r) p)
+theorem same_yes_no (X : Prop) (e : Same yes no) : X := holds_any X (e (fun (z : Bit) => Same z yes) holds_yes)
+theorem lt_of_le_ne : forall (r : Nat), LN r :=
+  natInd LN
+    (fun (p : Nat) => nat_cases p (fun (q : Nat) => Holds (leb zero q) -> Same (beq zero q) no -> Holds (leb one q))
+      (fun (h : Holds yes) (ne : Same yes no) => same_yes_no (Holds (leb one zero)) ne)
+      (fun (q : Nat) (h : Holds yes) (ne : Same no no) => holds_yes))
+    (fun (r : Nat) (ih : LN r) (p : Nat) => nat_cases p (fun (q : Nat) => Holds (leb (succ r) q) -> Same (beq (succ r) q) no -> Holds (leb (succ (succ r)) q))
+      (fun (h : Holds no) (ne : Same (beq (succ r) zero) no) => holds_any (Holds (leb (succ (succ r)) zero)) h)
+      (fun (q : Nat) => ih q))
+def ModLt : Nat -> Nat -> Prop := fun (p m : Nat) => Lt (modR (succ p) m) (succ p)
+theorem mod_lt_gen (p : Nat) : forall (m : Nat), ModLt p m :=
+  natInd (ModLt p) holds_yes
+    (fun (m : Nat) (ih : ModLt p m) =>
+      bit_cases (beq (modR (succ p) m) p) (ModLt p (succ m))
+        (fun (e : Same (beq (modR (succ p) m) p) yes) =>
+          @eq_subst Bit yes (beq (modR (succ p) m) p) (fun (z : Bit) => Lt (pick Nat z zero (succ (modR (succ p) m))) (succ p))
+            (@eq_symm Bit (beq (modR (succ p) m) p) yes e) holds_yes)
+        (fun (e : Same (beq (modR (succ p) m) p) no) =>
+          @eq_subst Bit no (beq (modR (succ p) m) p) (fun (z : Bit) => Lt (pick Nat z zero (succ (modR (succ p) m))) (succ p))
+            (@eq_symm Bit (beq (modR (succ p) m) p) no e) (lt_of_le_ne (modR (succ p) m) p ih e)))
+def DM : Nat -> Nat -> Prop := fun (p m : Nat) => Eq Nat (add (mul (divR (succ p) m) (succ p)) (modR (succ p) m)) m
+def DMG : Nat -> Nat -> Nat -> Nat -> Bit -> Prop := fun (p m d r : Nat) (c : Bit) =>
+  Eq Nat (add (mul (pick Nat c (succ d) d) (succ p)) (pick Nat c zero (succ r))) (succ m)
+theorem dm_gen (p : Nat) : forall (m : Nat), DM p m :=
+  natInd (DM p) (zero_mul (succ p))
+    (fun (m : Nat) (ih : DM p m) =>
+      bit_cases (beq (modR (succ p) m) p) (DMG p m (divR (succ p) m) (modR (succ p) m) (beq (modR (succ p) m) p))
+        (fun (e : Same (beq (modR (succ p) m) p) yes) =>
+          @eq_subst Bit yes (beq (modR (succ p) m) p) (DMG p m (divR (succ p) m) (modR (succ p) m))
+            (@eq_symm Bit (beq (modR (succ p) m) p) yes e)
+            (@eq_trans Nat (mul (succ (divR (succ p) m)) (succ p)) (add (mul (divR (succ p) m) (succ p)) (succ p)) (succ m)
+              (succ_mul (divR (succ p) m) (succ p))
+              (@eq_subst Nat (modR (succ p) m) p (fun (z : Nat) => Eq Nat (add (mul (divR (succ p) m) (succ p)) (succ z)) (succ m))
+                (beq_sound (modR (succ p) m) p e) (@eq_congr Nat Nat (add (mul (divR (succ p) m) (succ p)) (modR (succ p) m)) m succ ih))))
+        (fun (e : Same (beq (modR (succ p) m) p) no) =>
+          @eq_subst Bit no (beq (modR (succ p) m) p) (DMG p m (divR (succ p) m) (modR (succ p) m))
+            (@eq_symm Bit (beq (modR (succ p) m) p) no e)
+            (@eq_congr Nat Nat (add (mul (divR (succ p) m) (succ p)) (modR (succ p) m)) m succ ih)))
+
+def n64 : Nat := pw2 six
+def n63 : Nat := pred n64
+theorem mod_lt (f : Nat) : Lt (natMod f n64) n64 := mod_lt_gen n63 f
+theorem dm (f : Nat) : Eq Nat (add (mul (natDiv f n64) n64) (natMod f n64)) f := dm_gen n63 f
+theorem dm_inj (g f : Nat) (d : Eq Nat (natDiv g n64) (natDiv f n64)) (r : Eq Nat (natMod g n64) (natMod f n64)) : Eq Nat g f :=
+  @eq_trans Nat g (add (mul (natDiv f n64) n64) (natMod f n64)) f
+    (@eq_subst Nat (natDiv g n64) (natDiv f n64) (fun (z : Nat) => Eq Nat g (add (mul z n64) (natMod f n64))) d
+      (@eq_subst Nat (natMod g n64) (natMod f n64) (fun (z : Nat) => Eq Nat g (add (mul (natDiv g n64) n64) z)) r
+        (@eq_symm Nat (add (mul (natDiv g n64) n64) (natMod g n64)) g (dm g))))
+    (dm f)
+theorem div_lt (f W : Nat) (h : Lt f (mul W n64)) : Lt (natDiv f n64) W :=
+  lt_or_le (natDiv f n64) W (Lt (natDiv f n64) W) (fun (l : Lt (natDiv f n64) W) => l)
+    (fun (g : Le W (natDiv f n64)) => not_lt_le f (mul W n64) h
+      (le_trans (mul W n64) (mul (natDiv f n64) n64) f (mul_le_mul_r n64 W (natDiv f n64) g)
+        (rw_le (mul (natDiv f n64) n64) (add (mul (natDiv f n64) n64) (natMod f n64)) (mul (natDiv f n64) n64) f
+          (eq_refl (mul (natDiv f n64) n64)) (dm f) (le_add_r (mul (natDiv f n64) n64) (natMod f n64))))
+      (Lt (natDiv f n64) W))
+theorem add_cancel_l2 (a b c : Nat) (h : Eq Nat (add c a) (add c b)) : Eq Nat a b :=
+  add_cancel_r a b c (@eq_trans Nat (add a c) (add c a) (add b c) (add_comm a c) (@eq_trans Nat (add c a) (add c b) (add b c) h (add_comm c b)))
+
+# Bitmap layout.
+def slot : Nat -> Nat := fun (f : Nat) => add two (natDiv f n64)
+def bitP : Heap -> Nat -> Bit := fun (m : Heap) (f : Nat) => tbit (m (slot f)) (natMod f n64)
+def words : Nat -> Nat := fun (n : Nat) => natDiv (add n n63) n64
+def xorBit : Bit -> Bit -> Bit := fun (x y : Bit) => pick Bit x (notB y) y
+def fuel : Nat -> Nat -> Nat := fun (a b : Nat) => add (add a b) n64
+def bAnd : Nat -> Nat -> Nat := fun (a b : Nat) => bwise andB (fuel a b) a b
+def bXor : Nat -> Nat -> Nat := fun (a b : Nat) => bwise xorBit (fuel a b) a b
+def bOr : Nat -> Nat -> Nat := fun (a b : Nat) => bwise orB (fuel a b) a b
+# 2^64 - 1, spelled inline so the checker never unfolds it.
+def clear : Heap -> Nat -> Nat := fun (m : Heap) (f : Nat) => bAnd (m (slot f)) (bXor (pred (pw2 n64)) (pw2 (natMod f n64)))
+def mark : Heap -> Nat -> Nat := fun (m : Heap) (f : Nat) => bOr (m (slot f)) (pw2 (natMod f n64))
+def release : Nat -> Heap -> Nat -> Bit := fun (n : Nat) (m : Heap) (f : Nat) => andB (leb (succ (natDiv f n64)) (words n)) (notB (bitP m f))
+
+theorem slot_ss (f : Nat) : Eq Nat (slot f) (succ (succ (natDiv f n64))) := add_comm two (natDiv f n64)
+theorem lock_ne (f : Nat) : Not (Eq Nat (slot f) zero) :=
+  fun (e : Eq Nat (slot f) zero) => succ_ne_zero (succ (natDiv f n64)) Falsity (@eq_trans Nat (succ (succ (natDiv f n64))) (slot f) zero (@eq_symm Nat (slot f) (succ (succ (natDiv f n64))) (slot_ss f)) e)
+theorem slot_ne (f : Nat) : Not (Eq Nat one (slot f)) :=
+  fun (e : Eq Nat one (slot f)) => succ_ne_zero (natDiv f n64) Falsity
+    (@eq_symm Nat zero (succ (natDiv f n64)) (succ_inj zero (succ (natDiv f n64)) (@eq_trans Nat one (slot f) (succ (succ (natDiv f n64))) e (slot_ss f))))
+theorem slot_inj (g f : Nat) (e : Eq Nat (slot g) (slot f)) (r : Eq Nat (natMod g n64) (natMod f n64)) : Eq Nat g f :=
+  dm_inj g f (add_cancel_l2 (natDiv g n64) (natDiv f n64) two e) r
+theorem fuel_lt (a b k : Nat) (h : Lt k n64) : Lt k (fuel a b) := le_trans (succ k) n64 (fuel a b) h (le_add_l (add a b) n64)
+theorem mod_fuel (a b f : Nat) : Lt (natMod f n64) (fuel a b) := fuel_lt a b (natMod f n64) (mod_lt f)
+
+# The bit tested at g after clearing bit f's slot entry (generic in the mask, so no 2^64 is unfolded).
+theorem tbit_ax (a M P k : Nat) (h1 : Lt k (fuel a (bXor M P))) (h2 : Lt k (fuel M P)) :
+    Eq Bit (tbit (bAnd a (bXor M P)) k) (andB (tbit a k) (xorBit (tbit M k) (tbit P k))) :=
+  @eq_subst Bit (tbit (bXor M P) k) (xorBit (tbit M k) (tbit P k))
+    (fun (z : Bit) => Eq Bit (tbit (bAnd a (bXor M P)) k) (andB (tbit a k) z))
+    (tbit_bwise xorBit k (fuel M P) M P h2)
+    (tbit_bwise andB k (fuel a (bXor M P)) a (bXor M P) h1)
+theorem xor_yes (a c : Bit) (M : Bit) (hm : Eq Bit M yes) : Eq Bit (andB a (xorBit M c)) (andB a (notB c)) :=
+  @eq_subst Bit yes M (fun (z : Bit) => Eq Bit (andB a (xorBit z c)) (andB a (notB c))) (@eq_symm Bit M yes hm) (eq_refl (andB a (notB c)))
+theorem mask_bit_g (K k : Nat) (hk : Lt k K) : Eq Bit (tbit (pred (pw2 K)) k) yes :=
+  @eq_trans Bit (tbit (pred (pw2 K)) k) (leb (succ k) K) yes (tbit_ones K k) hk
+theorem mask_bit (k : Nat) (hk : Lt k n64) : Eq Bit (tbit (pred (pw2 n64)) k) yes := mask_bit_g n64 k hk
+theorem tbit_clear (m : Heap) (f k : Nat) (hk : Lt k n64) :
+    Eq Bit (tbit (clear m f) k) (andB (tbit (m (slot f)) k) (notB (beq k (natMod f n64)))) :=
+  @eq_trans Bit (tbit (clear m f) k) (andB (tbit (m (slot f)) k) (xorBit (tbit (pred (pw2 n64)) k) (tbit (pw2 (natMod f n64)) k))) (andB (tbit (m (slot f)) k) (notB (beq k (natMod f n64))))
+    (tbit_ax (m (slot f)) (pred (pw2 n64)) (pw2 (natMod f n64)) k (fuel_lt (m (slot f)) (bXor (pred (pw2 n64)) (pw2 (natMod f n64))) k hk) (fuel_lt (pred (pw2 n64)) (pw2 (natMod f n64)) k hk))
+    (@eq_subst Bit (beq k (natMod f n64)) (tbit (pw2 (natMod f n64)) k)
+      (fun (z : Bit) => Eq Bit (andB (tbit (m (slot f)) k) (xorBit (tbit (pred (pw2 n64)) k) z)) (andB (tbit (m (slot f)) k) (notB (beq k (natMod f n64)))))
+      (@eq_symm Bit (tbit (pw2 (natMod f n64)) k) (beq k (natMod f n64)) (tbit_pw2 (natMod f n64) k))
+      (xor_yes (tbit (m (slot f)) k) (beq k (natMod f n64)) (tbit (pred (pw2 n64)) k) (mask_bit k hk)))
+theorem tbit_mark (m : Heap) (f k : Nat) (hk : Lt k n64) :
+    Eq Bit (tbit (mark m f) k) (orB (tbit (m (slot f)) k) (beq k (natMod f n64))) :=
+  @eq_trans Bit (tbit (mark m f) k) (orB (tbit (m (slot f)) k) (tbit (pw2 (natMod f n64)) k)) (orB (tbit (m (slot f)) k) (beq k (natMod f n64)))
+    (tbit_bwise orB k (fuel (m (slot f)) (pw2 (natMod f n64))) (m (slot f)) (pw2 (natMod f n64)) (fuel_lt (m (slot f)) (pw2 (natMod f n64)) k hk))
+    (@eq_congr Bit Bit (tbit (pw2 (natMod f n64)) k) (beq k (natMod f n64)) (orB (tbit (m (slot f)) k)) (tbit_pw2 (natMod f n64) k))
+
+# ---------------------------------------------------------------------------
+# clear_bit / mark_bit.
+theorem bit_upd_hit (m : Heap) (s v g : Nat) (e : Same (beq s (slot g)) yes) : Eq Bit (bitP (upd m s v) g) (tbit v (natMod g n64)) :=
+  @eq_subst Bit yes (beq s (slot g)) (fun (z : Bit) => Eq Bit (tbit (pick Nat z v (m (slot g))) (natMod g n64)) (tbit v (natMod g n64)))
+    (@eq_symm Bit (beq s (slot g)) yes e) (eq_refl (tbit v (natMod g n64)))
+theorem bit_upd_miss (m : Heap) (s v g : Nat) (e : Same (beq s (slot g)) no) : Eq Bit (bitP (upd m s v) g) (bitP m g) :=
+  @eq_subst Bit no (beq s (slot g)) (fun (z : Bit) => Eq Bit (tbit (pick Nat z v (m (slot g))) (natMod g n64)) (bitP m g))
+    (@eq_symm Bit (beq s (slot g)) no e) (eq_refl (bitP m g))
+theorem iff_rw (x y : Bit) (e : Eq Bit x y) (Q : Prop) (h : Iff (Holds y) Q) : Iff (Holds x) Q :=
+  @eq_subst Bit y x (fun (z : Bit) => Iff (Holds z) Q) (@eq_symm Bit x y e) h
+theorem or_l_holds : forall (a c : Bit), Holds a -> Holds (orB a c) :=
+  bitInd (fun (a : Bit) => forall (c : Bit), Holds a -> Holds (orB a c)) (fun (c : Bit) (h : Holds yes) => holds_yes)
+    (fun (c : Bit) (h : Holds no) => holds_any (Holds (orB no c)) h)
+theorem or_r_holds : forall (a c : Bit), Holds c -> Holds (orB a c) :=
+  bitInd (fun (a : Bit) => forall (c : Bit), Holds c -> Holds (orB a c)) (fun (c : Bit) (h : Holds c) => holds_yes)
+    (fun (c : Bit) (h : Holds c) => h)
+theorem iff_and_not (a c : Bit) (Q : Prop) (hq : Iff (Holds c) Q) : Iff (Holds (andB a (notB c))) (And (Holds a) (Not Q)) :=
+  iff_mk (Holds (andB a (notB c))) (And (Holds a) (Not Q))
+    (fun (h : Holds (andB a (notB c))) => @and_intro (Holds a) (Not Q) (land_l a (notB c) h)
+      (fun (q : Q) => not_use c (land_r a (notB c) h) (iff_r (Holds c) Q hq q)))
+    (fun (h : And (Holds a) (Not Q)) => and_holds a (notB c) (@and_left (Holds a) (Not Q) h)
+      (notB_of_not c (fun (x : Holds c) => @and_right (Holds a) (Not Q) h (iff_l (Holds c) Q hq x))))
+theorem iff_or (a c : Bit) (Q : Prop) (hq : Iff (Holds c) Q) : Iff (Holds (orB a c)) (Or (Holds a) Q) :=
+  iff_mk (Holds (orB a c)) (Or (Holds a) Q)
+    (fun (h : Holds (orB a c)) => or_split a c h (Or (Holds a) Q) (fun (x : Holds a) => @or_inl (Holds a) Q x)
+      (fun (x : Holds c) => @or_inr (Holds a) Q (iff_l (Holds c) Q hq x)))
+    (fun (h : Or (Holds a) Q) => h (Holds (orB a c)) (fun (x : Holds a) => or_l_holds a c x) (fun (q : Q) => or_r_holds a c (iff_r (Holds c) Q hq q)))
+theorem same_slot_iff (g f : Nat) (es : Eq Nat (slot f) (slot g)) : Iff (Holds (beq (natMod g n64) (natMod f n64))) (Eq Nat g f) :=
+  iff_mk (Holds (beq (natMod g n64) (natMod f n64))) (Eq Nat g f)
+    (fun (h : Holds (beq (natMod g n64) (natMod f n64))) => slot_inj g f (@eq_symm Nat (slot f) (slot g) es) (beq_sound (natMod g n64) (natMod f n64) h))
+    (fun (e : Eq Nat g f) => @eq_subst Nat g f (fun (z : Nat) => Holds (beq (natMod g n64) (natMod z n64))) e (beq_refl (natMod g n64)))
+theorem miss_ne (g f : Nat) (e : Same (beq (slot f) (slot g)) no) : Not (Eq Nat g f) :=
+  fun (x : Eq Nat g f) => same_yes_no Falsity
+    (@eq_subst Bit (beq (slot f) (slot g)) yes (fun (z : Bit) => Same z no)
+      (@eq_subst Nat f g (fun (z : Nat) => Eq Bit (beq (slot f) (slot z)) yes) (@eq_symm Nat g f x) (beq_refl (slot f))) e)
+theorem slot_rw (m : Heap) (f g : Nat) (es : Eq Nat (slot f) (slot g)) : Eq Bit (tbit (m (slot f)) (natMod g n64)) (bitP m g) :=
+  @eq_subst Nat (slot f) (slot g) (fun (z : Nat) => Eq Bit (tbit (m (slot f)) (natMod g n64)) (tbit (m z) (natMod g n64))) es (eq_refl (tbit (m (slot f)) (natMod g n64)))
+theorem clear_bit (m : Heap) (f g : Nat) : Iff (Holds (bitP (upd m (slot f) (clear m f)) g)) (And (Holds (bitP m g)) (Not (Eq Nat g f))) :=
+  bit_cases (beq (slot f) (slot g)) (Iff (Holds (bitP (upd m (slot f) (clear m f)) g)) (And (Holds (bitP m g)) (Not (Eq Nat g f))))
+    (fun (e : Same (beq (slot f) (slot g)) yes) =>
+      iff_rw (bitP (upd m (slot f) (clear m f)) g) (andB (bitP m g) (notB (beq (natMod g n64) (natMod f n64))))
+        (@eq_trans Bit (bitP (upd m (slot f) (clear m f)) g) (tbit (clear m f) (natMod g n64)) (andB (bitP m g) (notB (beq (natMod g n64) (natMod f n64))))
+          (bit_upd_hit m (slot f) (clear m f) g e)
+          (@eq_subst Bit (tbit (m (slot f)) (natMod g n64)) (bitP m g)
+            (fun (z : Bit) => Eq Bit (tbit (clear m f) (natMod g n64)) (andB z (notB (beq (natMod g n64) (natMod f n64)))))
+            (slot_rw m f g (beq_sound (slot f) (slot g) e)) (tbit_clear m f (natMod g n64) (mod_lt g))))
+        (And (Holds (bitP m g)) (Not (Eq Nat g f)))
+        (iff_and_not (bitP m g) (beq (natMod g n64) (natMod f n64)) (Eq Nat g f) (same_slot_iff g f (beq_sound (slot f) (slot g) e))))
+    (fun (e : Same (beq (slot f) (slot g)) no) =>
+      iff_rw (bitP (upd m (slot f) (clear m f)) g) (bitP m g) (bit_upd_miss m (slot f) (clear m f) g e) (And (Holds (bitP m g)) (Not (Eq Nat g f)))
+        (iff_mk (Holds (bitP m g)) (And (Holds (bitP m g)) (Not (Eq Nat g f)))
+          (fun (h : Holds (bitP m g)) => @and_intro (Holds (bitP m g)) (Not (Eq Nat g f)) h (miss_ne g f e))
+          (fun (h : And (Holds (bitP m g)) (Not (Eq Nat g f))) => @and_left (Holds (bitP m g)) (Not (Eq Nat g f)) h)))
+theorem mark_bit (m : Heap) (f g : Nat) : Iff (Holds (bitP (upd m (slot f) (mark m f)) g)) (Or (Holds (bitP m g)) (Eq Nat g f)) :=
+  bit_cases (beq (slot f) (slot g)) (Iff (Holds (bitP (upd m (slot f) (mark m f)) g)) (Or (Holds (bitP m g)) (Eq Nat g f)))
+    (fun (e : Same (beq (slot f) (slot g)) yes) =>
+      iff_rw (bitP (upd m (slot f) (mark m f)) g) (orB (bitP m g) (beq (natMod g n64) (natMod f n64)))
+        (@eq_trans Bit (bitP (upd m (slot f) (mark m f)) g) (tbit (mark m f) (natMod g n64)) (orB (bitP m g) (beq (natMod g n64) (natMod f n64)))
+          (bit_upd_hit m (slot f) (mark m f) g e)
+          (@eq_subst Bit (tbit (m (slot f)) (natMod g n64)) (bitP m g)
+            (fun (z : Bit) => Eq Bit (tbit (mark m f) (natMod g n64)) (orB z (beq (natMod g n64) (natMod f n64))))
+            (slot_rw m f g (beq_sound (slot f) (slot g) e)) (tbit_mark m f (natMod g n64) (mod_lt g))))
+        (Or (Holds (bitP m g)) (Eq Nat g f))
+        (iff_or (bitP m g) (beq (natMod g n64) (natMod f n64)) (Eq Nat g f) (same_slot_iff g f (beq_sound (slot f) (slot g) e))))
+    (fun (e : Same (beq (slot f) (slot g)) no) =>
+      iff_rw (bitP (upd m (slot f) (mark m f)) g) (bitP m g) (bit_upd_miss m (slot f) (mark m f) g e) (Or (Holds (bitP m g)) (Eq Nat g f))
+        (iff_mk (Holds (bitP m g)) (Or (Holds (bitP m g)) (Eq Nat g f))
+          (fun (h : Holds (bitP m g)) => @or_inl (Holds (bitP m g)) (Eq Nat g f) h)
+          (fun (h : Or (Holds (bitP m g)) (Eq Nat g f)) => h (Holds (bitP m g)) (fun (x : Holds (bitP m g)) => x)
+            (fun (x : Eq Nat g f) => miss_ne g f e x (Holds (bitP m g))))))
