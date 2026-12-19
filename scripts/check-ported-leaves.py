@@ -178,6 +178,12 @@ GATES = [
      '(pair Bit Bit yes yes) := eq_refl (pair Bit Bit yes yes)',
      '(pair Bit Bit yes no) := eq_refl (pair Bit Bit yes no)',
      'me_ex_horizontal'),
+    ('ByteRaise',
+     ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
+     # The byte store gets scale 1 at width 64, which raiseB must reject.
+     '(bstr w64 eight zero one)',
+     '(bstr w64 one zero one)',
+     'ex_raise'),
 ]
 
 if __name__ == '__main__':
