@@ -1,0 +1,463 @@
+import NatArith
+
+# ---------------------------------------------------------------------------
+# Representation: a width-n vector is a Nat below 2^n (Lean BitVec n is
+# `Fin (2^n)`, i.e. its toNat). Bit i is the low bit of x halved i times.
+def bvOk : Nat -> Nat -> Prop := fun (n x : Nat) => Lt x (pow2 n)
+def bvLsb : Nat -> Bit := fun (x : Nat) => pick Bit (beq (bit0 x) zero) no yes
+def bvHs : Nat -> Nat -> Nat := natRec (fun (i : Nat) => Nat -> Nat) (fun (x : Nat) => x) (fun (i : Nat) (r : Nat -> Nat) (x : Nat) => r (half x))
+def bvTB : Nat -> Nat -> Bit := fun (x i : Nat) => bvLsb (bvHs i x)
+
+# Pointwise combinator: one Bit function applied to the low n bits of a and b.
+def bvMap2 : (Bit -> Bit -> Bit) -> Nat -> Nat -> Nat -> Nat := fun (f : Bit -> Bit -> Bit) =>
+  natRec (fun (n : Nat) => Nat -> Nat -> Nat) (fun (a b : Nat) => zero)
+    (fun (n : Nat) (r : Nat -> Nat -> Nat) (a b : Nat) => add (bval (f (bvLsb a) (bvLsb b))) (twice (r (half a) (half b))))
+
+theorem bv_bval_le : forall (b : Bit), Le (bval b) one := bitInd (fun (b : Bit) => Le (bval b) one) decide decide
+theorem bv_le1 (y : Nat) (h : Le y one) : Eq Nat (bval (pick Bit (beq y zero) no yes)) y :=
+  natInd (fun (z : Nat) => Le z one -> Eq Nat (bval (pick Bit (beq z zero) no yes)) z)
+    (fun (h0 : Le zero one) => eq_refl zero)
+    (fun (m : Nat) (u : Le m one -> Eq Nat (bval (pick Bit (beq m zero) no yes)) m) (h1 : Le (succ m) one) =>
+      @eq_congr Nat Nat zero m succ (le_antisymm zero m (le_zero m) h1))
+    y h
+theorem bv_lsb_val (x : Nat) : Eq Nat (bval (bvLsb x)) (bit0 x) := bv_le1 (bit0 x) (bit0_le x)
+# x = lsb + 2 * half.
+theorem bv_split (x : Nat) : Eq Nat x (add (bval (bvLsb x)) (twice (half x))) :=
+  @eq_trans Nat x (add (twice (half x)) (bit0 x)) (add (bval (bvLsb x)) (twice (half x))) (two_split x)
+    (@eq_trans Nat (add (twice (half x)) (bit0 x)) (add (bit0 x) (twice (half x))) (add (bval (bvLsb x)) (twice (half x)))
+      (add_comm (twice (half x)) (bit0 x))
+      (@eq_congr Nat Nat (bit0 x) (bval (bvLsb x)) (fun (z : Nat) => add z (twice (half x))) (@eq_symm Nat (bval (bvLsb x)) (bit0 x) (bv_lsb_val x))))
+theorem bv_bval_inj : forall (a b : Bit), Eq Nat (bval a) (bval b) -> Eq Bit a b :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Eq Nat (bval a) (bval b) -> Eq Bit a b)
+    (bitInd (fun (b : Bit) => Eq Nat one (bval b) -> Eq Bit yes b) (fun (e : Eq Nat one one) => eq_refl yes)
+      (fun (e : Eq Nat one zero) => succ_ne_zero zero (Eq Bit yes no) e))
+    (bitInd (fun (b : Bit) => Eq Nat zero (bval b) -> Eq Bit no b)
+      (fun (e : Eq Nat zero one) => succ_ne_zero zero (Eq Bit no yes) (@eq_symm Nat zero one e)) (fun (e : Eq Nat zero zero) => eq_refl no))
+# Low bit and half of a cons.
+theorem bv_cons_lsb (b : Bit) (y : Nat) : Eq Bit (bvLsb (add (bval b) (twice y))) b :=
+  bv_bval_inj (bvLsb (add (bval b) (twice y))) b
+    (@eq_trans Nat (bval (bvLsb (add (bval b) (twice y)))) (bit0 (add (bval b) (twice y))) (bval b) (bv_lsb_val (add (bval b) (twice y)))
+      (@and_right (Eq Nat (half (add (bval b) (twice y))) y) (Eq Nat (bit0 (add (bval b) (twice y))) (bval b)) (bit_half (bval b) y (bv_bval_le b))))
+theorem bv_cons_half (b : Bit) (y : Nat) : Eq Nat (half (add (bval b) (twice y))) y :=
+  @and_left (Eq Nat (half (add (bval b) (twice y))) y) (Eq Nat (bit0 (add (bval b) (twice y))) (bval b)) (bit_half (bval b) y (bv_bval_le b))
+
+# Closure: map2 stays below 2^n.
+theorem bv_map2_ok (f : Bit -> Bit -> Bit) : forall (n a b : Nat), bvOk n (bvMap2 f n a b) :=
+  natInd (fun (n : Nat) => forall (a b : Nat), bvOk n (bvMap2 f n a b))
+    (fun (a b : Nat) => le_refl one)
+    (fun (n : Nat) (ih : forall (a b : Nat), bvOk n (bvMap2 f n a b)) (a b : Nat) =>
+      bit_twice_lt (bval (f (bvLsb a) (bvLsb b))) (bvMap2 f n (half a) (half b)) (pow2 n) (bv_bval_le (f (bvLsb a) (bvLsb b))) (ih (half a) (half b)))
+
+# Per-bit view of map2 (the bridge bit-level proofs need).
+def BvMT : (Bit -> Bit -> Bit) -> Nat -> Prop := fun (f : Bit -> Bit -> Bit) (n : Nat) =>
+  forall (i a b : Nat), Lt i n -> Eq Bit (bvTB (bvMap2 f n a b) i) (f (bvTB a i) (bvTB b i))
+theorem bv_map2_tb (f : Bit -> Bit -> Bit) : forall (n : Nat), BvMT f n :=
+  natInd (BvMT f)
+    (fun (i a b : Nat) (h : Lt i zero) => holds_no h (Eq Bit (bvTB (bvMap2 f zero a b) i) (f (bvTB a i) (bvTB b i))))
+    (fun (n : Nat) (ih : BvMT f n) =>
+      natInd (fun (i : Nat) => forall (a b : Nat), Lt i (succ n) -> Eq Bit (bvTB (bvMap2 f (succ n) a b) i) (f (bvTB a i) (bvTB b i)))
+        (fun (a b : Nat) (h : Lt zero (succ n)) => bv_cons_lsb (f (bvLsb a) (bvLsb b)) (bvMap2 f n (half a) (half b)))
+        (fun (j : Nat) (u : forall (a b : Nat), Lt j (succ n) -> Eq Bit (bvTB (bvMap2 f (succ n) a b) j) (f (bvTB a j) (bvTB b j))) (a b : Nat) (h : Lt j n) =>
+          @eq_subst Nat (bvMap2 f n (half a) (half b)) (half (bvMap2 f (succ n) a b))
+            (fun (z : Nat) => Eq Bit (bvTB z j) (f (bvTB (half a) j) (bvTB (half b) j)))
+            (@eq_symm Nat (half (bvMap2 f (succ n) a b)) (bvMap2 f n (half a) (half b)) (bv_cons_half (f (bvLsb a) (bvLsb b)) (bvMap2 f n (half a) (half b))))
+            (ih j (half a) (half b) h)))
+
+# Extensionality: two width-n vectors with the same n bits are equal.
+def BvExt : Nat -> Prop := fun (n : Nat) =>
+  forall (x y : Nat), bvOk n x -> bvOk n y -> (forall (i : Nat), Lt i n -> Eq Bit (bvTB x i) (bvTB y i)) -> Eq Nat x y
+theorem bv_ext : forall (n : Nat), BvExt n :=
+  natInd BvExt
+    (fun (x y : Nat) (hx : Lt x one) (hy : Lt y one) (h : forall (i : Nat), Lt i zero -> Eq Bit (bvTB x i) (bvTB y i)) =>
+      @eq_trans Nat x zero y (le_antisymm x zero hx (le_zero x)) (le_antisymm zero y (le_zero y) hy))
+    (fun (n : Nat) (ih : BvExt n) (x y : Nat) (hx : bvOk (succ n) x) (hy : bvOk (succ n) y)
+         (h : forall (i : Nat), Lt i (succ n) -> Eq Bit (bvTB x i) (bvTB y i)) =>
+      @eq_trans Nat x (add (bval (bvLsb x)) (twice (half x))) y (bv_split x)
+        (@eq_subst Bit (bvLsb y) (bvLsb x) (fun (z : Bit) => Eq Nat (add (bval z) (twice (half x))) y) (@eq_symm Bit (bvLsb x) (bvLsb y) (h zero (le_zero n)))
+          (@eq_subst Nat (half y) (half x) (fun (z : Nat) => Eq Nat (add (bval (bvLsb y)) (twice z)) y)
+            ((ih (half y) (half x) (half_lt y (pow2 n) (pow2_pos n) hy) (half_lt x (pow2 n) (pow2_pos n) hx)
+              (fun (i : Nat) (hi : Lt i n) => @eq_symm Bit (bvTB x (succ i)) (bvTB y (succ i)) (h (succ i) hi))))
+            (@eq_symm Nat y (add (bval (bvLsb y)) (twice (half y))) (bv_split y)))))
+
+# ---------------------------------------------------------------------------
+# Bit functions and the bitwise operations (Lean &&& ||| ^^^ ~~~).
+def bvAndB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a b no
+def bvOrB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a yes b
+def bvXorB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a (pick Bit b no yes) b
+def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a no yes
+def bvAnd : Nat -> Nat -> Nat -> Nat := bvMap2 bvAndB
+def bvOr : Nat -> Nat -> Nat -> Nat := bvMap2 bvOrB
+def bvXor : Nat -> Nat -> Nat -> Nat := bvMap2 bvXorB
+def bvNot : Nat -> Nat -> Nat := fun (n x : Nat) => bvMap2 (fun (a b : Bit) => bvNotB a) n x zero
+# Truncation to n bits (Lean BitVec.ofNat n x = x mod 2^n, see bv_trunc_mod).
+def bvTrunc : Nat -> Nat -> Nat := fun (n x : Nat) => bvMap2 (fun (a b : Bit) => a) n x zero
+def bvZeroB : Bit -> Bit -> Bit := fun (a b : Bit) => no
+def bvOnes : Nat -> Nat := fun (n : Nat) => bvMap2 (fun (a b : Bit) => yes) n zero zero
+
+theorem bv_trunc_id (n x : Nat) (h : bvOk n x) : Eq Nat (bvTrunc n x) x :=
+  bv_ext n (bvTrunc n x) x (bv_map2_ok (fun (a b : Bit) => a) n x zero) h
+    (fun (i : Nat) (hi : Lt i n) => bv_map2_tb (fun (a b : Bit) => a) n i x zero hi)
+theorem bv_zero_map : forall (n a b : Nat), Eq Nat (bvMap2 bvZeroB n a b) zero :=
+  natInd (fun (n : Nat) => forall (a b : Nat), Eq Nat (bvMap2 bvZeroB n a b) zero) (fun (a b : Nat) => eq_refl zero)
+    (fun (n : Nat) (ih : forall (a b : Nat), Eq Nat (bvMap2 bvZeroB n a b) zero) (a b : Nat) =>
+      @eq_subst Nat zero (bvMap2 bvZeroB n (half a) (half b)) (fun (z : Nat) => Eq Nat (add zero (twice z)) zero)
+        (@eq_symm Nat (bvMap2 bvZeroB n (half a) (half b)) zero (ih (half a) (half b))) (eq_refl zero))
+theorem bv_ones_mask : forall (n : Nat), Eq Nat (bvOnes n) (mask n) :=
+  natInd (fun (n : Nat) => Eq Nat (bvOnes n) (mask n)) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (bvOnes n) (mask n)) =>
+      @eq_trans Nat (bvOnes (succ n)) (add one (twice (mask n))) (mask (succ n))
+        (@eq_congr Nat Nat (bvMap2 (fun (a b : Bit) => yes) n (half zero) (half zero)) (mask n) (fun (z : Nat) => add one (twice z)) ih)
+        (mask_twice n))
+
+# ---------------------------------------------------------------------------
+# A sound per-bit decision procedure (reflection) for bitwise identities over
+# free vectors at ANY width n (including generic n): Lean bv_decide goals built
+# from &&& ||| ^^^ ~~~, 0 and allOnes. Variables are indices into an env.
+def BE : Type := %type
+def beV : Nat -> BE := %ctor
+def beAnd : BE -> BE -> BE := %ctor
+def beOr : BE -> BE -> BE := %ctor
+def beXor : BE -> BE -> BE := %ctor
+def beNot : BE -> BE := %ctor
+def beZ : BE := %ctor
+def beO : BE := %ctor
+def beRec : forall (C : BE -> Type), (forall (v : Nat), C (beV v)) -> (forall (x y : BE), C x -> C y -> C (beAnd x y))
+    -> (forall (x y : BE), C x -> C y -> C (beOr x y)) -> (forall (x y : BE), C x -> C y -> C (beXor x y))
+    -> (forall (x : BE), C x -> C (beNot x)) -> C beZ -> C beO -> forall (e : BE), C e := %rec
+def beInd : forall (C : BE -> Prop), (forall (v : Nat), C (beV v)) -> (forall (x y : BE), C x -> C y -> C (beAnd x y))
+    -> (forall (x y : BE), C x -> C y -> C (beOr x y)) -> (forall (x y : BE), C x -> C y -> C (beXor x y))
+    -> (forall (x : BE), C x -> C (beNot x)) -> C beZ -> C beO -> forall (e : BE), C e := %rec
+
+def beN : Nat -> (Nat -> Nat) -> BE -> Nat := fun (n : Nat) (env : Nat -> Nat) =>
+  beRec (fun (e : BE) => Nat) (fun (v : Nat) => bvTrunc n (env v))
+    (fun (x y : BE) (a b : Nat) => bvAnd n a b) (fun (x y : BE) (a b : Nat) => bvOr n a b) (fun (x y : BE) (a b : Nat) => bvXor n a b)
+    (fun (x : BE) (a : Nat) => bvNot n a) (bvMap2 bvZeroB n zero zero) (bvOnes n)
+def beB : (Nat -> Bit) -> BE -> Bit := fun (r : Nat -> Bit) =>
+  beRec (fun (e : BE) => Bit) (fun (v : Nat) => r v)
+    (fun (x y : BE) (a b : Bit) => bvAndB a b) (fun (x y : BE) (a b : Bit) => bvOrB a b) (fun (x y : BE) (a b : Bit) => bvXorB a b)
+    (fun (x : BE) (a : Bit) => bvNotB a) no yes
+def beFr : Nat -> BE -> Bit := fun (k : Nat) =>
+  beRec (fun (e : BE) => Bit) (fun (v : Nat) => leb (succ v) k)
+    (fun (x y : BE) (a b : Bit) => andB a b) (fun (x y : BE) (a b : Bit) => andB a b) (fun (x y : BE) (a b : Bit) => andB a b)
+    (fun (x : BE) (a : Bit) => a) yes yes
+
+theorem be_ok (n : Nat) (env : Nat -> Nat) : forall (e : BE), bvOk n (beN n env e) :=
+  beInd (fun (e : BE) => bvOk n (beN n env e))
+    (fun (v : Nat) => bv_map2_ok (fun (a b : Bit) => a) n (env v) zero)
+    (fun (x y : BE) (hx : bvOk n (beN n env x)) (hy : bvOk n (beN n env y)) => bv_map2_ok bvAndB n (beN n env x) (beN n env y))
+    (fun (x y : BE) (hx : bvOk n (beN n env x)) (hy : bvOk n (beN n env y)) => bv_map2_ok bvOrB n (beN n env x) (beN n env y))
+    (fun (x y : BE) (hx : bvOk n (beN n env x)) (hy : bvOk n (beN n env y)) => bv_map2_ok bvXorB n (beN n env x) (beN n env y))
+    (fun (x : BE) (hx : bvOk n (beN n env x)) => bv_map2_ok (fun (a b : Bit) => bvNotB a) n (beN n env x) zero)
+    (bv_map2_ok bvZeroB n zero zero) (bv_map2_ok (fun (a b : Bit) => yes) n zero zero)
+
+def beRho : (Nat -> Nat) -> Nat -> Nat -> Bit := fun (env : Nat -> Nat) (i v : Nat) => bvTB (env v) i
+def BeT : Nat -> (Nat -> Nat) -> Nat -> BE -> Prop := fun (n : Nat) (env : Nat -> Nat) (i : Nat) (e : BE) =>
+  Eq Bit (bvTB (beN n env e) i) (beB (beRho env i) e)
+theorem be_tb (n : Nat) (env : Nat -> Nat) (i : Nat) (hi : Lt i n) : forall (e : BE), BeT n env i e :=
+  beInd (BeT n env i)
+    (fun (v : Nat) => bv_map2_tb (fun (a b : Bit) => a) n i (env v) zero hi)
+    (fun (x y : BE) (hx : BeT n env i x) (hy : BeT n env i y) =>
+      @eq_trans Bit (bvTB (beN n env (beAnd x y)) i) (bvAndB (bvTB (beN n env x) i) (bvTB (beN n env y) i)) (beB (beRho env i) (beAnd x y))
+        (bv_map2_tb bvAndB n i (beN n env x) (beN n env y) hi)
+        (@eq_subst Bit (beB (beRho env i) x) (bvTB (beN n env x) i) (fun (z : Bit) => Eq Bit (bvAndB z (bvTB (beN n env y) i)) (bvAndB (beB (beRho env i) x) (beB (beRho env i) y)))
+          (@eq_symm Bit (bvTB (beN n env x) i) (beB (beRho env i) x) hx)
+          (@eq_subst Bit (beB (beRho env i) y) (bvTB (beN n env y) i) (fun (z : Bit) => Eq Bit (bvAndB (beB (beRho env i) x) z) (bvAndB (beB (beRho env i) x) (beB (beRho env i) y)))
+            (@eq_symm Bit (bvTB (beN n env y) i) (beB (beRho env i) y) hy) (eq_refl (bvAndB (beB (beRho env i) x) (beB (beRho env i) y))))))
+    (fun (x y : BE) (hx : BeT n env i x) (hy : BeT n env i y) =>
+      @eq_trans Bit (bvTB (beN n env (beOr x y)) i) (bvOrB (bvTB (beN n env x) i) (bvTB (beN n env y) i)) (beB (beRho env i) (beOr x y))
+        (bv_map2_tb bvOrB n i (beN n env x) (beN n env y) hi)
+        (@eq_subst Bit (beB (beRho env i) x) (bvTB (beN n env x) i) (fun (z : Bit) => Eq Bit (bvOrB z (bvTB (beN n env y) i)) (bvOrB (beB (beRho env i) x) (beB (beRho env i) y)))
+          (@eq_symm Bit (bvTB (beN n env x) i) (beB (beRho env i) x) hx)
+          (@eq_subst Bit (beB (beRho env i) y) (bvTB (beN n env y) i) (fun (z : Bit) => Eq Bit (bvOrB (beB (beRho env i) x) z) (bvOrB (beB (beRho env i) x) (beB (beRho env i) y)))
+            (@eq_symm Bit (bvTB (beN n env y) i) (beB (beRho env i) y) hy) (eq_refl (bvOrB (beB (beRho env i) x) (beB (beRho env i) y))))))
+    (fun (x y : BE) (hx : BeT n env i x) (hy : BeT n env i y) =>
+      @eq_trans Bit (bvTB (beN n env (beXor x y)) i) (bvXorB (bvTB (beN n env x) i) (bvTB (beN n env y) i)) (beB (beRho env i) (beXor x y))
+        (bv_map2_tb bvXorB n i (beN n env x) (beN n env y) hi)
+        (@eq_subst Bit (beB (beRho env i) x) (bvTB (beN n env x) i) (fun (z : Bit) => Eq Bit (bvXorB z (bvTB (beN n env y) i)) (bvXorB (beB (beRho env i) x) (beB (beRho env i) y)))
+          (@eq_symm Bit (bvTB (beN n env x) i) (beB (beRho env i) x) hx)
+          (@eq_subst Bit (beB (beRho env i) y) (bvTB (beN n env y) i) (fun (z : Bit) => Eq Bit (bvXorB (beB (beRho env i) x) z) (bvXorB (beB (beRho env i) x) (beB (beRho env i) y)))
+            (@eq_symm Bit (bvTB (beN n env y) i) (beB (beRho env i) y) hy) (eq_refl (bvXorB (beB (beRho env i) x) (beB (beRho env i) y))))))
+    (fun (x : BE) (hx : BeT n env i x) =>
+      @eq_trans Bit (bvTB (beN n env (beNot x)) i) (bvNotB (bvTB (beN n env x) i)) (beB (beRho env i) (beNot x))
+        (bv_map2_tb (fun (a b : Bit) => bvNotB a) n i (beN n env x) zero hi)
+        (@eq_congr Bit Bit (bvTB (beN n env x) i) (beB (beRho env i) x) bvNotB hx))
+    (bv_map2_tb bvZeroB n i zero zero hi)
+    (bv_map2_tb (fun (a b : Bit) => yes) n i zero zero hi)
+
+# Holds splitting.
+theorem bv_hand (a b : Bit) (h : Holds (andB a b)) : And (Holds a) (Holds b) :=
+  bitInd (fun (c : Bit) => Holds (andB c b) -> And (Holds c) (Holds b))
+    (fun (hb : Holds b) => @and_intro (Holds yes) (Holds b) decide hb)
+    (fun (hn : Holds no) => holds_no hn (And (Holds no) (Holds b))) a h
+def bvBeq : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a b (bvNotB b)
+theorem bv_beq_sound : forall (a b : Bit), Holds (bvBeq a b) -> Eq Bit a b :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (bvBeq a b) -> Eq Bit a b)
+    (bitInd (fun (b : Bit) => Holds (bvBeq yes b) -> Eq Bit yes b) (fun (h : Holds yes) => eq_refl yes) (fun (h : Holds no) => holds_no h (Eq Bit yes no)))
+    (bitInd (fun (b : Bit) => Holds (bvBeq no b) -> Eq Bit no b) (fun (h : Holds no) => holds_no h (Eq Bit no yes)) (fun (h : Holds yes) => eq_refl no))
+
+# beB only looks at variables below k when beFr k holds.
+def BeAg : Nat -> (Nat -> Bit) -> (Nat -> Bit) -> Prop := fun (k : Nat) (r s : Nat -> Bit) => forall (v : Nat), Lt v k -> Eq Bit (r v) (s v)
+def BeE : Nat -> BE -> Prop := fun (k : Nat) (e : BE) => Holds (beFr k e) -> forall (r s : Nat -> Bit), BeAg k r s -> Eq Bit (beB r e) (beB s e)
+theorem be_ext2 (k : Nat) (g : Bit -> Bit -> Bit) (x y : BE) (hx : BeE k x) (hy : BeE k y) (h : Holds (andB (beFr k x) (beFr k y))) (r s : Nat -> Bit) (ag : BeAg k r s) :
+    Eq Bit (g (beB r x) (beB r y)) (g (beB s x) (beB s y)) :=
+  (bv_hand (beFr k x) (beFr k y) h) (Eq Bit (g (beB r x) (beB r y)) (g (beB s x) (beB s y)))
+    (fun (h1 : Holds (beFr k x)) (h2 : Holds (beFr k y)) =>
+      @eq_subst Bit (beB r x) (beB s x) (fun (z : Bit) => Eq Bit (g (beB r x) (beB r y)) (g z (beB s y))) (hx h1 r s ag)
+        (@eq_subst Bit (beB r y) (beB s y) (fun (z : Bit) => Eq Bit (g (beB r x) (beB r y)) (g (beB r x) z)) (hy h2 r s ag) (eq_refl (g (beB r x) (beB r y)))))
+theorem be_ext (k : Nat) : forall (e : BE), BeE k e :=
+  beInd (BeE k)
+    (fun (v : Nat) (h : Holds (leb (succ v) k)) (r s : Nat -> Bit) (ag : BeAg k r s) => ag v h)
+    (fun (x y : BE) (hx : BeE k x) (hy : BeE k y) => be_ext2 k bvAndB x y hx hy)
+    (fun (x y : BE) (hx : BeE k x) (hy : BeE k y) => be_ext2 k bvOrB x y hx hy)
+    (fun (x y : BE) (hx : BeE k x) (hy : BeE k y) => be_ext2 k bvXorB x y hx hy)
+    (fun (x : BE) (hx : BeE k x) (h : Holds (beFr k x)) (r s : Nat -> Bit) (ag : BeAg k r s) => @eq_congr Bit Bit (beB r x) (beB s x) bvNotB (hx h r s ag))
+    (fun (h : Holds yes) (r s : Nat -> Bit) (ag : BeAg k r s) => eq_refl no)
+    (fun (h : Holds yes) (r s : Nat -> Bit) (ag : BeAg k r s) => eq_refl yes)
+
+# Enumerate all assignments of the first k variables.
+def bvCons : Bit -> (Nat -> Bit) -> Nat -> Bit := fun (c : Bit) (r : Nat -> Bit) (v : Nat) => natRec (fun (w : Nat) => Bit) c (fun (w : Nat) (x : Bit) => r w) v
+def bvAllK : Nat -> ((Nat -> Bit) -> Bit) -> Bit := natRec (fun (k : Nat) => ((Nat -> Bit) -> Bit) -> Bit)
+  (fun (p : (Nat -> Bit) -> Bit) => p (fun (v : Nat) => no))
+  (fun (k : Nat) (q : ((Nat -> Bit) -> Bit) -> Bit) (p : (Nat -> Bit) -> Bit) => andB (q (fun (r : Nat -> Bit) => p (bvCons yes r))) (q (fun (r : Nat -> Bit) => p (bvCons no r))))
+def BvPE : Nat -> ((Nat -> Bit) -> Bit) -> Prop := fun (k : Nat) (p : (Nat -> Bit) -> Bit) => forall (r s : Nat -> Bit), BeAg k r s -> Eq Bit (p r) (p s)
+def BvAS : Nat -> Prop := fun (k : Nat) => forall (p : (Nat -> Bit) -> Bit), BvPE k p -> Holds (bvAllK k p) -> forall (r : Nat -> Bit), Holds (p r)
+theorem bv_cons_ag (k : Nat) (c : Bit) (r s : Nat -> Bit) (ag : BeAg k r s) : BeAg (succ k) (bvCons c r) (bvCons c s) :=
+  natInd (fun (v : Nat) => Lt v (succ k) -> Eq Bit (bvCons c r v) (bvCons c s v))
+    (fun (h : Lt zero (succ k)) => eq_refl c)
+    (fun (w : Nat) (u : Lt w (succ k) -> Eq Bit (bvCons c r w) (bvCons c s w)) (h : Lt w k) => ag w h)
+theorem bv_cons_eta (r : Nat -> Bit) (k : Nat) : BeAg k (bvCons (r zero) (fun (w : Nat) => r (succ w))) r :=
+  natInd (fun (v : Nat) => Lt v k -> Eq Bit (bvCons (r zero) (fun (w : Nat) => r (succ w)) v) (r v))
+    (fun (h : Lt zero k) => eq_refl (r zero))
+    (fun (w : Nat) (u : Lt w k -> Eq Bit (bvCons (r zero) (fun (w2 : Nat) => r (succ w2)) w) (r w)) (h : Lt (succ w) k) => eq_refl (r (succ w)))
+theorem bv_all_sound : forall (k : Nat), BvAS k :=
+  natInd BvAS
+    (fun (p : (Nat -> Bit) -> Bit) (pe : BvPE zero p) (h : Holds (p (fun (v : Nat) => no))) (r : Nat -> Bit) =>
+      @eq_subst Bit (p (fun (v : Nat) => no)) (p r) (fun (z : Bit) => Holds z)
+        (pe (fun (v : Nat) => no) r (fun (v : Nat) (hv : Lt v zero) => holds_no hv (Eq Bit no (r v)))) h)
+    (fun (k : Nat) (ih : BvAS k) (p : (Nat -> Bit) -> Bit) (pe : BvPE (succ k) p) (h : Holds (bvAllK (succ k) p)) (r : Nat -> Bit) =>
+      (bv_hand (bvAllK k (fun (q : Nat -> Bit) => p (bvCons yes q))) (bvAllK k (fun (q : Nat -> Bit) => p (bvCons no q))) h) (Holds (p r))
+        (fun (hy : Holds (bvAllK k (fun (q : Nat -> Bit) => p (bvCons yes q)))) (hn : Holds (bvAllK k (fun (q : Nat -> Bit) => p (bvCons no q)))) =>
+          @eq_subst Bit (p (bvCons (r zero) (fun (w : Nat) => r (succ w)))) (p r) (fun (z : Bit) => Holds z)
+            (pe (bvCons (r zero) (fun (w : Nat) => r (succ w))) r (bv_cons_eta r (succ k)))
+            (bitInd (fun (c : Bit) => Holds (p (bvCons c (fun (w : Nat) => r (succ w)))))
+              (ih (fun (q : Nat -> Bit) => p (bvCons yes q)) (fun (q s : Nat -> Bit) (ag : BeAg k q s) => pe (bvCons yes q) (bvCons yes s) (bv_cons_ag k yes q s ag)) hy (fun (w : Nat) => r (succ w)))
+              (ih (fun (q : Nat -> Bit) => p (bvCons no q)) (fun (q s : Nat -> Bit) (ag : BeAg k q s) => pe (bvCons no q) (bvCons no s) (bv_cons_ag k no q s ag)) hn (fun (w : Nat) => r (succ w)))
+              (r zero))))
+
+# The decision procedure and its soundness: an identity of two bitwise
+# expressions over k variables holds at every width n for every env.
+def bvDecP : BE -> BE -> (Nat -> Bit) -> Bit := fun (e1 e2 : BE) (r : Nat -> Bit) => bvBeq (beB r e1) (beB r e2)
+def bvDec : Nat -> BE -> BE -> Bit := fun (k : Nat) (e1 e2 : BE) => andB (andB (beFr k e1) (beFr k e2)) (bvAllK k (bvDecP e1 e2))
+theorem bv_decide (k : Nat) (e1 e2 : BE) (h : Holds (bvDec k e1 e2)) (n : Nat) (env : Nat -> Nat) : Eq Nat (beN n env e1) (beN n env e2) :=
+  (bv_hand (andB (beFr k e1) (beFr k e2)) (bvAllK k (bvDecP e1 e2)) h) (Eq Nat (beN n env e1) (beN n env e2))
+    (fun (hf : Holds (andB (beFr k e1) (beFr k e2))) (ha : Holds (bvAllK k (bvDecP e1 e2))) =>
+      bv_ext n (beN n env e1) (beN n env e2) (be_ok n env e1) (be_ok n env e2)
+        (fun (i : Nat) (hi : Lt i n) =>
+          @eq_trans Bit (bvTB (beN n env e1) i) (beB (beRho env i) e1) (bvTB (beN n env e2) i) (be_tb n env i hi e1)
+            (@eq_trans Bit (beB (beRho env i) e1) (beB (beRho env i) e2) (bvTB (beN n env e2) i)
+              (bv_beq_sound (beB (beRho env i) e1) (beB (beRho env i) e2)
+                (bv_all_sound k (bvDecP e1 e2) (fun (r s : Nat -> Bit) (ag : BeAg k r s) => be_ext2 k bvBeq e1 e2 (be_ext k e1) (be_ext k e2) hf r s ag) ha (beRho env i)))
+              (@eq_symm Bit (bvTB (beN n env e2) i) (beB (beRho env i) e2) (be_tb n env i hi e2)))))
+
+# Regression: De Morgan at every width, decided over 2 variables.
+theorem bv_demorgan (n : Nat) (env : Nat -> Nat) : Eq Nat (beN n env (beNot (beAnd (beV zero) (beV one)))) (beN n env (beOr (beNot (beV zero)) (beNot (beV one)))) :=
+  bv_decide two (beNot (beAnd (beV zero) (beV one))) (beOr (beNot (beV zero)) (beNot (beV one))) decide n env
+
+# ---------------------------------------------------------------------------
+# Numeric bridges: the bit view agrees with Lean's toNat arithmetic.
+theorem bv_div_one (x : Nat) : Eq Nat (natDiv x one) x :=
+  @and_left (Eq Nat (natDiv x one) x) (Eq Nat (natMod x one) zero)
+    (dm_unique one x zero x (le_refl one) (@eq_symm Nat (mul x one) x (mul_one x)))
+theorem bv_half_hs : forall (k x : Nat), Eq Nat (half (bvHs k x)) (bvHs k (half x)) :=
+  natInd (fun (k : Nat) => forall (x : Nat), Eq Nat (half (bvHs k x)) (bvHs k (half x)))
+    (fun (x : Nat) => eq_refl (half x))
+    (fun (k : Nat) (ih : forall (x : Nat), Eq Nat (half (bvHs k x)) (bvHs k (half x))) (x : Nat) => ih (half x))
+# bvHs k x = x / 2^k (Lean x >>> k).
+theorem bv_hs_div : forall (k x : Nat), Eq Nat (bvHs k x) (natDiv x (pow2 k)) :=
+  natInd (fun (k : Nat) => forall (x : Nat), Eq Nat (bvHs k x) (natDiv x (pow2 k)))
+    (fun (x : Nat) => @eq_symm Nat (natDiv x one) x (bv_div_one x))
+    (fun (k : Nat) (ih : forall (x : Nat), Eq Nat (bvHs k x) (natDiv x (pow2 k))) (x : Nat) =>
+      @eq_trans Nat (bvHs k (half x)) (natDiv (half x) (pow2 k)) (natDiv x (pow2 (succ k))) (ih (half x))
+        (@eq_symm Nat (natDiv x (twice (pow2 k))) (natDiv (half x) (pow2 k))
+          (@and_left (Eq Nat (natDiv x (twice (pow2 k))) (natDiv (half x) (pow2 k))) (Eq Nat (natMod x (twice (pow2 k))) (add (bit0 x) (twice (natMod (half x) (pow2 k)))))
+            (mod_twice x (pow2 k) (pow2_pos k)))))
+# testBit: Lean x.testBit i = (x >>> i) % 2 = 1.
+theorem bv_tb_val (x i : Nat) : Eq Nat (bval (bvTB x i)) (natMod (natDiv x (pow2 i)) two) :=
+  @eq_subst Nat (bvHs i x) (natDiv x (pow2 i)) (fun (z : Nat) => Eq Nat (bval (bvTB x i)) (bit0 z)) (bv_hs_div i x) (bv_lsb_val (bvHs i x))
+# Truncation is x mod 2^n (Lean BitVec.ofNat / setWidth / zeroExtend down).
+theorem bv_trunc_mod : forall (n x : Nat), Eq Nat (bvTrunc n x) (natMod x (pow2 n)) :=
+  natInd (fun (n : Nat) => forall (x : Nat), Eq Nat (bvTrunc n x) (natMod x (pow2 n)))
+    (fun (x : Nat) => @eq_symm Nat (natMod x one) zero (mod_one x))
+    (fun (n : Nat) (ih : forall (x : Nat), Eq Nat (bvTrunc n x) (natMod x (pow2 n))) (x : Nat) =>
+      @eq_trans Nat (bvTrunc (succ n) x) (add (bit0 x) (twice (natMod (half x) (pow2 n)))) (natMod x (pow2 (succ n)))
+        (@eq_subst Nat (bit0 x) (bval (bvLsb x)) (fun (z : Nat) => Eq Nat (add z (twice (bvTrunc n (half x)))) (add (bit0 x) (twice (natMod (half x) (pow2 n)))))
+          (@eq_symm Nat (bval (bvLsb x)) (bit0 x) (bv_lsb_val x))
+          (@eq_congr Nat Nat (bvTrunc n (half x)) (natMod (half x) (pow2 n)) (fun (z : Nat) => add (bit0 x) (twice z)) (ih (half x))))
+        (@eq_symm Nat (natMod x (twice (pow2 n))) (add (bit0 x) (twice (natMod (half x) (pow2 n))))
+          (@and_right (Eq Nat (natDiv x (twice (pow2 n))) (natDiv (half x) (pow2 n))) (Eq Nat (natMod x (twice (pow2 n))) (add (bit0 x) (twice (natMod (half x) (pow2 n)))))
+            (mod_twice x (pow2 n) (pow2_pos n)))))
+# ~~~x + x = 2^n - 1 for every x (bits above n ignored on the right via trunc).
+theorem bv_not_add : forall (n x : Nat), Eq Nat (add (bvNot n x) (bvTrunc n x)) (mask n) :=
+  natInd (fun (n : Nat) => forall (x : Nat), Eq Nat (add (bvNot n x) (bvTrunc n x)) (mask n))
+    (fun (x : Nat) => eq_refl zero)
+    (fun (n : Nat) (ih : forall (x : Nat), Eq Nat (add (bvNot n x) (bvTrunc n x)) (mask n)) (x : Nat) =>
+      @eq_trans Nat (add (bvNot (succ n) x) (bvTrunc (succ n) x))
+        (add (add (bval (bvNotB (bvLsb x))) (bval (bvLsb x))) (twice (add (bvNot n (half x)) (bvTrunc n (half x))))) (mask (succ n))
+        (@eq_trans Nat (add (bvNot (succ n) x) (bvTrunc (succ n) x))
+          (add (add (bval (bvNotB (bvLsb x))) (bval (bvLsb x))) (add (twice (bvNot n (half x))) (twice (bvTrunc n (half x)))))
+          (add (add (bval (bvNotB (bvLsb x))) (bval (bvLsb x))) (twice (add (bvNot n (half x)) (bvTrunc n (half x)))))
+          (add4 (bval (bvNotB (bvLsb x))) (twice (bvNot n (half x))) (bval (bvLsb x)) (twice (bvTrunc n (half x))))
+          (@eq_congr Nat Nat (add (twice (bvNot n (half x))) (twice (bvTrunc n (half x)))) (twice (add (bvNot n (half x)) (bvTrunc n (half x))))
+            (add (add (bval (bvNotB (bvLsb x))) (bval (bvLsb x)))) (@eq_symm Nat (twice (add (bvNot n (half x)) (bvTrunc n (half x)))) (add (twice (bvNot n (half x))) (twice (bvTrunc n (half x)))) (twice_add (bvNot n (half x)) (bvTrunc n (half x))))))
+        (@eq_subst Nat (mask n) (add (bvNot n (half x)) (bvTrunc n (half x))) (fun (z : Nat) => Eq Nat (add (add (bval (bvNotB (bvLsb x))) (bval (bvLsb x))) (twice z)) (mask (succ n)))
+          (@eq_symm Nat (add (bvNot n (half x)) (bvTrunc n (half x))) (mask n) (ih (half x)))
+          (@eq_subst Nat one (add (bval (bvNotB (bvLsb x))) (bval (bvLsb x))) (fun (z : Nat) => Eq Nat (add z (twice (mask n))) (mask (succ n)))
+            (bitInd (fun (c : Bit) => Eq Nat one (add (bval (bvNotB c)) (bval c))) (eq_refl one) (eq_refl one) (bvLsb x))
+            (mask_twice n))))
+# Lean ~~~x = 2^n - 1 - x on a width-n value.
+theorem bv_not_val (n x : Nat) (h : bvOk n x) : Eq Nat (bvNot n x) (natSub (mask n) x) :=
+  @eq_subst Nat (add (bvNot n x) x) (mask n) (fun (z : Nat) => Eq Nat (bvNot n x) (natSub z x))
+    (@eq_subst Nat (bvTrunc n x) x (fun (z : Nat) => Eq Nat (add (bvNot n x) z) (mask n)) (bv_trunc_id n x h) (bv_not_add n x))
+    (@eq_symm Nat (natSub (add (bvNot n x) x) x) (bvNot n x) (add_sub_cancel (bvNot n x) x))
+
+# Logical shift right (Lean x >>> k): bits move down by k.
+def bvShr : Nat -> Nat -> Nat := fun (k x : Nat) => bvHs k x
+theorem bv_shr_val (k x : Nat) : Eq Nat (bvShr k x) (natDiv x (pow2 k)) := bv_hs_div k x
+theorem bv_hs_add (i : Nat) : forall (k x : Nat), Eq Nat (bvHs i (bvHs k x)) (bvHs (add k i) x) :=
+  natInd (fun (i2 : Nat) => forall (k x : Nat), Eq Nat (bvHs i2 (bvHs k x)) (bvHs (add k i2) x))
+    (fun (k x : Nat) => eq_refl (bvHs k x))
+    (fun (i2 : Nat) (ih : forall (k x : Nat), Eq Nat (bvHs i2 (bvHs k x)) (bvHs (add k i2) x)) (k x : Nat) =>
+      @eq_trans Nat (bvHs i2 (half (bvHs k x))) (bvHs i2 (bvHs k (half x))) (bvHs (add k i2) (half x))
+        (@eq_congr Nat Nat (half (bvHs k x)) (bvHs k (half x)) (bvHs i2) (bv_half_hs k x)) (ih k (half x)))
+    i
+theorem bv_shr_tb (k x i : Nat) : Eq Bit (bvTB (bvShr k x) i) (bvTB x (add k i)) :=
+  @eq_congr Nat Bit (bvHs i (bvHs k x)) (bvHs (add k i) x) bvLsb (bv_hs_add i k x)
+theorem bv_half_le (y : Nat) : Le (half y) y :=
+  @eq_subst Nat (add (twice (half y)) (bit0 y)) y (fun (z : Nat) => Le (half y) z) (@eq_symm Nat y (add (twice (half y)) (bit0 y)) (two_split y))
+    (le_trans (half y) (twice (half y)) (add (twice (half y)) (bit0 y)) (le_add_r (half y) (half y)) (le_add_r (twice (half y)) (bit0 y)))
+theorem bv_hs_le : forall (k x : Nat), Le (bvHs k x) x :=
+  natInd (fun (k : Nat) => forall (x : Nat), Le (bvHs k x) x) (fun (x : Nat) => le_refl x)
+    (fun (k : Nat) (ih : forall (x : Nat), Le (bvHs k x) x) (x : Nat) => le_trans (bvHs k (half x)) (half x) x (ih (half x)) (bv_half_le x))
+theorem bv_shr_ok (n k x : Nat) (h : bvOk n x) : bvOk n (bvShr k x) := le_trans (succ (bvHs k x)) (succ x) (pow2 n) (bv_hs_le k x) h
+
+# Lean extractLsb' lo len x = ofNat len (x >>> lo).
+def bvExtract : Nat -> Nat -> Nat -> Nat := fun (lo len x : Nat) => bvTrunc len (bvShr lo x)
+theorem bv_extract_val (lo len x : Nat) : Eq Nat (bvExtract lo len x) (natMod (natDiv x (pow2 lo)) (pow2 len)) :=
+  @eq_subst Nat (bvShr lo x) (natDiv x (pow2 lo)) (fun (z : Nat) => Eq Nat (bvExtract lo len x) (natMod z (pow2 len))) (bv_shr_val lo x) (bv_trunc_mod len (bvShr lo x))
+theorem bv_extract_ok (lo len x : Nat) : bvOk len (bvExtract lo len x) := bv_map2_ok (fun (a b : Bit) => a) len (bvShr lo x) zero
+theorem bv_extract_tb (lo len x i : Nat) (h : Lt i len) : Eq Bit (bvTB (bvExtract lo len x) i) (bvTB x (add lo i)) :=
+  @eq_trans Bit (bvTB (bvExtract lo len x) i) (bvTB (bvShr lo x) i) (bvTB x (add lo i)) (bv_map2_tb (fun (a b : Bit) => a) len i (bvShr lo x) zero h) (bv_shr_tb lo x i)
+# Lean msb (getMsbD 0) on width succ m.
+def bvMsb : Nat -> Nat -> Bit := fun (n x : Nat) => bvTB x (pred n)
+
+# Shift left without truncation: k zero bits pushed in at the bottom.
+def bvTw : Nat -> Nat -> Nat := fun (k x : Nat) => natRec (fun (j : Nat) => Nat) x (fun (j : Nat) (r : Nat) => add (bval no) (twice r)) k
+theorem bv_tw_val : forall (k x : Nat), Eq Nat (bvTw k x) (mul x (pow2 k)) :=
+  natInd (fun (k : Nat) => forall (x : Nat), Eq Nat (bvTw k x) (mul x (pow2 k)))
+    (fun (x : Nat) => @eq_symm Nat (mul x one) x (mul_one x))
+    (fun (k : Nat) (ih : forall (x : Nat), Eq Nat (bvTw k x) (mul x (pow2 k))) (x : Nat) =>
+      @eq_trans Nat (add zero (twice (bvTw k x))) (twice (mul x (pow2 k))) (mul x (pow2 (succ k)))
+        (@eq_trans Nat (add zero (twice (bvTw k x))) (twice (bvTw k x)) (twice (mul x (pow2 k))) (nat_zero_add (twice (bvTw k x)))
+          (@eq_congr Nat Nat (bvTw k x) (mul x (pow2 k)) twice (ih x)))
+        (@eq_symm Nat (mul x (twice (pow2 k))) (twice (mul x (pow2 k))) (mul_add_r x (pow2 k) (pow2 k))))
+theorem bv_tw_hi (i : Nat) : forall (k x : Nat), Eq Bit (bvTB (bvTw k x) (add i k)) (bvTB x i) :=
+  natInd (fun (k : Nat) => forall (x : Nat), Eq Bit (bvTB (bvTw k x) (add i k)) (bvTB x i))
+    (fun (x : Nat) => eq_refl (bvTB x i))
+    (fun (k : Nat) (ih : forall (x : Nat), Eq Bit (bvTB (bvTw k x) (add i k)) (bvTB x i)) (x : Nat) =>
+      @eq_subst Nat (bvTw k x) (half (bvTw (succ k) x)) (fun (z : Nat) => Eq Bit (bvTB z (add i k)) (bvTB x i))
+        (@eq_symm Nat (half (bvTw (succ k) x)) (bvTw k x) (bv_cons_half no (bvTw k x))) (ih x))
+theorem bv_tw_lo : forall (k i x : Nat), Lt i k -> Eq Bit (bvTB (bvTw k x) i) no :=
+  natInd (fun (k : Nat) => forall (i x : Nat), Lt i k -> Eq Bit (bvTB (bvTw k x) i) no)
+    (fun (i x : Nat) (h : Lt i zero) => holds_no h (Eq Bit (bvTB (bvTw zero x) i) no))
+    (fun (k : Nat) (ih : forall (i x : Nat), Lt i k -> Eq Bit (bvTB (bvTw k x) i) no) =>
+      natInd (fun (i : Nat) => forall (x : Nat), Lt i (succ k) -> Eq Bit (bvTB (bvTw (succ k) x) i) no)
+        (fun (x : Nat) (h : Lt zero (succ k)) => bv_cons_lsb no (bvTw k x))
+        (fun (j : Nat) (u : forall (x : Nat), Lt j (succ k) -> Eq Bit (bvTB (bvTw (succ k) x) j) no) (x : Nat) (h : Lt j k) =>
+          @eq_subst Nat (bvTw k x) (half (bvTw (succ k) x)) (fun (z : Nat) => Eq Bit (bvTB z j) no)
+            (@eq_symm Nat (half (bvTw (succ k) x)) (bvTw k x) (bv_cons_half no (bvTw k x))) (ih j x h)))
+# Lean x <<< k on width n: (x * 2^k) mod 2^n.
+def bvShl : Nat -> Nat -> Nat -> Nat := fun (n k x : Nat) => bvTrunc n (bvTw k x)
+theorem bv_shl_val (n k x : Nat) : Eq Nat (bvShl n k x) (natMod (mul x (pow2 k)) (pow2 n)) :=
+  @eq_subst Nat (bvTw k x) (mul x (pow2 k)) (fun (z : Nat) => Eq Nat (bvShl n k x) (natMod z (pow2 n))) (bv_tw_val k x) (bv_trunc_mod n (bvTw k x))
+theorem bv_shl_ok (n k x : Nat) : bvOk n (bvShl n k x) := bv_map2_ok (fun (a b : Bit) => a) n (bvTw k x) zero
+
+# Modular add / sub (Lean BitVec.add / sub).
+def bvAdd : Nat -> Nat -> Nat -> Nat := fun (n a b : Nat) => natMod (add a b) (pow2 n)
+def bvSub : Nat -> Nat -> Nat -> Nat := fun (n a b : Nat) => natMod (add a (natSub (pow2 n) (natMod b (pow2 n)))) (pow2 n)
+theorem bv_add_ok (n a b : Nat) : bvOk n (bvAdd n a b) := mod_lt (pow2 n) (pow2_pos n) (add a b)
+theorem bv_sub_ok (n a b : Nat) : bvOk n (bvSub n a b) := mod_lt (pow2 n) (pow2_pos n) (add a (natSub (pow2 n) (natMod b (pow2 n))))
+theorem bv_and_ok (n a b : Nat) : bvOk n (bvAnd n a b) := bv_map2_ok bvAndB n a b
+theorem bv_or_ok (n a b : Nat) : bvOk n (bvOr n a b) := bv_map2_ok bvOrB n a b
+theorem bv_xor_ok (n a b : Nat) : bvOk n (bvXor n a b) := bv_map2_ok bvXorB n a b
+theorem bv_not_ok (n a : Nat) : bvOk n (bvNot n a) := bv_map2_ok (fun (a2 b : Bit) => bvNotB a2) n a zero
+
+# Concatenation (Lean hi ++ lo with lo of width m): hi * 2^m + lo.
+def bvConcat : Nat -> Nat -> Nat -> Nat := fun (m hi lo : Nat) => add (bvTw m hi) lo
+theorem bv_concat_val (m hi lo : Nat) : Eq Nat (bvConcat m hi lo) (add (mul hi (pow2 m)) lo) :=
+  @eq_congr Nat Nat (bvTw m hi) (mul hi (pow2 m)) (fun (z : Nat) => add z lo) (bv_tw_val m hi)
+theorem bv_cons_add (b : Bit) (A B : Nat) : Eq Nat (add (add (bval no) (twice A)) (add (bval b) (twice B))) (add (bval b) (twice (add A B))) :=
+  @eq_trans Nat (add (add zero (twice A)) (add (bval b) (twice B))) (add (add zero (bval b)) (add (twice A) (twice B))) (add (bval b) (twice (add A B)))
+    (add4 zero (twice A) (bval b) (twice B))
+    (@eq_trans Nat (add (add zero (bval b)) (add (twice A) (twice B))) (add (bval b) (add (twice A) (twice B))) (add (bval b) (twice (add A B)))
+      (@eq_congr Nat Nat (add zero (bval b)) (bval b) (fun (z : Nat) => add z (add (twice A) (twice B))) (nat_zero_add (bval b)))
+      (@eq_congr Nat Nat (add (twice A) (twice B)) (twice (add A B)) (add (bval b)) (@eq_symm Nat (twice (add A B)) (add (twice A) (twice B)) (twice_add A B))))
+def BvCC : Nat -> Prop := fun (m : Nat) => forall (h l : Nat), bvOk m l ->
+  And (forall (i : Nat), Lt i m -> Eq Bit (bvTB (bvConcat m h l) i) (bvTB l i)) (forall (i : Nat), Eq Bit (bvTB (bvConcat m h l) (add i m)) (bvTB h i))
+theorem bv_concat_tb : forall (m : Nat), BvCC m :=
+  natInd BvCC
+    (fun (h l : Nat) (hl : Lt l one) =>
+      @eq_subst Nat zero l (fun (z : Nat) => And (forall (i : Nat), Lt i zero -> Eq Bit (bvTB (bvConcat zero h z) i) (bvTB z i)) (forall (i : Nat), Eq Bit (bvTB (bvConcat zero h z) (add i zero)) (bvTB h i)))
+        (le_antisymm zero l (le_zero l) hl)
+        (@and_intro (forall (i : Nat), Lt i zero -> Eq Bit (bvTB (bvConcat zero h zero) i) (bvTB zero i)) (forall (i : Nat), Eq Bit (bvTB (bvConcat zero h zero) (add i zero)) (bvTB h i))
+          (fun (i : Nat) (qhi : Lt i zero) => holds_no qhi (Eq Bit (bvTB (bvConcat zero h zero) i) (bvTB zero i)))
+          (fun (i : Nat) => eq_refl (bvTB h i))))
+    (fun (m : Nat) (ih : BvCC m) (h l : Nat) (hl : bvOk (succ m) l) =>
+      @eq_subst Nat (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))) (bvConcat (succ m) h l)
+        (fun (z : Nat) => And (forall (i : Nat), Lt i (succ m) -> Eq Bit (bvTB z i) (bvTB l i)) (forall (i : Nat), Eq Bit (bvTB z (add i (succ m))) (bvTB h i)))
+        (@eq_symm Nat (bvConcat (succ m) h l) (add (bval (bvLsb l)) (twice (bvConcat m h (half l))))
+          (@eq_subst Nat (add (bval (bvLsb l)) (twice (half l))) l (fun (z : Nat) => Eq Nat (add (bvTw (succ m) h) z) (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))))
+            (@eq_symm Nat l (add (bval (bvLsb l)) (twice (half l))) (bv_split l))
+            (bv_cons_add (bvLsb l) (bvTw m h) (half l))))
+        ((ih h (half l) (half_lt l (pow2 m) (pow2_pos m) hl))
+          (And (forall (i : Nat), Lt i (succ m) -> Eq Bit (bvTB (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))) i) (bvTB l i))
+               (forall (i : Nat), Eq Bit (bvTB (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))) (add i (succ m))) (bvTB h i)))
+          (fun (qlo : forall (i : Nat), Lt i m -> Eq Bit (bvTB (bvConcat m h (half l)) i) (bvTB (half l) i)) (qhi : forall (i : Nat), Eq Bit (bvTB (bvConcat m h (half l)) (add i m)) (bvTB h i)) =>
+            @and_intro (forall (i : Nat), Lt i (succ m) -> Eq Bit (bvTB (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))) i) (bvTB l i))
+               (forall (i : Nat), Eq Bit (bvTB (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))) (add i (succ m))) (bvTB h i))
+              (natInd (fun (i : Nat) => Lt i (succ m) -> Eq Bit (bvTB (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))) i) (bvTB l i))
+                (fun (h0 : Lt zero (succ m)) => bv_cons_lsb (bvLsb l) (bvConcat m h (half l)))
+                (fun (j : Nat) (u : Lt j (succ m) -> Eq Bit (bvTB (add (bval (bvLsb l)) (twice (bvConcat m h (half l)))) j) (bvTB l j)) (hj : Lt j m) =>
+                  @eq_subst Nat (bvConcat m h (half l)) (half (add (bval (bvLsb l)) (twice (bvConcat m h (half l))))) (fun (z : Nat) => Eq Bit (bvTB z j) (bvTB (half l) j))
+                    (@eq_symm Nat (half (add (bval (bvLsb l)) (twice (bvConcat m h (half l))))) (bvConcat m h (half l)) (bv_cons_half (bvLsb l) (bvConcat m h (half l))))
+                    (qlo j hj)))
+              (fun (i : Nat) =>
+                @eq_subst Nat (bvConcat m h (half l)) (half (add (bval (bvLsb l)) (twice (bvConcat m h (half l))))) (fun (z : Nat) => Eq Bit (bvTB z (add i m)) (bvTB h i))
+                  (@eq_symm Nat (half (add (bval (bvLsb l)) (twice (bvConcat m h (half l))))) (bvConcat m h (half l)) (bv_cons_half (bvLsb l) (bvConcat m h (half l))))
+                  (qhi i)))))
+
+# Round trips: extractLsb' 0 m (hi ++ lo) = lo and extractLsb' m k (hi ++ lo) = setWidth k hi.
+theorem bv_extract_concat_lo (m h l : Nat) (hl : bvOk m l) : Eq Nat (bvExtract zero m (bvConcat m h l)) l :=
+  (bv_concat_tb m h l hl) (Eq Nat (bvExtract zero m (bvConcat m h l)) l)
+    (fun (qlo : forall (i : Nat), Lt i m -> Eq Bit (bvTB (bvConcat m h l) i) (bvTB l i)) (qhi : forall (i : Nat), Eq Bit (bvTB (bvConcat m h l) (add i m)) (bvTB h i)) =>
+      bv_ext m (bvExtract zero m (bvConcat m h l)) l (bv_extract_ok zero m (bvConcat m h l)) hl
+        (fun (i : Nat) (hi : Lt i m) =>
+          @eq_trans Bit (bvTB (bvExtract zero m (bvConcat m h l)) i) (bvTB (bvConcat m h l) (add zero i)) (bvTB l i)
+            (bv_extract_tb zero m (bvConcat m h l) i hi)
+            (@eq_subst Nat i (add zero i) (fun (z : Nat) => Eq Bit (bvTB (bvConcat m h l) z) (bvTB l i)) (@eq_symm Nat (add zero i) i (nat_zero_add i)) (qlo i hi))))
+theorem bv_extract_concat_hi (m k h l : Nat) (hl : bvOk m l) : Eq Nat (bvExtract m k (bvConcat m h l)) (bvTrunc k h) :=
+  (bv_concat_tb m h l hl) (Eq Nat (bvExtract m k (bvConcat m h l)) (bvTrunc k h))
+    (fun (qlo : forall (i : Nat), Lt i m -> Eq Bit (bvTB (bvConcat m h l) i) (bvTB l i)) (qhi : forall (i : Nat), Eq Bit (bvTB (bvConcat m h l) (add i m)) (bvTB h i)) =>
+      bv_ext k (bvExtract m k (bvConcat m h l)) (bvTrunc k h) (bv_extract_ok m k (bvConcat m h l)) (bv_map2_ok (fun (a b : Bit) => a) k h zero)
+        (fun (i : Nat) (hi : Lt i k) =>
+          @eq_trans Bit (bvTB (bvExtract m k (bvConcat m h l)) i) (bvTB (bvConcat m h l) (add m i)) (bvTB (bvTrunc k h) i)
+            (bv_extract_tb m k (bvConcat m h l) i hi)
+            (@eq_subst Nat (add i m) (add m i) (fun (z : Nat) => Eq Bit (bvTB (bvConcat m h l) z) (bvTB (bvTrunc k h) i)) (add_comm i m)
+              (@eq_trans Bit (bvTB (bvConcat m h l) (add i m)) (bvTB h i) (bvTB (bvTrunc k h) i) (qhi i)
+                (@eq_symm Bit (bvTB (bvTrunc k h) i) (bvTB h i) (bv_map2_tb (fun (a b : Bit) => a) k i h zero hi))))))
+
+# Concrete instances (width 4): ~~~0b0101 = 0b1010, (0b0011 ++ 0b01 as width 2) = 0b1101.
+def bvFive : Nat := succ (succ (succ (succ (succ zero))))
+def bvTen : Nat := add bvFive bvFive
+def bvThree : Nat := succ (succ (succ zero))
+theorem bv_inst_not : Eq Nat (bvNot (succ bvThree) bvFive) bvTen := eq_refl bvTen
+theorem bv_inst_concat : Eq Nat (bvConcat two (succ two) one) (succ (add bvTen two)) := eq_refl (succ (add bvTen two))

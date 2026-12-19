@@ -324,6 +324,14 @@ GATES = [
      '(add (sregs s one) (kaSl (beq m ka8)))',
      '(add (sregs s one) (kaSl (beq m ka9)))',
      'ka_g7'),
+    ('BitVec',
+     ['bv_map2_tb', 'bv_ext', 'bv_trunc_mod', 'bv_tb_val', 'bv_not_val', 'bv_decide', 'bv_demorgan',
+      'bv_shr_val', 'bv_shr_tb', 'bv_extract_val', 'bv_extract_tb', 'bv_shl_val', 'bv_tw_hi', 'bv_tw_lo',
+      'bv_concat_val', 'bv_concat_tb', 'bv_extract_concat_lo', 'bv_extract_concat_hi', 'bv_inst_not'],
+     # Bitwise not must flip the bit.
+     'def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a no yes',
+     'def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a yes yes',
+     'bv_beq_sound'),
 ]
 
 if __name__ == '__main__':
