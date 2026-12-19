@@ -1,0 +1,403 @@
+import X64AbiA
+import X64RegList
+
+# Port of FormLang/Backend/X64Abi.lean `pushes` and `pops` (register-list
+# save/restore in supervisor mode). Lean `t.r q` is `val (xr t q)`, `L` is a
+# register list XRL, `8 * n` is `mul u8 n`, `≠ RSP` is `NB _ RSP`.
+#
+# Representation note: Form memory is a function on N terms, while Lean's is
+# on Nat, and so is the register file. Lean's `if q = RSP` register clause is
+# split into the RSP value and `NB q RSP -> xr u q = xr t q`. Push writes go through xupd (compares by value), so `pushes` states
+# its memory facts for every address term `p` of the Lean value. A pop reads
+# the machine's own address term, so `pops` names it: `xsub (rspAt (xr t RSP) k)
+# KBASE`, whose value is `X + 8 k - KBASE` (val_rspAt, sub as in Lean).
+
+# ---------------------------------------------------------------------------
+# Nat helpers.
+theorem pred_nsub (y : Nat) : forall (b : Nat), Eq Nat (natSub (pred y) b) (pred (natSub y b)) :=
+  natInd (fun (b : Nat) => Eq Nat (natSub (pred y) b) (pred (natSub y b))) (eq_refl (pred y))
+    (fun (b : Nat) (ih : Eq Nat (natSub (pred y) b) (pred (natSub y b))) =>
+      @eq_congr Nat Nat (natSub (pred y) b) (pred (natSub y b)) pred ih)
+theorem sub_sub (x b : Nat) : forall (a : Nat), Eq Nat (natSub (natSub x a) b) (natSub x (add b a)) :=
+  natInd (fun (a : Nat) => Eq Nat (natSub (natSub x a) b) (natSub x (add b a))) (eq_refl (natSub x b))
+    (fun (a : Nat) (ih : Eq Nat (natSub (natSub x a) b) (natSub x (add b a))) =>
+      @eq_trans Nat (natSub (pred (natSub x a)) b) (pred (natSub (natSub x a) b)) (pred (natSub x (add b a)))
+        (pred_nsub (natSub x a) b) (@eq_congr Nat Nat (natSub (natSub x a) b) (natSub x (add b a)) pred ih))
+theorem sub_comm (y a b : Nat) : Eq Nat (natSub (natSub y a) b) (natSub (natSub y b) a) :=
+  @eq_trans Nat (natSub (natSub y a) b) (natSub y (add b a)) (natSub (natSub y b) a) (sub_sub y b a)
+    (@eq_trans Nat (natSub y (add b a)) (natSub y (add a b)) (natSub (natSub y b) a)
+      (@eq_congr Nat Nat (add b a) (add a b) (natSub y) (add_comm b a))
+      (@eq_symm Nat (natSub (natSub y b) a) (natSub y (add a b)) (sub_sub y a b)))
+theorem le_subr8 (d c x : Nat) (h : Le (add d c) x) : Le d (natSub x c) :=
+  add_le_cancel_r d (natSub x c) c
+    (rw_le (add d c) x (add d c) (add (natSub x c) c) (eq_refl (add d c))
+      (@eq_symm Nat (add (natSub x c) c) x (sub_add_le c x (le_trans c (add d c) x (le_add_l d c) h))) h)
+theorem le_sub_l (c d x : Nat) (h : Le (add c d) x) : Le d (natSub x c) :=
+  le_subr8 d c x (rw_le (add c d) x (add d c) x (add_comm c d) (eq_refl x) h)
+theorem lt_le_tr (a b c : Nat) (h : Lt a b) (g : Le b c) : Lt a c := le_trans (succ a) b c h g
+theorem ne_lt (x y : Nat) (h : Lt x y) (e : Eq Nat x y) : Falsity :=
+  lt_irrefl y Falsity (@eq_subst Nat x y (fun (z : Nat) => Lt z y) e h)
+theorem sub8_lt (z : Nat) (h : Le u8 z) : Lt (natSub z u8) z :=
+  @eq_subst Nat (add (natSub z u8) u8) z (fun (w : Nat) => Lt (natSub z u8) w) (sub_add_le u8 z h)
+    (le_add_r (natSub z u8) u7)
+theorem nb_ne (p a : N) (h : Eq Nat (val p) (val a) -> Falsity) : Same (neq p a) no :=
+  bit_case (neq p a) (Same (neq p a) no) (fun (y : Holds (neq p a)) => h (neq_sound p a y) (Same (neq p a) no))
+    (fun (n : Same (neq p a) no) => n)
+# ---------------------------------------------------------------------------
+# pushes.
+def PsR : Nat -> Nat -> XSt -> XSt -> Prop := fun (n X : Nat) (t u : XSt) =>
+  And (Eq Nat (val (xr u RSP)) (natSub X (mul u8 n))) (forall (q : N), NB q RSP -> Eq N (xr u q) (xr t q))
+def PsM : Nat -> XRL -> Nat -> XSt -> XSt -> Prop := fun (K : Nat) (L : XRL) (X : Nat) (t u : XSt) => forall (k : Nat), Lt k (rlength L) ->
+  forall (p : N), Eq Nat (val p) (natSub (natSub X (mul u8 (succ k))) K) -> Eq N (mmem (xm u) p) (xr t (rget L k))
+def PsO : Nat -> Nat -> Nat -> XSt -> XSt -> Prop := fun (K n X : Nat) (t u : XSt) => forall (p : N),
+  Or (Lt (val p) (natSub (natSub X (mul u8 n)) K)) (Le (natSub X K) (val p)) ->
+  Eq N (mmem (xm u) p) (mmem (xm t) p)
+def PsC : Nat -> XRL -> XSt -> XSt -> Prop := fun (K : Nat) (L : XRL) (t u : XSt) =>
+  And (PsR (rlength L) (val (xr t RSP)) t u) (And (PsM K L (val (xr t RSP)) t u) (PsO K (rlength L) (val (xr t RSP)) t u))
+def PushP : XRL -> Prop := fun (L : XRL) => forall (t : XSt), (forall (r : N), RMem r L -> NB r RSP) ->
+  Le (add (val KBASE) (mul u8 (rlength L))) (val (xr t RSP)) -> Sup t -> PsC (val KBASE) L t (execL (pushL L) t)
+
+def pA : XSt -> N := fun (t : XSt) => xsub (nsub (xr t RSP) N8) KBASE
+def pS : N -> XSt -> XSt := fun (r : N) (t : XSt) => xsetM (xset t RSP (nsub (xr t RSP) N8)) (pA t) (xr t r)
+
+theorem push_nil (K : Nat) (t : XSt) : PsC K xrnil t t :=
+  @and_intro (PsR zero (val (xr t RSP)) t t) (And (PsM K xrnil (val (xr t RSP)) t t) (PsO K zero (val (xr t RSP)) t t))
+    (@and_intro (Eq Nat (val (xr t RSP)) (val (xr t RSP))) (forall (q : N), NB q RSP -> Eq N (xr t q) (xr t q))
+      (eq_refl (val (xr t RSP))) (fun (q : N) (h : NB q RSP) => eq_refl (xr t q)))
+    (@and_intro (PsM K xrnil (val (xr t RSP)) t t) (PsO K zero (val (xr t RSP)) t t)
+      (fun (k : Nat) (h : Lt k zero) => not_succ_le_zero k (forall (p : N), Eq Nat (val p) (natSub (natSub (val (xr t RSP)) (mul u8 (succ k))) K) -> Eq N (mmem (xm t) p) (xr t (rget xrnil k))) h)
+      (fun (p : N) (o : Or (Lt (val p) (natSub (val (xr t RSP)) K)) (Le (natSub (val (xr t RSP)) K) (val p))) => eq_refl (mmem (xm t) p)))
+
+theorem ps_le8 (K M X : Nat) (hs : Le (add K (add M u8)) X) : Le (add K u8) X :=
+  le_trans (add K u8) (add K (add M u8)) X (add_le_add_l u8 (add M u8) K (le_add_l M u8)) hs
+theorem ps_r4 (r : N) (t : XSt) (hr : NB r RSP) (h8 : Holds (xle (nadd KBASE N8) (xr t RSP))) (hc : Sup t) :
+    Eq Nat (val (xr (xexec1 (xpush r) t) RSP)) (natSub (val (xr t RSP)) u8) :=
+  @eq_subst XSt (pS r t) (xexec1 (xpush r) t) (fun (u : XSt) => Eq Nat (val (xr u RSP)) (natSub (val (xr t RSP)) u8))
+    (@eq_symm XSt (xexec1 (xpush r) t) (pS r t) (@push_eq r t hr h8 hc))
+    (@eq_trans Nat (val (xr (pS r t) RSP)) (val (nsub (xr t RSP) N8)) (natSub (val (xr t RSP)) u8)
+      (@eq_congr N Nat (xr (pS r t) RSP) (nsub (xr t RSP) N8) val
+        (set_same t RSP (nsub (xr t RSP) N8) RSP (neq_complete RSP RSP (eq_refl (val RSP)))))
+      (nsub_sound (xr t RSP) N8))
+theorem ps_rq (r : N) (t : XSt) (hr : NB r RSP) (h8 : Holds (xle (nadd KBASE N8) (xr t RSP))) (hc : Sup t)
+    (q : N) (h : NB q RSP) : Eq N (xr (xexec1 (xpush r) t) q) (xr t q) :=
+  @eq_subst XSt (pS r t) (xexec1 (xpush r) t) (fun (u : XSt) => Eq N (xr u q) (xr t q))
+    (@eq_symm XSt (xexec1 (xpush r) t) (pS r t) (@push_eq r t hr h8 hc)) (set_other t RSP (nsub (xr t RSP) N8) q h)
+theorem ps_hm (r : N) (t : XSt) (hr : NB r RSP) (h8 : Holds (xle (nadd KBASE N8) (xr t RSP))) (hc : Sup t) (p : N) :
+    Eq N (mmem (xm (xexec1 (xpush r) t)) p) (pick N (neq p (pA t)) (xr t r) (mmem (xm t) p)) :=
+  @eq_subst XSt (pS r t) (xexec1 (xpush r) t) (fun (u : XSt) => Eq N (mmem (xm u) p) (pick N (neq p (pA t)) (xr t r) (mmem (xm t) p)))
+    (@eq_symm XSt (xexec1 (xpush r) t) (pS r t) (@push_eq r t hr h8 hc)) (eq_refl (pick N (neq p (pA t)) (xr t r) (mmem (xm t) p)))
+theorem ps_sup (r : N) (t : XSt) (hr : NB r RSP) (h8 : Holds (xle (nadd KBASE N8) (xr t RSP))) (hc : Sup t) :
+    Sup (xexec1 (xpush r) t) :=
+  @eq_subst XSt (pS r t) (xexec1 (xpush r) t) Sup (@eq_symm XSt (xexec1 (xpush r) t) (pS r t) (@push_eq r t hr h8 hc)) hc
+theorem ps_va (t : XSt) (h8 : Holds (xle (nadd KBASE N8) (xr t RSP))) :
+    Eq Nat (val (pA t)) (natSub (natSub (val (xr t RSP)) u8) (val KBASE)) :=
+  @eq_trans Nat (val (pA t)) (natSub (val (nsub (xr t RSP) N8)) (val KBASE)) (natSub (natSub (val (xr t RSP)) u8) (val KBASE))
+    (xsub_val (nsub (xr t RSP) N8) KBASE (xle_le KBASE (nsub (xr t RSP) N8) (le8 KBASE (xr t RSP) h8)))
+    (@eq_congr Nat Nat (val (nsub (xr t RSP) N8)) (natSub (val (xr t RSP)) u8) (fun (z : Nat) => natSub z (val KBASE)) (nsub_sound (xr t RSP) N8))
+
+# The cons step over abstract facts about the first push t1 and the IH result u.
+theorem ps_fin (K : Nat) (t t1 u : XSt) (r A p : N) (n : Nat) (Y : Nat) (i3 : PsO K n Y t1 u)
+    (hm : forall (p : N), Eq N (mmem (xm t1) p) (pick N (neq p A) (xr t r) (mmem (xm t) p)))
+    (o : Or (Lt (val p) (natSub (natSub Y (mul u8 n)) K)) (Le (natSub Y K) (val p)))
+    (ne : Eq Nat (val p) (val A) -> Falsity) : Eq N (mmem (xm u) p) (mmem (xm t) p) :=
+  @eq_trans N (mmem (xm u) p) (mmem (xm t1) p) (mmem (xm t) p) (i3 p o)
+    (@eq_trans N (mmem (xm t1) p) (pick N (neq p A) (xr t r) (mmem (xm t) p)) (mmem (xm t) p) (hm p)
+      (@pick_no N (neq p A) (xr t r) (mmem (xm t) p) (nb_ne p A ne)))
+theorem push_core (r : N) (L : XRL) (t t1 u : XSt) (X K : Nat) (A : N)
+    (rq : forall (q : N), NB q RSP -> Eq N (xr t1 q) (xr t q))
+    (hm : forall (p : N), Eq N (mmem (xm t1) p) (pick N (neq p A) (xr t r) (mmem (xm t) p)))
+    (va : Eq Nat (val A) (natSub (natSub X u8) K)) (hz : Le u8 (natSub X K))
+    (hL : forall (q : N), RMem q L -> NB q RSP)
+    (i1 : PsR (rlength L) (natSub X u8) t1 u) (i2 : PsM K L (natSub X u8) t1 u) (i3 : PsO K (rlength L) (natSub X u8) t1 u) :
+    And (PsR (succ (rlength L)) X t u) (And (PsM K (xrcons r L) X t u) (PsO K (succ (rlength L)) X t u)) :=
+  @and_intro (PsR (succ (rlength L)) X t u) (And (PsM K (xrcons r L) X t u) (PsO K (succ (rlength L)) X t u))
+    (@and_intro (Eq Nat (val (xr u RSP)) (natSub X (mul u8 (succ (rlength L))))) (forall (q : N), NB q RSP -> Eq N (xr u q) (xr t q))
+      (@eq_trans Nat (val (xr u RSP)) (natSub (natSub X u8) (mul u8 (rlength L))) (natSub X (mul u8 (succ (rlength L))))
+        (@and_left (Eq Nat (val (xr u RSP)) (natSub (natSub X u8) (mul u8 (rlength L)))) (forall (q : N), NB q RSP -> Eq N (xr u q) (xr t1 q)) i1)
+        (sub_sub X (mul u8 (rlength L)) u8))
+      (fun (q : N) (h : NB q RSP) => @eq_trans N (xr u q) (xr t1 q) (xr t q)
+        (@and_right (Eq Nat (val (xr u RSP)) (natSub (natSub X u8) (mul u8 (rlength L)))) (forall (q : N), NB q RSP -> Eq N (xr u q) (xr t1 q)) i1 q h)
+        (rq q h)))
+    (@and_intro (PsM K (xrcons r L) X t u) (PsO K (succ (rlength L)) X t u)
+      (fun (k : Nat) => nat_cases k (fun (j : Nat) => Lt j (succ (rlength L)) -> (forall (p : N),
+          Eq Nat (val p) (natSub (natSub X (mul u8 (succ j))) K) -> Eq N (mmem (xm u) p) (xr t (rget (xrcons r L) j))))
+        (fun (h : Lt zero (succ (rlength L))) (p : N) (e : Eq Nat (val p) (natSub (natSub X u8) K)) =>
+          @eq_trans N (mmem (xm u) p) (mmem (xm t1) p) (xr t r)
+            (i3 p (@or_inr (Lt (val p) (natSub (natSub (natSub X u8) (mul u8 (rlength L))) K)) (Le (natSub (natSub X u8) K) (val p))
+              (le_of_eq (natSub (natSub X u8) K) (val p) (@eq_symm Nat (val p) (natSub (natSub X u8) K) e))))
+            (@eq_trans N (mmem (xm t1) p) (pick N (neq p A) (xr t r) (mmem (xm t) p)) (xr t r) (hm p)
+              (@pick_holds N (neq p A) (xr t r) (mmem (xm t) p)
+                (neq_complete p A (@eq_trans Nat (val p) (natSub (natSub X u8) K) (val A) e (@eq_symm Nat (val A) (natSub (natSub X u8) K) va))))))
+        (fun (j : Nat) (h : Lt (succ j) (succ (rlength L))) (p : N) (e : Eq Nat (val p) (natSub (natSub X (mul u8 (succ (succ j)))) K)) =>
+          @eq_trans N (mmem (xm u) p) (xr t1 (rget L j)) (xr t (rget L j))
+            (i2 j h p (@eq_trans Nat (val p) (natSub (natSub X (mul u8 (succ (succ j)))) K) (natSub (natSub (natSub X u8) (mul u8 (succ j))) K) e
+              (@eq_congr Nat Nat (natSub X (mul u8 (succ (succ j)))) (natSub (natSub X u8) (mul u8 (succ j))) (fun (z : Nat) => natSub z K)
+                (@eq_symm Nat (natSub (natSub X u8) (mul u8 (succ j))) (natSub X (mul u8 (succ (succ j)))) (sub_sub X (mul u8 (succ j)) u8)))))
+            (rq (rget L j) (hL (rget L j) (get_mem L j h)))))
+      (fun (p : N) (o : Or (Lt (val p) (natSub (natSub X (mul u8 (succ (rlength L)))) K)) (Le (natSub X K) (val p))) =>
+        o (Eq N (mmem (xm u) p) (mmem (xm t) p))
+          (fun (l : Lt (val p) (natSub (natSub X (mul u8 (succ (rlength L)))) K)) =>
+            ps_fin K t t1 u r A p (rlength L) (natSub X u8) i3 hm
+              (@or_inl (Lt (val p) (natSub (natSub (natSub X u8) (mul u8 (rlength L))) K)) (Le (natSub (natSub X u8) K) (val p))
+                (@eq_subst Nat (natSub X (mul u8 (succ (rlength L)))) (natSub (natSub X u8) (mul u8 (rlength L))) (fun (z : Nat) => Lt (val p) (natSub z K))
+                  (@eq_symm Nat (natSub (natSub X u8) (mul u8 (rlength L))) (natSub X (mul u8 (succ (rlength L)))) (sub_sub X (mul u8 (rlength L)) u8)) l))
+              (ne_lt (val p) (val A)
+                (lt_le_tr (val p) (natSub (natSub (natSub X u8) (mul u8 (rlength L))) K) (val A)
+                  (@eq_subst Nat (natSub X (mul u8 (succ (rlength L)))) (natSub (natSub X u8) (mul u8 (rlength L))) (fun (z : Nat) => Lt (val p) (natSub z K))
+                    (@eq_symm Nat (natSub (natSub X u8) (mul u8 (rlength L))) (natSub X (mul u8 (succ (rlength L)))) (sub_sub X (mul u8 (rlength L)) u8)) l)
+                  (rw_le (natSub (natSub (natSub X u8) K) (mul u8 (rlength L))) (natSub (natSub X u8) K)
+                    (natSub (natSub (natSub X u8) (mul u8 (rlength L))) K) (val A)
+                    (sub_comm (natSub X u8) K (mul u8 (rlength L)))
+                    (@eq_symm Nat (val A) (natSub (natSub X u8) K) va)
+                    (sub_le (mul u8 (rlength L)) (natSub (natSub X u8) K))))))
+          (fun (g : Le (natSub X K) (val p)) =>
+            ps_fin K t t1 u r A p (rlength L) (natSub X u8) i3 hm
+              (@or_inr (Lt (val p) (natSub (natSub (natSub X u8) (mul u8 (rlength L))) K)) (Le (natSub (natSub X u8) K) (val p))
+                (le_trans (natSub (natSub X u8) K) (natSub X K) (val p)
+                  (rw_le (natSub (natSub X K) u8) (natSub X K) (natSub (natSub X u8) K) (natSub X K)
+                    (sub_comm X K u8) (eq_refl (natSub X K)) (sub_le u8 (natSub X K)))
+                  g))
+              (fun (e : Eq Nat (val p) (val A)) => ne_lt (val A) (val p)
+                (lt_le_tr (val A) (natSub X K) (val p)
+                  (@eq_subst Nat (natSub (natSub X K) u8) (val A) (fun (z : Nat) => Lt z (natSub X K))
+                    (@eq_trans Nat (natSub (natSub X K) u8) (natSub (natSub X u8) K) (val A) (sub_comm X K u8)
+                      (@eq_symm Nat (val A) (natSub (natSub X u8) K) va))
+                    (sub8_lt (natSub X K) hz))
+                  g)
+                (@eq_symm Nat (val p) (val A) e)))))
+theorem push_step (r : N) (L : XRL) (t : XSt) (hL : forall (q : N), RMem q (xrcons r L) -> NB q RSP)
+    (hs : Le (add (val KBASE) (mul u8 (succ (rlength L)))) (val (xr t RSP))) (hc : Sup t)
+    (h8 : Holds (xle (nadd KBASE N8) (xr t RSP)))
+    (ihc : PsC (val KBASE) L (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t))) :
+    PsC (val KBASE) (xrcons r L) t (execL (pushL L) (xexec1 (xpush r) t)) :=
+  push_core r L t (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)) (val (xr t RSP)) (val KBASE) (pA t)
+    (ps_rq r t (hL r (mem_cons_self r L)) h8 hc) (ps_hm r t (hL r (mem_cons_self r L)) h8 hc) (ps_va t h8)
+    (le_sub_l (val KBASE) u8 (val (xr t RSP)) (ps_le8 (val KBASE) (mul u8 (rlength L)) (val (xr t RSP)) hs))
+    (fun (q : N) (m : RMem q L) => hL q (mem_cons_of_mem q r L m))
+    (@eq_subst Nat (val (xr (xexec1 (xpush r) t) RSP)) (natSub (val (xr t RSP)) u8)
+      (fun (z : Nat) => PsR (rlength L) z (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+      (ps_r4 r t (hL r (mem_cons_self r L)) h8 hc)
+      (@and_left (PsR (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+        (And (PsM (val KBASE) L (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+          (PsO (val KBASE) (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))) ihc))
+    (@eq_subst Nat (val (xr (xexec1 (xpush r) t) RSP)) (natSub (val (xr t RSP)) u8)
+      (fun (z : Nat) => PsM (val KBASE) L z (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+      (ps_r4 r t (hL r (mem_cons_self r L)) h8 hc)
+      (@and_left (PsM (val KBASE) L (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+        (PsO (val KBASE) (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+        (@and_right (PsR (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+          (And (PsM (val KBASE) L (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+            (PsO (val KBASE) (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))) ihc)))
+    (@eq_subst Nat (val (xr (xexec1 (xpush r) t) RSP)) (natSub (val (xr t RSP)) u8)
+      (fun (z : Nat) => PsO (val KBASE) (rlength L) z (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+      (ps_r4 r t (hL r (mem_cons_self r L)) h8 hc)
+      (@and_right (PsM (val KBASE) L (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+        (PsO (val KBASE) (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+        (@and_right (PsR (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+          (And (PsM (val KBASE) L (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))
+            (PsO (val KBASE) (rlength L) (val (xr (xexec1 (xpush r) t) RSP)) (xexec1 (xpush r) t) (execL (pushL L) (xexec1 (xpush r) t)))) ihc)))
+theorem ps_h8k (kb x : N) (h : Le (add (val kb) u8) (val x)) : Holds (xle (nadd kb N8) x) :=
+  xle_holds (nadd kb N8) x
+    (rw_le (add (val kb) u8) (val x) (val (nadd kb N8)) (val x)
+      (@eq_symm Nat (val (nadd kb N8)) (add (val kb) (val N8)) (nadd_sound kb N8)) (eq_refl (val x)) h)
+theorem ps_h8 (L : XRL) (t : XSt) (hs : Le (add (val KBASE) (mul u8 (succ (rlength L)))) (val (xr t RSP))) :
+    Holds (xle (nadd KBASE N8) (xr t RSP)) :=
+  ps_h8k KBASE (xr t RSP) (ps_le8 (val KBASE) (mul u8 (rlength L)) (val (xr t RSP)) hs)
+theorem ps_hs1 (K : Nat) (L : XRL) (t t1 : XSt) (hs : Le (add K (mul u8 (succ (rlength L)))) (val (xr t RSP)))
+    (r4 : Eq Nat (val (xr t1 RSP)) (natSub (val (xr t RSP)) u8)) : Le (add K (mul u8 (rlength L))) (val (xr t1 RSP)) :=
+  @eq_subst Nat (natSub (val (xr t RSP)) u8) (val (xr t1 RSP)) (fun (z : Nat) => Le (add K (mul u8 (rlength L))) z)
+    (@eq_symm Nat (val (xr t1 RSP)) (natSub (val (xr t RSP)) u8) r4)
+    (le_subr8 (add K (mul u8 (rlength L))) u8 (val (xr t RSP)) hs)
+
+theorem push_cons (r : N) (L : XRL) (t : XSt) : Eq XSt (execL (pushL L) (xexec1 (xpush r) t)) (execL (pushL (xrcons r L)) t) :=
+  eq_refl (execL (pushL L) (xexec1 (xpush r) t))
+theorem pushes_z : PushP xrnil :=
+  fun (t : XSt) (hL : forall (r : N), RMem r xrnil -> NB r RSP) (hs : Le (add (val KBASE) (mul u8 (rlength xrnil))) (val (xr t RSP))) (hc : Sup t) =>
+    @eq_subst XSt t (execL (pushL xrnil) t) (fun (u : XSt) => PsC (val KBASE) xrnil t u) (eq_refl t) (push_nil (val KBASE) t)
+theorem ps_ihg (K : Nat) (L : XRL) (t t1 : XSt) (hL1 : forall (q : N), RMem q L -> NB q RSP)
+    (ih : forall (t : XSt), (forall (r : N), RMem r L -> NB r RSP) ->
+      Le (add K (mul u8 (rlength L))) (val (xr t RSP)) -> Sup t -> PsC K L t (execL (pushL L) t))
+    (hs : Le (add K (mul u8 (succ (rlength L)))) (val (xr t RSP)))
+    (r4 : Eq Nat (val (xr t1 RSP)) (natSub (val (xr t RSP)) u8)) (hc1 : Sup t1) :
+    PsC K L t1 (execL (pushL L) t1) :=
+  ih t1 hL1 (ps_hs1 K L t t1 hs r4) hc1
+theorem ps_ih (L : XRL) (ih : PushP L) (t t1 : XSt) (hL1 : forall (q : N), RMem q L -> NB q RSP)
+    (hs : Le (add (val KBASE) (mul u8 (succ (rlength L)))) (val (xr t RSP)))
+    (r4 : Eq Nat (val (xr t1 RSP)) (natSub (val (xr t RSP)) u8)) (hc1 : Sup t1) :
+    PsC (val KBASE) L t1 (execL (pushL L) t1) :=
+  ps_ihg (val KBASE) L t t1 hL1 ih hs r4 hc1
+theorem ps_st2 (r : N) (L : XRL) (ih : PushP L) (t : XSt) (hL : forall (q : N), RMem q (xrcons r L) -> NB q RSP)
+    (hs : Le (add (val KBASE) (mul u8 (succ (rlength L)))) (val (xr t RSP))) (hc : Sup t) :
+    PsC (val KBASE) (xrcons r L) t (execL (pushL L) (xexec1 (xpush r) t)) :=
+  push_step r L t hL hs hc (ps_h8 L t hs) (ps_ih L ih t (xexec1 (xpush r) t) (fun (q : N) (m : RMem q L) => hL q (mem_cons_of_mem q r L m)) hs
+    (ps_r4 r t (hL r (mem_cons_self r L)) (ps_h8 L t hs) hc) (ps_sup r t (hL r (mem_cons_self r L)) (ps_h8 L t hs) hc))
+theorem pushes_s (r : N) (L : XRL) (ih : PushP L) : PushP (xrcons r L) :=
+  fun (t : XSt) (hL : forall (q : N), RMem q (xrcons r L) -> NB q RSP)
+      (hs : Le (add (val KBASE) (mul u8 (rlength (xrcons r L)))) (val (xr t RSP))) (hc : Sup t) =>
+    @eq_subst XSt (execL (pushL L) (xexec1 (xpush r) t)) (execL (pushL (xrcons r L)) t) (fun (u : XSt) => PsC (val KBASE) (xrcons r L) t u)
+      (push_cons r L t) (ps_st2 r L ih t hL hs hc)
+theorem pushes_p : forall (L : XRL), PushP L := xrlInd PushP pushes_z pushes_s
+# Lean `pushes` (registers split as in the header note).
+theorem pushes : forall (L : XRL) (t : XSt), (forall (r : N), RMem r L -> NB r RSP) ->
+    Le (add (val KBASE) (mul u8 (rlength L))) (val (xr t RSP)) -> Sup t ->
+    And (And (Eq Nat (val (xr (execL (pushL L) t) RSP)) (natSub (val (xr t RSP)) (mul u8 (rlength L))))
+             (forall (q : N), NB q RSP -> Eq N (xr (execL (pushL L) t) q) (xr t q)))
+      (And (forall (k : Nat), Lt k (rlength L) -> forall (p : N),
+              Eq Nat (val p) (natSub (natSub (val (xr t RSP)) (mul u8 (succ k))) (val KBASE)) ->
+              Eq N (mmem (xm (execL (pushL L) t)) p) (xr t (rget L k)))
+           (forall (p : N), Or (Lt (val p) (natSub (natSub (val (xr t RSP)) (mul u8 (rlength L))) (val KBASE)))
+              (Le (natSub (val (xr t RSP)) (val KBASE)) (val p)) ->
+              Eq N (mmem (xm (execL (pushL L) t)) p) (mmem (xm t) p))) :=
+  pushes_p
+
+# ---------------------------------------------------------------------------
+# pops. rspAt x k is the stack pointer term after k pops from x.
+def rspAt : N -> Nat -> N := fun (x : N) => natRec (fun (k : Nat) => N) x (fun (k : Nat) (a : N) => nadd a N8)
+theorem rsp_shift (x : N) : forall (k : Nat), Eq N (rspAt (nadd x N8) k) (nadd (rspAt x k) N8) :=
+  natInd (fun (k : Nat) => Eq N (rspAt (nadd x N8) k) (nadd (rspAt x k) N8)) (eq_refl (nadd x N8))
+    (fun (k : Nat) (ih : Eq N (rspAt (nadd x N8) k) (nadd (rspAt x k) N8)) =>
+      @eq_congr N N (rspAt (nadd x N8) k) (nadd (rspAt x k) N8) (fun (z : N) => nadd z N8) ih)
+theorem val_rspAt (x : N) : forall (k : Nat), Eq Nat (val (rspAt x k)) (add (val x) (mul u8 k)) :=
+  natInd (fun (k : Nat) => Eq Nat (val (rspAt x k)) (add (val x) (mul u8 k))) (eq_refl (val x))
+    (fun (k : Nat) (ih : Eq Nat (val (rspAt x k)) (add (val x) (mul u8 k))) =>
+      @eq_trans Nat (val (nadd (rspAt x k) N8)) (add (val (rspAt x k)) (val N8)) (add (add (val x) (mul u8 k)) u8)
+        (nadd_sound (rspAt x k) N8) (@eq_congr Nat Nat (val (rspAt x k)) (add (val x) (mul u8 k)) (fun (z : Nat) => add z u8) ih))
+
+def PoA : Nat -> N -> XSt -> Prop := fun (n : Nat) (x : N) (u : XSt) => Eq Nat (val (xr u RSP)) (add (val x) (mul u8 n))
+def PoM : XRL -> N -> XSt -> XSt -> Prop := fun (L : XRL) (x : N) (t u : XSt) => forall (k : Nat), Lt k (rlength L) ->
+  Eq N (xr u (rget L k)) (mmem (xm t) (xsub (rspAt x k) KBASE))
+def PoQ : XRL -> XSt -> XSt -> Prop := fun (L : XRL) (t u : XSt) => forall (q : N), NB q RSP -> Not (RMem q L) -> Eq N (xr u q) (xr t q)
+def PoE : XSt -> XSt -> Prop := fun (t u : XSt) => Eq Mem (mmem (xm u)) (mmem (xm t))
+def PoC : XRL -> XSt -> XSt -> Prop := fun (L : XRL) (t u : XSt) =>
+  And (PoA (rlength L) (xr t RSP) u) (And (PoM L (xr t RSP) t u) (And (PoQ L t u) (PoE t u)))
+def PopP : XRL -> Prop := fun (L : XRL) => forall (t : XSt), (forall (r : N), RMem r L -> NB r RSP) -> RNodup L ->
+  Le (val KBASE) (val (xr t RSP)) -> Sup t -> PoC L t (execL (popL L) t)
+def oS : N -> XSt -> XSt := fun (r : N) (t : XSt) => xset (xset t r (mmem (xm t) (xsub (xr t RSP) KBASE))) RSP (nadd (xr t RSP) N8)
+
+theorem pop_nil (t : XSt) : PoC xrnil t t :=
+  @and_intro (PoA zero (xr t RSP) t) (And (PoM xrnil (xr t RSP) t t) (And (PoQ xrnil t t) (PoE t t))) (eq_refl (val (xr t RSP)))
+    (@and_intro (PoM xrnil (xr t RSP) t t) (And (PoQ xrnil t t) (PoE t t))
+      (fun (k : Nat) (h : Lt k zero) => not_succ_le_zero k (Eq N (xr t (rget xrnil k)) (mmem (xm t) (xsub (rspAt (xr t RSP) k) KBASE))) h)
+      (@and_intro (PoQ xrnil t t) (PoE t t) (fun (q : N) (h1 : NB q RSP) (h2 : Not (RMem q xrnil)) => eq_refl (xr t q)) (eq_refl (mmem (xm t)))))
+
+theorem po_eq (r : N) (t : XSt) (hr : NB r RSP) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) :
+    Eq XSt (oS r t) (xexec1 (xpop r) t) :=
+  @eq_symm XSt (xexec1 (xpop r) t) (oS r t) (@pop_eq r t hr (xle_holds KBASE (xr t RSP) hs) hc)
+theorem po_r4 (r : N) (t : XSt) (hr : NB r RSP) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) :
+    Eq N (xr (xexec1 (xpop r) t) RSP) (nadd (xr t RSP) N8) :=
+  @eq_subst XSt (oS r t) (xexec1 (xpop r) t) (fun (u : XSt) => Eq N (xr u RSP) (nadd (xr t RSP) N8)) (po_eq r t hr hs hc)
+    (set_same (xset t r (mmem (xm t) (xsub (xr t RSP) KBASE))) RSP (nadd (xr t RSP) N8) RSP (neq_complete RSP RSP (eq_refl (val RSP))))
+theorem po_rr (r : N) (t : XSt) (hr : NB r RSP) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) :
+    Eq N (xr (xexec1 (xpop r) t) r) (mmem (xm t) (xsub (xr t RSP) KBASE)) :=
+  @eq_subst XSt (oS r t) (xexec1 (xpop r) t) (fun (u : XSt) => Eq N (xr u r) (mmem (xm t) (xsub (xr t RSP) KBASE))) (po_eq r t hr hs hc)
+    (@eq_trans N (xr (oS r t) r) (xr (xset t r (mmem (xm t) (xsub (xr t RSP) KBASE))) r) (mmem (xm t) (xsub (xr t RSP) KBASE))
+      (set_other (xset t r (mmem (xm t) (xsub (xr t RSP) KBASE))) RSP (nadd (xr t RSP) N8) r hr)
+      (set_same t r (mmem (xm t) (xsub (xr t RSP) KBASE)) r (neq_complete r r (eq_refl (val r)))))
+theorem po_rq (r : N) (t : XSt) (hr : NB r RSP) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t)
+    (q : N) (h1 : NB q RSP) (h2 : NB q r) : Eq N (xr (xexec1 (xpop r) t) q) (xr t q) :=
+  @eq_subst XSt (oS r t) (xexec1 (xpop r) t) (fun (u : XSt) => Eq N (xr u q) (xr t q)) (po_eq r t hr hs hc)
+    (@eq_trans N (xr (oS r t) q) (xr (xset t r (mmem (xm t) (xsub (xr t RSP) KBASE))) q) (xr t q)
+      (set_other (xset t r (mmem (xm t) (xsub (xr t RSP) KBASE))) RSP (nadd (xr t RSP) N8) q h1)
+      (set_other t r (mmem (xm t) (xsub (xr t RSP) KBASE)) q h2))
+theorem po_hm (r : N) (t : XSt) (hr : NB r RSP) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) :
+    Eq Mem (mmem (xm (xexec1 (xpop r) t))) (mmem (xm t)) :=
+  @eq_subst XSt (oS r t) (xexec1 (xpop r) t) (fun (u : XSt) => Eq Mem (mmem (xm u)) (mmem (xm t))) (po_eq r t hr hs hc) (eq_refl (mmem (xm t)))
+theorem po_sup (r : N) (t : XSt) (hr : NB r RSP) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) : Sup (xexec1 (xpop r) t) :=
+  @eq_subst XSt (oS r t) (xexec1 (xpop r) t) Sup (po_eq r t hr hs hc) hc
+theorem po_hs1 (r : N) (t : XSt) (hr : NB r RSP) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) :
+    Le (val KBASE) (val (xr (xexec1 (xpop r) t) RSP)) :=
+  rw_le (val KBASE) (add (val (xr t RSP)) u8) (val KBASE) (val (xr (xexec1 (xpop r) t) RSP)) (eq_refl (val KBASE))
+    (@eq_symm Nat (val (xr (xexec1 (xpop r) t) RSP)) (add (val (xr t RSP)) u8)
+      (@eq_trans Nat (val (xr (xexec1 (xpop r) t) RSP)) (val (nadd (xr t RSP) N8)) (add (val (xr t RSP)) u8)
+        (@eq_congr N Nat (xr (xexec1 (xpop r) t) RSP) (nadd (xr t RSP) N8) val (po_r4 r t hr hs hc)) (nadd_sound (xr t RSP) N8)))
+    (le_trans (val KBASE) (val (xr t RSP)) (add (val (xr t RSP)) u8) hs (le_add_r (val (xr t RSP)) u8))
+
+theorem pop_core (r : N) (L : XRL) (t t1 u : XSt)
+    (r4 : Eq N (xr t1 RSP) (nadd (xr t RSP) N8)) (rr : Eq N (xr t1 r) (mmem (xm t) (xsub (xr t RSP) KBASE)))
+    (rq : forall (q : N), NB q RSP -> NB q r -> Eq N (xr t1 q) (xr t q)) (hm : Eq Mem (mmem (xm t1)) (mmem (xm t)))
+    (hr : NB r RSP) (nr : Not (RMem r L))
+    (a1 : PoA (rlength L) (xr t1 RSP) u) (a2 : PoM L (xr t1 RSP) t1 u) (a3 : PoQ L t1 u) (a4 : PoE t1 u) :
+    PoC (xrcons r L) t u :=
+  @and_intro (PoA (succ (rlength L)) (xr t RSP) u) (And (PoM (xrcons r L) (xr t RSP) t u) (And (PoQ (xrcons r L) t u) (PoE t u)))
+    (@eq_trans Nat (val (xr u RSP)) (add (val (xr t1 RSP)) (mul u8 (rlength L))) (add (val (xr t RSP)) (mul u8 (succ (rlength L)))) a1
+      (@eq_trans Nat (add (val (xr t1 RSP)) (mul u8 (rlength L))) (add (add (val (xr t RSP)) u8) (mul u8 (rlength L))) (add (val (xr t RSP)) (mul u8 (succ (rlength L))))
+        (@eq_congr Nat Nat (val (xr t1 RSP)) (add (val (xr t RSP)) u8) (fun (z : Nat) => add z (mul u8 (rlength L)))
+          (@eq_trans Nat (val (xr t1 RSP)) (val (nadd (xr t RSP) N8)) (add (val (xr t RSP)) u8)
+            (@eq_congr N Nat (xr t1 RSP) (nadd (xr t RSP) N8) val r4) (nadd_sound (xr t RSP) N8)))
+        (@eq_trans Nat (add (add (val (xr t RSP)) u8) (mul u8 (rlength L))) (add (mul u8 (rlength L)) (add (val (xr t RSP)) u8)) (add (val (xr t RSP)) (mul u8 (succ (rlength L))))
+          (add_comm (add (val (xr t RSP)) u8) (mul u8 (rlength L)))
+          (@eq_congr Nat Nat (add (mul u8 (rlength L)) (val (xr t RSP))) (add (val (xr t RSP)) (mul u8 (rlength L))) (fun (z : Nat) => add z u8)
+            (add_comm (mul u8 (rlength L)) (val (xr t RSP)))))))
+    (@and_intro (PoM (xrcons r L) (xr t RSP) t u) (And (PoQ (xrcons r L) t u) (PoE t u))
+      (fun (k : Nat) => nat_cases k (fun (j : Nat) => Lt j (succ (rlength L)) ->
+          Eq N (xr u (rget (xrcons r L) j)) (mmem (xm t) (xsub (rspAt (xr t RSP) j) KBASE)))
+        (fun (h : Lt zero (succ (rlength L))) => @eq_trans N (xr u r) (xr t1 r) (mmem (xm t) (xsub (xr t RSP) KBASE)) (a3 r hr nr) rr)
+        (fun (j : Nat) (h : Lt (succ j) (succ (rlength L))) =>
+          @eq_subst N (rspAt (nadd (xr t RSP) N8) j) (rspAt (xr t RSP) (succ j))
+            (fun (z : N) => Eq N (xr u (rget L j)) (mmem (xm t) (xsub z KBASE))) (rsp_shift (xr t RSP) j)
+            (@eq_subst N (xr t1 RSP) (nadd (xr t RSP) N8) (fun (z : N) => Eq N (xr u (rget L j)) (mmem (xm t) (xsub (rspAt z j) KBASE))) r4
+              (@eq_subst Mem (mmem (xm t1)) (mmem (xm t)) (fun (m : Mem) => Eq N (xr u (rget L j)) (m (xsub (rspAt (xr t1 RSP) j) KBASE))) hm
+                (a2 j h)))))
+      (@and_intro (PoQ (xrcons r L) t u) (PoE t u)
+        (fun (q : N) (h1 : NB q RSP) (h2 : Not (RMem q (xrcons r L))) => @eq_trans N (xr u q) (xr t1 q) (xr t q)
+          (a3 q h1 (@and_right (Not (NEq q r)) (Not (RMem q L)) (not_mem_cons q r L h2)))
+          (rq q h1 (nb_ne q r (@and_left (Not (NEq q r)) (Not (RMem q L)) (not_mem_cons q r L h2)))))
+        (@eq_trans Mem (mmem (xm u)) (mmem (xm t1)) (mmem (xm t)) a4 hm)))
+
+theorem pop_step (r : N) (L : XRL) (t : XSt) (hr : NB r RSP) (nr : Not (RMem r L))
+    (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) (ihc : PoC L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) :
+    PoC (xrcons r L) t (execL (popL L) (xexec1 (xpop r) t)) :=
+  pop_core r L t (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))
+    (po_r4 r t hr hs hc) (po_rr r t hr hs hc) (po_rq r t hr hs hc) (po_hm r t hr hs hc) hr nr
+    (@and_left (PoA (rlength L) (xr (xexec1 (xpop r) t) RSP) (execL (popL L) (xexec1 (xpop r) t)))
+      (And (PoM L (xr (xexec1 (xpop r) t) RSP) (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+        (And (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))))) ihc)
+    (@and_left (PoM L (xr (xexec1 (xpop r) t) RSP) (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+      (And (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))))
+      (@and_right (PoA (rlength L) (xr (xexec1 (xpop r) t) RSP) (execL (popL L) (xexec1 (xpop r) t)))
+        (And (PoM L (xr (xexec1 (xpop r) t) RSP) (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+          (And (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))))) ihc))
+    (@and_left (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+      (@and_right (PoM L (xr (xexec1 (xpop r) t) RSP) (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+        (And (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))))
+        (@and_right (PoA (rlength L) (xr (xexec1 (xpop r) t) RSP) (execL (popL L) (xexec1 (xpop r) t)))
+          (And (PoM L (xr (xexec1 (xpop r) t) RSP) (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+            (And (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))))) ihc)))
+    (@and_right (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+      (@and_right (PoM L (xr (xexec1 (xpop r) t) RSP) (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+        (And (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))))
+        (@and_right (PoA (rlength L) (xr (xexec1 (xpop r) t) RSP) (execL (popL L) (xexec1 (xpop r) t)))
+          (And (PoM L (xr (xexec1 (xpop r) t) RSP) (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t)))
+            (And (PoQ L (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))) (PoE (xexec1 (xpop r) t) (execL (popL L) (xexec1 (xpop r) t))))) ihc)))
+
+theorem pop_cons (r : N) (L : XRL) (t : XSt) : Eq XSt (execL (popL L) (xexec1 (xpop r) t)) (execL (popL (xrcons r L)) t) :=
+  eq_refl (execL (popL L) (xexec1 (xpop r) t))
+theorem pops_z : PopP xrnil :=
+  fun (t : XSt) (hL : forall (r : N), RMem r xrnil -> NB r RSP) (hn : RNodup xrnil) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) =>
+    @eq_subst XSt t (execL (popL xrnil) t) (fun (u : XSt) => PoC xrnil t u) (eq_refl t) (pop_nil t)
+theorem po_ihg (K : Nat) (L : XRL) (t1 : XSt) (hL1 : forall (q : N), RMem q L -> NB q RSP) (hn1 : RNodup L)
+    (ih : forall (t : XSt), (forall (r : N), RMem r L -> NB r RSP) -> RNodup L ->
+      Le K (val (xr t RSP)) -> Sup t -> PoC L t (execL (popL L) t))
+    (hs1 : Le K (val (xr t1 RSP))) (hc1 : Sup t1) : PoC L t1 (execL (popL L) t1) :=
+  ih t1 hL1 hn1 hs1 hc1
+theorem po_st2 (r : N) (L : XRL) (ih : PopP L) (t : XSt) (hL : forall (q : N), RMem q (xrcons r L) -> NB q RSP)
+    (hn : RNodup (xrcons r L)) (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) :
+    PoC (xrcons r L) t (execL (popL L) (xexec1 (xpop r) t)) :=
+  pop_step r L t (hL r (mem_cons_self r L)) (@and_left (Not (RMem r L)) (RNodup L) (nodup_cons r L hn)) hs hc
+    (po_ihg (val KBASE) L (xexec1 (xpop r) t) (fun (q : N) (m : RMem q L) => hL q (mem_cons_of_mem q r L m))
+      (@and_right (Not (RMem r L)) (RNodup L) (nodup_cons r L hn)) ih
+      (po_hs1 r t (hL r (mem_cons_self r L)) hs hc) (po_sup r t (hL r (mem_cons_self r L)) hs hc))
+theorem pops_s (r : N) (L : XRL) (ih : PopP L) : PopP (xrcons r L) :=
+  fun (t : XSt) (hL : forall (q : N), RMem q (xrcons r L) -> NB q RSP) (hn : RNodup (xrcons r L))
+      (hs : Le (val KBASE) (val (xr t RSP))) (hc : Sup t) =>
+    @eq_subst XSt (execL (popL L) (xexec1 (xpop r) t)) (execL (popL (xrcons r L)) t) (fun (u : XSt) => PoC (xrcons r L) t u)
+      (pop_cons r L t) (po_st2 r L ih t hL hn hs hc)
+theorem pops_p : forall (L : XRL), PopP L := xrlInd PopP pops_z pops_s
+# Lean `pops` (pop addresses as machine terms, see header and val_rspAt).
+theorem pops : forall (L : XRL) (t : XSt), (forall (r : N), RMem r L -> NB r RSP) -> RNodup L ->
+    Le (val KBASE) (val (xr t RSP)) -> Sup t ->
+    And (Eq Nat (val (xr (execL (popL L) t) RSP)) (add (val (xr t RSP)) (mul u8 (rlength L))))
+      (And (forall (k : Nat), Lt k (rlength L) -> Eq N (xr (execL (popL L) t) (rget L k)) (mmem (xm t) (xsub (rspAt (xr t RSP) k) KBASE)))
+        (And (forall (q : N), NB q RSP -> Not (RMem q L) -> Eq N (xr (execL (popL L) t) q) (xr t q))
+          (Eq Mem (mmem (xm (execL (popL L) t))) (mmem (xm t))))) :=
+  pops_p
