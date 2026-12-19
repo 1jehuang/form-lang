@@ -8,7 +8,7 @@ cell. Every native ordinary load (`mov d,[T]`, after its LEA) runs with an
 empty local FIFO, without a loop bound or a bound on publication delay. -/
 namespace FormLang.Backend.X64.TsoCfg.Gp.Fenced
 open Isa Sys.Tso Control.Fence
-open TsoRefine (liftQ view)
+open TsoRefine (va liftQ view)
 
 theorem place_clean {p : List Control.Instr} (ok : p.all clean = true) :
     (place p).all clean = true := by
@@ -26,33 +26,42 @@ theorem transform_admitted {s} (ok : Admitted s) : Admitted (transform s) := by
   obtain ⟨u,hu,rfl⟩ := List.mem_map.mp hv
   exact place_clean (ok u hu)
 
-/-- A native MOV-load is the second slot of a source load block, and the
-native FIFO is the lifted source FIFO. -/
-theorem at_load {g t v d a} (rel : Match g t v) (ld : fetch v = some (.ld d a)) :
-    (∃ q, t.image[t.pc]? = some (.effect (.basic (.ld d q)))) ∧ v.buf = liftQ g t.buf := by
+/-- The direction bit keeps the address and data operands in the same order
+for both directions of a full-width memory MOV. -/
+def mov (write : Bool) (a r : Nat) : XInstr := if write then .st a r else .ld r a
+
+def access (write : Bool) (a r : Nat) : Control.Instr :=
+  .effect (.basic (if write then .st a r else .ld r a))
+
+private theorem not_first (p pc i w a r) :
+    (block p pc i)[0]? ≠ some (mov w a r) := by
+  cases i with
+  | effect o =>
+    cases o with
+    | basic b => cases b <;> cases w <;> intro h <;> cases h
+    | _ => cases w <;> intro h <;> cases h
+  | _ => cases w <;> intro h <;> cases h
+
+/-- Only the second slot of a memory block can be a native MOV. Its scratch
+still holds the scaled address, including after intervening foreign writes. -/
+theorem at_mov {g t v w a r} (rel : Match g t v) (ld : fetch v = some (mov w a r)) :
+    a = T ∧ v.buf = liftQ g t.buf ∧ ∃ q, t.image[t.pc]? = some (access w q r) ∧
+      v.regs T = va g (t.regs q) ∧ fetch {v with pc := v.pc-1} = some (.leaS T GP q) := by
   cases rel with
   | @start p pc r b x z _ _ =>
-    refine ⟨?_,rfl⟩
     exfalso
     cases hp : p[pc]? with
-    | none => rw [show (offset p pc : Int) = (offset p pc : Int) + (0:Nat) by simp] at ld
-              have := fetch_none (r := x) (b := liftQ g b) (z := z) hp; simp_all
+    | none => rw [fetch_none hp] at ld; contradiction
     | some i =>
       have f := fetch_at (r := x) (b := liftQ g b) (z := z) 0 hp
         (by cases i with
             | effect o => simp only [width]; split <;> omega
             | _ => simp [width])
       simp at f
-      rw [f] at ld
-      cases i with
-      | effect o =>
-        cases o with
-        | basic b => cases b <;> simp [block,effectCode,TsoCfg.effectCode] at ld
-        | _ => simp [block,effectCode,TsoCfg.effectCode] at ld
-      | _ => simp [block] at ld
+      exact not_first _ _ _ _ _ _ (f.symm.trans ld)
   | @tested p pc r b x a' target _ _ hp =>
     have f := fetch_at (r := x) (b := liftQ g b) (z := decide (r a' = 0)) 1 hp (by simp [width])
-    simp only [Int.natCast_one] at f; rw [f] at ld; simp [block] at ld
+    simp only [Int.natCast_one] at f; rw [f] at ld; cases w <;> cases ld
   | @addressed p pc r b x o q z _ _ hp ho _ =>
     have m : Mem o = true := by cases o with
       | basic b => cases b <;> simp_all [addr,Mem]
@@ -60,10 +69,21 @@ theorem at_load {g t v d a} (rel : Match g t v) (ld : fetch v = some (.ld d a)) 
     have f := fetch_at (r := x) (b := liftQ g b) (z := z) 1 hp (by simp [width,m])
     simp only [Int.natCast_one] at f
     rw [f] at ld
-    refine ⟨?_,rfl⟩
+    have first := fetch_at (r := x) (b := liftQ g b) (z := z) 0 hp (by simp [width,m])
+    simp only [Int.natCast_zero,Int.add_zero] at first
+    rw [Int.add_sub_cancel]
     cases o with
-    | basic b => cases b <;> simp_all [block,effectCode,addr]
+    | basic b =>
+      cases b <;> simp only [addr,Option.some.injEq,reduceCtorEq] at ho <;> try contradiction
+      all_goals subst q; cases w <;> cases ld <;> exact ⟨rfl,rfl,_,hp,by assumption,first⟩
     | _ => simp [addr] at ho
+
+/-- A native MOV-load is the second slot of a source load block, and the
+native FIFO is the lifted source FIFO. -/
+theorem at_load {g t v d a} (rel : Match g t v) (ld : fetch v = some (.ld d a)) :
+    (∃ q, t.image[t.pc]? = some (.effect (.basic (.ld d q)))) ∧ v.buf = liftQ g t.buf := by
+  obtain ⟨_,buf,q,hit,_⟩ := at_mov (w := false) (a := a) (r := d) rel ld
+  exact ⟨⟨q,hit⟩,buf⟩
 
 private theorem env_run {c cs} (run : Prefix.Trace SourceStep c cs) :
     ∀ d ∈ cs, EnvRun c d := by
@@ -115,12 +135,15 @@ def emit (p : List Control.Instr) : Option (List UInt8) := do
 
 def admit (p : List Control.Instr) (bytes : List UInt8) := decide (emit p = some bytes)
 
-theorem decoded {p bytes} (ok : admit p bytes) :
-    let code := lower (place p)
-    ∀ k (hk : k < code.length),
-      dec ((bytes.map UInt8.toNat).drop (bpos code k)) =
-        some (withRel (relAt code k code[k]) code[k],blen code[k]) := by
-  intro code
+/-- Whole-image facts needed to transfer byte-PC execution, including the
+end boundary and the signed displacement checks for both branch forms. -/
+def Encoding (code : List XInstr) (bytes : List UInt8) : Prop :=
+  bytes.length = bpos code code.length ∧ ∀ k (hk : k < code.length),
+    dec ((bytes.map UInt8.toNat).drop (bpos code k)) =
+      some (withRel (relAt code k code[k]) code[k],blen code[k]) ∧ brOk code k code[k] = true
+
+theorem encoding {p bytes} (ok : admit p bytes) : Encoding (lower (place p)) bytes := by
+  let code := lower (place p)
   have h := of_decide_eq_true ok
   unfold emit at h
   change (do guard (code.all (fun i => decide (XOk i) && i != .ret));
@@ -133,9 +156,15 @@ theorem decoded {p bytes} (ok : admit p bytes) :
     | ok bs =>
       simp [eq,Except.toOption] at h
       subst bs
-      obtain ⟨_,atPC⟩ := encodeAll_dec eq (fun i hi => (fields i hi).1)
-      exact fun k hk => (atPC k hk).1
+      exact encodeAll_dec eq (fun i hi => (fields i hi).1)
   · cases h
+
+theorem decoded {p bytes} (ok : admit p bytes) :
+    let code := lower (place p)
+    ∀ k (hk : k < code.length),
+      dec ((bytes.map UInt8.toNat).drop (bpos code k)) =
+        some (withRel (relAt code k code[k]) code[k],blen code[k]) :=
+  fun k hk => ((encoding ok).2 k hk).1
 
 theorem image_at {a xs} (tr : Prefix.Trace EnvStep a xs) {x} (seen : x ∈ xs) :
     x.cpus.map Cpu.image = a.cpus.map Cpu.image := by
