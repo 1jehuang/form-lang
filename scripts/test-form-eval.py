@@ -1,12 +1,16 @@
 """`form --eval FILE.form NAME` prints the normal form of a checked definition.
 
 Evaluation is untrusted output (consumers such as QEMU replay compare it
-independently). It runs only after the module verdict, with the kernel's own
-rewriter, so it can never change what --check accepts. Cases: unary and
+independently). It runs only after the module verdict, in a separate
+call-by-need machine with strict constructor fields and copying collection,
+so it can never change what --check accepts. KERNEL_DIGESTS are the outputs
+of the kernel-rewriter evaluator of commit 16858616 on the same fills; the
+machine must agree with them byte for byte and reach k=14 (16384 stores). Cases: unary and
 binary numerals, a value through imports, a binary trie fill checked against
 a reference model, and failures (lambda result, unknown name, ill-typed file)
 that must exit nonzero without printing a value.
 """
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -15,6 +19,11 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+KERNEL_DIGESTS = {
+    6: '90019adc93d843b8e4d2d0ed55f2c5dc34e089e2f6d4bd2c3e05b94fbef303f3',
+    9: '8793b9685a771257d56647d28143f1aac88051ef28ae31730d229669de415277',
+    11: '902b15a9661027fa549f1f5978aca896fe83411794648f0658ce12b33f200e21',
+}
 LIB = ROOT / 'FormLang'
 
 UNARY = '''import Native
@@ -82,12 +91,19 @@ def main(binary=ROOT / 'form'):
             (BIN, 'b3', '(n0 (n0 (n1 nz)))'),
             (fill(4), 'zev', reference_fill(4)),
             (fill(10), 'zev', reference_fill(10)),
+            (fill(14), 'zev', reference_fill(14)),
         ]
         for src, name, want in ok:
             r = run(binary, tmp, src, name)
             got = r.stdout.strip()
             if r.returncode != 0 or got != want:
                 print(f'FAIL {name}: rc={r.returncode} got {got[:120]!r} want {want[:120]!r} {r.stderr[:200]}')
+                return 1
+        for k, digest in KERNEL_DIGESTS.items():
+            r = run(binary, tmp, fill(k), 'zev')
+            got = hashlib.sha256(r.stdout.strip().encode()).hexdigest()
+            if r.returncode != 0 or got != digest:
+                print(f'FAIL fill {k}: rc={r.returncode} disagrees with the kernel rewriter')
                 return 1
         # A wrong expectation must be caught by this harness (mutant).
         if reference_fill(4) == reference_fill(3) or '(succ (succ zero))' == '(succ zero)':
@@ -99,7 +115,7 @@ def main(binary=ROOT / 'form'):
             if r.returncode == 0 or '(' in r.stdout:
                 print(f'FAIL {name}: expected failure, rc={r.returncode} out {r.stdout[:120]!r}')
                 return 1
-    print('form --eval: 5 values and 3 failures ok')
+    print('form --eval: 6 values, 3 kernel agreements and 3 failures ok')
     return 0
 
 

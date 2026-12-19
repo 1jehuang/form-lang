@@ -58,8 +58,6 @@ k = 1600000
 [9915] = 16760144
 [9900] = 0
 [9901] = 0
-[9962] = 0
-[9964] = 16600000
 slots = 0
 # Native inductives (docs/FORM-KERNEL.md#native-inductive-types). Constant
 # buckets 9916..9918 (tags 7..9), active inductive 9920, inductive count
@@ -866,7 +864,7 @@ node = [node + 3]
 goto search
 
 allocate:
-if heap >= [9964] goto exhausted
+if heap >= 16600000 goto exhausted
 node = heap
 heap = heap + 6
 [node] = tag
@@ -1566,7 +1564,6 @@ if q >= 16384 goto below128test
 q = q + q
 p = p + q + q + q
 below128test:
-if [9962] == 1 goto eval_memo
 if p < 12582912 goto below128
 p = p - 12582912
 below128:
@@ -1592,7 +1589,6 @@ if p < 98304 goto below1
 p = p - 98304
 below1:
 p = p + 2500100
-memo_probe:
 if [p] != node goto miss
 if [p + 1] != sub goto miss
 if [p + 2] != cut goto miss
@@ -1715,7 +1711,6 @@ if p == 30 goto lazy_apply
 if p == 31 goto lazy_major_apply
 if p == 32 goto lazy_major_rebuild
 if p == 33 goto force_apply
-if p == 34 goto eval_done
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1
@@ -1741,73 +1736,572 @@ if sp != 100000 goto reject
 [524286] = globals
 [524287] = 1
 # Untrusted --eval: the host names a committed definition g by writing
-# g+1 to 9960 and the tag 'eval' (1702256993) to 9963. Normalize its
-# checked value with this same
-# rewriter under a fresh budget and leave the canonical node at 9961.
+# g+1 to 9960 and the tag 'eval' (1702256993) to 9963. Evaluate its
+# checked value and leave the readback node at 9961.
 # Only after the verdict above, so evaluation never affects checking.
 [9961] = 0
-[9962] = 0
 if [9960] == 0 goto halt
 if [9963] != 1702256993 goto halt
 p = [9960] - 1
 if p >= globals goto halt
 node = [10000 + p + p]
 if node == 0 goto halt
-# Evaluation is untrusted and may run far past the checking budget. A
-# 2^19-slot direct-mapped memo in the top of the heap, [13454272,16600000),
-# replaces the 16384-slot one, and allocation stops below it. The small
-# memo thrashes on large values (k=10 trie fill: 32.7s small, 3.4s with
-# 131072 slots, k=12 still 36.6s with 131072 slots).
-if heap >= 13454272 goto eval_failed
-[9964] = 13454272
-p = 13454272
-eval_clear:
-[p] = 0
-p = p + 6
-if p < 16600000 goto eval_clear
-fuel = 40000000000
-[9932] = 0
-[9962] = 1
-[k] = 34
-k = k + 1
-sub = 4
+# Evaluation is untrusted and never re-enters the checker. A separate
+# call-by-need machine evaluates the closed checked value with the same
+# beta, delta and iota rules, without the rewriter's fuel, memo or
+# hash-consing, so garbage can be collected. Its records are six words
+# (kind, five fields): 11 closure (lambda, env), 12 constructor value
+# (ctor node, reversed args, count, readback), 13 recursor (rec node,
+# reversed args, count), 14 inert closed term, 15 cell (value, next),
+# 16 forwarded (copy), 17 thunk (term, env), 18 deferred application
+# (function, argument), 19 indirection (value), 20 thunk under forcing.
+# Readback builds plain tag 4 application nodes (4, head, argument) that
+# reference kernel constructor and type nodes. Records live in two halves
+# of [heap,16600000) with copying collection. Globals cache their WHNF at
+# 524288 + g (the frame is dead after the verdict). Continuations sit at
+# [1600000,2499000): data word(s), then the code on top.
+q = 524288
+cv_cache_clear:
+[q] = 0
+q = q + 1
+if q < 540672 goto cv_cache_clear
+arg = 16600000 - heap
 cut = 0
-lift = 0
-goto rewrite
-# Eval memo slot: p mod 3145728 (p < 2^25), probed with the same full key.
-eval_memo:
-if p < 25165824 goto em3
-p = p - 25165824
-em3:
-if p < 12582912 goto em2
-p = p - 12582912
-em2:
-if p < 6291456 goto em1
-p = p - 6291456
-em1:
-if p < 3145728 goto em0
-p = p - 3145728
-em0:
-p = p + 13454272
-goto memo_probe
-eval_iota_memo:
-if p < 25165824 goto ei3
-p = p - 25165824
-ei3:
-if p < 12582912 goto ei2
-p = p - 12582912
-ei2:
-if p < 6291456 goto ei1
-p = p - 6291456
-ei1:
-if p < 3145728 goto ei0
-p = p - 3145728
-ei0:
-p = p + 13454272
-goto iota_probe
-eval_done:
+sub = 6
+cv_table:
+[540710 + cut] = sub
+lift = sub + sub
+if lift > arg goto cv_halve
+sub = lift
+cut = cut + 1
+goto cv_table
+cv_halve:
+tag = 0
+cv_halve_step:
+sub = [540710 + cut]
+lift = tag + sub
+q = lift + lift
+if q > arg goto cv_halve_skip
+tag = lift
+cv_halve_skip:
+if cut == 0 goto cv_halved
+cut = cut - 1
+goto cv_halve_step
+cv_halved:
+if tag < 600000 goto eval_failed
+[9973] = tag
+[9970] = heap
+[9971] = heap + tag
+[9972] = heap + tag
+fuel = 40000000000
+k = 1600000
+[k] = 0
+[k + 1] = 0
+[k + 2] = 0
+[k + 3] = 8
+k = k + 4
+a = 0
+b = 0
+goto cv_eval
+
+# Safe points: cv_eval (live a), cv_force (a, b), cv_rb_ret (node).
+# Between safe points at most 17 records are allocated.
+cv_eval:
+q = heap + 2048
+if q > [9971] goto cv_gc_eval
+if k >= 2499000 goto eval_failed
+if fuel == 0 goto eval_failed
+fuel = fuel - 1
+tag = [node]
+if tag == 1 goto cv_var
+if tag == 3 goto cv_lambda
+if tag == 4 goto cv_app
+if tag == 5 goto cv_app
+if tag == 10 goto cv_const
+p = heap
+heap = heap + 6
+[p + 1] = node
+[p + 2] = 0
+[p + 3] = 0
+[p + 4] = 0
+[p + 5] = 0
+b = p
+[p] = 14
+if tag == 8 goto cv_ctor
+if tag == 9 goto cv_rec
+goto cv_ret
+cv_ctor:
+[p] = 12
+goto cv_ret
+cv_rec:
+[p] = 13
+goto cv_ret
+cv_var:
+q = [node + 1]
+p = a
+cv_var_walk:
+if q == 1 goto cv_var_found
+p = [p + 2]
+q = q - 1
+goto cv_var_walk
+cv_var_found:
+b = [p + 1]
+goto cv_force
+cv_lambda:
+p = heap
+heap = heap + 6
+[p] = 11
+[p + 1] = node
+[p + 2] = a
+[p + 3] = 0
+[p + 4] = 0
+[p + 5] = 0
+b = p
+goto cv_ret
+cv_app:
+q = [node + 2]
+if [q] != 1 goto cv_app_thunk
+sub = [q + 1]
+p = a
+cv_app_walk:
+if sub == 1 goto cv_app_found
+p = [p + 2]
+sub = sub - 1
+goto cv_app_walk
+cv_app_found:
+p = [p + 1]
+goto cv_app_push
+cv_app_thunk:
+p = heap
+heap = heap + 6
+[p] = 17
+[p + 1] = q
+[p + 2] = a
+[p + 3] = 0
+[p + 4] = 0
+[p + 5] = 0
+cv_app_push:
+[k] = p
+[k + 1] = 1
+k = k + 2
+node = [node + 1]
+goto cv_eval
+cv_const:
+q = [node + 1] - 1
+b = [524288 + q]
+if b != 0 goto cv_ret
+p = [10000 + q + q]
+if p == 0 goto cv_opaque
+[k] = q
+[k + 1] = 3
+k = k + 2
+node = p
+a = 0
+goto cv_eval
+cv_opaque:
+p = heap
+heap = heap + 6
+[p] = 14
+[p + 1] = node
+[p + 2] = 0
+[p + 3] = 0
+[p + 4] = 0
+[p + 5] = 0
+b = p
+goto cv_ret
+
+cv_force:
+q = heap + 2048
+if q > [9971] goto cv_gc_force
+if k >= 2499000 goto eval_failed
+if fuel == 0 goto eval_failed
+fuel = fuel - 1
+tag = [b]
+if tag == 19 goto cv_indirect
+if tag == 17 goto cv_thunk
+if tag == 18 goto cv_deferred
+if tag == 20 goto eval_failed
+goto cv_ret
+cv_indirect:
+b = [b + 1]
+goto cv_force
+cv_thunk:
+[b] = 20
+[k] = b
+[k + 1] = 2
+k = k + 2
+node = [b + 1]
+a = [b + 2]
+goto cv_eval
+cv_deferred:
+[b] = 20
+[k] = b
+[k + 1] = 2
+[k + 2] = [b + 2]
+[k + 3] = 1
+k = k + 4
+b = [b + 1]
+goto cv_force
+
+# b is a value in weak head normal form.
+cv_ret:
+tag = [k - 1]
+if tag == 1 goto cv_apply
+if tag == 2 goto cv_update
+if tag == 3 goto cv_cache
+if tag == 4 goto cv_major
+if tag == 5 goto cv_field_forced
+if tag == 8 goto cv_readback_value
+goto eval_failed
+cv_update:
+p = [k - 2]
+k = k - 2
+[p] = 19
+[p + 1] = b
+goto cv_ret
+cv_cache:
+p = [k - 2]
+k = k - 2
+[524288 + p] = b
+goto cv_ret
+cv_apply:
+q = [k - 2]
+k = k - 2
+tag = [b]
+# Constructor fields are strict: force the argument first, so data never
+# holds a thunk that retains every older version of a structure (a lazy
+# trie fill kept all 2^k path copies alive until readback).
+if tag != 12 goto cv_apply_cell
+if [q] == 19 goto cv_apply_cell
+if [q] == 17 goto cv_strict_field
+if [q] != 18 goto cv_apply_cell
+cv_strict_field:
+[k] = b
+[k + 1] = 5
+k = k + 2
+b = q
+goto cv_force
+cv_field_forced:
+q = b
+b = [k - 2]
+k = k - 2
+tag = 12
+cv_apply_cell:
+p = heap
+heap = heap + 6
+[p] = 15
+[p + 1] = q
+[p + 2] = [b + 2]
+[p + 3] = 0
+[p + 4] = 0
+[p + 5] = 0
+if tag == 11 goto cv_beta
+if tag == 12 goto cv_extend
+if tag == 13 goto cv_extend
+goto eval_failed
+cv_beta:
+a = p
+node = [b + 1]
+node = [node + 2]
+goto cv_eval
+cv_extend:
+node = heap
+heap = heap + 6
+[node] = tag
+[node + 1] = [b + 1]
+[node + 2] = p
+[node + 3] = [b + 3] + 1
+[node + 4] = 0
+[node + 5] = 0
+b = node
+if tag == 12 goto cv_ret
+# Fully applied recursor: params, motive, one minor per constructor, major.
+p = [b + 1]
+p = [p + 1]
+sub = [p] + [p + 2]
+sub = sub + 2
+if [b + 3] > sub goto eval_failed
+if [b + 3] != sub goto cv_ret
+[k] = b
+[k + 1] = 4
+k = k + 2
+b = q
+goto cv_force
+
+# Iota on the forced major b with recursor record [k - 2].
+cv_major:
+node = [k - 2]
+k = k - 2
+if [b] != 12 goto eval_failed
+p = [b + 1]
+if [p] != 8 goto eval_failed
+p = [p + 2]
+q = [node + 1]
+q = [q + 1]
+if [p + 3] != q goto eval_failed
+sub = [q + 2] + [p]
+if [b + 3] != sub goto eval_failed
+if [p] > 16 goto eval_failed
+# Minor for constructor index j sits nctors - j cells after the major.
+sub = [q] - [p + 2]
+lift = [node + 2]
+cv_minor_walk:
+if sub == 0 goto cv_minor_found
+lift = [lift + 2]
+sub = sub - 1
+goto cv_minor_walk
+cv_minor_found:
+[540690] = [lift + 1]
+# Mark recursive fields: their domain is headed by the family node.
+cut = [q + 1]
+cut = [cut + cut + 9998]
+tag = [p + 1]
+tag = [tag + tag + 9999]
+sub = [q + 2]
+cv_skip_params:
+if sub == 0 goto cv_fields
+tag = [tag + 2]
+sub = sub - 1
+goto cv_skip_params
+cv_fields:
+sub = 0
+cv_field_mark:
+if sub == [p] goto cv_marked
+lift = [tag + 1]
+cv_field_head:
+if [lift] != 4 goto cv_field_test
+lift = [lift + 1]
+goto cv_field_head
+cv_field_test:
+[540672 + sub] = 0
+if lift != cut goto cv_field_next
+[540672 + sub] = 1
+cv_field_next:
+tag = [tag + 2]
+sub = sub + 1
+goto cv_field_mark
+cv_marked:
+# The recursor without its major, for the induction hypotheses.
+arg = heap
+heap = heap + 6
+[arg] = 13
+[arg + 1] = [node + 1]
+lift = [node + 2]
+[arg + 2] = [lift + 2]
+[arg + 3] = [node + 3] - 1
+[arg + 4] = 0
+[arg + 5] = 0
+# Push hypotheses last field first, then fields last first, so the
+# minor receives a1 .. ak, then rec ai for each recursive ai in order.
+sub = [p]
+lift = [b + 2]
+cv_hyp_push:
+if sub == 0 goto cv_field_push_start
+sub = sub - 1
+if [540672 + sub] == 0 goto cv_hyp_next
+q = heap
+heap = heap + 6
+[q] = 18
+[q + 1] = arg
+[q + 2] = [lift + 1]
+[q + 3] = 0
+[q + 4] = 0
+[q + 5] = 0
+[k] = q
+[k + 1] = 1
+k = k + 2
+cv_hyp_next:
+lift = [lift + 2]
+goto cv_hyp_push
+cv_field_push_start:
+sub = [p]
+lift = [b + 2]
+cv_field_push:
+if sub == 0 goto cv_minor_apply
+[k] = [lift + 1]
+[k + 1] = 1
+k = k + 2
+lift = [lift + 2]
+sub = sub - 1
+goto cv_field_push
+cv_minor_apply:
+b = [540690]
+goto cv_force
+
+# Readback of a forced value b to a node; results return to cv_rb_ret.
+cv_readback_value:
+k = k - 2
+if [b] == 14 goto cv_rb_inert
+if [b] != 12 goto eval_failed
+if [b + 4] == 0 goto cv_rb_constructor
+node = [b + 4]
+goto cv_rb_ret
+cv_rb_inert:
+node = [b + 1]
+q = [node + 5]
+if q < 1048576 goto cv_rb_closed
+q = q - 1048576
+cv_rb_closed:
+if q != 0 goto eval_failed
+goto cv_rb_ret
+cv_rb_constructor:
+[k] = b
+[k + 1] = 6
+k = k + 2
+p = [b + 2]
+cv_rb_spine:
+if p == 0 goto cv_rb_head
+if k >= 2499000 goto eval_failed
+[k] = p
+[k + 1] = 7
+k = k + 2
+p = [p + 2]
+goto cv_rb_spine
+cv_rb_head:
+node = [b + 1]
+goto cv_rb_ret
+cv_rb_ret:
+q = heap + 2048
+if q > [9971] goto cv_gc_rb
+tag = [k - 1]
+if tag == 0 goto cv_finished
+if tag == 6 goto cv_rb_memo
+if tag == 7 goto cv_rb_argument
+if tag == 9 goto cv_rb_apply
+goto eval_failed
+cv_rb_memo:
+p = [k - 2]
+k = k - 2
+[p + 4] = node
+goto cv_rb_ret
+cv_rb_argument:
+p = [k - 2]
+[k - 2] = node
+[k - 1] = 9
+[k] = 0
+[k + 1] = 8
+k = k + 2
+b = [p + 1]
+a = 0
+goto cv_force
+cv_rb_apply:
+p = heap
+heap = heap + 6
+[p] = 4
+[p + 1] = [k - 2]
+[p + 2] = node
+[p + 3] = 0
+[p + 4] = 0
+[p + 5] = 0
+k = k - 2
+node = p
+goto cv_rb_ret
+cv_finished:
 [9961] = node
 goto halt
+
+# Cheney copying collection. Every word in a record, a continuation, the
+# global cache or a saved register that lies in from-space is a record
+# address: kernel nodes lie below the halves and pool rows above them.
+cv_gc_eval:
+op = 1
+goto cv_gc
+cv_gc_force:
+op = 2
+goto cv_gc
+cv_gc_rb:
+op = 3
+cv_gc:
+[540700] = a
+[540701] = b
+[540702] = node
+pc = [9970]
+end = [9971]
+sp = [9972]
+floor = sp
+# Roots: saved registers, then the global cache, then continuations.
+tag = 1
+slots = 540700
+ctx = 540703
+cv_gc_roots:
+if slots == ctx goto cv_gc_roots_next
+arg = [slots]
+cut = 1
+goto cv_forward
+cv_gc_root_done:
+[slots] = arg
+slots = slots + 1
+goto cv_gc_roots
+cv_gc_roots_next:
+if tag == 3 goto cv_gc_copy_scan
+if tag == 2 goto cv_gc_stack
+tag = 2
+slots = 524288
+ctx = 540672
+goto cv_gc_roots
+cv_gc_stack:
+tag = 3
+slots = 1600000
+ctx = k
+goto cv_gc_roots
+cv_gc_copy_scan:
+if floor == sp goto cv_gc_flip
+slots = floor + 1
+ctx = floor + 6
+cv_gc_fields:
+if slots == ctx goto cv_gc_record_done
+arg = [slots]
+cut = 2
+goto cv_forward
+cv_gc_field_done:
+[slots] = arg
+slots = slots + 1
+goto cv_gc_fields
+cv_gc_record_done:
+floor = floor + 6
+goto cv_gc_copy_scan
+# arg: a word; replace it by its to-space copy if it is in from-space.
+cv_forward:
+if arg < pc goto cv_forwarded
+if arg >= end goto cv_forwarded
+if [arg] == 16 goto cv_forward_old
+# Short-circuit forced thunks to their values.
+if [arg] != 19 goto cv_forward_copy
+arg = [arg + 1]
+goto cv_forward
+cv_forward_copy:
+lift = sp
+sp = sp + 6
+[lift] = [arg]
+[lift + 1] = [arg + 1]
+[lift + 2] = [arg + 2]
+[lift + 3] = [arg + 3]
+[lift + 4] = [arg + 4]
+[lift + 5] = [arg + 5]
+[arg] = 16
+[arg + 1] = lift
+arg = lift
+goto cv_forwarded
+cv_forward_old:
+arg = [arg + 1]
+cv_forwarded:
+if cut == 1 goto cv_gc_root_done
+goto cv_gc_field_done
+cv_gc_flip:
+q = [9972]
+[9970] = q
+q = q + [9973]
+[9971] = q
+[9972] = pc
+heap = sp
+q = heap + 4096
+if q > [9971] goto eval_failed
+a = [540700]
+b = [540701]
+node = [540702]
+if op == 1 goto cv_eval
+if op == 2 goto cv_force
+goto cv_rb_ret
 # Native inductive types. Wire opcodes 10 (type), 11 (constructor) and 12
 # (recursor) take operand 0 and appear only as a whole root value at
 # exactly (T : Sort u); 10 and 11 must be committed by the next action.
@@ -2354,7 +2848,6 @@ if a < 2600000 goto iota_plain
 if b < 2600000 goto iota_plain
 p = a + b
 p = p - 5200000
-if [9962] == 1 goto eval_iota_memo
 if p < 25165824 goto ib128
 p = p - 25165824
 ib128:
@@ -2383,7 +2876,6 @@ if p < 98304 goto ib0
 p = p - 98304
 ib0:
 p = p + 2500100
-iota_probe:
 sub = tag + 5
 if [p] != a goto iota_miss
 if [p + 1] != sub goto iota_miss
@@ -2556,7 +3048,6 @@ goto reject
 exhausted:
 # Inside a lazy choice branch: abandon the branch, not the declaration.
 if [9949] != 0 goto lazy_backtrack
-if [9962] == 1 goto eval_failed
 if [9944] != 0 goto exhausted_final
 if [9946] != 0 goto exhausted_final
 [9945] = 1
@@ -2576,7 +3067,6 @@ goto reject
 retry_broken:
 [524285] = 3
 reject:
-if [9962] == 1 goto eval_failed
 [524286] = globals + 1
 [524287] = 0
 goto halt

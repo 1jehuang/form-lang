@@ -159,18 +159,28 @@ constructor tree, such as a lambda.
 
 The output is untrusted. Evaluation starts only after the verdict and
 never feeds back into `--check`. Consumers such as QEMU replay compare it
-independently. The evaluator is the kernel's own rewriter: beta, delta
-and iota with hash-consed sharing. In eval mode only, it gets a 40G-step
-fuel budget and a 2^19-slot direct-mapped rewrite memo in the top of the
-kernel heap. The checker's budgets are unchanged.
+independently. The checker's budgets are unchanged.
 
-Observed on the binary trie fill from `RamOpsBin` (2^k stores, compared
-with a Python reference by `scripts/test-form-eval.py`): k=10 takes 2.2s
-(34s with the checker's 16384-slot memo) and k=11 takes 5.1s. At k>=12
-the kernel heap runs out, because imports already occupy part of the
-16M-word kernel RAM and evaluation does not collect garbage. Then
-`--eval` fails without printing a value. A strict evaluator with its own
-collector is planned for larger fixtures.
+Strategy: a separate call-by-need machine in the kernel binary
+([term.form](../bootstrap/term.form), labels `cv_*`) evaluates the checked
+value of `NAME` with the kernel's beta, delta and iota rules. Arguments
+are shared thunks, updated once forced. Constructor fields are strict, so
+a data structure never holds a thunk that retains its older versions.
+Each global's weak head normal form is computed once and cached.
+Theorems stay opaque: an iota on one fails the evaluation. Records are
+collected by a copying collector in two halves of the free kernel heap.
+Readback builds plain application nodes and reuses each shared value's
+readback. A lambda, a stuck recursor, an open term or running out of
+memory or 40G steps fails without printing a value.
+
+Observed on the binary trie fill from `RamOpsBin` (2^k stores), compared
+with a Python reference model and, for k=6, 9 and 11, byte for byte with
+the kernel rewriter's normal form (commit 16858616), by
+`scripts/test-form-eval.py`: k=12 takes 2.5s, k=14 (16384 stores) takes
+14.8s, including the 1.4s check. The kernel rewriter took 5.1s at k=11
+and ran out of heap at k>=12. Time grows about 6x per two k because each
+`rbZ` test costs O(address bits) unary steps. These timings are
+measurements, not guarantees.
 
 ## Limits and trust
 
