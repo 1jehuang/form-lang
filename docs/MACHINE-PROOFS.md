@@ -511,6 +511,47 @@ handler gets back to the return PC. Negative tests exchange STC and CLC in
 the ELF independently, drop the final application, and change guard,
 frame and result judgments in the proof sources.
 
+### From kernelTrap through a generated gettid
+
+For x86-64 syscall 186 the [handler theorem](../scripts/kernel/machine/TidMachine.form)
+starts at the actual CALL destination and ends at its return PC
+(`0x1004bd`). On the ordinary, no-pending-signal path it proves a
+nonempty sequence of fetched transitions. The resulting frame has the
+current task's identifier in saved AX, the task's state is 1 and the word
+at task + 56 is zero. The protected image and **every** aligned word of
+the specified region disjoint from the 27 writable locations survive.
+Those locations comprise 24 scratch and link homes, saved AX and the two
+task words. Different callees may reuse the same homes.
+
+* [QuoteTid](../scripts/kernel/machine/QuoteTid.awk) takes 55 distinct
+  row judgments from the same ELF and source quotation as the general
+  checker. It also takes the six procedure addresses, data symbols, actual
+  `Gate_Table[186]` byte and instruction extents, including four separate
+  RIP-relative LEA endpoints. The receipt `installedTid` combines both
+  profiles with the [physical proof](../scripts/kernel/machine/TidRun.form).
+  The normal build supplies all four arguments of `TLinked` by requiring
+  the exact Form types of `tInstall`, `tPhysical`, `tExecution` and `tServe`.
+* [Execution](../scripts/kernel/machine/TidExecution.form) uses 59 row
+  transitions. The path goes through `linuxCall`, `Gate`, `taskTid`,
+  `taskSelf` and `taskComplete`. It proves both visits to `taskSelf` at
+  different stack depths. Each cut passes on the same memory, current
+  values and ABI state. In particular the case number 2 follows from
+  loading the protected byte 0x32, comparing and subtracting 0x30; no
+  success trace or later load result is an input.
+* Inputs include an installed image, faithful byte and word operations,
+  arithmetic and placement laws, aligned address separation and exclusion
+  of the protected window from stores. The starting frame has vector 256,
+  CS 0x23, saved AX 186 and the correct return link below it. This path
+  uses zero at `arena + 24` and `sigState + 8`, the task pointer at
+  `taskMap + 8` and its identifier at `task + 8`. The identifier must not
+  be one of the four distinguished completion results. This is not a
+  proof that scheduling establishes those inputs or that other syscall
+  paths have the same behavior.
+
+The tests swap PID and TID in both source and ELF, substitute a real but
+wrong row, omit the final receipt and corrupt individual branch, memory,
+link and outcome judgments. The unmodified cases must pass as well.
+
 ### Trust boundary and regression checks
 
 Trust includes the Form executable and term checker, file and symbol input,

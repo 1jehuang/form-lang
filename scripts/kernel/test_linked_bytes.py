@@ -64,6 +64,60 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_tid_execution(self):
+        self.check_mutations([
+            ('TidUpdate', 'TidPrimitive', 'W (tLoc W M e n d) n) next', 'W n (tLoc W M e n d)) next', 'tBranch'),
+            ('TidUpdate', 'TidPrimitive', '(kSub W M e x y)) v', '(kSub W M e y x)) v', 'tSat'),
+            ('TidNested', 'TidPrimitive', 'bp slot landing di si)', 'bp slot landing si di)', 'tCall2'),
+            ('TidChanged', 'TidRam', '(tSet W r d x)', '(tSet W r d (r d))', 'tWriteLive'),
+            ('TidUnwind', 'TidStack', '(kUp W M e (kDown W M e slot))) link', '(kUp W M e slot)) link', 'tLinkRead'),
+            ('TidAct', 'TidSection', 'go (a m) (b (put m))', 'go (a m) (b m)', 'tAct'),
+            ('TidDecode', 'TidTable', 'tgSelect)) b32 ->', 'tgSelect)) b31 ->', 'tSelector'),
+            ('TidReport', 'TidResult', 'TReply W M go I e frame task tid bp', 'TReply W M go I e frame task task bp', 'tReport'),
+            ('TidSubtract', 'TidOffset', '(xS8 b30))) (kLit W M e (xS8 b02))', '(xS8 b30))) (kLit W M e (xS8 b01))', 'tASCII'),
+            ('TidRespect', 'TidProtect', '(place d) q) -> P xFalse', '(place d) q) -> P xTrue', 'tConserve'),
+        ])
+
+    def test_tid_receipts(self):
+        # Alter only the read-only dispatch byte. No opcode, relocation,
+        # instruction length, table length or ELF address has changed.
+        data = bytearray(KERNEL.read_bytes())
+        table, _ = locate(KERNEL, 'Gate_Table')
+        self.assertEqual(data[table + 186], ord('2'))
+        data[table + 186] = ord('3')
+        candidate = self.work / KERNEL.name
+        candidate.write_bytes(data)
+        self.check(candidate, kernel=True, error='string mismatch: Gate_Table')
+
+        # Make source and ELF agree on a changed dispatch (39 <-> 186).
+        # Source equality alone is no longer enough for acceptance.
+        script = self.staged_checker()
+        routes = self.work / 'Routes.form'
+        text = routes.read_text()
+        marker = 'pid : 39;\n  tid : 186;'
+        self.assertEqual(text.count(marker), 1)
+        routes.write_text(text.replace(marker, 'pid : 186;\n  tid : 39;'))
+        self.assertEqual(data[table + 39], ord('1'))
+        data[table + 39], data[table + 186] = ord('2'), ord('1')
+        candidate.write_bytes(data)
+        log = self.check(candidate, kernel=True, script=script, error=PROOF)
+        self.assertIn('declaration symbolsRead failed type checking', log)
+
+    def test_tid_omission(self):
+        self.missing_receipt('QuoteTid.awk', 'Routed', 'installedTid')
+
+    def test_tid_rows(self):
+        # Replace one required row by its real, independently proved
+        # predecessor. Both bundles are valid individually, not here.
+        script = self.staged_checker()
+        quote = script.parent / 'QuoteTid.awk'
+        text = quote.read_text()
+        marker = 'tidSlice("kernelTrap",20,1,10)'
+        self.assertEqual(text.count(marker), 1)
+        quote.write_text(text.replace(marker, 'tidSlice("kernelTrap",19,1,10)'))
+        log = self.check(KERNEL, kernel=True, script=script, error=PROOF)
+        self.assertIn('declaration selectedLookup failed type checking', log)
+
     def test_return_execution(self):
         self.check_mutations([
             ('ReturnEnter', 'ReturnEnter', 'go (hInput W M e m bp sp', 'go (hInput W M e m bp bp', 'yEnter'),
@@ -115,11 +169,15 @@ class LinkedBytes(unittest.TestCase):
         # omitting the application to the actual code must fail closed.
         self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedTraps')
 
-    def missing_receipt(self, adapter, module, theorem):
+    def staged_checker(self):
         script = self.work / 'machine' / CHECK.name
         shutil.copytree(CHECK.parent, script.parent)
         for src in CHECK.parent.parent.glob('*.form'):
             shutil.copyfile(src, self.work / src.name)
+        return script
+
+    def missing_receipt(self, adapter, module, theorem):
+        script = self.staged_checker()
         quote = script.parent / adapter
         text = quote.read_text()
         marker = f'print "theorem {theorem} :'
