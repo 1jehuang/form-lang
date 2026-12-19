@@ -303,6 +303,8 @@ target checks, not code executed by the x86-64 supervisor. For one example:
 
 ```sh
 ./form --check scripts/kernel/machine/RvFromReset.form
+./form --check scripts/kernel/machine/MonitorExecution.form
+./form --check scripts/kernel/machine/MonitorFile.form
 d=$(mktemp -d)
 ./form --kind form FormLang/KernelReset.form "$d/reset.rows"
 ./form --kind elf FormLang/KernelReset.form "$d/reset.elf"
@@ -366,14 +368,53 @@ There is no supplied reset execution or replacement RAM at the boundary.
   proof once per batch, with the same proof modules as the per-file roots,
   and emits no acceptance report if any member or proof stage fails.
 
-The trusted reader still checks the envelope, including the trap bytes
-and page tables against the compiler layout. Assume successful ELF loading,
-64-bit arithmetic and register laws, permitted CSR effects and MRET,
-compatible translations, the stated data base, successful accesses and no
-interference. The theorem stops at or before ECALL. It does not prove trap
-service, page-walk behavior, external memory ordering, vector execution or
-that every source program respects the guards. It does not turn an
-unverified fixture into verified source.
+### From ECALL to the monitor status store
+
+The [monitor](../scripts/kernel/machine/MonitorExecution.form) is 200 RV64
+words at `0x80000800`. The file proof compares **all 800 bytes** beginning
+at file offset 6,144 with the instruction tape used by the execution proof.
+The host's envelope comparison is not the evidence for that equality.
+
+* [mtBoot](../scripts/kernel/machine/MonitorCold.form) specializes the
+  reset theorem to a guarded scalar path ending at the terminal ECALL.
+  [CSR readback](../scripts/kernel/machine/MonitorInstalled.form) recovers
+  MTVEC and the saved counter sample. The same protected memory carries the
+  vector through [payload writes](../scripts/kernel/machine/MonitorProtect.form).
+  [mtEcall](../scripts/kernel/machine/MonitorEcall.form) uses the final PC,
+  RAM and register bank, not a fresh monitor state. Its transition models
+  a nondelegated S-mode ECALL: MEPC is that PC, MCAUSE is 9 and MTVAL is zero.
+* For **either** branch at monitor entry, Form constructs a finite path to
+  the finisher store. It checks the instruction fields, the 544-byte branch,
+  and both decimal loops. [mtDigits](../scripts/kernel/machine/MonitorWidth.form)
+  constructs at least one digit even for zero. [mtFill](../scripts/kernel/machine/MonitorFill.form)
+  pushes low digits and [mtDrain](../scripts/kernel/machine/MonitorDrain.form)
+  reads them back in print order. [Code preservation](../scripts/kernel/machine/MonitorCode.form)
+  keeps the whole vector readable while scratch RAM changes.
+* The [output predicate](../scripts/kernel/machine/MonitorSpec.form) records
+  bytes sent to `0x10000000`, including leading and trailing LF. Cause 9
+  prints `[rv64] instret=N` with the word difference of the two samples and
+  writes `0x5555` to `0x100000`. Other causes print
+  `[rv64] FAULT mcause=C mepc=P mtval=T` and write `0x13333` there.
+  The proof reaches the store with the following spin instruction present.
+  It does not assert that a device shuts down, that the UART drains, or that
+  a particular fault occurs in a payload.
+
+The native checker bounds normalization. It checks two roots against the
+same snapshot: `mtChecked` constructs [MTChecked](../scripts/kernel/machine/MonitorWitness.form)
+for the fixed tape, and [mtVerify](../scripts/kernel/machine/MonitorFile.form)
+consumes it for every admitted file. The driver requires both before
+reporting **any** result. The tests change a monitor byte after envelope
+checking, remove each proof, and corrupt branch, digit, CSR and output rules.
+
+Assume the ELF reader and loading, word and register laws, permitted CSR
+and device effects, MRET, compatible translations, the stated data base,
+successful accesses and no interference. The monitor assumes a private
+20-byte descending scratch window below `0x800f0020` and the unsigned word
+bound that twenty divisions by ten yield zero. The reader still checks
+the page tables against the compiler layout. This does not prove a page
+walker, external memory ordering, vector execution, or that arbitrary
+programs respect the guards or terminate. It does not turn an unverified
+fixture into verified source.
 
 ## Legacy reference checks
 

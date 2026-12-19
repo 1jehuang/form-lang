@@ -1,0 +1,111 @@
+import MonitorPreserve
+
+# Live rules have the same branch and instruction words. Additionally,
+# each boundary must carry the memory invariant, including the SW.
+def MTLiveNormal (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) : Prop := forall (pc : W) (word : XTape) (f : MTAction),
+  RVRead W M R e image pc word -> MTInsn word f ->
+  forall (m : M) (r : MTRegs W) (out : XTape) (after : MTAfter W M), keep m -> f W M R e d after m r out ->
+  (forall (u : M) (v : MTRegs W) (o : XTape), after u v o -> s (rvNext W M R e pc) u v o) -> s pc m r out
+
+def MTLiveRoute (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape), keep m ->
+  RVRead W M R e image pc (mtB b00 b09 b0a b20 b02) ->
+  s (rvEq W M R e s1 a0 W (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal b20 b02))) (rvNext W M R e pc)) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out ->
+  s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+def MTLiveRepeat (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape), keep m ->
+  RVRead W M R e image pc (mtB b01 b08 b00 bec b1f) ->
+  s (rvEq W M R e s0 (rvLit W M R e xZero) W (rvNext W M R e pc) (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal bec b1f)))) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out ->
+  s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+def MTLiveSend (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape), keep m ->
+  RVRead W M R e image pc (mtB b01 b0d b10 bf4 b1f) ->
+  s (rvEq W M R e a3 a6 W (rvNext W M R e pc) (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal bf4 b1f)))) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out ->
+  s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+def MTLiveCommit (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W) (keep : M -> Prop) : Prop :=
+  forall (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape), keep m ->
+  RVRead W M R e image pc (rvR b23 b02 b00 b00 b11 b0c) ->
+  RVRead W M R e image (rvNext W M R e pc) (rvJ b00 b00 b00) ->
+  goal out a7 a2 -> s pc m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out
+
+def MTLiveCore (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W) (keep : M -> Prop) : Prop := forall (Z : Prop),
+  (MTLiveNormal W M R e d image s keep ->
+   MTLiveRoute W M R e d image s keep ->
+   MTLiveRepeat W M R e d image s keep ->
+   MTLiveSend W M R e d image s keep ->
+   MTLiveCommit W M R e d image s goal keep -> Z) -> Z
+
+def MTLive (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (pc : W) (r : MTRegs W) (goal : MTGoal W) (keep : M -> Prop) : Prop :=
+  forall (s : MTPath W M), MTLiveCore W M R e d image s goal keep -> s pc image r xEmpty
+
+def mtCare (W M : Type1) (keep : M -> Prop) (s : MTPath W M) : MTPath W M :=
+  fun (pc : W) (m : M) (r : MTRegs W) (out : XTape) => keep m -> MTBank W r -> s pc m r out
+
+def MTAllWords : Prop := forall (w : XTape) (f : MTAction), MTInsn w f -> MTPreserves f
+
+theorem mtLiveStep (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) (closed : MTClosed W M d keep)
+    (safe : MTAllWords) (go : MTLiveNormal W M R e d image s keep) :
+    MTNormal W M R e d image (mtCare W M keep s) :=
+  fun (pc : W) (word : XTape) (f : MTAction) (rd : RVRead W M R e image pc word) (op : MTInsn word f)
+      (m : M) (r : MTRegs W) (out : XTape) (after : MTAfter W M) (step : f W M R e d after m r out)
+      (rest : forall (u : M) (v : MTRegs W) (o : XTape), after u v o -> mtCare W M keep s (rvNext W M R e pc) u v o)
+      (before : keep m) (bank : MTBank W r) =>
+  let guarded := MTPre W M keep after; let dest := s (rvNext W M R e pc);
+  go pc word f rd op m r out guarded before
+    (bank (fun (z : MTRegs W) => f W M R e d after m z out -> f W M R e d guarded m z out)
+      (fun (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) => safe word f op W M R e d keep closed m t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 out after before) step)
+    (fun (u : M) (v : MTRegs W) (o : XTape) (post : guarded u v o) =>
+      post (dest u v o) (fun (still : keep u) (pair : XPairP (MTBank W v) (after u v o)) =>
+        pair (dest u v o) (fun (live : MTBank W v) (ready : after u v o) => rest u v o ready still live)))
+
+theorem mtLiveRoute (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) (step : MTLiveRoute W M R e d image s keep) :
+    MTRoute W M R e d image (mtCare W M keep s) :=
+  fun (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape)
+    (h0 : RVRead W M R e image pc (mtB b00 b09 b0a b20 b02))
+    (h1 : mtCare W M keep s (rvEq W M R e s1 a0 W (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal b20 b02))) (rvNext W M R e pc)) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out)
+    (before : keep m) (real : MTBank W (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7)) =>
+  step pc m t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 out before h0 (h1 before real)
+
+theorem mtLiveRepeat (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) (step : MTLiveRepeat W M R e d image s keep) :
+    MTRepeat W M R e d image (mtCare W M keep s) :=
+  fun (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape)
+    (h0 : RVRead W M R e image pc (mtB b01 b08 b00 bec b1f))
+    (h1 : mtCare W M keep s (rvEq W M R e s0 (rvLit W M R e xZero) W (rvNext W M R e pc) (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal bec b1f)))) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out)
+    (before : keep m) (real : MTBank W (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7)) =>
+  step pc m t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 out before h0 (h1 before real)
+
+theorem mtLiveSend (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (keep : M -> Prop) (step : MTLiveSend W M R e d image s keep) :
+    MTSend W M R e d image (mtCare W M keep s) :=
+  fun (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape)
+    (h0 : RVRead W M R e image pc (mtB b01 b0d b10 bf4 b1f))
+    (h1 : mtCare W M keep s (rvEq W M R e a3 a6 W (rvNext W M R e pc) (rvAlu W M R e b01 pc (rvLit W M R e (rvBVal bf4 b1f)))) m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) out)
+    (before : keep m) (real : MTBank W (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7)) =>
+  step pc m t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 out before h0 (h1 before real)
+
+theorem mtLiveCommit (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W) (keep : M -> Prop) (step : MTLiveCommit W M R e d image s goal keep) :
+    MTCommit W M R e d image (mtCare W M keep s) goal :=
+  fun (pc : W) (m : M) (t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 : W) (out : XTape)
+    (h0 : RVRead W M R e image pc (rvR b23 b02 b00 b00 b11 b0c))
+    (h1 : RVRead W M R e image (rvNext W M R e pc) (rvJ b00 b00 b00))
+    (h2 : goal out a7 a2)
+    (before : keep m) (real : MTBank W (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7)) =>
+  step pc m t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 out before h0 h1 h2
+
+theorem mtTraceLive (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (pc : W) (r : MTRegs W) (goal : MTGoal W) (keep : M -> Prop)
+    (safe : MTAllWords) (closed : MTClosed W M d keep) (read : keep image) (bank : MTBank W r)
+    (steps : MTSteps W M R e d image pc r goal) : MTLive W M R e d image pc r goal keep :=
+  fun (s : MTPath W M) (live : MTLiveCore W M R e d image s goal keep) =>
+  let g := mtCare W M keep s;
+  live (s pc image r xEmpty) (fun (go : MTLiveNormal W M R e d image s keep)
+    (route : MTLiveRoute W M R e d image s keep)
+    (repeat : MTLiveRepeat W M R e d image s keep)
+    (send : MTLiveSend W M R e d image s keep)
+    (store : MTLiveCommit W M R e d image s goal keep) =>
+    steps g (fun (Z : Prop) (k : MTNormal W M R e d image g ->
+      MTRoute W M R e d image g ->
+      MTRepeat W M R e d image g ->
+      MTSend W M R e d image g ->
+      MTCommit W M R e d image g goal -> Z) =>
+      k (mtLiveStep W M R e d image s keep closed safe go)
+        (mtLiveRoute W M R e d image s keep route) (mtLiveRepeat W M R e d image s keep repeat)
+        (mtLiveSend W M R e d image s keep send) (mtLiveCommit W M R e d image s goal keep store)) read bank)

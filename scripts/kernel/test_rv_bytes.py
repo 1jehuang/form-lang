@@ -65,14 +65,7 @@ class RVBytes(unittest.TestCase):
         return p.stderr
 
     def test_startup(self):
-        for path in MACHINE.glob('*.form'):
-            shutil.copy(path, self.d)
-
-        def check(root):
-            return subprocess.run(['./form', '--check', root], env=self.env,
-                                  capture_output=True, text=True, timeout=120)
-
-        cases = {
+        self.check_mutations({
             'RvEntryCsr': [('write op lo hi x h', 'write op hi lo x h', 'rbProgram')],
             'RvEntryBits': [('rvOrd5 b1f b00', 'rvOrd5 b1e b00', 'rbMakePmpCfg')],
             'RvEntryZero': [('rvI b13 b00 d b00 b00 b00', 'rvI b13 b00 d b00 b01 b00', 'rbWzOne')],
@@ -80,7 +73,37 @@ class RVBytes(unittest.TestCase):
                 ('(rvLit W M R e xZero) epc)', 'tp epc)', 'rbHandoffChecked'),
                 ('(rvLit W M R e xZero) epc)', '(rvLit W M R e xZero) gp)', 'rbHandoffChecked'),
             ],
-        }
+        })
+
+    def test_monitor(self):
+        self.check_mutations({
+            'MonitorDrain': [
+                ('flag W stop pc', 'flag W pc stop', 'mtDrain'),
+                ('(xJoin o u)', '(xJoin u o)', 'mtDrain'),
+            ],
+            'MonitorLetters': [
+                ('MTLabel (x1 b3d)', 'MTLabel (x1 b3a)', 'mtEqualsLabel'),
+            ],
+            'MonitorKeepExtra': [
+                ('mtRam W M d a3) (after (mtPut', 'mtRam W M d a4) (after (mtPut', 'mtKeepExtra'),
+                ('closed m a3 (mtLow W M d a5)', 'closed m a3 (mtLow W M d a4)', 'mtKeepExtra'),
+                ('MTPre W M keep after m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7) o :=',
+                 'MTPre W M keep after m (mtRegs W t0 t1 s0 s1 a0 a1 a2 a3 a4 a5 a6 a6) o :=', 'mtExtraPack'),
+            ],
+            'MonitorBranch': [
+                ('x8 bf4 bff', 'x8 bf0 bff', 'mtSendOff'),
+                ('mtB b01 b08', 'mtB b00 b08', 'mtMoreCode'),
+            ],
+        })
+
+    def check_mutations(self, cases):
+        for path in MACHINE.glob('*.form'):
+            shutil.copy(path, self.d)
+
+        def check(root):
+            return subprocess.run(['./form', '--check', root], env=self.env,
+                                  capture_output=True, text=True, timeout=120)
+
         for module, mutations in cases.items():
             root = self.d/(module+'.form')
             source = root.read_text()
@@ -114,18 +137,24 @@ class RVBytes(unittest.TestCase):
         # the template pin nor a short file can account for rejection.
         quote = root/'RvQuote.awk'
         original = quote.read_text()
-        for offset, theorem in ((24, 'headerLinked'), (4096+239, 'entryLinked')):
+        for offset, theorem in ((24, 'headerLinked'), (4096+239, 'entryLinked'),
+                                (6144+799, 'monitorLinked')):
             with self.subTest(offset=offset):
                 before = '    rvEntry()'
                 self.assertEqual(original.count(before), 2)
                 quote.write_text(original.replace(before, f'    E[{offset}]++; rvEntry()'))
                 self.assertIn(f'declaration {theorem} failed type checking', self.check(machine=root))
-        quote.write_text(original.replace('theorem payloadStarted', 'theorem omitted'))
+        quote.write_text(original.replace('payloadStarted', 'omitted'))
         self.check('incomplete RV64 proof: payloadStarted', machine=root)
         quote.write_text(original)
-        boot = root/'RvFromReset.form'
-        boot.write_text(boot.read_text().replace('theorem rbFromReset', 'theorem omitted'))
-        self.check('incomplete RV64 proof: rbFromReset', machine=root)
+        for stem, name in [('RvFromReset', 'rbFromReset'),
+                           ('MonitorExecution', 'mtChecked'), ('MonitorFile', 'mtVerify')]:
+            proof = root/f'{stem}.form'
+            decl = proof.read_text()
+            self.assertEqual(decl.count(f'theorem {name} '), 1)
+            proof.write_text(decl.replace(f'theorem {name} ', 'theorem omitted '))
+            self.check(f'incomplete RV64 proof: {name}', machine=root)
+            proof.write_text(decl)
 
         # An invalid second member must not release even the first report.
         other = self.d/'second.elf'

@@ -1,0 +1,30 @@
+import MonitorLive
+import MonitorKeepBasic
+import MonitorKeepExtra
+import RvProtection
+
+# Only a byte store into authorized scratch may change monitor RAM.
+# Preserving each covered address suffices to re-derive the complete
+# load at every subsequent instruction, including the finisher.
+theorem mtAllWords : MTAllWords :=
+  fun (w : XTape) (f : MTAction) (i : MTInsn w f) =>
+    i (fun (word : XTape) (g : MTAction) => MTPreserves g) mtKeepBasic mtKeepExtra
+
+def MTIsolation (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (zone : W -> Prop) : Prop :=
+  forall (m : M) (p : W) (v : XByte), mtRam W M d p -> RVSafe W M R e zone m (mtPut W M d m p v)
+
+theorem mtCodeClosed (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (zone : W -> Prop)
+    (isolate : MTIsolation W M R e d zone) (pc : W) (code : XTape)
+    (fin : XFiniteTape code) (inside : RVContains W (rvInc W M R e) zone pc code) :
+    MTClosed W M d (fun (m : M) => RVRead W M R e m pc code) :=
+  fun (m : M) (p : W) (v : XByte) (before : RVRead W M R e m pc code) (mem : mtRam W M d p) =>
+    rvPreserve W M R e zone m (mtPut W M d m p v) pc code fin inside (isolate m p v mem) before
+
+theorem mtCodeLive (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (zone : W -> Prop)
+    (isolate : MTIsolation W M R e d zone) (pc : W) (code : XTape)
+    (fin : XFiniteTape code) (inside : RVContains W (rvInc W M R e) zone pc code)
+    (image : M) (read : RVRead W M R e image pc code) (r : MTRegs W) (bank : MTBank W r)
+    (goal : MTGoal W) (steps : MTSteps W M R e d image pc r goal) :
+    MTLive W M R e d image pc r goal (fun (m : M) => RVRead W M R e m pc code) :=
+  mtTraceLive W M R e d image pc r goal (fun (m : M) => RVRead W M R e m pc code)
+    mtAllWords (mtCodeClosed W M R e d zone isolate pc code fin inside) read bank steps

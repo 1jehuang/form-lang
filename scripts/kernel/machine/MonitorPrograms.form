@@ -1,0 +1,101 @@
+import MonitorPart
+import MonitorSpec
+import MonitorLetters
+import MonitorSigns
+import MonitorSamples
+import MonitorFinish
+import MonitorSpanDigits
+
+# Specialize checked laws without duplicating their reductions for
+# every literal instruction in every suffix.
+def MTBindExitEnd : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e),
+  MTSpan W M R e image (xJoin mtExitBytes (xJoin mtCommitBytes mtSpinBytes)) xEmpty
+      (MTPrinted W M R e s) (MTStop W M R e goal mtDone)
+def MTBindNumberSpan : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (numbers : MTNumber W M R e d image s) (x : W) (digits : XTape)
+    (dec : MTDecimal W M R e d x (rvLit W M R e mtTop) digits),
+  MTSpan W M R e image mtNumberBytes digits (MTValue W M R e s x) (MTPrinted W M R e s)
+def MTBindPanicEnd : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e),
+  MTSpan W M R e image (xJoin mtPanicBytes (xJoin mtCommitBytes mtSpinBytes)) xEmpty
+      (MTPrinted W M R e s) (MTStop W M R e goal mtFailed)
+def MTBindProblemRead : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (go : MTNormal W M R e d image s),
+  MTSpan W M R e image mtProblemBytes xEmpty (MTPrinted W M R e s) (MTValue W M R e s (mtCause W M d))
+def MTBindSign : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (text : MTText W M R e d image s)
+    (msg b : XTape) (ok : MTLabel msg b),
+  MTSpan W M R e image b msg (MTPrinted W M R e s) (MTPrinted W M R e s)
+def MTBindSignLive : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (text : MTText W M R e d image s)
+    (msg b : XTape) (ok : MTLabel msg b) (x : W),
+  MTSpan W M R e image b msg (MTValue W M R e s x) (MTValue W M R e s x)
+def MTBindWhereRead : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (go : MTNormal W M R e d image s),
+  MTSpan W M R e image mtWhereBytes xEmpty (MTPrinted W M R e s) (MTValue W M R e s (mtEpc W M d))
+def MTBindWhyRead : Prop := forall (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M)
+    (image : M) (s : MTPath W M) (go : MTNormal W M R e d image s),
+  MTSpan W M R e image mtWhyBytes xEmpty (MTPrinted W M R e s) (MTValue W M R e s (mtFault W M d))
+def MTBindPart : Prop := forall (W M R : Type1) (e : RVWorld W M R) (image : M) (b x : XTape)
+    (start end : MTBoundary W) (h : MTSpan W M R e image b x start end),
+  MTPart W M R e image b x start end
+def MTBindJoin : Prop := forall (W M R : Type1) (e : RVWorld W M R) (image : M) (a b x y : XTape) (l m r : MTBoundary W)
+    (one : MTPart W M R e image a x l m) (two : MTPart W M R e image b y m r),
+  MTPart W M R e image (xJoin a b) (xJoin x y) l r
+
+
+# Each arm consumes a contiguous image and returns the exact stream,
+# with no assumptions on post-loop scratch RAM or caller registers.
+
+theorem mtAccept (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e)
+    (text : MTText W M R e d image s) (numbers : MTNumber W M R e d image s)
+    (u0 : XTape) (d0 : MTDecimal W M R e d (mtUsed W M R e d) (rvLit W M R e mtTop) u0) :
+    MTPart W M R e image mtAcceptBytes (mtReport u0) (MTValue W M R e s (mtUsed W M R e d)) (MTStop W M R e goal mtDone) :=
+  let use := mtShare W M R e law; let pair := use MTBindJoin mtJoin W M R e image;
+  let any := MTPrinted W M R e s; let end := MTStop W M R e goal mtDone;
+  let v0 := MTValue W M R e s (mtUsed W M R e d);
+  (pair (xJoin mtSuccessBytes mtNumberBytes) (xJoin mtLFBytes (xJoin mtExitBytes (xJoin mtCommitBytes mtSpinBytes))) (xJoin mtSuccessText u0) (xJoin mtLFText xEmpty) v0 any end
+    (pair mtSuccessBytes mtNumberBytes mtSuccessText u0 v0 v0 any
+    (use MTBindPart mtPart W M R e image mtSuccessBytes mtSuccessText v0 v0 (use MTBindSignLive mtSignLive W M R e d image s text mtSuccessText mtSuccessBytes mtSuccessLabel (mtUsed W M R e d)))
+    (use MTBindPart mtPart W M R e image mtNumberBytes u0 v0 any (use MTBindNumberSpan mtNumberSpan W M R e d image s numbers (mtUsed W M R e d) u0 d0)))
+    (pair mtLFBytes (xJoin mtExitBytes (xJoin mtCommitBytes mtSpinBytes)) mtLFText xEmpty any any end
+    (use MTBindPart mtPart W M R e image mtLFBytes mtLFText any any (use MTBindSign mtSign W M R e d image s text mtLFText mtLFBytes mtLFLabel))
+    (use MTBindPart mtPart W M R e image (xJoin mtExitBytes (xJoin mtCommitBytes mtSpinBytes)) xEmpty any end (use MTBindExitEnd mtExitEnd W M R e d image s goal go store law))))
+
+theorem mtReject (W M R : Type1) (e : RVWorld W M R) (d : MTDevice W M) (image : M) (s : MTPath W M) (goal : MTGoal W)
+    (go : MTNormal W M R e d image s) (store : MTCommit W M R e d image s goal) (law : RVLaws W M R e)
+    (text : MTText W M R e d image s) (numbers : MTNumber W M R e d image s)
+    (u1 u2 u3 : XTape)
+    (d1 : MTDecimal W M R e d (mtCause W M d) (rvLit W M R e mtTop) u1)
+    (d2 : MTDecimal W M R e d (mtEpc W M d) (rvLit W M R e mtTop) u2)
+    (d3 : MTDecimal W M R e d (mtFault W M d) (rvLit W M R e mtTop) u3) :
+    MTPart W M R e image mtRejectBytes (mtError u1 u2 u3) (MTPrinted W M R e s) (MTStop W M R e goal mtFailed) :=
+  let use := mtShare W M R e law; let pair := use MTBindJoin mtJoin W M R e image;
+  let any := MTPrinted W M R e s; let end := MTStop W M R e goal mtFailed;
+  let v1 := MTValue W M R e s (mtCause W M d);
+  let v2 := MTValue W M R e s (mtEpc W M d);
+  let v3 := MTValue W M R e s (mtFault W M d);
+  (pair (xJoin (xJoin mtFailureBytes mtProblemBytes) (xJoin mtNumberBytes (xJoin mtPCLabelBytes mtWhereBytes))) (xJoin (xJoin mtNumberBytes (xJoin mtBadLabelBytes mtWhyBytes)) (xJoin mtNumberBytes (xJoin mtLFBytes (xJoin mtPanicBytes (xJoin mtCommitBytes mtSpinBytes))))) (xJoin (xJoin mtFailureText xEmpty) (xJoin u1 (xJoin mtPCLabelText xEmpty))) (xJoin (xJoin u2 (xJoin mtBadLabelText xEmpty)) (xJoin u3 (xJoin mtLFText xEmpty))) any v2 end
+    (pair (xJoin mtFailureBytes mtProblemBytes) (xJoin mtNumberBytes (xJoin mtPCLabelBytes mtWhereBytes)) (xJoin mtFailureText xEmpty) (xJoin u1 (xJoin mtPCLabelText xEmpty)) any v1 v2
+    (pair mtFailureBytes mtProblemBytes mtFailureText xEmpty any any v1
+    (use MTBindPart mtPart W M R e image mtFailureBytes mtFailureText any any (use MTBindSign mtSign W M R e d image s text mtFailureText mtFailureBytes mtFailureLabel))
+    (use MTBindPart mtPart W M R e image mtProblemBytes xEmpty any v1 (use MTBindProblemRead mtProblemRead W M R e d image s go)))
+    (pair mtNumberBytes (xJoin mtPCLabelBytes mtWhereBytes) u1 (xJoin mtPCLabelText xEmpty) v1 any v2
+    (use MTBindPart mtPart W M R e image mtNumberBytes u1 v1 any (use MTBindNumberSpan mtNumberSpan W M R e d image s numbers (mtCause W M d) u1 d1))
+    (pair mtPCLabelBytes mtWhereBytes mtPCLabelText xEmpty any any v2
+    (use MTBindPart mtPart W M R e image mtPCLabelBytes mtPCLabelText any any (use MTBindSign mtSign W M R e d image s text mtPCLabelText mtPCLabelBytes mtPCLabelLabel))
+    (use MTBindPart mtPart W M R e image mtWhereBytes xEmpty any v2 (use MTBindWhereRead mtWhereRead W M R e d image s go)))))
+    (pair (xJoin mtNumberBytes (xJoin mtBadLabelBytes mtWhyBytes)) (xJoin mtNumberBytes (xJoin mtLFBytes (xJoin mtPanicBytes (xJoin mtCommitBytes mtSpinBytes)))) (xJoin u2 (xJoin mtBadLabelText xEmpty)) (xJoin u3 (xJoin mtLFText xEmpty)) v2 v3 end
+    (pair mtNumberBytes (xJoin mtBadLabelBytes mtWhyBytes) u2 (xJoin mtBadLabelText xEmpty) v2 any v3
+    (use MTBindPart mtPart W M R e image mtNumberBytes u2 v2 any (use MTBindNumberSpan mtNumberSpan W M R e d image s numbers (mtEpc W M d) u2 d2))
+    (pair mtBadLabelBytes mtWhyBytes mtBadLabelText xEmpty any any v3
+    (use MTBindPart mtPart W M R e image mtBadLabelBytes mtBadLabelText any any (use MTBindSign mtSign W M R e d image s text mtBadLabelText mtBadLabelBytes mtBadLabelLabel))
+    (use MTBindPart mtPart W M R e image mtWhyBytes xEmpty any v3 (use MTBindWhyRead mtWhyRead W M R e d image s go))))
+    (pair mtNumberBytes (xJoin mtLFBytes (xJoin mtPanicBytes (xJoin mtCommitBytes mtSpinBytes))) u3 (xJoin mtLFText xEmpty) v3 any end
+    (use MTBindPart mtPart W M R e image mtNumberBytes u3 v3 any (use MTBindNumberSpan mtNumberSpan W M R e d image s numbers (mtFault W M d) u3 d3))
+    (pair mtLFBytes (xJoin mtPanicBytes (xJoin mtCommitBytes mtSpinBytes)) mtLFText xEmpty any any end
+    (use MTBindPart mtPart W M R e image mtLFBytes mtLFText any any (use MTBindSign mtSign W M R e d image s text mtLFText mtLFBytes mtLFLabel))
+    (use MTBindPart mtPart W M R e image (xJoin mtPanicBytes (xJoin mtCommitBytes mtSpinBytes)) xEmpty any end (use MTBindPanicEnd mtPanicEnd W M R e d image s goal go store law))))))

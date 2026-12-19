@@ -101,6 +101,9 @@ objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
 [scalar RV64 images](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
 forms part of the supervisor text. On RV64, Form handles the 60 reset words
 through MRET and guarded payload execution from the resulting zeroed bank.
+For a guarded exit it continues through ECALL to [the monitor status
+store](MACHINE-PROOFS.md#from-ecall-to-the-monitor-status-store), including
+the UART bytes. This is conditional on the machine and device laws.
 For each resident object, Form checks
 the original virtual registers through register allocation, entry pushes,
 spills and the return to the caller under the documented ABI, memory and
