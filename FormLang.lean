@@ -140,6 +140,8 @@ import FormLang.Backend.X64GuardBaseEnv
 import FormLang.Backend.X64TsoCfgGp
 import FormLang.Backend.X64TsoCfgGpFence
 import FormLang.Backend.X64TsoCfgGpAlloc
+import FormLang.Backend.X64TsoCfgGpMemory
+import FormLang.Backend.X64KernelPrintCost
 import FormLang.Architecture.BootExecution
 import FormLang.Architecture.BootCacheLive
 import FormLang.Sys.TsoPrefix

@@ -118,6 +118,8 @@ From the repository root, after building, run:
 ```sh
 python3 -B scripts/kernel/linked.py
 python3 -B scripts/kernel/test_linked.py -v
+lake build FormLang.Backend.X64KernelPrintCost
+lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
 ```
 
 The independent checker reads the pinned .form files, not generated assembly.
@@ -133,9 +135,28 @@ proof, an x86 semantics proof or hardware attestation.
 
 For each of six calls to `kPuts`, a backwards walk through every predecessor
 requires an immutable string definition. It checks the linked terminators and
-the loop shape. Assuming private frame slots, stable readable string mappings,
-faithful instructions and a returning `putByte`, at most 43 bytes including
-NUL are read per call. This does not infer bounds for arbitrary pointer loads.
+the loop shape. Across those calls the largest input including NUL is 43 bytes.
+
+[KernelPrint](../FormLang/Backend/X64KernelPrint.lean) models the 78 bytes of
+`kPuts` and 17 bytes of `putByte`. `PrintCheck` compares both ranges in this
+ELF and rejects a low-bit flip at each of the 95 offsets. For any accepted
+image, `fetch_at` establishes the exact file slice for each dynamic fetch.
+Given a stable readable NUL-terminated input of length *n* excluding NUL,
+[linked](../FormLang/Backend/X64KernelPrintCost.lean) proves return with
+RAX zero and restored frame after 23*n* + 14 modeled instructions. It reads
+exactly *n* + 1 input bytes, stays in bounds at every prefix and writes
+`[3, 1, 0, b]` to port 0xe9 per payload byte. Assumptions include the stated
+long-mode instruction meanings, fixed mappings, a private five-word stack
+window with a valid return, no interference or faults and successful OUT.
+It does not prove device delivery or infer safety for arbitrary pointers.
+
+That **input-byte count** is minimal on each input for any reader correct
+on every terminated string at the given address whose output depends only
+on bytes it probes. The proof changes an unseen byte to shorten or extend
+the string. Only the extension argument needs another representable address
+past the NUL, not a readable extra byte. This is not a minimum for programs
+specialized to six callers, for readers with a length hint, or for cycles,
+instructions or total memory traffic. It grants no release approval.
 
 To review a change, run `./form --check scripts/kernel/Pages.form` (or the
 affected root). Inspect the code, dependency changes and required laws
