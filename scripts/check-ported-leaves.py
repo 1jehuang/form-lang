@@ -157,6 +157,13 @@ GATES = [
      '(sbasic (li skN18 three)))',
      '(sbasic (li skN18 two)))',
      'sk_yield_frame'),
+    ('ArchScheduler',
+     ['sch_preserves', 'sch_other_at', 'sch_other', 'sch_straight', 'sch_correct', 'sch_checked', 'sch_exact', 'sch_fair',
+      'sch_baseline_price', 'sch_arithmetic_price', 'sch_frontier', 'sch_optimal', 'sch_ex_other'],
+     # The address sum is claimed to be 131 instead of 64 + 68.
+     'def sc132 : Nat := add (mul ten (add ten three)) two',
+     'def sc132 : Nat := add (mul ten (add ten three)) one',
+     'sch_other_at'),
 ]
 
 if __name__ == '__main__':

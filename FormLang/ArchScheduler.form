@@ -1,0 +1,150 @@
+import ArchSynthesis
+import NatSysKernel
+
+# Port of FormLang/Architecture/Scheduler.lean: specialize kernel yield for a
+# two-tenant ring without caching any registers. Lean's Spec is passed as
+# fields (init = safe = schReady, enabled = Truth). Lean `Family.straight` is
+# ArchSynthesis's sprice/straight. Lean `Cost <=` is the pointwise order over
+# RIx. Names carry a sch/Sch prefix.
+# Status: preserves, other, straight, correct, fair, baseline_price,
+# arithmetic_price, frontier, optimal all PROVED. No OPEN items, no axioms.
+
+def schReady : MSt -> Prop := fun (s : MSt) =>
+  And (Ring two (smem s)) (Ex Nat (fun (i : Nat) => And (Lt i two) (Eq Nat (smem s CUR) (rec i))))
+def SchFrame : MSt -> MSt -> Prop := fun (s t : MSt) => forall (j : Nat), Not (Eq Nat j CUR) -> Eq Nat (smem t j) (smem s j)
+def schStep : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (Eq Nat (smem t CUR) (skNextOf s)) (And (Eq Nat (sregs t skN20) (skNextOf s)) (SchFrame s t))
+
+def SchCur : MSt -> Nat -> Prop := fun (s : MSt) (i : Nat) => And (Lt i two) (Eq Nat (smem s CUR) (rec i))
+
+theorem sch_preserves (s t : MSt) (hs : schReady s) (h : schStep s t) : schReady t :=
+  hs (schReady t) (fun (ring : Ring two (smem s)) (ex : Ex Nat (SchCur s)) =>
+    ex (schReady t) (fun (i : Nat) (hi : SchCur s i) =>
+      have hc : Eq Nat (smem s CUR) (rec i) := @and_right (Lt i two) (Eq Nat (smem s CUR) (rec i)) hi;
+      have hlt : Lt i two := @and_left (Lt i two) (Eq Nat (smem s CUR) (rec i)) hi;
+      have fr : SchFrame s t := @and_right (Eq Nat (sregs t skN20) (skNextOf s)) (SchFrame s t)
+        (@and_right (Eq Nat (smem t CUR) (skNextOf s)) (And (Eq Nat (sregs t skN20) (skNextOf s)) (SchFrame s t)) h);
+      @and_intro (Ring two (smem t)) (Ex Nat (SchCur t))
+        (fun (j : Nat) (hj : Lt j two) =>
+          @eq_trans Nat (smem t (add (rec j) three)) (smem s (add (rec j) three)) (rec (natMod (succ j) two))
+            (fr (add (rec j) three)
+              (fun (e : Eq Nat (add (rec j) three) CUR) => sk_lt_ne CUR (add (rec j) three) (sk_cur_lt j three) (@eq_symm Nat (add (rec j) three) CUR e)))
+            (ring j hj))
+        (@ex_intro Nat (SchCur t) (natMod (succ i) two)
+          (@and_intro (Lt (natMod (succ i) two) two) (Eq Nat (smem t CUR) (rec (natMod (succ i) two)))
+            (sk_mod_lt two decide (succ i))
+            (@eq_trans Nat (smem t CUR) (skNextOf s) (rec (natMod (succ i) two))
+              (@and_left (Eq Nat (smem t CUR) (skNextOf s)) (And (Eq Nat (sregs t skN20) (skNextOf s)) (SchFrame s t)) h)
+              (@eq_symm Nat (smem s CUR) (rec i) hc (fun (z : Nat) => Eq Nat (smem s (add z three)) (rec (natMod (succ i) two))) (ring i hlt)))))))
+
+def schEnabled : MSt -> Unit -> Prop := fun (s : MSt) (u : Unit) => Truth
+def schNext : MSt -> Unit -> MSt -> Cost -> Prop := fun (s : MSt) (u : Unit) (t : MSt) (c : Cost) => schStep s t
+def schView : MSt -> MSt := fun (s : MSt) => s
+theorem sch_initial : SpecInitial MSt schReady schReady := fun (s : MSt) (h : schReady s) => h
+theorem sch_preserve : SpecPreserve MSt Unit schEnabled schNext schReady :=
+  fun (s : MSt) (a : Unit) (t : MSt) (c : Cost) (hs : schReady s) (ha : Truth) (h : schStep s t) => sch_preserves s t hs h
+
+def SchPlan : Type := %type
+def schBaseline : SchPlan := %ctor
+def schArithmetic : SchPlan := %ctor
+def schPlanRec : forall (C : SchPlan -> Type), C schBaseline -> C schArithmetic -> forall (p : SchPlan), C p := %rec
+def schPlanInd : forall (C : SchPlan -> Prop), C schBaseline -> C schArithmetic -> forall (p : SchPlan), C p := %rec
+
+# The two addresses are 64 and 68. Their sum minus either gives the other.
+def sc132 : Nat := add (mul ten (add ten three)) two
+def SchOtherAt : Nat -> Prop := fun (n : Nat) => Lt n two -> Eq Nat (natSub sc132 (rec n)) (rec (natMod (succ n) two))
+theorem sch_other_at (i : Nat) : SchOtherAt i :=
+  nat_cases i SchOtherAt (fun (h : Lt zero two) => eq_refl (rec one))
+    (fun (k : Nat) => nat_cases k (fun (m : Nat) => SchOtherAt (succ m)) (fun (h : Lt one two) => eq_refl (rec zero))
+      (fun (k2 : Nat) (h : Lt (succ (succ k2)) two) => not_succ_le_zero k2 (Eq Nat (natSub sc132 (rec (succ (succ k2)))) (rec (natMod (succ (succ (succ k2))) two))) h))
+
+theorem sch_other (s : MSt) (hs : schReady s) : Eq Nat (natSub sc132 (smem s CUR)) (skNextOf s) :=
+  hs (Eq Nat (natSub sc132 (smem s CUR)) (skNextOf s)) (fun (ring : Ring two (smem s)) (ex : Ex Nat (SchCur s)) =>
+    ex (Eq Nat (natSub sc132 (smem s CUR)) (skNextOf s)) (fun (i : Nat) (hi : SchCur s i) =>
+      have hlt : Lt i two := @and_left (Lt i two) (Eq Nat (smem s CUR) (rec i)) hi;
+      @eq_symm Nat (smem s CUR) (rec i) (@and_right (Lt i two) (Eq Nat (smem s CUR) (rec i)) hi)
+        (fun (z : Nat) => Eq Nat (natSub sc132 z) (smem s (add z three)))
+        (@eq_trans Nat (natSub sc132 (rec i)) (rec (natMod (succ i) two)) (smem s (add (rec i) three))
+          (sch_other_at i hlt) (@eq_symm Nat (smem s (add (rec i) three)) (rec (natMod (succ i) two)) (ring i hlt)))))
+
+def schFast : Stmt :=
+  sseq (sbasic (li skN16 CUR)) (sseq (sbasic (ld skN17 skN16))
+    (sseq (sbasic (li skN18 sc132)) (sseq (sbasic (isub skN20 skN18 skN17)) (sbasic (st skN16 skN20)))))
+
+def schProgram : SchPlan -> Unit -> Stmt := fun (p : SchPlan) (u : Unit) => schPlanRec (fun (x : SchPlan) => Stmt) skYield schFast p
+
+theorem sch_straight (p : SchPlan) (u : Unit) : Eq Bit (Straight (schProgram p u)) yes :=
+  schPlanInd (fun (q : SchPlan) => Eq Bit (Straight (schProgram q u)) yes) (eq_refl yes) (eq_refl yes) p
+
+theorem sch_correct (p : SchPlan) (u : Unit) (s : MSt) (hs : schReady s) : schStep s (srun (schProgram p u) s) :=
+  schPlanInd (fun (q : SchPlan) => schStep s (srun (schProgram q u) s))
+    (@and_intro (Eq Nat (smem (srun skYield s) CUR) (skNextOf s)) (And (Eq Nat (sregs (srun skYield s) skN20) (skNextOf s)) (SchFrame s (srun skYield s)))
+      (eq_refl (skNextOf s))
+      (@and_intro (Eq Nat (sregs (srun skYield s) skN20) (skNextOf s)) (SchFrame s (srun skYield s)) (eq_refl (skNextOf s)) (sk_yield_frame s)))
+    (@and_intro (Eq Nat (smem (srun schFast s) CUR) (skNextOf s)) (And (Eq Nat (sregs (srun schFast s) skN20) (skNextOf s)) (SchFrame s (srun schFast s)))
+      (sch_other s hs)
+      (@and_intro (Eq Nat (sregs (srun schFast s) skN20) (skNextOf s)) (SchFrame s (srun schFast s)) (sch_other s hs)
+        (fun (j : Nat) (hj : Not (Eq Nat j CUR)) => sk_read_other (smem s) CUR (natSub sc132 (smem s CUR)) j hj)))
+    p
+
+theorem sch_checked : CheckedAll MSt Unit SchPlan schEnabled schNext schReady schView schProgram :=
+  fun (p : SchPlan) (s : MSt) (a : Unit) (hs : schReady s) (ha : Truth) =>
+    @ex_intro MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval (schProgram p a) s t c) (schStep s t))) (srun (schProgram p a) s)
+      (@ex_intro Cost (fun (c : Cost) => And (Eval (schProgram p a) s (srun (schProgram p a) s) c) (schStep s (srun (schProgram p a) s))) (scost (schProgram p a))
+        (@and_intro (Eval (schProgram p a) s (srun (schProgram p a) s) (scost (schProgram p a))) (schStep s (srun (schProgram p a) s))
+          (straight_eval (schProgram p a) (sch_straight p a) s) (sch_correct p a s hs)))
+
+def schPrice : SchPlan -> Unit -> Cost := sprice SchPlan Unit schProgram
+theorem sch_exact : ExactCost MSt Unit SchPlan schEnabled schReady schView schProgram schPrice :=
+  straight MSt Unit SchPlan schEnabled schReady schView schProgram sch_straight
+
+# Transfer kernel fairness to compiled runs. The two possible witnesses are
+# the current tenant and the tenant immediately after this dispatch.
+def SchFairK : (Nat -> MSt) -> Nat -> Nat -> Nat -> Prop := fun (x : Nat -> MSt) (n j k : Nat) =>
+  And (Lt k two) (Eq Nat (smem (x (add n k)) CUR) (rec j))
+def SchCase : (Nat -> MSt) -> Nat -> Nat -> Nat -> Prop := fun (x : Nat -> MSt) (n j k : Nat) =>
+  Lt k two -> Eq Nat (smem (skYieldN k (x n)) CUR) (rec j) -> Ex Nat (SchFairK x n j)
+
+theorem sch_fair (p : SchPlan) (x : Nat -> MSt) (c : Nat -> Cost) (hs : schReady (x zero))
+    (runs : forall (n : Nat), Run Unit (schProgram p) (x n) unit (x (succ n)) (c n))
+    (n j : Nat) (hj : Lt j two) : Ex Nat (SchFairK x n j) :=
+  have tr : And (schReady (x n)) (schStep (x n) (x (succ n))) :=
+    implements_trace MSt Unit schReady schEnabled schNext schReady sch_initial sch_preserve schView (schProgram p) (sch_checked p)
+      x (fun (k : Nat) => unit) c hs (fun (k : Nat) => truth) runs n;
+  have st : schStep (x n) (x (succ n)) := @and_right (schReady (x n)) (schStep (x n) (x (succ n))) tr;
+  @and_left (schReady (x n)) (schStep (x n) (x (succ n))) tr (Ex Nat (SchFairK x n j))
+    (fun (ring : Ring two (smem (x n))) (ex : Ex Nat (SchCur (x n))) =>
+      ex (Ex Nat (SchFairK x n j)) (fun (i : Nat) (hi : SchCur (x n) i) =>
+        sk_yield_fair two i j (x n) ring (@and_left (Lt i two) (Eq Nat (smem (x n) CUR) (rec i)) hi) hj
+          (@and_right (Lt i two) (Eq Nat (smem (x n) CUR) (rec i)) hi) (Ex Nat (SchFairK x n j))
+          (fun (k : Nat) (w : SkFairAt two j (x n) k) =>
+            nat_cases k (SchCase x n j)
+              (fun (hk : Lt zero two) (he : Eq Nat (smem (x n) CUR) (rec j)) =>
+                @ex_intro Nat (SchFairK x n j) zero (@and_intro (Lt zero two) (Eq Nat (smem (x n) CUR) (rec j)) hk he))
+              (fun (k1 : Nat) => nat_cases k1 (fun (m : Nat) => SchCase x n j (succ m))
+                (fun (hk : Lt one two) (he : Eq Nat (smem (srun skYield (x n)) CUR) (rec j)) =>
+                  @ex_intro Nat (SchFairK x n j) one (@and_intro (Lt one two) (Eq Nat (smem (x (succ n)) CUR) (rec j)) hk
+                    (@eq_trans Nat (smem (x (succ n)) CUR) (skNextOf (x n)) (rec j)
+                      (@and_left (Eq Nat (smem (x (succ n)) CUR) (skNextOf (x n))) (And (Eq Nat (sregs (x (succ n)) skN20) (skNextOf (x n))) (SchFrame (x n) (x (succ n)))) st)
+                      he)))
+                (fun (k2 : Nat) (hk : Lt (succ (succ k2)) two) (he : Eq Nat (smem (skYieldN (succ (succ k2)) (x n)) CUR) (rec j)) =>
+                  not_succ_le_zero k2 (Ex Nat (SchFairK x n j)) hk))
+              (@and_left (Lt k two) (Eq Nat (smem (skYieldN k (x n)) CUR) (rec j)) w)
+              (@and_right (Lt k two) (Eq Nat (smem (skYieldN k (x n)) CUR) (rec j)) w))))
+
+def schPool : List SchPlan := consL SchPlan schBaseline (consL SchPlan schArithmetic (nilL SchPlan))
+
+theorem sch_baseline_price : Eq Cost (schPrice schBaseline unit) (mk six two one zero zero) := eq_refl (mk six two one zero zero)
+theorem sch_arithmetic_price : Eq Cost (schPrice schArithmetic unit) (mk five one one zero zero) := eq_refl (mk five one one zero zero)
+theorem sch_frontier : Eq (List SchPlan) (frontier Unit SchPlan schPrice unit (fun (p : SchPlan) => yes) schPool) (consL SchPlan schArithmetic (nilL SchPlan)) :=
+  eq_refl (consL SchPlan schArithmetic (nilL SchPlan))
+
+def CostLe : Cost -> Cost -> Prop := fun (a b : Cost) => forall (r : RIx), Holds (leb (cget r a) (cget r b))
+theorem sch_optimal (p : SchPlan) : CostLe (schPrice schArithmetic unit) (schPrice p unit) :=
+  schPlanInd (fun (q : SchPlan) => CostLe (schPrice schArithmetic unit) (schPrice q unit))
+    (rixInd (fun (r : RIx) => Holds (leb (cget r (schPrice schArithmetic unit)) (cget r (schPrice schBaseline unit)))) decide decide decide decide decide)
+    (rixInd (fun (r : RIx) => Holds (leb (cget r (schPrice schArithmetic unit)) (cget r (schPrice schArithmetic unit)))) decide decide decide decide decide)
+    p
+
+# Concrete instance: from tenant 0 at 64 the arithmetic plan writes 68.
+theorem sch_ex_other : Eq Nat (natSub sc132 (rec zero)) (rec one) := eq_refl (rec one)
