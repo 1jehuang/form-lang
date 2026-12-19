@@ -418,6 +418,157 @@ L 26 0
 theorem claim : out26 = 18446744073709551615 + 1 by affine
 ```
 
+## Lazy delta (design, not yet in production)
+
+Status: design approved for the budget split. The kernel change itself is
+pending review. All numbers below come from an untrusted Python replay of
+real `--proof-frame` streams
+([experiments/lazy-delta/proto.py](../experiments/lazy-delta/proto.py)).
+The replay is a measurement harness only. It is not part of any gate and
+its fuel unit is not term.form's.
+
+### Problem
+
+`term.form` keeps every term in beta/iota normal form with transparent
+globals, so a global action pushes its stored normal value. Any closed
+constant whose normal form is large can't be stated, even if no check ever
+looks inside it. `def big : Nat := pow2 n47` alone exhausts the budget.
+Fuel is also set once per frame (48M, or 192M for large frames), so it is
+cumulative over the module and its import closure, and a cheap
+declaration fails late in a big file. Running out was reported as a type
+error until a62c96fa. It now reports 301 "checker budget exhausted",
+which is not a refutation.
+
+### Rules
+
+1. *Folded constants.* A global action for a `def` pushes the constant
+   node `C g`, not its value. Terms stay beta normal. Iota fires during
+   construction only when the major is already constructor-headed.
+   Inductive, constructor and recursor globals still push their native
+   nodes.
+2. *Opaque theorems.* A theorem's value is never unfolded. Its type is a
+   Prop, and conversion already uses proof irrelevance, so no rule can
+   observe the body. This removes the cost of instantiating a lemma at a
+   huge argument (`noptw_pt`).
+3. *whnf.* Head delta, then beta, then iota with the major forced. whnf is
+   used where the kernel needs a shape: Pi for application, Sort for
+   binders and commits, constructor for iota.
+4. *Conversion.* Pointer equality first, which is still the common case
+   (75-85% of calls in the corpus). Then same head with pairwise argument
+   conversion, skipping proof arguments. Then unfold the head whose global
+   index is larger, since index order is a valid definitional height.
+   Then whnf both sides, then eta. Proof irrelevance and the level rules
+   are unchanged.
+5. *Call-by-need majors.* A forced recursor major is put in strong normal
+   form, memoized per hash-consed node. Without this, whnf leaves the
+   major's arguments folded and each later iota step re-unfolds them.
+   That call-by-name duplication made lazy cost 2.7x eager on Tso
+   (8.05M against 2.95M, with 360k unfolds). With the memo, Tso costs
+   325k.
+6. *Budget.* Fuel resets at each commit, with a per-frame cap so the
+   total stays bounded. The heap stays shared, because hash-consed nodes
+   outlive declarations. Exhaustion of fuel, heap or stack always takes
+   `exhausted:` and reports 301. Fuel only limits completeness. A larger
+   or smaller budget can turn acceptance into 301 or back, but it can never
+   turn a rejection into acceptance.
+
+### Invariants that change
+
+* *Normal form.* Before: every node is beta/iota normal with no globals.
+  After: beta normal, iota normal at constructor-headed majors, and globals
+  may appear folded. Two convertible terms no longer have to share a
+  pointer, so pointer equality becomes a fast path rather than the decision
+  procedure. It stays sound because equal pointers mean equal terms.
+* *Hash consing.* Unchanged. `C g` is one more interned tag with no free
+  indices.
+* *nf memo key.* The key is a node. A node carries its de Bruijn indices.
+  Contexts give types only and never values (there is no local `let`), so
+  the normal form doesn't depend on the context. A shifted term is a
+  different node with its own entry, and lift commutes with nf. The
+  environment is append-only and immutable, and a node can only mention
+  globals interned before it. New definitions or inductives therefore never
+  change an existing node's reduct, and the memo needs no invalidation.
+  This depends on constructors after `%rec` staying rejected, which becomes
+  a stated invariant with a regression test.
+* *whnf memo.* Same key and the same argument.
+
+### Soundness
+
+The new conversion is the usual algorithmic beta-delta-iota-eta conversion
+with proof irrelevance. Every step either replaces a term by a definitional
+reduct (delta, beta, iota) or compares structurally, so acceptance implies
+the declarative judgment the eager kernel decided. Non-termination isn't a
+soundness issue because fuel bounds every path. The obligations that must
+be ported to Form proofs are:
+
+* each reduct is definitionally equal to its source (delta by the stored
+  value, iota by the existing recursor rule);
+* a memo hit returns the value the computation would have returned,
+  using the key argument above;
+* folding is conservative: `nf(C g)` equals the eager value of `g`, so
+  every accepted eager declaration has a lazy acceptance with enough fuel.
+
+### RAM refinement impact
+
+`RamKernelLinked.form` (51 lines) relates the decoded action stream to the
+typed terms at the actual pointers of each row. Three parts change:
+
+* the meaning of a pushed global (a constant node, not its value);
+* the commit postcondition, which now has to justify the conversion
+  through the new procedure rather than through pointer equality;
+* fuel accounting, because of the per-declaration reset.
+
+`rk_sim`, `rk_prefix` and `rk_finish` keep their shape. Each needs a new
+case for `C g`, plus a proof that the conversion routine refines rule 4.
+The RAM proof and the kernel change land together, and the build must
+reject a stale ledger.
+
+### Risks
+
+* *Strong nf of a forced major.* When iota really needs `pow2 n47`
+  reduced, any strategy builds 2^47 successors. That gives 301, never
+  acceptance, and a regression test covers it. Majors whose whnf is cheap
+  but whose nf is huge (`succ (pow2 n47)` under a head-only match) would
+  blow up under rule 5. The fallback is whnf first, normalizing an argument
+  only when iota substitutes it into a minor. Both variants are to be
+  measured.
+* *Unfolding order.* The height heuristic can pick the wrong side, as in
+  `f (g x)` against `h y` where `h` unfolds to `f`. Fuel bounds the cost.
+  Completeness then relies on whnf of both sides after the heuristic
+  fails.
+* *Self-conversion of folded terms.* This is now free (pointer equality).
+  The eager kernel paid the full normalization up front.
+
+### Measurements (proto fuel, eager → lazy with call-by-need majors)
+
+| case | eager | lazy | note |
+|---|---|---|---|
+| BinNat | 822k | 190k | |
+| TsoModel | 369k | 44k | |
+| Tso | 2.95M | 325k | eager-only lazy: 8.05M (rule 5 is needed) |
+| TsoFence | 4.15M | see Tso | all accept in both modes |
+| X86 (cab963f2) | 8.66M, 20.8 s | 1.45M, 3.3 s | |
+| `def big := pow2 n47` | blows up | 1.9k | |
+| `e9 : N := 1000^3` (BinNat, 1e9) | 52.0M (over 48M) | 257k (with BinNat) | rebuilt from rhino's KResidentRateBucket note |
+| camel z1 prefix (NatBulkCopy) | 2.71M | 425k | z1 fails only from cumulative fuel |
+
+### Acceptance
+
+Each row must check, or give the stated result, on the production
+kernel. The full corpus and every test suite must pass, three generations
+must be byte-identical, and the audit must pass.
+
+* `def big : Nat := pow2 n47` and `theorem self ... P (pow2 n47) := h`
+* KBASE `:= hk` case (orangutan), `val KBASE` statements
+* BinNat at 1e9: `e9`, `nsub e9 c10`, `nmul p8 e9` by decide
+  (KResidentRateBucket, KBootPages 2^63)
+* camel `z1` at the end of ZzCamelRepro (both the `Eval` and `bcInv` forms)
+* X86: `walk_example*`, `ad_plain_loses_store` (concrete decide),
+  `noptw_pt` (`st_some_gen PT`), the Snapshot section (KBASE+PT+p)
+* a declaration over its own fuel limit still reports 301
+* forced `natRec` over `pow2 n47` reports 301, not acceptance
+* a constructor after `%rec` is still rejected
+
 ## Trust boundary
 
 The Form proofs above concern checker models. They do not derive their
