@@ -340,3 +340,102 @@ theorem filter_id (A : Type) (p : A -> Bit) : forall (l : List A), (forall (x : 
         (h : forall (x : A), Mem A x (consL A y ys) -> Holds (p x)) =>
       @eq_symm Bit (p y) yes (h y (mem_head A y ys)) (fun (z : Bit) => Eq (List A) (pick (List A) z (consL A y (filter A p ys)) (filter A p ys)) (consL A y ys))
         (@eq_congr (List A) (List A) (filter A p ys) ys (consL A y) (ih (fun (x : A) (m : Mem A x ys) => h x (mem_tail A x y ys m)))))
+
+# ---- foldl, reverse, drop, head?, get? (Lean core List lemmas used by
+# Backend/X64QuotaAccess and X64QuotaPrice). Lean's l[i] with a bound proof is
+# `getO l i = some x` here.
+def foldl : forall (A B : Type), (B -> A -> B) -> B -> List A -> B := fun (A B : Type) (f : B -> A -> B) (b : B) (l : List A) =>
+  lrec A (fun (l : List A) => B -> B) (fun (c : B) => c) (fun (x : A) (xs : List A) (r : B -> B) (c : B) => r (f c x)) l b
+theorem foldl_nil (A B : Type) (f : B -> A -> B) (b : B) : Eq B (foldl A B f b (nilL A)) b := eq_refl b
+theorem foldl_cons (A B : Type) (f : B -> A -> B) (b : B) (x : A) (l : List A) : Eq B (foldl A B f b (consL A x l)) (foldl A B f (f b x) l) :=
+  eq_refl (foldl A B f (f b x) l)
+
+def revOnto : forall (A : Type), List A -> A -> List A := fun (A : Type) (acc : List A) (x : A) => consL A x acc
+def reverse : forall (A : Type), List A -> List A := fun (A : Type) (l : List A) => foldl A (List A) (revOnto A) (nilL A) l
+
+theorem length_foldl_rev (A : Type) : forall (l : List A) (acc : List A),
+    Eq Nat (length A (foldl A (List A) (revOnto A) acc l)) (add (length A acc) (length A l)) :=
+  lind A (fun (l : List A) => forall (acc : List A), Eq Nat (length A (foldl A (List A) (revOnto A) acc l)) (add (length A acc) (length A l)))
+    (fun (acc : List A) => eq_refl (length A acc))
+    (fun (x : A) (xs : List A) (ih : forall (acc : List A), Eq Nat (length A (foldl A (List A) (revOnto A) acc xs)) (add (length A acc) (length A xs))) (acc : List A) =>
+      @eq_trans Nat (length A (foldl A (List A) (revOnto A) (consL A x acc) xs)) (add (succ (length A acc)) (length A xs)) (succ (add (length A acc) (length A xs)))
+        (ih (consL A x acc)) (succ_add (length A xs) (length A acc)))
+theorem length_reverse (A : Type) (l : List A) : Eq Nat (length A (reverse A l)) (length A l) :=
+  @eq_trans Nat (length A (reverse A l)) (add zero (length A l)) (length A l) (length_foldl_rev A l (nilL A)) (zero_add (length A l))
+
+theorem length_append (A : Type) (m : List A) : forall (l : List A), Eq Nat (length A (append A l m)) (add (length A l) (length A m)) :=
+  lind A (fun (l : List A) => Eq Nat (length A (append A l m)) (add (length A l) (length A m)))
+    (@eq_symm Nat (add zero (length A m)) (length A m) (zero_add (length A m)))
+    (fun (x : A) (xs : List A) (ih : Eq Nat (length A (append A xs m)) (add (length A xs) (length A m))) =>
+      @eq_trans Nat (succ (length A (append A xs m))) (succ (add (length A xs) (length A m))) (add (succ (length A xs)) (length A m))
+        (@eq_congr Nat Nat (length A (append A xs m)) (add (length A xs) (length A m)) succ ih)
+        (@eq_symm Nat (add (succ (length A xs)) (length A m)) (succ (add (length A xs) (length A m))) (succ_add (length A m) (length A xs))))
+
+theorem append_assoc (A : Type) (m n : List A) : forall (l : List A), Eq (List A) (append A (append A l m) n) (append A l (append A m n)) :=
+  lind A (fun (l : List A) => Eq (List A) (append A (append A l m) n) (append A l (append A m n))) (eq_refl (append A m n))
+    (fun (x : A) (xs : List A) (ih : Eq (List A) (append A (append A xs m) n) (append A xs (append A m n))) =>
+      @eq_congr (List A) (List A) (append A (append A xs m) n) (append A xs (append A m n)) (consL A x) ih)
+
+def tailL : forall (A : Type), List A -> List A := fun (A : Type) (l : List A) =>
+  lrec A (fun (l : List A) => List A) (nilL A) (fun (x : A) (xs : List A) (r : List A) => xs) l
+def drop : forall (A : Type), Nat -> List A -> List A := fun (A : Type) (n : Nat) (l : List A) =>
+  natRec (fun (n : Nat) => List A) l (fun (k : Nat) (r : List A) => tailL A r) n
+theorem drop_nil (A : Type) : forall (n : Nat), Eq (List A) (drop A n (nilL A)) (nilL A) :=
+  natInd (fun (n : Nat) => Eq (List A) (drop A n (nilL A)) (nilL A)) (eq_refl (nilL A))
+    (fun (n : Nat) (ih : Eq (List A) (drop A n (nilL A)) (nilL A)) => @eq_congr (List A) (List A) (drop A n (nilL A)) (nilL A) (tailL A) ih)
+theorem drop_succ_cons (A : Type) (x : A) (xs : List A) : forall (n : Nat), Eq (List A) (drop A (succ n) (consL A x xs)) (drop A n xs) :=
+  natInd (fun (n : Nat) => Eq (List A) (drop A (succ n) (consL A x xs)) (drop A n xs)) (eq_refl xs)
+    (fun (n : Nat) (ih : Eq (List A) (drop A (succ n) (consL A x xs)) (drop A n xs)) =>
+      @eq_congr (List A) (List A) (drop A (succ n) (consL A x xs)) (drop A n xs) (tailL A) ih)
+# Lean `List.drop_drop : drop n (drop m l) = drop (m + n) l`.
+theorem drop_drop (A : Type) (m : Nat) (l : List A) : forall (n : Nat), Eq (List A) (drop A n (drop A m l)) (drop A (add m n) l) :=
+  natInd (fun (n : Nat) => Eq (List A) (drop A n (drop A m l)) (drop A (add m n) l)) (eq_refl (drop A m l))
+    (fun (n : Nat) (ih : Eq (List A) (drop A n (drop A m l)) (drop A (add m n) l)) =>
+      @eq_congr (List A) (List A) (drop A n (drop A m l)) (drop A (add m n) l) (tailL A) ih)
+
+def headO : forall (A : Type), List A -> Option A := fun (A : Type) (l : List A) =>
+  lrec A (fun (l : List A) => Option A) (none A) (fun (x : A) (xs : List A) (r : Option A) => some A x) l
+# Lean `l[n]?`; `List.head?_drop` holds by definition.
+def getO : forall (A : Type), List A -> Nat -> Option A := fun (A : Type) (l : List A) (n : Nat) => headO A (drop A n l)
+theorem head_drop (A : Type) (l : List A) (n : Nat) : Eq (Option A) (headO A (drop A n l)) (getO A l n) := eq_refl (getO A l n)
+theorem nth_succ_cons (A : Type) (x : A) (xs : List A) (n : Nat) : Eq (Option A) (getO A (consL A x xs) (succ n)) (getO A xs n) :=
+  @eq_congr (List A) (Option A) (drop A (succ n) (consL A x xs)) (drop A n xs) (headO A) (drop_succ_cons A x xs n)
+
+def optGet : forall (A : Type), A -> Option A -> A := fun (A : Type) (d : A) (o : Option A) =>
+  optionRec A (fun (o : Option A) => A) d (fun (x : A) => x) o
+# Lean `Option.some.injEq`.
+theorem opt_some_inj (A : Type) (x y : A) (h : Eq (Option A) (some A x) (some A y)) : Eq A x y := @eq_congr (Option A) A (some A x) (some A y) (optGet A x) h
+def isSome : forall (A : Type), Option A -> Prop := fun (A : Type) (o : Option A) =>
+  optionRec A (fun (o : Option A) => Prop) Falsity (fun (x : A) => Truth) o
+theorem opt_none_ne_some (A : Type) (x : A) (h : Eq (Option A) (none A) (some A x)) : Falsity :=
+  @eq_symm (Option A) (none A) (some A x) h (isSome A) truth
+
+def NthP : forall (A : Type), A -> List A -> Prop := fun (A : Type) (a : A) (l : List A) =>
+  Ex Nat (fun (n : Nat) => Eq (Option A) (getO A l n) (some A a))
+# Lean `List.mem_iff_getElem` / `List.mem_of_getElem`.
+theorem mem_iff_nth (A : Type) (a : A) : forall (l : List A), Iff (Mem A a l) (NthP A a l) :=
+  lind A (fun (l : List A) => Iff (Mem A a l) (NthP A a l))
+    (iff_intro Falsity (NthP A a (nilL A)) (fun (h : Falsity) => h (NthP A a (nilL A)))
+      (fun (h : NthP A a (nilL A)) => h Falsity (fun (n : Nat) (e : Eq (Option A) (getO A (nilL A) n) (some A a)) =>
+        opt_none_ne_some A a (drop_nil A n (fun (z : List A) => Eq (Option A) (headO A z) (some A a)) e))))
+    (fun (x : A) (xs : List A) (ih : Iff (Mem A a xs) (NthP A a xs)) =>
+      iff_intro (Mem A a (consL A x xs)) (NthP A a (consL A x xs))
+        (fun (h : Or (Eq A a x) (Mem A a xs)) => h (NthP A a (consL A x xs))
+          (fun (e : Eq A a x) => @ex_intro Nat (fun (n : Nat) => Eq (Option A) (getO A (consL A x xs) n) (some A a)) zero
+            (e (fun (z : A) => Eq (Option A) (some A z) (some A a)) (eq_refl (some A a))))
+          (fun (m : Mem A a xs) => mp (Mem A a xs) (NthP A a xs) ih m (NthP A a (consL A x xs))
+            (fun (n : Nat) (e : Eq (Option A) (getO A xs n) (some A a)) =>
+              @ex_intro Nat (fun (k : Nat) => Eq (Option A) (getO A (consL A x xs) k) (some A a)) (succ n)
+                (@eq_trans (Option A) (getO A (consL A x xs) (succ n)) (getO A xs n) (some A a) (nth_succ_cons A x xs n) e))))
+        (fun (h : NthP A a (consL A x xs)) => h (Mem A a (consL A x xs))
+          (natInd (fun (n : Nat) => Eq (Option A) (getO A (consL A x xs) n) (some A a) -> Mem A a (consL A x xs))
+            (fun (e : Eq (Option A) (some A x) (some A a)) => @or_inl (Eq A a x) (Mem A a xs) (@eq_symm A x a (opt_some_inj A x a e)))
+            (fun (n : Nat) (u : Eq (Option A) (getO A (consL A x xs) n) (some A a) -> Mem A a (consL A x xs)) (e : Eq (Option A) (getO A (consL A x xs) (succ n)) (some A a)) =>
+              mem_tail A a x xs (mpr (Mem A a xs) (NthP A a xs) ih
+                (@ex_intro Nat (fun (k : Nat) => Eq (Option A) (getO A xs k) (some A a)) n
+                  (@eq_trans (Option A) (getO A xs n) (getO A (consL A x xs) (succ n)) (some A a)
+                    (@eq_symm (Option A) (getO A (consL A x xs) (succ n)) (getO A xs n) (nth_succ_cons A x xs n)) e)))))))
+
+theorem ex_reverse : Eq (List Nat) (reverse Nat ex112) (consL Nat two (consL Nat one (consL Nat one (nilL Nat)))) :=
+  eq_refl (consL Nat two (consL Nat one (consL Nat one (nilL Nat))))
+theorem ex_nth : Eq (Option Nat) (getO Nat ex112 two) (some Nat two) := eq_refl (some Nat two)
