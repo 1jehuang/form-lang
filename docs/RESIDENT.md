@@ -27,7 +27,8 @@ VM. Omit `--tcg` to use direct KVM when available. Explicit `--kvm` requires
 KVM; a failed job is not retried on a different backend. Keep the launcher
 and its sibling `form-kernel.elf` together. The [build](../scripts/kernel/build.sh)
 runs the [Form builder](../scripts/kernel/Build.form), checks the Multiboot
-entry, bounds and load permissions and supplies one supervisor to both backends.
+entry, bounds and load permissions, and checks Form proofs for the linked
+bytes **before** installing one supervisor for both backends.
 
 To compile, link and run [a Form program](../scripts/kernel/Probe.form)
 entirely in the guest, give it the compiler, source and both tools:
@@ -74,8 +75,12 @@ frequency or arguments. The strict v2 profile also requires:
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 88 named laws with required types, including register offsets, syscall
-  routing and page policy. An unrelated true theorem does not suffice.
+* 94 named laws with required types. Six of these constrain branches in
+  the actual procedure plans: ELF loader recursion, page-table descent,
+  write denial, nested event probes, the scheduler sweep and timer expiry.
+  They quantify over handlers satisfying explicit branch, read or effect
+  contracts. These local laws do not imply a global recursion bound,
+  fairness or process isolation. An unrelated true theorem does not suffice.
 * Ten universal result equations comparing the actual reflected `word`
   functions with [independent specifications](../scripts/kernel/LeafResults.form).
   For example, `ArchResult_pgPublish` checks every input, not just the
@@ -86,9 +91,17 @@ frequency or arguments. The strict v2 profile also requires:
 [Entry](../scripts/kernel/Entry.form) alone contains all 23 trusted raw
 interfaces and no regular procedures. Its layout laws do not verify the raw
 code. Raw calls carry all five effects. Of the 546 bounds above, 149 total
-bounds allow all five, but direct bounds still apply. These checks do not
-verify the emitted x86, profile, checker, lowering, builder, assembler,
-linker or hardware.
+bounds allow all five, but direct bounds still apply.
+
+Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
+It checks generated instructions in the supervisor and each Linux tool
+against the same build's source, and checks the entry, service and descriptor
+bytes separately. A source pin protects the proof files and the quotation
+scripts, not the candidate ELF. A correct pin cannot substitute for a
+successful Form check. See [native byte proofs](MACHINE-PROOFS.md#native-linked-x86-64).
+This gate is in the host publisher, not in an invocation of the standalone
+guest builder. It does not verify arbitrary handwritten Linux code, system
+call semantics, the input adapters, the checker or real hardware.
 
 [Supervisor](../scripts/kernel/Supervisor.form) implements three former raw
 entries as ordinary checked procedures. `kZero` fills the specified byte span

@@ -128,8 +128,10 @@ python3 scripts/test-x64-link.py
 These are translation checks on individual outputs, not proofs that the
 validators implement the ISA correctly. They rely on the compiler's snapshot,
 the proof checker, the templates and the target ABI. They do not apply to
-external assembly and linking after `--assembly`, including the final kernel
-image, or to the separate RV64 seed used for differential testing.
+arbitrary external assembly and linking after `--assembly`, or to the separate
+RV64 seed used for differential testing. The Form Kernel publisher separately
+checks the [linked x86-64 code](MACHINE-PROOFS.md#native-linked-x86-64) with
+Form. That does not reinstate missing source proofs for unverified inputs.
 
 Separately, [Target.check](../FormLang/Machine/Target.lean) checks canonical
 ISA rows against a scalar RV64 ELF or a named SysV object. On success,

@@ -1,0 +1,288 @@
+import EntryImage
+# Normal privileged execution, stable code, valid descriptors and mapped
+# accesses, no interruptions. Project A B C D DI SP, system state and RAM M.
+# Dead flags omitted. lit LE32, narrow low32, store width bytes. alu tags
+# 01 add32,02 sub32,04 and32,05 or32,08 shr32,09 sub64,0a add64,0b replace AL.
+# sys 04/03/00 CR writes,10 LGDT,11 far transfer CS=8,12..16 SS DS ES FS GS,
+# 17 FNINIT,18 LDMXCSR,19 LTR,1a LIDT,1b near jump. Include hidden effects.
+# cr reads CR0. msr index high low, out port low byte. nz selects first on
+# nonzero. back observes 1000d8 or 100187. k observes 100125,100187,100206
+# (CALL unexecuted), or 1005de. No loop termination or upper gate initialization.
+def BzK (W M O : Type1) : Type1 := W -> W -> W -> W -> W -> W -> M -> O
+def BzCode (K : Type1) : Type3 := forall (T : Type2), (XTape -> (K -> K) -> T) -> T
+def bzOp (K : Type1) (bs : XTape) (f : K -> K) : BzCode K :=
+  fun (T : Type2) (p : XTape -> (K -> K) -> T) => p bs f
+def bzSeq (K : Type1) (u v : BzCode K) : BzCode K :=
+  fun (T : Type2) (p : XTape -> (K -> K) -> T) =>
+    u T (fun (x : XTape) (f : K -> K) => v T (fun (y : XTape) (g : K -> K) =>
+      p (xJoin x y) (fun (k : K) => f (g k))))
+
+def bzPages (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O) : BzCode (BzK W M O) :=
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b89 b07)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b04 m i a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x7 bc7 b47 b04 b00 b00 b00 b80)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b04 m (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 b05 b00 b00 b20 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b01 a (lit (x4 b00 b00 b20 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b83 bc7 b08)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d (alu b01 i (lit (x4 b08 b00 b00 b00))) s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be2 bed)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => nz (alu b02 c (lit (x4 b01 b00 b00 b00))) (back a b (alu b02 c (lit (x4 b01 b00 b00 b00))) d i s m) (k a b (alu b02 c (lit (x4 b01 b00 b00 b00))) d i s m))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 b30 b06 b00 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b30 b06 b00 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b0f b22 be0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b04 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 b00 b40 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b00 b40 b12 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b0f b22 bd8)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b03 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb9 b80 b00 b00 bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b (lit (x4 b80 b00 b00 bc0)) d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b0f b32)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lo m c) b c (hi m c) i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 b0d b01 b09 b00 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b05 a (lit (x4 b01 b09 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b0f b30)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (msr m c d a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x7 b0f b01 b15 b38 b20 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b10 m (lit (x4 b38 b20 b12 b00))))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b0f b20 bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (cr m) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b83 be0 bf3)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b04 a (lit (x4 bf3 bff bff bff))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 b0d b23 b00 b01 b80)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b05 a (lit (x4 b23 b00 b01 b80))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b0f b22 bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b00 m a))) (
+    bzOp (BzK W M O) (x7 bea b25 b01 b10 b00 b08 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b11 m (lit (x4 b25 b01 b10 b00))))))))))))))))))))))
+theorem bzPagesRun (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O)
+  (T : Type2) (Q : T -> Prop) (P : XTape -> ((BzK W M O) -> (BzK W M O)) -> T)
+  (h : Q (bzPages W M O lit narrow alu store sys cr lo hi msr out nz back T P)) :
+  Q (P entrybootPages (fun (k : BzK W M O) (a b c d i s : W) (m : M) => nz (alu b02 c (lit (x4 b01 b00 b00 b00))) (back (alu b01 a (lit (x4 b00 b00 b20 b00))) b (alu b02 c (lit (x4 b01 b00 b00 b00))) d (alu b01 i (lit (x4 b08 b00 b00 b00))) s (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80)))) (k
+    (alu b05 (alu b04 (cr (sys b10 (msr (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0)) (hi (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0))) (alu b05 (lo (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0))) (lit (x4 b01 b09 b00 b00)))) (lit (x4 b38 b20 b12 b00)))) (lit (x4 bf3 bff bff bff))) (lit (x4 b23 b00 b01 b80)))
+    b
+    (lit (x4 b80 b00 b00 bc0))
+    (hi (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0)))
+    (alu b01 i (lit (x4 b08 b00 b00 b00)))
+    s
+    (sys b11 (sys b00 (sys b10 (msr (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0)) (hi (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0))) (alu b05 (lo (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0))) (lit (x4 b01 b09 b00 b00)))) (lit (x4 b38 b20 b12 b00))) (alu b05 (alu b04 (cr (sys b10 (msr (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0)) (hi (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0))) (alu b05 (lo (sys b03 (sys b04 (store b04 (store b04 m i a) (alu b01 i (lit (x4 b04 b00 b00 b00))) (lit (x4 b00 b00 b00 b80))) (lit (x4 b30 b06 b00 b00))) (lit (x4 b00 b40 b12 b00))) (lit (x4 b80 b00 b00 bc0))) (lit (x4 b01 b09 b00 b00)))) (lit (x4 b38 b20 b12 b00)))) (lit (x4 bf3 bff bff bff))) (lit (x4 b23 b00 b01 b80)))) (lit (x4 b25 b01 b10 b00)))))) := h
+
+
+def bzLong (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O) : BzCode (BzK W M O) :=
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b89 bdb)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a (narrow b) c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 b10 b00 b00 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b10 b00 b00 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b8e bd0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b12 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b8e bd8)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b13 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b8e bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b14 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b31 bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b00 b00 b00 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b8e be0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b15 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b8e be8)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b16 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bbc b00 bd0 b16 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i (lit (x4 b00 bd0 b16 b00)) m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bdb be3)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b17 m (lit (x4 b00 b00 b00 b00))))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x8 b0f bae b14 b25 b4c b20 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b18 m (lit (x4 b4c b20 b12 b00))))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x8 b48 b89 b24 b25 b04 b30 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b08 m (lit (x4 b04 b30 b12 b00)) s))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x10 b66 bc7 b04 b25 b66 b30 b12 b00 b68 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b02 m (lit (x4 b66 b30 b12 b00)) (lit (x4 b68 b00 b00 b00))))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 b00 b30 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b00 b30 b12 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x8 b66 b89 b04 b25 b2a b20 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b02 m (lit (x4 b2a b20 b12 b00)) a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 bc1 be8 b10)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b08 a (lit (x4 b10 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x7 b88 b04 b25 b2c b20 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b01 m (lit (x4 b2c b20 b12 b00)) a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 b28 b00 b00 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b28 b00 b00 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b0f b00 bd8)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b19 m a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bbf b70 b30 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d (lit (x4 b70 b30 b12 b00)) s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 b20 b02 b10 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b20 b02 b10 b00)) b c d i s m)) (
+    bzOp (BzK W M O) (x5 bb9 b21 b00 b00 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b (lit (x4 b21 b00 b00 b00)) d i s m))))))))))))))))))))))
+theorem bzLongRun (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O)
+  (T : Type2) (Q : T -> Prop) (P : XTape -> ((BzK W M O) -> (BzK W M O)) -> T)
+  (h : Q (bzLong W M O lit narrow alu store sys cr lo hi msr out nz back T P)) :
+  Q (P entrybootLong (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k
+    (lit (x4 b20 b02 b10 b00))
+    (narrow b)
+    (lit (x4 b21 b00 b00 b00))
+    d
+    (lit (x4 b70 b30 b12 b00))
+    (lit (x4 b00 bd0 b16 b00))
+    (sys b19 (store b01 (store b02 (store b02 (store b08 (sys b18 (sys b17 (sys b16 (sys b15 (sys b14 (sys b13 (sys b12 m (lit (x4 b10 b00 b00 b00))) (lit (x4 b10 b00 b00 b00))) (lit (x4 b10 b00 b00 b00))) (lit (x4 b00 b00 b00 b00))) (lit (x4 b00 b00 b00 b00))) (lit (x4 b00 b00 b00 b00))) (lit (x4 b4c b20 b12 b00))) (lit (x4 b04 b30 b12 b00)) (lit (x4 b00 bd0 b16 b00))) (lit (x4 b66 b30 b12 b00)) (lit (x4 b68 b00 b00 b00))) (lit (x4 b2a b20 b12 b00)) (lit (x4 b00 b30 b12 b00))) (lit (x4 b2c b20 b12 b00)) (alu b08 (lit (x4 b00 b30 b12 b00)) (lit (x4 b10 b00 b00 b00)))) (lit (x4 b28 b00 b00 b00))))) := h
+
+
+def bzGate (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O) : BzCode (BzK W M O) :=
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b66 b89 b07)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b02 m i a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x7 bc7 b47 b02 b08 b00 b00 b8e)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b04 m (alu b0a i (lit (x4 b02 b00 b00 b00))) (lit (x4 b08 b00 b00 b8e))))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b89 bc2)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c (narrow a) i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 bc1 bea b10)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c (alu b08 d (lit (x4 b10 b00 b00 b00))) i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x4 b66 b89 b57 b06)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (store b02 m (alu b0a i (lit (x4 b06 b00 b00 b00))) d))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b83 bc0 b10)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b01 a (lit (x4 b10 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x3 b83 bc7 b10)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d (alu b01 i (lit (x4 b10 b00 b00 b00))) s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be2 be5)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => nz (alu b09 c (lit (x4 b01 b00 b00 b00))) (back a b (alu b09 c (lit (x4 b01 b00 b00 b00))) d i s m) (k a b (alu b09 c (lit (x4 b01 b00 b00 b00))) d i s m))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x8 b0f b01 b1c b25 b42 b20 b12 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b1a m (lit (x4 b42 b20 b12 b00))))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb9 b81 b00 b00 bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b (lit (x4 b81 b00 b00 bc0)) d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b31 bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b00 b00 b00 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bba b08 b00 b13 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c (lit (x4 b08 b00 b13 b00)) i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b0f b30)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (msr m c d a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bff bc1)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b (alu b01 c (lit (x4 b01 b00 b00 b00))) d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 b30 b04 b10 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 b30 b04 b10 b00)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b31 bd2)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c (lit (x4 b00 b00 b00 b00)) i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b0f b30)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (msr m c d a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb9 b84 b00 b00 bc0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b (lit (x4 b84 b00 b00 bc0)) d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bb8 bff bff bff bff)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (lit (x4 bff bff bff bff)) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 b0f b30)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (msr m c d a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b11)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b11 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b20)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b20 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b11)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b11 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 ba0)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m ba0 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b20)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b20 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b21)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b21 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b28)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b28 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 ba1)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m ba1 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b04)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b04 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b21)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b21 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b02)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b02 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 ba1)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m ba1 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b01)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b01 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b21)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b21 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b01)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b01 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 ba1)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m ba1 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 bfe)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 bfe b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b21)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b21 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 bff)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 bff b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 ba1)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m ba1 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b34)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b34 b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b43)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b43 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b9c)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b9c b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b40)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b40 a))) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 bb0 b2e)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k (alu b0b a (lit (x4 b2e b00 b00 b00))) b c d i s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x2 be6 b40)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (out m b40 a))) (
+    bzOp (BzK W M O) (x3 b48 b89 bdf)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d b s m)))))))))))))))))))))))))))))))))))))))))))))))
+theorem bzGateRun (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O)
+  (T : Type2) (Q : T -> Prop) (P : XTape -> ((BzK W M O) -> (BzK W M O)) -> T)
+  (h : Q (bzGate W M O lit narrow alu store sys cr lo hi msr out nz back T P)) :
+  Q (P entrybootGate (fun (k : BzK W M O) (a b c d i s : W) (m : M) => nz (alu b09 c (lit (x4 b01 b00 b00 b00))) (back (alu b01 a (lit (x4 b10 b00 b00 b00))) b (alu b09 c (lit (x4 b01 b00 b00 b00))) (alu b08 (narrow a) (lit (x4 b10 b00 b00 b00))) (alu b01 i (lit (x4 b10 b00 b00 b00))) s (store b02 (store b04 (store b02 m i a) (alu b0a i (lit (x4 b02 b00 b00 b00))) (lit (x4 b08 b00 b00 b8e))) (alu b0a i (lit (x4 b06 b00 b00 b00))) (alu b08 (narrow a) (lit (x4 b10 b00 b00 b00))))) (k
+    (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 bfe b00 b00 b00))) (lit (x4 bff b00 b00 b00))) (lit (x4 b34 b00 b00 b00))) (lit (x4 b9c b00 b00 b00))) (lit (x4 b2e b00 b00 b00)))
+    b
+    (lit (x4 b84 b00 b00 bc0))
+    (lit (x4 b00 b00 b00 b00))
+    b
+    s
+    (out (out (out (out (out (out (out (out (out (out (out (out (out (msr (msr (msr (sys b1a (store b02 (store b04 (store b02 m i a) (alu b0a i (lit (x4 b02 b00 b00 b00))) (lit (x4 b08 b00 b00 b8e))) (alu b0a i (lit (x4 b06 b00 b00 b00))) (alu b08 (narrow a) (lit (x4 b10 b00 b00 b00)))) (lit (x4 b42 b20 b12 b00))) (lit (x4 b81 b00 b00 bc0)) (lit (x4 b08 b00 b13 b00)) (lit (x4 b00 b00 b00 b00))) (alu b01 (lit (x4 b81 b00 b00 bc0)) (lit (x4 b01 b00 b00 b00))) (lit (x4 b00 b00 b00 b00)) (lit (x4 b30 b04 b10 b00))) (lit (x4 b84 b00 b00 bc0)) (lit (x4 b00 b00 b00 b00)) (lit (x4 bff bff bff bff))) b20 (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00)))) ba0 (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00)))) b21 (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00)))) ba1 (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00)))) b21 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00)))) ba1 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00)))) b21 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00)))) ba1 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 b01 b00 b00 b00)))) b21 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 bfe b00 b00 b00)))) ba1 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 bfe b00 b00 b00))) (lit (x4 bff b00 b00 b00)))) b43 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 bfe b00 b00 b00))) (lit (x4 bff b00 b00 b00))) (lit (x4 b34 b00 b00 b00)))) b40 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 bfe b00 b00 b00))) (lit (x4 bff b00 b00 b00))) (lit (x4 b34 b00 b00 b00))) (lit (x4 b9c b00 b00 b00)))) b40 (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (alu b0b (lit (x4 bff bff bff bff)) (lit (x4 b11 b00 b00 b00))) (lit (x4 b11 b00 b00 b00))) (lit (x4 b20 b00 b00 b00))) (lit (x4 b28 b00 b00 b00))) (lit (x4 b04 b00 b00 b00))) (lit (x4 b02 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 b01 b00 b00 b00))) (lit (x4 bfe b00 b00 b00))) (lit (x4 bff b00 b00 b00))) (lit (x4 b34 b00 b00 b00))) (lit (x4 b9c b00 b00 b00))) (lit (x4 b2e b00 b00 b00))))))) := h
+
+# NOP padding unreachable after JMP.
+
+def bzFatal (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O) : BzCode (BzK W M O) :=
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 bbf b7f b00 b00 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d (lit (x4 b7f b00 b00 b00)) s m)) (
+    bzSeq (BzK W M O) (bzOp (BzK W M O) (x5 be9 bc9 b03 b00 b00)
+      (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k a b c d i s (sys b1b m (lit (x4 bde b05 b10 b00))))) (
+    bzOp (BzK W M O) (xJoin (x10 b66 b66 b2e b0f b1f b84 b00 b00 b00 b00) (x1 b00))
+      (fun (k : BzK W M O) => k)))
+theorem bzFatalRun (W M O : Type1) (lit : XTape -> W) (narrow : W -> W)
+  (alu : XByte -> W -> W -> W) (store : XByte -> M -> W -> W -> M)
+  (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+  (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+  (nz : W -> O -> O -> O) (back : BzK W M O)
+  (T : Type2) (Q : T -> Prop) (P : XTape -> ((BzK W M O) -> (BzK W M O)) -> T)
+  (h : Q (bzFatal W M O lit narrow alu store sys cr lo hi msr out nz back T P)) :
+  Q (P entrybootFatal (fun (k : BzK W M O) (a b c d i s : W) (m : M) => k
+    a
+    b
+    c
+    d
+    (lit (x4 b7f b00 b00 b00))
+    s
+    (sys b1b m (lit (x4 bde b05 b10 b00))))) := h

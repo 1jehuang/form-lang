@@ -1,10 +1,9 @@
 # Machine-code proofs
 
-The Lean reference guarantee is **translation correctness for admitted bytes**.
-It is not a claim that Form already checks this entire proof chain.
-The Lean checkers read the files back. Their soundness theorems say what
-execution of *any accepted file* means, not just that one reference binary
-has a particular checksum. Rejection is not a proof of a compiler bug.
+Form checks **statement execution for linked x86-64 bytes** in the kernel
+build. The legacy checks cover additional targets and execution properties.
+These are not a claim that Form already checks the entire proof chain.
+Rejection is not a proof of a compiler bug.
 
 There are two distinct questions:
 
@@ -17,7 +16,71 @@ There are two distinct questions:
   isolate processes? The translation theorem does not prove that. See
   [the remaining whole-machine obligations](COMPLETION.md).
 
-## Reproduce a check
+## Native linked x86-64
+
+Both modes of [the publisher](../scripts/kernel/build.sh) invoke the
+[Form proof driver](../scripts/kernel/machine/check.sh) before replacing
+outputs. This includes checking a newly linked builder and segment checker
+*before* running them. To reproduce the short path from the checkout:
+
+```sh
+scripts/kernel/build.sh form-kernel
+./form --check scripts/kernel/machine/MachineRows.form
+./form --check scripts/kernel/machine/RawProofs.form
+bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
+python3 -B scripts/kernel/test_linked_bytes.py -v
+```
+
+The two library commands check general rules. The next command applies them
+to one real image. The publisher also checks ordinary code in the launcher,
+builder, packer, seal checker and probes; the longer build includes PortCode.
+A success count is a count of propositions, **not** of instructions, source
+lines or successful boot tests.
+
+* [Source quotation](../scripts/kernel/machine/QuoteSource.awk) reads the
+  ordered roots and imports, not generated assembly. It assigns frame slots,
+  expands declarations and retains full-width numeric values. The kernel
+  inventory must agree with the architecture pinned in Build.form.
+* [ELF input](../scripts/kernel/machine/QuoteElf.awk) reads load ranges and
+  checks their extents and permissions. A symbol view identifies procedures,
+  global data and declared assembly windows. [Two passes](../scripts/kernel/machine/QuoteImage.awk)
+  locate statements and labels, then quote exact linked byte slices and the
+  source operands. A branch width can select a witness; the displacement
+  must still agree with the source target. At a RIP-relative LEA the origin
+  is the end of that instruction, not the end of its whole statement.
+* [XCorrect](../scripts/kernel/machine/Blocks.form) relates a byte-indexed
+  instruction derivation to the source equation for **every** input state
+  and continuation. For example [binary operations](../scripts/kernel/machine/BinaryRows.form)
+  read both operands before writing the result, including aliases. Division
+  by zero takes the fault continuation instead. The [algebra](../scripts/kernel/machine/Effects.form)
+  uses one memory for locals, arguments and stores. Ordinary results expose
+  RAM, BP, SP and PC; returns also expose AX and calls pass the register file.
+  Dead scratch and flags are not observable results.
+* [RawProofs](../scripts/kernel/machine/RawProofs.form) checks local boot,
+  trap, return and service effects. The checker binds the fixed ranges,
+  including vector padding, initialized descriptors and boot addresses,
+  separately from the two linked CALLs. For instance [VectorStubs](../scripts/kernel/machine/VectorStubs.form)
+  derives the synthetic error word where required and the jump destination;
+  [TrapSnapshot](../scripts/kernel/machine/TrapSnapshot.form) checks the
+  register order. These are local transitions. REP operations, privilege
+  changes, device responses and interrupt delivery have explicit contracts.
+
+Trust includes the Form executable and term checker, file and symbol input,
+the quotation scripts (including completeness, source interpretation, frame
+and PC arithmetic), and correspondence of the specified instruction effects
+to a real CPU with suitable mappings, no unintended interference and stable
+code. The pin makes changes to the proof library and adapters reviewable;
+it does not prove those programs correct. The rejection suite changes
+source, code, descriptors, a vector and permissions. It also removes, alters
+and then re-pins a false proof in an isolated publisher fixture.
+
+Checking ordinary regions in a Linux utility does not verify its handwritten
+assembly or recover source obligations bypassed with `--unverified`. Neither
+the standalone guest builder nor an arbitrary external assembler invocation
+runs this host gate. The whole-machine results below that have not been
+ported remain open in Form.
+
+## Legacy reference checks
 
 From the repository root, with the pinned Lean toolchain and a built
 `form` executable:
@@ -56,7 +119,7 @@ lake env lean --run scripts/MachineCode.lean \
 ```
 
 The short `scripts/kernel/build.sh form-kernel` path intentionally needs no
-Lean and does not perform this check. The full reference bootstrap,
+Lean. It runs the native gate instead of this legacy check. The full reference bootstrap,
 `scripts/bootstrap.sh --check-reference`, also runs [NativeAudit](../scripts/NativeAudit.lean)
 and [the scalar, seed and mixed controls](../scripts/test-machine-code.py).
 The audit requires every `FormLang/Machine` source in its imports and rejects

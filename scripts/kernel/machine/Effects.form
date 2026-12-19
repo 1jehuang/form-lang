@@ -1,0 +1,67 @@
+import Octets
+
+# Register transfer functions are parametric in words W, memory M and
+# observations O. No proof assumes an instruction, a run, or a final state.
+# To interpret at AMD64 use 64-bit modular words, unsigned comparisons,
+# byte-addressed little-endian RAM, and the operations below. Memory is one
+# value, including the stack: stores and reads need not be disjoint.
+def XBit : Type2 := forall (T : Type1), T -> T -> T
+def xFalse : XBit := fun (T : Type1) (y n : T) => n
+def xTrue : XBit := fun (T : Type1) (y n : T) => y
+
+# Byte tags in the algebra (not instruction encodings):
+# rd/wr = byte widths 1,2,4,8 (zero extending reads, truncating writes);
+# alu = 01 add, 02 wrapping subtract, 03 multiply, 04 and, 05 or, 06 xor,
+# 07 left shift, 08 right shift (both logical with count modulo 64);
+# wide = 01 quotient, 02 remainder with numerator high:low; fault is #DE.
+# lit consumes eight bytes. rip is the address after a RIP-relative LEA.
+def XEnv (W M O : Type1) : Type2 := forall (T : Type1),
+  ((XTape -> W) -> (XByte -> M -> W -> W) -> (XByte -> M -> W -> W -> M) -> (XByte -> W -> W -> W) -> (XByte -> W -> W -> W -> W) -> (W -> W -> XBit) -> (W -> W -> XBit) -> (M -> W -> W -> O) -> (W) -> T) -> T
+
+def xLit (W M O : Type1) (e : XEnv W M O) : XTape -> W :=
+  fun (d : XTape) => e W (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => lit d)
+def xRd (W M O : Type1) (e : XEnv W M O) : XByte -> M -> W -> W :=
+  e (XByte -> M -> W -> W) (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => rd)
+def xWr (W M O : Type1) (e : XEnv W M O) : XByte -> M -> W -> W -> M :=
+  e (XByte -> M -> W -> W -> M) (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => wr)
+def xAlu (W M O : Type1) (e : XEnv W M O) : XByte -> W -> W -> W :=
+  e (XByte -> W -> W -> W) (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => alu)
+def xWide (W M O : Type1) (e : XEnv W M O) : XByte -> W -> W -> W -> W :=
+  e (XByte -> W -> W -> W -> W) (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => wide)
+def xEq (W M O : Type1) (e : XEnv W M O) : W -> W -> XBit :=
+  fun (a b : W) (T : Type1) (y n : T) => e T (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => eq a b T y n)
+def xLt (W M O : Type1) (e : XEnv W M O) : W -> W -> XBit :=
+  fun (a b : W) (T : Type1) (y n : T) => e T (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => lt a b T y n)
+def xFault (W M O : Type1) (e : XEnv W M O) : M -> W -> W -> O :=
+  e (M -> W -> W -> O) (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => fault)
+def xRip (W M O : Type1) (e : XEnv W M O) : W :=
+  e (W) (fun (lit : XTape -> W) (rd : XByte -> M -> W -> W) (wr : XByte -> M -> W -> W -> M) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W) (eq : W -> W -> XBit) (lt : W -> W -> XBit) (fault : M -> W -> W -> O) (rip : W) => rip)
+
+# The modeled boundary state in order: memory, BP, SP, continuation PC,
+# AX, DI, SI, DX, CX, R8, R9, CF and ZF. The PC initially denotes the
+# fall-through of the whole block. Only a final transfer can replace it.
+def XOut (W M O : Type1) : Type2 := M -> W -> W -> W ->
+  W -> W -> W -> W -> W -> W -> W -> XBit -> XBit -> O
+def XStep : Type2 := forall (W M O : Type1), XEnv W M O -> XOut W M O -> XOut W M O
+def xThen (p q : XStep) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O) =>
+  p W M O e (q W M O e k)
+def xId : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O) => k
+
+# Values cannot depend on scratch registers. Source locals denote the actual
+# signed frame displacements, not an independent array of ideal slots.
+def XVal : Type2 := forall (W M O : Type1), XEnv W M O -> M -> W -> W
+def xImm (d : XTape) : XVal := fun (W M O : Type1) (e : XEnv W M O) (m : M) (bp : W) => xLit W M O e d
+def xSlot (d : XTape) : XVal := fun (W M O : Type1) (e : XEnv W M O) (m : M) (bp : W) =>
+  xRd W M O e b08 m (xAlu W M O e b01 bp (xLit W M O e d))
+
+# Observations for ordinary statements and LEAVE; only the latter exports AX.
+def xSilent (W M O : Type1) (e : XEnv W M O) (k : XOut W M O) (m : M) (bp sp pc : W) : O :=
+  let z := xLit W M O e xZero; k m bp sp pc z z z z z z z xFalse xFalse
+def xResult (W M O : Type1) (e : XEnv W M O) (k : XOut W M O) (m : M) (bp sp pc ax : W) : O :=
+  let z := xLit W M O e xZero; k m bp sp pc ax z z z z z z xFalse xFalse
+def xDrop : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  xSilent W M O e k m bp sp pc
+def xKeep : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  xResult W M O e k m bp sp pc ax

@@ -1,0 +1,645 @@
+import EntryImage
+
+# A denotes addresses, base = 0x100000. up/down are byte successor/predecessor.
+# Horner evaluation on byte bits, with -128 weight for the signed top bit.
+def vstBit (A : Type) (x y : A -> A) : A -> A := fun (a : A) => y (x (x a))
+def vstByte (A : Type) (up hi : A -> A) (b : XByte) : A -> A :=
+  b (A -> A) (fun (m g h i j k l n : A -> A) =>
+    vstBit A (vstBit A (vstBit A (vstBit A (vstBit A (vstBit A (vstBit A
+      (xSign b (A -> A) (fun (u v w q r s t z : A -> A) => u) (fun (a : A) => a) hi) g) h) i) j) k) l) n) (fun (a : A) => a) up
+def vstAddr (A : Type) (up : A -> A) (base : A) (lo hi : XByte) : A :=
+  let page := vstByte A up up bff;
+  vstByte A up up lo (vstByte A (fun (a : A) => up (page a)) (fun (a : A) => up (page a)) hi base)
+
+# Free execution relation eliminated into R. Near jumps restricted to 00 00
+# upper half (nonnegative rel32). Both branches terminate before padding.
+# A push is one successful 64-bit stack write. Frame excludes hardware error.
+
+def VSTRun (code : XTape) (lo hi : XByte) (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) (start finish : S) : Prop :=
+  forall (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s),
+    R (code T k z) (vstAddr A up base lo hi) start (vstAddr A up base b52 b04) finish
+
+theorem vstVector0 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector0 b20 b02 A up down base S push frame err frame (push (xS8 b00) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b20 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b29 b02 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b00 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b00) (push xZero frame)) (
+    step b00 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b00) (push xZero frame))
+      (near b29 b02 tail (up (up atVec)) (push (xS8 b00) (push xZero frame))))
+
+theorem vstVector1 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector1 b30 b02 A up down base S push frame err frame (push (xS8 b01) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b30 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b19 b02 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b01 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b01) (push xZero frame)) (
+    step b01 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b01) (push xZero frame))
+      (near b19 b02 tail (up (up atVec)) (push (xS8 b01) (push xZero frame))))
+
+theorem vstVector2 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector2 b40 b02 A up down base S push frame err frame (push (xS8 b02) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b40 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b09 b02 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b02 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b02) (push xZero frame)) (
+    step b02 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b02) (push xZero frame))
+      (near b09 b02 tail (up (up atVec)) (push (xS8 b02) (push xZero frame))))
+
+theorem vstVector3 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector3 b50 b02 A up down base S push frame err frame (push (xS8 b03) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b50 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bf9 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b03 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b03) (push xZero frame)) (
+    step b03 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b03) (push xZero frame))
+      (near bf9 b01 tail (up (up atVec)) (push (xS8 b03) (push xZero frame))))
+
+theorem vstVector4 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector4 b60 b02 A up down base S push frame err frame (push (xS8 b04) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b60 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 be9 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b04 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b04) (push xZero frame)) (
+    step b04 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b04) (push xZero frame))
+      (near be9 b01 tail (up (up atVec)) (push (xS8 b04) (push xZero frame))))
+
+theorem vstVector5 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector5 b70 b02 A up down base S push frame err frame (push (xS8 b05) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b70 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bd9 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b05 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b05) (push xZero frame)) (
+    step b05 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b05) (push xZero frame))
+      (near bd9 b01 tail (up (up atVec)) (push (xS8 b05) (push xZero frame))))
+
+theorem vstVector6 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector6 b80 b02 A up down base S push frame err frame (push (xS8 b06) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b80 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bc9 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b06 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b06) (push xZero frame)) (
+    step b06 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b06) (push xZero frame))
+      (near bc9 b01 tail (up (up atVec)) (push (xS8 b06) (push xZero frame))))
+
+theorem vstVector7 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector7 b90 b02 A up down base S push frame err frame (push (xS8 b07) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b90 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bb9 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b07 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b07) (push xZero frame)) (
+    step b07 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b07) (push xZero frame))
+      (near bb9 b01 tail (up (up atVec)) (push (xS8 b07) (push xZero frame))))
+
+theorem vstVector8 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector8 ba0 b02 A up down base S push frame err (push err frame) (push (xS8 b08) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base ba0 b02;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bab b01 b00 b00) T k tail;
+    let atVec := pc;
+    step b08 jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b08) (push err frame))
+      (near bab b01 tail (up (up atVec)) (push (xS8 b08) (push err frame)))
+
+theorem vstVector9 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector9 bb0 b02 A up down base S push frame err frame (push (xS8 b09) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bb0 b02;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b99 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b09 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b09) (push xZero frame)) (
+    step b09 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b09) (push xZero frame))
+      (near b99 b01 tail (up (up atVec)) (push (xS8 b09) (push xZero frame))))
+
+theorem vstVector10 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector10 bc0 b02 A up down base S push frame err (push err frame) (push (xS8 b0a) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bc0 b02;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b8b b01 b00 b00) T k tail;
+    let atVec := pc;
+    step b0a jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b0a) (push err frame))
+      (near b8b b01 tail (up (up atVec)) (push (xS8 b0a) (push err frame)))
+
+theorem vstVector11 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector11 bd0 b02 A up down base S push frame err (push err frame) (push (xS8 b0b) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bd0 b02;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b7b b01 b00 b00) T k tail;
+    let atVec := pc;
+    step b0b jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b0b) (push err frame))
+      (near b7b b01 tail (up (up atVec)) (push (xS8 b0b) (push err frame)))
+
+theorem vstVector12 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector12 be0 b02 A up down base S push frame err (push err frame) (push (xS8 b0c) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base be0 b02;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b6b b01 b00 b00) T k tail;
+    let atVec := pc;
+    step b0c jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b0c) (push err frame))
+      (near b6b b01 tail (up (up atVec)) (push (xS8 b0c) (push err frame)))
+
+theorem vstVector13 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector13 bf0 b02 A up down base S push frame err (push err frame) (push (xS8 b0d) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bf0 b02;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b5b b01 b00 b00) T k tail;
+    let atVec := pc;
+    step b0d jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b0d) (push err frame))
+      (near b5b b01 tail (up (up atVec)) (push (xS8 b0d) (push err frame)))
+
+theorem vstVector14 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector14 b00 b03 A up down base S push frame err (push err frame) (push (xS8 b0e) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b00 b03;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b4b b01 b00 b00) T k tail;
+    let atVec := pc;
+    step b0e jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b0e) (push err frame))
+      (near b4b b01 tail (up (up atVec)) (push (xS8 b0e) (push err frame)))
+
+theorem vstVector15 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector15 b10 b03 A up down base S push frame err frame (push (xS8 b0f) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b10 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b39 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b0f jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b0f) (push xZero frame)) (
+    step b0f jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b0f) (push xZero frame))
+      (near b39 b01 tail (up (up atVec)) (push (xS8 b0f) (push xZero frame))))
+
+theorem vstVector16 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector16 b20 b03 A up down base S push frame err frame (push (xS8 b10) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b20 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b29 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b10 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b10) (push xZero frame)) (
+    step b10 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b10) (push xZero frame))
+      (near b29 b01 tail (up (up atVec)) (push (xS8 b10) (push xZero frame))))
+
+theorem vstVector17 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector17 b30 b03 A up down base S push frame err (push err frame) (push (xS8 b11) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b30 b03;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b1b b01 b00 b00) T k tail;
+    let atVec := pc;
+    step b11 jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b11) (push err frame))
+      (near b1b b01 tail (up (up atVec)) (push (xS8 b11) (push err frame)))
+
+theorem vstVector18 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector18 b40 b03 A up down base S push frame err frame (push (xS8 b12) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b40 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b09 b01 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b12 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b12) (push xZero frame)) (
+    step b12 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b12) (push xZero frame))
+      (near b09 b01 tail (up (up atVec)) (push (xS8 b12) (push xZero frame))))
+
+theorem vstVector19 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector19 b50 b03 A up down base S push frame err frame (push (xS8 b13) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b50 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bf9 b00 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b13 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b13) (push xZero frame)) (
+    step b13 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b13) (push xZero frame))
+      (near bf9 b00 tail (up (up atVec)) (push (xS8 b13) (push xZero frame))))
+
+theorem vstVector20 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector20 b60 b03 A up down base S push frame err frame (push (xS8 b14) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b60 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 be9 b00 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b14 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b14) (push xZero frame)) (
+    step b14 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b14) (push xZero frame))
+      (near be9 b00 tail (up (up atVec)) (push (xS8 b14) (push xZero frame))))
+
+theorem vstVector21 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector21 b70 b03 A up down base S push frame err (push err frame) (push (xS8 b15) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b70 b03;
+    let tail := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bdb b00 b00 b00) T k tail;
+    let atVec := pc;
+    step b15 jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b15) (push err frame))
+      (near bdb b00 tail (up (up atVec)) (push (xS8 b15) (push err frame)))
+
+theorem vstVector22 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector22 b80 b03 A up down base S push frame err frame (push (xS8 b16) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b80 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bc9 b00 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b16 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b16) (push xZero frame)) (
+    step b16 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b16) (push xZero frame))
+      (near bc9 b00 tail (up (up atVec)) (push (xS8 b16) (push xZero frame))))
+
+theorem vstVector23 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector23 b90 b03 A up down base S push frame err frame (push (xS8 b17) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b90 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 bb9 b00 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b17 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b17) (push xZero frame)) (
+    step b17 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b17) (push xZero frame))
+      (near bb9 b00 tail (up (up atVec)) (push (xS8 b17) (push xZero frame))))
+
+theorem vstVector24 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector24 ba0 b03 A up down base S push frame err frame (push (xS8 b18) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base ba0 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 ba9 b00 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b18 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b18) (push xZero frame)) (
+    step b18 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b18) (push xZero frame))
+      (near ba9 b00 tail (up (up atVec)) (push (xS8 b18) (push xZero frame))))
+
+theorem vstVector25 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector25 bb0 b03 A up down base S push frame err frame (push (xS8 b19) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bb0 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b99 b00 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b19 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b19) (push xZero frame)) (
+    step b19 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b19) (push xZero frame))
+      (near b99 b00 tail (up (up atVec)) (push (xS8 b19) (push xZero frame))))
+
+theorem vstVector26 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector26 bc0 b03 A up down base S push frame err frame (push (xS8 b1a) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bc0 b03;
+    let tail := (x7 b0f b1f b80 b00 b00 b00 b00) T k z;
+    let jmp := (x5 be9 b89 b00 b00 b00) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b1a jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b1a) (push xZero frame)) (
+    step b1a jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b1a) (push xZero frame))
+      (near b89 b00 tail (up (up atVec)) (push (xS8 b1a) (push xZero frame))))
+
+theorem vstVector27 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector27 bd0 b03 A up down base S push frame err frame (push (xS8 b1b) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bd0 b03;
+    let tail := (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x2 beb b7c) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b1b jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b1b) (push xZero frame)) (
+    step b1b jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b1b) (push xZero frame))
+      (short b7c tail (up (up atVec)) (push (xS8 b1b) (push xZero frame))))
+
+theorem vstVector28 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector28 be0 b03 A up down base S push frame err frame (push (xS8 b1c) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base be0 b03;
+    let tail := (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x2 beb b6c) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b1c jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b1c) (push xZero frame)) (
+    step b1c jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b1c) (push xZero frame))
+      (short b6c tail (up (up atVec)) (push (xS8 b1c) (push xZero frame))))
+
+theorem vstVector29 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector29 bf0 b03 A up down base S push frame err (push err frame) (push (xS8 b1d) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base bf0 b03;
+    let tail := (xJoin (x2 b90 b66) (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00)) T k z;
+    let jmp := (x2 beb b5e) T k tail;
+    let atVec := pc;
+    step b1d jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b1d) (push err frame))
+      (short b5e tail (up (up atVec)) (push (xS8 b1d) (push err frame)))
+
+theorem vstVector30 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector30 b00 b04 A up down base S push frame err (push err frame) (push (xS8 b1e) (push err frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b00 b04;
+    let tail := (xJoin (x2 b90 b66) (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00)) T k z;
+    let jmp := (x2 beb b4e) T k tail;
+    let atVec := pc;
+    step b1e jmp atVec (vstAddr A up base b52 b04) (push err frame) (push (xS8 b1e) (push err frame))
+      (short b4e tail (up (up atVec)) (push (xS8 b1e) (push err frame)))
+
+theorem vstVector31 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector31 b10 b04 A up down base S push frame err frame (push (xS8 b1f) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b10 b04;
+    let tail := (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x2 beb b3c) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b1f jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b1f) (push xZero frame)) (
+    step b1f jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b1f) (push xZero frame))
+      (short b3c tail (up (up atVec)) (push (xS8 b1f) (push xZero frame))))
+
+theorem vstVector32 (A : Type) (up down : A -> A) (base : A) (S : Type1) (push : XTape -> S -> S) (frame : S) (err : XTape) :
+  VSTRun entryVector32 b20 b04 A up down base S push frame err frame (push (xS8 b20) (push xZero frame)) :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T)
+    (R : T -> A -> S -> A -> S -> Prop)
+    (step : forall (b : XByte) (t : T) (pc dst : A) (s out : S),
+      R t (up (up pc)) (push (xS8 b) s) dst out -> R (k b6a (k b t)) pc s dst out)
+    (near : forall (l h : XByte) (pad : T) (pc : A) (s : S),
+      R (k be9 (k l (k h (k b00 (k b00 pad))))) pc s
+        (vstAddr A up (up (up (up (up (up pc))))) l h) s)
+    (short : forall (l : XByte) (pad : T) (pc : A) (s : S),
+      R (k beb (k l pad)) pc s (vstByte A up down l (up (up pc))) s) =>
+    let pc := vstAddr A up base b20 b04;
+    let tail := (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00) T k z;
+    let jmp := (x2 beb b2c) T k tail;
+    let atVec := up (up pc);
+    step b00 (k b6a (k b20 jmp)) pc (vstAddr A up base b52 b04) frame (push (xS8 b20) (push xZero frame)) (
+    step b20 jmp atVec (vstAddr A up base b52 b04) (push xZero frame) (push (xS8 b20) (push xZero frame))
+      (short b2c tail (up (up atVec)) (push (xS8 b20) (push xZero frame))))

@@ -1,0 +1,79 @@
+import EventFlow
+
+def ProbeDepthEq (V : Type1) (x y : V) : Prop := forall (D : V -> Prop), D x -> D y
+
+# P observes readiness after successful descriptor reads. Q independently
+# observes delivery: only returning one needs to satisfy Q, even for arbitrary out.
+def ProbeDepthLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (desc p kind out cursor left table n rg wg w mask bits : V)
+    (P Q : R -> Prop)
+    (ptr : forall (k : V -> R), P (k p) -> P (read64 desc (lit 0x8) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (branch : forall (t f : R), ((ProbeDepthEq V kind (lit 0x8)) -> P t) -> (((ProbeDepthEq V kind (lit 0x8)) -> (forall (F : Prop), F)) -> P f) -> P (eq kind (lit 0x8) t f))
+    (zero : forall (t f : R), Q t -> Q (eq (lit 0x0) (lit 0x0) t f)),
+  let z := lit 0x0;
+  let counter := fun (p : V) => read64 p (lit 0x8) (fun (count : V) =>
+          eq count z (ret (lit 0x4))
+            (eq count (lit 0xfffffffffffffffe) (ret (lit 0x1)) (ret (lit 0x5))));
+  forall (hit : ProbeDepthEq V kind (lit 0x8) -> P (probe p z z (fun (result : V) => ret result)))
+    (miss : (ProbeDepthEq V kind (lit 0x8) -> (forall (F : Prop), F)) -> P (counter p))
+    (oneReady : Q (ret (lit 0x1))) (Goal : Prop)
+    (join : P (Plan_eventReady V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 probe desc) ->
+      Q (Plan_evScan_deliver V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ready userOk scan deliver
+        p out z cursor left table n rg wg w mask bits) -> Goal), Goal
+
+theorem ProbeDepthChecked : ProbeDepthLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (desc p kind out cursor left table n rg wg w mask bits : V)
+    (P Q : R -> Prop)
+    (ptr : forall (k : V -> R), P (k p) -> P (read64 desc (lit 0x8) k))
+    (tag : forall (k : V -> R), P (k kind) -> P (read64 desc (lit 0x18) k))
+    (branch : forall (t f : R), ((ProbeDepthEq V kind (lit 0x8)) -> P t) -> (((ProbeDepthEq V kind (lit 0x8)) -> (forall (F : Prop), F)) -> P f) -> P (eq kind (lit 0x8) t f))
+    (zero : forall (t f : R), Q t -> Q (eq (lit 0x0) (lit 0x0) t f)) =>
+  let z := lit 0x0;
+  let counter := fun (p : V) => read64 p (lit 0x8) (fun (count : V) =>
+          eq count z (ret (lit 0x4))
+            (eq count (lit 0xfffffffffffffffe) (ret (lit 0x1)) (ret (lit 0x5))));
+  fun (hit : ProbeDepthEq V kind (lit 0x8) -> P (probe p z z (fun (result : V) => ret result)))
+    (miss : (ProbeDepthEq V kind (lit 0x8) -> (forall (F : Prop), F)) -> P (counter p))
+    (oneReady : Q (ret (lit 0x1))) (Goal : Prop)
+    (join : P (Plan_eventReady V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 probe desc) ->
+      Q (Plan_evScan_deliver V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ready userOk scan deliver
+        p out z cursor left table n rg wg w mask bits) -> Goal) =>
+  let poll := fun (x : V) => probe x z z (fun (result : V) => ret result);
+  let select := fun (x k : V) => eq k (lit 0x8) (poll x) (counter x);
+  let fromPtr := fun (x : V) => read64 desc (lit 0x18) (select x);
+  let one := lit 0x1;
+  let stride := lit 0xc;
+  let total := plus n one;
+  let remaining := sat left one;
+  let resume := eq remaining z (ret total)
+    (scan p (plus out stride) z cursor remaining table total rg wg);
+  let rotate := write64 p (lit 0x8) cursor (eq total z (ret total) resume);
+  let once := eq (band mask (lit 0x40000000)) z rotate (write64 w (lit 0x10) z rotate);
+  let acknowledge := eq (band mask (lit 0x80000000)) z once
+    (write64 w (lit 0x20) rg (write64 w (lit 0x28) wg once));
+  let publish := write32 out z bits (read64 w (lit 0x18) (fun (token : V) =>
+    write64 out (lit 0x4) token acknowledge));
+  join (ptr fromPtr (tag (select p) (branch (poll p) (counter p) hit miss)))
+    (zero (ret one) (userOk out stride one (fun (ok : V) =>
+    eq ok z (eq n z (ret (wrap z (lit 0xe))) (ret n)) publish)) oneReady)
