@@ -251,6 +251,7 @@ theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
             ('mixed proofs', 'elf', mixed, {}),
             ('linked check', 'check', mixed, {}),
             ('reflected image', 'form', image, {}),
+            ('whole reset image', 'elf', reset.read_bytes(), closure),
             ('declaration helpers', 'check', helpers, {}),
             ('raw Sys', 'serialized', Path('examples/double.form').read_bytes(), {}),
             ('wrapping', 'form', b'L 26 0\ntheorem ring : out26 = 18446744073709551615 + 1 by affine\n', {}),
@@ -276,9 +277,13 @@ theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
                 raise RuntimeError(f'bare output or count differs: {name}')
             print(f'PASS bare {name}: {len(answer)} {kind} bytes, {count} declarations', flush=True)
     # Pack directly, so even a host-side refusal cannot mask a bare bypass.
-    # A reflected image alone is not a linked affine proof.
-    boot(args, blob, kind='form', app={'Root.form': reset.read_bytes(), **closure}, reject=MISSING)
-    print('rejected without output: reset image alone', flush=True)
+    # Keep the derived imageWords proof but remove only the raw image link.
+    lines = reset.read_bytes().splitlines(keepends=True)
+    partial = [s for s in lines if not s.startswith(b'theorem reset_raw_image ')]
+    if len(partial) != len(lines) - 1:
+        raise AssertionError('missing unique reset witness')
+    boot(args, blob, kind='form', app={'Root.form': b''.join(partial), **closure}, reject=MISSING)
+    print('rejected without output: partial reset image', flush=True)
     for name, source, kind, code in [
             ('unlinked code', b'L 26 0\n', 'form', MISSING),
             ('unwritten register', b'L 26 0\ntheorem keep : out0 = in0 by affine\n', 'check', MISSING),
@@ -366,6 +371,16 @@ def main():
             boot(args, pack(changed), kind='form', app={'Root.form': b'L 0 1\ntheorem one : out0 = 1 by affine\n'}, reject=0)
             print('rejected: duplicate bare compiler resource', flush=True)
             app_controls(args, blob)
+            # The bare compiler, not the Python transport, must reject
+            # a payload changed after the implementation proof succeeded.
+            compiler = 'bootstrap/compile.form'
+            label = b'\nrv_check:\n'
+            if files[compiler].count(label) != 1:
+                raise AssertionError('missing unique RV64 translation check')
+            changed = files | {compiler: files[compiler].replace(label, label + b'[3705120] = 0\n')}
+            boot(args, pack(changed), kind='elf',
+                 app={'Root.form': Path('examples/mixed.form').read_bytes()}, reject=996)
+            print('rejected without output: damaged RV64 translation', flush=True)
     if args.output:
         with args.output.open('xb') as dest:
             dest.write(output)

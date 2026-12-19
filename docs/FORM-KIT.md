@@ -34,14 +34,20 @@ requires a declaration. For executable input, ordinary modes (including
 
 Raw code without a qualifying proof, plain systems and architecture 1
 systems need `--unverified`. Put it among the options or at the end of
-one invocation. It waives only missing linkage, never a supplied check.
+one invocation. The compiler still checks every supplied proof.
 For architecture 1 use an unprefixed digest. The option cannot relax
 architecture 2 or accompany `--architecture '2:…'`.
 
 There is no opt-out for `--build`, `--port`, `--rebuild`, `--bare-request`
 or control modes. `--rebuild` handles trusted internal modules separately.
 `--bare-request` only transports input. The bare compiler has no opt-out.
-Admission does not prove all emitted machine code correct.
+Before publishing a default RV64 executable, the host checks the complete
+scalar ELF against its pinned wrapper and the ISA used by the proof checker.
+This comparison is not required on the `--unverified` path (including SIMD).
+For direct `--object` output the host checks x86-64 code and ABI metadata
+against a saved copy of the ISA and call options, even with the opt-out.
+These checks reject mismatches before replacing a file. They are not proofs
+of the checkers, the CPU, or the assembler and linker used after `--assembly`.
 
 ## Language version and release
 

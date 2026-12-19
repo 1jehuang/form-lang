@@ -20,9 +20,14 @@ Export resolves imports but **does not check proofs**. It packs the entry as
 `Root.form` with reached siblings (at most 4096 files including the entry).
 An imported `Root` would collide. Supply one request per boot.
 There is no `--unverified` export option or request field. Every application
-goes through slot 23. Ordinary code needs a checked `by affine` claim about
-a register it writes. A theorem about an untouched register is insufficient.
-Declaration-only libraries can use `check` without program code.
+goes through slot 23. Executable requests need a checked `by affine` claim
+about the last destination or a whole-ISA theorem linking an earlier model
+to `@image` (see the [kit tutorial](../README.md)). A theorem about an
+untouched register or a derived property of the image alone is insufficient.
+Declaration-only libraries can use `check` without program code. Before an
+ELF is returned, the same scalar translation check as on Linux compares the
+pending wrapper, literal sequences, control transfers and remaining payload
+with the pinned envelope and the ISA rows supplied to the proof checker.
 
 ## Reproduce from the full repository
 
@@ -45,9 +50,9 @@ on success and compares a present `bootstrap/native.elf` on host builds.
 
 `python3 scripts/test-cold-virt.py --controls` compares the host export to
 independent packing, boots changed tools and checks valid and rejected
-applications against Linux. Refusal controls include the image-only import
-closure of `FormLang/KernelReset.form`, a changed layout offset and a duplicate tool
-resource key. `python3 scripts/test-cold-sources.py` rebuilds
+applications against Linux. The complete `FormLang/KernelReset.form` passes;
+removing its raw-image theorem fails even with the derived proof intact.
+Other refusals include a changed layout offset and a duplicate tool key. `python3 scripts/test-cold-sources.py` rebuilds
 the seed and both monitor encodings using Python, GNU binutils, Clang and LLD.
 
 ## Transport contract
@@ -57,7 +62,7 @@ The reset ROM enters machine mode at `0x80000000`. Load raw bytes before reset:
 
 | Address | Input |
 | --- | --- |
-| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2348 bytes). |
+| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2380 bytes). |
 | `0x81000000` | Up to 1 MiB: `bootstrap/host.txt`, `bootstrap/registers-seed.form`, `bootstrap/zero/birth.form` and the paths at keys 407–463. |
 | `0x81200000` | Optional: little-endian u64 kind (0 none, 1 ELF, 2 ISA, 3 Sys, 4 check), u64 body length, then up to 2 MiB of application texts. |
 
@@ -74,7 +79,8 @@ at `0x82000000`, records at `0x83000000`. Host and guest cells start at
 [interpreter ports](FORM-MONITOR.md#interpreter-contract) use memory instead
 of files and stdout. ADD wraps and a single-hart fence has no effect.
 
-For applications, the monitor indexes the three-digit keys in `host.txt`
+For applications, the monitor indexes both addresses and lengths for the
+three-digit keys in `host.txt`
 before calling slot 23 on `Root.form`. The compiler can reset the guest
 arena, read regular files from the request, and invoke slots 7–16, 21, 37,
 47–48 and 57–62. These include the declaration expanders and the ordinary
@@ -86,8 +92,9 @@ assembler, architecture admission, object writer or publisher in this path.
 At `0x80010000`, little-endian u64 cells give status (0 pending, 1 published,
 2 failed), address and byte length. The monitor writes status last and parks.
 Applications add width, declaration count, verdict and diagnostic. Success
-requires a positive declaration count, verdict 1 and diagnostic 0. Each 8-byte cell holds one 4- or 8-byte
-word. Check-only requires zero address, length and width with a positive count.
+requires a positive declaration count, verdict 1 and diagnostic 0. Diagnostic
+994 denotes missing proof linkage; 996 denotes a failed RV64 translation
+check. Each 8-byte cell holds one 4- or 8-byte word. Check-only requires zero address, length and width with a positive count.
 Failure supplies no output. A timeout is not a rejection.
 
 The observer stops the VM, confirms it stopped, rereads the descriptor and
