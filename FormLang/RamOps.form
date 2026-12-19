@@ -316,3 +316,40 @@ theorem rep_store (B C W Cap : Nat) (m : Nat -> Nat) (P : TL) (h : RmRep B C W C
           @eq_trans Nat (upd m a v (add (kAddrG B i) q)) (m (add (kAddrG B i) q)) (klWord u q)
             (rm_store_miss m a (add (kAddrG B i) q) v (rm_lt_ne a (add (kAddrG B i) q) (le_trans (succ a) B (add (kAddrG B i) q) aB (le_trans B (kAddrG B i) (add (kAddrG B i) q) (address_base B i) (le_add_r (kAddrG B i) q)))))
             (rep_entry h i u sl q hq))))
+
+def rmRemember (a : Nat) (o : RmOut) : RmOut :=
+  rmoutRec (fun (y : RmOut) => RmOut) (fun (r : Nat -> Nat) (v : NOpt) => noRec (fun (z : NOpt) => RmOut) (rmout r nnone) (fun (p : Nat) => rmout (upd r a p) (nsome p)) v) o
+def rmParameter (T C B Cap L K : Nat) (m : Nat -> Nat) (i : Param) (f : Nat) : RmOut :=
+  pick RmOut (beq (m (add K (rmPIdx i))) zero) (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmout m (nsome (m (add K (rmPIdx i)))))
+def RmPrepFits (T W : Nat) (m : Nat -> Nat) (i : Param) : Prop := forall (q : Nat), Lt q kl80 -> Lt (rmPrep T m (klTParam i) (add T q)) W
+
+def RmParamEq (T C B Cap L K : Nat) (m : Nat -> Nat) (P : TL) (i : Param) (f : Nat) (c : Bit) : Prop :=
+  Eq RmOut (pick RmOut c (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmout m (nsome (m (add K (rmPIdx i))))))
+    (pick RmOut c (rmRemember (add K (rmPIdx i)) (pick RmOut (leb (rmRequired (rmPrep T m (klTParam i)) T C B Cap) f) (rmExpand T C B (rmPrep T m (klTParam i)) P (intern L B P (klTParam i))) (rmout (rmPrep T m (klTParam i)) nnone)))
+      (rmExpand T C B m P (intern L B P (klTParam i))))
+
+# Lean parameter_eq: hits bypass even the 80-unit precharge. Misses pay the
+# exact interner cost, and a failure leaves the cache untouched.
+theorem parameter_eq (B C W Cap T L K : Nat) (m : Nat -> Nat) (P : TL) (i : Param) (h : RmReady B C W Cap K m P)
+    (lay : Le (add T kl80) B) (hc : Lt C T) (nf : RmPrepFits T W m i) (f : Nat) :
+    Eq RmOut (rmParameter T C B Cap L K m i f)
+      (pick RmOut (beq (m (add K (rmPIdx i))) zero)
+        (rmRemember (add K (rmPIdx i)) (pick RmOut (leb (rmRequired (rmPrep T m (klTParam i)) T C B Cap) f) (rmExpand T C B (rmPrep T m (klTParam i)) P (intern L B P (klTParam i))) (rmout (rmPrep T m (klTParam i)) nnone)))
+        (rmExpand T C B m P (intern L B P (klTParam i)))) :=
+  bit_cases (beq (m (add K (rmPIdx i))) zero) (RmParamEq T C B Cap L K m P i f (beq (m (add K (rmPIdx i))) zero))
+    (fun (miss : Same (beq (m (add K (rmPIdx i))) zero) yes) =>
+      @eq_symm Bit (beq (m (add K (rmPIdx i))) zero) yes miss (RmParamEq T C B Cap L K m P i f)
+        (@eq_congr RmOut RmOut (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)
+          (pick RmOut (leb (rmRequired (rmPrep T m (klTParam i)) T C B Cap) f) (rmExpand T C B (rmPrep T m (klTParam i)) P (intern L B P (klTParam i))) (rmout (rmPrep T m (klTParam i)) nnone))
+          (rmRemember (add K (rmPIdx i)))
+          (execute_eq B T C W Cap L (rmPrep T m (klTParam i)) P (klTParam i)
+            (rep_filled B C W Cap T m P (fun (r : Nat -> Nat) (q : Nat) => klWord (klTParam i) q) (@and_left (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) lay hc nf)
+            (prepared T m (klTParam i)) f)))
+    (fun (hit : Same (beq (m (add K (rmPIdx i))) zero) no) =>
+      @eq_symm Bit (beq (m (add K (rmPIdx i))) zero) no hit (RmParamEq T C B Cap L K m P i f)
+        (@eq_symm RmOut (rmExpand T C B m P (intern L B P (klTParam i))) (rmout m (nsome (m (add K (rmPIdx i)))))
+          (@eq_trans RmOut (rmExpand T C B m P (intern L B P (klTParam i))) (rmExpand T C B m P (psome P (m (add K (rmPIdx i))))) (rmout m (nsome (m (add K (rmPIdx i)))))
+            (@eq_congr POpt RmOut (intern L B P (klTParam i)) (psome P (m (add K (rmPIdx i)))) (rmExpand T C B m P)
+              (cached_param L Cap B P (m (add K (rmPIdx i))) i (@and_left (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h))
+                (@and_right (KValid Cap P) (RmCache B K m P) (@and_right (RmRep B C W Cap m P) (And (KValid Cap P) (RmCache B K m P)) h) i (rm_beq_ne (m (add K (rmPIdx i))) zero hit))))
+            (expand_same T C B m P (m (add K (rmPIdx i)))))))
