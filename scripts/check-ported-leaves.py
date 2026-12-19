@@ -294,6 +294,13 @@ GATES = [
     ('X64AbiW',
      ['ffr_xset_gp', 'ffr_pu_gp', 'ex_ffr'],
      # The frame example claims the GP write reads back at RSP.
+     # Frame-memory mutants (tPu t0 -> t0) are not used: they only fail on checker budget, not type mismatch.
+     'def ffrReg : N := GP',
+     'def ffrReg : N := RSP',
+     'ex_ffr'),
+    ('X64AbiW',
+     ['ffr_xset_gp', 'ffr_pu_gp', 'ex_ffr'],
+     # The frame example claims the GP write reads back at RSP.
      'def ffrReg : N := GP',
      'def ffrReg : N := RSP',
      'ex_ffr'),
