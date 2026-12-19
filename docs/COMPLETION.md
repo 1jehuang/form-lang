@@ -117,6 +117,10 @@ requirements below.
   - [ ] Extend the process result to other CLI and publication modes. Justify
     deployed path, descriptor, snapshot and syscall behavior against the contract.
 - [ ] M1.5 Connect encoding, ELF and runtime through the actual host and target beyond the scalar machine contracts.
+  - [x] [Symbolic Sort frames](FORM-KERNEL.md#symbolic-level-conversion):
+    prove universal level comparison, declaration commit and previous-slot
+    preservation in the block model. Check the native RV64 pool and globals
+    against the model on acceptance and after malformed extensions.
   - [x] [Ordinary Linux execution](M1-IO.md#ordinary-linux-command) through the
     actual proof and file calls to installed scalar/RVV bytes and their cold,
     live-RAM consumers. Rejection and incomplete measurement are distinct.

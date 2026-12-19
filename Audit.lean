@@ -38,6 +38,11 @@ open FormLang
 #print axioms FormLang.KernelLevel.pi_formation
 #print axioms FormLang.KernelLevel.run_sound
 #print axioms FormLang.KernelLevel.conversion_iff
+#print axioms FormLang.KernelLevel.Frame.commit_iff
+#print axioms FormLang.KernelLevel.Frame.step_sound
+#print axioms FormLang.KernelLevel.Frame.prefix_sound
+#print axioms FormLang.KernelLevel.Frame.retained
+#print axioms FormLang.KernelLevel.Frame.accepted
 #print axioms FormLang.Backend.KernelPrint.fetch_at
 #print axioms FormLang.Backend.KernelPrint.fileRun_eq
 #print axioms FormLang.Backend.KernelPrint.prefix_safe
