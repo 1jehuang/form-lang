@@ -1,0 +1,69 @@
+import XpsExtent
+
+# One fixed memory function for both routines. Only field values in
+# readable descriptors need be machine words. These are conditions on
+# the read-only input, not assumptions about which checks will pass.
+structure SMValues (d : XShift) (m : SXMem) (p : Count) : Prop where
+  kind : IsCount (sxType m p); narrow : LtN (sxType m p) (xBase32 d);
+  physical : SXWord d (sxPA m p); pages : SXWord d (sxN m p); flags : SXWord d (sxFlags m p)
+def SMWords (d : XShift) (m : SXMem) (b size : Count) : Prop :=
+  forall (p : Count), XReads b size (addN b size) p -> SMValues d m p
+
+structure SMRange (d : XShift) (m : SXMem) (p a : Count) : Prop where
+  old : SXOld d m p a; limit : LeN (addN a (sxN m p)) (sxLimit d)
+
+# Four independent witnesses of failure. They describe the inspected
+# descriptor, not the machine flags. Both endpoints use exact page sums,
+# and a conflict has a page belonging to the two physical ranges.
+def SMMisaligned (d : XShift) (m : SXMem) (p : Count) : Prop :=
+  forall (a : Count), DivRem (sxPA m p) (sxUnit d) a zeroN -> VoidP
+inductive SMFault : XShift -> SXMem -> XHistory -> Count -> Prop where
+  | unaligned (d : XShift) (m : SXMem) (xs : XHistory) (p : Count)
+      (bad : SMMisaligned d m p) : SMFault d m xs p
+  | empty (d : XShift) (m : SXMem) (xs : XHistory) (p a : Count)
+      (aligned : DivRem (sxPA m p) (sxUnit d) a zeroN) (zero : EqN (sxN m p) zeroN) : SMFault d m xs p
+  | overflow (d : XShift) (m : SXMem) (xs : XHistory) (p a : Count)
+      (aligned : DivRem (sxPA m p) (sxUnit d) a zeroN) (live : LtN zeroN (sxN m p))
+      (over : LtN (sxLimit d) (addN a (sxN m p))) : SMFault d m xs p
+  | conflict (d : XShift) (m : SXMem) (xs : XHistory) (p a : Count)
+      (row : SMRange d m p a) (hit : SXConflict xs a (addN a (sxN m p))) : SMFault d m xs p
+
+# Tie every accepted history entry, including filtered descriptors, to
+# its exact byte cursor. No permutation, presortedness, or implicit skip.
+def smPush (m : SXMem) (p : Count) (xs : XHistory) (r a : Count) : XHistory :=
+  xPush xs (sxType m p) r a (sxN m p)
+inductive SMHistory : XShift -> SXMem -> Count -> Count -> Count -> XHistory -> Prop where
+  | begin (d : XShift) (m : SXMem) (b s : Count) : SMHistory d m b s zeroN xBoot
+  | row (d : XShift) (m : SXMem) (b s i : Count) (xs : XHistory) (r low a : Count)
+      (hi : IsCount i) (valid : SMRange d m (xPtr b s i) a)
+      (clear : XClear xs a (addN a (sxN m (xPtr b s i))))
+      (flags : DivRem (sxFlags m (xPtr b s i)) (sxHalf d) r low) (bit : LeN r 1)
+      (past : SMHistory d m b s i xs) : SMHistory d m b s (succN i) (smPush m (xPtr b s i) xs r a)
+
+theorem smPrefix {d : XShift} {m : SXMem} {b s i : Count} {xs : XHistory}
+    (h : SMHistory d m b s i xs) : SXPrefix d m b s i xs :=
+  h SXPrefix SXPrefix_empty
+    (fun (f : XShift) (mem : SXMem) (base stride j : Count) (hist : XHistory) (r low a : Count)
+      (hj : IsCount j) (valid : SMRange f mem (xPtr base stride j) a)
+      (clear : XClear hist a (addN a (sxN mem (xPtr base stride j))))
+      (flags : DivRem (sxFlags mem (xPtr base stride j)) (sxHalf f) r low) (bit : LeN r 1)
+      (past : SXPrefix f mem base stride j hist) =>
+        SXPrefix_more f mem base stride j hist (sxType mem (xPtr base stride j)) r a hj
+          (SMRange_old f mem (xPtr base stride j) a valid) past)
+
+# The two exits distinguish header errors, a first faulty descriptor
+# after an accepted prefix, and an exact full-buffer result. The success
+# payload is the least page and population of the union, not the length
+# of a guessed contiguous interval. It has two spare endpoint values.
+inductive SMAnswer : XShift -> SXMem -> XLeafRun -> Count -> Count -> Count -> Count -> Count -> Prop where
+  | header (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Count)
+      (bad : SHInvalid d b size s v) : SMAnswer d m leaf b size s v (sxMaximum d)
+  | reject (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v rows i : Count) (xs : XHistory)
+      (header : SHValid d b size s v rows) (hi : IsCount i) (inside : LtN i rows)
+      (past : SMHistory d m b s i xs) (bad : SMFault d m xs (xPtr b s i)) :
+      SMAnswer d m leaf b size s v (sxMaximum d)
+  | success (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v rows : Count) (xs : XHistory)
+      (least total : Count) (header : SHValid d b size s v rows) (full : SMHistory d m b s rows xs)
+      (calls : XTrace leaf xs least total) (summary : XSummary (xPicked d xs) least total)
+      (fields : XFields (xBase32 d) least total) :
+      SMAnswer d m leaf b size s v (xPayload (xBase32 d) least total)
