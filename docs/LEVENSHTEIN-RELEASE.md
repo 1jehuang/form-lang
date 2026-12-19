@@ -69,6 +69,23 @@ access or return. Do not call it as a function.
 c5 cd df cb  c5 d5 df c3  c5 fd df c6
 ```
 
+Assemble and certify the fragment without executing it. Feed only the
+text bytes to Form, not the object header or a wrapper with a return.
+
+```sh
+d=$(mktemp -d)
+as --64 -o "$d/inline.o" <<'ASM'
+.intel_syntax noprefix
+.text
+vpandn ymm1, ymm6, ymm3
+vpandn ymm0, ymm5, ymm3
+vpandn ymm0, ymm0, ymm6
+ASM
+objcopy -j .text -O binary "$d/inline.o" "$d/inline.bin"
+PATH='' ./form --publish "$d/inline.bin" "$d/inline.zip" \
+  --spec x86-64-inline/levenshtein-vertical/avx2-v1 --certificate ReleaseInline.inlineLiteral
+```
+
 Competitors use bare VEX2/VEX3 register-only 256-bit VPAND, VPANDN, VPOR
 or VPXOR. The decoder must consume the entire stream before entry. Failure
 means no modeled execution, not that an unchecked prefix is safe. Assume

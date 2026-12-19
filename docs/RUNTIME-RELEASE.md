@@ -89,6 +89,21 @@ seed against its pin. The full checkout supplies `bootstrap/native.elf`.
 In the standalone [kit](FORM-KIT.md), first run `./form --bootstrap "$d/compilers"`
 and append `--rv64-seed "$d/compilers/native3.elf"` to `--build`.
 
+Use named registers for the other two images. The first program still
+computes a sum, but its operand order changes the packed bytes. The
+second doubles one register; [examples/double.form](../examples/double.form)
+computes a different expression and is **not** covered by this spec.
+
+```sh
+d=$(mktemp -d)
+printf 'registers x y result\nresult = y + x\ntheorem sum : out2 = in1 + in0 by affine\n' > "$d/swap.form"
+printf 'registers x y result\nresult = x + x\ntheorem twice : out2 = in0 + in0 by affine\n' > "$d/twice.form"
+PATH='' ./form --build "$d/swap.form" "$d/swap.zip" \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.swapLiteral
+PATH='' ./form --build "$d/twice.form" "$d/twice.zip" \
+  --spec form-isa/double-u64/v1 --certificate ReleaseAdd.doubleLiteral
+```
+
 ## Compiler output: RV64 copy and zero
 
 ```sh
