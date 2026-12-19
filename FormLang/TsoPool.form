@@ -286,3 +286,231 @@ theorem mark_bit (m : Heap) (f g : Nat) : Iff (Holds (bitP (upd m (slot f) (mark
           (fun (h : Holds (bitP m g)) => @or_inl (Holds (bitP m g)) (Eq Nat g f) h)
           (fun (h : Or (Holds (bitP m g)) (Eq Nat g f)) => h (Holds (bitP m g)) (fun (x : Holds (bitP m g)) => x)
             (fun (x : Eq Nat g f) => miss_ne g f e x (Holds (bitP m g))))))
+
+# ---------------------------------------------------------------------------
+# Option types (own %type so Prop-motive elimination is available).
+def PO : Type := %type
+def pnone : PO := %ctor
+def psome : Nat -> PO := %ctor
+def poRec : forall (C : PO -> Type), C pnone -> (forall (n : Nat), C (psome n)) -> forall (o : PO), C o := %rec
+def poInd : forall (C : PO -> Prop), C pnone -> (forall (n : Nat), C (psome n)) -> forall (o : PO), C o := %rec
+def isP : PO -> Bit := poRec (fun (o : PO) => Bit) no (fun (n : Nat) => yes)
+def getP : PO -> Nat := poRec (fun (o : PO) => Nat) zero (fun (n : Nat) => n)
+theorem po_cases (o : PO) (G : Prop) (hn : Eq PO o pnone -> G) (hs : forall (x : Nat), Eq PO o (psome x) -> G) : G :=
+  poInd (fun (q : PO) => (Eq PO q pnone -> G) -> (forall (x : Nat), Eq PO q (psome x) -> G) -> G)
+    (fun (a : Eq PO pnone pnone -> G) (b : forall (x : Nat), Eq PO pnone (psome x) -> G) => a (eq_refl pnone))
+    (fun (n : Nat) (a : Eq PO (psome n) pnone -> G) (b : forall (x : Nat), Eq PO (psome n) (psome x) -> G) => b n (eq_refl (psome n))) o hn hs
+theorem psome_none (x : Nat) (G : Prop) (e : Eq PO (psome x) pnone) : G := same_yes_no G (@eq_congr PO Bit (psome x) pnone isP e)
+theorem none_psome (x : Nat) (G : Prop) (e : Eq PO pnone (psome x)) : G := psome_none x G (@eq_symm PO pnone (psome x) e)
+theorem psome_inj (x y : Nat) (e : Eq PO (psome x) (psome y)) : Eq Nat x y := @eq_congr PO Nat (psome x) (psome y) getP e
+
+def AR : Type := %type
+def anone : AR := %ctor
+def asome : Nat -> Nat -> Nat -> AR := %ctor
+def arRec : forall (C : AR -> Type), C anone -> (forall (f a v : Nat), C (asome f a v)) -> forall (o : AR), C o := %rec
+def isA : AR -> Bit := arRec (fun (o : AR) => Bit) no (fun (f a v : Nat) => yes)
+def ar1 : AR -> Nat := arRec (fun (o : AR) => Nat) zero (fun (f a v : Nat) => f)
+def ar2 : AR -> Nat := arRec (fun (o : AR) => Nat) zero (fun (f a v : Nat) => a)
+def ar3 : AR -> Nat := arRec (fun (o : AR) => Nat) zero (fun (f a v : Nat) => v)
+theorem anone_some (f a v : Nat) (G : Prop) (e : Eq AR anone (asome f a v)) : G :=
+  same_yes_no G (@eq_symm Bit no yes (@eq_congr AR Bit anone (asome f a v) isA e))
+theorem asome_none (f a v : Nat) (G : Prop) (e : Eq AR (asome f a v) anone) : G := same_yes_no G (@eq_congr AR Bit (asome f a v) anone isA e)
+
+# Small Nat/Bit helpers.
+theorem beq_no (a b : Nat) (ne : Not (Eq Nat a b)) : Same (beq a b) no :=
+  bit_cases (beq a b) (Same (beq a b) no) (fun (e : Same (beq a b) yes) => ne (beq_sound a b e) (Same (beq a b) no)) (fun (e : Same (beq a b) no) => e)
+theorem upd_other (m : Heap) (s v k : Nat) (e : Same (beq s k) no) : Eq Nat (upd m s v k) (m k) :=
+  @eq_subst Bit no (beq s k) (fun (z : Bit) => Eq Nat (pick Nat z v (m k)) (m k)) (@eq_symm Bit (beq s k) no e) (eq_refl (m k))
+theorem lt_succ_cases (g k : Nat) (h : Lt g (succ k)) (G : Prop) (a : Lt g k -> G) (b : Eq Nat g k -> G) : G :=
+  bit_cases (beq g k) G (fun (e : Same (beq g k) yes) => b (beq_sound g k e)) (fun (e : Same (beq g k) no) => a (lt_of_le_ne g k h e))
+theorem ne_of_lt (g k : Nat) (h : Lt g k) : Not (Eq Nat g k) :=
+  fun (e : Eq Nat g k) => lt_irrefl k Falsity (@eq_subst Nat g k (fun (z : Nat) => Lt z k) e h)
+theorem lt_trans_le (a b c : Nat) (x : Lt a b) (y : Le b c) : Lt a c := le_trans (succ a) b c x y
+theorem slot_one_no (f : Nat) : Same (beq (slot f) one) no := beq_no (slot f) one (fun (e : Eq Nat (slot f) one) => slot_ne f (@eq_symm Nat (slot f) one e))
+theorem one_slot_no (f : Nat) : Same (beq one (slot f)) no := beq_no one (slot f) (slot_ne f)
+
+# ---------------------------------------------------------------------------
+# Ownership relation and the sequential account.
+def Held : Type := Nat -> Nat -> Prop
+def grantRange : Held -> Nat -> Nat -> Nat -> Held := fun (h : Held) (i lo hi j g : Nat) => Or (h j g) (And (Eq Nat j i) (And (Le lo g) (Lt g hi)))
+def grant : Held -> Nat -> Nat -> Held := fun (h : Held) (i f j g : Nat) => Or (h j g) (And (Eq Nat j i) (Eq Nat g f))
+def revoke : Held -> Nat -> Held := fun (h : Held) (f j g : Nat) => And (h j g) (Not (Eq Nat g f))
+
+def AccB : Nat -> Heap -> Prop := fun (n : Nat) (m : Heap) => Le (m one) n
+def AccV : Heap -> Held -> Prop := fun (m : Heap) (h : Held) => forall (i f : Nat), h i f -> Lt f (m one)
+def AccU : Held -> Prop := fun (h : Held) => forall (i j f : Nat), h i f -> h j f -> Eq Nat i j
+def Free : Heap -> Held -> Nat -> Prop := fun (m : Heap) (h : Held) (f : Nat) => And (Lt f (m one)) (forall (i : Nat), Not (h i f))
+def AccX : Heap -> Held -> Prop := fun (m : Heap) (h : Held) => forall (f : Nat), Iff (Holds (bitP m f)) (Free m h f)
+def Account : Nat -> Heap -> Held -> Prop := fun (n : Nat) (m : Heap) (h : Held) => And (AccB n m) (And (AccV m h) (And (AccU h) (AccX m h)))
+theorem acc_mk (n : Nat) (m : Heap) (h : Held) (a : AccB n m) (b : AccV m h) (c : AccU h) (d : AccX m h) : Account n m h :=
+  @and_intro (AccB n m) (And (AccV m h) (And (AccU h) (AccX m h))) a (@and_intro (AccV m h) (And (AccU h) (AccX m h)) b (@and_intro (AccU h) (AccX m h) c d))
+theorem acc_bound (n : Nat) (m : Heap) (h : Held) (p : Account n m h) : AccB n m := @and_left (AccB n m) (And (AccV m h) (And (AccU h) (AccX m h))) p
+theorem acc_valid (n : Nat) (m : Heap) (h : Held) (p : Account n m h) : AccV m h :=
+  @and_left (AccV m h) (And (AccU h) (AccX m h)) (@and_right (AccB n m) (And (AccV m h) (And (AccU h) (AccX m h))) p)
+theorem acc_unique (n : Nat) (m : Heap) (h : Held) (p : Account n m h) : AccU h :=
+  @and_left (AccU h) (AccX m h) (@and_right (AccV m h) (And (AccU h) (AccX m h)) (@and_right (AccB n m) (And (AccV m h) (And (AccU h) (AccX m h))) p))
+theorem acc_bits (n : Nat) (m : Heap) (h : Held) (p : Account n m h) : AccX m h :=
+  @and_right (AccU h) (AccX m h) (@and_right (AccV m h) (And (AccU h) (AccX m h)) (@and_right (AccB n m) (And (AccV m h) (And (AccU h) (AccX m h))) p))
+theorem free_mk (m : Heap) (h : Held) (f : Nat) (a : Lt f (m one)) (b : forall (i : Nat), Not (h i f)) : Free m h f :=
+  @and_intro (Lt f (m one)) (forall (i : Nat), Not (h i f)) a b
+theorem free_lt (m : Heap) (h : Held) (f : Nat) (x : Free m h f) : Lt f (m one) := @and_left (Lt f (m one)) (forall (i : Nat), Not (h i f)) x
+theorem free_none (m : Heap) (h : Held) (f : Nat) (x : Free m h f) : forall (i : Nat), Not (h i f) := @and_right (Lt f (m one)) (forall (i : Nat), Not (h i f)) x
+
+# ---------------------------------------------------------------------------
+# take: first set bit at or after word fromWord, as List.find? over range.
+def scanP : Nat -> Heap -> Nat -> Bit := fun (fw : Nat) (m : Heap) (f : Nat) => andB (leb fw (natDiv f n64)) (bitP m f)
+def nx : (Nat -> Bit) -> Nat -> PO -> PO := fun (p : Nat -> Bit) (k : Nat) (o : PO) => poRec (fun (x : PO) => PO) (pick PO (p k) (psome k) pnone) (fun (x : Nat) => psome x) o
+def fnd : (Nat -> Bit) -> Nat -> PO := fun (p : Nat -> Bit) (N : Nat) => natRec (fun (x : Nat) => PO) pnone (fun (k : Nat) (r : PO) => nx p k r) N
+def ntot : Nat -> Nat := fun (n : Nat) => mul (words n) n64
+def take : Nat -> Nat -> Heap -> PO := fun (n fw : Nat) (m : Heap) => fnd (scanP fw m) (ntot n)
+
+def FN : (Nat -> Bit) -> Nat -> Prop := fun (p : Nat -> Bit) (N : Nat) => Eq PO (fnd p N) pnone -> forall (g : Nat), Lt g N -> Not (Holds (p g))
+theorem fnd_none (p : Nat -> Bit) : forall (N : Nat), FN p N :=
+  natInd (FN p) (fun (e : Eq PO pnone pnone) (g : Nat) (lt : Lt g zero) => holds_any (Not (Holds (p g))) lt)
+    (fun (k : Nat) (ih : FN p k) (e : Eq PO (nx p k (fnd p k)) pnone) (g : Nat) (lt : Lt g (succ k)) =>
+      po_cases (fnd p k) (Not (Holds (p g)))
+        (fun (ek : Eq PO (fnd p k) pnone) =>
+          bit_cases (p k) (Not (Holds (p g)))
+            (fun (y : Same (p k) yes) => psome_none k (Not (Holds (p g)))
+              (@eq_subst Bit (p k) yes (fun (z : Bit) => Eq PO (pick PO z (psome k) pnone) pnone) y
+                (@eq_subst PO (fnd p k) pnone (fun (z : PO) => Eq PO (nx p k z) pnone) ek e)))
+            (fun (y : Same (p k) no) => lt_succ_cases g k lt (Not (Holds (p g))) (ih ek g)
+              (fun (eg : Eq Nat g k) (hp : Holds (p g)) => same_yes_no Falsity
+                (@eq_subst Bit (p k) yes (fun (z : Bit) => Same z no) (@eq_subst Nat g k (fun (z : Nat) => Holds (p z)) eg hp) y))))
+        (fun (x : Nat) (ek : Eq PO (fnd p k) (psome x)) => psome_none x (Not (Holds (p g)))
+          (@eq_subst PO (fnd p k) (psome x) (fun (z : PO) => Eq PO (nx p k z) pnone) ek e)))
+def Hit : (Nat -> Bit) -> Nat -> Nat -> Prop := fun (p : Nat -> Bit) (N f : Nat) =>
+  And (Holds (p f)) (And (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g))))
+def FH : (Nat -> Bit) -> Nat -> Prop := fun (p : Nat -> Bit) (N : Nat) => forall (f : Nat), Eq PO (fnd p N) (psome f) -> Hit p N f
+theorem hit_mk (p : Nat -> Bit) (N f : Nat) (a : Holds (p f)) (b : Lt f N) (c : forall (g : Nat), Lt g f -> Not (Holds (p g))) : Hit p N f :=
+  @and_intro (Holds (p f)) (And (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g)))) a (@and_intro (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g))) b c)
+theorem hit_p (p : Nat -> Bit) (N f : Nat) (h : Hit p N f) : Holds (p f) := @and_left (Holds (p f)) (And (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g)))) h
+theorem hit_lt (p : Nat -> Bit) (N f : Nat) (h : Hit p N f) : Lt f N :=
+  @and_left (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g))) (@and_right (Holds (p f)) (And (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g)))) h)
+theorem hit_min (p : Nat -> Bit) (N f : Nat) (h : Hit p N f) : forall (g : Nat), Lt g f -> Not (Holds (p g)) :=
+  @and_right (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g))) (@and_right (Holds (p f)) (And (Lt f N) (forall (g : Nat), Lt g f -> Not (Holds (p g)))) h)
+theorem fnd_hit (p : Nat -> Bit) : forall (N : Nat), FH p N :=
+  natInd (FH p) (fun (f : Nat) (e : Eq PO pnone (psome f)) => none_psome f (Hit p zero f) e)
+    (fun (k : Nat) (ih : FH p k) (f : Nat) (e : Eq PO (nx p k (fnd p k)) (psome f)) =>
+      po_cases (fnd p k) (Hit p (succ k) f)
+        (fun (ek : Eq PO (fnd p k) pnone) =>
+          bit_cases (p k) (Hit p (succ k) f)
+            (fun (y : Same (p k) yes) =>
+              (fun (ekf : Eq Nat k f) => @eq_subst Nat k f (fun (z : Nat) => Hit p (succ k) z) ekf
+                (hit_mk p (succ k) k y (le_refl (succ k)) (fun (g : Nat) (lt : Lt g k) => fnd_none p k ek g lt)))
+              (psome_inj k f (@eq_subst Bit (p k) yes (fun (z : Bit) => Eq PO (pick PO z (psome k) pnone) (psome f)) y
+                (@eq_subst PO (fnd p k) pnone (fun (z : PO) => Eq PO (nx p k z) (psome f)) ek e))))
+            (fun (y : Same (p k) no) => none_psome f (Hit p (succ k) f)
+              (@eq_subst Bit (p k) no (fun (z : Bit) => Eq PO (pick PO z (psome k) pnone) (psome f)) y
+                (@eq_subst PO (fnd p k) pnone (fun (z : PO) => Eq PO (nx p k z) (psome f)) ek e))))
+        (fun (x : Nat) (ek : Eq PO (fnd p k) (psome x)) =>
+          (fun (exf : Eq Nat x f) => @eq_subst Nat x f (fun (z : Nat) => Hit p (succ k) z) exf
+            (hit_mk p (succ k) x (hit_p p k x (ih x ek)) (le_step (succ x) k (hit_lt p k x (ih x ek))) (hit_min p k x (ih x ek))))
+          (psome_inj x f (@eq_subst PO (fnd p k) (psome x) (fun (z : PO) => Eq PO (nx p k z) (psome f)) ek e))))
+
+# ---------------------------------------------------------------------------
+# alloc / carve and the account-preservation lemmas.
+def alloc : Nat -> Nat -> Heap -> AR := fun (n fw : Nat) (m : Heap) =>
+  poRec (fun (o : PO) => AR) (pick AR (leb (succ (m one)) n) (asome (m one) one (succ (m one))) anone)
+    (fun (f : Nat) => asome f (slot f) (clear m f)) (take n fw m)
+def carve : Nat -> Nat -> Heap -> PO := fun (n c : Nat) (m : Heap) =>
+  pick PO (andB (leb one c) (leb (add (m one) c) n)) (psome (add (m one) c)) pnone
+def n4096 : Nat := mul n64 n64
+def frameAddr : Nat -> Nat -> Nat := fun (base g : Nat) => add base (mul (add (mul (natDiv g n64) n64) (natMod g n64)) n4096)
+
+theorem pf_mp (P Q : Prop) (h : Iff P Q) : P -> Q := @and_left (P -> Q) (Q -> P) h
+theorem pf_mpr (P Q : Prop) (h : Iff P Q) : Q -> P := @and_right (P -> Q) (Q -> P) h
+theorem bit_one_upd (m : Heap) (x g : Nat) : Eq Bit (bitP (upd m one x) g) (bitP m g) := bit_upd_miss m one x g (one_slot_no g)
+theorem upd_slot_one (m : Heap) (f v : Nat) : Eq Nat (upd m (slot f) v one) (m one) := upd_other m (slot f) v one (slot_one_no f)
+
+# Generic preservation for a single grant.
+theorem acc_grant (n : Nat) (m : Heap) (h : Held) (i : Nat) (m2 : Heap) (x : Nat) (p : Account n m h)
+    (b2 : Le (m2 one) n) (gr : Le (m one) (m2 one)) (xl : Lt x (m2 one)) (fx : forall (j : Nat), Not (h j x))
+    (hb : forall (g : Nat), Iff (Holds (bitP m2 g)) (And (Holds (bitP m g)) (Not (Eq Nat g x))))
+    (tight : forall (g : Nat), Lt g (m2 one) -> Not (Eq Nat g x) -> Lt g (m one)) : Account n m2 (grant h i x) :=
+  acc_mk n m2 (grant h i x) b2
+    (fun (j g : Nat) (hg : grant h i x j g) => hg (Lt g (m2 one))
+      (fun (o : h j g) => lt_trans_le g (m one) (m2 one) (acc_valid n m h p j g o) gr)
+      (fun (o : And (Eq Nat j i) (Eq Nat g x)) => @eq_subst Nat x g (fun (z : Nat) => Lt z (m2 one)) (@eq_symm Nat g x (@and_right (Eq Nat j i) (Eq Nat g x) o)) xl))
+    (fun (j k g : Nat) (hj : grant h i x j g) (hk : grant h i x k g) => hj (Eq Nat j k)
+      (fun (oj : h j g) => hk (Eq Nat j k) (fun (ok : h k g) => acc_unique n m h p j k g oj ok)
+        (fun (ok : And (Eq Nat k i) (Eq Nat g x)) => fx j (@eq_subst Nat g x (fun (z : Nat) => h j z) (@and_right (Eq Nat k i) (Eq Nat g x) ok) oj) (Eq Nat j k)))
+      (fun (oj : And (Eq Nat j i) (Eq Nat g x)) => hk (Eq Nat j k)
+        (fun (ok : h k g) => fx k (@eq_subst Nat g x (fun (z : Nat) => h k z) (@and_right (Eq Nat j i) (Eq Nat g x) oj) ok) (Eq Nat j k))
+        (fun (ok : And (Eq Nat k i) (Eq Nat g x)) => @eq_trans Nat j i k (@and_left (Eq Nat j i) (Eq Nat g x) oj) (@eq_symm Nat k i (@and_left (Eq Nat k i) (Eq Nat g x) ok)))))
+    (fun (g : Nat) => iff_mk (Holds (bitP m2 g)) (Free m2 (grant h i x) g)
+      (fun (b : Holds (bitP m2 g)) =>
+        (fun (c : And (Holds (bitP m g)) (Not (Eq Nat g x))) =>
+          (fun (fr : Free m h g) => free_mk m2 (grant h i x) g (lt_trans_le g (m one) (m2 one) (free_lt m h g fr) gr)
+            (fun (j : Nat) (hg : grant h i x j g) => hg Falsity (fun (o : h j g) => free_none m h g fr j o)
+              (fun (o : And (Eq Nat j i) (Eq Nat g x)) => @and_right (Holds (bitP m g)) (Not (Eq Nat g x)) c (@and_right (Eq Nat j i) (Eq Nat g x) o))))
+          (pf_mp (Holds (bitP m g)) (Free m h g) (acc_bits n m h p g) (@and_left (Holds (bitP m g)) (Not (Eq Nat g x)) c)))
+        (pf_mp (Holds (bitP m2 g)) (And (Holds (bitP m g)) (Not (Eq Nat g x))) (hb g) b))
+      (fun (fr : Free m2 (grant h i x) g) =>
+        (fun (nx : Not (Eq Nat g x)) =>
+          pf_mpr (Holds (bitP m2 g)) (And (Holds (bitP m g)) (Not (Eq Nat g x))) (hb g)
+            (@and_intro (Holds (bitP m g)) (Not (Eq Nat g x))
+              (pf_mpr (Holds (bitP m g)) (Free m h g) (acc_bits n m h p g)
+                (free_mk m h g (tight g (free_lt m2 (grant h i x) g fr) nx)
+                  (fun (j : Nat) (o : h j g) => free_none m2 (grant h i x) g fr j (@or_inl (h j g) (And (Eq Nat j i) (Eq Nat g x)) o))))
+              nx))
+          (fun (e : Eq Nat g x) => free_none m2 (grant h i x) g fr i
+            (@or_inr (h i g) (And (Eq Nat i i) (Eq Nat g x)) (@and_intro (Eq Nat i i) (Eq Nat g x) (eq_refl i) e)))))
+
+def IssG : Nat -> Heap -> Held -> Nat -> Nat -> Nat -> Nat -> Prop := fun (n : Nat) (m : Heap) (h : Held) (i f a v : Nat) =>
+  And (Not (Eq Nat a zero)) (And (forall (j : Nat), Not (h j f)) (Account n (upd m a v) (grant h i f)))
+theorem ar_tr (G : Nat -> Nat -> Nat -> Prop) (x b c f a v : Nat) (e : Eq AR (asome x b c) (asome f a v)) (g : G x b c) : G f a v :=
+  @eq_subst Nat c v (fun (z : Nat) => G f a z) (@eq_congr AR Nat (asome x b c) (asome f a v) ar3 e)
+    (@eq_subst Nat b a (fun (z : Nat) => G f z c) (@eq_congr AR Nat (asome x b c) (asome f a v) ar2 e)
+      (@eq_subst Nat x f (fun (z : Nat) => G z b c) (@eq_congr AR Nat (asome x b c) (asome f a v) ar1 e) g))
+theorem iss_mk (n : Nat) (m : Heap) (h : Held) (i f a v : Nat) (a0 : Not (Eq Nat a zero)) (fr : forall (j : Nat), Not (h j f)) (ac : Account n (upd m a v) (grant h i f)) : IssG n m h i f a v :=
+  @and_intro (Not (Eq Nat a zero)) (And (forall (j : Nat), Not (h j f)) (Account n (upd m a v) (grant h i f))) a0
+    (@and_intro (forall (j : Nat), Not (h j f)) (Account n (upd m a v) (grant h i f)) fr ac)
+
+theorem iss_bitmap (n : Nat) (m : Heap) (h : Held) (p : Account n m h) (i x : Nat) (bx : Holds (bitP m x)) : IssG n m h i x (slot x) (clear m x) :=
+  (fun (fr : Free m h x) =>
+    iss_mk n m h i x (slot x) (clear m x) (lock_ne x) (free_none m h x fr)
+      (acc_grant n m h i (upd m (slot x) (clear m x)) x p
+        (@eq_subst Nat (m one) (upd m (slot x) (clear m x) one) (fun (z : Nat) => Le z n) (@eq_symm Nat (upd m (slot x) (clear m x) one) (m one) (upd_slot_one m x (clear m x))) (acc_bound n m h p))
+        (le_of_eq (m one) (upd m (slot x) (clear m x) one) (@eq_symm Nat (upd m (slot x) (clear m x) one) (m one) (upd_slot_one m x (clear m x))))
+        (@eq_subst Nat (m one) (upd m (slot x) (clear m x) one) (fun (z : Nat) => Lt x z) (@eq_symm Nat (upd m (slot x) (clear m x) one) (m one) (upd_slot_one m x (clear m x))) (free_lt m h x fr))
+        (free_none m h x fr)
+        (clear_bit m x)
+        (fun (g : Nat) (l : Lt g (upd m (slot x) (clear m x) one)) (ne : Not (Eq Nat g x)) =>
+          @eq_subst Nat (upd m (slot x) (clear m x) one) (m one) (fun (z : Nat) => Lt g z) (upd_slot_one m x (clear m x)) l)))
+  (pf_mp (Holds (bitP m x)) (Free m h x) (acc_bits n m h p x) bx)
+
+theorem iss_bump (n : Nat) (m : Heap) (h : Held) (p : Account n m h) (i : Nat) (room : Lt (m one) n) : IssG n m h i (m one) one (succ (m one)) :=
+  (fun (fx : forall (j : Nat), Not (h j (m one))) =>
+    iss_mk n m h i (m one) one (succ (m one)) (succ_ne_zero zero Falsity) fx
+      (acc_grant n m h i (upd m one (succ (m one))) (m one) p room (le_succ (m one)) (le_refl (succ (m one))) fx
+        (fun (g : Nat) => iff_rw (bitP (upd m one (succ (m one))) g) (bitP m g) (bit_one_upd m (succ (m one)) g) (And (Holds (bitP m g)) (Not (Eq Nat g (m one))))
+          (iff_mk (Holds (bitP m g)) (And (Holds (bitP m g)) (Not (Eq Nat g (m one))))
+            (fun (b : Holds (bitP m g)) => @and_intro (Holds (bitP m g)) (Not (Eq Nat g (m one))) b
+              (fun (e : Eq Nat g (m one)) => lt_irrefl (m one) Falsity
+                (free_lt m h (m one) (pf_mp (Holds (bitP m (m one))) (Free m h (m one)) (acc_bits n m h p (m one)) (@eq_subst Nat g (m one) (fun (z : Nat) => Holds (bitP m z)) e b)))))
+            (fun (c : And (Holds (bitP m g)) (Not (Eq Nat g (m one)))) => @and_left (Holds (bitP m g)) (Not (Eq Nat g (m one))) c)))
+        (fun (g : Nat) (l : Lt g (succ (m one))) (ne : Not (Eq Nat g (m one))) => lt_succ_cases g (m one) l (Lt g (m one)) (fun (q : Lt g (m one)) => q) (fun (e : Eq Nat g (m one)) => ne e (Lt g (m one))))))
+  (fun (j : Nat) (o : h j (m one)) => lt_irrefl (m one) Falsity (acc_valid n m h p j (m one) o))
+
+theorem scan_bit (fw : Nat) (m : Heap) (x : Nat) (hs : Holds (scanP fw m x)) : Holds (bitP m x) := land_r (leb fw (natDiv x n64)) (bitP m x) hs
+theorem fnd_p (p : Nat -> Bit) (N x : Nat) (e : Eq PO (fnd p N) (psome x)) : Holds (p x) := hit_p p N x (fnd_hit p N x e)
+theorem take_bit (n fw : Nat) (m : Heap) (x : Nat) (e : Eq PO (take n fw m) (psome x)) : Holds (bitP m x) :=
+  scan_bit fw m x (fnd_p (scanP fw m) (ntot n) x e)
+
+theorem acc_issue (n : Nat) (m : Heap) (h : Held) (p : Account n m h) (i fw f a v : Nat) (ok : Eq AR (alloc n fw m) (asome f a v)) :
+    And (Not (Eq Nat a zero)) (And (forall (j : Nat), Not (h j f)) (Account n (upd m a v) (grant h i f))) :=
+  po_cases (take n fw m) (IssG n m h i f a v)
+    (fun (et : Eq PO (take n fw m) pnone) =>
+      (fun (ok2 : Eq AR (pick AR (leb (succ (m one)) n) (asome (m one) one (succ (m one))) anone) (asome f a v)) =>
+        bit_cases (leb (succ (m one)) n) (IssG n m h i f a v)
+          (fun (y : Same (leb (succ (m one)) n) yes) => ar_tr (IssG n m h i) (m one) one (succ (m one)) f a v
+            (@eq_subst Bit (leb (succ (m one)) n) yes (fun (z : Bit) => Eq AR (pick AR z (asome (m one) one (succ (m one))) anone) (asome f a v)) y ok2)
+            (iss_bump n m h p i y))
+          (fun (y : Same (leb (succ (m one)) n) no) => anone_some f a v (IssG n m h i f a v)
+            (@eq_subst Bit (leb (succ (m one)) n) no (fun (z : Bit) => Eq AR (pick AR z (asome (m one) one (succ (m one))) anone) (asome f a v)) y ok2)))
+      (@eq_subst PO (take n fw m) pnone (fun (z : PO) => Eq AR (poRec (fun (o : PO) => AR) (pick AR (leb (succ (m one)) n) (asome (m one) one (succ (m one))) anone) (fun (f : Nat) => asome f (slot f) (clear m f)) z) (asome f a v)) et ok))
+    (fun (x : Nat) (et : Eq PO (take n fw m) (psome x)) =>
+      ar_tr (IssG n m h i) x (slot x) (clear m x) f a v
+        (@eq_subst PO (take n fw m) (psome x) (fun (z : PO) => Eq AR (poRec (fun (o : PO) => AR) (pick AR (leb (succ (m one)) n) (asome (m one) one (succ (m one))) anone) (fun (f : Nat) => asome f (slot f) (clear m f)) z) (asome f a v)) et ok)
+        (iss_bitmap n m h p i x (take_bit n fw m x et)))
