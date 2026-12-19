@@ -181,4 +181,95 @@ theorem History.flush {q g s bytes ss ys k y j p v b} (h : History g q s bytes s
   refine ⟨stored,valid,.flush head,write_word _ _ span.aligned,?_⟩
   rw [load_word span.aligned (by simpa [upd] using small)]; simp [upd]
 
+/-- A matching *transition*, not just a matching static store site. The same
+CPU decoded the MOV and appended the source word without changing memory. -/
+def Enqueue (g : Nat) (bytes : Nat → List UInt8) (j p v : Nat)
+    (d : Control.Machine) (x y : ByteMachine) : Prop :=
+  ∃ (hs : j < d.cpus.length) (hx : j < x.cpus.length) (a r n b c : Nat),
+    Fenced.read (bytes j) x.cpus[j].pc = some (.st a r,n) ∧
+    Origin g (bytes j) d.cpus[j] x.cpus[j] true a r n b c ∧
+    p = va g (d.cpus[j].regs b) ∧ v = d.cpus[j].regs c ∧
+    ∃ u, Issue (bytes j) x.cpus[j] x.mem u ∧
+      u = {x.cpus[j] with pc := x.cpus[j].pc+n,buf := x.cpus[j].buf ++ [(p,v)]} ∧
+      y = ⟨x.cpus.set j u,x.mem⟩
+
+theorem Enqueue.attempted {g bytes j p v d x y} (h : Enqueue g bytes j p v d x y)
+    (q : Grant) : Attempted q bytes x (word q true p) := by
+  obtain ⟨_,hx,a,r,n,_,_,hit,origin,address,_⟩ := h
+  exact ⟨j,hx,.inl (decoded_iff.mpr ⟨true,a,r,n,hit,by rw [origin.effective,address]⟩)⟩
+
+private def Queued (cpus : List ByteCpu) (j p v : Nat) : Prop :=
+  ∃ hj : j < cpus.length, (p,v) ∈ cpus[j].buf
+
+private theorem local_queue {bytes u m t z p v} (act : ByteLocal bytes u m t z)
+    (post : (p,v) ∈ t.buf) : (p,v) ∈ u.buf ∨
+      ∃ a r n, Fenced.read bytes u.pc = some (.st a r,n) ∧ z = m ∧ Issue bytes u m t ∧
+        (p,v) = (u.regs a,u.regs r % W64) := by
+  rcases u with ⟨pc,regs,buf,zf⟩
+  cases act with
+  | flush head => left; rw [head]; exact .tail _ post
+  | issue issue =>
+    cases issue with
+    | data hit data =>
+      cases data with
+      | store =>
+        rcases List.mem_append.mp post with old | last
+        · exact .inl old
+        · exact .inr ⟨_,_,_,hit,rfl,.data hit .store,List.mem_singleton.mp last⟩
+      | _ => exact .inl post
+    | _ => exact .inl post
+
+private theorem earlier {g bytes d x y j p v} (h : Sample g bytes d x)
+    (step : ByteStep bytes x y) (post : Queued y.cpus j p v) :
+    Queued x.cpus j p v ∨ Enqueue g bytes j p v d x y := by
+  rcases step with ⟨i,hi,u,z,act,rfl⟩ | ⟨same,_⟩
+  · obtain ⟨hy,post⟩ := post
+    have hj : j < x.cpus.length := by simpa using hy
+    by_cases eq : i = j
+    · subst i
+      rw [List.getElem_set_self] at post
+      rcases local_queue act post with old | ⟨a,r,n,hit,rfl,issue,eq⟩
+      · exact .inl ⟨hj,old⟩
+      have hs : j < d.cpus.length := h.observations.2.1.symm ▸ hj
+      obtain ⟨b,c,origin,small,retire⟩ := h.store j hs hj hit
+      rw [origin.effective,origin.data,Nat.mod_eq_of_lt small] at eq
+      obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+      exact .inr ⟨hs,hj,a,r,n,b,c,hit,origin,rfl,rfl,u,issue,(retire u).mp issue,rfl⟩
+    · rw [List.getElem_set_ne eq] at post
+      exact .inl ⟨hj,post⟩
+  · rw [same] at post; exact .inl post
+
+private theorem prior {g bytes x ys ss k y j p v} (run : Prefix.Trace (ByteStep bytes) x ys)
+    (pairs : Prefix.Aligned (Sample g bytes) ss ys) (seen : ys[k]? = some y)
+    (queued : Queued y.cpus j p v) : Queued x.cpus j p v ∨
+    ∃ i < k, ∃ d a b, ss[i]? = some d ∧ ys[i]? = some a ∧ ys[i+1]? = some b ∧
+      Enqueue g bytes j p v d a b := by
+  induction run generalizing ss k with
+  | stop => cases k <;> cases seen; exact .inl queued
+  | @next a b bs act tail ih =>
+    cases pairs with
+    | @cons d _ ds _ h pairs =>
+      cases k with
+      | zero => cases seen; exact .inl queued
+      | succ k =>
+        rcases ih pairs seen with old | ⟨i,lt,s,x,z,hs,hx,hz,store⟩
+        · rcases earlier h act old with first | appended
+          · exact .inl first
+          · exact .inr ⟨0,Nat.zero_lt_succ _,d,a,b,rfl,rfl,by cases tail <;> rfl,appended⟩
+        · exact .inr ⟨i+1,Nat.succ_lt_succ lt,s,x,z,hs,hx,hz,store⟩
+
+/-- Every pending entry has a prior same-CPU decoded enqueue on this exact
+history, even before the head flushes. Equal payloads need not be unique. -/
+theorem History.enqueued {q g s bytes ss ys start k y j p v} (h : History g q s bytes ss ys)
+    (run : Prefix.Trace (ByteStep bytes) start ys) (seen : ys[k]? = some y)
+    (hj : j < y.cpus.length) (queued : (p,v) ∈ y.cpus[j].buf) :
+    ∃ i < k, ∃ d a b, ss[i]? = some d ∧ ys[i]? = some a ∧ ys[i+1]? = some b ∧
+      Enqueue g bytes j p v d a b := by
+  rcases prior run h.samples seen ⟨hj,queued⟩ with ⟨h0,old⟩ | found
+  · have first : ys[0]? = some start := by cases run <;> rfl
+    have cell := ((h.cells 0 start first).2 _ (List.getElem_mem h0)).2 p v old
+    obtain ⟨_,empty,_⟩ := cell.2.2.1
+    cases empty
+  · exact found
+
 end FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority

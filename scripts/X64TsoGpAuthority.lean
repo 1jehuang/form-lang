@@ -139,6 +139,9 @@ already authorized while still behind the head. Its flush need not happen. -/
 theorem fifo : ∃ ss, Prefix.Trace SourceStep src ss ∧
     Pending 4096 good.grant (ss.take 12) 4112 payload ∧
     Pending 4096 good.grant (ss.take 12) 4104 payload ∧
+    (∀ p v, (p,v) ∈ halted.buf → ∃ i < 12, ∃ d a b, ss[i]? = some d ∧
+      schedule[i]? = some a ∧ schedule[i+1]? = some b ∧ Enqueue 4096 bytes 0 p v d a b ∧
+      Attempted good.grant bytes a (word good.grant true p)) ∧
     loadWord (byteView published) 4112 = payload ∧
     Valid W64 (word good.grant true 4104) := by
   obtain ⟨ss,h⟩ := checked images entry sourceOK (checkGrant_iff.mp grantOK) run
@@ -147,8 +150,12 @@ theorem fifo : ∃ ss, Prefix.Trace SourceStep src ss ∧
     (b := [(4104,payload)]) rfl (by decide) rfl
   have last := h.flush (k := 13) (y := one popped published) (j := 0) (p := 4104)
     (v := payload) (b := []) rfl (by decide) rfl
-  exact ⟨ss,h.source,⟨first.1,first.2.1⟩,(cells.2 _ _ (.tail _ (.head _))).2.2,
-    first.2.2.2.2,last.2.1⟩
+  refine ⟨ss,h.source,⟨first.1,first.2.1⟩,(cells.2 _ _ (.tail _ (.head _))).2.2,
+    ?_,first.2.2.2.2,last.2.1⟩
+  intro p v queued
+  obtain ⟨i,lt,d,a,b,hd,ha,hb,enqueued⟩ := h.enqueued run (k := 12) (y := one halted)
+    (j := 0) rfl (by decide) queued
+  exact ⟨i,lt,d,a,b,hd,ha,hb,enqueued,enqueued.attempted _⟩
 
 /-- A seven-byte initialization prefix omits exactly the last input byte.
 A stale token, dead grant and absent read permission are separate controls. -/
@@ -184,7 +191,8 @@ example : controls := by decide
 open Lean in
 run_meta do
   for n in #[``check_sound, ``checkGrant_iff, ``decoded_iff, ``certified, ``checked,
-      ``every_attempt, ``History.flush, ``pre_attempts, ``fifo, ``denied_read, ``denied_write] do
+      ``every_attempt, ``History.flush, ``History.enqueued, ``Enqueue.attempted,
+      ``pre_attempts, ``fifo, ``denied_read, ``denied_write] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
