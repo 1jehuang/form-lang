@@ -20,6 +20,30 @@ import NatInt
 # k213 = val 213 (capacity), k80 = kl80 (table stride). Form Nat is unary, so
 # arithmetic facts about them are proved by binary `neq` evaluation plus
 # nadd_sound / nmul_sound, never by unfolding the unary numeral.
+#
+# Generic layer. The Ref/intern/combine development takes the base B, the
+# guard L and the capacity C as variables, with KGuard L C B (the new_guard
+# equivalence) and `Lt zero B` as hypotheses. This is only a proof device:
+# `Lt p kB` unfolds to `leb (succ p) kB`, which the checker evaluates by
+# unfolding the 16760144-step unary numeral. Every Lean theorem is restated
+# at the concrete values at the end of the file (k_* theorems over Valid,
+# Grows, Ref, Sorted, readK, internK, incrementK, combineK) and checked by
+# instantiation with new_guard and kp_lt0B. These k_* theorems are the port.
+#
+# Function agreement. read: `if p < B then some (.lit p) else pool[(p-B)/80]?`
+# is one pick on `leb (succ p) B` (= Lt p B). read_addr proves the pointer
+# branch reads slot i at address B + 80 i (kp_sub_addr, kp_div_cancel).
+# combine: Lean `a = 0 ∨ a = b` and `a < B ∧ b < B` are nested picks with
+# the same result in each branch (kpMid, kpTail). `if op = .max then a else
+# b` is kpSel. Lean `u.row 15` is klRow u klTop and kp_top_15 checks that
+# klTop is mask 15. Table.Live is KLive. Lean `Expr` is LExpr, Term is KTerm,
+# List Term is KCtx, Typing is KTyping.
+#
+# Status: every theorem of KernelLevelPool.lean is proved (no OPEN items):
+# new_guard, valid_empty, Valid.refl, Grows.trans, not_live_lit, live_param,
+# Live.lift, live_join, read_eq, keep, congr, eval_imm, imm_of_eval, live,
+# nonzero, sound, eq_iff, zero_iff, intern_spec, cached_param,
+# increment_spec, combine_spec, Sorted.typing, Sorted.prop, pi_formation.
 
 def B_N : N := (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
 def L_N : N := (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
@@ -537,3 +561,42 @@ theorem pi_formation (L C B : Nat) (g : KGuard L C B) (pos : Lt zero B) (P Q : T
           (@and_intro (KRef B Q p (kejoin kjimax x y)) (KTyping G (kpi A T) (ksort (klEval (kejoin kjimax x y) r)))
             (@and_right (KGrows C P Q) (KRef B Q p (kejoin kjimax x y)) (combine_spec L C B g pos P Q a b p x y kjimax ok (@and_left (KRef B P a x) (KTyping G A (ksort (klEval x r))) cx) (@and_left (KRef B P b y) (KTyping (kccons A G) T (ksort (klEval y r))) cy) run))
             (KTyping_pi G A T (klEval x r) (klEval y r) (@and_right (KRef B P a x) (KTyping G A (ksort (klEval x r))) cx) (@and_right (KRef B P b y) (KTyping (kccons A G) T (ksort (klEval y r))) cy))))))
+
+# ---------------------------------------------------------------------------
+# The concrete Lean instance: base 16760144, guard 16777136, capacity 213.
+def KBm1 : N := (n1 (n1 (n1 (n1 (n0 (n0 (n1 (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
+theorem kp_lt0B : Lt zero kB := kp_lt_bin nz B_N KBm1 decide
+theorem kp_guard : KGuard kLim k213 kB := new_guard
+def Valid (P : TL) : Prop := KValid k213 P
+def Grows (P Q : TL) : Prop := KGrows k213 P Q
+def Ref (P : TL) (p : Nat) (x : LExpr) : Prop := KRef kB P p x
+def Sorted (P : TL) (p : Nat) (r : Env) (G : KCtx) (t : KTerm) : Prop := KSorted kB P p r G t
+def readK (P : TL) (p : Nat) : TOpt := read kB P p
+def internK (P : TL) (u : Table) : POpt := intern kLim kB P u
+def incrementK (P : TL) (p : Nat) : POpt := increment kLim kB P p
+def combineK (P : TL) (o : Join) (a b : Nat) : POpt := combine kLim kB P o a b
+theorem k_valid_empty : Valid tlnil := valid_empty k213
+theorem k_valid_refl (P : TL) (ok : Valid P) : Grows P P := valid_refl k213 P ok
+theorem k_grows_trans (P Q R : TL) (h : Grows P Q) (k : Grows Q R) : Grows P R := grows_trans k213 P Q R h k
+theorem k_read_eq (P : TL) (p : Nat) (x : LExpr) (h : Ref P p x) : Eq TOpt (readK P p) (tsome (klNorm x)) := read_eq kB P p x h
+theorem k_keep (P Q : TL) (p : Nat) (x : LExpr) (h : Ref P p x) (k : Grows P Q) : Ref Q p x := keep k213 kB P Q p x h k
+theorem k_congr (P : TL) (p : Nat) (x y : LExpr) (h : Ref P p x) (e : KEvalEq x y) : Ref P p y := congr kB P p x y h e
+theorem k_eval_imm (P : TL) (p : Nat) (x : LExpr) (h : Ref P p x) (s : Lt p kB) (r : Env) : Eq Nat (klEval x r) p := eval_imm kB P p x h s r
+theorem k_imm_of_eval (P : TL) (p : Nat) (x : LExpr) (s : Lt p kB) (h : forall (r : Env), Eq Nat (klEval x r) p) : Ref P p x := imm_of_eval kB P p x s h
+theorem k_live (P : TL) (p : Nat) (x : LExpr) (h : Ref P p x) (large : Not (Lt p kB)) : KLive (klNorm x) := live kB P p x h large
+theorem k_nonzero (P : TL) (p : Nat) (x : LExpr) (h : Ref P p x) (nzp : Not (Eq Nat p zero)) : Not (Eq Nat (klBase (klRow (klNorm x) klTop)) zero) := nonzero kB P p x h nzp
+theorem k_sound (P : TL) (a : Nat) (x y : LExpr) (left : Ref P a x) (right : Ref P a y) : KEvalEq x y := sound kB P a x y left right
+theorem k_eq_iff (P : TL) (a b : Nat) (x y : LExpr) (ok : Valid P) (left : Ref P a x) (right : Ref P b y) : KIff (Eq Nat a b) (KEvalEq x y) := eq_iff k213 kB P a b x y ok left right
+theorem k_zero_iff (P : TL) (p : Nat) (x : LExpr) (ok : Valid P) (h : Ref P p x) : KIff (Eq Nat p zero) (forall (r : Env), Eq Nat (klEval x r) zero) := zero_iff k213 kB kp_lt0B P p x ok h
+theorem k_intern_spec (P Q : TL) (p : Nat) (x : LExpr) (ok : Valid P) (lv : KLive (klNorm x)) (run : Eq POpt (internK P (klNorm x)) (psome Q p)) : And (Grows P Q) (Ref Q p x) :=
+  intern_spec kLim k213 kB kp_guard P Q p x ok lv run
+theorem k_cached_param (P : TL) (p : Nat) (i : Param) (ok : Valid P) (cached : Ref P p (keparam i)) : Eq POpt (internK P (klTParam i)) (psome P p) := cached_param kLim k213 kB P p i ok cached
+theorem k_increment_spec (P Q : TL) (a p : Nat) (x : LExpr) (ok : Valid P) (h : Ref P a x) (fits : Lt (succ (klBase (klRow (klNorm x) klTop))) kB)
+    (run : Eq POpt (incrementK P a) (psome Q p)) : And (Grows P Q) (Ref Q p (kesucc x)) := increment_spec kLim k213 kB kp_guard P Q a p x ok h fits run
+theorem k_combine_spec (P Q : TL) (a b p : Nat) (x y : LExpr) (o : Join) (ok : Valid P) (left : Ref P a x) (right : Ref P b y)
+    (run : Eq POpt (combineK P o a b) (psome Q p)) : And (Grows P Q) (Ref Q p (kejoin o x y)) := combine_spec kLim k213 kB kp_guard kp_lt0B P Q a b p x y o ok left right run
+theorem k_sorted_typing (P : TL) (p : Nat) (r : Env) (G : KCtx) (A : KTerm) (x : LExpr) (h : Sorted P p r G A) (rf : Ref P p x) : KTyping G A (ksort (klEval x r)) := sorted_typing kB P p r G A x h rf
+theorem k_sorted_prop (P : TL) (r : Env) (G : KCtx) (A : KTerm) (h : Sorted P zero r G A) : KTyping G A (ksort zero) := sorted_prop kB kp_lt0B P r G A h
+theorem k_pi_formation (P Q : TL) (a b p : Nat) (r : Env) (G : KCtx) (A T : KTerm) (ok : Valid P) (dom : Sorted P a r G A) (body : Sorted P b r (kccons A G) T)
+    (run : Eq POpt (combineK P kjimax a b) (psome Q p)) : And (Grows P Q) (Sorted Q p r G (kpi A T)) := pi_formation kLim k213 kB kp_guard kp_lt0B P Q a b p r G A T ok dom body run
+theorem kp_top_15 : Eq Nat (klMVal klTop) (val (n1 (n1 (n1 (n1 nz))))) := eq_refl (klMVal klTop)

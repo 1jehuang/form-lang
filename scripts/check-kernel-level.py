@@ -24,6 +24,10 @@ MUTANTS = [
      'def klLiftArm (a : Nat) : Nat := pick Nat (isZero a) zero (succ a)',
      'def klLiftArm (a : Nat) : Nat := succ a',
      'kl_lift_arm'),
+    ('KernelLevelPool',
+     'pick TOpt (leb (succ p) B) (tsome (klTLit p))',
+     'pick TOpt (leb (succ p) B) (tsome (klTLit (succ p)))',
+     'read_small'),
 ]
 
 
