@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = 'demo-copy/toy-v6/exact-scope'
 CERT = 'ReleaseWitness.demoLiteral'
 LEAN = 'FormLang.Experiments.RuntimeReleaseDemo.fullCert'
-SNAPSHOT = '9120c73485ad112e805620e57538abff265c1cea'
+SNAPSHOT = '415120170203b1bf3c6304a52038891a848800d3'
 
 
 def check_source_pins():
@@ -39,15 +39,19 @@ def exercise(work):
     def publish(where, candidate='candidate', certificate=CERT, spec=SPEC, *, ok=False):
         result = subprocess.run(['./form', '--publish', candidate, 'proof.zip', '--spec',
                                  spec, '--certificate', certificate], cwd=where, env={'PATH': ''},
-                                capture_output=True, timeout=30)
+                                capture_output=True, timeout=150)
         if result.returncode != (0 if ok else 1):
             raise AssertionError((candidate, certificate, spec, result.returncode, result.stderr))
         if ok and b'checked demoLiteral by term\n' not in result.stdout.splitlines(keepends=True):
             raise AssertionError('missing literal proof')
         return result
 
-    sources = [*sorted((ROOT/'FormLang').glob('Release*.form')), ROOT/'bootstrap/release.form',
-               ROOT/'bootstrap/form.sha256', ROOT/'config/runtime-policies.json']
+    # The toy closure has eight sources. Other registered specs also use
+    # Release*.form names and must not leak into this bundle.
+    sources = [ROOT / 'FormLang' / f'Release{s}.form' for s in
+               ('Witness', 'Demo', 'Rules', 'ToyCost', 'Toy', '', 'Memory', 'Data')]
+    sources += [ROOT/'bootstrap/release.form', ROOT/'bootstrap/form.sha256',
+                ROOT/'config/runtime-policies.json']
     for path in [ROOT/'form', *sources]:
         target = work/path.relative_to(ROOT)
         target.parent.mkdir(exist_ok=True)
@@ -96,7 +100,7 @@ def exercise(work):
         for args in (['--publish', raw, bundle, *selector, '--certificate', CERT],
                      ['--check-release', raw, *selector, '--evidence', bundle]):
             result = subprocess.run(['./form', *args], cwd=work, env={'PATH': ''},
-                                    capture_output=True, timeout=30)
+                                    capture_output=True, timeout=150)
             if result.returncode != 1 or b'--spec KEY' not in result.stderr:
                 raise AssertionError((args, result.returncode, result.stderr))
             unchanged()

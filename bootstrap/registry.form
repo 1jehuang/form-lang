@@ -1,15 +1,15 @@
-# Trusted runtime-policies.json reader for independently registered Lean
-# contracts. This module does not search config/review or accept a path.
-# It cannot override the sealed toy policy. Each value is an object with
-# policy, scope, assumptions, metrics and runtime, in any order. Preserve
-# the entire selected value, not a reconstructed subset. Reject duplicate
-# fields, escaped keys/names, incomplete input and ambiguous selection.
-# [7770..1] selected object and length, [7772] spec length, [7773]
-# selected runtime token. Only the generic path reads from disk, records
-# the full snapshot length in [7774] and returns a policy name in [135].
+# Read the reviewed registry, never config/review or a caller path.
+# A spec has policy, scope, assumptions, metrics and runtime. Registered
+# Form closures also have inputs and proofs. Both lists use lowercase
+# SHA256, two spaces, then an identifier (qualified for a proof).
+# Retain exact spans from the same pinned snapshot for the manifest,
+# proof selection, import resolution and ZIP; never parse a second read.
+# 7770..7774: object, length, key length, runtime token, file length.
+# 135: policy. 7776..7777: counts, 7800..7922 and 7950..7981: rows.
 registers p end state ch token start left q selected found id field count index n key specs low high text code pair
 [75] = 600
-if [7726] == 2 goto load
+if [7726] == 4 goto kit
+if [7726] >= 2 goto load
 # Sealed publication: certify.form already checked the complete file's
 # digest. Use the same immutable span as the archive, for metadata only.
 p = [8541]
@@ -17,19 +17,39 @@ if p != 600000 goto halt
 if [8542] > 131072 goto halt
 end = p + [8542]
 goto parse
+kit:
+# Mode 4: check *all* pinned closures against the in-memory kit manifest.
+# package.form verified the registry itself, including its description.
+p = [7784]
+if [7785] > 131072 goto halt
+end = p + [7785]
+goto parse
 load:
+[75] = 162
 [50000] = 2
 [50001] = [1178]
-[50002] = 7250000
+[50002] = 6400000
 [50003] = 131072
 [50004] = 1
 [9999] = 20
 if [50005] != 1 goto halt
-p = 7250000
+p = 6400000
 [7774] = [50006]
 end = p + [7774]
+[9000] = p
+[9001] = [7774]
+[9999] = 27
+if [9002] != 1 goto halt
+index = 0
+pin:
+if [9010 + index] != [[1188] + index] goto halt
+index = index + 1
+if index < 64 goto pin
 parse:
+[75] = 600
 [7773] = 0
+[7776] = 0
+[7777] = 0
 found = 0
 specs = 0
 state = 1
@@ -73,6 +93,7 @@ if ch != 92 goto visible
 if state == 2 goto halt
 if state == 5 goto halt
 if field == 601 goto halt
+if field >= 606 goto halt
 if p == end goto halt
 ch = [p]
 p = p + 1
@@ -232,6 +253,7 @@ remember:
 specs = specs + 1
 selected = 0
 state = 3
+if [7726] == 4 goto next
 index = 0
 q = [132]
 match:
@@ -261,17 +283,21 @@ id = 601
 reset:
 [6500 + id] = 0
 id = id + 1
-if id <= 605 goto reset
+if id <= 607 goto reset
 state = 5
 goto next
 member:
 if token != 34 goto halt
 field = 601
 key_name:
-if field > 605 goto halt
-if [2000 + field] != n goto another
+if field > 607 goto halt
+id = field
+if field <= 605 goto known
+id = field - 20
+known:
+if [2000 + id] != n goto another
 index = 0
-key = [1000 + field]
+key = [1000 + id]
 letter:
 if [start + index] != [key + index] goto another
 index = index + 1
@@ -292,17 +318,9 @@ if token != 34 goto halt
 if text == 0 goto halt
 if field != 601 goto next
 if selected == 0 goto next
-if [7726] != 2 goto next
-# runtime.form separately checks the entire qualified identifier before
-# constructing build arguments, filenames or any Lean source text.
-if n >= 4096 goto halt
-[135] = 205000
-index = 0
-policy:
-[205000 + index] = [start + index]
-index = index + 1
-if index < n goto policy
-[205000 + n] = 0
+if [7726] < 2 goto next
+if n > 161 goto halt
+[135] = start
 goto next
 flag:
 if token == 116 goto boolean_value
@@ -317,12 +335,39 @@ state = 8
 goto next
 array_start:
 if token != 93 goto element
-if field == 604 goto halt
+if field >= 603 goto halt
 goto array_end
 element:
 if token != 34 goto halt
 if text == 0 goto halt
 state = 9
+if field < 606 goto next
+if n <= 66 goto halt
+if n > 227 goto halt
+if [start + 64] != 32 goto halt
+if [start + 65] != 32 goto halt
+index = 0
+hex_row:
+ch = [start + index]
+if ch < 48 goto halt
+if ch <= 57 goto hex_ok
+if ch < 97 goto halt
+if ch > 102 goto halt
+hex_ok:
+index = index + 1
+if index < 64 goto hex_row
+if [7726] == 4 goto required
+if selected == 0 goto next
+if field == 607 goto proof
+if n > 146 goto halt
+if [7776] >= 123 goto halt
+[7800 + [7776]] = start
+[7776] = [7776] + 1
+goto next
+proof:
+if [7777] >= 32 goto halt
+[7950 + [7777]] = start
+[7777] = [7777] + 1
 goto next
 comma:
 if token == 93 goto array_end
@@ -338,13 +383,64 @@ if token != 44 goto halt
 state = 5
 goto next
 complete:
+if count == 7 goto reviewed
 if count != 5 goto halt
+if [7106] != 0 goto halt
+if [7107] != 0 goto halt
+reviewed:
 state = 12
 if selected == 0 goto next
+if [7726] < 2 goto demo
+if count != 7 goto halt
+goto preserve
+demo:
+if count != 5 goto halt
+preserve:
 [7771] = p - [7770]
 goto next
 finish:
 if state != 13 goto halt
+if [7726] == 4 goto success
 if found != 1 goto halt
+success:
 [75] = 0
+goto halt
+
+# Look for the complete line: SHA256, two spaces, FormLang/stem.form, LF.
+# A fresh manifest must not legitimize a changed or absent proof.
+required:
+if field != 606 goto next
+[75] = 643
+q = 1100000
+record:
+if q + n + 15 > [7786] goto halt
+index = 0
+hash:
+if [q + index] != [start + index] goto skip
+index = index + 1
+if index < 66 goto hash
+index = 0
+directory:
+if [q + 66 + index] != [[1191] + index] goto skip
+index = index + 1
+if index < 8 goto directory
+if [q + 74] != 47 goto skip
+index = 66
+stem:
+if [q + 9 + index] != [start + index] goto skip
+index = index + 1
+if index < n goto stem
+index = 0
+extension:
+if [q + 9 + n + index] != [[1013] + index] goto skip
+index = index + 1
+if index < 5 goto extension
+if [q + n + 14] != 10 goto skip
+[75] = 600
+goto next
+skip:
+q = q + 1
+if q >= [7786] goto halt
+if [q - 1] != 10 goto skip
+goto record
 halt:

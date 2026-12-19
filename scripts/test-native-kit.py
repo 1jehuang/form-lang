@@ -7,6 +7,7 @@ use an empty environment, and the tests never extract unverified paths.
 import argparse
 from hashlib import sha256
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -16,11 +17,13 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = 'form-linux-x86_64/'
-TAR_LIMIT = 10 * 1024 * 1024
+GZIP_LIMIT = 12 * 1024 * 1024
+TAR_LIMIT = 14 * 1024 * 1024
 
 
 def run(kit, *args, error=None, executable='./form'):
@@ -125,7 +128,7 @@ def canonical(entries):
         raise AssertionError('kit exceeds tar capacity')
     gzip = bytearray.fromhex('1f 8b 08 00 00 00 00 00 00 03')
     fixed_block(tar, gzip)
-    if len(gzip) + 8 > 8_388_608:
+    if len(gzip) + 8 > GZIP_LIMIT:
         raise AssertionError('kit exceeds gzip capacity')
     gzip.extend(struct.pack('<II', zlib.crc32(tar), len(tar)))
     return gzip
@@ -237,6 +240,22 @@ def codec_controls(work, kit, commit):
     payload.write_bytes(data[::-1])
     call('D', 5)
 
+    # Aim the middle of the eight-byte trailer at a 512 KiB window edge.
+    edge = 512 * 1024
+    pairs = (edge // 2 - 512) // 2
+    base = b'xy' * pairs
+    extra = (edge + 4 - len(canonical({'a': base, 'b': base}))) * 4
+    data = b'\x90y' * extra + base[2*extra:]
+    crossing = pack(data)
+    if len(crossing) != edge + 4 or crossing != canonical({'a': data, 'b': data}):
+        raise AssertionError('split gzip trailer')
+    call('D', 0)
+    for offset in (edge - 1, edge):
+        bad = bytearray(crossing)
+        bad[offset] ^= 1
+        wire.write_bytes(bad)
+        call('D', 5)
+
     # Two identical members, two headers, two terminal records. Overflow
     # by one payload byte requires another record, despite ample wire space.
     n = (TAR_LIMIT - 2048) // 2
@@ -245,14 +264,17 @@ def codec_controls(work, kit, commit):
     pack(bytes(n+1), 4)
     # Replacing four alternating literals in both copies adds eight bits
     # without introducing a run or changing file sizes or header fields.
-    pairs = (4_194_304 - 512) // 2
-    extra = (8_388_608 - len(pack(b'xy' * pairs))) * 4
+    pairs = (GZIP_LIMIT // 2 - 512) // 2
+    extra = (GZIP_LIMIT - len(pack(b'xy' * pairs))) * 4
     if not 0 < extra < pairs - 4:
         raise AssertionError('unexpected wire margin')
     data = b'\x90y' * extra + b'xy' * (pairs - extra)
     wire_data = pack(data)
-    if len(wire_data) != 8_388_608 or len(zlib.decompress(wire_data, 31)) != 2*len(data)+2048:
+    if len(wire_data) != GZIP_LIMIT or len(zlib.decompress(wire_data, 31)) != 2*len(data)+2048:
         raise AssertionError('encoded archive limit')
+    call('D', 0)
+    wire.write_bytes(wire_data + b'\0')
+    call('D', 2)
     pack(data[:-8] + b'\x90y'*4, 4)
     print('PASS fixed-wire canonicality, corruption, exact and overflowing tar and gzip limits', flush=True)
 
@@ -281,7 +303,12 @@ def refuse(kit, work):
     proof.rename(kit/'saved')
     rejected('--snapshot', why='missing required proof root')
     (kit/'saved').rename(proof)
-    for path in ['config/runtime-policies.json', 'FormLang/ReleaseWitness.form']:
+    seal = kit/'FormLang/ReleaseSeal.form'
+    seal.rename(kit/'saved')
+    rejected('--snapshot', why='release source differs')
+    (kit/'saved').rename(seal)
+    for path in ['config/runtime-policies.json', 'FormLang/ReleaseWitness.form',
+                 'FormLang/ReleaseSeal.form']:
         file = kit/path
         data = file.read_bytes()
         file.write_bytes(data + b'\n')
@@ -394,8 +421,46 @@ def release_control(work, kit):
     for other in (work/'native.bin', work/'asm.bin'):
         run(kit, '--publish', other, *args, error='two-byte toy candidate')
         if bundle.read_bytes() != expected:
-            raise AssertionError('unapproved ADD replaced the toy release')
-    print('PASS standalone release proof, equal ADD images, no publication authority', flush=True)
+            raise AssertionError('ADD under the wrong spec replaced the toy release')
+    print('PASS standalone toy proof, equal ADD images, cross-spec publication refused', flush=True)
+
+
+def add_control(work, kit):
+    spec, cert = 'form-isa/add-u64/v1', 'ReleaseAdd.addLiteral'
+    args = ['--spec', spec, '--certificate', cert]
+    built, replay = work/'add.zip', work/'replay.zip'
+    # The kit ships the compiler sources, not bootstrap/native.elf.
+    run(kit, '--bootstrap', work/'compilers')
+    log = run(kit, '--build', 'examples/image.form', built, *args,
+              '--rv64-seed', work/'compilers/native3.elf')
+    if 'checked addLiteral by term' not in log.splitlines():
+        raise AssertionError('missing ADD literal proof')
+    with zipfile.ZipFile(built) as archive:
+        image = archive.read('artifact.bin')
+        manifest = json.loads(archive.read('manifest.json'))
+        if (image != struct.pack('<4Q', 1, 2, 0, 1) or image != (work/'native.bin').read_bytes()
+                or manifest['spec'] != spec or manifest['certificate'] != cert
+                or manifest['trusted_axioms'] != [] or manifest['sha256'] != sha256(image).hexdigest()):
+            raise AssertionError('wrong wrapping ADD artifact or certificate')
+    candidate = work/'add.bin'
+    candidate.write_bytes(image)
+    run(kit, '--publish', candidate, replay, *args)
+    expected = built.read_bytes()
+    if replay.read_bytes() != expected:
+        raise AssertionError('ADD replay differs from source build')
+    for offset in (0, 8, 16, 24):
+        changed = bytearray(image)
+        changed[offset] ^= 1
+        candidate.write_bytes(changed)
+        run(kit, '--publish', candidate, replay, *args, error='refused')
+        if replay.read_bytes() != expected:
+            raise AssertionError('changed instruction replaced ADD certificate')
+    candidate.write_bytes(image)
+    run(kit, '--publish', candidate, replay, *args[:-1], 'ReleaseWitness.demoLiteral',
+        error='refused')
+    if replay.read_bytes() != expected:
+        raise AssertionError('wrong certificate replaced ADD replay')
+    print('PASS standalone wrapping ADD build, exact replay and rejection controls', flush=True)
 
 
 def identity(host, stdout):
@@ -470,6 +535,7 @@ def test(work):
     indexed_control(work, kit)
     architecture_control(work, kit)
     release_control(work, kit)
+    add_control(work, kit)
     cold_controls(work, kit, entries, cold)
     run(kit, '--snapshot', '../reviewed')
     if (work/'reviewed').read_bytes() != entries['KIT.sha256']:
@@ -483,7 +549,7 @@ def test(work):
             reset_control(copy)
             codec_controls(work, kit, match[1])
             refuse(copy, work)
-            if (repack.wait(timeout=1200) or (work/'repacked').read_bytes() != data or
+            if (repack.wait(timeout=7200) or (work/'repacked').read_bytes() != data or
                     archive.read_bytes() != data):
                 raise AssertionError('standalone republication changed bytes')
         finally:

@@ -201,7 +201,7 @@ audits an extracted copy. Unchanged inputs give byte-identical archives.
 `REVISION` is the SHA-256 of the manifest, not a Git ID or signature.
 Neither generated file is in the manifest. See `LICENSE` for terms.
 
-## Try a toy certificate
+## Publish a certified ADD
 
 Native Form and assembly face the same release checks on the final bytes.
 Run `PATH='' ./form --check FormLang/SysRelease.form` to check the proof
@@ -211,11 +211,33 @@ A successful build does not authorize a release. The publisher requires
 an approved release spec and a proof for the exact artifact, with no
 `--unverified` option.
 
+Compile a wrapping 64-bit sum. These two paths use the same final-byte
+check and produce identical certificates. The kit ships sources rather
+than an RV64 compiler binary: use `build/native3.elf` from the bootstrap above.
+
+```sh
+PATH='' ./form --build examples/image.form sum.zip --rv64-seed build/native3.elf \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
+PATH='' ./form --kind form examples/image.form sum.bin
+PATH='' ./form --publish sum.bin replay.zip \
+  --spec form-isa/add-u64/v1 --certificate ReleaseAdd.addLiteral
+PATH='' ./form --check-release sum.bin --spec form-isa/add-u64/v1
+```
+
+The spec prices executed ADD records, **not CPU cycles**. It covers
+packed Form ISA records, not a function obtained by compiling them for
+another CPU. Swapping the operands needs `ReleaseAdd.swapLiteral`. A
+correct but redundant second record does not meet the minimum.
+
+The original two-byte test still has a separate spec:
+
 ```sh
 printf '\001\000' > toy.bin
 PATH='' ./form --publish toy.bin toy.zip --spec demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
 ```
 
-Only this two-byte toy is approved. This does not certify your images,
-the compiler or real hardware. `--check-release --evidence` records a check,
-not a publication. Live Lean checks require the full reference checkout.
+Read `config/runtime-policies.json` for the exact scopes, assumptions and
+metrics. It also contains a doubling instruction, an RV64 register-copy
+payload and two distinct AVX2 edit-distance fragments. The certificates
+are not approvals of a whole application, compiler, OS or processor.
+`--check-release --evidence` records a check, not a publication.
