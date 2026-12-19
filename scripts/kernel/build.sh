@@ -35,7 +35,7 @@ build_abi() (
     fi
   )
   if $reference; then
-    (cd "$root" && lake build FormLang.Machine.FullImage FormLang.Machine.ObjectGenerated \
+    (cd "$root" && lake build FormLang.Machine.FullImage FormLang.Machine.ArenaGenerated \
       FormLang.Machine.VectorBoot FormLang.Machine.ExecProof) >"$d/machine.log" 2>&1 || {
       tail -40 "$d/machine.log"; exit 1;
     }

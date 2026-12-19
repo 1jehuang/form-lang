@@ -24,7 +24,7 @@ From the repository root, with the pinned Lean toolchain and a built
 ```sh
 lake build FormLang.Machine.Platform FormLang.Machine.ExecProof \
   FormLang.Machine.Generated FormLang.Machine.NaturalTrace \
-  FormLang.Machine.ObjectGenerated FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
+  FormLang.Machine.ArenaGenerated FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
 lake env lean scripts/kernel/MachineAudit.lean
 
 d=$(mktemp -d)
@@ -102,6 +102,11 @@ frontend's language to every input accepted by the shipped CLI.
   native object byte for byte with that writer as well as decoding it.
   This does not assume or prove that every native frontend invocation
   produces the same ISA or succeeds.
+* [ArenaGenerated.sysv](../FormLang/Machine/ArenaGenerated.lean) handles
+  the register-only `arg3` writer with the live RDX base for every caller.
+  It checks register availability, the reserved RDX home, ABI, branch
+  and capacity limits before writing. The checker compares the full
+  object against this writer as well as decoding it independently.
 * [Target.sysv](../FormLang/Machine/Target.lean) covers register and spilling
   x86-64 leaves. `Target.arena` checks the runtime-base object once for all
   callers. Both cover instruction counts, calls, returns and memory, including

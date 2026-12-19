@@ -6,6 +6,7 @@ import FormLang.Machine.ObjectProgress
 import FormLang.Machine.RVProgress
 import FormLang.Machine.Generated
 import FormLang.Machine.ObjectGenerated
+import FormLang.Machine.ArenaGenerated
 
 /-! Audit the generated-code and supervisor proofs separately. The RV64
 backend imports a different compiler closure; it must not change the

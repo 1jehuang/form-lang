@@ -1,5 +1,6 @@
 import FormLang.Machine.Admission
 import FormLang.Machine.ObjectGenerated
+import FormLang.Machine.ArenaGenerated
 import FormLang.Machine.VectorCheck
 
 /-! Reference admission for actual compiler and linker outputs. All jobs
@@ -18,6 +19,9 @@ private def scalar (src dst : String) (kind : Target.Format) : IO Unit := do
   -- container against the verified constructive writer on the same rows.
   if let .sysv name gp out := kind then
     let some expected := ObjectGenerated.emit c name gp out | compileError s!"{src} → {dst}"
+    unless file.data == expected.data do compileError s!"{src} → {dst}"
+  if let .arena name out := kind then
+    let some expected := ArenaGenerated.emit c name out | compileError s!"{src} → {dst}"
     unless file.data == expected.data do compileError s!"{src} → {dst}"
   IO.println s!"checked {dst}: {c.length} scalar rows, {file.size} file bytes"
 
