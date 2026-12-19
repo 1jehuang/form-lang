@@ -73,6 +73,9 @@ count = 0
 name:
 start = p
 count = count + 1
+# Name table for --eval only: 1-based (start, length) per declaration.
+if count > 16384 goto halt
+[14400000 + count + count] = start
 if checked + count > [12004] goto halt
 letter:
 if p >= end goto halt
@@ -92,6 +95,7 @@ p = p + 1
 goto letter
 name_end:
 if p == start goto halt
+[14400001 + count + count] = p - start
 p = p + 1
 if ch == 0 goto payload
 if kind != 3 goto halt
@@ -267,6 +271,28 @@ if p < words goto restore
 [base - 4] = [12012]
 [base - 2] = 0
 [base - 1] = 0
+# --eval names one declaration of the final term job by its source name.
+# The kernel normalizes it after its own verdict, with its own rewriter.
+if kind != 3 goto run_kernel
+if [12050] == 0 goto run_kernel
+index = 0
+eval_find:
+index = index + 1
+if index > count goto halt
+start = [14400000 + index + index]
+n = 0
+eval_compare:
+p = [12050] + n
+ch = [p]
+if n == [14400001 + index + index] goto eval_named
+if ch != [start + n] goto eval_find
+n = n + 1
+goto eval_compare
+eval_named:
+if ch != 0 goto eval_find
+[16777216 + 9960] = index
+[16777216 + 9963] = 1702256993
+run_kernel:
 [9999] = parser + 1
 if [base - 1] != 1 goto check_error
 # A positive verdict is only for the definitions the kernel committed.
@@ -345,6 +371,7 @@ if index != [12009] goto next_name
 [12011] = p - start
 goto halt
 print:
+if [12050] != 0 goto next_name
 [9996] = 12100
 [9997] = 8
 [9999] = 2
@@ -362,7 +389,89 @@ goto next_job
 
 finish:
 if checked != [12004] goto halt
+if [12050] != 0 goto eval_print
+verdict:
 [12007] = 0
 [12006] = 0
 [12005] = 1
+goto halt
+
+# Untrusted --eval output: print the kernel's normal form as an
+# S-expression of constructor and type names. Anything else (binder,
+# variable, stuck recursor) is not a literal and fails the command.
+eval_print:
+src = [16777216 + 9961]
+if src < 2600000 goto halt
+[12130] = 40
+[12131] = 41
+[12132] = 32
+[12133] = 10
+dst = 14500000
+[dst] = src
+dst = dst + 1
+words = 1
+eval_pop:
+if dst == 14500000 goto eval_line
+dst = dst - 1
+src = [dst]
+if src == 1 goto eval_close
+if words == 1 goto eval_node
+[9996] = 12132
+[9997] = 1
+[9999] = 2
+eval_node:
+words = 0
+if src < 2600000 goto halt
+if src >= 16600000 goto halt
+p = 16777216 + src
+if [p] == 4 goto eval_app
+if [p] == 5 goto eval_app
+if [p] == 8 goto eval_ctor
+if [p] != 7 goto halt
+n = [p + 1]
+goto eval_row
+eval_ctor:
+n = [p + 2]
+eval_row:
+if n < 16600004 goto halt
+if n >= 16610000 goto halt
+n = [16777216 + n + 1]
+if n == 0 goto halt
+if n > count goto halt
+[9996] = [14400000 + n + n]
+[9997] = [14400001 + n + n]
+[9999] = 2
+goto eval_pop
+eval_app:
+[9996] = 12130
+[9997] = 1
+[9999] = 2
+words = 1
+[dst] = 1
+dst = dst + 1
+eval_spine:
+if dst >= 14700000 goto halt
+if [p] < 4 goto eval_head
+if [p] > 5 goto eval_head
+[dst] = [p + 2]
+dst = dst + 1
+p = 16777216 + [p + 1]
+if p < 19377216 goto halt
+if p >= 33377216 goto halt
+goto eval_spine
+eval_head:
+[dst] = p - 16777216
+dst = dst + 1
+goto eval_pop
+eval_close:
+[9996] = 12131
+[9997] = 1
+[9999] = 2
+words = 0
+goto eval_pop
+eval_line:
+[9996] = 12133
+[9997] = 1
+[9999] = 2
+goto verdict
 halt:

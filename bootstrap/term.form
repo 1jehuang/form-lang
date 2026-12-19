@@ -58,6 +58,8 @@ k = 1600000
 [9915] = 16760144
 [9900] = 0
 [9901] = 0
+[9962] = 0
+[9964] = 16600000
 slots = 0
 # Native inductives (docs/FORM-KERNEL.md#native-inductive-types). Constant
 # buckets 9916..9918 (tags 7..9), active inductive 9920, inductive count
@@ -864,7 +866,7 @@ node = [node + 3]
 goto search
 
 allocate:
-if heap >= 16600000 goto exhausted
+if heap >= [9964] goto exhausted
 node = heap
 heap = heap + 6
 [node] = tag
@@ -1564,6 +1566,7 @@ if q >= 16384 goto below128test
 q = q + q
 p = p + q + q + q
 below128test:
+if [9962] == 1 goto eval_memo
 if p < 12582912 goto below128
 p = p - 12582912
 below128:
@@ -1589,6 +1592,7 @@ if p < 98304 goto below1
 p = p - 98304
 below1:
 p = p + 2500100
+memo_probe:
 if [p] != node goto miss
 if [p + 1] != sub goto miss
 if [p + 2] != cut goto miss
@@ -1711,6 +1715,7 @@ if p == 30 goto lazy_apply
 if p == 31 goto lazy_major_apply
 if p == 32 goto lazy_major_rebuild
 if p == 33 goto force_apply
+if p == 34 goto eval_done
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1
@@ -1735,6 +1740,73 @@ if ctx != 50000 goto reject
 if sp != 100000 goto reject
 [524286] = globals
 [524287] = 1
+# Untrusted --eval: the host names a committed definition g by writing
+# g+1 to 9960 and the tag 'eval' (1702256993) to 9963. Normalize its
+# checked value with this same
+# rewriter under a fresh budget and leave the canonical node at 9961.
+# Only after the verdict above, so evaluation never affects checking.
+[9961] = 0
+[9962] = 0
+if [9960] == 0 goto halt
+if [9963] != 1702256993 goto halt
+p = [9960] - 1
+if p >= globals goto halt
+node = [10000 + p + p]
+if node == 0 goto halt
+# Evaluation is untrusted and may run far past the checking budget. A
+# 2^19-slot direct-mapped memo in the top of the heap, [13454272,16600000),
+# replaces the 16384-slot one, and allocation stops below it. The small
+# memo thrashes on large values (k=10 trie fill: 32.7s small, 3.4s with
+# 131072 slots, k=12 still 36.6s with 131072 slots).
+if heap >= 13454272 goto eval_failed
+[9964] = 13454272
+p = 13454272
+eval_clear:
+[p] = 0
+p = p + 6
+if p < 16600000 goto eval_clear
+fuel = 40000000000
+[9932] = 0
+[9962] = 1
+[k] = 34
+k = k + 1
+sub = 4
+cut = 0
+lift = 0
+goto rewrite
+# Eval memo slot: p mod 3145728 (p < 2^25), probed with the same full key.
+eval_memo:
+if p < 25165824 goto em3
+p = p - 25165824
+em3:
+if p < 12582912 goto em2
+p = p - 12582912
+em2:
+if p < 6291456 goto em1
+p = p - 6291456
+em1:
+if p < 3145728 goto em0
+p = p - 3145728
+em0:
+p = p + 13454272
+goto memo_probe
+eval_iota_memo:
+if p < 25165824 goto ei3
+p = p - 25165824
+ei3:
+if p < 12582912 goto ei2
+p = p - 12582912
+ei2:
+if p < 6291456 goto ei1
+p = p - 6291456
+ei1:
+if p < 3145728 goto ei0
+p = p - 3145728
+ei0:
+p = p + 13454272
+goto iota_probe
+eval_done:
+[9961] = node
 goto halt
 # Native inductive types. Wire opcodes 10 (type), 11 (constructor) and 12
 # (recursor) take operand 0 and appear only as a whole root value at
@@ -2282,6 +2354,7 @@ if a < 2600000 goto iota_plain
 if b < 2600000 goto iota_plain
 p = a + b
 p = p - 5200000
+if [9962] == 1 goto eval_iota_memo
 if p < 25165824 goto ib128
 p = p - 25165824
 ib128:
@@ -2310,6 +2383,7 @@ if p < 98304 goto ib0
 p = p - 98304
 ib0:
 p = p + 2500100
+iota_probe:
 sub = tag + 5
 if [p] != a goto iota_miss
 if [p + 1] != sub goto iota_miss
@@ -2482,6 +2556,7 @@ goto reject
 exhausted:
 # Inside a lazy choice branch: abandon the branch, not the declaration.
 if [9949] != 0 goto lazy_backtrack
+if [9962] == 1 goto eval_failed
 if [9944] != 0 goto exhausted_final
 if [9946] != 0 goto exhausted_final
 [9945] = 1
@@ -2501,6 +2576,11 @@ goto reject
 retry_broken:
 [524285] = 3
 reject:
+if [9962] == 1 goto eval_failed
 [524286] = globals + 1
 [524287] = 0
+goto halt
+# A failed evaluation leaves the module verdict intact and no result.
+eval_failed:
+[9961] = 0
 halt:

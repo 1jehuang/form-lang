@@ -148,6 +148,30 @@ also distinguish ordinary x86-64 sites in an admitted Multiboot kernel from arbi
 raw assembly. [Supervisor.ordinary](../FormLang/Machine/Ordinary.lean)
 compares outputs at an allowed site under size and state-matching premises.
 
+## Evaluate a definition
+
+`./form --eval FILE.form NAME` checks `FILE.form` and its imports as
+`--check` does. If the module is accepted, it prints the normal form of
+the definition `NAME` as an S-expression of constructors, for example
+`(n0 (n0 (n1 nz)))`. It exits nonzero and prints no value if the module is
+rejected, the name is unknown or opaque, or the result is not a
+constructor tree, such as a lambda.
+
+The output is untrusted. Evaluation starts only after the verdict and
+never feeds back into `--check`. Consumers such as QEMU replay compare it
+independently. The evaluator is the kernel's own rewriter: beta, delta
+and iota with hash-consed sharing. In eval mode only, it gets a 40G-step
+fuel budget and a 2^19-slot direct-mapped rewrite memo in the top of the
+kernel heap. The checker's budgets are unchanged.
+
+Observed on the binary trie fill from `RamOpsBin` (2^k stores, compared
+with a Python reference by `scripts/test-form-eval.py`): k=10 takes 2.2s
+(34s with the checker's 16384-slot memo) and k=11 takes 5.1s. At k>=12
+the kernel heap runs out, because imports already occupy part of the
+16M-word kernel RAM and evaluation does not collect garbage. Then
+`--eval` fails without printing a value. A strict evaluator with its own
+collector is planned for larger fixtures.
+
 ## Limits and trust
 
 [The driver](../bootstrap/driver.form) uses the module table at keys 407–463
