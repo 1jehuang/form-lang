@@ -144,8 +144,8 @@ lake env lean --run scripts/MachineCode.lean \
   sysv "$d/ready.rows" "$d/ready.o" form_ready 6291456 20
 
 # Port only the uniquely selected closed Stmt witness for each migrated
-# routine, never its theorem proof. Reattach the independent Form row claim
-# and require the whole object to agree with BOTH production and Lean.
+# routine, never its theorem proof. Reattach the independent Form claims
+# and their imports, then compare the whole object with production and Lean.
 mkdir "$d/ported"
 cp FormLang/*.form "$d/ported/"
 ./form --assembly scripts/PortCode.form "$d/port.s" --unverified >"$d/port.log"
@@ -167,7 +167,7 @@ port_leaf() {
       END {if (n != 1 || m != 1 || on) exit 1}' "FormLang/Sys/$src.lean"
   } >"$d/$name.stmt"
   {
-    echo 'import ImageWords'
+    sed -n '/^import /p' "FormLang/Kernel$stem.form"
     "$d/port" <"$d/$name.stmt"
     sed -n '/^def /,$p' "FormLang/Kernel$stem.form"
   } >"$d/ported/$stem.form"

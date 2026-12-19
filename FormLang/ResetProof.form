@@ -1,0 +1,61 @@
+import ResetLoop
+
+# A total contract has two obligations. First exhibit a completed run.
+# Then give the postcondition for *any* completion, not just that witness.
+def TotalRun (run post : MSt -> Vec -> Prop) : Prop :=
+  Both (forall (Z : Prop), (forall (t : MSt) (v : Vec), run t v -> Z) -> Z)
+       (forall (t : MSt) (v : Vec), run t v -> post t v)
+
+# Reusable bridge from a single structured execution to every decoded
+# execution. BinaryRun fetches the four words from m on each step.
+theorem totalBinary (a : Stmt) (wire : WireStmt a) (m : Regs) (p : Count)
+    (at : At m p (assemble (compileStmt a))) (s t : MSt) (x : Vec) (post : MSt -> Vec -> Prop)
+    (exec : Eval a s t x) (ok : post t x) : TotalRun (BinaryRun m p (compileStmt a) s) post :=
+  let run := BinaryRun m p (compileStmt a) s;
+  both_intro (forall (Z : Prop), (forall (u : MSt) (v : Vec), run u v -> Z) -> Z)
+    (forall (u : MSt) (v : Vec), run u v -> post u v)
+    (fun (Z : Prop) (k : forall (u : MSt) (v : Vec), run u v -> Z) =>
+      k t x (source_to_output a wire m p at s t x exec))
+    (fun (u : MSt) (v : Vec) (h : run u v) =>
+      binary_eq_source a wire m p at s t x exec u v h
+        (fun (w : MSt) (y : Vec) => post w y -> post u v) (fun (q : post u v) => q) ok)
+
+def ResetResult (b n : Count) (s t : MSt) (v : Vec) : Prop :=
+  Both (ResetAfter b n s t) (ResetCost n v)
+
+def ResetLaw (m : Regs) (p : Count) : Prop := forall (s : MSt) (b n : Count),
+  IsCount b -> IsCount n -> Rg s 0 b -> Rg s 1 n ->
+  TotalRun (BinaryRun m p resetCode s) (ResetResult b n s)
+
+theorem resetBinary (m : Regs) (p : Count) (at : At m p (assemble resetCode)) : ResetLaw m p :=
+  fun (s : MSt) (b n : Count) (hb : IsCount b) (hn : IsCount n) (base : Rg s 0 b) (len : Rg s 1 n) =>
+    resetEval s b n hb hn base len (TotalRun (BinaryRun m p resetCode s) (ResetResult b n s))
+      (fun (t : MSt) (exec : Eval resetStmt s t (resetCharge n)) (h : ResetAfter b n s t) =>
+        totalBinary resetStmt resetWire m p at s t (resetCharge n) (ResetResult b n s) exec
+          (both_intro (ResetAfter b n s t) (ResetCost n (resetCharge n)) h (resetPrice n hn)))
+
+# Cover both an arbitrary memory already holding the exact words and a
+# concrete load of the quoted words over *any* old instruction memory.
+# In particular the At premise is inhabited, not a way to assume a run.
+def ResetAt (rows : Words) (m : Regs) (p : Count) : Prop := forall (Z : Prop),
+  (SameW rows (assemble resetCode) -> (At m p rows -> ResetLaw m p) ->
+    ResetLaw (loadImg m p rows) p -> Z) -> Z
+
+theorem resetTransport (rows : Words) (m : Regs) (p : Count) (hp : IsCount p)
+    (same : SameW rows (assemble resetCode)) : ResetAt rows m p :=
+  fun (Z : Prop) (k : SameW rows (assemble resetCode) -> (At m p rows -> ResetLaw m p) ->
+      ResetLaw (loadImg m p rows) p -> Z) =>
+    same Z (fun (len : EqN (wordLen rows) (imageLen resetCode))
+        (read : ViewW rows (assemble resetCode)) (write : ViewW (assemble resetCode) rows) =>
+      k same (fun (h : At m p rows) => resetBinary m p (read m p h))
+        (resetBinary (loadImg m p rows) p
+          (load_same_image resetCode rows m p (compile_image resetStmt (wire_stmt_is resetStmt resetWire)) same hp)))
+
+def ResetContract (rows : Words) : Prop := forall (m : Regs) (p : Count), IsCount p -> ResetAt rows m p
+
+# Keep the transport proof shared when substituting the full readback tree.
+theorem resetVerified : ResetContract resetTable :=
+  fun (m : Regs) (p : Count) (hp : IsCount p) =>
+    let rule := forall (rows : Words), SameW rows (assemble resetCode) -> ResetAt rows m p;
+    hp (fun (n : Count) => rule) (fun (rows : Words) => resetTransport rows m p hp)
+      (fun (n : Count) (proof : rule) => proof) resetTable resetRowsExact

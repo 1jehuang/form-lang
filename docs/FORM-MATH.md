@@ -6,7 +6,7 @@ checks a single proof root and its imports. To check all the topics below,
 including clients and counterexamples:
 
 ```sh
-for m in SnapshotBound SnapshotClients Chain Package FnCertificates RuleBracket Example TacticsComplete \
+for m in KernelReset SnapshotBound SnapshotClients Chain Package FnCertificates RuleBracket Example TacticsComplete \
          Tradeoff Share Security Diff Online OnlineOpt Boundary BoundaryExample \
          StatClients DesignExamples FailureOOM FailureCopyReturn \
          ConcurrencyLocks TenancyClients; do
@@ -47,6 +47,51 @@ entry: `snap_client_once` snapshots only once in two iterations.
 immediate adds, loads, stores, fences and free control (skip, sequence,
 decidable tests and finite repetition). `mi_sound` supplies exact execution
 and preservation. This is not a concurrency guarantee.
+
+## Reset a range of words
+
+Run `./form --check FormLang/KernelReset.form`. The last theorem in
+[the program](../FormLang/KernelReset.form) is about `imageWords @image`,
+the nine Form ISA instructions from **this build**. It does more than
+check that their operands match a table.
+
+Give r0 a starting word index `b` and r1 a count `n`. The inputs must be
+unique natural-number reads. No initial contents are required for data
+memory or scratch registers. A decoded execution reaches the end, and
+**every** completion satisfies these conditions:
+
+* Each word in `[b,b+n)` reads exactly zero. Every other word retains all
+  and only its prior values, even if it had no value or several.
+* All registers outside r16..r19 are unchanged. Those four end at
+  `1`, `0`, `0` and `b+n`, respectively.
+* The [five resource counts](../FormLang/ResetCost.form) are `5 + 5n`
+  instructions, no data loads, `n` stores, `1 + 2n` branches and no flushes.
+  Four instructions initialize the registers. Each word costs a test,
+  store, increment, decrement and jump. The last test is still executed
+  when `n = 0`, so an empty reset costs five instructions and writes nothing.
+
+To follow the proof:
+
+1. [RowSlice](../FormLang/IsaRows.form) matches a prefix and leaves a
+   suffix at the next word address. [resetRowsExact](../FormLang/ResetCode.form)
+   joins the setup, test, body and back edge. It proves equal length and
+   equal reads in both directions, including padding and branch offsets.
+2. [resetInit and resetAdvance](../FormLang/ResetRegs.form) derive the
+   scratch values and store from the ISA operations. [resetLoopRun](../FormLang/ResetLoop.form)
+   inducts on the remaining count. The next iteration starts at `b+1`,
+   so its [outside-memory proof](../FormLang/ResetRange.form) preserves
+   the zero just written at `b`. The [counted loop rules](../FormLang/ResetExec.form)
+   build ordinary `Eval` derivations, not a second interpreter.
+3. [resetVerified](../FormLang/ResetProof.form) covers any instruction
+   memory holding the exact rows and also constructs a load over arbitrary
+   old instruction memory at any natural address. `totalBinary` uses the
+   compiler's forward theorem for existence and readback plus determinism
+   to transfer the result to any completed [BinaryRun](../FormLang/CompilerBinary.form).
+
+This is the sequential, non-wrapping [Form ISA](../FormLang/Isa.form),
+with fixed instruction memory separate from data. It does not establish
+mapped addresses, exclusive ownership, x86 lowering or hardware timing.
+See [native preconditions and tests](../scripts/kscrub/README.md).
 
 ## Transfer a cost claim
 

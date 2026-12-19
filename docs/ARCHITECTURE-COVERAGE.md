@@ -54,7 +54,7 @@ bytes. It does **not** prove every call reaches them with the right state.
 |---|---|---|
 | `form_dispatch` | `0x1640` | `BootDispatch.dispatch`: separated current and peer slots, ordered writes, exact price |
 | `form_invoke` | `0x19050` | `KGuest.guest`: byte input, guest result and memory frame, custom two-register result tail |
-| `form_reset` | `0x1cb0` | `KScrub.scrub`: exact cleared range, frame and cost |
+| `form_reset` | `0x1cb0` | [Form reset_contract](FORM-MATH.md#reset-a-range-of-words) and `KScrub.scrub`: exact cleared range, frame and cost |
 | `kadmission_{0,1}_0_dispatch` | `0x1690`, `0x19a0` | `KAdmission.transition`: valid ledger, exact success or refusal, preservation of other rows |
 | `kadmission_{0,1}_0_finish` | `0x18000`, `0x18620` | Same family, finish |
 | `kadmission_{0,1}_0_reserve` | `0x18310`, `0x18930` | Same family, reserve including stale epoch checks |

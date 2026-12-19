@@ -108,6 +108,20 @@ inputs modulo 2^64. `exact_row` fails because it also checks operand order.
   instruction fields (`@image`) and 12 RV64 bytes (`@payload`, including
   ECALL). Two modeled retirements do not imply two hardware cycles.
 
+## Check a kernel loop
+
+Run `./form --check FormLang/KernelReset.form`. The final line,
+`checked reset_contract by term`, covers the nine emitted Form ISA rows.
+For a natural starting word index `b` in r0 and word count `n` in r1, a run
+exists. Every completed run zeros exactly `[b,b+n)`, preserves the other
+words and registers outside r16..r19, and uses `5 + 5n` instructions, `n`
+stores, `1 + 2n` branches, no loads and no flushes. The final test runs even
+for `n = 0`. This is the non-wrapping Form model, not a native timing claim.
+
+In a **copy** of the kit, replace both occurrences of `addN 5 (timesI n 5)`
+in `FormLang/ResetCost.form` with `addN 4 (timesI n 5)` and rerun the command.
+The program and row proofs have not changed, but `resetPrice` now fails.
+
 ## Require an architecture check
 
 A read permission cannot tell a load from the wrong address. Since 0.2.0,
