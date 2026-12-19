@@ -165,6 +165,7 @@ import FormLang.Stack
 import FormLang.Gap
 import FormLang.Ledger
 import FormLang.KernelLevelFrame
+import FormLang.KernelLevelRamOps
 import FormLang.Tactics
 import FormLang.Example
 import FormLang.Footprint

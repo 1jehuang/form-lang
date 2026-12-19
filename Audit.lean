@@ -38,6 +38,15 @@ open FormLang
 #print axioms FormLang.KernelLevel.Ref.zero_iff
 #print axioms FormLang.KernelLevel.pi_formation
 #print axioms FormLang.KernelLevel.run_sound
+#print axioms FormLang.KernelLevel.Ram.lookup_read
+#print axioms FormLang.KernelLevel.Ram.lookup_stop
+#print axioms FormLang.KernelLevel.Ram.lookup_left
+#print axioms FormLang.KernelLevel.Ram.execute_iff
+#print axioms FormLang.KernelLevel.Ram.execute_reject
+#print axioms FormLang.KernelLevel.Ram.execute_sound
+#print axioms FormLang.KernelLevel.Ram.successor_sound
+#print axioms FormLang.KernelLevel.Ram.replay_sort
+#print axioms FormLang.KernelLevel.Ram.parameter_sound
 #print axioms FormLang.KernelLevel.conversion_iff
 #print axioms FormLang.KernelLevel.Frame.commit_iff
 #print axioms FormLang.KernelLevel.Frame.step_sound
