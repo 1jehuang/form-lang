@@ -4,6 +4,7 @@
 # 6..9 export closure for a bare request of kind 1..4, 10 system assembly).
 # A nonzero [79] requests a regular audit root, with per-job reporting off.
 # Only contract.form sets up [131] and the pinned seed for --build.
+# [993] = 1 explicitly permits a missing linkage, not a failed checker.
 # Result 72 buffer, 73 length in bytes, 74 width, 75 diagnostic (0 success).
 # Also return 76 ISA word count and 77 Sys length for the bootstrap checks.
 registers path name p q ch stem ext free left n w base serial start last limit code kind image dst i budget bound
@@ -732,8 +733,11 @@ if [74] == 4 goto size
 n = n + n
 size:
 [73] = n
-if ext == 0 goto success
-goto verify
+if ext != 0 goto verify
+# Raw Sys has no declaration section and cannot supply a proof.
+[75] = 994
+if [993] != 1 goto halt
+goto success
 obligations:
 [75] = 749
 if [12015] != 3 goto halt
@@ -799,6 +803,50 @@ if [12007] != 3 goto halt
 [75] = 60
 goto halt
 checked_source:
+# This is the common admission point for hosted and bare builds, checks,
+# object inputs, assembly and proof frames. Check ALL supplied evidence
+# above even in unverified mode. Libraries have no implementation to bind.
+if [12013] == 0 goto admitted
+if [993] == 1 goto admitted
+[75] = 994
+if [12015] != 3 goto rows
+# In v2 every ordinary procedure has a checked flow or result; machine
+# interfaces are explicit trust declarations. A v1 bound is insufficient.
+if [16700] != 1 goto halt
+if [16722] != 2 goto halt
+goto admitted
+rows:
+if [12016] == 1 goto admitted
+if [76] < 4 goto halt
+if [720] == 0 goto final_result
+if [14002] == 0 goto final_result
+# For an explicit SysV result, require every returned register, including
+# a preserved input in a pair. At least one must be a written output.
+p = 14003
+n = 0
+returned:
+i = [p]
+if i > 26 goto halt
+if [12020 + i] == 0 goto halt
+if [12020 + i] == 2 goto assigned
+goto next_result
+assigned:
+n = 1
+next_result:
+p = p + 1
+if p < 14003 + [14002] goto returned
+if n == 0 goto halt
+goto admitted
+final_result:
+# Straight-line affine code without an explicit ABI observes its final
+# destination. This cannot be satisfied by an equation on an earlier scratch.
+i = [2100000 + [76] - 3]
+if i > 26 goto halt
+if [12020 + i] != 2 goto halt
+admitted:
+if [993] == 1 goto publish
+if kind == 1 goto rv_check
+publish:
 if [71] == 12 goto export_terms
 if [16700] == 1 goto success
 if [12015] != 3 goto success
@@ -934,6 +982,332 @@ dst = dst + 1
 [72] = 7000000
 [73] = dst - 7000000
 [74] = 1
+goto success
+
+# Independent scalar RV64 translation validation. Neither the compiler's
+# byte buffer nor its relocation table is a specification. Read only the
+# ISA that proofs saw and the actual pending file, one u32 per cell. The
+# dead checker frame at 4000000 holds a template, then a fresh PC map.
+rv_check:
+[75] = 996
+if [72] != 3700000 goto halt
+if [74] != 4 goto halt
+if [12014] == 0 goto halt
+if [12014] > 241664 goto halt
+n = 5120 + [12014]
+n = n + n
+if [73] != n + n goto halt
+if [76] == 0 goto halt
+if [76] > 524288 goto halt
+limit = 3705120 + [12014] - 1
+if [limit] != 115 goto halt
+
+# Resource 997: header (30 words, lengths initially zero), entry (60)
+# and trap (200), eight high-first hex digits per word. Check all holes
+# and every page table entry, not just the executable region.
+p = 4000000
+rv_zero:
+[p] = 0
+p = p + 1
+if p < 4005120 goto rv_zero
+if [2997] != 2320 goto halt
+q = [1997]
+p = 4000000
+rv_word:
+n = 8
+w = 0
+rv_nibble:
+ch = [q]
+q = q + 1
+if ch < 48 goto halt
+if ch <= 57 goto rv_decimal
+if ch < 97 goto halt
+if ch > 102 goto halt
+ch = ch - 39
+rv_decimal:
+w = w + w
+w = w + w
+w = w + w
+w = w + w
+w = w + ch - 48
+n = n - 1
+if n != 0 goto rv_nibble
+[p] = w
+p = p + 1
+if p != 4000030 goto rv_entry
+p = 4001024
+rv_entry:
+if p != 4001084 goto rv_trap
+p = 4001536
+rv_trap:
+if p < 4001736 goto rv_word
+[4000024] = [73] - 4096
+[4000026] = [73] - 4096
+[4002050] = 536872961
+[4002052] = 536871119
+[4003072] = 536873985
+p = 4003074
+w = 545784007
+rv_huge:
+[p] = w
+p = p + 2
+w = w + 524288
+if p < 4003200 goto rv_huge
+p = 4004096
+w = 537133255
+rv_pages:
+[p] = w
+p = p + 2
+w = w + 1024
+if p < 4005120 goto rv_pages
+[4004112] = 67109063
+i = 0
+rv_prefix:
+if [3700000 + i] != [4000000 + i] goto halt
+i = i + 1
+if i < 5120 goto rv_prefix
+
+# x5..x31 in the rd, rs1, rs2 fields. x3 is the memory base and x4
+# the lowering scratch. No row may select either reserved register.
+i = 0
+w = 640
+n = 163840
+base = 5242880
+rv_registers:
+[12200 + i] = w
+[12232 + i] = n
+[12264 + i] = base
+w = w + 128
+n = n + 32768
+base = base + 1048576
+i = i + 1
+if i < 27 goto rv_registers
+p = 2100000
+bound = p + [76]
+q = 3705120
+rv_row:
+if p == bound goto rv_end
+if p + 4 > bound goto halt
+if q >= limit goto halt
+[1900000 + p] = q
+code = [p]
+dst = [p + 1]
+left = [p + 2]
+last = [p + 3]
+if dst > 26 goto halt
+if code == 0 goto rv_const
+if code == 6 goto rv_skip
+if code == 7 goto rv_skip
+if left > 26 goto halt
+if last > 26 goto halt
+if code == 1 goto rv_add
+if code == 2 goto rv_sub
+if last != 0 goto halt
+if code == 3 goto rv_memory
+if code == 4 goto rv_memory
+if code != 5 goto halt
+if dst != 0 goto halt
+if left != 0 goto halt
+if [q] != 301990003 goto halt
+goto rv_skip
+rv_add:
+w = [12200 + dst] + [12232 + left]
+if [q] != w + [12264 + last] + 51 goto halt
+goto rv_skip
+rv_sub:
+# Saturating subtraction: test unsigned borrow before either operand
+# can be clobbered; clear the difference on underflow.
+if q + 4 > limit goto halt
+w = [12232 + left] + [12264 + last]
+if [q] != w + 12851 goto halt
+if [q + 1] != w + [12200 + dst] + 1073741875 goto halt
+if [q + 2] != 4294050323 goto halt
+w = [12200 + dst] + [12232 + dst]
+if [q + 3] != w + 4223027 goto halt
+q = q + 4
+goto rv_next
+rv_memory:
+if q + 3 > limit goto halt
+i = left
+if code == 3 goto rv_address
+i = dst
+rv_address:
+if [q] != [12232 + i] + 3150355 goto halt
+if [q + 1] != 3277363 goto halt
+q = q + 2
+if code == 4 goto rv_store
+if [q] != [12200 + dst] + 143363 goto halt
+goto rv_skip
+rv_store:
+if [q] != [12264 + left] + 143395 goto halt
+rv_skip:
+q = q + 1
+rv_next:
+p = p + 4
+goto rv_row
+
+# Decode literal materialization, rather than asking the emitter for its
+# length or chunk choices. ext tracks the actual XLEN value, wrapping as
+# on the host. ch = 0 initial ADDI or LUI, 1 optional ADDIW after LUI,
+# 2 optional ADDI following a shift. No other row starts with SLLI.
+rv_const:
+if last != 0 goto halt
+ch = 0
+ext = 0
+base = [12200 + dst] + 19
+goto rv_immediate
+rv_optional:
+if q == limit goto rv_literal
+base = [12200 + dst] + [12232 + dst] + 19
+if ch != 1 goto rv_immediate
+base = base + 8
+rv_immediate:
+if [q] < base goto rv_other
+w = [q] - base
+# Extract the 12 high bits. Any remainder changes opcode or registers.
+i = 12
+n = 0
+rv_bit:
+n = n + n
+if w < 2147483648 goto rv_double
+w = w - 2147483648
+n = n + 1
+rv_double:
+w = w + w
+i = i - 1
+if i != 0 goto rv_bit
+if w != 0 goto rv_other
+if n < 2048 goto rv_signed
+n = n + 18446744073709547520
+rv_signed:
+q = q + 1
+ext = ext + n
+if ch != 1 goto rv_shift
+# ADDIW sign extends the low 32 bits, including a carry across bit 31.
+if ext < 2147483648 goto rv_shift
+if ext < 4294967296 goto rv_sign_word
+if ext >= 18446744071562067968 goto rv_shift
+ext = ext + 4294967296
+goto rv_shift
+rv_sign_word:
+ext = ext + 18446744069414584320
+goto rv_shift
+rv_other:
+if ch != 0 goto rv_shift
+base = [12200 + dst] + 55
+if [q] < base goto halt
+ext = [q] - base
+# LUI: destination and opcode consume exactly the low 12 bits.
+w = ext
+i = 52
+rv_align:
+w = w + w
+i = i - 1
+if i != 0 goto rv_align
+if w != 0 goto halt
+if ext < 2147483648 goto rv_upper
+ext = ext + 18446744069414584320
+rv_upper:
+ch = 1
+q = q + 1
+goto rv_optional
+rv_shift:
+if q == limit goto rv_literal
+base = [12200 + dst] + [12232 + dst]
+if [q] != base + 12587027 goto rv_literal
+i = 12
+rv_scale:
+ext = ext + ext
+i = i - 1
+if i != 0 goto rv_scale
+ch = 2
+q = q + 1
+goto rv_optional
+rv_literal:
+if ext != left goto halt
+goto rv_next
+
+# Exactly one final ECALL. On a second pass recover every jump target
+# from the ISA row displacement, including jumps to the terminal word.
+# Check its signed range before scattering the word delta into B/J bits.
+rv_end:
+if q != limit goto halt
+[1900000 + bound] = q
+p = 2100000
+rv_relocate:
+if p == bound goto success
+code = [p]
+if code == 6 goto rv_branch
+if code != 7 goto rv_advance
+if [p + 3] != 0 goto halt
+ch = [p + 1]
+n = [p + 2]
+ext = 262144
+goto rv_target
+rv_branch:
+ch = [p + 2]
+n = [p + 3]
+ext = 1024
+rv_target:
+if n > 131072 goto halt
+n = n + n
+n = n + n
+q = [1900000 + p]
+if ch == 0 goto rv_forward
+if ch != 1 goto halt
+if n == 0 goto halt
+i = p - n
+if i < 2100000 goto halt
+w = [1900000 + i]
+if q > w + ext goto halt
+n = ext + ext + w - q
+goto rv_delta
+rv_forward:
+i = p + n
+if i > bound goto halt
+n = [1900000 + i] - q
+if n >= ext goto halt
+rv_delta:
+w = 0
+if n < ext goto rv_positive
+n = n - ext
+w = 2147483648
+rv_positive:
+if code == 7 goto rv_jump
+w = w + [12232 + [p + 1]] + 99
+if n < 512 goto rv_branch_mid
+n = n - 512
+w = w + 128
+rv_branch_mid:
+if n < 8 goto rv_branch_low
+n = n - 8
+w = w + 33554432
+goto rv_branch_mid
+rv_branch_low:
+i = 9
+goto rv_low
+rv_jump:
+w = w + 111
+rv_jump_high:
+if n < 1024 goto rv_jump_mid
+n = n - 1024
+w = w + 4096
+goto rv_jump_high
+rv_jump_mid:
+if n < 512 goto rv_jump_low
+n = n - 512
+w = w + 1048576
+rv_jump_low:
+i = 22
+rv_low:
+n = n + n
+i = i - 1
+if i != 0 goto rv_low
+if [q] != w + n goto halt
+rv_advance:
+p = p + 4
+goto rv_relocate
+
 success:
 [75] = 0
 halt:

@@ -98,7 +98,7 @@ def check_terms(work):
 
 def check_guest(work):
     image = work/'release.elf'
-    subprocess.run([sys.executable, BUILD, ROOT/'bootstrap/release.form', image], cwd=ROOT,
+    subprocess.run([sys.executable, BUILD, '--unverified', ROOT/'bootstrap/release.form', image], cwd=ROOT,
                    check=True, timeout=120, stdout=subprocess.DEVNULL)
     base = 0x82000000 + 8*524287
 

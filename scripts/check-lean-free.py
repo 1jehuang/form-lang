@@ -29,6 +29,8 @@ def check_publication(kit, name):
         old.write_bytes(b'prior bytes')
         prior = old.lstat()
         args = ['./out/form3', f'examples/{name}.form', dest.relative_to(kit)]
+        if name == 'simd':
+            args.append('--unverified')
 
         def publish(limit, success):
             # Set only in the single-threaded test's child. Allow write to
@@ -184,14 +186,14 @@ def check(kit):
     for pin, name in [('compiler', 'compiler3.bin'), ('stage2', 'stage3.bin')]:
         if (kit/f'bootstrap/{pin}.sha256').read_text().strip() != sha256((kit/'out'/name).read_bytes()).hexdigest():
             raise AssertionError(name)
-    run('--kind', 'serialized', 'bootstrap/stage1.form', 'out/replay', '--reference', 'out/stage1.ser')
+    run('--kind', 'serialized', 'bootstrap/stage1.form', 'out/replay', '--reference', 'out/stage1.ser', '--unverified')
     run('examples/double.form', 'out/double.elf', host='./out/form3')
-    run('examples/simd.form', 'out/simd.elf', host='./out/form3')
+    run('examples/simd.form', 'out/simd.elf', '--unverified', host='./out/form3')
     for name in ('double', 'simd'):
         check_publication(kit, name)
     print('PASS: scalar and vector host publication, symlink refusal, zero, short and exact file limits')
-    run('examples/simd.form', 'out/simd-again.elf', '--reference', 'out/simd.elf')
-    run('--kind', 'form', 'examples/simd.form', 'out/simd.bin', host='./out/form3')
+    run('examples/simd.form', 'out/simd-again.elf', '--reference', 'out/simd.elf', '--unverified')
+    run('--kind', 'form', 'examples/simd.form', 'out/simd.bin', '--unverified', host='./out/form3')
     if (kit/'out/simd.bin').read_bytes()[:32] != struct.pack('<4Q', 16, 3, 0, 0):
         raise AssertionError('rebuilt host omitted the SIMD initialization record')
     run('--check', 'examples/image.form', host='./out/form3')
@@ -311,9 +313,9 @@ def check(kit):
             text += 'F\n'
         text += ''.join(f'def T{i}_{j} : Type := ' + 'P->'*80 + 'P\n' for j in range(350))
         (kit/f'F{i}.form').write_text(text.ljust(131072))
-    if len(run('--check', 'F5.form').splitlines()) != 2101:
+    if len(run('--check', 'F5.form', '--unverified').splitlines()) != 2101:
         raise AssertionError('truncated term batch')
-    run('--kind', 'form', 'F5.form', 'out/limit.bin')
+    run('--kind', 'form', 'F5.form', 'out/limit.bin', '--unverified')
     if (kit/'out/limit.bin').read_bytes() != struct.pack('<4Q', 5, 0, 0, 0):
         raise AssertionError('wrong image at full aggregate budget')
     last = kit/'F5.form'
@@ -322,10 +324,10 @@ def check(kit):
     # length of the root or putting a program in an imported file.
     (kit/'Extra.form').write_text('#')
     last.write_text(('import Extra\n' + text)[:131072])
-    run('--check', 'F5.form', ok=False)
+    run('--check', 'F5.form', '--unverified', ok=False)
     last.write_text(text.replace('T5_349 : Type', 'T5_349 : Prop'))
-    run('--check', 'F5.form', ok=False)
-    run('--kind', 'form', 'F5.form', 'out/rejected', ok=False)
+    run('--check', 'F5.form', '--unverified', ok=False)
+    run('--kind', 'form', 'F5.form', 'out/rejected', '--unverified', ok=False)
     if (kit/'out/rejected').exists():
         raise AssertionError('published with an invalid final declaration')
     (kit/'input').write_bytes(b'\x01\x00')

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from objects import ROOT, build_leaf, references
+from objects import LEAVES, ROOT, build_leaf, references
 from form_objects import checked_fixture
 from kernel_artifacts import prove
 from serverless.objects import main as build_guest
@@ -57,19 +57,32 @@ class LeafTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_erased_or_weakened_claim(self):
-        header, claim = self.original.split('theorem ')
-        for text in (header, self.original.replace('P (imageWords @image)', 'P resetRows'),
-                     header.split('def resetRows')[0] + 'def resetRows : Words := imageWords @image\n'
-                     + 'theorem ' + claim):
-            self.source.write_text(text)
-            with self.assertRaisesRegex(ValueError, 'row claim'):
-                self.build()
-            self.assertFalse(self.out.exists())
+        for stem, (_, rows, _, _) in LEAVES.items():
+            source = self.work / f'Kernel{stem}.form'
+            original = source.read_text()
+            self.addCleanup(source.write_text, original)
+            raw = stem.lower() + 'Raw'
+            for text in (original.split('theorem ')[0],
+                         original.replace('P @image', f'P {raw}'),
+                         original.replace('P (imageWords @image)', f'P {rows}'),
+                         original + 'def extra : ImageFold := @image\n'):
+                with self.subTest(stem=stem):
+                    source.write_text(text)
+                    with self.assertRaisesRegex(ValueError, 'row claim'):
+                        build_leaf(self.work, stem, source)
+                    self.assertFalse((self.work / f'{stem.lower()}.o').exists())
+
+        direct = self.original.split("def resetRows")[0] + "def resetRows : Words := imageWords @image\n"
+        self.source.write_text(direct + self.original[self.original.index("def resetRawRows"):])
+        with self.assertRaisesRegex(ValueError, "row claim"):
+            self.build()
+        self.assertFalse(self.out.exists())
 
     def test_wrong_program_and_coordinated_edit(self):
         # The second edit satisfies its own row claim but not the Lean reference.
         wrong = self.original.replace('S L 16 1', 'S L 16 2')
-        for text in (wrong, wrong.replace('quad 0 16 1 0', 'quad 0 16 2 0')):
+        for text in (wrong, wrong.replace('quad 0 16 1 0', 'quad 0 16 2 0')
+                      .replace('row w0 w16 w1 w0', 'row w0 w16 w2 w0')):
             self.source.write_text(text)
             with self.assertRaisesRegex(RuntimeError, 'Form object check failed'):
                 self.build()
@@ -91,11 +104,11 @@ class LeafTests(unittest.TestCase):
             ref = work / 'reference'
             ref.mkdir()
             path = work / 'sample.form'
-            path.write_text('L 6 9\n')
+            path.write_text('L 6 9\ntheorem six : out6 = 9 by affine\n')
             obj = ref / 'sample.o'
             subprocess.run(['./form', '--object', 'sample', path, obj], cwd=ROOT, check=True)
             subprocess.run(['./form', '--kind', 'form', path, ref / 'sample.bin'], cwd=ROOT, check=True)
-            path.write_text('L 7 9\n')
+            path.write_text('L 7 9\ntheorem seven : out7 = 9 by affine\n')
             subprocess.run(['./form', '--object', 'sample', '--reference', obj, path, work / 'other.o'],
                            cwd=ROOT, check=True)
             self.assertEqual((work / 'other.o').read_bytes(), obj.read_bytes())

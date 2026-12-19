@@ -15,6 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULT = 0x80010000
+MISSING = 994  # slot 23: no linked program proof
 HOST_RAM = 0x8f000000
 # Kind, output buffer (word address), width and maximum element count
 # from bootstrap/compile.form. Check-only may publish no data at all.
@@ -112,10 +113,10 @@ def read_app(save, kind, reject=None):
             raise RuntimeError(f'expected refusal {reject} without output, got {report}')
         return
     status, addr, size, width, count, verdict, code = report
-    if (status, verdict, code) != (1, 1, 0) or count > 131072:
+    if (status, verdict, code) != (1, 1, 0) or not 0 < count <= 131072:
         raise RuntimeError(f'application failed or invalid result: {report}')
     if kind == 'check':
-        if addr or size or width or not count:
+        if addr or size or width:
             raise RuntimeError(f'invalid check result: {report}')
         return b'', count
     _, start, unit, limit = APP[kind]
@@ -248,14 +249,12 @@ theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
               b'by term fun (A : Type) (x : A) => refl A x\n')
     for name, kind, source, modules in [
             ('mixed proofs', 'elf', mixed, {}),
+            ('linked check', 'check', mixed, {}),
             ('reflected image', 'form', image, {}),
-            ('kernel reset', 'form', reset.read_bytes(), closure),
+            ('whole reset image', 'elf', reset.read_bytes(), closure),
             ('declaration helpers', 'check', helpers, {}),
             ('raw Sys', 'serialized', Path('examples/double.form').read_bytes(), {}),
-            ('SIMD', 'elf', simd, {}),
             ('wrapping', 'form', b'L 26 0\ntheorem ring : out26 = 18446744073709551615 + 1 by affine\n', {}),
-            ('register assembler', 'elf', Path('bootstrap/registers.form').read_bytes(), {}),
-            ('self application', 'elf', Path('bootstrap/native.form').read_bytes(), {}),
             ('import', 'check', client, {'Equality.form': equality})]:
         app = {'Root.form': source, **modules}
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -274,12 +273,23 @@ theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
             log = subprocess.check_output([Path('form').resolve(), *cmd], env={}, cwd=root)
             answer = b'' if kind == 'check' else (root / 'out').read_bytes()
             count = sum(line.startswith(b'checked ') for line in log.splitlines())
-            if name == 'self application' and hashlib.sha256(answer).hexdigest() != NATIVE_SHA256:
-                raise RuntimeError('self application did not produce the pinned compiler')
             if boot(args, blob, kind=kind, app=app) != (answer, count):
                 raise RuntimeError(f'bare output or count differs: {name}')
             print(f'PASS bare {name}: {len(answer)} {kind} bytes, {count} declarations', flush=True)
+    # Pack directly, so even a host-side refusal cannot mask a bare bypass.
+    # Keep the derived imageWords proof but remove only the raw image link.
+    lines = reset.read_bytes().splitlines(keepends=True)
+    partial = [s for s in lines if not s.startswith(b'theorem reset_raw_image ')]
+    if len(partial) != len(lines) - 1:
+        raise AssertionError('missing unique reset witness')
+    boot(args, blob, kind='form', app={'Root.form': b''.join(partial), **closure}, reject=MISSING)
+    print('rejected without output: partial reset image', flush=True)
     for name, source, kind, code in [
+            ('unlinked code', b'L 26 0\n', 'form', MISSING),
+            ('unwritten register', b'L 26 0\ntheorem keep : out0 = in0 by affine\n', 'check', MISSING),
+            ('SIMD', simd, 'elf', MISSING),
+            ('register assembler', Path('bootstrap/registers.form').read_bytes(), 'elf', MISSING),
+            ('self application', Path('bootstrap/native.form').read_bytes(), 'elf', MISSING),
             ('false affine', mixed.replace(b'in0 + in1', b'in0 + in0'), 'elf', 61),
             ('false logic', mixed.replace(b'keep : P -> P', b'keep : P -> Q'), 'elf', 61),
             ('false term', mixed.replace(b'P (first A x y)', b'P (first A y x)'), 'elf', 60),
@@ -358,9 +368,19 @@ def main():
         if not args.source_only and not args.archive:
             # A duplicate template key must fail before invoking the compiler.
             changed = files | {HOST: files[HOST] + b'842 unexpected\n'}
-            boot(args, pack(changed), kind='form', app={'Root.form': b'L 0 1\n'}, reject=0)
+            boot(args, pack(changed), kind='form', app={'Root.form': b'L 0 1\ntheorem one : out0 = 1 by affine\n'}, reject=0)
             print('rejected: duplicate bare compiler resource', flush=True)
             app_controls(args, blob)
+            # The bare compiler, not the Python transport, must reject
+            # a payload changed after the implementation proof succeeded.
+            compiler = 'bootstrap/compile.form'
+            label = b'\nrv_check:\n'
+            if files[compiler].count(label) != 1:
+                raise AssertionError('missing unique RV64 translation check')
+            changed = files | {compiler: files[compiler].replace(label, label + b'[3705120] = 0\n')}
+            boot(args, pack(changed), kind='elf',
+                 app={'Root.form': Path('examples/mixed.form').read_bytes()}, reject=996)
+            print('rejected without output: damaged RV64 translation', flush=True)
     if args.output:
         with args.output.open('xb') as dest:
             dest.write(output)

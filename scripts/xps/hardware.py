@@ -33,7 +33,10 @@ def run(d, *cmd):
 
 
 def shared(d, stem, directory=KERNEL, profile=HARDWARE):
-    run(d, FORM, '--assembly', '--architecture', profile, directory / (stem + '.form'), stem + '.s')
+    legacy = ((profile == HARDWARE and stem in {'XpsQuery', 'XpsWalk'}) or
+              (profile == DEVICES and stem == 'Device'))
+    options = ['--unverified'] if legacy else []
+    run(d, FORM, '--assembly', *options, '--architecture', profile, directory / (stem + '.form'), stem + '.s')
     run(d, 'cc', '-shared', '-nostdlib', '-Wl,-z,defs,-Bsymbolic,-z,noexecstack',
         '-o', stem + '.so', stem + '.s')
     return c.CDLL(str(d / (stem + '.so')))

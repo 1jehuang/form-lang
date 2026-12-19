@@ -38,14 +38,19 @@ def build_leaf(directory, stem, source):
     # Proofs are erased. Equal objects cannot detect a missing claim, or a
     # same-named tautology. Require the reviewed declaration AND its check.
     theorem = f'theorem {claim} (P : Words -> Prop) (h : P {rows}) : P (imageWords @image) := h'
-    text = source.read_text()
-    if text.splitlines().count(theorem) != 1 or text.count('@') != 1:
-        raise ValueError(f'{stem}: missing or changed row claim {claim}')
     name = stem.lower()
+    raw_claim = f'{name}_raw_image'
+    raw = f'theorem {raw_claim} (P : ImageFold -> Prop) (h : P {name}Raw) : P @image := h'
+    text = source.read_text()
+    lines = text.splitlines()
+    if (lines.count(raw) != 1 or lines.count(theorem) != 1 or text.count('@') != 2
+            or lines.index(raw) >= lines.index(theorem)):
+        raise ValueError(f'{stem}: missing or changed row claims {raw_claim}, {claim}')
     log = checked_object(directory, f'form_{name}', source, name=name, base=base, returns=returns)
-    if log.splitlines().count(f'checked {claim} by term') != 1:
-        raise ValueError(f'{stem}: unchecked row claim {claim}')
-    print(f'PASS: {stem} Form object and {claim}')
+    for required in (raw_claim, claim):
+        if log.splitlines().count(f'checked {required} by term') != 1:
+            raise ValueError(f'{stem}: unchecked row claim {required}')
+    print(f'PASS: {stem} Form object and {raw_claim}, {claim}')
 
 
 def build_leaves(directory, leaves):

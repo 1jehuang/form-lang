@@ -3,7 +3,24 @@
 From a trusted Linux x86-64 checkout, `./form FILE.form OUT.elf` checks
 all declarations before writing a bare-metal RV64 image. Use a fresh output
 name. `./form --check FILE.form` requires declarations and writes no binary.
-A program without proofs can compile. See [formats and limits](FORM-HOST.md).
+Declaration-only libraries are unchanged. In Form 0.4.0 every ordinary mode,
+including checking and proof export, requires a link to executable input:
+
+* For systems, use [architecture 2](#checking-a-system-against-an-architecture)
+  with explicit trust confined to separate modules.
+* For Sys or registers, prove the final value of the last destination with
+  `by affine`. With `--object --return`, prove every returned register this
+  way and include at least one register the program writes.
+* Alternatively for Form ISA programs, prove the entire image as in
+  [image.form](../examples/image.form). The first actual `@image` must occur
+  in the literal statement `forall (P : I -> Prop), P expected -> P @image`,
+  where `I` and `expected` name earlier globals. Use neither inference nor
+  transparent lets there. The ordinary term kernel checks the proof.
+  `@source`, `@payload` and unrelated theorems do not qualify.
+
+For development only, append `--unverified` to waive missing linkage for
+one invocation. All supplied checks still run. Admission does not prove
+all emitted machine code correct. See [host limits](FORM-HOST.md).
 
 ## Registers
 
@@ -45,7 +62,7 @@ return x
 end
 ```
 
-Run `./form --assembly Read.form Read.s`. Unlike register word addresses,
+Run `./form --assembly Read.form Read.s --unverified`. Unlike register word addresses,
 these offsets count bytes. `store64 p x Packet_value` writes the same slot.
 A `const` can also name an offset. A layout gives both checked numeral
 terms and system constants: `Packet_tag`, `Packet_value`, `Packet_flags`
@@ -125,10 +142,10 @@ fail. So would replacing the load with `x = x + 1`. Arguments start assigned.
 
 ### Checking a system against an architecture
 
-Plain `system` is for development assembly only. To require checks, make
+Plain `system` requires `--unverified`. To require checks, make
 `system implements Model` the first program line (literal single spaces).
 All three commands below automatically load the sibling `Model.form`.
-Save this complete example as `A.form`:
+For a partial v1 demonstration, save this example as `A.form`:
 
 ```text
 system implements Model
@@ -150,9 +167,9 @@ law Keep : forall (P : Prop), P -> P
 ```
 
 ```sh
-./form --check A.form
-./form --proof-frame A.form A.bin
-./form --assembly A.form A.s
+./form --check A.form --unverified
+./form --proof-frame A.form A.bin --unverified
+./form --assembly A.form A.s --unverified
 ```
 
 Each mode checks the original and generated declarations together in one
@@ -185,8 +202,8 @@ bytes, NUL for the root first, then imports in resolver request order.
 For this example hash `b'A\0' + raw + b'\0'`. Only unpinned modules without
 machine code may use `-`. To pin, replace `-` with that digest first, then
 independently record the SHA-256 of the exact profile bytes (64 lowercase
-hex digits). `./form --check --architecture "$pin A" A.form` also compares
-the complete ordered module inventory, as the production builder does.
+hex digits). `./form --check --architecture "$pin A" A.form --unverified` also compares
+the complete ordered module inventory, but does not require v2.
 Use `"$pin"` alone to omit that comparison. This modifier requires a matching
 `implements` profile and closure hashes throughout. It rejects plain systems,
 non-systems and incompatible flags. Hashes bind bytes, not behavior.
@@ -207,7 +224,8 @@ The production [builder](../scripts/kernel/Build.form) uses the form
 64 lowercase hex digits of the profile digest and the stem list with the
 complete ordered inventory, or omit the list for a version and digest check
 alone. The literal `2:` requires v2 even if someone changes the header to
-v1 and recomputes the digest. An unprefixed digest still supports v1.
+v1 and recomputes the digest. A v1 pin requires an unprefixed digest and `--unverified`. Never combine
+`--unverified` with a `2:` pin. It cannot relax v2 checks.
 
 The [kernel profile](../scripts/kernel/Architecture.form) spans 41 modules.
 [Entry](../scripts/kernel/Entry.form) isolates 26 raw interfaces. Of 270
@@ -236,7 +254,7 @@ flow count Plan_count
 cut count loop Plan_count_loop x
 ```
 
-Put `scripts/kernel/Words.form` beside this `A.form` and run `./form --check A.form`:
+Put `scripts/kernel/Words.form` beside this `A.form` and run `./form --check A.form --unverified`:
 
 ```form
 import Words
@@ -333,7 +351,7 @@ proc f 1 -----/-----
 result f spec eqn
 ```
 
-Run `./form --check A.form`. Alongside `ArchProc_f` and `ArchLocal_f`, look
+Run `./form --check A.form --unverified`. Alongside `ArchProc_f` and `ArchLocal_f`, look
 for `ArchResult_f`. It uses the named proof `eqn` to show that `f` agrees
 with `spec` for every input (one to six `W64` arguments). `WSame` compares
 packed words: every property of `wPack (f x)` must hold for `wPack (spec x)`.
@@ -403,7 +421,7 @@ Reserve `size` and keep generated names distinct: `mode` and `mode_mask`
 cannot both be fields. The checked numeral terms double as system constants:
 `Entry_mode` is the starting bit (1), `Entry_mode_width` is the bit count
 (3), and `Entry_size` is the total (64). Each field also gets a 64-bit mask under
-one name for both proofs and system code, here `Entry_mode_mask`. Try `./form --assembly Read.form Read.s` with this sibling:
+one name for both proofs and system code, here `Entry_mode_mask`. Try `./form --assembly Read.form Read.s --unverified` with this sibling:
 
 ```text
 import Entry
@@ -443,7 +461,7 @@ theorem small : WSame pgUserWrite 0x7 := wSelf 0x7
 ```
 
 Use the same name in a sibling `Read.form`. Run
-`./form --assembly scripts/kernel/Read.form Read.s` to inspect the result:
+`./form --assembly scripts/kernel/Read.form Read.s --unverified` to inspect the result:
 
 ```text
 import Proof
@@ -592,7 +610,7 @@ values = values + bias
 ```
 
 This adds five to words 16–19. Compile the [loop example](../examples/simd.form)
-with `./form examples/simd.form simd.elf`. It has no declarations to check.
+with `./form examples/simd.form simd.elf --unverified`. It has no declarations to check.
 Running the ELF requires a V-enabled target. See [operators and memory checks](FORM-COMPILER.md#integer-simd).
 
 ## Choose a proof

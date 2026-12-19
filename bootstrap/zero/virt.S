@@ -407,7 +407,7 @@ terminator:
     add a3, a0, a3
     li a4, host+1000*8
     mv t0, a4
-    li t1, host+2000*8
+    li t1, host+3000*8       # clear both pointer and length tables
 1:
     sd zero, 0(t0)
     addi t0, t0, 8
@@ -439,6 +439,7 @@ resource:
     sub t2, a1, a2
     srli t2, t2, 3
     sd t2, 0(t1)
+    mv t4, a1                # first character of this resource
     addi a0, a0, 8
     li t2, 10
 1:
@@ -449,6 +450,12 @@ resource:
     addi a1, a1, 8
     bne t3, t2, 1b
     sd zero, -8(a1)
+    addi t3, a1, -8
+    sub t3, t3, t4
+    srli t3, t3, 3
+    li t4, 1000*8
+    add t4, t1, t4
+    sd t3, 0(t4)             # driver.form [2000+id], excluding LF
     j resource
 compiler:
     # The link frame and native witnesses stay in place.
@@ -459,6 +466,8 @@ compiler:
     li t1, 1
     sd t1, 79*8(t0)
     sd zero, 131*8(t0)
+    li t0, host+993*8
+    sd zero, 0(t0)           # No unverified mode in the bare protocol.
     li t0, host+100000*8
     lla t1, root
 1:
@@ -481,12 +490,11 @@ verdict:
     ld a4, 0(t2)
     ld a5, 8(t2)
     li t2, 4
-    beqz a4, artifact
+    # Even artifact requests must return a nonempty checked proof set.
+    beqz a4, fail
     li t3, 1
     bne a5, t3, fail
     beq s5, t2, accepted
-artifact:
-    beq s5, t2, fail
     ld a1, 72*8(t1)
     ld a2, 73*8(t1)
     ld a3, 74*8(t1)

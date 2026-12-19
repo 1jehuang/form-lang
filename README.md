@@ -17,13 +17,13 @@ Form is a systems programming language for writing low-level code and mathematic
 
 **In Form, the abstraction is a proof.** You choose the registers, memory accesses and branches. Once you prove that [four instructions implement a snapshot](#what-does-a-snapshot-cost) in a memory model, you can reason about snapshots instead of registers. That abstraction adds no instructions to the program.
 
-**The proof is linked to the implementation by construction.** A theorem can refer directly to the normalized source (`@source`), Form instructions (`@image`) and RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). Change the code, and Form checks the proof against the new code. If the proof no longer holds, the build fails.
+**Form 0.4.0 requires a proof linked to executable input by default.** A theorem can refer directly to the normalized source (`@source`), Form instructions (`@image`) and RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). Change the code, and Form checks the proof against the new code. If the proof no longer holds, the build fails.
 
 The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass and erases the proofs.
 
 ## Quickstart
 
-The checkout builds **Form 0.3.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). For the previous release on **Linux x86-64**, download the [Form 0.2.0 development kit](https://github.com/1jehuang/form-lang/releases/tag/v0.2.0) and `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+This checkout also has a local runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects); its compiler digest differs from the tagged kit. On **Linux x86-64**, use a trusted Form 0.4.0 checkout or the matching development kit and `SHA256SUMS`. For the kit, run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
 Here’s a program and a proof about it:
 
@@ -44,13 +44,13 @@ The [full example](examples/image.form) adds a second theorem, `exact_row`, that
 
 ### Do the proofs change the binary?
 
-Build a **bare-metal RV64** executable, then build the same program without either proof. `--reference` requires the two files to match byte for byte.
+Build a **bare-metal RV64** executable, then remove both proofs. The plain source would be rejected by default. For this comparison alone, `--unverified` allows the missing proof link. `--reference` requires the two files to match byte for byte.
 
 ```sh
 work=$(mktemp -d)
 ./form examples/image.form "$work/sum.elf"
 printf 'registers x y result\nresult = x + y\n' > "$work/plain.form"
-./form --reference "$work/sum.elf" "$work/plain.form" "$work/plain.elf"
+./form --unverified --reference "$work/sum.elf" "$work/plain.form" "$work/plain.elf"
 ```
 
 The files are identical. The proofs add no runtime code.
@@ -75,7 +75,7 @@ Addition commutes, so `sum` still holds. But `exact_row` compares the expected i
 
 The [register copy proof](FormLang/ReflectedCopy.form#L5-L22) connects all three representations to a mathematical model of execution. This prevents the code and the model from silently drifting apart: if you change the implementation but keep the same theorem, you must still prove that the new code satisfies it.
 
-Ordinary programs can omit proofs. A builder can instead [require an architecture](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture) that specifies what each procedure must prove. Each guarantee depends on what the theorem states and assumes.
+An unrelated theorem is not enough. Use a checked result equation, a whole-image proof or a strict [architecture 2 contract](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture). See the [admission rules](docs/FORM-KIT.md#what-form-accepts). Each guarantee depends on what the theorem states and assumes.
 
 ## What does a snapshot cost?
 

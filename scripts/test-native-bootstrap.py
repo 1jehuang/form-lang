@@ -13,7 +13,7 @@ def main(compiler, probes):
     with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as work:
         path = Path(work)
         output, src = path/'out', path/'input'
-        cmd = [sys.executable, ROOT/'scripts/native-build.py', src, output, compiler]
+        cmd = [sys.executable, ROOT/'scripts/native-build.py', src, output, compiler, '--unverified']
         for name in ('empty', 'constants', 'branches', 'loop', 'registers'):
             src.write_bytes((probes/(name+'.txt')).read_bytes())
             subprocess.run(cmd, check=True, timeout=30)

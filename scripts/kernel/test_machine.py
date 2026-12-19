@@ -615,7 +615,7 @@ class FormKernel(unittest.TestCase):
         self.guest('--', '/usr/bin/false', status=1)
 
     def test_make(self):
-        recipe = ('--eval=build:;@form --assembly /prog.form /tmp/a.s >/tmp/build.log && '
+        recipe = ('--eval=build:;@form --assembly /prog.form /tmp/a.s --unverified >/tmp/build.log && '
                   'as -o /tmp/a.o /tmp/a.s >/tmp/build.log && ld -o /tmp/app /tmp/a.o && /tmp/app')
         self.guest('--elf', '/bin/sh', '/bin/sh', '--elf', '/usr/bin/as', '/usr/bin/as',
                    '--elf', '/usr/bin/ld', '/usr/bin/ld', '--file', '/usr/bin/form',
@@ -637,7 +637,7 @@ class FormKernel(unittest.TestCase):
             trees = ('--tree', '/demo', a, '--tree', '/tools', b)
             self.guest(*trees, '--', '/tools/probe', output=b'FORM PROBE PASS\n')
             recipe = ('--eval=build:;@test -f /demo/empty && test ! -s /demo/empty && form --assembly '
-                      '"/demo/src/main unit.form" /tmp/p.s >/tmp/log && as -o /tmp/p.o /tmp/p.s '
+                      '"/demo/src/main unit.form" /tmp/p.s --unverified >/tmp/log && as -o /tmp/p.o /tmp/p.s '
                       '&& ld -o /tmp/p /tmp/p.o && /tmp/p '
                       '&& ! (echo changed >"/demo/src/main unit.form") 2>/dev/null')
             self.guest(*trees, '--elf', '/bin/sh', '/bin/sh', '--elf', '/usr/bin/as', '/usr/bin/as',
@@ -1025,7 +1025,7 @@ cat frame
         script = '''
 /form --rebuild next --reference form >&2
 /next --rebuild third --reference next >&2
-/third --assembly /src/Build.form Build.s >log
+/third --assembly /src/Build.form Build.s --unverified >log
 as --64 -o Build.o Build.s
 ld -z noexecstack -o Build Build.o
 /Build /third /src >log
@@ -1068,7 +1068,7 @@ git status --porcelain
 git log --format=%s --max-count=1
 printf broken >example.form
 git show HEAD:example.form >/tmp/main.form
-form --assembly /tmp/main.form /tmp/a.s >/tmp/build.log
+form --assembly /tmp/main.form /tmp/a.s --unverified >/tmp/build.log
 as -o /tmp/a.o /tmp/a.s
 ld -o /tmp/app /tmp/a.o
 /tmp/app
@@ -1369,7 +1369,7 @@ def benchmark(pairs, cwd):
         build.extend(['--elf', path, path])
     for key, value in env.items():
         build.extend(['--env', f'{key}={value}'])
-    recipe = ('--eval=build:;@./form --assembly prog.form app.s >build.log && '
+    recipe = ('--eval=build:;@./form --assembly prog.form app.s --unverified >build.log && '
               'as -o app.o app.s && ld -o app app.o && ./app')
     make = ['/usr/bin/make', recipe, 'build']
     for workload, commands, labels, timeout in (

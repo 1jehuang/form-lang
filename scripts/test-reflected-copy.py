@@ -119,7 +119,7 @@ def check(tmp, compiler):
     # source and deliberately different destination and scratch values.
     src = tmp/'warm.form'
     src.write_text('registers src dst\nsrc = 18446744073709551615\ndst = 3 + 4\ndst = src\n')
-    build(linux, src, tmp/'warm.elf')
+    build([*linux, '--unverified'], src, tmp/'warm.elf')
     high = 2**64 - 1
     observe(tmp/'warm.elf', PAYLOAD, {5: [high]*3, 6: [7, 7, high], 7: [3, 0, 0]})
     print('PASS: checked native copy, identical ELF and reference prefix, QEMU cold and primed 32-register traces')
@@ -143,11 +143,11 @@ def check(tmp, compiler):
             'def actual : HBytes := foldBytes @payload\n'
             'theorem exact_payload : HEq rvCopyBytes actual by term hRefl rvCopyBytes\n')
     probe.write_text(text)
-    if build(linux, probe, tmp/'probe.elf') != blob:
+    if build([*linux, '--unverified'], probe, tmp/'probe.elf') != blob:
         raise AssertionError('the standalone payload proof changed the output')
     probe.write_text(text.replace('dst = src', 'dst = dst'))
     for kind in ('elf', 'serialized', 'form'):
-        build(linux, probe, dest, kind, reject='exact_payload failed type checking')
+        build([*linux, '--unverified'], probe, dest, kind, reject='exact_payload failed type checking')
         if not os.path.samestat(before, dest.stat()) or dest.read_bytes() != blob:
             raise AssertionError(f'stale {kind} payload proof replaced the output')
     altered = bytearray(PAYLOAD)
@@ -166,7 +166,7 @@ def check(tmp, compiler):
     observe(dest, ADD_PAYLOAD, {5: [0, 0], 6: [0, 0]})
     value = 2**63 - 1  # largest input for which doubling fits the proof's word bound
     src.write_text(f'S L 0 {value} S L 1 7 P 1 0 0\n')
-    build(linux, src, tmp/'warm-add.elf')
+    build([*linux, '--unverified'], src, tmp/'warm-add.elf')
     observe(tmp/'warm-add.elf', ADD_PAYLOAD, {5: [value]*2, 6: [7, 2*value]})
     before = dest.stat()
     # SLLI x6,x5,1 gives the same result and length but is not the requested ADD.

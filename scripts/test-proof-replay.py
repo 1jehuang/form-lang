@@ -22,7 +22,7 @@ def words(data):
     return [w for w, in struct.iter_unpack('<Q', data)]
 
 
-def capture(work, path, siblings=(), *, proof_only=False, reservations=None):
+def capture(work, path, siblings=(), *, proof_only=False, reservations=None, unverified=False):
     files = [[list(os.fsencode(f.stem)), list(f.read_bytes())] for f in (path, *siblings)]
     # No host text parser or generated proof syntax is passed to Lean.
     resolved = native.resolve(path, path.read_bytes(), COMPILER, work)
@@ -57,6 +57,8 @@ def capture(work, path, siblings=(), *, proof_only=False, reservations=None):
         artifact = list(elf)
         out = work/f'{path.stem}.elf.out'
         args = [path, out]
+        if unverified:
+            args.append('--unverified')
     # Replay the common grammar on the exact cold core as well as the live
     # command. Independent RV64 runs determine the expected ELF, not either
     # candidate. Never accept a prior publication as a fresh one.
@@ -179,7 +181,7 @@ def check_denials(work):
              b'affine requires only RV64 register loads')]:
         bad.write_bytes(program + b'\ntheorem ok : A -> A by logic intro; exact 1\n'
                         b'theorem bad : ' + claim + b'\n')
-        p = subprocess.run([ROOT/'form', bad, out], env={'PATH': ''}, timeout=60,
+        p = subprocess.run([ROOT/'form', bad, out, '--unverified'], env={'PATH': ''}, timeout=60,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode != 1 or diagnostic not in p.stdout:
             raise AssertionError((claim, p.returncode, p.stdout))
@@ -209,7 +211,7 @@ def payload : ByteFold := @payload
     loop = work/'Loop.form'
     loop.write_bytes(b'registers x\nx = 0\nloop:\nx = x + 1\nif x < 4 goto loop\n')
     mixed = capture(work, path, [lib, common])
-    positive = [('mixed', mixed), ('labels', capture(work, loop))]
+    positive = [('mixed', mixed), ('labels', capture(work, loop, unverified=True))]
     for f in ('double', 'image'):
         positive.append((f, capture(work, ROOT/f'examples/{f}.form')))
     for f in ('Ledger', 'BoundLedger'):
@@ -229,8 +231,8 @@ def original : ByteFold := @source
 def patched : ByteFold := @payload
 ''')
     stale = {}
-    simd = capture(work, vector, reservations=stale)
-    positive.extend([('vector quotes', simd), ('mixed loop', capture(work, ROOT/'examples/simd.form'))])
+    simd = capture(work, vector, reservations=stale, unverified=True)
+    positive.extend([('vector quotes', simd), ('mixed loop', capture(work, ROOT/'examples/simd.form', unverified=True))])
     for name in ('elf', 'ISA', 'payload'):
         bad = deepcopy(simd)
         if name == 'elf':

@@ -15,15 +15,15 @@ else
 fi
 trap 'rm -rf "$O"' EXIT
 sha256sum -c bootstrap/native.sha256
-scripts/native-build.py --reference bootstrap/native.elf bootstrap/native.form "$O/native2.elf" bootstrap/native.elf
+scripts/native-build.py --unverified --reference bootstrap/native.elf bootstrap/native.form "$O/native2.elf" bootstrap/native.elf
 cmp bootstrap/native.elf "$O/native2.elf"
-scripts/native-build.py --reference bootstrap/native.elf bootstrap/native.form "$O/native3.elf" "$O/native2.elf"
+scripts/native-build.py --unverified --reference bootstrap/native.elf bootstrap/native.form "$O/native3.elf" "$O/native2.elf"
 cmp "$O/native2.elf" "$O/native3.elf"
-scripts/native-build.py --reference bootstrap/seed.elf bootstrap/pipeline.form "$O/pipeline.elf" "$O/native3.elf"
+scripts/native-build.py --unverified --reference bootstrap/seed.elf bootstrap/pipeline.form "$O/pipeline.elf" "$O/native3.elf"
 cmp bootstrap/seed.elf "$O/pipeline.elf"
 echo 'RV64 compiler: seed == native2 == native3'
 python3 scripts/check-form-bootstrap.py "$O/native3.elf"
-scripts/compile-image.sh bootstrap/pipeline.form "$O/compiler2.bin" "$O/native3.elf"
+scripts/native-build.py --unverified --kind form bootstrap/pipeline.form "$O/compiler2.bin" "$O/native3.elf"
 digest=$(cat bootstrap/compiler.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo 'invalid compiler digest' >&2; exit 1; }
 (cd "$O" && printf '%s  compiler2.bin\n' "$digest" | sha256sum --check)
@@ -33,7 +33,7 @@ python3 scripts/native-replay.py --replay "$O/compiler3.bin" bootstrap/stage1.fo
 digest=$(cat bootstrap/stage2.sha256)
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "invalid stage2 digest" >&2; exit 1; }
 (cd "$O" && printf '%s  stage2.bin\n' "$digest" | sha256sum --check)
-scripts/native-build.py --kind serialized bootstrap/stage1.form "$O/stage1.ser" "$O/native3.elf"
+scripts/native-build.py --unverified --kind serialized bootstrap/stage1.form "$O/stage1.ser" "$O/native3.elf"
 python3 scripts/native-replay.py --serialized "$O/stage2.bin" "$O/stage1.ser" "$O/stage3.bin" "$O/native3.elf"
 cmp "$O/stage2.bin" "$O/stage3.bin"
 if $reference; then
@@ -70,7 +70,7 @@ if $reference; then
   lake env lean --run scripts/NativeSeed.lean "$ref"
   cmp "$ref/native.txt" bootstrap/native.form
   cmp "$ref/native.elf" "$O/native3.elf"
-  scripts/compile-image.sh bootstrap/native.form "$O/native.bin" "$O/native3.elf"
+  scripts/native-build.py --unverified --kind form bootstrap/native.form "$O/native.bin" "$O/native3.elf"
   python3 scripts/bootstrap-rebuild.py --self-trace "$O/native.bin" bootstrap/native.form "$O/trace.elf"
   cmp "$O/trace.elf" "$O/native3.elf"
   python3 scripts/native-artifact.py --test

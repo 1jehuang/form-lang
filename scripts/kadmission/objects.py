@@ -1,11 +1,11 @@
-"""Build both admission slots per tenant against DIR/reference/*.o."""
+"""Build both admission slots per tenant against DIR/reference/*.bin and *.o."""
 import argparse
 from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from form_objects import checked_object, specialize
+from form_objects import checked_object, specialize, with_image_claim
 from kernel_artifacts import check_artifacts
 
 TENANTS = 65536
@@ -40,6 +40,8 @@ def build_slot(directory: Path, template: str, tenant: int, slot: int) -> dict[s
             before=before, after=(before + 1) % 3, epoch_step=int(op == 'finish'),
             expected_charge_reg=18 if op == 'reserve' else 1,
             new_charge_reg=18 if op == 'finish' else 1)
+        image = (directory / "reference" / f"{symbol}.bin").read_bytes()
+        source = with_image_claim(source, image)
         sources[symbol] = specialize(directory, symbol, source)
         checked_object(directory, symbol, sources[symbol], base='arg3', returns='16')
     return sources

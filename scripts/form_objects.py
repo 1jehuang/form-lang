@@ -1,6 +1,8 @@
 """Build one Form leaf, never a reference object, in a private build directory."""
 from pathlib import Path
+import struct
 import subprocess
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,12 +42,41 @@ def checked_object(directory: Path, symbol: str, source: Path, *, base: int | st
     return _checked(directory, f'{leaf}.o', source, 'object', *args)
 
 
+def with_image_claim(text: str, image: bytes) -> str:
+    """Bind a plain fixture to independent little-endian ISA rows, without imports."""
+    if not image or len(image) % 32:
+        raise ValueError('expected nonempty four-word ISA rows')
+    if any('@image' in line.partition('#')[0] for line in text.splitlines()):
+        raise ValueError('fixture already quotes @image')
+
+    def word(value: int) -> str:
+        term = 'z'
+        for bit in format(value, 'b') if value else '':
+            term = f'({"o" if bit == "1" else "e"} {term})'
+        return term
+
+    rows = ['  (row ' + ' '.join(map(word, row)) for row in struct.iter_unpack('<4Q', image)]
+    return text + """
+
+def fixtureFold : Type4 := forall (W : Type2) (I : Type3),
+  (W -> W) -> (W -> W) -> W -> (W -> W -> W -> W -> I -> I) -> I -> I
+def fixtureExpected : fixtureFold := fun (W : Type2) (I : Type3) (e o : W -> W) (z : W)
+  (row : W -> W -> W -> W -> I -> I) (nil : I) =>
+""" + '\n'.join(rows) + ' nil' + ')' * len(rows) + """
+theorem fixture_image (P : fixtureFold -> Prop) (h : P fixtureExpected) : P @image := h
+"""
+
+
 def checked_fixture(directory: Path, symbol: str, source: Path, *, base: int = 0) -> str:
     """Require the canonical ISA as well as the ELF for a standard fixture."""
     if not symbol.isascii() or not symbol.isidentifier():
         raise ValueError(f'invalid symbol: {symbol!r}')
-    _checked(directory, f'{symbol}.bin', source, 'ISA', '--kind', 'form')
-    return checked_object(directory, symbol, source, base=base)
+    image = (directory / 'reference' / f'{symbol}.bin').read_bytes()
+    text = with_image_claim(source.read_text(encoding='ascii'), image)
+    with TemporaryDirectory(dir=directory) as tmp:
+        linked = specialize(Path(tmp), symbol, text)
+        _checked(directory, f'{symbol}.bin', linked, 'ISA', '--kind', 'form')
+        return checked_object(directory, symbol, linked, base=base)
 
 
 def specialize(directory: Path, symbol: str, text: str) -> Path:

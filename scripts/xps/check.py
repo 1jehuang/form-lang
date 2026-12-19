@@ -111,8 +111,10 @@ def build(d):
     run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
         ROOT / 'FormLang/XpsPage.form', 'page.o')
     require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
+    # These two firmware adapters have no v2 flow models. The linked
+    # page object above and the independent byte checks stay mandatory.
     for stem in ('Probe', 'Map'):
-        run(d, FORM, '--assembly', '--architecture', FIRMWARE, HERE / (stem + '.form'), stem + '.s')
+        run(d, FORM, '--assembly', '--unverified', '--architecture', FIRMWARE, HERE / (stem + '.form'), stem + '.s')
         for target, extension in [('x86_64-pc-win32', '.obj'), ('x86_64-linux-gnu', '.o')]:
             run(d, 'clang', '-target', target, '-c', stem + '.s', '-o', stem + extension)
     run(d, 'objcopy', '-O', 'pe-x86-64', '-j', '.text', 'page.o', 'Page.obj')
@@ -182,7 +184,7 @@ def check_jump(code, start, target):
 def link_relay(d, text):
     # Same Map.o and page.o. Probe.o stays in the link to preserve all
     # displacements. Only the scan is called here, never the EFI entry.
-    run(d, FORM, '--assembly', '--architecture', EVENT, HERE / 'Handoff.form', 'Handoff.s')
+    run(d, FORM, '--assembly', '--unverified', '--architecture', EVENT, HERE / 'Handoff.form', 'Handoff.s')
     run(d, 'as', '--64', '-o', 'Handoff.o', 'Handoff.s')
     run(d, 'ld', '-z', 'noexecstack', '-T', HERE / 'twin.ld', 'Probe.o', 'Map.o', 'page.o',
         'Handoff.o', '-o', 'relay')

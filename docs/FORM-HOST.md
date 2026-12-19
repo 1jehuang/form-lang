@@ -9,12 +9,10 @@ tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
 
 ```text
-Form 0.3.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+Form 0.4.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-This checkout adds the runtime-base ABI. The previous release remains at
-annotated tag `v0.2.0`. Neither version certifies a kernel, host build or
-real hardware. Pin the compiler independently.
+This local build additionally supports an explicit runtime base. It is not the tagged binary. The version does not certify a kernel, host build or real hardware. Pin the compiler independently.
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
 compatible fixes. Never replace released bytes.
@@ -22,7 +20,7 @@ compatible fixes. Never replace released bytes.
 From a trusted, clean checkout of the reviewed commit, run
 `scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
 parent for the destination. Only after two archives match does it retain
-`form-0.3.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`form-0.4.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
 `sha256sum -c SHA256SUMS` checks integrity, not authenticity.
 
 ## Choose an output
@@ -32,10 +30,15 @@ parent for the destination. Only after two archives match does it retain
 | `./form --check examples/image.form` | Check declarations without writing a file. Fails on an empty proof job list. |
 | `./form examples/double.form double.elf` | Bare-metal RV64 ELF, not a Linux program. Same as `--kind elf`. |
 | `./form --kind form examples/double.form double.bin` | Four little-endian u64 fields per Form instruction. |
-| `./form --kind serialized bootstrap/stage1.form stage1.ser` | Serialized Sys statement. |
+| `./form --kind serialized examples/double.form double.ser` | Serialized Sys statement. |
 | `./form --assembly scripts/kernel/Pages.form Pages.s` | Emit x86-64 SysV assembly after checking the module and its architecture (full checkout). |
 | `./form --proof-frame scripts/kernel/Pages.form Pages.bin` | Export the checked term actions for independent replay, not an executable (full checkout). |
 | `./form --rebuild form.next --reference form` | Rebuild the Linux host and require byte equality before replacing `form.next`. |
+
+All ordinary modes require [proof linkage](FORM-LANGUAGE.md#programs-and-proofs)
+for executable input: a strict v2 system, an affine result check or a
+whole-ISA image theorem. Declaration libraries need no such link. This is
+not a general guarantee about emitted code or external assemblers.
 
 [Architecture checks](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
 run automatically on `system implements Model` for `--check`, `--proof-frame`
@@ -47,8 +50,16 @@ now stops the build. The [kernel builder](RESIDENT.md#what-the-builder-requires)
 requires this on every assembly input. The [kit example](FORM-KIT.md#require-an-architecture-check)
 shows how a changed load fails even when both hashes are updated.
 
-For existing partial projects, `architecture 1` and unprefixed pins are
-still supported. Version 2 requires both effect bounds plus a `flow` or
+For development, append `--unverified` to waive only missing linkage for
+that invocation. Plain systems and `architecture 1` require it. For v1 use
+an unprefixed digest if pinning. The option cannot accompany a `2:` pin,
+weaken v2, bypass supplied proofs or remove the declaration requirement
+for `--check`. It is unavailable for `--build`, `--port`, `--rebuild`,
+`--bare-request` and control modes. Bare requests only transport input,
+and bare execution has no opt-out. Internal trusted modules in `--rebuild`
+are an exception to ordinary admission.
+
+Version 2 requires both effect bounds plus a `flow` or
 `result` model for every regular procedure. Put raw interfaces in separate
 modules with explicit `trust` declarations and required laws.
 

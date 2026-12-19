@@ -84,7 +84,7 @@ def compile_snapshot(data, compiler, kind, *, need_image=False, relocations=None
         return result, image, elf[PAYLOAD_START:]
 
 
-def stage(executable, payload, output, limit, *, large=False, start=TXT):
+def stage(executable, payload, output, limit, *, large=False, start=TXT, image_claim=None):
     """Run a native stage. Clear and read back all status words before boot."""
     with tempfile.TemporaryDirectory(dir=executable.parent, prefix='stage.') as work:
         tmp = Path(work)
@@ -92,15 +92,19 @@ def stage(executable, payload, output, limit, *, large=False, start=TXT):
         header = struct.pack('<Q', MAX_ACTIONS if large else MAX_TEXT) + bytes(24)
         # Large snapshots for imports and module must not overlap the
         # output or scratch arenas. Keep the status words at TXT-3..TXT-1.
-        spans = [(base-8, header), (address(start), payload)]
+        if image_claim is not None:
+            header = bytes(8) + header
+        spans = [(address(TXT) - len(header), header), (address(start), payload)]
         if start == TXT:
-            spans = [(base-8, header + payload)]
+            spans = [(address(TXT) - len(header), header + payload)]
         loaders = []
         for i, (addr, data) in enumerate(spans):
             snapshot = tmp/f'source{i}'
             snapshot.write_bytes(data)
             loaders += ['-device', f'loader,file={snapshot},addr={addr},force-raw=on']
         with halted(executable, tmp, loaders, expected_spans=spans) as dump:
+            if image_claim is not None:
+                image_claim.extend(dump(address(TXT-5), 8, 'image_claim'))
             index, code, words = struct.unpack('<3Q', dump(base, 24, 'status'))
             if words > limit:
                 raise ValueError(f'invalid {executable.stem} output length')
@@ -256,7 +260,8 @@ def module_snapshot(source, data, compiler, root):
     return program, jobs, normalized
 
 
-def parse_terms(text, compiler, root, names, image=b'', *, large=False, program=b'', payload=b''):
+def parse_terms(text, compiler, root, names, image=b'', *, large=False, program=b'', payload=b'',
+                image_claim=None):
     budget = MAX_CLOSURE if large else MAX_TEXT
     if not 0 < len(text) <= budget or 0 in text:
         raise ValueError('invalid proof source length')
@@ -269,7 +274,8 @@ def parse_terms(text, compiler, root, names, image=b'', *, large=False, program=
     request = (widen(text) + struct.pack('<Q', len(image)//8) + image
                + struct.pack('<Q', len(program)) + widen(program)[:-8]
                + struct.pack('<Q', len(payload)//4) + cells)
-    index, code, frame = stage(parser, request, SERIAL, 2*(MAX_ACTIONS if large else MAX_TEXT)+1, large=large)
+    index, code, frame = stage(parser, request, SERIAL, 2*(MAX_ACTIONS if large else MAX_TEXT)+1,
+                               large=large, image_claim=image_claim)
     if not frame:
         reason = {2: 'unknown term name', 3: 'duplicate declaration', 4: 'term too deep'}
         where = names[index-1] if 1 <= index <= len(names) else 'module'
@@ -320,9 +326,12 @@ def parse_logic(text, compiler, root):
 
 
 def verify(image, jobs, compiler, root, *, program=b'', payload=b''):
+    linked = False
     for rule, names, text in jobs:
         if rule == 'term':
-            frame = parse_terms(text, compiler, root, names, image, large=True, program=program, payload=payload)
+            claim = bytearray()
+            frame = parse_terms(text, compiler, root, names, image, large=True, program=program,
+                                payload=payload, image_claim=claim)
         elif rule == 'affine':
             frame = parse_affine(text, image, compiler, root)
         elif rule == 'logic':
@@ -339,11 +348,18 @@ def verify(image, jobs, compiler, root, *, program=b'', payload=b''):
             raise ValueError(f'theorem {names[0]} failed')
         if rule == 'term' and index != len(names):
             raise ValueError('invalid checked term declaration count')
+        # Only a checked frame can discharge linkage. The syntax marker was
+        # captured at the same parser halt, before the checker ran.
+        if rule == 'term' and image and claim == struct.pack('<Q', 1):
+            linked = True
+        if rule == 'affine' and image and frame[16:24] == image[-24:-16]:
+            linked = True
         for name in names:
             print(f'checked {name} by {rule}')
+    return linked
 
 
-def build(source, output, compiler, kind, reference=None, check=False):
+def build(source, output, compiler, kind, reference=None, check=False, unverified=False):
     if check and (output or reference or source.suffix != '.form' or kind != 'elf'):
         raise ValueError('--check expects a .form source without output, reference or kind')
     if not check and output is None:
@@ -367,7 +383,9 @@ def build(source, output, compiler, kind, reference=None, check=False):
             result, image, payload = compile_simd(data, compiler, kind, root)
         elif data:
             result, image, payload = compile_snapshot(data, compiler, kind, need_image=bool(jobs))
-        verify(image, jobs, compiler, root, program=program, payload=payload)
+        linked = verify(image, jobs, compiler, root, program=program, payload=payload)
+        if data and not linked and not unverified:
+            raise ValueError('executable requires a linked proof or --unverified')
     if check:
         return
     publish_bytes(result, output, reference.read_bytes() if reference is not None else None)
@@ -375,7 +393,8 @@ def build(source, output, compiler, kind, reference=None, check=False):
 
 
 if __name__ == '__main__':
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument('--unverified', action='store_true', help='allow missing proof linkage only')
     cli.add_argument('source', type=Path)
     cli.add_argument('output', type=Path, nargs='?')
     cli.add_argument('--check', action='store_true', help='check .form theorems without publishing code')

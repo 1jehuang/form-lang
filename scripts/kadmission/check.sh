@@ -36,15 +36,15 @@ for expected in "$out"/reference/*.o; do
 done
 
 # Run the same producer with a private template assigning tenant 0's slot
-# to tenant 1. Require a reference mismatch, not a syntax error or fallback.
+# to tenant 1. Require the image proof to fail, not a syntax error or fallback.
 wrong=$out/wrong-owner
 mkdir "$wrong"
 ln -s ../reference "$wrong/reference"
 cp scripts/kadmission/objects.py "$wrong/"
 sed 's/{owner}/68/' scripts/kadmission/transition.form.in >"$wrong/transition.form.in"
-reject 'artifact differs from bootstrap reference' env PYTHONPATH=scripts \
+reject 'declaration fixture_image failed type checking' env PYTHONPATH=scripts \
   python3 -B "$wrong/objects.py" "$wrong" 0
-[[ ! -e $wrong/kadmission_0_0_reserve.o ]]
+! compgen -G "$wrong/*.o" >/dev/null || exit 1
 echo 'KAdmission Form objects matched full references, wrong owner rejected'
 
 cc -nostdlib -shared -Wl,-z,noexecstack,-z,defs -o "$out/test.so" "$out"/kadmission_*.o
