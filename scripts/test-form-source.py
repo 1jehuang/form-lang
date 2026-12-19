@@ -218,6 +218,10 @@ def architecture_cases(tmp):
         args = [ROOT/'form', mode]
         if pin is not None:
             args.extend(['--architecture', pin])
+        # Partial profiles test individual obligations, not complete linkage.
+        if (profile.startswith('architecture 1\n') and mode != '--port'
+                and not (pin or '').startswith('2:')):
+            args.append('--unverified')
         args.append(source)
         if mode != '--check':
             args.append(out)
@@ -349,8 +353,11 @@ def main(tmp):
     def run(text, error=None, kind='elf'):
         source.write_text(text)
         output.write_bytes(b'prior')
-        result = subprocess.run([ROOT/'form', source,
-                                 output, '--kind', kind], capture_output=True, text=True, timeout=45)
+        args = [ROOT/'form', source, output, '--kind', kind]
+        # Erasure comparisons also compile the bare instruction stream.
+        if 'by affine' not in text:
+            args.append('--unverified')
+        result = subprocess.run(args, capture_output=True, text=True, timeout=45)
         if error:
             assert result.returncode == 1 and error in result.stderr, result
             assert output.read_bytes() == b'prior'
@@ -378,10 +385,12 @@ def main(tmp):
     run(sample.replace('preserved', 'double'), 'duplicate theorem')
     run(sample + 'F', 'expected Sys program')
 
-    def check(text, error=None, *, imported=0):
+    def check(text, error=None, *, imported=0, unverified=False):
         source.write_text(text)
-        result = subprocess.run([ROOT/'form', '--check', source],
-                                capture_output=True, text=True, timeout=45)
+        args = [ROOT/'form', '--check', source]
+        if unverified:
+            args.append('--unverified')
+        result = subprocess.run(args, capture_output=True, text=True, timeout=45)
         if error:
             assert result.returncode == 1 and error in result.stderr, result
         else:
@@ -626,7 +635,7 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
     check('import Remote\nF', 'only explicit term')
     (tmp/'Remote.form').write_text(body + '# @image is inert here\n')
     check('import Remote\nF\ndef keep : ImageFold := (fun (image : ImageFold) => @image) @image',
-          imported=1)
+          imported=1, unverified=True)
     full = 2**64 - 1
     assert run(f'L 0 {full}\n' + image, kind='form') == struct.pack('<4Q', 0, 0, full, 0)
     print('PASS: reflected ISA words, stale/absent images, imported scope and erasure')
@@ -636,7 +645,7 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
     tiny = 'L 0 7\n'
     for atom in ('@source', '@payload'):
         quote = byte_fold + f'def quoted : ByteFold := {atom}\n'
-        check(tiny + quote)
+        check(tiny + quote, unverified=True)
         check(quote, 'invalid term syntax')
         check('A 0\n' + quote, 'invalid term syntax')
         check(tiny + quote.replace(atom, atom + 'X'), 'invalid term syntax')
@@ -651,8 +660,11 @@ theorem next (P : Prop) (p : P) : Grow (Growable P) := Grow_more P (Grow_start P
         output = tmp/('out.form' if args[0] == '--port' else 'out')
         path.write_text(text)
         output.write_bytes(b'prior')
-        result = subprocess.run([ROOT/'form', *args, path, output],
-                                capture_output=True, text=True, timeout=45)
+        command = [ROOT/'form', *args, path, output]
+        if args[0] in ('--assembly', '--object') or (
+                args[0] == '--proof-frame' and 'system' in text.splitlines()):
+            command.append('--unverified')
+        result = subprocess.run(command, capture_output=True, text=True, timeout=45)
         data = output.read_bytes()
         if error:
             assert result.returncode == 1 and error in result.stderr, (text, result)
@@ -1097,7 +1109,7 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
     assert b'fk_2_diff:' in assembly and b'cmovbq' in assembly, assembly
     reference = tmp/'expected.s'
     reference.write_bytes(assembly)
-    check(system + translated)
+    check(system + translated, unverified=True)
     assert native(system + translated, '--proof-frame') == frame
     native(system.replace('return z', 'return bad') + translated, '--proof-frame',
            error='invalid statement')
