@@ -83,7 +83,7 @@ class LinkedBytes(unittest.TestCase):
             ('WholeUnion', 'WholeUnion', 'k noS noT', 'k noS noS', 'mwJoin'),
             ('WholeFind', 'WholeFind', 'b fin (addr a)', 'b fin (addr b)', 'mwLayout'),
             ('WholeLoad', 'WholeLoad', '=> h r b', '=> h r l', 'mwSeparate'),
-            ('WholeCover', 'WholeCover', 'prefix fin pc head', 'prefix fin pc tail', 'mwCover'),
+            ('WholeCover', 'WholeCover', 'win left grow front', 'win left grow body', 'mwCover'),
             ('WholePrefix', 'WholePrefix', 'cTapeSetup (mwAtLeaf a b)', 'cTapeSetup (mwAtLeaf b a)', 'mwAtSetup'),
             ('WholeRestrict', 'WholeRestrict', 'whole bp sp ax', 'whole sp bp ax', 'mwRestrict'),
             ('WholePhoto', 'WholePhoto', 'nContrast s (gPrint batch)', 'nContrast s s', 'mwPhoto'),
@@ -289,6 +289,20 @@ class LinkedBytes(unittest.TestCase):
             ('LoadZeros', 'LoadZeros', '=> every q lo hi', '=> every a lo hi', 'ldExtent'),
         ])
 
+
+    def test_read_only(self):
+        self.check_mutations([
+            ('LockGrow', 'LockGrow', 'u LFalse nb nh', 'u LFalse nb nb', 'roDecide'),
+            ('LockBlock', 'LockBlock', 'height := xEnd W inc p t', 'height := p', 'roBlock'),
+            ('LockUnion', 'LockUnion', 'h (ldMax W lt b) sb', 'h (ldMax W lt a) sb', 'roTaller'),
+            ('LockWindow', 'LockWindow', 'rxSeries h hdr he', 'rxSeries h data he', 'roWindow'),
+            ('LockCeiling', 'LockCeiling', 'dg q (cd q (bc q h))', 'dg q (bc q h)', 'roCeiling'),
+            ('LockFind', 'LockFind', 'data fd (lit ro)', 'data fd (lit h)', 'roFind'),
+            ('LockFix', 'LockFix', 'agree q covered P start', 'agree r covered P start', 'roFixed'),
+            ('LockTrack', 'LockTrack', 'last t out live visible m', 'last out t live visible m', 'roTrack'),
+            ('LoadStart', 'LoadStart', 'start locked grow lift', 'start win grow lift', 'ldStart'),
+            ('LockProof', 'LockProof', 'send re ceiling', 'send stop ceiling', 'roProof'),
+        ])
 
     def test_generated_inventory(self):
         self.check_mutations([

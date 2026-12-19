@@ -49,7 +49,7 @@ function loads(args,    data,params,gaps,f) {
     close(ldIndex)
     data="ldHead ldHeader ldHE ldRO ldConstants ldRE ldRW ldSeed ldZ ldEnd"
     params=data " endPC"
-    gaps=loadGap(elfEnd,textLo) " " loadGap(textHi,elfRO) " " loadGap(elfLimit,elfRW) " " loadGap(elfZero,elfStop)
+    gaps=loadGap(elfEnd,textLo) " " loadGap(textHi,elfRO) " " loadGap(elfLimit,elfRW) " " loadGap(elfZero,elfStop) " " loadGap(elfLimit,elfNum("122000"))
     print "theorem prepared : LDData " params " := ldData " params \
         " ldHeaderCopied ldConstantsCopied ldSeedCopied " gaps > ldFile
     # Pass the exact three non-executable tapes to a universally checked

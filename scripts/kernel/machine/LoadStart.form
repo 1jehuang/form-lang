@@ -1,9 +1,12 @@
 import LoadProfile
+import LockFix
+import ByteCompared
 
 theorem ldStart : LDStart :=
   fun (h hdr ro data rw seed z endMem text stop prefix : XTape) (sites : NLayout)
       (banks : forall (W M : Type1), NDeck W M -> Prop) (more : BMEnd)
-      (loaded : LDInitial h hdr ro data rw seed z endMem text) (cpu : SAProfile text stop sites banks more prefix) =>
+      (loaded : LDInitial h hdr ro data rw seed z endMem text)
+      (reserved : ROPlan h hdr ro data text stop) (cpu : SAProfile text stop sites banks more prefix) =>
   fun (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte)
     (lit : XTape -> W) (alu : XByte -> W -> W -> W)
     (wide : XByte -> W -> W -> W -> W) (lt : BMEq W)
@@ -51,8 +54,32 @@ theorem ldStart : LDStart :=
     let all := ldContents W order inc lit h hdr ro data rw seed z endMem text;
     let report := RXReport W e inc text stop prefix sites stored reg io image;
     let result := more W M e byte inc win image port param s env deck;
-    fun (Z : Prop) (send : LDWrite W all old (byte image) -> report -> result -> Z) =>
-      cpu W eq inc cut lit alu wide lt fault ip rip narrow mode sys cr lo hi msr out stored reg io
-        word land block table deck test ord codec next add leafMap pageMap gateMap zero step plus order
-        never trans strict cast back band lower first second bound bp sp ax di si dx cx r8 r9 cf zf Z
-        (send (loaded W M e inc eq lt order test decide never trans zero step plus band strict old))
+    let view := roView W inc lit h hdr ro data text;
+    let locked := roAdd W win (MWAt W view);
+    let guarded := more W M e byte inc locked image port param s env deck;
+    let fixed := ROFix W (byte image) locked view;
+    let placement := loaded W M e inc eq lt order test decide never trans zero step plus band strict old;
+    # Both executions start with the same registers and loaded RAM. Keep
+    # the code-only theorem available: the stronger policy may refuse a
+    # write admitted by the first, but never changes a byte on its own.
+    let run := cpu W eq inc cut lit alu wide lt fault ip rip narrow mode sys cr lo hi msr out stored reg io
+      word land block table deck;
+    let top := ROTop W order (lit stop) win;
+    let start := fun (mask : W -> Prop) (grow : ROExt W win mask) (lift : LWindow W win -> LWindow W mask)
+        (limit : XTape) (raise : SABefore stop saFloor -> SABefore limit saFloor)
+        (higher : top -> ROTop W order (lit limit) mask) =>
+      run mask grow lift test ord codec next add leafMap pageMap gateMap zero step plus order limit raise higher
+        never trans strict cast back band lower first second bound bp sp ax di si dx cx r8 r9 cf zf;
+    fun (Z : Prop) (send : LDWrite W all old (byte image) -> report -> result -> fixed ->
+        ROTrack W M byte locked image view -> guarded -> Z) =>
+      start win (fun (p : W) (w : win p) => w) (fun (d : LWindow W win) => d)
+        stop (fun (safe : SABefore stop saFloor) => safe) (fun (t : top) => t) Z
+        (fun (copy : report) (done : result) =>
+          reserved W M e inc order (bmDecide W eq test) never trans zero step plus band strict win Z
+            (fun (limit : XTape) (ceiling : SABefore limit saFloor) (grow : ROExt W win locked)
+                (lift : LWindow W win -> LWindow W locked)
+                (higher : top -> ROTop W order (lit limit) locked) =>
+              start locked grow lift limit (fun (prior : SABefore stop saFloor) => ceiling) higher Z
+                (fun (again : report) =>
+                  let stable := roFixed W inc lit order h hdr ro data rw seed z endMem text win old (byte image) placement;
+                  send placement copy done stable (roTrack W M byte locked image view stable))))

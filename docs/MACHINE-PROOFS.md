@@ -59,6 +59,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/SpanService.form
 ./form --check scripts/kernel/machine/SpanLink.form
 ./form --check scripts/kernel/machine/SpanRelease.form
+./form --check scripts/kernel/machine/LockProof.form
 ./form --check scripts/kernel/machine/LoadLink.form
 ./form --check scripts/kernel/machine/LoadRelease.form
 ./form --check scripts/kernel/machine/TrapMasks.form
@@ -481,13 +482,13 @@ returns the valid boot proof fails the required consumer judgment.
 
 The [initial contract](../scripts/kernel/machine/WholePlan.form) uses the
 same ISA, startup layout, RAM and device premises as the cold boot proof.
-It no longer takes a run to the CALL or a protected address set. It asks
-for the actual initial byte at every occurrence in the 511-byte reset
+It takes no run to the CALL. The minimum protected set is computed, and
+the proof allows any decidable extension. It asks for the actual initial byte at every occurrence in the 511-byte reset
 prefix (including the CALL), native instruction tapes and generated rows.
 [WholeCover](../scripts/kernel/machine/WholeCover.form) decides membership
 of their union from address equality and the proved finite layouts, and
 projects this observation into both decoders. The protection hypotheses
-on data writes now refer to that computed union. This does not require
+on data writes refer to the chosen policy. This does not require
 writable gaps in the ELF to be immutable.
 
 For every initial register file meeting the contract, the proof starts
@@ -620,6 +621,36 @@ addresses, types and proof receipts. This reconciliation and parsing the
 program headers remain trusted. Checks reject changed data in each range,
 an off-by-one BSS end, a broken chain of intermediate maps, a nonzero fill
 and a release for another executable extent.
+
+### Read-only bytes throughout execution
+
+[LoadStart](../scripts/kernel/machine/LoadStart.form) specializes the **same**
+loaded machine twice. One result retains the original instruction window.
+The other protects its union with the complete header, executable and
+read-only payload. Neither the initialized writable area nor BSS is added
+to that union. Overlaps are harmless, and gaps between loads are not
+mistaken for file-backed bytes.
+
+* [LockProof](../scripts/kernel/machine/LockProof.form) derives a membership
+  decision from the same three finite copy chains. It combines their bounds
+  with the literal end of the read-only data, checked below `0x122000`. This
+  is why the original boot and early stack write guards still hold. The
+  execution consumer takes both results from the **same** file evidence;
+  the caller supplies neither an enlarged permission map nor another CPU.
+* [LockFix](../scripts/kernel/machine/LockFix.form) relates every protected
+  occurrence to the octet in the file, not just to a previous RAM value.
+  [LockTrack](../scripts/kernel/machine/LockTrack.form) carries this fact
+  through `DReaches`. For any reachable endpoint reported under the stronger
+  policy, the memory in its live state agrees at **every** such occurrence.
+  The transfer uses visibility of the last step and does not require all
+  registers in the logical and physical states to be identical.
+
+These are two guarantees for guarded runs, not two independent images or
+a claim that both policies admit the same writes. A write to a protected
+byte may be the first refusal. This is not proof that hardware paging has
+made the ranges read-only or that an external device cannot modify RAM.
+The negative controls substitute the wrong region, drop protection,
+reverse the live-state transfer and run with the wrong window.
 
 ### Resuming the running kernel
 

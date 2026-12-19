@@ -302,7 +302,7 @@ if (( kernel )); then
   # Installed reset-to-CPU consumer. A similarly named weaker result is
   # not enough. Match the producer below at the same Positioned indices.
   bound_law Begun "CLaunched ${startup[*]} -> MWLinked ${startup[*]}" installedRun \
-      mwFirst mwJoin mwLayout mwSeparate mwCover mwRestrict mwSole mwAtSetup mwActual mwAperture \
+      mwFirst mwJoin mwLayout mwSeparate roLift mwCover mwRestrict mwSole mwAtSetup mwActual mwAperture \
       mwPhoto mwThen mwVerified "${startup[@]}" &
   pids+=("$!")
   # Fail early on a changed entrypoint or message, alongside the first
@@ -398,8 +398,10 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
-    bound_law LoadLink LDLink ldLink ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
-      ldMerge ldTape ldPiece ldNext ldInsert ldPre ldInitial ldStart ldUpgrade &&
+    bound_law LockProof ROProof roProof ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
+      ldMerge ldTape ldPiece ldNext ldInsert ldPre ldInitial roDecide roAddLeft roFind roWindow \
+      roBlock roUnion roTaller roCeiling &&
+    bound_law LoadLink '(ROProof -> LDLink)' ldLink ldStart ldUpgrade roFixed roTrack &&
     bound_law SpanGuards SAGuards saGuards saOrigins saTables saBudget saHead saTail saSaved saInner \
       saFixed saFields saPermit saMove saStride saSolve saInside saLeaf saPage saGate &&
     bound_law ByteReal BMTranslate bmTranslate bmDispatch bmInstall bmSpecialize bmPorts \

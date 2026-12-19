@@ -69,6 +69,7 @@ function verifyLoad(    f,data,args,params,total) {
     rxLine(f,"theorem installedFile (ldHeader ldConstants ldSeed : XTape) : LDData " params \
         " -> SABundle " args " -> LDLink -> LDBundle " data " " args,1)
     rxDone(f,"installedFile")
+    rxChecked(root "/BindLockProof.form","boundLockProof")
     rxChecked(root "/BindLoadLink.form","boundLoadLink")
     total=elfEnd-elfHead+textHi-textLo+elfLimit-elfRO+elfZero-elfRW
     print "Form: checked 4 PT_LOAD ranges, " total " file bytes, " elfStop-elfZero " zero bytes"
