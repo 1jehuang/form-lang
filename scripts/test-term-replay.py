@@ -281,6 +281,12 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.Lower',
               'FormLang.Sys.KServiceAckWire',
               'FormLang.Sys.KServiceMailboxCancel',
+              # Literal match equations, dependent induction branches, the
+              # zero-byte word case and a large arithmetic telescope.
+              'FormLang.Sys.KReadyProgressBatch',
+              'FormLang.Sys.KServiceMailboxBounds',
+              'FormLang.Sys.KServiceWordImage',
+              'FormLang.Sys.KServiceABI',
               # Require every theorem, including the loop, frame and exact-cost
               # witnesses for these kernel leaves and both boot plan families.
               'FormLang.Sys.KScrub',
@@ -598,6 +604,42 @@ def compact_control(work):
             raise AssertionError('published malformed shared proof')
 
 
+def short_dependency_control(work):
+    # Every leaf has type P. A swapped local can still typecheck, so check
+    # every postfix operand independently, including the 1024th dependency.
+    deps = [b'dep P s 0\n', *(f'dep H{i} c 0\n'.encode() for i in range(1, 1023)),
+            b'dep Pair p c 0 p c 0 c 0\n']
+    expected = []
+
+    def tree(i, size):
+        if size == 1:
+            dep = 1 + (i + 37 * (i // 1022)) % 1022
+            expected.append((1, 1024-dep))
+            return f'c {dep} '.encode()
+        expected.append((1, 1))
+        left = tree(i, size//2)
+        expected.append((6, 0))
+        right = tree(i+size//2, size-size//2)
+        expected.append((6, 0))
+        return b'a a c 1023 ' + left + right
+
+    raw = (b'PF1\ntheorem T sample 1024\n' + b''.join(deps) + b'target c 0\nproof '
+           + tree(0, 9500) + b'end\n')
+    data, = packets(work, raw)
+    ids = re.findall(rb'(?m)^# ([A-Z][A-Z0-9a-d]) ', data)
+    if len(ids) != 1024 or len(set(ids)) != 1024:
+        raise AssertionError('expected 1024 distinct short dependency names')
+    source = work/'ShortDependencies.form'
+    source.write_bytes(data)
+    frame = emitted(source, source.with_suffix('.bin'))[0]
+    expected.extend([(5, 0)] * 1024 + [(8, 0)])
+    if list(struct.iter_unpack('<2Q', frame[-16*len(expected):])) != expected:
+        raise AssertionError('short spelling changed a proof operand')
+    for bad in (raw.replace(b'dep H', b'dep ' + b'X'*64 + b'H'), raw + b'garbage'):
+        if packets(work, bad) is not None:
+            raise AssertionError('published an oversized or malformed short packet')
+
+
 def clock_minor_control(work):
     raw = (work/'FormLang.Architecture.ServiceResidentAbortBudget'/'packet').read_bytes()
     header, proof = raw.split(b'\nproof ', 1)
@@ -638,6 +680,23 @@ def reject_edit(src, source, data, theorem):
             return
         raise
     raise AssertionError(f'accepted {source.name}')
+
+
+def literal_match_control(work):
+    # In the zero case, select the branch for one instead. Do not change the
+    # motive, statement, or either branch's declared result type.
+    directory = work/'FormLang.Sys.KReadyProgressBatch'
+    marker = b'.Progress.seed.match_1.eq_1\n'
+    src, = [p for p in directory.glob('Part*.form') if marker in p.read_bytes()]
+    data = src.read_bytes()
+    # The dependency comments also start with '# ', so delimit by theorem.
+    row = data.split(marker, 1)[1].split(b'\ntheorem ', 1)[1].split(b'\n', 1)[0]
+    header, proof = row.split(b':= (fun')
+    changed, count = re.subn(rb'\(x1 (d\d+)\)', rb'(x2 \1)', proof)
+    if count != 1:
+        raise AssertionError('expected one selected zero branch')
+    reject_edit(src, work/'WrongLiteral.form', data.replace(row, header+b':= (fun'+changed, 1),
+                header.split()[0])
 
 
 def image_fetch_control(work):
@@ -740,6 +799,8 @@ def migration_controls(work, env):
     offset_control(work)
     clock_minor_control(work)
     compact_control(work)
+    short_dependency_control(work)
+    literal_match_control(work)
     shared_address_control(work)
     shared_premise_control(work)
     image_fetch_control(work)

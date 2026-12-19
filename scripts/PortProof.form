@@ -4,7 +4,8 @@ space cursor 8
 space finalBytes 16777216
 space ceiling 8
 space total 8
-# 0 normal, 1 tentative local sharing, 2 overflow, 3 telescope retry.
+# 0 normal, 1 local sharing, 3 telescope sharing, 5 short dependencies.
+# 2 and 4 latch overflow of the preceding tentative spelling.
 space sharing 8
 space input 8388609
 space symbols 4194304
@@ -88,13 +89,16 @@ n = n + 1
 store64 a n
 return 0
 full:
-# Only the first share pass can defer failure. Latch overflow without
-# writing past the ceiling. The entire attempt must then be discarded.
+# Latch tentative overflow without writing past the ceiling. The entire
+# spelling must then be discarded, including its dependency comments.
 p = addr sharing
 n = load64 p
-if n == 1 goto overflow
-if n != 2 goto bad
-overflow:
+if n == 0 goto bad
+if n <= 2 goto localFull
+if n > 4 goto bad
+store64 p 4
+return 0
+localFull:
 store64 p 2
 return 0
 bad:
@@ -217,6 +221,37 @@ call putByte r
 return 0
 append:
 call appendByte r
+return 0
+end
+
+# Short spelling covers all 1024 slots: A..Z followed by A..Z, 0..9 or
+# a..d. It is disjoint from single-letter compact locals, xN, rN and M_.
+# In particular no name ends in l or n, which compact treats as the end
+# of forall or fun. Use the same spelling for binder, comment and uses.
+proc dependency n
+local mode q r
+mode = addr sharing
+mode = load64 mode
+if mode == 5 goto short
+call putByte 100
+call decimal n 0
+return 0
+short:
+q = n / 40
+q = q + 65
+call putByte q
+r = n % 40
+if r < 26 goto capital
+if r < 36 goto digit
+r = r + 61
+goto emit
+capital:
+r = r + 65
+goto emit
+digit:
+r = r + 22
+emit:
+call putByte r
 return 0
 end
 
@@ -405,7 +440,7 @@ if op != 112 goto emitBinder
 if fence != 256 goto emitBinder
 p = addr sharing
 n = load64 p
-if n != 3 goto emitBinder
+if n < 3 goto emitBinder
 p = addr cursor
 n = load64 p
 c = call token
@@ -507,7 +542,8 @@ if n < fence goto done
 return n
 external:
 n = call number deps
-call putByte 100
+call dependency n
+return 256
 digits:
 call decimal n 0
 return 256
@@ -523,9 +559,9 @@ string targetWord "target"
 string proofWord "proof"
 string endWord "end"
 string title "theorem M_"
-string param " (d"
+string param " ("
 string assignText " := "
-string depText " d"
+string depText " "
 
 proc cell p
 local base
@@ -884,7 +920,7 @@ a = addr used
 p = load64 a
 s = addr output
 p = p + s
-call decimal i 0
+call dependency i
 len = load64 a
 len = len + s
 copyId:
@@ -937,10 +973,18 @@ store64 mode 1
 renderShared:
 call share p limit
 c = load64 mode
-if c != 2 goto done
+if c == 2 goto telescope
+if c != 4 goto done
+# Only retry a term that exceeds the source limit even without comments.
+# Provenance padding alone must not buy a different representation.
+if len <= 131072 goto bad
+store64 mode 5
+goto retry
+telescope:
+store64 mode 3
+retry:
 # compact and share leave the title intact. Rebuild the spans and all
 # provenance comments from the same tokens under the same ceiling.
-store64 mode 3
 a = addr cursor
 store64 a checkpoint
 a = addr total
@@ -952,6 +996,9 @@ done:
 return 0
 copy:
 call copyBytes p limit
+return 0
+bad:
+call fail
 return 0
 end
 string bundleFlag "--bundle"

@@ -1,0 +1,124 @@
+import XpsRows
+import XpsRowSteps
+
+# Validate one physical range. Both the mask and subsequent shift
+# operate on the word fetched from the same slot and descriptor.
+theorem smReadFirst (d : XShift) (m : SXMem) (go : SXJump) (xs : XHistory)
+    (b size s v rows off total least p : Count) (law : XDouble d)
+    (read : XRead b size (addN b size) p 8 8) (word : SXWord d (sxPA m p))
+    (mask : SMPhys d (sxRead m b size) go) (shift : SMFirst d go)
+    (reject : SMFault d m xs p -> SXFail go)
+    (next : forall (a : Count), IsCount a -> DivRem (sxPA m p) (sxUnit d) a zeroN ->
+      SMAtPages go sp623 b size s v rows off total least p a) :
+    SMAtPhys go sp549 b size s v rows off total least p :=
+  let pa := sxPA m p;
+  let unit := sxUnit d;
+  let entry := SMAtPhys go sp549 b size s v rows off total least p;
+  let pass := SMAtFirst go sp605 b size s v rows off total least p pa;
+  divrem_exists pa unit (sxNat word) (smUnitNat d law) (smUnitPos d law) entry
+    (fun (a r : Count) (div : DivRem pa unit a r) =>
+      divrem_elim pa unit a r div entry (fun (ha : IsCount a) (hr : IsCount r) (lt : LtN r unit)
+        (eq : EqN (addN (timesI a unit) r) pa) =>
+        mask b size s v rows off total least p pa a r (smLoaded m read) div
+          (sxSplit hr (SXChoice (sxNE r zeroN) (EqN r zeroN) (SXFail go) pass)
+            (fun (z : EqN r zeroN) => sxNo (sxNE r zeroN) (EqN r zeroN) (SXFail go) pass z
+              (shift b size s v rows off total least p pa a r div (next a ha (z (DivRem pa unit a) div))))
+            (fun (nz : LtN zeroN r) => sxYes (sxNE r zeroN) (EqN r zeroN) (SXFail go) pass (sxPosNE nz)
+              (reject (SMFault_unaligned d m xs p (fun (q : Count) (exactDiv : DivRem pa unit q zeroN) =>
+                sxPosNE nz (both_right (EqN a q) (EqN r zeroN)
+                  (divrem_unique pa unit a r q zeroN (smUnitNat d law) div exactDiv)))))))))
+
+theorem smReadSize (d : XShift) (m : SXMem) (go : SXJump) (xs : XHistory)
+    (b size s v rows off total least p a : Count) (law : XDouble d)
+    (ha : IsCount a) (aligned : DivRem (sxPA m p) (sxUnit d) a zeroN)
+    (read : XRead b size (addN b size) p 24 8) (word : SXWord d (sxN m p))
+    (pages : SMPages (sxRead m b size) go) (left : SMLeft d go) (end : SMEnd d go)
+    (reject : SMFault d m xs p -> SXFail go)
+    (next : SMRange d m p a -> SMAtOverlap go sp714 b size s v rows off total least p (sxN m p) a
+      (addN a (sxN m p))) : SMAtPages go sp623 b size s v rows off total least p a :=
+  let n := sxN m p;
+  let lim := sxLimit d;
+  let pass := SMAtLeft go sp655 b size s v rows off total least p n a;
+  let safe := SMAtLeft go sp699 b size s v rows off total least p n a;
+  have hn : IsCount n := sxNat word;
+  pages b size s v rows off total least p a n (smLoaded m read)
+    (sxSplit hn (SXChoice (EqN n zeroN) (sxNE n zeroN) (SXFail go) pass)
+      (fun (z : EqN n zeroN) => sxYes (EqN n zeroN) (sxNE n zeroN) (SXFail go) pass z
+        (reject (SMFault_empty d m xs p a aligned z)))
+      (fun (pos : LtN zeroN n) => sxNo (EqN n zeroN) (sxNE n zeroN) (SXFail go) pass (sxPosNE pos)
+        (@smExtent lim a n (smLimitNat d law) ha hn pos pass
+          (fun (room : Count) (sub : subW lim a room) (gt : LtN room n) (over : LtN lim (addN a n)) =>
+            left b size s v rows off total least p n a room sub
+              (sxYes (LtN room n) (LeN n room) (SXFail go) safe gt
+                (reject (SMFault_overflow d m xs p a aligned pos over))))
+          (fun (room : Count) (sub : subW lim a room) (le : LeN n room) (ok : LeN (addN a n) lim) =>
+            have fits : LtN (addN a n) (sxWordBase d) :=
+              nat_lt_of_le_of_lt (addN a n) lim (sxWordBase d) ok (smLimitFits d law);
+            left b size s v rows off total least p n a room sub
+              (sxNo (LtN room n) (LeN n room) (SXFail go) safe le
+                (end b size s v rows off total least p n a fits
+                  (next (SMRange_mk d m p a (SXOld_mk d m p a aligned ha hn pos fits) ok))))))))
+
+# Instantiate the actual call at +734 with the nested code graph. A
+# conflict always takes the common failure block, never the selector.
+theorem smPrior (d : XShift) (m : SXMem) (go : SXJump) (xs : XHistory)
+    (b size s v rows i total least a : Count) (buf : XBuffer b size s rows (addN b size))
+    (top : LtN (addN b size) (sxWordBase d)) (prefix : SXPrefix d m b s i xs) (inside : LtN i rows)
+    (valid : SMRange d m (xPtr b s i) a)
+    (call : SMOverlap (sxORun d (sxRead m b size)) go) (test : SMRefuse go)
+    (reject : SMFault d m xs (xPtr b s i) -> SXFail go)
+    (next : XClear xs a (addN a (sxN m (xPtr b s i))) ->
+      SMAtLeft go sp769 b size s v rows (timesI i s) total least (xPtr b s i) (sxN m (xPtr b s i)) a) :
+    SMAtOverlap go sp714 b size s v rows (timesI i s) total least (xPtr b s i) (sxN m (xPtr b s i)) a
+      (addN a (sxN m (xPtr b s i))) :=
+  let off := timesI i s;
+  let p := xPtr b s i;
+  let n := sxN m p;
+  let hi := addN a n;
+  let pass := SMAtLeft go sp769 b size s v rows off total least p n a;
+  have old : SXOld d m p a := SMRange_old d m p a valid;
+  have ha : IsCount a := SXOld_first d m p a old;
+  call b size s v rows off total least p n a hi
+    (fun (post : XSet) (ret : forall (z : Count), SMAtRefuse go sp746 b size s v rows off total least p n a z ->
+        post z) => sxOverlapsRun buf top prefix inside a hi ha (is_add a n ha (SXOld_width d m p a old))
+      (@smLive a n ha (SXOld_positive d m p a old)) post
+      (fun (clear : XClear xs a hi) => ret zeroN (test b size s v rows off total least p n a zeroN
+        (sxNo (sxNE zeroN zeroN) (EqN zeroN zeroN) (SXFail go) pass (nat_refl zeroN) (next clear))))
+      (fun (hit : SXConflict xs a hi) => ret 1 (test b size s v rows off total least p n a 1
+        (sxYes (sxNE 1 zeroN) (EqN 1 zeroN) (SXFail go) pass (@sxPosNE 1 (nat_le_refl 1))
+          (reject (SMFault_conflict d m xs p a valid hit))))))
+
+# The row cut is callable only inside the certified buffer. All four
+# ranges follow from the stride, using the exclusive next-row address.
+def SMAfterCheck (d : XShift) (m : SXMem) (b size s v rows i total least : Count)
+    (xs : XHistory) (go : SXJump) : Prop :=
+  forall (a : Count), SMRange d m (xPtr b s i) a -> XClear xs a (addN a (sxN m (xPtr b s i))) ->
+    SMAtLeft go sp769 b size s v rows (timesI i s) total least (xPtr b s i) (sxN m (xPtr b s i)) a
+
+theorem smValidate (d : XShift) (m : SXMem) (b size s v rows i total least : Count)
+    (xs : XHistory) (go : SXJump) (clip : SXCall) (post : XSet) (law : XDouble d)
+    (buf : XBuffer b size s rows (addN b size)) (top : LtN (addN b size) (sxWordBase d))
+    (words : SMWords d m b size) (hi : IsCount i) (inside : LtN i rows) (prior : SMHistory d m b s i xs)
+    (code : sxRules sxRowsCode sp534 sp769 d (sxRead m b size) (sxORun d (sxRead m b size)) clip post go)
+    (reject : SMFault d m xs (xPtr b s i) -> SXFail go)
+    (next : SMAfterCheck d m b size s v rows i total least xs go) :
+    SMAtHead go sp534 b size s v rows (timesI i s) total least :=
+  let p := xPtr b s i;
+  let off := timesI i s;
+  let rd := sxRead m b size;
+  let inner := sxORun d rd;
+  have reads : XReads b size (addN b size) p := xDescriptorReads buf hi inside;
+  have vals : SMValues d m p := words p reads;
+  have fits : LtN p (sxWordBase d) := nat_lt_of_le_of_lt p (addN b size) (sxWordBase d)
+    (xLeWeak (xCursorIn buf hi inside)) top;
+  sxRowsCodeOpen d rd inner clip post go code (SMAtHead go sp534 b size s v rows off total least)
+    (fun (ptr : SMPtr d go) (mask : SMPhys d rd go) (shift : SMFirst d go) (pages : SMPages rd go)
+      (left : SMLeft d go) (end : SMEnd d go) (call : SMOverlap inner go) (test : SMRefuse go) =>
+      ptr b size s v rows off total least fits
+        (smReadFirst d m go xs b size s v rows off total least p law
+          (XReads_physical b size (addN b size) p reads) (SMValues_physical d m p vals) mask shift reject
+          (fun (a : Count) (ha : IsCount a) (aligned : DivRem (sxPA m p) (sxUnit d) a zeroN) =>
+            smReadSize d m go xs b size s v rows off total least p a law ha aligned
+              (XReads_pages b size (addN b size) p reads) (SMValues_pages d m p vals) pages left end reject
+              (fun (valid : SMRange d m p a) => smPrior d m go xs b size s v rows i total least a buf top
+                (smPrefix prior) inside valid call test reject (next a valid)))))
