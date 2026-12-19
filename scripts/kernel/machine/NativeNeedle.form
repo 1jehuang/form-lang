@@ -1,0 +1,46 @@
+import NativeScan
+
+# Keep the exact RPlan and require canonical comparison results. Only
+# the entry preserving an incoming ZF consumes evidence for that flag.
+def nAnyFlag (f : XBit) : Prop := forall (Z : Prop), Z -> Z
+def nDX (W : Type1) (dx : W) : W := dx
+def nNil (W M : Type1) (e : XEnv W M XTest) (dx : W) : W := rsZero W M XTest e
+
+def nTesting (W M : Type1) (e : XEnv W M XTest) (needle : W -> W) (prior : XBit -> Prop)
+    (g : RMask W M) : RMask W M :=
+  fun (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    forall (Q : Prop), (g ok keep m bp sp pc ax di si dx cx r8 r9 cf zf ->
+      NCompare W M e m (needle dx) -> prior zf -> Q) -> Q
+
+theorem nStill (W M : Type1) (e : XEnv W M XTest) (needle : W -> W) (prior : XBit -> Prop)
+    (g : RMask W M) (p : KOp W M) (plan : RPlan W M e p g) :
+    RPlan W M e p (nTesting W M e needle prior g) :=
+  fun (ok : FPermit W) (keep : M -> Prop) (writes : FStores W M e ok keep)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (h : keep m)
+      (guard : nTesting W M e needle prior g ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    plan ok keep writes m bp sp pc ax di si dx cx r8 r9 cf zf h
+      (guard (g ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+        (fun (proof : g ok keep m bp sp pc ax di si dx cx r8 r9 cf zf)
+            (eq : NCompare W M e m (needle dx)) (flag : prior zf) => proof))
+
+# Both outcomes of the final comparison return through the original SP.
+def nRET (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp a : W) : XState W M :=
+  let z := xLit W M XTest e xZero;
+  xState W M m bp (xAlu W M XTest e b01 sp (xLit W M XTest e xEight)) (xRd W M XTest e b08 m sp)
+    a z z z z z z xFalse xFalse
+
+theorem nRETReady (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp a : W) :
+    DShape W M (nRET W M e m bp sp a) :=
+  let z := xLit W M XTest e xZero;
+  dState W M m bp (xAlu W M XTest e b01 sp (xLit W M XTest e xEight)) (xRd W M XTest e b08 m sp)
+    a z z z z z z xFalse xFalse
+
+def nResult (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp : W) (hit miss : W -> W) : NScanEnd W M :=
+  fun (i r : W) (f : RsFlag XTest) (k : XOut W M XTest) =>
+    f (nRET W M e m bp sp (hit r) k) (nRET W M e m bp sp (miss r) k)
+
+theorem nResultReady (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp : W) (hit miss : W -> W) :
+    NEnds W M (nResult W M e m bp sp hit miss) :=
+  fun (i r : W) (f : RsFlag XTest) (bit : NBit f) =>
+    nBranch W M f bit (nRET W M e m bp sp (hit r)) (nRET W M e m bp sp (miss r))
+      (nRETReady W M e m bp sp (hit r)) (nRETReady W M e m bp sp (miss r))

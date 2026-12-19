@@ -1,0 +1,65 @@
+import AutoRows
+import DriveShape
+import DispatchFrame
+
+theorem nSelect (W M : Type1) (z : XBit) (hz : RBit z) (a b : XState W M)
+    (ha : DShape W M a) (hb : DShape W M b) :
+    DShape W M (fun (k : XOut W M XTest) => z XTest (a k) (b k)) :=
+  hz (fun (u : XBit) => DShape W M (fun (k : XOut W M XTest) => u XTest (a k) (b k))) ha hb
+
+theorem nTrap (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    NAction W M (kdTrapOp W M e get put out) (dispatchFrameTrapMask W M e get put out) :=
+  fun (ok : FPermit W) (keep : M -> Prop)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (guard : dispatchFrameTrapMask W M e get put out ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let bits := guard (DispatchFrameEq W M e) (fun (bits : DispatchFrameEq W M e) (port : DispatchFramePort W M keep out) (allowed : ok b08 (kLit W M e (xS32 b20 bd0 b16 b00))) => bits);
+    let hi := xAlu W M XTest e b04 ax (kLit W M e (x8 b00 bff bff bff bff bff bff bff));
+    let al := kAdd W M e hi (kLit W M e (xS8 b20));
+    let t := out b20 m al;
+    let a := kLit W M e (xS32 b20 bd0 b16 b00);
+    let v := kAdd W M e (kLoad W M e t a) (kLit W M e (xS8 b01));
+    let vec := kLoad W M e m (kSlot W M e sp b78);
+    let irq := kLit W M e (xS8 b20);
+    let cs := kLoad W M e t (kSlot W M e sp b90);
+    let sel := kLit W M e (xS8 b08);
+    let z := xEq W M XTest e cs sel;
+    let ordinary := xState W M m bp sp (kAddr W M e b8d b04) ax di si dx cx r8 r9 (xLt W M XTest e vec irq) (xEq W M XTest e vec irq);
+    let carry := xLt W M XTest e cs sel;
+    let zero := xEq W M XTest e v (kLit W M e xZero);
+    let wake := xState W M (kStore W M e t a v) bp sp (kAddr W M e b7a b05) al di si dx cx r8 r9 carry zero;
+    let user := xState W M t bp sp (kAddr W M e b8d b04) al di si dx cx r8 r9 carry z;
+    nSelect W M (xEq W M XTest e vec irq) (bits vec irq)
+      (fun (k : XOut W M XTest) => z XTest (wake k) (user k)) ordinary
+      (nSelect W M z (bits cs sel) wake user
+        (dState W M (kStore W M e t a v) bp sp (kAddr W M e b7a b05) al di si dx cx r8 r9 carry zero)
+        (dState W M t bp sp (kAddr W M e b8d b04) al di si dx cx r8 r9 carry z))
+      (dState W M m bp sp (kAddr W M e b8d b04) ax di si dx cx r8 r9 (xLt W M XTest e vec irq) (xEq W M XTest e vec irq))
+
+theorem nDispatch (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    NAction W M (kdDispatchOp W M e get put out) (dispatchFrameDispatchMask W M e get put out) :=
+  fun (ok : FPermit W) (keep : M -> Prop)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (guard : dispatchFrameDispatchMask W M e get put out ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let bits := guard (DispatchFrameEq W M e) (fun (bits : DispatchFrameEq W M e) (hidden : RPut W M keep put) => bits);
+    let t := put b0c m (kLoad W M e m (kSlot W M e sp b78));
+    let code := kLoad W M e t (kSlot W M e sp b70);
+    let imm := kLit W M e (xS8 b0f);
+    let c := xLt W M XTest e code imm;
+    let z := xEq W M XTest e code imm;
+    let clear := put b0c t (kLit W M e xZero);
+    let next := kAddr W M e b9d b04;
+    nSelect W M z (bits code imm)
+      (xState W M clear bp sp next ax di si dx cx r8 r9 xFalse xTrue)
+      (xState W M t bp sp next ax di si dx cx r8 r9 c z)
+      (dState W M clear bp sp next ax di si dx cx r8 r9 xFalse xTrue)
+      (dState W M t bp sp next ax di si dx cx r8 r9 c z)
+
+theorem nSnapshot (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    NAction W M (kdSnapshotOp W M e get put out) (dispatchFrameSnapshotMask W M e get put out) :=
+  fun (ok : FPermit W) (keep : M -> Prop)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (guard : dispatchFrameSnapshotMask W M e get put out ok keep m bp sp pc ax di si dx cx r8 r9 cf zf) =>
+    let d := put b0d m (kLoad W M e m (kSlot W M e sp b88));
+    let u := put b0e d (kLoad W M e d (kSlot W M e sp ba0));
+    let v := put b0f u (kLoad W M e u (kSlot W M e sp b98));
+    dState W M v bp sp (kAddr W M e bb8 b04) ax sp si dx cx r8 r9 cf zf

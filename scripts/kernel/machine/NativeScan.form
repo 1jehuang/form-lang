@@ -1,0 +1,39 @@
+import NativeBranch
+import StringFrame
+
+# The original footprint requires that two successful branches remain
+# successful. Choosing a *specific* state requires a genuine flag.
+def NCompare (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W) : Prop :=
+  forall (i : W), RBit (xEq W M XTest e a (xRd W M XTest e b08 m i))
+
+def NScanEnd (W M : Type1) : Type2 := W -> W -> RsFlag XTest -> XState W M
+def NEnds (W M : Type1) (done : NScanEnd W M) : Prop :=
+  forall (i r : W) (f : RsFlag XTest), NBit f -> DShape W M (done i r f)
+
+def nProbe (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W)
+    (done : NScanEnd W M) (n : SfN) : NScanEnd W M :=
+  fun (i r : W) (f : RsFlag XTest) (k : XOut W M XTest) =>
+    rsScan W M XTest e (fun (x : W) => n) m i a r f
+      (fun (j u : W) (g : RsFlag XTest) => done j u g k)
+
+# An actual iteration overwrites ZF. The positive entry point therefore
+# requires no evidence for the incoming flag, even on the last byte.
+theorem nProbeMore (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W)
+    (eq : NCompare W M e m a) (done : NScanEnd W M) (finish : NEnds W M done)
+    (n : SfN) (next : NEnds W M (nProbe W M e m a done n))
+    (i r : W) (old : RsFlag XTest) : DShape W M (nProbe W M e m a done (sfS n) i r old) :=
+  let q := xEq W M XTest e a (xRd W M XTest e b08 m i);
+  let j := xAlu W M XTest e b01 i (xLit W M XTest e xEight);
+  let u := xAlu W M XTest e b02 r (rsOne W M XTest e);
+  nBranch W M (q XTest) (nBit q (eq i)) (nProbe W M e m a done n j u (xTrue XTest))
+    (done j u (xFalse XTest))
+    (next j u (xTrue XTest) (nBit xTrue (fun (P : XBit -> Prop) (t : P xTrue) (f : P xFalse) => t)))
+    (finish j u (xFalse XTest) (nBit xFalse (fun (P : XBit -> Prop) (t : P xTrue) (f : P xFalse) => f)))
+
+theorem nProbeAll (W M : Type1) (e : XEnv W M XTest) (m : M) (a : W)
+    (eq : NCompare W M e m a) (done : NScanEnd W M) (finish : NEnds W M done)
+    (n : SfN) (fin : SfFinite n) : NEnds W M (nProbe W M e m a done n) :=
+  fin (fun (r : SfN) => NEnds W M (nProbe W M e m a done r)) finish
+    (fun (r : SfN) (next : NEnds W M (nProbe W M e m a done r))
+         (i c : W) (f : RsFlag XTest) (bit : NBit f) =>
+      nProbeMore W M e m a eq done finish r next i c f)
