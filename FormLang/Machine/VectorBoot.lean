@@ -98,16 +98,16 @@ private theorem mixedImage (P : List RInstr) (size : P.length * 4 ≤ 0xec000) (
   exact transfer old new pre drop fit stub monitor tables
 
 theorem checkedImage {rows file : ByteArray} (ok : VectorCheck.check rows file = true)
-    (fit : Fits file.data.toList) : Image file.data.toList := by
+    : Image file.data.toList := by
+  have fit := VectorCheck.fits ok
   obtain ⟨p,_,raw,_,_,eq,_⟩ := VectorCheck.sound ok
   rw [← eq] at fit ⊢
   exact mixedImage [] (by decide) _ (fixedPrefix _) fit
 
-/-- The checker does not test the monitor scratch boundary, so placement
-requires Fits. The reset bytes, registers and initial vector state are arbitrary.
+/-- Admission ensures placement below monitor scratch. Reset bytes, registers
+and initial vector state are arbitrary.
 ECALL is fetched, not retired. Live transfer is forward for every prefix. -/
-theorem cold {rows file : ByteArray} (ok : VectorCheck.check rows file = true)
-    (fit : Fits file.data.toList) :
+theorem cold {rows file : ByteArray} (ok : VectorCheck.check rows file = true) :
     let src := unpack 8 rows.data.toList
     ∃ p, VectorCheck.recover rows = some p ∧ ∀ d : Input, ∃ t,
       Start file.data.toList d t ∧ bytes t = place file.data.toList d.ram ∧
@@ -125,7 +125,7 @@ theorem cold {rows file : ByteArray} (ok : VectorCheck.check rows file = true)
   obtain ⟨p,_,_,hp,_,_,correct⟩ := VectorCheck.sound ok
   refine ⟨p,hp,?_⟩
   intro d
-  obtain ⟨t,h⟩ := (checkedImage ok fit).start d
+  obtain ⟨t,h⟩ := (checkedImage ok).start d
   refine ⟨t,h,h.memory,?_⟩
   intro e
   refine ⟨h.entry_iff e,?_,?_⟩
