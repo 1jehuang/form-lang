@@ -1,0 +1,43 @@
+import UserFault
+
+theorem uPageFault (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (ctrl : UControl W M) :
+    UPageFault W M e lit ctrl :=
+  fun (put : KPut W M) (flags : M -> XBit -> XBit -> W) (fault : W -> M -> W -> M)
+    (laws : UFacts W M e lit ctrl put fault) (v : W) (k : XByte)
+    (m : M) (pc : W) (r : KSnapshot W) (t : XState W M) (at : UResume W M m pc r t) =>
+    let word := keWord W M e;
+    let frame := keIrqFrame W M e put flags (fault v) (word b0e) (word k) xTrue;
+    let goal := fun (s : XState W M) => UFired W M e lit ctrl v k (kRun W M frame s);
+    let load := kLoad W M e;
+    let cr2 := uRegister W M lit ctrl b02;
+    at (fun (regs : KSnapshot W) (s : XState W M) => goal s)
+      (fun (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+        laws (goal (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))
+          (fun (read : forall (n : M) (a x : W), USame W (load (kStore W M e n a x) a) x)
+               (set : forall (u : W) (n : M) (f : W), USame W (cr2 (fault u n f)) u)
+               (keep : forall (u : W) (n : M) (f a : W), USame W (load (fault u n f) a) (load n a))
+               (reg : forall (n : M) (x : W), USame W (cr2 (put b10 n x)) (cr2 n))
+               (mem : forall (n : M) (x a : W), USame W (load (put b10 n x) a) (load n a)) =>
+            let push := kDown W M e;
+            let store := kStore W M e;
+            let raw := flags m cf zf;
+            let ss := push (kLit W M e (x8 b00 bd0 b16 b00 b00 b00 b00 b00));
+            let stack := push ss;
+            let fl := push stack;
+            let cs := push fl;
+            let ip := push cs;
+            let ec := push ip;
+            let saved := store (store (store (store (store m ss (word b1b)) stack sp) fl raw) cs (word b23)) ip pc;
+            let pushed := store saved ec (word k);
+            let installed := fault v pushed raw;
+            let final := put b10 installed (word b00);
+            let addr := USame W (cr2 final) v;
+            let code := USame W (load final ec) (word k);
+            let top := USame W ec (uFramed W M e);
+            fun (R : Prop) (pair : addr -> UBoth code top -> R) =>
+              pair (fun (P : W -> Prop) (h : P (cr2 final)) =>
+                set v pushed raw P (reg installed (word b00) P h))
+                (fun (S : Prop) (both : code -> top -> S) =>
+                  both (fun (P : W -> Prop) (h : P (load final ec)) =>
+                    read saved ec (word k) P (keep v pushed raw ec P (mem installed (word b00) ec P h)))
+                    (fun (P : W -> Prop) (h : P ec) => h))))

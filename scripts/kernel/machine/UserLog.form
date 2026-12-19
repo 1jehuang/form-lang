@@ -1,0 +1,64 @@
+import UserWalk
+
+# A request is a finite ordered list of (virtual address, value) pairs.
+# WR1 uses the low byte of the word. The result log has the corresponding
+# physical addresses, in order, not a map or a set of touched pages.
+def ULog (W : Type1) : Type2 := forall (T : Type1), T -> (W -> W -> T -> T) -> T
+def uNone (W : Type1) : ULog W := fun (T : Type1) (z : T) (add : W -> W -> T -> T) => z
+def uPut (W : Type1) (v x : W) (l : ULog W) : ULog W :=
+  fun (T : Type1) (z : T) (add : W -> W -> T -> T) => add v x (l T z add)
+def UFinite (W : Type1) (l : ULog W) : Prop :=
+  forall (R : ULog W -> Prop), R (uNone W) ->
+    (forall (v x : W) (h : ULog W), R h -> R (uPut W v x h)) -> R l
+
+def uUpdate (W M : Type1) (e : XEnv W M XTest) (l : ULog W) : M -> M :=
+  l (M -> M) (fun (m : M) => m)
+    (fun (a x : W) (next : M -> M) (m : M) => next (uStore W M e m a x))
+
+def UEnd (W : Type1) : Type2 := forall (T : Type1), T -> (W -> W -> ULog W -> XByte -> T) -> T
+def uDone (W : Type1) : UEnd W := fun (T : Type1) (ok : T) (stop : W -> W -> ULog W -> XByte -> T) => ok
+def uFailed (W : Type1) (v x : W) (l : ULog W) (k : XByte) : UEnd W :=
+  fun (T : Type1) (ok : T) (stop : W -> W -> ULog W -> XByte -> T) => stop v x l k
+
+def URelation (W M : Type1) : Type2 := M -> ULog W -> ULog W -> UEnd W -> M -> Prop
+def UEmpty (W M : Type1) (R : URelation W M) : Prop :=
+  forall (m : M), R m (uNone W) (uNone W) (uDone W) m
+def UBreak (W M : Type1) (e : XEnv W M XTest) (cr : W) (read : M -> M) (R : URelation W M) : Prop :=
+  forall (m : M) (v x : W) (l : ULog W) (k : XByte), UFailure W M e (read m) cr v k ->
+    R m (uPut W v x l) (uNone W) (uFailed W v x l k) m
+def UAdvance (W M : Type1) (e : XEnv W M XTest) (cr : W) (read : M -> M) (R : URelation W M) : Prop :=
+  forall (m : M) (v a x : W) (l h : ULog W) (o : UEnd W) (n : M),
+    UGrant W M e (read m) cr v a -> R (uStore W M e m a x) l h o n ->
+    R m (uPut W v x l) (uPut W a x h) o n
+
+def URoute (W M : Type1) (e : XEnv W M XTest) (cr : W) (read : M -> M) : URelation W M :=
+  fun (m : M) (l h : ULog W) (o : UEnd W) (n : M) =>
+    forall (R : URelation W M), UEmpty W M R -> UBreak W M e cr read R -> UAdvance W M e cr read R ->
+      R m l h o n
+
+def uFresh (M : Type1) : M -> M := fun (m : M) => m
+def uInitial (M : Type1) (image : M) : M -> M := fun (m : M) => image
+
+def UOrdered (W M : Type1) (e : XEnv W M XTest) (cr : W) : URelation W M :=
+  URoute W M e cr (uFresh M)
+def USnapshot (W M : Type1) (e : XEnv W M XTest) (cr : W) (image : M) : URelation W M :=
+  URoute W M e cr (uInitial M image)
+
+# Existence supplies the exact prefix; the caller need not guess a
+# sequence of successful translations, a length or a failure position.
+def UGranted (W M : Type1) (e : XEnv W M XTest) (cr : W) : Prop :=
+  forall (m : M) (v : W), UChoice W M e m cr v
+def UResult (W M : Type1) (e : XEnv W M XTest) (cr : W) (m : M) (l : ULog W) : Prop :=
+  forall (R : Prop), (forall (h : ULog W) (o : UEnd W) (n : M), UOrdered W M e cr m l h o n -> R) -> R
+
+def ULast (W M : Type1) (e : XEnv W M XTest) (cr : W) (n : M) (o : UEnd W) : Prop :=
+  forall (P : UEnd W -> Prop), P (uDone W) ->
+    (forall (v x : W) (l : ULog W) (k : XByte), UFailure W M e n cr v k -> P (uFailed W v x l k)) -> P o
+
+def URegion (W M : Type1) (e : XEnv W M XTest) (a : W) : Prop :=
+  forall (R : Prop), (forall (v p : W), UPass (uRange W M e v uEnd) ->
+    UPass (uRange W M e (uFrame W M e p) uBoundary) -> USame W (uPhysical W M e v p) a -> R) -> R
+
+def UEach (W : Type1) (good : W -> Prop) (h : ULog W) : Prop :=
+  forall (R : ULog W -> Prop), R (uNone W) ->
+    (forall (a x : W) (r : ULog W), good a -> R r -> R (uPut W a x r)) -> R h

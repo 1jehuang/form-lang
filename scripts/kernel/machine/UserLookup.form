@@ -1,0 +1,48 @@
+import UserTests
+
+# The 4 KiB write profile uses the very same word operations, RD8,
+# direct-map addresses and byte stores as the supervisor. uOutside is
+# a *refusal*, not a claimed x86 page fault. Large intermediate entries
+# and memory not covered by the direct map fall outside the profile.
+def uOutside : XByte := b00
+def uMissing : XByte := b06
+def uProtected : XByte := b07
+
+def uBegin : XTape := x8 b00 b00 b40 b00 b00 b00 b00 b00
+def uEnd : XTape := x8 b00 b00 b00 b00 b00 b80 b00 b00
+def uBoundary : XTape := x8 b00 b00 b00 bc0 b00 b00 b00 b00
+def uWindow : XTape := x8 b00 b00 b00 b00 b00 b80 bff bff
+def uMask : XTape := x8 b00 bf0 bff bff bff bff b0f b00
+def uIndexMask : XTape := x8 bff b01 b00 b00 b00 b00 b00 b00
+def uOffsetMask : XTape := x8 bff b0f b00 b00 b00 b00 b00 b00
+def uByte (b : XByte) : XTape := x8 b b00 b00 b00 b00 b00 b00 b00
+
+def uBits (W M : Type1) (e : XEnv W M XTest) (v : W) (mask : XTape) : W :=
+  xAlu W M XTest e b04 v (kLit W M e mask)
+def uFrame (W M : Type1) (e : XEnv W M XTest) (p : W) : W := uBits W M e p uMask
+def uAlias (W M : Type1) (e : XEnv W M XTest) (p : W) : W := kAdd W M e (kLit W M e uWindow) p
+def uIndex (W M : Type1) (e : XEnv W M XTest) (v : W) (s : XByte) : W :=
+  let shifted := xAlu W M XTest e b08 v (kLit W M e (uByte s));
+  xAlu W M XTest e b03 (uBits W M e shifted uIndexMask) (kLit W M e xEight)
+def uSlot (W M : Type1) (e : XEnv W M XTest) (v p : W) (s : XByte) : W :=
+  kAdd W M e (uAlias W M e (uFrame W M e p)) (uIndex W M e v s)
+def uRead (W M : Type1) (e : XEnv W M XTest) (m : M) (v p : W) (s : XByte) : W :=
+  kLoad W M e m (uSlot W M e v p s)
+def uPhysical (W M : Type1) (e : XEnv W M XTest) (v p : W) : W :=
+  kAdd W M e (uFrame W M e p) (uBits W M e v uOffsetMask)
+def uStore (W M : Type1) (e : XEnv W M XTest) (m : M) (a x : W) : M :=
+  xWr W M XTest e b01 m (uAlias W M e a) x
+
+def uRange (W M : Type1) (e : XEnv W M XTest) (v : W) (top : XTape) : UTest :=
+  uAnd (uDeny (xLt W M XTest e v (kLit W M e uBegin)) uOutside)
+    (uNeed (xLt W M XTest e v (kLit W M e top)) uOutside)
+def uLow (W M : Type1) (e : XEnv W M XTest) (p : W) : UTest :=
+  uNeed (xLt W M XTest e (uFrame W M e p) (kLit W M e uBoundary)) uOutside
+def uFlag (W M : Type1) (e : XEnv W M XTest) (p : W) (mask val code : XByte) : UTest :=
+  uNeed (xEq W M XTest e (uBits W M e p (uByte mask)) (kLit W M e (uByte val))) code
+def uPresent (W M : Type1) (e : XEnv W M XTest) (p : W) : UTest := uFlag W M e p b01 b01 uMissing
+def uWrite (W M : Type1) (e : XEnv W M XTest) (p : W) : UTest := uFlag W M e p b07 b07 uProtected
+def uBranch (W M : Type1) (e : XEnv W M XTest) (p : W) : UTest :=
+  uAnd (uPresent W M e p) (uAnd (uFlag W M e p b80 b00 uOutside) (uWrite W M e p))
+def uLeaf (W M : Type1) (e : XEnv W M XTest) (p : W) : UTest :=
+  uAnd (uPresent W M e p) (uAnd (uWrite W M e p) (uRange W M e (uFrame W M e p) uBoundary))

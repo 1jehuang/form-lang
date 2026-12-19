@@ -1,0 +1,122 @@
+import PageBytes
+import UserWalk
+import AccessRows
+import BinaryRows
+import ControlRows
+import CallRows
+import EnterRows
+import LiveArgs
+import FrameEntry
+import FrameAccess
+
+# Share the walker's literal frame, index, address and range masks.
+# pgWalk also refuses NX on an upper entry, unlike hardware data access.
+def jCheckMask : XTape := x8 b81 b00 b00 b00 b00 b00 b00 b80
+def jaLimit : XStep := sEnter2 (xS8 b20)
+def jaLower : XStep := sBranch ccLt (xSlot (xS8 bf8)) (xImm uBegin) (xS8 b60)
+def jaUpper : XStep := sBranch ccGe (xSlot (xS8 bf8)) (xImm uEnd) (xS8 b4d)
+def jaEmpty : XStep := sBranch ccEq (xSlot (xS8 bf0)) (xImm xZero) (xS8 b3d)
+def jaRoom : XStep := sBinary sSat (xImm uEnd) (xSlot (xS8 bf8)) (xS8 be8)
+def jaLong : XStep := sBranch ccGt (xSlot (xS8 bf0)) (xSlot (xS8 be8)) (xS8 b15)
+def jaSum : XStep := sBinary (sOp b01) (xSlot (xS8 bf8)) (xSlot (xS8 bf0)) (xS8 be0)
+def jaValid : XStep := sReturn (xSlot (xS8 be0))
+def jaInvalid : XStep := sReturn (xImm xZero)
+def jaWalk : XStep := sEnter2 (xS8 b60)
+def jaRoot : XStep := xThen (sCall0 jdRoot) xArg0
+def jaSaved : XStep := sCapture (xS8 be8)
+def jaMask : XStep := sBinary (sOp b04) (xSlot (xS8 be8)) (xImm uMask) (xS8 be8)
+def jaShift : XStep := sAssign (xImm (uByte b27)) (xS8 be0)
+def jaReset : XStep := sAssign (xImm xZero) (xS8 ba8)
+def jaStep : XStep := sBranch ccGe (xSlot (xS8 be8)) (xImm uBoundary) (xS32 b0b b02 b00 b00)
+def jaIndex : XStep := sBinary (sOp b08) (xSlot (xS8 bf8)) (xSlot (xS8 be0)) (xS8 bd8)
+def jaWithin : XStep := sBinary (sOp b04) (xSlot (xS8 bd8)) (xImm uIndexMask) (xS8 bd8)
+def jaScale : XStep := sBinary (sOp b03) (xSlot (xS8 bd8)) (xImm xEight) (xS8 bd8)
+def jaDirect : XStep := sBinary (sOp b01) (xImm uWindow) (xSlot (xS8 be8)) (xS8 bd0)
+def jaPointer : XStep := sBinary (sOp b01) (xSlot (xS8 bd0)) (xSlot (xS8 bd8)) (xS8 bd0)
+def jaLast : XStep := sBranch ccEq (xSlot (xS8 be0)) (xImm (uByte b0c)) (xS32 b6e b01 b00 b00)
+def jaBits : XStep := sLoad b08 (xSlot (xS8 bd0)) xZero (xS8 bc8)
+def jaHole : XStep := sBranch ccEq (xSlot (xS8 bc8)) (xImm xZero) (xS32 bae b00 b00 b00)
+def jaWalkFlags : XStep := sBinary (sOp b04) (xSlot (xS8 bc8)) (xImm jCheckMask) (xS8 bc0)
+def jaCheck : XStep := sBranch ccNe (xSlot (xS8 bc0)) (xImm (uByte b01)) (xS32 b57 b01 b00 b00)
+def jaRights : XStep := sBinary (sOp b04) (xSlot (xS8 bc8)) (xImm (uByte b07)) (xS8 bc0)
+def jaAllow : XStep := sBranch ccEq (xSlot (xS8 bc0)) (xImm (uByte b07)) (xS32 bc8 b00 b00 b00)
+def jaSpan : XStep := sBinary (sOp b08) (xSlot (xS8 bf8)) (xSlot (xS8 be0)) (xS8 bb0)
+def jaTail : XStep := sBranch ccNe (xSlot (xS8 bb0)) (xImm xZero) (xS32 b0e b01 b00 b00)
+def jaNew : XStep := sBranch ccEq (xSlot (xS8 bf0)) (xImm xZero) (xS8 b1f)
+def jaFix : XStep := sBinary (sOp b05) (xSlot (xS8 bc8)) (xImm (uByte b07)) (xS8 bc8)
+def jaUpgrade : XStep := sStore b08 (xSlot (xS8 bd0)) (xSlot (xS8 bc8)) xZero
+def jaFixed : XStep := sJump (xS8 b76)
+def jaMark : XStep := sAssign (xImm (uByte b01)) (xS8 ba8)
+def jaMarked : XStep := sJump (xS8 b69)
+def jaMissing : XStep := sBranch ccEq (xSlot (xS8 bf0)) (xImm xZero) (xS32 b87 b00 b00 b00)
+def jaTake : XStep := xThen (sCall0 (xS32 be3 bfd bff bff)) xArg0
+def jaAllocated : XStep := sCapture (xS8 bb8)
+def jaFresh : XStep := sBranch ccEq (xSlot (xS8 bb8)) (xImm xZero) (xS32 ba1 b00 b00 b00)
+def jaPhysical : XStep := sBinary sSat (xSlot (xS8 bb8)) (xImm uWindow) (xS8 bc8)
+def jaEnable : XStep := sBinary (sOp b05) (xSlot (xS8 bc8)) (xImm (uByte b07)) (xS8 bc8)
+def jaInstall : XStep := sStore b08 (xSlot (xS8 bd0)) (xSlot (xS8 bc8)) xZero
+def jaDescend : XStep := sBinary (sOp b04) (xSlot (xS8 bc8)) (xImm uMask) (xS8 be8)
+def jaDecrease : XStep := sBinary sSat (xSlot (xS8 be0)) (xImm (uByte b09)) (xS8 be0)
+def jaAgain : XStep := sJump (xS32 b15 bfe bff bff)
+def jaAbsent : XStep := sReturn (xSlot (xS8 be0))
+def jaLeaf : XStep := sBranch ccEq (xSlot (xS8 ba8)) (xImm xZero) (xS8 b1b)
+def jaRestricted : XStep := sLoad b08 (xSlot (xS8 bd0)) xZero (xS8 bc8)
+def jaConflict : XStep := sBranch ccNe (xSlot (xS8 bc8)) (xImm xZero) (xS8 b06)
+def jaFound : XStep := sReturn (xSlot (xS8 bd0))
+def jaBad : XStep := sReturn (xImm xZero)
+
+# The last PC of a row is the start of the following one, including at
+# label boundaries. Widths, writes and the two ABI views travel together.
+def JRule : Type2 := XTape -> XTape -> XTape -> XStep -> XStep -> XStep -> FMask -> Prop
+def jrLimit (R : JRule) : Prop := R jpLimit jbLimit jpLower xArg2 xDrop jaLimit fEnter2
+def jrLower (R : JRule) : Prop := R jpLower jbLower jpUpper xDrop xDrop jaLower fNone
+def jrUpper (R : JRule) : Prop := R jpUpper jbUpper jpEmpty xDrop xDrop jaUpper fNone
+def jrEmpty (R : JRule) : Prop := R jpEmpty jbEmpty jpRoom xDrop xDrop jaEmpty fNone
+def jrRoom (R : JRule) : Prop := R jpRoom jbRoom jpLong xDrop xDrop jaRoom (fSlot (xS8 be8))
+def jrLong (R : JRule) : Prop := R jpLong jbLong jpSum xDrop xDrop jaLong fNone
+def jrSum (R : JRule) : Prop := R jpSum jbSum jpValid xDrop xDrop jaSum (fSlot (xS8 be0))
+def jrValid (R : JRule) : Prop := R jpValid jbValid jpInvalid xDrop xKeep jaValid fNone
+def jrInvalid (R : JRule) : Prop := R jpInvalid jbInvalid jpAfterLimit xDrop xKeep jaInvalid fNone
+def jrWalk (R : JRule) : Prop := R jpWalk jbWalk jpRoot xArg2 xDrop jaWalk fEnter2
+def jrRoot (R : JRule) : Prop := R jpRoot jbRoot jpSaved xDrop xArg0 jaRoot fTop
+def jrSaved (R : JRule) : Prop := R jpSaved jbSaved jpMask xKeep xDrop jaSaved (fSlot (xS8 be8))
+def jrMask (R : JRule) : Prop := R jpMask jbMask jpShift xDrop xDrop jaMask (fSlot (xS8 be8))
+def jrShift (R : JRule) : Prop := R jpShift jbShift jpReset xDrop xDrop jaShift (fSlot (xS8 be0))
+def jrReset (R : JRule) : Prop := R jpReset jbReset jpStep xDrop xDrop jaReset (fSlot (xS8 ba8))
+def jrStep (R : JRule) : Prop := R jpStep jbStep jpIndex xDrop xDrop jaStep fNone
+def jrIndex (R : JRule) : Prop := R jpIndex jbIndex jpWithin xDrop xDrop jaIndex (fSlot (xS8 bd8))
+def jrWithin (R : JRule) : Prop := R jpWithin jbWithin jpScale xDrop xDrop jaWithin (fSlot (xS8 bd8))
+def jrScale (R : JRule) : Prop := R jpScale jbScale jpDirect xDrop xDrop jaScale (fSlot (xS8 bd8))
+def jrDirect (R : JRule) : Prop := R jpDirect jbDirect jpPointer xDrop xDrop jaDirect (fSlot (xS8 bd0))
+def jrPointer (R : JRule) : Prop := R jpPointer jbPointer jpLast xDrop xDrop jaPointer (fSlot (xS8 bd0))
+def jrLast (R : JRule) : Prop := R jpLast jbLast jpBits xDrop xDrop jaLast fNone
+def jrBits (R : JRule) : Prop := R jpBits jbBits jpHole xDrop xDrop jaBits (fSlot (xS8 bc8))
+def jrHole (R : JRule) : Prop := R jpHole jbHole jpWalkFlags xDrop xDrop jaHole fNone
+def jrWalkFlags (R : JRule) : Prop := R jpWalkFlags jbWalkFlags jpCheck xDrop xDrop jaWalkFlags (fSlot (xS8 bc0))
+def jrCheck (R : JRule) : Prop := R jpCheck jbCheck jpRights xDrop xDrop jaCheck fNone
+def jrRights (R : JRule) : Prop := R jpRights jbRights jpAllow xDrop xDrop jaRights (fSlot (xS8 bc0))
+def jrAllow (R : JRule) : Prop := R jpAllow jbAllow jpSpan xDrop xDrop jaAllow fNone
+def jrSpan (R : JRule) : Prop := R jpSpan jbSpan jpTail xDrop xDrop jaSpan (fSlot (xS8 bb0))
+def jrTail (R : JRule) : Prop := R jpTail jbTail jpNew xDrop xDrop jaTail fNone
+def jrNew (R : JRule) : Prop := R jpNew jbNew jpFix xDrop xDrop jaNew fNone
+def jrFix (R : JRule) : Prop := R jpFix jbFix jpUpgrade xDrop xDrop jaFix (fSlot (xS8 bc8))
+def jrUpgrade (R : JRule) : Prop := R jpUpgrade jbUpgrade jpFixed xDrop xDrop jaUpgrade (fTarget b08 (xSlot (xS8 bd0)) xZero)
+def jrFixed (R : JRule) : Prop := R jpFixed jbFixed jpMark xDrop xDrop jaFixed fNone
+def jrMark (R : JRule) : Prop := R jpMark jbMark jpMarked xDrop xDrop jaMark (fSlot (xS8 ba8))
+def jrMarked (R : JRule) : Prop := R jpMarked jbMarked jpMissing xDrop xDrop jaMarked fNone
+def jrMissing (R : JRule) : Prop := R jpMissing jbMissing jpTake xDrop xDrop jaMissing fNone
+def jrTake (R : JRule) : Prop := R jpTake jbTake jpAllocated xDrop xArg0 jaTake fTop
+def jrAllocated (R : JRule) : Prop := R jpAllocated jbAllocated jpFresh xKeep xDrop jaAllocated (fSlot (xS8 bb8))
+def jrFresh (R : JRule) : Prop := R jpFresh jbFresh jpPhysical xDrop xDrop jaFresh fNone
+def jrPhysical (R : JRule) : Prop := R jpPhysical jbPhysical jpEnable xDrop xDrop jaPhysical (fSlot (xS8 bc8))
+def jrEnable (R : JRule) : Prop := R jpEnable jbEnable jpInstall xDrop xDrop jaEnable (fSlot (xS8 bc8))
+def jrInstall (R : JRule) : Prop := R jpInstall jbInstall jpDescend xDrop xDrop jaInstall (fTarget b08 (xSlot (xS8 bd0)) xZero)
+def jrDescend (R : JRule) : Prop := R jpDescend jbDescend jpDecrease xDrop xDrop jaDescend (fSlot (xS8 be8))
+def jrDecrease (R : JRule) : Prop := R jpDecrease jbDecrease jpAgain xDrop xDrop jaDecrease (fSlot (xS8 be0))
+def jrAgain (R : JRule) : Prop := R jpAgain jbAgain jpAbsent xDrop xDrop jaAgain fNone
+def jrAbsent (R : JRule) : Prop := R jpAbsent jbAbsent jpLeaf xDrop xKeep jaAbsent fNone
+def jrLeaf (R : JRule) : Prop := R jpLeaf jbLeaf jpRestricted xDrop xDrop jaLeaf fNone
+def jrRestricted (R : JRule) : Prop := R jpRestricted jbRestricted jpConflict xDrop xDrop jaRestricted (fSlot (xS8 bc8))
+def jrConflict (R : JRule) : Prop := R jpConflict jbConflict jpFound xDrop xDrop jaConflict fNone
+def jrFound (R : JRule) : Prop := R jpFound jbFound jpBad xDrop xKeep jaFound fNone
+def jrBad (R : JRule) : Prop := R jpBad jbBad jpAfterWalk xDrop xKeep jaBad fNone

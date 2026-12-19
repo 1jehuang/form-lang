@@ -35,6 +35,9 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/LimitFull.form
 ./form --check scripts/kernel/machine/DriveKernel.form
 ./form --check scripts/kernel/machine/StackExecution.form
+./form --check scripts/kernel/machine/PageProfile.form
+./form --check scripts/kernel/machine/UserSystem.form
+./form --check scripts/kernel/machine/UserStable.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -341,6 +344,52 @@ preexisting trap frame. It does not show that every possible execution
 passes the tests or avoids all writes to active records. The rejection
 suite grows a frame in both the source and ELF, drops and underprices
 receipts, and changes physical register, permission and saved-word laws.
+
+### From live CR3 to a user-write result and trap
+
+[UserSystem](../scripts/kernel/machine/UserSystem.form) starts with a
+finite request of virtual addresses and values. It uses the root from the
+field read by the admitted `kRoot` service. For each byte it checks
+[the live tables](../scripts/kernel/machine/UserWalk.form), not a supplied
+list of translations. The four 64-bit reads use shifts 39, 30, 21 and 12,
+a 9-bit index and the direct map. A grant exposes the reads, present,
+user and write checks and the unique target including its page offset.
+The supported profile is 4 KiB leaves, user addresses in [4 MiB, 2^47),
+tables below 3 GiB and data frames in [4 MiB, 3 GiB).
+
+The [access theorem](../scripts/kernel/machine/UserAccess.form) constructs
+the committed prefix, the precise residual request on first refusal and
+the resulting memory. Protected image bytes survive under the one-byte
+store law and direct-map exclusion. A successful request permits either
+SYSCALL or timer vector 32. A missing or protected translation admits
+vector 14 with write/user code 6 or 7. The extension of a prior physical
+history commits just the successful prefix, then enters the selected
+frame. Under the field and memory laws the new state has the fault address
+in the CR2 field used by `readFault` and the error word at the new SP.
+Out-of-profile code 0 admits **no** such entry.
+
+Only [immutable replay](../scripts/kernel/machine/UserStable.form) requires
+initial ownership: start in the root table, include reachable child tables
+and exclude all owned table frames from writable targets. With the
+alignment and disjoint-read laws, walking the initial snapshot instead
+then preserves grants, denials, the log, remainder and final memory in
+both directions. No initial table snapshot is assumed valid for arbitrary
+writers.
+
+The publisher also applies [one page profile](../scripts/kernel/machine/PageProfile.form)
+to the exact 9 `pgLimit` and 43 `pgWalk` rows, their ABI views, stores,
+operands, bytes and successive PCs. A source **and** machine-code change
+from shift 39 to 38 still translates but fails this profile. Deleting the
+final byte-range join also fails. The typed roots are checked separately
+to bound elaboration of the nested walks and the physical-history proof.
+
+These are not an emulator of arbitrary user code or hardware page-fault
+priority. A request, the resumed registers and the authorization of the
+two external machine events are inputs. The hardware profile omits large
+pages, reserved-bit checks, speculative effects, concurrent edits and
+accessed/dirty bit updates. The supervisor also has its own software
+checks (including upper NX) and a creating path. Certifying its operands
+does not itself prove page allocation, replacement or recovery correct.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame

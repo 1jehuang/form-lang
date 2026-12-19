@@ -64,6 +64,54 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_user_access(self):
+        self.check_mutations([
+            ('UserExpose', 'UserExpose', 'check z -> USame W (rd z b0c)', 'check z -> USame W (rd z b15)', 'uExpose'),
+            ('UserConvey', 'UserConvey', ': UGrant W M e n cr v a :=', ': UGrant W M e n cr v v :=', 'uRelay'),
+            ('UserAway', 'UserAway', 'uStore W M e n a x) :=', 'uStore W M e n v x) :=', 'uUnchanged'),
+            ('UserEpoch', 'UserEpoch', 'UResume W M n ip r t', 'UResume W M m ip r t', 'uEpoch'),
+            ('UserFaultState', 'UserFaultState', 'let cr2 := uRegister W M lit ctrl b02', 'let cr2 := uRegister W M lit ctrl b03', 'uPageFault'),
+            ('UserAdmit', 'UserAdmit', '=> f v x l))', '=> g v x l))', 'uAdmit'),
+            ('UserReadCR', 'UserReadCR', 'b02 pcreadFault entryreadFault :=', 'b03 pcreadFault entryreadFault :=', 'uCR2'),
+            ('UserCommit', 'UserCommit', 'uUpdate W M e h m) n :=', 'uUpdate W M e l m) n :=', 'uCommitted'),
+            ('UserDecline', 'UserDecline', 'uFailed W v x l uOutside', 'uFailed W v x l b06', 'uNoDoor'),
+        ])
+
+    def test_page_receipts(self):
+        script = self.work / 'machine' / CHECK.name
+        shutil.copytree(CHECK.parent, script.parent)
+        for src in CHECK.parent.parent.glob('*.form'):
+            shutil.copyfile(src, self.work / src.name)
+
+        # The source and the ELF still agree. Starting the real walk at
+        # bit 38 instead of 39 must conflict with the four-level profile.
+        src = self.work / 'Pages.form'
+        original = src.read_text()
+        proc = original.index('proc pgWalk va create\n')
+        stmt = original.index('shift = 39\n', proc, original.index('\nend\n', proc))
+        src.write_text(original[:stmt] + original[stmt:].replace('shift = 39', 'shift = 38', 1))
+        data = bytearray(KERNEL.read_bytes())
+        start, _ = locate(KERNEL, 'fk_2_pgWalk')
+        end, _ = locate(KERNEL, 'fk_2_pgPermitted')
+        ins = bytes.fromhex('48 c7 c0 27 00 00 00 48 89 45 e0')
+        self.assertEqual(data.count(ins, start, end), 1)
+        data[data.index(ins, start, end) + 3] = 38
+        candidate = self.work / KERNEL.name
+        candidate.write_bytes(data)
+        log = self.check(candidate, kernel=True, script=script, error=PROOF)
+        self.assertIn('declaration issuedInit failed', log)
+        src.write_text(original)
+
+        # All 52 proofs and all seven groups remain valid; erasing the
+        # final join must not publish an unlinked set of widths.
+        quote = script.parent / 'QuotePages.awk'
+        text = quote.read_text()
+        key = 'print "theorem " name " : JProfile '
+        self.assertEqual(text.count(key), 1)
+        quote.write_text(text.replace(key, 'if (name!="measured") ' + key))
+        self.check(KERNEL, kernel=True, script=script,
+                   error='incomplete machine evidence: Measured.measured')
+
     def test_stack_laws(self):
         self.check_mutations([
             ('StackCost', 'StackCost', 'pack fu ft fq', 'pack fu fr fq', 'zPay'),

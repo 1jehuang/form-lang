@@ -158,11 +158,12 @@ while (( $# )); do
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
       -v rates="$work/Rates.form" -v budgets="$work/budgets" \
+      -v pages="$work/Paged.form" -v sizes="$work/Measured.form" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
       -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
-      -f "$q/QuoteImage.awk" >"$work/unit"
+      -f "$q/QuotePages.awk" -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
   cat "$work/unit" >>"$work/claims"
 done
@@ -233,6 +234,11 @@ closure() {
   done
 }
 if (( kernel )); then
+  # The same 52 issued propositions have to match the memory profile,
+  # including all untaken arms, exact byte extents and ABI projections.
+  closure Paged page{1..52} issued{Limit,Init,Index,Flags,Fix,Take,Return} issued &&
+    closure Measured dist{1..52} measured{Limit,Init,Index,Flags,Fix,Take,Return} measured &
+  pids+=("$!")
   # Fail early on a changed entrypoint or message, alongside the first
   # row batches. The other six proofs supplying HFinal are mandatory too.
   closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
@@ -262,14 +268,17 @@ if (( kernel )); then
     kInstalled kExecute kReset kRunning kFromBoot &&
     closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
       dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &&
-    closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &
+    closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
+    closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &
   pids+=("$!")
   (
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
     closure ServiceMasks rServiceMasksChecked randomFramewallRead RegisterFramekSaveFP &&
     closure LimitFull cEntryFixed cEntryPC cEntryRead cContinue cFollow cKernel \
         lSingle lCollect lWord lRefuse lDecides lMove lSource lResult lKernel lSafe lFull lUnblocked &&
-    closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy
+    closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy &&
+    closure UserSystem uDecide uExpose uGrant uDest uCommitted uExact uImage uServe uInterval \
+        uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem
   ) &
   pids+=("$!")
   (
