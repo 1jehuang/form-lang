@@ -77,7 +77,7 @@ import FormLang.Backend.X64Fetched
 import FormLang.Machine.RVCold
 import FormLang.Machine.NaturalTrace
 import FormLang.Machine.VectorBoot
-import FormLang.Machine.EndToEnd
+import FormLang.Machine.Preflight
 
 /-! Audit every declaration in the imported FormLang modules, including private
 helpers. This checks axiom dependencies, not the scope of a theorem's statement. -/
@@ -301,3 +301,7 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.Supervisor.step
 #print axioms FormLang.Machine.EndToEnd.execute
 #print axioms FormLang.Machine.EndToEnd.forever
+#print axioms FormLang.Machine.TraceObservation.user
+#print axioms FormLang.Machine.TraceObservation.divide
+#print axioms FormLang.Machine.Preflight.frontier
+#print axioms FormLang.Machine.Preflight.complete
