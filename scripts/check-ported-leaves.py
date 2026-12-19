@@ -427,6 +427,12 @@ GATES = [
      # The near selector returns t instead of p.
      '(pick Nat (bvTB t i) p zero)', '(pick Nat (bvTB t i) t zero)',
      'mcv_near_val'),
+    ('MyersFused',
+     ['mfL', 'mfA', 'mfS', 'mfR', 'mf_ok_hi', 'mf_shl0', 'mf_shlS', 'mf_pow2_add', 'mf_cat_ok', 'mf_clo', 'mf_chi', 'mf_or_no', 'mf_s_ok', 'mf_hand_lo', 'mf_hand_cases', 'mf_hand_hi', 'mf_handoff', 'mfK63', 'mf_handoff64', 'mf_handoff_ex', 'mf_alt_bit', 'mf_alternative', 'mfW256', 'mf_alternative256', 'mfP', 'mfRange', 'mfNine', 'mfEdge', 'mfEdges', 'mfNodup', 'mfPeq', 'mfElem', 'mfNodupB', 'mf_beq_refl', 'mf_peq_refl', 'mf_elem_mem', 'mf_pick_split', 'mf_nodup_sound', 'mfValid', 'mf_coverage', 'mf_within_line', 'mf_lin_p', 'mf_lin_q', 'mf_lin4', 'mf_endpoints', 'mf_endpoints_ex', 'mfFoldl', 'mf_foldl_append', 'mf_resume'],
+     # The handoff low part shifts hi instead of lo.
+     'def mfA : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvOr (succ k) (bvShl (succ k) one hi) (bvShr k lo)',
+     'def mfA : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvOr (succ k) (bvShl (succ k) one hi) (bvShr k hi)',
+     'mf_hand_hi'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
