@@ -1,0 +1,282 @@
+import ArchCore
+import PList
+
+# Port of FormLang/Architecture/Counterexample.lean: bounded falsification by
+# iterative deepening over an explicit successor function. Every edge records
+# its target so even nondeterministic labels replay unambiguously.
+# Lean's inductive `Replay` is given by structural recursion on the trace
+# (stop: bad s; step: edge available at s and the rest replays from its
+# target), which has exactly the same inhabitants. Lean's `Bool` is Bit,
+# `findSome?`, `Option.map` and `orElse` are cxFindSome, cxOMap, cxOrElse
+# (orElse takes the fallback by value, which is the same function).
+# Status: found PROVED, missed PROVED, depth_sound PROVED, depth_complete
+# PROVED, complete PROVED, sound PROVED, shortest PROVED, found_race PROVED,
+# replay_race PROVED, too_shallow PROVED, atomic_control PROVED, bad_start
+# PROVED. No OPEN items, no axioms.
+
+def cxFindSome : forall (X Y : Type), (X -> Option Y) -> List X -> Option Y :=
+  fun (X Y : Type) (f : X -> Option Y) (l : List X) =>
+    lrec X (fun (l : List X) => Option Y) (none Y)
+      (fun (x : X) (xs : List X) (r : Option Y) => optionRec Y (fun (o : Option Y) => Option Y) r (fun (y : Y) => some Y y) (f x)) l
+def cxOMap : forall (X Y : Type), (X -> Y) -> Option X -> Option Y :=
+  fun (X Y : Type) (f : X -> Y) (o : Option X) => optionRec X (fun (o : Option X) => Option Y) (none Y) (fun (x : X) => some Y (f x)) o
+def cxOrElse : forall (X : Type), Option X -> Option X -> Option X :=
+  fun (X : Type) (a b : Option X) => optionRec X (fun (o : Option X) => Option X) b (fun (x : X) => some X x) a
+
+def cxReplayF : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> List (Prod A S) -> S -> Prop :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (l : List (Prod A S)) =>
+    lrec (Prod A S) (fun (l : List (Prod A S)) => S -> Prop) (fun (s : S) => Holds (bad s))
+      (fun (e : Prod A S) (es : List (Prod A S)) (r : S -> Prop) (s : S) => And (Mem (Prod A S) e (next s)) (r (snd A S e))) l
+# Every edge is available at its source and the final state violates the check.
+def CxReplay : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> S -> List (Prod A S) -> Prop :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (s : S) (es : List (Prod A S)) => cxReplayF S A next bad es s
+
+# Search one depth, breaking ties in successor order.
+def cxAtDepth : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> Nat -> S -> Option (List (Prod A S)) :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (n : Nat) =>
+    natRec (fun (k : Nat) => S -> Option (List (Prod A S))) (fun (s : S) => pick (Option (List (Prod A S))) (bad s) (some (List (Prod A S)) (nilL (Prod A S))) (none (List (Prod A S))))
+      (fun (k : Nat) (r : S -> Option (List (Prod A S))) (s : S) => cxFindSome (Prod A S) (List (Prod A S)) (fun (e : (Prod A S)) => cxOMap (List (Prod A S)) (List (Prod A S)) (consL (Prod A S) e) (r (snd A S e))) (next s)) n
+# Iterative deepening includes the start, even with no fuel or successors.
+def cxSearch : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> Nat -> S -> Option (List (Prod A S)) :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (n : Nat) =>
+    natRec (fun (k : Nat) => S -> Option (List (Prod A S))) (fun (s : S) => cxAtDepth S A next bad zero s)
+      (fun (k : Nat) (r : S -> Option (List (Prod A S))) (s : S) => cxOrElse (List (Prod A S)) (r s) (cxAtDepth S A next bad (succ k) s)) n
+
+theorem cx_opt_cases (X : Type) (o : Option X) (Q : Prop) (hn : Eq (Option X) o (none X) -> Q)
+    (hs : forall (x : X), Eq (Option X) o (some X x) -> Q) : Q :=
+  optionInd X (fun (p : Option X) => Eq (Option X) o p -> Q) hn hs o (eq_refl o)
+theorem cx_some_none (X : Type) (x : X) (h : Eq (Option X) (some X x) (none X)) (Q : Prop) : Q :=
+  opt_none_ne_some X x (@eq_symm (Option X) (some X x) (none X) h) Q
+
+def CxFound : forall (X Y : Type), (X -> Option Y) -> Y -> List X -> Prop :=
+  fun (X Y : Type) (f : X -> Option Y) (y : Y) (xs : List X) => Ex X (fun (x : X) => And (Mem X x xs) (Eq (Option Y) (f x) (some Y y)))
+def cxCase : forall (X Y : Type), (X -> Option Y) -> List X -> Option Y -> Option Y :=
+  fun (X Y : Type) (f : X -> Option Y) (xs : List X) (p : Option Y) => optionRec Y (fun (o : Option Y) => Option Y) (cxFindSome X Y f xs) (fun (z : Y) => some Y z) p
+
+theorem cx_found (X Y : Type) (f : X -> Option Y) (y : Y) : forall (xs : List X),
+    Eq (Option Y) (cxFindSome X Y f xs) (some Y y) -> CxFound X Y f y xs :=
+  lind X (fun (xs : List X) => Eq (Option Y) (cxFindSome X Y f xs) (some Y y) -> CxFound X Y f y xs)
+    (fun (h : Eq (Option Y) (none Y) (some Y y)) => opt_none_ne_some Y y h (CxFound X Y f y (nilL X)))
+    (fun (x : X) (xs : List X) (ih : Eq (Option Y) (cxFindSome X Y f xs) (some Y y) -> CxFound X Y f y xs)
+        (h : Eq (Option Y) (cxCase X Y f xs (f x)) (some Y y)) =>
+      cx_opt_cases Y (f x) (CxFound X Y f y (consL X x xs))
+        (fun (e : Eq (Option Y) (f x) (none Y)) =>
+          ih (@eq_subst (Option Y) (f x) (none Y) (fun (p : Option Y) => Eq (Option Y) (cxCase X Y f xs p) (some Y y)) e h)
+            (CxFound X Y f y (consL X x xs))
+            (fun (a : X) (pa : And (Mem X a xs) (Eq (Option Y) (f a) (some Y y))) =>
+              ex_intro (fun (b : X) => And (Mem X b (consL X x xs)) (Eq (Option Y) (f b) (some Y y))) a
+                (@and_intro (Mem X a (consL X x xs)) (Eq (Option Y) (f a) (some Y y))
+                  (mem_tail X a x xs (@and_left (Mem X a xs) (Eq (Option Y) (f a) (some Y y)) pa))
+                  (@and_right (Mem X a xs) (Eq (Option Y) (f a) (some Y y)) pa))))
+        (fun (z : Y) (e : Eq (Option Y) (f x) (some Y z)) =>
+          ex_intro (fun (b : X) => And (Mem X b (consL X x xs)) (Eq (Option Y) (f b) (some Y y))) x
+            (@and_intro (Mem X x (consL X x xs)) (Eq (Option Y) (f x) (some Y y)) (mem_head X x xs)
+              (@eq_trans (Option Y) (f x) (some Y z) (some Y y) e
+                (@eq_subst (Option Y) (f x) (some Y z) (fun (p : Option Y) => Eq (Option Y) (cxCase X Y f xs p) (some Y y)) e h)))))
+
+theorem cx_missed (X Y : Type) (f : X -> Option Y) (x : X) : forall (xs : List X),
+    Eq (Option Y) (cxFindSome X Y f xs) (none Y) -> Mem X x xs -> Eq (Option Y) (f x) (none Y) :=
+  lind X (fun (xs : List X) => Eq (Option Y) (cxFindSome X Y f xs) (none Y) -> Mem X x xs -> Eq (Option Y) (f x) (none Y))
+    (fun (h : Eq (Option Y) (none Y) (none Y)) (m : Mem X x (nilL X)) => mem_nil X x (Eq (Option Y) (f x) (none Y)) m)
+    (fun (a : X) (xs : List X) (ih : Eq (Option Y) (cxFindSome X Y f xs) (none Y) -> Mem X x xs -> Eq (Option Y) (f x) (none Y))
+        (h : Eq (Option Y) (cxCase X Y f xs (f a)) (none Y)) (m : Or (Eq X x a) (Mem X x xs)) =>
+      cx_opt_cases Y (f a) (Eq (Option Y) (f x) (none Y))
+        (fun (e : Eq (Option Y) (f a) (none Y)) =>
+          m (Eq (Option Y) (f x) (none Y))
+            (fun (xa : Eq X x a) => @eq_subst X a x (fun (b : X) => Eq (Option Y) (f b) (none Y)) (@eq_symm X x a xa) e)
+            (fun (mx : Mem X x xs) => ih (@eq_subst (Option Y) (f a) (none Y) (fun (p : Option Y) => Eq (Option Y) (cxCase X Y f xs p) (none Y)) e h) mx))
+        (fun (z : Y) (e : Eq (Option Y) (f a) (some Y z)) =>
+          cx_some_none Y z (@eq_subst (Option Y) (f a) (some Y z) (fun (p : Option Y) => Eq (Option Y) (cxCase X Y f xs p) (none Y)) e h)
+            (Eq (Option Y) (f x) (none Y))))
+
+def CxDS : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> Nat -> Prop :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (n : Nat) =>
+    forall (s : S) (es : List (Prod A S)), Eq (Option (List (Prod A S))) (cxAtDepth S A next bad n s) (some (List (Prod A S)) es) ->
+      And (CxReplay S A next bad s es) (Eq Nat (length (Prod A S) es) n)
+def cxStep : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> Nat -> (Prod A S) -> Option (List (Prod A S)) :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (n : Nat) (e : (Prod A S)) => cxOMap (List (Prod A S)) (List (Prod A S)) (consL (Prod A S) e) (cxAtDepth S A next bad n (snd A S e))
+
+theorem cx_depth_sound (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) : forall (n : Nat), CxDS S A next bad n :=
+  natInd (CxDS S A next bad)
+    (fun (s : S) (es : List (Prod A S)) (h : Eq (Option (List (Prod A S))) (pick (Option (List (Prod A S))) (bad s) (some (List (Prod A S)) (nilL (Prod A S))) (none (List (Prod A S)))) (some (List (Prod A S)) es)) =>
+      bitInd (fun (b : Bit) => Same (bad s) b -> Eq (Option (List (Prod A S))) (pick (Option (List (Prod A S))) b (some (List (Prod A S)) (nilL (Prod A S))) (none (List (Prod A S)))) (some (List (Prod A S)) es) ->
+          And (CxReplay S A next bad s es) (Eq Nat (length (Prod A S) es) zero))
+        (fun (hb : Same (bad s) yes) (k : Eq (Option (List (Prod A S))) (some (List (Prod A S)) (nilL (Prod A S))) (some (List (Prod A S)) es)) =>
+          @eq_subst (List (Prod A S)) (nilL (Prod A S)) es (fun (l : List (Prod A S)) => And (CxReplay S A next bad s l) (Eq Nat (length (Prod A S) l) zero))
+            (opt_some_inj (List (Prod A S)) (nilL (Prod A S)) es k)
+            (@and_intro (Holds (bad s)) (Eq Nat zero zero) hb (eq_refl zero)))
+        (fun (hb : Same (bad s) no) (k : Eq (Option (List (Prod A S))) (none (List (Prod A S))) (some (List (Prod A S)) es)) =>
+          opt_none_ne_some (List (Prod A S)) es k (And (CxReplay S A next bad s es) (Eq Nat (length (Prod A S) es) zero)))
+        (bad s) (fun (Q : Bit -> Prop) (q : Q (bad s)) => q) h)
+    (fun (n : Nat) (ih : CxDS S A next bad n) (s : S) (es : List (Prod A S))
+        (h : Eq (Option (List (Prod A S))) (cxFindSome (Prod A S) (List (Prod A S)) (cxStep S A next bad n) (next s)) (some (List (Prod A S)) es)) =>
+      cx_found (Prod A S) (List (Prod A S)) (cxStep S A next bad n) es (next s) h (And (CxReplay S A next bad s es) (Eq Nat (length (Prod A S) es) (succ n)))
+        (fun (e : (Prod A S)) (pe : And (Mem (Prod A S) e (next s)) (Eq (Option (List (Prod A S))) (cxStep S A next bad n e) (some (List (Prod A S)) es))) =>
+          cx_opt_cases (List (Prod A S)) (cxAtDepth S A next bad n (snd A S e)) (And (CxReplay S A next bad s es) (Eq Nat (length (Prod A S) es) (succ n)))
+            (fun (q : Eq (Option (List (Prod A S))) (cxAtDepth S A next bad n (snd A S e)) (none (List (Prod A S)))) =>
+              opt_none_ne_some (List (Prod A S)) es
+                (@eq_subst (Option (List (Prod A S))) (cxAtDepth S A next bad n (snd A S e)) (none (List (Prod A S))) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOMap (List (Prod A S)) (List (Prod A S)) (consL (Prod A S) e) p) (some (List (Prod A S)) es)) q
+                  (@and_right (Mem (Prod A S) e (next s)) (Eq (Option (List (Prod A S))) (cxStep S A next bad n e) (some (List (Prod A S)) es)) pe))
+                (And (CxReplay S A next bad s es) (Eq Nat (length (Prod A S) es) (succ n))))
+            (fun (r : List (Prod A S)) (q : Eq (Option (List (Prod A S))) (cxAtDepth S A next bad n (snd A S e)) (some (List (Prod A S)) r)) =>
+              @eq_subst (List (Prod A S)) (consL (Prod A S) e r) es (fun (l : List (Prod A S)) => And (CxReplay S A next bad s l) (Eq Nat (length (Prod A S) l) (succ n)))
+                (opt_some_inj (List (Prod A S)) (consL (Prod A S) e r) es
+                  (@eq_subst (Option (List (Prod A S))) (cxAtDepth S A next bad n (snd A S e)) (some (List (Prod A S)) r) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOMap (List (Prod A S)) (List (Prod A S)) (consL (Prod A S) e) p) (some (List (Prod A S)) es)) q
+                    (@and_right (Mem (Prod A S) e (next s)) (Eq (Option (List (Prod A S))) (cxStep S A next bad n e) (some (List (Prod A S)) es)) pe)))
+                (ih (snd A S e) r q (And (CxReplay S A next bad s (consL (Prod A S) e r)) (Eq Nat (length (Prod A S) (consL (Prod A S) e r)) (succ n)))
+                  (fun (rr : CxReplay S A next bad (snd A S e) r) (len : Eq Nat (length (Prod A S) r) n) =>
+                    @and_intro (CxReplay S A next bad s (consL (Prod A S) e r)) (Eq Nat (succ (length (Prod A S) r)) (succ n))
+                      (@and_intro (Mem (Prod A S) e (next s)) (CxReplay S A next bad (snd A S e) r)
+                        (@and_left (Mem (Prod A S) e (next s)) (Eq (Option (List (Prod A S))) (cxStep S A next bad n e) (some (List (Prod A S)) es)) pe) rr)
+                      (@eq_congr Nat Nat (length (Prod A S) r) n succ len))))))
+
+def CxDC : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> List (Prod A S) -> Prop :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (es : List (Prod A S)) =>
+    forall (s : S), CxReplay S A next bad s es -> Not (Eq (Option (List (Prod A S))) (cxAtDepth S A next bad (length (Prod A S) es) s) (none (List (Prod A S))))
+
+theorem cx_depth_complete (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) : forall (es : List (Prod A S)), CxDC S A next bad es :=
+  lind (Prod A S) (CxDC S A next bad)
+    (fun (s : S) (hb : Same (bad s) yes) (h : Eq (Option (List (Prod A S))) (pick (Option (List (Prod A S))) (bad s) (some (List (Prod A S)) (nilL (Prod A S))) (none (List (Prod A S)))) (none (List (Prod A S)))) =>
+      cx_some_none (List (Prod A S)) (nilL (Prod A S)) (hb (fun (b : Bit) => Eq (Option (List (Prod A S))) (pick (Option (List (Prod A S))) b (some (List (Prod A S)) (nilL (Prod A S))) (none (List (Prod A S)))) (none (List (Prod A S)))) h) Falsity)
+    (fun (e : (Prod A S)) (es : List (Prod A S)) (ih : CxDC S A next bad es) (s : S)
+        (r : And (Mem (Prod A S) e (next s)) (CxReplay S A next bad (snd A S e) es))
+        (h : Eq (Option (List (Prod A S))) (cxFindSome (Prod A S) (List (Prod A S)) (cxStep S A next bad (length (Prod A S) es)) (next s)) (none (List (Prod A S)))) =>
+      cx_opt_cases (List (Prod A S)) (cxAtDepth S A next bad (length (Prod A S) es) (snd A S e)) Falsity
+        (fun (q : Eq (Option (List (Prod A S))) (cxAtDepth S A next bad (length (Prod A S) es) (snd A S e)) (none (List (Prod A S)))) =>
+          ih (snd A S e) (@and_right (Mem (Prod A S) e (next s)) (CxReplay S A next bad (snd A S e) es) r) q)
+        (fun (z : List (Prod A S)) (q : Eq (Option (List (Prod A S))) (cxAtDepth S A next bad (length (Prod A S) es) (snd A S e)) (some (List (Prod A S)) z)) =>
+          cx_some_none (List (Prod A S)) (consL (Prod A S) e z)
+            (@eq_subst (Option (List (Prod A S))) (cxAtDepth S A next bad (length (Prod A S) es) (snd A S e)) (some (List (Prod A S)) z) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOMap (List (Prod A S)) (List (Prod A S)) (consL (Prod A S) e) p) (none (List (Prod A S)))) q
+              (cx_missed (Prod A S) (List (Prod A S)) (cxStep S A next bad (length (Prod A S) es)) e (next s) h (@and_left (Mem (Prod A S) e (next s)) (CxReplay S A next bad (snd A S e) es) r)))
+            Falsity))
+
+# Failure excludes every violating replay within the inclusive bound.
+theorem cx_complete (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (s : S) (es : List (Prod A S))
+    (r : CxReplay S A next bad s es) : forall (n : Nat), Le (length (Prod A S) es) n -> Not (Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S)))) :=
+  natInd (fun (n : Nat) => Le (length (Prod A S) es) n -> Not (Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S)))))
+    (fun (le : Le (length (Prod A S) es) zero) =>
+      @eq_subst Nat (length (Prod A S) es) zero (fun (k : Nat) => Not (Eq (Option (List (Prod A S))) (cxAtDepth S A next bad k s) (none (List (Prod A S)))))
+        (le_antisymm (length (Prod A S) es) zero le (le_zero (length (Prod A S) es))) (cx_depth_complete S A next bad es s r))
+    (fun (n : Nat) (ih : Le (length (Prod A S) es) n -> Not (Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S))))) (le : Le (length (Prod A S) es) (succ n))
+        (h : Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) (cxSearch S A next bad n s) (cxAtDepth S A next bad (succ n) s)) (none (List (Prod A S)))) =>
+      cx_opt_cases (List (Prod A S)) (cxSearch S A next bad n s) Falsity
+        (fun (q : Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S)))) =>
+          lt_or_le (length (Prod A S) es) (succ n) Falsity
+            (fun (lt : Lt (length (Prod A S) es) (succ n)) => ih lt q)
+            (fun (ge : Le (succ n) (length (Prod A S) es)) =>
+              @eq_subst Nat (length (Prod A S) es) (succ n) (fun (k : Nat) => Not (Eq (Option (List (Prod A S))) (cxAtDepth S A next bad k s) (none (List (Prod A S)))))
+                (le_antisymm (length (Prod A S) es) (succ n) le ge) (cx_depth_complete S A next bad es s r)
+                (@eq_subst (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S))) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) p (cxAtDepth S A next bad (succ n) s)) (none (List (Prod A S)))) q h)))
+        (fun (z : List (Prod A S)) (q : Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z)) =>
+          cx_some_none (List (Prod A S)) z (@eq_subst (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) p (cxAtDepth S A next bad (succ n) s)) (none (List (Prod A S)))) q h) Falsity))
+
+def CxSound : forall (S A : Type), (S -> List (Prod A S)) -> (S -> Bit) -> S -> List (Prod A S) -> Nat -> Prop :=
+  fun (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (s : S) (es : List (Prod A S)) (n : Nat) =>
+    Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) es) -> And (CxReplay S A next bad s es) (Le (length (Prod A S) es) n)
+
+theorem cx_sound (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (s : S) (es : List (Prod A S)) : forall (n : Nat), CxSound S A next bad s es n :=
+  natInd (CxSound S A next bad s es)
+    (fun (h : Eq (Option (List (Prod A S))) (cxAtDepth S A next bad zero s) (some (List (Prod A S)) es)) =>
+      cx_depth_sound S A next bad zero s es h (And (CxReplay S A next bad s es) (Le (length (Prod A S) es) zero))
+        (fun (rr : CxReplay S A next bad s es) (len : Eq Nat (length (Prod A S) es) zero) =>
+          @and_intro (CxReplay S A next bad s es) (Le (length (Prod A S) es) zero) rr (le_of_eq (length (Prod A S) es) zero len)))
+    (fun (n : Nat) (ih : CxSound S A next bad s es n)
+        (h : Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) (cxSearch S A next bad n s) (cxAtDepth S A next bad (succ n) s)) (some (List (Prod A S)) es)) =>
+      cx_opt_cases (List (Prod A S)) (cxSearch S A next bad n s) (And (CxReplay S A next bad s es) (Le (length (Prod A S) es) (succ n)))
+        (fun (q : Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S)))) =>
+          cx_depth_sound S A next bad (succ n) s es
+            (@eq_subst (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S))) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) p (cxAtDepth S A next bad (succ n) s)) (some (List (Prod A S)) es)) q h)
+            (And (CxReplay S A next bad s es) (Le (length (Prod A S) es) (succ n)))
+            (fun (rr : CxReplay S A next bad s es) (len : Eq Nat (length (Prod A S) es) (succ n)) =>
+              @and_intro (CxReplay S A next bad s es) (Le (length (Prod A S) es) (succ n)) rr (le_of_eq (length (Prod A S) es) (succ n) len)))
+        (fun (z : List (Prod A S)) (q : Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z)) =>
+          ih (@eq_trans (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z) (some (List (Prod A S)) es) q
+               (@eq_subst (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) p (cxAtDepth S A next bad (succ n) s)) (some (List (Prod A S)) es)) q h))
+            (And (CxReplay S A next bad s es) (Le (length (Prod A S) es) (succ n)))
+            (fun (rr : CxReplay S A next bad s es) (le : Le (length (Prod A S) es) n) =>
+              @and_intro (CxReplay S A next bad s es) (Le (length (Prod A S) es) (succ n)) rr (le_trans (length (Prod A S) es) n (succ n) le (le_succ n)))))
+
+# Minimal among all violating traces, not just those in the search tree.
+theorem cx_shortest (S A : Type) (next : S -> List (Prod A S)) (bad : S -> Bit) (s : S) (es other : List (Prod A S))
+    (r : CxReplay S A next bad s other) : forall (n : Nat),
+    Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) es) -> Le (length (Prod A S) es) (length (Prod A S) other) :=
+  natInd (fun (n : Nat) => Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) es) -> Le (length (Prod A S) es) (length (Prod A S) other))
+    (fun (h : Eq (Option (List (Prod A S))) (cxSearch S A next bad zero s) (some (List (Prod A S)) es)) =>
+      le_trans (length (Prod A S) es) zero (length (Prod A S) other)
+        (@and_right (CxReplay S A next bad s es) (Le (length (Prod A S) es) zero) (cx_sound S A next bad s es zero h)) (le_zero (length (Prod A S) other)))
+    (fun (n : Nat) (ih : Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) es) -> Le (length (Prod A S) es) (length (Prod A S) other))
+        (h : Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) (cxSearch S A next bad n s) (cxAtDepth S A next bad (succ n) s)) (some (List (Prod A S)) es)) =>
+      cx_opt_cases (List (Prod A S)) (cxSearch S A next bad n s) (Le (length (Prod A S) es) (length (Prod A S) other))
+        (fun (q : Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (none (List (Prod A S)))) =>
+          lt_or_le n (length (Prod A S) other) (Le (length (Prod A S) es) (length (Prod A S) other))
+            (fun (lt : Lt n (length (Prod A S) other)) =>
+              le_trans (length (Prod A S) es) (succ n) (length (Prod A S) other)
+                (@and_right (CxReplay S A next bad s es) (Le (length (Prod A S) es) (succ n)) (cx_sound S A next bad s es (succ n) h)) lt)
+            (fun (small : Le (length (Prod A S) other) n) => cx_complete S A next bad s other r n small q (Le (length (Prod A S) es) (length (Prod A S) other))))
+        (fun (z : List (Prod A S)) (q : Eq (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z)) =>
+          ih (@eq_trans (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z) (some (List (Prod A S)) es) q
+               (@eq_subst (Option (List (Prod A S))) (cxSearch S A next bad n s) (some (List (Prod A S)) z) (fun (p : Option (List (Prod A S))) => Eq (Option (List (Prod A S))) (cxOrElse (List (Prod A S)) p (cxAtDepth S A next bad (succ n) s)) (some (List (Prod A S)) es)) q h))))
+
+# LostUpdate: two one-shot increments under sequentially consistent
+# interleaving. The scheduler chooses either unfinished thread at each boundary.
+def CxThread : Type := %type
+def cxLeft : CxThread := %ctor
+def cxRight : CxThread := %ctor
+def cxThreadRec : forall (C : CxThread -> Type), C cxLeft -> C cxRight -> forall (t : CxThread), C t := %rec
+def CxLocal : Type := %type
+def cxReady : CxLocal := %ctor
+def cxLoaded : Nat -> CxLocal := %ctor
+def cxDone : CxLocal := %ctor
+def cxLocalRec : forall (C : CxLocal -> Type), C cxReady -> (forall (v : Nat), C (cxLoaded v)) -> C cxDone -> forall (l : CxLocal), C l := %rec
+def CxState : Type := %type
+def cxMk : Nat -> CxLocal -> CxLocal -> CxState := %ctor
+def cxStateRec : forall (C : CxState -> Type), (forall (n : Nat) (l r : CxLocal), C (cxMk n l r)) -> forall (s : CxState), C s := %rec
+def cxCount : CxState -> Nat := cxStateRec (fun (s : CxState) => Nat) (fun (n : Nat) (l r : CxLocal) => n)
+def cxLhs : CxState -> CxLocal := cxStateRec (fun (s : CxState) => CxLocal) (fun (n : Nat) (l r : CxLocal) => l)
+def cxRhs : CxState -> CxLocal := cxStateRec (fun (s : CxState) => CxLocal) (fun (n : Nat) (l r : CxLocal) => r)
+
+def cxStart : CxState := cxMk zero cxReady cxReady
+
+def cxRun : Bit -> Nat -> CxLocal -> Option (Prod Nat CxLocal) := fun (atomic : Bit) (count : Nat) (l : CxLocal) =>
+  cxLocalRec (fun (l : CxLocal) => Option (Prod Nat CxLocal))
+    (pick (Option (Prod Nat CxLocal)) atomic (some (Prod Nat CxLocal) (pair Nat CxLocal (succ count) cxDone)) (some (Prod Nat CxLocal) (pair Nat CxLocal count (cxLoaded count))))
+    (fun (saved : Nat) => some (Prod Nat CxLocal) (pair Nat CxLocal (succ saved) cxDone))
+    (none (Prod Nat CxLocal)) l
+
+def cxFilterMap : forall (X Y : Type), (X -> Option Y) -> List X -> List Y := fun (X Y : Type) (f : X -> Option Y) (l : List X) =>
+  lrec X (fun (l : List X) => List Y) (nilL Y)
+    (fun (x : X) (xs : List X) (r : List Y) => optionRec Y (fun (o : Option Y) => List Y) r (fun (y : Y) => consL Y y r) (f x)) l
+
+def cxEdge : Bit -> CxState -> CxThread -> Option (Prod CxThread CxState) := fun (atomic : Bit) (s : CxState) (t : CxThread) =>
+  cxThreadRec (fun (t : CxThread) => Option (Prod CxThread CxState))
+    (cxOMap (Prod Nat CxLocal) (Prod CxThread CxState)
+      (fun (p : Prod Nat CxLocal) => pair CxThread CxState cxLeft (cxMk (fst Nat CxLocal p) (snd Nat CxLocal p) (cxRhs s))) (cxRun atomic (cxCount s) (cxLhs s)))
+    (cxOMap (Prod Nat CxLocal) (Prod CxThread CxState)
+      (fun (p : Prod Nat CxLocal) => pair CxThread CxState cxRight (cxMk (fst Nat CxLocal p) (cxLhs s) (snd Nat CxLocal p))) (cxRun atomic (cxCount s) (cxRhs s)))
+    t
+def cxSteps : Bit -> CxState -> List (Prod CxThread CxState) := fun (atomic : Bit) (s : CxState) =>
+  cxFilterMap CxThread (Prod CxThread CxState) (cxEdge atomic s) (consL CxThread cxLeft (consL CxThread cxRight (nilL CxThread)))
+
+def cxFinished : CxLocal -> Bit := cxLocalRec (fun (l : CxLocal) => Bit) no (fun (v : Nat) => no) yes
+def cxLost : CxState -> Bit := fun (s : CxState) => andB (andB (cxFinished (cxLhs s)) (cxFinished (cxRhs s))) (notB (beq (cxCount s) two))
+
+def CxE : Type := Prod CxThread CxState
+def cxRace : List (Prod CxThread CxState) :=
+  consL CxE (pair CxThread CxState cxLeft (cxMk zero (cxLoaded zero) cxReady))
+    (consL CxE (pair CxThread CxState cxRight (cxMk zero (cxLoaded zero) (cxLoaded zero)))
+    (consL CxE (pair CxThread CxState cxLeft (cxMk one cxDone (cxLoaded zero)))
+    (consL CxE (pair CxThread CxState cxRight (cxMk one cxDone cxDone)) (nilL CxE))))
+
+def cxFour : Nat := succ three
+def CxOption : Type := Option (List (Prod CxThread CxState))
+theorem cx_found_race : Eq CxOption (cxSearch CxState CxThread (cxSteps no) cxLost cxFour cxStart) (some (List CxE) cxRace) :=
+  eq_refl (some (List CxE) cxRace)
+theorem cx_replay_race : CxReplay CxState CxThread (cxSteps no) cxLost cxStart cxRace :=
+  @and_left (CxReplay CxState CxThread (cxSteps no) cxLost cxStart cxRace) (Le (length CxE cxRace) cxFour)
+    (cx_sound CxState CxThread (cxSteps no) cxLost cxStart cxRace cxFour cx_found_race)
+theorem cx_too_shallow : Eq CxOption (cxSearch CxState CxThread (cxSteps no) cxLost three cxStart) (none (List CxE)) :=
+  eq_refl (none (List CxE))
+theorem cx_atomic_control : Eq CxOption (cxSearch CxState CxThread (cxSteps yes) cxLost cxFour cxStart) (none (List CxE)) :=
+  eq_refl (none (List CxE))
+theorem cx_bad_start : Eq CxOption (cxSearch CxState CxThread (cxSteps yes) cxLost zero (cxMk one cxDone cxDone)) (some (List CxE) (nilL CxE)) :=
+  eq_refl (some (List CxE) (nilL CxE))

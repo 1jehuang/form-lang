@@ -114,6 +114,13 @@ GATES = [
      '(xcons (imovCr3 nz) (xcons (ild nz nz) xnil))',
      '(xcons (imov nz one) (xcons (ild nz nz) xnil))',
      'ex_urun'),
+    ('ArchCounterexample',
+     ['cx_found', 'cx_missed', 'cx_depth_sound', 'cx_depth_complete', 'cx_complete', 'cx_sound', 'cx_shortest',
+      'cx_found_race', 'cx_replay_race', 'cx_too_shallow', 'cx_atomic_control', 'cx_bad_start'],
+     # The race trace ends with the right thread still loaded, so search finds a different trace.
+     '(cxMk one cxDone cxDone)) (nilL CxE)',
+     '(cxMk one cxDone (cxLoaded zero))) (nilL CxE)',
+     'cx_found_race'),
 ]
 
 if __name__ == '__main__':
