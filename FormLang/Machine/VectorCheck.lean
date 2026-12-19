@@ -7,7 +7,7 @@ open Stage2 Simd Simd.Relocation Backend.Rv64
 
 /-- Undo compact control displacements in reservation coordinates. This is
 only witness discovery: admission and exact recompaction check the result. -/
-private def expand (p : List Row) (i : Nat) (r : Row) : Row :=
+def expand (p : List Row) (i : Nat) (r : Row) : Row :=
   let delta := fun (o : Int) =>
     (oldPC p ((i : Int) + o).toNat : Int) - oldPC p i
   match r with

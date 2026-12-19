@@ -40,9 +40,9 @@ theorem cold (ok : Target.check rows file .rv64 = some C) (data : Artifact.Bytes
     Corresponds (place file.data.toList (ram data)) (initialTarget (codes data)) :=
   place_corresponds (fits ok) (injected_entry (framed_injected data) (small data))
 
-/-- Canonical framed RAM needs no host-memory hypothesis. Only mapped cells
-are observed, so the simulation itself needs no input length bound. -/
-theorem rv64 (ok : Target.check rows file .rv64 = some C) (data : Artifact.Bytes) :
+/-- Scalar cold execution at any framed input, including reverse execution
+    when the source is defined. -/
+def Executes (C : List Instr) (file : ByteArray) (data : Artifact.Bytes) : Prop :=
     let text := codes data
     let m := ram data
     (∀ {u n}, RVPhysical.Run C Resource.memoryEnd 0 (initialForm text) C.length u n →
@@ -51,7 +51,12 @@ theorem rv64 (ok : Target.check rows file .rv64 = some C) (data : Artifact.Bytes
     (RVBack.Defined C 0 (initialForm text) → ∀ {counter q v b n},
       RVScalar.Stops file text m counter q v b n →
       q = (start C C.length : Int) ∧ ∃ u,
-        RVPhysical.Run C Resource.memoryEnd 0 (initialForm text) C.length u n ∧ Observes u v b) :=
+        RVPhysical.Run C Resource.memoryEnd 0 (initialForm text) C.length u n ∧ Observes u v b)
+
+/-- Canonical framed RAM needs no host-memory hypothesis. Only mapped cells
+are observed, so the simulation itself needs no input length bound. -/
+theorem rv64 (ok : Target.check rows file .rv64 = some C) (data : Artifact.Bytes) :
+    Executes C file data :=
   Target.rv64 ok (small data) (cold ok data)
 
 end FormLang.Machine.RVCold

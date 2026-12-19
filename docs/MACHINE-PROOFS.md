@@ -23,7 +23,7 @@ From the repository root, with the pinned Lean toolchain and a built
 
 ```sh
 lake build FormLang.Machine.Platform FormLang.Machine.ExecProof \
-  FormLang.Machine.VectorBoot FormLang.Machine.NaturalTrace \
+  FormLang.Machine.Generated FormLang.Machine.NaturalTrace \
   FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
 lake env lean scripts/kernel/MachineAudit.lean
 
@@ -66,6 +66,18 @@ checker execution and the correspondence between the modeled and real
 machines are separate trust boundaries.
 
 ## What the generated-code proofs cover
+
+[Generated.end_to_end](../FormLang/Machine/Generated.lean) starts at the
+modeled proof-carrying compiler, **not** a successful machine check.
+For every installed scalar or mixed RV64 file it derives the independent
+check, the exact correspondence with the proof call's ISA snapshot and
+cold execution. It retains the existing seed, service and operating-system
+contracts and the destination-preservation result on failure.
+`Generated.checkedBuild` also works directly from the shared-fragment receipt.
+The proof uses [bounds on all lowered scalar operands](../FormLang/Machine/ScalarWords.lean)
+and [inversion of compact vector jumps](../FormLang/Machine/ExpandedRows.lean),
+including jumps to the terminal instruction. It does not extend the modeled
+frontend's language to every input accepted by the shipped CLI.
 
 * [Target.checked](../FormLang/Machine/Target.lean) gives unique canonical
   32-byte rows, without trusting an instruction map supplied by the emitter.

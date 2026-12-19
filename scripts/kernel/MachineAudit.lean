@@ -4,7 +4,7 @@ import FormLang.Machine.ExecProof
 import FormLang.Machine.NaturalTrace
 import FormLang.Machine.ObjectProgress
 import FormLang.Machine.RVProgress
-import FormLang.Machine.VectorBoot
+import FormLang.Machine.Generated
 
 /-! Audit the generated-code and supervisor proofs separately. The RV64
 backend imports a different compiler closure; it must not change the
@@ -25,6 +25,11 @@ run_meta do
             throwError m!"unexpected axiom {ax} in {root} from {mod}"
   unless decls > 0 do throwError "empty machine proof audit"
   logInfo m!"Machine: audited {decls} declarations across {modules} source modules"
+
+-- The proof-carrying compiler supplies its own byte and layout premises.
+open FormLang in
+example {fs tr bs} (ok : Stage2.ProofGate.verifyAny fs tr bs = true) :
+    ∃ cells, Machine.Generated.Executes fs tr bs cells := Machine.Generated.issued ok
 
 -- Prevent a new target-success or execution-trace premise at the gate.
 open FormLang.Machine in
