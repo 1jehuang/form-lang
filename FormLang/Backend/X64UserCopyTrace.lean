@@ -128,7 +128,7 @@ private theorem successful (ok : m.check = true) (low : t.r 6 < X86.KBASE)
     simp [tick,read,start,low,hit,a,loaded,exec1]
   exact test_more ok _ nz (.step read issueLoad toStore)
 
-private theorem First.more {s j : Nat} (here : user s ≠ none) (tail : First user (s+8) n j) :
+theorem First.more {s j : Nat} (here : user s ≠ none) (tail : First user (s+8) n j) :
     First user s (n+1) (j+1) := by
   refine ⟨Nat.succ_le_succ tail.bound,?_,?_⟩
   · rintro (_ | a) ha
