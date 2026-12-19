@@ -1,0 +1,51 @@
+import LimitRun
+
+def LInv (W M : Type1) : Type2 := XStep -> XState W M -> Prop
+
+def LInductive (W M : Type1) (drive : LDrive W M) (inv : LInv W M) : Prop :=
+  forall (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+    drive l s pc b n e o p allow why -> allow -> inv l s -> inv o (kRun W M p s)
+
+def LOpen (W M : Type1) (drive : LDrive W M) (inv : LInv W M) : Prop :=
+  forall (l : XStep) (s : XState W M), inv l s -> LStuck W M drive l s -> LFalse
+
+theorem lSafe (W M : Type1) (drive : LDrive W M) (inv : LInv W M)
+    (step : LInductive W M drive inv) (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (src : LPath W M drive v l s z last t h) (init : inv l s) : inv last t :=
+  src (fun (a : XEnv W M XTest) (i : XStep) (x : XState W M) (c : XEnv W M XTest)
+           (j : XStep) (y : XState W M) (r : XVisits W) => inv i x -> inv j y)
+    (fun (a : XEnv W M XTest) (i : XStep) (x : XState W M) (ok : inv i x) => ok)
+    (fun (a : XEnv W M XTest) (i : XStep) (x : XState W M) (c : XEnv W M XTest)
+         (j : XStep) (y : XState W M) (r : XVisits W)
+         (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (o : XStep) (p : KOp W M)
+         (allow why : Prop) (offer : drive i x pc b n e o p allow why) (yes : allow)
+         (tail : inv o (kRun W M p x) -> inv j y) (ok : inv i x) =>
+      tail (step i x pc b n e o p allow why offer yes ok)) init
+
+theorem lFull (W M : Type1) (drive : LDrive W M) (inv : LInv W M)
+    (openNow : LOpen W M drive inv) (last : XStep) (t : XState W M) (h : XVisits W)
+    (k : XCount) (end : LEnd W M drive last t h k) (ok : inv last t) : XLength W h k :=
+  end (XLength W h k) (fun (full : XLength W h k) => full)
+    (fun (short : LShort W h k) (stop : LStuck W M drive last t) =>
+      openNow last t ok stop (XLength W h k))
+
+def LSIOffer (W M : Type1) (drive : LDrive W M) (inv : LInv W M) : Prop :=
+  forall (l : XStep) (s : XState W M), inv l s -> forall (Z : Prop),
+    (forall (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+        (o : XStep) (p : KOp W M) (allow why : Prop), drive l s pc b n e o p allow why -> Z) -> Z
+
+def LSIEnabled (W M : Type1) (drive : LDrive W M) (inv : LInv W M) : Prop :=
+  forall (l : XStep) (s : XState W M), inv l s ->
+    forall (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+        (o : XStep) (p : KOp W M) (allow why : Prop), drive l s pc b n e o p allow why -> allow
+
+theorem lsiOpen (W M : Type1) (drive : LDrive W M) (inv : LInv W M)
+    (some : LSIOffer W M drive inv) (enabled : LSIEnabled W M drive inv) : LOpen W M drive inv :=
+  fun (l : XStep) (s : XState W M) (ok : inv l s) (stop : LStuck W M drive l s) =>
+    stop LFalse (fun (idle : LIdle W M drive l s) => some l s ok LFalse idle)
+      (fun (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+           (o : XStep) (p : KOp W M) (allow why : Prop)
+           (offer : drive l s pc b n e o p allow why) (reason : why) (deny : allow -> LFalse) =>
+        deny (enabled l s ok pc b n e o p allow why offer))

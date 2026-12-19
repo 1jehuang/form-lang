@@ -1,0 +1,37 @@
+import FrameBytes
+
+# The only window oracle needed for ordinary writes looks at one
+# address. No decision about a trace or even a whole word is assumed.
+def LFalse : Prop := forall (Z : Prop), Z
+def LWindow (W : Type1) (win : W -> Prop) : Prop :=
+  forall (q : W) (Z : Prop), (win q -> Z) -> ((win q -> LFalse) -> Z) -> Z
+
+def LScan (W : Type1) (inc : W -> W) (win : W -> Prop) (w : XByte) (a : W) : Prop :=
+  forall (Z : Prop),
+    ((forall (q : W), win q -> FOutside W inc w a q) -> Z) ->
+    (forall (q : W), win q -> FRange W inc w a q -> Z) -> Z
+
+def LAsk (W : Type1) : Type1 := FPermit W -> Prop
+
+# This is an actual dependency of the guard on the indicated word:
+# every possible grant of permissions satisfying it must include w@a.
+def LNeed (W : Type1) (g : LAsk W) (w : XByte) (a : W) : Prop :=
+  forall (ok : FPermit W), g ok -> ok w a
+
+def LFail (W : Type1) (inc : W -> W) (win : W -> Prop) (g : LAsk W) : Prop :=
+  forall (Z : Prop), (forall (w : XByte) (a q : W),
+    FWidth w -> LNeed W g w a -> FRange W inc w a q -> win q -> Z) -> Z
+
+def LJudge (W : Type1) (inc : W -> W) (win : W -> Prop) (g : LAsk W) : Prop :=
+  forall (Z : Prop), (g (fAway W inc win) -> Z) -> (LFail W inc win g -> Z) -> Z
+
+def LOnce (W : Type1) (w : XByte) (a : W) : LAsk W := fun (ok : FPermit W) => ok w a
+def LPairs (W : Type1) (g h : LAsk W) : LAsk W := fun (ok : FPermit W) => XPairP (g ok) (h ok)
+
+def LWord (W : Type1) (inc : W -> W) (win : W -> Prop) : Prop :=
+  forall (w : XByte) (a : W), FWidth w -> LJudge W inc win (LOnce W w a)
+
+def LMask (g : FMask) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (win : W -> Prop)
+    (dec : LWord W inc win) (m : M) (bp sp : W),
+    LJudge W inc win (fun (ok : FPermit W) => g W M e ok m bp sp)

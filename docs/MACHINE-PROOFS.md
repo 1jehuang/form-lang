@@ -33,7 +33,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/KernelRun.form
 ./form --check scripts/kernel/machine/FrameCold.form
 ./form --check scripts/kernel/machine/ColdLink.form
-./form --check scripts/kernel/machine/ColdKernel.form
+./form --check scripts/kernel/machine/LimitFull.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -66,9 +66,10 @@ lines or successful boot tests.
   RAM, BP, SP and PC. Returns also expose AX. The raw call instruction
   preserves the register file; ordinary callers export the argument registers
   used by the callee. The two special boot and trap calls retain DI.
-* [FReady](../scripts/kernel/machine/FrameTable.form) is the required receipt
-  at each ordinary linked address and both assembly calls. It pairs the
-  write proof with [XReady](../scripts/kernel/machine/TraceTable.form)
+* [LReady](../scripts/kernel/machine/LimitTable.form) is the required receipt
+  at each ordinary linked address and both assembly calls. It adds a
+  permission decision to [FReady](../scripts/kernel/machine/FrameTable.form),
+  which pairs the write proof with [XReady](../scripts/kernel/machine/TraceTable.form)
   for the very same source plan. The latter proves that a block
   reads only the inputs declared live. A call with six arguments, for
   example, must pass R9. Capturing a result must see AX. The physical
@@ -194,6 +195,39 @@ This proves preservation **given** the entry checks at each visited site.
 It does not show that each reachable address passes, that RAM is mapped,
 that a syscall is authorized, or that every program remains runnable.
 
+### Reaching a visit limit or the first refusal
+
+[LimitKernel](../scripts/kernel/machine/LimitKernel.form) removes the need
+to supply a guarded continuation. For **each finite visit budget** (including
+zero), `lKernel` starts at the same boot handoff, constructs a path and
+proves its execution with live instruction fetches and the protected bytes
+intact. It counts visits, not x86 instructions or clock cycles. The result
+either reaches the budget or is strictly shorter and gives one of two reasons:
+
+* There is no available offer at this state under the chosen policy.
+* A selected offer fails its guard. The proof identifies the guard, shows it
+  cannot hold and stops **before** executing the refused operation.
+
+An offer must match a registered operation, current location and input
+contract, with a finite fetch covered by the original image. A local policy
+can filter offers, not introduce another instruction or choose its effect.
+The resolver must select an offer or establish that none is available.
+Neither the resolver nor a hardware guard decision needs to certify that
+execution will succeed. For each generated row, the publisher requires an
+[`LReady` proof](../scripts/kernel/machine/LimitTable.form) containing the
+execution and write proofs **and** a decision procedure for that same
+footprint. Given decidable membership of single bytes in the protected
+window, [the mask rules](../scripts/kernel/machine/LimitMasks.form) can
+return the actual width, address and conflicting byte of a required write.
+The primitive hardware predicates instead need their own local decisions.
+
+This is a prefix for the choices made, not a longest path across different
+choices. No offer can mean a halt, a missing fetch or a policy withholding
+events. A refusal need not be a hardware fault. [`lUnblocked`](../scripts/kernel/machine/LimitFull.form)
+proves the full length when a preserved invariant ensures availability and
+permission at each step. It does **not** establish that invariant for all
+workloads, prove scheduler fairness or guarantee termination.
+
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame
 and PC arithmetic, and assembling the certified sheets), and correspondence of the specified instruction effects
@@ -206,7 +240,7 @@ controls drop a live argument or result, read a byte twice, and use the
 old PC instead of the fall-through address on the machine path. They also
 reverse a PUSH, shift the vector and SYSCALL destinations, lose the return
 flag, change privileged operands and store addresses, and attempt to
-claim an empty write set for actual writing code. The startup tests reverse
+claim an empty write set or a mismatched decision for actual writing code. The startup tests reverse
 loop exits, change the saved return PC and move the claimed callee by one
 byte while leaving the actual CALL unchanged.
 

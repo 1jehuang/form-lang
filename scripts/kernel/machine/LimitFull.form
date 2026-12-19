@@ -1,0 +1,36 @@
+import LimitKernel
+import LimitSafe
+
+# If a local inductive invariant rules out refusals, the bounded
+# execution is full. Count only the suffix, including empty event
+# visits, not machine instructions, cycles or the boot prefix.
+theorem lUnblocked (W M : Type1) (e : XEnv W M XTest) (addr : XTape -> W) (rows : FSheet)
+    (raw : KIndex W M) (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) (top arg start : W) (s : XState W M)
+    (policy : LDrive W M) (inv : LInv W M)
+    (init : forall (mid : XState W M), CEntry W M e (FKeep W M byte win image) top arg start mid -> inv xId mid)
+    (step : LInductive W M (lSchedule W M e addr rows raw port r byte inc win image policy) inv)
+    (some : LSIOffer W M (lSchedule W M e addr rows raw port r byte inc win image policy) inv)
+    (enabled : LSIEnabled W M (lSchedule W M e addr rows raw port r byte inc win image policy) inv)
+    (k : XCount) (result : LKernel W M e addr rows raw port r byte inc win image top arg start s policy k) :
+    forall (P : Prop), (forall (mid : XState W M) (prefix : XVisits W)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+      CEntry W M e (FKeep W M byte win image) top arg start mid ->
+      LPath W M (lSchedule W M e addr rows raw port r byte inc win image policy) e xId mid z last t h ->
+      XLength W h k -> inv last t ->
+      FReaches W M (kMachine W M port) (cFetch W M e byte inc) byte win image s z last t (kAppend W prefix h) -> P) -> P :=
+  let run := (lSchedule W M e addr rows raw port r byte inc win image policy);
+  let entry := CEntry W M e (FKeep W M byte win image) top arg start;
+  let cpu := kMachine W M port; let fetch := cFetch W M e byte inc;
+  let reach := FReaches W M cpu fetch byte win image;
+  let safe := lsiOpen W M run inv some enabled;
+  fun (P : Prop) (accept : forall (mid : XState W M) (prefix : XVisits W)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+      entry mid -> LPath W M run e xId mid z last t h -> XLength W h k -> inv last t ->
+      reach s z last t (kAppend W prefix h) -> P) =>
+    result P (fun (mid : XState W M) (prefix : XVisits W) (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+        (hit : entry mid) (began : KPhysical W M cpu fetch s mid prefix)
+        (path : LPath W M run e xId mid z last t h) (end : LEnd W M run last t h k)
+        (linked : reach s z last t (kAppend W prefix h)) =>
+      let ok := lSafe W M run inv step e xId mid z last t h path (init mid hit);
+      accept mid prefix z last t h hit path (lFull W M run inv safe last t h k end ok) ok linked)

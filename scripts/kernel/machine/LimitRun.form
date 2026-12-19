@@ -1,0 +1,56 @@
+import LimitCheck
+import Gate
+import TraceProgress
+
+# A local offer fixes the bytes and fall-through address but does NOT
+# have to satisfy its write or device precondition. The candidate is
+# chosen before we ask whether that precondition holds.
+def LDrive (W M : Type1) : Type2 :=
+  XStep -> XState W M -> W -> XTape -> W -> XEnv W M XTest -> XStep -> KOp W M -> Prop -> Prop -> Prop
+
+def LIdle (W M : Type1) (drive : LDrive W M) (l : XStep) (s : XState W M) : Prop :=
+  forall (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop), drive l s pc b n e o p allow why -> LFalse
+
+def LResolve (W M : Type1) (drive : LDrive W M) : Prop :=
+  forall (l : XStep) (s : XState W M) (Z : Prop),
+    (LIdle W M drive l s -> Z) ->
+    (forall (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop), drive l s pc b n e o p allow why -> Z) -> Z
+
+def LDecides (W M : Type1) (drive : LDrive W M) : Prop :=
+  forall (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+    drive l s pc b n e o p allow why ->
+    forall (Z : Prop), (allow -> Z) -> (why -> (allow -> LFalse) -> Z) -> Z
+
+def LStuck (W M : Type1) (drive : LDrive W M) (l : XStep) (s : XState W M) : Prop :=
+  forall (Z : Prop), (LIdle W M drive l s -> Z) ->
+    (forall (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop), drive l s pc b n e o p allow why -> why -> (allow -> LFalse) -> Z) -> Z
+
+# Record only the offers actually taken and only up to the first
+# denied one. In particular a refusal does not execute the write.
+def LMove (W M : Type1) (drive : LDrive W M) (path : XSPath W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M) (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+    drive l s pc b n e o p allow why -> allow ->
+    path e o (kRun W M p s) z last t h -> path v l s z last t (xVisit W pc b n h)
+
+def LPath (W M : Type1) (drive : LDrive W M) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (path : XSPath W M), XSeed W M path -> LMove W M drive path -> path v l s z last t h
+
+def LShort (W : Type1) (h : XVisits W) (k : XCount) : Prop :=
+  forall (P : XVisits W -> XCount -> Prop),
+    (forall (j : XCount), P (xDone W) (xMore j)) ->
+    (forall (pc : W) (b : XTape) (n : W) (tail : XVisits W) (j : XCount),
+      P tail j -> P (xVisit W pc b n tail) (xMore j)) -> P h k
+
+def LEnd (W M : Type1) (drive : LDrive W M) (last : XStep) (t : XState W M) (h : XVisits W) (k : XCount) : Prop :=
+  forall (Z : Prop), (XLength W h k -> Z) -> (LShort W h k -> LStuck W M drive last t -> Z) -> Z
+
+def LResult (W M : Type1) (drive : LDrive W M) (v : XEnv W M XTest) (l : XStep) (s : XState W M) (k : XCount) : Prop :=
+  forall (P : Prop), (forall (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    LPath W M drive v l s z last t h -> LEnd W M drive last t h k -> P) -> P

@@ -21,7 +21,7 @@ function entryCall(pc,name,    target,d,loc,stmt,lane) {
     # Both handoffs have a live RDI. Unlike ordinary zero-argument calls,
     # retain the incoming register file across the bare CALL instruction.
     loc=site(pc,5); stmt="(sCall0 (xS32 " d "))"
-    emit("FReady " loc " xId xId " stmt " fTop := fClaim " loc " xId xId " stmt " fTop"         " (xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")) (xReadsId " stmt ") xVisibleId (fDirectOK (xS32 " d "))")
+    emit("LReady " loc " xId xId " stmt " fTop := lClaim " loc " xId xId " stmt " fTop"         " (xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")) (xReadsId " stmt ") xVisibleId (fDirectOK (xS32 " d ")) lTop")
     if (name=="kernelStart") {
         # The proved startup reaches its first generated procedure via
         # this positive rel32. Quote the file and the symbol separately;
