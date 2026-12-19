@@ -21,7 +21,8 @@ lake build "${proof_modules[@]}" >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
 lake env lean scripts/proof-witness/Audit.lean
 lake env lean scripts/proof-witness/PilotAudit.lean
 lake env lean scripts/kernel/Audit.lean
-lake env lean scripts/proof-witness/Pump.lean
+# Form port of scripts/proof-witness/Pump.lean (about 11s, decided by kernel evaluation).
+./form --check FormLang/ServicePump.form >/dev/null
 if (( $# )); then
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Check.lean
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Run.lean
