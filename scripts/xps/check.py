@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Development gate for the returning XPS UEFI probe. Never installs an image."""
+"""Native XPS proofs and observations for the EFI probe and OS relay. Never installs an image."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -103,6 +103,8 @@ def validate(image, text, leaf, offset):
         require(image[raw:raw+n] == data.ljust(n, bytes([pad])), f'bad {name} bytes')
         raw += n
     require(len(image) == raw, 'trailing or missing image data')
+    # .rodata and .reloc are the last two 512-byte records just checked.
+    return image[raw-1024:raw-1024+len(BANNER)+1]
 
 
 def assembly(d, stem, profile):
@@ -155,7 +157,7 @@ def build(d):
             symbols['reply'] == 0x2008 and symbols['banner'] == 0x13000, 'ELF layout drift')
     offset = symbols['form_page'] - symbols['efi_main']
     image = (d / 'Probe.efi').read_bytes()
-    validate(image, text, leaf, offset)
+    banner = validate(image, text, leaf, offset)
     check_adapters(text, symbols, adapters)
     # An assembly change shared by both links passes their equality test.
     # Check the independent byte and direct-target gates on private copies.
@@ -172,12 +174,12 @@ def build(d):
     first = pe + 24 + 240
     # Mutate only private copies. Never launch changed code.
     for i in (pe+4, pe+24+16, pe+24+68, pe+24+120, first+36, 1024, 1024+offset,
-              len(image)-1536, len(image)-504):
+              len(image)-1536, len(image)-1024, len(image)-1024+len(BANNER), len(image)-504):
         bad = bytearray(image)
         bad[i] ^= 1
         require_rejection(validate, bad, text, leaf, offset, label=f'PE mutation at {i}')
     spans = {name: len(record['bytes']) for name, record in adapters.items()}
-    return image, text, dict(spans, form_page=len(leaf))
+    return image, text, dict(spans, form_page=len(leaf)), banner
 
 
 def kernel_build(d):
@@ -339,7 +341,7 @@ def check(d, portable, scanner_only=False):
     firmware_hash = None if scanner_only else digest(OVMF.read_bytes())
     if not portable and not scanner_only:
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
-    image, text, spans = build(d)
+    image, text, spans, banner = build(d)
     symbols = linked_symbols(d, 'twin.so')
     scanner = scan.check(text, symbols, d / 'reference.o')
     targets = ('fk_4_clip', 'fk_5_overlaps', 'fk_4_mapSummary', 'form_page')
@@ -350,10 +352,11 @@ def check(d, portable, scanner_only=False):
     scanner['displacements_rejected'] = len(targets)
     app = link_relay(d, text)
     relay = app.read_bytes()
-    callers = clients.check(relay, linked_symbols(d, app), text, section(d, app, '.text'))
+    callers = clients.check(relay, linked_symbols(d, app), text, section(d, app, '.text'), banner)
     require((d / 'Probe.efi').read_bytes() == image and app.read_bytes() == relay, 'changed after verification')
-    evidence = dict(architecture=FIRMWARE, os_architecture=EVENT, clients=callers, efi_sha256=digest(image), text_sha256=digest(text),
-                    text_bytes=len(text), scanner=scanner, reference_spans=spans,
+    evidence = dict(architecture=FIRMWARE, os_architecture=EVENT, clients=callers,
+                    efi_sha256=digest(image), text_sha256=digest(text), text_bytes=len(text),
+                    scanner=scanner, reference_spans=spans,
                     form_sha256=form_hash, physical_boot=False)
     if scanner_only:
         require(digest(FORM.read_bytes()) == form_hash, 'Form changed during scanner check')

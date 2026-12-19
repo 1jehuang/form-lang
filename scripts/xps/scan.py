@@ -169,7 +169,9 @@ def check(text, symbols, reference):
                 src.write_text(receipt(page, altered[:len(data)]))
             else:
                 src.write_text(chain(page, data, altered[len(data):]))
-            reject(d, src, 'linked')
+            # The chain introduces the two byte equalities at linkedScanner.
+            # Its final linked theorem only eliminates that checked port.
+            reject(d, src, 'linked' if i < len(data) else 'linkedScanner')
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             list(pool.map(refuse, (*mutations, *(len(data) + i for i in selectors))))
