@@ -1,5 +1,5 @@
 import FormLang.Machine.Admission
-import FormLang.Machine.Target
+import FormLang.Machine.ObjectGenerated
 import FormLang.Machine.VectorCheck
 
 /-! Reference admission for actual compiler and linker outputs. All jobs
@@ -14,6 +14,11 @@ private def scalar (src dst : String) (kind : Target.Format) : IO Unit := do
   let rows ← IO.FS.readBinFile src
   let file ← IO.FS.readBinFile dst
   let some c := Target.check rows file kind | compileError s!"{src} → {dst}"
+  -- Keep the decoder independent. Also compare the entire emitted SysV
+  -- container against the verified constructive writer on the same rows.
+  if let .sysv name gp out := kind then
+    let some expected := ObjectGenerated.emit c name gp out | compileError s!"{src} → {dst}"
+    unless file.data == expected.data do compileError s!"{src} → {dst}"
   IO.println s!"checked {dst}: {c.length} scalar rows, {file.size} file bytes"
 
 private def abi (s : String) : Option Obj.Result := do

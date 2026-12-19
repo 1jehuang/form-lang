@@ -106,7 +106,10 @@ Separately, [Target.check](../FormLang/Machine/Target.lean) checks canonical
 ISA rows against a scalar RV64 ELF or a named SysV object. On success,
 `Target.sysv` relates word-level paths to modeled calls and returns for both
 register and spill code. Recovering a path from an exit requires `Defined`,
-including separation from the live caller frame. This does not establish
+including separation from the live caller frame. For SysV objects the
+reference gate also regenerates and compares the complete file using
+[ObjectGenerated](../FormLang/Machine/ObjectGenerated.lean), whose correctness
+does not require assuming the decoder accepts. This does not establish
 that the driver runs the Lean check. The [machine proofs](MACHINE-PROOFS.md)
 also distinguish ordinary x86-64 sites in an admitted Multiboot kernel from arbitrary
 raw assembly. [Supervisor.ordinary](../FormLang/Machine/Ordinary.lean)

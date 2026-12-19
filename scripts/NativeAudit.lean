@@ -77,6 +77,7 @@ import FormLang.Backend.X64Fetched
 import FormLang.Machine.RVCold
 import FormLang.Machine.NaturalTrace
 import FormLang.Machine.Generated
+import FormLang.Machine.ObjectGenerated
 import FormLang.Machine.PagedUser
 import FormLang.Machine.LiveHost
 import FormLang.Machine.ExecProof
@@ -310,6 +311,8 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.Target.rv64
 #print axioms FormLang.Machine.RVCold.rv64
 #print axioms FormLang.Machine.Target.sysv
+#print axioms FormLang.Machine.ObjectGenerated.writes
+#print axioms FormLang.Machine.ObjectGenerated.sysv
 #print axioms FormLang.Machine.NaturalTrace.sysv
 #print axioms FormLang.Machine.VectorBoot.cold
 #print axioms FormLang.Machine.ScalarWords.accepted

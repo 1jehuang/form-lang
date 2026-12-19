@@ -24,7 +24,7 @@ From the repository root, with the pinned Lean toolchain and a built
 ```sh
 lake build FormLang.Machine.Platform FormLang.Machine.ExecProof \
   FormLang.Machine.Generated FormLang.Machine.NaturalTrace \
-  FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
+  FormLang.Machine.ObjectGenerated FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
 lake env lean scripts/kernel/MachineAudit.lean
 
 d=$(mktemp -d)
@@ -91,6 +91,17 @@ frontend's language to every input accepted by the shipped CLI.
   live physical prefixes and fetched ECALL, and finite and unbounded behavior
   under `Capable` and `ScalarRAM`. In particular this requires a suitable
   vector configuration, including e64m2 and VLEN of at least 128.
+* [ObjectGenerated.sysv](../FormLang/Machine/ObjectGenerated.lean) proves
+  the scalar SysV writer correct from a successful **generation**, without
+  a checker premise. It constructs the allocation, both register and spill
+  instruction sequences, branch fixups and ELF container. The source guards
+  check operand and return registers, branch destinations, symbol length
+  and text capacity. [ObjectAllocated.correct](../FormLang/Machine/ObjectAllocated.lean)
+  proves the two allocation passes preserve argument homes and cover all
+  operand and result registers. The reference command above compares the
+  native object byte for byte with that writer as well as decoding it.
+  This does not assume or prove that every native frontend invocation
+  produces the same ISA or succeeds.
 * [Target.sysv](../FormLang/Machine/Target.lean) covers register and spilling
   x86-64 leaves, instruction counts, calls, returns and memory, including
   reverse execution for defined programs. [ObjectProgress](../FormLang/Machine/ObjectProgress.lean)
