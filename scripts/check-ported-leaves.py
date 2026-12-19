@@ -273,6 +273,16 @@ GATES = [
      # Writing register 2 is claimed to clobber register 3 with the written value.
      'two five three) three := eq_refl three', 'two five three) five := eq_refl five',
      'rf_ex_put'),
+    ('NatMinMax',
+     ['natMax', 'le_max_l', 'le_max_r', 'max_le', 'max_eq_r', 'max_eq_l', 'nmin_eq_l', 'le_min', 'min3_eq', 'min_swap', 'nsub_succ_l', 'nsub_pert_c', 'nsub_pert_a', 'min_succ', 'max_succ', 'mm_ex'],
+     # max 2 3 is claimed to be 2.
+     'def natMax : Nat -> Nat -> Nat := fun (a b : Nat) => pick Nat (leb a b) b a', 'def natMax : Nat -> Nat -> Nat := fun (a b : Nat) => pick Nat (leb a b) a b',
+     'le_max_l'),
+    ('LevUnary',
+     ['luDist', 'lu_step1', 'lu_step0', 'lu_unary', 'lu_cell_symm', 'lu_symmetric', 'lu_length_lb', 'LuSub', 'lu_sub_up', 'lu_subsequence', 'lu_ex_dist'],
+     # distance [1, 2] [2] is claimed to be 2.
+     '(consL Nat two (nilL Nat))) one := eq_refl one', '(consL Nat two (nilL Nat))) two := eq_refl two',
+     'lu_ex_dist'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
