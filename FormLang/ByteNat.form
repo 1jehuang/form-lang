@@ -1,0 +1,43 @@
+import BulkCopyNat
+
+# Native-Nat multiplication and division by a positive base, the arithmetic
+# under ByteMem (port prerequisite for FormLang/Sys/ByteMem.lean `%`, `/`, `*`).
+# `mulR B q` is `B * q`. `md B n`, `dv B n` are `n % B`, `n / B`, computed by
+# counting up with a wrap at `B`, so every lemma is structural in `n`.
+def mulR : Nat -> Nat -> Nat := fun (a : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => add r a) n
+def md : Nat -> Nat -> Nat := fun (B : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => pick Nat (beq (succ r) B) zero (succ r)) n
+def dv : Nat -> Nat -> Nat := fun (B : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => pick Nat (beq (succ (md B x)) B) (succ r) r) n
+
+# Division law: `n = n % B + B * (n / B)` and `n % B < B`.
+def DM : Nat -> Nat -> Prop := fun (B n : Nat) => And (Eq Nat (add (md B n) (mulR B (dv B n))) n) (Holds (leb (succ (md B n)) B))
+def DMStep : Nat -> Nat -> Nat -> Nat -> Bit -> Prop := fun (B n a q : Nat) (c : Bit) =>
+  Eq Bit (beq (succ a) B) c ->
+    And (Eq Nat (add (pick Nat c zero (succ a)) (mulR B (pick Nat c (succ q) q))) (succ n)) (Holds (leb (succ (pick Nat c zero (succ a))) B))
+theorem beq_ne_of_no (a b : Nat) (e : Eq Bit (beq a b) no) (h : Eq Nat a b) : Falsity := bn_no_holds e (beq_complete a b h)
+theorem dm_step (B : Nat) (hB : Holds (leb one B)) (n a q : Nat)
+    (ih1 : Eq Nat (add a (mulR B q)) n) (ih2 : Holds (leb (succ a) B)) : forall (c : Bit), DMStep B n a q c :=
+  bitInd (DMStep B n a q)
+    (fun (e : Eq Bit (beq (succ a) B) yes) =>
+      @and_intro (Eq Nat (add zero (add (mulR B q) B)) (succ n)) (Holds (leb one B))
+        (@eq_trans Nat (add zero (add (mulR B q) B)) (add (mulR B q) B) (succ n) (bn_zero_add (add (mulR B q) B))
+          (@eq_subst Nat (succ a) B (fun (z : Nat) => Eq Nat (add (mulR B q) z) (succ n)) (beq_sound (succ a) B e)
+            (@eq_congr Nat Nat (add (mulR B q) a) n succ
+              (@eq_trans Nat (add (mulR B q) a) (add a (mulR B q)) n (bn_add_comm (mulR B q) a) ih1))))
+        hB)
+    (fun (e : Eq Bit (beq (succ a) B) no) =>
+      @and_intro (Eq Nat (add (succ a) (mulR B q)) (succ n)) (Holds (leb (succ (succ a)) B))
+        (@eq_trans Nat (add (succ a) (mulR B q)) (succ (add a (mulR B q))) (succ n) (bn_succ_add a (mulR B q))
+          (@eq_congr Nat Nat (add a (mulR B q)) n succ ih1))
+        (@eq_subst Bit (leb (succ a) B) (leb (succ (succ a)) B) Holds
+          (@eq_symm Bit (leb (succ (succ a)) B) (leb (succ a) B) (bn_leb_succ_ne (succ a) B (beq_ne_of_no (succ a) B e))) ih2))
+theorem dm (B : Nat) (hB : Holds (leb one B)) : forall (n : Nat), DM B n :=
+  natInd (DM B) (@and_intro (Eq Nat zero zero) (Holds (leb one B)) (eq_refl zero) hB)
+    (fun (n : Nat) (ih : DM B n) =>
+      dm_step B hB n (md B n) (dv B n)
+        (@and_left (Eq Nat (add (md B n) (mulR B (dv B n))) n) (Holds (leb (succ (md B n)) B)) ih)
+        (@and_right (Eq Nat (add (md B n) (mulR B (dv B n))) n) (Holds (leb (succ (md B n)) B)) ih)
+        (beq (succ (md B n)) B) (eq_refl (beq (succ (md B n)) B)))
+
+def sixteenB : Nat := add seven (add seven two)
+def b256 : Nat := mulR sixteenB sixteenB
+theorem b256_pos : Holds (leb one b256) by decide
