@@ -23,8 +23,9 @@ from native import BANNER, HERE, require
 
 ROOT = HERE.parents[1]
 FORM = ROOT / 'form'
-EVENT = 'f4f200a7fa9ffc8283ceb7493feeede06a75adf5ed82878e9290830ba403c2b6 Handoff'
-FIRMWARE = '0f92d7d0f624f4ba2be5a1f31e476b478a7bbb8bab506200208b8348ef4c0afa Probe Map'
+EVENT = '2:eb48713d84ad1b03d0e037c74ae663e140d9802ad7bc24c4e8d08cb70594aed8 HandoffEntry Handoff'
+FIRMWARE = ('2:6bc7902e7d12580a8bc50aee5e41c72c8f18d28830589af4db3e74caa44962fb '
+            'ProbeEntry Probe MapEntry Map')
 OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 
 
@@ -103,6 +104,17 @@ def validate(image, text, leaf, offset):
     require(len(image) == raw, 'trailing or missing image data')
 
 
+def assembly(d, stem, profile):
+    # Isolate raw ABI bridges from ordinary procedures. Each module is
+    # checked against the same complete v2 profile before assembly.
+    parts = []
+    for name in (stem + 'Entry', stem):
+        part = d / (name + '.part.s')
+        run(d, FORM, '--assembly', '--architecture', profile, HERE / (name + '.form'), part)
+        parts.append(part.read_bytes())
+    (d / (stem + '.s')).write_bytes(b''.join(parts))
+
+
 def build(d):
     run(ROOT, 'lake', 'build', 'FormLang.Experiments.XpsClip', timeout=300)
     run(ROOT, 'lake', 'env', 'lean', '--run', HERE / 'emit.lean', d / 'reference.o', d / 'adapters.json')
@@ -111,10 +123,8 @@ def build(d):
     run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
         ROOT / 'FormLang/XpsPage.form', 'page.o')
     require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
-    # These two firmware adapters have no v2 flow models. The linked
-    # page object above and the independent byte checks stay mandatory.
     for stem in ('Probe', 'Map'):
-        run(d, FORM, '--assembly', '--unverified', '--architecture', FIRMWARE, HERE / (stem + '.form'), stem + '.s')
+        assembly(d, stem, FIRMWARE)
         for target, extension in [('x86_64-pc-win32', '.obj'), ('x86_64-linux-gnu', '.o')]:
             run(d, 'clang', '-target', target, '-c', stem + '.s', '-o', stem + extension)
     run(d, 'objcopy', '-O', 'pe-x86-64', '-j', '.text', 'page.o', 'Page.obj')
@@ -186,7 +196,7 @@ def check_jump(code, start, target):
 def link_relay(d, text):
     # Same Map.o and page.o. Probe.o stays in the link to preserve all
     # displacements. Only the scan is called here, never the EFI entry.
-    run(d, FORM, '--assembly', '--unverified', '--architecture', EVENT, HERE / 'Handoff.form', 'Handoff.s')
+    assembly(d, 'Handoff', EVENT)
     run(d, 'as', '--64', '-o', 'Handoff.o', 'Handoff.s')
     run(d, 'ld', '-z', 'noexecstack', '-T', HERE / 'twin.ld', 'Probe.o', 'Map.o', 'page.o',
         'Handoff.o', '-o', 'relay')

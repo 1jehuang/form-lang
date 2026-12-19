@@ -1,4 +1,5 @@
 import Layout
+import XpsWords
 system implements XpsFirmware
 # GetMemoryMap snapshot only. Never read from, write to or claim a page
 # named in the map. The caller supplies a stable, readable, disjoint buffer.
@@ -6,17 +7,6 @@ const Capacity 65536
 const MaxRows 1024
 const PageLimit 4503599627370496
 const Invalid 0xffffffffffffffff
-
-# SysV two-word result of FormLang/XpsPage.form -> packed (pages << 32) | first.
-# Both output fields are at most 2^20. Align before making a nested call.
-machine .text
-machine fk_4_clip:
-machine subq $8,%rsp
-machine call form_page
-machine addq $8,%rsp
-machine shlq $32,%rdx
-machine orq %rdx,%rax
-machine ret
 
 # A nonzero intersection with ANY previous row is an error, including
 # overlap with runtime or reserved memory. No ordering assumption. Only
@@ -97,3 +87,87 @@ return total
 bad:
 return Invalid
 end
+
+# Independent architecture-2 plans. Call effects and loop cuts stay explicit.
+
+def Plan_overlaps (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toloop : V -> V -> V -> V -> V -> R)
+    (base cursor stride first limit : V) : R :=
+  toloop base cursor stride first limit
+
+def Plan_overlaps_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toloop : V -> V -> V -> V -> V -> R)
+    (ptr cursor stride first limit : V) : R :=
+  eq ptr cursor (ret (lit 0x0)) (read64 ptr (lit 0x8) (fun (phys : V) =>
+    lt (shr phys (lit 0xc)) limit
+      (read64 ptr (lit 0x18) (fun (pages : V) => lt first (plus (shr phys (lit 0xc)) pages)
+        (ret (lit 0x1)) (toloop (plus ptr stride) cursor stride first limit)))
+      (toloop (plus ptr stride) cursor stride first limit)))
+
+def Plan_mapSummary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (overlap : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (clip : V -> V -> V -> V -> (V -> R) -> R)
+    (toscan : V -> V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> V -> R)
+    (base size stride version : V) : R :=
+  eq version (lit 0x1)
+    (eq base (lit 0x0) (ret (lit 0xffffffffffffffff))
+    (eq size (lit 0x0) (ret (lit 0xffffffffffffffff))
+    (lt (lit 0x10000) size (ret (lit 0xffffffffffffffff))
+    (lt (plus base size) base (ret (lit 0xffffffffffffffff))
+    (lt stride (lit 0x28) (ret (lit 0xffffffffffffffff))
+    (eq (band (bor base stride) (lit 0x7)) (lit 0x0)
+    (rem size stride (fun (r : V) => eq r (lit 0x0)
+    (quot size stride (fun (n : V) => lt (lit 0x400) n (ret (lit 0xffffffffffffffff))
+      (toscan base size stride (lit 0x0) (lit 0x0) (lit 0x0)))) (ret (lit 0xffffffffffffffff))))
+      (ret (lit 0xffffffffffffffff)))))))) (ret (lit 0xffffffffffffffff))
+
+def Plan_mapSummary_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (overlap : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (clip : V -> V -> V -> V -> (V -> R) -> R)
+    (toscan : V -> V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> V -> R)
+    (base size stride off total least : V) : R :=
+  read64 (plus base off) (lit 0x8) (fun (pa : V) => eq (band pa (lit 0xfff)) (lit 0x0)
+    (read64 (plus base off) (lit 0x18) (fun (pages : V) => eq pages (lit 0x0) (ret (lit 0xffffffffffffffff))
+      (lt (sat (lit 0x10000000000000) (shr pa (lit 0xc))) pages (ret (lit 0xffffffffffffffff))
+      (overlap base (plus base off) stride (shr pa (lit 0xc)) (plus (shr pa (lit 0xc)) pages)
+        (fun (hit : V) => eq hit (lit 0x0)
+          (read32 (plus base off) (lit 0x0) (fun (kind : V) =>
+          read64 (plus base off) (lit 0x20) (fun (attr : V) =>
+          clip kind (shr attr (lit 0x3f)) (shr pa (lit 0xc)) pages (fun (part : V) =>
+            eq part (lit 0x0) (tonext base size stride off total least)
+            (eq least (lit 0x0) (tonext base size stride off (plus total (shr part (lit 0x20))) (band part (lit 0xffffffff)))
+            (lt (band part (lit 0xffffffff)) least
+              (tonext base size stride off (plus total (shr part (lit 0x20))) (band part (lit 0xffffffff)))
+              (tonext base size stride off (plus total (shr part (lit 0x20))) least)))))))
+          (ret (lit 0xffffffffffffffff))))))) (ret (lit 0xffffffffffffffff)))
+
+def Plan_mapSummary_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (overlap : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (clip : V -> V -> V -> V -> (V -> R) -> R)
+    (toscan : V -> V -> V -> V -> V -> V -> R)
+    (tonext : V -> V -> V -> V -> V -> V -> R)
+    (base size stride off total least : V) : R :=
+  lt (plus off stride) size (toscan base size stride (plus off stride) total least)
+    (ret (bor (shl total (lit 0x20)) least))
