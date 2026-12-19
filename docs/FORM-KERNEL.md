@@ -459,6 +459,15 @@ which is not a refutation.
    index is larger, since index order is a valid definitional height.
    Then whnf both sides, then eta. Proof irrelevance and the level rules
    are unchanged.
+   *As implemented* (bootstrap/term.form): the lazy pairwise pass compares
+   same-kind binders (Pi tags 2 and 6, lambda 3) componentwise and is
+   capped at 10000 steps per conversion. On a mismatch or at the cap it
+   falls back to one full delta normal form of both sides (memoized per
+   node), then the usual eta and proof-irrelevant comparison. A first cut
+   normalized arguments call-by-value with a lazy head; it overflowed the
+   rewrite stack on long runs (XpsPage) and was removed. Unshared lazy
+   unfolding under binders past ~10^5 steps cost more than the memoized
+   normal form (VPolicy 15 s capped against 89 s uncapped, XpsOs 301).
 5. *Call-by-need majors.* A forced recursor major is put in strong normal
    form, memoized per hash-consed node. Without this, whnf leaves the
    major's arguments folded and each later iota step re-unfolds them.

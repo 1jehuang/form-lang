@@ -6,7 +6,9 @@ registers pc end sp floor ctx globals heap fuel op arg tag a b node sub cut lift
 
 # Memory addresses are word offsets. Context frames contain (prior floor,
 # domain, domain sort). Operand stack carries (normal term, normal type).
-# Globals are transparent closed pairs, accessible only after type checking.
+# Globals are closed pairs, accessible only after type checking. A use of a
+# definition is a folded constant (10,g,0), unfolded only on demand by a
+# shape check or a failed conversion. A theorem is opaque.
 [524285] = 0
 globals = 0
 lift = 0
@@ -22,6 +24,13 @@ goto frame
 small:
 if [pc] > 131072 goto reject
 frame:
+# Fuel is per declaration: it resets at every commit. The frame as a
+# whole may spend at most four declaration budgets. Fuel bounds only
+# completeness: exhaustion is reported apart from a refutation.
+[9933] = fuel
+[9935] = fuel
+q = fuel + fuel
+[9932] = q + q
 end = [pc] + [pc] + pc + 1
 pc = pc + 1
 sp = 100000
@@ -59,6 +68,11 @@ slots = 0
 [9916] = 0
 [9917] = 0
 [9918] = 0
+# Lazy delta: bucket of folded definition constants (tag 10), conversion
+# phase 9928, forced-shape mark 9930/9931, conversion scratch 9934.
+[9919] = 0
+[9928] = 0
+[9931] = 0
 [9920] = 0
 [9921] = 0
 [9924] = 0
@@ -103,6 +117,12 @@ if ctx != 50000 goto reject
 if sp != 100004 goto reject
 if globals >= 16384 goto reject
 p = [sp - 3]
+if [p] == 0 goto commit_sort
+if [9931] == pc goto commit_sort
+p = sp - 3
+goto force
+commit_sort:
+p = [sp - 3]
 if [p] != 0 goto reject
 if op == 7 goto compare
 if [p + 1] != 0 goto reject
@@ -110,12 +130,28 @@ compare:
 if [sp - 4] == [sp - 1] goto checked
 node = [sp - 4]
 [9903] = [sp - 1]
+[9928] = 0
 goto convert
 checked:
 p = 10000 + globals + globals
 [p] = [sp - 2]
+# A theorem is opaque: its value is never unfolded, so store none. Its
+# type is a proposition (checked above) and conversion ignores proofs.
+if op != 8 goto stored
+[p] = 0
+stored:
 [p + 1] = [sp - 4]
 globals = globals + 1
+# Charge what this declaration spent to the frame and start the next one
+# with a fresh budget, capped by what the frame has left.
+q = [9935] - fuel
+[9932] = [9932] - q
+fuel = [9933]
+if fuel <= [9932] goto fuel_set
+fuel = [9932]
+fuel_set:
+[9935] = fuel
+[9931] = 0
 sp = floor
 if heap < [9902] goto read
 if pc == end goto read
@@ -137,7 +173,9 @@ p = 10000
 arg = 10000 + globals + globals
 roots:
 node = [p]
+if node == 0 goto root_next
 [node + 3] = 1
+root_next:
 p = p + 1
 if p < arg goto roots
 
@@ -199,10 +237,12 @@ heap = p
 p = 10000
 relocate:
 node = [p]
+if node == 0 goto relocate_next
 q = [node + 3]
 if q < 2600000 goto reject
 if q >= heap goto reject
 [p] = q
+relocate_next:
 p = p + 1
 if p < arg goto relocate
 
@@ -214,6 +254,7 @@ if p < arg goto relocate
 [9916] = 0
 [9917] = 0
 [9918] = 0
+[9919] = 0
 slots = 0
 op = 9
 node = 2600000
@@ -491,14 +532,63 @@ global:
 if arg == 0 goto reject
 if arg > globals goto reject
 p = 9998 + arg + arg
+# Native type, constructor and recursor values stay literal so iota
+# sees them. Every other global is a folded constant (10,g,0).
+q = [p]
+if q == 0 goto global_constant
+if [q] < 7 goto global_constant
+if [q] > 9 goto global_constant
 [sp] = [p]
 [sp + 1] = [p + 1]
 sp = sp + 2
+goto read
+global_constant:
+tag = 10
+a = arg
+b = 0
+[k] = 24
+k = k + 1
+goto intern
+global_typed:
+q = [node + 1]
+q = q + q + 9999
+[sp] = node
+[sp + 1] = [q]
+sp = sp + 2
+goto read
+
+# A shape check (Pi, Sort) on a folded type normalizes it once with
+# delta, writes the result back to its slot and retries the action. An
+# unchanged normal form marks the action so the retry rejects as before.
+force:
+[9930] = p
+node = [p]
+[k] = 25
+k = k + 1
+sub = 4
+cut = 0
+lift = 0
+goto rewrite
+forced:
+p = [9930]
+if [p] != node goto force_changed
+[9931] = pc
+goto force_retry
+force_changed:
+[p] = node
+force_retry:
+pc = pc - 2
 goto read
 
 open:
 if sp < floor + 2 goto reject
 if ctx >= 74576 goto reject
+p = [sp - 1]
+if [p] == 0 goto open_sort
+if [9931] == pc goto open_sort
+p = sp - 1
+goto force
+open_sort:
 sp = sp - 2
 p = [sp + 1]
 if [p] != 0 goto reject
@@ -512,6 +602,13 @@ goto read
 close:
 if ctx == 50000 goto reject
 if sp != floor + 2 goto reject
+if op == 5 goto close_shape
+p = [sp - 1]
+if [p] == 0 goto close_shape
+if [9931] == pc goto close_shape
+p = sp - 1
+goto force
+close_shape:
 ctx = ctx - 3
 floor = [ctx]
 sp = sp - 2
@@ -559,6 +656,13 @@ goto push
 
 apply:
 if sp < floor + 4 goto reject
+p = [sp - 3]
+if [p] == 6 goto apply_pi
+if [p] == 2 goto apply_pi
+if [9931] == pc goto apply_pi
+p = sp - 3
+goto force
+apply_pi:
 sp = sp - 4
 p = [sp + 1]
 if [p] == 6 goto argument
@@ -567,6 +671,7 @@ argument:
 if [p + 1] == [sp + 3] goto applied
 node = [p + 1]
 [9903] = [sp + 3]
+[9928] = 0
 goto convert
 applied:
 # Tag 5 certifies that the *checked argument* is a proof. Keep the
@@ -692,20 +797,36 @@ q = node + 14010000
 [q + 4] = 0
 free_start:
 if op == 9 goto next_index
+# Word +5 is the largest free index plus 1048576 if the term contains a
+# folded constant. A term without one is in beta-iota-delta normal form.
 q = 0
+p = 0
 if tag == 0 goto free_index
+if tag == 10 goto free_constant
 if tag >= 7 goto free_index
 q = a
 if tag == 1 goto free_index
 q = [b + 5]
+if q < 1048576 goto free_body
+q = q - 1048576
+p = 1048576
+free_body:
 if tag == 4 goto max_index
 if tag == 5 goto max_index
 q = q - 1
 max_index:
-if q >= [a + 5] goto free_index
-q = [a + 5]
+[9936] = [a + 5]
+if [9936] < 1048576 goto free_domain
+[9936] = [9936] - 1048576
+p = 1048576
+free_domain:
+if q >= [9936] goto free_index
+q = [9936]
+goto free_index
+free_constant:
+p = 1048576
 free_index:
-[node + 5] = q
+[node + 5] = q + p
 found:
 if tag != 1 goto result
 if a >= slots goto result
@@ -751,7 +872,7 @@ k = k + 1
 goto skeleton
 projected_right:
 if [9907] == node goto equal
-if [9909] != 0 goto reject
+if [9909] != 0 goto convert_nf
 [9909] = 1
 node = [9908]
 [9906] = [9903]
@@ -759,6 +880,188 @@ goto project
 equal:
 if op == 6 goto applied
 goto checked
+
+# Folded comparison failed. First try lazily, on a stack of pairs above a
+# 0 sentinel: equal pointers match; equal heads with equal spine lengths
+# match argumentwise; otherwise unfold the head definition with the larger
+# global index; binders of the same kind match componentwise. Every step
+# preserves conversion, so success is sound. On any other mismatch, drop
+# the attempt and normalize both original sides with delta (memoized per
+# node), then run the same eta and proof-irrelevant comparison once more.
+convert_nf:
+if [9928] != 0 goto reject
+[9939] = [9908]
+[9940] = [9903]
+# Lazy step allowance. Past it, a full delta normal form (memoized per
+# node) is cheaper than unshared unfolding under binders.
+[9942] = 10000
+if k >= 2499980 goto exhausted
+[k] = 0
+[k + 1] = [9908]
+[k + 2] = [9903]
+k = k + 3
+lazy_pop:
+if [k - 1] == 0 goto lazy_done
+if fuel == 0 goto exhausted
+fuel = fuel - 1
+if [9942] == 0 goto lazy_fail
+[9942] = [9942] - 1
+node = [k - 2]
+[9941] = [k - 1]
+k = k - 2
+if node == [9941] goto lazy_pop
+# Spines: a = left head, sub = left length; b = right head, cut = right.
+a = node
+sub = 0
+lazy_left:
+if [a] < 4 goto lazy_right_start
+if [a] > 5 goto lazy_right_start
+a = [a + 1]
+sub = sub + 1
+goto lazy_left
+lazy_right_start:
+b = [9941]
+cut = 0
+lazy_right:
+if [b] < 4 goto lazy_heads
+if [b] > 5 goto lazy_heads
+b = [b + 1]
+cut = cut + 1
+goto lazy_right
+lazy_heads:
+if a != b goto lazy_unfold
+if sub != cut goto lazy_unfold
+if sub == 0 goto lazy_unfold
+# Same head, same length: compare the arguments pairwise.
+q = [9941]
+lazy_args:
+if sub == 0 goto lazy_pop
+if k >= 2499980 goto exhausted
+[k] = [node + 2]
+[k + 1] = [q + 2]
+k = k + 2
+node = [node + 1]
+q = [q + 1]
+sub = sub - 1
+goto lazy_args
+lazy_unfold:
+# Global index of each unfoldable head, else 0.
+p = 0
+if [a] != 10 goto lazy_gl
+p = [a + 1]
+q = p + p + 9998
+if [q] != 0 goto lazy_gl
+p = 0
+lazy_gl:
+q = 0
+if [b] != 10 goto lazy_gr
+q = [b + 1]
+lift = q + q + 9998
+if [lift] != 0 goto lazy_gr
+q = 0
+lazy_gr:
+if p != 0 goto lazy_pick
+if q != 0 goto lazy_pick
+# Neither head unfolds: binders of the same kind (Pi 2 or 6, lambda 3),
+# else give up.
+q = [9941]
+if [node] != [q] goto lazy_fail
+if [node] == 6 goto lazy_binder
+if [node] < 2 goto lazy_fail
+if [node] > 3 goto lazy_fail
+lazy_binder:
+if k >= 2499980 goto exhausted
+[k] = [node + 1]
+[k + 1] = [q + 1]
+[k + 2] = [node + 2]
+[k + 3] = [q + 2]
+k = k + 4
+goto lazy_pop
+lazy_pick:
+# Unfold the right side if its index is larger, else the left side.
+[9938] = 0
+if p < q goto lazy_spine
+[9938] = 1
+q = p
+lazy_spine:
+if [9938] != 0 goto lazy_keep
+p = node
+node = [9941]
+[9941] = p
+lazy_keep:
+# Keep the other side on the stack, then rebuild this spine with its
+# head replaced by the value of global q, innermost application first.
+if k >= 2499980 goto exhausted
+[k] = [9941]
+[k + 1] = [9938]
+[k + 2] = 0
+k = k + 3
+lazy_push:
+if [node] < 4 goto lazy_head
+if [node] > 5 goto lazy_head
+if k >= 2499980 goto exhausted
+[k] = node
+k = k + 1
+node = [node + 1]
+goto lazy_push
+lazy_head:
+p = q + q + 9998
+node = [p]
+lazy_apply:
+p = [k - 1]
+if p == 0 goto lazy_unfolded
+k = k - 1
+tag = [p]
+a = node
+b = [p + 2]
+[k] = 30
+k = k + 1
+goto intern
+lazy_unfolded:
+# Stack: other side, which side was unfolded, 0. Push the new pair.
+k = k - 3
+if [k + 1] != 0 goto lazy_left_new
+[k + 1] = node
+goto lazy_pushed
+lazy_left_new:
+[k + 1] = [k]
+[k] = node
+lazy_pushed:
+k = k + 2
+goto lazy_pop
+lazy_done:
+k = k - 1
+goto equal
+lazy_fail:
+if [k - 1] == 0 goto lazy_failed
+k = k - 1
+goto lazy_fail
+lazy_failed:
+k = k - 1
+[9908] = [9939]
+[9903] = [9940]
+[9928] = 1
+node = [9908]
+[k] = 26
+k = k + 1
+sub = 4
+cut = 0
+lift = 0
+goto rewrite
+nf_left:
+[9934] = node
+node = [9903]
+[k] = 27
+k = k + 1
+sub = 4
+cut = 0
+lift = 0
+goto rewrite
+nf_right:
+[9903] = node
+node = [9934]
+if node == [9903] goto equal
+goto convert
 
 # sub=3: comparison-only skeletons never enter the operand stack.
 # Use a duplicate head as a fixed second child of the marked neutral;
@@ -842,11 +1145,24 @@ fuel = fuel - 1
 tag = [node]
 if sub == 2 goto eta_visit
 if sub == 3 goto eta_visit
-if [node + 5] <= cut goto result
+if sub == 4 goto nf_visit
+q = [node + 5]
+if q < 1048576 goto free_known
+q = q - 1048576
+free_known:
+if q <= cut goto result
 if tag == 1 goto variable
 goto memo
 eta_visit:
 if tag < 2 goto result
+if tag >= 7 goto result
+goto memo
+# sub=4: normal form with delta. Closed subtrees are visited too, since
+# they may hold folded constants. Only tag 10 unfolds.
+nf_visit:
+if [node + 5] < 1048576 goto result
+if tag < 2 goto result
+if tag == 10 goto memo
 if tag >= 7 goto result
 memo:
 # A normal form is a DAG. Rewriting an open shared subtree from scratch
@@ -906,6 +1222,7 @@ if k >= 2499994 goto exhausted
 [k + 4] = p
 [k + 5] = 7
 k = k + 6
+if tag == 10 goto delta
 [k] = tag
 [k + 1] = [node + 2]
 if sub == 2 goto eta_children
@@ -918,6 +1235,15 @@ children:
 [k + 5] = 5
 k = k + 6
 node = [node + 1]
+goto rewrite
+
+# Unfold one folded constant to its stored value and keep normalizing.
+# An opaque theorem (no stored value) stays a constant.
+delta:
+p = [node + 1]
+p = p + p + 9998
+if [p] == 0 goto result
+node = [p]
 goto rewrite
 
 eta_children:
@@ -951,6 +1277,7 @@ sub = [k - 3]
 cut = [k - 2]
 lift = [k - 1]
 if sub == 3 goto right
+if sub == 4 goto right
 if [k - 5] == 4 goto right
 if [k - 5] == 5 goto right
 cut = cut + 1
@@ -990,6 +1317,11 @@ if p == 16 goto iota_acc
 if p == 17 goto iota_hyp
 if p == 21 goto native_value
 if p == 23 goto recursor_value
+if p == 24 goto global_typed
+if p == 25 goto forced
+if p == 26 goto nf_left
+if p == 27 goto nf_right
+if p == 30 goto lazy_apply
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1
@@ -1028,6 +1360,12 @@ if arg != 0 goto reject
 if op > 12 goto reject
 if ctx != 50000 goto reject
 if sp != 100002 goto reject
+# Positivity and recursor synthesis read the declared type structurally,
+# so normalize it with delta first.
+if [9931] == pc goto native_ready
+p = sp - 2
+goto force
+native_ready:
 if op == 11 goto new_constructor
 if op == 12 goto new_recursor
 
@@ -1080,7 +1418,11 @@ if [q] == 6 goto constructor_pi
 if [q] != 2 goto reject
 constructor_pi:
 p = [q + 2]
-if [p + 5] != 0 goto reject
+[9936] = [p + 5]
+if [9936] < 1048576 goto constructor_closed
+[9936] = [9936] - 1048576
+constructor_closed:
+if [9936] != 0 goto reject
 p = [q + 1]
 if p == node goto constructor_next
 sub = 47400
