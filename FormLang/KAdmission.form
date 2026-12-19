@@ -1,0 +1,109 @@
+import NatExec
+import NatLin
+import TenantTable
+
+# Port of FormLang/Sys/KAdmission.lean: fixed-slot invocation admission.
+# Lean `Tenant := Fin 65536` is a Nat `t` with hypothesis `Lt t kaTenants`
+# wherever Lean uses the bound. Lean `Bool` is Bit, `!b` is notB b, `Op` is KOp.
+# Lean `if op = .reserve` / `.finish` is `pick Nat (kIsRes op)` / `kIsFin op`.
+# maxWord is the binary numeral 2^64-1 read through `val`, so no proof
+# computes it in unary.
+def kaMaxN : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def maxWord : Nat := val kaMaxN
+def kaTenants : Nat := pow2 (add eight eight)
+def ka16 : Nat := add eight eight
+def ka17 : Nat := succ ka16
+def ka18 : Nat := succ ka17
+def ka19 : Nat := succ ka18
+def row : Nat -> Nat := fun (t : Nat) => add (rec kaTenants) (mul seven t)
+def slot : Nat -> Bit -> Nat := fun (t : Nat) (b : Bit) => add (row t) (pick Nat b four one)
+
+def KOp : Type := %type
+def kreserve : KOp := %ctor
+def kdispatch : KOp := %ctor
+def kfinish : KOp := %ctor
+def kopRec : forall (C : KOp -> Type), C kreserve -> C kdispatch -> C kfinish -> forall (o : KOp), C o := %rec
+def kopInd : forall (C : KOp -> Prop), C kreserve -> C kdispatch -> C kfinish -> forall (o : KOp), C o := %rec
+def kBefore : KOp -> Nat := kopRec (fun (o : KOp) => Nat) zero one two
+def kAfter : KOp -> Nat := kopRec (fun (o : KOp) => Nat) one two zero
+def kIsRes : KOp -> Bit := kopRec (fun (o : KOp) => Bit) yes no no
+def kIsFin : KOp -> Bit := kopRec (fun (o : KOp) => Bit) no no yes
+
+def Allowed : Nat -> Bit -> KOp -> MSt -> Prop := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) =>
+  And (Eq Nat (smem s CUR) (rec t)) (And (Eq Nat (smem s (slot t b)) (kBefore op))
+  (And (Eq Nat (smem s (add (slot t b) one)) (sregs s zero)) (And (Lt (sregs s zero) maxWord)
+  (And (Lt zero (sregs s one)) (And (Le (smem s (row t)) maxWord)
+  (And (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))
+  (Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one)))))))))
+
+def commit : Nat -> Bit -> KOp -> MSt -> Heap := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) =>
+  upd (upd (upd (smem s) (slot t b) (kAfter op)) (add (slot t b) one)
+    (add (sregs s zero) (pick Nat (kIsFin op) one zero))) (add (slot t b) two)
+    (pick Nat (kIsFin op) zero (sregs s one))
+
+# Lists of basic blocks.
+def KBL : Type := %type
+def kbnil : KBL := %ctor
+def kbcons : Basic -> KBL -> KBL := %ctor
+def kblRec : forall (C : KBL -> Type), C kbnil -> (forall (x : Basic) (t : KBL), C t -> C (kbcons x t)) -> forall (l : KBL), C l := %rec
+def kblInd : forall (C : KBL -> Prop), C kbnil -> (forall (x : Basic) (t : KBL), C t -> C (kbcons x t)) -> forall (l : KBL), C l := %rec
+def KBLL : Type := %type
+def kllnil : KBLL := %ctor
+def kllcons : KBL -> KBLL -> KBLL := %ctor
+def kbllRec : forall (C : KBLL -> Type), C kllnil -> (forall (x : KBL) (t : KBLL), C t -> C (kllcons x t)) -> forall (l : KBLL), C l := %rec
+def kbllInd : forall (C : KBLL -> Prop), C kllnil -> (forall (x : KBL) (t : KBLL), C t -> C (kllcons x t)) -> forall (l : KBLL), C l := %rec
+
+def chain : KBL -> Stmt := kblRec (fun (l : KBL) => Stmt) sskip (fun (x : Basic) (t : KBL) (r : Stmt) => sseq (sbasic x) r)
+def guards : KBLL -> Stmt -> Stmt := kbllRec (fun (l : KBLL) => Stmt -> Stmt) (fun (k : Stmt) => k)
+  (fun (x : KBL) (xs : KBLL) (r : Stmt -> Stmt) (k : Stmt) => sseq (chain x) (sifz ka16 (r k) (sbasic (li ka16 zero))))
+def Pass : KBLL -> MSt -> Prop := kbllRec (fun (l : KBLL) => MSt -> Prop) (fun (s : MSt) => Truth)
+  (fun (x : KBL) (xs : KBLL) (r : MSt -> Prop) (s : MSt) => And (Eq Nat (sregs (srun (chain x) s) ka16) zero) (r (srun (chain x) s)))
+def Clean : KBLL -> Prop := kbllRec (fun (l : KBLL) => Prop) Truth
+  (fun (x : KBL) (xs : KBLL) (r : Prop) => And (forall (s : MSt), Eq Heap (smem (srun (chain x) s)) (smem s)) r)
+def foldS : KBLL -> MSt -> MSt := kbllRec (fun (l : KBLL) => MSt -> MSt) (fun (s : MSt) => s)
+  (fun (x : KBL) (xs : KBLL) (r : MSt -> MSt) (s : MSt) => r (srun (chain x) s))
+
+theorem chain_straight : forall (x : KBL), Eq Bit (Straight (chain x)) yes :=
+  kblInd (fun (x : KBL) => Eq Bit (Straight (chain x)) yes) (eq_refl yes)
+    (fun (a : Basic) (l : KBL) (h : Eq Bit (Straight (chain l)) yes) => h)
+
+def GRes : KBLL -> Stmt -> MSt -> MSt -> Prop := fun (xs : KBLL) (k : Stmt) (s u : MSt) =>
+  Or (And (Pass xs s) (Eq MSt u (srun k (foldS xs s))))
+     (And (Not (Pass xs s)) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem s))))
+def GOk : Stmt -> KBLL -> Prop := fun (k : Stmt) (xs : KBLL) => Clean xs -> forall (s : MSt),
+  Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (guards xs k) s u c) (GRes xs k s u)))
+
+theorem guarded (k : Stmt) (hk : Eq Bit (Straight k) yes) : forall (xs : KBLL), GOk k xs :=
+  kbllInd (GOk k)
+    (fun (hc : Truth) (s : MSt) => ex_intro (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval k s u c) (GRes kllnil k s u))) (srun k s)
+      (ex_intro (fun (c : Cost) => And (Eval k s (srun k s) c) (GRes kllnil k s (srun k s))) (scost k)
+        (@and_intro (Eval k s (srun k s) (scost k)) (GRes kllnil k s (srun k s)) (straight_eval k hk s) (@or_inl (And Truth (Eq MSt (srun k s) (srun k s))) (And (Not Truth) (And (Eq Nat (sregs (srun k s) ka16) zero) (Eq Heap (smem (srun k s)) (smem s))))
+          (@and_intro Truth (Eq MSt (srun k s) (srun k s)) truth (eq_refl (srun k s)))))))
+    (fun (x : KBL) (xs : KBLL) (ih : GOk k xs) (hc : Clean (kllcons x xs)) (s : MSt) =>
+      zero_or_nz (sregs (srun (chain x) s) ka16)
+        (Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (guards (kllcons x xs) k) s u c) (GRes (kllcons x xs) k s u))))
+        (fun (h : Eq Nat (sregs (srun (chain x) s) ka16) zero) =>
+          ih (@and_right (forall (s : MSt), Eq Heap (smem (srun (chain x) s)) (smem s)) (Clean xs) hc) (srun (chain x) s)
+            (Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (guards (kllcons x xs) k) s u c) (GRes (kllcons x xs) k s u))))
+            (fun (u : MSt) (hu : Ex Cost (fun (c : Cost) => And (Eval (guards xs k) (srun (chain x) s) u c) (GRes xs k (srun (chain x) s) u))) =>
+              hu (Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (guards (kllcons x xs) k) s u c) (GRes (kllcons x xs) k s u))))
+                (fun (c : Cost) (p : And (Eval (guards xs k) (srun (chain x) s) u c) (GRes xs k (srun (chain x) s) u)) =>
+                  ex_intro (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (guards (kllcons x xs) k) s u c) (GRes (kllcons x xs) k s u))) u
+                    (ex_intro (fun (c : Cost) => And (Eval (guards (kllcons x xs) k) s u c) (GRes (kllcons x xs) k s u)) (costAdd (scost (chain x)) (costAdd brC c))
+                      (@and_intro (Eval (guards (kllcons x xs) k) s u (costAdd (scost (chain x)) (costAdd brC c))) (GRes (kllcons x xs) k s u) (@eval_seq (chain x) (sifz ka16 (guards xs k) (sbasic (li ka16 zero))) s (srun (chain x) s) u (scost (chain x)) (costAdd brC c) (straight_eval (chain x) (chain_straight x) s) (@eval_ifz_z ka16 (guards xs k) (sbasic (li ka16 zero)) (srun (chain x) s) u c h (@and_left (Eval (guards xs k) (srun (chain x) s) u c) (GRes xs k (srun (chain x) s) u) p)))
+                        (@and_right (Eval (guards xs k) (srun (chain x) s) u c) (GRes xs k (srun (chain x) s) u) p (GRes (kllcons x xs) k s u)
+                          (fun (q : And (Pass xs (srun (chain x) s)) (Eq MSt u (srun k (foldS xs (srun (chain x) s))))) =>
+                            @or_inl (And (Pass (kllcons x xs) s) (Eq MSt u (srun k (foldS (kllcons x xs) s)))) (And (Not (Pass (kllcons x xs) s)) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem s))))
+                              (@and_intro (And (Eq Nat (sregs (srun (chain x) s) ka16) zero) (Pass xs (srun (chain x) s))) (Eq MSt u (srun k (foldS xs (srun (chain x) s)))) (@and_intro (Eq Nat (sregs (srun (chain x) s) ka16) zero) (Pass xs (srun (chain x) s)) h (@and_left (Pass xs (srun (chain x) s)) (Eq MSt u (srun k (foldS xs (srun (chain x) s)))) q)) (@and_right (Pass xs (srun (chain x) s)) (Eq MSt u (srun k (foldS xs (srun (chain x) s)))) q)))
+                          (fun (q : And (Not (Pass xs (srun (chain x) s))) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem (srun (chain x) s))))) =>
+                            @or_inr (And (Pass (kllcons x xs) s) (Eq MSt u (srun k (foldS (kllcons x xs) s)))) (And (Not (Pass (kllcons x xs) s)) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem s))))
+                              (@and_intro (Not (Pass (kllcons x xs) s)) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem s))) (fun (a : Pass (kllcons x xs) s) => @and_left (Not (Pass xs (srun (chain x) s))) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem (srun (chain x) s)))) q (@and_right (Eq Nat (sregs (srun (chain x) s) ka16) zero) (Pass xs (srun (chain x) s)) a))
+                                (@and_intro (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem s)) (@and_left (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem (srun (chain x) s))) (@and_right (Not (Pass xs (srun (chain x) s))) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem (srun (chain x) s)))) q)) (@eq_trans Heap (smem u) (smem (srun (chain x) s)) (smem s) (@and_right (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem (srun (chain x) s))) (@and_right (Not (Pass xs (srun (chain x) s))) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem (srun (chain x) s)))) q)) (@and_left (forall (s : MSt), Eq Heap (smem (srun (chain x) s)) (smem s)) (Clean xs) hc s)))))))))))
+        (fun (h : Not (Eq Nat (sregs (srun (chain x) s) ka16) zero)) =>
+          ex_intro (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (guards (kllcons x xs) k) s u c) (GRes (kllcons x xs) k s u))) (execB (li ka16 zero) (srun (chain x) s))
+            (ex_intro (fun (c : Cost) => And (Eval (guards (kllcons x xs) k) s (execB (li ka16 zero) (srun (chain x) s)) c) (GRes (kllcons x xs) k s (execB (li ka16 zero) (srun (chain x) s))))
+              (costAdd (scost (chain x)) (costAdd (costAdd brC (bcost (li ka16 zero))) brC))
+              (@and_intro (Eval (guards (kllcons x xs) k) s (execB (li ka16 zero) (srun (chain x) s)) (costAdd (scost (chain x)) (costAdd (costAdd brC (bcost (li ka16 zero))) brC))) (GRes (kllcons x xs) k s (execB (li ka16 zero) (srun (chain x) s))) (@eval_seq (chain x) (sifz ka16 (guards xs k) (sbasic (li ka16 zero))) s (srun (chain x) s) (execB (li ka16 zero) (srun (chain x) s)) (scost (chain x)) (costAdd (costAdd brC (bcost (li ka16 zero))) brC) (straight_eval (chain x) (chain_straight x) s) (@eval_ifz_nz ka16 (guards xs k) (sbasic (li ka16 zero)) (srun (chain x) s) (execB (li ka16 zero) (srun (chain x) s)) (bcost (li ka16 zero)) h (eval_basic (li ka16 zero) (srun (chain x) s))))
+                (@or_inr (And (Pass (kllcons x xs) s) (Eq MSt (execB (li ka16 zero) (srun (chain x) s)) (srun k (foldS (kllcons x xs) s)))) (And (Not (Pass (kllcons x xs) s)) (And (Eq Nat (sregs (execB (li ka16 zero) (srun (chain x) s)) ka16) zero) (Eq Heap (smem (execB (li ka16 zero) (srun (chain x) s))) (smem s))))
+                  (@and_intro (Not (Pass (kllcons x xs) s)) (And (Eq Nat (sregs (execB (li ka16 zero) (srun (chain x) s)) ka16) zero) (Eq Heap (smem (execB (li ka16 zero) (srun (chain x) s))) (smem s))) (fun (a : Pass (kllcons x xs) s) => h (@and_left (Eq Nat (sregs (srun (chain x) s) ka16) zero) (Pass xs (srun (chain x) s)) a))
+                    (@and_intro (Eq Nat (sregs (execB (li ka16 zero) (srun (chain x) s)) ka16) zero) (Eq Heap (smem (execB (li ka16 zero) (srun (chain x) s))) (smem s)) (eq_refl zero) (@and_left (forall (s : MSt), Eq Heap (smem (srun (chain x) s)) (smem s)) (Clean xs) hc s))))))))
