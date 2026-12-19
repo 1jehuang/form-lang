@@ -343,3 +343,39 @@ def xstep : XInsn -> MSt -> SC := xinsnRec (fun (i : XInsn) => MSt -> SC)
   xstepLd xstepSt stepCr3 stepInvlpg stepInvpcid
   (fun (s : MSt) => mkSC s (cv one zero zero zero zero zero one zero))
   stepWrmsr
+
+# ---------------------------------------------------------------------------
+# Bit reasoning helpers.
+theorem pick_holds {A : Type} (b : Bit) (t f : A) (h : Holds b) : Eq A (pick A b t f) t :=
+  h (fun (x : Bit) => Eq A (pick A x t f) t -> Eq A (pick A b t f) t) (fun (e : Eq A (pick A b t f) t) => e) (eq_refl t)
+def BitCase : Bit -> Prop := fun (b : Bit) => forall (X : Prop), (Holds b -> X) -> (Same b no -> X) -> X
+theorem bit_case : forall (b : Bit), BitCase b :=
+  bitInd BitCase (fun (X : Prop) (y : Holds yes -> X) (n : Same yes no -> X) => y decide)
+    (fun (X : Prop) (y : Holds no -> X) (n : Same no no -> X) => n (fun (P : Bit -> Prop) (h : P no) => h))
+theorem pick_no {A : Type} (b : Bit) (t f : A) (h : Same b no) : Eq A (pick A b t f) f :=
+  h (fun (x : Bit) => Eq A (pick A x t f) f -> Eq A (pick A b t f) f) (fun (e : Eq A (pick A b t f) f) => e) (eq_refl f)
+
+# ---------------------------------------------------------------------------
+# Instruction semantics facts.
+theorem invlpg_spec (ra : N) (s : MSt) (q v : N) :
+  Eq ON (tlb (scS (xstep (iinvlpg ra) s)) q v)
+    (pick ON (andB (neq q nGTAG) (neq v (vpn (mreg s ra)))) onn
+      (pick ON (andB (neq q (pcid s)) (neq v (vpn (mreg s ra)))) onn (tlb s q v))) :=
+  eq_refl (tlb (scS (xstep (iinvlpg ra) s)) q v)
+theorem invpcid_single (rq ra : N) (s : MSt) (q v : N) :
+  Eq ON (tlb (scS (xstep (iinvpcid (ofU one) rq ra) s)) q v) (pick ON (neq q (modP u12 (mreg s rq))) onn (tlb s q v)) :=
+  eq_refl (tlb (scS (xstep (iinvpcid (ofU one) rq ra) s)) q v)
+theorem invpcid_all (rq ra : N) (s : MSt) (q v : N) :
+  Eq ON (tlb (scS (xstep (iinvpcid (ofU two) rq ra) s)) q v) onn :=
+  eq_refl onn
+theorem invpcid_nonglobal (rq ra : N) (s : MSt) (q v : N) :
+  Eq ON (tlb (scS (xstep (iinvpcid n3 rq ra) s)) q v) (pick ON (neq q nGTAG) (tlb s q v) onn) :=
+  eq_refl (pick ON (neq q nGTAG) (tlb s q v) onn)
+theorem lfence_spec (s : MSt) : Eq SC (xstep ilfence s) (mkSC s (cv one zero zero zero zero zero one zero)) :=
+  eq_refl (xstep ilfence s)
+theorem movCr3_noflush (rs : N) (s : MSt) (h : Holds (p63 (mreg s rs))) : Eq Tlb (tlb (scS (xstep (imovCr3 rs) s))) (tlb s) :=
+  pick_holds (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) h
+theorem movCr3_flush (rs : N) (s : MSt) (h : Same (p63 (mreg s rs)) no) (q v : N) :
+  Eq ON (tlb (scS (xstep (imovCr3 rs) s)) q v) (pick ON (neq q (pcid (scS (xstep (imovCr3 rs) s)))) onn (tlb s q v)) :=
+  (h (fun (x : Bit) => Same x (p63 (mreg s rs))) (fun (P : Bit -> Prop) (z : P (p63 (mreg s rs))) => z)) (fun (x : Bit) => Eq ON (pick Tlb x (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) q v) (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v)) -> Eq ON (pick Tlb (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) q v) (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v))) (fun (e : Eq ON (pick Tlb (p63 (mreg s rs)) (tlb s) (invPcid (tlb s) (modP u12 (modP u63 (mreg s rs)))) q v) (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v))) => e)
+    (eq_refl (pick ON (neq q (modP u12 (modP u63 (mreg s rs)))) onn (tlb s q v)))
