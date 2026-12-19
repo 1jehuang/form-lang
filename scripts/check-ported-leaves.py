@@ -54,6 +54,13 @@ GATES = [
      '(mk one zero zero zero zero) (consL Nat three',
      '(mk two zero zero zero zero) (consL Nat three',
      'ex_prune'),
+    ('ArchLookup',
+     ['ready', 'preserve', 'code', 'straight_code', 'correct', 'checked', 'exact', 'tradeoff', 'restricted',
+      'ex_none', 'ex_empty', 'ex_emit', 'covers', 'pareto', 'arithmetic_price', 'lower', 'optimal'],
+     # The recomputation adds r0 instead of doubling r1, computing 3x.
+     '(sbasic (iadd one one one))',
+     '(sbasic (iadd one one zero))',
+     'correct'),
 ]
 
 if __name__ == '__main__':
