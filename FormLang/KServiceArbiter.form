@@ -1,0 +1,561 @@
+import ServicePump
+
+# Port of FormLang/Sys/KServiceArbiter.lean: theorems about the executable
+# arbiter model (`attempt`, `select`, `tick`) defined in ServicePump.form.
+# Lean Nat is `N` read through `val`, so `x ≠ 0` is `Not (val x = 0)` and
+# `2 ≤ x` is `leb two (val x)`. Bool is `Bit`, `Bool.toNat` is `bitNat`.
+# Option and structure results are the ServicePump constructors.
+
+# ---------------------------------------------------------------------------
+# Induction principles for model types.
+def bsInd : forall (C : BS -> Prop), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+def accInd : forall (C : Acc -> Prop), (forall (e f : N), C (acc e f)) -> forall (x : Acc), C x := %rec
+def stateInd : forall (C : State -> Prop), (forall (a b c : N) (x y : Acc), C (state a b c x y)) -> forall (s : State), C s := %rec
+def obsInd : forall (C : OBS -> Prop), C OBSNone -> (forall (b : BS), C (OBSSome b)) -> forall (x : OBS), C x := %rec
+def orsInd : forall (C : ORS -> Prop), C ORSNone -> (forall (p : RS), C (ORSSome p)) -> forall (x : ORS), C x := %rec
+def rsInd : forall (C : RS -> Prop), (forall (r : Resp) (s : State), C (rs r s)) -> forall (x : RS), C x := %rec
+def ocredInd : forall (C : OCred -> Prop), C OCredNone -> (forall (c : Cred), C (OCredSome c)) -> forall (x : OCred), C x := %rec
+def rbkInd : forall (C : RBk -> Prop), (forall (r : Resp) (s : N -> Acc), C (rbk r s)) -> forall (x : RBk), C x := %rec
+def respInd : forall (C : Resp -> Prop), C rejected -> C cancelled -> C invalid -> (forall (v : N), C (result v)) -> forall (x : Resp), C x := %rec
+
+# ---------------------------------------------------------------------------
+# Forcers are identities.
+def FNE : N -> Prop := fun (x : N) => forall (R : Type) (k : N -> R), Eq R (fN R x k) (k x)
+theorem fN_eta : forall (x : N), FNE x :=
+  nInd FNE (fun (R : Type) (k : N -> R) => eq_refl (k nz))
+    (fun (n : N) (ih : FNE n) (R : Type) (k : N -> R) => ih R (fun (v : N) => k (n0 v)))
+    (fun (n : N) (ih : FNE n) (R : Type) (k : N -> R) => ih R (fun (v : N) => k (n1 v)))
+def FBSE : BS -> Prop := fun (x : BS) => forall (R : Type) (k : BS -> R), Eq R (fBS R x k) (k x)
+theorem fBS_eta : forall (x : BS), FBSE x :=
+  bsInd FBSE (fun (R : Type) (k : BS -> R) => eq_refl (k bsNil))
+    (fun (h : N) (t : BS) (ih : FBSE t) (R : Type) (k : BS -> R) =>
+      @eq_trans R (fBS R (bsCons h t) k) (fBS R t (fun (u : BS) => k (bsCons h u))) (k (bsCons h t))
+        (fN_eta h R (fun (x : N) => fBS R t (fun (u : BS) => k (bsCons x u))))
+        (ih R (fun (u : BS) => k (bsCons h u))))
+def FAE : Acc -> Prop := fun (x : Acc) => forall (R : Type) (k : Acc -> R), Eq R (fAcc R x k) (k x)
+theorem fAcc_eta : forall (x : Acc), FAE x :=
+  accInd FAE (fun (e f : N) (R : Type) (k : Acc -> R) =>
+    @eq_trans R (fAcc R (acc e f) k) (fN R f (fun (y1 : N) => k (acc e y1))) (k (acc e f))
+      (fN_eta e R (fun (y0 : N) => fN R f (fun (y1 : N) => k (acc y0 y1))))
+      (fN_eta f R (fun (y1 : N) => k (acc e y1))))
+def FSE : State -> Prop := fun (x : State) => forall (R : Type) (k : State -> R), Eq R (fState R x k) (k x)
+theorem fState_eta : forall (s : State), FSE s :=
+  stateInd FSE (fun (a b c : N) (x y : Acc) (R : Type) (k : State -> R) =>
+    @eq_trans R (fState R (state a b c x y) k) (fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4)))))) (k (state a b c x y))
+      (fN_eta a R (fun (y0 : N) => fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state y0 y1 y2 y3 y4)))))))
+    (@eq_trans R (fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4)))))) (fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4))))) (k (state a b c x y))
+      (fN_eta b R (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4))))))
+    (@eq_trans R (fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4))))) (fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4)))) (k (state a b c x y))
+      (fN_eta c R (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4)))))
+    (@eq_trans R (fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4)))) (fAcc R y (fun (y4 : Acc) => k (state a b c x y4))) (k (state a b c x y))
+      (fAcc_eta x R (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4))))
+      (fAcc_eta y R (fun (y4 : Acc) => k (state a b c x y4)))))))
+theorem fBit_eta (b : Bit) : forall (R : Type) (k : Bit -> R), Eq R (fBit R b k) (k b) :=
+  bitInd (fun (c : Bit) => forall (R : Type) (k : Bit -> R), Eq R (fBit R c k) (k c))
+    (fun (R : Type) (k : Bit -> R) => eq_refl (k yes)) (fun (R : Type) (k : Bit -> R) => eq_refl (k no)) b
+
+# ---------------------------------------------------------------------------
+# isZ decides `val x = 0`.
+theorem twice_zero : forall (x : Nat), Eq Nat (twice x) zero -> Eq Nat x zero :=
+  natInd (fun (x : Nat) => Eq Nat (twice x) zero -> Eq Nat x zero)
+    (fun (e : Eq Nat (twice zero) zero) => eq_refl zero)
+    (fun (y : Nat) (ih : Eq Nat (twice y) zero -> Eq Nat y zero) (e : Eq Nat (twice (succ y)) zero) =>
+      nat_succ_ne_zero (add (succ y) y) e (Eq Nat (succ y) zero))
+def EqZ : N -> Prop := fun (a : N) => Eq Nat (val a) zero -> forall (k : Nat), Holds (eqF k a nz)
+theorem eqF_nz_nz : forall (k : Nat), Holds (eqF k nz nz) :=
+  natInd (fun (k : Nat) => Holds (eqF k nz nz)) decide (fun (k : Nat) (ih : Holds (eqF k nz nz)) => ih)
+theorem eqF_zero : forall (a : N), EqZ a :=
+  nInd EqZ (fun (e : Eq Nat (val nz) zero) => eqF_nz_nz)
+    (fun (n : N) (ih : EqZ n) (e : Eq Nat (val (n0 n)) zero) =>
+      natInd (fun (k : Nat) => Holds (eqF k (n0 n) nz)) decide
+        (fun (k : Nat) (u : Holds (eqF k (n0 n) nz)) => ih (twice_zero (val n) e) k))
+    (fun (n : N) (ih : EqZ n) (e : Eq Nat (val (n1 n)) zero) =>
+      nat_succ_ne_zero (twice (val n)) e (forall (k : Nat), Holds (eqF k (n1 n) nz)))
+theorem isZ_eq (a : N) : Eq Bit (isZ a) (neq a nz) := fN_eta a Bit (fun (v : N) => neq v nz)
+theorem isZ_sound (a : N) (h : Holds (isZ a)) : Eq Nat (val a) zero :=
+  neq_sound a nz (@eq_subst Bit (isZ a) (neq a nz) Holds (isZ_eq a) h)
+theorem isZ_complete (a : N) (e : Eq Nat (val a) zero) : Holds (isZ a) :=
+  @eq_subst Bit (neq a nz) (isZ a) Holds (@eq_symm Bit (isZ a) (neq a nz) (isZ_eq a)) (eqF_zero a e (add (nlen a) (nlen nz)))
+def credInd : forall (C : Cred -> Prop), (forall (a : N) (t : N -> N), C (cred a t)) -> forall (x : Cred), C x := %rec
+theorem fCred_eta (c : Cred) : forall (R : Type) (k : Cred -> R), Eq R (fCred R c k) (k c) :=
+  credInd (fun (x : Cred) => forall (R : Type) (k : Cred -> R), Eq R (fCred R x k) (k x))
+    (fun (a : N) (t : N -> N) (R : Type) (k : Cred -> R) => fN_eta a R (fun (y0 : N) => k (cred y0 t))) c
+
+# ---------------------------------------------------------------------------
+# Constructor facts.
+def orsSomeP : ORS -> Prop := ORSRec (fun (x : ORS) => Prop) Falsity (fun (p : RS) => Truth)
+theorem ors_some_ne (p : RS) (e : Eq ORS (ORSSome p) ORSNone) : Falsity :=
+  @eq_subst ORS (ORSSome p) ORSNone orsSomeP e truth
+def obsSomeP : OBS -> Prop := OBSRec (fun (x : OBS) => Prop) Falsity (fun (b : BS) => Truth)
+theorem obs_some_ne (b : BS) (e : Eq OBS (OBSSome b) OBSNone) : Falsity :=
+  @eq_subst OBS (OBSSome b) OBSNone obsSomeP e truth
+theorem same_yes_no (a : Bit) (h : Holds a) (n : Same a no) : Falsity := holds_no (n Holds h)
+theorem st_some_ne (st : State) (r : Resp) (e : Eq ORS (fState ORS st (fun (u : State) => ORSSome (rs r u))) ORSNone) : Falsity :=
+  ors_some_ne (rs r st) (@eq_trans ORS (ORSSome (rs r st)) (fState ORS st (fun (u : State) => ORSSome (rs r u))) ORSNone
+    (@eq_symm ORS (fState ORS st (fun (u : State) => ORSSome (rs r u))) (ORSSome (rs r st)) (fState_eta st ORS (fun (u : State) => ORSSome (rs r u)))) e)
+
+# ---------------------------------------------------------------------------
+# `poll` and `reserve` without forcers.
+def resBody : Cred -> N -> N -> OCred := fun (c : Cred) (i ti : N) =>
+  pick OCred (orB (isZ (Cred_slots c)) (isZ ti)) OCredNone
+    (OCredSome (cred (nsubV (Cred_slots c) k1) (fun (j : N) => pick N (eqN j i) (nsubV (Cred_tenant c j) k1) (Cred_tenant c j))))
+theorem reserve_eq (c : Cred) (i : N) : Eq OCred (reserve c i) (resBody c i (Cred_tenant c i)) :=
+  @eq_trans OCred (reserve c i) (fN OCred i (fun (i1 : N) => fN OCred (Cred_tenant c i1) (fun (ti : N) => resBody c i1 ti))) (resBody c i (Cred_tenant c i))
+    (fCred_eta c OCred (fun (c1 : Cred) => fN OCred i (fun (i1 : N) => fN OCred (Cred_tenant c1 i1) (fun (ti : N) => resBody c1 i1 ti))))
+  (@eq_trans OCred (fN OCred i (fun (i1 : N) => fN OCred (Cred_tenant c i1) (fun (ti : N) => resBody c i1 ti))) (fN OCred (Cred_tenant c i) (fun (ti : N) => resBody c i ti)) (resBody c i (Cred_tenant c i))
+    (fN_eta i OCred (fun (i1 : N) => fN OCred (Cred_tenant c i1) (fun (ti : N) => resBody c i1 ti)))
+    (fN_eta (Cred_tenant c i) OCred (fun (ti : N) => resBody c i ti)))
+def pollG : State -> Frame -> Cred -> ORS := fun (s : State) (f : Frame) (c : Cred) =>
+  RBkRec (fun (x : RBk) => ORS) (fun (r : Resp) (t : N -> Acc) =>
+      fState ORS (state (Cred_slots c) (Cred_tenant c nz) (Cred_tenant c k1) (t nz) (t k1)) (fun (u : State) => ORSSome (rs r u)))
+    (serve (bank s) f)
+def pollBody : State -> Frame -> ORS := fun (s : State) (f : Frame) =>
+  OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => pollG s f c) (reserve (credits s) (Frame_owner f))
+theorem poll_eq (s : State) (j : N) (b : BS) : Eq ORS (poll s (frameMk j b)) (pollBody s (frameMk j b)) :=
+  @eq_trans ORS (poll s (frameMk j b)) (fFrame ORS (frameMk j b) (fun (f : Frame) => pollBody s f)) (pollBody s (frameMk j b))
+    (fState_eta s ORS (fun (s1 : State) => fFrame ORS (frameMk j b) (fun (f : Frame) => pollBody s1 f)))
+  (@eq_trans ORS (fFrame ORS (frameMk j b) (fun (f : Frame) => pollBody s f)) (fBS ORS b (fun (y1 : BS) => pollBody s (frameMk j y1))) (pollBody s (frameMk j b))
+    (fN_eta j ORS (fun (y0 : N) => fBS ORS b (fun (y1 : BS) => pollBody s (frameMk y0 y1))))
+    (fBS_eta b ORS (fun (y1 : BS) => pollBody s (frameMk j y1))))
+theorem pollG_some (s : State) (f : Frame) (c : Cred) (e : Eq ORS (pollG s f c) ORSNone) : Falsity :=
+  rbkInd (fun (x : RBk) => Eq ORS (RBkRec (fun (x : RBk) => ORS) (fun (r : Resp) (t : N -> Acc) =>
+      fState ORS (state (Cred_slots c) (Cred_tenant c nz) (Cred_tenant c k1) (t nz) (t k1)) (fun (u : State) => ORSSome (rs r u))) x) ORSNone -> Falsity)
+    (fun (r : Resp) (t : N -> Acc) => st_some_ne (state (Cred_slots c) (Cred_tenant c nz) (Cred_tenant c k1) (t nz) (t k1)) r)
+    (serve (bank s) f) e
+
+theorem bsplit (b : Bit) (G : Bit -> Prop) (hy : Holds b -> G yes) (hn : Same b no -> G no) : G b :=
+  bitInd (fun (c : Bit) => Same b c -> G c) hy hn b (fun (Q : Bit -> Prop) (z : Q b) => z)
+theorem iff_mp (P Q : Prop) (h : Iff P Q) : P -> Q := @and_left (P -> Q) (Q -> P) h
+theorem iff_mpr (P Q : Prop) (h : Iff P Q) : Q -> P := @and_right (P -> Q) (Q -> P) h
+
+# `poll` on channel j answers iff a global slot and a slot of tenant j remain.
+def Live : State -> N -> Prop := fun (s : State) (j : N) =>
+  And (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) j)) zero))
+def resNew : Cred -> N -> Cred := fun (c : Cred) (i : N) =>
+  cred (nsubV (Cred_slots c) k1) (fun (j : N) => pick N (eqN j i) (nsubV (Cred_tenant c j) k1) (Cred_tenant c j))
+def OCK : State -> BS -> N -> OCred -> Prop := fun (s : State) (b : BS) (j : N) (o : OCred) =>
+  Iff (Not (Eq ORS (OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => pollG s (frameMk j b) c) o) ORSNone)) (Live s j)
+def LiveG : State -> BS -> N -> Bit -> Bit -> Prop := fun (s : State) (b : BS) (j : N) (A B : Bit) =>
+  OCK s b j (pick OCred (orB A B) OCredNone (OCredSome (resNew (credits s) j)))
+def NoneIff : State -> N -> ORS -> Prop := fun (s : State) (j : N) (x : ORS) => Iff (Not (Eq ORS x ORSNone)) (Live s j)
+theorem poll_live (s : State) (j : N) (b : BS) : NoneIff s j (poll s (frameMk j b)) :=
+  @eq_subst ORS (pollBody s (frameMk j b)) (poll s (frameMk j b)) (NoneIff s j)
+    (@eq_symm ORS (poll s (frameMk j b)) (pollBody s (frameMk j b)) (poll_eq s j b))
+  (@eq_subst OCred (resBody (credits s) j (Cred_tenant (credits s) j)) (reserve (credits s) j) (OCK s b j)
+    (@eq_symm OCred (reserve (credits s) j) (resBody (credits s) j (Cred_tenant (credits s) j)) (reserve_eq (credits s) j))
+  (bsplit (isZ (State_slots s)) (fun (A : Bit) => LiveG s b j A (isZ (Cred_tenant (credits s) j)))
+    (fun (hA : Holds (isZ (State_slots s))) =>
+      @and_intro (Not (Eq ORS ORSNone ORSNone) -> Live s j) (Live s j -> Not (Eq ORS ORSNone ORSNone))
+        (fun (h : Not (Eq ORS ORSNone ORSNone)) => h (eq_refl ORSNone) (Live s j))
+        (fun (l : Live s j) => @and_left (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) j)) zero)) l (isZ_sound (State_slots s) hA) (Not (Eq ORS ORSNone ORSNone))))
+    (fun (nA : Same (isZ (State_slots s)) no) =>
+      bsplit (isZ (Cred_tenant (credits s) j)) (fun (B : Bit) => LiveG s b j no B)
+        (fun (hB : Holds (isZ (Cred_tenant (credits s) j))) =>
+          @and_intro (Not (Eq ORS ORSNone ORSNone) -> Live s j) (Live s j -> Not (Eq ORS ORSNone ORSNone))
+            (fun (h : Not (Eq ORS ORSNone ORSNone)) => h (eq_refl ORSNone) (Live s j))
+            (fun (l : Live s j) => @and_right (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) j)) zero)) l (isZ_sound (Cred_tenant (credits s) j) hB) (Not (Eq ORS ORSNone ORSNone))))
+        (fun (nB : Same (isZ (Cred_tenant (credits s) j)) no) =>
+          @and_intro (Not (Eq ORS (pollG s (frameMk j b) (resNew (credits s) j)) ORSNone) -> Live s j) (Live s j -> Not (Eq ORS (pollG s (frameMk j b) (resNew (credits s) j)) ORSNone))
+            (fun (h : Not (Eq ORS (pollG s (frameMk j b) (resNew (credits s) j)) ORSNone)) =>
+              @and_intro (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) j)) zero))
+                (fun (z : Eq Nat (val (State_slots s)) zero) => same_yes_no (isZ (State_slots s)) (isZ_complete (State_slots s) z) nA)
+                (fun (z : Eq Nat (val (Cred_tenant (credits s) j)) zero) => same_yes_no (isZ (Cred_tenant (credits s) j)) (isZ_complete (Cred_tenant (credits s) j) z) nB))
+            (fun (l : Live s j) => pollG_some s (frameMk j b) (resNew (credits s) j))))))
+
+# ---------------------------------------------------------------------------
+# KServiceArbiter statements. `Mail` is `Bool → Option (List UInt8)`.
+def Mail : Type := Bit -> OBS
+def Eligible : State -> Mail -> Bit -> Prop := fun (s : State) (m : Mail) (i : Bit) =>
+  And (Not (Eq OBS (m i) OBSNone))
+    (And (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) (bitNat i))) zero)))
+def ReadyO : State -> Bit -> OBS -> Prop := fun (s : State) (i : Bit) (o : OBS) =>
+  Iff (Not (Eq ORS (OBSRec (fun (x : OBS) => ORS) ORSNone (fun (b : BS) => poll s (frameMk (bitNat i) b)) o) ORSNone))
+    (And (Not (Eq OBS o OBSNone)) (Live s (bitNat i)))
+theorem ready_o (s : State) (i : Bit) : forall (o : OBS), ReadyO s i o :=
+  obsInd (ReadyO s i)
+    (@and_intro (Not (Eq ORS ORSNone ORSNone) -> And (Not (Eq OBS OBSNone OBSNone)) (Live s (bitNat i)))
+       (And (Not (Eq OBS OBSNone OBSNone)) (Live s (bitNat i)) -> Not (Eq ORS ORSNone ORSNone))
+      (fun (h : Not (Eq ORS ORSNone ORSNone)) => h (eq_refl ORSNone) (And (Not (Eq OBS OBSNone OBSNone)) (Live s (bitNat i))))
+      (fun (l : And (Not (Eq OBS OBSNone OBSNone)) (Live s (bitNat i))) =>
+        @and_left (Not (Eq OBS OBSNone OBSNone)) (Live s (bitNat i)) l (eq_refl OBSNone) (Not (Eq ORS ORSNone ORSNone))))
+    (fun (b : BS) =>
+      @and_intro (Not (Eq ORS (poll s (frameMk (bitNat i) b)) ORSNone) -> And (Not (Eq OBS (OBSSome b) OBSNone)) (Live s (bitNat i)))
+        (And (Not (Eq OBS (OBSSome b) OBSNone)) (Live s (bitNat i)) -> Not (Eq ORS (poll s (frameMk (bitNat i) b)) ORSNone))
+        (fun (h : Not (Eq ORS (poll s (frameMk (bitNat i) b)) ORSNone)) =>
+          @and_intro (Not (Eq OBS (OBSSome b) OBSNone)) (Live s (bitNat i)) (obs_some_ne b)
+            (iff_mp (Not (Eq ORS (poll s (frameMk (bitNat i) b)) ORSNone)) (Live s (bitNat i)) (poll_live s (bitNat i) b) h))
+        (fun (l : And (Not (Eq OBS (OBSSome b) OBSNone)) (Live s (bitNat i))) =>
+          iff_mpr (Not (Eq ORS (poll s (frameMk (bitNat i) b)) ORSNone)) (Live s (bitNat i)) (poll_live s (bitNat i) b)
+            (@and_right (Not (Eq OBS (OBSSome b) OBSNone)) (Live s (bitNat i)) l)))
+
+theorem ready (s : State) (m : Mail) (i : Bit) : Iff (Not (Eq ORS (attempt s m i) ORSNone)) (Eligible s m i) :=
+  ready_o s i (m i)
+
+# ---------------------------------------------------------------------------
+# `select` without forcers.
+def delivInd : forall (C : Deliv -> Prop), (forall (c : Bit) (r : Resp) (u : State), C (deliv c r u)) -> forall (x : Deliv), C x := %rec
+def odelivInd : forall (C : ODeliv -> Prop), C ODelivNone -> (forall (d : Deliv), C (ODelivSome d)) -> forall (x : ODeliv), C x := %rec
+def selP : Bit -> RS -> ODeliv := fun (t : Bit) (p : RS) => RSRec (fun (x : RS) => ODeliv) (fun (r : Resp) (u : State) => ODelivSome (deliv t r u)) p
+def selK : Bit -> ORS -> ORS -> ODeliv := fun (t : Bit) (x y : ORS) =>
+  ORSRec (fun (z : ORS) => ODeliv) (ORSRec (fun (z : ORS) => ODeliv) ODelivNone (fun (p : RS) => selP (notB t) p) y) (fun (p : RS) => selP t p) x
+theorem select_eq (s : State) (m : Mail) (t : Bit) : Eq ODeliv (select s m t) (selK t (attempt s m t) (attempt s m (notB t))) :=
+  @eq_trans ODeliv (select s m t) (fBit ODeliv t (fun (t1 : Bit) => selK t1 (attempt s m t1) (attempt s m (notB t1)))) (selK t (attempt s m t) (attempt s m (notB t)))
+    (fState_eta s ODeliv (fun (s1 : State) => fBit ODeliv t (fun (t1 : Bit) => selK t1 (attempt s1 m t1) (attempt s1 m (notB t1)))))
+    (fBit_eta t ODeliv (fun (t1 : Bit) => selK t1 (attempt s m t1) (attempt s m (notB t1))))
+def odSomeP : ODeliv -> Prop := ODelivRec (fun (x : ODeliv) => Prop) Falsity (fun (d : Deliv) => Truth)
+theorem od_some_ne (d : Deliv) (e : Eq ODeliv (ODelivSome d) ODelivNone) : Falsity :=
+  @eq_subst ODeliv (ODelivSome d) ODelivNone odSomeP e truth
+theorem od_none_ne (d : Deliv) (e : Eq ODeliv ODelivNone (ODelivSome d)) : Falsity :=
+  od_some_ne d (@eq_symm ODeliv ODelivNone (ODelivSome d) e)
+theorem ors_none_ne (p : RS) (e : Eq ORS ORSNone (ORSSome p)) : Falsity :=
+  ors_some_ne p (@eq_symm ORS ORSNone (ORSSome p) e)
+theorem selP_ne (t : Bit) : forall (p : RS), Not (Eq ODeliv (selP t p) ODelivNone) :=
+  rsInd (fun (p : RS) => Not (Eq ODeliv (selP t p) ODelivNone)) (fun (r : Resp) (u : State) => od_some_ne (deliv t r u))
+def odGet : Deliv -> ODeliv -> Deliv := fun (d : Deliv) (o : ODeliv) => ODelivRec (fun (x : ODeliv) => Deliv) d (fun (e : Deliv) => e) o
+theorem od_inj (a b : Deliv) (e : Eq ODeliv (ODelivSome a) (ODelivSome b)) : Eq Deliv a b :=
+  @eq_congr ODeliv Deliv (ODelivSome a) (ODelivSome b) (odGet a) e
+
+def NN : ORS -> Prop := fun (x : ORS) => Not (Not (Eq ORS x ORSNone))
+def IdleK : Bit -> ORS -> ORS -> Prop := fun (t : Bit) (x y : ORS) => Iff (Eq ODeliv (selK t x y) ODelivNone) (And (NN x) (NN y))
+theorem nn_none : NN ORSNone := fun (h : Not (Eq ORS ORSNone ORSNone)) => h (eq_refl ORSNone)
+theorem idle_k (t : Bit) (y : ORS) : forall (x : ORS), IdleK t x y :=
+  orsInd (fun (x : ORS) => IdleK t x y)
+    (orsInd (fun (y1 : ORS) => IdleK t ORSNone y1)
+      (@and_intro (Eq ODeliv ODelivNone ODelivNone -> And (NN ORSNone) (NN ORSNone)) (And (NN ORSNone) (NN ORSNone) -> Eq ODeliv ODelivNone ODelivNone)
+        (fun (e : Eq ODeliv ODelivNone ODelivNone) => @and_intro (NN ORSNone) (NN ORSNone) nn_none nn_none)
+        (fun (h : And (NN ORSNone) (NN ORSNone)) => eq_refl ODelivNone))
+      (fun (p : RS) =>
+        @and_intro (Eq ODeliv (selP (notB t) p) ODelivNone -> And (NN ORSNone) (NN (ORSSome p))) (And (NN ORSNone) (NN (ORSSome p)) -> Eq ODeliv (selP (notB t) p) ODelivNone)
+          (fun (e : Eq ODeliv (selP (notB t) p) ODelivNone) => selP_ne (notB t) p e (And (NN ORSNone) (NN (ORSSome p))))
+          (fun (h : And (NN ORSNone) (NN (ORSSome p))) => @and_right (NN ORSNone) (NN (ORSSome p)) h (ors_some_ne p) (Eq ODeliv (selP (notB t) p) ODelivNone)))
+      y)
+    (fun (p : RS) =>
+      @and_intro (Eq ODeliv (selP t p) ODelivNone -> And (NN (ORSSome p)) (NN y)) (And (NN (ORSSome p)) (NN y) -> Eq ODeliv (selP t p) ODelivNone)
+        (fun (e : Eq ODeliv (selP t p) ODelivNone) => selP_ne t p e (And (NN (ORSSome p)) (NN y)))
+        (fun (h : And (NN (ORSSome p)) (NN y)) => @and_left (NN (ORSSome p)) (NN y) h (ors_some_ne p) (Eq ODeliv (selP t p) ODelivNone)))
+theorem not_elig (s : State) (m : Mail) (i : Bit) : Iff (Not (Eligible s m i)) (NN (attempt s m i)) :=
+  @and_intro (Not (Eligible s m i) -> NN (attempt s m i)) (NN (attempt s m i) -> Not (Eligible s m i))
+    (fun (ne : Not (Eligible s m i)) (h : Not (Eq ORS (attempt s m i) ORSNone)) =>
+      ne (iff_mp (Not (Eq ORS (attempt s m i) ORSNone)) (Eligible s m i) (ready s m i) h))
+    (fun (nn : NN (attempt s m i)) (el : Eligible s m i) =>
+      nn (iff_mpr (Not (Eq ORS (attempt s m i) ORSNone)) (Eligible s m i) (ready s m i) el))
+
+theorem idle (s : State) (m : Mail) (turn : Bit) :
+    Iff (Eq ODeliv (select s m turn) ODelivNone) (And (Not (Eligible s m turn)) (Not (Eligible s m (notB turn)))) :=
+  @and_intro (Eq ODeliv (select s m turn) ODelivNone -> And (Not (Eligible s m turn)) (Not (Eligible s m (notB turn))))
+    (And (Not (Eligible s m turn)) (Not (Eligible s m (notB turn))) -> Eq ODeliv (select s m turn) ODelivNone)
+    (fun (e : Eq ODeliv (select s m turn) ODelivNone) =>
+      (fun (k : And (NN (attempt s m turn)) (NN (attempt s m (notB turn)))) =>
+        @and_intro (Not (Eligible s m turn)) (Not (Eligible s m (notB turn)))
+          (iff_mpr (Not (Eligible s m turn)) (NN (attempt s m turn)) (not_elig s m turn) (@and_left (NN (attempt s m turn)) (NN (attempt s m (notB turn))) k))
+          (iff_mpr (Not (Eligible s m (notB turn))) (NN (attempt s m (notB turn))) (not_elig s m (notB turn)) (@and_right (NN (attempt s m turn)) (NN (attempt s m (notB turn))) k)))
+      (iff_mp (Eq ODeliv (selK turn (attempt s m turn) (attempt s m (notB turn))) ODelivNone) (And (NN (attempt s m turn)) (NN (attempt s m (notB turn))))
+        (idle_k turn (attempt s m (notB turn)) (attempt s m turn))
+        (@eq_trans ODeliv (selK turn (attempt s m turn) (attempt s m (notB turn))) (select s m turn) ODelivNone
+          (@eq_symm ODeliv (select s m turn) (selK turn (attempt s m turn) (attempt s m (notB turn))) (select_eq s m turn)) e)))
+    (fun (h : And (Not (Eligible s m turn)) (Not (Eligible s m (notB turn)))) =>
+      @eq_trans ODeliv (select s m turn) (selK turn (attempt s m turn) (attempt s m (notB turn))) ODelivNone (select_eq s m turn)
+        (iff_mpr (Eq ODeliv (selK turn (attempt s m turn) (attempt s m (notB turn))) ODelivNone) (And (NN (attempt s m turn)) (NN (attempt s m (notB turn))))
+          (idle_k turn (attempt s m (notB turn)) (attempt s m turn))
+          (@and_intro (NN (attempt s m turn)) (NN (attempt s m (notB turn)))
+            (iff_mp (Not (Eligible s m turn)) (NN (attempt s m turn)) (not_elig s m turn) (@and_left (Not (Eligible s m turn)) (Not (Eligible s m (notB turn))) h))
+            (iff_mp (Not (Eligible s m (notB turn))) (NN (attempt s m (notB turn))) (not_elig s m (notB turn)) (@and_right (Not (Eligible s m turn)) (Not (Eligible s m (notB turn))) h)))))
+
+# ---------------------------------------------------------------------------
+# A selected delivery came from its own channel's mailbox.
+def SelS : State -> Mail -> Deliv -> Prop := fun (s : State) (m : Mail) (d : Deliv) =>
+  Eq ORS (attempt s m (Deliv_channel d)) (ORSSome (rs (Deliv_reply d) (Deliv_state d)))
+def SelY : State -> Mail -> Bit -> Deliv -> ORS -> Prop := fun (s : State) (m : Mail) (t : Bit) (d : Deliv) (y : ORS) =>
+  Eq ORS (attempt s m (notB t)) y -> Eq ODeliv (selK t ORSNone y) (ODelivSome d) -> SelS s m d
+def SelX : State -> Mail -> Bit -> Deliv -> ORS -> Prop := fun (s : State) (m : Mail) (t : Bit) (d : Deliv) (x : ORS) =>
+  Eq ORS (attempt s m t) x -> Eq ODeliv (selK t x (attempt s m (notB t))) (ODelivSome d) -> SelS s m d
+theorem sel_some (s : State) (m : Mail) (t : Bit) (d : Deliv) : forall (x : ORS), SelX s m t d x :=
+  orsInd (SelX s m t d)
+    (fun (hx : Eq ORS (attempt s m t) ORSNone) =>
+      orsInd (SelY s m t d)
+        (fun (hy : Eq ORS (attempt s m (notB t)) ORSNone) (e : Eq ODeliv ODelivNone (ODelivSome d)) => od_none_ne d e (SelS s m d))
+        (rsInd (fun (p : RS) => SelY s m t d (ORSSome p))
+          (fun (r : Resp) (u : State) (hy : Eq ORS (attempt s m (notB t)) (ORSSome (rs r u))) (e : Eq ODeliv (ODelivSome (deliv (notB t) r u)) (ODelivSome d)) =>
+            @eq_subst Deliv (deliv (notB t) r u) d (SelS s m) (od_inj (deliv (notB t) r u) d e) hy))
+        (attempt s m (notB t)) (eq_refl (attempt s m (notB t))))
+    (rsInd (fun (p : RS) => SelX s m t d (ORSSome p))
+      (fun (r : Resp) (u : State) (hx : Eq ORS (attempt s m t) (ORSSome (rs r u))) (e : Eq ODeliv (ODelivSome (deliv t r u)) (ODelivSome d)) =>
+        @eq_subst Deliv (deliv t r u) d (SelS s m) (od_inj (deliv t r u) d e) hx))
+def Bytes : State -> Mail -> Bit -> RS -> Prop := fun (s : State) (m : Mail) (c : Bit) (X : RS) =>
+  Ex BS (fun (b : BS) => And (Eq OBS (m c) (OBSSome b)) (Eq ORS (poll s (frameMk (bitNat c) b)) (ORSSome X)))
+def AttO : State -> Mail -> Bit -> RS -> OBS -> Prop := fun (s : State) (m : Mail) (c : Bit) (X : RS) (o : OBS) =>
+  Eq OBS (m c) o -> Eq ORS (OBSRec (fun (x : OBS) => ORS) ORSNone (fun (b : BS) => poll s (frameMk (bitNat c) b)) o) (ORSSome X) -> Bytes s m c X
+theorem att_bytes (s : State) (m : Mail) (c : Bit) (X : RS) (h : Eq ORS (attempt s m c) (ORSSome X)) : Bytes s m c X :=
+  obsInd (AttO s m c X)
+    (fun (o : Eq OBS (m c) OBSNone) (e : Eq ORS ORSNone (ORSSome X)) => ors_none_ne X e (Bytes s m c X))
+    (fun (b : BS) (o : Eq OBS (m c) (OBSSome b)) (e : Eq ORS (poll s (frameMk (bitNat c) b)) (ORSSome X)) (R : Prop)
+        (k : forall (b1 : BS), And (Eq OBS (m c) (OBSSome b1)) (Eq ORS (poll s (frameMk (bitNat c) b1)) (ORSSome X)) -> R) =>
+      k b (@and_intro (Eq OBS (m c) (OBSSome b)) (Eq ORS (poll s (frameMk (bitNat c) b)) (ORSSome X)) o e))
+    (m c) (eq_refl (m c)) h
+theorem select_sels (s : State) (m : Mail) (turn : Bit) (d : Deliv) (h : Eq ODeliv (select s m turn) (ODelivSome d)) : SelS s m d :=
+  sel_some s m turn d (attempt s m turn) (eq_refl (attempt s m turn))
+    (@eq_trans ODeliv (selK turn (attempt s m turn) (attempt s m (notB turn))) (select s m turn) (ODelivSome d)
+      (@eq_symm ODeliv (select s m turn) (selK turn (attempt s m turn) (attempt s m (notB turn))) (select_eq s m turn)) h)
+
+theorem selected (s : State) (m : Mail) (turn : Bit) (d : Deliv) (h : Eq ODeliv (select s m turn) (ODelivSome d)) :
+    Ex BS (fun (bytes : BS) => And (Eq OBS (m (Deliv_channel d)) (OBSSome bytes))
+      (Eq ORS (poll s (frameMk (bitNat (Deliv_channel d)) bytes)) (ORSSome (rs (Deliv_reply d) (Deliv_state d))))) :=
+  att_bytes s m (Deliv_channel d) (rs (Deliv_reply d) (Deliv_state d)) (select_sels s m turn d h)
+
+def Prio : State -> Mail -> Bit -> Prop := fun (s : State) (m : Mail) (i : Bit) =>
+  Ex Deliv (fun (d : Deliv) => And (Eq ODeliv (select s m i) (ODelivSome d)) (Eq Bit (Deliv_channel d) i))
+def PrioX : State -> Mail -> Bit -> ORS -> Prop := fun (s : State) (m : Mail) (i : Bit) (x : ORS) =>
+  Eq ORS (attempt s m i) x -> Not (Eq ORS x ORSNone) -> Prio s m i
+theorem priority (s : State) (m : Mail) (i : Bit) (ok : Eligible s m i) : Prio s m i :=
+  orsInd (PrioX s m i)
+    (fun (hx : Eq ORS (attempt s m i) ORSNone) (n : Not (Eq ORS ORSNone ORSNone)) => n (eq_refl ORSNone) (Prio s m i))
+    (rsInd (fun (p : RS) => PrioX s m i (ORSSome p))
+      (fun (r : Resp) (u : State) (hx : Eq ORS (attempt s m i) (ORSSome (rs r u))) (n : Not (Eq ORS (ORSSome (rs r u)) ORSNone)) (R : Prop)
+          (k : forall (d : Deliv), And (Eq ODeliv (select s m i) (ODelivSome d)) (Eq Bit (Deliv_channel d) i) -> R) =>
+        k (deliv i r u) (@and_intro (Eq ODeliv (select s m i) (ODelivSome (deliv i r u))) (Eq Bit i i)
+          (@eq_trans ODeliv (select s m i) (selK i (attempt s m i) (attempt s m (notB i))) (ODelivSome (deliv i r u)) (select_eq s m i)
+            (@eq_subst ORS (ORSSome (rs r u)) (attempt s m i) (fun (z : ORS) => Eq ODeliv (selK i z (attempt s m (notB i))) (ODelivSome (deliv i r u)))
+              (@eq_symm ORS (attempt s m i) (ORSSome (rs r u)) hx) (eq_refl (ODelivSome (deliv i r u)))))
+          (eq_refl i))))
+    (attempt s m i) (eq_refl (attempt s m i))
+    (iff_mpr (Not (Eq ORS (attempt s m i) ORSNone)) (Eligible s m i) (ready s m i) ok)
+
+# ---------------------------------------------------------------------------
+# A completed poll charged one global slot and only its own tenant.
+def shapeSt : State -> N -> (N -> Acc) -> State := fun (s : State) (j : N) (t : N -> Acc) =>
+  state (Cred_slots (resNew (credits s) j)) (Cred_tenant (resNew (credits s) j) nz) (Cred_tenant (resNew (credits s) j) k1) (t nz) (t k1)
+def Shape : State -> N -> State -> Prop := fun (s : State) (j : N) (u : State) =>
+  Ex (N -> Acc) (fun (t : N -> Acc) => Eq State u (shapeSt s j t))
+def orsGet : RS -> ORS -> RS := fun (d : RS) (o : ORS) => ORSRec (fun (x : ORS) => RS) d (fun (p : RS) => p) o
+def RbkS : State -> N -> Resp -> State -> RBk -> Prop := fun (s : State) (j : N) (r : Resp) (u : State) (x : RBk) =>
+  Eq ORS (RBkRec (fun (x : RBk) => ORS) (fun (r0 : Resp) (t : N -> Acc) =>
+      fState ORS (shapeSt s j t) (fun (v : State) => ORSSome (rs r0 v))) x) (ORSSome (rs r u)) -> Shape s j u
+theorem rbk_shape (s : State) (j : N) (r : Resp) (u : State) : forall (x : RBk), RbkS s j r u x :=
+  rbkInd (RbkS s j r u) (fun (r0 : Resp) (t : N -> Acc)
+      (e : Eq ORS (fState ORS (shapeSt s j t) (fun (v : State) => ORSSome (rs r0 v))) (ORSSome (rs r u))) (R : Prop)
+      (k : forall (t1 : N -> Acc), Eq State u (shapeSt s j t1) -> R) =>
+    k t (@eq_symm State (shapeSt s j t) u
+      (@eq_congr ORS State (ORSSome (rs r0 (shapeSt s j t))) (ORSSome (rs r u)) (fun (o : ORS) => RS_s (orsGet (rs r u) o))
+        (@eq_trans ORS (ORSSome (rs r0 (shapeSt s j t))) (fState ORS (shapeSt s j t) (fun (v : State) => ORSSome (rs r0 v))) (ORSSome (rs r u))
+          (@eq_symm ORS (fState ORS (shapeSt s j t) (fun (v : State) => ORSSome (rs r0 v))) (ORSSome (rs r0 (shapeSt s j t))) (fState_eta (shapeSt s j t) ORS (fun (v : State) => ORSSome (rs r0 v))))
+          e))))
+def OCS : State -> BS -> N -> Resp -> State -> OCred -> Prop := fun (s : State) (b : BS) (j : N) (r : Resp) (u : State) (o : OCred) =>
+  Eq ORS (OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => pollG s (frameMk j b) c) o) (ORSSome (rs r u)) -> Shape s j u
+theorem poll_shape (s : State) (j : N) (b : BS) (r : Resp) (u : State) (h : Eq ORS (poll s (frameMk j b)) (ORSSome (rs r u))) : Shape s j u :=
+  bsplit (isZ (State_slots s)) (fun (A : Bit) => OCS s b j r u (pick OCred (orB A (isZ (Cred_tenant (credits s) j))) OCredNone (OCredSome (resNew (credits s) j))))
+    (fun (hA : Holds (isZ (State_slots s))) (e : Eq ORS ORSNone (ORSSome (rs r u))) => ors_none_ne (rs r u) e (Shape s j u))
+    (fun (nA : Same (isZ (State_slots s)) no) =>
+      bsplit (isZ (Cred_tenant (credits s) j)) (fun (B : Bit) => OCS s b j r u (pick OCred (orB no B) OCredNone (OCredSome (resNew (credits s) j))))
+        (fun (hB : Holds (isZ (Cred_tenant (credits s) j))) (e : Eq ORS ORSNone (ORSSome (rs r u))) => ors_none_ne (rs r u) e (Shape s j u))
+        (fun (nB : Same (isZ (Cred_tenant (credits s) j)) no) => rbk_shape s j r u (serve (bank s) (frameMk j b))))
+    (@eq_trans ORS (OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => pollG s (frameMk j b) c) (resBody (credits s) j (Cred_tenant (credits s) j)))
+        (poll s (frameMk j b)) (ORSSome (rs r u))
+      (@eq_symm ORS (poll s (frameMk j b)) (OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => pollG s (frameMk j b) c) (resBody (credits s) j (Cred_tenant (credits s) j)))
+        (@eq_trans ORS (poll s (frameMk j b)) (pollBody s (frameMk j b)) (OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => pollG s (frameMk j b) c) (resBody (credits s) j (Cred_tenant (credits s) j)))
+          (poll_eq s j b)
+          (@eq_congr OCred ORS (reserve (credits s) j) (resBody (credits s) j (Cred_tenant (credits s) j))
+            (fun (o : OCred) => OCredRec (fun (x : OCred) => ORS) ORSNone (fun (c : Cred) => pollG s (frameMk j b) c) o) (reserve_eq (credits s) j))))
+      h)
+
+theorem slots_pos : forall (n : Nat), Holds (leb two n) -> Not (Eq Nat (natSub n one) zero) :=
+  natInd (fun (n : Nat) => Holds (leb two n) -> Not (Eq Nat (natSub n one) zero))
+    (fun (h : Holds no) => holds_no h (Not (Eq Nat (natSub zero one) zero)))
+    (fun (n : Nat) (ih : Holds (leb two n) -> Not (Eq Nat (natSub n one) zero)) =>
+      natInd (fun (n1 : Nat) => Holds (leb two (succ n1)) -> Not (Eq Nat (natSub (succ n1) one) zero))
+        (fun (h : Holds no) => holds_no h (Not (Eq Nat (natSub one one) zero)))
+        (fun (k : Nat) (u : Holds (leb two (succ k)) -> Not (Eq Nat (natSub (succ k) one) zero)) (h : Holds (leb two (succ (succ k)))) (e : Eq Nat (succ k) zero) =>
+          nat_succ_ne_zero k e)
+        n)
+theorem nsubV_val (a b : N) : Eq Nat (val (nsubV a b)) (natSub (val a) (val b)) :=
+  @eq_trans Nat (val (nsubV a b)) (val (nsub a b)) (natSub (val a) (val b))
+    (@eq_congr N Nat (nsubV a b) (nsub a b) val
+      (@eq_trans N (nsubV a b) (fN N b (fun (y : N) => nsub a y)) (nsub a b)
+        (fN_eta a N (fun (x : N) => fN N b (fun (y : N) => nsub x y)))
+        (fN_eta b N (fun (y : N) => nsub a y))))
+    (nsub_sound a b)
+theorem tenant_keep (s : State) (t : N -> Acc) (c : Bit) :
+    Eq N (Cred_tenant (credits (shapeSt s (bitNat c) t)) (bitNat (notB c))) (Cred_tenant (credits s) (bitNat (notB c))) :=
+  bitInd (fun (c1 : Bit) => Eq N (Cred_tenant (credits (shapeSt s (bitNat c1) t)) (bitNat (notB c1))) (Cred_tenant (credits s) (bitNat (notB c1))))
+    (eq_refl (State_aSlots s)) (eq_refl (State_bSlots s)) c
+def NeqCase : Bit -> Bit -> Prop := fun (c i : Bit) => Not (Eq Bit c i) -> Eq Bit (notB c) i
+theorem notB_of_ne (c : Bit) : forall (i : Bit), NeqCase c i :=
+  bitInd (fun (c1 : Bit) => forall (i : Bit), NeqCase c1 i)
+    (bitInd (NeqCase yes) (fun (n : Not (Eq Bit yes yes)) => n (eq_refl yes) (Eq Bit no yes)) (fun (n : Not (Eq Bit yes no)) => eq_refl no))
+    (bitInd (NeqCase no) (fun (n : Not (Eq Bit no yes)) => eq_refl yes) (fun (n : Not (Eq Bit no no)) => n (eq_refl no) (Eq Bit yes no)))
+    c
+
+def NextG : State -> Mail -> Bit -> Bit -> Prop := fun (u : State) (m : Mail) (t i : Bit) =>
+  Ex Deliv (fun (e : Deliv) => And (Eq ODeliv (select u m t) (ODelivSome e)) (Eq Bit (Deliv_channel e) i))
+theorem next_core (s u : State) (c i : Bit) (m : Mail) (t : N -> Acc)
+    (room : Holds (leb two (val (State_slots s))))
+    (okm : Not (Eq OBS (m i) OBSNone)) (okt : Not (Eq Nat (val (Cred_tenant (credits s) (bitNat i))) zero))
+    (ni : Eq Bit (notB c) i) (hu : Eq State u (shapeSt s (bitNat c) t)) : NextG u m (notB c) i :=
+  priority u m (notB c)
+    (@and_intro (Not (Eq OBS (m (notB c)) OBSNone))
+      (And (Not (Eq Nat (val (State_slots u)) zero)) (Not (Eq Nat (val (Cred_tenant (credits u) (bitNat (notB c)))) zero)))
+      (@eq_subst Bit i (notB c) (fun (z : Bit) => Not (Eq OBS (m z) OBSNone)) (@eq_symm Bit (notB c) i ni) okm)
+      (@and_intro (Not (Eq Nat (val (State_slots u)) zero)) (Not (Eq Nat (val (Cred_tenant (credits u) (bitNat (notB c)))) zero))
+        (@eq_subst State (shapeSt s (bitNat c) t) u (fun (v : State) => Not (Eq Nat (val (State_slots v)) zero)) (@eq_symm State u (shapeSt s (bitNat c) t) hu)
+          (fun (z : Eq Nat (val (nsubV (State_slots s) k1)) zero) =>
+            slots_pos (val (State_slots s)) room
+              (@eq_trans Nat (natSub (val (State_slots s)) (val k1)) (val (nsubV (State_slots s) k1)) zero
+                (@eq_symm Nat (val (nsubV (State_slots s) k1)) (natSub (val (State_slots s)) (val k1)) (nsubV_val (State_slots s) k1)) z)))
+        (@eq_subst State (shapeSt s (bitNat c) t) u (fun (v : State) => Not (Eq Nat (val (Cred_tenant (credits v) (bitNat (notB c)))) zero)) (@eq_symm State u (shapeSt s (bitNat c) t) hu)
+          (fun (z : Eq Nat (val (Cred_tenant (credits (shapeSt s (bitNat c) t)) (bitNat (notB c)))) zero) =>
+            @eq_subst Bit i (notB c) (fun (w : Bit) => Not (Eq Nat (val (Cred_tenant (credits s) (bitNat w))) zero)) (@eq_symm Bit (notB c) i ni) okt
+              (@eq_trans Nat (val (Cred_tenant (credits s) (bitNat (notB c)))) (val (Cred_tenant (credits (shapeSt s (bitNat c) t)) (bitNat (notB c)))) zero
+                (@eq_congr N Nat (Cred_tenant (credits s) (bitNat (notB c))) (Cred_tenant (credits (shapeSt s (bitNat c) t)) (bitNat (notB c))) val
+                  (@eq_symm N (Cred_tenant (credits (shapeSt s (bitNat c) t)) (bitNat (notB c))) (Cred_tenant (credits s) (bitNat (notB c))) (tenant_keep s t c)))
+                z)))))
+    (NextG u m (notB c) i)
+    (fun (e : Deliv) (pe : And (Eq ODeliv (select u m (notB c)) (ODelivSome e)) (Eq Bit (Deliv_channel e) (notB c))) (R : Prop)
+        (k : forall (e1 : Deliv), And (Eq ODeliv (select u m (notB c)) (ODelivSome e1)) (Eq Bit (Deliv_channel e1) i) -> R) =>
+      k e (@and_intro (Eq ODeliv (select u m (notB c)) (ODelivSome e)) (Eq Bit (Deliv_channel e) i)
+        (@and_left (Eq ODeliv (select u m (notB c)) (ODelivSome e)) (Eq Bit (Deliv_channel e) (notB c)) pe)
+        (@eq_trans Bit (Deliv_channel e) (notB c) i (@and_right (Eq ODeliv (select u m (notB c)) (ODelivSome e)) (Eq Bit (Deliv_channel e) (notB c)) pe) ni)))
+
+# Flip priority after delivery. A newly arrived peer packet cannot jump
+# before a waiting packet, even if the peer has replenished its mailbox.
+theorem next (s : State) (m : Mail) (turn : Bit) (d : Deliv) (i : Bit)
+    (room : Holds (leb two (val (State_slots s)))) (ok : Eligible s m i)
+    (h : Eq ODeliv (select s m turn) (ODelivSome d)) (other : Not (Eq Bit (Deliv_channel d) i))
+    (m2 : Mail) (held : Eq OBS (m2 i) (m i)) : NextG (Deliv_state d) m2 (notB (Deliv_channel d)) i :=
+  selected s m turn d h (NextG (Deliv_state d) m2 (notB (Deliv_channel d)) i)
+    (fun (bytes : BS) (hb : And (Eq OBS (m (Deliv_channel d)) (OBSSome bytes))
+        (Eq ORS (poll s (frameMk (bitNat (Deliv_channel d)) bytes)) (ORSSome (rs (Deliv_reply d) (Deliv_state d))))) =>
+      poll_shape s (bitNat (Deliv_channel d)) bytes (Deliv_reply d) (Deliv_state d)
+        (@and_right (Eq OBS (m (Deliv_channel d)) (OBSSome bytes)) (Eq ORS (poll s (frameMk (bitNat (Deliv_channel d)) bytes)) (ORSSome (rs (Deliv_reply d) (Deliv_state d)))) hb)
+        (NextG (Deliv_state d) m2 (notB (Deliv_channel d)) i)
+        (fun (t : N -> Acc) (hu : Eq State (Deliv_state d) (shapeSt s (bitNat (Deliv_channel d)) t)) =>
+          next_core s (Deliv_state d) (Deliv_channel d) i m2 t room
+            (fun (z : Eq OBS (m2 i) OBSNone) =>
+              @and_left (Not (Eq OBS (m i) OBSNone)) (And (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) (bitNat i))) zero))) ok
+                (@eq_trans OBS (m i) (m2 i) OBSNone (@eq_symm OBS (m2 i) (m i) held) z))
+            (@and_right (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) (bitNat i))) zero))
+              (@and_right (Not (Eq OBS (m i) OBSNone)) (And (Not (Eq Nat (val (State_slots s)) zero)) (Not (Eq Nat (val (Cred_tenant (credits s) (bitNat i))) zero))) ok))
+            (notB_of_ne (Deliv_channel d) i other) hu))
+
+# ---------------------------------------------------------------------------
+# Controller. Lean `Controller` is `Ctl`, `tick` returns `OTk`.
+def ctlInd : forall (C : Ctl -> Prop), (forall (s : State) (t : Bit), C (ctl s t)) -> forall (x : Ctl), C x := %rec
+def otkInd : forall (C : OTk -> Prop), C OTkNone -> (forall (t : Tk), C (OTkSome t)) -> forall (x : OTk), C x := %rec
+theorem fResp_eta (x : Resp) : forall (R : Type) (k : Resp -> R), Eq R (fResp R x k) (k x) :=
+  respInd (fun (y : Resp) => forall (R : Type) (k : Resp -> R), Eq R (fResp R y k) (k y))
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k rejected))
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k cancelled))
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k invalid))
+    (fun (v : N) (R : Type) (k : Resp -> R) => fN_eta v R (fun (y0 : N) => k (result y0))) x
+theorem fCtl_eta (x : Ctl) : forall (R : Type) (k : Ctl -> R), Eq R (fCtl R x k) (k x) :=
+  ctlInd (fun (y : Ctl) => forall (R : Type) (k : Ctl -> R), Eq R (fCtl R y k) (k y))
+    (fun (s : State) (t : Bit) (R : Type) (k : Ctl -> R) =>
+      @eq_trans R (fCtl R (ctl s t) k) (fBit R t (fun (y1 : Bit) => k (ctl s y1))) (k (ctl s t))
+        (fState_eta s R (fun (y0 : State) => fBit R t (fun (y1 : Bit) => k (ctl y0 y1))))
+        (fBit_eta t R (fun (y1 : Bit) => k (ctl s y1)))) x
+theorem fDeliv_eta (x : Deliv) : forall (R : Type) (k : Deliv -> R), Eq R (fDeliv R x k) (k x) :=
+  delivInd (fun (y : Deliv) => forall (R : Type) (k : Deliv -> R), Eq R (fDeliv R y k) (k y))
+    (fun (c : Bit) (r : Resp) (u : State) (R : Type) (k : Deliv -> R) =>
+      @eq_trans R (fDeliv R (deliv c r u) k) (fResp R r (fun (y1 : Resp) => fState R u (fun (y2 : State) => k (deliv c y1 y2)))) (k (deliv c r u))
+        (fBit_eta c R (fun (y0 : Bit) => fResp R r (fun (y1 : Resp) => fState R u (fun (y2 : State) => k (deliv y0 y1 y2)))))
+      (@eq_trans R (fResp R r (fun (y1 : Resp) => fState R u (fun (y2 : State) => k (deliv c y1 y2)))) (fState R u (fun (y2 : State) => k (deliv c r y2))) (k (deliv c r u))
+        (fResp_eta r R (fun (y1 : Resp) => fState R u (fun (y2 : State) => k (deliv c y1 y2))))
+        (fState_eta u R (fun (y2 : State) => k (deliv c r y2))))) x
+def tkOf : Deliv -> OTk := fun (d : Deliv) => OTkSome (tk (Deliv_channel d) (Deliv_reply d) (ctl (Deliv_state d) (notB (Deliv_channel d))))
+def tickK : ODeliv -> OTk := fun (o : ODeliv) => ODelivRec (fun (x : ODeliv) => OTk) OTkNone (fun (d0 : Deliv) => fDeliv OTk d0 tkOf) o
+theorem tick_eq (c : Ctl) (m : Mail) : Eq OTk (tick c m) (tickK (select (Ctl_state c) m (Ctl_turn c))) :=
+  fCtl_eta c OTk (fun (c1 : Ctl) => tickK (select (Ctl_state c1) m (Ctl_turn c1)))
+def otkSomeP : OTk -> Prop := OTkRec (fun (x : OTk) => Prop) Falsity (fun (t : Tk) => Truth)
+theorem otk_none_ne (t : Tk) (e : Eq OTk OTkNone (OTkSome t)) : Falsity :=
+  @eq_subst OTk (OTkSome t) OTkNone otkSomeP (@eq_symm OTk OTkNone (OTkSome t) e) truth
+def otkGet : Tk -> OTk -> Tk := fun (d : Tk) (o : OTk) => OTkRec (fun (x : OTk) => Tk) d (fun (t : Tk) => t) o
+
+def Delivers : Ctl -> Mail -> Bit -> Resp -> Ctl -> Prop := fun (c : Ctl) (m : Mail) (j : Bit) (r : Resp) (t : Ctl) =>
+  And (Eq Bit (Ctl_turn t) (notB j))
+    (Ex BS (fun (bytes : BS) => And (Eq OBS (m j) (OBSSome bytes)) (Eq ORS (poll (Ctl_state c) (frameMk (bitNat j) bytes)) (ORSSome (rs r (Ctl_state t))))))
+def BytesAt : State -> Mail -> Bit -> Resp -> State -> Prop := fun (s : State) (m : Mail) (j : Bit) (r : Resp) (u : State) =>
+  Ex BS (fun (bytes : BS) => And (Eq OBS (m j) (OBSSome bytes)) (Eq ORS (poll s (frameMk (bitNat j) bytes)) (ORSSome (rs r u))))
+def DelO : Ctl -> Mail -> Bit -> Resp -> Ctl -> ODeliv -> Prop := fun (c : Ctl) (m : Mail) (j : Bit) (r : Resp) (t : Ctl) (o : ODeliv) =>
+  Eq ODeliv (select (Ctl_state c) m (Ctl_turn c)) o -> Eq OTk (tickK o) (OTkSome (tk j r t)) -> Delivers c m j r t
+theorem delivers (c : Ctl) (m : Mail) (j : Bit) (r : Resp) (t : Ctl) (h : Eq OTk (tick c m) (OTkSome (tk j r t))) : Delivers c m j r t :=
+  odelivInd (DelO c m j r t)
+    (fun (hd : Eq ODeliv (select (Ctl_state c) m (Ctl_turn c)) ODelivNone) (e : Eq OTk OTkNone (OTkSome (tk j r t))) =>
+      otk_none_ne (tk j r t) e (Delivers c m j r t))
+    (fun (d0 : Deliv) (hd : Eq ODeliv (select (Ctl_state c) m (Ctl_turn c)) (ODelivSome d0)) (e0 : Eq OTk (fDeliv OTk d0 tkOf) (OTkSome (tk j r t))) =>
+      (fun (e : Eq OTk (tkOf d0) (OTkSome (tk j r t))) =>
+        (fun (ej : Eq Bit (Deliv_channel d0) j) (er : Eq Resp (Deliv_reply d0) r) (et : Eq Ctl (ctl (Deliv_state d0) (notB (Deliv_channel d0))) t) =>
+          @and_intro (Eq Bit (Ctl_turn t) (notB j)) (BytesAt (Ctl_state c) m j r (Ctl_state t))
+            (@eq_trans Bit (Ctl_turn t) (notB (Deliv_channel d0)) (notB j)
+              (@eq_symm Bit (notB (Deliv_channel d0)) (Ctl_turn t) (@eq_congr Ctl Bit (ctl (Deliv_state d0) (notB (Deliv_channel d0))) t Ctl_turn et))
+              (@eq_congr Bit Bit (Deliv_channel d0) j notB ej))
+            (@eq_subst State (Deliv_state d0) (Ctl_state t) (BytesAt (Ctl_state c) m j r)
+              (@eq_congr Ctl State (ctl (Deliv_state d0) (notB (Deliv_channel d0))) t Ctl_state et)
+            (@eq_subst Resp (Deliv_reply d0) r (fun (z : Resp) => BytesAt (Ctl_state c) m j z (Deliv_state d0)) er
+            (@eq_subst Bit (Deliv_channel d0) j (fun (z : Bit) => BytesAt (Ctl_state c) m z (Deliv_reply d0) (Deliv_state d0)) ej
+              (selected (Ctl_state c) m (Ctl_turn c) d0 hd)))))
+          (@eq_congr OTk Bit (tkOf d0) (OTkSome (tk j r t)) (fun (o : OTk) => Tk_i (otkGet (tk j r t) o)) e)
+          (@eq_congr OTk Resp (tkOf d0) (OTkSome (tk j r t)) (fun (o : OTk) => Tk_r (otkGet (tk j r t) o)) e)
+          (@eq_congr OTk Ctl (tkOf d0) (OTkSome (tk j r t)) (fun (o : OTk) => Tk_c (otkGet (tk j r t) o)) e))
+      (@eq_trans OTk (tkOf d0) (fDeliv OTk d0 tkOf) (OTkSome (tk j r t))
+        (@eq_symm OTk (fDeliv OTk d0 tkOf) (tkOf d0) (fDeliv_eta d0 OTk tkOf)) e0))
+    (select (Ctl_state c) m (Ctl_turn c)) (eq_refl (select (Ctl_state c) m (Ctl_turn c)))
+    (@eq_trans OTk (tickK (select (Ctl_state c) m (Ctl_turn c))) (tick c m) (OTkSome (tk j r t))
+      (@eq_symm OTk (tick c m) (tickK (select (Ctl_state c) m (Ctl_turn c))) (tick_eq c m)) h)
+
+theorem tick_some (t : Ctl) (m : Mail) (e : Deliv) (hs : Eq ODeliv (select (Ctl_state t) m (Ctl_turn t)) (ODelivSome e)) : Eq OTk (tick t m) (tkOf e) :=
+  @eq_trans OTk (tick t m) (tickK (select (Ctl_state t) m (Ctl_turn t))) (tkOf e) (tick_eq t m)
+    (@eq_trans OTk (tickK (select (Ctl_state t) m (Ctl_turn t))) (tickK (ODelivSome e)) (tkOf e)
+      (@eq_congr ODeliv OTk (select (Ctl_state t) m (Ctl_turn t)) (ODelivSome e) tickK hs) (fDeliv_eta e OTk tkOf))
+theorem bit_dec (a : Bit) : forall (b : Bit), Or (Eq Bit a b) (Not (Eq Bit a b)) :=
+  bitInd (fun (x : Bit) => forall (b : Bit), Or (Eq Bit x b) (Not (Eq Bit x b)))
+    (bitInd (fun (b : Bit) => Or (Eq Bit yes b) (Not (Eq Bit yes b)))
+      (@or_inl (Eq Bit yes yes) (Not (Eq Bit yes yes)) (eq_refl yes))
+      (@or_inr (Eq Bit yes no) (Not (Eq Bit yes no)) (fun (e : Eq Bit yes no) => holds_no (@eq_subst Bit yes no Holds e decide))))
+    (bitInd (fun (b : Bit) => Or (Eq Bit no b) (Not (Eq Bit no b)))
+      (@or_inr (Eq Bit no yes) (Not (Eq Bit no yes)) (fun (e : Eq Bit no yes) => holds_no (@eq_subst Bit yes no Holds (@eq_symm Bit no yes e) decide)))
+      (@or_inl (Eq Bit no no) (Not (Eq Bit no no)) (eq_refl no)))
+    a
+
+def Later : Ctl -> Mail -> Bit -> Prop := fun (t : Ctl) (m : Mail) (i : Bit) =>
+  forall (m2 : Mail), Eq OBS (m2 i) (m i) -> Ex Resp (fun (v : Resp) => Ex Ctl (fun (u : Ctl) => Eq OTk (tick t m2) (OTkSome (tk i v u))))
+def BoundG : Ctl -> Mail -> Bit -> Prop := fun (c : Ctl) (m : Mail) (i : Bit) =>
+  Ex Bit (fun (j : Bit) => Ex Resp (fun (r : Resp) => Ex Ctl (fun (t : Ctl) =>
+    And (Eq OTk (tick c m) (OTkSome (tk j r t))) (Or (Eq Bit j i) (Later t m i)))))
+def BoundO : Ctl -> Mail -> Bit -> ODeliv -> Prop := fun (c : Ctl) (m : Mail) (i : Bit) (o : ODeliv) =>
+  Eq ODeliv (select (Ctl_state c) m (Ctl_turn c)) o -> BoundG c m i
+theorem bounded (c : Ctl) (m : Mail) (i : Bit) (room : Holds (leb two (val (State_slots (Ctl_state c))))) (ok : Eligible (Ctl_state c) m i) : BoundG c m i :=
+  odelivInd (BoundO c m i)
+    (fun (hd : Eq ODeliv (select (Ctl_state c) m (Ctl_turn c)) ODelivNone) =>
+      (fun (no2 : And (Not (Eligible (Ctl_state c) m (Ctl_turn c))) (Not (Eligible (Ctl_state c) m (notB (Ctl_turn c))))) =>
+        bit_dec (Ctl_turn c) i (BoundG c m i)
+          (fun (eq : Eq Bit (Ctl_turn c) i) =>
+            @and_left (Not (Eligible (Ctl_state c) m (Ctl_turn c))) (Not (Eligible (Ctl_state c) m (notB (Ctl_turn c)))) no2
+              (@eq_subst Bit i (Ctl_turn c) (Eligible (Ctl_state c) m) (@eq_symm Bit (Ctl_turn c) i eq) ok) (BoundG c m i))
+          (fun (ne : Not (Eq Bit (Ctl_turn c) i)) =>
+            @and_right (Not (Eligible (Ctl_state c) m (Ctl_turn c))) (Not (Eligible (Ctl_state c) m (notB (Ctl_turn c)))) no2
+              (@eq_subst Bit i (notB (Ctl_turn c)) (Eligible (Ctl_state c) m) (@eq_symm Bit (notB (Ctl_turn c)) i (notB_of_ne (Ctl_turn c) i ne)) ok) (BoundG c m i)))
+      (iff_mp (Eq ODeliv (select (Ctl_state c) m (Ctl_turn c)) ODelivNone)
+        (And (Not (Eligible (Ctl_state c) m (Ctl_turn c))) (Not (Eligible (Ctl_state c) m (notB (Ctl_turn c)))))
+        (idle (Ctl_state c) m (Ctl_turn c)) hd))
+    (fun (d : Deliv) (hd : Eq ODeliv (select (Ctl_state c) m (Ctl_turn c)) (ODelivSome d)) (R : Prop)
+        (k : forall (j : Bit), Ex Resp (fun (r : Resp) => Ex Ctl (fun (t : Ctl) => And (Eq OTk (tick c m) (OTkSome (tk j r t))) (Or (Eq Bit j i) (Later t m i)))) -> R) =>
+      k (Deliv_channel d) (fun (R2 : Prop) (k2 : forall (r : Resp), Ex Ctl (fun (t : Ctl) => And (Eq OTk (tick c m) (OTkSome (tk (Deliv_channel d) r t))) (Or (Eq Bit (Deliv_channel d) i) (Later t m i))) -> R2) =>
+        k2 (Deliv_reply d) (fun (R3 : Prop) (k3 : forall (t : Ctl), And (Eq OTk (tick c m) (OTkSome (tk (Deliv_channel d) (Deliv_reply d) t))) (Or (Eq Bit (Deliv_channel d) i) (Later t m i)) -> R3) =>
+          k3 (ctl (Deliv_state d) (notB (Deliv_channel d)))
+            (@and_intro (Eq OTk (tick c m) (tkOf d)) (Or (Eq Bit (Deliv_channel d) i) (Later (ctl (Deliv_state d) (notB (Deliv_channel d))) m i))
+              (tick_some c m d hd)
+              (bit_dec (Deliv_channel d) i (Or (Eq Bit (Deliv_channel d) i) (Later (ctl (Deliv_state d) (notB (Deliv_channel d))) m i))
+                (fun (eq : Eq Bit (Deliv_channel d) i) => @or_inl (Eq Bit (Deliv_channel d) i) (Later (ctl (Deliv_state d) (notB (Deliv_channel d))) m i) eq)
+                (fun (ne : Not (Eq Bit (Deliv_channel d) i)) =>
+                  @or_inr (Eq Bit (Deliv_channel d) i) (Later (ctl (Deliv_state d) (notB (Deliv_channel d))) m i)
+                    (fun (m2 : Mail) (held : Eq OBS (m2 i) (m i)) =>
+                      next (Ctl_state c) m (Ctl_turn c) d i room ok hd ne m2 held
+                        (Ex Resp (fun (v : Resp) => Ex Ctl (fun (u : Ctl) => Eq OTk (tick (ctl (Deliv_state d) (notB (Deliv_channel d))) m2) (OTkSome (tk i v u)))))
+                        (fun (e : Deliv) (pe : And (Eq ODeliv (select (Deliv_state d) m2 (notB (Deliv_channel d))) (ODelivSome e)) (Eq Bit (Deliv_channel e) i)) (R4 : Prop)
+                            (k4 : forall (v : Resp), Ex Ctl (fun (u : Ctl) => Eq OTk (tick (ctl (Deliv_state d) (notB (Deliv_channel d))) m2) (OTkSome (tk i v u))) -> R4) =>
+                          k4 (Deliv_reply e) (fun (R5 : Prop) (k5 : forall (u : Ctl), Eq OTk (tick (ctl (Deliv_state d) (notB (Deliv_channel d))) m2) (OTkSome (tk i (Deliv_reply e) u)) -> R5) =>
+                            k5 (ctl (Deliv_state e) (notB (Deliv_channel e)))
+                              (@eq_subst Bit (Deliv_channel e) i
+                                (fun (z : Bit) => Eq OTk (tick (ctl (Deliv_state d) (notB (Deliv_channel d))) m2) (OTkSome (tk z (Deliv_reply e) (ctl (Deliv_state e) (notB (Deliv_channel e))))))
+                                (@and_right (Eq ODeliv (select (Deliv_state d) m2 (notB (Deliv_channel d))) (ODelivSome e)) (Eq Bit (Deliv_channel e) i) pe)
+                                (tick_some (ctl (Deliv_state d) (notB (Deliv_channel d))) m2 e
+                                  (@and_left (Eq ODeliv (select (Deliv_state d) m2 (notB (Deliv_channel d))) (ODelivSome e)) (Eq Bit (Deliv_channel e) i) pe))))))))))))
+    (select (Ctl_state c) m (Ctl_turn c)) (eq_refl (select (Ctl_state c) m (Ctl_turn c)))
