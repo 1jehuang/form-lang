@@ -1,0 +1,58 @@
+import MemoryAccess
+
+# Port of FormLang/Hardware/Dma.lean. Effective-domain projection, VT-d
+# architecture spec rev 4.1 section 2.5.1. The caller supplies effective
+# requester translations with stable mappings, no bypass, no peer-to-peer
+# traffic and no concurrent writes. Not a VT-d page-table walker, PCIe
+# transaction or claim about a configured device. No axioms.
+# Encoding: the Lean `Controller` structure fields (env, owns, confined) are
+# explicit parameters. Stored values are BinNat N, as in MemoryAccess.
+
+def exrRec : forall (C : ExR -> Type), (forall (m : Ram), C (okR m)) -> (forall (e : Error), C (errR e)) -> forall (x : ExR), C x := %rec
+def getR : Ram -> ExR -> Ram := fun (d : Ram) => exrRec (fun (x : ExR) => Ram) (fun (m : Ram) => m) (fun (e : Error) => d)
+def isErrR : ExR -> Prop := exrRec (fun (x : ExR) => Prop) (fun (m : Ram) => Falsity) (fun (e : Error) => Truth)
+
+def NthP : AL -> Prop := fun (ps : AL) => forall (q : Nat), AMem q ps -> Ex Nat (fun (i : Nat) => And (Lt i (alen ps)) (Eq Nat q (anth ps i)))
+# A member of an address list is one of its indexed entries.
+theorem amem_nth : forall (ps : AL), NthP ps :=
+  alInd NthP (fun (q : Nat) (h : Falsity) => h (Ex Nat (fun (i : Nat) => And (Lt i (alen anil)) (Eq Nat q (anth anil i)))))
+    (fun (p : Nat) (t : AL) (ih : NthP t) (q : Nat) (h : Or (Eq Nat q p) (AMem q t)) =>
+      h (Ex Nat (fun (i : Nat) => And (Lt i (alen (acons p t))) (Eq Nat q (anth (acons p t) i))))
+        (fun (e : Eq Nat q p) => @ex_intro Nat (fun (i : Nat) => And (Lt i (alen (acons p t))) (Eq Nat q (anth (acons p t) i))) zero
+          (@and_intro (Lt zero (alen (acons p t))) (Eq Nat q p) decide e))
+        (fun (m : AMem q t) => ih q m (Ex Nat (fun (i : Nat) => And (Lt i (alen (acons p t))) (Eq Nat q (anth (acons p t) i))))
+          (fun (j : Nat) (a : And (Lt j (alen t)) (Eq Nat q (anth t j))) =>
+            @ex_intro Nat (fun (i : Nat) => And (Lt i (alen (acons p t))) (Eq Nat q (anth (acons p t) i))) (succ j) a)))
+
+
+# Lean `isolated`: a successful checked DMA write cannot alter any byte outside
+# its assigned physical domain, even if adjacent I/O virtual bytes map to
+# nonadjacent RAM.
+theorem isolated (env : Nat -> Env) (owns : Nat -> Nat -> Prop)
+    (confined : forall (d a p : Nat), Eq ExN (check (env d) awrite a) (okN p) -> owns d p)
+    (d a n q : Nat) (value : N) (mem after : Ram)
+    (h : Eq ExR (store (env d) mem a n value) (okR after)) (outside : Not (owns d q)) : Eq N (after q) (mem q) :=
+  exlInd (fun (x : ExL) => Eq ExL (resolve (env d) awrite a n) x ->
+      Eq ExR (exlRec (fun (y : ExL) => ExR) (fun (ps : AL) => okR (encode mem value ps)) (fun (y : Error) => errR y) x) (okR after) -> Eq N (after q) (mem q))
+    (fun (ps : AL) (hp : Eq ExL (resolve (env d) awrite a n) (okL ps)) (h2 : Eq ExR (okR (encode mem value ps)) (okR after)) =>
+      @eq_subst Ram (encode mem value ps) after (fun (z : Ram) => Eq N (z q) (mem q)) (@eq_congr ExR Ram (okR (encode mem value ps)) (okR after) (getR mem) h2)
+        (encode_frame ps mem value q (fun (hm : AMem q ps) =>
+          amem_nth ps q hm Falsity (fun (i : Nat) (hi : And (Lt i (alen ps)) (Eq Nat q (anth ps i))) =>
+            hi Falsity (fun (lt : Lt i (alen ps)) (eqq : Eq Nat q (anth ps i)) =>
+              outside (@eq_subst Nat (anth ps i) q (owns d) (@eq_symm Nat q (anth ps i) eqq)
+                (confined d (add a i) (anth ps i)
+                  (@and_right (Eq Nat (alen ps) n) (forall (k : Nat), Lt k (alen ps) -> Eq ExN (check (env d) awrite (add a k)) (okN (anth ps k)))
+                    (@and_left (Eq ExL (resolve (env d) awrite a n) (okL ps) -> OkSpec (env d) awrite a n ps)
+                      (OkSpec (env d) awrite a n ps -> Eq ExL (resolve (env d) awrite a n) (okL ps))
+                      (resolve_ok_iff (env d) awrite a n ps) hp) i lt))))))))
+    (fun (e : Error) (hp : Eq ExL (resolve (env d) awrite a n) (errL e)) (h2 : Eq ExR (errR e) (okR after)) =>
+      h2 isErrR truth (Eq N (after q) (mem q)))
+    (resolve (env d) awrite a n) (eq_refl (resolve (env d) awrite a n)) h
+
+# Concrete instances: a two-byte write at 1 succeeds, leaves byte 3 untouched,
+# and isolated applies to it for an owner set excluding 3 by hypothesis.
+theorem ex_store : Eq ExR (store idEnv ram0 one two v16) (okR ram1) := by rfl
+theorem ex_frame : Eq N (ram1 three) nz := by rfl
+theorem ex_isolated (owns : Nat -> Nat -> Prop) (confined : forall (d a p : Nat), Eq ExN (check idEnv awrite a) (okN p) -> owns d p)
+    (outside : Not (owns zero three)) : Eq N (ram1 three) (ram0 three) :=
+  isolated (fun (d : Nat) => idEnv) owns confined zero one two three v16 ram0 ram1 ex_store outside
