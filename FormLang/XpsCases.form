@@ -1,0 +1,254 @@
+import XpsMap
+import XpsTable
+
+# Non-vacuity witnesses for the scanner contract. All addresses here are
+# model coordinates, never pointers used on a host. A single descriptor
+# starts at 8, with stride and length 40. Its four projected fields are
+# type 7, physical address 0, n pages, attributes 0. The five-way rotation
+# is a tiny lookup table: addresses 8,16,32,40 have residues 3,1,2,0.
+# Unread locations do not constrain the model.
+def sfMap (n address width : Count) : Count :=
+  fun (T : Type1) (f : T -> T) (z : T) =>
+    address (T -> T -> T -> T -> T -> T)
+      (fun (k : T -> T -> T -> T -> T -> T) (a b c e g : T) => k b c e g a)
+      (fun (a b c e g : T) => a) z z (n T f z) (f (f (f (f (f (f (f z))))))) z
+
+theorem sfPages {n : Count} (hn : IsCount n) : EqN (sxN (sfMap n) 8) n := nat_zero_add n hn
+
+theorem sfForty : IsCount 40 := is_add 32 8 xByte32 xByte8
+theorem sfFive : IsCount 5 := is_succ 4 xByte4
+theorem sfEight : LtN zeroN 8 := nat_succ_le_succ zeroN 7 xSeven
+theorem sfFull : LtN zeroN 40 := nat_le_trans 1 8 40 sfEight (nat_le_add_right 8 32 xByte8 xByte32)
+
+theorem sfGrow {d : XShift} {a b : Count} (law : XDouble d) (ha : IsCount a) (le : LeN a b) :
+    LeN (addN a a) (d b) :=
+  law b (nat_le_trans zeroN a b ha le) (LeN (addN a a)) (nat_add_le_add a a b b ha le le)
+
+theorem sfSmall (d : XShift) (law : XDouble d) : LeN 48 (xLow d) :=
+  let mid := xFourMore xOneBit d;
+  let seed := xOneBit d;
+  have one : LeN 1 seed := xOneBitValue d law (LeN 1) (nat_le_refl 1);
+  have two : LeN 2 (d seed) := sfGrow law xOne one;
+  have four : LeN 4 (d (d seed)) := sfGrow law xByte2 two;
+  have eight : LeN 8 (d (d (d seed))) := sfGrow law xByte4 four;
+  have sixteen : LeN 16 mid := sfGrow law xByte8 eight;
+  have small : LeN 48 64 := nat_le_add_right 48 16 (is_add 8 40 xByte8 sfForty) xByte16;
+  have step : LeN 48 (d (d mid)) := nat_le_trans 48 64 (d (d mid)) small
+    (sfGrow law xByte32 (sfGrow law xByte16 sixteen));
+  have hm : IsCount (d (d mid)) := nat_le_trans zeroN 48 (d (d mid)) (is_add 8 40 xByte8 sfForty) step;
+  nat_le_trans 48 (d (d mid)) (xLow d) step
+    (nat_le_trans (d (d mid)) (d (d (d mid))) (xLow d) (xRaises d law (d (d mid)) hm)
+      (xRaises d law (d (d (d mid))) (xTwiceCount d law (d (d mid)) hm)))
+
+theorem sfRows (d : XShift) (law : XDouble d) : LeN 1 (sxRows d) :=
+  let lo := xLow d;
+  nat_le_trans 1 lo (sxRows d) (xLowPositive d law)
+    (nat_le_trans lo (d lo) (sxRows d) (xRaises d law lo (xLowNat d law))
+      (xRaises d law (d lo) (xTwiceCount d law lo (xLowNat d law))))
+
+theorem sfCap (d : XShift) (law : XDouble d) : LeN (xLow d) (sxCap d) :=
+  nat_le_trans (xLow d) (sxUnit d) (sxCap d) (xFourRaises xLow xLowNat d law)
+    (xFourRaises (xFourMore xLow) (xFourNat xLow xLowNat) d law)
+
+theorem sfWindow (d : XShift) (law : XDouble d) : LtN (xLow d) (xHigh d) :=
+  let lo := xLow d;
+  have room : LeN lo (sxCap d) := smShare law sfCap d law;
+  have cap : LtN lo (d (sxCap d)) := nat_lt_of_le_of_lt lo (sxCap d) (d (sxCap d)) room
+    (xScaleRoom d law (sxCap d) (sxCapNat d law) (nat_le_trans 1 lo (sxCap d) (xLowPositive d law) room));
+  let a := d (sxCap d);
+  have ha : IsCount a := xTwiceCount d law (sxCap d) (sxCapNat d law);
+  have hb : IsCount (d a) := xTwiceCount d law a ha;
+  nat_le_trans (succN lo) a (xHigh d) cap
+    (nat_le_trans a (d a) (xHigh d) (xRaises d law a ha)
+      (nat_le_trans (d a) (d (d a)) (xHigh d) (xRaises d law (d a) hb)
+        (xRaises d law (d (d a)) (xTwiceCount d law (d a) hb))))
+
+theorem sfBound {d : XShift} {a : Count} (law : XDouble d) (small : LeN a 48) : LeN a (xHigh d) :=
+  nat_le_trans a (xLow d) (xHigh d) (nat_le_trans a 48 (xLow d) small (smShare law sfSmall d law))
+    (@xLeWeak (xLow d) (xHigh d) (smShare law sfWindow d law))
+
+theorem sfDiv {q b : Count} (hq : IsCount q) (pos : LtN zeroN b) : DivRem (timesI q b) b q zeroN :=
+  let x := timesI q b;
+  let eq := EqN (addN x zeroN) x;
+  both_intro (IsCount q) (Both (IsCount zeroN) (Both (LtN zeroN b) eq)) hq
+    (both_intro (IsCount zeroN) (Both (LtN zeroN b) eq) is_zero
+      (both_intro (LtN zeroN b) eq pos (nat_refl x)))
+
+theorem sfHeader (d : XShift) (law : XDouble d) : SHValid d 8 40 40 1 1 :=
+  SHValid_mk d 8 40 40 1 1 (nat_refl 1) (sxPosNE sfEight) sfFull
+    (nat_le_trans 40 (xLow d) (sxCap d)
+      (nat_le_trans 40 48 (xLow d) (nat_le_add_right 40 8 sfForty xByte8) (smShare law sfSmall d law))
+      (smShare law sfCap d law))
+    (@smInWord d 48 law (@sfBound d 48 law (nat_le_refl 48))) (nat_le_refl 40)
+    (both_intro (SXAligned 8) (SXAligned 40)
+      (fun (Z : Prop) (use : forall (q : Count), DivRem 8 8 q zeroN -> Z) => use 1 (@sfDiv 1 8 xOne sfEight))
+      (fun (Z : Prop) (use : forall (q : Count), DivRem 40 8 q zeroN -> Z) =>
+        use 5 (@sfDiv 5 8 sfFive sfEight)))
+    (@sfDiv 1 40 xOne sfFull) (sfRows d law)
+
+# Each admitted position must be the unique row. The zero-page case
+# also has a complete word proof, but it cannot have a valid history.
+theorem sfWord {d : XShift} {n : Count} (law : XDouble d) (hn : IsCount n) (le : LeN n (xHigh d)) :
+    SXWord d n := both_intro (IsCount n) (LtN n (sxWordBase d)) hn (smInWord law le)
+
+theorem sfInput (d : XShift) (n : Count) (law : XDouble d) (hn : IsCount n) (le : LeN n (xHigh d)) :
+    SMInput d (sfMap n) 8 40 40 1 :=
+  let m := sfMap n;
+  have zero : SXWord d zeroN := sfWord law is_zero (xHighNat d law);
+  have eight : LeN 8 48 := nat_le_add_right 8 40 xByte8 sfForty;
+  have seven : LeN 7 (xHigh d) := sfBound law (nat_le_trans 7 8 48 (nat_le_step 7 7 (nat_le_refl 7)) eight);
+  have values : SMValues d m 8 := SMValues_mk d m 8 xSeven (smBelowBase law seven) zero
+    (nat_symm (sxN m 8) n (sfPages hn) (SXWord d) (sfWord law hn le)) zero;
+  fun (rows : Count) (header : SHValid d 8 40 40 1 rows) (i : Count) (hi : IsCount i) (inside : LtN i rows) =>
+    have lt : LtN i 1 := @smRowsEqual d 8 40 40 1 rows 1 sfForty header (smShare law sfHeader d law)
+      (LtN i) inside;
+    have eq : EqN i zeroN := nat_eq_zero_of_le_zero i (nat_le_of_succ_le_succ i zeroN hi is_zero lt);
+    nat_symm i zeroN eq (fun (j : Count) => SMValues d m (xPtr 8 40 j)) values
+
+def sfRow (n : Count) : XHistory := xPush xBoot 7 zeroN zeroN n
+
+theorem sfLimit (d : XShift) (law : XDouble d) : LeN (xHigh d) (sxLimit d) :=
+  let base := xBase32 d;
+  nat_le_trans (xHigh d) base (sxLimit d)
+    (@xLeWeak (xHigh d) base (@smBelowBase d (xHigh d) law (nat_le_refl (xHigh d))))
+    (nat_add_zero base (xBaseNat d law) (fun (x : Count) => LeN x (sxLimit d))
+      (times_mono 1 (xHigh d) base xOne (xBaseNat d law) (xHighPos d law)))
+
+theorem sfValid (d : XShift) (n : Count) (law : XDouble d) (hn : IsCount n) (pos : LtN zeroN n)
+    (le : LeN n (xHigh d)) : SMHistory d (sfMap n) 8 40 1 (sfRow n) :=
+  let m := sfMap n;
+  let a := sxN m 8;
+  have eq : EqN a n := sfPages hn;
+  have ha : IsCount a := nat_symm a n eq IsCount hn;
+  have live : LtN zeroN a := nat_symm a n eq (LtN zeroN) pos;
+  have end : LeN (addN zeroN a) (sxLimit d) := nat_symm a n eq (fun (x : Count) => LeN x (sxLimit d))
+    (nat_le_trans n (xHigh d) (sxLimit d) le (sfLimit d law));
+  have old : SXOld d m 8 zeroN := SXOld_mk d m 8 zeroN
+    (@sfDiv zeroN (sxUnit d) is_zero (smUnitPos d law)) is_zero ha live
+    (nat_lt_of_le_of_lt (addN zeroN a) (sxLimit d) (sxWordBase d) end (smLimitFits d law));
+  eq (fun (q : Count) => SMHistory d m 8 40 1 (sfRow q))
+    (SMHistory_row d m 8 40 zeroN xBoot zeroN zeroN zeroN is_zero (SMRange_mk d m 8 zeroN old end)
+      (XClear_nil zeroN (addN zeroN a)) (@sfDiv zeroN (sxHalf d) is_zero (smHalfPos d law)) xOne
+      (SMHistory_begin d m 8 40))
+
+theorem sfInvalid (d : XShift) (law : XDouble d) : SMInvalid d (sfMap zeroN) 8 40 40 1 :=
+  let m := sfMap zeroN;
+  @smFaultInvalid d m 8 40 40 1 1 zeroN xBoot law sfForty (smShare law sfHeader d law) is_zero (nat_le_refl 1)
+    (SMHistory_begin d m 8 40)
+    (SMFault_empty d m xBoot 8 zeroN (@sfDiv zeroN (sxUnit d) is_zero (smUnitPos d law)) (nat_refl zeroN))
+
+# At n = 256 the physical range ends exactly at the lower cut.
+# At n = 257 the same interval contributes the single page 256.
+theorem sfNone (d : XShift) (law : XDouble d) : XSubset (xPicked d (sfRow (xLow d))) xNone :=
+  let lo := xLow d;
+  let hi := xHigh d;
+  let stop := addN zeroN lo;
+  let cut := xCut lo hi zeroN stop;
+  let row := xAllowed d 7 zeroN zeroN lo;
+  have end : LeN stop lo := nat_zero_add lo (xLowNat d law) (LeN stop) (nat_le_refl stop);
+  fun (p : Count) (hp : IsCount p) (picked : xUnion row xNone p) =>
+    picked VoidP (fun (h : row p) => @xOutsideLeft lo hi zeroN stop end p hp
+      (both_right (XType 7 zeroN) (cut p) h)) (fun (v : VoidP) => v)
+
+theorem sfSingle (d : XShift) (law : XDouble d) :
+    XSummary (xPicked d (sfRow (succN (xLow d)))) (xLow d) 1 :=
+  let lo := xLow d;
+  let hi := xHigh d;
+  let stop := succN lo;
+  let pages := xAllowed d 7 zeroN zeroN stop;
+  have base : IsCount lo := xLowNat d law;
+  have end : EqN (addN lo 1) stop := nat_trans (addN lo 1) (succN (addN lo zeroN)) stop
+    (nat_add_succ lo zeroN base) (nat_congr succN (addN lo zeroN) lo (nat_add_zero lo base));
+  have clip : XClipped lo hi zeroN stop lo stop 1 := XClipped_mk lo hi zeroN stop lo stop 1
+    (@xMaxR zeroN lo base) (@xMinL stop hi (smShare law sfWindow d law)) base xOne (nat_le_refl 1) end;
+  @xSummaryAs pages (xUnion pages xNone) lo 1
+    (fun (p : Count) (hp : IsCount p) => xInL (pages p) VoidP)
+    (fun (p : Count) (hp : IsCount p) (h : xUnion pages xNone p) =>
+      h (pages p) (fun (v : pages p) => v) (fun (v : VoidP) => v (pages p))) (xCutSummary clip)
+
+# These are actual executions with equality as the RET postcondition.
+# No execution or candidate result is a premise of the examples.
+def SFReturn (d : XShift) (leaf : XLeafRun) (m : SXMem) (b size s v expected : Count) : Prop :=
+  SXRun sxMap sp188 sp1069 d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
+    (sxArgs sxLarge b size s v sxDead) (fun (out : Count) => EqN out expected)
+def SFCase (d : XShift) (leaf : XLeafRun) (n expected : Count) : Prop :=
+  SFReturn d leaf (sfMap n) 8 40 40 1 expected
+
+theorem sfLaunch (d : XShift) (leaf : XLeafRun) (law : XDouble d) (scan : SMContract d leaf)
+    (n word : Count) (hn : IsCount n) (le : LeN n (xHigh d))
+    (result : forall (out : Count), SMVerdict d (sfMap n) 8 40 40 1 out -> EqN out word) :
+    SFCase d leaf n word :=
+  have base : SXWord d 8 := sfWord law xByte8 (@sfBound d 8 law (nat_le_add_right 8 40 xByte8 sfForty));
+  have size : SXWord d 40 := sfWord law sfForty (@sfBound d 40 law (nat_le_add_right 40 8 sfForty xByte8));
+  scan (sfMap n) 8 40 40 1 base size size (sfWord law xOne (xHighPos d law))
+    (smShare law sfInput d n law hn le)
+    (fun (out : Count) => EqN out word)
+    (fun (out : Count) (post : SMPost d (sfMap n) leaf 8 40 40 1 out) =>
+      result out (SMPost_verdict d (sfMap n) leaf 8 40 40 1 out post))
+
+# Discharge the equality postcondition once for every positive width
+# up to the upper cut. The empty and singleton witnesses only differ in their summaries.
+theorem sfAccepted (d : XShift) (leaf : XLeafRun) (law : XDouble d) (scan : SMContract d leaf)
+    (n least count : Count) (hn : IsCount n) (pos : LtN zeroN n) (le : LeN n (xHigh d))
+    (summary : XSummary (xPicked d (sfRow n)) least count) :
+    SFCase d leaf n (xPayload (xBase32 d) least count) :=
+  have full : SMHistory d (sfMap n) 8 40 1 (sfRow n) := smShare law sfValid d n law hn pos le;
+  smShare law sfLaunch d leaf law scan n (xPayload (xBase32 d) least count) hn le
+    (fun (out : Count) (v : SMVerdict d (sfMap n) 8 40 40 1 out) =>
+      @smPayloadOnly d (sfMap n) 8 40 40 1 out 1 least count (sfRow n) law sfForty v
+        (smShare law sfHeader d law) full summary)
+
+theorem sfSuccess (d : XShift) (leaf : XLeafRun) (law : XDouble d) (scan : SMContract d leaf) :
+    SFCase d leaf (succN (xLow d)) (xPayload (xBase32 d) (xLow d) 1) :=
+  let lo := xLow d;
+  smShare law sfAccepted d leaf law scan (succN lo) lo 1 (is_succ lo (xLowNat d law))
+    (nat_succ_le_succ zeroN lo (xLowNat d law)) (smShare law sfWindow d law) (smShare law sfSingle d law)
+
+theorem sfEmpty (d : XShift) (leaf : XLeafRun) (law : XDouble d) (scan : SMContract d leaf) :
+    SFCase d leaf (xLow d) zeroN :=
+  let lo := xLow d;
+  smShare law sfAccepted d leaf law scan lo zeroN zeroN (xLowNat d law) (xLowPositive d law)
+    (@xLeWeak lo (xHigh d) (smShare law sfWindow d law))
+    (xNoPages (xPicked d (sfRow lo)) (smShare law sfNone d law))
+
+theorem sfReject (d : XShift) (leaf : XLeafRun) (law : XDouble d) (scan : SMContract d leaf) :
+    SFCase d leaf zeroN (sxMaximum d) :=
+  smShare law sfLaunch d leaf law scan zeroN (sxMaximum d) is_zero (xHighNat d law)
+    (fun (out : Count) (v : SMVerdict d (sfMap zeroN) 8 40 40 1 out) =>
+      @smRejectOnly d (sfMap zeroN) 8 40 40 1 out v (smShare law sfInvalid d law))
+
+# Bad version, null buffer, zero size and zero stride. No initial map
+# facts are required, not even that its fields contain word values.
+theorem sfRefuse (d : XShift) (leaf : XLeafRun) (law : XDouble d) (scan : SMContract d leaf) (m : SXMem) :
+    SFReturn d leaf m zeroN zeroN zeroN zeroN (sxMaximum d) :=
+  have zero : SXWord d zeroN := sfWord law is_zero (xHighNat d law);
+  have bad : SHInvalid d zeroN zeroN zeroN zeroN :=
+    fun (k : Count) (h : SHValid d zeroN zeroN zeroN zeroN k) =>
+      SHValid_base d zeroN zeroN zeroN zeroN k h (nat_refl zeroN);
+  have invalid : SMInvalid d m zeroN zeroN zeroN zeroN :=
+    fun (k : Count) (xs : XHistory) (h : SHValid d zeroN zeroN zeroN zeroN k)
+      (full : SMHistory d m zeroN zeroN k xs) => bad k h;
+  scan m zeroN zeroN zeroN zeroN zero zero zero zero
+    (fun (k : Count) (h : SHValid d zeroN zeroN zeroN zeroN k) => bad k h (SMWords d m zeroN zeroN k))
+    (fun (out : Count) => EqN out (sxMaximum d))
+    (fun (out : Count) (post : SMPost d m leaf zeroN zeroN zeroN zeroN out) =>
+      smRejectOnly (SMPost_verdict d m leaf zeroN zeroN zeroN zeroN out post) invalid)
+
+def SFRefusal (d : XShift) (leaf : XLeafRun) : Prop :=
+  forall (m : SXMem), SFReturn d leaf m zeroN zeroN zeroN zeroN (sxMaximum d)
+
+structure SFReceipt (bytes : SXText) (d : XShift) (leaf : XLeafRun) : Prop where
+  scanner : SMChecked bytes d leaf;
+  single : SFCase d leaf (succN (xLow d)) (xPayload (xBase32 d) (xLow d) 1);
+  empty : SFCase d leaf (xLow d) zeroN;
+  fault : SFCase d leaf zeroN (sxMaximum d);
+  header : SFRefusal d leaf
+
+theorem sfLinked (bytes : SXText) (d : XShift) (leaf : XLeafRun) (law : XDouble d)
+    (engine : XEngine d leaf) (same : SXSame (smImage leaf) bytes) : SFReceipt bytes d leaf :=
+  have bound : SMChecked bytes d leaf := smShare law smLinked bytes d leaf law engine same;
+  have scan : SMContract d leaf := both_right SOContract (SMContract d leaf)
+    (both_right (SXSame (smImage leaf) bytes) (Both SOContract (SMContract d leaf)) bound);
+  SFReceipt_mk bytes d leaf bound (smShare law sfSuccess d leaf law scan)
+    (smShare law sfEmpty d leaf law scan) (smShare law sfReject d leaf law scan)
+    (smShare law sfRefuse d leaf law scan)

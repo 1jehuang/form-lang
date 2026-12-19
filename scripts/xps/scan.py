@@ -28,19 +28,22 @@ def selector(d):
     # XpsPage contains code, so it must be the root, not a proof-only
     # import. Retain the entire program and proofs through pageEngine.
     # Omit unrelated history, snapshot and Linux receipt specializations
-    # to stay within the hosted kernel's normalization budget.
-    dependencies(d, 'XpsMap')
+    # and their two imports to stay within the hosted normalization budget.
+    # The full unmodified root is checked separately by check.build.
+    dependencies(d, 'XpsCases')
     dependencies(d, 'XpsPage')
     source = (d / 'XpsPage.form').read_text()
-    head, marker, _ = source.partition('\ntheorem pageScan ')
+    imports = 'import XpsImage\nimport XpsBridge\nimport XpsReply\n'
+    require(source.startswith(imports), 'unexpected selector imports')
+    head, marker, _ = source[len(imports):].partition('\ntheorem pageScan ')
     require(marker and '\ntheorem pageEngine ' in head, 'missing selector proof boundary')
-    return head
+    return 'import XpsImage\n' + head
 
 
 def receipt(page, data):
-    return '\n'.join(['import XpsMap', page, *quote(data),
-                      'theorem linked (d : XShift) (law : XDouble d) : SMChecked raw0 d (XReaches @image d) :=',
-                      '  smLinked raw0 d (XReaches @image d) law (pageEngine d law)',
+    return '\n'.join(['import XpsCases', page, *quote(data),
+                      'theorem linked (d : XShift) (law : XDouble d) : SFReceipt raw0 d (XReaches @image d) :=',
+                      '  sfLinked raw0 d (XReaches @image d) law (pageEngine d law)',
                       '    (fun (P : SXText -> Prop) (h : P (smImage (XReaches @image d))) => h)', ''])
 
 
@@ -107,7 +110,8 @@ def verify(d, page, data, reference):
     require(proc.returncode == 0 and names == build.stdout.splitlines()[:-1] and
             all(f'checked {name} by term'.encode() in names for name in
                 ('sxOverlapsRun', 'sxHeaderRun', 'scExecute', 'smNoFault', 'smRejectOnly',
-                 'smSentinelOnly', 'smEmptyOnly', 'smSameWord', 'sxMapRun', 'pageEngine', 'linked')),
+                 'smSentinelOnly', 'smEmptyOnly', 'smSameWord', 'sxMapRun', 'smRunPost', 'smLinked',
+                 'sfSuccess', 'sfEmpty', 'sfReject', 'sfRefuse', 'sfLinked', 'pageEngine', 'linked')),
             'could not check linked scanner: ' + proc.stdout[-320:].decode(errors='replace'))
     return replay(d, frame, names)
 
