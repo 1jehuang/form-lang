@@ -215,3 +215,56 @@ theorem ac_eq (env : NL) (e1 e2 : AE) (h : Holds (leq (lsort (flat e1)) (lsort (
 # Regression: (a + b) + c = c + (b + a) by reflection.
 theorem reg_ac (a b c : Nat) : Eq Nat (add (add a b) c) (add c (add b a)) :=
   ac_eq (lcons a (lcons b (lcons c lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat two) (apl (aat one) (aat zero))) decide
+
+# Equational helpers.
+theorem add_eq2 (a b c d : Nat) (x : Eq Nat a b) (y : Eq Nat c d) : Eq Nat (add a c) (add b d) :=
+  @eq_subst Nat c d (fun (z : Nat) => Eq Nat (add a c) (add b z)) y (@eq_congr Nat Nat a b (fun (z : Nat) => add z c) x)
+theorem add_le2 (a b c d : Nat) (x : Le a b) (y : Le c d) : Le (add a c) (add b d) := add_le_add a b c d x y
+theorem add_cancel_r (a b c : Nat) (h : Eq Nat (add a c) (add b c)) : Eq Nat a b :=
+  le_antisymm a b (add_le_cancel_r a b c (le_of_eq (add a c) (add b c) h)) (add_le_cancel_r b a c (le_of_eq (add b c) (add a c) (@eq_symm Nat (add a c) (add b c) h)))
+theorem le_sub_of_add (a b c : Nat) (h : Eq Nat (add a c) b) : Eq Nat (natSub b c) a :=
+  @eq_subst Nat (add a c) b (fun (z : Nat) => Eq Nat (natSub z c) a) h (add_sub_cancel a c)
+theorem bit_no_not (b : Bit) (h : Same b no) (g : Holds b) (X : Prop) : X :=
+  yes_ne_no (@eq_trans Bit yes b no (@eq_symm Bit b yes g) h) X
+
+# Multiplication (mul m n recurses on n).
+theorem zero_mul : forall (n : Nat), Eq Nat (mul zero n) zero :=
+  natInd (fun (n : Nat) => Eq Nat (mul zero n) zero) (eq_refl zero) (fun (n : Nat) (ih : Eq Nat (mul zero n) zero) => ih)
+theorem succ_mul_step (m n : Nat) (ih : Eq Nat (mul (succ m) n) (add (mul m n) n)) : Eq Nat (mul (succ m) (succ n)) (add (mul m (succ n)) (succ n)) :=
+  @eq_trans Nat (succ (add (mul (succ m) n) m)) (succ (add (add (mul m n) n) m)) (succ (add (add (mul m n) m) n))
+    (@eq_congr Nat Nat (mul (succ m) n) (add (mul m n) n) (fun (z : Nat) => succ (add z m)) ih)
+    (@eq_congr Nat Nat (add (add (mul m n) n) m) (add (add (mul m n) m) n) succ
+      (ac_eq (lcons (mul m n) (lcons n (lcons m lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat zero) (aat two)) (aat one)) decide))
+theorem succ_mul (m : Nat) : forall (n : Nat), Eq Nat (mul (succ m) n) (add (mul m n) n) :=
+  natInd (fun (n : Nat) => Eq Nat (mul (succ m) n) (add (mul m n) n)) (eq_refl zero) (succ_mul_step m)
+theorem le_mul_succ (m n : Nat) : Le n (mul (succ m) n) :=
+  rw_le n (add (mul m n) n) n (mul (succ m) n) (eq_refl n) (@eq_symm Nat (mul (succ m) n) (add (mul m n) n) (succ_mul m n)) (le_add_l (mul m n) n)
+def MulMonoP : Nat -> Prop := fun (n : Nat) => forall (a b : Nat), Le a b -> Le (mul a n) (mul b n)
+theorem mul_mono_z (a b : Nat) (h : Le a b) : Le (mul a zero) (mul b zero) := decide
+theorem mul_mono_s (n : Nat) (ih : MulMonoP n) (a b : Nat) (h : Le a b) : Le (mul a (succ n)) (mul b (succ n)) := add_le_add (mul a n) (mul b n) a b (ih a b h) h
+theorem mul_le_mul_r : forall (n : Nat), MulMonoP n := natInd MulMonoP mul_mono_z mul_mono_s
+theorem add_mul_r (n : Nat) : forall (b a : Nat), Eq Nat (mul (add a b) n) (add (mul a n) (mul b n)) :=
+  natInd (fun (b : Nat) => forall (a : Nat), Eq Nat (mul (add a b) n) (add (mul a n) (mul b n)))
+    (fun (a : Nat) => @eq_symm Nat (add (mul a n) (mul zero n)) (mul a n) (@eq_congr Nat Nat (mul zero n) zero (add (mul a n)) (zero_mul n)))
+    (fun (b : Nat) (ih : forall (a : Nat), Eq Nat (mul (add a b) n) (add (mul a n) (mul b n))) (a : Nat) =>
+      @eq_trans Nat (mul (succ (add a b)) n) (add (mul (add a b) n) n) (add (mul a n) (mul (succ b) n)) (succ_mul (add a b) n)
+        (@eq_trans Nat (add (mul (add a b) n) n) (add (add (mul a n) (mul b n)) n) (add (mul a n) (mul (succ b) n))
+          (@eq_congr Nat Nat (mul (add a b) n) (add (mul a n) (mul b n)) (fun (z : Nat) => add z n) (ih a))
+          (@eq_trans Nat (add (add (mul a n) (mul b n)) n) (add (mul a n) (add (mul b n) n)) (add (mul a n) (mul (succ b) n)) (add_assoc (mul a n) (mul b n) n)
+            (@eq_congr Nat Nat (add (mul b n) n) (mul (succ b) n) (add (mul a n)) (@eq_symm Nat (mul (succ b) n) (add (mul b n) n) (succ_mul b n))))))
+
+# min.
+def nmin : Nat -> Nat -> Nat := fun (a b : Nat) => pick Nat (leb a b) a b
+theorem nmin_le_l (a b : Nat) : Le (nmin a b) a :=
+  bit_cases (leb a b) (Le (nmin a b) a)
+    (fun (e : Same (leb a b) yes) => @eq_symm Bit (leb a b) yes e (fun (z : Bit) => Le (pick Nat z a b) a) (le_refl a))
+    (fun (e : Same (leb a b) no) => @eq_symm Bit (leb a b) no e (fun (z : Bit) => Le (pick Nat z a b) a)
+      (le_of_not_le a b (bit_no_not (leb a b) e)))
+theorem nmin_le_r (a b : Nat) : Le (nmin a b) b :=
+  bit_cases (leb a b) (Le (nmin a b) b)
+    (fun (e : Same (leb a b) yes) => @eq_symm Bit (leb a b) yes e (fun (z : Bit) => Le (pick Nat z a b) b) e)
+    (fun (e : Same (leb a b) no) => @eq_symm Bit (leb a b) no e (fun (z : Bit) => Le (pick Nat z a b) b) (le_refl b))
+theorem nmin_eq_r (a b : Nat) (h : Le b a) : Eq Nat (nmin a b) b :=
+  bit_cases (leb a b) (Eq Nat (nmin a b) b)
+    (fun (e : Same (leb a b) yes) => @eq_symm Bit (leb a b) yes e (fun (z : Bit) => Eq Nat (pick Nat z a b) b) (le_antisymm a b e h))
+    (fun (e : Same (leb a b) no) => @eq_symm Bit (leb a b) no e (fun (z : Bit) => Eq Nat (pick Nat z a b) b) (eq_refl b))
