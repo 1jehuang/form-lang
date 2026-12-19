@@ -3,21 +3,19 @@ import XpsUpdate
 
 # All components use the identical immutable map and byte layout. Close
 # both CALL slots with actual programs, never just a promised answer.
-def smRules (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Count) (go : SXJump)
+def smRules (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size : Count) (post : XSet) (go : SXJump)
     (prog : SXProg) (start end : Count) : Prop :=
-  sxRules prog start end d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
-    (SMPost d m leaf b size s v) go
+  sxRules prog start end d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf) post go
 
 theorem smStartRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Count) (go : SXJump)
     (law : XDouble d) (engine : XEngine d leaf) (hb : IsCount b) (hs : IsCount s)
-    (fits : LtN size (sxWordBase d)) (input : SMInput d m b size s v)
-    (check : smRules d m leaf b size s v go sxRowsCode sp534 sp769)
-    (update : smRules d m leaf b size s v go sxUpdateCode sp769 sp971)
+    (fits : LtN size (sxWordBase d)) (input : SMInput d m b size s v) (post : XSet)
+    (check : smRules d m leaf b size post go sxRowsCode sp534 sp769)
+    (update : smRules d m leaf b size post go sxUpdateCode sp769 sp971)
     (advance : SMAdvance d go) (loop : SMLoop go) (shift : SMHigh d go)
     (pack : SMResult d (SMPost d m leaf b size s v) go) (fail : SMFail d (SMPost d m leaf b size s v) go) :
     SHStart d go b size s v :=
   fun (rows : Count) (header : SHValid d b size s v rows) =>
-    let post := SMPost d m leaf b size s v;
     let walk := SMWalk d m leaf b size s v rows go;
     have buf : XBuffer b size s rows (addN b size) := shBuffer hb hs header;
     have words : SMWords d m b s rows := input rows header;
@@ -41,26 +39,44 @@ theorem smStartRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Cou
       (SMHistory_begin d m b s) (XTrace_init leaf)
       sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead (sxVal zeroN)
 
+# Supply the caller's continuation at the two concrete return sites.
+# No monotonicity axiom about opaque programs or their rules is needed.
+theorem smPackFor (d : XShift) (go : SXJump) (p q : XSet) (use : forall (w : Count), p w -> q w)
+    (pack : SMResult d q go) : SMResult d p go :=
+  fun (b size s v rows off high low : Count) (zero : SXLowZero (xBase32 d) high)
+    (small : LtN low (xBase32 d)) (ret : p (addN high low)) =>
+    pack b size s v rows off high low zero small (use (addN high low) ret)
+
 # Unconditional on a good header, good descriptors or a supplied
 # execution. No caller-provided fuel or relation for the inner scanner.
 # Both return sites deliver SMPost: concrete reason or selector trace,
 # plus the unique result classified independently of that trace.
 def SMContract (d : XShift) (leaf : XLeafRun) : Prop :=
   forall (m : SXMem) (b size s v : Count), SXWord d b -> SXWord d size -> SXWord d s -> SXWord d v ->
-    SMInput d m b size s v ->
+    SMInput d m b size s v -> forall (post : XSet),
+    (forall (w : Count), SMPost d m leaf b size s v w -> post w) ->
     SXRun sxMap sp188 sp1069 d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
-      (sxArgs sxLarge b size s v sxDead) (SMPost d m leaf b size s v)
+      (sxArgs sxLarge b size s v sxDead) post
+
+theorem smRunPost {d : XShift} {leaf : XLeafRun} (run : SMContract d leaf)
+    (m : SXMem) (b size s v : Count) (hb : SXWord d b) (hn : SXWord d size)
+    (hs : SXWord d s) (hv : SXWord d v) (words : SMInput d m b size s v) :
+    SXRun sxMap sp188 sp1069 d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
+      (sxArgs sxLarge b size s v sxDead) (SMPost d m leaf b size s v) :=
+  run m b size s v hb hn hs hv words (SMPost d m leaf b size s v)
+    (fun (w : Count) (ret : SMPost d m leaf b size s v w) => ret)
 
 theorem sxMapRun (d : XShift) (leaf : XLeafRun) (law : XDouble d) (engine : XEngine d leaf)
   : SMContract d leaf :=
   fun (m : SXMem) (b size s v : Count) (hb : SXWord d b) (hn : SXWord d size)
-    (hs : SXWord d s) (hv : SXWord d v) (words : SMInput d m b size s v) (go : SXJump)
-    (code : smRules d m leaf b size s v go sxMap sp188 sp1069) =>
+    (hs : SXWord d s) (hv : SXWord d v) (words : SMInput d m b size s v)
+    (post : XSet) (use : forall (w : Count), SMPost d m leaf b size s v w -> post w) (go : SXJump)
+    (code : smRules d m leaf b size post go sxMap sp188 sp1069) =>
     let rd := sxRead m b size;
     let inner := sxORun d rd;
     let clip := scRun d leaf;
-    let post := SMPost d m leaf b size s v;
-    let rule := smRules d m leaf b size s v go;
+    let answer := SMPost d m leaf b size s v;
+    let rule := smRules d m leaf b size post go;
     let goal := go sp188 (sxArgs sxLarge b size s v sxDead);
     code goal (fun (header : rule sxHeader sp188 sp534) (body : rule sxRowsGraph sp534 sp1069) =>
       body goal (fun (check : rule sxRowsCode sp534 sp769)
@@ -69,12 +85,14 @@ theorem sxMapRun (d : XShift) (leaf : XLeafRun) (law : XDouble d) (engine : XEng
           smShare law sxTailCodeOpen d rd inner clip post go tail goal
             (fun (advance : SMAdvance d go) (loop : SMLoop go) (shift : SMHigh d go)
               (pack : SMResult d post go) (fail : SMFail d post go) =>
+              have reject : SMFail d answer go := fun (ret : answer (sxMaximum d)) =>
+                fail (use (sxMaximum d) ret);
               smShare law sxHeaderRun d rd inner clip post go header law b size s v hb hn (sxNat hs) (sxNat hv)
-                (fun (bad : SHInvalid d b size s v) => fail (smPost law (sxNat hs)
+                (fun (bad : SHInvalid d b size s v) => reject (smPost law (sxNat hs)
                   (SMAnswer_header d m leaf b size s v bad)))
                 (smShare law smStartRows d m leaf b size s v go law engine (sxNat hb) (sxNat hs)
-                  (sxBound hn) words
-                  check update advance loop shift pack fail)))))
+                  (sxBound hn) words post check update advance loop shift
+                  (smPackFor d go answer post use pack) reject)))))
 
 # Contiguous text from clip to the end of the bad return, not three
 # independent byte matches at unknown addresses. The caller checks that

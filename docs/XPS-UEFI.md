@@ -2,9 +2,9 @@
 
 **The XPS ran the scanner and event relay under Linux. Only OVMF ran the
 EFI application against firmware. The laptop did not reboot.** Native
-Form proves what the reflected selector, modeled scan and counter transfer
-compute. The hardware observations and guest runs test the boundary between
-those models and real execution. They do not certify the laptop for release.
+Form proves the linked scan loops under restricted x86 semantics, the
+reflected selector and the modeled counter transfer. The observations and
+guest runs do not certify the laptop for release.
 
 ## Reproduce
 
@@ -20,6 +20,10 @@ From a trusted checkout on x86-64 Linux, as an ordinary user:
 ./form --check scripts/xps/Handoff.form
 lake build FormLang.Experiments.XpsClip
 
+# Fresh links, native scanner proof, Lean replay and mutation controls.
+# No image execution, guest, firmware or host snapshot.
+python3 -B scripts/xps/check.py --scanner-only
+
 # Public fixtures, Linux and Form Kernel on TCG, two OVMF returns.
 python3 -B scripts/xps/check.py --portable
 
@@ -32,19 +36,21 @@ python3 -B scripts/test-term-replay.py
 
 The [gate](../scripts/xps/check.py) uses the checked-in `form`, the
 [pinned Lean toolchain](../lean-toolchain), Python 3, Bash, Clang, `lld-link`,
-GNU binutils with PE support, `cc`, zlib headers, mtools, QEMU x86-64 and
+GNU binutils with PE support, `cc` and zlib headers. `--scanner-only`
+stops after linking and [checking the scanner](XPS-VERIFICATION.md#reproduce-the-scanner-receipt-without-booting).
+The two modes that run guests also need mtools, QEMU x86-64 and
 `/usr/share/edk2/x64/OVMF.4m.fd`. The full run also needs the
 [XPS CPU profile](INTEL-SDM-COVERAGE.md#xps-388h), access to all 16 logical
 CPUs, readable Linux DMI, EFI platform size, firmware memory intervals,
 cache and PCI/IOMMU topology, and working KVM. There is no fallback to
 emulation on KVM failure. Portable mode needs neither an XPS nor KVM.
 
-The gate builds the [Form Kernel](../scripts/kernel/build.sh) and its
+The guest modes build the [Form Kernel](../scripts/kernel/build.sh) and its
 launcher in a private temporary tree, not the developer's published tree.
 Only synthetic descriptors go to guests. OVMF sees a disposable read-only
 FAT image, no host block device, no network and no persistent variable
-store. The gate checks the EFI file before and after the runs. Neither
-command installs the application or changes boot settings.
+store. The gate checks the EFI file before and after the runs. No
+mode installs the application or changes boot settings.
 
 ## What the application does
 
@@ -136,6 +142,13 @@ firmware observations.
 
 ## Native Form proofs
 
+* **Linked scanner.** [XpsMap](../FormLang/XpsMap.form) proves termination,
+  full-width bounded descriptor reads, the packed result and all 13 rejection
+  branches. [XpsExact](../FormLang/XpsExact.form) separates an invalid input
+  from a valid result, including zero. [XpsCases](../FormLang/XpsCases.form)
+  adds four exact returns to the [1,069-byte receipt](XPS-VERIFICATION.md#first-proof-the-shared-scanner).
+  It covers `clip`, `overlaps` and `mapSummary`. The leaf uses the reflected
+  Form ISA and exact object comparison, not a new x86 instruction proof.
 * **Selector and scan.** `pageSelected` and `pageExecuted` reason about
   the actual `@image` under the [forward ISA interpretation](../FormLang/XpsImage.form).
   [XpsFold](../FormLang/XpsFold.form) rules out overlap even for ignored
@@ -176,13 +189,14 @@ firmware observations.
 
 ## Independent checks and controls
 
-The native object job checks the concrete proof with `PATH` empty. The
+The native object job checks the Linux readback proof with `PATH` empty. The
 gate also exports the same declarations and gives only the action frame
-to [Lean replay](../scripts/TermReplay.lean). The actual receipt replayed
+to [Lean replay](../scripts/TermReplay.lean). That snapshot receipt replayed
 489,274 actions, 909 declarations and 512 theorems, including imports.
 Substituting the nonempty proof for the encoding proof failed at the final
-`delivered` declaration. This is separate from both the Lean map calculation
-and the repository-wide replay of 124 hosted roots (118 distinct frames).
+`delivered` declaration. This is separate from the Lean map calculation,
+the earlier audit of 124 hosted roots (118 distinct frames) and the
+[linked scanner receipt](XPS-VERIFICATION.md#reproduce-the-scanner-receipt-without-booting).
 Replay checks these terms, not equivalence of the two checkers. The concrete
 proof must fit the [host limits](FORM-HOST.md#limits-and-trust), which are
 independent of the scanner's 1,024-row input limit.
@@ -220,15 +234,13 @@ escape a simple equality check.
 
 ## Remaining boundary
 
-See the [verification map](XPS-VERIFICATION.md) for the next proof,
-separate OS and EFI contracts, and where to stop before physical testing.
-
-The next software gap is to show that the **linked x86 scan loops and
-failure paths** implement the guarded trace and buffer rules. Byte equality
-is not that proof. Table validation, CRC and formatting loops, actual
-address translation, interrupts, concurrency, device behavior, loader and
-firmware trust also remain open. A real Dell firmware observation would
-require a separately authorized, attended boot and return test.
+The [scanner contract](XPS-VERIFICATION.md#assumptions-and-limits) assumes
+a legal call, stable readable memory when the header permits reads, a
+private stack and no interference. It does not prove the [two callers](XPS-VERIFICATION.md#two-callers-two-contracts).
+The linked OS receive loop and event syscalls, EFI table validation, CRC
+and formatting, actual address translation, interrupts, concurrency, device
+behavior, loader and firmware trust remain open. A real Dell firmware
+observation would require a separately authorized, attended boot and return test.
 
 The separate [platform exercise](SERVICE-PLATFORM.md#collect-reference-evidence)
 passed the pinned proof, guest, replay-refusal and drift checks. Its verdict
