@@ -206,7 +206,8 @@ RV64 ELF runs.
 
 [Audit](../bootstrap/audit.form) also needs `FormLang/`. It checks each
 top-level `FormLang/*.form` with its own imports and a fresh checker, even
-unreferenced roots. It rejects missing mandatory roots (host keys from 200),
+unreferenced roots. It requires all 100 mandatory entries at host keys
+200–299. Resource 300 starts diagnostics, not another file. It rejects
 invalid names, symlinks, unreadable entries, over 4096 roots or an incomplete
 check. It is not recursive, a repository freeze or a Lean axiom audit.
 
@@ -259,7 +260,9 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    Python, Git or external RV64 executables are included. Each sorted row
    is lowercase SHA-256, two spaces, relative ASCII path and LF. Supplied
    bytes are compared, never used to choose paths. A new manifest cannot
-   override the sealed proof, comparator or registry pins. The included
+   override the sealed proof, comparator or registry pins. The packager
+   checks every registered proof closure against the inventory, even for
+   a spec not used in this build. The included
    `form` must match `/proc/self/exe` in full.
 2. `KIT.sha256` contains the reviewed manifest. `REVISION` is its SHA-256
    plus LF. Neither file appears in the manifest. This identifies contents, not authorship.
@@ -271,8 +274,10 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    record boundaries and the final padding. The reader rejects even a
    decompressible alternative encoding of the same bytes.
    Limits: 4096 entries, 99-byte full names, 6,400,000 bytes per hashed file,
-   10 MiB of USTAR including headers and padding, 8 MiB of gzip
-   including framing. Inputs must be nonempty regular files.
+   14 MiB of USTAR including headers and padding, 12 MiB of gzip
+   including framing. The packed wire is read in 512 KiB windows; crossing
+   a window does not end a header, run or trailer. Inputs must be nonempty
+   regular files.
 3. [Readback](../bootstrap/untar.form) checks framing, CRC, headers, padding
    and contents. [The kit runner](../bootstrap/kitrun.form) extracts into a
    private sibling, bootstraps, audits with `form3` and checks `examples/mixed.form`

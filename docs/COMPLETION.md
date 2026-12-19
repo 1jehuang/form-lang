@@ -36,7 +36,7 @@ and progress before comparing policies or optimizing an implementation.
 - [ ] M5.2 Expose architecture contracts in Form source with checked lowering.
   - [x] [SERVICE reset](FORM-MATH.md#reset-a-range-of-words): require a Form
     proof of termination, memory and register effects and exact cost for
-    the emitted ISA. Other leaves and general native lowering remain open.
+    the emitted ISA. The [288-byte component proof](RUNTIME-RELEASE.md#what-the-kernel-reset-proof-covers) also covers decoded store attempts and the dirty-range single-word store minimum. Other leaves and general native lowering remain open.
 - [ ] M5.3 Compose traces across preemption, interference, stuttering and synchronization.
 - [ ] M5.4 Derive both guests' resumed translations and payloads continuously, beyond the explicit switch/refill model.
 - [ ] M5.5 Prove trace, reset, quota ownership and no resurrection at every prefix, including faults and refusals.
@@ -67,7 +67,8 @@ lower bound, exhibit an attaining design or report the gap.
     competitors with page metadata or prove fastest execution.
 - [ ] M6.5 Establish reference fidelity and complete competitor coverage per release spec.
 - [ ] M6.6 Transfer Pareto, zero safety overhead and requested runtime bounds to the deployed artifact.
-- [ ] M6.7 Obtain independent production approval. The [AVX2 leaf review](LEVENSHTEIN-RELEASE.md) is not registration.
+- [ ] M6.7 Obtain independent production approval of the whole deployed system.
+  - [x] Register [specs for exact component images](RUNTIME-RELEASE.md), including the inline and callable AVX2 updates. The [historical leaf review](LEVENSHTEIN-RELEASE.md#technical-review) is not the authority for publication.
 
 ## M4: Hardware concurrency
 
@@ -187,8 +188,8 @@ Lean is frozen ([policy](../AGENTS.md#form-end-to-end-lean-is-frozen)). Every cl
 - [ ] Release.4 Exercise fail-closed publication and archive independently reviewed production evidence.
 - [ ] Release.5 Reconcile all acceptance IDs, documentation and remaining limitations.
 
-Run `bash scripts/check-release.sh` with the pinned toolchain for the
-[shared Native and Assembly gates](RUNTIME-RELEASE.md#reproduce-the-release-checks).
-Only `demo-copy/toy-v6/exact-scope` is in the
-[registry](../config/runtime-policies.json). Apply the [release contract](RUNTIME-RELEASE.md),
-not toy success, to any proposed spec.
+Run `bash scripts/check-release.sh` for the [native release matrix](RUNTIME-RELEASE.md#reproduce-the-release-checks).
+The [registry](../config/runtime-policies.json) covers toy copy, Form ISA sum
+and doubling, RV64 copy and zero, and two AVX2 update specs. Each is a
+proof about exact bytes under its own [contract](RUNTIME-RELEASE.md), not
+an approval of the entire toolchain, service, kernel or physical platform.

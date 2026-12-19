@@ -39,8 +39,10 @@ See [LinuxExample](../FormLang/LinuxExample.form) for a constructed client.
 
 [Module 20](../bootstrap/files.form) uses host cells 50000–50004 for mode,
 path, buffer, byte limit or exact length, and width (1, 4 or 8). Cells
-50005–50007 return success, count and diagnostic. Limit: 8 MiB, NUL within
-4096 path bytes, basename 1–255 bytes. Inputs must be regular files.
+50005–50007 return success, count and diagnostic. The ordinary limit is
+8 MiB. Only the kit staging buffer at word 18200000, width 1, modes 2
+and 5 accepts up to 12 MiB. Paths need a NUL within 4096 bytes and a
+basename of 1–255 bytes. Inputs must be regular files.
 
 | Mode | Operation |
 | --- | --- |
@@ -83,8 +85,9 @@ The [Python reference adapter](M1-IO.md#independent-qemu-adapter) is a different
 
 ## Git and Lake calls
 
-[Module 31](../bootstrap/process.form) is a trusted host service for
-[live proofs](RUNTIME-RELEASE.md), not a CLI. Write 31 to cell 9999. Inputs
+The [registered native certificates](RUNTIME-RELEASE.md) do not call these
+tools. [Module 31](../bootstrap/process.form) is a trusted service for the
+legacy live proof interfaces, not a CLI. Write 31 to cell 9999. Inputs
 occupy host word indices `[100000,6000000)`, one byte per word.
 
 | Cells | Contract |
