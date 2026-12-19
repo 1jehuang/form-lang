@@ -127,9 +127,9 @@ as `bootstrap/{imports,parse,term,module,driver,compile}.form` (slots 9, 10,
 11, 16, 22, 23 respectively). `LinuxSeed.Live.verify` uses the production
 files at those paths. Both images contain all 57 modules at slots 7–63,
 including `architecture` and `obligations` at 62 and 63. The
-[table witness](../FormLang/Stage2/HostedDriverTableText.lean) checks 716
-rows and 28,297 bytes, including the allocator source path (299) and
-`arg3` (708). These are resource entries, not a proof of their use by
+[table witness](../FormLang/Stage2/HostedDriverTableText.lean) checks 743
+rows and 29,176 bytes, including the `data` fold template (102), the allocator
+source path (299) and `arg3` (708). This does not prove their use by
 the live driver. `shared_code` gives identical extracted code for the
 other listed programs when both checks pass. Neither check authenticates
 the checkout or proves execution of the host emitter. The core is a build
