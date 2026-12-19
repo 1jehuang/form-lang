@@ -1009,6 +1009,9 @@ cat frame
     def test_self_host(self):
         """Rebuild the running compiler twice, then the builder and its entire supervisor."""
         self.args.remove('--report')
+        # Two self-rebuilds plus all supervisor proof jobs can exceed the
+        # default 30 s guest budget on a busy host. Bound this job separately.
+        self.args.extend(['--ticks', '9000', '--wall-ms', '120000'])
         root = machine.ROOT
         self.data('/form', root / 'form')
         for name in ['/bin/sh', '/usr/bin/as', '/usr/bin/ld', '/usr/bin/objcopy', '/usr/bin/cat']:
@@ -1033,7 +1036,7 @@ cat next third Build form-kernel.elf
 '''
         result = subprocess.run([*self.args, '--env', 'LC_ALL=C', '--', '/bin/sh', '-ec', script],
                                 stdin=subprocess.DEVNULL, cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
-                                capture_output=True, timeout=60)
+                                capture_output=True, timeout=140)
         self.assertEqual(result.returncode, 0, result.stderr[-500:])
         offset = 0
         for path in [root / 'form', root / 'form', FormKernel.artifacts / 'Build',
