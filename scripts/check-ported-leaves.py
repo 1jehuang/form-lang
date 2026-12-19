@@ -304,7 +304,7 @@ GATES = [
      '(orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x)))\n', '(orB (e (own (snd Bit Nat x)) u) yes)\n',
      'qc_inv_step'),
     ('RamReplayFacts',
-     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3', 'rfAdr', 'RfMiss', 'RfHit', 'RfMisA', 'rf_mis_agree', 'rf_mis_miss', 'RfRes', 'RfScan', 'rf_scan', 'rf_nmin80', 'rf_required_g', 'rf_required', 'rf_lookup', 'rf_execute_hit', 'rf_execute_short'],
+     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3', 'rfAdr', 'RfMiss', 'RfHit', 'RfMisA', 'rf_mis_agree', 'rf_mis_miss', 'RfRes', 'RfScan', 'rf_scan', 'rf_nmin80', 'rf_required_g', 'rf_required', 'rf_lookup', 'rf_execute_hit', 'rf_execute_short', 'RfFRes', 'RfFresh', 'rf_fresh', 'rf_fresh_required', 'rf_execute_full', 'rf_successor_pool'],
      # A refused parameter call claims to publish a nonzero cache entry.
      '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) zero :=', '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) one :=',
      'param_fail_zero'),
@@ -340,7 +340,7 @@ GATES = [
      '  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR11) (xlcons (xlea sR3 sR3 sR0)',
      'sc_fetch'),
     ('X64Scrub',
-     ['safe_run', 'native_lowers', 'wrapped', 'native_1024', 'ks_gscrub', 'sc_cnt2'],
+     ['safe_run', 'native_lowers', 'wrapped', 'native_1024', 'ks_gscrub', 'sc_cnt2', 'xupd_coh', 'xupd_mcoh'],
      # The per-iteration x86 count claim (11) is wrong, so the loop-length equation must reject.
      'def scU11 : Nat := add eight three',
      'def scU11 : Nat := add eight four',
