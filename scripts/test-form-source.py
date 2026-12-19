@@ -1039,9 +1039,9 @@ theorem shadow (A : Type) (F : A -> Prop) (x : A) (e : F x) (x : A) (P : Prop) (
     explicit = explicit.replace('keep _ e', 'keep Q e').replace('k _ e', 'k (forall (P : Prop), P -> Q) e')
     explicit = explicit.replace('(e : F x) (x : A)', '(e : F x) (unused : A)').replace('f _ e', 'f x e')
     assert native(inferred, '--proof-frame') == native(explicit, '--proof-frame')
-    for bad in ('def bad (A : Type) {x : A} : A := x',
-                'theorem bad (P : Prop) : P -> P := keep _ _'):
-        native(inferred + bad, '--proof-frame', error='invalid term syntax')
+    native(inferred + 'def bad (A : Type) {x : A} : A := x', '--proof-frame', error='invalid term syntax')
+    native(inferred + 'theorem bad (P : Prop) : P -> P := keep _ _', '--proof-frame',
+           error='cannot infer implicit argument')
     for bad in ('{}', '{A : Type)'):
         native(inferred + f'def bad {bad} (x : A) : A := x', '--proof-frame', error='expected Sys program')
     native(inferred + 'def bad (A B : Type) (x : A) (y : B) : A := @pair _ A x y',
@@ -1109,7 +1109,7 @@ theorem again ( Q : Prop ) ( e : Q ) : Q := keep _ e
 def fst { A B : Type } ( x : A ) ( y : B ) : A := x
 def both ( A B : Type ) ( x : A ) ( y : B ) : A := fst x y""", implicit_translation
     native(port.replace('@uid.{1}', '@uid.{0}'), '--port', error='over failed type checking')
-    native(port.replace('keep _ e', 'keep _'), '--port', error='invalid term syntax')
+    native(port.replace('keep _ e', 'keep _'), '--port', error='cannot infer implicit argument')
     native(port.replace('{A : Sort u}', '{A : Sort u)'), '--port', error='explicit Lean declarations')
 
     logic = (kernel/'Logic.form').read_text() + '\n'

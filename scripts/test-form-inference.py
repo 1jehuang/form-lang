@@ -16,6 +16,9 @@ def ignore {A : Type} (X : Type) : Type := X
 def Rel {A : Type} (x y : A) : Prop := forall (P : A -> Prop), P x -> P y
 theorem rr {A : Type} {x : A} : Rel x x := fun (P : A -> Prop) (h : P x) => h
 theorem accept (A : Type) (x : A) (e : Rel x x) : Rel x x := e
+def Fn : Type := Prop -> Prop
+def Fn2 : Type := Fn
+def mk : Prop -> Fn2 := fun (P Q : Prop) => Q
 '''
 
 # Declaration, omitted arguments, and the exact elaboration expected on the wire.
@@ -36,6 +39,14 @@ CASES = [
      'f (keep _) point', 'f (keep P) (@point P)'),
     ('theorem shadow (P : Prop) (f : (forall (R : Prop), P -> P) -> P -> P) : P -> P',
      'f (fun (P : Prop) => keep _)', 'f (fun (R : Prop) => keep P)'),
+    # Evidence whose type reaches a product only through a chain of closed
+    # aliases (orangutan, X86 Mem := N -> N), with no expected type at the hole.
+    ('def aliased (P : Prop) : Prop',
+     '(fun (h : Prop) => h) (uid.{1} (mk P P))',
+     '(fun (h : Prop) => h) (@uid.{1} Prop (mk P P))'),
+    ('theorem through (P Q : Prop) : Rel (mk P Q) (mk P Q)',
+     '(fun (h : Rel (mk P Q) (mk P Q)) => h) (accept _ (mk P Q) (@rr Prop (mk P Q)))',
+     '(fun (h : Rel (mk P Q) (mk P Q)) => h) (accept Prop (mk P Q) (@rr Prop (mk P Q)))'),
 ]
 
 
@@ -68,7 +79,16 @@ def main(binary=ROOT/'form'):
                     'def bad (A : Type) : Type := ignore A',
                     'def bad : forall (T : Type), T -> T := repeat',
                     'def bad : forall (T : Type), (T -> T) -> T -> T := repeat',
-                    'def bad (f : (forall (T : Type), T -> T) -> Prop) : Prop := f repeat'):
+                    'def bad (f : (forall (T : Type), T -> T) -> Prop) : Prop := f repeat',
+                    # Expected types do not yet flow through a beta-redex head.
+                    'theorem bad (P Q : Prop) : Rel (mk P Q) (mk P Q) := '
+                    '(fun (h : Rel (mk P Q) (mk P Q)) => h) (accept Prop (mk P Q) rr)'):
+            frame(bad, 'cannot infer implicit argument')
+
+        # Genuinely malformed terms keep the syntax error, aliases or not.
+        for bad in ('theorem bad (P : Prop) : Prop -> Prop := (fun (h : Prop -> Prop) => h) (uid (mk P)))',
+                    'theorem bad (P : Prop) : Prop := mk P (',
+                    'theorem bad (P : Prop) : Prop := ( => P)'):
             frame(bad, 'invalid term syntax')
 
         # A first-order candidate is not a verdict. The kernel must reject
