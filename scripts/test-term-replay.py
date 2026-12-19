@@ -295,9 +295,10 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KServiceDeviceImage',
               # Project the next count through a match on an opaque pair.
               'FormLang.Sys.KResidentOffer',
-              # A concrete path record and a nested append in an induction motive.
+              # Path and reset records, plus a nested append in an induction motive.
               'FormLang.Sys.KServicePacketAccess',
               'FormLang.Sys.KReadyProgressRounds',
+              'FormLang.Sys.KInvoke',
               # Generated start equations, play_frames and a large account proof.
               'FormLang.Sys.KPartition',
               'FormLang.Sys.KResident',
@@ -756,6 +757,9 @@ def operand_controls(work):
           b'_private.FormLang.Sys.KReadyProgressRounds.0.FormLang.Sys.KReady.Progress.join',
           b'rec:FormLang.Sys.KReady.Progress.Fragment.rec',
           b' x1 x2 x5 ', b' x1 x2 x4 ', 'WrongRoundTail.form')
+    # Keep the scrub proof, but prepare reset from the pre-guest machine state.
+    wrong('FormLang.Sys.KInvoke', b'FormLang.Sys.KInvoke.contract',
+          b'index:FormLang.Sys.KInvoke.prepareReset', b' B D ', b' B C ', 'WrongResetState.form')
 
 
 def image_fetch_control(work):

@@ -736,6 +736,23 @@ private def recordValue (env : Environment) (v : Expr) : Bool := Id.run do
   return u.isNeverZero && !c.isUnsafe && ind.ctors.length == 1 && ind.numIndices == 0 &&
     c.numFields != 0 && v.getAppNumArgs == c.numParams + c.numFields
 
+-- For h (make x y), a dependent result may project a field of make x y.
+-- Lift (fun x y h => h (make x y)), not the proof h or its conclusion.
+-- Require a single delta step to a concrete record and only local inputs.
+private def recordIndex? (env : Environment) (scope : Array Expr) (e : Expr) :
+    Option (Expr × Array Expr × Expr × String) := do
+  let .app (.const n us) x := e | none
+  guard (x.isApp && x.getAppArgs.all (·.isBVar))
+  let some (.thmInfo info) := env.find? n | none
+  let d ← delta? env x.getAppFn
+  guard (recordValue env (mkAppN d x.getAppArgs).headBeta)
+  let t := info.type.instantiateLevelParams info.levelParams us
+  guard (t.isForall && t.bindingBody!.hasLooseBVar 0)
+  let body := mkApp (mkBVar 0) (x.liftLooseBVars 0 1)
+  let (fn, args) := bindPrefix scope (mkLambda `h .default t body)
+  let type ← (Kernel.check env {} fn).toOption
+  return (fn, args, type, token x.getAppFn.constName!.toString)
+
 -- Lean's literal matcher uses a dependent if and transports the selected
 -- branch back to the scrutinee. After reducing that if, its evidence is
 -- reflects_decide, not syntactically rfl. For the standard Nat decider on
@@ -990,6 +1007,10 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
               return ← visit scope x
           return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
         return ← visit scope (mkAppN d e.getAppArgs).headBeta
+      if (← get).align then
+        if let some (fn, args, type, name) := recordIndex? env scope e then
+          let f ← param fn type s!"index:{name}"
+          return mkApp (mkAppN f args) (← visit scope e.appFn!)
       if let some (fn, args, type, rest) := specializeData? env scope e (← get) then
         let type ← alignPremises env scope fn type args rest
         let f ← param fn type s!"lemma:{token head.constName!.toString}"
