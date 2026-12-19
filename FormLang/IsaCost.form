@@ -1,0 +1,66 @@
+import X64Isa
+
+# Shared port of Lean Cost.lean (at R = Res) and the Isa.lean cost table
+# (bcost, brC), taken verbatim from SysIsa.form with `cadd` renamed costAdd
+# (X86.form already defines cadd). X64Proof imports this file; SysIsa should
+# import it instead of its own copy so both share one definition.
+# ---------------------------------------------------------------------------
+# Cost vectors.
+def Cost : Type := %type
+def mk : Nat -> Nat -> Nat -> Nat -> Nat -> Cost := %ctor
+def costRec : forall (C : Cost -> Type), (forall (i l s b f : Nat), C (mk i l s b f)) -> forall (c : Cost), C c := %rec
+def costInd : forall (C : Cost -> Prop), (forall (i l s b f : Nat), C (mk i l s b f)) -> forall (c : Cost), C c := %rec
+def cInstr : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => i)
+def cLoad : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => l)
+def cStore : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => s)
+def cBranch : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => b)
+def cFlush : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => f)
+def c0 : Cost := mk zero zero zero zero zero
+def costAdd : Cost -> Cost -> Cost := fun (x y : Cost) =>
+  mk (add (cInstr x) (cInstr y)) (add (cLoad x) (cLoad y)) (add (cStore x) (cStore y)) (add (cBranch x) (cBranch y)) (add (cFlush x) (cFlush y))
+
+theorem cost_eta : forall (c : Cost), Eq Cost c (mk (cInstr c) (cLoad c) (cStore c) (cBranch c) (cFlush c)) :=
+  costInd (fun (c : Cost) => Eq Cost c (mk (cInstr c) (cLoad c) (cStore c) (cBranch c) (cFlush c)))
+    (fun (i l s b f : Nat) => eq_refl (mk i l s b f))
+theorem mk_congr {i l s b f i2 l2 s2 b2 f2 : Nat} (e1 : Eq Nat i i2) (e2 : Eq Nat l l2) (e3 : Eq Nat s s2) (e4 : Eq Nat b b2) (e5 : Eq Nat f f2) :
+    Eq Cost (mk i l s b f) (mk i2 l2 s2 b2 f2) :=
+  @eq_subst Nat i i2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk z l2 s2 b2 f2)) e1
+    (@eq_subst Nat l l2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i z s2 b2 f2)) e2
+      (@eq_subst Nat s s2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l z b2 f2)) e3
+        (@eq_subst Nat b b2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l s z f2)) e4
+          (@eq_subst Nat f f2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l s b z)) e5 (eq_refl (mk i l s b f))))))
+# Cost.ext
+theorem cost_ext {x y : Cost} (e1 : Eq Nat (cInstr x) (cInstr y)) (e2 : Eq Nat (cLoad x) (cLoad y)) (e3 : Eq Nat (cStore x) (cStore y))
+    (e4 : Eq Nat (cBranch x) (cBranch y)) (e5 : Eq Nat (cFlush x) (cFlush y)) : Eq Cost x y :=
+  @eq_trans Cost x (mk (cInstr x) (cLoad x) (cStore x) (cBranch x) (cFlush x)) y (cost_eta x)
+    (@eq_trans Cost (mk (cInstr x) (cLoad x) (cStore x) (cBranch x) (cFlush x)) (mk (cInstr y) (cLoad y) (cStore y) (cBranch y) (cFlush y)) y
+      (mk_congr e1 e2 e3 e4 e5) (@eq_symm Cost y (mk (cInstr y) (cLoad y) (cStore y) (cBranch y) (cFlush y)) (cost_eta y)))
+theorem cost_zero_add (a : Cost) : Eq Cost (costAdd c0 a) a :=
+  @eq_symm Cost a (costAdd c0 a) (@eq_trans Cost a (mk (cInstr a) (cLoad a) (cStore a) (cBranch a) (cFlush a)) (costAdd c0 a) (cost_eta a)
+    (mk_congr (@eq_symm Nat (add zero (cInstr a)) (cInstr a) (nat_zero_add (cInstr a))) (@eq_symm Nat (add zero (cLoad a)) (cLoad a) (nat_zero_add (cLoad a)))
+      (@eq_symm Nat (add zero (cStore a)) (cStore a) (nat_zero_add (cStore a))) (@eq_symm Nat (add zero (cBranch a)) (cBranch a) (nat_zero_add (cBranch a)))
+      (@eq_symm Nat (add zero (cFlush a)) (cFlush a) (nat_zero_add (cFlush a)))))
+theorem cost_add_zero (a : Cost) : Eq Cost (costAdd a c0) a := @eq_symm Cost a (costAdd a c0) (cost_eta a)
+theorem cost_add_assoc (a b c : Cost) : Eq Cost (costAdd (costAdd a b) c) (costAdd a (costAdd b c)) :=
+  mk_congr (nat_add_assoc (cInstr a) (cInstr b) (cInstr c)) (nat_add_assoc (cLoad a) (cLoad b) (cLoad c))
+    (nat_add_assoc (cStore a) (cStore b) (cStore c)) (nat_add_assoc (cBranch a) (cBranch b) (cBranch c)) (nat_add_assoc (cFlush a) (cFlush b) (cFlush c))
+theorem cost_add_comm (a b : Cost) : Eq Cost (costAdd a b) (costAdd b a) :=
+  mk_congr (nat_add_comm (cInstr a) (cInstr b)) (nat_add_comm (cLoad a) (cLoad b))
+    (nat_add_comm (cStore a) (cStore b)) (nat_add_comm (cBranch a) (cBranch b)) (nat_add_comm (cFlush a) (cFlush b))
+
+# ---------------------------------------------------------------------------
+# Sub-word bytes.
+
+# Lean Isa.bcost / Isa.brC.
+def bcost : Basic -> Cost := basicRec (fun (x : Basic) => Cost)
+  (fun (rd n : Nat) => mk one zero zero zero zero)
+  (fun (rd a c : Nat) => mk one zero zero zero zero)
+  (fun (rd a c : Nat) => mk one zero zero zero zero)
+  (fun (rd ra : Nat) => mk one one zero zero zero)
+  (fun (ra rs : Nat) => mk one zero one zero zero)
+  (mk one zero zero zero one)
+  (fun (k : SW) (rd ra : Nat) => mk one one zero zero zero)
+  (fun (k : SW) (ra rs : Nat) => mk one zero one zero zero)
+
+# Cost of a branch or jump.
+def brC : Cost := mk one zero zero one zero

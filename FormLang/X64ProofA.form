@@ -33,11 +33,12 @@ import X64Word
 #   (`execL L t = u`); same statement.
 # * Lean `pc : Int` with `0 <= pc <= C.length` is `pc = ofNat k`, `Le k (illen C)`.
 # * Lean's default tail `[.ret]` is `x1 xret`.
-# * Lean `Cost Res` is the 5-field record ICost (icadd = `+`, iczero = `0`),
-#   bcost/brC are bcostI/brCI; Lean Isa.Steps over ISt is ISteps; the
-#   compile_correct existential is the CPS eliminator CCOut, whose first
-#   premise is the Steps conjunct (srun_toSteps). The KBASE/W64 instance of
-#   hK..hW is proved in X64Proof (compile_correct_k). Nothing is OPEN.
+# * Lean `Cost Res`, bcost, brC are IsaCost's Cost/costAdd/c0/bcost/brC,
+#   imported by X64Proof (shared file, not copied); icost_* pin Lean's
+#   table. Lean Isa.Steps over ISt is ISteps. compile_correct's conclusion
+#   `Steps .. ∧ ∃ t', ..` is the CPS eliminator CCOut: forall X, (Steps ->
+#   forall t', XSteps -> Rel -> fetch -> X) -> X, i.e. both conjuncts are
+#   conclusions. The KBASE/W64 instance is compile_correct_k. Nothing is OPEN.
 
 # ---------------------------------------------------------------------------
 # State.
@@ -148,21 +149,21 @@ theorem xs_step {P : XL} {pc : Int} {t : XSt} {i : XI} {pc1 pc2 : Int} {t2 : XSt
     XSteps P pc t pc2 t2 (succ n) :=
   fun (R : XRel) (c : XClosed P R) => xc_step P R c pc t i pc1 pc2 t2 n hf hn (h R c)
 
-def TransM : XL -> XRel := fun (P : XL) (a : Int) (t : XSt) (b : Int) (t2 : XSt) (n : Nat) =>
+def XTransM : XL -> XRel := fun (P : XL) (a : Int) (t : XSt) (b : Int) (t2 : XSt) (n : Nat) =>
   forall (c : Int) (t3 : XSt) (m : Nat), XSteps P b t2 c t3 m -> XSteps P a t c t3 (add n m)
-theorem trans_closed (P : XL) : XClosed P (TransM P) :=
-  @and_intro (XRefl (TransM P)) (XStepC P (TransM P))
+theorem trans_closed (P : XL) : XClosed P (XTransM P) :=
+  @and_intro (XRefl (XTransM P)) (XStepC P (XTransM P))
     (fun (pc : Int) (t : XSt) (c : Int) (t3 : XSt) (m : Nat) (h : XSteps P pc t c t3 m) =>
       @eq_subst Nat m (add zero m) (fun (z : Nat) => XSteps P pc t c t3 z) (@eq_symm Nat (add zero m) m (nat_zero_add m)) h)
     (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat)
-         (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : TransM P pc1 (xexec1 i t) pc2 t2 n)
+         (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : XTransM P pc1 (xexec1 i t) pc2 t2 n)
          (c : Int) (t3 : XSt) (m : Nat) (h2 : XSteps P pc2 t2 c t3 m) =>
       @eq_subst Nat (succ (add n m)) (add (succ n) m) (fun (z : Nat) => XSteps P pc t c t3 z)
         (@eq_symm Nat (add (succ n) m) (succ (add n m)) (nat_succ_add n m))
         (@xs_step P pc t i pc1 c t3 (add n m) hf hn (ih c t3 m h2)))
 theorem xs_trans {P : XL} {a b c : Int} {t1 t2 t3 : XSt} {n m : Nat}
     (h1 : XSteps P a t1 b t2 n) (h2 : XSteps P b t2 c t3 m) : XSteps P a t1 c t3 (add n m) :=
-  h1 (TransM P) (trans_closed P) c t3 m h2
+  h1 (XTransM P) (trans_closed P) c t3 m h2
 
 theorem xs_one {P : XL} {pc pc1 : Int} {t : XSt} {i : XI}
     (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) : XSteps P pc t pc1 (xexec1 i t) one :=
@@ -599,21 +600,21 @@ def ISt : Type := %type
 def mkIS : (Nat -> N) -> (Nat -> N) -> ISt := %ctor
 def isRec : forall (C : ISt -> Type), (forall (r m : Nat -> N), C (mkIS r m)) -> forall (s : ISt), C s := %rec
 def iregs : ISt -> Nat -> N := isRec (fun (s : ISt) => Nat -> N) (fun (r m : Nat -> N) => r)
-def imem : ISt -> Nat -> N := isRec (fun (s : ISt) => Nat -> N) (fun (r m : Nat -> N) => m)
+def ismem : ISt -> Nat -> N := isRec (fun (s : ISt) => Nat -> N) (fun (r m : Nat -> N) => m)
 def iupd : (Nat -> N) -> Nat -> N -> Nat -> N := fun (f : Nat -> N) (k : Nat) (v : N) (j : Nat) => pick N (beq j k) v (f j)
-def iset : ISt -> Nat -> N -> ISt := fun (s : ISt) (rd : Nat) (v : N) => mkIS (iupd (iregs s) rd v) (imem s)
-def isetM : ISt -> Nat -> N -> ISt := fun (s : ISt) (a : Nat) (v : N) => mkIS (iregs s) (iupd (imem s) a v)
+def iset : ISt -> Nat -> N -> ISt := fun (s : ISt) (rd : Nat) (v : N) => mkIS (iupd (iregs s) rd v) (ismem s)
+def isetM : ISt -> Nat -> N -> ISt := fun (s : ISt) (a : Nat) (v : N) => mkIS (iregs s) (iupd (ismem s) a v)
 def wq : N -> Nat := fun (x : N) => val (shrK u3 x)
 def wo : N -> N := fun (x : N) => lowK u3 x
 def iexecB : Basic -> ISt -> ISt := basicRec (fun (b : Basic) => ISt -> ISt)
   (fun (rd n : Nat) (s : ISt) => iset s rd (ofU n))
   (fun (rd a b : Nat) (s : ISt) => iset s rd (nadd (iregs s a) (iregs s b)))
   (fun (rd a b : Nat) (s : ISt) => iset s rd (nsub (iregs s a) (iregs s b)))
-  (fun (rd ra : Nat) (s : ISt) => iset s rd (imem s (val (iregs s ra))))
+  (fun (rd ra : Nat) (s : ISt) => iset s rd (ismem s (val (iregs s ra))))
   (fun (ra rs : Nat) (s : ISt) => isetM s (val (iregs s ra)) (iregs s rs))
   (fun (s : ISt) => s)
-  (fun (k : SW) (rd ra : Nat) (s : ISt) => iset s rd (gB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k)))
-  (fun (k : SW) (ra rs : Nat) (s : ISt) => isetM s (wq (iregs s ra)) (pB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k) (iregs s rs)))
+  (fun (k : SW) (rd ra : Nat) (s : ISt) => iset s rd (gB (ismem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k)))
+  (fun (k : SW) (ra rs : Nat) (s : ISt) => isetM s (wq (iregs s ra)) (pB (ismem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k) (iregs s rs)))
 
 # ---------------------------------------------------------------------------
 # Environment and representation relation. Restatements: Lean's `Env` record
@@ -634,9 +635,9 @@ def FSp : Nat -> XSt -> Prop := fun (sp : Nat) (t : XSt) => Eq Nat (val (xr t RS
 def FReg : ISt -> XSt -> Prop := fun (s : ISt) (t : XSt) => forall (r : Nat) (q : N), HQ r q -> Eq Nat (val (xr t q)) (val (iregs s r))
 def FWord : Nat -> ISt -> Prop := fun (wb : Nat) (s : ISt) => forall (r : Nat) (q : N), HQ r q -> Lt (val (iregs s r)) (pow2 wb)
 def FMem : Nat -> N -> Nat -> (Nat -> Prop) -> ISt -> XSt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : ISt) (t : XSt) =>
-  forall (a : Nat), Win wb kb gp F a -> forall (p : N), Eq Nat (val p) (natSub (gaddr gp a) (val kb)) -> Eq Nat (val (mmem (xm t) p)) (val (imem s a))
+  forall (a : Nat), Win wb kb gp F a -> forall (p : N), Eq Nat (val p) (natSub (gaddr gp a) (val kb)) -> Eq Nat (val (mmem (xm t) p)) (val (ismem s a))
 def FMword : Nat -> N -> Nat -> (Nat -> Prop) -> ISt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : ISt) =>
-  forall (a : Nat), Win wb kb gp F a -> Lt (val (imem s a)) (pow2 wb)
+  forall (a : Nat), Win wb kb gp F a -> Lt (val (ismem s a)) (pow2 wb)
 def FFrame : (Nat -> Prop) -> (N -> N) -> XSt -> Prop := fun (F : Nat -> Prop) (m0 : N -> N) (t : XSt) =>
   forall (p : N), F (val p) -> Eq Nat (val (mmem (xm t) p)) (val (m0 p))
 def Rel : Nat -> N -> Nat -> Nat -> (Nat -> Prop) -> (N -> N) -> ISt -> XSt -> Prop :=
@@ -730,7 +731,7 @@ theorem rel_congr {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N ->
     (fun (r : Nat) (q : N) (hr : HQ r q) => @eq_trans Nat (val (xr t2 q)) (val (xr t q)) (val (iregs s r)) (hx q (@hq_u r q hr) (@hq_t r q hr)) (r_reg h r q hr))
     (r_word h)
     (fun (a : Nat) (ha : Win wb kb gp F a) (p : N) (hp : Eq Nat (val p) (natSub (gaddr gp a) (val kb))) =>
-      @eq_subst Mem (mmem (xm t)) (mmem (xm t2)) (fun (z : Mem) => Eq Nat (val (z p)) (val (imem s a))) (@eq_symm Mem (mmem (xm t2)) (mmem (xm t)) hm) (r_mem h a ha p hp))
+      @eq_subst Mem (mmem (xm t)) (mmem (xm t2)) (fun (z : Mem) => Eq Nat (val (z p)) (val (ismem s a))) (@eq_symm Mem (mmem (xm t2)) (mmem (xm t)) hm) (r_mem h a ha p hp))
     (r_mword h)
     (fun (p : N) (hp : F (val p)) =>
       @eq_subst Mem (mmem (xm t)) (mmem (xm t2)) (fun (z : Mem) => Eq Nat (val (z p)) (val (m0 p))) (@eq_symm Mem (mmem (xm t2)) (mmem (xm t)) hm) (r_frame h p hp))
@@ -873,15 +874,15 @@ theorem sim_ld {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
       hh (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (hd : HQ rd qd) (hh2 : And (HQ ra qa) (Eq XL L (x2 (xleaS T GP qa) (xld qd T)))) =>
         hh2 (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (ha : HQ ra qa) (eL : Eq XL L (x2 (xleaS T GP qa) (xld qd T))) =>
           @eq_subst XL (x2 (xleaS T GP qa) (xld qd T)) L (fun (z : XL) => SimB wb kb gp sp F m0 (ld rd ra) s t z) (@eq_symm XL L (x2 (xleaS T GP qa) (xld qd T)) eL)
-            (@and_intro (Rel wb kb gp sp F m0 (iset s rd (imem s (val (iregs s ra)))) (x86 (ild qd T) (leaT t qa))) (And (Holds yes) (And (Holds yes) Truth))
+            (@and_intro (Rel wb kb gp sp F m0 (iset s rd (ismem s (val (iregs s ra)))) (x86 (ild qd T) (leaT t qa))) (And (Holds yes) (And (Holds yes) Truth))
               (@eq_subst XSt (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa))) (x86 (ild qd T) (leaT t qa))
-                (fun (z : XSt) => Rel wb kb gp sp F m0 (iset s rd (imem s (val (iregs s ra)))) z)
+                (fun (z : XSt) => Rel wb kb gp sp F m0 (iset s rd (ismem s (val (iregs s ra)))) z)
                 (@eq_symm XSt (x86 (ild qd T) (leaT t qa)) (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa)))
                   (@x86_ld qd T (leaT t qa) (@kb_le kb (xr (leaT t qa) T) hK (@lea_le wb kb gp sp F m0 s t ra qa hR ha hs)) (r_sup hR)))
-                (@rel_ival wb kb gp sp F m0 s (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa))) rd (mmem (xm t) (ldPa t qa)) (imem s (val (iregs s ra)))
+                (@rel_ival wb kb gp sp F m0 s (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa))) rd (mmem (xm t) (ldPa t qa)) (ismem s (val (iregs s ra)))
                   (@rel_set wb kb gp sp F m0 s (leaT t qa) rd qd (mmem (xm t) (ldPa t qa)) (@lea_rel wb kb gp sp F m0 s t qa hR) hd
-                    (@eq_subst Nat (val (imem s (val (iregs s ra)))) (val (mmem (xm t) (ldPa t qa))) (fun (z : Nat) => Lt z (pow2 wb))
-                      (@eq_symm Nat (val (mmem (xm t) (ldPa t qa))) (val (imem s (val (iregs s ra)))) (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs)))
+                    (@eq_subst Nat (val (ismem s (val (iregs s ra)))) (val (mmem (xm t) (ldPa t qa))) (fun (z : Nat) => Lt z (pow2 wb))
+                      (@eq_symm Nat (val (mmem (xm t) (ldPa t qa))) (val (ismem s (val (iregs s ra)))) (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs)))
                       (r_mword hR (val (iregs s ra)) hs)))
                   (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs))))
               (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
@@ -918,27 +919,27 @@ theorem rel_st {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
     Rel wb kb gp sp F m0 (isetM s a w) (xsetM t p v) :=
   @mkRel wb kb gp sp F m0 (isetM s a w) (xsetM t p v) (r_gp h) (r_sp h) (r_reg h) (r_word h)
     (fun (a2 : Nat) (h2 : Win wb kb gp F a2) (p2 : N) (hp2 : Eq Nat (val p2) (natSub (gaddr gp a2) (val kb))) =>
-      bit_case (beq a2 a) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (imem s) a w a2)))
+      bit_case (beq a2 a) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (ismem s) a w a2)))
         (fun (hy : Holds (beq a2 a)) =>
-          @eq_trans Nat (val (xupd (mmem (xm t)) p v p2)) (val v) (val (iupd (imem s) a w a2))
+          @eq_trans Nat (val (xupd (mmem (xm t)) p v p2)) (val v) (val (iupd (ismem s) a w a2))
             (@eq_congr N Nat (xupd (mmem (xm t)) p v p2) v val (@pick_holds N (neq p2 p) v (mmem (xm t) p2) (neq_complete p2 p
               (@eq_trans Nat (val p2) (natSub (gaddr gp a2) (val kb)) (val p) hp2
                 (@eq_subst Nat a a2 (fun (z : Nat) => Eq Nat (natSub (gaddr gp z) (val kb)) (val p)) (@eq_symm Nat a2 a (beq_sound a2 a hy))
                   (@eq_symm Nat (val p) (natSub (gaddr gp a) (val kb)) hp))))))
-            (@eq_trans Nat (val v) (val w) (val (iupd (imem s) a w a2)) hv
-              (@eq_symm Nat (val (iupd (imem s) a w a2)) (val w) (@eq_congr N Nat (iupd (imem s) a w a2) w val (@pick_holds N (beq a2 a) w (imem s a2) hy)))))
+            (@eq_trans Nat (val v) (val w) (val (iupd (ismem s) a w a2)) hv
+              (@eq_symm Nat (val (iupd (ismem s) a w a2)) (val w) (@eq_congr N Nat (iupd (ismem s) a w a2) w val (@pick_holds N (beq a2 a) w (ismem s a2) hy)))))
         (fun (hn : Same (beq a2 a) no) =>
-          bit_case (neq p2 p) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (imem s) a w a2)))
+          bit_case (neq p2 p) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (ismem s) a w a2)))
             (fun (he : Holds (neq p2 p)) => holds_no (@eq_subst Bit (beq a2 a) no (fun (z : Bit) => Holds z) hn
                 (beq_complete a2 a (@addr_same wb kb gp F a2 a p2 p h2 ha hp2 hp (neq_sound p2 p he))))
-              (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (imem s) a w a2))))
+              (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (ismem s) a w a2))))
             (fun (ne : Same (neq p2 p) no) =>
-              @eq_trans Nat (val (xupd (mmem (xm t)) p v p2)) (val (mmem (xm t) p2)) (val (iupd (imem s) a w a2))
+              @eq_trans Nat (val (xupd (mmem (xm t)) p v p2)) (val (mmem (xm t) p2)) (val (iupd (ismem s) a w a2))
                 (@eq_congr N Nat (xupd (mmem (xm t)) p v p2) (mmem (xm t) p2) val (@pick_no N (neq p2 p) v (mmem (xm t) p2) ne))
-                (@eq_trans Nat (val (mmem (xm t) p2)) (val (imem s a2)) (val (iupd (imem s) a w a2)) (r_mem h a2 h2 p2 hp2)
-                  (@eq_symm Nat (val (iupd (imem s) a w a2)) (val (imem s a2)) (@eq_congr N Nat (iupd (imem s) a w a2) (imem s a2) val (@pick_no N (beq a2 a) w (imem s a2) hn)))))))
+                (@eq_trans Nat (val (mmem (xm t) p2)) (val (ismem s a2)) (val (iupd (ismem s) a w a2)) (r_mem h a2 h2 p2 hp2)
+                  (@eq_symm Nat (val (iupd (ismem s) a w a2)) (val (ismem s a2)) (@eq_congr N Nat (iupd (ismem s) a w a2) (ismem s a2) val (@pick_no N (beq a2 a) w (ismem s a2) hn)))))))
     (fun (a2 : Nat) (h2 : Win wb kb gp F a2) =>
-      pick_case (fun (z : N) => Lt (val z) (pow2 wb)) (beq a2 a) w (imem s a2) (fun (hy : Holds (beq a2 a)) => hw)
+      pick_case (fun (z : N) => Lt (val z) (pow2 wb)) (beq a2 a) w (ismem s a2) (fun (hy : Holds (beq a2 a)) => hw)
         (fun (hn : Same (beq a2 a) no) => r_mword h a2 h2))
     (fun (p2 : N) (hf : F (val p2)) =>
       bit_case (neq p2 p) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (m0 p2)))
