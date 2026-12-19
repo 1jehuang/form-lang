@@ -72,6 +72,7 @@ def ogetD : ON -> N -> N := fun (o : ON) (d : N) => onRec (fun (o : ON) => N) d 
 def PE : Type := %type
 def mkPE : N -> Bit -> Bit -> Bit -> PE := %ctor
 def peRec : forall (C : PE -> Type), (forall (b : N) (w u x : Bit), C (mkPE b w u x)) -> forall (p : PE), C p := %rec
+def peInd : forall (C : PE -> Prop), (forall (b : N) (w u x : Bit), C (mkPE b w u x)) -> forall (p : PE), C p := %rec
 def OP : Type := %type
 def pnone : OP := %ctor
 def psome : PE -> OP := %ctor
@@ -719,3 +720,65 @@ theorem xleF_val : forall (k : Nat), XS k :=
               (xle_key (low a) (low b) c (val (shr a)) (val (shr b)))))))
 theorem xle_val (a b : N) : Eq Bit (xle a b) (leb (val a) (val b)) :=
   xleF_val (add (nlen a) (nlen b)) a b yes (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b))
+
+# ---------------------------------------------------------------------------
+# TLB hits and misses.
+# Note: `va < KBASE` is stated as `xle KBASE va = no`. below_gen proves this equals the
+# native-Nat order for every K. The checker cannot elaborate `val KBASE` (unary 2^47) in a binder type.
+def NLt : Nat -> Nat -> Prop := fun (m n : Nat) => Holds (leb (succ m) n)
+theorem leb_lt_no : forall (n m : Nat), Holds (leb (succ m) n) -> Eq Bit (leb n m) no :=
+  natInd (fun (n : Nat) => forall (m : Nat), Holds (leb (succ m) n) -> Eq Bit (leb n m) no)
+    (fun (m : Nat) (h : Holds no) => holds_no h (Eq Bit yes no))
+    (fun (n : Nat) (ih : forall (m : Nat), Holds (leb (succ m) n) -> Eq Bit (leb n m) no) =>
+      natInd (fun (m : Nat) => Holds (leb (succ m) (succ n)) -> Eq Bit (leb (succ n) m) no) (fun (h : Holds (leb zero n)) => eq_refl no)
+        (fun (m : Nat) (im : Holds (leb (succ m) (succ n)) -> Eq Bit (leb (succ n) m) no) (h : Holds (leb (succ m) n)) => ih m h))
+theorem eq_same (b c : Bit) (h : Eq Bit b c) : Same b c := fun (P : Bit -> Prop) (hp : P b) => @eq_subst Bit b c P h hp
+theorem below_gen (K va : N) (hk : NLt (val va) (val K)) : Eq Bit (xle K va) no :=
+  @eq_trans Bit (xle K va) (leb (val K) (val va)) no (xle_val K va) (leb_lt_no (val K) (val va) hk)
+theorem hitOk_none (s : MSt) (va : N) (wr : Bit) (h : Eq ON (look (tlb s) (pcid s) (vpn va)) onn) : Eq Bit (hitOk s va wr) no :=
+  @eq_subst ON onn (look (tlb s) (pcid s) (vpn va)) (fun (o : ON) => Eq Bit (onRec (fun (o : ON) => Bit) no (fun (v : N) => orB (notB wr) (dBit v)) o) no)
+    (@eq_symm ON (look (tlb s) (pcid s) (vpn va)) onn h) (eq_refl no)
+def XIN : MSt -> N -> Bit -> XR := fun (s : MSt) (va : N) (wr : Bit) =>
+  pick XR (hitOk s va wr) (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr)
+theorem xlate_unf (s : MSt) (va : N) (wr : Bit) : Eq XR (xlate s va wr) (pick XR (xle KBASE va) (mkXR (pick ON (isUser s) onn (osn (xsub va KBASE))) (tlb s) zero (mmem s)) (XIN s va wr)) := eq_refl (xlate s va wr)
+theorem xlate_inner (s : MSt) (va : N) (wr : Bit) (hk : Eq Bit (xle KBASE va) no) : Eq XR (xlate s va wr) (XIN s va wr) :=
+  @eq_trans XR (xlate s va wr) (pick XR (xle KBASE va) (mkXR (pick ON (isUser s) onn (osn (xsub va KBASE))) (tlb s) zero (mmem s)) (XIN s va wr)) (XIN s va wr) (xlate_unf s va wr)
+    (@pick_no XR (xle KBASE va) (mkXR (pick ON (isUser s) onn (osn (xsub va KBASE))) (tlb s) zero (mmem s)) (XIN s va wr) (eq_same (xle KBASE va) no hk))
+theorem xin_miss (s : MSt) (va : N) (wr : Bit) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn) : Eq XR (XIN s va wr) (xmiss s va wr) :=
+  @pick_no XR (hitOk s va wr) (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr)
+    (eq_same (hitOk s va wr) no (hitOk_none s va wr hm))
+theorem xlate_miss (s : MSt) (va : N) (wr : Bit) (hk : Eq Bit (xle KBASE va) no) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn) :
+    Eq XR (xlate s va wr) (xmiss s va wr) :=
+  @eq_trans XR (xlate s va wr) (XIN s va wr) (xmiss s va wr) (xlate_inner s va wr hk) (xin_miss s va wr hm)
+theorem wlen_up (l : Nat) (r : WR) (h : WLen l r) : WLen (succ l) r :=
+  @and_intro (Holds (leb one (wcount r))) (Holds (leb (wcount r) (succ (succ l))))
+    (@and_left (Holds (leb one (wcount r))) (Holds (leb (wcount r) (succ l))) h)
+    (leb_succ (wcount r) (succ l) (@and_right (Holds (leb one (wcount r))) (Holds (leb (wcount r) (succ l))) h))
+theorem wlen_at (s : MSt) (va : N) (k : Nat) (up : forall (r : WR), WLen k r -> WLen three r) : forall (p : PE), WLen three (stRec (fun (t : ST) => WR) (fun (l : Nat) (b : N) (w u x : Bit) => walkL va l b w u x (mmem s)) (stAt k p)) :=
+  peInd (fun (p : PE) => WLen three (stRec (fun (t : ST) => WR) (fun (l : Nat) (b : N) (w u x : Bit) => walkL va l b w u x (mmem s)) (stAt k p))) (fun (b : N) (w u x : Bit) => up (walkL va k b w u x (mmem s)) (walkL_len va k b w u x (mmem s)))
+theorem up0 (r : WR) (h : WLen zero r) : WLen three r := wlen_up two r (wlen_up one r (wlen_up zero r h))
+theorem up1 (r : WR) (h : WLen one r) : WLen three r := wlen_up two r (wlen_up one r h)
+theorem up2 (r : WR) (h : WLen two r) : WLen three r := wlen_up two r h
+theorem walkFrom_len (s : MSt) (va : N) : WLen three (walkFrom s va) :=
+  opInd (fun (o : OP) => WLen three (stRec (fun (t : ST) => WR) (fun (l : Nat) (b : N) (w u x : Bit) => walkL va l b w u x (mmem s)) (opRec (fun (o : OP) => ST) (opRec (fun (o : OP) => ST) (opRec (fun (o : OP) => ST) (mkST three (root s) yes yes no) (stAt two) (psc s (pcid s) (ofU two) (pkey va two))) (stAt one) (psc s (pcid s) (ofU one) (pkey va one))) (stAt zero) o)))
+    (opInd (fun (o : OP) => WLen three (stRec (fun (t : ST) => WR) (fun (l : Nat) (b : N) (w u x : Bit) => walkL va l b w u x (mmem s)) (opRec (fun (o : OP) => ST) (opRec (fun (o : OP) => ST) (mkST three (root s) yes yes no) (stAt two) (psc s (pcid s) (ofU two) (pkey va two))) (stAt one) o)))
+      (opInd (fun (o : OP) => WLen three (stRec (fun (t : ST) => WR) (fun (l : Nat) (b : N) (w u x : Bit) => walkL va l b w u x (mmem s)) (opRec (fun (o : OP) => ST) (mkST three (root s) yes yes no) (stAt two) o)))
+        (walkL_len va three (root s) yes yes no (mmem s))
+        (wlen_at s va two up2) (psc s (pcid s) (ofU two) (pkey va two)))
+      (wlen_at s va one up1) (psc s (pcid s) (ofU one) (pkey va one)))
+    (wlen_at s va zero up0) (psc s (pcid s) nz (pkey va zero))
+def X4 : Nat -> Prop := fun (n : Nat) => And (Holds (leb one n)) (Holds (leb n four))
+theorem xmiss_walks (s : MSt) (va : N) (wr : Bit) : X4 (xwalks (xmiss s va wr)) :=
+  wrInd (fun (r : WR) => X4 (wcount r) -> X4 (xwalks (wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : Mem) => olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) r)))
+    (fun (o : OL) (c : Nat) (m : Mem) (hw : X4 c) =>
+      olInd (fun (o : OL) => X4 (xwalks (olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o))) hw
+        (fun (L : Leaf) => pick_both (fun (r : XR) => X4 (xwalks r)) (allowed s wr (lw L) (lu L) (lpk L))
+          (mkXR (osn (nadd (lframe L) (modP u12 va)))
+            (fun (q v : N) => pick ON (andB (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va))) (osn (enc L (orB wr (dBit (m (laddr L)))))) (tlb s q v))
+            c (pick Mem wr (xupd m (laddr L) (setD (m (laddr L)))) m))
+          (mkXR onn (tlb s) c m) hw hw) o)
+    (walkFrom s va) (walkFrom_len s va)
+theorem miss_walks (s : MSt) (va : N) (wr : Bit) (hk : Eq Bit (xle KBASE va) no) (hm : Eq ON (look (tlb s) (pcid s) (vpn va)) onn) :
+    And (Holds (leb one (xwalks (xlate s va wr)))) (Holds (leb (xwalks (xlate s va wr)) four)) :=
+  @eq_subst XR (xmiss s va wr) (xlate s va wr) (fun (r : XR) => X4 (xwalks r))
+    (@eq_symm XR (xlate s va wr) (xmiss s va wr) (xlate_miss s va wr hk hm)) (xmiss_walks s va wr)
