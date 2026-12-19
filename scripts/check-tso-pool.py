@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Compare TsoPool to real HAL bitmap/bump and mm.rs snapshots, then kill mutants.
 
-Run after `lake build FormLang.Sys.TsoPool`. Optional argument: rust-kernel root.
+Checks FormLang/TsoPool.form with ./form plus a mutant; the Rust oracle is still the
+legacy Lean probe (lake) until a Form-executable twin exists. Optional argument: rust-kernel root.
 This tests sequential data correspondence, NOT hardware or compiler refinement.
 Each snapshot has one contiguous region, coherent count/hint/optional summary,
 empty stack, no pin/CoW/charge. Compare result/address, bump start and remaining
@@ -11,10 +12,31 @@ import argparse
 from pathlib import Path
 import random
 import re
+import os
+import shutil
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def form_gate(root, old, new, decl):
+    """./form --check FormLang/{root}.form, then a copy-based mutant that must fail at decl."""
+    subprocess.run(['./form', '--check', f'FormLang/{root}.form'], cwd=ROOT, check=True,
+                   stdout=subprocess.DEVNULL)
+    src = (ROOT / f'FormLang/{root}.form').read_text()
+    if src.count(old) != 1:
+        raise SystemExit(f'{root} mutant anchor drift: {old}')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        work = Path(tmp)
+        shutil.copytree(ROOT / 'FormLang', work / 'FormLang', ignore=shutil.ignore_patterns('*.lean', '*.olean'))
+        shutil.copy2(ROOT / 'form', work / 'form')
+        (work / f'FormLang/{root}.form').write_text(src.replace(old, new))
+        r = subprocess.run(['./form', '--check', f'FormLang/{root}.form'], cwd=work,
+                           capture_output=True, text=True)
+        if r.returncode == 0 or f'declaration {decl} failed type checking' not in r.stdout + r.stderr:
+            raise SystemExit(f'{root} mutant not rejected at {decl}: {(r.stdout + r.stderr)[-500:]}')
+    print(f'{root}.form checked; mutant rejected at {decl}')
 
 
 def cases():
@@ -52,6 +74,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kernel', type=Path, nargs='?', default=ROOT.parent / 'rust-kernel')
     src = parser.parse_args().kernel.resolve() / 'crates/hal/src'
+    form_gate('TsoPool', '  Rq s (withI (writeP s c zero zero) (aput Bit (pins s) c no))', '  Rq s (withI (writeP s c zero zero) (pins s))', 'pstep_drop')
     rows = [' '.join(map(str, row)) for row in cases()]
     vectors = '\n'.join(rows) + '\n'
 
