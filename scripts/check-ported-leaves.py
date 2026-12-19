@@ -172,6 +172,12 @@ GATES = [
      'def dpRunCost : Cost := mk (add ten four) three two zero zero',
      'def dpRunCost : Cost := mk (add ten five) three two zero zero',
      'dp_run'),
+    ('SysCore',
+     ['sys_correct', 'sys_straight', 'sy_ex_code', 'sy_ex_cost', 'sy_ex_loop'],
+     # copy is claimed to use li 1 as its zero instead of li 0.
+     'def syCopy : SyExp -> Sys SyExp := fun (e : SyExp) => syBind SyExp SyExp (syImm zero)',
+     'def syCopy : SyExp -> Sys SyExp := fun (e : SyExp) => syBind SyExp SyExp (syImm one)',
+     'sy_ex_code'),
     ('LevEncoding',
      ['me_tri', 'me_case_meNeg1', 'me_case_meZ0', 'me_case_meP1', 'me_transition', 'me_reverse_bit', 'me_ex_cell', 'me_ex_horizontal'],
      # The horizontal -1 encoding is claimed to be (yes, no) instead of (yes, yes).

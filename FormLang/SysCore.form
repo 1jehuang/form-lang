@@ -1,0 +1,117 @@
+import NatExec
+import PList
+
+# Port of FormLang/Sys/Core.lean: the staged `Sys` code generator. A `Sys A`
+# program allocates registers and emits a `Stmt`; its meaning is `Eval` of
+# that `Stmt`, carried to the ISA by `compile_run`. Lean's `StateM Gen` is the
+# state function `SyGen -> Prod A SyGen`, with `syPure`/`syBind` for `do`.
+# Lean's default arguments (`base := 16`, `fuel := 100000`) are explicit here
+# and `syGen16` fixes the default base. Names carry a sy/Sy prefix.
+# `showCost` (a String renderer, used only for display) is NON-PORT: Form has
+# no strings. The `+ₑ`/`-ₑ` notation is `syAdd`/`sySub`.
+# Status: sys_correct, sys_straight PROVED. No OPEN items, no axioms.
+
+def SyExp : Type := %type
+def syE : Nat -> SyExp := %ctor
+def syExpRec : forall (C : SyExp -> Type), (forall (n : Nat), C (syE n)) -> forall (e : SyExp), C e := %rec
+def syReg : SyExp -> Nat := syExpRec (fun (e : SyExp) => Nat) (fun (n : Nat) => n)
+
+def SyGen : Type := %type
+def syMk : Nat -> Stmt -> SyGen := %ctor
+def syGenRec : forall (C : SyGen -> Type), (forall (n : Nat) (c : Stmt), C (syMk n c)) -> forall (g : SyGen), C g := %rec
+def syNext : SyGen -> Nat := syGenRec (fun (g : SyGen) => Nat) (fun (n : Nat) (c : Stmt) => n)
+def syCode : SyGen -> Stmt := syGenRec (fun (g : SyGen) => Stmt) (fun (n : Nat) (c : Stmt) => c)
+
+def Sys : Type -> Type := fun (A : Type) => SyGen -> Prod A SyGen
+def syPure : forall (A : Type), A -> Sys A := fun (A : Type) (a : A) (g : SyGen) => pair A SyGen a g
+def syBind : forall (A B : Type), Sys A -> (A -> Sys B) -> Sys B :=
+  fun (A B : Type) (m : Sys A) (k : A -> Sys B) (g : SyGen) =>
+    k (fst A SyGen (m g)) (snd A SyGen (m g))
+def syThen : forall (B : Type), Sys Unit -> Sys B -> Sys B := fun (B : Type) (m : Sys Unit) (k : Sys B) => syBind Unit B m (fun (u : Unit) => k)
+
+# Lean's `match g.code with | .asm [] => s | c => .seq c s`.
+def syIsEmpty : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit)
+  (fun (b : Basic) => no) (fun (s t : Stmt) (x y : Bit) => no) (fun (r : Nat) (s t : Stmt) (x y : Bit) => no)
+  (fun (r : Nat) (s : Stmt) (x : Bit) => no) (fun (D : IList) => ilistRec (fun (l : IList) => Bit) yes (fun (i : Instr) (l : IList) (r : Bit) => no) D)
+def syAppend : Stmt -> Stmt -> Stmt := fun (c s : Stmt) => pick Stmt (syIsEmpty c) s (sseq c s)
+
+# Append a statement (the empty program is absorbed, so no `skip` noise).
+def syEmit : Stmt -> Sys Unit := fun (s : Stmt) (g : SyGen) => pair Unit SyGen unit (syMk (syNext g) (syAppend (syCode g) s))
+# A fresh register (compile time only, emits nothing).
+def syFresh : Sys SyExp := fun (g : SyGen) => pair SyExp SyGen (syE (syNext g)) (syMk (succ (syNext g)) (syCode g))
+
+# Generate code for a nested block without emitting it.
+def syBlock : forall (A : Type), Sys A -> Sys (Prod A Stmt) := fun (A : Type) (m : Sys A) (g : SyGen) =>
+  pair (Prod A Stmt) SyGen (pair A Stmt (fst A SyGen (m (syMk (syNext g) sskip))) (syCode (snd A SyGen (m (syMk (syNext g) sskip)))))
+    (syMk (syNext (snd A SyGen (m (syMk (syNext g) sskip)))) (syCode g))
+
+# Run the generator. Registers below `base` are reserved for arguments.
+def syGen : forall (A : Type), Sys A -> Nat -> Stmt := fun (A : Type) (m : Sys A) (base : Nat) =>
+  syCode (snd A SyGen (m (syMk base (sasm inil))))
+def sy16 : Nat := mul eight two
+def syGen16 : forall (A : Type), Sys A -> Stmt := fun (A : Type) (m : Sys A) => syGen A m sy16
+
+# Argument `i` (by calling convention, register `i`).
+def syArg : Nat -> SyExp := fun (i : Nat) => syE i
+
+# Operations (each emits exactly one instruction unless noted).
+def syOut : (Nat -> Basic) -> Sys SyExp := fun (f : Nat -> Basic) =>
+  syBind SyExp SyExp syFresh (fun (x : SyExp) => syThen SyExp (syEmit (sbasic (f (syReg x)))) (syPure SyExp x))
+def syImm : Nat -> Sys SyExp := fun (n : Nat) => syOut (fun (x : Nat) => li x n)
+def syAdd : SyExp -> SyExp -> Sys SyExp := fun (a b : SyExp) => syOut (fun (x : Nat) => iadd x (syReg a) (syReg b))
+def sySub : SyExp -> SyExp -> Sys SyExp := fun (a b : SyExp) => syOut (fun (x : Nat) => isub x (syReg a) (syReg b))
+def syLoad : SyExp -> Sys SyExp := fun (p : SyExp) => syOut (fun (x : Nat) => ld x (syReg p))
+def syStore : SyExp -> SyExp -> Sys Unit := fun (p v : SyExp) => syEmit (sbasic (st (syReg p) (syReg v)))
+def syFence : Sys Unit := syEmit (sbasic fence)
+
+# In-place updates of a mutable variable.
+def sySetAdd : SyExp -> SyExp -> SyExp -> Sys Unit := fun (x a b : SyExp) => syEmit (sbasic (iadd (syReg x) (syReg a) (syReg b)))
+def sySetSub : SyExp -> SyExp -> SyExp -> Sys Unit := fun (x a b : SyExp) => syEmit (sbasic (isub (syReg x) (syReg a) (syReg b)))
+def sySetImm : SyExp -> Nat -> Sys Unit := fun (x : SyExp) (n : Nat) => syEmit (sbasic (li (syReg x) n))
+
+# A mutable variable initialised to a constant (one `li`).
+def syVar : Nat -> Sys SyExp := syImm
+# A mutable copy of `e`: `li t 0; add x e t` (two instructions).
+def syCopy : SyExp -> Sys SyExp := fun (e : SyExp) => syBind SyExp SyExp (syImm zero) (fun (z : SyExp) => syAdd e z)
+
+# Control flow (costs exactly as in `Eval`).
+def syIfZero : SyExp -> Sys Unit -> Sys Unit -> Sys Unit := fun (c : SyExp) (t e : Sys Unit) =>
+  syBind (Prod Unit Stmt) Unit (syBlock Unit t) (fun (pt : Prod Unit Stmt) =>
+    syBind (Prod Unit Stmt) Unit (syBlock Unit e) (fun (pe : Prod Unit Stmt) =>
+      syEmit (sifz (syReg c) (snd Unit Stmt pt) (snd Unit Stmt pe))))
+def syWhileNz : SyExp -> Sys Unit -> Sys Unit := fun (c : SyExp) (body : Sys Unit) =>
+  syBind (Prod Unit Stmt) Unit (syBlock Unit body) (fun (pb : Prod Unit Stmt) => syEmit (swhile (syReg c) (snd Unit Stmt pb)))
+
+# Compile-time loop: emits `body 0; ...; body (n-1)` with no runtime loop.
+def syUnroll : Nat -> (Nat -> Sys Unit) -> Sys Unit := natRec (fun (n : Nat) => (Nat -> Sys Unit) -> Sys Unit)
+  (fun (body : Nat -> Sys Unit) => syPure Unit unit)
+  (fun (n : Nat) (r : (Nat -> Sys Unit) -> Sys Unit) (body : Nat -> Sys Unit) => syThen Unit (r body) (body n))
+
+# Inline machine code. Carries ISA semantics, so it is proven, not trusted.
+def syAsm : IList -> Sys Unit := fun (D : IList) => syEmit (sasm D)
+
+# Running and costing.
+def syCostOf : forall (A : Type), Sys A -> Cost := fun (A : Type) (m : Sys A) => scost (syGen16 A m)
+def syRun : forall (A : Type), Sys A -> MSt -> Nat -> ORes := fun (A : Type) (m : Sys A) (st : MSt) (fuel : Nat) => exec fuel (syGen16 A m) st
+
+# The `Sys` -> ISA theorem: any source run is an ISA run of its compiled image
+# with the same final state and exactly the same cost.
+theorem sys_correct (A : Type) (m : Sys A) (st st2 : MSt) (c : Cost) (h : Eval (syGen16 A m) st st2 c) :
+    Steps (compile (syGen16 A m)) (ofNat zero) st (ofNat (ilen (compile (syGen16 A m)))) st2 c :=
+  compile_run h
+
+# Straight-line `Sys` code: runs from every state at exactly `costOf m`.
+theorem sys_straight (A : Type) (m : Sys A) (hs : Eq Bit (Straight (syGen16 A m)) yes) (st : MSt) :
+    Steps (compile (syGen16 A m)) (ofNat zero) st (ofNat (ilen (compile (syGen16 A m)))) (srun (syGen16 A m) st) (syCostOf A m) :=
+  compile_run (straight_eval (syGen16 A m) hs st)
+
+# Concrete instance: `copy (arg 0)` emits `li 16 0; add 17 0 16` (two
+# instructions, first fresh register is 16) and costs exactly two instructions.
+def syExCopy : Sys SyExp := syCopy (syArg zero)
+theorem sy_ex_code : Eq Stmt (syGen16 SyExp syExCopy) (sseq (sbasic (li sy16 zero)) (sbasic (iadd (succ sy16) zero sy16))) :=
+  eq_refl (sseq (sbasic (li sy16 zero)) (sbasic (iadd (succ sy16) zero sy16)))
+theorem sy_ex_cost : Eq Cost (syCostOf SyExp syExCopy) (mk two zero zero zero zero) := eq_refl (mk two zero zero zero zero)
+# Blocks do not leak code, and unroll emits in order.
+def syExLoop : Sys Unit := syWhileNz (syArg one) (syUnroll two (fun (i : Nat) => sySetImm (syArg two) i))
+theorem sy_ex_loop : Eq Stmt (syGen16 Unit syExLoop) (swhile one (sseq (sbasic (li two zero)) (sbasic (li two one)))) :=
+  eq_refl (swhile one (sseq (sbasic (li two zero)) (sbasic (li two one))))
