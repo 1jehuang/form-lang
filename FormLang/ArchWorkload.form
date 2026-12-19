@@ -1,0 +1,101 @@
+import ArchSynthesis
+
+# Port of FormLang/Architecture/Workload.lean: exact compiled costs and Pareto
+# search for finite action sequences. Lean's Family is passed as its fields
+# (build, price, checked, exactCost), as in ArchSynthesis; `preserve` is the
+# Spec field that Lean's `refines` reads from D.
+
+# The next action must be enabled after every permitted outcome of its predecessor.
+def EnabledWorkload : forall (S A : Type), (S -> A -> Prop) -> (S -> A -> S -> Cost -> Prop) -> S -> List A -> Prop :=
+  fun (S A : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (s : S) (as : List A) =>
+    lrec A (fun (l : List A) => S -> Prop) (fun (x : S) => Truth)
+      (fun (a : A) (rest : List A) (r : S -> Prop) (x : S) => And (enabled x a) (forall (t : S) (c : Cost), next x a t c -> r t)) as s
+
+def totalPrice : forall (A I : Type), (I -> A -> Cost) -> I -> List A -> Cost :=
+  fun (A I : Type) (price : I -> A -> Cost) (i : I) (as : List A) =>
+    lrec A (fun (l : List A) => Cost) c0 (fun (a : A) (rest : List A) (r : Cost) => costAdd (price i a) r) as
+
+# Generate each action independently, then sequence the resulting statements.
+def workloadCode : forall (A I : Type), (I -> A -> Stmt) -> I -> List A -> Stmt :=
+  fun (A I : Type) (build : I -> A -> Stmt) (i : I) (as : List A) =>
+    lrec A (fun (l : List A) => Stmt) (sasm inil) (fun (a : A) (rest : List A) (r : Stmt) => sseq (build i a) r) as
+
+def EvalW : forall (S A I : Type), (S -> Prop) -> (MSt -> S) -> (I -> A -> Stmt) -> (I -> A -> Cost) -> I -> MSt -> List A -> Prop :=
+  fun (S A I : Type) (safe : S -> Prop) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost) (i : I) (s : MSt) (as : List A) =>
+    Ex MSt (fun (t : MSt) => And (Eval (workloadCode A I build i as) s t (totalPrice A I price i as)) (safe (view t)))
+
+theorem eval_workload_step (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost)
+    (checked : CheckedAll S A I enabled next safe view build) (exc : ExactCost S A I enabled safe view build price) (i : I) (a : A) (as : List A)
+    (ih : forall (s : MSt), safe (view s) -> EnabledWorkload S A enabled next (view s) as -> EvalW S A I safe view build price i s as)
+    (s : MSt) (hs : safe (view s)) (en : enabled (view s) a)
+    (rest : forall (t : S) (c : Cost), next (view s) a t c -> EnabledWorkload S A enabled next t as) :
+    EvalW S A I safe view build price i s (consL A a as) :=
+  exc i s a hs en (EvalW S A I safe view build price i s (consL A a as))
+    (fun (u : MSt) (he : Eval (build i a) s u (price i a)) =>
+      have run : Run A (build i) s a u (price i a) := @compile_run (build i a) s u (price i a) he;
+      have nr : And (next (view s) a (view u) (price i a)) (safe (view u)) :=
+        implements_refines S A enabled next safe preserve view (build i) (checked i) s u a (price i a) hs en run;
+      ih u (@and_right (next (view s) a (view u) (price i a)) (safe (view u)) nr)
+        (rest (view u) (price i a) (@and_left (next (view s) a (view u) (price i a)) (safe (view u)) nr))
+        (EvalW S A I safe view build price i s (consL A a as))
+        (fun (t : MSt) (w : And (Eval (workloadCode A I build i as) u t (totalPrice A I price i as)) (safe (view t))) =>
+          @ex_intro MSt (fun (z : MSt) => And (Eval (sseq (build i a) (workloadCode A I build i as)) s z (costAdd (price i a) (totalPrice A I price i as))) (safe (view z))) t
+            (@and_intro (Eval (sseq (build i a) (workloadCode A I build i as)) s t (costAdd (price i a) (totalPrice A I price i as))) (safe (view t))
+              (@eval_seq (build i a) (workloadCode A I build i as) s u t (price i a) (totalPrice A I price i as) he
+                (@and_left (Eval (workloadCode A I build i as) u t (totalPrice A I price i as)) (safe (view t)) w))
+              (@and_right (Eval (workloadCode A I build i as) u t (totalPrice A I price i as)) (safe (view t)) w))))
+
+theorem eval_workload (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost)
+    (checked : CheckedAll S A I enabled next safe view build) (exc : ExactCost S A I enabled safe view build price) (i : I) :
+    forall (as : List A) (s : MSt), safe (view s) -> EnabledWorkload S A enabled next (view s) as -> EvalW S A I safe view build price i s as :=
+  lind A (fun (as : List A) => forall (s : MSt), safe (view s) -> EnabledWorkload S A enabled next (view s) as -> EvalW S A I safe view build price i s as)
+    (fun (s : MSt) (hs : safe (view s)) (ha : Truth) =>
+      @ex_intro MSt (fun (t : MSt) => And (Eval (sasm inil) s t c0) (safe (view t))) s
+        (@and_intro (Eval (sasm inil) s s c0) (safe (view s)) (eval_skip s) hs))
+    (fun (a : A) (as : List A)
+        (ih : forall (s : MSt), safe (view s) -> EnabledWorkload S A enabled next (view s) as -> EvalW S A I safe view build price i s as)
+        (s : MSt) (hs : safe (view s))
+        (ha : And (enabled (view s) a) (forall (t : S) (c : Cost), next (view s) a t c -> EnabledWorkload S A enabled next t as)) =>
+      eval_workload_step S A I enabled next safe preserve view build price checked exc i a as ih s hs
+        (@and_left (enabled (view s) a) (forall (t : S) (c : Cost), next (view s) a t c -> EnabledWorkload S A enabled next t as) ha)
+        (@and_right (enabled (view s) a) (forall (t : S) (c : Cost), next (view s) a t c -> EnabledWorkload S A enabled next t as) ha))
+
+def CompiledW : forall (S A I : Type), (S -> Prop) -> (MSt -> S) -> (I -> A -> Stmt) -> (I -> A -> Cost) -> I -> MSt -> List A -> Prop :=
+  fun (S A I : Type) (safe : S -> Prop) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost) (i : I) (s : MSt) (as : List A) =>
+    Ex MSt (fun (t : MSt) => And (Steps (compile (workloadCode A I build i as)) (ofNat zero) s (ofNat (ilen (compile (workloadCode A I build i as)))) t (totalPrice A I price i as)) (safe (view t)))
+
+theorem compiled_workload (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost)
+    (checked : CheckedAll S A I enabled next safe view build) (exc : ExactCost S A I enabled safe view build price)
+    (i : I) (s : MSt) (as : List A) (hs : safe (view s)) (ha : EnabledWorkload S A enabled next (view s) as) :
+    CompiledW S A I safe view build price i s as :=
+  let W := workloadCode A I build i as;
+  let T := totalPrice A I price i as;
+  eval_workload S A I enabled next safe preserve view build price checked exc i as s hs ha (CompiledW S A I safe view build price i s as)
+    (fun (t : MSt) (w : And (Eval W s t T) (safe (view t))) =>
+      @ex_intro MSt (fun (z : MSt) => And (Steps (compile W) (ofNat zero) s (ofNat (ilen (compile W))) z T) (safe (view z))) t
+        (@and_intro (Steps (compile W) (ofNat zero) s (ofNat (ilen (compile W))) t T) (safe (view t))
+          (@compile_run W s t T (@and_left (Eval W s t T) (safe (view t)) w)) (@and_right (Eval W s t T) (safe (view t)) w)))
+
+# Compare total vectors, not the frontiers of individual actions. This is
+# `frontier` at the workload price, so its membership law is `mem_frontier`.
+def wprice : forall (A I : Type), (I -> A -> Cost) -> I -> List A -> Cost := totalPrice
+def workloadFrontier : forall (A I : Type), (I -> A -> Cost) -> List A -> (I -> Bit) -> List I -> List I :=
+  fun (A I : Type) (price : I -> A -> Cost) (as : List A) (allow : I -> Bit) (pool : List I) =>
+    frontier (List A) I (wprice A I price) as allow pool
+
+theorem mem_workloadFrontier_iff (A I : Type) (price : I -> A -> Cost) (as : List A) (allow : I -> Bit) (pool : List I) (i : I) :
+    Iff (Mem I i (workloadFrontier A I price as allow pool)) (FrontP (List A) I (wprice A I price) as allow pool i) :=
+  mem_frontier (List A) I (wprice A I price) as allow pool i
+
+# Concrete instance: design 0 costs one load per action, design i > 0 costs i
+# instructions. Over two actions design 0 (2 loads) and design 1 (2 instructions)
+# are incomparable, and design 2 (4 instructions) is dominated by design 1.
+def exP : Nat -> Nat -> Cost := fun (i a : Nat) => pick Cost (beq i zero) (mk zero one zero zero zero) (mk i zero zero zero zero)
+def exW : List Nat := consL Nat zero (consL Nat one (nilL Nat))
+theorem ex_total : Eq Cost (totalPrice Nat Nat exP two exW) (mk four zero zero zero zero) := eq_refl (mk four zero zero zero zero)
+theorem ex_wfront : Eq (List Nat) (workloadFrontier Nat Nat exP exW (fun (i : Nat) => yes) (consL Nat zero (consL Nat one (consL Nat two (nilL Nat)))))
+    (consL Nat zero (consL Nat one (nilL Nat))) :=
+  eq_refl (consL Nat zero (consL Nat one (nilL Nat)))

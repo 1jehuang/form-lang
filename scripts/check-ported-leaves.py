@@ -61,6 +61,13 @@ GATES = [
      '(sbasic (iadd one one one))',
      '(sbasic (iadd one one zero))',
      'correct'),
+    ('ArchWorkload',
+     ['EnabledWorkload', 'totalPrice', 'workloadCode', 'eval_workload', 'compiled_workload',
+      'workloadFrontier', 'mem_workloadFrontier_iff', 'ex_total', 'ex_wfront'],
+     # Design 0 also pays two instructions per action, so design 1 dominates it.
+     '(mk zero one zero zero zero)',
+     '(mk two one zero zero zero)',
+     'ex_wfront'),
 ]
 
 if __name__ == '__main__':
