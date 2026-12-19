@@ -1,0 +1,639 @@
+import Tso
+import NatLin
+
+# Port of FormLang/Sys/TsoIpi.lean: IPI bucket and idle kick (M4.5).
+#
+# Manual correspondence to rust-kernel 9b2fada2b82a, as in the Lean header
+# (aligned WB word model of Tso, Acquire loads/Release stores as mov, AcqRel
+# CAS as lock cmpxchg, no Rust compiler correctness, fairness or progress).
+#
+# Representation:
+# - Lean `List` threads / ops are TsoModel's Ths / Ops, `Bool` flags are Bit,
+#   `if` is `pick`, Lean `x = y` on Nat is `Eq Nat` / `EqNat` (the same
+#   predicate), `<`/`≤` are `Lt` / `Le`, `/` and `%` are NatDivMod's
+#   natDiv / natMod, `min` is nmin, `-` is natSub.
+# - Lean's inductive `History` is its impredicative (Church) encoding, whose
+#   eliminator is exactly the Lean induction principle; the constructors are
+#   the theorems h_init .. h_take.
+# - `c.ths[i] = th` with `h : i < length` is `Lt i (tlength (ths c))` and
+#   `Eq Th (nth (ths c) i) th`; `List.find?` over `List.range m` is `kfind`
+#   (structural, by List.range_succ and List.find?_append), Option is ONat.
+# - quota_conservation states the Lean four-way conjunction as QCv (same
+#   order and association). All Lean theorems are ported and proved; no
+#   OPEN items. Imports NatLin for the Nat order and ring lemmas.
+
+# ---------------------------------------------------------------------------
+# Decision-procedure glue.
+theorem sound_imp (P Q : Cfg -> Prop) (Pb Qb : Cfg -> Bit) (cp : Complete P Pb) (sq : Sound Q Qb) :
+    Sound (fun (d : Cfg) => P d -> Q d) (fun (d : Cfg) => implB (Pb d) (Qb d)) :=
+  fun (d : Cfg) (h : Holds (implB (Pb d) (Qb d))) (p : P d) => sq d (impl_use (Pb d) (Qb d) h (cp d p))
+theorem sound_or (P Q : Cfg -> Prop) (Pb Qb : Cfg -> Bit) (sp : Sound P Pb) (sq : Sound Q Qb) :
+    Sound (fun (d : Cfg) => Or (P d) (Q d)) (fun (d : Cfg) => orB (Pb d) (Qb d)) :=
+  fun (d : Cfg) (h : Holds (orB (Pb d) (Qb d))) =>
+    or_split (Pb d) (Qb d) h (Or (P d) (Q d))
+      (fun (a : Holds (Pb d)) => @or_inl (P d) (Q d) (sp d a))
+      (fun (b : Holds (Qb d)) => @or_inr (P d) (Q d) (sq d b))
+def EqF : (Cfg -> Nat) -> Nat -> Cfg -> Prop := fun (f : Cfg -> Nat) (v : Nat) (d : Cfg) => EqNat (f d) v
+def eqFB : (Cfg -> Nat) -> Nat -> Cfg -> Bit := fun (f : Cfg -> Nat) (v : Nat) (d : Cfg) => beq (f d) v
+theorem sound_f (f : Cfg -> Nat) (v : Nat) : Sound (EqF f v) (eqFB f v) := fun (d : Cfg) => beq_sound (f d) v
+theorem complete_f (f : Cfg -> Nat) (v : Nat) : Complete (EqF f v) (eqFB f v) := fun (d : Cfg) => beq_complete (f d) v
+def rg : Nat -> Nat -> Cfg -> Nat := fun (i k : Nat) (d : Cfg) => reg d i k
+def mm : Nat -> Cfg -> Nat := fun (a : Nat) (d : Cfg) => mem d a
+
+def nine : Nat := succ eight
+def ten : Nat := succ nine
+def twenty : Nat := add ten ten
+def th2 : Th -> Th -> Ths := fun (a b : Th) => tcons a (tcons b tnil)
+
+# ---------------------------------------------------------------------------
+# Two CPUs taking the final token. A failed cmpxchg returns zero.
+def lastToken : TOp -> Cfg := fun (op : TOp) => mkCfg (th2 (mkTh (ops1 op) r0 bnil) (mkTh (ops1 op) r0 bnil)) (fun (k : Nat) => one)
+def sgB : Cfg -> Bit := fun (d : Cfg) => andB (beq (add (reg d zero four) (reg d one four)) one) (beq (mem d zero) zero)
+def SG : Cfg -> Prop := fun (d : Cfg) => And (EqNat (add (reg d zero four) (reg d one four)) one) (EqNat (mem d zero) zero)
+theorem sound_sg : Sound SG sgB :=
+  sound_and (EqF (fun (d : Cfg) => add (reg d zero four) (reg d one four)) one) (EqF (mm zero) zero)
+    (eqFB (fun (d : Cfg) => add (reg d zero four) (reg d one four)) one) (eqFB (mm zero) zero)
+    (sound_f (fun (d : Cfg) => add (reg d zero four) (reg d one four)) one) (sound_f (mm zero) zero)
+theorem chk_sg : Holds (chkAll sgB (measure (lastToken (cmpxchg four one three seven))) (lastToken (cmpxchg four one three seven))) by decide
+theorem single_grant : forall (d : Cfg), Reach (lastToken (cmpxchg four one three seven)) d -> Final d -> SG d :=
+  forall_final_of_check SG sgB sound_sg (lastToken (cmpxchg four one three seven)) (measure (lastToken (cmpxchg four one three seven))) chk_sg
+
+# Mutant: store unconditionally, both return success on stale cur=1.
+def plainTake : Cfg := mkCfg (ths (init (progs2 (ops2 (ldX four) (basic (st one seven))) (ops2 (ldX four) (basic (st one seven)))))) (fun (k : Nat) => one)
+def DG : Cfg -> Prop := fun (d : Cfg) => And (bothOne d) (EqNat (mem d zero) zero)
+def dgB : Cfg -> Bit := fun (d : Cfg) => andB (regs2B one one d) (beq (mem d zero) zero)
+theorem sound_dg : Sound DG dgB :=
+  sound_and (Regs2 one one) (EqF (mm zero) zero) (regs2B one one) (eqFB (mm zero) zero) (sound_regs2 one one) (sound_f (mm zero) zero)
+theorem chk_dg : Holds (chkEx dgB (measure plainTake) plainTake) by decide
+theorem double_grant : Ex Cfg (fun (d : Cfg) => And (Reach plainTake d) (And (Final d) (DG d))) :=
+  exists_final_of_check DG dgB sound_dg (measure plainTake) plainTake chk_dg
+
+# `loom_ipi_bucket` clocks 10,25 and period 10 (see Lean for the narrative).
+def rrRegs : Heap := upd (upd r0 three ten) six twenty
+def refillRace : Bit -> Cfg := fun (retry : Bit) =>
+  mkCfg (th2 (mkTh (ops1 (cmpxchg four one seven three)) rrRegs bnil)
+    (mkTh (ocons (cmpxchg four one seven six) (pick Ops retry (ops1 (cmpxchg five one four six)) onil)) rrRegs bnil))
+    (fun (k : Nat) => zero)
+theorem chk_rr : Holds (chkAll (eqFB (mm X) twenty) (measure (refillRace yes)) (refillRace yes)) by decide
+theorem retry_claims_periods : forall (d : Cfg), Reach (refillRace yes) d -> Final d -> EqNat (mem d X) twenty :=
+  forall_final_of_check (EqF (mm X) twenty) (eqFB (mm X) twenty) (sound_f (mm X) twenty) (refillRace yes) (measure (refillRace yes)) chk_rr
+def GU : Cfg -> Prop := fun (d : Cfg) => And (EqNat (reg d one four) ten) (EqNat (mem d X) ten)
+def guB : Cfg -> Bit := fun (d : Cfg) => andB (beq (reg d one four) ten) (beq (mem d X) ten)
+theorem sound_gu : Sound GU guB :=
+  sound_and (EqF (rg one four) ten) (EqF (mm X) ten) (eqFB (rg one four) ten) (eqFB (mm X) ten) (sound_f (rg one four) ten) (sound_f (mm X) ten)
+theorem chk_gu : Holds (chkEx guB (measure (refillRace no)) (refillRace no)) by decide
+theorem give_up_loses_period : Ex Cfg (fun (d : Cfg) => And (Reach (refillRace no) d) (And (Final d) (GU d))) :=
+  exists_final_of_check GU guB sound_gu (measure (refillRace no)) (refillRace no) chk_gu
+
+# ---------------------------------------------------------------------------
+# kernel/src/runq.rs and modelcheck kernel_idle_kick.rs (assumptions as in
+# the Lean header: one enqueue, one idle pick, lock serializes them, the
+# successful CAS handoff r4 = 0 is checked, xchg of pending models the
+# Shuttle SeqCst latch, not LAPIC MMIO).
+def hoRegs : Heap := upd (upd r0 eight two) nine three
+def handoff : Ops -> Ops -> Nat -> Cfg := fun (owner next : Ops) (stale : Nat) =>
+  mkCfg (th2 (mkTh owner hoRegs bnil) (mkTh (ocons (cmpxchg four eight seven three) next) hoRegs bnil))
+    (fun (a : Nat) => pick Nat (beq a two) one (pick Nat (beq a Y) stale zero))
+def unlock : TOp := basic (st eight seven)
+def clearKick : TOp := basic (st two seven)
+def consume : Nat -> TOp := fun (rd : Nat) => xchg rd nine seven
+
+def ebpC : Cfg := handoff (ops2 stX unlock) (ops2 clearKick (ldX five)) zero
+def EBP : Cfg -> Prop := fun (d : Cfg) => EqF (rg one four) zero d -> EqF (rg one five) one d
+def ebpB : Cfg -> Bit := fun (d : Cfg) => implB (eqFB (rg one four) zero d) (eqFB (rg one five) one d)
+theorem chk_ebp : Holds (chkAll ebpB (measure ebpC) ebpC) by decide
+# Waker first: the release publishes the queue insertion to pick_next_on.
+theorem enqueue_before_pick : forall (d : Cfg), Reach ebpC d -> Final d -> EBP d :=
+  forall_final_of_check EBP ebpB
+    (sound_imp (EqF (rg one four) zero) (EqF (rg one five) one) (eqFB (rg one four) zero) (eqFB (rg one five) one) (complete_f (rg one four) zero) (sound_f (rg one five) one))
+    ebpC (measure ebpC) chk_ebp
+
+def kcC : Cfg := handoff (ops2 clearKick unlock) (ops2 (ldY five) stY) one
+def KC2 : Cfg -> Prop := fun (d : Cfg) => And (EqF (rg one five) zero d) (EqF (mm Y) one d)
+def kc2B : Cfg -> Bit := fun (d : Cfg) => andB (eqFB (rg one five) zero d) (eqFB (mm Y) one d)
+def KC : Cfg -> Prop := fun (d : Cfg) => EqF (rg one four) zero d -> KC2 d
+def kcB : Cfg -> Bit := fun (d : Cfg) => implB (eqFB (rg one four) zero d) (kc2B d)
+theorem chk_kc : Holds (chkAll kcB (measure kcC) kcC) by decide
+theorem kicked_cleared : forall (d : Cfg), Reach kcC d -> Final d -> KC d :=
+  forall_final_of_check KC kcB
+    (sound_imp (EqF (rg one four) zero) KC2 (eqFB (rg one four) zero) kc2B (complete_f (rg one four) zero)
+      (sound_and (EqF (rg one five) zero) (EqF (mm Y) one) (eqFB (rg one five) zero) (eqFB (mm Y) one) (sound_f (rg one five) zero) (sound_f (mm Y) one)))
+    kcC (measure kcC) chk_kc
+
+def idleFirst : Bit -> Bit -> Cfg := fun (send early : Bit) =>
+  handoff (oappend (ops2 (ldX five) unlock) (oappend (pick Ops early (ops1 (consume ten)) onil) (ops1 (consume six))))
+    (ocons stX (pick Ops send (ops1 (xchg six nine three)) onil)) one
+
+def Missed : Cfg -> Prop := fun (d : Cfg) =>
+  And (EqF (rg one four) zero d) (And (EqF (rg zero five) zero d) (And (EqF (mm X) one d) (And (EqF (rg zero six) zero d) (EqF (mm three) zero d))))
+def missedB : Cfg -> Bit := fun (d : Cfg) =>
+  andB (eqFB (rg one four) zero d) (andB (eqFB (rg zero five) zero d) (andB (eqFB (mm X) one d) (andB (eqFB (rg zero six) zero d) (eqFB (mm three) zero d))))
+theorem sound_missed : Sound Missed missedB :=
+  sound_and (EqF (rg one four) zero) (fun (d : Cfg) => And (EqF (rg zero five) zero d) (And (EqF (mm X) one d) (And (EqF (rg zero six) zero d) (EqF (mm three) zero d))))
+    (eqFB (rg one four) zero) (fun (d : Cfg) => andB (eqFB (rg zero five) zero d) (andB (eqFB (mm X) one d) (andB (eqFB (rg zero six) zero d) (eqFB (mm three) zero d))))
+    (sound_f (rg one four) zero)
+    (sound_and (EqF (rg zero five) zero) (fun (d : Cfg) => And (EqF (mm X) one d) (And (EqF (rg zero six) zero d) (EqF (mm three) zero d)))
+      (eqFB (rg zero five) zero) (fun (d : Cfg) => andB (eqFB (mm X) one d) (andB (eqFB (rg zero six) zero d) (eqFB (mm three) zero d)))
+      (sound_f (rg zero five) zero)
+      (sound_and (EqF (mm X) one) (fun (d : Cfg) => And (EqF (rg zero six) zero d) (EqF (mm three) zero d))
+        (eqFB (mm X) one) (fun (d : Cfg) => andB (eqFB (rg zero six) zero d) (eqFB (mm three) zero d))
+        (sound_f (mm X) one)
+        (sound_and (EqF (rg zero six) zero) (EqF (mm three) zero) (eqFB (rg zero six) zero) (eqFB (mm three) zero) (sound_f (rg zero six) zero) (sound_f (mm three) zero))))
+
+def PB3 : Cfg -> Prop := fun (d : Cfg) => And (EqF (rg zero five) zero d) (And (EqF (mm X) one d) (Or (EqF (rg zero six) one d) (EqF (mm three) one d)))
+def pb3B : Cfg -> Bit := fun (d : Cfg) => andB (eqFB (rg zero five) zero d) (andB (eqFB (mm X) one d) (orB (eqFB (rg zero six) one d) (eqFB (mm three) one d)))
+def PBE : Cfg -> Prop := fun (d : Cfg) => EqF (rg one four) zero d -> PB3 d
+def pbeB : Cfg -> Bit := fun (d : Cfg) => implB (eqFB (rg one four) zero d) (pb3B d)
+theorem sound_pbe : Sound PBE pbeB :=
+  sound_imp (EqF (rg one four) zero) PB3 (eqFB (rg one four) zero) pb3B (complete_f (rg one four) zero)
+    (sound_and (EqF (rg zero five) zero) (fun (d : Cfg) => And (EqF (mm X) one d) (Or (EqF (rg zero six) one d) (EqF (mm three) one d)))
+      (eqFB (rg zero five) zero) (fun (d : Cfg) => andB (eqFB (mm X) one d) (orB (eqFB (rg zero six) one d) (eqFB (mm three) one d)))
+      (sound_f (rg zero five) zero)
+      (sound_and (EqF (mm X) one) (fun (d : Cfg) => Or (EqF (rg zero six) one d) (EqF (mm three) one d))
+        (eqFB (mm X) one) (fun (d : Cfg) => orB (eqFB (rg zero six) one d) (eqFB (mm three) one d))
+        (sound_f (mm X) one)
+        (sound_or (EqF (rg zero six) one) (EqF (mm three) one) (eqFB (rg zero six) one) (eqFB (mm three) one) (sound_f (rg zero six) one) (sound_f (mm three) one))))
+theorem chk_pbe : Holds (chkAll pbeB (measure (idleFirst yes no)) (idleFirst yes no)) by decide
+theorem pick_before_enqueue : forall (d : Cfg), Reach (idleFirst yes no) d -> Final d -> PBE d :=
+  forall_final_of_check PBE pbeB sound_pbe (idleFirst yes no) (measure (idleFirst yes no)) chk_pbe
+
+# Mutants from the Shuttle test: missing hook and handler eating the kick.
+theorem chk_nk : Holds (chkEx missedB (measure (idleFirst no no)) (idleFirst no no)) by decide
+theorem no_kicker_misses : Ex Cfg (fun (d : Cfg) => And (Reach (idleFirst no no) d) (And (Final d) (Missed d))) :=
+  exists_final_of_check Missed missedB sound_missed (measure (idleFirst no no)) (idleFirst no no) chk_nk
+def IEM : Cfg -> Prop := fun (d : Cfg) => And (Missed d) (EqF (rg zero ten) one d)
+def iemB : Cfg -> Bit := fun (d : Cfg) => andB (missedB d) (eqFB (rg zero ten) one d)
+theorem chk_iem : Holds (chkEx iemB (measure (idleFirst yes yes)) (idleFirst yes yes)) by decide
+theorem if_enabled_misses : Ex Cfg (fun (d : Cfg) => And (Reach (idleFirst yes yes) d) (And (Final d) (IEM d))) :=
+  exists_final_of_check IEM iemB (sound_and Missed (EqF (rg zero ten) one) missedB (eqFB (rg zero ten) one) sound_missed (sound_f (rg zero ten) one))
+    (measure (idleFirst yes yes)) (idleFirst yes yes) chk_iem
+
+# ---------------------------------------------------------------------------
+# Nat division facts (Lean's Nat.mod_add_div, mod_lt, div_mul_le_self,
+# le_div_iff_mul_le), proved by induction on the dividend.
+def DMP : Nat -> Nat -> Prop := fun (p x : Nat) => And (Eq Nat (add (natMod x p) (mul (natDiv x p) p)) x) (Lt (natMod x p) p)
+def DMG : Nat -> Nat -> Bit -> Prop := fun (p x : Nat) (w : Bit) =>
+  And (Eq Nat (add (pick Nat w zero (succ (natMod x p))) (mul (pick Nat w (succ (natDiv x p)) (natDiv x p)) p)) (succ x))
+    (Lt (pick Nat w zero (succ (natMod x p))) p)
+theorem dm_base (p : Nat) (hp : Lt zero p) : DMP p zero :=
+  @and_intro (Eq Nat (add zero (mul zero p)) zero) (Lt zero p) (@eq_congr Nat Nat (mul zero p) zero (add zero) (zero_mul p)) hp
+theorem dm_yes (p x : Nat) (hp : Lt zero p) (ih : DMP p x) (e : Same (beq (succ (natMod x p)) p) yes) : DMG p x yes :=
+  @and_intro (Eq Nat (add zero (mul (succ (natDiv x p)) p)) (succ x)) (Lt zero p)
+    (@eq_trans Nat (add zero (mul (succ (natDiv x p)) p)) (mul (succ (natDiv x p)) p) (succ x) (zero_add (mul (succ (natDiv x p)) p))
+      (@eq_trans Nat (mul (succ (natDiv x p)) p) (add (mul (natDiv x p) p) p) (succ x) (succ_mul (natDiv x p) p)
+        (@eq_trans Nat (add (mul (natDiv x p) p) p) (add p (mul (natDiv x p) p)) (succ x) (add_comm (mul (natDiv x p) p) p)
+          (@eq_trans Nat (add p (mul (natDiv x p) p)) (add (succ (natMod x p)) (mul (natDiv x p) p)) (succ x)
+            (@eq_congr Nat Nat p (succ (natMod x p)) (fun (y : Nat) => add y (mul (natDiv x p) p)) (@eq_symm Nat (succ (natMod x p)) p (beq_sound (succ (natMod x p)) p e)))
+            (@eq_trans Nat (add (succ (natMod x p)) (mul (natDiv x p) p)) (succ (add (natMod x p) (mul (natDiv x p) p))) (succ x)
+              (succ_add (mul (natDiv x p) p) (natMod x p))
+              (@eq_congr Nat Nat (add (natMod x p) (mul (natDiv x p) p)) x succ (@and_left (Eq Nat (add (natMod x p) (mul (natDiv x p) p)) x) (Lt (natMod x p) p) ih)))))))
+    hp
+theorem dm_no (p x : Nat) (ih : DMP p x) (e : Same (beq (succ (natMod x p)) p) no) : DMG p x no :=
+  @and_intro (Eq Nat (add (succ (natMod x p)) (mul (natDiv x p) p)) (succ x)) (Lt (succ (natMod x p)) p)
+    (@eq_trans Nat (add (succ (natMod x p)) (mul (natDiv x p) p)) (succ (add (natMod x p) (mul (natDiv x p) p))) (succ x)
+      (succ_add (mul (natDiv x p) p) (natMod x p))
+      (@eq_congr Nat Nat (add (natMod x p) (mul (natDiv x p) p)) x succ (@and_left (Eq Nat (add (natMod x p) (mul (natDiv x p) p)) x) (Lt (natMod x p) p) ih)))
+    (lt_or_le (succ (natMod x p)) p (Lt (succ (natMod x p)) p) (fun (h : Lt (succ (natMod x p)) p) => h)
+      (fun (h : Le p (succ (natMod x p))) =>
+        bit_no_not (beq (succ (natMod x p)) p) e
+          (beq_complete (succ (natMod x p)) p (le_antisymm (succ (natMod x p)) p (@and_right (Eq Nat (add (natMod x p) (mul (natDiv x p) p)) x) (Lt (natMod x p) p) ih) h))
+          (Lt (succ (natMod x p)) p)))
+theorem dm_step (p : Nat) (hp : Lt zero p) (x : Nat) (ih : DMP p x) : DMP p (succ x) :=
+  bit_cases (beq (succ (natMod x p)) p) (DMG p x (beq (succ (natMod x p)) p))
+    (fun (e : Same (beq (succ (natMod x p)) p) yes) => @eq_subst Bit yes (beq (succ (natMod x p)) p) (DMG p x) (@eq_symm Bit (beq (succ (natMod x p)) p) yes e) (dm_yes p x hp ih e))
+    (fun (e : Same (beq (succ (natMod x p)) p) no) => @eq_subst Bit no (beq (succ (natMod x p)) p) (DMG p x) (@eq_symm Bit (beq (succ (natMod x p)) p) no e) (dm_no p x ih e))
+theorem dm (p : Nat) (hp : Lt zero p) : forall (x : Nat), DMP p x := natInd (DMP p) (dm_base p hp) (dm_step p hp)
+
+theorem div_mul_le (x : Nat) : forall (p : Nat), Le (mul (natDiv x p) p) x :=
+  fun (p : Nat) => nat_cases p (fun (y : Nat) => Le (mul (natDiv x y) y) x) (le_zero x)
+    (fun (j : Nat) => rw_le (mul (natDiv x (succ j)) (succ j)) (add (natMod x (succ j)) (mul (natDiv x (succ j)) (succ j)))
+      (mul (natDiv x (succ j)) (succ j)) x (eq_refl (mul (natDiv x (succ j)) (succ j)))
+      (@and_left (Eq Nat (add (natMod x (succ j)) (mul (natDiv x (succ j)) (succ j))) x) (Lt (natMod x (succ j)) (succ j)) (dm (succ j) decide x))
+      (le_add_l (natMod x (succ j)) (mul (natDiv x (succ j)) (succ j))))
+
+theorem le_div (p n x : Nat) (hp : Lt zero p) (h : Le (mul n p) x) : Le n (natDiv x p) :=
+  lt_or_le (natDiv x p) n (Le n (natDiv x p))
+    (fun (lt : Lt (natDiv x p) n) =>
+      not_lt_le x (mul (succ (natDiv x p)) p)
+        (rw_le (add (succ (natMod x p)) (mul (natDiv x p) p)) (add p (mul (natDiv x p) p)) (succ x) (mul (succ (natDiv x p)) p)
+          (@eq_trans Nat (add (succ (natMod x p)) (mul (natDiv x p) p)) (succ (add (natMod x p) (mul (natDiv x p) p))) (succ x)
+            (succ_add (mul (natDiv x p) p) (natMod x p))
+            (@eq_congr Nat Nat (add (natMod x p) (mul (natDiv x p) p)) x succ (@and_left (Eq Nat (add (natMod x p) (mul (natDiv x p) p)) x) (Lt (natMod x p) p) (dm p hp x))))
+          (@eq_trans Nat (add p (mul (natDiv x p) p)) (add (mul (natDiv x p) p) p) (mul (succ (natDiv x p)) p)
+            (add_comm p (mul (natDiv x p) p)) (@eq_symm Nat (mul (succ (natDiv x p)) p) (add (mul (natDiv x p) p) p) (succ_mul (natDiv x p) p)))
+          (add_le_add_r (succ (natMod x p)) p (@and_right (Eq Nat (add (natMod x p) (mul (natDiv x p) p)) x) (Lt (natMod x p) p) (dm p hp x)) (mul (natDiv x p) p)))
+        (le_trans (mul (succ (natDiv x p)) p) (mul n p) x (mul_le_mul_r p (succ (natDiv x p)) n lt) h)
+        (Le n (natDiv x p)))
+    (fun (le : Le n (natDiv x p)) => le)
+
+# min a b + (b - a) = b.
+theorem min_sub (a b : Nat) : Eq Nat (add (nmin a b) (natSub b a)) b :=
+  bit_cases (leb a b) (Eq Nat (add (nmin a b) (natSub b a)) b)
+    (fun (e : Same (leb a b) yes) => @eq_subst Bit yes (leb a b) (fun (w : Bit) => Eq Nat (add (pick Nat w a b) (natSub b a)) b) (@eq_symm Bit (leb a b) yes e)
+      (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b e)))
+    (fun (e : Same (leb a b) no) => @eq_subst Bit no (leb a b) (fun (w : Bit) => Eq Nat (add (pick Nat w a b) (natSub b a)) b) (@eq_symm Bit (leb a b) no e)
+      (@eq_congr Nat Nat (natSub b a) zero (add b) (sub_eq_zero a b (le_of_not_le a b (fun (g : Le a b) => bit_no_not (leb a b) e g Falsity)))))
+
+# ---------------------------------------------------------------------------
+# Register-renamed CAS retirement, result in r4.
+def casOp : TOp := cmpxchg four one two three
+def CasAt : Cfg -> Cfg -> Nat -> Nat -> Nat -> Nat -> Nat -> Ops -> Heap -> Buf -> Heap -> Prop :=
+  fun (c d : Cfg) (addr expected desired old i : Nat) (p : Ops) (r : Heap) (b : Buf) (t : Heap) =>
+    forall (R : Prop), (Eq Th (nth (ths c) i) (mkTh (ocons casOp p) r b) -> Eq Nat (r one) addr -> Eq Nat (r two) expected ->
+      Eq Nat (r three) desired -> Eq Res (exec1 casOp r b (mem c)) (rsome t bnil (mem d)) -> Eq Nat (t four) old ->
+      Eq Ths (ths d) (tset (ths c) i (mkTh p t bnil)) -> R) -> R
+def Cas : Cfg -> Cfg -> Nat -> Nat -> Nat -> Nat -> Prop := fun (c d : Cfg) (addr expected desired old : Nat) =>
+  Ex Nat (fun (i : Nat) => And (Lt i (tlength (ths c))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+    CasAt c d addr expected desired old i p r b t))))))
+
+def resR : Res -> Heap := resRec (fun (x : Res) => Heap) (fun (k : Nat) => zero) (fun (r : Heap) (b : Buf) (m : Heap) => r)
+def resM : Res -> Heap := resRec (fun (x : Res) => Heap) (fun (k : Nat) => zero) (fun (r : Heap) (b : Buf) (m : Heap) => m)
+def resNone : Res -> Prop := resRec (fun (x : Res) => Prop) Truth (fun (r : Heap) (b : Buf) (m : Heap) => Falsity)
+def CasRes : Heap -> Heap -> Heap -> Heap -> Prop := fun (r m t dm : Heap) =>
+  And (Eq Heap t (upd r four (m (r one)))) (Eq Heap dm (pick Heap (beq (m (r one)) (r two)) (upd m (r one) (r three)) m))
+theorem cas_res (r m t dm : Heap) : forall (b : Buf), Eq Res (exec1 casOp r b m) (rsome t bnil dm) -> CasRes r m t dm :=
+  bufInd (fun (b : Buf) => Eq Res (exec1 casOp r b m) (rsome t bnil dm) -> CasRes r m t dm)
+    (fun (e : Eq Res (rsome (upd r four (m (r one))) bnil (pick Heap (beq (m (r one)) (r two)) (upd m (r one) (r three)) m)) (rsome t bnil dm)) =>
+      @and_intro (Eq Heap t (upd r four (m (r one)))) (Eq Heap dm (pick Heap (beq (m (r one)) (r two)) (upd m (r one) (r three)) m))
+        (@eq_symm Heap (upd r four (m (r one))) t (@eq_congr Res Heap (rsome (upd r four (m (r one))) bnil (pick Heap (beq (m (r one)) (r two)) (upd m (r one) (r three)) m)) (rsome t bnil dm) resR e))
+        (@eq_symm Heap (pick Heap (beq (m (r one)) (r two)) (upd m (r one) (r three)) m) dm (@eq_congr Res Heap (rsome (upd r four (m (r one))) bnil (pick Heap (beq (m (r one)) (r two)) (upd m (r one) (r three)) m)) (rsome t bnil dm) resM e)))
+    (fun (a v : Nat) (tl : Buf) (ih : Eq Res (exec1 casOp r tl m) (rsome t bnil dm) -> CasRes r m t dm) (e : Eq Res rnone (rsome t bnil dm)) =>
+      e resNone truth (CasRes r m t dm))
+
+def CasOut : Cfg -> Cfg -> Nat -> Nat -> Nat -> Nat -> Prop := fun (c d : Cfg) (a e v o : Nat) =>
+  And (Step c d) (And (Eq Nat o (mem c a)) (Eq Heap (mem d) (pick Heap (beq o e) (upd (mem c) a v) (mem c))))
+def casH : Cfg -> Nat -> Nat -> Nat -> Nat -> Heap := fun (c : Cfg) (x y a v : Nat) => pick Heap (beq x y) (upd (mem c) a v) (mem c)
+theorem cfg_eta (d : Cfg) : Eq Cfg d (mkCfg (ths d) (mem d)) :=
+  cfgInd (fun (x : Cfg) => Eq Cfg x (mkCfg (ths x) (mem x))) (fun (ts : Ths) (m : Heap) => eq_refl (mkCfg ts m)) d
+theorem cas_body (c d : Cfg) (a e v o i : Nat) (p : Ops) (r : Heap) (b : Buf) (t : Heap) (hi : Lt i (tlength (ths c)))
+    (k1 : Eq Th (nth (ths c) i) (mkTh (ocons casOp p) r b)) (k2 : Eq Nat (r one) a) (k3 : Eq Nat (r two) e)
+    (k4 : Eq Nat (r three) v) (k5 : Eq Res (exec1 casOp r b (mem c)) (rsome t bnil (mem d))) (k6 : Eq Nat (t four) o)
+    (k7 : Eq Ths (ths d) (tset (ths c) i (mkTh p t bnil))) : CasOut c d a e v o :=
+  @and_intro (Step c d) (And (Eq Nat o (mem c a)) (Eq Heap (mem d) (casH c o e a v)))
+    (ex_intro (fun (i2 : Nat) => And (Lt i2 (tlength (ths c))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) =>
+        And (TStep (nth (ths c) i2) (mem c) t2 m2) (Eq Cfg d (mkCfg (tset (ths c) i2 t2) m2)))))) i
+      (@and_intro (Lt i (tlength (ths c))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) =>
+          And (TStep (nth (ths c) i) (mem c) t2 m2) (Eq Cfg d (mkCfg (tset (ths c) i t2) m2))))) hi
+        (ex_intro (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) => And (TStep (nth (ths c) i) (mem c) t2 m2) (Eq Cfg d (mkCfg (tset (ths c) i t2) m2)))) (mkTh p t bnil)
+          (ex_intro (fun (m2 : Heap) => And (TStep (nth (ths c) i) (mem c) (mkTh p t bnil) m2) (Eq Cfg d (mkCfg (tset (ths c) i (mkTh p t bnil)) m2))) (mem d)
+            (@and_intro (TStep (nth (ths c) i) (mem c) (mkTh p t bnil) (mem d)) (Eq Cfg d (mkCfg (tset (ths c) i (mkTh p t bnil)) (mem d)))
+              (@eq_subst Th (mkTh (ocons casOp p) r b) (nth (ths c) i) (fun (z : Th) => TStep z (mem c) (mkTh p t bnil) (mem d))
+                (@eq_symm Th (nth (ths c) i) (mkTh (ocons casOp p) r b) k1) (tstep_exec casOp p r b (mem c) t bnil (mem d) k5))
+              (@eq_trans Cfg d (mkCfg (ths d) (mem d)) (mkCfg (tset (ths c) i (mkTh p t bnil)) (mem d)) (cfg_eta d)
+                (@eq_congr Ths Cfg (ths d) (tset (ths c) i (mkTh p t bnil)) (fun (ts : Ths) => mkCfg ts (mem d)) k7)))))))
+    (@and_intro (Eq Nat o (mem c a)) (Eq Heap (mem d) (casH c o e a v))
+      (@eq_trans Nat o (mem c (r one)) (mem c a)
+        (@eq_trans Nat o (t four) (mem c (r one)) (@eq_symm Nat (t four) o k6)
+          (@eq_congr Heap Nat t (upd r four (mem c (r one))) (fun (f : Heap) => f four) (@and_left (Eq Heap t (upd r four (mem c (r one)))) (Eq Heap (mem d) (casH c (mem c (r one)) (r two) (r one) (r three))) (cas_res r (mem c) t (mem d) b k5))))
+        (@eq_congr Nat Nat (r one) a (mem c) k2))
+      (@eq_trans Heap (mem d) (casH c (mem c (r one)) (r two) (r one) (r three)) (casH c o e a v)
+        (@and_right (Eq Heap t (upd r four (mem c (r one)))) (Eq Heap (mem d) (casH c (mem c (r one)) (r two) (r one) (r three))) (cas_res r (mem c) t (mem d) b k5))
+        (@eq_trans Heap (casH c (mem c (r one)) (r two) (r one) (r three)) (casH c o (r two) (r one) (r three)) (casH c o e a v)
+          (@eq_congr Nat Heap (mem c (r one)) o (fun (x : Nat) => casH c x (r two) (r one) (r three))
+            (@eq_trans Nat (mem c (r one)) (t four) o
+              (@eq_symm Nat (t four) (mem c (r one)) (@eq_congr Heap Nat t (upd r four (mem c (r one))) (fun (f : Heap) => f four) (@and_left (Eq Heap t (upd r four (mem c (r one)))) (Eq Heap (mem d) (casH c (mem c (r one)) (r two) (r one) (r three))) (cas_res r (mem c) t (mem d) b k5))))
+              k6))
+          (@eq_trans Heap (casH c o (r two) (r one) (r three)) (casH c o e (r one) (r three)) (casH c o e a v)
+            (@eq_congr Nat Heap (r two) e (fun (x : Nat) => casH c o x (r one) (r three)) k3)
+            (@eq_trans Heap (casH c o e (r one) (r three)) (casH c o e a (r three)) (casH c o e a v)
+              (@eq_congr Nat Heap (r one) a (fun (x : Nat) => casH c o e x (r three)) k2)
+              (@eq_congr Nat Heap (r three) v (fun (x : Nat) => casH c o e a x) k4))))))
+theorem cas_step (c d : Cfg) (a e v o : Nat) (h : Cas c d a e v o) : CasOut c d a e v o :=
+  h (CasOut c d a e v o) (fun (i : Nat) (w : And (Lt i (tlength (ths c))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) => CasAt c d a e v o i p r b t)))))) =>
+    @and_right (Lt i (tlength (ths c))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) => CasAt c d a e v o i p r b t))))) w (CasOut c d a e v o)
+      (fun (p : Ops) (w2 : Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) => CasAt c d a e v o i p r b t)))) =>
+        w2 (CasOut c d a e v o) (fun (r : Heap) (w3 : Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) => CasAt c d a e v o i p r b t))) =>
+          w3 (CasOut c d a e v o) (fun (b : Buf) (w4 : Ex Heap (fun (t : Heap) => CasAt c d a e v o i p r b t)) =>
+            w4 (CasOut c d a e v o) (fun (t : Heap) (k : CasAt c d a e v o i p r b t) =>
+              k (CasOut c d a e v o) (cas_body c d a e v o i p r b t (@and_left (Lt i (tlength (ths c))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) => CasAt c d a e v o i p r b t))))) w)))))))
+
+# ---------------------------------------------------------------------------
+# The annotated history (Church encoding of Lean's inductive History).
+def mint : Nat -> Nat -> Nat -> Nat := fun (l now period : Nat) => natDiv (natSub now l) period
+def RInit : Nat -> Nat -> (Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) -> Prop := fun (s b : Nat) (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) =>
+  forall (c : Cfg), Eq Nat (mem c zero) b -> Eq Nat (mem c one) s -> R c zero zero zero zero
+def ROther : (Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) -> Prop := fun (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) =>
+  forall (c d : Cfg) (g u z n : Nat), R c g u z n -> Step c d -> Eq Nat (mem d zero) (mem c zero) -> Eq Nat (mem d one) (mem c one) -> R d g u z n
+def RClaim : Nat -> Nat -> (Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) -> Prop := fun (p hi : Nat) (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) =>
+  forall (c d : Cfg) (g u z n l now k o : Nat), R c g u z n -> Le now hi -> Eq Nat k (mint l now p) -> Lt zero k ->
+    Cas c d zero l (add l (mul k p)) o -> R d g (add u (pick Nat (beq o l) k zero)) z (add n (pick Nat (beq o l) k zero))
+def RCredit : Nat -> (Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) -> Prop := fun (cap : Nat) (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) =>
+  forall (c d : Cfg) (g u z n t k o : Nat), R c g u z n -> Le k u -> Cas c d one t (nmin cap (add t k)) o ->
+    R d g (natSub u (pick Nat (beq o t) k zero)) (add z (pick Nat (beq o t) (natSub (add t k) cap) zero)) n
+def RTake : (Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) -> Prop := fun (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) =>
+  forall (c d : Cfg) (g u z n t o : Nat), R c g u z n -> Lt zero t -> Cas c d one t (natSub t one) o -> R d (add g (pick Nat (beq o t) one zero)) u z n
+def History : Nat -> Nat -> Nat -> Nat -> Nat -> Cfg -> Nat -> Nat -> Nat -> Nat -> Prop :=
+  fun (s b cap p hi : Nat) (c : Cfg) (g u z n : Nat) => forall (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop),
+    RInit s b R -> ROther R -> RClaim p hi R -> RCredit cap R -> RTake R -> R c g u z n
+
+# Constructors.
+theorem h_init (s b cap p hi : Nat) (c : Cfg) (e0 : Eq Nat (mem c zero) b) (e1 : Eq Nat (mem c one) s) : History s b cap p hi c zero zero zero zero :=
+  fun (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) (hI : RInit s b R) (hO : ROther R) (hC : RClaim p hi R) (hR : RCredit cap R) (hT : RTake R) => hI c e0 e1
+theorem h_other (s b cap p hi : Nat) (c d : Cfg) (g u z n : Nat) (h : History s b cap p hi c g u z n) (st : Step c d)
+    (e0 : Eq Nat (mem d zero) (mem c zero)) (e1 : Eq Nat (mem d one) (mem c one)) : History s b cap p hi d g u z n :=
+  fun (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) (hI : RInit s b R) (hO : ROther R) (hC : RClaim p hi R) (hR : RCredit cap R) (hT : RTake R) =>
+    hO c d g u z n (h R hI hO hC hR hT) st e0 e1
+theorem h_claim (s b cap p hi : Nat) (c d : Cfg) (g u z n l now k o : Nat) (h : History s b cap p hi c g u z n) (hn : Le now hi)
+    (hk : Eq Nat k (mint l now p)) (hk2 : Lt zero k) (hc : Cas c d zero l (add l (mul k p)) o) :
+    History s b cap p hi d g (add u (pick Nat (beq o l) k zero)) z (add n (pick Nat (beq o l) k zero)) :=
+  fun (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) (hI : RInit s b R) (hO : ROther R) (hC : RClaim p hi R) (hR : RCredit cap R) (hT : RTake R) =>
+    hC c d g u z n l now k o (h R hI hO hC hR hT) hn hk hk2 hc
+theorem h_credit (s b cap p hi : Nat) (c d : Cfg) (g u z n t k o : Nat) (h : History s b cap p hi c g u z n) (hk : Le k u)
+    (hc : Cas c d one t (nmin cap (add t k)) o) :
+    History s b cap p hi d g (natSub u (pick Nat (beq o t) k zero)) (add z (pick Nat (beq o t) (natSub (add t k) cap) zero)) n :=
+  fun (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) (hI : RInit s b R) (hO : ROther R) (hC : RClaim p hi R) (hR : RCredit cap R) (hT : RTake R) =>
+    hR c d g u z n t k o (h R hI hO hC hR hT) hk hc
+theorem h_take (s b cap p hi : Nat) (c d : Cfg) (g u z n t o : Nat) (h : History s b cap p hi c g u z n) (ht : Lt zero t)
+    (hc : Cas c d one t (natSub t one) o) : History s b cap p hi d (add g (pick Nat (beq o t) one zero)) u z n :=
+  fun (R : Cfg -> Nat -> Nat -> Nat -> Nat -> Prop) (hI : RInit s b R) (hO : ROther R) (hC : RClaim p hi R) (hR : RCredit cap R) (hT : RTake R) =>
+    hT c d g u z n t o (h R hI hO hC hR hT) ht hc
+
+theorem snoc (a b c : Cfg) (h : Reach a b) (e : Step b c) : Reach a c :=
+  h (fun (x y : Cfg) => forall (w : Cfg), Step y w -> Reach x w)
+    (fun (x w : Cfg) (st : Step x w) => reach_step x w w st (reach_refl w))
+    (fun (x y z : Cfg) (st : Step x y) (ih : forall (w : Cfg), Step z w -> Reach y w) (w : Cfg) (st2 : Step z w) => reach_step x y w st (ih w st2))
+    c e
+
+def HR : Nat -> Nat -> Cfg -> Prop := fun (s b : Nat) (c : Cfg) =>
+  Ex Cfg (fun (a : Cfg) => And (Eq Nat (mem a zero) b) (And (Eq Nat (mem a one) s) (Reach a c)))
+theorem hr_step (s b : Nat) (c d : Cfg) (st : Step c d) (ih : HR s b c) : HR s b d :=
+  ih (HR s b d) (fun (a : Cfg) (w : And (Eq Nat (mem a zero) b) (And (Eq Nat (mem a one) s) (Reach a c))) =>
+    ex_intro (fun (a2 : Cfg) => And (Eq Nat (mem a2 zero) b) (And (Eq Nat (mem a2 one) s) (Reach a2 d))) a
+      (@and_intro (Eq Nat (mem a zero) b) (And (Eq Nat (mem a one) s) (Reach a d)) (@and_left (Eq Nat (mem a zero) b) (And (Eq Nat (mem a one) s) (Reach a c)) w)
+        (@and_intro (Eq Nat (mem a one) s) (Reach a d)
+          (@and_left (Eq Nat (mem a one) s) (Reach a c) (@and_right (Eq Nat (mem a zero) b) (And (Eq Nat (mem a one) s) (Reach a c)) w))
+          (snoc a c d (@and_right (Eq Nat (mem a one) s) (Reach a c) (@and_right (Eq Nat (mem a zero) b) (And (Eq Nat (mem a one) s) (Reach a c)) w)) st))))
+def HRM : Nat -> Nat -> Cfg -> Nat -> Nat -> Nat -> Nat -> Prop := fun (s b : Nat) (x : Cfg) (g2 u2 z2 n2 : Nat) => HR s b x
+theorem hr_init (s b : Nat) (x : Cfg) (e0 : Eq Nat (mem x zero) b) (e1 : Eq Nat (mem x one) s) : HR s b x :=
+  ex_intro (fun (a2 : Cfg) => And (Eq Nat (mem a2 zero) b) (And (Eq Nat (mem a2 one) s) (Reach a2 x))) x
+    (@and_intro (Eq Nat (mem x zero) b) (And (Eq Nat (mem x one) s) (Reach x x)) e0 (@and_intro (Eq Nat (mem x one) s) (Reach x x) e1 (reach_refl x)))
+theorem cas_st (x y : Cfg) (a e v o : Nat) (hc : Cas x y a e v o) : Step x y :=
+  @and_left (Step x y) (And (Eq Nat o (mem x a)) (Eq Heap (mem y) (casH x o e a v))) (cas_step x y a e v o hc)
+theorem history_reachable (s b cap p hi : Nat) (c : Cfg) (g u z n : Nat) (h : History s b cap p hi c g u z n) : HR s b c :=
+  h (HRM s b) (hr_init s b)
+    (fun (x y : Cfg) (g2 u2 z2 n2 : Nat) (ih : HR s b x) (st : Step x y) (e0 : Eq Nat (mem y zero) (mem x zero)) (e1 : Eq Nat (mem y one) (mem x one)) =>
+      hr_step s b x y st ih)
+    (fun (x y : Cfg) (g2 u2 z2 n2 l now k o : Nat) (ih : HR s b x) (hn : Le now hi) (hk : Eq Nat k (mint l now p)) (hk2 : Lt zero k) (hc : Cas x y zero l (add l (mul k p)) o) =>
+      hr_step s b x y (cas_st x y zero l (add l (mul k p)) o hc) ih)
+    (fun (x y : Cfg) (g2 u2 z2 n2 t k o : Nat) (ih : HR s b x) (hk : Le k u2) (hc : Cas x y one t (nmin cap (add t k)) o) =>
+      hr_step s b x y (cas_st x y one t (nmin cap (add t k)) o hc) ih)
+    (fun (x y : Cfg) (g2 u2 z2 n2 t o : Nat) (ih : HR s b x) (ht : Lt zero t) (hc : Cas x y one t (natSub t one) o) =>
+      hr_step s b x y (cas_st x y one t (natSub t one) o hc) ih)
+
+# ---------------------------------------------------------------------------
+# quota_conservation: the four-part invariant, over the two counter words.
+def QCv : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop :=
+  fun (s b cap p hi m0 m1 g u z n : Nat) =>
+    And (Eq Nat (add (add (add g m1) u) z) (add s n)) (And (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi)))
+theorem qmk (s b cap p hi m0 m1 g u z n : Nat) (h1 : Eq Nat (add (add (add g m1) u) z) (add s n)) (h2 : Le m1 cap)
+    (h3 : Eq Nat m0 (add b (mul n p))) (h4 : Le m0 hi) : QCv s b cap p hi m0 m1 g u z n :=
+  @and_intro (Eq Nat (add (add (add g m1) u) z) (add s n)) (And (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))) h1
+    (@and_intro (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi)) h2 (@and_intro (Eq Nat m0 (add b (mul n p))) (Le m0 hi) h3 h4))
+theorem q1 (s b cap p hi m0 m1 g u z n : Nat) (h : QCv s b cap p hi m0 m1 g u z n) : Eq Nat (add (add (add g m1) u) z) (add s n) :=
+  @and_left (Eq Nat (add (add (add g m1) u) z) (add s n)) (And (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))) h
+theorem q2 (s b cap p hi m0 m1 g u z n : Nat) (h : QCv s b cap p hi m0 m1 g u z n) : Le m1 cap :=
+  @and_left (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))
+    (@and_right (Eq Nat (add (add (add g m1) u) z) (add s n)) (And (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))) h)
+theorem q3 (s b cap p hi m0 m1 g u z n : Nat) (h : QCv s b cap p hi m0 m1 g u z n) : Eq Nat m0 (add b (mul n p)) :=
+  @and_left (Eq Nat m0 (add b (mul n p))) (Le m0 hi) (@and_right (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))
+    (@and_right (Eq Nat (add (add (add g m1) u) z) (add s n)) (And (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))) h))
+theorem q4 (s b cap p hi m0 m1 g u z n : Nat) (h : QCv s b cap p hi m0 m1 g u z n) : Le m0 hi :=
+  @and_right (Eq Nat m0 (add b (mul n p))) (Le m0 hi) (@and_right (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))
+    (@and_right (Eq Nat (add (add (add g m1) u) z) (add s n)) (And (Le m1 cap) (And (Eq Nat m0 (add b (mul n p))) (Le m0 hi))) h))
+theorem qtr (s b cap p hi m0 m1 n0 n1 g u z n : Nat) (e0 : Eq Nat n0 m0) (e1 : Eq Nat n1 m1) (h : QCv s b cap p hi m0 m1 g u z n) :
+    QCv s b cap p hi n0 n1 g u z n :=
+  @eq_subst Nat m1 n1 (fun (y : Nat) => QCv s b cap p hi n0 y g u z n) (@eq_symm Nat n1 m1 e1)
+    (@eq_subst Nat m0 n0 (fun (x : Nat) => QCv s b cap p hi x m1 g u z n) (@eq_symm Nat n0 m0 e0) h)
+
+theorem claim_yes (s b cap p hi m0 m1 g u z n l now k : Nat) (ih : QCv s b cap p hi m0 m1 g u z n) (hn : Le now hi)
+    (hk : Eq Nat k (mint l now p)) (ol : Eq Nat l m0) : QCv s b cap p hi (add l (mul k p)) m1 g (add u k) z (add n k) :=
+  qmk s b cap p hi (add l (mul k p)) m1 g (add u k) z (add n k)
+    (@eq_trans Nat (add (add (add g m1) (add u k)) z) (add (add (add (add g m1) u) z) k) (add s (add n k))
+      (ac_eq (lcons g (lcons m1 (lcons u (lcons z (lcons k lnil))))) (apl (apl (apl (aat zero) (aat one)) (apl (aat two) (aat four))) (aat three))
+        (apl (apl (apl (apl (aat zero) (aat one)) (aat two)) (aat three)) (aat four)) decide)
+      (@eq_trans Nat (add (add (add (add g m1) u) z) k) (add (add s n) k) (add s (add n k))
+        (@eq_congr Nat Nat (add (add (add g m1) u) z) (add s n) (fun (x : Nat) => add x k) (q1 s b cap p hi m0 m1 g u z n ih))
+        (add_assoc s n k)))
+    (q2 s b cap p hi m0 m1 g u z n ih)
+    (@eq_trans Nat (add l (mul k p)) (add m0 (mul k p)) (add b (mul (add n k) p))
+      (@eq_congr Nat Nat l m0 (fun (x : Nat) => add x (mul k p)) ol)
+      (@eq_trans Nat (add m0 (mul k p)) (add (add b (mul n p)) (mul k p)) (add b (mul (add n k) p))
+        (@eq_congr Nat Nat m0 (add b (mul n p)) (fun (x : Nat) => add x (mul k p)) (q3 s b cap p hi m0 m1 g u z n ih))
+        (@eq_trans Nat (add (add b (mul n p)) (mul k p)) (add b (add (mul n p) (mul k p))) (add b (mul (add n k) p))
+          (add_assoc b (mul n p) (mul k p))
+          (@eq_congr Nat Nat (add (mul n p) (mul k p)) (mul (add n k) p) (add b) (@eq_symm Nat (mul (add n k) p) (add (mul n p) (mul k p)) (add_mul_r p k n))))))
+    (le_trans (add l (mul k p)) (add l (natSub now l)) hi
+      (add_le_add_l (mul k p) (natSub now l) l
+        (rw_le (mul (mint l now p) p) (natSub now l) (mul k p) (natSub now l)
+          (@eq_congr Nat Nat (mint l now p) k (fun (x : Nat) => mul x p) (@eq_symm Nat k (mint l now p) hk)) (eq_refl (natSub now l))
+          (div_mul_le (natSub now l) p)))
+      (lt_or_le now l (Le (add l (natSub now l)) hi)
+        (fun (x : Lt now l) => rw_le m0 hi (add l (natSub now l)) hi
+          (@eq_trans Nat m0 l (add l (natSub now l)) (@eq_symm Nat l m0 ol)
+            (@eq_congr Nat Nat zero (natSub now l) (add l) (@eq_symm Nat (natSub now l) zero (sub_eq_zero l now (lt_le now l x)))))
+          (eq_refl hi) (q4 s b cap p hi m0 m1 g u z n ih))
+        (fun (x : Le l now) => rw_le now hi (add l (natSub now l)) hi
+          (@eq_symm Nat (add l (natSub now l)) now (@eq_trans Nat (add l (natSub now l)) (add (natSub now l) l) now (add_comm l (natSub now l)) (sub_add_le l now x)))
+          (eq_refl hi) hn)))
+
+theorem credit_yes (s b cap p hi m0 m1 g u z n t k : Nat) (ih : QCv s b cap p hi m0 m1 g u z n) (hk : Le k u) (ot : Eq Nat t m1) :
+    QCv s b cap p hi m0 (nmin cap (add t k)) g (natSub u k) (add z (natSub (add t k) cap)) n :=
+  qmk s b cap p hi m0 (nmin cap (add t k)) g (natSub u k) (add z (natSub (add t k) cap)) n
+    (@eq_trans Nat (add (add (add g (nmin cap (add t k))) (natSub u k)) (add z (natSub (add t k) cap)))
+      (add (add (add g (add (nmin cap (add t k)) (natSub (add t k) cap))) (natSub u k)) z) (add s n)
+      (ac_eq (lcons g (lcons (nmin cap (add t k)) (lcons (natSub u k) (lcons z (lcons (natSub (add t k) cap) lnil)))))
+        (apl (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat three) (aat four)))
+        (apl (apl (apl (aat zero) (apl (aat one) (aat four))) (aat two)) (aat three)) decide)
+      (@eq_trans Nat (add (add (add g (add (nmin cap (add t k)) (natSub (add t k) cap))) (natSub u k)) z)
+        (add (add (add g (add t k)) (natSub u k)) z) (add s n)
+        (@eq_congr Nat Nat (add (nmin cap (add t k)) (natSub (add t k) cap)) (add t k) (fun (x : Nat) => add (add (add g x) (natSub u k)) z) (min_sub cap (add t k)))
+        (@eq_trans Nat (add (add (add g (add t k)) (natSub u k)) z) (add (add (add g t) (add (natSub u k) k)) z) (add s n)
+          (ac_eq (lcons g (lcons t (lcons k (lcons (natSub u k) (lcons z lnil)))))
+            (apl (apl (apl (aat zero) (apl (aat one) (aat two))) (aat three)) (aat four))
+            (apl (apl (apl (aat zero) (aat one)) (apl (aat three) (aat two))) (aat four)) decide)
+          (@eq_trans Nat (add (add (add g t) (add (natSub u k) k)) z) (add (add (add g t) u) z) (add s n)
+            (@eq_congr Nat Nat (add (natSub u k) k) u (fun (x : Nat) => add (add (add g t) x) z) (sub_add_le k u hk))
+            (@eq_trans Nat (add (add (add g t) u) z) (add (add (add g m1) u) z) (add s n)
+              (@eq_congr Nat Nat t m1 (fun (x : Nat) => add (add (add g x) u) z) ot)
+              (q1 s b cap p hi m0 m1 g u z n ih))))))
+    (nmin_le_l cap (add t k)) (q3 s b cap p hi m0 m1 g u z n ih) (q4 s b cap p hi m0 m1 g u z n ih)
+
+theorem take_yes (s b cap p hi m0 m1 g u z n t : Nat) (ih : QCv s b cap p hi m0 m1 g u z n) (ht : Lt zero t) (ot : Eq Nat t m1) :
+    QCv s b cap p hi m0 (natSub t one) (add g one) u z n :=
+  qmk s b cap p hi m0 (natSub t one) (add g one) u z n
+    (@eq_trans Nat (add (add (add (add g one) (natSub t one)) u) z) (add (add (add g (add (natSub t one) one)) u) z) (add s n)
+      (ac_eq (lcons g (lcons one (lcons (natSub t one) (lcons u (lcons z lnil)))))
+        (apl (apl (apl (apl (aat zero) (aat one)) (aat two)) (aat three)) (aat four))
+        (apl (apl (apl (aat zero) (apl (aat two) (aat one))) (aat three)) (aat four)) decide)
+      (@eq_trans Nat (add (add (add g (add (natSub t one) one)) u) z) (add (add (add g t) u) z) (add s n)
+        (@eq_congr Nat Nat (add (natSub t one) one) t (fun (x : Nat) => add (add (add g x) u) z) (sub_add_le one t ht))
+        (@eq_trans Nat (add (add (add g t) u) z) (add (add (add g m1) u) z) (add s n)
+          (@eq_congr Nat Nat t m1 (fun (x : Nat) => add (add (add g x) u) z) ot)
+          (q1 s b cap p hi m0 m1 g u z n ih))))
+    (le_trans (natSub t one) t cap (sub_le one t) (rw_le m1 cap t cap (@eq_symm Nat t m1 ot) (eq_refl cap) (q2 s b cap p hi m0 m1 g u z n ih)))
+    (q3 s b cap p hi m0 m1 g u z n ih) (q4 s b cap p hi m0 m1 g u z n ih)
+
+# Lifting the arithmetic cores through the CAS outcome.
+def CMc : Nat -> Nat -> Nat -> Nat -> Nat -> Cfg -> Nat -> Nat -> Nat -> Nat -> Nat -> Bit -> Prop :=
+  fun (s b cap p hi : Nat) (d : Cfg) (g u z n k : Nat) (w : Bit) =>
+    QCv s b cap p hi (mem d zero) (mem d one) g (add u (pick Nat w k zero)) z (add n (pick Nat w k zero))
+def CMr : Nat -> Nat -> Nat -> Nat -> Nat -> Cfg -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Bit -> Prop :=
+  fun (s b cap p hi : Nat) (d : Cfg) (g u z n t k : Nat) (w : Bit) =>
+    QCv s b cap p hi (mem d zero) (mem d one) g (natSub u (pick Nat w k zero)) (add z (pick Nat w (natSub (add t k) cap) zero)) n
+def CMt : Nat -> Nat -> Nat -> Nat -> Nat -> Cfg -> Nat -> Nat -> Nat -> Nat -> Bit -> Prop :=
+  fun (s b cap p hi : Nat) (d : Cfg) (g u z n : Nat) (w : Bit) =>
+    QCv s b cap p hi (mem d zero) (mem d one) (add g (pick Nat w one zero)) u z n
+def HP : Cfg -> Heap -> Heap -> Bit -> Prop := fun (d : Cfg) (A B : Heap) (w : Bit) => Eq Heap (mem d) (pick Heap w A B)
+theorem hp_yes (d : Cfg) (A B : Heap) (w : Bit) (h : HP d A B w) (e : Same w yes) : Eq Heap (mem d) A := @eq_subst Bit w yes (HP d A B) e h
+theorem hp_no (d : Cfg) (A B : Heap) (w : Bit) (h : HP d A B w) (e : Same w no) : Eq Heap (mem d) B := @eq_subst Bit w no (HP d A B) e h
+theorem at_eq (m m2 : Heap) (i : Nat) (h : Eq Heap m m2) : Eq Nat (m i) (m2 i) := @eq_congr Heap Nat m m2 (fun (f : Heap) => f i) h
+
+theorem claim_case (s b cap p hi : Nat) (c d : Cfg) (g u z n l now k o : Nat) (ih : QCv s b cap p hi (mem c zero) (mem c one) g u z n)
+    (hn : Le now hi) (hk : Eq Nat k (mint l now p)) (ho : Eq Nat o (mem c zero)) (hd : Eq Heap (mem d) (casH c o l zero (add l (mul k p)))) :
+    CMc s b cap p hi d g u z n k (beq o l) :=
+  bit_cases (beq o l) (CMc s b cap p hi d g u z n k (beq o l))
+    (fun (e : Same (beq o l) yes) => @eq_subst Bit yes (beq o l) (CMc s b cap p hi d g u z n k) (@eq_symm Bit (beq o l) yes e)
+      (qtr s b cap p hi (add l (mul k p)) (mem c one) (mem d zero) (mem d one) g (add u k) z (add n k)
+        (at_eq (mem d) (upd (mem c) zero (add l (mul k p))) zero (hp_yes d (upd (mem c) zero (add l (mul k p))) (mem c) (beq o l) hd e))
+        (at_eq (mem d) (upd (mem c) zero (add l (mul k p))) one (hp_yes d (upd (mem c) zero (add l (mul k p))) (mem c) (beq o l) hd e))
+        (claim_yes s b cap p hi (mem c zero) (mem c one) g u z n l now k ih hn hk
+          (@eq_trans Nat l o (mem c zero) (@eq_symm Nat o l (beq_sound o l e)) ho))))
+    (fun (e : Same (beq o l) no) => @eq_subst Bit no (beq o l) (CMc s b cap p hi d g u z n k) (@eq_symm Bit (beq o l) no e)
+      (qtr s b cap p hi (mem c zero) (mem c one) (mem d zero) (mem d one) g u z n
+        (at_eq (mem d) (mem c) zero (hp_no d (upd (mem c) zero (add l (mul k p))) (mem c) (beq o l) hd e))
+        (at_eq (mem d) (mem c) one (hp_no d (upd (mem c) zero (add l (mul k p))) (mem c) (beq o l) hd e)) ih))
+theorem credit_case (s b cap p hi : Nat) (c d : Cfg) (g u z n t k o : Nat) (ih : QCv s b cap p hi (mem c zero) (mem c one) g u z n)
+    (hk : Le k u) (ho : Eq Nat o (mem c one)) (hd : Eq Heap (mem d) (casH c o t one (nmin cap (add t k)))) :
+    CMr s b cap p hi d g u z n t k (beq o t) :=
+  bit_cases (beq o t) (CMr s b cap p hi d g u z n t k (beq o t))
+    (fun (e : Same (beq o t) yes) => @eq_subst Bit yes (beq o t) (CMr s b cap p hi d g u z n t k) (@eq_symm Bit (beq o t) yes e)
+      (qtr s b cap p hi (mem c zero) (nmin cap (add t k)) (mem d zero) (mem d one) g (natSub u k) (add z (natSub (add t k) cap)) n
+        (at_eq (mem d) (upd (mem c) one (nmin cap (add t k))) zero (hp_yes d (upd (mem c) one (nmin cap (add t k))) (mem c) (beq o t) hd e))
+        (at_eq (mem d) (upd (mem c) one (nmin cap (add t k))) one (hp_yes d (upd (mem c) one (nmin cap (add t k))) (mem c) (beq o t) hd e))
+        (credit_yes s b cap p hi (mem c zero) (mem c one) g u z n t k ih hk
+          (@eq_trans Nat t o (mem c one) (@eq_symm Nat o t (beq_sound o t e)) ho))))
+    (fun (e : Same (beq o t) no) => @eq_subst Bit no (beq o t) (CMr s b cap p hi d g u z n t k) (@eq_symm Bit (beq o t) no e)
+      (qtr s b cap p hi (mem c zero) (mem c one) (mem d zero) (mem d one) g u z n
+        (at_eq (mem d) (mem c) zero (hp_no d (upd (mem c) one (nmin cap (add t k))) (mem c) (beq o t) hd e))
+        (at_eq (mem d) (mem c) one (hp_no d (upd (mem c) one (nmin cap (add t k))) (mem c) (beq o t) hd e)) ih))
+theorem take_case (s b cap p hi : Nat) (c d : Cfg) (g u z n t o : Nat) (ih : QCv s b cap p hi (mem c zero) (mem c one) g u z n)
+    (ht : Lt zero t) (ho : Eq Nat o (mem c one)) (hd : Eq Heap (mem d) (casH c o t one (natSub t one))) :
+    CMt s b cap p hi d g u z n (beq o t) :=
+  bit_cases (beq o t) (CMt s b cap p hi d g u z n (beq o t))
+    (fun (e : Same (beq o t) yes) => @eq_subst Bit yes (beq o t) (CMt s b cap p hi d g u z n) (@eq_symm Bit (beq o t) yes e)
+      (qtr s b cap p hi (mem c zero) (natSub t one) (mem d zero) (mem d one) (add g one) u z n
+        (at_eq (mem d) (upd (mem c) one (natSub t one)) zero (hp_yes d (upd (mem c) one (natSub t one)) (mem c) (beq o t) hd e))
+        (at_eq (mem d) (upd (mem c) one (natSub t one)) one (hp_yes d (upd (mem c) one (natSub t one)) (mem c) (beq o t) hd e))
+        (take_yes s b cap p hi (mem c zero) (mem c one) g u z n t ih ht
+          (@eq_trans Nat t o (mem c one) (@eq_symm Nat o t (beq_sound o t e)) ho))))
+    (fun (e : Same (beq o t) no) => @eq_subst Bit no (beq o t) (CMt s b cap p hi d g u z n) (@eq_symm Bit (beq o t) no e)
+      (qtr s b cap p hi (mem c zero) (mem c one) (mem d zero) (mem d one) g u z n
+        (at_eq (mem d) (mem c) zero (hp_no d (upd (mem c) one (natSub t one)) (mem c) (beq o t) hd e))
+        (at_eq (mem d) (mem c) one (hp_no d (upd (mem c) one (natSub t one)) (mem c) (beq o t) hd e)) ih))
+
+theorem cas_o (x y : Cfg) (a e v o : Nat) (hc : Cas x y a e v o) : Eq Nat o (mem x a) :=
+  @and_left (Eq Nat o (mem x a)) (Eq Heap (mem y) (casH x o e a v)) (@and_right (Step x y) (And (Eq Nat o (mem x a)) (Eq Heap (mem y) (casH x o e a v))) (cas_step x y a e v o hc))
+theorem cas_m (x y : Cfg) (a e v o : Nat) (hc : Cas x y a e v o) : Eq Heap (mem y) (casH x o e a v) :=
+  @and_right (Eq Nat o (mem x a)) (Eq Heap (mem y) (casH x o e a v)) (@and_right (Step x y) (And (Eq Nat o (mem x a)) (Eq Heap (mem y) (casH x o e a v))) (cas_step x y a e v o hc))
+
+def QM : Nat -> Nat -> Nat -> Nat -> Nat -> Cfg -> Nat -> Nat -> Nat -> Nat -> Prop :=
+  fun (s b cap p hi : Nat) (c : Cfg) (g u z n : Nat) => QCv s b cap p hi (mem c zero) (mem c one) g u z n
+# Every annotated prefix, including interrupted refills: g + c.mem 1 + u + z = s + n
+# and c.mem 1 <= cap and c.mem 0 = b + n * p and c.mem 0 <= hi.
+theorem quota_conservation (s b cap p hi : Nat) (c : Cfg) (g u z n : Nat) (h : History s b cap p hi c g u z n)
+    (hs : Le s cap) (hb : Le b hi) : QCv s b cap p hi (mem c zero) (mem c one) g u z n :=
+  h (QM s b cap p hi)
+    (fun (x : Cfg) (e0 : Eq Nat (mem x zero) b) (e1 : Eq Nat (mem x one) s) =>
+      qtr s b cap p hi b s (mem x zero) (mem x one) zero zero zero zero e0 e1
+        (qmk s b cap p hi b s zero zero zero zero (zero_add s) hs
+          (@eq_congr Nat Nat zero (mul zero p) (add b) (@eq_symm Nat (mul zero p) zero (zero_mul p))) hb))
+    (fun (x y : Cfg) (g2 u2 z2 n2 : Nat) (ih : QCv s b cap p hi (mem x zero) (mem x one) g2 u2 z2 n2) (st : Step x y)
+        (e0 : Eq Nat (mem y zero) (mem x zero)) (e1 : Eq Nat (mem y one) (mem x one)) =>
+      qtr s b cap p hi (mem x zero) (mem x one) (mem y zero) (mem y one) g2 u2 z2 n2 e0 e1 ih)
+    (fun (x y : Cfg) (g2 u2 z2 n2 l now k o : Nat) (ih : QCv s b cap p hi (mem x zero) (mem x one) g2 u2 z2 n2) (hn : Le now hi)
+        (hk : Eq Nat k (mint l now p)) (hk2 : Lt zero k) (hc : Cas x y zero l (add l (mul k p)) o) =>
+      claim_case s b cap p hi x y g2 u2 z2 n2 l now k o ih hn hk (cas_o x y zero l (add l (mul k p)) o hc) (cas_m x y zero l (add l (mul k p)) o hc))
+    (fun (x y : Cfg) (g2 u2 z2 n2 t k o : Nat) (ih : QCv s b cap p hi (mem x zero) (mem x one) g2 u2 z2 n2) (hk : Le k u2)
+        (hc : Cas x y one t (nmin cap (add t k)) o) =>
+      credit_case s b cap p hi x y g2 u2 z2 n2 t k o ih hk (cas_o x y one t (nmin cap (add t k)) o hc) (cas_m x y one t (nmin cap (add t k)) o hc))
+    (fun (x y : Cfg) (g2 u2 z2 n2 t o : Nat) (ih : QCv s b cap p hi (mem x zero) (mem x one) g2 u2 z2 n2) (ht : Lt zero t)
+        (hc : Cas x y one t (natSub t one) o) =>
+      take_case s b cap p hi x y g2 u2 z2 n2 t o ih ht (cas_o x y one t (natSub t one) o hc) (cas_m x y one t (natSub t one) o hc))
+
+theorem le_sub_r (b x hi : Nat) (h : Le (add b x) hi) : Le x (natSub hi b) :=
+  add_le_cancel_r x (natSub hi b) b
+    (rw_le (add b x) hi (add x b) (add (natSub hi b) b) (add_comm b x)
+      (@eq_symm Nat (add (natSub hi b) b) hi (sub_add_le b hi (le_trans b (add b x) hi (le_add_r b x) h))) h)
+theorem quota_bound (s b cap p hi : Nat) (c : Cfg) (g u z n : Nat) (h : History s b cap p hi c g u z n)
+    (hs : Le s cap) (hb : Le b hi) (hp : Lt zero p) : Le g (add s (natDiv (natSub hi b) p)) :=
+  le_trans g (add s n) (add s (natDiv (natSub hi b) p))
+    (rw_le g (add (add (add g (mem c one)) u) z) g (add s n) (eq_refl g)
+      (q1 s b cap p hi (mem c zero) (mem c one) g u z n (quota_conservation s b cap p hi c g u z n h hs hb))
+      (le_trans g (add (add g (mem c one)) u) (add (add (add g (mem c one)) u) z)
+        (le_trans g (add g (mem c one)) (add (add g (mem c one)) u) (le_add_r g (mem c one)) (le_add_r (add g (mem c one)) u))
+        (le_add_r (add (add g (mem c one)) u) z)))
+    (add_le_add_l n (natDiv (natSub hi b) p) s
+      (le_div p n (natSub hi b) hp
+        (le_sub_r b (mul n p) hi
+          (rw_le (mem c zero) hi (add b (mul n p)) hi
+            (q3 s b cap p hi (mem c zero) (mem c one) g u z n (quota_conservation s b cap p hi c g u z n h hs hb)) (eq_refl hi)
+            (q4 s b cap p hi (mem c zero) (mem c one) g u z n (quota_conservation s b cap p hi c g u z n h hs hb))))))
+
+# Both legal refill exits establish a period floor.
+theorem refill_floor (p l now : Nat) (hp : Lt zero p) : Lt now (add (add l (mul (mint l now p) p)) p) :=
+  le_trans (succ now) (succ (add (natSub now l) l)) (add (add l (mul (mint l now p) p)) p)
+    (le_sub_add now l)
+    (rw_le (add (add (succ (natMod (natSub now l) p)) (mul (natDiv (natSub now l) p) p)) l)
+      (add (add p (mul (natDiv (natSub now l) p) p)) l)
+      (succ (add (natSub now l) l)) (add (add l (mul (mint l now p) p)) p)
+      (@eq_trans Nat (add (add (succ (natMod (natSub now l) p)) (mul (natDiv (natSub now l) p) p)) l)
+        (add (succ (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p))) l) (succ (add (natSub now l) l))
+        (@eq_congr Nat Nat (add (succ (natMod (natSub now l) p)) (mul (natDiv (natSub now l) p) p)) (succ (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p)))
+          (fun (x : Nat) => add x l) (succ_add (mul (natDiv (natSub now l) p) p) (natMod (natSub now l) p)))
+        (@eq_trans Nat (add (succ (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p))) l)
+          (succ (add (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p)) l)) (succ (add (natSub now l) l))
+          (succ_add l (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p)))
+          (@eq_congr Nat Nat (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p)) (natSub now l) (fun (x : Nat) => succ (add x l))
+            (@and_left (Eq Nat (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p)) (natSub now l)) (Lt (natMod (natSub now l) p) p) (dm p hp (natSub now l))))))
+      (ac_eq (lcons p (lcons (mul (natDiv (natSub now l) p) p) (lcons l lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat two) (aat one)) (aat zero)) decide)
+      (add_le_add_r (add (succ (natMod (natSub now l) p)) (mul (natDiv (natSub now l) p) p)) (add p (mul (natDiv (natSub now l) p) p))
+        (add_le_add_r (succ (natMod (natSub now l) p)) p
+          (@and_right (Eq Nat (add (natMod (natSub now l) p) (mul (natDiv (natSub now l) p) p)) (natSub now l)) (Lt (natMod (natSub now l) p) p) (dm p hp (natSub now l)))
+          (mul (natDiv (natSub now l) p) p)) l))
+
+# ---------------------------------------------------------------------------
+# Idle-kick target: List.find? over List.range m, by List.range_succ and
+# List.find?_append (scan 0 .. m-1, first hit wins).
+def kstep : (Nat -> Bit) -> Nat -> ONat -> ONat := fun (f : Nat -> Bit) (j : Nat) (r : ONat) =>
+  onatRec (fun (x : ONat) => ONat) (pick ONat (f j) (osome j) onone) (fun (v : Nat) => osome v) r
+def kfind : (Nat -> Bit) -> Nat -> ONat := fun (f : Nat -> Bit) (m : Nat) => natRec (fun (x : Nat) => ONat) onone (kstep f) m
+def kpred : Nat -> (Nat -> Bit) -> (Nat -> Bit) -> (Nat -> Bit) -> Nat -> Bit := fun (me : Nat) (idle kicked allowed : Nat -> Bit) (i : Nat) =>
+  andB (andB (andB (idle i) (notB (beq i me))) (notB (kicked i))) (allowed i)
+def target : Nat -> Nat -> Nat -> (Nat -> Bit) -> (Nat -> Bit) -> (Nat -> Bit) -> ONat :=
+  fun (online limit me : Nat) (idle kicked allowed : Nat -> Bit) => kfind (kpred me idle kicked allowed) (nmin online limit)
+
+def KF0 : (Nat -> Bit) -> Bit -> Prop := fun (f : Nat -> Bit) (w : Bit) => Eq ONat (pick ONat w (osome zero) onone) (osome zero)
+def KFS : (Nat -> Bit) -> Nat -> ONat -> Prop := fun (f : Nat -> Bit) (j : Nat) (o : ONat) => Eq ONat (kstep f (succ j) o) (osome zero)
+theorem kfind_succ (f : Nat -> Bit) (h0 : Holds (f zero)) : forall (j : Nat), Eq ONat (kfind f (succ j)) (osome zero) :=
+  natInd (fun (j : Nat) => Eq ONat (kfind f (succ j)) (osome zero))
+    (@eq_subst Bit yes (f zero) (KF0 f) (@eq_symm Bit (f zero) yes h0) (eq_refl (osome zero)))
+    (fun (j : Nat) (ih : Eq ONat (kfind f (succ j)) (osome zero)) =>
+      @eq_subst ONat (osome zero) (kfind f (succ j)) (KFS f j) (@eq_symm ONat (kfind f (succ j)) (osome zero) ih) (eq_refl (osome zero)))
+def KP0 : Bit -> Bit -> Bit -> Bit -> Prop := fun (a x y z : Bit) => Holds (andB (andB (andB a (notB x)) (notB y)) z)
+theorem kpred0 (me : Nat) (idle kicked allowed : Nat -> Bit) (hm : Not (Eq Nat me zero)) (hi : Same (idle zero) yes)
+    (hk : Same (kicked zero) no) (ha : Same (allowed zero) yes) : Holds (kpred me idle kicked allowed zero) :=
+      (@eq_subst Bit yes (idle zero) (fun (w : Bit) => KP0 w (beq zero me) (kicked zero) (allowed zero)) (@eq_symm Bit (idle zero) yes hi)
+        (@eq_subst Bit no (kicked zero) (fun (w : Bit) => KP0 yes (beq zero me) w (allowed zero)) (@eq_symm Bit (kicked zero) no hk)
+          (@eq_subst Bit yes (allowed zero) (fun (w : Bit) => KP0 yes (beq zero me) no w) (@eq_symm Bit (allowed zero) yes ha)
+            (bit_cases (beq zero me) (KP0 yes (beq zero me) no yes)
+              (fun (e : Same (beq zero me) yes) => hm (beq_sound zero me e (fun (y : Nat) => Eq Nat y zero) (eq_refl zero)) (KP0 yes (beq zero me) no yes))
+              (fun (e : Same (beq zero me) no) => @eq_subst Bit no (beq zero me) (fun (w : Bit) => KP0 yes w no yes) (@eq_symm Bit (beq zero me) no e) (eq_refl yes))))))
+theorem remote_bsp (online limit me : Nat) (idle kicked allowed : Nat -> Bit) (ho : Lt zero online) (hl : Lt zero limit)
+    (hm : Not (Eq Nat me zero)) (hi : Same (idle zero) yes) (hk : Same (kicked zero) no) (ha : Same (allowed zero) yes) :
+    Eq ONat (target online limit me idle kicked allowed) (osome zero) :=
+  nat_cases (nmin online limit) (fun (m : Nat) => Lt zero m -> Eq ONat (kfind (kpred me idle kicked allowed) m) (osome zero))
+    (fun (x : Lt zero zero) => lt_irrefl zero (Eq ONat onone (osome zero)) x)
+    (fun (j : Nat) (x : Lt zero (succ j)) => kfind_succ (kpred me idle kicked allowed) (kpred0 me idle kicked allowed hm hi hk ha) j)
+    (bit_cases (leb online limit) (Lt zero (nmin online limit))
+      (fun (e : Same (leb online limit) yes) => @eq_subst Bit yes (leb online limit) (fun (w : Bit) => Lt zero (pick Nat w online limit)) (@eq_symm Bit (leb online limit) yes e) ho)
+      (fun (e : Same (leb online limit) no) => @eq_subst Bit no (leb online limit) (fun (w : Bit) => Lt zero (pick Nat w online limit)) (@eq_symm Bit (leb online limit) no e) hl))
