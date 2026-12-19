@@ -191,8 +191,146 @@ theorem ks_step_core (s t : MSt) (k j : Nat) (hex : Ex MSt (fun (u : MSt) => And
         @ex_intro MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInvN s (add (succ k) j) k v)) u
           (@and_intro (Eval ksBody t u (scost ksBody)) (ksInvN s (add (succ k) j) k u) ev (ks_next s t u k j hp h))))
 
-# OPEN until the lazy-delta kernel lands: instantiating `hex` with
-# `ks_eval_ex t` exhausts the checker budget (same blocker as NatBulkCopy).
-# Remaining Lean theorems: scrub_spec, scrub_isa, result, full_clear,
-# isolation, reuse. `reuse` concludes `x.mem = y.mem` by funext in Lean;
-# Form has no funext, so it will be stated pointwise (listed restatement).
+# PROVED below (after lazy delta): scrub_spec, scrub_isa, result (scrub_result),
+# full_clear, isolation, reuse. Listed restatements, all equivalent:
+# - Lean's `Cleared ∧ Preserved` is `KsOut`; `j < r0 ∨ r0 + r1 ≤ j` is `OutR`.
+# - reuse (`reuse_mem`): Lean's `x.mem = y.mem` is pointwise (no funext). OPEN:
+#   Lean's third conjunct (every `next` statement evaluates alike from
+#   ⟨regs, x.mem⟩ and ⟨regs, y.mem⟩), which follows from x.mem = y.mem by
+#   rewriting and needs funext or an Eval memory-extensionality lemma.
+
+# One iteration, now that instantiating with ks_eval_ex fits the budget.
+theorem ks_step_ex (s t : MSt) (k j : Nat) (h : ksInvN s (add (succ k) j) (succ k) t) :
+    Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInvN s (add (succ k) j) k v)) :=
+  ks_step_core s t k j (ks_eval_ex t) h
+theorem ks_body_step (s : MSt) (k : Nat) (t : MSt) (h : ksInv s (succ k) t) :
+    And (Not (Eq Nat (sregs t k18) zero)) (Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInv s k v))) :=
+  @and_intro (Not (Eq Nat (sregs t k18) zero)) (Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInv s k v)))
+    (@ks_r18 s t (sregs s one) k h)
+    (bn_leb_ex (succ k) (sregs s one) (@ks_bound s t (sregs s one) (succ k) h) (Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInv s k v)))
+      (fun (j : Nat) (en : Eq Nat (sregs s one) (add (succ k) j)) =>
+        @eq_subst Nat (add (succ k) j) (sregs s one) (fun (z : Nat) => Ex MSt (fun (v : MSt) => And (Eval ksBody t v (scost ksBody)) (ksInvN s z k v)))
+          (@eq_symm Nat (sregs s one) (add (succ k) j) en)
+          (ks_step_ex s t k j (@eq_subst Nat (sregs s one) (add (succ k) j) (fun (z : Nat) => ksInvN s z (succ k) t) en h))))
+
+# The setup's register file, spelled out.
+def ksR1 : MSt -> Heap := fun (s : MSt) => upd (sregs s) k16 one
+def ksR2 : MSt -> Heap := fun (s : MSt) => upd (ksR1 s) k17 zero
+def ksR3 : MSt -> Heap := fun (s : MSt) => upd (ksR2 s) k18 (add (ksR2 s one) (ksR2 s k17))
+def ksR4 : MSt -> Heap := fun (s : MSt) => upd (ksR3 s) k19 (add (ksR3 s zero) (ksR3 s k17))
+theorem ks_setup_regs (s : MSt) : Eq Heap (sregs (srun ksSetup s)) (ksR4 s) := eq_refl (ksR4 s)
+theorem ks_setup_frame (s : MSt) : Preserved s (srun ksSetup s) :=
+  fun (i : Nat) (o : Outside i) =>
+    @eq_trans Nat (ksR4 s i) (ksR3 s i) (sregs s i) (bn_upd_miss (ksR3 s) k19 (add (ksR3 s zero) (ksR3 s k17)) i (out_ne19 i o))
+      (@eq_trans Nat (ksR3 s i) (ksR2 s i) (sregs s i) (bn_upd_miss (ksR2 s) k18 (add (ksR2 s one) (ksR2 s k17)) i (out_ne18 i o))
+        (@eq_trans Nat (ksR2 s i) (ksR1 s i) (sregs s i) (bn_upd_miss (ksR1 s) k17 zero i (out_ne17 i o))
+          (bn_upd_miss (sregs s) k16 one i (out_ne16 i o))))
+theorem ks_init (s : MSt) : ksInv s (sregs s one) (srun ksSetup s) :=
+  @ks_inv_mk s (srun ksSetup s) (sregs s one) (sregs s one) (bn_leb_refl (sregs s one)) (eq_refl one) (eq_refl zero) (eq_refl (sregs s one))
+    (@eq_congr Nat Nat zero (natSub (sregs s one) (sregs s one)) (fun (z : Nat) => add (sregs s zero) z) (@eq_symm Nat (natSub (sregs s one) (sregs s one)) zero (sub_self (sregs s one))))
+    (ks_setup_frame s)
+    (@eq_subst Nat zero (natSub (sregs s one) (sregs s one)) (fun (z : Nat) => Cleared s (srun ksSetup s) z)
+      (@eq_symm Nat (natSub (sregs s one) (sregs s one)) zero (sub_self (sregs s one))) (cleared_zero (smem s) (sregs s zero)))
+
+def KsOut : MSt -> MSt -> Prop := fun (s t : MSt) => And (Cleared s t (sregs s one)) (Preserved s t)
+# **scrub_spec.** For every state, the scrubber terminates with cost exactly
+# scrubCost (r1), clears [r0, r0+r1) and preserves registers outside r16..r19.
+theorem scrub_spec (s : MSt) : Ex MSt (fun (t : MSt) => And (Eval scrub s t (scrubCost (sregs s one))) (KsOut s t)) :=
+  @while_exact k18 ksBody (scost ksBody) (ksInv s)
+    (fun (s1 : MSt) (h : ksInv s zero s1) =>
+      @ks_inv_elim s s1 (sregs s one) zero (Eq Nat (sregs s1 k18) zero) h
+        (fun (a : Holds (leb zero (sregs s one))) (b : Eq Nat (sregs s1 k16) one) (c : Eq Nat (sregs s1 k17) zero) (d : Eq Nat (sregs s1 k18) zero)
+             (e : Eq Nat (sregs s1 k19) (add (sregs s zero) (natSub (sregs s one) zero))) (f : Preserved s s1) (g : Cleared s s1 (natSub (sregs s one) zero)) => d))
+    (fun (k : Nat) (s1 : MSt) (h : ksInv s (succ k) s1) => ks_body_step s k s1 h)
+    (sregs s one) (srun ksSetup s) (ks_init s)
+    (Ex MSt (fun (t : MSt) => And (Eval scrub s t (scrubCost (sregs s one))) (KsOut s t)))
+    (fun (t : MSt) (hw : And (Eval (swhile k18 ksBody) (srun ksSetup s) t (costAdd (nsm (sregs s one) iterK) brC)) (ksInv s zero t)) =>
+      hw (Ex MSt (fun (u : MSt) => And (Eval scrub s u (scrubCost (sregs s one))) (KsOut s u)))
+        (fun (ev : Eval (swhile k18 ksBody) (srun ksSetup s) t (costAdd (nsm (sregs s one) iterK) brC)) (hi : ksInv s zero t) =>
+          @ex_intro MSt (fun (u : MSt) => And (Eval scrub s u (scrubCost (sregs s one))) (KsOut s u)) t
+            (@and_intro (Eval scrub s t (scrubCost (sregs s one))) (KsOut s t)
+              (@eq_subst Cost (ksCost (sregs s one)) (scrubCost (sregs s one)) (fun (z : Cost) => Eval scrub s t z) (ks_cost (sregs s one))
+                (@eval_seq ksSetup (swhile k18 ksBody) s (srun ksSetup s) t (scost ksSetup) (costAdd (nsm (sregs s one) iterK) brC)
+                  (straight_eval ksSetup (eq_refl yes) s) ev))
+              (@ks_inv_elim s t (sregs s one) zero (KsOut s t) hi
+                (fun (a : Holds (leb zero (sregs s one))) (b : Eq Nat (sregs t k16) one) (c : Eq Nat (sregs t k17) zero) (d : Eq Nat (sregs t k18) zero)
+                     (e : Eq Nat (sregs t k19) (add (sregs s zero) (natSub (sregs s one) zero))) (f : Preserved s t) (g : Cleared s t (natSub (sregs s one) zero)) =>
+                  @and_intro (Cleared s t (sregs s one)) (Preserved s t) g f)))))
+
+# The same statement on the machine: the compiled scrubber.
+theorem scrub_isa (s : MSt) :
+    Ex MSt (fun (t : MSt) => And (Steps (compile scrub) (ofNat zero) s (ofNat (ilen (compile scrub))) t (scrubCost (sregs s one))) (KsOut s t)) :=
+  scrub_spec s (Ex MSt (fun (t : MSt) => And (Steps (compile scrub) (ofNat zero) s (ofNat (ilen (compile scrub))) t (scrubCost (sregs s one))) (KsOut s t)))
+    (fun (t : MSt) (h : And (Eval scrub s t (scrubCost (sregs s one))) (KsOut s t)) =>
+      @ex_intro MSt (fun (u : MSt) => And (Steps (compile scrub) (ofNat zero) s (ofNat (ilen (compile scrub))) u (scrubCost (sregs s one))) (KsOut s u)) t
+        (@and_intro (Steps (compile scrub) (ofNat zero) s (ofNat (ilen (compile scrub))) t (scrubCost (sregs s one))) (KsOut s t)
+          (@compile_run scrub s t (scrubCost (sregs s one)) (@and_left (Eval scrub s t (scrubCost (sregs s one))) (KsOut s t) h))
+          (@and_right (Eval scrub s t (scrubCost (sregs s one))) (KsOut s t) h)))
+
+# Range membership facts.
+theorem ks_in_hit (r0 r1 k : Nat) (hk : Holds (leb (succ k) r1)) : Eq Bit (inR r0 r1 (add r0 k)) yes :=
+  @eq_subst Bit yes (leb r0 (add r0 k)) (fun (b : Bit) => Eq Bit (andB b (leb (succ (add r0 k)) (add r0 r1))) yes)
+    (@eq_symm Bit (leb r0 (add r0 k)) yes (bn_leb_add r0 k)) (bn_leb_add_mono_left r0 (succ k) r1 hk)
+theorem ks_and_no : forall (b : Bit), Eq Bit (andB b no) no := bitInd (fun (b : Bit) => Eq Bit (andB b no) no) (eq_refl no) (eq_refl no)
+def OutR : Nat -> Nat -> Nat -> Prop := fun (r0 r1 j : Nat) => Or (Holds (leb (succ j) r0)) (Holds (leb (add r0 r1) j))
+theorem ks_in_miss (r0 r1 j : Nat) (h : OutR r0 r1 j) : Eq Bit (inR r0 r1 j) no :=
+  h (Eq Bit (inR r0 r1 j) no)
+    (fun (lo : Holds (leb (succ j) r0)) =>
+      @eq_subst Bit no (leb r0 j) (fun (b : Bit) => Eq Bit (andB b (leb (succ j) (add r0 r1))) no) (@eq_symm Bit (leb r0 j) no (@bn_leb_false r0 j lo)) (eq_refl no))
+    (fun (hi : Holds (leb (add r0 r1) j)) =>
+      @eq_subst Bit no (leb (succ j) (add r0 r1)) (fun (b : Bit) => Eq Bit (andB (leb r0 j) b) no)
+        (@eq_symm Bit (leb (succ j) (add r0 r1)) no (@bn_leb_false (succ j) (add r0 r1) hi)) (ks_and_no (leb r0 j)))
+theorem ks_out_of_miss (r0 r1 j : Nat) (e : Eq Bit (inR r0 r1 j) no) : OutR r0 r1 j :=
+  bn_bit_cases (leb r0 j) (OutR r0 r1 j)
+    (fun (y : Eq Bit (leb r0 j) yes) =>
+      @or_inr (Holds (leb (succ j) r0)) (Holds (leb (add r0 r1) j))
+        (bn_leb_no (succ j) (add r0 r1)
+          (@eq_subst Bit (leb r0 j) yes (fun (b : Bit) => Eq Bit (andB b (leb (succ j) (add r0 r1))) no) y e)))
+    (fun (n : Eq Bit (leb r0 j) no) => @or_inl (Holds (leb (succ j) r0)) (Holds (leb (add r0 r1) j)) (bn_leb_no r0 j n))
+
+# Lean `result`: characterize every completed run, not just one witness.
+theorem scrub_result {s t : MSt} {c : Cost} (he : Eval scrub s t c) : And (Eq Cost c (scrubCost (sregs s one))) (KsOut s t) :=
+  scrub_spec s (And (Eq Cost c (scrubCost (sregs s one))) (KsOut s t))
+    (fun (u : MSt) (hu : And (Eval scrub s u (scrubCost (sregs s one))) (KsOut s u)) =>
+      hu (And (Eq Cost c (scrubCost (sregs s one))) (KsOut s t))
+        (fun (ev : Eval scrub s u (scrubCost (sregs s one))) (ko : KsOut s u) =>
+          @eval_det scrub s t u c (scrubCost (sregs s one)) he ev (And (Eq Cost c (scrubCost (sregs s one))) (KsOut s t))
+            (fun (etu : Eq MSt t u) (ec : Eq Cost c (scrubCost (sregs s one))) =>
+              @and_intro (Eq Cost c (scrubCost (sregs s one))) (KsOut s t) ec
+                (@eq_subst MSt u t (KsOut s) (@eq_symm MSt t u etu) ko))))
+theorem scrub_cleared {s t : MSt} {c : Cost} (he : Eval scrub s t c) : Cleared s t (sregs s one) :=
+  @and_left (Cleared s t (sregs s one)) (Preserved s t) (@and_right (Eq Cost c (scrubCost (sregs s one))) (KsOut s t) (scrub_result he))
+theorem full_clear {s t : MSt} {c : Cost} (he : Eval scrub s t c) (k : Nat) (hk : Holds (leb (succ k) (sregs s one))) :
+    Eq Nat (smem t (add (sregs s zero) k)) zero :=
+  @eq_trans Nat (smem t (add (sregs s zero) k)) (pick Nat (inR (sregs s zero) (sregs s one) (add (sregs s zero) k)) zero (smem s (add (sregs s zero) k))) zero
+    (scrub_cleared he (add (sregs s zero) k))
+    (@bn_pick_yes Nat (inR (sregs s zero) (sregs s one) (add (sregs s zero) k)) zero (smem s (add (sregs s zero) k)) (ks_in_hit (sregs s zero) (sregs s one) k hk))
+theorem isolation {s t : MSt} {c : Cost} (he : Eval scrub s t c) (j : Nat) (hj : OutR (sregs s zero) (sregs s one) j) :
+    Eq Nat (smem t j) (smem s j) :=
+  @eq_trans Nat (smem t j) (pick Nat (inR (sregs s zero) (sregs s one) j) zero (smem s j)) (smem s j)
+    (scrub_cleared he j) (@bn_pick_no Nat (inR (sregs s zero) (sregs s one) j) zero (smem s j) (ks_in_miss (sregs s zero) (sregs s one) j hj))
+
+# Lean `reuse`, with `x.mem = y.mem` stated pointwise (Form has no funext).
+theorem reuse_mem {a b x y : MSt} {c d : Cost} (ha : Eval scrub a x c) (hb : Eval scrub b y d)
+    (base : Eq Nat (sregs a zero) (sregs b zero)) (len : Eq Nat (sregs a one) (sregs b one))
+    (outside : forall (j : Nat), OutR (sregs a zero) (sregs a one) j -> Eq Nat (smem a j) (smem b j)) :
+    And (Eq Cost c d) (forall (j : Nat), Eq Nat (smem x j) (smem y j)) :=
+  @and_intro (Eq Cost c d) (forall (j : Nat), Eq Nat (smem x j) (smem y j))
+    (@eq_trans Cost c (scrubCost (sregs a one)) d (@and_left (Eq Cost c (scrubCost (sregs a one))) (KsOut a x) (scrub_result ha))
+      (@eq_subst Nat (sregs b one) (sregs a one) (fun (z : Nat) => Eq Cost (scrubCost z) d) (@eq_symm Nat (sregs a one) (sregs b one) len)
+        (@eq_symm Cost d (scrubCost (sregs b one)) (@and_left (Eq Cost d (scrubCost (sregs b one))) (KsOut b y) (scrub_result hb)))))
+    (fun (j : Nat) =>
+      @eq_trans Nat (smem x j) (pick Nat (inR (sregs a zero) (sregs a one) j) zero (smem a j)) (smem y j) (scrub_cleared ha j)
+        (@eq_symm Nat (smem y j) (pick Nat (inR (sregs a zero) (sregs a one) j) zero (smem a j))
+          (@eq_trans Nat (smem y j) (pick Nat (inR (sregs b zero) (sregs b one) j) zero (smem b j)) (pick Nat (inR (sregs a zero) (sregs a one) j) zero (smem a j))
+            (scrub_cleared hb j)
+            (@eq_subst Nat (sregs a zero) (sregs b zero) (fun (z : Nat) => Eq Nat (pick Nat (inR z (sregs b one) j) zero (smem b j)) (pick Nat (inR (sregs a zero) (sregs a one) j) zero (smem a j))) base
+              (@eq_subst Nat (sregs a one) (sregs b one) (fun (z : Nat) => Eq Nat (pick Nat (inR (sregs a zero) z j) zero (smem b j)) (pick Nat (inR (sregs a zero) (sregs a one) j) zero (smem a j))) len
+                (bn_bit_cases (inR (sregs a zero) (sregs a one) j) (Eq Nat (pick Nat (inR (sregs a zero) (sregs a one) j) zero (smem b j)) (pick Nat (inR (sregs a zero) (sregs a one) j) zero (smem a j)))
+                  (fun (y1 : Eq Bit (inR (sregs a zero) (sregs a one) j) yes) =>
+                    @eq_subst Bit yes (inR (sregs a zero) (sregs a one) j) (fun (q : Bit) => Eq Nat (pick Nat q zero (smem b j)) (pick Nat q zero (smem a j)))
+                      (@eq_symm Bit (inR (sregs a zero) (sregs a one) j) yes y1) (eq_refl zero))
+                  (fun (n1 : Eq Bit (inR (sregs a zero) (sregs a one) j) no) =>
+                    @eq_subst Bit no (inR (sregs a zero) (sregs a one) j) (fun (q : Bit) => Eq Nat (pick Nat q zero (smem b j)) (pick Nat q zero (smem a j)))
+                      (@eq_symm Bit (inR (sregs a zero) (sregs a one) j) no n1)
+                      (@eq_symm Nat (smem a j) (smem b j) (outside j (ks_out_of_miss (sregs a zero) (sregs a one) j n1))))))))))
