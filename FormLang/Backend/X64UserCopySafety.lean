@@ -227,4 +227,47 @@ theorem missing_invalid (miss : user (s+8*j) = none) (d n : Nat) :
   rw [show (s+8*j+0-s)/8 = j by omega] at init
   exact init miss
 
+/-- Reading a projected address witnesses a reachable *pre-state*,
+not merely an address satisfying a numeric bound. -/
+theorem Trace.read {log : Log} (tr : Trace m user p t u c log) (seen : a ∈ log.1) :
+    ∃ q v b rd ra w, Run m user p t q v b ∧ m.fetch q = some (.ld rd ra,w) ∧ v.r ra = a := by
+  induction tr with
+  | done => contradiction
+  | @step p t q v u n c log i w fetch act rest ih =>
+    by_cases later : a ∈ log.1
+    · obtain ⟨r,y,k,rd,ra,b,run,ins,addr⟩ := ih later
+      exact ⟨r,y,k+n,rd,ra,b,.step act run,ins,addr⟩
+    · cases i <;> simp [observe,later] at seen
+      exact ⟨_,_,0,_,_,_,.stop,fetch,seen.symm⟩
+
+/-- Each short copy actually reaches the first missing word. Its load is
+not a valid initialized read under the tight grant. The linked table takes
+it to the result move without retiring, with one instruction left to RET. -/
+theorem first_fault (ok : m.check = true) (grant : Owns g user s d n)
+    (first : First user s n j) (short : j < n)
+    (tr : Trace m user m.base t u (8*j+5) (probes s n j,List.range' d j 8)) :
+    ∃ v, Run m user m.base t (m.loc 4) v (8*j+4) ∧
+      m.fetch (m.loc 4) = some (.ld 0 6,3) ∧ v.r 6 = s+8*j ∧ user (v.r 6) = none ∧
+      ¬Valid W64 ((tight user s d n).read (v.r 6)) ∧
+      tick m user (m.loc 4) v = some (m.loc 10,v,0) ∧
+      tick m user (m.loc 10) v = some (m.loc 11,u,1) := by
+  have seen : s+8*j ∈ probes s n j := List.mem_range'.mpr ⟨j,by simp [short],rfl⟩
+  obtain ⟨pc,v,b,rd,ra,w,part,fetch,addr⟩ := tr.read seen
+  have miss := first.missing short
+  rcases (prefix_safe ok grant first tr part).2 _ _ _ fetch with present | missing
+  · exact absurd (addr ▸ miss : user (v.r ra) = none) present.1
+  obtain ⟨bad,_,_,rfl,fault⟩ := missing
+  have load : m.fetch (m.loc 4) = some (.ld 0 6,3) := (decode (k := 4) (i := .ld 0 6) ok rfl).1
+  rw [load] at fetch; cases fetch
+  have move := issue (t := v) (user := user) (k := 10) (q := 11) (i := .movR 0 2)
+    ok rfl (by simp [UserLd]) rfl
+  have ret : m.fetch (m.loc 11) = some (.ret,1) := (decode (k := 11) (i := .ret) ok rfl).1
+  obtain ⟨q,run,last⟩ := tr.run
+  obtain ⟨k,tail,cost⟩ := part.extend run (by simp [tick,last,advance])
+  have path : Run m user (m.loc 4) v (m.loc 11) (exec1 (.movR 0 2) v) 1 :=
+    .step fault (.step move .stop)
+  obtain ⟨_,rfl,rfl⟩ := tail.unique path (by simp [tick,last,advance]) (by simp [tick,ret,advance])
+  rw [show b = 8*j+4 by omega] at part
+  exact ⟨v,part,load,addr,bad,by rw [addr]; exact missing_invalid miss _ _,fault,move⟩
+
 end FormLang.Backend.X64.UserLink

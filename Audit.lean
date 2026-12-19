@@ -22,7 +22,7 @@ run_meta do
   let env ← getEnv
   for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics,
       `FormLang.KernelLevel, `FormLang.Backend.KernelPrint,
-      `FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority] do
+      `FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority, `FormLang.Backend.X64.UserLink] do
     let names := env.constants.fold (fun acc n d =>
       if root.isPrefixOf n && d.isTheorem then n :: acc else acc) []
     if names.isEmpty then throwError "No theorems exported under {root}"
@@ -627,6 +627,27 @@ open FormLang
 #print axioms FormLang.Backend.X64.unhandled_stuck
 #print axioms FormLang.Backend.X64.uc_obj_table
 #print axioms FormLang.Backend.X64.uc_obj_bytes
+#print axioms FormLang.Backend.X64.UserLink.code
+#print axioms FormLang.Backend.X64.UserLink.recovery
+#print axioms FormLang.Backend.X64.UserLink.decode
+#print axioms FormLang.Backend.X64.UserLink.simulate
+#print axioms FormLang.Backend.X64.UserLink.contract
+#print axioms FormLang.Backend.X64.UserLink.Run.extend
+#print axioms FormLang.Backend.X64.UserLink.Run.unique
+#print axioms FormLang.Backend.X64.UserLink.Trace.run
+#print axioms FormLang.Backend.X64.UserLink.Trace.covers
+#print axioms FormLang.Backend.X64.UserLink.Trace.read
+#print axioms FormLang.Backend.X64.UserLink.exact_trace
+#print axioms FormLang.Backend.X64.UserLink.complete
+#print axioms FormLang.Backend.X64.UserLink.must_probe
+#print axioms FormLang.Backend.X64.UserLink.least
+#print axioms FormLang.Backend.X64.UserLink.counted
+#print axioms FormLang.Backend.X64.UserLink.recoverable
+#print axioms FormLang.Backend.X64.UserLink.prefix_safe
+#print axioms FormLang.Backend.X64.UserLink.installed
+#print axioms FormLang.Backend.X64.UserLink.tight_owns
+#print axioms FormLang.Backend.X64.UserLink.missing_invalid
+#print axioms FormLang.Backend.X64.UserLink.first_fault
 #print axioms FormLang.Sys.X86Ctl.ring3_gp
 #print axioms FormLang.Sys.X86Ctl.wrcr3_pcid
 #print axioms FormLang.Sys.X86Ctl.wrcr3_nopcid_full
