@@ -18,9 +18,9 @@ STACK, POOL, END = 16760000, 16760144, 16777216
 CASES = {
     'interrupted': (1, 0, 2),
     'forged-pointer': (1, 0, 2),
-    'full-hit': (2, 1, 213),
-    'full-new': (1, 0, 213),
-    'full-variable': (1, 0, 213),
+    'full-hit': (72, 1, 213),
+    'full-new': (71, 0, 213),
+    'full-variable': (71, 0, 213),
     'last-word': (2, 1, 13),
     'last-word-swap': (2, 0, 13),
 }
@@ -76,7 +76,7 @@ def replay(guest, tmp, name, status, wire, fields, cache, tail):
             if not 2600000 <= ptr < 16600000 or (ptr - 2600000) % 6:
                 raise AssertionError(f'{name}: bad global Sort pointer {ptr}')
             check(ptr, (0, level, 0))
-        if name == 'full-hit' and slots[:2] != slots[2:]:
+        if name == 'full-hit' and slots[-4:-2] != slots[-2:]:
             raise AssertionError('full-pool hit changed the canonical pair')
         if name.startswith('last-word'):
             for x, y in zip(fields[:2], fields[2:]):

@@ -15,6 +15,9 @@ private def segment (args : List Nat) : Wire := (args ++ [1063]).map (0, ·)
 private def decl (args : List Nat) : Wire :=
   segment (args ++ [1060]) ++ segment args ++ [(7,0)]
 
+private def atom (i : Param) (n : Nat) : List Nat :=
+  if n = 0 then [1056+i.val] else [1056+i.val, 1024+n, 1061]
+
 private def words (m : Mem) (start n : Nat) : List Nat :=
   (List.range n).map fun i => load m (start+i)
 
@@ -49,31 +52,44 @@ private def capacity (start : Mem) : IO Unit := do
   let kept := store second 16760000 one
   emit "interrupted" (legacy ++ [(0,1056),(0,1060),(2,1)]) kept [(0,1)] false
   emit "forged-pointer" (legacy ++ [(0,1056),(0,1060),(0,address 0)]) kept [(0,1)] false
-  let mut m := second
-  for i in [1:212] do
-    let (next, p) ← success (successor m (address i) 17120)
-    ensure (p == address (i+1)) "non-contiguous successor allocation"
-    m := next
+  -- Each definition adds max(i,n) (just i for n=0) and its next two
+  -- successors. Keep these expressions shallow even in the 213th table.
+  let groups : List (Param × List Nat) :=
+    [(0, List.range 31), (1, List.range 31), (2, List.range 8 ++ [31])]
+  let mut m := start
+  let mut full : Wire := []
+  let mut rows : List Frame.Cell := []
+  for (i, ns) in groups do
+    for n in ns do
+      let (cache, var) ← success (parameter m i 17120)
+      let (value, p) ← if n = 0 then pure (cache, var)
+        else success (execute (prepare cache (.join .max (.param i) (.lit n))) 17120)
+      let (target, q) ← success (successor value p 17120)
+      let (typed, r) ← success (successor target q 17120)
+      let j := 3 * rows.length
+      ensure (p == address j && q == address (j+1) && r == address (j+2)) "wrong triple"
+      m := typed
+      full := full ++ decl (atom i n)
+      rows := rows ++ [(p,q)]
   ensure (load m 9915 == address 213 && (parameter m 0 0).2 == some base) "full cache hit"
-  -- Earlier tables differ at zero, so 212 + 80 comparisons after the fee.
+  -- Only the very last table has base 33 at offset zero. The final hit
+  -- takes exactly 212 + 80 comparisons after the precharge.
   let input := lift m (address 211)
   let (hit, p) ← success (execute input 372)
   ensure (p == address 212 && required input == 372 && (lookup input 372).left == 0 &&
     (execute input 371).2.isNone) "last slot or exact search budget"
   let (body, _) ← success (successor hit (address 210) 17120)
-  let committed := store body 16760000 (address 210)
-  let chain := fun n => 1056 :: List.replicate n 1060
-  let full := decl (chain 210)
-  let row := (address 210, address 211)
-  emit "full-hit" (full ++ full) committed [row, row] true
+  let committed := store (store body 16760000 (address 210)) 16760001 31
+  let last := atom 2 31
+  emit "full-hit" (full ++ decl last) committed (rows ++ [(address 210, address 211)]) true
   -- All 213 entries differ at offset zero. The type of the next target
   -- needs slot 214, although its value can still hit the last legal slot.
   let (miss, noRoom) := successor committed p 293
   ensure (noRoom.isNone && required miss == 293) "full successor miss"
-  emit "full-new" (full ++ decl (chain 211)) (store miss 16760000 p) [row] false
-  let (varMiss, noCache) := parameter committed 1 17120
-  ensure (noCache.isNone && load varMiss 9912 == 0) "published a failed variable cache entry"
-  emit "full-variable" (full ++ decl [1057]) varMiss [row] false
+  emit "full-new" (full ++ decl (last ++ [1060])) (store miss 16760000 p) rows false
+  let (varMiss, noCache) := parameter committed 3 17120
+  ensure (noCache.isNone && load varMiss 9914 == 0) "published a failed variable cache entry"
+  emit "full-variable" (full ++ decl [1059]) varMiss rows false
 
 /-- With z: `imax(imax(imax(z,u),v),w)`. Without: `imax(imax(u,v),w)`.
 Only a positive z when u,v,w are also positive can add an arm. -/
