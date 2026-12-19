@@ -1,0 +1,154 @@
+# Machine-code proofs
+
+The central guarantee is **translation correctness for admitted bytes**.
+The Lean checkers read the files back. Their soundness theorems say what
+execution of *any accepted file* means, not just that one reference binary
+has a particular checksum. Rejection is not a proof of a compiler bug.
+
+There are two distinct questions:
+
+* **Did the compiler preserve the program?** For the leaf targets the
+  program is the serialized Form ISA and the arguments describing the ABI.
+  For linked system code it is the declarations and statements read from
+  the input modules. The theorems below cover these translations.
+* **Is the program itself correct?** In particular, does every source path
+  respect the ABI and memory contracts, enforce every syscall's policy and
+  isolate processes? The translation theorem does not prove that. See
+  [the remaining whole-machine obligations](COMPLETION.md).
+
+## Reproduce a check
+
+From the repository root, with the pinned Lean toolchain and a built
+`form` executable:
+
+```sh
+lake build FormLang.Machine.Platform FormLang.Machine.ExecProof \
+  FormLang.Machine.VectorBoot FormLang.Machine.NaturalTrace \
+  FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
+lake env lean scripts/kernel/MachineAudit.lean
+
+d=$(mktemp -d)
+./form --kind form examples/double.form "$d/double.rows"
+./form examples/double.form "$d/double.elf"
+./form --object double --return 2 examples/double.form "$d/double.o"
+lake env lean --run scripts/MachineCode.lean \
+  rv64 "$d/double.rows" "$d/double.elf" \
+  sysv "$d/double.rows" "$d/double.o" double 0 2
+```
+
+The last three operands are the exported symbol, base address and result
+register (also `void` or a pair such as `4,5`). The checker requires a separate
+row file; it does not disassemble the output to invent its own specification.
+Use `vector ROWS ELF` for a mixed scalar/vector program. The default compiler's
+[native linkage checks](FORM-HOST.md#checking-emitted-code) are separate
+from these Lean checks. The Lean theorems do **not** say that all native
+validator successes imply Lean acceptance, or prove the parser and frontend
+correct for arbitrary input.
+
+To check the linked kernel and Linux programs, run `scripts/check-resident.sh`.
+It regenerates files and runs the reference gates and execution and corruption
+tests. To recheck just an existing application supervisor:
+
+```sh
+lake env lean --run scripts/MachineCode.lean \
+  kernel scripts/kernel .lake/serverless/form-kernel.elf
+```
+
+The short `scripts/kernel/build.sh form-kernel` path intentionally needs no
+Lean and does not perform this check. The full reference bootstrap,
+`scripts/bootstrap.sh --check-reference`, also runs [NativeAudit](../scripts/NativeAudit.lean)
+and [the scalar, seed and mixed controls](../scripts/test-machine-code.py).
+The audit requires every `FormLang/Machine` source in its imports and rejects
+unexpected axiom dependencies, including in private helpers. The allowed
+Lean axioms are `propext`, `Classical.choice` and `Quot.sound`. These audits
+check proofs, not assumptions about the outside world. Actual file reads,
+checker execution and the correspondence between the modeled and real
+machines are separate trust boundaries.
+
+## What the generated-code proofs cover
+
+* [Target.checked](../FormLang/Machine/Target.lean) gives unique canonical
+  32-byte rows, without trusting an instruction map supplied by the emitter.
+  [RVCold.rv64](../FormLang/Machine/RVCold.lean) constructs framed RAM and
+  relates the scalar program to reset, loaded bytes and execution up to the
+  payload ECALL. ADD wraps. Memory references need to be defined and mapped.
+  [RVProgress](../FormLang/Machine/RVProgress.lean) covers nontermination and
+  exact retirement prefixes. This is not an ECALL delivery or UART proof.
+* [VectorBoot.cold](../FormLang/Machine/VectorBoot.lean) derives placement
+  from acceptance, including the boundary with monitor scratch. It relates
+  live physical prefixes and fetched ECALL, and finite and unbounded behavior
+  under `Capable` and `ScalarRAM`. In particular this requires a suitable
+  vector configuration, including e64m2 and VLEN of at least 128.
+* [Target.sysv](../FormLang/Machine/Target.lean) covers register and spilling
+  x86-64 leaves, instruction counts, calls, returns and memory, including
+  reverse execution for defined programs. [ObjectProgress](../FormLang/Machine/ObjectProgress.lean)
+  gives progress for nonreturning programs. [NaturalTrace.sysv](../FormLang/Machine/NaturalTrace.lean)
+  connects the word implementation to natural-number ISA executions when
+  literals and sums fit and memory references are in range. Caller stack
+  separation, code stability and the specified ABI matter. No dynamic linker
+  is modeled.
+* [ExecLink.covered and execution](../FormLang/Machine/ExecProof.lean) relate
+  every ordinary site in accepted Linux ELF64 images to its parsed source
+  row, linked instructions and execution. They also cover reverse runs and
+  division faults under the stated entry conditions. The checker reports
+  explicit assembly intervals separately. Their location, not arbitrary
+  assembly semantics or Linux syscall behavior, is certified. See
+  [CheckSystems](../scripts/kernel/CheckSystems.lean) for the link-order input.
+* [LiveHost.execute](../FormLang/Machine/LiveHost.lean) locates all 57 installed
+  module bodies in a verified live compiler. The 13 guest slots have a
+  fuel-indexed simulation. The 44 host slots require the named path, entry,
+  service and stack contracts. Proving these bodies does not prove every
+  possible command-line response.
+
+## From a kernel ELF to a running CPU
+
+[FullImage.verified](../FormLang/Machine/FullImage.lean) starts with
+`Kernel.admit inputs file = .ok image`. This is the 41-module application
+supervisor `form-kernel.elf`, **not** the separate service fixture
+`resident.elf` or the host launcher. It uses the following layers:
+
+1. Parsing, order, labels, relocations, globals and both entry points are
+   bound to the same file. Every executable address has a loaded byte and
+   boot-time permissions. For the fixed prefix, any changed byte with the
+   suffix and inputs held fixed forces rejection. For generated code, the
+   containing site has a [decoding and execution proof](../FormLang/Machine/Refine.lean).
+2. [BareCPU](../FormLang/Machine/BareCPU.lean) receives the file and a world,
+   not the source map. Ordinary instructions fetch from current RAM. The
+   fixed boot, trap and service sequences use checked templates with specified
+   architectural effects. Their steps do not represent individual hardware
+   cycles. Stack provenance uses saved frame and return words in RAM.
+3. [Through](../FormLang/Machine/FullImage.lean) relates *all* source boundaries
+   and intervening CPU ticks, RAM and observable results, the ordered device
+   stream, faults and terminal behavior. It covers repeated user returns and
+   re-entry, not just reset or a successful terminating run. For any world
+   and finite horizon, [Preflight](../FormLang/Machine/Preflight.lean) gives
+   the prefix up to the first unmet sufficient condition. This frontier is
+   not itself a hardware exception.
+4. There are two ways to extend the result. `FullImage.Safe` uses bounded
+   outstanding recursive calls, separated pointer writes and translated user
+   writes. [Platform.execution](../FormLang/Machine/Platform.lean) instead
+   takes virtual user writes and two **source-state** obligations on the
+   requested interval. [Access.Data](../FormLang/Machine/Access.lean) checks
+   facts about saved table levels, interpreter flags and watched descriptor
+   kinds. These and the linked call graph suffice for at most four charged
+   edges; other calls use their certified frame prices. `Platform.Ranges`
+   requires the requested non-slot destinations to stay within separated
+   [regions](../FormLang/Machine/Destinations.lean). Neither requires a
+   successful machine run. The admission check alone does not establish
+   those two dynamic invariants for every possible workload.
+5. [VirtualDelivery](../FormLang/Machine/VirtualDelivery.lean) walks the
+   current four-level page tables for each byte. A denial preserves the
+   successful prefix, identifies the first denied address and uses the
+   model's explicit vector-14 policy. Translation is not silently frozen:
+   [PagedUser.fixed](../FormLang/Machine/PagedUser.lean) justifies a snapshot
+   only with table ownership. This is not a proof of the user program or of
+   hardware fault delivery.
+
+The model assumes a single core, coherent mapped memory, the specified
+privileged instructions, interrupt and device contracts and the chosen
+user interleavings. It does not implement a general x86 decoder, all paging
+and TLB effects, DMA, arbitrary asynchronous interference or fairness.
+The [executable regressions](../scripts/kernel/MachineRun.lean), including
+reset, trap delivery, `gettid` and timer paths, are tests of the model against
+linked bytes. Guest boot and application tests are additional evidence,
+not a replacement for theorems or real-hardware qualification.

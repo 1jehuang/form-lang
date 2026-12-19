@@ -127,11 +127,18 @@ as `bootstrap/{imports,parse,term,module,driver,compile}.form` (slots 9, 10,
 11, 16, 22, 23 respectively). `LinuxSeed.Live.verify` uses the production
 files at those paths. Both images contain all 57 modules at slots 7–63,
 including `architecture` and `obligations` at 62 and 63. The
-[table witness](../FormLang/Stage2/HostedDriverTableText.lean) checks 658
-rows and 26,456 bytes. `shared_code` gives identical extracted code for the
+[table witness](../FormLang/Stage2/HostedDriverTableText.lean) checks 719
+rows and 30,991 bytes. `shared_code` gives identical extracted code for the
 other listed programs when both checks pass. Neither check authenticates
 the checkout or proves execution of the host emitter. The core is a build
 stage, not a selectable CLI mode.
+
+For a verified live image, [LiveHost.execute](../FormLang/Machine/LiveHost.lean)
+locates each generated body at its loaded address. Slots 7–19 realize the
+fuel-bounded guest run from a valid entry. For slots 20–63, return requires
+stack, entry and memory conditions, a safe source path and a service contract.
+Execution with a concrete provider also requires `Provides`. These
+[machine proofs](MACHINE-PROOFS.md) do not guarantee Linux service responses.
 
 The command and installed-truth results below concern **the core image**,
 not production `./form` on extended syntax. For `CORE SOURCE OUTPUT` (no flags), start at
