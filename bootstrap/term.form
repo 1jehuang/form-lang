@@ -43,6 +43,21 @@ k = 1600000
 [9900] = 0
 [9901] = 0
 slots = 0
+# Native inductives (docs/FORM-KERNEL.md#native-inductive-types). Constant
+# buckets 9916..9918 (tags 7..9), active inductive 9920, inductive count
+# 9921, synthesis save 9922..9924, constructor pool cursor 9925, recursor
+# key 9926/9927, pending commit 9929. Inductive rows at 43000 (4 words:
+# constructors, global of the type, sealed, first constructor row), constructor
+# rows at 43200 (arity, global, index, inductive row), synthesized recursor
+# type actions at 47402. No row holds a heap pointer.
+[9916] = 0
+[9917] = 0
+[9918] = 0
+[9920] = 0
+[9921] = 0
+[9924] = 0
+[9925] = 43200
+[9929] = 0
 
 # Direct-mapped rewrite results, local to this frame. Empty the key in
 # every slot even when running on dirty RAM. No canonical node is zero.
@@ -61,6 +76,12 @@ if sp > 524282 goto reject
 op = [pc]
 arg = [pc + 1]
 pc = pc + 2
+# A native type or constructor value must be committed immediately.
+if [9929] == 0 goto dispatch
+if op != 7 goto reject
+[9929] = 0
+dispatch:
+if op >= 10 goto native
 if op == 0 goto universe
 if op == 1 goto local
 if op == 2 goto global
@@ -121,9 +142,15 @@ trace:
 node = node - 6
 if [node + 3] == 0 goto older
 if [node] < 2 goto older
+if [node] == 9 goto trace_motive
+if [node] > 6 goto older
 a = [node + 1]
 b = [node + 2]
 [a + 3] = 1
+[b + 3] = 1
+goto older
+trace_motive:
+b = [node + 2]
 [b + 3] = 1
 older:
 if node > 2600000 goto trace
@@ -138,11 +165,18 @@ tag = [node]
 a = [node + 1]
 b = [node + 2]
 if tag < 2 goto moved
+if tag == 9 goto move_motive
+if tag > 6 goto moved
 a = [a + 3]
 b = [b + 3]
 if a < 2600000 goto reject
 if b < 2600000 goto reject
 if a >= p goto reject
+if b >= p goto reject
+goto moved
+move_motive:
+b = [b + 3]
+if b < 2600000 goto reject
 if b >= p goto reject
 moved:
 [node + 3] = p
@@ -171,6 +205,9 @@ if p < arg goto relocate
 # Internal op 9 cannot enter from the input (both readers reject it).
 [9900] = 0
 [9901] = 0
+[9916] = 0
+[9917] = 0
+[9918] = 0
 slots = 0
 op = 9
 node = 2600000
@@ -568,7 +605,7 @@ fuel = fuel - 1
 if tag == 5 goto contract
 if tag != 4 goto bucket
 contract:
-if [a] != 3 goto bucket
+if [a] != 3 goto iota
 # Beta contraction, also for redexes created deep inside a substitution.
 node = [a + 2]
 sub = b
@@ -577,6 +614,7 @@ lift = 0
 goto rewrite
 
 bucket:
+if tag >= 7 goto constant_bucket
 p = 9900 + tag
 if tag == 0 goto lookup
 if tag != 1 goto composite
@@ -606,6 +644,9 @@ p = p + 14010004
 goto lookup
 fallback:
 p = p + 4
+goto lookup
+constant_bucket:
+p = 9909 + tag
 lookup:
 if op == 9 goto link_node
 node = [p]
@@ -647,6 +688,7 @@ free_start:
 if op == 9 goto next_index
 q = 0
 if tag == 0 goto free_index
+if tag >= 7 goto free_index
 q = a
 if tag == 1 goto free_index
 q = [b + 5]
@@ -799,6 +841,7 @@ if tag == 1 goto variable
 goto memo
 eta_visit:
 if tag < 2 goto result
+if tag >= 7 goto result
 memo:
 # A normal form is a DAG. Rewriting an open shared subtree from scratch
 # at every occurrence can exhaust fuel even on a small final proof.
@@ -937,6 +980,10 @@ if p == 12 goto eta_drop
 if p == 13 goto proof_app
 if p == 14 goto projected_left
 if p == 15 goto projected_right
+if p == 16 goto iota_acc
+if p == 17 goto iota_hyp
+if p == 21 goto native_value
+if p == 23 goto recursor_value
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1
@@ -955,12 +1002,447 @@ p = [k + 4]
 goto result
 
 finish:
+if [9924] != 0 goto synthesized
 if globals == 0 goto reject
 if ctx != 50000 goto reject
 if sp != 100000 goto reject
 [524286] = globals
 [524287] = 1
 goto halt
+# Native inductive types. Wire opcodes 10 (type), 11 (constructor) and 12
+# (recursor) take operand 0 and appear only as a whole root value at
+# exactly (T : Sort u); 10 and 11 must be committed by the next action.
+# Opcodes 13/14 (push a Type/Prop domain by pointer) exist only inside a
+# kernel-synthesized recursor type. See docs/FORM-KERNEL.md.
+native:
+if op == 13 goto push_domain
+if op == 14 goto push_domain
+if [9924] != 0 goto reject
+if arg != 0 goto reject
+if op > 12 goto reject
+if ctx != 50000 goto reject
+if sp != 100002 goto reject
+if op == 11 goto new_constructor
+if op == 12 goto new_recursor
+
+# def I : Type := (10,0). A fresh constant, sealing the active family.
+p = [sp - 2]
+if [p] != 0 goto reject
+if [p + 1] != 1 goto reject
+if [9921] >= 32 goto reject
+q = [9920]
+if q == 0 goto fresh_type
+[q + 2] = 1
+fresh_type:
+a = [9921]
+a = a + a
+a = a + a + 43000
+[a] = 0
+[a + 1] = globals + 1
+[a + 2] = 0
+[a + 3] = [9925]
+[9920] = a
+[9921] = [9921] + 1
+[9929] = 1
+tag = 7
+b = 0
+[k] = 21
+k = k + 1
+goto intern
+
+# def c : T := (11,0). T : Type is a closed non-dependent chain of Pi
+# domains ending in the active type I. Each domain is I itself or has no
+# occurrence of I at all (strict positivity, no nesting). Every node that
+# contains I was interned after I, and collection preserves order, so the
+# search prunes every older node.
+new_constructor:
+a = [9920]
+if a == 0 goto reject
+p = [sp - 1]
+if [p] != 0 goto reject
+if [p + 1] != 1 goto reject
+if [9925] >= 47200 goto reject
+p = [a + 1]
+p = p + p + 9998
+node = [p]
+q = [sp - 2]
+lift = 0
+constructor_domain:
+if q == node goto constructor_shape
+if lift >= 32 goto reject
+if [q] == 6 goto constructor_pi
+if [q] != 2 goto reject
+constructor_pi:
+p = [q + 2]
+if [p + 5] != 0 goto reject
+p = [q + 1]
+if p == node goto constructor_next
+sub = 47400
+[sub] = p
+sub = sub + 1
+positive:
+if sub == 47400 goto constructor_next
+sub = sub - 1
+p = [sub]
+if fuel == 0 goto reject
+fuel = fuel - 1
+if p == node goto reject
+if p < node goto positive
+if [p] < 2 goto positive
+if [p] > 6 goto positive
+if sub >= 49980 goto reject
+[sub] = [p + 1]
+[sub + 1] = [p + 2]
+sub = sub + 2
+goto positive
+constructor_next:
+lift = lift + 1
+q = [q + 2]
+goto constructor_domain
+constructor_shape:
+b = [9925]
+[b] = lift
+[b + 1] = globals + 1
+[b + 2] = [a]
+[b + 3] = a
+[9925] = b + 4
+[a] = [a] + 1
+[9929] = 1
+tag = 8
+[k] = 21
+k = k + 1
+goto intern
+
+native_value:
+[sp] = node
+[sp + 1] = [sp - 2]
+sp = sp + 2
+goto read
+
+# def r : T := (12,0). T must start (C : I -> Sort s) with concrete s.
+# The kernel writes the canonical recursor type R as ordinary actions,
+# runs them on the same checker, then pushes (rec, R). Commit then
+# converts T to R. Using a recursor seals its family.
+new_recursor:
+q = [sp - 2]
+if [q] != 2 goto reject
+q = [q + 1]
+if [q] != 2 goto reject
+p = [q + 1]
+if [p] != 7 goto reject
+a = [p + 1]
+b = [q + 2]
+if [b] != 0 goto reject
+if [b + 1] > 31 goto reject
+[9926] = a
+[9927] = b
+[a + 2] = 1
+if [9920] != a goto sealed
+[9920] = 0
+sealed:
+[9922] = pc
+[9923] = end
+q = 47402
+tag = [a + 1]
+p = tag + tag + 9998
+node = [p]
+[q] = 2
+[q + 1] = tag
+[q + 2] = 3
+[q + 3] = 0
+[q + 4] = 0
+[q + 5] = [b + 1]
+[q + 6] = 4
+[q + 7] = 0
+[q + 8] = 3
+[q + 9] = 0
+q = q + 10
+lift = 0
+p = [a + 3]
+arg = [a]
+minor:
+if arg == 0 goto major
+arg = arg - 1
+cut = lift
+b = [p + 1]
+b = b + b + 9999
+b = [b]
+sub = 0
+minor_domain:
+if sub == [p] goto minor_hypotheses
+if q >= 49960 goto reject
+a = [b + 1]
+[q] = 2
+[q + 1] = tag
+if a == node goto minor_open
+[q] = 13
+[q + 1] = a
+if [b] != 6 goto minor_open
+[q] = 14
+minor_open:
+[q + 2] = 3
+[q + 3] = 0
+q = q + 4
+lift = lift + 1
+sub = sub + 1
+b = [b + 2]
+goto minor_domain
+minor_hypotheses:
+b = [p + 1]
+b = b + b + 9999
+b = [b]
+sub = 0
+minor_hypothesis:
+if sub == [p] goto minor_target
+a = [b + 1]
+if a != node goto minor_skip
+if q >= 49960 goto reject
+[q] = 1
+[q + 1] = lift + 1
+[q + 2] = 1
+[q + 3] = lift - cut - sub
+[q + 4] = 6
+[q + 5] = 0
+[q + 6] = 3
+[q + 7] = 0
+q = q + 8
+lift = lift + 1
+minor_skip:
+sub = sub + 1
+b = [b + 2]
+goto minor_hypothesis
+minor_target:
+if q >= 49960 goto reject
+[q] = 1
+[q + 1] = lift + 1
+[q + 2] = 2
+[q + 3] = [p + 1]
+q = q + 4
+sub = 0
+minor_argument:
+if sub == [p] goto minor_apply
+if q >= 49960 goto reject
+[q] = 1
+[q + 1] = lift - cut - sub
+[q + 2] = 6
+[q + 3] = 0
+q = q + 4
+sub = sub + 1
+goto minor_argument
+minor_apply:
+[q] = 6
+[q + 1] = 0
+q = q + 2
+minor_close:
+if lift == cut goto minor_bind
+if q >= 49960 goto reject
+[q] = 4
+[q + 1] = 0
+q = q + 2
+lift = lift - 1
+goto minor_close
+minor_bind:
+[q] = 3
+[q + 1] = 0
+q = q + 2
+lift = lift + 1
+p = p + 4
+goto minor
+major:
+if q >= 49960 goto reject
+[q] = 2
+[q + 1] = tag
+[q + 2] = 3
+[q + 3] = 0
+[q + 4] = 1
+[q + 5] = lift + 2
+[q + 6] = 1
+[q + 7] = 1
+[q + 8] = 6
+[q + 9] = 0
+[q + 10] = 4
+[q + 11] = 0
+q = q + 12
+major_close:
+if q >= 49960 goto reject
+[q] = 4
+[q + 1] = 0
+q = q + 2
+if lift == 0 goto synthesize
+lift = lift - 1
+goto major_close
+synthesize:
+pc = 47402
+end = q
+[9924] = 1
+goto read
+
+push_domain:
+if [9924] == 0 goto reject
+[sp] = arg
+sp = sp + 1
+tag = 0
+a = 1
+if op == 13 goto domain_sort
+a = 0
+domain_sort:
+b = 0
+[k] = 0
+k = k + 1
+goto intern
+
+synthesized:
+pc = [9922]
+end = [9923]
+[9924] = 0
+if sp != 100004 goto reject
+[9929] = 1
+tag = 9
+a = [9926]
+b = [9927]
+[k] = 23
+k = k + 1
+goto intern
+recursor_value:
+[sp - 1] = [sp - 2]
+[sp - 2] = node
+goto read
+
+# Iota. (rec C m1..mn) (c a1..ak) => mj a1..ak (rec C m1..mn r)... for
+# each recursive ai = r, in order. Only fully applied recursors on fully
+# applied constructors contract. The frame (acc, rec prefix, major, next
+# step, constructor row, proof motive) is six words below each return.
+iota:
+node = b
+lift = 0
+iota_major:
+if [node] == 8 goto iota_constructor
+if [node] < 4 goto bucket
+if [node] > 5 goto bucket
+# Spine walks are bounded by the finite term and must not spend fuel.
+node = [node + 1]
+lift = lift + 1
+goto iota_major
+iota_constructor:
+p = [node + 2]
+if [p] != lift goto bucket
+q = a
+cut = 0
+iota_spine:
+if [q] == 9 goto iota_head
+if [q] < 4 goto bucket
+if [q] > 5 goto bucket
+q = [q + 1]
+cut = cut + 1
+goto iota_spine
+iota_head:
+node = [q + 1]
+if node != [p + 3] goto bucket
+sub = [node] + 1
+if cut != sub goto bucket
+node = [q + 2]
+lift = 0
+if [node + 1] != 0 goto iota_minor
+lift = 1
+iota_minor:
+sub = sub - [p + 2]
+sub = sub - 2
+q = a
+iota_find:
+if sub == 0 goto iota_frame
+q = [q + 1]
+sub = sub - 1
+goto iota_find
+iota_frame:
+if k >= 2499980 goto reject
+[k] = [q + 2]
+[k + 1] = a
+[k + 2] = b
+[k + 3] = 0
+[k + 4] = p
+[k + 5] = lift
+k = k + 6
+iota_next:
+p = [k - 2]
+cut = [k - 3]
+lift = [p]
+if cut >= lift goto iota_recursive
+[k - 3] = cut + 1
+q = [k - 4]
+sub = lift - cut
+sub = sub - 1
+iota_argument:
+if sub == 0 goto iota_typed
+q = [q + 1]
+sub = sub - 1
+goto iota_argument
+iota_typed:
+b = [q + 2]
+node = [p + 1]
+node = node + node + 9999
+node = [node]
+iota_domain:
+if cut == 0 goto iota_apply
+node = [node + 2]
+cut = cut - 1
+goto iota_domain
+iota_apply:
+tag = 4
+if [node] != 6 goto iota_call
+tag = 5
+iota_call:
+a = [k - 6]
+[k] = 16
+k = k + 1
+goto intern
+iota_acc:
+[k - 6] = node
+goto iota_next
+iota_recursive:
+sub = cut - lift
+if sub >= lift goto iota_done
+[k - 3] = cut + 1
+node = [p + 1]
+node = node + node + 9999
+node = [node]
+cut = sub
+iota_walk:
+if cut == 0 goto iota_test
+node = [node + 2]
+cut = cut - 1
+goto iota_walk
+iota_test:
+q = [p + 3]
+q = [q + 1]
+q = q + q + 9998
+if [node + 1] != [q] goto iota_next
+q = [k - 4]
+cut = lift - sub
+cut = cut - 1
+iota_select:
+if cut == 0 goto iota_inner
+q = [q + 1]
+cut = cut - 1
+goto iota_select
+iota_inner:
+tag = 4
+a = [k - 5]
+b = [q + 2]
+[k] = 17
+k = k + 1
+goto intern
+iota_hyp:
+tag = 4 + [k - 1]
+a = [k - 6]
+b = node
+[k] = 16
+k = k + 1
+goto intern
+iota_done:
+node = [k - 6]
+k = k - 6
+goto result
+
 reject:
 [524286] = globals + 1
 [524287] = 0

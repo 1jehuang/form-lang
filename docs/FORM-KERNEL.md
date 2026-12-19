@@ -229,6 +229,48 @@ application tag 5), never propositions or data indices. The actual arguments
 remain for substitution and scope checks. Comparison does not rewrite the
 submitted witness or establish general Lean equivalence.
 
+### Native inductive types (trusted-base change)
+
+Church encodings cannot compute decision procedures whose result lives in
+the encoded type itself (equality on Church `Nat` drops a universe level).
+The term kernel therefore admits a minimal family of non-indexed,
+non-parameterized inductive types. Surface syntax, all at top level with an
+empty context and committed immediately:
+
+```
+def Nat : Type := %type
+def zero : Nat := %ctor
+def succ : Nat -> Nat := %ctor
+def natRec : (C : Nat -> Sort u) -> C zero -> ((n : Nat) -> C n -> C (succ n)) -> (n : Nat) -> C n := %rec
+```
+
+Rules enforced in `bootstrap/term.form` (wire opcodes 10 `%type`, 11
+`%ctor`, 12 `%rec`, heap tags 7/8/9):
+
+- `%type` only at `T : Sort u` with `u` not Prop. At most 32 families.
+- `%ctor` belongs to the most recent open family. Its type must be a
+  non-dependent Pi chain ending in the family. Every domain is the family
+  itself or free of it (strict positivity, no nesting, no negative or
+  higher-order occurrence). Constructors after a recursor are rejected.
+- `%rec` seals the family. The kernel synthesizes the canonical recursor
+  type (motive into any `Sort u`, one minor premise per constructor with
+  induction hypotheses for recursive arguments) and requires the declared
+  type to be convertible with it. The user cannot choose the rule.
+- Iota: `rec C m1..mk (c_i a..)` reduces to `m_i a.. (ih..)` where each
+  recursive argument contributes `rec C m1..mk a`. Only on a constructor
+  head with full arity. Non-lambda heads in `contract` dispatch to iota.
+
+`by decide` elaborates to the global named `decide`. The library
+(`FormLang/Native.form`) defines `decide : Holds yes` with
+`Holds b := bitRec Type1 Truth Falsity b`, so `by decide` checks `Holds e`
+exactly when `e` iota-reduces to `yes`. Soundness of each decision
+procedure is a Form lemma (for example `beq_sound : Holds (beq a b) -> EqNat a b`),
+not a kernel rule. Rejection regressions: wrong recursor type, negative and
+nested-negative occurrences, `%type : Prop`, dependent constructors, late
+constructors, binder-nested `%rec`, and `Holds (beq zero (succ zero))`.
+
+Trusted additions: positivity check, recursor synthesis, iota. No new axioms.
+
 ## Baseline rewriting
 
 [KernelTyping](../FormLang/KernelTyping.form) allows closed weakening,
