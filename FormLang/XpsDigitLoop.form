@@ -1,0 +1,85 @@
+import XpsDigits
+
+theorem xdInduct (P : Count -> Count -> Prop) (one : P 1 1)
+    (more : forall (b k : Count), XDPlace b k -> P b k -> P (timesI 10 b) (succN k))
+    (b k : Count) (h : XDPlace b k) : P b k :=
+  both_right (XDPlace b k) (P b k)
+    (h (fun (q n : Count) => Both (XDPlace q n) (P q n))
+      (both_intro (XDPlace 1 1) (P 1 1) xdOne one)
+      (fun (q n : Count) (ih : Both (XDPlace q n) (P q n)) =>
+        ih (Both (XDPlace (timesI 10 q) (succN n)) (P (timesI 10 q) (succN n)))
+          (fun (place : XDPlace q n) (prior : P q n) =>
+            both_intro (XDPlace (timesI 10 q) (succN n)) (P (timesI 10 q) (succN n))
+              (xdUp place) (more q n place prior))))
+
+theorem xdLength {b k : Count} (place : XDPlace b k) : IsCount k :=
+  place (fun (q n : Count) => IsCount n) xOne (fun (q n : Count) => is_succ n)
+
+theorem xdMoreRoom {i k : Count} (hi : IsCount i) (room : LeN (addN i (succN k)) 128) :
+    LeN (addN (succN i) k) 128 := nat_add_succ i k hi (fun (c : Count) => LeN c 128) room
+
+theorem xdFirst {i k : Count} (hi : IsCount i) (hk : IsCount k) (room : LeN (addN i (succN k)) 128) :
+    LtN i 128 := nat_le_trans (succN i) (addN (succN i) k) 128
+      (nat_le_add_right (succN i) k (is_succ i hi) hk) (@xdMoreRoom i k hi room)
+
+def XDDigits (d : XShift) (base : Count) (own : XMOwn) (ret : XARet) (digits : XDLoop) (b k : Count) : Prop :=
+  forall (p used n : Count) (text : SXText) (s : XAState), XMCursor base p used text own s ->
+    LeN (addN used k) 128 -> SXWord d n -> SXWord d b -> LtN n (timesI 10 b) ->
+    (forall (end : Count) (printed : SXText) (t : XAState), XDSpell b k n text printed ->
+      XMCursor base end (addN used k) printed own t -> ret end t) -> digits p n b s
+
+theorem xdUnits (d : XShift) (law : XDouble d) (wr : XAWrite) (base : Count) (own : XMOwn)
+    (buf : XMBuf d base wr own) (ret : XARet) (digits : XDLoop) (emit : XDEmit d wr ret digits) :
+    XDDigits d base own ret digits 1 1 :=
+  fun (p used n : Count) (text : SXText) (s : XAState) (cur : XMCursor base p used text own s)
+    (room : LeN (addN used 1) 128) (word : SXWord d n) (den : SXWord d 1) (small : LtN n 10)
+    (out : forall (end : Count) (printed : SXText) (t : XAState), XDSpell 1 1 n text printed ->
+      XMCursor base end (addN used 1) printed own t -> ret end t) =>
+  let end := addN p 2;
+  have hu : IsCount used := XMCursor_used base p used text own s cur;
+  smShare law xdEmit d law wr base own buf ret digits emit p used n 1 n 0 0 1 text s cur
+    (@xdFirst used 0 hu is_zero room) word den (xdOneRemainder n (sxNat word)) small xdLast
+    (fun (t : XAState) (h : XMCursor base end (succN used) (xdPush text n) own t) =>
+      @xaSame 0 0 (ret end) (digits end 0 0) t (nat_refl 0)
+        (out end (xdPush text n) t (xdUnit n text (sxNat word) small)
+          (nat_symm (addN used 1) (succN used)
+            (nat_trans (addN used 1) (succN (addN used 0)) (succN used) (nat_add_succ used 0 hu)
+              (nat_congr succN (addN used 0) used (nat_add_zero used hu)))
+            (fun (i : Count) => XMCursor base end i (xdPush text n) own t) h)))
+
+theorem xdTens (d : XShift) (law : XDouble d) (wr : XAWrite) (base : Count) (own : XMOwn)
+    (buf : XMBuf d base wr own) (ret : XARet) (digits : XDLoop) (emit : XDEmit d wr ret digits)
+    (b k : Count) (place : XDPlace b k) (ih : XDDigits d base own ret digits b k) :
+    XDDigits d base own ret digits (timesI 10 b) (succN k) :=
+  let q := timesI 10 b;
+  fun (p used n : Count) (text : SXText) (s : XAState) (cur : XMCursor base p used text own s)
+    (room : LeN (addN used (succN k)) 128) (word : SXWord d n) (den : SXWord d q) (small : LtN n (timesI 10 q))
+    (out : forall (end : Count) (printed : SXText) (t : XAState), XDSpell q (succN k) n text printed ->
+      XMCursor base end (addN used (succN k)) printed own t -> ret end t) =>
+  let goal := digits p n q s;
+  have hu : IsCount used := XMCursor_used base p used text own s cur;
+  xdPositive place goal (fun (hb : IsCount b) (pos : LtN 0 b) =>
+    have lt : LtN b q := xdStrict hb pos;
+    divrem_exists n q (sxNat word) (sxNat den) (nat_le_trans 1 b q pos (xLeWeak lt)) goal
+      (fun (v r : Count) (div : DivRem n q v r) =>
+        have digit : LtN v 10 := xdCoefficient (sxNat den) small div;
+        divrem_elim n q v r div goal (fun (hv : IsCount v) (hr : IsCount r) (low : LtN r q)
+          (eq : EqN (addN (timesI v q) r) n) =>
+          smShare law xdEmit d law wr base own buf ret digits emit p used n q v r b 0 text s cur
+            (xdFirst hu (xdLength place) room) word den div digit (xdBack hb)
+            (fun (t : XAState) (h : XMCursor base (addN p 2) (succN used) (xdPush text v) own t) =>
+              @xaDiff b 0 (ret (addN p 2)) (digits (addN p 2) r b) t (sxPosNE pos)
+                (ih (addN p 2) (succN used) r (xdPush text v) t h (xdMoreRoom hu room)
+                  (xdSmaller den hr low) (xdSmaller den hb lt) low
+                  (fun (end : Count) (printed : SXText) (u : XAState) (spell : XDSpell b k r (xdPush text v) printed)
+                    (cursor : XMCursor base end (addN (succN used) k) printed own u) =>
+                    out end printed u (xdHigher b k n v r text printed place digit div spell)
+                      (nat_symm (addN used (succN k)) (addN (succN used) k) (nat_add_succ used k hu)
+                        (fun (i : Count) => XMCursor base end i printed own u) cursor)))))))
+
+theorem xdDigits (d : XShift) (law : XDouble d) (wr : XAWrite) (base : Count) (own : XMOwn)
+    (buf : XMBuf d base wr own) (ret : XARet) (digits : XDLoop) (emit : XDEmit d wr ret digits)
+    (b k : Count) (place : XDPlace b k) : XDDigits d base own ret digits b k :=
+  smShare law xdInduct (XDDigits d base own ret digits)
+    (smShare law xdUnits d law wr base own buf ret digits emit)
+    (smShare law xdTens d law wr base own buf ret digits emit) b k place

@@ -1,0 +1,66 @@
+import XpsDigitLoop
+
+# The first printed place is the units place or a place no larger
+# than the number. Together with the upper inequality this excludes
+# leading zeroes, without excluding the single digit spelling of zero.
+def XDLead (b n : Count) : Prop := XEither (EqN b 1) (LeN b n)
+def XDDecimal (n : Count) (a b : SXText) (k : Count) : Prop :=
+  forall (Z : Prop), (forall (q : Count), XDPlace q k -> XDLead q n -> LtN n (timesI 10 q) ->
+    XDSpell q k n a b -> Z) -> Z
+
+def XDSkip (d : XShift) (skip digits : XDLoop) : Prop :=
+  forall (p n q : Count) (s : XAState), xfDecimal_skipRun (xdQ d) skip digits p n q s -> skip p n q s
+
+theorem xdSkip (d : XShift) (law : XDouble d) (skip digits : XDLoop) (rule : XDSkip d skip digits)
+    (p n : Count) (m : XAState) (word : SXWord d n)
+    (start : forall (b k : Count), XDPlace b k -> SXWord d b -> LeN k 20 -> XDLead b n ->
+      LtN n (timesI 10 b) -> digits p n b m) (seed : XDSeed d) : skip p n (xcTen19 d) m :=
+  let walk := fun (b k : Count) => SXWord d b -> LeN k 20 -> LtN n (timesI 10 b) -> skip p n b m;
+  have unit : walk 1 1 := fun (den : SXWord d 1) (room : LeN 1 20) (top : LtN n 10) =>
+    let pass := digits p n 1;
+    let dec := xdQ d 1 10 (fun (r : Count) => skip p n r);
+    rule p n 1 m (@xaSame 1 1 pass (xaLt n 1 dec pass) m (nat_refl 1)
+      (start 1 1 xdOne den room (xInL (EqN 1 1) (LeN 1 n) (nat_refl 1)) top));
+  have up : forall (b k : Count), XDPlace b k -> walk b k -> walk (timesI 10 b) (succN k) :=
+    fun (b k : Count) (place : XDPlace b k) (ih : walk b k) =>
+    let q := timesI 10 b;
+    let pass := digits p n q;
+    let dec := xdQ d q 10 (fun (r : Count) => skip p n r);
+    fun (den : SXWord d q) (room : LeN (succN k) 20) (top : LtN n (timesI 10 q)) =>
+    xdPositive place (skip p n q m) (fun (hb : IsCount b) (pos : LtN 0 b) =>
+      have lt : LtN b q := xdStrict hb pos;
+      have ne : sxNE q 1 := fun (e : EqN q 1) => nat_lt_irrefl 1 xOne
+        (e (LtN 1) (nat_lt_of_le_of_lt 1 b q pos lt));
+      rule p n q m (@xaDiff q 1 pass (xaLt n q dec pass) m ne
+        (@xaCompare n q dec pass m (sxNat word) (sxNat den)
+          (fun (low : LtN n q) => smShare law xdDivide d xaLeft q 10 b 0 den (xdWordTen d law) (xdBack hb)
+            (fun (r : Count) => skip p n r) m (ih (xdSmaller den hb lt)
+              (nat_le_trans k (succN k) 20 (nat_le_step k k (nat_le_refl k)) room) low))
+          (fun (le : LeN q n) => start q (succN k) (xdUp place) den room (xInR (EqN q 1) (LeN q n) le) top))));
+  smShare law xdInduct walk unit up (xcTen19 d) 20 (XDSeed_place d seed)
+    (XDSeed_word d seed) (nat_le_refl 20)
+    (nat_le_trans (succN n) (sxWordBase d) (timesI 10 (xcTen19 d)) (sxBound word) (XDSeed_covers d seed))
+
+def XDNumber (d : XShift) (base : Count) (own : XMOwn) (number : XA2) : Prop :=
+  forall (p used n : Count) (text : SXText) (m : XAState), XMCursor base p used text own m ->
+    LeN (addN used 20) 128 -> SXWord d n -> forall (ret : XARet),
+    (forall (end k : Count) (printed : SXText) (t : XAState), LeN k 20 -> XDDecimal n text printed k ->
+      XMCursor base end (addN used k) printed own t -> ret end t) -> number p n ret m
+
+theorem xdNumberTotal (d : XShift) (law : XDouble d) (wr : XAWrite) (base : Count) (own : XMOwn)
+    (buf : XMBuf d base wr own) (seed : XDSeed d) : XDNumber d base own (xdNumber d wr) :=
+  fun (p used n : Count) (text : SXText) (m : XAState) (cur : XMCursor base p used text own m)
+    (room : LeN (addN used 20) 128) (word : SXWord d n) (ret : XARet)
+    (done : forall (end k : Count) (printed : SXText) (t : XAState), LeN k 20 -> XDDecimal n text printed k ->
+      XMCursor base end (addN used k) printed own t -> ret end t)
+    (skip digits : XDLoop) (emit : XDEmit d wr ret digits) (jump : XDSkip d skip digits) =>
+  have hu : IsCount used := XMCursor_used base p used text own m cur;
+  smShare law xdSkip d law skip digits jump p n m word
+    (fun (b k : Count) (place : XDPlace b k) (den : SXWord d b) (len : LeN k 20)
+      (first : XDLead b n) (high : LtN n (timesI 10 b)) =>
+      smShare law xdDigits d law wr base own buf ret digits emit b k place p used n text m cur
+        (nat_le_trans (addN used k) (addN used 20) 128 (nat_add_le_add_left k 20 used hu len) room) word den high
+        (fun (end : Count) (printed : SXText) (t : XAState) (spell : XDSpell b k n text printed)
+          (cursor : XMCursor base end (addN used k) printed own t) =>
+          done end k printed t len (fun (Z : Prop) (use : forall (q : Count), XDPlace q k -> XDLead q n ->
+            LtN n (timesI 10 q) -> XDSpell q k n text printed -> Z) => use b place first high spell) cursor)) seed
