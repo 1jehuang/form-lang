@@ -480,3 +480,133 @@ theorem settled (s b cap p hi : Nat) (c : Cfg) (g u z n f : Nat) (h : Run s b ca
         (@eq_symm Nat (mem c two) (add g (total (mem c) n256)) (accv_1 (mem c two) (mem c three) (total (mem c) n256) g zero zero zero f (accounting s b cap p hi c g u z n zero zero zero f h)))
         (eq_refl (add (add s (natDiv (natSub hi b) p)) (total (mem c) n256)))
         (add_le_add_r g (add s (natDiv (natSub hi b) p)) (quota_bound s b cap p hi c g u z n (project s b cap p hi c g u z n zero zero zero f h) hs hb hp) (total (mem c) n256))))
+
+# ---------------------------------------------------------------------------
+# Executable paths and replay. One fresh TSO thread per dynamic locked
+# operation is appended in front of the unused suffix `tail`.
+def dapp : Ths -> Ths -> Ths := fun (l k : Ths) => thsRec (fun (x : Ths) => Ths) k (fun (h : Th) (t r : Ths) => tcons h r) l
+def NthP : Th -> Ths -> Ths -> Prop := fun (y : Th) (tl l : Ths) => Eq Th (nth (dapp l (tcons y tl)) (tlength l)) y
+theorem nth_dapp (y : Th) (tl : Ths) : forall (l : Ths), Eq Th (nth (dapp l (tcons y tl)) (tlength l)) y :=
+  thsInd (NthP y tl) (eq_refl y) (fun (h : Th) (t : Ths) (ih : NthP y tl t) => ih)
+def SetP : Th -> Th -> Ths -> Ths -> Prop := fun (y v : Th) (tl l : Ths) => Eq Ths (tset (dapp l (tcons y tl)) (tlength l) v) (dapp l (tcons v tl))
+theorem tset_dapp (y v : Th) (tl : Ths) : forall (l : Ths), Eq Ths (tset (dapp l (tcons y tl)) (tlength l) v) (dapp l (tcons v tl)) :=
+  thsInd (SetP y v tl) (eq_refl (tcons v tl))
+    (fun (h : Th) (t : Ths) (ih : SetP y v tl t) => @eq_congr Ths Ths (tset (dapp t (tcons y tl)) (tlength t) v) (dapp t (tcons v tl)) (tcons h) ih)
+def LenP : Th -> Ths -> Ths -> Prop := fun (y : Th) (tl l : Ths) => Lt (tlength l) (tlength (dapp l (tcons y tl)))
+theorem len_dapp (y : Th) (tl : Ths) : forall (l : Ths), Lt (tlength l) (tlength (dapp l (tcons y tl))) :=
+  thsInd (LenP y tl) decide (fun (h : Th) (t : Ths) (ih : LenP y tl t) => ih)
+def SnocP : Th -> Ths -> Ths -> Prop := fun (y : Th) (tl l : Ths) => Eq Ths (dapp (dapp l (tcons y tnil)) tl) (dapp l (tcons y tl))
+theorem dapp_snoc (y : Th) (tl : Ths) : forall (l : Ths), Eq Ths (dapp (dapp l (tcons y tnil)) tl) (dapp l (tcons y tl)) :=
+  thsInd (SnocP y tl) (eq_refl (tcons y tl))
+    (fun (h : Th) (t : Ths) (ih : SnocP y tl t) => @eq_congr Ths Ths (dapp (dapp t (tcons y tnil)) tl) (dapp t (tcons y tl)) (tcons h) ih)
+
+def bump : Heap -> Nat -> Heap := fun (m : Heap) (j : Nat) => upd m j (add (m j) one)
+def chargeOn : Nat -> Heap -> Heap := fun (cpu : Nat) (m : Heap) =>
+  pick Heap (beq (m one) zero) (bump (bump (bump m two) three) (add four (slot cpu))) (upd (bump m two) one (natSub (m one) one))
+def refillK : Nat -> Nat -> Nat -> Heap -> Nat -> Heap := fun (cap p now : Nat) (m : Heap) (k : Nat) =>
+  pick Heap (beq k zero) m (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k)))
+def refill : Nat -> Nat -> Nat -> Heap -> Heap := fun (cap p now : Nat) (m : Heap) => refillK cap p now m (mint (m zero) now p)
+def roundT : Nat -> Heap -> Heap -> Heap := fun (j : Nat) (m t : Heap) =>
+  pick Heap (beq (t one) zero) t (upd (upd t one (natSub (t one) one)) j (natSub (m j) one))
+def round : Nat -> Nat -> Nat -> Nat -> Heap -> Heap := fun (cpu cap p now : Nat) (m : Heap) =>
+  pick Heap (beq (m (add four (slot cpu))) zero) m (roundT (add four (slot cpu)) m (refill cap p now m))
+
+def Real : Nat -> Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop :=
+  fun (s b cap p hi : Nat) (m : Heap) (g u z n a w r f : Nat) =>
+    forall (tail : Ths), Ex Ths (fun (front : Ths) => Run s b cap p hi (mkCfg (dapp front tail) m) g u z n a w r f)
+def Boundary : Nat -> Nat -> Nat -> Nat -> Nat -> Heap -> Prop := fun (s b cap p hi : Nat) (m : Heap) =>
+  Ex Nat (fun (g : Nat) => Ex Nat (fun (u : Nat) => Ex Nat (fun (z : Nat) => Ex Nat (fun (n : Nat) => Ex Nat (fun (f : Nat) =>
+    Real s b cap p hi m g u z n zero zero zero f)))))
+theorem bnd_mk (s b cap p hi : Nat) (m : Heap) (g u z n f : Nat) (h : Real s b cap p hi m g u z n zero zero zero f) : Boundary s b cap p hi m :=
+  ex_intro (fun (g : Nat) => Ex Nat (fun (u : Nat) => Ex Nat (fun (z : Nat) => Ex Nat (fun (n : Nat) => Ex Nat (fun (f : Nat) =>
+    Real s b cap p hi m g u z n zero zero zero f))))) g
+  (ex_intro (fun (u : Nat) => Ex Nat (fun (z : Nat) => Ex Nat (fun (n : Nat) => Ex Nat (fun (f : Nat) =>
+    Real s b cap p hi m g u z n zero zero zero f)))) u
+  (ex_intro (fun (z : Nat) => Ex Nat (fun (n : Nat) => Ex Nat (fun (f : Nat) => Real s b cap p hi m g u z n zero zero zero f))) z
+  (ex_intro (fun (n : Nat) => Ex Nat (fun (f : Nat) => Real s b cap p hi m g u z n zero zero zero f)) n
+  (ex_intro (fun (f : Nat) => Real s b cap p hi m g u z n zero zero zero f) f h))))
+# Eliminator for Boundary.
+theorem bnd_elim (s b cap p hi : Nat) (m : Heap) (G : Prop) (h : Boundary s b cap p hi m)
+    (k : forall (g u z n f : Nat), Real s b cap p hi m g u z n zero zero zero f -> G) : G :=
+  h G (fun (g : Nat) (h1 : Ex Nat (fun (u : Nat) => Ex Nat (fun (z : Nat) => Ex Nat (fun (n : Nat) => Ex Nat (fun (f : Nat) => Real s b cap p hi m g u z n zero zero zero f))))) =>
+    h1 G (fun (u : Nat) (h2 : Ex Nat (fun (z : Nat) => Ex Nat (fun (n : Nat) => Ex Nat (fun (f : Nat) => Real s b cap p hi m g u z n zero zero zero f)))) =>
+      h2 G (fun (z : Nat) (h3 : Ex Nat (fun (n : Nat) => Ex Nat (fun (f : Nat) => Real s b cap p hi m g u z n zero zero zero f))) =>
+        h3 G (fun (n : Nat) (h4 : Ex Nat (fun (f : Nat) => Real s b cap p hi m g u z n zero zero zero f)) =>
+          h4 G (fun (f : Nat) (h5 : Real s b cap p hi m g u z n zero zero zero f) => k g u z n f h5)))))
+
+theorem initial (s b cap p hi : Nat) (m : Heap) (hm : Eq Nat (m zero) b) (ht : Eq Nat (m one) s) (hc : Eq Nat (m two) zero) (hw : Eq Nat (m three) zero)
+    (hd : Eq Nat (total m n256) zero) : Boundary s b cap p hi m :=
+  bnd_mk s b cap p hi m zero zero zero zero zero
+    (fun (tail : Ths) => ex_intro (fun (front : Ths) => Run s b cap p hi (mkCfg (dapp front tail) m) zero zero zero zero zero zero zero zero) tnil
+      (run_init s b cap p hi (mkCfg tail m) hm ht hc hw hd))
+
+def incR : Nat -> Heap := fun (j : Nat) => upd (upd r0 one j) three one
+def incTh : Nat -> Th := fun (j : Nat) => mkTh (ocons incOp onil) (incR j) bnil
+def incDone : Heap -> Nat -> Th := fun (m : Heap) (j : Nat) => mkTh onil (upd (incR j) four (m j)) bnil
+theorem inc_fresh (m : Heap) (j : Nat) (l tail : Ths) :
+    Inc (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) j :=
+  ex_intro (fun (i : Nat) => And (Lt i (tlength (dapp l (tcons (incTh j) tail)))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+      IncAt (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) j i p r b t)))))) (tlength l)
+    (@and_intro (Lt (tlength l) (tlength (dapp l (tcons (incTh j) tail)))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+      IncAt (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) j (tlength l) p r b t)))))
+      (len_dapp (incTh j) tail l)
+      (ex_intro (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+          IncAt (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) j (tlength l) p r b t)))) onil
+        (ex_intro (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+            IncAt (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) j (tlength l) onil r b t))) (incR j)
+          (ex_intro (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+              IncAt (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) j (tlength l) onil (incR j) b t)) bnil
+            (ex_intro (fun (t : Heap) =>
+                IncAt (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) j (tlength l) onil (incR j) bnil t) (upd (incR j) four (m j))
+              (fun (R : Prop) (k : Eq Th (nth (dapp l (tcons (incTh j) tail)) (tlength l)) (incTh j) -> Eq Nat (incR j one) j -> Eq Nat (incR j three) one ->
+                  Eq Res (exec1 incOp (incR j) bnil m) (rsome (upd (incR j) four (m j)) bnil (bump m j)) ->
+                  Eq Ths (dapp l (tcons (incDone m j) tail)) (tset (dapp l (tcons (incTh j) tail)) (tlength l) (incDone m j)) -> R) =>
+                k (nth_dapp (incTh j) tail l) (eq_refl j) (eq_refl one) (eq_refl (rsome (upd (incR j) four (m j)) bnil (bump m j)))
+                  (@eq_symm Ths (tset (dapp l (tcons (incTh j) tail)) (tlength l) (incDone m j)) (dapp l (tcons (incDone m j) tail)) (tset_dapp (incTh j) (incDone m j) tail l))))))))
+theorem extend_inc (s b cap p hi : Nat) (m : Heap) (j g u z n a w r f G U Z N A W R F : Nat) (h : Real s b cap p hi m g u z n a w r f)
+    (site : forall (c d : Cfg), Run s b cap p hi c g u z n a w r f -> Inc c d j -> Run s b cap p hi d G U Z N A W R F) :
+    Real s b cap p hi (bump m j) G U Z N A W R F :=
+  fun (tail : Ths) => h (tcons (incTh j) tail) (Ex Ths (fun (front : Ths) => Run s b cap p hi (mkCfg (dapp front tail) (bump m j)) G U Z N A W R F))
+    (fun (l : Ths) (hl : Run s b cap p hi (mkCfg (dapp l (tcons (incTh j) tail)) m) g u z n a w r f) =>
+      ex_intro (fun (front : Ths) => Run s b cap p hi (mkCfg (dapp front tail) (bump m j)) G U Z N A W R F) (dapp l (tcons (incDone m j) tnil))
+        (@eq_subst Ths (dapp l (tcons (incDone m j) tail)) (dapp (dapp l (tcons (incDone m j) tnil)) tail)
+          (fun (q : Ths) => Run s b cap p hi (mkCfg q (bump m j)) G U Z N A W R F)
+          (@eq_symm Ths (dapp (dapp l (tcons (incDone m j) tnil)) tail) (dapp l (tcons (incDone m j) tail)) (dapp_snoc (incDone m j) tail l))
+          (site (mkCfg (dapp l (tcons (incTh j) tail)) m) (mkCfg (dapp l (tcons (incDone m j) tail)) (bump m j)) hl (inc_fresh m j l tail))))
+
+def casR : Heap -> Nat -> Nat -> Heap := fun (m : Heap) (j v : Nat) => upd (upd (upd r0 one j) two (m j)) three v
+def casTh : Heap -> Nat -> Nat -> Th := fun (m : Heap) (j v : Nat) => mkTh (ocons casOp onil) (casR m j v) bnil
+def casDone : Heap -> Nat -> Nat -> Th := fun (m : Heap) (j v : Nat) => mkTh onil (upd (casR m j v) four (m j)) bnil
+theorem cas_fresh (m : Heap) (j v : Nat) (l tail : Ths) :
+    Cas (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) j (m j) v (m j) :=
+  ex_intro (fun (i : Nat) => And (Lt i (tlength (dapp l (tcons (casTh m j v) tail)))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+      CasAt (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) j (m j) v (m j) i p r b t)))))) (tlength l)
+    (@and_intro (Lt (tlength l) (tlength (dapp l (tcons (casTh m j v) tail)))) (Ex Ops (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+      CasAt (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) j (m j) v (m j) (tlength l) p r b t)))))
+      (len_dapp (casTh m j v) tail l)
+      (ex_intro (fun (p : Ops) => Ex Heap (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+          CasAt (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) j (m j) v (m j) (tlength l) p r b t)))) onil
+        (ex_intro (fun (r : Heap) => Ex Buf (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+            CasAt (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) j (m j) v (m j) (tlength l) onil r b t))) (casR m j v)
+          (ex_intro (fun (b : Buf) => Ex Heap (fun (t : Heap) =>
+              CasAt (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) j (m j) v (m j) (tlength l) onil (casR m j v) b t)) bnil
+            (ex_intro (fun (t : Heap) =>
+                CasAt (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) j (m j) v (m j) (tlength l) onil (casR m j v) bnil t) (upd (casR m j v) four (m j))
+              (fun (R : Prop) (k : Eq Th (nth (dapp l (tcons (casTh m j v) tail)) (tlength l)) (casTh m j v) -> Eq Nat (casR m j v one) j -> Eq Nat (casR m j v two) (m j) ->
+                  Eq Nat (casR m j v three) v -> Eq Res (exec1 casOp (casR m j v) bnil m) (rsome (upd (casR m j v) four (m j)) bnil (upd m j v)) ->
+                  Eq Nat (upd (casR m j v) four (m j) four) (m j) ->
+                  Eq Ths (dapp l (tcons (casDone m j v) tail)) (tset (dapp l (tcons (casTh m j v) tail)) (tlength l) (casDone m j v)) -> R) =>
+                k (nth_dapp (casTh m j v) tail l) (eq_refl j) (eq_refl (m j)) (eq_refl v)
+                  (@eq_congr Heap Res (pick Heap (beq (m j) (m j)) (upd m j v) m) (upd m j v) (fun (q : Heap) => rsome (upd (casR m j v) four (m j)) bnil q) (pickH_refl (m j) (upd m j v) m))
+                  (eq_refl (m j))
+                  (@eq_symm Ths (tset (dapp l (tcons (casTh m j v) tail)) (tlength l) (casDone m j v)) (dapp l (tcons (casDone m j v) tail)) (tset_dapp (casTh m j v) (casDone m j v) tail l))))))))
+theorem extend_cas (s b cap p hi : Nat) (m : Heap) (j v g u z n a w r f G U Z N A W R F : Nat) (h : Real s b cap p hi m g u z n a w r f)
+    (site : forall (c d : Cfg), Run s b cap p hi c g u z n a w r f -> Cas c d j (m j) v (m j) -> Run s b cap p hi d G U Z N A W R F) :
+    Real s b cap p hi (upd m j v) G U Z N A W R F :=
+  fun (tail : Ths) => h (tcons (casTh m j v) tail) (Ex Ths (fun (front : Ths) => Run s b cap p hi (mkCfg (dapp front tail) (upd m j v)) G U Z N A W R F))
+    (fun (l : Ths) (hl : Run s b cap p hi (mkCfg (dapp l (tcons (casTh m j v) tail)) m) g u z n a w r f) =>
+      ex_intro (fun (front : Ths) => Run s b cap p hi (mkCfg (dapp front tail) (upd m j v)) G U Z N A W R F) (dapp l (tcons (casDone m j v) tnil))
+        (@eq_subst Ths (dapp l (tcons (casDone m j v) tail)) (dapp (dapp l (tcons (casDone m j v) tnil)) tail)
+          (fun (q : Ths) => Run s b cap p hi (mkCfg q (upd m j v)) G U Z N A W R F)
+          (@eq_symm Ths (dapp (dapp l (tcons (casDone m j v) tnil)) tail) (dapp l (tcons (casDone m j v) tail)) (dapp_snoc (casDone m j v) tail l))
+          (site (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) hl (cas_fresh m j v l tail))))
