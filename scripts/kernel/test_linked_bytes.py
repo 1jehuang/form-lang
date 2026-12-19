@@ -84,6 +84,29 @@ class LinkedBytes(unittest.TestCase):
         source.write_text(text.replace('const RANGE 436', 'const RANGE 437'))
         self.check(LINUX, script=script, error=PROOF)
 
+    def test_execution_contract(self):
+        # These are well-typed changes to the calculus, not to quoted bytes.
+        # The unchanged real artifact must no longer pass the linked gate.
+        script = self.work / 'machine' / CHECK.name
+        shutil.copytree(CHECK.parent, script.parent)
+        shutil.copyfile(CHECK.parent.parent / 'CloseProbe.form', self.work / 'CloseProbe.form')
+        self.check(LINUX, script=script)
+        mutations = [
+            ('LiveArgs', 'pc z di si dx cx r8 r9 xFalse', 'pc z di si dx cx r8 z xFalse'),
+            ('LiveOperands', 'XReads xKeep (sCapture', 'XReads xDrop (sCapture'),
+            ('TraceFetch', 'k (inc p)))', 'k p))'),
+            ('TraceRun', 'r (xRun W M n e u s) t rest ->', 'r (xRun W M pc e u s) t rest ->'),
+        ]
+        for name, before, after in mutations:
+            with self.subTest(root=name):
+                file = script.parent / (name + '.form')
+                body = file.read_text()
+                self.assertEqual(body.count(before), 1)
+                file.write_text(body.replace(before, after))
+                self.check(LINUX, script=script, error=PROOF)
+                file.write_text(body)
+        self.check(LINUX, script=script)
+
     def test_publisher(self):
         # Fail in the actual normal build, before it can use its first tool.
         src = self.work / CHECK.parent.parent

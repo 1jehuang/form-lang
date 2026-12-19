@@ -1,6 +1,6 @@
 # Machine-code proofs
 
-Form checks **statement execution for linked x86-64 bytes** in the kernel
+Form checks **execution of linked x86-64 statement traces** in the kernel
 build. The legacy checks cover additional targets and execution properties.
 These are not a claim that Form already checks the entire proof chain.
 Rejection is not a proof of a compiler bug.
@@ -54,8 +54,27 @@ lines or successful boot tests.
   read both operands before writing the result, including aliases. Division
   by zero takes the fault continuation instead. The [algebra](../scripts/kernel/machine/Effects.form)
   uses one memory for locals, arguments and stores. Ordinary results expose
-  RAM, BP, SP and PC; returns also expose AX and calls pass the register file.
-  Dead scratch and flags are not observable results.
+  RAM, BP, SP and PC. Returns also expose AX. The raw call instruction
+  preserves the register file; ordinary callers export the argument registers
+  used by the callee. The two special boot and trap calls retain DI.
+* [XReady](../scripts/kernel/machine/TraceTable.form) is the required receipt
+  at each linked address. In addition to execution, it proves that a block
+  reads only the inputs declared live. A call with six arguments, for
+  example, must pass R9. Capturing a result must see AX. The physical
+  execution **does not** clear scratch registers between blocks.
+* [xLinked](../scripts/kernel/machine/LinkedRun.form) composes these
+  certificates by [induction on a source path](../scripts/kernel/machine/TraceRun.form),
+  not by running a list of blocks in file order. At each source step the
+  PC and memory must provide the [exact live bytes](../scripts/kernel/machine/TraceFetch.form)
+  of a row and the previous output must provide its inputs. The theorem
+  constructs a target execution with the same sequence of PCs, byte slices
+  and fall-through addresses, and equal final live state. It does not require
+  a successful target run. It also covers [arbitrarily long finite prefixes](../scripts/kernel/machine/TraceProgress.form);
+  the reverse direction needs determinism and a guarded source path of that
+  length. [Division by zero](../scripts/kernel/machine/TraceFault.form)
+  cannot be followed by another fetch. A path can include calls, returns,
+  branches and loops. It does not by itself show that the next fetch or
+  access is always legal, or give semantics to arbitrary gaps in the image.
 * [RawProofs](../scripts/kernel/machine/RawProofs.form) checks local boot,
   trap, return and service effects. The checker binds the fixed ranges,
   including vector padding, initialized descriptors and boot addresses,
@@ -67,12 +86,14 @@ lines or successful boot tests.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame
-and PC arithmetic), and correspondence of the specified instruction effects
+and PC arithmetic, and assembling the certified sheets), and correspondence of the specified instruction effects
 to a real CPU with suitable mappings, no unintended interference and stable
 code. The pin makes changes to the proof library and adapters reviewable;
 it does not prove those programs correct. The rejection suite changes
 source, code, descriptors, a vector and permissions. It also removes, alters
-and then re-pins a false proof in an isolated publisher fixture.
+and then re-pins a false proof in an isolated publisher fixture. Further
+controls drop a live argument or result, read a byte twice, and use the
+old PC instead of the fall-through address on the machine path.
 
 Checking ordinary regions in a Linux utility does not verify its handwritten
 assembly or recover source obligations bypassed with `--unverified`. Neither

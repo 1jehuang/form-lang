@@ -1,0 +1,60 @@
+import TraceRun
+
+# Arbitrarily long finite prefixes, not one chosen infinite branch.
+def XFinite (k : XCount) : Prop := forall (P : XCount -> Prop), P xNone ->
+  (forall (j : XCount), P j -> P (xMore j)) -> P k
+def XEvery (P : XCount -> Prop) : Prop := forall (k : XCount), XFinite k -> P k
+def XLength (W : Type1) (h : XVisits W) (k : XCount) : Prop :=
+  forall (P : XCount -> Prop), P (xCount W h) -> P k
+
+def XLong (W M : Type1) (f : XFetch W M) (db : XImage W) (v : XEnv W M XTest)
+    (s : XState W M) (k : XCount) : Prop := forall (Q : Prop),
+  (forall (z : XEnv W M XTest) (l : XStep) (t : XState W M) (h : XVisits W),
+    XSource W M f db v xId s z l t h -> XLength W h k -> Q) -> Q
+
+def XPhysicalLong (W M : Type1) (f : XFetch W M) (s : XState W M) (k : XCount) : Prop :=
+  forall (Q : Prop), (forall (d : XState W M) (h : XVisits W),
+    XPhysical W M f s d h -> XLength W h k -> Q) -> Q
+
+theorem xLong (W M : Type1) (f : XFetch W M) (db : XImage W) (ok : XChecked W db)
+    (v : XEnv W M XTest) (s : XState W M) (k : XCount) (src : XLong W M f db v s k) :
+    XPhysicalLong W M f s k :=
+  fun (Q : Prop) (use : forall (d : XState W M) (h : XVisits W),
+      XPhysical W M f s d h -> XLength W h k -> Q) =>
+    src Q (fun (z : XEnv W M XTest) (l : XStep) (t : XState W M) (h : XVisits W)
+        (p : XSource W M f db v xId s z l t h) (len : XLength W h k) =>
+      xExecute W M f db ok v s z l t h p Q
+        (fun (d : XState W M) (run : XPhysical W M f s d h) (vis : XVisible l)
+            (live : XLive W M z l t d) => use d h run len))
+
+theorem xUnbounded (W M : Type1) (f : XFetch W M) (db : XImage W) (ok : XChecked W db)
+    (v : XEnv W M XTest) (s : XState W M) (src : XEvery (XLong W M f db v s)) :
+    XEvery (XPhysicalLong W M f s) :=
+  fun (k : XCount) (fin : XFinite k) => xLong W M f db ok v s k (src k fin)
+
+# Conditional target-only uniqueness by substitution. Relational fetch may
+# branch: simulation alone cannot identify an arbitrary physical outcome.
+def XDeterminate (W M : Type1) (f : XFetch W M) (s : XState W M) (k : XCount) : Prop :=
+  forall (a : XState W M) (g : XVisits W) (d : XState W M) (h : XVisits W),
+    XPhysical W M f s a g -> XLength W g k -> XPhysical W M f s d h -> XLength W h k ->
+    forall (P : XState W M -> XVisits W -> Prop), P a g -> P d h
+
+def XOutcome (W M : Type1) (f : XFetch W M) (db : XImage W) (v : XEnv W M XTest)
+    (s d : XState W M) (h : XVisits W) : Prop := forall (Q : Prop),
+  (forall (z : XEnv W M XTest) (l : XStep) (t : XState W M),
+    XSource W M f db v xId s z l t h -> XVisible l -> XLive W M z l t d -> Q) -> Q
+
+theorem xReflect (W M : Type1) (f : XFetch W M) (db : XImage W) (ok : XChecked W db)
+    (v : XEnv W M XTest) (s : XState W M) (k : XCount) (src : XLong W M f db v s k)
+    (det : XDeterminate W M f s k) (d : XState W M) (h : XVisits W)
+    (run : XPhysical W M f s d h) (len : XLength W h k) : XOutcome W M f db v s d h :=
+  src (XOutcome W M f db v s d h)
+    (fun (z : XEnv W M XTest) (l : XStep) (t : XState W M) (g : XVisits W)
+        (p : XSource W M f db v xId s z l t g) (size : XLength W g k) =>
+      xExecute W M f db ok v s z l t g p (XOutcome W M f db v s d h)
+        (fun (a : XState W M) (path : XPhysical W M f s a g) (vis : XVisible l)
+            (live : XLive W M z l t a) =>
+          det a g d h path size run len (XOutcome W M f db v s)
+            (fun (Q : Prop) (use : forall (e : XEnv W M XTest) (i : XStep) (u : XState W M),
+                XSource W M f db v xId s e i u g -> XVisible i -> XLive W M e i u a -> Q) =>
+              use z l t p vis live)))

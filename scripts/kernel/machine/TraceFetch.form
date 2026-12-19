@@ -1,0 +1,59 @@
+import TraceRun
+
+def xEnd (W : Type1) (inc : W -> W) (pc : W) (b : XTape) : W :=
+  b (W -> W) (fun (a : XByte) (k : W -> W) (p : W) => k (inc p)) (fun (p : W) => p) pc
+
+def XPairP (A B : Prop) : Prop := forall (R : Prop), (A -> B -> R) -> R
+def XSameByte (a b : XByte) : Prop := forall (P : XByte -> Prop), P a -> P b
+def XLoaded (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (m : M) (pc : W) (b : XTape) : Prop :=
+  b (W -> Prop) (fun (a : XByte) (k : W -> Prop) (p : W) =>
+    XPairP (XSameByte (byte m p) a) (k (inc p))) (fun (p : W) => forall (R : Prop), R -> R) pc
+
+def xFetch (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) : XFetch W M :=
+  fun (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) =>
+    XPairP (XLoaded W M byte inc m pc b)
+      (forall (P : W -> XEnv W M XTest -> Prop), P (xEnd W inc pc b) (env m pc b) -> P n e)
+
+# Only the prefix must admit induction. No parametricity for abstract folds.
+def XFiniteTape (b : XTape) : Prop := forall (P : XTape -> Prop), P xEmpty ->
+  (forall (a : XByte) (t : XTape), P t -> P (xJoin (x1 a) t)) -> P b
+
+theorem xEndJoin (W : Type1) (inc : W -> W) (b c : XTape) (f : XFiniteTape b) (P : W -> Prop) :
+    forall (p : W), P (xEnd W inc p (xJoin b c)) -> P (xEnd W inc (xEnd W inc p b) c) :=
+  f (fun (t : XTape) => forall (p : W), P (xEnd W inc p (xJoin t c)) -> P (xEnd W inc (xEnd W inc p t) c))
+    (fun (p : W) (h : P (xEnd W inc p c)) => h)
+    (fun (a : XByte) (t : XTape) (ih : forall (p : W), P (xEnd W inc p (xJoin t c)) ->
+      P (xEnd W inc (xEnd W inc p t) c)) (p : W) => ih (inc p))
+
+theorem xLoadedCons (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+    (p : W) (a : XByte) (t : XTape) (h : XLoaded W M byte inc m p (xJoin (x1 a) t)) :
+    XPairP (XSameByte (byte m p) a) (XLoaded W M byte inc m (inc p) t) := h
+
+def XJoinLaw (W : Type1) (L : W -> XTape -> Prop) (inc : W -> W) (c b : XTape) : Prop :=
+  forall (p : W), L p b -> L (xEnd W inc p b) c -> L p (xJoin b c)
+def XSplitLaw (W : Type1) (L : W -> XTape -> Prop) (inc : W -> W) (c b : XTape) : Prop :=
+  forall (p : W), L p (xJoin b c) -> XPairP (L p b) (L (xEnd W inc p b) c)
+
+theorem xLoadedJoin (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+    (b c : XTape) (f : XFiniteTape b) : XJoinLaw W (XLoaded W M byte inc m) inc c b :=
+  f (XJoinLaw W (XLoaded W M byte inc m) inc c)
+    (fun (p : W) (z : forall (R : Prop), R -> R) (h : XLoaded W M byte inc m p c) => h)
+    (fun (a : XByte) (t : XTape) (ih : XJoinLaw W (XLoaded W M byte inc m) inc c t)
+      (p : W) (h : XLoaded W M byte inc m p (xJoin (x1 a) t))
+      (r : XLoaded W M byte inc m (xEnd W inc (inc p) t) c) (R : Prop)
+      (k : XSameByte (byte m p) a -> XLoaded W M byte inc m (inc p) (xJoin t c) -> R) =>
+      h R (fun (u : XSameByte (byte m p) a) (v : XLoaded W M byte inc m (inc p) t) => k u (ih (inc p) v r)))
+
+theorem xLoadedSplit (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+    (b c : XTape) (f : XFiniteTape b) : XSplitLaw W (XLoaded W M byte inc m) inc c b :=
+  f (XSplitLaw W (XLoaded W M byte inc m) inc c)
+    (fun (p : W) (h : XLoaded W M byte inc m p c) (R : Prop)
+      (k : XLoaded W M byte inc m p xEmpty -> XLoaded W M byte inc m p c -> R) =>
+      k (fun (Q : Prop) (q : Q) => q) h)
+    (fun (a : XByte) (t : XTape) (ih : XSplitLaw W (XLoaded W M byte inc m) inc c t)
+      (p : W) (h : XLoaded W M byte inc m p (xJoin (x1 a) (xJoin t c))) (R : Prop)
+      (k : XLoaded W M byte inc m p (xJoin (x1 a) t) -> XLoaded W M byte inc m (xEnd W inc (inc p) t) c -> R) =>
+      h R (fun (u : XSameByte (byte m p) a) (v : XLoaded W M byte inc m (inc p) (xJoin t c)) =>
+        ih (inc p) v R (fun (l : XLoaded W M byte inc m (inc p) t) =>
+          k (fun (Q : Prop) (j : XSameByte (byte m p) a -> XLoaded W M byte inc m (inc p) t -> Q) => j u l))))
