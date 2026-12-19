@@ -202,6 +202,12 @@ GATES = [
      '(consL Nat two (nilL Nat))) three := eq_refl three',
      '(consL Nat two (nilL Nat))) four := eq_refl four',
      'too_ex_join'),
+    ('NatKReadyProgressOrder',
+     ['kpRange', 'kpRoute', 'kpOrder', 'kpMaskFlag', 'kpMaskOrder', 'kp_ex_range', 'kp_ex_flag', 'kp_ex_order'],
+     # The order is claimed to start at 0 instead of the successor 2.
+     '(consL Nat two (consL Nat zero (nilL Nat))) :=\n  eq_refl (consL Nat two (consL Nat zero (nilL Nat)))',
+     '(consL Nat zero (consL Nat two (nilL Nat))) :=\n  eq_refl (consL Nat zero (consL Nat two (nilL Nat)))',
+     'kp_ex_order'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
