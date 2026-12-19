@@ -30,26 +30,28 @@ def kind (owner : String) : Kind :=
 private def entries (k : Kernel.Image) :=
   (k.sites.filter fun t => t.stmt matches .enter _ _).map fun t => (t.pc, t.owner)
 
-def classify (k : Kernel.Image) : Nat → Kind :=
-  let tab := Std.HashMap.ofList (entries k)
-  fun q => kind (tab.getD q "")
+private def byPC (tab : Std.HashMap Nat String) (q : Nat) := kind (tab.getD q "")
 
-private def indexed (k : Kernel.Image) : Site → Nat → Bool :=
-  let tab := Std.HashSet.ofList (entries k)
-  fun s q => match s.owner with
+def classify (k : Kernel.Image) : Nat → Kind := byPC (Std.HashMap.ofList (entries k))
+
+private def lookup (tab : Std.HashSet (Nat × String)) (s : Site) (q : Nat) : Bool :=
+  match s.owner with
     | "elfObject" => tab.contains (q, "elfObject")
     | "spWalk" => tab.contains (q, "spWalk")
     | "evScan" => tab.contains (q, "fdReady")
     | _ => false
 
+private def indexed (k : Kernel.Image) : Site → Nat → Bool :=
+  lookup (Std.HashSet.ofList (entries k))
+
 private theorem indexed_eq (k : Kernel.Image) (s : Site) (q : Nat) :
     indexed k s q = StackRank.cut k s q := by
-  have lookup (name : String) : (Std.HashSet.ofList (entries k)).contains (q, name) =
+  have hit (name : String) : (Std.HashSet.ofList (entries k)).contains (q, name) =
       (k.sites.any fun t => t.pc == q && t.owner == name && (t.stmt matches .enter _ _)) := by
     apply Bool.eq_iff_iff.mpr
     simp [entries, List.mem_map,
       and_assoc, and_comm, and_left_comm]
-  simp only [indexed, StackRank.cut, lookup]
+  simp only [indexed, lookup, StackRank.cut, hit]
   rfl
 
 private instance (a b : Kind) : Decidable (Edge a b) := by unfold Edge; infer_instance
@@ -61,11 +63,15 @@ private def valid (tab : Nat → Kind) (cut : Site → Nat → Bool) (s : Site) 
   | _ => true
 
 def accept (k : Kernel.Image) : Bool :=
-  k.sites.all (valid (classify k) (indexed k))
+  -- Keep both indexes outside the site traversal, including under lean --run.
+  let es := entries k
+  let pcs := Std.HashMap.ofList es
+  let pairs := Std.HashSet.ofList es
+  k.sites.all (valid (byPC pcs) (lookup pairs))
 
 theorem names {k : Kernel.Image} (ok : accept k = true) {d : Site} {a n}
     (hd : d ∈ k.sites) (ent : d.stmt = .enter a n) : classify k d.pc = kind d.owner := by
-  have h := List.all_eq_true.mp ok d hd
+  have h : valid (classify k) (indexed k) d = true := List.all_eq_true.mp ok d hd
   simpa only [valid, ent, decide_eq_true_eq] using h
 
 theorem sound {k : Kernel.Image} (ok : accept k = true) {s : Site} {q : Nat} {vs : List Val}
@@ -74,7 +80,7 @@ theorem sound {k : Kernel.Image} (ok : accept k = true) {s : Site} {q : Nat} {vs
     Edge (classify k d.pc) (classify k q) ∧
     StackRank.cut k s q = charge (classify k d.pc) (classify k q) := by
   rw [names ok hd ent, od]
-  have h := List.all_eq_true.mp ok s hs
+  have h : valid (classify k) (indexed k) s = true := List.all_eq_true.mp ok s hs
   simpa only [valid, st, decide_eq_true_eq, indexed_eq] using h
 
 end FormLang.Machine.DepthGraph
