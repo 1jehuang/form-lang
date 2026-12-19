@@ -90,6 +90,9 @@ class Kernel:
         self.memo_sub = {}
         self.memo_conv = set()
         self.memo_whnf = {}
+        self.native = None
+        self.memo_nf = {}
+        self.strict = False
 
     def tick(self, n=1):
         self.fuel -= n
@@ -186,7 +189,7 @@ class Kernel:
             return t
         major = args[need - 1][0]
         if force:
-            major = self.whnf(major)
+            major = self.nf(major) if self.strict else self.whnf(major)
         mh, margs = self.spine(major)
         if mh.tag != 'K':
             return t
@@ -246,6 +249,24 @@ class Kernel:
             break
         self.memo_whnf[id(orig)] = t
         return t
+
+    def nf(self, t):
+        """Strong normal form, memoized per hash-consed node (call by need)."""
+        r = self.memo_nf.get(id(t))
+        if r is not None:
+            return r
+        w = self.whnf(t)
+        if w.tag == 'A':
+            r = self.app(self.nf(w.a), self.nf(w.b), w.x)
+            if r is not w:
+                r = self.nf(r)
+        elif w.tag in ('P', 'L'):
+            r = self.mk(w.tag, self.nf(w.a), self.nf(w.b), w.x)
+        else:
+            r = w
+        self.memo_nf[id(t)] = r
+        self.memo_nf[id(r)] = r
+        return r
 
     def resolve(self, t):
         """Constant naming an inductive/ctor/rec -> the native node."""
@@ -390,7 +411,7 @@ class Kernel:
                 f, ft = stack.pop()
                 pi = self.as_pi(ft)
                 if not self.conv(pi.a, xt):
-                    raise Reject('argument type')
+                    self.last=(pi.a,xt); raise Reject('argument type')
                 stack.append((self.app(f, x, pi.x), self.subst(pi.b, x)))
             elif op in (7, 8):
                 n_decl += 1
@@ -401,27 +422,31 @@ class Kernel:
                 if op == 8 and lvl != 0:
                     raise Reject('theorem not a proposition')
                 kind = 'def' if op == 7 else 'thm'
-                if value.tag in ('I', 'K', 'R'):
+                if self.native:
                     kind = {'I': 'ind', 'K': 'ctor', 'R': 'rec'}[value.tag]
                 elif not self.conv(target, vtype):
-                    raise Reject(f'declaration {len(self.globals) + 1} failed type checking')
+                    self.last=(target,vtype); raise Reject(f'declaration {len(self.globals) + 1} failed type checking')
                 g = len(self.globals) + 1
                 self.globals.append((value, target, kind))
                 if kind == 'ctor':
                     self.register_ctor(g, value.a, target)
                 stack.clear()
+                self.native = None
             elif op == 10:
                 g = len(self.globals) + 1
                 self.active = g
                 self.family_ctors[g] = []
+                self.native = True
                 stack.append((self.mk('I', g), stack[-1][0]))
             elif op == 11:
                 g = len(self.globals) + 1
                 stack.append((self.mk('K', g), stack[-1][0]))
                 self.pending = self.active
+                self.native = True
             elif op == 12:
                 g = len(self.globals) + 1
                 self.rec_family[g] = self.active
+                self.native = True
                 stack.append((self.mk('R', self.active), stack[-1][0]))
             else:
                 raise Reject(f'op {op}')
@@ -451,11 +476,16 @@ def main():
     args = sys.argv[2:]
     if '--mode' in args:
         mode = args[args.index('--mode') + 1]
+    if '--strict-major' in args:
+        k_strict = True
+    else:
+        k_strict = False
     if '--fuel' in args:
         fuel = int(args[args.index('--fuel') + 1])
     data = open(path, 'rb').read()
     words = struct.unpack(f'<{len(data) // 8}Q', data)
     k = Kernel(mode, fuel)
+    k.strict = k_strict
     t0 = time.time()
     verdict = 'ok'
     try:
