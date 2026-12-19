@@ -1175,3 +1175,42 @@ theorem k_execute_sound (m r : Nat -> Nat) (P : TL) (x : LExpr) (p f : Nat) (rep
     (ran : Eq RmOut (kExecute m f) (rmout r (nsome p))) :
     Ex TL (fun (Q : TL) => And (RmPost kB kC kW k213 m r P Q (klNorm x) p) (And (Grows P Q) (Ref Q p x))) :=
   execute_sound kB kT kC kW k213 kLim m r P x p f kp_guard rep ok tmp lv rk_tmp rk_cursor rk_word ran
+
+# Lean Ops lift: `level_lift_row` / `level_lift_arm` flattened. Word q of
+# the copy is v+1 on a base word (q mod 5 = 0), else 0 stays 0 and v -> v+1.
+def rmLiftW (c : Bit) (v : Nat) : Nat := pick Nat c (succ v) (klLiftArm v)
+def rmLiftF (p : Nat) : (Nat -> Nat) -> Nat -> Nat := fun (r : Nat -> Nat) (q : Nat) => rmLiftW (isZero (natMod q klFive)) (r (add p q))
+def rmLift (T : Nat) (m : Nat -> Nat) (p : Nat) : Nat -> Nat := rmFill m T (rmLiftF p) kl80
+
+def RmLiftC (base arm : Nat) (b : Bit) : Prop := Eq Nat (pick Nat b (succ base) (klLiftArm arm)) (rmLiftW b (pick Nat b base arm))
+theorem lift_word (u : Table) (q : Nat) : Eq Nat (klWord (klTLift u) q) (rmLiftW (isZero (natMod q klFive)) (klWord u q)) :=
+  @eq_subst Row (klRLift (klRow u (klMaskOf (natDiv q klFive)))) (klRow (klTLift u) (klMaskOf (natDiv q klFive)))
+    (fun (w : Row) => Eq Nat (klWordRow w q) (rmLiftW (isZero (natMod q klFive)) (klWord u q)))
+    (@eq_symm Row (klRow (klTLift u) (klMaskOf (natDiv q klFive))) (klRLift (klRow u (klMaskOf (natDiv q klFive))))
+      (kl_row_tab (fun (m : Mask) => klRLift (klRow u m)) (klMaskOf (natDiv q klFive))))
+    (@eq_subst Nat (klLiftArm (klArmAt (klRow u (klMaskOf (natDiv q klFive))) (klParamOf (natSub (natMod q klFive) one))))
+      (klAt (klEnvOf (fun (i : Param) => klLiftArm (klArmAt (klRow u (klMaskOf (natDiv q klFive))) i))) (klParamOf (natSub (natMod q klFive) one)))
+      (fun (z : Nat) => Eq Nat (pick Nat (isZero (natMod q klFive)) (succ (klBase (klRow u (klMaskOf (natDiv q klFive))))) z) (rmLiftW (isZero (natMod q klFive)) (klWord u q)))
+      (@eq_symm Nat (klAt (klEnvOf (fun (i : Param) => klLiftArm (klArmAt (klRow u (klMaskOf (natDiv q klFive))) i))) (klParamOf (natSub (natMod q klFive) one)))
+        (klLiftArm (klArmAt (klRow u (klMaskOf (natDiv q klFive))) (klParamOf (natSub (natMod q klFive) one))))
+        (kl_at_of (fun (i : Param) => klLiftArm (klArmAt (klRow u (klMaskOf (natDiv q klFive))) i)) (klParamOf (natSub (natMod q klFive) one))))
+      (bit_cases (isZero (natMod q klFive)) (RmLiftC (klBase (klRow u (klMaskOf (natDiv q klFive)))) (klArmAt (klRow u (klMaskOf (natDiv q klFive))) (klParamOf (natSub (natMod q klFive) one))) (isZero (natMod q klFive)))
+        (fun (y : Same (isZero (natMod q klFive)) yes) => @eq_symm Bit (isZero (natMod q klFive)) yes y
+          (RmLiftC (klBase (klRow u (klMaskOf (natDiv q klFive)))) (klArmAt (klRow u (klMaskOf (natDiv q klFive))) (klParamOf (natSub (natMod q klFive) one))))
+          (eq_refl (succ (klBase (klRow u (klMaskOf (natDiv q klFive)))))))
+        (fun (n : Same (isZero (natMod q klFive)) no) => @eq_symm Bit (isZero (natMod q klFive)) no n
+          (RmLiftC (klBase (klRow u (klMaskOf (natDiv q klFive)))) (klArmAt (klRow u (klMaskOf (natDiv q klFive))) (klParamOf (natSub (natMod q klFive) one))))
+          (eq_refl (klLiftArm (klArmAt (klRow u (klMaskOf (natDiv q klFive))) (klParamOf (natSub (natMod q klFive) one))))))))
+
+# Lean lift_block: the source lies above the temporary.
+theorem lift_block (T p : Nat) (m : Nat -> Nat) (u : Table) (ptr : Le (add T kl80) p) (src : RmBlock m p u) : RmBlock (rmLift T m p) T (klTLift u) :=
+  fun (q : Nat) (hq : Lt q kl80) =>
+    @eq_trans Nat (rmLift T m p (add T q)) (rmLiftW (isZero (natMod q klFive)) (rmFill m T (rmLiftF p) q (add p q))) (klWord (klTLift u) q)
+      (fill_inside m T (rmLiftF p) q kl80 hq)
+      (@eq_subst Nat (m (add p q)) (rmFill m T (rmLiftF p) q (add p q)) (fun (z : Nat) => Eq Nat (rmLiftW (isZero (natMod q klFive)) z) (klWord (klTLift u) q))
+        (@eq_symm Nat (rmFill m T (rmLiftF p) q (add p q)) (m (add p q))
+          (fill_outside m T (rmLiftF p) (add p q) q (@or_inr (Lt (add p q) T) (Le (add T q) (add p q))
+            (add_le_add_r T p (le_trans T (add T kl80) p (le_add_r T kl80) ptr) q))))
+        (@eq_subst Nat (klWord u q) (m (add p q)) (fun (z : Nat) => Eq Nat (rmLiftW (isZero (natMod q klFive)) z) (klWord (klTLift u) q))
+          (@eq_symm Nat (m (add p q)) (klWord u q) (src q hq))
+          (@eq_symm Nat (klWord (klTLift u) q) (rmLiftW (isZero (natMod q klFive)) (klWord u q)) (lift_word u q))))
