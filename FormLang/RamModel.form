@@ -1,0 +1,199 @@
+import KernelLevelPool
+
+# Symbolic level RAM: layout and copy loop. Port of
+# FormLang/KernelLevelRam.lean (legacy Lean, frozen).
+#
+# Word offsets, not byte addresses. Encodings. Lean `Mem` (a sparse
+# HashMap whose missing keys read zero) is a total function Nat -> Nat:
+# `load m a` is `m a` and `store m a v` is Native `upd m a v`, so Lean
+# load_store is definitional (rm_load_store). `Fin 80` is a Nat q with
+# `Lt q kl80`. The pool is KernelLevelPool's TL, `address i` is kAddrG B i.
+#
+# Generic layer, as in KernelLevelPool.form: the pool base B, the temporary
+# base T (Lean 16760064 = B - 80), the cursor cell C (Lean 9915) and the
+# window end E are variables, so unary numerals of that size are never
+# unfolded. The disjointness facts the copy needs are hypotheses (RmLayout),
+# discharged for the production constants at the end of the file.
+
+theorem rm_beq_no (a b : Nat) (ne : Not (Eq Nat a b)) : Same (beq a b) no :=
+  bitInd (fun (c : Bit) => Same (beq a b) c -> Same (beq a b) no)
+    (fun (h : Same (beq a b) yes) => ne (beq_sound a b h) (Same (beq a b) no))
+    (fun (h : Same (beq a b) no) => h) (beq a b) (fun (P : Bit -> Prop) (z : P (beq a b)) => z)
+theorem rm_beq_refl : forall (n : Nat), Holds (beq n n) :=
+  natInd (fun (n : Nat) => Holds (beq n n)) decide (fun (n : Nat) (ih : Holds (beq n n)) => ih)
+
+theorem rm_load_store (m : Nat -> Nat) (a b v : Nat) : Eq Nat (upd m a v b) (pick Nat (beq a b) v (m b)) := eq_refl (upd m a v b)
+theorem rm_store_hit (m : Nat -> Nat) (a v : Nat) : Eq Nat (upd m a v a) v := pick_t Nat (beq a a) v (m a) (rm_beq_refl a)
+theorem rm_store_miss (m : Nat -> Nat) (a b v : Nat) (ne : Not (Eq Nat a b)) : Eq Nat (upd m a v b) (m b) :=
+  pick_f Nat (beq a b) v (m b) (rm_beq_no a b ne)
+
+theorem rm_lt_ne (a b : Nat) (h : Lt a b) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => lt_irrefl b Falsity (@eq_subst Nat a b (fun (z : Nat) => Lt z b) e h)
+theorem rm_gt_ne (a b : Nat) (h : Lt b a) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => rm_lt_ne b a h (@eq_symm Nat a b e)
+
+# Fill in ascending q order. f sees the actual memory after all earlier
+# stores, not a snapshot. Lean `fill m p f n`.
+def rmFill (m : Nat -> Nat) (p : Nat) (f : (Nat -> Nat) -> Nat -> Nat) : Nat -> Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat -> Nat) m (fun (n : Nat) (r : Nat -> Nat) => upd r (add p n) (f r n))
+
+def RmOutside (a p n : Nat) : Prop := Or (Lt a p) (Le (add p n) a)
+
+theorem rm_outside_ne (a p n : Nat) (o : RmOutside a p (succ n)) : Not (Eq Nat (add p n) a) :=
+  o (Not (Eq Nat (add p n) a))
+    (fun (l : Lt a p) => rm_gt_ne (add p n) a (le_trans (succ a) p (add p n) l (le_add_r p n)))
+    (fun (g : Le (add p (succ n)) a) => rm_lt_ne (add p n) a g)
+theorem rm_outside_pred (a p n : Nat) (o : RmOutside a p (succ n)) : RmOutside a p n :=
+  o (RmOutside a p n) (fun (l : Lt a p) => @or_inl (Lt a p) (Le (add p n) a) l)
+    (fun (g : Le (add p (succ n)) a) => @or_inr (Lt a p) (Le (add p n) a) (lt_le (add p n) a g))
+
+theorem fill_outside (m : Nat -> Nat) (p : Nat) (f : (Nat -> Nat) -> Nat -> Nat) (a : Nat) :
+    forall (n : Nat), RmOutside a p n -> Eq Nat (rmFill m p f n a) (m a) :=
+  natInd (fun (n : Nat) => RmOutside a p n -> Eq Nat (rmFill m p f n a) (m a))
+    (fun (o : RmOutside a p zero) => eq_refl (m a))
+    (fun (n : Nat) (ih : RmOutside a p n -> Eq Nat (rmFill m p f n a) (m a)) (o : RmOutside a p (succ n)) =>
+      @eq_trans Nat (rmFill m p f (succ n) a) (rmFill m p f n a) (m a)
+        (rm_store_miss (rmFill m p f n) (add p n) a (f (rmFill m p f n) n) (rm_outside_ne a p n o))
+        (ih (rm_outside_pred a p n o)))
+
+theorem rm_le_cases (q n : Nat) (h : Le q n) (R : Prop) (lt : Lt q n -> R) (eq : Eq Nat q n -> R) : R :=
+  lt_or_le q n R lt (fun (g : Le n q) => eq (le_antisymm q n h g))
+
+theorem fill_inside (m : Nat -> Nat) (p : Nat) (f : (Nat -> Nat) -> Nat -> Nat) (q : Nat) :
+    forall (n : Nat), Lt q n -> Eq Nat (rmFill m p f n (add p q)) (f (rmFill m p f q) q) :=
+  natInd (fun (n : Nat) => Lt q n -> Eq Nat (rmFill m p f n (add p q)) (f (rmFill m p f q) q))
+    (fun (h : Lt q zero) => not_succ_le_zero q (Eq Nat (m (add p q)) (f (rmFill m p f q) q)) h)
+    (fun (n : Nat) (ih : Lt q n -> Eq Nat (rmFill m p f n (add p q)) (f (rmFill m p f q) q)) (h : Lt q (succ n)) =>
+      rm_le_cases q n h (Eq Nat (rmFill m p f (succ n) (add p q)) (f (rmFill m p f q) q))
+        (fun (lt : Lt q n) => @eq_trans Nat (rmFill m p f (succ n) (add p q)) (rmFill m p f n (add p q)) (f (rmFill m p f q) q)
+          (rm_store_miss (rmFill m p f n) (add p n) (add p q) (f (rmFill m p f n) n)
+            (rm_gt_ne (add p n) (add p q) (add_le_add_l (succ q) n p lt)))
+          (ih lt))
+        (fun (e : Eq Nat q n) => @eq_subst Nat q n (fun (z : Nat) => Eq Nat (rmFill m p f (succ z) (add p q)) (f (rmFill m p f q) q)) e
+          (rm_store_hit (rmFill m p f q) (add p q) (f (rmFill m p f q) q))))
+
+# level_new after its guard: 80 individual copies from the temporary at T,
+# then publish p + 80 in the cursor cell C. Nothing else is cleared.
+def rmCopy (T : Nat) : (Nat -> Nat) -> Nat -> Nat := fun (r : Nat -> Nat) (q : Nat) => r (add T q)
+def rmAppend (T C : Nat) (m : Nat -> Nat) (p : Nat) : Nat -> Nat := upd (rmFill m p (rmCopy T) kl80) C (add p kl80)
+
+theorem append_outside (T C : Nat) (m : Nat -> Nat) (p a : Nat) (other : Not (Eq Nat C a)) (outside : RmOutside a p kl80) :
+    Eq Nat (rmAppend T C m p a) (m a) :=
+  @eq_trans Nat (rmAppend T C m p a) (rmFill m p (rmCopy T) kl80 a) (m a)
+    (rm_store_miss (rmFill m p (rmCopy T) kl80) C a (add p kl80) other)
+    (fill_outside m p (rmCopy T) a kl80 outside)
+
+# The temporary ends at or below p, and the cursor cell is below p.
+theorem append_inside (T C : Nat) (m : Nat -> Nat) (p q : Nat) (base : Le (add T kl80) p) (hc : Lt C p) (hq : Lt q kl80) :
+    Eq Nat (rmAppend T C m p (add p q)) (m (add T q)) :=
+  @eq_trans Nat (rmAppend T C m p (add p q)) (rmFill m p (rmCopy T) kl80 (add p q)) (m (add T q))
+    (rm_store_miss (rmFill m p (rmCopy T) kl80) C (add p q) (add p kl80)
+      (rm_lt_ne C (add p q) (le_trans (succ C) p (add p q) hc (le_add_r p q))))
+    (@eq_trans Nat (rmFill m p (rmCopy T) kl80 (add p q)) (rmFill m p (rmCopy T) q (add T q)) (m (add T q))
+      (fill_inside m p (rmCopy T) q kl80 hq)
+      (fill_outside m p (rmCopy T) (add T q) q (@or_inl (Lt (add T q) p) (Le (add p q) (add T q))
+        (le_trans (succ (add T q)) (add T kl80) p (add_le_add_l (succ q) kl80 T hq) base))))
+
+theorem address_step (B i : Nat) : Eq Nat (add (kAddrG B i) kl80) (kAddrG B (succ i)) :=
+  @eq_trans Nat (add (kAddrG B i) kl80) (add B (add (mul i kl80) kl80)) (kAddrG B (succ i))
+    (add_assoc B (mul i kl80) kl80)
+    (@eq_congr Nat Nat (add (mul i kl80) kl80) (mul (succ i) kl80) (add B) (@eq_symm Nat (mul (succ i) kl80) (add (mul i kl80) kl80) (succ_mul i kl80)))
+theorem address_mono (B j n : Nat) (h : Lt j n) : Le (add (kAddrG B j) kl80) (kAddrG B n) :=
+  @eq_subst Nat (kAddrG B (succ j)) (add (kAddrG B j) kl80) (fun (z : Nat) => Le z (kAddrG B n))
+    (@eq_symm Nat (add (kAddrG B j) kl80) (kAddrG B (succ j)) (address_step B j))
+    (add_le_add_l (mul (succ j) kl80) (mul n kl80) B (mul_le_mul_r kl80 (succ j) n h))
+
+# An arbitrary word below W (Lean 2^64) at every address. Only accessed
+# addresses need to be in bounds, proved separately for each block.
+def RmFits (W : Nat) (m : Nat -> Nat) : Prop := forall (a : Nat), Lt (m a) W
+# The 80 words of table u at p (Lean Block, Lean `u.word q`).
+def RmBlock (m : Nat -> Nat) (p : Nat) (u : Table) : Prop := forall (q : Nat), Lt q kl80 -> Eq Nat (m (add p q)) (klWord u q)
+def RmEntry (B : Nat) (m : Nat -> Nat) (P : TL) : Prop := forall (i : Nat) (u : Table), Eq TOpt (tget P i) (tsome u) -> RmBlock m (kAddrG B i) u
+# Layout only. No syntactic, liveness or uniqueness assumption is needed
+# for the search or copy. The end of the pool is read from the cursor C.
+def RmRep (B C W Cap : Nat) (m : Nat -> Nat) (P : TL) : Prop :=
+  And (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)))
+
+theorem fits_store (W : Nat) (m : Nat -> Nat) (wide : RmFits W m) (a v : Nat) (small : Lt v W) : RmFits W (upd m a v) :=
+  fun (b : Nat) => bitInd (fun (c : Bit) => Lt (pick Nat c v (m b)) W) small (wide b) (beq a b)
+
+theorem fill_fits (W T : Nat) (m : Nat -> Nat) (wide : RmFits W m) (p : Nat) : forall (n : Nat), RmFits W (rmFill m p (rmCopy T) n) :=
+  natInd (fun (n : Nat) => RmFits W (rmFill m p (rmCopy T) n)) wide
+    (fun (n : Nat) (ih : RmFits W (rmFill m p (rmCopy T) n)) => fits_store W (rmFill m p (rmCopy T) n) ih (add p n) (rmFill m p (rmCopy T) n (add T n)) (ih (add T n)))
+
+theorem fits_append (W T C : Nat) (m : Nat -> Nat) (wide : RmFits W m) (p : Nat) (small : Lt (add p kl80) W) : RmFits W (rmAppend T C m p) :=
+  fits_store W (rmFill m p (rmCopy T) kl80) (fill_fits W T m wide p kl80) C (add p kl80) small
+
+theorem rep_init (B C W Cap : Nat) (m : Nat -> Nat) (wide : RmFits W m) (small : Lt B W) : RmRep B C W Cap (upd m C B) tlnil :=
+  @and_intro (RmFits W (upd m C B)) (And (Le zero Cap) (And (Eq Nat (upd m C B C) (kAddrG B zero)) (RmEntry B (upd m C B) tlnil)))
+    (fits_store W m wide C B small)
+    (@and_intro (Le zero Cap) (And (Eq Nat (upd m C B C) (kAddrG B zero)) (RmEntry B (upd m C B) tlnil)) (le_zero Cap)
+      (@and_intro (Eq Nat (upd m C B C) (kAddrG B zero)) (RmEntry B (upd m C B) tlnil) (rm_store_hit m C B)
+        (fun (i : Nat) (u : Table) (e : Eq TOpt tnone (tsome u)) => kp_none_some u (RmBlock (upd m C B) (kAddrG B i) u) e)))
+
+theorem rep_fits {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : RmFits W m := @and_left (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h
+theorem rep_cap {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : Le (tlen P) Cap := @and_left (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h)
+theorem rep_cursor {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : Eq Nat (m C) (kAddrG B (tlen P)) := @and_left (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h))
+theorem rep_entry {B C W Cap : Nat} {m : Nat -> Nat} {P : TL} (h : RmRep B C W Cap m P) : RmEntry B m P := @and_right (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P) (@and_right (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P)) (@and_right (RmFits W m) (And (Le (tlen P) Cap) (And (Eq Nat (m C) (kAddrG B (tlen P))) (RmEntry B m P))) h))
+
+theorem address_base (B i : Nat) : Le B (kAddrG B i) := le_add_r B (mul i kl80)
+
+# Hypotheses of the copy: the temporary [T, T+80) ends at or below B, the
+# cursor cell is below B, and the new cursor value fits in a word.
+theorem rep_append (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (h : RmRep B C W Cap m P)
+    (room : Lt (tlen P) Cap) (tmp : RmBlock m T u) (lay : Le (add T kl80) B) (hc : Lt C B)
+    (small : Lt (add (kAddrG B (tlen P)) kl80) W) :
+    RmRep B C W Cap (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u) :=
+  @and_intro (RmFits W (rmAppend T C m (kAddrG B (tlen P)))) (And (Le (tlen (tsnoc P u)) Cap) (And (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (tlen (tsnoc P u)))) (RmEntry B (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u))))
+    (fits_append W T C m (rep_fits h) (kAddrG B (tlen P)) small)
+    (@and_intro (Le (tlen (tsnoc P u)) Cap) (And (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (tlen (tsnoc P u)))) (RmEntry B (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u)))
+      (@eq_subst Nat (succ (tlen P)) (tlen (tsnoc P u)) (fun (z : Nat) => Le z Cap) (@eq_symm Nat (tlen (tsnoc P u)) (succ (tlen P)) (tlen_snoc u P)) room)
+      (@and_intro (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (tlen (tsnoc P u)))) (RmEntry B (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u))
+        (@eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) C) (kAddrG B (succ (tlen P))) (kAddrG B (tlen (tsnoc P u)))
+          (@eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) C) (add (kAddrG B (tlen P)) kl80) (kAddrG B (succ (tlen P)))
+            (rm_store_hit (rmFill m (kAddrG B (tlen P)) (rmCopy T) kl80) C (add (kAddrG B (tlen P)) kl80))
+            (address_step B (tlen P)))
+          (@eq_congr Nat Nat (succ (tlen P)) (tlen (tsnoc P u)) (kAddrG B) (@eq_symm Nat (tlen (tsnoc P u)) (succ (tlen P)) (tlen_snoc u P))))
+        (fun (i : Nat) (v : Table) (slot : Eq TOpt (tget (tsnoc P u) i) (tsome v)) (q : Nat) (hq : Lt q kl80) =>
+          lt_or_le i (tlen P) (Eq Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B i) q)) (klWord v q))
+            (fun (old : Lt i (tlen P)) =>
+              @eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B i) q)) (m (add (kAddrG B i) q)) (klWord v q)
+                (append_outside T C m (kAddrG B (tlen P)) (add (kAddrG B i) q)
+                  (rm_lt_ne C (add (kAddrG B i) q) (le_trans (succ C) B (add (kAddrG B i) q) hc (le_trans B (kAddrG B i) (add (kAddrG B i) q) (address_base B i) (le_add_r (kAddrG B i) q))))
+                  (@or_inl (Lt (add (kAddrG B i) q) (kAddrG B (tlen P))) (Le (add (kAddrG B (tlen P)) kl80) (add (kAddrG B i) q))
+                    (le_trans (succ (add (kAddrG B i) q)) (add (kAddrG B i) kl80) (kAddrG B (tlen P)) (add_le_add_l (succ q) kl80 (kAddrG B i) hq) (address_mono B i (tlen P) old))))
+                (rep_entry h i v (@eq_trans TOpt (tget P i) (tget (tsnoc P u) i) (tsome v) (@eq_symm TOpt (tget (tsnoc P u) i) (tget P i) (tget_app_left P (tlcons u tlnil) i old)) slot) q hq))
+            (fun (ge : Le (tlen P) i) =>
+              @eq_subst Nat (tlen P) i (fun (z : Nat) => Eq TOpt (tget (tsnoc P u) z) (tsome v) -> Eq Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B z) q)) (klWord v q))
+                (le_antisymm (tlen P) i ge (@eq_subst Nat (tlen (tsnoc P u)) (succ (tlen P)) (fun (z : Nat) => Lt i z) (tlen_snoc u P) (tget_some_lt (tsnoc P u) i v slot)))
+                (fun (s : Eq TOpt (tget (tsnoc P u) (tlen P)) (tsome v)) =>
+                  @eq_subst Table u v (fun (w : Table) => Eq Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B (tlen P)) q)) (klWord w q))
+                    (kp_some_inj u v (@eq_trans TOpt (tsome u) (tget (tsnoc P u) (tlen P)) (tsome v) (@eq_symm TOpt (tget (tsnoc P u) (tlen P)) (tsome u) (tget_snoc u P)) s))
+                    (@eq_trans Nat (rmAppend T C m (kAddrG B (tlen P)) (add (kAddrG B (tlen P)) q)) (m (add T q)) (klWord u q)
+                      (append_inside T C m (kAddrG B (tlen P)) q (le_trans (add T kl80) B (kAddrG B (tlen P)) lay (address_base B (tlen P))) (le_trans (succ C) B (kAddrG B (tlen P)) hc (address_base B (tlen P))) hq)
+                      (tmp q hq)))
+                slot))))
+
+# Production instance. B, L as in KernelLevelPool; temporary at B - 80,
+# cursor cell 9915, words below 2^64.
+def T_N : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
+def C_N : N := (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n1 nz))))))))))))))
+def W_N : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def WC_N : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def BC_N : N := (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
+def kT : Nat := val T_N
+def kC : Nat := val C_N
+def kW : Nat := val W_N
+theorem rk_tmp : Le (add kT kl80) kB := le_of_eq (add kT kl80) kB (@eq_symm Nat kB (add kT kl80) (@eq_trans Nat kB (val (nadd T_N K80)) (add kT kl80) (neq_sound B_N (nadd T_N K80) decide) (nadd_sound T_N K80)))
+theorem rk_cursor : Lt kC kB := kp_lt_bin C_N B_N BC_N decide
+theorem rk_word : Lt (add kLim kl80) kW :=
+  @eq_subst Nat (val (nadd L_N K80)) (add kLim kl80) (fun (z : Nat) => Lt z kW) (nadd_sound L_N K80) (kp_lt_bin (nadd L_N K80) W_N WC_N decide)
+theorem rm_lt_via (x y w : Nat) (h : Le x y) (k : Lt (add y kl80) w) : Lt (add x kl80) w :=
+  le_trans (succ (add x kl80)) (succ (add y kl80)) w (add_le_add_r x y h (succ kl80)) k
+theorem rk_small (P : TL) (room : Lt (tlen P) k213) : Lt (add (kAddr (tlen P)) kl80) kW :=
+  rm_lt_via (kAddr (tlen P)) kLim kW (kl_iff_r (Le (kAddr (tlen P)) kLim) (Lt (tlen P) k213) (new_guard (tlen P)) room) rk_word
+def KRep (m : Nat -> Nat) (P : TL) : Prop := RmRep kB kC kW k213 m P
+theorem k_rep_append (m : Nat -> Nat) (P : TL) (u : Table) (h : KRep m P) (room : Lt (tlen P) k213) (tmp : RmBlock m kT u) :
+    KRep (rmAppend kT kC m (kAddr (tlen P))) (tsnoc P u) :=
+  rep_append kB kT kC kW k213 m P u h room tmp rk_tmp rk_cursor (rk_small P room)
+
