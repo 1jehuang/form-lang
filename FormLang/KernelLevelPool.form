@@ -442,3 +442,98 @@ theorem increment_spec (L C B : Nat) (g : KGuard L C B) (P Q : TL) (a p : Nat) (
         (@eq_trans POpt (toRec (fun (o : TOpt) => POpt) pnone (fun (u : Table) => intern L B P (klTLift u)) (read B P a)) (increment L B P a) (psome Q p)
           (@eq_symm POpt (increment L B P a) (toRec (fun (o : TOpt) => POpt) pnone (fun (u : Table) => intern L B P (klTLift u)) (read B P a))
             (kp_pf POpt (leb (succ a) B) (psome P (succ a)) (toRec (fun (o : TOpt) => POpt) pnone (fun (u : Table) => intern L B P (klTLift u)) (read B P a)) large)) run)))
+
+# `level_join`, including zero, identical-scalar and two-immediate returns.
+# Lean's `a = 0 ∨ a = b` test is two nested picks with the same result.
+def kpSel (o : Join) (a b : Nat) : Nat := joinRec (fun (x : Join) => Nat) a b o
+def kpSyn (L B : Nat) (P : TL) (o : Join) (a b : Nat) : POpt :=
+  toRec (fun (w : TOpt) => POpt) pnone (fun (u : Table) => toRec (fun (w : TOpt) => POpt) pnone (fun (v : Table) => intern L B P (klTJoin o u v)) (read B P b)) (read B P a)
+def kpTail (L B : Nat) (P : TL) (o : Join) (a b : Nat) : POpt :=
+  pick POpt (leb (succ a) B) (pick POpt (leb (succ b) B) (psome P (nmax a b)) (kpSyn L B P o a b)) (kpSyn L B P o a b)
+def kpMid (L B : Nat) (P : TL) (o : Join) (a b : Nat) : POpt :=
+  pick POpt (isZero a) (psome P b) (pick POpt (beq a b) (psome P b) (kpTail L B P o a b))
+def combine (L B : Nat) (P : TL) (o : Join) (a b : Nat) : POpt :=
+  pick POpt (isZero b) (psome P (kpSel o a b)) (kpMid L B P o a b)
+
+theorem kp_same_max (u v : Nat) (h : Or (Eq Nat u zero) (Eq Nat u v)) : Eq Nat v (nmax u v) :=
+  h (Eq Nat v (nmax u v))
+    (fun (e : Eq Nat u zero) => @eq_subst Nat zero u (fun (z : Nat) => Eq Nat v (nmax z v)) (@eq_symm Nat u zero e) (@eq_symm Nat (nmax zero v) v (kl_max_of_le zero v (le_zero v))))
+    (fun (e : Eq Nat u v) => @eq_subst Nat v u (fun (z : Nat) => Eq Nat v (nmax z v)) (@eq_symm Nat u v e) (@eq_symm Nat (nmax v v) v (kl_max_self v)))
+theorem same_right (u v : Nat) (h : Or (Eq Nat u zero) (Eq Nat u v)) : forall (o : Join), Eq Nat v (klJEval o u v) :=
+  joinInd (fun (o : Join) => Eq Nat v (klJEval o u v)) (kp_same_max u v h)
+    (kl_pick Nat (isZero v) zero (nmax u v) (fun (z : Nat) => Eq Nat v z) (fun (t : Holds (isZero v)) => kl_iszero_t v t) (fun (f : Not (Holds (isZero v))) => kp_same_max u v h))
+theorem kp_jeval_small (a b : Nat) (nzb : Not (Eq Nat b zero)) : forall (o : Join), Eq Nat (klJEval o a b) (nmax a b) :=
+  joinInd (fun (o : Join) => Eq Nat (klJEval o a b) (nmax a b)) (eq_refl (nmax a b))
+    (kp_pf Nat (isZero b) zero (nmax a b) (fun (t : Holds (isZero b)) => nzb (kl_iszero_t b t)))
+# Zero right argument: `max` keeps a, `imax` returns 0 = b.
+theorem kp_zero_case (C B : Nat) (pos : Lt zero B) (P : TL) (a b : Nat) (x y : LExpr) (ok : KValid C P) (left : KRef B P a x) (right : KRef B P b y) (zb : Eq Nat b zero) :
+    forall (o : Join), KRef B P (kpSel o a b) (kejoin o x y) :=
+  joinInd (fun (o : Join) => KRef B P (kpSel o a b) (kejoin o x y))
+    (congr B P a x (kejoin kjmax x y) left (fun (r : Env) => @eq_symm Nat (nmax (klEval x r) (klEval y r)) (klEval x r)
+      (kl_max_of_ge (klEval x r) (klEval y r) (@eq_subst Nat zero (klEval y r) (fun (z : Nat) => Le z (klEval x r))
+        (@eq_symm Nat (klEval y r) zero (kl_iff_l (Eq Nat b zero) (forall (q : Env), Eq Nat (klEval y q) zero) (zero_iff C B pos P b y ok right) zb r)) (le_zero (klEval x r))))))
+    (congr B P b y (kejoin kjimax x y) right (fun (r : Env) => @eq_subst Nat zero (klEval y r) (fun (z : Nat) => Eq Nat z (piLevel (klEval x r) z))
+      (@eq_symm Nat (klEval y r) zero (kl_iff_l (Eq Nat b zero) (forall (q : Env), Eq Nat (klEval y q) zero) (zero_iff C B pos P b y ok right) zb r)) (eq_refl zero)))
+theorem kp_syn_case (L C B : Nat) (g : KGuard L C B) (P Q : TL) (a b p : Nat) (x y : LExpr) (o : Join) (ok : KValid C P) (left : KRef B P a x) (right : KRef B P b y)
+    (nzb : Not (Eq Nat b zero)) (lv : Or (KLive (klNorm x)) (KLive (klNorm y))) (run : Eq POpt (kpSyn L B P o a b) (psome Q p)) : And (KGrows C P Q) (KRef B Q p (kejoin o x y)) :=
+  intern_spec L C B g P Q p (kejoin o x y) ok (live_join o (klNorm x) (klNorm y) (nonzero B P b y right nzb) lv)
+    (@eq_subst TOpt (read B P b) (tsome (klNorm y)) (fun (w : TOpt) => Eq POpt (toRec (fun (z : TOpt) => POpt) pnone (fun (v : Table) => intern L B P (klTJoin o (klNorm x) v)) w) (psome Q p)) (read_eq B P b y right)
+      (@eq_subst TOpt (read B P a) (tsome (klNorm x)) (fun (w : TOpt) => Eq POpt (toRec (fun (z : TOpt) => POpt) pnone (fun (u : Table) => toRec (fun (z : TOpt) => POpt) pnone (fun (v : Table) => intern L B P (klTJoin o u v)) (read B P b)) w) (psome Q p)) (read_eq B P a x left) run))
+theorem kp_step (A : Type) (c : Bit) (x y z : A) (e : Not (Holds c)) (run : Eq A (pick A c x y) z) : Eq A y z := @eq_trans A y (pick A c x y) z (@eq_symm A (pick A c x y) y (kp_pf A c x y e)) run
+theorem kp_stept (A : Type) (c : Bit) (x y z : A) (e : Holds c) (run : Eq A (pick A c x y) z) : Eq A x z := @eq_trans A x (pick A c x y) z (@eq_symm A (pick A c x y) x (kp_pt A c x y e)) run
+theorem kp_tail_case (L C B : Nat) (g : KGuard L C B) (P Q : TL) (a b p : Nat) (x y : LExpr) (o : Join) (ok : KValid C P) (left : KRef B P a x) (right : KRef B P b y)
+    (nzb : Not (Eq Nat b zero)) (run : Eq POpt (kpTail L B P o a b) (psome Q p)) : And (KGrows C P Q) (KRef B Q p (kejoin o x y)) :=
+  kl_bcase (leb (succ a) B) (And (KGrows C P Q) (KRef B Q p (kejoin o x y)))
+    (fun (sa : Lt a B) => kl_bcase (leb (succ b) B) (And (KGrows C P Q) (KRef B Q p (kejoin o x y)))
+      (fun (sb : Lt b B) => kp_fin C B P Q (nmax a b) p (kejoin o x y) ok
+        (imm_of_eval B P (nmax a b) (kejoin o x y) (kl_pick Nat (leb a b) b a (fun (z : Nat) => Lt z B) (fun (t : Holds (leb a b)) => sb) (fun (t : Not (Holds (leb a b))) => sa))
+          (fun (r : Env) => @eq_subst Nat a (klEval x r) (fun (z : Nat) => Eq Nat (klJEval o z (klEval y r)) (nmax a b)) (@eq_symm Nat (klEval x r) a (eval_imm B P a x left sa r))
+            (@eq_subst Nat b (klEval y r) (fun (z : Nat) => Eq Nat (klJEval o a z) (nmax a b)) (@eq_symm Nat (klEval y r) b (eval_imm B P b y right sb r)) (kp_jeval_small a b nzb o))))
+        (kp_stept POpt (leb (succ b) B) (psome P (nmax a b)) (kpSyn L B P o a b) (psome Q p) sb
+          (kp_stept POpt (leb (succ a) B) (pick POpt (leb (succ b) B) (psome P (nmax a b)) (kpSyn L B P o a b)) (kpSyn L B P o a b) (psome Q p) sa run)))
+      (fun (nsb : Not (Lt b B)) => kp_syn_case L C B g P Q a b p x y o ok left right nzb (@or_inr (KLive (klNorm x)) (KLive (klNorm y)) (live B P b y right nsb))
+        (kp_step POpt (leb (succ b) B) (psome P (nmax a b)) (kpSyn L B P o a b) (psome Q p) nsb
+          (kp_stept POpt (leb (succ a) B) (pick POpt (leb (succ b) B) (psome P (nmax a b)) (kpSyn L B P o a b)) (kpSyn L B P o a b) (psome Q p) sa run))))
+    (fun (nsa : Not (Lt a B)) => kp_syn_case L C B g P Q a b p x y o ok left right nzb (@or_inl (KLive (klNorm x)) (KLive (klNorm y)) (live B P a x left nsa))
+      (kp_step POpt (leb (succ a) B) (pick POpt (leb (succ b) B) (psome P (nmax a b)) (kpSyn L B P o a b)) (kpSyn L B P o a b) (psome Q p) nsa run))
+theorem combine_spec (L C B : Nat) (g : KGuard L C B) (pos : Lt zero B) (P Q : TL) (a b p : Nat) (x y : LExpr) (o : Join) (ok : KValid C P)
+    (left : KRef B P a x) (right : KRef B P b y) (run : Eq POpt (combine L B P o a b) (psome Q p)) : And (KGrows C P Q) (KRef B Q p (kejoin o x y)) :=
+  kl_bcase (isZero b) (And (KGrows C P Q) (KRef B Q p (kejoin o x y)))
+    (fun (zb : Holds (isZero b)) => kp_fin C B P Q (kpSel o a b) p (kejoin o x y) ok (kp_zero_case C B pos P a b x y ok left right (kl_iszero_t b zb) o)
+      (kp_stept POpt (isZero b) (psome P (kpSel o a b)) (kpMid L B P o a b) (psome Q p) zb run))
+    (fun (nzb0 : Not (Holds (isZero b))) => kl_bcase (isZero a) (And (KGrows C P Q) (KRef B Q p (kejoin o x y)))
+      (fun (za : Holds (isZero a)) => kp_fin C B P Q b p (kejoin o x y) ok
+        (congr B P b y (kejoin o x y) right (fun (r : Env) => same_right (klEval x r) (klEval y r)
+          (@or_inl (Eq Nat (klEval x r) zero) (Eq Nat (klEval x r) (klEval y r)) (kl_iff_l (Eq Nat a zero) (forall (q : Env), Eq Nat (klEval x q) zero) (zero_iff C B pos P a x ok left) (kl_iszero_t a za) r)) o))
+        (kp_stept POpt (isZero a) (psome P b) (pick POpt (beq a b) (psome P b) (kpTail L B P o a b)) (psome Q p) za
+          (kp_step POpt (isZero b) (psome P (kpSel o a b)) (kpMid L B P o a b) (psome Q p) nzb0 run)))
+      (fun (nza : Not (Holds (isZero a))) => kl_bcase (beq a b) (And (KGrows C P Q) (KRef B Q p (kejoin o x y)))
+        (fun (ab : Holds (beq a b)) => kp_fin C B P Q b p (kejoin o x y) ok
+          (congr B P b y (kejoin o x y) right (fun (r : Env) => same_right (klEval x r) (klEval y r)
+            (@or_inr (Eq Nat (klEval x r) zero) (Eq Nat (klEval x r) (klEval y r)) (kl_iff_l (Eq Nat a b) (KEvalEq x y) (eq_iff C B P a b x y ok left right) (beq_sound a b ab) r)) o))
+          (kp_stept POpt (beq a b) (psome P b) (kpTail L B P o a b) (psome Q p) ab
+            (kp_step POpt (isZero a) (psome P b) (pick POpt (beq a b) (psome P b) (kpTail L B P o a b)) (psome Q p) nza
+              (kp_step POpt (isZero b) (psome P (kpSel o a b)) (kpMid L B P o a b) (psome Q p) nzb0 run))))
+        (fun (nab : Not (Holds (beq a b))) => kp_tail_case L C B g P Q a b p x y o ok left right (kl_iszero_f b nzb0)
+          (kp_step POpt (beq a b) (psome P b) (kpTail L B P o a b) (psome Q p) nab
+            (kp_step POpt (isZero a) (psome P b) (pick POpt (beq a b) (psome P b) (kpTail L B P o a b)) (psome Q p) nza
+              (kp_step POpt (isZero b) (psome P (kpSel o a b)) (kpMid L B P o a b) (psome Q p) nzb0 run))))))
+
+# Sorted terms and the Pi path.
+def KSorted (B : Nat) (P : TL) (p : Nat) (r : Env) (G : KCtx) (t : KTerm) : Prop := Ex LExpr (fun (x : LExpr) => And (KRef B P p x) (KTyping G t (ksort (klEval x r))))
+theorem sorted_typing (B : Nat) (P : TL) (p : Nat) (r : Env) (G : KCtx) (A : KTerm) (x : LExpr) (h : KSorted B P p r G A) (rf : KRef B P p x) : KTyping G A (ksort (klEval x r)) :=
+  h (KTyping G A (ksort (klEval x r))) (fun (y : LExpr) (c : And (KRef B P p y) (KTyping G A (ksort (klEval y r)))) =>
+    @eq_subst Nat (klEval y r) (klEval x r) (fun (z : Nat) => KTyping G A (ksort z)) (@eq_symm Nat (klEval x r) (klEval y r) (sound B P p x y rf (@and_left (KRef B P p y) (KTyping G A (ksort (klEval y r))) c) r))
+      (@and_right (KRef B P p y) (KTyping G A (ksort (klEval y r))) c))
+theorem sorted_prop (B : Nat) (pos : Lt zero B) (P : TL) (r : Env) (G : KCtx) (A : KTerm) (h : KSorted B P zero r G A) : KTyping G A (ksort zero) :=
+  sorted_typing B P zero r G A (kelit zero) h (ref_imm B P zero (kelit zero) pos (eq_refl (klTLit zero)))
+theorem pi_formation (L C B : Nat) (g : KGuard L C B) (pos : Lt zero B) (P Q : TL) (a b p : Nat) (r : Env) (G : KCtx) (A T : KTerm) (ok : KValid C P)
+    (dom : KSorted B P a r G A) (body : KSorted B P b r (kccons A G) T) (run : Eq POpt (combine L B P kjimax a b) (psome Q p)) : And (KGrows C P Q) (KSorted B Q p r G (kpi A T)) :=
+  dom (And (KGrows C P Q) (KSorted B Q p r G (kpi A T))) (fun (x : LExpr) (cx : And (KRef B P a x) (KTyping G A (ksort (klEval x r)))) =>
+    body (And (KGrows C P Q) (KSorted B Q p r G (kpi A T))) (fun (y : LExpr) (cy : And (KRef B P b y) (KTyping (kccons A G) T (ksort (klEval y r)))) =>
+      @and_intro (KGrows C P Q) (KSorted B Q p r G (kpi A T))
+        (@and_left (KGrows C P Q) (KRef B Q p (kejoin kjimax x y)) (combine_spec L C B g pos P Q a b p x y kjimax ok (@and_left (KRef B P a x) (KTyping G A (ksort (klEval x r))) cx) (@and_left (KRef B P b y) (KTyping (kccons A G) T (ksort (klEval y r))) cy) run))
+        (ex_intro (fun (z : LExpr) => And (KRef B Q p z) (KTyping G (kpi A T) (ksort (klEval z r)))) (kejoin kjimax x y)
+          (@and_intro (KRef B Q p (kejoin kjimax x y)) (KTyping G (kpi A T) (ksort (klEval (kejoin kjimax x y) r)))
+            (@and_right (KGrows C P Q) (KRef B Q p (kejoin kjimax x y)) (combine_spec L C B g pos P Q a b p x y kjimax ok (@and_left (KRef B P a x) (KTyping G A (ksort (klEval x r))) cx) (@and_left (KRef B P b y) (KTyping (kccons A G) T (ksort (klEval y r))) cy) run))
+            (KTyping_pi G A T (klEval x r) (klEval y r) (@and_right (KRef B P a x) (KTyping G A (ksort (klEval x r))) cx) (@and_right (KRef B P b y) (KTyping (kccons A G) T (ksort (klEval y r))) cy))))))
