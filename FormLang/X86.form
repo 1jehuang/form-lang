@@ -914,3 +914,39 @@ theorem store_sets_D (s : MSt) (va : N) (L : Leaf) (c : Nat) (m : Mem)
     (rwb (fun (b : Bit) => Eq Bit (dBit (xmem (pick XR b (XLOK s va yes c m L) (mkXR onn (tlb s) c m)) (laddr L))) yes) (allowed s yes (lw L) (lu L) (lpk L)) yes ha
       (rwb (fun (b : Bit) => Eq Bit (dBit (pick N b (setD (m (laddr L))) (m (laddr L)))) yes) (neq (laddr L) (laddr L)) yes (neq_refl (laddr L))
         (same_eq (dBit (setD (m (laddr L)))) yes (setD_dBit (m (laddr L))))))
+
+
+theorem rw {A : Type} (P : A -> Prop) (x c : A) (h : Eq A x c) (p : P c) : P x := @eq_subst A c x P (@eq_symm A x c h) p
+# Non-present roots and paging-structure-cache hits.
+def WA : N -> N -> N := fun (va r : N) => nadd r (idx va three)
+def WT : N -> Mem -> N -> N -> WR := fun (va : N) (m : Mem) (a e : N) =>
+  pick WR (andB (bigLvl two) (psBit e))
+    (mkWR (lsome (mkLeaf (largeFrame three va e) (andB yes (wBit e)) (andB yes (uBit e)) (gBit e) a (orB no (xdBit e)) (pkOf e))) one (xupd m a (setA e)))
+    (wbump (walkL va two (nextBase e) (andB yes (wBit e)) (andB yes (uBit e)) (orB no (xdBit e)) (xupd m a (setA e))))
+theorem walk_notpresent (mem : Mem) (r va : N) (h : Eq Bit (present (mem (nadd r (idx va three)))) no) :
+    Eq WR (walk mem r va) (mkWR lnone one mem) :=
+  @pick_no WR (present (mem (WA va r))) (WT va mem (WA va r) (mem (WA va r))) (mkWR lnone one mem)
+    (eq_same (present (mem (WA va r))) no h)
+def STR : MSt -> N -> ST -> WR := fun (s : MSt) (va : N) => stRec (fun (t : ST) => WR) (fun (l : Nat) (b : N) (w u x : Bit) => walkL va l b w u x (mmem s))
+def S3 : MSt -> ST := fun (s : MSt) => mkST three (root s) yes yes no
+def SO2 : MSt -> N -> OP -> ST := fun (s : MSt) (va : N) (o : OP) => opRec (fun (o : OP) => ST) (S3 s) (stAt two) o
+def SO1 : MSt -> N -> OP -> ST := fun (s : MSt) (va : N) (o : OP) => opRec (fun (o : OP) => ST) (SO2 s va (psc s (pcid s) (ofU two) (pkey va two))) (stAt one) o
+def SO0 : MSt -> N -> OP -> ST := fun (s : MSt) (va : N) (o : OP) => opRec (fun (o : OP) => ST) (SO1 s va (psc s (pcid s) (ofU one) (pkey va one))) (stAt zero) o
+theorem psc_hit_ignores_upper (s : MSt) (va b : N) (w u x : Bit) (h : Eq OP (psc s (pcid s) nz (pkey va zero)) (psome (mkPE b w u x))) :
+    Eq WR (walkFrom s va) (walkL va zero b w u x (mmem s)) :=
+  @rw OP (fun (o : OP) => Eq WR (STR s va (SO0 s va o)) (walkL va zero b w u x (mmem s))) (psc s (pcid s) nz (pkey va zero)) (psome (mkPE b w u x)) h
+    (eq_refl (walkL va zero b w u x (mmem s)))
+theorem walkL0_one (va b : N) (w u x : Bit) (m : Mem) : Eq Nat (wcount (walkL va zero b w u x m)) one :=
+  pick_both (fun (r : WR) => Eq Nat (wcount r) one) (present (m (nadd b (idx va zero))))
+    (mkWR (lsome (mkLeaf (nextBase (m (nadd b (idx va zero)))) (andB w (wBit (m (nadd b (idx va zero))))) (andB u (uBit (m (nadd b (idx va zero))))) (gBit (m (nadd b (idx va zero)))) (nadd b (idx va zero)) (orB x (xdBit (m (nadd b (idx va zero))))) (pkOf (m (nadd b (idx va zero)))))) one (xupd m (nadd b (idx va zero)) (setA (m (nadd b (idx va zero))))))
+    (mkWR lnone one m) (eq_refl one) (eq_refl one)
+theorem psc_hit_one_load (s : MSt) (va b : N) (w u x : Bit) (h : Eq OP (psc s (pcid s) nz (pkey va zero)) (psome (mkPE b w u x))) :
+    Eq Nat (wcount (walkFrom s va)) one :=
+  @rw WR (fun (r : WR) => Eq Nat (wcount r) one) (walkFrom s va) (walkL va zero b w u x (mmem s)) (psc_hit_ignores_upper s va b w u x h)
+    (walkL0_one va b w u x (mmem s))
+theorem psc_empty_root (s : MSt) (va : N) (h : forall (k key : N), Eq OP (psc s (pcid s) k key) pnone) :
+    Eq WR (walkFrom s va) (walk (mmem s) (root s) va) :=
+  @rw OP (fun (o : OP) => Eq WR (STR s va (SO0 s va o)) (walk (mmem s) (root s) va)) (psc s (pcid s) nz (pkey va zero)) pnone (h nz (pkey va zero))
+    (@rw OP (fun (o : OP) => Eq WR (STR s va (SO1 s va o)) (walk (mmem s) (root s) va)) (psc s (pcid s) (ofU one) (pkey va one)) pnone (h (ofU one) (pkey va one))
+      (@rw OP (fun (o : OP) => Eq WR (STR s va (SO2 s va o)) (walk (mmem s) (root s) va)) (psc s (pcid s) (ofU two) (pkey va two)) pnone (h (ofU two) (pkey va two))
+        (eq_refl (walk (mmem s) (root s) va))))
