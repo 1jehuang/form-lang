@@ -1,0 +1,74 @@
+import DriveImage
+import DriveShape
+import DriveBus
+
+# xEnd, the register tuple and the dynamic environment uniquely determine
+# this offer and its effect. No permission proof is needed to propose it.
+theorem dOrdinary (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (l : XStep) (a b : XTape) (i o p : XStep) (g : FMask)
+    (row : rows a b i o p g) (feed : XFeeds l i)
+    (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (n : W) (e : XEnv W M XTest) (bits : FChoice W M e)
+    (at : KMFetch W M byte inc win image env m (addr a) b n e)
+    (law : FWriteLaw W M e byte inc) :
+    lOffers W M addr rows raw port r byte inc win image env l (xState W M m bp sp (addr a) ax di si dx cx r8 r9 cf zf) (addr a) b n e o (kPlain W M e n p) (g W M e (fAway W inc win) m bp sp) (LFail W inc win (fun (ok : FPermit W) => g W M e ok m bp sp)) :=
+  fun (P : XState W M -> W -> KOp W M -> Prop -> Prop -> Prop)
+    (ordinary : forall (a : XTape) (i x : XStep) (g : FMask) (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+        (row : rows a b i o x g) (bits : FChoice W M e)
+        (at : KMFetch W M byte inc win image env m (addr a) b n e)
+        (law : FWriteLaw W M e byte inc) (feed : XFeeds l i),
+      P (xState W M m bp sp (addr a) ax di si dx cx r8 r9 cf zf) (addr a) (kPlain W M e n x)
+        (g W M e (fAway W inc win) m bp sp) (LFail W inc win (fun (ok : FPermit W) => g W M e ok m bp sp)))
+    (device : forall (a : XTape) (i : XStep) (y : KOp W M) (d : KDecode W M) (g : RMask W M)
+        (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+        (row : kCombine W M raw (kEvents W M) a d e b i o y) (active : port m (addr a) n e d)
+        (check : r e y g) (at : KMFetch W M byte inc win image env m (addr a) b n e)
+        (law : FWriteLaw W M e byte inc) (feed : XFeeds l i),
+      P (xState W M m bp sp (addr a) ax di si dx cx r8 r9 cf zf) (addr a) y
+        (g (fAway W inc win) (FKeep W M byte win m) m bp sp (addr a) ax di si dx cx r8 r9 cf zf)
+        ((g (fAway W inc win) (FKeep W M byte win m) m bp sp (addr a) ax di si dx cx r8 r9 cf zf) -> LFalse)) =>
+    ordinary a i p g m bp sp ax di si dx cx r8 r9 cf zf row bits at law feed
+
+def DPresent (W M : Type1) (drive : LDrive W M) (l : XStep) (s : XState W M) : Prop :=
+  forall (Z : Prop), (forall (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+    drive l s pc b n e o p allow why -> (allow -> DRegular W M o (kRun W M p s)) -> Z) -> Z
+
+theorem dPick (W M : Type1) (drive : LDrive W M) (l : XStep) (s : XState W M) (got : DPresent W M drive l s) : DPick W M drive l s :=
+  fun (Z : Prop) (no : LIdle W M drive l s -> Z) => got Z
+
+theorem dMiss (W M : Type1) (drive : LDrive W M) (l : XStep) (s : XState W M) (no : LIdle W M drive l s) (got : DPresent W M drive l s) : LFalse :=
+  got LFalse (fun (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) (off : drive l s pc b n e o p allow why)
+      (post : allow -> DRegular W M o (kRun W M p s)) => no pc b n e o p allow why off)
+
+theorem dHit (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (loaded : DImage W M addr rows byte inc win image) (laws : DWorld W M byte inc env) (bus : LDrive W M)
+    (l : XStep) (a b : XTape) (i o p : XStep) (g : FMask)
+    (row : rows a b i o p g) (feed : XFeeds l i) (receipt : DReady a b i o p g)
+    (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit) :
+    DPresent W M (lSelect W M (lOffers W M addr rows raw port r byte inc win image env) (dOpen W M addr rows bus)) l (xState W M m bp sp (addr a) ax di si dx cx r8 r9 cf zf) :=
+  let s := (xState W M m bp sp (addr a) ax di si dx cx r8 r9 cf zf);
+  let offers := lOffers W M addr rows raw port r byte inc win image env; let filter := dOpen W M addr rows bus;
+  let drive := lSelect W M offers filter;
+  let e := env m (addr a) b; let n := xEnd W inc (addr a) b;
+  let key := DKey W addr rows l (addr a);
+  let signal := bus l s (addr a) b n e o (kPlain W M e n p) (g W M e (fAway W inc win) m bp sp) (LFail W inc win (fun (ok : FPermit W) => g W M e ok m bp sp));
+  fun (Z : Prop) (yes : forall (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+      drive l s u b n e o p allow why -> (allow -> DRegular W M o (kRun W M p s)) -> Z) =>
+    laws m (addr a) b Z (fun (bits : FChoice W M e) (law : FWriteLaw W M e byte inc) =>
+      yes (addr a) b n e o (kPlain W M e n p) (g W M e (fAway W inc win) m bp sp) (LFail W inc win (fun (ok : FPermit W) => g W M e ok m bp sp))
+        (dPair (offers l s (addr a) b n e o (kPlain W M e n p) (g W M e (fAway W inc win) m bp sp) (LFail W inc win (fun (ok : FPermit W) => g W M e ok m bp sp)))
+          (filter l s (addr a) b n e o (kPlain W M e n p) (g W M e (fAway W inc win) m bp sp) (LFail W inc win (fun (ok : FPermit W) => g W M e ok m bp sp)))
+          (dOrdinary W M addr rows raw port r byte inc win image env l a b i o p g row feed m bp sp ax di si dx cx r8 r9 cf zf n e bits
+            (dFetch W M byte inc win image env m (addr a) b (dFiniteRow a b i o p g receipt) (loaded a b i o p g row)) law)
+          (fun (P : Prop) (take : key -> P) (device : signal -> P) =>
+            take (fun (R : Prop) (use : forall (c d : XTape) (j v y : XStep) (w : FMask),
+                rows c d j v y w -> XFeeds l j -> DEq W (addr c) (addr a) -> R) =>
+              use a b i o p g row feed (fun (Q : W -> Prop) (q : Q (addr a)) => q))))
+        (dStep W M a b i o p g receipt e n bits (fAway W inc win) m bp sp (addr a) ax di si dx cx r8 r9 cf zf))

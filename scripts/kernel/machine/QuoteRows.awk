@@ -105,8 +105,9 @@ function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,
     decision=guard
     if (!sub(/^\(f/,"(l",decision)) sub(/^f/,"l",decision)
     if (kind=="Store") decision=substr(decision,1,length(decision)-1) " lWidth" substr(args,4,1) ")"
-    emit("LReady " loc " " input " " obs " " used " " guard " := " \
-         (call?"lClaimCall ":"lClaim ") loc " " (call?"":input " ") obs " " stmt " " guard proof " " writes " " decision)
+    emit("DReady " loc " " input " " obs " " used " " guard " := " \
+         (call?"dClaimCall ":"dClaim ") loc " " (call?"":input " ") obs " " stmt " " guard proof " " writes " " decision \
+         (call?"":" d" substr(input,2)) " d" substr(obs,2))
 }
 function binary(f,    u,v,w,d,k) {
     u=readVal("ax",f[4]); v=readVal("cx",f[5]); k=f[3]

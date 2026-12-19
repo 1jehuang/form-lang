@@ -34,6 +34,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/FrameCold.form
 ./form --check scripts/kernel/machine/ColdLink.form
 ./form --check scripts/kernel/machine/LimitFull.form
+./form --check scripts/kernel/machine/DriveKernel.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -66,8 +67,10 @@ lines or successful boot tests.
   RAM, BP, SP and PC. Returns also expose AX. The raw call instruction
   preserves the register file; ordinary callers export the argument registers
   used by the callee. The two special boot and trap calls retain DI.
-* [LReady](../scripts/kernel/machine/LimitTable.form) is the required receipt
-  at each ordinary linked address and both assembly calls. It adds a
+* [DReady](../scripts/kernel/machine/DriveCore.form) is the required receipt
+  at each ordinary linked address and both assembly calls. It records both
+  register views and includes [LReady](../scripts/kernel/machine/LimitTable.form),
+  which adds a
   permission decision to [FReady](../scripts/kernel/machine/FrameTable.form),
   which pairs the write proof with [XReady](../scripts/kernel/machine/TraceTable.form)
   for the very same source plan. The latter proves that a block
@@ -227,6 +230,35 @@ events. A refusal need not be a hardware fault. [`lUnblocked`](../scripts/kernel
 proves the full length when a preserved invariant ensures availability and
 permission at each step. It does **not** establish that invariant for all
 workloads, prove scheduler fairness or guarantee termination.
+
+### Finding the next generated statement
+
+[DriveKernel](../scripts/kernel/machine/DriveKernel.form) removes one choice
+from the prefix theorem. The caller no longer has to supply the next
+generated statement, a proof that it fits the available registers or a
+future read of its bytes. Given a finite table made from the checked rows,
+[search](../scripts/kernel/machine/DriveSearch.form) compares the current
+PC and checks all nine possible input views against the previous output.
+A miss rules out **every** compatible generated row in that table. This
+includes checking which arguments survive a call and whether AX is live.
+The machine state must be a register tuple or a stopped fault; the first
+CALL and subsequent steps establish this, not an assumption about all
+inhabitants of the state type.
+
+[Instruction induction](../scripts/kernel/machine/DriveFinite.form) proves
+finiteness of the fetched blocks. The loaded image and the write invariant
+then supply the current bytes. The instruction environment can depend on
+memory, PC and bytes, including the origin of a RIP-relative address.
+`dKernel` composes the physical boot trace and this suffix at the same
+unprojected CALL result under any fetch relation admitting both. It gives
+the same visit-limit or first-stop alternative, not a nonempty suffix.
+
+This requires word equality, the loaded protected image, local machine and
+permission laws and an external policy for assembly and devices on a
+miss. [A quiet bus](../scripts/kernel/machine/DriveBus.form) can decline
+all such events. Completeness of the table with respect to the file is
+still a quotation obligation; Form checks each row, not one proof term
+containing thousands of rows.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame

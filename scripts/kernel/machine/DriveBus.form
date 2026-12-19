@@ -1,0 +1,59 @@
+import DrivePolicy
+
+# A platform determines which device / event, if any, is active when
+# there is no compatible generated instruction. No premise about any
+# generated transition, successful permission check, or future state.
+def DBus (W M : Type1) (addr : XTape -> W) (rows : FSheet) (offers bus : LDrive W M) : Prop :=
+  forall (l : XStep) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit), DView l -> DMiss W addr rows l pc ->
+    DPick W M (lSelect W M offers bus) l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)
+
+def dOff (W M : Type1) : LDrive W M :=
+  fun (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) => LFalse
+
+theorem dQuiet (W M : Type1) (addr : XTape -> W) (rows : FSheet) (offers : LDrive W M) :
+    DBus W M addr rows offers (dOff W M) :=
+  fun (l : XStep) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (live : DView l) (miss : DMiss W addr rows l pc) =>
+    let s := (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf); let drive := lSelect W M offers (dOff W M);
+    fun (Z : Prop) (no : LIdle W M drive l s -> Z) (yes : forall (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+      drive l s u b n e o p allow why -> (allow -> DRegular W M o (kRun W M p s)) -> Z) =>
+      no (fun (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) (h : drive l s u b n e o p allow why) =>
+        h LFalse (fun (off : offers l s u b n e o p allow why) (bad : LFalse) => bad))
+
+theorem dStopped (W M : Type1) (drive : LDrive W M) (at : DHere W M drive) (policy : LDrive W M)
+    (l : XStep) (s : XState W M) (end : DStopped W M s) : DPick W M (lSelect W M drive policy) l s :=
+  let active := lSelect W M drive policy;
+  fun (Z : Prop) (no : LIdle W M active l s -> Z) (yes : forall (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+      active l s u b n e o p allow why -> (allow -> DRegular W M o (kRun W M p s)) -> Z) =>
+    no (fun (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) (h : active l s u b n e o p allow why) =>
+      h LFalse (fun (ok : drive l s u b n e o p allow why) (h1 : policy l s u b n e o p allow why) =>
+        at l s u b n e o p allow why ok LFalse (fun (m : M) => end m u)))
+
+theorem dFallback (W M : Type1) (addr : XTape -> W) (rows : FSheet) (offers bus : LDrive W M) (at : DHere W M offers)
+    (l : XStep) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (miss : DMiss W addr rows l pc)
+    (local : DPick W M (lSelect W M offers bus) l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) :
+    DPick W M (lSelect W M offers (dOpen W M addr rows bus)) l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) :=
+  let s := (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf); let policy := dOpen W M addr rows bus;
+  let drive := lSelect W M offers policy; let extra := lSelect W M offers bus;
+  fun (Z : Prop) (no : LIdle W M drive l s -> Z) (yes : forall (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+      drive l s u b n e o p allow why -> (allow -> DRegular W M o (kRun W M p s)) -> Z) =>
+    local Z (fun (empty : LIdle W M extra l s) =>
+      no (fun (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) (h : drive l s u b n e o p allow why) =>
+        h LFalse (fun (off : offers l s u b n e o p allow why) (active : policy l s u b n e o p allow why) =>
+          active LFalse (fun (key : DKey W addr rows l u) =>
+            at l s u b n e o p allow why off LFalse (fun (ram : M) (loc : XLocated W M s ram u) =>
+              dPC W M m bp sp pc ax di si dx cx r8 r9 cf zf ram u loc (DKey W addr rows l) key LFalse (miss)))
+          (fun (dev : bus l s u b n e o p allow why) =>
+            empty u b n e o p allow why (fun (P : Prop) (use : offers l s u b n e o p allow why -> bus l s u b n e o p allow why -> P) => use off dev)))))
+    (fun (u : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop) (both : extra l s u b n e o p allow why) =>
+      yes u b n e o p allow why (fun (P : Prop) (use : offers l s u b n e o p allow why -> policy l s u b n e o p allow why -> P) =>
+        both P (fun (off : offers l s u b n e o p allow why) (dev : bus l s u b n e o p allow why) =>
+          use off (fun (A : Prop) (generated : DKey W addr rows l u -> A)
+              (device : bus l s u b n e o p allow why -> A) => device dev))))

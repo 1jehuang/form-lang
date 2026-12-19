@@ -1,0 +1,55 @@
+import DriveTable
+import DriveSearch
+import DriveHit
+
+# Address and live ABI are both required; the guard is not used by lookup.
+theorem dFound (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (bus : LDrive W M) (loaded : DImage W M addr rows byte inc win image) (laws : DWorld W M byte inc env)
+    (checked : DChecked rows) (l : XStep) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (key : DKey W addr rows l pc) :
+    DPresent W M (lSelect W M (lOffers W M addr rows raw port r byte inc win image env) (dOpen W M addr rows bus)) l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) :=
+  let drive := (lSelect W M (lOffers W M addr rows raw port r byte inc win image env) (dOpen W M addr rows bus));
+  let ready := fun (v : W) => DPresent W M drive l (xState W M m bp sp v ax di si dx cx r8 r9 cf zf);
+  key (ready pc) (fun (a b : XTape) (i o p : XStep) (g : FMask) (row : rows a b i o p g)
+      (feed : XFeeds l i) (same : DEq W (addr a) pc) =>
+    same ready (dHit W M addr rows raw port r byte inc win image env loaded laws bus l a b i o p g row feed (checked a b i o p g row)
+          m bp sp ax di si dx cx r8 r9 cf zf))
+
+theorem dAbsent (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (bus : LDrive W M) (loaded : DImage W M addr rows byte inc win image) (laws : DWorld W M byte inc env)
+    (checked : DChecked rows) (l : XStep) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (none : LIdle W M (lSelect W M (lOffers W M addr rows raw port r byte inc win image env) (dOpen W M addr rows bus)) l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) :
+    DMiss W addr rows l pc :=
+  fun (a b : XTape) (i o p : XStep) (g : FMask) (row : rows a b i o p g) (feed : XFeeds l i) (same : DEq W (addr a) pc) =>
+    dMiss W M (lSelect W M (lOffers W M addr rows raw port r byte inc win image env) (dOpen W M addr rows bus)) l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) none
+      (dFound W M addr rows raw port r byte inc win image env bus loaded laws checked l m bp sp pc ax di si dx cx r8 r9 cf zf
+        (fun (P : Prop) (use : forall (c d : XTape) (j v y : XStep) (w : FMask),
+              rows c d j v y w -> XFeeds l j -> DEq W (addr c) pc -> P) =>
+          use a b i o p g row feed same))
+
+theorem dResolve (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (bus : LDrive W M) (loaded : DImage W M addr rows byte inc win image) (laws : DWorld W M byte inc env)
+    (eq : DEqual W) (table : DTable rows) (external : DBus W M addr rows (lOffers W M addr rows raw port r byte inc win image env) bus) :
+    DResolve W M (lSelect W M (lOffers W M addr rows raw port r byte inc win image env) (dOpen W M addr rows bus)) :=
+  let offers := lOffers W M addr rows raw port r byte inc win image env; let at := dHere W M addr rows raw port r byte inc win image env;
+  let policy := dOpen W M addr rows bus; let drive := lSelect W M offers policy;
+  let checked := dChecked rows table;
+  fun (l : XStep) (s : XState W M) (regular : DRegular W M l s) =>
+    let pick := DPick W M drive l;
+    regular (pick s) (fun (live : DView l) (shape : DShape W M s) =>
+      shape pick (fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+        dSearch W addr rows eq table l live pc (pick (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))
+          (fun (miss : DMiss W addr rows l pc) =>
+            dFallback W M addr rows offers bus at l m bp sp pc ax di si dx cx r8 r9 cf zf miss
+              (external l m bp sp pc ax di si dx cx r8 r9 cf zf live miss))
+          (fun (a b : XTape) (i o p : XStep) (g : FMask) (row : rows a b i o p g) (feed : XFeeds l i) (same : DEq W (addr a) pc) =>
+            dPick W M drive l (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)
+              (same (fun (w : W) => DPresent W M drive l (xState W M m bp sp w ax di si dx cx r8 r9 cf zf))
+                (dHit W M addr rows raw port r byte inc win image env loaded laws bus l a b i o p g row feed (checked a b i o p g row)
+          m bp sp ax di si dx cx r8 r9 cf zf))))
+        (dStopped W M offers at policy l))
