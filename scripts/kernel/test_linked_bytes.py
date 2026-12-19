@@ -341,6 +341,18 @@ class LinkedBytes(unittest.TestCase):
         ])
         self.check_mutations(cases)
 
+    def test_slot_separation(self):
+        self.check_mutations([
+            ('CellPoint', 'CellPoint', 'callerf8 basef0', 'basef0 callerf8', 'ctPoint'),
+            ('CellPermit', 'CellPermit', 'permit p j room', 'permit p i room', 'ctPermit'),
+            ('CellLast', 'CellLast', 'h5 h6 h7', 'h5 h6 h6', 'ctLast'),
+            ('CellChain', 'CellChain', 'saBegin W M e i', 'saBegin W M e b00', 'ctIndex'),
+            ('CellRank', 'CellRank', '=> g h', '=> f h', 'ctBackward'),
+            ('CellBreak', 'CellBreak', 'ij q ri', 'ij q rj', 'ctBreak'),
+            ('CellAdvance', 'CellAdvance', 'ctFirst W inc a', 'ctFirst W inc b', 'ctTrans'),
+            ('CellProof', 'CellProof', 'ordered i j l r diff', 'ordered i i l l diff', 'ctBuild'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

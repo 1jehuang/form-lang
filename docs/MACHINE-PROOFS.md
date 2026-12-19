@@ -681,11 +681,32 @@ argument, port and decoder.
   producers and rejects a missing proof or a changed file index.
 
 [LBTerminal](../scripts/kernel/machine/LitSystem.form) still requires
-zero reflection for byte literals, stack arithmetic, write permission
-and separation of the nine stack slots, two RAM-preserving output
+zero reflection for byte literals, the word pop-after-push identity,
+two RAM-preserving output
 operations and the two raw output port laws. The observer and hardware
 boundaries above still apply. Reaching the next check with a nonzero
 argument does not establish a running scheduler.
+
+### Deriving the startup stack frame
+
+[ctBuild](../scripts/kernel/machine/CellProof.form) takes the same
+literal, arithmetic, ordered-band and saved-room evidence as the
+placement proof. It constructs the nine addresses from the actual head
+and tail calculations and derives write permission for each word at the
+current protected window. [ctChain](../scripts/kernel/machine/CellChain.form)
+orders the **last byte** of each word before the first of the next.
+The low bytes in the 0x16cf00 band are 18, 20, 28, 30, 38, e0, e8, f0
+and f8 (hex). This includes the gap after 38. Transitivity and finite
+slot elimination give either orientation for distinct slots; the range
+proof excludes every overlapping byte. It does not assume a total order
+or that unequal base addresses suffice for non-aliasing.
+
+[saChange](../scripts/kernel/machine/SpanService.form) carries these
+facts alongside the original kernel result. The console consumes them
+at that same state, not at a separately postulated machine. The older
+word-law path to the address equations remains checked via `hFromWords`.
+The linked tests reject incorrect addresses, a repeated endpoint,
+misdirected permission, and a bogus disjointness argument.
 
 ### Resuming the running kernel
 

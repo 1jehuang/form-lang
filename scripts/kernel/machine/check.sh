@@ -411,7 +411,9 @@ if (( kernel )); then
       roBlock roUnion roTaller roCeiling &&
     bound_law LoadLink '(ROProof -> LDLink)' ldLink ldStart ldUpgrade roFixed roTrack &&
     bound_law SpanGuards SAGuards saGuards saOrigins saTables saBudget saHead saTail saSaved saInner \
-      saFixed saFields saPermit saMove saStride saSolve saInside saLeaf saPage saGate &&
+      saFixed saFields saPermit saMove saStride saSolve saInside saLeaf saPage saGate \
+      ctPoint ctPermit ctIndex ctChain ctForward ctBackward ctDiagonal ctRank \
+      ctLast ctAdvance ctFirst ctTrans ctBreak ctBuild &&
     bound_law ByteReal BMTranslate bmTranslate bmDispatch bmInstall bmSpecialize bmPorts \
       bmWorld bmLaw bmOld bmBX bmFlags bmOutRam bmUpSetup bmUpGate &&
     bound_law NativePresent NOffer nOffer nPack nRoll &&
@@ -420,7 +422,7 @@ if (( kernel )); then
     closure DriveCases dClaim dClaimCall dLeaf dJoin dCarry dCount dAccumulator dFound dAbsent &&
     closure DriveKernel dChecked dLimit dFiniteBlock dFiniteRow dFeeds dSearch dStep dPrefix \
       dQuiet dFetch dHit dResolve dRun dContinue dKernel &&
-    bound_law HeadResult '(HLaunch -> HProgram)' hProgram hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress &&
+    bound_law HeadResult '(HLaunch -> HProgram)' hProgram hObservePorts hPoint hFromWords hWriteSlots hRealize hPreparedCaller hProgress &&
     bound_law InPositive '(IPaths -> IReplace bmExecute iExecute)' iPositive iPrepare iExecute &&
     closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
     closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&

@@ -66,6 +66,8 @@ function ldConsole(    f,prefix,line,hits) {
     rxChecked(root "/BindHeadMap.form","boundHeadMap")
     rxChecked(root "/BindHeadAssemble.form","boundHeadAssemble")
     rxChecked(root "/BindHeadLaunch.form","boundHeadLaunch")
+    rxChecked(root "/BindSpanGuards.form","ctBuild")
+    rxChecked(root "/BindHeadResult.form","hFromWords")
     rxChecked(root "/BindHeadResult.form","boundHeadResult")
     rxChecked(root "/BindHeadKernel.form","boundHeadKernel")
     print "Form: checked loaded console strings and entry handoff"
