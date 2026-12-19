@@ -247,3 +247,59 @@ theorem rf_tail (B C W Cap K T L : Nat) (g : KGuard L Cap B) (M : Nat -> Nat) (t
         l2 ht cap wb fu lay hc kc wl))
     (rf_succ_list B C W Cap K T L g M t f h l1 (rf_lt_pred (succ t) rfr213 ht) (rf_lt_pred (succ t) Cap cap) wb
       (le_trans (add kl80 (mul (succ t) kl80)) (add kl80 (mul (succ (succ t)) kl80)) f (rf_fuel_le (succ t) (succ (succ t)) (le_succ (succ t))) fu) lay hc kc wl)
+
+# Lean `success` sequencing: continue on some, stop on none.
+def rmBind (o : RmOut) (k : (Nat -> Nat) -> Nat -> RmOut) : RmOut :=
+  rmoutRec (fun (y : RmOut) => RmOut) (fun (r : Nat -> Nat) (v : NOpt) => noRec (fun (z : NOpt) => RmOut) (rmout r nnone) (fun (p : Nat) => k r p) v) o
+# First stage of an atom (i, n): the parameter, then for n > 0 the max join.
+def rfStage1 (T C B Cap L K F : Nat) (i : Param) (n : Nat) (m : Nat -> Nat) : RmOut :=
+  rmBind (rmParameter T C B Cap L K m i F)
+    (fun (c : Nat -> Nat) (v : Nat) => pick RmOut (isZero n) (rmout c (nsome v)) (rmExecute T C B Cap L (rmPrep T c (klTJoin kjmax (klTParam i) (klTLit n))) F))
+def RfHeadM (B C W Cap K T L F : Nat) (i : Param) (n : Nat) (m : Nat -> Nat) (t : Nat) (M : Nat -> Nat) : Prop :=
+  And (Eq RmOut (rfStage1 T C B Cap L K F i n m) (rmout M (nsome (rfA B t))))
+    (And (RmReady B C W Cap K M (rfrList (succ t)))
+      (And (Not (Eq Nat (M (add K (rmPIdx i))) zero)) (forall (j : Param), Not (Eq Param j i) -> Eq Nat (M (add K (rmPIdx j))) (m (add K (rmPIdx j))))))
+def RfHead (B C W Cap K T L F : Nat) (i : Param) (n : Nat) (m : Nat -> Nat) (t : Nat) : Prop := Ex (Nat -> Nat) (RfHeadM B C W Cap K T L F i n m t)
+
+theorem rf_slot_ne (K : Nat) (i j : Param) (ne : Not (Eq Param j i)) : Not (Eq Nat (add K (rmPIdx i)) (add K (rmPIdx j))) :=
+  fun (e : Eq Nat (add K (rmPIdx i)) (add K (rmPIdx j))) => ne (@eq_symm Param i j (pidx_inj i j (add_cancel_l K (rmPIdx i) (rmPIdx j) e)))
+theorem rf_addr_nz (B x : Nat) (hB : Lt zero B) : Not (Eq Nat (kAddrG B x) zero) :=
+  fun (e : Eq Nat (kAddrG B x) zero) => lt_irrefl zero Falsity
+    (@eq_subst Nat (kAddrG B x) zero (fun (z : Nat) => Lt zero z) e (le_trans one B (kAddrG B x) hB (address_base B x)))
+
+# n = 0: the parameter misses and interns table t = param i.
+theorem rf_head_zero (B C W Cap K T L : Nat) (g : KGuard L Cap B) (hB : Lt zero B) (m : Nat -> Nat) (t f : Nat) (i : Param)
+    (h : RmReady B C W Cap K m (rfrList t)) (miss : Holds (beq (m (add K (rmPIdx i))) zero)) (base : Eq Table (rfrAt t) (klTParam i))
+    (ht : Lt t rfr213) (cap : Lt t Cap) (wb : RfWB W) (fu : Le (add kl80 (mul t kl80)) f)
+    (lay : Le (add T kl80) B) (hc : Lt C T) (kc : Le (add K four) C) (wl : Lt (add L kl80) W) : RfHead B C W Cap K T L f i zero m t :=
+  (fun (ms : RfMissRes B C W Cap K T L m (rfrList t) i (rmParameter T C B Cap L K m i f)) =>
+    fun (R : Prop) (k : forall (M : Nat -> Nat), RfHeadM B C W Cap K T L f i zero m t M -> R) =>
+      k (rfMissMem T C B K m (rfrList t) i)
+        (@and_intro (Eq RmOut (rfStage1 T C B Cap L K f i zero m) (rmout (rfMissMem T C B K m (rfrList t) i) (nsome (rfA B t))))
+            (And (RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (rfrList (succ t)))
+              (And (Not (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) zero)) (forall (j : Param), Not (Eq Param j i) -> Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx j))) (m (add K (rmPIdx j))))))
+          (@eq_congr RmOut RmOut (rmParameter T C B Cap L K m i f) (rmout (rfMissMem T C B K m (rfrList t) i) (nsome (rfA B t)))
+            (fun (o : RmOut) => rmBind o (fun (c : Nat -> Nat) (v : Nat) => pick RmOut (isZero zero) (rmout c (nsome v)) (rmExecute T C B Cap L (rmPrep T c (klTJoin kjmax (klTParam i) (klTLit zero))) f)))
+            (@and_left (Eq RmOut (rmParameter T C B Cap L K m i f) (rmout (rfMissMem T C B K m (rfrList t) i) (nsome (rfA B t))))
+              (And (RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (tsnoc (rfrList t) (klTParam i))) (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) (rfA B t))) ms))
+          (@and_intro (RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (rfrList (succ t)))
+              (And (Not (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) zero)) (forall (j : Param), Not (Eq Param j i) -> Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx j))) (m (add K (rmPIdx j)))))
+            (@eq_subst Table (klTParam i) (rfrAt t) (fun (z : Table) => RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (tsnoc (rfrList t) z))
+              (@eq_symm Table (rfrAt t) (klTParam i) base)
+              (@and_left (RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (tsnoc (rfrList t) (klTParam i))) (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) (rfA B t))
+                (@and_right (Eq RmOut (rmParameter T C B Cap L K m i f) (rmout (rfMissMem T C B K m (rfrList t) i) (nsome (rfA B t))))
+                  (And (RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (tsnoc (rfrList t) (klTParam i))) (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) (rfA B t))) ms)))
+            (@and_intro (Not (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) zero)) (forall (j : Param), Not (Eq Param j i) -> Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx j))) (m (add K (rmPIdx j))))
+              (@eq_symm Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) (rfA B t)
+                (@and_right (RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (tsnoc (rfrList t) (klTParam i))) (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) (rfA B t))
+                  (@and_right (Eq RmOut (rmParameter T C B Cap L K m i f) (rmout (rfMissMem T C B K m (rfrList t) i) (nsome (rfA B t))))
+                    (And (RmReady B C W Cap K (rfMissMem T C B K m (rfrList t) i) (tsnoc (rfrList t) (klTParam i))) (Eq Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx i))) (rfA B t))) ms))
+                (fun (z : Nat) => Not (Eq Nat z zero)) (rf_addr_nz B (tlen (rfrList t)) hB))
+              (fun (j : Param) (ne : Not (Eq Param j i)) =>
+                @eq_trans Nat (rfMissMem T C B K m (rfrList t) i (add K (rmPIdx j))) (rmAppend T C (rmPrep T m (klTParam i)) (rfA B t) (add K (rmPIdx j))) (m (add K (rmPIdx j)))
+                  (rm_store_miss (rmAppend T C (rmPrep T m (klTParam i)) (rfA B t)) (add K (rmPIdx i)) (add K (rmPIdx j)) (rfA B t) (rf_slot_ne K i j ne))
+                  (rf_keep_af B C K T m (fun (r : Nat -> Nat) (q : Nat) => klWord (klTParam i) q) (rfA B t) kc hc lay (address_base B (tlen (rfrList t))) j))))))
+    (rf_miss_step B C W Cap K T L g m (rfrList t) i h miss lay hc kc wl
+      (@eq_subst Table (rfrAt t) (klTParam i) (fun (z : Table) => forall (q : Nat), Lt q kl80 -> Lt (klWord z q) W) base (wb t ht))
+      (@eq_subst Table (rfrAt t) (klTParam i) (fun (z : Table) => Not (TMem z (rfrList t))) base (rf_list_fresh t t (le_refl t) ht))
+      (rf_room L Cap B g t cap) f (rf_fuel t t f (le_refl t) fu))
