@@ -1,0 +1,325 @@
+import NatLin
+import PList
+
+# Port of FormLang/TenancyCores.lean (namespace FormLang.Tenancy.Cores):
+# tenants pinned to cores, private one-line L1s, a shared direct-mapped LLC
+# with n sets; loads only; observation = result and cost.
+# Tenant equality is an explicit Bit test e with its DecEq specification
+# (Lean's DecidableEq instance). State equality in the simulation relation
+# is pointwise (weaker hypothesis than Lean's s.mem = s'.mem, so no funext).
+# Status: shared_llc_leaks, core_sharing_leaks, pinned_colored_ni and gang_ni
+# all PROVED. No axioms.
+
+def TcC : Type := Prod Nat (Prod Nat Nat)
+def tcC : Nat -> Nat -> Nat -> TcC := fun (i l c : Nat) => pair Nat (Prod Nat Nat) i (pair Nat Nat l c)
+def TcS : Type := Prod (Nat -> Nat) (Prod (Nat -> Option Nat) (Nat -> Option Nat))
+def tcS : (Nat -> Nat) -> (Nat -> Option Nat) -> (Nat -> Option Nat) -> TcS :=
+  fun (m : Nat -> Nat) (l1 llc : Nat -> Option Nat) => pair (Nat -> Nat) (Prod (Nat -> Option Nat) (Nat -> Option Nat)) m (pair (Nat -> Option Nat) (Nat -> Option Nat) l1 llc)
+def tcMem : TcS -> Nat -> Nat := fun (s : TcS) => fst (Nat -> Nat) (Prod (Nat -> Option Nat) (Nat -> Option Nat)) s
+def tcL1 : TcS -> Nat -> Option Nat := fun (s : TcS) => fst (Nat -> Option Nat) (Nat -> Option Nat) (snd (Nat -> Nat) (Prod (Nat -> Option Nat) (Nat -> Option Nat)) s)
+def tcLlc : TcS -> Nat -> Option Nat := fun (s : TcS) => snd (Nat -> Option Nat) (Nat -> Option Nat) (snd (Nat -> Nat) (Prod (Nat -> Option Nat) (Nat -> Option Nat)) s)
+def TcO : Type := Prod Nat TcC
+def TcR : Type := Prod TcS TcO
+
+def tcUpd : forall (A : Type), (Nat -> A) -> Nat -> A -> Nat -> A := fun (A : Type) (f : Nat -> A) (i : Nat) (v : A) (j : Nat) => pick A (beq j i) v (f j)
+def tcIs : Option Nat -> Nat -> Bit := fun (o : Option Nat) (a : Nat) => optionRec Nat (fun (o : Option Nat) => Bit) no (fun (x : Nat) => beq x a) o
+def tcOut : Nat -> Nat -> Option Nat -> Option Nat -> TcO := fun (a m : Nat) (o1 o2 : Option Nat) =>
+  pair Nat TcC m (tcC one (pick Nat (tcIs o1 a) zero one) (pick Nat (orB (tcIs o1 a) (tcIs o2 a)) zero one))
+# flushL1 f1 / flushAll fa on entry of the tenant pinned to core p.
+def tcFlush : Bit -> Bit -> Nat -> TcS -> TcS := fun (f1 fa : Bit) (p : Nat) (s : TcS) =>
+  pick TcS fa (tcS (tcMem s) (fun (j : Nat) => none Nat) (fun (j : Nat) => none Nat))
+    (pick TcS f1 (tcS (tcMem s) (tcUpd (Option Nat) (tcL1 s) p (none Nat)) (tcLlc s)) s)
+def tcHit : Nat -> Nat -> Nat -> TcS -> TcR := fun (n p a : Nat) (s1 : TcS) =>
+  pair TcS TcO (tcS (tcMem s1) (tcUpd (Option Nat) (tcL1 s1) p (some Nat a)) (tcUpd (Option Nat) (tcLlc s1) (natMod a n) (some Nat a)))
+    (tcOut a (tcMem s1 a) (tcL1 s1 p) (tcLlc s1 (natMod a n)))
+def tcMiss : TcS -> TcR := fun (s1 : TcS) => pair TcS TcO s1 (pair Nat TcC zero (tcC one zero zero))
+def tcStep : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> Bit -> Bit -> Tn -> Nat -> TcS -> TcR :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (f1 fa : Bit) (u : Tn) (a : Nat) (s : TcS) =>
+    pick TcR (e (own a) u) (tcHit n (pin u) a (tcFlush f1 fa (pin u) s)) (tcMiss (tcFlush f1 fa (pin u) s))
+
+def tcObsG : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Tn -> Nat -> TcS -> TcR) -> Tn -> List (Prod Tn Nat) -> TcS -> List TcO :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (st : Tn -> Nat -> TcS -> TcR) (u : Tn) (t : List (Prod Tn Nat)) =>
+    lrec (Prod Tn Nat) (fun (l : List (Prod Tn Nat)) => TcS -> List TcO) (fun (s : TcS) => nilL TcO)
+      (fun (p : Prod Tn Nat) (xs : List (Prod Tn Nat)) (rec : TcS -> List TcO) (s : TcS) =>
+        append TcO (pick (List TcO) (e (fst Tn Nat p) u) (consL TcO (snd TcS TcO (st (fst Tn Nat p) (snd Tn Nat p) s)) (nilL TcO)) (nilL TcO))
+          (rec (fst TcS TcO (st (fst Tn Nat p) (snd Tn Nat p) s)))) t
+def tcObs : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> Bit -> Bit -> Tn -> List (Prod Tn Nat) -> TcS -> List TcO :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (f1 fa : Bit) (u : Tn) =>
+    tcObsG Tn e (tcStep Tn e n own pin f1 fa) u
+def tcPurge : forall (Tn : Type), (Tn -> Tn -> Bit) -> Tn -> List (Prod Tn Nat) -> List (Prod Tn Nat) :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (u : Tn) (t : List (Prod Tn Nat)) => filter (Prod Tn Nat) (fun (p : Prod Tn Nat) => e (fst Tn Nat p) u) t
+def TcNI : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> Bit -> Bit -> Prop :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (f1 fa : Bit) =>
+    forall (u : Tn) (t : List (Prod Tn Nat)) (s : TcS),
+      Eq (List TcO) (tcObs Tn e n own pin f1 fa u t s) (tcObs Tn e n own pin f1 fa u (tcPurge Tn e u t) s)
+def tcS0 : TcS := tcS (fun (j : Nat) => zero) (fun (j : Nat) => none Nat) (fun (j : Nat) => none Nat)
+
+# Helpers.
+theorem tc_beq_refl : forall (n : Nat), Holds (beq n n) := natInd (fun (n : Nat) => Holds (beq n n)) decide (fun (n : Nat) (ih : Holds (beq n n)) => ih)
+theorem tc_beq_no (x y : Nat) (h : Not (Eq Nat x y)) : Same (beq x y) no :=
+  bit_cases (beq x y) (Same (beq x y) no) (fun (hy : Same (beq x y) yes) => h (beq_sound x y hy) (Same (beq x y) no)) (fun (hn : Same (beq x y) no) => hn)
+theorem tc_bit_tr (b : Bit) (h : Same b yes) (P : Bit -> Prop) (p : P yes) : P b :=
+  h (fun (c : Bit) => Same c b) (fun (Q : Bit -> Prop) (q : Q b) => q) P p
+theorem tc_bit_trn (b : Bit) (h : Same b no) (P : Bit -> Prop) (p : P no) : P b :=
+  h (fun (c : Bit) => Same c b) (fun (Q : Bit -> Prop) (q : Q b) => q) P p
+theorem tc_upd_eq (A : Type) (f g : Nat -> A) (i : Nat) (v : A) (j : Nat) (h : Eq A (f j) (g j)) : Eq A (tcUpd A f i v j) (tcUpd A g i v j) :=
+  @eq_congr A A (f j) (g j) (fun (z : A) => pick A (beq j i) v z) h
+theorem tc_out_cong (a m m2 : Nat) (o1 o2 o3 o4 : Option Nat) (h1 : Eq Nat m m2) (h2 : Eq (Option Nat) o1 o3) (h3 : Eq (Option Nat) o2 o4) :
+    Eq TcO (tcOut a m o1 o2) (tcOut a m2 o3 o4) :=
+  @eq_subst Nat m m2 (fun (z : Nat) => Eq TcO (tcOut a m o1 o2) (tcOut a z o3 o4)) h1
+    (@eq_subst (Option Nat) o1 o3 (fun (z : Option Nat) => Eq TcO (tcOut a m o1 o2) (tcOut a m z o4)) h2
+      (@eq_subst (Option Nat) o2 o4 (fun (z : Option Nat) => Eq TcO (tcOut a m o1 o2) (tcOut a m o1 z)) h3 (eq_refl (tcOut a m o1 o2))))
+theorem tc_cons_cong (x y : TcO) (l m : List TcO) (h1 : Eq TcO x y) (h2 : Eq (List TcO) l m) : Eq (List TcO) (consL TcO x l) (consL TcO y m) :=
+  @eq_subst TcO x y (fun (z : TcO) => Eq (List TcO) (consL TcO x l) (consL TcO z m)) h1
+    (@eq_congr (List TcO) (List TcO) l m (fun (z : List TcO) => consL TcO x z) h2)
+
+# Unfolding obs and purge on a cons cell.
+theorem tc_obs_yes (Tn : Type) (e : Tn -> Tn -> Bit) (st : Tn -> Nat -> TcS -> TcR) (u v : Tn) (a : Nat) (t : List (Prod Tn Nat)) (s : TcS) (h : Holds (e v u)) :
+    Eq (List TcO) (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) t) s)
+      (consL TcO (snd TcS TcO (st v a s)) (tcObsG Tn e st u t (fst TcS TcO (st v a s)))) :=
+  @eq_congr (List TcO) (List TcO) (pick (List TcO) (e v u) (consL TcO (snd TcS TcO (st v a s)) (nilL TcO)) (nilL TcO)) (consL TcO (snd TcS TcO (st v a s)) (nilL TcO))
+    (fun (z : List TcO) => append TcO z (tcObsG Tn e st u t (fst TcS TcO (st v a s))))
+    (pick_t (List TcO) (e v u) (consL TcO (snd TcS TcO (st v a s)) (nilL TcO)) (nilL TcO) h)
+theorem tc_obs_no (Tn : Type) (e : Tn -> Tn -> Bit) (st : Tn -> Nat -> TcS -> TcR) (u v : Tn) (a : Nat) (t : List (Prod Tn Nat)) (s : TcS) (h : Same (e v u) no) :
+    Eq (List TcO) (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) t) s) (tcObsG Tn e st u t (fst TcS TcO (st v a s))) :=
+  @eq_congr (List TcO) (List TcO) (pick (List TcO) (e v u) (consL TcO (snd TcS TcO (st v a s)) (nilL TcO)) (nilL TcO)) (nilL TcO)
+    (fun (z : List TcO) => append TcO z (tcObsG Tn e st u t (fst TcS TcO (st v a s))))
+    (pick_f (List TcO) (e v u) (consL TcO (snd TcS TcO (st v a s)) (nilL TcO)) (nilL TcO) h)
+theorem tc_purge_yes (Tn : Type) (e : Tn -> Tn -> Bit) (u v : Tn) (a : Nat) (t : List (Prod Tn Nat)) (h : Holds (e v u)) :
+    Eq (List (Prod Tn Nat)) (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) t)) (consL (Prod Tn Nat) (pair Tn Nat v a) (tcPurge Tn e u t)) :=
+  pick_t (List (Prod Tn Nat)) (e v u) (consL (Prod Tn Nat) (pair Tn Nat v a) (tcPurge Tn e u t)) (tcPurge Tn e u t) h
+theorem tc_purge_no (Tn : Type) (e : Tn -> Tn -> Bit) (u v : Tn) (a : Nat) (t : List (Prod Tn Nat)) (h : Same (e v u) no) :
+    Eq (List (Prod Tn Nat)) (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) t)) (tcPurge Tn e u t) :=
+  pick_f (List (Prod Tn Nat)) (e v u) (consL (Prod Tn Nat) (pair Tn Nat v a) (tcPurge Tn e u t)) (tcPurge Tn e u t) h
+
+# Generic simulation: a relation preserved by own steps (with equal output)
+# and by foreign steps on the left gives obs t = obs (purge t).
+def TcKeep : forall (Tn : Type), (Tn -> Nat -> TcS -> TcR) -> Tn -> (TcS -> TcS -> Prop) -> Prop :=
+  fun (Tn : Type) (st : Tn -> Nat -> TcS -> TcR) (u : Tn) (R : TcS -> TcS -> Prop) =>
+    forall (v : Tn) (a : Nat) (s s2 : TcS), Eq Tn v u -> R s s2 ->
+      And (Eq TcO (snd TcS TcO (st v a s)) (snd TcS TcO (st v a s2))) (R (fst TcS TcO (st v a s)) (fst TcS TcO (st v a s2)))
+def TcSkip : forall (Tn : Type), (Tn -> Nat -> TcS -> TcR) -> Tn -> (TcS -> TcS -> Prop) -> Prop :=
+  fun (Tn : Type) (st : Tn -> Nat -> TcS -> TcR) (u : Tn) (R : TcS -> TcS -> Prop) =>
+    forall (v : Tn) (a : Nat) (s s2 : TcS), Not (Eq Tn v u) -> R s s2 -> R (fst TcS TcO (st v a s)) s2
+def TcSimG : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Tn -> Nat -> TcS -> TcR) -> Tn -> (TcS -> TcS -> Prop) -> List (Prod Tn Nat) -> Prop :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (st : Tn -> Nat -> TcS -> TcR) (u : Tn) (R : TcS -> TcS -> Prop) (t : List (Prod Tn Nat)) =>
+    forall (s s2 : TcS), R s s2 -> Eq (List TcO) (tcObsG Tn e st u t s) (tcObsG Tn e st u (tcPurge Tn e u t) s2)
+
+theorem tc_sim (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (st : Tn -> Nat -> TcS -> TcR) (u : Tn) (R : TcS -> TcS -> Prop)
+    (keep : TcKeep Tn st u R) (skip : TcSkip Tn st u R) : forall (t : List (Prod Tn Nat)), TcSimG Tn e st u R t :=
+  lind (Prod Tn Nat) (TcSimG Tn e st u R)
+    (fun (s s2 : TcS) (r : R s s2) => eq_refl (nilL TcO))
+    (fun (p : Prod Tn Nat) (xs : List (Prod Tn Nat)) (ih : TcSimG Tn e st u R xs) =>
+      prodInd Tn Nat (fun (p : Prod Tn Nat) => TcSimG Tn e st u R (consL (Prod Tn Nat) p xs))
+        (fun (v : Tn) (a : Nat) (s s2 : TcS) (r : R s s2) =>
+          bit_cases (e v u) (Eq (List TcO) (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) xs) s)
+              (tcObsG Tn e st u (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs)) s2))
+            (fun (hy : Same (e v u) yes) =>
+              let k := keep v a s s2 (@and_left (Holds (e v u) -> Eq Tn v u) (Eq Tn v u -> Holds (e v u)) (de v u) hy) r;
+              @eq_trans (List TcO) (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) xs) s)
+                (consL TcO (snd TcS TcO (st v a s2)) (tcObsG Tn e st u (tcPurge Tn e u xs) (fst TcS TcO (st v a s2))))
+                (tcObsG Tn e st u (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs)) s2)
+                (@eq_trans (List TcO) (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) xs) s)
+                  (consL TcO (snd TcS TcO (st v a s)) (tcObsG Tn e st u xs (fst TcS TcO (st v a s))))
+                  (consL TcO (snd TcS TcO (st v a s2)) (tcObsG Tn e st u (tcPurge Tn e u xs) (fst TcS TcO (st v a s2))))
+                  (tc_obs_yes Tn e st u v a xs s hy)
+                  (tc_cons_cong (snd TcS TcO (st v a s)) (snd TcS TcO (st v a s2)) (tcObsG Tn e st u xs (fst TcS TcO (st v a s)))
+                    (tcObsG Tn e st u (tcPurge Tn e u xs) (fst TcS TcO (st v a s2)))
+                    (@and_left (Eq TcO (snd TcS TcO (st v a s)) (snd TcS TcO (st v a s2))) (R (fst TcS TcO (st v a s)) (fst TcS TcO (st v a s2))) k)
+                    (ih (fst TcS TcO (st v a s)) (fst TcS TcO (st v a s2))
+                      (@and_right (Eq TcO (snd TcS TcO (st v a s)) (snd TcS TcO (st v a s2))) (R (fst TcS TcO (st v a s)) (fst TcS TcO (st v a s2))) k))))
+                (@eq_trans (List TcO) (consL TcO (snd TcS TcO (st v a s2)) (tcObsG Tn e st u (tcPurge Tn e u xs) (fst TcS TcO (st v a s2))))
+                  (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) (tcPurge Tn e u xs)) s2)
+                  (tcObsG Tn e st u (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs)) s2)
+                  (@eq_symm (List TcO) (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) (tcPurge Tn e u xs)) s2)
+                    (consL TcO (snd TcS TcO (st v a s2)) (tcObsG Tn e st u (tcPurge Tn e u xs) (fst TcS TcO (st v a s2))))
+                    (tc_obs_yes Tn e st u v a (tcPurge Tn e u xs) s2 hy))
+                  (@eq_congr (List (Prod Tn Nat)) (List TcO) (consL (Prod Tn Nat) (pair Tn Nat v a) (tcPurge Tn e u xs))
+                    (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs))
+                    (fun (z : List (Prod Tn Nat)) => tcObsG Tn e st u z s2)
+                    (@eq_symm (List (Prod Tn Nat)) (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs)) (consL (Prod Tn Nat) (pair Tn Nat v a) (tcPurge Tn e u xs))
+                      (tc_purge_yes Tn e u v a xs hy)))))
+            (fun (hn : Same (e v u) no) =>
+              let nv := fun (ev : Eq Tn v u) => bit_no_not (e v u) hn (@and_right (Holds (e v u) -> Eq Tn v u) (Eq Tn v u -> Holds (e v u)) (de v u) ev) Falsity;
+              @eq_trans (List TcO) (tcObsG Tn e st u (consL (Prod Tn Nat) (pair Tn Nat v a) xs) s)
+                (tcObsG Tn e st u xs (fst TcS TcO (st v a s)))
+                (tcObsG Tn e st u (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs)) s2)
+                (tc_obs_no Tn e st u v a xs s hn)
+                (@eq_trans (List TcO) (tcObsG Tn e st u xs (fst TcS TcO (st v a s))) (tcObsG Tn e st u (tcPurge Tn e u xs) s2)
+                  (tcObsG Tn e st u (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs)) s2)
+                  (ih (fst TcS TcO (st v a s)) s2 (skip v a s s2 nv r))
+                  (@eq_congr (List (Prod Tn Nat)) (List TcO) (tcPurge Tn e u xs) (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs))
+                    (fun (z : List (Prod Tn Nat)) => tcObsG Tn e st u z s2)
+                    (@eq_symm (List (Prod Tn Nat)) (tcPurge Tn e u (consL (Prod Tn Nat) (pair Tn Nat v a) xs)) (tcPurge Tn e u xs)
+                      (tc_purge_no Tn e u v a xs hn))))))
+        p)
+
+# Core scheduling + LLC coloring: price 0.
+def TcPR : forall (Tn : Type), (Tn -> Nat) -> (Nat -> Tn) -> Tn -> TcS -> TcS -> Prop :=
+  fun (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : TcS) =>
+    And (forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j))
+      (And (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u)))
+        (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i)))
+theorem tc_pr_mk (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : TcS)
+    (a : forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j)) (b : Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u)))
+    (c : forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i)) : TcPR Tn pin col u s s2 :=
+  @and_intro (forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j))
+    (And (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u))) (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i))) a
+    (@and_intro (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u))) (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i)) b c)
+theorem tc_pr_m (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : TcS) (r : TcPR Tn pin col u s s2) : forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j) :=
+  @and_left (forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j))
+    (And (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u))) (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i))) r
+theorem tc_pr_l (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : TcS) (r : TcPR Tn pin col u s s2) : Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u)) :=
+  @and_left (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u))) (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i))
+    (@and_right (forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j))
+      (And (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u))) (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i))) r)
+theorem tc_pr_c (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : TcS) (r : TcPR Tn pin col u s s2) : forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i) :=
+  @and_right (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u))) (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i))
+    (@and_right (forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j))
+      (And (Eq (Option Nat) (tcL1 s (pin u)) (tcL1 s2 (pin u))) (forall (i : Nat), Eq Tn (col i) u -> Eq (Option Nat) (tcLlc s i) (tcLlc s2 i))) r)
+
+def TcPKeepG : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Tn) -> Tn -> Nat -> TcS -> TcS -> Bit -> Prop :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (a : Nat) (s s2 : TcS) (c : Bit) =>
+    And (Eq TcO (snd TcS TcO (pick TcR c (tcHit n (pin u) a s) (tcMiss s))) (snd TcS TcO (pick TcR c (tcHit n (pin u) a s2) (tcMiss s2))))
+      (TcPR Tn pin col u (fst TcS TcO (pick TcR c (tcHit n (pin u) a s) (tcMiss s))) (fst TcS TcO (pick TcR c (tcHit n (pin u) a s2) (tcMiss s2))))
+
+theorem tc_pkeep_u (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn)
+    (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n))) (u : Tn) (a : Nat) (s s2 : TcS) (r : TcPR Tn pin col u s s2) :
+    TcPKeepG Tn e n own pin col u a s s2 (e (own a) u) :=
+  bit_cases (e (own a) u) (TcPKeepG Tn e n own pin col u a s s2 (e (own a) u))
+    (fun (hy : Same (e (own a) u) yes) =>
+      let eo := @and_left (Holds (e (own a) u) -> Eq Tn (own a) u) (Eq Tn (own a) u -> Holds (e (own a) u)) (de (own a) u) hy;
+      tc_bit_tr (e (own a) u) hy (TcPKeepG Tn e n own pin col u a s s2)
+        (@and_intro (Eq TcO (tcOut a (tcMem s a) (tcL1 s (pin u)) (tcLlc s (natMod a n))) (tcOut a (tcMem s2 a) (tcL1 s2 (pin u)) (tcLlc s2 (natMod a n))))
+          (TcPR Tn pin col u (fst TcS TcO (tcHit n (pin u) a s)) (fst TcS TcO (tcHit n (pin u) a s2)))
+          (tc_out_cong a (tcMem s a) (tcMem s2 a) (tcL1 s (pin u)) (tcLlc s (natMod a n)) (tcL1 s2 (pin u)) (tcLlc s2 (natMod a n))
+            (tc_pr_m Tn pin col u s s2 r a) (tc_pr_l Tn pin col u s s2 r)
+            (tc_pr_c Tn pin col u s s2 r (natMod a n) (@eq_trans Tn (col (natMod a n)) (own a) u (@eq_symm Tn (own a) (col (natMod a n)) (hcol a)) eo)))
+          (tc_pr_mk Tn pin col u (fst TcS TcO (tcHit n (pin u) a s)) (fst TcS TcO (tcHit n (pin u) a s2))
+            (tc_pr_m Tn pin col u s s2 r)
+            (tc_upd_eq (Option Nat) (tcL1 s) (tcL1 s2) (pin u) (some Nat a) (pin u) (tc_pr_l Tn pin col u s s2 r))
+            (fun (i : Nat) (hi : Eq Tn (col i) u) => tc_upd_eq (Option Nat) (tcLlc s) (tcLlc s2) (natMod a n) (some Nat a) i (tc_pr_c Tn pin col u s s2 r i hi)))))
+    (fun (hn : Same (e (own a) u) no) =>
+      tc_bit_trn (e (own a) u) hn (TcPKeepG Tn e n own pin col u a s s2)
+        (@and_intro (Eq TcO (pair Nat TcC zero (tcC one zero zero)) (pair Nat TcC zero (tcC one zero zero))) (TcPR Tn pin col u s s2)
+          (eq_refl (pair Nat TcC zero (tcC one zero zero))) r))
+
+theorem tc_pkeep (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn)
+    (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n))) (u : Tn) : TcKeep Tn (tcStep Tn e n own pin no no) u (TcPR Tn pin col u) :=
+  fun (v : Tn) (a : Nat) (s s2 : TcS) (ev : Eq Tn v u) (r : TcPR Tn pin col u s s2) =>
+    @eq_subst Tn u v (fun (w : Tn) =>
+        And (Eq TcO (snd TcS TcO (tcStep Tn e n own pin no no w a s)) (snd TcS TcO (tcStep Tn e n own pin no no w a s2)))
+          (TcPR Tn pin col u (fst TcS TcO (tcStep Tn e n own pin no no w a s)) (fst TcS TcO (tcStep Tn e n own pin no no w a s2))))
+      (@eq_symm Tn v u ev) (tc_pkeep_u Tn e de n own pin col hcol u a s s2 r)
+
+def TcPSkipG : forall (Tn : Type), Nat -> (Tn -> Nat) -> (Nat -> Tn) -> Tn -> Tn -> Nat -> TcS -> TcS -> Bit -> Prop :=
+  fun (Tn : Type) (n : Nat) (pin : Tn -> Nat) (col : Nat -> Tn) (u v : Tn) (a : Nat) (s s2 : TcS) (c : Bit) =>
+    TcPR Tn pin col u (fst TcS TcO (pick TcR c (tcHit n (pin v) a s) (tcMiss s))) s2
+
+theorem tc_pskip (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn)
+    (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n))) (hpin : forall (u v : Tn), Eq Nat (pin u) (pin v) -> Eq Tn u v) (u : Tn) :
+    TcSkip Tn (tcStep Tn e n own pin no no) u (TcPR Tn pin col u) :=
+  fun (v : Tn) (a : Nat) (s s2 : TcS) (nv : Not (Eq Tn v u)) (r : TcPR Tn pin col u s s2) =>
+    bit_cases (e (own a) v) (TcPSkipG Tn n pin col u v a s s2 (e (own a) v))
+      (fun (hy : Same (e (own a) v) yes) =>
+        let eo := @and_left (Holds (e (own a) v) -> Eq Tn (own a) v) (Eq Tn (own a) v -> Holds (e (own a) v)) (de (own a) v) hy;
+        tc_bit_tr (e (own a) v) hy (TcPSkipG Tn n pin col u v a s s2)
+          (tc_pr_mk Tn pin col u (fst TcS TcO (tcHit n (pin v) a s)) s2
+            (tc_pr_m Tn pin col u s s2 r)
+            (@eq_trans (Option Nat) (tcUpd (Option Nat) (tcL1 s) (pin v) (some Nat a) (pin u)) (tcL1 s (pin u)) (tcL1 s2 (pin u))
+              (pick_f (Option Nat) (beq (pin u) (pin v)) (some Nat a) (tcL1 s (pin u))
+                (tc_beq_no (pin u) (pin v) (fun (ep : Eq Nat (pin u) (pin v)) => nv (@eq_symm Tn u v (hpin u v ep)))))
+              (tc_pr_l Tn pin col u s s2 r))
+            (fun (i : Nat) (hi : Eq Tn (col i) u) =>
+              @eq_trans (Option Nat) (tcUpd (Option Nat) (tcLlc s) (natMod a n) (some Nat a) i) (tcLlc s i) (tcLlc s2 i)
+                (pick_f (Option Nat) (beq i (natMod a n)) (some Nat a) (tcLlc s i)
+                  (tc_beq_no i (natMod a n) (fun (ei : Eq Nat i (natMod a n)) =>
+                    nv (@eq_trans Tn v (own a) u (@eq_symm Tn (own a) v eo)
+                      (@eq_trans Tn (own a) (col (natMod a n)) u (hcol a)
+                        (@eq_trans Tn (col (natMod a n)) (col i) u
+                          (@eq_congr Nat Tn (natMod a n) i col (@eq_symm Nat i (natMod a n) ei)) hi))))))
+                (tc_pr_c Tn pin col u s s2 r i hi))))
+      (fun (hn : Same (e (own a) v) no) => tc_bit_trn (e (own a) v) hn (TcPSkipG Tn n pin col u v a s s2) r)
+
+# Lean pinned_colored_ni.
+theorem tc_pinned_colored_ni (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat)
+    (col : Nat -> Tn) (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n)))
+    (hpin : forall (u v : Tn), Eq Nat (pin u) (pin v) -> Eq Tn u v) : TcNI Tn e n own pin no no :=
+  fun (u : Tn) (t : List (Prod Tn Nat)) (s : TcS) =>
+    tc_sim Tn e de (tcStep Tn e n own pin no no) u (TcPR Tn pin col u)
+      (tc_pkeep Tn e de n own pin col hcol u) (tc_pskip Tn e de n own pin col hcol hpin u) t s s
+      (tc_pr_mk Tn pin col u s s (fun (j : Nat) => eq_refl (tcMem s j)) (eq_refl (tcL1 s (pin u)))
+        (fun (i : Nat) (hi : Eq Tn (col i) u) => eq_refl (tcLlc s i)))
+
+# Gang flush: flushing every cache on entry.
+def TcGR : TcS -> TcS -> Prop := fun (s s2 : TcS) => forall (j : Nat), Eq Nat (tcMem s j) (tcMem s2 j)
+def tcFl : TcS -> TcS := fun (s : TcS) => tcS (tcMem s) (fun (j : Nat) => none Nat) (fun (j : Nat) => none Nat)
+def TcGKeepG : Nat -> Nat -> Nat -> TcS -> TcS -> Bit -> Prop := fun (n p a : Nat) (s s2 : TcS) (c : Bit) =>
+  And (Eq TcO (snd TcS TcO (pick TcR c (tcHit n p a (tcFl s)) (tcMiss (tcFl s)))) (snd TcS TcO (pick TcR c (tcHit n p a (tcFl s2)) (tcMiss (tcFl s2)))))
+    (TcGR (fst TcS TcO (pick TcR c (tcHit n p a (tcFl s)) (tcMiss (tcFl s)))) (fst TcS TcO (pick TcR c (tcHit n p a (tcFl s2)) (tcMiss (tcFl s2)))))
+def TcGSkipG : Nat -> Nat -> Nat -> TcS -> TcS -> Bit -> Prop := fun (n p a : Nat) (s s2 : TcS) (c : Bit) =>
+  TcGR (fst TcS TcO (pick TcR c (tcHit n p a (tcFl s)) (tcMiss (tcFl s)))) s2
+
+theorem tc_gkeep (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (u : Tn) :
+    TcKeep Tn (tcStep Tn e n own pin no yes) u TcGR :=
+  fun (v : Tn) (a : Nat) (s s2 : TcS) (ev : Eq Tn v u) (r : TcGR s s2) =>
+    bit_cases (e (own a) v) (TcGKeepG n (pin v) a s s2 (e (own a) v))
+      (fun (hy : Same (e (own a) v) yes) => tc_bit_tr (e (own a) v) hy (TcGKeepG n (pin v) a s s2)
+        (@and_intro (Eq TcO (tcOut a (tcMem s a) (none Nat) (none Nat)) (tcOut a (tcMem s2 a) (none Nat) (none Nat)))
+          (TcGR (fst TcS TcO (tcHit n (pin v) a (tcFl s))) (fst TcS TcO (tcHit n (pin v) a (tcFl s2))))
+          (tc_out_cong a (tcMem s a) (tcMem s2 a) (none Nat) (none Nat) (none Nat) (none Nat) (r a) (eq_refl (none Nat)) (eq_refl (none Nat))) r))
+      (fun (hn : Same (e (own a) v) no) => tc_bit_trn (e (own a) v) hn (TcGKeepG n (pin v) a s s2)
+        (@and_intro (Eq TcO (pair Nat TcC zero (tcC one zero zero)) (pair Nat TcC zero (tcC one zero zero))) (TcGR (tcFl s) (tcFl s2))
+          (eq_refl (pair Nat TcC zero (tcC one zero zero))) r))
+
+theorem tc_gskip (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (u : Tn) :
+    TcSkip Tn (tcStep Tn e n own pin no yes) u TcGR :=
+  fun (v : Tn) (a : Nat) (s s2 : TcS) (nv : Not (Eq Tn v u)) (r : TcGR s s2) =>
+    bit_cases (e (own a) v) (TcGSkipG n (pin v) a s s2 (e (own a) v))
+      (fun (hy : Same (e (own a) v) yes) => tc_bit_tr (e (own a) v) hy (TcGSkipG n (pin v) a s s2) r)
+      (fun (hn : Same (e (own a) v) no) => tc_bit_trn (e (own a) v) hn (TcGSkipG n (pin v) a s s2) r)
+
+# Lean gang_ni.
+theorem tc_gang_ni (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) : TcNI Tn e n own pin no yes :=
+  fun (u : Tn) (t : List (Prod Tn Nat)) (s : TcS) =>
+    tc_sim Tn e de (tcStep Tn e n own pin no yes) u TcGR (tc_gkeep Tn e n own pin u) (tc_gskip Tn e n own pin u) t s s
+      (fun (j : Nat) => eq_refl (tcMem s j))
+
+# Leaks. Tenants are Bit (Lean Bool) with beqB; the total miss count differs.
+def tcKey : List TcO -> Nat := fun (l : List TcO) =>
+  lrec TcO (fun (l : List TcO) => Nat) zero
+    (fun (o : TcO) (xs : List TcO) (r : Nat) => add (add (fst Nat Nat (snd Nat (Prod Nat Nat) (snd Nat TcC o))) (snd Nat Nat (snd Nat (Prod Nat Nat) (snd Nat TcC o)))) r) l
+def tcTr : List (Prod Bit Nat) :=
+  consL (Prod Bit Nat) (pair Bit Nat no one) (consL (Prod Bit Nat) (pair Bit Nat yes zero) (consL (Prod Bit Nat) (pair Bit Nat no one) (nilL (Prod Bit Nat))))
+theorem tc_deceq_bit : DecEq Bit beqB :=
+  bitInd (fun (x : Bit) => forall (y : Bit), And (Holds (beqB x y) -> Eq Bit x y) (Eq Bit x y -> Holds (beqB x y)))
+    (bitInd (fun (y : Bit) => And (Holds (beqB yes y) -> Eq Bit yes y) (Eq Bit yes y -> Holds (beqB yes y)))
+      (@and_intro (Holds yes -> Eq Bit yes yes) (Eq Bit yes yes -> Holds yes) (fun (h : Holds yes) => eq_refl yes) (fun (h : Eq Bit yes yes) => decide))
+      (@and_intro (Holds no -> Eq Bit yes no) (Eq Bit yes no -> Holds no) (fun (h : Holds no) => holds_no h (Eq Bit yes no))
+        (fun (h : Eq Bit yes no) => h (fun (z : Bit) => Holds (beqB yes z)) decide)))
+    (bitInd (fun (y : Bit) => And (Holds (beqB no y) -> Eq Bit no y) (Eq Bit no y -> Holds (beqB no y)))
+      (@and_intro (Holds no -> Eq Bit no yes) (Eq Bit no yes -> Holds no) (fun (h : Holds no) => holds_no h (Eq Bit no yes))
+        (fun (h : Eq Bit no yes) => h (fun (z : Bit) => Holds (beqB no z)) decide))
+      (@and_intro (Holds yes -> Eq Bit no no) (Eq Bit no no -> Holds yes) (fun (h : Holds yes) => eq_refl no) (fun (h : Eq Bit no no) => decide)))
+theorem tc_key_ne (l m : List TcO) (h : Eq (List TcO) l m) (n : Same (beq (tcKey l) (tcKey m)) no) : Falsity :=
+  bit_no_not (beq (tcKey l) (tcKey m)) n (@eq_congr (List TcO) Nat l m tcKey h (fun (z : Nat) => Holds (beq (tcKey l) z)) (tc_beq_refl (tcKey l))) Falsity
+
+def tcOwn1 : Nat -> Bit := fun (a : Nat) => beq a zero
+def tcPin1 : Bit -> Nat := fun (u : Bit) => pick Nat u zero one
+# Lean shared_llc_leaks.
+theorem tc_shared_llc_leaks : Not (TcNI Bit beqB one tcOwn1 tcPin1 yes no) :=
+  fun (h : TcNI Bit beqB one tcOwn1 tcPin1 yes no) =>
+    tc_key_ne (tcObs Bit beqB one tcOwn1 tcPin1 yes no no tcTr tcS0) (tcObs Bit beqB one tcOwn1 tcPin1 yes no no (tcPurge Bit beqB no tcTr) tcS0)
+      (h no tcTr tcS0) (fun (P : Bit -> Prop) (p : P no) => p)
+
+def tcOwn2 : Nat -> Bit := fun (a : Nat) => beq (natMod a two) zero
+def tcPin2 : Bit -> Nat := fun (u : Bit) => zero
+# Lean core_sharing_leaks.
+theorem tc_core_sharing_leaks : Not (TcNI Bit beqB two tcOwn2 tcPin2 no no) :=
+  fun (h : TcNI Bit beqB two tcOwn2 tcPin2 no no) =>
+    tc_key_ne (tcObs Bit beqB two tcOwn2 tcPin2 no no no tcTr tcS0) (tcObs Bit beqB two tcOwn2 tcPin2 no no no (tcPurge Bit beqB no tcTr) tcS0)
+      (h no tcTr tcS0) (fun (P : Bit -> Prop) (p : P no) => p)
+
+# Examples: the shared-LLC full trace costs 4 misses, the purged one 3.
+theorem tc_ex_key : Eq Nat (tcKey (tcObs Bit beqB one tcOwn1 tcPin1 yes no no tcTr tcS0)) four := eq_refl four
+theorem tc_ex_mod : Eq Nat (natMod five two) one := eq_refl one
