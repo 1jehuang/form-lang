@@ -299,6 +299,8 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KServicePacketAccess',
               'FormLang.Sys.KReadyProgressRounds',
               'FormLang.Sys.KInvoke',
+              # Quantified splitter motives in the crashable service lane.
+              'FormLang.Sys.KServiceRecovery',
               # Generated start equations, play_frames and a large account proof.
               'FormLang.Sys.KPartition',
               'FormLang.Sys.KResident',
@@ -734,18 +736,24 @@ def query_owner_control(work):
 
 
 def operand_controls(work):
-    def wrong(module, target, dependency, old, new, output):
+    def wrong(module, target, dependency, old, new, output, **labels):
         marker = b'# ' + target + b'\n'
         src, = [p for p in (work/module).glob('Part*.form') if marker in p.read_bytes()]
         data = src.read_bytes()
         deps, rest = data.split(marker, 1)[1].split(b'\ntheorem ', 1)
         row = rest.split(b'\n', 1)[0]
         header, proof = row.split(b':= (fun')
-        name, = re.findall(rb'(?m)^# (d\d+) ' + re.escape(dependency) + rb'$', deps)
-        call = b'(' + name + old
+
+        def dep(label):
+            name, = re.findall(rb'(?m)^# (d\d+) ' + re.escape(label) + rb'$', deps)
+            return name
+
+        ids = {key.encode(): dep(label) for key, label in labels.items()}
+        prefix = b'(' + dep(dependency)
+        call = prefix + old % ids
         if proof.count(call) != 1:
             raise AssertionError(f'expected one {dependency!r} application')
-        changed = proof.replace(call, b'(' + name + new)
+        changed = proof.replace(call, prefix + new % ids)
         reject_edit(src, work/output, data.replace(row, header+b':= (fun'+changed, 1), header.split()[0])
 
     # Exchange the low and high length bytes only in the writes_exact step.
@@ -760,6 +768,13 @@ def operand_controls(work):
     # Keep the scrub proof, but prepare reset from the pre-guest machine state.
     wrong('FormLang.Sys.KInvoke', b'FormLang.Sys.KInvoke.contract',
           b'index:FormLang.Sys.KInvoke.prepareReset', b' B D ', b' B C ', 'WrongResetState.form')
+    # Both constructors take the same Job. Only a grant contradicts the
+    # no-grant premise, so reflexivity at prepare cannot close this arm.
+    action = b'FormLang.Sys.KServiceRecovery.Action'
+    wrong('FormLang.Sys.KServiceRecovery',
+          b'_private.FormLang.Sys.KServiceRecovery.0.' + action + b'.approval.match_1.eq_2',
+          b'Eq.refl@1', b' %(ty)s (%(grant)s x5))', b' %(ty)s (%(prepare)s x5))',
+          'WrongApproval.form', ty=action, grant=action+b'.grant', prepare=action+b'.prepare')
 
 
 def image_fetch_control(work):

@@ -1003,8 +1003,17 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
           -- scrutinee. Reduce that single redex before copying every
           -- dependent branch into a generic eliminator parameter.
           if (← get).align then
-            if let some x := compute? env (mkAppN d e.getAppArgs).headBeta (← get).extraBeta then
+            let call := (mkAppN d e.getAppArgs).headBeta
+            if let some x := compute? env call (← get).extraBeta then
               return ← visit scope x
+            -- A splitter can quantify over evidence for the selected arm.
+            -- When its scrutinee is symbolic, keep this actual motive in
+            -- the eliminator's prefix so each minor sees its constructor.
+            -- Non-quantified motives must still share the generic function.
+            if (← get).operands && e.getAppArgs[0]?.any (fun m => m.isLambda && m.bindingBody!.isForall) then
+              if let .const n _ := call.getAppFn then
+                if let some (.recInfo r) := env.find? n then
+                  if call.getAppNumArgs > r.getMajorIdx then return ← visit scope call
           return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
         return ← visit scope (mkAppN d e.getAppArgs).headBeta
       if (← get).align then
