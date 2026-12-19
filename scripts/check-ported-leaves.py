@@ -444,6 +444,16 @@ GATES = [
      'def resetBytes : Bytes := (bscons (n1 (n1 (n0',
      'def resetBytes : Bytes := (bscons (n0 (n1 (n0',
      'reset_encoded'),
+    ('RamReplayLoop',
+     ['rf_ready_append', 'rf_ready_fill', 'RfExecRes', 'rf_exec_step', 'rf_fill_fits', 'rf_prep_step', 'rf_succ_no', 'rf_succ_step', 'rfpList', 'rf_list_len', 'RfGet', 'rf_list_get', 'rf_list_mem', 'rf_list_fresh', 'rf_list_fresh_lift', 'rfMissMem', 'RfMissRes', 'rf_miss_step', 'rf_room', 'rf_fuel_le', 'rf_fuel', 'rf_src', 'RfWB', 'rf_succ_list', 'RfSlots', 'rf_keep_af', 'rf_slots_trans', 'rf_lt_pred', 'rfSuccMem', 'rfA', 'RfTail', 'rf_tail', 'rmBind', 'rfStage1', 'RfHeadM', 'RfHead', 'rf_slot_ne', 'rf_addr_nz', 'rf_head_zero', 'rfJoinT', 'rfJoinMem', 'rf_head_succ', 'rfS', 'rfImp', 'rfD0', 'rfK0', 'rfD1', 'rfK1', 'rfD2', 'rfK2', 'rfX4', 'rfX3', 'rfX2', 'rfX1', 'rfDec', 'rfSlotOk', 'rfPB', 'rfP2', 'rfP1', 'rfPOk', 'rfAL', 'rfLeS', 'rfY2', 'rfY1', 'rfY0', 'rfAtomOk', 'rf71', 'rfAChk', 'RfAChkS', 'rf_achk_sound', 'rf_achk', 'rf_atom_ok', 'rf_beq', 'rf_imp', 'rf_ok_dec', 'rf_ok_y0', 'rf_ok_slot', 'rf_ok_y1', 'rf_ok_p', 'rf_ok_y2', 'rf_ok_les', 'rf_ok_ht', 'rf_ok_pj', 'rf_dec_x1', 'rf_dec_x2', 'rf_dec_x3', 'rf_dec_x4', 'rf_at_dec', 'rf_at0', 'rf_at1', 'rf_at2', 'rf_l1', 'rf_l2', 'rf_eq_r', 'RfSl', 'RfLInv', 'rf_sl_v', 'rf_sl_z', 'rf_pick_v', 'rf_inv_rd', 'rf_inv_sl', 'rf_head_n', 'rf_ht0', 'rf_head_any', 'rfK2f', 'rfK1f', 'rfAtomO', 'rfM3', 'RfAtomR', 'RfTrip', 'rf_hm_rest', 'rf_hm_rd', 'RfT1', 'RfT2', 'RfT3', 'RfT4', 'rf_tl1', 'rf_tl2', 'rf_tl34', 'rf_tl3', 'rf_tl4', 'rf_atom_of', 'rf_atom', 'rfRunK', 'rfRun', 'RfRunM', 'RfRunS', 'rf_run'],
+     # A 72nd atom does not fit in the 213 slots.
+     'def rf71 : Nat := succ rfr70', 'def rf71 : Nat := succ (succ rfr70)',
+     'rf_achk'),
+    ('RamReplayLoopEnd',
+     ['rfr211', 'rfIn', 'rf_end_eq', 'rf_end_c4', 'rf_end_src', 'RfRP', 'rf_lift211', 'rf_lt211', 'rf_in_tmp', 'rf_in_rep', 'rf_in_miss', 'rf_in_hit', 'rf_room212', 'rf_end_372', 'rf_end_hit', 'rf_end_371', 'rf_end_cursor', 'rf_end_cache', 'rfLm', 'rf_lift212', 'RfWL', 'rf_lm_tmp', 'rf_lm_rep', 'rf_len_ge', 'rf_end_293', 'RfEnd9914', 'rf_end_9914', 'RfE6', 'RfE5', 'RfE4', 'RfE3', 'RfE2', 'RfEFacts', 'rf_lt0_71', 'rf_le71', 'rf_end_facts', 'RfEndM', 'rf_end', 'rf_end_slot3'],
+     # The wrong lift address must break rf_lift211.
+     'def rfr211 : Nat := add (mul rfr70 three) one', 'def rfr211 : Nat := add (mul rfr70 three) two',
+     'rf_lift211'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
