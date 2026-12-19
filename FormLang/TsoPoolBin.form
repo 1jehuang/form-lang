@@ -133,3 +133,43 @@ theorem pb_or (a b : N) : Eq Nat (val (bnOr a b)) (bOr (val a) (val b)) :=
   pb_bw orB (eq_refl no) a b (fuel (val a) (val b)) (pb_fuel_l (val a) (val b)) (pb_fuel_r (val a) (val b))
 theorem pb_xor (a b : N) : Eq Nat (val (bnXor a b)) (bXor (val a) (val b)) :=
   pb_bw xorBit (eq_refl no) a b (fuel (val a) (val b)) (pb_fuel_l (val a) (val b)) (pb_fuel_r (val a) (val b))
+
+# ---------------------------------------------------------------------------
+# Stage 2: clear/mark on one bitmap word. The bit index j is still unary here
+# (natMod f n64); the div/mod-64 bridge is the next stage.
+def bpw : Nat -> N := natRec (fun (x : Nat) => N) (n1 nz) (fun (x : Nat) (r : N) => n0 r)
+def bones : Nat -> N := natRec (fun (x : Nat) => N) nz (fun (x : Nat) (r : N) => n1 r)
+theorem pb_pw : forall (k : Nat), Eq Nat (val (bpw k)) (pw2 k) :=
+  natInd (fun (k : Nat) => Eq Nat (val (bpw k)) (pw2 k)) (eq_refl one)
+    (fun (k : Nat) (ih : Eq Nat (val (bpw k)) (pw2 k)) =>
+      @eq_trans Nat (twice (val (bpw k))) (bDbl (val (bpw k))) (bDbl (pw2 k))
+        (@eq_symm Nat (bDbl (val (bpw k))) (twice (val (bpw k))) (pb_bdbl (val (bpw k))))
+        (@eq_congr Nat Nat (val (bpw k)) (pw2 k) bDbl ih))
+theorem pb_ones_s : forall (k : Nat), Eq Nat (pw2 k) (succ (val (bones k))) :=
+  natInd (fun (k : Nat) => Eq Nat (pw2 k) (succ (val (bones k)))) (eq_refl one)
+    (fun (k : Nat) (ih : Eq Nat (pw2 k) (succ (val (bones k)))) =>
+      @eq_trans Nat (bDbl (pw2 k)) (bDbl (succ (val (bones k)))) (succ (succ (twice (val (bones k)))))
+        (@eq_congr Nat Nat (pw2 k) (succ (val (bones k))) bDbl ih)
+        (@eq_congr Nat Nat (bDbl (val (bones k))) (twice (val (bones k))) (fun (z : Nat) => succ (succ z)) (pb_bdbl (val (bones k)))))
+theorem pb_ones (k : Nat) : Eq Nat (val (bones k)) (pred (pw2 k)) :=
+  @eq_congr Nat Nat (succ (val (bones k))) (pw2 k) pred (@eq_symm Nat (pw2 k) (succ (val (bones k))) (pb_ones_s k))
+def bclearW : N -> Nat -> N := fun (w : N) (j : Nat) => bnAnd w (bnXor (bones n64) (bpw j))
+def bmarkW : N -> Nat -> N := fun (w : N) (j : Nat) => bnOr w (bpw j)
+theorem pb_clearW (w : N) (j : Nat) : Eq Nat (val (bclearW w j)) (bAnd (val w) (bXor (pred (pw2 n64)) (pw2 j))) :=
+  @eq_trans Nat (val (bclearW w j)) (bAnd (val w) (val (bnXor (bones n64) (bpw j)))) (bAnd (val w) (bXor (pred (pw2 n64)) (pw2 j)))
+    (pb_and w (bnXor (bones n64) (bpw j)))
+    (@eq_congr Nat Nat (val (bnXor (bones n64) (bpw j))) (bXor (pred (pw2 n64)) (pw2 j)) (fun (z : Nat) => bAnd (val w) z)
+      (@eq_trans Nat (val (bnXor (bones n64) (bpw j))) (bXor (val (bones n64)) (val (bpw j))) (bXor (pred (pw2 n64)) (pw2 j))
+        (pb_xor (bones n64) (bpw j))
+        (@eq_subst Nat (val (bones n64)) (pred (pw2 n64)) (fun (z : Nat) => Eq Nat (bXor (val (bones n64)) (val (bpw j))) (bXor z (pw2 j))) (pb_ones n64)
+          (@eq_congr Nat Nat (val (bpw j)) (pw2 j) (fun (z : Nat) => bXor (val (bones n64)) z) (pb_pw j)))))
+theorem pb_markW (w : N) (j : Nat) : Eq Nat (val (bmarkW w j)) (bOr (val w) (pw2 j)) :=
+  @eq_trans Nat (val (bmarkW w j)) (bOr (val w) (val (bpw j))) (bOr (val w) (pw2 j))
+    (pb_or w (bpw j)) (@eq_congr Nat Nat (val (bpw j)) (pw2 j) (fun (z : Nat) => bOr (val w) z) (pb_pw j))
+# Link to the model: a twin word equal to the model's slot word gives clear/mark.
+theorem pb_clear (m : Heap) (f : Nat) (w : N) (e : Eq Nat (val w) (m (slot f))) : Eq Nat (val (bclearW w (natMod f n64))) (clear m f) :=
+  @eq_subst Nat (val w) (m (slot f)) (fun (z : Nat) => Eq Nat (val (bclearW w (natMod f n64))) (bAnd z (bXor (pred (pw2 n64)) (pw2 (natMod f n64))))) e
+    (pb_clearW w (natMod f n64))
+theorem pb_mark (m : Heap) (f : Nat) (w : N) (e : Eq Nat (val w) (m (slot f))) : Eq Nat (val (bmarkW w (natMod f n64))) (mark m f) :=
+  @eq_subst Nat (val w) (m (slot f)) (fun (z : Nat) => Eq Nat (val (bmarkW w (natMod f n64))) (bOr z (pw2 (natMod f n64)))) e
+    (pb_markW w (natMod f n64))
