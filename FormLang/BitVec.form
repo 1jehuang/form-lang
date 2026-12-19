@@ -615,3 +615,82 @@ theorem bv_pow2_ok (n k : Nat) (h : Lt k n) : bvOk n (pow2 k) :=
   @eq_subst Nat (add (succ k) (natSub n (succ k))) n (fun (z : Nat) => Lt (pow2 k) (pow2 z))
     (@eq_trans Nat (add (succ k) (natSub n (succ k))) (add (natSub n (succ k)) (succ k)) n (add_comm (succ k) (natSub n (succ k))) (sub_add_le (succ k) n h))
     (pow2_lt k (natSub n (succ k)))
+
+# ---------------------------------------------------------------------------
+# Ripple-carry view of addition. bvCar a b c i is the carry into bit i of
+# a + b + c; bit i of the sum is xor3 of the operand bits and that carry.
+def bvCar : Nat -> Nat -> Bit -> Nat -> Bit := fun (a b : Nat) (c : Bit) (i : Nat) =>
+  natRec (fun (j : Nat) => Nat -> Nat -> Bit -> Bit) (fun (x y : Nat) (d : Bit) => d)
+    (fun (j : Nat) (r : Nat -> Nat -> Bit -> Bit) (x y : Nat) (d : Bit) => r (half x) (half y) (maj (bvLsb x) (bvLsb y) d)) i a b c
+theorem bv_sum_split (a b : Nat) (c : Bit) : Eq Nat (add (add a b) (bval c))
+    (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))))) :=
+  @eq_subst Nat (add (bval (bvLsb a)) (twice (half a))) a
+    (fun (z : Nat) => Eq Nat (add (add z b) (bval c)) (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))))))
+    (@eq_symm Nat a (add (bval (bvLsb a)) (twice (half a))) (bv_split a))
+  (@eq_subst Nat (add (bval (bvLsb b)) (twice (half b))) b
+    (fun (z : Nat) => Eq Nat (add (add (add (bval (bvLsb a)) (twice (half a))) z) (bval c)) (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))))))
+    (@eq_symm Nat b (add (bval (bvLsb b)) (twice (half b))) (bv_split b))
+    (carry_step (bval (bvLsb a)) (bval (bvLsb b)) (bval c) (bval (xor3 (bvLsb a) (bvLsb b) c)) (bval (maj (bvLsb a) (bvLsb b) c)) (half a) (half b)
+      (bit_full (bvLsb a) (bvLsb b) c)))
+def BvAT : Nat -> Prop := fun (i : Nat) => forall (a b : Nat) (c : Bit),
+  Eq Bit (bvTB (add (add a b) (bval c)) i) (xor3 (bvTB a i) (bvTB b i) (bvCar a b c i))
+theorem bv_sum_tb : forall (i : Nat), BvAT i :=
+  natInd BvAT
+    (fun (a b : Nat) (c : Bit) =>
+      @eq_subst Nat (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))))) (add (add a b) (bval c))
+        (fun (z : Nat) => Eq Bit (bvLsb z) (xor3 (bvLsb a) (bvLsb b) c))
+        (@eq_symm Nat (add (add a b) (bval c)) (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))))) (bv_sum_split a b c))
+        (bv_cons_lsb (xor3 (bvLsb a) (bvLsb b) c) (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c)))))
+    (fun (i : Nat) (ih : BvAT i) (a b : Nat) (c : Bit) =>
+      @eq_subst Nat (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))) (half (add (add a b) (bval c)))
+        (fun (z : Nat) => Eq Bit (bvTB z i) (xor3 (bvTB a (succ i)) (bvTB b (succ i)) (bvCar a b c (succ i))))
+        (@eq_trans Nat (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c)))
+            (half (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c)))))) (half (add (add a b) (bval c)))
+          (@eq_symm Nat (half (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c)))))) (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c)))
+            (bv_cons_half (xor3 (bvLsb a) (bvLsb b) c) (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c)))))
+          (@eq_congr Nat Nat (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))))) (add (add a b) (bval c)) half
+            (@eq_symm Nat (add (add a b) (bval c)) (add (bval (xor3 (bvLsb a) (bvLsb b) c)) (twice (add (add (half a) (half b)) (bval (maj (bvLsb a) (bvLsb b) c))))) (bv_sum_split a b c))))
+        (ih (half a) (half b) (maj (bvLsb a) (bvLsb b) c)))
+theorem bv_tb_mod (n x i : Nat) (h : Lt i n) : Eq Bit (bvTB (natMod x (pow2 n)) i) (bvTB x i) :=
+  @eq_subst Nat (bvTrunc n x) (natMod x (pow2 n)) (fun (z : Nat) => Eq Bit (bvTB z i) (bvTB x i)) (bv_trunc_mod n x)
+    (bv_map2_tb (fun (a b : Bit) => a) n i x zero h)
+theorem bv_add_tb (n a b i : Nat) (h : Lt i n) : Eq Bit (bvTB (bvAdd n a b) i) (xor3 (bvTB a i) (bvTB b i) (bvCar a b no i)) :=
+  @eq_trans Bit (bvTB (bvAdd n a b) i) (bvTB (add a b) i) (xor3 (bvTB a i) (bvTB b i) (bvCar a b no i)) (bv_tb_mod n (add a b) i h) (bv_sum_tb i a b no)
+def BvCS : Nat -> Prop := fun (i : Nat) => forall (a b : Nat) (c : Bit), Eq Bit (bvCar a b c (succ i)) (maj (bvTB a i) (bvTB b i) (bvCar a b c i))
+theorem bv_car_succ_g : forall (i : Nat), BvCS i :=
+  natInd BvCS (fun (a b : Nat) (c : Bit) => eq_refl (maj (bvLsb a) (bvLsb b) c))
+    (fun (i : Nat) (ih : BvCS i) (a b : Nat) (c : Bit) => ih (half a) (half b) (maj (bvLsb a) (bvLsb b) c))
+theorem bv_car_succ (a b : Nat) (c : Bit) (i : Nat) : Eq Bit (bvCar a b c (succ i)) (maj (bvTB a i) (bvTB b i) (bvCar a b c i)) := bv_car_succ_g i a b c
+
+# Compositional bit evaluation: rewrite the bit of a compound vector from the
+# bits of its parts, one node per lemma call.
+theorem bv_m2 (f : Bit -> Bit -> Bit) (n a b i : Nat) (hi : Lt i n) (x y : Bit) (ha : Eq Bit (bvTB a i) x) (hb : Eq Bit (bvTB b i) y) :
+    Eq Bit (bvTB (bvMap2 f n a b) i) (f x y) :=
+  @eq_trans Bit (bvTB (bvMap2 f n a b) i) (f (bvTB a i) (bvTB b i)) (f x y) (bv_map2_tb f n i a b hi)
+    (@eq_subst Bit (bvTB a i) x (fun (z : Bit) => Eq Bit (f (bvTB a i) (bvTB b i)) (f z y)) ha
+      (@eq_subst Bit (bvTB b i) y (fun (z : Bit) => Eq Bit (f (bvTB a i) (bvTB b i)) (f (bvTB a i) z)) hb (eq_refl (f (bvTB a i) (bvTB b i)))))
+theorem bv_mnot (n a i : Nat) (hi : Lt i n) (x : Bit) (ha : Eq Bit (bvTB a i) x) : Eq Bit (bvTB (bvNot n a) i) (bvNotB x) :=
+  bv_m2 (fun (a2 b2 : Bit) => bvNotB a2) n a zero i hi x (bvTB zero i) ha (eq_refl (bvTB zero i))
+theorem bv_madd (n a b i : Nat) (hi : Lt i n) (x y : Bit) (ha : Eq Bit (bvTB a i) x) (hb : Eq Bit (bvTB b i) y) :
+    Eq Bit (bvTB (bvAdd n a b) i) (xor3 x y (bvCar a b no i)) :=
+  @eq_trans Bit (bvTB (bvAdd n a b) i) (xor3 (bvTB a i) (bvTB b i) (bvCar a b no i)) (xor3 x y (bvCar a b no i)) (bv_add_tb n a b i hi)
+    (@eq_subst Bit (bvTB a i) x (fun (z : Bit) => Eq Bit (xor3 (bvTB a i) (bvTB b i) (bvCar a b no i)) (xor3 z y (bvCar a b no i))) ha
+      (@eq_subst Bit (bvTB b i) y (fun (z : Bit) => Eq Bit (xor3 (bvTB a i) (bvTB b i) (bvCar a b no i)) (xor3 (bvTB a i) z (bvCar a b no i))) hb (eq_refl (xor3 (bvTB a i) (bvTB b i) (bvCar a b no i)))))
+theorem bv_mcar (a b j : Nat) (x y c : Bit) (ha : Eq Bit (bvTB a j) x) (hb : Eq Bit (bvTB b j) y) (hc : Eq Bit (bvCar a b no j) c) :
+    Eq Bit (bvCar a b no (succ j)) (maj x y c) :=
+  @eq_trans Bit (bvCar a b no (succ j)) (maj (bvTB a j) (bvTB b j) (bvCar a b no j)) (maj x y c) (bv_car_succ a b no j)
+    (@eq_subst Bit (bvTB a j) x (fun (z : Bit) => Eq Bit (maj (bvTB a j) (bvTB b j) (bvCar a b no j)) (maj z y c)) ha
+    (@eq_subst Bit (bvTB b j) y (fun (z : Bit) => Eq Bit (maj (bvTB a j) (bvTB b j) (bvCar a b no j)) (maj (bvTB a j) z c)) hb
+    (@eq_subst Bit (bvCar a b no j) c (fun (z : Bit) => Eq Bit (maj (bvTB a j) (bvTB b j) (bvCar a b no j)) (maj (bvTB a j) (bvTB b j) z)) hc
+      (eq_refl (maj (bvTB a j) (bvTB b j) (bvCar a b no j))))))
+theorem bv_mshl0 (n x : Nat) (h : Lt zero n) : Eq Bit (bvTB (bvShl n one x) zero) no :=
+  @eq_trans Bit (bvTB (bvShl n one x) zero) (bvTB (bvTw one x) zero) no (bv_map2_tb (fun (a b : Bit) => a) n zero (bvTw one x) zero h)
+    (bv_tw_lo one zero x (le_refl one))
+theorem bv_mshls (n x j : Nat) (h : Lt (succ j) n) (y : Bit) (hx : Eq Bit (bvTB x j) y) : Eq Bit (bvTB (bvShl n one x) (succ j)) y :=
+  @eq_trans Bit (bvTB (bvShl n one x) (succ j)) (bvTB (bvTw one x) (add j one)) y (bv_map2_tb (fun (a b : Bit) => a) n (succ j) (bvTw one x) zero h)
+    (@eq_trans Bit (bvTB (bvTw one x) (add j one)) (bvTB x j) y (bv_tw_hi j one x) hx)
+
+# Finite Bit quantifier: decide a Bit predicate by evaluating both cases.
+def bvAll1 : (Bit -> Bit) -> Bit := fun (f : Bit -> Bit) => andB (f yes) (f no)
+theorem bv_all1 (f : Bit -> Bit) (h : Holds (bvAll1 f)) (a : Bit) : Holds (f a) :=
+  (bv_hand (f yes) (f no) h) (Holds (f a)) (fun (hy : Holds (f yes)) (hn : Holds (f no)) => bitInd (fun (x : Bit) => Holds (f x)) hy hn a)

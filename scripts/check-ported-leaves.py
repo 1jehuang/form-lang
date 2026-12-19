@@ -370,6 +370,19 @@ GATES = [
      'zsub (ofNat e) (ofNat bk1075)',
      'zsub (ofNat e) (ofNat bk1074)',
      'bk_neg1074'),
+    ('MyersJoint',
+     ['mj_h1_dec', 'mj_h1', 'mj_h2_dec', 'mj_h2', 'horizontal_n', 'horizontal', 'mj_ex'],
+     # The factored mv mask drops the eq term from ~(pv | eq).
+     'fun (b0 b1 b2 b3 : Bit) => bvBeq (bvOrB b0 (bvNotB (bvOrB b1 (bvOrB (bvXorB b2 b1) b3)))) (bvOrB b0 (bvAndB (bvNotB b2) (bvNotB (bvOrB b1 b3))))',
+     'fun (b0 b1 b2 b3 : Bit) => bvBeq (bvOrB b0 (bvNotB (bvOrB b1 (bvOrB (bvXorB b2 b1) b3)))) (bvOrB b0 (bvAndB (bvNotB b2) (bvNotB b1)))',
+     'mj_h1_dec'),
+    ('MyersCascade',
+     ['bv_sum_tb', 'bv_add_tb', 'bv_car_succ', 'mc_b_tb', 'mc_car_tb', 'shifted_carry_n', 'shifted_carry',
+      'xor_mask_n', 'xor_mask', 'final_n', 'final16', 'final32', 'final64', 'mc_ex_shift', 'mc_ex_final'],
+     # The carry-out mask forgets to complement the sum.
+     'bvOr n (mcU n P E) (bvAnd n (bvNot n (mcS n P E)) P)\n',
+     'bvOr n (mcU n P E) (bvAnd n (mcS n P E) P)\n',
+     'mc_b_tb'),
 ]
 
 if __name__ == '__main__':

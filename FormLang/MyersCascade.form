@@ -1,0 +1,115 @@
+import BitVec
+
+# Port of Experiments/MyersCascade.lean. Widths are general (Lean: 64 for the
+# carry identities, 16/32/64 for finalMask); 64-bit instances follow.
+# A vector is a Nat; P + U is bvAdd n (mod 2^n), shifts discard bit n.
+def mcU : Nat -> Nat -> Nat -> Nat := fun (n P E : Nat) => bvAnd n P E
+def mcS : Nat -> Nat -> Nat -> Nat := fun (n P E : Nat) => bvAdd n P (mcU n P E)
+def mcB : Nat -> Nat -> Nat -> Nat := fun (n P E : Nat) => bvOr n (mcU n P E) (bvAnd n (bvNot n (mcS n P E)) P)
+
+# Bit tables, decided over all assignments.
+def mcL0 : Bit -> Bit -> Bit := fun (p u : Bit) => bvBeq (bvXorB (xor3 p u no) (bvXorB p u)) no
+theorem mc_l0_dec : Holds (bvAll1 (fun (p : Bit) => bvAll1 (fun (u : Bit) => mcL0 p u))) := decide
+theorem mc_l0 (p u : Bit) : Eq Bit (bvXorB (xor3 p u no) (bvXorB p u)) no :=
+  bv_beq_sound (bvXorB (xor3 p u no) (bvXorB p u)) no (bv_all1 (mcL0 p) (bv_all1 (fun (q : Bit) => bvAll1 (fun (u2 : Bit) => mcL0 q u2)) mc_l0_dec p) u)
+def mcLsL : Bit -> Bit -> Bit -> Bit := fun (p e c : Bit) => bvOrB (bvAndB p e) (bvAndB (bvNotB (xor3 p (bvAndB p e) c)) p)
+def mcLsR : Bit -> Bit -> Bit -> Bit -> Bit -> Bit := fun (p e c p2 u2 : Bit) => bvXorB (xor3 p2 u2 (maj p (bvAndB p e) c)) (bvXorB p2 u2)
+def mcLs : Bit -> Bit -> Bit -> Bit -> Bit -> Bit := fun (p e c p2 u2 : Bit) => bvBeq (mcLsL p e c) (mcLsR p e c p2 u2)
+theorem mc_ls_dec : Holds (bvAll1 (fun (p : Bit) => bvAll1 (fun (e : Bit) => bvAll1 (fun (c : Bit) => bvAll1 (fun (p2 : Bit) => bvAll1 (fun (u2 : Bit) => mcLs p e c p2 u2)))))) := decide
+theorem mc_ls (p e c p2 u2 : Bit) : Eq Bit (mcLsL p e c) (mcLsR p e c p2 u2) :=
+  bv_beq_sound (mcLsL p e c) (mcLsR p e c p2 u2)
+    (bv_all1 (mcLs p e c p2) (bv_all1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcLs p e c b2 u3))
+      (bv_all1 (fun (c2 : Bit) => bvAll1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcLs p e c2 b2 u3)))
+        (bv_all1 (fun (e2 : Bit) => bvAll1 (fun (c2 : Bit) => bvAll1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcLs p e2 c2 b2 u3))))
+          (bv_all1 (fun (q : Bit) => bvAll1 (fun (e2 : Bit) => bvAll1 (fun (c2 : Bit) => bvAll1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcLs q e2 c2 b2 u3))))) mc_ls_dec p) e) c) p2) u2)
+
+# Bit facts shared by the carry identities, at a bit j below n.
+theorem mc_b_tb (n P E j : Nat) (hj : Lt j n) : Eq Bit (bvTB (mcB n P E) j) (mcLsL (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j)) := (bv_m2 bvOrB n (mcU n P E) (bvAnd n (bvNot n (mcS n P E)) P) j hj (bvAndB (bvTB P j) (bvTB E j)) (bvAndB (bvNotB (xor3 (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j))) (bvTB P j)) (bv_m2 bvAndB n P E j hj (bvTB P j) (bvTB E j) (eq_refl (bvTB P j)) (eq_refl (bvTB E j))) (bv_m2 bvAndB n (bvNot n (mcS n P E)) P j hj (bvNotB (xor3 (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j))) (bvTB P j) (bv_mnot n (mcS n P E) j hj (xor3 (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j)) (bv_madd n P (mcU n P E) j hj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (eq_refl (bvTB P j)) (bv_m2 bvAndB n P E j hj (bvTB P j) (bvTB E j) (eq_refl (bvTB P j)) (eq_refl (bvTB E j))))) (eq_refl (bvTB P j))))
+theorem mc_car_tb (n P E j : Nat) (hj : Lt j n) : Eq Bit (bvCar P (mcU n P E) no (succ j)) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j)) :=
+  bv_mcar P (mcU n P E) j (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j) (eq_refl (bvTB P j)) (bv_m2 bvAndB n P E j hj (bvTB P j) (bvTB E j) (eq_refl (bvTB P j)) (eq_refl (bvTB E j))) (eq_refl (bvCar P (mcU n P E) no j))
+theorem mc_r_tb (n P E i : Nat) (hi : Lt i n) : Eq Bit (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) i) (bvXorB (xor3 (bvTB P i) (bvTB (mcU n P E) i) (bvCar P (mcU n P E) no i)) (bvXorB (bvTB P i) (bvTB (mcU n P E) i))) :=
+  bv_m2 bvXorB n (mcS n P E) (bvXor n P (mcU n P E)) i hi (xor3 (bvTB P i) (bvTB (mcU n P E) i) (bvCar P (mcU n P E) no i)) (bvXorB (bvTB P i) (bvTB (mcU n P E) i))
+    (bv_madd n P (mcU n P E) i hi (bvTB P i) (bvTB (mcU n P E) i) (eq_refl (bvTB P i)) (eq_refl (bvTB (mcU n P E) i)))
+    (bv_m2 bvXorB n P (mcU n P E) i hi (bvTB P i) (bvTB (mcU n P E) i) (eq_refl (bvTB P i)) (eq_refl (bvTB (mcU n P E) i)))
+
+def McSC : Nat -> Nat -> Nat -> Nat -> Prop := fun (n P E i : Nat) => Lt i n -> Eq Bit (bvTB (bvShl n one (mcB n P E)) i) (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) i)
+theorem mc_sc_bit (n P E : Nat) : forall (i : Nat), McSC n P E i :=
+  natInd (McSC n P E)
+    (fun (hi : Lt zero n) => @eq_trans Bit (bvTB (bvShl n one (mcB n P E)) zero) no (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) zero) (bv_mshl0 n (mcB n P E) hi)
+      (@eq_symm Bit (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) zero) no (@eq_trans Bit (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) zero) (bvXorB (xor3 (bvTB P zero) (bvTB (mcU n P E) zero) no) (bvXorB (bvTB P zero) (bvTB (mcU n P E) zero))) no (mc_r_tb n P E zero hi) (mc_l0 (bvTB P zero) (bvTB (mcU n P E) zero)))))
+    (fun (j : Nat) (ih : McSC n P E j) (hi : Lt (succ j) n) =>
+      @eq_trans Bit (bvTB (bvShl n one (mcB n P E)) (succ j)) (mcLsL (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j)) (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) (succ j))
+        (bv_mshls n (mcB n P E) j hi (mcLsL (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j)) (mc_b_tb n P E j (le_trans (succ j) (succ (succ j)) n (le_succ (succ j)) hi)))
+        (@eq_trans Bit (mcLsL (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j)) (bvXorB (xor3 (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j))) (bvXorB (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)))) (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) (succ j)) (mc_ls (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j) (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)))
+          (@eq_symm Bit (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) (succ j)) (bvXorB (xor3 (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j))) (bvXorB (bvTB P (succ j)) (bvTB (mcU n P E) (succ j))))
+            (@eq_trans Bit (bvTB (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) (succ j)) (bvXorB (xor3 (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)) (bvCar P (mcU n P E) no (succ j))) (bvXorB (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)))) (bvXorB (xor3 (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j))) (bvXorB (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)))) (mc_r_tb n P E (succ j) hi)
+              (@eq_congr Bit Bit (bvCar P (mcU n P E) no (succ j)) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j)) (fun (z : Bit) => (bvXorB (xor3 (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)) z) (bvXorB (bvTB P (succ j)) (bvTB (mcU n P E) (succ j)))))
+                (mc_car_tb n P E j (le_trans (succ j) (succ (succ j)) n (le_succ (succ j)) hi)))))))
+theorem shifted_carry_n (n P E : Nat) : Eq Nat (bvShl n one (mcB n P E)) (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) :=
+  bv_ext n (bvShl n one (mcB n P E)) (bvXor n (mcS n P E) (bvXor n P (mcU n P E))) (bv_shl_ok n one (mcB n P E)) (bv_xor_ok n (mcS n P E) (bvXor n P (mcU n P E))) (mc_sc_bit n P E)
+theorem shifted_carry (P E : Nat) : Eq Nat (bvShl bvW64 one (mcB bvW64 P E)) (bvXor bvW64 (mcS bvW64 P E) (bvXor bvW64 P (mcU bvW64 P E))) := shifted_carry_n bvW64 P E
+
+# xor_mask: the propagate mask without the sum.
+def mcXL : Bit -> Bit -> Bit := fun (p e : Bit) => bvBeq (bvXorB p (bvAndB p e)) (bvAndB p (bvNotB e))
+theorem mc_xl_dec : Holds (bvAll1 (fun (p : Bit) => bvAll1 (fun (e : Bit) => mcXL p e))) := decide
+theorem mc_xl (p e : Bit) : Eq Bit (bvXorB p (bvAndB p e)) (bvAndB p (bvNotB e)) :=
+  bv_beq_sound (bvXorB p (bvAndB p e)) (bvAndB p (bvNotB e)) (bv_all1 (mcXL p) (bv_all1 (fun (q : Bit) => bvAll1 (fun (e2 : Bit) => mcXL q e2)) mc_xl_dec p) e)
+theorem xor_mask_n (n P E : Nat) : Eq Nat (bvXor n P (mcU n P E)) (bvAnd n P (bvNot n E)) :=
+  bv_ext n (bvXor n P (mcU n P E)) (bvAnd n P (bvNot n E)) (bv_xor_ok n P (mcU n P E)) (bv_and_ok n P (bvNot n E))
+    (fun (i : Nat) (hi : Lt i n) =>
+      @eq_trans Bit (bvTB (bvXor n P (mcU n P E)) i) (bvXorB (bvTB P i) (bvAndB (bvTB P i) (bvTB E i))) (bvTB (bvAnd n P (bvNot n E)) i)
+        (bv_m2 bvXorB n P (mcU n P E) i hi (bvTB P i) (bvAndB (bvTB P i) (bvTB E i)) (eq_refl (bvTB P i)) (bv_m2 bvAndB n P E i hi (bvTB P i) (bvTB E i) (eq_refl (bvTB P i)) (eq_refl (bvTB E i))))
+        (@eq_trans Bit (bvXorB (bvTB P i) (bvAndB (bvTB P i) (bvTB E i))) (bvAndB (bvTB P i) (bvNotB (bvTB E i))) (bvTB (bvAnd n P (bvNot n E)) i)
+          (mc_xl (bvTB P i) (bvTB E i))
+          (@eq_symm Bit (bvTB (bvAnd n P (bvNot n E)) i) (bvAndB (bvTB P i) (bvNotB (bvTB E i)))
+            (bv_m2 bvAndB n P (bvNot n E) i hi (bvTB P i) (bvNotB (bvTB E i)) (eq_refl (bvTB P i)) (bv_mnot n E i hi (bvTB E i) (eq_refl (bvTB E i)))))))
+theorem xor_mask (P E : Nat) : Eq Nat (bvXor bvW64 P (mcU bvW64 P E)) (bvAnd bvW64 P (bvNot bvW64 E)) := xor_mask_n bvW64 P E
+
+# finalMask: doubling B (the emitted B + B) equals (~E & P) ^ S.
+theorem mc_xx (x c : Bit) : Eq Bit (xor3 x x c) c := bitInd (fun (y : Bit) => Eq Bit (xor3 y y c) c) (bitInd (fun (d : Bit) => Eq Bit (xor3 yes yes d) d) (eq_refl yes) (eq_refl no) c) (eq_refl c) x
+theorem mc_mm (x c : Bit) : Eq Bit (maj x x c) x := bitInd (fun (y : Bit) => Eq Bit (maj y y c) y) (eq_refl yes) (eq_refl no) x
+def mcF0 : Bit -> Bit -> Bit := fun (p e : Bit) => bvBeq (bvXorB (bvAndB (bvNotB e) p) (xor3 p (bvAndB p e) no)) no
+theorem mc_f0_dec : Holds (bvAll1 (fun (p : Bit) => bvAll1 (fun (e : Bit) => mcF0 p e))) := decide
+theorem mc_f0 (p e : Bit) : Eq Bit (bvXorB (bvAndB (bvNotB e) p) (xor3 p (bvAndB p e) no)) no :=
+  bv_beq_sound (bvXorB (bvAndB (bvNotB e) p) (xor3 p (bvAndB p e) no)) no (bv_all1 (mcF0 p) (bv_all1 (fun (q : Bit) => bvAll1 (fun (e2 : Bit) => mcF0 q e2)) mc_f0_dec p) e)
+def mcFsR : Bit -> Bit -> Bit -> Bit -> Bit -> Bit := fun (p e c p2 e2 : Bit) => bvXorB (bvAndB (bvNotB e2) p2) (xor3 p2 (bvAndB p2 e2) (maj p (bvAndB p e) c))
+def mcFs : Bit -> Bit -> Bit -> Bit -> Bit -> Bit := fun (p e c p2 e2 : Bit) => bvBeq (mcLsL p e c) (mcFsR p e c p2 e2)
+theorem mc_fs_dec : Holds (bvAll1 (fun (p : Bit) => bvAll1 (fun (e : Bit) => bvAll1 (fun (c : Bit) => bvAll1 (fun (p2 : Bit) => bvAll1 (fun (u2 : Bit) => mcFs p e c p2 u2)))))) := decide
+theorem mc_fs (p e c p2 u2 : Bit) : Eq Bit (mcLsL p e c) (mcFsR p e c p2 u2) :=
+  bv_beq_sound (mcLsL p e c) (mcFsR p e c p2 u2)
+    (bv_all1 (mcFs p e c p2) (bv_all1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcFs p e c b2 u3))
+      (bv_all1 (fun (c2 : Bit) => bvAll1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcFs p e c2 b2 u3)))
+        (bv_all1 (fun (e2 : Bit) => bvAll1 (fun (c2 : Bit) => bvAll1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcFs p e2 c2 b2 u3))))
+          (bv_all1 (fun (q : Bit) => bvAll1 (fun (e2 : Bit) => bvAll1 (fun (c2 : Bit) => bvAll1 (fun (b2 : Bit) => bvAll1 (fun (u3 : Bit) => mcFs q e2 c2 b2 u3))))) mc_fs_dec p) e) c) p2) u2)
+
+def McFM : Nat -> Nat -> Nat -> Nat -> Prop := fun (n P E i : Nat) => Lt i n -> Eq Bit (bvTB (bvAdd n (mcB n P E) (mcB n P E)) i) (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) i)
+theorem mc_fm_bit (n P E : Nat) : forall (i : Nat), McFM n P E i :=
+  natInd (McFM n P E)
+    (fun (hi : Lt zero n) => @eq_trans Bit (bvTB (bvAdd n (mcB n P E) (mcB n P E)) zero) no (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) zero) (@eq_trans Bit (bvTB (bvAdd n (mcB n P E) (mcB n P E)) zero) (xor3 (bvTB (mcB n P E) zero) (bvTB (mcB n P E) zero) (bvCar (mcB n P E) (mcB n P E) no zero)) (bvCar (mcB n P E) (mcB n P E) no zero) (bv_madd n (mcB n P E) (mcB n P E) zero hi (bvTB (mcB n P E) zero) (bvTB (mcB n P E) zero) (eq_refl (bvTB (mcB n P E) zero)) (eq_refl (bvTB (mcB n P E) zero))) (mc_xx (bvTB (mcB n P E) zero) (bvCar (mcB n P E) (mcB n P E) no zero)))
+      (@eq_symm Bit (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) zero) no (@eq_trans Bit (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) zero) (bvXorB (bvAndB (bvNotB (bvTB E zero)) (bvTB P zero)) (xor3 (bvTB P zero) (bvAndB (bvTB P zero) (bvTB E zero)) no)) no (bv_m2 bvXorB n (bvAnd n (bvNot n E) P) (mcS n P E) zero hi (bvAndB (bvNotB (bvTB E zero)) (bvTB P zero)) (xor3 (bvTB P zero) (bvAndB (bvTB P zero) (bvTB E zero)) (bvCar P (mcU n P E) no zero))
+      (bv_m2 bvAndB n (bvNot n E) P zero hi (bvNotB (bvTB E zero)) (bvTB P zero) (bv_mnot n E zero hi (bvTB E zero) (eq_refl (bvTB E zero))) (eq_refl (bvTB P zero)))
+      (bv_madd n P (mcU n P E) zero hi (bvTB P zero) (bvAndB (bvTB P zero) (bvTB E zero)) (eq_refl (bvTB P zero)) (bv_m2 bvAndB n P E zero hi (bvTB P zero) (bvTB E zero) (eq_refl (bvTB P zero)) (eq_refl (bvTB E zero))))) (mc_f0 (bvTB P zero) (bvTB E zero)))))
+    (fun (j : Nat) (ih : McFM n P E j) (hi : Lt (succ j) n) =>
+      @eq_trans Bit (bvTB (bvAdd n (mcB n P E) (mcB n P E)) (succ j)) (bvCar (mcB n P E) (mcB n P E) no (succ j)) (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) (succ j)) (@eq_trans Bit (bvTB (bvAdd n (mcB n P E) (mcB n P E)) (succ j)) (xor3 (bvTB (mcB n P E) (succ j)) (bvTB (mcB n P E) (succ j)) (bvCar (mcB n P E) (mcB n P E) no (succ j))) (bvCar (mcB n P E) (mcB n P E) no (succ j)) (bv_madd n (mcB n P E) (mcB n P E) (succ j) hi (bvTB (mcB n P E) (succ j)) (bvTB (mcB n P E) (succ j)) (eq_refl (bvTB (mcB n P E) (succ j))) (eq_refl (bvTB (mcB n P E) (succ j)))) (mc_xx (bvTB (mcB n P E) (succ j)) (bvCar (mcB n P E) (mcB n P E) no (succ j))))
+      (@eq_trans Bit (bvCar (mcB n P E) (mcB n P E) no (succ j)) (bvTB (mcB n P E) j) (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) (succ j))
+        (@eq_trans Bit (bvCar (mcB n P E) (mcB n P E) no (succ j)) (maj (bvTB (mcB n P E) j) (bvTB (mcB n P E) j) (bvCar (mcB n P E) (mcB n P E) no j)) (bvTB (mcB n P E) j) (bv_car_succ (mcB n P E) (mcB n P E) no j) (mc_mm (bvTB (mcB n P E) j) (bvCar (mcB n P E) (mcB n P E) no j)))
+      (@eq_trans Bit (bvTB (mcB n P E) j) (mcLsL (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j)) (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) (succ j)) (mc_b_tb n P E j (le_trans (succ j) (succ (succ j)) n (le_succ (succ j)) hi))
+      (@eq_trans Bit (mcLsL (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j)) (bvXorB (bvAndB (bvNotB (bvTB E (succ j))) (bvTB P (succ j))) (xor3 (bvTB P (succ j)) (bvAndB (bvTB P (succ j)) (bvTB E (succ j))) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j)))) (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) (succ j)) (mc_fs (bvTB P j) (bvTB E j) (bvCar P (mcU n P E) no j) (bvTB P (succ j)) (bvTB E (succ j)))
+        (@eq_symm Bit (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) (succ j)) (bvXorB (bvAndB (bvNotB (bvTB E (succ j))) (bvTB P (succ j))) (xor3 (bvTB P (succ j)) (bvAndB (bvTB P (succ j)) (bvTB E (succ j))) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j))))
+          (@eq_trans Bit (bvTB (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) (succ j)) (bvXorB (bvAndB (bvNotB (bvTB E (succ j))) (bvTB P (succ j))) (xor3 (bvTB P (succ j)) (bvAndB (bvTB P (succ j)) (bvTB E (succ j))) (bvCar P (mcU n P E) no (succ j)))) (bvXorB (bvAndB (bvNotB (bvTB E (succ j))) (bvTB P (succ j))) (xor3 (bvTB P (succ j)) (bvAndB (bvTB P (succ j)) (bvTB E (succ j))) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j)))) (bv_m2 bvXorB n (bvAnd n (bvNot n E) P) (mcS n P E) (succ j) hi (bvAndB (bvNotB (bvTB E (succ j))) (bvTB P (succ j))) (xor3 (bvTB P (succ j)) (bvAndB (bvTB P (succ j)) (bvTB E (succ j))) (bvCar P (mcU n P E) no (succ j)))
+      (bv_m2 bvAndB n (bvNot n E) P (succ j) hi (bvNotB (bvTB E (succ j))) (bvTB P (succ j)) (bv_mnot n E (succ j) hi (bvTB E (succ j)) (eq_refl (bvTB E (succ j)))) (eq_refl (bvTB P (succ j))))
+      (bv_madd n P (mcU n P E) (succ j) hi (bvTB P (succ j)) (bvAndB (bvTB P (succ j)) (bvTB E (succ j))) (eq_refl (bvTB P (succ j))) (bv_m2 bvAndB n P E (succ j) hi (bvTB P (succ j)) (bvTB E (succ j)) (eq_refl (bvTB P (succ j))) (eq_refl (bvTB E (succ j))))))
+            (@eq_congr Bit Bit (bvCar P (mcU n P E) no (succ j)) (maj (bvTB P j) (bvAndB (bvTB P j) (bvTB E j)) (bvCar P (mcU n P E) no j)) (fun (z : Bit) => (bvXorB (bvAndB (bvNotB (bvTB E (succ j))) (bvTB P (succ j))) (xor3 (bvTB P (succ j)) (bvAndB (bvTB P (succ j)) (bvTB E (succ j))) z))) (mc_car_tb n P E j (le_trans (succ j) (succ (succ j)) n (le_succ (succ j)) hi)))))))))
+def mcFinal : Nat -> Nat -> Nat -> Prop := fun (n P E : Nat) => Eq Nat (bvAdd n (mcB n P E) (mcB n P E)) (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E))
+theorem final_n (n P E : Nat) : mcFinal n P E := bv_ext n (bvAdd n (mcB n P E) (mcB n P E)) (bvXor n (bvAnd n (bvNot n E) P) (mcS n P E)) (bv_add_ok n (mcB n P E) (mcB n P E)) (bv_xor_ok n (bvAnd n (bvNot n E) P) (mcS n P E)) (mc_fm_bit n P E)
+def mc16 : Nat := mul four four
+def mc32 : Nat := add mc16 mc16
+theorem final16 (P E : Nat) : mcFinal mc16 P E := final_n mc16 P E
+theorem final32 (P E : Nat) : mcFinal mc32 P E := final_n mc32 P E
+theorem final64 (P E : Nat) : mcFinal bvW64 P E := final_n bvW64 P E
+
+# Concrete instance at width 4: P = 0b0101, E = 0b0011.
+def mcFive : Nat := add four one
+theorem mc_ex_shift : Eq Nat (bvShl four one (mcB four mcFive three)) (bvXor four (mcS four mcFive three) (bvXor four mcFive (mcU four mcFive three))) :=
+  eq_refl (bvShl four one (mcB four mcFive three))
+theorem mc_ex_final : mcFinal four mcFive three := eq_refl (bvAdd four (mcB four mcFive three) (mcB four mcFive three))
