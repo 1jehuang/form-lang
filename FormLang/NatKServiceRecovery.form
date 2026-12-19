@@ -1,0 +1,637 @@
+# Port of FormLang/Sys/KServiceRecovery.lean: crash-recoverable service lane over the KReservation anchor.
+import NatKTraceSession
+import NatKReservation
+
+def srToA : Acc -> Account := fun (a : Acc) => acct (val (Acc_epoch a)) (val (Acc_fuel a))
+def srPrice : Req -> Nat := fun (q : Req) => pick Nat (Req_cancel q) zero (bsLenU (Req_code q))
+def SrElig : Acc -> Req -> Prop := fun (a : Acc) (q : Req) =>
+  And (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a))))
+def SrRefuse : Acc -> FR -> Prop := fun (a : Acc) (f : FR) =>
+  forall (q : Req), Eq OReq (fdec f) (OReqSome q) -> Not (SrElig a q)
+def SrBad : Acc -> Req -> Prop := fun (a : Acc) (q : Req) =>
+  Or (Not (VEq (Req_epoch q) (Acc_epoch a))) (Or (Eq Bit (nle kMax (Acc_epoch a)) yes) (Lt (val (Acc_fuel a)) (srPrice q)))
+
+def srIsSome : OReq -> Prop := OReqRec (fun (x : OReq) => Prop) Falsity (fun (q : Req) => Truth)
+theorem sr_none_some (q : Req) (h : Eq OReq OReqNone (OReqSome q)) : Falsity :=
+  @eq_subst OReq (OReqSome q) OReqNone srIsSome (@eq_symm OReq OReqNone (OReqSome q) h) truth
+def srGet : Req -> OReq -> Req := fun (d : Req) (z : OReq) => OReqRec (fun (x : OReq) => Req) d (fun (r : Req) => r) z
+theorem sr_some_inj (p q : Req) (h : Eq OReq (OReqSome q) (OReqSome p)) : Eq Req q p :=
+  @eq_congr OReq Req (OReqSome q) (OReqSome p) (srGet q) h
+
+theorem sr_malformed (a : Acc) (f : FR) (bad : Eq OReq (fdec f) OReqNone) : SrRefuse a f :=
+  fun (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) (e : SrElig a q) =>
+    sr_none_some q (@eq_trans OReq OReqNone (fdec f) (OReqSome q) (@eq_symm OReq (fdec f) OReqNone bad) ok)
+
+theorem sr_eq_dec (m n : Nat) : Or (Eq Nat m n) (Not (Eq Nat m n)) :=
+  lt_or_le m n (Or (Eq Nat m n) (Not (Eq Nat m n)))
+    (fun (l : Lt m n) => @or_inr (Eq Nat m n) (Not (Eq Nat m n))
+      (fun (e : Eq Nat m n) => lt_irrefl n Falsity (@eq_subst Nat m n (fun (z : Nat) => Lt z n) e l)))
+    (fun (g : Le n m) => lt_or_le n m (Or (Eq Nat m n) (Not (Eq Nat m n)))
+      (fun (l : Lt n m) => @or_inr (Eq Nat m n) (Not (Eq Nat m n))
+        (fun (e : Eq Nat m n) => lt_irrefl n Falsity (@eq_subst Nat m n (fun (z : Nat) => Lt n z) e l)))
+      (fun (g2 : Le m n) => @or_inl (Eq Nat m n) (Not (Eq Nat m n)) (le_antisymm m n g2 g)))
+
+theorem sr_bad_of (a : Acc) (q : Req) (n : Not (SrElig a q)) : SrBad a q :=
+  sr_eq_dec (val (Req_epoch q)) (val (Acc_epoch a)) (SrBad a q)
+    (fun (ve : VEq (Req_epoch q) (Acc_epoch a)) =>
+      bitInd (fun (c : Bit) => Eq Bit (nle kMax (Acc_epoch a)) c -> SrBad a q)
+        (fun (hy : Eq Bit (nle kMax (Acc_epoch a)) yes) =>
+          @or_inr (Not (VEq (Req_epoch q) (Acc_epoch a))) (Or (Eq Bit (nle kMax (Acc_epoch a)) yes) (Lt (val (Acc_fuel a)) (srPrice q)))
+            (@or_inl (Eq Bit (nle kMax (Acc_epoch a)) yes) (Lt (val (Acc_fuel a)) (srPrice q)) hy))
+        (fun (hn : Eq Bit (nle kMax (Acc_epoch a)) no) =>
+          lt_or_le (val (Acc_fuel a)) (srPrice q) (SrBad a q)
+            (fun (lt : Lt (val (Acc_fuel a)) (srPrice q)) =>
+              @or_inr (Not (VEq (Req_epoch q) (Acc_epoch a))) (Or (Eq Bit (nle kMax (Acc_epoch a)) yes) (Lt (val (Acc_fuel a)) (srPrice q)))
+                (@or_inr (Eq Bit (nle kMax (Acc_epoch a)) yes) (Lt (val (Acc_fuel a)) (srPrice q)) lt))
+            (fun (le : Le (srPrice q) (val (Acc_fuel a))) =>
+              n (@and_intro (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))) ve
+                  (@and_intro (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a))) hn le)) (SrBad a q)))
+        (nle kMax (Acc_epoch a)) (eq_refl (nle kMax (Acc_epoch a))))
+    (fun (nv : Not (VEq (Req_epoch q) (Acc_epoch a))) =>
+      @or_inl (Not (VEq (Req_epoch q) (Acc_epoch a))) (Or (Eq Bit (nle kMax (Acc_epoch a)) yes) (Lt (val (Acc_fuel a)) (srPrice q))) nv)
+
+theorem sr_not_elig (a : Acc) (q : Req) (b : SrBad a q) : Not (SrElig a q) :=
+  fun (el : SrElig a q) =>
+    b Falsity
+      (fun (nv : Not (VEq (Req_epoch q) (Acc_epoch a))) => nv (@and_left (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))) el))
+      (fun (o : Or (Eq Bit (nle kMax (Acc_epoch a)) yes) (Lt (val (Acc_fuel a)) (srPrice q))) =>
+        o Falsity
+          (fun (hy : Eq Bit (nle kMax (Acc_epoch a)) yes) =>
+            kt_bad Falsity (@eq_trans Bit yes (nle kMax (Acc_epoch a)) no (@eq_symm Bit (nle kMax (Acc_epoch a)) yes hy)
+              (@and_left (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))
+                (@and_right (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))) el))))
+          (fun (lt : Lt (val (Acc_fuel a)) (srPrice q)) =>
+            not_lt_le (val (Acc_fuel a)) (srPrice q) lt
+              (@and_right (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))
+                (@and_right (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))) el)) Falsity))
+
+theorem sr_refused (a : Acc) (f : FR) (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) : Iff (SrRefuse a f) (SrBad a q) :=
+  @and_intro (SrRefuse a f -> SrBad a q) (SrBad a q -> SrRefuse a f)
+    (fun (r : SrRefuse a f) => sr_bad_of a q (r q ok))
+    (fun (b : SrBad a q) (p : Req) (hp : Eq OReq (fdec f) (OReqSome p)) =>
+      @eq_subst Req q p (fun (z : Req) => Not (SrElig a z))
+        (sr_some_inj p q (@eq_trans OReq (OReqSome q) (fdec f) (OReqSome p) (@eq_symm OReq (fdec f) (OReqSome q) ok) hp))
+        (sr_not_elig a q b))
+
+# ---------------------------------------------------------------------------
+# Evaluating the real dispatch under (in)eligibility.
+theorem sr_pick_no {A : Type} (b : Bit) (x y : A) (h : Eq Bit b no) : Eq A (pick A b x y) y :=
+  @eq_subst Bit no b (fun (z : Bit) => Eq A (pick A z x y) y) (@eq_symm Bit b no h) (eq_refl y)
+theorem sr_pick_yes {A : Type} (b : Bit) (x y : A) (h : Eq Bit b yes) : Eq A (pick A b x y) x :=
+  @eq_subst Bit yes b (fun (z : Bit) => Eq A (pick A z x y) x) (@eq_symm Bit b yes h) (eq_refl x)
+theorem sr_or_no : forall (x y : Bit), Eq Bit (orB x y) no -> And (Eq Bit x no) (Eq Bit y no) :=
+  bitInd (fun (x : Bit) => forall (y : Bit), Eq Bit (orB x y) no -> And (Eq Bit x no) (Eq Bit y no))
+    (fun (y : Bit) (h : Eq Bit yes no) => kt_bad (And (Eq Bit yes no) (Eq Bit y no)) h)
+    (fun (y : Bit) (h : Eq Bit y no) => @and_intro (Eq Bit no no) (Eq Bit y no) (eq_refl no) h)
+
+def srRun : Acc -> Req -> RA := fun (a : Acc) (q : Req) => ra (ktRes (engine (Req_input q) (Req_code q))) (ktAcc a q)
+def srCan : Acc -> RA := fun (a : Acc) => ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a))
+def srD3 : Acc -> Req -> RA := fun (a : Acc) (q : Req) => pick RA (ktZ a q) (ra rejected a) (srRun a q)
+def srD2 : Acc -> Req -> RA := fun (a : Acc) (q : Req) => pick RA (Req_cancel q) (srCan a) (srD3 a q)
+theorem sr_disp (a : Acc) (q : Req) : Eq RA (dispatch engine a q) (pick RA (ktX a q) (ra rejected a) (srD2 a q)) := disp_eq engine a q
+
+def SrLen : Req -> Prop := fun (q : Req) => Le (bsLenU (Req_code q)) (val k256)
+
+theorem sr_x (a : Acc) (q : Req) (el : SrElig a q) : Eq Bit (ktX a q) no :=
+  @eq_subst Bit yes (neq (Req_epoch q) (Acc_epoch a)) (fun (z : Bit) => Eq Bit (orB (notB z) (nle kMax (Acc_epoch a))) no)
+    (@eq_symm Bit (neq (Req_epoch q) (Acc_epoch a)) yes
+      (holds_eq (neq (Req_epoch q) (Acc_epoch a)) (w_neq_complete (Req_epoch q) (Acc_epoch a) (@and_left (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))) el))))
+    (@and_left (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))
+      (@and_right (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))) el))
+
+theorem sr_nle (x y : N) (h : Le (val x) (val y)) : Eq Bit (nle x y) yes :=
+  holds_eq (nle x y) (iff_mpr (Holds (nle x y)) (Holds (leb (val x) (val y))) (nle_iff x y) h)
+theorem sr_len_le (c : BS) (m : Nat) (h : Le (bsLenU c) m) : Le (val (bsLen c)) m :=
+  @eq_subst Nat (bsLenU c) (val (bsLen c)) (fun (z : Nat) => Le z m) (@eq_symm Nat (val (bsLen c)) (bsLenU c) (val_bsLen c)) h
+theorem sr_price_no (q : Req) (c : Eq Bit (Req_cancel q) no) : Eq Nat (srPrice q) (bsLenU (Req_code q)) :=
+  @eq_subst Bit no (Req_cancel q) (fun (z : Bit) => Eq Nat (pick Nat z zero (bsLenU (Req_code q))) (bsLenU (Req_code q)))
+    (@eq_symm Bit (Req_cancel q) no c) (eq_refl (bsLenU (Req_code q)))
+theorem sr_price_yes (q : Req) (c : Eq Bit (Req_cancel q) yes) : Eq Nat (srPrice q) zero :=
+  @eq_subst Bit yes (Req_cancel q) (fun (z : Bit) => Eq Nat (pick Nat z zero (bsLenU (Req_code q))) zero)
+    (@eq_symm Bit (Req_cancel q) yes c) (eq_refl zero)
+theorem sr_fuel (a : Acc) (q : Req) (el : SrElig a q) : Le (srPrice q) (val (Acc_fuel a)) :=
+  @and_right (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))
+    (@and_right (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))) el)
+
+theorem sr_z (a : Acc) (q : Req) (el : SrElig a q) (rp : SrLen q) (c : Eq Bit (Req_cancel q) no) : Eq Bit (ktZ a q) no :=
+  @eq_subst Bit yes (nle (bsLen (Req_code q)) (Acc_fuel a)) (fun (z : Bit) => Eq Bit (orB (notB (nle (bsLen (Req_code q)) k256)) (notB z)) no)
+    (@eq_symm Bit (nle (bsLen (Req_code q)) (Acc_fuel a)) yes
+      (sr_nle (bsLen (Req_code q)) (Acc_fuel a) (sr_len_le (Req_code q) (val (Acc_fuel a))
+        (@eq_subst Nat (srPrice q) (bsLenU (Req_code q)) (fun (z : Nat) => Le z (val (Acc_fuel a))) (sr_price_no q c) (sr_fuel a q el)))))
+    (@eq_subst Bit yes (nle (bsLen (Req_code q)) k256) (fun (z : Bit) => Eq Bit (orB (notB z) (notB yes)) no)
+      (@eq_symm Bit (nle (bsLen (Req_code q)) k256) yes (sr_nle (bsLen (Req_code q)) k256 (sr_len_le (Req_code q) (val k256) rp)))
+      (eq_refl no))
+
+theorem sr_disp_run (a : Acc) (q : Req) (el : SrElig a q) (rp : SrLen q) (c : Eq Bit (Req_cancel q) no) : Eq RA (dispatch engine a q) (srRun a q) :=
+  @eq_trans RA (dispatch engine a q) (srD2 a q) (srRun a q)
+    (@eq_trans RA (dispatch engine a q) (pick RA (ktX a q) (ra rejected a) (srD2 a q)) (srD2 a q) (sr_disp a q)
+      (@sr_pick_no RA (ktX a q) (ra rejected a) (srD2 a q) (sr_x a q el)))
+    (@eq_trans RA (srD2 a q) (srD3 a q) (srRun a q)
+      (@sr_pick_no RA (Req_cancel q) (srCan a) (srD3 a q) c)
+      (@sr_pick_no RA (ktZ a q) (ra rejected a) (srRun a q) (sr_z a q el rp c)))
+
+theorem sr_disp_can (a : Acc) (q : Req) (el : SrElig a q) (c : Eq Bit (Req_cancel q) yes) : Eq RA (dispatch engine a q) (srCan a) :=
+  @eq_trans RA (dispatch engine a q) (srD2 a q) (srCan a)
+    (@eq_trans RA (dispatch engine a q) (pick RA (ktX a q) (ra rejected a) (srD2 a q)) (srD2 a q) (sr_disp a q)
+      (@sr_pick_no RA (ktX a q) (ra rejected a) (srD2 a q) (sr_x a q el)))
+    (@sr_pick_yes RA (Req_cancel q) (srCan a) (srD3 a q) c)
+
+# Job.admission: an eligible request is admitted to execution iff it is not a cancel.
+def SrAdm : Acc -> Req -> Bit -> Prop := fun (a : Acc) (q : Req) (cc : Bit) => Eq Bit (Req_cancel q) cc -> Eq Bit (notB (orB cc (ktZ a q))) (notB cc)
+theorem sr_admission (a : Acc) (q : Req) (el : SrElig a q) (rp : SrLen q) : Eq Bit (ktAdmit a q) (notB (Req_cancel q)) :=
+  @eq_subst Bit no (ktX a q) (fun (z : Bit) => Eq Bit (notB (orB z (orB (Req_cancel q) (ktZ a q)))) (notB (Req_cancel q)))
+    (@eq_symm Bit (ktX a q) no (sr_x a q el))
+    (bitInd (SrAdm a q)
+      (fun (c : Eq Bit (Req_cancel q) yes) => eq_refl no)
+      (fun (c : Eq Bit (Req_cancel q) no) =>
+        @eq_subst Bit no (ktZ a q) (fun (z : Bit) => Eq Bit (notB z) yes) (@eq_symm Bit (ktZ a q) no (sr_z a q el rp c)) (eq_refl yes))
+      (Req_cancel q) (eq_refl (Req_cancel q)))
+
+# A refusal is denied by the real dispatch, which returns `rejected` with the account unchanged.
+def SrDen : Acc -> Req -> Prop := fun (a : Acc) (q : Req) =>
+  And (Eq Bit (ktAdmit a q) no) (Eq RA (dispatch engine a q) (ra rejected a))
+theorem sr_deny_x (a : Acc) (q : Req) (hx : Eq Bit (ktX a q) yes) : SrDen a q :=
+  @and_intro (Eq Bit (ktAdmit a q) no) (Eq RA (dispatch engine a q) (ra rejected a))
+    (@eq_subst Bit yes (ktX a q) (fun (z : Bit) => Eq Bit (notB (orB z (orB (Req_cancel q) (ktZ a q)))) no) (@eq_symm Bit (ktX a q) yes hx) (eq_refl no))
+    (@eq_trans RA (dispatch engine a q) (pick RA (ktX a q) (ra rejected a) (srD2 a q)) (ra rejected a) (sr_disp a q)
+      (@sr_pick_yes RA (ktX a q) (ra rejected a) (srD2 a q) hx))
+theorem sr_deny_z (a : Acc) (q : Req) (hx : Eq Bit (ktX a q) no) (c : Eq Bit (Req_cancel q) no) (hz : Eq Bit (ktZ a q) yes) : SrDen a q :=
+  @and_intro (Eq Bit (ktAdmit a q) no) (Eq RA (dispatch engine a q) (ra rejected a))
+    (@eq_subst Bit no (ktX a q) (fun (z : Bit) => Eq Bit (notB (orB z (orB (Req_cancel q) (ktZ a q)))) no) (@eq_symm Bit (ktX a q) no hx)
+      (@eq_subst Bit no (Req_cancel q) (fun (z : Bit) => Eq Bit (notB (orB no (orB z (ktZ a q)))) no) (@eq_symm Bit (Req_cancel q) no c)
+        (@eq_subst Bit yes (ktZ a q) (fun (z : Bit) => Eq Bit (notB (orB no (orB no z))) no) (@eq_symm Bit (ktZ a q) yes hz) (eq_refl no))))
+    (@eq_trans RA (dispatch engine a q) (srD2 a q) (ra rejected a)
+      (@eq_trans RA (dispatch engine a q) (pick RA (ktX a q) (ra rejected a) (srD2 a q)) (srD2 a q) (sr_disp a q)
+        (@sr_pick_no RA (ktX a q) (ra rejected a) (srD2 a q) hx))
+      (@eq_trans RA (srD2 a q) (srD3 a q) (ra rejected a)
+        (@sr_pick_no RA (Req_cancel q) (srCan a) (srD3 a q) c)
+        (@sr_pick_yes RA (ktZ a q) (ra rejected a) (srRun a q) hz)))
+
+theorem sr_deny_lt (a : Acc) (q : Req) (hx : Eq Bit (ktX a q) no) (lt : Lt (val (Acc_fuel a)) (srPrice q)) : SrDen a q :=
+  bitInd (fun (cc : Bit) => Eq Bit (Req_cancel q) cc -> SrDen a q)
+    (fun (c : Eq Bit (Req_cancel q) yes) =>
+      holds_no (@eq_subst Nat (srPrice q) zero (fun (z : Nat) => Lt (val (Acc_fuel a)) z) (sr_price_yes q c) lt) (SrDen a q))
+    (fun (c : Eq Bit (Req_cancel q) no) =>
+      bitInd (fun (zz : Bit) => Eq Bit (ktZ a q) zz -> SrDen a q)
+        (fun (hz : Eq Bit (ktZ a q) yes) => sr_deny_z a q hx c hz)
+        (fun (hz : Eq Bit (ktZ a q) no) =>
+          not_lt_le (val (Acc_fuel a)) (srPrice q) lt
+            (@eq_subst Nat (bsLenU (Req_code q)) (srPrice q) (fun (z : Nat) => Le z (val (Acc_fuel a))) (@eq_symm Nat (srPrice q) (bsLenU (Req_code q)) (sr_price_no q c))
+              (@eq_subst Nat (val (bsLen (Req_code q))) (bsLenU (Req_code q)) (fun (z : Nat) => Le z (val (Acc_fuel a))) (val_bsLen (Req_code q))
+                (iff_mp (Holds (nle (bsLen (Req_code q)) (Acc_fuel a))) (Holds (leb (val (bsLen (Req_code q))) (val (Acc_fuel a)))) (nle_iff (bsLen (Req_code q)) (Acc_fuel a))
+                  (kt_not_no (nle (bsLen (Req_code q)) (Acc_fuel a))
+                    (@and_right (Eq Bit (notB (nle (bsLen (Req_code q)) k256)) no) (Eq Bit (notB (nle (bsLen (Req_code q)) (Acc_fuel a))) no)
+                      (sr_or_no (notB (nle (bsLen (Req_code q)) k256)) (notB (nle (bsLen (Req_code q)) (Acc_fuel a))) hz))))))
+            (SrDen a q))
+        (ktZ a q) (eq_refl (ktZ a q)))
+    (Req_cancel q) (eq_refl (Req_cancel q))
+
+theorem sr_deny (a : Acc) (q : Req) (bad : Not (SrElig a q)) : SrDen a q :=
+  bitInd (fun (xx : Bit) => Eq Bit (ktX a q) xx -> SrDen a q)
+    (fun (hx : Eq Bit (ktX a q) yes) => sr_deny_x a q hx)
+    (fun (hx : Eq Bit (ktX a q) no) =>
+      (fun (sp : And (Eq Bit (notB (neq (Req_epoch q) (Acc_epoch a))) no) (Eq Bit (nle kMax (Acc_epoch a)) no)) =>
+        lt_or_le (val (Acc_fuel a)) (srPrice q) (SrDen a q)
+          (fun (lt : Lt (val (Acc_fuel a)) (srPrice q)) => sr_deny_lt a q hx lt)
+          (fun (le : Le (srPrice q) (val (Acc_fuel a))) =>
+            bad (@and_intro (VEq (Req_epoch q) (Acc_epoch a)) (And (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a))))
+                (neq_sound (Req_epoch q) (Acc_epoch a) (kt_not_no (neq (Req_epoch q) (Acc_epoch a)) (@and_left (Eq Bit (notB (neq (Req_epoch q) (Acc_epoch a))) no) (Eq Bit (nle kMax (Acc_epoch a)) no) sp)))
+                (@and_intro (Eq Bit (nle kMax (Acc_epoch a)) no) (Le (srPrice q) (val (Acc_fuel a)))
+                  (@and_right (Eq Bit (notB (neq (Req_epoch q) (Acc_epoch a))) no) (Eq Bit (nle kMax (Acc_epoch a)) no) sp) le))
+              (SrDen a q)))
+      (sr_or_no (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a)) hx))
+    (ktX a q) (eq_refl (ktX a q))
+
+# Refuse.session: a refused frame is a rejected session step that leaves every account as it was.
+# Form has no funext, so the bank is unchanged pointwise (under Ext, as in KServiceSession).
+def SrRS : (N -> Acc) -> FR -> Prop := fun (b : N -> Acc) (f : FR) =>
+  Ex (N -> Acc) (fun (t : N -> Acc) => And (SStep Call b f rejected t) (forall (j : N), Eq Acc (t j) (b j)))
+theorem sr_bupd_same (b : N -> Acc) (q : Req) (ext : Ext b) (j : N) : Eq Acc (bupd b q (b (Req_owner q)) j) (b j) :=
+  bitInd (fun (cc : Bit) => Eq Bit (eqN j (Req_owner q)) cc -> Eq Acc (pick Acc cc (b (Req_owner q)) (b j)) (b j))
+    (fun (hy : Eq Bit (eqN j (Req_owner q)) yes) => ext (Req_owner q) j (@eq_symm Nat (val j) (val (Req_owner q)) (eqN_sound j (Req_owner q) hy)))
+    (fun (hn : Eq Bit (eqN j (Req_owner q)) no) => eq_refl (b j))
+    (eqN j (Req_owner q)) (eq_refl (eqN j (Req_owner q)))
+theorem sr_refuse_session (b : N -> Acc) (f : FR) (ext : Ext b) (nr : SrRefuse (b (FR_o f)) f) : SrRS b f :=
+  oreqInd (fun (o : OReq) => Eq OReq (fdec f) o -> SrRS b f)
+    (fun (bad : Eq OReq (fdec f) OReqNone) =>
+      @ex_intro (N -> Acc) (fun (t : N -> Acc) => And (SStep Call b f rejected t) (forall (j : N), Eq Acc (t j) (b j))) b
+        (@and_intro (SStep Call b f rejected b) (forall (j : N), Eq Acc (b j) (b j))
+          (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec f) OReqNone -> Q rejected b)
+             (d : forall (q : Req) (out : RA), Eq OReq (fdec f) (OReqSome q) -> Call (b (Req_owner q)) q out -> Q (RA_r out) (bupd b q (RA_a out))) => m bad)
+          (fun (j : N) => eq_refl (b j))))
+    (fun (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) =>
+      (fun (dn : SrDen (b (Req_owner q)) q) =>
+        @ex_intro (N -> Acc) (fun (t : N -> Acc) => And (SStep Call b f rejected t) (forall (j : N), Eq Acc (t j) (b j))) (bupd b q (b (Req_owner q)))
+          (@and_intro (SStep Call b f rejected (bupd b q (b (Req_owner q)))) (forall (j : N), Eq Acc (bupd b q (b (Req_owner q)) j) (b j))
+            (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec f) OReqNone -> Q rejected b)
+               (d : forall (p : Req) (out : RA), Eq OReq (fdec f) (OReqSome p) -> Call (b (Req_owner p)) p out -> Q (RA_r out) (bupd b p (RA_a out))) =>
+              d q (ra rejected (b (Req_owner q))) ok
+                (@or_inl (And (Eq Bit (ktAdmit (b (Req_owner q)) q) no) (Eq RA (ra rejected (b (Req_owner q))) (dispatch engine (b (Req_owner q)) q)))
+                  (And (Eq Bit (ktAdmit (b (Req_owner q)) q) yes) (KtExec (b (Req_owner q)) q (ra rejected (b (Req_owner q)))))
+                  (@and_intro (Eq Bit (ktAdmit (b (Req_owner q)) q) no) (Eq RA (ra rejected (b (Req_owner q))) (dispatch engine (b (Req_owner q)) q))
+                    (@and_left (Eq Bit (ktAdmit (b (Req_owner q)) q) no) (Eq RA (dispatch engine (b (Req_owner q)) q) (ra rejected (b (Req_owner q)))) dn)
+                    (@eq_symm RA (dispatch engine (b (Req_owner q)) q) (ra rejected (b (Req_owner q)))
+                      (@and_right (Eq Bit (ktAdmit (b (Req_owner q)) q) no) (Eq RA (dispatch engine (b (Req_owner q)) q) (ra rejected (b (Req_owner q)))) dn)))))
+            (sr_bupd_same b q ext)))
+        (sr_deny (b (Req_owner q)) q
+          (@eq_subst N (FR_o f) (Req_owner q) (fun (z : N) => Not (SrElig (b z) q))
+            (@eq_symm N (Req_owner q) (FR_o f) (dec_owner (FR_o f) (FR_p f) q ok)) (nr q ok))))
+    (fdec f) (eq_refl (fdec f))
+
+# ---------------------------------------------------------------------------
+# Jobs: volatile data retained by the lock holder.
+def Job : Type := %type
+def job : Acc -> FR -> Req -> Job := %ctor
+def jobRec : forall (C : Job -> Type), (forall (a : Acc) (f : FR) (q : Req), C (job a f q)) -> forall (j : Job), C j := %rec
+def jA : Job -> Acc := jobRec (fun (j : Job) => Acc) (fun (a : Acc) (f : FR) (q : Req) => a)
+def jF : Job -> FR := jobRec (fun (j : Job) => FR) (fun (a : Acc) (f : FR) (q : Req) => f)
+def jQ : Job -> Req := jobRec (fun (j : Job) => Req) (fun (a : Acc) (f : FR) (q : Req) => q)
+# Lean's Job fields `decoded` and `ready`; AllB is Lean's typing of the packet as List UInt8.
+def SrJob : Job -> Prop := fun (j : Job) =>
+  And (Eq OReq (fdec (jF j)) (OReqSome (jQ j))) (And (AllB (FR_p (jF j))) (SrElig (jA j) (jQ j)))
+def srAfter : Job -> Account := fun (j : Job) => debit (srToA (jA j)) (srPrice (jQ j))
+
+theorem sr_j_dec (j : Job) (ok : SrJob j) : Eq OReq (fdec (jF j)) (OReqSome (jQ j)) :=
+  @and_left (Eq OReq (fdec (jF j)) (OReqSome (jQ j))) (And (AllB (FR_p (jF j))) (SrElig (jA j) (jQ j))) ok
+theorem sr_j_ab (j : Job) (ok : SrJob j) : AllB (FR_p (jF j)) :=
+  @and_left (AllB (FR_p (jF j))) (SrElig (jA j) (jQ j)) (@and_right (Eq OReq (fdec (jF j)) (OReqSome (jQ j))) (And (AllB (FR_p (jF j))) (SrElig (jA j) (jQ j))) ok)
+theorem sr_j_el (j : Job) (ok : SrJob j) : SrElig (jA j) (jQ j) :=
+  @and_right (AllB (FR_p (jF j))) (SrElig (jA j) (jQ j)) (@and_right (Eq OReq (fdec (jF j)) (OReqSome (jQ j))) (And (AllB (FR_p (jF j))) (SrElig (jA j) (jQ j))) ok)
+theorem sr_j_bounds (j : Job) (ok : SrJob j) : Bounds (jF j) (jQ j) := frame_bounds (jF j) (jQ j) (sr_j_ab j ok) (sr_j_dec j ok)
+theorem sr_j_len (j : Job) (ok : SrJob j) : SrLen (jQ j) :=
+  @and_right (Fits sixtyFour (Req_epoch (jQ j))) (Holds (leb (bsLenU (Req_code (jQ j))) (val k256)))
+    (@and_left (Repr (jQ j)) (Holds (leb (bsLenU (FR_p (jF j))) PB))
+      (@and_right (Eq N (Req_owner (jQ j)) (FR_o (jF j))) (And (Repr (jQ j)) (Holds (leb (bsLenU (FR_p (jF j))) PB))) (sr_j_bounds j ok)))
+theorem sr_j_own (j : Job) (ok : SrJob j) : Eq N (Req_owner (jQ j)) (FR_o (jF j)) :=
+  @and_left (Eq N (Req_owner (jQ j)) (FR_o (jF j))) (And (Repr (jQ j)) (Holds (leb (bsLenU (FR_p (jF j))) PB))) (sr_j_bounds j ok)
+
+# The epoch cap 2^64-1 is kept symbolic as L (see NatKReservation): SrCap L says L bounds every
+# epoch the dispatch accepts. Lean's L = 2^64-1 = val kMax satisfies it via nle_iff.
+def SrCap : Nat -> Prop := fun (L : Nat) => forall (e : N), Eq Bit (nle kMax e) no -> Lt (val e) L
+
+def SrDebited : Nat -> Job -> Prop := fun (L : Nat) (j : Job) =>
+  And (Eq Nat (add (fuel (srAfter j)) (srPrice (jQ j))) (fuel (srToA (jA j))))
+    (And (Eq Nat (epoch (srAfter j)) (succ (val (Req_epoch (jQ j))))) (Lt (epoch (srAfter j)) (succ L)))
+theorem sr_debited (L : Nat) (cap : SrCap L) (j : Job) (ok : SrJob j) : SrDebited L j :=
+  @and_intro (Eq Nat (add (fuel (srAfter j)) (srPrice (jQ j))) (fuel (srToA (jA j))))
+    (And (Eq Nat (epoch (srAfter j)) (succ (val (Req_epoch (jQ j))))) (Lt (epoch (srAfter j)) (succ L)))
+    (sub_add_le (srPrice (jQ j)) (val (Acc_fuel (jA j))) (sr_fuel (jA j) (jQ j) (sr_j_el j ok)))
+    (@and_intro (Eq Nat (epoch (srAfter j)) (succ (val (Req_epoch (jQ j))))) (Lt (epoch (srAfter j)) (succ L))
+      (@eq_congr Nat Nat (val (Acc_epoch (jA j))) (val (Req_epoch (jQ j))) succ
+        (@eq_symm Nat (val (Req_epoch (jQ j))) (val (Acc_epoch (jA j)))
+          (@and_left (VEq (Req_epoch (jQ j)) (Acc_epoch (jA j))) (And (Eq Bit (nle kMax (Acc_epoch (jA j))) no) (Le (srPrice (jQ j)) (val (Acc_fuel (jA j))))) (sr_j_el j ok))))
+      (cap (Acc_epoch (jA j))
+        (@and_left (Eq Bit (nle kMax (Acc_epoch (jA j))) no) (Le (srPrice (jQ j)) (val (Acc_fuel (jA j))))
+          (@and_right (VEq (Req_epoch (jQ j)) (Acc_epoch (jA j))) (And (Eq Bit (nle kMax (Acc_epoch (jA j))) no) (Le (srPrice (jQ j)) (val (Acc_fuel (jA j))))) (sr_j_el j ok)))))
+
+theorem sr_j_admission (j : Job) (ok : SrJob j) : Eq Bit (ktAdmit (jA j) (jQ j)) (notB (Req_cancel (jQ j))) :=
+  sr_admission (jA j) (jQ j) (sr_j_el j ok) (sr_j_len j ok)
+
+theorem sr_j_cancelled (j : Job) (ok : SrJob j) (out : RA) (call : Call (jA j) (jQ j) out) (c : Eq Bit (Req_cancel (jQ j)) yes) :
+    Eq RA out (ra cancelled (acc (nsucc (Acc_epoch (jA j))) (Acc_fuel (jA j)))) :=
+  @eq_trans RA out (dispatch engine (jA j) (jQ j)) (srCan (jA j)) (kt_call_ref (jA j) (jQ j) out call) (sr_disp_can (jA j) (jQ j) (sr_j_el j ok) c)
+
+# Job.executed: every non-cancel completion has a loaded compiled guest and a completed run behind its receipt.
+def SrExec : Req -> RA -> Prop := fun (q : Req) (out : RA) =>
+  Ex Nat (fun (p : Nat) => Ex MSt (fun (s : MSt) => Ex MSt (fun (t : MSt) =>
+    And (Loaded q p s) (And (KtRun p s t) (Eq Resp (RA_r out) (ktResp t))))))
+theorem sr_j_executed (j : Job) (ok : SrJob j) (out : RA) (call : Call (jA j) (jQ j) out) (w : Eq Bit (Req_cancel (jQ j)) no) : SrExec (jQ j) out :=
+  call (SrExec (jQ j) out)
+    (fun (d : And (Eq Bit (ktAdmit (jA j) (jQ j)) no) (Eq RA out (dispatch engine (jA j) (jQ j)))) =>
+      kt_bad (SrExec (jQ j) out)
+        (@eq_trans Bit yes (ktAdmit (jA j) (jQ j)) no
+          (@eq_symm Bit (ktAdmit (jA j) (jQ j)) yes
+            (@eq_trans Bit (ktAdmit (jA j) (jQ j)) (notB (Req_cancel (jQ j))) yes (sr_j_admission j ok)
+              (@eq_congr Bit Bit (Req_cancel (jQ j)) no notB w)))
+          (@and_left (Eq Bit (ktAdmit (jA j) (jQ j)) no) (Eq RA out (dispatch engine (jA j) (jQ j))) d)))
+    (fun (d : And (Eq Bit (ktAdmit (jA j) (jQ j)) yes) (KtExec (jA j) (jQ j) out)) =>
+      @and_right (Eq Bit (ktAdmit (jA j) (jQ j)) yes) (KtExec (jA j) (jQ j) out) d (SrExec (jQ j) out)
+        (fun (p : Nat) (h1 : Ex MSt (fun (s : MSt) => And (Loaded (jQ j) p s) (Ex MSt (fun (t : MSt) => And (Eq RA out (ktOut (jA j) (jQ j) t)) (KtRun p s t))))) =>
+          h1 (SrExec (jQ j) out) (fun (s : MSt) (h2 : And (Loaded (jQ j) p s) (Ex MSt (fun (t : MSt) => And (Eq RA out (ktOut (jA j) (jQ j) t)) (KtRun p s t)))) =>
+            h2 (SrExec (jQ j) out) (fun (ld : Loaded (jQ j) p s) (h3 : Ex MSt (fun (t : MSt) => And (Eq RA out (ktOut (jA j) (jQ j) t)) (KtRun p s t))) =>
+              h3 (SrExec (jQ j) out) (fun (t : MSt) (h4 : And (Eq RA out (ktOut (jA j) (jQ j) t)) (KtRun p s t)) =>
+                h4 (SrExec (jQ j) out) (fun (eo : Eq RA out (ktOut (jA j) (jQ j) t)) (run : KtRun p s t) =>
+                  @ex_intro Nat (fun (p2 : Nat) => Ex MSt (fun (s2 : MSt) => Ex MSt (fun (t2 : MSt) => And (Loaded (jQ j) p2 s2) (And (KtRun p2 s2 t2) (Eq Resp (RA_r out) (ktResp t2)))))) p
+                    (@ex_intro MSt (fun (s2 : MSt) => Ex MSt (fun (t2 : MSt) => And (Loaded (jQ j) p s2) (And (KtRun p s2 t2) (Eq Resp (RA_r out) (ktResp t2))))) s
+                      (@ex_intro MSt (fun (t2 : MSt) => And (Loaded (jQ j) p s) (And (KtRun p s t2) (Eq Resp (RA_r out) (ktResp t2)))) t
+                        (@and_intro (Loaded (jQ j) p s) (And (KtRun p s t) (Eq Resp (RA_r out) (ktResp t))) ld
+                          (@and_intro (KtRun p s t) (Eq Resp (RA_r out) (ktResp t)) run (@eq_congr RA Resp out (ktOut (jA j) (jQ j) t) RA_r eo)))))))))))
+
+# Job.ledger, from the real call (including invalid code).
+def srCharge : Req -> Resp -> Nat := fun (q : Req) (r : Resp) => RespRec (fun (x : Resp) => Nat) zero zero (bsLenU (Req_code q)) (fun (v : N) => bsLenU (Req_code q)) r
+def srTickets : Resp -> Nat := fun (r : Resp) => RespRec (fun (x : Resp) => Nat) zero one one (fun (v : N) => one) r
+def SrLedger : Job -> RA -> Prop := fun (j : Job) (out : RA) =>
+  And (Eq Account (srToA (RA_a out)) (srAfter j)) (And (Eq Nat (srCharge (jQ j) (RA_r out)) (srPrice (jQ j))) (Eq Nat (srTickets (RA_r out)) one))
+
+theorem sr_ledger_can (j : Job) (c : Eq Bit (Req_cancel (jQ j)) yes) : SrLedger j (srCan (jA j)) :=
+  @eq_subst Nat zero (srPrice (jQ j))
+    (fun (z : Nat) => And (Eq Account (acct (val (nsucc (Acc_epoch (jA j)))) (val (Acc_fuel (jA j)))) (acct (succ (val (Acc_epoch (jA j)))) (natSub (val (Acc_fuel (jA j))) z)))
+      (And (Eq Nat zero z) (Eq Nat one one)))
+    (@eq_symm Nat (srPrice (jQ j)) zero (sr_price_yes (jQ j) c))
+    (@and_intro (Eq Account (acct (val (nsucc (Acc_epoch (jA j)))) (val (Acc_fuel (jA j)))) (acct (succ (val (Acc_epoch (jA j)))) (val (Acc_fuel (jA j)))))
+      (And (Eq Nat zero zero) (Eq Nat one one))
+      (@eq_congr Nat Account (val (nsucc (Acc_epoch (jA j)))) (succ (val (Acc_epoch (jA j)))) (fun (z : Nat) => acct z (val (Acc_fuel (jA j)))) (nsucc_val (Acc_epoch (jA j))))
+      (@and_intro (Eq Nat zero zero) (Eq Nat one one) (eq_refl zero) (eq_refl one)))
+
+theorem sr_ledger_run (j : Job) (c : Eq Bit (Req_cancel (jQ j)) no) : SrLedger j (srRun (jA j) (jQ j)) :=
+  @eq_subst Nat (bsLenU (Req_code (jQ j))) (srPrice (jQ j))
+    (fun (z : Nat) => And (Eq Account (srToA (ktAcc (jA j) (jQ j))) (acct (succ (val (Acc_epoch (jA j)))) (natSub (val (Acc_fuel (jA j))) z)))
+      (And (Eq Nat (srCharge (jQ j) (ktRes (engine (Req_input (jQ j)) (Req_code (jQ j))))) z) (Eq Nat (srTickets (ktRes (engine (Req_input (jQ j)) (Req_code (jQ j))))) one)))
+    (@eq_symm Nat (srPrice (jQ j)) (bsLenU (Req_code (jQ j))) (sr_price_no (jQ j) c))
+    (@and_intro (Eq Account (srToA (ktAcc (jA j) (jQ j))) (acct (succ (val (Acc_epoch (jA j)))) (natSub (val (Acc_fuel (jA j))) (bsLenU (Req_code (jQ j))))))
+      (And (Eq Nat (srCharge (jQ j) (ktRes (engine (Req_input (jQ j)) (Req_code (jQ j))))) (bsLenU (Req_code (jQ j)))) (Eq Nat (srTickets (ktRes (engine (Req_input (jQ j)) (Req_code (jQ j))))) one))
+      (@eq_trans Account (acct (val (nsucc (Acc_epoch (jA j)))) (val (nsubV (Acc_fuel (jA j)) (bsLen (Req_code (jQ j))))))
+        (acct (succ (val (Acc_epoch (jA j)))) (val (nsubV (Acc_fuel (jA j)) (bsLen (Req_code (jQ j))))))
+        (acct (succ (val (Acc_epoch (jA j)))) (natSub (val (Acc_fuel (jA j))) (bsLenU (Req_code (jQ j)))))
+        (@eq_congr Nat Account (val (nsucc (Acc_epoch (jA j)))) (succ (val (Acc_epoch (jA j)))) (fun (z : Nat) => acct z (val (nsubV (Acc_fuel (jA j)) (bsLen (Req_code (jQ j)))))) (nsucc_val (Acc_epoch (jA j))))
+        (@eq_congr Nat Account (val (nsubV (Acc_fuel (jA j)) (bsLen (Req_code (jQ j))))) (natSub (val (Acc_fuel (jA j))) (bsLenU (Req_code (jQ j))))
+          (fun (z : Nat) => acct (succ (val (Acc_epoch (jA j)))) z)
+          (@eq_trans Nat (val (nsubV (Acc_fuel (jA j)) (bsLen (Req_code (jQ j))))) (natSub (val (Acc_fuel (jA j))) (val (bsLen (Req_code (jQ j))))) (natSub (val (Acc_fuel (jA j))) (bsLenU (Req_code (jQ j))))
+            (nsubV_val (Acc_fuel (jA j)) (bsLen (Req_code (jQ j))))
+            (@eq_congr Nat Nat (val (bsLen (Req_code (jQ j)))) (bsLenU (Req_code (jQ j))) (fun (z : Nat) => natSub (val (Acc_fuel (jA j))) z) (val_bsLen (Req_code (jQ j)))))))
+      (@and_intro (Eq Nat (srCharge (jQ j) (ktRes (engine (Req_input (jQ j)) (Req_code (jQ j))))) (bsLenU (Req_code (jQ j)))) (Eq Nat (srTickets (ktRes (engine (Req_input (jQ j)) (Req_code (jQ j))))) one)
+        (ledOnInd (fun (o : ON) => Eq Nat (srCharge (jQ j) (ktRes o)) (bsLenU (Req_code (jQ j)))) (eq_refl (bsLenU (Req_code (jQ j)))) (fun (v : N) => eq_refl (bsLenU (Req_code (jQ j)))) (engine (Req_input (jQ j)) (Req_code (jQ j))))
+        (ledOnInd (fun (o : ON) => Eq Nat (srTickets (ktRes o)) one) (eq_refl one) (fun (v : N) => eq_refl one) (engine (Req_input (jQ j)) (Req_code (jQ j))))))
+
+theorem sr_j_ledger (j : Job) (ok : SrJob j) (out : RA) (call : Call (jA j) (jQ j) out) : SrLedger j out :=
+  @eq_subst RA (dispatch engine (jA j) (jQ j)) out (SrLedger j)
+    (@eq_symm RA out (dispatch engine (jA j) (jQ j)) (kt_call_ref (jA j) (jQ j) out call))
+    (bitInd (fun (cc : Bit) => Eq Bit (Req_cancel (jQ j)) cc -> SrLedger j (dispatch engine (jA j) (jQ j)))
+      (fun (c : Eq Bit (Req_cancel (jQ j)) yes) =>
+        @eq_subst RA (srCan (jA j)) (dispatch engine (jA j) (jQ j)) (SrLedger j)
+          (@eq_symm RA (dispatch engine (jA j) (jQ j)) (srCan (jA j)) (sr_disp_can (jA j) (jQ j) (sr_j_el j ok) c)) (sr_ledger_can j c))
+      (fun (c : Eq Bit (Req_cancel (jQ j)) no) =>
+        @eq_subst RA (srRun (jA j) (jQ j)) (dispatch engine (jA j) (jQ j)) (SrLedger j)
+          (@eq_symm RA (dispatch engine (jA j) (jQ j)) (srRun (jA j) (jQ j)) (sr_disp_run (jA j) (jQ j) (sr_j_el j ok) (sr_j_len j ok) c)) (sr_ledger_run j c))
+      (Req_cancel (jQ j)) (eq_refl (Req_cancel (jQ j))))
+
+# ---------------------------------------------------------------------------
+# One crashable lane.
+def Lane : Type := %type
+def lidle : RState -> Lane := %ctor
+def lprepared : Job -> Lane := %ctor
+def lcommitted : Job -> Lane := %ctor
+def lgranted : Job -> Lane := %ctor
+def laneRec : forall (C : Lane -> Type), (forall (s : RState), C (lidle s)) -> (forall (j : Job), C (lprepared j)) -> (forall (j : Job), C (lcommitted j)) -> (forall (j : Job), C (lgranted j)) -> forall (x : Lane), C x := %rec
+def disk : Lane -> RState := laneRec (fun (x : Lane) => RState) (fun (s : RState) => s)
+  (fun (j : Job) => kst (srToA (jA j)) (srToA (jA j)) (srAfter j))
+  (fun (j : Job) => kst (srAfter j) (srToA (jA j)) (srAfter j))
+  (fun (j : Job) => settled (srAfter j))
+
+def Action : Type := %type
+def areject : FR -> Action := %ctor
+def aprepare : Job -> Action := %ctor
+def acommit : Action := %ctor
+def agrant : Job -> Action := %ctor
+def afinish : Job -> Resp -> Bit -> Action := %ctor
+def aerror : Job -> Action := %ctor
+def arestart : RState -> RState -> Action := %ctor
+def arecover : Action := %ctor
+def actRec : forall (C : Action -> Type), (forall (f : FR), C (areject f)) -> (forall (j : Job), C (aprepare j)) -> C acommit -> (forall (j : Job), C (agrant j))
+  -> (forall (j : Job) (r : Resp) (d : Bit), C (afinish j r d)) -> (forall (j : Job), C (aerror j)) -> (forall (s t : RState), C (arestart s t)) -> C arecover -> forall (e : Action), C e := %rec
+
+# Action.Nonrollback: a restart must preserve both anchor endpoints; no condition on the restored database.
+def SrNR : Action -> Prop := actRec (fun (e : Action) => Prop) (fun (f : FR) => Truth) (fun (j : Job) => Truth) Truth (fun (j : Job) => Truth)
+  (fun (j : Job) (r : Resp) (d : Bit) => Truth) (fun (j : Job) => Truth)
+  (fun (s t : RState) => And (Eq Account (old t) (old s)) (Eq Account (nxt t) (nxt s))) Truth
+
+# Move: one local lock holder.
+def SrMove : N -> Lane -> Action -> Lane -> Prop := fun (i0 : N) (x0 : Lane) (e0 : Action) (y0 : Lane) =>
+  forall (R : N -> Lane -> Action -> Lane -> Prop),
+  (forall (a : Acc) (f : FR), SrRefuse a f -> R (FR_o f) (lidle (settled (srToA a))) (areject f) (lidle (settled (srToA a)))) ->
+  (forall (j : Job), SrJob j -> R (FR_o (jF j)) (lidle (settled (srToA (jA j)))) (aprepare j) (lprepared j)) ->
+  (forall (j : Job), SrJob j -> R (FR_o (jF j)) (lprepared j) acommit (lcommitted j)) ->
+  (forall (j : Job), SrJob j -> R (FR_o (jF j)) (lcommitted j) (agrant j) (lgranted j)) ->
+  (forall (j : Job) (out : RA) (d : Bit), SrJob j -> Call (jA j) (jQ j) out -> R (FR_o (jF j)) (lgranted j) (afinish j (RA_r out) d) (lidle (settled (srAfter j)))) ->
+  (forall (j : Job), SrJob j -> R (FR_o (jF j)) (lgranted j) (aerror j) (lidle (settled (srAfter j)))) ->
+  (forall (i : N) (x : Lane) (s : RState), R i x (arestart (disk x) s) (lidle s)) ->
+  (forall (i : N) (s : RState), Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s)) -> R i (lidle s) arecover (lidle (settled (db s)))) ->
+  R i0 x0 e0 y0
+
+theorem mv_restart (i : N) (x : Lane) (s : RState) : SrMove i x (arestart (disk x) s) (lidle s) :=
+  fun (R : N -> Lane -> Action -> Lane -> Prop)
+    (c1 : forall (a : Acc) (f : FR), SrRefuse a f -> R (FR_o f) (lidle (settled (srToA a))) (areject f) (lidle (settled (srToA a))))
+    (c2 : forall (j : Job), SrJob j -> R (FR_o (jF j)) (lidle (settled (srToA (jA j)))) (aprepare j) (lprepared j))
+    (c3 : forall (j : Job), SrJob j -> R (FR_o (jF j)) (lprepared j) acommit (lcommitted j))
+    (c4 : forall (j : Job), SrJob j -> R (FR_o (jF j)) (lcommitted j) (agrant j) (lgranted j))
+    (c5 : forall (j : Job) (out : RA) (d : Bit), SrJob j -> Call (jA j) (jQ j) out -> R (FR_o (jF j)) (lgranted j) (afinish j (RA_r out) d) (lidle (settled (srAfter j))))
+    (c6 : forall (j : Job), SrJob j -> R (FR_o (jF j)) (lgranted j) (aerror j) (lidle (settled (srAfter j))))
+    (c7 : forall (i2 : N) (x2 : Lane) (s2 : RState), R i2 x2 (arestart (disk x2) s2) (lidle s2))
+    (c8 : forall (i2 : N) (s2 : RState), Or (Eq Account (db s2) (old s2)) (Eq Account (db s2) (nxt s2)) -> R i2 (lidle s2) arecover (lidle (settled (db s2)))) =>
+    c7 i x s
+
+# offline: a quiet crash at any phase, restoring any database, is a nonrollback restart.
+def SrOff : N -> Lane -> Account -> Prop := fun (i : N) (x : Lane) (d : Account) =>
+  And (SrMove i x (arestart (disk x) (kst d (old (disk x)) (nxt (disk x)))) (lidle (kst d (old (disk x)) (nxt (disk x)))))
+    (SrNR (arestart (disk x) (kst d (old (disk x)) (nxt (disk x)))))
+theorem sr_offline (i : N) (x : Lane) (d : Account) : SrOff i x d :=
+  @and_intro (SrMove i x (arestart (disk x) (kst d (old (disk x)) (nxt (disk x)))) (lidle (kst d (old (disk x)) (nxt (disk x)))))
+    (SrNR (arestart (disk x) (kst d (old (disk x)) (nxt (disk x)))))
+    (mv_restart i x (kst d (old (disk x)) (nxt (disk x))))
+    (@and_intro (Eq Account (old (disk x)) (old (disk x))) (Eq Account (nxt (disk x)) (nxt (disk x))) (eq_refl (old (disk x))) (eq_refl (nxt (disk x))))
+
+# Discriminators.
+def srIsRec : Action -> Prop := actRec (fun (e : Action) => Prop) (fun (f : FR) => Falsity) (fun (j : Job) => Falsity) Falsity (fun (j : Job) => Falsity)
+  (fun (j : Job) (r : Resp) (d : Bit) => Falsity) (fun (j : Job) => Falsity) (fun (s t : RState) => Falsity) Truth
+theorem sr_rec_inv (e : Action) (h : Eq Action e arecover) : srIsRec e := @eq_subst Action arecover e srIsRec (@eq_symm Action e arecover h) truth
+def srIsIdle : Lane -> Prop := laneRec (fun (x : Lane) => Prop) (fun (s : RState) => Truth) (fun (j : Job) => Falsity) (fun (j : Job) => Falsity) (fun (j : Job) => Falsity)
+theorem sr_idle_inv (x : Lane) (s : RState) (h : Eq Lane x (lidle s)) : srIsIdle x := @eq_subst Lane (lidle s) x srIsIdle (@eq_symm Lane x (lidle s) h) truth
+def srIdleS : RState -> Lane -> RState := fun (d : RState) => laneRec (fun (x : Lane) => RState) (fun (s : RState) => s) (fun (j : Job) => d) (fun (j : Job) => d) (fun (j : Job) => d)
+theorem sr_idle_inj (s t : RState) (h : Eq Lane (lidle s) (lidle t)) : Eq RState s t := @eq_congr Lane RState (lidle s) (lidle t) (srIdleS s) h
+
+def SrRcv : Lane -> Lane -> Prop := fun (x y : Lane) =>
+  And (Or (Eq Account (db (disk x)) (old (disk x))) (Eq Account (db (disk x)) (nxt (disk x)))) (Eq Lane y (lidle (settled (db (disk x)))))
+def SrRcvR : N -> Lane -> Action -> Lane -> Prop := fun (i : N) (x : Lane) (e : Action) (y : Lane) => Eq Action e arecover -> SrRcv x y
+theorem sr_recovered (i : N) (x y : Lane) (h : SrMove i x arecover y) : SrRcv x y :=
+  h SrRcvR
+    (fun (a : Acc) (f : FR) (r : SrRefuse a f) (e : Eq Action (areject f) arecover) => sr_rec_inv (areject f) e (SrRcv (lidle (settled (srToA a))) (lidle (settled (srToA a)))))
+    (fun (j : Job) (ok : SrJob j) (e : Eq Action (aprepare j) arecover) => sr_rec_inv (aprepare j) e (SrRcv (lidle (settled (srToA (jA j)))) (lprepared j)))
+    (fun (j : Job) (ok : SrJob j) (e : Eq Action acommit arecover) => sr_rec_inv acommit e (SrRcv (lprepared j) (lcommitted j)))
+    (fun (j : Job) (ok : SrJob j) (e : Eq Action (agrant j) arecover) => sr_rec_inv (agrant j) e (SrRcv (lcommitted j) (lgranted j)))
+    (fun (j : Job) (out : RA) (d : Bit) (ok : SrJob j) (c : Call (jA j) (jQ j) out) (e : Eq Action (afinish j (RA_r out) d) arecover) =>
+      sr_rec_inv (afinish j (RA_r out) d) e (SrRcv (lgranted j) (lidle (settled (srAfter j)))))
+    (fun (j : Job) (ok : SrJob j) (e : Eq Action (aerror j) arecover) => sr_rec_inv (aerror j) e (SrRcv (lgranted j) (lidle (settled (srAfter j)))))
+    (fun (i2 : N) (x2 : Lane) (s2 : RState) (e : Eq Action (arestart (disk x2) s2) arecover) => sr_rec_inv (arestart (disk x2) s2) e (SrRcv x2 (lidle s2)))
+    (fun (i2 : N) (s2 : RState) (en : Or (Eq Account (db s2) (old s2)) (Eq Account (db s2) (nxt s2))) (e : Eq Action arecover arecover) =>
+      @and_intro (Or (Eq Account (db s2) (old s2)) (Eq Account (db s2) (nxt s2))) (Eq Lane (lidle (settled (db s2))) (lidle (settled (db s2)))) en (eq_refl (lidle (settled (db s2)))))
+    (eq_refl arecover)
+
+# quarantined: from a mismatched offline image the only possible move is another restart.
+def SrQ : RState -> Action -> Lane -> Prop := fun (s : RState) (e : Action) (y : Lane) =>
+  Ex RState (fun (t : RState) => And (Eq Action e (arestart s t)) (Eq Lane y (lidle t)))
+def SrQR : RState -> N -> Lane -> Action -> Lane -> Prop := fun (s : RState) (i : N) (x : Lane) (e : Action) (y : Lane) => Eq Lane x (lidle s) -> SrQ s e y
+theorem sr_settled_bad (s : RState) (A : Account) (ob : Not (Eq Account (db s) (old s))) (h : Eq Lane (lidle (settled A)) (lidle s)) (X : Prop) : X :=
+  ob (@eq_subst RState (settled A) s (fun (z : RState) => Eq Account (db z) (old z)) (sr_idle_inj (settled A) s h) (eq_refl A)) X
+theorem sr_quarantined (i : N) (x : Lane) (e : Action) (y : Lane) (s : RState) (h : SrMove i x e y) (cold : Eq Lane x (lidle s))
+    (ob : Not (Eq Account (db s) (old s))) (nb : Not (Eq Account (db s) (nxt s))) : SrQ s e y :=
+  h (SrQR s)
+    (fun (a : Acc) (f : FR) (r : SrRefuse a f) (c : Eq Lane (lidle (settled (srToA a))) (lidle s)) => sr_settled_bad s (srToA a) ob c (SrQ s (areject f) (lidle (settled (srToA a)))))
+    (fun (j : Job) (ok : SrJob j) (c : Eq Lane (lidle (settled (srToA (jA j)))) (lidle s)) => sr_settled_bad s (srToA (jA j)) ob c (SrQ s (aprepare j) (lprepared j)))
+    (fun (j : Job) (ok : SrJob j) (c : Eq Lane (lprepared j) (lidle s)) => sr_idle_inv (lprepared j) s c (SrQ s acommit (lcommitted j)))
+    (fun (j : Job) (ok : SrJob j) (c : Eq Lane (lcommitted j) (lidle s)) => sr_idle_inv (lcommitted j) s c (SrQ s (agrant j) (lgranted j)))
+    (fun (j : Job) (out : RA) (d : Bit) (ok : SrJob j) (cl : Call (jA j) (jQ j) out) (c : Eq Lane (lgranted j) (lidle s)) =>
+      sr_idle_inv (lgranted j) s c (SrQ s (afinish j (RA_r out) d) (lidle (settled (srAfter j)))))
+    (fun (j : Job) (ok : SrJob j) (c : Eq Lane (lgranted j) (lidle s)) => sr_idle_inv (lgranted j) s c (SrQ s (aerror j) (lidle (settled (srAfter j)))))
+    (fun (i2 : N) (x2 : Lane) (s2 : RState) (c : Eq Lane x2 (lidle s)) =>
+      @ex_intro RState (fun (t : RState) => And (Eq Action (arestart (disk x2) s2) (arestart s t)) (Eq Lane (lidle s2) (lidle t))) s2
+        (@and_intro (Eq Action (arestart (disk x2) s2) (arestart s s2)) (Eq Lane (lidle s2) (lidle s2))
+          (@eq_congr Lane Action x2 (lidle s) (fun (z : Lane) => arestart (disk z) s2) c) (eq_refl (lidle s2))))
+    (fun (i2 : N) (s2 : RState) (en : Or (Eq Account (db s2) (old s2)) (Eq Account (db s2) (nxt s2))) (c : Eq Lane (lidle s2) (lidle s)) =>
+      @eq_subst RState s2 s (fun (z : RState) => Or (Eq Account (db z) (old z)) (Eq Account (db z) (nxt z))) (sr_idle_inj s2 s c) en
+        (SrQ s arecover (lidle (settled (db s2)))) (fun (u : Eq Account (db s) (old s)) => ob u (SrQ s arecover (lidle (settled (db s2)))))
+        (fun (u : Eq Account (db s) (nxt s)) => nb u (SrQ s arecover (lidle (settled (db s2))))))
+    cold
+
+# stale_restore: restoring only an obsolete DB cannot recover a settled grant.
+theorem sr_stale_restore (i : N) (j : Job) (d : Account) (stale : Le (epoch d) (epoch (srToA (jA j)))) :
+    Not (Ex Lane (fun (t : Lane) => SrMove i (lidle (kst d (srAfter j) (srAfter j))) arecover t)) :=
+  fun (h : Ex Lane (fun (t : Lane) => SrMove i (lidle (kst d (srAfter j) (srAfter j))) arecover t)) =>
+    h Falsity (fun (t : Lane) (m : SrMove i (lidle (kst d (srAfter j) (srAfter j))) arecover t) =>
+      (fun (diff : Not (Eq Account d (srAfter j))) =>
+        @and_left (Or (Eq Account d (srAfter j)) (Eq Account d (srAfter j))) (Eq Lane t (lidle (settled d)))
+          (sr_recovered i (lidle (kst d (srAfter j) (srAfter j))) t m) Falsity diff diff)
+      (fun (e : Eq Account d (srAfter j)) =>
+        succ_nle (val (Acc_epoch (jA j))) (@eq_subst Account d (srAfter j) (fun (z : Account) => Le (epoch z) (epoch (srToA (jA j)))) e stale)))
+
+# finish_spec: the retained pre-charge account is a logical input to the wire session; at call
+# time the post-charge anchor is already settled.
+def SrSess : (N -> Acc) -> Job -> Resp -> Prop := fun (b : N -> Acc) (j : Job) (r : Resp) =>
+  Ex RA (fun (out : RA) => And (Call (jA j) (jQ j) out) (And (Eq Resp (RA_r out) r)
+    (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) r (bupd b (jQ j) (RA_a out))))))
+def SrFinB : N -> Job -> Resp -> Prop := fun (i : N) (j : Job) (r : Resp) => forall (b : N -> Acc), Eq Acc (b i) (jA j) -> SrSess b j r
+def SrCT : Job -> Resp -> Prop := fun (j : Job) (r : Resp) => And (Eq Nat (srCharge (jQ j) r) (srPrice (jQ j))) (Eq Nat (srTickets r) one)
+def SrFin : N -> Lane -> Lane -> Job -> Resp -> Prop := fun (i : N) (x y : Lane) (j : Job) (r : Resp) =>
+  And (SrJob j) (And (Eq N i (Req_owner (jQ j))) (And (Eq RState (disk x) (settled (srAfter j))) (And (Eq RState (disk y) (disk x)) (And (SrFinB i j r) (SrCT j r)))))
+
+theorem sr_fin_base (j : Job) (out : RA) (ok : SrJob j) (call : Call (jA j) (jQ j) out) :
+    SrFin (FR_o (jF j)) (lgranted j) (lidle (settled (srAfter j))) j (RA_r out) :=
+  (fun (led : SrLedger j out) =>
+  @and_intro (SrJob j) (And (Eq N (FR_o (jF j)) (Req_owner (jQ j))) (And (Eq RState (settled (srAfter j)) (settled (srAfter j))) (And (Eq RState (settled (srAfter j)) (settled (srAfter j))) (And (SrFinB (FR_o (jF j)) j (RA_r out)) (SrCT j (RA_r out)))))) ok
+  (@and_intro (Eq N (FR_o (jF j)) (Req_owner (jQ j))) (And (Eq RState (settled (srAfter j)) (settled (srAfter j))) (And (Eq RState (settled (srAfter j)) (settled (srAfter j))) (And (SrFinB (FR_o (jF j)) j (RA_r out)) (SrCT j (RA_r out)))))
+    (@eq_symm N (Req_owner (jQ j)) (FR_o (jF j)) (sr_j_own j ok))
+  (@and_intro (Eq RState (settled (srAfter j)) (settled (srAfter j))) (And (Eq RState (settled (srAfter j)) (settled (srAfter j))) (And (SrFinB (FR_o (jF j)) j (RA_r out)) (SrCT j (RA_r out))))
+    (eq_refl (settled (srAfter j)))
+  (@and_intro (Eq RState (settled (srAfter j)) (settled (srAfter j))) (And (SrFinB (FR_o (jF j)) j (RA_r out)) (SrCT j (RA_r out)))
+    (eq_refl (settled (srAfter j)))
+  (@and_intro (SrFinB (FR_o (jF j)) j (RA_r out)) (SrCT j (RA_r out))
+    (fun (b : N -> Acc) (before : Eq Acc (b (FR_o (jF j))) (jA j)) =>
+      @ex_intro RA (fun (o : RA) => And (Call (jA j) (jQ j) o) (And (Eq Resp (RA_r o) (RA_r out))
+          (And (Eq Account (srToA (RA_a o)) (srAfter j)) (SStep Call b (jF j) (RA_r out) (bupd b (jQ j) (RA_a o)))))) out
+        (@and_intro (Call (jA j) (jQ j) out) (And (Eq Resp (RA_r out) (RA_r out)) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) (RA_r out) (bupd b (jQ j) (RA_a out))))) call
+        (@and_intro (Eq Resp (RA_r out) (RA_r out)) (And (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) (RA_r out) (bupd b (jQ j) (RA_a out)))) (eq_refl (RA_r out))
+        (@and_intro (Eq Account (srToA (RA_a out)) (srAfter j)) (SStep Call b (jF j) (RA_r out) (bupd b (jQ j) (RA_a out)))
+          (@and_left (Eq Account (srToA (RA_a out)) (srAfter j)) (And (Eq Nat (srCharge (jQ j) (RA_r out)) (srPrice (jQ j))) (Eq Nat (srTickets (RA_r out)) one)) led)
+          (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec (jF j)) OReqNone -> Q rejected b)
+             (dd : forall (q : Req) (o : RA), Eq OReq (fdec (jF j)) (OReqSome q) -> Call (b (Req_owner q)) q o -> Q (RA_r o) (bupd b q (RA_a o))) =>
+            dd (jQ j) out (sr_j_dec j ok)
+              (@eq_subst Acc (jA j) (b (Req_owner (jQ j))) (fun (z : Acc) => Call z (jQ j) out)
+                (@eq_symm Acc (b (Req_owner (jQ j))) (jA j)
+                  (@eq_trans Acc (b (Req_owner (jQ j))) (b (FR_o (jF j))) (jA j) (@eq_congr N Acc (Req_owner (jQ j)) (FR_o (jF j)) b (sr_j_own j ok)) before))
+                call))))))
+    (@and_right (Eq Account (srToA (RA_a out)) (srAfter j)) (And (Eq Nat (srCharge (jQ j) (RA_r out)) (srPrice (jQ j))) (Eq Nat (srTickets (RA_r out)) one)) led))))))
+  (sr_j_ledger j ok out call)
+
+def srIsFin : Action -> Prop := actRec (fun (e : Action) => Prop) (fun (f : FR) => Falsity) (fun (j : Job) => Falsity) Falsity (fun (j : Job) => Falsity)
+  (fun (j : Job) (r : Resp) (d : Bit) => Truth) (fun (j : Job) => Falsity) (fun (s t : RState) => Falsity) Falsity
+def finJ : Job -> Action -> Job := fun (dj : Job) => actRec (fun (e : Action) => Job) (fun (f : FR) => dj) (fun (j : Job) => dj) dj (fun (j : Job) => dj)
+  (fun (j : Job) (r : Resp) (d : Bit) => j) (fun (j : Job) => dj) (fun (s t : RState) => dj) dj
+def finR : Resp -> Action -> Resp := fun (dr : Resp) => actRec (fun (e : Action) => Resp) (fun (f : FR) => dr) (fun (j : Job) => dr) dr (fun (j : Job) => dr)
+  (fun (j : Job) (r : Resp) (d : Bit) => r) (fun (j : Job) => dr) (fun (s t : RState) => dr) dr
+theorem sr_fin_inv (e : Action) (j : Job) (r : Resp) (d : Bit) (h : Eq Action e (afinish j r d)) : srIsFin e :=
+  @eq_subst Action (afinish j r d) e srIsFin (@eq_symm Action e (afinish j r d) h) truth
+
+def SrFinR : N -> Lane -> Action -> Lane -> Prop := fun (i : N) (x : Lane) (e : Action) (y : Lane) =>
+  forall (j : Job) (r : Resp) (d : Bit), Eq Action e (afinish j r d) -> SrFin i x y j r
+theorem sr_finish_spec (i : N) (x y : Lane) (j : Job) (r : Resp) (d : Bit) (h : SrMove i x (afinish j r d) y) : SrFin i x y j r :=
+  h SrFinR
+    (fun (a : Acc) (f : FR) (rf : SrRefuse a f) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action (areject f) (afinish j2 r2 d2)) =>
+      sr_fin_inv (areject f) j2 r2 d2 e (SrFin (FR_o f) (lidle (settled (srToA a))) (lidle (settled (srToA a))) j2 r2))
+    (fun (j1 : Job) (ok : SrJob j1) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action (aprepare j1) (afinish j2 r2 d2)) =>
+      sr_fin_inv (aprepare j1) j2 r2 d2 e (SrFin (FR_o (jF j1)) (lidle (settled (srToA (jA j1)))) (lprepared j1) j2 r2))
+    (fun (j1 : Job) (ok : SrJob j1) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action acommit (afinish j2 r2 d2)) =>
+      sr_fin_inv acommit j2 r2 d2 e (SrFin (FR_o (jF j1)) (lprepared j1) (lcommitted j1) j2 r2))
+    (fun (j1 : Job) (ok : SrJob j1) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action (agrant j1) (afinish j2 r2 d2)) =>
+      sr_fin_inv (agrant j1) j2 r2 d2 e (SrFin (FR_o (jF j1)) (lcommitted j1) (lgranted j1) j2 r2))
+    (fun (j1 : Job) (out : RA) (d1 : Bit) (ok : SrJob j1) (call : Call (jA j1) (jQ j1) out) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action (afinish j1 (RA_r out) d1) (afinish j2 r2 d2)) =>
+      @eq_subst Job j1 j2 (fun (z : Job) => SrFin (FR_o (jF j1)) (lgranted j1) (lidle (settled (srAfter j1))) z r2)
+        (@eq_congr Action Job (afinish j1 (RA_r out) d1) (afinish j2 r2 d2) (finJ j1) e)
+        (@eq_subst Resp (RA_r out) r2 (fun (z : Resp) => SrFin (FR_o (jF j1)) (lgranted j1) (lidle (settled (srAfter j1))) j1 z)
+          (@eq_congr Action Resp (afinish j1 (RA_r out) d1) (afinish j2 r2 d2) (finR (RA_r out)) e)
+          (sr_fin_base j1 out ok call)))
+    (fun (j1 : Job) (ok : SrJob j1) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action (aerror j1) (afinish j2 r2 d2)) =>
+      sr_fin_inv (aerror j1) j2 r2 d2 e (SrFin (FR_o (jF j1)) (lgranted j1) (lidle (settled (srAfter j1))) j2 r2))
+    (fun (i2 : N) (x2 : Lane) (s2 : RState) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action (arestart (disk x2) s2) (afinish j2 r2 d2)) =>
+      sr_fin_inv (arestart (disk x2) s2) j2 r2 d2 e (SrFin i2 x2 (lidle s2) j2 r2))
+    (fun (i2 : N) (s2 : RState) (en : Or (Eq Account (db s2) (old s2)) (Eq Account (db s2) (nxt s2))) (j2 : Job) (r2 : Resp) (d2 : Bit) (e : Eq Action arecover (afinish j2 r2 d2)) =>
+      sr_fin_inv arecover j2 r2 d2 e (SrFin i2 (lidle s2) (lidle (settled (db s2))) j2 r2))
+    j r d (eq_refl (afinish j r d))
+
+# Action.approval mapped through ticket: each grant binds the decoded request's epoch and price.
+def srLbl : Action -> Lbl := actRec (fun (e : Action) => Lbl) (fun (f : FR) => lnone) (fun (j : Job) => lnone) lnone
+  (fun (j : Job) => lsome (val (Req_epoch (jQ j))) (srPrice (jQ j)))
+  (fun (j : Job) (r : Resp) (d : Bit) => lnone) (fun (j : Job) => lnone) (fun (s t : RState) => lnone) lnone
+
+def SrKR : Nat -> RState -> Lbl -> RState -> Prop := fun (L : Nat) (s0 : RState) (l0 : Lbl) (t0 : RState) =>
+  forall (R : RState -> Lbl -> RState -> Prop),
+  (forall (a : Account) (n : Nat), Le n (fuel a) -> Lt (epoch a) L -> R (settled a) lnone (kst a a (debit a n))) ->
+  (forall (a b : Account), R (kst a a b) lnone (kst b a b)) ->
+  (forall (s : RState) (d : Account), R s lnone (kst d (old s) (nxt s))) ->
+  (forall (s : RState), Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s)) -> R s lnone (settled (db s))) ->
+  (forall (a : Account) (n : Nat), Le n (fuel a) -> R (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n))) ->
+  R s0 l0 t0
+theorem sr_step_restore (L : Nat) (s : RState) (d : Account) : KStep L s lnone (kst d (old s) (nxt s)) :=
+  fun (R : RState -> Lbl -> RState -> Prop) (p : forall (a : Account) (n : Nat), Le n (fuel a) -> Lt (epoch a) L -> R (settled a) lnone (kst a a (debit a n)))
+    (c : forall (a b : Account), R (kst a a b) lnone (kst b a b)) (r : forall (s2 : RState) (d2 : Account), R s2 lnone (kst d2 (old s2) (nxt s2)))
+    (v : forall (s2 : RState), Or (Eq Account (db s2) (old s2)) (Eq Account (db s2) (nxt s2)) -> R s2 lnone (settled (db s2)))
+    (g : forall (a : Account) (n : Nat), Le n (fuel a) -> R (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n))) => r s d
+theorem sr_step_recover (L : Nat) (s : RState) (en : Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s))) : KStep L s lnone (settled (db s)) :=
+  fun (R : RState -> Lbl -> RState -> Prop) (p : forall (a : Account) (n : Nat), Le n (fuel a) -> Lt (epoch a) L -> R (settled a) lnone (kst a a (debit a n)))
+    (c : forall (a b : Account), R (kst a a b) lnone (kst b a b)) (r : forall (s2 : RState) (d2 : Account), R s2 lnone (kst d2 (old s2) (nxt s2)))
+    (v : forall (s2 : RState), Or (Eq Account (db s2) (old s2)) (Eq Account (db s2) (nxt s2)) -> R s2 lnone (settled (db s2)))
+    (g : forall (a : Account) (n : Nat), Le n (fuel a) -> R (kst (debit a n) a (debit a n)) (lsome (epoch a) n) (settled (debit a n))) => v s en
+def srStInd : forall (C : RState -> Prop), (forall (d o x : Account), C (kst d o x)) -> forall (s : RState), C s := %rec
+theorem sr_st_eta (s : RState) : Eq RState s (kst (db s) (old s) (nxt s)) :=
+  srStInd (fun (z : RState) => Eq RState z (kst (db z) (old z) (nxt z))) (fun (d o x : Account) => @eq_refl RState (kst d o x)) s
+
+def SrProtR : Nat -> N -> Lane -> Action -> Lane -> Prop := fun (L : Nat) (i : N) (x : Lane) (e : Action) (y : Lane) =>
+  SrNR e -> KStep L (disk x) (srLbl e) (disk y)
+theorem sr_protocol (L : Nat) (cap : SrCap L) (i : N) (x : Lane) (e : Action) (y : Lane) (h : SrMove i x e y) (keep : SrNR e) :
+    KStep L (disk x) (srLbl e) (disk y) :=
+  h (SrProtR L)
+    (fun (a : Acc) (f : FR) (rf : SrRefuse a f) (k : SrNR (areject f)) =>
+      @eq_subst RState (kst (db (settled (srToA a))) (old (settled (srToA a))) (nxt (settled (srToA a)))) (settled (srToA a))
+        (fun (z : RState) => KStep L (settled (srToA a)) lnone z) (eq_refl (settled (srToA a))) (sr_step_restore L (settled (srToA a)) (srToA a)))
+    (fun (j : Job) (ok : SrJob j) (k : SrNR (aprepare j)) =>
+      step_prepare L (srToA (jA j)) (srPrice (jQ j)) (sr_fuel (jA j) (jQ j) (sr_j_el j ok))
+        (cap (Acc_epoch (jA j)) (@and_left (Eq Bit (nle kMax (Acc_epoch (jA j))) no) (Le (srPrice (jQ j)) (val (Acc_fuel (jA j))))
+          (@and_right (VEq (Req_epoch (jQ j)) (Acc_epoch (jA j))) (And (Eq Bit (nle kMax (Acc_epoch (jA j))) no) (Le (srPrice (jQ j)) (val (Acc_fuel (jA j))))) (sr_j_el j ok)))))
+    (fun (j : Job) (ok : SrJob j) (k : SrNR acommit) => step_commit L (srToA (jA j)) (srAfter j))
+    (fun (j : Job) (ok : SrJob j) (k : SrNR (agrant j)) =>
+      @eq_subst Nat (val (Acc_epoch (jA j))) (val (Req_epoch (jQ j)))
+        (fun (z : Nat) => KStep L (kst (srAfter j) (srToA (jA j)) (srAfter j)) (lsome z (srPrice (jQ j))) (settled (srAfter j)))
+        (@eq_symm Nat (val (Req_epoch (jQ j))) (val (Acc_epoch (jA j)))
+          (@and_left (VEq (Req_epoch (jQ j)) (Acc_epoch (jA j))) (And (Eq Bit (nle kMax (Acc_epoch (jA j))) no) (Le (srPrice (jQ j)) (val (Acc_fuel (jA j))))) (sr_j_el j ok)))
+        (step_grant L (srToA (jA j)) (srPrice (jQ j)) (sr_fuel (jA j) (jQ j) (sr_j_el j ok))))
+    (fun (j : Job) (out : RA) (d : Bit) (ok : SrJob j) (call : Call (jA j) (jQ j) out) (k : SrNR (afinish j (RA_r out) d)) =>
+      sr_step_restore L (settled (srAfter j)) (srAfter j))
+    (fun (j : Job) (ok : SrJob j) (k : SrNR (aerror j)) => sr_step_restore L (settled (srAfter j)) (srAfter j))
+    (fun (i2 : N) (x2 : Lane) (s : RState) (k : SrNR (arestart (disk x2) s)) =>
+      @eq_subst RState (kst (db s) (old (disk x2)) (nxt (disk x2))) s (fun (z : RState) => KStep L (disk x2) lnone z)
+        (@eq_symm RState s (kst (db s) (old (disk x2)) (nxt (disk x2)))
+          (@eq_subst Account (old s) (old (disk x2)) (fun (o : Account) => Eq RState s (kst (db s) o (nxt (disk x2))))
+            (@and_left (Eq Account (old s) (old (disk x2))) (Eq Account (nxt s) (nxt (disk x2))) k)
+            (@eq_subst Account (nxt s) (nxt (disk x2)) (fun (n : Account) => Eq RState s (kst (db s) (old s) n))
+              (@and_right (Eq Account (old s) (old (disk x2))) (Eq Account (nxt s) (nxt (disk x2))) k) (sr_st_eta s))))
+        (sr_step_restore L (disk x2) (db s)))
+    (fun (i2 : N) (s : RState) (en : Or (Eq Account (db s) (old s)) (Eq Account (db s) (nxt s))) (k : SrNR arecover) => sr_step_recover L s en)
+    keep
+
+# Concrete checked instance: a crash of the settled lane (epoch 1, fuel 0) restoring an epoch-0 DB is a
+# nonrollback restart, and its anchor transition is a KReservation restore step.
+def srEx0 : Account := acct one zero
+def srExDb : Account := acct zero zero
+theorem sr_ex_offline (i : N) : SrOff i (lidle (settled srEx0)) srExDb := sr_offline i (lidle (settled srEx0)) srExDb
+theorem sr_ex_protocol (L : Nat) (cap : SrCap L) (i : N) : KStep L (settled srEx0) lnone (kst srExDb srEx0 srEx0) :=
+  sr_protocol L cap i (lidle (settled srEx0)) (arestart (settled srEx0) (kst srExDb srEx0 srEx0)) (lidle (kst srExDb srEx0 srEx0))
+    (mv_restart i (lidle (settled srEx0)) (kst srExDb srEx0 srEx0))
+    (@and_intro (Eq Account srEx0 srEx0) (Eq Account srEx0 srEx0) (eq_refl srEx0) (eq_refl srEx0))
