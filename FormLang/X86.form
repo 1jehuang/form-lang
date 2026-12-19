@@ -965,3 +965,29 @@ theorem invpcid_all_clears_psc (ty rq ra : N) (h : Holds (leb two (val ty))) (s 
     Eq OP (psc (scS (xstep (iinvpcid ty rq ra) s)) q k key) pnone :=
   rwb (fun (b : Bit) => Eq OP (pick Psc b (pscInv (psc s) (modP u12 (mreg s rq))) emptyPsc q k key) pnone) (xle ty (ofU one)) no
     (@eq_trans Bit (xle ty (ofU one)) (leb (val ty) one) no (xle_val ty (ofU one)) (leb_lt_no (val ty) one h)) (eq_refl pnone)
+
+# Atomic A/D updates.
+def adAtomic : Mem -> N -> Mem := fun (mem : Mem) (a : N) => xupd mem a (setA (mem a))
+def adPlain : Mem -> N -> N -> Mem := fun (mem : Mem) (a e : N) => xupd mem a (setA e)
+theorem ad_atomic_keeps_store (mem : Mem) (a v : N) : Eq N (adAtomic (xupd mem a v) a a) (setA v) :=
+  rw (fun (b : Bit) => Eq N (pick N b (setA (pick N b v (mem a))) (pick N b v (mem a))) (setA v)) (neq a a) yes (neq_refl a) (eq_refl (setA v))
+theorem walkL_atomic_leaf (va b : N) (w u x : Bit) (mem : Mem) (hp : Eq Bit (present (mem (nadd b (idx va zero)))) yes) :
+    Eq Mem (wmem (walkL va zero b w u x mem)) (adAtomic mem (nadd b (idx va zero))) :=
+  rw (fun (p : Bit) => Eq Mem (wmem (pick WR p (mkWR (lsome (mkLeaf (nextBase (mem (nadd b (idx va zero)))) (andB w (wBit (mem (nadd b (idx va zero))))) (andB u (uBit (mem (nadd b (idx va zero))))) (gBit (mem (nadd b (idx va zero)))) (nadd b (idx va zero)) (orB x (xdBit (mem (nadd b (idx va zero))))) (pkOf (mem (nadd b (idx va zero)))))) one (xupd mem (nadd b (idx va zero)) (setA (mem (nadd b (idx va zero)))))) (mkWR lnone one mem))) (adAtomic mem (nadd b (idx va zero)))) (present (mem (nadd b (idx va zero)))) yes hp (eq_refl (adAtomic mem (nadd b (idx va zero))))
+
+# Walks only fill the TLB.
+def NN : ON -> Prop := fun (o : ON) => Eq ON o onn -> Falsity
+theorem osn_nn (y : N) : NN (osn y) := fun (e : Eq ON (osn y) onn) =>
+  @eq_subst ON (osn y) onn (fun (o : ON) => onRec (fun (o : ON) => Prop) Falsity (fun (z : N) => Truth) o) e (fun (X : Prop) (h : X) => h)
+theorem xmiss_keeps (s : MSt) (va : N) (wr : Bit) (q v : N) (h : NN (tlb s q v)) : NN (xtlb (xmiss s va wr) q v) :=
+  wrInd (fun (r : WR) => NN (xtlb (XF s va wr r) q v))
+    (fun (o : OL) (c : Nat) (m : Mem) =>
+      olInd (fun (o : OL) => NN (xtlb (olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) q v)) h
+        (fun (L : Leaf) => pick_both (fun (r : XR) => NN (xtlb r q v)) (allowed s wr (lw L) (lu L) (lpk L)) (XLOK s va wr c m L) (mkXR onn (tlb s) c m)
+          (pick_both NN (andB (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va))) (osn (enc L (orB wr (dBit (m (laddr L)))))) (tlb s q v)
+            (osn_nn (enc L (orB wr (dBit (m (laddr L)))))) h) h) o)
+    (walkFrom s va)
+theorem xlate_keeps (s : MSt) (va : N) (wr : Bit) (q v : N) (h : NN (tlb s q v)) : NN (xtlb (xlate s va wr) q v) :=
+  pick_both (fun (r : XR) => NN (xtlb r q v)) (xle KBASE va) (mkXR (pick ON (isUser s) onn (osn (xsub va KBASE))) (tlb s) zero (mmem s)) (XIN s va wr) h
+    (pick_both (fun (r : XR) => NN (xtlb r q v)) (hitOk s va wr) (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr) h
+      (xmiss_keeps s va wr q v h))
