@@ -1,0 +1,207 @@
+import TsoControlFence
+
+# Every interleaving of guarded static-PC programs is a source interleaving up
+# to stutters, including guard stalls and separately visible FIFO flushes (port
+# of the frozen FormLang/Sys/TsoControlProjection.lean). The reverse direction
+# is not claimed: fences may exclude source outcomes. `Prefix.Trace` and
+# `Prefix.Aligned` over machines are `MTrace`/`MAligned` here.
+
+def machineInd : forall (C : Machine -> Prop), (forall (u : Cpus) (m : Heap), C (mkMachine u m)) -> forall (x : Machine), C x := %rec
+
+def umap : (Cpu -> Cpu) -> Cpus -> Cpus := fun (f : Cpu -> Cpu) => cpusRec (fun (l : Cpus) => Cpus) unil (fun (h : Cpu) (t : Cpus) (r : Cpus) => ucons (f h) r)
+def instrument : Cpu -> Cpu := cpuRec (fun (u : Cpu) => Cpu) (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) => mkCpu (place p) (dbl pc) r b)
+def transform : Machine -> Machine := machineRec (fun (x : Machine) => Machine) (fun (u : Cpus) (m : Heap) => mkMachine (umap instrument u) m)
+def erase : Instrs -> Cpu -> Cpu := fun (p : Instrs) => cpuRec (fun (u : Cpu) => Cpu) (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) => mkCpu p (hf pc) r b)
+
+# ---- Constructor discrimination and injectivity.
+def isEff : Instr -> Prop := instrRec (fun (a : Instr) => Prop) (fun (o : TOp) => Truth) (fun (r t : Nat) => Falsity) (fun (t : Nat) => Falsity)
+def isBr : Instr -> Prop := instrRec (fun (a : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (r t : Nat) => Truth) (fun (t : Nat) => Falsity)
+def isJmp : Instr -> Prop := instrRec (fun (a : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (r t : Nat) => Falsity) (fun (t : Nat) => Truth)
+theorem eff_inj (o o2 : TOp) (e : Eq Instr (effect o) (effect o2)) : Eq TOp o o2 :=
+  e (instrRec (fun (a : Instr) => Prop) (fun (z : TOp) => Eq TOp o z) (fun (r t : Nat) => Falsity) (fun (t : Nat) => Falsity)) (eq_refl o)
+theorem br_inj (a t a2 t2 : Nat) (e : Eq Instr (branchZero a t) (branchZero a2 t2)) : And (Eq Nat a a2) (Eq Nat t t2) :=
+  e (instrRec (fun (z : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (x y : Nat) => And (Eq Nat a x) (Eq Nat t y)) (fun (y : Nat) => Falsity))
+    (@and_intro (Eq Nat a a) (Eq Nat t t) (eq_refl a) (eq_refl t))
+theorem jmp_inj (t t2 : Nat) (e : Eq Instr (jump t) (jump t2)) : Eq Nat t t2 :=
+  e (instrRec (fun (z : Instr) => Prop) (fun (o : TOp) => Falsity) (fun (x y : Nat) => Falsity) (fun (y : Nat) => Eq Nat t y)) (eq_refl t)
+theorem eff_mfence_ex (o : TOp) (e : Eq TOp o mfence) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap)
+    (run : Eq Res (exec1 o r b m) (rsome r2 b2 n)) : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n) :=
+  @eq_subst TOp o mfence (fun (z : TOp) => Eq Res (exec1 z r b m) (rsome r2 b2 n)) e run
+
+# ---- `k / 2` on the two slots of source PC `i`.
+theorem hf_even (i : Nat) : Eq Nat (hf (dbl i)) i :=
+  @and_left (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)
+    (@and_right (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))
+      (@and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i)))
+theorem hf_odd (i : Nat) : Eq Nat (hf (succ (dbl i))) i :=
+  @and_right (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i)
+    (@and_right (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))
+      (@and_right (Holds (ev (dbl i))) (And (Same (ev (succ (dbl i))) no) (And (Eq Nat (hf (dbl i)) i) (Eq Nat (hf (succ (dbl i))) i))) (par_at i)))
+theorem hf_pick (t i : Nat) : forall (c : Bit), Eq Nat (hf (pick Nat c (dbl t) (dbl (succ i)))) (pick Nat c t (succ i)) :=
+  bitInd (fun (c : Bit) => Eq Nat (hf (pick Nat c (dbl t) (dbl (succ i)))) (pick Nat c t (succ i))) (hf_even t) (hf_even (succ i))
+
+theorem local_pcs (p : Instrs) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (i j x y : Nat)
+    (h : Local (mkCpu p i r b) m (mkCpu p j r2 b2) n) (ex : Eq Nat x i) (ey : Eq Nat y j) : Local (mkCpu p x r b) m (mkCpu p y r2 b2) n :=
+  @eq_subst Nat i x (fun (z : Nat) => Local (mkCpu p z r b) m (mkCpu p y r2 b2) n) (@eq_symm Nat x i ex)
+    (@eq_subst Nat j y (fun (z : Nat) => Local (mkCpu p i r b) m (mkCpu p z r2 b2) n) (@eq_symm Nat y j ey) h)
+theorem same_pcs (p : Instrs) (r : Heap) (b : Buf) (i x y : Nat) (ex : Eq Nat x i) (ey : Eq Nat y i) : Eq Cpu (mkCpu p x r b) (mkCpu p y r b) :=
+  @eq_subst Nat i y (fun (z : Nat) => Eq Cpu (mkCpu p x r b) (mkCpu p z r b)) (@eq_symm Nat y i ey)
+    (@eq_subst Nat i x (fun (z : Nat) => Eq Cpu (mkCpu p z r b) (mkCpu p i r b)) (@eq_symm Nat x i ex) (eq_refl (mkCpu p i r b)))
+
+# ---- One guarded local step projects to a stutter or one source local step.
+def PG : Instrs -> Cpu -> Heap -> Cpu -> Heap -> Prop := fun (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) =>
+  Or (And (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n)) (Local (erase p u) m (erase p v) n)
+theorem pg_left (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (e : Eq Cpu (erase p u) (erase p v)) (h : Eq Heap m n) : PG p u m v n :=
+  @or_inl (And (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n)) (Local (erase p u) m (erase p v) n)
+    (@and_intro (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n) e h)
+theorem pg_right (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (h : Local (erase p u) m (erase p v) n) : PG p u m v n :=
+  @or_inr (And (Eq Cpu (erase p u) (erase p v)) (Eq Heap m n)) (Local (erase p u) m (erase p v) n) h
+
+# Results are stated over an arbitrary `p'` (the guarded image), irrelevant to `erase`.
+theorem eff_guard (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+    (run : Eq Res (exec1 o r b m) (rsome r2 b2 n))
+    (ea : Eq Instr (effect o) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :
+    PG p (mkCpu q (dbl i) r b) m (mkCpu q (succ (dbl i)) r2 b2) n :=
+  bit_cases (site p i) (PG p (mkCpu q (dbl i) r b) m (mkCpu q (succ (dbl i)) r2 b2) n)
+    (fun (hy : Same (site p i) yes) =>
+      have eo : Eq TOp o mfence := eff_inj o mfence (hy (fun (c : Bit) => Eq Instr (effect o) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea);
+      have rr : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n) := eff_mfence_ex o eo r b m r2 b2 n run;
+      bufInd (fun (bb : Buf) => Eq Res (retire bb (rsome r bnil m)) (rsome r2 b2 n) -> PG p (mkCpu q (dbl i) r bb) m (mkCpu q (succ (dbl i)) r2 b2) n)
+        (fun (e : Eq Res (rsome r bnil m) (rsome r2 b2 n)) =>
+          res_some (fun (x : Heap) (y : Buf) (w : Heap) => PG p (mkCpu q (dbl i) r bnil) m (mkCpu q (succ (dbl i)) x y) w) r bnil m r2 b2 n e
+            (pg_left p (mkCpu q (dbl i) r bnil) m (mkCpu q (succ (dbl i)) r bnil) m
+              (same_pcs p r bnil i (hf (dbl i)) (hf (succ (dbl i))) (hf_even i) (hf_odd i)) (eq_refl m)))
+        (fun (a v : Nat) (t : Buf) (ih : Eq Res (retire t (rsome r bnil m)) (rsome r2 b2 n) -> PG p (mkCpu q (dbl i) r t) m (mkCpu q (succ (dbl i)) r2 b2) n)
+            (e : Eq Res rnone (rsome r2 b2 n)) =>
+          res_none (PG p (mkCpu q (dbl i) r (bcons a v t)) m (mkCpu q (succ (dbl i)) r2 b2) n) r2 b2 n e)
+        b rr)
+    (fun (hn : Same (site p i) no) =>
+      hn (fun (c : Bit) => Eq Instr (effect o) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isEff truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q (succ (dbl i)) r2 b2) n))
+
+theorem eff_payload (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+    (run : Eq Res (exec1 o r b m) (rsome r2 b2 n)) :
+    forall (a : Instr), Eq OInstr (iget p i) (isome a) -> Eq Instr (effect o) (relocate a) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n :=
+  instrInd (fun (a : Instr) => Eq OInstr (iget p i) (isome a) -> Eq Instr (effect o) (relocate a) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n)
+    (fun (o2 : TOp) (g : Eq OInstr (iget p i) (isome (effect o2))) (ea : Eq Instr (effect o) (effect o2)) =>
+      pg_right p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n
+        (local_pcs p r b m r2 b2 n i (succ i) (hf (succ (dbl i))) (hf (dbl (succ i)))
+          (local_effect p i r b m o r2 b2 n
+            (@eq_subst TOp o2 o (fun (z : TOp) => Eq OInstr (iget p i) (isome (effect z))) (@eq_symm TOp o o2 (eff_inj o o2 ea)) g) run)
+          (hf_odd i) (hf_even (succ i))))
+    (fun (x t : Nat) (g : Eq OInstr (iget p i) (isome (branchZero x t))) (ea : Eq Instr (effect o) (branchZero x (dbl t))) =>
+      ea isEff truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n))
+    (fun (t : Nat) (g : Eq OInstr (iget p i) (isome (jump t))) (ea : Eq Instr (effect o) (jump (dbl t))) =>
+      ea isEff truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (succ (succ (dbl i))) r2 b2) n))
+
+theorem br_payload (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat) :
+    forall (x : Instr), Eq OInstr (iget p i) (isome x) -> Eq Instr (branchZero a target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m :=
+  instrInd (fun (x : Instr) => Eq OInstr (iget p i) (isome x) -> Eq Instr (branchZero a target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m)
+    (fun (o : TOp) (g : Eq OInstr (iget p i) (isome (effect o))) (ea : Eq Instr (branchZero a target) (effect o)) =>
+      ea isBr truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m))
+    (fun (ra t : Nat) (g : Eq OInstr (iget p i) (isome (branchZero ra t))) (ea : Eq Instr (branchZero a target) (branchZero ra (dbl t))) =>
+      have inj : And (Eq Nat a ra) (Eq Nat target (dbl t)) := br_inj a target ra (dbl t) ea;
+      have g2 : Eq OInstr (iget p i) (isome (branchZero a t)) :=
+        @eq_subst Nat ra a (fun (z : Nat) => Eq OInstr (iget p i) (isome (branchZero z t))) (@eq_symm Nat a ra (@and_left (Eq Nat a ra) (Eq Nat target (dbl t)) inj)) g;
+      @eq_subst Nat (dbl t) target (fun (z : Nat) => PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) z (succ (succ (dbl i)))) r b) m)
+        (@eq_symm Nat target (dbl t) (@and_right (Eq Nat a ra) (Eq Nat target (dbl t)) inj))
+        (pg_right p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) (dbl t) (dbl (succ i))) r b) m
+          (local_pcs p r b m r b m i (pick Nat (beq (r a) zero) t (succ i)) (hf (succ (dbl i))) (hf (pick Nat (beq (r a) zero) (dbl t) (dbl (succ i))))
+            (local_branch p i r b m a t g2) (hf_odd i) (hf_pick t i (beq (r a) zero)))))
+    (fun (t : Nat) (g : Eq OInstr (iget p i) (isome (jump t))) (ea : Eq Instr (branchZero a target) (jump (dbl t))) =>
+      ea isBr truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ (succ (dbl i)))) r b) m))
+
+theorem br_guard (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (a target pc2 : Nat)
+    (ea : Eq Instr (branchZero a target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :
+    PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m :=
+  bit_cases (site p i) (PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m)
+    (fun (hy : Same (site p i) yes) =>
+      hy (fun (c : Bit) => Eq Instr (branchZero a target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isBr truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m))
+    (fun (hn : Same (site p i) no) =>
+      hn (fun (c : Bit) => Eq Instr (branchZero a target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isBr truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q pc2 r b) m))
+
+theorem jmp_guard (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat)
+    (ea : Eq Instr (jump target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) :
+    PG p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m :=
+  bit_cases (site p i) (PG p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m)
+    (fun (hy : Same (site p i) yes) =>
+      hy (fun (c : Bit) => Eq Instr (jump target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea isJmp truth
+        (PG p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m))
+    (fun (hn : Same (site p i) no) =>
+      have et : Eq Nat target (succ (dbl i)) :=
+        jmp_inj target (succ (dbl i)) (hn (fun (c : Bit) => Eq Instr (jump target) (pick Instr c (effect mfence) (jump (succ (dbl i))))) ea);
+      pg_left p (mkCpu q (dbl i) r b) m (mkCpu q target r b) m
+        (same_pcs p r b i (hf (dbl i)) (hf target) (hf_even i)
+          (@eq_subst Nat (succ (dbl i)) target (fun (z : Nat) => Eq Nat (hf z) i) (@eq_symm Nat target (succ (dbl i)) et) (hf_odd i)))
+        (eq_refl m))
+
+theorem jmp_payload (p q : Instrs) (i : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat) :
+    forall (x : Instr), Eq OInstr (iget p i) (isome x) -> Eq Instr (jump target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m :=
+  instrInd (fun (x : Instr) => Eq OInstr (iget p i) (isome x) -> Eq Instr (jump target) (relocate x) ->
+      PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m)
+    (fun (o : TOp) (g : Eq OInstr (iget p i) (isome (effect o))) (ea : Eq Instr (jump target) (effect o)) =>
+      ea isJmp truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m))
+    (fun (ra t : Nat) (g : Eq OInstr (iget p i) (isome (branchZero ra t))) (ea : Eq Instr (jump target) (branchZero ra (dbl t))) =>
+      ea isJmp truth (PG p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m))
+    (fun (t : Nat) (g : Eq OInstr (iget p i) (isome (jump t))) (ea : Eq Instr (jump target) (jump (dbl t))) =>
+      pg_right p (mkCpu q (succ (dbl i)) r b) m (mkCpu q target r b) m
+        (local_pcs p r b m r b m i t (hf (succ (dbl i))) (hf target) (local_jump p i r b m t g) (hf_odd i)
+          (@eq_subst Nat (dbl t) target (fun (z : Nat) => Eq Nat (hf z) t) (@eq_symm Nat target (dbl t) (jmp_inj target (dbl t) ea)) (hf_even t))))
+
+# Slot analysis of a fetched guarded instruction, with `pc` rewritten.
+def Slot : Instrs -> Nat -> Instr -> Prop := fun (p : Instrs) (pc : Nat) (a : Instr) => Ex Nat (SlotBody p pc a)
+theorem slot_cases (p : Instrs) (pc : Nat) (a : Instr) (G : Nat -> Prop)
+    (h : Slot p pc a)
+    (kg : forall (i : Nat), Lt i (ilength p) -> Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i)))) -> G (dbl i))
+    (kp : forall (i : Nat), Lt i (ilength p) -> Eq Instr a (relocate (ival p i)) -> G (succ (dbl i))) : G pc :=
+  h (G pc) (fun (i : Nat) (s : SlotBody p pc a i) =>
+    @and_right (Lt i (ilength p)) (Or (And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+        (And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) s (G pc)
+      (fun (c : And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i)))))) =>
+        @eq_subst Nat (dbl i) pc G (@eq_symm Nat pc (dbl i) (@and_left (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) c))
+          (kg i (@and_left (Lt i (ilength p)) (Or (And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+              (And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) s)
+            (@and_right (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) c)))
+      (fun (c : And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i)))) =>
+        @eq_subst Nat (succ (dbl i)) pc G (@eq_symm Nat pc (succ (dbl i)) (@and_left (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))) c))
+          (kp i (@and_left (Lt i (ilength p)) (Or (And (Eq Nat pc (dbl i)) (Eq Instr a (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))))
+              (And (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))))) s)
+            (@and_right (Eq Nat pc (succ (dbl i))) (Eq Instr a (relocate (ival p i))) c))))
+theorem fetch_slot (p q : Instrs) (pc : Nat) (a : Instr) (img : Eq Instrs q (place p)) (e : Eq OInstr (iget q pc) (isome a)) : Slot p pc a :=
+  slots p pc a (@eq_subst Instrs q (place p) (fun (z : Instrs) => Eq OInstr (iget z pc) (isome a)) img e)
+
+def PLR : Instrs -> LRel := fun (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) => Eq Instrs (image u) (place p) -> PG p u m v n
+theorem project_local (p : Instrs) (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (img : Eq Instrs (image u) (place p)) (step : Local u m v n) : PG p u m v n :=
+  step (PLR p)
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+        (e1 : Eq OInstr (iget q pc) (isome (effect o))) (e2 : Eq Res (exec1 o r b m) (rsome r2 b2 n)) (img : Eq Instrs q (place p)) =>
+      slot_cases p pc (effect o) (fun (z : Nat) => PG p (mkCpu q z r b) m (mkCpu q (succ z) r2 b2) n) (fetch_slot p q pc (effect o) img e1)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (effect o) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) =>
+          eff_guard p q i r b m o r2 b2 n e2 ea)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (effect o) (relocate (ival p i))) =>
+          eff_payload p q i r b m o r2 b2 n e2 (ival p i) (iget_ival p i hi) ea))
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat)
+        (e1 : Eq OInstr (iget q pc) (isome (branchZero a target))) (img : Eq Instrs q (place p)) =>
+      slot_cases p pc (branchZero a target) (fun (z : Nat) => PG p (mkCpu q z r b) m (mkCpu q (pick Nat (beq (r a) zero) target (succ z)) r b) m)
+        (fetch_slot p q pc (branchZero a target) img e1)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (branchZero a target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) =>
+          br_guard p q i r b m a target (pick Nat (beq (r a) zero) target (succ (dbl i))) ea)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (branchZero a target) (relocate (ival p i))) =>
+          br_payload p q i r b m a target (ival p i) (iget_ival p i hi) ea))
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat)
+        (e1 : Eq OInstr (iget q pc) (isome (jump target))) (img : Eq Instrs q (place p)) =>
+      slot_cases p pc (jump target) (fun (z : Nat) => PG p (mkCpu q z r b) m (mkCpu q target r b) m) (fetch_slot p q pc (jump target) img e1)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (jump target) (pick Instr (site p i) (effect mfence) (jump (succ (dbl i))))) =>
+          jmp_guard p q i r b m target ea)
+        (fun (i : Nat) (hi : Lt i (ilength p)) (ea : Eq Instr (jump target) (relocate (ival p i))) =>
+          jmp_payload p q i r b m target (ival p i) (iget_ival p i hi) ea))
+    (fun (q : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap) (img : Eq Instrs q (place p)) =>
+      pg_right p (mkCpu q pc r (bcons a v b)) m (mkCpu q pc r b) (upd m a v) (local_flush p (hf pc) r a v b m))
+    img
