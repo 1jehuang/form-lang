@@ -64,6 +64,50 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_whole_application(self):
+        # The right launch, returned untouched, is a well-typed proof.
+        # It is not a run from the loaded image. Check the consumer type.
+        script = self.staged_checker()
+        quote = script.parent / 'QuoteEntry.awk'
+        text = quote.read_text()
+        before = '" -> MWLinked " args " := mwVerified " args'
+        after = '" -> CLaunched " args " := fun (h : CLaunched " args ") => h"'
+        self.assertEqual(text.count(before), 1)
+        quote.write_text(text.replace(before, after))
+        log = self.check(KERNEL, kernel=True, script=script, error=PROOF)
+        self.assertIn('declaration boundBegun failed', log)
+
+    def test_whole_execution(self):
+        self.check_mutations([
+            ('WholeLeaves', 'WholeLeaves', 'eq p q P', 'eq p p P', 'mwFirst'),
+            ('WholeUnion', 'WholeUnion', 'k noS noT', 'k noS noS', 'mwJoin'),
+            ('WholeFind', 'WholeFind', 'b fin (addr a)', 'b fin (addr b)', 'mwLayout'),
+            ('WholeLoad', 'WholeLoad', '=> h r b', '=> h r l', 'mwSeparate'),
+            ('WholeCover', 'WholeCover', 'prefix fin pc head', 'prefix fin pc tail', 'mwCover'),
+            ('WholePrefix', 'WholePrefix', 'cTapeSetup (mwAtLeaf a b)', 'cTapeSetup (mwAtLeaf b a)', 'mwAtSetup'),
+            ('WholeRestrict', 'WholeRestrict', 'whole bp sp ax', 'whole sp bp ax', 'mwRestrict'),
+            ('WholePhoto', 'WholePhoto', 'nContrast s (gPrint batch)', 'nContrast s s', 'mwPhoto'),
+            ('WholeProceed', 'WholeProceed', 'arg (addr start) s boot', '(inc arg) (addr start) s boot', 'mwThen'),
+            ('WholeAperture', 'WholeAperture', 'use a b prefix link', 'use b a prefix link', 'mwAperture'),
+        ])
+
+    def test_path_extension(self):
+        self.check_mutations([
+            ('ExtendEmpty', 'ExtendEmpty', 'seed v l s) ep reg', 'seed v l s) reg ep', 'eEmpty'),
+            ('ExtendEmpty', 'ExtendEmpty', '=> base j) st', '=> base (xMore j)) st', 'eStop'),
+            ('ExtendAppend', 'ExtendAppend', 'move a i x w end u (kAppend W xs extra)',
+             'move a i x w end u (kAppend W extra xs)', 'eAppend'),
+            ('ExtendRestart', 'ExtendRestart', 'accept w end u extra suffix ended ready',
+             'accept w end u extra suffix ended regular', 'eRestart'),
+            ('DrivePrefix', 'DrivePrefix', 'ih e o (kRun W M p x)', 'ih e o x', 'dPrefix'),
+            ('DrivePrefix', 'DrivePrefix', 'deny pc b n e o p allow why offer reason no',
+             'deny pc b n e o p why allow offer reason no', 'dPrefix'),
+            ('ExtendBoost', 'ExtendBoost', 'KPhysical W M cpu early s mid first :=',
+             'KPhysical W M cpu early s mid h :=', 'eOrigin'),
+            ('ExtendBoost', 'ExtendBoost', 'policy e xId mid v i u xs path;',
+             'policy e xId mid v i u xs past;', 'eBoost'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

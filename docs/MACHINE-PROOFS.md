@@ -405,6 +405,69 @@ the concrete byte, mask and instruction witnesses before the balanced joins.
 The negative tests exclude a repeated sibling proof, a missing leaf, an
 absent file theorem and substituting one file's fragment for another's.
 
+### One loaded image from reset through the running kernel
+
+[WholeFinal](../scripts/kernel/machine/WholeFinal.form) connects the
+installed reset and dispatch theorems. The CALL site, its five file bytes,
+return address and target are literal definitions in one generated module.
+Form checks `broughtUp` and `installedRun` at **those same indices**.
+The latter consumes the former, the history extension law, the two scanner
+proofs, the installed hardware theorem and the released instruction script. These are mandatory
+typed cuts, not additional platform assumptions. The two cuts at the CALL
+are checked in separate requests: the public checker cannot fit both
+transitive proofs in one request. Substituting an identity that only
+returns the valid boot proof fails the required consumer judgment.
+
+The [initial contract](../scripts/kernel/machine/WholePlan.form) uses the
+same ISA, startup layout, RAM and device premises as the cold boot proof.
+It no longer takes a run to the CALL or a protected address set. It asks
+for the actual initial byte at every occurrence in the 511-byte reset
+prefix (including the CALL), native instruction tapes and generated rows.
+[WholeCover](../scripts/kernel/machine/WholeCover.form) decides membership
+of their union from address equality and the proved finite layouts, and
+projects this observation into both decoders. The protection hypotheses
+on data writes now refer to that computed union. This does not require
+writable gaps in the ELF to be immutable.
+
+For every initial register file meeting the contract, the proof starts
+at `0x10000c`, executes the three fixed loops and takes the actual CALL.
+[WholeProceed](../scripts/kernel/machine/WholeProceed.form) uses its
+saved stack, narrowed boot argument, target and memory for the selected
+kernel execution. The suffix guarantee still stops at the visit budget or
+first refusal. It does not assert that all workloads can progress, or
+that the hardware, mappings, loader and devices satisfy the premises.
+
+### Resuming the running kernel
+
+[DrivePrefix](../scripts/kernel/machine/DrivePrefix.form) proves by
+induction that the last state is still regular: a concrete register tuple
+or a stopped CPU, with a supported live-register view. This includes the
+zero-budget case and both forms of refusal. The result retains the scanner
+for **any** regular frontier in the same machine, not just for the entry
+at `xId`. It also retains the actual checked row and device certificates.
+
+[ExtendBoost](../scripts/kernel/machine/ExtendBoost.form) takes just this
+kernel result. It recovers the physical startup prefix and the precise
+entry state from the result, then proves two statements about that same
+engine:
+
+* Every admitted finite history from that entry has a corresponding source
+  history and physical execution, including the boot prefix, live register
+  relation and protection of the installed image. There is no premise
+  about the length, regularity of the endpoint, or how the path was chosen.
+* From any such history ending at a regular frontier, an additional finite
+  budget produces a suffix starting at the exact environment, view and
+  processor state left by the prefix. [ExtendAppend](../scripts/kernel/machine/ExtendAppend.form)
+  proves that appending those visits in order gives another admitted path.
+  The same history theorem therefore applies to the concatenation. An
+  empty continuation is allowed at a refusal; there is no fairness claim.
+
+The normal build checks the closed `eBoost : EBoost` provider and the
+startup consumer at matching types. This proof split avoids expanding
+both the entire boot program and the path induction in one Form 0.4.0
+request. The checks over the actual finite record families and rooted
+imports still take seconds, without increasing the checker limits.
+
 ### Paying for nested calls
 
 The publisher requires a second proof for each supervisor prologue and

@@ -15,7 +15,7 @@ function entryPart(pc,end,expected,    loc) {
         emit("EntryMatch pcAfterPush (x8 " le32(pc+24) " b00 b00 b00 b00) := entrySame pcAfterPush")
     entryNext=end
 }
-function entryCall(pc,name,    target,d,loc,stmt,lane) {
+function entryCall(pc,name,    target,d,loc,stmt,lane,args) {
     target=sym[name]
     if (target<1050323 || target>=textHi) reject("bad entry call: " name)
     entryPin("fk_1_" name,target)
@@ -34,11 +34,22 @@ function entryCall(pc,name,    target,d,loc,stmt,lane) {
         if (!launch || pc!=1049094 || target<pc+5 || target-pc-5>=65536)
             reject("unsupported entry displacement")
         split(d,lane," ")
-        print "import ColdLink\n" > launch
-        print "theorem broughtUp : CLaunched " loc \
-              " (x8 " le32(pc+5) " b00 b00 b00 b00) (x8 " le32(target) " b00 b00 b00 b00) :=" \
-              " cLaunch " lane[1] " " lane[2] > launch
+        # Both proof roots import the same four *literal* indices. The
+        # producer derives a launch at them; the consumer starts there.
+        if (!positioned || !begun) reject("missing whole-image output")
+        print "import Octets\n" > positioned
+        print "def elfBootSite : XTape := (x8 " le32(pc) " b00 b00 b00 b00)" > positioned
+        print "def elfBootCall : XTape := " tape(pc,5) > positioned
+        print "def elfBootReturn : XTape := (x8 " le32(pc+5) " b00 b00 b00 b00)" > positioned
+        print "def elfBootTarget : XTape := (x8 " le32(target) " b00 b00 b00 b00)" > positioned
+        close(positioned)
+        args="elfBootSite elfBootCall elfBootReturn elfBootTarget"
+        print "import ColdLink\nimport Positioned\n" > launch
+        print "theorem broughtUp : CLaunched " args " := cLaunch " lane[1] " " lane[2] > launch
         close(launch)
+        print "import WholeFinal\nimport Positioned\n" > begun
+        print "theorem installedRun : CLaunched " args " -> MWLinked " args " := mwVerified " args > begun
+        close(begun)
     }
     entryNext=pc+5
 }

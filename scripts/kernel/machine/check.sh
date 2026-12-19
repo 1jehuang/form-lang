@@ -216,6 +216,7 @@ while (( $# )); do
       -v rates="$work/Rates.form" -v budgets="$work/budgets" -v catalog="$work/catalog" \
       -v mounted="$work/Mounted.form" -v tid="$work/Taken.form" -v route="$work/Routed.form" \
       -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" -v exits="$work/Returned.form" \
+      -v positioned="$work/Positioned.form" -v begun="$work/Begun.form" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteNative.awk" -f "$q/QuoteDescriptor.awk" \
@@ -283,10 +284,16 @@ native_laws() {
   done
 }
 if (( kernel )); then
+  startup=(elfBootSite elfBootCall elfBootReturn elfBootTarget)
   # A single receipt applies both ELF-derived profiles, including every
   # untaken arm. The four proof inputs to JPaging are mandatory too.
   closure Measured page{1..52} issued{Limit,Init,Index,Flags,Fix,Take,Return} issued \
-    dist{1..52} measured{Limit,Init,Index,Flags,Fix,Take,Return} measured jReceipt installedPages &
+    dist{1..52} measured{Limit,Init,Index,Flags,Fix,Take,Return} measured jReceipt installedPages &&
+  # Installed reset-to-CPU consumer. A similarly named weaker result is
+  # not enough. Match the producer below at the same Positioned indices.
+  bound_law Begun "CLaunched ${startup[*]} -> MWLinked ${startup[*]}" installedRun \
+      mwFirst mwJoin mwLayout mwSeparate mwCover mwRestrict mwSole mwAtSetup mwActual mwAperture \
+      mwPhoto mwThen mwVerified "${startup[@]}" &
   pids+=("$!")
   # Fail early on a changed entrypoint or message, alongside the first
   # row batches. The other six proofs supplying HFinal are mandatory too.
@@ -331,13 +338,17 @@ if (( kernel )); then
   # verifiedStart consumes the exact witness types produced by the six
   # independently budgeted frames below. Never accept just the row count.
   native_laws Paging Saves Router &&
-    closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &&
+    bound_law Launched "CLaunched ${startup[*]}" broughtUp "${startup[@]}" \
+      cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch &&
     closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
     closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
     closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
       jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
     # Check the producer and exact consumer of DScans in separate native budgets.
-    bound_law DriveRun DScans dRun dfCarry dCarry dCount dAccumulator dfCount dfAccumulator dFeeds dSearch dResolve &&
+    # Scan from any regular frontier. Also require the exact history law
+    # consumed by the installed CALL continuation in Begun.
+    bound_law DriveRun DScans dRun dfCarry dfCount dfAccumulator dFeeds dSearch dResolve eEmpty eStop dPrefix &&
+    bound_law ExtendBoost EBoost eBoost eAppend eRestart eCarry eOrigin lSource fExecute dContinue &&
     bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
     bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
     bound_law TidInstall TInstall tInstall jLift jUse tUse &&
@@ -347,8 +358,9 @@ if (( kernel )); then
     bound_law NativePresent NOffer nOffer nPack nRoll &&
     closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
-    closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
-      dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &&
+    closure DriveCases dClaim dClaimCall dLeaf dJoin dCarry dCount dAccumulator dFound dAbsent &&
+    closure DriveKernel dChecked dLimit dFiniteBlock dFiniteRow dFeeds dSearch dStep dPrefix \
+      dQuiet dFetch dHit dResolve dRun dContinue dKernel &&
     closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
     closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
     closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&
