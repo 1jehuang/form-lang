@@ -34,6 +34,13 @@ GATES = [
      'pick (List A) (p x) (consL A x r) r',
      'pick (List A) (p x) (consL A x r) (consL A x r)',
      'mem_filter'),
+    ('ArchSynthesis',
+     ['ExactCost', 'straight', 'compiled', 'frontier', 'mem_frontier', 'implementation', 'Covers',
+      'undominated', 'optimal_of_bound', 'ex_frontier'],
+     # Design 0 ties design 1, so both stay on the frontier.
+     '(mk two zero zero zero zero) (mk one',
+     '(mk one zero zero zero zero) (mk one',
+     'ex_frontier'),
 ]
 
 if __name__ == '__main__':
