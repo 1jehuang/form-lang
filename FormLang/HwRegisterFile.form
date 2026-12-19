@@ -1,0 +1,196 @@
+import NatArith
+import PList
+
+# Port of FormLang/Hardware/RegisterFile.lean: architectural register
+# effects in 64-bit mode (Intel SDM Vol. 1 3.4.1.1, Vol. 2 PADDQ/VPADDQ).
+# Encoding: registers and lanes are Nat indices (Lean Fin 16 / Fin 4 / Fin 2,
+# so no bound is needed: stronger). A BitVec k value is a Nat v with
+# Lt v 2^k as a hypothesis where its width matters. extractLsb' s k of a
+# word x is natMod (natDiv x 2^s) 2^k, and for the top field of a 64-bit
+# word (16 48, 8 56) it is natDiv x 2^s exactly. Lane values range over any
+# type V with any addition f (Lean BitVec 64 addition is one instance).
+# Status: put_same, put_other, write64_value, write32_parts, write16_parts,
+# write8_parts, writeHigh8_parts, paddq_low, vpaddq128_low,
+# upper_difference and vpaddq256_lanes are all PROVED. No axioms.
+
+def rfPut : forall (A : Type), (Nat -> A) -> Nat -> A -> Nat -> A :=
+  fun (A : Type) (s : Nat -> A) (r : Nat) (v : A) (i : Nat) => pick A (beq i r) v (s i)
+
+theorem rf_put_same (A : Type) (s : Nat -> A) (r : Nat) (v : A) : Eq A (rfPut A s r v r) v :=
+  pick_t A (beq r r) v (s r) (beq_refl r)
+
+theorem rf_put_other (A : Type) (s : Nat -> A) (r i : Nat) (v : A) (h : Not (Eq Nat i r)) : Eq A (rfPut A s r v i) (s i) :=
+  bit_split (beq i r) (fun (c : Bit) => Eq A (pick A c v (s i)) (s i))
+    (fun (hy : Holds (beq i r)) => h (beq_sound i r hy) (Eq A v (s i)))
+    (fun (hn : Same (beq i r) no) => eq_refl (s i))
+
+# Arithmetic helpers.
+theorem rf_mul_add_l (P a : Nat) : forall (b : Nat), Eq Nat (mul P (add a b)) (add (mul P a) (mul P b)) :=
+  natInd (fun (b : Nat) => Eq Nat (mul P (add a b)) (add (mul P a) (mul P b))) (eq_refl (mul P a))
+    (fun (b : Nat) (ih : Eq Nat (mul P (add a b)) (add (mul P a) (mul P b))) =>
+      @eq_trans Nat (add (mul P (add a b)) P) (add (add (mul P a) (mul P b)) P) (add (mul P a) (add (mul P b) P))
+        (@eq_congr Nat Nat (mul P (add a b)) (add (mul P a) (mul P b)) (fun (t : Nat) => add t P) ih)
+        (add_assoc (mul P a) (mul P b) P))
+
+theorem rf_mul_assoc (a b : Nat) : forall (c : Nat), Eq Nat (mul (mul a b) c) (mul a (mul b c)) :=
+  natInd (fun (c : Nat) => Eq Nat (mul (mul a b) c) (mul a (mul b c))) (eq_refl zero)
+    (fun (c : Nat) (ih : Eq Nat (mul (mul a b) c) (mul a (mul b c))) =>
+      @eq_trans Nat (add (mul (mul a b) c) (mul a b)) (add (mul a (mul b c)) (mul a b)) (mul a (add (mul b c) b))
+        (@eq_congr Nat Nat (mul (mul a b) c) (mul a (mul b c)) (fun (t : Nat) => add t (mul a b)) ih)
+        (@eq_symm Nat (mul a (add (mul b c) b)) (add (mul a (mul b c)) (mul a b)) (rf_mul_add_l a (mul b c) b)))
+
+theorem rf_small (q v P : Nat) (h : Lt v P) : And (Eq Nat (natDiv (add (mul q P) v) P) q) (Eq Nat (natMod (add (mul q P) v) P) v) :=
+  dm_unique P q v (add (mul q P) v) h (eq_refl (add (mul q P) v))
+
+# v * P + m < P * P when v, m < P.
+theorem rf_pair_lt (v m P : Nat) (hv : Lt v P) (hm : Lt m P) : Lt (add (mul v P) m) (mul P P) :=
+  le_trans (succ (add (mul v P) m)) (add (mul v P) P) (mul P P)
+    (add_le_add_l (succ m) P (mul v P) hm)
+    (rw_le (mul (succ v) P) (mul P P) (add (mul v P) P) (mul P P)
+      (@eq_trans Nat (mul (succ v) P) (mul P (succ v)) (add (mul v P) P) (mul_comm P (succ v))
+        (@eq_congr Nat Nat (mul P v) (mul v P) (fun (t : Nat) => add t P) (mul_comm v P)))
+      (eq_refl (mul P P)) (mul_le_mul_r P (succ v) P hv))
+
+def rfP8 : Nat := pow2 eight
+def rfP16 : Nat := mul rfP8 rfP8
+def rfP32 : Nat := mul rfP16 rfP16
+theorem rf_p8_pos : Lt zero rfP8 := pow2_pos eight
+
+# GPR writes. Words are Nat; the top field of the result keeps the old bits.
+def rfWrite64 : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat := fun (s : Nat -> Nat) (r v : Nat) => rfPut Nat s r v
+def rfWrite32 : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat := fun (s : Nat -> Nat) (r v : Nat) => rfPut Nat s r v
+def rfWrite16 : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat := fun (s : Nat -> Nat) (r v : Nat) =>
+  rfPut Nat s r (add (mul (natDiv (s r) rfP16) rfP16) v)
+def rfWrite8 : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat := fun (s : Nat -> Nat) (r v : Nat) =>
+  rfPut Nat s r (add (mul (natDiv (s r) rfP8) rfP8) v)
+# AH/CH/DH/BH: the high parent of r is r itself.
+def rfHighWord : Nat -> Nat -> Nat := fun (x v : Nat) =>
+  add (mul (natDiv x rfP16) rfP16) (add (mul v rfP8) (natMod x rfP8))
+def rfWriteHigh8 : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat := fun (s : Nat -> Nat) (r v : Nat) => rfPut Nat s r (rfHighWord (s r) v)
+
+theorem rf_write64_value (s : Nat -> Nat) (r v : Nat) : Eq Nat (rfWrite64 s r v r) v := rf_put_same Nat s r v
+
+theorem rf_write32_parts (s : Nat -> Nat) (r v : Nat) (hv : Lt v rfP32) :
+    And (Eq Nat (natMod (rfWrite32 s r v r) rfP32) v) (Eq Nat (natMod (natDiv (rfWrite32 s r v r) rfP32) rfP32) zero) :=
+  @eq_subst Nat v (rfWrite32 s r v r)
+    (fun (x : Nat) => And (Eq Nat (natMod x rfP32) v) (Eq Nat (natMod (natDiv x rfP32) rfP32) zero))
+    (@eq_symm Nat (rfWrite32 s r v r) v (rf_put_same Nat s r v))
+    (@and_intro (Eq Nat (natMod v rfP32) v) (Eq Nat (natMod (natDiv v rfP32) rfP32) zero)
+      (@and_right (Eq Nat (natDiv v rfP32) zero) (Eq Nat (natMod v rfP32) v) (mod_small v rfP32 hv))
+      (@eq_subst Nat zero (natDiv v rfP32) (fun (z : Nat) => Eq Nat (natMod z rfP32) zero)
+        (@eq_symm Nat (natDiv v rfP32) zero (@and_left (Eq Nat (natDiv v rfP32) zero) (Eq Nat (natMod v rfP32) v) (mod_small v rfP32 hv)))
+        (@and_right (Eq Nat (natDiv zero rfP32) zero) (Eq Nat (natMod zero rfP32) zero)
+          (mod_small zero rfP32 (le_trans one (succ v) rfP32 (le_zero v) hv)))))
+
+# Low/top split of a word written as q * P + v.
+def RfSplit : Nat -> Nat -> Nat -> Nat -> Prop := fun (x P v q : Nat) =>
+  And (Eq Nat (natMod x P) v) (Eq Nat (natDiv x P) q)
+
+theorem rf_split_put (s : Nat -> Nat) (r P v : Nat) (hv : Lt v P) :
+    RfSplit (rfPut Nat s r (add (mul (natDiv (s r) P) P) v) r) P v (natDiv (s r) P) :=
+  @eq_subst Nat (add (mul (natDiv (s r) P) P) v) (rfPut Nat s r (add (mul (natDiv (s r) P) P) v) r)
+    (fun (x : Nat) => RfSplit x P v (natDiv (s r) P))
+    (@eq_symm Nat (rfPut Nat s r (add (mul (natDiv (s r) P) P) v) r) (add (mul (natDiv (s r) P) P) v) (rf_put_same Nat s r (add (mul (natDiv (s r) P) P) v)))
+    (@and_intro (Eq Nat (natMod (add (mul (natDiv (s r) P) P) v) P) v) (Eq Nat (natDiv (add (mul (natDiv (s r) P) P) v) P) (natDiv (s r) P))
+      (@and_right (Eq Nat (natDiv (add (mul (natDiv (s r) P) P) v) P) (natDiv (s r) P)) (Eq Nat (natMod (add (mul (natDiv (s r) P) P) v) P) v) (rf_small (natDiv (s r) P) v P hv))
+      (@and_left (Eq Nat (natDiv (add (mul (natDiv (s r) P) P) v) P) (natDiv (s r) P)) (Eq Nat (natMod (add (mul (natDiv (s r) P) P) v) P) v) (rf_small (natDiv (s r) P) v P hv)))
+
+# Lean write16_parts: low 16 bits are v, bits 16..63 are unchanged.
+theorem rf_write16_parts (s : Nat -> Nat) (r v : Nat) (hv : Lt v rfP16) :
+    RfSplit (rfWrite16 s r v r) rfP16 v (natDiv (s r) rfP16) := rf_split_put s r rfP16 v hv
+# Lean write8_parts: low 8 bits are v, bits 8..63 are unchanged.
+theorem rf_write8_parts (s : Nat -> Nat) (r v : Nat) (hv : Lt v rfP8) :
+    RfSplit (rfWrite8 s r v r) rfP8 v (natDiv (s r) rfP8) := rf_split_put s r rfP8 v hv
+
+# The high-byte word, regrouped by 2^8.
+theorem rf_high_regroup (q v m : Nat) :
+    Eq Nat (add (mul q rfP16) (add (mul v rfP8) m)) (add (mul (add (mul q rfP8) v) rfP8) m) :=
+  @eq_trans Nat (add (mul q rfP16) (add (mul v rfP8) m)) (add (add (mul q rfP16) (mul v rfP8)) m) (add (mul (add (mul q rfP8) v) rfP8) m)
+    (@eq_symm Nat (add (add (mul q rfP16) (mul v rfP8)) m) (add (mul q rfP16) (add (mul v rfP8) m)) (add_assoc (mul q rfP16) (mul v rfP8) m))
+    (@eq_congr Nat Nat (add (mul q rfP16) (mul v rfP8)) (mul (add (mul q rfP8) v) rfP8) (fun (t : Nat) => add t m)
+      (@eq_symm Nat (mul (add (mul q rfP8) v) rfP8) (add (mul q rfP16) (mul v rfP8))
+        (@eq_trans Nat (mul (add (mul q rfP8) v) rfP8) (add (mul (mul q rfP8) rfP8) (mul v rfP8)) (add (mul q rfP16) (mul v rfP8))
+          (add_mul_r rfP8 v (mul q rfP8))
+          (@eq_congr Nat Nat (mul (mul q rfP8) rfP8) (mul q rfP16) (fun (t : Nat) => add t (mul v rfP8)) (rf_mul_assoc q rfP8 rfP8)))))
+
+def RfHigh : Nat -> Nat -> Nat -> Prop := fun (w x v : Nat) =>
+  And (Eq Nat (natMod (natDiv w rfP8) rfP8) v)
+    (And (Eq Nat (natMod w rfP8) (natMod x rfP8)) (Eq Nat (natDiv w rfP16) (natDiv x rfP16)))
+
+theorem rf_high_word (x v : Nat) (hv : Lt v rfP8) : RfHigh (rfHighWord x v) x v :=
+  let q := natDiv x rfP16;
+  let m := natMod x rfP8;
+  have ml : Lt m rfP8 := mod_lt rfP8 rf_p8_pos x;
+  have R : Eq Nat (rfHighWord x v) (add (mul (add (mul q rfP8) v) rfP8) m) := rf_high_regroup q v m;
+  have A8 : And (Eq Nat (natDiv (rfHighWord x v) rfP8) (add (mul q rfP8) v)) (Eq Nat (natMod (rfHighWord x v) rfP8) m) :=
+    dm_unique rfP8 (add (mul q rfP8) v) m (rfHighWord x v) ml R;
+  have A16 : And (Eq Nat (natDiv (rfHighWord x v) rfP16) q) (Eq Nat (natMod (rfHighWord x v) rfP16) (add (mul v rfP8) m)) :=
+    dm_unique rfP16 q (add (mul v rfP8) m) (rfHighWord x v) (rf_pair_lt v m rfP8 hv ml) (eq_refl (rfHighWord x v));
+  @and_intro (Eq Nat (natMod (natDiv (rfHighWord x v) rfP8) rfP8) v) (And (Eq Nat (natMod (rfHighWord x v) rfP8) m) (Eq Nat (natDiv (rfHighWord x v) rfP16) q))
+    (@eq_subst Nat (add (mul q rfP8) v) (natDiv (rfHighWord x v) rfP8) (fun (z : Nat) => Eq Nat (natMod z rfP8) v)
+      (@eq_symm Nat (natDiv (rfHighWord x v) rfP8) (add (mul q rfP8) v) (@and_left (Eq Nat (natDiv (rfHighWord x v) rfP8) (add (mul q rfP8) v)) (Eq Nat (natMod (rfHighWord x v) rfP8) m) A8))
+      (@and_right (Eq Nat (natDiv (add (mul q rfP8) v) rfP8) q) (Eq Nat (natMod (add (mul q rfP8) v) rfP8) v) (rf_small q v rfP8 hv)))
+    (@and_intro (Eq Nat (natMod (rfHighWord x v) rfP8) m) (Eq Nat (natDiv (rfHighWord x v) rfP16) q)
+      (@and_right (Eq Nat (natDiv (rfHighWord x v) rfP8) (add (mul q rfP8) v)) (Eq Nat (natMod (rfHighWord x v) rfP8) m) A8)
+      (@and_left (Eq Nat (natDiv (rfHighWord x v) rfP16) q) (Eq Nat (natMod (rfHighWord x v) rfP16) (add (mul v rfP8) m)) A16))
+
+# Lean writeHigh8_parts: bits 8..15 are v, bits 0..7 and 16..63 are unchanged.
+theorem rf_writeHigh8_parts (s : Nat -> Nat) (r v : Nat) (hv : Lt v rfP8) : RfHigh (rfWriteHigh8 s r v r) (s r) v :=
+  @eq_subst Nat (rfHighWord (s r) v) (rfWriteHigh8 s r v r) (fun (w : Nat) => RfHigh w (s r) v)
+    (@eq_symm Nat (rfWriteHigh8 s r v r) (rfHighWord (s r) v) (rf_put_same Nat s r (rfHighWord (s r) v)))
+    (rf_high_word (s r) v hv)
+
+# Vector registers: lane 0 is least significant; XMM is a view of YMM lanes 0, 1.
+def rfXmm : forall (V : Type), (Nat -> Nat -> V) -> Nat -> Nat -> V := fun (V : Type) (s : Nat -> Nat -> V) (r i : Nat) => s r i
+def rfLow : Nat -> Bit := fun (i : Nat) => leb (succ i) two
+def rfPaddq : forall (V : Type), (V -> V -> V) -> (Nat -> Nat -> V) -> Nat -> Nat -> Nat -> Nat -> V :=
+  fun (V : Type) (f : V -> V -> V) (s : Nat -> Nat -> V) (d b : Nat) =>
+    rfPut (Nat -> V) s d (fun (i : Nat) => pick V (rfLow i) (f (s d i) (s b i)) (s d i))
+def rfVpaddq128 : forall (V : Type), (V -> V -> V) -> V -> (Nat -> Nat -> V) -> Nat -> Nat -> Nat -> Nat -> Nat -> V :=
+  fun (V : Type) (f : V -> V -> V) (z : V) (s : Nat -> Nat -> V) (d a b : Nat) =>
+    rfPut (Nat -> V) s d (fun (i : Nat) => pick V (rfLow i) (f (s a i) (s b i)) z)
+def rfVpaddq256 : forall (V : Type), (V -> V -> V) -> (Nat -> Nat -> V) -> Nat -> Nat -> Nat -> Nat -> Nat -> V :=
+  fun (V : Type) (f : V -> V -> V) (s : Nat -> Nat -> V) (d a b : Nat) =>
+    rfPut (Nat -> V) s d (fun (i : Nat) => f (s a i) (s b i))
+
+def rfPaddqLane : forall (V : Type), (V -> V -> V) -> (Nat -> Nat -> V) -> Nat -> Nat -> Nat -> V :=
+  fun (V : Type) (f : V -> V -> V) (s : Nat -> Nat -> V) (d b i : Nat) => pick V (rfLow i) (f (s d i) (s b i)) (s d i)
+def rfV128Lane : forall (V : Type), (V -> V -> V) -> V -> (Nat -> Nat -> V) -> Nat -> Nat -> Nat -> V :=
+  fun (V : Type) (f : V -> V -> V) (z : V) (s : Nat -> Nat -> V) (a b i : Nat) => pick V (rfLow i) (f (s a i) (s b i)) z
+theorem rf_paddq_at (V : Type) (f : V -> V -> V) (s : Nat -> Nat -> V) (d b i : Nat) : Eq V (rfPaddq V f s d b d i) (rfPaddqLane V f s d b i) :=
+  @eq_congr (Nat -> V) V (rfPaddq V f s d b d) (fun (j : Nat) => rfPaddqLane V f s d b j) (fun (g : Nat -> V) => g i)
+    (rf_put_same (Nat -> V) s d (fun (j : Nat) => rfPaddqLane V f s d b j))
+theorem rf_v128_at (V : Type) (f : V -> V -> V) (z : V) (s : Nat -> Nat -> V) (d a b i : Nat) : Eq V (rfVpaddq128 V f z s d a b d i) (rfV128Lane V f z s a b i) :=
+  @eq_congr (Nat -> V) V (rfVpaddq128 V f z s d a b d) (fun (j : Nat) => rfV128Lane V f z s a b j) (fun (g : Nat -> V) => g i)
+    (rf_put_same (Nat -> V) s d (fun (j : Nat) => rfV128Lane V f z s a b j))
+
+theorem rf_low_no (i : Nat) (h : Le two i) : Same (rfLow i) no :=
+  bit_split (rfLow i) (fun (c : Bit) => Same c no)
+    (fun (hy : Holds (rfLow i)) => lt_irrefl i (Same yes no) (le_trans (succ i) two i hy h))
+    (fun (hn : Same (rfLow i) no) (P : Bit -> Prop) (p : P no) => p)
+
+theorem rf_paddq_low (V : Type) (f : V -> V -> V) (s : Nat -> Nat -> V) (d b i : Nat) (hi : Lt i two) :
+    Eq V (rfXmm V (rfPaddq V f s d b) d i) (f (rfXmm V s d i) (rfXmm V s b i)) :=
+  @eq_trans V (rfPaddq V f s d b d i) (rfPaddqLane V f s d b i) (f (s d i) (s b i)) (rf_paddq_at V f s d b i)
+    (pick_t V (rfLow i) (f (s d i) (s b i)) (s d i) hi)
+
+theorem rf_vpaddq128_low (V : Type) (f : V -> V -> V) (z : V) (s : Nat -> Nat -> V) (d a b i : Nat) (hi : Lt i two) :
+    Eq V (rfXmm V (rfVpaddq128 V f z s d a b) d i) (f (rfXmm V s a i) (rfXmm V s b i)) :=
+  @eq_trans V (rfVpaddq128 V f z s d a b d i) (rfV128Lane V f z s a b i) (f (s a i) (s b i)) (rf_v128_at V f z s d a b i)
+    (pick_t V (rfLow i) (f (s a i) (s b i)) z hi)
+
+theorem rf_upper_difference (V : Type) (f : V -> V -> V) (z : V) (s : Nat -> Nat -> V) (d a b i : Nat) (h : Le two i) :
+    And (Eq V (rfPaddq V f s d b d i) (s d i)) (Eq V (rfVpaddq128 V f z s d a b d i) z) :=
+  @and_intro (Eq V (rfPaddq V f s d b d i) (s d i)) (Eq V (rfVpaddq128 V f z s d a b d i) z)
+    (@eq_trans V (rfPaddq V f s d b d i) (rfPaddqLane V f s d b i) (s d i) (rf_paddq_at V f s d b i)
+      (pick_f V (rfLow i) (f (s d i) (s b i)) (s d i) (rf_low_no i h)))
+    (@eq_trans V (rfVpaddq128 V f z s d a b d i) (rfV128Lane V f z s a b i) z (rf_v128_at V f z s d a b i)
+      (pick_f V (rfLow i) (f (s a i) (s b i)) z (rf_low_no i h)))
+
+theorem rf_vpaddq256_lanes (V : Type) (f : V -> V -> V) (s : Nat -> Nat -> V) (d a b i : Nat) :
+    Eq V (rfVpaddq256 V f s d a b d i) (f (s a i) (s b i)) :=
+  @eq_congr (Nat -> V) V (rfVpaddq256 V f s d a b d) (fun (j : Nat) => f (s a j) (s b j)) (fun (g : Nat -> V) => g i)
+    (rf_put_same (Nat -> V) s d (fun (j : Nat) => f (s a j) (s b j)))
+
+# eq_refl example: writing 5 to register 2 leaves register 3 alone (it holds 3).
+theorem rf_ex_put : Eq Nat (rfWrite64 (fun (i : Nat) => i) two five three) three := eq_refl three

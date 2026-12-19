@@ -268,6 +268,11 @@ GATES = [
      # The second slot of fill 2 2 [1, 2, 3] is claimed to hold two positions.
      'mwL) one))) one := eq_refl one', 'mwL) one))) two := eq_refl two',
      'mw_ex_fill'),
+    ('HwRegisterFile',
+     ['rfPut', 'rf_put_same', 'rf_put_other', 'rf_write32_parts', 'rf_write16_parts', 'rf_write8_parts', 'rf_high_word', 'rf_writeHigh8_parts', 'rf_paddq_low', 'rf_vpaddq128_low', 'rf_upper_difference', 'rf_vpaddq256_lanes', 'rf_ex_put'],
+     # Writing register 2 is claimed to clobber register 3 with the written value.
+     'two five three) three := eq_refl three', 'two five three) five := eq_refl five',
+     'rf_ex_put'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
