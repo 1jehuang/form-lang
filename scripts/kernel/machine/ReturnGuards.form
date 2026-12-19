@@ -1,0 +1,38 @@
+import ReturnTruth
+
+# Immediate extensions are those of the x86 instructions, not unsigned
+# approximations of TEST or a host flag encoding.
+def yChoose (F : Type1) (zf : F -> XBit) (f : F) (y n : XTest) : XTest := zf f XTest y n
+def yUserCS (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (xS8 b23)
+def yUserSS (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (xS8 b1b)
+def yTag (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (xS32 b00 b01 b00 b00)
+def yFilter (W M : Type1) (e : XEnv W M XTest) (band : W -> W -> W) (raw : W) : W :=
+  band raw (kLit W M e (xS32 bd5 b0d b25 b00))
+def ySanitize (W M : Type1) (e : XEnv W M XTest) (band bor : W -> W -> W) (raw : W) : W :=
+  bor (yFilter W M e band raw) (kLit W M e (xS32 b02 b02 b00 b00))
+def yBlocked (W M : Type1) (e : XEnv W M XTest) (band : W -> W -> W) (raw : W) : W :=
+  band raw (kLit W M e (xS32 b28 bf5 bff bff))
+
+def YCompare (W F : Type1) (cmp : W -> W -> F) (zf : F -> XBit) : Prop :=
+  forall (x y : W), YTruth (zf (cmp x y)) (HEq W x y)
+def YLogic (W F : Type1) (zero : W) (logic : W -> F) (zf : F -> XBit) : Prop :=
+  forall (x : W), YTruth (zf (logic x)) (HEq W x zero)
+
+# R12=tag, R13=first, R14=second, R15=third. These comparisons
+# involve both register and frame values, including the unmasked RDX.
+def YPermit (W M : Type1) (e : XEnv W M XTest) (band bor : W -> W -> W)
+    (tag first second third cx eleven vector ip raw usp : W) : Prop :=
+  YBoth (HEq W tag (yTag W M e))
+    (YBoth (HEq W vector (yTag W M e))
+    (YBoth (HEq W first ip)
+    (YBoth (HEq W first cx)
+    (YBoth (HEq W second usp)
+    (YBoth (HEq W third raw)
+    (YBoth (HEq W third (ySanitize W M e band bor raw))
+    (YBoth (HEq W third eleven)
+    (HEq W (yBlocked W M e band third) (kLit W M e xZero)))))))))
+
+def YPair (W M : Type1) (e : XEnv W M XTest) (band bor : W -> W -> W)
+    (tag first second third cx eleven vector ip raw usp : W) : Prop :=
+  YPermit W M e band bor tag first second third cx eleven vector ip raw usp ->
+  YBoth (HEq W cx ip) (HEq W eleven (ySanitize W M e band bor raw))

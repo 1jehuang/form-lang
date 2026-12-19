@@ -43,6 +43,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/UserSystem.form
 ./form --check scripts/kernel/machine/UserStable.form
 ./form --check scripts/kernel/machine/VisitFinal.form
+./form --check scripts/kernel/machine/ReturnFinal.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -468,6 +469,49 @@ stack bank, link slot and SP spill. It does not prove that any event must
 occur, that a particular handler policy is correct, or that the caller
 will resume. Tests alter the fetched instruction, a CALL displacement,
 vector padding and saved words, and omit the final application.
+
+### From the handler return or first user entry to the next CPU state
+
+[Returned](../scripts/kernel/machine/QuoteReturn.awk) reads the 229 bytes
+starting at the handler's return PC (`0x1004bd`), the 21 bytes of
+`bootFatal` and the 35 bytes of `kHalt`. It builds six exact byte walks:
+two overlapping validation paths, the POP sequence with and without CLC,
+and both parts of the fatal path. The publisher requires
+[installedReturns](../scripts/kernel/machine/ReturnFinal.form) and checks
+all three arguments of this application at their declared Form types:
+[validation and restore](../scripts/kernel/machine/ReturnTotal.form),
+[issue from protected bytes](../scripts/kernel/machine/ReturnGates.form)
+and [fatal output](../scripts/kernel/machine/ReturnHalt.form). Separate
+roots keep the expanded terms within the native checker's budget.
+
+[The result](../scripts/kernel/machine/ReturnRun.form) starts with a live
+frame, at DI for `kEnter` or SP for a handler return. It assumes neither
+that the frame contents pass validation nor which branch is taken:
+
+* Both entries check `(RIP | userSP) >> 47 == 0`. The handler path first
+  checks CS against `0x23`. Failure reaches `bootFatal` and executes the
+  modeled diagnostic and status writes with argument 127.
+* Success writes CS `0x23`, SS `0x1b` and flags
+  `(raw & 0x250dd5) | 0x202`. Form proves those reads after the stores,
+  agreement at the 19 other frame words and preservation of the protected
+  image through the installed user state. First user entry takes IRETQ.
+* For handler returns, the [nine tests](../scripts/kernel/machine/ReturnGuards.form)
+  decide the path. R12 and vector must both be 256. R13 must match RIP
+  and RCX, R14 must match user SP, and R15 must match raw flags, sanitized
+  flags and R11, with no bits set under `0xfffffffffffff528`. Only this
+  case uses SYSRETQ. The proof carries the first failed comparison through
+  the fallback, clears carry and follows the IRETQ path. Both cases
+  restore all 15 saved registers in the specified machine model.
+
+This uses fetch and decoder permissions, comparison, shift and flag laws,
+the [frame storage laws](../scripts/kernel/machine/ReturnMemory.form) and
+preservation by hidden register and privilege updates. It does not certify
+arbitrary hardware return behavior, or by itself show that the generated
+handler gets back to the return PC. Negative tests exchange STC and CLC in
+the ELF independently, drop the final application, and change guard,
+frame and result judgments in the proof sources.
+
+### Trust boundary and regression checks
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame

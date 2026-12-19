@@ -1,0 +1,66 @@
+import ReturnScan
+import ReturnPop
+
+# Four physical qword writes, in program order. RDX kept the old flags.
+def yWrite (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (band bor : W -> W -> W) (m : M) (sp tag cs ss fl : W) : M :=
+  let base := kSlot W M e sp;
+  let wr := kStore W M e;
+  let masked := yFilter W M e band (yRead W M e m sp b98);
+  let a := wr (put b0c m tag) (base b90) cs;
+  let b := wr a (base ba8) ss;
+  let c := wr b (base b98) masked;
+  wr c (base b98) fl
+
+def yPatched (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (band bor : W -> W -> W) (m : M) (sp tag : W) : M :=
+  yWrite W M e put band bor m sp tag (yUserCS W M e) (yUserSS W M e)
+    (ySanitize W M e band bor (yRead W M e m sp b98))
+
+def yThin (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp pc : W) (cf : XBit) : XState W M :=
+  let z := kLit W M e xZero;
+  xState W M m bp sp pc z z z z z z z cf xFalse
+
+def yBranch (W M F : Type1) (e : XEnv W M XTest) (cmp : W -> W -> F)
+    (zf carry : F -> XBit) (old fresh : M) (bp sp pc : W) (fg : F) : XState W M :=
+  yIf W M (zf (cmp pc (kAddr W M e b0b b02)))
+    (yThin W M e old bp sp pc (carry fg)) (yThin W M e fresh bp sp pc (carry fg))
+
+def yRefused (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (zf : F -> XBit) (setC clearC : F -> F) (carry : F -> XBit) (m : M) (bp sp tag : W) (fg : F) : XState W M :=
+  let f := yRead W M e m sp;
+  let unused := yWrite W M e put band bor m sp tag (f b90) (f ba8) (f b98);
+  yBranch W M F e cmp zf carry (put b0c m tag) unused bp sp (kAddr W M e b0b b02) fg
+
+def yReady (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (zf : F -> XBit) (setC clearC : F -> F) (carry : F -> XBit) (m : M) (bp sp tag : W) : XState W M :=
+  let f := yRead W M e m sp;
+  let old := put b0c m tag;
+  let fresh := yPatched W M e put band bor m sp tag;
+  let first := get b0d m;
+  let second := get b0e m;
+  let third := get b0f m;
+  let fg := setC (logic (yBlocked W M e band third));
+  let yes := yBranch W M F e cmp zf carry old fresh bp sp (kAddr W M e b7b b05) fg;
+  let no := yBranch W M F e cmp zf carry old fresh bp sp (kAddr W M e b7a b05);
+  yScan W M F e band bor cmp logic zf tag first second third
+    (f b60) (f b20) (f b78) (f b88) (f b98) (f ba0) yes no
+
+def yMerge (W M : Type1) (e : XEnv W M XTest) (bor : W -> W -> W) (m : M) (sp : W) : W :=
+  let f := yRead W M e m sp;
+  bor (f b88) (f ba0)
+
+def yValid (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (zf : F -> XBit) (setC clearC : F -> F) (carry : F -> XBit) (m : M) (bp sp tag : W) : XState W M :=
+  let fg := shift (yMerge W M e bor m sp) (kLit W M e (xS8 b2f));
+  yIf W M (zf fg) (yReady W M F e get put band bor shr cmp logic shift zf setC clearC carry m bp sp tag)
+    (yRefused W M F e get put band bor shr cmp logic shift zf setC clearC carry m bp sp tag fg)
+
+def yBefore (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (zf : F -> XBit) (setC clearC : F -> F) (carry : F -> XBit) (m : M) (bp sp : W) : XState W M :=
+  let fg := cmp (yRead W M e m sp b90) (yUserCS W M e);
+  let tag := get b0c m;
+  yIf W M (zf fg) (yValid W M F e get put band bor shr cmp logic shift zf setC clearC carry m bp sp tag)
+    (yRefused W M F e get put band bor shr cmp logic shift zf setC clearC carry m bp sp tag fg)

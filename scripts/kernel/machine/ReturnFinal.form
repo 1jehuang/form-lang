@@ -1,0 +1,71 @@
+import ReturnAuth
+import ReturnEngine
+import ReturnDevice
+import HeadPath
+
+# No path, register state after execution, or outcome is assumed.
+def YFinal : Prop := forall (W M F : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (zf : F -> XBit) (setC clearC : F -> F) (carry : F -> XBit)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (stop : HEmit W M),
+    HNextByte W M e inc ->
+      QHidden W M (FKeep W M mem win image) e put ->
+      YRetained W M (FKeep W M mem win image) sys slow ->
+      YByteOne W M e ->
+      YCompare W F cmp zf ->
+      YLogic W F (kLit W M e xZero) logic zf ->
+      YCarry F setC carry ->
+      YShift W M F e shr shift zf ->
+      QAllowed W M mem inc win image env e port (hLow bd1 b04 b10) kvEnterBytes (hLow b7a b05 b10)
+       (kvDecode W M F e get put band bor shr cmp logic shift (yChoose F zf) setC clearC carry) ->
+      QAllowed W M mem inc win image env e port (hLow bbd b04 b10) kvResumeBytes (hLow b7a b05 b10)
+       (kvDecode W M F e get put band bor shr cmp logic shift (yChoose F zf) setC clearC carry) ->
+      QAllowed W M mem inc win image env e port (hLow b7b b05 b10) kpBytes (hLow ba2 b05 b10)
+       (kpDecode W M e get put sys slow mask bit field) ->
+      QAllowed W M mem inc win image env e port (hLow b7a b05 b10) kpIretBytes (hLow ba2 b05 b10)
+       (kpDecode W M e get put sys slow mask bit field) ->
+      YDevice W M mem inc win image env e port get put stop -> YRestarts W M (hPhysical W M (kMachine W M port) (xFetch W M mem inc env)) (FKeep W M mem win image) e get put sys slow mask bit field band bor stop shr
+
+# The checker separately inhabits all three interfaces, on the same
+# frozen import graph as the receipt for the actual linked bytes.
+def YCertified : Prop := YEngine -> YGateProof -> YStopLaw -> YFinal
+
+theorem yVerified (dist : YDistance) : YCertified :=
+  fun (engine : YEngine) (proof : YGateProof) (halt : YStopLaw) =>
+  proof YFinal (fun (gates : YGateLaw) (issue : YIssueLaw)
+    (W M F : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (zf : F -> XBit) (setC clearC : F -> F) (carry : F -> XBit)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (stop : HEmit W M)
+    (next : HNextByte W M e inc)
+    (hidden : QHidden W M (FKeep W M mem win image) e put)
+    (retain : YRetained W M (FKeep W M mem win image) sys slow)
+    (faith : YByteOne W M e)
+    (check : YCompare W F cmp zf)
+    (test : YLogic W F (kLit W M e xZero) logic zf)
+    (stc : YCarry F setC carry)
+    (rule : YShift W M F e shr shift zf)
+    (allow0 : QAllowed W M mem inc win image env e port (hLow bd1 b04 b10) kvEnterBytes (hLow b7a b05 b10)
+       (kvDecode W M F e get put band bor shr cmp logic shift (yChoose F zf) setC clearC carry))
+    (allow1 : QAllowed W M mem inc win image env e port (hLow bbd b04 b10) kvResumeBytes (hLow b7a b05 b10)
+       (kvDecode W M F e get put band bor shr cmp logic shift (yChoose F zf) setC clearC carry))
+    (allow2 : QAllowed W M mem inc win image env e port (hLow b7b b05 b10) kpBytes (hLow ba2 b05 b10)
+       (kpDecode W M e get put sys slow mask bit field))
+    (allow3 : QAllowed W M mem inc win image env e port (hLow b7a b05 b10) kpIretBytes (hLow ba2 b05 b10)
+       (kpDecode W M e get put sys slow mask bit field))
+    (device : YDevice W M mem inc win image env e port get put stop) =>
+    gates W M F mem inc win image env e port get put band bor shr cmp logic shift zf setC clearC carry sys slow mask bit field dist
+      (issue W M mem inc win image env e port next) allow0 allow1 allow2 allow3
+      (YEnd W M (hPhysical W M (kMachine W M port) (xFetch W M mem inc env)) (FKeep W M mem win image) e stop ->
+       YRestarts W M (hPhysical W M (kMachine W M port) (xFetch W M mem inc env)) (FKeep W M mem win image) e get put sys slow mask bit field band bor stop shr)
+      (engine W M F (hPhysical W M (kMachine W M port) (xFetch W M mem inc env)) (FKeep W M mem win image) e get put band bor shr cmp logic shift zf setC clearC carry stop sys slow mask bit field
+        (hTrans W M (kMachine W M port) (xFetch W M mem inc env))
+        (hPost W M (kMachine W M port) (xFetch W M mem inc env))
+        hidden retain faith check test stc rule)
+      (halt W M mem inc win image env e port get put stop dist next device))

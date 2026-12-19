@@ -212,12 +212,13 @@ while (( $# )); do
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
       -v rates="$work/Rates.form" -v budgets="$work/budgets" \
-      -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" \
+      -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" -v exits="$work/Returned.form" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
       -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
-      -f "$q/QuotePages.awk" -f "$q/QuoteVisit.awk" -f "$q/QuoteImage.awk" >"$work/unit"
+      -f "$q/QuotePages.awk" -f "$q/QuoteVisit.awk" -f "$q/QuoteReturn.awk" \
+      -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
   cat "$work/unit" >>"$work/claims"
 done
@@ -287,13 +288,13 @@ closure() {
     fi
   done
 }
-# Form 0.4.0 cannot admit the entire expanded trap proof in one module.
-# Force the exact type of each argument of QCertified in Form. Merely
+# Form 0.4.0 cannot admit the entire expanded trap and return proofs in one module.
+# Force the exact type of each argument of QCertified and YCertified in Form. Merely
 # reusing a theorem name at a weaker type does not discharge it.
-trap_law() {
+bound_law() {
   local root=$1 type=$2 name=$3
   shift 3
-  printf 'import Visit%s\n\ntheorem bound%s : %s := %s\n' \
+  printf 'import %s\n\ntheorem bound%s : %s := %s\n' \
     "$root" "$root" "$type" "$name" >"$work/Bind$root.form" || return 1
   closure "Bind$root" "$name" "bound$root" "$@"
 }
@@ -308,7 +309,9 @@ if (( kernel )); then
   closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
       run{1..16} step{1..20} started verifiedStart &
   pids+=("$!")
-  closure StackExecution zOpen zNoOver zUniform zPay zBegin zVisitPay zEntryOpen zFirst zExtend \
+  closure Returned exit{Resume,Enter,Tests,Start,Handler,Clear,Pop,Slow,Fatal,Halt} \
+      yAppend yDistance returnBytes yVerified installedReturns &&
+    closure StackExecution zOpen zNoOver zUniform zPay zBegin zVisitPay zEntryOpen zFirst zExtend \
       zPaid zRegion zInside zService zEntryOk zLocalOk zPushOk zCalls zEnters zRestore \
       zFetch zHandover zDescend zSave zHold zBook zBookLive zActivate zMemory zRetire &
   pids+=("$!")
@@ -332,8 +335,9 @@ if (( kernel )); then
     closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
     closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
       jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
-    trap_law Storage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
-    trap_law Proof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &
+    bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
+    bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
+    bound_law ReturnHalt YStopLaw yStopLaw kmFatalReady hServiceHalt yPanic &
   pids+=("$!")
   closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
@@ -342,7 +346,9 @@ if (( kernel )); then
     closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
     closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
     closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&
-    trap_law Results QResults qResults qOutSys qOutError qOutSimple &
+    bound_law VisitResults QResults qResults qOutSys qOutError qOutSimple &&
+    bound_law ReturnGates YGateProof yGateProof yLift yIssue yGateLaw \
+      kvReadyEnter kvReadyResume kpPopReady kpIretReady &
   pids+=("$!")
   (
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
@@ -353,8 +359,8 @@ if (( kernel )); then
     closure UserSystem uDecide uExpose uGrant uDest uCommitted uExact uImage uServe uInterval \
         uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem &&
     closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun &&
-    trap_law Control QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
-    trap_law Catalog QVCheck qVectors qIndex qRebase qIssue qTable
+    bound_law VisitControl QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
+    bound_law VisitCatalog QVCheck qVectors qIndex qRebase qIssue qTable
   ) &
   pids+=("$!")
   (
@@ -364,8 +370,10 @@ if (( kernel )); then
     closure HeadLaunch hToString hServicePrint hServiceHalt hRules hLaunch &&
     closure HeadKernel hBridge hAdvance hAttach hKernel &&
     closure PageFinal jMap jLift jUse jFour jService jWalkFile jShort jLimitFile jFinal &&
-    trap_law Entrance QEntryProof qEntry qLift qEvent qSysReady qSyscall qRaiseOne qRaiseTwo &&
-    trap_law Router QRCheck qRouted qBare qDirect qMatchCall qIssue
+    bound_law VisitEntrance QEntryProof qEntry qLift qEvent qSysReady qSyscall qRaiseOne qRaiseTwo &&
+    bound_law VisitRouter QRCheck qRouted qBare qDirect qMatchCall qIssue &&
+    bound_law ReturnTotal YEngine yTotal yEngine yCheck yTestCS yScanRule yFailed yCommit \
+      yEnter yResume yFields ySameRead ySafe yExitKeep yPair yMatch yFast ySlow yFinishLaw
   ) &
   pids+=("$!")
   join

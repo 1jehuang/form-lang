@@ -1,0 +1,63 @@
+import ReturnRule
+import RestoreGate
+import HeadWord
+
+# User-visible register vector, read through the *post-validation*
+# memory. Neither the saved cause nor the error word is a GPR.
+def yRead (W M : Type1) (e : XEnv W M XTest) (m : M) (sp : W) (off : XByte) : W :=
+  kLoad W M e m (kSlot W M e sp off)
+def yHidden (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (m : M) (sp : W) : M :=
+  let f := yRead W M e m sp;
+  let a := put b03 m (f b68);
+  let b := put b0a a (f b28);
+  let c := put b0b b (f b20);
+  let d := put b0c c (f b18);
+  let g := put b0d d (f b10);
+  let h := put b0e g (f b08);
+  put b0f h (f b00)
+
+def yInstalled (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (m : M) (sp : W) (fast : XBit) (raw : W) : M :=
+  let f := yRead W M e m sp;
+  let mem := yHidden W M e put m sp;
+  let installed := fast M (sys mem raw) (slow mem (f b90) (f ba8) raw);
+  let fl := mask fast m raw;
+  put b11 (put b10 installed (field b09 fl)) (field b0a fl)
+
+def yResult (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (m : M) (sp : W) (fast : XBit) (ip raw : W) : XState W M :=
+  let f := yRead W M e m sp;
+  let fl := mask fast m raw;
+  let n := yInstalled W M e get put sys slow mask bit field m sp fast raw;
+  xState W M n (f b40) (f ba0) ip (f b70) (f b48) (f b50) (f b58)
+    (f b60) (f b38) (f b30) (bit b00 fl) (bit b06 fl)
+
+def yUser (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) (m : M) (sp : W) (fast : XBit) : HAt W M :=
+  let f := yRead W M e m sp;
+  qSee W M e (yResult W M e get put sys slow mask bit field m sp fast (f b88) (f b98))
+
+def YFast (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) : Prop :=
+  YOnce W M go keep e (kAddr W M e b7b b05) kCF xId
+    (kpRestore W M e get put sys slow mask bit field kpKeep) ->
+  forall (m : M) (bp sp : W), keep m ->
+    let f := yRead W M e m sp;
+    HEq W (f b60) (f b88) -> HEq W (f b20) (f b98) ->
+    go (yCF W M e m bp sp (kAddr W M e b7b b05) xTrue)
+      (yUser W M e get put sys slow mask bit field m sp xTrue)
+
+def YSlow (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) : Prop :=
+  YOnce W M go keep e (kAddr W M e b7a b05) xDrop xId
+    (kpRestore W M e get put sys slow mask bit field rpClc) ->
+  forall (m : M) (bp sp : W), keep m ->
+    go (hHere W M e m bp sp (kAddr W M e b7a b05))
+      (yUser W M e get put sys slow mask bit field m sp xFalse)

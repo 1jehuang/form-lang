@@ -64,6 +64,19 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_return_execution(self):
+        self.check_mutations([
+            ('ReturnEnter', 'ReturnEnter', 'go (hInput W M e m bp sp', 'go (hInput W M e m bp bp', 'yEnter'),
+            ('ReturnResume', 'ReturnResume', 'go (yAtResume W M e m bp sp ax)', 'go (yAtResume W M e m bp sp sp)', 'yResume'),
+            ('ReturnCons', 'ReturnTruth', '(zf f) prog (no f)', '(zf f) (no f) prog', 'yCons'),
+            ('ReturnSameRead', 'ReturnMemory', 'HEq W (f d) (yRead W M e m sp d)', 'HEq W (f d) (yRead W M e m sp b98)', 'ySameRead'),
+            ('ReturnFields', 'ReturnMemory', 'HEq W (f b90) (yUserCS', 'HEq W (f ba8) (yUserCS', 'yFields'),
+            ('ReturnSafe', 'ReturnMemory', 'keep (yPatched W M e put band bor m sp tag)', 'keep (yPatched W M e put band bor m tag sp)', 'ySafe'),
+            ('ReturnFast', 'ReturnPop', 'b7b b05) xTrue', 'b7b b05) xFalse', 'yFast'),
+            ('ReturnSlow', 'ReturnPop', 'field m sp xFalse)', 'field m sp xTrue)', 'ySlow'),
+            ('ReturnPanic', 'ReturnDead', 'go (hHere W M e m bp sp', 'go (hHere W M e m bp bp', 'yPanic'),
+        ])
+
     def test_trap_execution(self):
         self.check_mutations([
             ('VisitEvents', 'VisitEvents', 'R (x2 b0f b05) (keSysHW W M e put flags install) ->', 'R (x2 b0f b06) (keSysHW W M e put flags install) ->', 'qSysReady'),
@@ -100,17 +113,37 @@ class LinkedBytes(unittest.TestCase):
 
         # Even when every individual vector, span and target is proved,
         # omitting the application to the actual code must fail closed.
+        self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedTraps')
+
+    def missing_receipt(self, adapter, module, theorem):
         script = self.work / 'machine' / CHECK.name
         shutil.copytree(CHECK.parent, script.parent)
         for src in CHECK.parent.parent.glob('*.form'):
             shutil.copyfile(src, self.work / src.name)
-        quote = script.parent / 'QuoteVisit.awk'
+        quote = script.parent / adapter
         text = quote.read_text()
-        marker = 'print "theorem installedTraps :'
+        marker = f'print "theorem {theorem} :'
         self.assertEqual(text.count(marker), 1)
-        quote.write_text(text.replace(marker, 'print "# omitted installedTraps :'))
+        quote.write_text(text.replace(marker, f'print "# omitted {theorem} :'))
         self.check(KERNEL, kernel=True, script=script,
-                   error='incomplete machine evidence: Visited.installedTraps')
+                   error=f'incomplete machine evidence: {module}.{theorem}')
+
+    def test_return_receipts(self):
+        # Preserve all distances and all generated code. Change just
+        # STC to CLC in the guard cascade, then CLC to STC on fallback.
+        data = KERNEL.read_bytes()
+        slow, _ = locate(KERNEL, 'bootIret')
+        self.assertEqual(data[slow-3:slow+1], bytes.fromhex('f9 eb 01 f8'))
+        for offset in (slow - 3, slow):
+            with self.subTest(offset=offset):
+                broken = bytearray(data)
+                broken[offset] ^= 1
+                candidate = self.work / KERNEL.name
+                candidate.write_bytes(broken)
+                log = self.check(candidate, kernel=True, error=PROOF)
+                self.assertIn('declaration returnBytes failed type checking', log)
+
+        self.missing_receipt('QuoteReturn.awk', 'Returned', 'installedReturns')
 
     def test_user_access(self):
         self.check_mutations([
