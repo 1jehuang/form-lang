@@ -405,3 +405,168 @@ theorem rl_init (I : Th -> Prop) : forall (l : Ths), AllT (Init I) l -> RL I l l
 theorem reduction_of_invariant (I : Th -> Prop) (inv : Discipline I) (c d : Cfg) (init : AllT (Init I) (ths c)) (h : Reach c d) (fin : Final d) : Runs c d :=
   @eq_subst Cfg (mkCfg (ths c) (mem c)) c (fun (z : Cfg) => Runs z d) (@eq_symm Cfg c (mkCfg (ths c) (mem c)) (cfg_eta c))
     (simulate I inv c d h fin (ths c) (rl_init I (ths c) init))
+
+# Abstract last-store address. A clobbered register is not evidence of aliasing.
+def Mark : Type := %type
+def mclean : Mark := %ctor
+def mknown : Nat -> Mark := %ctor
+def munknown : Mark := %ctor
+def markRec : forall (C : Mark -> Type), C mclean -> (forall (x : Nat), C (mknown x)) -> C munknown -> forall (d : Mark), C d := %rec
+def markInd : forall (C : Mark -> Prop), C mclean -> (forall (x : Nat), C (mknown x)) -> C munknown -> forall (d : Mark), C d := %rec
+
+def clobber : Mark -> Nat -> Mark := fun (d : Mark) (rd : Nat) =>
+  markRec (fun (d : Mark) => Mark) mclean (fun (x : Nat) => pick Mark (beq rd x) munknown (mknown x)) munknown d
+def holds : Mark -> Heap -> Buf -> Prop := fun (d : Mark) (r : Heap) (b : Buf) => Or (Eq Buf b bnil)
+  (markRec (fun (d : Mark) => Prop) Falsity (fun (x : Nat) => Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r x) v)))) Truth d)
+def permits : Mark -> Nat -> Bit := fun (d : Mark) (ra : Nat) => markRec (fun (d : Mark) => Bit) yes (fun (x : Nat) => beq x ra) no d
+
+# Fences and locked operations reset the obligation. Unsupported widths fail closed.
+def scan : Ops -> Mark -> Bit := opsRec (fun (l : Ops) => Mark -> Bit) (fun (d : Mark) => yes)
+  (fun (o : TOp) (q : Ops) (go : Mark -> Bit) (d : Mark) =>
+    topRec (fun (o : TOp) => Bit)
+      (basicRec (fun (x : Basic) => Bit)
+        (fun (rd n : Nat) => go (clobber d rd))
+        (fun (rd x y : Nat) => go (clobber d rd))
+        (fun (rd x y : Nat) => go (clobber d rd))
+        (fun (rd ra : Nat) => andB (permits d ra) (go (clobber d rd)))
+        (fun (x y : Nat) => go (mknown x))
+        (go mclean)
+        (fun (k : SW) (rd ra : Nat) => no)
+        (fun (k : SW) (ra rs : Nat) => no))
+      (fun (rd ra rs : Nat) => go mclean)
+      (fun (rd ra rx rn : Nat) => go mclean)
+      (fun (rd ra rs : Nat) => go mclean)
+      (go mclean) o)
+
+def Checked : Th -> Prop := fun (t : Th) => Ex Mark (fun (d : Mark) => And (holds d (regs t) (buf t)) (Holds (scan (prog t) d)))
+
+theorem same_back (b c : Bit) (e : Same b c) (P : Bit -> Prop) (h : P c) : P b := e (fun (z : Bit) => P z -> P b) (fun (q : P b) => q) h
+def btail : Buf -> Buf := bufRec (fun (x : Buf) => Buf) bnil (fun (a v : Nat) (t r : Buf) => t)
+theorem cons_ne (a v : Nat) (b : Buf) (e : Eq Buf (bcons a v b) bnil) : Falsity :=
+  holds_no (@eq_subst Buf bnil (bcons a v b) (fun (z : Buf) => Holds (isNilB z)) (@eq_symm Buf (bcons a v b) bnil e) decide)
+
+def SafeM : Heap -> Buf -> Nat -> Prop := fun (r : Heap) (b : Buf) (ra : Nat) =>
+  Or (Eq Buf b bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r ra) v))))
+theorem safe_mark (r : Heap) (b : Buf) (ra : Nat) : forall (d : Mark), holds d r b -> Holds (permits d ra) -> SafeM r b ra :=
+  markInd (fun (d : Mark) => holds d r b -> Holds (permits d ra) -> SafeM r b ra)
+    (fun (h : Or (Eq Buf b bnil) Falsity) (p : Holds yes) =>
+      h (SafeM r b ra) (fun (e : Eq Buf b bnil) => @or_inl (Eq Buf b bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r ra) v)))) e)
+        (fun (f : Falsity) => f (SafeM r b ra)))
+    (fun (x : Nat) (h : holds (mknown x) r b) (p : Holds (beq x ra)) => beq_sound x ra p (fun (z : Nat) => holds (mknown z) r b) h)
+    (fun (h : holds munknown r b) (p : Holds no) => holds_no p (SafeM r b ra))
+
+def CheckedSafe : Th -> Prop := fun (t : Th) => Checked t -> Safe t
+theorem checked_safe : forall (t : Th), Checked t -> Safe t :=
+  thInd CheckedSafe (fun (q : Ops) (r : Heap) (b : Buf) (h : Checked (mkTh q r b)) (rd ra : Nat) (p : Ops) (hp : Eq Ops q (ocons (basic (ld rd ra)) p)) =>
+    h (SafeM r b ra) (fun (d : Mark) (k : And (holds d r b) (Holds (scan q d))) =>
+      safe_mark r b ra d (@and_left (holds d r b) (Holds (scan q d)) k)
+        (@and_left (Holds (permits d ra)) (Holds (scan p (clobber d rd)))
+          (and_split (permits d ra) (scan p (clobber d rd))
+            (@eq_subst Ops q (ocons (basic (ld rd ra)) p) (fun (z : Ops) => Holds (scan z d)) hp (@and_right (holds d r b) (Holds (scan q d)) k))))))
+
+def FlushG : Heap -> Nat -> Nat -> Buf -> Nat -> Nat -> Buf -> Prop := fun (r : Heap) (a v : Nat) (b : Buf) (x w : Nat) (l : Buf) =>
+  Eq Buf (bcons a v b) (bsnoc l (r x) w) -> holds (mknown x) r b
+theorem mark_flush (r : Heap) (a v : Nat) (b : Buf) : forall (d : Mark), holds d r (bcons a v b) -> holds d r b :=
+  markInd (fun (d : Mark) => holds d r (bcons a v b) -> holds d r b)
+    (fun (g : holds mclean r (bcons a v b)) =>
+      g (holds mclean r b) (fun (e : Eq Buf (bcons a v b) bnil) => cons_ne a v b e (holds mclean r b)) (fun (f : Falsity) => f (holds mclean r b)))
+    (fun (x : Nat) (g : holds (mknown x) r (bcons a v b)) =>
+      g (holds (mknown x) r b) (fun (e : Eq Buf (bcons a v b) bnil) => cons_ne a v b e (holds (mknown x) r b))
+        (fun (k : Ex Buf (fun (l : Buf) => Ex Nat (fun (w : Nat) => Eq Buf (bcons a v b) (bsnoc l (r x) w)))) =>
+          k (holds (mknown x) r b) (fun (l : Buf) (k2 : Ex Nat (fun (w : Nat) => Eq Buf (bcons a v b) (bsnoc l (r x) w))) =>
+            k2 (holds (mknown x) r b) (fun (w : Nat) =>
+              bufInd (FlushG r a v b x w)
+                (fun (e : Eq Buf (bcons a v b) (bcons (r x) w bnil)) =>
+                  @or_inl (Eq Buf b bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r x) v))))
+                    (@eq_congr Buf Buf (bcons a v b) (bcons (r x) w bnil) btail e))
+                (fun (a2 v2 : Nat) (l2 : Buf) (ih : FlushG r a v b x w l2) (e : Eq Buf (bcons a v b) (bcons a2 v2 (bsnoc l2 (r x) w))) =>
+                  @or_inr (Eq Buf b bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r x) v))))
+                    (ex_intro (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r x) v))) l2
+                      (ex_intro (fun (v : Nat) => Eq Buf b (bsnoc l2 (r x) v)) w
+                        (@eq_congr Buf Buf (bcons a v b) (bcons a2 v2 (bsnoc l2 (r x) w)) btail e))))
+                l))))
+    (fun (g : holds munknown r (bcons a v b)) => @or_inr (Eq Buf b bnil) Truth truth)
+
+def KnownW : Heap -> Buf -> Nat -> Nat -> Nat -> Bit -> Prop := fun (r : Heap) (b : Buf) (x rd k : Nat) (c : Bit) =>
+  holds (pick Mark c munknown (mknown x)) (fun (j : Nat) => pick Nat (beq rd j) k (r j)) b
+def KnownR : Heap -> Buf -> Nat -> Nat -> Bit -> Prop := fun (r : Heap) (b : Buf) (x k : Nat) (c : Bit) =>
+  Or (Eq Buf b bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (pick Nat c k (r x)) v))))
+theorem mark_write (r : Heap) (b : Buf) (rd k : Nat) : forall (d : Mark), holds d r b -> holds (clobber d rd) (upd r rd k) b :=
+  markInd (fun (d : Mark) => holds d r b -> holds (clobber d rd) (upd r rd k) b)
+    (fun (h : holds mclean r b) => h)
+    (fun (x : Nat) (h : holds (mknown x) r b) =>
+      sc_cases (beq rd x) (KnownW r b x rd k (beq rd x))
+        (fun (e : Same (beq rd x) yes) => same_back (beq rd x) yes e (KnownW r b x rd k) (@or_inr (Eq Buf b bnil) Truth truth))
+        (fun (e : Same (beq rd x) no) => same_back (beq rd x) no e (KnownW r b x rd k) (same_back (beq rd x) no e (KnownR r b x k) h)))
+    (fun (h : holds munknown r b) => h)
+
+def KGoal : Ops -> Res -> Prop := fun (p : Ops) (x : Res) => resRec (fun (x : Res) => Prop) Truth (fun (r2 : Heap) (b2 : Buf) (n2 : Heap) => Checked (mkTh p r2 b2)) x
+theorem checked_intro (p : Ops) (r : Heap) (b : Buf) (d : Mark) (g : holds d r b) (hc : Holds (scan p d)) : Checked (mkTh p r b) :=
+  ex_intro (fun (d : Mark) => And (holds d r b) (Holds (scan p d))) d (@and_intro (holds d r b) (Holds (scan p d)) g hc)
+theorem retire_chk (p : Ops) (r2 : Heap) (n2 : Heap) (hc : Holds (scan p mclean)) : forall (b : Buf), KGoal p (retire b (rsome r2 bnil n2)) :=
+  bufInd (fun (b : Buf) => KGoal p (retire b (rsome r2 bnil n2)))
+    (checked_intro p r2 bnil mclean (@or_inl (Eq Buf bnil bnil) Falsity (eq_refl bnil)) hc)
+    (fun (a v : Nat) (t : Buf) (ih : KGoal p (retire t (rsome r2 bnil n2))) => truth)
+
+def KeepG : Ops -> Heap -> Buf -> Heap -> Mark -> TOp -> Prop := fun (p : Ops) (r : Heap) (b : Buf) (n : Heap) (d : Mark) (o : TOp) =>
+  holds d r b -> Holds (scan (ocons o p) d) -> KGoal p (exec1 o r b n)
+theorem keep_op (p : Ops) (r : Heap) (b : Buf) (n : Heap) (d : Mark) : forall (o : TOp), KeepG p r b n d o :=
+  topInd (KeepG p r b n d)
+    (basicInd (fun (x : Basic) => KeepG p r b n d (basic x))
+      (fun (rd k : Nat) (g : holds d r b) (hc : Holds (scan p (clobber d rd))) => checked_intro p (upd r rd k) b (clobber d rd) (mark_write r b rd k d g) hc)
+      (fun (rd x y : Nat) (g : holds d r b) (hc : Holds (scan p (clobber d rd))) =>
+        checked_intro p (upd r rd (add (r x) (r y))) b (clobber d rd) (mark_write r b rd (add (r x) (r y)) d g) hc)
+      (fun (rd x y : Nat) (g : holds d r b) (hc : Holds (scan p (clobber d rd))) =>
+        checked_intro p (upd r rd (natSub (r x) (r y))) b (clobber d rd) (mark_write r b rd (natSub (r x) (r y)) d g) hc)
+      (fun (rd ra : Nat) (g : holds d r b) (hc : Holds (andB (permits d ra) (scan p (clobber d rd)))) =>
+        checked_intro p (upd r rd (readB b n (r ra))) b (clobber d rd) (mark_write r b rd (readB b n (r ra)) d g)
+          (@and_right (Holds (permits d ra)) (Holds (scan p (clobber d rd))) (and_split (permits d ra) (scan p (clobber d rd)) hc)))
+      (fun (x y : Nat) (g : holds d r b) (hc : Holds (scan p (mknown x))) =>
+        checked_intro p r (bsnoc b (r x) (r y)) (mknown x)
+          (@or_inr (Eq Buf (bsnoc b (r x) (r y)) bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf (bsnoc b (r x) (r y)) (bsnoc l (r x) v))))
+            (ex_intro (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf (bsnoc b (r x) (r y)) (bsnoc l (r x) v))) b
+              (@ex_intro Nat (fun (v : Nat) => Eq Buf (bsnoc b (r x) (r y)) (bsnoc b (r x) v)) (r y) (eq_refl (bsnoc b (r x) (r y))))))
+          hc)
+      (fun (g : holds d r b) (hc : Holds (scan p mclean)) => retire_chk p r n hc b)
+      (fun (k : SW) (rd ra : Nat) (g : holds d r b) (hc : Holds no) => truth)
+      (fun (k : SW) (ra rs : Nat) (g : holds d r b) (hc : Holds no) => truth))
+    (fun (rd ra rs : Nat) (g : holds d r b) (hc : Holds (scan p mclean)) => retire_chk p (upd r rd (n (r ra))) (upd n (r ra) (r rs)) hc b)
+    (fun (rd ra rx rn : Nat) (g : holds d r b) (hc : Holds (scan p mclean)) =>
+      retire_chk p (upd r rd (n (r ra))) (pick Heap (beq (n (r ra)) (r rx)) (upd n (r ra) (r rn)) n) hc b)
+    (fun (rd ra rs : Nat) (g : holds d r b) (hc : Holds (scan p mclean)) => retire_chk p (upd r rd (n (r ra))) (upd n (r ra) (add (n (r ra)) (r rs))) hc b)
+    (fun (g : holds d r b) (hc : Holds (scan p mclean)) => retire_chk p r n hc b)
+
+def KeepS : Th -> Heap -> Th -> Heap -> Prop := fun (t : Th) (m : Heap) (t2 : Th) (m2 : Heap) => Checked t -> Checked t2
+theorem checked_keep (t : Th) (m : Heap) (t2 : Th) (m2 : Heap) (h : Checked t) (st : TStep t m t2 m2) : Checked t2 :=
+  st KeepS
+    (fun (p : Ops) (r : Heap) (a v : Nat) (rest : Buf) (n : Heap) (h : Checked (mkTh p r (bcons a v rest))) =>
+      h (Checked (mkTh p r rest)) (fun (d : Mark) (k : And (holds d r (bcons a v rest)) (Holds (scan p d))) =>
+        checked_intro p r rest d (mark_flush r a v rest d (@and_left (holds d r (bcons a v rest)) (Holds (scan p d)) k)) (@and_right (holds d r (bcons a v rest)) (Holds (scan p d)) k)))
+    (fun (o : TOp) (p : Ops) (r : Heap) (b : Buf) (n : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap) (e : Eq Res (exec1 o r b n) (rsome r2 b2 n2)) (h : Checked (mkTh (ocons o p) r b)) =>
+      h (Checked (mkTh p r2 b2)) (fun (d : Mark) (k : And (holds d r b) (Holds (scan (ocons o p) d))) =>
+        @eq_subst Res (exec1 o r b n) (rsome r2 b2 n2) (KGoal p) e
+          (keep_op p r b n d o (@and_left (holds d r b) (Holds (scan (ocons o p) d)) k) (@and_right (holds d r b) (Holds (scan (ocons o p) d)) k))))
+    h
+
+theorem checked_discipline : Discipline Checked :=
+  @and_intro (forall (t : Th), Checked t -> Safe t) (forall (t : Th) (m : Heap) (t2 : Th) (m2 : Heap), Checked t -> TStep t m t2 m2 -> Checked t2)
+    checked_safe checked_keep
+
+def chkT : Ths -> Bit := thsRec (fun (l : Ths) => Bit) yes (fun (h : Th) (t : Ths) (r : Bit) => andB (andB (isNilB (buf h)) (scan (prog h) mclean)) r)
+def check : Cfg -> Bit := fun (c : Cfg) => chkT (ths c)
+theorem init_ok : forall (l : Ths), Holds (chkT l) -> AllT (Init Checked) l :=
+  thsInd (fun (l : Ths) => Holds (chkT l) -> AllT (Init Checked) l) (fun (h : Holds yes) => truth)
+    (fun (a : Th) (t : Ths) (ih : Holds (chkT t) -> AllT (Init Checked) t) (h : Holds (andB (andB (isNilB (buf a)) (scan (prog a) mclean)) (chkT t))) =>
+      have h1 : And (Holds (andB (isNilB (buf a)) (scan (prog a) mclean))) (Holds (chkT t)) := and_split (andB (isNilB (buf a)) (scan (prog a) mclean)) (chkT t) h;
+      have h2 : And (Holds (isNilB (buf a))) (Holds (scan (prog a) mclean)) :=
+        and_split (isNilB (buf a)) (scan (prog a) mclean) (@and_left (Holds (andB (isNilB (buf a)) (scan (prog a) mclean))) (Holds (chkT t)) h1);
+      have eb : Eq Buf (buf a) bnil := nilB_eq (buf a) (@and_left (Holds (isNilB (buf a))) (Holds (scan (prog a) mclean)) h2);
+      @and_intro (Init Checked a) (AllT (Init Checked) t)
+        (@and_intro (Eq Buf (buf a) bnil) (Checked a) eb
+          (ex_intro (fun (d : Mark) => And (holds d (regs a) (buf a)) (Holds (scan (prog a) d))) mclean
+            (@and_intro (holds mclean (regs a) (buf a)) (Holds (scan (prog a) mclean)) (@or_inl (Eq Buf (buf a) bnil) Falsity eb)
+              (@and_right (Holds (isNilB (buf a))) (Holds (scan (prog a) mclean)) h2))))
+        (ih (@and_right (Holds (andB (isNilB (buf a)) (scan (prog a) mclean))) (Holds (chkT t)) h1)))
+
+theorem reduction (c d : Cfg) (ok : Holds (check c)) (h : Reach c d) (fin : Final d) : Runs c d :=
+  reduction_of_invariant Checked checked_discipline c d (init_ok (ths c) ok) h fin
