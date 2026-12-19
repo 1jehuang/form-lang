@@ -1,5 +1,6 @@
 import ByteZero
 import ByteGEval
+import ByteWin
 
 # Port of Sys/ByteMem.lean, lowering of word programs (Stmt, NatExec) to the
 # byte machine (BStmt, ByteMach) with base b256. Names: Lean lowerB/lower are
@@ -62,3 +63,89 @@ def Fit64 : Basic -> MSt -> Prop := fun (b : Basic) (st : MSt) => basicRec (fun 
 
 def BRel : MSt -> BSt -> Prop := fun (st : MSt) (b : BSt) =>
   And (Eq (Nat -> Nat) (bregs b) (sregs st)) (And (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a)))
+
+def swIndL : forall (C : SW -> Prop), C b1 -> C b2 -> C b4 -> forall (k : SW), C k := %rec
+theorem brR (st : MSt) (b : BSt) (h : BRel st b) : Eq (Nat -> Nat) (bregs b) (sregs st) :=
+  @and_left (Eq (Nat -> Nat) (bregs b) (sregs st)) (And (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a))) h
+theorem brW (st : MSt) (b : BSt) (h : BRel st b) : WF b256 (bmem b) :=
+  @and_left (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a))
+    (@and_right (Eq (Nat -> Nat) (bregs b) (sregs st)) (And (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a))) h)
+theorem brM (st : MSt) (b : BSt) (h : BRel st b) (a : Nat) : Eq Nat (wordView (bmem b) a) (smem st a) :=
+  @and_right (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a))
+    (@and_right (Eq (Nat -> Nat) (bregs b) (sregs st)) (And (WF b256 (bmem b)) (forall (a : Nat), Eq Nat (wordView (bmem b) a) (smem st a))) h) a
+theorem brI (r1 r2 : Nat -> Nat) (m1 : Mem) (m2 : Nat -> Nat) (er : Eq (Nat -> Nat) r1 r2) (w : WF b256 m1) (em : forall (a : Nat), Eq Nat (wordView m1 a) (m2 a)) :
+    BRel (mst r2 m2) (bst r1 m1) :=
+  @and_intro (Eq (Nat -> Nat) r1 r2) (And (WF b256 m1) (forall (a : Nat), Eq Nat (wordView m1 a) (m2 a))) er
+    (@and_intro (WF b256 m1) (forall (a : Nat), Eq Nat (wordView m1 a) (m2 a)) w em)
+# A register write of equal values keeps the relation.
+theorem relU (st : MSt) (b : BSt) (h : BRel st b) (rd vb vs : Nat) (e : Eq Nat vb vs) :
+    BRel (mst (upd (sregs st) rd vs) (smem st)) (bst (upd (bregs b) rd vb) (bmem b)) :=
+  brI (upd (bregs b) rd vb) (upd (sregs st) rd vs) (bmem b) (smem st)
+    (@eq_trans (Nat -> Nat) (upd (bregs b) rd vb) (upd (sregs st) rd vb) (upd (sregs st) rd vs)
+      (eq_congr (fun (f : Nat -> Nat) => upd f rd vb) (brR st b h)) (eq_congr (upd (sregs st) rd) e))
+    (brW st b h) (brM st b h)
+theorem regE (st : MSt) (b : BSt) (h : BRel st b) (r : Nat) : Eq Nat (bregs b r) (sregs st r) :=
+  eq_congr (fun (f : Nat -> Nat) => f r) (brR st b h)
+
+theorem sub_back (a b : Nat) (h : Holds (leb a b)) : Eq Nat (add a (natSub b a)) b :=
+  bn_leb_ex a b h (Eq Nat (add a (natSub b a)) b) (fun (k : Nat) (e : Eq Nat b (add a k)) =>
+    @eq_subst Nat (add a k) b (fun (z : Nat) => Eq Nat (add a (natSub z a)) z) (eq_symm e) (al_ a (bn_add_sub_left a k)))
+theorem n256_b : Eq Nat n256 b256 := eq_refl b256
+theorem ppw (e : Nat) : Eq Nat (natPow n256 e) (pw b256 e) := eq_trans (pw_pow n256 e) (eq_congr (fun (B : Nat) => pw B e) n256_b)
+theorem x_split (x : Nat) : Eq Nat (add (mulR eight (natDiv x eight)) (natMod x eight)) x :=
+  eq_trans (bn_add_comm (mulR eight (dv eight x)) (md eight x)) (dmL eight decide x)
+theorem w_split (o kb : Nat) (hin : Holds (leb (add o kb) eight)) : Eq Nat (add o (add kb (natSub eight (add o kb)))) eight :=
+  eq_trans (eq_symm (bn_add_assoc o kb (natSub eight (add o kb)))) (sub_back (add o kb) eight hin)
+theorem gb_pw (w o kb : Nat) : Eq Nat (getB w o kb) (md (pw b256 kb) (dv (pw b256 o) w)) :=
+  @eq_trans Nat (getB w o kb) (md (pw b256 kb) (dv (natPow n256 o) w)) (md (pw b256 kb) (dv (pw b256 o) w))
+    (eq_congr (fun (P : Nat) => md P (dv (natPow n256 o) w)) (ppw kb))
+    (eq_congr (fun (P : Nat) => md (pw b256 kb) (dv P w)) (ppw o))
+
+# Aligned sub-word load = getB of the word view (ByteMem `rdLE_sub`).
+theorem ldw_val (m : Mem) (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb)))
+    (x : Nat) (h : Eq Nat (md kb x) zero) : Eq Nat (rdLE b256 kb m x) (getB (wordView m (natDiv x eight)) (natMod x eight) kb) :=
+  eq_symm (eq_trans (gb_pw (wordView m (natDiv x eight)) (natMod x eight) kb)
+    (eq_trans (eq_congr (fun (w : Nat) => md (pw b256 kb) (dv (pw b256 (natMod x eight)) w))
+        (rdk_ b256 m (mulR eight (natDiv x eight)) (eq_symm (w_split (natMod x eight) kb (sw_in kb c hkb e8 hall x h)))))
+      (eq_trans (rd_sub b256 b256_pos m (natMod x eight) kb (natSub eight (add (natMod x eight) kb)) (mulR eight (natDiv x eight)))
+        (rda_ b256 kb m (x_split x)))))
+
+theorem putE (lo mid hi o kb v : Nat) (hlo : Holds (leb (succ lo) (pw b256 o))) (hmid : Holds (leb (succ mid) (pw b256 kb))) :
+    Eq Nat (putB (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) o kb v) (add lo (mulR (pw b256 o) (add (md (pw b256 kb) v) (mulR (pw b256 kb) hi)))) :=
+  @eq_trans Nat (putB (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) o kb v)
+    (add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mul mid (natPow n256 o))) (mul (natMod v (natPow n256 kb)) (natPow n256 o)))
+    (add lo (mulR (pw b256 o) (add (md (pw b256 kb) v) (mulR (pw b256 kb) hi))))
+    (eq_congr (fun (g : Nat) => add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mul g (natPow n256 o))) (mul (natMod v (natPow n256 kb)) (natPow n256 o)))
+      (eq_trans (gb_pw (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) o kb)
+        (split_md (pw b256 o) (pw b256 kb) lo mid hi (pw_pos b256 b256_pos o) (pw_pos b256 b256_pos kb) hlo hmid)))
+  (@eq_trans Nat
+    (add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mul mid (natPow n256 o))) (mul (natMod v (natPow n256 kb)) (natPow n256 o)))
+    (add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mul mid (pw b256 o))) (mul (natMod v (natPow n256 kb)) (pw b256 o)))
+    (add lo (mulR (pw b256 o) (add (md (pw b256 kb) v) (mulR (pw b256 kb) hi))))
+    (eq_congr (fun (P0 : Nat) => add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mul mid P0)) (mul (natMod v (natPow n256 kb)) P0)) (ppw o))
+  (@eq_trans Nat
+    (add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mul mid (pw b256 o))) (mul (natMod v (natPow n256 kb)) (pw b256 o)))
+    (add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mulR mid (pw b256 o))) (mulR (md (pw b256 kb) v) (pw b256 o)))
+    (add lo (mulR (pw b256 o) (add (md (pw b256 kb) v) (mulR (pw b256 kb) hi))))
+    (eq_congr (fun (K0 : Nat) => add (natSub (add lo (mulR (pw b256 o) (add mid (mulR (pw b256 kb) hi)))) (mulR mid (pw b256 o))) (mulR (md K0 v) (pw b256 o))) (ppw kb))
+    (put_split (pw b256 o) (pw b256 kb) lo mid hi (md (pw b256 kb) v))))
+
+theorem stw_hit (m : Mem) (sm : Nat -> Nat) (hm : forall (a : Nat), Eq Nat (wordView m a) (sm a))
+    (kb c : Nat) (hkb : Holds (leb one kb)) (e8 : Eq Nat (mulR kb c) eight) (hall : Holds (allB eight (chkS kb)))
+    (x : Nat) (h : Eq Nat (md kb x) zero) (v : Nat) :
+    Eq Nat (wordView (wrLE b256 kb m x v) (natDiv x eight)) (putB (sm (natDiv x eight)) (natMod x eight) kb v) :=
+  @eq_trans Nat (rdLE b256 eight (wrLE b256 kb m x v) (mulR eight (natDiv x eight)))
+    (add (rdLE b256 (natMod x eight) m (mulR eight (natDiv x eight))) (mulR (pw b256 (natMod x eight)) (add (md (pw b256 kb) v)
+      (mulR (pw b256 kb) (rdLE b256 (natSub eight (add (natMod x eight) kb)) m (add (add (mulR eight (natDiv x eight)) (natMod x eight)) kb))))))
+    (putB (sm (natDiv x eight)) (natMod x eight) kb v)
+    (eq_trans (rdk_ b256 (wrLE b256 kb m x v) (mulR eight (natDiv x eight)) (eq_symm (w_split (natMod x eight) kb (sw_in kb c hkb e8 hall x h))))
+      (eq_trans (eq_congr (fun (z : Nat) => rdLE b256 (add (natMod x eight) (add kb (natSub eight (add (natMod x eight) kb)))) (wrLE b256 kb m z v) (mulR eight (natDiv x eight))) (eq_symm (x_split x)))
+        (wr_sub b256 b256_pos m (natMod x eight) kb (natSub eight (add (natMod x eight) kb)) (mulR eight (natDiv x eight)) v)))
+    (eq_symm (eq_trans
+      (eq_congr (fun (w : Nat) => putB w (natMod x eight) kb v)
+        (eq_trans (eq_symm (hm (natDiv x eight)))
+          (eq_trans (rdk_ b256 m (mulR eight (natDiv x eight)) (eq_symm (w_split (natMod x eight) kb (sw_in kb c hkb e8 hall x h))))
+            (win b256 m (natMod x eight) kb (natSub eight (add (natMod x eight) kb)) (mulR eight (natDiv x eight))))))
+      (putE (rdLE b256 (natMod x eight) m (mulR eight (natDiv x eight))) (rdLE b256 kb m (add (mulR eight (natDiv x eight)) (natMod x eight)))
+        (rdLE b256 (natSub eight (add (natMod x eight) kb)) m (add (add (mulR eight (natDiv x eight)) (natMod x eight)) kb)) (natMod x eight) kb v
+        (ltI b256 b256_pos m (natMod x eight) (mulR eight (natDiv x eight))) (ltI b256 b256_pos m kb (add (mulR eight (natDiv x eight)) (natMod x eight))))))
