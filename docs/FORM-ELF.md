@@ -56,6 +56,13 @@ and native image. `ElfReload` covers byte packing, sizes, alignment and
 readback. `ElfRvFetch` equates reads at cell `5120 + p` with the encoded
 word graph at payload slot `p` in both directions.
 
+## Mixed RV64 payloads
+
+The [native Form check](MACHINE-PROOFS.md#native-mixed-rv64-payloads)
+proves mixed scalar/vector translation against the compiler's actual
+`@image` and `@payload`. This is not an ELF authorization: normal ELF
+publication requires a scalar image.
+
 ## Scalar RV64
 
 To check a concrete row stream against the code in its file, see the

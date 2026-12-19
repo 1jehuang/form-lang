@@ -24,6 +24,60 @@ pids=()
 # The ordered roots must be the ones checked by this build, not a list
 # supplied by the candidate or inferred from its exported symbols.
 case $kind in
+  rvv)
+    # --kind elf deliberately refuses vector code. Prove the actual
+    # @image and @payload together in a verified *compact* compilation.
+    # Use the frame only for guessing a chart. The final two transport
+    # theorems would fail even for a coherent change to both proposals.
+    (( $# == 0 ))
+    program=$work/VectorBatch.form
+    cp "$program" "$work/Sample.form"
+    cat >> "$work/Sample.form" <<'FORM'
+
+def mvSample : (forall (B : Type2) (L : Type3),
+    (B -> B) -> (B -> B) -> B -> (B -> L -> L) -> L -> L) := @payload
+FORM
+    "$form" --proof-frame "$work/Sample.form" "$work/frame" > "$work/frame.log"
+    od -An -tu8 -v "$work/frame" | awk -f "$q/MixedBytes.awk" > "$work/bytes"
+    "$form" --kind form "$program" "$work/rows" > "$work/rows.log"
+    od -An -tu1 -v "$work/rows" > "$work/wire"
+    awk -v out="$work" -f "$q/ScalarRows.awk" -f "$q/RvDigits.awk" -f "$q/RvInput.awk" \
+      -f "$q/MixedQuote.awk" "$work/wire" "$work/bytes"
+    {
+      echo 'import MixedCells'
+      echo 'import MixedParts'
+      cat "$program" "$work/Vector.form"
+      cat <<'FORM'
+theorem vectorVerified : MVVerified certN wire0 payload :=
+  fun (Z : Prop) (seal : MVPairs -> MVSafeStore ->
+      forall (P : Prop), P -> (P -> MVImage certN wire0 payload) -> Z) =>
+    seal mvPairs mvSafeStore MVLinkLaw mvLink vectorLinked
+
+theorem compactRows (P : XTape -> Prop) (h : P wire0) : P (mvRows @image) := h
+theorem emittedBytes (P : XTape -> Prop) (h : P payload) : P (mvBytes @payload) := h
+
+theorem compilerVerified : MVVerified certN (mvRows @image) (mvBytes @payload) :=
+  emittedBytes (MVVerified certN (mvRows @image))
+    (compactRows (fun (w : XTape) => MVVerified certN w payload) vectorVerified)
+FORM
+    } > "$work/Admitted.form"
+    if ! "$form" --kind form "$work/Admitted.form" "$work/verified" > "$work/verified.log" 2>&1; then
+      echo 'machine proof rejected: mixed RV64' >&2
+      tail -5 "$work/verified.log" >&2
+      exit 1
+    fi
+    for marker in exact_batch mvPairs mvSafeStore mvConfigure mvEnter mvBadConfig mvAllowed mvDenied \
+        mvMeaning mvCover mvFollow mvExecute mvRun mvLink mvFinish vectorLinked vectorVerified \
+        compactRows emittedBytes compilerVerified; do
+      grep -Fxq "checked $marker by term" "$work/verified.log" || {
+        echo "incomplete RVV proof: $marker" >&2; exit 1;
+      }
+    done
+    cmp -s "$work/rows" "$work/verified" || { echo 'RVV: changed compact output' >&2; exit 1; }
+    rows=$(awk '{n+=NF} END{print n/32}' "$work/wire")
+    echo "Form: checked mixed RV64, $rows rows, $(wc -l < "$work/bytes") payload bytes"
+    exit 0
+    ;;
   rv64)
     (( $# && $# % 2 == 0 ))
     template=$(awk '$1==997 {print $2}' "$src/../../bootstrap/host.txt")
@@ -57,7 +111,7 @@ case $kind in
       od -An -tu1 -v -- "$1" > "$batch/wire"
       od -An -tu1 -v -- "$2" > "$batch/elf"
       (cd "$batch" && awk -v out=. -v template="$template" -f "$q/ScalarRows.awk" \
-        -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvQuote.awk" wire elf > intervals)
+        -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvInput.awk" -f "$q/RvQuote.awk" wire elf > intervals)
       rows=$(awk '{n+=NF} END{print n/32}' "$batch/wire")
       names=(rvLocal rvProgress rvReady rvLink rvChecked rvConnect rvClose rbJoin
                rbTrapOffset rbPayloadOffset headerLinked entryLinked monitorLinked

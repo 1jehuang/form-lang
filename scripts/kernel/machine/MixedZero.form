@@ -1,0 +1,24 @@
+import MixedData
+import RowOffsets
+
+# A read of the most recent group sees the new active lanes. A write
+# to a strictly higher even group cannot change an earlier group.
+def MVBefore (d i : XByte) : Prop := OWithin (oShort (mvSucc d)) (oShort i)
+def MVNew (W V : Type1) (get : MVRead W V) (put : MVWrite W V) : Prop :=
+  forall (i : XByte), MVIndex i -> forall (q : MVQuad W) (v : V),
+    RVSame (MVQuad W) (get (mvEven i) (put (mvEven i) q v)) q
+def MVOld (W V : Type1) (get : MVRead W V) (put : MVWrite W V) : Prop :=
+  forall (d i : XByte), MVIndex d -> MVIndex i -> MVBefore d i -> forall (q : MVQuad W) (v : V),
+    RVSame (MVQuad W) (get (mvEven d) (put (mvEven i) q v)) (get (mvEven d) v)
+
+# A use site needs a proof for the actual initializer, not just a
+# claim that the register number is small. z will be the literal zero.
+def MVHit (f : MVReset) (i : XByte) : Prop :=
+  forall (W V : Type1) (get : MVRead W V) (put : MVWrite W V),
+    MVNew W V get put -> MVOld W V get put -> forall (z : W) (v : V),
+      RVSame (MVQuad W) (get (mvEven i) (f W V put z v)) (mvSplat W z)
+def MVLive (f : MVReset) (i : XByte) : Prop := XPairP (MVIndex i) (MVHit f i)
+
+def MVHere : Prop := forall (f : MVReset) (i : XByte), MVIndex i -> MVLive (mvGrow f i) i
+def MVKeep : Prop := forall (f : MVReset) (d i : XByte), MVLive f d -> MVIndex i -> MVBefore d i ->
+    MVLive (mvGrow f i) d

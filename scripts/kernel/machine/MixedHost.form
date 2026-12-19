@@ -1,0 +1,47 @@
+import MixedZero
+import RvPath
+
+# Host interface for the non-scalar projections. The status projection
+# retains the enable bit and successful e64m2 configuration, not the
+# dirty bit or the unspecified tail. Set is VSETIVLI 4,e64,m2,ta,ma.
+def MVHost (W V H : Type1) : Type2 := forall (A : Type1),
+  ((MVRead W V) -> (MVWrite W V) -> (W -> H -> H) -> (H -> H) -> (H -> W) -> (H -> Prop) -> A) -> A
+def mvHostRead (W V H : Type1) (g : MVHost W V H) : MVRead W V :=
+  g (MVRead W V) (fun (read : MVRead W V) (write : MVWrite W V) (enable : W -> H -> H) (set : H -> H) (length : H -> W) (on : H -> Prop) => read)
+def mvHostWrite (W V H : Type1) (g : MVHost W V H) : MVWrite W V :=
+  g (MVWrite W V) (fun (read : MVRead W V) (write : MVWrite W V) (enable : W -> H -> H) (set : H -> H) (length : H -> W) (on : H -> Prop) => write)
+def mvHostEnable (W V H : Type1) (g : MVHost W V H) : W -> H -> H :=
+  g (W -> H -> H) (fun (read : MVRead W V) (write : MVWrite W V) (enable : W -> H -> H) (set : H -> H) (length : H -> W) (on : H -> Prop) => enable)
+def mvHostSet (W V H : Type1) (g : MVHost W V H) : H -> H :=
+  g (H -> H) (fun (read : MVRead W V) (write : MVWrite W V) (enable : W -> H -> H) (set : H -> H) (length : H -> W) (on : H -> Prop) => set)
+def mvHostLength (W V H : Type1) (g : MVHost W V H) : H -> W :=
+  g (H -> W) (fun (read : MVRead W V) (write : MVWrite W V) (enable : W -> H -> H) (set : H -> H) (length : H -> W) (on : H -> Prop) => length)
+def mvHostOn (W V H : Type1) (g : MVHost W V H) : H -> Prop :=
+  g (H -> Prop) (fun (read : MVRead W V) (write : MVWrite W V) (enable : W -> H -> H) (set : H -> H) (length : H -> W) (on : H -> Prop) => on)
+
+# Physical state order: RAM; scalar x5..31; vector pairs; status;
+# x1 (RA), x2 (SP), x4 (TP), PC. The fixed x3 is rvBase as for scalar.
+def MVState (W M R V H : Type1) : Type1 := M -> R -> V -> H -> W -> W -> W -> W -> Prop
+def MVStep : Type2 := forall (W M R V H : Type1), RVWorld W M R -> MVHost W V H ->
+  M -> R -> V -> H -> W -> W -> W -> W -> MVState W M R V H -> Prop
+def MVFinal (W M R V : Type1) : Type1 := M -> R -> V -> W -> Prop
+
+def mvScalarStep (u : RVStep) : MVStep :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (s : MVState W M R V H) =>
+    u W M R e m r tp pc (fun (a : M) (q : R) (b p : W) => s a q v h ra sp b p)
+
+def mvTwo (W M R : Type1) (e : RVWorld W M R) (p : W) : W :=
+  rvNext W M R e (rvNext W M R e p)
+def mvFourPC (W M R : Type1) (e : RVWorld W M R) (p : W) : W :=
+  mvTwo W M R e (mvTwo W M R e p)
+
+def mvLoad4 (W M R : Type1) (e : RVWorld W M R) (m : M) (p : W) : MVQuad W :=
+  let get := rvLoad W M R e; let add8 := mvTwo W M R e;
+  mvFour W (get m p) (get m (add8 p)) (get m (add8 (add8 p))) (get m (add8 (add8 (add8 p))))
+def mvStore4 (W M R : Type1) (e : RVWorld W M R) (m : M) (p : W) (q : MVQuad W) : M :=
+  let put := rvStore W M R e; let add8 := mvTwo W M R e;
+  let a := put m p (mvLane0 W q);
+  let b := put a (add8 p) (mvLane1 W q);
+  let c := put b (add8 (add8 p)) (mvLane2 W q);
+  put c (add8 (add8 (add8 p))) (mvLane3 W q)

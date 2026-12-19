@@ -3,7 +3,9 @@
 > Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
 
 Form checks **fetched execution from the loaded kernel entry** as well as
-**linked x86-64 statement traces, scalar SysV objects and scalar RV64 payloads** in the kernel build. The legacy checks cover additional targets and execution properties.
+**linked x86-64 statement traces, scalar SysV objects, scalar RV64 images
+and mixed RV64 payloads** in the kernel build. The legacy checks cover
+additional targets and execution properties.
 These are not a claim that Form already checks the entire proof chain.
 Rejection is not a proof of a compiler bug.
 
@@ -652,6 +654,66 @@ walker, external memory ordering, vector execution, or that arbitrary
 programs respect the guards or terminate. It does not turn an unverified
 fixture into verified source.
 
+## Native mixed RV64 payloads
+
+Both publication paths require this check, which can also run independently:
+
+```sh
+bash scripts/kernel/machine/check.sh ./form rvv
+python3 -B scripts/kernel/test_rv_bytes.py -v
+```
+
+[VectorBatch](../scripts/kernel/machine/VectorBatch.form) uses all 14
+vector tags, a backward jump, a conditional exit and scalar arithmetic.
+Its source proof fixes the 21 compact rows. In a single normal compilation,
+Form also checks `compilerVerified` for **both** `mvRows @image` (672 bytes)
+and `mvBytes @payload` (216 bytes). The binary folds are interpreted directly
+as [four 64-bit little-endian fields](../scripts/kernel/machine/MixedCells.form)
+and [ordered octets](../scripts/kernel/machine/MixedRaw.form). The frame
+reader and chart generator propose literals; neither supplies an equality.
+Changing a vector add to a subtract *in both proposed streams* preserves
+local agreement but fails the transport from the compiler's `@image`.
+
+[MVVerified](../scripts/kernel/machine/MixedLink.form) packages the universal
+proof and its specialization at their checked types. `mvFinish` eliminates
+the package to [MVImage](../scripts/kernel/machine/MixedProduct.form).
+This avoids normalizing the entire proof on the literal program a second
+time. The remaining multi-second check includes every row and literal
+comparison. The universal theorem is not specific to the fixture:
+
+* [mvMeaning](../scripts/kernel/machine/MixedMeaning.form) reconciles
+  [compact operations](../scripts/kernel/machine/MixedRecord.form) with
+  [decoded words](../scripts/kernel/machine/MixedIsa.form), including
+  OP-V operand order, immediate inversion, broadcasts and all eight
+  binary operations. Scalar branches target the same mixed layout.
+  [mvEnter](../scripts/kernel/machine/MixedBegin.form) configures VS,
+  checks VL and establishes the two physical bounds and cleared groups
+  from arbitrary incoming scratch and vector state. Only initialized
+  groups can be used. A failed VL comparison reaches the setup EBREAK.
+* Permissions refer to the **unscaled** word index. The four lanes fit
+  iff the index is in [0,4093) or [4608,16777213), for the 128 MiB
+  layout with the UART page excluded. Both [admission](../scripts/kernel/machine/MixedAllowed.form)
+  and [denial](../scripts/kernel/machine/MixedDenied.form) follow fetched
+  branch instructions. On denial, the offending row reaches its own
+  EBREAK without performing the access. [mvSafeStore](../scripts/kernel/machine/MixedPreserve.form)
+  derives code preservation for all four disjoint-from-code store footprints.
+* [mvRun](../scripts/kernel/machine/MixedRun.form) starts at payload
+  offset zero with one contiguous read. Every [guarded source prefix](../scripts/kernel/machine/MixedSource.form)
+  yields an actual instruction path with its stated visible endpoint
+  or the specified refusal. The source does not supply target fetches
+  or a target run. The proof does not assume sequential retirement of
+  instructions skipped by a branch.
+
+As for scalar code, the primitive machine operations must implement the
+stated RV64 laws. This includes unsigned comparisons, subtraction by 515
+above the lower bound, e64m2 with four active lanes (`vstart = 0`,
+VLEN at least 128), successful accesses, register-group and memory laws,
+and no interference. TP, unspecified tails and dirty-status changes are
+not source observables. Neither termination nor arbitrary program safety
+follows from the translation proof. **No vector ELF is admitted**:
+the public ELF writer requires a scalar image. The vector theorem concerns
+its actual lowered payload, not ELF reset, monitor or physical hardware.
+
 ## Legacy reference checks
 
 From the repository root, with the pinned Lean toolchain and a built
@@ -675,7 +737,8 @@ lake env lean --run scripts/MachineCode.lean \
 The last three operands are the exported symbol, base address (`arg3` for the runtime
 arena in RDX) and result register (also `void` or a pair such as `4,5`). The checker requires a separate
 row file; it does not disassemble the output to invent its own specification.
-Use `vector ROWS ELF` for a mixed scalar/vector program. The default compiler's
+The legacy driver accepts `vector ROWS ELF` for an independently supplied
+mixed file, not as permission for the public compiler to emit one. The default compiler's
 [native linkage checks](FORM-HOST.md#checking-emitted-code) are separate
 from these Lean checks. The Lean theorems do **not** say that all native
 validator successes imply Lean acceptance, or prove the parser and frontend

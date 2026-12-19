@@ -1,0 +1,38 @@
+import MixedCases
+import MixedAllowed
+import MixedDenied
+import MixedDecision
+
+def mvTransfer (a : XByte) (w : XTape) : XTape := mvFilter a (mvPointer a w)
+
+# Exhaustion over the original index is independent of any dominating
+# branch in the compiler. Each chosen outcome has a matching guard.
+theorem mvRequest (W M R : Type1) (e : RVWorld W M R) (bits : RVLawBit W M R e) (x : W)
+    (pass fail : Prop) (yes : MVRange W M R e x -> pass) (no : MVBlocked W M R e x -> fail) :
+    MVRequest W M R e x pass fail :=
+  fun (Z : Prop) (p : MVRange W M R e x -> pass -> Z) (q : MVBlocked W M R e x -> fail -> Z) =>
+    mvChoice W M R e bits x Z (fun (ok : MVRange W M R e x) => p ok (yes ok))
+      (fun (bad : MVBlocked W M R e x) => q bad (no bad))
+
+# Only the successful continuation executes the final memory word.
+# Both denial arms fetch the very same EBREAK with RAM unchanged.
+theorem mvAccess (address : MVPointer) (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (sub : MVSubLaw W M R e)
+    (m : M) (r : R) (v : V) (h : H) (tp pc : W) (a : XByte) (w : XTape) (op : MVStep)
+    (reg : RVOrdinary a) (code : MVInsn w op) (read : RVRead W M R e m pc (mvTransfer a w))
+    (P : Prop) (ok : P -> op W M R V H e g m r v h (rvLit W M R e mvRam) (rvLit W M R e mvLow)
+      (rvCell W M R e (rvGet W M R e a r)) (mvTwo W M R e (mvPast W M R e pc)) s)
+    (test : MVRequest W M R e (rvGet W M R e a r) P (mvAbort W M R V H e g s h m r v pc)) :
+    s m r v h (rvLit W M R e mvRam) (rvLit W M R e mvLow) tp pc :=
+  let ra := rvLit W M R e mvRam; let sp := rvLit W M R e mvLow;
+  let at := mvPast W M R e pc; let end := mvTwo W M R e at; let tail := mvPointer a w;
+  let x := rvGet W M R e a r;
+  test (s m r v h ra sp tp pc)
+    (fun (allow : MVRange W M R e x) (z : P) =>
+      mvAllowed W M R V H e g s go sub m r v h tp pc a tail reg read allow
+        (fun (u : W) (loaded : RVRead W M R e m at tail) =>
+          address W M R V H e g s go m r v h ra sp u at a w reg loaded
+            (fun (word : RVRead W M R e m end w) =>
+              go m r v h ra sp (rvCell W M R e x) end w op word code (ok z))))
+    (fun (deny : MVBlocked W M R e x) (z : mvAbort W M R V H e g s h m r v pc) =>
+      mvDenied W M R V H e g s go sub m r v h tp pc a tail reg read deny z)

@@ -1,0 +1,49 @@
+import MixedFlow
+import RvExtent
+
+# The very same group counter determines the CLEAR destination, count
+# in the first compact row, and reset function visible to the source.
+inductive MVClear : XByte -> XTape -> MVReset -> Prop where
+  | nil : MVClear b00 xEmpty mvEmpty
+  | next (i : XByte) (b : XTape) (f : MVReset) (active : MVIndex i) (prior : MVClear i b f) :
+      MVClear (mvSucc i) (xJoin b (mvClearOp i)) (mvGrow f i)
+
+def MVWipe (b : XTape) (f : MVReset) : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W),
+  mvHostOn W V H g h -> RVRead W M R e m pc b ->
+    s m r (f W V (mvHostWrite W V H g) (rvLit W M R e xZero) v) h ra sp tp (xEnd W (rvInc W M R e) pc b) ->
+    s m r v h ra sp tp pc
+
+theorem mvWipeNext (i : XByte) (b : XTape) (f : MVReset) (active : MVIndex i) (size : XFiniteTape b)
+    (prior : MVWipe b f) : MVWipe (xJoin b (mvClearOp i)) (mvGrow f i) :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) =>
+    let inc := rvInc W M R e; let put := mvHostWrite W V H g; let z := rvLit W M R e xZero;
+    let p := xEnd W inc pc b; let group := mvEven i; let bank := f W V put z v;
+    let cleared := put group (mvSplat W z) bank;
+    let step := s m r cleared h ra sp tp;
+    fun (on : mvHostOn W V H g h) (read : RVRead W M R e m pc (xJoin b (mvClearOp i)))
+      (done : step (xEnd W inc pc (xJoin b (mvClearOp i)))) =>
+      xLoadedSplit W M (rvByte W M R e) inc m b (mvClearOp i) size pc read (s m r v h ra sp tp pc)
+        (fun (pre : RVRead W M R e m pc b) (end : RVRead W M R e m p (mvClearOp i)) =>
+          prior W M R V H e g s go m r v h ra sp tp pc on pre
+            (go m r bank h ra sp tp p (mvClearOp i) (mvDoZero group) end (MVInsn_clear i active)
+              (fun (Z : Prop) (k : mvHostOn W V H g h -> step (rvNext W M R e p) -> Z) =>
+                k on (xEndJoin W inc b (mvClearOp i) size step pc done))))
+
+theorem mvWipe (n : XByte) (b : XTape) (f : MVReset) (p : MVClear n b f) :
+    XPairP (XFiniteTape b) (MVWipe b f) :=
+  p (fun (i : XByte) (t : XTape) (u : MVReset) => XPairP (XFiniteTape t) (MVWipe t u))
+    (fun (Z : Prop) (k : XFiniteTape xEmpty -> MVWipe xEmpty mvEmpty -> Z) =>
+      k (fun (P : XTape -> Prop) (z : P xEmpty)
+          (a : forall (x : XByte) (t : XTape), P t -> P (xJoin (x1 x) t)) => z)
+        (fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+          (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W)
+          (on : mvHostOn W V H g h) (read : RVRead W M R e m pc xEmpty) (done : s m r v h ra sp tp pc) => done))
+    (fun (i : XByte) (t : XTape) (u : MVReset) (active : MVIndex i)
+      (ih : XPairP (XFiniteTape t) (MVWipe t u))
+      (Z : Prop) (k : XFiniteTape (xJoin t (mvClearOp i)) -> MVWipe (xJoin t (mvClearOp i)) (mvGrow u i) -> Z) =>
+      ih Z (fun (size : XFiniteTape t) (prior : MVWipe t u) =>
+        k (rvextentAppend t (mvClearOp i) size
+          (rvFour (rvOpFirst (mvEven i) b57) (rvOpSecond b00 b03 (mvEven i)) b00 b5e))
+          (mvWipeNext i t u active size prior)))

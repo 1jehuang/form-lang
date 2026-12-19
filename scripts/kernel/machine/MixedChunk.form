@@ -1,0 +1,39 @@
+import MixedRecord
+import MixedSheet
+import ObjectLabels
+
+# A chunk may be checked against an open tail. Every row is consecutive
+# (no skipping unused code) and every control edge is resolved through
+# the same label map, including edges outside the current chunk.
+def MVAddRows : Type2 := MVSheet -> MVSheet
+def mvNone : MVAddRows := fun (l : MVSheet) => l
+def mvPush (i a c x b : XTape) (u : MVAction) (g : MVAddRows) : MVAddRows :=
+  fun (l : MVSheet) => mvCons i a c x b u (g l)
+
+inductive MVChunk : MVReset -> OLayout -> XTape -> XTape -> XTape -> XTape -> XTape -> MVAddRows -> Prop where
+  | done (init : MVReset) (lab : OLayout) (n i : XTape) (bound : OWithin i n) :
+      MVChunk init lab n i i xEmpty xEmpty mvNone
+  | row (init : MVReset) (lab : OLayout) (n i j k x b xs bs : XTape) (u : MVAction) (g : MVAddRows)
+      (fit : OCompact i) (succ : OPlus i (oShort b01) j) (src : MVRecord init lab n i x b u)
+      (width : RVSpan (lab i) b (lab j)) (rest : MVChunk init lab n j k xs bs g) :
+      MVChunk init lab n i k (xJoin x xs) (xJoin b bs) (mvPush i (lab i) (lab j) x b u g)
+
+def mvTogether (g h : MVAddRows) : MVAddRows := fun (l : MVSheet) => g (h l)
+
+theorem mvAppend (init : MVReset) (lab : OLayout) (n i k x b : XTape) (g : MVAddRows)
+    (h : MVChunk init lab n i k x b g) : forall (last data text : XTape) (f : MVAddRows),
+    MVChunk init lab n k last data text f ->
+    MVChunk init lab n i last (xJoin x data) (xJoin b text) (mvTogether g f) :=
+  h (fun (reset : MVReset) (l : OLayout) (bound a c wire code : XTape) (t : MVAddRows) =>
+      forall (last data text : XTape) (f : MVAddRows), MVChunk reset l bound c last data text f ->
+        MVChunk reset l bound a last (xJoin wire data) (xJoin code text) (mvTogether t f))
+    (fun (reset : MVReset) (l : OLayout) (n i : XTape) (ok : OWithin i n)
+        (last data text : XTape) (f : MVAddRows) (suffix : MVChunk reset l n i last data text f) => suffix)
+    (fun (reset : MVReset) (l : OLayout) (n i j k x b xs bs : XTape) (u : MVAction) (g : MVAddRows)
+        (fit : OCompact i) (succ : OPlus i (oShort b01) j) (src : MVRecord reset l n i x b u)
+        (width : RVSpan (l i) b (l j))
+        (ih : forall (last data text : XTape) (f : MVAddRows), MVChunk reset l n k last data text f ->
+          MVChunk reset l n j last (xJoin xs data) (xJoin bs text) (mvTogether g f))
+        (last data text : XTape) (f : MVAddRows) (suffix : MVChunk reset l n k last data text f) =>
+      MVChunk_row reset l n i j last x b (xJoin xs data) (xJoin bs text) u (mvTogether g f)
+        fit succ src width (ih last data text f suffix))

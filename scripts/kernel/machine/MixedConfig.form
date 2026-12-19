@@ -1,0 +1,47 @@
+import MixedGate
+
+# Before clearing any group, set sstatus.VS, configure e64m2, then
+# compare returned VL to four. If the comparison is false, the very
+# next instruction is EBREAK. CSR faults are outside this interface.
+def mvFourWord : XTape := (x8 b04 b00 b00 b00 b00 b00 b00 b00)
+def mvStart (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (h : H) : H :=
+  mvHostSet W V H g (mvHostEnable W V H g (rvLit W M R e (rvIVal b00 b02)) h)
+def mvTest (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (h : H) : W :=
+  rvAlu W M R e b01 (mvHostLength W V H g h) (rvLit W M R e (rvIVal bfc b0f))
+def MVAccept (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (h : H) : Prop :=
+  XPairP (mvHostOn W V H g h) (RVSame W (mvHostLength W V H g h) (rvLit W M R e mvFourWord))
+def MVRefl (W M R : Type1) (e : RVWorld W M R) : Prop :=
+  forall (x : W), MVIs xTrue (rvEq W M R e x x)
+
+def mvConfig (tail : XTape) : XTape :=
+  (xJoin (x4 b13 b02 b00 b20) (xJoin (x4 b73 b20 b02 b10) (xJoin (x4 b57 b72 b92 bcd) (xJoin (x4 b13 b02 bc2 bff) tail))))
+def mvBranch (tail : XTape) : XTape := xJoin (x4 b63 b04 b02 b00) (xJoin mvTrap tail)
+def mvBounds (tail : XTape) : XTape :=
+  (xJoin (x4 bb7 b00 b00 b01) (xJoin (x4 b93 b80 bd0 bff) (xJoin (x4 b37 b11 b00 b00) (xJoin (x4 b13 b01 bd1 bff) tail))))
+def mvHeader (tail : XTape) : XTape := mvConfig (mvBranch (mvBounds tail))
+
+def MVConfigure : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (tail : XTape),
+  let u := mvStart W M R V H e g h; let p := mvFourPC W M R e pc;
+  RVRead W M R e m pc (mvConfig tail) ->
+    (RVRead W M R e m p tail -> s m r v u ra sp (mvTest W M R V H e g u) p) ->
+    s m r v h ra sp tp pc
+
+def MVGateYes : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (tail : XTape),
+  let p := mvTwo W M R e pc;
+  MVIs xTrue (rvEq W M R e tp (rvLit W M R e xZero)) -> RVRead W M R e m pc (mvBranch tail) ->
+    (RVRead W M R e m p tail -> s m r v h ra sp tp p) -> s m r v h ra sp tp pc
+
+def MVGateNo : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (tail : XTape),
+  let p := rvNext W M R e pc;
+  MVIs xFalse (rvEq W M R e tp (rvLit W M R e xZero)) -> RVRead W M R e m pc (mvBranch tail) ->
+    (RVRead W M R e m p mvTrap -> s m r v h ra sp tp p) -> s m r v h ra sp tp pc
+
+def MVInstall : Prop := forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (tail : XTape),
+  let p := mvFourPC W M R e pc;
+  RVLawAdd W M R e -> RVRead W M R e m pc (mvBounds tail) ->
+    (RVRead W M R e m p tail -> s m r v h (rvLit W M R e mvRam) (rvLit W M R e mvLow) tp p) ->
+    s m r v h ra sp tp pc

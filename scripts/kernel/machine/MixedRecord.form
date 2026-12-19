@@ -1,0 +1,45 @@
+import MixedActions
+import RvRecords
+
+def mvAccessText (a : XByte) (w : XTape) : XTape :=
+  xJoin (mvUpper a) (xJoin (mvLower a) (xJoin (mvGap a) (xJoin (x4 b63 b74 b22 b00)
+    (xJoin mvTrap (xJoin (rvI b13 b01 b04 a b03 b00) (xJoin (rvR b33 b00 b00 b04 b04 b03) w))))))
+
+# A compact tag and an OP-V function pair are separately specified.
+# They must agree on their ALU operation. No VL or mask may be chosen
+# at a use site. All scalar addresses and broadcast sources are x5..31.
+inductive MVTag : XByte -> XByte -> Prop where
+  | add : MVTag b16 b01
+  | sub : MVTag b17 b02
+  | multiply : MVTag b18 b03
+  | bitand : MVTag b19 b04
+  | bitor : MVTag b1a b05
+  | bitxor : MVTag b1b b06
+  | left : MVTag b1c b07
+  | right : MVTag b1d b08
+
+inductive MVRecord : MVReset -> OLayout -> XTape -> XTape -> XTape -> XTape -> MVAction -> Prop where
+  | scalar (f : MVReset) (lab : OLayout) (limit i x t : XTape) (u : RVAction)
+      (src : RVRecord lab limit i x t u) : MVRecord f lab limit i x t (mvScalar u)
+  | move (f : MVReset) (lab : OLayout) (limit i : XTape) (d a : XByte)
+      (hd : MVLive f d) (ha : MVLive f a) :
+      MVRecord f lab limit i (oSmall b11 d a b00) (rvR b57 b00 b2f (mvEven d) (mvEven a) b00) (mvMove d a)
+  | flip (f : MVReset) (lab : OLayout) (limit i : XTape) (d a : XByte)
+      (hd : MVLive f d) (ha : MVLive f a) :
+      MVRecord f lab limit i (oSmall b12 d a b00) (rvR b57 b03 b17 (mvEven d) b1f (mvEven a)) (mvFlip d a)
+  | splat (f : MVReset) (lab : OLayout) (limit i : XTape) (d a : XByte)
+      (hd : MVLive f d) (ha : RVOrdinary (rvReg a)) :
+      MVRecord f lab limit i (oSmall b13 d a b00) (rvR b57 b04 b2f (mvEven d) (rvReg a) b00) (mvBroadcast d a)
+  | load (f : MVReset) (lab : OLayout) (limit i : XTape) (d a : XByte)
+      (hd : MVLive f d) (ha : RVOrdinary (rvReg a)) :
+      MVRecord f lab limit i (oSmall b14 d a b00) (mvAccessText (rvReg a) (mvReadOp d)) (mvLoad d a)
+  | store (f : MVReset) (lab : OLayout) (limit i : XTape) (d a : XByte)
+      (hd : MVLive f d) (ha : RVOrdinary (rvReg a)) :
+      MVRecord f lab limit i (oSmall b15 d a b00) (mvAccessText (rvReg a) (mvWriteOp d)) (mvStore d a)
+  | pair (f : MVReset) (lab : OLayout) (limit i : XTape) (tag d a b op f3 f7 : XByte)
+      (src : MVTag tag op) (bin : MVBin f3 f7 op) (hd : MVLive f d) (ha : MVLive f a) (hb : MVLive f b) :
+      MVRecord f lab limit i (oSmall tag d a b) (rvR b57 f3 f7 (mvEven d) (mvEven b) (mvEven a))
+        (mvBinary op d a b)
+
+def MVMeaning : Prop := forall (f : MVReset) (lab : OLayout) (limit i x t : XTape) (u : MVAction),
+  MVRecord f lab limit i x t u -> MVCorrect (lab i) t u

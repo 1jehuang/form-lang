@@ -1,4 +1,4 @@
-"""Static scalar RV64 admission. Run from repo root. Never execute candidates."""
+"""Static scalar ELF and mixed RV64 payload admission. Run from repo root. Never execute candidates."""
 import os
 from pathlib import Path
 import shutil
@@ -120,6 +120,36 @@ class RVBytes(unittest.TestCase):
                     self.assertEqual(bad.returncode, 1, bad.stderr)
                     self.assertEqual(bad.stderr.strip(), f'declaration {theorem} failed type checking')
 
+    def test_mixed_execution(self):
+        self.check_mutations({
+            'MixedDenied': [
+                ('first (lt x ra)', 'first (lt ra x)', 'mvDenied'),
+            ],
+            'MixedAllowed': [
+                ('dest := next trap', 'dest := next j', 'mvAllowed'),
+            ],
+            'MixedInstall': [
+                ('rvIVal bfd b0f', 'rvIVal bfc b0f', 'mvInstall'),
+            ],
+            'MixedUsed': [
+                ('MVHit (mvGrow f i) i', 'MVHit f i', 'mvHere'),
+            ],
+            'MixedVector': [
+                ('mvMove d a W', 'mvMove a d W', 'mvMoveCase'),
+                ('mvDoBinary op', 'mvDoBinary b00', 'mvPairCase'),
+            ],
+            'MixedScalar': [
+                ('a q v pc;', 'a q v (loc i);', 'mvScalarCase'),
+            ],
+            'MixedPreserve': [
+                ('put b d2 (mvLane2 W q)', 'put b d2 (mvLane1 W q)', 'mvSafeStore'),
+                ('safe c d3 (mvLane3 W q) h3', 'safe c d2 (mvLane3 W q) h2', 'mvSafeStore'),
+            ],
+            'MixedFollow': [
+                ('stops m r v (loc a)', 'stops m r v (loc c)', 'mvFollow'),
+            ],
+        })
+
     def snapshot(self):
         root = self.d/MACHINE
         root.mkdir(parents=True)
@@ -129,6 +159,51 @@ class RVBytes(unittest.TestCase):
         (self.d/'bootstrap').mkdir()
         shutil.copy('bootstrap/host.txt', self.d/'bootstrap')
         return root
+
+    def test_mixed_link(self):
+        root = self.snapshot()
+
+        def run():
+            return subprocess.run(['bash', root/'check.sh', './form', 'rvv'],
+                                  capture_output=True, text=True, timeout=240, env=self.env)
+
+        ok = run()
+        self.assertEqual((ok.returncode, ok.stdout, ok.stderr),
+                         (0, 'Form: checked mixed RV64, 21 rows, 216 payload bytes\n', ''))
+        cases = [
+            # Change the actual proposed vadd into a vsub. First only
+            # change its encoding, then change the compact row, tag and
+            # proposal together. The latter can fail only at @image.
+            ('MixedQuote.awk', '    mvSetup()', '    E[pos[8]+3]+=8; mvSetup()', 'part8'),
+            ('MixedQuote.awk', '    mvSetup()',
+             '    op[8]=23; S[8*32]=23; E[pos[8]+3]+=8; mvSetup()', 'compactRows'),
+            ('MixedRaw.form', 'rvOpPack h g f e d c b a', 'rvOpPack h g f e d c a b', 'emittedBytes'),
+            ('MixedQuote.awk', '    mvSetup()', '    E[pos[20]+1]++; mvSetup()', 'part20'),
+            ('check.sh', 'theorem compilerVerified :', 'theorem absent :', None),
+            ('VectorBatch.form', 'c = c - b', 'c = c + b', 'exact_batch'),
+        ]
+        for name, old, new, theorem in cases:
+            with self.subTest(file=name, failure=theorem):
+                path = root/name
+                original = path.read_text()
+                self.assertEqual(original.count(old), 1)
+                try:
+                    path.write_text(original.replace(old, new))
+                    bad = run()
+                finally:
+                    path.write_text(original)
+                self.assertEqual((bad.returncode, bad.stdout), (1, ''), bad.stderr)
+                if theorem:
+                    self.assertIn(f'declaration {theorem} failed type checking', bad.stderr)
+                else:
+                    self.assertIn('incomplete RVV proof: compilerVerified', bad.stderr)
+
+        # An admitted payload is not authorization to publish a vector ELF.
+        blocked = subprocess.run(['./form', '--kind', 'elf', root/'VectorBatch.form', self.obj],
+                                 capture_output=True, text=True, timeout=60, env=self.env)
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn('expected an exact scalar ELF', blocked.stderr)
+        self.assertFalse(self.obj.exists())
 
     def test_entry_link(self):
         self.emit('FormLang/KernelReset.form', positive=False)

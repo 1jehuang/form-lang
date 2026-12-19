@@ -1,0 +1,36 @@
+import MixedGate
+
+theorem mvAllowed : MVAllowed :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (s : MVState W M R V H) (go : MVGo W M R V H e g s) (sub : MVSubLaw W M R e)
+    (m : M) (r : R) (v : V) (h : H) (tp pc : W) (a : XByte) (tail : XTape) =>
+  let lit := rvLit W M R e; let ra := lit mvRam; let sp := lit mvLow;
+  let x := rvGet W M R e a r; let lt := rvLt W M R e;
+  let next := rvNext W M R e; let p := next pc; let q := next p;
+  let j := next q; let trap := next j; let dest := next trap;
+  let t := xJoin mvTrap tail; let tj := mvGuard3 t;
+  let tq := mvGuard2 a tj; let tp1 := mvGuard1 a tq;
+  let read := RVRead W M R e m; let state := s m r v h ra sp;
+  fun (ha : RVOrdinary a) (input : read pc (mvFilter a tail))
+    (range : MVRange W M R e x) (done : forall (u : W), read dest tail -> state u dest) =>
+  mvPushUpper W M R V H e g s go m r v h ra sp tp pc a ha tp1 input
+    (fun (lower : read p tp1) =>
+    let upperPC := fun (b : XBit) => state tp (b W p trap);
+    let lowerPC := fun (b : XBit) => state tp (b W dest q);
+    range (upperPC (lt x ra))
+      (fun (limit : MVIs xTrue (lt x ra)) (low : MVIs xTrue (lt x sp)) =>
+        limit upperPC (mvPushLower W M R V H e g s go m r v h ra sp tp p a ha tq lower
+          (fun (gap : read q tq) => low lowerPC (done tp
+            (mvPassTrap W M R e m trap tail (mvPassAbove W M R e m j t
+              (mvPassGap W M R e m q a tj gap)))))))
+      (fun (limit : MVIs xTrue (lt x ra)) (low : MVIs xFalse (lt x sp))
+          (high : MVIs xFalse (lt x (lit mvHigh))) =>
+        let u := rvAlu W M R e b01 x (lit mvNeg);
+        let abovePC := fun (b : XBit) => state u (b W trap dest);
+        limit upperPC (mvPushLower W M R V H e g s go m r v h ra sp tp p a ha tq lower
+          (fun (gap : read q tq) => low lowerPC
+            (mvPushGap W M R V H e g s go m r v h ra sp tp q a ha tj gap
+              (fun (above : read j tj) =>
+                mvPushAbove W M R V H e g s go m r v h ra sp u j t above
+                  (fun (stop : read trap t) => sub x low abovePC
+                    (high abovePC (done u (mvPassTrap W M R e m trap tail stop))))))))))

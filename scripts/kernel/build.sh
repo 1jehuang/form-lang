@@ -20,7 +20,7 @@ sha256sum -c bootstrap/form.sha256
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == 2d3ac74f3f04a0665e56433c3410469c0c33711d671644862d9724e11790ac57 ]] || {
+[[ ${evidence%% *} == 50be8a4759a85abd068f845d887e1e4283f9103324422d7adb665ecfcb83598c ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {
@@ -53,6 +53,8 @@ scalar_leaves() (
   leaf Dispatch 0 void
   leaf Invoke 0 4,5
   leaf Ready 6291456 20
+  # Also check a proof-linked mixed lowering, without publishing a vector ELF.
+  check_bytes rvv
   check_bytes rv64 "${images[@]}"
   check_bytes object "${products[@]}"
 )

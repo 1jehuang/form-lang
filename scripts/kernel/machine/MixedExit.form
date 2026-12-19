@@ -1,0 +1,54 @@
+import MixedSource
+
+# The observable registers of the scalar state do not include x4 (TP).
+# Success preserves the specified endpoint and the complete body + ECALL.
+# A refused access reaches its own EBREAK with the original visible banks.
+def MVEnd (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (start finish : W) (text : XTape) (s : MVState W M R V H) (h : H) (goal : MVFinal W M R V) : Prop :=
+  forall (m : M) (r : R) (v : V) (pc : W), goal m r v pc -> RVRead W M R e m start text ->
+    RVRead W M R e m finish rvEcall -> mvPass W M R V H e g s h m r v pc
+
+def MVReached (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (start finish : W) (text : XTape) (u : H) (goal fault : MVFinal W M R V) : MVState W M R V H :=
+  fun (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) =>
+    forall (s : MVState W M R V H), MVEnd W M R V H e g start finish text s u goal ->
+      MVStops W M R V H e g start text s u fault -> s m r v h ra sp tp pc
+
+def MVExecutes (start finish text : XTape) (l : MVSheet) : Prop :=
+  forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (loc : XTape -> W),
+    RVLaws W M R e -> RVAddress W (rvInc W M R e) loc -> RVRelative W M R e loc ->
+    RVContains W (rvInc W M R e) zone (loc start) text -> MVSubLaw W M R e ->
+    forall (m : M) (r : R) (v : V) (h : H) (tp : W) (goal fault : MVFinal W M R V),
+      mvHostOn W V H g h -> RVRead W M R e m (loc start) text ->
+      MVSource W M R V H e g zone loc l goal fault m r v (loc start) ->
+      MVSteps W M R V H e g (MVReached W M R V H e g (loc start) (loc finish) text h goal fault)
+        m r v h (rvLit W M R e mvRam) (rvLit W M R e mvLow) tp (loc start)
+
+theorem mvExecute (follow : MVFollow) (start finish text : XTape) (l : MVSheet)
+    (ground : MVGround start finish text l) : MVExecutes start finish text l :=
+  ground (MVExecutes start finish text l)
+    (fun (finite : XFiniteTape text) (ok : MVEnough l) (cover : MVLayout start finish text l)
+        (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (loc : XTape -> W)
+        (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc)
+        (rel : RVRelative W M R e loc) (inside : RVContains W (rvInc W M R e) zone (loc start) text)
+        (sub : MVSubLaw W M R e) (m : M) (r : R) (v : V) (h : H) (tp : W) (goal fault : MVFinal W M R V)
+        (on : mvHostOn W V H g h) (read : RVRead W M R e m (loc start) text)
+        (src : MVSource W M R V H e g zone loc l goal fault m r v (loc start)) (s : MVState W M R V H)
+        (base : forall (a : M) (b : R) (c : V) (d : H) (x y z p : W),
+          MVReached W M R V H e g (loc start) (loc finish) text h goal fault a b c d x y z p -> s a b c d x y z p)
+        (go : MVGo W M R V H e g s) =>
+      let lit := rvLit W M R e;
+      let stop := fun (a : M) (b : R) (c : V) (p : W) (load : RVRead W M R e a (loc start) text)
+          (no : fault a b c p) (t : W) (trap : RVRead W M R e a (mvFourPC W M R e p) mvTrap) =>
+        base a b c h (lit mvRam) (lit mvLow) t (mvFourPC W M R e p)
+          (fun (k : MVState W M R V H) (yes : MVEnd W M R V H e g (loc start) (loc finish) text k h goal)
+            (deny : MVStops W M R V H e g (loc start) text k h fault) => deny a b c p load no t trap);
+      src (MVFollowing W M R V H e g (loc start) text s h)
+        (fun (a : M) (b : R) (c : V) (p : W) (done : goal a b c p)
+            (load : RVRead W M R e a (loc start) text) (t : W) =>
+          cover W M R e loc addr a load (s a b c h (lit mvRam) (lit mvLow) t p)
+            (fun (ram : MVInRam W M R e loc l a) (ec : RVRead W M R e a (loc finish) rvEcall) =>
+              base a b c h (lit mvRam) (lit mvLow) t p
+                (fun (k : MVState W M R V H) (yes : MVEnd W M R V H e g (loc start) (loc finish) text k h goal)
+                  (deny : MVStops W M R V H e g (loc start) text k h fault) => yes a b c p done load ec t)))
+        (follow W M R V H e g zone loc start finish text l fault s h finite ok cover law addr rel inside sub on go stop) read tp)
