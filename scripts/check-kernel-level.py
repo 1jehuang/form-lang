@@ -28,6 +28,10 @@ MUTANTS = [
      'pick TOpt (leb (succ p) B) (tsome (klTLit p))',
      'pick TOpt (leb (succ p) B) (tsome (klTLit (succ p)))',
      'read_small'),
+    ('KernelLevel',
+     '(fun (Q2 : TL) (b : Nat) => krsome Q2 a b) (increment L B Q a)',
+     '(fun (Q2 : TL) (b : Nat) => krsome Q2 b a) (increment L B Q a)',
+     'finish_spec'),
 ]
 
 
