@@ -24,15 +24,19 @@ goto frame
 small:
 if [pc] > 131072 goto reject
 frame:
-# Fuel is per declaration: it resets at every commit. The frame as a
-# whole may spend at most four declaration budgets. Fuel bounds only
-# completeness: exhaustion is reported apart from a refutation.
+# Fuel is per declaration: every commit restores the full budget, so
+# a declaration's verdict does not depend on what precedes it in the
+# file or its imports. Total work is at most one budget per
+# declaration. Fuel bounds only completeness: exhaustion is reported
+# apart from a refutation.
 [9933] = fuel
-[9935] = fuel
-q = fuel + fuel
-[9932] = q + q
 end = [pc] + [pc] + pc + 1
 pc = pc + 1
+# Declaration start, clean-heap flag, retry mode, native mark.
+[9943] = pc
+[9944] = 1
+[9945] = 0
+[9946] = 0
 sp = 100000
 floor = sp
 ctx = 50000
@@ -40,10 +44,8 @@ heap = 2600000
 # Next collection watermark. It advances by at least 600000 fresh nodes
 # after each sweep. Even if the live set fills RAM, allocation fails shut.
 [9902] = 9800000
-# Meter the entire ordered import closure, not just the root module. The
-# old 3M cap nearly ran out checking Refine alone. Keep one finite budget
-# across declarations, including every collision and substitution traversal.
-# Heap, continuation stack and source limits remain independent fail-stops.
+# Fuel is reset per declaration (below). Heap, continuation stack and
+# source limits remain independent fail-stops.
 k = 1600000
 [9911] = 0
 [9912] = 0
@@ -68,9 +70,17 @@ slots = 0
 [9916] = 0
 [9917] = 0
 [9918] = 0
-# Lazy delta: bucket of folded definition constants (tag 10), conversion
+# Lazy delta: 4096 buckets of folded definition constants (tag 10,
+# global g in bucket 42770 + g mod 4096, in the free words between the
+# last global slot 42767 and the constructor stack 47400), conversion
 # phase 9928, forced-shape mark 9930/9931, conversion scratch 9934.
-[9919] = 0
+# One shared chain made each global use cost O(constants so far), so a
+# declaration's fuel grew with its file and imports.
+p = 42770
+constant_clear:
+[p] = 0
+p = p + 1
+if p < 46866 goto constant_clear
 [9928] = 0
 [9931] = 0
 [9920] = 0
@@ -142,28 +152,27 @@ if op != 8 goto stored
 stored:
 [p + 1] = [sp - 4]
 globals = globals + 1
-# Charge what this declaration spent to the frame and start the next one
-# with a fresh budget, capped by what the frame has left.
-q = [9935] - fuel
-[9932] = [9932] - q
+# Start the next declaration with a fresh budget. Remember where it
+# starts (9943) and whether the heap then held only live nodes (9944):
+# if it runs out of budget on a heap with garbage, collect and check it
+# again from its first action, so its verdict does not depend on what
+# earlier declarations left behind.
 fuel = [9933]
-if fuel <= [9932] goto fuel_set
-fuel = [9932]
-fuel_set:
-[9935] = fuel
 [9931] = 0
 sp = floor
+[9943] = pc
+[9944] = 0
+[9946] = 0
 if heap < [9902] goto read
 if pc == end goto read
 
-# This is the only collection point. We have just committed both checked
-# globals, and ctx, operand and rewrite stacks are empty. No addresses are
-# exposed in later actions: a global operand is an index. Charge six units
-# per allocated record, covering four bounded scans, at most 2*16384 root
-# slots twice and a cold memo (at least 600000 records at each collection).
-p = heap - 2600000
-if fuel < p goto exhausted
-fuel = fuel - p
+# This is the only collection point: just after a commit, or after an
+# exhausted declaration was abandoned. ctx, operand and rewrite stacks
+# are empty. No addresses are exposed in later actions: a global operand
+# is an index. The work is bounded by the heap size, not charged to
+# the next declaration's fuel.
+collect:
+[9944] = 1
 node = 2600000
 unmark:
 [node + 3] = 0
@@ -254,7 +263,11 @@ if p < arg goto relocate
 [9916] = 0
 [9917] = 0
 [9918] = 0
-[9919] = 0
+p = 42770
+constant_reset:
+[p] = 0
+p = p + 1
+if p < 46866 goto constant_reset
 slots = 0
 op = 9
 node = 2600000
@@ -266,6 +279,11 @@ goto bucket
 next_index:
 node = node + 6
 if node < heap goto reindex
+if [9945] == 0 goto cold
+# Retry the abandoned declaration from its first action.
+[9945] = 0
+pc = [9943]
+fuel = [9933]
 goto cold
 
 # No rewrite is active (k is empty in read). Reuse sub/cut for left and
@@ -533,11 +551,15 @@ if arg == 0 goto reject
 if arg > globals goto reject
 p = 9998 + arg + arg
 # Native type, constructor and recursor values stay literal so iota
-# sees them. Every other global is a folded constant (10,g,0).
+# sees them. A sort value stays literal too, so a slot holding a sort
+# keeps its canonical sort node. Every other global is a folded
+# constant (10,g,0).
 q = [p]
 if q == 0 goto global_constant
+if [q] == 0 goto global_literal
 if [q] < 7 goto global_constant
 if [q] > 9 goto global_constant
+global_literal:
 [sp] = [p]
 [sp + 1] = [p + 1]
 sp = sp + 2
@@ -758,6 +780,14 @@ p = p + 4
 goto lookup
 constant_bucket:
 p = 9909 + tag
+if tag != 10 goto lookup
+p = a
+constant_fold:
+if p < 4096 goto constant_slot
+p = p - 4096
+goto constant_fold
+constant_slot:
+p = p + 42770
 lookup:
 if op == 9 goto link_node
 node = [p]
@@ -1353,6 +1383,7 @@ goto halt
 # Opcodes 13/14 (push a Type/Prop domain by pointer) exist only inside a
 # kernel-synthesized recursor type. See docs/FORM-KERNEL.md.
 native:
+[9946] = 1
 if op == 13 goto push_domain
 if op == 14 goto push_domain
 if [9924] != 0 goto reject
@@ -1795,7 +1826,21 @@ pool_full:
 [524285] = 1
 goto reject
 # Running out of fuel, heap or a stack is not a refutation of the term.
+# Unless the declaration already started on a collected heap (or began
+# a native inductive, whose registration is not replayed), drop its
+# partial state, collect and check it once more.
 exhausted:
+if [9944] != 0 goto exhausted_final
+if [9946] != 0 goto exhausted_final
+[9945] = 1
+k = 1600000
+ctx = 50000
+sp = floor
+[9928] = 0
+[9929] = 0
+[9931] = 0
+goto collect
+exhausted_final:
 [524285] = 2
 reject:
 [524286] = globals + 1

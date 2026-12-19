@@ -578,6 +578,57 @@ must be byte-identical, and the audit must pass.
 * forced `natRec` over `pow2 n47` reports 301, not acceptance
 * a constructor after `%rec` is still rejected
 
+## Per-declaration budget
+
+As implemented (bootstrap/term.form). Every commit resets `fuel` to the
+per-declaration limit [9933]. There is no frame-wide cap, so the import
+closure spends no budget of later declarations. Collection charges no
+fuel. On exhaustion with a dirty heap ([9944]=0) and no native inductive
+action in the declaration ([9946]=0), the kernel sets retry [9945], drops
+stacks, context and flags, collects, and re-checks the declaration once
+from its first action [9943] with fresh fuel. Folded constants (10,g)
+live in 4096 buckets at 42770 + g mod 4096.
+
+What is and is not determined (status):
+
+* Proved by construction: retry only re-runs actions already in the
+  stream on a collected heap. Collection preserves decoding
+  (`heap_root`, `ram_collect_term`), so acceptance and refutation are
+  unaffected. Only *whether* fuel runs out can change.
+* Observed: after collection the live set is the hash-consed closure of
+  the environment, a function of the environment alone. Its slot order
+  follows allocation history, so chain walk positions, and hence fuel,
+  may differ by a small amount between histories. `test-form-budget.py`
+  checks `BudgetAfterImport` (camel's cb_post after `import X64Proof`)
+  both as written and after a garbage-heavy declaration. Both must check.
+* OPEN: exact history independence of exhaustion. It needs the bucket
+  table below, which makes the chain an environment-only function
+  modulo order, plus a fuel charge per chain step that is order-free
+  (charge the bucket length, not the position).
+* OPEN: `walk_example_1g` passes alone (15 s) but exhausts after the
+  other walk examples, even on a collected heap. It passes with 8x fuel.
+  Suspected cause: per-child chains grow with the live set.
+
+### Hash bucket table (design)
+
+Today a node is found by walking a chain hung off one of its children,
+so lookup cost grows with how many live nodes share that child (numerals
+and `Nat` are shared by almost every theorem type). Replace it with
+`B = 2^16` buckets at a fixed base, indexed by
+
+    h = ((tag*33 + a)*33 + b) mod B
+
+`x*33` is computed as five doublings plus `x` (`+` only), and `mod B` by
+subtracting the top bits, which `Sys` can do with a fixed sequence of
+compare-and-subtract of `B*2^k` for k = 15..0 on 32 bit field values
+(fields are below 2^32). Record field `+3` becomes the bucket link, the
+head lives in the table, and collection rebuilds the table during the
+ascending reindex as it already does for the constant buckets.
+Obligations in Form: `ri_lookup` over the table head instead of a child
+head (RamIntern), table rebuild in `ram_link_sweep`, and a rejection
+test with a forced collision. Expected effect: expected chain length
+`live/B`, independent of sharing.
+
 ## Trust boundary
 
 The Form proofs above concern checker models. They do not derive their
