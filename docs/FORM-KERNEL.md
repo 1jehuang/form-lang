@@ -539,7 +539,15 @@ which is not a refutation.
    argument was followed, missed the major, and the fallback normalized
    all 18 xiRec minors (orangutan's zzg: 4.4 s to ~0). Deeper majors are
    left to the memoized normal form: unfolding them lazily made BinNat's
-   `bin_sub_128` by decide 3.6x slower. A first cut
+   `bin_sub_128` by decide 3.6x slower. The peek also accepts a major
+   whose value is a partial recursor application (like `pushL`) when the
+   argument that becomes that recursor's major is a constructor, on both
+   the argument and binder paths, so `pushL (xrcons r L)` contracts
+   instead of the last argument being followed (orangutan's push_cons:
+   11 s to 0.4 s, X64AbiB 25 s to 3 s). Accepting lambdas over a
+   constructor on the argument path too made X86Ex 3.4x slower.
+   Regression push_cons and the binder-path-only mutant are in
+   scripts/test-form-budget.py. A first cut
    normalized arguments call-by-value with a lazy head; it overflowed the
    rewrite stack on long runs (XpsPage) and was removed. Unshared lazy
    unfolding under binders past ~10^5 steps cost more than the memoized

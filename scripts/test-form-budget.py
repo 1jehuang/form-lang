@@ -110,11 +110,27 @@ def main(binary=ROOT/'form'):
         over_bad = lst + ('def exS : ML -> Nat -> Nat := mlRec (fun (l : ML) => Nat -> Nat) (fun (t : Nat) => t) (fun (i : Nat) (l : ML) (r : Nat -> Nat) (t : Nat) => r (succ t))\n'
                           'theorem over_bad (i t : Nat) (P : Nat -> Prop) (h : P (exS (m1 i) t)) : P t := h\n')
         (Path(tmp)/'m3').mkdir()
-        last_arg = build_mutant(binary, Path(tmp)/'m3', 'if sub == q goto lazy_major_extra\nif [9935] != 2 goto lazy_major_at_arity\n',
+        last_arg = build_mutant(binary, Path(tmp)/'m3', 'if sub == q goto lazy_major_extra\np = node\ncut = sub\n',
                                 'goto lazy_major_at_arity\n', 'term.form')
+        # The major of execL-like recursors can be a partial recursor (pl)
+        # applied to a constructor (pl (rcons r L)). The peek accepts it on
+        # the argument path too, so iota fires instead of following the last
+        # argument (orangutan's push_cons, 11s on 5b78b3bc).
+        rl = ('def RL : Type := %type\ndef rnil : RL := %ctor\ndef rcons : Nat -> RL -> RL := %ctor\n'
+              'def rlRec : forall (C : RL -> Type), C rnil -> (forall (r : Nat) (t : RL), C t -> C (rcons r t)) -> forall (l : RL), C l := %rec\n'
+              'def pl : RL -> ML := rlRec (fun (l : RL) => ML) mnil (fun (r : Nat) (l : RL) (x : ML) => mcons r x)\n')
+        push = over.replace('theorem over', 'theorem over0') + rl + (
+            'theorem push_cons (r t : Nat) (L : RL) (P : Nat -> Prop) (h : P (exL (pl L) (add (pow2 n47) t))) : P (exL (pl (rcons r L)) t) := h\n')
+        push_bad = push.replace('(pl L) (add (pow2 n47) t)', '(pl L) (add (pow2 n47) (succ t))').replace('push_cons', 'push_bad')
+        (Path(tmp)/'m4').mkdir()
+        unstuck = build_mutant(binary, Path(tmp)/'m4', 'if sub == q goto lazy_major_extra\np = node\n',
+                               'if sub == q goto lazy_major_extra\nif [9935] != 2 goto lazy_major_at_arity\np = node\n', 'term.form')
         for b, text, verdict in ((binary, over, 'checked over by term'),
                                  (last_arg, over, 'over ' + BUDGET),
-                                 (binary, over_bad, 'over_bad failed type checking')):
+                                 (binary, over_bad, 'over_bad failed type checking'),
+                                 (binary, push, 'checked push_cons by term'),
+                                 (unstuck, push, 'push_cons ' + BUDGET),
+                                 (binary, push_bad, 'push_bad ' + BUDGET)):
             source.write_text(PRELUDE + text)
             r = subprocess.run([b, '--check', source], text=True, capture_output=True, timeout=300)
             assert verdict in r.stdout + r.stderr, (b, verdict, r)
