@@ -1,0 +1,42 @@
+import NatExec
+
+# Port of FormLang/Architecture/Example.lean: a two-instruction increment, its
+# exact-cost specification, and a mutant (adds 2) that provably fails it.
+
+def n16 : Nat := add (add (add two two) (add two two)) (add (add two two) (add two two))
+def read : MSt -> Nat := fun (s : MSt) => sregs s zero
+def addConst : Nat -> Stmt := fun (n : Nat) => sseq (sbasic (li n16 n)) (sbasic (iadd zero zero n16))
+def inc : Stmt := addConst one
+def mutant : Stmt := addConst two
+
+def IncSpec : Stmt -> MSt -> Prop := fun (p : Stmt) (s : MSt) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) =>
+    And (Eval p s t c) (And (Eq Nat (read t) (add (read s) one)) (Eq Nat (cInstr c) two))))
+
+theorem inc_spec (s : MSt) : IncSpec inc s :=
+  ex_intro (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval inc s t c) (And (Eq Nat (read t) (add (read s) one)) (Eq Nat (cInstr c) two))))
+    (srun inc s)
+    (ex_intro (fun (c : Cost) => And (Eval inc s (srun inc s) c) (And (Eq Nat (read (srun inc s)) (add (read s) one)) (Eq Nat (cInstr c) two)))
+      (scost inc)
+      (@and_intro (Eval inc s (srun inc s) (scost inc)) (And (Eq Nat (read (srun inc s)) (add (read s) one)) (Eq Nat (cInstr (scost inc)) two))
+        (straight_eval inc (eq_refl yes) s)
+        (@and_intro (Eq Nat (read (srun inc s)) (add (read s) one)) (Eq Nat (cInstr (scost inc)) two)
+          (eq_refl (add (read s) one)) (eq_refl two))))
+
+def NotSuccSelf : Nat -> Prop := fun (n : Nat) => Eq Nat (succ n) n -> Falsity
+theorem succ_ne_self : forall (n : Nat), NotSuccSelf n :=
+  natInd NotSuccSelf (fun (e : Eq Nat (succ zero) zero) => nat_succ_ne_zero zero e)
+    (fun (n : Nat) (ih : NotSuccSelf n) (e : Eq Nat (succ (succ n)) (succ n)) =>
+      ih (@eq_congr Nat Nat (succ (succ n)) (succ n) pred e))
+
+theorem mutant_fails (s : MSt) (h : IncSpec mutant s) : Falsity :=
+  h Falsity (fun (t : MSt) (e : Ex Cost (fun (c : Cost) => And (Eval mutant s t c) (And (Eq Nat (read t) (add (read s) one)) (Eq Nat (cInstr c) two)))) =>
+    e Falsity (fun (c : Cost) (p : And (Eval mutant s t c) (And (Eq Nat (read t) (add (read s) one)) (Eq Nat (cInstr c) two))) =>
+      @eval_det mutant s t (srun mutant s) c (scost mutant)
+        (@and_left (Eval mutant s t c) (And (Eq Nat (read t) (add (read s) one)) (Eq Nat (cInstr c) two)) p)
+        (straight_eval mutant (eq_refl yes) s) Falsity
+        (fun (et : Eq MSt t (srun mutant s)) (ec : Eq Cost c (scost mutant)) =>
+          succ_ne_self (succ (read s))
+            (@eq_subst MSt t (srun mutant s) (fun (x : MSt) => Eq Nat (read x) (add (read s) one)) et
+              (@and_left (Eq Nat (read t) (add (read s) one)) (Eq Nat (cInstr c) two)
+                (@and_right (Eval mutant s t c) (And (Eq Nat (read t) (add (read s) one)) (Eq Nat (cInstr c) two)) p))))))

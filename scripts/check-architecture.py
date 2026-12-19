@@ -29,6 +29,23 @@ GATES = [
      '(orB (leb (succ (cBranch a)) (cBranch b)) (leb (succ (cFlush a)) (cFlush b)))))\ndef beats',
      '(orB (leb (succ (cBranch a)) (cBranch b)) no)))\ndef beats',
      'beats_sound'),
+    ('ArchExample',
+     ['inc', 'mutant', 'inc_spec', 'succ_ne_self', 'mutant_fails'],
+     # The implementation adds 2 instead of 1.
+     'def inc : Stmt := addConst one', 'def inc : Stmt := addConst two',
+     'inc_spec'),
+    ('ArchBootIret',
+     ['canonical', 'canonB', 'canonB_iff', 'segOk', 'iretCheck', 'iretOutcome',
+      'canon_zero', 'sel_null_rejected', 'sel_ok_16'],
+     # The selector check demands TI = 1 (LDT) instead of TI = 0 (GDT). A mutant
+     # of canonB instead exhausts the budget unfolding unary 2^47, not a refutation.
+     '(beq (natMod (natDiv sel n4) two) zero)', '(beq (natMod (natDiv sel n4) two) one)',
+     'sel_ok_16'),
+    ('ArchTemporal',
+     ['le_zero', 'le_succ_cases', 'weakFair_progress_nn'],
+     # The finishing step is used at m instead of m + 1.
+     'absent (succ m) (natLe_step n m (and_left hm))', 'absent m (and_left hm)',
+     'weakFair_progress_nn'),
 ]
 
 
