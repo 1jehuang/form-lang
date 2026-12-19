@@ -1,0 +1,98 @@
+# Symbolic replay run for scripts/KernelLevelRamReplay.lean (M5.2).
+# The Lean generator interns the replay tables rfrAt 0, 1, ... (RamReplayFresh
+# decodes t = 3g + k) one after another: each step prepares the table at
+# the temporary block T and executes, which appends it at the cursor.
+# Encoding: rfrList n is the pool after n steps (tsnoc of rfrAt 0..n-1),
+# rfMem T C B m0 n the memory after n steps from m0. Every step is
+# proved for all memories satisfying the layout hypotheses (KGuard, T+80
+# <= B, C < T, N <= Cap, N <= 213, addresses and words below W), so the
+# concrete fixture (N = 213) is one instance and nothing is unfolded.
+import RamReplayFacts
+import RamReplayFresh
+
+def rfrList (n : Nat) : TL := natRec (fun (x : Nat) => TL) tlnil (fun (k : Nat) (l : TL) => tsnoc l (rfrAt k)) n
+
+theorem rfl_len : forall (n : Nat), Eq Nat (tlen (rfrList n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (tlen (rfrList n)) n) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (tlen (rfrList k)) k) =>
+      @eq_trans Nat (tlen (rfrList (succ k))) (succ (tlen (rfrList k))) (succ k) (tlen_snoc (rfrAt k) (rfrList k)) (@eq_congr Nat Nat (tlen (rfrList k)) k succ ih))
+
+def RflMem (u : Table) (n : Nat) : Prop := TMem u (rfrList n) -> Ex Nat (fun (t : Nat) => And (Lt t n) (Eq Table u (rfrAt t)))
+theorem rfl_mem (u : Table) : forall (n : Nat), RflMem u n :=
+  natInd (RflMem u) (fun (m : Falsity) => m (Ex Nat (fun (t : Nat) => And (Lt t zero) (Eq Table u (rfrAt t)))))
+    (fun (k : Nat) (ih : RflMem u k) (m : TMem u (rfrList (succ k))) =>
+      tmem_snoc u (rfrAt k) (rfrList k) m (Ex Nat (fun (t : Nat) => And (Lt t (succ k)) (Eq Table u (rfrAt t))))
+        (fun (h : TMem u (rfrList k)) => ih h (Ex Nat (fun (t : Nat) => And (Lt t (succ k)) (Eq Table u (rfrAt t))))
+          (fun (t : Nat) (p : And (Lt t k) (Eq Table u (rfrAt t))) =>
+            ex_intro (fun (s : Nat) => And (Lt s (succ k)) (Eq Table u (rfrAt s))) t
+              (@and_intro (Lt t (succ k)) (Eq Table u (rfrAt t)) (le_step (succ t) k (@and_left (Lt t k) (Eq Table u (rfrAt t)) p)) (@and_right (Lt t k) (Eq Table u (rfrAt t)) p))))
+        (fun (e : Eq Table u (rfrAt k)) => ex_intro (fun (s : Nat) => And (Lt s (succ k)) (Eq Table u (rfrAt s))) k
+          (@and_intro (Lt k (succ k)) (Eq Table u (rfrAt k)) (le_refl (succ k)) e)))
+
+# The next replay table is never already interned (213 distinct tables).
+theorem rfl_fresh (n : Nat) (hn : Lt n rfr213) : Not (TMem (rfrAt n) (rfrList n)) :=
+  fun (h : TMem (rfrAt n) (rfrList n)) => rfl_mem (rfrAt n) n h Falsity
+    (fun (t : Nat) (p : And (Lt t n) (Eq Table (rfrAt n) (rfrAt t))) =>
+      lt_irrefl n Falsity
+        (@eq_subst Nat t n (fun (z : Nat) => Lt z n)
+          (@eq_symm Nat n t (rfr_at_ne n t hn (le_trans (succ t) n rfr213 (@and_left (Lt t n) (Eq Table (rfrAt n) (rfrAt t)) p) (lt_le n rfr213 hn)) (@and_right (Lt t n) (Eq Table (rfrAt n) (rfrAt t)) p)))
+          (@and_left (Lt t n) (Eq Table (rfrAt n) (rfrAt t)) p)))
+
+# The lift of the last table is in no replay prefix (the 293 fresh case).
+theorem rfl_lift_fresh (n : Nat) (hn : Le n rfr213) : Not (TMem (rfrTab kp2 rfr31 three) (rfrList n)) :=
+  fun (h : TMem (rfrTab kp2 rfr31 three) (rfrList n)) => rfl_mem (rfrTab kp2 rfr31 three) n h Falsity
+    (fun (t : Nat) (p : And (Lt t n) (Eq Table (rfrTab kp2 rfr31 three) (rfrAt t))) =>
+      rfr_tab_ne_lift t (le_trans (succ t) n rfr213 (@and_left (Lt t n) (Eq Table (rfrTab kp2 rfr31 three) (rfrAt t)) p) hn)
+        (@eq_symm Table (rfrTab kp2 rfr31 three) (rfrAt t) (@and_right (Lt t n) (Eq Table (rfrTab kp2 rfr31 three) (rfrAt t)) p)))
+
+def rfMem (T C B : Nat) (m0 : Nat -> Nat) (n : Nat) : Nat -> Nat :=
+  natRec (fun (x : Nat) => Nat -> Nat) m0 (fun (k : Nat) (r : Nat -> Nat) => rmAppend T C (rmPrep T r (rfrAt k)) (kAddrG B k)) n
+
+def RfSmall (B W N : Nat) : Prop := forall (k : Nat), Lt k N -> Lt (add (kAddrG B k) kl80) W
+def RfWide (W N : Nat) : Prop := forall (k : Nat), Lt k N -> forall (q : Nat), Lt q kl80 -> Lt (klWord (rfrAt k) q) W
+
+# Preparing the next table keeps the representation.
+theorem rf_prep_rep (B C W Cap T N : Nat) (m : Nat -> Nat) (P : TL) (k : Nat) (r : RmRep B C W Cap m P) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (wide : RfWide W N) (hk : Lt k N) : RmRep B C W Cap (rmPrep T m (rfrAt k)) P :=
+  rep_filled B C W Cap T m P (fun (r2 : Nat -> Nat) (q : Nat) => klWord (rfrAt k) q) r lay hc
+    (fun (q : Nat) (hq : Lt q kl80) =>
+      @eq_subst Nat (klWord (rfrAt k) q) (rmFill m T (fun (r2 : Nat -> Nat) (q2 : Nat) => klWord (rfrAt k) q2) kl80 (add T q)) (fun (z : Nat) => Lt z W)
+        (@eq_symm Nat (rmFill m T (fun (r2 : Nat -> Nat) (q2 : Nat) => klWord (rfrAt k) q2) kl80 (add T q)) (klWord (rfrAt k) q) (fill_inside m T (fun (r2 : Nat -> Nat) (q2 : Nat) => klWord (rfrAt k) q2) q kl80 hq))
+        (wide k hk q hq))
+
+theorem rf_c_lt_b (B C T : Nat) (lay : Le (add T kl80) B) (hc : Lt C T) : Lt C B :=
+  le_trans (succ C) T B hc (le_trans T (add T kl80) B (le_add_r T kl80) lay)
+
+# 71-definition invariant: after n <= N steps the memory represents
+# exactly the first n replay tables.
+def RfInv (B C W Cap T : Nat) (m0 : Nat -> Nat) (n : Nat) : Prop := RmRep B C W Cap (rfMem T C B m0 n) (rfrList n)
+theorem rf_inv (B C W Cap T N : Nat) (m0 : Nat -> Nat) (capN : Le N Cap) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (small : RfSmall B W N) (wide : RfWide W N) (rep0 : RmRep B C W Cap m0 tlnil) : forall (n : Nat), Le n N -> RfInv B C W Cap T m0 n :=
+  natInd (fun (n : Nat) => Le n N -> RfInv B C W Cap T m0 n) (fun (h : Le zero N) => rep0)
+    (fun (k : Nat) (ih : Le k N -> RfInv B C W Cap T m0 k) (hk : Lt k N) =>
+      @eq_subst Nat (tlen (rfrList k)) k (fun (z : Nat) => RmRep B C W Cap (rmAppend T C (rmPrep T (rfMem T C B m0 k) (rfrAt k)) (kAddrG B z)) (tsnoc (rfrList k) (rfrAt k)))
+        (rfl_len k)
+        (rep_append B T C W Cap (rmPrep T (rfMem T C B m0 k) (rfrAt k)) (rfrList k) (rfrAt k)
+          (rf_prep_rep B C W Cap T N (rfMem T C B m0 k) (rfrList k) k (ih (lt_le k N hk)) lay hc wide hk)
+          (@eq_subst Nat k (tlen (rfrList k)) (fun (z : Nat) => Lt z Cap) (@eq_symm Nat (tlen (rfrList k)) k (rfl_len k)) (le_trans (succ k) N Cap hk capN))
+          (prepared T (rfMem T C B m0 k) (rfrAt k)) lay (rf_c_lt_b B C T lay hc)
+          (@eq_subst Nat k (tlen (rfrList k)) (fun (z : Nat) => Lt (add (kAddrG B z) kl80) W) (@eq_symm Nat (tlen (rfrList k)) k (rfl_len k)) (small k hk))))
+
+# Each step's execute call succeeds and publishes the new table at
+# kAddrG B k, given fuel 80 + 80k (rf_required bounds) and the guard.
+theorem rf_run_exec (B C W Cap T L N : Nat) (g : KGuard L Cap B) (m0 : Nat -> Nat) (capN : Le N Cap) (n213 : Le N rfr213) (lay : Le (add T kl80) B) (hc : Lt C T)
+    (small : RfSmall B W N) (wide : RfWide W N) (rep0 : RmRep B C W Cap m0 tlnil) (k : Nat) (hk : Lt k N) (F : Nat) (fuel : Le (add kl80 (mul k kl80)) F) :
+    Eq RmOut (rmExecute T C B Cap L (rmPrep T (rfMem T C B m0 k) (rfrAt k)) F) (rmout (rfMem T C B m0 (succ k)) (nsome (kAddrG B k))) :=
+  @eq_subst Nat (tlen (rfrList k)) k
+    (fun (z : Nat) => Eq RmOut (rmExecute T C B Cap L (rmPrep T (rfMem T C B m0 k) (rfrAt k)) F) (rmout (rmAppend T C (rmPrep T (rfMem T C B m0 k) (rfrAt k)) (kAddrG B z)) (nsome (kAddrG B z))))
+    (rfl_len k)
+    (rf_exec_fresh B T C W Cap L (rmPrep T (rfMem T C B m0 k) (rfrAt k)) (rfrList k) (rfrAt k)
+      (rf_prep_rep B C W Cap T N (rfMem T C B m0 k) (rfrList k) k (rf_inv B C W Cap T N m0 capN lay hc small wide rep0 k (lt_le k N hk)) lay hc wide hk)
+      (prepared T (rfMem T C B m0 k) (rfrAt k)) F
+      (@eq_subst Nat k (tlen (rfrList k)) (fun (z : Nat) => Le (add kl80 (mul z kl80)) F) (@eq_symm Nat (tlen (rfrList k)) k (rfl_len k)) fuel)
+      (rf_fresh_bit (rfrList k) (rfrAt k) (rfl_fresh k (le_trans (succ k) N rfr213 hk n213)))
+      (@and_right (Le (kAddrG B (tlen (rfrList k))) L -> Lt (tlen (rfrList k)) Cap) (Lt (tlen (rfrList k)) Cap -> Le (kAddrG B (tlen (rfrList k))) L) (g (tlen (rfrList k)))
+        (@eq_subst Nat k (tlen (rfrList k)) (fun (z : Nat) => Lt z Cap) (@eq_symm Nat (tlen (rfrList k)) k (rfl_len k)) (le_trans (succ k) N Cap hk capN))))
+
+# Regression: three steps build the three lifts of atom (0,0).
+theorem rfl_three : Eq TL (rfrList three) (tsnoc (tsnoc (tsnoc tlnil (rfrAt zero)) (rfrAt one)) (rfrAt two)) := eq_refl (rfrList three)
