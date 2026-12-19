@@ -375,6 +375,19 @@ def Hop_valid_edge (I : Type) (i j : I) (children : I -> Hop I j)
     check(family.replace('Hop I i', 'Hop I (children i)'), 'type constructor declaration')
     check(family.replace('I -> Hop I j', 'I -> ' * 26 + 'Hop I j'), imported=5)
 
+    def fixed(n):
+        names = ' '.join(f'A{i}' for i in range(n))
+        return f'inductive Many ({names} : Type) : Type1 where | mk : Many {names}'
+
+    def indexed(n):
+        names = ' '.join(f'i{i}' for i in range(n))
+        return ('inductive Wide (I : Type) : ' + 'I -> '*n +
+                f'Type1 where | mk ({names} : I) : Wide I {names}')
+
+    for family_at, limit in ((fixed, 64), (indexed, 26)):
+        check(family_at(limit), imported=5)
+        check(family_at(limit + 1), 'type constructor declaration')
+
     # Nested recursion by changing the element type. Pair is itself a
     # checked family, not an assumed functor or a runtime representation.
     nested = '''inductive Pair (A : Type1) : Type1 where | mk (x y : A) : Pair A
@@ -1155,6 +1168,15 @@ theorem liftFun (A B : Type) (x y : A) (h : Eq A x y) (f : A -> B) : Eq B (f x) 
     check(wide(1024))
     check(wide(4096))
     check(wide(4097), 'invalid or excessive module source or proof expansion')
+    # The named witness solves the preceding hole from the last argument.
+    # An inline lambda instead forces all 4096 slots through result matching.
+    names = ' '.join(f'b{i}' for i in range(4094))
+    spine = ('def Pr : Prop := forall (P : Prop), P -> P\n'
+             'theorem witness : Pr := fun (P : Prop) (p : P) => p\n'
+             f'theorem wide ({names} R : Prop) (h : R) : R := h\n'
+             'theorem use : Pr := wide ' + 'Pr '*4094)
+    for tail in (' witness', ' (fun (Q : Prop) (q : Q) => q)'):
+        assert native(spine + '_' + tail, '--proof-frame') == native(spine + 'Pr' + tail, '--proof-frame')
     # Cross the old 1536-frame ceiling using real binders, not just parens.
     # Replay the alias below them, with and without a same-named shadow.
     deep = ('def id {A : Type} (x : A) : A := x\n'
