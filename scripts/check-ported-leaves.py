@@ -110,7 +110,7 @@ GATES = [
      'kr_schedule_spec'),
     ('NatMod',
      ['nmod_beq_no', 'nmod_of_lt', 'nmod_lt', 'nmod_idem', 'nmod_succ_mod', 'nmod_shift', 'nmod_self',
-      'nmod_add_self', 'nmod_lt_succ_cases', 'nmod_reg'],
+      'nmod_add_self', 'nmod_lt_succ_cases', 'nmod_add_mod_self', 'nmod_reg'],
      # The regression claims 10 % 3 = 2.
      'Holds (beq (natMod (add seven three) three) one)',
      'Holds (beq (natMod (add seven three) three) two)',
@@ -151,7 +151,7 @@ GATES = [
      'pick Cost fit hitCost (bcPlanRec (fun (x : BcPlan) => Cost) (mk six two',
      'bc_eager_miss'),
     ('NatSysKernel',
-     ['sk_mod_lt', 'sk_mod_of_lt', 'sk_mod_add_mod', 'sk_add_mod_self', 'sk_alloc_spec', 'sk_alloc_isolated',
+     ['sk_alloc_spec', 'sk_alloc_isolated',
       'sk_alloc_in_bounds', 'sk_yield_frame', 'sk_yield_spec', 'sk_yield_ring', 'sk_yieldN_ring', 'sk_yield_fair', 'sk_ex_wrap', 'sk_ex_cost'],
      # yield follows the hp field (offset 2) instead of next (offset 3).
      '(sbasic (li skN18 three)))',

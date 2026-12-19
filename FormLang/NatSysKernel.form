@@ -1,6 +1,7 @@
 import NatExec
 import NatLin
 import TenantTable
+import NatMod
 
 # Port of FormLang/Sys/Kernel.lean: a tiny multi-tenant kernel with a
 # per-tenant bump allocator and a round-robin scheduler. Both reference
@@ -10,7 +11,7 @@ import TenantTable
 # tenant's record address lives at word CUR.
 # Names carry an sk/Sk prefix (yield -> skYield, tAlloc -> skAlloc, ...).
 # Lean `let st' := srun ...` is written out. Lean `% N` is NatDivMod's natMod,
-# whose remainder lemmas are proved here (sk_mod_*).
+# whose remainder lemmas come from the shared NatMod (nmod_*).
 # Status: tAlloc_cost, tAlloc_code, tAlloc_spec, tAlloc_isolated,
 # tAlloc_in_bounds, yield_cost, yield_code, yield_spec, yield_ring,
 # yieldN_ring, yield_fair all PROVED. No OPEN items, no axioms.
@@ -33,56 +34,6 @@ theorem sk_lt_ne (a b : Nat) (h : Lt a b) : Not (Eq Nat a b) :=
 theorem sk_lt_succ (r N : Nat) (h : Le (succ r) N) (ne : Not (Eq Nat (succ r) N)) : Lt (succ r) N :=
   lt_or_le (succ r) N (Lt (succ r) N) (fun (l : Lt (succ r) N) => l)
     (fun (g : Le N (succ r)) => ne (le_antisymm (succ r) N h g) (Lt (succ r) N))
-
-# Remainder lemmas for natMod (Lean Nat.mod_lt, Nat.mod_eq_of_lt, Nat.mod_add_mod,
-# Nat.add_mod_right).
-theorem sk_mod_lt (N : Nat) (hN : Lt zero N) : forall (m : Nat), Lt (natMod m N) N :=
-  natInd (fun (m : Nat) => Lt (natMod m N) N) hN
-    (fun (m : Nat) (ih : Lt (natMod m N) N) =>
-      bit_cases (beq (succ (natMod m N)) N) (Lt (natMod (succ m) N) N)
-        (fun (hy : Same (beq (succ (natMod m N)) N) yes) =>
-          @eq_symm Nat (natMod (succ m) N) zero (pick_t Nat (beq (succ (natMod m N)) N) zero (succ (natMod m N)) hy) (fun (z : Nat) => Lt z N) hN)
-        (fun (hn : Same (beq (succ (natMod m N)) N) no) =>
-          @eq_symm Nat (natMod (succ m) N) (succ (natMod m N)) (pick_f Nat (beq (succ (natMod m N)) N) zero (succ (natMod m N)) hn) (fun (z : Nat) => Lt z N)
-            (sk_lt_succ (natMod m N) N ih
-              (fun (e : Eq Nat (succ (natMod m N)) N) => holds_no (hn (fun (b : Bit) => Holds b) (beq_complete (succ (natMod m N)) N e))))))
-
-theorem sk_mod_of_lt (N : Nat) : forall (m : Nat), Lt m N -> Eq Nat (natMod m N) m :=
-  natInd (fun (m : Nat) => Lt m N -> Eq Nat (natMod m N) m) (fun (h : Lt zero N) => eq_refl zero)
-    (fun (m : Nat) (ih : Lt m N -> Eq Nat (natMod m N) m) (h : Lt (succ m) N) =>
-      @eq_symm Nat (natMod m N) m (ih (lt_le (succ m) N h)) (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) N) zero (succ z)) (succ m))
-        (pick_f Nat (beq (succ m) N) zero (succ m) (sk_beq_no (succ m) N (sk_lt_ne (succ m) N h))))
-
-theorem sk_mod_mod (N : Nat) (hN : Lt zero N) (x : Nat) : Eq Nat (natMod (natMod x N) N) (natMod x N) :=
-  sk_mod_of_lt N (natMod x N) (sk_mod_lt N hN x)
-theorem sk_mod_succ_mod (N : Nat) (hN : Lt zero N) (x : Nat) : Eq Nat (natMod (succ (natMod x N)) N) (natMod (succ x) N) :=
-  @eq_congr Nat Nat (natMod (natMod x N) N) (natMod x N) (fun (z : Nat) => pick Nat (beq (succ z) N) zero (succ z)) (sk_mod_mod N hN x)
-theorem sk_mod_add_mod (N : Nat) (hN : Lt zero N) (x : Nat) : forall (k : Nat), Eq Nat (natMod (add (natMod x N) k) N) (natMod (add x k) N) :=
-  natInd (fun (k : Nat) => Eq Nat (natMod (add (natMod x N) k) N) (natMod (add x k) N)) (sk_mod_mod N hN x)
-    (fun (k : Nat) (ih : Eq Nat (natMod (add (natMod x N) k) N) (natMod (add x k) N)) =>
-      @eq_trans Nat (natMod (succ (add (natMod x N) k)) N) (natMod (succ (natMod (add (natMod x N) k) N)) N) (natMod (succ (add x k)) N)
-        (@eq_symm Nat (natMod (succ (natMod (add (natMod x N) k) N)) N) (natMod (succ (add (natMod x N) k)) N) (sk_mod_succ_mod N hN (add (natMod x N) k)))
-        (@eq_trans Nat (natMod (succ (natMod (add (natMod x N) k) N)) N) (natMod (succ (natMod (add x k) N)) N) (natMod (succ (add x k)) N)
-          (@eq_congr Nat Nat (natMod (add (natMod x N) k) N) (natMod (add x k) N) (fun (z : Nat) => natMod (succ z) N) ih)
-          (sk_mod_succ_mod N hN (add x k))))
-
-theorem sk_mod_self (N : Nat) (hN : Lt zero N) : Eq Nat (natMod N N) zero :=
-  nat_cases N (fun (n : Nat) => Lt zero n -> Eq Nat (natMod n n) zero)
-    (fun (h : Lt zero zero) => lt_irrefl zero (Eq Nat (natMod zero zero) zero) h)
-    (fun (M : Nat) (h : Lt zero (succ M)) =>
-      @eq_symm Nat (natMod M (succ M)) M (sk_mod_of_lt (succ M) M (le_refl (succ M)))
-        (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) (succ M)) zero (succ z)) zero)
-        (pick_t Nat (beq (succ M) (succ M)) zero (succ M) (beq_refl (succ M))))
-    hN
-
-theorem sk_add_mod_self (N : Nat) (hN : Lt zero N) (x : Nat) : Eq Nat (natMod (add x N) N) (natMod x N) :=
-  @eq_trans Nat (natMod (add x N) N) (natMod (add N x) N) (natMod x N)
-    (@eq_congr Nat Nat (add x N) (add N x) (fun (z : Nat) => natMod z N) (add_comm x N))
-    (@eq_trans Nat (natMod (add N x) N) (natMod (add (natMod N N) x) N) (natMod x N)
-      (@eq_symm Nat (natMod (add (natMod N N) x) N) (natMod (add N x) N) (sk_mod_add_mod N hN N x))
-      (@eq_trans Nat (natMod (add (natMod N N) x) N) (natMod (add zero x) N) (natMod x N)
-        (@eq_congr Nat Nat (natMod N N) zero (fun (z : Nat) => natMod (add z x) N) (sk_mod_self N hN))
-        (@eq_congr Nat Nat (add zero x) x (fun (z : Nat) => natMod z N) (zero_add x))))
 
 # Record layout separation.
 theorem sk_cur_lt (j g : Nat) : Lt CUR (add (rec j) g) :=
@@ -226,18 +177,18 @@ theorem sk_yieldN_ring (N : Nat) (hN : Lt zero N) : forall (k : Nat), SkRingP N 
     (fun (i : Nat) (st : MSt) (hR : Ring N (smem st)) (hi : Lt i N) (hc : Eq Nat (smem st CUR) (rec i)) =>
       @and_intro (Eq Nat (smem st CUR) (rec (natMod i N))) (Ring N (smem st))
         (@eq_trans Nat (smem st CUR) (rec i) (rec (natMod i N)) hc
-          (@eq_congr Nat Nat i (natMod i N) rec (@eq_symm Nat (natMod i N) i (sk_mod_of_lt N i hi))))
+          (@eq_congr Nat Nat i (natMod i N) rec (@eq_symm Nat (natMod i N) i (nmod_of_lt N i hi))))
         hR)
     (fun (k : Nat) (ih : SkRingP N k) (i : Nat) (st : MSt) (hR : Ring N (smem st)) (hi : Lt i N) (hc : Eq Nat (smem st CUR) (rec i)) =>
       have y : And (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st))) := sk_yield_ring N i st hR hi hc;
       have r : SkRingAt N k (natMod (succ i) N) (srun skYield st) :=
         ih (natMod (succ i) N) (srun skYield st)
           (@and_right (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st))) y)
-          (sk_mod_lt N hN (succ i))
+          (nmod_lt N hN (succ i))
           (@and_left (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st))) y);
       have e : Eq Nat (natMod (add (natMod (succ i) N) k) N) (natMod (add i (succ k)) N) :=
         @eq_trans Nat (natMod (add (natMod (succ i) N) k) N) (natMod (add (succ i) k) N) (natMod (add i (succ k)) N)
-          (sk_mod_add_mod N hN (succ i) k)
+          (eq_symm (nmod_shift N hN (succ i) k))
           (@eq_congr Nat Nat (add (succ i) k) (succ (add i k)) (fun (z : Nat) => natMod z N) (succ_add k i));
       @and_intro (Eq Nat (smem (skYieldN (succ k) st) CUR) (rec (natMod (add i (succ k)) N))) (Ring N (smem (skYieldN (succ k) st)))
         (@eq_trans Nat (smem (skYieldN k (srun skYield st)) CUR) (rec (natMod (add (natMod (succ i) N) k) N)) (rec (natMod (add i (succ k)) N))
@@ -258,13 +209,13 @@ theorem sk_yield_fair (N i j : Nat) (st : MSt) (hR : Ring N (smem st)) (hi : Lt 
       (@eq_congr Nat Nat (add i (natMod (natSub (add j N) i) N)) (add (natMod (natSub (add j N) i) N) i) (fun (z : Nat) => natMod z N)
         (add_comm i (natMod (natSub (add j N) i) N)))
       (@eq_trans Nat (natMod (add (natMod (natSub (add j N) i) N) i) N) (natMod (add (natSub (add j N) i) i) N) j
-        (sk_mod_add_mod N hN (natSub (add j N) i) i)
+        (eq_symm (nmod_shift N hN (natSub (add j N) i) i))
         (@eq_trans Nat (natMod (add (natSub (add j N) i) i) N) (natMod (add j N) N) j
           (@eq_congr Nat Nat (add (natSub (add j N) i) i) (add j N) (fun (z : Nat) => natMod z N) (sub_add_le i (add j N) le))
-          (@eq_trans Nat (natMod (add j N) N) (natMod j N) j (sk_add_mod_self N hN j) (sk_mod_of_lt N j hj))));
+          (@eq_trans Nat (natMod (add j N) N) (natMod j N) j (nmod_add_mod_self N hN j) (nmod_of_lt N j hj))));
   @ex_intro Nat (SkFairAt N j st) (natMod (natSub (add j N) i) N)
     (@and_intro (Lt (natMod (natSub (add j N) i) N) N) (Eq Nat (smem (skYieldN (natMod (natSub (add j N) i) N) st) CUR) (rec j))
-      (sk_mod_lt N hN (natSub (add j N) i))
+      (nmod_lt N hN (natSub (add j N) i))
       (@eq_trans Nat (smem (skYieldN (natMod (natSub (add j N) i) N) st) CUR) (rec (natMod (add i (natMod (natSub (add j N) i) N)) N)) (rec j)
         (@and_left (Eq Nat (smem (skYieldN (natMod (natSub (add j N) i) N) st) CUR) (rec (natMod (add i (natMod (natSub (add j N) i) N)) N)))
           (Ring N (smem (skYieldN (natMod (natSub (add j N) i) N) st))) r)
