@@ -73,7 +73,8 @@ theorem target (elf : BootElf.accept f = true)
 
 theorem linkedByte (elf : BootElf.accept f = true)
     (h : Tables r (dwords (BootElf.load f before))) {ss : List Proc.Site} {s : Proc.Site}
-    (ok : Proc.chain (Proc.text f) 0x100125 ss = true) (mem : s ∈ ss)
+    {base : Nat} (start : 0x100000 ≤ base)
+    (ok : Proc.chain (Proc.text f) base ss = true) (mem : s ∈ ss)
     {a : Nat} (lo : s.pc ≤ a) (hi : a < s.fall) : AtByte f before r a := by
   obtain ⟨l,_,u⟩ := Proc.range_of_chain ok mem
   change s.fall ≤ 0x100000 + BootElf.textSize f at u
