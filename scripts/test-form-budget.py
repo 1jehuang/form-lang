@@ -85,12 +85,12 @@ def main(binary=ROOT/'form'):
         shared = ('def big : Nat := pow2 n47\n'
                   'theorem shared_bad (n : Nat) (h : EqNat big big) (P : Nat -> Prop) (p : P (add n zero)) : P (succ n) := p\n')
         domain = 'theorem dom_bad (P : Nat -> Prop) (f : P zero -> Truth) : P n6 -> Truth := f\n'
-        peel = ('a = [9939]\nb = [9940]\nnf_peel:\nif [a] != [b] goto nf_peeled\n'
+        peel = ('a = [9939]\nb = [9940]\nnf_peel:\nif [a] != [b] goto nf_peel_fold\n'
                 'if [a + 1] != [b + 1] goto nf_peeled\n')
         (Path(tmp)/'m1').mkdir()
         (Path(tmp)/'m2').mkdir()
         no_peel = build_mutant(binary, Path(tmp)/'m1', peel, 'a = [9939]\nb = [9940]\nnf_peel:\ngoto nf_peeled\n', 'term.form')
-        no_domain = build_mutant(binary, Path(tmp)/'m2', peel, 'a = [9939]\nb = [9940]\nnf_peel:\nif [a] != [b] goto nf_peeled\n', 'term.form')
+        no_domain = build_mutant(binary, Path(tmp)/'m2', peel, 'a = [9939]\nb = [9940]\nnf_peel:\nif [a] != [b] goto nf_peel_fold\n', 'term.form')
         for b, text, verdict in ((binary, shared, 'shared_bad failed type checking'),
                                  (no_peel, shared, 'shared_bad ' + BUDGET),
                                  (binary, domain, 'dom_bad failed type checking'),

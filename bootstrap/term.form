@@ -36,6 +36,7 @@ pc = pc + 1
 [9943] = pc
 [9944] = 1
 [9945] = 0
+[9966] = 0
 [9946] = 0
 sp = 100000
 floor = sp
@@ -167,6 +168,7 @@ sp = floor
 [9943] = pc
 [9944] = 0
 [9946] = 0
+[9966] = 0
 [9947] = sp
 [9948] = floor
 [9932] = 0
@@ -1414,7 +1416,7 @@ k = k - 1
 a = [9939]
 b = [9940]
 nf_peel:
-if [a] != [b] goto nf_peeled
+if [a] != [b] goto nf_peel_fold
 if [a + 1] != [b + 1] goto nf_peeled
 if [a] == 6 goto nf_peel_step
 if [a] < 2 goto nf_peeled
@@ -1423,6 +1425,94 @@ nf_peel_step:
 a = [a + 2]
 b = [b + 2]
 goto nf_peel
+# On the retry after an exhaustion only (9966): one side is a binder and
+# the other is folded under a global head (an expected type FFrame F m t
+# against the Pi of a lambda). Unfold that head (delta, then beta through
+# intern) and peel again, so shared domains are not normalized either
+# (ZzRacG: val KBASE). Always doing so made X86Ex 2.4x slower, because the
+# folded side's memoized normal form is reused across goals.
+nf_peel_fold:
+if [9966] == 0 goto nf_peeled
+if [a] == 6 goto nf_fold_right
+if [a] == 2 goto nf_fold_right
+if [a] == 3 goto nf_fold_right
+if [b] == 6 goto nf_fold_left
+if [b] == 2 goto nf_fold_left
+if [b] == 3 goto nf_fold_left
+goto nf_peeled
+nf_fold_right:
+node = b
+p = a
+lift = 1
+goto nf_fold
+nf_fold_left:
+node = a
+p = b
+lift = 0
+nf_fold:
+q = node
+nf_fold_walk:
+if [q] < 4 goto nf_fold_head
+if [q] > 5 goto nf_fold_head
+q = [q + 1]
+goto nf_fold_walk
+nf_fold_head:
+if [q] != 10 goto nf_peeled
+q = [q + 1]
+q = q + q + 9998
+if [q] == 0 goto nf_peeled
+if fuel <= [9932] goto exhausted
+fuel = fuel - 1
+if k >= 2499980 goto exhausted
+[k] = p
+[k + 1] = lift
+[k + 2] = node
+[k + 3] = 0
+k = k + 4
+nf_fold_push:
+if [node] < 4 goto nf_fold_value
+if [node] > 5 goto nf_fold_value
+if k >= 2499980 goto exhausted
+[k] = node
+k = k + 1
+node = [node + 1]
+goto nf_fold_push
+nf_fold_value:
+node = [q]
+nf_fold_apply:
+p = [k - 1]
+if p == 0 goto nf_folded
+k = k - 1
+tag = [p]
+a = node
+b = [p + 2]
+[k] = 34
+k = k + 1
+goto intern
+nf_folded:
+k = k - 4
+p = [k]
+if [k + 1] == 0 goto nf_folded_left
+a = p
+b = node
+goto nf_fold_judge
+nf_folded_left:
+a = node
+b = p
+# Keep the unfolding only if it exposes a shared binder domain to peel.
+# Otherwise compare the original folded side, whose memoized normal form
+# is reused across goals (X86Ex 2.4x slower when always unfolding).
+nf_fold_judge:
+if [a] != [b] goto nf_fold_undo
+if [a + 1] != [b + 1] goto nf_fold_undo
+goto nf_peel
+nf_fold_undo:
+if [k + 1] == 0 goto nf_undo_left
+b = [k + 2]
+goto nf_peeled
+nf_undo_left:
+a = [k + 2]
+goto nf_peeled
 nf_peeled:
 [9908] = a
 [9903] = b
@@ -1711,6 +1801,7 @@ if p == 30 goto lazy_apply
 if p == 31 goto lazy_major_apply
 if p == 32 goto lazy_major_rebuild
 if p == 33 goto force_apply
+if p == 34 goto nf_fold_apply
 if p != 0 goto reject
 [sp] = node
 sp = sp + 1
@@ -3048,8 +3139,15 @@ goto reject
 exhausted:
 # Inside a lazy choice branch: abandon the branch, not the declaration.
 if [9949] != 0 goto lazy_backtrack
-if [9944] != 0 goto exhausted_final
 if [9946] != 0 goto exhausted_final
+# The retry also unfolds a folded side against a binder to peel shared
+# domains (9966, see nf_peel_fold), so a first exhaustion is retried even
+# on a clean heap. The retry starts on a collected heap, so the verdict
+# still depends only on the declaration.
+if [9966] == 0 goto exhausted_retry
+if [9944] != 0 goto exhausted_final
+exhausted_retry:
+[9966] = 1
 [9945] = 1
 k = 1600000
 ctx = 50000
