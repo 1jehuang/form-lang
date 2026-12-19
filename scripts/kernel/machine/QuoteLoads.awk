@@ -102,4 +102,10 @@ function loads(args,    data,params,gaps,f) {
     print "theorem poweredImage : ODPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" \
         " := odPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" > f
     close(f)
+    f="Metered.form"
+    print "import Powered" > f
+    print "import MeterFile" > f
+    print "theorem meteredImage : SMPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" \
+        " := smPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC poweredImage" > f
+    close(f)
 }

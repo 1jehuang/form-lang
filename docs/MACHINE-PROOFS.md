@@ -925,6 +925,41 @@ passes the tests or avoids all writes to active records. The rejection
 suite grows a frame in both the source and ELF, drops and underprices
 receipts, and changes physical register, permission and saved-word laws.
 
+### Accounting for stack pointers in a running kernel
+
+The local prices also give a statement about **the actual execution
+history**, not just an independently supplied call tree. The normal build
+requires `meteredImage` at the same ELF indices as `poweredImage`.
+[smLift](../scripts/kernel/machine/MeterLift.form) starts at the state
+reached by the setup CALL. It retains the four startup visits and the
+arbitrary continuation of `IThrough`. [smStart](../scripts/kernel/machine/MeterStart.form)
+applies to every finite path of that driver from this state.
+
+Each [charge](../scripts/kernel/machine/MeterCharge.form) is for the
+selected state, PC, bytes, fall-through, environment and operation. A
+step can preserve SP, stop observing registers, enter a priced frame,
+call a priced child with the current rank guard, return, or execute a
+priced service with a local link-pop law. [smMotion](../scripts/kernel/machine/MeterMotion.form)
+uses the actual x86 prologue, CALL and RET effects. It does not take an
+SP bound after the instruction as a premise.
+
+[smInspect](../scripts/kernel/machine/MeterFold.form) either accounts
+for every visit or splits the original trace at the first visit with no
+such charge. It preserves the paid prefix, the particular allowed but
+unpaid step, and the exact suffix. At every paid boundary a live SP is
+[an iteration](../scripts/kernel/machine/MeterAddress.form) of the word
+decrement from `0x16d000`, at most 393 times. A stopped outcome cannot
+masquerade as a live SP. This requires a grid following the machine's
+word decrement, with ordinary eight-byte arithmetic for the numeric
+interpretation. Local charge decisions give a direct alternative;
+without them the alternative holds under double negation in Form.
+
+A missing charge is a gap in the account, **not** proof of overflow.
+The theorem does not show that all paths have charges, that witnesses
+to ancestry are unique or that a service's internal transient SP is
+bounded by observing its endpoints. The build tests wrong frame and
+link calculations, rank changes, and dropped or duplicated visits.
+
 ### From live CR3 to a user-write result and trap
 
 [UserSystem](../scripts/kernel/machine/UserSystem.form) starts with a

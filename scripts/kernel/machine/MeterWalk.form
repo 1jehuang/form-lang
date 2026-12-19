@@ -1,0 +1,42 @@
+import MeterView
+import LimitRun
+import GateSequence
+
+# Record the bound at every point, including the empty suffix. Keep
+# the selected drive and its permission evidence, not just stack effects.
+def SMSeed (W M : Type1) (loc : XCount -> W) (path : XSPath W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M), SMBound W M loc s -> path v l s v l s (xDone W)
+
+def SMMove (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M)
+    (path : XSPath W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (o : XStep) (p : KOp W M) (allow why : Prop),
+    SMBound W M loc s -> drive l s pc b n e o p allow why -> allow -> rule s pc b n e p ->
+    path e o (kRun W M p s) z last t h -> path v l s z last t (xVisit W pc b n h)
+
+def SMWalk (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (path : XSPath W M), SMSeed W M loc path -> SMMove W M loc rule drive path -> path v l s z last t h
+
+# An exact split. All visits earlier than this one were charged and
+# the unpaid visit itself really ran. No condition on the remaining suffix.
+def SMBad (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) : Prop :=
+  forall (P : XVisits W -> Prop),
+    (forall (a : XEnv W M XTest) (c : XStep) (r : XState W M) (prefix : XVisits W)
+        (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (o : XStep) (p : KOp W M) (allow why : Prop) (suffix : XVisits W),
+      SMWalk W M loc rule drive v l s a c r prefix -> drive c r pc b n e o p allow why -> allow ->
+      (rule r pc b n e p -> LFalse) -> LPath W M drive e o (kRun W M p r) z last t suffix ->
+      P (kAppend W prefix (xVisit W pc b n suffix))) -> P h
+
+def SMAnswer (W M : Type1) (rule : SMRule W M) (drive : LDrive W M) (Z : Prop) : Prop :=
+  forall (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (o : XStep) (p : KOp W M) (allow why : Prop),
+    drive l s pc b n e o p allow why -> allow -> (rule s pc b n e p -> Z) -> ((rule s pc b n e p -> LFalse) -> Z) -> Z
+
+def SMReport (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) : Prop :=
+  forall (Z : Prop), SMAnswer W M rule drive Z ->
+    (SMWalk W M loc rule drive v l s z last t h -> Z) -> (SMBad W M loc rule drive v l s z last t h -> Z) -> Z

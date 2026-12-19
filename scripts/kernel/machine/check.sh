@@ -373,6 +373,8 @@ if (( kernel )); then
   # independently budgeted frames below. Never accept just the row count.
   native_laws Paging Saves Router &&
     closure Guarded saBefore saRelease segmentBelow guardedImage &&
+    bound_law MeterStart '(SMStart smWatch)' smStart smOne smCaller smEnter smCall smReturn smLeaf smFlat smStop \
+      smMotion smStep smInspect smHere smLater smFinal smForget smStable smAddress smPassed smFailed smResult &&
     bound_law OutletPair ODBoth odBoth odPoint odGrant odPermit odSelect odPrinted odHLeaf odHalted &&
     closure Outcome lbOutput lbLayout lbFinish lbAt atImage &&
     bound_law LitPackage '((MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof) -> forall (sites : NLayout), LBOutputs sites -> LBPackage hpStart sites)' lbPackage mwSeparate roLift roAddLeft gReadTape rxUnroll lbPack &&
@@ -407,6 +409,7 @@ if (( kernel )); then
   native_laws Vectors Events &&
     closure Landed lbUpgrade lbPlaced reachedImage &&
     closure Powered odUpgrade odQuiet odPlaced poweredImage &&
+    closure Metered smPlaced meteredImage &&
     bound_law OutletStart ODStart odStart &&
     bound_law LitSupply '(MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof)' lbSupplied lbConstants lbCode lbRows lbPick lbStrings lbAlign lbLead lbPlaces lbProof &&
     bound_law LockProof ROProof roProof ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
@@ -467,6 +470,8 @@ if (( kernel )); then
   (
     native_laws Registers Validation Restore &&
     bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
+    bound_law MeterLift SMLift smLift &&
+    bound_law MeterLink '(SMLift -> SMJoin odStatus smStatus)' smJoin &&
     bound_law OutletEngine '(ODEngine lbExecute odStatus)' odEngine &&
     bound_law OutletObserve ODObserve odObserve odSystem odAccept odTerminal odCard odReflect &&
     bound_law LitDispatch 'LBContinue' lbDispatch lbEntry lbContinue lbExecute &&

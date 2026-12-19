@@ -1,0 +1,60 @@
+import MeterEffect
+
+# A raw service may return directly from the incoming link. Its local
+# SP law and its fee are checked separately; a leaf is not assumed merely
+# because there is no generated prologue.
+def SMLeaf (W M : Type1) (loc : XCount -> W) (Q : SMRule W M) : Prop :=
+  forall (e : XEnv W M XTest) (node : ZNode) (u r fee : XCount) (a b : XTape)
+      (n : W) (p : KOp W M) (m : M) (bp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let pc := kLit W M e a; let sp := loc (xMore u);
+    let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+    ZUp W M e loc -> ZPath W M e node u r -> ZNeed node a fee -> ZLe zOne fee ->
+    SMAt W M (kRun W M p s) (kUp W M e sp) -> Q s pc b n e p
+
+def SMIdle (W M : Type1) (Q : SMRule W M) : Prop :=
+  forall (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (p : KOp W M),
+    SMFlat W M s (kRun W M p s) -> Q s pc b n e p
+
+def SMStop (W M : Type1) (Q : SMRule W M) : Prop :=
+  forall (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (p : KOp W M),
+    SMOff W M (kRun W M p s) -> Q s pc b n e p
+
+# No 'SP is safe' arm. A payment is a rule for this exact selected
+# state, PC, tape, fall-through, machine environment and operation.
+def smCharge (W M : Type1) (loc : XCount -> W) : SMRule W M :=
+  fun (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (p : KOp W M) =>
+    forall (Q : SMRule W M), SMIdle W M Q -> SMStop W M Q ->
+      SMEnter W M loc Q -> SMCall W M loc Q -> SMReturn W M loc Q -> SMLeaf W M loc Q ->
+      Q s pc b n e p
+
+theorem smFlat (W M : Type1) (loc : XCount -> W) : SMIdle W M (smSafe W M loc) :=
+  fun (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (p : KOp W M)
+      (flat : SMFlat W M s (kRun W M p s)) (bound : SMBound W M loc s) =>
+    let t := kRun W M p s;
+    fun (P : Prop) (yes : forall (i : XCount), ZNum i -> ZAllow i -> SMAt W M t (loc i) -> P)
+        (no : SMOff W M t -> P) =>
+      bound P
+        (fun (j : XCount) (num : ZNum j) (fits : ZAllow j) (start : SMAt W M s (loc j)) =>
+          yes j num fits (fun (k : W -> XTest) (R : XTest -> Prop) (ok : R (k (loc j))) =>
+            flat k R (start k R ok)))
+        (fun (off : SMOff W M s) => no (fun (k j : XOut W M XTest) => off (p k) (p j)))
+
+theorem smStop (W M : Type1) (loc : XCount -> W) : SMStop W M (smSafe W M loc) :=
+  fun (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (p : KOp W M)
+      (off : SMOff W M (kRun W M p s)) (bound : SMBound W M loc s) =>
+    let t := kRun W M p s;
+    fun (P : Prop) (yes : forall (i : XCount), ZNum i -> ZAllow i -> SMAt W M t (loc i) -> P)
+        (no : SMOff W M t -> P) => no off
+
+theorem smLeaf (W M : Type1) (loc : XCount -> W) : SMLeaf W M loc (smSafe W M loc) :=
+  fun (e : XEnv W M XTest) (node : ZNode) (u r fee : XCount) (a b : XTape)
+      (n : W) (p : KOp W M) (m : M) (bp ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let pc := kLit W M e a; let sp := loc (xMore u);
+    let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf; let t := kRun W M p s;
+    fun (up : ZUp W M e loc) (path : ZPath W M e node u r) (need : ZNeed node a fee)
+        (one : ZLe zOne fee) (back : SMAt W M t (kUp W M e sp)) (bound : SMBound W M loc s)
+        (P : Prop) (yes : forall (i : XCount), ZNum i -> ZAllow i -> SMAt W M t (loc i) -> P)
+        (no : SMOff W M t -> P) =>
+      yes u (smIndex W M e node u r path)
+        (zService W M e node u r path a fee need xNone (zChain xNone zOne fee zNOne one))
+        (up u (SMAt W M t) back)

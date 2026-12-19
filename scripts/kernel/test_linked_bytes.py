@@ -368,6 +368,18 @@ class LinkedBytes(unittest.TestCase):
             ('OutletHardware', 'OutletHardware', '=> print m)', '=> halt m)', 'odTerminal'),
         ])
 
+    def test_paid_stack(self):
+        self.check_mutations([
+            ('MeterEnter', 'MeterEnter', 'sub (zBaseAt u)', 'sub u', 'smEnter'),
+            ('MeterPush', 'MeterPush', 'node child u r t', 'node child u r r', 'smCall'),
+            ('MeterPush', 'MeterPush', 'out (kStore W M e m q n)', 'out (kStore W M e m q pc)', 'smCall'),
+            ('MeterPop', 'MeterPop', 'let link := kUp W M e bp', 'let link := kUp W M e sp', 'smReturn'),
+            ('MeterPop', 'MeterPop', 'up u P (up (xMore u)', 'up u P (up u', 'smReturn'),
+            ('MeterFold', 'MeterFold', 'works s pc b n', 'works s pc b pc', 'smStep'),
+            ('MeterSplit', 'MeterSplit', 'give v l s (xDone W) pc b n', 'give v l s (xDone W) pc b pc', 'smHere'),
+            ('MeterSplit', 'MeterSplit', 'n prefix) q bytes', 'n (xVisit W pc b n prefix)) q bytes', 'smLater'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

@@ -1,0 +1,60 @@
+import MeterBranch
+
+# Retain the unmodified tail even when we find a gap at the current row.
+def SMScan (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (P : Prop), (LPath W M drive v l s z last t h ->
+      (SMBound W M loc s -> SMReport W M loc rule drive v l s z last t h) -> P) -> P
+
+theorem smBegin (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M) :
+    XSeed W M (SMScan W M loc rule drive) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (P : Prop)
+      (join : LPath W M drive v l s v l s (xDone W) ->
+        (SMBound W M loc s -> SMReport W M loc rule drive v l s v l s (xDone W)) -> P) =>
+    join (fun (path : XSPath W M) (seed : XSeed W M path) (step : LMove W M drive path) => seed v l s)
+      (fun (bound : SMBound W M loc s) (Z : Prop) (answer : SMAnswer W M rule drive Z)
+          (yes : SMWalk W M loc rule drive v l s v l s (xDone W) -> Z)
+          (no : SMBad W M loc rule drive v l s v l s (xDone W) -> Z) =>
+        yes (smEmpty W M loc rule drive v l s bound))
+
+theorem smStep (now : SMHere) (later : SMLater) (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M)
+    (works : SMWorks W M loc rule) : LMove W M drive (SMScan W M loc rule drive) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (o : XStep) (p : KOp W M) (allow why : Prop)
+      (row : drive l s pc b n e o p allow why) (ok : allow) (tail : SMScan W M loc rule drive e o (kRun W M p s) z last t h) =>
+    tail (SMScan W M loc rule drive v l s z last t (xVisit W pc b n h))
+      (fun (live : LPath W M drive e o (kRun W M p s) z last t h)
+          (next : SMBound W M loc (kRun W M p s) -> SMReport W M loc rule drive e o (kRun W M p s) z last t h)
+          (P : Prop) (join : LPath W M drive v l s z last t (xVisit W pc b n h) ->
+            (SMBound W M loc s -> SMReport W M loc rule drive v l s z last t (xVisit W pc b n h)) -> P) =>
+        join (fun (path : XSPath W M) (seed : XSeed W M path) (step : LMove W M drive path) =>
+            step v l s z last t h pc b n e o p allow why row ok (live path seed step))
+          (fun (bound : SMBound W M loc s) (Z : Prop) (answer : SMAnswer W M rule drive Z)
+              (yes : SMWalk W M loc rule drive v l s z last t (xVisit W pc b n h) -> Z)
+              (no : SMBad W M loc rule drive v l s z last t (xVisit W pc b n h) -> Z) =>
+            answer l s pc b n e o p allow why row ok
+              (fun (paid : rule s pc b n e p) =>
+                next (works s pc b n e p bound paid) Z answer
+                  (fun (walk : SMWalk W M loc rule drive e o (kRun W M p s) z last t h) =>
+                    yes (smCons W M loc rule drive v l s z last t h pc b n e o p allow why bound row ok paid walk))
+                  (fun (miss : SMBad W M loc rule drive e o (kRun W M p s) z last t h) =>
+                    no (later W M loc rule drive v l s z last t h pc b n e o p allow why bound row ok paid miss)))
+              (fun (gap : rule s pc b n e p -> LFalse) =>
+                no (now W M loc rule drive v l s z last t h pc b n e o p allow why bound row ok gap live))))
+
+def SMInspect : Prop :=
+  forall (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M), SMWorks W M loc rule ->
+    forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+        (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+      LPath W M drive v l s z last t h -> SMBound W M loc s -> SMReport W M loc rule drive v l s z last t h
+
+theorem smInspect (now : SMHere) (later : SMLater) : SMInspect :=
+  fun (W M : Type1) (loc : XCount -> W) (rule : SMRule W M) (drive : LDrive W M) (works : SMWorks W M loc rule)
+      (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (live : LPath W M drive v l s z last t h) =>
+    let result := SMBound W M loc s -> SMReport W M loc rule drive v l s z last t h;
+    live (SMScan W M loc rule drive) (smBegin W M loc rule drive) (smStep now later W M loc rule drive works) result
+      (fun (same : LPath W M drive v l s z last t h) (report : result) => report)
