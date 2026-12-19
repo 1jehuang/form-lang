@@ -1,0 +1,74 @@
+# Symbolic replay facts for scripts/KernelLevelRamReplay.lean (M5.2).
+# Instead of materializing the fixture fill, each check of the Lean
+# generator is stated for all memories satisfying the relevant
+# hypotheses and proved from the RamOps/RamModel laws. Stronger form:
+# the concrete fixture is one instance.
+#
+# Fact "full-variable": a refused parameter call publishes no cache
+# entry. Lean: (parameter committed 3 17120) = (varMiss, none) and
+# load varMiss 9914 = 0. Here: any refused rmParameter leaves its own
+# cache slot K+idx i at zero, for every memory and fuel, given only the
+# layout K+4 <= C < T.
+import RamOps
+
+def stopInd : forall (D : Stop -> Prop), (forall (p : Nat), D (shit p)) -> (forall (p : Nat), D (sfresh p)) -> D sspent -> D sbad -> forall (s : Stop), D s := %rec
+def RfFin (T C L : Nat) (m r : Nat -> Nat) (s : Stop) : Prop := Eq RmOut (rmFinish T C L m s) (rmout r nnone) -> Eq (Nat -> Nat) r m
+
+# A refused finish never changes memory.
+theorem finish_none (T C L : Nat) (m r : Nat -> Nat) : forall (s : Stop), RfFin T C L m r s :=
+  stopInd (RfFin T C L m r)
+    (fun (p : Nat) (e : Eq RmOut (rmout m (nsome p)) (rmout r nnone)) => no_some_none p (Eq (Nat -> Nat) r m) (@eq_congr RmOut NOpt (rmout m (nsome p)) (rmout r nnone) rmPtr e))
+    (fun (p : Nat) =>
+      bit_cases (leb p L) (RfFin T C L m r (sfresh p))
+        (fun (y : Same (leb p L) yes) (e : Eq RmOut (rmFinish T C L m (sfresh p)) (rmout r nnone)) =>
+          no_some_none p (Eq (Nat -> Nat) r m)
+            (@eq_congr RmOut NOpt (rmout (rmAppend T C m p) (nsome p)) (rmout r nnone) rmPtr
+              (@eq_trans RmOut (rmout (rmAppend T C m p) (nsome p)) (rmFinish T C L m (sfresh p)) (rmout r nnone)
+                (@eq_symm RmOut (rmFinish T C L m (sfresh p)) (rmout (rmAppend T C m p) (nsome p)) (pick_t RmOut (leb p L) (rmout (rmAppend T C m p) (nsome p)) (rmout m nnone) y)) e)))
+        (fun (n : Same (leb p L) no) (e : Eq RmOut (rmFinish T C L m (sfresh p)) (rmout r nnone)) =>
+          out_mem_none m r (@eq_trans RmOut (rmout m nnone) (rmFinish T C L m (sfresh p)) (rmout r nnone)
+            (@eq_symm RmOut (rmFinish T C L m (sfresh p)) (rmout m nnone) (pick_f RmOut (leb p L) (rmout (rmAppend T C m p) (nsome p)) (rmout m nnone) n)) e)))
+    (fun (e : Eq RmOut (rmout m nnone) (rmout r nnone)) => out_mem_none m r e)
+    (fun (e : Eq RmOut (rmout m nnone) (rmout r nnone)) => out_mem_none m r e)
+
+theorem execute_none (T C B Cap L : Nat) (m r : Nat -> Nat) (f : Nat) (e : Eq RmOut (rmExecute T C B Cap L m f) (rmout r nnone)) : Eq (Nat -> Nat) r m :=
+  finish_none T C L m r (rmLookupS m T C B Cap f) e
+
+def RfRem (a : Nat) (r : Nat -> Nat) (o : RmOut) : Prop := Eq RmOut (rmRemember a o) (rmout r nnone) -> Eq RmOut o (rmout r nnone)
+theorem remember_none (a : Nat) (r : Nat -> Nat) : forall (o : RmOut), RfRem a r o :=
+  rmoutInd (RfRem a r)
+    (fun (s : Nat -> Nat) => rmNoInd (fun (w : NOpt) => RfRem a r (rmout s w))
+      (fun (e : Eq RmOut (rmout s nnone) (rmout r nnone)) => e)
+      (fun (q : Nat) (e : Eq RmOut (rmout (upd s a q) (nsome q)) (rmout r nnone)) =>
+        no_some_none q (Eq RmOut (rmout s (nsome q)) (rmout r nnone)) (@eq_congr RmOut NOpt (rmout (upd s a q) (nsome q)) (rmout r nnone) rmPtr e)))
+
+# Lean "full-variable" check, general form: a refused parameter call
+# leaves its cache slot K+idx i at zero (so load varMiss 9914 = 0).
+theorem param_fail_zero (T C B Cap L K : Nat) (m r : Nat -> Nat) (i : Param) (f : Nat) (kc : Le (add K four) C) (hc : Lt C T)
+    (ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) zero :=
+  bit_cases (beq (m (add K (rmPIdx i))) zero) (Eq Nat (r (add K (rmPIdx i))) zero)
+    (fun (y : Same (beq (m (add K (rmPIdx i))) zero) yes) =>
+      (fun (rm : Eq (Nat -> Nat) r (rmPrep T m (klTParam i))) =>
+        @eq_subst (Nat -> Nat) (rmPrep T m (klTParam i)) r (fun (z : Nat -> Nat) => Eq Nat (z (add K (rmPIdx i))) zero)
+          (@eq_symm (Nat -> Nat) r (rmPrep T m (klTParam i)) rm)
+          (@eq_trans Nat (rmPrep T m (klTParam i) (add K (rmPIdx i))) (m (add K (rmPIdx i))) zero
+            (fill_outside m T (fun (r : Nat -> Nat) (q : Nat) => klWord (klTParam i) q) (add K (rmPIdx i)) kl80
+              (@or_inl (Lt (add K (rmPIdx i)) T) (Le (add T kl80) (add K (rmPIdx i)))
+                (le_trans (succ (add K (rmPIdx i))) C T (slot_lt_c K C i kc) (lt_le C T hc))))
+            (beq_sound (m (add K (rmPIdx i))) zero y (fun (z : Nat) => Eq Nat (m (add K (rmPIdx i))) z) (eq_refl (m (add K (rmPIdx i)))))))
+      (execute_none T C B Cap L (rmPrep T m (klTParam i)) r f
+        (remember_none (add K (rmPIdx i)) r (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)
+          (@eq_trans RmOut (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmParameter T C B Cap L K m i f) (rmout r nnone)
+            (@eq_symm RmOut (rmParameter T C B Cap L K m i f) (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f))
+              (pick_t RmOut (beq (m (add K (rmPIdx i))) zero) (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmout m (nsome (m (add K (rmPIdx i))))) y))
+            ran))))
+    (fun (n : Same (beq (m (add K (rmPIdx i))) zero) no) =>
+      no_some_none (m (add K (rmPIdx i))) (Eq Nat (r (add K (rmPIdx i))) zero)
+        (@eq_congr RmOut NOpt (rmout m (nsome (m (add K (rmPIdx i))))) (rmout r nnone) rmPtr
+          (@eq_trans RmOut (rmout m (nsome (m (add K (rmPIdx i))))) (rmParameter T C B Cap L K m i f) (rmout r nnone)
+            (@eq_symm RmOut (rmParameter T C B Cap L K m i f) (rmout m (nsome (m (add K (rmPIdx i)))))
+              (pick_f RmOut (beq (m (add K (rmPIdx i))) zero) (rmRemember (add K (rmPIdx i)) (rmExecute T C B Cap L (rmPrep T m (klTParam i)) f)) (rmout m (nsome (m (add K (rmPIdx i))))) n))
+            ran)))
+
+# Concrete instance: the fixture layout K=9911, param 3 is slot 9914.
+theorem rf_ex_slot3 : Eq Nat (rmPIdx kp3) three := eq_refl three

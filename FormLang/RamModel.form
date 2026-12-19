@@ -977,3 +977,202 @@ theorem lookup_left_exact (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Tab
       @eq_trans Nat (rmLookupL m T C B Cap f) f (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f)
         (pick_f Nat (leb kl80 f) (rmLeft m T C Cap B (natSub f kl80)) f np)
         (@eq_symm Nat (pick Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f) f (pick_f Nat (leb kl80 f) (natSub f (rmRequired m T C B Cap)) f np)))
+
+# Lean finish/execute/realize/expand. Memory and optional pointer.
+def RmOut : Type := %type
+def rmout : (Nat -> Nat) -> NOpt -> RmOut := %ctor
+def rmFinish (T C L : Nat) (m : Nat -> Nat) (s : Stop) : RmOut :=
+  stopRec (fun (x : Stop) => RmOut) (fun (p : Nat) => rmout m (nsome p))
+    (fun (p : Nat) => pick RmOut (leb p L) (rmout (rmAppend T C m p) (nsome p)) (rmout m nnone)) (rmout m nnone) (rmout m nnone) s
+def rmExecute (T C B Cap L : Nat) (m : Nat -> Nat) (f : Nat) : RmOut := rmFinish T C L m (rmLookupS m T C B Cap f)
+def rmRealize (T C B : Nat) (m : Nat -> Nat) (P Q : TL) : Nat -> Nat := pick (Nat -> Nat) (leb (succ (tlen P)) (tlen Q)) (rmAppend T C m (kAddrG B (tlen P))) m
+def rmExpand (T C B : Nat) (m : Nat -> Nat) (P : TL) (o : POpt) : RmOut :=
+  poRec (fun (x : POpt) => RmOut) (rmout m nnone) (fun (Q : TL) (p : Nat) => rmout (rmRealize T C B m P Q) (nsome p)) o
+
+theorem rm_leb_succ_self (n : Nat) : Same (leb (succ n) n) no :=
+  bit_cases (leb (succ n) n) (Same (leb (succ n) n) no) (fun (y : Same (leb (succ n) n) yes) => lt_irrefl n (Same (leb (succ n) n) no) y) (fun (x : Same (leb (succ n) n) no) => x)
+
+def RmExecG (T C B L : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (c : Bit) : Prop :=
+  Eq RmOut (rmFinish T C L m (pick Stop c (shit (add B (mul (tidx P u) kl80))) (sfresh (add B (mul (tlen P) kl80)))))
+    (rmExpand T C B m P (pick POpt c (psome P (kAddrG B (tidx P u))) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone)))
+def RmFreshG (T C B L : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (c : Bit) : Prop :=
+  Eq RmOut (pick RmOut c (rmout (rmAppend T C m (kAddrG B (tlen P))) (nsome (kAddrG B (tlen P)))) (rmout m nnone))
+    (rmExpand T C B m P (pick POpt c (psome (tsnoc P u) (kAddrG B (tlen P))) pnone))
+
+theorem finish_target (T C B L : Nat) (m : Nat -> Nat) (P : TL) (u : Table) :
+    Eq RmOut (rmFinish T C L m (rmTarget P u B)) (rmExpand T C B m P (intern L B P u)) :=
+  bit_cases (leb (succ (tidx P u)) (tlen P)) (RmExecG T C B L m P u (leb (succ (tidx P u)) (tlen P)))
+    (fun (y : Same (leb (succ (tidx P u)) (tlen P)) yes) =>
+      @eq_symm Bit (leb (succ (tidx P u)) (tlen P)) yes y (RmExecG T C B L m P u)
+        (@eq_congr (Nat -> Nat) RmOut m (rmRealize T C B m P P) (fun (r : Nat -> Nat) => rmout r (nsome (kAddrG B (tidx P u))))
+          (@eq_symm (Nat -> Nat) (rmRealize T C B m P P) m (pick_f (Nat -> Nat) (leb (succ (tlen P)) (tlen P)) (rmAppend T C m (kAddrG B (tlen P))) m (rm_leb_succ_self (tlen P))))))
+    (fun (n : Same (leb (succ (tidx P u)) (tlen P)) no) =>
+      @eq_symm Bit (leb (succ (tidx P u)) (tlen P)) no n (RmExecG T C B L m P u)
+        (bit_cases (leb (kAddrG B (tlen P)) L) (RmFreshG T C B L m P u (leb (kAddrG B (tlen P)) L))
+          (fun (r : Same (leb (kAddrG B (tlen P)) L) yes) =>
+            @eq_symm Bit (leb (kAddrG B (tlen P)) L) yes r (RmFreshG T C B L m P u)
+              (@eq_congr (Nat -> Nat) RmOut (rmAppend T C m (kAddrG B (tlen P))) (rmRealize T C B m P (tsnoc P u)) (fun (z : Nat -> Nat) => rmout z (nsome (kAddrG B (tlen P))))
+                (@eq_symm (Nat -> Nat) (rmRealize T C B m P (tsnoc P u)) (rmAppend T C m (kAddrG B (tlen P)))
+                  (pick_t (Nat -> Nat) (leb (succ (tlen P)) (tlen (tsnoc P u))) (rmAppend T C m (kAddrG B (tlen P))) m
+                    (@eq_subst Nat (succ (tlen P)) (tlen (tsnoc P u)) (fun (z : Nat) => Holds (leb (succ (tlen P)) z))
+                      (@eq_symm Nat (tlen (tsnoc P u)) (succ (tlen P)) (tlen_snoc u P)) (leb_refl (succ (tlen P))))))))
+          (fun (r : Same (leb (kAddrG B (tlen P)) L) no) =>
+            @eq_symm Bit (leb (kAddrG B (tlen P)) L) no r (RmFreshG T C B L m P u) (@eq_refl RmOut (rmout m nnone)))))
+
+# Lean execute_eq: the RAM block computes exactly the abstract interner
+# with the required fuel, and changes nothing otherwise.
+theorem execute_eq (B T C W Cap L : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u) (f : Nat) :
+    Eq RmOut (rmExecute T C B Cap L m f) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) :=
+  @eq_subst Stop (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent) (rmLookupS m T C B Cap f)
+    (fun (s : Stop) => Eq RmOut (rmFinish T C L m s) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)))
+    (@eq_symm Stop (rmLookupS m T C B Cap f) (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent) (lookup_exact B T C W Cap m P u rep tmp f))
+    (bit_cases (leb (rmRequired m T C B Cap) f)
+      (Eq RmOut (rmFinish T C L m (pick Stop (leb (rmRequired m T C B Cap) f) (rmTarget P u B) sspent)) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)))
+      (fun (y : Same (leb (rmRequired m T C B Cap) f) yes) =>
+        @eq_symm Bit (leb (rmRequired m T C B Cap) f) yes y
+          (fun (c : Bit) => Eq RmOut (rmFinish T C L m (pick Stop c (rmTarget P u B) sspent)) (pick RmOut c (rmExpand T C B m P (intern L B P u)) (rmout m nnone)))
+          (finish_target T C B L m P u))
+      (fun (n : Same (leb (rmRequired m T C B Cap) f) no) =>
+        @eq_symm Bit (leb (rmRequired m T C B Cap) f) no n
+          (fun (c : Bit) => Eq RmOut (rmFinish T C L m (pick Stop c (rmTarget P u B) sspent)) (pick RmOut c (rmExpand T C B m P (intern L B P u)) (rmout m nnone)))
+          (@eq_refl RmOut (rmout m nnone))))
+
+# Lean Post: the only changes are the cursor [C] and the new span.
+def RmFrame (B C : Nat) (m r : Nat -> Nat) (P Q : TL) : Prop :=
+  forall (a : Nat), Not (Eq Nat C a) -> Or (Lt a (kAddrG B (tlen P))) (Le (kAddrG B (tlen Q)) a) -> Eq Nat (r a) (m a)
+def RmSlot (B : Nat) (Q : TL) (u : Table) (p : Nat) : Nat -> Prop := fun (i : Nat) => And (Eq Nat p (kAddrG B i)) (Eq TOpt (tget Q i) (tsome u))
+def RmPost (B C W Cap : Nat) (m r : Nat -> Nat) (P Q : TL) (u : Table) (p : Nat) : Prop :=
+  And (RmRep B C W Cap r Q) (And (KPrefix P Q) (And (Ex Nat (RmSlot B Q u p)) (RmFrame B C m r P Q)))
+def RmPostR (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (Q : TL) (p : Nat) : Prop := RmPost B C W Cap m (rmRealize T C B m P Q) P Q u p
+
+theorem post_hit (B T C W Cap : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (rep : RmRep B C W Cap m P) (lt : Lt (tidx P u) (tlen P)) :
+    RmPostR B T C W Cap m P u P (kAddrG B (tidx P u)) :=
+  @eq_subst (Nat -> Nat) m (rmRealize T C B m P P) (fun (r : Nat -> Nat) => RmPost B C W Cap m r P P u (kAddrG B (tidx P u)))
+    (@eq_symm (Nat -> Nat) (rmRealize T C B m P P) m (pick_f (Nat -> Nat) (leb (succ (tlen P)) (tlen P)) (rmAppend T C m (kAddrG B (tlen P))) m (rm_leb_succ_self (tlen P))))
+    (@and_intro (RmRep B C W Cap m P) (And (KPrefix P P) (And (Ex Nat (RmSlot B P u (kAddrG B (tidx P u)))) (RmFrame B C m m P P))) rep
+      (@and_intro (KPrefix P P) (And (Ex Nat (RmSlot B P u (kAddrG B (tidx P u)))) (RmFrame B C m m P P)) (prefix_refl P)
+        (@and_intro (Ex Nat (RmSlot B P u (kAddrG B (tidx P u)))) (RmFrame B C m m P P)
+          (ex_intro (RmSlot B P u (kAddrG B (tidx P u))) (tidx P u)
+            (@and_intro (Eq Nat (kAddrG B (tidx P u)) (kAddrG B (tidx P u))) (Eq TOpt (tget P (tidx P u)) (tsome u)) (eq_refl (kAddrG B (tidx P u))) (tidx_get u P lt)))
+          (fun (a : Nat) (o : Not (Eq Nat C a)) (w : Or (Lt a (kAddrG B (tlen P))) (Le (kAddrG B (tlen P)) a)) => eq_refl (m a)))))
+
+theorem post_fresh (B T C W Cap L : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (g : KGuard L Cap B) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u)
+    (lay : Le (add T kl80) B) (hc : Lt C B) (wl : Lt (add L kl80) W) (gd : Le (kAddrG B (tlen P)) L) :
+    RmPostR B T C W Cap m P u (tsnoc P u) (kAddrG B (tlen P)) :=
+  @eq_subst (Nat -> Nat) (rmAppend T C m (kAddrG B (tlen P))) (rmRealize T C B m P (tsnoc P u)) (fun (r : Nat -> Nat) => RmPost B C W Cap m r P (tsnoc P u) u (kAddrG B (tlen P)))
+    (@eq_symm (Nat -> Nat) (rmRealize T C B m P (tsnoc P u)) (rmAppend T C m (kAddrG B (tlen P)))
+      (pick_t (Nat -> Nat) (leb (succ (tlen P)) (tlen (tsnoc P u))) (rmAppend T C m (kAddrG B (tlen P))) m
+        (@eq_subst Nat (succ (tlen P)) (tlen (tsnoc P u)) (fun (z : Nat) => Holds (leb (succ (tlen P)) z))
+          (@eq_symm Nat (tlen (tsnoc P u)) (succ (tlen P)) (tlen_snoc u P)) (leb_refl (succ (tlen P))))))
+    (@and_intro (RmRep B C W Cap (rmAppend T C m (kAddrG B (tlen P))) (tsnoc P u))
+      (And (KPrefix P (tsnoc P u)) (And (Ex Nat (RmSlot B (tsnoc P u) u (kAddrG B (tlen P)))) (RmFrame B C m (rmAppend T C m (kAddrG B (tlen P))) P (tsnoc P u))))
+      (rep_append B T C W Cap m P u rep (kl_iff_l (Le (kAddrG B (tlen P)) L) (Lt (tlen P) Cap) (g (tlen P)) gd) tmp lay hc (rm_lt_via (kAddrG B (tlen P)) L W gd wl))
+      (@and_intro (KPrefix P (tsnoc P u)) (And (Ex Nat (RmSlot B (tsnoc P u) u (kAddrG B (tlen P)))) (RmFrame B C m (rmAppend T C m (kAddrG B (tlen P))) P (tsnoc P u))) (prefix_snoc P u)
+        (@and_intro (Ex Nat (RmSlot B (tsnoc P u) u (kAddrG B (tlen P)))) (RmFrame B C m (rmAppend T C m (kAddrG B (tlen P))) P (tsnoc P u))
+          (ex_intro (RmSlot B (tsnoc P u) u (kAddrG B (tlen P))) (tlen P)
+            (@and_intro (Eq Nat (kAddrG B (tlen P)) (kAddrG B (tlen P))) (Eq TOpt (tget (tsnoc P u) (tlen P)) (tsome u)) (eq_refl (kAddrG B (tlen P))) (tget_snoc u P)))
+          (fun (a : Nat) (o : Not (Eq Nat C a)) (w : Or (Lt a (kAddrG B (tlen P))) (Le (kAddrG B (tlen (tsnoc P u))) a)) =>
+            append_outside T C m (kAddrG B (tlen P)) a o
+              (w (RmOutside a (kAddrG B (tlen P)) kl80)
+                (fun (l : Lt a (kAddrG B (tlen P))) => @or_inl (Lt a (kAddrG B (tlen P))) (Le (add (kAddrG B (tlen P)) kl80) a) l)
+                (fun (r : Le (kAddrG B (tlen (tsnoc P u))) a) => @or_inr (Lt a (kAddrG B (tlen P))) (Le (add (kAddrG B (tlen P)) kl80) a)
+                  (@eq_subst Nat (kAddrG B (succ (tlen P))) (add (kAddrG B (tlen P)) kl80) (fun (z : Nat) => Le z a)
+                    (@eq_symm Nat (add (kAddrG B (tlen P)) kl80) (kAddrG B (succ (tlen P))) (address_step B (tlen P)))
+                    (@eq_subst Nat (tlen (tsnoc P u)) (succ (tlen P)) (fun (z : Nat) => Le (kAddrG B z) a) (tlen_snoc u P) r))))))))
+
+theorem realize_post (B T C W Cap L : Nat) (m : Nat -> Nat) (P Q : TL) (u : Table) (p : Nat) (g : KGuard L Cap B) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u)
+    (lay : Le (add T kl80) B) (hc : Lt C B) (wl : Lt (add L kl80) W) (call : Eq POpt (intern L B P u) (psome Q p)) : RmPostR B T C W Cap m P u Q p :=
+  kl_bcase (leb (succ (tidx P u)) (tlen P)) (RmPostR B T C W Cap m P u Q p)
+    (fun (lt : Lt (tidx P u) (tlen P)) =>
+      (fun (e : Eq POpt (psome P (kAddrG B (tidx P u))) (psome Q p)) =>
+        @eq_subst Nat (kAddrG B (tidx P u)) p (RmPostR B T C W Cap m P u Q) (kp_psome_n P Q (kAddrG B (tidx P u)) p e)
+          (@eq_subst TL P Q (fun (w : TL) => RmPostR B T C W Cap m P u w (kAddrG B (tidx P u))) (kp_psome_l P Q (kAddrG B (tidx P u)) p e) (post_hit B T C W Cap m P u rep lt)))
+        (@eq_trans POpt (psome P (kAddrG B (tidx P u))) (intern L B P u) (psome Q p)
+          (@eq_symm POpt (intern L B P u) (psome P (kAddrG B (tidx P u))) (kp_pt POpt (leb (succ (tidx P u)) (tlen P)) (psome P (kAddrG B (tidx P u)))
+            (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) lt)) call))
+    (fun (miss : Not (Lt (tidx P u) (tlen P))) =>
+      (fun (e1 : Eq POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) (psome Q p)) =>
+        kl_bcase (leb (kAddrG B (tlen P)) L) (RmPostR B T C W Cap m P u Q p)
+          (fun (gd : Le (kAddrG B (tlen P)) L) =>
+            (fun (e : Eq POpt (psome (tsnoc P u) (kAddrG B (tlen P))) (psome Q p)) =>
+              @eq_subst Nat (kAddrG B (tlen P)) p (RmPostR B T C W Cap m P u Q) (kp_psome_n (tsnoc P u) Q (kAddrG B (tlen P)) p e)
+                (@eq_subst TL (tsnoc P u) Q (fun (w : TL) => RmPostR B T C W Cap m P u w (kAddrG B (tlen P))) (kp_psome_l (tsnoc P u) Q (kAddrG B (tlen P)) p e)
+                  (post_fresh B T C W Cap L m P u g rep tmp lay hc wl gd)))
+              (@eq_trans POpt (psome (tsnoc P u) (kAddrG B (tlen P))) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) (psome Q p)
+                (@eq_symm POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) (psome (tsnoc P u) (kAddrG B (tlen P)))
+                  (kp_pt POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone gd)) e1))
+          (fun (ng : Not (Le (kAddrG B (tlen P)) L)) => kp_pnone_psome Q p (RmPostR B T C W Cap m P u Q p)
+            (@eq_trans POpt pnone (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) (psome Q p)
+              (@eq_symm POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) pnone (kp_pf POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone ng)) e1)))
+        (@eq_trans POpt (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) (intern L B P u) (psome Q p)
+          (@eq_symm POpt (intern L B P u) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone)
+            (kp_pf POpt (leb (succ (tidx P u)) (tlen P)) (psome P (kAddrG B (tidx P u))) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) miss)) call))
+
+def rmoutRec : forall (D : RmOut -> Type), (forall (m : Nat -> Nat) (o : NOpt), D (rmout m o)) -> forall (x : RmOut), D x := %rec
+def rmMem (x : RmOut) : Nat -> Nat := rmoutRec (fun (y : RmOut) => Nat -> Nat) (fun (m : Nat -> Nat) (o : NOpt) => m) x
+def rmPtr (x : RmOut) : NOpt := rmoutRec (fun (y : RmOut) => NOpt) (fun (m : Nat -> Nat) (o : NOpt) => o) x
+def rmPoInd : forall (C : POpt -> Prop), C pnone -> (forall (l : TL) (n : Nat), C (psome l n)) -> forall (o : POpt), C o := %rec
+def RmGot (B T C W Cap L : Nat) (m r : Nat -> Nat) (P : TL) (u : Table) (p : Nat) : Prop :=
+  Ex TL (fun (Q : TL) => And (Eq POpt (intern L B P u) (psome Q p)) (And (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q u p)))
+def RmExpG (B T C W Cap L : Nat) (m r : Nat -> Nat) (P : TL) (u : Table) (p : Nat) (o : POpt) : Prop :=
+  Eq POpt (intern L B P u) o -> Eq RmOut (rmExpand T C B m P o) (rmout r (nsome p)) -> RmGot B T C W Cap L m r P u p
+
+# Lean execute_post/execute_iff (forward): a returned pointer fixes the
+# abstract result and the exact memory, and only [C] and the new span change.
+theorem execute_post (B T C W Cap L : Nat) (m r : Nat -> Nat) (P : TL) (u : Table) (p f : Nat) (g : KGuard L Cap B) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u)
+    (lay : Le (add T kl80) B) (hc : Lt C B) (wl : Lt (add L kl80) W) (ran : Eq RmOut (rmExecute T C B Cap L m f) (rmout r (nsome p))) :
+    And (Le (rmRequired m T C B Cap) f) (RmGot B T C W Cap L m r P u p) :=
+  bit_cases (leb (rmRequired m T C B Cap) f) (And (Le (rmRequired m T C B Cap) f) (RmGot B T C W Cap L m r P u p))
+    (fun (y : Same (leb (rmRequired m T C B Cap) f) yes) =>
+      @and_intro (Le (rmRequired m T C B Cap) f) (RmGot B T C W Cap L m r P u p) y
+        (rmPoInd (RmExpG B T C W Cap L m r P u p)
+          (fun (e : Eq POpt (intern L B P u) pnone) (x : Eq RmOut (rmout m nnone) (rmout r (nsome p))) =>
+            no_some_none p (RmGot B T C W Cap L m r P u p) (@eq_symm NOpt nnone (nsome p) (@eq_congr RmOut NOpt (rmout m nnone) (rmout r (nsome p)) rmPtr x)))
+          (fun (Q : TL) (k : Nat) (e : Eq POpt (intern L B P u) (psome Q k)) (x : Eq RmOut (rmout (rmRealize T C B m P Q) (nsome k)) (rmout r (nsome p))) =>
+            (fun (kp : Eq Nat k p) (mr : Eq (Nat -> Nat) (rmRealize T C B m P Q) r) =>
+              ex_intro (fun (Q : TL) => And (Eq POpt (intern L B P u) (psome Q p)) (And (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q u p))) Q
+                (@and_intro (Eq POpt (intern L B P u) (psome Q p)) (And (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q u p))
+                  (@eq_subst Nat k p (fun (z : Nat) => Eq POpt (intern L B P u) (psome Q z)) kp e)
+                  (@and_intro (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q u p) (@eq_symm (Nat -> Nat) (rmRealize T C B m P Q) r mr)
+                    (@eq_subst (Nat -> Nat) (rmRealize T C B m P Q) r (fun (z : Nat -> Nat) => RmPost B C W Cap m z P Q u p) mr
+                      (realize_post B T C W Cap L m P Q u p g rep tmp lay hc wl (@eq_subst Nat k p (fun (z : Nat) => Eq POpt (intern L B P u) (psome Q z)) kp e))))))
+              (no_some_inj k p (@eq_congr RmOut NOpt (rmout (rmRealize T C B m P Q) (nsome k)) (rmout r (nsome p)) rmPtr x))
+              (@eq_congr RmOut (Nat -> Nat) (rmout (rmRealize T C B m P Q) (nsome k)) (rmout r (nsome p)) rmMem x))
+          (intern L B P u) (eq_refl (intern L B P u))
+          (@eq_trans RmOut (rmExpand T C B m P (intern L B P u)) (rmExecute T C B Cap L m f) (rmout r (nsome p))
+            (@eq_symm RmOut (rmExecute T C B Cap L m f) (rmExpand T C B m P (intern L B P u))
+              (@eq_trans RmOut (rmExecute T C B Cap L m f) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmExpand T C B m P (intern L B P u))
+                (execute_eq B T C W Cap L m P u rep tmp f) (pick_t RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone) y)))
+            ran)))
+    (fun (n : Same (leb (rmRequired m T C B Cap) f) no) =>
+      no_some_none p (And (Le (rmRequired m T C B Cap) f) (RmGot B T C W Cap L m r P u p))
+        (@eq_symm NOpt nnone (nsome p) (@eq_congr RmOut NOpt (rmout m nnone) (rmout r (nsome p)) rmPtr
+          (@eq_trans RmOut (rmout m nnone) (rmExecute T C B Cap L m f) (rmout r (nsome p))
+            (@eq_symm RmOut (rmExecute T C B Cap L m f) (rmout m nnone)
+              (@eq_trans RmOut (rmExecute T C B Cap L m f) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmout m nnone)
+                (execute_eq B T C W Cap L m P u rep tmp f) (pick_f RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone) n)))
+            ran))))
+
+# Lean execute_sound: compose with the semantic interner theorem.
+theorem execute_sound (B T C W Cap L : Nat) (m r : Nat -> Nat) (P : TL) (x : LExpr) (p f : Nat) (g : KGuard L Cap B) (rep : RmRep B C W Cap m P) (ok : KValid Cap P)
+    (tmp : RmBlock m T (klNorm x)) (lv : KLive (klNorm x)) (lay : Le (add T kl80) B) (hc : Lt C B) (wl : Lt (add L kl80) W)
+    (ran : Eq RmOut (rmExecute T C B Cap L m f) (rmout r (nsome p))) :
+    Ex TL (fun (Q : TL) => And (RmPost B C W Cap m r P Q (klNorm x) p) (And (KGrows Cap P Q) (KRef B Q p x))) :=
+  @and_right (Le (rmRequired m T C B Cap) f) (RmGot B T C W Cap L m r P (klNorm x) p) (execute_post B T C W Cap L m r P (klNorm x) p f g rep tmp lay hc wl ran)
+    (Ex TL (fun (Q : TL) => And (RmPost B C W Cap m r P Q (klNorm x) p) (And (KGrows Cap P Q) (KRef B Q p x))))
+    (fun (Q : TL) (h : And (Eq POpt (intern L B P (klNorm x)) (psome Q p)) (And (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q (klNorm x) p))) =>
+      ex_intro (fun (Q : TL) => And (RmPost B C W Cap m r P Q (klNorm x) p) (And (KGrows Cap P Q) (KRef B Q p x))) Q
+        (@and_intro (RmPost B C W Cap m r P Q (klNorm x) p) (And (KGrows Cap P Q) (KRef B Q p x))
+          (@and_right (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q (klNorm x) p) (@and_right (Eq POpt (intern L B P (klNorm x)) (psome Q p)) (And (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q (klNorm x) p)) h))
+          (intern_spec L Cap B g P Q p x ok lv (@and_left (Eq POpt (intern L B P (klNorm x)) (psome Q p)) (And (Eq (Nat -> Nat) r (rmRealize T C B m P Q)) (RmPost B C W Cap m r P Q (klNorm x) p)) h))))
+
+# Kernel instance: B=16760144, T=16760064, C=9915, Cap=213, L=16777136.
+def kExecute (m : Nat -> Nat) (f : Nat) : RmOut := rmExecute kT kC kB k213 kLim m f
+theorem k_execute_eq (m : Nat -> Nat) (P : TL) (u : Table) (rep : KRep m P) (tmp : RmBlock m kT u) (f : Nat) :
+    Eq RmOut (kExecute m f) (pick RmOut (leb (rmRequired m kT kC kB k213) f) (rmExpand kT kC kB m P (internK P u)) (rmout m nnone)) :=
+  execute_eq kB kT kC kW k213 kLim m P u rep tmp f
+theorem k_execute_sound (m r : Nat -> Nat) (P : TL) (x : LExpr) (p f : Nat) (rep : KRep m P) (ok : Valid P) (tmp : RmBlock m kT (klNorm x)) (lv : KLive (klNorm x))
+    (ran : Eq RmOut (kExecute m f) (rmout r (nsome p))) :
+    Ex TL (fun (Q : TL) => And (RmPost kB kC kW k213 m r P Q (klNorm x) p) (And (Grows P Q) (Ref Q p x))) :=
+  execute_sound kB kT kC kW k213 kLim m r P x p f kp_guard rep ok tmp lv rk_tmp rk_cursor rk_word ran
+

@@ -293,6 +293,21 @@ GATES = [
      # The shared-LLC trace is claimed to cost 3 misses, as if the LLC were not shared.
      'tcTr tcS0)) four := eq_refl four', 'tcTr tcS0)) three := eq_refl three',
      'tc_ex_key'),
+    ('TenancyMixed',
+     ['mxStepA', 'mxHobs', 'MxInv', 'mx_inv_step', 'mx_inv_stepS', 'mx_mixed_unaware_linux', 'mx_naive_deferral_breaks', 'mx_aware_only_no_shootdown', 'mx_ex_naive', 'mx_ex_lazy'],
+     # The lazy kernel never performs the pending shootdown before an unaware write.
+     'let c := andB lazy (andB (notB a) (mxPend Th s));', 'let c := andB lazy (andB (notB a) no);',
+     'mx_inv_step'),
+    ('TenancyConc',
+     ['qcStep', 'qcRnd', 'qcObs', 'QcNI', 'qc_inv_step', 'qc_other_step', 'qc_own_step', 'qc_round_ni', 'qc_tdma_ni', 'qc_contention_leaks', 'qc_coherence_leaks', 'qc_ex_cont', 'qc_ex_coh'],
+     # Every access updates the caches, ignoring line ownership.
+     '(orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x)))\n', '(orB (e (own (snd Bit Nat x)) u) yes)\n',
+     'qc_inv_step'),
+    ('RamReplayFacts',
+     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3'],
+     # A refused parameter call claims to publish a nonzero cache entry.
+     '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) zero :=', '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) one :=',
+     'param_fail_zero'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
@@ -319,6 +334,12 @@ GATES = [
      'def ffrReg : N := RSP',
      'ex_ffr'),
     ('X64ScrubX',
+    ('X64Scrub',
+     ['safe_run', 'native_lowers', 'wrapped', 'native_1024', 'ks_gscrub', 'sc_cnt2'],
+     # The per-iteration x86 count claim (11) is wrong, so the loop-length equation must reject.
+     'def scU11 : Nat := add eight three',
+     'def scU11 : Nat := add eight four',
+     'sc_y'),
      ['x86_prefix', 'access', 'at_ret', 'sc_closed', 'sc_step', 'sc_fetch'],
      # The PC 7 store writes the counter register instead of zero, so the fetch dispatch must reject.
      '  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR10) (xlcons (xlea sR3 sR3 sR0)',
@@ -365,6 +386,26 @@ GATES = [
      'zsub (ofNat e) (ofNat bk1075)',
      'zsub (ofNat e) (ofNat bk1074)',
      'bk_neg1074'),
+    ('MyersJoint',
+     ['mj_h1_dec', 'mj_h1', 'mj_h2_dec', 'mj_h2', 'horizontal_n', 'horizontal', 'mj_ex'],
+     # The factored mv mask drops the eq term from ~(pv | eq).
+     'fun (b0 b1 b2 b3 : Bit) => bvBeq (bvOrB b0 (bvNotB (bvOrB b1 (bvOrB (bvXorB b2 b1) b3)))) (bvOrB b0 (bvAndB (bvNotB b2) (bvNotB (bvOrB b1 b3))))',
+     'fun (b0 b1 b2 b3 : Bit) => bvBeq (bvOrB b0 (bvNotB (bvOrB b1 (bvOrB (bvXorB b2 b1) b3)))) (bvOrB b0 (bvAndB (bvNotB b2) (bvNotB b1)))',
+     'mj_h1_dec'),
+    ('MyersCascade',
+     ['bv_sum_tb', 'bv_add_tb', 'bv_car_succ', 'mc_b_tb', 'mc_car_tb', 'shifted_carry_n', 'shifted_carry',
+      'xor_mask_n', 'xor_mask', 'final_n', 'final16', 'final32', 'final64', 'mc_ex_shift', 'mc_ex_final'],
+     # The carry-out mask forgets to complement the sum.
+     'bvOr n (mcU n P E) (bvAnd n (bvNot n (mcS n P E)) P)\n',
+     'bvOr n (mcU n P E) (bvAnd n (mcS n P E) P)\n',
+     'mc_b_tb'),
+    ('MyersOpt',
+     ['moGate', 'moInput', 'moSpec', 'mo_tab', 'mo_gate_val', 'mo_input_val', 'mo_same', 'mo_cell', 'no_two',
+      'mo_wit_x', 'mo_wit_n', 'witnesses', 'mo_ex'],
+     # Opcode 3 becomes OR-NOT, which would allow a two-gate solution.
+     '(pick Nat (beq op two) (bvXor n x y) (bvAnd n (bvNot n x) y)))',
+     '(pick Nat (beq op two) (bvXor n x y) (bvOr n (bvNot n x) y)))',
+     'mo_gate_val'),
 ]
 
 if __name__ == '__main__':

@@ -1,0 +1,257 @@
+# X64Scrub (second half): port of FormLang/Backend/X64Scrub.lean lines 277+.
+# The first half (per-PC simulation, Prefix, Erased, at_ret) is X64ScrubX.form.
+# safe_run: the guarded scrub source run retires exactly scN n ISA instructions.
+# wrapped: the full SysV wrapper around the lowered scrub (scReset = fnCode of
+# trL (compile scrub) at base 0) runs to RET in 11n+19 steps and returns.
+# native_1024: two pages (1024 words) are erased.
+# OPEN (model): X86Core memory is keyed by N, and N has non-canonical
+# representatives. Entry therefore carries Coh: all representatives of a window
+# word address read the same value. Returned re-establishes Coh for the output
+# state, so the hypothesis composes across calls. The real fix is to route
+# X86Core memory accesses through val (owner of X86Core, follow-up).
+import X64AbiS
+import X64ScrubX
+import NatKScrub
+import X64SysN
+
+def scKE : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (t : MSt) =>
+  Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => GEval (SafeG wb kb gp F) (swhile k18 ksBody) t u c))
+def scKL : Nat -> N -> Nat -> (Nat -> Prop) -> Nat -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (k : Nat) =>
+  forall (t : MSt), Eq Nat (sregs t k16) one -> Eq Nat (sregs t k17) zero -> Eq Nat (sregs t k18) k -> Arena wb kb gp F (sregs t k19) k -> scKE wb kb gp F t
+def kt1 : MSt -> MSt := fun (t : MSt) => execB (st k19 k17) t
+def kt2 : MSt -> MSt := fun (t : MSt) => execB (iadd k19 k19 k16) (kt1 t)
+def kt3 : MSt -> MSt := fun (t : MSt) => execB (isub k18 k18 k16) (kt2 t)
+theorem ks_ar_next {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} (r k : Nat) (a : Arena wb kb gp F r (succ k)) : Arena wb kb gp F (succ r) k :=
+  @and_intro (Lt (add (succ r) k) (pow2 wb)) (forall (i : Nat), Lt i k -> Win wb kb gp F (add (succ r) i))
+    (@eq_subst Nat (succ (add r k)) (add (succ r) k) (fun (z : Nat) => Lt z (pow2 wb)) (@eq_symm Nat (add (succ r) k) (succ (add r k)) (succ_add k r))
+      (@and_left (Lt (add r (succ k)) (pow2 wb)) (forall (i : Nat), Lt i (succ k) -> Win wb kb gp F (add r i)) a))
+    (fun (i : Nat) (hi : Lt i k) =>
+      @eq_subst Nat (succ (add r i)) (add (succ r) i) (Win wb kb gp F) (@eq_symm Nat (add (succ r) i) (succ (add r i)) (succ_add i r))
+        (@and_right (Lt (add r (succ k)) (pow2 wb)) (forall (i : Nat), Lt i (succ k) -> Win wb kb gp F (add r i)) a (succ i) hi))
+theorem ks_body_g {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} (k : Nat) (t : MSt) (h16 : Eq Nat (sregs t k16) one) (a : Arena wb kb gp F (sregs t k19) (succ k)) :
+    GEval (SafeG wb kb gp F) ksBody t (kt3 t) (costAdd (costAdd (bcost (st k19 k17)) (bcost (iadd k19 k19 k16))) (bcost (isub k18 k18 k16))) :=
+  @g_seq (SafeG wb kb gp F) (sseq (sbasic (st k19 k17)) (sbasic (iadd k19 k19 k16))) (sbasic (isub k18 k18 k16)) t (kt2 t) (kt3 t)
+    (costAdd (bcost (st k19 k17)) (bcost (iadd k19 k19 k16))) (bcost (isub k18 k18 k16))
+    (@g_seq (SafeG wb kb gp F) (sbasic (st k19 k17)) (sbasic (iadd k19 k19 k16)) t (kt1 t) (kt2 t) (bcost (st k19 k17)) (bcost (iadd k19 k19 k16))
+      (@g_basic (SafeG wb kb gp F) (st k19 k17) t
+        (@and_right (Lt (add (sregs t k19) (succ k)) (pow2 wb)) (forall (i : Nat), Lt i (succ k) -> Win wb kb gp F (add (sregs t k19) i)) a zero decide))
+      (@g_basic (SafeG wb kb gp F) (iadd k19 k19 k16) (kt1 t)
+        (@eq_subst Nat one (sregs t k16) (fun (z : Nat) => Lt (add (sregs t k19) z) (pow2 wb)) (@eq_symm Nat (sregs t k16) one h16)
+          (le_trans (succ (succ (sregs t k19))) (succ (add (sregs t k19) (succ k))) (pow2 wb) (le_add_r (sregs t k19) k)
+            (@and_left (Lt (add (sregs t k19) (succ k)) (pow2 wb)) (forall (i : Nat), Lt i (succ k) -> Win wb kb gp F (add (sregs t k19) i)) a)))))
+    (@g_basic (SafeG wb kb gp F) (isub k18 k18 k16) (kt2 t) truth)
+theorem ks_gloop (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : forall (k : Nat), scKL wb kb gp F k :=
+  natInd (scKL wb kb gp F)
+    (fun (t : MSt) (h16 : Eq Nat (sregs t k16) one) (h17 : Eq Nat (sregs t k17) zero) (h18 : Eq Nat (sregs t k18) zero) (a : Arena wb kb gp F (sregs t k19) zero) =>
+      ex_intro (fun (u : MSt) => Ex Cost (fun (c : Cost) => GEval (SafeG wb kb gp F) (swhile k18 ksBody) t u c)) t
+        (ex_intro (fun (c : Cost) => GEval (SafeG wb kb gp F) (swhile k18 ksBody) t t c) brC (@g_w_z (SafeG wb kb gp F) k18 ksBody t h18)))
+    (fun (k : Nat) (ih : scKL wb kb gp F k) (t : MSt) (h16 : Eq Nat (sregs t k16) one) (h17 : Eq Nat (sregs t k17) zero) (h18 : Eq Nat (sregs t k18) (succ k)) (a : Arena wb kb gp F (sregs t k19) (succ k)) =>
+      ih (kt3 t) h16 h17 (@ks_sub_one (sregs t k18) (sregs t k16) k h18 h16)
+        (@eq_subst Nat (succ (sregs t k19)) (add (sregs t k19) (sregs t k16)) (fun (z : Nat) => Arena wb kb gp F z k)
+          (@eq_congr Nat Nat one (sregs t k16) (fun (z : Nat) => add (sregs t k19) z) (@eq_symm Nat (sregs t k16) one h16))
+          (@ks_ar_next wb kb gp F (sregs t k19) k a))
+        (scKE wb kb gp F t)
+        (fun (u : MSt) (hu : Ex Cost (fun (c : Cost) => GEval (SafeG wb kb gp F) (swhile k18 ksBody) (kt3 t) u c)) =>
+          hu (scKE wb kb gp F t) (fun (c : Cost) (g : GEval (SafeG wb kb gp F) (swhile k18 ksBody) (kt3 t) u c) =>
+            ex_intro (fun (u2 : MSt) => Ex Cost (fun (c2 : Cost) => GEval (SafeG wb kb gp F) (swhile k18 ksBody) t u2 c2)) u
+              (ex_intro (fun (c2 : Cost) => GEval (SafeG wb kb gp F) (swhile k18 ksBody) t u c2) (costAdd (costAdd (costAdd brC (costAdd (costAdd (bcost (st k19 k17)) (bcost (iadd k19 k19 k16))) (bcost (isub k18 k18 k16)))) brC) c)
+                (@g_w_nz (SafeG wb kb gp F) k18 ksBody t (kt3 t) u (costAdd (costAdd (bcost (st k19 k17)) (bcost (iadd k19 k19 k16))) (bcost (isub k18 k18 k16))) c
+                  (fun (e : Eq Nat (sregs t k18) zero) => nat_succ_ne_zero k (@eq_trans Nat (succ k) (sregs t k18) zero (@eq_symm Nat (sregs t k18) (succ k) h18) e))
+                  (@ks_body_g wb kb gp F k t h16 a) g)))))
+def ku1 : MSt -> MSt := fun (s : MSt) => execB (li k16 one) s
+def ku2 : MSt -> MSt := fun (s : MSt) => execB (li k17 zero) (ku1 s)
+def ku3 : MSt -> MSt := fun (s : MSt) => execB (iadd k18 one k17) (ku2 s)
+def ku4 : MSt -> MSt := fun (s : MSt) => execB (iadd k19 zero k17) (ku3 s)
+def kcS : Cost := costAdd (costAdd (costAdd (bcost (li k16 one)) (bcost (li k17 zero))) (bcost (iadd k18 one k17))) (bcost (iadd k19 zero k17))
+theorem ks_setup_g {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} (s : MSt) (a : Arena wb kb gp F (sregs s zero) (sregs s one)) :
+    GEval (SafeG wb kb gp F) ksSetup s (ku4 s) kcS :=
+  @g_seq (SafeG wb kb gp F) (sseq (sseq (sbasic (li k16 one)) (sbasic (li k17 zero))) (sbasic (iadd k18 one k17))) (sbasic (iadd k19 zero k17)) s (ku3 s) (ku4 s)
+    (costAdd (costAdd (bcost (li k16 one)) (bcost (li k17 zero))) (bcost (iadd k18 one k17))) (bcost (iadd k19 zero k17))
+    (@g_seq (SafeG wb kb gp F) (sseq (sbasic (li k16 one)) (sbasic (li k17 zero))) (sbasic (iadd k18 one k17)) s (ku2 s) (ku3 s)
+      (costAdd (bcost (li k16 one)) (bcost (li k17 zero))) (bcost (iadd k18 one k17))
+      (@g_seq (SafeG wb kb gp F) (sbasic (li k16 one)) (sbasic (li k17 zero)) s (ku1 s) (ku2 s) (bcost (li k16 one)) (bcost (li k17 zero))
+        (@g_basic (SafeG wb kb gp F) (li k16 one) s truth) (@g_basic (SafeG wb kb gp F) (li k17 zero) (ku1 s) truth))
+      (@g_basic (SafeG wb kb gp F) (iadd k18 one k17) (ku2 s) (sc_ar_n a)))
+    (@g_basic (SafeG wb kb gp F) (iadd k19 zero k17) (ku3 s)
+      (le_trans (succ (sregs s zero)) (succ (add (sregs s zero) (sregs s one))) (pow2 wb) (le_add_r (sregs s zero) (sregs s one))
+        (@and_left (Lt (add (sregs s zero) (sregs s one)) (pow2 wb)) (forall (i : Nat), Lt i (sregs s one) -> Win wb kb gp F (add (sregs s zero) i)) a)))
+def scKS : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) =>
+  Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => GEval (SafeG wb kb gp F) scrub s u c))
+theorem ks_gscrub {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} (s : MSt) (a : Arena wb kb gp F (sregs s zero) (sregs s one)) : scKS wb kb gp F s :=
+  ks_gloop wb kb gp F (sregs s one) (ku4 s) (eq_refl one) (eq_refl zero) (eq_refl (sregs s one)) a (scKS wb kb gp F s)
+    (fun (u : MSt) (hu : Ex Cost (fun (c : Cost) => GEval (SafeG wb kb gp F) (swhile k18 ksBody) (ku4 s) u c)) =>
+      hu (scKS wb kb gp F s) (fun (c : Cost) (g : GEval (SafeG wb kb gp F) (swhile k18 ksBody) (ku4 s) u c) =>
+        ex_intro (fun (u2 : MSt) => Ex Cost (fun (c2 : Cost) => GEval (SafeG wb kb gp F) scrub s u2 c2)) u
+          (ex_intro (fun (c2 : Cost) => GEval (SafeG wb kb gp F) scrub s u c2) (costAdd kcS c)
+            (@g_seq (SafeG wb kb gp F) ksSetup (swhile k18 ksBody) s (ku4 s) u kcS c (@ks_setup_g wb kb gp F s a) g))))
+theorem sr_k (n k : Nat) (e : Eq Cost (scrubCost n) (costAdd (scost ksSetup) (costAdd (nsm k (loopC ksBody)) brC))) : Eq Nat k n :=
+  @eq_symm Nat n k (@eq_trans Nat n (add zero (cStore (nsm k (loopC ksBody)))) k
+    (@eq_congr Cost Nat (scrubCost n) (costAdd (scost ksSetup) (costAdd (nsm k (loopC ksBody)) brC)) cStore e)
+    (@eq_trans Nat (add zero (cStore (nsm k (loopC ksBody)))) (cStore (nsm k (loopC ksBody))) k (nat_zero_add (cStore (nsm k (loopC ksBody))))
+      (@eq_trans Nat (cStore (nsm k (loopC ksBody))) (mul k one) k (nsm_get_store k (loopC ksBody)) (mul_one k))))
+def scN : Nat -> Nat := fun (n : Nat) => add (xs ksSetup) (add (mul n (loopY ksBody)) two)
+def SROut : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> ISt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (st : MSt) (s0 : ISt) =>
+  forall (X : Prop), (forall (u : MSt) (s2 : ISt), SRel u s2 -> SRun (trL (compile scrub)) wb kb gp F (ofNat zero) s0 (ofNat (illen (trL (compile scrub)))) s2 (scrubCost (sregs st one)) (scN (sregs st one)) -> KsOut st u -> X) -> X
+theorem safe_run {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} (st : MSt) (a : Arena wb kb gp F (sregs st zero) (sregs st one)) (s0 : ISt) (h0 : SRel st s0) : SROut wb kb gp F st s0 :=
+  fun (X : Prop) (kk : forall (u : MSt) (s2 : ISt), SRel u s2 -> SRun (trL (compile scrub)) wb kb gp F (ofNat zero) s0 (ofNat (illen (trL (compile scrub)))) s2 (scrubCost (sregs st one)) (scN (sregs st one)) -> KsOut st u -> X) =>
+  @ks_gscrub wb kb gp F st a X (fun (u : MSt) (hu : Ex Cost (fun (c : Cost) => GEval (SafeG wb kb gp F) scrub st u c)) =>
+    hu X (fun (c : Cost) (g : GEval (SafeG wb kb gp F) scrub st u c) =>
+      mm_q (gsrun_mm g) ksSetup k18 ksBody (eq_refl scrub) (eq_refl yes) (eq_refl yes) X
+        (fun (k : Nat) (q : QBody wb kb gp F ksSetup k18 ksBody st u c k) =>
+          scrub_result (geval_eval g) X (fun (ec : Eq Cost c (scrubCost (sregs st one))) (ko : KsOut st u) =>
+            sr_k (sregs st one) k (@eq_trans Cost (scrubCost (sregs st one)) c (costAdd (scost ksSetup) (costAdd (nsm k (loopC ksBody)) brC))
+                (@eq_symm Cost c (scrubCost (sregs st one)) ec)
+                (@and_left (Eq Cost c (costAdd (scost ksSetup) (costAdd (nsm k (loopC ksBody)) brC))) (GCN wb kb gp F scrub st u c (add (xs ksSetup) (add (mul k (loopY ksBody)) two))) q))
+              (fun (z : Nat) => X)
+              (gcnE (@and_right (Eq Cost c (costAdd (scost ksSetup) (costAdd (nsm k (loopC ksBody)) brC))) (GCN wb kb gp F scrub st u c (add (xs ksSetup) (add (mul k (loopY ksBody)) two))) q)
+                (compile scrub) (ofNat zero) (codeAt_self (compile scrub)) s0 h0 X
+                (fun (s2 : ISt) (h2 : SRel u s2) (r : SRun (trL (compile scrub)) wb kb gp F (ofNat zero) s0 (intAdd (ofNat zero) (ofNat (ilen (compile scrub)))) s2 c (add (xs ksSetup) (add (mul k (loopY ksBody)) two))) =>
+                  kk u s2 h2
+                    (@eq_subst Nat k (sregs st one) (fun (z : Nat) => SRun (trL (compile scrub)) wb kb gp F (ofNat zero) s0 (ofNat (illen (trL (compile scrub)))) s2 (scrubCost (sregs st one)) (scN z))
+                      (sr_k (sregs st one) k (@eq_trans Cost (scrubCost (sregs st one)) c (costAdd (scost ksSetup) (costAdd (nsm k (loopC ksBody)) brC))
+                        (@eq_symm Cost c (scrubCost (sregs st one)) ec)
+                        (@and_left (Eq Cost c (costAdd (scost ksSetup) (costAdd (nsm k (loopC ksBody)) brC))) (GCN wb kb gp F scrub st u c (add (xs ksSetup) (add (mul k (loopY ksBody)) two))) q)))
+                      (@eq_subst Cost c (scrubCost (sregs st one)) (fun (z : Cost) => SRun (trL (compile scrub)) wb kb gp F (ofNat zero) s0 (ofNat (illen (trL (compile scrub)))) s2 z (scN k)) ec
+                        (@eq_subst Int (intAdd (ofNat zero) (ofNat (ilen (compile scrub)))) (ofNat (illen (trL (compile scrub))))
+                          (fun (z : Int) => SRun (trL (compile scrub)) wb kb gp F (ofNat zero) s0 z s2 c (scN k)) (end0 (compile scrub)) r)))
+                    ko))))))
+def scCode : IL := trL (compile scrub)
+def scReset : XL := xlrRec (fun (r : XLR) => XL) (fun (l : XL) => l) xlnil (fnCode scCode nz)
+theorem native_lowers : Eq XLR (fnCode scCode nz) (xlrok scReset) := eq_refl (xlrok scReset)
+def scU11 : Nat := add eight three
+def scU28 : Nat := add u24 four
+def scA : Nat -> N := fun (j : Nat) => ofU (natSub (gaddr zero j) (val KBASE))
+def scD : Nat -> N := fun (r : Nat) => ohRec (fun (o : OHN) => N) nz (fun (q : N) => q) (homeO r)
+def scIS : (Nat -> N) -> XSt -> ISt := fun (g : Nat -> N) (t : XSt) => mkIS (fun (r : Nat) => xr t (scD r)) (fun (j : Nat) => mmem (xm t) (g j))
+def scM : (Nat -> N) -> XSt -> MSt := fun (g : Nat -> N) (t : XSt) => mst (fun (r : Nat) => val (iregs (scIS g t) r)) (fun (j : Nat) => val (ismem (scIS g t) j))
+def WinT : XSt -> Nat -> Prop := fun (t : XSt) (j : Nat) => Win u64 KBASE zero (wframe (val (xr t RSP))) j
+def AdrT : Nat -> N -> Prop := fun (j : Nat) (q : N) => Eq Nat (val q) (natSub (gaddr zero j) (val KBASE))
+# Every N representative of a window word address reads the same value (OPEN:
+# X86Core memory is keyed by non-canonical N, see report).
+def Coh : Nat -> XSt -> Prop := fun (sp : Nat) (t : XSt) => forall (j : Nat), Win u64 KBASE zero (wframe sp) j -> forall (q q2 : N), AdrT j q -> AdrT j q2 ->
+  Eq Nat (val (mmem (xm t) q)) (val (mmem (xm t) q2))
+def Entry : XSt -> Nat -> Nat -> Prop := fun (t : XSt) (p n : Nat) =>
+  And (Le (add (val KBASE) n48) (val (xr t RSP)))
+  (And (Eq Nat (val (xr t sR7)) p)
+  (And (Eq Nat (val (xr t sR6)) n)
+  (And (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64))
+  (And (forall (j : Nat), WinT t j -> forall (q : N), AdrT j q -> Lt (val (mmem (xm t) q)) (pow2 u64))
+  (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p n)
+  (And (Sup t) (Coh (val (xr t RSP)) t)))))))
+def RetMem : Nat -> Nat -> XSt -> XSt -> Prop := fun (p n : Nat) (t v : XSt) =>
+  forall (j : Nat), WinT t j -> forall (q : N), AdrT j q -> Eq Nat (val (mmem (xm v) q)) (pick Nat (inR p n j) zero (val (mmem (xm t) q)))
+def Returned : Nat -> Nat -> XSt -> XSt -> Prop := fun (p n : Nat) (t v : XSt) =>
+  And (EpiS t v) (And (Eq Nat (val (xr v RSP)) (val (xr t RSP))) (And (WRa t v) (And (Eq Bit (xdf v) (xdf t)) (And (RetMem p n t v) (Coh (val (xr t RSP)) v)))))
+theorem sc_cnt : forall (y : Nat), Eq Nat (add (add u7 (add (xs ksSetup) (add y two))) six) (add y u19) :=
+  natInd (fun (y : Nat) => Eq Nat (add (add u7 (add (xs ksSetup) (add y two))) six) (add y u19)) (eq_refl u19)
+    (fun (y : Nat) (ih : Eq Nat (add (add u7 (add (xs ksSetup) (add y two))) six) (add y u19)) =>
+      @eq_congr Nat Nat (add (add u7 (add (xs ksSetup) (add y two))) six) (add y u19) succ ih)
+theorem sc_hq (t : XSt) (r : Nat) (q : N) (h : HQ r q) : Eq N (scD r) q :=
+  @eq_subst OHN (hosome q) (homeO r) (fun (o : OHN) => Eq N (ohRec (fun (o2 : OHN) => N) nz (fun (q2 : N) => q2) o) q) (@eq_symm OHN (homeO r) (hosome q) h) (eq_refl q)
+theorem sc_wreg (g : Nat -> N) (t : XSt) : WReg t (scIS g t) := fun (r : Nat) (q : N) (h : HQ r q) =>
+  @eq_congr N Nat q (scD r) (fun (z : N) => val (xr t z)) (@eq_symm N (scD r) q (sc_hq t r q h))
+theorem sc_adr (j : Nat) : AdrT j (scA j) := ofU_val (natSub (gaddr zero j) (val KBASE))
+theorem sc_srel (g : Nat -> N) (t : XSt) : SRel (scM g t) (scIS g t) :=
+  @and_intro (forall (r : Nat), Eq Nat (val (iregs (scIS g t) r)) (sregs (scM g t) r)) (forall (a : Nat), Eq Nat (val (ismem (scIS g t) a)) (smem (scM g t) a))
+    (fun (r : Nat) => eq_refl (val (iregs (scIS g t) r))) (fun (a : Nat) => eq_refl (val (ismem (scIS g t) a)))
+theorem sc_pickE (P M p n j a b : Nat) (hp : Eq Nat P p) (hn : Eq Nat M n) (hab : Eq Nat a b) : Eq Nat (pick Nat (inR P M j) zero a) (pick Nat (inR p n j) zero b) :=
+  @eq_subst Nat P p (fun (z : Nat) => Eq Nat (pick Nat (inR P M j) zero a) (pick Nat (inR z n j) zero b)) hp
+    (@eq_subst Nat M n (fun (z : Nat) => Eq Nat (pick Nat (inR P M j) zero a) (pick Nat (inR P z j) zero b)) hn
+      (@eq_subst Nat a b (fun (z : Nat) => Eq Nat (pick Nat (inR P M j) zero a) (pick Nat (inR P M j) zero z)) hab (eq_refl (pick Nat (inR P M j) zero a))))
+def WrapG : XSt -> Nat -> Nat -> Prop := fun (t : XSt) (p n : Nat) =>
+  Ex XSt (fun (v : XSt) => And (XSteps scReset (ofNat zero) t (ofNat scU28) v (add (mul n scU11) u19)) (And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (Returned p n t v)))
+theorem sc_y : Eq Nat (loopY ksBody) scU11 := eq_refl scU11
+theorem sc_end : Eq Nat (add (add u7 (xstart scCode (illen scCode))) six) scU28 := eq_refl scU28
+theorem sc_cnt2 (m : Nat) : Eq Nat (add (add u7 (scN m)) six) (add (mul m scU11) u19) :=
+  @eq_subst Nat (loopY ksBody) scU11 (fun (z : Nat) => Eq Nat (add (add u7 (add (xs ksSetup) (add (mul m (loopY ksBody)) two))) six) (add (mul m z) u19)) sc_y
+    (sc_cnt (mul m (loopY ksBody)))
+theorem sc_fin (g : Nat -> N) (hg : forall (j : Nat), AdrT j (g j)) (t : XSt) (p n : Nat) (hb : Eq Nat (val (xr t sR7)) p) (hl : Eq Nat (val (xr t sR6)) n) (hcoh : Coh (val (xr t RSP)) t) (u : MSt) (s2 : ISt) (hrel : SRel u s2) (ko : KsOut (scM g t) u) (t1 : XSt)
+    (x : XSteps scReset (ofNat zero) t (ofNat (add (add u7 (xstart scCode (illen scCode))) six)) t1 (add (add u7 (scN (val (xr t sR6)))) six))
+    (f : Eq OXI (fetchX scReset (ofNat (add (add u7 (xstart scCode (illen scCode))) six))) (oxsome xret))
+    (ep : EpiS t t1) (rsp : Eq Nat (val (xr t1 RSP)) (val (xr t RSP))) (wra : WRa t t1) (df : Eq Bit (xdf t1) (xdf t)) (wm : WM nz t s2 t1) : WrapG t p n :=
+  ex_intro (fun (v : XSt) => And (XSteps scReset (ofNat zero) t (ofNat scU28) v (add (mul n scU11) u19)) (And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (Returned p n t v))) t1
+    (@and_intro (XSteps scReset (ofNat zero) t (ofNat scU28) t1 (add (mul n scU11) u19)) (And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (Returned p n t t1))
+      (@eq_subst Nat (val (xr t sR6)) n (fun (z : Nat) => XSteps scReset (ofNat zero) t (ofNat scU28) t1 (add (mul z scU11) u19)) hl
+        (@eq_subst Nat (add (add u7 (scN (val (xr t sR6)))) six) (add (mul (val (xr t sR6)) scU11) u19) (fun (z : Nat) => XSteps scReset (ofNat zero) t (ofNat scU28) t1 z)
+          (sc_cnt2 (val (xr t sR6)))
+          (@eq_subst Nat (add (add u7 (xstart scCode (illen scCode))) six) scU28 (fun (z : Nat) => XSteps scReset (ofNat zero) t (ofNat z) t1 (add (add u7 (scN (val (xr t sR6)))) six)) sc_end x)))
+      (@and_intro (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (Returned p n t t1)
+        (@eq_subst Nat (add (add u7 (xstart scCode (illen scCode))) six) scU28 (fun (z : Nat) => Eq OXI (fetchX scReset (ofNat z)) (oxsome xret)) sc_end f)
+        (@and_intro (EpiS t t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t RSP))) (And (WRa t t1) (And (Eq Bit (xdf t1) (xdf t)) (And (RetMem p n t t1) (Coh (val (xr t RSP)) t1))))) ep
+        (@and_intro (Eq Nat (val (xr t1 RSP)) (val (xr t RSP))) (And (WRa t t1) (And (Eq Bit (xdf t1) (xdf t)) (And (RetMem p n t t1) (Coh (val (xr t RSP)) t1)))) rsp
+        (@and_intro (WRa t t1) (And (Eq Bit (xdf t1) (xdf t)) (And (RetMem p n t t1) (Coh (val (xr t RSP)) t1))) wra
+        (@and_intro (Eq Bit (xdf t1) (xdf t)) (And (RetMem p n t t1) (Coh (val (xr t RSP)) t1)) df
+        (@and_intro (RetMem p n t t1) (Coh (val (xr t RSP)) t1)
+          (fun (j : Nat) (w : WinT t j) (q : N) (hq : AdrT j q) =>
+            @eq_trans Nat (val (mmem (xm t1) q)) (val (ismem s2 j)) (pick Nat (inR p n j) zero (val (mmem (xm t) q))) (wm j w q hq)
+              (@eq_trans Nat (val (ismem s2 j)) (smem u j) (pick Nat (inR p n j) zero (val (mmem (xm t) q)))
+                (@and_right (forall (r : Nat), Eq Nat (val (iregs s2 r)) (sregs u r)) (forall (a : Nat), Eq Nat (val (ismem s2 a)) (smem u a)) hrel j)
+                (@eq_trans Nat (smem u j) (pick Nat (inR (sregs (scM g t) zero) (sregs (scM g t) one) j) zero (smem (scM g t) j)) (pick Nat (inR p n j) zero (val (mmem (xm t) q)))
+                  (@and_left (Cleared (scM g t) u (sregs (scM g t) one)) (Preserved (scM g t) u) ko j)
+                  (sc_pickE (val (xr t sR7)) (val (xr t sR6)) p n j (val (mmem (xm t) (g j))) (val (mmem (xm t) q)) hb hl (hcoh j w (g j) q (hg j) hq)))))
+          (fun (j : Nat) (w : WinT t j) (q q2 : N) (hq : AdrT j q) (hq2 : AdrT j q2) =>
+            @eq_trans Nat (val (mmem (xm t1) q)) (val (ismem s2 j)) (val (mmem (xm t1) q2)) (wm j w q hq) (@eq_symm Nat (val (mmem (xm t1) q2)) (val (ismem s2 j)) (wm j w q2 hq2))))))))))
+def EW : XSt -> Prop := fun (t : XSt) => forall (j : Nat), WinT t j -> forall (q : N), AdrT j q -> Lt (val (mmem (xm t) q)) (pow2 u64)
+theorem sc_wrap1 (g : Nat -> N) (hg : forall (j : Nat), AdrT j (g j)) (t : XSt) (p n : Nat) (hsp : Le (add (val KBASE) n48) (val (xr t RSP))) (hb : Eq Nat (val (xr t sR7)) p) (hl : Eq Nat (val (xr t sR6)) n)
+    (hw : forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (hm : EW t) (ha : Arena u64 KBASE zero (wframe (val (xr t RSP))) p n) (hsup : Sup t) (hcoh : Coh (val (xr t RSP)) t) : WrapG t p n :=
+  @safe_run u64 KBASE zero (wframe (val (xr t RSP))) (scM g t)
+    (@eq_subst Nat p (val (xr t sR7)) (fun (z : Nat) => Arena u64 KBASE zero (wframe (val (xr t RSP))) z (val (xr t sR6))) (@eq_symm Nat (val (xr t sR7)) p hb)
+      (@eq_subst Nat n (val (xr t sR6)) (fun (z : Nat) => Arena u64 KBASE zero (wframe (val (xr t RSP))) p z) (@eq_symm Nat (val (xr t sR6)) n hl) ha))
+    (scIS g t) (sc_srel g t) (WrapG t p n)
+    (fun (u : MSt) (s2 : ISt) (hrel : SRel u s2) (hrun : SRun scCode u64 KBASE zero (wframe (val (xr t RSP))) (ofNat zero) (scIS g t) (ofNat (illen scCode)) s2 (scrubCost (val (xr t sR6))) (scN (val (xr t sR6)))) (ko : KsOut (scM g t) u) =>
+      wrapper_correct scCode nz scReset native_lowers t hsp hsup (scIS g t) s2 (scrubCost (val (xr t sR6))) (scN (val (xr t sR6))) hrun (sc_wreg g t)
+        (fun (r : Nat) (q : N) (h : HQ r q) => @eq_subst N q (scD r) (fun (z : N) => Lt (val (xr t z)) (pow2 u64)) (@eq_symm N (scD r) q (sc_hq t r q h)) (hw r q h))
+        (fun (a : Nat) (w : WinT t a) (q : N) (hq : AdrT a q) => hcoh a w q (g a) hq (hg a))
+        (fun (a : Nat) (w : WinT t a) => hm a w (g a) (hg a))
+        (WrapG t p n)
+        (fun (ist : ISteps scCode (ofNat zero) (scIS g t) (ofNat (illen scCode)) s2 (scrubCost (val (xr t sR6)))) (ex : Ex XSt (WrTc scCode nz scReset t s2 (scN (val (xr t sR6))))) =>
+          ex (WrapG t p n) (fun (t1 : XSt) (wt : WrTc scCode nz scReset t s2 (scN (val (xr t sR6))) t1) =>
+            wt (WrapG t p n) (fun (x : XSteps scReset (ofNat zero) t (ofNat (add (add u7 (xstart scCode (illen scCode))) six)) t1 (add (add u7 (scN (val (xr t sR6)))) six))
+                (r1 : And (Eq OXI (fetchX scReset (ofNat (add (add u7 (xstart scCode (illen scCode))) six))) (oxsome xret)) (And (EpiS t t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t RSP))) (And (WRa t t1) (And (Eq Bit (xdf t1) (xdf t)) (WM nz t s2 t1)))))) =>
+              r1 (WrapG t p n) (fun (f : Eq OXI (fetchX scReset (ofNat (add (add u7 (xstart scCode (illen scCode))) six))) (oxsome xret)) (r2 : And (EpiS t t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t RSP))) (And (WRa t t1) (And (Eq Bit (xdf t1) (xdf t)) (WM nz t s2 t1))))) =>
+              r2 (WrapG t p n) (fun (ep : EpiS t t1) (r3 : And (Eq Nat (val (xr t1 RSP)) (val (xr t RSP))) (And (WRa t t1) (And (Eq Bit (xdf t1) (xdf t)) (WM nz t s2 t1)))) =>
+              r3 (WrapG t p n) (fun (rsp : Eq Nat (val (xr t1 RSP)) (val (xr t RSP))) (r4 : And (WRa t t1) (And (Eq Bit (xdf t1) (xdf t)) (WM nz t s2 t1))) =>
+              r4 (WrapG t p n) (fun (wra : WRa t t1) (r5 : And (Eq Bit (xdf t1) (xdf t)) (WM nz t s2 t1)) =>
+              r5 (WrapG t p n) (fun (df : Eq Bit (xdf t1) (xdf t)) (wm : WM nz t s2 t1) =>
+                sc_fin g hg t p n hb hl hcoh u s2 hrel ko t1 x f ep rsp wra df wm)))))))))
+theorem wrapped {t : XSt} {p n : Nat} (e : Entry t p n) : WrapG t p n :=
+  e (WrapG t p n) (fun (hsp : Le (add (val KBASE) n48) (val (xr t RSP))) (e1 : And (Eq Nat (val (xr t sR7)) p) (And (Eq Nat (val (xr t sR6)) n) (And (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p n) (And (Sup t) (Coh (val (xr t RSP)) t))))))) =>
+  e1 (WrapG t p n) (fun (hb : Eq Nat (val (xr t sR7)) p) (e2 : And (Eq Nat (val (xr t sR6)) n) (And (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p n) (And (Sup t) (Coh (val (xr t RSP)) t)))))) =>
+  e2 (WrapG t p n) (fun (hl : Eq Nat (val (xr t sR6)) n) (e3 : And (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p n) (And (Sup t) (Coh (val (xr t RSP)) t))))) =>
+  e3 (WrapG t p n) (fun (hw : forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (e4 : And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p n) (And (Sup t) (Coh (val (xr t RSP)) t)))) =>
+  e4 (WrapG t p n) (fun (hm : EW t) (e5 : And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p n) (And (Sup t) (Coh (val (xr t RSP)) t))) =>
+  e5 (WrapG t p n) (fun (ha : Arena u64 KBASE zero (wframe (val (xr t RSP))) p n) (e6 : And (Sup t) (Coh (val (xr t RSP)) t)) =>
+  e6 (WrapG t p n) (fun (hsup : Sup t) (hcoh : Coh (val (xr t RSP)) t) => sc_wrap1 scA sc_adr t p n hsp hb hl hw hm ha hsup hcoh)))))))
+def scK : Nat := mul u32 u32
+def N1024G : XSt -> Nat -> Prop := fun (t : XSt) (p : Nat) =>
+  Ex XSt (fun (v : XSt) => And (XSteps scReset (ofNat zero) t (ofNat scU28) v (add (mul scK scU11) u19)) (And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret))
+    (And (Returned p scK t v) (forall (i : Nat), Lt i scK -> forall (q : N), AdrT (add p i) q -> Eq Nat (val (mmem (xm v) q)) zero))))
+theorem native_1024 {t : XSt} {p : Nat} (e : Entry t p scK) : N1024G t p :=
+  @wrapped t p scK e (N1024G t p) (fun (v : XSt) (h : And (XSteps scReset (ofNat zero) t (ofNat scU28) v (add (mul scK scU11) u19)) (And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (Returned p scK t v))) =>
+    h (N1024G t p) (fun (x : XSteps scReset (ofNat zero) t (ofNat scU28) v (add (mul scK scU11) u19)) (h2 : And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (Returned p scK t v)) =>
+    h2 (N1024G t p) (fun (f : Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (r : Returned p scK t v) =>
+      ex_intro (fun (v2 : XSt) => And (XSteps scReset (ofNat zero) t (ofNat scU28) v2 (add (mul scK scU11) u19)) (And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret))
+        (And (Returned p scK t v2) (forall (i : Nat), Lt i scK -> forall (q : N), AdrT (add p i) q -> Eq Nat (val (mmem (xm v2) q)) zero)))) v
+        (@and_intro (XSteps scReset (ofNat zero) t (ofNat scU28) v (add (mul scK scU11) u19)) (And (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret))
+          (And (Returned p scK t v) (forall (i : Nat), Lt i scK -> forall (q : N), AdrT (add p i) q -> Eq Nat (val (mmem (xm v) q)) zero))) x
+        (@and_intro (Eq OXI (fetchX scReset (ofNat scU28)) (oxsome xret)) (And (Returned p scK t v) (forall (i : Nat), Lt i scK -> forall (q : N), AdrT (add p i) q -> Eq Nat (val (mmem (xm v) q)) zero)) f
+        (@and_intro (Returned p scK t v) (forall (i : Nat), Lt i scK -> forall (q : N), AdrT (add p i) q -> Eq Nat (val (mmem (xm v) q)) zero) r
+          (fun (i : Nat) (hi : Lt i scK) (q : N) (hq : AdrT (add p i) q) =>
+            @eq_subst Bit yes (inR p scK (add p i)) (fun (b : Bit) => Eq Nat (val (mmem (xm v) q)) (pick Nat b zero (val (mmem (xm t) q))) -> Eq Nat (val (mmem (xm v) q)) zero)
+              (@eq_symm Bit (inR p scK (add p i)) yes (ks_in_hit p scK i hi))
+              (fun (m : Eq Nat (val (mmem (xm v) q)) zero) => m)
+              ((r (RetMem p scK t v) (fun (a1 : EpiS t v) (r1 : And (Eq Nat (val (xr v RSP)) (val (xr t RSP))) (And (WRa t v) (And (Eq Bit (xdf v) (xdf t)) (And (RetMem p scK t v) (Coh (val (xr t RSP)) v))))) =>
+                 r1 (RetMem p scK t v) (fun (a2 : Eq Nat (val (xr v RSP)) (val (xr t RSP))) (r2 : And (WRa t v) (And (Eq Bit (xdf v) (xdf t)) (And (RetMem p scK t v) (Coh (val (xr t RSP)) v)))) =>
+                 r2 (RetMem p scK t v) (fun (a3 : WRa t v) (r3 : And (Eq Bit (xdf v) (xdf t)) (And (RetMem p scK t v) (Coh (val (xr t RSP)) v))) =>
+                 r3 (RetMem p scK t v) (fun (a4 : Eq Bit (xdf v) (xdf t)) (r4 : And (RetMem p scK t v) (Coh (val (xr t RSP)) v)) =>
+                 @and_left (RetMem p scK t v) (Coh (val (xr t RSP)) v) r4))))
+                (add p i)
+                (e (WinT t (add p i)) (fun (z1 : Le (add (val KBASE) n48) (val (xr t RSP))) (y1 : And (Eq Nat (val (xr t sR7)) p) (And (Eq Nat (val (xr t sR6)) scK) (And (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p scK) (And (Sup t) (Coh (val (xr t RSP)) t))))))) =>
+                  @and_right (Lt (add p scK) (pow2 u64)) (forall (i2 : Nat), Lt i2 scK -> Win u64 KBASE zero (wframe (val (xr t RSP))) (add p i2))
+                    (@and_left (Arena u64 KBASE zero (wframe (val (xr t RSP))) p scK) (And (Sup t) (Coh (val (xr t RSP)) t))
+                      (@and_right (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p scK) (And (Sup t) (Coh (val (xr t RSP)) t)))
+                        (@and_right (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p scK) (And (Sup t) (Coh (val (xr t RSP)) t))))
+                          (@and_right (Eq Nat (val (xr t sR6)) scK) (And (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p scK) (And (Sup t) (Coh (val (xr t RSP)) t)))))
+                            (@and_right (Eq Nat (val (xr t sR7)) p) (And (Eq Nat (val (xr t sR6)) scK) (And (forall (r : Nat) (q : N), HQ r q -> Lt (val (xr t q)) (pow2 u64)) (And (EW t) (And (Arena u64 KBASE zero (wframe (val (xr t RSP))) p scK) (And (Sup t) (Coh (val (xr t RSP)) t)))))) y1)))))
+                    i hi))
+                q hq)))))))))

@@ -1,0 +1,287 @@
+import NatLin
+import PList
+
+# Port of FormLang/TenancyMixed.lean (namespace FormLang.Tenancy.Mixed):
+# one page, one PTE writable bit, per-thread TLB entries; aware threads may
+# mprotect with a deferred shootdown, Linux semantics is immediate.
+# Op is encoded as Prod Bit Bit: ro = (yes,yes), rw = (yes,no),
+# roDeferred = (no,yes), write = (no,no). Thread equality is an explicit Bit
+# test e with its DecEq specification (Lean's DecidableEq instance).
+# The lazy kernel's shootdown condition is lazy && !aware th && pending
+# (Lean: lazy && pending && !aware th; equal as Bools).
+# Status: inv_step, mixed_unaware_linux, naive_deferral_breaks and
+# aware_only_no_shootdown all PROVED, statements as in Lean. No axioms.
+
+def MxOp : Type := Prod Bit Bit
+def mxRo : MxOp := pair Bit Bit yes yes
+def mxRw : MxOp := pair Bit Bit yes no
+def mxRoD : MxOp := pair Bit Bit no yes
+def mxWr : MxOp := pair Bit Bit no no
+
+def MxS : forall (Th : Type), Type := fun (Th : Type) => Prod Bit (Prod (Th -> Option Bit) Bit)
+def mxS : forall (Th : Type), Bit -> (Th -> Option Bit) -> Bit -> MxS Th := fun (Th : Type) (p : Bit) (t : Th -> Option Bit) (q : Bit) =>
+  pair Bit (Prod (Th -> Option Bit) Bit) p (pair (Th -> Option Bit) Bit t q)
+def mxPte : forall (Th : Type), MxS Th -> Bit := fun (Th : Type) (s : MxS Th) => fst Bit (Prod (Th -> Option Bit) Bit) s
+def mxTlb : forall (Th : Type), MxS Th -> Th -> Option Bit := fun (Th : Type) (s : MxS Th) => fst (Th -> Option Bit) Bit (snd Bit (Prod (Th -> Option Bit) Bit) s)
+def mxPend : forall (Th : Type), MxS Th -> Bit := fun (Th : Type) (s : MxS Th) => snd (Th -> Option Bit) Bit (snd Bit (Prod (Th -> Option Bit) Bit) s)
+def MxR : forall (Th : Type), Type := fun (Th : Type) => Prod (MxS Th) (Prod Bit Nat)
+def mxR : forall (Th : Type), MxS Th -> Bit -> Nat -> MxR Th := fun (Th : Type) (s : MxS Th) (b : Bit) (n : Nat) => pair (MxS Th) (Prod Bit Nat) s (pair Bit Nat b n)
+def mxNone : forall (Th : Type), Th -> Option Bit := fun (Th : Type) (t : Th) => none Bit
+def mxGetD : Option Bit -> Bit -> Bit := fun (o : Option Bit) (d : Bit) => optionRec Bit (fun (o : Option Bit) => Bit) d (fun (x : Bit) => x) o
+
+# Linux reference: (result, new pte).
+def mxL : MxOp -> Bit -> Prod Bit Bit := fun (o : MxOp) (p : Bit) =>
+  pick (Prod Bit Bit) (fst Bit Bit o) (pick (Prod Bit Bit) (snd Bit Bit o) (pair Bit Bit yes no) (pair Bit Bit yes yes))
+    (pick (Prod Bit Bit) (snd Bit Bit o) (pair Bit Bit yes no) (pair Bit Bit p p))
+
+# Hardware step, with the awareness bit a of the acting thread as a parameter.
+def mxWrite : forall (Th : Type), (Th -> Th -> Bit) -> Bit -> Bit -> Th -> MxS Th -> MxR Th :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (lazy a : Bit) (th : Th) (s : MxS Th) =>
+    let c := andB lazy (andB (notB a) (mxPend Th s));
+    let s1 := pick (MxS Th) c (mxS Th (mxPte Th s) (mxNone Th) no) s;
+    let p := mxGetD (mxTlb Th s1 th) (mxPte Th s1);
+    mxR Th (mxS Th (mxPte Th s1) (fun (t : Th) => pick (Option Bit) (e t th) (some Bit p) (mxTlb Th s1 t)) (mxPend Th s1)) p (pick Nat c one zero)
+def mxStepA : forall (Th : Type), (Th -> Th -> Bit) -> Bit -> Bit -> Th -> MxOp -> MxS Th -> MxR Th :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (lazy a : Bit) (th : Th) (o : MxOp) (s : MxS Th) =>
+    pick (MxR Th) (fst Bit Bit o)
+      (pick (MxR Th) (snd Bit Bit o) (mxR Th (mxS Th no (mxNone Th) (mxPend Th s)) yes one) (mxR Th (mxS Th yes (mxNone Th) (mxPend Th s)) yes one))
+      (pick (MxR Th) (snd Bit Bit o)
+        (pick (MxR Th) a (mxR Th (mxS Th no (fun (t : Th) => pick (Option Bit) (e t th) (none Bit) (mxTlb Th s t)) yes) yes zero)
+          (mxR Th (mxS Th no (mxNone Th) (mxPend Th s)) yes one))
+        (mxWrite Th e lazy a th s))
+def mxStep : forall (Th : Type), (Th -> Th -> Bit) -> (Th -> Bit) -> Bit -> Th -> MxOp -> MxS Th -> MxR Th :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (lazy : Bit) (th : Th) => mxStepA Th e lazy (aw th) th
+def mxNs : forall (Th : Type), MxR Th -> MxS Th := fun (Th : Type) (r : MxR Th) => fst (MxS Th) (Prod Bit Nat) r
+def mxRes : forall (Th : Type), MxR Th -> Bit := fun (Th : Type) (r : MxR Th) => fst Bit Nat (snd (MxS Th) (Prod Bit Nat) r)
+def mxCnt : forall (Th : Type), MxR Th -> Nat := fun (Th : Type) (r : MxR Th) => snd Bit Nat (snd (MxS Th) (Prod Bit Nat) r)
+
+def mxHobs : forall (Th : Type), (Th -> Th -> Bit) -> (Th -> Bit) -> Bit -> Th -> List (Prod Th MxOp) -> MxS Th -> List Bit :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (lazy : Bit) (u : Th) (t : List (Prod Th MxOp)) =>
+    lrec (Prod Th MxOp) (fun (l : List (Prod Th MxOp)) => MxS Th -> List Bit) (fun (s : MxS Th) => nilL Bit)
+      (fun (q : Prod Th MxOp) (xs : List (Prod Th MxOp)) (rec : MxS Th -> List Bit) (s : MxS Th) =>
+        append Bit (pick (List Bit) (e (fst Th MxOp q) u) (consL Bit (mxRes Th (mxStep Th e aw lazy (fst Th MxOp q) (snd Th MxOp q) s)) (nilL Bit)) (nilL Bit))
+          (rec (mxNs Th (mxStep Th e aw lazy (fst Th MxOp q) (snd Th MxOp q) s)))) t
+def mxLobs : forall (Th : Type), (Th -> Th -> Bit) -> Th -> List (Prod Th MxOp) -> Bit -> List Bit :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (u : Th) (t : List (Prod Th MxOp)) =>
+    lrec (Prod Th MxOp) (fun (l : List (Prod Th MxOp)) => Bit -> List Bit) (fun (p : Bit) => nilL Bit)
+      (fun (q : Prod Th MxOp) (xs : List (Prod Th MxOp)) (rec : Bit -> List Bit) (p : Bit) =>
+        append Bit (pick (List Bit) (e (fst Th MxOp q) u) (consL Bit (fst Bit Bit (mxL (snd Th MxOp q) p)) (nilL Bit)) (nilL Bit))
+          (rec (snd Bit Bit (mxL (snd Th MxOp q) p)))) t
+def mxShoot : forall (Th : Type), (Th -> Th -> Bit) -> (Th -> Bit) -> Bit -> List (Prod Th MxOp) -> MxS Th -> Nat :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (lazy : Bit) (t : List (Prod Th MxOp)) =>
+    lrec (Prod Th MxOp) (fun (l : List (Prod Th MxOp)) => MxS Th -> Nat) (fun (s : MxS Th) => zero)
+      (fun (q : Prod Th MxOp) (xs : List (Prod Th MxOp)) (rec : MxS Th -> Nat) (s : MxS Th) =>
+        add (mxCnt Th (mxStep Th e aw lazy (fst Th MxOp q) (snd Th MxOp q) s)) (rec (mxNs Th (mxStep Th e aw lazy (fst Th MxOp q) (snd Th MxOp q) s)))) t
+
+# Invariant: an unaware thread's TLB entry is absent or current unless a shootdown is pending.
+def MxOr3 : forall (Th : Type), MxS Th -> Th -> Prop := fun (Th : Type) (s : MxS Th) (t : Th) =>
+  Or (Eq (Option Bit) (mxTlb Th s t) (none Bit)) (Or (Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) (Eq Bit (mxPend Th s) yes))
+def MxInv : forall (Th : Type), (Th -> Bit) -> MxS Th -> Prop := fun (Th : Type) (aw : Th -> Bit) (s : MxS Th) =>
+  forall (t : Th), Eq Bit (aw t) no -> MxOr3 Th s t
+
+# Helpers.
+theorem mx_ny (h : Eq Bit no yes) : Falsity := holds_no (h (fun (z : Bit) => Holds (notB z)) decide)
+theorem mx_yn (h : Eq Bit yes no) : Falsity := holds_no (h (fun (z : Bit) => Holds z) decide)
+theorem mx_concl (A B C : Prop) (a : A) (b : B) (c : C) : And A (And B C) := @and_intro A (And B C) a (@and_intro B C b c)
+theorem mx_or_a (Th : Type) (s : MxS Th) (t : Th) (h : Eq (Option Bit) (mxTlb Th s t) (none Bit)) : MxOr3 Th s t :=
+  @or_inl (Eq (Option Bit) (mxTlb Th s t) (none Bit)) (Or (Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) (Eq Bit (mxPend Th s) yes)) h
+theorem mx_or_b (Th : Type) (s : MxS Th) (t : Th) (h : Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) : MxOr3 Th s t :=
+  @or_inr (Eq (Option Bit) (mxTlb Th s t) (none Bit)) (Or (Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) (Eq Bit (mxPend Th s) yes))
+    (@or_inl (Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) (Eq Bit (mxPend Th s) yes) h)
+theorem mx_or_c (Th : Type) (s : MxS Th) (t : Th) (h : Eq Bit (mxPend Th s) yes) : MxOr3 Th s t :=
+  @or_inr (Eq (Option Bit) (mxTlb Th s t) (none Bit)) (Or (Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) (Eq Bit (mxPend Th s) yes))
+    (@or_inr (Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) (Eq Bit (mxPend Th s) yes) h)
+# Transport of MxOr3 between states with the same pte, pending and tlb entry at t.
+theorem mx_or_tr (Th : Type) (s s2 : MxS Th) (t : Th) (hp : Eq Bit (mxPte Th s) (mxPte Th s2)) (hq : Eq Bit (mxPend Th s) (mxPend Th s2))
+    (ht : Eq (Option Bit) (mxTlb Th s t) (mxTlb Th s2 t)) (h : MxOr3 Th s t) : MxOr3 Th s2 t :=
+  h (MxOr3 Th s2 t)
+    (fun (a : Eq (Option Bit) (mxTlb Th s t) (none Bit)) => mx_or_a Th s2 t (@eq_trans (Option Bit) (mxTlb Th s2 t) (mxTlb Th s t) (none Bit) (@eq_symm (Option Bit) (mxTlb Th s t) (mxTlb Th s2 t) ht) a))
+    (fun (bc : Or (Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) (Eq Bit (mxPend Th s) yes)) =>
+      bc (MxOr3 Th s2 t)
+        (fun (b : Eq (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s))) => mx_or_b Th s2 t
+          (@eq_trans (Option Bit) (mxTlb Th s2 t) (mxTlb Th s t) (some Bit (mxPte Th s2)) (@eq_symm (Option Bit) (mxTlb Th s t) (mxTlb Th s2 t) ht)
+            (@eq_trans (Option Bit) (mxTlb Th s t) (some Bit (mxPte Th s)) (some Bit (mxPte Th s2)) b (@eq_congr Bit (Option Bit) (mxPte Th s) (mxPte Th s2) (some Bit) hp))))
+        (fun (c : Eq Bit (mxPend Th s) yes) => mx_or_c Th s2 t (@eq_trans Bit (mxPend Th s2) (mxPend Th s) yes (@eq_symm Bit (mxPend Th s) (mxPend Th s2) hq) c)))
+
+# The Linux pte after op o (spelled to match MxConcl).
+def mxLp : MxOp -> Bit -> Bit := fun (o : MxOp) (p : Bit) => snd Bit Bit (mxL o p)
+def MxC : forall (Th : Type), (Th -> Th -> Bit) -> (Th -> Bit) -> Bit -> Th -> MxOp -> MxS Th -> Prop :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (a : Bit) (th : Th) (o : MxOp) (s : MxS Th) =>
+    And (MxInv Th aw (mxNs Th (mxStepA Th e yes a th o s)))
+      (And (Eq Bit (mxPte Th (mxNs Th (mxStepA Th e yes a th o s))) (mxLp o (mxPte Th s)))
+        (Eq Bit a no -> Eq Bit (mxRes Th (mxStepA Th e yes a th o s)) (fst Bit Bit (mxL o (mxPte Th s)))))
+
+# Write-case pieces.
+theorem mx_upd_other (Th : Type) (e : Th -> Th -> Bit) (de : DecEq Th e) (th t : Th) (x : Option Bit) (f : Th -> Option Bit) (n : Not (Eq Th t th)) :
+    Eq (Option Bit) (pick (Option Bit) (e t th) x (f t)) (f t) :=
+  bit_cases (e t th) (Eq (Option Bit) (pick (Option Bit) (e t th) x (f t)) (f t))
+    (fun (hy : Same (e t th) yes) => n (@and_left (Holds (e t th) -> Eq Th t th) (Eq Th t th -> Holds (e t th)) (de t th) hy) (Eq (Option Bit) (pick (Option Bit) (e t th) x (f t)) (f t)))
+    (fun (hn : Same (e t th) no) => pick_f (Option Bit) (e t th) x (f t) hn)
+
+theorem mx_getd (Th : Type) (T : Th -> Option Bit) (P : Bit) (th : Th) (h : MxOr3 Th (mxS Th P T no) th) : Eq Bit (mxGetD (T th) P) P :=
+  h (Eq Bit (mxGetD (T th) P) P)
+    (fun (a : Eq (Option Bit) (T th) (none Bit)) => @eq_subst (Option Bit) (none Bit) (T th) (fun (z : Option Bit) => Eq Bit (mxGetD z P) P) (@eq_symm (Option Bit) (T th) (none Bit) a) (eq_refl P))
+    (fun (bc : Or (Eq (Option Bit) (T th) (some Bit P)) (Eq Bit no yes)) =>
+      bc (Eq Bit (mxGetD (T th) P) P)
+        (fun (b : Eq (Option Bit) (T th) (some Bit P)) => @eq_subst (Option Bit) (some Bit P) (T th) (fun (z : Option Bit) => Eq Bit (mxGetD z P) P) (@eq_symm (Option Bit) (T th) (some Bit P) b) (eq_refl P))
+        (fun (c : Eq Bit no yes) => mx_ny c (Eq Bit (mxGetD (T th) P) P)))
+
+theorem mx_inv_step (Th : Type) (e : Th -> Th -> Bit) (de : DecEq Th e) (aw : Th -> Bit) (th : Th) (a : Bit) (ha : Eq Bit (aw th) a)
+    (o : MxOp) (P : Bit) (T : Th -> Option Bit) (Q : Bit) (h : MxInv Th aw (mxS Th P T Q)) : MxC Th e aw a th o (mxS Th P T Q) :=
+  prodInd Bit Bit (fun (o : MxOp) => MxC Th e aw a th o (mxS Th P T Q))
+    (fun (o1 o2 : Bit) => bitInd (fun (o1 : Bit) => MxC Th e aw a th (pair Bit Bit o1 o2) (mxS Th P T Q))
+      # ro / rw
+      (bitInd (fun (o2 : Bit) => MxC Th e aw a th (pair Bit Bit yes o2) (mxS Th P T Q))
+        (mx_concl (MxInv Th aw (mxS Th no (mxNone Th) Q)) (Eq Bit no no) (Eq Bit a no -> Eq Bit yes yes)
+          (fun (t : Th) (ht : Eq Bit (aw t) no) => mx_or_a Th (mxS Th no (mxNone Th) Q) t (eq_refl (none Bit))) (eq_refl no) (fun (x : Eq Bit a no) => eq_refl yes))
+        (mx_concl (MxInv Th aw (mxS Th yes (mxNone Th) Q)) (Eq Bit yes yes) (Eq Bit a no -> Eq Bit yes yes)
+          (fun (t : Th) (ht : Eq Bit (aw t) no) => mx_or_a Th (mxS Th yes (mxNone Th) Q) t (eq_refl (none Bit))) (eq_refl yes) (fun (x : Eq Bit a no) => eq_refl yes))
+        o2)
+      (bitInd (fun (o2 : Bit) => MxC Th e aw a th (pair Bit Bit no o2) (mxS Th P T Q))
+        # roDeferred
+        (@eq_subst Bit (aw th) a (fun (a : Bit) => MxC Th e aw a th mxRoD (mxS Th P T Q)) ha
+          (bitInd (fun (b : Bit) => Eq Bit (aw th) b -> MxC Th e aw b th mxRoD (mxS Th P T Q))
+            (fun (hb : Eq Bit (aw th) yes) =>
+              mx_concl (MxInv Th aw (mxS Th no (fun (t : Th) => pick (Option Bit) (e t th) (none Bit) (T t)) yes)) (Eq Bit no no) (Eq Bit yes no -> Eq Bit yes yes)
+                (fun (t : Th) (ht : Eq Bit (aw t) no) => mx_or_c Th (mxS Th no (fun (t : Th) => pick (Option Bit) (e t th) (none Bit) (T t)) yes) t (eq_refl yes))
+                (eq_refl no) (fun (x : Eq Bit yes no) => eq_refl yes))
+            (fun (hb : Eq Bit (aw th) no) =>
+              mx_concl (MxInv Th aw (mxS Th no (mxNone Th) Q)) (Eq Bit no no) (Eq Bit no no -> Eq Bit yes yes)
+                (fun (t : Th) (ht : Eq Bit (aw t) no) => mx_or_a Th (mxS Th no (mxNone Th) Q) t (eq_refl (none Bit))) (eq_refl no) (fun (x : Eq Bit no no) => eq_refl yes))
+            (aw th) (eq_refl (aw th))))
+        # write
+        (@eq_subst Bit (aw th) a (fun (a : Bit) => MxC Th e aw a th mxWr (mxS Th P T Q)) ha
+          (bitInd (fun (b : Bit) => Eq Bit (aw th) b -> MxC Th e aw b th mxWr (mxS Th P T Q))
+            (fun (hb : Eq Bit (aw th) yes) =>
+              let p := mxGetD (T th) P;
+              let T2 := fun (t : Th) => pick (Option Bit) (e t th) (some Bit p) (T t);
+              mx_concl (MxInv Th aw (mxS Th P T2 Q)) (Eq Bit P P) (Eq Bit yes no -> Eq Bit p P)
+                (fun (t : Th) (ht : Eq Bit (aw t) no) =>
+                  bitInd (fun (q : Bit) => MxInv Th aw (mxS Th P T q) -> MxOr3 Th (mxS Th P T2 q) t)
+                    (fun (hq : MxInv Th aw (mxS Th P T yes)) => mx_or_c Th (mxS Th P T2 yes) t (eq_refl yes))
+                    (fun (hq : MxInv Th aw (mxS Th P T no)) =>
+                      mx_or_tr Th (mxS Th P T no) (mxS Th P T2 no) t (eq_refl P) (eq_refl no)
+                        (@eq_symm (Option Bit) (T2 t) (T t) (mx_upd_other Th e de th t (some Bit p) T
+                          (fun (et : Eq Th t th) => mx_yn (@eq_trans Bit yes (aw t) no (@eq_trans Bit yes (aw th) (aw t) (@eq_symm Bit (aw th) yes hb) (@eq_congr Th Bit th t aw (@eq_symm Th t th et))) ht))))
+                        (hq t ht))
+                    Q h)
+                (eq_refl P) (fun (x : Eq Bit yes no) => mx_yn x (Eq Bit p P)))
+            (fun (hb : Eq Bit (aw th) no) =>
+              bitInd (fun (q : Bit) => MxInv Th aw (mxS Th P T q) -> MxC Th e aw no th mxWr (mxS Th P T q))
+                (fun (hq : MxInv Th aw (mxS Th P T yes)) =>
+                  let T2 := fun (t : Th) => pick (Option Bit) (e t th) (some Bit P) (none Bit);
+                  mx_concl (MxInv Th aw (mxS Th P T2 no)) (Eq Bit P P) (Eq Bit no no -> Eq Bit P P)
+                    (fun (t : Th) (ht : Eq Bit (aw t) no) =>
+                      bit_cases (e t th) (MxOr3 Th (mxS Th P T2 no) t)
+                        (fun (hy : Same (e t th) yes) => mx_or_b Th (mxS Th P T2 no) t (pick_t (Option Bit) (e t th) (some Bit P) (none Bit) hy))
+                        (fun (hn : Same (e t th) no) => mx_or_a Th (mxS Th P T2 no) t (pick_f (Option Bit) (e t th) (some Bit P) (none Bit) hn)))
+                    (eq_refl P) (fun (x : Eq Bit no no) => eq_refl P))
+                (fun (hq : MxInv Th aw (mxS Th P T no)) =>
+                  let hth := mx_getd Th T P th (hq th hb);
+                  let p := mxGetD (T th) P;
+                  let T2 := fun (t : Th) => pick (Option Bit) (e t th) (some Bit p) (T t);
+                  mx_concl (MxInv Th aw (mxS Th P T2 no)) (Eq Bit P P) (Eq Bit no no -> Eq Bit p P)
+                    (fun (t : Th) (ht : Eq Bit (aw t) no) =>
+                      bit_cases (e t th) (MxOr3 Th (mxS Th P T2 no) t)
+                        (fun (hy : Same (e t th) yes) => mx_or_b Th (mxS Th P T2 no) t
+                          (@eq_trans (Option Bit) (T2 t) (some Bit p) (some Bit P) (pick_t (Option Bit) (e t th) (some Bit p) (T t) hy) (@eq_congr Bit (Option Bit) p P (some Bit) hth)))
+                        (fun (hn : Same (e t th) no) => mx_or_tr Th (mxS Th P T no) (mxS Th P T2 no) t (eq_refl P) (eq_refl no)
+                          (@eq_symm (Option Bit) (T2 t) (T t) (pick_f (Option Bit) (e t th) (some Bit p) (T t) hn)) (hq t ht)))
+                    (eq_refl P) (fun (x : Eq Bit no no) => hth))
+                Q h)
+            (aw th) (eq_refl (aw th))))
+        o2)
+      o1)
+    o
+
+# Lean inv_step.
+theorem mx_inv_stepS (Th : Type) (e : Th -> Th -> Bit) (de : DecEq Th e) (aw : Th -> Bit) (th : Th) (o : MxOp) (s : MxS Th) (h : MxInv Th aw s) :
+    MxC Th e aw (aw th) th o s :=
+  prodInd Bit (Prod (Th -> Option Bit) Bit) (fun (s : MxS Th) => MxInv Th aw s -> MxC Th e aw (aw th) th o s)
+    (fun (P : Bit) (r : Prod (Th -> Option Bit) Bit) =>
+      prodInd (Th -> Option Bit) Bit (fun (r : Prod (Th -> Option Bit) Bit) => MxInv Th aw (pair Bit (Prod (Th -> Option Bit) Bit) P r) -> MxC Th e aw (aw th) th o (pair Bit (Prod (Th -> Option Bit) Bit) P r))
+        (fun (T : Th -> Option Bit) (Q : Bit) (hi : MxInv Th aw (mxS Th P T Q)) => mx_inv_step Th e de aw th (aw th) (eq_refl (aw th)) o P T Q hi) r)
+    s h
+
+theorem mx_app_cong (a b c d : List Bit) (h1 : Eq (List Bit) a b) (h2 : Eq (List Bit) c d) : Eq (List Bit) (append Bit a c) (append Bit b d) :=
+  @eq_subst (List Bit) a b (fun (z : List Bit) => Eq (List Bit) (append Bit a c) (append Bit z d)) h1
+    (@eq_congr (List Bit) (List Bit) c d (fun (z : List Bit) => append Bit a z) h2)
+theorem mx_pick_cong (b : Bit) (x y z : List Bit) (h : Holds b -> Eq (List Bit) x y) : Eq (List Bit) (pick (List Bit) b x z) (pick (List Bit) b y z) :=
+  bit_cases b (Eq (List Bit) (pick (List Bit) b x z) (pick (List Bit) b y z))
+    (fun (hy : Same b yes) => @eq_congr (List Bit) (List Bit) x y (fun (w : List Bit) => pick (List Bit) b w z) (h hy))
+    (fun (hn : Same b no) => @eq_trans (List Bit) (pick (List Bit) b x z) z (pick (List Bit) b y z) (pick_f (List Bit) b x z hn)
+      (@eq_symm (List Bit) (pick (List Bit) b y z) z (pick_f (List Bit) b y z hn)))
+
+def MxUL : forall (Th : Type), (Th -> Th -> Bit) -> (Th -> Bit) -> Th -> List (Prod Th MxOp) -> Prop :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (u : Th) (t : List (Prod Th MxOp)) =>
+    forall (s : MxS Th), MxInv Th aw s -> Eq (List Bit) (mxHobs Th e aw yes u t s) (mxLobs Th e u t (mxPte Th s))
+
+# Lean mixed_unaware_linux: unaware threads see Linux.
+theorem mx_mixed_unaware_linux (Th : Type) (e : Th -> Th -> Bit) (de : DecEq Th e) (aw : Th -> Bit) (u : Th) (hu : Eq Bit (aw u) no)
+    (t : List (Prod Th MxOp)) (s : MxS Th) (h : MxInv Th aw s) : Eq (List Bit) (mxHobs Th e aw yes u t s) (mxLobs Th e u t (mxPte Th s)) :=
+  lind (Prod Th MxOp) (MxUL Th e aw u)
+    (fun (s : MxS Th) (h : MxInv Th aw s) => eq_refl (nilL Bit))
+    (fun (q : Prod Th MxOp) (xs : List (Prod Th MxOp)) (ih : MxUL Th e aw u xs) =>
+      prodInd Th MxOp (fun (q : Prod Th MxOp) => MxUL Th e aw u (consL (Prod Th MxOp) q xs))
+        (fun (v : Th) (o : MxOp) (s : MxS Th) (h : MxInv Th aw s) =>
+          let c := mx_inv_stepS Th e de aw v o s h;
+          let r := mxStep Th e aw yes v o s;
+          let c1 := @and_left (MxInv Th aw (mxNs Th r)) (And (Eq Bit (mxPte Th (mxNs Th r)) (mxLp o (mxPte Th s))) (Eq Bit (aw v) no -> Eq Bit (mxRes Th r) (fst Bit Bit (mxL o (mxPte Th s))))) c;
+          let c23 := @and_right (MxInv Th aw (mxNs Th r)) (And (Eq Bit (mxPte Th (mxNs Th r)) (mxLp o (mxPte Th s))) (Eq Bit (aw v) no -> Eq Bit (mxRes Th r) (fst Bit Bit (mxL o (mxPte Th s))))) c;
+          let c2 := @and_left (Eq Bit (mxPte Th (mxNs Th r)) (mxLp o (mxPte Th s))) (Eq Bit (aw v) no -> Eq Bit (mxRes Th r) (fst Bit Bit (mxL o (mxPte Th s)))) c23;
+          let c3 := @and_right (Eq Bit (mxPte Th (mxNs Th r)) (mxLp o (mxPte Th s))) (Eq Bit (aw v) no -> Eq Bit (mxRes Th r) (fst Bit Bit (mxL o (mxPte Th s)))) c23;
+          mx_app_cong (pick (List Bit) (e v u) (consL Bit (mxRes Th r) (nilL Bit)) (nilL Bit)) (pick (List Bit) (e v u) (consL Bit (fst Bit Bit (mxL o (mxPte Th s))) (nilL Bit)) (nilL Bit))
+            (mxHobs Th e aw yes u xs (mxNs Th r)) (mxLobs Th e u xs (mxLp o (mxPte Th s)))
+            (mx_pick_cong (e v u) (consL Bit (mxRes Th r) (nilL Bit)) (consL Bit (fst Bit Bit (mxL o (mxPte Th s))) (nilL Bit)) (nilL Bit)
+              (fun (hy : Holds (e v u)) => @eq_congr Bit (List Bit) (mxRes Th r) (fst Bit Bit (mxL o (mxPte Th s))) (fun (z : Bit) => consL Bit z (nilL Bit))
+                (c3 (@eq_subst Th u v (fun (w : Th) => Eq Bit (aw w) no) (@eq_symm Th v u (@and_left (Holds (e v u) -> Eq Th v u) (Eq Th v u -> Holds (e v u)) (de v u) hy)) hu))))
+            (@eq_trans (List Bit) (mxHobs Th e aw yes u xs (mxNs Th r)) (mxLobs Th e u xs (mxPte Th (mxNs Th r))) (mxLobs Th e u xs (mxLp o (mxPte Th s)))
+              (ih (mxNs Th r) c1) (@eq_congr Bit (List Bit) (mxPte Th (mxNs Th r)) (mxLp o (mxPte Th s)) (mxLobs Th e u xs) c2)))
+        q)
+    t s h
+
+def mxInit : forall (Th : Type), Bit -> MxS Th := fun (Th : Type) (p : Bit) => mxS Th p (mxNone Th) no
+theorem mx_init_inv (Th : Type) (aw : Th -> Bit) (p : Bit) : MxInv Th aw (mxInit Th p) :=
+  fun (t : Th) (ht : Eq Bit (aw t) no) => mx_or_a Th (mxInit Th p) t (eq_refl (none Bit))
+
+# Lean naive_deferral_breaks: thread no unaware, yes aware (aw = id).
+def mxId : Bit -> Bit := fun (b : Bit) => b
+def mxTr : List (Prod Bit MxOp) :=
+  consL (Prod Bit MxOp) (pair Bit MxOp no mxWr) (consL (Prod Bit MxOp) (pair Bit MxOp yes mxRoD) (consL (Prod Bit MxOp) (pair Bit MxOp no mxWr) (nilL (Prod Bit MxOp))))
+theorem mx_naive_deferral_breaks : Not (Eq (List Bit) (mxHobs Bit beqB mxId no no mxTr (mxInit Bit yes)) (mxLobs Bit beqB no mxTr yes)) :=
+  fun (h : Eq (List Bit) (mxHobs Bit beqB mxId no no mxTr (mxInit Bit yes)) (mxLobs Bit beqB no mxTr yes)) =>
+    holds_no (h (fun (z : List Bit) => Holds (all Bit mxId z)) decide)
+
+# Lean aware_only_no_shootdown.
+def MxAw : forall (Th : Type), (Th -> Bit) -> Prod Th MxOp -> Prop := fun (Th : Type) (aw : Th -> Bit) (q : Prod Th MxOp) =>
+  And (Eq Bit (aw (fst Th MxOp q)) yes) (Or (Eq MxOp (snd Th MxOp q) mxRoD) (Eq MxOp (snd Th MxOp q) mxWr))
+def MxAO : forall (Th : Type), (Th -> Th -> Bit) -> (Th -> Bit) -> List (Prod Th MxOp) -> Prop :=
+  fun (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (t : List (Prod Th MxOp)) =>
+    (forall (q : Prod Th MxOp), Mem (Prod Th MxOp) q t -> MxAw Th aw q) -> forall (s : MxS Th), Eq Nat (mxShoot Th e aw yes t s) zero
+theorem mx_cnt0 (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (v : Th) (o : MxOp) (s : MxS Th) (h : MxAw Th aw (pair Th MxOp v o)) :
+    Eq Nat (mxCnt Th (mxStep Th e aw yes v o s)) zero :=
+  @eq_subst Bit yes (aw v) (fun (a : Bit) => Eq Nat (mxCnt Th (mxStepA Th e yes a v o s)) zero)
+    (@eq_symm Bit (aw v) yes (@and_left (Eq Bit (aw v) yes) (Or (Eq MxOp o mxRoD) (Eq MxOp o mxWr)) h))
+    (@and_right (Eq Bit (aw v) yes) (Or (Eq MxOp o mxRoD) (Eq MxOp o mxWr)) h (Eq Nat (mxCnt Th (mxStepA Th e yes yes v o s)) zero)
+      (fun (ho : Eq MxOp o mxRoD) => @eq_subst MxOp mxRoD o (fun (o : MxOp) => Eq Nat (mxCnt Th (mxStepA Th e yes yes v o s)) zero) (@eq_symm MxOp o mxRoD ho) (eq_refl zero))
+      (fun (ho : Eq MxOp o mxWr) => @eq_subst MxOp mxWr o (fun (o : MxOp) => Eq Nat (mxCnt Th (mxStepA Th e yes yes v o s)) zero) (@eq_symm MxOp o mxWr ho) (eq_refl zero)))
+theorem mx_aware_only_no_shootdown (Th : Type) (e : Th -> Th -> Bit) (aw : Th -> Bit) (t : List (Prod Th MxOp))
+    (h : forall (q : Prod Th MxOp), Mem (Prod Th MxOp) q t -> MxAw Th aw q) (s : MxS Th) : Eq Nat (mxShoot Th e aw yes t s) zero :=
+  lind (Prod Th MxOp) (MxAO Th e aw)
+    (fun (h : forall (q : Prod Th MxOp), Mem (Prod Th MxOp) q (nilL (Prod Th MxOp)) -> MxAw Th aw q) (s : MxS Th) => eq_refl zero)
+    (fun (q : Prod Th MxOp) (xs : List (Prod Th MxOp)) (ih : MxAO Th e aw xs) =>
+      prodInd Th MxOp (fun (q : Prod Th MxOp) => MxAO Th e aw (consL (Prod Th MxOp) q xs))
+        (fun (v : Th) (o : MxOp) (h : forall (q : Prod Th MxOp), Mem (Prod Th MxOp) q (consL (Prod Th MxOp) (pair Th MxOp v o) xs) -> MxAw Th aw q) (s : MxS Th) =>
+          @eq_subst Nat zero (mxCnt Th (mxStep Th e aw yes v o s))
+            (fun (z : Nat) => Eq Nat (add z (mxShoot Th e aw yes xs (mxNs Th (mxStep Th e aw yes v o s)))) zero)
+            (@eq_symm Nat (mxCnt Th (mxStep Th e aw yes v o s)) zero (mx_cnt0 Th e aw v o s (h (pair Th MxOp v o) (mem_head (Prod Th MxOp) (pair Th MxOp v o) xs))))
+            (@eq_subst Nat zero (mxShoot Th e aw yes xs (mxNs Th (mxStep Th e aw yes v o s))) (fun (z : Nat) => Eq Nat (add zero z) zero)
+              (@eq_symm Nat (mxShoot Th e aw yes xs (mxNs Th (mxStep Th e aw yes v o s))) zero
+                (ih (fun (q2 : Prod Th MxOp) (hq : Mem (Prod Th MxOp) q2 xs) => h q2 (mem_tail (Prod Th MxOp) q2 (pair Th MxOp v o) xs hq)) (mxNs Th (mxStep Th e aw yes v o s))))
+              (eq_refl zero)))
+        q)
+    t h s
+
+# Examples: naive kernel lets the unaware write succeed twice; Linux denies the second.
+theorem mx_ex_naive : Eq (List Bit) (mxHobs Bit beqB mxId no no mxTr (mxInit Bit yes)) (consL Bit yes (consL Bit yes (nilL Bit))) := eq_refl (consL Bit yes (consL Bit yes (nilL Bit)))
+theorem mx_ex_lazy : Eq (List Bit) (mxHobs Bit beqB mxId yes no mxTr (mxInit Bit yes)) (consL Bit yes (consL Bit no (nilL Bit))) := eq_refl (consL Bit yes (consL Bit no (nilL Bit)))

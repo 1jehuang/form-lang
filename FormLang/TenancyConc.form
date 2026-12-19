@@ -1,0 +1,369 @@
+import TenancyCores
+
+# Port of FormLang/TenancyConc.lean (namespace FormLang.Tenancy.Conc):
+# lock-step rounds of accesses, private L1s with write-invalidate coherence,
+# a shared direct-mapped LLC with n sets, and bus contention unless TDMA.
+# Encoding: Lean's A (ld a | st a) is Prod Bit Nat with (no, a) = ld a and
+# (yes, a) = st a, a bijection, so the statements quantify over the same
+# accesses. Tenant equality is an explicit Bit test e with its DecEq
+# specification (Lean's DecidableEq instance). Conclusions use Eq on
+# observation lists, exactly Lean's =.
+# Lean's other_step second conjunct (a trivial self-equality) is kept verbatim.
+# Status: contention_leaks, coherence_leaks, inv_step, other_step, own_step,
+# round_ni and tdma_ni all PROVED. No axioms.
+
+def QcA : Type := Prod Bit Nat
+def QcC : Type := Prod Nat (Prod Nat Nat)
+def QcS : Type := Prod (Nat -> Option Nat) (Nat -> Option Nat)
+def qcMk : (Nat -> Option Nat) -> (Nat -> Option Nat) -> QcS := fun (l1 llc : Nat -> Option Nat) => pair (Nat -> Option Nat) (Nat -> Option Nat) l1 llc
+def qcL1 : QcS -> Nat -> Option Nat := fun (s : QcS) => fst (Nat -> Option Nat) (Nat -> Option Nat) s
+def qcLlc : QcS -> Nat -> Option Nat := fun (s : QcS) => snd (Nat -> Option Nat) (Nat -> Option Nat) s
+def QcP : Type := Prod QcS (Prod Nat Nat)
+
+def qcIs : Option Nat -> Nat -> Bit := fun (o : Option Nat) (a : Nat) => optionRec Nat (fun (o : Option Nat) => Bit) no (fun (x : Nat) => beq x a) o
+# Costs (l1miss, llcmiss) from the L1 entry o1 and LLC entry o2.
+def qcF : Option Nat -> Option Nat -> Nat -> Prod Nat Nat := fun (o1 o2 : Option Nat) (a : Nat) =>
+  pair Nat Nat (pick Nat (qcIs o1 a) zero one) (pick Nat (orB (qcIs o1 a) (qcIs o2 a)) zero one)
+def qcT : forall (Tn : Type), Nat -> (Tn -> Nat) -> Tn -> Bit -> Nat -> QcS -> QcS :=
+  fun (Tn : Type) (n : Nat) (pin : Tn -> Nat) (u : Tn) (st : Bit) (a : Nat) (s : QcS) =>
+    qcMk (fun (c : Nat) => pick (Option Nat) (beq c (pin u)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s c) a)) (none Nat) (qcL1 s c)))
+      (fun (j : Nat) => pick (Option Nat) (beq j (natMod a n)) (some Nat a) (qcLlc s j))
+def qcStepC : forall (Tn : Type), Nat -> (Tn -> Nat) -> Tn -> QcA -> QcS -> Bit -> QcP :=
+  fun (Tn : Type) (n : Nat) (pin : Tn -> Nat) (u : Tn) (x : QcA) (s : QcS) (c : Bit) =>
+    pick QcP c (pair QcS (Prod Nat Nat) (qcT Tn n pin u (fst Bit Nat x) (snd Bit Nat x) s) (qcF (qcL1 s (pin u)) (qcLlc s (natMod (snd Bit Nat x) n)) (snd Bit Nat x)))
+      (pair QcS (Prod Nat Nat) s (pair Nat Nat zero zero))
+def qcStep : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Bit) -> Tn -> QcA -> QcS -> QcP :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit) (u : Tn) (x : QcA) (s : QcS) =>
+    qcStepC Tn n pin u x s (orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x)))
+def qcE : Bit -> Nat -> Prod Nat Nat -> QcC := fun (tdma : Bit) (k : Nat) (c : Prod Nat Nat) =>
+  pair Nat (Prod Nat Nat) (fst Nat Nat c) (pair Nat Nat (snd Nat Nat c) (pick Nat tdma zero (natSub k one)))
+
+def QcRR : Type := Prod QcS (List QcC)
+def qcRnd : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Bit) -> Bit -> Tn -> Nat -> List (Prod Tn QcA) -> QcS -> QcRR :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit) (tdma : Bit) (u : Tn) (k : Nat) (r : List (Prod Tn QcA)) =>
+    lrec (Prod Tn QcA) (fun (l : List (Prod Tn QcA)) => QcS -> QcRR) (fun (s : QcS) => pair QcS (List QcC) s (nilL QcC))
+      (fun (p : Prod Tn QcA) (xs : List (Prod Tn QcA)) (rec : QcS -> QcRR) (s : QcS) =>
+        pair QcS (List QcC) (fst QcS (List QcC) (rec (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh (fst Tn QcA p) (snd Tn QcA p) s))))
+          (append QcC (pick (List QcC) (e (fst Tn QcA p) u) (consL QcC (qcE tdma k (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh (fst Tn QcA p) (snd Tn QcA p) s))) (nilL QcC)) (nilL QcC))
+            (snd QcS (List QcC) (rec (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh (fst Tn QcA p) (snd Tn QcA p) s)))))) r
+def qcObs : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Bit) -> Bit -> Tn -> List (List (Prod Tn QcA)) -> QcS -> List (List QcC) :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit) (tdma : Bit) (u : Tn) (t : List (List (Prod Tn QcA))) =>
+    lrec (List (Prod Tn QcA)) (fun (l : List (List (Prod Tn QcA))) => QcS -> List (List QcC)) (fun (s : QcS) => nilL (List QcC))
+      (fun (r : List (Prod Tn QcA)) (xs : List (List (Prod Tn QcA))) (rec : QcS -> List (List QcC)) (s : QcS) =>
+        consL (List QcC) (snd QcS (List QcC) (qcRnd Tn e n own pin sh tdma u (length (Prod Tn QcA) r) r s))
+          (rec (fst QcS (List QcC) (qcRnd Tn e n own pin sh tdma u (length (Prod Tn QcA) r) r s)))) t
+def qcFlt : forall (Tn : Type), (Tn -> Tn -> Bit) -> Tn -> List (Prod Tn QcA) -> List (Prod Tn QcA) :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (u : Tn) (r : List (Prod Tn QcA)) => filter (Prod Tn QcA) (fun (p : Prod Tn QcA) => e (fst Tn QcA p) u) r
+def qcPurge : forall (Tn : Type), (Tn -> Tn -> Bit) -> Tn -> List (List (Prod Tn QcA)) -> List (List (Prod Tn QcA)) :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (u : Tn) (t : List (List (Prod Tn QcA))) => map (List (Prod Tn QcA)) (List (Prod Tn QcA)) (qcFlt Tn e u) t
+
+# Each core's L1 only holds lines owned by the tenant pinned there.
+def QcInv : forall (Tn : Type), (Nat -> Tn) -> (Tn -> Nat) -> QcS -> Prop := fun (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (s : QcS) =>
+  forall (w : Tn) (b : Nat), Eq (Option Nat) (qcL1 s (pin w)) (some Nat b) -> Eq Tn (own b) w
+def QcNI : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Bit) -> Bit -> Prop :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit) (tdma : Bit) =>
+    forall (u : Tn) (t : List (List (Prod Tn QcA))) (s : QcS), QcInv Tn own pin s ->
+      Eq (List (List QcC)) (qcObs Tn e n own pin sh tdma u t s) (qcObs Tn e n own pin sh tdma u (qcPurge Tn e u t) s)
+def qcS0 : QcS := qcMk (fun (c : Nat) => none Nat) (fun (j : Nat) => none Nat)
+def QcR : forall (Tn : Type), (Tn -> Nat) -> (Nat -> Tn) -> Tn -> QcS -> QcS -> Prop :=
+  fun (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : QcS) =>
+    And (Eq (Option Nat) (qcL1 s (pin u)) (qcL1 s2 (pin u))) (forall (j : Nat), Eq Tn (col j) u -> Eq (Option Nat) (qcLlc s j) (qcLlc s2 j))
+
+# Helpers.
+theorem qc_and_r (b z : Bit) (h : Holds (andB b z)) : Holds z :=
+  bitInd (fun (b : Bit) => Holds (andB b z) -> Holds z) (fun (h : Holds z) => h) (fun (h : Holds no) => holds_no h (Holds z)) b h
+theorem qc_is_sound (a : Nat) (o : Option Nat) (h : Holds (qcIs o a)) : Eq (Option Nat) o (some Nat a) :=
+  optionInd Nat (fun (o : Option Nat) => Holds (qcIs o a) -> Eq (Option Nat) o (some Nat a))
+    (fun (h : Holds no) => holds_no h (Eq (Option Nat) (none Nat) (some Nat a)))
+    (fun (y : Nat) (h : Holds (beq y a)) => @eq_congr Nat (Option Nat) y a (some Nat) (beq_sound y a h)) o h
+theorem qc_cond (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (own : Nat -> Tn) (sh : Nat -> Bit) (hsh : forall (a : Nat), Eq Bit (sh a) no)
+    (u : Tn) (a : Nat) (h : Same (orB (e (own a) u) (sh a)) yes) : Eq Tn (own a) u :=
+  bit_cases (e (own a) u) (Eq Tn (own a) u)
+    (fun (hy : Same (e (own a) u) yes) => @and_left (Holds (e (own a) u) -> Eq Tn (own a) u) (Eq Tn (own a) u -> Holds (e (own a) u)) (de (own a) u) hy)
+    (fun (hn : Same (e (own a) u) no) => holds_no (hsh a (fun (z : Bit) => Holds z) (hn (fun (z : Bit) => Holds (pick Bit z yes (sh a))) h)) (Eq Tn (own a) u))
+theorem qc_f_cong (a : Nat) (o1 o2 o3 o4 : Option Nat) (h1 : Eq (Option Nat) o1 o3) (h2 : Eq (Option Nat) o2 o4) : Eq (Prod Nat Nat) (qcF o1 o2 a) (qcF o3 o4 a) :=
+  @eq_subst (Option Nat) o1 o3 (fun (z : Option Nat) => Eq (Prod Nat Nat) (qcF o1 o2 a) (qcF z o4 a)) h1
+    (@eq_congr (Option Nat) (Prod Nat Nat) o2 o4 (fun (z : Option Nat) => qcF o1 z a) h2)
+theorem qc_r_mk (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : QcS) (a : Eq (Option Nat) (qcL1 s (pin u)) (qcL1 s2 (pin u)))
+    (b : forall (j : Nat), Eq Tn (col j) u -> Eq (Option Nat) (qcLlc s j) (qcLlc s2 j)) : QcR Tn pin col u s s2 :=
+  @and_intro (Eq (Option Nat) (qcL1 s (pin u)) (qcL1 s2 (pin u))) (forall (j : Nat), Eq Tn (col j) u -> Eq (Option Nat) (qcLlc s j) (qcLlc s2 j)) a b
+theorem qc_r_l (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : QcS) (r : QcR Tn pin col u s s2) : Eq (Option Nat) (qcL1 s (pin u)) (qcL1 s2 (pin u)) :=
+  @and_left (Eq (Option Nat) (qcL1 s (pin u)) (qcL1 s2 (pin u))) (forall (j : Nat), Eq Tn (col j) u -> Eq (Option Nat) (qcLlc s j) (qcLlc s2 j)) r
+theorem qc_r_c (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s s2 : QcS) (r : QcR Tn pin col u s s2) : forall (j : Nat), Eq Tn (col j) u -> Eq (Option Nat) (qcLlc s j) (qcLlc s2 j) :=
+  @and_right (Eq (Option Nat) (qcL1 s (pin u)) (qcL1 s2 (pin u))) (forall (j : Nat), Eq Tn (col j) u -> Eq (Option Nat) (qcLlc s j) (qcLlc s2 j)) r
+theorem qc_r_trans (Tn : Type) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (s1 s2 s3 : QcS) (r1 : QcR Tn pin col u s1 s2) (r2 : QcR Tn pin col u s2 s3) : QcR Tn pin col u s1 s3 :=
+  qc_r_mk Tn pin col u s1 s3 (@eq_trans (Option Nat) (qcL1 s1 (pin u)) (qcL1 s2 (pin u)) (qcL1 s3 (pin u)) (qc_r_l Tn pin col u s1 s2 r1) (qc_r_l Tn pin col u s2 s3 r2))
+    (fun (j : Nat) (hj : Eq Tn (col j) u) => @eq_trans (Option Nat) (qcLlc s1 j) (qcLlc s2 j) (qcLlc s3 j) (qc_r_c Tn pin col u s1 s2 r1 j hj) (qc_r_c Tn pin col u s2 s3 r2 j hj))
+
+# Lean inv_step.
+def QcIG : forall (Tn : Type), Nat -> (Nat -> Tn) -> (Tn -> Nat) -> Tn -> QcA -> QcS -> Bit -> Prop :=
+  fun (Tn : Type) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (v : Tn) (x : QcA) (s : QcS) (c : Bit) => QcInv Tn own pin (fst QcS (Prod Nat Nat) (qcStepC Tn n pin v x s c))
+theorem qc_inv_step (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit)
+    (hpin : forall (v w : Tn), Eq Nat (pin v) (pin w) -> Eq Tn v w) (hsh : forall (a : Nat), Eq Bit (sh a) no)
+    (v : Tn) (x : QcA) (s : QcS) (hi : QcInv Tn own pin s) : QcInv Tn own pin (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)) :=
+  prodInd Bit Nat (fun (x : QcA) => QcInv Tn own pin (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)))
+    (fun (st : Bit) (a : Nat) =>
+      bit_cases (orB (e (own a) v) (sh a)) (QcIG Tn n own pin v (pair Bit Nat st a) s (orB (e (own a) v) (sh a)))
+        (fun (hy : Same (orB (e (own a) v) (sh a)) yes) =>
+          let ho := qc_cond Tn e de own sh hsh v a hy;
+          tc_bit_tr (orB (e (own a) v) (sh a)) hy (QcIG Tn n own pin v (pair Bit Nat st a) s)
+            (fun (w : Tn) (b : Nat) (h : Eq (Option Nat) (pick (Option Nat) (beq (pin w) (pin v)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)))) (some Nat b)) =>
+              bit_cases (beq (pin w) (pin v)) (Eq Tn (own b) w)
+                (fun (h1 : Same (beq (pin w) (pin v)) yes) =>
+                  let wv := hpin w v (beq_sound (pin w) (pin v) h1);
+                  let ab := opt_some_inj Nat a b (@eq_trans (Option Nat) (some Nat a) (pick (Option Nat) (beq (pin w) (pin v)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)))) (some Nat b)
+                    (@eq_symm (Option Nat) (pick (Option Nat) (beq (pin w) (pin v)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)))) (some Nat a)
+                      (pick_t (Option Nat) (beq (pin w) (pin v)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w))) h1)) h);
+                  @eq_trans Tn (own b) (own a) w (@eq_congr Nat Tn b a own (@eq_symm Nat a b ab)) (@eq_trans Tn (own a) v w ho (@eq_symm Tn w v wv)))
+                (fun (h1 : Same (beq (pin w) (pin v)) no) =>
+                  let h2 := @eq_trans (Option Nat) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)))
+                    (pick (Option Nat) (beq (pin w) (pin v)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)))) (some Nat b)
+                    (@eq_symm (Option Nat) (pick (Option Nat) (beq (pin w) (pin v)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w))))
+                      (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)))
+                      (pick_f (Option Nat) (beq (pin w) (pin v)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w))) h1)) h;
+                  bit_cases (andB st (qcIs (qcL1 s (pin w)) a)) (Eq Tn (own b) w)
+                    (fun (h3 : Same (andB st (qcIs (qcL1 s (pin w)) a)) yes) =>
+                      opt_none_ne_some Nat b (@eq_trans (Option Nat) (none Nat) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w))) (some Nat b)
+                        (@eq_symm (Option Nat) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w))) (none Nat)
+                          (pick_t (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)) h3)) h2) (Eq Tn (own b) w))
+                    (fun (h3 : Same (andB st (qcIs (qcL1 s (pin w)) a)) no) =>
+                      hi w b (@eq_trans (Option Nat) (qcL1 s (pin w)) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w))) (some Nat b)
+                        (@eq_symm (Option Nat) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w))) (qcL1 s (pin w))
+                          (pick_f (Option Nat) (andB st (qcIs (qcL1 s (pin w)) a)) (none Nat) (qcL1 s (pin w)) h3)) h2)))))
+        (fun (hn : Same (orB (e (own a) v) (sh a)) no) => tc_bit_trn (orB (e (own a) v) (sh a)) hn (QcIG Tn n own pin v (pair Bit Nat st a) s) hi))
+    x
+
+# Lean other_step: qc_other_step1 proves the first conjunct, qc_other_step the full statement.
+def QcOG : forall (Tn : Type), Nat -> (Tn -> Nat) -> (Nat -> Tn) -> Tn -> Tn -> QcA -> QcS -> Bit -> Prop :=
+  fun (Tn : Type) (n : Nat) (pin : Tn -> Nat) (col : Nat -> Tn) (u v : Tn) (x : QcA) (s : QcS) (c : Bit) => QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStepC Tn n pin v x s c)) s
+theorem qc_other_step1 (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit)
+    (hpin : forall (v w : Tn), Eq Nat (pin v) (pin w) -> Eq Tn v w) (hsh : forall (a : Nat), Eq Bit (sh a) no)
+    (col : Nat -> Tn) (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n)))
+    (u v : Tn) (huv : Not (Eq Tn v u)) (x : QcA) (s : QcS) (hi : QcInv Tn own pin s) : QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)) s :=
+  prodInd Bit Nat (fun (x : QcA) => QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)) s)
+    (fun (st : Bit) (a : Nat) =>
+      bit_cases (orB (e (own a) v) (sh a)) (QcOG Tn n pin col u v (pair Bit Nat st a) s (orB (e (own a) v) (sh a)))
+        (fun (hy : Same (orB (e (own a) v) (sh a)) yes) =>
+          let ho := qc_cond Tn e de own sh hsh v a hy;
+          let inner := pick (Option Nat) (andB st (qcIs (qcL1 s (pin u)) a)) (none Nat) (qcL1 s (pin u));
+          tc_bit_tr (orB (e (own a) v) (sh a)) hy (QcOG Tn n pin col u v (pair Bit Nat st a) s)
+            (qc_r_mk Tn pin col u (qcT Tn n pin v st a s) s
+              (@eq_trans (Option Nat) (pick (Option Nat) (beq (pin u) (pin v)) (some Nat a) inner) inner (qcL1 s (pin u))
+                (pick_f (Option Nat) (beq (pin u) (pin v)) (some Nat a) inner (tc_beq_no (pin u) (pin v) (fun (ep : Eq Nat (pin u) (pin v)) => huv (@eq_symm Tn u v (hpin u v ep)))))
+                (pick_f (Option Nat) (andB st (qcIs (qcL1 s (pin u)) a)) (none Nat) (qcL1 s (pin u))
+                  (bit_cases (andB st (qcIs (qcL1 s (pin u)) a)) (Same (andB st (qcIs (qcL1 s (pin u)) a)) no)
+                    (fun (h3 : Same (andB st (qcIs (qcL1 s (pin u)) a)) yes) =>
+                      huv (@eq_trans Tn v (own a) u (@eq_symm Tn (own a) v ho) (hi u a (qc_is_sound a (qcL1 s (pin u)) (qc_and_r st (qcIs (qcL1 s (pin u)) a) h3))))
+                        (Same (andB st (qcIs (qcL1 s (pin u)) a)) no))
+                    (fun (h3 : Same (andB st (qcIs (qcL1 s (pin u)) a)) no) => h3))))
+              (fun (j : Nat) (hj : Eq Tn (col j) u) =>
+                pick_f (Option Nat) (beq j (natMod a n)) (some Nat a) (qcLlc s j)
+                  (tc_beq_no j (natMod a n) (fun (ej : Eq Nat j (natMod a n)) =>
+                    huv (@eq_trans Tn v (own a) u (@eq_symm Tn (own a) v ho)
+                      (@eq_trans Tn (own a) (col (natMod a n)) u (hcol a)
+                        (@eq_trans Tn (col (natMod a n)) (col j) u (@eq_congr Nat Tn (natMod a n) j col (@eq_symm Nat j (natMod a n) ej)) hj))))))))
+        (fun (hn : Same (orB (e (own a) v) (sh a)) no) => tc_bit_trn (orB (e (own a) v) (sh a)) hn (QcOG Tn n pin col u v (pair Bit Nat st a) s)
+          (qc_r_mk Tn pin col u s s (eq_refl (qcL1 s (pin u))) (fun (j : Nat) (hj : Eq Tn (col j) u) => eq_refl (qcLlc s j)))))
+    x
+theorem qc_other_step (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit)
+    (hpin : forall (v w : Tn), Eq Nat (pin v) (pin w) -> Eq Tn v w) (hsh : forall (a : Nat), Eq Bit (sh a) no)
+    (col : Nat -> Tn) (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n)))
+    (u v : Tn) (huv : Not (Eq Tn v u)) (x : QcA) (s : QcS) (hi : QcInv Tn own pin s) :
+    And (QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)) s)
+      (Eq (Prod Nat Nat) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s))) :=
+  @and_intro (QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)) s)
+      (Eq (Prod Nat Nat) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)))
+    (qc_other_step1 Tn e de n own pin sh hpin hsh col hcol u v huv x s hi) (eq_refl (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh v x s)))
+
+# Lean own_step.
+def QcSG : forall (Tn : Type), Nat -> (Tn -> Nat) -> (Nat -> Tn) -> Tn -> QcA -> QcS -> QcS -> Bit -> Prop :=
+  fun (Tn : Type) (n : Nat) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (x : QcA) (s s2 : QcS) (c : Bit) =>
+    And (QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStepC Tn n pin u x s c)) (fst QcS (Prod Nat Nat) (qcStepC Tn n pin u x s2 c)))
+      (Eq (Prod Nat Nat) (snd QcS (Prod Nat Nat) (qcStepC Tn n pin u x s c)) (snd QcS (Prod Nat Nat) (qcStepC Tn n pin u x s2 c)))
+theorem qc_own_step (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit)
+    (hsh : forall (a : Nat), Eq Bit (sh a) no) (col : Nat -> Tn) (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n)))
+    (u : Tn) (x : QcA) (s s2 : QcS) (hr : QcR Tn pin col u s s2) :
+    And (QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh u x s)) (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh u x s2)))
+      (Eq (Prod Nat Nat) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh u x s)) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh u x s2))) :=
+  prodInd Bit Nat (fun (x : QcA) => QcSG Tn n pin col u x s s2 (orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x))))
+    (fun (st : Bit) (a : Nat) =>
+      bit_cases (orB (e (own a) u) (sh a)) (QcSG Tn n pin col u (pair Bit Nat st a) s s2 (orB (e (own a) u) (sh a)))
+        (fun (hy : Same (orB (e (own a) u) (sh a)) yes) =>
+          let ho := qc_cond Tn e de own sh hsh u a hy;
+          let hc := @eq_trans Tn (col (natMod a n)) (own a) u (@eq_symm Tn (own a) (col (natMod a n)) (hcol a)) ho;
+          let hb := tc_beq_refl (pin u);
+          tc_bit_tr (orB (e (own a) u) (sh a)) hy (QcSG Tn n pin col u (pair Bit Nat st a) s s2)
+            (@and_intro (QcR Tn pin col u (qcT Tn n pin u st a s) (qcT Tn n pin u st a s2))
+              (Eq (Prod Nat Nat) (qcF (qcL1 s (pin u)) (qcLlc s (natMod a n)) a) (qcF (qcL1 s2 (pin u)) (qcLlc s2 (natMod a n)) a))
+              (qc_r_mk Tn pin col u (qcT Tn n pin u st a s) (qcT Tn n pin u st a s2)
+                (@eq_trans (Option Nat) (qcL1 (qcT Tn n pin u st a s) (pin u)) (some Nat a) (qcL1 (qcT Tn n pin u st a s2) (pin u))
+                  (pick_t (Option Nat) (beq (pin u) (pin u)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s (pin u)) a)) (none Nat) (qcL1 s (pin u))) hb)
+                  (@eq_symm (Option Nat) (qcL1 (qcT Tn n pin u st a s2) (pin u)) (some Nat a)
+                    (pick_t (Option Nat) (beq (pin u) (pin u)) (some Nat a) (pick (Option Nat) (andB st (qcIs (qcL1 s2 (pin u)) a)) (none Nat) (qcL1 s2 (pin u))) hb)))
+                (fun (j : Nat) (hj : Eq Tn (col j) u) =>
+                  @eq_congr (Option Nat) (Option Nat) (qcLlc s j) (qcLlc s2 j) (fun (z : Option Nat) => pick (Option Nat) (beq j (natMod a n)) (some Nat a) z) (qc_r_c Tn pin col u s s2 hr j hj)))
+              (qc_f_cong a (qcL1 s (pin u)) (qcLlc s (natMod a n)) (qcL1 s2 (pin u)) (qcLlc s2 (natMod a n)) (qc_r_l Tn pin col u s s2 hr) (qc_r_c Tn pin col u s s2 hr (natMod a n) hc))))
+        (fun (hn : Same (orB (e (own a) u) (sh a)) no) => tc_bit_trn (orB (e (own a) u) (sh a)) hn (QcSG Tn n pin col u (pair Bit Nat st a) s s2)
+          (@and_intro (QcR Tn pin col u s s2) (Eq (Prod Nat Nat) (pair Nat Nat zero zero) (pair Nat Nat zero zero)) hr (eq_refl (pair Nat Nat zero zero)))))
+    x
+
+# Lean round_ni.
+def QcQ : forall (Tn : Type), (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Tn) -> Tn -> QcRR -> QcRR -> Prop :=
+  fun (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (p1 p2 : QcRR) =>
+    And (QcInv Tn own pin (fst QcS (List QcC) p1)) (And (QcInv Tn own pin (fst QcS (List QcC) p2))
+      (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2))))
+theorem qc_q_mk (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (p1 p2 : QcRR)
+    (a : QcInv Tn own pin (fst QcS (List QcC) p1)) (b : QcInv Tn own pin (fst QcS (List QcC) p2))
+    (c : QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (d : Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2)) : QcQ Tn own pin col u p1 p2 :=
+  @and_intro (QcInv Tn own pin (fst QcS (List QcC) p1)) (And (QcInv Tn own pin (fst QcS (List QcC) p2))
+      (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2)))) a
+    (@and_intro (QcInv Tn own pin (fst QcS (List QcC) p2)) (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2))) b
+      (@and_intro (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2)) c d))
+theorem qc_q_a (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (p1 p2 : QcRR) (q : QcQ Tn own pin col u p1 p2) : QcInv Tn own pin (fst QcS (List QcC) p1) :=
+  @and_left (QcInv Tn own pin (fst QcS (List QcC) p1)) (And (QcInv Tn own pin (fst QcS (List QcC) p2))
+      (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2)))) q
+theorem qc_q_bcd (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (p1 p2 : QcRR) (q : QcQ Tn own pin col u p1 p2) :
+    And (QcInv Tn own pin (fst QcS (List QcC) p2)) (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2))) :=
+  @and_right (QcInv Tn own pin (fst QcS (List QcC) p1)) (And (QcInv Tn own pin (fst QcS (List QcC) p2))
+      (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2)))) q
+theorem qc_q_b (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (p1 p2 : QcRR) (q : QcQ Tn own pin col u p1 p2) : QcInv Tn own pin (fst QcS (List QcC) p2) :=
+  @and_left (QcInv Tn own pin (fst QcS (List QcC) p2)) (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2)))
+    (qc_q_bcd Tn own pin col u p1 p2 q)
+theorem qc_q_c (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (p1 p2 : QcRR) (q : QcQ Tn own pin col u p1 p2) : QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2) :=
+  @and_left (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2))
+    (@and_right (QcInv Tn own pin (fst QcS (List QcC) p2)) (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2))) (qc_q_bcd Tn own pin col u p1 p2 q))
+theorem qc_q_d (Tn : Type) (own : Nat -> Tn) (pin : Tn -> Nat) (col : Nat -> Tn) (u : Tn) (p1 p2 : QcRR) (q : QcQ Tn own pin col u p1 p2) : Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2) :=
+  @and_right (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2))
+    (@and_right (QcInv Tn own pin (fst QcS (List QcC) p2)) (And (QcR Tn pin col u (fst QcS (List QcC) p1) (fst QcS (List QcC) p2)) (Eq (List QcC) (snd QcS (List QcC) p1) (snd QcS (List QcC) p2))) (qc_q_bcd Tn own pin col u p1 p2 q))
+
+theorem qc_app_cong (a b c d : List QcC) (h1 : Eq (List QcC) a b) (h2 : Eq (List QcC) c d) : Eq (List QcC) (append QcC a c) (append QcC b d) :=
+  @eq_subst (List QcC) a b (fun (z : List QcC) => Eq (List QcC) (append QcC a c) (append QcC z d)) h1
+    (@eq_congr (List QcC) (List QcC) c d (fun (z : List QcC) => append QcC a z) h2)
+
+def QcRN : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Bit) -> (Nat -> Tn) -> Tn -> Nat -> Nat -> List (Prod Tn QcA) -> Prop :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit) (col : Nat -> Tn) (u : Tn) (k k2 : Nat) (r : List (Prod Tn QcA)) =>
+    forall (s s2 : QcS), QcInv Tn own pin s -> QcInv Tn own pin s2 -> QcR Tn pin col u s s2 ->
+      QcQ Tn own pin col u (qcRnd Tn e n own pin sh yes u k r s) (qcRnd Tn e n own pin sh yes u k2 (qcFlt Tn e u r) s2)
+
+theorem qc_round_ni (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit)
+    (hpin : forall (v w : Tn), Eq Nat (pin v) (pin w) -> Eq Tn v w) (hsh : forall (a : Nat), Eq Bit (sh a) no)
+    (col : Nat -> Tn) (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n))) (u : Tn) (k k2 : Nat) :
+    forall (r : List (Prod Tn QcA)), QcRN Tn e n own pin sh col u k k2 r :=
+  lind (Prod Tn QcA) (QcRN Tn e n own pin sh col u k k2)
+    (fun (s s2 : QcS) (h1 : QcInv Tn own pin s) (h2 : QcInv Tn own pin s2) (hr : QcR Tn pin col u s s2) =>
+      qc_q_mk Tn own pin col u (pair QcS (List QcC) s (nilL QcC)) (pair QcS (List QcC) s2 (nilL QcC)) h1 h2 hr (eq_refl (nilL QcC)))
+    (fun (p : Prod Tn QcA) (xs : List (Prod Tn QcA)) (ih : QcRN Tn e n own pin sh col u k k2 xs) =>
+      prodInd Tn QcA (fun (p : Prod Tn QcA) => QcRN Tn e n own pin sh col u k k2 (consL (Prod Tn QcA) p xs))
+        (fun (v : Tn) (x : QcA) (s s2 : QcS) (h1 : QcInv Tn own pin s) (h2 : QcInv Tn own pin s2) (hr : QcR Tn pin col u s s2) =>
+          let pp := qcStep Tn e n own pin sh v x s;
+          let i1 := qc_inv_step Tn e de n own pin sh hpin hsh v x s h1;
+          bit_cases (e v u) (QcQ Tn own pin col u (qcRnd Tn e n own pin sh yes u k (consL (Prod Tn QcA) (pair Tn QcA v x) xs) s)
+              (qcRnd Tn e n own pin sh yes u k2 (qcFlt Tn e u (consL (Prod Tn QcA) (pair Tn QcA v x) xs)) s2))
+            (fun (hy : Same (e v u) yes) =>
+              let ev := @and_left (Holds (e v u) -> Eq Tn v u) (Eq Tn v u -> Holds (e v u)) (de v u) hy;
+              let pp2 := qcStep Tn e n own pin sh v x s2;
+              let os := @eq_subst Tn u v (fun (w : Tn) =>
+                  And (QcR Tn pin col u (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh w x s)) (fst QcS (Prod Nat Nat) (qcStep Tn e n own pin sh w x s2)))
+                    (Eq (Prod Nat Nat) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh w x s)) (snd QcS (Prod Nat Nat) (qcStep Tn e n own pin sh w x s2))))
+                (@eq_symm Tn v u ev) (qc_own_step Tn e de n own pin sh hsh col hcol u x s s2 hr);
+              let q := ih (fst QcS (Prod Nat Nat) pp) (fst QcS (Prod Nat Nat) pp2) i1 (qc_inv_step Tn e de n own pin sh hpin hsh v x s2 h2)
+                (@and_left (QcR Tn pin col u (fst QcS (Prod Nat Nat) pp) (fst QcS (Prod Nat Nat) pp2)) (Eq (Prod Nat Nat) (snd QcS (Prod Nat Nat) pp) (snd QcS (Prod Nat Nat) pp2)) os);
+              let q1 := qcRnd Tn e n own pin sh yes u k xs (fst QcS (Prod Nat Nat) pp);
+              let q2 := qcRnd Tn e n own pin sh yes u k2 (qcFlt Tn e u xs) (fst QcS (Prod Nat Nat) pp2);
+              @eq_subst (List (Prod Tn QcA)) (consL (Prod Tn QcA) (pair Tn QcA v x) (qcFlt Tn e u xs)) (qcFlt Tn e u (consL (Prod Tn QcA) (pair Tn QcA v x) xs))
+                (fun (L : List (Prod Tn QcA)) => QcQ Tn own pin col u (qcRnd Tn e n own pin sh yes u k (consL (Prod Tn QcA) (pair Tn QcA v x) xs) s) (qcRnd Tn e n own pin sh yes u k2 L s2))
+                (@eq_symm (List (Prod Tn QcA)) (qcFlt Tn e u (consL (Prod Tn QcA) (pair Tn QcA v x) xs)) (consL (Prod Tn QcA) (pair Tn QcA v x) (qcFlt Tn e u xs))
+                  (pick_t (List (Prod Tn QcA)) (e v u) (consL (Prod Tn QcA) (pair Tn QcA v x) (qcFlt Tn e u xs)) (qcFlt Tn e u xs) hy))
+                (qc_q_mk Tn own pin col u (qcRnd Tn e n own pin sh yes u k (consL (Prod Tn QcA) (pair Tn QcA v x) xs) s)
+                  (qcRnd Tn e n own pin sh yes u k2 (consL (Prod Tn QcA) (pair Tn QcA v x) (qcFlt Tn e u xs)) s2)
+                  (qc_q_a Tn own pin col u q1 q2 q) (qc_q_b Tn own pin col u q1 q2 q) (qc_q_c Tn own pin col u q1 q2 q)
+                  (qc_app_cong (pick (List QcC) (e v u) (consL QcC (qcE yes k (snd QcS (Prod Nat Nat) pp)) (nilL QcC)) (nilL QcC))
+                    (pick (List QcC) (e v u) (consL QcC (qcE yes k2 (snd QcS (Prod Nat Nat) pp2)) (nilL QcC)) (nilL QcC))
+                    (snd QcS (List QcC) q1) (snd QcS (List QcC) q2)
+                    (@eq_congr (Prod Nat Nat) (List QcC) (snd QcS (Prod Nat Nat) pp) (snd QcS (Prod Nat Nat) pp2)
+                      (fun (c : Prod Nat Nat) => pick (List QcC) (e v u) (consL QcC (pair Nat (Prod Nat Nat) (fst Nat Nat c) (pair Nat Nat (snd Nat Nat c) zero)) (nilL QcC)) (nilL QcC))
+                      (@and_right (QcR Tn pin col u (fst QcS (Prod Nat Nat) pp) (fst QcS (Prod Nat Nat) pp2)) (Eq (Prod Nat Nat) (snd QcS (Prod Nat Nat) pp) (snd QcS (Prod Nat Nat) pp2)) os))
+                    (qc_q_d Tn own pin col u q1 q2 q))))
+            (fun (hn : Same (e v u) no) =>
+              let nv := fun (ev : Eq Tn v u) => bit_no_not (e v u) hn (@and_right (Holds (e v u) -> Eq Tn v u) (Eq Tn v u -> Holds (e v u)) (de v u) ev) Falsity;
+              let q1 := qcRnd Tn e n own pin sh yes u k xs (fst QcS (Prod Nat Nat) pp);
+              let q2 := qcRnd Tn e n own pin sh yes u k2 (qcFlt Tn e u xs) s2;
+              let q := ih (fst QcS (Prod Nat Nat) pp) s2 i1 h2
+                (qc_r_trans Tn pin col u (fst QcS (Prod Nat Nat) pp) s s2 (qc_other_step1 Tn e de n own pin sh hpin hsh col hcol u v nv x s h1) hr);
+              @eq_subst (List (Prod Tn QcA)) (qcFlt Tn e u xs) (qcFlt Tn e u (consL (Prod Tn QcA) (pair Tn QcA v x) xs))
+                (fun (L : List (Prod Tn QcA)) => QcQ Tn own pin col u (qcRnd Tn e n own pin sh yes u k (consL (Prod Tn QcA) (pair Tn QcA v x) xs) s) (qcRnd Tn e n own pin sh yes u k2 L s2))
+                (@eq_symm (List (Prod Tn QcA)) (qcFlt Tn e u (consL (Prod Tn QcA) (pair Tn QcA v x) xs)) (qcFlt Tn e u xs)
+                  (pick_f (List (Prod Tn QcA)) (e v u) (consL (Prod Tn QcA) (pair Tn QcA v x) (qcFlt Tn e u xs)) (qcFlt Tn e u xs) hn))
+                (qc_q_mk Tn own pin col u (qcRnd Tn e n own pin sh yes u k (consL (Prod Tn QcA) (pair Tn QcA v x) xs) s) q2
+                  (qc_q_a Tn own pin col u q1 q2 q) (qc_q_b Tn own pin col u q1 q2 q) (qc_q_c Tn own pin col u q1 q2 q)
+                  (@eq_trans (List QcC) (append QcC (pick (List QcC) (e v u) (consL QcC (qcE yes k (snd QcS (Prod Nat Nat) pp)) (nilL QcC)) (nilL QcC)) (snd QcS (List QcC) q1))
+                    (snd QcS (List QcC) q1) (snd QcS (List QcC) q2)
+                    (@eq_congr (List QcC) (List QcC) (pick (List QcC) (e v u) (consL QcC (qcE yes k (snd QcS (Prod Nat Nat) pp)) (nilL QcC)) (nilL QcC)) (nilL QcC)
+                      (fun (z : List QcC) => append QcC z (snd QcS (List QcC) q1))
+                      (pick_f (List QcC) (e v u) (consL QcC (qcE yes k (snd QcS (Prod Nat Nat) pp)) (nilL QcC)) (nilL QcC) hn))
+                    (qc_q_d Tn own pin col u q1 q2 q)))))
+        p)
+
+# Lean tdma_ni: core scheduling + coloring + TDMA, no shared lines.
+def QcTN : forall (Tn : Type), (Tn -> Tn -> Bit) -> Nat -> (Nat -> Tn) -> (Tn -> Nat) -> (Nat -> Bit) -> (Nat -> Tn) -> Tn -> List (List (Prod Tn QcA)) -> Prop :=
+  fun (Tn : Type) (e : Tn -> Tn -> Bit) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit) (col : Nat -> Tn) (u : Tn) (t : List (List (Prod Tn QcA))) =>
+    forall (s s2 : QcS), QcInv Tn own pin s -> QcInv Tn own pin s2 -> QcR Tn pin col u s s2 ->
+      Eq (List (List QcC)) (qcObs Tn e n own pin sh yes u t s) (qcObs Tn e n own pin sh yes u (qcPurge Tn e u t) s2)
+theorem qc_tdma_ni (Tn : Type) (e : Tn -> Tn -> Bit) (de : DecEq Tn e) (n : Nat) (own : Nat -> Tn) (pin : Tn -> Nat) (sh : Nat -> Bit)
+    (hpin : forall (v w : Tn), Eq Nat (pin v) (pin w) -> Eq Tn v w) (hsh : forall (a : Nat), Eq Bit (sh a) no)
+    (col : Nat -> Tn) (hcol : forall (a : Nat), Eq Tn (own a) (col (natMod a n))) : QcNI Tn e n own pin sh yes :=
+  fun (u : Tn) (t : List (List (Prod Tn QcA))) (s : QcS) (hs : QcInv Tn own pin s) =>
+    lind (List (Prod Tn QcA)) (QcTN Tn e n own pin sh col u)
+      (fun (s s2 : QcS) (h1 : QcInv Tn own pin s) (h2 : QcInv Tn own pin s2) (hr : QcR Tn pin col u s s2) => eq_refl (nilL (List QcC)))
+      (fun (r : List (Prod Tn QcA)) (xs : List (List (Prod Tn QcA))) (ih : QcTN Tn e n own pin sh col u xs)
+          (s s2 : QcS) (h1 : QcInv Tn own pin s) (h2 : QcInv Tn own pin s2) (hr : QcR Tn pin col u s s2) =>
+        let q1 := qcRnd Tn e n own pin sh yes u (length (Prod Tn QcA) r) r s;
+        let q2 := qcRnd Tn e n own pin sh yes u (length (Prod Tn QcA) (qcFlt Tn e u r)) (qcFlt Tn e u r) s2;
+        let q := qc_round_ni Tn e de n own pin sh hpin hsh col hcol u (length (Prod Tn QcA) r) (length (Prod Tn QcA) (qcFlt Tn e u r)) r s s2 h1 h2 hr;
+        @eq_subst (List QcC) (snd QcS (List QcC) q1) (snd QcS (List QcC) q2)
+          (fun (z : List QcC) => Eq (List (List QcC)) (consL (List QcC) (snd QcS (List QcC) q1) (qcObs Tn e n own pin sh yes u xs (fst QcS (List QcC) q1)))
+            (consL (List QcC) z (qcObs Tn e n own pin sh yes u (qcPurge Tn e u xs) (fst QcS (List QcC) q2))))
+          (qc_q_d Tn own pin col u q1 q2 q)
+          (@eq_congr (List (List QcC)) (List (List QcC)) (qcObs Tn e n own pin sh yes u xs (fst QcS (List QcC) q1)) (qcObs Tn e n own pin sh yes u (qcPurge Tn e u xs) (fst QcS (List QcC) q2))
+            (fun (z : List (List QcC)) => consL (List QcC) (snd QcS (List QcC) q1) z)
+            (ih (fst QcS (List QcC) q1) (fst QcS (List QcC) q2) (qc_q_a Tn own pin col u q1 q2 q) (qc_q_b Tn own pin col u q1 q2 q) (qc_q_c Tn own pin col u q1 q2 q))))
+      t s s hs hs (qc_r_mk Tn pin col u s s (eq_refl (qcL1 s (pin u))) (fun (j : Nat) (hj : Eq Tn (col j) u) => eq_refl (qcLlc s j)))
+
+# Leaks: the total cost of all observed rounds differs.
+def qcKey : List (List QcC) -> Nat := fun (l : List (List QcC)) =>
+  lrec (List QcC) (fun (l : List (List QcC)) => Nat) zero
+    (fun (r : List QcC) (xs : List (List QcC)) (acc : Nat) =>
+      add (lrec QcC (fun (m : List QcC) => Nat) zero
+        (fun (c : QcC) (ys : List QcC) (b : Nat) => add (add (fst Nat (Prod Nat Nat) c) (add (fst Nat Nat (snd Nat (Prod Nat Nat) c)) (snd Nat Nat (snd Nat (Prod Nat Nat) c)))) b) r) acc) l
+theorem qc_key_ne (l m : List (List QcC)) (h : Eq (List (List QcC)) l m) (n : Same (beq (qcKey l) (qcKey m)) no) : Falsity :=
+  bit_no_not (beq (qcKey l) (qcKey m)) n (@eq_congr (List (List QcC)) Nat l m qcKey h (fun (z : Nat) => Holds (beq (qcKey l) z)) (tc_beq_refl (qcKey l))) Falsity
+def qcLd : Nat -> QcA := fun (a : Nat) => pair Bit Nat no a
+def qcSt : Nat -> QcA := fun (a : Nat) => pair Bit Nat yes a
+def qcPinB : Bit -> Nat := fun (u : Bit) => pick Nat u zero one
+def qcR1 : Bit -> QcA -> List (Prod Bit QcA) := fun (v : Bit) (x : QcA) => consL (Prod Bit QcA) (pair Bit QcA v x) (nilL (Prod Bit QcA))
+
+def qcOwnC : Nat -> Bit := fun (a : Nat) => beq (natMod a two) zero
+def qcTrC : List (List (Prod Bit QcA)) :=
+  consL (List (Prod Bit QcA)) (consL (Prod Bit QcA) (pair Bit QcA no (qcLd one)) (qcR1 yes (qcLd zero))) (nilL (List (Prod Bit QcA)))
+# Lean contention_leaks.
+theorem qc_contention_leaks : Not (QcNI Bit beqB two qcOwnC qcPinB (fun (a : Nat) => no) no) :=
+  fun (h : QcNI Bit beqB two qcOwnC qcPinB (fun (a : Nat) => no) no) =>
+    qc_key_ne (qcObs Bit beqB two qcOwnC qcPinB (fun (a : Nat) => no) no no qcTrC qcS0)
+      (qcObs Bit beqB two qcOwnC qcPinB (fun (a : Nat) => no) no no (qcPurge Bit beqB no qcTrC) qcS0)
+      (h no qcTrC qcS0 (fun (w : Bit) (b : Nat) (e : Eq (Option Nat) (none Nat) (some Nat b)) => opt_none_ne_some Nat b e (Eq Bit (qcOwnC b) w)))
+      (fun (P : Bit -> Prop) (p : P no) => p)
+
+def qcOwnH : Nat -> Bit := fun (a : Nat) => beq a zero
+def qcTrH : List (List (Prod Bit QcA)) :=
+  consL (List (Prod Bit QcA)) (qcR1 no (qcLd zero)) (consL (List (Prod Bit QcA)) (qcR1 yes (qcSt zero)) (consL (List (Prod Bit QcA)) (qcR1 no (qcLd zero)) (nilL (List (Prod Bit QcA)))))
+# Lean coherence_leaks.
+theorem qc_coherence_leaks : Not (forall (u : Bit) (t : List (List (Prod Bit QcA))) (s : QcS),
+    Eq (List (List QcC)) (qcObs Bit beqB one qcOwnH qcPinB qcOwnH yes u t s) (qcObs Bit beqB one qcOwnH qcPinB qcOwnH yes u (qcPurge Bit beqB u t) s)) :=
+  fun (h : forall (u : Bit) (t : List (List (Prod Bit QcA))) (s : QcS),
+      Eq (List (List QcC)) (qcObs Bit beqB one qcOwnH qcPinB qcOwnH yes u t s) (qcObs Bit beqB one qcOwnH qcPinB qcOwnH yes u (qcPurge Bit beqB u t) s)) =>
+    qc_key_ne (qcObs Bit beqB one qcOwnH qcPinB qcOwnH yes no qcTrH qcS0) (qcObs Bit beqB one qcOwnH qcPinB qcOwnH yes no (qcPurge Bit beqB no qcTrH) qcS0)
+      (h no qcTrH qcS0) (fun (P : Bit -> Prop) (p : P no) => p)
+
+# Examples: contention costs 3 vs 2, the coherence miss costs 3 vs 2.
+theorem qc_ex_cont : Eq Nat (qcKey (qcObs Bit beqB two qcOwnC qcPinB (fun (a : Nat) => no) no no qcTrC qcS0)) three := eq_refl three
+theorem qc_ex_coh : Eq Nat (qcKey (qcObs Bit beqB one qcOwnH qcPinB qcOwnH yes no qcTrH qcS0)) three := eq_refl three
