@@ -8,7 +8,7 @@ lean --run scripts/kernel/Imports.lean
 ./form --check FormLang/BootPortSetup.form >/dev/null
 ./form --check FormLang/ServicePilotPorts.form >/dev/null
 # Form ports of service-closure leaves (Lean originals stay until the audit is ported).
-for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService KServiceLedger; do ./form --check "FormLang/$root.form" >/dev/null; done
+for root in Temporal TenantTable Bytes DeviceBoundary MemoryAccess KResidentRateBucket KServiceArbiter KServiceWire KGuest KService KServiceLedger KServiceSession; do ./form --check "FormLang/$root.form" >/dev/null; done
 # KServiceWire mutants: each copy must be rejected at the named declaration.
 wire_mutant() {
     local name=$1 decl=$2 expr=$3 mut=FormLang/ZzM4Wire$1Mut.form out
@@ -20,6 +20,13 @@ wire_mutant() {
 }
 wire_mutant Enc enc_eq 's/(pick N (Req_cancel q) k1 nz) (Req_input q) (bsLen (Req_code q)) (Req_code q))$/(pick N (Req_cancel q) nz k1) (Req_input q) (bsLen (Req_code q)) (Req_code q))/'
 wire_mutant App putW_app 's/natInd PA (fun (n : N) (t x : BS) => eq_refl (bsApp t x))/natInd PA (fun (n : N) (t x : BS) => eq_refl x)/'
+# KServiceSession mutant: the non-owner branch of pg_bad must not type-check with a wrong proof.
+sess_mut=FormLang/ZzM4SessMut.form
+sed 's/(fun (hn : Same (eqN i (FR_o f)) no) => ih)/(fun (hn : Same (eqN i (FR_o f)) no) => ih ih)/' FormLang/KServiceSession.form >"$sess_mut"
+if cmp -s FormLang/KServiceSession.form "$sess_mut"; then rm -f -- "$sess_mut"; echo "session mutant did not apply" >&2; exit 1; fi
+if sess_out=$(./form --check "$sess_mut" 2>&1); then rm -f -- "$sess_mut"; echo "session mutant was accepted" >&2; exit 1; fi
+rm -f -- "$sess_mut"
+grep -q "declaration pg_bad failed" <<<"$sess_out" || { echo "session mutant rejected elsewhere: $sess_out" >&2; exit 1; }
 python3 -B scripts/check-service-platform.py --self-test
 log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-proof.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
