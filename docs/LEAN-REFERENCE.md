@@ -14,12 +14,17 @@ lake env lean Audit.lean
 scripts/check-proof.py FormLang/Sys/Tso.lean
 ```
 
-[Audit.lean](../Audit.lean) **prints** axiom dependencies of selected results.
-Inspect them for `sorryAx` and anything beyond `propext`, `Classical.choice`
-and `Quot.sound`. It enforces that allowlist for every theorem under
+[Audit.lean](../Audit.lean) prints the dependencies of selected results.
+The [standard M4 gate](../scripts/check-m4.sh) requires one report per
+`#print axioms` line, including repeats, for both this file and
+[M4Repair](../scripts/M4Repair.lean). It rejects missing, extra or nonstandard
+reports. The only allowed dependencies are `propext`, `Classical.choice`
+and `Quot.sound`. Audit.lean itself enforces that allowlist for every
+theorem under
 `FormLang.Statistics`, `FormLang.Architecture.ServiceStatistics`,
-`FormLang.KernelLevel`, `FormLang.Backend.KernelPrint` and
-`FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority`.
+`FormLang.KernelLevel`, `FormLang.Backend.KernelPrint`,
+`FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority` and
+[`FormLang.Backend.X64.UserLink`](M2-CACHE.md#check-a-linked-faulting-user-copy).
 [Levenshtein](../FormLang/Levenshtein.lean) enforces it on its listed roots
 during the build. Neither check validates the models' premises.
 
@@ -295,17 +300,24 @@ type check alone would not detect a swapped reference.
 
 Only **complete** matches contribute to the numerators and typed parameter
 totals. Entries include private and generated theorems. A name can occur
-in several module tables. The Form 0.5.0 survey at `bfa07bda` gives:
+in several module tables. The Form 0.5.0 survey at `fea65615` gives:
 
 | Scope | Modules matched / surveyed | Theorem entries matched / total | Typed parameter occurrences |
 | --- | ---: | ---: | ---: |
-| All Sys | 47 / 156 | 846 / 6,835 | 40,892 |
+| All Sys | 47 / 157 | 846 / 6,840 | 40,892 |
 | Of which `Sys.K*` | 40 / 100 | 757 / 3,158 | 37,834 |
 | Sys portion of the resident audit | 20 / 41 | 369 / 1,080 | 19,069 |
 
-The remaining 109 Sys modules first stopped at the expression budget (74),
-conversion budget (17), Form check (13), empty inventory (3) or unsupported
-packet (2). All 43 matches from the 0.4.0 survey (684 theorem entries,
+The other 110 Sys modules first stopped at the expression budget (74),
+conversion budget (18), Form check (13), empty inventory (3) or unsupported
+packet (2). The earlier `bfa07bda` survey covered 156 modules and 6,835
+entries. All of its matches, rejected modules and first refusals reproduced.
+The new [Sys.Release](../FormLang/Sys/Release.lean) inventory adds five
+entries but stops at `inline_release` on the conversion budget. A separate
+[native release proof](../FormLang/SysRelease.form) is not a port of that
+whole inventory.
+
+All 43 matches from the 0.4.0 survey (684 theorem entries,
 32,044 typed parameter occurrences) also passed the previous witness matcher
 from `9d3648ef` built with the pinned Lean 4.36.0. All 164 earlier source
 parts and their frames are byte-identical. This compares the successful

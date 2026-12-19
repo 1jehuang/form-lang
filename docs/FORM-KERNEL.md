@@ -124,8 +124,9 @@ including the first target against the second inferred type.
 `run` is a block model with the native stack, pair and pool limits. It uses
 natural arithmetic, models mask generation by its period, and redoes lookup
 instead of trusting the variable cache (`cached_param` proves agreement for a
-valid hit). It does not derive a run from machine instructions, verify RAM
-isolation or fuel, or extend the baseline proof to the whole checker.
+valid hit). The [RAM refinement below](#symbolic-level-ram-refinement)
+accounts for local fuel and the interner's memory accesses. Neither proof
+derives a run from machine instructions or covers the whole checker.
 [KernelLevelFrame](../FormLang/KernelLevelFrame.lean) goes from an unsegmented
 list of wire pairs to committed **Sort definitions**. It accepts numeric and
 symbolic Sorts, copies previous transparent globals by one-based index and
@@ -196,14 +197,16 @@ its compiled instructions. The parameter mask is materialized from
 `Table.param`, not derived from its register loop. The binary row builder,
 level stack, surrounding frame and total checker fuel are not refined here.
 
-The [RAM regression](../scripts/test-kernel-level-ram.py) executes the
-[fixtures](../scripts/KernelLevelRamReplay.lean) against the unchanged RV64
-checker. Eight halts compare status, committed Sort fields, cache, cursor
+The [native compiler gate](../scripts/check-native-compiler.sh) requires both
+the Sort-frame regression above and the [RAM regression](../scripts/test-kernel-level-ram.py).
+The latter runs the [fixtures](../scripts/KernelLevelRamReplay.lean) on
+the unchanged RV64 checker. Eight halts compare status, Sort fields, cache, cursor
 and all 17,216 words from the stack through the last unused word. After 71
 declarations fill the 213 tables, a last-slot hit succeeds but both a fresh
 successor and a fresh parameter fail at declaration 72. Inserting a global
 action or a forged level pointer into a valid run stops the checker after
-two allocations instead of reaching the third and committing. Two levels
+two allocations instead of reaching the third and committing. The unchanged
+control commits two definitions using all three allocations. Two levels
 that differ **only at offset 79** are `imax(imax(u,v),w)` and
 `imax(imax(imax(z,u),v),w)`. Each checks against its own successor but
 exchanging them at commit fails.

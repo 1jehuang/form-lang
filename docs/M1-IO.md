@@ -241,8 +241,9 @@ nor proves that some limit always suffices.
   bound and closure below each bound under dependent sums and power sets.
   `CardinalCuts.sizes_iff` characterizes this construction's size parameter.
   Neither existence of this hierarchy nor unconditional consistency follows.
-  In the 0.5.0 reference check, Lean replayed 9,024 explicit declarations
-  (4,770 theorems) in 521 FormLang modules, excluding 13 non-term claims.
+  In the 0.5.0 reference check at `fea65615`, Lean replayed 9,029 explicit
+  declarations (4,772 theorems) in 522 FormLang modules, excluding 13
+  non-term claims. This includes [SysRelease](../FormLang/SysRelease.form).
   The hosted pass covered 212 roots, checked the architecture witness
   inventories, replayed 206 distinct frames and rejected a mutation of each.
   This is the opposite direction from [porting Lean proofs to Form](LEAN-REFERENCE.md#port-a-theorem-inventory).

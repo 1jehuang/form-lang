@@ -58,6 +58,10 @@ lower bound, exhibit an attaining design or report the gap.
     covers data and implicit stack attempts and attains the per-input byte-probe
     lower bound even against unsafe readers. This excludes unrelated pointer
     accesses and is not whole-artifact runtime or general allocation safety.
+  - [x] [Aligned user-copy leaf](M2-CACHE.md#check-a-linked-faulting-user-copy):
+    attain the pointwise word-probe bound on every frozen partial view,
+    including an attempted read of the first missing word. This does not bound
+    competitors with page metadata or prove fastest execution.
 - [ ] M6.5 Establish reference fidelity and complete competitor coverage per profile.
 - [ ] M6.6 Transfer Pareto, zero safety overhead and requested runtime bounds to the deployed artifact.
 - [ ] M6.7 Obtain independent production approval. The [AVX2 leaf review](LEVENSHTEIN-RELEASE.md) is not registration.
@@ -148,6 +152,10 @@ requirements below.
 - [x] M3.1 Reconcile HAL substitutions with Framekernel's co-development inventory ([scoped audit](M2-CACHE.md#framekernel-handoff), `a7c6840`).
 - [ ] M3.2 Prove SysV, UEFI, object, linker and generated Rust/Verus correspondence.
 - [ ] M3.3 Verify deployed copy, zero, PTE, faulting user copy and device leaves.
+  - [x] [Linked user-copy fixture](M2-CACHE.md#check-a-linked-faulting-user-copy):
+    check the text and relocated read-fixup record, prove the copied bytes,
+    exact first-fault recovery and pre-attempt bounds in a frozen walk model.
+    This is not a deployed HAL user-copy substitution or a trap-handler proof.
 - [ ] M3.4 Run differential, boot, SMP, snapshot and hardware calibration checks.
 - [ ] M3.5 Measure Miri/Kani coverage and check times before and after migration.
 

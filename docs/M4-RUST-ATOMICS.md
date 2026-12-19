@@ -181,14 +181,19 @@ with limit `2^64`, width eight and alignment eight for each such attempt.
   writes need not have unique witnesses. `History.flush` gives the authorized
   FIFO-head publication and byte frame without assuming it occurred.
 
-The [executable regression](../scripts/X64TsoGpAuthority.lean) checks a 45-byte
-image with a peer update between LEA and MOV, an ADD-computed destination,
-two queued stores, scratch reuse and a flush after halt. It also stops traces
+[`check-m4.sh`](../scripts/check-m4.sh) runs the [executable regression](../scripts/X64TsoGpAuthority.lean)
+and the [namespace audit](LEAN-REFERENCE.md#building-and-checking-proofs).
+The regression checks a 45-byte image with a peer update between LEA and
+MOV, an ADD-computed destination, two queued stores, scratch reuse and a
+flush after halt. It also stops traces
 immediately before the load and first store. A stale token, dead grant, missing
 read or write permission, missing last input byte and one-byte-short region
-are rejected and still yield actual invalid attempts. This covers modeled
-data RAM only, not instruction-fetch authority, arbitrary foreign agents,
-revocation, allocation reuse, page-table checks or fault handling.
+are rejected and still yield actual invalid attempts. In particular,
+`stale_at_flush` exhibits the old queue head under a different allocation
+token. Authority at enqueue alone cannot justify publication.
+This covers modeled data RAM only, not instruction-fetch authority,
+arbitrary foreign agents, revocation, allocation reuse, page-table checks
+or fault handling.
 
 ### Polling progress
 
