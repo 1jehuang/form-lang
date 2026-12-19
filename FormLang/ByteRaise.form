@@ -1,0 +1,207 @@
+import ByteSim
+
+# Port of Sys/ByteMem.lean `raise`/`bcompile` (G10): a byte program read back
+# as an ISA program, `raise` is a right inverse of `lower` (lowS), and
+# `bcompile_correct`. Lean `Option Basic`/`Option Stmt`/`Option (List Instr)`
+# are ORB/ORS/OIL. Lean lowerB/lower are lowB/lowS (see ByteLower.form).
+def ORB : Type := %type
+def rbnone : ORB := %ctor
+def rbsome : Basic -> ORB := %ctor
+def rbRec : forall (C : ORB -> Type), C rbnone -> (forall (b : Basic), C (rbsome b)) -> forall (x : ORB), C x := %rec
+def rbInd : forall (C : ORB -> Prop), C rbnone -> (forall (b : Basic), C (rbsome b)) -> forall (x : ORB), C x := %rec
+def ORS : Type := %type
+def rsnone : ORS := %ctor
+def rssome : Stmt -> ORS := %ctor
+def rsRec : forall (C : ORS -> Type), C rsnone -> (forall (s : Stmt), C (rssome s)) -> forall (x : ORS), C x := %rec
+def rsInd : forall (C : ORS -> Prop), C rsnone -> (forall (s : Stmt), C (rssome s)) -> forall (x : ORS), C x := %rec
+def OIL : Type := %type
+def oilnone : OIL := %ctor
+def oilsome : IList -> OIL := %ctor
+def oilRec : forall (C : OIL -> Type), C oilnone -> (forall (l : IList), C (oilsome l)) -> forall (x : OIL), C x := %rec
+def widthIndR : forall (C : Width -> Prop), C w8 -> C w16 -> C w32 -> C w64 -> forall (w : Width), C w := %rec
+
+def rbGate : Bit -> Basic -> ORB := fun (c : Bit) (b : Basic) => pick ORB c (rbsome b) rbnone
+def raiseB : BBasic -> ORB := bbRec (fun (x : BBasic) => ORB)
+  (fun (rd n : Nat) => rbsome (li rd n)) (fun (rd a b : Nat) => rbsome (iadd rd a b)) (fun (rd a b : Nat) => rbsome (isub rd a b))
+  (fun (w : Width) (sc rd ra : Nat) => widthRec (fun (v : Width) => ORB)
+    (rbGate (beq sc one) (ldw b1 rd ra)) (rbGate (beq sc one) (ldw b2 rd ra)) (rbGate (beq sc one) (ldw b4 rd ra)) (rbGate (beq sc eight) (ld rd ra)) w)
+  (fun (w : Width) (sc ra rs : Nat) => widthRec (fun (v : Width) => ORB)
+    (rbGate (beq sc one) (stw b1 ra rs)) (rbGate (beq sc one) (stw b2 ra rs)) (rbGate (beq sc one) (stw b4 ra rs)) (rbGate (beq sc eight) (st ra rs)) w)
+  (rbsome fence)
+def rsMap : ORB -> ORS := rbRec (fun (o : ORB) => ORS) rsnone (fun (b : Basic) => rssome (sbasic b))
+def rsBind1 : ORS -> (Stmt -> Stmt) -> ORS := fun (x : ORS) (f : Stmt -> Stmt) => rsRec (fun (o : ORS) => ORS) rsnone (fun (s : Stmt) => rssome (f s)) x
+def rsBind2 : ORS -> ORS -> (Stmt -> Stmt -> Stmt) -> ORS := fun (x y : ORS) (f : Stmt -> Stmt -> Stmt) =>
+  rsRec (fun (o : ORS) => ORS) rsnone (fun (s : Stmt) => rsRec (fun (o : ORS) => ORS) rsnone (fun (t : Stmt) => rssome (f s t)) y) x
+def raise : BStmt -> ORS := bstmtRec (fun (p : BStmt) => ORS)
+  (fun (b : BBasic) => rsMap (raiseB b))
+  (fun (p q : BStmt) (x y : ORS) => rsBind2 x y sseq)
+  (fun (r : Nat) (p q : BStmt) (x y : ORS) => rsBind2 x y (sifz r))
+  (fun (r : Nat) (p : BStmt) (x : ORS) => rsBind1 x (swhile r))
+def bcompile : BStmt -> OIL := fun (p : BStmt) => rsRec (fun (o : ORS) => OIL) oilnone (fun (s : Stmt) => oilsome (compile s)) (raise p)
+
+# Lean raiseB_lowerB.
+theorem raiseB_lowB : forall (b : Basic), Eq ORB (raiseB (lowB b)) (rbsome b) :=
+  basicInd (fun (b : Basic) => Eq ORB (raiseB (lowB b)) (rbsome b))
+    (fun (rd n : Nat) => eq_refl (rbsome (li rd n))) (fun (rd a c : Nat) => eq_refl (rbsome (iadd rd a c)))
+    (fun (rd a c : Nat) => eq_refl (rbsome (isub rd a c))) (fun (rd ra : Nat) => eq_refl (rbsome (ld rd ra)))
+    (fun (ra rs : Nat) => eq_refl (rbsome (st ra rs))) (eq_refl (rbsome fence))
+    (fun (k : SW) (rd ra : Nat) => swIndL (fun (j : SW) => Eq ORB (raiseB (lowB (ldw j rd ra))) (rbsome (ldw j rd ra)))
+      (eq_refl (rbsome (ldw b1 rd ra))) (eq_refl (rbsome (ldw b2 rd ra))) (eq_refl (rbsome (ldw b4 rd ra))) k)
+    (fun (k : SW) (ra rs : Nat) => swIndL (fun (j : SW) => Eq ORB (raiseB (lowB (stw j ra rs))) (rbsome (stw j ra rs)))
+      (eq_refl (rbsome (stw b1 ra rs))) (eq_refl (rbsome (stw b2 ra rs))) (eq_refl (rbsome (stw b4 ra rs))) k)
+
+# Option plumbing.
+def rbVal : Basic -> ORB -> Basic := fun (d : Basic) => rbRec (fun (o : ORB) => Basic) d (fun (b : Basic) => b)
+def rbIsS : ORB -> Prop := rbRec (fun (o : ORB) => Prop) Falsity (fun (b : Basic) => Truth)
+theorem rb_inj {a b : Basic} (e : Eq ORB (rbsome a) (rbsome b)) : Eq Basic a b := @eq_congr ORB Basic (rbsome a) (rbsome b) (rbVal a) e
+theorem rb_ns {b : Basic} (e : Eq ORB rbnone (rbsome b)) (X : Prop) : X := @eq_subst ORB (rbsome b) rbnone rbIsS (@eq_symm ORB rbnone (rbsome b) e) truth X
+def rsVal : Stmt -> ORS -> Stmt := fun (d : Stmt) => rsRec (fun (o : ORS) => Stmt) d (fun (s : Stmt) => s)
+def rsIsS : ORS -> Prop := rsRec (fun (o : ORS) => Prop) Falsity (fun (s : Stmt) => Truth)
+theorem rs_inj {a b : Stmt} (e : Eq ORS (rssome a) (rssome b)) : Eq Stmt a b := @eq_congr ORS Stmt (rssome a) (rssome b) (rsVal a) e
+theorem rs_ns {s : Stmt} (e : Eq ORS rsnone (rssome s)) (X : Prop) : X := @eq_subst ORS (rssome s) rsnone rsIsS (@eq_symm ORS rsnone (rssome s) e) truth X
+
+theorem rbsplit (b : Bit) (G : Bit -> Prop) (hy : Holds b -> G yes) (hn : Same b no -> G no) : G b :=
+  bitInd (fun (c : Bit) => Same b c -> G c) hy hn b (fun (P : Bit -> Prop) (x : P b) => x)
+# A gated result is `some` only when the gate holds.
+theorem gate_some (c : Bit) (b b2 : Basic) (X : Prop) (k : Holds c -> Eq Basic b b2 -> X) (e : Eq ORB (rbGate c b) (rbsome b2)) : X :=
+  rbsplit c (fun (z : Bit) => Eq ORB (rbGate z b) (rbsome b2) -> X)
+    (fun (hc : Holds c) (e2 : Eq ORB (rbsome b) (rbsome b2)) => k hc (rb_inj e2))
+    (fun (hc : Same c no) (e2 : Eq ORB rbnone (rbsome b2)) => rb_ns e2 X) e
+
+theorem sc_eq (sc k : Nat) (h : Holds (beq sc k)) (f : Nat -> BBasic) : Eq BBasic (f k) (f sc) :=
+  beq_sound sc k h (fun (z : Nat) => Eq BBasic (f z) (f sc)) (eq_refl (f sc))
+def LB : BBasic -> Prop := fun (bb : BBasic) => forall (b : Basic), Eq ORB (raiseB bb) (rbsome b) -> Eq BBasic (lowB b) bb
+theorem lb_some (b0 : Basic) (bb : BBasic) (r : Eq BBasic (lowB b0) bb) (b : Basic) (e : Eq ORB (rbsome b0) (rbsome b)) : Eq BBasic (lowB b) bb :=
+  @eq_subst Basic b0 b (fun (z : Basic) => Eq BBasic (lowB z) bb) (rb_inj e) r
+# Lean lowerB_raiseB.
+theorem lowB_raiseB : forall (bb : BBasic), LB bb :=
+  bbInd LB
+    (fun (rd n : Nat) => lb_some (li rd n) (bli rd n) (eq_refl (bli rd n)))
+    (fun (rd a c : Nat) => lb_some (iadd rd a c) (badd rd a c) (eq_refl (badd rd a c)))
+    (fun (rd a c : Nat) => lb_some (isub rd a c) (bsub rd a c) (eq_refl (bsub rd a c)))
+    (fun (w : Width) (sc rd ra : Nat) => widthIndR (fun (v : Width) => LB (bld v sc rd ra))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bld w8 sc rd ra)) (rbsome b)) =>
+      (gate_some (beq sc one) (ldw b1 rd ra) b (Eq BBasic (lowB b) (bld w8 sc rd ra))
+        (fun (hc : Holds (beq sc one)) (eb : Eq Basic (ldw b1 rd ra) b) => @eq_subst Basic (ldw b1 rd ra) b (fun (z : Basic) => Eq BBasic (lowB z) (bld w8 sc rd ra)) eb
+          (sc_eq sc one hc (fun (z : Nat) => bld w8 z rd ra)))
+        e))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bld w16 sc rd ra)) (rbsome b)) =>
+      (gate_some (beq sc one) (ldw b2 rd ra) b (Eq BBasic (lowB b) (bld w16 sc rd ra))
+        (fun (hc : Holds (beq sc one)) (eb : Eq Basic (ldw b2 rd ra) b) => @eq_subst Basic (ldw b2 rd ra) b (fun (z : Basic) => Eq BBasic (lowB z) (bld w16 sc rd ra)) eb
+          (sc_eq sc one hc (fun (z : Nat) => bld w16 z rd ra)))
+        e))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bld w32 sc rd ra)) (rbsome b)) =>
+      (gate_some (beq sc one) (ldw b4 rd ra) b (Eq BBasic (lowB b) (bld w32 sc rd ra))
+        (fun (hc : Holds (beq sc one)) (eb : Eq Basic (ldw b4 rd ra) b) => @eq_subst Basic (ldw b4 rd ra) b (fun (z : Basic) => Eq BBasic (lowB z) (bld w32 sc rd ra)) eb
+          (sc_eq sc one hc (fun (z : Nat) => bld w32 z rd ra)))
+        e))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bld w64 sc rd ra)) (rbsome b)) =>
+      (gate_some (beq sc eight) (ld rd ra) b (Eq BBasic (lowB b) (bld w64 sc rd ra))
+        (fun (hc : Holds (beq sc eight)) (eb : Eq Basic (ld rd ra) b) => @eq_subst Basic (ld rd ra) b (fun (z : Basic) => Eq BBasic (lowB z) (bld w64 sc rd ra)) eb
+          (sc_eq sc eight hc (fun (z : Nat) => bld w64 z rd ra)))
+        e)) w)
+    (fun (w : Width) (sc ra rs : Nat) => widthIndR (fun (v : Width) => LB (bstr v sc ra rs))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bstr w8 sc ra rs)) (rbsome b)) =>
+      (gate_some (beq sc one) (stw b1 ra rs) b (Eq BBasic (lowB b) (bstr w8 sc ra rs))
+        (fun (hc : Holds (beq sc one)) (eb : Eq Basic (stw b1 ra rs) b) => @eq_subst Basic (stw b1 ra rs) b (fun (z : Basic) => Eq BBasic (lowB z) (bstr w8 sc ra rs)) eb
+          (sc_eq sc one hc (fun (z : Nat) => bstr w8 z ra rs)))
+        e))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bstr w16 sc ra rs)) (rbsome b)) =>
+      (gate_some (beq sc one) (stw b2 ra rs) b (Eq BBasic (lowB b) (bstr w16 sc ra rs))
+        (fun (hc : Holds (beq sc one)) (eb : Eq Basic (stw b2 ra rs) b) => @eq_subst Basic (stw b2 ra rs) b (fun (z : Basic) => Eq BBasic (lowB z) (bstr w16 sc ra rs)) eb
+          (sc_eq sc one hc (fun (z : Nat) => bstr w16 z ra rs)))
+        e))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bstr w32 sc ra rs)) (rbsome b)) =>
+      (gate_some (beq sc one) (stw b4 ra rs) b (Eq BBasic (lowB b) (bstr w32 sc ra rs))
+        (fun (hc : Holds (beq sc one)) (eb : Eq Basic (stw b4 ra rs) b) => @eq_subst Basic (stw b4 ra rs) b (fun (z : Basic) => Eq BBasic (lowB z) (bstr w32 sc ra rs)) eb
+          (sc_eq sc one hc (fun (z : Nat) => bstr w32 z ra rs)))
+        e))
+    (fun (b : Basic) (e : Eq ORB (raiseB (bstr w64 sc ra rs)) (rbsome b)) =>
+      (gate_some (beq sc eight) (st ra rs) b (Eq BBasic (lowB b) (bstr w64 sc ra rs))
+        (fun (hc : Holds (beq sc eight)) (eb : Eq Basic (st ra rs) b) => @eq_subst Basic (st ra rs) b (fun (z : Basic) => Eq BBasic (lowB z) (bstr w64 sc ra rs)) eb
+          (sc_eq sc eight hc (fun (z : Nat) => bstr w64 z ra rs)))
+        e)) w)
+    (lb_some fence bfence (eq_refl bfence))
+
+# Option inversion (Lean bind1_some/bind2_some, Option.map_eq_some_iff).
+def MapK : ORB -> Prop := fun (o : ORB) => forall (s : Stmt) (X : Prop), (forall (b : Basic), Eq ORB o (rbsome b) -> Eq Stmt s (sbasic b) -> X) -> Eq ORS (rsMap o) (rssome s) -> X
+theorem map_some : forall (o : ORB), MapK o :=
+  rbInd MapK
+    (fun (s : Stmt) (X : Prop) (k : forall (b : Basic), Eq ORB rbnone (rbsome b) -> Eq Stmt s (sbasic b) -> X) (e : Eq ORS rsnone (rssome s)) => rs_ns e X)
+    (fun (b0 : Basic) (s : Stmt) (X : Prop) (k : forall (b : Basic), Eq ORB (rbsome b0) (rbsome b) -> Eq Stmt s (sbasic b) -> X) (e : Eq ORS (rssome (sbasic b0)) (rssome s)) =>
+      k b0 (eq_refl (rbsome b0)) (@eq_symm Stmt (sbasic b0) s (rs_inj e)))
+def RB1K : (Stmt -> Stmt) -> ORS -> Prop := fun (f : Stmt -> Stmt) (x : ORS) => forall (s : Stmt) (X : Prop),
+  (forall (s1 : Stmt), Eq ORS x (rssome s1) -> Eq Stmt s (f s1) -> X) -> Eq ORS (rsBind1 x f) (rssome s) -> X
+theorem bind1_some (f : Stmt -> Stmt) : forall (x : ORS), RB1K f x :=
+  rsInd (RB1K f)
+    (fun (s : Stmt) (X : Prop) (k : forall (s1 : Stmt), Eq ORS rsnone (rssome s1) -> Eq Stmt s (f s1) -> X) (e : Eq ORS rsnone (rssome s)) => rs_ns e X)
+    (fun (a : Stmt) (s : Stmt) (X : Prop) (k : forall (s1 : Stmt), Eq ORS (rssome a) (rssome s1) -> Eq Stmt s (f s1) -> X) (e : Eq ORS (rssome (f a)) (rssome s)) =>
+      k a (eq_refl (rssome a)) (@eq_symm Stmt (f a) s (rs_inj e)))
+def RB2K : (Stmt -> Stmt -> Stmt) -> ORS -> ORS -> Prop := fun (f : Stmt -> Stmt -> Stmt) (x y : ORS) => forall (s : Stmt) (X : Prop),
+  (forall (s1 s2 : Stmt), Eq ORS x (rssome s1) -> Eq ORS y (rssome s2) -> Eq Stmt s (f s1 s2) -> X) -> Eq ORS (rsBind2 x y f) (rssome s) -> X
+theorem bind2_some (f : Stmt -> Stmt -> Stmt) (y : ORS) : forall (x : ORS), RB2K f x y :=
+  rsInd (fun (x : ORS) => RB2K f x y)
+    (fun (s : Stmt) (X : Prop) (k : forall (s1 s2 : Stmt), Eq ORS rsnone (rssome s1) -> Eq ORS y (rssome s2) -> Eq Stmt s (f s1 s2) -> X) (e : Eq ORS rsnone (rssome s)) => rs_ns e X)
+    (fun (a : Stmt) => rsInd (fun (y2 : ORS) => RB2K f (rssome a) y2)
+      (fun (s : Stmt) (X : Prop) (k : forall (s1 s2 : Stmt), Eq ORS (rssome a) (rssome s1) -> Eq ORS rsnone (rssome s2) -> Eq Stmt s (f s1 s2) -> X) (e : Eq ORS rsnone (rssome s)) => rs_ns e X)
+      (fun (c : Stmt) (s : Stmt) (X : Prop) (k : forall (s1 s2 : Stmt), Eq ORS (rssome a) (rssome s1) -> Eq ORS (rssome c) (rssome s2) -> Eq Stmt s (f s1 s2) -> X) (e : Eq ORS (rssome (f a c)) (rssome s)) =>
+        k a c (eq_refl (rssome a)) (eq_refl (rssome c)) (@eq_symm Stmt (f a c) s (rs_inj e)))
+      y)
+
+# Lean lower_raise (with raise_not_asm folded in: a raised program is never `asm`).
+def LRes : BStmt -> Stmt -> Prop := fun (p : BStmt) (s : Stmt) => And (Eq OBSt (lowS s) (obsome p)) (Eq Bit (isSkip s) no)
+def LR : BStmt -> Prop := fun (p : BStmt) => forall (s : Stmt), Eq ORS (raise p) (rssome s) -> LRes p s
+theorem lres_at (p : BStmt) (s0 s : Stmt) (e : Eq Stmt s s0) (h : LRes p s0) : LRes p s := @eq_subst Stmt s0 s (LRes p) (@eq_symm Stmt s s0 e) h
+theorem lr_mk (p : BStmt) (s : Stmt) (h : Eq OBSt (lowS s) (obsome p)) (k : Eq Bit (isSkip s) no) : LRes p s := @and_intro (Eq OBSt (lowS s) (obsome p)) (Eq Bit (isSkip s) no) h k
+theorem lr_low (p : BStmt) (s : Stmt) (h : LRes p s) : Eq OBSt (lowS s) (obsome p) := @and_left (Eq OBSt (lowS s) (obsome p)) (Eq Bit (isSkip s) no) h
+theorem lr_skip (p : BStmt) (s : Stmt) (h : LRes p s) : Eq Bit (isSkip s) no := @and_right (Eq OBSt (lowS s) (obsome p)) (Eq Bit (isSkip s) no) h
+theorem lower_raise : forall (p : BStmt), LR p :=
+  bstmtInd LR
+    (fun (bb : BBasic) (s : Stmt) (e : Eq ORS (rsMap (raiseB bb)) (rssome s)) =>
+      map_some (raiseB bb) s (LRes (bsbasic bb) s)
+        (fun (b : Basic) (hb : Eq ORB (raiseB bb) (rbsome b)) (hs : Eq Stmt s (sbasic b)) =>
+          lres_at (bsbasic bb) (sbasic b) s hs (lr_mk (bsbasic bb) (sbasic b) (@eq_congr BBasic OBSt (lowB b) bb (fun (z : BBasic) => obsome (bsbasic z)) (lowB_raiseB bb b hb)) (eq_refl no)))
+        e)
+    (fun (p q : BStmt) (ih1 : LR p) (ih2 : LR q) (s : Stmt) (e : Eq ORS (rsBind2 (raise p) (raise q) sseq) (rssome s)) =>
+      bind2_some sseq (raise q) (raise p) s (LRes (bsseq p q) s)
+        (fun (s1 s2 : Stmt) (h1 : Eq ORS (raise p) (rssome s1)) (h2 : Eq ORS (raise q) (rssome s2)) (hs : Eq Stmt s (sseq s1 s2)) =>
+          lres_at (bsseq p q) (sseq s1 s2) s hs (lr_mk (bsseq p q) (sseq s1 s2)
+            (@eq_subst Bit no (isSkip s2) (fun (z : Bit) => Eq OBSt (pick OBSt z (lowS s1) (obBind2 (lowS s1) (lowS s2) bsseq)) (obsome (bsseq p q)))
+              (@eq_symm Bit (isSkip s2) no (lr_skip q s2 (ih2 s2 h2)))
+              (@eq_subst OBSt (obsome p) (lowS s1) (fun (z : OBSt) => Eq OBSt (obBind2 z (lowS s2) bsseq) (obsome (bsseq p q))) (@eq_symm OBSt (lowS s1) (obsome p) (lr_low p s1 (ih1 s1 h1)))
+                (@eq_subst OBSt (obsome q) (lowS s2) (fun (z : OBSt) => Eq OBSt (obBind2 (obsome p) z bsseq) (obsome (bsseq p q))) (@eq_symm OBSt (lowS s2) (obsome q) (lr_low q s2 (ih2 s2 h2)))
+                  (eq_refl (obsome (bsseq p q))))))
+            (eq_refl no)))
+        e)
+    (fun (r : Nat) (p q : BStmt) (ih1 : LR p) (ih2 : LR q) (s : Stmt) (e : Eq ORS (rsBind2 (raise p) (raise q) (sifz r)) (rssome s)) =>
+      bind2_some (sifz r) (raise q) (raise p) s (LRes (bsifz r p q) s)
+        (fun (s1 s2 : Stmt) (h1 : Eq ORS (raise p) (rssome s1)) (h2 : Eq ORS (raise q) (rssome s2)) (hs : Eq Stmt s (sifz r s1 s2)) =>
+          lres_at (bsifz r p q) (sifz r s1 s2) s hs (lr_mk (bsifz r p q) (sifz r s1 s2)
+            (@eq_subst OBSt (obsome p) (lowS s1) (fun (z : OBSt) => Eq OBSt (obBind2 z (lowS s2) (bsifz r)) (obsome (bsifz r p q))) (@eq_symm OBSt (lowS s1) (obsome p) (lr_low p s1 (ih1 s1 h1)))
+              (@eq_subst OBSt (obsome q) (lowS s2) (fun (z : OBSt) => Eq OBSt (obBind2 (obsome p) z (bsifz r)) (obsome (bsifz r p q))) (@eq_symm OBSt (lowS s2) (obsome q) (lr_low q s2 (ih2 s2 h2)))
+                (eq_refl (obsome (bsifz r p q)))))
+            (eq_refl no)))
+        e)
+    (fun (r : Nat) (p : BStmt) (ih : LR p) (s : Stmt) (e : Eq ORS (rsBind1 (raise p) (swhile r)) (rssome s)) =>
+      bind1_some (swhile r) (raise p) s (LRes (bswhile r p) s)
+        (fun (s1 : Stmt) (h1 : Eq ORS (raise p) (rssome s1)) (hs : Eq Stmt s (swhile r s1)) =>
+          lres_at (bswhile r p) (swhile r s1) s hs (lr_mk (bswhile r p) (swhile r s1)
+            (@eq_subst OBSt (obsome p) (lowS s1) (fun (z : OBSt) => Eq OBSt (obBind1 z (bswhile r)) (obsome (bswhile r p))) (@eq_symm OBSt (lowS s1) (obsome p) (lr_low p s1 (ih s1 h1)))
+              (eq_refl (obsome (bswhile r p))))
+            (eq_refl no)))
+        e)
+
+# **bcompile correctness (Lean bcompile_correct).** Lean's conjunction is
+# nested And; its byte cost is `toBC c` (ByteMach's BCost, see ByteLower).
+def BCOut : BStmt -> Stmt -> MSt -> MSt -> Cost -> BSt -> Prop := fun (p : BStmt) (s : Stmt) (st st2 : MSt) (c : Cost) (b : BSt) =>
+  And (Eq OIL (bcompile p) (oilsome (compile s)))
+    (And (Ex BSt (fun (b2 : BSt) => And (BEval b256 p b b2 (toBC c)) (BRel st2 b2)))
+      (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c))
+theorem bcompile_correct {p : BStmt} {s : Stmt} {st st2 : MSt} {c : Cost} {b : BSt} (hp : Eq ORS (raise p) (rssome s))
+    (h : GEval Fit64 s st st2 c) (hb : BRel st b) : BCOut p s st st2 c b :=
+  @and_intro (Eq OIL (bcompile p) (oilsome (compile s)))
+    (And (Ex BSt (fun (b2 : BSt) => And (BEval b256 p b b2 (toBC c)) (BRel st2 b2))) (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c))
+    (@eq_congr ORS OIL (raise p) (rssome s) (rsRec (fun (o : ORS) => OIL) oilnone (fun (x : Stmt) => oilsome (compile x))) hp)
+    (@and_intro (Ex BSt (fun (b2 : BSt) => And (BEval b256 p b b2 (toBC c)) (BRel st2 b2))) (Steps (compile s) (ofNat zero) st (ofNat (ilen (compile s))) st2 c)
+      (lower_sim h p b (lr_low p s (lower_raise p s hp)) hb)
+      (compile_run (geval_eval h)))
