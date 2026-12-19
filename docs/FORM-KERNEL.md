@@ -271,6 +271,13 @@ constructors, binder-nested `%rec`, and `Holds (beq zero (succ zero))`.
 
 Trusted additions: positivity check, recursor synthesis, iota. No new axioms.
 
+Native declarations normalize their declared type with full delta
+(`force_nf`), never the head-only `force` used for Pi and Sort shape
+checks. A folded alias would otherwise hide a negative occurrence:
+`def Neg : Type := W -> W; def w : Neg -> W := %ctor` was accepted by
+e2ec3ea2. Regression: `test-native-inductive.py` 'negative alias', with a
+mutant that restores the head-only force and must accept it.
+
 ## Baseline rewriting
 
 [KernelTyping](../FormLang/KernelTyping.form) allows closed weakening,

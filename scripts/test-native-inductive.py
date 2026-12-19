@@ -1,5 +1,6 @@
 """Native inductive types and `by decide`: acceptance and rejection cases."""
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +20,7 @@ def EqN : Nat -> Nat -> Prop := fun (x : Nat) (y : Nat) => forall (P : Nat -> Pr
 theorem two : EqN (add (succ zero) (succ zero)) (succ (succ zero))
   by term fun (P : Nat -> Prop) (h : P (add (succ zero) (succ zero))) => h
 ''',
+    NAT + 'def Alias : Type := Nat\ndef B : Type := %type\ndef b : Alias -> B := %ctor\n',
 ]
 
 REJECT = {
@@ -28,6 +30,12 @@ theorem bad : EqN (add (succ zero) (succ zero)) (succ zero)
   by term fun (P : Nat -> Prop) (h : P (add (succ zero) (succ zero))) => h
 ''',
     'negative': 'def W : Type := %type\ndef w : (W -> W) -> W := %ctor\n',
+    # A folded alias must not hide a negative occurrence (head-only force
+    # in e2ec3ea2 accepted this until native types used the full normal form).
+    'negative alias': 'def W : Type := %type\ndef Neg : Type := W -> W\ndef w : Neg -> W := %ctor\n',
+    'negative alias chain': 'def W : Type := %type\ndef N1 : Type := W -> W\ndef N2 : Type := N1\ndef w : N2 -> W := %ctor\n',
+    'negative alias in codomain': NAT + 'def W : Type := %type\ndef Neg : Type := W -> W\ndef w : (Nat -> Neg) -> W := %ctor\n',
+    'negative alias in argument': 'def W : Type := %type\ndef Id : Type -> Type := fun (A : Type) => A\ndef w : Id (W -> W) -> W := %ctor\n',
     'nested negative': 'def W : Type := %type\ndef w : ((W -> Prop) -> W) -> W := %ctor\n',
     'prop family': 'def W : Prop := %type\n',
     'dependent ctor': 'def W : Type := %type\ndef w : forall (A : Type), A -> W := %ctor\n',
@@ -90,6 +98,24 @@ def main(binary=ROOT/'form'):
         r = check(''.join(f'def T{i} : Type := %type\n' for i in range(2498)) + 'def c : T2497 := %ctor\ndef d : T2497 := %ctor\n')
         assert r.returncode == 1 and 'declaration d failed: too many inductive types' in r.stderr, r
     print('native inductive: ok')
+    # Mutant: native declarations use the head-only force. The alias case
+    # must then be accepted, so the regression above detects it.
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        shutil.copytree(ROOT/'bootstrap', tmp/'bootstrap')
+        term = tmp/'bootstrap'/'term.form'
+        text = term.read_text()
+        old = 'p = sp - 2\n[9930] = p\nnode = [p]\ngoto force_nf\nnative_ready:\n'
+        assert text.count(old) == 1, 'mutation site not found'
+        term.write_text(text.replace(old, 'p = sp - 2\ngoto force\nnative_ready:\n'))
+        bad = tmp/'mutant'
+        r = subprocess.run([binary, '--rebuild', bad], cwd=tmp, text=True, capture_output=True, timeout=600)
+        assert r.returncode == 0 and bad.exists(), r
+        source = tmp/'Case.form'
+        source.write_text(REJECT['negative alias'])
+        r = subprocess.run([bad, '--check', source], text=True, capture_output=True, timeout=60)
+        assert r.returncode == 0, r
+    print('native inductive mutant: head-only force accepts the negative alias')
 
 
 if __name__ == '__main__':
