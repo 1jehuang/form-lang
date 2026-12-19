@@ -1,0 +1,35 @@
+import Operands
+import Arithmetic
+import MemoryOps
+import Control
+
+# Intrinsically tied to the complete byte sequence. Joining concatenates
+# exactly those bytes and composes the state transformers in the same order.
+# No rule can append a plain instruction after a jump, call or return.
+inductive XBody : XTape -> XStep -> Prop where
+  | read (b : XTape) (p : XStep) (h : XRead b p) : XBody b p
+  | mov (b : XTape) (p : XStep) (h : XMov b p) : XBody b p
+  | save (b : XTape) (p : XStep) (h : XSave b p) : XBody b p
+  | memory (b : XTape) (p : XStep) (h : XMemory b p) : XBody b p
+  | ins (b : XTape) (p : XStep) (h : XIns b p) : XBody b p
+  | next (b c : XTape) (p q : XStep) (l : XBody b p) (r : XBody c q) : XBody (xJoin b c) (xThen p q)
+
+inductive XBlock : XTape -> XStep -> Prop where
+  | plain (b : XTape) (p : XStep) (h : XBody b p) : XBlock b p
+  | exit (b : XTape) (p : XStep) (h : XExit b p) : XBlock b p
+  | transfer (b c : XTape) (p q : XStep) (l : XBody b p) (r : XExit c q) : XBlock (xJoin b c) (xThen p q)
+
+# Eliminate the existential executable transformer with its observed value
+# already substituted. In particular the witness has to work for every
+# input frame, register file, flag pair, and success or error continuation.
+def XCorrect (bytes : XTape) (observe plan : XStep) : Prop := forall (P : XStep -> Prop),
+  (forall (p : XStep), XBlock bytes p -> P (xThen p observe)) -> P plan
+
+theorem xExact (b : XTape) (p q : XStep) (ok : XBlock b p) : XCorrect b q (xThen p q) :=
+  fun (P : XStep -> Prop) (use : forall (u : XStep), XBlock b u -> P (xThen u q)) => use p ok
+
+# Substitute in either direction; not just a forward partial-correctness rule.
+theorem xExec (b : XTape) (o plan : XStep) (h : XCorrect b o plan)
+    (P : XStep -> Prop) (yes : P plan) (R : Prop)
+    (run : forall (p : XStep), XBlock b p -> P (xThen p o) -> R) : R :=
+  h (fun (t : XStep) => P t -> R) run yes

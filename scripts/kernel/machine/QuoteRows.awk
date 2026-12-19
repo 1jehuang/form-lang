@@ -1,0 +1,170 @@
+# Print two different terms per statement. The type names the exact ELF
+# slice and the source operation. The witness applies only the Form
+# instruction lemmas; no assembler listing, emulator or proof search.
+function le32(x,    a,b,c,d) {
+    if (x < -2147483648 || x > 2147483647) reject("out of rel32 range")
+    if (x<0) x+=4294967296
+    a=x%256; x=int(x/256); b=x%256; x=int(x/256); c=x%256; d=int(x/256)
+    return sprintf("b%02x b%02x b%02x b%02x",a,b,c,d)
+}
+function byte8(n) {
+    if (n < -128 || n > 127) reject("out of signed byte range")
+    return sprintf("b%02x",n<0?n+256:n)
+}
+function tape(a,n,    i,s,l) {
+    if (n<1 || a<textLo || a>textHi-n) reject("short instruction")
+    if (n>10) {
+        l=int(n/2)
+        return "(xJoin " tape(a,l) " " tape(a+l,n-l) ")"
+    }
+    s="(x" n
+    for (i=0;i<n;i++) s=s " b" octet[a+i]
+    return s ")"
+}
+function take(n) { pc+=n; return proving?tape(pc-n,n):"" }
+function shortDisp(x) { return x>=-128 && x<128 }
+function signedWord(n,short) { return short ? "(xS8 " byte8(n) ")" : "(xS32 " le32(n) ")" }
+function xargs(h,n,    t,i) {
+    for (i=16;i>=18-2*n;i-=2) t=t (i==16?"":" ") "b" substr(h,i,2)
+    return t
+}
+function is32(h) { return h~/^h(00000000[0-7]|ffffffff[89a-f])/ }
+function is8(h) { return h~/^h(00000000000000[0-7]|ffffffffffffff[89a-f])/ }
+function home(s) {
+    if (s!~/^s[0-9]+$/ || substr(s,2)+0>=slots) reject("invalid slot " s)
+    return -8*(1+substr(s,2))
+}
+
+# Parts are accumulated left to right. Their bytes are read directly from
+# the executable even when the operand is the same as a preceding one.
+function readVal(reg,v,    n,z,d,a,b,t) {
+    if (substr(v,1,1)=="s") {
+        d=home(v); z=shortDisp(d); b=take(z?4:7)
+        if (!proving) return ""
+        a=z?byte8(d):le32(d)
+        t="(xSlot " signedWord(d,z) ")"
+        evidence=evidence " (read" reg (z?8:32) " " a ")"
+    } else {
+        if (length(v)!=17 || v!~/^h[0-9a-f]+$/) reject("bad operand")
+        z=is32(v); b=take(z?7:10)
+        if (!proving) return ""
+        a=xargs(v,z?4:8)
+        t="(xImm (" (z?"xS32":"x8") " " a "))"
+        evidence=evidence " (mov" reg (z?32:64) " " a ")"
+    }
+    parts=parts " " b
+    return t
+}
+function putVal(s,    d,z,b) {
+    d=home(s); z=shortDisp(d); b=take(z?4:7)
+    if (!proving) return ""
+    parts=parts " " b
+    evidence=evidence " (saveax" (z?8:32) " " (z?byte8(d):le32(d)) ")"
+    return signedWord(d,z)
+}
+function ins(b,op,w) {
+    parts=parts " " b
+    evidence=evidence " (XBody_ins " b " (" op ") (XIns_" w "))"
+}
+function memory(mode,w,h,    n,d,r,b,a) {
+    n=(mode=="Load"?readSize[w]:writeSize[w])
+    if (!n || !is32(h)) reject("bad memory operand")
+    d=(h=="h0000000000000000"?0:(is8(h)?8:32))
+    b=take(n+d/8)
+    if (!proving) return ""
+    a=d?" " xargs(h,d/8):""
+    r=d?"(xS" d a ")":"xZero"
+    parts=parts " " b
+    evidence=evidence " (XBody_memory " b " (x" mode " b0" w/8 " " r ") (XMemory_" tolower(mode) w "D" d a "))"
+    return r
+}
+function claim(kind,args,view,    stmt) {
+    if (!proving) return
+    stmt="s" kind args
+    if (args!="") stmt="(" stmt ")"
+    emit("XCorrect " tape(start,pc-start) " " (view?view:"xDrop") " " stmt " := x" kind "OK" args parts evidence)
+}
+function binary(f,    u,v,w,d,k) {
+    u=readVal("ax",f[4]); v=readVal("cx",f[5]); k=f[3]
+    if (!(k in aluSize)) reject("bad operator " k)
+    pc+=aluSize[k]; d=putVal(f[2])
+    if (!proving) return
+    w=" " u " " v " " d
+    emit("XCorrect " tape(start,pc-start) " xDrop (sBinary " calc[k] w ") := x" proof[k] "OK" w parts evidence)
+}
+function enter(arity,size,    n,z,b,d) {
+    n=16*int((size+1)/2); pc+=4
+    if (!n) { claim("EnterBare",""); return }
+    z=shortDisp(n); b=take(z?4:7); pc+=4*arity
+    if (!proving) return
+    d=signedWord(n,z); ins(b,"xAlloc " d,"alloc" (z?8:32) " " (z?byte8(n):le32(n)))
+    claim("Enter" arity," " d)
+}
+function transfer(f,n,    cmp,d,z,v,w,b,a,i,s,name,key) {
+    if (f[1]=="call") {
+        name=f[2]
+        for (i=3;i<=n;i++) s=s " " readVal(argReg[i-2],f[i])
+        b=take(5)
+        if (!proving) return
+        if (!(name in signature) || signature[name]!=n-2) reject("unresolved call " name)
+        d=entry[name]-pc; a=le32(d)
+        parts=parts " " b; evidence=evidence " (XExit_call " a ")"
+        claim("Call" (n-2),s " (xS32 " a ")","xId")
+        return
+    }
+    cmp=(f[1]=="branch")
+    if (cmp) {
+        v=readVal("ax",f[3]); w=readVal("cx",f[4]); pc+=3
+        s=" cc" cc[f[2]] " " v " " w
+    }
+    # GNU short/long relaxation selects a proof constructor, never an
+    # unchecked target. The signed distance comes from the local label.
+    z=cmp?("h" octet[pc]!="h0f"):("h" octet[pc]=="heb")
+    b=take(z?2:(cmp?6:5))
+    if (!proving) return
+    key=owner SUBSEP f[n]
+    if (!(key in label) || !(key in boundLabel)) reject("bad branch target " f[n])
+    d=label[key]-pc
+    parts=parts " " b
+    evidence=evidence " (XExit_" (cmp?"j" cc[f[2]]:"jump") (z?8:32) " " (z?byte8(d):le32(d)) ")"
+    claim(cmp?"Branch":"Jump",s " " signedWord(d,z))
+}
+function translate(line,    f,n,k,u,v,w,d,t,b) {
+    start=pc; parts=""; evidence=""
+    n=split(line,f," "); k=f[1]
+    if (k=="enter") enter(f[3],f[4])
+    else if (k=="binary") binary(f)
+    else if (k=="jump" || k=="branch" || k=="call") transfer(f,n)
+    else if (k=="capture") { d=putVal(f[2]); claim("Capture"," " d) }
+    else if (k=="assign") { v=readVal("ax",f[3]); d=putVal(f[2]); claim("Assign"," " v " " d) }
+    else if (k=="leave") { v=readVal("ax",f[2]); pc+=2; claim("Return"," " v,"xKeep") }
+    else if (k=="addr") {
+        if (!proving) { pc+=7; putVal(f[2]); return }
+        if (!(f[3] in globalAddress)) reject("non-data address " f[3])
+        b=take(7); d=globalAddress[f[3]]-pc; t=signedWord(d,0)
+        ins(b,"xLEA " t,"lea " le32(d)); w=putVal(f[2]); claim("Address"," " t " " w)
+    } else if (k=="load") {
+        v=readVal("ax",f[4]); d=memory("Load",f[3],f[5]); w=putVal(f[2])
+        claim("Load"," b0" f[3]/8 " " v " " d " " w)
+    } else if (k=="store") {
+        u=readVal("ax",f[3]); v=readVal("cx",f[4]); d=memory("Store",f[2],f[5])
+        claim("Store"," b0" f[2]/8 " " u " " v " " d)
+    } else reject("unsupported statement: " line)
+}
+BEGIN {
+    split("di si dx cx r8 r9",argReg," ")
+    readSize[8]=4; readSize[16]=4; readSize[32]=2; readSize[64]=3
+    writeSize[8]=2; writeSize[16]=3; writeSize[32]=2; writeSize[64]=3
+    cc["=="]="Eq"; cc["!="]="Ne"; cc["<"]="Lt"; cc[">"]="Gt"; cc["<="]="Le"; cc[">="]="Ge"
+    aluSize["+"]=3; proof["+"]="Add"; calc["+"]="(sOp b01)"
+    aluSize["-"]=9; proof["-"]="Sat"; calc["-"]="sSat"
+    aluSize["-%"]=3; proof["-%"]="Wrap"; calc["-%"]="(sOp b02)"
+    aluSize["*"]=4; proof["*"]="Mul"; calc["*"]="(sOp b03)"
+    aluSize["/"]=5; proof["/"]="Div"; calc["/"]="(sUnsigned b01)"
+    aluSize["%"]=8; proof["%"]="Rem"; calc["%"]="(sUnsigned b02)"
+    aluSize["&"]=3; proof["&"]="And"; calc["&"]="(sOp b04)"
+    aluSize["|"]=3; proof["|"]="Or"; calc["|"]="(sOp b05)"
+    aluSize["^"]=3; proof["^"]="Xor"; calc["^"]="(sOp b06)"
+    aluSize["<<"]=3; proof["<<"]="Shl"; calc["<<"]="(sOp b07)"
+    aluSize[">>"]=3; proof[">>"]="Shr"; calc[">>"]="(sOp b08)"
+}

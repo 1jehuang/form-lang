@@ -1,0 +1,138 @@
+"""Run from repo root after building public artifacts. Never execute a candidate."""
+import hashlib
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+CHECK = Path('scripts/kernel/machine/check.sh')
+LINUX = Path('.lake/serverless/CloseProbe')
+KERNEL = LINUX.with_name('form-kernel.elf')
+COUNT = 'linked machine propositions'
+PROOF = 'machine proof rejected:'
+
+
+def locate(path, symbol):
+    """Return file offset and PT_LOAD flags offset for a file-backed symbol."""
+    rows = subprocess.check_output(['nm', '-n', path], text=True).splitlines()
+    addr, = [int(row.split()[0], 16) for row in rows if row.endswith(' ' + symbol)]
+    data = path.read_bytes()
+    small = data[4] == 1
+    header = 52 if small else 64
+    stride, count = struct.unpack_from('<HH', data, header - 10)
+    for p in range(header, header + count * stride, stride):
+        if small:
+            kind, off, va, _, size = struct.unpack_from('<5I', data, p)
+        else:
+            kind, _, off, va, _, size = struct.unpack_from('<II4Q', data, p)
+        if kind == 1 and va <= addr < va + size:
+            return off + addr - va, p + (24 if small else 4)
+    raise AssertionError(symbol)
+
+
+class LinkedBytes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+
+    def check(self, path, *, kernel=False, script=CHECK, error=None):
+        args = ['kernel', path] if kernel else ['linux', path, 'CloseProbe']
+        result = subprocess.run(['bash', script, './form', *args], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        log = result.stdout
+        if error is None:
+            self.assertEqual(result.returncode, 0, log)
+            self.assertRegex(log, r'Form: checked [1-9]\d+ linked machine propositions\s*\Z')
+        else:
+            self.assertNotEqual(result.returncode, 0, log)
+            self.assertNotIn(COUNT, log)
+            self.assertIn(error, log)
+            if error != PROOF:
+                self.assertNotIn(PROOF, log)
+
+    def flip(self, path, offset, mask=1, error=PROOF):
+        data = bytearray(path.read_bytes())
+        data[offset] ^= mask
+        candidate = self.work / path.name
+        candidate.write_bytes(data)
+        self.check(candidate, kernel=path == KERNEL, error=error)
+
+    def test_linux(self):
+        self.check(LINUX)
+        start, flags = locate(LINUX, 'fk_0_probe')
+        data = LINUX.read_bytes()
+        # Match the first raw call, jne and load32 with displacement in probe.
+        for name, pattern, delta in [('call', '48 c7 c1 00 00 00 00 e8', 8),
+                                     ('branch', '48 39 c8 0f 85', 5),
+                                     ('load', '8b 40 04', 2)]:
+            with self.subTest(name=name):
+                self.flip(LINUX, data.index(bytes.fromhex(pattern), start, start + 128) + delta)
+        self.assertEqual(data[flags], 5)
+        self.flip(LINUX, flags, 2, 'invalid ELF load permissions or layout')
+
+    def test_source(self):
+        script = self.work / 'machine' / CHECK.name
+        shutil.copytree(CHECK.parent, script.parent)
+        source = self.work / 'CloseProbe.form'
+        shutil.copyfile(CHECK.parent.parent / source.name, source)
+        self.check(LINUX, script=script)
+        text = source.read_text()
+        self.assertEqual(text.count('const RANGE 436'), 1)
+        source.write_text(text.replace('const RANGE 436', 'const RANGE 437'))
+        self.check(LINUX, script=script, error=PROOF)
+
+    def test_publisher(self):
+        # Fail in the actual normal build, before it can use its first tool.
+        src = self.work / CHECK.parent.parent
+        script = src / 'build.sh'
+        proofs = src / 'machine'
+        shutil.copytree(CHECK.parent, proofs)
+        for name in ('build.sh', 'Build.form'):
+            shutil.copyfile(CHECK.parent.parent / name, src / name)
+        shutil.copy2('form', self.work / 'form')
+        (self.work / 'bootstrap').mkdir()
+        shutil.copyfile('bootstrap/form.sha256', self.work / 'bootstrap/form.sha256')
+        prior = self.work / KERNEL
+        prior.parent.mkdir(parents=True)
+        prior.write_bytes(b'prior build')
+
+        def reject(message):
+            p = subprocess.run(['bash', script, 'form-kernel'], cwd=self.work,
+                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertNotEqual(p.returncode, 0, p.stdout)
+            self.assertIn(message, p.stdout)
+            self.assertEqual(prior.read_bytes(), b'prior build')
+            self.assertEqual(list(prior.parent.iterdir()), [prior])
+
+        def digest():
+            items = [*sorted(proofs.glob('*.form')), *sorted(proofs.glob('*.awk')), proofs / 'check.sh']
+            lines = (hashlib.sha256(f.read_bytes()).hexdigest() + '  ' + f.name + '\n' for f in items)
+            return hashlib.sha256(''.join(lines).encode()).hexdigest()
+
+        pin = digest()
+        law = proofs / 'EnterRows.form'
+        text = law.read_text()
+        law.unlink()
+        reject('missing or changed machine evidence')
+        law.write_text(text.replace('x4 b55 b48 b89 be5', 'x4 b56 b48 b89 be5'))
+        reject('missing or changed machine evidence')
+        # Acknowledging a new hash in the fixture cannot make the wrong
+        # PUSH operand prove that it saved BP.
+        self.assertIn(pin, script.read_text())
+        script.write_text(script.read_text().replace(pin, digest()))
+        reject(PROOF)
+
+    def test_kernel(self):
+        self.check(KERNEL, kernel=True)
+        vectors, _ = locate(KERNEL, 'bootVectors')
+        gdt, _ = locate(KERNEL, 'bootGDT')
+        self.assertEqual(KERNEL.read_bytes()[vectors:vectors + 4], b'\x6a\0\x6a\0')
+        self.flip(KERNEL, vectors + 3)  # pushed vector number
+        self.flip(KERNEL, gdt + 8 + 5)  # kernel code descriptor access byte
+
+
+if __name__ == '__main__':
+    unittest.main()

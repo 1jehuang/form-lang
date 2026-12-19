@@ -1,0 +1,69 @@
+import Blocks
+
+def sLoad (width : XByte) (v : XVal) (d dst : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let addr := xAlu W M O e b01 (v W M O e m bp) (xLit W M O e d);
+    let slot := xAlu W M O e b01 bp (xLit W M O e dst);
+    xSilent W M O e k (xWr W M O e b08 m slot (xRd W M O e width m addr)) bp sp pc
+
+def sStore (width : XByte) (v w : XVal) (d : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let addr := xAlu W M O e b01 (v W M O e m bp) (xLit W M O e d);
+    xSilent W M O e k (xWr W M O e width m addr (w W M O e m bp)) bp sp pc
+
+def sAssign (v : XVal) (dst : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let slot := xAlu W M O e b01 bp (xLit W M O e dst);
+    xSilent W M O e k (xWr W M O e b08 m slot (v W M O e m bp)) bp sp pc
+
+def sAddress (d dst : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let slot := xAlu W M O e b01 bp (xLit W M O e dst);
+    xSilent W M O e k (xWr W M O e b08 m slot (xAlu W M O e b01 (xRip W M O e) (xLit W M O e d))) bp sp pc
+
+def sCapture (dst : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let slot := xAlu W M O e b01 bp (xLit W M O e dst);
+    xSilent W M O e k (xWr W M O e b08 m slot ax) bp sp pc
+
+theorem xLoadOK (width : XByte) (v : XVal) (d dst a b c : XTape)
+    (l : XBody a (xAx v)) (r : XBody b (xLoad width d)) (s : XBody c (xPutAx dst)) :
+    XCorrect (xJoin a (xJoin b c)) xDrop (sLoad width v d dst) :=
+  xExact (xJoin a (xJoin b c)) (xThen (xAx v) (xThen (xLoad width d) (xPutAx dst))) xDrop
+    (XBlock_plain (xJoin a (xJoin b c)) (xThen (xAx v) (xThen (xLoad width d) (xPutAx dst)))
+      (XBody_next a (xJoin b c) (xAx v) (xThen (xLoad width d) (xPutAx dst)) l
+        (XBody_next b c (xLoad width d) (xPutAx dst) r s)))
+
+theorem xStoreOK (width : XByte) (v w : XVal) (d a b c : XTape)
+    (l : XBody a (xAx v)) (r : XBody b (xCx w)) (s : XBody c (xStore width d)) :
+    XCorrect (xJoin a (xJoin b c)) xDrop (sStore width v w d) :=
+  xExact (xJoin a (xJoin b c)) (xThen (xAx v) (xThen (xCx w) (xStore width d))) xDrop
+    (XBlock_plain (xJoin a (xJoin b c)) (xThen (xAx v) (xThen (xCx w) (xStore width d)))
+      (XBody_next a (xJoin b c) (xAx v) (xThen (xCx w) (xStore width d)) l
+        (XBody_next b c (xCx w) (xStore width d) r s)))
+
+theorem xAssignOK (v : XVal) (dst a c : XTape)
+    (l : XBody a (xAx v)) (s : XBody c (xPutAx dst)) :
+    XCorrect (xJoin a c) xDrop (sAssign v dst) :=
+  xExact (xJoin a c) (xThen (xAx v) (xPutAx dst)) xDrop
+    (XBlock_plain (xJoin a c) (xThen (xAx v) (xPutAx dst))
+      (XBody_next a c (xAx v) (xPutAx dst) l s))
+
+theorem xAddressOK (d dst a c : XTape)
+    (l : XBody a (xLEA d)) (s : XBody c (xPutAx dst)) :
+    XCorrect (xJoin a c) xDrop (sAddress d dst) :=
+  xExact (xJoin a c) (xThen (xLEA d) (xPutAx dst)) xDrop
+    (XBlock_plain (xJoin a c) (xThen (xLEA d) (xPutAx dst))
+      (XBody_next a c (xLEA d) (xPutAx dst) l s))
+
+theorem xCaptureOK (dst c : XTape)
+    (s : XBody c (xPutAx dst)) :
+    XCorrect c xDrop (sCapture dst) :=
+  xExact c (xPutAx dst) xDrop
+    (XBlock_plain c (xPutAx dst)
+      s)

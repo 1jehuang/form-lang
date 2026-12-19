@@ -27,7 +27,8 @@ VM. Omit `--tcg` to use direct KVM when available. Explicit `--kvm` requires
 KVM; a failed job is not retried on a different backend. Keep the launcher
 and its sibling `form-kernel.elf` together. The [build](../scripts/kernel/build.sh)
 runs the [Form builder](../scripts/kernel/Build.form), checks the Multiboot
-entry, bounds and load permissions and supplies one supervisor to both backends.
+entry, bounds and load permissions, and checks Form proofs for the linked
+bytes **before** installing one supervisor for both backends.
 
 To compile, link and run [a Form program](../scripts/kernel/Probe.form)
 entirely in the guest, give it the compiler, source and both tools:
@@ -90,9 +91,17 @@ frequency or arguments. The strict v2 profile also requires:
 [Entry](../scripts/kernel/Entry.form) alone contains all 26 trusted raw
 interfaces and no regular procedures. Its layout laws do not verify the raw
 code. Raw calls carry all five effects. Of the 540 bounds above, 146 total
-bounds allow all five, but direct bounds still apply. These checks do not
-verify the emitted x86, profile, checker, lowering, builder, assembler,
-linker or hardware.
+bounds allow all five, but direct bounds still apply.
+
+Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
+It checks generated instructions in the supervisor and each Linux tool
+against the same build's source, and checks the entry, service and descriptor
+bytes separately. A source pin protects the proof files and the quotation
+scripts, not the candidate ELF. A correct pin cannot substitute for a
+successful Form check. See [native byte proofs](MACHINE-PROOFS.md#native-linked-x86-64).
+This gate is in the host publisher, not in an invocation of the standalone
+guest builder. It does not verify arbitrary handwritten Linux code, system
+call semantics, the input adapters, the checker or real hardware.
 
 The no-argument build also checks the linked translation of those 41 modules
 in `form-kernel.elf` with [MachineCode](../scripts/MachineCode.lean) in

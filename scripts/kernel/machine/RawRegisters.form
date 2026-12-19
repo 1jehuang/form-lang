@@ -1,0 +1,198 @@
+import EntryImage
+# Successful long-mode execution with contiguous stable text, no interrupts,
+# enabled privileged instructions, valid operands, mapped return stack and
+# aligned accessible FP area. M includes RAM, FP, translation state, devices
+# and ordered observations. Output M AX CX DX DI SP PC projects away flags.
+# lit zero extends LE32, lo/hi extract unsigned halves, sh shifts left 32,
+# bor is OR, pop adds eight. fetch and emit share pre-state and access tag:
+# 32 RDMSR(index), 31 RDTSC(), 30 WRMSR(index,low,high), 02/03 read CR2/3,
+# 22 write CR3(value) including translation effects, 01 INVLPG(address),
+# 07 FXSAVE64(address), 0f FXRSTOR64(address), c3 RET(stack LE64 address).
+# emit threads each access including reads. Unused operands are zero.
+def RrOut (W M O : Type1) : Type1 := M -> W -> W -> W -> W -> W -> W -> O
+def RrStep : Type2 := forall (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M), RrOut W M O -> RrOut W M O
+def rrThen (p q : RrStep) : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) (k : RrOut W M O) => p W M O lit lo hi sh pop bor fetch emit (q W M O lit lo hi sh pop bor fetch emit k)
+def rrGS : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k h a (lit (x4 b01 b01 b00 bc0)) d i rsp rip
+def rrFS : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k h a (lit (x4 b00 b01 b00 bc0)) d i rsp rip
+def rrAx : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k h (lo i) c d i rsp rip
+def rrDx : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k h a c i i rsp rip
+def rrShr : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k h a c (hi d) i rsp rip
+def rrWr : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b30 h (lo c) (lo a) (lo d)) a c d i rsp rip
+def rrRd : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b32 h (lo c) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (lo (fetch b32 h (lo c))) c (hi (fetch b32 h (lo c))) i rsp rip
+def rrTime : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b31 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (lo (fetch b31 h (lit (x4 b00 b00 b00 b00)))) c (hi (fetch b31 h (lit (x4 b00 b00 b00 b00)))) i rsp rip
+def rrShl : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k h a c (sh d) i rsp rip
+def rrOr : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k h (bor a d) c d i rsp rip
+def rrFault : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b02 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (fetch b02 h (lit (x4 b00 b00 b00 b00))) c d i rsp rip
+def rrRoot : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b03 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (fetch b03 h (lit (x4 b00 b00 b00 b00))) c d i rsp rip
+def rrReload : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b03 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d (fetch b03 h (lit (x4 b00 b00 b00 b00))) rsp rip
+def rrSwitch : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b22 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i rsp rip
+def rrInv : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b01 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i rsp rip
+def rrSave : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b07 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i rsp rip
+def rrLoad : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit b0f h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i rsp rip
+def rrRet : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 h rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i (pop rsp) (fetch bc3 h rsp)
+inductive RrRun : XTape -> RrStep -> Prop where
+  | rrReturn : RrRun (x1 bc3) rrRet
+  | rrDoGS (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x5 bb9 b01 b01 b00 bc0) t) (rrThen rrGS p)
+  | rrDoFS (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x5 bb9 b00 b01 b00 bc0) t) (rrThen rrFS p)
+  | rrDoAx (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x2 b89 bf8) t) (rrThen rrAx p)
+  | rrDoDx (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x3 b48 b89 bfa) t) (rrThen rrDx p)
+  | rrDoShr (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x4 b48 bc1 bea b20) t) (rrThen rrShr p)
+  | rrDoWr (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x2 b0f b30) t) (rrThen rrWr p)
+  | rrDoRd (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x2 b0f b32) t) (rrThen rrRd p)
+  | rrDoTime (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x2 b0f b31) t) (rrThen rrTime p)
+  | rrDoShl (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x4 b48 bc1 be2 b20) t) (rrThen rrShl p)
+  | rrDoOr (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x3 b48 b09 bd0) t) (rrThen rrOr p)
+  | rrDoFault (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x3 b0f b20 bd0) t) (rrThen rrFault p)
+  | rrDoRoot (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x3 b0f b20 bd8) t) (rrThen rrRoot p)
+  | rrDoReload (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x3 b0f b20 bdf) t) (rrThen rrReload p)
+  | rrDoSwitch (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x3 b0f b22 bdf) t) (rrThen rrSwitch p)
+  | rrDoInv (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x3 b0f b01 b3f) t) (rrThen rrInv p)
+  | rrDoSave (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x4 b48 b0f bae b07) t) (rrThen rrSave p)
+  | rrDoLoad (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x4 b48 b0f bae b0f) t) (rrThen rrLoad p)
+  | rrDoJ2 (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (x4 beb b02 b0f b31) t) p
+  | rrDoJ14 (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (xJoin (x10 beb b0e bb9 b01 b01 b00 bc0 b0f b32 beb) (x6 b1c bb9 b00 b01 b00 bc0)) t) p
+  | rrDoJ28 (t : XTape) (p : RrStep) (r : RrRun t p) : RrRun (xJoin (xJoin (x10 beb b1c bb9 b00 b01 b00 bc0 b89 bf8 b48) (xJoin (x10 b89 bfa b48 bc1 bea b20 b0f b30 bc3 bb9) (x10 b00 b01 b00 bc0 b0f b32 beb b02 b0f b31))) t) p
+def rrkSetGSPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b30 h (lo (lit (x4 b01 b01 b00 bc0))) (lo (lo i)) (lo (hi i))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (lo i) (lit (x4 b01 b01 b00 bc0)) (hi i) i (pop rsp) (fetch bc3 (emit b30 h (lo (lit (x4 b01 b01 b00 bc0))) (lo (lo i)) (lo (hi i))) rsp)
+theorem rrkSetGS : RrRun (xJoin entrykSetGS (xJoin entrykGetGS (xJoin entrykSetFS entrykSetBase))) rrkSetGSPlan :=
+  (RrRun_rrDoGS (xJoin (xJoin (x10 beb b0e bb9 b01 b01 b00 bc0 b0f b32 beb) (x6 b1c bb9 b00 b01 b00 bc0)) (xJoin (x2 b89 bf8) (xJoin (x3 b48 b89 bfa) (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3)))))) (rrThen rrAx (rrThen rrDx (rrThen rrShr (rrThen rrWr rrRet))))
+    (RrRun_rrDoJ14 (xJoin (x2 b89 bf8) (xJoin (x3 b48 b89 bfa) (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3))))) (rrThen rrAx (rrThen rrDx (rrThen rrShr (rrThen rrWr rrRet))))
+    (RrRun_rrDoAx (xJoin (x3 b48 b89 bfa) (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3)))) (rrThen rrDx (rrThen rrShr (rrThen rrWr rrRet)))
+    (RrRun_rrDoDx (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3))) (rrThen rrShr (rrThen rrWr rrRet))
+    (RrRun_rrDoShr (xJoin (x2 b0f b30) (x1 bc3)) (rrThen rrWr rrRet)
+    (RrRun_rrDoWr (x1 bc3) rrRet
+    RrRun_rrReturn))))))
+def rrkSetFSPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b30 h (lo (lit (x4 b00 b01 b00 bc0))) (lo (lo i)) (lo (hi i))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (lo i) (lit (x4 b00 b01 b00 bc0)) (hi i) i (pop rsp) (fetch bc3 (emit b30 h (lo (lit (x4 b00 b01 b00 bc0))) (lo (lo i)) (lo (hi i))) rsp)
+theorem rrkSetFS : RrRun (xJoin entrykSetFS entrykSetBase) rrkSetFSPlan :=
+  (RrRun_rrDoFS (xJoin (x2 b89 bf8) (xJoin (x3 b48 b89 bfa) (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3))))) (rrThen rrAx (rrThen rrDx (rrThen rrShr (rrThen rrWr rrRet))))
+    (RrRun_rrDoAx (xJoin (x3 b48 b89 bfa) (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3)))) (rrThen rrDx (rrThen rrShr (rrThen rrWr rrRet)))
+    (RrRun_rrDoDx (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3))) (rrThen rrShr (rrThen rrWr rrRet))
+    (RrRun_rrDoShr (xJoin (x2 b0f b30) (x1 bc3)) (rrThen rrWr rrRet)
+    (RrRun_rrDoWr (x1 bc3) rrRet
+    RrRun_rrReturn)))))
+def rrkSetBasePlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b30 h (lo c) (lo (lo i)) (lo (hi i))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (lo i) c (hi i) i (pop rsp) (fetch bc3 (emit b30 h (lo c) (lo (lo i)) (lo (hi i))) rsp)
+theorem rrkSetBase : RrRun entrykSetBase rrkSetBasePlan :=
+  (RrRun_rrDoAx (xJoin (x3 b48 b89 bfa) (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3)))) (rrThen rrDx (rrThen rrShr (rrThen rrWr rrRet)))
+    (RrRun_rrDoDx (xJoin (x4 b48 bc1 bea b20) (xJoin (x2 b0f b30) (x1 bc3))) (rrThen rrShr (rrThen rrWr rrRet))
+    (RrRun_rrDoShr (xJoin (x2 b0f b30) (x1 bc3)) (rrThen rrWr rrRet)
+    (RrRun_rrDoWr (x1 bc3) rrRet
+    RrRun_rrReturn))))
+def rrkGetGSPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b32 h (lo (lit (x4 b01 b01 b00 bc0))) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (bor (lo (fetch b32 h (lo (lit (x4 b01 b01 b00 bc0))))) (sh (hi (fetch b32 h (lo (lit (x4 b01 b01 b00 bc0))))))) (lit (x4 b01 b01 b00 bc0)) (sh (hi (fetch b32 h (lo (lit (x4 b01 b01 b00 bc0)))))) i (pop rsp) (fetch bc3 (emit b32 h (lo (lit (x4 b01 b01 b00 bc0))) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkGetGS : RrRun (xJoin entrykGetGS (xJoin entrykSetFS (xJoin entrykSetBase (xJoin entrykGetFS (xJoin entrykClock entrybootJoin))))) rrkGetGSPlan :=
+  (RrRun_rrDoGS (xJoin (x2 b0f b32) (xJoin (xJoin (x10 beb b1c bb9 b00 b01 b00 bc0 b89 bf8 b48) (xJoin (x10 b89 bfa b48 bc1 bea b20 b0f b30 bc3 bb9) (x10 b00 b01 b00 bc0 b0f b32 beb b02 b0f b31))) (xJoin (x4 b48 bc1 be2 b20) (xJoin (x3 b48 b09 bd0) (x1 bc3))))) (rrThen rrRd (rrThen rrShl (rrThen rrOr rrRet)))
+    (RrRun_rrDoRd (xJoin (xJoin (x10 beb b1c bb9 b00 b01 b00 bc0 b89 bf8 b48) (xJoin (x10 b89 bfa b48 bc1 bea b20 b0f b30 bc3 bb9) (x10 b00 b01 b00 bc0 b0f b32 beb b02 b0f b31))) (xJoin (x4 b48 bc1 be2 b20) (xJoin (x3 b48 b09 bd0) (x1 bc3)))) (rrThen rrShl (rrThen rrOr rrRet))
+    (RrRun_rrDoJ28 (xJoin (x4 b48 bc1 be2 b20) (xJoin (x3 b48 b09 bd0) (x1 bc3))) (rrThen rrShl (rrThen rrOr rrRet))
+    (RrRun_rrDoShl (xJoin (x3 b48 b09 bd0) (x1 bc3)) (rrThen rrOr rrRet)
+    (RrRun_rrDoOr (x1 bc3) rrRet
+    RrRun_rrReturn)))))
+def rrkGetFSPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b32 h (lo (lit (x4 b00 b01 b00 bc0))) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (bor (lo (fetch b32 h (lo (lit (x4 b00 b01 b00 bc0))))) (sh (hi (fetch b32 h (lo (lit (x4 b00 b01 b00 bc0))))))) (lit (x4 b00 b01 b00 bc0)) (sh (hi (fetch b32 h (lo (lit (x4 b00 b01 b00 bc0)))))) i (pop rsp) (fetch bc3 (emit b32 h (lo (lit (x4 b00 b01 b00 bc0))) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkGetFS : RrRun (xJoin entrykGetFS (xJoin entrykClock entrybootJoin)) rrkGetFSPlan :=
+  (RrRun_rrDoFS (xJoin (x2 b0f b32) (xJoin (x4 beb b02 b0f b31) (xJoin (x4 b48 bc1 be2 b20) (xJoin (x3 b48 b09 bd0) (x1 bc3))))) (rrThen rrRd (rrThen rrShl (rrThen rrOr rrRet)))
+    (RrRun_rrDoRd (xJoin (x4 beb b02 b0f b31) (xJoin (x4 b48 bc1 be2 b20) (xJoin (x3 b48 b09 bd0) (x1 bc3)))) (rrThen rrShl (rrThen rrOr rrRet))
+    (RrRun_rrDoJ2 (xJoin (x4 b48 bc1 be2 b20) (xJoin (x3 b48 b09 bd0) (x1 bc3))) (rrThen rrShl (rrThen rrOr rrRet))
+    (RrRun_rrDoShl (xJoin (x3 b48 b09 bd0) (x1 bc3)) (rrThen rrOr rrRet)
+    (RrRun_rrDoOr (x1 bc3) rrRet
+    RrRun_rrReturn)))))
+def rrkClockPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b31 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (bor (lo (fetch b31 h (lit (x4 b00 b00 b00 b00)))) (sh (hi (fetch b31 h (lit (x4 b00 b00 b00 b00)))))) c (sh (hi (fetch b31 h (lit (x4 b00 b00 b00 b00))))) i (pop rsp) (fetch bc3 (emit b31 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkClock : RrRun (xJoin entrykClock entrybootJoin) rrkClockPlan :=
+  (RrRun_rrDoTime (xJoin (x4 b48 bc1 be2 b20) (xJoin (x3 b48 b09 bd0) (x1 bc3))) (rrThen rrShl (rrThen rrOr rrRet))
+    (RrRun_rrDoShl (xJoin (x3 b48 b09 bd0) (x1 bc3)) (rrThen rrOr rrRet)
+    (RrRun_rrDoOr (x1 bc3) rrRet
+    RrRun_rrReturn)))
+def rrbootJoinPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (h) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (bor a (sh d)) c (sh d) i (pop rsp) (fetch bc3 (h) rsp)
+theorem rrbootJoin : RrRun entrybootJoin rrbootJoinPlan :=
+  (RrRun_rrDoShl (xJoin (x3 b48 b09 bd0) (x1 bc3)) (rrThen rrOr rrRet)
+    (RrRun_rrDoOr (x1 bc3) rrRet
+    RrRun_rrReturn))
+def rrreadFaultPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b02 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (fetch b02 h (lit (x4 b00 b00 b00 b00))) c d i (pop rsp) (fetch bc3 (emit b02 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrreadFault : RrRun entryreadFault rrreadFaultPlan :=
+  (RrRun_rrDoFault (x1 bc3) rrRet
+    RrRun_rrReturn)
+def rrkRootPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b03 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (fetch b03 h (lit (x4 b00 b00 b00 b00))) c d i (pop rsp) (fetch bc3 (emit b03 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkRoot : RrRun entrykRoot rrkRootPlan :=
+  (RrRun_rrDoRoot (x1 bc3) rrRet
+    RrRun_rrReturn)
+def rrkSwitchPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b22 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i (pop rsp) (fetch bc3 (emit b22 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkSwitch : RrRun entrykSwitch rrkSwitchPlan :=
+  (RrRun_rrDoSwitch (x1 bc3) rrRet
+    RrRun_rrReturn)
+def rrkInvalidatePlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b01 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i (pop rsp) (fetch bc3 (emit b01 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkInvalidate : RrRun entrykInvalidate rrkInvalidatePlan :=
+  (RrRun_rrDoInv (x1 bc3) rrRet
+    RrRun_rrReturn)
+def rrkSaveFPPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b07 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i (pop rsp) (fetch bc3 (emit b07 h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkSaveFP : RrRun entrykSaveFP rrkSaveFPPlan :=
+  (RrRun_rrDoSave (x1 bc3) rrRet
+    RrRun_rrReturn)
+def rrkLoadFPPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b0f h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d i (pop rsp) (fetch bc3 (emit b0f h i (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkLoadFP : RrRun entrykLoadFP rrkLoadFPPlan :=
+  (RrRun_rrDoLoad (x1 bc3) rrRet
+    RrRun_rrReturn)
+def rrkFlushPlan : RrStep := fun (W M O : Type1) (lit : XTape -> W) (lo hi sh pop : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M)
+    (k : RrOut W M O) (h : M) (a c d i rsp rip : W) =>
+  k (emit bc3 (emit b22 (emit b03 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (fetch b03 h (lit (x4 b00 b00 b00 b00))) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) a c d (fetch b03 h (lit (x4 b00 b00 b00 b00))) (pop rsp) (fetch bc3 (emit b22 (emit b03 h (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) (fetch b03 h (lit (x4 b00 b00 b00 b00))) (lit (x4 b00 b00 b00 b00)) (lit (x4 b00 b00 b00 b00))) rsp)
+theorem rrkFlush : RrRun (xJoin entrykFlush entrykSwitch) rrkFlushPlan :=
+  (RrRun_rrDoReload (xJoin (x3 b0f b22 bdf) (x1 bc3)) (rrThen rrSwitch rrRet)
+    (RrRun_rrDoSwitch (x1 bc3) rrRet
+    RrRun_rrReturn))

@@ -17,6 +17,15 @@ case ":$#:${1-}" in
   *) echo 'usage: scripts/kernel/build.sh [form-kernel]' >&2; exit 2 ;;
 esac
 sha256sum -c bootstrap/form.sha256
+# Bind the trusted input adapters and every required proof source. This
+# pin is for review of the proof chain, NOT a digest of an output ELF.
+evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
+[[ ${evidence%% *} == ed4e619f378fc3d61c6a221577fecfac35370e958e6b6fd1bb4438fe9f6f71cb ]] || {
+  echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
+}
+check_bytes() {
+  bash "$src/machine/check.sh" "$root/form" "$@"
+}
 build_abi() (
   mkdir "$d/abi"
   cd "$d/abi"
@@ -27,8 +36,10 @@ build_abi() (
     as --64 -o "$1.o" "$1.s"
   }
   # Verify each generated Linux .text region before first use or publication.
-  # The explicit no-Lean build continues to depend only on the pinned host.
+  # These are claims about the generated regions. Handwritten Linux assembly
+  # and source obligations skipped by assemble_unlinked stay unverified.
   check_systems() (
+    check_bytes linux "$@"
     if $reference; then
       cd "$root"
       lake env lean --run scripts/kernel/CheckSystems.lean "$src" "$@"
@@ -66,6 +77,7 @@ build_abi() (
   ranges=$(./seal <form-kernel.elf) && [[ $ranges == "$((16#$ro)) $((16#$rw)) $((16#$end))" ]] || {
     echo 'Form Kernel: invalid supervisor load permissions or linker ranges' >&2; exit 1;
   }
+  check_bytes kernel "$d/abi/form-kernel.elf"
   assemble_unlinked Pack
   assemble_unlinked Run
   assemble_unlinked Bind
@@ -161,6 +173,7 @@ cp FormLang/*.form "$d/ported/"
 ./form --assembly scripts/PortCode.form "$d/port.s" --unverified >"$d/port.log"
 as --64 -o "$d/port.o" "$d/port.s"
 ld -z noexecstack -o "$d/port" "$d/port.o"
+check_bytes port "$d/port"
 lake env lean --run scripts/kernel/CheckSystems.lean scripts "$d/port" PortCode
 port_leaf() {
   local src=$1 fn=$2 stem=$3 name=${3,,}

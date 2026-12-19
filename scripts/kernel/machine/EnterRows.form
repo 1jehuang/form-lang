@@ -1,0 +1,154 @@
+import Blocks
+
+# The saved frame pointer lives at the new frame base.
+def sEnterBare : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (xWr W M O e b08 m p bp) p p pc
+
+theorem xFrameBody : XBody (x4 b55 b48 b89 be5) (xThen xPush xSetBP) :=
+  XBody_next (x1 b55) (x3 b48 b89 be5) xPush xSetBP
+    (XBody_ins (x1 b55) xPush XIns_push)
+    (XBody_ins (x3 b48 b89 be5) xSetBP XIns_frame)
+
+theorem xEnterBareOK : XCorrect (x4 b55 b48 b89 be5) xDrop sEnterBare :=
+  xExact (x4 b55 b48 b89 be5) (xThen xPush xSetBP) xDrop
+    (XBlock_plain (x4 b55 b48 b89 be5) (xThen xPush xSetBP) xFrameBody)
+
+theorem xAfterFrame (b : XTape) (p : XStep) (h : XBody b p) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) b) xDrop (xThen (xThen xPush xSetBP) (xThen p xDrop)) :=
+  xExact (xJoin (x4 b55 b48 b89 be5) b) (xThen (xThen xPush xSetBP) p) xDrop
+    (XBlock_plain (xJoin (x4 b55 b48 b89 be5) b) (xThen (xThen xPush xSetBP) p)
+      (XBody_next (x4 b55 b48 b89 be5) b (xThen xPush xSetBP) p xFrameBody h))
+
+# Each prefix extends the previous memory, even if addresses alias.
+def sHomes0 (W M O : Type1) (e : XEnv W M O) (m : M) (p bp : W) : M :=
+  xWr W M O e b08 m p bp
+
+def sEnter0 (size : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (sHomes0 W M O e m p bp) p (xAlu W M O e b02 p (xLit W M O e size)) pc
+
+theorem xEnter0OK (size alloc : XTape) (h : XBody alloc (xAlloc size)) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) alloc) xDrop (sEnter0 size) :=
+  xAfterFrame alloc (xAlloc size) h
+
+def sHomes1 (W M O : Type1) (e : XEnv W M O) (m : M) (p bp di : W) : M :=
+  xWr W M O e b08 (sHomes0 W M O e m p bp)
+    (xAlu W M O e b01 p (xLit W M O e (xS8 bf8))) di
+
+def xHomesBytes1 : XTape := (x4 b48 b89 b7d bf8)
+def xHomesStep1 : XStep := (xPutDi (xS8 bf8))
+theorem xHomesBody1 : XBody xHomesBytes1 xHomesStep1 :=
+  XBody_save (x4 b48 b89 b7d bf8) (xPutDi (xS8 bf8)) (XSave_di8 bf8)
+
+def sEnter1 (size : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (sHomes1 W M O e m p bp di) p (xAlu W M O e b02 p (xLit W M O e size)) pc
+
+theorem xEnter1OK (size alloc : XTape) (h : XBody alloc (xAlloc size)) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) (xJoin alloc xHomesBytes1)) xDrop (sEnter1 size) :=
+  xAfterFrame (xJoin alloc xHomesBytes1) (xThen (xAlloc size) xHomesStep1)
+    (XBody_next alloc xHomesBytes1 (xAlloc size) xHomesStep1 h xHomesBody1)
+
+def sHomes2 (W M O : Type1) (e : XEnv W M O) (m : M) (p bp di si : W) : M :=
+  xWr W M O e b08 (sHomes1 W M O e m p bp di)
+    (xAlu W M O e b01 p (xLit W M O e (xS8 bf0))) si
+
+def xHomesBytes2 : XTape := xJoin xHomesBytes1 (x4 b48 b89 b75 bf0)
+def xHomesStep2 : XStep := xThen xHomesStep1 (xPutSi (xS8 bf0))
+theorem xHomesBody2 : XBody xHomesBytes2 xHomesStep2 :=
+  XBody_next xHomesBytes1 (x4 b48 b89 b75 bf0) xHomesStep1 (xPutSi (xS8 bf0))
+    xHomesBody1 (XBody_save (x4 b48 b89 b75 bf0) (xPutSi (xS8 bf0)) (XSave_si8 bf0))
+
+def sEnter2 (size : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (sHomes2 W M O e m p bp di si) p (xAlu W M O e b02 p (xLit W M O e size)) pc
+
+theorem xEnter2OK (size alloc : XTape) (h : XBody alloc (xAlloc size)) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) (xJoin alloc xHomesBytes2)) xDrop (sEnter2 size) :=
+  xAfterFrame (xJoin alloc xHomesBytes2) (xThen (xAlloc size) xHomesStep2)
+    (XBody_next alloc xHomesBytes2 (xAlloc size) xHomesStep2 h xHomesBody2)
+
+def sHomes3 (W M O : Type1) (e : XEnv W M O) (m : M) (p bp di si dx : W) : M :=
+  xWr W M O e b08 (sHomes2 W M O e m p bp di si)
+    (xAlu W M O e b01 p (xLit W M O e (xS8 be8))) dx
+
+def xHomesBytes3 : XTape := xJoin xHomesBytes2 (x4 b48 b89 b55 be8)
+def xHomesStep3 : XStep := xThen xHomesStep2 (xPutDx (xS8 be8))
+theorem xHomesBody3 : XBody xHomesBytes3 xHomesStep3 :=
+  XBody_next xHomesBytes2 (x4 b48 b89 b55 be8) xHomesStep2 (xPutDx (xS8 be8))
+    xHomesBody2 (XBody_save (x4 b48 b89 b55 be8) (xPutDx (xS8 be8)) (XSave_dx8 be8))
+
+def sEnter3 (size : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (sHomes3 W M O e m p bp di si dx) p (xAlu W M O e b02 p (xLit W M O e size)) pc
+
+theorem xEnter3OK (size alloc : XTape) (h : XBody alloc (xAlloc size)) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) (xJoin alloc xHomesBytes3)) xDrop (sEnter3 size) :=
+  xAfterFrame (xJoin alloc xHomesBytes3) (xThen (xAlloc size) xHomesStep3)
+    (XBody_next alloc xHomesBytes3 (xAlloc size) xHomesStep3 h xHomesBody3)
+
+def sHomes4 (W M O : Type1) (e : XEnv W M O) (m : M) (p bp di si dx cx : W) : M :=
+  xWr W M O e b08 (sHomes3 W M O e m p bp di si dx)
+    (xAlu W M O e b01 p (xLit W M O e (xS8 be0))) cx
+
+def xHomesBytes4 : XTape := xJoin xHomesBytes3 (x4 b48 b89 b4d be0)
+def xHomesStep4 : XStep := xThen xHomesStep3 (xPutCx (xS8 be0))
+theorem xHomesBody4 : XBody xHomesBytes4 xHomesStep4 :=
+  XBody_next xHomesBytes3 (x4 b48 b89 b4d be0) xHomesStep3 (xPutCx (xS8 be0))
+    xHomesBody3 (XBody_save (x4 b48 b89 b4d be0) (xPutCx (xS8 be0)) (XSave_cx8 be0))
+
+def sEnter4 (size : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (sHomes4 W M O e m p bp di si dx cx) p (xAlu W M O e b02 p (xLit W M O e size)) pc
+
+theorem xEnter4OK (size alloc : XTape) (h : XBody alloc (xAlloc size)) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) (xJoin alloc xHomesBytes4)) xDrop (sEnter4 size) :=
+  xAfterFrame (xJoin alloc xHomesBytes4) (xThen (xAlloc size) xHomesStep4)
+    (XBody_next alloc xHomesBytes4 (xAlloc size) xHomesStep4 h xHomesBody4)
+
+def sHomes5 (W M O : Type1) (e : XEnv W M O) (m : M) (p bp di si dx cx r8 : W) : M :=
+  xWr W M O e b08 (sHomes4 W M O e m p bp di si dx cx)
+    (xAlu W M O e b01 p (xLit W M O e (xS8 bd8))) r8
+
+def xHomesBytes5 : XTape := xJoin xHomesBytes4 (x4 b4c b89 b45 bd8)
+def xHomesStep5 : XStep := xThen xHomesStep4 (xPutR8 (xS8 bd8))
+theorem xHomesBody5 : XBody xHomesBytes5 xHomesStep5 :=
+  XBody_next xHomesBytes4 (x4 b4c b89 b45 bd8) xHomesStep4 (xPutR8 (xS8 bd8))
+    xHomesBody4 (XBody_save (x4 b4c b89 b45 bd8) (xPutR8 (xS8 bd8)) (XSave_r88 bd8))
+
+def sEnter5 (size : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (sHomes5 W M O e m p bp di si dx cx r8) p (xAlu W M O e b02 p (xLit W M O e size)) pc
+
+theorem xEnter5OK (size alloc : XTape) (h : XBody alloc (xAlloc size)) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) (xJoin alloc xHomesBytes5)) xDrop (sEnter5 size) :=
+  xAfterFrame (xJoin alloc xHomesBytes5) (xThen (xAlloc size) xHomesStep5)
+    (XBody_next alloc xHomesBytes5 (xAlloc size) xHomesStep5 h xHomesBody5)
+
+def sHomes6 (W M O : Type1) (e : XEnv W M O) (m : M) (p bp di si dx cx r8 r9 : W) : M :=
+  xWr W M O e b08 (sHomes5 W M O e m p bp di si dx cx r8)
+    (xAlu W M O e b01 p (xLit W M O e (xS8 bd0))) r9
+
+def xHomesBytes6 : XTape := xJoin xHomesBytes5 (x4 b4c b89 b4d bd0)
+def xHomesStep6 : XStep := xThen xHomesStep5 (xPutR9 (xS8 bd0))
+theorem xHomesBody6 : XBody xHomesBytes6 xHomesStep6 :=
+  XBody_next xHomesBytes5 (x4 b4c b89 b4d bd0) xHomesStep5 (xPutR9 (xS8 bd0))
+    xHomesBody5 (XBody_save (x4 b4c b89 b4d bd0) (xPutR9 (xS8 bd0)) (XSave_r98 bd0))
+
+def sEnter6 (size : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  xSilent W M O e k (sHomes6 W M O e m p bp di si dx cx r8 r9) p (xAlu W M O e b02 p (xLit W M O e size)) pc
+
+theorem xEnter6OK (size alloc : XTape) (h : XBody alloc (xAlloc size)) :
+    XCorrect (xJoin (x4 b55 b48 b89 be5) (xJoin alloc xHomesBytes6)) xDrop (sEnter6 size) :=
+  xAfterFrame (xJoin alloc xHomesBytes6) (xThen (xAlloc size) xHomesStep6)
+    (XBody_next alloc xHomesBytes6 (xAlloc size) xHomesStep6 h xHomesBody6)

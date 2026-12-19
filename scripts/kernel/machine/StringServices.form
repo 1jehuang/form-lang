@@ -1,0 +1,246 @@
+import EntryImage
+import Effects
+
+# AMD64 interpretation: Effects algebra, DF clear, valid stable code and
+# readable/writable operands for each executed access, readable return slot
+# and valid target in final RAM. Forward copy reads the evolving memory.
+# times n T f x means f iterated unsigned(n) times on x. No disjointness
+# needed. Track ZF until its last use, not CF or other flags. The observation
+# after RET is memory, SP, PC, AX, DI, SI, DX, CX (BP/R8/R9 untouched).
+def RsTimes (W : Type1) : Type2 := W -> forall (T : Type1), (T -> T) -> T -> T
+def RsFlag (O : Type1) : Type1 := O -> O -> O
+def RsEnd (W M O : Type1) : Type1 := M -> W -> W -> W -> W -> W -> W -> W -> O
+def RsState (W M O : Type1) : Type1 := M -> W -> W -> W -> W -> W -> W -> RsFlag O -> O
+def RsStep : Type2 := forall (W M O : Type1), XEnv W M O -> RsTimes W -> RsEnd W M O -> RsState W M O
+def rsZero (W M O : Type1) (e : XEnv W M O) : W := xLit W M O e xZero
+def rsOne (W M O : Type1) (e : XEnv W M O) : W := xLit W M O e (xS8 b01)
+
+def rsMove (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (m : M) (d s n : W) (done : M -> W -> W -> O) : O :=
+  let one := rsOne W M O e;
+  let add := xAlu W M O e b01;
+  times n (M -> W -> W -> O)
+    (fun (next : M -> W -> W -> O) (ram : M) (i j : W) =>
+      next (xWr W M O e b01 ram i (xRd W M O e b01 ram j)) (add i one) (add j one)) done m d s
+
+def rsStore (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (width : XByte) (m : M) (d a n : W) (done : M -> W -> O) : O :=
+  times n (M -> W -> O)
+    (fun (next : M -> W -> O) (ram : M) (i : W) =>
+      next (xWr W M O e width ram i a) (xAlu W M O e b01 i (xLit W M O e (xS8 width)))) done m d
+
+# REPE tests equality only AFTER a comparison. Zero iterations pass the
+# original ZF to done. A mismatch consumes one slot but skips all later reads.
+def RsScanK (W O : Type1) : Type1 := W -> W -> RsFlag O -> O
+def rsScan (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (m : M) (d a n : W) (zf : RsFlag O) (done : RsScanK W O) : O :=
+  times n (RsScanK W O)
+    (fun (next : RsScanK W O) (i c : W) (old : RsFlag O) =>
+      let j := xAlu W M O e b01 i (xLit W M O e xEight);
+      let r := xAlu W M O e b02 c (rsOne W M O e);
+      xEq W M O e a (xRd W M O e b08 m i) O
+        (next j r (xTrue O)) (done j r (xFalse O))) done d n zf
+
+def rsLow (W M O : Type1) (e : XEnv W M O) (s : W) : W :=
+  xAlu W M O e b04 s (xLit W M O e (x8 bff bff bff bff b00 b00 b00 b00))
+# Argument order m SP AX DI SI DX CX ZF. JZ +3 is paired with the
+# three bytes of INC RCX it skips. INC/SUB flags are dead at return.
+
+def rsRet : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  out m (xAlu W M O e b01 sp (xLit W M O e xEight)) (xRd W M O e b08 m sp) a d s t c
+
+def rsCxDx (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp a d s t t f
+
+def rsCxSi (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp a d s t s f
+
+def rsDxSi (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp a d s s c f
+
+def rsClearSi (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp a d (rsZero W M O e) t c (xTrue O)
+
+def rsClearAx (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp (rsZero W M O e) d s t c (xTrue O)
+
+def rsAxSi (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp s d s t c f
+
+def rsEaxEsi (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp (rsLow W M O e s) d s t c f
+
+def rsAxDx (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp t d s t c f
+
+def rsSub (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  k m sp (xAlu W M O e b02 a c) d s t c f
+
+def rsJzInc (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  f (k m sp a d s t c f) (k m sp a d s t (xAlu W M O e b01 c (rsOne W M O e)) f)
+
+def rsSetZ (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  let hi := xAlu W M O e b04 a (xLit W M O e (x8 b00 bff bff bff bff bff bff bff));
+    f (k m sp (xAlu W M O e b05 hi (rsOne W M O e)) d s t c f) (k m sp hi d s t c f)
+
+def rsMovsb (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  rsMove W M O e times m d s c (fun (ram : M) (i j : W) => k ram sp a i j t (rsZero W M O e) f)
+
+def rsStosb (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  rsStore W M O e times b01 m d a c (fun (ram : M) (i : W) => k ram sp a i s t (rsZero W M O e) f)
+
+def rsStosq (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  rsStore W M O e times b08 m d a c (fun (ram : M) (i : W) => k ram sp a i s t (rsZero W M O e) f)
+
+def rsScasq (tail : RsStep) : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let k := tail W M O e times out;
+  rsScan W M O e times m d a c f (fun (i r : W) (g : RsFlag O) => k m sp a i s t r g)
+
+inductive RsRun : XTape -> RsStep -> Prop where
+  | ret : RsRun (x1 bc3) rsRet
+  | doCxDx (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 b48 b89 bd1) b) (rsCxDx p)
+  | doCxSi (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 b48 b89 bf1) b) (rsCxSi p)
+  | doDxSi (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 b48 b89 bf2) b) (rsDxSi p)
+  | doClearSi (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x2 b31 bf6) b) (rsClearSi p)
+  | doClearAx (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x2 b31 bc0) b) (rsClearAx p)
+  | doAxSi (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 b48 b89 bf0) b) (rsAxSi p)
+  | doEaxEsi (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x2 b89 bf0) b) (rsEaxEsi p)
+  | doAxDx (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 b48 b89 bd0) b) (rsAxDx p)
+  | doSub (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 b48 b29 bc8) b) (rsSub p)
+  | doJzInc (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x5 b74 b03 b48 bff bc1) b) (rsJzInc p)
+  | doSetZ (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 b0f b94 bc0) b) (rsSetZ p)
+  | doMovsb (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x2 bf3 ba4) b) (rsMovsb p)
+  | doStosb (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x2 bf3 baa) b) (rsStosb p)
+  | doStosq (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 bf3 b48 bab) b) (rsStosq p)
+  | doScasq (b : XTape) (p : RsStep) (h : RsRun b p) : RsRun (xJoin (x3 bf3 b48 baf) b) (rsScasq p)
+
+# Closed instruction derivations, independently stated final observations.
+
+def rsCopyEffect : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  rsMove W M O e times m d s t (fun (ram : M) (i j : W) =>
+    rsRet W M O e times out ram sp a i j t (rsZero W M O e) f)
+
+theorem rsCopy : RsRun entrykCopy rsCopyEffect :=
+  (RsRun_doCxDx (xJoin (x2 bf3 ba4) (x1 bc3)) (rsMovsb rsRet)
+    (RsRun_doMovsb (x1 bc3) rsRet
+    RsRun_ret))
+
+def rsFillEffect : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  rsStore W M O e times b01 m d (rsLow W M O e s) t (fun (ram : M) (i : W) =>
+    rsRet W M O e times out ram sp (rsLow W M O e s) i s t (rsZero W M O e) f)
+
+theorem rsFill : RsRun entrykFill rsFillEffect :=
+  (RsRun_doCxDx (xJoin (x2 b89 bf0) (xJoin (x2 bf3 baa) (x1 bc3))) (rsEaxEsi (rsStosb rsRet))
+    (RsRun_doEaxEsi (xJoin (x2 bf3 baa) (x1 bc3)) (rsStosb rsRet)
+    (RsRun_doStosb (x1 bc3) rsRet
+    RsRun_ret)))
+
+def rsZeroEffect : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  rsStore W M O e times b01 m d (rsLow W M O e (rsZero W M O e)) s (fun (ram : M) (i : W) =>
+    rsRet W M O e times out ram sp (rsLow W M O e (rsZero W M O e)) i (rsZero W M O e) s (rsZero W M O e) (xTrue O))
+
+theorem rsZeroRun : RsRun (xJoin entrykZero entrykFill) rsZeroEffect :=
+  (RsRun_doDxSi (xJoin (x2 b31 bf6) (xJoin (x3 b48 b89 bd1) (xJoin (x2 b89 bf0) (xJoin (x2 bf3 baa) (x1 bc3))))) (rsClearSi (rsCxDx (rsEaxEsi (rsStosb rsRet))))
+    (RsRun_doClearSi (xJoin (x3 b48 b89 bd1) (xJoin (x2 b89 bf0) (xJoin (x2 bf3 baa) (x1 bc3)))) (rsCxDx (rsEaxEsi (rsStosb rsRet)))
+    (RsRun_doCxDx (xJoin (x2 b89 bf0) (xJoin (x2 bf3 baa) (x1 bc3))) (rsEaxEsi (rsStosb rsRet))
+    (RsRun_doEaxEsi (xJoin (x2 bf3 baa) (x1 bc3)) (rsStosb rsRet)
+    (RsRun_doStosb (x1 bc3) rsRet
+    RsRun_ret)))))
+
+def rsSetWordsEffect : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  rsStore W M O e times b08 m d s t (fun (ram : M) (i : W) =>
+    rsRet W M O e times out ram sp s i s t (rsZero W M O e) f)
+
+theorem rsSetWords : RsRun entrykSetWords rsSetWordsEffect :=
+  (RsRun_doCxDx (xJoin (x3 b48 b89 bf0) (xJoin (x3 bf3 b48 bab) (x1 bc3))) (rsAxSi (rsStosq rsRet))
+    (RsRun_doAxSi (xJoin (x3 bf3 b48 bab) (x1 bc3)) (rsStosq rsRet)
+    (RsRun_doStosq (x1 bc3) rsRet
+    RsRun_ret)))
+
+def rsVacantEffect : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  let hi := (xAlu W M O e b04 (rsZero W M O e) (xLit W M O e (x8 b00 bff bff bff bff bff bff bff)));
+  rsScan W M O e times m d (rsZero W M O e) s (xTrue O) (fun (i r : W) (g : RsFlag O) =>
+    g (rsRet W M O e times out m sp (xAlu W M O e b05 hi (rsOne W M O e)) i s t r g)
+      (rsRet W M O e times out m sp hi i s t r g))
+
+theorem rsVacant : RsRun entrykVacant rsVacantEffect :=
+  (RsRun_doCxSi (xJoin (x2 b31 bc0) (xJoin (x3 bf3 b48 baf) (xJoin (x3 b0f b94 bc0) (x1 bc3)))) (rsClearAx (rsScasq (rsSetZ rsRet)))
+    (RsRun_doClearAx (xJoin (x3 bf3 b48 baf) (xJoin (x3 b0f b94 bc0) (x1 bc3))) (rsScasq (rsSetZ rsRet))
+    (RsRun_doScasq (xJoin (x3 b0f b94 bc0) (x1 bc3)) (rsSetZ rsRet)
+    (RsRun_doSetZ (x1 bc3) rsRet
+    RsRun_ret))))
+
+def rsPrefixEffect : RsStep := fun (W M O : Type1) (e : XEnv W M O) (times : RsTimes W) (out : RsEnd W M O)
+    (m : M) (sp a d s t c : W) (f : RsFlag O) =>
+  rsScan W M O e times m d t s f (fun (i r : W) (g : RsFlag O) =>
+    let corrected := xAlu W M O e b01 r (rsOne W M O e);
+    g (rsRet W M O e times out m sp (xAlu W M O e b02 s r) i s t r g)
+      (rsRet W M O e times out m sp (xAlu W M O e b02 s corrected) i s t corrected g))
+
+theorem rsPrefix : RsRun (xJoin entrykPrefix entrykPrefixDone) rsPrefixEffect :=
+  (RsRun_doCxSi (xJoin (x3 b48 b89 bd0) (xJoin (x3 bf3 b48 baf) (xJoin (x5 b74 b03 b48 bff bc1) (xJoin (x3 b48 b89 bf0) (xJoin (x3 b48 b29 bc8) (x1 bc3)))))) (rsAxDx (rsScasq (rsJzInc (rsAxSi (rsSub rsRet)))))
+    (RsRun_doAxDx (xJoin (x3 bf3 b48 baf) (xJoin (x5 b74 b03 b48 bff bc1) (xJoin (x3 b48 b89 bf0) (xJoin (x3 b48 b29 bc8) (x1 bc3))))) (rsScasq (rsJzInc (rsAxSi (rsSub rsRet))))
+    (RsRun_doScasq (xJoin (x5 b74 b03 b48 bff bc1) (xJoin (x3 b48 b89 bf0) (xJoin (x3 b48 b29 bc8) (x1 bc3)))) (rsJzInc (rsAxSi (rsSub rsRet)))
+    (RsRun_doJzInc (xJoin (x3 b48 b89 bf0) (xJoin (x3 b48 b29 bc8) (x1 bc3))) (rsAxSi (rsSub rsRet))
+    (RsRun_doAxSi (xJoin (x3 b48 b29 bc8) (x1 bc3)) (rsSub rsRet)
+    (RsRun_doSub (x1 bc3) rsRet
+    RsRun_ret))))))
+
+
+# Local contract only for count zero. Substituting identity at this count
+# does not require any assumption about iterations at positive counts.
+def RsIter : Type2 := forall (T : Type1), (T -> T) -> T -> T
+def rsNone : RsIter := fun (T : Type1) (step : T -> T) (x : T) => x
+def RsEmpty (it : RsIter) : Prop := forall (P : RsIter -> Prop), P rsNone -> P it
+
+theorem rsEmptyScan (W M O : Type1) (e : XEnv W M O) (times : RsTimes W)
+    (m : M) (d a n : W) (f : RsFlag O) (done : RsScanK W O)
+    (empty : RsEmpty (times n)) (P : O -> Prop) (h : P (done d n f)) :
+    P (rsScan W M O e times m d a n f done) :=
+  empty (fun (it : RsIter) => P (rsScan W M O e (fun (v : W) => it) m d a n f done)) h
+
+# With n=0 and incoming ZF clear, Prefix returns 0-1 (all ones), not 0.
+# With incoming ZF set it returns 0-0. Vacant always sets ZF before scanning.
+theorem rsEmptyPrefixTaken (W M O : Type1) (e : XEnv W M O) (times : RsTimes W)
+    (out : RsEnd W M O) (m : M) (sp a d n t c : W) (empty : RsEmpty (times n))
+    (P : O -> Prop) (h : P (rsRet W M O e times out m sp (xAlu W M O e b02 n n) d n t n (xTrue O))) :
+    P (rsPrefixEffect W M O e times out m sp a d n t c (xTrue O)) :=
+  empty (fun (it : RsIter) => P (rsPrefixEffect W M O e (fun (v : W) => it) out m sp a d n t c (xTrue O))) h
+
+theorem rsEmptyPrefixFallthrough (W M O : Type1) (e : XEnv W M O) (times : RsTimes W)
+    (out : RsEnd W M O) (m : M) (sp a d n t c : W) (empty : RsEmpty (times n))
+    (P : O -> Prop) (h : P (rsRet W M O e times out m sp (xAlu W M O e b02 n (xAlu W M O e b01 n (rsOne W M O e))) d n t (xAlu W M O e b01 n (rsOne W M O e)) (xFalse O))) :
+    P (rsPrefixEffect W M O e times out m sp a d n t c (xFalse O)) :=
+  empty (fun (it : RsIter) => P (rsPrefixEffect W M O e (fun (v : W) => it) out m sp a d n t c (xFalse O))) h

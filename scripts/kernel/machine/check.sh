@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Validate the actual linked file. Never execute the candidate. The normal
+# publisher has already checked the compiler pin. See docs/RESIDENT.md for
+# the assumptions on input quotation and the machine algebra.
+set -euo pipefail
+export LC_ALL=C
+q=$(cd "$(dirname "$0")" && pwd)
+src=${q%/*}
+form=$1
+kind=$2
+shift 2
+work=$(mktemp -d "${TMPDIR:-/tmp}/form-bytes.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cp "$q"/*.form "$work/"
+
+# The ordered roots must be the ones checked by this build, not a list
+# supplied by the candidate or inferred from its exported symbols.
+case $kind in
+  kernel)
+    [[ $# == 1 ]]
+    kernel=1
+    digest=$(sha256sum "$src/Architecture.form")
+    roots=$(awk '$1=="module"{print $2}' "$src/Architecture.form" | paste -sd ' ')
+    inventory=$(awk -F'"' '/^string modules /{print $2}' "$src/Build.form")
+    [[ $inventory == "2:${digest%% *} $roots" && -n $roots ]] || {
+      echo 'machine input: supervisor inventory or architecture pin mismatch' >&2; exit 1;
+    }
+    # Include local boot and service executions, not just fixed byte slices.
+    "$form" --check "$work/RawProofs.form" >"$work/raw.log" || {
+      tail -6 "$work/raw.log" >&2; exit 1;
+    }
+    set -- "$1" "${roots// /,}"
+    ;;
+  port) kernel=0; [[ $# == 1 ]]; src=$src/..; set -- "$1" PortCode ;;
+  linux) kernel=0; (( $# && $# % 2 == 0 )) ;;
+  *) exit 2 ;;
+esac
+
+# Inputs to the proof checker are closed: no symbol spelling, file path,
+# comment, string, or other arbitrary token is copied into a proposition.
+while (( $# )); do
+  file=$1
+  [[ -f $file && $2 =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]]
+  roots=${2//,/ }
+  shift 2
+  od -An -v -tx1 -- "$file" >"$work/bytes"
+  nm -n -- "$file" >"$work/symbols"
+  awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
+      -v kernel="$kernel" -v roots="$roots" -v artifact="$file" \
+      -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
+      -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
+      -f "$q/QuoteRows.awk" -f "$q/QuoteImage.awk" >"$work/unit"
+  [[ -s $work/unit ]]
+  cat "$work/unit" >>"$work/claims"
+done
+
+# Split below the host source limit. Each independent chunk must return
+# exactly one checked theorem for every requested row, in order.
+awk -v dir="$work" -v kernel="$kernel" '
+  !/^theorem Bound[0-9]+ : (XCorrect|EntryMatch) / || length($0)>110000 {exit 1}
+  {
+    if (!out || bytes + length($0) > 117000) {
+      if (out) close(out)
+      out=sprintf("%s/Proof%04d.form",dir,++files)
+      print "import MachineRows" > out
+      if (kernel) print "import DescriptorBytes" > out
+      bytes=0
+    }
+    $2="Bound" NR
+    print > out
+    bytes+=length($0)+1
+  }
+  END {if (!NR) exit 1; print NR}
+' "$work/claims" >"$work/expected"
+
+prove() {
+  local part=$1
+  if ! "$form" --check "$part" >"$part.log" 2>&1; then
+    echo 'machine proof rejected:' >&2
+    tail -6 "$part.log" >&2
+    return 1
+  fi
+}
+join() {
+  local p fail=0
+  for p in "${pids[@]}"; do wait "$p" || fail=1; done
+  pids=()
+  return "$fail"
+}
+pids=()
+for part in "$work"/Proof*.form; do
+  prove "$part" &
+  pids+=("$!")
+  if (( ${#pids[@]} == 4 )); then join; fi
+done
+join
+awk -v n="$(cat "$work/expected")" '
+  $1=="checked" && $2~/^Bound[0-9]+$/ {
+    count++
+    if ($2!="Bound" count || $3!="by" || $4!="term") bad=1
+  }
+  END {
+    if (bad || !n || count!=n) { print "incomplete machine evidence" > "/dev/stderr"; exit 1 }
+    print "Form: checked " count " linked machine propositions"
+  }
+' "$work"/Proof*.form.log

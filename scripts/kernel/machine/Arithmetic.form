@@ -1,0 +1,73 @@
+import Effects
+
+# Only consumed flags are live: CF/ZF of CMP, CF of SUB, and ZF of SHR
+# for the scan count (effective shift by zero preserves ZF). All other
+# flag fields are placeholders, never observations of those instructions.
+def xPush : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let p := xAlu W M O e b02 sp (xLit W M O e xEight);
+  k (xWr W M O e b08 m p bp) bp p pc ax di si dx cx r8 r9 cf zf
+def xSetBP : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m sp sp pc ax di si dx cx r8 r9 cf zf
+def xAlloc (d : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp (xAlu W M O e b02 sp (xLit W M O e d)) pc ax di si dx cx r8 r9 cf zf
+def xLeave : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m (xRd W M O e b08 m bp) (xAlu W M O e b01 bp (xLit W M O e xEight)) pc ax di si dx cx r8 r9 cf zf
+def xLEA (d : XTape) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp sp pc (xAlu W M O e b01 (xRip W M O e) (xLit W M O e d)) di si dx cx r8 r9 cf zf
+def xApply (op : XByte) : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp sp pc (xAlu W M O e op ax cx) di si dx cx r8 r9 cf zf
+def xCompare : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp sp pc ax di si dx cx r8 r9 (xLt W M O e ax cx) (xEq W M O e ax cx)
+def xSub : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp sp pc (xAlu W M O e b02 ax cx) di si dx cx r8 r9 (xLt W M O e ax cx) (xEq W M O e ax cx)
+def xSHR : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let y := xAlu W M O e b08 ax cx;
+  let n := xAlu W M O e b04 cx (xLit W M O e (xS8 b3f));
+  let z := xLit W M O e xZero;
+  let flag := fun (T : Type1) (t f : T) => xEq W M O e n z T (zf T t f) (xEq W M O e y z T t f);
+  k m bp sp pc y di si dx cx r8 r9 cf flag
+def xClearDX : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp sp pc ax di si (xLit W M O e xZero) cx r8 r9 xFalse xTrue
+def xDivide : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  # DX < divisor iff divisor is nonzero and the unsigned quotient fits.
+  xLt W M O e dx cx O
+    (k m bp sp pc (xWide W M O e b01 dx ax cx) di si (xWide W M O e b02 dx ax cx) cx r8 r9 cf zf)
+    (xFault W M O e m bp sp)
+def xRemainder : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp sp pc dx di si dx cx r8 r9 cf zf
+def xCmovB : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  k m bp sp pc (cf W dx ax) di si dx cx r8 r9 cf zf
+
+inductive XIns : XTape -> XStep -> Prop where
+  | push : XIns (x1 b55) xPush
+  | frame : XIns (x3 b48 b89 be5) xSetBP
+  | leave : XIns (x1 bc9) xLeave
+  | add : XIns (x3 b48 b01 bc8) (xApply b01)
+  | sub : XIns (x3 b48 b29 bc8) xSub
+  | mul : XIns (x4 b48 b0f baf bc1) (xApply b03)
+  | band : XIns (x3 b48 b21 bc8) (xApply b04)
+  | bor : XIns (x3 b48 b09 bc8) (xApply b05)
+  | bxor : XIns (x3 b48 b31 bc8) (xApply b06)
+  | shl : XIns (x3 b48 bd3 be0) (xApply b07)
+  | shr : XIns (x3 b48 bd3 be8) xSHR
+  | cmp : XIns (x3 b48 b39 bc8) xCompare
+  | cmov : XIns (x4 b48 b0f b42 bc2) xCmovB
+  | clear : XIns (x2 b31 bd2) xClearDX
+  | div : XIns (x3 b48 bf7 bf1) xDivide
+  | fromDX : XIns (x3 b48 b89 bd0) xRemainder
+  | alloc8 (a : XByte) : XIns (x4 b48 b83 bec a) (xAlloc (xS8 a))
+  | alloc32 (a b c d : XByte) : XIns (x7 b48 b81 bec a b c d) (xAlloc (xS32 a b c d))
+  | lea (a b c d : XByte) : XIns (x7 b48 b8d b05 a b c d) (xLEA (xS32 a b c d))
