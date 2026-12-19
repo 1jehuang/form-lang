@@ -2,12 +2,20 @@
 
 When a design discussion yields a concrete claim, delegate the smallest useful proof, counterexample, or measurement to a scoped lane worker while the conversation continues. Do not duplicate active work. State the contract, assumptions, metric, and acceptance test. Report whether the result is proved, observed, or open.
 
+## Form end to end. Lean is frozen
+
+Everything is built, proved and checked end to end in Form. Lean is frozen legacy: write no new Lean and do not extend existing Lean files. `scripts/check-lean-frozen.py` rejects any new or modified `.lean` file. The only allowed Lean change is deleting a file after its content is ported to Form, followed by `scripts/check-lean-frozen.py --prune`.
+
+- If Form lacks a proving ability you need (tactic, inductive form, decision procedure, library lemma), add it to Form: extend the checker in `bootstrap/` or the Form library, add a regression and rejection test, and rebootstrap. Never fall back to Lean.
+- Gates that still run `lake` are legacy cross-checks scheduled for porting (see `docs/COMPLETION.md` M5). Do not add new `lake` calls to scripts. Port a gate to Form when you touch it.
+- New docs, examples and experiments describe and use Form. Mention Lean only as legacy being retired.
+
 ## Prove the implementation in Form
 
 - Write required correctness proofs in Form (`.form`). Form must be able to check the entire proof chain without Lean. This applies to the compiler, proof checker, register allocator, machine-code generators and kernel, including memory management, scheduling and system calls.
 - Link each proof to the implementation by construction. Use the actual declarations, instructions or emitted bytes from the same build. If a proof uses a model, prove its correspondence to the implementation in Form too. A theorem about a separate copy is not enough.
 - The normal build must reject missing, stale or mismatched evidence before publishing an artifact as verified. Test this by changing the implementation to violate the claim and confirming rejection. Never count `--unverified` output as verified.
-- Use Lean as an optional independent cross-check and a source of proofs to port, not a substitute for Form. If Form cannot express or check a proof, improve Form and port the proof rather than weaken the claim. Keep existing checks intact during migration and report any Lean-only obligation as open in Form.
+- Existing Lean is only a source of proofs to port. If Form cannot express or check a proof, improve Form and port the proof rather than weaken the claim. Keep existing checks intact until their Form replacement passes, and report any Lean-only obligation as open in Form.
 
 ## Balancing parallel work
 
@@ -20,7 +28,7 @@ When a design discussion yields a concrete claim, delegate the smallest useful p
 
 ## Proof feedback
 
-Check Form proof roots with `./form --check FILE.form` and run the affected production build. For Lean reference proofs, use `scripts/check-proof.py FILE.lean ...` instead of `lake env lean FILE.lean` after building imports.
+Check Form proof roots with `./form --check FILE.form` and run the affected production build.
 
 Prefer reusable lemmas, induction and invariants for general claims, and explicit witnesses for existence. Keep inexpensive computation for finite cases and regression tests. If a proof repeatedly takes 500 ms or more, inspect it; above 2 s prioritize reformulation or explain why computation is appropriate. Do not weaken a claim to meet a timing target.
 
@@ -28,7 +36,7 @@ Prefer reusable lemmas, induction and invariants for general claims, and explici
 
 - Ship finished, validated product changes on the normal path by default. Do not add feature flags, opt-in configs, or parallel implementations just because work started as an experiment. No separate promotion ceremony is required.
 
-- Default new Lean experiments to `FormLang/Experiments/`, built explicitly. Do not import them from production modules or add them to `FormLang.lean` or a shipped executable's dependency graph. Keep native pilots and measurement harnesses separate from production builds.
+- Write experiments in Form and keep them out of production imports and shipped executables until validated. Keep native pilots and measurement harnesses separate from production builds.
 - A successful experiment is evidence, not automatic promotion. Prefer proving a theorem about an existing interface to adding syntax, primitives, axioms, or public APIs. Do not use `sorry` or new axioms to meet an acceptance test.
 - Keep useful counterexamples as regression tests, integrate validated improvements directly, recheck affected contracts, and retire redundant scaffolding. Report changes to public constructs and trusted assumptions.
 

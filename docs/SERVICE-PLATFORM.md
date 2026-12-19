@@ -1,5 +1,7 @@
 # Paired SERVICE: guest boundary and platform checks
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 **The guest is freestanding. The service is not.** Use [SERVERLESS](SERVERLESS.md)
 for the Linux entry point and [service proofs](SERVICE-PROOFS.md) for the Lean
 contracts. These are development checks. Do not use customer data or boot this

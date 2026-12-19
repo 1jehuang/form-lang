@@ -1,5 +1,7 @@
 # What release certification means
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 A **release spec** says what the artifact must do, in which environments,
 and against which alternatives and costs it is compared. A proof shows
 that particular bytes meet the spec. Approval is a separate decision:

@@ -1,5 +1,7 @@
 # M4: when a deferred leaf can be reused
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 [Sys.TsoReclaim.retire_safe](../FormLang/Sys/TsoReclaim.lean) covers **one**
 retired mapping in a stable root. At a permitted `paging::retire_stale` return,
 no scanned CPU can obtain the old frame through this mapping by a hit, eligible

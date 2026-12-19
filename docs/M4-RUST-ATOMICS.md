@@ -1,5 +1,7 @@
 # M4: x86-TSO, fences and Rust contracts
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 **Keep Loom and Shuttle.** These checks cover a memory model and selected
 implementation paths, not arbitrary kernel executions or compiler optimizations.
 

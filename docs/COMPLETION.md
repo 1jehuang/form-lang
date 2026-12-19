@@ -158,6 +158,15 @@ requirements below.
 - [x] M1.7 Remove Lean and external parser dependencies from ordinary builds (`scripts/check-lean-free.py`).
 - [x] M1.8 Audit native roots and independently rebuild the pinned seed (`./form --audit`, `scripts/bootstrap.sh --check-reference`). This does not authenticate the checkout.
 
+## M5: Form end to end, retire Lean
+
+Lean is frozen ([policy](../AGENTS.md#form-end-to-end-lean-is-frozen)). Every claim must be checked by Form alone.
+
+- [x] M5.1 Freeze Lean: reject new or changed `.lean` files (`scripts/check-lean-frozen.py`, baseline `config/lean-frozen.sha256`).
+- [ ] M5.2 Port every gate that calls `lake` to Form checks (M4, boot refinement, resident, serverless, service proofs, KVM, mailbox, release, TSO scripts).
+- [ ] M5.3 Port the Lean library (`FormLang/**/*.lean`, `scripts/*.lean`, `Audit.lean`) to Form, adding the proving abilities Form lacks, and delete each ported file.
+- [ ] M5.4 Remove `lakefile.toml`, `lean-toolchain` and `FormLang.lean` once the baseline is empty.
+
 ## M3: Framekernel integration
 
 - [x] M3.1 Reconcile HAL substitutions with Framekernel's co-development inventory ([scoped audit](M2-CACHE.md#framekernel-handoff), `a7c6840`).

@@ -1,5 +1,7 @@
 # Form Kernel
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 ## Linux applications
 
 Form Kernel boots an x86-64 supervisor written in Form and runs a Linux

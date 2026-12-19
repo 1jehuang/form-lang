@@ -198,7 +198,7 @@ PATH='' ./form --bootstrap "$d/build"
 PATH='' "$d/build/form3" --audit
 ```
 
-Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
+Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. Form is built, proved and checked end to end in Form. The remaining Lean sources are frozen legacy being ported, and no new Lean is accepted (`scripts/check-lean-frozen.py`). To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
 ## What remains open
 
@@ -214,4 +214,4 @@ See [Contributing](CONTRIBUTING.md) for the checks to run and what to include in
 
 Form is source-available under the [FormLang Community License 1.0](LICENSE). Evaluation, learning, research, development and testing outside production are permitted regardless of valuation. Production use has eligibility requirements, including a US$200 million valuation threshold that also applies to controlling parents. See the license for the full terms.
 
-[Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Form Kernel](docs/RESIDENT.md) · [Paired demo](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)
+[Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Legacy Lean (frozen)](docs/LEAN-REFERENCE.md) · [Form Kernel](docs/RESIDENT.md) · [Paired demo](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)

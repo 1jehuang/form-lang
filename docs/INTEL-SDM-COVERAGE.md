@@ -1,5 +1,7 @@
 # Intel SDM coverage and hardware models
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 Lean checks consequences of a transcription, **not** Intel conformance or
 silicon behavior. Independent review of the packed-add transcription is
 pending. Record the document digests, theorem names, scope and reviewed

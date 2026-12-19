@@ -1,5 +1,7 @@
 # What the Form checkers prove
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 This page covers proof checkers, not the [Form Kernel operating system](RESIDENT.md#linux-applications).
 For writing proofs, start with the [language guide](FORM-LANGUAGE.md).
 To exercise all three checkers, run `./form --check examples/mixed.form`

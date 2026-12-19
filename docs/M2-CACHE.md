@@ -1,5 +1,7 @@
 # M2 and M3: boot, memory isolation and kernel leaves
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 Run from the checkout root with the [Linux build tools](COMPLETION.md#reproduce-the-development-gates),
 including both QEMU targets. These checks need no sibling kernel. Use the
 [paired SERVICE](ARCHITECTURE-COVERAGE.md) and allocator fixtures only for

@@ -1,5 +1,7 @@
 # M1: compiler, file and execution evidence
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 Use the [Form host](FORM-HOST.md) for development. The reference checks the compiler against
 Lean and RV64/QEMU. Matching bytes alone proves neither correctness nor origin.
 

@@ -1,5 +1,7 @@
 # M5 and M6: architecture to binary
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 Use this inventory for the paired SERVICE image, not the allocator boot
 fixture, mailbox pilot, [Form Kernel](RESIDENT.md) or a release decision.
 For every proposed change, identify the observable contract, allowed worlds,

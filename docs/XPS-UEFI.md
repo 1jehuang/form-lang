@@ -1,5 +1,7 @@
 # XPS: from a returning Form UEFI application to an OS event
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 **The XPS ran the scanner and event relay under Linux. Only OVMF ran the
 EFI application against firmware. The laptop did not reboot.** Native
 Form proves the linked scan loops under restricted x86 semantics, the

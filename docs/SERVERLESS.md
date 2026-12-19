@@ -1,5 +1,7 @@
 # Paired serverless kernel
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 **Development only. Do not deploy or use customer data.** This x86-64 QEMU image boots
 two preloaded bytecode jobs, not arbitrary executables. Public ingress uses one job plus
 a fixed sentinel. For repeated batches on one reused CPL3 arena and up to 16 accounts,

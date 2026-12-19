@@ -1,4 +1,10 @@
-# Lean reference proofs
+# Legacy Lean proofs (frozen)
+
+> Lean is frozen. Form is built, proved and checked end to end in Form.
+> Do not add or edit Lean. `scripts/check-lean-frozen.py` rejects new or
+> changed `.lean` files. Port results to Form, then delete the Lean file and
+> run `scripts/check-lean-frozen.py --prune`. If Form lacks a needed proving
+> ability, add it to Form. Progress is tracked as M5 in [the roadmap](COMPLETION.md).
 
 Use [FormLang](../FormLang.lean) to check the reference models. A Lean result
 is not automatically a [native Form proof](FORM-HOST.md#follow-a-proof), a claim about

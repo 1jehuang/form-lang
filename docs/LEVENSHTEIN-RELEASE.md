@@ -1,5 +1,7 @@
 # Levenshtein proofs and AVX2 review
 
+> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+
 **Not approved for publication.** Only `demo-copy/toy-v6/exact-scope` is
 [registered](../config/runtime-policies.json). Neither `Released` proofs nor
 technical review authorize the [proposed AVX2 release spec](../config/review/vertical-avx2-v1.json).
