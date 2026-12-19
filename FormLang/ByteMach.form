@@ -217,3 +217,126 @@ theorem bwhile_exact (B r : Nat) (body : BStmt) (c : Cost) (I : Nat -> BSt -> Pr
                         (fun (hw : BEval B (swhile r body) st1 st2 (loopC n (cadd (cadd brC c) brC))) (i2 : I zero st2) =>
                           ex_intro (fun (st3 : BSt) => And (BEval B (swhile r body) st st3 (loopC (succ n) (cadd (cadd brC c) brC))) (I zero st3)) st2
                             (and_intro (be_wnz B r body st st1 st2 c (loopC n (cadd (cadd brC c) brC)) nz hb hw) i2)))))))
+
+# ---- `bulkCopy8` (ByteMem): word-granular copy of `r2` words from word
+# address `r1` to word address `r0`, via 8-byte loads and stores.
+def q16 : Nat := sixteenB
+def q17 : Nat := succ q16
+def q18 : Nat := succ q17
+def q19 : Nat := succ q18
+def q20 : Nat := succ q19
+def q21 : Nat := succ q20
+def body8 : BStmt :=
+  sseq (sseq (sseq (sseq (sbasic (bld w64 eight q21 q20)) (sbasic (bstr w64 eight q19 q21)))
+    (sbasic (badd q19 q19 q16))) (sbasic (badd q20 q20 q16))) (sbasic (bsub q18 q18 q16))
+def prelude8 : BStmt :=
+  sseq (sseq (sseq (sseq (sbasic (bli q16 one)) (sbasic (bli q17 zero))) (sbasic (badd q18 two q17)))
+    (sbasic (badd q19 zero q17))) (sbasic (badd q20 one q17))
+def bulkCopy8 : BStmt := sseq prelude8 (swhile q18 body8)
+
+theorem body8_r16 (B : Nat) (st : BSt) (h : Eq Nat (bregs st q16) one) : Eq Nat (bregs (bsrun B body8 st) q16) one := h
+
+# Order helpers.
+theorem lt_le (x y z : Nat) (h : Lt x y) (k : Holds (leb y z)) : Lt x z := bn_leb_trans (succ x) y z h k
+theorem lt_add_l (a j k : Nat) (h : Lt j k) : Lt (add a j) (add a k) := bn_leb_add_mono_left a (succ j) k h
+theorem lt_or_ge (j m : Nat) : Or (Lt j m) (Holds (leb m j)) :=
+  bn_bit_cases (leb (succ j) m) (Or (Lt j m) (Holds (leb m j)))
+    (fun (e : Eq Bit (leb (succ j) m) yes) => @or_inl (Lt j m) (Holds (leb m j)) e)
+    (fun (e : Eq Bit (leb (succ j) m) no) => @or_inr (Lt j m) (Holds (leb m j)) (bn_leb_no (succ j) m e))
+theorem eight_pos : Holds (leb one eight) := eq_refl yes
+theorem md_small (B : Nat) (hB : Holds (leb one B)) (y : Nat) (h : Lt y B) : Eq Nat (md B y) y :=
+  divmod_of B hB y zero h (Eq Nat (md B y) y) (fun (p : Eq Nat (dv B y) zero) (q : Eq Nat (md B y) y) => q)
+theorem aligned8 (y : Nat) : Aligned w64 (mulR eight y) :=
+  @eq_subst Nat (add zero (mulR eight y)) (mulR eight y) (fun (z : Nat) => Eq Nat (md eight z) zero) (bn_zero_add (mulR eight y))
+    (divmod_of eight eight_pos zero y (eq_refl yes) (Eq Nat (md eight (add zero (mulR eight y))) zero)
+      (fun (p : Eq Nat (dv eight (add zero (mulR eight y))) y) (q : Eq Nat (md eight (add zero (mulR eight y))) zero) => q))
+
+# Copied prefix: words `[dst, dst + i)` hold `src`'s, all bytes outside
+# `[8dst, 8dst + 8i)` unchanged.
+def Out : Nat -> Nat -> Nat -> Prop := fun (D L x : Nat) => Or (Lt x D) (Holds (leb (add D L) x))
+def Cop : Mem -> Nat -> Nat -> Nat -> Mem -> Prop := fun (m0 : Mem) (dst src i : Nat) (M : Mem) =>
+  And (forall (j : Nat), Lt j (mulR eight i) -> Eq Nat (M (add (mulR eight dst) j)) (m0 (add (mulR eight src) j)))
+      (forall (x : Nat), Out (mulR eight dst) (mulR eight i) x -> Eq Nat (M x) (m0 x))
+def Disj : Nat -> Nat -> Nat -> Prop := fun (dst src n : Nat) => Or (Holds (leb (add src n) dst)) (Holds (leb (add dst n) src))
+
+# The source bytes of the next word are outside the copied prefix.
+theorem src_out (dst src n i j2 : Nat) (hi : Lt i n) (hj : Lt j2 eight) (hd : Disj dst src n) : Out (mulR eight dst) (mulR eight i) (add (mulR eight (add src i)) j2) :=
+  hd (Out (mulR eight dst) (mulR eight i) (add (mulR eight (add src i)) j2))
+    (fun (h : Holds (leb (add src n) dst)) => @or_inl (Lt (add (mulR eight (add src i)) j2) (mulR eight dst)) (Holds (leb (add (mulR eight dst) (mulR eight i)) (add (mulR eight (add src i)) j2)))
+      (lt_le (add (mulR eight (add src i)) j2) (add (mulR eight (add src i)) eight) (mulR eight dst) (lt_add_l (mulR eight (add src i)) j2 eight hj)
+        (bn_leb_trans (mulR eight (add src (succ i))) (mulR eight (add src n)) (mulR eight dst)
+          (mul_mono eight (add src (succ i)) (add src n) (bn_leb_add_mono_left src (succ i) n hi))
+          (mul_mono eight (add src n) dst h))))
+    (fun (h : Holds (leb (add dst n) src)) => @or_inr (Lt (add (mulR eight (add src i)) j2) (mulR eight dst)) (Holds (leb (add (mulR eight dst) (mulR eight i)) (add (mulR eight (add src i)) j2)))
+      (@eq_subst Nat (mulR eight (add dst i)) (add (mulR eight dst) (mulR eight i)) (fun (z : Nat) => Holds (leb z (add (mulR eight (add src i)) j2))) (mul_add eight dst i)
+        (bn_leb_trans (mulR eight (add dst i)) (mulR eight (add src i)) (add (mulR eight (add src i)) j2)
+          (mul_mono eight (add dst i) (add src i)
+            (bn_leb_trans (add dst i) (add dst n) (add src i) (bn_leb_add_mono_left dst i n (bn_leb_trans i (succ i) n (leb_succ_self i) hi))
+              (bn_leb_trans (add dst n) src (add src i) h (bn_leb_add src i))))
+          (bn_leb_add (mulR eight (add src i)) j2))))
+
+theorem leb_cancel_r (a b : Nat) : forall (c : Nat), Holds (leb (add a c) (add b c)) -> Holds (leb a b) :=
+  natInd (fun (c : Nat) => Holds (leb (add a c) (add b c)) -> Holds (leb a b))
+    (fun (h : Holds (leb a b)) => h)
+    (fun (c : Nat) (ih : Holds (leb (add a c) (add b c)) -> Holds (leb a b)) (h : Holds (leb (add a c) (add b c))) => ih h)
+theorem lt_cancel_l (c a b : Nat) (h : Lt (add c a) (add c b)) : Lt a b :=
+  leb_cancel_r (succ a) b c
+    (@eq_subst Nat (add c b) (add b c) (fun (z : Nat) => Holds (leb (add (succ a) c) z)) (bn_add_comm c b)
+      (@eq_subst Nat (succ (add c a)) (add (succ a) c) (fun (z : Nat) => Holds (leb z (add c b)))
+        (@eq_trans Nat (succ (add c a)) (succ (add a c)) (add (succ a) c)
+          (@eq_congr Nat Nat (add c a) (add a c) succ (bn_add_comm c a)) (@eq_symm Nat (add (succ a) c) (succ (add a c)) (bn_succ_add a c)))
+        h))
+# `8 (d + i) + j2 = 8 d + (8 i + j2)`
+theorem shift8 (d i j2 : Nat) : Eq Nat (add (mulR eight (add d i)) j2) (add (mulR eight d) (add (mulR eight i) j2)) :=
+  @eq_trans Nat (add (mulR eight (add d i)) j2) (add (add (mulR eight d) (mulR eight i)) j2) (add (mulR eight d) (add (mulR eight i) j2))
+    (@eq_congr Nat Nat (mulR eight (add d i)) (add (mulR eight d) (mulR eight i)) (fun (z : Nat) => add z j2) (mul_add eight d i))
+    (bn_add_assoc (mulR eight d) (mulR eight i) j2)
+
+theorem cop_low (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hin : forall (j : Nat), Lt j (mulR eight i) -> Eq Nat (M (add (mulR eight dst) j)) (m0 (add (mulR eight src) j))) (j : Nat) (l : Lt j (mulR eight i)) : Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight dst) j)) (m0 (add (mulR eight src) j)) :=
+  @eq_trans Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight dst) j)) (M (add (mulR eight dst) j)) (m0 (add (mulR eight src) j))
+    (wrLE_low B M (add (mulR eight dst) j) eight (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))
+      (@eq_subst Nat (add (mulR eight dst) (mulR eight i)) (mulR eight (add dst i)) (fun (z : Nat) => Lt (add (mulR eight dst) j) z) (@eq_symm Nat (mulR eight (add dst i)) (add (mulR eight dst) (mulR eight i)) (mul_add eight dst i))
+        (lt_add_l (mulR eight dst) j (mulR eight i) l)))
+    (hin j l)
+theorem cop_hit (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hout : forall (x : Nat), Out (mulR eight dst) (mulR eight i) x -> Eq Nat (M x) (m0 x)) (j2 : Nat) (h2 : Lt j2 eight) : Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight (add dst i)) j2)) (m0 (add (mulR eight (add src i)) j2)) :=
+  @eq_trans Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight (add dst i)) j2)) (md B (M (add (mulR eight (add src i)) j2))) (m0 (add (mulR eight (add src i)) j2))
+    (wrLE_rdLE_hit B hB M M eight (mulR eight (add dst i)) (mulR eight (add src i)) j2 h2)
+    (@eq_subst Nat (m0 (add (mulR eight (add src i)) j2)) (M (add (mulR eight (add src i)) j2)) (fun (z : Nat) => Eq Nat (md B z) (m0 (add (mulR eight (add src i)) j2)))
+      (@eq_symm Nat (M (add (mulR eight (add src i)) j2)) (m0 (add (mulR eight (add src i)) j2)) (hout (add (mulR eight (add src i)) j2) (src_out dst src n i j2 hi h2 hd)))
+      (md_small B hB (m0 (add (mulR eight (add src i)) j2)) (hwf (add (mulR eight (add src i)) j2))))
+theorem cop_out (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hout : forall (x : Nat), Out (mulR eight dst) (mulR eight i) x -> Eq Nat (M x) (m0 x)) (x : Nat) (ho : Out (mulR eight dst) (add (mulR eight i) eight) x) : Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) x) (m0 x) :=
+  ho (Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) x) (m0 x))
+    (fun (l : Lt x (mulR eight dst)) =>
+      @eq_trans Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) x) (M x) (m0 x)
+        (wrLE_low B M x eight (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i))) (lt_le x (mulR eight dst) (mulR eight (add dst i)) l (mul_mono eight dst (add dst i) (bn_leb_add dst i))))
+        (hout x (@or_inl (Lt x (mulR eight dst)) (Holds (leb (add (mulR eight dst) (mulR eight i)) x)) l)))
+    (fun (r : Holds (leb (add (mulR eight dst) (add (mulR eight i) eight)) x)) =>
+      @eq_trans Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) x) (M x) (m0 x)
+        (wrLE_high B M x eight (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))
+          (@eq_subst Nat (add (mulR eight dst) (add (mulR eight i) eight)) (add (mulR eight (add dst i)) eight) (fun (z : Nat) => Holds (leb z x))
+            (@eq_symm Nat (add (mulR eight (add dst i)) eight) (add (mulR eight dst) (add (mulR eight i) eight)) (shift8 dst i eight)) r))
+        (hout x (@or_inr (Lt x (mulR eight dst)) (Holds (leb (add (mulR eight dst) (mulR eight i)) x))
+          (bn_leb_trans (add (mulR eight dst) (mulR eight i)) (add (mulR eight dst) (add (mulR eight i) eight)) x
+            (@eq_subst Nat (add (add (mulR eight dst) (mulR eight i)) eight) (add (mulR eight dst) (add (mulR eight i) eight)) (fun (z : Nat) => Holds (leb (add (mulR eight dst) (mulR eight i)) z))
+              (bn_add_assoc (mulR eight dst) (mulR eight i) eight) (bn_leb_add (add (mulR eight dst) (mulR eight i)) eight))
+            r))))
+theorem cop_ge (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat) (hi : Lt i n) (hd : Disj dst src n) (hout : forall (x : Nat), Out (mulR eight dst) (mulR eight i) x -> Eq Nat (M x) (m0 x)) (j : Nat) (hj : Lt j (add (mulR eight i) eight)) (hg : Holds (leb (mulR eight i) j)) : Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight dst) j)) (m0 (add (mulR eight src) j)) :=
+  bn_leb_ex (mulR eight i) j hg (Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight dst) j)) (m0 (add (mulR eight src) j)))
+    (fun (j2 : Nat) (hej : Eq Nat j (add (mulR eight i) j2)) =>
+      @eq_subst Nat (add (mulR eight i) j2) j (fun (z : Nat) => Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight dst) z)) (m0 (add (mulR eight src) z))) (@eq_symm Nat j (add (mulR eight i) j2) hej)
+        (@eq_subst Nat (add (mulR eight (add dst i)) j2) (add (mulR eight dst) (add (mulR eight i) j2)) (fun (z : Nat) => Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) z) (m0 (add (mulR eight src) (add (mulR eight i) j2)))) (shift8 dst i j2)
+          (@eq_subst Nat (add (mulR eight (add src i)) j2) (add (mulR eight src) (add (mulR eight i) j2)) (fun (z : Nat) => Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight (add dst i)) j2)) (m0 z)) (shift8 src i j2)
+            (cop_hit B hB m0 M hwf dst src n i hi hd hout j2
+              (lt_cancel_l (mulR eight i) j2 eight (@eq_subst Nat j (add (mulR eight i) j2) (fun (z : Nat) => Lt z (add (mulR eight i) eight)) hej hj))))))
+theorem copy_step (B : Nat) (hB : Holds (leb one B)) (m0 M : Mem) (hwf : WF B m0) (dst src n i : Nat)
+    (hi : Lt i n) (hd : Disj dst src n) (hc : Cop m0 dst src i M) : Cop m0 dst src (succ i) (wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) :=
+  hc (Cop m0 dst src (succ i) (wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))))
+    (fun (hin : forall (j : Nat), Lt j (mulR eight i) -> Eq Nat (M (add (mulR eight dst) j)) (m0 (add (mulR eight src) j)))
+         (hout : forall (x : Nat), Out (mulR eight dst) (mulR eight i) x -> Eq Nat (M x) (m0 x)) =>
+      @and_intro (forall (j : Nat), Lt j (add (mulR eight i) eight) -> Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight dst) j)) (m0 (add (mulR eight src) j)))
+                 (forall (x : Nat), Out (mulR eight dst) (add (mulR eight i) eight) x -> Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) x) (m0 x))
+        (fun (j : Nat) (hj : Lt j (add (mulR eight i) eight)) =>
+          lt_or_ge j (mulR eight i) (Eq Nat ((wrLE B eight M (mulR eight (add dst i)) (rdLE B eight M (mulR eight (add src i)))) (add (mulR eight dst) j)) (m0 (add (mulR eight src) j)))
+            (fun (hl : Lt j (mulR eight i)) => cop_low B hB m0 M hwf dst src n i hi hd hin j hl)
+            (fun (hg : Holds (leb (mulR eight i) j)) => cop_ge B hB m0 M hwf dst src n i hi hd hout j hj hg))
+        (cop_out B hB m0 M hwf dst src n i hi hd hout))
