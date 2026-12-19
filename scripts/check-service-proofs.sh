@@ -52,6 +52,8 @@ lake env lean scripts/proof-witness/PilotAudit.lean
 lake env lean scripts/kernel/Audit.lean
 # Form port of scripts/proof-witness/Pump.lean (about 11s, decided by kernel evaluation).
 ./form --check FormLang/ServicePump.form >/dev/null
+# Form port of Sys/KServicePump.lean (five theorems on the shipped pump, DATA mutant).
+python3 -B scripts/check-kservicepump-form.py
 if (( $# )); then
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Check.lean
     FORM_PROOF_IMAGE=$1 lake env lean scripts/proof-witness/Run.lean
