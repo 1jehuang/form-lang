@@ -214,6 +214,12 @@ GATES = [
      'svP zero zero (svP six eight',
      'svP zero zero (svP seven eight',
      'sv_decoded'),
+    ('NatAsm',
+     ['as_twice_correct', 'as_ex_block'],
+     # The block's first op is claimed to load 6 instead of 7.
+     'icons (asLi one seven) (icons (asSt zero one)',
+     'icons (asLi one six) (icons (asSt zero one)',
+     'as_ex_block'),
     ('S2TermUniverseBase',
      ['tubProd', 'tubRest', 'SeparatedAlgebra', 'tub_appK', 'tub_ex_prod'],
      # The product of 2 and 3 with code 1 is claimed to be 5.
