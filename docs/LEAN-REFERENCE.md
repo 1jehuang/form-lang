@@ -256,11 +256,13 @@ with zero or change just one of two [shared premises](../FormLang/Architecture/S
 Two more controls select the branch for `1` instead of `0` in
 [`seed`](../FormLang/Sys/KReadyProgressBatch.lean) and replace an inner
 [`Query.read`](../FormLang/Sys/KReadyProgressScan.lean) owner with the
-outer owner, also a Nat. Both must fail in the intended theorem without
-replacing the previous proof frame. A separate 1,024-dependency test
-compares the emitted postfix operands to an independent sequence. The
-proof leaves have the same type, so checking the type alone would not
-detect a swapped reference.
+outer owner, also a Nat. Linux, direct KVM and QEMU TCG rejected the
+single-byte proof edits at `M_T45_1` and `M_T11_eq`, respectively. The
+previous 1,012,792-byte and 495,048-byte frames stayed byte-identical.
+
+A separate 1,024-dependency test compares the emitted postfix operands
+to an independent sequence. The proof leaves have the same type, so a
+type check alone would not detect a swapped reference.
 
 #### Whole-module surveys
 
