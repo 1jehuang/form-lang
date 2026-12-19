@@ -203,7 +203,7 @@ pinned snapshot. The ZIP carries that snapshot, the generated witness,
 recorded revision is the reviewed proof input revision, **not** live HEAD.
 
 For these non-toy entries, allow 1–4,096 candidate bytes, 131,072 bytes per
-source or registry, and 786,432 total source bytes including the generated
+source or registry, and 1,048,576 total source bytes including the generated
 root. The normal proof budgets still apply. The host ZIP is bounded at 128
 entries and 8 MiB. A fitting candidate can still exceed a checker or archive
 limit. Budget exhaustion is a refusal, not a proof of incorrectness.
