@@ -148,3 +148,133 @@ theorem forwarded (b : Buf) (m : Heap) (a v : Nat) : Eq Nat (readB (bsnoc b a v)
     (fun (x y : Nat) (t : Buf) (ih : forall (acc : ONat), Eq Nat (getD (bufRec (fun (x : Buf) => ONat -> ONat) (fun (acc : ONat) => acc)
         (fun (x v : Nat) (t : Buf) (r : ONat -> ONat) (acc : ONat) => r (pick ONat (beq x a) (osome v) acc)) (bsnoc t a v) acc) (m a)) v)
       (acc : ONat) => ih (pick ONat (beq x a) (osome y) acc)) b onone
+
+# Simulation of one TSO thread step by SC replay (Lean `local_sim`). The
+# target of an `exec1` result is transported through `LGoal`, which is
+# trivially true on `rnone`.
+def LGoal : Th -> Heap -> Ops -> Res -> Prop := fun (s : Th) (n : Heap) (p : Ops) (x : Res) =>
+  resRec (fun (x : Res) => Prop) Truth (fun (r2 : Heap) (b2 : Buf) (n2 : Heap) => Ex Th (fun (u : Th) => And (SReplay s n u n2) (Lag p r2 b2 u))) x
+
+theorem nil_case (o : TOp) (p : Ops) (r : Heap) (s : Th) (n : Heap) (r2 : Heap) (n2 : Heap)
+    (e : Eq Res (exec1 o r bnil n) (rsome r2 bnil n2)) (a : Eq Th s (mkTh (ocons o p) r bnil)) :
+    Ex Th (fun (u : Th) => And (SReplay s n u n2) (Lag p r2 bnil u)) :=
+  ex_intro (fun (u : Th) => And (SReplay s n u n2) (Lag p r2 bnil u)) (mkTh p r2 bnil)
+    (@and_intro (SReplay s n (mkTh p r2 bnil) n2) (Eq Th (mkTh p r2 bnil) (mkTh p r2 bnil))
+      (@eq_subst Th (mkTh (ocons o p) r bnil) s (fun (z : Th) => SReplay z n (mkTh p r2 bnil) n2) (@eq_symm Th s (mkTh (ocons o p) r bnil) a)
+        (sreplay_step (mkTh (ocons o p) r bnil) n (mkTh p r2 bnil) n2 (mkTh p r2 bnil) n2 (slocal_run o p r n r2 bnil n2 e) (sreplay_refl (mkTh p r2 bnil) n2)))
+      (eq_refl (mkTh p r2 bnil)))
+
+theorem retire_case (o : TOp) (p : Ops) (r : Heap) (s : Th) (n : Heap) (r2 : Heap) (n2 : Heap)
+    (e : Eq Res (exec1 o r bnil n) (rsome r2 bnil n2)) : forall (b : Buf), Lag (ocons o p) r b s -> LGoal s n p (retire b (rsome r2 bnil n2)) :=
+  bufInd (fun (b : Buf) => Lag (ocons o p) r b s -> LGoal s n p (retire b (rsome r2 bnil n2)))
+    (fun (a : Eq Th s (mkTh (ocons o p) r bnil)) => nil_case o p r s n r2 n2 e a)
+    (fun (x v : Nat) (t : Buf) (ih : Lag (ocons o p) r t s -> LGoal s n p (retire t (rsome r2 bnil n2))) (a : Lag (ocons o p) r (bcons x v t) s) => truth)
+
+def LastB : Buf -> Prop := fun (b : Buf) => Or (Eq Buf b bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf b (bsnoc l x y)))))
+theorem buf_last : forall (b : Buf), LastB b :=
+  bufInd LastB (@or_inl (Eq Buf bnil bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf bnil (bsnoc l x y))))) (eq_refl bnil))
+    (fun (a v : Nat) (t : Buf) (ih : LastB t) =>
+      ih (LastB (bcons a v t))
+        (fun (e : Eq Buf t bnil) =>
+          @eq_subst Buf bnil t (fun (z : Buf) => LastB (bcons a v z)) (@eq_symm Buf t bnil e)
+            (@or_inr (Eq Buf (bcons a v bnil) bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf (bcons a v bnil) (bsnoc l x y)))))
+              (ex_intro (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf (bcons a v bnil) (bsnoc l x y)))) bnil
+                (ex_intro (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf (bcons a v bnil) (bsnoc bnil x y))) a
+                  (ex_intro (fun (y : Nat) => Eq Buf (bcons a v bnil) (bsnoc bnil a y)) v (eq_refl (bcons a v bnil)))))))
+        (fun (k : Ex Buf (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf t (bsnoc l x y))))) =>
+          k (LastB (bcons a v t)) (fun (l : Buf) (k2 : Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf t (bsnoc l x y)))) =>
+            k2 (LastB (bcons a v t)) (fun (x : Nat) (k3 : Ex Nat (fun (y : Nat) => Eq Buf t (bsnoc l x y))) =>
+              k3 (LastB (bcons a v t)) (fun (y : Nat) (e : Eq Buf t (bsnoc l x y)) =>
+                @or_inr (Eq Buf (bcons a v t) bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf (bcons a v t) (bsnoc l x y)))))
+                  (ex_intro (fun (l2 : Buf) => Ex Nat (fun (x2 : Nat) => Ex Nat (fun (y2 : Nat) => Eq Buf (bcons a v t) (bsnoc l2 x2 y2)))) (bcons a v l)
+                    (ex_intro (fun (x2 : Nat) => Ex Nat (fun (y2 : Nat) => Eq Buf (bcons a v t) (bsnoc (bcons a v l) x2 y2))) x
+                      (ex_intro (fun (y2 : Nat) => Eq Buf (bcons a v t) (bsnoc (bcons a v l) x y2)) y
+                        (@eq_congr Buf Buf t (bsnoc l x y) (bcons a v) e)))))))))
+
+def RGoal2 : TOp -> Ops -> Heap -> Heap -> Th -> Heap -> Buf -> Prop := fun (o : TOp) (p : Ops) (r r2 : Heap) (s : Th) (n : Heap) (b : Buf) =>
+  Lag (ocons o p) r b s -> Ex Th (fun (u : Th) => And (SReplay s n u n) (Lag p r2 b u))
+theorem reg_case (o : TOp) (p : Ops) (r r2 : Heap) (s : Th) (n : Heap)
+    (e0 : forall (m : Heap), Eq Res (exec1 o r bnil m) (rsome r2 bnil m)) (b : Buf) : RGoal2 o p r r2 s n b :=
+  buf_last b (RGoal2 o p r r2 s n b)
+    (fun (eb : Eq Buf b bnil) =>
+      @eq_subst Buf bnil b (RGoal2 o p r r2 s n) (@eq_symm Buf b bnil eb)
+        (fun (a : Eq Th s (mkTh (ocons o p) r bnil)) => nil_case o p r s n r2 n (e0 n) a))
+    (fun (k : Ex Buf (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf b (bsnoc l x y))))) =>
+      k (RGoal2 o p r r2 s n b) (fun (l : Buf) (k2 : Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Eq Buf b (bsnoc l x y)))) =>
+        k2 (RGoal2 o p r r2 s n b) (fun (x : Nat) (k3 : Ex Nat (fun (y : Nat) => Eq Buf b (bsnoc l x y))) =>
+          k3 (RGoal2 o p r r2 s n b) (fun (y : Nat) (eb : Eq Buf b (bsnoc l x y)) =>
+            @eq_subst Buf (bsnoc l x y) b (RGoal2 o p r r2 s n) (@eq_symm Buf b (bsnoc l x y) eb)
+              (fun (a : Lag (ocons o p) r (bsnoc l x y) s) =>
+                ex_intro (fun (u : Th) => And (SReplay s n u n) (Lag p r2 (bsnoc l x y) u)) s
+                  (@and_intro (SReplay s n s n) (Lag p r2 (bsnoc l x y) s) (sreplay_refl s n)
+                    (follow p r r2 o x y (fun (m : Heap) => slocal_run o p r (upd m x y) r2 bnil (upd m x y) (e0 (upd m x y))) l s a)))))))
+
+def LdG : Nat -> Nat -> Ops -> Heap -> Th -> Heap -> Buf -> Prop := fun (rd ra : Nat) (p : Ops) (r : Heap) (s : Th) (n : Heap) (b : Buf) =>
+  Lag (ocons (basic (ld rd ra)) p) r b s -> Ex Th (fun (u : Th) => And (SReplay s n u n) (Lag p (upd r rd (readB b n (r ra))) b u))
+theorem ld_case (rd ra : Nat) (p : Ops) (r : Heap) (s : Th) (n : Heap) (b : Buf)
+    (ok : Or (Eq Buf b bnil) (Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r ra) v))))) : LdG rd ra p r s n b :=
+  ok (LdG rd ra p r s n b)
+    (fun (eb : Eq Buf b bnil) =>
+      @eq_subst Buf bnil b (LdG rd ra p r s n) (@eq_symm Buf b bnil eb)
+        (fun (a : Eq Th s (mkTh (ocons (basic (ld rd ra)) p) r bnil)) =>
+          nil_case (basic (ld rd ra)) p r s n (upd r rd (readB bnil n (r ra))) n (eq_refl (rsome (upd r rd (readB bnil n (r ra))) bnil n)) a))
+    (fun (k : Ex Buf (fun (l : Buf) => Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r ra) v)))) =>
+      k (LdG rd ra p r s n b) (fun (l : Buf) (k2 : Ex Nat (fun (v : Nat) => Eq Buf b (bsnoc l (r ra) v))) =>
+        k2 (LdG rd ra p r s n b) (fun (v : Nat) (eb : Eq Buf b (bsnoc l (r ra) v)) =>
+          @eq_subst Buf (bsnoc l (r ra) v) b (LdG rd ra p r s n) (@eq_symm Buf b (bsnoc l (r ra) v) eb)
+            (fun (a : Lag (ocons (basic (ld rd ra)) p) r (bsnoc l (r ra) v) s) =>
+              @eq_subst Nat v (readB (bsnoc l (r ra) v) n (r ra))
+                (fun (z : Nat) => Ex Th (fun (u : Th) => And (SReplay s n u n) (Lag p (upd r rd z) (bsnoc l (r ra) v) u)))
+                (@eq_symm Nat (readB (bsnoc l (r ra) v) n (r ra)) v (forwarded l n (r ra) v))
+                (ex_intro (fun (u : Th) => And (SReplay s n u n) (Lag p (upd r rd v) (bsnoc l (r ra) v) u)) s
+                  (@and_intro (SReplay s n s n) (Lag p (upd r rd v) (bsnoc l (r ra) v) s) (sreplay_refl s n)
+                    (follow p r (upd r rd v) (basic (ld rd ra)) (r ra) v
+                      (fun (m : Heap) =>
+                        @eq_subst Nat (upd m (r ra) v (r ra)) v
+                          (fun (z : Nat) => SLocal (mkTh (ocons (basic (ld rd ra)) p) r bnil) (upd m (r ra) v) (mkTh p (upd r rd z) bnil) (upd m (r ra) v))
+                          (pick_beq_refl (r ra) v (m (r ra)))
+                          (slocal_run (basic (ld rd ra)) p r (upd m (r ra) v) (upd r rd (upd m (r ra) v (r ra))) bnil (upd m (r ra) v)
+                            (eq_refl (rsome (upd r rd (upd m (r ra) v (r ra))) bnil (upd m (r ra) v)))))
+                      l s a)))))))
+
+def OpG : Ops -> Heap -> Buf -> Heap -> Th -> TOp -> Prop := fun (p : Ops) (r : Heap) (b : Buf) (n : Heap) (s : Th) (o : TOp) =>
+  Lag (ocons o p) r b s -> Safe (mkTh (ocons o p) r b) -> LGoal s n p (exec1 o r b n)
+theorem op_case (p : Ops) (r : Heap) (b : Buf) (n : Heap) (s : Th) : forall (o : TOp), OpG p r b n s o :=
+  topInd (OpG p r b n s)
+    (basicInd (fun (x : Basic) => OpG p r b n s (basic x))
+      (fun (rd k : Nat) (a : Lag (ocons (basic (li rd k)) p) r b s) (ok : Safe (mkTh (ocons (basic (li rd k)) p) r b)) =>
+        reg_case (basic (li rd k)) p r (upd r rd k) s n (fun (m : Heap) => eq_refl (rsome (upd r rd k) bnil m)) b a)
+      (fun (rd x y : Nat) (a : Lag (ocons (basic (iadd rd x y)) p) r b s) (ok : Safe (mkTh (ocons (basic (iadd rd x y)) p) r b)) =>
+        reg_case (basic (iadd rd x y)) p r (upd r rd (add (r x) (r y))) s n (fun (m : Heap) => eq_refl (rsome (upd r rd (add (r x) (r y))) bnil m)) b a)
+      (fun (rd x y : Nat) (a : Lag (ocons (basic (isub rd x y)) p) r b s) (ok : Safe (mkTh (ocons (basic (isub rd x y)) p) r b)) =>
+        reg_case (basic (isub rd x y)) p r (upd r rd (natSub (r x) (r y))) s n (fun (m : Heap) => eq_refl (rsome (upd r rd (natSub (r x) (r y))) bnil m)) b a)
+      (fun (rd ra : Nat) (a : Lag (ocons (basic (ld rd ra)) p) r b s) (ok : Safe (mkTh (ocons (basic (ld rd ra)) p) r b)) =>
+        ld_case rd ra p r s n b (ok rd ra p (eq_refl (ocons (basic (ld rd ra)) p))) a)
+      (fun (x y : Nat) (a : Lag (ocons (basic (st x y)) p) r b s) (ok : Safe (mkTh (ocons (basic (st x y)) p) r b)) =>
+        ex_intro (fun (u : Th) => And (SReplay s n u n) (Lag p r (bsnoc b (r x) (r y)) u)) s
+          (@and_intro (SReplay s n s n) (Lag p r (bsnoc b (r x) (r y)) s) (sreplay_refl s n) (enqueue p r x y b s a)))
+      (fun (a : Lag (ocons (basic fence) p) r b s) (ok : Safe (mkTh (ocons (basic fence) p) r b)) =>
+        retire_case (basic fence) p r s n r n (eq_refl (rsome r bnil n)) b a)
+      (fun (k : SW) (rd ra : Nat) (a : Lag (ocons (basic (ldw k rd ra)) p) r b s) (ok : Safe (mkTh (ocons (basic (ldw k rd ra)) p) r b)) => truth)
+      (fun (k : SW) (ra rs : Nat) (a : Lag (ocons (basic (stw k ra rs)) p) r b s) (ok : Safe (mkTh (ocons (basic (stw k ra rs)) p) r b)) => truth))
+    (fun (rd ra rs : Nat) (a : Lag (ocons (xchg rd ra rs) p) r b s) (ok : Safe (mkTh (ocons (xchg rd ra rs) p) r b)) =>
+      retire_case (xchg rd ra rs) p r s n (upd r rd (n (r ra))) (upd n (r ra) (r rs)) (eq_refl (rsome (upd r rd (n (r ra))) bnil (upd n (r ra) (r rs)))) b a)
+    (fun (rd ra rx rn : Nat) (a : Lag (ocons (cmpxchg rd ra rx rn) p) r b s) (ok : Safe (mkTh (ocons (cmpxchg rd ra rx rn) p) r b)) =>
+      retire_case (cmpxchg rd ra rx rn) p r s n (upd r rd (n (r ra))) (pick Heap (beq (n (r ra)) (r rx)) (upd n (r ra) (r rn)) n)
+        (eq_refl (rsome (upd r rd (n (r ra))) bnil (pick Heap (beq (n (r ra)) (r rx)) (upd n (r ra) (r rn)) n))) b a)
+    (fun (rd ra rs : Nat) (a : Lag (ocons (xadd rd ra rs) p) r b s) (ok : Safe (mkTh (ocons (xadd rd ra rs) p) r b)) =>
+      retire_case (xadd rd ra rs) p r s n (upd r rd (n (r ra))) (upd n (r ra) (add (n (r ra)) (r rs)))
+        (eq_refl (rsome (upd r rd (n (r ra))) bnil (upd n (r ra) (add (n (r ra)) (r rs))))) b a)
+    (fun (a : Lag (ocons mfence p) r b s) (ok : Safe (mkTh (ocons mfence p) r b)) =>
+      retire_case mfence p r s n r n (eq_refl (rsome r bnil n)) b a)
+
+def SimG : Th -> Th -> Heap -> Th -> Heap -> Prop := fun (s t : Th) (m : Heap) (t2 : Th) (m2 : Heap) =>
+  Lag (prog t) (regs t) (buf t) s -> Safe t -> Ex Th (fun (u : Th) => And (SReplay s m u m2) (Lag (prog t2) (regs t2) (buf t2) u))
+theorem local_sim (s t : Th) (m : Heap) (t2 : Th) (m2 : Heap) (a : Lag (prog t) (regs t) (buf t) s) (ok : Safe t) (h : TStep t m t2 m2) :
+    Ex Th (fun (u : Th) => And (SReplay s m u m2) (Lag (prog t2) (regs t2) (buf t2) u)) :=
+  h (SimG s)
+    (fun (p : Ops) (r : Heap) (x v : Nat) (rest : Buf) (n : Heap) (a : Lag p r (bcons x v rest) s) (ok : Safe (mkTh p r (bcons x v rest))) => a n)
+    (fun (o : TOp) (p : Ops) (r : Heap) (b : Buf) (n : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap) (e : Eq Res (exec1 o r b n) (rsome r2 b2 n2))
+        (a : Lag (ocons o p) r b s) (ok : Safe (mkTh (ocons o p) r b)) =>
+      @eq_subst Res (exec1 o r b n) (rsome r2 b2 n2) (LGoal s n p) e (op_case p r b n s o a ok))
+    a ok
