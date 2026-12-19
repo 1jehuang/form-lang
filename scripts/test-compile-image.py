@@ -51,7 +51,8 @@ for line in c.makefile('rb'):
 
 
 class NativeAdapterTest(unittest.TestCase):
-    def run_case(self, text, end, state='shutdown', report='\n[rv64] instret=1\n', flip=-1):
+    def run_case(self, text, end, state='shutdown', report='\n[rv64] instret=1\n', flip=-1,
+                 *, raw=False):
         with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as d:
             d = Path(d)
             fake = d / 'qemu'
@@ -61,8 +62,9 @@ class NativeAdapterTest(unittest.TestCase):
             source.write_bytes(text)
             env = {**os.environ, 'QEMU': str(fake), 'CURSOR': str(end),
                    'STATE': state, 'REPORT': report, 'SOURCE': str(source), 'FLIP': str(flip)}
-            run = subprocess.run(['bash', str(ROOT / 'scripts/compile-image.sh'), str(source), str(out),
-                                  str(ROOT/'bootstrap/native.elf')],
+            options = ['--unverified'] if raw else []
+            run = subprocess.run(['bash', str(ROOT / 'scripts/compile-image.sh'), *options,
+                                  str(source), str(out), str(ROOT/'bootstrap/native.elf')],
                                  env=env, text=True, capture_output=True, timeout=15)
             return run, out.read_bytes() if out.exists() else None
 
@@ -84,13 +86,19 @@ class NativeAdapterTest(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIsNone(b)
 
+    def test_explicit_seed_still_requires_link(self):
+        r, b = self.run_case(b'F\n', 0x200004)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('executable requires a linked proof', r.stderr)
+        self.assertIsNone(b)
+
     def test_valid_empty(self):
-        r, b = self.run_case(b'A 0\n', 0x200000)
+        r, b = self.run_case(b'A 0\n', 0x200000, raw=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(b, b'')
 
     def test_valid_instruction(self):
-        r, b = self.run_case(b'F\n', 0x200004)
+        r, b = self.run_case(b'F\n', 0x200004, raw=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(b), 32)
 

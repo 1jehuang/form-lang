@@ -12,7 +12,8 @@ lake env lean scripts/NativeBranchFormat.lean
 lake env lean --run scripts/Rv64Reloc.lean
 lake env lean --run scripts/NativeCompiler.lean test "$out/differential"
 lake env lean --run scripts/NativeCompiler.lean source "$out/source.txt"
-scripts/compile-image.sh "$out/source.txt" "$out/source.form"
+# Raw translator fixture; compare its output with the independent encoder below.
+scripts/compile-image.sh --unverified "$out/source.txt" "$out/source.form"
 lake env lean --run scripts/NativeCompiler.lean translate "$out/source.form" "$out/translated"
 cmp "$out/differential/payload.rv32" "$out/translated/payload.rv32"
 lake env lean --run scripts/NativeCompiler.lean check-qemu "$out/translated"

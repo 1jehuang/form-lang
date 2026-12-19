@@ -57,15 +57,16 @@ def capture(work, path, siblings=(), *, proof_only=False, reservations=None, unv
         artifact = list(elf)
         out = work/f'{path.stem}.elf.out'
         args = [path, out]
-        if unverified:
-            args.append('--unverified')
     # Replay the common grammar on the exact cold core as well as the live
     # command. Independent RV64 runs determine the expected ELF, not either
     # candidate. Never accept a prior publication as a fresh one.
     for host in [work/'cold/core', ROOT/'form']:
         if not proof_only:
             out.write_bytes(b'prior')
-        subprocess.run([host, *args], check=True, env={'PATH': ''}, timeout=60)
+        # The frozen cold command predates proof-link admission. Exercise it
+        # on the same source, not an option outside its command grammar.
+        extra = ['--unverified'] if unverified and host == ROOT/'form' else []
+        subprocess.run([host, *args, *extra], check=True, env={'PATH': ''}, timeout=60)
         if not proof_only and out.read_bytes() != elf:
             raise AssertionError(f'{path}: {host.name} installed ELF differs from RV64 run')
 

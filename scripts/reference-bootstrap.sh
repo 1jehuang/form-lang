@@ -44,6 +44,9 @@ if $reference; then
   python3 scripts/test-parse-native.py
   python3 scripts/test-term-native.py
   python3 scripts/test-form-source.py
+  python3 scripts/test-verified-default.py
+  python3 scripts/test-rv64-link.py
+  python3 scripts/test-x64-link.py
   python3 scripts/test-reflected-copy.py "$O/native3.elf"
   python3 scripts/test-simd-native.py
   ./form --bootstrap "$O/host"
