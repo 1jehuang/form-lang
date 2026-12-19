@@ -44,6 +44,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/UserStable.form
 ./form --check scripts/kernel/machine/VisitFinal.form
 ./form --check scripts/kernel/machine/ReturnFinal.form
+./form --check scripts/kernel/machine/RoundTrip.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -551,6 +552,43 @@ task words. Different callees may reuse the same homes.
 The tests swap PID and TID in both source and ELF, substitute a real but
 wrong row, omit the final receipt and corrupt individual branch, memory,
 link and outcome judgments. The unmodified cases must pass as well.
+
+### One execution from user SYSCALL through gettid and back
+
+[RoundTrip](../scripts/kernel/machine/RoundTrip.form) proves the
+[caller-visible result](../scripts/kernel/machine/RoundResult.form) for
+that path. It starts with the user's actual `0f 05`, AX = 186, arbitrary
+remaining input registers and the initial memory. The same physical
+execution relation reaches both the return site in the kernel and a
+user state with **AX equal to the original task ID**, the original SP,
+and IP and CX equal to the two-byte successor. The result distinguishes
+SYSRETQ from IRETQ with the actual guard and flag bits. It exposes the
+sanitized saved flags separately from the raw R11 slot.
+
+* The ELF-derived `installedCall` applies the entry proof to the same
+  `tpTrap` used by the handler. The [projection](../scripts/kernel/machine/RoundArrive.form)
+  supplies the saved frame and the hardware-written CALL link.
+* [Transit](../scripts/kernel/machine/RoundTransit.form) transports the
+  four input words from the initial memory through the protected window.
+  It uses the memory actually passed to the handler, not a second initial
+  state. It derives the changed AX and the other 21 saved words from the
+  handler's store and preservation results.
+* [Joining](../scripts/kernel/machine/RoundJoin.form) RET to validation
+  needs no PC or register equality premise. Form checks the two views
+  agree. The post-handler frame supplies the CS and address guards; the
+  [epilogue](../scripts/kernel/machine/RoundEpilogue.form) excludes a
+  spurious fatal branch. The build requires `wTrip : WTrip` and all three
+  receipts (`installedCall`, `installedTid`, `installedReturns`) in the
+  same invocation. They are separate Form roots to bound expansion.
+
+This requires the entry, handler and restart contracts above, low-half
+user SP and successor IP, protected coverage of the four read-only words,
+and frame ownership and separation. It does not assume an already
+populated trap frame, a post-handler task snapshot or a choice of return
+route. It does not prove a general syscall policy, scheduling, or that
+these preconditions always hold. The regression tests drop the linkage,
+change the target to the next genuine row, claim PC + 1, lose a register,
+change the returned identifier and substitute raw for sanitized flags.
 
 ### Trust boundary and regression checks
 

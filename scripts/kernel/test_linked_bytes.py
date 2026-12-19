@@ -64,6 +64,26 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_round_execution(self):
+        self.check_mutations([
+            ('RoundProject', 'RoundArguments', 'tShort bba b00)) raw ->', 'tShort bbb b00)) raw ->', 'wArguments'),
+            ('RoundLegal', 'RoundChecks', 'ax raw -> WLow W M e bor shr ip sp ->', 'ax raw -> WLow W M e bor shr ip ip ->', 'wLegal'),
+            ('RoundPin', 'RoundData', 'JFull W inc win q -> HEq', 'JFull W inc win (inc q) -> HEq', 'wReadAny'),
+            ('RoundInputs', 'RoundData', 'tid m -> TKernelData W M e frame task tid n', 'tid m -> TKernelData W M e frame task task n', 'wCarry'),
+            ('RoundKept', 'RoundKept', 'ip n tid raw) :=', 'ip n ax raw) :=', 'wAfter'),
+            ('RoundSanitize', 'RoundSanitize', 'ip n ax (ySanitize W M e band bor raw)) :=', 'ip n ax raw) :=', 'wSanitized'),
+            ('RoundRegisters', 'RoundRegisters', 'bp sp ip ax di si dx r8 r9 saved :=', 'bp sp ip ax di si dx r8 r8 saved :=', 'wRegisters'),
+            ('RoundAt', 'RoundAt', 'dx ip r8 r9 saved) :=', 'dx sp r8 r9 saved) :=', 'wAt'),
+            ('RoundJoin', 'RoundJoin', 'raw ip start task tid :=', 'raw ip start task task :=', 'wJoin'),
+            ('RoundDoor', 'RoundDoor', 'QCertified code tpTrap', 'QCertified code tpVec', 'wDoor'),
+            ('RoundConnect', 'RoundResult', 'ip := kSlot W M e pc b02;', 'ip := kSlot W M e pc b01;', 'wConnect'),
+        ])
+
+    def test_round_receipts(self):
+        # All individual trap spans and the handler remain valid; the
+        # measured last CALL still has to be joined to the actual entry.
+        self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedCall')
+
     def test_tid_execution(self):
         self.check_mutations([
             ('TidUpdate', 'TidPrimitive', 'W (tLoc W M e n d) n) next', 'W n (tLoc W M e n d)) next', 'tBranch'),
@@ -133,7 +153,7 @@ class LinkedBytes(unittest.TestCase):
 
     def test_trap_execution(self):
         self.check_mutations([
-            ('VisitEvents', 'VisitEvents', 'R (x2 b0f b05) (keSysHW W M e put flags install) ->', 'R (x2 b0f b06) (keSysHW W M e put flags install) ->', 'qSysReady'),
+            ('VisitEvents', 'VisitTrigger', 'R (x2 b0f b05) (keSysHW W M e put flags install) ->', 'R (x2 b0f b06) (keSysHW W M e put flags install) ->', 'qSysReady'),
             ('VisitOriginalMask', 'VisitOriginalMask', 'let a := put b0b m raw', 'let a := put b0b m z', 'qMaskedOrigin'),
             ('VisitDelivery', 'VisitDelivery', 'pc) code (qUser', 'pc) pc (qUser', 'qRaiseOne'),
             ('VisitTimer', 'VisitTimer', 'timer : QBit (qTest W M e m sp b78 b20)', 'timer : QBit (qTest W M e m sp b78 b21)', 'qTimer'),
@@ -167,7 +187,7 @@ class LinkedBytes(unittest.TestCase):
 
         # Even when every individual vector, span and target is proved,
         # omitting the application to the actual code must fail closed.
-        self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedTraps')
+        self.missing_receipt('QuoteVisit.awk', 'Visited', 'installedTraps', 'installedCall')
 
     def staged_checker(self):
         script = self.work / 'machine' / CHECK.name
@@ -176,13 +196,17 @@ class LinkedBytes(unittest.TestCase):
             shutil.copyfile(src, self.work / src.name)
         return script
 
-    def missing_receipt(self, adapter, module, theorem):
+    def missing_receipt(self, adapter, module, theorem, *dependents):
         script = self.staged_checker()
         quote = script.parent / adapter
         text = quote.read_text()
-        marker = f'print "theorem {theorem} :'
-        self.assertEqual(text.count(marker), 1)
-        quote.write_text(text.replace(marker, f'print "# omitted {theorem} :'))
+        # Omit consumers as well so the remaining module is well typed.
+        # The publisher itself must detect the absent checked receipt.
+        for name in (theorem, *dependents):
+            marker = f'print "theorem {name} :'
+            self.assertEqual(text.count(marker), 1)
+            text = text.replace(marker, f'print "# omitted {name} :')
+        quote.write_text(text)
         self.check(KERNEL, kernel=True, script=script,
                    error=f'incomplete machine evidence: {module}.{theorem}')
 
@@ -500,11 +524,24 @@ class LinkedBytes(unittest.TestCase):
             lines = (hashlib.sha256(f.read_bytes()).hexdigest() + '  ' + f.name + '\n' for f in items)
             return hashlib.sha256(''.join(lines).encode()).hexdigest()
 
+        # The pin must authenticate ./form, not another matching file.
+        # Check both supported serializations before the first invocation.
+        manifest = self.work / 'bootstrap/form.sha256'
+        original = manifest.read_bytes()
+        host = hashlib.sha256((self.work / 'form').read_bytes()).hexdigest()
+        other = hashlib.sha256(script.read_bytes()).hexdigest()
+        for text in (other + '  scripts/kernel/build.sh', other, host + '  form\n' + other + '  scripts/kernel/build.sh'):
+            manifest.write_text(text + '\n')
+            reject('missing or mismatched form digest')
+
         pin = digest()
         law = proofs / 'EnterRows.form'
         text = law.read_text()
         law.unlink()
-        reject('missing or changed machine evidence')
+        for suffix in ('', '  form'):
+            manifest.write_text(host + suffix + '\n')
+            reject('missing or changed machine evidence')
+        manifest.write_bytes(original)
         law.write_text(text.replace('x4 b55 b48 b89 be5', 'x4 b56 b48 b89 be5'))
         reject('missing or changed machine evidence')
         # Acknowledging a new hash in the fixture cannot make the wrong

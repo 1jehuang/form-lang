@@ -1,0 +1,38 @@
+import RoundExit
+import RoundDeliver
+import RoundLegal
+import ReturnRun
+
+def WExitProof : Prop := forall (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (band bor : W -> W -> W) (stop : HEmit W M) (shr : W -> W -> W),
+  HTrans W M go -> YContinue W M go keep e get put sys slow mask bit field band bor stop shr ->
+  YFrame W M keep e (qs22 W M e) -> WExit W M go keep e get put sys slow mask bit field band bor shr
+
+theorem wExit : WExitProof :=
+  fun (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (band bor : W -> W -> W) (stop : HEmit W M) (shr : W -> W -> W)
+    (trans : HTrans W M go) (resume : YContinue W M go keep e get put sys slow mask bit field band bor stop shr)
+    (owned : YFrame W M keep e (qs22 W M e))
+    (user : M) (bp di si dx r8 r9 sp raw ip : W) (start : HAt W M) (m : M) (tid : W) =>
+  let frame := qs22 W M e;
+  let value := kLit W M e xZero;
+  let mid := yAtResume W M e m bp frame value;
+  let tag := get b0c m;
+  let legal := YBoth (YUserCS W M e m frame) (YLow W M e bor shr m frame);
+  let ok := YAllowed W M e get band bor m frame tag;
+  let done := YReturned W M go keep e get put sys slow mask bit field band bor mid m frame tag;
+  let delivered := WDelivered W M go keep e get put sys slow mask bit field band bor user bp di si dx r8 r9 sp raw ip start m tid;
+  fun (k : keep m) (record : WRecord W M e get user bp di si dx r8 r9 sp raw ip m tid raw)
+    (low : WLow W M e bor shr ip sp) (path : go start mid) (Z : Prop)
+    (yes : ok -> delivered xTrue -> Z) (no : YNot ok -> delivered xFalse -> Z) =>
+  resume m bp frame value owned k Z
+    (fun (good : legal) (result : YChosen W M go keep e get put sys slow mask bit field band bor mid m frame tag) =>
+      result Z
+        (fun (a : ok) (d : done xTrue) => yes a (wDeliver W M go keep e get put sys slow mask bit field band bor user bp di si dx r8 r9 sp raw ip start m tid mid xTrue trans record path d))
+        (fun (a : YNot ok) (d : done xFalse) => no a (wDeliver W M go keep e get put sys slow mask bit field band bor user bp di si dx r8 r9 sp raw ip start m tid mid xFalse trans record path d)))
+    (fun (bad : YNot legal) (denied : YDenied W M go e stop mid (put b0c m tag) bp frame) =>
+      bad Z (wLegal W M e get user bp di si dx r8 r9 sp raw ip m tid bor shr record low))

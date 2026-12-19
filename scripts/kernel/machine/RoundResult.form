@@ -1,0 +1,50 @@
+import RoundPath
+import RoundExit
+import RoundUser
+import ReturnRun
+
+# The handler's own state is not substituted for the initial state.
+# Both path witnesses originate at the same interrupted user PC.
+def WOutcome (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (band bor : W -> W -> W)
+    (user : M) (bp di si dx r8 r9 sp raw ip : W) (start : HAt W M) (task tid : W) : Prop :=
+  let frame := qs22 W M e;
+  forall (Z : Prop), (forall (m : M), keep m -> TDone W M e frame task tid m ->
+    WRecord W M e get user bp di si dx r8 r9 sp raw ip m tid raw ->
+    go start (yAtResume W M e m bp frame (kLit W M e xZero)) ->
+    WEnd W M go keep e get put sys slow mask bit field band bor user bp di si dx r8 r9 sp raw ip start m tid -> Z) -> Z
+
+def WUser (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M)
+    (get : KGet W M) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (band bor : W -> W -> W) (shr : W -> W -> W) (task tid : W) : Prop :=
+  let keep := FKeep W M mem win image;
+  let fetch := xFetch W M mem inc env;
+  let go := hPhysical W M (kMachine W M port) fetch;
+  forall (user : M) (bp sp pc di si dx cx r8 r9 : W) (cf zf : XBit),
+  let raw := flags user cf zf;
+  let ip := kSlot W M e pc b02;
+  let start := qSee W M e (xState W M user bp sp pc (kLit W M e (tShort bba b00)) di si dx cx r8 r9 cf zf);
+  keep user -> QTrigger W M port fetch e user pc (x2 b0f b05) (qSysDecode W M e put flags install) ->
+  TKernelData W M e (qs22 W M e) task tid user -> WLow W M e bor shr ip sp ->
+  WOutcome W M go keep e get put sys slow mask bit field band bor user bp di si dx r8 r9 sp raw ip start task tid
+
+def WTrip : Prop := forall (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M)
+    (get : KGet W M) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W)
+    (band bor : W -> W -> W) (shr : W -> W -> W) (task tid : W) (region : W -> Prop) (stop : HEmit W M),
+  let keep := FKeep W M mem win image;
+  let fetch := xFetch W M mem inc env;
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let frame := qs22 W M e;
+  WEnter W M port fetch keep e get put flags install ->
+  TResponse W M e go keep frame task tid region ->
+  YRestarts W M go keep e get put sys slow mask bit field band bor stop shr ->
+  JLoadLaw W M e mem inc -> WCovered W M e inc win task ->
+  WSeparate W M e frame task region -> YFrame W M keep e frame -> WUser W M mem inc win image env e port get put flags install sys slow mask bit field band bor shr task tid

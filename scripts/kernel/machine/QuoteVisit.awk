@@ -5,7 +5,7 @@ function visitProof(    i,a,k,atpc,nextpc,d,code,target,vectors,steps) {
     atpc=1049784; nextpc=atpc+5; k=sym["fk_1_kernelTrap"]
     if (!visit || entry["kernelTrap"]!=k || k<nextpc || k-nextpc>=65536)
         reject("unsupported trap handoff")
-    print "import VisitFinal" > visit
+    print "import RoundDoor" > visit
     for (i=0;i<33;i++) {
         a=1049120+i*16
         byteWalk(visit,"trap" i,a,a+16)
@@ -24,5 +24,6 @@ function visitProof(    i,a,k,atpc,nextpc,d,code,target,vectors,steps) {
     for (i=33;i<=38;i++) steps=steps " trap" i
     print "theorem trapEntry : QRDistance " code " := qRDistance " code steps > visit
     print "theorem installedTraps : QCertified " code " " target " := qVerified " code " " target " trapTarget trapVectors trapEntry" > visit
+    print "theorem installedCall : WService " code " := wDoor " code " installedTraps" > visit
     if (close(visit)) reject("trap execution receipt")
 }
