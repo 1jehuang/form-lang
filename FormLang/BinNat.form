@@ -84,6 +84,20 @@ theorem dich : forall (m n : Nat), Dich m n :=
                     (@eq_symm Nat (add (succ n) (succ k)) (succ (add n (succ k))) (nat_succ_add n (succ k)))))))))
 
 
+theorem add4 (p q r s : Nat) : Eq Nat (add (add p q) (add r s)) (add (add p r) (add q s)) :=
+  @eq_trans Nat (add (add p q) (add r s)) (add p (add q (add r s))) (add (add p r) (add q s)) (nat_add_assoc p q (add r s))
+    (@eq_trans Nat (add p (add q (add r s))) (add p (add r (add q s))) (add (add p r) (add q s))
+      (@eq_congr Nat Nat (add q (add r s)) (add r (add q s)) (add p)
+        (@eq_trans Nat (add q (add r s)) (add (add q r) s) (add r (add q s)) (@eq_symm Nat (add (add q r) s) (add q (add r s)) (nat_add_assoc q r s))
+          (@eq_trans Nat (add (add q r) s) (add (add r q) s) (add r (add q s)) (@eq_congr Nat Nat (add q r) (add r q) (fun (z : Nat) => add z s) (nat_add_comm q r))
+            (nat_add_assoc r q s))))
+      (@eq_symm Nat (add (add p r) (add q s)) (add p (add r (add q s))) (nat_add_assoc p r (add q s))))
+
+theorem cong_add {a c b d : Nat} (e1 : Eq Nat a c) (e2 : Eq Nat b d) : Eq Nat (add a b) (add c d) :=
+  @eq_subst Nat a c (fun (z : Nat) => Eq Nat (add a b) (add z d)) e1 (@eq_congr Nat Nat b d (add a) e2)
+def ndbl : Nat -> Nat := fun (x : Nat) => add x x
+theorem dbl_add (p q : Nat) : Eq Nat (ndbl (add p q)) (add (ndbl p) (ndbl q)) := add4 p q p q
+
 # ---------------------------------------------------------------------------
 # Binary naturals.
 def N : Type := %type
@@ -116,3 +130,112 @@ def p8 : N := nmul (nmul c2 c2) c2
 def p64 : N := nmul (nmul p8 p8) (nmul p8 p8)
 def p128 : N := nmul p64 p64
 theorem bin_add_mul_128 : Holds (neq (nadd p128 p128) (nmul c2 p128)) by decide
+
+# ---------------------------------------------------------------------------
+# Value in unary Nat, and soundness.
+def twice : Nat -> Nat := fun (n : Nat) => add n n
+def val : N -> Nat := nRec (fun (x : N) => Nat) zero (fun (n : N) (r : Nat) => twice r) (fun (n : N) (r : Nat) => succ (twice r))
+def bval : Bit -> Nat := fun (b : Bit) => pick Nat b one zero
+theorem val_cons (b : Bit) (n : N) : Eq Nat (val (ncons b n)) (add (bval b) (twice (val n))) :=
+  bitInd (fun (b : Bit) => Eq Nat (val (ncons b n)) (add (bval b) (twice (val n))))
+    (@eq_symm Nat (add one (twice (val n))) (succ (twice (val n)))
+      (@eq_trans Nat (add one (twice (val n))) (add (twice (val n)) one) (succ (twice (val n))) (nat_add_comm one (twice (val n))) (eq_refl (succ (twice (val n))))))
+    (@eq_symm Nat (add zero (twice (val n))) (twice (val n)) (nat_zero_add (twice (val n)))) b
+theorem val_split : forall (n : N), Eq Nat (val n) (add (bval (low n)) (twice (val (shr n)))) :=
+  nInd (fun (n : N) => Eq Nat (val n) (add (bval (low n)) (twice (val (shr n)))))
+    (eq_refl zero)
+    (fun (n : N) (ih : Eq Nat (val n) (add (bval (low n)) (twice (val (shr n))))) => @eq_symm Nat (add zero (twice (val n))) (twice (val n)) (nat_zero_add (twice (val n))))
+    (fun (n : N) (ih : Eq Nat (val n) (add (bval (low n)) (twice (val (shr n))))) =>
+      @eq_symm Nat (add one (twice (val n))) (succ (twice (val n))) (nat_add_comm one (twice (val n))))
+
+# Order facts for fuel.
+theorem leb_succ : forall (m k : Nat), Holds (leb m k) -> Holds (leb m (succ k)) :=
+  natInd (fun (m : Nat) => forall (k : Nat), Holds (leb m k) -> Holds (leb m (succ k)))
+    (fun (k : Nat) (h : Holds yes) => holds_yes)
+    (fun (m : Nat) (ih : forall (k : Nat), Holds (leb m k) -> Holds (leb m (succ k))) =>
+      natInd (fun (k : Nat) => Holds (leb (succ m) k) -> Holds (leb (succ m) (succ k)))
+        (fun (h : Holds no) => holds_no h (Holds (leb m zero)))
+        (fun (k : Nat) (u : Holds (leb (succ m) k) -> Holds (leb (succ m) (succ k))) (h : Holds (leb m k)) => ih k h))
+theorem leb_refl : forall (m : Nat), Holds (leb m m) :=
+  natInd (fun (m : Nat) => Holds (leb m m)) holds_yes (fun (m : Nat) (ih : Holds (leb m m)) => ih)
+theorem leb_add (m : Nat) : forall (n : Nat), Holds (leb m (add m n)) :=
+  natInd (fun (n : Nat) => Holds (leb m (add m n))) (leb_refl m)
+    (fun (n : Nat) (ih : Holds (leb m (add m n))) => leb_succ m (add m n) ih)
+theorem leb_add_r (m n : Nat) : Holds (leb n (add m n)) :=
+  @eq_subst Nat (add n m) (add m n) (fun (z : Nat) => Holds (leb n z)) (nat_add_comm n m) (leb_add n m)
+theorem len_shr : forall (a : N) (k : Nat), Holds (leb (nlen a) (succ k)) -> Holds (leb (nlen (shr a)) k) :=
+  nInd (fun (a : N) => forall (k : Nat), Holds (leb (nlen a) (succ k)) -> Holds (leb (nlen (shr a)) k))
+    (fun (k : Nat) (h : Holds yes) => holds_yes)
+    (fun (n : N) (ih : forall (k : Nat), Holds (leb (nlen n) (succ k)) -> Holds (leb (nlen (shr n)) k)) (k : Nat) (h : Holds (leb (nlen n) k)) => h)
+    (fun (n : N) (ih : forall (k : Nat), Holds (leb (nlen n) (succ k)) -> Holds (leb (nlen (shr n)) k)) (k : Nat) (h : Holds (leb (nlen n) k)) => h)
+theorem len0 : forall (a : N), Holds (leb (nlen a) zero) -> Eq Nat (val a) zero :=
+  nInd (fun (a : N) => Holds (leb (nlen a) zero) -> Eq Nat (val a) zero)
+    (fun (h : Holds yes) => eq_refl zero)
+    (fun (n : N) (ih : Holds (leb (nlen n) zero) -> Eq Nat (val n) zero) (h : Holds no) => holds_no h (Eq Nat (val (n0 n)) zero))
+    (fun (n : N) (ih : Holds (leb (nlen n) zero) -> Eq Nat (val n) zero) (h : Holds no) => holds_no h (Eq Nat (val (n1 n)) zero))
+
+# Nat rearrangements.
+theorem swap23 (a b c : Nat) : Eq Nat (add (add a b) c) (add (add a c) b) :=
+  @eq_trans Nat (add (add a b) c) (add a (add b c)) (add (add a c) b) (nat_add_assoc a b c)
+    (@eq_trans Nat (add a (add b c)) (add a (add c b)) (add (add a c) b) (@eq_congr Nat Nat (add b c) (add c b) (add a) (nat_add_comm b c))
+      (@eq_symm Nat (add (add a c) b) (add a (add c b)) (nat_add_assoc a c b)))
+theorem twice_add (u v : Nat) : Eq Nat (twice (add u v)) (add (twice u) (twice v)) := add4 u v u v
+theorem bit_full : forall (x y z : Bit), Eq Nat (add (bval (xor3 x y z)) (twice (bval (maj x y z)))) (add (add (bval x) (bval y)) (bval z)) :=
+  bitInd (fun (x : Bit) => forall (y z : Bit), Eq Nat (add (bval (xor3 x y z)) (twice (bval (maj x y z)))) (add (add (bval x) (bval y)) (bval z)))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Nat (add (bval (xor3 yes y z)) (twice (bval (maj yes y z)))) (add (add one (bval y)) (bval z)))
+      (bitInd (fun (z : Bit) => Eq Nat (add (bval (xor3 yes yes z)) (twice (bval (maj yes yes z)))) (add (add one one) (bval z))) (eq_refl three) (eq_refl two))
+      (bitInd (fun (z : Bit) => Eq Nat (add (bval (xor3 yes no z)) (twice (bval (maj yes no z)))) (add (add one zero) (bval z))) (eq_refl two) (eq_refl one)))
+    (bitInd (fun (y : Bit) => forall (z : Bit), Eq Nat (add (bval (xor3 no y z)) (twice (bval (maj no y z)))) (add (add zero (bval y)) (bval z)))
+      (bitInd (fun (z : Bit) => Eq Nat (add (bval (xor3 no yes z)) (twice (bval (maj no yes z)))) (add (add zero one) (bval z))) (eq_refl two) (eq_refl one))
+      (bitInd (fun (z : Bit) => Eq Nat (add (bval (xor3 no no z)) (twice (bval (maj no no z)))) (add (add zero zero) (bval z))) (eq_refl one) (eq_refl zero)))
+
+# Carry step: (p + 2A) + (q + 2B) + c = x + 2((A + B) + m) when x + 2m = p + q + c.
+theorem carry_step (p q c x m A B : Nat) (hb : Eq Nat (add x (twice m)) (add (add p q) c)) :
+    Eq Nat (add (add (add p (twice A)) (add q (twice B))) c) (add x (twice (add (add A B) m))) :=
+  @eq_trans Nat (add (add (add p (twice A)) (add q (twice B))) c) (add (add (add p q) (add (twice A) (twice B))) c) (add x (twice (add (add A B) m)))
+    (@eq_congr Nat Nat (add (add p (twice A)) (add q (twice B))) (add (add p q) (add (twice A) (twice B))) (fun (z : Nat) => add z c) (add4 p (twice A) q (twice B)))
+  (@eq_trans Nat (add (add (add p q) (add (twice A) (twice B))) c) (add (add (add p q) c) (add (twice A) (twice B))) (add x (twice (add (add A B) m)))
+    (swap23 (add p q) (add (twice A) (twice B)) c)
+  (@eq_trans Nat (add (add (add p q) c) (add (twice A) (twice B))) (add (add x (twice m)) (add (twice A) (twice B))) (add x (twice (add (add A B) m)))
+    (@eq_congr Nat Nat (add (add p q) c) (add x (twice m)) (fun (z : Nat) => add z (add (twice A) (twice B))) (@eq_symm Nat (add x (twice m)) (add (add p q) c) hb))
+  (@eq_trans Nat (add (add x (twice m)) (add (twice A) (twice B))) (add x (add (twice m) (add (twice A) (twice B)))) (add x (twice (add (add A B) m)))
+    (nat_add_assoc x (twice m) (add (twice A) (twice B)))
+    (@eq_congr Nat Nat (add (twice m) (add (twice A) (twice B))) (twice (add (add A B) m)) (add x)
+      (@eq_trans Nat (add (twice m) (add (twice A) (twice B))) (add (add (twice A) (twice B)) (twice m)) (twice (add (add A B) m))
+        (nat_add_comm (twice m) (add (twice A) (twice B)))
+        (@eq_symm Nat (twice (add (add A B) m)) (add (add (twice A) (twice B)) (twice m))
+          (@eq_trans Nat (twice (add (add A B) m)) (add (twice (add A B)) (twice m)) (add (add (twice A) (twice B)) (twice m))
+            (twice_add (add A B) m)
+            (@eq_congr Nat Nat (twice (add A B)) (add (twice A) (twice B)) (fun (z : Nat) => add z (twice m)) (twice_add A B)))))))))
+
+def AddS : Nat -> Prop := fun (k : Nat) => forall (a b : N) (c : Bit), Holds (leb (nlen a) k) -> Holds (leb (nlen b) k) ->
+  Eq Nat (val (addF k a b c)) (add (add (val a) (val b)) (bval c))
+theorem addF_sound : forall (k : Nat), AddS k :=
+  natInd AddS
+    (fun (a b : N) (c : Bit) (ha : Holds (leb (nlen a) zero)) (hb : Holds (leb (nlen b) zero)) =>
+      @eq_subst Nat zero (val a) (fun (z : Nat) => Eq Nat (val (pick N c (n1 nz) nz)) (add (add z (val b)) (bval c))) (@eq_symm Nat (val a) zero (len0 a ha))
+        (@eq_subst Nat zero (val b) (fun (z : Nat) => Eq Nat (val (pick N c (n1 nz) nz)) (add (add zero z) (bval c))) (@eq_symm Nat (val b) zero (len0 b hb))
+          (@eq_trans Nat (val (pick N c (n1 nz) nz)) (bval c) (add zero (bval c))
+            (bitInd (fun (c : Bit) => Eq Nat (val (pick N c (n1 nz) nz)) (bval c)) (eq_refl one) (eq_refl zero) c)
+            (@eq_symm Nat (add zero (bval c)) (bval c) (nat_zero_add (bval c))))))
+    (fun (k : Nat) (ih : AddS k) (a b : N) (c : Bit) (ha : Holds (leb (nlen a) (succ k))) (hb : Holds (leb (nlen b) (succ k))) =>
+      @eq_trans Nat (val (addF (succ k) a b c))
+        (add (bval (xor3 (low a) (low b) c)) (twice (val (addF k (shr a) (shr b) (maj (low a) (low b) c)))))
+        (add (add (val a) (val b)) (bval c))
+        (val_cons (xor3 (low a) (low b) c) (addF k (shr a) (shr b) (maj (low a) (low b) c)))
+        (@eq_subst Nat (add (add (val (shr a)) (val (shr b))) (bval (maj (low a) (low b) c))) (val (addF k (shr a) (shr b) (maj (low a) (low b) c)))
+          (fun (z : Nat) => Eq Nat (add (bval (xor3 (low a) (low b) c)) (twice z)) (add (add (val a) (val b)) (bval c)))
+          (@eq_symm Nat (val (addF k (shr a) (shr b) (maj (low a) (low b) c))) (add (add (val (shr a)) (val (shr b))) (bval (maj (low a) (low b) c)))
+            (ih (shr a) (shr b) (maj (low a) (low b) c) (len_shr a k ha) (len_shr b k hb)))
+          (@eq_subst Nat (add (bval (low a)) (twice (val (shr a)))) (val a)
+            (fun (z : Nat) => Eq Nat (add (bval (xor3 (low a) (low b) c)) (twice (add (add (val (shr a)) (val (shr b))) (bval (maj (low a) (low b) c))))) (add (add z (val b)) (bval c)))
+            (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
+            (@eq_subst Nat (add (bval (low b)) (twice (val (shr b)))) (val b)
+              (fun (z : Nat) => Eq Nat (add (bval (xor3 (low a) (low b) c)) (twice (add (add (val (shr a)) (val (shr b))) (bval (maj (low a) (low b) c))))) (add (add (add (bval (low a)) (twice (val (shr a)))) z) (bval c)))
+              (@eq_symm Nat (val b) (add (bval (low b)) (twice (val (shr b)))) (val_split b))
+              (@eq_symm Nat (add (add (add (bval (low a)) (twice (val (shr a)))) (add (bval (low b)) (twice (val (shr b))))) (bval c))
+                (add (bval (xor3 (low a) (low b) c)) (twice (add (add (val (shr a)) (val (shr b))) (bval (maj (low a) (low b) c)))))
+                (carry_step (bval (low a)) (bval (low b)) (bval c) (bval (xor3 (low a) (low b) c)) (bval (maj (low a) (low b) c)) (val (shr a)) (val (shr b))
+                  (bit_full (low a) (low b) c)))))))
+theorem nadd_sound (a b : N) : Eq Nat (val (nadd a b)) (add (val a) (val b)) :=
+  addF_sound (add (nlen a) (nlen b)) a b no (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b))
