@@ -2,6 +2,13 @@
 
 When a design discussion yields a concrete claim, delegate the smallest useful proof, counterexample, or measurement to a scoped lane worker while the conversation continues. Do not duplicate active work. State the contract, assumptions, metric, and acceptance test. Report whether the result is proved, observed, or open.
 
+## Prove the implementation in Form
+
+- Write required correctness proofs in Form (`.form`). Form must be able to check the entire proof chain without Lean. This applies to the compiler, proof checker, register allocator, machine-code generators and kernel, including memory management, scheduling and system calls.
+- Link each proof to the implementation by construction. Use the actual declarations, instructions or emitted bytes from the same build. If a proof uses a model, prove its correspondence to the implementation in Form too. A theorem about a separate copy is not enough.
+- The normal build must reject missing, stale or mismatched evidence before publishing an artifact as verified. Test this by changing the implementation to violate the claim and confirming rejection. Never count `--unverified` output as verified.
+- Use Lean as an optional independent cross-check and a source of proofs to port, not a substitute for Form. If Form cannot express or check a proof, improve Form and port the proof rather than weaken the claim. Keep existing checks intact during migration and report any Lean-only obligation as open in Form.
+
 ## Balancing parallel work
 
 - On a handoff, check live workers, outstanding jobs, commits and dirty paths before assigning anything. Reuse finished results. Give each writable file one owner.
@@ -13,7 +20,9 @@ When a design discussion yields a concrete claim, delegate the smallest useful p
 
 ## Proof feedback
 
-Use `scripts/check-proof.py FILE.lean ...` instead of `lake env lean FILE.lean` for routine checks of changed proofs after building imports. Prefer reusable lemmas, induction and invariants for general claims, and explicit witnesses for existence. Keep inexpensive computation for finite cases and regression tests. If a proof repeatedly takes 500 ms or more, inspect it; above 2 s prioritize reformulation or explain why computation is appropriate. Do not weaken a claim to meet a timing target.
+Check Form proof roots with `./form --check FILE.form` and run the affected production build. For Lean reference proofs, use `scripts/check-proof.py FILE.lean ...` instead of `lake env lean FILE.lean` after building imports.
+
+Prefer reusable lemmas, induction and invariants for general claims, and explicit witnesses for existence. Keep inexpensive computation for finite cases and regression tests. If a proof repeatedly takes 500 ms or more, inspect it; above 2 s prioritize reformulation or explain why computation is appropriate. Do not weaken a claim to meet a timing target.
 
 ## One supported production path
 
