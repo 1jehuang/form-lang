@@ -13,16 +13,71 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/form-bytes.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cp "$q"/*.form "$work/"
 
+join() {
+  local p fail=0
+  for p in "${pids[@]}"; do wait "$p" || fail=1; done
+  pids=()
+  return "$fail"
+}
+pids=()
+
 # The ordered roots must be the ones checked by this build, not a list
 # supplied by the candidate or inferred from its exported symbols.
 case $kind in
+  rv64)
+    [[ $# == 2 && -f $1 && -f $2 ]]
+    template=$(awk '$1==997 {print $2}' "$src/../../bootstrap/host.txt")
+    digest=$(printf '%s\n' "$template" | sha256sum)
+    [[ ${digest%% *} == 3ffc944ef8c812a5bfec8043bbf13f69c0abe6d803615052ba455d41f92a7c3f ]] || {
+      echo 'RV input: wrong host entry resource' >&2; exit 1;
+    }
+    od -An -tu1 -v -- "$1" > "$work/wire"
+    od -An -tu1 -v -- "$2" > "$work/elf"
+    (cd "$work" && awk -v out=. -v template="$template" -f "$q/ScalarRows.awk" \
+      -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvQuote.awk" wire elf > intervals)
+    rv_check() {
+      local file="$work/$1.form" marker
+      shift
+      if ! "$form" --check "$file" > "$file.log" 2>&1; then
+        echo 'machine proof rejected: scalar RV64' >&2
+        tail -5 "$file.log" >&2
+        return 1
+      fi
+      for marker; do
+        if ! grep -Fxq "checked $marker by term" "$file.log"; then
+          echo "incomplete RV64 proof: $marker" >&2
+          return 1
+        fi
+      done
+    }
+    rows=$(awk '{n+=NF} END{print n/32}' "$work/wire")
+    names=(rvLocal rvProgress rvReady rvChecked rvConnect rvClose payloadLinked)
+    if [[ -s $work/intervals ]]; then
+      # The range proofs use identical definitions of the file-wide
+      # label map. Require every argument of the checked linker, in
+      # order, including ranges that are not reachable at runtime.
+      awk -v n="$rows" 'NF!=2 || $1!=cursor+0 || $2<=$1 || $2>n {exit 1}
+        {cursor=$2} END {if(cursor!=n) exit 1}' "$work/intervals"
+      rv_check Payload "${names[@]}"
+      while read -r start end; do
+        rv_check "Range$start" "range${start}to$end" &
+        pids+=("$!")
+        if (( ${#pids[@]} == 4 )); then join; fi
+      done < "$work/intervals"
+      join
+    else
+      rv_check Payload "${names[@]}" "range0to$rows"
+    fi
+    echo "Form: checked scalar RV64, $rows rows"
+    exit 0
+    ;;
   object)
     [[ $# == 5 && -f $1 && -f $2 && $3 =~ ^[A-Za-z_][A-Za-z_0-9]*$ ]]
     [[ $4 =~ ^([0-9]+|0x[0-9A-Fa-f]+)$ && $5 =~ ^(void|[0-9]+(,[0-9]+)?)$ ]]
     od -An -tu1 -v -- "$1" > "$work/wire"
     od -An -tu1 -v -- "$2" > "$work/elf"
     awk -v symbol="$3" -v arena="$4" -v returns="$5" \
-      -f "$q/QuoteNumbers.awk" -f "$q/ObjectHomes.awk" -f "$q/ObjectFile.awk" \
+      -f "$q/QuoteNumbers.awk" -f "$q/ScalarRows.awk" -f "$q/ObjectHomes.awk" -f "$q/ObjectFile.awk" \
       -f "$q/ObjectQuote.awk" "$work/wire" "$work/elf" > "$work/Leaf.form"
     if ! "$form" --check "$work/Leaf.form" > "$work/leaf.log" 2>&1 ||
        ! grep -Fxq 'checked objectLinked by term' "$work/leaf.log"; then
@@ -103,13 +158,6 @@ prove() {
     return 1
   fi
 }
-join() {
-  local p fail=0
-  for p in "${pids[@]}"; do wait "$p" || fail=1; done
-  pids=()
-  return "$fail"
-}
-pids=()
 for part in "$work"/Bundle*.form; do
   prove "$part" &
   pids+=("$!")

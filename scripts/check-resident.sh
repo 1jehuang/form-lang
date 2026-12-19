@@ -9,6 +9,7 @@ lake build FormLang.Backend.X64KernelPrintFrame
 lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
 python3 -B -Werror scripts/kernel/test_linked_bytes.py -v
 python3 -B -Werror scripts/kernel/test_object_bytes.py -v
+python3 -B -Werror scripts/kernel/test_rv_bytes.py -v
 lake env lean --run scripts/kernel/UserVectors.lean
 lake env lean --run scripts/kernel/MachineFaults.lean scripts/kernel .lake/serverless/form-kernel.elf
 .lake/build/bin/machineRun scripts/kernel .lake/serverless/form-kernel.elf

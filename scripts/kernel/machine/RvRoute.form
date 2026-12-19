@@ -1,0 +1,89 @@
+import RvSingleStep
+import RowOffsets
+
+# Loc maps a checked file offset in the payload to its linked address.
+# The relative-address identity concerns only 24-bit endpoints, 32-bit
+# two's-complement byte offsets, and 64-bit modular addition. In this
+# range both endpoints can denote payload locations without wrapping.
+def RVRelative (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) : Prop :=
+  forall (i j : XTape) (a b c d : XByte), OCompact i -> OCompact j ->
+    OPlus i (x4 a b c d) j -> RVSame W (rvAlu W M R e b01 (loc i) (rvLit W M R e (xS32 a b c d))) (loc j)
+
+# For forward targets i + distance = target; for backward targets
+# target + distance = i. Neither sum can wrap given these bounds.
+# The file uses signed BYTE distances from the branch itself. The wire
+# record instead uses direction and a nonnegative ROW distance.
+inductive RVRoute : OLayout -> XTape -> XTape -> XByte -> XTape -> XTape -> XTape -> Prop where
+  | forward (lab : OLayout) (limit i dist target : XTape) (a b c d : XByte)
+      (vi : OCompact i) (vd : OCompact dist) (inRange : OWithin target limit)
+      (row : OPlus i dist target) (here : OCompact (lab i)) (there : OCompact (lab target))
+      (rel : OPlus (lab i) (x4 a b c d) (lab target)) :
+      RVRoute lab limit i b00 dist (xS32 a b c d) (lab target)
+  | back (lab : OLayout) (limit i dist target : XTape) (a b c d : XByte)
+      (vi : OCompact i) (vd : OCompact dist) (inRange : OWithin target limit)
+      (row : OPlus target dist i) (here : OCompact (lab i)) (there : OCompact (lab target))
+      (rel : OPlus (lab i) (x4 a b c d) (lab target)) :
+      RVRoute lab limit i b01 dist (xS32 a b c d) (lab target)
+
+theorem rvRoute (lab : OLayout) (limit i : XTape) (sgn : XByte) (dist disp to : XTape)
+    (route : RVRoute lab limit i sgn dist disp to) (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W)
+    (add : RVRelative W M R e loc) :
+    RVSame W (rvAlu W M R e b01 (loc (lab i)) (rvLit W M R e disp)) (loc to) :=
+  route (fun (l : OLayout) (n j : XTape) (s : XByte) (k v t : XTape) =>
+      RVSame W (rvAlu W M R e b01 (loc (l j)) (rvLit W M R e v)) (loc t))
+    (fun (lab : OLayout) (limit i dist target : XTape) (a b c d : XByte)
+        (vi : OCompact i) (vd : OCompact dist) (bound : OWithin target limit)
+        (row : OPlus i dist target) (here : OCompact (lab i)) (there : OCompact (lab target))
+        (rel : OPlus (lab i) (x4 a b c d) (lab target)) =>
+      add (lab i) (lab target) a b c d here there rel)
+    (fun (lab : OLayout) (limit i dist target : XTape) (a b c d : XByte)
+        (vi : OCompact i) (vd : OCompact dist) (bound : OWithin target limit)
+        (row : OPlus target dist i) (here : OCompact (lab i)) (there : OCompact (lab target))
+        (rel : OPlus (lab i) (x4 a b c d) (lab target)) =>
+      add (lab i) (lab target) a b c d here there rel)
+
+# Branches on this side go directly to a *source row* in the same table.
+def RVAction : Type2 := forall (W M R : Type1) (e : RVWorld W M R), (XTape -> W) -> M -> R -> W -> W -> (M -> R -> W -> Prop) -> Prop
+def rvPlain (p : RVPlan) : RVAction := fun (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) => p W M R e
+def rvIfZero (d : XByte) (to : XTape) : RVAction :=
+  fun (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) (m : M) (r : R) (pc n : W) (k : M -> R -> W -> Prop) =>
+    k m r (rvEq W M R e (rvGet W M R e d r) (rvLit W M R e xZero) W (loc to) n)
+def rvGoTo (to : XTape) : RVAction :=
+  fun (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) (m : M) (r : R) (pc n : W) (k : M -> R -> W -> Prop) => k m r (loc to)
+
+def RVBridge (ptr : XTape) (u : RVAction) (p : RVPlan) : Prop :=
+  forall (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W), RVRelative W M R e loc ->
+    forall (m : M) (r : R) (n : W) (k : M -> R -> W -> Prop),
+      u W M R e loc m r (loc ptr) n k -> p W M R e m r (loc ptr) n k
+def RVMeaning (ptr b : XTape) (u : RVAction) : Prop := forall (Z : Prop),
+  (forall (p : RVPlan), RVCorrect b p -> RVBridge ptr u p -> Z) -> Z
+
+theorem rvSimple (ptr b : XTape) (p : RVPlan) (h : RVCorrect b p) : RVMeaning ptr b (rvPlain p) :=
+  fun (Z : Prop) (k : forall (q : RVPlan), RVCorrect b q -> RVBridge ptr (rvPlain p) q -> Z) =>
+    k p h (fun (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) (add : RVRelative W M R e loc)
+        (m : M) (r : R) (n : W) (end : M -> R -> W -> Prop)
+        (ok : p W M R e m r (loc ptr) n end) => ok)
+
+theorem rvConditional (lab : OLayout) (limit i : XTape) (sgn : XByte) (dist to : XTape)
+    (r0 a b : XByte) (hr : RVOrdinary r0)
+    (route : RVRoute lab limit i sgn dist (rvBVal a b) to) :
+    RVMeaning (lab i) (rvB r0 a b) (rvIfZero r0 to) :=
+  fun (Z : Prop) (k : forall (p : RVPlan), RVCorrect (rvB r0 a b) p -> RVBridge (lab i) (rvIfZero r0 to) p -> Z) =>
+    k (rvPlanBranch r0 (rvBVal a b)) (rvBeqChecked r0 a b hr)
+      (fun (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) (add : RVRelative W M R e loc)
+          (m : M) (r : R) (n : W) (end : M -> R -> W -> Prop) =>
+        rvBack W (rvAlu W M R e b01 (loc (lab i)) (rvLit W M R e (rvBVal a b))) (loc to)
+          (rvRoute lab limit i sgn dist (rvBVal a b) to route W M R e loc add)
+          (fun (t : W) => end m r (rvEq W M R e (rvGet W M R e r0 r) (rvLit W M R e xZero) W t n)))
+
+theorem rvUnconditional (lab : OLayout) (limit i : XTape) (sgn : XByte) (dist to : XTape)
+    (a b c : XByte)
+    (route : RVRoute lab limit i sgn dist (rvJVal a b c) to) :
+    RVMeaning (lab i) (rvJ a b c) (rvGoTo to) :=
+  fun (Z : Prop) (k : forall (p : RVPlan), RVCorrect (rvJ a b c) p -> RVBridge (lab i) (rvGoTo to) p -> Z) =>
+    k (rvPlanJump (rvJVal a b c)) (rvJalChecked a b c)
+      (fun (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) (add : RVRelative W M R e loc)
+          (m : M) (r : R) (n : W) (end : M -> R -> W -> Prop) =>
+        rvBack W (rvAlu W M R e b01 (loc (lab i)) (rvLit W M R e (rvJVal a b c))) (loc to)
+          (rvRoute lab limit i sgn dist (rvJVal a b c) to route W M R e loc add)
+          (fun (t : W) => end m r t))

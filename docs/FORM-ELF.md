@@ -58,6 +58,12 @@ word graph at payload slot `p` in both directions.
 
 ## Scalar RV64
 
+To check a concrete row stream against the code in its file, see the
+[native Form driver](MACHINE-PROOFS.md#native-scalar-rv64). Its word-level
+execution proof includes wraparound and code preservation, and starts at
+payload entry. The following source result uses natural-number arithmetic
+and correspondingly stronger bounds.
+
 [rv_compile_execute](../FormLang/RvExecute.form) starts with `Eval a s v x`.
 For an `Image` and terminating `MRun`, use `rv_execute` directly. Supply:
 

@@ -1,7 +1,7 @@
 # Machine-code proofs
 
 Form checks **fetched execution from the loaded kernel entry** as well as
-**linked x86-64 statement traces and scalar SysV objects** in the kernel build. The legacy checks cover additional targets and execution properties.
+**linked x86-64 statement traces, scalar SysV objects and scalar RV64 payloads** in the kernel build. The legacy checks cover additional targets and execution properties.
 These are not a claim that Form already checks the entire proof chain.
 Rejection is not a proof of a compiler bug.
 
@@ -177,6 +177,55 @@ concurrent memory ordering, or safety of every caller. The single-root checker
 can reject large objects at Form's resource limits. The standalone compiler's
 existing translation checks do not themselves run this host proof driver.
 The tests include raw opcode fixtures; they do not certify unverified source.
+
+## Native scalar RV64
+
+Both builds also emit RV64 files for the same four leaves and check the
+serialized ISA against the payload in **that file**. These are additional
+target checks, not code executed by the x86-64 supervisor. For one example:
+
+```sh
+./form --check scripts/kernel/machine/RvParts.form
+d=$(mktemp -d)
+./form --kind form FormLang/KernelReset.form "$d/reset.rows"
+./form --kind elf FormLang/KernelReset.form "$d/reset.elf"
+bash scripts/kernel/machine/check.sh ./form rv64 "$d/reset.rows" "$d/reset.elf"
+python3 -B scripts/kernel/test_rv_bytes.py -v
+```
+
+* [Records](../scripts/kernel/machine/RvRecords.form) consume all 32 bytes
+  of each input row. [Instruction rules](../scripts/kernel/machine/RvIsa.form)
+  use the actual four-byte little-endian words. Proofs cover literal construction
+  including signed digits and ADDIW, modular addition, saturating subtraction
+  with aliases, scaled LD/SD, SFENCE.VMA, BEQ and JAL. Branches must satisfy
+  **both** the source row calculation and the signed byte displacement in
+  a single layout, including backward edges and jumps to the stopping ECALL.
+* [Linkage](../scripts/kernel/machine/RvProduct.form) starts at payload
+  offset zero. The ordinary leaf certificate eliminates to `RVImage` by
+  `rvChecked`. For larger files the driver checks contiguous literal
+  `RVChunk` proofs separately against the same table and asks Form to
+  [compose all their interfaces](../scripts/kernel/machine/RvParts.form).
+  It checks the exact ordered range census and every named proof. This
+  avoids normalizing the entire execution proof on concrete machine data.
+  The host is trusted to quote the inputs and match the submitted arguments
+  to the linker. A missing range or exceeded checker bound is a refusal.
+* [Execution](../scripts/kernel/machine/RvExecution.form) takes one
+  contiguous initial load, a protected code region and a guarded source path,
+  not a successful target run or a list of future fetches. It constructs a
+  decoded RAM execution with the same retired-byte trace and final visible
+  predicate, preserving the payload and terminal ECALL. The scratch register
+  x4 is hidden. [One-step progress](../scripts/kernel/machine/RvReady.form)
+  works at any entry in the sheet with the store frame law and exclusion of
+  the eight SD locations from protected code. [Prefix progress](../scripts/kernel/machine/RvProgress.form)
+  gives at least one four-byte word per source visit, not a cycle estimate.
+
+The trusted reader checks the file envelope, including entry and trap bytes
+against the pinned compiler resource. The Form execution theorem concerns
+**the scalar payload** up to, not through, the terminal ECALL. It assumes the
+specified 64-bit register, memory, arithmetic and address operations and
+successful accesses. It does not verify the loader's execution, privileged
+setup, external memory ordering, vector instructions, or all source safety
+conditions. It does not convert an unverified fixture into verified source.
 
 ## Legacy reference checks
 

@@ -1,0 +1,52 @@
+import RvChunk
+import RvWindows
+
+theorem rvCover (lab : OLayout) (n i k x b : XTape) (g : RVAddRows)
+    (h : RVChunk lab n i k x b g) : forall (finish tail : XTape) (l : RVSheet),
+    RVGround (lab k) finish tail l -> RVGround (lab i) finish (xJoin b tail) (g l) :=
+  h (fun (addr : OLayout) (bound a c wire code : XTape) (t : RVAddRows) =>
+      forall (finish tail : XTape) (l : RVSheet), RVGround (addr c) finish tail l ->
+        RVGround (addr a) finish (xJoin code tail) (t l))
+    (fun (addr : OLayout) (n i : XTape) (ok : OWithin i n) (finish tail : XTape) (l : RVSheet)
+        (suffix : RVGround (addr i) finish tail l) => suffix)
+    (fun (addr : OLayout) (n i j k x b xs bs : XTape) (u : RVAction) (g : RVAddRows)
+        (fit : OCompact i) (succ : OPlus i (oShort b01) j) (src : RVRecord addr n i x b u)
+        (width : RVSpan (addr i) b (addr j))
+        (ih : forall (finish tail : XTape) (l : RVSheet), RVGround (addr k) finish tail l ->
+          RVGround (addr j) finish (xJoin bs tail) (g l))
+        (finish tail : XTape) (l : RVSheet) (suffix : RVGround (addr k) finish tail l) =>
+      rvPrepend i (addr i) (addr j) x b finish (xJoin bs tail) u (g l)
+        (rvMeaning addr n i x b u src) width (ih finish tail l suffix))
+
+def RVFirst (b : XTape) : Prop := forall (P : XTape -> Prop), P b -> P (oShort b00)
+theorem rvFirst : RVFirst (oShort b00) := fun (P : XTape -> Prop) (p : P (oShort b00)) => p
+
+# No free final-byte or layout premise. The complete ordered records,
+# payload (including the terminal ECALL), map and execution theorem
+# are tied to the same inputs and start at payload offset zero.
+inductive RVImage : XTape -> XTape -> XTape -> Prop where
+  | made (lab : OLayout) (n wire text : XTape) (g : RVAddRows)
+      (fit : OCompact n) (entry : RVFirst (lab (oShort b00)))
+      (rows : RVChunk lab n (oShort b00) n wire text g)
+      (all : RVGround (oShort b00) (lab n) (xJoin text rvEcall) (g rvNil))
+      (runs : RVExecutes (oShort b00) (lab n) (xJoin text rvEcall) (g rvNil)) :
+      RVImage n wire (xJoin text rvEcall)
+
+theorem rvLink (lab : OLayout) (n wire text : XTape) (g : RVAddRows)
+    (fit : OCompact n) (entry : RVFirst (lab (oShort b00)))
+    (rows : RVChunk lab n (oShort b00) n wire text g) : RVImage n wire (xJoin text rvEcall) :=
+  let cover := rvCover lab n (oShort b00) n wire text g rows (lab n) rvEcall rvNil (rvTerminal (lab n));
+  let ready := entry (fun (a : XTape) => RVGround a (lab n) (xJoin text rvEcall) (g rvNil)) cover;
+  RVImage_made lab n wire text g fit entry rows ready
+    (rvExecute (oShort b00) (lab n) (xJoin text rvEcall) (g rvNil) ready)
+
+# Expose the induction as a checked universal eliminator rather than
+# reducing it inside every concrete program during term conversion.
+def RVLinkLaw : Prop := forall (lab : OLayout) (n wire text : XTape) (g : RVAddRows),
+    OCompact n -> RVFirst (lab (oShort b00)) -> RVChunk lab n (oShort b00) n wire text g ->
+      RVImage n wire (xJoin text rvEcall)
+
+def RVChecked (n wire text : XTape) : Prop := RVLinkLaw -> RVImage n wire text
+
+theorem rvChecked (n wire text : XTape) (checked : RVChecked n wire text) : RVImage n wire text :=
+  checked rvLink

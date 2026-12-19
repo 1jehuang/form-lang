@@ -1,0 +1,92 @@
+import RvSheet
+import RvProtection
+
+# A source path consults the row table, never the machine decoder. It may
+# assume that each memory update preserves a protected region, but NOT
+# that the next instruction can be fetched. rvNoWrite and rvSafeStore
+# discharge this condition for identity and disjoint SD updates.
+def RVWalk (W M R : Type1) : Type2 := XTape -> M -> R -> W -> Prop
+def RVDone (W M R : Type1) (e : RVWorld W M R) (loc : XTape -> W) (u : RVAction)
+    (m : M) (r : R) (pc n : W) (a : M) (q : R) (v : W) : Prop :=
+  forall (K : M -> R -> W -> Prop), K a q v -> u W M R e loc m r pc n K
+def RVMove (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (l : RVSheet) (s : RVWalk W M R) : Prop :=
+  forall (i a c x b : XTape) (u : RVAction) (m : M) (r : R) (tail : XTape) (m1 : M) (r1 : R) (v : W),
+    l i a c x b u -> RVDone W M R e loc u m r (loc a) (loc c) m1 r1 v ->
+    RVSafe W M R e zone m m1 -> s tail m1 r1 v -> s (xJoin b tail) m r (loc a)
+def RVSource (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (l : RVSheet) (goal : M -> R -> W -> Prop) : RVWalk W M R :=
+  fun (trace : XTape) (m : M) (r : R) (pc : W) => forall (s : RVWalk W M R),
+    (forall (a : M) (q : R) (n : W), goal a q n -> s xEmpty a q n) ->
+    RVMove W M R e zone loc l s -> s trace m r pc
+
+# Reconstitute the whole code buffer, rather than trusting a fetch
+# certificate attached to each individual source transition.
+def RVFollowing (W M R : Type1) (e : RVWorld W M R) (start : W) (text : XTape)
+    (s : RVPath W M R) : RVWalk W M R :=
+  fun (trace : XTape) (m : M) (r : R) (pc : W) =>
+    RVRead W M R e m start text -> forall (tp : W), s trace m r tp pc
+
+theorem rvFollow (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (start finish text : XTape) (l : RVSheet) (s : RVPath W M R)
+    (finite : XFiniteTape text) (ok : RVEnough l) (cover : RVLayout start finish text l)
+    (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc)
+    (rel : RVRelative W M R e loc) (inside : RVContains W (rvInc W M R e) zone (loc start) text)
+    (go : RVGo W M R e s) : RVMove W M R e zone loc l (RVFollowing W M R e (loc start) text s) :=
+  fun (i a c x b : XTape) (u : RVAction) (m : M) (r : R) (tail : XTape) (m1 : M) (r1 : R) (v : W)
+      (at : l i a c x b u) (src : RVDone W M R e loc u m r (loc a) (loc c) m1 r1 v)
+      (safe : RVSafe W M R e zone m m1) (ih : RVFollowing W M R e (loc start) text s tail m1 r1 v)
+      (read : RVRead W M R e m (loc start) text) (tp : W) =>
+    let Z := s (xJoin b tail) m r tp (loc a);
+    let K := fun (z : M) (q : R) (n : W) => forall (t : W), s tail z q t n;
+    let bytes := cover W M R e loc addr m read;
+    let read1 := rvPreserve W M R e zone m m1 (loc start) text finite inside safe read;
+    bytes Z (fun (ram : RVInRam W M R e loc l m) (stop : RVRead W M R e m (loc finish) rvEcall) =>
+      ok i a c x b u at Z (fun (meaning : RVMeaning a b u) (width : RVSpan a b c) =>
+        meaning Z (fun (p : RVPlan) (correct : RVCorrect b p) (bridge : RVBridge a u p) =>
+          correct W M R e law m r tp (loc a) s tail go (ram i a c x b u at)
+            (rvBack W (xEnd W (rvInc W M R e) (loc a) b) (loc c)
+              (rvSpanEnd a b c width W (rvInc W M R e) loc addr)
+              (fun (n : W) => p W M R e m r (loc a) n K)
+              (bridge W M R e loc rel m r (loc c) K (src K (ih read1)))))))
+
+# Preserve any final predicate of the visible machine, including a
+# specific endpoint. At the terminal address ECALL is fetched, not
+# counted as another retirement. The trace is the concatenation of
+# the actual words retired, in *execution* order, not layout order.
+def RVReached (W M R : Type1) (e : RVWorld W M R) (start finish : W) (text : XTape)
+    (goal : M -> R -> W -> Prop) : RVStateP W M R :=
+  fun (m : M) (r : R) (tp pc : W) => XPairP (goal m r pc)
+    (XPairP (RVRead W M R e m start text) (RVRead W M R e m finish rvEcall))
+
+def RVExecutes (start finish text : XTape) (l : RVSheet) : Prop :=
+  forall (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W),
+    RVLaws W M R e -> RVAddress W (rvInc W M R e) loc -> RVRelative W M R e loc ->
+    RVContains W (rvInc W M R e) zone (loc start) text ->
+    forall (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape),
+      RVRead W M R e m (loc start) text -> RVSource W M R e zone loc l goal trace m r (loc start) ->
+      RVSteps W M R e (RVReached W M R e (loc start) (loc finish) text goal) trace m r tp (loc start)
+
+theorem rvExecute (start finish text : XTape) (l : RVSheet) (assembly : RVGround start finish text l) :
+    RVExecutes start finish text l :=
+  assembly (RVExecutes start finish text l)
+    (fun (finite : XFiniteTape text) (ok : RVEnough l) (cover : RVLayout start finish text l)
+        (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+        (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc)
+        (rel : RVRelative W M R e loc) (inside : RVContains W (rvInc W M R e) zone (loc start) text)
+        (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape)
+        (read : RVRead W M R e m (loc start) text)
+        (src : RVSource W M R e zone loc l goal trace m r (loc start)) (s : RVPath W M R)
+        (base : forall (a : M) (q : R) (u v : W),
+          RVReached W M R e (loc start) (loc finish) text goal a q u v -> s xEmpty a q u v)
+        (go : RVGo W M R e s) =>
+      src (RVFollowing W M R e (loc start) text s)
+        (fun (a : M) (q : R) (v : W) (done : goal a q v)
+            (bytes : RVRead W M R e a (loc start) text) (u : W) =>
+          cover W M R e loc addr a bytes (s xEmpty a q u v)
+            (fun (ram : RVInRam W M R e loc l a) (stop : RVRead W M R e a (loc finish) rvEcall) =>
+              base a q u v (fun (Z : Prop) (k : goal a q v -> XPairP (RVRead W M R e a (loc start) text)
+                  (RVRead W M R e a (loc finish) rvEcall) -> Z) =>
+                k done (fun (Y : Prop) (j : RVRead W M R e a (loc start) text ->
+                  RVRead W M R e a (loc finish) rvEcall -> Y) => j bytes stop))))
+        (rvFollow W M R e zone loc start finish text l s finite ok cover law addr rel inside go) read tp)

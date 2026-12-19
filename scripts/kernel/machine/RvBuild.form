@@ -1,0 +1,110 @@
+import RvRows
+
+# Grow the literal in the live destination. At each boundary the scratch
+# is unchanged, *all* intervening fetches are made from current memory,
+# and the destination contains exactly the proposed eight literal bytes.
+def RVMade (d : XByte) (p v : XTape) : Prop :=
+  forall (W M R : Type1) (e : RVWorld W M R), RVLaws W M R e ->
+    forall (m : M) (r : R) (tp pc : W) (s : RVPath W M R) (rest : XTape), RVGo W M R e s ->
+    RVRead W M R e m pc p ->
+    s rest m (rvPut W M R e d (rvLit W M R e v) r) tp (xEnd W (rvInc W M R e) pc p) ->
+    s (xJoin p rest) m r tp pc
+
+def RVBuild (d : XByte) (p v : XTape) : Prop := forall (Z : Prop),
+  (RVOrdinary d -> XFiniteTape p -> RVMade d p v -> Z) -> Z
+
+theorem rvLiteralChecked (d : XByte) (p v : XTape) (h : RVBuild d p v) :
+    RVCorrect p (rvPlanLiteral d v) :=
+  h (RVCorrect p (rvPlanLiteral d v)) (fun (ok : RVOrdinary d) (f : XFiniteTape p) (made : RVMade d p v)
+      (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) (m : M) (r : R) (tp pc : W)
+      (s : RVPath W M R) (rest : XTape) (go : RVGo W M R e s) (i : RVRead W M R e m pc p)
+      (tail : forall (t : W), s rest m (rvPut W M R e d (rvLit W M R e v) r) t (xEnd W (rvInc W M R e) pc p)) =>
+    made W M R e law m r tp pc s rest go i (tail tp))
+
+theorem rvFiniteI (op f3 d u a b : XByte) : XFiniteTape (rvI op f3 d u a b) :=
+  rvFour (rvOpFirst d op) (rvOpSecond u f3 d) (rvOpMix a u) (rvOpShift b a)
+
+theorem rvExtend (p w : XTape) (f : XFiniteTape p) (g : XFiniteTape w) : XFiniteTape (xJoin p w) :=
+  fun (P : XTape -> Prop) (z : P xEmpty) (k : forall (a : XByte) (l : XTape), P l -> P (xJoin (x1 a) l)) =>
+    f (fun (q : XTape) => P (xJoin q w)) (g P z k)
+      (fun (a : XByte) (q : XTape) => k a (xJoin q w))
+
+theorem rvSeedI (d : XByte) (hd : RVOrdinary d) (a b : XByte) :
+    RVBuild d (rvI b13 b00 d b00 a b) (rvIVal a b) :=
+  fun (Z : Prop) (k : RVOrdinary d -> XFiniteTape (rvI b13 b00 d b00 a b) -> RVMade d (rvI b13 b00 d b00 a b) (rvIVal a b) -> Z) =>
+    k hd (rvFiniteI b13 b00 d b00 a b)
+      (fun (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) (m : M) (r : R) (tp pc : W)
+          (s : RVPath W M R) (rest : XTape) (go : RVGo W M R e s) (i : RVRead W M R e m pc (rvI b13 b00 d b00 a b)) =>
+        go m r tp pc (rvI b13 b00 d b00 a b) (rvDo_li d a b) rest i (RVInsn_li d a b hd))
+
+theorem rvSeedU (d : XByte) (hd : RVOrdinary d) (a b c : XByte) :
+    RVBuild d (rvU d a b c) (rvUVal a b c) :=
+  fun (Z : Prop) (k : RVOrdinary d -> XFiniteTape (rvU d a b c) -> RVMade d (rvU d a b c) (rvUVal a b c) -> Z) =>
+    k hd (rvFour (rvOpFirst d b37) (rvOpMix a d) (rvOpShift b a) (rvOpShift c b))
+      (fun (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) (m : M) (r : R) (tp pc : W)
+          (s : RVPath W M R) (rest : XTape) (go : RVGo W M R e s) (i : RVRead W M R e m pc (rvU d a b c)) =>
+        go m r tp pc (rvU d a b c) (rvDo_lui d a b c) rest i (RVInsn_lui d a b c hd))
+
+# The last step reads and overwrites the same register. The two bank
+# identities apply even if the caller supplied an unrelated old value.
+def RVChange : Type2 := forall (W M R : Type1) (e : RVWorld W M R), W -> W
+def rvUpdate (d : XByte) (w : XTape) (f : RVChange) : RVStep :=
+  fun (W M R : Type1) (e : RVWorld W M R) (m : M) (r : R) (tp pc : W) (k : RVStateP W M R) =>
+    k m (rvPut W M R e d (f W M R e (rvGet W M R e d r)) r) tp (xEnd W (rvInc W M R e) pc w)
+
+def RVResult (f : RVChange) (v z : XTape) : Prop :=
+  forall (W M R : Type1) (e : RVWorld W M R), RVLaws W M R e ->
+    RVSame W (f W M R e (rvLit W M R e v)) (rvLit W M R e z)
+
+theorem rvOverwrite (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e)
+    (r : R) (d : XByte) (v z : W) (f : W -> W) (h : RVSame W (f v) z) (P : R -> Prop) :
+    P (rvPut W M R e d z r) ->
+    P (rvPut W M R e d (f (rvGet W M R e d (rvPut W M R e d v r))) (rvPut W M R e d v r)) :=
+  fun (done : P (rvPut W M R e d z r)) =>
+  let put := rvPut W M R e d;
+  rvBack W (rvGet W M R e d (put v r)) v (rvLawSee W M R e law d v r)
+    (fun (x : W) => P (put (f x) (put v r))) (rvBack W (f v) z h
+      (fun (x : W) => P (put x (put v r))) (rvBack R (put z (put v r)) (put z r)
+        (rvLawLast W M R e law d v z r) P done))
+
+theorem rvUpgrade (d : XByte) (p v w z : XTape) (f : RVChange) (h : RVBuild d p v)
+    (width : XFiniteTape w) (code : RVOrdinary d -> RVInsn w (rvUpdate d w f)) (eq : RVResult f v z) :
+    RVBuild d (xJoin p w) z :=
+  h (RVBuild d (xJoin p w) z) (fun (hd : RVOrdinary d) (fp : XFiniteTape p) (made : RVMade d p v)
+      (Z : Prop) (k : RVOrdinary d -> XFiniteTape (xJoin p w) -> RVMade d (xJoin p w) z -> Z) =>
+    k hd (rvExtend p w fp width) (fun (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) (m : M) (r : R) (tp pc : W)
+        (s : RVPath W M R) (rest : XTape) (go : RVGo W M R e s)
+        (i : RVRead W M R e m pc (xJoin p w))
+        (tail : s rest m (rvPut W M R e d (rvLit W M R e z) r) tp (xEnd W (rvInc W M R e) pc (xJoin p w))) =>
+      let inc := rvInc W M R e;
+      let n := xEnd W inc pc p;
+      let bank := rvPut W M R e d (rvLit W M R e v) r;
+      let finish := fun (a : W) => s rest m (rvPut W M R e d (rvLit W M R e z) r) tp a;
+      xLoadedSplit W M (rvByte W M R e) inc m p w fp pc i (s (xJoin (xJoin p w) rest) m r tp pc)
+        (fun (front : RVRead W M R e m pc p) (last : RVRead W M R e m n w) =>
+          made W M R e law m r tp pc s (xJoin w rest) go front
+            (go m bank tp n w (rvUpdate d w f) rest last (code hd)
+              (rvOverwrite W M R e law r d (rvLit W M R e v) (rvLit W M R e z) (f W M R e)
+                (eq W M R e law) (fun (u : R) => s rest m u tp (xEnd W inc n w))
+                (xEndJoin W inc p w fp finish pc tail))))))
+
+theorem rvGrowI (d : XByte) (p v : XTape) (a b : XByte) (z : XTape) (h : RVBuild d p v)
+    (add : RVPlus v (rvIVal a b) z) : RVBuild d (xJoin p (rvI b13 b00 d d a b)) z :=
+  rvUpgrade d p v (rvI b13 b00 d d a b) z
+    (fun (W M R : Type1) (e : RVWorld W M R) (x : W) => rvAlu W M R e b01 x (rvLit W M R e (rvIVal a b))) h
+    (rvFiniteI b13 b00 d d a b) (fun (hd : RVOrdinary d) => RVInsn_addi d d a b hd hd)
+    (fun (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) => rvLawAdd W M R e law v (rvIVal a b) z add)
+
+theorem rvGrowW (d : XByte) (p v : XTape) (a b : XByte) (z : XTape) (h : RVBuild d p v)
+    (add : RVPlusW v (rvIVal a b) z) : RVBuild d (xJoin p (rvI b1b b00 d d a b)) z :=
+  rvUpgrade d p v (rvI b1b b00 d d a b) z
+    (fun (W M R : Type1) (e : RVWorld W M R) (x : W) => rvSx W M R e (rvAlu W M R e b01 x (rvLit W M R e (rvIVal a b)))) h
+    (rvFiniteI b1b b00 d d a b) (fun (hd : RVOrdinary d) => RVInsn_addiw d d a b hd hd)
+    (fun (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) => rvLawLow W M R e law v (rvIVal a b) z add)
+
+theorem rvGrowS (d : XByte) (p v : XTape) (z : XTape) (h : RVBuild d p v)
+    (add : RVShift v z) : RVBuild d (xJoin p (rvI b13 b01 d d b0c b00)) z :=
+  rvUpgrade d p v (rvI b13 b01 d d b0c b00) z
+    (fun (W M R : Type1) (e : RVWorld W M R) (x : W) => rvAlu W M R e b07 x (rvLit W M R e (rvIVal b0c b00))) h
+    (rvFiniteI b13 b01 d d b0c b00) (fun (hd : RVOrdinary d) => RVInsn_slli d d hd hd)
+    (fun (W M R : Type1) (e : RVWorld W M R) (law : RVLaws W M R e) => rvLawShift W M R e law v z add)
