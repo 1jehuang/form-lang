@@ -562,3 +562,47 @@ theorem setD_dBit (e : N) : Holds (dBit (setD e)) :=
     (fun (h : Same (dBit e) no) => @eq_subst N (nadd e (pow2N six)) (setD e) (fun (z : N) => Holds (dBit z)) (@eq_symm N (setD e) (nadd e (pow2N six)) (pick_no (dBit e) e (nadd e (pow2N six)) h))
       (flip_holds six e h))
 theorem setD_AD (e : N) : AD (setD e) := ad_of_b6 (setD e) (setD_dBit e)
+
+# ---------------------------------------------------------------------------
+# Bit functions respect value equality.
+theorem neq_split (x y : N) (h : NEq x y) : Eq PB (mkPB (low x) (val (shr x))) (mkPB (low y) (val (shr y))) :=
+  bit_split_inj (low x) (low y) (val (shr x)) (val (shr y))
+    (@eq_trans Nat (add (bval (low x)) (twice (val (shr x)))) (val x) (add (bval (low y)) (twice (val (shr y))))
+      (@eq_symm Nat (val x) (add (bval (low x)) (twice (val (shr x)))) (val_split x))
+      (@eq_trans Nat (val x) (val y) (add (bval (low y)) (twice (val (shr y)))) h (val_split y)))
+theorem low_neq (x y : N) (h : NEq x y) : Eq Bit (low x) (low y) :=
+  @eq_congr PB Bit (mkPB (low x) (val (shr x))) (mkPB (low y) (val (shr y))) pbB (neq_split x y h)
+theorem shr_neq (x y : N) (h : NEq x y) : NEq (shr x) (shr y) :=
+  @eq_congr PB Nat (mkPB (low x) (val (shr x))) (mkPB (low y) (val (shr y))) pbH (neq_split x y h)
+theorem divP_neq : forall (k : Nat) (x y : N), NEq x y -> NEq (divP k x) (divP k y) :=
+  natInd (fun (k : Nat) => forall (x y : N), NEq x y -> NEq (divP k x) (divP k y)) (fun (x y : N) (h : NEq x y) => h)
+    (fun (k : Nat) (ih : forall (x y : N), NEq x y -> NEq (divP k x) (divP k y)) (x y : N) (h : NEq x y) => ih (shr x) (shr y) (shr_neq x y h))
+theorem modP_neq : forall (k : Nat) (x y : N), NEq x y -> NEq (modP k x) (modP k y) :=
+  natInd (fun (k : Nat) => forall (x y : N), NEq x y -> NEq (modP k x) (modP k y)) (fun (x y : N) (h : NEq x y) => eq_refl zero)
+    (fun (k : Nat) (ih : forall (x y : N), NEq x y -> NEq (modP k x) (modP k y)) (x y : N) (h : NEq x y) =>
+      @eq_trans Nat (val (ncons (low x) (modP k (shr x)))) (add (bval (low x)) (twice (val (modP k (shr x))))) (val (ncons (low y) (modP k (shr y))))
+        (val_cons (low x) (modP k (shr x)))
+        (@eq_subst Bit (low x) (low y) (fun (z : Bit) => Eq Nat (add (bval (low x)) (twice (val (modP k (shr x))))) (val (ncons z (modP k (shr y)))))
+          (low_neq x y h)
+          (@eq_subst Nat (val (modP k (shr x))) (val (modP k (shr y))) (fun (z : Nat) => Eq Nat (add (bval (low x)) (twice (val (modP k (shr x))))) (val (ncons (low x) (modP k (shr y)))) -> Eq Nat (add (bval (low x)) (twice (val (modP k (shr x))))) (val (ncons (low x) (modP k (shr y)))))
+            (ih (shr x) (shr y) (shr_neq x y h)) (fun (q : Eq Nat (add (bval (low x)) (twice (val (modP k (shr x))))) (val (ncons (low x) (modP k (shr y))))) => q)
+            (@eq_trans Nat (add (bval (low x)) (twice (val (modP k (shr x))))) (add (bval (low x)) (twice (val (modP k (shr y))))) (val (ncons (low x) (modP k (shr y))))
+              (@eq_congr Nat Nat (val (modP k (shr x))) (val (modP k (shr y))) (fun (z : Nat) => add (bval (low x)) (twice z)) (ih (shr x) (shr y) (shr_neq x y h)))
+              (@eq_symm Nat (val (ncons (low x) (modP k (shr y)))) (add (bval (low x)) (twice (val (modP k (shr y))))) (val_cons (low x) (modP k (shr y))))))))
+theorem AD_neq (x y : N) (h : NEq x y) (a : AD x) : AD y :=
+  fun (e : Eq Nat (val (modP two (divP five y))) zero) =>
+    a (@eq_trans Nat (val (modP two (divP five x))) (val (modP two (divP five y))) zero
+      (modP_neq two (divP five x) (divP five y) (divP_neq five x y h)) e)
+
+# Memory changes only by hardware-set A/D bits.
+def ADonly : Mem -> Mem -> Prop := fun (m m2 : Mem) => forall (a : N), Or (NEq (m2 a) (m a)) (AD (m2 a))
+theorem ADonly_refl (m : Mem) : ADonly m m := fun (a : N) => @or_inl (NEq (m a) (m a)) (AD (m a)) (eq_refl (val (m a)))
+theorem ADonly_trans {m1 m2 m3 : Mem} (h1 : ADonly m1 m2) (h2 : ADonly m2 m3) : ADonly m1 m3 :=
+  fun (a : N) => h2 a (Or (NEq (m3 a) (m1 a)) (AD (m3 a)))
+    (fun (e : NEq (m3 a) (m2 a)) => h1 a (Or (NEq (m3 a) (m1 a)) (AD (m3 a)))
+      (fun (f : NEq (m2 a) (m1 a)) => @or_inl (NEq (m3 a) (m1 a)) (AD (m3 a)) (@eq_trans Nat (val (m3 a)) (val (m2 a)) (val (m1 a)) e f))
+      (fun (g : AD (m2 a)) => @or_inr (NEq (m3 a) (m1 a)) (AD (m3 a)) (AD_neq (m2 a) (m3 a) (@eq_symm Nat (val (m3 a)) (val (m2 a)) e) g)))
+    (fun (g : AD (m3 a)) => @or_inr (NEq (m3 a) (m1 a)) (AD (m3 a)) g)
+theorem ADonly_upd {m : Mem} {a v : N} (hv : AD v) : ADonly m (xupd m a v) :=
+  fun (x : N) => pick_both (fun (z : N) => Or (NEq z (m x)) (AD z)) (neq x a) v (m x)
+    (@or_inr (NEq v (m x)) (AD v) hv) (@or_inl (NEq (m x) (m x)) (AD (m x)) (eq_refl (val (m x))))
