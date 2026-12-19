@@ -770,9 +770,9 @@ theorem jz_arith (a X : Nat) : Eq Int (intAdd (ofNat (succ a)) (intAdd (subNatNa
 # ---------------------------------------------------------------------------
 # Lean SRun. Restatement: Isa control over the ISt model. `fetch C pc` is
 # `ifetch`; `stepI` is (ipcN, isN) with `s.regs r = 0` as `neq (iregs s r) nz`
-# (val equality); `Safe E i s` is SafeI. The `Cost Res` index is dropped:
-# Lean's SRun.toSteps (forgetting into Isa.Steps) is OPEN here because the ISt
-# model is not yet linked to Isa.form's Steps.
+# (val equality); `Safe E i s` is SafeI. SRun keeps Lean's `Cost Res` index
+# (ICost below) and the x86 byte count; srun_toSteps forgets it into ISteps,
+# Lean Isa.Steps over this ISt model.
 def ifetch : IL -> Int -> OII := fun (C : IL) (pc : Int) => pick OII (nonneg pc) (ilget C (toNat pc)) oiinone
 def ipcN : IIns -> Int -> ISt -> Int := fun (i : IIns) (pc : Int) (s : ISt) => iiRec (fun (j : IIns) => Int)
   (fun (b : Basic) => intAdd pc ione)
@@ -782,39 +782,101 @@ def isN : IIns -> ISt -> ISt := fun (i : IIns) (s : ISt) => iiRec (fun (j : IIns
   (fun (b : Basic) => iexecB b s) (fun (r : Nat) (d : Int) => s) (fun (d : Int) => s) i
 def SafeI : Nat -> N -> Nat -> (Nat -> Prop) -> IIns -> ISt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (i : IIns) (s : ISt) =>
   iiRec (fun (j : IIns) => Prop) (fun (b : Basic) => SafeB wb kb gp F b s) (fun (r : Nat) (d : Int) => Truth) (fun (d : Int) => Truth) i
+# Lean `Cost Res` with Res = instr | load | store | branch | flush: a 5-field
+# record, added fieldwise (Lean's `c + c'`), zero is Lean's `0`.
+def ICost : Type := %type
+def imkC : Nat -> Nat -> Nat -> Nat -> Nat -> ICost := %ctor
+def icRec : forall (C : ICost -> Type), (forall (i l s b f : Nat), C (imkC i l s b f)) -> forall (c : ICost), C c := %rec
+def icInd : forall (C : ICost -> Prop), (forall (i l s b f : Nat), C (imkC i l s b f)) -> forall (c : ICost), C c := %rec
+def iczero : ICost := imkC zero zero zero zero zero
+def icadd : ICost -> ICost -> ICost := fun (x y : ICost) =>
+  icRec (fun (c : ICost) => ICost) (fun (i l s b f : Nat) =>
+    icRec (fun (c : ICost) => ICost) (fun (i2 l2 s2 b2 f2 : Nat) => imkC (add i i2) (add l l2) (add s s2) (add b b2) (add f f2)) y) x
+theorem imkC_cong {i l s b f i2 l2 s2 b2 f2 : Nat} (ei : Eq Nat i i2) (el : Eq Nat l l2) (es : Eq Nat s s2) (eb : Eq Nat b b2) (ef : Eq Nat f f2) :
+    Eq ICost (imkC i l s b f) (imkC i2 l2 s2 b2 f2) :=
+  @eq_subst Nat i i2 (fun (z : Nat) => Eq ICost (imkC i l s b f) (imkC z l2 s2 b2 f2)) ei
+    (@eq_subst Nat l l2 (fun (z : Nat) => Eq ICost (imkC i l s b f) (imkC i z s2 b2 f2)) el
+      (@eq_subst Nat s s2 (fun (z : Nat) => Eq ICost (imkC i l s b f) (imkC i l z b2 f2)) es
+        (@eq_subst Nat b b2 (fun (z : Nat) => Eq ICost (imkC i l s b f) (imkC i l s z f2)) eb
+          (@eq_subst Nat f f2 (fun (z : Nat) => Eq ICost (imkC i l s b f) (imkC i l s b z)) ef (eq_refl (imkC i l s b f))))))
+theorem icadd_zero : forall (c : ICost), Eq ICost (icadd iczero c) c :=
+  icInd (fun (c : ICost) => Eq ICost (icadd iczero c) c) (fun (i l s b f : Nat) =>
+    @imkC_cong (add zero i) (add zero l) (add zero s) (add zero b) (add zero f) i l s b f
+      (nat_zero_add i) (nat_zero_add l) (nat_zero_add s) (nat_zero_add b) (nat_zero_add f))
+def ICA : ICost -> ICost -> ICost -> Prop := fun (x y z : ICost) => Eq ICost (icadd (icadd x y) z) (icadd x (icadd y z))
+theorem icadd_assoc : forall (x y z : ICost), ICA x y z :=
+  icInd (fun (x : ICost) => forall (y z : ICost), ICA x y z) (fun (i l s b f : Nat) =>
+    icInd (fun (y : ICost) => forall (z : ICost), ICA (imkC i l s b f) y z) (fun (i2 l2 s2 b2 f2 : Nat) =>
+      icInd (fun (z : ICost) => ICA (imkC i l s b f) (imkC i2 l2 s2 b2 f2) z) (fun (i3 l3 s3 b3 f3 : Nat) =>
+        @imkC_cong (add (add i i2) i3) (add (add l l2) l3) (add (add s s2) s3) (add (add b b2) b3) (add (add f f2) f3)
+          (add i (add i2 i3)) (add l (add l2 l3)) (add s (add s2 s3)) (add b (add b2 b3)) (add f (add f2 f3))
+          (nat_add_assoc i i2 i3) (nat_add_assoc l l2 l3) (nat_add_assoc s s2 s3) (nat_add_assoc b b2 b3) (nat_add_assoc f f2 f3))))
+# Lean Isa.bcost / brC / the cost component of stepI.
+def bcostI : Basic -> ICost := basicRec (fun (b : Basic) => ICost)
+  (fun (rd n : Nat) => imkC one zero zero zero zero) (fun (rd a b : Nat) => imkC one zero zero zero zero)
+  (fun (rd a b : Nat) => imkC one zero zero zero zero) (fun (rd ra : Nat) => imkC one one zero zero zero)
+  (fun (ra rs : Nat) => imkC one zero one zero zero) (imkC one zero zero zero one)
+  (fun (k : SW) (rd ra : Nat) => imkC one one zero zero zero) (fun (k : SW) (ra rs : Nat) => imkC one zero one zero zero)
+def brCI : ICost := imkC one zero zero one zero
+def icostN : IIns -> ICost := iiRec (fun (j : IIns) => ICost) bcostI (fun (r : Nat) (d : Int) => brCI) (fun (d : Int) => brCI)
 def IRel : Type := Int -> ISt -> Int -> ISt -> Nat -> Prop
-def SRefl : IRel -> Prop := fun (R : IRel) => forall (pc : Int) (s : ISt), R pc s pc s zero
-def SStepC : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRel -> Prop := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (R : IRel) =>
-  forall (pc : Int) (s : ISt) (i : IIns) (pc2 : Int) (s2 : ISt) (n : Nat),
-    Eq OII (ifetch C pc) (oiisome i) -> SafeI wb kb gp F i s -> R (ipcN i pc s) (isN i s) pc2 s2 n -> R pc s pc2 s2 (add (xLen i) n)
-def SRun : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRel := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
-  (a : Int) (s : ISt) (b : Int) (s2 : ISt) (n : Nat) => forall (R : IRel), SRefl R -> SStepC C wb kb gp F R -> R a s b s2 n
-theorem srun_refl (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (s : ISt) : SRun C wb kb gp F pc s pc s zero :=
-  fun (R : IRel) (hr : SRefl R) (hs : SStepC C wb kb gp F R) => hr pc s
-theorem srun_step {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {pc : Int} {s : ISt} {i : IIns} {pc2 : Int} {s2 : ISt} {n : Nat}
-    (hf : Eq OII (ifetch C pc) (oiisome i)) (hs : SafeI wb kb gp F i s) (h : SRun C wb kb gp F (ipcN i pc s) (isN i s) pc2 s2 n) :
-    SRun C wb kb gp F pc s pc2 s2 (add (xLen i) n) :=
-  fun (R : IRel) (hr : SRefl R) (hc : SStepC C wb kb gp F R) => hc pc s i pc2 s2 n hf hs (h R hr hc)
+def IRelC : Type := Int -> ISt -> Int -> ISt -> ICost -> Nat -> Prop
+def SRefl : IRelC -> Prop := fun (R : IRelC) => forall (pc : Int) (s : ISt), R pc s pc s iczero zero
+def SStepC : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRelC -> Prop := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (R : IRelC) =>
+  forall (pc : Int) (s : ISt) (i : IIns) (pc2 : Int) (s2 : ISt) (c : ICost) (n : Nat),
+    Eq OII (ifetch C pc) (oiisome i) -> SafeI wb kb gp F i s -> R (ipcN i pc s) (isN i s) pc2 s2 c n -> R pc s pc2 s2 (icadd (icostN i) c) (add (xLen i) n)
+def SRun : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRelC := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
+  (a : Int) (s : ISt) (b : Int) (s2 : ISt) (c : ICost) (n : Nat) => forall (R : IRelC), SRefl R -> SStepC C wb kb gp F R -> R a s b s2 c n
+theorem srun_refl (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (s : ISt) : SRun C wb kb gp F pc s pc s iczero zero :=
+  fun (R : IRelC) (hr : SRefl R) (hs : SStepC C wb kb gp F R) => hr pc s
+theorem srun_step {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {pc : Int} {s : ISt} {i : IIns} {pc2 : Int} {s2 : ISt} {c : ICost} {n : Nat}
+    (hf : Eq OII (ifetch C pc) (oiisome i)) (hs : SafeI wb kb gp F i s) (h : SRun C wb kb gp F (ipcN i pc s) (isN i s) pc2 s2 c n) :
+    SRun C wb kb gp F pc s pc2 s2 (icadd (icostN i) c) (add (xLen i) n) :=
+  fun (R : IRelC) (hr : SRefl R) (hc : SStepC C wb kb gp F R) => hc pc s i pc2 s2 c n hf hs (h R hr hc)
 theorem srun_one {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {pc : Int} {s : ISt} {i : IIns}
     (hf : Eq OII (ifetch C pc) (oiisome i)) (hs : SafeI wb kb gp F i s) :
-    SRun C wb kb gp F pc s (ipcN i pc s) (isN i s) (add (xLen i) zero) :=
-  @srun_step C wb kb gp F pc s i (ipcN i pc s) (isN i s) zero hf hs (srun_refl C wb kb gp F (ipcN i pc s) (isN i s))
-def STr : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRel := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
-  (a : Int) (s : ISt) (b : Int) (s2 : ISt) (n : Nat) => forall (c : Int) (s3 : ISt) (m : Nat), SRun C wb kb gp F b s2 c s3 m -> SRun C wb kb gp F a s c s3 (add n m)
-theorem srun_trans {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b c : Int} {s1 s2 s3 : ISt} {n m : Nat}
-    (h1 : SRun C wb kb gp F a s1 b s2 n) (h2 : SRun C wb kb gp F b s2 c s3 m) : SRun C wb kb gp F a s1 c s3 (add n m) :=
+    SRun C wb kb gp F pc s (ipcN i pc s) (isN i s) (icadd (icostN i) iczero) (add (xLen i) zero) :=
+  @srun_step C wb kb gp F pc s i (ipcN i pc s) (isN i s) iczero zero hf hs (srun_refl C wb kb gp F (ipcN i pc s) (isN i s))
+theorem srun_cast {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b : Int} {s1 s2 : ISt} {c c2 : ICost} {n n2 : Nat}
+    (ec : Eq ICost c c2) (e : Eq Nat n n2) (h : SRun C wb kb gp F a s1 b s2 c n) : SRun C wb kb gp F a s1 b s2 c2 n2 :=
+  @eq_subst ICost c c2 (fun (z : ICost) => SRun C wb kb gp F a s1 b s2 z n2) ec
+    (@eq_subst Nat n n2 (fun (z : Nat) => SRun C wb kb gp F a s1 b s2 c z) e h)
+def STr : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRelC := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
+  (a : Int) (s : ISt) (b : Int) (s2 : ISt) (c : ICost) (n : Nat) => forall (d : Int) (s3 : ISt) (c2 : ICost) (m : Nat),
+    SRun C wb kb gp F b s2 d s3 c2 m -> SRun C wb kb gp F a s d s3 (icadd c c2) (add n m)
+theorem srun_trans {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b d : Int} {s1 s2 s3 : ISt} {c c2 : ICost} {n m : Nat}
+    (h1 : SRun C wb kb gp F a s1 b s2 c n) (h2 : SRun C wb kb gp F b s2 d s3 c2 m) : SRun C wb kb gp F a s1 d s3 (icadd c c2) (add n m) :=
   h1 (STr C wb kb gp F)
-    (fun (pc : Int) (s : ISt) (c2 : Int) (s4 : ISt) (k : Nat) (h : SRun C wb kb gp F pc s c2 s4 k) =>
-      @eq_subst Nat k (add zero k) (fun (z : Nat) => SRun C wb kb gp F pc s c2 s4 z) (@eq_symm Nat (add zero k) k (nat_zero_add k)) h)
-    (fun (pc : Int) (s : ISt) (i : IIns) (pc2 : Int) (s4 : ISt) (k : Nat) (hf : Eq OII (ifetch C pc) (oiisome i)) (hs : SafeI wb kb gp F i s)
-         (ih : STr C wb kb gp F (ipcN i pc s) (isN i s) pc2 s4 k) (c2 : Int) (s5 : ISt) (j : Nat) (h : SRun C wb kb gp F pc2 s4 c2 s5 j) =>
-      @eq_subst Nat (add (xLen i) (add k j)) (add (add (xLen i) k) j) (fun (z : Nat) => SRun C wb kb gp F pc s c2 s5 z)
+    (fun (pc : Int) (s : ISt) (d2 : Int) (s4 : ISt) (c3 : ICost) (k : Nat) (h : SRun C wb kb gp F pc s d2 s4 c3 k) =>
+      @srun_cast C wb kb gp F pc d2 s s4 c3 (icadd iczero c3) k (add zero k) (@eq_symm ICost (icadd iczero c3) c3 (icadd_zero c3))
+        (@eq_symm Nat (add zero k) k (nat_zero_add k)) h)
+    (fun (pc : Int) (s : ISt) (i : IIns) (pc2 : Int) (s4 : ISt) (c3 : ICost) (k : Nat) (hf : Eq OII (ifetch C pc) (oiisome i)) (hs : SafeI wb kb gp F i s)
+         (ih : STr C wb kb gp F (ipcN i pc s) (isN i s) pc2 s4 c3 k) (d2 : Int) (s5 : ISt) (c4 : ICost) (j : Nat) (h : SRun C wb kb gp F pc2 s4 d2 s5 c4 j) =>
+      @srun_cast C wb kb gp F pc d2 s s5 (icadd (icostN i) (icadd c3 c4)) (icadd (icadd (icostN i) c3) c4) (add (xLen i) (add k j)) (add (add (xLen i) k) j)
+        (@eq_symm ICost (icadd (icadd (icostN i) c3) c4) (icadd (icostN i) (icadd c3 c4)) (icadd_assoc (icostN i) c3 c4))
         (@eq_symm Nat (add (add (xLen i) k) j) (add (xLen i) (add k j)) (nat_add_assoc (xLen i) k j))
-        (@srun_step C wb kb gp F pc s i c2 s5 (add k j) hf hs (ih c2 s5 j h)))
-    c s3 m h2
-theorem srun_cast {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b : Int} {s1 s2 : ISt} {n n2 : Nat}
-    (e : Eq Nat n n2) (h : SRun C wb kb gp F a s1 b s2 n) : SRun C wb kb gp F a s1 b s2 n2 :=
-  @eq_subst Nat n n2 (fun (z : Nat) => SRun C wb kb gp F a s1 b s2 z) e h
+        (@srun_step C wb kb gp F pc s i d2 s5 (icadd c3 c4) (add k j) hf hs (ih d2 s5 c4 j h)))
+    d s3 c2 m h2
+
+# Lean Isa.Steps over X64's IL/ISt. Restatement: `stepI i pc s = (pc', s', c)`
+# is (ipcN i pc s, isN i s, icostN i), its three components.
+def IRelS : Type := Int -> ISt -> Int -> ISt -> ICost -> Prop
+def ISteps : IL -> IRelS := fun (C : IL) (a : Int) (s : ISt) (b : Int) (s2 : ISt) (c : ICost) =>
+  forall (R : IRelS), (forall (pc : Int) (s0 : ISt), R pc s0 pc s0 iczero) ->
+    (forall (pc : Int) (s0 : ISt) (i : IIns) (pc2 : Int) (s3 : ISt) (c0 : ICost),
+      Eq OII (ifetch C pc) (oiisome i) -> R (ipcN i pc s0) (isN i s0) pc2 s3 c0 -> R pc s0 pc2 s3 (icadd (icostN i) c0)) ->
+    R a s b s2 c
+# **SRun.toSteps**.
+theorem srun_toSteps {C : IL} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b : Int} {s s2 : ISt} {c : ICost} {n : Nat}
+    (h : SRun C wb kb gp F a s b s2 c n) : ISteps C a s b s2 c :=
+  h (fun (a0 : Int) (s0 : ISt) (b0 : Int) (s3 : ISt) (c0 : ICost) (n0 : Nat) => ISteps C a0 s0 b0 s3 c0)
+    (fun (pc : Int) (s0 : ISt) (R : IRelS) (hr : forall (p : Int) (x : ISt), R p x p x iczero)
+         (hs : forall (p : Int) (x : ISt) (i : IIns) (p2 : Int) (x2 : ISt) (c1 : ICost), Eq OII (ifetch C p) (oiisome i) -> R (ipcN i p x) (isN i x) p2 x2 c1 -> R p x p2 x2 (icadd (icostN i) c1)) =>
+      hr pc s0)
+    (fun (pc : Int) (s0 : ISt) (i : IIns) (pc2 : Int) (s3 : ISt) (c0 : ICost) (n0 : Nat) (hf : Eq OII (ifetch C pc) (oiisome i)) (hsf : SafeI wb kb gp F i s0)
+         (ih : ISteps C (ipcN i pc s0) (isN i s0) pc2 s3 c0) (R : IRelS) (hr : forall (p : Int) (x : ISt), R p x p x iczero)
+         (hs : forall (p : Int) (x : ISt) (j : IIns) (p2 : Int) (x2 : ISt) (c1 : ICost), Eq OII (ifetch C p) (oiisome j) -> R (ipcN j p x) (isN j x) p2 x2 c1 -> R p x p2 x2 (icadd (icostN j) c1)) =>
+      hs pc s0 i pc2 s3 c0 hf (ih R hr hs))
 
 theorem xs_cast {P : XL} {a a2 b b2 : Nat} {t t2 : XSt} {n n2 : Nat} (ea : Eq Nat a a2) (eb : Eq Nat b b2) (en : Eq Nat n n2)
     (h : XSteps P (ofNat a) t (ofNat b) t2 n) : XSteps P (ofNat a2) t (ofNat b2) t2 n2 :=
@@ -995,13 +1057,13 @@ theorem sim_k {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} 
 
 # **sim**.
 theorem sim {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {wn : N} {c : Nat} (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
-    (C : IL) (tail P : XL) (hP : Eq XLR (lowerA C tail) (xlrok P)) (pc pc2 : Int) (s s2 : ISt) (n : Nat)
-    (h : SRun C wb kb gp F pc s pc2 s2 n) : SimM wb kb gp sp F m0 C P pc s pc2 s2 n :=
-  h (SimM wb kb gp sp F m0 C P)
+    (C : IL) (tail P : XL) (hP : Eq XLR (lowerA C tail) (xlrok P)) (pc pc2 : Int) (s s2 : ISt) (cs : ICost) (n : Nat)
+    (h : SRun C wb kb gp F pc s pc2 s2 cs n) : SimM wb kb gp sp F m0 C P pc s pc2 s2 n :=
+  h (fun (a0 : Int) (x0 : ISt) (b0 : Int) (x2 : ISt) (c0 : ICost) (n1 : Nat) => SimM wb kb gp sp F m0 C P a0 x0 b0 x2 n1)
     (fun (pc0 : Int) (s0 : ISt) (t : XSt) (k : Nat) (e : Eq Int pc0 (ofNat k)) (hl : Le k (illen C)) (hR : Rel wb kb gp sp F m0 s0 t) (X : Prop)
          (kk : forall (t2 : XSt) (k2 : Nat), Eq Int pc0 (ofNat k2) -> Le k2 (illen C) -> XSteps P (ofNat (xstart C k)) t (ofNat (xstart C k2)) t2 zero -> Rel wb kb gp sp F m0 s0 t2 -> X) =>
       kk t k e hl (xs_refl P (ofNat (xstart C k)) t) hR)
-    (fun (pc0 : Int) (s0 : ISt) (i : IIns) (pc3 : Int) (s3 : ISt) (n0 : Nat) (hf : Eq OII (ifetch C pc0) (oiisome i)) (hs : SafeI wb kb gp F i s0)
+    (fun (pc0 : Int) (s0 : ISt) (i : IIns) (pc3 : Int) (s3 : ISt) (c0 : ICost) (n0 : Nat) (hf : Eq OII (ifetch C pc0) (oiisome i)) (hs : SafeI wb kb gp F i s0)
          (ih : SimM wb kb gp sp F m0 C P (ipcN i pc0 s0) (isN i s0) pc3 s3 n0) (t : XSt) (k : Nat) (e : Eq Int pc0 (ofNat k)) (hl : Le k (illen C)) (hR : Rel wb kb gp sp F m0 s0 t) =>
       @eq_subst Int (ofNat k) pc0
         (fun (z : Int) => Eq OII (ifetch C z) (oiisome i) -> SimM wb kb gp sp F m0 C P (ipcN i z s0) (isN i s0) pc3 s3 n0 -> SOut wb kb gp sp F m0 C P pc3 s3 (add (xLen i) n0) k t)
@@ -1018,10 +1080,10 @@ theorem sim_end {C : IL} {tail P : XL} (hP : Eq XLR (lowerA C tail) (xlrok P)) :
 
 # **compile_correct (G1)**. Restatement: Lean's default tail `[.ret]` is
 # `x1 xret`; the conclusion's existential is the CPS eliminator CCOut. The
-# first conjunct `Steps C 0 s C.length s' c` (SRun.toSteps) is OPEN, see SRun.
-def CCOut : Nat -> N -> Nat -> Nat -> (Nat -> Prop) -> (N -> N) -> IL -> XL -> XSt -> ISt -> Nat -> Prop :=
-  fun (wb : Nat) (kb : N) (gp sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (C : IL) (P : XL) (t : XSt) (s2 : ISt) (n : Nat) => forall (X : Prop),
-    (forall (t2 : XSt), XSteps P (ofNat zero) t (ofNat (xstart C (illen C))) t2 n -> Rel wb kb gp sp F m0 s2 t2 ->
+# first conjunct `Steps C 0 s C.length s' c` is `ISteps` (via srun_toSteps).
+def CCOut : Nat -> N -> Nat -> Nat -> (Nat -> Prop) -> (N -> N) -> IL -> XL -> ISt -> ICost -> XSt -> ISt -> Nat -> Prop :=
+  fun (wb : Nat) (kb : N) (gp sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (C : IL) (P : XL) (s : ISt) (cs : ICost) (t : XSt) (s2 : ISt) (n : Nat) => forall (X : Prop),
+    (ISteps C (ofNat zero) s (ofNat (illen C)) s2 cs -> forall (t2 : XSt), XSteps P (ofNat zero) t (ofNat (xstart C (illen C))) t2 n -> Rel wb kb gp sp F m0 s2 t2 ->
       Eq OXI (fetchX P (ofNat (xstart C (illen C)))) (oxsome xret) -> X) -> X
 theorem ofnat_inj {a b : Nat} (e : Eq Int (ofNat a) (ofNat b)) : Eq Nat a b := @eq_congr Int Nat (ofNat a) (ofNat b) toNat e
 theorem ret_at {C : IL} {P : XL} (hP : Eq XLR (lowerA C (x1 xret)) (xlrok P)) : Eq OXI (fetchX P (ofNat (xstart C (illen C)))) (oxsome xret) :=
@@ -1033,13 +1095,13 @@ theorem ret_at {C : IL} {P : XL} (hP : Eq XLR (lowerA C (x1 xret)) (xlrok P)) : 
           (@eq_symm XL P (xlapp pre (x1 xret)) (@and_left (Eq XL P (xlapp pre (x1 xret))) (Eq Nat (xllen pre) (xstart C (illen C))) hp))
           (fetch_at pre (x1 xret) zero)))
 theorem compile_correct {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {wn : N} {c : Nat} (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
-    (C : IL) (P : XL) (hP : Eq XLR (lowerA C (x1 xret)) (xlrok P)) (s s2 : ISt) (n : Nat)
-    (h : SRun C wb kb gp F (ofNat zero) s (ofNat (illen C)) s2 n) (t : XSt) (hR : Rel wb kb gp sp F m0 s t) : CCOut wb kb gp sp F m0 C P t s2 n :=
-  fun (X : Prop) (kk : forall (t2 : XSt), XSteps P (ofNat zero) t (ofNat (xstart C (illen C))) t2 n -> Rel wb kb gp sp F m0 s2 t2 ->
+    (C : IL) (P : XL) (hP : Eq XLR (lowerA C (x1 xret)) (xlrok P)) (s s2 : ISt) (cs : ICost) (n : Nat)
+    (h : SRun C wb kb gp F (ofNat zero) s (ofNat (illen C)) s2 cs n) (t : XSt) (hR : Rel wb kb gp sp F m0 s t) : CCOut wb kb gp sp F m0 C P s cs t s2 n :=
+  fun (X : Prop) (kk : ISteps C (ofNat zero) s (ofNat (illen C)) s2 cs -> forall (t2 : XSt), XSteps P (ofNat zero) t (ofNat (xstart C (illen C))) t2 n -> Rel wb kb gp sp F m0 s2 t2 ->
         Eq OXI (fetchX P (ofNat (xstart C (illen C)))) (oxsome xret) -> X) =>
-    @sim wb kb gp sp F m0 wn c hK hc hwb hN hW C (x1 xret) P hP (ofNat zero) (ofNat (illen C)) s s2 n h t zero (eq_refl (ofNat zero)) (fun (Q : Bit -> Prop) (y : Q yes) => y) hR X
+    @sim wb kb gp sp F m0 wn c hK hc hwb hN hW C (x1 xret) P hP (ofNat zero) (ofNat (illen C)) s s2 cs n h t zero (eq_refl (ofNat zero)) (fun (Q : Bit -> Prop) (y : Q yes) => y) hR X
       (fun (t2 : XSt) (k2 : Nat) (e : Eq Int (ofNat (illen C)) (ofNat k2)) (hl : Le k2 (illen C)) (r : XSteps P (ofNat (xstart C zero)) t (ofNat (xstart C k2)) t2 n) (R2 : Rel wb kb gp sp F m0 s2 t2) =>
-        kk t2 (@eq_subst Nat (xstart C zero) zero (fun (y : Nat) => XSteps P (ofNat y) t (ofNat (xstart C (illen C))) t2 n) (xs0 C)
+        kk (@srun_toSteps C wb kb gp F (ofNat zero) (ofNat (illen C)) s s2 cs n h) t2 (@eq_subst Nat (xstart C zero) zero (fun (y : Nat) => XSteps P (ofNat y) t (ofNat (xstart C (illen C))) t2 n) (xs0 C)
           (@eq_subst Nat k2 (illen C) (fun (z : Nat) => XSteps P (ofNat (xstart C zero)) t (ofNat (xstart C z)) t2 n) (@eq_symm Nat (illen C) k2 (@ofnat_inj (illen C) k2 e)) r))
           R2 (@ret_at C P hP))
 
@@ -1058,6 +1120,6 @@ theorem k_hc : Eq Nat (val KBASE) (mul u8 c44) :=
         (@eq_congr Nat Nat (pow2 three) u8 (fun (z : Nat) => mul z c44) (eq_refl u8))))
 theorem k_hW : Eq Nat (val W64) (pow2 u64) := val_pow2N u64
 theorem compile_correct_k {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N}
-    (C : IL) (P : XL) (hP : Eq XLR (lowerA C (x1 xret)) (xlrok P)) (s s2 : ISt) (n : Nat)
-    (h : SRun C u64 KBASE gp F (ofNat zero) s (ofNat (illen C)) s2 n) (t : XSt) (hR : Rel u64 KBASE gp sp F m0 s t) : CCOut u64 KBASE gp sp F m0 C P t s2 n :=
-  @compile_correct u64 KBASE gp sp F m0 W64 c44 (eq_refl KBASE) k_hc (eq_refl u64) (eq_refl W64) k_hW C P hP s s2 n h t hR
+    (C : IL) (P : XL) (hP : Eq XLR (lowerA C (x1 xret)) (xlrok P)) (s s2 : ISt) (cs : ICost) (n : Nat)
+    (h : SRun C u64 KBASE gp F (ofNat zero) s (ofNat (illen C)) s2 cs n) (t : XSt) (hR : Rel u64 KBASE gp sp F m0 s t) : CCOut u64 KBASE gp sp F m0 C P s cs t s2 n :=
+  @compile_correct u64 KBASE gp sp F m0 W64 c44 (eq_refl KBASE) k_hc (eq_refl u64) (eq_refl W64) k_hW C P hP s s2 cs n h t hR
