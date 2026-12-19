@@ -394,18 +394,74 @@ terminator:
     addi t0, t0, 1
     bne t0, s7, fail
 
-    # The link frame and native witnesses stay in place. Only replace
-    # birth's path scratch and initialize the compile.form request cells.
+    # Application boots call compile.form without going through driver.form.
+    # Index the same three-digit host.txt keys (e.g. 013 suffix, 842 header).
+    # Copy strings out of import-path scratch into the now dead seed buffer.
+    li a0, host+200000*8
+    li a1, host+300000*8
+    li a2, host
+    ld a3, 100*8(a2)
+    li t0, 32768
+    bgtu a3, t0, fail
+    slli a3, a3, 3
+    add a3, a0, a3
+    li a4, host+1000*8
+    mv t0, a4
+    li t1, host+2000*8
+1:
+    sd zero, 0(t0)
+    addi t0, t0, 8
+    bltu t0, t1, 1b
+resource:
+    beq a0, a3, compiler
+    addi t0, a0, 24         # exactly three digits then a space
+    bgeu t0, a3, fail
+    li t1, 0
+    li t2, 9
+1:
+    ld t3, 0(a0)
+    addi t3, t3, -48
+    bgtu t3, t2, fail
+    slli t4, t1, 3
+    slli t1, t1, 1
+    add t1, t1, t4
+    add t1, t1, t3
+    addi a0, a0, 8
+    bne a0, t0, 1b
+    ld t3, 0(a0)
+    li t4, 32
+    bne t3, t4, fail
+    beqz t1, fail
+    slli t1, t1, 3
+    add t1, t1, a4
+    ld t2, 0(t1)
+    bnez t2, fail
+    sub t2, a1, a2
+    srli t2, t2, 3
+    sd t2, 0(t1)
+    addi a0, a0, 8
+    li t2, 10
+1:
+    bgeu a0, a3, fail
+    ld t3, 0(a0)
+    addi a0, a0, 8
+    sd t3, 0(a1)
+    addi a1, a1, 8
+    bne t3, t2, 1b
+    sd zero, -8(a1)
+    j resource
+compiler:
+    # The link frame and native witnesses stay in place.
     li t0, host
-    li t1, 1000
+    li t1, 100000
     sd t1, 70*8(t0)
     sd s5, 71*8(t0)
     li t1, 1
     sd t1, 79*8(t0)
     sd zero, 131*8(t0)
-    li t0, host+1000*8
-    li t1, 1004
-    sd t1, 13*8(t0)
+    li t0, host+993*8
+    sd zero, 0(t0)           # No unverified mode in the bare protocol.
+    li t0, host+100000*8
     lla t1, root
 1:
     lbu t2, 0(t1)
@@ -427,12 +483,11 @@ verdict:
     ld a4, 0(t2)
     ld a5, 8(t2)
     li t2, 4
-    beqz a4, artifact
+    # Even artifact requests must return a nonempty checked proof set.
+    beqz a4, fail
     li t3, 1
     bne a5, t3, fail
     beq s5, t2, accepted
-artifact:
-    beq s5, t2, fail
     ld a1, 72*8(t1)
     ld a2, 73*8(t1)
     ld a3, 74*8(t1)
@@ -469,6 +524,15 @@ command:
     beq a2, t0, dispatch
     li t0, 37
     beq a2, t0, dispatch
+    # Declaration helpers only: indexed propositions and structures,
+    # scripts, layouts, data, equality, dispatch and the architecture header.
+    # No Linux driver, system assembler, publisher or arbitrary host call.
+    addi t0, a2, -47
+    li t1, 1
+    bleu t0, t1, dispatch
+    addi t0, a2, -57
+    li t1, 5
+    bleu t0, t1, dispatch
     addi t0, a2, -7
     li t1, 9
     bgtu t0, t1, fail

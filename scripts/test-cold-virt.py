@@ -15,6 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULT = 0x80010000
+MISSING = 994  # slot 23: no linked program proof
 HOST_RAM = 0x8f000000
 # Kind, output buffer (word address), width and maximum element count
 # from bootstrap/compile.form. Check-only may publish no data at all.
@@ -112,10 +113,10 @@ def read_app(save, kind, reject=None):
             raise RuntimeError(f'expected refusal {reject} without output, got {report}')
         return
     status, addr, size, width, count, verdict, code = report
-    if (status, verdict, code) != (1, 1, 0) or count > 131072:
+    if (status, verdict, code) != (1, 1, 0) or not 0 < count <= 131072:
         raise RuntimeError(f'application failed or invalid result: {report}')
     if kind == 'check':
-        if addr or size or width or not count:
+        if addr or size or width:
             raise RuntimeError(f'invalid check result: {report}')
         return b'', count
     _, start, unit, limit = APP[kind]
@@ -223,16 +224,36 @@ def app_controls(args, blob):
     image = Path('examples/image.form').read_bytes()
     simd = Path('examples/simd.form').read_bytes()
     equality = Path('FormLang/Equality.form').read_bytes()
+    # Slots 47/48 and 57..62 must run the actual declaration and contract
+    # passes, including lookups of the driver's reflected templates.
+    helpers = b'''inductive Bit : Type1 where | zero : Bit | one : Bit
+structure Pair (P Q : Prop) : Prop where left : P; right : Q
+layout Packet where tag : 1; data : 8
+dispatch Gate where call : 3
+def Count : Type2 := forall (X : Type1), (X -> X) -> X -> X
+inductive Starts : Count -> Prop where | atData : Starts Packet_data
+theorem offset : Starts 8 := Starts_atData
+theorem route : Gate_At Gate_K3 3 Gate_call := Gate_Here Gate_K3
+'''
+    # Use the maintained reset and its actual import closure, not a second
+    # list of dependencies or a copy of the instruction stream.
+    reset = Path('FormLang/KernelReset.form')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        request = Path(tmp) / 'reset'
+        subprocess.run(['./form', '--bare-request', '--kind', 'form', reset, request],
+                       env={}, check=True, stdout=subprocess.DEVNULL)
+        kind, closure = unpack_request(request.read_bytes())
+    if kind != 'form' or closure.pop('Root.form') != reset.read_bytes():
+        raise RuntimeError('unexpected reset root or output kind')
     client = (b'import Equality\ntheorem id : forall (A : Type) (x : A), Eq A x x '
               b'by term fun (A : Type) (x : A) => refl A x\n')
     for name, kind, source, modules in [
             ('mixed proofs', 'elf', mixed, {}),
+            ('linked check', 'check', mixed, {}),
             ('reflected image', 'form', image, {}),
+            ('declaration helpers', 'check', helpers, {}),
             ('raw Sys', 'serialized', Path('examples/double.form').read_bytes(), {}),
-            ('SIMD', 'elf', simd, {}),
             ('wrapping', 'form', b'L 26 0\ntheorem ring : out26 = 18446744073709551615 + 1 by affine\n', {}),
-            ('register assembler', 'elf', Path('bootstrap/registers.form').read_bytes(), {}),
-            ('self application', 'elf', Path('bootstrap/native.form').read_bytes(), {}),
             ('import', 'check', client, {'Equality.form': equality})]:
         app = {'Root.form': source, **modules}
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
@@ -251,18 +272,26 @@ def app_controls(args, blob):
             log = subprocess.check_output([Path('form').resolve(), *cmd], env={}, cwd=root)
             answer = b'' if kind == 'check' else (root / 'out').read_bytes()
             count = sum(line.startswith(b'checked ') for line in log.splitlines())
-            if name == 'self application' and hashlib.sha256(answer).hexdigest() != NATIVE_SHA256:
-                raise RuntimeError('self application did not produce the pinned compiler')
             if boot(args, blob, kind=kind, app=app) != (answer, count):
                 raise RuntimeError(f'bare output or count differs: {name}')
             print(f'PASS bare {name}: {len(answer)} {kind} bytes, {count} declarations', flush=True)
+    # Pack directly, so even a host-side refusal cannot mask a bare bypass.
+    # A reflected image alone is not a linked affine proof.
+    boot(args, blob, kind='form', app={'Root.form': reset.read_bytes(), **closure}, reject=MISSING)
+    print('rejected without output: reset image alone', flush=True)
     for name, source, kind, code in [
+            ('unlinked code', b'L 26 0\n', 'form', MISSING),
+            ('unwritten register', b'L 26 0\ntheorem keep : out0 = in0 by affine\n', 'check', MISSING),
+            ('SIMD', simd, 'elf', MISSING),
+            ('register assembler', Path('bootstrap/registers.form').read_bytes(), 'elf', MISSING),
+            ('self application', Path('bootstrap/native.form').read_bytes(), 'elf', MISSING),
             ('false affine', mixed.replace(b'in0 + in1', b'in0 + in0'), 'elf', 61),
             ('false logic', mixed.replace(b'keep : P -> P', b'keep : P -> Q'), 'elf', 61),
             ('false term', mixed.replace(b'P (first A x y)', b'P (first A y x)'), 'elf', 60),
             # Swapping commutative operands preserves the affine sum. Only
             # the exact reflected row should now fail.
             ('stale reflection', image.replace(b'x + y', b'y + x'), 'form', 60),
+            ('wrong reflected offset', helpers.replace(b'Starts 8', b'Starts 1'), 'check', 60),
             ('missing import', client, 'check', 27),
             ('empty proof set', simd, 'check', 33)]:
         boot(args, blob, kind=kind, app={'Root.form': source}, reject=code)
@@ -332,6 +361,10 @@ def main():
             boot(args, pack(changed), negative=True)
             print(f'rejected: {label}', flush=True)
         if not args.source_only and not args.archive:
+            # A duplicate template key must fail before invoking the compiler.
+            changed = files | {HOST: files[HOST] + b'842 unexpected\n'}
+            boot(args, pack(changed), kind='form', app={'Root.form': b'L 0 1\ntheorem one : out0 = 1 by affine\n'}, reject=0)
+            print('rejected: duplicate bare compiler resource', flush=True)
             app_controls(args, blob)
     if args.output:
         with args.output.open('xb') as dest:
