@@ -184,6 +184,12 @@ GATES = [
      'eq_refl (runSome (tappend uart (tappend pit pic)))',
      'eq_refl runNone',
      'spp_ex_run'),
+    ('S2TermOpenAlgebra',
+     ['toaSpine', 'NeutralAlgebra', 'toa_appK', 'toa_ex_spine'],
+     # The spine of 3 over [1, 2] is claimed to be 5.
+     '(consL Nat two (nilL Nat)))) six := eq_refl six',
+     '(consL Nat two (nilL Nat)))) five := eq_refl five',
+     'toa_ex_spine'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
