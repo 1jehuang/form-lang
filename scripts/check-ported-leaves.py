@@ -68,6 +68,13 @@ GATES = [
      '(mk zero one zero zero zero)',
      '(mk two one zero zero zero)',
      'ex_wfront'),
+    ('ArchSearch',
+     ['search', 'search_exact', 'selected', 'minimum_le', 'estimate_le', 'branches_lower', 'exhaustive_eq',
+      'erase_head', 'mem_exhaustive_head', 'solve', 'solve_exact', 'solve_compiled', 'ex_pruned', 'ex_solve'],
+     # Design 2 now costs 5, so the seed no longer beats the floor-3 branch.
+     '(pick Nat (beq i one) three one)',
+     '(pick Nat (beq i one) three five)',
+     'ex_pruned'),
 ]
 
 if __name__ == '__main__':

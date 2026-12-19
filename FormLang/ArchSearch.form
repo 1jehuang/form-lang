@@ -1,0 +1,288 @@
+import ArchWorkload
+import ArchPrune
+import ArchGrammar
+
+# Port of FormLang/Architecture/Search.lean: certified-pruned workload search
+# and grammar-driven solving. Lean's Family / DecidableEq parameters are passed
+# as fields and Bit tests with DecEq specs, as in ArchSynthesis and ArchGrammar.
+#
+# Status:
+# - search, search_exact, selected: exact ports.
+# - minimum, minimum_le, estimate, estimate_le, branches (lower proof is
+#   branches_lower), exhaustive_eq: exact ports. `remaining` filters with
+#   `notB (e a b)` where Lean writes `b != a`. Under DecEq both keep the same
+#   elements; this orientation matches eraseDups so the head case is a list
+#   equality.
+# - mem_exhaustive for an arbitrary observed action a: OPEN. Lean proves it by
+#   rewriting generate along a permuted action list, which needs funext.
+#   mem_exhaustive_head proves the case solve uses (a is the head of the
+#   workload) as an equality of lists, which is stronger than membership.
+# - solve, solve_exact, solve_compiled: exact ports (they only use the head case).
+
+# ---- Family.search ---------------------------------------------------------
+
+def search : forall (A I : Type), (I -> A -> Cost) -> List A -> (I -> Bit) -> List I -> List (Branch I) -> List I :=
+  fun (A I : Type) (price : I -> A -> Cost) (work : List A) (allow : I -> Bit) (seed : List I) (bs : List (Branch I)) =>
+    workloadFrontier A I price work allow (prune I (fun (i : I) => wprice A I price i work) allow seed bs)
+
+theorem search_exact (A I : Type) (price : I -> A -> Cost) (work : List A) (allow : I -> Bit) (seed : List I) (bs : List (Branch I))
+    (lower : Lower I (fun (i : I) => wprice A I price i work) bs) (i : I) :
+    Iff (Mem I i (search A I price work allow seed bs)) (Mem I i (workloadFrontier A I price work allow (Full I seed bs))) :=
+  prune_exact (List A) I (wprice A I price) work allow seed bs lower i
+
+def Selected : forall (S A I : Type), (S -> Prop) -> (MSt -> S) -> (I -> A -> Stmt) -> (I -> A -> Cost) -> List A -> (I -> Bit) -> List I -> I -> MSt -> Prop :=
+  fun (S A I : Type) (safe : S -> Prop) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost) (work : List A) (allow : I -> Bit) (pool : List I) (i : I) (s : MSt) =>
+    And (Holds (allow i)) (And (Undom (List A) I (wprice A I price) work allow pool i) (CompiledW S A I safe view build price i s work))
+
+# Membership in a workload frontier plus a safe enabled start gives the
+# guarantee and the ISA run (shared by selected and solve_compiled).
+theorem frontier_selected (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost)
+    (checked : CheckedAll S A I enabled next safe view build) (exc : ExactCost S A I enabled safe view build price)
+    (work : List A) (allow : I -> Bit) (pool : List I) (i : I)
+    (win : Mem I i (workloadFrontier A I price work allow pool)) (s : MSt) (hs : safe (view s))
+    (ha : EnabledWorkload S A enabled next (view s) work) :
+    Selected S A I safe view build price work allow pool i s :=
+  let U := Undom (List A) I (wprice A I price) work allow pool i;
+  have fp : FrontP (List A) I (wprice A I price) work allow pool i :=
+    mp (Mem I i (workloadFrontier A I price work allow pool)) (FrontP (List A) I (wprice A I price) work allow pool i)
+      (mem_workloadFrontier_iff A I price work allow pool i) win;
+  have r : And (Holds (allow i)) U := @and_right (Mem I i pool) (And (Holds (allow i)) U) fp;
+  @and_intro (Holds (allow i)) (And U (CompiledW S A I safe view build price i s work)) (@and_left (Holds (allow i)) U r)
+    (@and_intro U (CompiledW S A I safe view build price i s work) (@and_right (Holds (allow i)) U r)
+      (compiled_workload S A I enabled next safe preserve view build price checked exc i s work hs ha))
+
+theorem selected (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost)
+    (checked : CheckedAll S A I enabled next safe view build) (exc : ExactCost S A I enabled safe view build price)
+    (work : List A) (allow : I -> Bit) (seed : List I) (bs : List (Branch I))
+    (lower : Lower I (fun (i : I) => wprice A I price i work) bs) (i : I)
+    (win : Mem I i (search A I price work allow seed bs)) (s : MSt) (hs : safe (view s))
+    (ha : EnabledWorkload S A enabled next (view s) work) :
+    Selected S A I safe view build price work allow (Full I seed bs) i s :=
+  frontier_selected S A I enabled next safe preserve view build price checked exc work allow (Full I seed bs) i
+    (mp (Mem I i (search A I price work allow seed bs)) (Mem I i (workloadFrontier A I price work allow (Full I seed bs)))
+      (search_exact A I price work allow seed bs lower i) win) s hs ha
+
+# ---- Grammar ---------------------------------------------------------------
+
+# The minimum can come from different plans on different resources. The
+# fallback handles an empty production without inventing an infinite price.
+def minimum : forall (I : Type), (I -> Nat) -> I -> List I -> Nat :=
+  fun (I : Type) (cost : I -> Nat) (fallback : I) (l : List I) =>
+    lrec I (fun (l : List I) => Nat) (cost fallback) (fun (i : I) (is : List I) (r : Nat) => nmin (cost i) r) l
+
+theorem minimum_le (I : Type) (cost : I -> Nat) (fallback : I) :
+    forall (is : List I) (i : I), Mem I i is -> Le (minimum I cost fallback is) (cost i) :=
+  lind I (fun (is : List I) => forall (i : I), Mem I i is -> Le (minimum I cost fallback is) (cost i))
+    (fun (i : I) (h : Mem I i (nilL I)) => mem_nil I i (Le (cost fallback) (cost i)) h)
+    (fun (x : I) (xs : List I) (ih : forall (i : I), Mem I i xs -> Le (minimum I cost fallback xs) (cost i)) (i : I) (h : Or (Eq I i x) (Mem I i xs)) =>
+      h (Le (nmin (cost x) (minimum I cost fallback xs)) (cost i))
+        (fun (e : Eq I i x) => @eq_symm I i x e (fun (z : I) => Le (nmin (cost x) (minimum I cost fallback xs)) (cost z))
+          (nmin_le_l (cost x) (minimum I cost fallback xs)))
+        (fun (m : Mem I i xs) => le_trans (nmin (cost x) (minimum I cost fallback xs)) (minimum I cost fallback xs) (cost i)
+          (nmin_le_r (cost x) (minimum I cost fallback xs)) (ih i m)))
+
+# Optimistic per-resource price of action b over its productions.
+def minCost : forall (A I : Type), (I -> A -> Cost) -> (A -> List I) -> (A -> I) -> A -> Cost :=
+  fun (A I : Type) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I) (b : A) =>
+    mk (minimum I (fun (j : I) => cget rInstr (price j b)) (base b) (rules b))
+       (minimum I (fun (j : I) => cget rLoad (price j b)) (base b) (rules b))
+       (minimum I (fun (j : I) => cget rStore (price j b)) (base b) (rules b))
+       (minimum I (fun (j : I) => cget rBranch (price j b)) (base b) (rules b))
+       (minimum I (fun (j : I) => cget rFlush (price j b)) (base b) (rules b))
+
+theorem minCost_le (A I : Type) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I) (b : A) (j : I) (m : Mem I j (rules b)) :
+    CLe (minCost A I price rules base b) (price j b) :=
+  rixInd (fun (r : RIx) => Holds (leb (cget r (minCost A I price rules base b)) (cget r (price j b))))
+    (minimum_le I (fun (k : I) => cget rInstr (price k b)) (base b) (rules b) j m)
+    (minimum_le I (fun (k : I) => cget rLoad (price k b)) (base b) (rules b) j m)
+    (minimum_le I (fun (k : I) => cget rStore (price k b)) (base b) (rules b) j m)
+    (minimum_le I (fun (k : I) => cget rBranch (price k b)) (base b) (rules b) j m)
+    (minimum_le I (fun (k : I) => cget rFlush (price k b)) (base b) (rules b) j m)
+
+theorem cle_add (x y u v : Cost) (h : CLe x y) (k : CLe u v) : CLe (costAdd x u) (costAdd y v) :=
+  rixInd (fun (r : RIx) => Holds (leb (cget r (costAdd x u)) (cget r (costAdd y v))))
+    (add_le_add (cInstr x) (cInstr y) (cInstr u) (cInstr v) (h rInstr) (k rInstr))
+    (add_le_add (cLoad x) (cLoad y) (cLoad u) (cLoad v) (h rLoad) (k rLoad))
+    (add_le_add (cStore x) (cStore y) (cStore u) (cStore v) (h rStore) (k rStore))
+    (add_le_add (cBranch x) (cBranch y) (cBranch u) (cBranch v) (h rBranch) (k rBranch))
+    (add_le_add (cFlush x) (cFlush y) (cFlush u) (cFlush v) (h rFlush) (k rFlush))
+
+# Fix the first production and optimistically price every remaining action.
+# Repeated uses of the same action are charged each time.
+def estimate : forall (A I : Type), (A -> A -> Bit) -> (I -> A -> Cost) -> (A -> List I) -> (A -> I) -> A -> I -> List A -> Cost :=
+  fun (A I : Type) (e : A -> A -> Bit) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I) (a : A) (i : I) (work : List A) =>
+    lrec A (fun (l : List A) => Cost) c0
+      (fun (b : A) (bs : List A) (r : Cost) => costAdd (pick Cost (e b a) (price i b) (minCost A I price rules base b)) r) work
+
+def mixTotal : forall (A I : Type), (I -> A -> Cost) -> List A -> (A -> I) -> Cost :=
+  fun (A I : Type) (price : I -> A -> Cost) (work : List A) (p : A -> I) => totalPrice A (A -> I) (mixPrice A I price) p work
+
+def EstOk : forall (A I : Type), (A -> List I) -> A -> (A -> I) -> List A -> Prop :=
+  fun (A I : Type) (rules : A -> List I) (a : A) (p : A -> I) (work : List A) =>
+    forall (b : A), Mem A b work -> Not (Eq A b a) -> Mem I (p b) (rules b)
+
+theorem estimate_le (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I)
+    (a : A) (i : I) (p : A -> I) : forall (work : List A), EstOk A I rules a p work ->
+    CLe (estimate A I e price rules base a i work) (mixTotal A I price work (gput A I e a i p)) :=
+  lind A (fun (work : List A) => EstOk A I rules a p work -> CLe (estimate A I e price rules base a i work) (mixTotal A I price work (gput A I e a i p)))
+    (fun (ok : EstOk A I rules a p (nilL A)) (r : RIx) => le_refl (cget r c0))
+    (fun (b : A) (bs : List A)
+        (ih : EstOk A I rules a p bs -> CLe (estimate A I e price rules base a i bs) (mixTotal A I price bs (gput A I e a i p)))
+        (ok : EstOk A I rules a p (consL A b bs)) =>
+      cle_add (pick Cost (e b a) (price i b) (minCost A I price rules base b)) (price (pick I (e b a) i (p b)) b)
+        (estimate A I e price rules base a i bs) (mixTotal A I price bs (gput A I e a i p))
+        (bit_cases (e b a) (CLe (pick Cost (e b a) (price i b) (minCost A I price rules base b)) (price (pick I (e b a) i (p b)) b))
+          (fun (hy : Same (e b a) yes) =>
+            @eq_symm Bit (e b a) yes hy (fun (z : Bit) => CLe (pick Cost z (price i b) (minCost A I price rules base b)) (price (pick I z i (p b)) b))
+              (fun (r : RIx) => le_refl (cget r (price i b))))
+          (fun (hn : Same (e b a) no) =>
+            @eq_symm Bit (e b a) no hn (fun (z : Bit) => CLe (pick Cost z (price i b) (minCost A I price rules base b)) (price (pick I z i (p b)) b))
+              (minCost_le A I price rules base b (p b) (ok b (mem_head A b bs) (e_no A e de b a hn)))))
+        (ih (fun (c : A) (m : Mem A c bs) (ne : Not (Eq A c a)) => ok c (mem_tail A c b bs m) ne)))
+
+def remaining : forall (A : Type), (A -> A -> Bit) -> A -> List A -> List A :=
+  fun (A : Type) (e : A -> A -> Bit) (a : A) (work : List A) => filter A (fun (b : A) => notB (e a b)) (eraseDups A e work)
+
+def branch : forall (A I : Type), (A -> A -> Bit) -> (I -> A -> Cost) -> (A -> List I) -> (A -> I) -> A -> List A -> I -> Branch (A -> I) :=
+  fun (A I : Type) (e : A -> A -> Bit) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I) (a : A) (work : List A) (i : I) =>
+    pair Cost (List (A -> I)) (estimate A I e price rules base a i work)
+      (map (A -> I) (A -> I) (gput A I e a i) (generate A I e rules base (remaining A e a work)))
+def branches : forall (A I : Type), (A -> A -> Bit) -> (I -> A -> Cost) -> (A -> List I) -> (A -> I) -> A -> List A -> List (Branch (A -> I)) :=
+  fun (A I : Type) (e : A -> A -> Bit) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I) (a : A) (work : List A) =>
+    map I (Branch (A -> I)) (branch A I e price rules base a work) (rules a)
+
+theorem not_eq_holds (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (a b : A) (ne : Not (Eq A b a)) : Holds (notB (e a b)) :=
+  bit_cases (e a b) (Holds (notB (e a b)))
+    (fun (hy : Same (e a b) yes) => ne (@eq_symm A a b (e_yes A e de a b hy)) (Holds (notB (e a b))))
+    (fun (hn : Same (e a b) no) => @eq_symm Bit (e a b) no hn (fun (z : Bit) => Holds (notB z)) holds_yes)
+
+# Lean's `lower` field of each branch.
+theorem branches_lower (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I)
+    (a : A) (work : List A) : Lower (A -> I) (mixTotal A I price work) (branches A I e price rules base a work) :=
+  let G := generate A I e rules base (remaining A e a work);
+  let br := branch A I e price rules base a work;
+  let PB := fun (z : Branch (A -> I)) => forall (q : A -> I), Mem (A -> I) q (expandB (A -> I) z) -> CLe (floorB (A -> I) z) (mixTotal A I price work q);
+  fun (b : Branch (A -> I)) (mb : Mem (Branch (A -> I)) b (branches A I e price rules base a work)) =>
+    mp (Mem (Branch (A -> I)) b (map I (Branch (A -> I)) br (rules a))) (MapP I (Branch (A -> I)) br (rules a) b)
+      (mem_map I (Branch (A -> I)) br b (rules a)) mb (PB b)
+      (fun (i : I) (w : And (Mem I i (rules a)) (Eq (Branch (A -> I)) (br i) b)) =>
+        @and_right (Mem I i (rules a)) (Eq (Branch (A -> I)) (br i) b) w PB
+          (fun (q : A -> I) (mq : Mem (A -> I) q (map (A -> I) (A -> I) (gput A I e a i) G)) =>
+            mp (Mem (A -> I) q (map (A -> I) (A -> I) (gput A I e a i) G)) (MapP (A -> I) (A -> I) (gput A I e a i) G q)
+              (mem_map (A -> I) (A -> I) (gput A I e a i) q G) mq (CLe (estimate A I e price rules base a i work) (mixTotal A I price work q))
+              (fun (p : A -> I) (v : And (Mem (A -> I) p G) (Eq (A -> I) (gput A I e a i p) q)) =>
+                @and_right (Mem (A -> I) p G) (Eq (A -> I) (gput A I e a i p) q) v
+                  (fun (z : A -> I) => CLe (estimate A I e price rules base a i work) (mixTotal A I price work z))
+                  (estimate_le A I e de price rules base a i p work
+                    (fun (c : A) (mc : Mem A c work) (ne : Not (Eq A c a)) =>
+                      @and_left (forall (d : A), Mem A d (remaining A e a work) -> Mem I (p d) (rules d))
+                          (forall (d : A), Not (Mem A d (remaining A e a work)) -> Eq I (p d) (base d))
+                        (mem_generate A I e de rules base (remaining A e a work) p (@and_left (Mem (A -> I) p G) (Eq (A -> I) (gput A I e a i p) q) v))
+                        c (mpr (Mem A c (remaining A e a work)) (FiltP A (fun (d : A) => notB (e a d)) (eraseDups A e work) c)
+                            (mem_filter A (fun (d : A) => notB (e a d)) c (eraseDups A e work))
+                            (@and_intro (Mem A c (eraseDups A e work)) (Holds (notB (e a c)))
+                              (mpr (Mem A c (eraseDups A e work)) (Mem A c work) (mem_eraseDups A e de c work) mc)
+                              (not_eq_holds A e de a c ne))))))))
+
+theorem exhaustive_eq (A I : Type) (e : A -> A -> Bit) (price : I -> A -> Cost) (rules : A -> List I) (base : A -> I) (a : A) (work : List A) :
+    Eq (List (A -> I)) (exhaustive (A -> I) (branches A I e price rules base a work)) (generate A I e rules base (consL A a (remaining A e a work))) :=
+  flatMap_map I (Branch (A -> I)) (A -> I) (expandB (A -> I)) (branch A I e price rules base a work) (rules a)
+
+# When a heads the workload, a followed by the remaining actions is exactly
+# the deduplicated workload.
+theorem erase_head (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (a : A) (as : List A) :
+    Eq (List A) (consL A a (remaining A e a (consL A a as))) (eraseDups A e (consL A a as)) :=
+  let P := fun (y : A) => notB (e a y);
+  let F := filter A P as;
+  let L := eraseDupsF A e (length A as) F;
+  have hy : Holds (e a a) := @and_right (Holds (e a a) -> Eq A a a) (Eq A a a -> Holds (e a a)) (de a a) (eq_refl a);
+  have h1 : Eq (List A) (filter A P (consL A a L)) (filter A P L) :=
+    @eq_symm Bit (e a a) yes hy (fun (z : Bit) => Eq (List A) (pick (List A) (notB z) (consL A a (filter A P L)) (filter A P L)) (filter A P L))
+      (eq_refl (filter A P L));
+  have h2 : Eq (List A) (filter A P L) L :=
+    filter_id A P L (fun (x : A) (m : Mem A x L) =>
+      @and_right (Mem A x as) (Holds (P x))
+        (mp (Mem A x F) (FiltP A P as x) (mem_filter A P x as)
+          (mp (Mem A x L) (Mem A x F) (mem_eraseDupsF A e de x (length A as) F (length_filter_le A P as)) m)));
+  @eq_congr (List A) (List A) (filter A P (consL A a L)) L (consL A a) (@eq_trans (List A) (filter A P (consL A a L)) (filter A P L) L h1 h2)
+
+theorem mem_exhaustive_head (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (price : I -> A -> Cost)
+    (examples : List (A -> I)) (base : A -> I) (a : A) (as : List A) :
+    Eq (List (A -> I)) (exhaustive (A -> I) (branches A I e price (learn A I eI examples) base a (consL A a as)))
+      (discover A I e eI examples base (consL A a as)) :=
+  @eq_trans (List (A -> I)) (exhaustive (A -> I) (branches A I e price (learn A I eI examples) base a (consL A a as)))
+    (generate A I e (learn A I eI examples) base (consL A a (remaining A e a (consL A a as))))
+    (discover A I e eI examples base (consL A a as))
+    (exhaustive_eq A I e price (learn A I eI examples) base a (consL A a as))
+    (@eq_congr (List A) (List (A -> I)) (consL A a (remaining A e a (consL A a as))) (eraseDups A e (consL A a as))
+      (generate A I e (learn A I eI examples) base) (erase_head A e de a as))
+
+# Seeds are explicit extra candidates. A rejected seed cannot prune anything.
+def solve : forall (A I : Type), (A -> A -> Bit) -> (I -> I -> Bit) -> (I -> A -> Cost) -> List (A -> I) -> (A -> I) -> List A ->
+    ((A -> I) -> Bit) -> List (A -> I) -> List (A -> I) :=
+  fun (A I : Type) (e : A -> A -> Bit) (eI : I -> I -> Bit) (price : I -> A -> Cost) (examples : List (A -> I)) (base : A -> I) (work : List A)
+      (allow : (A -> I) -> Bit) (seed : List (A -> I)) =>
+    lrec A (fun (l : List A) => List (A -> I))
+      (workloadFrontier A (A -> I) (mixPrice A I price) (nilL A) allow (append (A -> I) seed (consL (A -> I) base (nilL (A -> I)))))
+      (fun (a : A) (as : List A) (r : List (A -> I)) =>
+        search A (A -> I) (mixPrice A I price) (consL A a as) allow seed (branches A I e price (learn A I eI examples) base a (consL A a as)))
+      work
+
+def SolveIff : forall (A I : Type), (A -> A -> Bit) -> (I -> I -> Bit) -> (I -> A -> Cost) -> List (A -> I) -> (A -> I) ->
+    ((A -> I) -> Bit) -> List (A -> I) -> (A -> I) -> List A -> Prop :=
+  fun (A I : Type) (e : A -> A -> Bit) (eI : I -> I -> Bit) (price : I -> A -> Cost) (examples : List (A -> I)) (base : A -> I)
+      (allow : (A -> I) -> Bit) (seed : List (A -> I)) (p : A -> I) (work : List A) =>
+    Iff (Mem (A -> I) p (solve A I e eI price examples base work allow seed))
+        (Mem (A -> I) p (workloadFrontier A (A -> I) (mixPrice A I price) work allow (append (A -> I) seed (discover A I e eI examples base work))))
+
+theorem solve_exact (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (price : I -> A -> Cost)
+    (examples : List (A -> I)) (base : A -> I) (allow : (A -> I) -> Bit) (seed : List (A -> I)) (p : A -> I) :
+    forall (work : List A), SolveIff A I e eI price examples base allow seed p work :=
+  lind A (fun (work : List A) => SolveIff A I e eI price examples base allow seed p work)
+    (iff_intro (Mem (A -> I) p (solve A I e eI price examples base (nilL A) allow seed)) (Mem (A -> I) p (solve A I e eI price examples base (nilL A) allow seed))
+      (fun (h : Mem (A -> I) p (solve A I e eI price examples base (nilL A) allow seed)) => h)
+      (fun (h : Mem (A -> I) p (solve A I e eI price examples base (nilL A) allow seed)) => h))
+    (fun (a : A) (as : List A) (ih : SolveIff A I e eI price examples base allow seed p as) =>
+      let work := consL A a as;
+      let bs := branches A I e price (learn A I eI examples) base a work;
+      let MP := mixPrice A I price;
+      mem_exhaustive_head A I e de eI price examples base a as
+        (fun (z : List (A -> I)) => Iff (Mem (A -> I) p (search A (A -> I) MP work allow seed bs))
+          (Mem (A -> I) p (workloadFrontier A (A -> I) MP work allow (append (A -> I) seed z))))
+        (search_exact A (A -> I) MP work allow seed bs (branches_lower A I e de price (learn A I eI examples) base a work) p))
+
+# Public extraction guarantee, including the empty workload.
+theorem solve_compiled (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop)
+    (preserve : SpecPreserve S A enabled next safe) (view : MSt -> S) (build : I -> A -> Stmt) (price : I -> A -> Cost)
+    (checked : CheckedAll S A I enabled next safe view build) (exc : ExactCost S A I enabled safe view build price)
+    (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit)
+    (examples : List (A -> I)) (base : A -> I) (work : List A) (allow : (A -> I) -> Bit) (seed : List (A -> I)) (p : A -> I)
+    (win : Mem (A -> I) p (solve A I e eI price examples base work allow seed)) (s : MSt) (hs : safe (view s))
+    (ha : EnabledWorkload S A enabled next (view s) work) :
+    Selected S A (A -> I) safe view (mixBuild A I build) (mixPrice A I price) work allow (append (A -> I) seed (discover A I e eI examples base work)) p s :=
+  let pool := append (A -> I) seed (discover A I e eI examples base work);
+  frontier_selected S A (A -> I) enabled next safe preserve view (mixBuild A I build) (mixPrice A I price)
+    (mix_checked S A I enabled next safe view build checked) (mix_exact S A I enabled safe view build price exc) work allow pool p
+    (mp (Mem (A -> I) p (solve A I e eI price examples base work allow seed))
+        (Mem (A -> I) p (workloadFrontier A (A -> I) (mixPrice A I price) work allow pool))
+      (solve_exact A I e de eI price examples base allow seed p work) win) s hs ha
+
+# ---- Concrete instance -------------------------------------------------------
+# One action 0, observed implementations 1 (3 instructions) and 2 (1 instruction).
+# The seed policy picks 2. The branch for 1 has floor 3 and is skipped; the tying
+# branch for 2 is kept, so both policies choosing 2 are on the frontier.
+def exPr : Nat -> Nat -> Cost := fun (i a : Nat) => mk (pick Nat (beq i one) three one) zero zero zero zero
+def ex1 : Nat -> Nat := fun (a : Nat) => one
+def ex2 : Nat -> Nat := fun (a : Nat) => two
+def exExs : List (Nat -> Nat) := consL (Nat -> Nat) ex1 (consL (Nat -> Nat) ex2 (nilL (Nat -> Nat)))
+def exWk : List Nat := consL Nat zero (nilL Nat)
+def exSeed : List (Nat -> Nat) := consL (Nat -> Nat) ex2 (nilL (Nat -> Nat))
+def exBr : List (Branch (Nat -> Nat)) := branches Nat Nat beq exPr (learn Nat Nat beq exExs) (fun (a : Nat) => zero) zero exWk
+theorem ex_pruned : Eq Nat (length (Nat -> Nat) (prune (Nat -> Nat) (mixTotal Nat Nat exPr exWk) (fun (p : Nat -> Nat) => yes) exSeed exBr)) two :=
+  eq_refl two
+theorem ex_solve : Eq (List Nat) (map (Nat -> Nat) Nat (fun (p : Nat -> Nat) => p zero)
+      (solve Nat Nat beq beq exPr exExs (fun (a : Nat) => zero) exWk (fun (p : Nat -> Nat) => yes) exSeed))
+    (consL Nat two (consL Nat two (nilL Nat))) :=
+  eq_refl (consL Nat two (consL Nat two (nilL Nat)))
