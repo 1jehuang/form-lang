@@ -84,6 +84,7 @@ import FormLang.Machine.PagedUser
 import FormLang.Machine.LiveHost
 import FormLang.Machine.ExecProof
 import FormLang.Machine.Platform
+import FormLang.Machine.LiveImage
 import FormLang.Machine.ObjectProgress
 import FormLang.Machine.RVProgress
 
@@ -367,3 +368,8 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.StackBound.accounted
 #print axioms FormLang.Machine.VirtualDelivery.exact_delivery
 #print axioms FormLang.Machine.Platform.execution
+#print axioms FormLang.Machine.RankStep.prefix_ok
+#print axioms FormLang.Machine.RankCheck.check_iff
+#print axioms FormLang.Machine.ZoneTick.bounded
+#print axioms FormLang.Machine.LiveImage.result
+#print axioms FormLang.Machine.LiveImage.end_to_end

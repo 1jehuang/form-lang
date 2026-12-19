@@ -97,8 +97,9 @@ evidence, not an extension of the fixed resident witness to arbitrary programs.
 
 The [machine proofs](MACHINE-PROOFS.md) concern the 41-module `form-kernel.elf`,
 not the fixed service image `resident.elf`. The [full gate](../scripts/check-resident.sh)
-checks the linked translation. Refinement of open executions assumes depth
-and separation conditions throughout. It does not establish scheduler
+checks the linked translation. The Lean reference derives a stack bound
+from local recursion and write conditions. The full chain is not yet
+checked in Form. This does not establish scheduler
 correctness, process isolation or execution on raw hardware.
 
 Neither the single-vCPU model proofs nor these tests discharge the whole-machine

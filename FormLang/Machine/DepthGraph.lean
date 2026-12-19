@@ -56,9 +56,16 @@ private theorem indexed_eq (k : Kernel.Image) (s : Site) (q : Nat) :
 
 private instance (a b : Kind) : Decidable (Edge a b) := by unfold Edge; infer_instance
 
+/-- Live scalar data carried by a suspended recursion edge. The slots being
+read by its source-level ranking must actually lie in that caller frame. -/
+def locals : Kind → Nat
+  | .walk => 13
+  | .elf | .event => 3
+  | _ => 0
+
 private def valid (tab : Nat → Kind) (cut : Site → Nat → Bool) (s : Site) : Bool :=
   match s.stmt with
-  | .enter _ _ => decide (tab s.pc = kind s.owner)
+  | .enter _ n => decide (tab s.pc = kind s.owner ∧ locals (kind s.owner) ≤ n)
   | .call q _ => decide (Edge (kind s.owner) (tab q) ∧ cut s q = charge (kind s.owner) (tab q))
   | _ => true
 
@@ -72,7 +79,14 @@ def accept (k : Kernel.Image) : Bool :=
 theorem names {k : Kernel.Image} (ok : accept k = true) {d : Site} {a n}
     (hd : d ∈ k.sites) (ent : d.stmt = .enter a n) : classify k d.pc = kind d.owner := by
   have h : valid (classify k) (indexed k) d = true := List.all_eq_true.mp ok d hd
-  simpa only [valid, ent, decide_eq_true_eq] using h
+  rw [valid,ent,decide_eq_true_eq] at h
+  exact h.1
+
+theorem slots {k : Kernel.Image} (ok : accept k = true) {d : Site} {a n}
+    (hd : d ∈ k.sites) (ent : d.stmt = .enter a n) : locals (kind d.owner) ≤ n := by
+  have h : valid (classify k) (indexed k) d = true := List.all_eq_true.mp ok d hd
+  rw [valid,ent,decide_eq_true_eq] at h
+  exact h.2
 
 theorem sound {k : Kernel.Image} (ok : accept k = true) {s : Site} {q : Nat} {vs : List Val}
     (hs : s ∈ k.sites) (st : s.stmt = .call q vs) {d : Site} {a n}
