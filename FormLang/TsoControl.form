@@ -421,3 +421,241 @@ theorem run_project (x y : Machine) (run : Run x y) (d : Cfg) (rel : DataMatch d
                     (fun (e1 : Eq Cfg c mid) => @eq_subst Cfg mid c (fun (z : Cfg) => Reach z d) (@eq_symm Cfg c mid e1) (@and_right (DataMatch mid b) (Reach mid d) mm))
                     (fun (s : Step c mid) => reach_step c mid d s (@and_right (DataMatch mid b) (Reach mid d) mm)))))))
     d rel
+
+# ---- Boolean-state invariant.
+# A semantic code discipline, independent of any bound on the number of
+# loop iterations. It admits Boolean loads/stores, constants and fences.
+def booleanOp : TOp -> Prop := topRec (fun (o : TOp) => Prop)
+  (basicRec (fun (x : Basic) => Prop)
+    (fun (rd n : Nat) => Holds (leb n one))
+    (fun (rd a b : Nat) => Falsity) (fun (rd a b : Nat) => Falsity)
+    (fun (rd ra : Nat) => Truth) (fun (ra rs : Nat) => Truth) Truth
+    (fun (k : SW) (rd ra : Nat) => Falsity) (fun (k : SW) (ra rs : Nat) => Falsity))
+  (fun (rd ra rs : Nat) => Falsity) (fun (rd ra re rn : Nat) => Falsity) (fun (rd ra rs : Nat) => Falsity) Truth
+def BooleanCode : Cpu -> Prop := fun (u : Cpu) => forall (o : TOp), IMem (effect o) (image u) -> booleanOp o
+def Bounded : Heap -> Prop := fun (r : Heap) => forall (a : Nat), Holds (leb (r a) one)
+# Membership of the pair `(a, v)` in a store buffer.
+def BMem : Nat -> Nat -> Buf -> Prop := fun (a v : Nat) => bufRec (fun (l : Buf) => Prop) Falsity
+  (fun (x y : Nat) (t : Buf) (r : Prop) => Or (And (Eq Nat a x) (Eq Nat v y)) r)
+def QueueBounded : Buf -> Prop := fun (b : Buf) => forall (a v : Nat), BMem a v b -> Holds (leb v one)
+def Inv : Machine -> Prop := fun (x : Machine) => And (Bounded (mmem x))
+  (forall (u : Cpu), UMem u (cpus x) -> And (BooleanCode u) (And (Bounded (cregs u)) (QueueBounded (cbuf u))))
+
+theorem pick_both (A : Type) (P : A -> Prop) (c : Bit) (x y : A) (px : P x) (py : P y) : P (pick A c x y) :=
+  bitInd (fun (c : Bit) => P (pick A c x y)) px py c
+theorem update_bound (r : Heap) (a v : Nat) (h : Bounded r) (hv : Holds (leb v one)) : Bounded (upd r a v) :=
+  fun (i : Nat) => pick_both Nat (fun (z : Nat) => Holds (leb z one)) (beq a i) v (r i) hv (h i)
+theorem qb_nil : QueueBounded bnil := fun (a v : Nat) (m : Falsity) => m (Holds (leb v one))
+theorem qb_tail (a v : Nat) (t : Buf) (h : QueueBounded (bcons a v t)) : QueueBounded t :=
+  fun (x y : Nat) (m : BMem x y t) => h x y (@or_inr (And (Eq Nat x a) (Eq Nat y v)) (BMem x y t) m)
+theorem qb_head (a v : Nat) (t : Buf) (h : QueueBounded (bcons a v t)) : Holds (leb v one) :=
+  h a v (@or_inl (And (Eq Nat a a) (Eq Nat v v)) (BMem a v t) (@and_intro (Eq Nat a a) (Eq Nat v v) (eq_refl a) (eq_refl v)))
+
+def OB : ONat -> Prop := fun (acc : ONat) => forall (d : Nat), Holds (leb d one) -> Holds (leb (getD acc d) one)
+def fwd : Nat -> Buf -> ONat -> ONat := fun (a : Nat) (b : Buf) => bufRec (fun (x : Buf) => ONat -> ONat) (fun (acc : ONat) => acc)
+    (fun (x v : Nat) (t : Buf) (r : ONat -> ONat) (acc : ONat) => r (pick ONat (beq x a) (osome v) acc)) b
+theorem fwd_ok (a : Nat) : forall (b : Buf), QueueBounded b -> forall (acc : ONat), OB acc -> OB (fwd a b acc) :=
+  bufInd (fun (b : Buf) => QueueBounded b -> forall (acc : ONat), OB acc -> OB (fwd a b acc))
+    (fun (h : QueueBounded bnil) (acc : ONat) (o : OB acc) => o)
+    (fun (x v : Nat) (t : Buf) (ih : QueueBounded t -> forall (acc : ONat), OB acc -> OB (fwd a t acc)) (h : QueueBounded (bcons x v t)) (acc : ONat) (o : OB acc) =>
+      ih (qb_tail x v t h) (pick ONat (beq x a) (osome v) acc)
+        (pick_both ONat OB (beq x a) (osome v) acc (fun (d : Nat) (hd : Holds (leb d one)) => qb_head x v t h) o))
+theorem forward_bound (b : Buf) (m : Heap) (a : Nat) (hb : QueueBounded b) (hm : Bounded m) : Holds (leb (readB b m a) one) :=
+  fwd_ok a b hb onone (fun (d : Nat) (hd : Holds (leb d one)) => hd) (m a) (hm a)
+
+theorem bmem_snoc (x y : Nat) : forall (b : Buf) (a v : Nat), BMem a v (bsnoc b x y) -> Or (BMem a v b) (And (Eq Nat a x) (Eq Nat v y)) :=
+  bufInd (fun (b : Buf) => forall (a v : Nat), BMem a v (bsnoc b x y) -> Or (BMem a v b) (And (Eq Nat a x) (Eq Nat v y)))
+    (fun (a v : Nat) (m : Or (And (Eq Nat a x) (Eq Nat v y)) Falsity) =>
+      m (Or Falsity (And (Eq Nat a x) (Eq Nat v y)))
+        (fun (e : And (Eq Nat a x) (Eq Nat v y)) => @or_inr Falsity (And (Eq Nat a x) (Eq Nat v y)) e)
+        (fun (f : Falsity) => f (Or Falsity (And (Eq Nat a x) (Eq Nat v y)))))
+    (fun (p q : Nat) (t : Buf) (ih : forall (a v : Nat), BMem a v (bsnoc t x y) -> Or (BMem a v t) (And (Eq Nat a x) (Eq Nat v y))) (a v : Nat)
+        (m : Or (And (Eq Nat a p) (Eq Nat v q)) (BMem a v (bsnoc t x y))) =>
+      m (Or (Or (And (Eq Nat a p) (Eq Nat v q)) (BMem a v t)) (And (Eq Nat a x) (Eq Nat v y)))
+        (fun (e : And (Eq Nat a p) (Eq Nat v q)) => @or_inl (Or (And (Eq Nat a p) (Eq Nat v q)) (BMem a v t)) (And (Eq Nat a x) (Eq Nat v y))
+          (@or_inl (And (Eq Nat a p) (Eq Nat v q)) (BMem a v t) e))
+        (fun (k : BMem a v (bsnoc t x y)) => ih a v k (Or (Or (And (Eq Nat a p) (Eq Nat v q)) (BMem a v t)) (And (Eq Nat a x) (Eq Nat v y)))
+          (fun (k2 : BMem a v t) => @or_inl (Or (And (Eq Nat a p) (Eq Nat v q)) (BMem a v t)) (And (Eq Nat a x) (Eq Nat v y))
+            (@or_inr (And (Eq Nat a p) (Eq Nat v q)) (BMem a v t) k2))
+          (fun (e : And (Eq Nat a x) (Eq Nat v y)) => @or_inr (Or (And (Eq Nat a p) (Eq Nat v q)) (BMem a v t)) (And (Eq Nat a x) (Eq Nat v y)) e)))
+theorem qb_snoc (b : Buf) (x y : Nat) (hb : QueueBounded b) (hy : Holds (leb y one)) : QueueBounded (bsnoc b x y) :=
+  fun (a v : Nat) (m : BMem a v (bsnoc b x y)) => bmem_snoc x y b a v m (Holds (leb v one)) (hb a v)
+    (fun (e : And (Eq Nat a x) (Eq Nat v y)) => @eq_subst Nat y v (fun (z : Nat) => Holds (leb z one)) (@eq_symm Nat v y (@and_right (Eq Nat a x) (Eq Nat v y) e)) hy)
+
+def EB : Heap -> Buf -> Heap -> Prop := fun (r : Heap) (b : Buf) (n : Heap) => And (Bounded r) (And (QueueBounded b) (Bounded n))
+theorem eb_intro (r : Heap) (b : Buf) (n : Heap) (hr : Bounded r) (hb : QueueBounded b) (hn : Bounded n) : EB r b n :=
+  @and_intro (Bounded r) (And (QueueBounded b) (Bounded n)) hr (@and_intro (QueueBounded b) (Bounded n) hb hn)
+theorem res_some (G : Heap -> Buf -> Heap -> Prop) (x : Heap) (y : Buf) (w : Heap) (r2 : Heap) (b2 : Buf) (n2 : Heap)
+    (e : Eq Res (rsome x y w) (rsome r2 b2 n2)) (g : G x y w) : G r2 b2 n2 :=
+  e (resRec (fun (z : Res) => Prop) Falsity (fun (r : Heap) (b : Buf) (m : Heap) => G r b m)) g
+theorem res_none (P : Prop) (r2 : Heap) (b2 : Buf) (n2 : Heap) (e : Eq Res rnone (rsome r2 b2 n2)) : P :=
+  e (resRec (fun (z : Res) => Prop) Truth (fun (r : Heap) (b : Buf) (m : Heap) => Falsity)) truth P
+theorem fence_ok (r : Heap) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (hr : Bounded r) (hm : Bounded m) :
+    forall (b : Buf), Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n) -> EB r2 b2 n :=
+  bufInd (fun (b : Buf) => Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n) -> EB r2 b2 n)
+    (fun (e : Eq Res (rsome r bnil m) (rsome r2 b2 n)) => res_some EB r bnil m r2 b2 n e (eb_intro r bnil m hr qb_nil hm))
+    (fun (a v : Nat) (t : Buf) (ih : Eq Res (retire t (rsome r bnil m)) (rsome r2 b2 n) -> EB r2 b2 n) (e : Eq Res rnone (rsome r2 b2 n)) =>
+      res_none (EB r2 b2 n) r2 b2 n e)
+
+def EBGoal : TOp -> Prop := fun (o : TOp) => forall (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap),
+  booleanOp o -> Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 o r b m) (rsome r2 b2 n) -> EB r2 b2 n
+theorem effect_bound_all : forall (o : TOp), EBGoal o :=
+  topInd EBGoal
+    (basicInd (fun (x : Basic) => EBGoal (basic x))
+      (fun (rd v : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Holds (leb v one)) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m)
+          (act : Eq Res (rsome (upd r rd v) b m) (rsome r2 b2 n)) =>
+        res_some EB (upd r rd v) b m r2 b2 n act (eb_intro (upd r rd v) b m (update_bound r rd v hr op) hb hm))
+      (fun (rd x y : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Falsity) => op (Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 (basic (iadd rd x y)) r b m) (rsome r2 b2 n) -> EB r2 b2 n))
+      (fun (rd x y : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Falsity) => op (Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 (basic (isub rd x y)) r b m) (rsome r2 b2 n) -> EB r2 b2 n))
+      (fun (rd ra : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Truth) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m)
+          (act : Eq Res (rsome (upd r rd (readB b m (r ra))) b m) (rsome r2 b2 n)) =>
+        res_some EB (upd r rd (readB b m (r ra))) b m r2 b2 n act
+          (eb_intro (upd r rd (readB b m (r ra))) b m (update_bound r rd (readB b m (r ra)) hr (forward_bound b m (r ra) hb hm)) hb hm))
+      (fun (ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Truth) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m)
+          (act : Eq Res (rsome r (bsnoc b (r ra) (r rs)) m) (rsome r2 b2 n)) =>
+        res_some EB r (bsnoc b (r ra) (r rs)) m r2 b2 n act (eb_intro r (bsnoc b (r ra) (r rs)) m hr (qb_snoc b (r ra) (r rs) hb (hr rs)) hm))
+      (fun (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Truth) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m)
+          (act : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n)) => fence_ok r m r2 b2 n hr hm b act)
+      (fun (k : SW) (rd ra : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Falsity) => op (Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 (basic (ldw k rd ra)) r b m) (rsome r2 b2 n) -> EB r2 b2 n))
+      (fun (k : SW) (ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Falsity) => op (Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 (basic (stw k ra rs)) r b m) (rsome r2 b2 n) -> EB r2 b2 n)))
+    (fun (rd ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Falsity) => op (Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 (xchg rd ra rs) r b m) (rsome r2 b2 n) -> EB r2 b2 n))
+    (fun (rd ra re rn : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Falsity) => op (Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 (cmpxchg rd ra re rn) r b m) (rsome r2 b2 n) -> EB r2 b2 n))
+    (fun (rd ra rs : Nat) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Falsity) => op (Bounded r -> QueueBounded b -> Bounded m -> Eq Res (exec1 (xadd rd ra rs) r b m) (rsome r2 b2 n) -> EB r2 b2 n))
+    (fun (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : Truth) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m)
+        (act : Eq Res (retire b (rsome r bnil m)) (rsome r2 b2 n)) => fence_ok r m r2 b2 n hr hm b act)
+theorem effect_bound (o : TOp) (r : Heap) (b : Buf) (m : Heap) (r2 : Heap) (b2 : Buf) (n : Heap) (op : booleanOp o)
+    (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m) (act : Eq Res (exec1 o r b m) (rsome r2 b2 n)) :
+    And (Bounded r2) (And (QueueBounded b2) (Bounded n)) :=
+  effect_bound_all o r b m r2 b2 n op hr hb hm act
+
+theorem iget_mem : forall (p : Instrs) (pc : Nat) (x : Instr), Eq OInstr (iget p pc) (isome x) -> IMem x p :=
+  instrsInd (fun (p : Instrs) => forall (pc : Nat) (x : Instr), Eq OInstr (iget p pc) (isome x) -> IMem x p)
+    (fun (pc : Nat) (x : Instr) (e : Eq OInstr inone (isome x)) =>
+      e (oinstrRec (fun (z : OInstr) => Prop) Truth (fun (a : Instr) => Falsity)) truth Falsity)
+    (fun (h : Instr) (t : Instrs) (ih : forall (pc : Nat) (x : Instr), Eq OInstr (iget t pc) (isome x) -> IMem x t) =>
+      natInd (fun (pc : Nat) => forall (x : Instr), Eq OInstr (iget (icons h t) pc) (isome x) -> IMem x (icons h t))
+        (fun (x : Instr) (e : Eq OInstr (isome h) (isome x)) =>
+          @or_inl (Eq Instr x h) (IMem x t) (e (oinstrRec (fun (z : OInstr) => Prop) Truth (fun (a : Instr) => Eq Instr a h)) (eq_refl h)))
+        (fun (j : Nat) (u : forall (x : Instr), Eq OInstr (iget (icons h t) j) (isome x) -> IMem x (icons h t)) (x : Instr) (e : Eq OInstr (iget t j) (isome x)) =>
+          @or_inr (Eq Instr x h) (IMem x t) (ih j x e)))
+
+def LInv : Cpu -> Heap -> Cpu -> Heap -> Prop := fun (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) =>
+  BooleanCode u -> Bounded (cregs u) -> QueueBounded (cbuf u) -> Bounded m ->
+    And (BooleanCode v) (And (Bounded (cregs v)) (And (QueueBounded (cbuf v)) (Bounded n)))
+theorem li_intro (v : Cpu) (n : Heap) (c : BooleanCode v) (hr : Bounded (cregs v)) (hb : QueueBounded (cbuf v)) (hn : Bounded n) :
+    And (BooleanCode v) (And (Bounded (cregs v)) (And (QueueBounded (cbuf v)) (Bounded n))) :=
+  @and_intro (BooleanCode v) (And (Bounded (cregs v)) (And (QueueBounded (cbuf v)) (Bounded n))) c
+    (@and_intro (Bounded (cregs v)) (And (QueueBounded (cbuf v)) (Bounded n)) hr (@and_intro (QueueBounded (cbuf v)) (Bounded n) hb hn))
+
+# The Boolean-state invariant persists through arbitrary runtime back edges
+# and arbitrary interleaved flushes, without a terminating enumeration.
+theorem local_invariant (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (h : Local u m v n)
+    (code : BooleanCode u) (hr : Bounded (cregs u)) (hb : QueueBounded (cbuf u)) (hm : Bounded m) :
+    And (BooleanCode v) (And (Bounded (cregs v)) (And (QueueBounded (cbuf v)) (Bounded n))) :=
+  h LInv
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+        (e1 : Eq OInstr (iget p pc) (isome (effect o))) (e2 : Eq Res (exec1 o r b m) (rsome r2 b2 n))
+        (code : BooleanCode (mkCpu p pc r b)) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m) =>
+      have eb : And (Bounded r2) (And (QueueBounded b2) (Bounded n)) := effect_bound o r b m r2 b2 n (code o (iget_mem p pc (effect o) e1)) hr hb hm e2;
+      li_intro (mkCpu p (succ pc) r2 b2) n code (@and_left (Bounded r2) (And (QueueBounded b2) (Bounded n)) eb)
+        (@and_left (QueueBounded b2) (Bounded n) (@and_right (Bounded r2) (And (QueueBounded b2) (Bounded n)) eb))
+        (@and_right (QueueBounded b2) (Bounded n) (@and_right (Bounded r2) (And (QueueBounded b2) (Bounded n)) eb)))
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat) (e1 : Eq OInstr (iget p pc) (isome (branchZero a target)))
+        (code : BooleanCode (mkCpu p pc r b)) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m) =>
+      li_intro (mkCpu p (pick Nat (beq (r a) zero) target (succ pc)) r b) m code hr hb hm)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat) (e1 : Eq OInstr (iget p pc) (isome (jump target)))
+        (code : BooleanCode (mkCpu p pc r b)) (hr : Bounded r) (hb : QueueBounded b) (hm : Bounded m) =>
+      li_intro (mkCpu p target r b) m code hr hb hm)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap)
+        (code : BooleanCode (mkCpu p pc r (bcons a v b))) (hr : Bounded r) (hb : QueueBounded (bcons a v b)) (hm : Bounded m) =>
+      li_intro (mkCpu p pc r b) (upd m a v) code hr (qb_tail a v b hb) (update_bound m a v hm (qb_head a v b hb)))
+    code hr hb hm
+
+theorem unth_mem : forall (l : Cpus) (i : Nat), Lt i (ulength l) -> UMem (unth l i) l :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat), Lt i (ulength l) -> UMem (unth l i) l)
+    (fun (i : Nat) (lt : Holds no) => holds_no lt (UMem (unth unil i) unil))
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat), Lt i (ulength t) -> UMem (unth t i) t) =>
+      natInd (fun (i : Nat) => Lt i (ulength (ucons h t)) -> UMem (unth (ucons h t) i) (ucons h t))
+        (fun (lt : Holds yes) => @or_inl (Eq Cpu h h) (UMem h t) (eq_refl h))
+        (fun (j : Nat) (u : Lt j (ulength (ucons h t)) -> UMem (unth (ucons h t) j) (ucons h t)) (lt : Lt j (ulength t)) =>
+          @or_inr (Eq Cpu (unth t j) h) (UMem (unth t j) t) (ih j lt)))
+theorem uset_mem : forall (l : Cpus) (i : Nat) (u v : Cpu), UMem v (uset l i u) -> Or (Eq Cpu v u) (UMem v l) :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat) (u v : Cpu), UMem v (uset l i u) -> Or (Eq Cpu v u) (UMem v l))
+    (fun (i : Nat) (u v : Cpu) (k : Falsity) => k (Or (Eq Cpu v u) Falsity))
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat) (u v : Cpu), UMem v (uset t i u) -> Or (Eq Cpu v u) (UMem v t)) =>
+      natInd (fun (i : Nat) => forall (u v : Cpu), UMem v (uset (ucons h t) i u) -> Or (Eq Cpu v u) (UMem v (ucons h t)))
+        (fun (u v : Cpu) (k : Or (Eq Cpu v u) (UMem v t)) =>
+          k (Or (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)))
+            (fun (e : Eq Cpu v u) => @or_inl (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)) e)
+            (fun (q : UMem v t) => @or_inr (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)) (@or_inr (Eq Cpu v h) (UMem v t) q)))
+        (fun (j : Nat) (w : forall (u v : Cpu), UMem v (uset (ucons h t) j u) -> Or (Eq Cpu v u) (UMem v (ucons h t))) (u v : Cpu)
+            (k : Or (Eq Cpu v h) (UMem v (uset t j u))) =>
+          k (Or (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)))
+            (fun (e : Eq Cpu v h) => @or_inr (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)) (@or_inl (Eq Cpu v h) (UMem v t) e))
+            (fun (q : UMem v (uset t j u)) => ih j u v q (Or (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)))
+              (fun (e : Eq Cpu v u) => @or_inl (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)) e)
+              (fun (q2 : UMem v t) => @or_inr (Eq Cpu v u) (Or (Eq Cpu v h) (UMem v t)) (@or_inr (Eq Cpu v h) (UMem v t) q2)))))
+
+def CpuOk : Cpu -> Prop := fun (u : Cpu) => And (BooleanCode u) (And (Bounded (cregs u)) (QueueBounded (cbuf u)))
+theorem inv_set (x : Machine) (i : Nat) (u : Cpu) (n : Heap) (hi : Lt i (ulength (cpus x)))
+    (act : Local (unth (cpus x) i) (mmem x) u n) (h : Inv x) : Inv (mkMachine (uset (cpus x) i u) n) :=
+  have all : forall (w : Cpu), UMem w (cpus x) -> CpuOk w := @and_right (Bounded (mmem x)) (forall (w : Cpu), UMem w (cpus x) -> CpuOk w) h;
+  have ok : CpuOk (unth (cpus x) i) := all (unth (cpus x) i) (unth_mem (cpus x) i hi);
+  have li : And (BooleanCode u) (And (Bounded (cregs u)) (And (QueueBounded (cbuf u)) (Bounded n))) :=
+    local_invariant (unth (cpus x) i) (mmem x) u n act
+      (@and_left (BooleanCode (unth (cpus x) i)) (And (Bounded (cregs (unth (cpus x) i))) (QueueBounded (cbuf (unth (cpus x) i)))) ok)
+      (@and_left (Bounded (cregs (unth (cpus x) i))) (QueueBounded (cbuf (unth (cpus x) i))) (@and_right (BooleanCode (unth (cpus x) i)) (And (Bounded (cregs (unth (cpus x) i))) (QueueBounded (cbuf (unth (cpus x) i)))) ok))
+      (@and_right (Bounded (cregs (unth (cpus x) i))) (QueueBounded (cbuf (unth (cpus x) i))) (@and_right (BooleanCode (unth (cpus x) i)) (And (Bounded (cregs (unth (cpus x) i))) (QueueBounded (cbuf (unth (cpus x) i)))) ok))
+      (@and_left (Bounded (mmem x)) (forall (w : Cpu), UMem w (cpus x) -> CpuOk w) h);
+  have r3 : And (Bounded (cregs u)) (And (QueueBounded (cbuf u)) (Bounded n)) := @and_right (BooleanCode u) (And (Bounded (cregs u)) (And (QueueBounded (cbuf u)) (Bounded n))) li;
+  have r4 : And (QueueBounded (cbuf u)) (Bounded n) := @and_right (Bounded (cregs u)) (And (QueueBounded (cbuf u)) (Bounded n)) r3;
+  have oku : CpuOk u := @and_intro (BooleanCode u) (And (Bounded (cregs u)) (QueueBounded (cbuf u)))
+    (@and_left (BooleanCode u) (And (Bounded (cregs u)) (And (QueueBounded (cbuf u)) (Bounded n))) li)
+    (@and_intro (Bounded (cregs u)) (QueueBounded (cbuf u)) (@and_left (Bounded (cregs u)) (And (QueueBounded (cbuf u)) (Bounded n)) r3)
+      (@and_left (QueueBounded (cbuf u)) (Bounded n) r4));
+  @and_intro (Bounded n) (forall (w : Cpu), UMem w (uset (cpus x) i u) -> CpuOk w) (@and_right (QueueBounded (cbuf u)) (Bounded n) r4)
+    (fun (w : Cpu) (k : UMem w (uset (cpus x) i u)) => uset_mem (cpus x) i u w k (CpuOk w)
+      (fun (e : Eq Cpu w u) => @eq_subst Cpu u w CpuOk (@eq_symm Cpu w u e) oku)
+      (fun (q : UMem w (cpus x)) => all w q))
+
+theorem step_invariant (x y : Machine) (act : CStep x y) (h : Inv x) : Inv y :=
+  act (Inv y) (fun (i : Nat) (k : And (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) =>
+      And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))))) =>
+    @and_right (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))) k (Inv y)
+      (fun (u : Cpu) (k2 : Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))) =>
+        k2 (Inv y) (fun (n : Heap) (k3 : And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))) =>
+          @eq_subst Machine (mkMachine (uset (cpus x) i u) n) y Inv
+            (@eq_symm Machine y (mkMachine (uset (cpus x) i u) n) (@and_right (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) k3))
+            (inv_set x i u n (@and_left (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))) k)
+              (@and_left (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) k3) h))))
+
+theorem run_invariant (x y : Machine) (run : Run x y) (h : Inv x) : Inv y :=
+  run (fun (a b : Machine) => Inv a -> Inv b) (fun (z : Machine) (k : Inv z) => k)
+    (fun (a b c : Machine) (s : CStep a b) (ih : Inv b -> Inv c) (k : Inv a) => ih (step_invariant a b s k)) h
+
+# Immutable static images survive every iteration and competitor step.
+theorem images_set : forall (l : Cpus) (i : Nat) (u : Cpu), Eq Instrs (image u) (image (unth l i)) -> Eq Images (images (uset l i u)) (images l) :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat) (u : Cpu), Eq Instrs (image u) (image (unth l i)) -> Eq Images (images (uset l i u)) (images l))
+    (fun (i : Nat) (u : Cpu) (e : Eq Instrs (image u) (image (unth unil i))) => eq_refl gnil)
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat) (u : Cpu), Eq Instrs (image u) (image (unth t i)) -> Eq Images (images (uset t i u)) (images t)) =>
+      natInd (fun (i : Nat) => forall (u : Cpu), Eq Instrs (image u) (image (unth (ucons h t) i)) -> Eq Images (images (uset (ucons h t) i u)) (images (ucons h t)))
+        (fun (u : Cpu) (e : Eq Instrs (image u) (image h)) => @eq_congr Instrs Images (image u) (image h) (fun (z : Instrs) => gcons z (images t)) e)
+        (fun (j : Nat) (w : forall (u : Cpu), Eq Instrs (image u) (image (unth (ucons h t) j)) -> Eq Images (images (uset (ucons h t) j u)) (images (ucons h t)))
+            (u : Cpu) (e : Eq Instrs (image u) (image (unth t j))) =>
+          @eq_congr Images Images (images (uset t j u)) (images t) (gcons (image h)) (ih j u e)))
+
+theorem step_images (x y : Machine) (act : CStep x y) : Eq Images (images (cpus y)) (images (cpus x)) :=
+  act (Eq Images (images (cpus y)) (images (cpus x))) (fun (i : Nat) (k : And (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) =>
+      And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))))) =>
+    @and_right (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))) k
+      (Eq Images (images (cpus y)) (images (cpus x)))
+      (fun (u : Cpu) (k2 : Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))) =>
+        k2 (Eq Images (images (cpus y)) (images (cpus x))) (fun (n : Heap) (k3 : And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))) =>
+          @eq_subst Machine (mkMachine (uset (cpus x) i u) n) y (fun (z : Machine) => Eq Images (images (cpus z)) (images (cpus x)))
+            (@eq_symm Machine y (mkMachine (uset (cpus x) i u) n) (@and_right (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) k3))
+            (images_set (cpus x) i u (local_image (unth (cpus x) i) (mmem x) u n (@and_left (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) k3))))))
+
+theorem run_images (x y : Machine) (run : Run x y) : Eq Images (images (cpus y)) (images (cpus x)) :=
+  run (fun (a b : Machine) => Eq Images (images (cpus b)) (images (cpus a))) (fun (z : Machine) => eq_refl (images (cpus z)))
+    (fun (a b c : Machine) (s : CStep a b) (ih : Eq Images (images (cpus c)) (images (cpus b))) =>
+      @eq_trans Images (images (cpus c)) (images (cpus b)) (images (cpus a)) ih (step_images a b s))
