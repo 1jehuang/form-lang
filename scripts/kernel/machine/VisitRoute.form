@@ -1,0 +1,33 @@
+import VisitReady
+
+# The only value lost from AX on the PIC path is the live scratch
+# register. Syscall selection always uses the prior value saved in RAM.
+theorem qDispatch (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M)
+    (learn : QLearn W M keep e get) (first : QNotice W M go keep e out)
+    (second : QLabel W M go keep e put) (last : QRemember W M go keep e put) :
+    QDispatch W M go keep e get put out :=
+  fun (start : HAt W M) (old : M) (bp ax di si dx cx r8 r9 : W)
+    (sp raw ip err vec : W) (cf zf : XBit)
+      (seen : QArrival W M go keep e get start old bp ax di si dx cx r8 r9 sp raw ip err vec cf zf) =>
+    let frame := qs22 W M e;
+    let T := qAll W M e get old bp ax di si dx cx r8 r9 sp raw ip err vec;
+    let prepared := fun (m : M) => qPrepared W M e put out m ax sp raw ip vec;
+    let saved := fun (m : M) => qSee W M e (xState W M m bp frame (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf);
+    let result := fun (m : M) => hInput W M e (prepared m) bp frame (kAddr W M e bb8 b04) frame;
+    fun (Z : Prop) (next : forall (m : M),
+       go start (saved m) -> QKeep W M keep e m frame T -> QKeep W M keep e (prepared m) frame T ->
+       go start (result m) -> Z) =>
+      seen Z (fun (m : M) (ram : QKeep W M keep e m frame T) (arrive : go start (saved m)) =>
+        learn old bp ax di si dx cx r8 r9 sp raw ip err vec Z
+          (fun (cs : QKnown W M keep e T b90 (keWord W M e b23))
+            (tag : QKnown W M keep e T b78 vec)
+            (num : QKnown W M keep e T b70 ax)
+            (rip : QKnown W M keep e T b88 ip)
+            (stack : QKnown W M keep e T ba0 sp)
+            (status : QKnown W M keep e T b98 raw) =>
+            last T sp raw ip rip stack status start
+              (qLabel W M e put (qNotice W M e out m ax vec) ax vec) bp
+              (second T vec ax tag num start (qNotice W M e out m ax vec) bp
+                (first T vec cs tag start m bp ax di si dx cx r8 r9 cf zf ram arrive))
+              Z (next m arrive ram)))

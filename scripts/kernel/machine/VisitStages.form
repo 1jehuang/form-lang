@@ -1,0 +1,80 @@
+import VisitDispatch
+import VisitWords
+
+# Evaluate the flag tests on original values rather than re-reading
+# memory after every hidden register write.
+def qSwitch (W M : Type1) (e : XEnv W M XTest) (x : W) (i : XByte) : XBit :=
+  xEq W M XTest e x (kLit W M e (xS8 i))
+def qNotice (W M : Type1) (e : XEnv W M XTest) (out : XByte -> M -> W -> M) (m : M) (ax vec : W) : M :=
+  qSwitch W M e vec b20 M (qEOI W M e out m ax) m
+def qLabel (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (m : M) (ax vec : W) : M :=
+  let t := put b0c m vec;
+  qSwitch W M e ax b0f M (qClear W M e put t) t
+def qRemember (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (m : M) (sp raw ip : W) : M :=
+  put b0f (put b0e (put b0d m ip) sp) raw
+
+def QDecide (a : XBit) : Prop :=
+  forall (Z : Prop), (QBit a xTrue -> Z) -> (QBit a xFalse -> Z) -> Z
+def QFlagsOK (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (x : W) (i : XByte), QDecide (qSwitch W M e x i)
+def QUserCS (W M : Type1) (e : XEnv W M XTest) : Prop := QBit (qSwitch W M e (keWord W M e b23) b08) xFalse
+
+def QKnown (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (T : QValues W) (d : XByte) (x : W) : Prop :=
+  forall (m : M), QKeep W M keep e m (qs22 W M e) T -> HEq W (qFrameRead W M e m d) x
+
+def QHints (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (T : QValues W) (ax sp raw ip vec : W) : Prop :=
+  forall (Z : Prop),
+    (QKnown W M keep e T b90 (keWord W M e b23) ->
+     QKnown W M keep e T b78 vec ->
+     QKnown W M keep e T b70 ax ->
+     QKnown W M keep e T b88 ip ->
+     QKnown W M keep e T ba0 sp ->
+     QKnown W M keep e T b98 raw -> Z) -> Z
+
+def QLearn (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (old : M) (bp ax di si dx cx r8 r9 : W) (sp raw ip err vec : W),
+    let T := qAll W M e get old bp ax di si dx cx r8 r9 sp raw ip err vec;
+    QHints W M keep e T ax sp raw ip vec
+
+def QStage (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (start : HAt W M)
+    (T : QValues W) (m : M) (bp : W) (j : XByte) : Prop :=
+  forall (Z : Prop), (QKeep W M keep e m (qs22 W M e) T ->
+    QThrough W M go e start m bp (qs22 W M e) (kAddr W M e j b04) -> Z) -> Z
+
+def QTransmit (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (out : XByte -> M -> W -> M) : Prop :=
+  forall (m : M) (ax : W) (T : QValues W), QKeep W M keep e m (qs22 W M e) T ->
+    QKeep W M keep e (qEOI W M e out m ax) (qs22 W M e) T
+
+def QNotice (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (out : XByte -> M -> W -> M) : Prop :=
+  forall (T : QValues W) (vec : W), QKnown W M keep e T b90 (keWord W M e b23) -> QKnown W M keep e T b78 vec ->
+  forall (start : HAt W M) (m : M) (bp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    QKeep W M keep e m (qs22 W M e) T ->
+    go start (qSee W M e (xState W M m bp (qs22 W M e) (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf)) ->
+    QStage W M go keep e start T (qNotice W M e out m ax vec) bp b8d
+
+def QLabel (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (put : KPut W M) : Prop :=
+  forall (T : QValues W) (vec ax : W), QKnown W M keep e T b78 vec -> QKnown W M keep e T b70 ax ->
+  forall (start : HAt W M) (m : M) (bp : W), QStage W M go keep e start T m bp b8d ->
+    QStage W M go keep e start T (qLabel W M e put m ax vec) bp b9d
+
+def QRemember (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (put : KPut W M) : Prop :=
+  forall (T : QValues W) (sp raw ip : W),
+    QKnown W M keep e T b88 ip ->
+    QKnown W M keep e T ba0 sp ->
+    QKnown W M keep e T b98 raw ->
+  forall (start : HAt W M) (m : M) (bp : W), QStage W M go keep e start T m bp b9d ->
+    let n := qRemember W M e put m sp raw ip;
+    let frame := qs22 W M e;
+    forall (Z : Prop), (QKeep W M keep e n frame T ->
+      go start (hInput W M e n bp frame (kAddr W M e bb8 b04) frame) -> Z) -> Z
+
+def QRelay (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) : Prop :=
+  forall (s t : HAt W M) (T : QValues W) (m : M) (bp : W) (j : XByte),
+    go s t -> QKeep W M keep e m (qs22 W M e) T ->
+    QThrough W M go e t m bp (qs22 W M e) (kAddr W M e j b04) ->
+    QStage W M go keep e s T m bp j
+
+theorem qTestAt (W M : Type1) (e : XEnv W M XTest) (m : M) (d i : XByte) (x : W) (v : XBit)
+    (field : HEq W (qFrameRead W M e m d) x) (choice : QBit (qSwitch W M e x i) v) :
+    QBit (qTest W M e m (qs22 W M e) d i) v :=
+  hFlip W (qFrameRead W M e m d) x field (fun (u : W) => QBit (qSwitch W M e u i) v) choice

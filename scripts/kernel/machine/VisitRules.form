@@ -1,0 +1,40 @@
+import VisitExact
+import VisitUpper
+import VisitRegisters
+import SaveGate
+
+# Effects with the same live user arguments (only the actual write
+# sequence is summarized). kRun is never applied to a fresh register file.
+def QAsmSys (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : Prop :=
+  QDo W M go keep e (kAddr W M e b30 b04) xId (kaSys W M e get put)
+def QAsmSave (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : Prop :=
+  QDo W M go keep e (kAddr W M e b52 b04) xId (kaSave W M e get put)
+
+def QSysStep (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit), keep m ->
+    go (qSee W M e (xState W M m bp sp (kAddr W M e b30 b04) ax di si dx cx r8 r9 cf zf))
+       (qSee W M e (xState W M (qSystem W M e get m sp cx) bp (qs7 W M e) (kAddr W M e b52 b04) ax di si dx cx r8 r9 cf zf))
+
+def QSaveStep (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : Prop :=
+  forall (m : M) (bp ax di si dx cx r8 r9 : W) (cf zf : XBit), keep m ->
+    go (qSee W M e (xState W M m bp (qs7 W M e) (kAddr W M e b52 b04) ax di si dx cx r8 r9 cf zf))
+       (qSee W M e (xState W M (qSaved W M e get put m bp ax di si dx cx r8 r9) bp (qs22 W M e) (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf))
+
+def qMasked (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (install : M -> W -> M) (m : M) (raw : W) : M :=
+  let z := keWord W M e b00;
+  put b11 (put b10 (install (put b0b m raw) raw) z) z
+
+def QFired (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) : HAt W M :=
+  let raw := flags m cf zf;
+  qSee W M e (xState W M (qMasked W M e put install m raw) bp sp (kAddr W M e b30 b04) ax di si dx (kSlot W M e pc b02) r8 r9 xFalse xFalse)
+
+def QTrigger (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (m : M) (pc : W) (bytes : XTape) (d : KDecode W M) : Prop :=
+  forall (Z : Prop), (forall (n : W), fetch m pc bytes n e -> port m pc n e d -> Z) -> Z
+
+def QEvent (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest) : Prop :=
+  forall (bytes : XTape) (d : KDecode W M) (op : KOp W M), KReady W M d e bytes xId xId op ->
+    forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit), QTrigger W M port fetch e m pc bytes d ->
+    let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+    hPhysical W M (kMachine W M port) fetch (qSee W M e s) (qSee W M e (kRun W M op s))

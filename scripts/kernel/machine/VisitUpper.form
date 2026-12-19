@@ -1,0 +1,54 @@
+import VisitHidden
+import GateEdges
+
+# The upper five cells have identical user layout for SYSCALL and
+# hardware traps, before the pair (error, vector) is prepended.
+def qUser (W M : Type1) (e : XEnv W M XTest) (sp raw ip : W) : QValues W :=
+  let t0 := qEnd W;
+  let t1 := qCell W (qs1 W M e) (keWord W M e b1b) t0;
+  let t2 := qCell W (qs2 W M e) sp t1;
+  let t3 := qCell W (qs3 W M e) raw t2;
+  let t4 := qCell W (qs4 W M e) (keWord W M e b23) t3;
+  let t5 := qCell W (qs5 W M e) ip t4;
+  t5
+
+def qUpper (W M : Type1) (e : XEnv W M XTest) (sp raw ip err vec : W) : QValues W :=
+  let t5 := qUser W M e sp raw ip;
+  let t6 := qCell W (qs6 W M e) err t5;
+  let t7 := qCell W (qs7 W M e) vec t6;
+  t7
+
+def qSpill (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x8 b50 b20 b12 b00 b00 b00 b00 b00)
+def qTag (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x8 b00 b01 b00 b00 b00 b00 b00 b00)
+
+def qSystem (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (m : M) (sp cx : W) : M :=
+  let m0 := kStore W M e m (qSpill W M e) sp;
+  let m1 := kStore W M e m0 (qs1 W M e) (keWord W M e b1b);
+  let m2 := kStore W M e m1 (qs2 W M e) (kLoad W M e m1 (qSpill W M e));
+  let m3 := kStore W M e m2 (qs3 W M e) (get b0b m2);
+  let m4 := kStore W M e m3 (qs4 W M e) (keWord W M e b23);
+  let m5 := kStore W M e m4 (qs5 W M e) cx;
+  let m6 := kStore W M e m5 (qs6 W M e) (keWord W M e b00);
+  let m7 := kStore W M e m6 (qs7 W M e) (qTag W M e);
+  m7
+
+def QSpill (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) : Prop :=
+  let a := qSpill W M e;
+  forall (Z : Prop), (HStable W M e keep a -> HReadBack W M e a -> HStill W M e a (qs1 W M e) -> Z) -> Z
+
+def QSystem (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (m : M) (sp cx : W), keep m ->
+    QKeep W M keep e (qSystem W M e get m sp cx) (qs7 W M e)
+      (qUpper W M e sp (get b0b m) cx (keWord W M e b00) (qTag W M e))
+
+def qInterrupt (W M : Type1) (e : XEnv W M XTest) (m0 : M) (sp raw ip : W) : M :=
+  let m1 := kStore W M e m0 (qs1 W M e) (keWord W M e b1b);
+  let m2 := kStore W M e m1 (qs2 W M e) sp;
+  let m3 := kStore W M e m2 (qs3 W M e) raw;
+  let m4 := kStore W M e m3 (qs4 W M e) (keWord W M e b23);
+  let m5 := kStore W M e m4 (qs5 W M e) ip;
+  m5
+
+def QInterrupt (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) : Prop :=
+  forall (m : M) (sp raw ip : W), keep m ->
+    QKeep W M keep e (qInterrupt W M e m sp raw ip) (qs5 W M e) (qUser W M e sp raw ip)

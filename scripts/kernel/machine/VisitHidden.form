@@ -1,0 +1,38 @@
+import VisitStack
+
+# Registers not projected into XState. R11 is the hardware's copy of
+# RFLAGS on SYSCALL. DF and IF are not among the preserved registers.
+def QGpr (i : XByte) : Prop := forall (P : XByte -> Prop),
+  P b03 -> P b0a -> P b0b -> P b0c -> P b0d -> P b0e -> P b0f -> P i
+
+def QIdle (W M : Type1) (keep : M -> Prop) (get : KGet W M) (old : M) (m : M) : Prop :=
+  forall (Z : Prop), (keep m -> (forall (i : XByte), QGpr i -> HEq W (get i m) (get i old)) -> Z) -> Z
+
+def QRamGpr (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (m : M) (p v : W) (i : XByte), QGpr i -> HEq W (get i (kStore W M e m p v)) (get i m)
+
+def QDirection (W M : Type1) (get : KGet W M) (put : KPut W M) : Prop :=
+  forall (m : M) (v : W) (i : XByte), QGpr i -> HEq W (get i (put b11 m v)) (get i m)
+
+def QGprStore (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (old : M), QPush W M (QIdle W M keep get old) e
+
+def QGprPush (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (old : M) (p : W), QEdge W M e p ->
+    forall (m : M) (i : XByte), QGpr i -> forall (T : QValues W),
+    let K := QIdle W M keep get old;
+    QKeep W M K e m p T ->
+    let q := kDown W M e p;
+    QKeep W M K e (kStore W M e m q (get i m)) q (qCell W q (get i old) T)
+
+def QCld (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : Prop :=
+  forall (old m : M) (p : W) (T : QValues W), QKeep W M (QIdle W M keep get old) e m p T ->
+    QKeep W M (QIdle W M keep get old) e (put b11 m (kLit W M e xZero)) p T
+
+def QDrop (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (old m : M) (p : W) (T : QValues W), QKeep W M (QIdle W M keep get old) e m p T ->
+    QKeep W M keep e m p T
+
+def QStart (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (m : M) (p : W) (T : QValues W), QKeep W M keep e m p T ->
+    QKeep W M (QIdle W M keep get m) e m p T

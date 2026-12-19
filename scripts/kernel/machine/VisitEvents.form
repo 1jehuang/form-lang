@@ -1,0 +1,54 @@
+import VisitVectors
+
+# Hardware interrupts are events (empty instruction tape), but SYSCALL
+# requires the two user instruction bytes and their actual successor.
+def qSysDecode (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : KDecode W M :=
+  fun (t : XTape) (u : KOp W M) => forall (R : XTape -> KOp W M -> Prop),
+    R (x2 b0f b05) (keSysHW W M e put flags install) -> R t u
+
+theorem qSysReady (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) :
+    KReady W M (qSysDecode W M e put flags install) e (x2 b0f b05) xId xId (keSysFrame W M e put flags install) :=
+  kUncut W M (qSysDecode W M e put flags install) e (x2 b0f b05) (keSysHW W M e put flags install)
+    (fun (R : XTape -> KOp W M -> Prop) (r : R (x2 b0f b05) (keSysHW W M e put flags install)) => r)
+
+def QSyscall (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : Prop :=
+  forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    keep m -> QTrigger W M port fetch e m pc (x2 b0f b05) (qSysDecode W M e put flags install) ->
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let s := qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf);
+  let raw := flags m cf zf;
+  let masked := qMasked W M e put install m raw;
+  let link := kSlot W M e pc b02;
+  QArrival W M go keep e get s (qSystem W M e get masked sp link)
+    bp ax di si dx link r8 r9 sp raw link (keWord W M e b00) (qTag W M e) xFalse xFalse
+
+def QRaiseOne (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : Prop :=
+  forall (b : XByte) (code : W),
+    QOne W M (hPhysical W M (kMachine W M port) fetch) keep e b ->
+  forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    keep m -> QTrigger W M port fetch e m pc xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xTrue) ->
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let s := qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf);
+  let raw := flags m cf zf;
+  let base := qException W M e put install m sp raw pc code;
+  let prior := qPushVector W M e base b;
+  QArrival W M go keep e get s prior
+    bp ax di si dx cx r8 r9 sp raw pc code (qSig W M e b) cf zf
+
+def QRaiseTwo (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : Prop :=
+  forall (b : XByte) (code : W),
+    QTwo W M (hPhysical W M (kMachine W M port) fetch) keep e b ->
+  forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    keep m -> QTrigger W M port fetch e m pc xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xFalse) ->
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let s := qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf);
+  let raw := flags m cf zf;
+  let base := qOff W M e put install (qInterrupt W M e m sp raw pc) raw;
+  let prior := qPushVector W M e (qNoError W M e base) b;
+  QArrival W M go keep e get s prior
+    bp ax di si dx cx r8 r9 sp raw pc (keWord W M e b00) (qSig W M e b) cf zf

@@ -1,0 +1,67 @@
+import VisitArrived
+import VisitEntry
+import VisitIndex
+
+# External preconditions describe the instruction/event at the interrupted
+# user PC, not any fetch in the kernel or the result of a handler.
+def QCallFromUser (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (out : XByte -> M -> W -> M) (target : XTape) : Prop :=
+  forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    keep m -> QTrigger W M port fetch e m pc (x2 b0f b05) (qSysDecode W M e put flags install) ->
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let s := qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf);
+  let raw := flags m cf zf;
+  let link := kSlot W M e pc b02;
+  QDone W M go keep e get put out target s m raw
+    bp ax di si dx link r8 r9 sp raw link (keWord W M e b00) (qTag W M e) xFalse xFalse
+
+def QErrorFromUser (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (out : XByte -> M -> W -> M) (target : XTape) : Prop :=
+  forall (b : XByte) (code : W), QError b ->
+  forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    keep m -> QTrigger W M port fetch e m pc xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xTrue) ->
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let s := qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf);
+  let raw := flags m cf zf;
+  QDone W M go keep e get put out target s m (get b0b m)
+    bp ax di si dx cx r8 r9 sp raw pc code (keWord W M e b) cf zf
+
+def QOtherFromUser (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (out : XByte -> M -> W -> M) (target : XTape) : Prop :=
+  forall (b : XByte) (code : W), QSimple b ->
+  forall (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    keep m -> QTrigger W M port fetch e m pc xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xFalse) ->
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let s := qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf);
+  let raw := flags m cf zf;
+  QDone W M go keep e get put out target s m (get b0b m)
+    bp ax di si dx cx r8 r9 sp raw pc (keWord W M e b00) (keWord W M e b) cf zf
+
+def QTransfers (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (out : XByte -> M -> W -> M) (target : XTape) : Prop :=
+  forall (Z : Prop),
+    (QCallFromUser W M port fetch keep e get put flags install out target ->
+     QErrorFromUser W M port fetch keep e get put flags install out target ->
+     QOtherFromUser W M port fetch keep e get put flags install out target -> Z) -> Z
+
+theorem qTransfers (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (out : XByte -> M -> W -> M) (target : XTape)
+    (fromSys : QCallFromUser W M port fetch keep e get put flags install out target)
+    (fromOne : QErrorFromUser W M port fetch keep e get put flags install out target)
+    (fromTwo : QOtherFromUser W M port fetch keep e get put flags install out target) : QTransfers W M port fetch keep e get put flags install out target :=
+  fun (Z : Prop) (use : QCallFromUser W M port fetch keep e get put flags install out target ->
+      QErrorFromUser W M port fetch keep e get put flags install out target ->
+      QOtherFromUser W M port fetch keep e get put flags install out target -> Z) =>
+    use fromSys fromOne fromTwo
+
+def QResults : Prop := forall (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (out : XByte -> M -> W -> M) (target : XTape),
+  QEntrances W M port fetch keep e get put flags install -> QTable W M (hPhysical W M (kMachine W M port) fetch) keep e ->
+  QSysOrigin W M e get put install -> QHWOrigin W M e get put install ->
+  QDeliver W M (hPhysical W M (kMachine W M port) fetch) keep e get put out target -> QTransfers W M port fetch keep e get put flags install out target

@@ -1,0 +1,52 @@
+import VisitEntry
+import VisitDelivery
+import VisitEvent
+import VisitMask
+import VisitPost
+import VisitRawSave
+import VisitRawSys
+import VisitEnter
+import VisitSys
+import VisitOne
+import VisitTwo
+import VisitOff
+import HeadPath
+
+# The system call and both error dispositions use the same keep predicate,
+# concrete register operations and physical CPU. No source trace is assumed.
+theorem qEntry : QEntryProof :=
+  fun (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+      (hidden : QHidden W M keep e put) (inst : QInstall W M keep e install)
+      (reg : QFlags W M get put install) (storage : QStorage W M keep e get put)
+      (code : QSaveCode W M port fetch keep e get put) =>
+    let result := QEntrances W M port fetch keep e get put flags install;
+    storage result
+      (fun (saves : QSaves W M keep e get put)
+        (sys : QSystem W M keep e get)
+        (irq : QInterrupt W M keep e)
+        (push : QPush W M keep e)
+        (putReg : QPut W M keep e put)
+        (inspect : QInspect W M keep e get) =>
+      code result
+        (fun (sysCode : QAsmSys W M (hPhysical W M (kMachine W M port) fetch) keep e get put)
+          (saveCode : QAsmSave W M (hPhysical W M (kMachine W M port) fetch) keep e get put) =>
+          let cpu := kMachine W M port;
+          let go := hPhysical W M cpu fetch;
+          let trans := hTrans W M cpu fetch;
+          let change := qChange W M go (hPost W M cpu fetch);
+          let sysStep := qSysStep W M go keep e get put change sysCode;
+          let saveStep := qSaveStep W M go keep e get put change saveCode;
+          let enter := qEnter W M go keep e get put trans saves saveStep;
+          let event := qEvent W M port fetch e;
+          let start := qFromSys W M go keep e get trans enter sys sysStep;
+          let mask := qMask W M keep e get put install hidden inst reg;
+          let off := qOffProof W M keep e put install inst putReg;
+          fun (Z : Prop) (use : QSyscall W M port fetch keep e get put flags install ->
+      QRaiseOne W M port fetch keep e get put flags install ->
+      QRaiseTwo W M port fetch keep e get put flags install -> Z) =>
+            use (qSyscall W M port fetch keep e get put flags install event mask start)
+              (qRaiseOne W M port fetch keep e get put flags install event irq off push
+                (qSendOne W M go keep e get trans push enter))
+              (qRaiseTwo W M port fetch keep e get put flags install event irq off
+                (qSendTwo W M go keep e get trans push enter))))

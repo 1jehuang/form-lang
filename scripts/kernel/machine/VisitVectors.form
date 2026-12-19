@@ -1,0 +1,44 @@
+import VisitArrival
+import VectorGate
+
+def qIRQPC (W M : Type1) (e : XEnv W M XTest) (j : W) : W :=
+  let stride := xAlu W M XTest e b03 j (keWord W M e b10);
+  kAdd W M e (kAddr W M e b20 b02) stride
+
+def qOff (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (install : M -> W -> M) (m : M) (raw : W) : M :=
+  put b10 (install m raw) (keWord W M e b00)
+
+def QOff (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (m : M) (p raw : W) (T : QValues W), QKeep W M keep e m p T ->
+    QKeep W M keep e (qOff W M e put install m raw) p T
+
+def qException (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (install : M -> W -> M) (m : M) (sp raw pc code : W) : M :=
+  qOff W M e put install (kStore W M e (qInterrupt W M e m sp raw pc) (qs6 W M e) code) raw
+
+def qSig (W M : Type1) (e : XEnv W M XTest) (b : XByte) : W := kLit W M e (xS8 b)
+def qPushVector (W M : Type1) (e : XEnv W M XTest) (m : M) (b : XByte) : M :=
+  kStore W M e m (qs7 W M e) (qSig W M e b)
+def qNoError (W M : Type1) (e : XEnv W M XTest) (m : M) : M := kStore W M e m (qs6 W M e) (keWord W M e b00)
+
+def QOne (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (b : XByte) : Prop :=
+  QDo W M go keep e (qIRQPC W M e (keWord W M e b)) xId (kwPush W M e b (kwFirst W M e))
+def QTwo (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (b : XByte) : Prop :=
+  QDo W M go keep e (qIRQPC W M e (keWord W M e b)) xId
+    (kwPush W M e b00 (kwPush W M e b (kwFirst W M e)))
+
+def QSendOne (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (b : XByte), QOne W M go keep e b ->
+  forall (start : HAt W M) (m : M) (bp ax di si dx cx r8 r9 : W) (sp raw ip code : W) (cf zf : XBit),
+    let tail := qUser W M e sp raw ip;
+    QKeep W M keep e m (qs6 W M e) (qCell W (qs6 W M e) code tail) ->
+    go start (qSee W M e (xState W M m bp (qs6 W M e) (qIRQPC W M e (keWord W M e b)) ax di si dx cx r8 r9 cf zf)) ->
+    QArrival W M go keep e get start (qPushVector W M e m b)
+      bp ax di si dx cx r8 r9 sp raw ip code (qSig W M e b) cf zf
+
+def QSendTwo (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (b : XByte), QTwo W M go keep e b ->
+  forall (start : HAt W M) (m : M) (bp ax di si dx cx r8 r9 : W) (sp raw ip : W) (cf zf : XBit),
+    QKeep W M keep e m (qs5 W M e) (qUser W M e sp raw ip) ->
+    go start (qSee W M e (xState W M m bp (qs5 W M e) (qIRQPC W M e (keWord W M e b)) ax di si dx cx r8 r9 cf zf)) ->
+    QArrival W M go keep e get start (qPushVector W M e (qNoError W M e m) b)
+      bp ax di si dx cx r8 r9 sp raw ip (keWord W M e b00) (qSig W M e b) cf zf

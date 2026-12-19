@@ -1,0 +1,35 @@
+import VisitReady
+import DriveCore
+import CallRows
+
+# The unwrapped CALL between bootSnapshot and kernelTrap passes
+# the frame pointer in DI; it does not reload any Sys locals.
+def qGate : XTape := x8 bb8 b04 b10 b00 b00 b00 b00 b00
+def qResume : XTape := x8 bbd b04 b10 b00 b00 b00 b00 b00
+def qPass (d : XTape) : XStep := xThen (sCall0 d) xArg1
+
+def QBare : Prop := forall (a b c d : XByte),
+  DReady qGate (x5 be8 a b c d) xArg1 xArg1 (qPass (xS32 a b c d)) fTop
+
+def QInvoke (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (target : XTape) : Prop :=
+  forall (m : M) (bp sp frame : W), keep m ->
+    go (hInput W M e m bp sp (kLit W M e qGate) frame)
+       (hInput W M e (hPush W M e m sp (kLit W M e qResume)) bp (kDown W M e sp) (kLit W M e target) frame)
+def QDirect (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) : Prop :=
+  forall (d target : XTape),
+    HOnce W M go keep e (kLit W M e qGate) xArg1 xArg1
+      (kPlain W M e (kLit W M e qResume) (qPass d)) ->
+    HRelative W M e qResume d target -> QInvoke W M go keep e target
+
+def QBelow (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) : Prop :=
+  let p := qs22 W M e;
+  let slot := kDown W M e p;
+  forall (Z : Prop),
+    (HStable W M e keep slot -> HReadBack W M e slot ->
+     (forall (x : W), QAbove W M e p x -> HStill W M e x slot) -> Z) -> Z
+
+def QCallHold (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) : Prop :=
+  let p := qs22 W M e;
+  forall (m : M) (v : W) (T : QValues W), QKeep W M keep e m p T ->
+    let n := hPush W M e m p v;
+    forall (Z : Prop), (QKeep W M keep e n p T -> HCell W M e n (kDown W M e p) v -> Z) -> Z

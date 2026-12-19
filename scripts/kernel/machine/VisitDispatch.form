@@ -1,0 +1,69 @@
+import VisitExact
+import DispatchGate
+
+# Internal reachability may forget a scratch value, but subsequent
+# blocks receive the same full register file. A QThrough result is
+# an existential observation on the single joined physical path.
+def QThrough (W M : Type1) (go : HRel W M) (e : XEnv W M XTest)
+    (start : HAt W M) (m : M) (bp sp pc : W) : Prop :=
+  forall (Z : Prop),
+    (forall (ax di si dx cx r8 r9 : W) (cf zf : XBit),
+      go start (qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf)) -> Z) -> Z
+
+def QBit (a b : XBit) : Prop := forall (P : XBit -> Prop), P a -> P b
+def qTest (W M : Type1) (e : XEnv W M XTest) (m : M) (sp : W) (slot imm : XByte) : XBit :=
+  xEq W M XTest e (kLoad W M e m (kSlot W M e sp slot)) (kLit W M e (xS8 imm))
+def qAl (W M : Type1) (e : XEnv W M XTest) (ax : W) : W :=
+  let hi := xAlu W M XTest e b04 ax (kLit W M e (x8 b00 bff bff bff bff bff bff bff));
+  kAdd W M e hi (kLit W M e (xS8 b20))
+def qEOI (W M : Type1) (e : XEnv W M XTest) (out : XByte -> M -> W -> M) (m : M) (ax : W) : M :=
+  out b20 m (qAl W M e ax)
+def qSet (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (m : M) (sp : W) : M :=
+  put b0c m (kLoad W M e m (kSlot W M e sp b78))
+def qClear (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (m : M) : M :=
+  put b0c m (kLit W M e xZero)
+def qSnap (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (m : M) (sp : W) : M :=
+  let s := kSlot W M e sp;
+  let t := put b0d m (kLoad W M e m (s b88));
+  let u := put b0e t (kLoad W M e t (s ba0));
+  put b0f u (kLoad W M e u (s b98))
+
+def QAsmTimer (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : Prop :=
+  QDo W M go keep e (kAddr W M e b6a b04) xId (kdTrapOp W M e get put out)
+def QAsmChoose (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : Prop :=
+  QDo W M go keep e (kAddr W M e b8d b04) xId (kdDispatchOp W M e get put out)
+def QAsmCopy (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : Prop :=
+  QDo W M go keep e (kAddr W M e b9d b04) xId (kdSnapshotOp W M e get put out)
+
+def QPlain (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) : Prop :=
+  forall (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit), keep m ->
+    QBit (qTest W M e m sp b78 b20) xFalse ->
+    QThrough W M go e (qSee W M e (xState W M m bp sp (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf))
+      m bp sp (kAddr W M e b8d b04)
+
+def QTimer (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (out : XByte -> M -> W -> M) : Prop :=
+  forall (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit), keep m ->
+    QBit (qTest W M e m sp b78 b20) xTrue ->
+    QBit (qTest W M e (qEOI W M e out m ax) sp b90 b08) xFalse ->
+    QThrough W M go e (qSee W M e (xState W M m bp sp (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf))
+      (qEOI W M e out m ax) bp sp (kAddr W M e b8d b04)
+
+def QMark (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (put : KPut W M) : Prop :=
+  forall (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit), keep m ->
+    QBit (qTest W M e (qSet W M e put m sp) sp b70 b0f) xFalse ->
+    QThrough W M go e (qSee W M e (xState W M m bp sp (kAddr W M e b8d b04) ax di si dx cx r8 r9 cf zf))
+      (qSet W M e put m sp) bp sp (kAddr W M e b9d b04)
+
+def QSignal (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (put : KPut W M) : Prop :=
+  forall (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit), keep m ->
+    QBit (qTest W M e (qSet W M e put m sp) sp b70 b0f) xTrue ->
+    QThrough W M go e (qSee W M e (xState W M m bp sp (kAddr W M e b8d b04) ax di si dx cx r8 r9 cf zf))
+      (qClear W M e put (qSet W M e put m sp)) bp sp (kAddr W M e b9d b04)
+
+def QSnapshot (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (put : KPut W M) : Prop :=
+  forall (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit), keep m ->
+    go (qSee W M e (xState W M m bp sp (kAddr W M e b9d b04) ax di si dx cx r8 r9 cf zf))
+       (hInput W M e (qSnap W M e put m sp) bp sp (kAddr W M e bb8 b04) sp)

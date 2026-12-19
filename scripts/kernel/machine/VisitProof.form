@@ -1,0 +1,58 @@
+import VisitRun
+import VisitOriginalRAM
+import VisitOriginalMask
+import VisitOriginalIRQ
+import VisitOriginalSystem
+import VisitDeliver
+import VisitKeep
+import VisitReport
+import HeadPath
+
+theorem qRunWith (storage : QStorageProof) (entry : QEntryProof)
+    (control : QControlProof) (results : QResults) : QRun :=
+  fun (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (out : XByte -> M -> W -> M) (target : XTape)
+    (hw : QHardware W M keep e get put out install)
+    (save : QSaveCode W M port fetch keep e get put)
+    (dispatch : QDispatchCode W M (hPhysical W M (kMachine W M port) fetch) keep e get put out)
+    (invoke : QInvoke W M (hPhysical W M (kMachine W M port) fetch) keep e target)
+    (table : QTable W M (hPhysical W M (kMachine W M port) fetch) keep e) =>
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let T := QTransfers W M port fetch keep e get put flags install out target;
+  let trans := hTrans W M (kMachine W M port) fetch;
+  let post := hPost W M (kMachine W M port) fetch;
+  hw T (fun
+    (memory : QPhysicalRAM W M keep e get put)
+    (under : QBelow W M keep e)
+    (mode : QInstall W M keep e install)
+    (echo : QFlags W M get put install)
+    (modifies : QModify W M get put install)
+    (bits : QFlagsOK W M e)
+    (cs : QUserCS W M e)
+    (portIO : QPortLaw W M keep e out) =>
+  let frame := storage W M keep e get put memory;
+  memory T (fun
+    (law : QWrite W M keep e)
+    (hidden : QHidden W M keep e put)
+    (ram : QRamGpr W M e get)
+    (df : QDirection W M get put)
+    (spill : QSpill W M keep e)
+    (dec : HDownward W M e)
+    (plus : QPointPlus W M e) =>
+  let stores := qStoresOrigin W M e get ram;
+  frame T (fun
+    (saves : QSaves W M keep e get put)
+    (sys : QSystem W M keep e get)
+    (irq : QInterrupt W M keep e)
+    (push : QPush W M keep e)
+    (putReg : QPut W M keep e put)
+    (inspect : QInspect W M keep e get) =>
+    results W M port fetch keep e get put flags install out target
+      (entry W M port fetch keep e get put flags install hidden mode echo frame save) table
+      (qSysOrigin W M e get put install stores (qMaskedOrigin W M e get put install echo modifies))
+      (qHWOrigin W M e get put install stores (qOffOrigin W M e get put install echo modifies))
+      (qDeliver W M go keep e get put out target trans
+        (qHold W M keep e under) (qReport W M e get) inspect
+        (control W M go keep e get put out trans post bits cs
+          (qTransmit W M keep e out portIO) putReg inspect dispatch) invoke))))

@@ -1,0 +1,40 @@
+import VisitVectors
+
+# Compare the hidden GPRs at save time to the incoming *user* state.
+# Only SYSCALL replaces R11, with the original RFLAGS word.
+def QOther (i : XByte) : Prop := forall (P : XByte -> Prop),
+  P b03 -> P b0a -> P b0c -> P b0d -> P b0e -> P b0f -> P i
+
+def QOrigin (W M : Type1) (get : KGet W M) (user old : M) (r11 : W) : Prop :=
+  forall (Z : Prop), (HEq W (get b0b old) r11 ->
+    (forall (i : XByte), QOther i -> HEq W (get i old) (get i user)) -> Z) -> Z
+
+def QModify (W M : Type1) (get : KGet W M) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (m : M) (r : W) (i : XByte), QOther i -> forall (Z : Prop),
+    (HEq W (get i (put b0b m r)) (get i m) ->
+     HEq W (get i (put b10 m r)) (get i m) ->
+     HEq W (get i (put b11 m r)) (get i m) ->
+     HEq W (get i (install m r)) (get i m) -> Z) -> Z
+
+def QMaskedOrigin (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (m : M) (raw : W), QOrigin W M get m (qMasked W M e put install m raw) raw
+
+def QOffOrigin (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (u m : M) (raw : W), QOrigin W M get u m (get b0b u) ->
+    QOrigin W M get u (qOff W M e put install m raw) (get b0b u)
+
+def QStoresOrigin (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (u m : M) (r p v : W), QOrigin W M get u m r ->
+    QOrigin W M get u (kStore W M e m p v) r
+
+def QSysOrigin (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (m : M) (raw sp link : W),
+  QOrigin W M get m (qSystem W M e get (qMasked W M e put install m raw) sp link) raw
+
+def QHWOrigin (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (m : M) (raw sp pc code : W) (b : XByte) (Z : Prop),
+  let value := get b0b m;
+  let over := qException W M e put install m sp raw pc code;
+  let base := qOff W M e put install (qInterrupt W M e m sp raw pc) raw;
+  (QOrigin W M get m (qPushVector W M e over b) value ->
+   QOrigin W M get m (qPushVector W M e (qNoError W M e base) b) value -> Z) -> Z

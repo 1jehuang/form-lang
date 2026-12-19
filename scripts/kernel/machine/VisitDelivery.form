@@ -1,0 +1,65 @@
+import VisitEvents
+import VisitEdges
+
+theorem qSyscall (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (event : QEvent W M port fetch e) (mask : QMask W M keep e get put install)
+    (sys : QFromSys W M (hPhysical W M (kMachine W M port) fetch) keep e get) :
+    QSyscall W M port fetch keep e get put flags install :=
+  fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (ok : keep m)
+      (fire : QTrigger W M port fetch e m pc (x2 b0f b05) (qSysDecode W M e put flags install)) =>
+  let go := hPhysical W M (kMachine W M port) fetch;
+  let s := qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf);
+  let raw := flags m cf zf;
+  let masked := qMasked W M e put install m raw;
+  let link := kSlot W M e pc b02;
+  let fired := event (x2 b0f b05) (qSysDecode W M e put flags install) (keSysFrame W M e put flags install)
+    (qSysReady W M e put flags install) m bp sp pc ax di si dx cx r8 r9 cf zf fire;
+  mask m raw ok (QArrival W M go keep e get s (qSystem W M e get masked sp link)
+    bp ax di si dx link r8 r9 sp raw link (keWord W M e b00) (qTag W M e) xFalse xFalse)
+    (fun (saved : keep masked) (echoed : HEq W (get b0b masked) raw) =>
+      sys s masked bp ax di si dx link r8 r9 sp raw saved echoed fired)
+
+theorem qRaiseOne (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (event : QEvent W M port fetch e) (irq : QInterrupt W M keep e)
+    (maskedMode : QOff W M keep e put install) (push : QPush W M keep e)
+    (send : QSendOne W M (hPhysical W M (kMachine W M port) fetch) keep e get) :
+    QRaiseOne W M port fetch keep e get put flags install :=
+  fun (b : XByte) (code : W)
+      (gate : QOne W M (hPhysical W M (kMachine W M port) fetch) keep e b) =>
+    fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (ok : keep m)
+      (fire : QTrigger W M port fetch e m pc xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xTrue)) =>
+    send b gate (qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (qException W M e put install m sp (flags m cf zf) pc code)
+      bp ax di si dx cx r8 r9 sp (flags m cf zf) pc code cf zf
+      (maskedMode (kStore W M e (qInterrupt W M e m sp (flags m cf zf) pc) (qs6 W M e) code)
+        (qs6 W M e) (flags m cf zf)
+        (qCell W (qs6 W M e) code (qUser W M e sp (flags m cf zf) pc))
+        (push (qs5 W M e) (qEdge5 W M e) (qInterrupt W M e m sp (flags m cf zf) pc) code (qUser W M e sp (flags m cf zf) pc)
+          (irq m sp (flags m cf zf) pc ok)))
+      (event xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xTrue)
+        (keIrqFrame W M e put flags install (keWord W M e b) code xTrue)
+        (keIrqReady W M e put flags install (keWord W M e b) code xTrue)
+        m bp sp pc ax di si dx cx r8 r9 cf zf fire)
+
+theorem qRaiseTwo (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (event : QEvent W M port fetch e) (irq : QInterrupt W M keep e)
+    (maskedMode : QOff W M keep e put install)
+    (send : QSendTwo W M (hPhysical W M (kMachine W M port) fetch) keep e get) :
+    QRaiseTwo W M port fetch keep e get put flags install :=
+  fun (b : XByte) (code : W)
+      (gate : QTwo W M (hPhysical W M (kMachine W M port) fetch) keep e b) =>
+    fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (ok : keep m)
+      (fire : QTrigger W M port fetch e m pc xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xFalse)) =>
+    send b gate (qSee W M e (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))
+      (qOff W M e put install (qInterrupt W M e m sp (flags m cf zf) pc) (flags m cf zf))
+      bp ax di si dx cx r8 r9 sp (flags m cf zf) pc cf zf
+      (maskedMode (qInterrupt W M e m sp (flags m cf zf) pc)
+        (qs5 W M e) (flags m cf zf) (qUser W M e sp (flags m cf zf) pc)
+          (irq m sp (flags m cf zf) pc ok))
+      (event xEmpty (keIrqDecode W M e put flags install (keWord W M e b) code xFalse)
+        (keIrqFrame W M e put flags install (keWord W M e b) code xFalse)
+        (keIrqReady W M e put flags install (keWord W M e b) code xFalse)
+        m bp sp pc ax di si dx cx r8 r9 cf zf fire)

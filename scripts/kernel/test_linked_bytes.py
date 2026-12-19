@@ -64,6 +64,54 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_trap_execution(self):
+        self.check_mutations([
+            ('VisitEvents', 'VisitEvents', 'R (x2 b0f b05) (keSysHW W M e put flags install) ->', 'R (x2 b0f b06) (keSysHW W M e put flags install) ->', 'qSysReady'),
+            ('VisitOriginalMask', 'VisitOriginalMask', 'let a := put b0b m raw', 'let a := put b0b m z', 'qMaskedOrigin'),
+            ('VisitDelivery', 'VisitDelivery', 'pc) code (qUser', 'pc) pc (qUser', 'qRaiseOne'),
+            ('VisitTimer', 'VisitTimer', 'timer : QBit (qTest W M e m sp b78 b20)', 'timer : QBit (qTest W M e m sp b78 b21)', 'qTimer'),
+            ('VisitLabel', 'VisitLabel', 'qFrameRead W M e m b78', 'qFrameRead W M e m b70', 'qLabelProof'),
+            ('VisitChoice', 'VisitChoice', 'sp b70 b0f) xTrue', 'sp b70 b0f) xFalse', 'qSignal'),
+            ('VisitSnapshot', 'VisitSnapshot', 'qSnap W M e put m sp', 'qSnap W M e put m bp', 'qSnapshot'),
+            ('VisitStride', 'VisitStride', 'qSlotAddress hi lo', 'qSlotAddress lo hi', 'qIndex'),
+            ('VisitInvoke', 'VisitInvoke', 'hPush W M e m sp (lit qResume)', 'hPush W M e m sp (lit qGate)', 'qDirect'),
+        ])
+
+    def test_trap_receipts(self):
+        # Find the unique direct CALL between bootSnapshot and bootValidate
+        # that lands on kernelTrap. Both addresses are in the same text LOAD.
+        data = KERNEL.read_bytes()
+        start, _ = locate(KERNEL, 'bootSnapshot')
+        stop, _ = locate(KERNEL, 'bootValidate')
+        target, _ = locate(KERNEL, 'kernelTrap')
+        sites = [p for p in range(start, stop - 4) if data[p] == 0xe8
+                 and p + 5 + struct.unpack_from('<i', data, p + 1)[0] == target]
+        self.assertEqual(len(sites), 1)
+        end, _ = locate(KERNEL, 'bootSys')
+        for offset, name in [(sites[0] + 1, 'trapTarget'), (end - 1, 'trapVectors')]:
+            with self.subTest(name=name):
+                # Change only the displacement or the last slot's padding.
+                broken = bytearray(data)
+                broken[offset] ^= 1
+                candidate = self.work / KERNEL.name
+                candidate.write_bytes(broken)
+                log = self.check(candidate, kernel=True, error=PROOF)
+                self.assertIn(f'declaration {name} failed type checking', log)
+
+        # Even when every individual vector, span and target is proved,
+        # omitting the application to the actual code must fail closed.
+        script = self.work / 'machine' / CHECK.name
+        shutil.copytree(CHECK.parent, script.parent)
+        for src in CHECK.parent.parent.glob('*.form'):
+            shutil.copyfile(src, self.work / src.name)
+        quote = script.parent / 'QuoteVisit.awk'
+        text = quote.read_text()
+        marker = 'print "theorem installedTraps :'
+        self.assertEqual(text.count(marker), 1)
+        quote.write_text(text.replace(marker, 'print "# omitted installedTraps :'))
+        self.check(KERNEL, kernel=True, script=script,
+                   error='incomplete machine evidence: Visited.installedTraps')
+
     def test_user_access(self):
         self.check_mutations([
             ('UserExpose', 'UserExpose', 'check z -> USame W (rd z b0c)', 'check z -> USame W (rd z b15)', 'uExpose'),

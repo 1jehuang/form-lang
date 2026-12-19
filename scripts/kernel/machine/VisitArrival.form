@@ -1,0 +1,45 @@
+import VisitRules
+import VisitWords
+
+# Join the transfer into bootTrap with CLD and all fifteen pushes. old
+# names the memory immediately before CLD, not a ghost register file.
+def QArrival (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M)
+    (start : HAt W M) (old : M) (bp ax di si dx cx r8 r9 : W) (sp raw ip err vec : W) (cf zf : XBit) : Prop :=
+  let p := qs22 W M e;
+  let T := qAll W M e get old bp ax di si dx cx r8 r9 sp raw ip err vec;
+  forall (Z : Prop), (forall (m : M), QKeep W M keep e m p T ->
+    go start (qSee W M e (xState W M m bp p (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf)) -> Z) -> Z
+
+def QEnter (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (start : HAt W M) (old : M) (bp ax di si dx cx r8 r9 : W) (sp raw ip err vec : W) (cf zf : XBit),
+    QKeep W M keep e old (qs7 W M e) (qUpper W M e sp raw ip err vec) ->
+    go start (qSee W M e (xState W M old bp (qs7 W M e) (kAddr W M e b52 b04) ax di si dx cx r8 r9 cf zf)) ->
+    QArrival W M go keep e get start old bp ax di si dx cx r8 r9 sp raw ip err vec cf zf
+
+# The hardware supplies the SYSCALL register file. The instruction
+# saves the next RIP (two bytes), not the faulting RIP.
+def QFromSys (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) : Prop :=
+  forall (start : HAt W M) (m : M) (bp ax di si dx cx r8 r9 : W) (sp raw : W),
+    keep m -> HEq W (get b0b m) raw ->
+    go start (qSee W M e (xState W M m bp sp (kAddr W M e b30 b04) ax di si dx cx r8 r9 xFalse xFalse)) ->
+    QArrival W M go keep e get start (qSystem W M e get m sp cx)
+      bp ax di si dx cx r8 r9 sp raw cx (keWord W M e b00) (qTag W M e) xFalse xFalse
+
+# Only the register and mode properties of hardware installation,
+# never the contents of any stack word or a successor path.
+def QInstall (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (install : M -> W -> M) : Prop :=
+  forall (m : M) (raw : W) (Z : Prop),
+    ((keep m -> keep (install m raw)) ->
+     (forall (x : W), HEq W (kLoad W M e (install m raw) x) (kLoad W M e m x)) -> Z) -> Z
+
+def QFlags (W M : Type1) (get : KGet W M) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (m : M) (v : W) (Z : Prop),
+    (HEq W (get b0b (put b0b m v)) v ->
+     HEq W (get b0b (put b10 m v)) (get b0b m) ->
+     HEq W (get b0b (put b11 m v)) (get b0b m) ->
+     HEq W (get b0b (install m v)) (get b0b m) -> Z) -> Z
+
+def QMask (W M : Type1) (keep : M -> Prop) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (install : M -> W -> M) : Prop :=
+  forall (m : M) (v : W), keep m ->
+    let n := qMasked W M e put install m v;
+    forall (Z : Prop), (keep n -> HEq W (get b0b n) v -> Z) -> Z
