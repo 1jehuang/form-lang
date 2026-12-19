@@ -220,6 +220,12 @@ GATES = [
      'icons (asLi one seven) (icons (asSt zero one)',
      'icons (asLi one six) (icons (asSt zero one)',
      'as_ex_block'),
+    ('SysLayout',
+     ['ly_offsetL_le', 'ly_offset_size_le', 'ly_ex_offset', 'ly_ex_size', 'ly_ex_field', 'ly_ex_free'],
+     # Field 1 is claimed to take 4 words instead of 3.
+     '(pair Nat Nat one three)',
+     '(pair Nat Nat one four)',
+     'ly_ex_offset'),
     ('S2TermUniverseBase',
      ['tubProd', 'tubRest', 'SeparatedAlgebra', 'tub_appK', 'tub_ex_prod'],
      # The product of 2 and 3 with code 1 is claimed to be 5.

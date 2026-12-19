@@ -1,0 +1,74 @@
+import SysCore
+
+# Port of FormLang/Sys/Layout.lean: word-addressed data layout. Offsets are
+# computed at compile time: `field L p f` emits `p + offset` (two
+# instructions) and nothing for offset 0. Lean's field names are Strings;
+# here they are any key type K with a Bit equality e. That is more general,
+# since String is one instance. Only offset_size_le uses DecEq K e. The
+# Layout structure is its field list. The `p ->[L] f` notation is lyField.
+# Names carry a ly prefix.
+# Status: offsetL_le, offset_size_le PROVED. No OPEN items, no axioms.
+
+def LyF : Type -> Type := fun (K : Type) => List (Prod K Nat)
+def lySizeL : forall (K : Type), LyF K -> Nat := fun (K : Type) (fs : LyF K) =>
+  lrec (Prod K Nat) (fun (l : LyF K) => Nat) zero (fun (x : Prod K Nat) (xs : LyF K) (r : Nat) => add (snd K Nat x) r) fs
+def lyOffsetL : forall (K : Type), (K -> K -> Bit) -> LyF K -> K -> Nat := fun (K : Type) (e : K -> K -> Bit) (fs : LyF K) (f : K) =>
+  lrec (Prod K Nat) (fun (l : LyF K) => Nat) zero (fun (x : Prod K Nat) (xs : LyF K) (r : Nat) => pick Nat (e (fst K Nat x) f) zero (add (snd K Nat x) r)) fs
+def lyFsizeL : forall (K : Type), (K -> K -> Bit) -> LyF K -> K -> Nat := fun (K : Type) (e : K -> K -> Bit) (fs : LyF K) (f : K) =>
+  lrec (Prod K Nat) (fun (l : LyF K) => Nat) zero (fun (x : Prod K Nat) (xs : LyF K) (r : Nat) => pick Nat (e (fst K Nat x) f) (snd K Nat x) r) fs
+def lyNames : forall (K : Type), LyF K -> List K := fun (K : Type) (fs : LyF K) => map (Prod K Nat) K (fst K Nat) fs
+def LyHas : forall (K : Type), LyF K -> K -> Prop := fun (K : Type) (fs : LyF K) (f : K) => Mem K f (lyNames K fs)
+
+def LyLeP : forall (K : Type), (K -> K -> Bit) -> K -> LyF K -> Prop := fun (K : Type) (e : K -> K -> Bit) (f : K) (fs : LyF K) =>
+  LyHas K fs f -> Le (add (lyOffsetL K e fs f) (lyFsizeL K e fs f)) (lySizeL K fs)
+def LyAt : forall (K : Type), (K -> K -> Bit) -> K -> Prod K Nat -> LyF K -> Bit -> Prop :=
+  fun (K : Type) (e : K -> K -> Bit) (f : K) (x : Prod K Nat) (xs : LyF K) (c : Bit) =>
+    Le (add (pick Nat c zero (add (snd K Nat x) (lyOffsetL K e xs f))) (pick Nat c (snd K Nat x) (lyFsizeL K e xs f))) (add (snd K Nat x) (lySizeL K xs))
+
+theorem ly_offsetL_le (K : Type) (e : K -> K -> Bit) (de : DecEq K e) (f : K) : forall (fs : LyF K), LyLeP K e f fs :=
+  lind (Prod K Nat) (LyLeP K e f)
+    (fun (h : LyHas K (nilL (Prod K Nat)) f) => mem_nil K f (Le zero zero) h)
+    (fun (x : Prod K Nat) (xs : LyF K) (ih : LyLeP K e f xs) (h : LyHas K (consL (Prod K Nat) x xs) f) =>
+      bit_cases (e (fst K Nat x) f) (LyAt K e f x xs (e (fst K Nat x) f))
+        (fun (hy : Same (e (fst K Nat x) f) yes) =>
+          hy (fun (c : Bit) => Same c (e (fst K Nat x) f)) (fun (Q : Bit -> Prop) (z : Q (e (fst K Nat x) f)) => z)
+            (LyAt K e f x xs)
+            (rw_le (snd K Nat x) (add (snd K Nat x) (lySizeL K xs)) (add zero (snd K Nat x)) (add (snd K Nat x) (lySizeL K xs))
+              (@eq_symm Nat (add zero (snd K Nat x)) (snd K Nat x) (zero_add (snd K Nat x))) (eq_refl (add (snd K Nat x) (lySizeL K xs)))
+              (le_add_r (snd K Nat x) (lySizeL K xs))))
+        (fun (hn : Same (e (fst K Nat x) f) no) =>
+          hn (fun (c : Bit) => Same c (e (fst K Nat x) f)) (fun (Q : Bit -> Prop) (z : Q (e (fst K Nat x) f)) => z)
+            (LyAt K e f x xs)
+            (h (Le (add (add (snd K Nat x) (lyOffsetL K e xs f)) (lyFsizeL K e xs f)) (add (snd K Nat x) (lySizeL K xs)))
+              (fun (eq : Eq K f (fst K Nat x)) =>
+                holds_no (hn (fun (c : Bit) => Holds c)
+                  (@and_right (Holds (e (fst K Nat x) f) -> Eq K (fst K Nat x) f) (Eq K (fst K Nat x) f -> Holds (e (fst K Nat x) f)) (de (fst K Nat x) f)
+                    (@eq_symm K f (fst K Nat x) eq)))
+                  (Le (add (add (snd K Nat x) (lyOffsetL K e xs f)) (lyFsizeL K e xs f)) (add (snd K Nat x) (lySizeL K xs))))
+              (fun (m : LyHas K xs f) =>
+                rw_le (add (snd K Nat x) (add (lyOffsetL K e xs f) (lyFsizeL K e xs f))) (add (snd K Nat x) (lySizeL K xs))
+                  (add (add (snd K Nat x) (lyOffsetL K e xs f)) (lyFsizeL K e xs f)) (add (snd K Nat x) (lySizeL K xs))
+                  (@eq_symm Nat (add (add (snd K Nat x) (lyOffsetL K e xs f)) (lyFsizeL K e xs f)) (add (snd K Nat x) (add (lyOffsetL K e xs f) (lyFsizeL K e xs f)))
+                    (add_assoc (snd K Nat x) (lyOffsetL K e xs f) (lyFsizeL K e xs f)))
+                  (eq_refl (add (snd K Nat x) (lySizeL K xs)))
+                  (add_le_add_l (add (lyOffsetL K e xs f) (lyFsizeL K e xs f)) (lySizeL K xs) (snd K Nat x) (ih m))))))
+
+# In bounds: a declared field [offset, offset + fsize) lies inside the struct.
+theorem ly_offset_size_le (K : Type) (e : K -> K -> Bit) (de : DecEq K e) (L : LyF K) (f : K) (h : LyHas K L f) :
+    Le (add (lyOffsetL K e L f) (lyFsizeL K e L f)) (lySizeL K L) :=
+  ly_offsetL_le K e de f L h
+
+# Address of field f of the struct at p. Offset 0 costs nothing.
+def lyField : forall (K : Type), (K -> K -> Bit) -> LyF K -> SyExp -> K -> Sys SyExp :=
+  fun (K : Type) (e : K -> K -> Bit) (L : LyF K) (p : SyExp) (f : K) =>
+    pick (Sys SyExp) (beq (lyOffsetL K e L f) zero) (syPure SyExp p)
+      (syBind SyExp SyExp (syImm (lyOffsetL K e L f)) (fun (o : SyExp) => syAdd p o))
+
+# Concrete instance: fields 0:2, 1:3, 2:1 words. Field 2 sits at offset 5 of
+# 6, so `field` at arg 0 emits li 16 5; add 17 0 16. Field 0 emits nothing.
+def lyEx : LyF Nat := consL (Prod Nat Nat) (pair Nat Nat zero two) (consL (Prod Nat Nat) (pair Nat Nat one three) (consL (Prod Nat Nat) (pair Nat Nat two one) (nilL (Prod Nat Nat))))
+theorem ly_ex_offset : Eq Nat (lyOffsetL Nat beq lyEx two) five := eq_refl five
+theorem ly_ex_size : Eq Nat (lySizeL Nat lyEx) six := eq_refl six
+theorem ly_ex_field : Eq Stmt (syGen16 SyExp (lyField Nat beq lyEx (syArg zero) two)) (sseq (sbasic (li sy16 five)) (sbasic (iadd (succ sy16) zero sy16))) :=
+  eq_refl (sseq (sbasic (li sy16 five)) (sbasic (iadd (succ sy16) zero sy16)))
+theorem ly_ex_free : Eq Stmt (syGen16 SyExp (lyField Nat beq lyEx (syArg zero) zero)) (sasm inil) := eq_refl (sasm inil)
