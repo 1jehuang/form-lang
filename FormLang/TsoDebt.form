@@ -935,3 +935,148 @@ theorem rival_steals (p : Nat) (m : Heap) (cpu other : Nat) (h : Not (Eq Nat (sl
       (@eq_trans Nat (owed cpu (chargeOn other (refill one p (add (m zero) p) m))) (owed cpu (refill one p (add (m zero) p) m)) (owed cpu m)
         (charge_other other cpu (refill one p (add (m zero) p) m) (fun (e : Eq Nat (slot other) (slot cpu)) => h (@eq_symm Nat (slot other) (slot cpu) e)))
         (refill_slot cpu one p (add (m zero) p) m)))
+
+# Quiet or contended iterations, overapproximating the latter's outcome.
+# Church encoding of the non-recursive indexed inductive `Iter`.
+def Iter : Nat -> Nat -> Nat -> Nat -> Heap -> Heap -> Prop := fun (cpu cap p now : Nat) (m d : Heap) =>
+  forall (P : Heap -> Prop), P (round cpu cap p now m) -> (forall (e : Heap), Eq Nat (owed cpu e) (owed cpu m) -> P e) ->
+    (forall (e : Heap), Eq Nat (owed cpu e) (natSub (owed cpu m) one) -> P e) -> P d
+theorem iter_quiet (cpu cap p now : Nat) (m : Heap) : Iter cpu cap p now m (round cpu cap p now m) :=
+  fun (P : Heap -> Prop) (q : P (round cpu cap p now m)) (s : forall (e : Heap), Eq Nat (owed cpu e) (owed cpu m) -> P e)
+    (t : forall (e : Heap), Eq Nat (owed cpu e) (natSub (owed cpu m) one) -> P e) => q
+theorem iter_stall (cpu cap p now : Nat) (m d : Heap) (h : Eq Nat (owed cpu d) (owed cpu m)) : Iter cpu cap p now m d :=
+  fun (P : Heap -> Prop) (q : P (round cpu cap p now m)) (s : forall (e : Heap), Eq Nat (owed cpu e) (owed cpu m) -> P e)
+    (t : forall (e : Heap), Eq Nat (owed cpu e) (natSub (owed cpu m) one) -> P e) => s d h
+theorem iter_paid (cpu cap p now : Nat) (m d : Heap) (h : Eq Nat (owed cpu d) (natSub (owed cpu m) one)) : Iter cpu cap p now m d :=
+  fun (P : Heap -> Prop) (q : P (round cpu cap p now m)) (s : forall (e : Heap), Eq Nat (owed cpu e) (owed cpu m) -> P e)
+    (t : forall (e : Heap), Eq Nat (owed cpu e) (natSub (owed cpu m) one) -> P e) => t d h
+
+def Good : Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Heap) -> Nat -> Prop := fun (cpu cap p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (j : Nat) =>
+  And (Le (add (x j zero) p) (clock j)) (Eq Heap (x (succ j)) (round cpu cap p (clock j) (x j)))
+def FairAt : Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Heap) -> Nat -> Nat -> Prop := fun (cpu cap p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (i j : Nat) =>
+  And (Le i j) (Or (Eq Nat (owed cpu (x j)) zero) (Good cpu cap p clock x j))
+def Fair : Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Heap) -> Prop := fun (cpu cap p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) =>
+  forall (i : Nat), Lt zero (owed cpu (x i)) -> Ex Nat (FairAt cpu cap p clock x i)
+
+theorem round_le (cpu cap p now : Nat) (m : Heap) : Le (owed cpu (round cpu cap p now m)) (owed cpu m) :=
+  rw_le (pick Nat (beq (refill cap p now m one) zero) (owed cpu m) (natSub (owed cpu m) one)) (owed cpu m) (owed cpu (round cpu cap p now m)) (owed cpu m)
+    (@eq_symm Nat (owed cpu (round cpu cap p now m)) (pick Nat (beq (refill cap p now m one) zero) (owed cpu m) (natSub (owed cpu m) one)) (round_effect cpu cap p now m))
+    (eq_refl (owed cpu m))
+    (pickN_le (beq (refill cap p now m one) zero) (owed cpu m) (natSub (owed cpu m) one) (owed cpu m) (le_refl (owed cpu m)) (sub_le one (owed cpu m)))
+theorem iter_le (cpu cap p now : Nat) (m d : Heap) (h : Iter cpu cap p now m d) : Le (owed cpu d) (owed cpu m) :=
+  h (fun (e : Heap) => Le (owed cpu e) (owed cpu m)) (round_le cpu cap p now m)
+    (fun (e : Heap) (q : Eq Nat (owed cpu e) (owed cpu m)) => le_of_eq (owed cpu e) (owed cpu m) q)
+    (fun (e : Heap) (q : Eq Nat (owed cpu e) (natSub (owed cpu m) one)) =>
+      rw_le (natSub (owed cpu m) one) (owed cpu m) (owed cpu e) (owed cpu m) (@eq_symm Nat (owed cpu e) (natSub (owed cpu m) one) q) (eq_refl (owed cpu m)) (sub_le one (owed cpu m)))
+def MonoP : Nat -> (Nat -> Heap) -> Nat -> Nat -> Prop := fun (cpu : Nat) (x : Nat -> Heap) (i d : Nat) => Le (owed cpu (x (add i d))) (owed cpu (x i))
+theorem le_split (i j : Nat) (h : Le i j) : Eq Nat (add i (natSub j i)) j :=
+  @eq_trans Nat (add i (natSub j i)) (add (natSub j i) i) j (add_comm i (natSub j i)) (sub_add_le i j h)
+theorem drain_mono (cpu cap p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (steps : forall (i : Nat), Iter cpu cap p (clock i) (x i) (x (succ i)))
+    (i j : Nat) (h : Le i j) : Le (owed cpu (x j)) (owed cpu (x i)) :=
+  @eq_subst Nat (add i (natSub j i)) j (fun (q : Nat) => Le (owed cpu (x q)) (owed cpu (x i))) (le_split i j h)
+    (natInd (MonoP cpu x i) (le_refl (owed cpu (x i)))
+      (fun (d : Nat) (ih : MonoP cpu x i d) =>
+        le_trans (owed cpu (x (succ (add i d)))) (owed cpu (x (add i d))) (owed cpu (x i))
+          (iter_le cpu cap p (clock (add i d)) (x (add i d)) (x (succ (add i d))) (steps (add i d))) ih)
+      (natSub j i))
+def ReachP : Nat -> (Nat -> Heap) -> Nat -> Prop := fun (cpu : Nat) (x : Nat -> Heap) (k : Nat) =>
+  forall (i : Nat), Le (owed cpu (x i)) k -> Ex Nat (fun (j : Nat) => Eq Nat (owed cpu (x j)) zero)
+def ZJ : Nat -> (Nat -> Heap) -> Nat -> Prop := fun (cpu : Nat) (x : Nat -> Heap) (j : Nat) => Eq Nat (owed cpu (x j)) zero
+def OwP : Nat -> (Nat -> Heap) -> Nat -> Nat -> Prop := fun (cpu : Nat) (x : Nat -> Heap) (j q : Nat) => Eq Nat (owed cpu (x j)) q -> Ex Nat (ZJ cpu x)
+theorem drain_good (p cap cpu : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (hp : Lt zero p) (hc : Lt zero cap) (k j : Nat)
+    (hk : Le (owed cpu (x j)) (succ k)) (hd : Lt zero (owed cpu (x j))) (ih : ReachP cpu x k) (g : Good cpu cap p clock x j) : Ex Nat (ZJ cpu x) :=
+  g (Ex Nat (ZJ cpu x)) (fun (he : Le (add (x j zero) p) (clock j)) (hr : Eq Heap (x (succ j)) (round cpu cap p (clock j) (x j))) =>
+    ih (succ j)
+      (rw_le (owed cpu (round cpu cap p (clock j) (x j))) k (owed cpu (x (succ j))) k
+        (@eq_congr Heap Nat (round cpu cap p (clock j) (x j)) (x (succ j)) (owed cpu) (@eq_symm Heap (x (succ j)) (round cpu cap p (clock j) (x j)) hr))
+        (eq_refl k)
+        (dlt_le (owed cpu (round cpu cap p (clock j) (x j))) (owed cpu (x j)) (succ k) (quiet_decrease p cap (clock j) cpu (x j) hp hc he hd) hk)))
+theorem drain_reach (p cap cpu : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (hp : Lt zero p) (hc : Lt zero cap)
+    (steps : forall (i : Nat), Iter cpu cap p (clock i) (x i) (x (succ i))) (fair : Fair cpu cap p clock x) : forall (k : Nat), ReachP cpu x k :=
+  natInd (ReachP cpu x)
+    (fun (i : Nat) (h : Le (owed cpu (x i)) zero) => ex_intro (ZJ cpu x) i (le_antisymm (owed cpu (x i)) zero h (le_zero (owed cpu (x i)))))
+    (fun (k : Nat) (ih : ReachP cpu x k) (i : Nat) (h : Le (owed cpu (x i)) (succ k)) =>
+      nat_cases (owed cpu (x i)) (OwP cpu x i) (fun (e : Eq Nat (owed cpu (x i)) zero) => ex_intro (ZJ cpu x) i e)
+        (fun (v : Nat) (e : Eq Nat (owed cpu (x i)) (succ v)) =>
+          fair i (@eq_subst Nat (succ v) (owed cpu (x i)) (fun (q : Nat) => Lt zero q) (@eq_symm Nat (owed cpu (x i)) (succ v) e) (le_zero v)) (Ex Nat (ZJ cpu x))
+            (fun (j : Nat) (fj : FairAt cpu cap p clock x i j) => fj (Ex Nat (ZJ cpu x))
+              (fun (hij : Le i j) (hj : Or (Eq Nat (owed cpu (x j)) zero) (Good cpu cap p clock x j)) =>
+                nat_cases (owed cpu (x j)) (OwP cpu x j) (fun (e2 : Eq Nat (owed cpu (x j)) zero) => ex_intro (ZJ cpu x) j e2)
+                  (fun (w : Nat) (e2 : Eq Nat (owed cpu (x j)) (succ w)) =>
+                    hj (Ex Nat (ZJ cpu x))
+                      (fun (z : Eq Nat (owed cpu (x j)) zero) => succ_ne_zero w (Ex Nat (ZJ cpu x)) (@eq_trans Nat (succ w) (owed cpu (x j)) zero (@eq_symm Nat (owed cpu (x j)) (succ w) e2) z))
+                      (drain_good p cap cpu clock x hp hc k j
+                        (le_trans (owed cpu (x j)) (owed cpu (x i)) (succ k) (drain_mono cpu cap p clock x steps i j hij) h)
+                        (@eq_subst Nat (succ w) (owed cpu (x j)) (fun (q : Nat) => Lt zero q) (@eq_symm Nat (owed cpu (x j)) (succ w) e2) (le_zero w))
+                        ih))
+                  (eq_refl (owed cpu (x j))))))
+        (eq_refl (owed cpu (x i))))
+def Drained : Nat -> (Nat -> Heap) -> Nat -> Prop := fun (cpu : Nat) (x : Nat -> Heap) (i : Nat) => forall (j : Nat), Le i j -> Eq Nat (owed cpu (x j)) zero
+theorem drain (p cap cpu : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (hp : Lt zero p) (hc : Lt zero cap)
+    (steps : forall (i : Nat), Iter cpu cap p (clock i) (x i) (x (succ i))) (fair : Fair cpu cap p clock x) : Ex Nat (Drained cpu x) :=
+  drain_reach p cap cpu clock x hp hc steps fair (owed cpu (x zero)) zero (le_refl (owed cpu (x zero))) (Ex Nat (Drained cpu x))
+    (fun (i : Nat) (hi : Eq Nat (owed cpu (x i)) zero) => ex_intro (Drained cpu x) i
+      (fun (j : Nat) (h : Le i j) => le_antisymm (owed cpu (x j)) zero
+        (rw_le (owed cpu (x j)) (owed cpu (x i)) (owed cpu (x j)) zero (eq_refl (owed cpu (x j))) hi (drain_mono cpu cap p clock x steps i j h))
+        (le_zero (owed cpu (x j)))))
+
+# solo_fair, constructively: scan forward from i for the first sufficiently late attempt.
+theorem round_w0 (cpu cap p now : Nat) (m : Heap) (hz : Eq Nat (mint (m zero) now p) zero) : Eq Nat (round cpu cap p now m zero) (m zero) :=
+  pickH_both (beq (m (add four (slot cpu))) zero) m (roundT (add four (slot cpu)) m (refill cap p now m)) zero (m zero)
+    (eq_refl (m zero))
+    (pickH_both (beq (refill cap p now m one) zero) (refill cap p now m)
+      (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one))
+      zero (m zero)
+      (@eq_congr Nat Nat (mint (m zero) now p) zero (fun (k : Nat) => refillK cap p now m k zero) hz)
+      (@eq_trans Nat (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one) zero)
+        (upd (refill cap p now m) one (natSub (refill cap p now m one) one) zero) (m zero)
+        (dupd_other (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one) zero (slot_ne0 cpu))
+        (@eq_trans Nat (upd (refill cap p now m) one (natSub (refill cap p now m one) one) zero) (refill cap p now m zero) (m zero)
+          (dupd_other (refill cap p now m) one (natSub (refill cap p now m one) one) zero one_ne_zero)
+          (@eq_congr Nat Nat (mint (m zero) now p) zero (fun (k : Nat) => refillK cap p now m k zero) hz))))
+def GoodFrom : Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Heap) -> Nat -> Nat -> Prop := fun (cpu cap p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (i k : Nat) =>
+  And (Le i k) (Good cpu cap p clock x k)
+def KeepP : Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Heap) -> Nat -> Nat -> Prop := fun (cpu cap p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (i d : Nat) =>
+  Or (Ex Nat (GoodFrom cpu cap p clock x i)) (Eq Nat (x (add i d) zero) (x i zero))
+theorem keep_step (cpu cap p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (hp : Lt zero p)
+    (steps : forall (i : Nat), Eq Heap (x (succ i)) (round cpu cap p (clock i) (x i))) (i d : Nat) (ih : KeepP cpu cap p clock x i d) : KeepP cpu cap p clock x i (succ d) :=
+  ih (KeepP cpu cap p clock x i (succ d))
+    (fun (l : Ex Nat (GoodFrom cpu cap p clock x i)) => @or_inl (Ex Nat (GoodFrom cpu cap p clock x i)) (Eq Nat (x (succ (add i d)) zero) (x i zero)) l)
+    (fun (e : Eq Nat (x (add i d) zero) (x i zero)) =>
+      lt_or_le (clock (add i d)) (add (x (add i d) zero) p) (KeepP cpu cap p clock x i (succ d))
+        (fun (lt : Lt (clock (add i d)) (add (x (add i d) zero) p)) =>
+          @or_inr (Ex Nat (GoodFrom cpu cap p clock x i)) (Eq Nat (x (succ (add i d)) zero) (x i zero))
+            (@eq_trans Nat (x (succ (add i d)) zero) (round cpu cap p (clock (add i d)) (x (add i d)) zero) (x i zero)
+              (@eq_congr Heap Nat (x (succ (add i d))) (round cpu cap p (clock (add i d)) (x (add i d))) (fun (t : Heap) => t zero) (steps (add i d)))
+              (@eq_trans Nat (round cpu cap p (clock (add i d)) (x (add i d)) zero) (x (add i d) zero) (x i zero)
+                (round_w0 cpu cap p (clock (add i d)) (x (add i d)) (mint_zero (x (add i d) zero) (clock (add i d)) p hp lt)) e)))
+        (fun (le : Le (add (x (add i d) zero) p) (clock (add i d))) =>
+          @or_inl (Ex Nat (GoodFrom cpu cap p clock x i)) (Eq Nat (x (succ (add i d)) zero) (x i zero))
+            (ex_intro (GoodFrom cpu cap p clock x i) (add i d)
+              (@and_intro (Le i (add i d)) (Good cpu cap p clock x (add i d)) (le_add_r i d)
+                (@and_intro (Le (add (x (add i d) zero) p) (clock (add i d))) (Eq Heap (x (succ (add i d))) (round cpu cap p (clock (add i d)) (x (add i d)))) le (steps (add i d)))))))
+def TickAt : Nat -> (Nat -> Nat) -> (Nat -> Heap) -> Nat -> Nat -> Prop := fun (p : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (i j : Nat) =>
+  And (Le i j) (Le (add (x i zero) p) (clock j))
+theorem solo_fair (p cap cpu : Nat) (clock : Nat -> Nat) (x : Nat -> Heap) (hp : Lt zero p)
+    (steps : forall (i : Nat), Eq Heap (x (succ i)) (round cpu cap p (clock i) (x i)))
+    (ticks : forall (i : Nat), Lt zero (owed cpu (x i)) -> Ex Nat (TickAt p clock x i)) : Fair cpu cap p clock x :=
+  fun (i : Nat) (hd : Lt zero (owed cpu (x i))) => ticks i hd (Ex Nat (FairAt cpu cap p clock x i))
+    (fun (j : Nat) (tj : TickAt p clock x i j) => tj (Ex Nat (FairAt cpu cap p clock x i))
+      (fun (hij : Le i j) (hj : Le (add (x i zero) p) (clock j)) =>
+        natInd (KeepP cpu cap p clock x i) (@or_inr (Ex Nat (GoodFrom cpu cap p clock x i)) (Eq Nat (x i zero) (x i zero)) (eq_refl (x i zero)))
+          (keep_step cpu cap p clock x hp steps i) (natSub j i) (Ex Nat (FairAt cpu cap p clock x i))
+          (fun (l : Ex Nat (GoodFrom cpu cap p clock x i)) => l (Ex Nat (FairAt cpu cap p clock x i))
+            (fun (k : Nat) (gk : GoodFrom cpu cap p clock x i k) => gk (Ex Nat (FairAt cpu cap p clock x i))
+              (fun (hik : Le i k) (g : Good cpu cap p clock x k) => ex_intro (FairAt cpu cap p clock x i) k
+                (@and_intro (Le i k) (Or (Eq Nat (owed cpu (x k)) zero) (Good cpu cap p clock x k)) hik
+                  (@or_inr (Eq Nat (owed cpu (x k)) zero) (Good cpu cap p clock x k) g)))))
+          (fun (e : Eq Nat (x (add i (natSub j i)) zero) (x i zero)) => ex_intro (FairAt cpu cap p clock x i) j
+            (@and_intro (Le i j) (Or (Eq Nat (owed cpu (x j)) zero) (Good cpu cap p clock x j)) hij
+              (@or_inr (Eq Nat (owed cpu (x j)) zero) (Good cpu cap p clock x j)
+                (@and_intro (Le (add (x j zero) p) (clock j)) (Eq Heap (x (succ j)) (round cpu cap p (clock j) (x j)))
+                  (rw_le (add (x i zero) p) (clock j) (add (x j zero) p) (clock j)
+                    (@eq_congr Nat Nat (x i zero) (x j zero) (fun (q : Nat) => add q p)
+                      (@eq_trans Nat (x i zero) (x (add i (natSub j i)) zero) (x j zero) (@eq_symm Nat (x (add i (natSub j i)) zero) (x i zero) e)
+                        (@eq_congr Nat Nat (add i (natSub j i)) j (fun (q : Nat) => x q zero) (le_split i j hij))))
+                    (eq_refl (clock j)) hj)
+                  (steps j)))))))
