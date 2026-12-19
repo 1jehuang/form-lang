@@ -25,22 +25,32 @@ def image (p : List Row) (raw : List Nat) : Artifact.Bytes :=
   (elf (NativeElf.bootImage (patched p raw))).data.toList
 
 def check (rows file : ByteArray) : Bool :=
-  match recover rows with
-  | none => false
-  | some p =>
-    match compact p, Reloc.words (reserve p) with
-    | some rs, .ok raw =>
-      !usesZeroTemp (reserve p) &&
-      HostPacking.pack 8 rs.flatten == some rows.data.toList &&
-      HostPacking.pack32 (patched p raw) == some (file.data.toList.drop 0x5000) &&
-      image p raw == file.data.toList
-    | _, _ => false
+  decide (RAM + (file.size - 4096) ≤ DIGITS) &&
+    match recover rows with
+    | none => false
+    | some p =>
+      match compact p, Reloc.words (reserve p) with
+      | some rs, .ok raw =>
+        !usesZeroTemp (reserve p) &&
+        HostPacking.pack 8 rs.flatten == some rows.data.toList &&
+        HostPacking.pack32 (patched p raw) == some (file.data.toList.drop 0x5000) &&
+        image p raw == file.data.toList
+      | _, _ => false
+
+theorem fits {rows file : ByteArray} (ok : check rows file = true) :
+    NativeTrapRun.Fits file.data.toList := by
+  unfold check at ok
+  rw [Bool.and_eq_true] at ok
+  simp only [NativeTrapRun.Fits, List.length_drop, Array.length_toList]
+  exact of_decide_eq_true ok.1
 
 theorem sound {rows file : ByteArray} (ok : check rows file = true) :
     ∃ p rs raw, recover rows = some p ∧ VectorMixed.Program p rs raw ∧
       image p raw = file.data.toList ∧
       VectorMixed.Correct p rows.data.toList (file.data.toList.drop 0x5000) := by
   unfold check at ok
+  rw [Bool.and_eq_true] at ok
+  replace ok := ok.2
   split at ok <;> try contradiction
   rename_i p hp
   split at ok <;> try contradiction
