@@ -289,3 +289,248 @@ theorem debits_append (p : Nat) (a : Bucket) (xs : IL) (b : Bucket) (ys : IL) (c
           debits_cons p a0 t x (iapp l ys) c (@and_left (Eq Bucket (charge p a0 t) (bsome x)) (Debits p (bsome x) l b) hx)
             (ih (bsome x) (@and_right (Eq Bucket (charge p a0 t) (bsome x)) (Debits p (bsome x) l b) hx) r)))
     xs a left right
+
+# List lemmas.
+theorem ilen_rep (x : Int) : forall (k : Nat), Eq Nat (ilen (irep k x)) k :=
+  natInd (fun (k : Nat) => Eq Nat (ilen (irep k x)) k) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (ilen (irep k x)) k) => @eq_congr Nat Nat (ilen (irep k x)) k succ ih)
+theorem ilen_app (b : IL) : forall (a : IL), Eq Nat (ilen (iapp a b)) (add (ilen a) (ilen b)) :=
+  ilInd (fun (a : IL) => Eq Nat (ilen (iapp a b)) (add (ilen a) (ilen b)))
+    (@eq_symm Nat (add zero (ilen b)) (ilen b) (zero_add (ilen b)))
+    (fun (h : Int) (l : IL) (ih : Eq Nat (ilen (iapp l b)) (add (ilen l) (ilen b))) =>
+      @eq_trans Nat (succ (ilen (iapp l b))) (succ (add (ilen l) (ilen b))) (add (succ (ilen l)) (ilen b))
+        (@eq_congr Nat Nat (ilen (iapp l b)) (add (ilen l) (ilen b)) succ ih)
+        (@eq_symm Nat (add (succ (ilen l)) (ilen b)) (succ (add (ilen l) (ilen b))) (succ_add (ilen b) (ilen l))))
+def MemSplitP : Int -> IL -> IL -> Prop := fun (y : Int) (b a : IL) => IMem y (iapp a b) -> Or (IMem y a) (IMem y b)
+theorem mem_app_split (y : Int) (b : IL) : forall (a : IL), MemSplitP y b a :=
+  ilInd (MemSplitP y b) (fun (m : IMem y b) => @or_inr (IMem y inil) (IMem y b) m)
+    (fun (h : Int) (l : IL) (ih : MemSplitP y b l) (m : Or (Eq Int y h) (IMem y (iapp l b))) =>
+      m (Or (IMem y (icons h l)) (IMem y b))
+        (fun (e : Eq Int y h) => @or_inl (IMem y (icons h l)) (IMem y b) (@or_inl (Eq Int y h) (IMem y l) e))
+        (fun (m2 : IMem y (iapp l b)) => ih m2 (Or (IMem y (icons h l)) (IMem y b))
+          (fun (x : IMem y l) => @or_inl (IMem y (icons h l)) (IMem y b) (@or_inr (Eq Int y h) (IMem y l) x))
+          (fun (x : IMem y b) => @or_inr (IMem y (icons h l)) (IMem y b) x)))
+theorem mem_rep (x u : Int) : forall (k : Nat), IMem x (irep k u) -> Eq Int x u :=
+  natInd (fun (k : Nat) => IMem x (irep k u) -> Eq Int x u) (fun (m : Falsity) => m (Eq Int x u))
+    (fun (k : Nat) (ih : IMem x (irep k u) -> Eq Int x u) (m : Or (Eq Int x u) (IMem x (irep k u))) =>
+      m (Eq Int x u) (fun (e : Eq Int x u) => e) ih)
+theorem pw_rep (u : Int) : forall (k : Nat), IPairwise (irep k u) :=
+  natInd (fun (k : Nat) => IPairwise (irep k u)) truth
+    (fun (k : Nat) (ih : IPairwise (irep k u)) =>
+      @and_intro (forall (y : Int), IMem y (irep k u) -> ILe u y) (IPairwise (irep k u))
+        (fun (y : Int) (m : IMem y (irep k u)) => @eq_subst Int u y (fun (z : Int) => ILe u z) (@eq_symm Int y u (mem_rep y u k m)) (ile_refl u))
+        ih)
+def CrossP : IL -> IL -> Prop := fun (a b : IL) => forall (x : Int), IMem x a -> forall (y : Int), IMem y b -> ILe x y
+def PwAppP : IL -> IL -> Prop := fun (b a : IL) => IPairwise a -> CrossP a b -> IPairwise (iapp a b)
+theorem pw_app (b : IL) (pb : IPairwise b) : forall (a : IL), PwAppP b a :=
+  ilInd (PwAppP b) (fun (pa : Truth) (c : CrossP inil b) => pb)
+    (fun (h : Int) (l : IL) (ih : PwAppP b l) (pa : And (forall (y : Int), IMem y l -> ILe h y) (IPairwise l)) (c : CrossP (icons h l) b) =>
+      @and_intro (forall (y : Int), IMem y (iapp l b) -> ILe h y) (IPairwise (iapp l b))
+        (fun (y : Int) (m : IMem y (iapp l b)) => mem_app_split y b l m (ILe h y)
+          (fun (ma : IMem y l) => @and_left (forall (y : Int), IMem y l -> ILe h y) (IPairwise l) pa y ma)
+          (fun (mb : IMem y b) => c h (@or_inl (Eq Int h h) (IMem h l) (eq_refl h)) y mb))
+        (ih (@and_right (forall (y : Int), IMem y l -> ILe h y) (IPairwise l) pa)
+          (fun (x : Int) (mx : IMem x l) (y : Int) (my : IMem y b) => c x (@or_inr (Eq Int x h) (IMem x l) mx) y my)))
+
+theorem room (p : Nat) : Le p (capacity p) := le_mul_succ seven p
+
+# Spend one period from a row that holds k+1 periods, at its own timestamp.
+theorem drain (p : Nat) (u : Int) (k : Nat) (hk : Le (succ k) burst) :
+    Eq Bucket (charge p (bsome (row u (mul (succ k) p))) u) (bsome (row u (mul k p))) :=
+  charge_to p (bsome (row u (mul (succ k) p))) u (row u (mul k p))
+    (@eq_symm Int (updated (refill p (bsome (row u (mul (succ k) p))) u)) u
+      (@eq_congr Row Int (refill p (bsome (row u (mul (succ k) p))) u) (row u (mul (succ k) p)) updated
+        (backward p (row u (mul (succ k) p)) u (ile_refl u) (mul_le_mul_r p (succ k) burst hk))))
+    (@eq_trans Nat (add (mul k p) p) (mul (succ k) p) (credit (refill p (bsome (row u (mul (succ k) p))) u))
+      (@eq_symm Nat (mul (succ k) p) (add (mul k p) p) (succ_mul k p))
+      (@eq_symm Nat (credit (refill p (bsome (row u (mul (succ k) p))) u)) (mul (succ k) p)
+        (@eq_congr Row Nat (refill p (bsome (row u (mul (succ k) p))) u) (row u (mul (succ k) p)) credit
+          (backward p (row u (mul (succ k) p)) u (ile_refl u) (mul_le_mul_r p (succ k) burst hk)))))
+theorem exhaust_k (p : Nat) (u : Int) : forall (k : Nat), Le k burst -> Debits p (bsome (row u (mul k p))) (irep k u) (bsome (row u zero)) :=
+  natInd (fun (k : Nat) => Le k burst -> Debits p (bsome (row u (mul k p))) (irep k u) (bsome (row u zero)))
+    (fun (hk : Le zero burst) => @eq_congr Nat Bucket (mul zero p) zero (fun (z : Nat) => bsome (row u z)) (zero_mul p))
+    (fun (k : Nat) (ih : Le k burst -> Debits p (bsome (row u (mul k p))) (irep k u) (bsome (row u zero))) (hk : Le (succ k) burst) =>
+      debits_cons p (bsome (row u (mul (succ k) p))) u (row u (mul k p)) (irep k u) (bsome (row u zero))
+        (drain p u k hk) (ih (le_trans k (succ k) burst (le_succ k) hk)))
+
+theorem exhaust (p : Nat) : Debits p bnone (irep burst (ofNat zero)) (bsome (row (ofNat zero) zero)) :=
+  exhaust_k p (ofNat zero) burst (le_refl burst)
+
+def RangeP : Nat -> Nat -> Int -> IL -> Prop := fun (p n : Nat) (t : Int) (ts : IL) =>
+  forall (x : Int), IMem x ts -> And (ILt t x) (ILe x (zadd t (ofNat (mul n p))))
+def SpacedBody : Nat -> Nat -> Int -> IL -> Bucket -> Prop := fun (p n : Nat) (t : Int) (ts : IL) (b : Bucket) =>
+  And (Debits p (bsome (row t zero)) ts b) (And (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n t ts)))
+def SpacedP : Nat -> Nat -> Int -> Prop := fun (p n : Nat) (t : Int) =>
+  Ex IL (fun (ts : IL) => Ex Bucket (fun (b : Bucket) => SpacedBody p n t ts b))
+
+theorem spaced_step_charge (p : Nat) (pos : Lt zero p) (t : Int) :
+    Eq Bucket (charge p (bsome (row t zero)) (zadd t (ofNat p))) (bsome (row (zadd t (ofNat p)) zero)) :=
+  charge_to p (bsome (row t zero)) (zadd t (ofNat p)) (row (zadd t (ofNat p)) zero)
+    (@eq_symm Int (imax (zadd t (ofNat p)) t) (zadd t (ofNat p)) (imax_eq_l (zadd t (ofNat p)) t (not_zadd_le t p pos)))
+    (@eq_trans Nat (add zero p) p (nmin (capacity p) (add zero (toNat (zsub (zadd t (ofNat p)) t))))
+      (zero_add p)
+      (@eq_trans Nat p (nmin (capacity p) p) (nmin (capacity p) (add zero (toNat (zsub (zadd t (ofNat p)) t))))
+        (@eq_symm Nat (nmin (capacity p) p) p (nmin_eq_r (capacity p) p (room p)))
+        (@eq_congr Nat Nat p (add zero (toNat (zsub (zadd t (ofNat p)) t))) (nmin (capacity p))
+          (@eq_symm Nat (add zero (toNat (zsub (zadd t (ofNat p)) t))) p
+            (@eq_trans Nat (add zero (toNat (zsub (zadd t (ofNat p)) t))) (toNat (zsub (zadd t (ofNat p)) t)) p
+              (zero_add (toNat (zsub (zadd t (ofNat p)) t))) (toNat_zadd_sub t p))))))
+
+theorem spaced_range (p : Nat) (pos : Lt zero p) (n : Nat) (t : Int) (ts : IL) (rg : RangeP p n (zadd t (ofNat p)) ts) :
+    RangeP p (succ n) t (icons (zadd t (ofNat p)) ts) :=
+  fun (x : Int) (m : Or (Eq Int x (zadd t (ofNat p))) (IMem x ts)) =>
+    m (And (ILt t x) (ILe x (zadd t (ofNat (mul (succ n) p)))))
+      (fun (e : Eq Int x (zadd t (ofNat p))) =>
+        @eq_subst Int (zadd t (ofNat p)) x (fun (z : Int) => And (ILt t z) (ILe z (zadd t (ofNat (mul (succ n) p)))))
+          (@eq_symm Int x (zadd t (ofNat p)) e)
+          (@and_intro (ILt t (zadd t (ofNat p))) (ILe (zadd t (ofNat p)) (zadd t (ofNat (mul (succ n) p))))
+            (ilt_zadd t p pos) (zadd_mono_k t p (mul (succ n) p) (le_mul_succ n p))))
+      (fun (mx : IMem x ts) =>
+        @and_intro (ILt t x) (ILe x (zadd t (ofNat (mul (succ n) p))))
+          (ilt_le_trans t (zadd t (ofNat p)) x (ilt_zadd t p pos)
+            (ilt_ile (zadd t (ofNat p)) x (@and_left (ILt (zadd t (ofNat p)) x) (ILe x (zadd (zadd t (ofNat p)) (ofNat (mul n p)))) (rg x mx))))
+          (@eq_subst Nat (add (mul n p) p) (mul (succ n) p) (fun (z : Nat) => ILe x (zadd t (ofNat z)))
+            (@eq_symm Nat (mul (succ n) p) (add (mul n p) p) (succ_mul n p))
+            (zadd_assoc_le x t p (mul n p)
+              (@and_right (ILt (zadd t (ofNat p)) x) (ILe x (zadd (zadd t (ofNat p)) (ofNat (mul n p)))) (rg x mx)))))
+
+theorem spaced_step (p : Nat) (pos : Lt zero p) (n : Nat) (t : Int) (ts : IL) (b : Bucket)
+    (hb : SpacedBody p n (zadd t (ofNat p)) ts b) : SpacedBody p (succ n) t (icons (zadd t (ofNat p)) ts) b :=
+  @and_intro (Debits p (bsome (row t zero)) (icons (zadd t (ofNat p)) ts) b)
+    (And (Eq Nat (succ (ilen ts)) (succ n)) (And (IPairwise (icons (zadd t (ofNat p)) ts)) (RangeP p (succ n) t (icons (zadd t (ofNat p)) ts))))
+    (debits_cons p (bsome (row t zero)) (zadd t (ofNat p)) (row (zadd t (ofNat p)) zero) ts b (spaced_step_charge p pos t)
+      (@and_left (Debits p (bsome (row (zadd t (ofNat p)) zero)) ts b) (And (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))) hb))
+    (@and_intro (Eq Nat (succ (ilen ts)) (succ n)) (And (IPairwise (icons (zadd t (ofNat p)) ts)) (RangeP p (succ n) t (icons (zadd t (ofNat p)) ts)))
+      (@eq_congr Nat Nat (ilen ts) n succ
+        (@and_left (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))
+          (@and_right (Debits p (bsome (row (zadd t (ofNat p)) zero)) ts b) (And (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))) hb)))
+      (@and_intro (IPairwise (icons (zadd t (ofNat p)) ts)) (RangeP p (succ n) t (icons (zadd t (ofNat p)) ts))
+        (@and_intro (forall (y : Int), IMem y ts -> ILe (zadd t (ofNat p)) y) (IPairwise ts)
+          (fun (y : Int) (m : IMem y ts) => ilt_ile (zadd t (ofNat p)) y
+            (@and_left (ILt (zadd t (ofNat p)) y) (ILe y (zadd (zadd t (ofNat p)) (ofNat (mul n p))))
+              (@and_right (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts)
+                (@and_right (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))
+                  (@and_right (Debits p (bsome (row (zadd t (ofNat p)) zero)) ts b) (And (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))) hb))
+                y m)))
+          (@and_left (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts)
+            (@and_right (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))
+              (@and_right (Debits p (bsome (row (zadd t (ofNat p)) zero)) ts b) (And (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))) hb))))
+        (spaced_range p pos n t ts
+          (@and_right (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts)
+            (@and_right (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))
+              (@and_right (Debits p (bsome (row (zadd t (ofNat p)) zero)) ts b) (And (Eq Nat (ilen ts) n) (And (IPairwise ts) (RangeP p n (zadd t (ofNat p)) ts))) hb))))))
+
+theorem spaced (p : Nat) (pos : Lt zero p) : forall (n : Nat) (t : Int), SpacedP p n t :=
+  natInd (fun (n : Nat) => forall (t : Int), SpacedP p n t)
+    (fun (t : Int) => @ex_intro IL (fun (ts : IL) => Ex Bucket (fun (b : Bucket) => SpacedBody p zero t ts b)) inil
+      (@ex_intro Bucket (fun (b : Bucket) => SpacedBody p zero t inil b) (bsome (row t zero))
+        (@and_intro (Debits p (bsome (row t zero)) inil (bsome (row t zero))) (And (Eq Nat zero zero) (And Truth (RangeP p zero t inil)))
+          (debits_nil p (bsome (row t zero)))
+          (@and_intro (Eq Nat zero zero) (And Truth (RangeP p zero t inil)) (eq_refl zero)
+            (@and_intro Truth (RangeP p zero t inil) truth
+              (fun (x : Int) (m : Falsity) => m (And (ILt t x) (ILe x (zadd t (ofNat (mul zero p)))))))))))
+    (fun (n : Nat) (ih : forall (t : Int), SpacedP p n t) (t : Int) =>
+      ih (zadd t (ofNat p)) (SpacedP p (succ n) t)
+        (fun (ts : IL) (h1 : Ex Bucket (fun (b : Bucket) => SpacedBody p n (zadd t (ofNat p)) ts b)) =>
+          h1 (SpacedP p (succ n) t)
+            (fun (b : Bucket) (hb : SpacedBody p n (zadd t (ofNat p)) ts b) =>
+              @ex_intro IL (fun (us : IL) => Ex Bucket (fun (c : Bucket) => SpacedBody p (succ n) t us c)) (icons (zadd t (ofNat p)) ts)
+                (@ex_intro Bucket (fun (c : Bucket) => SpacedBody p (succ n) t (icons (zadd t (ofNat p)) ts) c) b
+                  (spaced_step p pos n t ts b hb)))))
+
+def SharpRange : Nat -> IL -> Prop := fun (d : Nat) (ts : IL) => forall (t : Int), IMem t ts -> And (ILe (ofNat zero) t) (ILe t (ofNat d))
+def SharpBody : Nat -> Nat -> IL -> Bucket -> Prop := fun (p d : Nat) (ts : IL) (b : Bucket) =>
+  And (Debits p bnone ts b) (And (Eq Nat (ilen ts) (add burst (natDiv d p))) (And (IPairwise ts) (SharpRange d ts)))
+
+theorem sharp_body (p : Nat) (pos : Lt zero p) (d : Nat) (ts : IL) (b : Bucket) (hb : SpacedBody p (natDiv d p) (ofNat zero) ts b) :
+    SharpBody p d (iapp (irep burst (ofNat zero)) ts) b :=
+  @and_intro (Debits p bnone (iapp (irep burst (ofNat zero)) ts) b)
+    (And (Eq Nat (ilen (iapp (irep burst (ofNat zero)) ts)) (add burst (natDiv d p))) (And (IPairwise (iapp (irep burst (ofNat zero)) ts)) (SharpRange d (iapp (irep burst (ofNat zero)) ts))))
+    (debits_append p bnone (irep burst (ofNat zero)) (bsome (row (ofNat zero) zero)) ts b (exhaust p)
+      (@and_left (Debits p (bsome (row (ofNat zero) zero)) ts b) (And (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))) hb))
+    (@and_intro (Eq Nat (ilen (iapp (irep burst (ofNat zero)) ts)) (add burst (natDiv d p))) (And (IPairwise (iapp (irep burst (ofNat zero)) ts)) (SharpRange d (iapp (irep burst (ofNat zero)) ts)))
+      (@eq_trans Nat (ilen (iapp (irep burst (ofNat zero)) ts)) (add (ilen (irep burst (ofNat zero))) (ilen ts)) (add burst (natDiv d p))
+        (ilen_app ts (irep burst (ofNat zero)))
+        (add_eq2 (ilen (irep burst (ofNat zero))) burst (ilen ts) (natDiv d p) (ilen_rep (ofNat zero) burst)
+          (@and_left (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))
+            (@and_right (Debits p (bsome (row (ofNat zero) zero)) ts b) (And (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))) hb))))
+      (@and_intro (IPairwise (iapp (irep burst (ofNat zero)) ts)) (SharpRange d (iapp (irep burst (ofNat zero)) ts))
+        (pw_app ts
+          (@and_left (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts)
+            (@and_right (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))
+              (@and_right (Debits p (bsome (row (ofNat zero) zero)) ts b) (And (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))) hb)))
+          (irep burst (ofNat zero)) (pw_rep (ofNat zero) burst)
+          (fun (x : Int) (mx : IMem x (irep burst (ofNat zero))) (y : Int) (my : IMem y ts) =>
+            @eq_subst Int (ofNat zero) x (fun (z : Int) => ILe z y) (@eq_symm Int x (ofNat zero) (mem_rep x (ofNat zero) burst mx))
+              (ilt_ile (ofNat zero) y (@and_left (ILt (ofNat zero) y) (ILe y (zadd (ofNat zero) (ofNat (mul (natDiv d p) p))))
+                (@and_right (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts)
+                  (@and_right (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))
+                    (@and_right (Debits p (bsome (row (ofNat zero) zero)) ts b) (And (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))) hb))
+                  y my)))))
+        (fun (t : Int) (m : IMem t (iapp (irep burst (ofNat zero)) ts)) =>
+          mem_app_split t ts (irep burst (ofNat zero)) m (And (ILe (ofNat zero) t) (ILe t (ofNat d)))
+            (fun (mr : IMem t (irep burst (ofNat zero))) =>
+              @eq_subst Int (ofNat zero) t (fun (z : Int) => And (ILe (ofNat zero) z) (ILe z (ofNat d))) (@eq_symm Int t (ofNat zero) (mem_rep t (ofNat zero) burst mr))
+                (@and_intro (ILe (ofNat zero) (ofNat zero)) (ILe (ofNat zero) (ofNat d)) (ile_refl (ofNat zero)) (le_zero d)))
+            (fun (ms : IMem t ts) =>
+              @and_intro (ILe (ofNat zero) t) (ILe t (ofNat d))
+                (ilt_ile (ofNat zero) t (@and_left (ILt (ofNat zero) t) (ILe t (zadd (ofNat zero) (ofNat (mul (natDiv d p) p))))
+                  (@and_right (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts)
+                    (@and_right (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))
+                      (@and_right (Debits p (bsome (row (ofNat zero) zero)) ts b) (And (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))) hb))
+                    t ms)))
+                (ile_trans t (zadd (ofNat zero) (ofNat d)) (ofNat d)
+                  (zadd_le_k t (ofNat zero) (mul (natDiv d p) p) d
+                    (@and_right (ILt (ofNat zero) t) (ILe t (zadd (ofNat zero) (ofNat (mul (natDiv d p) p))))
+                      (@and_right (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts)
+                        (@and_right (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))
+                          (@and_right (Debits p (bsome (row (ofNat zero) zero)) ts b) (And (Eq Nat (ilen ts) (natDiv d p)) (And (IPairwise ts) (RangeP p (natDiv d p) (ofNat zero) ts))) hb))
+                        t ms))
+                    (div_mul_le d p))
+                  (zadd_zero_le d))))))
+
+# No smaller uniform bound, even on monotone samples.
+theorem sharp (p : Nat) (pos : Lt zero p) (d : Nat) : Ex IL (fun (ts : IL) => Ex Bucket (fun (b : Bucket) => SharpBody p d ts b)) :=
+  spaced p pos (natDiv d p) (ofNat zero) (Ex IL (fun (ts : IL) => Ex Bucket (fun (b : Bucket) => SharpBody p d ts b)))
+    (fun (ts : IL) (h1 : Ex Bucket (fun (b : Bucket) => SpacedBody p (natDiv d p) (ofNat zero) ts b)) =>
+      h1 (Ex IL (fun (ts : IL) => Ex Bucket (fun (b : Bucket) => SharpBody p d ts b)))
+        (fun (b : Bucket) (hb : SpacedBody p (natDiv d p) (ofNat zero) ts b) =>
+          @ex_intro IL (fun (us : IL) => Ex Bucket (fun (c : Bucket) => SharpBody p d us c)) (iapp (irep burst (ofNat zero)) ts)
+            (@ex_intro Bucket (fun (c : Bucket) => SharpBody p d (iapp (irep burst (ofNat zero)) ts) c) b
+              (sharp_body p pos d ts b hb))))
+
+theorem mul_one_l (p : Nat) : Eq Nat (mul one p) p :=
+  @eq_trans Nat (mul one p) (add (mul zero p) p) p (succ_mul zero p)
+    (@eq_trans Nat (add (mul zero p) p) (add zero p) p (@eq_congr Nat Nat (mul zero p) zero (fun (z : Nat) => add z p) (zero_mul p)) (zero_add p))
+theorem mul_two_l (p : Nat) : Eq Nat (mul two p) (add p p) :=
+  @eq_trans Nat (mul two p) (add (mul one p) p) (add p p) (succ_mul one p)
+    (@eq_congr Nat Nat (mul one p) p (fun (z : Nat) => add z p) (mul_one_l p))
+
+# The first and last readings alone do not suffice: a two-period jump followed
+# by a return to zero pays for two extra admissions.
+theorem endpoint_counterexample (p : Nat) (pos : Lt zero p) :
+    Debits p bnone (iapp (irep burst (ofNat zero)) (icons (ofNat (mul two p)) (icons (ofNat zero) inil))) (bsome (row (ofNat (mul two p)) zero)) :=
+  debits_append p bnone (irep burst (ofNat zero)) (bsome (row (ofNat zero) zero)) (icons (ofNat (mul two p)) (icons (ofNat zero) inil)) (bsome (row (ofNat (mul two p)) zero))
+    (exhaust p)
+    (debits_cons p (bsome (row (ofNat zero) zero)) (ofNat (mul two p)) (row (ofNat (mul two p)) p) (icons (ofNat zero) inil) (bsome (row (ofNat (mul two p)) zero))
+      (charge_to p (bsome (row (ofNat zero) zero)) (ofNat (mul two p)) (row (ofNat (mul two p)) p)
+        (@eq_symm Int (imax (ofNat (mul two p)) (ofNat zero)) (ofNat (mul two p))
+          (imax_eq_l (ofNat (mul two p)) (ofNat zero)
+            (fun (h : Le (mul two p) zero) => not_succ_le_zero zero Falsity
+              (le_trans one (mul two p) zero (le_trans one p (mul two p) pos (le_mul_succ one p)) h))))
+        (@eq_trans Nat (add p p) (mul two p) (nmin (capacity p) (add zero (mul two p)))
+          (@eq_symm Nat (mul two p) (add p p) (mul_two_l p))
+          (@eq_trans Nat (mul two p) (nmin (capacity p) (mul two p)) (nmin (capacity p) (add zero (mul two p)))
+            (@eq_symm Nat (nmin (capacity p) (mul two p)) (mul two p) (nmin_eq_r (capacity p) (mul two p) (mul_le_mul_r p two burst decide)))
+            (@eq_congr Nat Nat (mul two p) (add zero (mul two p)) (nmin (capacity p)) (@eq_symm Nat (add zero (mul two p)) (mul two p) (zero_add (mul two p)))))))
+      (debits_cons p (bsome (row (ofNat (mul two p)) p)) (ofNat zero) (row (ofNat (mul two p)) zero) inil (bsome (row (ofNat (mul two p)) zero))
+        (charge_to p (bsome (row (ofNat (mul two p)) p)) (ofNat zero) (row (ofNat (mul two p)) zero)
+          (@eq_symm Int (updated (refill p (bsome (row (ofNat (mul two p)) p)) (ofNat zero))) (ofNat (mul two p))
+            (@eq_congr Row Int (refill p (bsome (row (ofNat (mul two p)) p)) (ofNat zero)) (row (ofNat (mul two p)) p) updated
+              (backward p (row (ofNat (mul two p)) p) (ofNat zero) (le_zero (mul two p)) (room p))))
+          (@eq_trans Nat (add zero p) p (credit (refill p (bsome (row (ofNat (mul two p)) p)) (ofNat zero)))
+            (zero_add p)
+            (@eq_symm Nat (credit (refill p (bsome (row (ofNat (mul two p)) p)) (ofNat zero))) p
+              (@eq_congr Row Nat (refill p (bsome (row (ofNat (mul two p)) p)) (ofNat zero)) (row (ofNat (mul two p)) p) credit
+                (backward p (row (ofNat (mul two p)) p) (ofNat zero) (le_zero (mul two p)) (room p))))))
+        (debits_nil p (bsome (row (ofNat (mul two p)) zero)))))
