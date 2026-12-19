@@ -5,6 +5,10 @@ function entryPin(name,pc) {
 }
 function entryPart(pc,end,expected,    loc) {
     if (pc!=entryNext || end<=pc || end>1050323) reject("entry partition")
+    # The decoder can start within a symbol or extend over a shared tail.
+    nStart[substr(expected,6)]=pc
+    nEnd[substr(expected,6)]=end
+    if (expected=="entrybootTrap") nEnd["Push"]=nStart["AfterPush"]=pc+24
     loc="pc" substr(expected,6) " " expected
     emit("EntryAt " loc " " site(pc,end-pc) " := entryAt " loc)
     if (expected=="entrybootTrap")
@@ -189,4 +193,5 @@ function entryProof(first,    name,i) {
     entryPart(1050310,1050316,"entryentropyOK")
     entryPart(1050316,1050323,"entrywallRead")
     if (entryNext!=first) reject("incomplete entry")
+    nativeProof()
 }

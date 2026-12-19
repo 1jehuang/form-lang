@@ -212,11 +212,11 @@ while (( $# )); do
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
       -v rates="$work/Rates.form" -v budgets="$work/budgets" \
-      -v tid="$work/Taken.form" -v route="$work/Routed.form" \
+      -v mounted="$work/Mounted.form" -v tid="$work/Taken.form" -v route="$work/Routed.form" \
       -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" -v exits="$work/Returned.form" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
-      -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
+      -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteNative.awk" -f "$q/QuoteDescriptor.awk" \
       -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
       -f "$q/QuotePages.awk" -f "$q/QuoteVisit.awk" -f "$q/QuoteReturn.awk" \
       -f "$q/QuoteTid.awk" -f "$q/QuoteImage.awk" >"$work/unit"
@@ -299,6 +299,14 @@ bound_law() {
     "$root" "$root" "$type" "$name" >"$work/Bind$root.form" || return 1
   closure "Bind$root" "$name" "bound$root" "$@"
 }
+# Require the exact provider types consumed by nRoll, not just the
+# existence of a final theorem in each separately checked family.
+native_laws() {
+  local family
+  for family; do
+    bound_law "Shelf$family" "NInit$family" "nInit$family" || return 1
+  done
+}
 if (( kernel )); then
   # A single receipt applies both ELF-derived profiles, including every
   # untaken arm. The four proof inputs to JPaging are mandatory too.
@@ -324,6 +332,11 @@ if (( kernel )); then
       wArrival wStart wDoor installedCall &
   pids+=("$!")
   join
+  # This application consumes the finite extents quoted from this file.
+  # Run after the narrower receipts so they keep their own diagnostics.
+  closure Mounted seen{Paging,Mode,Vectors,Saves,Router,Validation,Restore,Strings,Output,Registers,Random} \
+      nExpose nBounds installedNative finiteNative nMount nInspect nInFile nExactLayout \
+      nRoll nProcess nLaunch nStarted installedBoard
 fi
 for part in "$work"/Bundle*.form; do
   prove "$part" &
@@ -336,19 +349,21 @@ if (( kernel )); then
   # ceiling as the row bundles. All jobs are joined before acceptance.
   # verifiedStart consumes the exact witness types produced by the six
   # independently budgeted frames below. Never accept just the row count.
-  closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &&
+  native_laws Paging Saves Router &&
+    closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &&
     closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
     closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
     closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
       jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
     # Check the producer and exact consumer of DScans in separate native budgets.
-    bound_law DriveRun DScans dRun dfCarry dCarry dFeeds dSearch dResolve &&
+    bound_law DriveRun DScans dRun dfCarry dCarry dCount dAccumulator dfCount dfAccumulator dFeeds dSearch dResolve &&
     bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
     bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
     bound_law TidInstall TInstall tInstall jLift jUse tUse &&
     bound_law ReturnHalt YStopLaw yStopLaw kmFatalReady hServiceHalt yPanic &
   pids+=("$!")
-  closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
+  native_laws Vectors Events &&
+    closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
     closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
       dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &&
@@ -362,6 +377,7 @@ if (( kernel )); then
       kvReadyEnter kvReadyResume kpPopReady kpIretReady &
   pids+=("$!")
   (
+    native_laws Mode Strings Random Output &&
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
     closure ServiceMasks rServiceMasksChecked randomFramewallRead RegisterFramekSaveFP &&
     closure LimitFull cEntryFixed cEntryPC cEntryRead cContinue cFollow cKernel \
@@ -383,6 +399,7 @@ if (( kernel )); then
   ) &
   pids+=("$!")
   (
+    native_laws Registers Validation Restore &&
     closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&
     closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
       kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect &&

@@ -64,6 +64,48 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_native_inventory(self):
+        self.check_mutations([
+            ('NativeCount', 'NativeCount', 'dfNo xArg2 knC dfCX', 'dfNo xArg2 knC dfSI', 'dfCount'),
+            ('NativeAccumulator', 'NativeAccumulator', 'dfNo xArg4 knCA dfAX', 'dfNo xArg4 knCA dfCX', 'dfAccumulator'),
+            ('NativePanel', 'NativePanel', 'nCell W M a b i o d p g) :=', 'nCell W M a a i o d p g) :=', 'nMake'),
+            ('NativeVectors', 'NativeVectors', 'dState W M (kStore W M e m a', 'dState W M (kStore W M e m sp', 'nVectorsOne'),
+            ('NativeSave', 'NativeSave', 'let m0 := kStore W M e m (SaveFrameSpill W M e) sp', 'let m0 := kStore W M e m (SaveFrameSpill W M e) bp', 'nSys'),
+            ('NativeRestore', 'NativeRestore', 'finish (sys m0f (read b20))', 'finish (sys m0f (read b60))', 'nPop'),
+            ('NativeSleep', 'NativeSleep', 'reply (byte b00) m', 'reply (byte b01) m', 'nStop'),
+            ('NativeStore', 'NativeStore', 'ih (xWr W M XTest e w m d a)', 'ih (xWr W M XTest e w m a d)', 'nStoreLoop'),
+            ('NativeDraw', 'NativeDraw', 'zero (dec cx) (next', 'zero (inc cx) (next', 'nTry'),
+            ('NativePrefix', 'NativePrefix', 'scan di si (zf XTest) (nBit zf prior)', 'scan si di (zf XTest) (nBit zf prior)', 'nPrefix'),
+        ])
+
+    def test_native_receipts(self):
+        # Turn the success branch after RDRAND into its opposite.
+        # No source, address, extent, or register annotation has changed.
+        off, _ = locate(KERNEL, 'entropyTry')
+        data = bytearray(KERNEL.read_bytes())
+        self.assertEqual(data[off:off + 6], bytes.fromhex('48 0f c7 f0 72 05'))
+        data[off + 4] = 0x73
+        candidate = self.work / KERNEL.name
+        candidate.write_bytes(data)
+        log = self.check(candidate, kernel=True, error=PROOF)
+        self.assertIn('declaration seenRandom failed type checking', log)
+
+        # Now keep the pristine ELF and all its finite tape proofs. Only
+        # the quoted outgoing projection loses the newly drawn AX.
+        script = self.staged_checker()
+        quote = script.parent / 'QuoteNative.awk'
+        text = quote.read_text()
+        old = 'nativeSite("entropyTry","entropyTry","knC knCA")'
+        self.assertEqual(text.count(old), 1)
+        quote.write_text(text.replace(old, old.replace('knCA', 'knC')))
+        log = self.check(KERNEL, kernel=True, script=script, error=PROOF)
+        self.assertIn('declaration seenRandom failed type checking', log)
+
+    def test_native_omission(self):
+        # A valid manifest and all per-site obligations are insufficient
+        # without their application to the installed traversal.
+        self.missing_receipt('QuoteNative.awk', 'Mounted', 'installedBoard')
+
     def test_native_dispatch(self):
         self.check_mutations([
             ('DriveCarry', 'DriveCarry', 'dfCarryNo xArg2 dfHit', 'dfYes xId kCF (xFeedsId kCF)', 'dfCarry'),

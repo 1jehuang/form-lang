@@ -1,0 +1,58 @@
+import NativeMount
+import NativeForward
+
+theorem nLoadedOverlay (r : NMark) (a : XTape) (boot : nLinkedSlots r)
+    (empty : r a xEmpty xId xId) : nOverlay a r :=
+  fun (R : Prop) (join : nLinkedSlots r -> nSlotsEvents a r -> R) =>
+    join boot (fun (S : Prop) (first : r a xEmpty xId xId ->
+        XPairP (r a xEmpty xId xId) (r a xEmpty xId xId) -> S) =>
+      first empty (fun (T : Prop) (rest : r a xEmpty xId xId -> r a xEmpty xId xId -> T) =>
+        rest empty empty))
+
+theorem nLoadedEmpty (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte) (inc : W -> W)
+    (win : W -> Prop) (image : M) (a : XTape) : nSource W M addr byte inc win image a xEmpty xId xId :=
+  fun (R : Prop) (pair : KMSpan W win inc (addr a) xEmpty ->
+            XLoaded W M byte inc image (addr a) xEmpty -> R) =>
+          pair (fun (S : Prop) (s : S) => s) (fun (T : Prop) (t : T) => t)
+
+theorem nLoadedRows (W M : Type1) (addr : XTape -> W) (event : M -> W -> XTape) (rows : NDeck W M)
+    (installed : NInstalled W M event rows) (r : NMark)
+    (empty : forall (a : XTape), r a xEmpty xId xId) (boot : nLinkedSlots r) :
+    forall (m : M) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M),
+      rows m (addr a) a b i o d p g -> r a b i o :=
+  fun (m : M) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M)
+      (hit : rows m (addr a) a b i o d p g) =>
+    nForward W M (nOverlay (event m (addr a))) (rows m (addr a)) (installed m (addr a))
+      r (nLoadedOverlay r (event m (addr a)) boot (empty (event m (addr a))))
+      a b i o d p g hit
+
+
+def nLoadedProperty (W M : Type1) (addr : XTape -> W) (rows : NDeck W M) : NMark -> Prop :=
+  fun (r : NMark) =>
+        forall (m : M) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M),
+          rows m (addr a) a b i o d p g -> r a b i o
+
+def nLoadedAll (W M : Type1) (addr : XTape -> W) (rows : NDeck W M) : Prop :=
+  forall (r : NMark), nLinkedSlots r -> (forall (a : XTape), r a xEmpty xId xId) -> nLoadedProperty W M addr rows r
+
+# Fold the stock at the queried PC to keep the pass polymorphic.
+theorem nLoadedKeep (W M : Type1) (s : NLayout) (u : NPage W M) (stock : NStock W M s u)
+    (P : Prop) : P -> P :=
+  stock (fun (x : NLayout) (v : NPage W M) => P -> P)
+    (fun (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M)
+      (row : NRow W M a b i o d p g) (h : P) => h)
+    (fun (x y : NLayout) (v w : NPage W M) (l r : P -> P) (h : P) => l (r h))
+
+theorem nLoadedBuild (W M : Type1) (addr : XTape -> W) (event : M -> W -> XTape) (rows : NDeck W M)
+    (installed : NInstalled W M event rows) : nLoadedAll W M addr rows :=
+  fun (r : NMark) (sites : nLinkedSlots r) (empty : forall (a : XTape), r a xEmpty xId xId) =>
+    nLoadedRows W M addr event rows installed r empty sites
+
+theorem nInFile : NInFile :=
+  fun (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte) (inc : W -> W)
+      (win : W -> Prop) (image : M) (event : M -> W -> XTape) (rows : NDeck W M)
+      (installed : NInstalled W M event rows) (boot : NAtBoot W M addr byte inc win image)
+      (m : M) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M) =>
+    nLoadedKeep W M (nOverlay (event m (addr a))) (rows m (addr a)) (installed m (addr a)) (nLoadedAll W M addr rows) (nLoadedBuild W M addr event rows installed)
+      (nSource W M addr byte inc win image) boot (nLoadedEmpty W M addr byte inc win image)
+      m a b i o d p g

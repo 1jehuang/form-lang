@@ -284,8 +284,9 @@ from the prefix theorem. The caller no longer has to supply the next
 generated statement, a proof that it fits the available registers or a
 future read of its bytes. Given a finite table made from the checked rows,
 [search](../scripts/kernel/machine/DriveSearch.form) compares the current
-PC and checks all ten possible input views against the previous output,
-including the carry needed by the restore code.
+PC and checks all twelve possible input views against the previous output
+(144 pairs). These include carry for the restore code and the entropy
+loop's DI/SI/CX and DI/SI/CX/AX views, neither of which requires DX.
 A miss rules out **every** compatible generated row in that table. This
 includes checking which arguments survive a call and whether AX is live.
 The machine state must be a register tuple or a stopped fault; the first
@@ -322,10 +323,39 @@ Publication checks both sides of the cut: `dRun : DScans` and
 `nFull : DScans -> NTraversal`. Separate native checks bound the cost of
 normalizing the table search and the boot composition. The original
 `dKernel : DTraversal` application is still mandatory. Word equality,
-local authorization and device decisions, machine laws, the loaded image
-and finite tables are premises. In particular this does not prove that a
-device responds or that every instruction can run. Coverage of the file
-by the tables is still a quotation obligation.
+local authorization, the device and machine laws and the initial loader
+state are still premises. Selection does not entail a response from a
+device, or that every instruction can run.
+
+### Constructing the native table
+
+[The manifest](../scripts/kernel/machine/NativeManifest.form) specifies
+PC, tape and both register views for each occurrence. There are 50 control
+slots (including all 33 vectors), one slot per service mask and three
+empty-tape events at the current PC. Slots can overlap: for instance, a
+shared suffix is not a second copy of those bytes in memory. With 26
+handwritten services, the ELF supplies 83 slots before adding the events.
+[The quotation](../scripts/kernel/machine/QuoteNative.awk) takes the spans
+from the same file as the entry proof. A Form proof for an **arbitrary**
+slot predicate binds all four fields in order. Dropping a site, changing
+its bytes or weakening a register view invalidates the application.
+
+Twelve checked constructors (for example,
+[ShelfRandom](../scripts/kernel/machine/ShelfRandom.form)) supply the
+hardware rows, including each operation's own write test and outcome
+proof under its device assumptions. [Induction](../scripts/kernel/machine/NativeComplete.form)
+proves search completeness for the assembled table. [The loader
+proof](../scripts/kernel/machine/NativeLoaded.form) propagates the initial
+span and byte facts to every row; the events need no stored bytes.
+[The execution proof](../scripts/kernel/machine/NativeRun.form) uses this
+table, not an externally supplied answer for each step. The generated
+instruction table and its initial image facts remain separate inputs.
+
+The publisher requires the constructors at their exact types as well as
+`installedBoard : NService` on the linked file. Separate roots keep the
+finite checks within the native checker's budget. The largest ones
+recheck a whole bank of operations or the full slot layout, so take
+seconds rather than the time for a single decoder.
 
 ### Paying for nested calls
 
