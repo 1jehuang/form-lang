@@ -1,85 +1,9 @@
-import TsoModel
+import BinNat
 
 # Native-Nat port of FormLang/Cost.lean and FormLang/Isa.lean: a small ISA
 # with exact per-instruction costs, shared by the X86/X64 backend ports.
 # Registers and memory are `Nat -> Nat` (`Heap`), with `upd` and the `Basic`
 # and `SW` constructors of TsoModel (Lean's Tso uses the same `Isa.Basic`).
-
-# ---------------------------------------------------------------------------
-# Nat arithmetic.
-theorem nat_zero_add : forall (n : Nat), Eq Nat (add zero n) n :=
-  natInd (fun (n : Nat) => Eq Nat (add zero n) n) (eq_refl zero)
-    (fun (n : Nat) (ih : Eq Nat (add zero n) n) => @eq_congr Nat Nat (add zero n) n succ ih)
-theorem nat_succ_add (m : Nat) : forall (n : Nat), Eq Nat (add (succ m) n) (succ (add m n)) :=
-  natInd (fun (n : Nat) => Eq Nat (add (succ m) n) (succ (add m n))) (eq_refl (succ m))
-    (fun (n : Nat) (ih : Eq Nat (add (succ m) n) (succ (add m n))) => @eq_congr Nat Nat (add (succ m) n) (succ (add m n)) succ ih)
-theorem nat_add_comm (m : Nat) : forall (n : Nat), Eq Nat (add m n) (add n m) :=
-  natInd (fun (n : Nat) => Eq Nat (add m n) (add n m)) (@eq_symm Nat (add zero m) m (nat_zero_add m))
-    (fun (n : Nat) (ih : Eq Nat (add m n) (add n m)) =>
-      @eq_trans Nat (succ (add m n)) (succ (add n m)) (add (succ n) m) (@eq_congr Nat Nat (add m n) (add n m) succ ih)
-        (@eq_symm Nat (add (succ n) m) (succ (add n m)) (nat_succ_add n m)))
-theorem nat_add_assoc (a b : Nat) : forall (c : Nat), Eq Nat (add (add a b) c) (add a (add b c)) :=
-  natInd (fun (c : Nat) => Eq Nat (add (add a b) c) (add a (add b c))) (eq_refl (add a b))
-    (fun (c : Nat) (ih : Eq Nat (add (add a b) c) (add a (add b c))) => @eq_congr Nat Nat (add (add a b) c) (add a (add b c)) succ ih)
-theorem nat_succ_inj (m n : Nat) (e : Eq Nat (succ m) (succ n)) : Eq Nat m n := @eq_congr Nat Nat (succ m) (succ n) pred e
-def IsZeroP : Nat -> Prop := natRec (fun (x : Nat) => Prop) Truth (fun (x : Nat) (r : Prop) => Falsity)
-theorem nat_succ_ne_zero (n : Nat) (e : Eq Nat (succ n) zero) : Falsity := @eq_symm Nat (succ n) zero e IsZeroP truth
-theorem nat_add_cancel (k : Nat) : forall (m n : Nat), Eq Nat (add m k) (add n k) -> Eq Nat m n :=
-  natInd (fun (k : Nat) => forall (m n : Nat), Eq Nat (add m k) (add n k) -> Eq Nat m n)
-    (fun (m n : Nat) (e : Eq Nat m n) => e)
-    (fun (k : Nat) (ih : forall (m n : Nat), Eq Nat (add m k) (add n k) -> Eq Nat m n) (m n : Nat) (e : Eq Nat (succ (add m k)) (succ (add n k))) =>
-      ih m n (nat_succ_inj (add m k) (add n k) e)) k
-
-# Truncated subtraction (Lean's `-` on Nat) is TsoModel's natSub.
-theorem sub_zero_left : forall (n : Nat), Eq Nat (natSub zero n) zero :=
-  natInd (fun (n : Nat) => Eq Nat (natSub zero n) zero) (eq_refl zero)
-    (fun (n : Nat) (ih : Eq Nat (natSub zero n) zero) => @eq_congr Nat Nat (natSub zero n) zero pred ih)
-theorem sub_succ_succ (m : Nat) : forall (n : Nat), Eq Nat (natSub (succ m) (succ n)) (natSub m n) :=
-  natInd (fun (n : Nat) => Eq Nat (natSub (succ m) (succ n)) (natSub m n)) (eq_refl m)
-    (fun (n : Nat) (ih : Eq Nat (natSub (succ m) (succ n)) (natSub m n)) => @eq_congr Nat Nat (natSub (succ m) (succ n)) (natSub m n) pred ih)
-theorem sub_self : forall (n : Nat), Eq Nat (natSub n n) zero :=
-  natInd (fun (n : Nat) => Eq Nat (natSub n n) zero) (eq_refl zero)
-    (fun (n : Nat) (ih : Eq Nat (natSub n n) zero) => @eq_trans Nat (natSub (succ n) (succ n)) (natSub n n) zero (sub_succ_succ n n) ih)
-theorem sub_add_cancel (k : Nat) : forall (m n : Nat), Eq Nat (natSub (add m k) (add n k)) (natSub m n) :=
-  natInd (fun (k : Nat) => forall (m n : Nat), Eq Nat (natSub (add m k) (add n k)) (natSub m n))
-    (fun (m n : Nat) => eq_refl (natSub m n))
-    (fun (k : Nat) (ih : forall (m n : Nat), Eq Nat (natSub (add m k) (add n k)) (natSub m n)) (m n : Nat) =>
-      @eq_trans Nat (natSub (succ (add m k)) (succ (add n k))) (natSub (add m k) (add n k)) (natSub m n) (sub_succ_succ (add m k) (add n k)) (ih m n)) k
-theorem add_sub_left (m : Nat) : forall (n : Nat), Eq Nat (natSub (add m n) m) n :=
-  natInd (fun (n : Nat) => Eq Nat (natSub (add m n) m) n) (sub_self m)
-    (fun (n : Nat) (ih : Eq Nat (natSub (add m n) m) n) =>
-      @eq_trans Nat (natSub (succ (add m n)) m) (natSub (add (succ n) m) (add zero m)) (succ n)
-        (@eq_subst Nat (add m (succ n)) (add (succ n) m) (fun (z : Nat) => Eq Nat (natSub (succ (add m n)) m) (natSub z (add zero m)))
-          (nat_add_comm m (succ n))
-          (@eq_subst Nat m (add zero m) (fun (z : Nat) => Eq Nat (natSub (succ (add m n)) m) (natSub (succ (add m n)) z))
-            (@eq_symm Nat (add zero m) m (nat_zero_add m)) (eq_refl (natSub (succ (add m n)) m))))
-        (sub_add_cancel m (succ n) zero))
-theorem sub_le_zero (m : Nat) : forall (n : Nat), Eq Nat (natSub m (add m n)) zero :=
-  natInd (fun (n : Nat) => Eq Nat (natSub m (add m n)) zero) (sub_self m)
-    (fun (n : Nat) (ih : Eq Nat (natSub m (add m n)) zero) => @eq_congr Nat Nat (natSub m (add m n)) zero pred ih)
-
-# Dichotomy: either n = m + k or m = n + succ k.
-def Dich : Nat -> Nat -> Prop := fun (m n : Nat) =>
-  Or (Ex Nat (fun (k : Nat) => Eq Nat n (add m k))) (Ex Nat (fun (k : Nat) => Eq Nat m (add n (succ k))))
-theorem dich : forall (m n : Nat), Dich m n :=
-  natInd (fun (m : Nat) => forall (n : Nat), Dich m n)
-    (fun (n : Nat) => @or_inl (Ex Nat (fun (k : Nat) => Eq Nat n (add zero k))) (Ex Nat (fun (k : Nat) => Eq Nat zero (add n (succ k))))
-      (ex_intro (fun (k : Nat) => Eq Nat n (add zero k)) n (@eq_symm Nat (add zero n) n (nat_zero_add n))))
-    (fun (m : Nat) (ih : forall (n : Nat), Dich m n) =>
-      natInd (fun (n : Nat) => Dich (succ m) n)
-        (@or_inr (Ex Nat (fun (k : Nat) => Eq Nat zero (add (succ m) k))) (Ex Nat (fun (k : Nat) => Eq Nat (succ m) (add zero (succ k))))
-          (ex_intro (fun (k : Nat) => Eq Nat (succ m) (add zero (succ k))) m (@eq_symm Nat (add zero (succ m)) (succ m) (nat_zero_add (succ m)))))
-        (fun (n : Nat) (u : Dich (succ m) n) =>
-          ih n (Dich (succ m) (succ n))
-            (fun (l : Ex Nat (fun (k : Nat) => Eq Nat n (add m k))) => l (Dich (succ m) (succ n)) (fun (k : Nat) (e : Eq Nat n (add m k)) =>
-              @or_inl (Ex Nat (fun (k : Nat) => Eq Nat (succ n) (add (succ m) k))) (Ex Nat (fun (k : Nat) => Eq Nat (succ m) (add (succ n) (succ k))))
-                (ex_intro (fun (k : Nat) => Eq Nat (succ n) (add (succ m) k)) k
-                  (@eq_trans Nat (succ n) (succ (add m k)) (add (succ m) k) (@eq_congr Nat Nat n (add m k) succ e) (@eq_symm Nat (add (succ m) k) (succ (add m k)) (nat_succ_add m k))))))
-            (fun (r : Ex Nat (fun (k : Nat) => Eq Nat m (add n (succ k)))) => r (Dich (succ m) (succ n)) (fun (k : Nat) (e : Eq Nat m (add n (succ k))) =>
-              @or_inr (Ex Nat (fun (k : Nat) => Eq Nat (succ n) (add (succ m) k))) (Ex Nat (fun (k : Nat) => Eq Nat (succ m) (add (succ n) (succ k))))
-                (ex_intro (fun (k : Nat) => Eq Nat (succ m) (add (succ n) (succ k))) k
-                  (@eq_trans Nat (succ m) (succ (add n (succ k))) (add (succ n) (succ k)) (@eq_congr Nat Nat m (add n (succ k)) succ e)
-                    (@eq_symm Nat (add (succ n) (succ k)) (succ (add n (succ k))) (nat_succ_add n (succ k)))))))))
 
 # ---------------------------------------------------------------------------
 # Int, as Lean's `ofNat n | negSucc n`, with Lean's addition.
