@@ -164,6 +164,12 @@ GATES = [
      'def sc132 : Nat := add (mul ten (add ten three)) two',
      'def sc132 : Nat := add (mul ten (add ten three)) one',
      'sch_other_at'),
+    ('LevEncoding',
+     ['me_tri', 'me_case_meNeg1', 'me_case_meZ0', 'me_case_meP1', 'me_transition', 'me_reverse_bit', 'me_ex_cell', 'me_ex_horizontal'],
+     # The horizontal -1 encoding is claimed to be (yes, no) instead of (yes, yes).
+     '(pair Bit Bit yes yes) := eq_refl (pair Bit Bit yes yes)',
+     '(pair Bit Bit yes no) := eq_refl (pair Bit Bit yes no)',
+     'me_ex_horizontal'),
 ]
 
 if __name__ == '__main__':
