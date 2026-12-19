@@ -1,0 +1,95 @@
+import HeadWorld
+import HeadRules
+import HeadPortPrint
+import HeadPortHalt
+import HeadData
+import HeadPath
+
+# Link the physical reads, two raw service decoders, allocation and code
+# proofs to the program induction. The same state type is used throughout.
+theorem hLaunch (route : HMap) (compiled : HCompiled) : HLaunch :=
+  fun (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M)
+    (byte : XByte -> W) (low narrow shr : W -> W)
+    (above : W -> W -> W -> W -> W) (send wide : XByte -> W -> M -> M)
+    (rep : W -> W -> W -> W -> M -> M) (sleep : W -> (M -> XTest) -> M -> XTest)
+    (claims : HClaims) (dist : HRanges) (world : HWorld W M mem inc win image env e port byte low narrow shr above send wide rep sleep) =>
+  let go := hPath W M mem inc env port;
+  let keep := FKeep W M mem win image;
+  let put := hPrint W M byte low send;
+  let stop := hFinish W M byte low inc above send wide;
+  let lit := kLit W M e;
+  let target := HStarted W M mem inc win image env e port byte low narrow shr above send wide rep sleep;
+  world target (fun
+    (next : HNextByte W M e inc)
+    (fwd : HForward W M e)
+    (back : HBackward W M e)
+    (add : HAddZero W M e)
+    (up : HPop W M e)
+    (read : HDataRead W M e byte mem win)
+    (zero : HZero W M e (byte b00))
+    (positive : HNonNul W M e byte)
+    (step : (forall (p : W), HEq W (inc p) (hStep W M e p)))
+    (wr : HWrites W M e (FKeep W M mem win image))
+    (rd : HReads W M e)
+    (gap : HGaps W M e)
+    (tx : HSafeSend W M (FKeep W M mem win image) send)
+    (ports : HPortSame W M e send)
+    (done : HSend W M (wide bf4) (FKeep W M mem win image))
+    (atPrint : (forall (m : M), FKeep W M mem win image m -> port m (kLit W M e hpPrint) (kLit W M e hpAfterPrint) e
+      (koD W M e (kLit W M e hpAfterPrint) byte low narrow shr inc above send wide rep sleep)))
+    (atHalt : (forall (m : M), FKeep W M mem win image m -> port m (kLit W M e hpHalt) (kLit W M e hpAfterHalt) e
+      (koD W M e (kLit W M e hpAfterHalt) byte low narrow shr inc above send wide rep sleep)))
+    (imageOK : HImage W M mem inc win image env e) =>
+  dist target (fun
+    (toPuts : HWalk hpPuts hbPuts hpScan)
+    (toScan : HWalk hpScan hbScan hpTest)
+    (toTest : HWalk hpTest hbTest hpPut)
+    (toPut : HWalk hpPut hbPut hpBump)
+    (toBump : HWalk hpBump hbBump hpBack)
+    (toBack : HWalk hpBack hbBack hpLeave)
+    (toLeave : HWalk hpLeave hbLeave hpPutsEnd)
+    (toStart : HWalk hpStart hbStart hpBanner)
+    (toBanner : HWalk hpBanner hbBanner hpShow)
+    (toShow : HWalk hpShow hbShow hpLine)
+    (toLine : HWalk hpLine hbLine hpError)
+    (toError : HWalk hpError hbError hpMbi)
+    (toMbi : HWalk hpMbi hbMbi hpCheck)
+    (toRefuse : HWalk hpRefuse hbRefuse hpBreak)
+    (toBreak : HWalk hpBreak hbBreak hpStop)
+    (toStop : HWalk hpStop hbStop hpDead)
+    (toPrint : HWalk hpPrint entryputByte hpAfterPrint)
+    (toHalt : HWalk hpHalt entrykHalt hpAfterHalt)
+    (leaBanner : HWalk hpBanner hbBannerRip hpBannerRip)
+    (leaError : HWalk hpError hbErrorRip hpErrorRip) =>
+  imageOK target (fun
+    (seePuts : HPlaced W M mem inc win image env e hpPuts hbPuts)
+    (seeScan : HPlaced W M mem inc win image env e hpScan hbScan)
+    (seeTest : HPlaced W M mem inc win image env e hpTest hbTest)
+    (seePut : HPlaced W M mem inc win image env e hpPut hbPut)
+    (seeBump : HPlaced W M mem inc win image env e hpBump hbBump)
+    (seeBack : HPlaced W M mem inc win image env e hpBack hbBack)
+    (seeLeave : HPlaced W M mem inc win image env e hpLeave hbLeave)
+    (seeStart : HPlaced W M mem inc win image env e hpStart hbStart)
+    (seeBanner : HLea W M mem inc win image env e hpBanner hbBanner hbBannerRip)
+    (seeShow : HPlaced W M mem inc win image env e hpShow hbShow)
+    (seeLine : HPlaced W M mem inc win image env e hpLine hbLine)
+    (seeError : HLea W M mem inc win image env e hpError hbError hbErrorRip)
+    (seeMbi : HPlaced W M mem inc win image env e hpMbi hbMbi)
+    (seeRefuse : HPlaced W M mem inc win image env e hpRefuse hbRefuse)
+    (seeBreak : HPlaced W M mem inc win image env e hpBreak hbBreak)
+    (seeStop : HPlaced W M mem inc win image env e hpStop hbStop)
+    (seePrint : HPlaced W M mem inc win image env e hpPrint entryputByte)
+    (seeHalt : HPlaced W M mem inc win image env e hpHalt entrykHalt)
+    (seeWelcome : HSpan W M mem inc win image (kLit W M e hpWelcome) (hCString hWelcomeText))
+    (seeWarning : HSpan W M mem inc win image (kLit W M e hpWarning) (hCString hWarningText)) =>
+    let actions := route W M mem inc win image env e port next claims dist imageOK;
+    let rules := hRules W M e go keep fwd back add actions;
+    let letters := hToString W M mem inc win image e byte read zero positive step;
+    let service := hServicePrint W M mem inc win image env e port byte low narrow shr above send wide rep sleep
+      next toPrint seePrint atPrint up wr rd ports;
+    let end := hServiceHalt W M mem inc win image env e port byte low narrow shr above send wide rep sleep next toHalt seeHalt atHalt;
+    compiled W M e go keep put byte stop (hTrans W M (kMachine W M port) (xFetch W M mem inc env))
+      wr rd gap up (hPrintSafe W M keep byte low send tx) (hPrintSame W M e byte low send ports) service end
+      (letters (lit hpWelcome) hWelcomeText hWelcomeOk seeWelcome)
+      (letters (lit hpWarning) hWarningText hWarningOk seeWarning) rules)))

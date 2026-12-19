@@ -1,0 +1,55 @@
+import HeadPC
+import HeadFlow
+
+# Word operations are the projections used by the existing XStep semantics.
+def HEq (W : Type1) (a b : W) : Prop := forall (P : W -> Prop), P a -> P b
+theorem hRefl (W : Type1) (a : W) : HEq W a a := fun (P : W -> Prop) (h : P a) => h
+theorem hFlip (W : Type1) (a b : W) (h : HEq W a b) : HEq W b a :=
+  h (fun (q : W) => HEq W q a) (hRefl W a)
+theorem hBoth (W : Type1) (a b c : W) (h : HEq W a b) (k : HEq W b c) : HEq W a c :=
+  k (HEq W a) h
+
+def hBig : XTape := xS32 bb0 b00 b00 b00
+def hLF : XTape := xS32 b0a b00 b00 b00
+def hExit : XTape := xS32 b7e b00 b00 b00
+
+def hFirst (W M : Type1) (e : XEnv W M XTest) (bp : W) : W :=
+  kAdd W M e bp (kLit W M e (xS8 bf8))
+def hSecond (W M : Type1) (e : XEnv W M XTest) (bp : W) : W :=
+  kAdd W M e bp (kLit W M e (xS8 bf0))
+def hSP (W M : Type1) (e : XEnv W M XTest) (bp : W) : W :=
+  kSub W M e bp (kLit W M e (xS8 b10))
+def hOuter (W M : Type1) (e : XEnv W M XTest) (bp : W) : W :=
+  kSub W M e bp (kLit W M e hBig)
+def hPush (W M : Type1) (e : XEnv W M XTest) (m : M) (sp pc : W) : M :=
+  kStore W M e m (kDown W M e sp) pc
+def hEnter (W M : Type1) (e : XEnv W M XTest) (m : M) (p caller v : W) : M :=
+  kStore W M e (kStore W M e m p caller) (hFirst W M e p) v
+
+def hStep (W M : Type1) (e : XEnv W M XTest) (q : W) : W :=
+  kAdd W M e q (kLit W M e (xS32 b01 b00 b00 b00))
+def hTest (W M : Type1) (e : XEnv W M XTest) (v yes no : W) : W :=
+  xEq W M XTest e v (kLit W M e xZero) W yes no
+
+def HZero (W M : Type1) (e : XEnv W M XTest) (v : W) : Prop :=
+  forall (y n : W), HEq W (hTest W M e v y n) y
+def HNonzero (W M : Type1) (e : XEnv W M XTest) (v : W) : Prop :=
+  forall (y n : W), HEq W (hTest W M e v y n) n
+
+def HPop (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (q : W), HEq W (kUp W M e (kDown W M e q)) q
+def HAddZero (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (q : W), HEq W (kAdd W M e q (kLit W M e xZero)) q
+
+# RIP is the end of LEA itself, not the end of its following frame store.
+def hWithRip (W M : Type1) (e : XEnv W M XTest) (r : W) : XEnv W M XTest :=
+  fun (T : Type1) (use : (XTape -> W) -> (XByte -> M -> W -> W) -> (XByte -> M -> W -> W -> M) ->
+    (XByte -> W -> W -> W) -> (XByte -> W -> W -> W -> W) -> (W -> W -> XBit) -> (W -> W -> XBit) ->
+    (M -> W -> W -> XTest) -> W -> T) => use (kLit W M e) (xRd W M XTest e) (xWr W M XTest e)
+      (xAlu W M XTest e) (xWide W M XTest e) (xEq W M XTest e) (xLt W M XTest e) (xFault W M XTest e) r
+
+def hRip (W M : Type1) (e : XEnv W M XTest) (r : XTape) : XEnv W M XTest :=
+  hWithRip W M e (kLit W M e r)
+
+def HRelative (W M : Type1) (e : XEnv W M XTest) (origin delta target : XTape) : Prop :=
+  HEq W (kAdd W M e (kLit W M e origin) (kLit W M e delta)) (kLit W M e target)

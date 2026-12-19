@@ -1,0 +1,49 @@
+import HeadLineLocal
+
+# The first RET resumes the second call site, not after the newline.
+# The same pushed word can now be reused with the second return PC.
+theorem hPrintLine (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W)
+    (tr : HTrans W M go) (wr : HWrites W M e keep) (rd : HReads W M e) (safe : HSend W M put keep)
+    (service : HRet W M e go keep put)
+    (t : XTape) (small : XFiniteTape t) (q at ret next : W)
+    (open : HCallPair W M e go keep at ret) (line : HCallLF W M e go keep ret next)
+    (loop : HPuts W M e go keep put byte q t) : HLine W M e go keep put byte t q at ret next :=
+  fun (m : M) (ok : keep m) (home : HCell W M e m (hMsg W M e) q) =>
+    let sp := hMainSP W M e;
+    let bp := hBase W M e;
+    let entry := kLit W M e hpPuts;
+    let lf := kLit W M e hLF;
+    let slot := hResume W M e;
+    let pushed := hPush W M e m sp ret;
+    let body := hPuts W M e put byte t q pushed;
+    let entered := wr slot b38 (hAtResume W M e) m ret ok;
+    let left := hPutsSafe W M e put byte keep wr safe t small q pushed entered;
+    let saved := rd slot b38 (hAtResume W M e) m ret;
+    let start := hBackTo W M e m at;
+    let mid := hBackTo W M e body ret;
+    let out := hBackTo W M e (hLine W M e put byte t q ret next m) next;
+    tr start mid out
+      (tr start (hInput W M e pushed bp slot entry q) mid (open m bp sp q ok home) (loop pushed ret entered saved))
+      (tr mid (hInput W M e (hPush W M e body sp next) bp slot (kLit W M e hpPrint) lf) out
+        (line body bp sp left) (service body bp sp lf next b38 left (hAtResume W M e)))
+
+theorem hReject (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) (stop : HEmit W M)
+    (tr : HTrans W M go) (wr : HWrites W M e keep) (safe : HSend W M put keep)
+    (msg : HWarning W M e go keep put byte) (close : HSStop W M e go keep)
+    (exit : HEnd W M e go keep stop) : HReject W M e go keep put byte stop :=
+  let lit := kLit W M e;
+  fun (m : M) (ok : keep m) (home : HCell W M e m (hMsg W M e) (lit hpWarning)) =>
+    let sp := hMainSP W M e;
+    let bp := hBase W M e;
+    let sent := hWarning W M e put byte m;
+    let live := hLineSafe W M e put byte keep wr safe hWarningText (hSpelled hWarningText hWarningOk)
+      (lit hpWarning) (lit hpBreak) (lit hpStop) m ok;
+    let pushed := hPush W M e sent sp (lit hpDead);
+    let start := hBackTo W M e m (lit hpRefuse);
+    let after := hBackTo W M e sent (lit hpStop);
+    let out := hHere W M e (hRefused W M e put byte stop m) bp (hResume W M e) (lit hpAfterHalt);
+    tr start after out (msg m ok home)
+      (tr after (hInput W M e pushed bp (hResume W M e) (lit hpHalt) (lit hExit)) out
+        (close sent bp sp live)
+        (exit pushed bp (hResume W M e) (lit hExit)
+          (wr (hResume W M e) b38 (hAtResume W M e) sent (lit hpDead) live)))

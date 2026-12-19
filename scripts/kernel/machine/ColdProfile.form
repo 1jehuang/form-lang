@@ -1,0 +1,68 @@
+import ColdLayout
+import ColdPrefix
+import ColdSlice
+import ModeGate
+import RawFrame
+import ColdEndpoint
+
+# A physical run exists from every concrete register file at the ELF
+# entry. No source path, loop termination, next-state or future fetch
+# premise. The hypotheses specify the word/field interpretation, initial
+# instruction image, write windows and availability of ISA rules.
+def CProfile (postcondition : CResult) (nl np ng : XCount) (a b : XByte) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (narrow : W -> W) (alu : XByte -> W -> W -> W)
+    (sys : XByte -> M -> W -> M) (cr : M -> W) (lo hi : M -> W -> W)
+    (msr : M -> W -> W -> W -> M) (out : M -> XByte -> W -> M)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M) (port : KPort W M)
+    (word land block table : XCount -> W),
+  let arg := get b03 image;
+  let param := narrow arg;
+  let keep := FKeep W M byte win image;
+  let ok := fAway W inc win;
+  let pre := CToken W M get arg;
+  let post := CToken W M get param;
+  let site := CEnabled W M e byte inc win image port;
+  let small := kgDecode W M e get put;
+  let big := kmDecode W M e get put narrow alu sys cr lo hi msr out;
+  forall (law : FWriteLaw W M e byte inc) (next : CSuccessor W M e inc) (add : CRelative W M e)
+    (bits : forall (v : W), RBit (kgBit W M e v))
+    (eq : forall (v : W), RBit (xEq W M XTest e v (kLit W M e xZero)))
+    (leafMap : CLeafArray W M e nl word land)
+    (pageMap : CPageArray W M e alu np word block)
+    (gateMap : CGateArray W M e alu ng word table)
+    (fixed : CSmallFixed W M e ok) (fields : CLargeFixed W M e ok)
+    (leaves : CSmallWindow W M e ok nl land)
+    (region : CPageWindow W M e alu ok np block)
+    (gates : CGateWindow W M e alu ok ng table)
+    (room : ok b08 (kDown W M e (cTop W M e)))
+    (putRam : RPut W M keep put) (sysRam : RPut W M keep sys)
+    (msrRam : forall (m : M) (x y z : W), keep m -> keep (msr m x y z))
+    (outRam : forall (m : M) (p : XByte) (v : W), keep m -> keep (out m p v))
+    (lens : CBXWrite W M get put) (flags : CBXFlags W M put pre)
+    (wrOld : CBXStore W M e pre) (wrNew : CBXStore W M e post)
+    (sysOld : RPut W M pre sys) (sysNew : RPut W M post sys)
+    (msrOld : forall (m : M) (x y z : W), pre m -> pre (msr m x y z))
+    (msrNew : forall (m : M) (x y z : W), post m -> post (msr m x y z))
+    (outNew : forall (m : M) (p : XByte) (v : W), post m -> post (out m p v))
+    (setupOn : site (kAddr W M e b0c b00) entrySetup small)
+    (leafOn : site (kAddr W M e b92 b00) entrybootLeaf small)
+    (dataOn : site (kAddr W M e bae b00) entrybootLeafData small)
+    (storeOn : site (kAddr W M e bb9 b00) entrybootLeafStore small)
+    (pagesOn : site (kAddr W M e bd8 b00) entrybootPages big)
+    (longOn : site (kAddr W M e b25 b01) entrybootLong big)
+    (gateOn : site (kAddr W M e b87 b01) entrybootGate big)
+    (whole : CLoaded W M byte inc win image (kAddr W M e b0c b00) (cAtSetup a b))
+    (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    postcondition W M e byte inc win image port param
+      (xState W M image bp sp (kAddr W M e b0c b00) ax di si dx cx r8 r9 cf zf)
+
+def CBoot (nl np ng : XCount) (a b : XByte) : Prop :=
+  CProfile (cHanded (cTarget a b)) nl np ng a b
+
+# This proposition binds the CALL in the file to the physical-run
+# theorem: it is not enough for the call to have the right length, or
+# for the emitter and decoder to agree about the displacement alone.
+def CLaunched (pc code ret target : XTape) : Prop := forall (P : Prop),
+  (forall (a b : XByte), CDisplacement a b pc code ret target ->
+    CBoot cLeafCount cPageCount cGateCount a b -> P) -> P

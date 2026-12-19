@@ -33,6 +33,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/KernelRun.form
 ./form --check scripts/kernel/machine/FrameCold.form
 ./form --check scripts/kernel/machine/ColdLink.form
+./form --check scripts/kernel/machine/HeadComplete.form
 ./form --check scripts/kernel/machine/LimitFull.form
 ./form --check scripts/kernel/machine/DriveKernel.form
 ./form --check scripts/kernel/machine/TrapMasks.form
@@ -158,6 +159,44 @@ fixed across the handoff. Mode and instruction availability, mapped RAM,
 port and register semantics are still explicit platform contracts. The
 proof does not establish that the loader met them, that all the installed
 mappings implement a security policy or that every request has a safe path.
+
+### From kernelStart through the first boot test
+
+The boot proof continues past the CALL. It constructs an execution of
+the generated prologue, the call of `kPuts`, its entire byte loop, newline,
+return and the test of the saved boot argument. It does not assume a
+source trace for that execution.
+
+* For every boot argument the [joined run](../scripts/kernel/machine/HeadEntered.form)
+  emits `Form Kernel: x86_64` followed by LF. The saved frame pointer,
+  argument and outer return word are still readable. The next PC for a
+  nonzero argument is the start of the next check, **not** a claim that
+  the boot data have passed validation.
+* For a zero argument the **same** run continues through
+  `Form Kernel: invalid boot data` and LF, then `kHalt(126)`. The
+  [port effects](../scripts/kernel/machine/HeadIO.form) use four writes to
+  `0xe9` per character (`03 01 00 byte`), then `04 01 00 7e` and a wide
+  write to `0xf4` (127 under the usual word interpretation). This ends at
+  the PC after the OUT. It does not assume the machine powers off.
+
+[QuoteHead](../scripts/kernel/machine/QuoteHead.awk) binds 16 generated
+rows, both assembly services, the relative addresses, and the two
+NUL-terminated strings to the linked file. The proof follows current-RAM
+fetches with the original protected window. [HSystem](../scripts/kernel/machine/HeadSystem.form)
+requires the loaded spans, word, displacement, byte-read, register and
+port laws, and memory permissions and readback for nine eight-byte stack
+slots. The slot addresses used by the execution are proved, not supplied
+as a step trace. Any output observer respecting the primitive writes and
+unaffected by stack stores sees the stated byte order.
+
+The [final application](../scripts/kernel/machine/HeadComplete.form) is
+modular. The generated `verifiedStart` theorem in `Brought.form` consumes
+six typed proofs: `broughtUp` at the same CALL and callee, `hRoute`,
+`hCompiled`, `hLaunch`, `hProgram` and `hKernel`. The driver requires Form
+to check each export as well as their composition. This keeps each
+import closure within the checker limits. Regression tests change both
+the input and ELF to the same wrong string and separately remove the
+final application. Neither passes the gate.
 
 ### Protected execution from the loaded entry
 

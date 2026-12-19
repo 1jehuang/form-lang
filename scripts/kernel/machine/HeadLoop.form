@@ -1,0 +1,55 @@
+import HeadGaps
+
+# The nested CALL writes the true return PC. The nonzero arm then
+# performs the output, pointer writeback, and backward jump.
+def hTurn (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (q v : W) (m : M) : M :=
+  let save := kStore W M e m (hData W M e) v;
+  let pushed := hPush W M e save (hLoopSP W M e) (kLit W M e hpBump);
+  kStore W M e (put v pushed) (hPtr W M e) (hStep W M e q)
+
+def hLoop (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (byte : XByte -> W) (t : XTape) : W -> M -> M :=
+  t (W -> M -> M)
+    (fun (c : XByte) (rest : W -> M -> M) (q : W) (m : M) =>
+      rest (hStep W M e q) (hTurn W M e put q (byte c) m))
+    (fun (q : W) (m : M) => kStore W M e m (hData W M e) (byte b00))
+
+def hOpen (W M : Type1) (e : XEnv W M XTest) (q : W) (m : M) : M :=
+  hEnter W M e m (hFrame W M e) (hBase W M e) q
+
+def hPuts (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (byte : XByte -> W) (t : XTape) (q : W) (m : M) : M :=
+  hLoop W M e put byte t q (hOpen W M e q m)
+
+def HPresent (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop) (q v : W) : Prop :=
+  forall (m : M), keep m -> HChar W M e m q v
+
+# A logical C string, including a final zero in RAM but not in the output.
+def HString (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop) (byte : XByte -> W)
+    (q : W) (t : XTape) : Prop :=
+  forall (P : W -> XTape -> Prop),
+    (forall (p : W), HPresent W M e keep p (byte b00) -> HZero W M e (byte b00) -> P p xEmpty) ->
+    (forall (p : W) (v : XByte) (a : XTape), HPresent W M e keep p (byte v) -> HNonzero W M e (byte v) ->
+      P (hStep W M e p) a -> P p (xJoin (x1 v) a)) -> P q t
+
+def hAgain (W M : Type1) (e : XEnv W M XTest) (m : M) : HAt W M :=
+  hHere W M e m (hFrame W M e) (hLoopSP W M e) (kLit W M e hpScan)
+def hBackTo (W M : Type1) (e : XEnv W M XTest) (m : M) (pc : W) : HAt W M :=
+  hHere W M e m (hBase W M e) (hMainSP W M e) pc
+
+def HTurn (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) : Prop :=
+  forall (q v : W) (m : M), keep m -> HCell W M e m (hPtr W M e) q -> HChar W M e m q v ->
+    HNonzero W M e v -> go (hAgain W M e m) (hAgain W M e (hTurn W M e put q v m))
+
+def HLast (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) : Prop :=
+  forall (q v ret : W) (m : M), keep m -> HCell W M e m (hPtr W M e) q -> HChar W M e m q v ->
+    HZero W M e v -> HCell W M e m (hFrame W M e) (hBase W M e) -> HCell W M e m (hResume W M e) ret ->
+    go (hAgain W M e m) (hBackTo W M e (kStore W M e m (hData W M e) v) ret)
+
+def HRepeat (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) (q : W) (t : XTape) : Prop :=
+  forall (m : M) (ret : W), keep m -> HCell W M e m (hPtr W M e) q ->
+    HCell W M e m (hFrame W M e) (hBase W M e) -> HCell W M e m (hResume W M e) ret ->
+    go (hAgain W M e m) (hBackTo W M e (hLoop W M e put byte t q m) ret)
+
+def HPuts (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) (q : W) (t : XTape) : Prop :=
+  forall (m : M) (ret : W), keep m -> HCell W M e m (hResume W M e) ret ->
+    go (hInput W M e m (hBase W M e) (hResume W M e) (kLit W M e hpPuts) q)
+      (hBackTo W M e (hPuts W M e put byte t q m) ret)

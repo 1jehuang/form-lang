@@ -64,6 +64,18 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_output_prefix(self):
+        self.check_mutations([
+            ('HeadTurn', 'HeadTurn', 'linePut saved bp sp v', 'linePut saved bp sp q', 'hRunTurn'),
+            ('HeadReturn', 'HeadReturn', 'linePuts m bp sp q ok', 'linePuts m bp sp ret ok', 'hRunPuts'),
+            ('HeadSlots', 'HeadSlots', 'pc (result caller)', 'pc (result ret)', 'hRuleLeave'),
+            ('HeadData', 'HeadData', 'cons p v s (hsdPresent', 'cons (inc p) v s (hsdPresent', 'hToString'),
+            ('HeadPacket', 'HeadPacket', 'act m bp sp di ok', 'act m bp sp bp ok', 'hRuleHalt'),
+            ('HeadPoints', 'HeadPoints', 'resume frame ptr data link', 'resume frame data ptr link', 'hPoint'),
+            ('HeadState', 'HeadState', 'nz (lit hpRefuse) (lit hpCheck)', 'nz (lit hpCheck) (lit hpRefuse)', 'hProgress'),
+            ('HeadLoopObs', 'HeadLoopObs', 'logged pushed v goal', 'logged pushed q goal', 'hLogLoop'),
+        ])
+
     def test_generated_dispatch(self):
         self.check_mutations([
             ('DriveFeeds', 'DriveFeeds', '(dfArg5 l live)', '(dfArg6 l live)', 'dFeeds'),
@@ -152,6 +164,7 @@ class LinkedBytes(unittest.TestCase):
             self.assertIn(error, log)
             if error != PROOF:
                 self.assertNotIn(PROOF, log)
+        return log
 
     def flip(self, path, offset, mask=1, error=PROOF):
         data = bytearray(path.read_bytes())
@@ -267,6 +280,41 @@ class LinkedBytes(unittest.TestCase):
         self.assertIn(pin, script.read_text())
         script.write_text(script.read_text().replace(pin, digest()))
         reject(PROOF)
+
+    def test_entry_receipt(self):
+        # Preserve lengths and edit the source AND the ELF identically.
+        # Even a correct translation of the wrong message must not
+        # satisfy the independent startup postcondition.
+        script = self.work / 'machine' / CHECK.name
+        shutil.copytree(CHECK.parent, script.parent)
+        for src in CHECK.parent.parent.glob('*.form'):
+            shutil.copyfile(src, self.work / src.name)
+        source = self.work / 'Supervisor.form'
+        original = source.read_text()
+        candidate = self.work / KERNEL.name
+        for symbol, text in [('banner', 'Form Kernel: x86_64'),
+                             ('setupError', 'Form Kernel: invalid boot data')]:
+            with self.subTest(symbol=symbol):
+                off, _ = locate(KERNEL, symbol)
+                data = bytearray(KERNEL.read_bytes())
+                self.assertEqual(data[off:off + len(text) + 1], text.encode() + b'\0')
+                self.assertEqual(original.count(text), 1)
+                altered = 'f' + text[1:]
+                data[off:off + len(text)] = altered.encode()
+                candidate.write_bytes(data)
+                source.write_text(original.replace(text, altered))
+                log = self.check(candidate, kernel=True, script=script, error=PROOF)
+                self.assertIn('declaration started failed type checking', log)
+        source.write_text(original)
+        # Keep all 16 code and 20 address proofs, but omit their final
+        # application. A valid but incomplete module cannot authorize it.
+        quote = script.parent / 'QuoteHead.awk'
+        lines = quote.read_text().splitlines(keepends=True)
+        marker = 'print "theorem verifiedStart :'
+        self.assertEqual(sum(marker in line for line in lines), 1)
+        quote.write_text(''.join(line for line in lines if marker not in line))
+        self.check(KERNEL, kernel=True, script=script,
+                   error='incomplete machine evidence: Brought.verifiedStart')
 
     def test_boot_target(self):
         # Keep the real instruction intact. A bad destination in the

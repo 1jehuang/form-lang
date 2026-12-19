@@ -1,0 +1,91 @@
+import ColdRange
+import PageGate
+import Footprint
+
+# Down, test, step and first slot are the exact expressions of the linked
+# programs. Keep the 32-bit and 64-bit ALU cases separate.
+def cLeafDown (W M : Type1) (e : XEnv W M XTest) : W -> W :=
+  kgDec W M e
+def cLeafTest (W M : Type1) (e : XEnv W M XTest) : W -> XBit :=
+  fun (c : W) => kgBit W M e (cLeafDown W M e c)
+def cLeafNext (W M : Type1) (e : XEnv W M XTest) : W -> W :=
+  fun (i : W) => kgAdd W M e i (kgLit W M e b08 b00 b00 b00)
+def cLeafCX (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e b00 b04 b00 b00
+def cLeafDI (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e b00 bb0 b12 b00
+
+def cPageDown (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (c : W) => alu b02 c (kLit W M e (x4 b01 b00 b00 b00))
+def cPageTest (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> XBit :=
+  fun (c : W) => xEq W M XTest e (cPageDown W M e alu c) (kLit W M e xZero)
+def cPageNext (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (i : W) => alu b01 i (kLit W M e (x4 b08 b00 b00 b00))
+def cPageCX (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e bfe b05 b00 b00
+def cPageDI (W M : Type1) (e : XEnv W M XTest) : W := kgLit W M e b10 b80 b12 b00
+
+def cGateDown (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (c : W) => alu b09 c (kLit W M e (x4 b01 b00 b00 b00))
+def cGateTest (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> XBit :=
+  fun (c : W) => xEq W M XTest e (cGateDown W M e alu c) (kLit W M e xZero)
+def cGateNext (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) : W -> W :=
+  fun (i : W) => alu b01 i (kLit W M e (x4 b10 b00 b00 b00))
+def cGateCX (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x4 b21 b00 b00 b00)
+def cGateDI (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x4 b70 b30 b12 b00)
+
+def cTop (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x4 b00 bd0 b16 b00)
+
+# Index i means the slot for the i-th remaining iteration. Only local
+# numeric laws, the two literal encodings and the stride are inputs.
+def CArray (W : Type1) (down next : W -> W) (test : W -> XBit) (stay leave : XBit)
+    (word addr : XCount -> W) (n : XCount) (cx base : W) : Prop := forall (P : Prop),
+  (CWord W (word n) cx -> CWord W (addr n) base ->
+    CUnits W down test stay leave word n -> CStride W next addr n -> P) -> P
+
+def CGateArray (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W)
+    (cap : XCount) (word addr : XCount -> W) : Prop := CArray W (cGateDown W M e alu) (cGateNext W M e alu) (cGateTest W M e alu)
+  xFalse xTrue word addr cap (cGateCX W M e) (cGateDI W M e)
+
+def CLeafArray (W M : Type1) (e : XEnv W M XTest)
+    (cap : XCount) (word addr : XCount -> W) : Prop := CArray W (cLeafDown W M e) (cLeafNext W M e) (cLeafTest W M e)
+  xTrue xFalse word addr cap (cLeafCX W M e) (cLeafDI W M e)
+
+def CPageArray (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W)
+    (cap : XCount) (word addr : XCount -> W) : Prop := CArray W (cPageDown W M e alu) (cPageNext W M e alu) (cPageTest W M e alu)
+  xFalse xTrue word addr cap (cPageCX W M e) (cPageDI W M e)
+
+def CSmallFixed (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) : Prop :=
+  forall (P : Prop), (ok b04 (kgLit W M e b00 b40 b12 b00) ->
+      ok b04 (kgLit W M e b00 b50 b12 b00) ->
+      ok b04 (kgLit W M e b00 b60 b12 b00) ->
+      ok b04 (kgLit W M e b08 b60 b12 b00) ->
+      ok b04 (kgLit W M e b00 b48 b12 b00) ->
+      ok b04 (kgLit W M e b00 b70 b12 b00) ->
+      ok b04 (kgLit W M e b08 b70 b12 b00) ->
+      ok b04 (kgLit W M e b10 b70 b12 b00) ->
+      ok b04 (kgLit W M e b00 b80 b12 b00) ->
+      ok b04 (kgLit W M e b04 b80 b12 b00) ->
+      ok b04 (kgLit W M e b08 b80 b12 b00) ->
+      ok b04 (kgLit W M e b0c b80 b12 b00) -> P) -> P
+
+def CSmallWindow (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (cap : XCount) (addr : XCount -> W) : Prop :=
+  forall (j : XCount), CPositive j -> CBelow j cap ->
+    forall (P : Prop), (ok b04 (addr j) ->
+      ok b04 (kgAdd W M e (addr j) (kgLit W M e b04 b00 b00 b00)) -> P) -> P
+
+def CLargeFixed (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) : Prop :=
+  forall (P : Prop), ((ok b08 (kLit W M e (x4 b04 b30 b12 b00))) ->
+    (ok b02 (kLit W M e (x4 b66 b30 b12 b00))) ->
+    (ok b02 (kLit W M e (x4 b2a b20 b12 b00))) ->
+    (ok b01 (kLit W M e (x4 b2c b20 b12 b00))) -> P) -> P
+
+def CPageWindow (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W)
+    (ok : FPermit W) (cap : XCount) (addr : XCount -> W) : Prop :=
+  forall (j : XCount), CPositive j -> CBelow j cap ->
+  forall (P : Prop), ((ok b04 (addr j)) ->
+    (ok b04 (alu b01 (addr j) (kLit W M e (x4 b04 b00 b00 b00)))) -> P) -> P
+
+def CGateWindow (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W)
+    (ok : FPermit W) (cap : XCount) (addr : XCount -> W) : Prop :=
+  forall (j : XCount), CPositive j -> CBelow j cap ->
+  forall (P : Prop), ((ok b02 (addr j)) ->
+    (ok b04 (alu b0a (addr j) (kLit W M e (x4 b02 b00 b00 b00)))) ->
+    (ok b02 (alu b0a (addr j) (kLit W M e (x4 b06 b00 b00 b00)))) -> P) -> P
