@@ -1,4 +1,4 @@
-import FormLang.Machine.Admission
+import FormLang.Machine.Kernel
 
 namespace FormLang.Machine.StackRank
 open Proc

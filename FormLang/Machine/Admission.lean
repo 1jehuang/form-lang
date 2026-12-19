@@ -1,20 +1,23 @@
 import FormLang.Machine.PrefixSites
 import FormLang.Machine.ReturnIface
+import FormLang.Machine.StackRank
 
 namespace FormLang.Machine.Kernel
 open Proc
 
 /-- Artifact admission includes ABI uses as well as the text and data image.
-There is no success path after a prefix-window or call-result failure. -/
+There is no success path after a prefix-window, stack-price or call-result failure. -/
 def admit (i : Inputs) (f : File) : Except String Image := do
   let k ← check i f
   if !ReturnIface.accept k then throw "capture of a void primitive result"
   if !PrefixSites.accept k then throw "invalid prefix argument or transfer into scan window"
+  if !StackRank.accept k then throw "stack budget not certified"
   return k
 
 structure Admitted (i : Inputs) (f : File) (k : Image) : Prop extends Certified i f k where
   returns : ReturnIface.accept k = true
   windows : PrefixSites.accept k = true
+  stack : StackRank.accept k = true
 
 variable {i : Inputs} {f : File} {k : Image}
 
@@ -24,9 +27,10 @@ theorem admitted (h : admit i f = .ok k) : Admitted i f k := by
   | error e => rw [c] at h; contradiction
   | ok v =>
     rw [c] at h
-    cases a : ReturnIface.accept v <;> cases b : PrefixSites.accept v <;>
-      simp [Bind.bind,Except.bind,a,b,pure,Except.pure] at h
+    cases a : ReturnIface.accept v <;> simp [Bind.bind,Except.bind,a,pure,Except.pure] at h
+    cases b : PrefixSites.accept v <;> simp [b] at h
+    cases g : StackRank.accept v <;> simp [g] at h
     subst v
-    exact ⟨certified c,a,b⟩
+    exact ⟨certified c,a,b,g⟩
 
 end FormLang.Machine.Kernel

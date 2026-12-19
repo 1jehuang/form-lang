@@ -4,7 +4,7 @@ open Proc Spine GateOrigins
 
 variable {i : Inputs} {f : File} {k : Kernel.Image} {sz : Sizes} {top : Nat} {s : Site} {x y : Out}
 
-theorem active (h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : Ceiling top)
+theorem active (_h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : Ceiling top)
     (loc : At k sz top x (.site s)) (allow : Allowed f top x.frame s.stmt)
     (step : Observable.Step s x y) {n slots} (entry : s.stmt = .enter n slots) :
     Active k sz top y.frame s.owner := by

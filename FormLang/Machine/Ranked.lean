@@ -56,7 +56,7 @@ private theorem conflict (h : ¬Separated f k s e) : Reason f k s e := by
     | _ => exact (h trivial).elim
 
 /-- This is a bound on *outstanding* recursion, not a fuel or time bound. -/
-theorem first (file : Kernel.admit i f = .ok k) (rank : StackRank.accept k = true)
+theorem first (file : Kernel.admit i f = .ok k)
     (w : World) (n : Nat) :
     let z := Preflight.first f k w n
     z.index < n → Reason f k z.state (w.input z.index) := by
@@ -69,7 +69,7 @@ theorem first (file : Kernel.admit i f = .ok k) (rank : StackRank.accept k = tru
     (fun j lo => interval.all j (Nat.zero_le _) lo)
   have l : Link f k sz w.ram z.state t := by rw [show z.state = _ from interval.atStop]; exact link
   by_cases sep : Separated f k z.state (w.input z.index)
-  · have deep : ¬Limited k z.state := fun lim => bad (allowed h (sound rank) size l lim sep)
+  · have deep : ¬Limited k z.state := fun lim => bad (allowed h (sound h.stack) size l lim sep)
     unfold Limited at deep
     cases eq : z.state.out.next with
     | outside => rw [eq] at deep; exact (deep trivial).elim
@@ -82,7 +82,7 @@ theorem first (file : Kernel.admit i f = .ok k) (rank : StackRank.accept k = tru
       exact .recursion eq (by omega : 774 ≤ d) live (CutSlots.slots l.ceiling live)
   exact conflict sep
 
-theorem safe (file : Kernel.admit i f = .ok k) (rank : StackRank.accept k = true)
+theorem safe (file : Kernel.admit i f = .ok k)
     {n : Nat} (depth : ∀ j < n, Limited k (spec f k w j))
     (addresses : ∀ j < n, Separated f k (spec f k w j) (w.input j)) :
     EndToEnd.Defined f k w n := by
@@ -98,17 +98,17 @@ theorem safe (file : Kernel.admit i f = .ok k) (rank : StackRank.accept k = true
     obtain ⟨t,_,link⟩ := linked h (sz := sz) size before
     have eq : j = n := by omega
     subst j
-    exact allowed h (sound rank) size link (depth n lt) (addresses n lt)
+    exact allowed h (sound h.stack) size link (depth n lt) (addresses n lt)
 
 /-- On every admitted world with separated source accesses and bounded
     simultaneous recursion, execution agrees forever, including on faults,
     waits and user reentry. There is no dynamic target-side hypothesis. -/
-theorem execution (file : Kernel.admit i f = .ok k) (rank : StackRank.accept k = true)
+theorem execution (file : Kernel.admit i f = .ok k)
     (depth : ∀ j, Limited k (spec f k w j))
     (addresses : ∀ j, Separated f k (spec f k w j) (w.input j)) :
     (fun n => (machine f k w n).map readCPU) = (fun n => some (readSpec (spec f k w n))) := by
   funext n
-  exact (execute file (safe file rank (w := w) (n := n) (fun j _ => depth j)
+  exact (execute file (safe file (w := w) (n := n) (fun j _ => depth j)
     (fun j _ => addresses j))).1
 
 end FormLang.Machine.Ranked

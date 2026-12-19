@@ -17,7 +17,7 @@ private theorem safe {g : Frame} {st : Stmt} {n : Nat} (sm : Ceiling top)
     have bound := sm.small
     rcases he with rfl | rfl <;> simp [UInt64.toNat_add] <;> omega
 
-theorem active (h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : Ceiling top)
+theorem active (_h : Kernel.Admitted i f k) (sizes : Sized k sz) (sm : Ceiling top)
     (loc : At k sz top x (.site s)) (allow : Allowed f top x.frame s.stmt)
     (step : Observable.Step s x y) (body : BodyGuard.Body s.stmt) : Active k sz top y.frame s.owner := by
   have old : Active k sz top x.frame s.owner := by
