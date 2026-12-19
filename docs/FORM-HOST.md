@@ -157,6 +157,11 @@ arenas and invoke Linux. This is not a sandbox for untrusted tools.
 
 [Compilation](../bootstrap/compile.form) resolves sibling imports, separates
 the program from its proofs and checks declarations against the same build.
+The root source and each imported module hold at most 131072 bytes and the
+import closure at most 786432 source bytes. Each overflow has its own error
+(303 root, 304 module, 305 closure). The number of imports has no separate
+limit. `host.txt` itself may hold 32999 bytes, copied to RAM[300000,333000)
+below the archive names. See `scripts/test-form-reader.py`.
 The [SIMD pass](../bootstrap/simd.form) finalizes rows and payload before
 checking. [Proof framing](../bootstrap/proofs.form) supplies the ISA words,
 normalized program and RV64 payload from offset `0x5000`. The parser expands
