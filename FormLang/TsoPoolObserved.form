@@ -1,0 +1,151 @@
+import TsoPoolBin
+
+# Port of Lean FormLang.Sys.Tso.Pool.recycle_observed (named
+# pool_recycle_observed: TsoAlloc already owns recycle_observed). Statement:
+# RO (succ n64) n64 n63, i.e. exists s, PRun 65 s, held 1 64, not held 0 64,
+# held 0 63. The witness run is built with TsoPool's pe_* constructors; every
+# comparison on a frame index or count is discharged in BinNat (tb_nleB,
+# tb_neq_complete, pb_carve, pb_release, pb_alloc). Unary 64/65 is reached only
+# by the final transport. Lemmas stay generic in the symbolic slot/mark values
+# (z w) so the checker never evaluates unary division at 64.
+theorem ro_hy : Holds yes := fun (P : Bit -> Prop) (x : P yes) => x
+theorem ro_nc (P : Nat -> Prop) (z : P zero) (s : forall (j : Nat), P (succ j)) : forall (k : Nat), P k :=
+  natInd P z (fun (j : Nat) (ih : P j) => s j)
+theorem ro_lt (a b : N) (h : Holds (nleB (nadd a tbOne) b)) : Lt (val a) (val b) :=
+  @eq_subst Nat (val (nadd a tbOne)) (succ (val a)) (fun (z : Nat) => Holds (leb z (val b))) (nadd_sound a tbOne)
+    (@eq_subst Bit (nleB (nadd a tbOne) b) (leb (val (nadd a tbOne)) (val b)) (fun (z : Bit) => Holds z) (tb_nleB (nadd a tbOne) b) h)
+theorem ro_neq (a b : N) (h : Eq Bit (neq a b) no) : Not (Eq Nat (val a) (val b)) :=
+  fun (e : Eq Nat (val a) (val b)) => tb_no_false (@eq_subst Bit (neq a b) no (fun (z : Bit) => Holds z) h (tb_neq_complete a b e)) Falsity
+
+def roB64 : N := nadd b63 tbOne
+def roB65 : N := nadd roB64 tbOne
+def roK63 : Nat := val b63
+def roK64 : Nat := val roB64
+def roK65 : Nat := val roB65
+def roBm1 : BL := blcons tbOne blnil
+def roE : N := nadd (bget roBm1 one) roB65
+def roBm2 : BL := blcons tbOne (blcons roE blnil)
+def roMW : N := bmarkW (bget roBm2 (bslot roB64)) (val (lowK six roB64))
+def roBm8 : BL := blcons tbOne (blcons roE (blcons nz (blcons roMW blnil)))
+
+def rs1 : PS := mkP (upd (pm pstart) zero one) (pbuf pstart) (aput Bit (pins pstart) zero yes) (pheld pstart)
+def rs2 : PS := withH (writeP rs1 zero one (val roE)) (grantRange (pheld rs1) zero (view rs1 zero one) (val roE))
+def rV : Nat := mark (view rs2 zero) roK64
+def rs3P : Nat -> Nat -> PS := fun (z w : Nat) => withH (writeP rs2 zero z w) (revoke (pheld rs2) roK64)
+def rs4P : Nat -> Nat -> PS := fun (z w : Nat) => withI (writeP (rs3P z w) zero zero zero) (aput Bit (pins (rs3P z w)) zero no)
+def rb5P : Nat -> Nat -> Buf := fun (z w : Nat) => bcons z w (bcons zero zero bnil)
+def rb6 : Buf := bcons zero zero bnil
+def rs5P : Nat -> Nat -> PS := fun (z w : Nat) => mkP (upd (pm (rs4P z w)) one (val roE)) (aput Buf (pbuf (rs4P z w)) zero (rb5P z w)) (pins (rs4P z w)) (pheld (rs4P z w))
+def rs6P : Nat -> Nat -> PS := fun (z w : Nat) => mkP (upd (pm (rs5P z w)) z w) (aput Buf (pbuf (rs5P z w)) zero rb6) (pins (rs5P z w)) (pheld (rs5P z w))
+def rs7P : Nat -> Nat -> PS := fun (z w : Nat) => mkP (upd (pm (rs6P z w)) zero zero) (aput Buf (pbuf (rs6P z w)) zero bnil) (pins (rs6P z w)) (pheld (rs6P z w))
+def rs8P : Nat -> Nat -> PS := fun (z w : Nat) => mkP (upd (pm (rs7P z w)) zero one) (pbuf (rs7P z w)) (aput Bit (pins (rs7P z w)) one yes) (pheld (rs7P z w))
+def roZ : Nat := slot roK64
+def rs8 : PS := rs8P roZ rV
+def roA : Nat := bslot roB64
+def roV : Nat := val (bclearW (bget roBm8 (bslot roB64)) (val (lowK six roB64)))
+def rs9 : PS := withH (writeP rs8 one roA roV) (grant (pheld rs8) one roK64)
+
+def roHF : Nat -> Nat -> Heap := fun (z w : Nat) => upd (upd (upd (upd (upd zf zero one) one (val roE)) z w) zero zero) zero one
+theorem ro_h1 : HRel roBm1 (view rs1 zero) :=
+  ro_nc (fun (k : Nat) => Eq Nat (val (bget roBm1 k)) (view rs1 zero k)) (eq_refl one) (fun (j : Nat) => eq_refl zero)
+theorem ro_h2 : HRel roBm2 (view rs2 zero) :=
+  ro_nc (fun (k : Nat) => Eq Nat (val (bget roBm2 k)) (view rs2 zero k)) (eq_refl one)
+    (ro_nc (fun (k : Nat) => Eq Nat (val (bget roBm2 (succ k))) (view rs2 zero (succ k))) (eq_refl (val roE)) (fun (j : Nat) => eq_refl zero))
+theorem ro_h8a : HRel roBm8 (roHF (bslot roB64) (val roMW)) :=
+  ro_nc (fun (k : Nat) => Eq Nat (val (bget roBm8 k)) (roHF (bslot roB64) (val roMW) k)) (eq_refl one)
+    (ro_nc (fun (k : Nat) => Eq Nat (val (bget roBm8 (succ k))) (roHF (bslot roB64) (val roMW) (succ k))) (eq_refl (val roE))
+      (ro_nc (fun (k : Nat) => Eq Nat (val (bget roBm8 (succ (succ k)))) (roHF (bslot roB64) (val roMW) (succ (succ k)))) (eq_refl zero)
+        (ro_nc (fun (k : Nat) => Eq Nat (val (bget roBm8 (succ (succ (succ k))))) (roHF (bslot roB64) (val roMW) (succ (succ (succ k))))) (eq_refl (val roMW))
+          (fun (j : Nat) => eq_refl zero))))
+theorem ro_mw : Eq Nat (val roMW) rV :=
+  @eq_subst Nat (natMod roK64 n64) (val (lowK six roB64)) (fun (z : Nat) => Eq Nat (val (bmarkW (bget roBm2 (bslot roB64)) z)) rV)
+    (@eq_symm Nat (val (lowK six roB64)) (natMod roK64 n64) (pb_mod roB64))
+    (pb_mark (view rs2 zero) roK64 (bget roBm2 (bslot roB64)) (pb_cell roBm2 (view rs2 zero) ro_h2 roB64))
+theorem ro_h8g (z w : Nat) (h : HRel roBm8 (roHF z w)) : HRel roBm8 (view (rs8P z w) one) := h
+theorem ro_h8 : HRel roBm8 (view rs8 one) := ro_h8g roZ rV
+   (@eq_subst Nat (val roMW) rV (fun (w : Nat) => HRel roBm8 (roHF roZ w)) ro_mw
+    (@eq_subst Nat (bslot roB64) (slot roK64) (fun (z : Nat) => HRel roBm8 (roHF z (val roMW))) (pb_slot roB64) ro_h8a))
+
+def roAl : Nat -> Heap -> AR := alloc roK65
+def roCv : Nat -> Heap -> PO := carve roK65
+def roRl : Heap -> Nat -> Bit := release roK65
+def roEv : PS -> PS -> Prop := PEventG roAl roCv roRl
+theorem ro_e1 : roEv pstart rs1 := pe_acq roAl roCv roRl pstart zero (eq_refl (rsome (upd (aregs zero) three zero) bnil (upd (pm pstart) zero one)))
+theorem ro_ok2 : Eq PO (carve roK65 roK65 (view rs1 zero)) (psome (val roE)) :=
+  @eq_subst PO (poOf (bcarve roB65 roB65 roBm1)) (carve roK65 roK65 (view rs1 zero)) (fun (z : PO) => Eq PO z (psome (val roE))) (pb_carve roB65 roB65 roBm1 (view rs1 zero) ro_h1) (eq_refl (psome (val roE)))
+theorem ro_e2 : roEv rs1 rs2 := pe_carve roAl roCv roRl rs1 zero roK65 (val roE) ro_hy ro_ok2
+theorem ro_lt64 : Holds (nleB (nadd roB64 tbOne) roE) := decide
+theorem ro_lt63 : Holds (nleB (nadd b63 tbOne) roE) := decide
+theorem ro_rel : Holds (brelease roB65 roBm2 roB64) := decide
+theorem ro_gr (H : Held) (lo f hi : Nat) (hl : Le lo f) (ht : Lt f hi) : grantRange H zero lo hi zero f :=
+  @or_inr (H zero f) (And (Eq Nat zero zero) (And (Le lo f) (Lt f hi)))
+    (@and_intro (Eq Nat zero zero) (And (Le lo f) (Lt f hi)) (eq_refl zero) (@and_intro (Le lo f) (Lt f hi) hl ht))
+theorem ro_le0 (x f : Nat) (e : Eq Nat zero x) : Le x f := @eq_subst Nat zero x (fun (z : Nat) => Le z f) e (le_zero f)
+theorem ro_v1 : Eq Nat zero (view rs1 zero one) := eq_refl zero
+theorem ro_v2 : Eq Nat (val roE) (view rs2 zero one) := eq_refl (val roE)
+theorem ro_t1 : Lt roK64 (val roE) := ro_lt roB64 roE ro_lt64
+theorem ro_t2 (H : Held) (x : PS) (g : H zero roK64) : pheld (withH x H) zero roK64 := g
+theorem ro_t2c (H : Held) (x : PS) (g : H zero roK63) : pheld (withH x H) zero roK63 := g
+theorem ro_own : pheld rs2 zero roK64 := ro_t2 (grantRange (pheld rs1) zero (view rs1 zero one) (val roE)) (writeP rs1 zero one (val roE))
+  (ro_gr (pheld rs1) (view rs1 zero one) roK64 (val roE) (ro_le0 (view rs1 zero one) roK64 ro_v1) ro_t1)
+theorem ro_ok3 : And (Lt roK64 (view rs2 zero one)) (Holds (release roK65 (view rs2 zero) roK64)) :=
+  @and_intro (Lt roK64 (view rs2 zero one)) (Holds (release roK65 (view rs2 zero) roK64))
+    (@eq_subst Nat (val roE) (view rs2 zero one) (fun (z : Nat) => Lt roK64 z) ro_v2 (ro_lt roB64 roE ro_lt64))
+    (@eq_subst Bit (brelease roB65 roBm2 roB64) (release roK65 (view rs2 zero) roK64) (fun (z : Bit) => Holds z) (pb_release roB65 roBm2 (view rs2 zero) ro_h2 roB64) ro_rel)
+theorem ro_e3 : roEv rs2 (rs3P roZ rV) := pe_give roAl roCv roRl rs2 zero roK64 ro_hy ro_own ro_ok3
+theorem ro_e4 (z w : Nat) : roEv (rs3P z w) (rs4P z w) := pe_drop roAl roCv roRl (rs3P z w) zero ro_hy
+theorem ro_e5 (z w : Nat) : roEv (rs4P z w) (rs5P z w) := pe_flush roAl roCv roRl (rs4P z w) zero one (val roE) (rb5P z w) (eq_refl (bcons one (val roE) (rb5P z w)))
+theorem ro_e6 (z w : Nat) : roEv (rs5P z w) (rs6P z w) := pe_flush roAl roCv roRl (rs5P z w) zero z w rb6 (eq_refl (rb5P z w))
+theorem ro_e7 (z w : Nat) : roEv (rs6P z w) (rs7P z w) := pe_flush roAl roCv roRl (rs6P z w) zero zero zero bnil (eq_refl rb6)
+theorem ro_e8 (z w : Nat) : roEv (rs7P z w) (rs8P z w) := pe_acq roAl roCv roRl (rs7P z w) one (eq_refl (rsome (upd (aregs zero) three zero) bnil (upd (pm (rs7P z w)) zero one)))
+theorem ro_ok9 : Eq AR (roAl zero (view rs8 one)) (asome roK64 roA roV) :=
+  @eq_subst AR (arOf (balloc roB65 zero roBm8)) (roAl zero (view rs8 one)) (fun (z : AR) => Eq AR z (asome roK64 roA roV)) (pb_alloc roB65 zero roBm8 (view rs8 one) ro_h8) (eq_refl (asome roK64 roA roV))
+theorem ro_e9g (s : PS) (a v : Nat) (l : Holds (pins s one)) (ok : Eq AR (roAl zero (view s one)) (asome roK64 a v)) : roEv s (withH (writeP s one a v) (grant (pheld s) one roK64)) :=
+  pe_issue roAl roCv roRl s one zero roK64 a v l ok
+theorem ro_l8g (z w : Nat) : Holds (pins (rs8P z w) one) := ro_hy
+theorem ro_l8 : Holds (pins rs8 one) := ro_l8g roZ rV
+theorem ro_e9 : roEv rs8 rs9 := ro_e9g rs8 roA roV ro_l8 ro_ok9
+theorem ro_r1 : PRun roK65 rs1 := prun_step roK65 pstart rs1 (prun_init roK65) ro_e1
+theorem ro_r2 : PRun roK65 rs2 := prun_step roK65 rs1 rs2 ro_r1 ro_e2
+theorem ro_r3 : PRun roK65 (rs3P roZ rV) := prun_step roK65 rs2 (rs3P roZ rV) ro_r2 ro_e3
+theorem ro_r4 : PRun roK65 (rs4P roZ rV) := prun_step roK65 (rs3P roZ rV) (rs4P roZ rV) ro_r3 (ro_e4 roZ rV)
+theorem ro_r5 : PRun roK65 (rs5P roZ rV) := prun_step roK65 (rs4P roZ rV) (rs5P roZ rV) ro_r4 (ro_e5 roZ rV)
+theorem ro_r6 : PRun roK65 (rs6P roZ rV) := prun_step roK65 (rs5P roZ rV) (rs6P roZ rV) ro_r5 (ro_e6 roZ rV)
+theorem ro_r7 : PRun roK65 (rs7P roZ rV) := prun_step roK65 (rs6P roZ rV) (rs7P roZ rV) ro_r6 (ro_e7 roZ rV)
+theorem ro_r8 : PRun roK65 rs8 := prun_step roK65 (rs7P roZ rV) rs8 ro_r7 (ro_e8 roZ rV)
+theorem ro_r9 : PRun roK65 rs9 := prun_step roK65 rs8 rs9 ro_r8 ro_e9
+theorem ro_q1g (x : PS) (H : Held) : pheld (withH x (grant H one roK64)) one roK64 :=
+  @or_inr (H one roK64) (And (Eq Nat one one) (Eq Nat roK64 roK64)) (@and_intro (Eq Nat one one) (Eq Nat roK64 roK64) (eq_refl one) (eq_refl roK64))
+theorem ro_q2g (x : PS) (H0 : Held) : Not (pheld (withH x (grant (revoke H0 roK64) one roK64)) zero roK64) :=
+  fun (p : pheld (withH x (grant (revoke H0 roK64) one roK64)) zero roK64) => p Falsity
+    (fun (q : revoke H0 roK64 zero roK64) => @and_right (H0 zero roK64) (Not (Eq Nat roK64 roK64)) q (eq_refl roK64))
+    (fun (q : And (Eq Nat zero one) (Eq Nat roK64 roK64)) => zero_ne_succ zero Falsity (@and_left (Eq Nat zero one) (Eq Nat roK64 roK64) q))
+theorem ro_q3g (x : PS) (H0 : Held) (g : H0 zero roK63) (ne : Not (Eq Nat roK63 roK64)) : pheld (withH x (grant (revoke H0 roK64) one roK64)) zero roK63 :=
+  @or_inl (revoke H0 roK64 zero roK63) (And (Eq Nat zero one) (Eq Nat roK63 roK64)) (@and_intro (H0 zero roK63) (Not (Eq Nat roK63 roK64)) g ne)
+theorem ro_h8eqg (z w : Nat) : Eq Held (pheld (rs8P z w)) (revoke (pheld rs2) roK64) := eq_refl (revoke (pheld rs2) roK64)
+theorem ro_h8eq : Eq Held (revoke (pheld rs2) roK64) (pheld rs8) := @eq_symm Held (pheld rs8) (revoke (pheld rs2) roK64) (ro_h8eqg roZ rV)
+def roX : PS := writeP rs8 one roA roV
+theorem ro_g63 : pheld rs2 zero roK63 := ro_t2c (grantRange (pheld rs1) zero (view rs1 zero one) (val roE)) (writeP rs1 zero one (val roE))
+  (ro_gr (pheld rs1) (view rs1 zero one) roK63 (val roE) (ro_le0 (view rs1 zero one) roK63 ro_v1) (ro_lt b63 roE ro_lt63))
+theorem ro_ne : Not (Eq Nat roK63 roK64) := ro_neq b63 roB64 (eq_refl no)
+theorem ro_q1 : pheld rs9 one roK64 := ro_q1g roX (pheld rs8)
+theorem ro_q2 : Not (pheld rs9 zero roK64) :=
+  @eq_subst Held (revoke (pheld rs2) roK64) (pheld rs8) (fun (H : Held) => Not (pheld (withH roX (grant H one roK64)) zero roK64)) ro_h8eq (ro_q2g roX (pheld rs2))
+theorem ro_q3 : pheld rs9 zero roK63 :=
+  @eq_subst Held (revoke (pheld rs2) roK64) (pheld rs8) (fun (H : Held) => pheld (withH roX (grant H one roK64)) zero roK63) ro_h8eq (ro_q3g roX (pheld rs2) ro_g63 ro_ne)
+def RO : Nat -> Nat -> Nat -> Prop := fun (n a c : Nat) => Ex PS (fun (s : PS) => And (PRun n s) (And (pheld s one a) (And (Not (pheld s zero a)) (pheld s zero c))))
+theorem ro_bin : RO roK65 roK64 roK63 :=
+  @ex_intro PS (fun (s : PS) => And (PRun roK65 s) (And (pheld s one roK64) (And (Not (pheld s zero roK64)) (pheld s zero roK63)))) rs9
+    (@and_intro (PRun roK65 rs9) (And (pheld rs9 one roK64) (And (Not (pheld rs9 zero roK64)) (pheld rs9 zero roK63))) ro_r9
+      (@and_intro (pheld rs9 one roK64) (And (Not (pheld rs9 zero roK64)) (pheld rs9 zero roK63)) ro_q1
+        (@and_intro (Not (pheld rs9 zero roK64)) (pheld rs9 zero roK63) ro_q2 ro_q3)))
+theorem ro_k63 : Eq Nat roK63 n63 := pb_ones six
+theorem ro_k64 : Eq Nat roK64 n64 :=
+  @eq_trans Nat roK64 (succ roK63) n64 (nadd_sound b63 tbOne) (@eq_symm Nat n64 (succ roK63) (pb_ones_s six))
+theorem ro_k65 : Eq Nat roK65 (succ n64) :=
+  @eq_trans Nat roK65 (succ roK64) (succ n64) (nadd_sound roB64 tbOne) (@eq_congr Nat Nat roK64 n64 succ ro_k64)
+# Lean recycle_observed: exists s, Run 65 s /\ held 1 64 /\ not held 0 64 /\ held 0 63.
+theorem pool_recycle_observed : RO (succ n64) n64 n63 :=
+  @eq_subst Nat roK65 (succ n64) (fun (z : Nat) => RO z n64 n63) ro_k65
+    (@eq_subst Nat roK64 n64 (fun (z : Nat) => RO roK65 z n63) ro_k64
+      (@eq_subst Nat roK63 n63 (fun (z : Nat) => RO roK65 roK64 z) ro_k63 ro_bin))
