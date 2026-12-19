@@ -168,7 +168,7 @@ done
 # Split below the host source limit. Each independent chunk must return
 # exactly one checked theorem for every requested row, in order.
 awk -v dir="$work" -v kernel="$kernel" '
-  !/^theorem Bound[0-9]+ : (LReady|EntryMatch|EntryAt) / || length($0)>110000 {exit 1}
+  !/^theorem Bound[0-9]+ : (DReady|EntryMatch|EntryAt) / || length($0)>110000 {exit 1}
   {
     if (!out || bytes + length($0) > 117000) {
       if (out) close(out)
@@ -227,7 +227,9 @@ if (( kernel )); then
   closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &
   pids+=("$!")
   closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
-    kInstalled kExecute kReset kRunning kFromBoot &
+    kInstalled kExecute kReset kRunning kFromBoot &&
+    closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
+      dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &
   pids+=("$!")
   (
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&

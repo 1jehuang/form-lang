@@ -64,6 +64,17 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_generated_dispatch(self):
+        self.check_mutations([
+            ('DriveFeeds', 'DriveFeeds', '(dfArg5 l live)', '(dfArg6 l live)', 'dFeeds'),
+            ('DriveSearch', 'DriveSearch', 'eq (addr a) pc P', 'eq (addr b) pc P', 'dSearch'),
+            ('DriveShape', 'DriveShape', 'pair vo (plan', 'pair vi (plan', 'dStep'),
+            ('DriveNext', 'DriveNext', 'table l live pc (pick', 'table l live sp (pick', 'dResolve'),
+            ('DriveBlocks', 'DriveBlocks', 'dFiniteJoin l r (dFiniteBody', 'dFiniteJoin r l (dFiniteBody', 'dFiniteBlock'),
+            ('DrivePrefix', 'DrivePrefix', 'step pc b n h j', 'step n b pc h j', 'dPrefix'),
+            ('DriveTogether', 'DriveTogether', 'fetch s mid out first h', 'fetch s mid out h first', 'dContinue'),
+        ])
+
     def test_raw_state(self):
         self.check_mutations([
             ('SaveGate', 'SaveGate', 'kaSeq W M (kaIP', 'kaSeq W M (kaCS', 'kaTraces'),
@@ -203,9 +214,15 @@ class LinkedBytes(unittest.TestCase):
         quote.write_text(original.replace(pos, '    guard="fNone"\n' + pos))
         self.check(LINUX, script=script, error=PROOF)
         # Keep the exact footprint, but give a decision for a different one.
-        pos = '    emit("LReady "'
+        pos = '    emit("DReady "'
         self.assertEqual(original.count(pos), 1)
         quote.write_text(original.replace(pos, '    decision="lNone"\n' + pos))
+        self.check(LINUX, script=script, error=PROOF)
+        # The receipt cannot carry an arbitrary capability unrelated to
+        # the live arguments, even with a correct guard and its decision.
+        pos = '" d" substr(input,2)'
+        self.assertEqual(original.count(pos), 1)
+        quote.write_text(original.replace(pos, '" dId"'))
         self.check(LINUX, script=script, error=PROOF)
         quote.write_text(original)
         self.check(LINUX, script=script)
