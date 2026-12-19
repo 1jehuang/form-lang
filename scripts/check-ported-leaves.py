@@ -329,6 +329,12 @@ GATES = [
      'def ffrReg : N := RSP',
      'ex_ffr'),
     ('X64ScrubX',
+    ('X64Scrub',
+     ['safe_run', 'native_lowers', 'wrapped', 'native_1024', 'ks_gscrub', 'sc_cnt2'],
+     # The per-iteration x86 count claim (11) is wrong, so the loop-length equation must reject.
+     'def scU11 : Nat := add eight three',
+     'def scU11 : Nat := add eight four',
+     'sc_y'),
      ['x86_prefix', 'access', 'at_ret', 'sc_closed', 'sc_step', 'sc_fetch'],
      # The PC 7 store writes the counter register instead of zero, so the fetch dispatch must reject.
      '  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR10) (xlcons (xlea sR3 sR3 sR0)',
