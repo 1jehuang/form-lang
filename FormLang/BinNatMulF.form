@@ -1,0 +1,35 @@
+import BinNat
+
+# Forced binary multiply. BinNat.mulF binds the partial product t with a beta
+# redex and reads it twice (nadd a t, and t). The kernel does not share, so t
+# is recomputed per bit and nmul is exponential in the bit length of b
+# (nmul 8 1e9 exhausts the checker budget). gmul forces t to a literal first.
+# PROVED: gmul_eq : gmul a b = nmul a b (syntactic N equality, every a b).
+
+def fz : forall (R : Type), N -> (N -> R) -> R := fun (R : Type) (x : N) =>
+  nRec (fun (z : N) => (N -> R) -> R) (fun (k : N -> R) => k nz)
+    (fun (n : N) (r : (N -> R) -> R) (k : N -> R) => r (fun (v : N) => k (n0 v)))
+    (fun (n : N) (r : (N -> R) -> R) (k : N -> R) => r (fun (v : N) => k (n1 v))) x
+def FzP : Type -> N -> Prop := fun (R : Type) (x : N) => forall (k : N -> R), Eq R (fz R x k) (k x)
+theorem fz_id (R : Type) : forall (x : N), FzP R x :=
+  nInd (FzP R) (fun (k : N -> R) => eq_refl (k nz))
+    (fun (n : N) (ih : FzP R n) (k : N -> R) => ih (fun (v : N) => k (n0 v)))
+    (fun (n : N) (ih : FzP R n) (k : N -> R) => ih (fun (v : N) => k (n1 v)))
+
+def gmulF : Nat -> N -> N -> N := natRec (fun (k : Nat) => N -> N -> N) (fun (a b : N) => nz)
+  (fun (k : Nat) (r : N -> N -> N) (a b : N) => fz N (r (n0 a) (shr b)) (fun (t : N) => pick N (low b) (nadd a t) t))
+def gmul : N -> N -> N := fun (a b : N) => gmulF (nlen b) a b
+
+def GmP : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq N (gmulF k a b) (mulF k a b)
+theorem gmulF_eq : forall (k : Nat), GmP k :=
+  natInd GmP (fun (a b : N) => eq_refl nz)
+    (fun (k : Nat) (ih : GmP k) (a b : N) =>
+      @eq_trans N (gmulF (succ k) a b) (pick N (low b) (nadd a (gmulF k (n0 a) (shr b))) (gmulF k (n0 a) (shr b))) (mulF (succ k) a b)
+        (fz_id N (gmulF k (n0 a) (shr b)) (fun (t : N) => pick N (low b) (nadd a t) t))
+        (@eq_congr N N (gmulF k (n0 a) (shr b)) (mulF k (n0 a) (shr b)) (fun (t : N) => pick N (low b) (nadd a t) t) (ih (n0 a) (shr b))))
+theorem gmul_eq (a b : N) : Eq N (gmul a b) (nmul a b) := gmulF_eq (nlen b) a b
+theorem gmul_sound (a b : N) : Eq Nat (val (gmul a b)) (mul (val a) (val b)) :=
+  @eq_subst N (nmul a b) (gmul a b) (fun (z : N) => Eq Nat (val z) (mul (val a) (val b))) (@eq_symm N (gmul a b) (nmul a b) (gmul_eq a b)) (nmul_sound a b)
+
+# Regression: 8 * 1e9 via gmul (nmul itself exhausts the budget here).
+theorem gmul_reg_1e9 : Holds (neq (gmul (n0 (n0 (n0 (n1 nz)))) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz)))))))))))))))))))))))))))))))))) := decide

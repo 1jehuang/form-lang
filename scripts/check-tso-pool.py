@@ -178,6 +178,7 @@ def main():
     src = parser.parse_args().kernel.resolve() / 'crates/hal/src'
     form_gate('TsoPool', '  Rq s (withI (writeP s c zero zero) (aput Bit (pins s) c no))', '  Rq s (withI (writeP s c zero zero) (pins s))', 'pstep_drop')
     form_gate('TsoPoolBin', '(r (shr a) (shr b))) k', '(r (shr a) (shr a))) k', 'pb_bw_sound')
+    form_gate('BinNatMulF', '(fun (t : N) => pick N (low b) (nadd a t) t))\ndef gmul', '(fun (t : N) => pick N (low b) t t))\ndef gmul', 'gmulF_eq')
     form_gate('TsoPoolOracle', '(fun (g : N) (a : Nat) (v : N) => bfa g)', '(fun (g : N) (a : Nat) (v : N) => g)', 'po_ret')
     form_gate('TsoPoolObserved', 'pheld (withH x (grant H one roK64)) one roK64 :=', 'pheld (withH x (grant H one roK64)) zero roK64 :=', 'ro_q1g')
     rows = [' '.join(map(str, row)) for row in cases()]
