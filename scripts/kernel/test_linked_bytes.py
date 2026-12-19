@@ -99,13 +99,13 @@ class LinkedBytes(unittest.TestCase):
              'move a i x w end u (kAppend W extra xs)', 'eAppend'),
             ('ExtendRestart', 'ExtendRestart', 'accept w end u extra suffix ended ready',
              'accept w end u extra suffix ended regular', 'eRestart'),
-            ('DrivePrefix', 'DrivePrefix', 'ih e o (kRun W M p x)', 'ih e o x', 'dPrefix'),
-            ('DrivePrefix', 'DrivePrefix', 'deny pc b n e o p allow why offer reason no',
-             'deny pc b n e o p why allow offer reason no', 'dPrefix'),
+            ('AskSweep', 'AskSweep', 'ih e o (kRun W M p x)', 'ih e o x', 'aScan'),
+            ('AskSweep', 'AskSweep', 'deny pc b n e o p allow why offer reason no',
+             'deny pc b n e o p why allow offer reason no', 'aScan'),
             ('ExtendBoost', 'ExtendBoost', 'KPhysical W M cpu early s mid first :=',
              'KPhysical W M cpu early s mid h :=', 'eOrigin'),
             ('ExtendBoost', 'ExtendBoost', 'policy e xId mid v i u xs path;',
-             'policy e xId mid v i u xs past;', 'eBoost'),
+             'policy e xId mid v i mid xs path;', 'eBoost'),
         ])
 
     def test_byte_memory(self):
@@ -129,6 +129,24 @@ class LinkedBytes(unittest.TestCase):
         self.check_mutations([
             ('ByteApply', 'BytePlan', 'let byte := bmRam W;', 'let byte := bmIO W;', 'bmSpecialize'),
             ('WholeProceed', 'ByteIssued', '(addr start) s k', '(addr start) s (xMore k)', 'mwThen'),
+        ])
+
+    def test_stable_observations(self):
+        self.check_mutations([
+            ('AskAnswer', 'AskDevice', 'AStable Z -> AQuestion', 'AQuestion', 'aQuestions'),
+            ('AskAnswer', 'AskAnswer', 'deny (yes ok)', 'deny (yes deny)', 'aQuestions'),
+            ('AskOffers', 'AskOffers', 'window) m bp sp Z yes', 'window) m sp bp Z yes', 'aOffers'),
+            ('AskOffers', 'AskOffers', 'ask e y g check m bp sp', 'ask e y g check m sp bp', 'aOffers'),
+            ('AskSweep', 'AskSweep', 'move a u x z last t', 'move e u x z last t', 'aScan'),
+            ('AskOpening', 'AskOpening', 'finish z last t h', 'finish z last s h', 'aOpening'),
+            ('AskContinue', 'AskContinue', 'all w end u (kAppend W h extra)',
+             'all w end u (kAppend W extra h)', 'aContinuing'),
+            ('AskContinue', 'AskBranch', 'reach w end u (kAppend W h extra)',
+             'reach w end u extra', 'aContinuing'),
+            ('AskRecover', 'AskRecover', '(reach mid prefix) k reg finite scan every)',
+             '(reach mid prefix) (xMore k) reg finite scan every)', 'aRecover'),
+            ('AskRestore', 'AskRestore', 'use mid prefix z last t h boot',
+             'use mid h z last t h boot', 'aRestore'),
         ])
 
     def test_generated_inventory(self):
@@ -521,7 +539,7 @@ class LinkedBytes(unittest.TestCase):
             ('DriveShape', 'DriveShape', 'pair vo (plan', 'pair vi (plan', 'dStep'),
             ('DriveNext', 'DriveNext', 'table l live pc (pick', 'table l live sp (pick', 'dResolve'),
             ('DriveBlocks', 'DriveBlocks', 'dFiniteJoin l r (dFiniteBody', 'dFiniteJoin r l (dFiniteBody', 'dFiniteBlock'),
-            ('DrivePrefix', 'DrivePrefix', 'step pc b n h j', 'step n b pc h j', 'dPrefix'),
+            ('AskSweep', 'AskSweep', 'step pc b n h j', 'step n b pc h j', 'aScan'),
             ('DriveTogether', 'DriveTogether', 'fetch s mid out first h', 'fetch s mid out h first', 'dContinue'),
         ])
 

@@ -36,6 +36,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/HeadComplete.form
 ./form --check scripts/kernel/machine/LimitFull.form
 ./form --check scripts/kernel/machine/DriveKernel.form
+./form --check scripts/kernel/machine/AskRestore.form
 ./form --check scripts/kernel/machine/StackExecution.form
 ./form --check scripts/kernel/machine/PageProfile.form
 ./form --check scripts/kernel/machine/UserSystem.form
@@ -392,8 +393,9 @@ this table with the three checked arguments `dRun`, `nFull` and
 the physical CALL. It preserves the actual endpoint of the boot execution,
 the live register relation and the code window through the concatenated
 physical trace. It still requires the initial handoff, the word and RAM
-laws, availability and guard decisions for hardware, and the other
-platform assumptions above. It still permits a stop before a refused step.
+laws, local authorization and the other platform assumptions above. A
+positive endpoint requires guard decisions. A stop before a refused step
+is still permitted.
 
 The full statement input is several MiB, beyond the size of a native Form
 module. [File consumers](../scripts/kernel/machine/GatherFiles.awk) take
@@ -442,8 +444,7 @@ that the hardware, mappings, loader and devices satisfy the premises.
 
 ### Resuming the running kernel
 
-[DrivePrefix](../scripts/kernel/machine/DrivePrefix.form) proves by
-induction that the last state is still regular: a concrete register tuple
+[AskSweep](../scripts/kernel/machine/AskSweep.form) proves by induction that the last state is still regular: a concrete register tuple
 or a stopped CPU, with a supported live-register view. This includes the
 zero-budget case and both forms of refusal. The result retains the scanner
 for **any** regular frontier in the same machine, not just for the entry
@@ -458,8 +459,8 @@ engine:
   history and physical execution, including the boot prefix, live register
   relation and protection of the installed image. There is no premise
   about the length, regularity of the endpoint, or how the path was chosen.
-* From any such history ending at a regular frontier, an additional finite
-  budget produces a suffix starting at the exact environment, view and
+* With a decision for each local guard, an additional finite budget at a
+  regular frontier produces a suffix starting at the exact environment, view and
   processor state left by the prefix. [ExtendAppend](../scripts/kernel/machine/ExtendAppend.form)
   proves that appending those visits in order gives another admitted path.
   The same history theorem therefore applies to the concatenation. An
@@ -507,12 +508,39 @@ from that of expanding the physical kernel contract.
 
 [The remaining contract](../scripts/kernel/machine/BytePlan.form) includes
 word operations and equality, the codec, layout and protection conditions,
-initial bytes, the native device configuration and its local guard decisions.
+initial bytes and the native device configuration.
 This is a proof for those machine parameters. It does not validate a
 physical processor, derive page mappings from an arbitrary loader, or
 exclude the first refusal. Regression tests corrupt byte offsets, widths,
 register tags, device effects, fetch memory, decoder selection and the
 continuation budget and require rejection at the corresponding judgments.
+
+### Safety without deciding every device guard
+
+The startup consumer no longer takes `LDevices`. To prove safety for every
+admitted path, it is **not necessary to decide every raw guard**. Each
+executed step still needs its own permission. Selection and authorization
+of a device are distinct from knowing whether its data guard holds.
+
+[AskSweep](../scripts/kernel/machine/AskSweep.form) fixes the answer type
+throughout a finite scan. [AskOffers](../scripts/kernel/machine/AskOffers.form)
+decides generated masks from the protected window. For a raw row it gives
+the handler two continuations, one for permission and one for refusal,
+both at the incoming state. [AskRecover](../scripts/kernel/machine/AskRecover.form)
+applies these progress laws to the actual entry and **the same** source
+and CPU histories. For every finite budget:
+
+* A handler for these alternatives suffices to consume the result of the
+  scan. The same interface works when continuing from a regular frontier
+  and preserves the order of visits.
+* A stable conclusion `Z` (one derivable from its double negation) needs
+  no such handler. In particular, assuming that no such outcome exists
+  leads to a contradiction. This does **not** compute a particular trace.
+* With the original local decision procedure,
+  [AskRestore](../scripts/kernel/machine/AskRestore.form) recovers the
+  earlier positive execution and extension result. The publisher checks
+  this implication too. Neither case supplies input, grants a permission
+  or rules out a stopped CPU.
 
 ### Paying for nested calls
 

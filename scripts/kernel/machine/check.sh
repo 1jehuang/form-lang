@@ -347,10 +347,15 @@ if (( kernel )); then
     # Check the producer and exact consumer of DScans in separate native budgets.
     # Scan from any regular frontier. Also require the exact history law
     # consumed by the installed CALL continuation in Begun.
-    bound_law DriveRun DScans dRun dfCarry dfCount dfAccumulator dFeeds dSearch dResolve eEmpty eStop dPrefix &&
+    bound_law DriveRun DScans dRun dfCarry dfCount dfAccumulator dFeeds dSearch dResolve eEmpty eStop \
+      aScan aOffers aSelected dPrefix &&
     bound_law ByteCertified BMFact bmFact bmReads bmAllSizes bmTransport bmBack1 bmBack2 bmBack4 bmBack8 &&
     bound_law ByteBanned BMNoPort bmNoPort &&
-    bound_law ExtendBoost EBoost eBoost eAppend eRestart eCarry eOrigin lSource fExecute dContinue &&
+    bound_law ExtendBoost EBoost eBoost eAppend eRestart eCarry eOrigin lSource fExecute dContinue \
+      aQuestions aAnswer aMore aSummary aOpening aContinuing &&
+    # Apply the laws to the physical run and recover the earlier positive
+    # result under its device condition in the same checked context.
+    bound_law AskRestore ARestore aRestore aRecover &&
     bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
     bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
     bound_law TidInstall TInstall tInstall jLift jUse tUse &&

@@ -28,7 +28,7 @@ echo 'form: OK'
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == f0b2f8ce4b67e42011e25dbb725fbcf2959eaf06028985ab70777700bd80d44a ]] || {
+[[ ${evidence%% *} == 508474615a401b15092832f33fb70994183c4f0ce5fe75ef9a0ae8090c377430 ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {
