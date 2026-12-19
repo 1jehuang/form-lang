@@ -524,11 +524,24 @@ class LinkedBytes(unittest.TestCase):
             lines = (hashlib.sha256(f.read_bytes()).hexdigest() + '  ' + f.name + '\n' for f in items)
             return hashlib.sha256(''.join(lines).encode()).hexdigest()
 
+        # The pin must authenticate ./form, not another matching file.
+        # Check both supported serializations before the first invocation.
+        manifest = self.work / 'bootstrap/form.sha256'
+        original = manifest.read_bytes()
+        host = hashlib.sha256((self.work / 'form').read_bytes()).hexdigest()
+        other = hashlib.sha256(script.read_bytes()).hexdigest()
+        for text in (other + '  scripts/kernel/build.sh', other, host + '  form\n' + other + '  scripts/kernel/build.sh'):
+            manifest.write_text(text + '\n')
+            reject('missing or mismatched form digest')
+
         pin = digest()
         law = proofs / 'EnterRows.form'
         text = law.read_text()
         law.unlink()
-        reject('missing or changed machine evidence')
+        for suffix in ('', '  form'):
+            manifest.write_text(host + suffix + '\n')
+            reject('missing or changed machine evidence')
+        manifest.write_bytes(original)
         law.write_text(text.replace('x4 b55 b48 b89 be5', 'x4 b56 b48 b89 be5'))
         reject('missing or changed machine evidence')
         # Acknowledging a new hash in the fixture cannot make the wrong

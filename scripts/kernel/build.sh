@@ -16,7 +16,15 @@ case ":$#:${1-}" in
   :1:form-kernel) reference=false ;;
   *) echo 'usage: scripts/kernel/build.sh [form-kernel]' >&2; exit 2 ;;
 esac
-sha256sum -c bootstrap/form.sha256
+# Authenticate the executable we actually invoke. A checksum list can
+# otherwise succeed by checking a different file. Accept one canonical
+# SHA-256 pin, with or without the literal two-space "form" suffix.
+host=$(sha256sum -- form)
+if ! cmp -s bootstrap/form.sha256 <(printf '%s\n' "$host") &&
+   ! cmp -s bootstrap/form.sha256 <(printf '%s\n' "${host%% *}"); then
+  echo 'Form Kernel: missing or mismatched form digest' >&2; exit 1
+fi
+echo 'form: OK'
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
