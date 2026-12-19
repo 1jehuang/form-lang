@@ -1,0 +1,91 @@
+import XpsClip
+import XpsExtent
+import XpsUpdateSteps
+
+# A payload that decodes to two fields and stays below all-ones has
+# a high half below the radix. Thus even adding two full 32-bit counts
+# loses no carry in RAX. The scan invariant gives a tighter final bound.
+theorem smFieldBound {d : XShift} {x n : Count} (law : XDouble d) (hn : IsCount n)
+    (f : XFields (xBase32 d) x n) : LeN n (xBase32 d) :=
+  let b := xBase32 d;
+  let word := xPayload b x n;
+  have hb : IsCount b := xBaseNat d law;
+  sxCompare hn hb (LeN n b) (fun (le : LeN n b) => le)
+    (fun (gt : LtN b n) =>
+      have large : LeN (sxWordBase d) word := nat_le_trans (sxWordBase d) (timesI n b) word
+        (times_mono b n b hb hb (xLeWeak gt)) (divrem_low word b n x hb (XFields_decode b x n f));
+      nat_not_lt_of_ge (sxWordBase d) (succN word) (sxModNat law)
+        (nat_le_step (sxWordBase d) word large) (XFields_safe b x n f) (LeN n b))
+theorem smAddFits {d : XShift} {x y m n : Count} (law : XDouble d) (hm : IsCount m) (hn : IsCount n)
+    (a : XFields (xBase32 d) x m) (b : XFields (xBase32 d) y n) : LtN (addN m n) (sxWordBase d) :=
+  have two : LtN 2 (xBase32 d) := nat_lt_of_le_of_lt 2 (succN (xHigh d)) (xBase32 d)
+    (nat_succ_le_succ 1 (xHigh d) (xHighPos d law)) (xBaseRoom d law);
+  nat_lt_of_le_of_lt (addN m n) (timesI 2 (xBase32 d)) (sxWordBase d)
+    (nat_add_le_add m n (xBase32 d) (xBase32 d) hm (smFieldBound law hm a) (smFieldBound law hn b))
+    (xOffsetStrict (xBaseNat d law) (smBasePos d law) xByte2 two)
+
+# A minimum is replaced on first insert and on strict descent. Ties
+# follow JBE. The actual ADD used total + delta, the fold uses delta + total.
+theorem smMin (go : SXJump) (b size s v rows off total least start delta : Count)
+    (ht : IsCount total) (hl : IsCount least) (ha : IsCount start) (hn : IsCount delta)
+    (pos : LtN zeroN delta) (empty : SMEmpty go) (keep : SMKeep go) (save : SMSave go)
+    (next : forall (x y : Count), XUpdate start delta least total x y ->
+      SMAtHead go sp971 b size s v rows off y x) :
+    SMAtEmpty go sp919 b size s v rows off (addN total delta) least start :=
+  let sum := addN total delta;
+  let set := SMAtEmpty go sp957 b size s v rows off sum least start;
+  let cmp := SMAtEmpty go sp938 b size s v rows off sum least start;
+  let old := SMAtHead go sp971 b size s v rows off sum least;
+  have done : forall (x : Count), XUpdate start delta least total x (addN delta total) ->
+      SMAtHead go sp971 b size s v rows off sum x :=
+    fun (x : Count) (step : XUpdate start delta least total x (addN delta total)) =>
+      nat_add_comm delta total hn ht (fun (y : Count) => SMAtHead go sp971 b size s v rows off y x)
+        (next x (addN delta total) step);
+  empty b size s v rows off sum least start
+    (sxDecide hl is_zero (SXChoice (EqN least zeroN) (sxNE least zeroN) set cmp)
+      (fun (z : EqN least zeroN) => sxYes (EqN least zeroN) (sxNE least zeroN) set cmp z
+        (save b size s v rows off sum least start (done start (XUpdate_start start delta least total pos z))))
+      (fun (live : sxNE least zeroN) => sxNo (EqN least zeroN) (sxNE least zeroN) set cmp live
+        (keep b size s v rows off sum least start
+          (sxCompare hl ha (SXChoice (LeN least start) (LtN start least) old set)
+            (fun (le : LeN least start) => sxYes (LeN least start) (LtN start least) old set le
+              (done least (XUpdate_keep start delta least total pos live le)))
+            (fun (lt : LtN start least) => sxNo (LeN least start) (LtN start least) old set lt
+              (save b size s v rows off sum least start
+                (done start (XUpdate_lower start delta least total pos live lt))))))))
+
+# Test the packed value itself before decoding, as the instruction does.
+# The zero-length leaf case uses its canonical (0,0) result. On a hit
+# prove nonzero by decoding, then use exactly that same division twice.
+theorem smAccumulate (d : XShift) (go : SXJump) (b size s v rows off total least start delta : Count)
+    (law : XDouble d) (ht : IsCount total) (hl : IsCount least) (prior : XFields (xBase32 d) least total)
+    (P : XSet) (sel : XSelected P start delta) (fields : XFields (xBase32 d) start delta)
+    (part : SMPart go) (card : SMCard d go) (add : SMAdd d go) (low : SMLow d go)
+    (empty : SMEmpty go) (keep : SMKeep go) (save : SMSave go)
+    (next : forall (x y : Count), XUpdate start delta least total x y ->
+      SMAtHead go sp971 b size s v rows off y x) :
+    SMAtPart go sp834 b size s v rows off total least (xPayload (xBase32 d) start delta) :=
+  let base := xBase32 d;
+  let word := xPayload base start delta;
+  let skip := SMAtHead go sp971 b size s v rows off total least;
+  let hit := SMAtPart go sp850 b size s v rows off total least word;
+  have ha : IsCount start := XSelected_first P start delta sel;
+  have hn : IsCount delta := XSelected_count P start delta sel;
+  have split : DivRem word base delta start := XFields_decode base start delta fields;
+  part b size s v rows off total least word
+    (sxSplit hn (SXChoice (EqN word zeroN) (sxNE word zeroN) skip hit)
+      (fun (zero : EqN delta zeroN) =>
+        have lowZero : EqN start zeroN := XSelected_canonical P start delta sel zero;
+        have none : EqN word zeroN := nat_trans word (xPayload base start zeroN) zeroN
+          (nat_congr (xPayload base start) delta zeroN zero)
+          (nat_congr (fun (a : Count) => xPayload base a zeroN) start zeroN lowZero);
+        sxYes (EqN word zeroN) (sxNE word zeroN) skip hit none
+          (next least total (XUpdate_skip start delta least total zero)))
+      (fun (pos : LtN zeroN delta) =>
+        have nz : sxNE word zeroN := fun (eq : EqN word zeroN) => sxPosNE pos
+          (both_left (EqN delta zeroN) (EqN start zeroN) (xPayloadZero (xBaseNat d law) fields eq));
+        sxNo (EqN word zeroN) (sxNE word zeroN) skip hit nz
+          (card b size s v rows off total least word delta start split
+            (add b size s v rows off total least word delta (smAddFits law ht hn prior fields)
+              (low b size s v rows off (addN total delta) least word delta start split
+                (smMin go b size s v rows off total least start delta ht hl ha hn pos empty keep save next))))))

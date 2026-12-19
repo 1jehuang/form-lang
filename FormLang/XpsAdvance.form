@@ -1,0 +1,80 @@
+import XpsRows
+import XpsTailSteps
+
+# Closing the successful return needs both exact packing preconditions.
+# SHL cannot discard a high bit and its result has zero low half.
+theorem smMultiple {n b : Count} (hn : IsCount n) (hb : IsCount b) (pos : LtN zeroN b) :
+    SXLowZero b (timesI n b) :=
+  let x := timesI n b;
+  let eq := EqN (addN x zeroN) x;
+  fun (Z : Prop) (use : forall (q : Count), DivRem x b q zeroN -> Z) =>
+    use n (both_intro (IsCount n) (Both (IsCount zeroN) (Both (LtN zeroN b) eq)) hn
+      (both_intro (IsCount zeroN) (Both (LtN zeroN b) eq) is_zero
+        (both_intro (LtN zeroN b) eq pos (nat_add_zero x (is_times n b hn hb)))))
+
+theorem smReturn (d : XShift) (m : SXMem) (leaf : XLeafRun) (go : SXJump)
+    (b size s v rows off least total : Count) (xs : XHistory) (law : XDouble d) (engine : XEngine d leaf)
+    (header : SHValid d b size s v rows) (full : SMHistory d m b s rows xs) (trace : XTrace leaf xs least total)
+    (shift : SMHigh d go) (pack : SMResult d (SMAnswer d m leaf b size s v) go) :
+    SMAtHead go sp1003 b size s v rows off total least :=
+  let base := xBase32 d;
+  let high := timesI total base;
+  let word := xPayload base least total;
+  have inv : XInvariant d xs least total := xTraceCorrect trace d law engine;
+  have summary : XSummary (xPicked d xs) least total := XInvariant_summary d xs least total inv;
+  have fields : XFields base least total := xFieldsOfScan law inv;
+  have split : DivRem word base total least := XFields_decode base least total fields;
+  have fits : LtN high (sxWordBase d) := nat_lt_of_le_of_lt high (succN word) (sxWordBase d)
+    (nat_le_step high word (divrem_low word base total least (xBaseNat d law) split))
+    (XFields_safe base least total fields);
+  divrem_elim word base total least split (SMAtHead go sp1003 b size s v rows off total least)
+    (fun (ht : IsCount total) (hl : IsCount least) (low : LtN least base) (eq : EqN (addN high least) word) =>
+      shift b size s v rows off total least fits (pack b size s v rows off high least
+        (@smMultiple total base ht (xBaseNat d law) (smBasePos d law)) low
+        (SMAnswer_success d m leaf b size s v rows xs least total header full trace summary fields)))
+
+# The induction index bounds rows remaining, not instructions or a
+# guessed watchdog. At zero, inside and rows <= i+0 contradict. On a
+# back edge, the byte increment agrees with the successor index and the
+# new budget is strictly smaller. On fallthrough the history is full.
+def SMWalk (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v rows : Count) (go : SXJump)
+    (remaining : Count) : Prop :=
+  forall (i : Count) (xs : XHistory) (least total : Count), IsCount i -> LtN i rows ->
+    LeN rows (addN i remaining) -> SMHistory d m b s i xs -> XTrace leaf xs least total ->
+    SMAtHead go sp534 b size s v rows (timesI i s) total least
+
+theorem smNoRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v rows : Count) (go : SXJump)
+    (hr : IsCount rows) : SMWalk d m leaf b size s v rows go zeroN :=
+  fun (i : Count) (xs : XHistory) (least total : Count) (hi : IsCount i) (inside : LtN i rows)
+    (done : LeN rows (addN i zeroN)) (past : SMHistory d m b s i xs) (trace : XTrace leaf xs least total) =>
+      nat_not_lt_of_ge rows i hr (nat_add_zero i hi (LeN rows) done) inside
+        (SMAtHead go sp534 b size s v rows (timesI i s) total least)
+
+theorem smAdvanceRun (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v rows i remaining : Count)
+    (go : SXJump) (law : XDouble d) (engine : XEngine d leaf) (header : SHValid d b size s v rows)
+    (buf : XBuffer b size s rows (addN b size)) (fits : LtN size (sxWordBase d))
+    (hi : IsCount i) (inside : LtN i rows) (room : LeN rows (addN i (succN remaining)))
+    (ih : SMWalk d m leaf b size s v rows go remaining) (advance : SMAdvance d go) (loop : SMLoop go)
+    (shift : SMHigh d go) (pack : SMResult d (SMAnswer d m leaf b size s v) go)
+    (xs : XHistory) (least total : Count) (full : SMHistory d m b s (succN i) xs)
+    (trace : XTrace leaf xs least total) : SMAtHead go sp971 b size s v rows (timesI i s) total least :=
+  let off := timesI i s;
+  let after := addN off s;
+  let back := SMAtHead go sp534 b size s v rows after total least;
+  let exit := SMAtHead go sp1003 b size s v rows after total least;
+  have ok : LtN after (sxWordBase d) := nat_lt_of_le_of_lt after size (sxWordBase d)
+    (xRoomForRow buf hi inside) fits;
+  have smaller : LeN rows (addN (succN i) remaining) := nat_add_succ i remaining hi (LeN rows) room;
+  have step : EqN after (timesI (succN i) s) := xNextOffset hi (XBuffer_step b size s rows (addN b size) buf);
+  advance b size s v rows off total least ok (loop b size s v rows after total least
+    (xScanEnd buf hi inside (SXChoice (LtN after size) (LeN size after) back exit)
+      (fun (last : EqN after size) (eq : EqN (succN i) rows) =>
+        sxNo (LtN after size) (LeN size after) back exit (last (fun (n : Count) => LeN n after)
+          (nat_le_refl after))
+          (smReturn d m leaf go b size s v rows after least total xs law engine header
+            (eq (fun (n : Count) => SMHistory d m b s n xs) full) trace shift pack))
+      (fun (lt : LtN after size) (more : LtN (succN i) rows) =>
+        sxYes (LtN after size) (LeN size after) back exit lt
+          (nat_symm after (timesI (succN i) s) step
+            (fun (n : Count) => SMAtHead go sp534 b size s v rows n total least)
+            (ih (succN i) xs least total (is_succ i hi) more smaller full trace)))))

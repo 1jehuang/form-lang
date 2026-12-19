@@ -1,0 +1,70 @@
+import XpsAccumulate
+import XpsValidate
+
+# Only after all physical tests succeed do we fetch type and attributes.
+# The runtime argument really is one bit. No low attribute bits are passed.
+theorem smRuntime (d : XShift) (law : XDouble d) (flags : Count) (hf : SXWord d flags) (Z : Prop)
+    (use : forall (r low : Count), DivRem flags (sxHalf d) r low -> IsCount r -> LeN r 1 -> Z) : Z :=
+  let base := sxHalf d;
+  divrem_exists flags base (sxNat hf) (smHalfNat d law) (smHalfPos d law) Z
+    (fun (r low : Count) (div : DivRem flags base r low) =>
+      divrem_elim flags base r low div Z (fun (hr : IsCount r) (hl : IsCount low) (lt : LtN low base)
+        (eq : EqN (addN (timesI r base) low) flags) => use r low div hr (smBit law hf hr div)))
+
+# Synchronize the actual call and packed return with the mathematical
+# scan trace. The prefix grows on both the zero and nonzero paths.
+def SMContinue (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v rows i : Count) (go : SXJump) : Prop :=
+  forall (xs : XHistory) (least total : Count), SMHistory d m b s (succN i) xs -> XTrace leaf xs least total ->
+    SMAtHead go sp971 b size s v rows (timesI i s) total least
+
+theorem smUpdate (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v rows i total least : Count)
+    (xs : XHistory) (go : SXJump) (post : XSet) (law : XDouble d) (engine : XEngine d leaf)
+    (buf : XBuffer b size s rows (addN b size)) (words : SMWords d m b size)
+    (hi : IsCount i) (inside : LtN i rows) (past : SMHistory d m b s i xs) (trace : XTrace leaf xs least total)
+    (code : sxRules sxUpdateCode sp769 sp971 d (sxRead m b size) (sxORun d (sxRead m b size))
+      (scRun d leaf) post go)
+    (next : SMContinue d m leaf b size s v rows i go) : SMAfterCheck d m b size s v rows i total least xs go :=
+  let off := timesI i s;
+  let p := xPtr b s i;
+  let k := sxType m p;
+  let n := sxN m p;
+  let flags := sxFlags m p;
+  let rd := sxRead m b size;
+  have reads : XReads b size (addN b size) p := xDescriptorReads buf hi inside;
+  have values : SMValues d m p := words p reads;
+  have inv : XInvariant d xs least total := xTraceCorrect trace d law engine;
+  have prior : XSummary (xPicked d xs) least total := XInvariant_summary d xs least total inv;
+  have ht : IsCount total := XSummary_count (xPicked d xs) least total prior;
+  have hl : IsCount least := XSummary_first (xPicked d xs) least total prior;
+  sxUpdateCodeOpen d rd (sxORun d rd) (scRun d leaf) post go code
+    (SMAfterCheck d m b size s v rows i total least xs go)
+    (fun (tags : SMTags d rd go) (clip : SMClip (scRun d leaf) go) (part : SMPart go)
+      (card : SMCard d go) (add : SMAdd d go) (low : SMLow d go) (empty : SMEmpty go)
+      (keep : SMKeep go) (save : SMSave go) (a : Count) (row : SMRange d m p a)
+      (clear : XClear xs a (addN a n)) =>
+      have old : SXOld d m p a := SMRange_old d m p a row;
+      smRuntime d law flags (SMValues_flags d m p values)
+        (SMAtLeft go sp769 b size s v rows off total least p n a)
+        (fun (r rest : Count) (div : DivRem flags (sxHalf d) r rest) (hr : IsCount r) (bit : LeN r 1) =>
+          have input : XInput k r a n := XInput_mk k r a n (SMValues_kind d m p values) hr
+            (SXOld_first d m p a old) (SXOld_width d m p a old) (SXOld_positive d m p a old);
+          have history : SMHistory d m b s (succN i) (smPush m p xs r a) :=
+            SMHistory_row d m b s i xs r rest a hi row clear div bit past;
+          tags b size s v rows off total least p n a k flags r rest
+            (smLoaded m (XReads_kind b size (addN b size) p reads))
+            (smLoaded m (XReads_attributes b size (addN b size) p reads)) div
+            (clip b size s v rows off total least k n r a
+              (fun (out : XSet) (ret : forall (z : Count), SMAtPart go sp834 b size s v rows off total least z
+                -> out z) =>
+                scExecute law engine input out
+                  (fun (start delta : Count) (run : leaf k r a n start delta)
+                    (sel : XSelected (xAllowed d k r a n) start delta) (fields : XFields
+                      (xBase32 d) start delta) =>
+                    ret (xPayload (xBase32 d) start delta)
+                      (smAccumulate d go b size s v rows off total least start delta law ht hl
+                        (xFieldsOfScan law inv)
+                        (xAllowed d k r a n) sel fields part card add low empty keep save
+                        (fun (x y : Count) (step : XUpdate start delta least total x y) =>
+                          next (smPush m p xs r a) x y history
+                            (XTrace_step leaf xs k r a n start delta least total x y input clear run step
+                              trace))))))))
