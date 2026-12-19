@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-sha256sum -c bootstrap/form.sha256
 python3 scripts/check-release-inputs.py
+sha256sum -c bootstrap/form.sha256
 # Reseal tests build temporary compilers. Start from the exact pinned
 # checker, not an unbuilt or partly edited set of bootstrap sources.
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-release.XXXXXXXX")

@@ -237,6 +237,14 @@ It checks the running host against `bootstrap/form.sha256` and all of
 too. After backend or module changes use `--rebuild` without a reference
 until successive hosts agree. The first may still use old code or slots.
 
+When updating a reviewed, independently reproduced `form`, maintainers
+write `sha256sum form > bootstrap/form.sha256` from the checkout root.
+The bootstrap and certified publisher require that exact 71-byte record:
+64 lowercase hex digits, two spaces, `form` and LF. A bare digest is not
+valid. Do not regenerate the pin just to silence a mismatch. Check the
+reviewed host and [release inputs](RUNTIME-RELEASE.md#registering-a-native-spec)
+with `bash scripts/check-release.sh`.
+
 [Target checks](../bootstrap/targets.form) derive assembler text from
 `registers.form` and RV64 images from `native.form` and `pipeline.form`.
 Historical `bootstrap/registers-seed.form`, `bootstrap/native.elf` and

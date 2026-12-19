@@ -115,6 +115,11 @@ def check_spec(rev, key, spec):
 
 
 def main():
+    # The bootstrap and publisher consume this exact record. A bare digest,
+    # a different filename or a second line is not a pin for this checker.
+    digest = hashlib.sha256(checkout('form')).hexdigest()
+    require(checkout('bootstrap/form.sha256') == f'{digest}  form\n'.encode('ascii'),
+            'bootstrap/form.sha256 must match the exact output of sha256sum form')
     host = unique(line.split(' ', 1) for line in checkout('bootstrap/host.txt').decode().splitlines())
     rev = host['577']
     require(re.fullmatch('[0-9a-f]{40}', rev) and git('cat-file', '-t', rev) == b'commit\n',

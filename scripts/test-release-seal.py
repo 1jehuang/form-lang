@@ -126,8 +126,12 @@ class Seal(unittest.TestCase):
         backup.rename(word)
         self.publish(ADD, '1..4096', data=bytes(4097))
         self.publish(ADD, '1..4096', data=b'')
-        (self.table.parent / 'form.sha256').write_text('0' * 64 + '  form\n')
-        self.publish(ADD, 'checker pin')
+        pin = self.table.parent / 'form.sha256'
+        digest = sha256((self.work / 'trial').read_bytes()).hexdigest()
+        for record in ('0' * 64 + '  form\n', f'{digest}\n', f'{digest}  fake\n'):
+            with self.subTest(pin=record):
+                pin.write_text(record)
+                self.publish(ADD, 'checker pin')
 
     def test_metadata_is_mandatory(self):
         # Exercise the native tokenizer, not just Python's JSON decoder.
