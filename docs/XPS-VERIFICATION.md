@@ -6,6 +6,10 @@ with a specified stdout observation. The EFI probe ends at return to its
 caller, including any `OutputString` request and status. They share a
 scanner. Neither invokes the other or transports a map to the other.
 
+Open the [interactive architecture diagram](XPS-ARCHITECTURE.html) locally
+to compare the two paths for a nonempty selection, no matches or overlapping
+ranges. Choose **Proof boundary** to see what the model assumes.
+
 | Question | Evidence | Limit |
 | --- | --- | --- |
 | What does this installed code do? | Native Form proofs for [the scanner and selector](#first-proof-the-shared-scanner) and [both entries](#two-callers-two-contracts), checked against fresh linked bytes. | The [architectural contract](#where-the-software-proof-stops) is the stopping point. |
