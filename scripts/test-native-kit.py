@@ -22,13 +22,13 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = 'form-linux-x86_64/'
-GZIP_LIMIT = 12 * 1024 * 1024
-TAR_LIMIT = 14 * 1024 * 1024
+GZIP_LIMIT = 19 * 1024 * 1024
+TAR_LIMIT = 24 * 1024 * 1024
 
 
 def run(kit, *args, error=None, executable='./form'):
     result = subprocess.run([executable, *args], cwd=kit, env={}, capture_output=True,
-                            text=True, timeout=1200)
+                            text=True, timeout=5400 if args[0] in ('--audit', '--package') else 1200)
     if (result.returncode != (0 if error is None else 1) or
             (error is not None and error not in result.stderr)):
         raise AssertionError((args, result.returncode, result.stdout[-500:], result.stderr))
@@ -256,11 +256,24 @@ def codec_controls(work, kit, commit):
         wire.write_bytes(bad)
         call('D', 5)
 
+    # A partial packed word beyond the first expansion window. Keep the
+    # wire intact and change only the last byte of the expected original.
+    data = bytes(range(256)) * (edge // 256) + b'abc'
+    if pack(data) != canonical({'a': data, 'b': data}):
+        raise AssertionError('partial original word')
+    call('D', 0)
+    payload.write_bytes(data[:-1] + b'd')
+    call('D', 5)
+
     # Two identical members, two headers, two terminal records. Overflow
     # by one payload byte requires another record, despite ample wire space.
     n = (TAR_LIMIT - 2048) // 2
-    if len(zlib.decompress(pack(bytes(n)), 31)) != TAR_LIMIT:
+    full = pack(bytes(n))
+    if full[-1] != 1 or len(zlib.decompress(full, 31)) != TAR_LIMIT:
         raise AssertionError('raw archive limit')
+    call('D', 0)
+    wire.write_bytes(full[:-1] + b'\0')
+    call('D', 5)
     pack(bytes(n+1), 4)
     # Replacing four alternating literals in both copies adds eight bits
     # without introducing a run or changing file sizes or header fields.

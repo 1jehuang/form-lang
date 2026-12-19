@@ -401,7 +401,7 @@ terminator:
     li a1, host+300000*8
     li a2, host
     ld a3, 100*8(a2)
-    li t0, 32768
+    li t0, 32999
     bgtu a3, t0, fail
     slli a3, a3, 3
     add a3, a0, a3

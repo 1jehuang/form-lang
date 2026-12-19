@@ -3,7 +3,7 @@
 # [8812] selects the bare monitor source frame (no proof tree or binary).
 # A manifest is compared as data. It never supplies paths or instructions.
 # Assume a trusted stable source tree and output parent as in files.form.
-registers count index id item name path p q slot heap data size cursor digest revision limit input
+registers count index id item name path p q slot heap data size cursor digest revision limit input packed after
 
 # Reject existing destinations early. The final commit is independently
 # protected by RENAME_NOREPLACE, even if a file appears during the audit.
@@ -119,16 +119,17 @@ limit = item
 item = 1000000
 if [8812] == 1 goto cold
 [8813] = 0
+[7784] = 0
 digest = 0
 revision = 0
 cursor = 1100000
-# Use one bounded file slot. Save and hash the exact bytes in the future
-# tar arena. No file service scratch is live there, even on a size+1 read.
-# After the read phase the widened payloads end at or before 16390064.
-# Tables [16400000,16600000), packed gzip [16600000,18172864),
-# a 512 KiB window plus trailer [18200000,18724296), and 14 MiB
-# of raw tar [18840000,33520064) fit in the 33554432-word RAM.
+# Hash the exact widened bytes in one reusable high slot. The registry
+# stays there too, before the slot. Even with the full 6400000-byte host,
+# both fit before 26000000 and avoid file scratch and digest scratch.
+# Retain each validated file as whole packed words, not another expanded
+# image. 24 MiB / 8 plus 4096 possible partial words fits in 3190000 cells.
 data = 18840000
+packed = 26000000
 file:
 if item == limit goto recorded
 id = [item + 2]
@@ -156,7 +157,7 @@ goto read
 got:
 size = [50006]
 if size == 0 goto halt
-if data + size > 33520064 goto halt
+if data + size > 26000000 goto halt
 p = 0
 save:
 [data + p] = [1710000 + p]
@@ -212,6 +213,7 @@ if p < 64 goto compare_pin
 if index != 178 goto output_hash
 # Retain the registry whose digest we just checked. Its complete span
 # stays in the high arena until all transitive pins have been verified.
+if size > 131072 goto halt
 [7784] = data
 [7785] = size
 output_hash:
@@ -232,9 +234,31 @@ p = p + 1
 if [p] != 0 goto relative
 [cursor] = 10
 cursor = cursor + 1
-# Address after the move below, disjoint from manifest and revision.
-[item + 1] = data - 18840000 + 1710000
+# Slot 20 read octets; the generated manifest and revision are ASCII.
+# Round each file up separately. Only size bytes of a partial word count.
+pack_file:
+p = 0
+after = packed
+round:
+if p >= size goto fits
+p = p + 8
+after = after + 1
+goto round
+fits:
+if after > 29190000 goto halt
+[9995] = packed
+[9996] = data
+[9997] = size
+[9998] = 1
+[9999] = 5
+# Address after relocation, disjoint from names and descriptors.
+[item + 1] = packed - 26000000 + 1710000
 [item + 2] = size
+packed = after
+if id == 680 goto pack_revision
+if id == 681 goto retained
+if data != [7784] goto advance
+# Keep the checked registry for slot 38; the next file starts after it.
 data = data + size
 goto advance
 manifest:
@@ -286,17 +310,26 @@ identity:
 p = p + 1
 if p < 64 goto identity
 [1070064] = 10
-[revision + 1] = 1070000
-[revision + 2] = 65
+id = 680
+item = digest
+data = 1100000
+goto pack_file
+pack_revision:
+id = 681
+item = revision
+data = 1070000
+size = 65
+goto pack_file
 
-# All file reads are complete. Their scratch can now hold the tail of
-# the saved payloads (up to 1710000 + 14680064). No file operation until
-# the readback has compared every byte and repointed all descriptors.
+# While slots 40/42 run, the packed originals occupy [1710000,4900000),
+# tables [4900000,5100000), packed gzip [5100000,7590368), a 512 KiB
+# window + trailer at 7750000, and 24 MiB of tar [8350000,33515824).
+retained:
 p = 0
 relocate:
-[1710000 + p] = [18840000 + p]
+[1710000 + p] = [26000000 + p]
 p = p + 1
-if 18840000 + p < data goto relocate
+if 26000000 + p < packed goto relocate
 
 # Decode into a different arena, compare every entry and run only the
 # decoded snapshot. Child cwd, output directory and scratch are private.
@@ -305,17 +338,25 @@ if 18840000 + p < data goto relocate
 if [8801] != 1 goto halt
 [9999] = 42
 if [8803] != 1 goto halt
+# Slot 42 replaced every packed file with the bytes decoded from the wire.
+# The tar arena is dead. Move this snapshot back above file-service scratch
+# so the extraction child can safely reuse its expanded file buffer.
+p = 0
+restore:
+[26000000 + p] = [1710000 + p]
+p = p + 1
+if 26000000 + p < packed goto restore
 [75] = 633
 [9999] = 43
 if [8804] != 1 goto halt
 size = [8802]
 if size == 0 goto halt
-if size > 12582912 goto halt
-# Only now are the window and decoded contents dead. The expanded
-# wire ends before 30782912, disjoint from file staging and readback.
-input = 18200000
+if size > 19922944 goto halt
+# Expand before invoking the dedicated writer, which can reuse the wire
+# area for independent readback. The extraction child cannot modify it.
+input = 13000000
 [9995] = input
-[9996] = 16600000
+[9996] = 5100000
 [9997] = size
 [9998] = 1
 [9999] = 6
@@ -344,7 +385,7 @@ if [p - 1] != 0 goto cold_name
 [50003] = 131071
 [50004] = 1
 if id < 680 goto cold_read
-[50003] = 32768
+[50003] = 32999
 if id == 685 goto cold_read
 [50003] = 99999
 if id == 692 goto cold_read

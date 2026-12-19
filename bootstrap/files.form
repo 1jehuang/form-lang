@@ -9,13 +9,14 @@
 # or size 5, parent/target 6, stage creation 7, write/mode/fsync 8,
 # readback/close 9, changed entry 10, rename 11, input larger than the
 # read limit 12.
-# Path and data are in [100000,10000000). Packed data and readback stay
-# private at 10000000 and 12000000. A size+1 read and a zero padding word
-# both fit in each 2000000-word region, including the dedicated kit
-# span. Only the kit at 18200000 can exceed the normal 8 MiB limit.
+# Ordinary requests use [100000,10000000) and private packed scratch at
+# 10000000 and 12000000. Only the kit may stage up to 19 MiB at 13000000.
+# Its readback borrows [7400000,10000000) *after* path packing; its packed
+# output at 10000000 ends before 12500000, even for size+1 or a padding word.
+# The expanded kit ends at or before 32922944 in the 33554432-word RAM.
 # Like native_artifact.py, assume a trusted parent, stable entries
 # and local, unambiguous rename semantics. No power-loss guarantee.
-registers mode path data size width name p q ch count last left parent fd state prior dev ino created stageDev stageIno
+registers mode path data size width name p q ch count last left parent fd state prior dev ino created stageDev stageIno verify verifyVA
 
 [50005] = 0
 [50006] = 0
@@ -28,10 +29,14 @@ size = [50003]
 width = [50004]
 if mode < 1 goto halt
 if mode > 5 goto halt
-if data != 18200000 goto ordinary
+verify = 12000000
+verifyVA = 364435456
+if data != 13000000 goto ordinary
 # Only read NOFOLLOW (the private codec probe) or no-replace publication.
 if width != 1 goto halt
-if size > 12582912 goto halt
+if size > 19922944 goto halt
+verify = 7400000
+verifyVA = 327635456
 if mode == 2 goto pathname
 if mode == 5 goto pathname
 goto halt
@@ -111,7 +116,7 @@ size = [54006]
 measure:
 [50007] = 3
 if data < 100000 goto halt
-if data == 18200000 goto divide_size
+if data == 13000000 goto divide_size
 if data >= 10000000 goto halt
 divide_size:
 p = 50020
@@ -139,7 +144,7 @@ last = count
 goto bit
 measured:
 if left != 0 goto halt
-if data == 18200000 goto kit
+if data == 13000000 goto kit
 if data + count > 10000000 goto halt
 kit:
 if mode > 2 goto narrow
@@ -192,7 +197,7 @@ goto halt
 # truncation would publish a different artifact from the checked one.
 narrow:
 [10000000 + last] = 0
-[12000000 + last] = 0
+[verify + last] = 0
 if count == 0 goto directory
 if width == 8 goto pack_data
 q = 255
@@ -348,14 +353,14 @@ permissions:
 if [55000] != q goto abort_stage
 [9980] = 17
 [9981] = fd
-[9982] = 364435456
+[9982] = verifyVA
 [9983] = size
 [9984] = 0
 [9999] = 4
 if [9987] != size goto abort_stage
 p = 0
 compare:
-if [10000000 + p] != [12000000 + p] goto abort_stage
+if [10000000 + p] != [verify + p] goto abort_stage
 p = p + 1
 if p <= last goto compare
 [9980] = 3

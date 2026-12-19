@@ -32,7 +32,8 @@ cmp "$d/cold" "$d/again"
    Birth uses the assembler on `bootstrap/registers.form` and requires the
    **exact** original seed text including separators. Installed `--bootstrap`
    can derive this text, but a cold start needs it as input.
-2. Keys 407–463 in `bootstrap/host.txt` name slots 7–63. Birth lowers
+2. Keys 407–463 in `bootstrap/host.txt` name slots 7–63. The cold export,
+   both monitors and the hosted rebuild allow 32,999 resource bytes. Birth lowers
    `native.form`, `logic.form` and `affine.form` (7, 13, 15) as prefix Sys.
    Other occupied slots use the assembler first. Jumps count instructions
    from the current PC. Fence opcode 5 is data, not a monitor instruction.

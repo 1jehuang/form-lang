@@ -62,7 +62,7 @@ The reset ROM enters machine mode at `0x80000000`. Load raw bytes before reset:
 
 | Address | Input |
 | --- | --- |
-| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2380 bytes). |
+| `0x80000000` | Decoded `bootstrap/zero/virt.hex` (2384 bytes). |
 | `0x81000000` | Up to 1 MiB: `bootstrap/host.txt`, `bootstrap/registers-seed.form`, `bootstrap/zero/birth.form` and the paths at keys 407–463. |
 | `0x81200000` | Optional: little-endian u64 kind (0 none, 1 ELF, 2 ISA, 3 Sys, 4 check), u64 body length, then up to 2 MiB of application texts. |
 

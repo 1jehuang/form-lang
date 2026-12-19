@@ -366,9 +366,21 @@ def main():
             boot(args, pack(changed), negative=True)
             print(f'rejected: {label}', flush=True)
         if not args.source_only and not args.archive:
-            # A duplicate template key must fail before invoking the compiler.
-            changed = files | {HOST: files[HOST] + b'842 unexpected\n'}
-            boot(args, pack(changed), kind='form', app={'Root.form': b'L 0 1\ntheorem one : out0 = 1 by affine\n'}, reject=0)
+            # Exercise the full table without changing the semantics of the
+            # literal. A duplicate must fail even at unchanged *valid* size.
+            table = files[HOST]
+            if not (b'\n842 ' in table and b'\n843 ' in table and len(table) <= 32999):
+                raise RuntimeError('expected distinct compiler resource entries within the host limit')
+            application = {'Root.form': b'L 0 1\ntheorem one : out0 = 1 by affine\n'}
+            full = table.replace(b'\n843 ', b'\n843 ' + b'x' * (32999 - len(table)), 1)
+            row, _ = boot(args, pack(files | {HOST: full}), kind='form', app=application)
+            if row != struct.pack('<4Q', 0, 0, 1, 0):
+                raise RuntimeError('literal changed at the resource table limit')
+            boot(args, pack(files | {HOST: full.replace(b'\n843 ', b'\n843 x', 1)}),
+                 kind='form', app=application, reject=0)
+            print('accepted: 32999 resource bytes; rejected: 33000', flush=True)
+            duplicate = table.replace(b'\n843 ', b'\n842 ', 1)
+            boot(args, pack(files | {HOST: duplicate}), kind='form', app=application, reject=0)
             print('rejected: duplicate bare compiler resource', flush=True)
             app_controls(args, blob)
             # The bare compiler, not the Python transport, must reject

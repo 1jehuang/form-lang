@@ -319,12 +319,14 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    record boundaries and the final padding. The reader rejects even a
    decompressible alternative encoding of the same bytes.
    Limits: 4096 entries, 99-byte full names, 6,400,000 bytes per hashed file,
-   14 MiB of USTAR including headers and padding, 12 MiB of gzip
-   including framing. The packed wire is read in 512 KiB windows; crossing
-   a window does not end a header, run or trailer. Inputs must be nonempty
-   regular files.
-3. [Readback](../bootstrap/untar.form) checks framing, CRC, headers, padding
-   and contents. [The kit runner](../bootstrap/kitrun.form) extracts into a
+   24 MiB of USTAR including headers and padding, 19 MiB of gzip
+   including framing. Inputs must be nonempty regular files. The packager
+   keeps the exact hashed octets in packed words within the same host RAM.
+   The wire uses 512 KiB windows; crossing a window does not end a header,
+   run or trailer.
+3. [Readback](../bootstrap/untar.form) checks framing, CRC, the full expanded
+   length, headers, padding and every payload byte against the retained inputs.
+   Only the decoded bytes go to [the kit runner](../bootstrap/kitrun.form). It extracts into a
    private sibling, bootstraps, audits with `form3` and checks `examples/mixed.form`
    in an empty environment. Child completion, modes and cleanup must pass
    before exclusive publication. This reader is not for arbitrary archives.

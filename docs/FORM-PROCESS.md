@@ -40,8 +40,10 @@ See [LinuxExample](../FormLang/LinuxExample.form) for a constructed client.
 [Module 20](../bootstrap/files.form) uses host cells 50000–50004 for mode,
 path, buffer, byte limit or exact length, and width (1, 4 or 8). Cells
 50005–50007 return success, count and diagnostic. The ordinary limit is
-8 MiB. Only the kit staging buffer at word 18200000, width 1, modes 2
-and 5 accepts up to 12 MiB. Paths need a NUL within 4096 bytes and a
+8 MiB. Only the kit staging buffer at word 13000000, width 1, modes 2
+and 5 accepts up to 19 MiB. After path packing, kit output readback uses
+words 7400000–9999999; ordinary calls keep their original scratch spans.
+Paths need a NUL within 4096 bytes and a
 basename of 1–255 bytes. Inputs must be regular files.
 
 | Mode | Operation |
