@@ -1,3 +1,4 @@
+import FormLang.Machine.BareCPU
 import FormLang.Machine.StackBound
 
 /-! Executable regressions of the proved machines. Not a proof by testing. -/
@@ -136,6 +137,45 @@ def deliveries (f : File) (k : Kernel.Image) : IO Unit := do
     unless clean.index == 5 && bad.index == 4 do throw <| IO.userError "late or spurious guard"
   IO.println "PASS: all 33 installed gates, SYSCALL, 748 saved words, EOI and first unsafe user write"
 
+/-- Follow live RIP until halt. The loop limit only guards against hangs. -/
+def bareRefuse (f : File) (arg : Word) : IO Unit := do
+  let start ← IO.monoMsNow
+  let w := world arg
+  let some init := BareCPU.boot f w | throw <| IO.userError "bare boot"
+  let mut t := init
+  let mut log := []
+  let mut malformed := false
+  let mut fixed := false
+  for j in [:1000000] do
+    -- ColdStart reports reset programming separately from the refusal trace.
+    if j == 0 then
+      unless (← bytes t.out.events) == (BootLong.ports.map fun w => RawConsole.Event.byte w.1.toUInt8 w.2.toUInt8) do
+        throw <| IO.userError "unexpected reset programming"
+    else log := log ++ (← bytes t.out.events)
+    match t.out.next with
+    | .inside (pc,c) =>
+      let e := w.input j
+      let some u := BareCPU.step f e t | throw <| IO.userError s!"decode or service failure at {pc}"
+      let ordinary := decide ((NativeLayout.raw f).base ≤ pc)
+      if !(if ordinary then malformed else fixed) then
+        -- Unsupported opcode at RIP, or unrelated damage in the fixed prefix.
+        let a := if ordinary then UInt64.ofNat pc else 0x100000
+        let v := if ordinary then 0xcc else c.f.mem a + 1
+        let m : RAM := fun x => if x == a then v else c.f.mem x
+        let bad := { c with f := { c.f with mem := m } }
+        let changed := { t with out := { t.out with next := .inside (pc,bad) } }
+        unless (BareCPU.step f e changed).isNone do
+          throw <| IO.userError s!"RAM corruption accepted at {pc}"
+        if ordinary then malformed := true else fixed := true
+      t := u
+    | .outside .halt _ =>
+      unless malformed && fixed && log == expected && log.length == 209 do
+        throw <| IO.userError s!"bare refusal mismatch ({log.length} OUTs)"
+      IO.println s!"PASS: bare MBI {arg}, HLT after {j} model steps, 209 OUTs, both RAM corruptions rejected ({(← IO.monoMsNow) - start} ms)"
+      return
+    | _ => throw <| IO.userError s!"unexpected bare exit at {j}"
+  throw <| IO.userError "bare refusal timeout"
+
 end FormLang.Machine.TestWorld
 
 open FormLang.Machine TestWorld
@@ -155,3 +195,5 @@ def main (args : List String) : IO Unit := do
   deliveries f k
   refuse f k 0
   refuse f k 0xffffffff
+  bareRefuse f 0
+  bareRefuse f 0xffffffff

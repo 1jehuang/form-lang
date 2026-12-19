@@ -47,7 +47,18 @@ def trials(d):
     code = reg[2].read_bytes()
     if (code[64], stack[2].read_bytes()[64]) != (0x53, 0x31):
         raise AssertionError('expected register and stack prologues')
-    clean = [rv, reg, wide, stack, copy, vector]
+    # Rebuild from the compiler sources first. Each shipped ELF must be both
+    # identical to the fresh file and admitted against its separate ISA image.
+    stages = []
+    for src, seed in [('native', 'native'), ('pipeline', 'seed'), ('stage1', None)]:
+        mode, rows, image = pair(Path(f'bootstrap/{src}.form'))
+        if seed:
+            pinned = Path(f'bootstrap/{seed}.elf')
+            if pinned.read_bytes() != image.read_bytes():
+                raise AssertionError(f'{src} did not reproduce {pinned}')
+            image = pinned
+        stages.append((mode, rows, image))
+    clean = [rv, reg, wide, stack, copy, vector, *stages]
     check(clean)
 
     def flip(job, offset, field=2):
@@ -57,7 +68,8 @@ def trials(d):
         dst.write_bytes(data)
         return (*job[:field], dst, *job[field+1:])
 
-    faults = [flip(rv, 18), flip(copy, 24),  # ELF machine and entry
+    faults = [flip(stages[0], -8), flip(stages[1], -12), flip(stages[2], -8, 1),
+              flip(rv, 18), flip(copy, 24),  # ELF machine and entry
               flip(rv, -8), flip(vector, -8),  # payload before ecall
               flip(rv, -16, 1), flip(vector, 0, 1),  # scalar literal and vector opcode
               flip(reg, 18), flip(stack, 64),
