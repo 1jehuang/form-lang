@@ -364,7 +364,7 @@ def release_control(work, kit):
 
     candidate, bundle = work/'toy.bin', work/'toy.zip'
     candidate.write_bytes(b'\x01\x00')
-    args = [bundle, '--profile', 'demo-copy/toy-v6/exact-scope',
+    args = [bundle, '--spec', 'demo-copy/toy-v6/exact-scope',
             '--certificate', 'ReleaseWitness.demoLiteral']
     run(kit, '--publish', candidate, *args)
     expected = bundle.read_bytes()

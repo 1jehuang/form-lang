@@ -29,13 +29,13 @@ def allowed (w : World) := enabled w.features = true
 
 def exampleWorld : World := ⟨⟨true,true,true,true,true,true⟩, fun _ _ => 0⟩
 
-abbrev profile (w : World) : Profile where
+abbrev spec (w : World) : Spec where
   Case := Input
   nonempty := ⟨⟨fun _ _ => 0, fun _ => by change (0 : Word) &&& 0 = 0; decide⟩⟩
   correct bs := ∃ ops, parse bs = some ops
   cycles := w.time
 
-/-- Bad encodings are excluded by profile.correct, not by the cost function. -/
+/-- Bad encodings are excluded by spec.correct, not by the cost function. -/
 def bill (bs : Artifact) : Resource → Nat
   | .instructions => ((parse bs).getD []).length
   | .bytes => bs.length
@@ -46,7 +46,7 @@ variable (l : Layout)
     Truth functions specify individual bits of every register. Framing and
     decoding are shared assumptions. No candidate or generator is used. -/
 def referenceView (w : World) : WorldView Resource where
-  profile := profile w
+  spec := spec w
   behaves i bs := ∃ ops, parse bs = some ops ∧
     ∃ t, Trace ops i.val t ∧ Result l i.val t
   cost _ := bill
@@ -61,7 +61,7 @@ abbrev contract : ReleaseContract where
   World := World
   allowed := allowed
   consistent := ⟨exampleWorld, rfl⟩
-  profile := profile
+  spec := spec
   Metric := Resource
   metricsNonempty := ⟨.bytes⟩
   behaves w i bs := ∃ t, run w.features bs i.val = some t ∧ Result l i.val t

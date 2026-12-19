@@ -1,20 +1,20 @@
 import FormLang.Experiments.AsmTwiceOptimal
 
-/-! A profile indexes required tasks by a type. Candidates are identified by emitted
+/-! A spec indexes required tasks by a type. Candidates are identified by emitted
 Form ISA code, not source spelling. The metric here is static instruction count.
 Admission is task-specific; it is not a claim that every program solves every task. -/
-namespace FormLang.Experiments.LanguageProfile
+namespace FormLang.Experiments.LanguageSpec
 open FormLang.Isa
 
 abbrev Code := List Instr
-structure Profile (Task : Type) where
+structure Spec (Task : Type) where
   meets : Task → Code → Prop
   reference : Task → Code
   reference_correct : ∀ t, meets t (reference t)
 
 abbrev Admission (Task : Type) := Task → Code → Prop
 
-variable {Task : Type} (p : Profile Task) (adm : Admission Task)
+variable {Task : Type} (p : Spec Task) (adm : Admission Task)
 
 def Sound : Prop := ∀ t c, adm t c → p.meets t c
 
@@ -31,7 +31,7 @@ theorem empty_fails (h : Nonempty Task) : ¬ Passes p (fun _ _ => False) := by
   obtain ⟨_, impossible, _⟩ := covers t
   exact impossible
 
-def doubling : Profile Unit where
+def doubling : Spec Unit where
   meets _ := Asm.Doubles
   reference _ := Asm.twice
   reference_correct _ := Asm.twice_shortest.1
@@ -47,4 +47,4 @@ theorem doubling_nonvacuity : Sound doubling (fun _ _ => False) ∧
     exact doubling.reference_correct t
   · intro _
     exact ⟨Asm.twice, rfl, Nat.le_refl _⟩
-end FormLang.Experiments.LanguageProfile
+end FormLang.Experiments.LanguageSpec

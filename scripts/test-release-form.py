@@ -17,7 +17,7 @@ from rv64_guest import halted
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT/'scripts/native-build.py'
-PROFILE = 'demo-copy/toy-v6/exact-scope'
+SPEC = 'demo-copy/toy-v6/exact-scope'
 EXPECTED = {
     'policy': 'FormLang.Experiments.RuntimeReleaseDemo.releasePolicy',
     'scope': ('Toy copy-and-halt instruction set only. Inputs: short and long. Competitors: '
@@ -33,24 +33,24 @@ EXPECTED = {
 }
 
 
-def profile(registry):
+def spec(registry):
     # Pin the reviewed entry, including scope, not just the spelling of its key.
-    entry = registry.get(PROFILE)
+    entry = registry.get(SPEC)
     if entry != EXPECTED or entry['runtime'] is not True:
-        raise ValueError('unrecognized toy release profile')
+        raise ValueError('unrecognized toy release spec')
 
 
-def check_profile():
-    profile(json.loads((ROOT/'config/runtime-policies.json').read_text()))
-    for other in ({'other': EXPECTED}, {PROFILE: dict(EXPECTED, policy='Other.policy')},
-                  {PROFILE: dict(EXPECTED, metrics=['modeled cycles'])},
-                  {PROFILE: dict(EXPECTED, runtime=False)}, {PROFILE: dict(EXPECTED, assumptions=[])}):
+def check_spec():
+    spec(json.loads((ROOT/'config/runtime-policies.json').read_text()))
+    for other in ({'other': EXPECTED}, {SPEC: dict(EXPECTED, policy='Other.policy')},
+                  {SPEC: dict(EXPECTED, metrics=['modeled cycles'])},
+                  {SPEC: dict(EXPECTED, runtime=False)}, {SPEC: dict(EXPECTED, assumptions=[])}):
         try:
-            profile(other)
+            spec(other)
         except ValueError:
             continue
-        raise AssertionError('accepted a different profile')
-    print('PASS: pinned', PROFILE, 'and rejected altered profiles')
+        raise AssertionError('accepted a different spec')
+    print('PASS: pinned', SPEC, 'and rejected altered specs')
 
 
 def check_surfaces(work):
@@ -157,7 +157,7 @@ def check_guest(work):
 
 
 if __name__ == '__main__':
-    check_profile()
+    check_spec()
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
         root = Path(directory).resolve()
         check_surfaces(root)

@@ -2,7 +2,7 @@
 
 **Not approved for publication.** Only `demo-copy/toy-v6/exact-scope` is
 [registered](../config/runtime-policies.json). Neither `Released` proofs nor
-technical review authorize the [proposed AVX2 profile](../config/review/vertical-avx2-v1.json).
+technical review authorize the [proposed AVX2 release spec](../config/review/vertical-avx2-v1.json).
 See [release rules](RUNTIME-RELEASE.md).
 
 Use `lake build` and `import FormLang` for [FormLang.Levenshtein](../FormLang/Levenshtein.lean).
@@ -171,7 +171,7 @@ lanes include [vertical.h](../examples/levenshtein/vertical.h), compile with
 
 ```sh
 ./form --publish "$d/build/vertical.bin" "$d/vertical.zip" \
-  --profile x86-64-sysv/levenshtein-vertical/avx2-v1 \
+  --spec x86-64-sysv/levenshtein-vertical/avx2-v1 \
   --certificate FormLang.Levenshtein.VerticalCall.certificate
 ```
 
@@ -222,7 +222,7 @@ Both pass local checks. Only the store through RDI produces the certified
 Adding a registry key breaks the toy seal. Any authorized change must
 coordinate the registry digest and proof
 revision (`bootstrap/host.txt` keys 188 and 577), portable provenance, host
-rebuild and rechecking both profiles.
+rebuild and rechecking both specs.
 
 The caller's CALL, fetch, continuation, toolchain, ELF and Myers driver are
 outside the leaf. Certifying the benchmark still needs end-to-end batch,

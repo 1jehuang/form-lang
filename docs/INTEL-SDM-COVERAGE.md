@@ -3,7 +3,7 @@
 Lean checks consequences of a transcription, **not** Intel conformance or
 silicon behavior. Independent review of the packed-add transcription is
 pending. Record the document digests, theorem names, scope and reviewed
-revision before broadening the claim. No CPU profile is approved under the
+revision before broadening the claim. No CPU release spec is approved under the
 [release rules](RUNTIME-RELEASE.md).
 
 ## Machine targets

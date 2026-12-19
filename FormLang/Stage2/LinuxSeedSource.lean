@@ -67,9 +67,9 @@ local macro "seedFile(" n:num "," path:str "," named:term ")" : term =>
   `(Source.mk $n $path (include_str "../../" / $path) $named)
 
 /-- Both images embed the complete resource table. Besides the Church
-templates (100..126), this includes the live release witness (553..569)
-and its positive receipt (579). Checking the module paths alone would miss
-a change to the generated proof terms or the required runtime claim. -/
+templates (100..126), this includes the release selector (132), the live
+witness (553..569), and its positive receipt (579). Checking the module
+paths alone would miss a change to the CLI or the required runtime claim. -/
 def hostText : String := include_str "../../bootstrap/host.txt"
 def registerSeed : String := include_str "../../bootstrap/registers-seed.form"
 

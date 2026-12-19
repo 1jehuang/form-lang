@@ -49,7 +49,7 @@ theorem stale (w : Window) (live : Context) (now : Nat) (checks : List Bool)
 /-- A distribution is supplied separately for every permitted hardware world.
 The threshold concerns the whole artifact metric, not the body alone. -/
 structure Objective (c : ReleaseContract) where
-  cases : (w : c.World) → Law (c.profile w).Case
+  cases : (w : c.World) → Law (c.spec w).Case
   metric : c.Metric
   limit : Nat
   risk : Risk
@@ -77,11 +77,11 @@ theorem Qualified.guarantee {c : ReleaseContract} {p : Objective c} {w live now 
 population, even against functional competitors. No measurements are needed. -/
 theorem runtime_quantile {c : ReleaseContract} {a b : Artifact} (h : Released c a)
     (minimize : c.runtimeMinimum) (w : c.World) (hw : c.allowed w) (hb : c.Functional w b)
-    (d : Law (c.profile w).Case) (r : Risk) :
-    d.quantile (fun i => (c.profile w).cycles i a) r ≤
-      d.quantile (fun i => (c.profile w).cycles i b) r := by
+    (d : Law (c.spec w).Case) (r : Risk) :
+    d.quantile (fun i => (c.spec w).cycles i a) r ≤
+      d.quantile (fun i => (c.spec w).cycles i b) r := by
   rw [Law.quantile_le_iff]
-  apply Law.transfer ((Law.quantile_le_iff d (fun i => (c.profile w).cycles i b) r _).mp (Nat.le_refl _))
+  apply Law.transfer ((Law.quantile_le_iff d (fun i => (c.spec w).cycles i b) r _).mp (Nat.le_refl _))
   intro i hi
   exact Nat.le_trans (h.runtimeFunctional minimize hw i hb) hi
 

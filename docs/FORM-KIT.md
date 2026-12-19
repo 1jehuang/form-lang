@@ -194,12 +194,12 @@ Run `PATH='' ./form --check FormLang/SysRelease.form` to check the proof
 for portable Sys and assembly without Lean.
 
 A successful build does not authorize a release. The publisher requires
-an approved profile and a proof for the exact artifact, with no
+an approved release spec and a proof for the exact artifact, with no
 `--unverified` option.
 
 ```sh
 printf '\001\000' > toy.bin
-PATH='' ./form --publish toy.bin toy.zip --profile demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
+PATH='' ./form --publish toy.bin toy.zip --spec demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral
 ```
 
 Only this two-byte toy is approved. This does not certify your images,

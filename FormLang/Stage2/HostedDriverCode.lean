@@ -53,7 +53,7 @@ inductive Label where
   | check_word | publish | scan_source | arrow | rebuilt
   | destination | scan_output | show | scale | decimal
   | digit | emit | newline | runtime | publish_release
-  | build_profile | isa_prefix | publish_args | release | bootstrap
+  | build_spec | isa_prefix | publish_args | release | bootstrap
   | kit | cold_input | snapshot | package | exported
   | audit | success | help | usage | usage_lines
   | version | fail | term_error | «prefix» | single
@@ -111,7 +111,7 @@ def Label.bytes : Label → NamedParse.Bytes
   | .newline => octets% "newline"
   | .runtime => octets% "runtime"
   | .publish_release => octets% "publish_release"
-  | .build_profile => octets% "build_profile"
+  | .build_spec => octets% "build_spec"
   | .isa_prefix => octets% "isa_prefix"
   | .publish_args => octets% "publish_args"
   | .release => octets% "release"
@@ -437,7 +437,7 @@ def isa_prefix : Code :=
   .label Label.publish_args.bytes ::
   publish_args
 
-def build_profile : Code :=
+def build_spec : Code :=
   .scalar (.assign R.p (.load (.lit 132))) ::
   .scalar (.assign R.q (.load (.lit 1608))) ::
   .scalar (.assign R.err (.lit 609)) ::
@@ -454,10 +454,10 @@ def publish_release : Code :=
   .scalar (.store (.lit 7727) (.lit 0)) ::
   .branch ⟨.reg R.mode, .eq, .lit 138⟩ Label.publish_args.bytes ::
   .scalar (.store (.lit 7727) (.lit 1)) ::
-  .branch ⟨.load (.lit 131), .ne, .lit 0⟩ Label.build_profile.bytes ::
+  .branch ⟨.load (.lit 131), .ne, .lit 0⟩ Label.build_spec.bytes ::
   .scalar (.store (.lit 131) (.load (.lit 1070))) ::
-  .label Label.build_profile.bytes ::
-  build_profile
+  .label Label.build_spec.bytes ::
+  build_spec
 
 def after_354 : Code :=
   .scalar (.assign R.err (.load (.lit 75))) ::
@@ -1100,7 +1100,7 @@ def Label.cursor : Label → Code
   | .newline => B.newline
   | .runtime => B.runtime
   | .publish_release => B.publish_release
-  | .build_profile => B.build_profile
+  | .build_spec => B.build_spec
   | .isa_prefix => B.isa_prefix
   | .publish_args => B.publish_args
   | .release => B.release
@@ -1179,7 +1179,7 @@ def Label.index : Label → Nat
   | .newline => 317
   | .runtime => 322
   | .publish_release => 335
-  | .build_profile => 347
+  | .build_spec => 347
   | .isa_prefix => 351
   | .publish_args => 357
   | .release => 372

@@ -14,10 +14,10 @@ import tempfile
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = 'demo-copy/toy-v6/exact-scope'
+SPEC = 'demo-copy/toy-v6/exact-scope'
 CERT = 'ReleaseWitness.demoLiteral'
 LEAN = 'FormLang.Experiments.RuntimeReleaseDemo.fullCert'
-SNAPSHOT = '73393300944d2753e516e8d42a361684adaa79a9'
+SNAPSHOT = '9120c73485ad112e805620e57538abff265c1cea'
 
 
 def check_source_pins():
@@ -36,12 +36,12 @@ def check_source_pins():
 
 
 def exercise(work):
-    def publish(where, candidate='candidate', certificate=CERT, profile=PROFILE, *, ok=False):
-        result = subprocess.run(['./form', '--publish', candidate, 'proof.zip', '--profile',
-                                 profile, '--certificate', certificate], cwd=where, env={'PATH': ''},
+    def publish(where, candidate='candidate', certificate=CERT, spec=SPEC, *, ok=False):
+        result = subprocess.run(['./form', '--publish', candidate, 'proof.zip', '--spec',
+                                 spec, '--certificate', certificate], cwd=where, env={'PATH': ''},
                                 capture_output=True, timeout=30)
         if result.returncode != (0 if ok else 1):
-            raise AssertionError((candidate, certificate, profile, result.returncode, result.stderr))
+            raise AssertionError((candidate, certificate, spec, result.returncode, result.stderr))
         if ok and b'checked demoLiteral by term\n' not in result.stdout.splitlines(keepends=True):
             raise AssertionError('missing literal proof')
         return result
@@ -63,10 +63,11 @@ def exercise(work):
         if sorted(z.namelist()) != sorted(expected) or z.testzip() is not None:
             raise AssertionError('unexpected archive contents')
         manifest = json.loads(z.read('manifest.json'))
-        if (manifest['format'] != 'formlang-form-certificate-v1' or manifest['certificate'] != CERT
-                or manifest['profile'] != PROFILE or manifest['trusted_axioms'] != []
+        if (manifest['format'] != 'formlang-form-certificate-v2' or manifest['certificate'] != CERT
+                or manifest['spec'] != SPEC or 'profile' in manifest or manifest['trusted_axioms'] != []
+                or f'--spec {SPEC}' not in manifest['replay']
                 or manifest['proof_inputs_revision'] != SNAPSHOT
-                or manifest['contract'] != json.loads(z.read('config/runtime-policies.json'))[PROFILE]
+                or manifest['contract'] != json.loads(z.read('config/runtime-policies.json'))[SPEC]
                 or manifest['reference_witness_sha256'] != sha256((ROOT/'scripts/ReleaseWitness.lean').read_bytes()).hexdigest()
                 or manifest['sha256'] != sha256(raw.read_bytes()).hexdigest()
                 or manifest['checker_sha256'] != sha256((work/'form').read_bytes()).hexdigest()
@@ -81,15 +82,29 @@ def exercise(work):
     if (extracted/'proof.zip').read_bytes() != original:
         raise AssertionError('replayed archive differs')
 
-    def refuse(**kw):
-        publish(work, **kw)
+    def unchanged():
         if not os.path.samestat(identity, bundle.stat()) or original != bundle.read_bytes():
             raise AssertionError('publication despite rejection')
 
+    def refuse(**kw):
+        publish(work, **kw)
+        unchanged()
+
+    # An otherwise valid request must carry exactly one --spec. Exercise
+    # both parsers against an existing destination, not just the usage text.
+    for selector in (['--profile', SPEC], ['--spec', SPEC, '--spec', SPEC]):
+        for args in (['--publish', raw, bundle, *selector, '--certificate', CERT],
+                     ['--check-release', raw, *selector, '--evidence', bundle]):
+            result = subprocess.run(['./form', *args], cwd=work, env={'PATH': ''},
+                                    capture_output=True, timeout=30)
+            if result.returncode != 1 or b'--spec KEY' not in result.stderr:
+                raise AssertionError((args, result.returncode, result.stderr))
+            unchanged()
+
     for certificate in (CERT+'x', 'ReleaseDemo.dFullCert', LEAN, 'fullCert', CERT+'\n'):
         refuse(certificate=certificate)
-    for profile in ('form-isa/kernel/real', PROFILE+'x', PROFILE.upper()):
-        refuse(profile=profile)
+    for spec in ('form-isa/kernel/real', SPEC+'x', SPEC.upper()):
+        refuse(spec=spec)
     for data in [b'', b'\1', b'\1\0\0', b'\2\0', *((1 ^ (1 << i)).to_bytes(2, 'little') for i in range(16))]:
         raw.write_bytes(data)
         refuse()

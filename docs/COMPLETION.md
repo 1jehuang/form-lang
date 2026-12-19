@@ -56,7 +56,7 @@ lower bound, exhibit an attaining design or report the gap.
     data and implicit stack attempts, under stable grants. One safe implementation
     matches the per-input byte-probe lower bound even against unsafe readers.
     This is not whole-artifact runtime or general allocation safety.
-- [ ] M6.5 Establish reference fidelity and complete competitor coverage per profile.
+- [ ] M6.5 Establish reference fidelity and complete competitor coverage per release spec.
 - [ ] M6.6 Transfer Pareto, zero safety overhead and requested runtime bounds to the deployed artifact.
 - [ ] M6.7 Obtain independent production approval. The [AVX2 leaf review](LEVENSHTEIN-RELEASE.md) is not registration.
 
@@ -152,4 +152,4 @@ Run `bash scripts/check-release.sh` with the pinned toolchain for the
 [shared Native and Assembly gates](RUNTIME-RELEASE.md#reproduce-the-release-checks).
 Only `demo-copy/toy-v6/exact-scope` is in the
 [registry](../config/runtime-policies.json). Apply the [release contract](RUNTIME-RELEASE.md),
-not toy success, to any proposed profile.
+not toy success, to any proposed spec.

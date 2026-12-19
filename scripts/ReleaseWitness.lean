@@ -1,7 +1,7 @@
 import Lean
 import FormLang.Experiments.RuntimeReleaseDemo
 
-/-! Independent reference for the *one* registered profile. Check the
+/-! Independent reference for the *one* registered spec. Check the
 complete acceptance set, not just agreement on two test candidates. -/
 namespace FormReleaseWitness
 open FormLang.Runtime FormLang.Experiments.RuntimeReleaseDemo
