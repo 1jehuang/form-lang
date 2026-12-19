@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Compare TsoPool to real HAL bitmap/bump and mm.rs snapshots, then kill mutants.
 
-Checks FormLang/TsoPool.form with ./form plus a mutant; the Rust oracle is still the
-legacy Lean probe (lake) until a Form-executable twin exists. Optional argument: rust-kernel root.
+Checks FormLang/TsoPool*.form with ./form plus mutants. Every Rust snapshot is then
+checked in Form against the TsoPool model (FormLang/TsoPoolOracle.form, po_line), in
+parallel chunks cached by content hash. The legacy Lean probe (lake) still runs as a
+cross-check until it is retired. Optional argument: rust-kernel root.
 This tests sequential data correspondence, NOT hardware or compiler refinement.
 Each snapshot has one contiguous region, coherent count/hint/optional summary,
 empty stack, no pin/CoW/charge. Compare result/address, bump start and remaining
