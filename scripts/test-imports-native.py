@@ -104,7 +104,7 @@ def main(tmp):
     check(full + [(b'R'*(tail-2), b'#')], 5)
     # The hosted aggregate limit counts every raw byte, even if the
     # module is not reached from the root. Fill the output as well.
-    deps = [bytes([x]) for x in b'ABCDE']
+    deps = [bytes([x]) for x in b'ABCDEFG']
     imports = b''.join(b'import ' + name + b'\n' for name in deps)
     body = b'r' * (LIMIT - len(imports))
     files = [(b'R', imports + body)] + [(name, name * LIMIT) for name in deps]

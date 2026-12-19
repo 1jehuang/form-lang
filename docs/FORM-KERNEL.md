@@ -700,6 +700,24 @@ must be byte-identical, and the audit must pass.
 * forced `natRec` over `pow2 n47` reports 301, not acceptance
 * a constructor after `%rec` is still rejected
 
+## Closure capacity
+
+As implemented in bootstrap/imports, compile, module and parse. An import
+closure holds at most 1048576 source bytes (error 305), each file at most
+131072. Four derived tables have their own caps and errors, so a closure
+under the byte cap can still be refused with a named reason:
+
+| Table | Cap | Error |
+| --- | ---: | --- |
+| Expanded proof jobs (host 1000000..2100000) | 1100000 words | 306 |
+| Module name trie (six words per node) | 957624 nodes | 307 |
+| Term tokens (three words each) | 699999 | 308 |
+| Term name trie (four words per node) | 786432 nodes | 309 |
+
+`scripts/test-closure-limits.py` reaches each error, checks a closure
+just over the old 786432-byte cap, and removes each bound check in a
+mutant to confirm the message is lost.
+
 ## Per-declaration budget
 
 As implemented (bootstrap/term.form). Every commit resets `fuel` to the
