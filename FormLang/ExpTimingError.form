@@ -1,0 +1,53 @@
+import NatInt
+import PList
+
+# Port of FormLang/Experiments/TimingError.lean: integer picosecond
+# prediction intervals. A finite check certifies only the supplied
+# observations, not future timings or the accuracy of a hardware clock.
+# Interval is the pair (lowerPs, upperPs) and Sample is (prediction,
+# observedPs). Lean Int order is NatInt's ILe/ILt and decide (a <= b) is ileb.
+# Theorems: ordered_of_separated, checkBounds_iff, ordered_of_checked PROVED.
+# No OPEN items, no axioms.
+
+def TInterval : Type := Prod Int Int
+def TSample : Type := Prod TInterval Int
+def teLo : TInterval -> Int := fst Int Int
+def teHi : TInterval -> Int := snd Int Int
+def tePred : TSample -> TInterval := fst TInterval Int
+def teObs : TSample -> Int := snd TInterval Int
+
+def TContains : TInterval -> Int -> Prop := fun (i : TInterval) (t : Int) => And (ILe (teLo i) t) (ILe t (teHi i))
+
+# Strict separation, unlike merely touching endpoints, implies strict order.
+theorem te_ordered_of_separated (a b : TInterval) (x y : Int) (hx : TContains a x) (hy : TContains b y)
+    (gap : ILt (teHi a) (teLo b)) : ILt x y :=
+  ile_lt_trans x (teHi a) y (@and_right (ILe (teLo a) x) (ILe x (teHi a)) hx)
+    (ilt_le_trans (teHi a) (teLo b) y gap (@and_left (ILe (teLo b) y) (ILe y (teHi b)) hy))
+
+def teRow : TSample -> Bit := fun (s : TSample) => andB (ileb (teLo (tePred s)) (teObs s)) (ileb (teObs s) (teHi (tePred s)))
+def teCheckBounds : List TSample -> Bit := fun (samples : List TSample) => all TSample teRow samples
+
+# Checking a finite table is equivalent to containment for every row.
+theorem te_checkBounds_iff (samples : List TSample) :
+    Iff (Holds (teCheckBounds samples)) (forall (s : TSample), Mem TSample s samples -> TContains (tePred s) (teObs s)) :=
+  iff_intro (Holds (teCheckBounds samples)) (forall (s : TSample), Mem TSample s samples -> TContains (tePred s) (teObs s))
+    (fun (h : Holds (teCheckBounds samples)) (s : TSample) (m : Mem TSample s samples) =>
+      mp (Holds (teRow s)) (TContains (tePred s) (teObs s)) (holds_andB (ileb (teLo (tePred s)) (teObs s)) (ileb (teObs s) (teHi (tePred s))))
+        (mp (Holds (all TSample teRow samples)) (AllP TSample teRow samples) (all_true TSample teRow samples) h s m))
+    (fun (h : forall (s : TSample), Mem TSample s samples -> TContains (tePred s) (teObs s)) =>
+      mpr (Holds (all TSample teRow samples)) (AllP TSample teRow samples) (all_true TSample teRow samples)
+        (fun (s : TSample) (m : Mem TSample s samples) =>
+          mpr (Holds (teRow s)) (TContains (tePred s) (teObs s)) (holds_andB (ileb (teLo (tePred s)) (teObs s)) (ileb (teObs s) (teHi (tePred s)))) (h s m)))
+
+theorem te_ordered_of_checked (samples : List TSample) (ok : Holds (teCheckBounds samples)) (a b : TSample)
+    (ha : Mem TSample a samples) (hb : Mem TSample b samples) (gap : ILt (teHi (tePred a)) (teLo (tePred b))) :
+    ILt (teObs a) (teObs b) :=
+  te_ordered_of_separated (tePred a) (tePred b) (teObs a) (teObs b)
+    (mp (Holds (teCheckBounds samples)) (forall (s : TSample), Mem TSample s samples -> TContains (tePred s) (teObs s)) (te_checkBounds_iff samples) ok a ha)
+    (mp (Holds (teCheckBounds samples)) (forall (s : TSample), Mem TSample s samples -> TContains (tePred s) (teObs s)) (te_checkBounds_iff samples) ok b hb)
+    gap
+
+# Concrete instances: [-1, 3] contains 2 but [-1, 1] does not.
+def teS : Int -> Int -> Int -> TSample := fun (lo hi o : Int) => pair TInterval Int (pair Int Int lo hi) o
+theorem te_ex_ok : Eq Bit (teCheckBounds (consL TSample (teS (negSucc zero) (ofNat three) (ofNat two)) (nilL TSample))) yes := eq_refl yes
+theorem te_ex_bad : Eq Bit (teCheckBounds (consL TSample (teS (negSucc zero) (ofNat one) (ofNat two)) (nilL TSample))) no := eq_refl no

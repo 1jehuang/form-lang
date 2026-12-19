@@ -248,6 +248,11 @@ GATES = [
      # The sort of (2, 3) is claimed to be 2 instead of max 3.
      '(tmSort two three) three := eq_refl three', '(tmSort two three) two := eq_refl two',
      'tm_ex_sort'),
+    ('ExpTimingError',
+     ['TContains', 'te_ordered_of_separated', 'teRow', 'teCheckBounds', 'te_checkBounds_iff', 'te_ordered_of_checked', 'te_ex_ok', 'te_ex_bad'],
+     # The out-of-bounds row (2 above [-1, 1]) is claimed to pass the check.
+     '(ofNat one) (ofNat two)) (nilL TSample))) no := eq_refl no', '(ofNat one) (ofNat two)) (nilL TSample))) yes := eq_refl yes',
+     'te_ex_bad'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
