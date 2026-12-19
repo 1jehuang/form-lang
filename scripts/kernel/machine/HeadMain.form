@@ -1,0 +1,60 @@
+import HeadLoop
+import HeadLetters
+
+def hLine (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (byte : XByte -> W)
+    (t : XTape) (q ret next : W) (m : M) : M :=
+  let a := hPuts W M e put byte t q (hPush W M e m (hMainSP W M e) ret);
+  put (kLit W M e hLF) (hPush W M e a (hMainSP W M e) next)
+
+def hWelcome (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (byte : XByte -> W) : M -> M :=
+  let lit := kLit W M e;
+  hLine W M e put byte hWelcomeText (lit hpWelcome) (lit hpLine) (lit hpError)
+
+def hWarning (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (byte : XByte -> W) : M -> M :=
+  let lit := kLit W M e;
+  hLine W M e put byte hWarningText (lit hpWarning) (lit hpBreak) (lit hpStop)
+
+def hPrepared (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (byte : XByte -> W) (m : M) (bp arg : W) : M :=
+  let lit := kLit W M e;
+  let entered := hEnter W M e m (hBase W M e) bp arg;
+  let named := kStore W M e entered (hMsg W M e) (lit hpWelcome);
+  kStore W M e (hWelcome W M e put byte named) (hMsg W M e) (lit hpWarning)
+
+def hRefused (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (byte : XByte -> W) (stop : HEmit W M) (m : M) : M :=
+  let lit := kLit W M e;
+  stop (lit hExit) (hPush W M e (hWarning W M e put byte m) (hMainSP W M e) (lit hpDead))
+
+# Common contract for both message + newline call sites.
+def HCallPair (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (at ret : W) : Prop :=
+  forall (m : M) (bp sp v : W), keep m -> HCell W M e m (hSecond W M e bp) v ->
+    go (hHere W M e m bp sp at)
+       (hInput W M e (hPush W M e m sp ret) bp (kDown W M e sp) (kLit W M e hpPuts) v)
+
+def HCallLF (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (at ret : W) : Prop :=
+  forall (m : M) (bp sp : W), keep m ->
+    go (hHere W M e m bp sp at)
+       (hInput W M e (hPush W M e m sp ret) bp (kDown W M e sp) (kLit W M e hpPrint) (kLit W M e hLF))
+
+def HLine (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) (t : XTape) (q at ret next : W) : Prop :=
+  forall (m : M), keep m -> HCell W M e m (hMsg W M e) q ->
+    go (hBackTo W M e m at) (hBackTo W M e (hLine W M e put byte t q ret next m) next)
+
+def HWelcome (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) : Prop :=
+  let lit := kLit W M e;
+  HLine W M e go keep put byte hWelcomeText (lit hpWelcome) (lit hpShow) (lit hpLine) (lit hpError)
+
+def HWarning (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) : Prop :=
+  let lit := kLit W M e;
+  HLine W M e go keep put byte hWarningText (lit hpWarning) (lit hpRefuse) (lit hpBreak) (lit hpStop)
+
+def HMain (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) : Prop :=
+  let lit := kLit W M e;
+  forall (m : M) (bp arg pc : W), keep m -> HEq W (hTest W M e arg (lit hpRefuse) (lit hpCheck)) pc ->
+    go (hInput W M e m bp (hCaller W M e) (lit hpStart) arg)
+       (hBackTo W M e (hPrepared W M e put byte m bp arg) pc)
+
+def HReject (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W) (stop : HEmit W M) : Prop :=
+  let lit := kLit W M e;
+  forall (m : M), keep m -> HCell W M e m (hMsg W M e) (lit hpWarning) ->
+    go (hBackTo W M e m (lit hpRefuse)) (hHere W M e (hRefused W M e put byte stop m)
+       (hBase W M e) (hResume W M e) (lit hpAfterHalt))

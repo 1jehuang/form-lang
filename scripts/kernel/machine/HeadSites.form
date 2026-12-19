@@ -1,0 +1,46 @@
+import HeadImage
+import HeadLoaded
+import HeadWalk
+import HeadDecode
+import HeadAdvance
+
+# The LEA origin comes from walking its instruction prefix.
+theorem hLeaPlace (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest)
+    (next : HNextByte W M e inc) (a b prefix r : XTape) (dist : HWalk a prefix r)
+    (installed : HLea W M mem inc win image env e a b prefix) :
+    HPlaced W M mem inc win image env (hRip W M e r) a b :=
+  let pc := kLit W M e a;
+  let seen := fun (q : W) => XPairP (HSpan W M mem inc win image pc b)
+    (HSetting W M env pc b (hWithRip W M e q));
+  hWalkDistance W M e inc next a prefix r dist seen installed
+
+theorem hAvailable (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest)
+    (next : HNextByte W M e inc) (a b n : XTape) (dist : HWalk a b n)
+    (here : HPlaced W M mem inc win image env e a b) :
+    HLoaded W M (xFetch W M mem inc env) (FKeep W M mem win image) e (kLit W M e a) b (kLit W M e n) :=
+  let pc := kLit W M e a;
+  here (HLoaded W M (xFetch W M mem inc env) (FKeep W M mem win image) e pc b (kLit W M e n))
+    (fun (span : HSpan W M mem inc win image pc b) =>
+      hToFetch W M mem inc win image env e pc b (kLit W M e n) span (hWalkFinite a b n dist)
+        (hWalkDistance W M e inc next a b n dist))
+
+theorem hOrdinary (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M)
+    (next : HNextByte W M e inc) (a b n : XTape) (i o last p : XStep) (g : FMask)
+    (vis : XVisible i) (feed : XFeeds i i) (end : XFeeds o last)
+    (dist : HWalk a b n) (here : HPlaced W M mem inc win image env e a b)
+    (admitted : DReady a b i o p g) :
+    HOnce W M (hPhysical W M (kMachine W M port) (xFetch W M mem inc env)) (FKeep W M mem win image)
+      e (kLit W M e a) i last (kPlain W M e (kLit W M e n) p) :=
+  let pc := kLit W M e a;
+  let stop := kLit W M e n;
+  let keep := FKeep W M mem win image;
+  let target := XBound b i o p;
+  let proof := admitted target (fun (l : LReady a b i o p g) (views : XPairP (DView i) (DView o)) =>
+    l target (fun (f : FReady a b i o p g) (dec : LMask g) =>
+      f target (fun (r : XReady a b i o p) (writes : FPlan p g) => r a b i o p (xHere a b i o p))));
+  hLift W M (kMachine W M port) (xFetch W M mem inc env) keep e pc b stop i o last
+    (kPlain W M e stop p) vis feed end (hAvailable W M mem inc win image env e next a b n dist here)
+    (hDecode W M port keep e pc b stop i o p proof)

@@ -157,10 +157,10 @@ while (( $# )); do
   od -An -v -tx1 -- "$file" >"$work/bytes"
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
-      -v kernel="$kernel" -v launch="$work/Launched.form" -v roots="$roots" -v artifact="$file" \
+      -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
-      -f "$q/QuoteRows.awk" -f "$q/QuoteImage.awk" >"$work/unit"
+      -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
   cat "$work/unit" >>"$work/claims"
 done
@@ -201,12 +201,6 @@ prove() {
     return 1
   fi
 }
-for part in "$work"/Bundle*.form; do
-  prove "$part" &
-  pids+=("$!")
-  if (( ${#pids[@]} == 4 )); then join; fi
-done
-join
 # Requiring the precise exported theorem names also rejects a deleted
 # import or an empty but syntactically valid module. Independent roots
 # bound the native parser's peak size; every root is mandatory.
@@ -222,14 +216,32 @@ closure() {
   done
 }
 if (( kernel )); then
+  # Fail early on a changed entrypoint or message, alongside the first
+  # row batches. The other six proofs supplying HFinal are mandatory too.
+  closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
+      run{1..16} step{1..20} started verifiedStart &
+  pids+=("$!")
+fi
+for part in "$work"/Bundle*.form; do
+  prove "$part" &
+  pids+=("$!")
+  if (( ${#pids[@]} == 4 )); then join; fi
+done
+join
+if (( kernel )); then
   # Expensive, independent static theorems share the same concurrency
   # ceiling as the row bundles. All jobs are joined before acceptance.
-  closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &
+  # verifiedStart consumes the exact witness types produced by the six
+  # independently budgeted frames below. Never accept just the row count.
+  closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &&
+    closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
+    closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &
   pids+=("$!")
   closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
     closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
-      dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &
+      dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &&
+    closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &
   pids+=("$!")
   (
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
@@ -242,7 +254,9 @@ if (( kernel )); then
   (
     closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&
     closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
-      kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect
+      kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect &&
+    closure HeadLaunch hToString hServicePrint hServiceHalt hRules hLaunch &&
+    closure HeadKernel hBridge hAdvance hAttach hKernel
   ) &
   pids+=("$!")
   join

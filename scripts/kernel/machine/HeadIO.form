@@ -1,0 +1,39 @@
+import HeadArea
+import OutputGate
+
+# Explicit framed debug and status writes, not atomic print services.
+def hPacket (W M : Type1) (byte : XByte -> W) (low : W -> W) (send : XByte -> W -> M -> M)
+    (tag : XByte) : HEmit W M := fun (v : W) (m : M) =>
+  send be9 (low v) (send be9 (byte b00) (send be9 (byte b01) (send be9 (byte tag) m)))
+
+def hPrint (W M : Type1) (byte : XByte -> W) (low : W -> W) (send : XByte -> W -> M -> M) : HEmit W M :=
+  hPacket W M byte low send b03
+
+def hFinish (W M : Type1) (byte : XByte -> W) (low inc : W -> W)
+    (above : W -> W -> W -> W -> W) (send wide : XByte -> W -> M -> M) : HEmit W M :=
+  fun (v : W) (m : M) =>
+    wide bf4 (inc (above (low v) (byte b7e) (byte b7e) (low v))) (hPacket W M byte low send b04 v m)
+
+def HHPrint (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop)
+    (byte : XByte -> W) (low narrow shr inc : W -> W)
+    (above : W -> W -> W -> W -> W) (send wide : XByte -> W -> M -> M)
+    (rep : W -> W -> W -> W -> M -> M) (sleep : W -> (M -> XTest) -> M -> XTest) : Prop :=
+  let n := kLit W M e hpAfterPrint;
+  let put := hPrint W M byte low send;
+  HOnce W M go keep e (kLit W M e hpPrint) xArg1 xDrop
+    (kAfter W M e (koLift W M e n byte low narrow shr inc above send wide rep sleep (koputByte W)) xDrop) ->
+  HPop W M e -> HWrites W M e keep -> HReads W M e -> HPorts W M e put -> HRet W M e go keep put
+
+def HHHalt (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop)
+    (byte : XByte -> W) (low narrow shr inc : W -> W)
+    (above : W -> W -> W -> W -> W) (send wide : XByte -> W -> M -> M)
+    (rep : W -> W -> W -> W -> M -> M) (sleep : W -> (M -> XTest) -> M -> XTest) : Prop :=
+  let n := kLit W M e hpAfterHalt;
+  HOnce W M go keep e (kLit W M e hpHalt) xArg1 xDrop
+    (kAfter W M e (koLift W M e n byte low narrow shr inc above send wide rep sleep (kokHalt W)) xDrop) ->
+  HEnd W M e go keep (hFinish W M byte low inc above send wide)
+
+def HSafeSend (W M : Type1) (keep : M -> Prop) (send : XByte -> W -> M -> M) : Prop :=
+  forall (v : W) (m : M), keep m -> keep (send be9 v m)
+def HPortSame (W M : Type1) (e : XEnv W M XTest) (send : XByte -> W -> M -> M) : Prop :=
+  forall (p : W) (i : XByte), HRoom W M e p i -> HUnsent W M e (send be9) p

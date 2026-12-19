@@ -1,0 +1,49 @@
+import HeadMain
+import HeadIO
+
+# Forward observation of the physical output events, independent of later
+# data stores and of the choice of terminal (trace, UART state, etc.).
+def HSilent (W M O : Type1) (e : XEnv W M XTest) (log : M -> O) : Prop :=
+  forall (p : W) (i : XByte), HRoom W M e p i ->
+    forall (m : M) (v : W), HEq O (log (kStore W M e m p v)) (log m)
+
+def HLogged (W M O : Type1) (put : HEmit W M) (out : HEmit W O) (log : M -> O) : Prop :=
+  forall (m : M) (v : W), HEq O (log (put v m)) (out v (log m))
+
+def hStream (W O : Type1) (byte : XByte -> W) (out : HEmit W O) (t : XTape) : O -> O :=
+  t (O -> O) (fun (c : XByte) (rest : O -> O) (o : O) => rest (out (byte c) o)) (fun (o : O) => o)
+
+def hWithLF (W M O : Type1) (e : XEnv W M XTest) (byte : XByte -> W) (out : HEmit W O) (t : XTape) (o : O) : O :=
+  out (kLit W M e hLF) (hStream W O byte out t o)
+
+def HLogLoop (W M O : Type1) (e : XEnv W M XTest) (byte : XByte -> W)
+    (put : HEmit W M) (out : HEmit W O) (log : M -> O) : Prop :=
+  forall (t : XTape), XFiniteTape t -> forall (q : W) (m : M),
+  HEq O (log (hLoop W M e put byte t q m)) (hStream W O byte out t (log m))
+
+def HLogLine (W M O : Type1) (e : XEnv W M XTest) (byte : XByte -> W)
+    (put : HEmit W M) (out : HEmit W O) (log : M -> O) : Prop :=
+  forall (t : XTape), XFiniteTape t -> forall (q ret next : W) (m : M),
+  HEq O (log (hLine W M e put byte t q ret next m)) (hWithLF W M O e byte out t (log m))
+
+def HLogFirst (W M O : Type1) (e : XEnv W M XTest) (byte : XByte -> W)
+    (put : HEmit W M) (out : HEmit W O) (log : M -> O) : Prop :=
+  forall (m : M) (bp arg : W), HEq O (log (hPrepared W M e put byte m bp arg))
+    (hWithLF W M O e byte out hWelcomeText (log m))
+
+def HLogSecond (W M O : Type1) (e : XEnv W M XTest) (byte : XByte -> W)
+    (put : HEmit W M) (out : HEmit W O) (log : M -> O) (stop : HEmit W M) (done : HEmit W O) : Prop :=
+  forall (m : M), HEq O (log (hRefused W M e put byte stop m))
+    (done (kLit W M e hExit) (hWithLF W M O e byte out hWarningText (log m)))
+
+def HObserve (W M : Type1) (e : XEnv W M XTest) (byte : XByte -> W) (low inc : W -> W)
+    (above : W -> W -> W -> W -> W) (send wide : XByte -> W -> M -> M) : Prop :=
+  let put := hPrint W M byte low send;
+  let stop := hFinish W M byte low inc above send wide;
+  forall (O : Type1) (log : M -> O) (emit status : XByte -> W -> O -> O),
+    HSilent W M O e log ->
+    (forall (m : M) (v : W), HEq O (log (send be9 v m)) (emit be9 v (log m))) ->
+    (forall (m : M) (v : W), HEq O (log (wide bf4 v m)) (status bf4 v (log m))) ->
+    let out := hPrint W O byte low emit;
+    let done := hFinish W O byte low inc above emit status;
+    XPairP (HLogFirst W M O e byte put out log) (HLogSecond W M O e byte put out log stop done)

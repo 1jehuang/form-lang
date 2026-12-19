@@ -1,0 +1,40 @@
+import HeadSpec
+
+# The only nine stack words needed before inspecting the boot pointer.
+# Numbering descends from 0x16d000. A second call reuses its actual slots.
+def hTop (W M : Type1) (e : XEnv W M XTest) : W := kLit W M e (x4 b00 bd0 b16 b00)
+def hCaller (W M : Type1) (e : XEnv W M XTest) : W := kDown W M e (hTop W M e)
+def hBase (W M : Type1) (e : XEnv W M XTest) : W := kDown W M e (hCaller W M e)
+def hArg (W M : Type1) (e : XEnv W M XTest) : W := hFirst W M e (hBase W M e)
+def hMsg (W M : Type1) (e : XEnv W M XTest) : W := hSecond W M e (hBase W M e)
+def hMainSP (W M : Type1) (e : XEnv W M XTest) : W := hOuter W M e (hBase W M e)
+def hResume (W M : Type1) (e : XEnv W M XTest) : W := kDown W M e (hMainSP W M e)
+def hFrame (W M : Type1) (e : XEnv W M XTest) : W := kDown W M e (hResume W M e)
+def hPtr (W M : Type1) (e : XEnv W M XTest) : W := hFirst W M e (hFrame W M e)
+def hData (W M : Type1) (e : XEnv W M XTest) : W := hSecond W M e (hFrame W M e)
+def hLoopSP (W M : Type1) (e : XEnv W M XTest) : W := hSP W M e (hFrame W M e)
+def hLink (W M : Type1) (e : XEnv W M XTest) : W := kDown W M e (hLoopSP W M e)
+
+def HStable (W M : Type1) (e : XEnv W M XTest) (A : M -> Prop) (p : W) : Prop :=
+  forall (m : M) (v : W), A m -> A (kStore W M e m p v)
+def HReadBack (W M : Type1) (e : XEnv W M XTest) (p : W) : Prop :=
+  forall (m : M) (v : W), HCell W M e (kStore W M e m p v) p v
+def HStill (W M : Type1) (e : XEnv W M XTest) (read write : W) : Prop :=
+  forall (m : M) (v : W), HCell W M e (kStore W M e m write v) read (kLoad W M e m read)
+def HEmit (W M : Type1) : Type1 := W -> M -> M
+def HSend (W M : Type1) (put : HEmit W M) (A : M -> Prop) : Prop :=
+  forall (m : M) (v : W), A m -> A (put v m)
+def HUnsent (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (read : W) : Prop :=
+  forall (m : M) (v : W), HCell W M e (put v m) read (kLoad W M e m read)
+def hSaved (W M : Type1) (e : XEnv W M XTest) (a v : W) : M -> Prop :=
+  fun (m : M) => HCell W M e m a v
+
+theorem hProtect (W M : Type1) (e : XEnv W M XTest) (a q v : W) (law : HStill W M e a q) :
+    HStable W M e (hSaved W M e a v) q :=
+  fun (m : M) (x : W) (h : HCell W M e m a v) =>
+    hBoth W (kLoad W M e (kStore W M e m q x) a) (kLoad W M e m a) v (law m x) h
+
+theorem hHold (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (a v : W) (law : HUnsent W M e put a) :
+    HSend W M put (hSaved W M e a v) :=
+  fun (m : M) (x : W) (h : HCell W M e m a v) =>
+    hBoth W (kLoad W M e (put x m) a) (kLoad W M e m a) v (law m x) h

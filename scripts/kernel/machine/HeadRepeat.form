@@ -1,0 +1,53 @@
+import HeadLoop
+
+# Preservation of arbitrary older state through a whole nonzero turn.
+theorem hTurnLocal (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (A : M -> Prop)
+    (data : HStable W M e A (hData W M e)) (link : HStable W M e A (hLink W M e))
+    (ptr : HStable W M e A (hPtr W M e)) (out : HSend W M put A)
+    (q v : W) (m : M) (ok : A m) : A (hTurn W M e put q v m) :=
+  let saved := kStore W M e m (hData W M e) v;
+  let ret := kLit W M e hpBump;
+  let pushed := kStore W M e saved (hLink W M e) ret;
+  ptr (put v pushed) (hStep W M e q) (out pushed v (link saved ret (data m v ok)))
+
+theorem hTurnCell (W M : Type1) (e : XEnv W M XTest) (put : HEmit W M) (ports : HPorts W M e put)
+    (a : W) (tag : XByte) (here : HRoom W M e a tag)
+    (data : HStill W M e a (hData W M e)) (link : HStill W M e a (hLink W M e))
+    (ptr : HStill W M e a (hPtr W M e))
+    (q v : W) (m : M) (x : W) (ok : HCell W M e m a x) : HCell W M e (hTurn W M e put q v m) a x :=
+  let hold := fun (b : W) => hProtect W M e a b x;
+  hTurnLocal W M e put (hSaved W M e a x) (hold (hData W M e) data) (hold (hLink W M e) link)
+    (hold (hPtr W M e) ptr) (hHold W M e put a x (ports a tag here)) q v m ok
+
+# The same string evidence is used for the test at the current pointer
+# and the smaller suffix. No arbitrary loop bound or returning trace.
+theorem hRepeat (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (put : HEmit W M) (byte : XByte -> W)
+    (tr : HTrans W M go) (wr : HWrites W M e keep) (rd : HReads W M e) (gap : HGaps W M e)
+    (safe : HSend W M put keep) (ports : HPorts W M e put)
+    (next : HTurn W M e go keep put) (last : HLast W M e go keep)
+    (q : W) (t : XTape) (str : HString W M e keep byte q t) : HRepeat W M e go keep put byte q t :=
+  let stable := hTurnLocal W M e put keep
+    (wr (hData W M e) b20 (hAtData W M e)) (wr (hLink W M e) b18 (hAtLink W M e))
+    (wr (hPtr W M e) b28 (hAtPtr W M e)) safe;
+  let frame := hTurnCell W M e put ports (hFrame W M e) b30 (hAtFrame W M e)
+    (hGapFrameData W M e gap) (hGapFrameLink W M e gap) (hGapFramePtr W M e gap);
+  let resume := hTurnCell W M e put ports (hResume W M e) b38 (hAtResume W M e)
+    (hGapResumeData W M e gap) (hGapResumeLink W M e gap) (hGapResumePtr W M e gap);
+  let result := HRepeat W M e go keep put byte;
+  str result
+    (fun (p : W) (data : HPresent W M e keep p (byte b00)) (zero : HZero W M e (byte b00))
+        (m : M) (ret : W) (ok : keep m) (ptr : HCell W M e m (hPtr W M e) p) =>
+      last p (byte b00) ret m ok ptr (data m ok) zero)
+    (fun (p : W) (v : XByte) (rest : XTape) (data : HPresent W M e keep p (byte v))
+        (nz : HNonzero W M e (byte v)) (ih : result (hStep W M e p) rest)
+        (m : M) (ret : W) (ok : keep m) (ptr : HCell W M e m (hPtr W M e) p)
+        (saved : HCell W M e m (hFrame W M e) (hBase W M e)) (address : HCell W M e m (hResume W M e) ret) =>
+      let c := byte v;
+      let u := hTurn W M e put p c m;
+      let a := kStore W M e m (hData W M e) c;
+      let b := put c (hPush W M e a (hLoopSP W M e) (kLit W M e hpBump));
+      let read := rd (hPtr W M e) b28 (hAtPtr W M e) b (hStep W M e p);
+      tr (hAgain W M e m) (hAgain W M e u)
+        (hBackTo W M e (hLoop W M e put byte rest (hStep W M e p) u) ret)
+        (next p c m ok ptr (data m ok) nz)
+        (ih u ret (stable p c m ok) read (frame p c m (hBase W M e) saved) (resume p c m ret address)))

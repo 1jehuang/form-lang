@@ -111,7 +111,10 @@ source-path conditions. [The Form boot theorem](../scripts/kernel/machine/Kernel
 joins these code paths from the loaded entry under explicit fetch, ABI,
 memory and hardware conditions. [Startup](MACHINE-PROOFS.md#from-multiboot-to-the-first-generated-instruction)
 constructs a run through the three initialization loops to the linked
-`kernelStart` without assuming a boot trace. Given local event selection and
+`kernelStart` without assuming a boot trace. Form then [follows the banner
+loop](MACHINE-PROOFS.md#from-kernelstart-through-the-first-boot-test)
+through the first boot-pointer test, including the error line and exit-port
+write for a zero pointer. Given local event selection and
 decidable permissions, Form then [constructs a prefix](MACHINE-PROOFS.md#reaching-a-visit-limit-or-the-first-refusal)
 to any finite visit budget or the first unavailable or denied step, without
 assuming a successful path. [Generated dispatch](MACHINE-PROOFS.md#finding-the-next-generated-statement)
