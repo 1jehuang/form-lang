@@ -1,8 +1,24 @@
-import FormLang.Backend.X64KernelPrintCost
+import FormLang.Backend.X64KernelPrintSites
 
 /-! Use the same offsets as the executable proof. Run after Seal and the
 independent supervisor link check. Never execute the input image. -/
 open FormLang.Backend.KernelPrint
+
+private def parseRow (line : String) : Option Site.Row := do
+  let definePC :: usePC :: ptr :: bytes ← (line.splitOn " ").mapM String.toNat? | none
+  guard (bytes.all (· < 256))
+  return ⟨definePC, usePC, ptr, bytes.map UInt8.ofNat⟩
+
+private def checkRow (image : ByteArray) (r : Site.Row) : IO Nat := do
+  unless Site.accepts image r do throw <| IO.userError s!"unverified literal at {r.definePC}"
+  let mut count := 0
+  for (start,len) in [(4096+r.definePC, 11), (4096+r.usePC, 9),
+      (0x22000+(r.ptr-Site.ro), r.bytes.length+1)] do
+    for i in [start:start+len] do
+      if Site.accepts (image.set! i ((image.get! i) ^^^ 1)) r then
+        throw <| IO.userError s!"accepted caller or literal mutation at {i}"
+      count := count + 1
+  return count
 
 def main (args : List String) : IO Unit := do
   let [path] := args | throw <| IO.userError "usage: PrintCheck.lean form-kernel.elf"
@@ -16,3 +32,14 @@ def main (args : List String) : IO Unit := do
       if admit altered then throw <| IO.userError s!"accepted changed byte at {atByte}"
       count := count + 1
   IO.println s!"PASS: {count} linked kPuts and putByte bytes, all single-site controls rejected"
+  let report ← IO.Process.output {cmd := "python3", args := #["-B", "scripts/kernel/linked.py",
+    "--print-sites", "--", path]}
+  unless report.exitCode == 0 do throw <| IO.userError report.stderr
+  let some rows := (report.stdout.trimAscii.toString.splitOn "\n").mapM parseRow
+    | throw <| IO.userError "malformed source inventory"
+  unless rows.length == 10 && (rows.map (·.usePC)).eraseDups.length == 6 &&
+      (rows.map (·.definePC)).eraseDups.length == 10 do
+    throw <| IO.userError "incomplete caller or reaching-definition inventory"
+  let mut controls := 0
+  for row in rows do controls := controls + (← checkRow image row)
+  IO.println s!"PASS: 6 calls, 10 reaching definitions, {controls} caller/literal controls rejected"

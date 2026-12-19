@@ -308,7 +308,10 @@ to one loop step. The plan reads a byte, returns zero on a zero byte, and
 otherwise calls `putByte` before passing `p + 1` to the next step. The proof
 compares these handler applications, not their implementations. It does not
 show that `p` is readable, that a zero byte exists, that `putByte` emits
-anything, or that the emitted instructions implement the plan.
+anything, or that the emitted instructions implement the plan. For this
+particular loop, the separate [linked supervisor check](RESIDENT.md#verify-the-linked-supervisor)
+verifies the code and literal bytes and proves the bounded read and port trace
+in its x86 model. An ordinary pointer load does not get this proof for free.
 
 **Proving a word's result.** Every reflected `word` in the root or its imports
 needs both a pure `proc` entry and a `result` entry in the root's module.

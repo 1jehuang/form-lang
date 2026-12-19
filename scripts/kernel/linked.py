@@ -371,7 +371,7 @@ def literal_calls(procs, strings):
     require(scan.args == ['p'] and scan.body == [
         'again:', 'ch = load8 p', 'if ch == 0 goto done', 'call putByte ch',
         'p = p + 1', 'goto again', 'done:', 'return 0'], 'unreviewed kPuts loop')
-    bounds = {}
+    definitions = {}
     for p in procs.values():
         calls = [i for i, s in enumerate(p.body) if 'call kPuts' in s]
         if not calls:
@@ -386,7 +386,7 @@ def literal_calls(procs, strings):
                 preds[i+1].append(i)
         for site in calls:
             slot = p.body[site].split()[-1]
-            work, seen, limits = [site], set(), []
+            work, seen, reaches = [site], set(), {}
             while work:
                 node = work.pop()
                 if node in seen:
@@ -400,10 +400,10 @@ def literal_calls(procs, strings):
                         continue
                     require(len(stmt) == 4 and stmt[2] == 'addr' and stmt[3] in strings,
                             f'{p.name}: kPuts needs a read-only literal')
-                    limits.append(len(strings[stmt[3]]) + 1)
-            require(limits, f'{p.name}: no literal for kPuts')
-            bounds[p.name, site] = max(limits)
-    return bounds
+                    reaches[prev] = stmt[3]
+            require(reaches, f'{p.name}: no literal for kPuts')
+            definitions[p.name, site] = reaches
+    return definitions
 
 
 def commitment(image, segments, length, directory):
@@ -460,15 +460,33 @@ def check(image, directory=HERE):
     for p in procs.values():
         link.check(p, globals_)
     link.finish(procs)
-    link.bounds = literal_calls(procs, strings)
+    # Carry *each* reaching definition through the join, not only the longest
+    # permitted length. PCs point at the LEA and the argument MOV respectively.
+    link.bounds, link.print_sites = {}, []
+    for use, reaches in literal_calls(procs, strings).items():
+        link.bounds[use] = max(len(strings[name]) + 1 for name in reaches.values())
+        for stmt, name in sorted(reaches.items()):
+            link.print_sites.append((link.sites[use[0], stmt], link.sites[use],
+                                     globals_[name], strings[name]))
+    require({use + 4 for _, use, _, _ in link.print_sites} ==
+            {pc for pc, target, _ in link.calls if target == 'kPuts'}, 'incomplete print sites')
     link.digest = commitment(image, segments, literal_bytes, directory)
     return link
 
 
 if __name__ == '__main__':
-    result = check(IMAGE.read_bytes())
+    import argparse
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--print-sites', action='store_true', help='emit rows for PrintCheck.lean')
+    cli.add_argument('image', nargs='?', default=IMAGE, type=Path)
+    args = cli.parse_args()
+    result = check(args.image.read_bytes())
     require((HERE / 'linked.sha256').read_text() == result.digest + '  -\n',
             f'source and linked image matched but pin differs: {result.digest}')
+    if args.print_sites:
+        for define, use, ptr, value in result.print_sites:
+            print(define, use, ptr, *value)
+        raise SystemExit(0)
     print(f'{len(result.starts)-len(RAW)} procedures, {len(result.calls)} call sites, '
           f'{result.pc-ENTRY_END} translated bytes, {ENTRY_END} trusted entry bytes, '
           f'{len(result.bounds)} literal scans (at most {max(result.bounds.values())} reads)')

@@ -26,6 +26,11 @@ class SupervisorLink(unittest.TestCase):
         p = self.program
         self.assertEqual((len(p.starts), len(p.calls), len(p.text)), (296, 1006, 133323))
         self.assertEqual(sorted(p.bounds.values()), [5, 19, 20, 24, 32, 43])
+        self.assertEqual(len({d for d, _, _, _ in p.print_sites}), 10)
+        shared = p.sites['kernelStart', 91]
+        self.assertEqual(sorted(value for _, use, _, value in p.print_sites if use == shared),
+                         [b'Form Kernel: executable refused'] * 2 +
+                         [b'Form Kernel: invalid boot data'] * 2 + [b'Form Kernel: stack unavailable'])
         self.assertEqual((linked.HERE/'linked.sha256').read_text(), p.digest + '  -\n')
         self.assertEqual(self.host_pin(self.image), 0)
 
