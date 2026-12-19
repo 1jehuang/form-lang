@@ -1,0 +1,135 @@
+import KServiceAdmission
+import NatKTraceSession
+
+# Port of FormLang/Sys/KServicePump.lean: theorems about the shipped
+# executable pump (`poll`, `drive`, `serve`, `reserve`, `State`, `bank`,
+# `credits`) defined in ServicePump.form, transported to the Session and
+# Admission models (FR, Cr, SFL, SStep, SRun, intake) through proved bridges.
+#
+# Representation:
+# - ServicePump's `Frame` maps to Session's `FR` by `toFR`, `FL` to `SFL` by
+#   `toSFL`, `Cred` (N fields) to `Cr` (Nat fields) by `toCr` (val), `Out` to
+#   `RTL` by `toRTL`. Bridges are theorems: `kp_serve` (serve = sapp engine),
+#   `kp_reserve` (reserve relates to creserve), `kp_poll_eq`.
+# - The call relation is the real `Call` (NatKTrace) with `kt_cref`/`kt_ctot`,
+#   so Step/Run are Lean's KTrace.Call instance, not a parameter.
+# - Form has no funext: equalities of banks (N -> Acc) and credit maps are
+#   pointwise (`PW`, `CrEq`), as in KServiceSession. Lean packets are List
+#   UInt8, so theorems needing Step.total take `AllB` of each packet.
+# - Lean's `reserve s.credits` is stated for both the shipped `reserve`
+#   (OCred) and Admission's `creserve` on `toCr` (COC).
+
+# ---------------------------------------------------------------------------
+# Induction principles and forcers.
+def kpFrameInd : forall (C : Frame -> Prop), (forall (o : N) (p : BS), C (frameMk o p)) -> forall (x : Frame), C x := %rec
+def kpCredInd : forall (C : Cred -> Prop), (forall (a : N) (t : N -> N), C (cred a t)) -> forall (x : Cred), C x := %rec
+def kpOCredInd : forall (C : OCred -> Prop), C OCredNone -> (forall (c : Cred), C (OCredSome c)) -> forall (x : OCred), C x := %rec
+def kpCOCInd : forall (C : COC -> Prop), C ocNone -> (forall (d : Cr), C (ocSome d)) -> forall (x : COC), C x := %rec
+def kpRBkInd : forall (C : RBk -> Prop), (forall (r : Resp) (s : N -> Acc), C (rbk r s)) -> forall (x : RBk), C x := %rec
+def kpStateInd : forall (C : State -> Prop), (forall (a b c : N) (x y : Acc), C (state a b c x y)) -> forall (s : State), C s := %rec
+def kpFLInd : forall (C : FL -> Prop), C flNil -> (forall (f : Frame) (t : FL), C t -> C (flCons f t)) -> forall (x : FL), C x := %rec
+
+def KFSE : State -> Prop := fun (x : State) => forall (R : Type) (k : State -> R), Eq R (fState R x k) (k x)
+theorem kp_fState_eta : forall (s : State), KFSE s :=
+  kpStateInd KFSE (fun (a b c : N) (x y : Acc) (R : Type) (k : State -> R) =>
+    @eq_trans R (fState R (state a b c x y) k) (fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4)))))) (k (state a b c x y))
+      (fN_eta a R (fun (y0 : N) => fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state y0 y1 y2 y3 y4)))))))
+    (@eq_trans R (fN R b (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4)))))) (fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4))))) (k (state a b c x y))
+      (fN_eta b R (fun (y1 : N) => fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a y1 y2 y3 y4))))))
+    (@eq_trans R (fN R c (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4))))) (fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4)))) (k (state a b c x y))
+      (fN_eta c R (fun (y2 : N) => fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b y2 y3 y4)))))
+    (@eq_trans R (fAcc R x (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4)))) (fAcc R y (fun (y4 : Acc) => k (state a b c x y4))) (k (state a b c x y))
+      (fAcc_eta x R (fun (y3 : Acc) => fAcc R y (fun (y4 : Acc) => k (state a b c y3 y4))))
+      (fAcc_eta y R (fun (y4 : Acc) => k (state a b c x y4)))))))
+theorem kp_fFrame_eta (f : Frame) : forall (R : Type) (k : Frame -> R), Eq R (fFrame R f k) (k f) :=
+  kpFrameInd (fun (x : Frame) => forall (R : Type) (k : Frame -> R), Eq R (fFrame R x k) (k x))
+    (fun (o : N) (p : BS) (R : Type) (k : Frame -> R) =>
+      @eq_trans R (fFrame R (frameMk o p) k) (fBS R p (fun (y1 : BS) => k (frameMk o y1))) (k (frameMk o p))
+        (fN_eta o R (fun (y0 : N) => fBS R p (fun (y1 : BS) => k (frameMk y0 y1))))
+        (fBS_eta p R (fun (y1 : BS) => k (frameMk o y1)))) f
+theorem kp_fCred_eta (c : Cred) : forall (R : Type) (k : Cred -> R), Eq R (fCred R c k) (k c) :=
+  kpCredInd (fun (x : Cred) => forall (R : Type) (k : Cred -> R), Eq R (fCred R x k) (k x))
+    (fun (a : N) (t : N -> N) (R : Type) (k : Cred -> R) => fN_eta a R (fun (y0 : N) => k (cred y0 t))) c
+
+# ---------------------------------------------------------------------------
+# Bridge 1: frames and serve.
+def toFR : Frame -> FR := FrameRec (fun (x : Frame) => FR) (fun (o : N) (p : BS) => fr o p)
+theorem kp_toFR_o (f : Frame) : Eq N (FR_o (toFR f)) (Frame_owner f) :=
+  kpFrameInd (fun (x : Frame) => Eq N (FR_o (toFR x)) (Frame_owner x)) (fun (o : N) (p : BS) => eq_refl o) f
+theorem kp_toFR_p (f : Frame) : Eq BS (FR_p (toFR f)) (Frame_packet f) :=
+  kpFrameInd (fun (x : Frame) => Eq BS (FR_p (toFR x)) (Frame_packet x)) (fun (o : N) (p : BS) => eq_refl p) f
+theorem kp_decode (f : Frame) : Eq OReq (frameDecode f) (fdec (toFR f)) :=
+  kpFrameInd (fun (x : Frame) => Eq OReq (frameDecode x) (fdec (toFR x)))
+    (fun (o : N) (p : BS) => kp_fFrame_eta (frameMk o p) OReq (fun (g : Frame) => wireDecode (Frame_owner g) (Frame_packet g))) f
+theorem kp_serve (b : N -> Acc) (f : Frame) : Eq RBk (serve b f) (sapp engine b (toFR f)) :=
+  @eq_congr OReq RBk (frameDecode f) (fdec (toFR f)) (fun (z : OReq) => OReqRec (fun (x : OReq) => RBk) (rbk rejected b) (fun (q : Req) => applyOne engine b q) z) (kp_decode f)
+
+def toSFL : FL -> SFL := FLRec (fun (x : FL) => SFL) fnil (fun (f : Frame) (t : FL) (r : SFL) => fcons (toFR f) r)
+def toRTL : Out -> RTL := OutRec (fun (x : Out) => RTL) rtnil (fun (i : N) (r : Resp) (t : Out) (z : RTL) => rtcons (tg i r) z)
+def FLB : FL -> Prop := fun (fs : FL) => FAB (toSFL fs)
+
+# ---------------------------------------------------------------------------
+# Bridge 2: credits and reserve.
+def toCr : Cred -> Cr := CredRec (fun (x : Cred) => Cr) (fun (a : N) (t : N -> N) => cr (val a) (fun (j : N) => val (t j)))
+def CrEq : Cr -> Cr -> Prop := fun (d e : Cr) => And (Eq Nat (Cr_s d) (Cr_s e)) (forall (j : N), Eq Nat (Cr_t d j) (Cr_t e j))
+def ResRel : OCred -> COC -> Prop := fun (o : OCred) (d : COC) =>
+  OCredRec (fun (x : OCred) => Prop) (Eq COC d ocNone) (fun (c : Cred) => Ex Cr (fun (e : Cr) => And (Eq COC d (ocSome e)) (CrEq (toCr c) e))) o
+
+theorem kp_isz_eq (a : N) : Eq Bit (isZero (val a)) (isZ a) :=
+  bsplit (isZ a) (fun (z : Bit) => Eq Bit (isZero (val a)) z)
+    (fun (h : Holds (isZ a)) => @eq_subst Nat zero (val a) (fun (n : Nat) => Eq Bit (isZero n) yes) (@eq_symm Nat (val a) zero (isZ_sound a h)) (eq_refl yes))
+    (fun (h : Same (isZ a) no) =>
+      natInd (fun (n : Nat) => Eq Nat n (val a) -> Eq Bit (isZero n) no)
+        (fun (e : Eq Nat zero (val a)) => holds_no (h Holds (isZ_complete a (@eq_symm Nat zero (val a) e))) (Eq Bit yes no))
+        (fun (k : Nat) (ih : Eq Nat k (val a) -> Eq Bit (isZero k) no) (e : Eq Nat (succ k) (val a)) => eq_refl no)
+        (val a) (eq_refl (val a)))
+theorem kp_val_pick (b : Bit) (x y : N) : Eq Nat (val (pick N b x y)) (pick Nat b (val x) (val y)) :=
+  bitInd (fun (c : Bit) => Eq Nat (val (pick N c x y)) (pick Nat c (val x) (val y))) (eq_refl (val x)) (eq_refl (val y)) b
+theorem kp_dec1 (a : N) : Eq Nat (val (nsubV a k1)) (pred (val a)) := nsubV_val a k1
+
+def kpK : N -> (N -> N) -> N -> N -> OCred := fun (a : N) (t : N -> N) (i : N) (ti : N) =>
+  pick OCred (orB (isZ a) (isZ ti)) OCredNone
+    (OCredSome (cred (nsubV a k1) (fun (j : N) => pick N (eqN j i) (nsubV (t j) k1) (t j))))
+def kpBody : N -> (N -> N) -> N -> OCred := fun (a : N) (t : N -> N) (i : N) => kpK a t i (t i)
+theorem kp_reserve_eq (a : N) (t : N -> N) (i : N) : Eq OCred (reserve (cred a t) i) (kpBody a t i) :=
+  @eq_trans OCred (reserve (cred a t) i) (fN OCred i (fun (i1 : N) => fN OCred (t i1) (fun (ti : N) => kpK a t i1 ti))) (kpBody a t i)
+    (fN_eta a OCred (fun (y0 : N) => fN OCred i (fun (i1 : N) => fN OCred (t i1) (fun (ti : N) => kpK y0 t i1 ti))))
+  (@eq_trans OCred (fN OCred i (fun (i1 : N) => fN OCred (t i1) (fun (ti : N) => kpK a t i1 ti))) (fN OCred (t i) (fun (ti : N) => kpK a t i ti)) (kpBody a t i)
+    (fN_eta i OCred (fun (i1 : N) => fN OCred (t i1) (fun (ti : N) => kpK a t i1 ti)))
+    (fN_eta (t i) OCred (fun (ti : N) => kpK a t i ti)))
+
+theorem kp_res_body (a : N) (t : N -> N) (i : N) : ResRel (kpBody a t i) (creserve (toCr (cred a t)) i) :=
+  @eq_subst Bit (orB (isZ a) (isZ (t i))) (orB (isZero (val a)) (isZero (val (t i))))
+    (fun (z : Bit) => ResRel (kpBody a t i) (pick COC z ocNone (ocSome (rdec (toCr (cred a t)) i))))
+    (@eq_trans Bit (orB (isZ a) (isZ (t i))) (orB (isZero (val a)) (isZ (t i))) (orB (isZero (val a)) (isZero (val (t i))))
+      (@eq_congr Bit Bit (isZ a) (isZero (val a)) (fun (z : Bit) => orB z (isZ (t i))) (@eq_symm Bit (isZero (val a)) (isZ a) (kp_isz_eq a)))
+      (@eq_congr Bit Bit (isZ (t i)) (isZero (val (t i))) (fun (z : Bit) => orB (isZero (val a)) z) (@eq_symm Bit (isZero (val (t i))) (isZ (t i)) (kp_isz_eq (t i)))))
+    (bitInd (fun (z : Bit) => ResRel (pick OCred z OCredNone (OCredSome (cred (nsubV a k1) (fun (j : N) => pick N (eqN j i) (nsubV (t j) k1) (t j)))))
+        (pick COC z ocNone (ocSome (rdec (toCr (cred a t)) i))))
+      (eq_refl ocNone)
+      (@ex_intro Cr (fun (e : Cr) => And (Eq COC (ocSome (rdec (toCr (cred a t)) i)) (ocSome e)) (CrEq (toCr (cred (nsubV a k1) (fun (j : N) => pick N (eqN j i) (nsubV (t j) k1) (t j)))) e))
+        (rdec (toCr (cred a t)) i)
+        (@and_intro (Eq COC (ocSome (rdec (toCr (cred a t)) i)) (ocSome (rdec (toCr (cred a t)) i))) (CrEq (toCr (cred (nsubV a k1) (fun (j : N) => pick N (eqN j i) (nsubV (t j) k1) (t j)))) (rdec (toCr (cred a t)) i))
+          (eq_refl (ocSome (rdec (toCr (cred a t)) i)))
+          (@and_intro (Eq Nat (val (nsubV a k1)) (pred (val a))) (forall (j : N), Eq Nat (val (pick N (eqN j i) (nsubV (t j) k1) (t j))) (pick Nat (eqN j i) (pred (val (t j))) (val (t j))))
+            (kp_dec1 a)
+            (fun (j : N) => @eq_trans Nat (val (pick N (eqN j i) (nsubV (t j) k1) (t j))) (pick Nat (eqN j i) (val (nsubV (t j) k1)) (val (t j))) (pick Nat (eqN j i) (pred (val (t j))) (val (t j)))
+              (kp_val_pick (eqN j i) (nsubV (t j) k1) (t j))
+              (@eq_congr Nat Nat (val (nsubV (t j) k1)) (pred (val (t j))) (fun (z : Nat) => pick Nat (eqN j i) z (val (t j))) (kp_dec1 (t j)))))))
+      (orB (isZ a) (isZ (t i))))
+
+# The shipped reserve corresponds to Admission's reserve.
+theorem kp_reserve (c : Cred) (i : N) : ResRel (reserve c i) (creserve (toCr c) i) :=
+  kpCredInd (fun (x : Cred) => ResRel (reserve x i) (creserve (toCr x) i))
+    (fun (a : N) (t : N -> N) => @eq_subst OCred (kpBody a t i) (reserve (cred a t) i) (fun (z : OCred) => ResRel z (creserve (toCr (cred a t)) i))
+      (@eq_symm OCred (reserve (cred a t) i) (kpBody a t i) (kp_reserve_eq a t i)) (kp_res_body a t i)) c
+theorem kp_res_none (o : OCred) (d : COC) (h : ResRel o d) : Iff (Eq OCred o OCredNone) (Eq COC d ocNone) :=
+  kpOCredInd (fun (x : OCred) => ResRel x d -> Iff (Eq OCred x OCredNone) (Eq COC d ocNone))
+    (fun (r : Eq COC d ocNone) => @and_intro (Eq OCred OCredNone OCredNone -> Eq COC d ocNone) (Eq COC d ocNone -> Eq OCred OCredNone OCredNone)
+      (fun (u : Eq OCred OCredNone OCredNone) => r) (fun (u : Eq COC d ocNone) => eq_refl OCredNone))
+    (fun (c : Cred) (r : Ex Cr (fun (e : Cr) => And (Eq COC d (ocSome e)) (CrEq (toCr c) e))) =>
+      r (Iff (Eq OCred (OCredSome c) OCredNone) (Eq COC d ocNone)) (fun (e : Cr) (p : And (Eq COC d (ocSome e)) (CrEq (toCr c) e)) =>
+        @and_intro (Eq OCred (OCredSome c) OCredNone -> Eq COC d ocNone) (Eq COC d ocNone -> Eq OCred (OCredSome c) OCredNone)
+          (fun (u : Eq OCred (OCredSome c) OCredNone) => @eq_subst OCred (OCredSome c) OCredNone (OCredRec (fun (x : OCred) => Prop) (Eq COC d ocNone) (fun (c1 : Cred) => Truth)) u truth)
+          (fun (u : Eq COC d ocNone) => @eq_subst COC (ocSome e) ocNone (COCRec (fun (x : COC) => Prop) (Eq OCred (OCredSome c) OCredNone) (fun (d1 : Cr) => Truth))
+            (@eq_trans COC (ocSome e) d ocNone (@eq_symm COC d (ocSome e) (@and_left (Eq COC d (ocSome e)) (CrEq (toCr c) e) p)) u) truth))) o h
