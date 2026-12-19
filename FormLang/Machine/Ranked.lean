@@ -82,8 +82,8 @@ theorem first (file : Kernel.admit i f = .ok k)
       exact .recursion eq (by omega : 774 ≤ d) live (CutSlots.slots l.ceiling live)
   exact conflict sep
 
-theorem safe (file : Kernel.admit i f = .ok k)
-    {n : Nat} (depth : ∀ j < n, Limited k (spec f k w j))
+theorem guarded (file : Kernel.admit i f = .ok k)
+    {n : Nat} (depth : ∀ j < n, Limited k (spec f k w j) ∨ Data k (spec f k w j))
     (addresses : ∀ j < n, Separated f k (spec f k w j) (w.input j)) :
     EndToEnd.Defined f k w n := by
   have h := Kernel.admitted file
@@ -98,7 +98,13 @@ theorem safe (file : Kernel.admit i f = .ok k)
     obtain ⟨t,_,link⟩ := linked h (sz := sz) size before
     have eq : j = n := by omega
     subst j
-    exact allowed h (sound h.stack) size link (depth n lt) (addresses n lt)
+    exact sufficient h (sound h.stack) size link (depth n lt) (addresses n lt)
+
+theorem safe (file : Kernel.admit i f = .ok k)
+    {n : Nat} (depth : ∀ j < n, Limited k (spec f k w j))
+    (addresses : ∀ j < n, Separated f k (spec f k w j) (w.input j)) :
+    EndToEnd.Defined f k w n :=
+  guarded file (fun j hj => .inl (depth j hj)) addresses
 
 /-- On every admitted world with separated source accesses and bounded
     simultaneous recursion, execution agrees forever, including on faults,

@@ -49,6 +49,30 @@ def Limited (k : Kernel.Image) (s : State Out) : Prop :=
   | .inside x => Shallow k s.top x.frame
   | _ => True
 
+/-- Local records are only used for operations which can grow the
+    stack or use space below SP. No test on cumulative call counts. -/
+def records (k : Kernel.Image) (g : Frame) : Route → Prop
+  | .site d => match d.stmt with
+    | .enter .. => Pending k g
+    | .call .. => Suspended k g
+    | _ => True
+  | .port _ => Pending k g
+  | _ => True
+
+def Data (k : Kernel.Image) (s : State Out) : Prop :=
+  match s.out.next with
+  | .inside x => ∀ r, locate k x.pc = some r → records k x.frame r
+  | _ => True
+
+def Enough (k : Kernel.Image) (top : Nat) (g : Frame) (p : Prop) :=
+  Shallow k top g ∨ DepthGraph.accept k = true ∧ p
+
+private theorem enough {k top g n p} (cap : Enough k top g p) (live : Live k top g n)
+    (data : DepthGraph.accept k = true → p → n ≤ 4) : n ≤ 773 := by
+  rcases cap with small | ⟨ok,h⟩
+  · exact small n live
+  · exact Nat.le_trans (data ok h) (by decide)
+
 variable {i : Inputs} {f : File} {k : Kernel.Image} {sz : Sizes} {b : Price}
   {top : Nat} {x : Out} {s : State Out} {e : Input}
 
@@ -62,22 +86,23 @@ private theorem roomAtEntry {total sp size required body budget limit : Nat}
   omega
 
 theorem statement (good : Good k b) (szd : Sized k sz) (sm : Ceiling top)
-    {d : Site} (loc : At k sz top x (.site d)) (cap : Shallow k top x.frame)
+    {d : Site} (loc : At k sz top x (.site d))
+    (cap : Enough k top x.frame (records k x.frame (.site d)))
     (sep : safe f (site x.frame top d.stmt) = true) : CheckStmt.check f top x d = true := by
   have frame := loc.frame
   have mem : d ∈ k.sites := loc.valid
   unfold CheckStmt.check
   cases st : d.stmt with
   | enter arity slots =>
-    simp only [FrameAt,st] at frame
-    obtain ⟨n,live,space⟩ := arriving good szd sm frame
+    simp only [FrameAt,st,records] at frame cap
+    obtain ⟨n,live,space,rank⟩ := arriving good szd sm frame
     have enter := good.entry d mem arity slots st
     simp only [decide_eq_true_eq]
-    exact roomAtEntry enter space (room sm (cap n live))
+    exact roomAtEntry enter space (room sm (enough cap live rank))
   | call q vs =>
-    simp only [FrameAt,st] at frame
-    obtain ⟨n,live,space⟩ := running good szd sm frame
-    have := room sm (cap n live)
+    simp only [FrameAt,st,records] at frame cap
+    obtain ⟨n,live,space,rank⟩ := running good szd sm frame
+    have := room sm (enough cap live rank)
     have call := good.call d mem q vs st
     have small := good.minimum d mem q vs st
     simp only [decide_eq_true_eq]
@@ -105,11 +130,11 @@ private theorem scratch (elf : BootElf.accept f = true) (sm : Ceiling top) {sp :
 
 theorem primitive (elf : BootElf.accept f = true) (good : Good k b) (szd : Sized k sz)
     (sm : Ceiling top) {o : Primitives.Op} (loc : At k sz top x (.port o))
-    (cap : Shallow k top x.frame) (sep : safe f (port x top o) = true) :
+    (cap : Enough k top x.frame (Pending k x.frame)) (sep : safe f (port x top o) = true) :
     CheckPort.check f top x o = true := by
   have frame : Incoming k sz top x.frame (o.pc k.raw) := loc.frame
-  obtain ⟨n,live,space⟩ := arriving good szd sm frame
-  have budget := room sm (cap n live)
+  obtain ⟨n,live,space,rank⟩ := arriving good szd sm frame
+  have budget := room sm (enough cap live rank)
   have entry := good.port o loc.valid
   have hi := frame.2.1
   have small := sm.small
@@ -128,11 +153,11 @@ theorem primitive (elf : BootElf.accept f = true) (good : Good k b) (szd : Sized
 
 /-- Derive all implicit frame, interrupt, and scratch guards from ranked
     stack accounting. No assumption on the number of completed calls. -/
-theorem allowed (ok : Kernel.Admitted i f k) (good : Good k b) (szd : Sized k sz)
-    {m t} (link : Link f k sz m s t) (cap : Limited k s) (sep : Separated f k s e) :
+theorem sufficient (ok : Kernel.Admitted i f k) (good : Good k b) (szd : Sized k sz)
+    {m t} (link : Link f k sz m s t) (cap : Limited k s ∨ Data k s) (sep : Separated f k s e) :
     Session.Allowed f k s e := by
   have pair := link.pair.next
-  unfold Limited at cap
+  unfold Limited Data at cap
   unfold Separated at sep
   unfold Session.Allowed
   cases z : s.out.next with
@@ -144,13 +169,20 @@ theorem allowed (ok : Kernel.Admitted i f k) (good : Good k b) (szd : Sized k sz
     | inside rel =>
       obtain ⟨r,loc⟩ := rel.here
       have hit := select ok loc
+      have use : Enough k s.top x.frame (records k x.frame r) :=
+        cap.imp_right (fun a => ⟨ok.components, a r hit⟩)
       simp only [hit] at sep
       apply (Preflight.here_iff ok.elf).mp
       unfold Preflight.here
       rw [hit]
       cases r with
-      | site => exact statement good szd link.ceiling loc cap sep
-      | port => exact primitive ok.elf good szd link.ceiling loc cap sep
+      | site => exact statement good szd link.ceiling loc use sep
+      | port => exact primitive ok.elf good szd link.ceiling loc use sep
       | _ => rfl
+
+theorem allowed (ok : Kernel.Admitted i f k) (good : Good k b) (szd : Sized k sz)
+    {m t} (link : Link f k sz m s t) (cap : Limited k s) (sep : Separated f k s e) :
+    Session.Allowed f k s e :=
+  sufficient ok good szd link (.inl cap) sep
 
 end FormLang.Machine.Access
