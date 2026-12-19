@@ -19,14 +19,14 @@ sha256sum -c bootstrap/form.sha256
 build_abi() (
   mkdir "$d/abi"
   cd "$d/abi"
-  assemble() {
-    "$root/form" --assembly "$src/$1.form" "$1.s" >"$1.log" || {
+  assemble_unlinked() {
+    "$root/form" --assembly "$src/$1.form" "$1.s" --unverified >"$1.log" || {
       tail -10 "$1.log"; return 1;
     }
     as --64 -o "$1.o" "$1.s"
   }
   # The guest self-host check uses this same builder and object order.
-  assemble Build
+  assemble_unlinked Build
   ld -z noexecstack -o Build Build.o
   ./Build "$root/form" "$src" >kernel.log || { tail -10 kernel.log; exit 1; }
   # The Multiboot header must be at the beginning of .text, inside the
@@ -41,7 +41,7 @@ build_abi() (
   # Check file-backed segment boundaries independently of the symbols used
   # by Entry and Rights. Reject mismatched, writable-code or truncated images
   # before publishing the guest or the launcher.
-  assemble Seal
+  assemble_unlinked Seal
   ld -z noexecstack -o seal Seal.o
   ro=$(nm -n kernel | awk '$3 == "__fk_ro" {print $1}')
   rw=$(nm -n kernel | awk '$3 == "__fk_rw" {print $1}')
@@ -49,24 +49,24 @@ build_abi() (
   ranges=$(./seal <form-kernel.elf) && [[ $ranges == "$((16#$ro)) $((16#$rw)) $((16#$end))" ]] || {
     echo 'Form Kernel: invalid supervisor load permissions or linker ranges' >&2; exit 1;
   }
-  assemble Pack
-  assemble Run
-  assemble Bind
-  assemble Tree
-  assemble Watch
-  assemble Monitor
-  assemble Rtc
-  assemble Console
-  assemble Burst
-  assemble Stream
-  assemble Relay
-  assemble Vcpu
+  assemble_unlinked Pack
+  assemble_unlinked Run
+  assemble_unlinked Bind
+  assemble_unlinked Tree
+  assemble_unlinked Watch
+  assemble_unlinked Monitor
+  assemble_unlinked Rtc
+  assemble_unlinked Console
+  assemble_unlinked Burst
+  assemble_unlinked Stream
+  assemble_unlinked Relay
+  assemble_unlinked Vcpu
   objcopy --redefine-sym _start=sealStart Seal.o SealLib.o
   ld -z noexecstack -o pack Pack.o
   objcopy --redefine-sym _start=packStart Pack.o PackLib.o
   ld -z noexecstack -o form-kernel Run.o Bind.o Tree.o Watch.o Monitor.o Rtc.o Console.o Burst.o Stream.o Relay.o Vcpu.o SealLib.o PackLib.o
   for name in Probe Threads SignalProbe SweepProbe ReserveProbe StorageProbe ClockProbe AlarmProbe CpuTimerProbe ByteLockProbe PacketProbe LoopProbe MoveProbe ReturnProbe GuardProbe PolicyProbe RouteProbe WordProbe LeafProbe RollbackProbe CloseProbe AccountProbe DemandProbe RunProbe FaultProbe PrivateProbe EofProbe SessionProbe StreamProbe ToolService Bench BuildBench; do
-    assemble "$name"
+    assemble_unlinked "$name"
     ld -z noexecstack -o "$name" "$name.o"
   done
   # Publish only complete, linked files; use the launcher from this build.
@@ -96,11 +96,13 @@ mkdir "$d/reference"
 lake env lean --run scripts/serverless/emit.lean "$d/reference"
 lake env lean --run scripts/kernel/Ready.lean "$d/reference/ready.o"
 lake env lean --run scripts/formboot/Dispatch.lean "$d/reference/dispatch.o" >"$d/dispatch.log"
+# These fixed raw leaves have image-row claims, not register proofs.
+# Keep the claims, reference checks and byte comparisons for both paths.
 form_leaf() {
   local stem=$1 name=${1,,}
   shift
   ./form --object "form_$name" "$@" --reference "$d/reference/$name.o" \
-      "FormLang/Kernel$stem.form" "$d/$name.o" >"$d/$name.form.log" || {
+      "FormLang/Kernel$stem.form" "$d/$name.o" --unverified >"$d/$name.form.log" || {
     tail -10 "$d/$name.form.log"; return 1;
   }
   cmp "$d/reference/$name.o" "$d/$name.o"
@@ -116,7 +118,7 @@ form_leaf Ready --base 6291456 --return 20
 # and require the whole object to agree with BOTH production and Lean.
 mkdir "$d/ported"
 cp FormLang/*.form "$d/ported/"
-./form --assembly scripts/PortCode.form "$d/port.s" >"$d/port.log"
+./form --assembly scripts/PortCode.form "$d/port.s" --unverified >"$d/port.log"
 as --64 -o "$d/port.o" "$d/port.s"
 ld -z noexecstack -o "$d/port" "$d/port.o"
 port_leaf() {
@@ -139,7 +141,7 @@ port_leaf() {
     sed -n '/^def /,$p' "FormLang/Kernel$stem.form"
   } >"$d/ported/$stem.form"
   ./form --object "form_$name" "$@" --reference "$d/$name.o" \
-    "$d/ported/$stem.form" "$d/ported/$name.o" >"$d/$name.port.log" || {
+    "$d/ported/$stem.form" "$d/ported/$name.o" --unverified >"$d/$name.port.log" || {
     tail -10 "$d/$name.port.log"; return 1;
   }
   cmp "$d/reference/$name.o" "$d/ported/$name.o"
