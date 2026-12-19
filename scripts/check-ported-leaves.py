@@ -75,6 +75,24 @@ GATES = [
      '(pick Nat (beq i one) three one)',
      '(pick Nat (beq i one) three five)',
      'ex_pruned'),
+    ('HwDma',
+     ['isolated', 'ex_store', 'ex_frame', 'ex_isolated'],
+     # The frame example reads RAM word 1 instead of 3.
+     'Eq N (ram1 three) nz',
+     'Eq N (ram1 one) nz',
+     'ex_frame'),
+    ('NatRootMark',
+     ['snapshot_code', 'snapshot_cost', 'snapshot_spec', 'ex_mark', 'ex_root', 'ex_keep'],
+     # The mark stores r16 instead of r17.
+     '(sbasic (st rmN16 rmN17))',
+     '(sbasic (st rmN16 rmN16))',
+     'snapshot_spec'),
+    ('NatKCarve',
+     ['no_overflow', 'committed_pres', 'committed_succ', 'carve_fit', 'carve_miss', 'carve_zero', 'carve_isa', 'ex_carve'],
+     # The success path writes the start address to the flag word.
+     '(sbasic (st three kcN18))',
+     '(sbasic (st four kcN18))',
+     'carve_fit'),
 ]
 
 if __name__ == '__main__':
