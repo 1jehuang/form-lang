@@ -37,7 +37,7 @@ def test(work, host=ROOT/'form', root=ROOT):
     sibling.write_text('def Witness : Type := Prop\n')
     for kind in ('elf', 'form', 'serialized'):
         args = output, '--kind', kind
-        run(program, *args)
+        run(program, *args, '--unverified')
         plain = output.read_bytes()
         checked = run(linked, *args)
         expected = CHECKED[:3] + ['checked Witness by term'] + CHECKED[3:]
