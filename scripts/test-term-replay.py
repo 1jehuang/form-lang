@@ -36,6 +36,7 @@ HOSTED = {'Authority', 'KernelCarve', 'KernelDispatch', 'KernelExec', 'KernelInv
           'XpsHeader', 'XpsHeaderCode', 'XpsMapOps', 'XpsMapWords',
           'XpsRowOps', 'XpsMapCode', 'XpsLive', 'XpsRowSteps', 'XpsUpdateSteps', 'XpsTailSteps', 'XpsClip', 'XpsExtent',
           'XpsRows', 'XpsValidate', 'XpsAccumulate', 'XpsUpdate', 'XpsAdvance',
+          'XpsMap',
           'XpsReply', 'XpsSelector', 'XpsSnapshot',
           'XpsSummary', 'XpsTable', 'XpsTrace', 'XpsWindow', *PORT_ROOTS}
 

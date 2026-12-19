@@ -1,0 +1,87 @@
+import XpsAdvance
+import XpsUpdate
+
+# All components use the identical immutable map and byte layout. Close
+# both CALL slots with actual programs, never just a promised answer.
+def smRules (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Count) (go : SXJump)
+    (prog : SXProg) (start end : Count) : Prop :=
+  sxRules prog start end d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
+    (SMAnswer d m leaf b size s v) go
+
+theorem smStartRows (d : XShift) (m : SXMem) (leaf : XLeafRun) (b size s v : Count) (go : SXJump)
+    (law : XDouble d) (engine : XEngine d leaf) (hb : IsCount b) (hs : IsCount s)
+    (fits : LtN size (sxWordBase d)) (words : SMWords d m b size)
+    (check : smRules d m leaf b size s v go sxRowsCode sp534 sp769)
+    (update : smRules d m leaf b size s v go sxUpdateCode sp769 sp971)
+    (advance : SMAdvance d go) (loop : SMLoop go) (shift : SMHigh d go)
+    (pack : SMResult d (SMAnswer d m leaf b size s v) go) (fail : SMFail d (SMAnswer d m leaf b size s v) go) :
+    SHStart d go b size s v :=
+  fun (rows : Count) (header : SHValid d b size s v rows) =>
+    let post := SMAnswer d m leaf b size s v;
+    let walk := SMWalk d m leaf b size s v rows go;
+    have buf : XBuffer b size s rows (addN b size) := shBuffer hb hs header;
+    have hr : IsCount rows := xBufferCount buf;
+    have top : LtN (addN b size) (sxWordBase d) := SHValid_nowrap d b size s v rows header;
+    have step : forall (n : Count), IsCount n -> walk n -> walk (succN n) :=
+      fun (n : Count) (hn : IsCount n) (ih : walk n) (i : Count) (xs : XHistory) (least total : Count)
+        (hi : IsCount i) (inside : LtN i rows) (room : LeN rows (addN i (succN n)))
+        (past : SMHistory d m b s i xs) (trace : XTrace leaf xs least total) =>
+        smShare law smValidate d m b size s v rows i total least xs go
+          (scRun d leaf) post law buf top words hi inside past check
+          (fun (fault : SMFault d m xs (xPtr b s i)) =>
+            fail (SMAnswer_reject d m leaf b size s v rows i xs header hi inside past fault))
+          (smShare law smUpdate d m leaf b size s v rows i total least xs go post law engine buf words hi inside
+            past trace
+            update
+            (smShare law smAdvanceRun d m leaf b size s v rows i n go law engine header buf fits hi inside room
+              ih
+              advance loop shift pack));
+    have all : walk rows := count_ind walk (smNoRows d m leaf b size s v rows go hr) step rows hr;
+    all zeroN xBoot zeroN zeroN is_zero (xBufferStarts buf)
+      (nat_symm (addN zeroN rows) rows (nat_zero_add rows hr) (LeN rows) (nat_le_refl rows))
+      (SMHistory_begin d m b s) (XTrace_init leaf)
+      sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead (sxVal zeroN)
+
+# Unconditional on a good header, good descriptors or a supplied
+# execution. No caller-provided fuel or relation for the inner scanner.
+def SMContract (d : XShift) (leaf : XLeafRun) : Prop :=
+  forall (m : SXMem) (b size s v : Count), SXWord d b -> SXWord d size -> SXWord d s -> SXWord d v ->
+    SMWords d m b size ->
+    SXRun sxMap sp188 sp1069 d (sxRead m b size) (sxORun d (sxRead m b size)) (scRun d leaf)
+      (sxArgs sxLarge b size s v sxDead) (SMAnswer d m leaf b size s v)
+
+theorem sxMapRun (d : XShift) (leaf : XLeafRun) (law : XDouble d) (engine : XEngine d leaf)
+  : SMContract d leaf :=
+  fun (m : SXMem) (b size s v : Count) (hb : SXWord d b) (hn : SXWord d size)
+    (hs : SXWord d s) (hv : SXWord d v) (words : SMWords d m b size) (go : SXJump)
+    (code : smRules d m leaf b size s v go sxMap sp188 sp1069) =>
+    let rd := sxRead m b size;
+    let inner := sxORun d rd;
+    let clip := scRun d leaf;
+    let post := SMAnswer d m leaf b size s v;
+    let rule := smRules d m leaf b size s v go;
+    let goal := go sp188 (sxArgs sxLarge b size s v sxDead);
+    code goal (fun (header : rule sxHeader sp188 sp534) (body : rule sxRowsGraph sp534 sp1069) =>
+      body goal (fun (check : rule sxRowsCode sp534 sp769)
+        (rest : rule (sxLink sp971 sxUpdateCode sxTailCode) sp769 sp1069) =>
+        rest goal (fun (update : rule sxUpdateCode sp769 sp971) (tail : rule sxTailCode sp971 sp1069) =>
+          smShare law sxTailCodeOpen d rd inner clip post go tail goal
+            (fun (advance : SMAdvance d go) (loop : SMLoop go) (shift : SMHigh d go)
+              (pack : SMResult d post go) (fail : SMFail d post go) =>
+              smShare law sxHeaderRun d rd inner clip post go header law b size s v hb hn (sxNat hs) (sxNat hv)
+                (fun (bad : SHInvalid d b size s v) => fail (SMAnswer_header d m leaf b size s v bad))
+                (smShare law smStartRows d m leaf b size s v go law engine (sxNat hb) (sxNat hs)
+                  (sxBound hn) words
+                  check update advance loop shift pack fail)))))
+
+# Contiguous text from clip to the end of the bad return, not three
+# independent byte matches at unknown addresses. The caller checks that
+# form_page starts at sp1076, seven padding bytes after the final RET.
+def smImage (leaf : XLeafRun) : SXText :=
+  sxCat (sxImage (scProgram leaf)) (sxCat (sxImage sxOverlaps) (sxImage sxMap))
+def SMChecked (bytes : SXText) (d : XShift) (leaf : XLeafRun) : Prop :=
+  Both (SXSame (smImage leaf) bytes) (Both SOContract (SMContract d leaf))
+theorem smLinked (bytes : SXText) (d : XShift) (leaf : XLeafRun) (law : XDouble d)
+    (engine : XEngine d leaf) (same : SXSame (smImage leaf) bytes) : SMChecked bytes d leaf :=
+  both_intro (SXSame (smImage leaf) bytes) (Both SOContract (SMContract d leaf)) same
+    (both_intro SOContract (SMContract d leaf) @soExact (smShare law sxMapRun d leaf law engine))
