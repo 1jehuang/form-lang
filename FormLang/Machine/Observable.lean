@@ -52,25 +52,6 @@ theorem independent (a : Agrees u x) (h : Visible s x) :
   · exact congrArg (fun z => some (Out.mk s.fall z [])) (saved e _ _)
   · simp only [Stmt.eval, e .ax (by simp [needs])]
 
-variable (ok : chain (text f) base ss = true)
-include ok
-
-theorem single_step (m : s ∈ ss) (a : Agrees u x) (h : Step s x y) :
-    ∃ v, run (text f) s.cost u.1 u.2 = some v ∧ Agrees v y := by
-  rw [a.1,h.1]
-  exact forward (valid_of_chain ok m) ((independent a h.2.1).symm.trans h.2.2)
-
-theorem reflect_step (m : s ∈ ss) (a : Agrees u x) (p : u.1 = s.pc) (h : Visible s x)
-    (r : run (text f) s.cost u.1 u.2 = some v) : ∃ y, Step s x y ∧ Agrees v y := by
-  rw [p] at r
-  obtain ⟨y,e,b⟩ := backward (valid_of_chain ok m) r
-  exact ⟨y,⟨a.1.symm.trans p,h,(independent a h).trans e⟩,b⟩
-
-theorem fault (m : s ∈ ss) (a : Agrees u x) (p : u.1 = s.pc) (h : Visible s x) :
-    run (text f) s.cost u.1 u.2 = none ↔ eval s x = none := by
-  rw [p, independent a h]
-  exact fault_iff (valid_of_chain ok m)
-
 /-- Dynamic itinerary, not necessarily contiguous or free of repetitions. -/
 inductive Runs (sites : List Site) : Out → List Site → Out → Prop where
   | nil (x : Out) : Runs sites x [] x
@@ -81,7 +62,6 @@ def cost : List Site → Nat
   | [] => 0
   | s :: path => s.cost + cost path
 
-omit ok in
 theorem length_le_cost (path : List Site) : path.length ≤ cost path := by
   induction path with
   | nil => exact Nat.le_refl 0
@@ -92,23 +72,46 @@ theorem length_le_cost (path : List Site) : path.length ≤ cost path := by
 
 variable {path : List Site}
 
-theorem simulate (a : Agrees u x) (h : Runs ss x path y) :
-    ∃ v, run (text f) (cost path) u.1 u.2 = some v ∧ Agrees v y := by
-  induction h generalizing u with
-  | nil => exact ⟨u,rfl,a⟩
-  | cons m step _ ih =>
-    obtain ⟨w,r,b⟩ := single_step ok m a step
-    rw [cost, run_add,r]
-    exact ih b
-
 /-- Location and input availability only. A fault is permitted at any site. -/
 def Ready (sites : List Site) (x : Out) : List Site → Prop
   | [] => True
   | s :: path => s ∈ sites ∧ x.pc = s.pc ∧ Visible s x ∧
       ∀ y, Step s x y → Ready sites y path
 
+namespace Verified
+variable {s : Site} {x y : Out} {u v : Nat × CPU} {code : Proc.Code} {ss : List Site}
+variable (ok : ∀ s ∈ ss, verify code s.pc s.stmt = some s.fall)
+include ok
+
+theorem single_step (m : s ∈ ss) (a : Agrees u x) (h : Step s x y) :
+    ∃ v, run code s.cost u.1 u.2 = some v ∧ Agrees v y := by
+  rw [a.1,h.1]
+  exact forward (ok s m) ((independent a h.2.1).symm.trans h.2.2)
+
+theorem reflect_step (m : s ∈ ss) (a : Agrees u x) (p : u.1 = s.pc) (h : Visible s x)
+    (r : run code s.cost u.1 u.2 = some v) : ∃ y, Step s x y ∧ Agrees v y := by
+  rw [p] at r
+  obtain ⟨y,e,b⟩ := backward (ok s m) r
+  exact ⟨y,⟨a.1.symm.trans p,h,(independent a h).trans e⟩,b⟩
+
+theorem fault (m : s ∈ ss) (a : Agrees u x) (p : u.1 = s.pc) (h : Visible s x) :
+    run code s.cost u.1 u.2 = none ↔ eval s x = none := by
+  rw [p, independent a h]
+  exact fault_iff (ok s m)
+
+variable {path : List Site}
+
+theorem simulate (a : Agrees u x) (h : Runs ss x path y) :
+    ∃ v, run code (cost path) u.1 u.2 = some v ∧ Agrees v y := by
+  induction h generalizing u with
+  | nil => exact ⟨u,rfl,a⟩
+  | cons m step _ ih =>
+    obtain ⟨w,r,b⟩ := Verified.single_step ok m a step
+    rw [cost, run_add,r]
+    exact ih b
+
 theorem reflect_run (a : Agrees u x) (h : Ready ss x path)
-    (r : run (text f) (cost path) u.1 u.2 = some v) :
+    (r : run code (cost path) u.1 u.2 = some v) :
     ∃ y, Runs ss x path y ∧ Agrees v y := by
   induction path generalizing u x with
   | nil =>
@@ -118,8 +121,56 @@ theorem reflect_run (a : Agrees u x) (h : Ready ss x path)
     obtain ⟨m,p,vis,next⟩ := h
     rw [cost,run_add] at r
     obtain ⟨w,r₁,r₂⟩ := Option.bind_eq_some_iff.mp r
-    obtain ⟨y,step,b⟩ := reflect_step ok m a (a.1.trans p) vis r₁
+    obtain ⟨y,step,b⟩ := Verified.reflect_step ok m a (a.1.trans p) vis r₁
     obtain ⟨z,tail,c⟩ := ih b (next y step) r₂
     exact ⟨z,.cons m step tail,c⟩
+
+/-- A failed ready itinerary reaches a verified site whose statement fails. -/
+theorem reflect_failure (a : Agrees u x) (h : Ready ss x path)
+    (r : run code (cost path) u.1 u.2 = none) :
+    ∃ pre s post y w, path = pre ++ s :: post ∧ Runs ss x pre y ∧
+      run code (cost pre) u.1 u.2 = some w ∧ Agrees w y ∧
+      s ∈ ss ∧ y.pc = s.pc ∧ Visible s y ∧ eval s y = none := by
+  induction path generalizing u x with
+  | nil => contradiction
+  | cons s path ih =>
+    obtain ⟨m,p,vis,next⟩ := h
+    rw [cost, run_add] at r
+    cases e : run code s.cost u.1 u.2 with
+    | none =>
+      exact ⟨[],s,path,x,u,rfl,.nil x,rfl,a,m,p,vis,
+        (Verified.fault ok m a (a.1.trans p) vis).mp e⟩
+    | some v =>
+      rw [e] at r
+      obtain ⟨z,step,b⟩ := Verified.reflect_step ok m a (a.1.trans p) vis e
+      obtain ⟨pre,t,post,y,w,eq,steps,exec,rest⟩ := ih b (next z step) r
+      exact ⟨s :: pre,t,post,y,w,congrArg (List.cons s) eq,.cons m step steps,
+        by rw [cost, run_add, e]; exact exec,rest⟩
+
+end Verified
+
+variable (ok : chain (text f) base ss = true)
+include ok
+
+theorem single_step (m : s ∈ ss) (a : Agrees u x) (h : Step s x y) :
+    ∃ v, run (text f) s.cost u.1 u.2 = some v ∧ Agrees v y :=
+  Verified.single_step (fun _ m => valid_of_chain ok m) m a h
+
+theorem reflect_step (m : s ∈ ss) (a : Agrees u x) (p : u.1 = s.pc) (h : Visible s x)
+    (r : run (text f) s.cost u.1 u.2 = some v) : ∃ y, Step s x y ∧ Agrees v y :=
+  Verified.reflect_step (fun _ m => valid_of_chain ok m) m a p h r
+
+theorem fault (m : s ∈ ss) (a : Agrees u x) (p : u.1 = s.pc) (h : Visible s x) :
+    run (text f) s.cost u.1 u.2 = none ↔ eval s x = none :=
+  Verified.fault (fun _ m => valid_of_chain ok m) m a p h
+
+theorem simulate (a : Agrees u x) (h : Runs ss x path y) :
+    ∃ v, run (text f) (cost path) u.1 u.2 = some v ∧ Agrees v y :=
+  Verified.simulate (fun _ m => valid_of_chain ok m) a h
+
+theorem reflect_run (a : Agrees u x) (h : Ready ss x path)
+    (r : run (text f) (cost path) u.1 u.2 = some v) :
+    ∃ y, Runs ss x path y ∧ Agrees v y :=
+  Verified.reflect_run (fun _ m => valid_of_chain ok m) a h r
 
 end FormLang.Machine.Observable

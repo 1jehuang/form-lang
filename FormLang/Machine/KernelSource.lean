@@ -49,6 +49,10 @@ private partial def visit (dir : System.FilePath) (stack : List String) (done : 
     | _ => pure ()
   return result ++ [(name, text)]
 
+/-- Strict, topologically ordered source closure, including the named root. -/
+def closure (dir : System.FilePath) (name : String) : IO (List String) := do
+  return (← visit dir [] [] name).map Prod.snd
+
 private def builder (dir : System.FilePath) : IO (List String) := do
   let lines := rows (← IO.FS.readFile (dir / "Build.form"))
   let ["string" :: "modules" :: header :: rest] := lines.filter (·.take 2 == ["string", "modules"])
@@ -91,7 +95,7 @@ def readInputs (dir : System.FilePath) : IO Inputs := do
     match row with
     | ["module", name, hash] =>
       requireRow (pending.isEmpty && names[sources.length]? == some name && pin hash) context
-      let texts := (← visit dir [] [] name).map Prod.snd
+      let texts ← closure dir name
       let lines := texts.flatMap rows
       requireRow (lines.filter (·.head? == some "system") == [["system", "implements", "Architecture"]]) name
       decls := lines.filterMap fun r => match r with

@@ -117,6 +117,32 @@ private def sizeLine (code : Code) (owner : String) (p : Nat) (line : Line) : Ex
     q := fall
   return ⟨owner,p,q,line⟩
 
+/-- First pass shared by bare and Linux links. Only decoded widths determine
+    addresses here. A second pass validates the full instruction semantics. -/
+def place (code : Code) (d : Definition) (start : Nat)
+    (marks : List ((String × String) × Nat)) (sites : List Pending) :
+    Except String (Nat × List ((String × String) × Nat) × List Pending) := do
+  let mut pc := start
+  let mut labels := marks
+  let mut pending := sites
+  let enter ← sizeLine code d.name pc (.plain (.enter d.arity d.slots))
+  pending := enter :: pending
+  pc := enter.fall
+  for l in d.body do
+    if let .mark label := l then
+      let k := (d.name,label)
+      if (List.lookup k labels).isSome then throw s!"duplicate label: {d.name}.{label}"
+      labels := (k,pc) :: labels
+    else
+      let row ← sizeLine code d.name pc l
+      pending := row :: pending
+      pc := row.fall
+      if let .call _ _ (some i) := l then
+        let post ← sizeLine code d.name pc (.plain (.capture i))
+        pending := post :: pending
+        pc := post.fall
+  return (pc, labels, pending)
+
 def pack (f : File) (modules : List Module) : Except String Names := do
   let mut ro := 0x121000
   let mut rw := 0x124000
@@ -164,22 +190,10 @@ def prepareLink (inputs : Inputs) (f : File) : Except String Program := do
   let mut pending := []
   for d in decls do
     names := (d.name,d.arity,pc) :: names
-    let enter ← sizeLine code d.name pc (.plain (.enter d.arity d.slots))
-    pending := enter :: pending
-    pc := enter.fall
-    for l in d.body do
-      if let .mark label := l then
-        let k := (d.name,label)
-        if (List.lookup k labels).isSome then throw s!"duplicate label: {d.name}.{label}"
-        labels := (k,pc) :: labels
-      else
-        let row ← sizeLine code d.name pc l
-        pending := row :: pending
-        pc := row.fall
-        if let .call _ _ (some i) := l then
-          let post ← sizeLine code d.name pc (.plain (.capture i))
-          pending := post :: pending
-          pc := post.fall
+    let (next,marks,sites) ← place code d pc labels pending
+    pc := next
+    labels := marks
+    pending := sites
   if pc != code.limit then throw s!"procedure span ends at {pc}, expected {code.limit}"
   return ⟨raw,⟨names,globals,labels⟩,pending.reverse⟩
 

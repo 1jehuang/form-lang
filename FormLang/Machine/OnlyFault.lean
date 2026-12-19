@@ -38,23 +38,10 @@ theorem first_fault {file : File} {base : Nat} {ss path : List Site}
       (∀ k ≤ cost pre, run (text file) k u.1 u.2 ≠ none) ∧
       s ∈ ss ∧ y.pc = s.pc ∧ Visible s y ∧ DE s.stmt y.frame ∧
       run (text file) s.cost v.1 v.2 = none := by
-  induction path generalizing u x with
-  | nil => contradiction
-  | cons s path ih =>
-    obtain ⟨m,p,vis,next⟩ := h
-    cases r : run (text file) s.cost u.1 u.2 with
-    | none =>
-      have e := (fault ok m a (a.1.trans p) vis).mp r
-      have start : run (text file) (cost []) u.1 u.2 = some u := rfl
-      exact ⟨[],s,path,x,u,rfl,.nil x,start,a,earlier start,m,p,vis,
-        (eval_none_iff s.stmt s.fall x.frame (Observable.regs x)).mp e,r⟩
-    | some w =>
-      obtain ⟨y,step,b⟩ := reflect_step ok m a (a.1.trans p) vis r
-      rw [cost,run_add,r,Option.bind_some] at bad
-      obtain ⟨pre,t,tail,z,v,eq,runs,success,agree,_,rest⟩ := ih b (next y step) bad
-      have full : run (text file) (cost (s :: pre)) u.1 u.2 = some v := by
-        rw [cost,run_add,r]; exact success
-      exact ⟨s :: pre,t,tail,z,v,congrArg (List.cons s) eq,.cons m step runs,
-        full,agree,earlier full,rest⟩
+  have all : ∀ s ∈ ss, verify (text file) s.pc s.stmt = some s.fall := fun _ => valid_of_chain ok
+  obtain ⟨pre,s,tail,y,v,eq,steps,done,b,m,p,vis,e⟩ := Verified.reflect_failure all a h bad
+  exact ⟨pre,s,tail,y,v,eq,steps,done,b,earlier done,m,p,vis,
+    (eval_none_iff s.stmt s.fall y.frame (Observable.regs y)).mp e,
+    (Verified.fault all m b (b.1.trans p) vis).mpr e⟩
 
 end FormLang.Machine.OnlyFault
