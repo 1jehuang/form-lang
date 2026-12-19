@@ -1,0 +1,100 @@
+import GateState
+# Entry.form bootLong and EntryImage. Conditional successful CPL3 -> CPL0
+# in long mode, canonical targets, authorized concrete snapshots (CS 23h
+# SS 1bh), valid descriptors, no CET, interference, faults or nested events.
+# e: AMD64 arithmetic and ordinary little endian RAM. put: isolated fields.
+# flags reconstructs saved image including CF/ZF and event-specific RF
+# (clear for syscall). install updates only residual flags and mode/segments
+# from saved image, preserving RAM and product fields. No paging/descriptor
+# side effects. Sys: unprefixed SYSCALL at pc, SCE, STAR CS8 SS10h,
+# LSTAR 100430h, FMASK ffffffffh clears writable flags, reserved bits fixed.
+# IRQ: pc architectural saved RIP, bootIDT interrupt gate CS8 null SS,
+# clears TF NT RF VM IF, preserves DF CF ZF. IST zero, aligned TSS.RSP0
+# 16d000h, mapped private writable stack disjoint from code and hidden state.
+# Hardware j=0..32 only, err=xTrue with delivered code for 8,10..14,17,
+# 21,29,30 and xFalse otherwise. Interpretation assumptions, not setup proofs.
+def keWord (W M : Type1) (e : XEnv W M XTest) (b : XByte) : W :=
+  kLit W M e (x8 b b00 b00 b00 b00 b00 b00 b00)
+def kePush (W M : Type1) (e : XEnv W M XTest) (v : W)
+    (next : M -> W -> XTest) (m : M) (sp : W) : XTest :=
+  let t := kDown W M e sp; next (kStore W M e m t v) t
+
+def keSysHW (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let raw := flags m cf zf;
+    let link := kSlot W M e pc b02;
+    let saved := put b0b m raw;
+    let z := kLit W M e xZero;
+    let masked := put b11 (put b10 (install saved raw) z) z;
+    k masked bp sp (kAddr W M e b30 b04) ax di si dx link r8 r9 xFalse xFalse
+
+def keSysFrame (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let raw := flags m cf zf;
+    let zero := keWord W M e b00;
+    k (put b11 (put b10 (install (put b0b m raw) raw) zero) zero)
+      bp sp (kLit W M e (x8 b30 b04 b10 b00 b00 b00 b00 b00)) ax di si dx
+      (kAdd W M e pc (keWord W M e b02)) r8 r9 xFalse xFalse
+
+def keSysDecode (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) : KDecode W M :=
+  fun (t : XTape) (u : KOp W M) => forall (R : XTape -> KOp W M -> Prop),
+    R xEmpty (keSysHW W M e put flags install) -> R t u
+
+theorem keSysReady (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M) :
+    KReady W M (keSysDecode W M e put flags install) e xEmpty xId xId (keSysFrame W M e put flags install) :=
+  kUncut W M (keSysDecode W M e put flags install) e xEmpty (keSysHW W M e put flags install)
+    (fun (R : XTape -> KOp W M -> Prop) (r : R xEmpty (keSysHW W M e put flags install)) => r)
+
+def keIrqHW (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (j code : W) (err : XBit) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let raw := flags m cf zf;
+    let dst := kAdd W M e (kAddr W M e b20 b02) (xAlu W M XTest e b03 j (keWord W M e b10));
+    let enter := fun (s : M) (t : W) =>
+      k (put b10 (install s raw) (kLit W M e xZero)) bp t dst ax di si dx cx r8 r9 cf zf;
+    let last := fun (s : M) (t : W) => err XTest (kePush W M e code enter s t) (enter s t);
+    kePush W M e (keWord W M e b1b) (kePush W M e sp (kePush W M e raw
+      (kePush W M e (keWord W M e b23) (kePush W M e pc last))))
+      m (kLit W M e (x8 b00 bd0 b16 b00 b00 b00 b00 b00))
+
+def keIrqFrame (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (j code : W) (err : XBit) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let raw := flags m cf zf;
+    let top := kLit W M e (x8 b00 bd0 b16 b00 b00 b00 b00 b00);
+    let stride := xAlu W M XTest e b03 j (keWord W M e b10);
+    let target := kAdd W M e (kLit W M e (x8 b20 b02 b10 b00 b00 b00 b00 b00)) stride;
+    let ss := kSub W M e top (keWord W M e b08);
+    let atss := kStore W M e m ss (keWord W M e b1b);
+    let stack := kSub W M e ss (keWord W M e b08);
+    let atstack := kStore W M e atss stack sp;
+    let fl := kSub W M e stack (keWord W M e b08);
+    let atfl := kStore W M e atstack fl raw;
+    let cs := kSub W M e fl (keWord W M e b08);
+    let atcs := kStore W M e atfl cs (keWord W M e b23);
+    let ip := kSub W M e cs (keWord W M e b08);
+    let atip := kStore W M e atcs ip pc;
+    let ec := kSub W M e ip (keWord W M e b08);
+    let atec := kStore W M e atip ec code;
+    err XTest
+      (k (put b10 (install atec raw) (keWord W M e b00)) bp ec target ax di si dx cx r8 r9 cf zf)
+      (k (put b10 (install atip raw) (keWord W M e b00)) bp ip target ax di si dx cx r8 r9 cf zf)
+
+def keIrqDecode (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (j code : W) (err : XBit) : KDecode W M :=
+  fun (t : XTape) (u : KOp W M) => forall (R : XTape -> KOp W M -> Prop),
+    R xEmpty (keIrqHW W M e put flags install j code err) -> R t u
+
+theorem keIrqReady (W M : Type1) (e : XEnv W M XTest) (put : KPut W M)
+    (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+    (j code : W) (err : XBit) :
+    KReady W M (keIrqDecode W M e put flags install j code err) e xEmpty xId xId (keIrqFrame W M e put flags install j code err) :=
+  kUncut W M (keIrqDecode W M e put flags install j code err) e xEmpty (keIrqHW W M e put flags install j code err)
+    (fun (R : XTape -> KOp W M -> Prop) (r : R xEmpty (keIrqHW W M e put flags install j code err)) => r)

@@ -25,274 +25,252 @@ import EntryImage
 # steps, no interfering faults or changes. No wake or exit guarantee.
 def poEmpty : XTape := fun (T : Type1) (k : XByte -> T -> T) (z : T) => z
 
+def poRegs (W O : Type1) : Type1 := W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O
+def poRel (W O : Type1) : Type2 := XTape -> poRegs W O -> Prop
+
+# Each step prepends one opcode to an arbitrary proved suffix.
+def poStep (W O : Type1) (R : poRel W O) (op : XTape)
+    (step : poRegs W O -> poRegs W O) : Prop :=
+  forall (xs : XTape) (k : poRegs W O), R xs k -> R (xJoin op xs) (step k)
+
+def poEnd (W O : Type1) (next : W -> O) : poRegs W O :=
+  fun (g s a l d c u v i f : W) => next i
+def poSend (W O : Type1) (R : poRel W O) (out8 : XByte -> W -> O -> O) : Prop :=
+  poStep W O R (x2 be6 be9)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (out8 be9 l (k g s a l d c u v i f)))
+
+def poArg (W O : Type1) (R : poRel W O) (low narrow : W -> W) : Prop :=
+  poStep W O R (x2 b89 bf8)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s (narrow g) (low g) d c u v i f))
+
+def poZero (W O : Type1) (R : poRel W O) (byte : XByte -> W) : Prop :=
+  poStep W O R (x2 b31 bc0)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s (byte b00) (byte b00) d c u v i f))
+
+def poCli (W O : Type1) (R : poRel W O) (byte : XByte -> W) : Prop :=
+  poStep W O R (x1 bfa)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s a l d c u v (byte b00) f))
+
+def poHlt (W O : Type1) (R : poRel W O) (sleep : W -> O -> O) : Prop :=
+  poStep W O R (x1 bf4)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (sleep i (k g s a l d c u v i f)))
+
+def poMovAL (W O : Type1) (R : poRel W O) (byte : XByte -> W) (imm : XByte) : Prop :=
+  poStep W O R (x2 bb0 imm)
+    (fun (k : poRegs W O) (g s a l d c u v i f : W) => k g s a (byte imm) d c u v i f)
+
+def poExitTape : XTape := xJoin (x2 be7 bf4) poEmpty
+def poPlusTape : XTape := xJoin (x2 bff bc0) poExitTape
+def poCmovaTape : XTape := xJoin (x3 b0f b47 bc2) poPlusTape
+def poCmpTape : XTape := xJoin (x2 b39 bd0) poCmovaTape
+def poLimitTape : XTape := xJoin (x5 bba b7e b00 b00 b00) poCmpTape
+def poZxTape : XTape := xJoin (x4 b40 b0f bb6 bc7) poLimitTape
+
+def poRepTape : XTape := xJoin (x2 bf3 b6e) (x1 bc3)
+def poCldTape : XTape := xJoin (x1 bfc) poRepTape
+def poPortTape : XTape := xJoin (x5 bba be9 b00 b00 b00) poCldTape
+
+
+# Both frames send AL, length 1 (little endian), and the low input byte.
+# The remaining program observes only g and IF, which the frame preserves.
+def poFrameTape (xs : XTape) : XTape :=
+  xJoin (x2 be6 be9) (xJoin (x2 bb0 b01) (xJoin (x2 be6 be9)
+    (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) xs))))))
+
+def poFrameView (W O : Type1) (byte : XByte -> W) (low : W -> W)
+    (out8 : XByte -> W -> O -> O) (next : W -> W -> O) : poRegs W O :=
+  fun (g s a l d c u v i f : W) =>
+    out8 be9 l (out8 be9 (byte b01) (out8 be9 (byte b00) (out8 be9 (low g) (next g i))))
+
+theorem poFrame (W O : Type1) (byte : XByte -> W) (low narrow : W -> W)
+    (out8 : XByte -> W -> O -> O) (R : poRel W O)
+    (send : poSend W O R out8) (one : poMovAL W O R byte b01)
+    (zero : poZero W O R byte) (arg : poArg W O R low narrow)
+    (xs : XTape) (next : W -> W -> O)
+    (tail : R xs (fun (g s a l d c u v i f : W) => next g i))
+    : R (poFrameTape xs) (poFrameView W O byte low out8 next) :=
+  (send (xJoin (x2 bb0 b01) (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) xs))))))
+      (fun (g s a l d c u v i f : W) => (out8 be9 (byte b01) (out8 be9 (byte b00) (out8 be9 (low g) (next g i)))))
+    (one (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) xs)))))
+      (fun (g s a l d c u v i f : W) => (out8 be9 l (out8 be9 (byte b00) (out8 be9 (low g) (next g i)))))
+    (send (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) xs))))
+      (fun (g s a l d c u v i f : W) => (out8 be9 (byte b00) (out8 be9 (low g) (next g i))))
+    (zero (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) xs)))
+      (fun (g s a l d c u v i f : W) => (out8 be9 l (out8 be9 (low g) (next g i))))
+    (send (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) xs))
+      (fun (g s a l d c u v i f : W) => (out8 be9 (low g) (next g i)))
+    (arg (xJoin (x2 be6 be9) xs)
+      (fun (g s a l d c u v i f : W) => (out8 be9 l (next g i)))
+    (send xs
+      (fun (g s a l d c u v i f : W) => next g i) tail)))))))
+
 theorem poputByte (W O : Type1) (byte : XByte -> W)
     (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
     (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
     (sleep : W -> O -> O) (ret fall back3 : W -> O)
-    (R : XTape -> (W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O) -> Prop)
-    (three : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 bb0 b03) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a (byte b03) d c u v i f)))
-    (send : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 be6 be9) xs)
-      (fun (g s a l d c u v i f : W) => (out8 be9 l (k g s a l d c u v i f))))
-    (one : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 bb0 b01) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a (byte b01) d c u v i f)))
-    (zero : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b31 bc0) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (byte b00) (byte b00) d c u v i f)))
-    (arg : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b89 bf8) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (narrow g) (low g) d c u v i f)))
-    (retOp : R (x1 bc3)
-      (fun (g s a l d c u v i f : W) => ret i))
+    (R : poRel W O)
+    (three : poMovAL W O R byte b03)
+    (send : poSend W O R out8)
+    (one : poMovAL W O R byte b01)
+    (zero : poZero W O R byte)
+    (arg : poArg W O R low narrow)
+    (retOp : R (x1 bc3) (poEnd W O ret))
     : R entryputByte
       (fun (g s a l d c u v i f : W) => (out8 be9 (byte b03) (out8 be9 (byte b01) (out8 be9 (byte b00)
         (out8 be9 (low g) (ret i)))))) :=
-  (three (xJoin (x2 be6 be9) (xJoin (x2 bb0 b01) (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6
-        be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (x1 bc3))))))))       (fun (g s a l d c u v i f : W)
-        => (out8 be9 l (out8 be9 (byte b01) (out8 be9 (byte b00) (out8 be9 (low g) (ret i))))))
-    (send (xJoin (x2 bb0 b01) (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89
-        bf8) (xJoin (x2 be6 be9) (x1 bc3)))))))       (fun (g s a l d c u v i f : W) => (out8 be9 (byte
-        b01) (out8 be9 (byte b00) (out8 be9 (low g) (ret i)))))
-    (one (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6
-        be9) (x1 bc3))))))       (fun (g s a l d c u v i f : W) => (out8 be9 l (out8 be9 (byte b00) (out8
-        be9 (low g) (ret i)))))
-    (send (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (x1 bc3)))))
-        (fun (g s a l d c u v i f : W) => (out8 be9 (byte b00) (out8 be9 (low g) (ret i))))
-    (zero (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (x1 bc3))))       (fun (g s a l d c
-        u v i f : W) => (out8 be9 l (out8 be9 (low g) (ret i))))
-    (send (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (x1 bc3)))       (fun (g s a l d c u v i f : W) => (out8
-        be9 (low g) (ret i)))
-    (arg (xJoin (x2 be6 be9) (x1 bc3))
-      (fun (g s a l d c u v i f : W) => (out8 be9 l (ret i)))
-    (send (x1 bc3) (fun (g s a l d c u v i f : W) => ret i)
-    retOp))))))))
+  (three (poFrameTape (x1 bc3))
+      (poFrameView W O byte low out8 (fun (g i : W) => ret i))
+    (poFrame W O byte low narrow out8 R send one zero arg (x1 bc3)
+      (fun (g i : W) => ret i)
+      retOp))
 
 theorem poburstBytes (W O : Type1) (byte : XByte -> W)
     (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
     (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
     (sleep : W -> O -> O) (ret fall back3 : W -> O)
-    (R : XTape -> (W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O) -> Prop)
-    (arg : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b89 bf8) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (narrow g) (low g) d c u v i f)))
-    (burst : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 be7 be8) xs)
-      (fun (g s a l d c u v i f : W) => (out32 be8 a (k g s a l d c u v i f))))
-    (retOp : R (x1 bc3)
-      (fun (g s a l d c u v i f : W) => ret i))
+    (R : poRel W O)
+    (arg : poArg W O R low narrow)
+    (burst : poStep W O R (x2 be7 be8)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (out32 be8 a (k g s a l d c u v i f))))
+    (retOp : R (x1 bc3) (poEnd W O ret))
     : R entryburstBytes
       (fun (g s a l d c u v i f : W) => (out32 be8 (narrow g) (ret i))) :=
   (arg (xJoin (x2 be7 be8) (x1 bc3))
       (fun (g s a l d c u v i f : W) => (out32 be8 a (ret i)))
-    (burst (x1 bc3) (fun (g s a l d c u v i f : W) => ret i)
+    (burst (x1 bc3) (poEnd W O ret)
     retOp))
 
 theorem podebugBytes (W O : Type1) (byte : XByte -> W)
     (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
     (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
     (sleep : W -> O -> O) (ret fall back3 : W -> O)
-    (R : XTape -> (W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O) -> Prop)
-    (arg : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b89 bf8) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (narrow g) (low g) d c u v i f)))
-    (send : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 be6 be9) xs)
-      (fun (g s a l d c u v i f : W) => (out8 be9 l (k g s a l d c u v i f))))
-    (count : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b89 bd1) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l d (narrow d) u v i f)))
-    (len : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b89 bd0) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (narrow d) (low d) d c u v i f)))
-    (shift : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x3 bc1 be8 b08) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (shr a) (low (shr a)) d c u v i f)))
-    (port : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x5 bba be9 b00 b00 b00) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l (byte be9) c u v i f)))
-    (cld : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x1 bfc) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l d c u v i (byte b00))))
-    (rep : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 bf3 b6e) xs)
-      (fun (g s a l d c u v i f : W) => (stream d s c f (k g s a l d c u v i f))))
-    (retOp : R (x1 bc3)
-      (fun (g s a l d c u v i f : W) => ret i))
+    (R : poRel W O)
+    (arg : poArg W O R low narrow)
+    (send : poSend W O R out8)
+    (count : poStep W O R (x2 b89 bd1)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s a l d (narrow d) u v i f)))
+    (len : poStep W O R (x2 b89 bd0)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s (narrow d) (low d) d c u v i f)))
+    (shift : poStep W O R (x3 bc1 be8 b08)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s (shr a) (low (shr a)) d c u v i f)))
+    (port : poStep W O R (x5 bba be9 b00 b00 b00)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s a l (byte be9) c u v i f)))
+    (cld : poStep W O R (x1 bfc)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s a l d c u v i (byte b00))))
+    (rep : poStep W O R (x2 bf3 b6e)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (stream d s c f (k g s a l d c u v i f))))
+    (retOp : R (x1 bc3) (poEnd W O ret))
     : R entrydebugBytes
       (fun (g s a l d c u v i f : W) => (out8 be9 (low g) (out8 be9 (low d) (out8 be9 (low (shr (narrow
         d))) (stream (byte be9) s (narrow d) (byte b00) (ret i)))))) :=
   (arg (xJoin (x2 be6 be9) (xJoin (x2 b89 bd1) (xJoin (x2 b89 bd0) (xJoin (x2 be6 be9) (xJoin (x3 bc1 be8
-        b08) (xJoin (x2 be6 be9) (xJoin (x5 bba be9 b00 b00 b00) (xJoin (x1 bfc) (xJoin (x2 bf3 b6e) (x1
-        bc3))))))))))       (fun (g s a l d c u v i f : W) => (out8 be9 l (out8 be9 (low d) (out8 be9 (low
+        b08) (xJoin (x2 be6 be9) poPortTape))))))
+      (fun (g s a l d c u v i f : W) => (out8 be9 l (out8 be9 (low d) (out8 be9 (low
         (shr (narrow d))) (stream (byte be9) s (narrow d) (byte b00) (ret i))))))
     (send (xJoin (x2 b89 bd1) (xJoin (x2 b89 bd0) (xJoin (x2 be6 be9) (xJoin (x3 bc1 be8 b08) (xJoin (x2
-        be6 be9) (xJoin (x5 bba be9 b00 b00 b00) (xJoin (x1 bfc) (xJoin (x2 bf3 b6e) (x1 bc3)))))))))
-        (fun (g s a l d c u v i f : W) => (out8 be9 (low d) (out8 be9 (low (shr (narrow d))) (stream (byte
+        be6 be9) poPortTape)))))
+      (fun (g s a l d c u v i f : W) => (out8 be9 (low d) (out8 be9 (low (shr (narrow d))) (stream (byte
         be9) s (narrow d) (byte b00) (ret i)))))
-    (count (xJoin (x2 b89 bd0) (xJoin (x2 be6 be9) (xJoin (x3 bc1 be8 b08) (xJoin (x2 be6 be9) (xJoin (x5
-        bba be9 b00 b00 b00) (xJoin (x1 bfc) (xJoin (x2 bf3 b6e) (x1 bc3))))))))       (fun (g s a l d c u
-        v i f : W) => (out8 be9 (low d) (out8 be9 (low (shr (narrow d))) (stream (byte be9) s c (byte b00)
+    (count (xJoin (x2 b89 bd0) (xJoin (x2 be6 be9) (xJoin (x3 bc1 be8 b08) (xJoin (x2 be6 be9) poPortTape))))
+      (fun (g s a l d c u v i f : W) => (out8 be9 (low d) (out8 be9 (low (shr (narrow d))) (stream (byte be9) s c (byte b00)
         (ret i)))))
-    (len (xJoin (x2 be6 be9) (xJoin (x3 bc1 be8 b08) (xJoin (x2 be6 be9) (xJoin (x5 bba be9 b00 b00 b00)
-        (xJoin (x1 bfc) (xJoin (x2 bf3 b6e) (x1 bc3)))))))       (fun (g s a l d c u v i f : W) => (out8
+    (len (xJoin (x2 be6 be9) (xJoin (x3 bc1 be8 b08) (xJoin (x2 be6 be9) poPortTape)))
+      (fun (g s a l d c u v i f : W) => (out8
         be9 l (out8 be9 (low (shr a)) (stream (byte be9) s c (byte b00) (ret i)))))
-    (send (xJoin (x3 bc1 be8 b08) (xJoin (x2 be6 be9) (xJoin (x5 bba be9 b00 b00 b00) (xJoin (x1 bfc)
-        (xJoin (x2 bf3 b6e) (x1 bc3))))))       (fun (g s a l d c u v i f : W) => (out8 be9 (low (shr a))
+    (send (xJoin (x3 bc1 be8 b08) (xJoin (x2 be6 be9) poPortTape))
+      (fun (g s a l d c u v i f : W) => (out8 be9 (low (shr a))
         (stream (byte be9) s c (byte b00) (ret i))))
-    (shift (xJoin (x2 be6 be9) (xJoin (x5 bba be9 b00 b00 b00) (xJoin (x1 bfc) (xJoin (x2 bf3 b6e) (x1
-        bc3)))))       (fun (g s a l d c u v i f : W) => (out8 be9 l (stream (byte be9) s c (byte b00)
+    (shift (xJoin (x2 be6 be9) poPortTape)
+      (fun (g s a l d c u v i f : W) => (out8 be9 l (stream (byte be9) s c (byte b00)
         (ret i))))
-    (send (xJoin (x5 bba be9 b00 b00 b00) (xJoin (x1 bfc) (xJoin (x2 bf3 b6e) (x1 bc3))))       (fun (g s
-        a l d c u v i f : W) => (stream (byte be9) s c (byte b00) (ret i)))
-    (port (xJoin (x1 bfc) (xJoin (x2 bf3 b6e) (x1 bc3)))       (fun (g s a l d c u v i f : W) => (stream d
+    (send poPortTape
+      (fun (g s a l d c u v i f : W) => (stream (byte be9) s c (byte b00) (ret i)))
+    (port poCldTape
+      (fun (g s a l d c u v i f : W) => (stream d
         s c (byte b00) (ret i)))
-    (cld (xJoin (x2 bf3 b6e) (x1 bc3))
+    (cld poRepTape
       (fun (g s a l d c u v i f : W) => (stream d s c f (ret i)))
-    (rep (x1 bc3) (fun (g s a l d c u v i f : W) => ret i)
+    (rep (x1 bc3) (poEnd W O ret)
     retOp))))))))))
 
 theorem pokHalt (W O : Type1) (byte : XByte -> W)
     (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
     (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
     (sleep : W -> O -> O) (ret fall back3 : W -> O)
-    (R : XTape -> (W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O) -> Prop)
-    (cli : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x1 bfa) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l d c u v (byte b00) f)))
-    (four : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 bb0 b04) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a (byte b04) d c u v i f)))
-    (send : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 be6 be9) xs)
-      (fun (g s a l d c u v i f : W) => (out8 be9 l (k g s a l d c u v i f))))
-    (one : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 bb0 b01) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a (byte b01) d c u v i f)))
-    (zero : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b31 bc0) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (byte b00) (byte b00) d c u v i f)))
-    (arg : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b89 bf8) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (narrow g) (low g) d c u v i f)))
-    (zx : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x4 b40 b0f bb6 bc7) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (low g) (low g) d c u v i f)))
-    (limit : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x5 bba b7e b00 b00 b00) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l (byte b7e) c u v i f)))
-    (cmp : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 b39 bd0) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l d c a d i f)))
-    (cmova : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x3 b0f b47 bc2) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (above u v d a) (low (above u v d a)) d c u v i f)))
-    (plus : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 bff bc0) xs)
-      (fun (g s a l d c u v i f : W) => (k g s (inc a) (low (inc a)) d c u v i f)))
-    (exit : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x2 be7 bf4) xs)
-      (fun (g s a l d c u v i f : W) => (out32 bf4 a (k g s a l d c u v i f))))
-    (done : R poEmpty
-      (fun (g s a l d c u v i f : W) => fall i))
+    (R : poRel W O)
+    (cli : poCli W O R byte)
+    (four : poMovAL W O R byte b04)
+    (send : poSend W O R out8)
+    (one : poMovAL W O R byte b01)
+    (zero : poZero W O R byte)
+    (arg : poArg W O R low narrow)
+    (zx : poStep W O R (x4 b40 b0f bb6 bc7)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s (low g) (low g) d c u v i f)))
+    (limit : poStep W O R (x5 bba b7e b00 b00 b00)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s a l (byte b7e) c u v i f)))
+    (cmp : poStep W O R (x2 b39 bd0)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s a l d c a d i f)))
+    (cmova : poStep W O R (x3 b0f b47 bc2)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s (above u v d a) (low (above u v d a)) d c u v i f)))
+    (plus : poStep W O R (x2 bff bc0)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s (inc a) (low (inc a)) d c u v i f)))
+    (exit : poStep W O R (x2 be7 bf4)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (out32 bf4 a (k g s a l d c u v i f))))
+    (done : R poEmpty (poEnd W O fall))
     : R entrykHalt
       (fun (g s a l d c u v i f : W) => (out8 be9 (byte b04) (out8 be9 (byte b01) (out8 be9 (byte b00)
         (out8 be9 (low g) (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g))) (fall (byte
         b00)))))))) :=
-  (cli (xJoin (x2 bb0 b04) (xJoin (x2 be6 be9) (xJoin (x2 bb0 b01) (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0)
-        (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (xJoin (x4 b40 b0f bb6 bc7) (xJoin (x5
-        bba b7e b00 b00 b00) (xJoin (x2 b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2
-        be7 bf4) poEmpty))))))))))))))       (fun (g s a l d c u v i f : W) => (out8 be9 (byte b04) (out8
+  (cli (xJoin (x2 bb0 b04) (poFrameTape poZxTape))
+      (fun (g s a l d c u v i f : W) => (out8 be9 (byte b04) (out8
         be9 (byte b01) (out8 be9 (byte b00) (out8 be9 (low g) (out32 bf4 (inc (above (low g) (byte b7e)
         (byte b7e) (low g))) (fall i)))))))
-    (four (xJoin (x2 be6 be9) (xJoin (x2 bb0 b01) (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6
-        be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (xJoin (x4 b40 b0f bb6 bc7) (xJoin (x5 bba b7e b00
-        b00 b00) (xJoin (x2 b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4)
-        poEmpty)))))))))))))       (fun (g s a l d c u v i f : W) => (out8 be9 l (out8 be9 (byte b01)
-        (out8 be9 (byte b00) (out8 be9 (low g) (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low
-        g))) (fall i)))))))
-    (send (xJoin (x2 bb0 b01) (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89
-        bf8) (xJoin (x2 be6 be9) (xJoin (x4 b40 b0f bb6 bc7) (xJoin (x5 bba b7e b00 b00 b00) (xJoin (x2
-        b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty))))))))))))
-        (fun (g s a l d c u v i f : W) => (out8 be9 (byte b01) (out8 be9 (byte b00) (out8 be9 (low g)
-        (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g))) (fall i))))))
-    (one (xJoin (x2 be6 be9) (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6
-        be9) (xJoin (x4 b40 b0f bb6 bc7) (xJoin (x5 bba b7e b00 b00 b00) (xJoin (x2 b39 bd0) (xJoin (x3
-        b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty)))))))))))       (fun (g s a l d c u
-        v i f : W) => (out8 be9 l (out8 be9 (byte b00) (out8 be9 (low g) (out32 bf4 (inc (above (low g)
-        (byte b7e) (byte b7e) (low g))) (fall i))))))
-    (send (xJoin (x2 b31 bc0) (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (xJoin (x4 b40
-        b0f bb6 bc7) (xJoin (x5 bba b7e b00 b00 b00) (xJoin (x2 b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin
-        (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty))))))))))       (fun (g s a l d c u v i f : W) => (out8
-        be9 (byte b00) (out8 be9 (low g) (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g)))
-        (fall i)))))
-    (zero (xJoin (x2 be6 be9) (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (xJoin (x4 b40 b0f bb6 bc7) (xJoin
-        (x5 bba b7e b00 b00 b00) (xJoin (x2 b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin
-        (x2 be7 bf4) poEmpty)))))))))       (fun (g s a l d c u v i f : W) => (out8 be9 l (out8 be9 (low
-        g) (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g))) (fall i)))))
-    (send (xJoin (x2 b89 bf8) (xJoin (x2 be6 be9) (xJoin (x4 b40 b0f bb6 bc7) (xJoin (x5 bba b7e b00 b00
-        b00) (xJoin (x2 b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4)
-        poEmpty))))))))       (fun (g s a l d c u v i f : W) => (out8 be9 (low g) (out32 bf4 (inc (above
-        (low g) (byte b7e) (byte b7e) (low g))) (fall i))))
-    (arg (xJoin (x2 be6 be9) (xJoin (x4 b40 b0f bb6 bc7) (xJoin (x5 bba b7e b00 b00 b00) (xJoin (x2 b39
-        bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty)))))))       (fun (g
-        s a l d c u v i f : W) => (out8 be9 l (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low
-        g))) (fall i))))
-    (send (xJoin (x4 b40 b0f bb6 bc7) (xJoin (x5 bba b7e b00 b00 b00) (xJoin (x2 b39 bd0) (xJoin (x3 b0f
-        b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty))))))       (fun (g s a l d c u v i f :
-        W) => (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g))) (fall i)))
-    (zx (xJoin (x5 bba b7e b00 b00 b00) (xJoin (x2 b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0)
-        (xJoin (x2 be7 bf4) poEmpty)))))       (fun (g s a l d c u v i f : W) => (out32 bf4 (inc (above a
+    (four (poFrameTape poZxTape)
+      (poFrameView W O byte low out8 (fun (g i : W) => out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g))) (fall i)))
+    (poFrame W O byte low narrow out8 R send one zero arg poZxTape
+      (fun (g i : W) => out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g))) (fall i))
+      (zx poLimitTape
+      (fun (g s a l d c u v i f : W) => (out32 bf4 (inc (above a
         (byte b7e) (byte b7e) a)) (fall i)))
-    (limit (xJoin (x2 b39 bd0) (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty))))
-        (fun (g s a l d c u v i f : W) => (out32 bf4 (inc (above a d d a)) (fall i)))
-    (cmp (xJoin (x3 b0f b47 bc2) (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty)))       (fun (g s a l d
-        c u v i f : W) => (out32 bf4 (inc (above u v d a)) (fall i)))
-    (cmova (xJoin (x2 bff bc0) (xJoin (x2 be7 bf4) poEmpty))       (fun (g s a l d c u v i f : W) =>
+    (limit poCmpTape
+      (fun (g s a l d c u v i f : W) => (out32 bf4 (inc (above a d d a)) (fall i)))
+    (cmp poCmovaTape
+      (fun (g s a l d c u v i f : W) => (out32 bf4 (inc (above u v d a)) (fall i)))
+    (cmova poPlusTape
+      (fun (g s a l d c u v i f : W) =>
         (out32 bf4 (inc a) (fall i)))
-    (plus (xJoin (x2 be7 bf4) poEmpty)
+    (plus poExitTape
       (fun (g s a l d c u v i f : W) => (out32 bf4 a (fall i)))
-    (exit poEmpty (fun (g s a l d c u v i f : W) => fall i)
-    done)))))))))))))))
+    (exit poEmpty (poEnd W O fall)
+    done)))))))))
 
 theorem pobootStop (W O : Type1) (byte : XByte -> W)
     (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
     (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
     (sleep : W -> O -> O) (ret fall back3 : W -> O)
-    (R : XTape -> (W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O) -> Prop)
-    (hlt : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x1 bf4) xs)
-      (fun (g s a l d c u v i f : W) => (sleep i (k g s a l d c u v i f))))
-    (jmp : R (x2 beb bfd)
-      (fun (g s a l d c u v i f : W) => back3 i))
+    (R : poRel W O)
+    (hlt : poHlt W O R sleep)
+    (jmp : R (x2 beb bfd) (poEnd W O back3))
     : R entrybootStop
       (fun (g s a l d c u v i f : W) => (sleep i (back3 i))) :=
-  (hlt (x2 beb bfd) (fun (g s a l d c u v i f : W) => back3 i)
+  (hlt (x2 beb bfd) (poEnd W O back3)
     jmp)
 
 theorem pokIdle (W O : Type1) (byte : XByte -> W)
     (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
     (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
     (sleep : W -> O -> O) (ret fall back3 : W -> O)
-    (R : XTape -> (W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O) -> Prop)
-    (sti : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x1 bfb) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l d c u v (byte b01) f)))
-    (hlt : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x1 bf4) xs)
-      (fun (g s a l d c u v i f : W) => (sleep i (k g s a l d c u v i f))))
-    (cli : forall (xs : XTape) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O),
-      R xs k -> R (xJoin (x1 bfa) xs)
-      (fun (g s a l d c u v i f : W) => (k g s a l d c u v (byte b00) f)))
-    (retOp : R (x1 bc3)
-      (fun (g s a l d c u v i f : W) => ret i))
+    (R : poRel W O)
+    (sti : poStep W O R (x1 bfb)
+      (fun (k : poRegs W O) (g s a l d c u v i f : W) => (k g s a l d c u v (byte b01) f)))
+    (hlt : poHlt W O R sleep)
+    (cli : poCli W O R byte)
+    (retOp : R (x1 bc3) (poEnd W O ret))
     : R entrykIdle
       (fun (g s a l d c u v i f : W) => (sleep (byte b01) (ret (byte b00)))) :=
   (sti (xJoin (x1 bf4) (xJoin (x1 bfa) (x1 bc3)))
       (fun (g s a l d c u v i f : W) => (sleep i (ret (byte b00))))
     (hlt (xJoin (x1 bfa) (x1 bc3))
       (fun (g s a l d c u v i f : W) => (ret (byte b00)))
-    (cli (x1 bc3) (fun (g s a l d c u v i f : W) => ret i)
+    (cli (x1 bc3) (poEnd W O ret)
     retOp)))

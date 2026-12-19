@@ -1,0 +1,256 @@
+import GateState
+import VectorAddress
+
+# Fetch at the indexed slot, successful 64-bit stack stores preserving
+# hidden state. Hardware error (if any) already resides at input SP.
+def kwPush (W M : Type1) (e : XEnv W M XTest) (b : XByte) (u : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let t := kDown W M e sp;
+    u k (kStore W M e m t (kLit W M e (xS8 b))) bp t pc ax di si dx cx r8 r9 cf zf
+
+def kwFirst (W M : Type1) (e : XEnv W M XTest) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    k m bp sp (kAddr W M e b52 b04) ax di si dx cx r8 r9 cf zf
+
+# PC index tracks fetch independently until JMP replaces the threaded PC.
+# Only admit branches whose calculated destination equals first, for
+# every successor algebra. No instructions after the jump are executed.
+def kwRuleS (W M : Type1) (e : XEnv W M XTest) (A : Type) (up : A -> A) (R : XTape -> A -> A -> KOp W M -> Prop) : Prop :=
+  forall (b : XByte) (t : XTape) (i j : A) (u : KOp W M),
+      R t (up (up i)) j u -> R (xJoin (x2 b6a b) t) i j (kwPush W M e b u)
+
+def kwRuleN (W M : Type1) (e : XEnv W M XTest) (A : Type) (up : A -> A) (R : XTape -> A -> A -> KOp W M -> Prop) : Prop :=
+  forall (l h : XByte) (t : XTape) (i : A),
+      R (xJoin (x5 be9 l h b00 b00) t) i (vstAddr A up (up (up (up (up (up i))))) l h) (kwFirst W M e)
+
+def kwRuleQ (W M : Type1) (e : XEnv W M XTest) (A : Type) (up dn : A -> A) (R : XTape -> A -> A -> KOp W M -> Prop) : Prop :=
+  forall (l : XByte) (t : XTape) (i : A),
+      R (xJoin (x2 beb l) t) i (vstByte A up dn l (up (up i))) (kwFirst W M e)
+
+def kwPath (W M : Type1) (e : XEnv W M XTest) (lo hi : XByte)
+    (target : forall (A : Type), (A -> A) -> (A -> A) -> A -> A) : KDecode W M :=
+  fun (b : XTape) (u : KOp W M) => forall (A : Type) (up dn : A -> A) (base : A)
+    (R : XTape -> A -> A -> KOp W M -> Prop)
+    (s : kwRuleS W M e A up R)
+    (n : kwRuleN W M e A up R)
+    (q : kwRuleQ W M e A up dn R),
+    R b (vstAddr A up base lo hi) (target A up dn base) u
+
+def kwDecode (W M : Type1) (e : XEnv W M XTest) (lo hi : XByte) : KDecode W M :=
+  kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) => vstAddr A up base b52 b04)
+
+# Each concrete path must convert its computed target to the fixed entry
+# address for every successor algebra, independently of the padding.
+theorem kwNearPair (W M : Type1) (e : XEnv W M XTest) (lo hi v l h : XByte) :
+  KReady W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstAddr A up (up (up (up (up (up (up (up (up (up i))))))))) l h))
+    e (xJoin (x2 b6a b00) (xJoin (x2 b6a v) (xJoin (x5 be9 l h b00 b00) (x7 b0f b1f b80 b00 b00 b00 b00)))) xId xId (kwPush W M e b00 (kwPush W M e v (kwFirst W M e))) :=
+  kUncut W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstAddr A up (up (up (up (up (up (up (up (up (up i))))))))) l h))
+    e (xJoin (x2 b6a b00) (xJoin (x2 b6a v) (xJoin (x5 be9 l h b00 b00) (x7 b0f b1f b80 b00 b00 b00 b00)))) (kwPush W M e b00 (kwPush W M e v (kwFirst W M e))) (
+  fun (A : Type) (up dn : A -> A) (base : A)
+    (R : XTape -> A -> A -> KOp W M -> Prop)
+    (s : kwRuleS W M e A up R)
+    (n : kwRuleN W M e A up R)
+    (q : kwRuleQ W M e A up dn R) =>
+    let i := vstAddr A up base lo hi;
+    let dst := vstAddr A up (up (up (up (up (up (up (up (up (up i))))))))) l h;
+    let pad := (x7 b0f b1f b80 b00 b00 b00 b00);
+    let t := xJoin (x5 be9 l h b00 b00) pad;
+    s b00 (xJoin (x2 b6a v) t) i dst (kwPush W M e v (kwFirst W M e)) (
+    s v t (up (up i)) dst (kwFirst W M e) (n l h pad (up (up (up (up i)))))))
+
+theorem kwNearSingle (W M : Type1) (e : XEnv W M XTest) (lo hi v l h : XByte) :
+  KReady W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstAddr A up (up (up (up (up (up (up (up i))))))) l h))
+    e (xJoin (x2 b6a v) (xJoin (x5 be9 l h b00 b00) (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00))) xId xId (kwPush W M e v (kwFirst W M e)) :=
+  kUncut W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstAddr A up (up (up (up (up (up (up (up i))))))) l h))
+    e (xJoin (x2 b6a v) (xJoin (x5 be9 l h b00 b00) (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00))) (kwPush W M e v (kwFirst W M e)) (
+  fun (A : Type) (up dn : A -> A) (base : A)
+    (R : XTape -> A -> A -> KOp W M -> Prop)
+    (s : kwRuleS W M e A up R)
+    (n : kwRuleN W M e A up R)
+    (q : kwRuleQ W M e A up dn R) =>
+    let i := vstAddr A up base lo hi;
+    let dst := vstAddr A up (up (up (up (up (up (up (up i))))))) l h;
+    let pad := (x9 b66 b0f b1f b84 b00 b00 b00 b00 b00);
+    let t := xJoin (x5 be9 l h b00 b00) pad;
+    s v t i dst (kwFirst W M e) (n l h pad (up (up i))))
+
+theorem kwShortPair (W M : Type1) (e : XEnv W M XTest) (lo hi v l : XByte) :
+  KReady W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstByte A up dn l (up (up (up (up (up (up i))))))))
+    e (xJoin (x2 b6a b00) (xJoin (x2 b6a v) (xJoin (x2 beb l) (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00)))) xId xId (kwPush W M e b00 (kwPush W M e v (kwFirst W M e))) :=
+  kUncut W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstByte A up dn l (up (up (up (up (up (up i))))))))
+    e (xJoin (x2 b6a b00) (xJoin (x2 b6a v) (xJoin (x2 beb l) (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00)))) (kwPush W M e b00 (kwPush W M e v (kwFirst W M e))) (
+  fun (A : Type) (up dn : A -> A) (base : A)
+    (R : XTape -> A -> A -> KOp W M -> Prop)
+    (s : kwRuleS W M e A up R)
+    (n : kwRuleN W M e A up R)
+    (q : kwRuleQ W M e A up dn R) =>
+    let i := vstAddr A up base lo hi;
+    let dst := vstByte A up dn l (up (up (up (up (up (up i))))));
+    let pad := (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00);
+    let t := xJoin (x2 beb l) pad;
+    s b00 (xJoin (x2 b6a v) t) i dst (kwPush W M e v (kwFirst W M e)) (
+    s v t (up (up i)) dst (kwFirst W M e) (q l pad (up (up (up (up i)))))))
+
+theorem kwShortSingle (W M : Type1) (e : XEnv W M XTest) (lo hi v l : XByte) :
+  KReady W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstByte A up dn l (up (up (up (up i))))))
+    e (xJoin (x2 b6a v) (xJoin (x2 beb l) (xJoin (x2 b90 b66) (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00)))) xId xId (kwPush W M e v (kwFirst W M e)) :=
+  kUncut W M (kwPath W M e lo hi (fun (A : Type) (up dn : A -> A) (base : A) =>
+      let i := vstAddr A up base lo hi;
+      vstByte A up dn l (up (up (up (up i))))))
+    e (xJoin (x2 b6a v) (xJoin (x2 beb l) (xJoin (x2 b90 b66) (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00)))) (kwPush W M e v (kwFirst W M e)) (
+  fun (A : Type) (up dn : A -> A) (base : A)
+    (R : XTape -> A -> A -> KOp W M -> Prop)
+    (s : kwRuleS W M e A up R)
+    (n : kwRuleN W M e A up R)
+    (q : kwRuleQ W M e A up dn R) =>
+    let i := vstAddr A up base lo hi;
+    let dst := vstByte A up dn l (up (up (up (up i))));
+    let pad := (xJoin (x2 b90 b66) (x10 b66 b2e b0f b1f b84 b00 b00 b00 b00 b00));
+    let t := xJoin (x2 beb l) pad;
+    s v t i dst (kwFirst W M e) (q l pad (up (up i))))
+
+theorem kwVector0 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b20 b02) e entryVector0 xId xId (kwPush W M e b00 (kwPush W M e b00 (kwFirst W M e))) :=
+  kwNearPair W M e b20 b02 b00 b29 b02
+
+theorem kwVector1 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b30 b02) e entryVector1 xId xId (kwPush W M e b00 (kwPush W M e b01 (kwFirst W M e))) :=
+  kwNearPair W M e b30 b02 b01 b19 b02
+
+theorem kwVector2 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b40 b02) e entryVector2 xId xId (kwPush W M e b00 (kwPush W M e b02 (kwFirst W M e))) :=
+  kwNearPair W M e b40 b02 b02 b09 b02
+
+theorem kwVector3 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b50 b02) e entryVector3 xId xId (kwPush W M e b00 (kwPush W M e b03 (kwFirst W M e))) :=
+  kwNearPair W M e b50 b02 b03 bf9 b01
+
+theorem kwVector4 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b60 b02) e entryVector4 xId xId (kwPush W M e b00 (kwPush W M e b04 (kwFirst W M e))) :=
+  kwNearPair W M e b60 b02 b04 be9 b01
+
+theorem kwVector5 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b70 b02) e entryVector5 xId xId (kwPush W M e b00 (kwPush W M e b05 (kwFirst W M e))) :=
+  kwNearPair W M e b70 b02 b05 bd9 b01
+
+theorem kwVector6 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b80 b02) e entryVector6 xId xId (kwPush W M e b00 (kwPush W M e b06 (kwFirst W M e))) :=
+  kwNearPair W M e b80 b02 b06 bc9 b01
+
+theorem kwVector7 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b90 b02) e entryVector7 xId xId (kwPush W M e b00 (kwPush W M e b07 (kwFirst W M e))) :=
+  kwNearPair W M e b90 b02 b07 bb9 b01
+
+theorem kwVector8 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e ba0 b02) e entryVector8 xId xId (kwPush W M e b08 (kwFirst W M e)) :=
+  kwNearSingle W M e ba0 b02 b08 bab b01
+
+theorem kwVector9 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bb0 b02) e entryVector9 xId xId (kwPush W M e b00 (kwPush W M e b09 (kwFirst W M e))) :=
+  kwNearPair W M e bb0 b02 b09 b99 b01
+
+theorem kwVector10 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bc0 b02) e entryVector10 xId xId (kwPush W M e b0a (kwFirst W M e)) :=
+  kwNearSingle W M e bc0 b02 b0a b8b b01
+
+theorem kwVector11 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bd0 b02) e entryVector11 xId xId (kwPush W M e b0b (kwFirst W M e)) :=
+  kwNearSingle W M e bd0 b02 b0b b7b b01
+
+theorem kwVector12 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e be0 b02) e entryVector12 xId xId (kwPush W M e b0c (kwFirst W M e)) :=
+  kwNearSingle W M e be0 b02 b0c b6b b01
+
+theorem kwVector13 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bf0 b02) e entryVector13 xId xId (kwPush W M e b0d (kwFirst W M e)) :=
+  kwNearSingle W M e bf0 b02 b0d b5b b01
+
+theorem kwVector14 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b00 b03) e entryVector14 xId xId (kwPush W M e b0e (kwFirst W M e)) :=
+  kwNearSingle W M e b00 b03 b0e b4b b01
+
+theorem kwVector15 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b10 b03) e entryVector15 xId xId (kwPush W M e b00 (kwPush W M e b0f (kwFirst W M e))) :=
+  kwNearPair W M e b10 b03 b0f b39 b01
+
+theorem kwVector16 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b20 b03) e entryVector16 xId xId (kwPush W M e b00 (kwPush W M e b10 (kwFirst W M e))) :=
+  kwNearPair W M e b20 b03 b10 b29 b01
+
+theorem kwVector17 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b30 b03) e entryVector17 xId xId (kwPush W M e b11 (kwFirst W M e)) :=
+  kwNearSingle W M e b30 b03 b11 b1b b01
+
+theorem kwVector18 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b40 b03) e entryVector18 xId xId (kwPush W M e b00 (kwPush W M e b12 (kwFirst W M e))) :=
+  kwNearPair W M e b40 b03 b12 b09 b01
+
+theorem kwVector19 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b50 b03) e entryVector19 xId xId (kwPush W M e b00 (kwPush W M e b13 (kwFirst W M e))) :=
+  kwNearPair W M e b50 b03 b13 bf9 b00
+
+theorem kwVector20 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b60 b03) e entryVector20 xId xId (kwPush W M e b00 (kwPush W M e b14 (kwFirst W M e))) :=
+  kwNearPair W M e b60 b03 b14 be9 b00
+
+theorem kwVector21 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b70 b03) e entryVector21 xId xId (kwPush W M e b15 (kwFirst W M e)) :=
+  kwNearSingle W M e b70 b03 b15 bdb b00
+
+theorem kwVector22 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b80 b03) e entryVector22 xId xId (kwPush W M e b00 (kwPush W M e b16 (kwFirst W M e))) :=
+  kwNearPair W M e b80 b03 b16 bc9 b00
+
+theorem kwVector23 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b90 b03) e entryVector23 xId xId (kwPush W M e b00 (kwPush W M e b17 (kwFirst W M e))) :=
+  kwNearPair W M e b90 b03 b17 bb9 b00
+
+theorem kwVector24 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e ba0 b03) e entryVector24 xId xId (kwPush W M e b00 (kwPush W M e b18 (kwFirst W M e))) :=
+  kwNearPair W M e ba0 b03 b18 ba9 b00
+
+theorem kwVector25 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bb0 b03) e entryVector25 xId xId (kwPush W M e b00 (kwPush W M e b19 (kwFirst W M e))) :=
+  kwNearPair W M e bb0 b03 b19 b99 b00
+
+theorem kwVector26 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bc0 b03) e entryVector26 xId xId (kwPush W M e b00 (kwPush W M e b1a (kwFirst W M e))) :=
+  kwNearPair W M e bc0 b03 b1a b89 b00
+
+theorem kwVector27 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bd0 b03) e entryVector27 xId xId (kwPush W M e b00 (kwPush W M e b1b (kwFirst W M e))) :=
+  kwShortPair W M e bd0 b03 b1b b7c
+
+theorem kwVector28 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e be0 b03) e entryVector28 xId xId (kwPush W M e b00 (kwPush W M e b1c (kwFirst W M e))) :=
+  kwShortPair W M e be0 b03 b1c b6c
+
+theorem kwVector29 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e bf0 b03) e entryVector29 xId xId (kwPush W M e b1d (kwFirst W M e)) :=
+  kwShortSingle W M e bf0 b03 b1d b5e
+
+theorem kwVector30 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b00 b04) e entryVector30 xId xId (kwPush W M e b1e (kwFirst W M e)) :=
+  kwShortSingle W M e b00 b04 b1e b4e
+
+theorem kwVector31 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b10 b04) e entryVector31 xId xId (kwPush W M e b00 (kwPush W M e b1f (kwFirst W M e))) :=
+  kwShortPair W M e b10 b04 b1f b3c
+
+theorem kwVector32 (W M : Type1) (e : XEnv W M XTest) :
+  KReady W M (kwDecode W M e b20 b04) e entryVector32 xId xId (kwPush W M e b00 (kwPush W M e b20 (kwFirst W M e))) :=
+  kwShortPair W M e b20 b04 b20 b2c

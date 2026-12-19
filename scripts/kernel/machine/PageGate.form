@@ -1,0 +1,289 @@
+import GateState
+import StartupPages
+
+# Flat protected mode at the linked slice PC. Stable fetch, writable RAM,
+# product fields disjoint from RAM. One edge only. Mask ALU results to 32
+# bits. PgxK drops ZF, so recover it from the last flag writer per edge.
+def kgLit (W M : Type1) (e : XEnv W M XTest) : XByte -> XByte -> XByte -> XByte -> W :=
+  fun (l j q r : XByte) => kLit W M e (x8 l j q r b00 b00 b00 b00)
+def kgWord (W M : Type1) (e : XEnv W M XTest) (v : XBit) : W :=
+  v W (kLit W M e (x8 b01 b00 b00 b00 b00 b00 b00 b00)) (kLit W M e xZero)
+def kgBit (W M : Type1) (e : XEnv W M XTest) (v : W) : XBit :=
+  fun (T : Type1) (y n : T) => xEq W M XTest e v (kLit W M e xZero) T n y
+def kg32 (W M : Type1) (e : XEnv W M XTest) (v : W) : W :=
+  xAlu W M XTest e b04 v (kLit W M e (x8 bff bff bff bff b00 b00 b00 b00))
+def kgAdd (W M : Type1) (e : XEnv W M XTest) (a b : W) : W := kg32 W M e (kAdd W M e a b)
+def kgF (W M : Type1) : Type1 := PgxK W M XTest -> PgxK W M XTest -> PgxK W M XTest -> PgxK W M XTest -> PgxK W M XTest
+
+def kgDec (W M : Type1) (e : XEnv W M XTest) (v : W) : W :=
+  kg32 W M e (kSub W M e v (kgLit W M e b01 b00 b00 b00))
+
+def kgRule (W M : Type1) (R : XTape -> PgxK W M XTest -> Prop)
+    (bytes : XTape) (step : PgxK W M XTest -> PgxK W M XTest) : Prop :=
+  forall (u : XTape) (k : PgxK W M XTest), R u k -> R (xJoin bytes u) (step k)
+
+# MOV dword [disp32], imm32 in the setup table.
+def kgWriteRule (W M : Type1) (e : XEnv W M XTest) (R : XTape -> PgxK W M XTest -> Prop)
+    (lo hi v0 v1 v2 v3 : XByte) : Prop :=
+  kgRule W M R (x10 bc7 b05 lo hi b12 b00 v0 v1 v2 v3)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k (xWr W M XTest e b04 m (kgLit W M e lo hi b12 b00) (kgLit W M e v0 v1 v2 v3)) i d f s t c a h)
+
+def kgSetupCode (W M : Type1) (e : XEnv W M XTest) (b : XTape) (g : kgF W M) : Prop :=
+  let lit := kgLit W M e;
+  let zero := lit b00 b00 b00 b00;
+  forall (leaf data store pages : PgxK W M XTest),
+  forall (R : XTape -> PgxK W M XTest -> Prop),
+  let rule := kgRule W M R;
+  let write := kgWriteRule W M e R;
+  (R xEmpty leaf) ->
+  rule (x1 bfa)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m zero d f s t c a h) ->
+  rule (x1 bfc)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i zero f s t c a h) ->
+  write b00 b40 b07 b50 b12 b00 ->
+  write b00 b50 b07 b60 b12 b00 ->
+  write b00 b60 b03 bb0 b12 b00 ->
+  write b08 b60 b03 bc0 b12 b00 ->
+  write b00 b48 b03 b70 b12 b00 ->
+  write b00 b70 b03 b80 b12 b00 ->
+  write b08 b70 b03 b90 b12 b00 ->
+  write b10 b70 b03 ba0 b12 b00 ->
+  write b00 b80 b03 bb0 b12 b00 ->
+  write b04 b80 b00 b00 b00 b80 ->
+  write b08 b80 b03 bc0 b12 b00 ->
+  write b0c b80 b00 b00 b00 b80 ->
+  rule (x5 bbf b00 bb0 b12 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d f s (lit b00 bb0 b12 b00) c a h) ->
+  rule (x2 b31 bf6)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d zero zero t c a h) ->
+  rule (x5 bb9 b00 b04 b00 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d f s t (lit b00 b04 b00 b00) a h) ->
+  R b (g leaf data store pages)
+
+def kgSetupBody (W M : Type1) (e : XEnv W M XTest) : kgF W M :=
+  let lit := kgLit W M e;
+  let wr := xWr W M XTest e b04;
+  let zero := lit b00 b00 b00 b00;
+  fun (leaf data store pages : PgxK W M XTest) =>
+  (fun (m : M) (i d f s t c a h : W) =>
+    leaf (wr (wr (wr (wr (wr (wr (wr (wr (wr (wr (wr (wr m
+      (lit b00 b40 b12 b00) (lit b07 b50 b12 b00))
+      (lit b00 b50 b12 b00) (lit b07 b60 b12 b00))
+      (lit b00 b60 b12 b00) (lit b03 bb0 b12 b00))
+      (lit b08 b60 b12 b00) (lit b03 bc0 b12 b00))
+      (lit b00 b48 b12 b00) (lit b03 b70 b12 b00))
+      (lit b00 b70 b12 b00) (lit b03 b80 b12 b00))
+      (lit b08 b70 b12 b00) (lit b03 b90 b12 b00))
+      (lit b10 b70 b12 b00) (lit b03 ba0 b12 b00))
+      (lit b00 b80 b12 b00) (lit b03 bb0 b12 b00))
+      (lit b04 b80 b12 b00) (lit b00 b00 b00 b80))
+      (lit b08 b80 b12 b00) (lit b03 bc0 b12 b00))
+      (lit b0c b80 b12 b00) (lit b00 b00 b00 b80)) zero zero zero zero (lit b00 bb0 b12 b00) (lit b00 b04 b00 b00) a h)
+
+theorem kgSetupBytes (W M : Type1) (e : XEnv W M XTest) : kgSetupCode W M e entrySetup (kgSetupBody W M e) :=
+  pgxSetup W M XTest (kgLit W M e) (xWr W M XTest e b04) (kgAdd W M e) (xAlu W M XTest e b05) (kgDec W M e) (xLt W M XTest e) (kgBit W M e)
+
+def kgLeafCode (W M : Type1) (e : XEnv W M XTest) (b : XTape) (g : kgF W M) : Prop :=
+  let lit := kgLit W M e;
+  let bit := kgBit W M e;
+  let lt := xLt W M XTest e;
+  let zero := lit b00 b00 b00 b00;
+  let one := lit b01 b00 b00 b00;
+  forall (leaf data store pages : PgxK W M XTest),
+  forall (R : XTape -> PgxK W M XTest -> Prop),
+  let rule := kgRule W M R;
+  (R xEmpty data) ->
+  rule (x3 b8d b46 b01)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d f s t c ((kgAdd W M e) s one) h) ->
+  rule (x5 bba b00 b00 b00 b80)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d f s t c a (lit b00 b00 b00 b80)) ->
+  rule (x6 b81 bfe b00 b00 b10 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d (lt s (lit b00 b00 b10 b00) W one zero) s t c a h) ->
+  rule (x2 b72 b17)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) => bit f XTest (store m i d f s t c a h) (k m i d f s t c a h)) ->
+  rule (x6 b81 bfe b00 b10 b12 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d (lt s (lit b00 b10 b12 b00) W one zero) s t c a h) ->
+  rule (x2 b73 b04)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) => bit f XTest (k m i d f s t c a h) (data m i d f s t c a h)) ->
+  rule (x2 b31 bd2)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d zero s t c a zero) ->
+  rule (x2 beb b0b)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) => store m i d f s t c a h) ->
+  R b (g leaf data store pages)
+
+def kgLeafBody (W M : Type1) (e : XEnv W M XTest) : kgF W M :=
+  let lit := kgLit W M e;
+  let add := kgAdd W M e;
+  let bit := kgBit W M e;
+  let lt := xLt W M XTest e;
+  let zero := lit b00 b00 b00 b00;
+  let one := lit b01 b00 b00 b00;
+  fun (leaf data store pages : PgxK W M XTest) =>
+  (fun (m : M) (i d f s t c a h : W) =>
+    bit (lt s (lit b00 b00 b10 b00) W one zero) XTest (store m i d (lt s (lit b00 b00 b10 b00) W one zero) s t c (add s one) (lit b00 b00 b00 b80))
+    (bit (lt s (lit b00 b10 b12 b00) W one zero) XTest (store m i d zero s t c (add s one) zero) (data m i d (lt s (lit b00 b10 b12 b00) W one zero) s t c (add s one) (lit b00 b00 b00 b80))))
+
+theorem kgLeafBytes (W M : Type1) (e : XEnv W M XTest) : kgLeafCode W M e entrybootLeaf (kgLeafBody W M e) :=
+  pgxLeaf W M XTest (kgLit W M e) (xWr W M XTest e b04) (kgAdd W M e) (xAlu W M XTest e b05) (kgDec W M e) (xLt W M XTest e) (kgBit W M e)
+
+def kgDataCode (W M : Type1) (e : XEnv W M XTest) (b : XTape) (g : kgF W M) : Prop :=
+  let lit := kgLit W M e;
+  let zero := lit b00 b00 b00 b00;
+  forall (leaf data store pages : PgxK W M XTest),
+  forall (R : XTape -> PgxK W M XTest -> Prop),
+  let rule := kgRule W M R;
+  (R xEmpty store) ->
+  rule (x6 b81 bfe b00 b20 b12 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d ((xLt W M XTest e) s (lit b00 b20 b12 b00) W (lit b01 b00 b00 b00) zero) s t c a h) ->
+  rule (x2 b72 b03)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) => (kgBit W M e) f XTest (store m i d f s t c a h) (k m i d f s t c a h)) ->
+  rule (x3 b83 bc8 b02)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d zero s t c ((xAlu W M XTest e b05) a (lit b02 b00 b00 b00)) h) ->
+  R b (g leaf data store pages)
+
+def kgDataBody (W M : Type1) (e : XEnv W M XTest) : kgF W M :=
+  let lit := kgLit W M e;
+  let lt := xLt W M XTest e;
+  let zero := lit b00 b00 b00 b00;
+  let one := lit b01 b00 b00 b00;
+  fun (leaf data store pages : PgxK W M XTest) =>
+  (fun (m : M) (i d f s t c a h : W) =>
+    (kgBit W M e) (lt s (lit b00 b20 b12 b00) W one zero) XTest (store m i d (lt s (lit b00 b20 b12 b00) W one zero) s t c a h) (store m i d zero s t c ((xAlu W M XTest e b05) a (lit b02 b00 b00 b00)) h))
+
+theorem kgDataBytes (W M : Type1) (e : XEnv W M XTest) : kgDataCode W M e entrybootLeafData (kgDataBody W M e) :=
+  pgxData W M XTest (kgLit W M e) (xWr W M XTest e b04) (kgAdd W M e) (xAlu W M XTest e b05) (kgDec W M e) (xLt W M XTest e) (kgBit W M e)
+
+def kgStoreCode (W M : Type1) (e : XEnv W M XTest) (b : XTape) (g : kgF W M) : Prop :=
+  let lit := kgLit W M e;
+  let wr := xWr W M XTest e b04;
+  let add := kgAdd W M e;
+  let lt := xLt W M XTest e;
+  let zero := lit b00 b00 b00 b00;
+  let one := lit b01 b00 b00 b00;
+  forall (leaf data store pages : PgxK W M XTest),
+  forall (R : XTape -> PgxK W M XTest -> Prop),
+  let rule := kgRule W M R;
+  (R xEmpty pages) ->
+  rule (x2 b89 b07)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k (wr m t a) i d f s t c a h) ->
+  rule (x3 b89 b57 b04)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k (wr m (add t (lit b04 b00 b00 b00)) h) i d f s t c a h) ->
+  rule (x6 b81 bc6 b00 b10 b00 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d (lt (add s (lit b00 b10 b00 b00)) s W one zero) (add s (lit b00 b10 b00 b00)) t c a h) ->
+  rule (x3 b83 bc7 b08)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d (lt (add t (lit b08 b00 b00 b00)) t W one zero) s (add t (lit b08 b00 b00 b00)) c a h) ->
+  rule (x2 be2 bc9)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) => (kgBit W M e) ((kgDec W M e) c) XTest (leaf m i d f s t ((kgDec W M e) c) a h) (k m i d f s t ((kgDec W M e) c) a h)) ->
+  rule (x5 bbf b10 b80 b12 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d f s (lit b10 b80 b12 b00) c a h) ->
+  rule (x5 bb9 bfe b05 b00 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d f s t (lit bfe b05 b00 b00) a h) ->
+  rule (x5 bb8 b83 b00 b40 b00)
+    (fun (k : PgxK W M XTest) (m : M) (i d f s t c a h : W) =>
+      k m i d f s t c (lit b83 b00 b40 b00) h) ->
+  R b (g leaf data store pages)
+
+def kgStoreBody (W M : Type1) (e : XEnv W M XTest) : kgF W M :=
+  let lit := kgLit W M e;
+  let wr := xWr W M XTest e b04;
+  let add := kgAdd W M e;
+  let lt := xLt W M XTest e;
+  let zero := lit b00 b00 b00 b00;
+  let one := lit b01 b00 b00 b00;
+  fun (leaf data store pages : PgxK W M XTest) =>
+  (fun (m : M) (i d f s t c a h : W) =>
+    (kgBit W M e) ((kgDec W M e) c) XTest
+    (leaf (wr (wr m t a) (add t (lit b04 b00 b00 b00)) h) i d (lt (add t (lit b08 b00 b00 b00)) t W one zero) (add s (lit b00 b10 b00 b00)) (add t (lit b08 b00 b00 b00)) ((kgDec W M e) c) a h)
+    (pages (wr (wr m t a) (add t (lit b04 b00 b00 b00)) h) i d (lt (add t (lit b08 b00 b00 b00)) t W one zero) (add s (lit b00 b10 b00 b00)) (lit b10 b80 b12 b00) (lit bfe b05 b00 b00) (lit b83 b00 b40 b00) h))
+
+theorem kgStoreBytes (W M : Type1) (e : XEnv W M XTest) : kgStoreCode W M e entrybootLeafStore (kgStoreBody W M e) :=
+  pgxStore W M XTest (kgLit W M e) (xWr W M XTest e b04) (kgAdd W M e) (xAlu W M XTest e b05) (kgDec W M e) (xLt W M XTest e) (kgBit W M e)
+
+# setup and test distinguish setup and leaf. ZF on the store
+# destination is true only on the XOR path (CF clear) from leaf.
+def kgLift (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (setup test : XBit) (g : kgF W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let eq := xEq W M XTest e;
+  let zero := kLit W M e xZero;
+  let last := kgAdd W M e di (kLit W M e xEight);
+  let out := fun (lo : XByte) (mem : M) (i d f s t c a h : W) =>
+    k (put b11 (put b10 mem i) d) bp sp (kAddr W M e lo b00) a t s h c r8 r9 (kgBit W M e f);
+  let leaf := fun (mem : M) (i d f s t c a h : W) => out b92 mem i d f s t c a h (eq (setup W zero last) zero);
+  let data := fun (mem : M) (i d f s t c a h : W) => out bae mem i d f s t c a h (eq s (kLit W M e (x8 b00 b10 b12 b00 b00 b00 b00 b00)));
+  let store := fun (mem : M) (i d f s t c a h : W) => out bb9 mem i d f s t c a h (eq (test W f (kgWord W M e xTrue)) zero);
+  let pages := fun (mem : M) (i d f s t c a h : W) => out bd8 mem i d f s t c a h (eq last zero);
+  g leaf data store pages m (get b10 m) (get b11 m) (kgWord W M e cf) si di cx ax dx
+
+def kgDecode (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KDecode W M :=
+  fun (b : XTape) (u : KOp W M) => forall (P : KOp W M -> Prop),
+  (forall (g : kgF W M), kgSetupCode W M e b g -> P (kgLift W M e get put xTrue xFalse g)) ->
+  (forall (g : kgF W M), kgLeafCode W M e b g -> P (kgLift W M e get put xFalse xTrue g)) ->
+  (forall (g : kgF W M), kgDataCode W M e b g -> P (kgLift W M e get put xFalse xFalse g)) ->
+  (forall (g : kgF W M), kgStoreCode W M e b g -> P (kgLift W M e get put xFalse xFalse g)) -> P u
+
+def kgSetup (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M := kgLift W M e get put xTrue xFalse (kgSetupBody W M e)
+theorem kgDecoded (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) :
+    kgDecode W M e get put entrySetup (kgSetup W M e get put) :=
+    (fun (P : KOp W M -> Prop)
+      (fromSetup : forall (g : kgF W M), kgSetupCode W M e entrySetup g -> P (kgLift W M e get put xTrue xFalse g))
+      (fromLeaf : forall (g : kgF W M), kgLeafCode W M e entrySetup g -> P (kgLift W M e get put xFalse xTrue g))
+      (fromData : forall (g : kgF W M), kgDataCode W M e entrySetup g -> P (kgLift W M e get put xFalse xFalse g))
+      (fromStore : forall (g : kgF W M), kgStoreCode W M e entrySetup g -> P (kgLift W M e get put xFalse xFalse g)) =>
+      fromSetup (kgSetupBody W M e) (kgSetupBytes W M e))
+
+theorem kgSetupReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) :
+  KReady W M (kgDecode W M e get put) e entrySetup xId xId (kgSetup W M e get put) :=
+  kUncut W M (kgDecode W M e get put) e entrySetup (kgSetup W M e get put)
+    (kgDecoded W M e get put)
+
+def kgLeaf (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M := kgLift W M e get put xFalse xTrue (kgLeafBody W M e)
+theorem kgLeafReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) :
+  KReady W M (kgDecode W M e get put) e entrybootLeaf xId xId (kgLeaf W M e get put) :=
+  kUncut W M (kgDecode W M e get put) e entrybootLeaf (kgLeaf W M e get put)
+    (fun (P : KOp W M -> Prop)
+      (fromSetup : forall (g : kgF W M), kgSetupCode W M e entrybootLeaf g -> P (kgLift W M e get put xTrue xFalse g))
+      (fromLeaf : forall (g : kgF W M), kgLeafCode W M e entrybootLeaf g -> P (kgLift W M e get put xFalse xTrue g))
+      (fromData : forall (g : kgF W M), kgDataCode W M e entrybootLeaf g -> P (kgLift W M e get put xFalse xFalse g))
+      (fromStore : forall (g : kgF W M), kgStoreCode W M e entrybootLeaf g -> P (kgLift W M e get put xFalse xFalse g)) =>
+      fromLeaf (kgLeafBody W M e) (kgLeafBytes W M e))
+
+def kgData (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M := kgLift W M e get put xFalse xFalse (kgDataBody W M e)
+theorem kgDataReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) :
+  KReady W M (kgDecode W M e get put) e entrybootLeafData xId xId (kgData W M e get put) :=
+  kUncut W M (kgDecode W M e get put) e entrybootLeafData (kgData W M e get put)
+    (fun (P : KOp W M -> Prop)
+      (fromSetup : forall (g : kgF W M), kgSetupCode W M e entrybootLeafData g -> P (kgLift W M e get put xTrue xFalse g))
+      (fromLeaf : forall (g : kgF W M), kgLeafCode W M e entrybootLeafData g -> P (kgLift W M e get put xFalse xTrue g))
+      (fromData : forall (g : kgF W M), kgDataCode W M e entrybootLeafData g -> P (kgLift W M e get put xFalse xFalse g))
+      (fromStore : forall (g : kgF W M), kgStoreCode W M e entrybootLeafData g -> P (kgLift W M e get put xFalse xFalse g)) =>
+      fromData (kgDataBody W M e) (kgDataBytes W M e))
+
+def kgStore (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M := kgLift W M e get put xFalse xFalse (kgStoreBody W M e)
+theorem kgStoreReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) :
+  KReady W M (kgDecode W M e get put) e entrybootLeafStore xId xId (kgStore W M e get put) :=
+  kUncut W M (kgDecode W M e get put) e entrybootLeafStore (kgStore W M e get put)
+    (fun (P : KOp W M -> Prop)
+      (fromSetup : forall (g : kgF W M), kgSetupCode W M e entrybootLeafStore g -> P (kgLift W M e get put xTrue xFalse g))
+      (fromLeaf : forall (g : kgF W M), kgLeafCode W M e entrybootLeafStore g -> P (kgLift W M e get put xFalse xTrue g))
+      (fromData : forall (g : kgF W M), kgDataCode W M e entrybootLeafStore g -> P (kgLift W M e get put xFalse xFalse g))
+      (fromStore : forall (g : kgF W M), kgStoreCode W M e entrybootLeafStore g -> P (kgLift W M e get put xFalse xFalse g)) =>
+      fromStore (kgStoreBody W M e) (kgStoreBytes W M e))

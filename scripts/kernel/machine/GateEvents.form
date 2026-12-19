@@ -1,0 +1,41 @@
+import GateEdges
+import GateCatalog
+
+# A user epoch is an external input, not a decoded supervisor instruction.
+# User memory effects are supplied separately from the register snapshot.
+# The platform permits epochs only after user entry, and deliveries only
+# at matching, authorized user snapshots with the GateEdges preconditions.
+# Empty tapes therefore identify environmental edges, not x86 NOPs.
+def KSnapshot (W : Type1) : Type2 := forall (T : Type1),
+  (W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> XBit -> XBit -> T) -> T
+def keRegs (W : Type1) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) : KSnapshot W :=
+  fun (T : Type1) (k : W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> XBit -> XBit -> T) =>
+    k bp sp pc ax di si dx cx r8 r9 cf zf
+
+def keUser (W M : Type1) (apply : M -> M) (resume : KSnapshot W) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    resume XTest (k (apply m))
+
+def keUserRule (W M : Type1) (apply : M -> M) (resume : KSnapshot W) : KDecode W M :=
+  fun (b : XTape) (p : KOp W M) => forall (R : KDecode W M),
+    R xEmpty (keUser W M apply resume) -> R b p
+
+def kEvents (W M : Type1) : KIndex W M :=
+  fun (a : XTape) (d : KDecode W M) (e : XEnv W M XTest) (b : XTape)
+      (i o : XStep) (p : KOp W M) => forall (P : KIndex W M),
+    (forall (apply : M -> M) (resume : KSnapshot W),
+      P a (keUserRule W M apply resume) e xEmpty xId xId (keUser W M apply resume)) ->
+    (forall (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M),
+      P a (keSysDecode W M e put flags install) e xEmpty xId xId (keSysFrame W M e put flags install)) ->
+    (forall (put : KPut W M) (flags : M -> XBit -> XBit -> W) (install : M -> W -> M)
+        (j code : W) (err : XBit), P a (keIrqDecode W M e put flags install j code err) e xEmpty xId xId
+      (keIrqFrame W M e put flags install j code err)) -> P a d e b i o p
+
+theorem kEventReady (W M : Type1) : KValid W M (kEvents W M) :=
+  fun (a : XTape) (d : KDecode W M) (e : XEnv W M XTest) (b : XTape)
+      (i o : XStep) (p : KOp W M) (h : kEvents W M a d e b i o p) =>
+    h (fun (addr : XTape) => KReady W M)
+      (fun (apply : M -> M) (resume : KSnapshot W) =>
+        kUncut W M (keUserRule W M apply resume) e xEmpty (keUser W M apply resume)
+          (fun (R : KDecode W M) (u : R xEmpty (keUser W M apply resume)) => u))
+      (keSysReady W M e) (keIrqReady W M e)

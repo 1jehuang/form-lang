@@ -1,0 +1,42 @@
+import GateRun
+import PageGate
+import GatePC
+import FetchView
+
+# No source execution premise. Under protected-mode Multiboot entry,
+# readable text, mapped page-table memory and the PageGate interpretation,
+# execute the complete reset block at the actual ELF entry. The next RIP
+# and memory are results of executing the instructions, not arguments.
+theorem kSetupStep (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) (port : KPort W M)
+    (get : KGet W M) (put : KPut W M) (s t : XState W M) (m : M) (pc : W) (rest : XVisits W)
+    (here : XLocated W M s m pc) (bytes : XLoaded W M byte inc m pc entrySetup)
+    (mode : port m pc (xEnd W inc pc entrySetup) (env m pc entrySetup)
+      (kgDecode W M (env m pc entrySetup) get put))
+    (tail : KPhysical W M (kMachine W M port) (xFetch W M byte inc env)
+      (kRun W M (kgSetup W M (env m pc entrySetup) get put) s) t rest) :
+    KPhysical W M (kMachine W M port) (xFetch W M byte inc env) s t
+      (xVisit W pc entrySetup (xEnd W inc pc entrySetup) rest) :=
+  let n := xEnd W inc pc entrySetup;
+  let e := env m pc entrySetup;
+  let plan := kgSetup W M e get put;
+  kNext W M (kMachine W M port) (xFetch W M byte inc env) s t m pc entrySetup n e plan rest here
+    (fun (Q : Prop) (use : XLoaded W M byte inc m pc entrySetup ->
+        (forall (P : W -> XEnv W M XTest -> Prop), P n e -> P n e) -> Q) =>
+      use bytes (fun (P : W -> XEnv W M XTest -> Prop) (h : P n e) => h))
+    (fun (Q : Prop) (ord : kX86 W M e n entrySetup plan -> Q)
+        (arch : forall (d : KDecode W M), port m pc n e d -> d entrySetup plan -> Q) =>
+      arch (kgDecode W M e get put) mode (kgDecoded W M e get put)) tail
+
+theorem kReset (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) (port : KPort W M)
+    (get : KGet W M) (put : KPut W M) (s : XState W M) (m : M)
+    (here : XLocated W M s m (addr pcSetup)) (bytes : XLoaded W M byte inc m (addr pcSetup) entrySetup)
+    (mode : port m (addr pcSetup) (xEnd W inc (addr pcSetup) entrySetup) (env m (addr pcSetup) entrySetup)
+      (kgDecode W M (env m (addr pcSetup) entrySetup) get put)) :
+    KPhysical W M (kMachine W M port) (xFetch W M byte inc env) s
+      (kRun W M (kgSetup W M (env m (addr pcSetup) entrySetup) get put) s)
+      (xVisit W (addr pcSetup) entrySetup (xEnd W inc (addr pcSetup) entrySetup) (xDone W)) :=
+  let t := kRun W M (kgSetup W M (env m (addr pcSetup) entrySetup) get put) s;
+  kSetupStep W M byte inc env port get put s t m (addr pcSetup) (xDone W) here bytes mode
+    (kBase W M (kMachine W M port) (xFetch W M byte inc env) t)

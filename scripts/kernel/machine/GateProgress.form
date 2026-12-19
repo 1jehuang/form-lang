@@ -1,0 +1,56 @@
+import GateRun
+import TraceProgress
+
+# Count visits, including empty tapes, not instructions. Arbitrarily long
+# finite source prefixes need not select one infinite branch.
+def KLong (W M : Type1) (f : XFetch W M) (db : KSites W M) (v : XEnv W M XTest)
+    (s : XState W M) (k : XCount) : Prop := forall (Q : Prop),
+  (forall (z : XEnv W M XTest) (l : XStep) (t : XState W M) (h : XVisits W),
+    KSource W M f db v xId s z l t h -> XLength W h k -> Q) -> Q
+
+def KPhysicalLong (W M : Type1) (cpu : KISA W M) (f : XFetch W M) (s : XState W M) (k : XCount) : Prop :=
+  forall (Q : Prop), (forall (d : XState W M) (h : XVisits W),
+    KPhysical W M cpu f s d h -> XLength W h k -> Q) -> Q
+
+theorem kLong (W M : Type1) (cpu : KISA W M) (f : XFetch W M) (db : KSites W M) (ok : KGood W M cpu db)
+    (v : XEnv W M XTest) (s : XState W M) (k : XCount) (src : KLong W M f db v s k) :
+    KPhysicalLong W M cpu f s k :=
+  fun (Q : Prop) (use : forall (d : XState W M) (h : XVisits W),
+      KPhysical W M cpu f s d h -> XLength W h k -> Q) =>
+    src Q (fun (z : XEnv W M XTest) (l : XStep) (t : XState W M) (h : XVisits W)
+        (p : KSource W M f db v xId s z l t h) (len : XLength W h k) =>
+      kExecute W M cpu f db ok v s z l t h p Q
+        (fun (d : XState W M) (run : KPhysical W M cpu f s d h) (vis : XVisible l)
+            (live : XLive W M z l t d) => use d h run len))
+
+theorem kUnbounded (W M : Type1) (cpu : KISA W M) (f : XFetch W M) (db : KSites W M) (ok : KGood W M cpu db)
+    (v : XEnv W M XTest) (s : XState W M) (src : XEvery (KLong W M f db v s)) :
+    XEvery (KPhysicalLong W M cpu f s) :=
+  fun (k : XCount) (fin : XFinite k) => kLong W M cpu f db ok v s k (src k fin)
+
+# Conditional target-only uniqueness by substitution. Relational fetch may
+# branch: simulation alone cannot identify an arbitrary physical outcome.
+def KDeterminate (W M : Type1) (cpu : KISA W M) (f : XFetch W M) (s : XState W M) (k : XCount) : Prop :=
+  forall (a : XState W M) (g : XVisits W) (d : XState W M) (h : XVisits W),
+    KPhysical W M cpu f s a g -> XLength W g k -> KPhysical W M cpu f s d h -> XLength W h k ->
+    forall (P : XState W M -> XVisits W -> Prop), P a g -> P d h
+
+def KOutcome (W M : Type1) (f : XFetch W M) (db : KSites W M) (v : XEnv W M XTest)
+    (s d : XState W M) (h : XVisits W) : Prop := forall (Q : Prop),
+  (forall (z : XEnv W M XTest) (l : XStep) (t : XState W M),
+    KSource W M f db v xId s z l t h -> XVisible l -> XLive W M z l t d -> Q) -> Q
+
+theorem kReflect (W M : Type1) (cpu : KISA W M) (f : XFetch W M) (db : KSites W M) (ok : KGood W M cpu db)
+    (v : XEnv W M XTest) (s : XState W M) (k : XCount) (src : KLong W M f db v s k)
+    (det : KDeterminate W M cpu f s k) (d : XState W M) (h : XVisits W)
+    (run : KPhysical W M cpu f s d h) (len : XLength W h k) : KOutcome W M f db v s d h :=
+  src (KOutcome W M f db v s d h)
+    (fun (z : XEnv W M XTest) (l : XStep) (t : XState W M) (g : XVisits W)
+        (p : KSource W M f db v xId s z l t g) (size : XLength W g k) =>
+      kExecute W M cpu f db ok v s z l t g p (KOutcome W M f db v s d h)
+        (fun (a : XState W M) (path : KPhysical W M cpu f s a g) (vis : XVisible l)
+            (live : XLive W M z l t a) =>
+          det a g d h path size run len (KOutcome W M f db v s)
+            (fun (Q : Prop) (use : forall (e : XEnv W M XTest) (i : XStep) (u : XState W M),
+                KSource W M f db v xId s e i u g -> XVisible i -> XLive W M e i u a -> Q) =>
+              use z l t p vis live)))

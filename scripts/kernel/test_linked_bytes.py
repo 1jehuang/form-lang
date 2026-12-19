@@ -38,6 +38,39 @@ class LinkedBytes(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
 
+    def test_raw_state(self):
+        for src in CHECK.parent.glob('*.form'):
+            shutil.copyfile(src, self.work / src.name)
+
+        def check(root):
+            return subprocess.run(['./form', '--check', self.work / (root + '.form')],
+                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        for root, source, old, new, theorem in [
+            ('SaveGate', 'SaveGate', 'kaSeq W M (kaIP', 'kaSeq W M (kaCS', 'kaTraces'),
+            ('RestoreGate', 'RestoreGate', '(carry cf)', '(carry xFalse)', 'kpPopReady'),
+            ('ModeGate', 'StartupMode', 'sys b04 m a', 'sys b03 m a', 'bzPagesRun'),
+            ('VectorGate', 'EntryImage', 'b6a b00 b6a b00 be9 b29', 'b6a b00 b6a b00 be9 b28', 'kwVector0'),
+            ('EntropyGate', 'EntropyGate', 'a b c d p n s m h (zero n)', 'a b c d n p s m h (zero n)', 'knRungetEntropy'),
+            # These change a shared helper, not just one proof occurrence.
+            ('SaveLayout', 'SaveGate', 'let dst := kDown', 'let dst := kUp', 'fspSaveLayout'),
+            ('VectorLayout', 'VectorGate', 'kAddr W M e b52 b04', 'kAddr W M e b53 b04', 'kvlError'),
+            ('GateEdges', 'GateEdges', 'kAddr W M e b30 b04', 'kAddr W M e b31 b04', 'keSysReady'),
+        ]:
+            with self.subTest(root=root):
+                path = self.work / (source + '.form')
+                original = path.read_text()
+                self.assertIn(old, original)
+                good = check(root)
+                self.assertEqual(good.returncode, 0, good.stdout)
+                try:
+                    path.write_text(original.replace(old, new, 1))
+                    bad = check(root)
+                    self.assertNotEqual(bad.returncode, 0, bad.stdout)
+                    self.assertIn(f'declaration {theorem} failed type checking', bad.stdout)
+                finally:
+                    path.write_text(original)
+
     def check(self, path, *, kernel=False, script=CHECK, error=None):
         args = ['kernel', path] if kernel else ['linux', path, 'CloseProbe']
         result = subprocess.run(['bash', script, './form', *args], text=True,
@@ -92,9 +125,9 @@ class LinkedBytes(unittest.TestCase):
         shutil.copyfile(CHECK.parent.parent / 'CloseProbe.form', self.work / 'CloseProbe.form')
         self.check(LINUX, script=script)
         mutations = [
-            ('LiveArgs', 'pc z di si dx cx r8 r9 xFalse', 'pc z di si dx cx r8 z xFalse'),
+            ('LiveView', 'pc z di si dx cx r8 r9 xFalse', 'pc z di si dx cx r8 z xFalse'),
             ('LiveOperands', 'XReads xKeep (sCapture', 'XReads xDrop (sCapture'),
-            ('TraceFetch', 'k (inc p)))', 'k p))'),
+            ('FetchView', 'k (inc p)))', 'k p))'),
             ('TraceRun', 'r (xRun W M n e u s) t rest ->', 'r (xRun W M pc e u s) t rest ->'),
         ]
         for name, before, after in mutations:

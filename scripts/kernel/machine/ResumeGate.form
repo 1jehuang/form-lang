@@ -1,0 +1,77 @@
+import GateState
+import TrapValidate
+
+# TrapValidate primitive contract, choose branches on ZF, carry extracts CF.
+# Normal qword RAM, stable readable frame, no faults or device aliases.
+# get/put are product projections/updates (put of original value is identity).
+# Entry PC fixed by slice. Both plans overwrite flags before use. AX, DI,
+# DX dead on exit. DI only needed at entry to kEnter. R12 cleared there
+# even on fatal. Fatal target comparison dispatches the slot commit, not
+# an extra CPU instruction. No writes of unchanged RAM on failure.
+def kvLift (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) (frame : W -> W -> W) (plan : TvStep) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let base := frame sp di;
+    let addr := kSlot W M e base;
+    let read := fun (off : XByte) => kLoad W M e m (addr off);
+    let lit := kLit W M e;
+    let z := lit xZero;
+    let finish := fun (target stack arg acc data tag a b c saved eleven vector ip cs fl usp ss : W) (flags : F) =>
+      let regs := put b0c m tag;
+      let send := fun (mem : M) => k mem bp stack target acc arg si data cx r8 r9 (carry flags) xFalse;
+      let wr := kStore W M e;
+      let first := wr regs (addr b90) cs;
+      let second := wr first (addr ba8) ss;
+      let masked := wr second (addr b98) (band (read b98) (lit (xS32 bd5 b0d b25 b00)));
+      choose (cmp target (kAddr W M e b0b b02)) (send regs) (send (wr masked (addr b98) fl));
+    plan W F XTest lit band bor shr cmp logic shift choose setC clearC
+      (fun (t : XTape) => finish (lit t)) (finish (kAddr W M e b7b b05))
+      sp di ax dx (get b0c m) (get b0d m) (get b0e m) (get b0f m)
+      (read b60) (read b20) (read b78) (read b88) (read b90) (read b98) (read ba0) (read ba8) (logic z)
+
+def kvSP (W : Type1) (sp di : W) : W := sp
+def kvDI (W : Type1) (sp di : W) : W := di
+# EB 03 at 1004cf skips exactly the three XOR bytes at 1004d1.
+def kvEnterBytes : XTape := xJoin entrykEnter entrybootValidate
+def kvResumeBytes : XTape := xJoin entryResume kvEnterBytes
+def kvResumePath : Prop := TvCode (x8 bbd b04 b10 b00 b00 b00 b00 b00)
+  (x8 b7b b05 b10 b00 b00 b00 b00 b00) (xJoin entryResume entrybootValidate) (tvThen tvPlanResume tvPlanbootValidate)
+def kvResume (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) : KOp W M := kvLift W M F e get put band bor shr cmp logic shift choose setC clearC carry (kvSP W) (tvThen tvPlanResume tvPlanbootValidate)
+def kvEnterPath : Prop := TvCode (x8 bd1 b04 b10 b00 b00 b00 b00 b00)
+  (x8 b7b b05 b10 b00 b00 b00 b00 b00) (xJoin entrykEnter entrybootValidate) (tvThen tvPlankEnter tvPlanbootValidate)
+def kvEnter (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) : KOp W M := kvLift W M F e get put band bor shr cmp logic shift choose setC clearC carry (kvDI W) (tvThen tvPlankEnter tvPlanbootValidate)
+def kvDecode (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) : KDecode W M := fun (bytes : XTape) (op : KOp W M) =>
+  forall (P : KDecode W M),
+    (kvResumePath -> P (xJoin entryResume (xJoin (x3 b45 b31 be4) entrybootValidate)) (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry)) ->
+    (kvEnterPath -> P kvEnterBytes (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry)) -> P bytes op
+theorem kvReadyResume (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) :
+    KReady W M (kvDecode W M F e get put band bor shr cmp logic shift choose setC clearC carry) e kvResumeBytes xKeep kCF
+      (kAfter W M e (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) :=
+  kSeal W M (kvDecode W M F e get put band bor shr cmp logic shift choose setC clearC carry) e kvResumeBytes xKeep kCF (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry)
+    (fun (P : KDecode W M) (resume : kvResumePath -> P (xJoin entryResume (xJoin (x3 b45 b31 be4) entrybootValidate)) (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry))
+      (enter : kvEnterPath -> P kvEnterBytes (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry)) => resume tvPathResume) kVisibleCF
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M (kAfter W M e (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF k))
+theorem kvReadyEnter (W M F : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (band bor shr : W -> W -> W) (cmp : W -> W -> F) (logic : W -> F)
+    (shift : W -> W -> F) (choose : F -> XTest -> XTest -> XTest)
+    (setC clearC : F -> F) (carry : F -> XBit) :
+    KReady W M (kvDecode W M F e get put band bor shr cmp logic shift choose setC clearC carry) e kvEnterBytes xArg1 kCF
+      (kAfter W M e (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF) :=
+  kSeal W M (kvDecode W M F e get put band bor shr cmp logic shift choose setC clearC carry) e kvEnterBytes xArg1 kCF (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry)
+    (fun (P : KDecode W M) (resume : kvResumePath -> P (xJoin entryResume (xJoin (x3 b45 b31 be4) entrybootValidate)) (kvResume W M F e get put band bor shr cmp logic shift choose setC clearC carry))
+      (enter : kvEnterPath -> P kvEnterBytes (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry)) => enter tvPathkEnter) kVisibleCF
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M (kAfter W M e (kvEnter W M F e get put band bor shr cmp logic shift choose setC clearC carry) kCF k))

@@ -10,6 +10,30 @@ import EntryImage
 # fallthrough or explicit exits. Stack and destination may alias.
 def RnK (W M D O : Type1) : Type1 := W -> W -> W -> W -> W -> W -> W -> M -> D -> (O -> O -> O) -> O
 
+# A single prefix rule, polymorphic in the remaining tape and execution.
+def RnStep (K : Type1) (R : XTape -> K -> Prop) (op : XTape) (run : K -> K) : Prop :=
+    forall (t : XTape) (k : K), R t k -> R (xJoin op t) (run k)
+
+def rnBranch (W M D O : Type1) (target k : RnK W M D O) : RnK W M D O :=
+    fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      f (target a b c d p n s m h f) (k a b c d p n s m h f)
+
+def rnLoop (W M D O : Type1) (dec : W -> W) (zero : W -> O -> O -> O)
+    (target k : RnK W M D O) : RnK W M D O :=
+    fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      zero (dec c) (k a b (dec c) d p n s m h f) (target a b (dec c) d p n s m h f)
+
+def rnReturn (W M D O : Type1) (plus8 : W -> W) (load : M -> W -> W)
+    (jump : W -> RnK W M D O) : RnK W M D O :=
+    fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      jump (load m s) a b c d p n (plus8 s) m h f
+
+def rnSetC (W M D O : Type1) (value : W) (k : RnK W M D O) : RnK W M D O :=
+    fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b value d p n s m h f
+
+def rnSetA (W M D O : Type1) (value : W) (k : RnK W M D O) : RnK W M D O :=
+    fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k value b c d p n s m h f
+
 theorem rngetEntropy (W M D O : Type1)
     (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
     (zero bit30clear : W -> O -> O -> O)
@@ -20,39 +44,46 @@ theorem rngetEntropy (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 b9f))
-    (rn740d : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b74 b0d) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bac a b c d p n s m h f) (k a b c d p n s m h f)))
-    (rnf7c100000040 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x6 bf7 bc1 b00 b00 b00 b40) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m h (bit30clear c)))
-    (rn5b : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x1 b5b) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a (load m s) c d p n (plus8 s) m h f))
-    (rn0fa2 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b0f ba2) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => cpu h (zx32 a) (zx32 c) (fun (u : D) (i j l r : W) => k i j l r p n s m u f)))
-    (rnb801000000 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x5 bb8 b01 b00 b00 b00) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (lit b01) b c d p n s m h f))
-    (rn53 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x1 b53) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n (minus8 s) (save m (minus8 s) b) h f))
-    (rn7438 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b74 b38) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bc6 a b c d p n s m h f) (k a b c d p n s m h f)))
-    (rn4885f6 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x3 b48 b85 bf6) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m h (zero n)))
+    (rn740d : RnStep (RnK W M D O) R (x2 b74 b0d) (rnBranch W M D O (pc b06 bac)))
+    (rnf7c100000040 : RnStep (RnK W M D O) R (x6 bf7 bc1 b00 b00 b00 b40) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m h (bit30clear c)))
+    (rn5b : RnStep (RnK W M D O) R (x1 b5b) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a (load m s) c d p n (plus8 s) m h f))
+    (rn0fa2 : RnStep (RnK W M D O) R (x2 b0f ba2) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => cpu h (zx32 a) (zx32 c) (fun (u : D) (i j l r : W) => k i j l r p n s m u f)))
+    (rnb801000000 : RnStep (RnK W M D O) R (x5 bb8 b01 b00 b00 b00) (rnSetA W M D O (lit b01)))
+    (rn53 : RnStep (RnK W M D O) R (x1 b53) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n (minus8 s) (save m (minus8 s) b) h f))
+    (rn7438 : RnStep (RnK W M D O) R (x2 b74 b38) (rnBranch W M D O (pc b06 bc6)))
+    (rn4885f6 : RnStep (RnK W M D O) R (x3 b48 b85 bf6) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m h (zero n)))
     : R entrygetEntropy (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (zero n) (pc b06 bc6 a b c d p n s m h (zero n)) (cpu h (zx32 (lit b01)) (zx32 c) (fun (u : D) (i j l r : W) => (bit30clear l) (pc b06 bac i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l)) (pc b06 b9f i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l))))) :=
-    rn4885f6 (xJoin (x2 b74 b38) (xJoin (x1 b53) (xJoin (x5 bb8 b01 b00 b00 b00) (xJoin (x2 b0f ba2) (xJoin (x1 b5b) (xJoin (x6 bf7 bc1 b00 b00 b00 b40) (xJoin (x2 b74 b0d) xEmpty)))))))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bc6 a b c d p n s m h f) (cpu h (zx32 (lit b01)) (zx32 c) (fun (u : D) (i j l r : W) => (bit30clear l) (pc b06 bac i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l)) (pc b06 b9f i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l))))) (
-    rn7438 (xJoin (x1 b53) (xJoin (x5 bb8 b01 b00 b00 b00) (xJoin (x2 b0f ba2) (xJoin (x1 b5b) (xJoin (x6 bf7 bc1 b00 b00 b00 b40) (xJoin (x2 b74 b0d) xEmpty))))))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => cpu h (zx32 (lit b01)) (zx32 c) (fun (u : D) (i j l r : W) => (bit30clear l) (pc b06 bac i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l)) (pc b06 b9f i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l)))) (
-    rn53 (xJoin (x5 bb8 b01 b00 b00 b00) (xJoin (x2 b0f ba2) (xJoin (x1 b5b) (xJoin (x6 bf7 bc1 b00 b00 b00 b40) (xJoin (x2 b74 b0d) xEmpty)))))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => cpu h (zx32 (lit b01)) (zx32 c) (fun (u : D) (i j l r : W) => (bit30clear l) (pc b06 bac i (load m s) l r p n (plus8 s) m u (bit30clear l)) (pc b06 b9f i (load m s) l r p n (plus8 s) m u (bit30clear l)))) (
-    rnb801000000 (xJoin (x2 b0f ba2) (xJoin (x1 b5b) (xJoin (x6 bf7 bc1 b00 b00 b00 b40) (xJoin (x2 b74 b0d) xEmpty))))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => cpu h (zx32 a) (zx32 c) (fun (u : D) (i j l r : W) => (bit30clear l) (pc b06 bac i (load m s) l r p n (plus8 s) m u (bit30clear l)) (pc b06 b9f i (load m s) l r p n (plus8 s) m u (bit30clear l)))) (
-    rn0fa2 (xJoin (x1 b5b) (xJoin (x6 bf7 bc1 b00 b00 b00 b40) (xJoin (x2 b74 b0d) xEmpty)))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (bit30clear c) (pc b06 bac a (load m s) c d p n (plus8 s) m h (bit30clear c)) (pc b06 b9f a (load m s) c d p n (plus8 s) m h (bit30clear c))) (
-    rn5b (xJoin (x6 bf7 bc1 b00 b00 b00 b40) (xJoin (x2 b74 b0d) xEmpty))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (bit30clear c) (pc b06 bac a b c d p n s m h (bit30clear c)) (pc b06 b9f a b c d p n s m h (bit30clear c))) (
-    rnf7c100000040 (xJoin (x2 b74 b0d) xEmpty)
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bac a b c d p n s m h f) (pc b06 b9f a b c d p n s m h f)) (
-    rn740d xEmpty
-      (pc b06 b9f) (
+    let t1 := xJoin (x2 b74 b0d) xEmpty;
+    let k1 := rnBranch W M D O (pc b06 bac) (pc b06 b9f);
+    let t2 := xJoin (x6 bf7 bc1 b00 b00 b00 b40) t1;
+    let k2 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      k1 a b c d p n s m h (bit30clear c);
+    let t3 := xJoin (x1 b5b) t2;
+    let k3 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      k2 a (load m s) c d p n (plus8 s) m h f;
+    let t4 := xJoin (x2 b0f ba2) t3;
+    let k4 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      cpu h (zx32 a) (zx32 c) (fun (u : D) (i j l r : W) => k3 i j l r p n s m u f);
+    let t5 := xJoin (x5 bb8 b01 b00 b00 b00) t4;
+    let k5 := rnSetA W M D O (lit b01) k4;
+    let t6 := xJoin (x1 b53) t5;
+    let k6 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      k5 a b c d p n (minus8 s) (save m (minus8 s) b) h f;
+    let t7 := xJoin (x2 b74 b38) t6;
+    let k7 := rnBranch W M D O (pc b06 bc6) k6;
+    rn4885f6 t7 k7 (
+    rn7438 t6 k6 (
+    rn53 t5 k5 (
+    rnb801000000 t4 k4 (
+    rn0fa2 t3 k3 (
+    rn5b t2 k2 (
+    rnf7c100000040 t1 k1 (
+    rn740d xEmpty (pc b06 b9f) (
     rnEnd))))))))
 
 theorem rnentropyWord (W M D O : Type1)
@@ -65,11 +96,9 @@ theorem rnentropyWord (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 ba4))
-    (rnb90a000000 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x5 bb9 b0a b00 b00 b00) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b (lit b0a) d p n s m h f))
-    : R entryentropyWord (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => pc b06 ba4 a b (lit b0a) d p n s m h f) :=
-    rnb90a000000 xEmpty
-      (pc b06 ba4) (
+    (rnb90a000000 : RnStep (RnK W M D O) R (x5 bb9 b0a b00 b00 b00) (rnSetC W M D O (lit b0a)))
+    : R entryentropyWord (rnSetC W M D O (lit b0a) (pc b06 ba4)) :=
+    rnb90a000000 xEmpty (pc b06 ba4) (
     rnEnd)
 
 theorem rnentropyTry (W M D O : Type1)
@@ -82,19 +111,18 @@ theorem rnentropyTry (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 bac))
-    (rne2f8 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 be2 bf8) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => zero (dec c) (k a b (dec c) d p n s m h f) (pc b06 ba4 a b (dec c) d p n s m h f)))
-    (rn7205 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b72 b05) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 baf a b c d p n s m h f) (k a b c d p n s m h f)))
-    (rn480fc7f0 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x4 b48 b0f bc7 bf0) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => draw h (fun (g : O -> O -> O) (u : D) (v : W) => k v b c d p n s m u g)))
+    (rne2f8 : RnStep (RnK W M D O) R (x2 be2 bf8) (rnLoop W M D O dec zero (pc b06 ba4)))
+    (rn7205 : RnStep (RnK W M D O) R (x2 b72 b05) (rnBranch W M D O (pc b06 baf)))
+    (rn480fc7f0 : RnStep (RnK W M D O) R (x4 b48 b0f bc7 bf0) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => draw h (fun (g : O -> O -> O) (u : D) (v : W) => k v b c d p n s m u g)))
     : R entryentropyTry (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => draw h (fun (g : O -> O -> O) (u : D) (v : W) => g (pc b06 baf v b c d p n s m u g) (zero (dec c) (pc b06 bac v b (dec c) d p n s m u g) (pc b06 ba4 v b (dec c) d p n s m u g)))) :=
-    rn480fc7f0 (xJoin (x2 b72 b05) (xJoin (x2 be2 bf8) xEmpty))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 baf a b c d p n s m h f) (zero (dec c) (pc b06 bac a b (dec c) d p n s m h f) (pc b06 ba4 a b (dec c) d p n s m h f))) (
-    rn7205 (xJoin (x2 be2 bf8) xEmpty)
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => zero (dec c) (pc b06 bac a b (dec c) d p n s m h f) (pc b06 ba4 a b (dec c) d p n s m h f)) (
-    rne2f8 xEmpty
-      (pc b06 bac) (
+    let t1 := xJoin (x2 be2 bf8) xEmpty;
+    let k1 := rnLoop W M D O dec zero (pc b06 ba4) (pc b06 bac);
+    let t2 := xJoin (x2 b72 b05) t1;
+    let k2 := rnBranch W M D O (pc b06 baf) k1;
+    rn480fc7f0 t2 k2 (
+    rn7205 t1 k1 (
+    rne2f8 xEmpty (pc b06 bac) (
     rnEnd)))
 
 theorem rnentropyBad (W M D O : Type1)
@@ -107,15 +135,15 @@ theorem rnentropyBad (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 baf))
-    (rnc3 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x1 bc3) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f))
-    (rn31c0 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b31 bc0) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (lit b00) b c d p n s m h (zero (lit b00))))
+    (rnc3 : RnStep (RnK W M D O) R (x1 bc3) (fun (k : RnK W M D O) =>
+      rnReturn W M D O plus8 load jump))
+    (rn31c0 : RnStep (RnK W M D O) R (x2 b31 bc0) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (lit b00) b c d p n s m h (zero (lit b00))))
     : R entryentropyBad (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) (lit b00) b c d p n (plus8 s) m h (zero (lit b00))) :=
-    rn31c0 (xJoin (x1 bc3) xEmpty)
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f) (
-    rnc3 xEmpty
-      (pc b06 baf) (
+    let t1 := xJoin (x1 bc3) xEmpty;
+    let k1 := rnReturn W M D O plus8 load jump;
+    rn31c0 t1 k1 (
+    rnc3 xEmpty (pc b06 baf) (
     rnEnd))
 
 theorem rnentropyHave (W M D O : Type1)
@@ -128,11 +156,9 @@ theorem rnentropyHave (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 bb4))
-    (rnb908000000 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x5 bb9 b08 b00 b00 b00) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b (lit b08) d p n s m h f))
-    : R entryentropyHave (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => pc b06 bb4 a b (lit b08) d p n s m h f) :=
-    rnb908000000 xEmpty
-      (pc b06 bb4) (
+    (rnb908000000 : RnStep (RnK W M D O) R (x5 bb9 b08 b00 b00 b00) (rnSetC W M D O (lit b08)))
+    : R entryentropyHave (rnSetC W M D O (lit b08) (pc b06 bb4)) :=
+    rnb908000000 xEmpty (pc b06 bb4) (
     rnEnd)
 
 theorem rnentropyByte (W M D O : Type1)
@@ -145,35 +171,42 @@ theorem rnentropyByte (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 bc6))
-    (rnebd9 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 beb bd9) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => pc b06 b9f a b c d p n s m h f))
-    (rne2f0 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 be2 bf0) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => zero (dec c) (k a b (dec c) d p n s m h f) (pc b06 bb4 a b (dec c) d p n s m h f)))
-    (rn48c1e808 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x4 b48 bc1 be8 b08) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (shr8 a) b c d p n s m h (zero (shr8 a))))
-    (rn7408 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b74 b08) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bc6 a b c d p n s m h f) (k a b c d p n s m h f)))
-    (rn48ffce : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x3 b48 bff bce) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p (dec n) s m h (zero (dec n))))
-    (rn48ffc7 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x3 b48 bff bc7) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d (inc p) n s m h (zero (inc p))))
-    (rn8807 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b88 b07) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s (put8 m p (lo8 a)) h f))
+    (rnebd9 : RnStep (RnK W M D O) R (x2 beb bd9) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => pc b06 b9f a b c d p n s m h f))
+    (rne2f0 : RnStep (RnK W M D O) R (x2 be2 bf0) (rnLoop W M D O dec zero (pc b06 bb4)))
+    (rn48c1e808 : RnStep (RnK W M D O) R (x4 b48 bc1 be8 b08) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (shr8 a) b c d p n s m h (zero (shr8 a))))
+    (rn7408 : RnStep (RnK W M D O) R (x2 b74 b08) (rnBranch W M D O (pc b06 bc6)))
+    (rn48ffce : RnStep (RnK W M D O) R (x3 b48 bff bce) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p (dec n) s m h (zero (dec n))))
+    (rn48ffc7 : RnStep (RnK W M D O) R (x3 b48 bff bc7) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d (inc p) n s m h (zero (inc p))))
+    (rn8807 : RnStep (RnK W M D O) R (x2 b88 b07) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s (put8 m p (lo8 a)) h f))
     : R entryentropyByte (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (zero (dec n)) (pc b06 bc6 a b c d (inc p) (dec n) s (put8 m p (lo8 a)) h (zero (dec n))) (zero (dec c) (pc b06 b9f (shr8 a) b (dec c) d (inc p) (dec n) s (put8 m p (lo8 a)) h (zero (shr8 a))) (pc b06 bb4 (shr8 a) b (dec c) d (inc p) (dec n) s (put8 m p (lo8 a)) h (zero (shr8 a))))) :=
-    rn8807 (xJoin (x3 b48 bff bc7) (xJoin (x3 b48 bff bce) (xJoin (x2 b74 b08) (xJoin (x4 b48 bc1 be8 b08) (xJoin (x2 be2 bf0) (xJoin (x2 beb bd9) xEmpty))))))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (zero (dec n)) (pc b06 bc6 a b c d (inc p) (dec n) s m h (zero (dec n))) (zero (dec c) (pc b06 b9f (shr8 a) b (dec c) d (inc p) (dec n) s m h (zero (shr8 a))) (pc b06 bb4 (shr8 a) b (dec c) d (inc p) (dec n) s m h (zero (shr8 a))))) (
-    rn48ffc7 (xJoin (x3 b48 bff bce) (xJoin (x2 b74 b08) (xJoin (x4 b48 bc1 be8 b08) (xJoin (x2 be2 bf0) (xJoin (x2 beb bd9) xEmpty)))))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (zero (dec n)) (pc b06 bc6 a b c d p (dec n) s m h (zero (dec n))) (zero (dec c) (pc b06 b9f (shr8 a) b (dec c) d p (dec n) s m h (zero (shr8 a))) (pc b06 bb4 (shr8 a) b (dec c) d p (dec n) s m h (zero (shr8 a))))) (
-    rn48ffce (xJoin (x2 b74 b08) (xJoin (x4 b48 bc1 be8 b08) (xJoin (x2 be2 bf0) (xJoin (x2 beb bd9) xEmpty))))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bc6 a b c d p n s m h f) (zero (dec c) (pc b06 b9f (shr8 a) b (dec c) d p n s m h (zero (shr8 a))) (pc b06 bb4 (shr8 a) b (dec c) d p n s m h (zero (shr8 a))))) (
-    rn7408 (xJoin (x4 b48 bc1 be8 b08) (xJoin (x2 be2 bf0) (xJoin (x2 beb bd9) xEmpty)))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => zero (dec c) (pc b06 b9f (shr8 a) b (dec c) d p n s m h (zero (shr8 a))) (pc b06 bb4 (shr8 a) b (dec c) d p n s m h (zero (shr8 a)))) (
-    rn48c1e808 (xJoin (x2 be2 bf0) (xJoin (x2 beb bd9) xEmpty))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => zero (dec c) (pc b06 b9f a b (dec c) d p n s m h f) (pc b06 bb4 a b (dec c) d p n s m h f)) (
-    rne2f0 (xJoin (x2 beb bd9) xEmpty)
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => pc b06 b9f a b c d p n s m h f) (
-    rnebd9 xEmpty
-      (pc b06 bc6) (
+    let t1 := xJoin (x2 beb bd9) xEmpty;
+    let k1 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      pc b06 b9f a b c d p n s m h f;
+    let t2 := xJoin (x2 be2 bf0) t1;
+    let k2 := rnLoop W M D O dec zero (pc b06 bb4) k1;
+    let t3 := xJoin (x4 b48 bc1 be8 b08) t2;
+    let k3 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      k2 (shr8 a) b c d p n s m h (zero (shr8 a));
+    let t4 := xJoin (x2 b74 b08) t3;
+    let k4 := rnBranch W M D O (pc b06 bc6) k3;
+    let t5 := xJoin (x3 b48 bff bce) t4;
+    let k5 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      k4 a b c d p (dec n) s m h (zero (dec n));
+    let t6 := xJoin (x3 b48 bff bc7) t5;
+    let k6 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      k5 a b c d (inc p) n s m h (zero (inc p));
+    rn8807 t6 k6 (
+    rn48ffc7 t5 k5 (
+    rn48ffce t4 k4 (
+    rn7408 t3 k3 (
+    rn48c1e808 t2 k2 (
+    rne2f0 t1 k1 (
+    rnebd9 xEmpty (pc b06 bc6) (
     rnEnd)))))))
 
 theorem rnentropyOK (W M D O : Type1)
@@ -186,15 +219,14 @@ theorem rnentropyOK (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 bcc))
-    (rnc3 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x1 bc3) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f))
-    (rnb801000000 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x5 bb8 b01 b00 b00 b00) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (lit b01) b c d p n s m h f))
+    (rnc3 : RnStep (RnK W M D O) R (x1 bc3) (fun (k : RnK W M D O) =>
+      rnReturn W M D O plus8 load jump))
+    (rnb801000000 : RnStep (RnK W M D O) R (x5 bb8 b01 b00 b00 b00) (rnSetA W M D O (lit b01)))
     : R entryentropyOK (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) (lit b01) b c d p n (plus8 s) m h f) :=
-    rnb801000000 (xJoin (x1 bc3) xEmpty)
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f) (
-    rnc3 xEmpty
-      (pc b06 bcc) (
+    let t1 := xJoin (x1 bc3) xEmpty;
+    let k1 := rnReturn W M D O plus8 load jump;
+    rnb801000000 t1 k1 (
+    rnc3 xEmpty (pc b06 bcc) (
     rnEnd))
 
 theorem rnwallRead (W M D O : Type1)
@@ -207,21 +239,25 @@ theorem rnwallRead (W M D O : Type1)
     (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
     (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
     (rnEnd : R xEmpty (pc b06 bd3))
-    (rnc3 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x1 bc3) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f))
-    (rne471 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 be4 b71) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => portIn h b71 (fun (u : D) (v : W) => k (replaceAL a v) b c d p n s m u f)))
-    (rne670 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 be6 b70) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m (portOut h b70 (lo8 a)) f))
-    (rn89f8 : forall (t : XTape) (k : RnK W M D O), R t k ->
-      R (xJoin (x2 b89 bf8) t) (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (zx32 p) b c d p n s m h f))
+    (rnc3 : RnStep (RnK W M D O) R (x1 bc3) (fun (k : RnK W M D O) =>
+      rnReturn W M D O plus8 load jump))
+    (rne471 : RnStep (RnK W M D O) R (x2 be4 b71) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => portIn h b71 (fun (u : D) (v : W) => k (replaceAL a v) b c d p n s m u f)))
+    (rne670 : RnStep (RnK W M D O) R (x2 be6 b70) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m (portOut h b70 (lo8 a)) f))
+    (rn89f8 : RnStep (RnK W M D O) R (x2 b89 bf8) (fun (k : RnK W M D O) =>
+      fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (zx32 p) b c d p n s m h f))
     : R entrywallRead (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => portIn (portOut h b70 (lo8 (zx32 p))) b71 (fun (u : D) (v : W) => jump (load m s) (replaceAL (zx32 p) v) b c d p n (plus8 s) m u f)) :=
-    rn89f8 (xJoin (x2 be6 b70) (xJoin (x2 be4 b71) (xJoin (x1 bc3) xEmpty)))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => portIn (portOut h b70 (lo8 a)) b71 (fun (u : D) (v : W) => jump (load m s) (replaceAL a v) b c d p n (plus8 s) m u f)) (
-    rne670 (xJoin (x2 be4 b71) (xJoin (x1 bc3) xEmpty))
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => portIn h b71 (fun (u : D) (v : W) => jump (load m s) (replaceAL a v) b c d p n (plus8 s) m u f)) (
-    rne471 (xJoin (x1 bc3) xEmpty)
-      (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f) (
-    rnc3 xEmpty
-      (pc b06 bd3) (
+    let t1 := xJoin (x1 bc3) xEmpty;
+    let k1 := rnReturn W M D O plus8 load jump;
+    let t2 := xJoin (x2 be4 b71) t1;
+    let k2 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      portIn h b71 (fun (u : D) (v : W) => k1 (replaceAL a v) b c d p n s m u f);
+    let t3 := xJoin (x2 be6 b70) t2;
+    let k3 := fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      k2 a b c d p n s m (portOut h b70 (lo8 a)) f;
+    rn89f8 t3 k3 (
+    rne670 t2 k2 (
+    rne471 t1 k1 (
+    rnc3 xEmpty (pc b06 bd3) (
     rnEnd))))

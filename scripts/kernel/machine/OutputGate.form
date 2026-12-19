@@ -1,0 +1,343 @@
+import Gate
+import LiveView
+import RawOutput
+
+# RawOutput SDM preconditions, dead scratch/flags, IF=DF=0 on entry,
+# valid XEnv and word operations. Require every result algebra.
+def koRegs (W O : Type1) : Type1 := W -> W -> W -> W -> W -> W -> W -> W -> W -> W -> O
+def koProg (W : Type1) : Type2 := forall (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O), koRegs W O
+
+def koputByte (W : Type1) : koProg W := fun (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) =>
+  (fun (g s a l d c u v i f : W) => (out8 be9 (byte b03) (out8 be9 (byte b01) (out8 be9 (byte b00) (out8 be9 (low g) (ret i))))))
+
+def koburstBytes (W : Type1) : koProg W := fun (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) =>
+  (fun (g s a l d c u v i f : W) => (out32 be8 (narrow g) (ret i)))
+
+def kodebugBytes (W : Type1) : koProg W := fun (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) =>
+  (fun (g s a l d c u v i f : W) => (out8 be9 (low g) (out8 be9 (low d) (out8 be9 (low (shr (narrow d))) (stream (byte be9) s (narrow d) (byte b00) (ret i))))))
+
+def kokHalt (W : Type1) : koProg W := fun (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) =>
+  (fun (g s a l d c u v i f : W) => (out8 be9 (byte b04) (out8 be9 (byte b01) (out8 be9 (byte b00) (out8 be9 (low g) (out32 bf4 (inc (above (low g) (byte b7e) (byte b7e) (low g))) (fall (byte b00))))))))
+
+def kobootStop (W : Type1) : koProg W := fun (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) =>
+  (fun (g s a l d c u v i f : W) => (sleep i (back3 i)))
+
+def kokIdle (W : Type1) : koProg W := fun (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) =>
+  (fun (g s a l d c u v i f : W) => (sleep (byte b01) (ret (byte b00))))
+
+# Prefix one instruction, preserving the full register continuation.
+def koStep (W O : Type1) (R : XTape -> koRegs W O -> Prop) (op : XTape)
+    (step : koRegs W O -> koRegs W O) : Prop :=
+  forall (xs : XTape) (k : koRegs W O), R xs k -> R (xJoin op xs) (step k)
+
+def koThree (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a (byte b03) d c u v i f)
+
+def koSend (W O : Type1) (out8 : XByte -> W -> O -> O) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (out8 be9 l (k g s a l d c u v i f))
+
+def koOne (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a (byte b01) d c u v i f)
+
+def koZero (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s (byte b00) (byte b00) d c u v i f)
+
+def koArg (W O : Type1) (low : W -> W) (narrow : W -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s (narrow g) (low g) d c u v i f)
+
+def koBurst (W O : Type1) (out32 : XByte -> W -> O -> O) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (out32 be8 a (k g s a l d c u v i f))
+
+def koCount (W O : Type1) (narrow : W -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a l d (narrow d) u v i f)
+
+def koLen (W O : Type1) (low : W -> W) (narrow : W -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s (narrow d) (low d) d c u v i f)
+
+def koShift (W O : Type1) (low : W -> W) (shr : W -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s (shr a) (low (shr a)) d c u v i f)
+
+def koPort (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a l (byte be9) c u v i f)
+
+def koCld (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a l d c u v i (byte b00))
+
+def koRep (W O : Type1) (stream : W -> W -> W -> W -> O -> O) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (stream d s c f (k g s a l d c u v i f))
+
+def koCli (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a l d c u v (byte b00) f)
+
+def koFour (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a (byte b04) d c u v i f)
+
+def koZx (W O : Type1) (low : W -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s (low g) (low g) d c u v i f)
+
+def koLimit (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a l (byte b7e) c u v i f)
+
+def koCmp (W O : Type1) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a l d c a d i f)
+
+def koCmova (W O : Type1) (low : W -> W) (above : W -> W -> W -> W -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s (above u v d a) (low (above u v d a)) d c u v i f)
+
+def koPlus (W O : Type1) (low : W -> W) (inc : W -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s (inc a) (low (inc a)) d c u v i f)
+
+def koExit (W O : Type1) (out32 : XByte -> W -> O -> O) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (out32 bf4 a (k g s a l d c u v i f))
+
+def koHlt (W O : Type1) (sleep : W -> O -> O) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (sleep i (k g s a l d c u v i f))
+
+def koSti (W O : Type1) (byte : XByte -> W) (k : koRegs W O) : koRegs W O :=
+  fun (g s a l d c u v i f : W) => (k g s a l d c u v (byte b01) f)
+
+def koRun (W : Type1) (b : XTape) (p : koProg W) : Prop := forall (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) (R : XTape -> koRegs W O -> Prop)
+    (three : koStep W O R (x2 bb0 b03) (koThree W O byte))
+    (send : koStep W O R (x2 be6 be9) (koSend W O out8))
+    (one : koStep W O R (x2 bb0 b01) (koOne W O byte))
+    (zero : koStep W O R (x2 b31 bc0) (koZero W O byte))
+    (arg : koStep W O R (x2 b89 bf8) (koArg W O low narrow))
+    (retOp : R (x1 bc3)
+      (fun (g s a l d c u v i f : W) => ret i))
+    (burst : koStep W O R (x2 be7 be8) (koBurst W O out32))
+    (count : koStep W O R (x2 b89 bd1) (koCount W O narrow))
+    (len : koStep W O R (x2 b89 bd0) (koLen W O low narrow))
+    (shift : koStep W O R (x3 bc1 be8 b08) (koShift W O low shr))
+    (port : koStep W O R (x5 bba be9 b00 b00 b00) (koPort W O byte))
+    (cld : koStep W O R (x1 bfc) (koCld W O byte))
+    (rep : koStep W O R (x2 bf3 b6e) (koRep W O stream))
+    (cli : koStep W O R (x1 bfa) (koCli W O byte))
+    (four : koStep W O R (x2 bb0 b04) (koFour W O byte))
+    (zx : koStep W O R (x4 b40 b0f bb6 bc7) (koZx W O low))
+    (limit : koStep W O R (x5 bba b7e b00 b00 b00) (koLimit W O byte))
+    (cmp : koStep W O R (x2 b39 bd0) (koCmp W O))
+    (cmova : koStep W O R (x3 b0f b47 bc2) (koCmova W O low above))
+    (plus : koStep W O R (x2 bff bc0) (koPlus W O low inc))
+    (exit : koStep W O R (x2 be7 bf4) (koExit W O out32))
+    (done : R poEmpty
+      (fun (g s a l d c u v i f : W) => fall i))
+    (hlt : koStep W O R (x1 bf4) (koHlt W O sleep))
+    (jmp : R (x2 beb bfd)
+      (fun (g s a l d c u v i f : W) => back3 i))
+    (sti : koStep W O R (x1 bfb) (koSti W O byte)),
+  R b (p O byte low narrow shr inc above out8 out32 stream sleep ret fall back3)
+
+# Batch elimination only for constructing evidence. Not part of koRun or koD.
+theorem koDerive (W : Type1) (b : XTape) (p : koProg W)
+    (pick : forall (S : XTape -> koProg W -> Prop)
+    (hputByte : S entryputByte (koputByte W))
+    (hburstBytes : S entryburstBytes (koburstBytes W))
+    (hdebugBytes : S entrydebugBytes (kodebugBytes W))
+    (hkHalt : S entrykHalt (kokHalt W))
+    (hbootStop : S entrybootStop (kobootStop W))
+    (hkIdle : S entrykIdle (kokIdle W)), S b p) : koRun W b p :=
+  fun (O : Type1) (byte : XByte -> W)
+    (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (out8 out32 : XByte -> W -> O -> O) (stream : W -> W -> W -> W -> O -> O)
+    (sleep : W -> O -> O) (ret fall back3 : W -> O) (R : XTape -> koRegs W O -> Prop)
+    (three : koStep W O R (x2 bb0 b03) (koThree W O byte))
+    (send : koStep W O R (x2 be6 be9) (koSend W O out8))
+    (one : koStep W O R (x2 bb0 b01) (koOne W O byte))
+    (zero : koStep W O R (x2 b31 bc0) (koZero W O byte))
+    (arg : koStep W O R (x2 b89 bf8) (koArg W O low narrow))
+    (retOp : R (x1 bc3)
+      (fun (g s a l d c u v i f : W) => ret i))
+    (burst : koStep W O R (x2 be7 be8) (koBurst W O out32))
+    (count : koStep W O R (x2 b89 bd1) (koCount W O narrow))
+    (len : koStep W O R (x2 b89 bd0) (koLen W O low narrow))
+    (shift : koStep W O R (x3 bc1 be8 b08) (koShift W O low shr))
+    (port : koStep W O R (x5 bba be9 b00 b00 b00) (koPort W O byte))
+    (cld : koStep W O R (x1 bfc) (koCld W O byte))
+    (rep : koStep W O R (x2 bf3 b6e) (koRep W O stream))
+    (cli : koStep W O R (x1 bfa) (koCli W O byte))
+    (four : koStep W O R (x2 bb0 b04) (koFour W O byte))
+    (zx : koStep W O R (x4 b40 b0f bb6 bc7) (koZx W O low))
+    (limit : koStep W O R (x5 bba b7e b00 b00 b00) (koLimit W O byte))
+    (cmp : koStep W O R (x2 b39 bd0) (koCmp W O))
+    (cmova : koStep W O R (x3 b0f b47 bc2) (koCmova W O low above))
+    (plus : koStep W O R (x2 bff bc0) (koPlus W O low inc))
+    (exit : koStep W O R (x2 be7 bf4) (koExit W O out32))
+    (done : R poEmpty
+      (fun (g s a l d c u v i f : W) => fall i))
+    (hlt : koStep W O R (x1 bf4) (koHlt W O sleep))
+    (jmp : R (x2 beb bfd)
+      (fun (g s a l d c u v i f : W) => back3 i))
+    (sti : koStep W O R (x1 bfb) (koSti W O byte)) =>
+  pick (fun (x : XTape) (y : koProg W) => R x (y O byte low narrow shr inc above out8 out32 stream sleep ret fall back3))
+    (poputByte W O byte low narrow shr inc above out8 out32 stream sleep ret fall back3 R three send one zero arg retOp)
+    (poburstBytes W O byte low narrow shr inc above out8 out32 stream sleep ret fall back3 R arg burst retOp)
+    (podebugBytes W O byte low narrow shr inc above out8 out32 stream sleep ret fall back3 R arg send count len shift port cld rep retOp)
+    (pokHalt W O byte low narrow shr inc above out8 out32 stream sleep ret fall back3 R cli four send one zero arg zx limit cmp cmova plus exit done)
+    (pobootStop W O byte low narrow shr inc above out8 out32 stream sleep ret fall back3 R hlt jmp)
+    (pokIdle W O byte low narrow shr inc above out8 out32 stream sleep ret fall back3 R sti hlt cli retOp)
+
+# send/wide append ordered OUT8/32 events. rep reads DS:[RSI] from
+# current RAM and emits in DF order. Device exit cuts the observed trace
+# at f4, continuation models returning hardware. sleep records HLT with IF,
+# suspends or resumes once with preserved context and updated M. No liveness.
+# stop is fetched next RIP after kHalt and start of entrybootStop, the latter's
+# JMP target (stop+3-3). Backedge is one iteration, not termination.
+# All endpoints have IF clear on these ranges. Only projected results live.
+def koLift (W M : Type1) (e : XEnv W M XTest) (stop : W)
+    (byte : XByte -> W) (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (send wide : XByte -> W -> M -> M) (rep : W -> W -> W -> W -> M -> M)
+    (sleep : W -> (M -> XTest) -> M -> XTest) (p : koProg W) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let z := byte b00;
+  p (M -> XTest) byte low narrow shr inc above
+    (fun (port : XByte) (v : W) (next : M -> XTest) (t : M) => next (send port v t))
+    (fun (port : XByte) (v : W) (next : M -> XTest) (t : M) => next (wide port v t))
+    (fun (port src count df : W) (next : M -> XTest) (t : M) => next (rep port src count df t))
+    sleep
+    (fun (i : W) (t : M) => xRet W M XTest e k t bp sp pc ax di si dx cx r8 r9 cf zf)
+    (fun (i : W) (t : M) => k t bp sp stop ax di si dx cx r8 r9 cf zf)
+    (fun (i : W) (t : M) => k t bp sp stop ax di si dx cx r8 r9 cf zf)
+    di si (narrow ax) (low ax) dx cx z z z z m
+
+def koD (W M : Type1) (e : XEnv W M XTest) (stop : W)
+    (byte : XByte -> W) (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (send wide : XByte -> W -> M -> M) (rep : W -> W -> W -> W -> M -> M)
+    (sleep : W -> (M -> XTest) -> M -> XTest)  : KDecode W M :=
+  fun (b : XTape) (u : KOp W M) => forall (P : KOp W M -> Prop),
+    (forall (p : koProg W), koRun W b p -> P (koLift W M e stop byte low narrow shr inc above send wide rep sleep p)) -> P u
+
+# A single seal for all output plans. Input projections are identities
+# on these continuations, checked separately at each specialization.
+def koReady (b : XTape) (input : XStep) (plan : forall (W : Type1), koProg W) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (stop : W)
+    (byte : XByte -> W) (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (send wide : XByte -> W -> M -> M) (rep : W -> W -> W -> W -> M -> M)
+    (sleep : W -> (M -> XTest) -> M -> XTest),
+    KReady W M (koD W M e stop byte low narrow shr inc above send wide rep sleep) e b input xDrop
+      (kAfter W M e (koLift W M e stop byte low narrow shr inc above send wide rep sleep (plan W)) xDrop)
+
+def koReads (input : XStep) (plan : forall (W : Type1), koProg W) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (stop : W)
+    (byte : XByte -> W) (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (send wide : XByte -> W -> M -> M) (rep : W -> W -> W -> W -> M -> M)
+    (sleep : W -> (M -> XTest) -> M -> XTest),
+      KReads W M input (kAfter W M e (koLift W M e stop byte low narrow shr inc above send wide rep sleep (plan W)) xDrop)
+
+theorem koSeal (b : XTape) (input : XStep) (plan : forall (W : Type1), koProg W)
+    (run : forall (W : Type1), koRun W b (plan W))
+    (reads : koReads input plan) : koReady b input plan :=
+  fun (W M : Type1) (e : XEnv W M XTest) (stop : W)
+    (byte : XByte -> W) (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (send wide : XByte -> W -> M -> M) (rep : W -> W -> W -> W -> M -> M)
+    (sleep : W -> (M -> XTest) -> M -> XTest) =>
+  let lift := koLift W M e stop byte low narrow shr inc above send wide rep sleep;
+  kSeal W M (koD W M e stop byte low narrow shr inc above send wide rep sleep) e b input xDrop (lift (plan W))
+    (fun (P : KOp W M -> Prop) (use : forall (p : koProg W), koRun W b p -> P (lift p)) =>
+      use (plan W) (run W))
+    xVisibleArg0 (reads W M e stop byte low narrow shr inc above send wide rep sleep)
+
+# Reflexivity specializes to the required projection equality only when
+# the selected plan ignores all discarded inputs.
+theorem koSelf (plan : forall (W : Type1), koProg W) : koReads xId plan :=
+  fun (W M : Type1) (e : XEnv W M XTest) (stop : W)
+    (byte : XByte -> W) (low narrow shr inc : W -> W) (above : W -> W -> W -> W -> W)
+    (send wide : XByte -> W -> M -> M) (rep : W -> W -> W -> W -> M -> M)
+    (sleep : W -> (M -> XTest) -> M -> XTest)
+      (v : XEnv W M XTest) (k : XOut W M XTest) =>
+      xTrivial W M (kAfter W M e (koLift W M e stop byte low narrow shr inc above send wide rep sleep (plan W)) xDrop k)
+
+theorem koputByteReady : koReady entryputByte xArg1 koputByte :=
+  koSeal entryputByte xArg1 koputByte
+    (fun (W : Type1) => koDerive W entryputByte (koputByte W)
+      (fun (S : XTape -> koProg W -> Prop)
+        (hputByte : S entryputByte (koputByte W))
+        (hburstBytes : S entryburstBytes (koburstBytes W))
+        (hdebugBytes : S entrydebugBytes (kodebugBytes W))
+        (hkHalt : S entrykHalt (kokHalt W))
+        (hbootStop : S entrybootStop (kobootStop W))
+        (hkIdle : S entrykIdle (kokIdle W)) => hputByte))
+    (koSelf koputByte)
+
+theorem koburstBytesReady : koReady entryburstBytes xArg1 koburstBytes :=
+  koSeal entryburstBytes xArg1 koburstBytes
+    (fun (W : Type1) => koDerive W entryburstBytes (koburstBytes W)
+      (fun (S : XTape -> koProg W -> Prop)
+        (hputByte : S entryputByte (koputByte W))
+        (hburstBytes : S entryburstBytes (koburstBytes W))
+        (hdebugBytes : S entrydebugBytes (kodebugBytes W))
+        (hkHalt : S entrykHalt (kokHalt W))
+        (hbootStop : S entrybootStop (kobootStop W))
+        (hkIdle : S entrykIdle (kokIdle W)) => hburstBytes))
+    (koSelf koburstBytes)
+
+theorem kodebugBytesReady : koReady entrydebugBytes xArg3 kodebugBytes :=
+  koSeal entrydebugBytes xArg3 kodebugBytes
+    (fun (W : Type1) => koDerive W entrydebugBytes (kodebugBytes W)
+      (fun (S : XTape -> koProg W -> Prop)
+        (hputByte : S entryputByte (koputByte W))
+        (hburstBytes : S entryburstBytes (koburstBytes W))
+        (hdebugBytes : S entrydebugBytes (kodebugBytes W))
+        (hkHalt : S entrykHalt (kokHalt W))
+        (hbootStop : S entrybootStop (kobootStop W))
+        (hkIdle : S entrykIdle (kokIdle W)) => hdebugBytes))
+    (koSelf kodebugBytes)
+
+theorem kokHaltReady : koReady entrykHalt xArg1 kokHalt :=
+  koSeal entrykHalt xArg1 kokHalt
+    (fun (W : Type1) => koDerive W entrykHalt (kokHalt W)
+      (fun (S : XTape -> koProg W -> Prop)
+        (hputByte : S entryputByte (koputByte W))
+        (hburstBytes : S entryburstBytes (koburstBytes W))
+        (hdebugBytes : S entrydebugBytes (kodebugBytes W))
+        (hkHalt : S entrykHalt (kokHalt W))
+        (hbootStop : S entrybootStop (kobootStop W))
+        (hkIdle : S entrykIdle (kokIdle W)) => hkHalt))
+    (koSelf kokHalt)
+
+theorem kobootStopReady : koReady entrybootStop xArg0 kobootStop :=
+  koSeal entrybootStop xArg0 kobootStop
+    (fun (W : Type1) => koDerive W entrybootStop (kobootStop W)
+      (fun (S : XTape -> koProg W -> Prop)
+        (hputByte : S entryputByte (koputByte W))
+        (hburstBytes : S entryburstBytes (koburstBytes W))
+        (hdebugBytes : S entrydebugBytes (kodebugBytes W))
+        (hkHalt : S entrykHalt (kokHalt W))
+        (hbootStop : S entrybootStop (kobootStop W))
+        (hkIdle : S entrykIdle (kokIdle W)) => hbootStop))
+    (koSelf kobootStop)
+
+theorem kokIdleReady : koReady entrykIdle xArg0 kokIdle :=
+  koSeal entrykIdle xArg0 kokIdle
+    (fun (W : Type1) => koDerive W entrykIdle (kokIdle W)
+      (fun (S : XTape -> koProg W -> Prop)
+        (hputByte : S entryputByte (koputByte W))
+        (hburstBytes : S entryburstBytes (koburstBytes W))
+        (hdebugBytes : S entrydebugBytes (kodebugBytes W))
+        (hkHalt : S entrykHalt (kokHalt W))
+        (hbootStop : S entrybootStop (kobootStop W))
+        (hkIdle : S entrykIdle (kokIdle W)) => hkIdle))
+    (koSelf kokIdle)

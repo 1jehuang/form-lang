@@ -1,0 +1,41 @@
+import Trace
+
+# A machine operation specialized to the chosen hardware and continuation
+# model. It includes the fetch fall-through, if needed. Unlike XStep this
+# need not be polymorphic in memory: the same M may include real device
+# inputs, the extended register file, and a history of emitted events.
+def KOp (W M : Type1) : Type2 := XOut W M XTest -> XOut W M XTest
+def kRun (W M : Type1) (p : KOp W M) (s : XState W M) : XState W M :=
+  fun (k : XOut W M XTest) => s (p k)
+def kAfter (W M : Type1) (e : XEnv W M XTest) (u : KOp W M) (o : XStep) : KOp W M :=
+  fun (k : XOut W M XTest) => u (o W M XTest e k)
+def KDecode (W M : Type1) : Type2 := XTape -> KOp W M -> Prop
+def KReads (W M : Type1) (i : XStep) (p : KOp W M) : Prop :=
+  forall (v : XEnv W M XTest) (k : XOut W M XTest), XOutEq W M (i W M XTest v (p k)) (p k)
+
+theorem kReadsId (W M : Type1) (p : KOp W M) : KReads W M xId p :=
+  fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M (p k)
+
+# A certificate contains an actual byte derivation and its exact source
+# action after observing only the declared outputs. The input condition
+# is proved independently: a caller need supply only the live operands.
+def KReady (W M : Type1) (d : KDecode W M) (e : XEnv W M XTest) (b : XTape)
+    (i o : XStep) (p : KOp W M) : Prop := forall (P : KOp W M -> Prop),
+  (forall (u : KOp W M), d b u -> XVisible o -> KReads W M i (kAfter W M e u o) ->
+    P (kAfter W M e u o)) -> P p
+
+theorem kSeal (W M : Type1) (d : KDecode W M) (e : XEnv W M XTest) (b : XTape)
+    (i o : XStep) (u : KOp W M) (decode : d b u) (vis : XVisible o)
+    (reads : KReads W M i (kAfter W M e u o)) : KReady W M d e b i o (kAfter W M e u o) :=
+  fun (P : KOp W M -> Prop)
+    (use : forall (r : KOp W M), d b r -> XVisible o -> KReads W M i (kAfter W M e r o) ->
+      P (kAfter W M e r o)) => use u decode vis reads
+
+theorem kUncut (W M : Type1) (d : KDecode W M) (e : XEnv W M XTest) (b : XTape)
+    (u : KOp W M) (decode : d b u) : KReady W M d e b xId xId u :=
+  kSeal W M d e b xId xId u decode xVisibleId (kReadsId W M u)
+
+theorem kInclude (W M : Type1) (d g : KDecode W M) (e : XEnv W M XTest) (b : XTape)
+    (i o : XStep) (p : KOp W M) (inj : forall (a : XTape) (u : KOp W M), d a u -> g a u)
+    (r : KReady W M d e b i o p) : KReady W M g e b i o p :=
+  r (KReady W M g e b i o) (fun (u : KOp W M) (read : d b u) => kSeal W M g e b i o u (inj b u read))
