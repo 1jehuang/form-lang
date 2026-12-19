@@ -1,0 +1,111 @@
+import NatLin
+
+# Declarative term kernel pieces used by the KernelLevel chain. Port of the
+# definitions of FormLang/Stage2/TermRules.lean (legacy Lean, frozen):
+# Term, shift, subst, NotLam, Normal, Scoped, Red, Conv, piLevel, Typing.
+# Terms are already expanded and local indices start at one. This is a
+# typing judgment, not a consistency proof. Lean `List Term` and `Option`
+# become monomorphic native families. `Γ[i]? = some a` is `ktGet G i = ktSome a`.
+# Only Typing_sort and Typing_pi are used downstream. The TermRules lemmas
+# Scoped.mono/shift/subst, Red.scoped, Typing.scoped and the Decl/Checked
+# table are not needed by KernelLevel and are not ported here.
+
+def KTerm : Type := %type
+def ksort : Nat -> KTerm := %ctor
+def kvar : Nat -> KTerm := %ctor
+def kpi : KTerm -> KTerm -> KTerm := %ctor
+def klam : KTerm -> KTerm -> KTerm := %ctor
+def kapp : KTerm -> KTerm -> KTerm := %ctor
+def ktRec : forall (C : KTerm -> Type), (forall (u : Nat), C (ksort u)) -> (forall (i : Nat), C (kvar i)) ->
+  (forall (a b : KTerm), C a -> C b -> C (kpi a b)) -> (forall (a b : KTerm), C a -> C b -> C (klam a b)) ->
+  (forall (f x : KTerm), C f -> C x -> C (kapp f x)) -> forall (t : KTerm), C t := %rec
+def ktInd : forall (C : KTerm -> Prop), (forall (u : Nat), C (ksort u)) -> (forall (i : Nat), C (kvar i)) ->
+  (forall (a b : KTerm), C a -> C b -> C (kpi a b)) -> (forall (a b : KTerm), C a -> C b -> C (klam a b)) ->
+  (forall (f x : KTerm), C f -> C x -> C (kapp f x)) -> forall (t : KTerm), C t := %rec
+
+# Raise every index free at the cutoff. A binder binds only in its body.
+def ktShiftF : KTerm -> Nat -> Nat -> KTerm := ktRec (fun (t : KTerm) => Nat -> Nat -> KTerm)
+  (fun (u : Nat) (n cut : Nat) => ksort u)
+  (fun (i : Nat) (n cut : Nat) => kvar (pick Nat (leb i cut) i (add i n)))
+  (fun (a b : KTerm) (ra rb : Nat -> Nat -> KTerm) (n cut : Nat) => kpi (ra n cut) (rb n (succ cut)))
+  (fun (a b : KTerm) (ra rb : Nat -> Nat -> KTerm) (n cut : Nat) => klam (ra n cut) (rb n (succ cut)))
+  (fun (f x : KTerm) (rf rx : Nat -> Nat -> KTerm) (n cut : Nat) => kapp (rf n cut) (rx n cut))
+def ktShift (t : KTerm) (n cut : Nat) : KTerm := ktShiftF t n cut
+
+# Raw capture-avoiding substitution. The deleted binder was at cut + 1.
+def ktSubstF : KTerm -> KTerm -> Nat -> KTerm := ktRec (fun (t : KTerm) => KTerm -> Nat -> KTerm)
+  (fun (u : Nat) (x : KTerm) (cut : Nat) => ksort u)
+  (fun (i : Nat) (x : KTerm) (cut : Nat) =>
+    pick KTerm (leb i cut) (kvar i) (pick KTerm (beq i (succ cut)) (ktShift x cut zero) (kvar (natSub i one))))
+  (fun (a b : KTerm) (ra rb : KTerm -> Nat -> KTerm) (x : KTerm) (cut : Nat) => kpi (ra x cut) (rb x (succ cut)))
+  (fun (a b : KTerm) (ra rb : KTerm -> Nat -> KTerm) (x : KTerm) (cut : Nat) => klam (ra x cut) (rb x (succ cut)))
+  (fun (f y : KTerm) (rf ry : KTerm -> Nat -> KTerm) (x : KTerm) (cut : Nat) => kapp (rf x cut) (ry x cut))
+def ktSubst (t x : KTerm) (cut : Nat) : KTerm := ktSubstF t x cut
+
+def ktNotLam : KTerm -> Prop := ktRec (fun (t : KTerm) => Prop)
+  (fun (u : Nat) => Truth) (fun (i : Nat) => Truth)
+  (fun (a b : KTerm) (ra rb : Prop) => Truth) (fun (a b : KTerm) (ra rb : Prop) => Falsity)
+  (fun (f x : KTerm) (rf rx : Prop) => Truth)
+def ktNormal : KTerm -> Prop := ktRec (fun (t : KTerm) => Prop)
+  (fun (u : Nat) => Truth) (fun (i : Nat) => Truth)
+  (fun (a b : KTerm) (ra rb : Prop) => And ra rb) (fun (a b : KTerm) (ra rb : Prop) => And ra rb)
+  (fun (f x : KTerm) (rf rx : Prop) => And rf (And rx (ktNotLam f)))
+# Rules out index zero as well as dangling free variables.
+def ktScopedF : KTerm -> Nat -> Prop := ktRec (fun (t : KTerm) => Nat -> Prop)
+  (fun (u : Nat) (d : Nat) => Truth)
+  (fun (i : Nat) (d : Nat) => And (Lt zero i) (Le i d))
+  (fun (a b : KTerm) (ra rb : Nat -> Prop) (d : Nat) => And (ra d) (rb (succ d)))
+  (fun (a b : KTerm) (ra rb : Nat -> Prop) (d : Nat) => And (ra d) (rb (succ d)))
+  (fun (f x : KTerm) (rf rx : Nat -> Prop) (d : Nat) => And (rf d) (rx d))
+def ktScoped (d : Nat) (t : KTerm) : Prop := ktScopedF t d
+
+# Directed compatible beta reduction. No reference to a checker or fuel.
+inductive KRed : KTerm -> KTerm -> Prop where
+  | refl (t : KTerm) : KRed t t
+  | trans (t r s : KTerm) (h1 : KRed t r) (h2 : KRed r s) : KRed t s
+  | beta (a b x : KTerm) : KRed (kapp (klam a b) x) (ktSubst b x zero)
+  | pi (a b c d : KTerm) (h1 : KRed a c) (h2 : KRed b d) : KRed (kpi a b) (kpi c d)
+  | lam (a b c d : KTerm) (h1 : KRed a c) (h2 : KRed b d) : KRed (klam a b) (klam c d)
+  | app (f x g y : KTerm) (h1 : KRed f g) (h2 : KRed x y) : KRed (kapp f x) (kapp g y)
+
+inductive KConv : KTerm -> KTerm -> Prop where
+  | red (t r : KTerm) (h : KRed t r) : KConv t r
+  | symm (t r : KTerm) (h : KConv t r) : KConv r t
+  | trans (t r s : KTerm) (h1 : KConv t r) (h2 : KConv r s) : KConv t s
+
+# Lean `max u v` is `if u <= v then v else u`.
+def nmax (a b : Nat) : Nat := pick Nat (leb a b) b a
+# Impredicative Prop, predicative positive sorts. No cumulativity.
+def piLevel (u v : Nat) : Nat := pick Nat (isZero v) zero (nmax u v)
+
+def KCtx : Type := %type
+def kcnil : KCtx := %ctor
+def kccons : KTerm -> KCtx -> KCtx := %ctor
+def kcRec : forall (C : KCtx -> Type), C kcnil -> (forall (h : KTerm) (t : KCtx), C t -> C (kccons h t)) -> forall (l : KCtx), C l := %rec
+def kcInd : forall (C : KCtx -> Prop), C kcnil -> (forall (h : KTerm) (t : KCtx), C t -> C (kccons h t)) -> forall (l : KCtx), C l := %rec
+def KOpt : Type := %type
+def ktNone : KOpt := %ctor
+def ktSome : KTerm -> KOpt := %ctor
+def koRec : forall (C : KOpt -> Type), C ktNone -> (forall (t : KTerm), C (ktSome t)) -> forall (o : KOpt), C o := %rec
+# Lean `Γ[i]?`.
+def ktGet : KCtx -> Nat -> KOpt := kcRec (fun (l : KCtx) => Nat -> KOpt) (fun (i : Nat) => ktNone)
+  (fun (h : KTerm) (t : KCtx) (r : Nat -> KOpt) (i : Nat) => natRec (fun (x : Nat) => KOpt) (ktSome h) (fun (j : Nat) (s : KOpt) => r j) i)
+
+# The head of the local context is the most recent domain, stored in its
+# outer context. Reading index i + 1 raises by i + 1.
+inductive KTyping : KCtx -> KTerm -> KTerm -> Prop where
+  | sort (G : KCtx) (u : Nat) : KTyping G (ksort u) (ksort (succ u))
+  | var (G : KCtx) (i : Nat) (a : KTerm) (hit : Eq KOpt (ktGet G i) (ktSome a)) : KTyping G (kvar (succ i)) (ktShift a (succ i) zero)
+  | closed (G : KCtx) (t a : KTerm) (h : KTyping kcnil t a) : KTyping G t a
+  | pi (G : KCtx) (a b : KTerm) (u v : Nat) (ha : KTyping G a (ksort u)) (hb : KTyping (kccons a G) b (ksort v)) : KTyping G (kpi a b) (ksort (piLevel u v))
+  | lam (G : KCtx) (a b t : KTerm) (u : Nat) (ha : KTyping G a (ksort u)) (ht : KTyping (kccons a G) t b) : KTyping G (klam a t) (kpi a b)
+  | app (G : KCtx) (a b f x c : KTerm) (hf : KTyping G f (kpi a b)) (hx : KTyping G x a) (red : KRed (ktSubst b x zero) c) (nc : ktNormal c) : KTyping G (kapp f x) c
+  | reduce (G : KCtx) (t a r : KTerm) (h : KTyping G t a) (red : KRed t r) : KTyping G r a
+  | convert (G : KCtx) (t a b : KTerm) (u : Nat) (h : KTyping G t a) (hb : KTyping G b (ksort u)) (c : KConv a b) : KTyping G t b
+
+# Regressions: shift skips bound indices, subst lowers above the hole.
+theorem kt_shift_reg : Eq KTerm (ktShift (kpi (kvar one) (kvar one)) three zero) (kpi (kvar four) (kvar one)) := eq_refl (kpi (kvar four) (kvar one))
+theorem kt_subst_reg : Eq KTerm (ktSubst (kapp (kvar one) (kvar two)) (ksort zero) zero) (kapp (ksort zero) (kvar one)) := eq_refl (kapp (ksort zero) (kvar one))
+theorem kt_pi_level_reg : Eq Nat (piLevel three zero) zero := eq_refl zero
+theorem kt_sort_prop : KTyping kcnil (kpi (ksort zero) (ksort zero)) (ksort (piLevel (succ zero) (succ zero))) :=
+  KTyping_pi kcnil (ksort zero) (ksort zero) (succ zero) (succ zero) (KTyping_sort kcnil zero) (KTyping_sort (kccons (ksort zero) kcnil) zero)

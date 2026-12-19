@@ -468,6 +468,25 @@ which is not a refutation.
    rewrite stack on long runs (XpsPage) and was removed. Unshared lazy
    unfolding under binders past ~10^5 steps cost more than the memoized
    normal form (VPolicy 15 s capped against 89 s uncapped, XpsOs 301).
+   *Choice points and folded majors* (fixing orangutan's ps_hs1 at a
+   closed `K = val KBASE`). Matching a shared unfoldable head used to
+   commit to its arguments. `add (add K M) 8` against
+   `add K (mul 8 (succ R))` then compared `K` with `add K M`, which can
+   only fail by evaluating `K`, and the delta-normal fallback forced
+   2^47 too. Now a same-head pair under an unfoldable head pushes a choice
+   point. If its arguments fail, the checker backtracks and unfolds the
+   head instead. The branch has its own fuel floor (4M below the fuel at
+   entry, when at least 8M remain). Exhausting fuel, heap or the rewrite
+   stack inside a branch backtracks to the innermost choice point (9949)
+   rather than failing the declaration. A pair headed by a recursor
+   follows its last argument through recursor applications. If that
+   chain ends at a folded definition, it unfolds that one and rebuilds
+   the chain with intern, so iota fires on the new constructor. It does
+   this before comparing arguments and before giving up on distinct
+   rigid heads. Every step preserves conversion, so backtracking affects
+   only completeness. Regression: `test-form-budget.py` `choice()`
+   (2^47 cases, a still-rejected wrong variant, and a mutant without
+   the choice point, which must exhaust).
 5. *Call-by-need majors.* A forced recursor major is put in strong normal
    form, memoized per hash-consed node. Without this, whnf leaves the
    major's arguments folded and each later iota step re-unfolds them.

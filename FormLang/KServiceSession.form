@@ -1,0 +1,323 @@
+import KServiceLedger
+
+# Port of FormLang/Sys/KServiceSession.lean, wire sessions over the service.
+#
+# Representation (beyond KService/KServiceLedger notes):
+# - Lean's `KTrace.Call` runs the compiled guest through KInvoke, which is not
+#   yet in Form. Here every theorem takes the call relation `C` as a parameter
+#   with the two facts Session uses: `CRef vm C` (Call.refines) and, for
+#   totality only, `CTot C` (Call.total). Lean's statements are the instance
+#   C := KTrace.Call, vm := engine; discharging CRef/CTot for it is OPEN
+#   until KInvoke is ported. TODO: discharge CRef/CTot for the real Call after
+#   the KInvoke port.
+# - `Frame` is `FR`, List Frame is `SFL`, `Nat × Response` is `TG`, and the
+#   receipt list is `RTL`. The pair from `view` is `OT`.
+# - `Frame.bounds` takes `AllB packet` (Lean's packet is List UInt8, so every
+#   element is a byte). Its owner conjunct (`dec_owner`) needs no hypothesis.
+# - Bank equalities are exact `Eq (N -> Acc)` where Lean's are; only
+#   `rejected_unchanged` is pointwise under `Ext s` (Form has no funext).
+#
+# PROVED here: bounds, Step.total, Step.refines, malformed_unchanged, valid,
+# rejected_unchanged, Run.total, final_bank, noninterference.
+# OPEN: Run.encoded (concludes KTrace.Trace, which needs KInvoke).
+
+def FR : Type := %type
+def fr : N -> BS -> FR := %ctor
+def FRRec : forall (C : FR -> Type), (forall (o : N) (p : BS), C (fr o p)) -> forall (x : FR), C x := %rec
+def FR_o : FR -> N := FRRec (fun (x : FR) => N) (fun (o : N) (p : BS) => o)
+def FR_p : FR -> BS := FRRec (fun (x : FR) => BS) (fun (o : N) (p : BS) => p)
+def fdec : FR -> OReq := fun (f : FR) => wireDecode (FR_o f) (FR_p f)
+
+def oreqInd : forall (C : OReq -> Prop), C OReqNone -> (forall (q : Req), C (OReqSome q)) -> forall (x : OReq), C x := %rec
+def ucInd : forall (C : UC -> Prop), C ucNil -> (forall (h : N) (t : BS), C (ucCons h t)) -> forall (x : UC), C x := %rec
+
+# Decoding keeps the authenticated owner.
+def OwnP : N -> OReq -> Prop := fun (owner : N) (o : OReq) => OReqRec (fun (x : OReq) => Prop) Truth (fun (q : Req) => Eq N (Req_owner q) owner) o
+theorem own_df (owner e i fl s : N) (c : BS) : OwnP owner (DF owner e i fl s c) :=
+  bitInd (fun (b : Bit) => OwnP owner (pick OReq b (pick OReq (eqN (bsLen c) s) (OReqSome (req owner e i c (neq fl k1))) OReqNone) OReqNone))
+    (bitInd (fun (b : Bit) => OwnP owner (pick OReq b (OReqSome (req owner e i c (neq fl k1))) OReqNone)) (eq_refl owner) truth (eqN (bsLen c) s))
+    truth (andB (nle fl k1) (nle s k256))
+theorem own_d3 (owner e fl i : N) : forall (o : ONB), OwnP owner (D3 owner e fl i o) :=
+  onbInd (fun (o : ONB) => OwnP owner (D3 owner e fl i o)) truth
+    (fun (s : N) (c : BS) => @eq_subst OReq (DF owner e i fl s c) (D3 owner e fl i (ONBSome s c)) (OwnP owner)
+      (@eq_symm OReq (D3 owner e fl i (ONBSome s c)) (DF owner e i fl s c) (d3_some owner e fl i s c)) (own_df owner e i fl s c))
+theorem own_d1 (owner e : N) (r0 : BS) : OwnP owner (D1 owner e r0) :=
+  ucInd (fun (u : UC) => OwnP owner (UCRec (fun (l : UC) => OReq) OReqNone (fun (flag : N) (r1 : BS) =>
+      UCRec (fun (l : UC) => OReq) OReqNone (fun (input : N) (rest : BS) => D3 owner e flag input (getW two rest)) (uncons r1)) u))
+    truth
+    (fun (flag : N) (r1 : BS) => ucInd (fun (u : UC) => OwnP owner (UCRec (fun (l : UC) => OReq) OReqNone (fun (input : N) (rest : BS) => D3 owner e flag input (getW two rest)) u))
+      truth (fun (input : N) (rest : BS) => own_d3 owner e flag input (getW two rest)) (uncons r1))
+    (uncons r0)
+theorem dec_owner (owner : N) (packet : BS) (q : Req) (ok : Eq OReq (wireDecode owner packet) (OReqSome q)) : Eq N (Req_owner q) owner :=
+  @eq_subst OReq (wireDecode owner packet) (OReqSome q) (OwnP owner) ok
+    (onbInd (fun (o : ONB) => OwnP owner (D0 owner o)) truth (fun (e : N) (r0 : BS) => own_d1 owner e r0) (getW eight packet))
+
+def Bounds : FR -> Req -> Prop := fun (f : FR) (q : Req) =>
+  And (Eq N (Req_owner q) (FR_o f)) (And (Repr q) (Holds (leb (bsLenU (FR_p f)) PB)))
+theorem frame_bounds (f : FR) (q : Req) (ab : AllB (FR_p f)) (ok : Eq OReq (fdec f) (OReqSome q)) : Bounds f q :=
+  @and_intro (Eq N (Req_owner q) (FR_o f)) (And (Repr q) (Holds (leb (bsLenU (FR_p f)) PB)))
+    (dec_owner (FR_o f) (FR_p f) q ok)
+    (@and_intro (Repr q) (Holds (leb (bsLenU (FR_p f)) PB))
+      (@and_left (Repr q) (And (RBytes q) (BSEq (wireEncode q) (FR_p f)))
+        (@and_right (VEq (Req_owner q) (FR_o f)) (And (Repr q) (And (RBytes q) (BSEq (wireEncode q) (FR_p f))))
+          (iff_mp (ODec (fdec f) q) (Spec (FR_o f) (FR_p f) q) (decode_iff (FR_o f) (FR_p f) ab q)
+            (@eq_subst OReq (OReqSome q) (fdec f) (fun (z : OReq) => ODec z q) (@eq_symm OReq (fdec f) (OReqSome q) ok) (reqeq_refl q)))))
+      (packet_bound (FR_o f) (FR_p f) ab q
+        (@eq_subst OReq (OReqSome q) (fdec f) (fun (z : OReq) => ODec z q) (@eq_symm OReq (fdec f) (OReqSome q) ok) (reqeq_refl q))))
+
+# ---------------------------------------------------------------------------
+# Steps.
+def CRef : (N -> BS -> ON) -> (Acc -> Req -> RA -> Prop) -> Prop := fun (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) =>
+  forall (a : Acc) (q : Req) (o : RA), C a q o -> Eq RA o (dispatch vm a q)
+def CTot : (Acc -> Req -> RA -> Prop) -> Prop := fun (C : Acc -> Req -> RA -> Prop) => forall (a : Acc) (q : Req), Ex RA (C a q)
+
+def SStep : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> FR -> Resp -> (N -> Acc) -> Prop :=
+  fun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) =>
+    forall (Q : Resp -> (N -> Acc) -> Prop),
+      (Eq OReq (fdec f) OReqNone -> Q rejected s) ->
+      (forall (q : Req) (out : RA), Eq OReq (fdec f) (OReqSome q) -> C (s (Req_owner q)) q out -> Q (RA_r out) (bupd s q (RA_a out))) ->
+      Q r t
+
+def sapp : (N -> BS -> ON) -> (N -> Acc) -> FR -> RBk := fun (vm : N -> BS -> ON) (s : N -> Acc) (f : FR) =>
+  OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (q : Req) => applyOne vm s q) (fdec f)
+
+theorem step_total (C : Acc -> Req -> RA -> Prop) (ct : CTot C) (s : N -> Acc) (f : FR) :
+    Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)) :=
+  oreqInd (fun (o : OReq) => Eq OReq (fdec f) o -> Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)))
+    (fun (bad : Eq OReq (fdec f) OReqNone) =>
+      @ex_intro Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)) rejected
+        (@ex_intro (N -> Acc) (fun (t : N -> Acc) => SStep C s f rejected t) s
+          (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec f) OReqNone -> Q rejected s)
+             (d : forall (q : Req) (out : RA), Eq OReq (fdec f) (OReqSome q) -> C (s (Req_owner q)) q out -> Q (RA_r out) (bupd s q (RA_a out))) => m bad)))
+    (fun (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) =>
+      ct (s (Req_owner q)) q (Ex Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)))
+        (fun (out : RA) (c : C (s (Req_owner q)) q out) =>
+          @ex_intro Resp (fun (r : Resp) => Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)) (RA_r out)
+            (@ex_intro (N -> Acc) (fun (t : N -> Acc) => SStep C s f (RA_r out) t) (bupd s q (RA_a out))
+              (fun (Q : Resp -> (N -> Acc) -> Prop) (m : Eq OReq (fdec f) OReqNone -> Q rejected s)
+                 (d : forall (q2 : Req) (o2 : RA), Eq OReq (fdec f) (OReqSome q2) -> C (s (Req_owner q2)) q2 o2 -> Q (RA_r o2) (bupd s q2 (RA_a o2))) => d q out ok c))))
+    (fdec f) (eq_refl (fdec f))
+
+def SRef : (N -> BS -> ON) -> (N -> Acc) -> FR -> Resp -> (N -> Acc) -> Prop := fun (vm : N -> BS -> ON) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) =>
+  Eq RBk (rbk r t) (sapp vm s f)
+theorem dec_ok (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (f : FR) (q : Req) (out : RA)
+    (ok : Eq OReq (fdec f) (OReqSome q)) (c : C (s (Req_owner q)) q out) : SRef vm s f (RA_r out) (bupd s q (RA_a out)) :=
+  @eq_subst RA (dOwn vm s q) out (fun (z : RA) => Eq RBk (rbk (RA_r z) (bupd s q (RA_a z))) (sapp vm s f))
+    (@eq_symm RA out (dOwn vm s q) (cr (s (Req_owner q)) q out c))
+    (@eq_subst OReq (OReqSome q) (fdec f) (fun (z : OReq) => Eq RBk (rbk (RA_r (dOwn vm s q)) (bupd s q (RA_a (dOwn vm s q)))) (OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (p : Req) => applyOne vm s p) z))
+      (@eq_symm OReq (fdec f) (OReqSome q) ok)
+      (@eq_symm RBk (applyOne vm s q) (rbk (RA_r (dOwn vm s q)) (bupd s q (RA_a (dOwn vm s q)))) (apply_eq vm s q)))
+theorem step_refines (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc)
+    (h : SStep C s f r t) : SRef vm s f r t :=
+  h (SRef vm s f)
+    (fun (bad : Eq OReq (fdec f) OReqNone) =>
+      @eq_subst OReq OReqNone (fdec f) (fun (z : OReq) => Eq RBk (rbk rejected s) (OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (p : Req) => applyOne vm s p) z))
+        (@eq_symm OReq (fdec f) OReqNone bad) (eq_refl (rbk rejected s)))
+    (fun (q : Req) (out : RA) (ok : Eq OReq (fdec f) (OReqSome q)) (c : C (s (Req_owner q)) q out) => dec_ok vm C cr s f q out ok c)
+
+theorem malformed_unchanged (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc)
+    (h : SStep C s f r t) (bad : Eq OReq (fdec f) OReqNone) : And (Eq Resp r rejected) (Eq (N -> Acc) t s) :=
+  @eq_subst OReq OReqNone (fdec f) (fun (z : OReq) => Eq RBk (rbk r t) (OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (p : Req) => applyOne vm s p) z) -> And (Eq Resp r rejected) (Eq (N -> Acc) t s))
+    (@eq_symm OReq (fdec f) OReqNone bad)
+    (fun (e : Eq RBk (rbk r t) (rbk rejected s)) =>
+      @and_intro (Eq Resp r rejected) (Eq (N -> Acc) t s) (@eq_congr RBk Resp (rbk r t) (rbk rejected s) RBk_r e) (@eq_congr RBk (N -> Acc) (rbk r t) (rbk rejected s) RBk_s e))
+    (step_refines vm C cr s f r t h)
+
+theorem step_valid (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (q : Req)
+    (h : SStep C s f r t) (ok : Eq OReq (fdec f) (OReqSome q)) : Eq RBk (rbk r t) (applyOne vm s q) :=
+  @eq_subst OReq (fdec f) (OReqSome q) (fun (z : OReq) => Eq RBk (rbk r t) (OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (p : Req) => applyOne vm s p) z))
+    ok (step_refines vm C cr s f r t h)
+
+theorem step_rejected_unchanged (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (f : FR) (t : N -> Acc) (ext : Ext s)
+    (h : SStep C s f rejected t) : forall (j : N), Eq Acc (t j) (s j) :=
+  oreqInd (fun (o : OReq) => Eq OReq (fdec f) o -> forall (j : N), Eq Acc (t j) (s j))
+    (fun (bad : Eq OReq (fdec f) OReqNone) (j : N) =>
+      @eq_congr (N -> Acc) Acc t s (fun (b : N -> Acc) => b j) (@and_right (Eq Resp rejected rejected) (Eq (N -> Acc) t s) (malformed_unchanged vm C cr s f rejected t h bad)))
+    (fun (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) (j : N) =>
+      @eq_trans Acc (t j) (RBk_s (applyOne vm s q) j) (s j)
+        (@eq_congr RBk Acc (rbk rejected t) (applyOne vm s q) (fun (z : RBk) => RBk_s z j) (step_valid vm C cr s f rejected t q h ok))
+        (rejected_unchanged vm s q ext
+          (@eq_symm Resp rejected (RBk_r (applyOne vm s q)) (@eq_congr RBk Resp (rbk rejected t) (applyOne vm s q) RBk_r (step_valid vm C cr s f rejected t q h ok))) j))
+    (fdec f) (eq_refl (fdec f))
+
+# ---------------------------------------------------------------------------
+# Runs: one tagged receipt per frame, including malformed submissions.
+def SFL : Type := %type
+def fnil : SFL := %ctor
+def fcons : FR -> SFL -> SFL := %ctor
+def flRec : forall (C : SFL -> Type), C fnil -> (forall (f : FR) (t : SFL), C t -> C (fcons f t)) -> forall (l : SFL), C l := %rec
+def flInd : forall (C : SFL -> Prop), C fnil -> (forall (f : FR) (t : SFL), C t -> C (fcons f t)) -> forall (l : SFL), C l := %rec
+def TG : Type := %type
+def tg : N -> Resp -> TG := %ctor
+def TGRec : forall (C : TG -> Type), (forall (o : N) (r : Resp), C (tg o r)) -> forall (x : TG), C x := %rec
+def TG_o : TG -> N := TGRec (fun (x : TG) => N) (fun (o : N) (r : Resp) => o)
+def TG_r : TG -> Resp := TGRec (fun (x : TG) => Resp) (fun (o : N) (r : Resp) => r)
+def RTL : Type := %type
+def rtnil : RTL := %ctor
+def rtcons : TG -> RTL -> RTL := %ctor
+def rtlRec : forall (C : RTL -> Type), C rtnil -> (forall (g : TG) (t : RTL), C t -> C (rtcons g t)) -> forall (l : RTL), C l := %rec
+
+def SRun : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop :=
+  fun (C : Acc -> Req -> RA -> Prop) (s0 : N -> Acc) (fs0 : SFL) (rs0 : RTL) (u0 : N -> Acc) =>
+    forall (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop),
+      (forall (s : N -> Acc), R s fnil rtnil s) ->
+      (forall (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc),
+        SStep C s f r t -> R t fs rs u -> R s (fcons f fs) (rtcons (tg (FR_o f) r) rs) u) ->
+      R s0 fs0 rs0 u0
+
+def RunCons : (Acc -> Req -> RA -> Prop) -> (N -> Acc) -> FR -> Resp -> (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop :=
+  fun (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) =>
+    SStep C s f r t -> SRun C t fs rs u -> SRun C s (fcons f fs) (rtcons (tg (FR_o f) r) rs) u
+theorem run_cons (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) : RunCons C s f r t fs rs u :=
+  fun (st : SStep C s f r t) (rest : SRun C t fs rs u) (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (s1 : N -> Acc), R s1 fnil rtnil s1)
+      (c : forall (s1 : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep C s1 f1 r1 t1 -> R t1 fs1 rs1 u1 -> R s1 (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) =>
+    c s f r t fs rs u st (rest R n c)
+
+def RTot : (Acc -> Req -> RA -> Prop) -> SFL -> Prop := fun (C : Acc -> Req -> RA -> Prop) (fs : SFL) =>
+  forall (s : N -> Acc), Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s fs rs u))
+theorem run_total (C : Acc -> Req -> RA -> Prop) (ct : CTot C) : forall (fs : SFL), RTot C fs :=
+  flInd (RTot C)
+    (fun (s : N -> Acc) => @ex_intro RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s fnil rs u)) rtnil
+      (@ex_intro (N -> Acc) (fun (u : N -> Acc) => SRun C s fnil rtnil u) s
+        (fun (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (s1 : N -> Acc), R s1 fnil rtnil s1)
+          (c : forall (s1 : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep C s1 f1 r1 t1 -> R t1 fs1 rs1 u1 -> R s1 (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) => n s)))
+    (fun (f : FR) (fs : SFL) (ih : RTot C fs) (s : N -> Acc) =>
+      step_total C ct s f (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
+        (fun (r : Resp) (e1 : Ex (N -> Acc) (fun (t : N -> Acc) => SStep C s f r t)) =>
+          e1 (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
+            (fun (t : N -> Acc) (st : SStep C s f r t) =>
+              ih t (Ex RTL (fun (rs : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs u)))
+                (fun (rs : RTL) (e2 : Ex (N -> Acc) (fun (u : N -> Acc) => SRun C t fs rs u)) =>
+                  e2 (Ex RTL (fun (rs2 : RTL) => Ex (N -> Acc) (fun (u : N -> Acc) => SRun C s (fcons f fs) rs2 u)))
+                    (fun (u : N -> Acc) (rest : SRun C t fs rs u) =>
+                      @ex_intro RTL (fun (rs2 : RTL) => Ex (N -> Acc) (fun (u2 : N -> Acc) => SRun C s (fcons f fs) rs2 u2)) (rtcons (tg (FR_o f) r) rs)
+                        (@ex_intro (N -> Acc) (fun (u2 : N -> Acc) => SRun C s (fcons f fs) (rtcons (tg (FR_o f) r) rs) u2) u
+                          (run_cons C s f r t fs rs u st rest)))))))
+
+# final_bank: the session bank is the ledger bank of the decoded frames.
+def fdecs : SFL -> QL := flRec (fun (l : SFL) => QL) qnil
+  (fun (f : FR) (t : SFL) (r : QL) => OReqRec (fun (x : OReq) => QL) r (fun (q : Req) => qcons q r) (fdec f))
+def FBP : (N -> BS -> ON) -> (N -> Acc) -> (N -> Acc) -> Resp -> QL -> (N -> Acc) -> OReq -> Prop :=
+  fun (vm : N -> BS -> ON) (s t : N -> Acc) (r : Resp) (X : QL) (u : N -> Acc) (o : OReq) =>
+    Eq RBk (rbk r t) (OReqRec (fun (x : OReq) => RBk) (rbk rejected s) (fun (p : Req) => applyOne vm s p) o) ->
+    Eq (N -> Acc) u (lbank vm t X) ->
+    Eq (N -> Acc) u (lbank vm s (OReqRec (fun (x : OReq) => QL) X (fun (q : Req) => qcons q X) o))
+theorem fb_step (vm : N -> BS -> ON) (s t : N -> Acc) (r : Resp) (X : QL) (u : N -> Acc) : forall (o : OReq), FBP vm s t r X u o :=
+  oreqInd (FBP vm s t r X u)
+    (fun (e : Eq RBk (rbk r t) (rbk rejected s)) (ih : Eq (N -> Acc) u (lbank vm t X)) =>
+      @eq_trans (N -> Acc) u (lbank vm t X) (lbank vm s X) ih
+        (@eq_congr (N -> Acc) (N -> Acc) t s (fun (b : N -> Acc) => lbank vm b X) (@eq_congr RBk (N -> Acc) (rbk r t) (rbk rejected s) RBk_s e)))
+    (fun (q : Req) (e : Eq RBk (rbk r t) (applyOne vm s q)) (ih : Eq (N -> Acc) u (lbank vm t X)) =>
+      @eq_trans (N -> Acc) u (lbank vm t X) (lbank vm (RBk_s (applyOne vm s q)) X) ih
+        (@eq_congr (N -> Acc) (N -> Acc) t (RBk_s (applyOne vm s q)) (fun (b : N -> Acc) => lbank vm b X) (@eq_congr RBk (N -> Acc) (rbk r t) (applyOne vm s q) RBk_s e)))
+theorem final_bank (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (s : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc)
+    (h : SRun C s fs rs u) : Eq (N -> Acc) u (lbank vm s (fdecs fs)) :=
+  h (fun (s1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) => Eq (N -> Acc) u1 (lbank vm s1 (fdecs fs1)))
+    (fun (s1 : N -> Acc) => eq_refl s1)
+    (fun (s1 : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) (st : SStep C s1 f r t) (ih : Eq (N -> Acc) u1 (lbank vm t (fdecs fs1))) =>
+      fb_step vm s1 t r (fdecs fs1) u1 (fdec f) (step_refines vm C cr s1 f r t st) ih)
+
+# ---------------------------------------------------------------------------
+# view, simulate, purge, noninterference.
+def tfil : N -> RTL -> RL := fun (i : N) => rtlRec (fun (l : RTL) => RL) rnil
+  (fun (g : TG) (t : RTL) (r : RL) => pick RL (eqN i (TG_o g)) (rcons (TG_r g) r) r)
+def ffil : N -> SFL -> SFL := fun (i : N) => flRec (fun (l : SFL) => SFL) fnil
+  (fun (f : FR) (t : SFL) (r : SFL) => pick SFL (eqN i (FR_o f)) (fcons f r) r)
+def sview : N -> RTL -> (N -> Acc) -> OT := fun (i : N) (rs : RTL) (t : N -> Acc) => ot (tfil i rs) (t i)
+
+def sout : (N -> BS -> ON) -> Acc -> FR -> RA := fun (vm : N -> BS -> ON) (a : Acc) (f : FR) =>
+  OReqRec (fun (x : OReq) => RA) (ra rejected a) (fun (q : Req) => dispatch vm a q) (fdec f)
+def simulate : (N -> BS -> ON) -> Acc -> SFL -> OT := fun (vm : N -> BS -> ON) (a0 : Acc) (fs : SFL) =>
+  flRec (fun (l : SFL) => Acc -> OT) (fun (a : Acc) => ot rnil a)
+    (fun (f : FR) (t : SFL) (r : Acc -> OT) (a : Acc) =>
+      ot (rcons (RA_r (sout vm a f)) (OT_l (r (RA_a (sout vm a f))))) (OT_a (r (RA_a (sout vm a f))))) fs a0
+
+theorem sout_none (vm : N -> BS -> ON) (a : Acc) (f : FR) (bad : Eq OReq (fdec f) OReqNone) : Eq RA (sout vm a f) (ra rejected a) :=
+  @eq_subst OReq OReqNone (fdec f) (fun (z : OReq) => Eq RA (OReqRec (fun (x : OReq) => RA) (ra rejected a) (fun (q : Req) => dispatch vm a q) z) (ra rejected a))
+    (@eq_symm OReq (fdec f) OReqNone bad) (eq_refl (ra rejected a))
+theorem sout_some (vm : N -> BS -> ON) (a : Acc) (f : FR) (q : Req) (ok : Eq OReq (fdec f) (OReqSome q)) : Eq RA (sout vm a f) (dispatch vm a q) :=
+  @eq_subst OReq (OReqSome q) (fdec f) (fun (z : OReq) => Eq RA (OReqRec (fun (x : OReq) => RA) (ra rejected a) (fun (p : Req) => dispatch vm a p) z) (dispatch vm a q))
+    (@eq_symm OReq (fdec f) (OReqSome q) ok) (eq_refl (dispatch vm a q))
+
+theorem tie (r : Resp) (X : RL) (x : Acc) (d : RA) (W : OT) (er : Eq Resp r (RA_r d)) (ew : Eq OT (ot X x) W) :
+    Eq OT (ot (rcons r X) x) (ot (rcons (RA_r d) (OT_l W)) (OT_a W)) :=
+  @eq_subst OT (ot X x) W (fun (z : OT) => Eq OT (ot (rcons r X) x) (ot (rcons (RA_r d) (OT_l z)) (OT_a z))) ew
+    (@eq_congr Resp OT r (RA_r d) (fun (z : Resp) => ot (rcons z X) x) er)
+
+theorem step_ext (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (ext : Ext s) (h : SStep C s f r t) : Ext t :=
+  h (fun (r1 : Resp) (t1 : N -> Acc) => Ext t1) (fun (bad : Eq OReq (fdec f) OReqNone) => ext)
+    (fun (q : Req) (out : RA) (ok : Eq OReq (fdec f) (OReqSome q)) (c : C (s (Req_owner q)) q out) => bupd_ext s q (RA_a out) ext)
+
+# The pick on `eqN i (FR_o f)` in both the receipt filter and the frame filter.
+def PG : (N -> BS -> ON) -> N -> (N -> Acc) -> FR -> RL -> SFL -> (N -> Acc) -> Resp -> Bit -> Prop :=
+  fun (vm : N -> BS -> ON) (i : N) (s : N -> Acc) (f : FR) (X : RL) (Y : SFL) (u : N -> Acc) (r : Resp) (b : Bit) =>
+    Eq OT (ot (pick RL b (rcons r X) X) (u i)) (simulate vm (s i) (pick SFL b (fcons f Y) Y))
+
+theorem bupd_yes (s : N -> Acc) (q : Req) (x : Acc) (i : N) (h : Holds (eqN i (Req_owner q))) : Eq Acc (bupd s q x i) x :=
+  @eq_subst Bit yes (eqN i (Req_owner q)) (fun (z : Bit) => Eq Acc (pick Acc z x (s i)) x) (@eq_symm Bit (eqN i (Req_owner q)) yes (holds_eq (eqN i (Req_owner q)) h)) (eq_refl x)
+theorem bupd_no (s : N -> Acc) (q : Req) (x : Acc) (i : N) (h : Same (eqN i (Req_owner q)) no) : Eq Acc (bupd s q x i) (s i) :=
+  @eq_subst Bit no (eqN i (Req_owner q)) (fun (z : Bit) => Eq Acc (pick Acc z x (s i)) (s i)) (@eq_symm Bit (eqN i (Req_owner q)) no (h (fun (z : Bit) => Eq Bit (eqN i (Req_owner q)) z) (eq_refl (eqN i (Req_owner q))))) (eq_refl (s i))
+
+theorem pg_bad (vm : N -> BS -> ON) (i : N) (s : N -> Acc) (f : FR) (X : RL) (Y : SFL) (u : N -> Acc) (bad : Eq OReq (fdec f) OReqNone)
+    (ih : Eq OT (ot X (u i)) (simulate vm (s i) Y)) : PG vm i s f X Y u rejected (eqN i (FR_o f)) :=
+  bsplit (eqN i (FR_o f)) (PG vm i s f X Y u rejected)
+    (fun (hy : Holds (eqN i (FR_o f))) =>
+      tie rejected X (u i) (sout vm (s i) f) (simulate vm (RA_a (sout vm (s i) f)) Y)
+        (@eq_symm Resp (RA_r (sout vm (s i) f)) rejected (@eq_congr RA Resp (sout vm (s i) f) (ra rejected (s i)) RA_r (sout_none vm (s i) f bad)))
+        (@eq_trans OT (ot X (u i)) (simulate vm (s i) Y) (simulate vm (RA_a (sout vm (s i) f)) Y) ih
+          (@eq_congr Acc OT (s i) (RA_a (sout vm (s i) f)) (fun (a : Acc) => simulate vm a Y)
+            (@eq_symm Acc (RA_a (sout vm (s i) f)) (s i) (@eq_congr RA Acc (sout vm (s i) f) (ra rejected (s i)) RA_a (sout_none vm (s i) f bad))))))
+    (fun (hn : Same (eqN i (FR_o f)) no) => ih)
+
+theorem own_bit (i : N) (q : Req) (f : FR) (e : Eq N (Req_owner q) (FR_o f)) : Eq Bit (eqN i (Req_owner q)) (eqN i (FR_o f)) :=
+  @eq_congr N Bit (Req_owner q) (FR_o f) (fun (z : N) => eqN i z) e
+theorem same_tr (a b c : Bit) (e : Eq Bit a b) (h : Same b c) : Same a c :=
+  fun (P : Bit -> Prop) (pa : P a) => h P (@eq_subst Bit a b P e pa)
+
+theorem pg_ok (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (i : N) (s : N -> Acc) (ext : Ext s) (f : FR) (X : RL) (Y : SFL) (u : N -> Acc)
+    (q : Req) (out : RA) (ok : Eq OReq (fdec f) (OReqSome q)) (c : C (s (Req_owner q)) q out)
+    (ih : Eq OT (ot X (u i)) (simulate vm (bupd s q (RA_a out) i) Y)) : PG vm i s f X Y u (RA_r out) (eqN i (FR_o f)) :=
+  bsplit (eqN i (FR_o f)) (PG vm i s f X Y u (RA_r out))
+    (fun (hy : Holds (eqN i (FR_o f))) =>
+      (fun (eo : Eq RA out (sout vm (s i) f)) =>
+        tie (RA_r out) X (u i) (sout vm (s i) f) (simulate vm (RA_a (sout vm (s i) f)) Y)
+          (@eq_congr RA Resp out (sout vm (s i) f) RA_r eo)
+          (@eq_trans OT (ot X (u i)) (simulate vm (bupd s q (RA_a out) i) Y) (simulate vm (RA_a (sout vm (s i) f)) Y) ih
+            (@eq_congr Acc OT (bupd s q (RA_a out) i) (RA_a (sout vm (s i) f)) (fun (a : Acc) => simulate vm a Y)
+              (@eq_trans Acc (bupd s q (RA_a out) i) (RA_a out) (RA_a (sout vm (s i) f))
+                (bupd_yes s q (RA_a out) i (same_tr (eqN i (Req_owner q)) (eqN i (FR_o f)) yes (own_bit i q f (dec_owner (FR_o f) (FR_p f) q ok)) hy))
+                (@eq_congr RA Acc out (sout vm (s i) f) RA_a eo)))))
+      (@eq_trans RA out (dispatch vm (s (Req_owner q)) q) (sout vm (s i) f) (cr (s (Req_owner q)) q out c)
+        (@eq_trans RA (dispatch vm (s (Req_owner q)) q) (dispatch vm (s i) q) (sout vm (s i) f)
+          (@eq_congr Acc RA (s (Req_owner q)) (s i) (fun (a : Acc) => dispatch vm a q)
+            (ext (Req_owner q) i (veq_symm i (Req_owner q) (eqN_sound i (Req_owner q) (same_tr (eqN i (Req_owner q)) (eqN i (FR_o f)) yes (own_bit i q f (dec_owner (FR_o f) (FR_p f) q ok)) hy)))))
+          (@eq_symm RA (sout vm (s i) f) (dispatch vm (s i) q) (sout_some vm (s i) f q ok)))))
+    (fun (hn : Same (eqN i (FR_o f)) no) =>
+      @eq_trans OT (ot X (u i)) (simulate vm (bupd s q (RA_a out) i) Y) (simulate vm (s i) Y) ih
+        (@eq_congr Acc OT (bupd s q (RA_a out) i) (s i) (fun (a : Acc) => simulate vm a Y)
+          (bupd_no s q (RA_a out) i (same_tr (eqN i (Req_owner q)) (eqN i (FR_o f)) no (own_bit i q f (dec_owner (FR_o f) (FR_p f) q ok)) hn))))
+
+def PurgeR : (N -> BS -> ON) -> N -> (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop := fun (vm : N -> BS -> ON) (i : N) (s : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc) =>
+  Ext s -> Eq OT (sview i rs u) (simulate vm (s i) (ffil i fs))
+theorem spurge (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (i : N) (s : N -> Acc) (fs : SFL) (rs : RTL) (u : N -> Acc)
+    (h : SRun C s fs rs u) : PurgeR vm i s fs rs u :=
+  h (PurgeR vm i)
+    (fun (s1 : N -> Acc) (e : Ext s1) => eq_refl (ot rnil (s1 i)))
+    (fun (s1 : N -> Acc) (f : FR) (r : Resp) (t : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) (st : SStep C s1 f r t) (ih : PurgeR vm i t fs1 rs1 u1) (e : Ext s1) =>
+      st (fun (r2 : Resp) (t2 : N -> Acc) => Eq OT (ot (tfil i rs1) (u1 i)) (simulate vm (t2 i) (ffil i fs1)) -> PG vm i s1 f (tfil i rs1) (ffil i fs1) u1 r2 (eqN i (FR_o f)))
+        (fun (bad : Eq OReq (fdec f) OReqNone) (ih2 : Eq OT (ot (tfil i rs1) (u1 i)) (simulate vm (s1 i) (ffil i fs1))) =>
+          pg_bad vm i s1 f (tfil i rs1) (ffil i fs1) u1 bad ih2)
+        (fun (q : Req) (out : RA) (ok : Eq OReq (fdec f) (OReqSome q)) (c : C (s1 (Req_owner q)) q out)
+             (ih2 : Eq OT (ot (tfil i rs1) (u1 i)) (simulate vm (bupd s1 q (RA_a out) i) (ffil i fs1))) =>
+          pg_ok vm C cr i s1 e f (tfil i rs1) (ffil i fs1) u1 q out ok c ih2)
+        (ih (step_ext C s1 f r t e st)))
+
+theorem snoninterference (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : CRef vm C) (i : N) (s t : N -> Acc) (xs ys : SFL) (rs us : RTL) (a b : N -> Acc)
+    (es : Ext s) (et : Ext t) (left : SRun C s xs rs a) (right : SRun C t ys us b) (account : Eq Acc (s i) (t i))
+    (visible : Eq SFL (ffil i xs) (ffil i ys)) : Eq OT (sview i rs a) (sview i us b) :=
+  @eq_trans OT (sview i rs a) (simulate vm (s i) (ffil i xs)) (sview i us b) (spurge vm C cr i s xs rs a left es)
+    (@eq_trans OT (simulate vm (s i) (ffil i xs)) (simulate vm (t i) (ffil i ys)) (sview i us b)
+      (@eq_trans OT (simulate vm (s i) (ffil i xs)) (simulate vm (t i) (ffil i xs)) (simulate vm (t i) (ffil i ys))
+        (@eq_congr Acc OT (s i) (t i) (fun (z : Acc) => simulate vm z (ffil i xs)) account)
+        (@eq_congr SFL OT (ffil i xs) (ffil i ys) (fun (z : SFL) => simulate vm (t i) z) visible))
+      (@eq_symm OT (sview i us b) (simulate vm (t i) (ffil i ys)) (spurge vm C cr i t ys us b right et)))

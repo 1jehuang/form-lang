@@ -1,0 +1,185 @@
+import TsoDebt
+import TsoBinBridge
+
+# Binary (BinNat) executable twin of TsoDebt's chargeOn/round/owed/total,
+# intended as the Form oracle of scripts/check-tso-debt.py (replacing lake).
+# `trace` is the unary replay of the production boundary sequence built from
+# TsoDebt's own definitions. `btrace` is the binary twin over a 260-cell list.
+#
+# PROVED here: the heap relation THR and its cell lemmas (hr_get, hr_nz,
+# hr_set, hr_bump, hr_*_idx, bidx_slot, bidx_lt), using TsoBinBridge.
+# OPEN: twin_trace (btrace = trace under val, for all inputs). Composing the
+#   cell lemmas twice (hr_bump on hr_bump) exhausts the checker budget,
+#   because theorem bodies are re-normalized at each instantiation. That is
+#   expected to be fixed by the pending opaque-theorem / lazy-delta kernel work.
+# OPEN: the per-snapshot oracle. Deciding one 12-value row of btrace after 10
+#   drain steps exhausts the budget today, so check-tso-debt.py still uses the
+#   legacy Lean oracle.
+
+# ---------------------------------------------------------------------------
+# Unary replay of the production boundary sequence (the model side).
+def DS : Type := %type
+def mkDS : Heap -> Nat -> Nat -> Nat -> DS := %ctor
+def dsRec : forall (C : DS -> Type), (forall (m : Heap) (c r w : Nat), C (mkDS m c r w)) -> forall (s : DS), C s := %rec
+def dsInd : forall (C : DS -> Prop), (forall (m : Heap) (c r w : Nat), C (mkDS m c r w)) -> forall (s : DS), C s := %rec
+def dsM : DS -> Heap := dsRec (fun (s : DS) => Heap) (fun (m : Heap) (c r w : Nat) => m)
+def dsC : DS -> Nat := dsRec (fun (s : DS) => Nat) (fun (m : Heap) (c r w : Nat) => c)
+def dsR : DS -> Nat := dsRec (fun (s : DS) => Nat) (fun (m : Heap) (c r w : Nat) => r)
+def dsW : DS -> Nat := dsRec (fun (s : DS) => Nat) (fun (m : Heap) (c r w : Nat) => w)
+def n5 : Nat := succ four
+def n8 : Nat := add four four
+def n10 : Nat := add n5 n5
+def n20 : Nat := mul four n5
+def n500 : Nat := mul (mul n20 n5) n5
+def n57 : Nat := add (mul n5 n10) (add n5 two)
+# One pay_debt read: stop when paid; a read that pays nothing waits 3 ticks.
+def ustep : Nat -> Nat -> Nat -> DS -> DS := fun (cpu cap p : Nat) (s : DS) =>
+  pick DS (beq (owed cpu (dsM s)) zero) s
+    (pick DS (beq (owed cpu (round cpu cap p (dsC s) (dsM s))) (owed cpu (dsM s)))
+      (mkDS (round cpu cap p (dsC s) (dsM s)) (add (dsC s) three) (succ (dsR s)) (succ (dsW s)))
+      (mkDS (round cpu cap p (dsC s) (dsM s)) (dsC s) (succ (dsR s)) (dsW s)))
+def udrain : Nat -> Nat -> Nat -> Nat -> DS -> DS := fun (fuel cpu cap p : Nat) (s : DS) =>
+  natRec (fun (x : Nat) => DS) s (fun (x : Nat) (r : DS) => ustep cpu cap p r) fuel
+def uevt : Nat -> Nat -> Nat -> Nat -> Nat -> DS -> DS := fun (fuel cap p i cpu : Nat) (s : DS) =>
+  pick DS (leb (succ i) n8) (mkDS (chargeOn cpu (dsM s)) (dsC s) (dsR s) (dsW s))
+    (udrain fuel cpu cap p (pick DS (beq i n10) (mkDS (dsM s) (add (dsC s) n57) (dsR s) (dsW s)) s))
+def urow : Nat -> DS -> NList -> NList := fun (cpu : Nat) (s : DS) (t : NList) =>
+  cons (dsM s zero) (cons (dsM s one) (cons (dsM s two) (cons (dsM s three) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5))
+  (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) t)))))))))))
+def ugo : Nat -> Nat -> Nat -> NList -> Nat -> DS -> NList := fun (fuel cap p : Nat) =>
+  listRec (fun (l : NList) => Nat -> DS -> NList) (fun (i : Nat) (s : DS) => nil)
+    (fun (cpu : Nat) (t : NList) (r : Nat -> DS -> NList) (i : Nat) (s : DS) => urow cpu (uevt fuel cap p i cpu s) (r (succ i) (uevt fuel cap p i cpu s)))
+def uinit : Nat -> DS := fun (start : Nat) => mkDS (fun (j : Nat) => pick Nat (beq one j) start zero) zero zero zero
+def ucpus : NList := cons zero (cons one (cons one (cons two (cons zero (cons n256 (cons one (cons two (cons three (cons zero (cons n255 (cons one (cons two nil))))))))))))
+def trace : Nat -> Nat -> Nat -> Nat -> NList := fun (fuel cap start p : Nat) => ugo fuel cap p ucpus zero (uinit start)
+
+# ---------------------------------------------------------------------------
+# Binary twin. Every selector and branch order mirrors the unary model, so
+# tb_neq_beq / tb_nleB rewrite one into the other. The heap is the list of
+# cells 0..259, which are all the cells the model reads (cpu slots are 4 + min cpu 255).
+def BH : Type := BL
+def b3 : N := n1 (n1 tbOne)
+def bTwo : N := n0 tbOne
+def b255 : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 tbOne))))))
+def b256 : N := n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 tbOne)))))))
+def b57 : N := n1 (n0 (n0 (n1 (n1 tbOne))))
+def bbump : BH -> Nat -> BH := fun (m : BH) (j : Nat) => bset m j (nadd (bget m j) tbOne)
+def bidx : N -> Nat := fun (cpu : N) => add four (val (bmin cpu b255))
+def bowed : N -> BH -> N := fun (cpu : N) (m : BH) => bget m (bidx cpu)
+def bcharge : N -> BH -> BH := fun (cpu : N) (m : BH) =>
+  pick BH (neq (bget m one) nz) (bbump (bbump (bbump m two) three) (bidx cpu)) (bset (bbump m two) one (nsub (bget m one) tbOne))
+def bmint : N -> N -> N -> N := fun (l now p : N) => ofNatN (natDiv (val (nsub now l)) (val p))
+def brefillK : N -> N -> N -> BH -> N -> BH := fun (cap p now : N) (m : BH) (k : N) =>
+  pick BH (neq k nz) m (bset (bset m zero (nadd (bget m zero) (nmul k p))) one (bmin cap (nadd (bget m one) k)))
+def brefill : N -> N -> N -> BH -> BH := fun (cap p now : N) (m : BH) => brefillK cap p now m (bmint (bget m zero) now p)
+def broundT : Nat -> BH -> BH -> BH := fun (j : Nat) (m t : BH) =>
+  pick BH (neq (bget t one) nz) t (bset (bset t one (nsub (bget t one) tbOne)) j (nsub (bget m j) tbOne))
+def bround : N -> N -> N -> N -> BH -> BH := fun (cpu cap p now : N) (m : BH) =>
+  pick BH (neq (bget m (bidx cpu)) nz) m (broundT (bidx cpu) m (brefill cap p now m))
+def BS : Type := %type
+def mkBS : BH -> N -> N -> N -> BS := %ctor
+def bsRec : forall (C : BS -> Type), (forall (m : BH) (c r w : N), C (mkBS m c r w)) -> forall (s : BS), C s := %rec
+def bsInd : forall (C : BS -> Prop), (forall (m : BH) (c r w : N), C (mkBS m c r w)) -> forall (s : BS), C s := %rec
+def bsM : BS -> BH := bsRec (fun (s : BS) => BH) (fun (m : BH) (c r w : N) => m)
+def bsC : BS -> N := bsRec (fun (s : BS) => N) (fun (m : BH) (c r w : N) => c)
+def bsR : BS -> N := bsRec (fun (s : BS) => N) (fun (m : BH) (c r w : N) => r)
+def bsW : BS -> N := bsRec (fun (s : BS) => N) (fun (m : BH) (c r w : N) => w)
+# Branches are selected as functions and applied afterwards, so the kernel
+# never builds the unselected branch on a concrete state.
+def bwork : N -> N -> N -> BS -> BS := fun (cpu cap p : N) (s : BS) =>
+  pick (BS -> BS) (neq (bowed cpu (bround cpu cap p (bsC s) (bsM s))) (bowed cpu (bsM s)))
+    (fun (u : BS) => mkBS (bround cpu cap p (bsC u) (bsM u)) (nadd (bsC u) b3) (nadd (bsR u) tbOne) (nadd (bsW u) tbOne))
+    (fun (u : BS) => mkBS (bround cpu cap p (bsC u) (bsM u)) (bsC u) (nadd (bsR u) tbOne) (bsW u)) s
+def bstep : N -> N -> N -> BS -> BS := fun (cpu cap p : N) (s : BS) =>
+  pick (BS -> BS) (neq (bowed cpu (bsM s)) nz) (fun (u : BS) => u) (bwork cpu cap p) s
+def bdrain : Nat -> N -> N -> N -> BS -> BS := fun (fuel : Nat) (cpu cap p : N) (s : BS) =>
+  natRec (fun (x : Nat) => BS) s (fun (x : Nat) (r : BS) => bstep cpu cap p r) fuel
+def bevt : Nat -> N -> N -> Nat -> N -> BS -> BS := fun (fuel : Nat) (cap p : N) (i : Nat) (cpu : N) (s : BS) =>
+  pick BS (leb (succ i) n8) (mkBS (bcharge cpu (bsM s)) (bsC s) (bsR s) (bsW s))
+    (bdrain fuel cpu cap p (pick BS (beq i n10) (mkBS (bsM s) (nadd (bsC s) b57) (bsR s) (bsW s)) s))
+# Mirrors TsoDebt.total: cells 4 .. 4+k-1.
+def btotal : BH -> Nat -> N := fun (m : BH) => natRec (fun (x : Nat) => N) nz (fun (n : Nat) (r : N) => nadd r (bget m (add four n)))
+def brow : BS -> BL -> BL := fun (s : BS) (t : BL) =>
+  blcons (bget (bsM s) zero) (blcons (bget (bsM s) one) (blcons (bget (bsM s) two) (blcons (bget (bsM s) three) (blcons (bget (bsM s) four) (blcons (bget (bsM s) n5) (blcons (bget (bsM s) (succ n5))
+  (blcons (bget (bsM s) (add four n255)) (blcons (btotal (bsM s) n256) (blcons (bsC s) (blcons (bsR s) (blcons (bsW s) t)))))))))))
+def bgo : Nat -> N -> N -> BL -> Nat -> BS -> BL := fun (fuel : Nat) (cap p : N) =>
+  blRec (fun (l : BL) => Nat -> BS -> BL) (fun (i : Nat) (s : BS) => blnil)
+    (fun (cpu : N) (t : BL) (r : Nat -> BS -> BL) (i : Nat) (s : BS) => brow (bevt fuel cap p i cpu s) (r (succ i) (bevt fuel cap p i cpu s)))
+def bzeros : Nat -> BL := natRec (fun (x : Nat) => BL) blnil (fun (x : Nat) (r : BL) => blcons nz r)
+def binit : N -> BS := fun (start : N) => mkBS (blcons nz (blcons start (bzeros (add two n256)))) nz nz nz
+def bcpus : BL := blcons nz (blcons tbOne (blcons tbOne (blcons bTwo (blcons nz (blcons b256 (blcons tbOne (blcons bTwo (blcons b3 (blcons nz (blcons b255 (blcons tbOne (blcons bTwo blnil))))))))))))
+def btrace : Nat -> N -> N -> N -> BL := fun (fuel : Nat) (cap start p : N) => bgo fuel cap p bcpus zero (binit start)
+
+# ---------------------------------------------------------------------------
+# twin_trace: the twin computes the unary model's trace under val, for every
+# fuel and every input.
+theorem tw_pick_yes {A : Type} (c : Bit) (a b : A) (e : Same c yes) : Eq A (pick A c a b) a :=
+  @eq_symm Bit c yes e (fun (z : Bit) => Eq A (pick A z a b) a) (eq_refl a)
+theorem tw_pick_no {A : Type} (c : Bit) (a b : A) (e : Same c no) : Eq A (pick A c a b) b :=
+  @eq_symm Bit c no e (fun (z : Bit) => Eq A (pick A z a b) b) (eq_refl b)
+theorem tw_pick_app {A B : Type} (f g : A -> B) (x : A) : forall (c : Bit), Eq B (pick (A -> B) c f g x) (pick B c (f x) (g x)) :=
+  bitInd (fun (c : Bit) => Eq B (pick (A -> B) c f g x) (pick B c (f x) (g x))) (eq_refl (f x)) (eq_refl (g x))
+# Relate two picks whose selectors agree.
+theorem tw_pick_rel {A B : Type} (R : A -> B -> Prop) (a1 a2 : A) (b1 b2 : B) (c c2 : Bit) (e : Eq Bit c2 c)
+    (h1 : R a1 b1) (h2 : R a2 b2) : R (pick A c a1 a2) (pick B c2 b1 b2) :=
+  @eq_subst Bit c c2 (fun (z : Bit) => R (pick A c a1 a2) (pick B z b1 b2)) (@eq_symm Bit c2 c e)
+    (bitInd (fun (z : Bit) => R (pick A z a1 a2) (pick B z b1 b2)) h1 h2 c)
+
+def THR : Heap -> BH -> Prop := fun (m : Heap) (l : BH) =>
+  And (Eq Nat (cellsLen l) n260) (forall (j : Nat), Lt j n260 -> Eq Nat (val (bget l j)) (m j))
+theorem hr_get (m : Heap) (l : BH) (h : THR m l) (j : Nat) (lt : Lt j n260) : Eq Nat (val (bget l j)) (m j) := @and_right (Eq Nat (cellsLen l) n260) (forall (j : Nat), Lt j n260 -> Eq Nat (val (bget l j)) (m j)) h j lt
+theorem hr_nz (m : Heap) (l : BH) (h : THR m l) (j : Nat) (lt : Lt j n260) : Eq Bit (neq (bget l j) nz) (beq (m j) zero) :=
+  @eq_trans Bit (neq (bget l j) nz) (beq (val (bget l j)) zero) (beq (m j) zero) (tb_neq_beq (bget l j) nz)
+    (@eq_congr Nat Bit (val (bget l j)) (m j) (fun (z : Nat) => beq z zero) (hr_get m l h j lt))
+theorem hr_len (m : Heap) (l : BH) (h : THR m l) : Eq Nat (cellsLen l) n260 := (@and_left (Eq Nat (cellsLen l) n260) (forall (j : Nat), Lt j n260 -> Eq Nat (val (bget l j)) (m j)) h)
+theorem hr_set_hit (m : Heap) (l : BH) (h : THR m l) (k : Nat) (lt : Lt k n260) (v : N) (x : Nat) (e : Eq Nat (val v) x) :
+    Eq Nat (val (bget (bset l k v) k)) x :=
+  @eq_trans Nat (val (bget (bset l k v) k)) (val v) x
+    (@eq_congr N Nat (bget (bset l k v) k) v val
+      (tb_get_set_eq l k v (@eq_subst Nat n260 (cellsLen l) (fun (z : Nat) => Lt k z) (@eq_symm Nat (cellsLen l) n260 (hr_len m l h)) lt)))
+    e
+theorem hr_set_eq (m : Heap) (l : BH) (h : THR m l) (k : Nat) (lt : Lt k n260) (v : N) (x : Nat) (e : Eq Nat (val v) x)
+    (j : Nat) (y : Same (beq k j) yes) : Eq Nat (val (bget (bset l k v) j)) (upd m k x j) :=
+  @eq_subst Nat k j (fun (z : Nat) => Eq Nat (val (bget (bset l k v) z)) (upd m k x j)) (beq_sound k j y)
+    (@eq_trans Nat (val (bget (bset l k v) k)) x (upd m k x j)
+      (hr_set_hit m l h k lt v x e)
+      (@eq_symm Nat (upd m k x j) x (tw_pick_yes (beq k j) x (m j) y)))
+theorem hr_set_ne (m : Heap) (l : BH) (h : THR m l) (k : Nat) (v : N) (x : Nat)
+    (j : Nat) (lj : Lt j n260) (n : Same (beq k j) no) : Eq Nat (val (bget (bset l k v) j)) (upd m k x j) :=
+  @eq_trans Nat (val (bget (bset l k v) j)) (m j) (upd m k x j)
+    (@eq_trans Nat (val (bget (bset l k v) j)) (val (bget l j)) (m j)
+      (@eq_congr N Nat (bget (bset l k v) j) (bget l j) val
+        (tb_get_set_ne l k j v (fun (kj : Eq Nat k j) => bit_no_not (beq k j) n (beq_complete k j kj))))
+      (hr_get m l h j lj))
+    (@eq_symm Nat (upd m k x j) (m j) (tw_pick_no (beq k j) x (m j) n))
+theorem hr_set (m : Heap) (l : BH) (h : THR m l) (k : Nat) (lt : Lt k n260) (v : N) (x : Nat) (e : Eq Nat (val v) x) :
+    THR (upd m k x) (bset l k v) :=
+  @and_intro (Eq Nat (cellsLen (bset l k v)) n260) (forall (j : Nat), Lt j n260 -> Eq Nat (val (bget (bset l k v) j)) (upd m k x j))
+    (@eq_trans Nat (cellsLen (bset l k v)) (cellsLen l) n260 (tb_len_set l k v) (hr_len m l h))
+    (fun (j : Nat) (lj : Lt j n260) =>
+      bit_cases (beq k j) (Eq Nat (val (bget (bset l k v) j)) (upd m k x j))
+        (hr_set_eq m l h k lt v x e j) (hr_set_ne m l h k v x j lj))
+theorem hr_bump (m : Heap) (l : BH) (h : THR m l) (j : Nat) (lt : Lt j n260) : THR (bump m j) (bbump l j) :=
+  hr_set m l h j lt (nadd (bget l j) tbOne) (add (m j) one)
+    (@eq_trans Nat (val (nadd (bget l j) tbOne)) (add (val (bget l j)) one) (add (m j) one)
+      (nadd_sound (bget l j) tbOne) (@eq_congr Nat Nat (val (bget l j)) (m j) (fun (z : Nat) => add z one) (hr_get m l h j lt)))
+
+theorem bidx_slot (cpu : N) : Eq Nat (bidx cpu) (add four (slot (val cpu))) :=
+  @eq_congr Nat Nat (val (bmin cpu b255)) (nmin (val cpu) n255) (add four) (tb_bmin cpu b255)
+theorem tw_slot_lt (c : Nat) : Lt (add four (slot c)) n260 := add_le_add_l (slot c) n255 four (nmin_le_r c n255)
+theorem bidx_lt (cpu : N) : Lt (bidx cpu) n260 :=
+  @eq_subst Nat (add four (slot (val cpu))) (bidx cpu) (fun (z : Nat) => Lt z n260)
+    (@eq_symm Nat (bidx cpu) (add four (slot (val cpu))) (bidx_slot cpu)) (tw_slot_lt (val cpu))
+theorem hr_get_idx (m : Heap) (l : BH) (h : THR m l) (cpu : N) : Eq Nat (val (bget l (bidx cpu))) (m (add four (slot (val cpu)))) :=
+  @eq_trans Nat (val (bget l (bidx cpu))) (m (bidx cpu)) (m (add four (slot (val cpu))))
+    (hr_get m l h (bidx cpu) (bidx_lt cpu)) (@eq_congr Nat Nat (bidx cpu) (add four (slot (val cpu))) m (bidx_slot cpu))
+# Updating at bidx cpu matches updating at the model's slot index.
+theorem hr_set_idx (m : Heap) (l : BH) (h : THR m l) (cpu : N) (v : N) (x : Nat) (e : Eq Nat (val v) x) :
+    THR (upd m (add four (slot (val cpu))) x) (bset l (bidx cpu) v) :=
+  @eq_subst Nat (bidx cpu) (add four (slot (val cpu))) (fun (z : Nat) => THR (upd m z x) (bset l (bidx cpu) v)) (bidx_slot cpu)
+    (hr_set m l h (bidx cpu) (bidx_lt cpu) v x e)
+theorem hr_bump_idx (m : Heap) (l : BH) (h : THR m l) (cpu : N) : THR (bump m (add four (slot (val cpu)))) (bbump l (bidx cpu)) :=
+  @eq_subst Nat (bidx cpu) (add four (slot (val cpu))) (fun (z : Nat) => THR (bump m z) (bbump l (bidx cpu))) (bidx_slot cpu)
+    (hr_bump m l h (bidx cpu) (bidx_lt cpu))
+
+theorem hr_b2 (m : Heap) (l : BH) (h : THR m l) : THR (bump m two) (bbump l two) := hr_bump m l h two decide

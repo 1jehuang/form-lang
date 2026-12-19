@@ -34,7 +34,10 @@ theorem psu_s (r : N) (L : XRL) (ih : PushS L) : PushS (xrcons r L) :=
       (hs : Le (add (val KBASE) (mul u8 (rlength (xrcons r L)))) (val (xr t RSP))) (hc : Sup t) =>
     @eq_subst XSt (execL (pushL L) (xexec1 (xpush r) t)) (execL (pushL (xrcons r L)) t) (fun (u : XSt) => Sup u)
       (push_cons r L t) (psu_st r L ih t hL hs hc)
-theorem pushes_sup : forall (L : XRL), PushS L := xrlInd PushS psu_z psu_s
+# Expanded statement: applying a `PushS L`-typed proof makes the checker
+# normalise val KBASE (fuel bug, reported to raccoon).
+theorem pushes_sup : forall (L : XRL) (t : XSt), (forall (r : N), RMem r L -> NB r RSP) ->
+    Le (add (val KBASE) (mul u8 (rlength L))) (val (xr t RSP)) -> Sup t -> Sup (execL (pushL L) t) := xrlInd PushS psu_z psu_s
 
 # Lean `frame sp`: the six save slots below sp and the return-address slot.
 def n48 : Nat := mul u8 (rlength savedL)
@@ -94,3 +97,188 @@ theorem epi_nodup : RNodup epiL :=
     (@and_intro (Not (RMem (n1 (n1 nz)) xrnil)) (RNodup xrnil)
     (nmem_nil (n1 (n1 nz)))
     (fun (X : Prop) (x : X) => x)))))))
+
+# ---------------------------------------------------------------------------
+# Body entry: after the prologue the machine represents the Isa state.
+# tP: after the six pushes; the prologue state is xset tP GP base.
+def tPu : XSt -> XSt := fun (t0 : XSt) => execL (pushL savedL) t0
+theorem exec_x1 (i : XI) (t : XSt) : Eq XSt (execL (x1 i) t) (xexec1 i t) := eq_refl (xexec1 i t)
+theorem mov_set (q v : N) (t : XSt) : Eq XSt (xexec1 (xmovI q v) t) (xset t q v) := x86_mov q v t
+theorem pro_exec (base : N) (t0 : XSt) : Eq XSt (execL (pro base) t0) (xset (tPu t0) GP base) :=
+  @eq_trans XSt (execL (pro base) t0) (execL (x1 (xmovI GP base)) (tPu t0)) (xset (tPu t0) GP base)
+    (@eq_trans XSt (execL (pro base) t0) (execL (xlapp (pushL savedL) (x1 (xmovI GP base))) t0) (execL (x1 (xmovI GP base)) (tPu t0))
+      (@eq_congr XL XSt (pro base) (xlapp (pushL savedL) (x1 (xmovI GP base))) (fun (L : XL) => execL L t0) (pro_push base))
+      (execL_append (x1 (xmovI GP base)) (pushL savedL) t0))
+    (@eq_trans XSt (execL (x1 (xmovI GP base)) (tPu t0)) (xexec1 (xmovI GP base) (tPu t0)) (xset (tPu t0) GP base)
+      (exec_x1 (xmovI GP base) (tPu t0)) (mov_set GP base (tPu t0)))
+# Lean wrapper hypotheses (hreg, hmem) over Form registers and memory terms.
+def WReg : XSt -> ISt -> Prop := fun (t0 : XSt) (s : ISt) => forall (r : Nat) (q : N), HQ r q -> Eq Nat (val (xr t0 q)) (val (iregs s r))
+def WMem : N -> XSt -> ISt -> Prop := fun (base : N) (t0 : XSt) (s : ISt) => forall (a : Nat), Win u64 KBASE (val base) (wframe (val (xr t0 RSP))) a ->
+  (forall (p : N), Eq Nat (val p) (natSub (gaddr (val base) a) (val KBASE)) -> Eq Nat (val (mmem (xm t0) p)) (val (ismem s a)))
+def PuF : XSt -> Prop := fun (t0 : XSt) =>
+  And (And (Eq Nat (val (xr (tPu t0) RSP)) (natSub (val (xr t0 RSP)) (mul u8 (rlength savedL))))
+           (forall (q : N), NB q RSP -> Eq N (xr (tPu t0) q) (xr t0 q)))
+      (And (forall (k : Nat), Lt k (rlength savedL) -> (forall (p : N),
+              Eq Nat (val p) (natSub (natSub (val (xr t0 RSP)) (mul u8 (succ k))) (val KBASE)) ->
+              Eq N (mmem (xm (tPu t0)) p) (xr t0 (rget savedL k))))
+           (forall (p : N), Or (Lt (val p) (natSub (natSub (val (xr t0 RSP)) (mul u8 (rlength savedL))) (val KBASE)))
+              (Le (natSub (val (xr t0 RSP)) (val KBASE)) (val p)) ->
+              Eq N (mmem (xm (tPu t0)) p) (mmem (xm t0) p)))
+theorem pu_facts (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0) : PuF t0 :=
+  pushes savedL t0 saved_nb hsp hc
+def PuRsp : XSt -> Prop := fun (t0 : XSt) => Eq Nat (val (xr (tPu t0) RSP)) (natSub (val (xr t0 RSP)) (mul u8 (rlength savedL)))
+def PuReg : XSt -> Prop := fun (t0 : XSt) => forall (q : N), NB q RSP -> Eq N (xr (tPu t0) q) (xr t0 q)
+def PuSl : XSt -> Prop := fun (t0 : XSt) => forall (k : Nat), Lt k (rlength savedL) -> (forall (p : N),
+  Eq Nat (val p) (natSub (natSub (val (xr t0 RSP)) (mul u8 (succ k))) (val KBASE)) -> Eq N (mmem (xm (tPu t0)) p) (xr t0 (rget savedL k)))
+def PuOut : XSt -> Prop := fun (t0 : XSt) => forall (p : N), Or (Lt (val p) (natSub (natSub (val (xr t0 RSP)) (mul u8 (rlength savedL))) (val KBASE)))
+  (Le (natSub (val (xr t0 RSP)) (val KBASE)) (val p)) -> Eq N (mmem (xm (tPu t0)) p) (mmem (xm t0) p)
+theorem pu_rsp (t0 : XSt) (h : PuF t0) : PuRsp t0 := @and_left (PuRsp t0) (PuReg t0) (@and_left (And (PuRsp t0) (PuReg t0)) (And (PuSl t0) (PuOut t0)) h)
+theorem pu_reg (t0 : XSt) (h : PuF t0) : PuReg t0 := @and_right (PuRsp t0) (PuReg t0) (@and_left (And (PuRsp t0) (PuReg t0)) (And (PuSl t0) (PuOut t0)) h)
+theorem pu_sl (t0 : XSt) (h : PuF t0) : PuSl t0 := @and_left (PuSl t0) (PuOut t0) (@and_right (And (PuRsp t0) (PuReg t0)) (And (PuSl t0) (PuOut t0)) h)
+theorem pu_out (t0 : XSt) (h : PuF t0) : PuOut t0 := @and_right (PuSl t0) (PuOut t0) (@and_right (And (PuRsp t0) (PuReg t0)) (And (PuSl t0) (PuOut t0)) h)
+
+def Rel0 : N -> XSt -> ISt -> XSt -> Prop := fun (base : N) (t0 : XSt) (s : ISt) (t : XSt) =>
+  Rel u64 KBASE (val base) (natSub (val (xr t0 RSP)) n48) (wframe (val (xr t0 RSP))) (mmem (xm (tPu t0))) s t
+theorem r0_gp (base : N) (t0 : XSt) : FGp (val base) (xset (tPu t0) GP base) :=
+  @eq_congr N Nat (xr (xset (tPu t0) GP base) GP) base val (set_same (tPu t0) GP base GP (neq_complete GP GP (eq_refl (val GP))))
+theorem r0_sp (base : N) (t0 : XSt) (h : PuF t0) : FSp (natSub (val (xr t0 RSP)) n48) (xset (tPu t0) GP base) :=
+  @eq_trans Nat (val (xr (xset (tPu t0) GP base) RSP)) (val (xr (tPu t0) RSP)) (natSub (val (xr t0 RSP)) n48)
+    (@eq_congr N Nat (xr (xset (tPu t0) GP base) RSP) (xr (tPu t0) RSP) val (set_other (tPu t0) GP base RSP (fun (P : Bit -> Prop) (x : P no) => x)))
+    (pu_rsp t0 h)
+def HO4 : N -> Prop := fun (q : N) => And (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP)))
+theorem ho_rsp (q : N) (h : HomeOk q) : NB q RSP :=
+  @and_left (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP))) (@and_right (NLt (val q) u16) (HO4 q) h)
+theorem ho_gp (q : N) (h : HomeOk q) : NB q GP :=
+  @and_right (NB q T) (NB q GP) (@and_right (NB q U) (And (NB q T) (NB q GP))
+    (@and_right (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP))) (@and_right (NLt (val q) u16) (HO4 q) h)))
+theorem r0_regg (base : N) (tP t0 : XSt) (s : ISt) (hp : forall (q : N), NB q RSP -> Eq N (xr tP q) (xr t0 q)) (hreg : WReg t0 s) :
+    FReg s (xset tP GP base) :=
+  fun (r : Nat) (q : N) (hq : HQ r q) =>
+    @eq_trans Nat (val (xr (xset tP GP base) q)) (val (xr t0 q)) (val (iregs s r))
+      (@eq_congr N Nat (xr (xset tP GP base) q) (xr t0 q) val
+        (@eq_trans N (xr (xset tP GP base) q) (xr tP q) (xr t0 q)
+          (set_other tP GP base q (ho_gp q (@home_hn r q hq)))
+          (hp q (ho_rsp q (@home_hn r q hq)))))
+      (hreg r q hq)
+theorem r0_reg (base : N) (t0 : XSt) (s : ISt) (h : PuF t0) (hreg : WReg t0 s) : FReg s (xset (tPu t0) GP base) :=
+  r0_regg base (tPu t0) t0 s (pu_reg t0 h) hreg
+theorem fmem_tr (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : ISt) (t t0 : XSt)
+    (ho : forall (p : N), Not (F (val p)) -> Eq N (mmem (xm t) p) (mmem (xm t0) p))
+    (hm : FMem wb kb gp F s t0) : FMem wb kb gp F s t :=
+  fun (a : Nat) (w : Win wb kb gp F a) (p : N) (e : Eq Nat (val p) (natSub (gaddr gp a) (val kb))) =>
+    @eq_trans Nat (val (mmem (xm t) p)) (val (mmem (xm t0) p)) (val (ismem s a))
+      (@eq_congr N Nat (mmem (xm t) p) (mmem (xm t0) p) val
+        (ho p (@eq_subst Nat (natSub (gaddr gp a) (val kb)) (val p) (fun (z : Nat) => Not (F z))
+          (@eq_symm Nat (val p) (natSub (gaddr gp a) (val kb)) e) (@win_nf wb kb gp F a w))))
+      (hm a w p e)
+theorem r0_memg (K sp m : Nat) (hm : Eq Nat n48 m) (tP t0 : XSt) (b : N)
+    (ho : forall (p : N), Or (Lt (val p) (natSub (natSub sp m) K)) (Le (natSub sp K) (val p)) -> Eq N (mmem (xm tP) p) (mmem (xm t0) p)) :
+    forall (p : N), Not (wframeK K sp (val p)) -> Eq N (mmem (xm (xset tP GP b)) p) (mmem (xm t0) p) :=
+  fun (p : N) (n : Not (wframeK K sp (val p))) =>
+    @eq_subst Mem (mmem (xm tP)) (mmem (xm (xset tP GP b))) (fun (M : Mem) => Eq N (M p) (mmem (xm t0) p))
+      (@eq_symm Mem (mmem (xm (xset tP GP b))) (mmem (xm tP)) (set_mem tP GP b))
+      (ho p (@eq_subst Nat n48 m (fun (z : Nat) => Or (Lt (val p) (natSub (natSub sp z) K)) (Le (natSub sp K) (val p))) hm
+        (out_fr K sp (val p) n)))
+theorem r0_mem (base : N) (t0 : XSt) (s : ISt) (h : PuF t0) (hmem : WMem base t0 s) :
+    FMem u64 KBASE (val base) (wframe (val (xr t0 RSP))) s (xset (tPu t0) GP base) :=
+  fmem_tr u64 KBASE (val base) (wframe (val (xr t0 RSP))) s (xset (tPu t0) GP base) t0
+    (r0_memg (val KBASE) (val (xr t0 RSP)) (mul u8 (rlength savedL)) (eq_refl n48) (tPu t0) t0 base (pu_out t0 h)) hmem
+theorem sup_xset (t : XSt) (q v : N) (h : Sup t) : Sup (xset t q v) :=
+  @eq_subst N (cpl (xm t)) (cpl (xm (xset t q v))) (fun (c : N) => Not (NEq c n3))
+    (@eq_symm N (cpl (xm (xset t q v))) (cpl (xm t)) (set_cpl t q v)) h
+theorem su_pu (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0) : Sup (tPu t0) :=
+  pushes_sup savedL t0 saved_nb hsp hc
+theorem r0_sup (base : N) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0) :
+    Sup (xset (tPu t0) GP base) :=
+  sup_xset (tPu t0) GP base (su_pu t0 hsp hc)
+theorem fr_eqm (F : Nat -> Prop) (M1 M2 : Mem) (e : Eq Mem M1 M2) : forall (p : N), F (val p) -> Eq Nat (val (M1 p)) (val (M2 p)) :=
+  fun (p : N) (h : F (val p)) => @eq_congr N Nat (M1 p) (M2 p) val (@eq_congr Mem N M1 M2 (fun (M : Mem) => M p) e)
+theorem r0_fr (base : N) (t0 : XSt) : forall (p : N), wframe (val (xr t0 RSP)) (val p) ->
+    Eq Nat (val (mmem (xm (xset (tPu t0) GP base)) p)) (val (mmem (xm (tPu t0)) p)) :=
+  fr_eqm (wframe (val (xr t0 RSP))) (mmem (xm (xset (tPu t0) GP base))) (mmem (xm (tPu t0))) (set_mem (tPu t0) GP base)
+theorem rel0 (base : N) (t0 : XSt) (s : ISt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0)
+    (hreg : WReg t0 s) (hword : FWord u64 s) (hmem : WMem base t0 s) (hmword : FMword u64 KBASE (val base) (wframe (val (xr t0 RSP))) s) :
+    Rel0 base t0 s (execL (pro base) t0) :=
+  @eq_subst XSt (xset (tPu t0) GP base) (execL (pro base) t0) (Rel0 base t0 s)
+    (@eq_symm XSt (execL (pro base) t0) (xset (tPu t0) GP base) (pro_exec base t0))
+    (@mkRel u64 KBASE (val base) (natSub (val (xr t0 RSP)) n48) (wframe (val (xr t0 RSP))) (mmem (xm (tPu t0))) s (xset (tPu t0) GP base)
+      (r0_gp base t0) (r0_sp base t0 (pu_facts t0 hsp hc)) (r0_reg base t0 s (pu_facts t0 hsp hc) hreg) hword
+      (r0_mem base t0 s (pu_facts t0 hsp hc) hmem) hmword
+      (r0_fr base t0) (r0_sup base t0 hsp hc))
+
+# ---------------------------------------------------------------------------
+# Epilogue slot arithmetic (generic in K, instantiated at val KBASE).
+theorem sub_add2 (x a b : Nat) (h : Le (add a b) x) : Eq Nat (add (natSub x (add a b)) b) (natSub x a) :=
+  @eq_symm Nat (natSub x a) (add (natSub x (add a b)) b)
+    (le_sub_of_add (add (natSub x (add a b)) b) x a
+      (@eq_trans Nat (add (add (natSub x (add a b)) b) a) (add (natSub x (add a b)) (add b a)) x
+        (add_assoc (natSub x (add a b)) b a)
+        (@eq_subst Nat (add a b) (add b a) (fun (z : Nat) => Eq Nat (add (natSub x (add a b)) z) x) (add_comm a b)
+          (sub_add_le (add a b) x h))))
+theorem lt_sub_mono (a b K : Nat) (hk : Le K a) (h : Lt a b) : Lt (natSub a K) (natSub b K) :=
+  le_subr8 (succ (natSub a K)) K b
+    (@eq_subst Nat (succ (add (natSub a K) K)) (add (succ (natSub a K)) K) (fun (z : Nat) => Le z b)
+      (@eq_symm Nat (add (succ (natSub a K)) K) (succ (add (natSub a K) K)) (succ_add K (natSub a K)))
+      (@eq_subst Nat a (add (natSub a K) K) (fun (z : Nat) => Le (succ z) b)
+        (@eq_symm Nat (add (natSub a K) K) a (sub_add_le K a hk)) h))
+theorem le_sub_mono (a b K : Nat) (h : Le a b) : Le (natSub a K) (natSub b K) :=
+  sub_le_iff a K (natSub b K) (le_trans a b (add (natSub b K) K) h (le_sub_add b K))
+theorem lt_plus8 (x : Nat) : Lt x (add x u8) := le_add_r x u7
+theorem le_add8m (a b : Nat) (h : Le a b) : Le (add a u8) (add b u8) :=
+  @eq_subst Nat (add u8 b) (add b u8) (fun (z : Nat) => Le (add a u8) z) (add_comm u8 b)
+    (@eq_subst Nat (add u8 a) (add a u8) (fun (z : Nat) => Le z (add u8 b)) (add_comm u8 a) (add_le_add_l a b u8 h))
+theorem lt_le8 (a b : Nat) (h : Le a b) : Lt a (add b u8) := le_trans (succ a) (add a u8) (add b u8) (lt_plus8 a) (le_add8m a b h)
+# One restored register: pop slot j reads the push slot d = 5 - j.
+def SlotH : Nat -> Nat -> Nat -> Nat -> Prop := fun (K sp j d : Nat) =>
+  And (Le (add K n48) sp) (Eq Nat (add (mul u8 (succ d)) (mul u8 j)) n48)
+theorem slot_r (K sp j d : Nat) (h : SlotH K sp j d) :
+    Eq Nat (add (natSub sp n48) (mul u8 j)) (natSub sp (mul u8 (succ d))) :=
+  @eq_subst Nat (add (mul u8 (succ d)) (mul u8 j)) n48 (fun (z : Nat) => Eq Nat (add (natSub sp z) (mul u8 j)) (natSub sp (mul u8 (succ d))))
+    (@and_right (Le (add K n48) sp) (Eq Nat (add (mul u8 (succ d)) (mul u8 j)) n48) h)
+    (sub_add2 sp (mul u8 (succ d)) (mul u8 j)
+      (@eq_subst Nat n48 (add (mul u8 (succ d)) (mul u8 j)) (fun (z : Nat) => Le z sp)
+        (@eq_symm Nat (add (mul u8 (succ d)) (mul u8 j)) n48 (@and_right (Le (add K n48) sp) (Eq Nat (add (mul u8 (succ d)) (mul u8 j)) n48) h))
+        (le_trans n48 (add K n48) sp (le_add_l K n48) (@and_left (Le (add K n48) sp) (Eq Nat (add (mul u8 (succ d)) (mul u8 j)) n48) h))))
+theorem slot_k (K sp j d : Nat) (h : SlotH K sp j d) : Le K (natSub sp (mul u8 (succ d))) :=
+  le_subr8 K (mul u8 (succ d)) sp
+    (le_trans (add K (mul u8 (succ d))) (add K n48) sp
+      (add_le_add_l (mul u8 (succ d)) n48 K
+        (@eq_subst Nat (add (mul u8 (succ d)) (mul u8 j)) n48 (fun (z : Nat) => Le (mul u8 (succ d)) z)
+          (@and_right (Le (add K n48) sp) (Eq Nat (add (mul u8 (succ d)) (mul u8 j)) n48) h) (le_add_r (mul u8 (succ d)) (mul u8 j))))
+      (@and_left (Le (add K n48) sp) (Eq Nat (add (mul u8 (succ d)) (mul u8 j)) n48) h))
+theorem slot_fr (K sp j d : Nat) (h : SlotH K sp j d) : wframeK K sp (natSub (natSub sp (mul u8 (succ d))) K) :=
+  @and_intro (Le (natSub (natSub sp n48) K) (natSub (natSub sp (mul u8 (succ d))) K)) (Lt (natSub (natSub sp (mul u8 (succ d))) K) (natSub (add sp u8) K))
+    (le_sub_mono (natSub sp n48) (natSub sp (mul u8 (succ d))) K
+      (@eq_subst Nat (add (natSub sp n48) (mul u8 j)) (natSub sp (mul u8 (succ d))) (fun (z : Nat) => Le (natSub sp n48) z)
+        (slot_r K sp j d h) (le_add_r (natSub sp n48) (mul u8 j))))
+    (lt_sub_mono (natSub sp (mul u8 (succ d))) (add sp u8) K (slot_k K sp j d h)
+      (lt_le8 (natSub sp (mul u8 (succ d))) sp (sub_le (mul u8 (succ d)) sp)))
+theorem slot_rsp (kb : N) (sp j d : Nat) (h : SlotH (val kb) sp j d) (x : N) (hx : Eq Nat (val x) (natSub sp n48)) :
+    Eq Nat (val (rspAt x j)) (natSub sp (mul u8 (succ d))) :=
+  @eq_trans Nat (val (rspAt x j)) (add (natSub sp n48) (mul u8 j)) (natSub sp (mul u8 (succ d)))
+    (@eq_subst Nat (val x) (natSub sp n48) (fun (z : Nat) => Eq Nat (val (rspAt x j)) (add z (mul u8 j))) hx (val_rspAt x j))
+    (slot_r (val kb) sp j d h)
+theorem slot_addr (kb : N) (sp j d : Nat) (h : SlotH (val kb) sp j d) (x : N) (hx : Eq Nat (val x) (natSub sp n48)) :
+    Eq Nat (val (xsub (rspAt x j) kb)) (natSub (natSub sp (mul u8 (succ d))) (val kb)) :=
+  @eq_subst Nat (val (rspAt x j)) (natSub sp (mul u8 (succ d))) (fun (z : Nat) => Eq Nat (val (xsub (rspAt x j) kb)) (natSub z (val kb)))
+    (slot_rsp kb sp j d h x hx)
+    (xsub_val (rspAt x j) kb
+      (@eq_subst Nat (natSub sp (mul u8 (succ d))) (val (rspAt x j)) (fun (z : Nat) => Le (val kb) z)
+        (@eq_symm Nat (val (rspAt x j)) (natSub sp (mul u8 (succ d))) (slot_rsp kb sp j d h x hx)) (slot_k (val kb) sp j d h)))
+theorem slot_reg (kb : N) (sp j d : Nat) (h : SlotH (val kb) sp j d) (t0 tP t1 t2 : XSt) (q : N)
+    (hrsp : Eq Nat (val (xr t1 RSP)) (natSub sp n48))
+    (hpop : Eq N (xr t2 q) (mmem (xm t1) (xsub (rspAt (xr t1 RSP) j) kb)))
+    (hfr : forall (p : N), wframeK (val kb) sp (val p) -> Eq Nat (val (mmem (xm t1) p)) (val (mmem (xm tP) p)))
+    (hsl : forall (p : N), Eq Nat (val p) (natSub (natSub sp (mul u8 (succ d))) (val kb)) -> Eq N (mmem (xm tP) p) (xr t0 (rget savedL d)))
+    (hr : Eq N (rget savedL d) q) : Eq Nat (val (xr t2 q)) (val (xr t0 q)) :=
+  @eq_trans Nat (val (xr t2 q)) (val (mmem (xm t1) (xsub (rspAt (xr t1 RSP) j) kb))) (val (xr t0 q))
+    (@eq_congr N Nat (xr t2 q) (mmem (xm t1) (xsub (rspAt (xr t1 RSP) j) kb)) val hpop)
+    (@eq_trans Nat (val (mmem (xm t1) (xsub (rspAt (xr t1 RSP) j) kb))) (val (mmem (xm tP) (xsub (rspAt (xr t1 RSP) j) kb))) (val (xr t0 q))
+      (hfr (xsub (rspAt (xr t1 RSP) j) kb)
+        (@eq_subst Nat (natSub (natSub sp (mul u8 (succ d))) (val kb)) (val (xsub (rspAt (xr t1 RSP) j) kb)) (fun (z : Nat) => wframeK (val kb) sp z)
+          (@eq_symm Nat (val (xsub (rspAt (xr t1 RSP) j) kb)) (natSub (natSub sp (mul u8 (succ d))) (val kb)) (slot_addr kb sp j d h (xr t1 RSP) hrsp))
+          (slot_fr (val kb) sp j d h)))
+      (@eq_congr N Nat (mmem (xm tP) (xsub (rspAt (xr t1 RSP) j) kb)) (xr t0 q) val
+        (@eq_trans N (mmem (xm tP) (xsub (rspAt (xr t1 RSP) j) kb)) (xr t0 (rget savedL d)) (xr t0 q)
+          (hsl (xsub (rspAt (xr t1 RSP) j) kb) (slot_addr kb sp j d h (xr t1 RSP) hrsp))
+          (@eq_congr N N (rget savedL d) q (xr t0) hr))))

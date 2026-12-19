@@ -1,0 +1,623 @@
+import KernelLevelTerm
+
+# Exact conversion for native symbolic universe levels. Port of
+# FormLang/KernelLevelRows.lean (legacy Lean, frozen).
+#
+# `bootstrap/term.form` makes one 5-word row for each zero/positive pattern
+# of its four parameters. This models the contents of the 80 words at
+# `level_intern`, not a test of the level at 16 sample points.
+#
+# Representation (Form has no function extensionality): Lean `Param = Fin 4`
+# is the native four-constructor family Param, `Env = Param -> Nat` is the
+# native four-field record Env (klEnvOf/klAt convert, kl_env_ext is ext),
+# `Mask = Fin 16` is the native four-bit record Mask, with klMVal its value
+# in 0..15 and kl_bit_val proving `bit m i = m.val / 2^i % 2` (Lean `bit`).
+# Table is a native 16-field record indexed by Mask (klTab/klRow convert).
+# Words are indexed by native Nat q with `Lt q 80` (Lean `Fin 80`).
+# Encoding agreement lemmas (same objects, not lookalikes):
+#   Env:   kl_at_of (read of build), kl_env_of_at (build of read), kl_env_ext.
+#   Mask:  kl_bit_val (Lean `bit` formula), kl_mask_of_val, kl_val_of_mask,
+#          kl_mval_lt (klMVal is a bijection Mask -> {n | n < 16}).
+#   Table: kl_row_tab (read of build), kl_tab_row (build of read), table_ext.
+#   Word:  word_base, word_arm match Lean `Table.word` at 5m and 5m+1+i.
+
+# ---------------------------------------------------------------------------
+# Logic and arithmetic helpers.
+def KIff : Prop -> Prop -> Prop := fun (P Q : Prop) => And (P -> Q) (Q -> P)
+theorem kl_iff_mk (P Q : Prop) (a : P -> Q) (b : Q -> P) : KIff P Q := @and_intro (P -> Q) (Q -> P) a b
+theorem kl_iff_l (P Q : Prop) (h : KIff P Q) (p : P) : Q := @and_left (P -> Q) (Q -> P) h p
+theorem kl_iff_r (P Q : Prop) (h : KIff P Q) (q : Q) : P := @and_right (P -> Q) (Q -> P) h q
+theorem kl_iff_trans (P Q R : Prop) (h : KIff P Q) (k : KIff Q R) : KIff P R :=
+  kl_iff_mk P R (fun (p : P) => kl_iff_l Q R k (kl_iff_l P Q h p)) (fun (r : R) => kl_iff_r P Q h (kl_iff_r Q R k r))
+theorem kl_iff_symm (P Q : Prop) (h : KIff P Q) : KIff Q P := kl_iff_mk Q P (kl_iff_r P Q h) (kl_iff_l P Q h)
+theorem kl_false (X : Prop) (h : Falsity) : X := h X
+
+theorem kl_pick_t (A : Type) (c : Bit) (x y : A) (P : A -> Prop) (e : Holds c) (h : P x) : P (pick A c x y) :=
+  bitInd (fun (z : Bit) => Holds z -> P (pick A z x y)) (fun (u : Holds yes) => h)
+    (fun (u : Holds no) => holds_no u (P (pick A no x y))) c e
+theorem kl_pick_f (A : Type) (c : Bit) (x y : A) (P : A -> Prop) (e : Not (Holds c)) (h : P y) : P (pick A c x y) :=
+  bitInd (fun (z : Bit) => Not (Holds z) -> P (pick A z x y)) (fun (u : Not (Holds yes)) => u decide (P (pick A yes x y)))
+    (fun (u : Not (Holds no)) => h) c e
+theorem kl_bit_em (c : Bit) : Or (Holds c) (Not (Holds c)) :=
+  bitInd (fun (z : Bit) => Or (Holds z) (Not (Holds z))) (@or_inl (Holds yes) (Not (Holds yes)) decide)
+    (@or_inr (Holds no) (Not (Holds no)) holds_no) c
+# Case on a bit, giving each branch its evidence.
+theorem kl_bcase (c : Bit) (R : Prop) (t : Holds c -> R) (f : Not (Holds c) -> R) : R := kl_bit_em c R t f
+theorem kl_pick (A : Type) (c : Bit) (x y : A) (P : A -> Prop) (t : Holds c -> P x) (f : Not (Holds c) -> P y) : P (pick A c x y) :=
+  kl_bcase c (P (pick A c x y)) (fun (e : Holds c) => kl_pick_t A c x y P e (t e)) (fun (e : Not (Holds c)) => kl_pick_f A c x y P e (f e))
+theorem kl_pick_same (A : Type) (c : Bit) (x : A) : Eq A (pick A c x x) x :=
+  bitInd (fun (z : Bit) => Eq A (pick A z x x) x) (eq_refl x) (eq_refl x) c
+
+theorem kl_zero_em (n : Nat) : Or (Eq Nat n zero) (Not (Eq Nat n zero)) :=
+  nat_cases n (fun (k : Nat) => Or (Eq Nat k zero) (Not (Eq Nat k zero)))
+    (@or_inl (Eq Nat zero zero) (Not (Eq Nat zero zero)) (eq_refl zero))
+    (fun (k : Nat) => @or_inr (Eq Nat (succ k) zero) (Not (Eq Nat (succ k) zero)) (succ_ne_zero k Falsity))
+theorem kl_iszero_t (n : Nat) (h : Holds (isZero n)) : Eq Nat n zero :=
+  nat_cases n (fun (k : Nat) => Holds (isZero k) -> Eq Nat k zero) (fun (u : Holds yes) => eq_refl zero)
+    (fun (k : Nat) (u : Holds no) => holds_no u (Eq Nat (succ k) zero)) h
+theorem kl_iszero_f (n : Nat) (h : Not (Holds (isZero n))) : Not (Eq Nat n zero) :=
+  fun (e : Eq Nat n zero) => h (@eq_subst Nat zero n (fun (z : Nat) => Holds (isZero z)) (@eq_symm Nat n zero e) decide)
+theorem kl_le_zero_eq (a : Nat) (h : Le a zero) : Eq Nat a zero := le_antisymm a zero h (le_zero a)
+theorem kl_le_eq_l (a b c : Nat) (e : Eq Nat a b) (h : Le b c) : Le a c := @eq_subst Nat b a (fun (z : Nat) => Le z c) (@eq_symm Nat a b e) h
+theorem kl_le_eq_r (a b c : Nat) (e : Eq Nat b c) (h : Le a b) : Le a c := @eq_subst Nat b c (fun (z : Nat) => Le a z) e h
+
+# Lean `max` (nmax in KernelLevelTerm) by its pick.
+theorem kl_le_max_l (a b : Nat) : Le a (nmax a b) :=
+  kl_pick Nat (leb a b) b a (fun (z : Nat) => Le a z) (fun (e : Le a b) => e) (fun (e : Not (Le a b)) => le_refl a)
+theorem kl_le_max_r (a b : Nat) : Le b (nmax a b) :=
+  kl_pick Nat (leb a b) b a (fun (z : Nat) => Le b z) (fun (e : Le a b) => le_refl b) (fun (e : Not (Le a b)) => le_of_not_le a b e)
+theorem kl_max_ub (a b d : Nat) (ha : Le a d) (hb : Le b d) : Le (nmax a b) d :=
+  kl_pick Nat (leb a b) b a (fun (z : Nat) => Le z d) (fun (e : Le a b) => hb) (fun (e : Not (Le a b)) => ha)
+theorem kl_max_le (a b d : Nat) : KIff (Le (nmax a b) d) (And (Le a d) (Le b d)) :=
+  kl_iff_mk (Le (nmax a b) d) (And (Le a d) (Le b d))
+    (fun (h : Le (nmax a b) d) => @and_intro (Le a d) (Le b d) (le_trans a (nmax a b) d (kl_le_max_l a b) h) (le_trans b (nmax a b) d (kl_le_max_r a b) h))
+    (fun (h : And (Le a d) (Le b d)) => kl_max_ub a b d (@and_left (Le a d) (Le b d) h) (@and_right (Le a d) (Le b d) h))
+theorem kl_max_self (a : Nat) : Eq Nat (nmax a a) a := kl_pick_same Nat (leb a a) a
+theorem kl_max_zero_l (a b : Nat) (h : Eq Nat (nmax a b) zero) : Eq Nat a zero :=
+  kl_le_zero_eq a (kl_le_eq_r a (nmax a b) zero h (kl_le_max_l a b))
+theorem kl_max_zero_r (a b : Nat) (h : Eq Nat (nmax a b) zero) : Eq Nat b zero :=
+  kl_le_zero_eq b (kl_le_eq_r b (nmax a b) zero h (kl_le_max_r a b))
+theorem kl_max_of_le (a b : Nat) (h : Le a b) : Eq Nat (nmax a b) b := kl_pick_t Nat (leb a b) b a (fun (z : Nat) => Eq Nat z b) h (eq_refl b)
+theorem kl_max_of_ge (a b : Nat) (h : Le b a) : Eq Nat (nmax a b) a :=
+  kl_pick Nat (leb a b) b a (fun (z : Nat) => Eq Nat z a) (fun (e : Le a b) => le_antisymm b a h e) (fun (e : Not (Le a b)) => eq_refl a)
+theorem kl_max_comm (a b : Nat) : Eq Nat (nmax a b) (nmax b a) :=
+  kl_pick Nat (leb a b) b a (fun (z : Nat) => Eq Nat z (nmax b a)) (fun (e : Le a b) => @eq_symm Nat (nmax b a) b (kl_max_of_ge b a e))
+    (fun (e : Not (Le a b)) => @eq_symm Nat (nmax b a) a (kl_max_of_le b a (le_of_not_le a b e)))
+theorem kl_max_assoc (a b c : Nat) : Eq Nat (nmax (nmax a b) c) (nmax a (nmax b c)) :=
+  le_antisymm (nmax (nmax a b) c) (nmax a (nmax b c))
+    (kl_max_ub (nmax a b) c (nmax a (nmax b c))
+      (kl_max_ub a b (nmax a (nmax b c)) (kl_le_max_l a (nmax b c)) (le_trans b (nmax b c) (nmax a (nmax b c)) (kl_le_max_l b c) (kl_le_max_r a (nmax b c))))
+      (le_trans c (nmax b c) (nmax a (nmax b c)) (kl_le_max_r b c) (kl_le_max_r a (nmax b c))))
+    (kl_max_ub a (nmax b c) (nmax (nmax a b) c)
+      (le_trans a (nmax a b) (nmax (nmax a b) c) (kl_le_max_l a b) (kl_le_max_l (nmax a b) c))
+      (kl_max_ub b c (nmax (nmax a b) c) (le_trans b (nmax a b) (nmax (nmax a b) c) (kl_le_max_r a b) (kl_le_max_l (nmax a b) c)) (kl_le_max_r (nmax a b) c)))
+# Lean `max_arm`: an absent (zero) coefficient imposes no bound.
+def KArm (a x d : Nat) : Prop := Not (Eq Nat a zero) -> Le (add a x) d
+theorem kl_max_arm (a b x d : Nat) : KIff (KArm (nmax a b) x d) (And (KArm a x d) (KArm b x d)) :=
+  kl_iff_mk (KArm (nmax a b) x d) (And (KArm a x d) (KArm b x d))
+    (fun (h : KArm (nmax a b) x d) => @and_intro (KArm a x d) (KArm b x d)
+      (fun (nz : Not (Eq Nat a zero)) => le_trans (add a x) (add (nmax a b) x) d (add_le_add_r a (nmax a b) (kl_le_max_l a b) x)
+        (h (fun (z : Eq Nat (nmax a b) zero) => nz (kl_max_zero_l a b z))))
+      (fun (nz : Not (Eq Nat b zero)) => le_trans (add b x) (add (nmax a b) x) d (add_le_add_r b (nmax a b) (kl_le_max_r a b) x)
+        (h (fun (z : Eq Nat (nmax a b) zero) => nz (kl_max_zero_r a b z)))))
+    (fun (h : And (KArm a x d) (KArm b x d)) => kl_pick Nat (leb a b) b a (fun (z : Nat) => KArm z x d)
+      (fun (e : Le a b) => @and_right (KArm a x d) (KArm b x d) h) (fun (e : Not (Le a b)) => @and_left (KArm a x d) (KArm b x d) h))
+
+# ---------------------------------------------------------------------------
+# Parameters, assignments and masks.
+def Param : Type := %type
+def kp0 : Param := %ctor
+def kp1 : Param := %ctor
+def kp2 : Param := %ctor
+def kp3 : Param := %ctor
+def paramRec : forall (C : Param -> Type), C kp0 -> C kp1 -> C kp2 -> C kp3 -> forall (i : Param), C i := %rec
+def paramInd : forall (C : Param -> Prop), C kp0 -> C kp1 -> C kp2 -> C kp3 -> forall (i : Param), C i := %rec
+# Lean `i.val`.
+def klPV : Param -> Nat := paramRec (fun (i : Param) => Nat) zero one two three
+def klPEq : Param -> Param -> Bit := paramRec (fun (i : Param) => Param -> Bit)
+  (paramRec (fun (j : Param) => Bit) yes no no no) (paramRec (fun (j : Param) => Bit) no yes no no)
+  (paramRec (fun (j : Param) => Bit) no no yes no) (paramRec (fun (j : Param) => Bit) no no no yes)
+theorem kl_peq_refl : forall (i : Param), Holds (klPEq i i) := paramInd (fun (i : Param) => Holds (klPEq i i)) decide decide decide decide
+def KPEqS : Param -> Param -> Prop := fun (j i : Param) => Holds (klPEq j i) -> Eq Param j i
+theorem kl_peq_sound : forall (j i : Param), KPEqS j i :=
+  paramInd (fun (j : Param) => forall (i : Param), KPEqS j i)
+    (paramInd (KPEqS kp0) (fun (u : Holds yes) => eq_refl kp0) (fun (u : Holds no) => holds_no u (Eq Param kp0 kp1)) (fun (u : Holds no) => holds_no u (Eq Param kp0 kp2)) (fun (u : Holds no) => holds_no u (Eq Param kp0 kp3)))
+    (paramInd (KPEqS kp1) (fun (u : Holds no) => holds_no u (Eq Param kp1 kp0)) (fun (u : Holds yes) => eq_refl kp1) (fun (u : Holds no) => holds_no u (Eq Param kp1 kp2)) (fun (u : Holds no) => holds_no u (Eq Param kp1 kp3)))
+    (paramInd (KPEqS kp2) (fun (u : Holds no) => holds_no u (Eq Param kp2 kp0)) (fun (u : Holds no) => holds_no u (Eq Param kp2 kp1)) (fun (u : Holds yes) => eq_refl kp2) (fun (u : Holds no) => holds_no u (Eq Param kp2 kp3)))
+    (paramInd (KPEqS kp3) (fun (u : Holds no) => holds_no u (Eq Param kp3 kp0)) (fun (u : Holds no) => holds_no u (Eq Param kp3 kp1)) (fun (u : Holds no) => holds_no u (Eq Param kp3 kp2)) (fun (u : Holds yes) => eq_refl kp3))
+
+def Env : Type := %type
+def mkEnv : Nat -> Nat -> Nat -> Nat -> Env := %ctor
+def envRec : forall (C : Env -> Type), (forall (a b c d : Nat), C (mkEnv a b c d)) -> forall (e : Env), C e := %rec
+def envInd : forall (C : Env -> Prop), (forall (a b c d : Nat), C (mkEnv a b c d)) -> forall (e : Env), C e := %rec
+# Lean `ρ i` and `fun i => f i`.
+def klAt (e : Env) (i : Param) : Nat := envRec (fun (x : Env) => Nat) (fun (a b c d : Nat) => paramRec (fun (j : Param) => Nat) a b c d i) e
+def klEnvOf (f : Param -> Nat) : Env := mkEnv (f kp0) (f kp1) (f kp2) (f kp3)
+def klZeroEnv : Env := mkEnv zero zero zero zero
+theorem kl_at_of (f : Param -> Nat) : forall (i : Param), Eq Nat (klAt (klEnvOf f) i) (f i) :=
+  paramInd (fun (i : Param) => Eq Nat (klAt (klEnvOf f) i) (f i)) (eq_refl (f kp0)) (eq_refl (f kp1)) (eq_refl (f kp2)) (eq_refl (f kp3))
+theorem kl_at_zero : forall (i : Param), Eq Nat (klAt klZeroEnv i) zero :=
+  paramInd (fun (i : Param) => Eq Nat (klAt klZeroEnv i) zero) (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero)
+theorem kl_env_cong (a0 a1 a2 a3 b0 b1 b2 b3 : Nat) (e0 : Eq Nat a0 b0) (e1 : Eq Nat a1 b1) (e2 : Eq Nat a2 b2) (e3 : Eq Nat a3 b3) :
+    Eq Env (mkEnv a0 a1 a2 a3) (mkEnv b0 b1 b2 b3) :=
+  e3 (fun (z : Nat) => Eq Env (mkEnv a0 a1 a2 a3) (mkEnv b0 b1 b2 z))
+    (e2 (fun (z : Nat) => Eq Env (mkEnv a0 a1 a2 a3) (mkEnv b0 b1 z a3))
+      (e1 (fun (z : Nat) => Eq Env (mkEnv a0 a1 a2 a3) (mkEnv b0 z a2 a3))
+        (e0 (fun (z : Nat) => Eq Env (mkEnv a0 a1 a2 a3) (mkEnv z a1 a2 a3)) (eq_refl (mkEnv a0 a1 a2 a3)))))
+def KEnvExt : Env -> Env -> Prop := fun (a b : Env) => (forall (i : Param), Eq Nat (klAt a i) (klAt b i)) -> Eq Env a b
+theorem kl_env_ext : forall (a b : Env), KEnvExt a b :=
+  envInd (fun (a : Env) => forall (b : Env), KEnvExt a b) (fun (a0 a1 a2 a3 : Nat) =>
+    envInd (KEnvExt (mkEnv a0 a1 a2 a3)) (fun (b0 b1 b2 b3 : Nat) (h : forall (i : Param), Eq Nat (klAt (mkEnv a0 a1 a2 a3) i) (klAt (mkEnv b0 b1 b2 b3) i)) =>
+      kl_env_cong a0 a1 a2 a3 b0 b1 b2 b3 (h kp0) (h kp1) (h kp2) (h kp3)))
+
+def Mask : Type := %type
+def mkMask : Bit -> Bit -> Bit -> Bit -> Mask := %ctor
+def maskRec : forall (C : Mask -> Type), (forall (a b c d : Bit), C (mkMask a b c d)) -> forall (m : Mask), C m := %rec
+def maskInd : forall (C : Mask -> Prop), (forall (a b c d : Bit), C (mkMask a b c d)) -> forall (m : Mask), C m := %rec
+def klB2N (b : Bit) : Nat := pick Nat b one zero
+def klBitB (m : Mask) (i : Param) : Bit := maskRec (fun (x : Mask) => Bit) (fun (a b c d : Bit) => paramRec (fun (j : Param) => Bit) a b c d i) m
+# Lean `bit m i`, here 0 or 1 by construction.
+def klBit (m : Mask) (i : Param) : Nat := klB2N (klBitB m i)
+# Lean `m.val`.
+def klMVal (m : Mask) : Nat := maskRec (fun (x : Mask) => Nat) (fun (a b c d : Bit) =>
+  add (klB2N a) (add (mul two (klB2N b)) (add (mul four (klB2N c)) (mul eight (klB2N d))))) m
+def klNBit (n : Nat) (k : Nat) : Bit := beq (natMod (natDiv n (natPow two k)) two) one
+# Lean `⟨n, _⟩ : Fin 16` for n < 16.
+def klMaskOf (n : Nat) : Mask := mkMask (klNBit n zero) (klNBit n one) (klNBit n two) (klNBit n three)
+# Lean mask 15: every parameter positive.
+def klTop : Mask := mkMask yes yes yes yes
+# On a fixed row, positive variables are 1 plus arbitrary offsets.
+def klAssign (m : Mask) (t : Env) : Env := klEnvOf (fun (i : Param) => pick Nat (klBitB m i) (succ (klAt t i)) zero)
+theorem kl_pos_fix (x : Nat) : Eq Nat (pick Nat (notB (isZero x)) (succ (natSub x one)) zero) x :=
+  nat_cases x (fun (y : Nat) => Eq Nat (pick Nat (notB (isZero y)) (succ (natSub y one)) zero) y) (eq_refl zero) (fun (k : Nat) => eq_refl (succ k))
+def klPosMask (r : Env) : Mask := mkMask (notB (isZero (klAt r kp0))) (notB (isZero (klAt r kp1))) (notB (isZero (klAt r kp2))) (notB (isZero (klAt r kp3)))
+def klPred (r : Env) : Env := klEnvOf (fun (i : Param) => natSub (klAt r i) one)
+theorem assign_surjective (r : Env) : Ex Mask (fun (m : Mask) => Ex Env (fun (t : Env) => Eq Env (klAssign m t) r)) :=
+  ex_intro (fun (m : Mask) => Ex Env (fun (t : Env) => Eq Env (klAssign m t) r)) (klPosMask r)
+    (ex_intro (fun (t : Env) => Eq Env (klAssign (klPosMask r) t) r) (klPred r)
+      (kl_env_ext (klAssign (klPosMask r) (klPred r)) r
+        (paramInd (fun (i : Param) => Eq Nat (klAt (klAssign (klPosMask r) (klPred r)) i) (klAt r i))
+          (kl_pos_fix (klAt r kp0)) (kl_pos_fix (klAt r kp1)) (kl_pos_fix (klAt r kp2)) (kl_pos_fix (klAt r kp3)))))
+
+theorem kl_at_of_l (f : Param -> Nat) (i : Param) (P : Nat -> Prop) (h : P (f i)) : P (klAt (klEnvOf f) i) :=
+  @eq_subst Nat (f i) (klAt (klEnvOf f) i) P (@eq_symm Nat (klAt (klEnvOf f) i) (f i) (kl_at_of f i)) h
+theorem kl_at_of_r (f : Param -> Nat) (i : Param) (P : Nat -> Prop) (h : P (klAt (klEnvOf f) i)) : P (f i) :=
+  @eq_subst Nat (klAt (klEnvOf f) i) (f i) P (kl_at_of f i) h
+theorem kl_arm_rw (a b x d : Nat) (e : Eq Nat a b) (h : KArm a x d) : KArm b x d := @eq_subst Nat a b (fun (z : Nat) => KArm z x d) e h
+theorem kl_arm_zero (x d : Nat) : KArm zero x d := fun (nz : Not (Eq Nat zero zero)) => nz (eq_refl zero) (Le (add zero x) d)
+
+# ---------------------------------------------------------------------------
+# Joins and rows.
+def Join : Type := %type
+def kjmax : Join := %ctor
+def kjimax : Join := %ctor
+def joinRec : forall (C : Join -> Type), C kjmax -> C kjimax -> forall (o : Join), C o := %rec
+def joinInd : forall (C : Join -> Prop), C kjmax -> C kjimax -> forall (o : Join), C o := %rec
+# Both the explicit operation 14 and the Pi return path 4 use `imax`.
+def klJEval (o : Join) : Nat -> Nat -> Nat := joinRec (fun (x : Join) => Nat -> Nat -> Nat) nmax piLevel o
+def klIsImax (o : Join) : Bit := joinRec (fun (x : Join) => Bit) no yes o
+
+def Row : Type := %type
+def mkRow : Nat -> Env -> Row := %ctor
+def rowRec : forall (C : Row -> Type), (forall (b : Nat) (a : Env), C (mkRow b a)) -> forall (r : Row), C r := %rec
+def rowInd : forall (C : Row -> Prop), (forall (b : Nat) (a : Env), C (mkRow b a)) -> forall (r : Row), C r := %rec
+def klBase (r : Row) : Nat := rowRec (fun (x : Row) => Nat) (fun (b : Nat) (a : Env) => b) r
+def klArm (r : Row) : Env := rowRec (fun (x : Row) => Env) (fun (b : Nat) (a : Env) => a) r
+def klArmAt (r : Row) (i : Param) : Nat := klAt (klArm r) i
+def klRLit (n : Nat) : Row := mkRow n klZeroEnv
+def klParamArm (c : Nat) (i : Param) : Param -> Nat := fun (j : Param) => pick Nat (klPEq j i) c zero
+def klRParamB (c : Nat) (i : Param) : Row := mkRow c (klEnvOf (klParamArm c i))
+def klRParam (m : Mask) (i : Param) : Row := klRParamB (klBit m i) i
+# `level_lift_row` and `level_lift_arm`: a zero arm stays absent.
+def klLiftArm (a : Nat) : Nat := pick Nat (isZero a) zero (succ a)
+def klRLift (r : Row) : Row := mkRow (succ (klBase r)) (klEnvOf (fun (i : Param) => klLiftArm (klArmAt r i)))
+def klRMax (r s : Row) : Row := mkRow (nmax (klBase r) (klBase s)) (klEnvOf (fun (i : Param) => nmax (klArmAt r i) (klArmAt s i)))
+# `level_join_row`: test the right base, not the whole table, before
+# `level_max` or `level_zero`. Missing arms compare as zero.
+def klRJoin (o : Join) (r s : Row) : Row := pick Row (andB (klIsImax o) (isZero (klBase s))) (klRLit zero) (klRMax r s)
+
+# Characterize the maximum by its upper bounds. `tight` is essential.
+def KTight (r : Row) : Prop := forall (i : Param), Le (klArmAt r i) (klBase r)
+def KArms (r : Row) (t : Env) (d : Nat) : Prop := forall (i : Param), KArm (klArmAt r i) (klAt t i) d
+def KBounds (r : Row) (t : Env) (n : Nat) : Prop := forall (d : Nat), KIff (Le n d) (And (Le (klBase r) d) (KArms r t d))
+def KSpec (r : Row) (t : Env) (n : Nat) : Prop := And (KTight r) (KBounds r t n)
+theorem kl_spec_mk (r : Row) (t : Env) (n : Nat) (a : KTight r) (b : KBounds r t n) : KSpec r t n := @and_intro (KTight r) (KBounds r t n) a b
+theorem kl_spec_tight (r : Row) (t : Env) (n : Nat) (h : KSpec r t n) : KTight r := @and_left (KTight r) (KBounds r t n) h
+theorem kl_spec_bounds (r : Row) (t : Env) (n : Nat) (h : KSpec r t n) : KBounds r t n := @and_right (KTight r) (KBounds r t n) h
+theorem kl_spec_fwd (r : Row) (t : Env) (n d : Nat) (h : KSpec r t n) (l : Le n d) : And (Le (klBase r) d) (KArms r t d) :=
+  kl_iff_l (Le n d) (And (Le (klBase r) d) (KArms r t d)) (kl_spec_bounds r t n h d) l
+theorem kl_spec_back (r : Row) (t : Env) (n d : Nat) (h : KSpec r t n) (b : Le (klBase r) d) (a : KArms r t d) : Le n d :=
+  kl_iff_r (Le n d) (And (Le (klBase r) d) (KArms r t d)) (kl_spec_bounds r t n h d) (@and_intro (Le (klBase r) d) (KArms r t d) b a)
+
+theorem spec_lit (t : Env) (n : Nat) : KSpec (klRLit n) t n :=
+  kl_spec_mk (klRLit n) t n
+    (fun (i : Param) => @eq_subst Nat zero (klAt klZeroEnv i) (fun (z : Nat) => Le z n) (@eq_symm Nat (klAt klZeroEnv i) zero (kl_at_zero i)) (le_zero n))
+    (fun (d : Nat) => kl_iff_mk (Le n d) (And (Le n d) (KArms (klRLit n) t d))
+      (fun (h : Le n d) => @and_intro (Le n d) (KArms (klRLit n) t d) h
+        (fun (i : Param) => kl_arm_rw zero (klAt klZeroEnv i) (klAt t i) d (@eq_symm Nat (klAt klZeroEnv i) zero (kl_at_zero i)) (kl_arm_zero (klAt t i) d)))
+      (fun (h : And (Le n d) (KArms (klRLit n) t d)) => @and_left (Le n d) (KArms (klRLit n) t d) h))
+
+theorem kl_param_tight (c : Nat) (i : Param) : KTight (klRParamB c i) :=
+  fun (j : Param) => kl_at_of_l (klParamArm c i) j (fun (z : Nat) => Le z c)
+    (kl_pick Nat (klPEq j i) c zero (fun (z : Nat) => Le z c) (fun (e : Holds (klPEq j i)) => le_refl c) (fun (e : Not (Holds (klPEq j i))) => le_zero c))
+theorem kl_one_ne_zero (e : Eq Nat one zero) : Falsity := succ_ne_zero zero Falsity e
+theorem kl_add_one (x : Nat) : Eq Nat (add one x) (succ x) := add_comm one x
+def KParamSpec (b : Bit) : Prop := forall (i : Param) (t : Env), KSpec (klRParamB (klB2N b) i) t (pick Nat b (succ (klAt t i)) zero)
+theorem kl_param_no : KParamSpec no := fun (i : Param) (t : Env) =>
+  kl_spec_mk (klRParamB zero i) t zero (kl_param_tight zero i)
+    (fun (d : Nat) => kl_iff_mk (Le zero d) (And (Le zero d) (KArms (klRParamB zero i) t d))
+      (fun (h : Le zero d) => @and_intro (Le zero d) (KArms (klRParamB zero i) t d) h
+        (fun (j : Param) => kl_at_of_l (klParamArm zero i) j (fun (z : Nat) => KArm z (klAt t j) d)
+          (kl_arm_rw zero (pick Nat (klPEq j i) zero zero) (klAt t j) d (@eq_symm Nat (pick Nat (klPEq j i) zero zero) zero (kl_pick_same Nat (klPEq j i) zero)) (kl_arm_zero (klAt t j) d))))
+      (fun (h : And (Le zero d) (KArms (klRParamB zero i) t d)) => @and_left (Le zero d) (KArms (klRParamB zero i) t d) h))
+theorem kl_param_yes_arm (i j : Param) (t : Env) (d : Nat) (h : Le (succ (klAt t i)) d) : KArm (pick Nat (klPEq j i) one zero) (klAt t j) d :=
+  kl_pick Nat (klPEq j i) one zero (fun (z : Nat) => KArm z (klAt t j) d)
+    (fun (e : Holds (klPEq j i)) => @eq_subst Param i j (fun (k : Param) => KArm one (klAt t k) d) (@eq_symm Param j i (kl_peq_sound j i e))
+      (fun (nz : Not (Eq Nat one zero)) => @eq_subst Nat (succ (klAt t i)) (add one (klAt t i)) (fun (z : Nat) => Le z d) (@eq_symm Nat (add one (klAt t i)) (succ (klAt t i)) (kl_add_one (klAt t i))) h))
+    (fun (e : Not (Holds (klPEq j i))) => kl_arm_zero (klAt t j) d)
+theorem kl_param_yes : KParamSpec yes := fun (i : Param) (t : Env) =>
+  kl_spec_mk (klRParamB one i) t (succ (klAt t i)) (kl_param_tight one i)
+    (fun (d : Nat) => kl_iff_mk (Le (succ (klAt t i)) d) (And (Le one d) (KArms (klRParamB one i) t d))
+      (fun (h : Le (succ (klAt t i)) d) => @and_intro (Le one d) (KArms (klRParamB one i) t d)
+        (le_trans one (succ (klAt t i)) d (le_zero (klAt t i)) h)
+        (fun (j : Param) => kl_at_of_l (klParamArm one i) j (fun (z : Nat) => KArm z (klAt t j) d) (kl_param_yes_arm i j t d h)))
+      (fun (h : And (Le one d) (KArms (klRParamB one i) t d)) =>
+        @eq_subst Nat (add one (klAt t i)) (succ (klAt t i)) (fun (z : Nat) => Le z d) (kl_add_one (klAt t i))
+          (kl_arm_rw (pick Nat (klPEq i i) one zero) one (klAt t i) d
+            (kl_pick_t Nat (klPEq i i) one zero (fun (z : Nat) => Eq Nat z one) (kl_peq_refl i) (eq_refl one))
+            (kl_at_of_r (klParamArm one i) i (fun (z : Nat) => KArm z (klAt t i) d) (@and_right (Le one d) (KArms (klRParamB one i) t d) h i))
+            kl_one_ne_zero)))
+def klAssignF (m : Mask) (t : Env) : Param -> Nat := fun (i : Param) => pick Nat (klBitB m i) (succ (klAt t i)) zero
+theorem spec_param (m : Mask) (t : Env) (i : Param) : KSpec (klRParam m i) t (klAt (klAssign m t) i) :=
+  kl_at_of_l (klAssignF m t) i (fun (z : Nat) => KSpec (klRParam m i) t z)
+    (bitInd KParamSpec kl_param_yes kl_param_no (klBitB m i) i t)
+
+theorem spec_base_le (r : Row) (t : Env) (n : Nat) (h : KSpec r t n) : Le (klBase r) n :=
+  @and_left (Le (klBase r) n) (KArms r t n) (kl_spec_fwd r t n n h (le_refl n))
+theorem kl_arms_tight (r : Row) (t : Env) (h : KTight r) (b : Nat) (e : Le (klBase r) b) (z : Eq Nat b zero) : KArms r t b :=
+  fun (i : Param) (nz : Not (Eq Nat (klArmAt r i) zero)) =>
+    nz (kl_le_zero_eq (klArmAt r i) (kl_le_eq_r (klArmAt r i) b zero z (le_trans (klArmAt r i) (klBase r) b (h i) e))) (Le (add (klArmAt r i) (klAt t i)) b)
+theorem spec_zero_iff (r : Row) (t : Env) (n : Nat) (h : KSpec r t n) : KIff (Eq Nat n zero) (Eq Nat (klBase r) zero) :=
+  kl_iff_mk (Eq Nat n zero) (Eq Nat (klBase r) zero)
+    (fun (hn : Eq Nat n zero) => kl_le_zero_eq (klBase r) (kl_le_eq_r (klBase r) n zero hn (spec_base_le r t n h)))
+    (fun (hb : Eq Nat (klBase r) zero) => kl_le_zero_eq n
+      (kl_spec_back r t n zero h (le_of_eq (klBase r) zero hb) (kl_arms_tight r t (kl_spec_tight r t n h) zero (le_of_eq (klBase r) zero hb) (eq_refl zero))))
+
+# Lifting an arm: a zero arm stays absent, the bound shifts by one.
+theorem kl_lift_arm (a x d : Nat) : KIff (KArm a x d) (KArm (klLiftArm a) x (succ d)) :=
+  nat_cases a (fun (y : Nat) => KIff (KArm y x d) (KArm (klLiftArm y) x (succ d)))
+    (kl_iff_mk (KArm zero x d) (KArm zero x (succ d)) (fun (h : KArm zero x d) => kl_arm_zero x (succ d)) (fun (h : KArm zero x (succ d)) => kl_arm_zero x d))
+    (fun (k : Nat) => kl_iff_mk (KArm (succ k) x d) (KArm (succ (succ k)) x (succ d))
+      (fun (h : KArm (succ k) x d) (nz : Not (Eq Nat (succ (succ k)) zero)) =>
+        @eq_subst Nat (succ (add (succ k) x)) (add (succ (succ k)) x) (fun (z : Nat) => Le z (succ d)) (@eq_symm Nat (add (succ (succ k)) x) (succ (add (succ k) x)) (succ_add x (succ k)))
+          (h (succ_ne_zero k Falsity)))
+      (fun (h : KArm (succ (succ k)) x (succ d)) (nz : Not (Eq Nat (succ k) zero)) =>
+        @eq_subst Nat (add (succ (succ k)) x) (succ (add (succ k) x)) (fun (z : Nat) => Le z (succ d)) (succ_add x (succ k))
+          (h (succ_ne_zero (succ k) Falsity))))
+theorem kl_lift_tight (a b : Nat) (h : Le a b) : Le (klLiftArm a) (succ b) :=
+  nat_cases a (fun (y : Nat) => Le y b -> Le (klLiftArm y) (succ b)) (fun (u : Le zero b) => le_zero (succ b)) (fun (k : Nat) (u : Le (succ k) b) => u) h
+def klLiftF (r : Row) : Param -> Nat := fun (i : Param) => klLiftArm (klArmAt r i)
+theorem spec_lift (r : Row) (t : Env) (n : Nat) (h : KSpec r t n) : KSpec (klRLift r) t (succ n) :=
+  kl_spec_mk (klRLift r) t (succ n)
+    (fun (i : Param) => kl_at_of_l (klLiftF r) i (fun (z : Nat) => Le z (succ (klBase r))) (kl_lift_tight (klArmAt r i) (klBase r) (kl_spec_tight r t n h i)))
+    (fun (d : Nat) => nat_cases d (fun (e : Nat) => KIff (Le (succ n) e) (And (Le (succ (klBase r)) e) (KArms (klRLift r) t e)))
+      (kl_iff_mk (Le (succ n) zero) (And (Le (succ (klBase r)) zero) (KArms (klRLift r) t zero))
+        (fun (u : Le (succ n) zero) => holds_no u (And (Le (succ (klBase r)) zero) (KArms (klRLift r) t zero)))
+        (fun (u : And (Le (succ (klBase r)) zero) (KArms (klRLift r) t zero)) => holds_no (@and_left (Le (succ (klBase r)) zero) (KArms (klRLift r) t zero) u) (Le (succ n) zero)))
+      (fun (e : Nat) => kl_iff_mk (Le n e) (And (Le (klBase r) e) (KArms (klRLift r) t (succ e)))
+        (fun (u : Le n e) => @and_intro (Le (klBase r) e) (KArms (klRLift r) t (succ e))
+          (@and_left (Le (klBase r) e) (KArms r t e) (kl_spec_fwd r t n e h u))
+          (fun (i : Param) => kl_at_of_l (klLiftF r) i (fun (z : Nat) => KArm z (klAt t i) (succ e))
+            (kl_iff_l (KArm (klArmAt r i) (klAt t i) e) (KArm (klLiftArm (klArmAt r i)) (klAt t i) (succ e)) (kl_lift_arm (klArmAt r i) (klAt t i) e)
+              (@and_right (Le (klBase r) e) (KArms r t e) (kl_spec_fwd r t n e h u) i))))
+        (fun (u : And (Le (klBase r) e) (KArms (klRLift r) t (succ e))) => kl_spec_back r t n e h (@and_left (Le (klBase r) e) (KArms (klRLift r) t (succ e)) u)
+          (fun (i : Param) => kl_iff_r (KArm (klArmAt r i) (klAt t i) e) (KArm (klLiftArm (klArmAt r i)) (klAt t i) (succ e)) (kl_lift_arm (klArmAt r i) (klAt t i) e)
+            (kl_at_of_r (klLiftF r) i (fun (z : Nat) => KArm z (klAt t i) (succ e)) (@and_right (Le (klBase r) e) (KArms (klRLift r) t (succ e)) u i))))) )
+
+def klMaxF (r s : Row) : Param -> Nat := fun (i : Param) => nmax (klArmAt r i) (klArmAt s i)
+theorem spec_max (r s : Row) (t : Env) (n k : Nat) (a : KSpec r t n) (b : KSpec s t k) : KSpec (klRMax r s) t (nmax n k) :=
+  kl_spec_mk (klRMax r s) t (nmax n k)
+    (fun (i : Param) => kl_at_of_l (klMaxF r s) i (fun (z : Nat) => Le z (nmax (klBase r) (klBase s)))
+      (kl_max_ub (klArmAt r i) (klArmAt s i) (nmax (klBase r) (klBase s))
+        (le_trans (klArmAt r i) (klBase r) (nmax (klBase r) (klBase s)) (kl_spec_tight r t n a i) (kl_le_max_l (klBase r) (klBase s)))
+        (le_trans (klArmAt s i) (klBase s) (nmax (klBase r) (klBase s)) (kl_spec_tight s t k b i) (kl_le_max_r (klBase r) (klBase s)))))
+    (fun (d : Nat) => kl_iff_mk (Le (nmax n k) d) (And (Le (nmax (klBase r) (klBase s)) d) (KArms (klRMax r s) t d))
+      (fun (u : Le (nmax n k) d) => @and_intro (Le (nmax (klBase r) (klBase s)) d) (KArms (klRMax r s) t d)
+        (kl_max_ub (klBase r) (klBase s) d
+          (@and_left (Le (klBase r) d) (KArms r t d) (kl_spec_fwd r t n d a (le_trans n (nmax n k) d (kl_le_max_l n k) u)))
+          (@and_left (Le (klBase s) d) (KArms s t d) (kl_spec_fwd s t k d b (le_trans k (nmax n k) d (kl_le_max_r n k) u))))
+        (fun (i : Param) => kl_at_of_l (klMaxF r s) i (fun (z : Nat) => KArm z (klAt t i) d)
+          (kl_iff_r (KArm (nmax (klArmAt r i) (klArmAt s i)) (klAt t i) d) (And (KArm (klArmAt r i) (klAt t i) d) (KArm (klArmAt s i) (klAt t i) d))
+            (kl_max_arm (klArmAt r i) (klArmAt s i) (klAt t i) d)
+            (@and_intro (KArm (klArmAt r i) (klAt t i) d) (KArm (klArmAt s i) (klAt t i) d)
+              (@and_right (Le (klBase r) d) (KArms r t d) (kl_spec_fwd r t n d a (le_trans n (nmax n k) d (kl_le_max_l n k) u)) i)
+              (@and_right (Le (klBase s) d) (KArms s t d) (kl_spec_fwd s t k d b (le_trans k (nmax n k) d (kl_le_max_r n k) u)) i)))))
+      (fun (u : And (Le (nmax (klBase r) (klBase s)) d) (KArms (klRMax r s) t d)) => kl_max_ub n k d
+        (kl_spec_back r t n d a (le_trans (klBase r) (nmax (klBase r) (klBase s)) d (kl_le_max_l (klBase r) (klBase s)) (@and_left (Le (nmax (klBase r) (klBase s)) d) (KArms (klRMax r s) t d) u))
+          (fun (i : Param) => @and_left (KArm (klArmAt r i) (klAt t i) d) (KArm (klArmAt s i) (klAt t i) d)
+            (kl_iff_l (KArm (nmax (klArmAt r i) (klArmAt s i)) (klAt t i) d) (And (KArm (klArmAt r i) (klAt t i) d) (KArm (klArmAt s i) (klAt t i) d))
+              (kl_max_arm (klArmAt r i) (klArmAt s i) (klAt t i) d)
+              (kl_at_of_r (klMaxF r s) i (fun (z : Nat) => KArm z (klAt t i) d) (@and_right (Le (nmax (klBase r) (klBase s)) d) (KArms (klRMax r s) t d) u i)))))
+        (kl_spec_back s t k d b (le_trans (klBase s) (nmax (klBase r) (klBase s)) d (kl_le_max_r (klBase r) (klBase s)) (@and_left (Le (nmax (klBase r) (klBase s)) d) (KArms (klRMax r s) t d) u))
+          (fun (i : Param) => @and_right (KArm (klArmAt r i) (klAt t i) d) (KArm (klArmAt s i) (klAt t i) d)
+            (kl_iff_l (KArm (nmax (klArmAt r i) (klArmAt s i)) (klAt t i) d) (And (KArm (klArmAt r i) (klAt t i) d) (KArm (klArmAt s i) (klAt t i) d))
+              (kl_max_arm (klArmAt r i) (klArmAt s i) (klAt t i) d)
+              (kl_at_of_r (klMaxF r s) i (fun (z : Nat) => KArm z (klAt t i) d) (@and_right (Le (nmax (klBase r) (klBase s)) d) (KArms (klRMax r s) t d) u i)))))))
+
+theorem spec_join (o : Join) (r s : Row) (t : Env) (n k : Nat) (a : KSpec r t n) (b : KSpec s t k) : KSpec (klRJoin o r s) t (klJEval o n k) :=
+  joinInd (fun (p : Join) => KSpec (klRJoin p r s) t (klJEval p n k)) (spec_max r s t n k a b)
+    (kl_bcase (isZero (klBase s)) (KSpec (klRJoin kjimax r s) t (piLevel n k))
+      (fun (e : Holds (isZero (klBase s))) =>
+        kl_pick_t Row (isZero (klBase s)) (klRLit zero) (klRMax r s) (fun (w : Row) => KSpec w t (piLevel n k)) e
+          (@eq_subst Nat zero k (fun (z : Nat) => KSpec (klRLit zero) t (piLevel n z))
+            (@eq_symm Nat k zero (kl_iff_r (Eq Nat k zero) (Eq Nat (klBase s) zero) (spec_zero_iff s t k b) (kl_iszero_t (klBase s) e)))
+            (spec_lit t zero)))
+      (fun (e : Not (Holds (isZero (klBase s)))) =>
+        kl_pick_f Row (isZero (klBase s)) (klRLit zero) (klRMax r s) (fun (w : Row) => KSpec w t (piLevel n k)) e
+          (kl_pick_f Nat (isZero k) zero (nmax n k) (fun (z : Nat) => KSpec (klRMax r s) t z)
+            (fun (hk : Holds (isZero k)) => kl_iszero_f (klBase s) e (kl_iff_l (Eq Nat k zero) (Eq Nat (klBase s) zero) (spec_zero_iff s t k b) (kl_iszero_t k hk)))
+            (spec_max r s t n k a b)))) o
+
+theorem spec_unique (r : Row) (t : Env) (n k : Nat) (a : KSpec r t n) (b : KSpec r t k) : Eq Nat n k :=
+  le_antisymm n k
+    (kl_spec_back r t n k a (@and_left (Le (klBase r) k) (KArms r t k) (kl_spec_fwd r t k k b (le_refl k))) (@and_right (Le (klBase r) k) (KArms r t k) (kl_spec_fwd r t k k b (le_refl k))))
+    (kl_spec_back r t k n b (@and_left (Le (klBase r) n) (KArms r t n) (kl_spec_fwd r t n n a (le_refl n))) (@and_right (Le (klBase r) n) (KArms r t n) (kl_spec_fwd r t n n a (le_refl n))))
+
+# Recover one coefficient by increasing only its parameter. Taking the other
+# base as the offset suffices even when that row lacks the arm.
+def klProbeF (c : Nat) (i : Param) : Param -> Nat := fun (j : Param) => pick Nat (klPEq j i) c zero
+def klProbe (c : Nat) (i : Param) : Env := klEnvOf (klProbeF c i)
+theorem kl_probe_i (c : Nat) (i : Param) : Eq Nat (klAt (klProbe c i) i) c :=
+  kl_at_of_l (klProbeF c i) i (fun (z : Nat) => Eq Nat z c) (kl_pick_t Nat (klPEq i i) c zero (fun (z : Nat) => Eq Nat z c) (kl_peq_refl i) (eq_refl c))
+theorem recover_arm (r s : Row) (f : Env -> Nat) (a : forall (t : Env), KSpec r t (f t)) (b : forall (t : Env), KSpec s t (f t)) (i : Param) :
+    Le (klArmAt r i) (klArmAt s i) :=
+  kl_zero_em (klArmAt r i) (Le (klArmAt r i) (klArmAt s i))
+    (fun (missing : Eq Nat (klArmAt r i) zero) => @eq_subst Nat zero (klArmAt r i) (fun (z : Nat) => Le z (klArmAt s i)) (@eq_symm Nat (klArmAt r i) zero missing) (le_zero (klArmAt s i)))
+    (fun (present : Not (Eq Nat (klArmAt r i) zero)) =>
+      add_le_cancel_r (klArmAt r i) (klArmAt s i) (klBase s)
+        (@eq_subst Nat (klAt (klProbe (klBase s) i) i) (klBase s) (fun (z : Nat) => Le (add (klArmAt r i) z) (add (klArmAt s i) (klBase s))) (kl_probe_i (klBase s) i)
+          (@and_right (Le (klBase r) (add (klArmAt s i) (klBase s))) (KArms r (klProbe (klBase s) i) (add (klArmAt s i) (klBase s)))
+            (kl_spec_fwd r (klProbe (klBase s) i) (f (klProbe (klBase s) i)) (add (klArmAt s i) (klBase s)) (a (klProbe (klBase s) i))
+              (kl_spec_back s (klProbe (klBase s) i) (f (klProbe (klBase s) i)) (add (klArmAt s i) (klBase s)) (b (klProbe (klBase s) i))
+                (le_add_l (klArmAt s i) (klBase s))
+                (fun (j : Param) (nz : Not (Eq Nat (klArmAt s j) zero)) =>
+                  kl_at_of_l (klProbeF (klBase s) i) j (fun (z : Nat) => Le (add (klArmAt s j) z) (add (klArmAt s i) (klBase s)))
+                    (kl_pick Nat (klPEq j i) (klBase s) zero (fun (z : Nat) => Le (add (klArmAt s j) z) (add (klArmAt s i) (klBase s)))
+                      (fun (e : Holds (klPEq j i)) => @eq_subst Param i j (fun (q : Param) => Le (add (klArmAt s q) (klBase s)) (add (klArmAt s i) (klBase s)))
+                        (@eq_symm Param j i (kl_peq_sound j i e)) (le_refl (add (klArmAt s i) (klBase s))))
+                      (fun (e : Not (Holds (klPEq j i))) => le_trans (klArmAt s j) (klBase s) (add (klArmAt s i) (klBase s))
+                        (kl_spec_tight s (klProbe (klBase s) i) (f (klProbe (klBase s) i)) (b (klProbe (klBase s) i)) j) (le_add_l (klArmAt s i) (klBase s)))))))
+            i present)))
+theorem recover_base (r : Row) (f : Env -> Nat) (a : forall (t : Env), KSpec r t (f t)) : Eq Nat (klBase r) (f klZeroEnv) :=
+  le_antisymm (klBase r) (f klZeroEnv) (spec_base_le r klZeroEnv (f klZeroEnv) (a klZeroEnv))
+    (kl_spec_back r klZeroEnv (f klZeroEnv) (klBase r) (a klZeroEnv) (le_refl (klBase r))
+      (fun (i : Param) (nz : Not (Eq Nat (klArmAt r i) zero)) =>
+        @eq_subst Nat zero (klAt klZeroEnv i) (fun (z : Nat) => Le (add (klArmAt r i) z) (klBase r)) (@eq_symm Nat (klAt klZeroEnv i) zero (kl_at_zero i))
+          (kl_spec_tight r klZeroEnv (f klZeroEnv) (a klZeroEnv) i)))
+def KRowExt : Row -> Row -> Prop := fun (r s : Row) => Eq Nat (klBase r) (klBase s) -> (forall (i : Param), Eq Nat (klArmAt r i) (klArmAt s i)) -> Eq Row r s
+theorem row_ext : forall (r s : Row), KRowExt r s :=
+  rowInd (fun (r : Row) => forall (s : Row), KRowExt r s) (fun (b : Nat) (a : Env) =>
+    rowInd (KRowExt (mkRow b a)) (fun (c : Nat) (e : Env) (hb : Eq Nat b c) (ha : forall (i : Param), Eq Nat (klAt a i) (klAt e i)) =>
+      kl_env_ext a e ha (fun (z : Env) => Eq Row (mkRow b a) (mkRow c z))
+        (hb (fun (z : Nat) => Eq Row (mkRow b a) (mkRow z a)) (eq_refl (mkRow b a)))))
+theorem row_recover (r s : Row) (f : Env -> Nat) (a : forall (t : Env), KSpec r t (f t)) (b : forall (t : Env), KSpec s t (f t)) : Eq Row r s :=
+  row_ext r s (@eq_trans Nat (klBase r) (f klZeroEnv) (klBase s) (recover_base r f a) (@eq_symm Nat (klBase s) (f klZeroEnv) (recover_base s f b)))
+    (fun (i : Param) => le_antisymm (klArmAt r i) (klArmAt s i) (recover_arm r s f a b i) (recover_arm s r f b a i))
+
+# ---------------------------------------------------------------------------
+# Tables: one row per mask, as a native 16-field record (field n is mask n).
+def Table : Type := %type
+def mkTable : Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Row -> Table := %ctor
+def tableRec : forall (C : Table -> Type), (forall (r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 : Row), C (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) -> forall (u : Table), C u := %rec
+def tableInd : forall (C : Table -> Prop), (forall (r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 : Row), C (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) -> forall (u : Table), C u := %rec
+def klSel (m : Mask) (r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 : Row) : Row := maskRec (fun (x : Mask) => Row) (fun (a b c d : Bit) => (pick Row a (pick Row b (pick Row c (pick Row d r15 r7) (pick Row d r11 r3)) (pick Row c (pick Row d r13 r5) (pick Row d r9 r1))) (pick Row b (pick Row c (pick Row d r14 r6) (pick Row d r10 r2)) (pick Row c (pick Row d r12 r4) (pick Row d r8 r0))))) m
+def klRow (u : Table) (m : Mask) : Row := tableRec (fun (x : Table) => Row) (fun (r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 : Row) => klSel m r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) u
+def klTab (f : Mask -> Row) : Table := mkTable (f (mkMask no no no no)) (f (mkMask yes no no no)) (f (mkMask no yes no no)) (f (mkMask yes yes no no)) (f (mkMask no no yes no)) (f (mkMask yes no yes no)) (f (mkMask no yes yes no)) (f (mkMask yes yes yes no)) (f (mkMask no no no yes)) (f (mkMask yes no no yes)) (f (mkMask no yes no yes)) (f (mkMask yes yes no yes)) (f (mkMask no no yes yes)) (f (mkMask yes no yes yes)) (f (mkMask no yes yes yes)) (f (mkMask yes yes yes yes))
+theorem kl_row_tab (f : Mask -> Row) : forall (m : Mask), Eq Row (klRow (klTab f) m) (f m) :=
+  maskInd (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (fun (a b c d : Bit) => (bitInd (fun (a : Bit) => forall (b c d : Bit), (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask a b c d)) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask yes b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask yes yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask yes yes yes d)) ((eq_refl (f (mkMask yes yes yes yes)))) ((eq_refl (f (mkMask yes yes yes no))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask yes yes no d)) ((eq_refl (f (mkMask yes yes no yes)))) ((eq_refl (f (mkMask yes yes no no)))))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask yes no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask yes no yes d)) ((eq_refl (f (mkMask yes no yes yes)))) ((eq_refl (f (mkMask yes no yes no))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask yes no no d)) ((eq_refl (f (mkMask yes no no yes)))) ((eq_refl (f (mkMask yes no no no))))))) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask no b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask no yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask no yes yes d)) ((eq_refl (f (mkMask no yes yes yes)))) ((eq_refl (f (mkMask no yes yes no))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask no yes no d)) ((eq_refl (f (mkMask no yes no yes)))) ((eq_refl (f (mkMask no yes no no)))))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask no no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask no no yes d)) ((eq_refl (f (mkMask no no yes yes)))) ((eq_refl (f (mkMask no no yes no))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Row (klRow (klTab f) m) (f m)) (mkMask no no no d)) ((eq_refl (f (mkMask no no no yes)))) ((eq_refl (f (mkMask no no no no)))))))) a b c d)
+def KTabExt : Table -> Table -> Prop := fun (u v : Table) => (forall (m : Mask), Eq Row (klRow u m) (klRow v m)) -> Eq Table u v
+theorem table_ext : forall (u v : Table), KTabExt u v :=
+  tableInd (fun (u : Table) => forall (v : Table), KTabExt u v) (fun (r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 : Row) =>
+    tableInd (KTabExt (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) (fun (s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 : Row) (h : forall (m : Mask), Eq Row (klRow (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) m) (klRow (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15) m)) =>
+      (h (mkMask yes yes yes yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 z )) (h (mkMask no yes yes yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 z r15)) (h (mkMask yes no yes yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 z r14 r15)) (h (mkMask no no yes yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 z r13 r14 r15)) (h (mkMask yes yes no yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 z r12 r13 r14 r15)) (h (mkMask no yes no yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 z r11 r12 r13 r14 r15)) (h (mkMask yes no no yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 s8 z r10 r11 r12 r13 r14 r15)) (h (mkMask no no no yes) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 s7 z r9 r10 r11 r12 r13 r14 r15)) (h (mkMask yes yes yes no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 s6 z r8 r9 r10 r11 r12 r13 r14 r15)) (h (mkMask no yes yes no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 s5 z r7 r8 r9 r10 r11 r12 r13 r14 r15)) (h (mkMask yes no yes no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 s4 z r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) (h (mkMask no no yes no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 s3 z r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) (h (mkMask yes yes no no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 s2 z r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) (h (mkMask no yes no no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 s1 z r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) (h (mkMask yes no no no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable s0 z r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) (h (mkMask no no no no) (fun (z : Row) => Eq Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15) (mkTable z r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)) (@eq_refl Table (mkTable r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15))))))))))))))))))))
+
+# Offset `q` in `level_equal`, `level_copy` and the temporary at 16760064.
+def klFive : Nat := succ four
+def kl16 : Nat := mul four four
+def kl80 : Nat := mul kl16 klFive
+def klParamOf (n : Nat) : Param := pick Param (beq n zero) kp0 (pick Param (beq n one) kp1 (pick Param (beq n two) kp2 kp3))
+def klWordRow (r : Row) (q : Nat) : Nat := pick Nat (isZero (natMod q klFive)) (klBase r) (klAt (klArm r) (klParamOf (natSub (natMod q klFive) one)))
+def klWord (u : Table) (q : Nat) : Nat := klWordRow (klRow u (klMaskOf (natDiv q klFive))) q
+def klWB (m : Mask) : Nat := mul (klMVal m) klFive
+def klWA (m : Mask) (i : Param) : Nat := add (mul (klMVal m) klFive) (succ (klPV i))
+theorem kl_wb0 (u : Table) : Eq Nat (klWord u (klWB (mkMask no no no no))) (klBase (klRow u (mkMask no no no no))) := @eq_refl Nat (klBase (klRow u (mkMask no no no no)))
+theorem kl_wa0_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no no) kp0)) (klArmAt (klRow u (mkMask no no no no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no no)) kp0)
+theorem kl_wa0_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no no) kp1)) (klArmAt (klRow u (mkMask no no no no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no no)) kp1)
+theorem kl_wa0_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no no) kp2)) (klArmAt (klRow u (mkMask no no no no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no no)) kp2)
+theorem kl_wa0_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no no) kp3)) (klArmAt (klRow u (mkMask no no no no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no no)) kp3)
+theorem kl_wb1 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes no no no))) (klBase (klRow u (mkMask yes no no no))) := @eq_refl Nat (klBase (klRow u (mkMask yes no no no)))
+theorem kl_wa1_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no no) kp0)) (klArmAt (klRow u (mkMask yes no no no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no no)) kp0)
+theorem kl_wa1_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no no) kp1)) (klArmAt (klRow u (mkMask yes no no no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no no)) kp1)
+theorem kl_wa1_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no no) kp2)) (klArmAt (klRow u (mkMask yes no no no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no no)) kp2)
+theorem kl_wa1_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no no) kp3)) (klArmAt (klRow u (mkMask yes no no no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no no)) kp3)
+theorem kl_wb2 (u : Table) : Eq Nat (klWord u (klWB (mkMask no yes no no))) (klBase (klRow u (mkMask no yes no no))) := @eq_refl Nat (klBase (klRow u (mkMask no yes no no)))
+theorem kl_wa2_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no no) kp0)) (klArmAt (klRow u (mkMask no yes no no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no no)) kp0)
+theorem kl_wa2_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no no) kp1)) (klArmAt (klRow u (mkMask no yes no no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no no)) kp1)
+theorem kl_wa2_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no no) kp2)) (klArmAt (klRow u (mkMask no yes no no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no no)) kp2)
+theorem kl_wa2_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no no) kp3)) (klArmAt (klRow u (mkMask no yes no no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no no)) kp3)
+theorem kl_wb3 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes yes no no))) (klBase (klRow u (mkMask yes yes no no))) := @eq_refl Nat (klBase (klRow u (mkMask yes yes no no)))
+theorem kl_wa3_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no no) kp0)) (klArmAt (klRow u (mkMask yes yes no no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no no)) kp0)
+theorem kl_wa3_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no no) kp1)) (klArmAt (klRow u (mkMask yes yes no no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no no)) kp1)
+theorem kl_wa3_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no no) kp2)) (klArmAt (klRow u (mkMask yes yes no no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no no)) kp2)
+theorem kl_wa3_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no no) kp3)) (klArmAt (klRow u (mkMask yes yes no no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no no)) kp3)
+theorem kl_wb4 (u : Table) : Eq Nat (klWord u (klWB (mkMask no no yes no))) (klBase (klRow u (mkMask no no yes no))) := @eq_refl Nat (klBase (klRow u (mkMask no no yes no)))
+theorem kl_wa4_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes no) kp0)) (klArmAt (klRow u (mkMask no no yes no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes no)) kp0)
+theorem kl_wa4_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes no) kp1)) (klArmAt (klRow u (mkMask no no yes no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes no)) kp1)
+theorem kl_wa4_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes no) kp2)) (klArmAt (klRow u (mkMask no no yes no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes no)) kp2)
+theorem kl_wa4_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes no) kp3)) (klArmAt (klRow u (mkMask no no yes no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes no)) kp3)
+theorem kl_wb5 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes no yes no))) (klBase (klRow u (mkMask yes no yes no))) := @eq_refl Nat (klBase (klRow u (mkMask yes no yes no)))
+theorem kl_wa5_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes no) kp0)) (klArmAt (klRow u (mkMask yes no yes no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes no)) kp0)
+theorem kl_wa5_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes no) kp1)) (klArmAt (klRow u (mkMask yes no yes no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes no)) kp1)
+theorem kl_wa5_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes no) kp2)) (klArmAt (klRow u (mkMask yes no yes no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes no)) kp2)
+theorem kl_wa5_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes no) kp3)) (klArmAt (klRow u (mkMask yes no yes no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes no)) kp3)
+theorem kl_wb6 (u : Table) : Eq Nat (klWord u (klWB (mkMask no yes yes no))) (klBase (klRow u (mkMask no yes yes no))) := @eq_refl Nat (klBase (klRow u (mkMask no yes yes no)))
+theorem kl_wa6_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes no) kp0)) (klArmAt (klRow u (mkMask no yes yes no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes no)) kp0)
+theorem kl_wa6_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes no) kp1)) (klArmAt (klRow u (mkMask no yes yes no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes no)) kp1)
+theorem kl_wa6_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes no) kp2)) (klArmAt (klRow u (mkMask no yes yes no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes no)) kp2)
+theorem kl_wa6_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes no) kp3)) (klArmAt (klRow u (mkMask no yes yes no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes no)) kp3)
+theorem kl_wb7 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes yes yes no))) (klBase (klRow u (mkMask yes yes yes no))) := @eq_refl Nat (klBase (klRow u (mkMask yes yes yes no)))
+theorem kl_wa7_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes no) kp0)) (klArmAt (klRow u (mkMask yes yes yes no)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes no)) kp0)
+theorem kl_wa7_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes no) kp1)) (klArmAt (klRow u (mkMask yes yes yes no)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes no)) kp1)
+theorem kl_wa7_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes no) kp2)) (klArmAt (klRow u (mkMask yes yes yes no)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes no)) kp2)
+theorem kl_wa7_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes no) kp3)) (klArmAt (klRow u (mkMask yes yes yes no)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes no)) kp3)
+theorem kl_wb8 (u : Table) : Eq Nat (klWord u (klWB (mkMask no no no yes))) (klBase (klRow u (mkMask no no no yes))) := @eq_refl Nat (klBase (klRow u (mkMask no no no yes)))
+theorem kl_wa8_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no yes) kp0)) (klArmAt (klRow u (mkMask no no no yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no yes)) kp0)
+theorem kl_wa8_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no yes) kp1)) (klArmAt (klRow u (mkMask no no no yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no yes)) kp1)
+theorem kl_wa8_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no yes) kp2)) (klArmAt (klRow u (mkMask no no no yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no yes)) kp2)
+theorem kl_wa8_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no no yes) kp3)) (klArmAt (klRow u (mkMask no no no yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no no no yes)) kp3)
+theorem kl_wb9 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes no no yes))) (klBase (klRow u (mkMask yes no no yes))) := @eq_refl Nat (klBase (klRow u (mkMask yes no no yes)))
+theorem kl_wa9_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no yes) kp0)) (klArmAt (klRow u (mkMask yes no no yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no yes)) kp0)
+theorem kl_wa9_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no yes) kp1)) (klArmAt (klRow u (mkMask yes no no yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no yes)) kp1)
+theorem kl_wa9_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no yes) kp2)) (klArmAt (klRow u (mkMask yes no no yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no yes)) kp2)
+theorem kl_wa9_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no no yes) kp3)) (klArmAt (klRow u (mkMask yes no no yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no no yes)) kp3)
+theorem kl_wb10 (u : Table) : Eq Nat (klWord u (klWB (mkMask no yes no yes))) (klBase (klRow u (mkMask no yes no yes))) := @eq_refl Nat (klBase (klRow u (mkMask no yes no yes)))
+theorem kl_wa10_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no yes) kp0)) (klArmAt (klRow u (mkMask no yes no yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no yes)) kp0)
+theorem kl_wa10_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no yes) kp1)) (klArmAt (klRow u (mkMask no yes no yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no yes)) kp1)
+theorem kl_wa10_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no yes) kp2)) (klArmAt (klRow u (mkMask no yes no yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no yes)) kp2)
+theorem kl_wa10_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes no yes) kp3)) (klArmAt (klRow u (mkMask no yes no yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes no yes)) kp3)
+theorem kl_wb11 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes yes no yes))) (klBase (klRow u (mkMask yes yes no yes))) := @eq_refl Nat (klBase (klRow u (mkMask yes yes no yes)))
+theorem kl_wa11_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no yes) kp0)) (klArmAt (klRow u (mkMask yes yes no yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no yes)) kp0)
+theorem kl_wa11_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no yes) kp1)) (klArmAt (klRow u (mkMask yes yes no yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no yes)) kp1)
+theorem kl_wa11_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no yes) kp2)) (klArmAt (klRow u (mkMask yes yes no yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no yes)) kp2)
+theorem kl_wa11_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes no yes) kp3)) (klArmAt (klRow u (mkMask yes yes no yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes no yes)) kp3)
+theorem kl_wb12 (u : Table) : Eq Nat (klWord u (klWB (mkMask no no yes yes))) (klBase (klRow u (mkMask no no yes yes))) := @eq_refl Nat (klBase (klRow u (mkMask no no yes yes)))
+theorem kl_wa12_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes yes) kp0)) (klArmAt (klRow u (mkMask no no yes yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes yes)) kp0)
+theorem kl_wa12_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes yes) kp1)) (klArmAt (klRow u (mkMask no no yes yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes yes)) kp1)
+theorem kl_wa12_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes yes) kp2)) (klArmAt (klRow u (mkMask no no yes yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes yes)) kp2)
+theorem kl_wa12_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no no yes yes) kp3)) (klArmAt (klRow u (mkMask no no yes yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no no yes yes)) kp3)
+theorem kl_wb13 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes no yes yes))) (klBase (klRow u (mkMask yes no yes yes))) := @eq_refl Nat (klBase (klRow u (mkMask yes no yes yes)))
+theorem kl_wa13_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes yes) kp0)) (klArmAt (klRow u (mkMask yes no yes yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes yes)) kp0)
+theorem kl_wa13_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes yes) kp1)) (klArmAt (klRow u (mkMask yes no yes yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes yes)) kp1)
+theorem kl_wa13_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes yes) kp2)) (klArmAt (klRow u (mkMask yes no yes yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes yes)) kp2)
+theorem kl_wa13_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes no yes yes) kp3)) (klArmAt (klRow u (mkMask yes no yes yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes no yes yes)) kp3)
+theorem kl_wb14 (u : Table) : Eq Nat (klWord u (klWB (mkMask no yes yes yes))) (klBase (klRow u (mkMask no yes yes yes))) := @eq_refl Nat (klBase (klRow u (mkMask no yes yes yes)))
+theorem kl_wa14_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes yes) kp0)) (klArmAt (klRow u (mkMask no yes yes yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes yes)) kp0)
+theorem kl_wa14_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes yes) kp1)) (klArmAt (klRow u (mkMask no yes yes yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes yes)) kp1)
+theorem kl_wa14_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes yes) kp2)) (klArmAt (klRow u (mkMask no yes yes yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes yes)) kp2)
+theorem kl_wa14_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask no yes yes yes) kp3)) (klArmAt (klRow u (mkMask no yes yes yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask no yes yes yes)) kp3)
+theorem kl_wb15 (u : Table) : Eq Nat (klWord u (klWB (mkMask yes yes yes yes))) (klBase (klRow u (mkMask yes yes yes yes))) := @eq_refl Nat (klBase (klRow u (mkMask yes yes yes yes)))
+theorem kl_wa15_0 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes yes) kp0)) (klArmAt (klRow u (mkMask yes yes yes yes)) kp0) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes yes)) kp0)
+theorem kl_wa15_1 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes yes) kp1)) (klArmAt (klRow u (mkMask yes yes yes yes)) kp1) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes yes)) kp1)
+theorem kl_wa15_2 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes yes) kp2)) (klArmAt (klRow u (mkMask yes yes yes yes)) kp2) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes yes)) kp2)
+theorem kl_wa15_3 (u : Table) : Eq Nat (klWord u (klWA (mkMask yes yes yes yes) kp3)) (klArmAt (klRow u (mkMask yes yes yes yes)) kp3) := @eq_refl Nat (klArmAt (klRow u (mkMask yes yes yes yes)) kp3)
+theorem word_base (u : Table) : forall (m : Mask), Eq Nat (klWord u (klWB m)) (klBase (klRow u m)) :=
+  maskInd (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (fun (a b c d : Bit) => (bitInd (fun (a : Bit) => forall (b c d : Bit), (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask a b c d)) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask yes b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask yes yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask yes yes yes d)) (kl_wb15 u) (kl_wb7 u)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask yes yes no d)) (kl_wb11 u) (kl_wb3 u))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask yes no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask yes no yes d)) (kl_wb13 u) (kl_wb5 u)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask yes no no d)) (kl_wb9 u) (kl_wb1 u)))) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask no b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask no yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask no yes yes d)) (kl_wb14 u) (kl_wb6 u)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask no yes no d)) (kl_wb10 u) (kl_wb2 u))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask no no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask no no yes d)) (kl_wb12 u) (kl_wb4 u)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Nat (klWord u (klWB m)) (klBase (klRow u m))) (mkMask no no no d)) (kl_wb8 u) (kl_wb0 u))))) a b c d)
+theorem word_arm (u : Table) : forall (m : Mask) (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i) :=
+  maskInd (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (fun (a b c d : Bit) => (bitInd (fun (a : Bit) => forall (b c d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask a b c d)) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask yes b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask yes yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask yes yes yes d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes yes yes yes) i)) (klArmAt (klRow u (mkMask yes yes yes yes)) i)) (kl_wa15_0 u) (kl_wa15_1 u) (kl_wa15_2 u) (kl_wa15_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes yes yes no) i)) (klArmAt (klRow u (mkMask yes yes yes no)) i)) (kl_wa7_0 u) (kl_wa7_1 u) (kl_wa7_2 u) (kl_wa7_3 u)))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask yes yes no d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes yes no yes) i)) (klArmAt (klRow u (mkMask yes yes no yes)) i)) (kl_wa11_0 u) (kl_wa11_1 u) (kl_wa11_2 u) (kl_wa11_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes yes no no) i)) (klArmAt (klRow u (mkMask yes yes no no)) i)) (kl_wa3_0 u) (kl_wa3_1 u) (kl_wa3_2 u) (kl_wa3_3 u))))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask yes no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask yes no yes d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes no yes yes) i)) (klArmAt (klRow u (mkMask yes no yes yes)) i)) (kl_wa13_0 u) (kl_wa13_1 u) (kl_wa13_2 u) (kl_wa13_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes no yes no) i)) (klArmAt (klRow u (mkMask yes no yes no)) i)) (kl_wa5_0 u) (kl_wa5_1 u) (kl_wa5_2 u) (kl_wa5_3 u)))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask yes no no d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes no no yes) i)) (klArmAt (klRow u (mkMask yes no no yes)) i)) (kl_wa9_0 u) (kl_wa9_1 u) (kl_wa9_2 u) (kl_wa9_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask yes no no no) i)) (klArmAt (klRow u (mkMask yes no no no)) i)) (kl_wa1_0 u) (kl_wa1_1 u) (kl_wa1_2 u) (kl_wa1_3 u)))))) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask no b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask no yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask no yes yes d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no yes yes yes) i)) (klArmAt (klRow u (mkMask no yes yes yes)) i)) (kl_wa14_0 u) (kl_wa14_1 u) (kl_wa14_2 u) (kl_wa14_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no yes yes no) i)) (klArmAt (klRow u (mkMask no yes yes no)) i)) (kl_wa6_0 u) (kl_wa6_1 u) (kl_wa6_2 u) (kl_wa6_3 u)))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask no yes no d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no yes no yes) i)) (klArmAt (klRow u (mkMask no yes no yes)) i)) (kl_wa10_0 u) (kl_wa10_1 u) (kl_wa10_2 u) (kl_wa10_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no yes no no) i)) (klArmAt (klRow u (mkMask no yes no no)) i)) (kl_wa2_0 u) (kl_wa2_1 u) (kl_wa2_2 u) (kl_wa2_3 u))))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask no no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask no no yes d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no no yes yes) i)) (klArmAt (klRow u (mkMask no no yes yes)) i)) (kl_wa12_0 u) (kl_wa12_1 u) (kl_wa12_2 u) (kl_wa12_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no no yes no) i)) (klArmAt (klRow u (mkMask no no yes no)) i)) (kl_wa4_0 u) (kl_wa4_1 u) (kl_wa4_2 u) (kl_wa4_3 u)))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i)) (mkMask no no no d)) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no no no yes) i)) (klArmAt (klRow u (mkMask no no no yes)) i)) (kl_wa8_0 u) (kl_wa8_1 u) (kl_wa8_2 u) (kl_wa8_3 u))) ((paramInd (fun (i : Param) => Eq Nat (klWord u (klWA (mkMask no no no no) i)) (klArmAt (klRow u (mkMask no no no no)) i)) (kl_wa0_0 u) (kl_wa0_1 u) (kl_wa0_2 u) (kl_wa0_3 u))))))) a b c d)
+theorem kl_mval_lt : forall (m : Mask), Lt (klMVal m) kl16 :=
+  maskInd (fun (m : Mask) => Lt (klMVal m) kl16) (fun (a b c d : Bit) => (bitInd (fun (a : Bit) => forall (b c d : Bit), (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask a b c d)) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask yes b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask yes yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask yes yes yes d)) (decide) (decide)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask yes yes no d)) (decide) (decide))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask yes no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask yes no yes d)) (decide) (decide)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask yes no no d)) (decide) (decide)))) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask no b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask no yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask no yes yes d)) (decide) (decide)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask no yes no d)) (decide) (decide))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask no no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask no no yes d)) (decide) (decide)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Lt (klMVal m) kl16) (mkMask no no no d)) (decide) (decide))))) a b c d)
+theorem kl_word_bound (v j : Nat) (hv : Lt v kl16) (hj : Lt j klFive) : Lt (add (mul v klFive) j) kl80 :=
+  le_trans (succ (add (mul v klFive) j)) (add (mul v klFive) klFive) kl80 (add_le_add_l (succ j) klFive (mul v klFive) hj)
+    (@eq_subst Nat (mul (succ v) klFive) (add (mul v klFive) klFive) (fun (z : Nat) => Le z kl80) (succ_mul v klFive) (mul_le_mul_r klFive (succ v) kl16 hv))
+theorem kl_pv_lt : forall (i : Param), Lt (succ (klPV i)) klFive := paramInd (fun (i : Param) => Lt (succ (klPV i)) klFive) decide decide decide decide
+theorem kl_wb_lt (m : Mask) : Lt (klWB m) kl80 := kl_word_bound (klMVal m) zero (kl_mval_lt m) decide
+theorem kl_wa_lt (m : Mask) (i : Param) : Lt (klWA m i) kl80 := kl_word_bound (klMVal m) (succ (klPV i)) (kl_mval_lt m) (kl_pv_lt i)
+# Lean `bit m i = m.val / 2 ^ i.val % 2`, and the mask record is Fin 16.
+theorem kl_bit_val : forall (m : Mask) (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two) :=
+  maskInd (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (fun (a b c d : Bit) => (bitInd (fun (a : Bit) => forall (b c d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask a b c d)) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask yes b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask yes yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask yes yes yes d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes yes yes yes) i) (natMod (natDiv (klMVal (mkMask yes yes yes yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes yes yes yes) kp0)) (@eq_refl Nat (klBit (mkMask yes yes yes yes) kp1)) (@eq_refl Nat (klBit (mkMask yes yes yes yes) kp2)) (@eq_refl Nat (klBit (mkMask yes yes yes yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes yes yes no) i) (natMod (natDiv (klMVal (mkMask yes yes yes no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes yes yes no) kp0)) (@eq_refl Nat (klBit (mkMask yes yes yes no) kp1)) (@eq_refl Nat (klBit (mkMask yes yes yes no) kp2)) (@eq_refl Nat (klBit (mkMask yes yes yes no) kp3))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask yes yes no d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes yes no yes) i) (natMod (natDiv (klMVal (mkMask yes yes no yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes yes no yes) kp0)) (@eq_refl Nat (klBit (mkMask yes yes no yes) kp1)) (@eq_refl Nat (klBit (mkMask yes yes no yes) kp2)) (@eq_refl Nat (klBit (mkMask yes yes no yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes yes no no) i) (natMod (natDiv (klMVal (mkMask yes yes no no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes yes no no) kp0)) (@eq_refl Nat (klBit (mkMask yes yes no no) kp1)) (@eq_refl Nat (klBit (mkMask yes yes no no) kp2)) (@eq_refl Nat (klBit (mkMask yes yes no no) kp3)))))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask yes no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask yes no yes d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes no yes yes) i) (natMod (natDiv (klMVal (mkMask yes no yes yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes no yes yes) kp0)) (@eq_refl Nat (klBit (mkMask yes no yes yes) kp1)) (@eq_refl Nat (klBit (mkMask yes no yes yes) kp2)) (@eq_refl Nat (klBit (mkMask yes no yes yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes no yes no) i) (natMod (natDiv (klMVal (mkMask yes no yes no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes no yes no) kp0)) (@eq_refl Nat (klBit (mkMask yes no yes no) kp1)) (@eq_refl Nat (klBit (mkMask yes no yes no) kp2)) (@eq_refl Nat (klBit (mkMask yes no yes no) kp3))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask yes no no d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes no no yes) i) (natMod (natDiv (klMVal (mkMask yes no no yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes no no yes) kp0)) (@eq_refl Nat (klBit (mkMask yes no no yes) kp1)) (@eq_refl Nat (klBit (mkMask yes no no yes) kp2)) (@eq_refl Nat (klBit (mkMask yes no no yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask yes no no no) i) (natMod (natDiv (klMVal (mkMask yes no no no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask yes no no no) kp0)) (@eq_refl Nat (klBit (mkMask yes no no no) kp1)) (@eq_refl Nat (klBit (mkMask yes no no no) kp2)) (@eq_refl Nat (klBit (mkMask yes no no no) kp3))))))) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask no b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask no yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask no yes yes d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no yes yes yes) i) (natMod (natDiv (klMVal (mkMask no yes yes yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no yes yes yes) kp0)) (@eq_refl Nat (klBit (mkMask no yes yes yes) kp1)) (@eq_refl Nat (klBit (mkMask no yes yes yes) kp2)) (@eq_refl Nat (klBit (mkMask no yes yes yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no yes yes no) i) (natMod (natDiv (klMVal (mkMask no yes yes no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no yes yes no) kp0)) (@eq_refl Nat (klBit (mkMask no yes yes no) kp1)) (@eq_refl Nat (klBit (mkMask no yes yes no) kp2)) (@eq_refl Nat (klBit (mkMask no yes yes no) kp3))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask no yes no d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no yes no yes) i) (natMod (natDiv (klMVal (mkMask no yes no yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no yes no yes) kp0)) (@eq_refl Nat (klBit (mkMask no yes no yes) kp1)) (@eq_refl Nat (klBit (mkMask no yes no yes) kp2)) (@eq_refl Nat (klBit (mkMask no yes no yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no yes no no) i) (natMod (natDiv (klMVal (mkMask no yes no no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no yes no no) kp0)) (@eq_refl Nat (klBit (mkMask no yes no no) kp1)) (@eq_refl Nat (klBit (mkMask no yes no no) kp2)) (@eq_refl Nat (klBit (mkMask no yes no no) kp3)))))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask no no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask no no yes d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no no yes yes) i) (natMod (natDiv (klMVal (mkMask no no yes yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no no yes yes) kp0)) (@eq_refl Nat (klBit (mkMask no no yes yes) kp1)) (@eq_refl Nat (klBit (mkMask no no yes yes) kp2)) (@eq_refl Nat (klBit (mkMask no no yes yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no no yes no) i) (natMod (natDiv (klMVal (mkMask no no yes no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no no yes no) kp0)) (@eq_refl Nat (klBit (mkMask no no yes no) kp1)) (@eq_refl Nat (klBit (mkMask no no yes no) kp2)) (@eq_refl Nat (klBit (mkMask no no yes no) kp3))))) (bitInd (fun (d : Bit) => (fun (m : Mask) => forall (i : Param), Eq Nat (klBit m i) (natMod (natDiv (klMVal m) (natPow two (klPV i))) two)) (mkMask no no no d)) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no no no yes) i) (natMod (natDiv (klMVal (mkMask no no no yes)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no no no yes) kp0)) (@eq_refl Nat (klBit (mkMask no no no yes) kp1)) (@eq_refl Nat (klBit (mkMask no no no yes) kp2)) (@eq_refl Nat (klBit (mkMask no no no yes) kp3)))) ((paramInd (fun (i : Param) => Eq Nat (klBit (mkMask no no no no) i) (natMod (natDiv (klMVal (mkMask no no no no)) (natPow two (klPV i))) two)) (@eq_refl Nat (klBit (mkMask no no no no) kp0)) (@eq_refl Nat (klBit (mkMask no no no no) kp1)) (@eq_refl Nat (klBit (mkMask no no no no) kp2)) (@eq_refl Nat (klBit (mkMask no no no no) kp3)))))))) a b c d)
+theorem kl_mask_of_val : forall (m : Mask), Eq Mask (klMaskOf (klMVal m)) m :=
+  maskInd (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (fun (a b c d : Bit) => (bitInd (fun (a : Bit) => forall (b c d : Bit), (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask a b c d)) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask yes b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask yes yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask yes yes yes d)) (@eq_refl Mask (mkMask yes yes yes yes)) (@eq_refl Mask (mkMask yes yes yes no))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask yes yes no d)) (@eq_refl Mask (mkMask yes yes no yes)) (@eq_refl Mask (mkMask yes yes no no)))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask yes no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask yes no yes d)) (@eq_refl Mask (mkMask yes no yes yes)) (@eq_refl Mask (mkMask yes no yes no))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask yes no no d)) (@eq_refl Mask (mkMask yes no no yes)) (@eq_refl Mask (mkMask yes no no no))))) (bitInd (fun (b : Bit) => forall (c d : Bit), (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask no b c d)) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask no yes c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask no yes yes d)) (@eq_refl Mask (mkMask no yes yes yes)) (@eq_refl Mask (mkMask no yes yes no))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask no yes no d)) (@eq_refl Mask (mkMask no yes no yes)) (@eq_refl Mask (mkMask no yes no no)))) (bitInd (fun (c : Bit) => forall (d : Bit), (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask no no c d)) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask no no yes d)) (@eq_refl Mask (mkMask no no yes yes)) (@eq_refl Mask (mkMask no no yes no))) (bitInd (fun (d : Bit) => (fun (m : Mask) => Eq Mask (klMaskOf (klMVal m)) m) (mkMask no no no d)) (@eq_refl Mask (mkMask no no no yes)) (@eq_refl Mask (mkMask no no no no)))))) a b c d)
+
+# Mask is exactly Fin 16: klMVal is a bijection onto values below 16.
+theorem kl_lt16_cases (P : Nat -> Prop) (h0 : P zero) (h1 : P (succ zero)) (h2 : P (succ (succ zero))) (h3 : P (succ (succ (succ zero)))) (h4 : P (succ (succ (succ (succ zero))))) (h5 : P (succ (succ (succ (succ (succ zero)))))) (h6 : P (succ (succ (succ (succ (succ (succ zero))))))) (h7 : P (succ (succ (succ (succ (succ (succ (succ zero)))))))) (h8 : P (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) (h9 : P (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))) (h10 : P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))) (h11 : P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))) (h12 : P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))) (h13 : P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))) (h14 : P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))) (h15 : P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))))) (n : Nat) (l : Lt n (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))))) : P n :=
+  nat_cases n (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))))) -> P z) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))))) => h0) (fun (n1 : Nat) (w : Lt (succ n1) (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))))) => nat_cases n1 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))) -> P (succ z)) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))))) => h1) (fun (n2 : Nat) (w : Lt (succ n2) (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))))) => nat_cases n2 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))) -> P (succ (succ z))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))) => h2) (fun (n3 : Nat) (w : Lt (succ n3) (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))) => nat_cases n3 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))) -> P (succ (succ (succ z)))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))) => h3) (fun (n4 : Nat) (w : Lt (succ n4) (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))) => nat_cases n4 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))) -> P (succ (succ (succ (succ z))))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))) => h4) (fun (n5 : Nat) (w : Lt (succ n5) (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))) => nat_cases n5 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))) -> P (succ (succ (succ (succ (succ z)))))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))) => h5) (fun (n6 : Nat) (w : Lt (succ n6) (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))) => nat_cases n6 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))) -> P (succ (succ (succ (succ (succ (succ z))))))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))) => h6) (fun (n7 : Nat) (w : Lt (succ n7) (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))) => nat_cases n7 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) -> P (succ (succ (succ (succ (succ (succ (succ z)))))))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))) => h7) (fun (n8 : Nat) (w : Lt (succ n8) (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))) => nat_cases n8 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))) -> P (succ (succ (succ (succ (succ (succ (succ (succ z))))))))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) => h8) (fun (n9 : Nat) (w : Lt (succ n9) (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) => nat_cases n9 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ (succ zero))))))) -> P (succ (succ (succ (succ (succ (succ (succ (succ (succ z)))))))))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ (succ zero)))))))) => h9) (fun (n10 : Nat) (w : Lt (succ n10) (succ (succ (succ (succ (succ (succ (succ zero)))))))) => nat_cases n10 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ (succ zero)))))) -> P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ z))))))))))) (fun (u : Lt zero (succ (succ (succ (succ (succ (succ zero))))))) => h10) (fun (n11 : Nat) (w : Lt (succ n11) (succ (succ (succ (succ (succ (succ zero))))))) => nat_cases n11 (fun (z : Nat) => Lt z (succ (succ (succ (succ (succ zero))))) -> P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ z)))))))))))) (fun (u : Lt zero (succ (succ (succ (succ (succ zero)))))) => h11) (fun (n12 : Nat) (w : Lt (succ n12) (succ (succ (succ (succ (succ zero)))))) => nat_cases n12 (fun (z : Nat) => Lt z (succ (succ (succ (succ zero)))) -> P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ z))))))))))))) (fun (u : Lt zero (succ (succ (succ (succ zero))))) => h12) (fun (n13 : Nat) (w : Lt (succ n13) (succ (succ (succ (succ zero))))) => nat_cases n13 (fun (z : Nat) => Lt z (succ (succ (succ zero))) -> P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ z)))))))))))))) (fun (u : Lt zero (succ (succ (succ zero)))) => h13) (fun (n14 : Nat) (w : Lt (succ n14) (succ (succ (succ zero)))) => nat_cases n14 (fun (z : Nat) => Lt z (succ (succ zero)) -> P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ z))))))))))))))) (fun (u : Lt zero (succ (succ zero))) => h14) (fun (n15 : Nat) (w : Lt (succ n15) (succ (succ zero))) => nat_cases n15 (fun (z : Nat) => Lt z (succ zero) -> P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ z)))))))))))))))) (fun (u : Lt zero (succ zero)) => h15) (fun (n16 : Nat) (w : Lt (succ n16) (succ zero)) => holds_no w (P (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ n16)))))))))))))))))) w) w) w) w) w) w) w) w) w) w) w) w) w) w) w) l
+theorem kl_val_of_mask (n : Nat) (l : Lt n kl16) : Eq Nat (klMVal (klMaskOf n)) n :=
+  kl_lt16_cases (fun (k : Nat) => Eq Nat (klMVal (klMaskOf k)) k) (@eq_refl Nat zero) (@eq_refl Nat (succ zero)) (@eq_refl Nat (succ (succ zero))) (@eq_refl Nat (succ (succ (succ zero)))) (@eq_refl Nat (succ (succ (succ (succ zero))))) (@eq_refl Nat (succ (succ (succ (succ (succ zero)))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ zero))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ zero)))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))) (@eq_refl Nat (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))))))) n l
+# Table is exactly Mask -> Row: klRow reads, klTab builds, both round trips hold.
+theorem kl_tab_row (u : Table) : Eq Table (klTab (klRow u)) u := table_ext (klTab (klRow u)) u (kl_row_tab (klRow u))
+# Env is exactly Param -> Nat: klAt reads, klEnvOf builds, both round trips hold.
+theorem kl_env_of_at (e : Env) : Eq Env (klEnvOf (klAt e)) e := kl_env_ext (klEnvOf (klAt e)) e (kl_at_of (klAt e))
+
+# Exactly the 80 native word comparisons decide table equality.
+def KWordsEq (u v : Table) : Prop := forall (q : Nat), Lt q kl80 -> Eq Nat (klWord u q) (klWord v q)
+theorem words_iff (u v : Table) : KIff (KWordsEq u v) (Eq Table u v) :=
+  kl_iff_mk (KWordsEq u v) (Eq Table u v)
+    (fun (h : KWordsEq u v) => table_ext u v (fun (m : Mask) => row_ext (klRow u m) (klRow v m)
+      (@eq_trans Nat (klBase (klRow u m)) (klWord u (klWB m)) (klBase (klRow v m)) (@eq_symm Nat (klWord u (klWB m)) (klBase (klRow u m)) (word_base u m))
+        (@eq_trans Nat (klWord u (klWB m)) (klWord v (klWB m)) (klBase (klRow v m)) (h (klWB m) (kl_wb_lt m)) (word_base v m)))
+      (fun (i : Param) => @eq_trans Nat (klArmAt (klRow u m) i) (klWord u (klWA m i)) (klArmAt (klRow v m) i) (@eq_symm Nat (klWord u (klWA m i)) (klArmAt (klRow u m) i) (word_arm u m i))
+        (@eq_trans Nat (klWord u (klWA m i)) (klWord v (klWA m i)) (klArmAt (klRow v m) i) (h (klWA m i) (kl_wa_lt m i)) (word_arm v m i)))))
+    (fun (e : Eq Table u v) (q : Nat) (hq : Lt q kl80) => e (fun (z : Table) => Eq Nat (klWord u q) (klWord z q)) (@eq_refl Nat (klWord u q)))
+# Boolean pool lookup over the same 80 words (Lean `DecidableEq Table`).
+def klWordsUpTo (u v : Table) (n : Nat) : Bit := natRec (fun (x : Nat) => Bit) yes (fun (q : Nat) (r : Bit) => andB (beq (klWord u q) (klWord v q)) r) n
+def klTabEqB (u v : Table) : Bit := klWordsUpTo u v kl80
+theorem kl_lt_succ_cases (q n : Nat) (h : Lt q (succ n)) : Or (Lt q n) (Eq Nat q n) :=
+  lt_or_le q n (Or (Lt q n) (Eq Nat q n)) (fun (l : Lt q n) => @or_inl (Lt q n) (Eq Nat q n) l)
+    (fun (l : Le n q) => @or_inr (Lt q n) (Eq Nat q n) (le_antisymm q n h l))
+def KUpToS (u v : Table) (n : Nat) : Prop := Holds (klWordsUpTo u v n) -> forall (q : Nat), Lt q n -> Eq Nat (klWord u q) (klWord v q)
+theorem kl_upto_sound (u v : Table) : forall (n : Nat), KUpToS u v n :=
+  natInd (KUpToS u v) (fun (h : Holds yes) (q : Nat) (l : Lt q zero) => holds_no l (Eq Nat (klWord u q) (klWord v q)))
+    (fun (n : Nat) (ih : KUpToS u v n) (h : Holds (andB (beq (klWord u n) (klWord v n)) (klWordsUpTo u v n))) (q : Nat) (l : Lt q (succ n)) =>
+      kl_lt_succ_cases q n l (Eq Nat (klWord u q) (klWord v q))
+        (fun (lq : Lt q n) => ih (land_r (beq (klWord u n) (klWord v n)) (klWordsUpTo u v n) h) q lq)
+        (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Eq Nat (klWord u z) (klWord v z)) (@eq_symm Nat q n e)
+          (beq_sound (klWord u n) (klWord v n) (land_l (beq (klWord u n) (klWord v n)) (klWordsUpTo u v n) h))))
+theorem kl_upto_refl (u : Table) : forall (n : Nat), Holds (klWordsUpTo u u n) :=
+  natInd (fun (n : Nat) => Holds (klWordsUpTo u u n)) decide
+    (fun (n : Nat) (ih : Holds (klWordsUpTo u u n)) => kl_pick_t Bit (beq (klWord u n) (klWord u n)) (klWordsUpTo u u n) no (fun (z : Bit) => Holds z) (beq_refl (klWord u n)) ih)
+theorem tab_eqb_iff (u v : Table) : KIff (Holds (klTabEqB u v)) (Eq Table u v) :=
+  kl_iff_mk (Holds (klTabEqB u v)) (Eq Table u v)
+    (fun (h : Holds (klTabEqB u v)) => kl_iff_l (KWordsEq u v) (Eq Table u v) (words_iff u v) (kl_upto_sound u v kl80 h))
+    (fun (e : Eq Table u v) => e (fun (z : Table) => Holds (klTabEqB u z)) (kl_upto_refl u kl80))
+
+def klTLit (n : Nat) : Table := klTab (fun (m : Mask) => klRLit n)
+def klTParam (i : Param) : Table := klTab (fun (m : Mask) => klRParam m i)
+def klTLift (u : Table) : Table := klTab (fun (m : Mask) => klRLift (klRow u m))
+def klTJoin (o : Join) (u v : Table) : Table := klTab (fun (m : Mask) => klRJoin o (klRow u m) (klRow v m))
+
+# Logical levels, including those produced by sort and Pi formation.
+def LExpr : Type := %type
+def kelit : Nat -> LExpr := %ctor
+def keparam : Param -> LExpr := %ctor
+def kesucc : LExpr -> LExpr := %ctor
+def kejoin : Join -> LExpr -> LExpr -> LExpr := %ctor
+def lexprRec : forall (C : LExpr -> Type), (forall (n : Nat), C (kelit n)) -> (forall (i : Param), C (keparam i)) ->
+  (forall (x : LExpr), C x -> C (kesucc x)) -> (forall (o : Join) (x y : LExpr), C x -> C y -> C (kejoin o x y)) -> forall (e : LExpr), C e := %rec
+def lexprInd : forall (C : LExpr -> Prop), (forall (n : Nat), C (kelit n)) -> (forall (i : Param), C (keparam i)) ->
+  (forall (x : LExpr), C x -> C (kesucc x)) -> (forall (o : Join) (x y : LExpr), C x -> C y -> C (kejoin o x y)) -> forall (e : LExpr), C e := %rec
+def klEval (x : LExpr) : Env -> Nat := lexprRec (fun (e : LExpr) => Env -> Nat) (fun (n : Nat) (r : Env) => n) (fun (i : Param) (r : Env) => klAt r i)
+  (fun (e : LExpr) (f : Env -> Nat) (r : Env) => succ (f r)) (fun (o : Join) (a b : LExpr) (f g : Env -> Nat) (r : Env) => klJEval o (f r) (g r)) x
+def klNorm (x : LExpr) : Table := lexprRec (fun (e : LExpr) => Table) klTLit klTParam (fun (e : LExpr) (u : Table) => klTLift u)
+  (fun (o : Join) (a b : LExpr) (u v : Table) => klTJoin o u v) x
+
+def KESpec (m : Mask) (t : Env) (x : LExpr) : Prop := KSpec (klRow (klNorm x) m) t (klEval x (klAssign m t))
+theorem kl_tab_spec (f : Mask -> Row) (m : Mask) (t : Env) (n : Nat) (h : KSpec (f m) t n) : KSpec (klRow (klTab f) m) t n :=
+  @eq_subst Row (f m) (klRow (klTab f) m) (fun (w : Row) => KSpec w t n) (@eq_symm Row (klRow (klTab f) m) (f m) (kl_row_tab f m)) h
+theorem expr_spec (x : LExpr) (m : Mask) (t : Env) : KESpec m t x :=
+  lexprInd (KESpec m t)
+    (fun (n : Nat) => kl_tab_spec (fun (q : Mask) => klRLit n) m t n (spec_lit t n))
+    (fun (i : Param) => kl_tab_spec (fun (q : Mask) => klRParam q i) m t (klAt (klAssign m t) i) (spec_param m t i))
+    (fun (e : LExpr) (ih : KESpec m t e) => kl_tab_spec (fun (q : Mask) => klRLift (klRow (klNorm e) q)) m t (succ (klEval e (klAssign m t)))
+      (spec_lift (klRow (klNorm e) m) t (klEval e (klAssign m t)) ih))
+    (fun (o : Join) (a b : LExpr) (ia : KESpec m t a) (ib : KESpec m t b) =>
+      kl_tab_spec (fun (q : Mask) => klRJoin o (klRow (klNorm a) q) (klRow (klNorm b) q)) m t (klJEval o (klEval a (klAssign m t)) (klEval b (klAssign m t)))
+        (spec_join o (klRow (klNorm a) m) (klRow (klNorm b) m) t (klEval a (klAssign m t)) (klEval b (klAssign m t)) ia ib))
+    x
+
+def KEvalEq (x y : LExpr) : Prop := forall (r : Env), Eq Nat (klEval x r) (klEval y r)
+theorem norm_eq_iff (x y : LExpr) : KIff (Eq Table (klNorm x) (klNorm y)) (KEvalEq x y) :=
+  kl_iff_mk (Eq Table (klNorm x) (klNorm y)) (KEvalEq x y)
+    (fun (h : Eq Table (klNorm x) (klNorm y)) (r : Env) =>
+      assign_surjective r (Eq Nat (klEval x r) (klEval y r)) (fun (m : Mask) (ht : Ex Env (fun (t : Env) => Eq Env (klAssign m t) r)) =>
+        ht (Eq Nat (klEval x r) (klEval y r)) (fun (t : Env) (e : Eq Env (klAssign m t) r) =>
+          e (fun (z : Env) => Eq Nat (klEval x z) (klEval y z))
+            (spec_unique (klRow (klNorm x) m) t (klEval x (klAssign m t)) (klEval y (klAssign m t)) (expr_spec x m t)
+              (@eq_subst Table (klNorm y) (klNorm x) (fun (u : Table) => KSpec (klRow u m) t (klEval y (klAssign m t))) (@eq_symm Table (klNorm x) (klNorm y) h) (expr_spec y m t))))))
+    (fun (h : KEvalEq x y) => table_ext (klNorm x) (klNorm y) (fun (m : Mask) =>
+      row_recover (klRow (klNorm x) m) (klRow (klNorm y) m) (fun (t : Env) => klEval x (klAssign m t)) (fun (t : Env) => expr_spec x m t)
+        (fun (t : Env) => @eq_subst Nat (klEval y (klAssign m t)) (klEval x (klAssign m t)) (fun (z : Nat) => KSpec (klRow (klNorm y) m) t z)
+          (@eq_symm Nat (klEval x (klAssign m t)) (klEval y (klAssign m t)) (h (klAssign m t))) (expr_spec y m t))))
+# Exactness, in both directions. No bound on parameter values, expression
+# depth or number of uses of `imax`.
+theorem words_eq_iff (x y : LExpr) : KIff (KWordsEq (klNorm x) (klNorm y)) (KEvalEq x y) :=
+  kl_iff_trans (KWordsEq (klNorm x) (klNorm y)) (Eq Table (klNorm x) (klNorm y)) (KEvalEq x y) (words_iff (klNorm x) (klNorm y)) (norm_eq_iff x y)

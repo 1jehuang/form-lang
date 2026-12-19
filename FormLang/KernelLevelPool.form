@@ -1,0 +1,200 @@
+import KernelLevelRows
+import NatInt
+
+# Native universe immediates and interning. Port of
+# FormLang/KernelLevelPool.lean (legacy Lean, frozen).
+#
+# The level pool has its own address space and is not swept by the term GC.
+# Model it as the ordered list of complete 80-word tables below `[9915]`.
+# The scalar operations keep the fast paths from `bootstrap/term.form`.
+# They abstract fuel, the variable cache and individual RAM loads and stores.
+#
+# Encodings. Lean `List Table` is the native list TL (tget = Lean `l[i]?`,
+# tlen = length, tapp = ++, tidx = idxOf by the 80-word klTabEqB, TNodup =
+# Nodup, KPrefix = <+:). Lean `Option` results are native TOpt / POpt.
+# Lean `Ref` (an inductive Prop) is the def KRef, an Or of its two
+# constructors with their fields, so `cases` is Or elimination.
+#
+# Constants are the concrete Lean numerals, written as binary N literals:
+# kB = val 16760144 (pool base), kLim = val 16777136 (allocation guard),
+# k213 = val 213 (capacity), k80 = kl80 (table stride). Form Nat is unary, so
+# arithmetic facts about them are proved by binary `neq` evaluation plus
+# nadd_sound / nmul_sound, never by unfolding the unary numeral.
+
+def B_N : N := (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
+def L_N : N := (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
+def K212 : N := (n0 (n0 (n1 (n0 (n1 (n0 (n1 (n1 nz))))))))
+def K213 : N := (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n1 nz))))))))
+def K32 : N := (n0 (n0 (n0 (n0 (n0 (n1 nz))))))
+def K47 : N := (n1 (n1 (n1 (n1 (n0 (n1 nz))))))
+def K80 : N := (n0 (n0 (n0 (n0 (n1 (n0 (n1 nz)))))))
+def K1 : N := (n1 nz)
+def kB : Nat := val B_N
+def kLim : Nat := val L_N
+def k212 : Nat := val K212
+def k213 : Nat := val K213
+def k32 : Nat := val K32
+
+# Binary evaluation lemmas: no unary numeral is ever normalized.
+theorem kp_val_k80 : Eq Nat (val K80) kl80 := @eq_refl Nat kl80
+theorem kp_val_one : Eq Nat (val K1) one := @eq_refl Nat one
+theorem kp_add3 (a b c : N) : Eq Nat (val (nadd a (nadd b c))) (add (val a) (add (val b) (val c))) :=
+  @eq_trans Nat (val (nadd a (nadd b c))) (add (val a) (val (nadd b c))) (add (val a) (add (val b) (val c))) (nadd_sound a (nadd b c))
+    (@eq_congr Nat Nat (val (nadd b c)) (add (val b) (val c)) (add (val a)) (nadd_sound b c))
+theorem kp_lt_bin (a b c : N) (h : Holds (neq b (nadd a (nadd c K1)))) : Lt (val a) (val b) :=
+  @eq_subst Nat (add (val a) (add (val c) (val K1))) (val b) (fun (z : Nat) => Lt (val a) z)
+    (@eq_symm Nat (val b) (add (val a) (add (val c) (val K1))) (@eq_trans Nat (val b) (val (nadd a (nadd c K1))) (add (val a) (add (val c) (val K1))) (neq_sound b (nadd a (nadd c K1)) h) (kp_add3 a c K1)))
+    (le_add_r (val a) (val c))
+theorem kp_lim : Eq Nat kLim (add kB (add (mul k212 kl80) k32)) :=
+  @eq_trans Nat kLim (val (nadd B_N (nadd (nmul K212 K80) K32))) (add kB (add (mul k212 kl80) k32))
+    (neq_sound L_N (nadd B_N (nadd (nmul K212 K80) K32)) decide)
+    (@eq_trans Nat (val (nadd B_N (nadd (nmul K212 K80) K32))) (add kB (add (val (nmul K212 K80)) k32)) (add kB (add (mul k212 kl80) k32))
+      (kp_add3 B_N (nmul K212 K80) K32)
+      (@eq_congr Nat Nat (val (nmul K212 K80)) (mul k212 kl80) (fun (z : Nat) => add kB (add z k32)) (nmul_sound K212 K80)))
+theorem kp_213 : Eq Nat k213 (succ k212) :=
+  @eq_trans Nat k213 (val (nadd K212 K1)) (succ k212) (neq_sound K213 (nadd K212 K1) decide) (nadd_sound K212 K1)
+theorem kp_32_80 : Lt k32 kl80 := @eq_subst Nat (val K80) kl80 (fun (z : Nat) => Lt k32 z) kp_val_k80 (kp_lt_bin K32 K80 K47 decide)
+
+# ---------------------------------------------------------------------------
+def kAddr (i : Nat) : Nat := add kB (mul i kl80)
+theorem new_guard (i : Nat) : KIff (Le (kAddr i) kLim) (Lt i k213) :=
+  kl_iff_mk (Le (kAddr i) kLim) (Lt i k213)
+    (fun (h : Le (kAddr i) kLim) => @eq_subst Nat (succ k212) k213 (fun (z : Nat) => Lt i z) (@eq_symm Nat k213 (succ k212) kp_213)
+      (lt_or_le k212 i (Le i k212)
+        (fun (g : Lt k212 i) => not_lt_le k32 kl80 kp_32_80
+          (add_le_cancel_l kl80 k32 (mul k212 kl80)
+            (@eq_subst Nat (mul (succ k212) kl80) (add (mul k212 kl80) kl80) (fun (z : Nat) => Le z (add (mul k212 kl80) k32)) (succ_mul k212 kl80)
+              (le_trans (mul (succ k212) kl80) (mul i kl80) (add (mul k212 kl80) k32) (mul_le_mul_r kl80 (succ k212) i g)
+                (add_le_cancel_l (mul i kl80) (add (mul k212 kl80) k32) kB
+                  (@eq_subst Nat kLim (add kB (add (mul k212 kl80) k32)) (fun (z : Nat) => Le (kAddr i) z) kp_lim h)))))
+          (Le i k212))
+        (fun (g : Le i k212) => g)))
+    (fun (h : Lt i k213) => @eq_subst Nat (add kB (add (mul k212 kl80) k32)) kLim (fun (z : Nat) => Le (kAddr i) z) (@eq_symm Nat kLim (add kB (add (mul k212 kl80) k32)) kp_lim)
+      (add_le_add_l (mul i kl80) (add (mul k212 kl80) k32) kB
+        (le_trans (mul i kl80) (mul k212 kl80) (add (mul k212 kl80) k32)
+          (mul_le_mul_r kl80 i k212 (@eq_subst Nat k213 (succ k212) (fun (z : Nat) => Lt i z) kp_213 h))
+          (le_add_r (mul k212 kl80) k32))))
+
+# ---------------------------------------------------------------------------
+# Options and lists of tables.
+def TOpt : Type := %type
+def tnone : TOpt := %ctor
+def tsome : Table -> TOpt := %ctor
+def toRec : forall (C : TOpt -> Type), C tnone -> (forall (u : Table), C (tsome u)) -> forall (o : TOpt), C o := %rec
+def toInd : forall (C : TOpt -> Prop), C tnone -> (forall (u : Table), C (tsome u)) -> forall (o : TOpt), C o := %rec
+def toIsSome (o : TOpt) : Bit := toRec (fun (x : TOpt) => Bit) no (fun (u : Table) => yes) o
+def toGetD (o : TOpt) (d : Table) : Table := toRec (fun (x : TOpt) => Table) d (fun (u : Table) => u) o
+theorem kp_some_inj (a b : Table) (e : Eq TOpt (tsome a) (tsome b)) : Eq Table a b := @eq_congr TOpt Table (tsome a) (tsome b) (fun (o : TOpt) => toGetD o a) e
+theorem kp_none_some (u : Table) (X : Prop) (e : Eq TOpt tnone (tsome u)) : X :=
+  holds_no (@eq_subst TOpt (tsome u) tnone (fun (o : TOpt) => Holds (toIsSome o)) (@eq_symm TOpt tnone (tsome u) e) decide) X
+
+def TL : Type := %type
+def tlnil : TL := %ctor
+def tlcons : Table -> TL -> TL := %ctor
+def tlRec : forall (C : TL -> Type), C tlnil -> (forall (h : Table) (t : TL), C t -> C (tlcons h t)) -> forall (l : TL), C l := %rec
+def tlInd : forall (C : TL -> Prop), C tlnil -> (forall (h : Table) (t : TL), C t -> C (tlcons h t)) -> forall (l : TL), C l := %rec
+def tget (l : TL) : Nat -> TOpt := tlRec (fun (x : TL) => Nat -> TOpt) (fun (i : Nat) => tnone)
+  (fun (h : Table) (t : TL) (r : Nat -> TOpt) (i : Nat) => natRec (fun (x : Nat) => TOpt) (tsome h) (fun (j : Nat) (s : TOpt) => r j) i) l
+def tlen (l : TL) : Nat := tlRec (fun (x : TL) => Nat) zero (fun (h : Table) (t : TL) (r : Nat) => succ r) l
+def tapp (l k : TL) : TL := tlRec (fun (x : TL) => TL) k (fun (h : Table) (t : TL) (r : TL) => tlcons h r) l
+def tsnoc (l : TL) (u : Table) : TL := tapp l (tlcons u tlnil)
+# Lean `idxOf`, comparing with the 80-word test.
+def tidx (l : TL) (u : Table) : Nat := tlRec (fun (x : TL) => Nat) zero (fun (h : Table) (t : TL) (r : Nat) => pick Nat (klTabEqB u h) zero (succ r)) l
+def TMem (u : Table) (l : TL) : Prop := tlRec (fun (x : TL) => Prop) Falsity (fun (h : Table) (t : TL) (r : Prop) => Or (Eq Table u h) r) l
+def TNodup (l : TL) : Prop := tlRec (fun (x : TL) => Prop) Truth (fun (h : Table) (t : TL) (r : Prop) => And (Not (TMem h t)) r) l
+def KPrefix (l k : TL) : Prop := Ex TL (fun (s : TL) => Eq TL (tapp l s) k)
+
+def KGetLt (l : TL) : Prop := forall (i : Nat) (u : Table), Eq TOpt (tget l i) (tsome u) -> Lt i (tlen l)
+theorem tget_some_lt : forall (l : TL), KGetLt l :=
+  tlInd KGetLt (fun (i : Nat) (u : Table) (e : Eq TOpt tnone (tsome u)) => kp_none_some u (Lt i zero) e)
+    (fun (h : Table) (t : TL) (ih : KGetLt t) (i : Nat) => nat_cases i (fun (k : Nat) => forall (u : Table), Eq TOpt (tget (tlcons h t) k) (tsome u) -> Lt k (succ (tlen t)))
+      (fun (u : Table) (e : Eq TOpt (tsome h) (tsome u)) => le_zero (tlen t))
+      (fun (j : Nat) (u : Table) (e : Eq TOpt (tget t j) (tsome u)) => ih j u e))
+def KAppL (l : TL) : Prop := forall (s : TL) (i : Nat), Lt i (tlen l) -> Eq TOpt (tget (tapp l s) i) (tget l i)
+theorem tget_app_left : forall (l : TL), KAppL l :=
+  tlInd KAppL (fun (s : TL) (i : Nat) (h : Lt i zero) => holds_no h (Eq TOpt (tget s i) tnone))
+    (fun (h : Table) (t : TL) (ih : KAppL t) (s : TL) (i : Nat) => nat_cases i (fun (k : Nat) => Lt k (succ (tlen t)) -> Eq TOpt (tget (tapp (tlcons h t) s) k) (tget (tlcons h t) k))
+      (fun (l : Lt zero (succ (tlen t))) => @eq_refl TOpt (tsome h))
+      (fun (j : Nat) (l : Lt (succ j) (succ (tlen t))) => ih s j l))
+theorem tget_snoc (u : Table) : forall (l : TL), Eq TOpt (tget (tsnoc l u) (tlen l)) (tsome u) :=
+  tlInd (fun (l : TL) => Eq TOpt (tget (tsnoc l u) (tlen l)) (tsome u)) (@eq_refl TOpt (tsome u))
+    (fun (h : Table) (t : TL) (ih : Eq TOpt (tget (tsnoc t u) (tlen t)) (tsome u)) => ih)
+theorem tlen_snoc (u : Table) : forall (l : TL), Eq Nat (tlen (tsnoc l u)) (succ (tlen l)) :=
+  tlInd (fun (l : TL) => Eq Nat (tlen (tsnoc l u)) (succ (tlen l))) (@eq_refl Nat one)
+    (fun (h : Table) (t : TL) (ih : Eq Nat (tlen (tsnoc t u)) (succ (tlen t))) => @eq_congr Nat Nat (tlen (tsnoc t u)) (succ (tlen t)) succ ih)
+theorem tapp_nil : forall (l : TL), Eq TL (tapp l tlnil) l :=
+  tlInd (fun (l : TL) => Eq TL (tapp l tlnil) l) (@eq_refl TL tlnil)
+    (fun (h : Table) (t : TL) (ih : Eq TL (tapp t tlnil) t) => @eq_congr TL TL (tapp t tlnil) t (tlcons h) ih)
+theorem tapp_assoc (s r : TL) : forall (l : TL), Eq TL (tapp (tapp l s) r) (tapp l (tapp s r)) :=
+  tlInd (fun (l : TL) => Eq TL (tapp (tapp l s) r) (tapp l (tapp s r))) (@eq_refl TL (tapp s r))
+    (fun (h : Table) (t : TL) (ih : Eq TL (tapp (tapp t s) r) (tapp t (tapp s r))) => @eq_congr TL TL (tapp (tapp t s) r) (tapp t (tapp s r)) (tlcons h) ih)
+
+def KIdxGet (u : Table) (l : TL) : Prop := Lt (tidx l u) (tlen l) -> Eq TOpt (tget l (tidx l u)) (tsome u)
+theorem tidx_get (u : Table) : forall (l : TL), KIdxGet u l :=
+  tlInd (KIdxGet u) (fun (h : Lt zero zero) => holds_no h (Eq TOpt tnone (tsome u)))
+    (fun (h : Table) (t : TL) (ih : KIdxGet u t) =>
+      kl_pick Nat (klTabEqB u h) zero (succ (tidx t u)) (fun (z : Nat) => Lt z (succ (tlen t)) -> Eq TOpt (tget (tlcons h t) z) (tsome u))
+        (fun (e : Holds (klTabEqB u h)) (l : Lt zero (succ (tlen t))) =>
+          @eq_congr Table TOpt h u tsome (@eq_symm Table u h (kl_iff_l (Holds (klTabEqB u h)) (Eq Table u h) (tab_eqb_iff u h) e)))
+        (fun (e : Not (Holds (klTabEqB u h))) (l : Lt (succ (tidx t u)) (succ (tlen t))) => ih l))
+def KMemIdx (u : Table) (l : TL) : Prop := TMem u l -> Lt (tidx l u) (tlen l)
+theorem tmem_idx (u : Table) : forall (l : TL), KMemIdx u l :=
+  tlInd (KMemIdx u) (fun (m : Falsity) => m (Lt zero zero))
+    (fun (h : Table) (t : TL) (ih : KMemIdx u t) (m : Or (Eq Table u h) (TMem u t)) =>
+      kl_pick Nat (klTabEqB u h) zero (succ (tidx t u)) (fun (z : Nat) => Lt z (succ (tlen t)))
+        (fun (e : Holds (klTabEqB u h)) => le_zero (tlen t))
+        (fun (e : Not (Holds (klTabEqB u h))) => m (Lt (succ (tidx t u)) (succ (tlen t)))
+          (fun (q : Eq Table u h) => e (kl_iff_r (Holds (klTabEqB u h)) (Eq Table u h) (tab_eqb_iff u h) q) (Lt (succ (tidx t u)) (succ (tlen t))))
+          (fun (q : TMem u t) => ih q)))
+def KMemGet (l : TL) : Prop := forall (i : Nat) (u : Table), Eq TOpt (tget l i) (tsome u) -> TMem u l
+theorem tmem_of_get : forall (l : TL), KMemGet l :=
+  tlInd KMemGet (fun (i : Nat) (u : Table) (e : Eq TOpt tnone (tsome u)) => kp_none_some u Falsity e)
+    (fun (h : Table) (t : TL) (ih : KMemGet t) (i : Nat) => nat_cases i (fun (k : Nat) => forall (u : Table), Eq TOpt (tget (tlcons h t) k) (tsome u) -> Or (Eq Table u h) (TMem u t))
+      (fun (u : Table) (e : Eq TOpt (tsome h) (tsome u)) => @or_inl (Eq Table u h) (TMem u t) (@eq_symm Table h u (kp_some_inj h u e)))
+      (fun (j : Nat) (u : Table) (e : Eq TOpt (tget t j) (tsome u)) => @or_inr (Eq Table u h) (TMem u t) (ih j u e)))
+def KInj (l : TL) : Prop := TNodup l -> forall (i j : Nat) (u : Table), Eq TOpt (tget l i) (tsome u) -> Eq TOpt (tget l j) (tsome u) -> Eq Nat i j
+theorem kp_head_dup (h u : Table) (t : TL) (j : Nat) (nd : Not (TMem h t)) (a : Eq TOpt (tsome h) (tsome u)) (b : Eq TOpt (tget t j) (tsome u)) (X : Prop) : X :=
+  nd (@eq_subst Table u h (fun (z : Table) => TMem z t) (@eq_symm Table h u (kp_some_inj h u a)) (tmem_of_get t j u b)) X
+theorem nodup_inj : forall (l : TL), KInj l :=
+  tlInd KInj (fun (nd : Truth) (i j : Nat) (u : Table) (a : Eq TOpt tnone (tsome u)) (b : Eq TOpt tnone (tsome u)) => kp_none_some u (Eq Nat i j) a)
+    (fun (h : Table) (t : TL) (ih : KInj t) (nd : And (Not (TMem h t)) (TNodup t)) (i : Nat) =>
+      nat_cases i (fun (k : Nat) => forall (j : Nat) (u : Table), Eq TOpt (tget (tlcons h t) k) (tsome u) -> Eq TOpt (tget (tlcons h t) j) (tsome u) -> Eq Nat k j)
+        (fun (j : Nat) => nat_cases j (fun (k : Nat) => forall (u : Table), Eq TOpt (tsome h) (tsome u) -> Eq TOpt (tget (tlcons h t) k) (tsome u) -> Eq Nat zero k)
+          (fun (u : Table) (a : Eq TOpt (tsome h) (tsome u)) (b : Eq TOpt (tsome h) (tsome u)) => eq_refl zero)
+          (fun (j2 : Nat) (u : Table) (a : Eq TOpt (tsome h) (tsome u)) (b : Eq TOpt (tget t j2) (tsome u)) =>
+            kp_head_dup h u t j2 (@and_left (Not (TMem h t)) (TNodup t) nd) a b (Eq Nat zero (succ j2))))
+        (fun (i2 : Nat) (j : Nat) => nat_cases j (fun (k : Nat) => forall (u : Table), Eq TOpt (tget t i2) (tsome u) -> Eq TOpt (tget (tlcons h t) k) (tsome u) -> Eq Nat (succ i2) k)
+          (fun (u : Table) (a : Eq TOpt (tget t i2) (tsome u)) (b : Eq TOpt (tsome h) (tsome u)) =>
+            kp_head_dup h u t i2 (@and_left (Not (TMem h t)) (TNodup t) nd) b a (Eq Nat (succ i2) zero))
+          (fun (j2 : Nat) (u : Table) (a : Eq TOpt (tget t i2) (tsome u)) (b : Eq TOpt (tget t j2) (tsome u)) =>
+            @eq_congr Nat Nat i2 j2 succ (ih (@and_right (Not (TMem h t)) (TNodup t) nd) i2 j2 u a b))))
+theorem nodup_idx (l : TL) (nd : TNodup l) (j : Nat) (u : Table) (e : Eq TOpt (tget l j) (tsome u)) : Eq Nat (tidx l u) j :=
+  nodup_inj l nd (tidx l u) j u (tidx_get u l (tmem_idx u l (tmem_of_get l j u e))) e
+def KMemSnoc (x u : Table) (l : TL) : Prop := TMem x (tsnoc l u) -> Or (TMem x l) (Eq Table x u)
+theorem tmem_snoc (x u : Table) : forall (l : TL), KMemSnoc x u l :=
+  tlInd (KMemSnoc x u) (fun (m : Or (Eq Table x u) Falsity) => m (Or Falsity (Eq Table x u)) (fun (q : Eq Table x u) => @or_inr Falsity (Eq Table x u) q) (fun (q : Falsity) => q (Or Falsity (Eq Table x u))))
+    (fun (h : Table) (t : TL) (ih : KMemSnoc x u t) (m : Or (Eq Table x h) (TMem x (tsnoc t u))) =>
+      m (Or (Or (Eq Table x h) (TMem x t)) (Eq Table x u))
+        (fun (q : Eq Table x h) => @or_inl (Or (Eq Table x h) (TMem x t)) (Eq Table x u) (@or_inl (Eq Table x h) (TMem x t) q))
+        (fun (q : TMem x (tsnoc t u)) => ih q (Or (Or (Eq Table x h) (TMem x t)) (Eq Table x u))
+          (fun (r : TMem x t) => @or_inl (Or (Eq Table x h) (TMem x t)) (Eq Table x u) (@or_inr (Eq Table x h) (TMem x t) r))
+          (fun (r : Eq Table x u) => @or_inr (Or (Eq Table x h) (TMem x t)) (Eq Table x u) r)))
+def KNdSnoc (u : Table) (l : TL) : Prop := TNodup l -> Not (TMem u l) -> TNodup (tsnoc l u)
+theorem nodup_snoc (u : Table) : forall (l : TL), KNdSnoc u l :=
+  tlInd (KNdSnoc u) (fun (nd : Truth) (f : Not Falsity) => @and_intro (Not Falsity) Truth (fun (q : Falsity) => q) truth)
+    (fun (h : Table) (t : TL) (ih : KNdSnoc u t) (nd : And (Not (TMem h t)) (TNodup t)) (f : Not (Or (Eq Table u h) (TMem u t))) =>
+      @and_intro (Not (TMem h (tsnoc t u))) (TNodup (tsnoc t u))
+        (fun (m : TMem h (tsnoc t u)) => tmem_snoc h u t m Falsity (@and_left (Not (TMem h t)) (TNodup t) nd)
+          (fun (q : Eq Table h u) => f (@or_inl (Eq Table u h) (TMem u t) (@eq_symm Table h u q))))
+        (ih (@and_right (Not (TMem h t)) (TNodup t) nd) (fun (m : TMem u t) => f (@or_inr (Eq Table u h) (TMem u t) m))))
+theorem prefix_refl (l : TL) : KPrefix l l := ex_intro (fun (s : TL) => Eq TL (tapp l s) l) tlnil (tapp_nil l)
+theorem prefix_trans (a b c : TL) (h : KPrefix a b) (k : KPrefix b c) : KPrefix a c :=
+  h (KPrefix a c) (fun (s : TL) (e : Eq TL (tapp a s) b) => k (KPrefix a c) (fun (r : TL) (f : Eq TL (tapp b r) c) =>
+    ex_intro (fun (z : TL) => Eq TL (tapp a z) c) (tapp s r)
+      (@eq_trans TL (tapp a (tapp s r)) (tapp (tapp a s) r) c (@eq_symm TL (tapp (tapp a s) r) (tapp a (tapp s r)) (tapp_assoc s r a))
+        (@eq_subst TL b (tapp a s) (fun (z : TL) => Eq TL (tapp z r) c) (@eq_symm TL (tapp a s) b e) f))))
+theorem prefix_snoc (l : TL) (u : Table) : KPrefix l (tsnoc l u) := ex_intro (fun (s : TL) => Eq TL (tapp l s) (tsnoc l u)) (tlcons u tlnil) (@eq_refl TL (tsnoc l u))
+theorem prefix_get (a b : TL) (h : KPrefix a b) (i : Nat) (u : Table) (e : Eq TOpt (tget a i) (tsome u)) : Eq TOpt (tget b i) (tsome u) :=
+  h (Eq TOpt (tget b i) (tsome u)) (fun (s : TL) (f : Eq TL (tapp a s) b) =>
+    @eq_subst TL (tapp a s) b (fun (z : TL) => Eq TOpt (tget z i) (tsome u)) f
+      (@eq_trans TOpt (tget (tapp a s) i) (tget a i) (tsome u) (tget_app_left a s i (tget_some_lt a i u e)) e))

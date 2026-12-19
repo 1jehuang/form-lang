@@ -1,0 +1,267 @@
+import KServiceSession
+
+# Port of FormLang/Sys/KServiceAdmission.lean: finite intake windows.
+#
+# Representation (beyond KServiceSession notes):
+# - Lean `reserve` is `creserve`. `Credits` is `Cr` (slots : Nat, tenant : N -> Nat), `Option Credits` is
+#   `COC`, `Window` is `Win`. Lean's `j = i` on owners is `eqN`.
+# - Trusted-hypothesis note (same kind as KService's `Ext`): `accounting`,
+#   `stopped` and `receipts` take `CExt c` (tenant credits respect value
+#   equality of owner ids, as Lean's `Nat -> Nat` always does); `creserve`
+#   preserves it (`reserve_ext`).
+# - Lean's `rs.map Prod.fst` is `rowners`, `fs.map Frame.owner` is `fowners`.
+#
+# PROVED here: accounting, stopped, append, owners, receipts.
+
+def Cr : Type := %type
+def cr : Nat -> (N -> Nat) -> Cr := %ctor
+def CrRec : forall (C : Cr -> Type), (forall (s : Nat) (t : N -> Nat), C (cr s t)) -> forall (x : Cr), C x := %rec
+def Cr_s : Cr -> Nat := CrRec (fun (x : Cr) => Nat) (fun (s : Nat) (t : N -> Nat) => s)
+def Cr_t : Cr -> N -> Nat := CrRec (fun (x : Cr) => N -> Nat) (fun (s : Nat) (t : N -> Nat) => t)
+def COC : Type := %type
+def ocNone : COC := %ctor
+def ocSome : Cr -> COC := %ctor
+def COCRec : forall (C : COC -> Type), C ocNone -> (forall (d : Cr), C (ocSome d)) -> forall (x : COC), C x := %rec
+
+def rdec : Cr -> N -> Cr := fun (c : Cr) (i : N) => cr (pred (Cr_s c)) (fun (j : N) => pick Nat (eqN j i) (pred (Cr_t c j)) (Cr_t c j))
+def creserve : Cr -> N -> COC := fun (c : Cr) (i : N) =>
+  pick COC (orB (isZero (Cr_s c)) (isZero (Cr_t c i))) ocNone (ocSome (rdec c i))
+
+def Win : Type := %type
+def win : SFL -> SFL -> Cr -> Win := %ctor
+def WinRec : forall (C : Win -> Type), (forall (a p : SFL) (l : Cr), C (win a p l)) -> forall (x : Win), C x := %rec
+def W_a : Win -> SFL := WinRec (fun (x : Win) => SFL) (fun (a p : SFL) (l : Cr) => a)
+def W_p : Win -> SFL := WinRec (fun (x : Win) => SFL) (fun (a p : SFL) (l : Cr) => p)
+def W_l : Win -> Cr := WinRec (fun (x : Win) => Cr) (fun (a p : SFL) (l : Cr) => l)
+
+def WK : Cr -> FR -> SFL -> (Cr -> Win) -> COC -> Win := fun (c : Cr) (f : FR) (fs : SFL) (r : Cr -> Win) (o : COC) =>
+  COCRec (fun (x : COC) => Win) (win fnil (fcons f fs) c) (fun (d : Cr) => win (fcons f (W_a (r d))) (W_p (r d)) (W_l (r d))) o
+def intake : Cr -> SFL -> Win := fun (c0 : Cr) (fs0 : SFL) =>
+  flRec (fun (l : SFL) => Cr -> Win) (fun (c : Cr) => win fnil fnil c)
+    (fun (f : FR) (fs : SFL) (r : Cr -> Win) (c : Cr) => WK c f fs r (creserve c (FR_o f))) fs0 c0
+
+def fapp : SFL -> SFL -> SFL := fun (xs ys : SFL) => flRec (fun (l : SFL) => SFL) ys (fun (f : FR) (t : SFL) (r : SFL) => fcons f r) xs
+def flen : SFL -> Nat := flRec (fun (l : SFL) => Nat) zero (fun (f : FR) (t : SFL) (r : Nat) => succ r)
+def count : N -> SFL -> Nat := fun (i : N) => flRec (fun (l : SFL) => Nat) zero (fun (f : FR) (t : SFL) (r : Nat) => pick Nat (eqN i (FR_o f)) (succ r) r)
+def fhead : SFL -> FR -> FR := fun (l : SFL) (d : FR) => flRec (fun (x : SFL) => FR) d (fun (f : FR) (t : SFL) (r : FR) => f) l
+
+def CExt : Cr -> Prop := fun (c : Cr) => forall (a b : N), VEq a b -> Eq Nat (Cr_t c a) (Cr_t c b)
+
+theorem isz_no : forall (n : Nat), Same (isZero n) no -> Eq Nat (succ (pred n)) n :=
+  natInd (fun (n : Nat) => Same (isZero n) no -> Eq Nat (succ (pred n)) n)
+    (fun (h : Same yes no) => h (fun (z : Bit) => pick Prop z Truth Falsity) truth (Eq Nat (succ zero) zero))
+    (fun (n : Nat) (ih : Same (isZero n) no -> Eq Nat (succ (pred n)) n) (h : Same no no) => eq_refl (succ n))
+theorem same_eq (a b : Bit) (h : Same a b) : Eq Bit a b := h (fun (z : Bit) => Eq Bit a z) (eq_refl a)
+
+theorem reserve_ext (c : Cr) (i : N) (ce : CExt c) : CExt (rdec c i) :=
+  fun (a b : N) (v : VEq a b) =>
+    @eq_subst Nat (Cr_t c b) (Cr_t c a) (fun (z : Nat) => Eq Nat (pick Nat (eqN a i) (pred z) z) (pick Nat (eqN b i) (pred (Cr_t c b)) (Cr_t c b))) (@eq_symm Nat (Cr_t c a) (Cr_t c b) (ce a b v))
+      (@eq_congr Bit Nat (eqN a i) (eqN b i) (fun (z : Bit) => pick Nat z (pred (Cr_t c b)) (Cr_t c b)) (eqN_resp a b i v))
+
+def A4 : Cr -> SFL -> Win -> Prop := fun (c : Cr) (fs : SFL) (w : Win) =>
+  And (Eq SFL (fapp (W_a w) (W_p w)) fs)
+    (And (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s c))
+      (And (forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t c i))
+        (forall (f : FR) (tail : SFL), Eq SFL (W_p w) (fcons f tail) -> Eq COC (creserve (W_l w) (FR_o f)) ocNone)))
+theorem mk4 (c : Cr) (fs : SFL) (w : Win) (h1 : Eq SFL (fapp (W_a w) (W_p w)) fs) (h2 : Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s c))
+    (h3 : forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t c i))
+    (h4 : forall (f : FR) (tail : SFL), Eq SFL (W_p w) (fcons f tail) -> Eq COC (creserve (W_l w) (FR_o f)) ocNone) : A4 c fs w :=
+  @and_intro (Eq SFL (fapp (W_a w) (W_p w)) fs) (And (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s c))
+      (And (forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t c i))
+        (forall (f : FR) (tail : SFL), Eq SFL (W_p w) (fcons f tail) -> Eq COC (creserve (W_l w) (FR_o f)) ocNone))) h1
+    (@and_intro (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s c)) (And (forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t c i))
+        (forall (f : FR) (tail : SFL), Eq SFL (W_p w) (fcons f tail) -> Eq COC (creserve (W_l w) (FR_o f)) ocNone)) h2
+      (@and_intro (forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t c i))
+        (forall (f : FR) (tail : SFL), Eq SFL (W_p w) (fcons f tail) -> Eq COC (creserve (W_l w) (FR_o f)) ocNone) h3 h4))
+
+# Blocked head: the window stops with everything pending.
+theorem acc_block (c : Cr) (f : FR) (fs : SFL) (r : Cr -> Win) (blk : Eq COC (creserve c (FR_o f)) ocNone) : A4 c (fcons f fs) (win fnil (fcons f fs) c) :=
+  mk4 c (fcons f fs) (win fnil (fcons f fs) c) (eq_refl (fcons f fs)) (eq_refl (Cr_s c)) (fun (i : N) => eq_refl (Cr_t c i))
+    (fun (g : FR) (tail : SFL) (e : Eq SFL (fcons f fs) (fcons g tail)) =>
+      @eq_subst FR f g (fun (z : FR) => Eq COC (creserve c (FR_o z)) ocNone) (@eq_congr SFL FR (fcons f fs) (fcons g tail) (fun (l : SFL) => fhead l f) e) blk)
+
+# Admitted head: one global and one owner credit move into the admitted list.
+def CntG : N -> N -> Cr -> Nat -> Nat -> Bit -> Prop := fun (i o : N) (c : Cr) (T k : Nat) (z : Bit) =>
+  Eq Nat (add T k) (pick Nat z (pred (Cr_t c i)) (Cr_t c i)) -> Eq Nat (add T (pick Nat z (succ k) k)) (Cr_t c i)
+theorem acc_take (c : Cr) (ce : CExt c) (f : FR) (fs : SFL) (w : Win)
+    (s0 : Same (isZero (Cr_s c)) no) (t0 : Same (isZero (Cr_t c (FR_o f))) no) (ih : A4 (rdec c (FR_o f)) fs w) :
+    A4 c (fcons f fs) (win (fcons f (W_a w)) (W_p w) (W_l w)) :=
+  mk4 c (fcons f fs) (win (fcons f (W_a w)) (W_p w) (W_l w))
+    (@eq_congr SFL SFL (fapp (W_a w) (W_p w)) fs (fcons f) (@and_left (Eq SFL (fapp (W_a w) (W_p w)) fs) (And (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s (rdec c (FR_o f))))
+      (And (forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t (rdec c (FR_o f)) i))
+        (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone))) ih))
+    (@eq_trans Nat (succ (add (Cr_s (W_l w)) (flen (W_a w)))) (succ (pred (Cr_s c))) (Cr_s c)
+      (@eq_congr Nat Nat (add (Cr_s (W_l w)) (flen (W_a w))) (pred (Cr_s c)) succ
+        (@and_left (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s (rdec c (FR_o f)))) (And (forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t (rdec c (FR_o f)) i))
+          (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone))
+          (@and_right (Eq SFL (fapp (W_a w) (W_p w)) fs) (And (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s (rdec c (FR_o f))))
+            (And (forall (i : N), Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t (rdec c (FR_o f)) i))
+              (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone))) ih)))
+      (isz_no (Cr_s c) s0))
+    (fun (i : N) =>
+      bsplit (eqN i (FR_o f)) (CntG i (FR_o f) c (Cr_t (W_l w) i) (count i (W_a w)))
+        (fun (hy : Holds (eqN i (FR_o f))) (e : Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (pred (Cr_t c i))) =>
+          @eq_trans Nat (succ (add (Cr_t (W_l w) i) (count i (W_a w)))) (succ (pred (Cr_t c i))) (Cr_t c i)
+            (@eq_congr Nat Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (pred (Cr_t c i)) succ e)
+            (isz_no (Cr_t c i) (@eq_subst Nat (Cr_t c (FR_o f)) (Cr_t c i) (fun (z : Nat) => Same (isZero z) no)
+              (ce (FR_o f) i (veq_symm i (FR_o f) (eqN_sound i (FR_o f) hy))) t0)))
+        (fun (hn : Same (eqN i (FR_o f)) no) (e : Eq Nat (add (Cr_t (W_l w) i) (count i (W_a w))) (Cr_t c i)) => e)
+        (@and_left (forall (j : N), Eq Nat (add (Cr_t (W_l w) j) (count j (W_a w))) (Cr_t (rdec c (FR_o f)) j))
+          (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone)
+          (@and_right (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s (rdec c (FR_o f)))) (And (forall (j : N), Eq Nat (add (Cr_t (W_l w) j) (count j (W_a w))) (Cr_t (rdec c (FR_o f)) j))
+            (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone))
+            (@and_right (Eq SFL (fapp (W_a w) (W_p w)) fs) (And (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s (rdec c (FR_o f))))
+              (And (forall (j : N), Eq Nat (add (Cr_t (W_l w) j) (count j (W_a w))) (Cr_t (rdec c (FR_o f)) j))
+                (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone))) ih)) i))
+    (@and_right (forall (j : N), Eq Nat (add (Cr_t (W_l w) j) (count j (W_a w))) (Cr_t (rdec c (FR_o f)) j))
+      (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone)
+      (@and_right (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s (rdec c (FR_o f)))) (And (forall (j : N), Eq Nat (add (Cr_t (W_l w) j) (count j (W_a w))) (Cr_t (rdec c (FR_o f)) j))
+        (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone))
+        (@and_right (Eq SFL (fapp (W_a w) (W_p w)) fs) (And (Eq Nat (add (Cr_s (W_l w)) (flen (W_a w))) (Cr_s (rdec c (FR_o f))))
+          (And (forall (j : N), Eq Nat (add (Cr_t (W_l w) j) (count j (W_a w))) (Cr_t (rdec c (FR_o f)) j))
+            (forall (g : FR) (tail : SFL), Eq SFL (W_p w) (fcons g tail) -> Eq COC (creserve (W_l w) (FR_o g)) ocNone))) ih)))
+
+def AccP : SFL -> Prop := fun (fs : SFL) => forall (c : Cr), CExt c -> A4 c fs (intake c fs)
+def RsvG : Cr -> FR -> SFL -> Bit -> Bit -> Prop := fun (c : Cr) (f : FR) (fs : SFL) (x y : Bit) =>
+  Same x (isZero (Cr_s c)) -> Same y (isZero (Cr_t c (FR_o f))) ->
+  A4 c (fcons f fs) (WK c f fs (fun (d : Cr) => intake d fs) (pick COC (orB x y) ocNone (ocSome (rdec c (FR_o f)))))
+theorem same_refl (a : Bit) : Same a a := fun (P : Bit -> Prop) (p : P a) => p
+theorem asame_sym (a b : Bit) (h : Same a b) : Same b a := h (fun (z : Bit) => Same z a) (same_refl a)
+theorem accounting_all : forall (fs : SFL), AccP fs :=
+  flInd AccP
+    (fun (c : Cr) (ce : CExt c) => mk4 c fnil (win fnil fnil c) (eq_refl fnil) (eq_refl (Cr_s c)) (fun (i : N) => eq_refl (Cr_t c i))
+      (fun (g : FR) (tail : SFL) (e : Eq SFL fnil (fcons g tail)) =>
+        @eq_subst SFL fnil (fcons g tail) (fun (l : SFL) => flRec (fun (x : SFL) => Prop) Truth (fun (h : FR) (t : SFL) (r : Prop) => Falsity) l) e truth
+          (Eq COC (creserve c (FR_o g)) ocNone)))
+    (fun (f : FR) (fs : SFL) (ih : AccP fs) (c : Cr) (ce : CExt c) =>
+      bitInd (fun (x : Bit) => forall (y : Bit), RsvG c f fs x y)
+        (fun (y : Bit) (hx : Same yes (isZero (Cr_s c))) (hy : Same y (isZero (Cr_t c (FR_o f)))) =>
+          acc_block c f fs (fun (d : Cr) => intake d fs)
+            (@eq_subst Bit yes (orB (isZero (Cr_s c)) (isZero (Cr_t c (FR_o f)))) (fun (z : Bit) => Eq COC (pick COC z ocNone (ocSome (rdec c (FR_o f)))) ocNone)
+              (same_eq yes (orB (isZero (Cr_s c)) (isZero (Cr_t c (FR_o f))))
+                (hx (fun (z : Bit) => Same yes (orB z (isZero (Cr_t c (FR_o f))))) (same_refl yes)))
+              (eq_refl ocNone)))
+        (bitInd (fun (y : Bit) => RsvG c f fs no y)
+          (fun (hx : Same no (isZero (Cr_s c))) (hy : Same yes (isZero (Cr_t c (FR_o f)))) =>
+            acc_block c f fs (fun (d : Cr) => intake d fs)
+              (@eq_subst Bit yes (orB (isZero (Cr_s c)) (isZero (Cr_t c (FR_o f)))) (fun (z : Bit) => Eq COC (pick COC z ocNone (ocSome (rdec c (FR_o f)))) ocNone)
+                (same_eq yes (orB (isZero (Cr_s c)) (isZero (Cr_t c (FR_o f))))
+                  (hy (fun (z : Bit) => Same yes (orB (isZero (Cr_s c)) z)) (hx (fun (z : Bit) => Same yes (orB z yes)) (same_refl yes))))
+                (eq_refl ocNone)))
+          (fun (hx : Same no (isZero (Cr_s c))) (hy : Same no (isZero (Cr_t c (FR_o f)))) =>
+            acc_take c ce f fs (intake (rdec c (FR_o f)) fs) (asame_sym no (isZero (Cr_s c)) hx) (asame_sym no (isZero (Cr_t c (FR_o f))) hy)
+              (ih (rdec c (FR_o f)) (reserve_ext c (FR_o f) ce))))
+        (isZero (Cr_s c)) (isZero (Cr_t c (FR_o f))) (same_refl (isZero (Cr_s c))) (same_refl (isZero (Cr_t c (FR_o f)))))
+theorem accounting (c : Cr) (fs : SFL) (ce : CExt c) : A4 c fs (intake c fs) := accounting_all fs c ce
+
+# ---------------------------------------------------------------------------
+# stopped: resuming the pending suffix with the same credits grants nothing.
+def cocInd : forall (C : COC -> Prop), C ocNone -> (forall (d : Cr), C (ocSome d)) -> forall (x : COC), C x := %rec
+def StopP : Cr -> SFL -> Prop := fun (l : Cr) (p : SFL) =>
+  (forall (f : FR) (tail : SFL), Eq SFL p (fcons f tail) -> Eq COC (creserve l (FR_o f)) ocNone) -> Eq Win (intake l p) (win fnil p l)
+theorem stop_all (l : Cr) : forall (p : SFL), StopP l p :=
+  flInd (StopP l)
+    (fun (h : forall (f : FR) (tail : SFL), Eq SFL fnil (fcons f tail) -> Eq COC (creserve l (FR_o f)) ocNone) => eq_refl (win fnil fnil l))
+    (fun (g : FR) (t : SFL) (ih : StopP l t) (h : forall (f : FR) (tail : SFL), Eq SFL (fcons g t) (fcons f tail) -> Eq COC (creserve l (FR_o f)) ocNone) =>
+      @eq_subst COC ocNone (creserve l (FR_o g)) (fun (o : COC) => Eq Win (WK l g t (fun (d : Cr) => intake d t) o) (win fnil (fcons g t) l))
+        (@eq_symm COC (creserve l (FR_o g)) ocNone (h g t (eq_refl (fcons g t))))
+        (eq_refl (win fnil (fcons g t) l)))
+theorem stopped (c : Cr) (fs : SFL) (ce : CExt c) :
+    Eq Win (intake (W_l (intake c fs)) (W_p (intake c fs))) (win fnil (W_p (intake c fs)) (W_l (intake c fs))) :=
+  stop_all (W_l (intake c fs)) (W_p (intake c fs))
+    (@and_right (forall (i : N), Eq Nat (add (Cr_t (W_l (intake c fs)) i) (count i (W_a (intake c fs)))) (Cr_t c i))
+      (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone)
+      (@and_right (Eq Nat (add (Cr_s (W_l (intake c fs))) (flen (W_a (intake c fs)))) (Cr_s c))
+        (And (forall (i : N), Eq Nat (add (Cr_t (W_l (intake c fs)) i) (count i (W_a (intake c fs)))) (Cr_t c i))
+          (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone))
+        (@and_right (Eq SFL (fapp (W_a (intake c fs)) (W_p (intake c fs))) fs)
+          (And (Eq Nat (add (Cr_s (W_l (intake c fs))) (flen (W_a (intake c fs)))) (Cr_s c))
+            (And (forall (i : N), Eq Nat (add (Cr_t (W_l (intake c fs)) i) (count i (W_a (intake c fs)))) (Cr_t c i))
+              (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone)))
+          (accounting c fs ce))))
+
+# append: chunk boundaries cannot reset a budget or bypass a blocked request.
+def AppR : Win -> SFL -> Win := fun (w : Win) (ys : SFL) =>
+  flRec (fun (l : SFL) => Win)
+    (win (fapp (W_a w) (W_a (intake (W_l w) ys))) (W_p (intake (W_l w) ys)) (W_l (intake (W_l w) ys)))
+    (fun (f : FR) (fs : SFL) (r : Win) => win (W_a w) (fcons f (fapp fs ys)) (W_l w)) (W_p w)
+def winInd : forall (C : Win -> Prop), (forall (a p : SFL) (l : Cr), C (win a p l)) -> forall (x : Win), C x := %rec
+def ApS : FR -> SFL -> Win -> Prop := fun (f : FR) (ys : SFL) (w : Win) =>
+  Eq Win (win (fcons f (W_a (AppR w ys))) (W_p (AppR w ys)) (W_l (AppR w ys))) (AppR (win (fcons f (W_a w)) (W_p w) (W_l w)) ys)
+theorem ap_some (f : FR) (ys : SFL) : forall (w : Win), ApS f ys w :=
+  winInd (ApS f ys) (fun (a p : SFL) (l : Cr) =>
+    flInd (fun (q : SFL) => ApS f ys (win a q l))
+      (eq_refl (win (fcons f (fapp a (W_a (intake l ys)))) (W_p (intake l ys)) (W_l (intake l ys))))
+      (fun (g : FR) (t : SFL) (ih : ApS f ys (win a t l)) => eq_refl (win (fcons f a) (fcons g (fapp t ys)) l)) p)
+def AppP : SFL -> SFL -> Prop := fun (ys xs : SFL) => forall (c : Cr), Eq Win (intake c (fapp xs ys)) (AppR (intake c xs) ys)
+theorem win_eta : forall (w : Win), Eq Win w (win (W_a w) (W_p w) (W_l w)) :=
+  winInd (fun (w : Win) => Eq Win w (win (W_a w) (W_p w) (W_l w))) (fun (a p : SFL) (l : Cr) => eq_refl (win a p l))
+theorem append_all (ys : SFL) : forall (xs : SFL), AppP ys xs :=
+  flInd (AppP ys)
+    (fun (c : Cr) => win_eta (intake c ys))
+    (fun (f : FR) (fs : SFL) (ih : AppP ys fs) (c : Cr) =>
+      cocInd (fun (o : COC) => Eq Win (WK c f (fapp fs ys) (fun (d : Cr) => intake d (fapp fs ys)) o) (AppR (WK c f fs (fun (d : Cr) => intake d fs) o) ys))
+        (eq_refl (win fnil (fcons f (fapp fs ys)) c))
+        (fun (d : Cr) =>
+          @eq_trans Win (win (fcons f (W_a (intake d (fapp fs ys)))) (W_p (intake d (fapp fs ys))) (W_l (intake d (fapp fs ys))))
+            (win (fcons f (W_a (AppR (intake d fs) ys))) (W_p (AppR (intake d fs) ys)) (W_l (AppR (intake d fs) ys)))
+            (AppR (win (fcons f (W_a (intake d fs))) (W_p (intake d fs)) (W_l (intake d fs))) ys)
+            (@eq_congr Win Win (intake d (fapp fs ys)) (AppR (intake d fs) ys) (fun (z : Win) => win (fcons f (W_a z)) (W_p z) (W_l z)) (ih d))
+            (ap_some f ys (intake d fs)))
+        (creserve c (FR_o f)))
+theorem append (c : Cr) (xs ys : SFL) : Eq Win (intake c (fapp xs ys)) (AppR (intake c xs) ys) := append_all ys xs c
+
+# owners and receipts.
+def OL : Type := %type
+def olnil : OL := %ctor
+def olcons : N -> OL -> OL := %ctor
+def rowners : RTL -> OL := rtlRec (fun (l : RTL) => OL) olnil (fun (g : TG) (t : RTL) (r : OL) => olcons (TG_o g) r)
+def fowners : SFL -> OL := flRec (fun (l : SFL) => OL) olnil (fun (f : FR) (t : SFL) (r : OL) => olcons (FR_o f) r)
+theorem owners (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (fs : SFL) (rs : RTL) (t : N -> Acc) (run : SRun C s fs rs t) :
+    Eq OL (rowners rs) (fowners fs) :=
+  run (fun (s1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) => Eq OL (rowners rs1) (fowners fs1))
+    (fun (s1 : N -> Acc) => eq_refl olnil)
+    (fun (s1 : N -> Acc) (f : FR) (r : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) (st : SStep C s1 f r t1) (ih : Eq OL (rowners rs1) (fowners fs1)) =>
+      @eq_congr OL OL (rowners rs1) (fowners fs1) (olcons (FR_o f)) ih)
+
+def rtlen : RTL -> Nat := rtlRec (fun (l : RTL) => Nat) zero (fun (g : TG) (t : RTL) (r : Nat) => succ r)
+def rllen : RL -> Nat := rlRec (fun (l : RL) => Nat) zero (fun (r : Resp) (t : RL) (n : Nat) => succ n)
+def RcP : SFL -> RTL -> Prop := fun (fs : SFL) (rs : RTL) => And (Eq Nat (rtlen rs) (flen fs)) (forall (i : N), Eq Nat (rllen (tfil i rs)) (count i fs))
+theorem rc_run (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (fs : SFL) (rs : RTL) (t : N -> Acc) (run : SRun C s fs rs t) : RcP fs rs :=
+  run (fun (s1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) => RcP fs1 rs1)
+    (fun (s1 : N -> Acc) => @and_intro (Eq Nat zero zero) (forall (i : N), Eq Nat zero zero) (eq_refl zero) (fun (i : N) => eq_refl zero))
+    (fun (s1 : N -> Acc) (f : FR) (r : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc) (st : SStep C s1 f r t1) (ih : RcP fs1 rs1) =>
+      @and_intro (Eq Nat (succ (rtlen rs1)) (succ (flen fs1))) (forall (i : N), Eq Nat (rllen (tfil i (rtcons (tg (FR_o f) r) rs1))) (count i (fcons f fs1)))
+        (@eq_congr Nat Nat (rtlen rs1) (flen fs1) succ (@and_left (Eq Nat (rtlen rs1) (flen fs1)) (forall (i : N), Eq Nat (rllen (tfil i rs1)) (count i fs1)) ih))
+        (fun (i : N) =>
+          bitInd (fun (z : Bit) => Eq Nat (rllen (pick RL z (rcons r (tfil i rs1)) (tfil i rs1))) (pick Nat z (succ (count i fs1)) (count i fs1)))
+            (@eq_congr Nat Nat (rllen (tfil i rs1)) (count i fs1) succ (@and_right (Eq Nat (rtlen rs1) (flen fs1)) (forall (j : N), Eq Nat (rllen (tfil j rs1)) (count j fs1)) ih i))
+            (@and_right (Eq Nat (rtlen rs1) (flen fs1)) (forall (j : N), Eq Nat (rllen (tfil j rs1)) (count j fs1)) ih i)
+            (eqN i (FR_o f))))
+
+theorem receipts (C : Acc -> Req -> RA -> Prop) (s : N -> Acc) (c : Cr) (ce : CExt c) (fs : SFL) (rs : RTL) (t : N -> Acc)
+    (run : SRun C s (W_a (intake c fs)) rs t) (i : N) :
+    And (Eq Nat (add (Cr_s (W_l (intake c fs))) (rtlen rs)) (Cr_s c))
+      (Eq Nat (add (Cr_t (W_l (intake c fs)) i) (rllen (OT_l (sview i rs t)))) (Cr_t c i)) :=
+  (fun (rc : RcP (W_a (intake c fs)) rs) (acc : A4 c fs (intake c fs)) =>
+    (fun (a234 : And (Eq Nat (add (Cr_s (W_l (intake c fs))) (flen (W_a (intake c fs)))) (Cr_s c))
+                 (And (forall (j : N), Eq Nat (add (Cr_t (W_l (intake c fs)) j) (count j (W_a (intake c fs)))) (Cr_t c j))
+                   (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone))) =>
+      @and_intro (Eq Nat (add (Cr_s (W_l (intake c fs))) (rtlen rs)) (Cr_s c)) (Eq Nat (add (Cr_t (W_l (intake c fs)) i) (rllen (OT_l (sview i rs t)))) (Cr_t c i))
+        (@eq_subst Nat (flen (W_a (intake c fs))) (rtlen rs) (fun (z : Nat) => Eq Nat (add (Cr_s (W_l (intake c fs))) z) (Cr_s c))
+          (@eq_symm Nat (rtlen rs) (flen (W_a (intake c fs))) (@and_left (Eq Nat (rtlen rs) (flen (W_a (intake c fs)))) (forall (j : N), Eq Nat (rllen (tfil j rs)) (count j (W_a (intake c fs)))) rc))
+          (@and_left (Eq Nat (add (Cr_s (W_l (intake c fs))) (flen (W_a (intake c fs)))) (Cr_s c))
+            (And (forall (j : N), Eq Nat (add (Cr_t (W_l (intake c fs)) j) (count j (W_a (intake c fs)))) (Cr_t c j))
+              (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone)) a234))
+        (@eq_subst Nat (count i (W_a (intake c fs))) (rllen (tfil i rs)) (fun (z : Nat) => Eq Nat (add (Cr_t (W_l (intake c fs)) i) z) (Cr_t c i))
+          (@eq_symm Nat (rllen (tfil i rs)) (count i (W_a (intake c fs))) (@and_right (Eq Nat (rtlen rs) (flen (W_a (intake c fs)))) (forall (j : N), Eq Nat (rllen (tfil j rs)) (count j (W_a (intake c fs)))) rc i))
+          (@and_left (forall (j : N), Eq Nat (add (Cr_t (W_l (intake c fs)) j) (count j (W_a (intake c fs)))) (Cr_t c j))
+            (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone)
+            (@and_right (Eq Nat (add (Cr_s (W_l (intake c fs))) (flen (W_a (intake c fs)))) (Cr_s c))
+              (And (forall (j : N), Eq Nat (add (Cr_t (W_l (intake c fs)) j) (count j (W_a (intake c fs)))) (Cr_t c j))
+                (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone)) a234) i)))
+      (@and_right (Eq SFL (fapp (W_a (intake c fs)) (W_p (intake c fs))) fs)
+        (And (Eq Nat (add (Cr_s (W_l (intake c fs))) (flen (W_a (intake c fs)))) (Cr_s c))
+          (And (forall (j : N), Eq Nat (add (Cr_t (W_l (intake c fs)) j) (count j (W_a (intake c fs)))) (Cr_t c j))
+            (forall (f : FR) (tail : SFL), Eq SFL (W_p (intake c fs)) (fcons f tail) -> Eq COC (creserve (W_l (intake c fs)) (FR_o f)) ocNone))) acc))
+    (rc_run C s (W_a (intake c fs)) rs t run) (accounting c fs ce)
