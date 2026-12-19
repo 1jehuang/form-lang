@@ -133,9 +133,9 @@ def dependencies(d, stem='XpsSnapshot'):
 
 
 def replay(path, transcript):
-    # The private frame contains the observed rows. Give Lean the raw
-    # actions only, never the name list, generated source or Form verdict.
-    good, bad = path.with_suffix('.frame'), path.with_suffix('.changed')
+    # The frame contains observed rows. Keep it local, and require the
+    # same native declarations in the checked object and term-frame modes.
+    good = path.with_suffix('.frame')
     run = sp.run([ROOT / 'form', '--proof-frame', path, good], cwd=path.parent, env={'PATH': ''},
                  capture_output=True, timeout=60)
     lines = run.stdout.splitlines()[:-1]  # omit publication path and size
@@ -150,28 +150,24 @@ def replay(path, transcript):
     require(len(commits) == len(lines) >= 2 and commits[-1] == (count - 1, 8),
             'missing final receipt theorem')
     proofs = sum(op == 8 for _, op in commits)
-    # Give XPacket_make the valid nonempty-count proof in place of the
-    # encoding proof. No parse error, malformed opcode or earlier rejection
-    # can satisfy this control. Keep the original length and all prior terms.
-    encoded = lines.index(b'checked encoded by term') + 1
-    nonempty = lines.index(b'checked nonempty by term') + 1
-    start = 8 + (commits[-2][0] + 1) * 16
-    refs = [i for i in range(start, len(data), 16)
-            if struct.unpack_from('<QQ', data, i) == (2, encoded)]
-    require(len(refs) == 1, 'unexpected encoding witness references')
-    struct.pack_into('<Q', data, refs[0] + 8, nonempty)
-    bad.write_bytes(data)
-    check = sp.run(['lean', '--run', 'scripts/TermReplay.lean', good, bad], cwd=ROOT,
-                   capture_output=True, timeout=180)
-    expected = f'ok {len(lines)} {proofs}\nreject {len(lines)} kernel\n'.encode()
-    require(check.returncode == 1 and check.stdout == expected, 'independent receipt replay failed')
+    # Replace exactly the last encoding proof with a valid but wrongly
+    # typed nonempty witness. Earlier failure is not a successful test.
+    before = 'measured nonempty encoded)'
+    src = path.read_text()
+    require(src.count(before) == 1, 'unexpected encoding witness references')
+    bad = path.with_name('Wrong.form')
+    bad.write_text(src.replace(before, 'measured nonempty nonempty)'))
+    check = sp.run([ROOT / 'form', '--check', bad], cwd=path.parent, env={'PATH': ''},
+                   stdout=sp.PIPE, stderr=sp.STDOUT, timeout=120)
+    require(check.returncode == 1 and b'declaration delivered failed type checking' in check.stdout.splitlines(),
+            'wrong packet encoding was not rejected at the delivery theorem')
     return dict(actions=count, declarations=len(lines), theorems=proofs, wrong_witness_rejected=True)
 
 
 def verify(source, reject=None, reference=None):
     # Restrict input lifetime to this private workspace. No original addresses
     # in logs, reports, repository files or error messages. The checker is
-    # invoked without Python, an external solver or the Lean toolchain in PATH.
+    # invoked without Python, an external solver or another toolchain in PATH.
     with tempfile.TemporaryDirectory(prefix='xps-proof-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         d = Path(tmp).resolve()
         path = d / 'Observed.form'
@@ -217,7 +213,7 @@ def confirm(rows, word, reply, reference):
         altered[index] ^= mask
         verify(certificate(rows, word, altered), 'encoded', reference)
     return dict(ordered_rows=len(rows), result_fields=2, altered_results_rejected=2,
-                response_bits=64, altered_replies_rejected=2, checked_with_image=True, lean_replay=audit)
+                response_bits=64, altered_replies_rejected=2, checked_with_image=True, native_frame=audit)
 
 
 def buffer_layout():

@@ -1,0 +1,117 @@
+import XpsBytes
+import XpsOpcodes
+
+# Restricted x86-64 client machine. Each transformer receives a private
+# frame and a shared state. The latter is an arbitrary indexed word store:
+# memory, input, counters and service state need not be independent. Only
+# an explicit external operation can replace it. No interrupt steps here.
+def XAState : Type2 := Count -> Count -> Count
+def XAPost : Type2 := XAState -> Prop
+def XARet : Type2 := Count -> XAPost
+def XARead : Type2 := Count -> Count -> Count -> XARet -> XAPost
+def XAWrite : Type2 := Count -> Count -> Count -> Count -> XAPost -> XAPost
+def XA1 : Type2 := Count -> XARet -> XAPost
+def XA2 : Type2 := Count -> XA1
+def XA3 : Type2 := Count -> XA2
+def XA4 : Type2 := Count -> XA3
+def XA5 : Type2 := Count -> XA4
+def XABin : Type2 := Count -> Count -> Count
+def XADest : Type2 := SXFrame -> XAPost
+def XAAct : Type2 := XADest -> XADest
+def xaStop (f : SXFrame) (s : XAState) : Prop := VoidP
+
+# Static link checks. For each marker or relative reference produce two
+# streams of *Counts*, not bytes: actual PC equations vs intended labels.
+# Offset 0 is the start of the relevant section. Instructions and their
+# displacements both contribute to the next PC. This is separate from
+# checking the projection of every byte against the independently linked file.
+def XASide : Type2 := Count -> Count -> Count
+def XAEdges : Type2 := XASide -> Count -> SXText
+def xaLeft (x y : Count) : Count := x
+def xaRight (x y : Count) : Count := y
+def xaNone (pick : XASide) (pc : Count) : SXText := sxNil
+def xaMark (address : Count) (pick : XASide) (pc : Count) : SXText := sxByte (pick pc address) sxNil
+def xaPage (hi lo : Count) : Count := addN (timesI hi sxRadix) lo
+def XAOp : Type3 := forall (T : Type2), (SXText -> XAEdges -> XAAct -> T) -> T
+def xaOp (text : SXText) (edges : XAEdges) (step : XAAct) : XAOp :=
+  fun (T : Type2) (k : SXText -> XAEdges -> XAAct -> T) => k text edges step
+def xaText (i : XAOp) : SXText := i SXText (fun (t : SXText) (e : XAEdges) (v : XAAct) => t)
+def xaEdges (i : XAOp) : XAEdges := i XAEdges (fun (t : SXText) (e : XAEdges) (v : XAAct) => e)
+def xaStep (i : XAOp) : XAAct := i XAAct (fun (t : SXText) (e : XAEdges) (v : XAAct) => v)
+def xaRun (i : XAOp) : XADest := xaStep i xaStop
+def xaSeq (i j : XAOp) : XAOp := xaOp (sxCat (xaText i) (xaText j))
+  (fun (pick : XASide) (pc : Count) => sxCat (xaEdges i pick pc)
+    (xaEdges j pick (addN pc (sxLen (xaText i)))))
+  (fun (k : XADest) => xaStep i (xaStep j k))
+def xaId (k : XADest) : XADest := k
+def xaAt (address : Count) (i : XAOp) : XAOp := xaSeq (xaOp sxNil (xaMark address) xaId) i
+def xaCut (go : XADest) : XAOp := xaOp sxNil xaNone (fun (k : XADest) => go)
+def XALinks (code : XAOp) (start end : Count) : Prop :=
+  let all := xaSeq code (xaOp sxNil (xaMark end) xaId);
+  SXSame (xaEdges all xaLeft start) (xaEdges all xaRight start)
+
+# For negative offsets, complement each encoded byte separately so that
+# no expression ever needs to normalize the unary value 2^32.
+def XAOffset : Type3 := forall (T : Type2), (SXText -> (Count -> XAEdges) -> T) -> T
+def xaDelta (text : SXText) (e : Count -> XAEdges) : XAOffset :=
+  fun (T : Type2) (use : SXText -> (Count -> XAEdges) -> T) => use text e
+def xaRel (r : XAOffset) : SXText := r SXText (fun (b : SXText) (e : Count -> XAEdges) => b)
+def xaEdge (r : XAOffset) : Count -> XAEdges := r (Count -> XAEdges)
+  (fun (b : SXText) (e : Count -> XAEdges) => e)
+def xaForward (n endTarget : Count) (pick : XASide) (end : Count) : SXText :=
+  sxByte (pick (addN end n) endTarget) sxNil
+def xaShort (n : Count) : XAOffset := xaDelta (xa1 n) (xaForward n)
+def xaLong (lo hi : Count) : XAOffset := xaDelta (xa4 lo hi 0 0) (xaForward (xaPage hi lo))
+def xaBack (n m : Count) : XAOffset := xaDelta (xa1 n)
+  (fun (target : Count) (pick : XASide) (end : Count) =>
+    sxByte (pick (addN m n) 255) (sxByte (pick end (addN target (succN m))) sxNil))
+def xaNeg (lo hi a b : Count) : XAOffset := xaDelta (xa4 lo hi 255 255)
+  (fun (target : Count) (pick : XASide) (end : Count) =>
+    sxByte (pick (addN lo a) 255) (sxByte (pick (addN hi b) 255)
+      (sxByte (pick end (addN target (succN (xaPage b a)))) sxNil)))
+def xaWith (prefix : SXText) (delta : XAOffset) (pc : Count) (step : XAAct) : XAOp :=
+  let text := sxCat prefix (xaRel delta);
+  xaOp text (fun (pick : XASide) (start : Count) => xaEdge delta pc pick (addN start (sxLen text))) step
+
+# A source is either an initialized stack home or a MOV immediate.
+# The register field selects RAX, RCX, RDX, RSI, RDI in the low bank.
+# R8 uses its own REX prefix in the sole five-argument calling sequence.
+def XAFetch : Type2 := SXFrame -> SXCell
+def XAReg : Type2 := Count -> Count -> SXText
+def XAArg : Type3 := forall (T : Type2), (XAReg -> XAFetch -> T) -> T
+def xaArg (bytes : XAReg) (fetch : XAFetch) : XAArg :=
+  fun (T : Type2) (use : XAReg -> XAFetch -> T) => use bytes fetch
+def xaReg (a : XAArg) : XAReg := a XAReg (fun (b : XAReg) (f : XAFetch) => b)
+def xaGet (a : XAArg) : XAFetch := a XAFetch (fun (b : XAReg) (f : XAFetch) => f)
+def xaLocal (h : SXHome) (f : SXFrame) (k : XSet) : Prop :=
+  sxUse h f (fun (cell : SXCell) (put : SXCell -> SXFrame) => cell k)
+def xaHome (h : SXHome) : XAArg := xaArg
+  (fun (reg imm : Count) => sxCat (xa2 72 139) (sxMod h reg 0)) (xaLocal h)
+def xaSmall (v : Count) : XAArg := xaArg (fun (reg imm : Count) => xa7 72 199 imm v 0 0 0)
+  (fun (f : SXFrame) => sxVal v)
+def xaFixed (bytes : SXText) (v : Count) : XAArg := xaArg (fun (reg imm : Count) => bytes)
+  (fun (f : SXFrame) => sxVal v)
+def xaA (a : XAArg) : SXText := xaReg a 69 192
+def xaC (a : XAArg) : SXText := xaReg a 77 193
+def xaD (a : XAArg) : SXText := xaReg a 85 194
+def xaS (a : XAArg) : SXText := xaReg a 117 198
+def xaI (a : XAArg) : SXText := xaReg a 125 199
+def xaSave (h : SXHome) : SXText := sxCat (xa2 72 137) (sxMod h 69 0)
+def xaStore (h : SXHome) (f : SXFrame) (k : XADest) (v : Count) (s : XAState) : Prop :=
+  sxUse h f (fun (old : SXCell) (put : SXCell -> SXFrame) => k (put (sxVal v)) s)
+def xaMove (dst : SXHome) (src : XAArg) : XAOp := xaOp (sxCat (xaA src) (xaSave dst)) xaNone
+  (fun (k : XADest) (f : SXFrame) (s : XAState) => xaGet src f (fun (v : Count) => xaStore dst f k v s))
+def xaReturn (src : XAArg) (ret : XARet) : XAOp := xaOp (sxCat (xaA src) (xa2 201 195)) xaNone
+  (fun (k : XADest) (f : SXFrame) (s : XAState) => xaGet src f (fun (v : Count) => ret v s))
+
+# Homes match the exact argument spill sequence. The caller installs
+# arguments in leading cells and sxDead everywhere else; see xaEnter.
+def xaFrame (size : Count) (spills : SXText) : XAOp :=
+  xaOp (sxCat (xa8 85 72 137 229 72 131 236 size) spills) xaNone xaId
+def xaSpill1 : SXText := xa4 72 137 125 248
+def xaSpill2 : SXText := sxCat xaSpill1 (xa4 72 137 117 240)
+def xaSpill3 : SXText := sxCat xaSpill2 (xa4 72 137 85 232)
+def xaSpill5 : SXText := sxCat xaSpill3 (xa8 72 137 77 224 76 137 69 216)
+def xaEnter (a b c d e : SXCell) : SXFrame :=
+  sxFrame sxSmall a b c d e sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead

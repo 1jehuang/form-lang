@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 
+import clients
 import hardware
 import native
 import scan
@@ -116,9 +117,20 @@ def assembly(d, stem, profile):
 
 
 def build(d):
-    run(ROOT, 'lake', 'build', 'FormLang.Experiments.XpsClip', timeout=300)
-    run(ROOT, 'lake', 'env', 'lean', '--run', HERE / 'emit.lean', d / 'reference.o', d / 'adapters.json')
-    adapters = json.loads((d / 'adapters.json').read_text())
+    # Keep a fixed independent object reference across the migration. The
+    # instruction semantics are proved against fresh bytes, not this hash.
+    run(d, FORM, '--object', 'form_page', '--return', '4,5', ROOT / 'FormLang/XpsPage.form', 'reference.o')
+    require(digest((d / 'reference.o').read_bytes()) ==
+            '7703a3e0d9e4a8d1db422719d7dc06196f17890551aa8e01b60a7531054a3a72', 'page object drift')
+    adapters = {
+        'efi_main': dict(rva=0x1000, direct=0x1551,
+                         bytes=bytes.fromhex('57564883ec084889d7e8430500004883c4085e5fc3')),
+        'fk_3_readMap': dict(rva=0x1015, direct=None, bytes=bytes.fromhex(
+            '4883ec284889f14c8d46084c8d4e10488d46184889442420ffd74883c428c3')),
+        'fk_3_show': dict(rva=0x1034, direct=None, bytes=bytes.fromhex('4883ec284889f1ffd74883c428c3')),
+        'fk_4_clip': dict(rva=0x174c, direct=0x1b80,
+                          bytes=bytes.fromhex('4883ec08e82b0400004883c40848c1e2204809d0c3')),
+    }
     run(d, FORM, '--check', HERE / 'Layout.form')
     run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
         ROOT / 'FormLang/XpsPage.form', 'page.o')
@@ -322,22 +334,6 @@ def digest(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def confirm_snapshot(rows, word):
-    # Only numeric literals, not sysfs strings. Do not save physical ranges
-    # or include them in diagnostics. The word came from native mapSummary.
-    data = ','.join(f'⟨{k:d},{attr >> 63:d},{base // 4096:d},{pages:d}⟩'
-                    for k, base, pages, attr in rows)
-    source = f'''import FormLang.Experiments.XpsClip
-open FormLang.Experiments.XpsPage FormLang.Experiments.XpsABI
-def rows : List Row := [{data}]
-example : Confirmed rows {word & 0xffffffff:d} {word >> 32:d} := by
-  apply confirm <;> decide +kernel
-'''
-    p = sp.run(['lake', 'env', 'lean', '--stdin'], cwd=ROOT, timeout=90,
-               input=source.encode(), stdout=sp.PIPE, stderr=sp.STDOUT)
-    require(p.returncode == 0, 'Lean did not confirm the normalized snapshot and native result')
-
-
 def check(d, portable, scanner_only=False):
     form_hash = digest(FORM.read_bytes())
     firmware_hash = None if scanner_only else digest(OVMF.read_bytes())
@@ -353,8 +349,11 @@ def check(d, portable, scanner_only=False):
         require_rejection(scan.linked_bytes, text, moved, label=f'shifted {name}')
     scanner['displacements_rejected'] = len(targets)
     app = link_relay(d, text)
-    evidence = dict(architecture=FIRMWARE, efi_sha256=digest(image), text_sha256=digest(text),
-                    text_bytes=len(text), scanner=scanner, lean_span_bytes=spans,
+    relay = app.read_bytes()
+    callers = clients.check(relay, linked_symbols(d, app), text, section(d, app, '.text'))
+    require((d / 'Probe.efi').read_bytes() == image and app.read_bytes() == relay, 'changed after verification')
+    evidence = dict(architecture=FIRMWARE, os_architecture=EVENT, clients=callers, efi_sha256=digest(image), text_sha256=digest(text),
+                    text_bytes=len(text), scanner=scanner, reference_spans=spans,
                     form_sha256=form_hash, physical_boot=False)
     if scanner_only:
         require(digest(FORM.read_bytes()) == form_hash, 'Form changed during scanner check')
@@ -371,8 +370,9 @@ def check(d, portable, scanner_only=False):
     else:
         report, rows, word = native.check(d, text)
         receipt = host_readback(app, rows, word)
-        confirm_snapshot(rows, word)
-        evidence['xps'] = dict(report, kernel_confirmed_snapshot=True, form_snapshot=receipt,
+        # Independently re-check the normalized snapshot without the program or reply.
+        snapshot.verify(snapshot.certificate(rows, word))
+        evidence['xps'] = dict(report, form_confirmed_snapshot=True, form_snapshot=receipt,
                                hardware=hardware.check(d))
     evidence['handoff'] = handoff(d, app, text, portable)
     boots = []
@@ -398,7 +398,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--portable', action='store_true', help='fixture and TCG, no XPS claim')
     mode.add_argument('--scanner-only', action='store_true',
-                      help='link and verify the scanner without running images, guests or host probes')
+                      help='verify scanner and both callers without launching images or guests')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='form-xps-', dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
         print(json.dumps(check(Path(work).resolve(), args.portable, args.scanner_only), indent=2, sort_keys=True))

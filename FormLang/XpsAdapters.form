@@ -1,0 +1,118 @@
+import XpsLocations
+
+# For each fixed ABI bridge, the exact instruction span and its projected
+# action are one value. Stack ownership, SysV and Microsoft x64 service
+# preservation, and no interleaving are entry conditions. Unobserved
+# caller-saved registers and EFLAGS are never part of a continuation.
+def XABridge (A : Type2) : Type3 := forall (T : Type2), (SXText -> A -> T) -> T
+def xaBridge (A : Type2) (bytes : SXText) (op : A) : XABridge A :=
+  fun (T : Type2) (k : SXText -> A -> T) => k bytes op
+def xaRaw (A : Type2) (b : XABridge A) : SXText := b SXText (fun (t : SXText) (r : A) => t)
+def xaABI (A : Type2) (b : XABridge A) : A := b A (fun (t : SXText) (r : A) => r)
+
+# OS .text +0: CALL relay; MOV RAX,RDI; MOV $60,EAX; SYSCALL; UD2.
+# Exit does not return. At +17 the jump changes only RIP. At +22 move
+# RCX to RAX before SYSCALL. Neither RCX nor R11 survives a system call.
+def XRExit : Type2 := Count -> Count -> XAPost
+def XREntry : Type2 := XA0 -> XRExit -> XAPost
+def xrEntryStub : XABridge XREntry := xaBridge XREntry
+  (sxCat (xa8 232 81 3 0 0 72 137 199) (sxCat (xa8 184 60 0 0 0 15 5 15) (xa1 11)))
+  (fun (main : XA0) (exit : XRExit) => main (fun (rax : Count) => exit 60 rax))
+def xrScanStub : XABridge (XA4 -> XA4) := xaBridge (XA4 -> XA4)
+  (xa5 233 242 215 254 255) (fun (scan : XA4) => scan)
+def xrCallStub : XABridge (XA4 -> XA4) := xaBridge (XA4 -> XA4)
+  (xa6 72 137 200 15 5 195) (fun (sys : XA4) (di si dx cx : Count) => sys cx di si dx)
+def xrEnter : XREntry := xaABI XREntry xrEntryStub
+def xrScan : XA4 -> XA4 := xaABI (XA4 -> XA4) xrScanStub
+def xrSys : XA4 -> XA4 := xaABI (XA4 -> XA4) xrCallStub
+def xrPrefix : SXText := sxCat (xaRaw XREntry xrEntryStub)
+  (sxCat (xaRaw (XA4 -> XA4) xrScanStub) (xaRaw (XA4 -> XA4) xrCallStub))
+
+theorem xrEntryPC : EqN (addN 5 (xaPage 3 81)) xaAtRelay := nat_refl xaAtRelay
+# 0x414016 + 0xfffed7f2 = 0x401808 modulo 2^32. Split off the
+# common 0x400000 and cancel the signed high 16 bits. Low byte carries.
+theorem xrJumpLow : EqN (addN 22 242) (addN sxRadix 8) := nat_refl (addN sxRadix 8)
+theorem xrJumpHigh : EqN (addN 64 (addN 215 1)) (addN sxRadix 24) := nat_refl (addN sxRadix 24)
+theorem xrJumpPage : EqN (addN 65 (addN 254 1)) (addN sxRadix 64) := nat_refl (addN sxRadix 64)
+theorem xrJumpPC : EqN (addN (xaPage 16 0) xaAtMapSummary) (xaPage 24 8) := nat_refl (xaPage 24 8)
+theorem xrABIResult (main : XA0) (sys scan : XA4) (exit : XRExit) (a b c n : Count) (ret : XARet)
+    (s : XAState) (P : Prop -> Prop -> Prop -> Prop)
+    (ok : P (main (fun (v : Count) => exit 60 v) s) (sys n a b c ret s) (scan a b c n ret s)) :
+    P (xrEnter main exit s) (xrSys sys a b c n ret s) (xrScan scan a b c n ret s) := ok
+
+# EFI .text starts at RVA 0x1000. PUSH RDI; PUSH RSI; SUB 8 aligns
+# the SysV call. ADD 8, POP RSI, POP RDI restore the incoming pair on
+# every status path. The incoming image handle is not the system table.
+def XFReturn : Type2 := Count -> Count -> Count -> XAPost
+def XFEntry : Type2 := XA1 -> Count -> Count -> Count -> Count -> XFReturn -> XAPost
+def xfEntryStub : XABridge XFEntry := xaBridge XFEntry
+  (sxCat (xa8 87 86 72 131 236 8 72 137) (sxCat (xa8 215 232 67 5 0 0 72 131) (xa5 196 8 94 95 195)))
+  (fun (inspect : XA1) (cx dx di si : Count) (ret : XFReturn) =>
+    inspect dx (fun (status : Count) => ret status di si))
+
+# At both indirect calls SUB 40 reserves four shadow slots and the last
+# argument slot. The observed arguments are RCX,RDX,R8,R9,[RSP+32].
+def XFMap : Type2 := Count -> XA5
+def xfMapStub : XABridge (XFMap -> XA3) := xaBridge (XFMap -> XA3)
+  (sxCat (xa8 72 131 236 40 72 137 241 76) (sxCat (xa8 141 70 8 76 141 78 16 72) (sxCat (xa8 141 70 24 72 137 68 36 32) (xa7 255 215 72 131 196 40 195))))
+  (fun (service : XFMap) (di si dx : Count) => service di si dx (addN si 8) (addN si 16) (addN si 24))
+def xfShowStub : XABridge (XA3 -> XA3) := xaBridge (XA3 -> XA3)
+  (sxCat (xa8 72 131 236 40 72 137 241 255) (xa6 215 72 131 196 40 195))
+  (fun (display : XA3) (di si dx : Count) => display di si dx)
+
+# MOV through the relocated data word is not LEA. Only the former reads
+# memory. Use the installed image base, not the preferred PE base.
+def xfPtrStub : XABridge (XARead -> Count -> XA0) := xaBridge (XARead -> Count -> XA0)
+  (xa8 72 139 5 183 15 0 0 195) (fun (rd : XARead) (base : Count) => rd (addN base (xaPage 32 0)) 0 8)
+def xfBufferStub : XABridge (Count -> XA0) := xaBridge (Count -> XA0)
+  (xa8 72 141 5 215 15 0 0 195) (fun (base : Count) (k : XARet) => k (addN base (xaPage 32 40)))
+def xfTextStub : XABridge (Count -> XA0) := xaBridge (Count -> XA0)
+  (xa8 72 141 5 207 15 1 0 195) (fun (base : Count) (k : XARet) => k (addN base (xaPage 288 40)))
+# Save RBX, query highest basic leaf, then query CPUID.1:EAX only if
+# available. Restoring RBX does not change EAX. No CPU identity premise.
+def xfCpuStub : XABridge (XABin -> XA0) := xaBridge (XABin -> XA0)
+  (sxCat (xa8 83 49 192 15 162 133 192 116) (sxCat (xa8 9 184 1 0 0 0 49 201) (xa4 15 162 91 195)))
+  (fun (cpuid : XABin) (k : XARet) => xaEq (cpuid 0 0) 0 (k 0) (k (cpuid 1 0)))
+
+def xfEnter : XFEntry := xaABI XFEntry xfEntryStub
+def xfMap : XFMap -> XA3 := xaABI (XFMap -> XA3) xfMapStub
+def xfShow : XA3 -> XA3 := xaABI (XA3 -> XA3) xfShowStub
+def xfPtr : XARead -> Count -> XA0 := xaABI (XARead -> Count -> XA0) xfPtrStub
+def xfBuffer : Count -> XA0 := xaABI (Count -> XA0) xfBufferStub
+def xfText : Count -> XA0 := xaABI (Count -> XA0) xfTextStub
+def xfCpu : XABin -> XA0 := xaABI (XABin -> XA0) xfCpuStub
+
+def xfPrefix : SXText := sxCat (xaRaw XFEntry xfEntryStub)
+  (sxCat (xaRaw (XFMap -> XA3) xfMapStub) (sxCat (xaRaw (XA3 -> XA3) xfShowStub)
+  (sxCat (xaRaw (XARead -> Count -> XA0) xfPtrStub) (sxCat (xaRaw (Count -> XA0) xfBufferStub)
+  (sxCat (xaRaw (Count -> XA0) xfTextStub) (xaRaw (XABin -> XA0) xfCpuStub))))))
+theorem xfInspectPC : EqN (addN 14 (xaPage 5 67)) xaAtInspect := nat_refl xaAtInspect
+theorem xfCpuPC : EqN (addN 99 9) 108 := nat_refl 108
+theorem xfPtrPC : EqN (addN 73 (xaPage 15 183)) (xaPage 16 0) := nat_refl (xaPage 16 0)
+theorem xfBufferPC : EqN (addN 81 (xaPage 15 215)) (xaPage 16 40) := nat_refl (xaPage 16 40)
+theorem xfTextPC : EqN (addN 89 (xaPage 15 207)) (xaPage 16 40) := nat_refl (xaPage 16 40)
+theorem xfABIResult (inspect : XA1) (map : XFMap) (show : XA3) (cx dx di si : Count) (ret : XFReturn)
+    (k : XARet) (s : XAState) (P : Prop -> Prop -> Prop -> Prop)
+    (ok : P (inspect dx (fun (v : Count) => ret v di si) s)
+      (map di si dx (addN si 8) (addN si 16) (addN si 24) k s) (show di si dx k s)) :
+    P (xfEnter inspect cx dx di si ret s) (xfMap map di si dx k s) (xfShow show di si dx k s) := ok
+
+# Only the text projection uses these witnesses. They do not model a
+# run: no client can use one to discharge a postcondition.
+def xaNullPost (s : XAState) : Prop := VoidP
+def xaSink (x : Count) : XAPost := xaNullPost
+def xaNoRead (p off width : Count) (k : XARet) : XAPost := xaNullPost
+def xaNoWrite (p off width v : Count) (k : XAPost) : XAPost := xaNullPost
+def xaNull0 (k : XARet) : XAPost := xaNullPost
+def xaNull1 (a : Count) (k : XARet) : XAPost := xaNullPost
+def xaNull2 (a b : Count) (k : XARet) : XAPost := xaNullPost
+def xaNull3 (a b c : Count) (k : XARet) : XAPost := xaNullPost
+def xaNull4 (a b c d : Count) (k : XARet) : XAPost := xaNullPost
+def xaNull5 (a b c d e : Count) (k : XARet) : XAPost := xaNullPost
+def xaArgs1 (a : Count) : XAPost := xaNullPost
+def xaArgs3 (a b c : Count) : XAPost := xaNullPost
+def xaArgs2 (a b : Count) : XAPost := xaNullPost
+def xaArgs4 (a b c d : Count) : XAPost := xaNullPost
+def xaArgs5 (a b c d e : Count) : XAPost := xaNullPost
+def xaArgs7 (a b c d e f g : Count) : XAPost := xaNullPost
+def xaArgs8 (a b c d e f g h : Count) : XAPost := xaNullPost

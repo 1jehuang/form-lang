@@ -1,0 +1,115 @@
+import XpsCaller
+
+# Finite instruction families used by the two linked callers. Arithmetic
+# and service cuts take typed continuations, never a presumed caller result.
+def xaTape (b : SXText) : XAOp := xaOp b xaNone xaId
+def xaPair (a b : XAArg) : SXText := sxCat (xaA a) (xaC b)
+def xaALU (tail : SXText) (op : XA2) (dst : SXHome) (a b : XAArg) : XAOp :=
+  xaOp (sxCat (xaPair a b) (sxCat tail (xaSave dst))) xaNone
+    (fun (k : XADest) (f : SXFrame) (s : XAState) => xaGet a f (fun (x : Count) =>
+      xaGet b f (fun (y : Count) => op x y (xaStore dst f k) s)))
+def xaPure (op : XABin) (x y : Count) (out : XARet) : XAPost := out (op x y)
+def xaAdd (op : XABin) : SXHome -> XAArg -> XAArg -> XAOp := xaALU (xa3 72 1 200) (xaPure op)
+def xaSub (op : XABin) : SXHome -> XAArg -> XAArg -> XAOp := xaALU
+  (sxCat (xa5 49 210 72 41 200) (xa4 72 15 66 194)) (xaPure op)
+def xaAnd (op : XABin) : SXHome -> XAArg -> XAArg -> XAOp := xaALU (xa3 72 33 200) (xaPure op)
+def xaXor (op : XABin) : SXHome -> XAArg -> XAArg -> XAOp := xaALU (xa3 72 49 200) (xaPure op)
+def xaShr (op : XABin) : SXHome -> XAArg -> XAArg -> XAOp := xaALU (xa3 72 211 232) (xaPure op)
+def xaDiv (op : XA2) : SXHome -> XAArg -> XAArg -> XAOp := xaALU (xa5 49 210 72 247 241) op
+def xaRem (op : XA2) : SXHome -> XAArg -> XAArg -> XAOp := xaALU (xa8 49 210 72 247 241 72 137 208) op
+
+def xaLoad (op : SXText) (width off : Count) (rd : XARead) (dst : SXHome) (base : XAArg) : XAOp :=
+  xaOp (sxCat (xaA base) (sxCat op (xaSave dst))) xaNone
+    (fun (k : XADest) (f : SXFrame) (s : XAState) => xaGet base f
+      (fun (x : Count) => rd x off width (xaStore dst f k) s))
+def xaByte : XARead -> SXHome -> XAArg -> XAOp := xaLoad (xa4 72 15 182 0) 1 0
+def xaMask : XARead -> SXHome -> XAArg -> XAOp := xaLoad (xa5 72 15 183 64 6) 2 6
+def xaRead32 (n : Count) : XARead -> SXHome -> XAArg -> XAOp := xaLoad (xa3 139 64 n) 4 n
+def xaRead64 (n : Count) : XARead -> SXHome -> XAArg -> XAOp := xaLoad (xa4 72 139 64 n) 8 n
+def xaWord : XARead -> SXHome -> XAArg -> XAOp := xaLoad (xa3 72 139 0) 8 0
+
+def xaWrite (op : SXText) (width off : Count) (wr : XAWrite) (base val : XAArg) : XAOp :=
+  xaOp (sxCat (xaPair base val) op) xaNone (fun (k : XADest) (f : SXFrame) (s : XAState) =>
+    xaGet base f (fun (x : Count) => xaGet val f (fun (y : Count) => wr x off width y (k f) s)))
+def xaPut16 : XAWrite -> XAArg -> XAArg -> XAOp := xaWrite (xa3 102 137 8) 2 0
+def xaPut32 : XAWrite -> XAArg -> XAArg -> XAOp := xaWrite (xa2 137 8) 4 0
+def xaPut64 : XAWrite -> XAArg -> XAArg -> XAOp := xaWrite (xa3 72 137 8) 8 0
+def xaWrite16 (n : Count) : XAWrite -> XAArg -> XAArg -> XAOp := xaWrite (xa4 102 137 72 n) 2 n
+def xaWrite32 (n : Count) : XAWrite -> XAArg -> XAArg -> XAOp := xaWrite (xa3 137 72 n) 4 n
+def xaWrite64 (n : Count) : XAWrite -> XAArg -> XAArg -> XAOp := xaWrite (xa4 72 137 72 n) 8 n
+
+# Unsigned CMP RCX,RAX. Taking an arm requires its evidence and its
+# continuation. Thus a circular implication cannot manufacture a return.
+def XATest : Type2 := Count -> Count -> XAPost -> XAPost -> XAPost
+def xaEq (x y : Count) (yes no : XAPost) (s : XAState) : Prop :=
+  SXChoice (EqN x y) (sxNE x y) (yes s) (no s)
+def xaLt (x y : Count) (yes no : XAPost) (s : XAState) : Prop :=
+  SXChoice (LtN x y) (LeN y x) (yes s) (no s)
+def xaNE (x y : Count) (yes no : XAPost) : XAPost := xaEq x y no yes
+def xaGT (x y : Count) : XAPost -> XAPost -> XAPost := xaLt y x
+def xaLE (x y : Count) (yes no : XAPost) : XAPost := xaLt y x no yes
+def xaBranch (opcode : SXText) (cmp : XATest) (a b : XAArg) (delta : XAOffset) (target : Count)
+    (branch : XADest) : XAOp :=
+  xaWith (sxCat (xaPair a b) (sxCat (xa3 72 57 200) opcode)) delta target
+    (fun (k : XADest) (f : SXFrame) (s : XAState) => xaGet a f (fun (x : Count) =>
+      xaGet b f (fun (y : Count) => cmp x y (branch f) (k f) s)))
+def XAJcc : Type3 := XAArg -> XAArg -> XAOffset -> Count -> XADest -> XAOp
+def xaJE : XAJcc := xaBranch (xa1 116) xaEq
+def xaJNE : XAJcc := xaBranch (xa1 117) xaNE
+def xaJB : XAJcc := xaBranch (xa1 114) xaLt
+def xaJA : XAJcc := xaBranch (xa1 119) xaGT
+def xaJBE : XAJcc := xaBranch (xa1 118) xaLE
+def xaJE32 : XAJcc := xaBranch (xa2 15 132) xaEq
+def xaJNE32 : XAJcc := xaBranch (xa2 15 133) xaNE
+def xaJB32 : XAJcc := xaBranch (xa2 15 130) xaLt
+def xaJA32 : XAJcc := xaBranch (xa2 15 135) xaGT
+def xaJmp (delta : XAOffset) (target : Count) (branch : XADest) : XAOp :=
+  xaWith (xa1 235) delta target (fun (k : XADest) => branch)
+
+# These CALL macros move argument values left-to-right into the SysV
+# registers. The PC for the displacement is just after E8 rel32, *not*
+# after the later store through RBP. Only one cleanup discards RAX.
+def XASink : Type3 := forall (T : Type2), (SXText -> (SXFrame -> XADest -> XARet) -> T) -> T
+def xaKeep (h : SXHome) : XASink :=
+  fun (T : Type2) (use : SXText -> (SXFrame -> XADest -> XARet) -> T) => use (xaSave h) (xaStore h)
+def xaDiscard : XASink := fun (T : Type2) (use : SXText -> (SXFrame -> XADest -> XARet) -> T) =>
+  use sxNil (fun (f : SXFrame) (k : XADest) (v : Count) => k f)
+def xaCall (dst : XASink) (delta : XAOffset) (pc : Count) (args : SXText)
+    (invoke : SXFrame -> XARet -> XAPost) : XAOp :=
+  let store := dst (SXFrame -> XADest -> XARet) (fun (b : SXText) (put : SXFrame -> XADest -> XARet) => put);
+  let bytes := dst SXText (fun (b : SXText) (put : SXFrame -> XADest -> XARet) => b);
+  xaSeq (xaWith (sxCat args (xa1 232)) delta pc
+    (fun (k : XADest) (f : SXFrame) => invoke f (store f k))) (xaTape bytes)
+def xaCall0 (dst : XASink) (delta : XAOffset) (pc : Count) (call : XARet -> XAPost) : XAOp :=
+  xaCall dst delta pc sxNil
+    (fun (f : SXFrame) (out : XARet) (s : XAState) => call out s)
+def xaCall1 (dst : XASink) (delta : XAOffset) (pc : Count) (call : XA1) (a : XAArg) : XAOp :=
+  xaCall dst delta pc (xaI a)
+    (fun (f : SXFrame) (out : XARet) (s : XAState) => xaGet a f (fun (va : Count) =>
+      call va out s))
+def xaCall2 (dst : XASink) (delta : XAOffset) (pc : Count) (call : XA2) (a b : XAArg) : XAOp :=
+  xaCall dst delta pc (sxCat (xaI a) (xaS b))
+    (fun (f : SXFrame) (out : XARet) (s : XAState) => xaGet a f (fun (va : Count) =>
+      xaGet b f (fun (vb : Count) =>
+      call va vb out s)))
+def xaCall3 (dst : XASink) (delta : XAOffset) (pc : Count) (call : XA3) (a b c : XAArg) : XAOp :=
+  xaCall dst delta pc (sxCat (xaI a) (sxCat (xaS b) (xaD c)))
+    (fun (f : SXFrame) (out : XARet) (s : XAState) => xaGet a f (fun (va : Count) =>
+      xaGet b f (fun (vb : Count) =>
+      xaGet c f (fun (vc : Count) =>
+      call va vb vc out s))))
+def xaCall4 (dst : XASink) (delta : XAOffset) (pc : Count) (call : XA4) (a b c d : XAArg) : XAOp :=
+  xaCall dst delta pc (sxCat (xaI a) (sxCat (xaS b) (sxCat (xaD c) (xaC d))))
+    (fun (f : SXFrame) (out : XARet) (s : XAState) => xaGet a f (fun (va : Count) =>
+      xaGet b f (fun (vb : Count) =>
+      xaGet c f (fun (vc : Count) =>
+      xaGet d f (fun (vd : Count) =>
+      call va vb vc vd out s)))))
+def xaCall5 (dst : XASink) (delta : XAOffset) (pc : Count) (call : XA5) (a b c d : XAArg) (e : SXHome) : XAOp :=
+  xaCall dst delta pc (sxCat (xaI a) (sxCat (xaS b) (sxCat (xaD c) (sxCat (xaC d) (sxCat (sxCat (xa2 76 139) (sxMod e 69 0)) sxNil)))))
+    (fun (f : SXFrame) (out : XARet) (s : XAState) => xaGet a f (fun (va : Count) =>
+      xaGet b f (fun (vb : Count) =>
+      xaGet c f (fun (vc : Count) =>
+      xaGet d f (fun (vd : Count) =>
+      xaLocal e f (fun (ve : Count) =>
+      call va vb vc vd ve out s))))))

@@ -1,0 +1,81 @@
+import XpsLocations
+
+# Probe.form: decimal. All PCs below are section-relative.
+def xaAtDecimal_skip : Count := 140
+def xaAtDecimal_digits : Count := 191
+
+def xfDecimal_skipGo (toskip : Count -> Count -> Count -> XAPost) (f : SXFrame) (s : XAState) : Prop :=
+  xaLocal sxH1 f (fun (out : Count) =>
+    xaLocal sxH2 f (fun (n : Count) =>
+    xaLocal sxH3 f (fun (divisor : Count) =>
+      toskip out n divisor s)))
+
+def xfDecimal_digitsGo (todigits : Count -> Count -> Count -> XAPost) (f : SXFrame) (s : XAState) : Prop :=
+  xaLocal sxH1 f (fun (out : Count) =>
+    xaLocal sxH2 f (fun (n : Count) =>
+    xaLocal sxH3 f (fun (divisor : Count) =>
+      todigits out n divisor s)))
+
+def xfDecimal_digits (plus : XABin) (quot : XA2) (rem : XA2) (wr : XAWrite) (ret : XARet) (todigits : Count -> Count -> Count -> XAPost) : XAOp :=
+  xaAt xaAtDecimal_digits
+    (xaSeq (xaDiv quot sxH4 (xaHome sxH2) (xaHome sxH3))
+    (xaSeq (xaAdd plus sxH4 (xaHome sxH4) (xaSmall 48))
+    (xaSeq (xaPut16 wr (xaHome sxH1) (xaHome sxH4))
+    (xaSeq (xaAdd plus sxH1 (xaHome sxH1) (xaSmall 2))
+    (xaSeq (xaRem rem sxH2 (xaHome sxH2) (xaHome sxH3))
+    (xaSeq (xaDiv quot sxH3 (xaHome sxH3) (xaSmall 10))
+    (xaSeq (xaJNE (xaHome sxH3) (xaSmall 0) (xaBack 136 119) xaAtDecimal_digits (xfDecimal_digitsGo todigits))
+    (xaReturn (xaHome sxH1) ret))))))))
+
+def xfDecimal_skip (quot : XA2) (toskip : Count -> Count -> Count -> XAPost) (todigits : Count -> Count -> Count -> XAPost) : XAOp :=
+  xaAt xaAtDecimal_skip
+    (xaSeq (xaJE (xaHome sxH3) (xaSmall 1) (xaShort 35) xaAtDecimal_digits (xfDecimal_digitsGo todigits))
+    (xaSeq (xaJBE (xaHome sxH3) (xaHome sxH2) (xaShort 22) xaAtDecimal_digits (xfDecimal_digitsGo todigits))
+    (xaSeq (xaDiv quot sxH3 (xaHome sxH3) (xaSmall 10))
+    (xaJmp (xaBack 205 50) xaAtDecimal_skip (xfDecimal_skipGo toskip)))))
+
+def xfDecimal (d : XShift) (toskip : Count -> Count -> Count -> XAPost) : XAOp :=
+  xaAt xaAtDecimal
+    (xaSeq (xaFrame 32 xaSpill2)
+    (xaSeq (xaMove sxH3 (xaFixed (sxCat (xa8 72 184 0 0 232 137 4 35) (xa2 199 138)) (xcTen19 d)))
+    (xaCut (xfDecimal_skipGo toskip))))
+
+def xfDecimalCode (d : XShift) (plus : XABin) (quot : XA2) (rem : XA2) (wr : XAWrite) (ret : XARet) (toskip : Count -> Count -> Count -> XAPost) (todigits : Count -> Count -> Count -> XAPost) : XAOp :=
+  xaSeq (xfDecimal d toskip)
+    (xaSeq (xfDecimal_skip quot toskip todigits)
+    (xfDecimal_digits plus quot rem wr ret todigits))
+
+theorem xfDecimalTargets (d : XShift) (plus : XABin) (quot : XA2) (rem : XA2) (wr : XAWrite) (ret : XARet) (toskip : Count -> Count -> Count -> XAPost) (todigits : Count -> Count -> Count -> XAPost) :
+    XALinks (xfDecimalCode d plus quot rem wr ret toskip todigits) xaAtDecimal (xaPage 1 61) :=
+  xaReflex (xaEdges (xaSeq (xfDecimalCode d plus quot rem wr ret toskip todigits) (xaOp sxNil (xaMark (xaPage 1 61)) xaId)) xaLeft xaAtDecimal)
+
+def xfDecimalPlan (d : XShift) (toskip : Count -> Count -> Count -> XAPost) (out n : Count) : XAPost :=
+  toskip out n (xcTen19 d)
+
+def xfDecimal_skipPlan (quot : XA2) (toskip : Count -> Count -> Count -> XAPost) (todigits : Count -> Count -> Count -> XAPost) (out n divisor : Count) : XAPost :=
+  xaEq divisor 1 (todigits out n divisor)
+    (xaLt n divisor (quot divisor 10 (fun (next : Count) => toskip out n next))
+      (todigits out n divisor))
+
+def xfDecimal_digitsPlan (plus : XABin) (quot : XA2) (rem : XA2) (wr : XAWrite) (ret : XARet) (todigits : Count -> Count -> Count -> XAPost) (out n divisor : Count) : XAPost :=
+  quot n divisor (fun (digit : Count) => (xaWriteAt 2 wr) out 0 (plus digit 48)
+    (rem n divisor (fun (rest : Count) => quot divisor 10 (fun (next : Count) =>
+      xaEq next 0 (ret (plus out 2)) (todigits (plus out 2) rest next)))))
+
+theorem xfDecimalFlow (d : XShift) (toskip : Count -> Count -> Count -> XAPost) (out n : Count)
+    (s : XAState) (P : Prop -> Prop) (h : P (xfDecimalPlan d toskip out n s)) :
+    P (xaRun (xfDecimal d toskip) (xaEnter (sxVal out) (sxVal n) sxDead sxDead sxDead) s) := h
+
+theorem xfDecimal_skipFlow (quot : XA2) (toskip : Count -> Count -> Count -> XAPost) (todigits : Count -> Count -> Count -> XAPost) (out n divisor : Count)
+    (s : XAState) (P : Prop -> Prop) (h : P (xfDecimal_skipPlan quot toskip todigits out n divisor s)) :
+    P (xaRun (xfDecimal_skip quot toskip todigits) (sxFrame sxSmall
+    (sxVal out) (sxVal n) (sxVal divisor) sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead) s) := h
+
+theorem xfDecimal_digitsFlow (plus : XABin) (quot : XA2) (rem : XA2) (wr : XAWrite) (ret : XARet) (todigits : Count -> Count -> Count -> XAPost) (out n divisor : Count)
+    (s : XAState) (P : Prop -> Prop) (h : P (xfDecimal_digitsPlan plus quot rem wr ret todigits out n divisor s)) :
+    P (xaRun (xfDecimal_digits plus quot rem wr ret todigits) (sxFrame sxSmall
+    (sxVal out) (sxVal n) (sxVal divisor) sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead) s) := h
