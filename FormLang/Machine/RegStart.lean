@@ -62,4 +62,15 @@ theorem correct (c : Call) {h : Homes} (ok : Valid h) :
     RegRel c h (inputs (.regs h) c) (linear c.caller (prologue c (.regs h))) :=
   finish c ok (frame c)
 
+/-- The argument-base variant pushes exactly the same preserved registers.
+The pushes have not touched RDX when the base is finally sampled. -/
+def runtimeLead := saved.map Uop.push ++ [.mov 15 2]
+
+theorem argument (c : Call) (h : Homes) (gp : c.caller.r 2 = c.gp) :
+    linear c.caller runtimeLead = linear c.caller (prologue c (.regs h)) := by
+  let t := linear c.caller (saved.map Uop.push)
+  change t.set 15 (t.r 2) = t.set 15 c.gp
+  have r : t.r 2 = c.gp := ((frame c).regs 2 (by decide)).trans gp
+  rw [r]
+
 end FormLang.Machine.RegStart

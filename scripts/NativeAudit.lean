@@ -297,6 +297,9 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.Target.rv64
 #print axioms FormLang.Machine.RVCold.rv64
 #print axioms FormLang.Machine.Target.sysv
+#print axioms FormLang.Machine.Target.arena
+#print axioms FormLang.Machine.Arena.checked
+#print axioms FormLang.Machine.Arena.sysv
 #print axioms FormLang.Machine.NaturalTrace.sysv
 #print axioms FormLang.Machine.VectorBoot.cold
 #print axioms FormLang.Machine.ExecUnits.source

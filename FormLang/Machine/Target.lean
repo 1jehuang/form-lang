@@ -1,6 +1,6 @@
 import FormLang.Machine.Wire
 import FormLang.Machine.RVBack
-import FormLang.Machine.ObjectTrace
+import FormLang.Machine.Arena
 
 /-! Translation validation at the binary interface. The scalar program is
 read from the emitted four-word rows. A success names the *unique* program
@@ -12,10 +12,12 @@ open Isa
 inductive Format where
   | rv64
   | sysv (symbol : String) (base : UInt64) (result : Obj.Result)
+  | arena (symbol : String) (result : Obj.Result)
 
 def verify (file : ByteArray) (C : List Instr) : Format → Bool
   | .rv64 => RVScalar.accept C file
   | .sysv sym gp out => Obj.accept file sym C gp out
+  | .arena sym out => Arena.accept file sym C out
 
 def check (rows file : ByteArray) (kind : Format) : Option (List Instr) := do
   let C ← Wire.decode rows.data
@@ -70,5 +72,10 @@ theorem sysv {name out} {c : Obj.Call} (ok : check rows file (.sysv name c.gp ou
         ∃ z k, Path C mode c 0 (inputs mode c) C.length z k ∧
           n = (lead mode c.gp).length + k + (epilogue mode out).length ∧ Returned c mode out z r) :=
   Obj.sysv (checked ok).2.2.2.2
+
+/-- No constant base is supplied for the argument-base ABI. -/
+theorem arena {name out} (ok : check rows file (.arena name out) = some C) :
+    Arena.accept file name C out = true :=
+  (checked ok).2.2.2.2
 
 end FormLang.Machine.Target

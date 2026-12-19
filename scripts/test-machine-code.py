@@ -44,6 +44,17 @@ def trials(d):
     wide, stack = scalar('wide', ''.join(f'S L {i} {i}\n' for i in range(6, 27)) + 'P 1 2 26\n')
     copy = pair(Path('FormLang/ReflectedCopy.form'), flags=())
     vector = pair(Path('examples/simd.form'), 'vector')
+    # Argument three is the runtime memory base, not a virtual register.
+    src = d / 'arena.form'
+    src.write_text('S R 1 0 P 0 0 1\n')
+    rows = emit(src, 'rows', '--unverified', '--kind', 'form')
+    def with_base(base):
+        dst = emit(src, f'{base}.o', '--unverified', '--object', 'arena',
+                   '--base', base, '--return', '1,0')
+        return ('sysv', rows, dst, 'arena', base, '1,0')
+    live, fixed = with_base('arg3'), with_base('4096')
+    if live[2].read_bytes()[74:77] != bytes.fromhex('49 89 d7'):
+        raise AssertionError('expected MOV R15,RDX after the saves')
     code = reg[2].read_bytes()
     if (code[64], stack[2].read_bytes()[64]) != (0x53, 0x31):
         raise AssertionError('expected register and stack prologues')
@@ -58,7 +69,7 @@ def trials(d):
                 raise AssertionError(f'{src} did not reproduce {pinned}')
             image = pinned
         stages.append((mode, rows, image))
-    clean = [rv, reg, wide, stack, copy, vector, *stages]
+    clean = [rv, reg, wide, stack, copy, vector, live, fixed, *stages]
     check(clean)
 
     def flip(job, offset, field=2):
@@ -73,6 +84,8 @@ def trials(d):
               flip(rv, -8), flip(vector, -8),  # payload before ecall
               flip(rv, -16, 1), flip(vector, 0, 1),  # scalar literal and vector opcode
               flip(reg, 18), flip(stack, 64),
+              flip(live, 76), flip(live, 75), (*live[:4], '4096', live[5]),
+              (*fixed[:4], 'arg3', fixed[5]), (*live[:5], '1,2'),
               flip(reg, code.index(b'\x0f\x84', 64) + 2),  # conditional displacement
               flip(reg, code.index(b'\x48\x89\xf0', 64) + 2),  # return move
               (*reg[:5], '2,1'), (*reg[:4], '4097', reg[5]), (*reg[:3], 'other', *reg[4:])]

@@ -100,17 +100,18 @@ Only object-data accesses must avoid the live stack frame and return word. -/
 def Defined (C : List Instr) (m : Mode) (c : Call) (p : Nat) (s : State) : Prop :=
   ∀ {q u n i}, Path C m c p s q u n → C[q]? = some i → safe c m.words u i
 
-structure Certificate (file : Bytes) (C : List Instr) (gp : Word) (m : Mode) (o : Result)
+structure Certificate (file : Bytes) (C : List Instr) (header : List Uop) (m : Mode) (o : Result)
     (l : Locations) : Prop where
   mode : m.Good
   result : legal m o = true
-  entry : scan file 0 (lead m gp) = some (l 0)
+  entry : scan file 0 header = some (l 0)
   rows : ∀ {pc i}, C[pc]? = some i → rowOK file m l C.length pc i = true
   finish : ∃ p, scan file (l C.length) (epilogue m o) = some p ∧
     ObjectFetch.fetch file p = some (.ret,file.size)
 
-theorem certificate {gp} (h : valid file C gp m o l = true) : Certificate file C gp m o l := by
-  simp only [valid,Bool.and_eq_true,beq_iff_eq] at h
+theorem certificate {header} (h : validWith file C header m o l = true) :
+    Certificate file C header m o l := by
+  simp only [validWith,Bool.and_eq_true,beq_iff_eq] at h
   obtain ⟨⟨⟨⟨a,b⟩,d⟩,e⟩,g⟩ := h
   refine ⟨ObjectMap.good_sound a,b,d,fun f => by simpa using valid_rows e f,?_⟩
   unfold endOK at g
@@ -118,7 +119,7 @@ theorem certificate {gp} (h : valid file C gp m o l = true) : Certificate file C
   exact ⟨_,by assumption,of_decide_eq_true g⟩
 
 namespace Certificate
-variable (a : Certificate file C c.gp m o l)
+variable {header : List Uop} (a : Certificate file C header m o l)
 include a
 
 theorem row (e : C[pc]? = some i) (sep : safe c m.words s i) (r : Rel c m s t) :
@@ -140,13 +141,14 @@ theorem body {q z} (h : Path C m c pc s q z n) (r : Rel c m s t) :
     rw [run_add,front]
     exact ih rel
 
-theorem forward {z} (p : Path C m c 0 (inputs m c) C.length z n) :
-    ∃ r, Exit file 0 c.caller ((lead m c.gp).length + n + (epilogue m o).length) r ∧
+theorem forward {z} (init : linear c.caller header = linear c.caller (lead m c.gp))
+    (p : Path C m c 0 (inputs m c) C.length z n) :
+    ∃ r, Exit file 0 c.caller (header.length + n + (epilogue m o).length) r ∧
       Returned c m o z r := by
   obtain ⟨t,b,r⟩ := a.body p (entry_correct a.mode c)
   obtain ⟨q,e,ret⟩ := a.finish
   refine ⟨_, ⟨q,_,_,?_,ret,rfl⟩,exit_correct a.mode r a.result⟩
-  rw [run_add,run_add,scanned a.entry]
+  rw [run_add,run_add,scanned a.entry,init]
   simpa only [Option.bind_some,b] using scanned e t
 
 omit a in
@@ -177,10 +179,12 @@ private theorem recover {r} (bound : pc ≤ C.length) (init : Rel c m s t)
     obtain ⟨z,k,p,sz,out⟩ := ih _ (by omega) hi rel (fun path => D (.step read sep path)) rest
     exact ⟨z,_,.step read sep p,by omega,out⟩
 
-theorem backward {r} (D : Defined C m c 0 (inputs m c)) (e : Exit file 0 c.caller n r) :
+theorem backward {r} (init : linear c.caller header = linear c.caller (lead m c.gp))
+    (D : Defined C m c 0 (inputs m c)) (e : Exit file 0 c.caller n r) :
     ∃ z k, Path C m c 0 (inputs m c) C.length z k ∧
-      n = (lead m c.gp).length + k + (epilogue m o).length ∧ Returned c m o z r := by
+      n = header.length + k + (epilogue m o).length ∧ Returned c m o z r := by
   obtain ⟨len,rest⟩ := consume (scanned a.entry c.caller) e
+  rw [init] at rest
   obtain ⟨z,k,p,sz,out⟩ := a.recover (Nat.zero_le _) (entry_correct a.mode c) D rest
   exact ⟨z,k,p,by omega,out⟩
 
@@ -203,8 +207,8 @@ theorem sysv {obj : ByteArray} {sym : String}
         ∃ z k, Path C m c 0 (inputs m c) C.length z k ∧
           n = (lead m c.gp).length + k + (epilogue m o).length ∧ Returned c m o z r) := by
   obtain ⟨file,l,read,v⟩ := accepted ok
-  have cert := certificate v
+  have cert := certificate (header := lead _ c.gp) v
   exact ⟨file,ObjectElf.exact_file read,(ObjectElf.actual_bytes read).2.2,
-    fun path => cert.forward path,fun defd {_ _} done => cert.backward defd done⟩
+    fun path => cert.forward rfl path,fun defd {_ _} done => cert.backward rfl defd done⟩
 
 end FormLang.Machine.Obj

@@ -113,13 +113,17 @@ def endOK (file : Bytes) (m : Mode) (o : Result) (p : Nat) :=
   | some b => decide (ObjectFetch.fetch file b = some (Node.ret,file.size))
   | none => false
 
-def valid (file : Bytes) (C : List Instr) (gp : Word) (m : Mode) (o : Result) (l : Locations) :=
-  ObjectMap.good m && legal m o && (scan file 0 (lead m gp) == some (l 0)) &&
+def validWith (file : Bytes) (C : List Instr) (header : List Uop) (m : Mode) (o : Result)
+    (l : Locations) :=
+  ObjectMap.good m && legal m o && (scan file 0 header == some (l 0)) &&
     rowsOK file m l C.length 0 C && endOK file m o (l C.length)
 
+def valid (file : Bytes) (C : List Instr) (gp : Word) (m : Mode) (o : Result) (l : Locations) :=
+  validWith file C (lead m gp) m o l
+
 /-- Locate rows in one forward pass. The proof works for *any* proposed l. -/
-def positions (file : Bytes) (C : List Instr) (m : Mode) (gp : Word) : Option Locations := do
-  let start ← scan file 0 (lead m gp)
+def positionsWith (file : Bytes) (C : List Instr) (m : Mode) (header : List Uop) : Option Locations := do
+  let start ← scan file 0 header
   let mut a := #[start]
   let mut p := start
   for i in C do
@@ -128,6 +132,9 @@ def positions (file : Bytes) (C : List Instr) (m : Mode) (gp : Word) : Option Lo
       p := q
     a := a.push p
   return fun k => a[k]?.getD file.size
+
+def positions (file : Bytes) (C : List Instr) (m : Mode) (gp : Word) : Option Locations :=
+  positionsWith file C m (lead m gp)
 
 def accept (obj : ByteArray) (sym : String) (C : List Instr) (gp : Word) (o : Result) : Bool :=
   match ObjectElf.read sym obj with

@@ -20,18 +20,23 @@ private def fill (homes : Array Nat) : List Nat → List Nat → Mode
 
 /-- For decoded rows and validated returns. A sole non-argument result
 owns RAX. Its old slot, if any, now prefers r16. -/
-def assign (C : List Instr) (returns : List Nat) : Mode :=
+private def allocate (choices : List (Nat × Nat)) (C : List Instr) (returns : List Nat) : Mode :=
   let seen := C.foldl scan (Array.replicate 27 false)
   let result := match returns with
     | [r] => if r ≥ 6 then r else 16
     | _ => 16
-  let slots := pool.map fun (i,x) =>
+  let slots := choices.map fun (i,x) =>
     (if i == 16 then result else if i == result then 16 else i, x)
   let pinned := slots.foldl (fun a (i,x) =>
     if seen[i]?.getD false then a.setIfInBounds i x else a) (Array.replicate 27 16)
   let free := slots.filterMap fun (i,x) => if seen[i]?.getD false then none else some x
   let pending := (List.range 27).filter fun i => seen[i]?.getD false && pinned[i]?.getD 16 == 16
   fill pinned pending free
+
+def assign := allocate pool
+
+/-- RDX supplies the arena address and is not available as a register home. -/
+def runtime := allocate (pool.filter fun slot => slot.1 != 2)
 
 private def active (h : Homes) := (List.range 27).filter (used h)
 

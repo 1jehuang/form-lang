@@ -42,8 +42,12 @@ private def jobs : List String → IO Unit
     unless VectorCheck.check rows file do compileError s!"{src} → {dst}"
     IO.println s!"checked {dst}: {rows.size / 32} mixed rows, {file.size} file bytes"
     jobs rest
+  | "sysv" :: src :: dst :: sym :: "arg3" :: out :: rest => do
+    let some o := abi out | compileError "expected void, R or R,S"
+    scalar src dst (.arena sym o)
+    jobs rest
   | "sysv" :: src :: dst :: sym :: base :: out :: rest => do
-    let some gp := base.toNat? | compileError "base must be a decimal word"
+    let some gp := base.toNat? | compileError "base must be arg3 or a decimal word"
     if gp ≥ 2^64 then compileError "base out of range"
     let some o := abi out | compileError "expected void, R or R,S"
     scalar src dst (.sysv sym (UInt64.ofNat gp) o)
