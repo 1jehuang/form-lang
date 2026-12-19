@@ -1,0 +1,219 @@
+import ArchSynthesis
+
+# Port of FormLang/Architecture/Grammar.lean. Infer an action grammar from
+# examples of complete designs. Each production chooses an implementation for
+# one action, and unobserved actions use a fallback. Lean's `DecidableEq A` /
+# `DecidableEq I` are explicit Bit tests `e`/`eI` with PList `DecEq` specs.
+#
+# Status of `mem_generate`: the forward direction is ported exactly
+# (`mem_generate`). Lean's backward direction concludes function equality and
+# needs funext, which Form lacks: it is OPEN. `generate_complete_pt` and
+# `discover_complete_pt` are NON-PORTS. They are weaker pointwise variants
+# (some generated policy agrees with `p` at every action) and do not discharge
+# the Lean obligation.
+
+# A policy selects code at generation time; every policy is safe (Family.mix).
+def mixBuild : forall (A I : Type), (I -> A -> Stmt) -> (A -> I) -> A -> Stmt :=
+  fun (A I : Type) (build : I -> A -> Stmt) (f : A -> I) (a : A) => build (f a) a
+def mixPrice : forall (A I : Type), (I -> A -> Cost) -> (A -> I) -> A -> Cost :=
+  fun (A I : Type) (price : I -> A -> Cost) (f : A -> I) (a : A) => price (f a) a
+theorem mix_checked (S A I : Type) (enabled : S -> A -> Prop) (next : S -> A -> S -> Cost -> Prop) (safe : S -> Prop) (view : MSt -> S)
+    (build : I -> A -> Stmt) (checked : CheckedAll S A I enabled next safe view build) :
+    CheckedAll S A (A -> I) enabled next safe view (mixBuild A I build) :=
+  fun (f : A -> I) (s : MSt) (a : A) => checked (f a) s a
+theorem mix_exact (S A I : Type) (enabled : S -> A -> Prop) (safe : S -> Prop) (view : MSt -> S)
+    (build : I -> A -> Stmt) (price : I -> A -> Cost) (exact : ExactCost S A I enabled safe view build price) :
+    ExactCost S A (A -> I) enabled safe view (mixBuild A I build) (mixPrice A I price) :=
+  fun (f : A -> I) (s : MSt) (a : A) => exact (f a) s a
+
+def gput : forall (A I : Type), (A -> A -> Bit) -> A -> I -> (A -> I) -> A -> I :=
+  fun (A I : Type) (e : A -> A -> Bit) (a : A) (i : I) (p : A -> I) (b : A) => pick I (e b a) i (p b)
+
+# Productions come from observed implementations, duplicates collapsed.
+def learn : forall (A I : Type), (I -> I -> Bit) -> List (A -> I) -> A -> List I :=
+  fun (A I : Type) (eI : I -> I -> Bit) (examples : List (A -> I)) (a : A) =>
+    eraseDups I eI (map (A -> I) I (fun (p : A -> I) => p a) examples)
+
+def generate : forall (A I : Type), (A -> A -> Bit) -> (A -> List I) -> (A -> I) -> List A -> List (A -> I) :=
+  fun (A I : Type) (e : A -> A -> Bit) (rules : A -> List I) (base : A -> I) =>
+    lrec A (fun (l : List A) => List (A -> I)) (consL (A -> I) base (nilL (A -> I)))
+      (fun (a : A) (as : List A) (rest : List (A -> I)) =>
+        flatMap I (A -> I) (fun (i : I) => map (A -> I) (A -> I) (gput A I e a i) rest) (rules a))
+
+def GenSpec : forall (A I : Type), (A -> List I) -> (A -> I) -> List A -> (A -> I) -> Prop :=
+  fun (A I : Type) (rules : A -> List I) (base : A -> I) (as : List A) (p : A -> I) =>
+    And (forall (a : A), Mem A a as -> Mem I (p a) (rules a)) (forall (a : A), Not (Mem A a as) -> Eq I (p a) (base a))
+
+theorem e_yes (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (b a : A) (h : Same (e b a) yes) : Eq A b a :=
+  @and_left (Holds (e b a) -> Eq A b a) (Eq A b a -> Holds (e b a)) (de b a) h
+theorem e_no (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (b a : A) (h : Same (e b a) no) : Not (Eq A b a) :=
+  fun (q : Eq A b a) => bit_contra (e b a) (@and_right (Holds (e b a) -> Eq A b a) (Eq A b a -> Holds (e b a)) (de b a) q) h Falsity
+
+theorem put_spec (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I)
+    (a : A) (as : List A) (i : I) (q : A -> I) (hi : Mem I i (rules a)) (sq : GenSpec A I rules base as q) :
+    GenSpec A I rules base (consL A a as) (gput A I e a i q) :=
+  let g := gput A I e a i q;
+  @and_intro (forall (b : A), Mem A b (consL A a as) -> Mem I (g b) (rules b)) (forall (b : A), Not (Mem A b (consL A a as)) -> Eq I (g b) (base b))
+    (fun (b : A) (m : Or (Eq A b a) (Mem A b as)) =>
+      bit_cases (e b a) (Mem I (g b) (rules b))
+        (fun (hy : Same (e b a) yes) =>
+          @eq_symm A b a (e_yes A e de b a hy) (fun (z : A) => Mem I (g b) (rules z))
+            (@eq_symm I (g b) i (pick_t I (e b a) i (q b) hy) (fun (z : I) => Mem I z (rules a)) hi))
+        (fun (hn : Same (e b a) no) =>
+          m (Mem I (g b) (rules b))
+            (fun (eq : Eq A b a) => e_no A e de b a hn eq (Mem I (g b) (rules b)))
+            (fun (mb : Mem A b as) =>
+              @eq_symm I (g b) (q b) (pick_f I (e b a) i (q b) hn) (fun (z : I) => Mem I z (rules b))
+                (@and_left (forall (c : A), Mem A c as -> Mem I (q c) (rules c)) (forall (c : A), Not (Mem A c as) -> Eq I (q c) (base c)) sq b mb))))
+    (fun (b : A) (nm : Not (Mem A b (consL A a as))) =>
+      bit_cases (e b a) (Eq I (g b) (base b))
+        (fun (hy : Same (e b a) yes) => nm (@or_inl (Eq A b a) (Mem A b as) (e_yes A e de b a hy)) (Eq I (g b) (base b)))
+        (fun (hn : Same (e b a) no) =>
+          @eq_trans I (g b) (q b) (base b) (pick_f I (e b a) i (q b) hn)
+            (@and_right (forall (c : A), Mem A c as -> Mem I (q c) (rules c)) (forall (c : A), Not (Mem A c as) -> Eq I (q c) (base c)) sq b
+              (fun (mb : Mem A b as) => nm (@or_inr (Eq A b a) (Mem A b as) mb)))))
+
+# Exact forward direction of Lean `mem_generate`.
+theorem mem_generate (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I) :
+    forall (as : List A) (p : A -> I), Mem (A -> I) p (generate A I e rules base as) -> GenSpec A I rules base as p :=
+  lind A (fun (as : List A) => forall (p : A -> I), Mem (A -> I) p (generate A I e rules base as) -> GenSpec A I rules base as p)
+    (fun (p : A -> I) (m : Or (Eq (A -> I) p base) Falsity) =>
+      m (GenSpec A I rules base (nilL A) p)
+        (fun (h : Eq (A -> I) p base) =>
+          @and_intro (forall (a : A), Mem A a (nilL A) -> Mem I (p a) (rules a)) (forall (a : A), Not (Mem A a (nilL A)) -> Eq I (p a) (base a))
+            (fun (a : A) (z : Mem A a (nilL A)) => mem_nil A a (Mem I (p a) (rules a)) z)
+            (fun (a : A) (z : Not (Mem A a (nilL A))) =>
+              @eq_symm (A -> I) p base h (fun (f : A -> I) => Eq I (f a) (base a)) (eq_refl (base a))))
+        (fun (f : Falsity) => f (GenSpec A I rules base (nilL A) p)))
+    (fun (a : A) (as : List A) (ih : forall (p : A -> I), Mem (A -> I) p (generate A I e rules base as) -> GenSpec A I rules base as p) (p : A -> I) =>
+      let rest := generate A I e rules base as;
+      let F := fun (i : I) => map (A -> I) (A -> I) (gput A I e a i) rest;
+      fun (m : Mem (A -> I) p (flatMap I (A -> I) F (rules a))) =>
+        mp (Mem (A -> I) p (flatMap I (A -> I) F (rules a))) (FlatP I (A -> I) F (rules a) p) (mem_flatMap I (A -> I) F p (rules a)) m
+          (GenSpec A I rules base (consL A a as) p)
+          (fun (i : I) (k : And (Mem I i (rules a)) (Mem (A -> I) p (F i))) =>
+            mp (Mem (A -> I) p (F i)) (MapP (A -> I) (A -> I) (gput A I e a i) rest p) (mem_map (A -> I) (A -> I) (gput A I e a i) p rest)
+              (@and_right (Mem I i (rules a)) (Mem (A -> I) p (F i)) k)
+              (GenSpec A I rules base (consL A a as) p)
+              (fun (q : A -> I) (w : And (Mem (A -> I) q rest) (Eq (A -> I) (gput A I e a i q) p)) =>
+                @and_right (Mem (A -> I) q rest) (Eq (A -> I) (gput A I e a i q) p) w (GenSpec A I rules base (consL A a as))
+                  (put_spec A I e de rules base a as i q (@and_left (Mem I i (rules a)) (Mem (A -> I) p (F i)) k)
+                    (ih q (@and_left (Mem (A -> I) q rest) (Eq (A -> I) (gput A I e a i q) p) w))))))
+
+def PtMem : forall (A I : Type), List (A -> I) -> (A -> I) -> Prop :=
+  fun (A I : Type) (l : List (A -> I)) (p : A -> I) =>
+    Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q l) (forall (b : A), Eq I (q b) (p b)))
+
+# NON-PORT: pointwise substitute for Lean's backward direction (OPEN, funext).
+theorem generate_complete_pt (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I) :
+    forall (as : List A) (p : A -> I), GenSpec A I rules base as p -> PtMem A I (generate A I e rules base as) p :=
+  lind A (fun (as : List A) => forall (p : A -> I), GenSpec A I rules base as p -> PtMem A I (generate A I e rules base as) p)
+    (fun (p : A -> I) (s : GenSpec A I rules base (nilL A) p) =>
+      @ex_intro (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q (consL (A -> I) base (nilL (A -> I)))) (forall (b : A), Eq I (q b) (p b))) base
+        (@and_intro (Mem (A -> I) base (consL (A -> I) base (nilL (A -> I)))) (forall (b : A), Eq I (base b) (p b))
+          (mem_head (A -> I) base (nilL (A -> I)))
+          (fun (b : A) => @eq_symm I (p b) (base b)
+            (@and_right (forall (c : A), Mem A c (nilL A) -> Mem I (p c) (rules c)) (forall (c : A), Not (Mem A c (nilL A)) -> Eq I (p c) (base c)) s b
+              (fun (z : Mem A b (nilL A)) => z)))))
+    (fun (a : A) (as : List A) (ih : forall (p : A -> I), GenSpec A I rules base as p -> PtMem A I (generate A I e rules base as) p)
+        (p : A -> I) (s : GenSpec A I rules base (consL A a as) p) =>
+      let rest := generate A I e rules base as;
+      let F := fun (i : I) => map (A -> I) (A -> I) (gput A I e a i) rest;
+      let pp := fun (b : A) => pick I (elem A e b as) (p b) (base b);
+      have s1 : forall (c : A), Mem A c (consL A a as) -> Mem I (p c) (rules c) :=
+        @and_left (forall (c : A), Mem A c (consL A a as) -> Mem I (p c) (rules c)) (forall (c : A), Not (Mem A c (consL A a as)) -> Eq I (p c) (base c)) s;
+      have s2 : forall (c : A), Not (Mem A c (consL A a as)) -> Eq I (p c) (base c) :=
+        @and_right (forall (c : A), Mem A c (consL A a as) -> Mem I (p c) (rules c)) (forall (c : A), Not (Mem A c (consL A a as)) -> Eq I (p c) (base c)) s;
+      have spp : GenSpec A I rules base as pp :=
+        @and_intro (forall (c : A), Mem A c as -> Mem I (pp c) (rules c)) (forall (c : A), Not (Mem A c as) -> Eq I (pp c) (base c))
+          (fun (b : A) (mb : Mem A b as) =>
+            @eq_symm I (pp b) (p b) (pick_t I (elem A e b as) (p b) (base b) (mpr (Holds (elem A e b as)) (Mem A b as) (mem_elem A e de b as) mb))
+              (fun (z : I) => Mem I z (rules b)) (s1 b (mem_tail A b a as mb)))
+          (fun (b : A) (nm : Not (Mem A b as)) =>
+            bit_cases (elem A e b as) (Eq I (pp b) (base b))
+              (fun (hy : Same (elem A e b as) yes) => nm (mp (Holds (elem A e b as)) (Mem A b as) (mem_elem A e de b as) hy) (Eq I (pp b) (base b)))
+              (fun (hn : Same (elem A e b as) no) => pick_f I (elem A e b as) (p b) (base b) hn));
+      ih pp spp (PtMem A I (flatMap I (A -> I) F (rules a)) p)
+        (fun (q : A -> I) (k : And (Mem (A -> I) q rest) (forall (b : A), Eq I (q b) (pp b))) =>
+          let g := gput A I e a (p a) q;
+          have kq : forall (b : A), Eq I (q b) (pp b) := @and_right (Mem (A -> I) q rest) (forall (b : A), Eq I (q b) (pp b)) k;
+          @ex_intro (A -> I) (fun (r : A -> I) => And (Mem (A -> I) r (flatMap I (A -> I) F (rules a))) (forall (b : A), Eq I (r b) (p b))) g
+            (@and_intro (Mem (A -> I) g (flatMap I (A -> I) F (rules a))) (forall (b : A), Eq I (g b) (p b))
+              (mpr (Mem (A -> I) g (flatMap I (A -> I) F (rules a))) (FlatP I (A -> I) F (rules a) g) (mem_flatMap I (A -> I) F g (rules a))
+                (@ex_intro I (fun (i : I) => And (Mem I i (rules a)) (Mem (A -> I) g (F i))) (p a)
+                  (@and_intro (Mem I (p a) (rules a)) (Mem (A -> I) g (F (p a))) (s1 a (mem_head A a as))
+                    (mpr (Mem (A -> I) g (F (p a))) (MapP (A -> I) (A -> I) (gput A I e a (p a)) rest g) (mem_map (A -> I) (A -> I) (gput A I e a (p a)) g rest)
+                      (@ex_intro (A -> I) (fun (r : A -> I) => And (Mem (A -> I) r rest) (Eq (A -> I) (gput A I e a (p a) r) g)) q
+                        (@and_intro (Mem (A -> I) q rest) (Eq (A -> I) g g) (@and_left (Mem (A -> I) q rest) (forall (b : A), Eq I (q b) (pp b)) k) (eq_refl g)))))))
+              (fun (b : A) =>
+                bit_cases (e b a) (Eq I (g b) (p b))
+                  (fun (hy : Same (e b a) yes) =>
+                    @eq_symm A b a (e_yes A e de b a hy) (fun (z : A) => Eq I (g b) (p z)) (pick_t I (e b a) (p a) (q b) hy))
+                  (fun (hn : Same (e b a) no) =>
+                    @eq_trans I (g b) (q b) (p b) (pick_f I (e b a) (p a) (q b) hn)
+                      (@eq_trans I (q b) (pp b) (p b) (kq b)
+                        (bit_cases (elem A e b as) (Eq I (pp b) (p b))
+                          (fun (hy2 : Same (elem A e b as) yes) => pick_t I (elem A e b as) (p b) (base b) hy2)
+                          (fun (hn2 : Same (elem A e b as) no) =>
+                            @eq_trans I (pp b) (base b) (p b) (pick_f I (elem A e b as) (p b) (base b) hn2)
+                              (@eq_symm I (p b) (base b) (s2 b
+                                (fun (m : Mem A b (consL A a as)) => m Falsity
+                                  (fun (eq : Eq A b a) => e_no A e de b a hn eq)
+                                  (fun (mb : Mem A b as) => bit_contra (elem A e b as) (mpr (Holds (elem A e b as)) (Mem A b as) (mem_elem A e de b as) mb) hn2 Falsity))))))))))))
+
+def discover : forall (A I : Type), (A -> A -> Bit) -> (I -> I -> Bit) -> List (A -> I) -> (A -> I) -> List A -> List (A -> I) :=
+  fun (A I : Type) (e : A -> A -> Bit) (eI : I -> I -> Bit) (examples : List (A -> I)) (base : A -> I) (work : List A) =>
+    generate A I e (learn A I eI examples) base (eraseDups A e work)
+
+def DiscSpec : forall (A I : Type), List (A -> I) -> (A -> I) -> List A -> (A -> I) -> Prop :=
+  fun (A I : Type) (examples : List (A -> I)) (base : A -> I) (work : List A) (p : A -> I) =>
+    And (forall (a : A), Mem A a work -> Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q examples) (Eq I (q a) (p a))))
+        (forall (a : A), Not (Mem A a work) -> Eq I (p a) (base a))
+
+# Exact forward direction of Lean `mem_discover`.
+theorem mem_discover (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (deI : DecEq I eI)
+    (examples : List (A -> I)) (base : A -> I) (work : List A) (p : A -> I)
+    (m : Mem (A -> I) p (discover A I e eI examples base work)) : DiscSpec A I examples base work p :=
+  let R := learn A I eI examples;
+  let W := eraseDups A e work;
+  have g : GenSpec A I R base W p := mem_generate A I e de R base W p m;
+  @and_intro (forall (a : A), Mem A a work -> Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q examples) (Eq I (q a) (p a))))
+      (forall (a : A), Not (Mem A a work) -> Eq I (p a) (base a))
+    (fun (a : A) (mw : Mem A a work) =>
+      mp (Mem I (p a) (map (A -> I) I (fun (r : A -> I) => r a) examples)) (MapP (A -> I) I (fun (r : A -> I) => r a) examples (p a))
+        (mem_map (A -> I) I (fun (r : A -> I) => r a) (p a) examples)
+        (mp (Mem I (p a) (R a)) (Mem I (p a) (map (A -> I) I (fun (r : A -> I) => r a) examples))
+          (mem_eraseDups I eI deI (p a) (map (A -> I) I (fun (r : A -> I) => r a) examples))
+          (@and_left (forall (c : A), Mem A c W -> Mem I (p c) (R c)) (forall (c : A), Not (Mem A c W) -> Eq I (p c) (base c)) g a
+            (mpr (Mem A a W) (Mem A a work) (mem_eraseDups A e de a work) mw))))
+    (fun (a : A) (nw : Not (Mem A a work)) =>
+      @and_right (forall (c : A), Mem A c W -> Mem I (p c) (R c)) (forall (c : A), Not (Mem A c W) -> Eq I (p c) (base c)) g a
+        (fun (mW : Mem A a W) => nw (mp (Mem A a W) (Mem A a work) (mem_eraseDups A e de a work) mW)))
+
+# NON-PORT: pointwise substitute for Lean `mem_discover` backward (OPEN, funext).
+theorem discover_complete_pt (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (deI : DecEq I eI)
+    (examples : List (A -> I)) (base : A -> I) (work : List A) (p : A -> I)
+    (s : DiscSpec A I examples base work p) : PtMem A I (discover A I e eI examples base work) p :=
+  let R := learn A I eI examples;
+  let W := eraseDups A e work;
+  let M := fun (c : A) => map (A -> I) I (fun (r : A -> I) => r c) examples;
+  generate_complete_pt A I e de R base W p
+    (@and_intro (forall (c : A), Mem A c W -> Mem I (p c) (R c)) (forall (c : A), Not (Mem A c W) -> Eq I (p c) (base c))
+      (fun (a : A) (mW : Mem A a W) =>
+        mpr (Mem I (p a) (R a)) (Mem I (p a) (M a)) (mem_eraseDups I eI deI (p a) (M a))
+          (mpr (Mem I (p a) (M a)) (MapP (A -> I) I (fun (r : A -> I) => r a) examples (p a)) (mem_map (A -> I) I (fun (r : A -> I) => r a) (p a) examples)
+            (@and_left (forall (c : A), Mem A c work -> Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q examples) (Eq I (q c) (p c))))
+                (forall (c : A), Not (Mem A c work) -> Eq I (p c) (base c)) s a
+              (mp (Mem A a W) (Mem A a work) (mem_eraseDups A e de a work) mW))))
+      (fun (a : A) (nW : Not (Mem A a W)) =>
+        @and_right (forall (c : A), Mem A c work -> Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q examples) (Eq I (q c) (p c))))
+            (forall (c : A), Not (Mem A c work) -> Eq I (p c) (base c)) s a
+          (fun (mw : Mem A a work) => nW (mpr (Mem A a W) (Mem A a work) (mem_eraseDups A e de a work) mw))))
+
+# Concrete instance: two actions, two examples each choosing a design per action.
+def exA : Nat -> Nat := fun (a : Nat) => pick Nat (beq a zero) one two
+def exB : Nat -> Nat := fun (a : Nat) => pick Nat (beq a zero) two two
+def exEx : List (Nat -> Nat) := consL (Nat -> Nat) exA (consL (Nat -> Nat) exB (nilL (Nat -> Nat)))
+theorem ex_learn : Eq (List Nat) (learn Nat Nat beq exEx one) (consL Nat two (nilL Nat)) := eq_refl (consL Nat two (nilL Nat))
+theorem ex_discover : Eq Nat (length (Nat -> Nat) (discover Nat Nat beq beq exEx (fun (a : Nat) => zero) (consL Nat zero (consL Nat one (consL Nat zero (nilL Nat)))))) two :=
+  eq_refl two

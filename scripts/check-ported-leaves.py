@@ -41,6 +41,13 @@ GATES = [
      '(mk two zero zero zero zero) (mk one',
      '(mk one zero zero zero zero) (mk one',
      'ex_frontier'),
+    ('ArchGrammar',
+     ['mix_checked', 'mix_exact', 'learn', 'generate', 'mem_generate', 'generate_complete_pt', 'discover',
+      'mem_discover', 'discover_complete_pt', 'ex_learn', 'ex_discover'],
+     # The second example picks a new design for action 1.
+     'pick Nat (beq a zero) two two',
+     'pick Nat (beq a zero) two one',
+     'ex_learn'),
 ]
 
 if __name__ == '__main__':
