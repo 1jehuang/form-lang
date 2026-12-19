@@ -867,3 +867,86 @@ theorem sim_ld {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> 
                   (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs))))
               (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
                 (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))))))
+
+# Distinct window words have distinct direct-map addresses.
+theorem sub_inj (x y k : Nat) (hx : Le k x) (hy : Le k y) (e : Eq Nat (natSub x k) (natSub y k)) : Eq Nat x y :=
+  @eq_trans Nat x (add (natSub x k) k) y (@eq_symm Nat (add (natSub x k) k) x (sub_add_le k x hx))
+    (@eq_trans Nat (add (natSub x k) k) (add (natSub y k) k) y (@eq_congr Nat Nat (natSub x k) (natSub y k) (fun (z : Nat) => add z k) e) (sub_add_le k y hy))
+theorem lt0_8 : Lt zero u8 := decide
+theorem ga_inj (gp a b : Nat) (e : Eq Nat (gaddr gp a) (gaddr gp b)) : Eq Nat a b :=
+  dq_uniq u8 a b zero zero lt0_8 lt0_8
+    (@eq_trans Nat (add zero (mul u8 a)) (mul u8 a) (add zero (mul u8 b)) (zero_add (mul u8 a))
+      (@eq_trans Nat (mul u8 a) (mul u8 b) (add zero (mul u8 b))
+        (add_cancel_r (mul u8 a) (mul u8 b) gp
+          (@eq_trans Nat (add (mul u8 a) gp) (add gp (mul u8 a)) (add (mul u8 b) gp) (add_comm (mul u8 a) gp)
+            (@eq_trans Nat (add gp (mul u8 a)) (add gp (mul u8 b)) (add (mul u8 b) gp) e (add_comm gp (mul u8 b)))))
+        (@eq_symm Nat (add zero (mul u8 b)) (mul u8 b) (zero_add (mul u8 b)))))
+theorem addr_same {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b : Nat} {p q : N}
+    (ha : Win wb kb gp F a) (hb : Win wb kb gp F b)
+    (hp : Eq Nat (val p) (natSub (gaddr gp a) (val kb))) (hq : Eq Nat (val q) (natSub (gaddr gp b) (val kb)))
+    (e : Eq Nat (val p) (val q)) : Eq Nat a b :=
+  ga_inj gp a b (sub_inj (gaddr gp a) (gaddr gp b) (val kb) (@win_le wb kb gp F a ha) (@win_le wb kb gp F b hb)
+    (@eq_trans Nat (natSub (gaddr gp a) (val kb)) (val p) (natSub (gaddr gp b) (val kb)) (@eq_symm Nat (val p) (natSub (gaddr gp a) (val kb)) hp)
+      (@eq_trans Nat (val p) (val q) (natSub (gaddr gp b) (val kb)) e hq)))
+theorem win_nf {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a : Nat} (h : Win wb kb gp F a) : Not (F (natSub (gaddr gp a) (val kb))) :=
+  @and_right (Lt (gaddr gp a) (pow2 wb)) (Not (F (natSub (gaddr gp a) (val kb))))
+    (@and_right (Le (val kb) (gaddr gp a)) (And (Lt (gaddr gp a) (pow2 wb)) (Not (F (natSub (gaddr gp a) (val kb))))) h)
+
+# Lean sim_basic, `st` case; Safe = Win of the address.
+theorem rel_st {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {a : Nat} {p v w : N}
+    (h : Rel wb kb gp sp F m0 s t) (ha : Win wb kb gp F a) (hp : Eq Nat (val p) (natSub (gaddr gp a) (val kb)))
+    (hv : Eq Nat (val v) (val w)) (hw : Lt (val w) (pow2 wb)) :
+    Rel wb kb gp sp F m0 (isetM s a w) (xsetM t p v) :=
+  @mkRel wb kb gp sp F m0 (isetM s a w) (xsetM t p v) (r_gp h) (r_sp h) (r_reg h) (r_word h)
+    (fun (a2 : Nat) (h2 : Win wb kb gp F a2) (p2 : N) (hp2 : Eq Nat (val p2) (natSub (gaddr gp a2) (val kb))) =>
+      bit_case (beq a2 a) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (imem s) a w a2)))
+        (fun (hy : Holds (beq a2 a)) =>
+          @eq_trans Nat (val (xupd (mmem (xm t)) p v p2)) (val v) (val (iupd (imem s) a w a2))
+            (@eq_congr N Nat (xupd (mmem (xm t)) p v p2) v val (@pick_holds N (neq p2 p) v (mmem (xm t) p2) (neq_complete p2 p
+              (@eq_trans Nat (val p2) (natSub (gaddr gp a2) (val kb)) (val p) hp2
+                (@eq_subst Nat a a2 (fun (z : Nat) => Eq Nat (natSub (gaddr gp z) (val kb)) (val p)) (@eq_symm Nat a2 a (beq_sound a2 a hy))
+                  (@eq_symm Nat (val p) (natSub (gaddr gp a) (val kb)) hp))))))
+            (@eq_trans Nat (val v) (val w) (val (iupd (imem s) a w a2)) hv
+              (@eq_symm Nat (val (iupd (imem s) a w a2)) (val w) (@eq_congr N Nat (iupd (imem s) a w a2) w val (@pick_holds N (beq a2 a) w (imem s a2) hy)))))
+        (fun (hn : Same (beq a2 a) no) =>
+          bit_case (neq p2 p) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (imem s) a w a2)))
+            (fun (he : Holds (neq p2 p)) => holds_no (@eq_subst Bit (beq a2 a) no (fun (z : Bit) => Holds z) hn
+                (beq_complete a2 a (@addr_same wb kb gp F a2 a p2 p h2 ha hp2 hp (neq_sound p2 p he))))
+              (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (val (iupd (imem s) a w a2))))
+            (fun (ne : Same (neq p2 p) no) =>
+              @eq_trans Nat (val (xupd (mmem (xm t)) p v p2)) (val (mmem (xm t) p2)) (val (iupd (imem s) a w a2))
+                (@eq_congr N Nat (xupd (mmem (xm t)) p v p2) (mmem (xm t) p2) val (@pick_no N (neq p2 p) v (mmem (xm t) p2) ne))
+                (@eq_trans Nat (val (mmem (xm t) p2)) (val (imem s a2)) (val (iupd (imem s) a w a2)) (r_mem h a2 h2 p2 hp2)
+                  (@eq_symm Nat (val (iupd (imem s) a w a2)) (val (imem s a2)) (@eq_congr N Nat (iupd (imem s) a w a2) (imem s a2) val (@pick_no N (beq a2 a) w (imem s a2) hn)))))))
+    (fun (a2 : Nat) (h2 : Win wb kb gp F a2) =>
+      pick_case (fun (z : N) => Lt (val z) (pow2 wb)) (beq a2 a) w (imem s a2) (fun (hy : Holds (beq a2 a)) => hw)
+        (fun (hn : Same (beq a2 a) no) => r_mword h a2 h2))
+    (fun (p2 : N) (hf : F (val p2)) =>
+      bit_case (neq p2 p) (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (m0 (val p2)))
+        (fun (he : Holds (neq p2 p)) => @win_nf wb kb gp F a ha
+          (@eq_subst Nat (val p2) (natSub (gaddr gp a) (val kb)) F (@eq_trans Nat (val p2) (val p) (natSub (gaddr gp a) (val kb)) (neq_sound p2 p he) hp) hf)
+          (Eq Nat (val (xupd (mmem (xm t)) p v p2)) (m0 (val p2))))
+        (fun (ne : Same (neq p2 p) no) =>
+          @eq_trans Nat (val (xupd (mmem (xm t)) p v p2)) (val (mmem (xm t) p2)) (m0 (val p2))
+            (@eq_congr N Nat (xupd (mmem (xm t)) p v p2) (mmem (xm t) p2) val (@pick_no N (neq p2 p) v (mmem (xm t) p2) ne)) (r_frame h p2 hf)))
+    (r_sup h)
+
+theorem sim_st {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra rs : Nat} {L : XL}
+    (hK : Eq N kb KBASE) (hL : Eq XLR (lowerB (st ra rs)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
+    (hs : Win wb kb gp F (val (iregs s ra))) : SimB wb kb gp sp F m0 (st ra rs) s t L :=
+  @lowerB_st ra rs L hL (SimB wb kb gp sp F m0 (st ra rs) s t L) (fun (qa : N) (e1 : Ex N (fun (qs : N) =>
+      And (HQ ra qa) (And (HQ rs qs) (Eq XL L (x2 (xleaS T GP qa) (xst T qs)))))) =>
+    e1 (SimB wb kb gp sp F m0 (st ra rs) s t L) (fun (qs : N) (hh : And (HQ ra qa) (And (HQ rs qs) (Eq XL L (x2 (xleaS T GP qa) (xst T qs))))) =>
+      hh (SimB wb kb gp sp F m0 (st ra rs) s t L) (fun (ha : HQ ra qa) (hh2 : And (HQ rs qs) (Eq XL L (x2 (xleaS T GP qa) (xst T qs)))) =>
+        hh2 (SimB wb kb gp sp F m0 (st ra rs) s t L) (fun (hq : HQ rs qs) (eL : Eq XL L (x2 (xleaS T GP qa) (xst T qs))) =>
+          @eq_subst XL (x2 (xleaS T GP qa) (xst T qs)) L (fun (z : XL) => SimB wb kb gp sp F m0 (st ra rs) s t z) (@eq_symm XL L (x2 (xleaS T GP qa) (xst T qs)) eL)
+            (@and_intro (Rel wb kb gp sp F m0 (isetM s (val (iregs s ra)) (iregs s rs)) (x86 (ist T qs) (leaT t qa))) (And (Holds yes) (And (Holds yes) Truth))
+              (@eq_subst XSt (xsetM (leaT t qa) (ldPa t qa) (xr (leaT t qa) qs)) (x86 (ist T qs) (leaT t qa))
+                (fun (z : XSt) => Rel wb kb gp sp F m0 (isetM s (val (iregs s ra)) (iregs s rs)) z)
+                (@eq_symm XSt (x86 (ist T qs) (leaT t qa)) (xsetM (leaT t qa) (ldPa t qa) (xr (leaT t qa) qs))
+                  (@x86_st T qs (leaT t qa) (@kb_le kb (xr (leaT t qa) T) hK (@lea_le wb kb gp sp F m0 s t ra qa hR ha hs)) (r_sup hR)))
+                (@rel_st wb kb gp sp F m0 s (leaT t qa) (val (iregs s ra)) (ldPa t qa) (xr (leaT t qa) qs) (iregs s rs)
+                  (@lea_rel wb kb gp sp F m0 s t qa hR) hs (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs)
+                  (r_reg (@lea_rel wb kb gp sp F m0 s t qa hR) rs qs hq) (r_word hR rs qs hq)))
+              (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
+                (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))))))
