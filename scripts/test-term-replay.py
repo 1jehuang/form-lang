@@ -295,6 +295,12 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KServiceDeviceImage',
               # Project the next count through a match on an opaque pair.
               'FormLang.Sys.KResidentOffer',
+              # Path and reset records, plus a nested append in an induction motive.
+              'FormLang.Sys.KServicePacketAccess',
+              'FormLang.Sys.KReadyProgressRounds',
+              'FormLang.Sys.KInvoke',
+              # Quantified splitter motives in the crashable service lane.
+              'FormLang.Sys.KServiceRecovery',
               # Generated start equations, play_frames and a large account proof.
               'FormLang.Sys.KPartition',
               'FormLang.Sys.KResident',
@@ -729,6 +735,48 @@ def query_owner_control(work):
     reject_edit(src, work/'WrongQuery.form', data.replace(record, header+b':= (fun'+changed, 1), theorem)
 
 
+def operand_controls(work):
+    def wrong(module, target, dependency, old, new, output, **labels):
+        marker = b'# ' + target + b'\n'
+        src, = [p for p in (work/module).glob('Part*.form') if marker in p.read_bytes()]
+        data = src.read_bytes()
+        deps, rest = data.split(marker, 1)[1].split(b'\ntheorem ', 1)
+        row = rest.split(b'\n', 1)[0]
+        header, proof = row.split(b':= (fun')
+
+        def dep(label):
+            name, = re.findall(rb'(?m)^# (d\d+) ' + re.escape(label) + rb'$', deps)
+            return name
+
+        ids = {key.encode(): dep(label) for key, label in labels.items()}
+        prefix = b'(' + dep(dependency)
+        call = prefix + old % ids
+        if proof.count(call) != 1:
+            raise AssertionError(f'expected one {dependency!r} application')
+        changed = proof.replace(call, prefix + new % ids)
+        reject_edit(src, work/output, data.replace(row, header+b':= (fun'+changed, 1), header.split()[0])
+
+    # Exchange the low and high length bytes only in the writes_exact step.
+    wrong('FormLang.Sys.KServicePacketAccess', b'FormLang.Sys.KServicePacketAccess.decoded_path',
+          b'lemma:FormLang.Sys.KServicePacketAccess.Path.writes_exact',
+          b' x1 x4 x5 x6 ', b' x1 x4 x6 x5 ', 'WrongLengthBytes.form')
+    # Instantiate the fragment recursor with the front list instead of the tail.
+    wrong('FormLang.Sys.KReadyProgressRounds',
+          b'_private.FormLang.Sys.KReadyProgressRounds.0.FormLang.Sys.KReady.Progress.join',
+          b'rec:FormLang.Sys.KReady.Progress.Fragment.rec',
+          b' x1 x2 x5 ', b' x1 x2 x4 ', 'WrongRoundTail.form')
+    # Keep the scrub proof, but prepare reset from the pre-guest machine state.
+    wrong('FormLang.Sys.KInvoke', b'FormLang.Sys.KInvoke.contract',
+          b'index:FormLang.Sys.KInvoke.prepareReset', b' B D ', b' B C ', 'WrongResetState.form')
+    # Both constructors take the same Job. Only a grant contradicts the
+    # no-grant premise, so reflexivity at prepare cannot close this arm.
+    action = b'FormLang.Sys.KServiceRecovery.Action'
+    wrong('FormLang.Sys.KServiceRecovery',
+          b'_private.FormLang.Sys.KServiceRecovery.0.' + action + b'.approval.match_1.eq_2',
+          b'Eq.refl@1', b' %(ty)s (%(grant)s x5))', b' %(ty)s (%(prepare)s x5))',
+          'WrongApproval.form', ty=action, grant=action+b'.grant', prepare=action+b'.prepare')
+
+
 def image_fetch_control(work):
     # Keep the supplied image and theorem fixed. Instantiate fetchW_load at
     # zero rather than OUT in just one proof step, still a Nat argument.
@@ -832,6 +880,7 @@ def migration_controls(work, env):
     short_dependency_control(work)
     literal_match_control(work)
     query_owner_control(work)
+    operand_controls(work)
     shared_address_control(work)
     shared_premise_control(work)
     image_fetch_control(work)

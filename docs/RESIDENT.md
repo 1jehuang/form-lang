@@ -99,10 +99,12 @@ are empty. The plans constrain calls and arguments, not the semantics of
 have a runtime cost. As before, use serialized entry, valid spans and stack,
 DF clear and PCID disabled.
 
-For 0.2.0 we checked all **1,144 required witnesses** with the same
+For 0.5.0 we checked all **1,153 required witnesses** with the same
 `--architecture` argument on Linux and inside fresh KVM and QEMU TCG
-guests. All 41 `--proof-frame` outputs (78,318,936 bytes in link order)
-matched byte for byte. This tests reproducibility, not the trust assumptions.
+guests. All 41 `--proof-frame` outputs (78,410,360 bytes in link order)
+matched byte for byte, including against 0.4.0. Asking for v1 or omitting
+`Alarm` failed on all three backends without replacing the 3,041,592-byte
+`Supervisor` frame. This tests reproducibility, not the trust assumptions.
 
 ### Verify the linked supervisor
 
@@ -120,7 +122,7 @@ From the repository root, after building, run:
 ```sh
 python3 -B scripts/kernel/linked.py
 python3 -B scripts/kernel/test_linked.py -v
-lake build FormLang.Backend.X64KernelPrintMemory
+lake build FormLang.Backend.X64KernelPrintFrame
 lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
 ```
 
@@ -146,8 +148,32 @@ slot and signed CALL target, then compares the payload and NUL with the
 read-only file image. `Site.checked` obtains the input precondition and
 43-read bound from these checks under the named data mapping. The regression
 rejects 468 one-byte mutations across the ten rows (some offsets recur).
-The source predecessor walk and frame preservation between the two snippets
-remain separate assumptions, not a proof of the caller's entire execution.
+The source walk proposes rows. The following independent Lean check derives
+their coverage and the value passed in RDI from the intervening caller bytes.
+
+* [Caller](../FormLang/Backend/X64KernelPrintCaller.lean) decodes `kExit`,
+  `kernelStart`, `kCheckBudget` and `kernelTrap` at fixed RX offsets. It checks
+  four prologues, the bounds and alignment of frame slots, all branch targets
+  and both directions of an inventory of 53 direct CALL sites and targets.
+* [Flow](../FormLang/Backend/X64KernelPrintFlow.lean) tracks RAX, RDI and
+  initially uninitialized locals. Either conditional successor is possible.
+  A returning call preserves the private frame, RSP and RBP but can replace
+  both volatile registers. An indirect store not shown clear of the locals
+  can overwrite **every** initialized local with an arbitrary value.
+* [Reach](../FormLang/Backend/X64KernelPrintReach.lean) checks the entry,
+  successor closure and definite initialization of every local read separately
+  from the bounded search. `every_call` covers any finite prefix reaching
+  `kPuts`: RDI is the row's pointer and the same path contains the LEA,
+  save and matching reload, in order. Conversely `every_row` supplies a
+  path for each row, not just some row with equal bytes. These are paths
+  in the effect model, not proofs that particular branches occur at boot.
+
+[PrintCheck](../scripts/kernel/PrintCheck.lean) visited all 580 decoded
+blocks in 1,150 tagged states, including 21 states at the six print sites.
+It rejected 14 isolated byte changes that still passed the snippet checks,
+each of ten omitted definitions and a banner overwritten before the shared
+call. Changing an irrelevant immediate can pass this check. Keep the full
+link pin and independent translation check.
 
 [KernelPrint](../FormLang/Backend/X64KernelPrint.lean) models the 78 bytes of
 `kPuts` and 17 bytes of `putByte`. `PrintCheck` compares both ranges in this
@@ -172,6 +198,21 @@ must supply live nonoverlapping storage, correct tokens, permissions, a
 readable initialized string span and an aligned 40-byte private stack window.
 Only the caller return is initially present on that stack. A concrete model
 grant is possible for every accepted row, not proof of the machine's mappings.
+
+[Caller.Frame](../FormLang/Backend/X64KernelPrintFrame.lean) requires a live
+private stack with an incoming return word, room for the saved BP and local
+frame, and 40 bytes below the post-prologue SP. `header_write` and
+`every_stack_attempt` cover the prologue push, local reads and writes,
+every direct call's return-address write and the LEAVE/RET reads. Given
+one stable mapping and grant for the named read-only data, `installed_safe`
+restricts the stack grant to the five words below SP and supplies the
+**reached** RDI, BP and decoded continuation to the nested print proof.
+`resume` returns to a checked caller boundary with restored frame registers,
+RAX zero and the observed print results. `row_safe` supplies a model witness
+for each row with a common data and stack grant. The private-frame ABI,
+fixed mappings and projection of instruction effects remain assumptions.
+This does **not** validate unrelated pointer accesses, prove the bodies of
+opaque callees or cover every CPU effect of the four callers.
 
 `Ram.safe_replacement` supplies the same safe implementation across inputs.
 Its **input-byte count** is minimal on each input for any reader correct

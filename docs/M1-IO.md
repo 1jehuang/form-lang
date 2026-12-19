@@ -241,14 +241,18 @@ nor proves that some limit always suffices.
   bound and closure below each bound under dependent sums and power sets.
   `CardinalCuts.sizes_iff` characterizes this construction's size parameter.
   Neither existence of this hierarchy nor unconditional consistency follows.
-  In the 0.3.0 reference check, Lean replayed 9,020 explicit declarations
-  (4,768 theorems) in 521 FormLang modules, excluding 13 non-term claims.
-  The hosted pass covered 183 roots, checked the architecture witness
-  inventories, replayed 177 distinct frames and rejected a mutation of each.
+  In the 0.5.0 reference check, Lean replayed 9,024 explicit declarations
+  (4,770 theorems) in 521 FormLang modules, excluding 13 non-term claims.
+  The hosted pass covered 212 roots, checked the architecture witness
+  inventories, replayed 206 distinct frames and rejected a mutation of each.
   This is the opposite direction from [porting Lean proofs to Form](LEAN-REFERENCE.md#port-a-theorem-inventory).
   It does not establish that the classifier describes every x86 behavior or
   that [universe conversions](FORM-KERNEL.md#native-term-extensions) agree.
-  On the common grammar, eight positive captures
+  The [symbolic interner proof](FORM-KERNEL.md#symbolic-level-ram-refinement)
+  accounts for search reads, allocation, capacity failure and local fuel in
+  a word-RAM block model. RV64 memory comparisons test this correspondence,
+  not the correctness of the entire checker executable.
+  In the earlier 0.3.0 check of the common grammar, eight positive captures
   exercised both hosts (six ELF comparisons against RV64 and two proof-only
   cases). Replay rejected 29 mutations. Four CLI failures preserved the
   previous file. These are regression results, not coverage guarantees.

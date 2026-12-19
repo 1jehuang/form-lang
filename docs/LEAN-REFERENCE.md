@@ -18,7 +18,8 @@ scripts/check-proof.py FormLang/Sys/Tso.lean
 Inspect them for `sorryAx` and anything beyond `propext`, `Classical.choice`
 and `Quot.sound`. It enforces that allowlist for every theorem under
 `FormLang.Statistics`, `FormLang.Architecture.ServiceStatistics`,
-`FormLang.KernelLevel` and `FormLang.Backend.KernelPrint`.
+`FormLang.KernelLevel`, `FormLang.Backend.KernelPrint` and
+`FormLang.Backend.X64.TsoCfg.Gp.Alloc.Authority`.
 [Levenshtein](../FormLang/Levenshtein.lean) enforces it on its listed roots
 during the build. Neither check validates the models' premises.
 
@@ -163,6 +164,15 @@ collection. Substitute `"$out/sys"` for `"$out/resident"` to check Sys.
    integer casts and indexed lemmas. An open
    application may then be reused **within the same binder**, never in a
    sibling binder. Copies still count against the expanded size limit.
+
+   A projection can also get stuck if its input was abstracted first.
+   When a single unfolding of `make x y` exposes a record constructor,
+   an aligned attempt can lift `fun x y h => h (make x y)`. The record inputs
+   and the theorem `h` are still supplied separately. A late retry can inline
+   a concrete data record, reduce the left operand of a nested list append
+   one charged step at a time, or keep the actual quantified motive of a
+   symbolic splitter. These are general retries within the same 40-attempt
+   limit. They do not raise the expression or parser budgets.
 3. [PortProof.form](../scripts/PortProof.form) renders ordinary Form
    theorems. An oversized declaration first gets shorter local names and
    less whitespace. If needed, it shares repeated subterms using
@@ -190,10 +200,11 @@ collection. Substitute `"$out/sys"` for `"$out/resident"` to check Sys.
 
 ### Coverage and limits
 
-`python3 -Bu scripts/test-term-replay.py --ports` passed **76 of 76
-required inventories** (1,073 theorem entries, 47,415 typed parameter
-occurrences) with the list at `8b299ea6`. This regression set includes 20
-of the 43 Sys matches below, so the two totals overlap. The
+`python3 -Bu scripts/test-term-replay.py --ports` passed **80 of 80
+required inventories** (1,235 theorem entries, 56,263 typed parameter
+occurrences) at `5ffa2584`. This regression set includes 24 of the 47 Sys
+matches below (643 entries and 32,689 typed parameter occurrences). Do not
+add the totals. The
 [resident suite](../scripts/check-resident.sh) runs this gate, including
 both checked-in examples, single and batch publication, and negative
 controls. A truncated inventory fails even if every supplied theorem checks.
@@ -260,6 +271,22 @@ outer owner, also a Nat. Linux, direct KVM and QEMU TCG rejected the
 single-byte proof edits at `M_T45_1` and `M_T11_eq`, respectively. The
 previous 1,012,792-byte and 495,048-byte frames stayed byte-identical.
 
+Four more Sys modules failed the Form check in the previous survey and
+are required from `bfa07bda` onward. None of their Lean proofs changed.
+The controls below change only a witness, not its statement.
+
+| Sys module | Theorem entries | Typed parameter occurrences | Wrong argument | Rejected at |
+| --- | ---: | ---: | --- | --- |
+| [KInvoke](../FormLang/Sys/KInvoke.lean) | 17 | 1,040 | Reset from the state before guest execution | `M_T16_contract` |
+| [KReadyProgressRounds](../FormLang/Sys/KReadyProgressRounds.lean) | 41 | 2,499 | Front fragment instead of tail | `M_T38_join` |
+| [KServicePacketAccess](../FormLang/Sys/KServicePacketAccess.lean) | 38 | 2,811 | Exchange the two length bytes | `M_T31_path` |
+| [KServiceRecovery](../FormLang/Sys/KServiceRecovery.lean) | 66 | 2,498 | Prepare instead of grant | `M_T0_2` |
+| **Additional required inventories** | **162** | **8,848** | | |
+
+Linux, direct KVM and QEMU TCG rejected each edit at the stated declaration.
+The previous frames (1,427,352, 529,800, 611,544 and 677,048 bytes in table
+order) remained byte-identical on all three backends.
+
 A separate 1,024-dependency test compares the emitted postfix operands
 to an independent sequence. The proof leaves have the same type, so a
 type check alone would not detect a swapped reference.
@@ -268,24 +295,21 @@ type check alone would not detect a swapped reference.
 
 Only **complete** matches contribute to the numerators and typed parameter
 totals. Entries include private and generated theorems. A name can occur
-in several module tables. With the adapter and printer through `a5ca43f6`
-and the inventory gates through `8b299ea6`, the new Sys survey gives:
+in several module tables. The Form 0.5.0 survey at `bfa07bda` gives:
 
 | Scope | Modules matched / surveyed | Theorem entries matched / total | Typed parameter occurrences |
 | --- | ---: | ---: | ---: |
-| All Sys | 43 / 156 | 684 / 6,835 | 32,044 |
-| Of which `Sys.K*` | 36 / 100 | 595 / 3,158 | 28,986 |
-| Sys portion of the resident audit | 18 / 41 | 262 / 1,080 | 14,072 |
+| All Sys | 47 / 156 | 846 / 6,835 | 40,892 |
+| Of which `Sys.K*` | 40 / 100 | 757 / 3,158 | 37,834 |
+| Sys portion of the resident audit | 20 / 41 | 369 / 1,080 | 19,069 |
 
-The remaining 113 Sys modules first stopped at the expression budget (74),
-Form check (17), conversion budget (17), empty inventory (3) or unsupported
-packet (2). All 32 earlier matches, including their 408 entries and 17,208
-typed parameter occurrences, passed the earlier witness matcher again.
-The new Sys survey crossed the `554061a2` host update. The Sys modules
-and migration code did not change in that merge. All 164 exported parts
-were separately checked with both pinned compilers. Their proof frames
-matched byte for byte. These comparisons cover the matches, not a second
-survey of all refusals under the earlier checker.
+The remaining 109 Sys modules first stopped at the expression budget (74),
+conversion budget (17), Form check (13), empty inventory (3) or unsupported
+packet (2). All 43 matches from the 0.4.0 survey (684 theorem entries,
+32,044 typed parameter occurrences) also passed the previous witness matcher
+from `9d3648ef` built with the pinned Lean 4.36.0. All 164 earlier source
+parts and their frames are byte-identical. This compares the successful
+ports, not a second survey of all refusals under the previous checker.
 
 **Historical comparison.** The last joint Sys and resident survey at
 `4d4c2892` gave the following counts. Do not combine its resident data with
@@ -350,11 +374,14 @@ of the seven refined ports, it accepted five (153 entries), missing
 
 #### Standalone checks
 
-For the **43 matched Sys inventories**, Form 0.4.0 produced the same proof
-frames on Linux, direct KVM and QEMU TCG. Each guest checked all 684
-theorem entries in order without Lean. The 164 parts comprised 14,766,028
-source bytes. The concatenated frames totaled **152,402,912 bytes** per
-backend, SHA-256 `53bd7d17470e40caad9f2c9905419363eace6117799d782b3c95417409ac0900`.
+For the **47 matched Sys inventories**, Form 0.5.0 produced the same proof
+frames on Linux, direct KVM and QEMU TCG. Each guest checked all 846
+theorem entries in order without Lean. The 205 parts comprised 18,629,331
+source bytes. The concatenated frames totaled **208,423,672 bytes** per
+backend, SHA-256 `3147d66fc5494300cb9e7e9f4ebeabc205577102fcfcfcbf0c9b3e335945ece0`.
+Restricting that stream to the previous 43 matches gives the same
+152,402,912 bytes as 0.4.0, SHA-256
+`53bd7d17470e40caad9f2c9905419363eace6117799d782b3c95417409ac0900`.
 This checks the published parts, not the full Lean dependency environments.
 To compare the streams using the `sys` directory from the survey above:
 
