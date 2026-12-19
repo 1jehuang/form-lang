@@ -304,7 +304,7 @@ GATES = [
      '(orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x)))\n', '(orB (e (own (snd Bit Nat x)) u) yes)\n',
      'qc_inv_step'),
     ('RamReplayFacts',
-     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3'],
+     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3', 'rfAdr', 'RfMiss', 'RfHit', 'RfMisA', 'rf_mis_agree', 'rf_mis_miss', 'RfRes', 'RfScan', 'rf_scan', 'rf_nmin80', 'rf_required_g', 'rf_required', 'rf_lookup', 'rf_execute_hit', 'rf_execute_short'],
      # A refused parameter call claims to publish a nonzero cache entry.
      '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) zero :=', '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) one :=',
      'param_fail_zero'),
