@@ -117,7 +117,7 @@ private def sizeLine (code : Code) (owner : String) (p : Nat) (line : Line) : Ex
     q := fall
   return ⟨owner,p,q,line⟩
 
-private def pack (f : File) (modules : List Module) : Except String Names := do
+def pack (f : File) (modules : List Module) : Except String Names := do
   let mut ro := 0x121000
   let mut rw := 0x124000
   -- Build.form defines these two absolute names as the starts of the
