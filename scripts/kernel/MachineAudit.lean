@@ -1,11 +1,10 @@
 import Lean
-import FormLang.Machine.FullImage
+import FormLang.Machine.Platform
 import FormLang.Machine.ExecProof
 import FormLang.Machine.NaturalTrace
 import FormLang.Machine.ObjectProgress
 import FormLang.Machine.RVProgress
 import FormLang.Machine.VectorBoot
-import FormLang.Machine.UserWriteAtomic
 
 /-! Audit the generated-code and supervisor proofs separately. The RV64
 backend imports a different compiler closure; it must not change the
@@ -37,3 +36,12 @@ open FormLang.Machine in
 example {i f k} (ok : Kernel.admit i f = .ok k) (w : EndToEnd.World)
     (safe : FullImage.Safe f k w) (n : Nat) : FullImage.Through f k w n :=
   (FullImage.verified ok).running w safe n
+
+open FormLang.Machine in
+example {i f k} (ok : Kernel.admit i f = .ok k) (reset : EndToEnd.World)
+    (users : VirtualDelivery.Responses) (n : Nat) :
+    let w := VirtualDelivery.world reset users
+    let s := EndToEnd.spec f k (SourceClock.sampled f k w)
+    (∀ j < n, Access.Data k (s j)) → (∀ j < n, Platform.Ranges k (s j)) →
+      FullImage.Through f k w n :=
+  Platform.execution ok reset users n
