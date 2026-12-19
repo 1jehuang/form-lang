@@ -1,0 +1,34 @@
+import RelMath
+
+# A relative transfer uses the next PC at the END of its statement.
+# LEA uses RIP at the end of the first seven bytes, before its spill.
+# No value of RIP is required for unrelated statements.
+def raLead (a b c d : XByte) : XTape := x7 b48 b8d b05 a b c d
+def RATape (s t : XTape) : Prop := forall (P : XTape -> Prop), P s -> P t
+def RARip (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (pc bytes : XTape) : Prop :=
+  forall (a b c d : XByte) (tail : XTape), RATape bytes (xJoin (raLead a b c d) tail) ->
+    HEq W (xRip W M XTest e) (xEnd W inc (kLit W M e pc) (raLead a b c d))
+
+# Keep the whole post-state, including the CALL return slot, argument
+# view and the untaken branch. Equality holds for ANY initial state.
+def RASame (pc bytes : XTape) (p q : XStep) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W),
+    HAddZero W M e -> RAStep W M e inc -> RAPlus W M e -> RARip W M e inc pc bytes ->
+  forall (n : W), HEq W (xEnd W inc (kLit W M e pc) bytes) n ->
+  forall (s : XState W M) (P : XState W M -> Prop),
+    P (xRun W M n e p s) -> P (xRun W M n e q s)
+
+def RAOp : Type2 := forall (W M O : Type1), XEnv W M O -> W -> XOut W M O -> XOut W M O
+def raAbsolute (op : RAOp) (target : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) => op W M O e (xLit W M O e target)
+def raRelative (op : RAOp) (d : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc : W) => op W M O e (xAlu W M O e b01 pc (xLit W M O e d)) k m bp sp pc
+def raAddress (op : RAOp) (d : XTape) : XStep :=
+  fun (W M O : Type1) (e : XEnv W M O) => op W M O e (xAlu W M O e b01 (xRip W M O e) (xLit W M O e d))
+
+def RABranch : Prop := forall (pc bytes d target : XTape) (op : RAOp), RASite pc bytes d target ->
+  RASame pc bytes (raRelative op d) (raAbsolute op target)
+def RAAddress : Prop := forall (pc : XTape) (a b c d : XByte) (tail target : XTape) (op : RAOp),
+  RASite pc (raLead a b c d) (xS32 a b c d) target ->
+  RASame pc (xJoin (raLead a b c d) tail) (raAddress op (xS32 a b c d)) (raAbsolute op target)

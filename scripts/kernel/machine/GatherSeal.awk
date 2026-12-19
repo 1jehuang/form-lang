@@ -27,6 +27,7 @@ FILENAME==ARGV[3] {
     if ($4=="DReady") {
         owner[i]=image; rows[image]--
         sub(/^theorem Bound[0-9]+ : DReady /,""); sub(/ := .*/,"")
+        relocation(image " Bound" within,i,$0)
         subject[i]="def row" i " : GScript := gMark " $0
     }
     if (within==claims[image]) {
@@ -36,6 +37,7 @@ FILENAME==ARGV[3] {
     next
 }
 FILENAME~/\/Proof[0-9]+\.form$/ {
+    shift(seen)
     if ($1=="def" && $2~/^row[0-9]+$/) {
         if (pending || $0!=subject[seen+1]) bad("row index")
         leaf[++leaves]=seen+1; pending=1
@@ -49,6 +51,7 @@ FILENAME~/\/Proof[0-9]+\.form$/ {
     next
 }
 FILENAME~/\/Bundle[0-9]+\.form$/ {
+    both()
     if ($1=="def" && $2~/^panel[0-9]+$/) {
         if (!kernel || $0!="def panel" first " : GScript := " quoted || panels[first]++) bad("panel index")
     }
@@ -107,12 +110,15 @@ FILENAME~/\/Delivered\.form$/ {
         len=fields($0,v)
         if (!len || len!=inputs-start) bad("file length")
         for (j=1;j<=len;j++) if (v[j]!="part" part[start+j]) bad("file part")
+        relative[delivery]=fileTree; stop[delivery]=inputs
         openFile=0
     }
     next
 }
+FILENAME~/\/Rebased\.form$/ { absolute(); next }
 FILENAME~/\/nodes$/ { need[++k]=$1; next }
 $1=="checked" {
+    relocated()
     if ($3!="by" || $4!="term") bad("checker log")
     if (FILENAME~/\/Bundle0001\.form\.log$/ && $2~/^z[GN][0-9]+$/ && $2!=need[++nodes]) bad("price node")
     if ($2~/^row[0-9]+$/ && $2!="row" leaf[++named]) bad("unchecked row")
@@ -139,6 +145,7 @@ END {
         paid+0!=cost || paid+plain!=total || nodes+0!=k+0 || fees+0!=cost || due || pending || openFile ||
         !leaves || named!=leaves || leaves!=used || inputs!=parts || linked!=parts || done!=files || delivery!=files)
         bad("totals")
+    verifyTargets()
     print "Form: checked " leaves " instruction leaves in " parts " fragments of " files " image(s)"
     print "Form: checked " count " linked machine propositions"
 }

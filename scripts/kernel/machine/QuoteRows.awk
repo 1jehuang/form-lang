@@ -139,6 +139,7 @@ function transfer(f,n,    cmp,d,z,v,w,b,a,i,s,name,key) {
         d=entry[name]-pc; a=le32(d)
         parts=parts " " b; evidence=evidence " (XExit_call " a ")"
         claim("Call" (n-2),s " (xS32 " a ")")
+        fixup(start,pc,"xDrop","xArg" (n-2),"fTop",n==2?"raCall0":"(raCall" (n-2) s ")",entry[name])
         return
     }
     cmp=(f[1]=="branch")
@@ -157,6 +158,7 @@ function transfer(f,n,    cmp,d,z,v,w,b,a,i,s,name,key) {
     parts=parts " " b
     evidence=evidence " (XExit_" (cmp?"j" cc[f[2]]:"jump") (z?8:32) " " (z?byte8(d):le32(d)) ")"
     claim(cmp?"Branch":"Jump",s " " signedWord(d,z))
+    fixup(start,pc,"xDrop","xDrop","fNone",cmp?"(raTest" s ")":"raJump",label[key])
 }
 function translate(line,    f,n,k,u,v,w,d,t,b) {
     start=pc; parts=""; evidence=""
@@ -172,6 +174,7 @@ function translate(line,    f,n,k,u,v,w,d,t,b) {
         if (!(f[3] in globalAddress)) reject("non-data address " f[3])
         b=take(7); d=globalAddress[f[3]]-pc; t=signedWord(d,0)
         ins(b,"xLEA " t,"lea " le32(d)); w=putVal(f[2]); claim("Address"," " t " " w,"","","","(fSlot " w ")")
+        fixup(start,pc,"xDrop","xDrop","(fSlot " w ")","(raData " w ")",globalAddress[f[3]],w)
     } else if (k=="load") {
         v=readVal("ax",f[4]); d=memory("Load",f[3],f[5]); w=putVal(f[2])
         claim("Load"," b0" f[3]/8 " " v " " d " " w,"","","","(fSlot " w ")")

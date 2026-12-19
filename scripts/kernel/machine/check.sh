@@ -205,6 +205,8 @@ esac
 # comment, string, or other arbitrary token is copied into a proposition.
 images=$(($# / 2))
 : > "$work/budgets"
+: > "$work/changes"
+unitNo=0
 while (( $# )); do
   file=$1
   [[ -f $file && $2 =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]]
@@ -212,7 +214,8 @@ while (( $# )); do
   shift 2
   od -An -v -tx1 -- "$file" >"$work/bytes"
   nm -n -- "$file" >"$work/symbols"
-  awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
+  ((++unitNo))
+  awk -v changes="$work/changes" -v unitNo="$unitNo" -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
       -v rates="$work/Rates.form" -v budgets="$work/budgets" -v catalog="$work/catalog" \
       -v mounted="$work/Mounted.form" -v tid="$work/Taken.form" -v route="$work/Routed.form" \
       -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" -v exits="$work/Returned.form" \
@@ -220,7 +223,7 @@ while (( $# )); do
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteNative.awk" -f "$q/QuoteDescriptor.awk" \
-      -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
+      -f "$q/QuoteReloc.awk" -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
       -f "$q/QuotePages.awk" -f "$q/QuoteVisit.awk" -f "$q/QuoteReturn.awk" \
       -f "$q/QuoteTid.awk" -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
@@ -242,6 +245,7 @@ fi
 # host limits and generate a typed consumer for the fragments of each ELF.
 awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" -f "$q/Gather.awk" "$@" >"$work/expected"
 awk -v kernel="$kernel" -v selected="$work/selected" -f "$q/GatherFiles.awk" "$work/sheets" >"$work/Delivered.form"
+awk -f "$q/RelImage.awk" "$work/sheets" >"$work/Rebased.form"
 
 prove() {
   local part=$1
@@ -326,6 +330,10 @@ fi
 release=()
 if (( kernel )); then release=(gExec gLaunch gBuild gAutomatic gReleased iTip iLeft iRight iActual iFile entryOpened); fi
 closure Delivered gForward gBackward gComplete gJoin gPin gReadTape gReadScript gConsistent gPhoto gProgram "${release[@]}"
+# The 0.4 checker has a bounded expansion budget. Require the actual
+# RARelease proof at the type consumed by every paired file application.
+bound_law RelFile RARelease raRelease raCertified raResolve raPath raExecute raFetch raVisit raChange raTransfer fExecute
+closure Rebased raJoin RARelease RAFile
 for part in "$work"/Bundle*.form; do
   prove "$part" &
   pids+=("$!")
@@ -430,6 +438,7 @@ fi
 # Replay the original row subjects and every file boundary, independently
 # of the tree builder. Check the logs from every mandatory proof root.
 awk -v n="$(cat "$work/expected")" -v cost="$priced" -v kernel="$kernel" -v images="$images" \
-    -f "$q/GatherSeal.awk" "$work/catalog" "$work/budgets" "$work/claims" \
-    "$work"/Proof*.form "$work"/Bundle*.form "$work/Delivered.form" "$work/nodes" \
-    "$work"/Bundle*.form.log "$work/Delivered.form.log"
+    -v fixes="$work/changes" -f "$q/GatherSeal.awk" -f "$q/RelSeal.awk" \
+    "$work/catalog" "$work/budgets" "$work/claims" \
+    "$work"/Proof*.form "$work"/Bundle*.form "$work/Delivered.form" "$work/Rebased.form" "$work/nodes" \
+    "$work"/Bundle*.form.log "$work/Delivered.form.log" "$work/Rebased.form.log"

@@ -1,0 +1,46 @@
+import FetchView
+import HeadWord
+import ObjectReloc
+
+# The origin is in the low 16 MiB. Add the four disp32 bytes and carry
+# out to bit 32 against the sign byte. The high 32 bits are all zero or
+# all one: a nonnegative delta cannot overflow here, and the carry from
+# a negative delta cancels its sign extension exactly when it should.
+def raLow (i j l : XByte) : XTape := x8 i j l b00 b00 b00 b00 b00
+def raSum (i j l a b c d : XByte) : XTape :=
+  let p := owOut i a owZero;
+  let q := owOut j b p;
+  let r := owOut l c q;
+  let high := owByte b00 (xSign d) (owOut b00 d r);
+  xJoin (oSum i j l b00 a b c d) (x4 high high high high)
+
+def RAPlus (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (i j l a b c d : XByte), HRelative W M e (raLow i j l) (xS32 a b c d) (raSum i j l a b c d)
+
+# An instruction length is the very same iteration as xEnd on its
+# bytes. Index this iterator by a proved, nonwrapping byte count.
+def RASpan : Type2 := forall (W : Type1), (W -> W) -> W -> W
+def raEmpty : RASpan := fun (W : Type1) (inc : W -> W) (x : W) => x
+def raMore (f : RASpan) : RASpan := fun (W : Type1) (inc : W -> W) (x : W) => inc (f W inc x)
+def raSpan (s : XTape) : RASpan := fun (W : Type1) (inc : W -> W) (x : W) => xEnd W inc x s
+def raNext (n : XByte) : XByte := owByte n b01 owZero
+def RASmall (n : XByte) : Prop := XSameByte (xSign n) b00
+def RAWidth (f : RASpan) (n : XByte) : Prop := forall (P : RASpan -> XByte -> Prop),
+  P raEmpty b00 ->
+  (forall (g : RASpan) (i : XByte), RASmall i -> P g i -> P (raMore g) (raNext i)) -> P f n
+
+def RAStep (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) : Prop :=
+  forall (x : W) (n : XByte), RASmall n ->
+    HEq W (inc (kAdd W M e x (kLit W M e (raLow n b00 b00))))
+      (kAdd W M e x (kLit W M e (raLow (raNext n) b00 b00)))
+def RAWidthLaw : Prop := forall (f : RASpan) (n : XByte), RAWidth f n ->
+  forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W), HAddZero W M e -> RAStep W M e inc ->
+  forall (x : W), HEq W (f W inc x) (kAdd W M e x (kLit W M e (raLow n b00 b00)))
+def RAAdvance (pc bytes stop : XTape) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W),
+  HAddZero W M e -> RAStep W M e inc -> RAPlus W M e ->
+  HEq W (xEnd W inc (kLit W M e pc) bytes) (kLit W M e stop)
+def RASite (pc bytes d dest : XTape) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W),
+  HAddZero W M e -> RAStep W M e inc -> RAPlus W M e ->
+  HEq W (kAdd W M e (xEnd W inc (kLit W M e pc) bytes) (kLit W M e d)) (kLit W M e dest)

@@ -161,6 +161,49 @@ class LinkedBytes(unittest.TestCase):
             ('InFocus', 'InFocus', '=> focus r y', '=> focus r x', 'iRight'),
         ])
 
+    def test_resolved_steps(self):
+        self.check_mutations([
+            ('RelAdvance', 'RelAdvance', 'plus i j l n b00', 'plus i j l b00 b00', 'raAdvance'),
+            ('RelTarget', 'RelTarget', 'plus i j l a b c d', 'plus i j l a b c c', 'raTarget'),
+            ('RelTaken', 'RelTaken', 'kAdd W M e base', 'kAdd W M e (kLit W M e pc)', 'raBranch'),
+            ('RelSearch', 'RelSearch', 'use q (fHere a b i o', 'use q (fHere a b o i', 'raSearchOne'),
+            ('RelScope', 'RelScope', '=> right m', '=> left m', 'raExact'),
+            ('RelVisit', 'RelVisit', 'done p (fun', 'done (kPlain W M e n i) (fun', 'raVisit'),
+            ('RelStep', 'RelStep', 'xVisit W pc b n rest', 'xVisit W n b pc rest', 'raChange'),
+            ('RelPath', 'RelPath', 'fSeed W M addr other', 'fSeed W M addr rows', 'raTransfer'),
+        ])
+
+    def test_literal_destinations(self):
+        # Keep every actual displacement, DReady proof and PC unchanged.
+        # Moving only the absolute address by one must fail in Form.
+        script = self.staged_checker()
+        quote = script.parent / 'QuoteReloc.awk'
+        saved = quote.read_text()
+        self.assertEqual(saved.count('le32(target)'), 1)
+        quote.write_text(saved.replace('le32(target)', 'le32(target+1)'))
+        log = self.check(LINUX, script=script, error=PROOF)
+        self.assertRegex(log, r'declaration Shift[0-9]+ failed type checking')
+        quote.write_text(saved)
+
+        # Removing just the branch record cannot quietly turn it into
+        # a valid unchanged subtree. No old proof needs to be removed.
+        rows = script.parent / 'QuoteRows.awk'
+        text = rows.read_text()
+        line = 'fixup(start,pc,"xDrop","xDrop","fNone"'
+        self.assertEqual(text.count(line), 1)
+        rows.write_text(text.replace(line, '# ' + line))
+        self.check(LINUX, script=script, error='missing or unexpected relocation')
+        rows.write_text(text)
+
+        # A well-typed identity on the first paired leaf is not the file
+        # judgment. Reject a missing application even with valid bundles.
+        consumer = script.parent / 'RelImage.awk'
+        text = consumer.read_text()
+        end = 'END { if (failed) exit 1; release() }'
+        self.assertEqual(text.count(end), 1)
+        consumer.write_text(text.replace(end, ''))
+        self.check(LINUX, script=script, error='incomplete machine evidence: relocation totals')
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

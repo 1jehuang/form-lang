@@ -26,6 +26,7 @@ function entryCall(pc,name,    target,d,loc,stmt,lane,args) {
     # retain the incoming register file across the bare CALL instruction.
     loc=site(pc,5); stmt="(sCall0 (xS32 " d "))"
     emit("DReady " loc " xId xId " stmt " fTop := dClaim " loc " xId xId " stmt " fTop"         " (xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")) (xReadsId " stmt ") xVisibleId (fDirectOK (xS32 " d ")) lTop dId dId")
+    fixup(pc,pc+5,"xId","xId","fTop","raPush",target)
     zRootAt(pc,name)
     if (name=="kernelStart") {
         # The proved startup reaches its first generated procedure via

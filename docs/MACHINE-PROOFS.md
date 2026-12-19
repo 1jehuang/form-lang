@@ -38,6 +38,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/DriveKernel.form
 ./form --check scripts/kernel/machine/AskRestore.form
 ./form --check scripts/kernel/machine/InPaths.form
+./form --check scripts/kernel/machine/RelFile.form
 ./form --check scripts/kernel/machine/InPositive.form
 ./form --check scripts/kernel/machine/InConnect.form
 ./form --check scripts/kernel/machine/InFinal.form
@@ -408,11 +409,55 @@ ordered concatenation. [Reconciliation](../scripts/kernel/machine/GatherSeal.awk
 compares the original subjects, leaf order, subtree arguments, per-file
 boundaries and actual term-checker logs. Substitution between separate
 roots relies on this driver, not on a single unbounded checker invocation.
-On the 270-procedure kernel the 9,329 ordinary rows and two calls used 49
-fragments. Checking a fragment takes seconds: Form rechecks its imports and
+On the 270-procedure kernel the 9,329 ordinary rows and two calls used 72
+paired fragments. Checking a fragment takes seconds: Form rechecks its imports and
 the concrete byte, mask and instruction witnesses before the balanced joins.
 The negative tests exclude a repeated sibling proof, a missing leaf, an
 absent file theorem and substituting one file's fragment for another's.
+
+### From absolute source destinations to fetched instructions
+
+The file proofs also use a second script. It keeps each row's PC, bytes,
+input and output views and write mask. The difference is **where the
+operation gets its destination**. The original operation adds a signed
+displacement; the new one takes a literal address from the source
+label, procedure or global binding. Unchanged operations cannot be
+dropped. On the 270-procedure kernel Form checked 3,723 such replacements:
+2,318 conditional branches, 243 jumps, 1,000 generated calls, two assembly
+calls and 160 data addresses.
+
+* [RelAdvance](../scripts/kernel/machine/RelAdvance.form) counts the actual
+  bytes up to the point used as the origin. [RelTarget](../scripts/kernel/machine/RelTarget.form)
+  adds the signed offset, including the carry into the sign extension.
+  The resulting eight bytes must agree with the independent literal.
+  For LEA the origin is seven bytes past the start, **before** any spill.
+  For branches and calls it is after the whole quoted row. The current
+  format supports origins below 16 MiB and walks of one to 80 bytes.
+* [RelUse](../scripts/kernel/machine/RelUse.form) consumes the original
+  checked instruction leaf. It proves the same post-state for every
+  starting state, including the untaken branch, register arguments,
+  saved return address and spill effects. [RelPath](../scripts/kernel/machine/RelPath.form)
+  transports the entire guarded source history in both directions,
+  preserving memory, states, register views and the exact fetch sequence.
+  Assembly and device steps retain the same authorizations.
+* [RelFile](../scripts/kernel/machine/RelFile.form) takes the same sheet
+  projections as the file theorem. A loaded execution of the literal
+  program now implies an execution by the existing physical decoder, not
+  a decoder with absolute branch operands. This needs the usual installed
+  image and device contracts. [RAWorld](../scripts/kernel/machine/RelLive.form)
+  specifies consistent address interpretation, word addition, iteration of
+  byte addresses and RIP at the end of a leading LEA. Form computes each
+  actual target; the host still identifies the source bindings and ELF
+  locations. This is a translation result, not a proof that every access
+  or branch in the source is safe.
+
+The checker processes the concrete paired trees and the general release
+proof in separate requests. It requires `raRelease : RARelease` at exactly the
+input type of each `Absolute` application. [RelSeal](../scripts/kernel/machine/RelSeal.awk)
+replays the two tree indices against the original priced and unpriced
+rows and term logs, one ELF at a time. Regressions move only a literal
+(not the encoded displacement), omit a branch, omit the file theorem,
+reverse a sheet, change a carry operand and change a recorded PC.
 
 ### One loaded image from reset through the running kernel
 
@@ -872,7 +917,7 @@ change the returned identifier and substitute raw for sanitized flags.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame
-and PC arithmetic, and assembling the certified sheets), and correspondence of the specified instruction effects
+and PC assignment, and assembling the certified sheets), and correspondence of the specified instruction effects
 to a real CPU with suitable mappings, no unintended interference and stable
 code. The pin makes changes to the proof library and adapters reviewable;
 it does not prove those programs correct. The rejection suite changes

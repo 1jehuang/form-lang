@@ -1,0 +1,51 @@
+import FramePath
+import RelStock
+
+# The word laws are required at the *actual* address, memory and byte
+# transcript of a generated fetch. The decoder chooses the environment.
+def RAWorld (W M : Type1) (addr : XTape -> W) (inc : W -> W)
+    (env : M -> W -> XTape -> XEnv W M XTest) : Prop :=
+  forall (m : M) (a b : XTape) (P : Prop),
+    (let e := env m (addr a) b;
+      HAddZero W M e -> RAStep W M e inc -> RAPlus W M e -> RARip W M e inc a b ->
+      HEq W (kLit W M e a) (addr a) -> P) -> P
+
+def RAFetch : Prop := forall (W M : Type1) (addr : XTape -> W)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (m : M) (a b : XTape) (n : W) (e : XEnv W M XTest) (p q : XStep),
+  RAWorld W M addr inc env -> RASame a b p q -> KMFetch W M byte inc win image env m (addr a) b n e ->
+  forall (s : XState W M) (P : XState W M -> Prop),
+    P (kRun W M (kPlain W M e n p) s) -> P (kRun W M (kPlain W M e n q) s)
+
+def RAVisit : Prop := RAFetch -> forall (W M : Type1) (addr : XTape -> W) (rows other : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (s : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+    (i o : XStep) (p : KOp W M),
+  RAWorld W M addr inc env -> RAUses rows other ->
+  FVisit W M addr rows raw port r byte inc win s m pc b n e i o p -> KMFetch W M byte inc win image env m pc b n e ->
+  forall (T : XState W M -> Prop) (Z : Prop), T (kRun W M p s) ->
+    (forall (q : KOp W M), FVisit W M addr other raw port r byte inc win s m pc b n e i o q -> T (kRun W M q s) -> Z) -> Z
+
+def RAChange : Prop := RAFetch -> RAVisit -> forall (W M : Type1) (addr : XTape -> W) (rows other : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest),
+  RAWorld W M addr inc env -> RAUses rows other ->
+  FAdvance W M addr rows raw port r byte inc win image env (FSource W M addr other raw port r byte inc win image env)
+
+def RATransfer : Prop := forall (W M : Type1) (addr : XTape -> W) (rows other : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest),
+  RAWorld W M addr inc env -> RAUses rows other ->
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M) (z : XEnv W M XTest)
+      (last : XStep) (t : XState W M) (h : XVisits W),
+    FSource W M addr rows raw port r byte inc win image env v l s z last t h ->
+    FSource W M addr other raw port r byte inc win image env v l s z last t h
+
+# Match the exact table chosen by the existing admission path, not a
+# second occurrence of some independently valid source program.
+def RALink (s t : GScript) : Prop := forall (u : FSheet), GForward s u -> GBackward s u ->
+  forall (Z : Prop), (forall (v : FSheet), GForward t v -> GBackward t v -> RAUses u v -> RAUses v u -> Z) -> Z
+
+def RAResolve : Prop := forall (s t : GScript), RAPlan s t -> RALink s t
