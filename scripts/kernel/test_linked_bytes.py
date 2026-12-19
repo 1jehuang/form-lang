@@ -77,6 +77,20 @@ class LinkedBytes(unittest.TestCase):
             ('UserDecline', 'UserDecline', 'uFailed W v x l uOutside', 'uFailed W v x l b06', 'uNoDoor'),
         ])
 
+    def test_page_execution(self):
+        self.check_mutations([
+            ('PageArithmetic', 'PageArithmetic', 'jEndSum W M e v c;', 'jEndSum W M e v v;', 'jCalculate'),
+            ('PageResolve', 'PageResolve', 't W zero res', 't W res zero', 'jResolve'),
+            ('PageShortLeave', 'PageShortLeave', '(kUp W M e sp) ret out;', '(kUp W M e sp) ret bp;', 'jLimitEnd'),
+            ('PageEnter', 'PageEnter', 'xZero) v how ok', 'xZero) how v ok', 'jEnter'),
+            ('PageTurn', 'PageTurn', 'jSat W M e x y);', 'jSat W M e y x);', 'jTurn'),
+            ('PageMasked', 'PageMasked', 'let ps := lit (uByte b80);', 'let ps := lit (uByte b01);', 'jMasked'),
+            ('PageBegin', 'PageBegin', 'jWrite W M e p a jkVA v;', 'jWrite W M e p a jkVA how;', 'jHomes'),
+            ('PagePin', 'PagePin', 'JPin W M e mem inc win m I q b :=', 'JPin W M e mem inc win m I b b :=', 'jPin'),
+            ('PageFuture', 'PageFuture', 'JFuture W M e I cr v a (uSlot W M e v z b0c)', 'JFuture W M e I cr v a (uSlot W M e v y b0c)', 'jFuture'),
+            ('PageService', 'PageService', 'once m bp sp pc live', 'once m sp bp pc live', 'jService'),
+        ])
+
     def test_page_receipts(self):
         script = self.work / 'machine' / CHECK.name
         shutil.copytree(CHECK.parent, script.parent)
@@ -102,13 +116,32 @@ class LinkedBytes(unittest.TestCase):
         self.assertIn('declaration issuedInit failed', log)
         src.write_text(original)
 
-        # All 52 proofs and all seven groups remain valid; erasing the
-        # final join must not publish an unlinked set of widths.
+        # RET does not *execute* its sequential successor. The measured
+        # extent of its instruction bytes must still end at exactly that PC.
+        profile = script.parent / 'PageActions.form'
+        profile_text = profile.read_text()
+        key = 'jpValid jbValid jpInvalid'
+        self.assertEqual(profile_text.count(key), 1)
+        profile.write_text(profile_text.replace(key, 'jpValid jbValid jpAfterLimit'))
+        log = self.check(KERNEL, kernel=True, script=script, error=PROOF)
+        self.assertIn('declaration measuredLimit failed', log)
+        profile.write_text(profile_text)
+
+        # The two profiles are no longer independent of execution. Keep
+        # the leaf proofs intact, then omit each final application in turn.
         quote = script.parent / 'QuotePages.awk'
         text = quote.read_text()
+        marker = 'print "theorem installedPages :'
+        self.assertEqual(text.count(marker), 1)
+        # Preserve the output stream so that close() itself is not the
+        # reason for rejection. Only the theorem must disappear.
+        partial = text.replace(marker, 'print "# omitted installedPages :')
+        quote.write_text(partial)
+        self.check(KERNEL, kernel=True, script=script,
+                   error='incomplete machine evidence: Measured.installedPages')
         key = 'print "theorem " name " : JProfile '
-        self.assertEqual(text.count(key), 1)
-        quote.write_text(text.replace(key, 'if (name!="measured") ' + key))
+        self.assertEqual(partial.count(key), 1)
+        quote.write_text(partial.replace(key, 'if (name!="measured") ' + key))
         self.check(KERNEL, kernel=True, script=script,
                    error='incomplete machine evidence: Measured.measured')
 

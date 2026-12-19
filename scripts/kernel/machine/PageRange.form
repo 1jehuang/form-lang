@@ -1,0 +1,51 @@
+import PageBlocks
+
+# Total result of the installed pgLimit routine. The upper endpoint may
+# be returned; an empty interval or a rejected input returns zero.
+def jSpace (W M : Type1) (e : XEnv W M XTest) (v : W) : W := jSat W M e (kLit W M e uEnd) v
+def jEndSum (W M : Type1) (e : XEnv W M XTest) (v c : W) : W := xAlu W M XTest e b01 v c
+def jFlag (W M : Type1) (e : XEnv W M XTest) (cc : XCond) (x y : W) : XBit :=
+  cc (xLt W M XTest e x y) (xEq W M XTest e x y)
+def jBounded (W M : Type1) (e : XEnv W M XTest) (v c : W) : W :=
+  let zero := kLit W M e xZero;
+  let guard := jFlag W M e;
+  guard ccLt v (kLit W M e uBegin) W zero
+    (guard ccGe v (kLit W M e uEnd) W zero
+      (guard ccEq c zero W zero
+        (guard ccGt c (jSpace W M e v) W zero (jEndSum W M e v c))))
+
+def JStops (W M : Type1) (e : XEnv W M XTest) (v c : W) : Prop :=
+  forall (Z : Prop), (RBit (jFlag W M e ccLt v (kLit W M e uBegin)) ->
+      RBit (jFlag W M e ccGe v (kLit W M e uEnd)) ->
+      RBit (jFlag W M e ccEq c (kLit W M e xZero)) ->
+      RBit (jFlag W M e ccGt c (jSpace W M e v)) -> Z) -> Z
+
+# Exactly the two temporary cells at -24 and -32. The argument homes
+# are read-only after the prologue; pgLimit has no subcalls.
+def JRangeWork (d : JKey) : Prop :=
+  forall (P : JKey -> Prop), P jkFrame -> P jkShift -> P d
+
+def JExit (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (a : XTape) (r : JVars W) (out : W) : Prop :=
+  forall (Z : Prop),
+    (forall (s : JVars W), Q a r jpValid s -> HEq W (s jkShift) out -> Z) ->
+    (forall (s : JVars W), Q a r jpInvalid s -> HEq W (kLit W M e xZero) out -> Z) -> Z
+
+def JExtend (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) : Prop :=
+  JTrans W Q -> forall (a n : XTape) (r s : JVars W) (out : W),
+    Q a r n s -> JExit W M e Q n s out -> JExit W M e Q a r out
+
+def JResolve (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) : Prop :=
+  JTrans W Q -> JBranch W M e Q E ->
+  forall (a n d : XTape) (r : JVars W) (cc : XCond) (v w : XVal) (x y res : W),
+    E a n (sBranch cc v w d) -> JValue W M e r v x -> JValue W M e r w y ->
+    HRelative W M e n d jpInvalid -> RBit (jFlag W M e cc x y) ->
+    JExit W M e Q n r res ->
+    JExit W M e Q a r (jFlag W M e cc x y W (kLit W M e xZero) res)
+
+def JCalculate (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) : Prop :=
+  JMinus W M e Q E JRangeWork -> JCompute W M e Q E JRangeWork ->
+  forall (r : JVars W) (v c : W), HEq W (r jkVA) v -> HEq W (r jkCount) c ->
+    E jpRoom jpLong jaRoom -> E jpSum jpValid jaSum ->
+    let s := jSet W r jkFrame (jSpace W M e v);
+    forall (Z : Prop), (Q jpRoom r jpLong s -> HEq W (s jkCount) c ->
+      HEq W (s jkFrame) (jSpace W M e v) -> JExit W M e Q jpSum s (jEndSum W M e v c) -> Z) -> Z

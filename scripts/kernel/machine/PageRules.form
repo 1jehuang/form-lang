@@ -1,0 +1,59 @@
+import PageFlow
+import AccessRows
+import BinaryRows
+import ControlRows
+
+def JEdge : Type2 := XTape -> XTape -> XStep -> Prop
+def JValue (W M : Type1) (e : XEnv W M XTest) (r : JVars W) (v : XVal) (x : W) : Prop :=
+  forall (m : M) (bp : W), JMatch W M e bp m r -> HEq W (v W M XTest e m bp) x
+def jHome (d : JKey) : XVal := xSlot (jDisp d)
+def jSat (W M : Type1) (e : XEnv W M XTest) (x y : W) : W :=
+  xLt W M XTest e x y W (kLit W M e xZero) (xAlu W M XTest e b02 x y)
+def jTest (W M : Type1) (e : XEnv W M XTest) (cc : XCond) (x y : W) (n d : XTape) : W :=
+  let ip := kLit W M e n;
+  cc (xLt W M XTest e x y) (xEq W M XTest e x y) W (kAdd W M e ip (kLit W M e d)) ip
+
+def JWatch (W M : Type1) (e : XEnv W M XTest) (I : M -> Prop) (q x : W) : Prop :=
+  forall (m : M), I m -> HEq W (kLoad W M e m (kAdd W M e q (kLit W M e xZero))) x
+
+def JChange (W M : Type1) (e : XEnv W M XTest)
+    (go : HRel W M) (I : M -> Prop) (bp sp : W) (allow : JKey -> Prop) : Prop :=
+  forall (a n : XTape) (r : JVars W) (d : JKey) (x : W), JName d -> allow d ->
+    (forall (m : M), I m -> JMatch W M e bp m r ->
+      go (hHere W M e m bp sp (kLit W M e a))
+        (hHere W M e (jWrite W M e bp m d x) bp sp (kLit W M e n))) ->
+    jPath W M e go I bp sp a r n (jSet W r d x)
+
+def JStill (W M : Type1) (e : XEnv W M XTest)
+    (go : HRel W M) (I : M -> Prop) (bp sp : W) : Prop :=
+  forall (a b : XTape) (r : JVars W),
+    (forall (m : M), I m -> JMatch W M e bp m r ->
+      go (hHere W M e m bp sp (kLit W M e a)) (hHere W M e m bp sp (kLit W M e b))) ->
+    jPath W M e go I bp sp a r b r
+
+def JAssign (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) (allow : JKey -> Prop) : Prop :=
+  forall (a n : XTape) (r : JVars W) (d : JKey) (v : XVal) (x : W),
+    E a n (sAssign v (jDisp d)) -> JName d -> allow d ->
+    JValue W M e r v x -> Q a r n (jSet W r d x)
+
+def JCompute (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) (allow : JKey -> Prop) : Prop :=
+  forall (a n : XTape) (r : JVars W) (d : JKey) (op : XByte) (v w : XVal) (x y : W),
+    E a n (sBinary (sOp op) v w (jDisp d)) -> JName d -> allow d ->
+    JValue W M e r v x -> JValue W M e r w y -> Q a r n (jSet W r d (xAlu W M XTest e op x y))
+
+def JMinus (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) (allow : JKey -> Prop) : Prop :=
+  forall (a n : XTape) (r : JVars W) (d : JKey) (v w : XVal) (x y : W),
+    E a n (sBinary sSat v w (jDisp d)) -> JName d -> allow d ->
+    JValue W M e r v x -> JValue W M e r w y -> Q a r n (jSet W r d (jSat W M e x y))
+
+def JRead (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) (I : M -> Prop) (allow : JKey -> Prop) : Prop :=
+  forall (a n : XTape) (r : JVars W) (d : JKey) (v : XVal) (q x : W),
+    E a n (sLoad b08 v xZero (jDisp d)) -> JName d -> allow d ->
+    JValue W M e r v q -> JWatch W M e I q x -> Q a r n (jSet W r d x)
+
+def JBranch (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) : Prop :=
+  forall (a n b d : XTape) (r : JVars W) (cc : XCond) (v w : XVal) (x y : W),
+    E a n (sBranch cc v w d) -> JValue W M e r v x -> JValue W M e r w y ->
+    HEq W (jTest W M e cc x y n d) (kLit W M e b) -> Q a r b r
+def JGoto (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) : Prop :=
+  forall (a n b d : XTape) (r : JVars W), E a n (sJump d) -> HRelative W M e n d b -> Q a r b r

@@ -378,20 +378,55 @@ then preserves grants, denials, the log, remainder and final memory in
 both directions. No initial table snapshot is assumed valid for arbitrary
 writers.
 
-The publisher also applies [one page profile](../scripts/kernel/machine/PageProfile.form)
-to the exact 9 `pgLimit` and 43 `pgWalk` rows, their ABI views, stores,
-operands, bytes and successive PCs. A source **and** machine-code change
-from shift 39 to 38 still translates but fails this profile. Deleting the
-final byte-range join also fails. The typed roots are checked separately
-to bound elaboration of the nested walks and the physical-history proof.
+### Calling the linked pgLimit and pgWalk
 
-These are not an emulator of arbitrary user code or hardware page-fault
-priority. A request, the resumed registers and the authorization of the
-two external machine events are inputs. The hardware profile omits large
-pages, reserved-bit checks, speculative effects, concurrent edits and
-accessed/dirty bit updates. The supervisor also has its own software
-checks (including upper NX) and a creating path. Certifying its operands
-does not itself prove page allocation, replacement or recovery correct.
+The publisher applies [one page profile](../scripts/kernel/machine/PageProfile.form)
+to the 9 `pgLimit` and 43 `pgWalk` rows. The same build quotes each issued
+statement, ABI projection, write mask, address and instruction bytes. It
+also proves each exact byte span up to the next instruction, **including
+for RET**, whose dynamic target is a saved return word, not that next PC.
+Changing shift 39 to 38 in both source and machine code still translates
+but fails the profile. Changing the sequential end of the successful RET
+alone fails the extent proof.
+
+`Measured.installedPages` applies both sets of 52 proofs to
+[the typed receipt](../scripts/kernel/machine/PageReceipt.form). To bound
+native checking cost the publisher requires four more proof terms in the
+same sealed snapshot: `jSolver`, `jRunner`, `jLimitRun` and `jFinal`. Their
+application gives [both file contracts](../scripts/kernel/machine/PageContract.form).
+These are separate checker invocations, not a claim that the entire kernel
+fits in one term. Both results construct a nonempty physical run from DI,
+SI, BP, SP, PC and RAM through RET. BP is restored, SP advances a word, and
+PC is the initial return word. No execution, loop invariant, exit choice
+or final memory is supplied by the caller.
+
+* [pgLimit](../scripts/kernel/machine/PageInterval.form) covers **all**
+  address/count words. Under the unsigned compare and ALU interpretation
+  it returns the exclusive end in AX exactly for an address in
+  `[0x400000, 2^47)` and a nonzero count no larger than the space remaining.
+  All four rejections return zero. Addition is reached only after the
+  space check. Only five stack words need write clearance: saved BP,
+  two argument homes and two temporaries.
+* [pgWalk](../scripts/kernel/machine/PageRunner.form) covers an existing
+  user-writable translation, for either create flag. It requires the
+  initial grant, NX clear on the three upper entries and all eight bytes
+  of each of the four entries in the protected window. It calls the
+  linked `kRoot`, reads CR3, returns to its actual capture instruction and
+  descends at shifts 39, 30 and 21. At shift 12 it returns **the leaf
+  slot address**, not a byte or frame. The leaf need not be loaded by
+  `pgWalk`. Reading the slot in the resulting memory yields the same
+  translation, and the post-state still grants the original byte.
+
+The contracts specify loaded code and its environment, byte increments,
+relative addressing, word operations, aligned memory and separation of
+stack stores from protected bytes. The walk also needs the CR3 read port,
+root stability under RAM stores and the eight-byte load law. The argument
+covers neither absent or restricted paths nor allocation, upgrades,
+replacement or recovery. These proofs are not a general user emulator or
+a priority model for faults. The external event authorizations, requests
+and resumed registers above are inputs. Large pages, speculative effects,
+reserved-bit faults, concurrent edits and accessed/dirty updates are outside
+the hardware profile.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame

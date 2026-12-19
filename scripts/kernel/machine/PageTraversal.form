@@ -1,0 +1,91 @@
+import PageWords
+
+# Successful, non-allocating traversal only. Each memory input describes
+# a table word, not the execution of a single instruction. The kernel
+# also rejects NX in an upper branch, even for a user data write.
+def JLevel (W M : Type1) (e : XEnv W M XTest) (I : M -> Prop) (v p x : W) (s : XByte) : Prop :=
+  forall (Z : Prop),
+    (UPass (uLow W M e p) ->
+     JWatch W M e I (uSlot W M e v p s) x ->
+     UPass (uBranch W M e x) ->
+     JClearNX W M e x -> Z) -> Z
+
+theorem jLevel (W M : Type1) (e : XEnv W M XTest) (I : M -> Prop) (v p x : W) (s : XByte)
+    (check : UPass (uLow W M e p))
+    (fetch : JWatch W M e I (uSlot W M e v p s) x)
+    (up : UPass (uBranch W M e x))
+    (nx : JClearNX W M e x) : JLevel W M e I v p x s :=
+  fun (Z : Prop) (use : UPass (uLow W M e p) ->
+      JWatch W M e I (uSlot W M e v p s) x ->
+      UPass (uBranch W M e x) ->
+      JClearNX W M e x -> Z) =>
+    use check fetch up nx
+
+def JTables (W M : Type1) (e : XEnv W M XTest) (I : M -> Prop) (v cr x y z : W) : Prop :=
+  forall (Z : Prop),
+    (JLevel W M e I v cr x b27 ->
+     JLevel W M e I v x y b1e ->
+     JLevel W M e I v y z b15 ->
+     UPass (uLow W M e z) -> Z) -> Z
+
+theorem jTables (W M : Type1) (e : XEnv W M XTest) (I : M -> Prop) (v cr x y z : W)
+    (first : JLevel W M e I v cr x b27)
+    (second : JLevel W M e I v x y b1e)
+    (third : JLevel W M e I v y z b15)
+    (low : UPass (uLow W M e z)) : JTables W M e I v cr x y z :=
+  fun (Z : Prop) (use : JLevel W M e I v cr x b27 ->
+      JLevel W M e I v x y b1e ->
+      JLevel W M e I v y z b15 ->
+      UPass (uLow W M e z) -> Z) =>
+    use first second third low
+
+def JSections (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  forall (Z : Prop),
+    (JPrime W M e Q E I ->
+     JLocate W M e Q E I ->
+     JContinue W M e Q E I ->
+     JLast W M e Q E I ->
+     JVerify W M e Q E I ->
+     JTurn W M e Q E I ->
+     JPick W M e Q E I -> Z) -> Z
+
+theorem jSections (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop)
+    (prime : JPrime W M e Q E I)
+    (locate : JLocate W M e Q E I)
+    (continue : JContinue W M e Q E I)
+    (last : JLast W M e Q E I)
+    (verify : JVerify W M e Q E I)
+    (turn : JTurn W M e Q E I)
+    (pick : JPick W M e Q E I) : JSections W M e Q E I :=
+  fun (Z : Prop) (use : JPrime W M e Q E I ->
+      JLocate W M e Q E I ->
+      JContinue W M e Q E I ->
+      JLast W M e Q E I ->
+      JVerify W M e Q E I ->
+      JTurn W M e Q E I ->
+      JPick W M e Q E I -> Z) =>
+    use prime locate continue last verify turn pick
+
+def JRound (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JLoopEdges E -> JArithmetic W M e ->
+  forall (r : JVars W) (v p x : W) (s n : XByte), JContext W M e v p s r ->
+    JStride W M e s n -> JLevel W M e I v p x s ->
+    forall (Z : Prop), (forall (t : JVars W), Q jpStep r jpStep t -> JContext W M e v x n t -> Z) -> Z
+
+def JBottom (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JLoopEdges E -> JArithmetic W M e ->
+  forall (r : JVars W) (v z : W), JContext W M e v z b0c r -> UPass (uLow W M e z) ->
+    forall (Z : Prop), (forall (t : JVars W), Q jpStep r jpFound t ->
+      HEq W (t jkSlot) (uSlot W M e v z b0c) -> Z) -> Z
+
+def JLoop (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JLoopEdges E -> JArithmetic W M e ->
+  forall (r : JVars W) (v cr x y z : W), JTables W M e I v cr x y z ->
+    HEq W (r jkVA) v -> HEq W (r jkFrame) cr ->
+    forall (Z : Prop), (forall (t : JVars W), Q jpMask r jpFound t ->
+      HEq W (t jkSlot) (uSlot W M e v z b0c) -> Z) -> Z

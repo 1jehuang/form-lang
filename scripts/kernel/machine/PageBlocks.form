@@ -1,0 +1,105 @@
+import PageLogic
+import PageRoute
+import PageVars
+
+# Values are named independently of the SSA history of this loop. These
+# projections are the only live-in cells needed for a successful descent.
+def JContext (W M : Type1) (e : XEnv W M XTest) (v p : W) (s : XByte) (r : JVars W) : Prop :=
+  forall (Z : Prop),
+    (HEq W (r jkVA) v ->
+     HEq W (r jkFrame) (uFrame W M e p) ->
+     HEq W (r jkShift) (kLit W M e (uByte s)) ->
+     HEq W (r jkLock) (kLit W M e xZero) -> Z) -> Z
+
+theorem jContext (W M : Type1) (e : XEnv W M XTest) (v p : W) (s : XByte) (r : JVars W)
+    (va : HEq W (r jkVA) v)
+    (frame : HEq W (r jkFrame) (uFrame W M e p))
+    (shift : HEq W (r jkShift) (kLit W M e (uByte s)))
+    (lock : HEq W (r jkLock) (kLit W M e xZero)) : JContext W M e v p s r :=
+  fun (Z : Prop) (use : HEq W (r jkVA) v ->
+      HEq W (r jkFrame) (uFrame W M e p) ->
+      HEq W (r jkShift) (kLit W M e (uByte s)) ->
+      HEq W (r jkLock) (kLit W M e xZero) -> Z) =>
+    use va frame shift lock
+
+theorem jGiven (W M : Type1) (e : XEnv W M XTest) (r : JVars W) (d : JKey) (x : W)
+    (named : JName d) (same : HEq W (r d) x) : JValue W M e r (jHome d) x :=
+  same (JValue W M e r (jHome d)) (jSlot W M e r d named)
+
+theorem jBit (W : Type1) (b t : XBit) (y n : W) (ok : UBit b t) :
+    HEq W (b W y n) (t W y n) :=
+  ok (fun (c : XBit) => HEq W (b W y n) (c W y n)) (hRefl W (b W y n))
+
+theorem jEqual (W M : Type1) (e : XEnv W M XTest) (x y : W) (n d b : XTape)
+    (ok : UBit (xEq W M XTest e x y) xTrue) (delta : HRelative W M e n d b) :
+    HEq W (jTest W M e ccEq x y n d) (kLit W M e b) :=
+  let ip := kLit W M e n;
+  let to := kAdd W M e ip (kLit W M e d);
+  hBoth W (jTest W M e ccEq x y n d) to (kLit W M e b)
+    (jBit W (xEq W M XTest e x y) xTrue to ip ok) delta
+
+theorem jUnequal (W M : Type1) (e : XEnv W M XTest) (x y : W) (n d : XTape) (ok : UBit (xEq W M XTest e x y) xFalse) :
+    HEq W (jTest W M e ccEq x y n d) (kLit W M e n) :=
+  let ip := kLit W M e n;
+  jBit W (xEq W M XTest e x y) xFalse (kAdd W M e ip (kLit W M e d)) ip ok
+
+theorem jSame (W M : Type1) (e : XEnv W M XTest) (x y : W) (n d : XTape) (ok : UBit (xEq W M XTest e x y) xTrue) :
+    HEq W (jTest W M e ccNe x y n d) (kLit W M e n) :=
+  let ip := kLit W M e n;
+  jBit W (xEq W M XTest e x y) xTrue ip (kAdd W M e ip (kLit W M e d)) ok
+
+theorem jBelow (W M : Type1) (e : XEnv W M XTest) (x y : W) (n d : XTape) (ok : UBit (xLt W M XTest e x y) xTrue) :
+    HEq W (jTest W M e ccGe x y n d) (kLit W M e n) :=
+  let ip := kLit W M e n;
+  jBit W (xLt W M XTest e x y) xTrue ip (kAdd W M e ip (kLit W M e d)) ok
+
+# None of these rules assumes execution of the loop or visits to any PC.
+def JPrime (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JPrimeEdges E ->
+  forall (r : JVars W) (v cr : W), HEq W (r jkVA) v -> HEq W (r jkFrame) cr ->
+    forall (Z : Prop), (forall (t : JVars W), Q jpMask r jpStep t -> JContext W M e v cr b27 t -> Z) -> Z
+
+def JLocate (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JLocateEdges E ->
+  forall (r : JVars W) (v p : W) (s : XByte), JContext W M e v p s r -> UPass (uLow W M e p) ->
+    forall (Z : Prop), (forall (t : JVars W), Q jpStep r jpLast t -> JContext W M e v p s t ->
+      HEq W (t jkSlot) (uSlot W M e v p s) -> Z) -> Z
+
+def JContinue (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JLocateEdges E ->
+  forall (r : JVars W) (s : XByte), HEq W (r jkShift) (kLit W M e (uByte s)) ->
+    UBit (xEq W M XTest e (kLit W M e (uByte s)) (kLit W M e (uByte b0c))) xFalse -> Q jpLast r jpBits r
+
+def JLast (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JLocateEdges E ->
+  HRelative W M e jpBits (xS32 b6e b01 b00 b00) jpLeaf ->
+  forall (r : JVars W), HEq W (r jkShift) (kLit W M e (uByte b0c)) ->
+    (forall (x : W), UBit (xEq W M XTest e x x) xTrue) -> Q jpLast r jpLeaf r
+
+def JVerify (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JVerifyEdges E -> HRelative W M e jpSpan (xS32 bc8 b00 b00 b00) jpDescend ->
+  forall (r : JVars W) (v p : W) (s : XByte) (slot bits : W),
+    JContext W M e v p s r -> HEq W (r jkSlot) slot -> JWatch W M e I slot bits ->
+    UBit (xEq W M XTest e bits (kLit W M e xZero)) xFalse ->
+    UBit (xEq W M XTest e (uBits W M e bits jCheckMask) (kLit W M e (uByte b01))) xTrue ->
+    UPass (uWrite W M e bits) ->
+    forall (Z : Prop), (forall (t : JVars W), Q jpBits r jpDescend t -> JContext W M e v p s t ->
+      HEq W (t jkWord) bits -> Z) -> Z
+
+def JTurn (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JTurnEdges E -> HRelative W M e jpAbsent (xS32 b15 bfe bff bff) jpStep ->
+  forall (r : JVars W) (v p bits : W) (s n : XByte), JContext W M e v p s r -> HEq W (r jkWord) bits ->
+    HEq W (jSat W M e (kLit W M e (uByte s)) (kLit W M e (uByte b09))) (kLit W M e (uByte n)) ->
+    forall (Z : Prop), (forall (t : JVars W), Q jpDescend r jpStep t -> JContext W M e v bits n t -> Z) -> Z
+
+def JPick (W M : Type1) (e : XEnv W M XTest)
+    (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JWork -> JPickEdges E -> HRelative W M e jpRestricted (xS8 b1b) jpFound ->
+  forall (r : JVars W), HEq W (r jkLock) (kLit W M e xZero) ->
+    (forall (x : W), UBit (xEq W M XTest e x x) xTrue) -> Q jpLeaf r jpFound r

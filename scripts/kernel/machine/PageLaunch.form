@@ -1,0 +1,52 @@
+import PageRestored
+
+theorem jSafe (W M : Type1) (e : XEnv W M XTest) (p bp ret : W) (hold : M -> Prop) (m : M) (held : JHeld W M e p bp ret hold m) : hold m :=
+  held (hold m) (fun (safe : hold m)
+    (base : HCell W M e m p bp)
+    (back : HCell W M e m (kUp W M e p) ret) => safe)
+
+# No assumed postcondition for the generated procedure, its first call,
+# or the captured root. Both stack movements are part of this segment.
+theorem jLaunch (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop)
+    (hold : M -> Prop) (read : M -> W) (bp sp ret cr : W) : JLaunch W M e go keep hold read bp sp ret cr :=
+  let p := kDown W M e sp;
+  let R := JExecuted W M e go keep;
+  let I := JHeld W M e p bp ret hold;
+  fun (tr : HTrans W M go) (pop : HPop W M e) (abi : JABI W M e go keep) (service : JReader W M e go keep read)
+    (dest : HRelative W M e jpSaved jdRoot pckRoot) (frame : JFrame W M e p bp ret hold)
+    (pro : jrWalk R) (invoke : jrRoot R) (save : jrSaved R)
+    (ok : forall (m : M), hold m -> keep m) (root : forall (m : M), hold m -> HEq W (read m) cr)
+    (m : M) (v how : W) (live : hold m) (link : HCell W M e m (kUp W M e p) ret)
+    (Z : Prop) (done : forall (n : M), I n ->
+      go (jArgs W M e m bp sp jpWalk v how) (hHere W M e n p (jStack W M e p) (kLit W M e jpMask)) ->
+      HEq W (jRead W M e p n jkVA) v -> HEq W (jRead W M e p n jkFrame) cr -> Z) =>
+  abi Z (fun (doEnter : JEnter W M e go keep)
+    (doCall : JCall W M e go keep)
+    (doCapture : JCapture W M e go keep)
+    (doReturn : JReturn W M e go keep) =>
+  frame Z (fun (guard : JProtect W M e p bp ret hold)
+    (begin : JBegin W M e p bp ret hold)
+    (pushed : JPushed W M e p bp ret hold)
+    (captured : JAfterRead W M e p bp ret hold) =>
+    let here := jStack W M e p;
+    let n := jPrologue W M e m p bp v how;
+    let k := jSave W M e n here;
+    let w := jWrite W M e p k jkFrame cr;
+    let A := jArgs W M e m bp sp jpWalk v how;
+    let B := hHere W M e n p here (kLit W M e jpRoot);
+    let C := hHere W M e k p (jNested W M e p) (kLit W M e pckRoot);
+    let D := jAx W M e k p here (kLit W M e jpSaved) cr;
+    let E := hHere W M e w p here (kLit W M e jpMask);
+    let view := jSafe W M e p bp ret hold;
+    begin m v how live link Z (fun (inside : I n) (va : HEq W (jRead W M e p n jkVA) v)
+      (count : HEq W (jRead W M e p n jkCount) how) =>
+    pushed n v inside va Z (fun (stack : I k) (arg : HEq W (jRead W M e p k jkVA) v)
+      (ip : HCell W M e k (jNested W M e p) (kLit W M e jpSaved)) =>
+    captured k v cr stack arg Z (fun (held : I w) (first : HEq W (jRead W M e p w jkVA) v)
+      (second : HEq W (jRead W M e p w jkFrame) cr) =>
+    let active := view k stack;
+    let enter := doEnter jpWalk jbWalk jpRoot (xS8 b60) pro m bp sp v how (ok m live);
+    let jump := doCall invoke dest n p here (ok n (view n inside));
+    let back := jReadBack W M e go keep read service pop k p cr (ok k active) ip (root k active);
+    let pin := doCapture save k p here cr (ok k active);
+    done w held (tr A C E (tr A B C enter jump) (tr C D E back pin)) first second)))))
