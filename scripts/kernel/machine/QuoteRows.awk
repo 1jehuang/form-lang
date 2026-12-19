@@ -78,11 +78,22 @@ function memory(mode,w,h,    n,d,r,b,a) {
     evidence=evidence " (XBody_memory " b " (x" mode " b0" w/8 " " r ") (XMemory_" tolower(mode) w "D" d a "))"
     return r
 }
-function claim(kind,args,view,    stmt) {
+# Record the absolute PC (not a file offset) with the block at that PC.
+function site(at,n) {
+    return "(x8 " le32(at) " b00 b00 b00 b00) " tape(at,n)
+}
+function claim(kind,args,view,lemma,okArgs,    stmt,loc,input,call,obs,used,proof) {
     if (!proving) return
     stmt="s" kind args
     if (args!="") stmt="(" stmt ")"
-    emit("XCorrect " tape(start,pc-start) " " (view?view:"xDrop") " " stmt " := x" kind "OK" args parts evidence)
+    loc=site(start,pc-start)
+    input=kind=="Capture"?"xKeep":(kind~/^Enter[0-6]$/?"xArg" substr(kind,6):"xDrop")
+    call=kind~/^Call[0-6]$/
+    obs=call?"xArg" substr(kind,5):(view?view:"xDrop")
+    used=call?"(xThen " stmt " " obs ")":stmt
+    proof=" (x" (lemma?lemma:kind) "OK" (lemma?okArgs:args) parts evidence ")"
+    proof=proof " (xReads" kind args ") xVisible" substr(obs,2)
+    emit("XReady " loc " " input " " obs " " used " := " (call?"xReadyCall ":"xReady ") loc " "         (call?"":input " ") obs " " stmt proof)
 }
 function binary(f,    u,v,w,d,k) {
     u=readVal("ax",f[4]); v=readVal("cx",f[5]); k=f[3]
@@ -90,7 +101,7 @@ function binary(f,    u,v,w,d,k) {
     pc+=aluSize[k]; d=putVal(f[2])
     if (!proving) return
     w=" " u " " v " " d
-    emit("XCorrect " tape(start,pc-start) " xDrop (sBinary " calc[k] w ") := x" proof[k] "OK" w parts evidence)
+    claim("Binary"," " calc[k] w,"",proof[k],w)
 }
 function enter(arity,size,    n,z,b,d) {
     n=16*int((size+1)/2); pc+=4
@@ -109,7 +120,7 @@ function transfer(f,n,    cmp,d,z,v,w,b,a,i,s,name,key) {
         if (!(name in signature) || signature[name]!=n-2) reject("unresolved call " name)
         d=entry[name]-pc; a=le32(d)
         parts=parts " " b; evidence=evidence " (XExit_call " a ")"
-        claim("Call" (n-2),s " (xS32 " a ")","xId")
+        claim("Call" (n-2),s " (xS32 " a ")")
         return
     }
     cmp=(f[1]=="branch")

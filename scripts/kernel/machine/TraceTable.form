@@ -1,0 +1,53 @@
+import TraceRun
+
+# Quoted rows are indexed by ABSOLUTE byte address, exact live bytes,
+# input/output observations and source plan. None of these fields is
+# selected by the proof of correctness. A sheet is a set of rows.
+def XSheet : Type2 := XTape -> XTape -> XStep -> XStep -> XStep -> Prop
+def XCertified (s : XSheet) : Prop :=
+  forall (a b : XTape) (i o p : XStep), s a b i o p -> XBound b i o p
+
+def xOne (a b : XTape) (i o p : XStep) : XSheet :=
+  fun (c d : XTape) (j r q : XStep) => forall (P : XSheet), P a b i o p -> P c d j r q
+def XReady (a b : XTape) (i o p : XStep) : Prop := XCertified (xOne a b i o p)
+
+theorem xHere (a b : XTape) (i o p : XStep) : xOne a b i o p a b i o p :=
+  fun (P : XSheet) (h : P a b i o p) => h
+
+theorem xReady (a b : XTape) (i o p : XStep) (correct : XCorrect b o p)
+    (read : XReads i p) (vis : XVisible o) : XReady a b i o p :=
+  fun (c d : XTape) (j r q : XStep) (h : xOne a b i o p c d j r q) =>
+    h (fun (addr bytes : XTape) => XBound bytes) (xBound b i o p correct read vis)
+
+# After a call, keep the registers used by the callee. Overwriting any
+# of them would invalidate the entry read obligation. The target still
+# executes the full instruction sequence without projecting its state.
+theorem xReadyCall (a b : XTape) (o p : XStep) (correct : XCorrect b xId p)
+    (read : XReads xDrop (xThen p o)) (vis : XVisible o) : XReady a b xDrop o (xThen p o) :=
+  xReady a b xDrop o (xThen p o) (xProject b p o correct) read vis
+
+theorem xReadsId (p : XStep) : XReads xId p :=
+  fun (W M : Type1) (e v : XEnv W M XTest) (n : W) (k : XOut W M XTest) =>
+    xTrivial W M (xFall W M n (p W M XTest e k))
+
+# Closed under any finite union, and arbitrary indexed families. Proof
+# chunk boundaries do not constrain control flow or PC ordering.
+def xSheets (A : Type1) (f : A -> XSheet) : XSheet :=
+  fun (a b : XTape) (i o p : XStep) => forall (Q : Prop),
+    (forall (x : A), f x a b i o p -> Q) -> Q
+
+theorem xCollect (A : Type1) (f : A -> XSheet) (h : forall (x : A), XCertified (f x)) :
+    XCertified (xSheets A f) :=
+  fun (a b : XTape) (i o p : XStep) (member : xSheets A f a b i o p) =>
+    member (XBound b i o p) (fun (x : A) => h x a b i o p)
+
+# Interpret each address by the machine's word reader. Every row in
+# this image is covered; the source need not include per-step proofs.
+def xImage (W : Type1) (addr : XTape -> W) (s : XSheet) : XImage W :=
+  fun (pc : W) (b : XTape) (i o p : XStep) => forall (Q : W -> Prop),
+    (forall (a : XTape), s a b i o p -> Q (addr a)) -> Q pc
+
+theorem xInstalled (W : Type1) (addr : XTape -> W) (s : XSheet) (proof : XCertified s) :
+    XChecked W (xImage W addr s) :=
+  fun (pc : W) (b : XTape) (i o p : XStep) (h : xImage W addr s pc b i o p) =>
+    h (fun (u : W) => XBound b i o p) (fun (a : XTape) => proof a b i o p)

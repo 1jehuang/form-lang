@@ -9,14 +9,17 @@ function entryPart(pc,end,expected,    actual) {
     emit("EntryMatch " expected " " actual " := entrySame " expected)
     entryNext=end
 }
-function entryCall(pc,name,    target,d) {
+function entryCall(pc,name,    target,d,loc,stmt) {
     target=sym[name]
     if (target<1050323 || target>=textHi) reject("bad entry call: " name)
     entryPin("fk_1_" name,target)
     if (pc!=entryNext || !(name in entry) || entry[name]!=target || signature[name]!=1)
         reject("entry target not a one-argument procedure")
     d=le32(target-(pc+5))
-    emit("XCorrect " tape(pc,5) " xId (sCall0 (xS32 " d ")) := xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")")
+    # Both handoffs have a live RDI. Unlike ordinary zero-argument calls,
+    # retain the incoming register file across the bare CALL instruction.
+    loc=site(pc,5); stmt="(sCall0 (xS32 " d "))"
+    emit("XReady " loc " xId xId " stmt " := xReady " loc " xId xId " stmt         " (xCall0OK (xS32 " d ") (x5 be8 " d ") (XExit_call " d ")) (xReadsId " stmt ") xVisibleId")
     entryNext=pc+5
 }
 function entryProof(first,    name,i) {

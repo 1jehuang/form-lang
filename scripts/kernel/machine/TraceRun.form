@@ -1,0 +1,125 @@
+import Trace
+
+# A visit records the actual fetch PC, bytes and post-block fall-through.
+# There is no assumption that execution is linear or loop-free. One visit
+# may execute several primitive instructions, or end in a division fault.
+def XVisits (W : Type1) : Type2 := forall (T : Type1), (W -> XTape -> W -> T -> T) -> T -> T
+def xDone (W : Type1) : XVisits W := fun (T : Type1) (c : W -> XTape -> W -> T -> T) (z : T) => z
+def xVisit (W : Type1) (pc : W) (b : XTape) (n : W) (h : XVisits W) : XVisits W :=
+  fun (T : Type1) (c : W -> XTape -> W -> T -> T) (z : T) => c pc b n (h T c z)
+
+def XCount : Type1 := forall (T : Type), T -> (T -> T) -> T
+def xNone : XCount := fun (T : Type) (z : T) (s : T -> T) => z
+def xMore (a : XCount) : XCount := fun (T : Type) (z : T) (s : T -> T) => s (a T z s)
+def xCount (W : Type1) (h : XVisits W) : XCount :=
+  h XCount (fun (pc : W) (b : XTape) (n : W) => xMore) xNone
+
+# Fetch relates live RAM and PC to the stable block bytes, fall-through
+# address and machine algebra (including any internal RIP-relative base).
+# Use a partial relation to enforce mapping/access guards. Do not put
+# target instruction success or a target run in the source contract.
+def XFetch (W M : Type1) : Type2 := M -> W -> XTape -> W -> XEnv W M XTest -> Prop
+def XImage (W : Type1) : Type2 := W -> XTape -> XStep -> XStep -> XStep -> Prop
+def XChecked (W : Type1) (db : XImage W) : Prop :=
+  forall (pc : W) (b : XTape) (i o p : XStep), db pc b i o p -> XBound b i o p
+
+# The target does not consult the image, a source transformer, or even
+# a projection: its only executable edge is decoding the fetched bytes.
+def XPath (W M : Type1) : Type2 := XState W M -> XState W M -> XVisits W -> Prop
+def XBase (W M : Type1) (r : XPath W M) : Prop := forall (s : XState W M), r s s (xDone W)
+def XNext (W M : Type1) (fetch : XFetch W M) (r : XPath W M) : Prop :=
+  forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : XStep) (rest : XVisits W), XLocated W M s m pc -> fetch m pc b n e -> XBlock b u ->
+    r (xRun W M n e u s) t rest -> r s t (xVisit W pc b n rest)
+def XPhysical (W M : Type1) (fetch : XFetch W M) : XPath W M :=
+  fun (s t : XState W M) (h : XVisits W) => forall (r : XPath W M),
+    XBase W M r -> XNext W M fetch r -> r s t h
+
+theorem xBase (W M : Type1) (fetch : XFetch W M) : XBase W M (XPhysical W M fetch) :=
+  fun (s : XState W M) (r : XPath W M) (base : XBase W M r) (next : XNext W M fetch r) => base s
+
+theorem xNext (W M : Type1) (fetch : XFetch W M) : XNext W M fetch (XPhysical W M fetch) :=
+  fun (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : XStep) (rest : XVisits W) (loc : XLocated W M s m pc) (f : fetch m pc b n e) (ok : XBlock b u)
+      (tail : XPhysical W M fetch (xRun W M n e u s) t rest) (r : XPath W M)
+      (base : XBase W M r) (next : XNext W M fetch r) =>
+    next s t m pc b n e u rest loc f ok (tail r base next)
+
+# The source uses the plan of the row at its PC. Its guards use only
+# the live source RAM, layout, environment and calling convention.
+def XSPath (W M : Type1) : Type2 := XEnv W M XTest -> XStep -> XState W M ->
+  XEnv W M XTest -> XStep -> XState W M -> XVisits W -> Prop
+def XSeed (W M : Type1) (r : XSPath W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M), r v l s v l s (xDone W)
+def XAdvance (W M : Type1) (fetch : XFetch W M) (db : XImage W) (r : XSPath W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o p : XStep) (rest : XVisits W),
+    XLocated W M s m pc -> fetch m pc b n e -> db pc b i o p -> XFeeds l i ->
+    r e o (xRun W M n e p s) z last t rest -> r v l s z last t (xVisit W pc b n rest)
+def XSource (W M : Type1) (fetch : XFetch W M) (db : XImage W) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (r : XSPath W M), XSeed W M r -> XAdvance W M fetch db r -> r v l s z last t h
+
+theorem xSeed (W M : Type1) (fetch : XFetch W M) (db : XImage W) : XSeed W M (XSource W M fetch db) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (r : XSPath W M) (seed : XSeed W M r)
+      (advance : XAdvance W M fetch db r) => seed v l s
+
+theorem xAdvance (W M : Type1) (fetch : XFetch W M) (db : XImage W) :
+    XAdvance W M fetch db (XSource W M fetch db) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o p : XStep) (rest : XVisits W)
+      (loc : XLocated W M s m pc) (f : fetch m pc b n e) (site : db pc b i o p) (abi : XFeeds l i)
+      (tail : XSource W M fetch db e o (xRun W M n e p s) z last t rest)
+      (r : XSPath W M) (seed : XSeed W M r) (advance : XAdvance W M fetch db r) =>
+    advance v l s z last t m pc b n e i o p rest loc f site abi (tail r seed advance)
+
+# The witness is a genuine target path, not a path over projected states.
+def XReaches (W M : Type1) (fetch : XFetch W M) (a : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) : Prop :=
+  forall (Q : Prop), (forall (d : XState W M), XPhysical W M fetch a d h ->
+    XVisible last -> XLive W M z last t d -> Q) -> Q
+
+def XRefines (W M : Type1) (fetch : XFetch W M) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (a : XState W M), XVisible l -> XLive W M v l s a -> XReaches W M fetch a z last t h
+
+theorem xAtRest (W M : Type1) (fetch : XFetch W M) : XSeed W M (XRefines W M fetch) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s a : XState W M) (vis : XVisible l) (live : XLive W M v l s a)
+      (Q : Prop) (use : forall (d : XState W M), XPhysical W M fetch a d (xDone W) ->
+        XVisible l -> XLive W M v l s d -> Q) => use a (xBase W M fetch a) vis live
+
+theorem xInMotion (W M : Type1) (fetch : XFetch W M) (db : XImage W) (checked : XChecked W db) :
+    XAdvance W M fetch db (XRefines W M fetch) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o p : XStep) (rest : XVisits W)
+      (loc : XLocated W M s m pc) (f : fetch m pc b n e) (site : db pc b i o p) (abi : XFeeds l i)
+      (ih : XRefines W M fetch e o (xRun W M n e p s) z last t rest)
+      (a : XState W M) (vis : XVisible l) (live : XLive W M v l s a) =>
+    xMatched W M v e n s a b l i o p live abi (checked pc b i o p site)
+      (XReaches W M fetch a z last t (xVisit W pc b n rest))
+      (fun (u : XStep) (ok : XBlock b u) (seen : XVisible o)
+          (moved : XLive W M e o (xRun W M n e p s) (xRun W M n e u a)) (Q : Prop)
+          (use : forall (d : XState W M), XPhysical W M fetch a d (xVisit W pc b n rest) ->
+            XVisible last -> XLive W M z last t d -> Q) =>
+        ih (xRun W M n e u a) seen moved Q
+          (fun (d : XState W M) (tail : XPhysical W M fetch (xRun W M n e u a) d rest) =>
+            use d (xNext W M fetch a d m pc b n e u rest (xLocated W M v l s a live vis m pc loc) f ok tail)))
+
+# Simulation from any compatible handoff (including a raw helper return).
+theorem xRefinement (W M : Type1) (fetch : XFetch W M) (db : XImage W) (checked : XChecked W db)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (prefix : XSource W M fetch db v l s z last t h) : XRefines W M fetch v l s z last t h :=
+  prefix (XRefines W M fetch) (xAtRest W M fetch) (xInMotion W M fetch db checked)
+
+# No premise about target execution, target success or kept dead registers.
+theorem xExecute (W M : Type1) (fetch : XFetch W M) (db : XImage W) (checked : XChecked W db)
+    (v : XEnv W M XTest) (s : XState W M) (z : XEnv W M XTest) (last : XStep)
+    (t : XState W M) (h : XVisits W) (prefix : XSource W M fetch db v xId s z last t h) :
+    XReaches W M fetch s z last t h :=
+  xRefinement W M fetch db checked v xId s z last t h prefix s xVisibleId (xStart W M v s)

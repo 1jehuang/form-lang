@@ -1,0 +1,119 @@
+import Blocks
+
+# Predicates live one level below an XEnv observation. Lift without
+# assuming any equality reflection or smallness axiom.
+def XTest : Type1 := forall (A : Type), A -> Prop
+def xTest (p : Prop) : XTest := fun (A : Type) (a : A) => p
+def xHolds (p : XTest) : Prop := p Prop (forall (q : Prop), q -> q)
+def XState (W M : Type1) : Type2 := XOut W M XTest -> XTest
+
+def xState (W M : Type1) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) : XState W M :=
+  fun (k : XOut W M XTest) => k m bp sp pc ax di si dx cx r8 r9 cf zf
+
+# The fall-through of the complete block is supplied by the fetch layout.
+# A taken branch, RET or CALL can override it. No other PC is installed by
+# the trace relation, in particular the destination is not supplied by it.
+def xFall (W M : Type1) (n : W) (k : XOut W M XTest) : XOut W M XTest :=
+  fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    k m bp sp n ax di si dx cx r8 r9 cf zf
+
+def xRun (W M : Type1) (n : W) (e : XEnv W M XTest) (p : XStep) (s : XState W M) : XState W M :=
+  fun (k : XOut W M XTest) => s (xFall W M n (p W M XTest e k))
+
+def xHead (W M : Type1) (k : M -> W -> W -> W -> XTest) : XOut W M XTest :=
+  fun (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) => k m bp sp pc
+
+def XTestEq (a b : XTest) : Prop := forall (P : XTest -> Prop), P a -> P b
+def XOutEq (W M : Type1) (a b : XOut W M XTest) : Prop := forall (P : XOut W M XTest -> Prop), P a -> P b
+
+theorem xTrivial (W M : Type1) (a : XOut W M XTest) : XOutEq W M a a :=
+  fun (P : XOut W M XTest -> Prop) (h : P a) => h
+
+# Input projection i is sufficient even if scratch registers and flags
+# differ. Output projection o always preserves RAM, both pointers and PC.
+def XReads (i p : XStep) : Prop := forall (W M : Type1) (e v : XEnv W M XTest) (n : W)
+    (k : XOut W M XTest), XOutEq W M
+      (i W M XTest v (xFall W M n (p W M XTest e k))) (xFall W M n (p W M XTest e k))
+
+def XVisible (o : XStep) : Prop := forall (W M : Type1) (e : XEnv W M XTest)
+    (k : M -> W -> W -> W -> XTest), XOutEq W M
+      (o W M XTest e (xHead W M k)) (xHead W M k)
+
+def XFeeds (o i : XStep) : Prop := forall (W M : Type1) (e : XEnv W M XTest)
+    (k : XOut W M XTest), XOutEq W M
+      (o W M XTest e (i W M XTest e k)) (i W M XTest e k)
+
+def XBound (b : XTape) (i o p : XStep) : Prop := forall (Q : Prop),
+  (XCorrect b o p -> XReads i p -> XVisible o -> Q) -> Q
+
+theorem xBound (b : XTape) (i o p : XStep) (run : XCorrect b o p)
+    (read : XReads i p) (vis : XVisible o) : XBound b i o p :=
+  fun (Q : Prop) (k : XCorrect b o p -> XReads i p -> XVisible o -> Q) => k run read vis
+
+# Equality at the live boundary, NOT a step of the target machine.
+def XLive (W M : Type1) (v : XEnv W M XTest) (o : XStep) (s t : XState W M) : Prop :=
+  forall (k : XOut W M XTest), XTestEq (s k) (t (o W M XTest v k))
+
+def XLocated (W M : Type1) (s : XState W M) (m : M) (pc : W) : Prop :=
+  forall (k : M -> W -> XTest), XTestEq
+    (s (xHead W M (fun (a : M) (b c d : W) => k a d))) (k m pc)
+
+theorem xStart (W M : Type1) (v : XEnv W M XTest) (s : XState W M) : XLive W M v xId s s :=
+  fun (k : XOut W M XTest) (P : XTest -> Prop) (h : P (s k)) => h
+
+theorem xMoved (W M : Type1) (v : XEnv W M XTest) (o : XStep) (s t : XState W M)
+    (live : XLive W M v o s t) (k : XOut W M XTest) (ins : XOutEq W M (o W M XTest v k) k) :
+    XTestEq (s k) (t k) :=
+  ins (fun (w : XOut W M XTest) => XTestEq (s k) (t w)) (live k)
+
+theorem xHeadAt (W M : Type1) (v : XEnv W M XTest) (o : XStep) (s t : XState W M)
+    (live : XLive W M v o s t) (vis : XVisible o) (k : M -> W -> W -> W -> XTest) :
+    XTestEq (s (xHead W M k)) (t (xHead W M k)) :=
+  xMoved W M v o s t live (xHead W M k) (vis W M v k)
+
+theorem xLocated (W M : Type1) (v : XEnv W M XTest) (o : XStep) (s t : XState W M)
+    (live : XLive W M v o s t) (vis : XVisible o) (m : M) (pc : W) (loc : XLocated W M s m pc) :
+    XLocated W M t m pc :=
+  fun (k : M -> W -> XTest) => xHeadAt W M v o s t live vis
+    (fun (a : M) (b c d : W) => k a d) (fun (x : XTest) => XTestEq x (k m pc)) (loc k)
+
+# Transfer the read contract through an arbitrary previous observation.
+theorem xErase (W M : Type1) (v e : XEnv W M XTest) (prev i p : XStep) (n : W)
+    (feed : XFeeds prev i) (read : XReads i p) (k : XOut W M XTest) :
+    XOutEq W M (prev W M XTest v (xFall W M n (p W M XTest e k))) (xFall W M n (p W M XTest e k)) :=
+  read W M e v n k (fun (z : XOut W M XTest) => XOutEq W M (prev W M XTest v z) z)
+    (feed W M v (xFall W M n (p W M XTest e k)))
+
+# Produce an executable machine block. Do not assume that it succeeds, that
+# it takes a particular branch, or that any of its dead results are zero.
+def XMatched (W M : Type1) (e : XEnv W M XTest) (n : W) (s t : XState W M)
+    (b : XTape) (o p : XStep) : Prop := forall (Q : Prop),
+  (forall (u : XStep), XBlock b u -> XVisible o ->
+    XLive W M e o (xRun W M n e p s) (xRun W M n e u t) -> Q) -> Q
+
+theorem xMatched (W M : Type1) (v e : XEnv W M XTest) (n : W) (s t : XState W M)
+    (b : XTape) (prev i o p : XStep) (live : XLive W M v prev s t)
+    (feed : XFeeds prev i) (row : XBound b i o p) : XMatched W M e n s t b o p :=
+  row (XMatched W M e n s t b o p)
+    (fun (correct : XCorrect b o p) (r : XReads i p) (vis : XVisible o) =>
+      correct (fun (g : XStep) => XReads i g -> XMatched W M e n s t b o g)
+        (fun (u : XStep) (block : XBlock b u) (read : XReads i (xThen u o)) (Q : Prop)
+            (use : forall (a : XStep), XBlock b a -> XVisible o ->
+              XLive W M e o (xRun W M n e (xThen u o) s) (xRun W M n e a t) -> Q) =>
+          use u block vis (fun (k : XOut W M XTest) =>
+            xMoved W M v prev s t live (xFall W M n (xThen u o W M XTest e k))
+              (xErase W M v e prev i (xThen u o) n feed read k))) r)
+
+theorem xVisibleId : XVisible xId := fun (W M : Type1) (e : XEnv W M XTest)
+  (k : M -> W -> W -> W -> XTest) => xTrivial W M (xHead W M k)
+theorem xVisibleDrop : XVisible xDrop := xVisibleId
+theorem xVisibleKeep : XVisible xKeep := xVisibleId
+
+theorem xFeedsId (i : XStep) : XFeeds xId i := fun (W M : Type1) (e : XEnv W M XTest)
+  (k : XOut W M XTest) => xTrivial W M (i W M XTest e k)
+theorem xFeedsDrop : XFeeds xDrop xDrop := xFeedsId xDrop
+theorem xFeedsKeep : XFeeds xKeep xKeep := xFeedsId xKeep
+theorem xFeedsKeepDrop : XFeeds xKeep xDrop := xFeedsId xDrop
+
+theorem xProject (b : XTape) (p o : XStep) (h : XCorrect b xId p) : XCorrect b o (xThen p o) :=
+  h (fun (q : XStep) => XCorrect b o (xThen q o)) (fun (u : XStep) (block : XBlock b u) => xExact b u o block)

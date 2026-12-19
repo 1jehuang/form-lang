@@ -57,11 +57,20 @@ done
 # Split below the host source limit. Each independent chunk must return
 # exactly one checked theorem for every requested row, in order.
 awk -v dir="$work" -v kernel="$kernel" '
-  !/^theorem Bound[0-9]+ : (XCorrect|EntryMatch) / || length($0)>110000 {exit 1}
+  !/^theorem Bound[0-9]+ : (XReady|EntryMatch) / || length($0)>110000 {exit 1}
   {
     if (!out || bytes + length($0) > 117000) {
       if (out) close(out)
-      out=sprintf("%s/Proof%04d.form",dir,++files)
+      # Share the library once per small group. Modules stay below the
+      # 128 KiB file and 768 KiB aggregate limits (including imports),
+      # and all names must still appear in order in the log.
+      if (files%3==0) {
+        if (group) close(group)
+        group=sprintf("%s/Bundle%04d.form",dir,++groups)
+      }
+      name=sprintf("Proof%04d",++files)
+      print "import " name > group
+      out=dir "/" name ".form"
       print "import MachineRows" > out
       if (kernel) print "import DescriptorBytes" > out
       bytes=0
@@ -88,7 +97,7 @@ join() {
   return "$fail"
 }
 pids=()
-for part in "$work"/Proof*.form; do
+for part in "$work"/Bundle*.form; do
   prove "$part" &
   pids+=("$!")
   if (( ${#pids[@]} == 4 )); then join; fi
@@ -103,4 +112,4 @@ awk -v n="$(cat "$work/expected")" '
     if (bad || !n || count!=n) { print "incomplete machine evidence" > "/dev/stderr"; exit 1 }
     print "Form: checked " count " linked machine propositions"
   }
-' "$work"/Proof*.form.log
+' "$work"/Bundle*.form.log
