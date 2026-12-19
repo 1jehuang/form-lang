@@ -347,14 +347,28 @@ theorem rf_head_succ (B C W Cap K T L : Nat) (g : KGuard L Cap B) (m : Nat -> Na
 # rfS i) and the last table index 3g+2 < 213.
 def rfS (i : Param) : Nat := paramRec (fun (x : Param) => Nat) zero rfr31 rfr62 rfr213 i
 def rfImp (a b : Bit) : Bit := pick Bit a b yes
-def rfDec (g : Nat) : Bit :=
-  andB (beq (rfrDG (mul three g)) g) (andB (beq (rfrDK (mul three g)) zero) (andB (beq (rfrDG (succ (mul three g))) g)
-    (andB (beq (rfrDK (succ (mul three g))) one) (andB (beq (rfrDG (succ (succ (mul three g)))) g) (beq (rfrDK (succ (succ (mul three g)))) two)))))
+def rfD0 (g : Nat) : Bit := beq (rfrDG (mul three g)) g
+def rfK0 (g : Nat) : Bit := beq (rfrDK (mul three g)) zero
+def rfD1 (g : Nat) : Bit := beq (rfrDG (succ (mul three g))) g
+def rfK1 (g : Nat) : Bit := beq (rfrDK (succ (mul three g))) one
+def rfD2 (g : Nat) : Bit := beq (rfrDG (succ (succ (mul three g)))) g
+def rfK2 (g : Nat) : Bit := beq (rfrDK (succ (succ (mul three g)))) two
+def rfX4 (g : Nat) : Bit := andB (rfD2 g) (rfK2 g)
+def rfX3 (g : Nat) : Bit := andB (rfK1 g) (rfX4 g)
+def rfX2 (g : Nat) : Bit := andB (rfD1 g) (rfX3 g)
+def rfX1 (g : Nat) : Bit := andB (rfK0 g) (rfX2 g)
+def rfDec (g : Nat) : Bit := andB (rfD0 g) (rfX1 g)
 def rfSlotOk (g : Nat) : Bit := pick Bit (isZero (rfrDN g)) (beq (rfS (rfrDI g)) g) (leb (succ (rfS (rfrDI g))) g)
-def rfPOk (g : Nat) : Bit :=
-  andB (rfImp (beq (rfS kp0) g) (beq (rmPIdx (rfrDI g)) (rmPIdx kp0))) (andB (rfImp (beq (rfS kp1) g) (beq (rmPIdx (rfrDI g)) (rmPIdx kp1)))
-    (andB (rfImp (beq (rfS kp2) g) (beq (rmPIdx (rfrDI g)) (rmPIdx kp2))) (rfImp (beq (rfS kp3) g) (beq (rmPIdx (rfrDI g)) (rmPIdx kp3)))))
-def rfAtomOk (g : Nat) : Bit := andB (rfDec g) (andB (rfSlotOk g) (andB (rfPOk g) (leb (succ (succ (succ (mul three g)))) rfr213)))
+def rfPB (g : Nat) (j : Param) : Bit := rfImp (beq (rfS j) g) (beq (rmPIdx (rfrDI g)) (rmPIdx j))
+def rfP2 (g : Nat) : Bit := andB (rfPB g kp2) (rfPB g kp3)
+def rfP1 (g : Nat) : Bit := andB (rfPB g kp1) (rfP2 g)
+def rfPOk (g : Nat) : Bit := andB (rfPB g kp0) (rfP1 g)
+def rfAL (g : Nat) : Bit := leb (succ (succ (succ (mul three g)))) rfr213
+def rfLeS (g : Nat) : Bit := leb (rfS (rfrDI g)) g
+def rfY2 (g : Nat) : Bit := andB (rfLeS g) (rfAL g)
+def rfY1 (g : Nat) : Bit := andB (rfPOk g) (rfY2 g)
+def rfY0 (g : Nat) : Bit := andB (rfSlotOk g) (rfY1 g)
+def rfAtomOk (g : Nat) : Bit := andB (rfDec g) (rfY0 g)
 def rf71 : Nat := succ rfr70
 def rfAChk (n : Nat) : Bit := natRec (fun (x : Nat) => Bit) yes (fun (q : Nat) (r : Bit) => andB (rfAtomOk q) r) n
 def RfAChkS (n : Nat) : Prop := Holds (rfAChk n) -> forall (q : Nat), Lt q n -> Holds (rfAtomOk q)
@@ -366,3 +380,43 @@ theorem rf_achk_sound : forall (n : Nat), RfAChkS n :=
         (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Holds (rfAtomOk z)) (@eq_symm Nat q n e) (land_l (rfAtomOk n) (rfAChk n) h)))
 theorem rf_achk : Holds (rfAChk rf71) by decide
 theorem rf_atom_ok (g : Nat) (hg : Lt g rf71) : Holds (rfAtomOk g) := rf_achk_sound rf71 rf_achk g hg
+
+theorem rf_beq (a b : Nat) (h : Holds (beq a b)) : Eq Nat a b := beq_sound a b h (fun (z : Nat) => Eq Nat a z) (@eq_refl Nat a)
+theorem rf_imp (a b : Bit) (h : Holds (rfImp a b)) (x : Holds a) : Holds b := kl_pick_t Bit a b yes (fun (z : Bit) => Holds z -> Holds b) x (fun (y : Holds b) => y) h
+theorem rf_ok_dec (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfDec g) := land_l (rfDec g) (rfY0 g) h
+theorem rf_ok_y0 (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfY0 g) := land_r (rfDec g) (rfY0 g) h
+theorem rf_ok_slot (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfSlotOk g) := land_l (rfSlotOk g) (rfY1 g) (rf_ok_y0 g h)
+theorem rf_ok_y1 (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfY1 g) := land_r (rfSlotOk g) (rfY1 g) (rf_ok_y0 g h)
+theorem rf_ok_p (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfPOk g) := land_l (rfPOk g) (rfY2 g) (rf_ok_y1 g h)
+theorem rf_ok_y2 (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfY2 g) := land_r (rfPOk g) (rfY2 g) (rf_ok_y1 g h)
+theorem rf_ok_les (g : Nat) (h : Holds (rfAtomOk g)) : Le (rfS (rfrDI g)) g := land_l (rfLeS g) (rfAL g) (rf_ok_y2 g h)
+theorem rf_ok_ht (g : Nat) (h : Holds (rfAtomOk g)) : Lt (succ (succ (mul three g))) rfr213 := land_r (rfLeS g) (rfAL g) (rf_ok_y2 g h)
+theorem rf_ok_pj (g : Nat) (h : Holds (rfAtomOk g)) : forall (j : Param), Holds (rfPB g j) :=
+  paramInd (fun (j : Param) => Holds (rfPB g j)) (land_l (rfPB g kp0) (rfP1 g) (rf_ok_p g h))
+    (land_l (rfPB g kp1) (rfP2 g) (land_r (rfPB g kp0) (rfP1 g) (rf_ok_p g h)))
+    (land_l (rfPB g kp2) (rfPB g kp3) (land_r (rfPB g kp1) (rfP2 g) (land_r (rfPB g kp0) (rfP1 g) (rf_ok_p g h))))
+    (land_r (rfPB g kp2) (rfPB g kp3) (land_r (rfPB g kp1) (rfP2 g) (land_r (rfPB g kp0) (rfP1 g) (rf_ok_p g h))))
+theorem rf_dec_x1 (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfX1 g) := land_r (rfD0 g) (rfX1 g) (rf_ok_dec g h)
+theorem rf_dec_x2 (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfX2 g) := land_r (rfK0 g) (rfX2 g) (rf_dec_x1 g h)
+theorem rf_dec_x3 (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfX3 g) := land_r (rfD1 g) (rfX3 g) (rf_dec_x2 g h)
+theorem rf_dec_x4 (g : Nat) (h : Holds (rfAtomOk g)) : Holds (rfX4 g) := land_r (rfK1 g) (rfX4 g) (rf_dec_x3 g h)
+
+theorem rf_at_dec (t g k : Nat) (eg : Eq Nat (rfrDG t) g) (ek : Eq Nat (rfrDK t) k) : Eq Table (rfrAt t) (rfrTab (rfrDI g) (rfrDN g) k) :=
+  @eq_subst Nat (rfrDK t) k (fun (z : Nat) => Eq Table (rfrAt t) (rfrTab (rfrDI g) (rfrDN g) z)) ek
+    (@eq_subst Nat (rfrDG t) g (fun (z : Nat) => Eq Table (rfrAt t) (rfrTab (rfrDI z) (rfrDN z) (rfrDK t))) eg (@eq_refl Table (rfrAt t)))
+theorem rf_at0 (g : Nat) (h : Holds (rfAtomOk g)) : Eq Table (rfrAt (mul three g)) (rfrTab (rfrDI g) (rfrDN g) zero) :=
+  rf_at_dec (mul three g) g zero (rf_beq (rfrDG (mul three g)) g (land_l (rfD0 g) (rfX1 g) (rf_ok_dec g h)))
+    (rf_beq (rfrDK (mul three g)) zero (land_l (rfK0 g) (rfX2 g) (rf_dec_x1 g h)))
+theorem rf_at1 (g : Nat) (h : Holds (rfAtomOk g)) : Eq Table (rfrAt (succ (mul three g))) (rfrTab (rfrDI g) (rfrDN g) one) :=
+  rf_at_dec (succ (mul three g)) g one (rf_beq (rfrDG (succ (mul three g))) g (land_l (rfD1 g) (rfX3 g) (rf_dec_x2 g h)))
+    (rf_beq (rfrDK (succ (mul three g))) one (land_l (rfK1 g) (rfX4 g) (rf_dec_x3 g h)))
+theorem rf_at2 (g : Nat) (h : Holds (rfAtomOk g)) : Eq Table (rfrAt (succ (succ (mul three g)))) (rfrTab (rfrDI g) (rfrDN g) two) :=
+  rf_at_dec (succ (succ (mul three g))) g two (rf_beq (rfrDG (succ (succ (mul three g)))) g (land_l (rfD2 g) (rfK2 g) (rf_dec_x4 g h)))
+    (rf_beq (rfrDK (succ (succ (mul three g)))) two (land_r (rfD2 g) (rfK2 g) (rf_dec_x4 g h)))
+theorem rf_l1 (g : Nat) (h : Holds (rfAtomOk g)) : Eq Table (rfrAt (succ (mul three g))) (klTLift (rfrAt (mul three g))) :=
+  @eq_trans Table (rfrAt (succ (mul three g))) (rfrTab (rfrDI g) (rfrDN g) one) (klTLift (rfrAt (mul three g))) (rf_at1 g h)
+    (@eq_congr Table Table (rfrTab (rfrDI g) (rfrDN g) zero) (rfrAt (mul three g)) klTLift (@eq_symm Table (rfrAt (mul three g)) (rfrTab (rfrDI g) (rfrDN g) zero) (rf_at0 g h)))
+theorem rf_l2 (g : Nat) (h : Holds (rfAtomOk g)) : Eq Table (rfrAt (succ (succ (mul three g)))) (klTLift (rfrAt (succ (mul three g)))) :=
+  @eq_trans Table (rfrAt (succ (succ (mul three g)))) (rfrTab (rfrDI g) (rfrDN g) two) (klTLift (rfrAt (succ (mul three g)))) (rf_at2 g h)
+    (@eq_congr Table Table (rfrTab (rfrDI g) (rfrDN g) one) (rfrAt (succ (mul three g))) klTLift (@eq_symm Table (rfrAt (succ (mul three g))) (rfrTab (rfrDI g) (rfrDN g) one) (rf_at1 g h)))
+theorem rf_eq_r (g : Nat) : Eq Nat (mul three g) (mul three g) := @eq_refl Nat (mul three g)
