@@ -64,6 +64,26 @@ def exercise(compiler, work):
             case('logic only', program + logic, mode)
             case("unwritten register", program + "theorem keep : out0 = in0 by affine\n", mode)
 
+    # A matching external artifact is not a proof about the source. These
+    # programs emit the same bytes because affine declarations are erased.
+    for mode in ((), ('--kind', 'form'), ('--kind', 'serialized'), ('--object', 'leaf')):
+        source.write_text(registers + proof)
+        run('reference from linked build', [*mode, 'A.form', 'artifact'], 'ok', True)
+        (work / 'good').write_bytes(output.read_bytes())
+        case('same bytes, stripped proof', registers, (*mode, '--reference', 'good'))
+        case('same bytes, false proof', registers + proof.replace('in1', 'in0'),
+             (*mode, '--reference', 'good'), 'reject', 'reject')
+
+    # Even a valid proof involving other snapshots cannot stand in for
+    # transport from an earlier model to this build's Form instructions.
+    for atom in ('@source', '@payload'):
+        claim = ('def Bytes : Type4 := forall (B : Type2) (L : Type3), '
+                 '(B -> B) -> (B -> B) -> B -> (B -> L -> L) -> L -> L\n'
+                 f'def snapshot : Bytes := {atom}\n'
+                 f'theorem kept (P : Bytes -> Prop) (h : P snapshot) : P {atom} := h\n')
+        for mode in ((), check, ('--proof-frame',)):
+            case(f'only {atom}', registers + claim, mode)
+
     image = (EXAMPLES / 'image.form').read_text()
     quote, marker, _ = image.partition('theorem sum :')
     if not marker or '@image' not in quote:
