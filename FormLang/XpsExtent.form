@@ -1,0 +1,79 @@
+import XpsLive
+
+# Word bounds for the masks, shifts, and upper endpoint test. The
+# powers stay symbolic throughout, including the high attribute bit.
+theorem smUnitNat : XWordNat sxUnit := xFourNat xLow xLowNat
+theorem smUnitPos (d : XShift) (law : XDouble d) : LtN zeroN (sxUnit d) :=
+  nat_le_trans 1 (xLow d) (sxUnit d) (xLowPositive d law) (xFourRaises xLow xLowNat d law)
+theorem smBelowBase {d : XShift} {x : Count} (law : XDouble d) (small : LeN x (xHigh d)) :
+    LtN x (xBase32 d) := nat_lt_of_le_of_lt x (succN (xHigh d)) (xBase32 d)
+      (nat_le_step x (xHigh d) small) (xBaseRoom d law)
+theorem smBasePos (d : XShift) (law : XDouble d) : LtN zeroN (xBase32 d) :=
+  @smBelowBase d zeroN law (xHighNat d law)
+theorem smLimitNat (d : XShift) (law : XDouble d) : IsCount (sxLimit d) :=
+  is_times (xHigh d) (xBase32 d) (xHighNat d law) (xBaseNat d law)
+theorem smLimitFits (d : XShift) (law : XDouble d) : LtN (sxLimit d) (sxWordBase d) :=
+  xOffsetStrict (xBaseNat d law) (smBasePos d law) (xHighNat d law)
+    (@smBelowBase d (xHigh d) law (nat_le_refl (xHigh d)))
+theorem smInWord {d : XShift} {x : Count} (law : XDouble d) (small : LeN x (xHigh d)) :
+    LtN x (sxWordBase d) :=
+  have hb : IsCount (xBase32 d) := xBaseNat d law;
+  have pos : LtN zeroN (xBase32 d) := smBasePos d law;
+  nat_le_trans (succN x) (xBase32 d) (sxWordBase d) (@smBelowBase d x law small)
+    (nat_add_zero (xBase32 d) hb (fun (y : Count) => LeN y (sxWordBase d))
+      (times_mono 1 (xBase32 d) (xBase32 d) xOne hb pos))
+
+def smBit31 (d : XShift) : Count := d (d (d (xFourMore (xFourMore xHigh) d)))
+theorem smBit31Nat (d : XShift) (law : XDouble d) : IsCount (smBit31 d) :=
+  let x := xFourMore (xFourMore xHigh) d;
+  have hx : IsCount x := xFourNat (xFourMore xHigh) (xFourNat xHigh xHighNat) d law;
+  xTwiceCount d law (d (d x)) (xTwiceCount d law (d x) (xTwiceCount d law x hx))
+theorem smHalfNat (d : XShift) (law : XDouble d) : IsCount (sxHalf d) :=
+  is_times (smBit31 d) (xBase32 d) (smBit31Nat d law) (xBaseNat d law)
+theorem smHalfDouble (d : XShift) (law : XDouble d) : EqN (timesI 2 (sxHalf d)) (sxWordBase d) :=
+  nat_congr (fun (v : Count) => timesI v (xBase32 d)) (addN (smBit31 d) (smBit31 d)) (xBase32 d)
+    (law (smBit31 d) (smBit31Nat d law))
+theorem smHalfPos (d : XShift) (law : XDouble d) : LtN zeroN (sxHalf d) :=
+  sxSplit (smHalfNat d law) (LtN zeroN (sxHalf d))
+    (fun (zero : EqN (sxHalf d) zeroN) =>
+      @sxPosNE (sxWordBase d) (@smInWord d zeroN law (xHighNat d law))
+        (smHalfDouble d law
+          (fun (v : Count) => EqN v zeroN) (nat_congr (timesI 2) (sxHalf d) zeroN zero))
+        (LtN zeroN (sxHalf d)))
+    (fun (pos : LtN zeroN (sxHalf d)) => pos)
+theorem smBit {d : XShift} {x bit low : Count} (law : XDouble d) (word : SXWord d x)
+    (hb : IsCount bit) (split : DivRem x (sxHalf d) bit low) : LeN bit 1 :=
+  sxCompare hb xOne (LeN bit 1) (fun (small : LeN bit 1) => small)
+    (fun (big : LtN 1 bit) =>
+      have n : IsCount (sxHalf d) := smHalfNat d law;
+      have le : LeN (timesI 2 (sxHalf d)) x := nat_le_trans (timesI 2 (sxHalf d)) (timesI bit (sxHalf d)) x
+        (times_mono 2 bit (sxHalf d) xByte2 n big) (divrem_low x (sxHalf d) bit low n split);
+      nat_not_lt_of_ge (sxWordBase d) x (sxModNat law)
+        (smHalfDouble d law (fun (v : Count) => LeN v x) le) (sxBound word) (LeN bit 1))
+
+# A strict increase stays strict after adding the same base page.
+theorem smStrict {a b c : Count} (ha : IsCount a) (lt : LtN b c) : LtN (addN a b) (addN a c) :=
+  nat_add_succ a b ha (fun (n : Count) => LeN n (addN a c))
+    (nat_add_le_add_left (succN b) c a ha lt)
+theorem smLive {a n : Count} (ha : IsCount a) (pos : LtN zeroN n) : LtN a (addN a n) :=
+  nat_add_zero a ha (fun (x : Count) => LtN x (addN a n)) (@smStrict a zeroN n ha pos)
+
+# SUB/CMOVB saturates at zero. With a positive page count the JA test
+# rejects exactly the mathematical endpoints above the limit. Equality
+# is allowed, including the one-past endpoint of the last physical page.
+theorem smExtent {lim a n : Count} (hl : IsCount lim) (ha : IsCount a) (hn : IsCount n)
+    (pos : LtN zeroN n) (Z : Prop)
+    (bad : forall (v : Count), subW lim a v -> LtN v n -> LtN lim (addN a n) -> Z)
+    (ok : forall (v : Count), subW lim a v -> LeN n v -> LeN (addN a n) lim -> Z) : Z :=
+  nat_le_total lim hl a ha Z
+    (fun (le : LeN lim a) => bad zeroN
+      (fun (P : Word) (z : LeN lim a -> P zeroN)
+        (s : forall (w : Count), IsCount w -> EqN (addN a w) lim -> P w) => z le) pos
+      (nat_lt_of_le_of_lt lim a (addN a n) le (@smLive a n ha pos)))
+    (fun (le : LeN a lim) => count_diff a lim ha le Z
+      (fun (v : Count) (hv : IsCount v) (eq : EqN (addN a v) lim) =>
+        have sub : subW lim a v := fun (P : Word) (z : LeN lim a -> P zeroN)
+          (s : forall (w : Count), IsCount w -> EqN (addN a w) lim -> P w) => s v hv eq;
+        sxCompare hn hv Z
+          (fun (room : LeN n v) => ok v sub room (eq (LeN (addN a n)) (nat_add_le_add_left n v a ha room)))
+          (fun (gt : LtN v n) => bad v sub gt (eq (fun (x : Count) => LtN x (addN a n)) (@smStrict a v n ha gt)))))
