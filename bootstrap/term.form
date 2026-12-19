@@ -999,13 +999,13 @@ if k >= 2499980 goto exhausted
 [k + 2] = [9903]
 k = k + 3
 # Besides pairs, the stack holds choice points (left, right, previous
-# choice top, previous fuel floor, 1) below the pairs of their arguments.
-# Pair entries are node pointers, so never 0 or 1. 9949 is the stack top
+# choice top, previous fuel floor, marker 1..3) below the pairs of their
+# arguments. Pair entries are node pointers, so never 0..3. 9949 is the stack top
 # just above the innermost choice point (0: none), 9932 the fuel floor of
 # its branch. When every pair above a choice point matched, it is dropped.
 lazy_pop:
 if [k - 1] == 0 goto lazy_done
-if [k - 1] != 1 goto lazy_step
+if [k - 1] > 3 goto lazy_step
 [9949] = [k - 3]
 [9932] = [k - 2]
 k = k - 5
@@ -1073,28 +1073,28 @@ goto lazy_same_args
 lazy_rigid:
 [9935] = 1
 if [a] != 9 goto lazy_major
-# Not nested: a choice point per recursor level backtracks exponentially
-# (pow2 n47 forced: 1.5 s to 83 s).
-if [9949] != 0 goto lazy_major
-# At most 8 such backtracks per declaration (9967): each burns up to the
-# branch's 4M fuel, and a goal that needs more is left to the nf
-# fallback as before.
+# Same recursor head: compare under a choice point (marker 2). If the
+# arguments fail, backtrack and unfold both sides (marker 3, a bounded
+# floor, see lazy_backtrack) instead of going to the nf fallback. This
+# keeps a shared stuck major folded: mmem (xm (xset T GP b)) p reduces
+# to mmem (xm T) p without evaluating T, one recursor level per nested
+# choice point. At most 8 backtracks per declaration (9967), so forcing
+# pow2 n47 stays at 1.4 s (83 s with one choice point per level).
 if [9967] >= 8 goto lazy_major
-# Same recursor head: if reducing restricted majors and comparing the
-# arguments fails, backtrack here and reduce majors as on the binder
-# path (values that are lambdas over a constructor too). This keeps a
-# shared stuck major folded: mmem (xm (xset T GP b)) p reduces to
-# mmem (xm T) p without evaluating T. The fallback runs only after a
-# failure, so success paths cost the same (X86Ex 5x slower otherwise).
+# Not inside a same-args choice point (marker 1): its own backtrack,
+# which unfolds the shared global head, is the cheaper recovery.
+p = [9949]
+if p == 0 goto lazy_rigid_push
+if [p - 1] == 1 goto lazy_major
+lazy_rigid_push:
 if k >= 2499980 goto exhausted
 [k] = node
 [k + 1] = [9941]
 [k + 2] = [9949]
 [k + 3] = [9932]
-[k + 4] = 1
+[k + 4] = 2
 k = k + 5
 [9949] = k
-[9968] = k
 if fuel < 8000000 goto lazy_major
 p = fuel - 4000000
 if p < [9932] goto lazy_major
@@ -1220,9 +1220,27 @@ k = k - 1
 goto lazy_drop
 lazy_backtrack:
 k = [9949]
-if k != [9968] goto lazy_backtrack_pop
-[9968] = 0
+if [k - 1] == 1 goto lazy_backtrack_pop
+if [k - 1] == 2 goto lazy_backtrack_recursor
+# 3: the bounded unfolding after a same-recursor backtrack failed too.
+[9949] = [k - 3]
+[9932] = [k - 2]
+k = k - 5
+goto lazy_fail
+lazy_backtrack_recursor:
+# Unfold both recursor sides under a frame of their own with a 1000000
+# fuel floor, so a pair that only the nf fallback decides pays a
+# bounded amount before it (KResetCheck 2x slower otherwise).
 [9967] = [9967] + 1
+[k - 1] = 3
+[9937] = 1
+node = [k - 5]
+[9941] = [k - 4]
+if fuel < 2000000 goto lazy_spines
+p = fuel - 1000000
+if p < [k - 2] goto lazy_spines
+[9932] = p
+goto lazy_spines
 lazy_backtrack_pop:
 node = [k - 5]
 [9941] = [k - 4]

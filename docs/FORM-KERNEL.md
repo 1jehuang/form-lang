@@ -542,9 +542,14 @@ which is not a refutation.
    against `mmem (xm T) p` reduces both outer majors and keeps the shared
    `T = tPu t0` folded instead of normalizing it (zz_fr stated directly:
    budget to 3.6 s, X64AbiW 6.1 s to 3.6 s). Reducing every major
-   eagerly made X86Ex 5x slower. The choice point is not nested and
-   backtracks at most 8 times per declaration: per recursor level it
-   made forcing `pow2 n47` exhaust in 83 s instead of 1.5 s (now 2.7 s).
+   eagerly made X86Ex 5x slower. A failing same-recursor comparison
+   unfolds both sides under its own 1M fuel floor before the nf
+   fallback; unbounded, that made KResetCheck 2x slower (9 s to 18 s).
+   Choice points nest one per recursor level, but not inside a
+   same-args choice point, whose head unfolding is the cheaper recovery
+   (nesting there made X86Ex 2x and RamReplayLoop 10x slower). At most 8
+   backtrack per declaration: uncapped, forcing `pow2 n47` exhausted in
+   83 s instead of 1.5 s.
    Regressions and mutants (no peel, no domain check)
    are in scripts/test-form-budget.py. Folded majors of an over-applied
    recursor (`execL (x1 i) t`, major at the recursor's arity, not last)
