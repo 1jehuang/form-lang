@@ -1,0 +1,85 @@
+import BinNat
+
+# Port of FormLang/Hardware/IntegerControl.lean (Intel SDM Vol. 2 ADD, Jcc):
+# 64-bit ADD and the CF/ZF/SF/OF projection used by unsigned and signed
+# comparisons. PF/AF, addressing, faults and fetch are not modeled.
+# A UInt64 is a binary N below 2^64. add64 truncates with lowK 64, so every
+# result is below 2^64 (lowK_below). sign reads bit 63, which for words below
+# 2^64 is exactly toNat >= 2^63.
+
+def icN4 : Nat := add two two
+def icN16 : Nat := add (add icN4 icN4) (add icN4 icN4)
+def icN64 : Nat := add (add icN16 icN16) (add icN16 icN16)
+def icN63 : Nat := pred icN64
+
+def Flags : Type := %type
+def mkFlags : Bit -> Bit -> Bit -> Bit -> Flags := %ctor
+def flagsRec : forall (C : Flags -> Type), (forall (c z s o : Bit), C (mkFlags c z s o)) -> forall (f : Flags), C f := %rec
+def flagsInd : forall (C : Flags -> Prop), (forall (c z s o : Bit), C (mkFlags c z s o)) -> forall (f : Flags), C f := %rec
+def fcf : Flags -> Bit := flagsRec (fun (f : Flags) => Bit) (fun (c z s o : Bit) => c)
+def fzf : Flags -> Bit := flagsRec (fun (f : Flags) => Bit) (fun (c z s o : Bit) => z)
+def fsf : Flags -> Bit := flagsRec (fun (f : Flags) => Bit) (fun (c z s o : Bit) => s)
+def fof : Flags -> Bit := flagsRec (fun (f : Flags) => Bit) (fun (c z s o : Bit) => o)
+
+def AddR : Type := %type
+def mkAddR : N -> Flags -> AddR := %ctor
+def addRRec : forall (C : AddR -> Type), (forall (v : N) (f : Flags), C (mkAddR v f)) -> forall (r : AddR), C r := %rec
+def arVal : AddR -> N := addRRec (fun (r : AddR) => N) (fun (v : N) (f : Flags) => v)
+def arFlags : AddR -> Flags := addRRec (fun (r : AddR) => Flags) (fun (v : N) (f : Flags) => f)
+
+def isZeroN : N -> Bit := fun (x : N) => neq x nz
+def sign : N -> Bit := fun (x : N) => low (shrK icN63 x)
+def bne : Bit -> Bit -> Bit := fun (a b : Bit) => notB (beqB a b)
+
+def add64 : N -> N -> AddR := fun (x y : N) =>
+  mkAddR (lowK icN64 (nadd x y))
+    (mkFlags (notB (isZeroN (shrK icN64 (nadd x y))))
+             (isZeroN (lowK icN64 (nadd x y)))
+             (sign (lowK icN64 (nadd x y)))
+             (andB (beqB (sign x) (sign y)) (bne (sign (lowK icN64 (nadd x y))) (sign x))))
+
+def Cond : Type := %type
+def czero : Cond := %ctor
+def cbelow : Cond := %ctor
+def cless : Cond := %ctor
+def cabove : Cond := %ctor
+def cgreater : Cond := %ctor
+def condRec : forall (C : Cond -> Type), C czero -> C cbelow -> C cless -> C cabove -> C cgreater -> forall (c : Cond), C c := %rec
+
+def taken : Flags -> Cond -> Bit := fun (f : Flags) (c : Cond) =>
+  condRec (fun (c : Cond) => Bit) (fzf f) (fcf f) (bne (fsf f) (fof f))
+    (andB (notB (fcf f)) (notB (fzf f)))
+    (andB (notB (fzf f)) (beqB (fsf f) (fof f))) c
+
+def nextRip : Flags -> Cond -> N -> N -> N := fun (f : Flags) (c : Cond) (fallthrough target : N) =>
+  pick N (taken f c) target fallthrough
+
+theorem branch_targets (f : Flags) (c : Cond) (pc dst : N) :
+    Or (Eq N (nextRip f c pc dst) pc) (Eq N (nextRip f c pc dst) dst) :=
+  bitInd (fun (b : Bit) => Or (Eq N (pick N b dst pc) pc) (Eq N (pick N b dst pc) dst))
+    (@or_inr (Eq N dst pc) (Eq N dst dst) (eq_refl dst))
+    (@or_inl (Eq N pc pc) (Eq N pc dst) (eq_refl pc))
+    (taken f c)
+
+theorem add64_below (x y : N) : Below (val (arVal (add64 x y))) (pow2 icN64) :=
+  lowK_below icN64 (nadd x y)
+
+def wMax : N := nsub (shlK icN64 (n1 nz)) (n1 nz)
+def wHalf : N := shlK icN63 (n1 nz)
+def wHalfM1 : N := nsub wHalf (n1 nz)
+def w8 : N := n0 (n0 (n0 (n1 nz)))
+def w16 : N := n0 w8
+
+# Results are compared by value with neq (lowK keeps leading zero bits) and
+# flags exactly. neq_sound turns each value check into Eq Nat on val.
+theorem ex_carry_val : Holds (neq (arVal (add64 wMax (n1 nz))) nz) by decide
+theorem ex_carry_flags : Eq Flags (arFlags (add64 wMax (n1 nz))) (mkFlags yes yes no no) :=
+  eq_refl (mkFlags yes yes no no)
+theorem ex_overflow_val : Holds (neq (arVal (add64 wHalfM1 (n1 nz))) wHalf) by decide
+theorem ex_overflow_flags : Eq Flags (arFlags (add64 wHalfM1 (n1 nz))) (mkFlags no no yes yes) :=
+  eq_refl (mkFlags no no yes yes)
+theorem ex_less : Eq N (nextRip (arFlags (add64 wHalfM1 (n1 nz))) cless w8 w16) w8 :=
+  eq_refl w8
+# Same-sign operands without overflow: 1 + 1 sets no flag.
+theorem ex_small_flags : Eq Flags (arFlags (add64 (n1 nz) (n1 nz))) (mkFlags no no no no) :=
+  eq_refl (mkFlags no no no no)

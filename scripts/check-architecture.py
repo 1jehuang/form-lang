@@ -53,13 +53,13 @@ def check(work, module):
                           capture_output=True, text=True)
 
 
-def main():
+def run_gates(gates):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         work = Path(tmp)
         shutil.copytree(ROOT / 'FormLang', work / 'FormLang',
                         ignore=shutil.ignore_patterns('*.lean', '*.olean', 'Architecture'))
         shutil.copy2(ROOT / 'form', work / 'form')
-        for module, decls, old, new, decl in GATES:
+        for module, decls, old, new, decl in gates:
             r = check(ROOT, module)
             out = r.stdout + r.stderr
             missing = [d for d in decls if f'checked {d} by ' not in out]
@@ -76,6 +76,10 @@ def main():
             if r.returncode == 0 or f'declaration {decl} failed type checking' not in out:
                 raise SystemExit(f'{module} mutant not rejected at {decl}: {out[-500:]}')
             print(f'{module}: {len(decls)} declarations checked, mutant rejected at {decl}')
+
+
+def main():
+    run_gates(GATES)
 
 
 if __name__ == '__main__':
