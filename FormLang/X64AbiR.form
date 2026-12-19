@@ -1,0 +1,25 @@
+import X64AbiW
+import X64Proof
+# Port of Backend/X64Abi.lean, part 3: wrapper_result and wrapper_correct.
+# Kept in its own leaf so X64AbiW stays a stable interface.
+
+# Lean `fnCode_ok` (inversion form): a successful fnCode is the prologue
+# followed by the lowered body with epilogue and ret.
+def FnOut : IL -> N -> XL -> Prop := fun (C : IL) (base : N) (Fc : XL) => forall (X : Prop),
+  (Eq Bit (xle W64 base) no -> forall (P : XL), Eq XLR (lowerA C (xlapp epi (x1 xret))) (xlrok P) ->
+    Eq XL Fc (xlapp (pro base) P) -> X) -> X
+def FnF : N -> XL -> XLR := fun (base : N) (b : XL) => xlrok (xlapp (pro base) b)
+theorem fn_inv_no (C : IL) (base : N) (Fc : XL) (hn : Eq Bit (xle W64 base) no)
+    (h : Eq XLR (xbind (lowerA C (xlapp epi (x1 xret))) (FnF base)) (xlrok Fc)) : FnOut C base Fc :=
+  fun (X : Prop) (k : Eq Bit (xle W64 base) no -> forall (P : XL), Eq XLR (lowerA C (xlapp epi (x1 xret))) (xlrok P) ->
+      Eq XL Fc (xlapp (pro base) P) -> X) =>
+    xbind_inv (FnF base) Fc (lowerA C (xlapp epi (x1 xret))) h X
+      (fun (b : XL) (hb : And (Eq XLR (lowerA C (xlapp epi (x1 xret))) (xlrok b)) (Eq XLR (FnF base b) (xlrok Fc))) =>
+        k hn b (@and_left (Eq XLR (lowerA C (xlapp epi (x1 xret))) (xlrok b)) (Eq XLR (FnF base b) (xlrok Fc)) hb)
+          (@eq_symm XL (xlapp (pro base) b) Fc
+            (@xlrok_inj (xlapp (pro base) b) Fc (@and_right (Eq XLR (lowerA C (xlapp epi (x1 xret))) (xlrok b)) (Eq XLR (FnF base b) (xlrok Fc)) hb))))
+theorem fn_inv (C : IL) (base : N) (Fc : XL) (h : Eq XLR (fnCode C base) (xlrok Fc)) : FnOut C base Fc :=
+  bitInd (fun (c : Bit) => Eq Bit (xle W64 base) c -> Eq XLR (pick XLR c xlrerr (xbind (lowerA C (xlapp epi (x1 xret))) (FnF base))) (xlrok Fc) -> FnOut C base Fc)
+    (fun (hy : Eq Bit (xle W64 base) yes) (e : Eq XLR xlrerr (xlrok Fc)) => @xlrerr_ne Fc e (FnOut C base Fc))
+    (fun (hn : Eq Bit (xle W64 base) no) (e : Eq XLR (xbind (lowerA C (xlapp epi (x1 xret))) (FnF base)) (xlrok Fc)) => fn_inv_no C base Fc hn e)
+    (xle W64 base) (eq_refl (xle W64 base)) h
