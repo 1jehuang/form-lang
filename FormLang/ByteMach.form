@@ -1,0 +1,124 @@
+import SysIsa
+import ByteNat
+
+# Port of Sys/ByteMem.lean, machine part: a byte-addressed machine with
+# loads/stores of width 1/2/4/8, structured control and an exact-cost
+# big-step semantics. Costs are SysIsa's native `Cost`. The byte base is a
+# parameter `B` (bytes: `b256`), see ByteNat.
+
+def Width : Type := %type
+def w8 : Width := %ctor
+def w16 : Width := %ctor
+def w32 : Width := %ctor
+def w64 : Width := %ctor
+def widthRec : forall (C : Width -> Type), C w8 -> C w16 -> C w32 -> C w64 -> forall (w : Width), C w := %rec
+def wBytes : Width -> Nat := widthRec (fun (w : Width) => Nat) one two four (add four four)
+def Aligned : Width -> Nat -> Prop := fun (w : Width) (a : Nat) => Eq Nat (md (wBytes w) a) zero
+
+def BSt : Type := %type
+def bst : (Nat -> Nat) -> Mem -> BSt := %ctor
+def bstRec : forall (C : BSt -> Type), (forall (r : Nat -> Nat) (m : Mem), C (bst r m)) -> forall (s : BSt), C s := %rec
+def bregs : BSt -> Nat -> Nat := bstRec (fun (s : BSt) => Nat -> Nat) (fun (r : Nat -> Nat) (m : Mem) => r)
+def bmem : BSt -> Mem := bstRec (fun (s : BSt) => Mem) (fun (r : Nat -> Nat) (m : Mem) => m)
+
+# Every cell holds a byte.
+def WF : Nat -> Mem -> Prop := fun (B : Nat) (m : Mem) => forall (x : Nat), Holds (leb (succ (m x)) B)
+
+def BBasic : Type := %type
+def bli : Nat -> Nat -> BBasic := %ctor
+def badd : Nat -> Nat -> Nat -> BBasic := %ctor
+def bsub : Nat -> Nat -> Nat -> BBasic := %ctor
+def bld : Width -> Nat -> Nat -> Nat -> BBasic := %ctor
+def bstr : Width -> Nat -> Nat -> Nat -> BBasic := %ctor
+def bfence : BBasic := %ctor
+def bbRec : forall (C : BBasic -> Type),
+  (forall (rd n : Nat), C (bli rd n)) -> (forall (rd a b : Nat), C (badd rd a b)) -> (forall (rd a b : Nat), C (bsub rd a b)) ->
+  (forall (w : Width) (sc rd ra : Nat), C (bld w sc rd ra)) -> (forall (w : Width) (sc ra rs : Nat), C (bstr w sc ra rs)) -> C bfence ->
+  forall (x : BBasic), C x := %rec
+def bbInd : forall (C : BBasic -> Prop),
+  (forall (rd n : Nat), C (bli rd n)) -> (forall (rd a b : Nat), C (badd rd a b)) -> (forall (rd a b : Nat), C (bsub rd a b)) ->
+  (forall (w : Width) (sc rd ra : Nat), C (bld w sc rd ra)) -> (forall (w : Width) (sc ra rs : Nat), C (bstr w sc ra rs)) -> C bfence ->
+  forall (x : BBasic), C x := %rec
+
+# Alignment precondition.
+def bok : BBasic -> BSt -> Prop := bbRec (fun (x : BBasic) => BSt -> Prop)
+  (fun (rd n : Nat) (s : BSt) => Truth) (fun (rd a b : Nat) (s : BSt) => Truth) (fun (rd a b : Nat) (s : BSt) => Truth)
+  (fun (w : Width) (sc rd ra : Nat) (s : BSt) => Aligned w (mulR sc (bregs s ra)))
+  (fun (w : Width) (sc ra rs : Nat) (s : BSt) => Aligned w (mulR sc (bregs s ra)))
+  (fun (s : BSt) => Truth)
+
+def bexec : Nat -> BBasic -> BSt -> BSt := fun (B : Nat) => bbRec (fun (x : BBasic) => BSt -> BSt)
+  (fun (rd n : Nat) (s : BSt) => bst (upd (bregs s) rd n) (bmem s))
+  (fun (rd a b : Nat) (s : BSt) => bst (upd (bregs s) rd (add (bregs s a) (bregs s b))) (bmem s))
+  (fun (rd a b : Nat) (s : BSt) => bst (upd (bregs s) rd (natSub (bregs s a) (bregs s b))) (bmem s))
+  (fun (w : Width) (sc rd ra : Nat) (s : BSt) => bst (upd (bregs s) rd (rdLE B (wBytes w) (bmem s) (mulR sc (bregs s ra)))) (bmem s))
+  (fun (w : Width) (sc ra rs : Nat) (s : BSt) => bst (bregs s) (wrLE B (wBytes w) (bmem s) (mulR sc (bregs s ra)) (bregs s rs)))
+  (fun (s : BSt) => s)
+
+def bbcost : BBasic -> Cost := bbRec (fun (x : BBasic) => Cost)
+  (fun (rd n : Nat) => mk one zero zero zero zero) (fun (rd a b : Nat) => mk one zero zero zero zero) (fun (rd a b : Nat) => mk one zero zero zero zero)
+  (fun (w : Width) (sc rd ra : Nat) => mk one one zero zero zero) (fun (w : Width) (sc ra rs : Nat) => mk one zero one zero zero)
+  (mk one zero zero zero one)
+
+# Stores keep memory well formed (ByteMem `bexec_wf`).
+def WrWF : Nat -> Mem -> Nat -> Prop := fun (B : Nat) (m : Mem) (k : Nat) =>
+  forall (a v : Nat), WF B (wrLE B k m a v)
+theorem wrLE_wf (B : Nat) (hB : Holds (leb one B)) (m : Mem) (h : WF B m) : forall (k : Nat), WrWF B m k :=
+  natInd (WrWF B m) (fun (a v : Nat) => h)
+    (fun (k : Nat) (ih : WrWF B m k) (a v : Nat) (x : Nat) =>
+      bn_eq_or_ne a x (Holds (leb (succ (upd (wrLE B k m (succ a) (dv B v)) a (md B v) x)) B))
+        (fun (e : Eq Nat a x) =>
+          @eq_subst Nat a x (fun (z : Nat) => Holds (leb (succ (upd (wrLE B k m (succ a) (dv B v)) a (md B v) z)) B)) e
+            (@eq_subst Nat (md B v) (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a) (fun (z : Nat) => Holds (leb (succ z) B))
+              (@eq_symm Nat (upd (wrLE B k m (succ a) (dv B v)) a (md B v) a) (md B v) (bn_upd_hit (wrLE B k m (succ a) (dv B v)) a (md B v)))
+              (byte_lt B hB v)))
+        (fun (ne : Eq Nat a x -> Falsity) =>
+          @eq_subst Nat (wrLE B k m (succ a) (dv B v) x) (upd (wrLE B k m (succ a) (dv B v)) a (md B v) x) (fun (z : Nat) => Holds (leb (succ z) B))
+            (@eq_symm Nat (upd (wrLE B k m (succ a) (dv B v)) a (md B v) x) (wrLE B k m (succ a) (dv B v) x) (bn_upd_miss (wrLE B k m (succ a) (dv B v)) a (md B v) x ne))
+            (ih (succ a) (dv B v) x)))
+theorem bexec_wf (B : Nat) (hB : Holds (leb one B)) : forall (b : BBasic), forall (s : BSt), WF B (bmem s) -> WF B (bmem (bexec B b s)) :=
+  bbInd (fun (b : BBasic) => forall (s : BSt), WF B (bmem s) -> WF B (bmem (bexec B b s)))
+    (fun (rd n : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (rd a b : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (rd a b : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (w : Width) (sc rd ra : Nat) (s : BSt) (h : WF B (bmem s)) => h)
+    (fun (w : Width) (sc ra rs : Nat) (s : BSt) (h : WF B (bmem s)) =>
+      wrLE_wf B hB (bmem s) h (wBytes w) (mulR sc (bregs s ra)) (bregs s rs))
+    (fun (s : BSt) (h : WF B (bmem s)) => h)
+
+# Structured statements and the exact-cost big-step semantics.
+def BStmt : Type := %type
+def sbasic : BBasic -> BStmt := %ctor
+def sseq : BStmt -> BStmt -> BStmt := %ctor
+def sifz : Nat -> BStmt -> BStmt -> BStmt := %ctor
+def swhile : Nat -> BStmt -> BStmt := %ctor
+def stmtRec : forall (C : BStmt -> Type), (forall (b : BBasic), C (sbasic b)) ->
+  (forall (s t : BStmt), C s -> C t -> C (sseq s t)) -> (forall (r : Nat) (s t : BStmt), C s -> C t -> C (sifz r s t)) ->
+  (forall (r : Nat) (s : BStmt), C s -> C (swhile r s)) -> forall (x : BStmt), C x := %rec
+
+def NZ : Nat -> Prop := fun (n : Nat) => Eq Nat n zero -> Falsity
+def BEval : Nat -> BStmt -> BSt -> BSt -> Cost -> Prop := fun (B : Nat) (p : BStmt) (s0 : BSt) (s1 : BSt) (c : Cost) =>
+  forall (R : BStmt -> BSt -> BSt -> Cost -> Prop),
+    (forall (b : BBasic) (st : BSt), bok b st -> R (sbasic b) st (bexec B b st) (bbcost b)) ->
+    (forall (s t : BStmt) (st st1 st2 : BSt) (c1 c2 : Cost), R s st st1 c1 -> R t st1 st2 c2 -> R (sseq s t) st st2 (cadd c1 c2)) ->
+    (forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : Cost), Eq Nat (bregs st r) zero -> R s st st2 c -> R (sifz r s t) st st2 (cadd brC c)) ->
+    (forall (r : Nat) (s t : BStmt) (st st2 : BSt) (c : Cost), NZ (bregs st r) -> R t st st2 c -> R (sifz r s t) st st2 (cadd (cadd brC c) brC)) ->
+    (forall (r : Nat) (s : BStmt) (st : BSt), Eq Nat (bregs st r) zero -> R (swhile r s) st st brC) ->
+    (forall (r : Nat) (s : BStmt) (st st1 st2 : BSt) (c1 c2 : Cost), NZ (bregs st r) -> R s st st1 c1 -> R (swhile r s) st1 st2 c2 ->
+      R (swhile r s) st st2 (cadd (cadd (cadd brC c1) brC) c2)) ->
+    R p s0 s1 c
+
+# A misaligned access has no run (ByteMem `misaligned_stuck`).
+def OkIfBasic : BStmt -> BSt -> Prop := stmtRec (fun (x : BStmt) => BSt -> Prop)
+  (fun (b : BBasic) (st : BSt) => bok b st)
+  (fun (s t : BStmt) (x y : BSt -> Prop) (st : BSt) => Truth)
+  (fun (r : Nat) (s t : BStmt) (x y : BSt -> Prop) (st : BSt) => Truth)
+  (fun (r : Nat) (s : BStmt) (x : BSt -> Prop) (st : BSt) => Truth)
+theorem misaligned_stuck (B : Nat) (b : BBasic) (st st2 : BSt) (c : Cost) (h : bok b st -> Falsity) (e : BEval B (sbasic b) st st2 c) : Falsity :=
+  h (e (fun (p : BStmt) (s0 s1 : BSt) (c0 : Cost) => OkIfBasic p s0)
+    (fun (b2 : BBasic) (st0 : BSt) (o : bok b2 st0) => o)
+    (fun (s t : BStmt) (a b3 d : BSt) (c1 c2 : Cost) (x : OkIfBasic s a) (y : OkIfBasic t b3) => truth)
+    (fun (r : Nat) (s t : BStmt) (a d : BSt) (c1 : Cost) (z : Eq Nat (bregs a r) zero) (x : OkIfBasic s a) => truth)
+    (fun (r : Nat) (s t : BStmt) (a d : BSt) (c1 : Cost) (z : NZ (bregs a r)) (x : OkIfBasic t a) => truth)
+    (fun (r : Nat) (s : BStmt) (a : BSt) (z : Eq Nat (bregs a r) zero) => truth)
+    (fun (r : Nat) (s : BStmt) (a b3 d : BSt) (c1 c2 : Cost) (z : NZ (bregs a r)) (x : OkIfBasic s a) (y : OkIfBasic (swhile r s) b3) => truth))
