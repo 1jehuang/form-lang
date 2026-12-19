@@ -318,6 +318,12 @@ GATES = [
      'def ffrReg : N := GP',
      'def ffrReg : N := RSP',
      'ex_ffr'),
+    ('X64ScrubX',
+     ['x86_prefix', 'access', 'at_ret', 'sc_closed', 'sc_step', 'sc_fetch'],
+     # The PC 7 store writes the counter register instead of zero, so the fetch dispatch must reject.
+     '  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR10) (xlcons (xlea sR3 sR3 sR0)',
+     '  (xlcons (xtest sR11) (xlcons (xjz (ofNat sc10)) (xlcons (xleaS sR14 GP sR3) (xlcons (xst sR14 sR11) (xlcons (xlea sR3 sR3 sR0)',
+     'sc_fetch'),
     ('NatKServiceRecovery',
      ['sr_malformed', 'sr_refused', 'sr_admission', 'sr_deny', 'sr_refuse_session', 'sr_debited', 'sr_j_admission',
       'sr_j_cancelled', 'sr_j_executed', 'sr_j_ledger', 'sr_offline', 'sr_recovered', 'sr_quarantined',
