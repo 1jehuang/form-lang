@@ -29,6 +29,7 @@ def run(kit, *args, error=None, executable='./form'):
     if (result.returncode != (0 if error is None else 1) or
             (error is not None and error not in result.stderr)):
         raise AssertionError((args, result.returncode, result.stdout[-500:], result.stderr))
+    return result.stdout
 
 
 def git(*args):
@@ -315,6 +316,28 @@ def indexed_control(work, kit):
     print('PASS indexed proof tutorial, wrong tail index rejected', flush=True)
 
 
+def reset_control(kit):
+    # Both faults leave every instruction and row theorem untouched. Check
+    # the statements against the actual proofs in a private extracted copy.
+    root = 'FormLang/KernelReset.form'
+    log = run(kit, '--check', root)
+    if log.splitlines().count('checked reset_contract by term') != 1:
+        raise AssertionError('missing checked reset contract')
+    for module, old, new, failed in [
+            ('ResetCost', 'addN 5 (timesI n 5)', 'addN 4 (timesI n 5)', 'resetPrice'),
+            ('ResetRange', 'LtN j (addN b n)', 'LeN j (addN b n)', 'resetEmpty')]:
+        path = kit/'FormLang'/f'{module}.form'
+        text = path.read_text(encoding='ascii')
+        if old not in text:
+            raise AssertionError(f'missing reset mutation: {old}')
+        try:
+            path.write_text(text.replace(old, new), encoding='ascii')
+            run(kit, '--check', root, error=f'{failed} failed type checking')
+        finally:
+            path.write_text(text, encoding='ascii')
+    print('PASS reset contract, missing final test charge and inclusive end rejected', flush=True)
+
+
 def architecture_control(work, kit):
     # Use exactly the two files and pin shipped to a user of the extracted kit.
     doc = (kit/'README.md').read_bytes().split(b'## Require an architecture check\n')[1]
@@ -457,6 +480,7 @@ def test(work):
     with subprocess.Popen(['./form', '--package', 'KIT.sha256', '../repacked'],
                           cwd=kit, env={}) as repack:
         try:
+            reset_control(copy)
             codec_controls(work, kit, match[1])
             refuse(copy, work)
             if (repack.wait(timeout=1200) or (work/'repacked').read_bytes() != data or
