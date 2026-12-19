@@ -1,0 +1,176 @@
+import TsoSC
+import TsoRust
+
+# M4.3: structural certification and exact fence-deletion witnesses
+# (port of FormLang/Sys/TsoFence.lean).
+# Failure of a fast sufficient condition is NOT proof of necessity. For a
+# finite litmus, `Witness` states precisely a new observation from deleting one
+# fence, holding all other code fixed. It does not minimize a program or justify
+# deleting several individually redundant fences at once.
+
+# ---- `check (init ps)` is the scan of every program from a clean mark.
+def AllScan : Progs -> Bit := progsRec (fun (x : Progs) => Bit) yes (fun (p : Ops) (t : Progs) (r : Bit) => andB (scan p mclean) r)
+def InitG : Progs -> Prop := fun (ps : Progs) => Eq Bit (check (init ps)) (AllScan ps)
+def progsInd_ : forall (C : Progs -> Prop), C pnil -> (forall (h : Ops) (t : Progs), C t -> C (pcons h t)) -> forall (l : Progs), C l := %rec
+theorem init_iff : forall (ps : Progs), InitG ps :=
+  progsInd_ InitG (eq_refl yes)
+    (fun (p : Ops) (t : Progs) (ih : InitG t) =>
+      @eq_congr Bit Bit (check (init t)) (AllScan t) (fun (x : Bit) => andB (scan p mclean) x) ih)
+
+# ---- Lift the scan through the same projected-block contract as TsoRust.
+theorem rust_claim (sc : ScStore) (emit : AList -> Ops) (ps : ABlocks) (ok : Holds (check (init (progsOf (model sc) ps)))) (d : Cfg)
+    (h : Contract sc emit) (fin : Final d) : Iff (Reach (init (progsOf emit ps)) d) (Runs (init (progsOf emit ps)) d) :=
+  @eq_subst Progs (progsOf (model sc) ps) (progsOf emit ps) (fun (q : Progs) => Iff (Reach (init q) d) (Runs (init q) d))
+    (@eq_symm Progs (progsOf emit ps) (progsOf (model sc) ps) (progs_eq sc emit h ps))
+    (final_iff (init (progsOf (model sc) ps)) d ok fin)
+
+# Sufficient at the projected machine boundary, not a Rust source-order rule.
+# No ordinary store can leave a buffer pending at a later load.
+def storeIndP : forall (C : StoreOrder -> Prop), C srelaxed -> C srelease -> C sseqCst -> forall (o : StoreOrder), C o := %rec
+def fenceIndP : forall (C : FenceOrder -> Prop), C facquire -> C frelease -> C facqRel -> C fseqCst -> forall (o : FenceOrder), C o := %rec
+def atomicInd : forall (C : Atomic -> Prop),
+  (forall (o : LoadOrder) (d a : Nat), C (aload o d a)) ->
+  (forall (o : StoreOrder) (a s t : Nat), C (astore o a s t)) ->
+  (forall (o : RmwOrder) (d a s : Nat), C (aswap o d a s)) ->
+  (forall (o : RmwOrder) (f : LoadOrder) (d a e n : Nat), C (acas o f d a e n)) ->
+  (forall (o : RmwOrder) (d a s : Nat), C (afetchAdd o d a s)) ->
+  (forall (o : FenceOrder), C (afence o)) ->
+  forall (x : Atomic), C x := %rec
+def alistInd : forall (C : AList -> Prop), C anil -> (forall (h : Atomic) (t : AList), C t -> C (acons h t)) -> forall (l : AList), C l := %rec
+def ablocksInd : forall (C : ABlocks -> Prop), C bknil -> (forall (h : AList) (t : ABlocks), C t -> C (bkcons h t)) -> forall (l : ABlocks), C l := %rec
+
+def drainsStore : Atomic -> Prop := atomicRec (fun (x : Atomic) => Prop)
+  (fun (o : LoadOrder) (d a : Nat) => Truth)
+  (fun (o : StoreOrder) (a s t : Nat) => storeRec (fun (x : StoreOrder) => Prop) Falsity Falsity Truth o)
+  (fun (o : RmwOrder) (d a s : Nat) => Truth)
+  (fun (o : RmwOrder) (f : LoadOrder) (d a e n : Nat) => Truth)
+  (fun (o : RmwOrder) (d a s : Nat) => Truth)
+  (fun (o : FenceOrder) => Truth)
+def AllA : AList -> Prop := alistRec (fun (x : AList) => Prop) Truth (fun (h : Atomic) (t : AList) (r : Prop) => And (drainsStore h) r)
+def AllB : ABlocks -> Prop := blocksRec (fun (x : ABlocks) => Prop) Truth (fun (h : AList) (t : ABlocks) (r : Prop) => And (AllA h) r)
+
+def OneG : ScStore -> Atomic -> Prop := fun (sc : ScStore) (x : Atomic) =>
+  forall (q : Ops), drainsStore x -> Holds (scan q mclean) -> Holds (scan (oappend (lower sc x) q) mclean)
+theorem one_drained (sc : ScStore) : forall (x : Atomic), OneG sc x :=
+  atomicInd (OneG sc)
+    (fun (o : LoadOrder) (d a : Nat) (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+    (fun (o : StoreOrder) (a s t : Nat) =>
+      storeIndP (fun (o : StoreOrder) => OneG sc (astore o a s t))
+        (fun (q : Ops) (u : Falsity) (h : Holds (scan q mclean)) => u (Holds (scan (oappend (lower sc (astore srelaxed a s t)) q) mclean)))
+        (fun (q : Ops) (u : Falsity) (h : Holds (scan q mclean)) => u (Holds (scan (oappend (lower sc (astore srelease a s t)) q) mclean)))
+        (scInd (fun (sc : ScStore) => OneG sc (astore sseqCst a s t))
+          (fun (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+          (fun (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h) sc) o)
+    (fun (o : RmwOrder) (d a s : Nat) (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+    (fun (o : RmwOrder) (f : LoadOrder) (d a e n : Nat) (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+    (fun (o : RmwOrder) (d a s : Nat) (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+    (fenceIndP (fun (o : FenceOrder) => OneG sc (afence o))
+      (fun (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+      (fun (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+      (fun (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h)
+      (fun (q : Ops) (u : Truth) (h : Holds (scan q mclean)) => h))
+
+def BlockG : ScStore -> AList -> Prop := fun (sc : ScStore) (l : AList) => AllA l -> Holds (scan (model sc l) mclean)
+theorem block_drained (sc : ScStore) : forall (l : AList), BlockG sc l :=
+  alistInd (BlockG sc) (fun (u : Truth) => decide)
+    (fun (x : Atomic) (t : AList) (ih : BlockG sc t) (a : And (drainsStore x) (AllA t)) =>
+      one_drained sc x (model sc t) (@and_left (drainsStore x) (AllA t) a) (ih (@and_right (drainsStore x) (AllA t) a)))
+
+def RustG : ScStore -> ABlocks -> Prop := fun (sc : ScStore) (ps : ABlocks) => AllB ps -> Holds (AllScan (progsOf (model sc) ps))
+theorem rust_scan (sc : ScStore) : forall (ps : ABlocks), RustG sc ps :=
+  ablocksInd (RustG sc) (fun (u : Truth) => decide)
+    (fun (b : AList) (t : ABlocks) (ih : RustG sc t) (a : And (AllA b) (AllB t)) =>
+      and_holds (scan (model sc b) mclean) (AllScan (progsOf (model sc) t))
+        (block_drained sc b (@and_left (AllA b) (AllB t) a)) (ih (@and_right (AllA b) (AllB t) a)))
+
+theorem rust_drained (sc : ScStore) (ps : ABlocks) (ok : AllB ps) : Holds (check (init (progsOf (model sc) ps))) :=
+  @eq_subst Bit (AllScan (progsOf (model sc) ps)) (check (init (progsOf (model sc) ps))) Holds
+    (@eq_symm Bit (check (init (progsOf (model sc) ps))) (AllScan (progsOf (model sc) ps)) (init_iff (progsOf (model sc) ps)))
+    (rust_scan sc ps ok)
+
+theorem rust_drained_iff (sc : ScStore) (ps : ABlocks) (ok : AllB ps) (d : Cfg) (fin : Final d) :
+    Iff (Reach (init (progsOf (model sc) ps)) d) (Runs (init (progsOf (model sc) ps)) d) :=
+  final_iff (init (progsOf (model sc) ps)) d (rust_drained sc ps ok) fin
+
+# ---- One distinguished MFENCE insertion point, with arbitrary initial
+# registers, other threads and memory. A terminating baseline avoids vacuity.
+def tappend : Ths -> Ths -> Ths := fun (l k : Ths) => thsRec (fun (x : Ths) => Ths) k (fun (h : Th) (t r : Ths) => tcons h r) l
+def siteCfg : Ths -> Ops -> Ops -> Ths -> Heap -> Heap -> Bit -> Cfg := fun (left : Ths) (pre post : Ops) (right : Ths) (regs m : Heap) (keep : Bit) =>
+  mkCfg (tappend left (tcons (mkTh (oappend pre (oappend (pick Ops keep (ops1 mfence) onil) post)) regs bnil) right)) m
+# Observation: register 4 of CPUs 0 and 1.
+def Obs : Nat -> Nat -> Cfg -> Prop := fun (a b : Nat) (d : Cfg) => And (EqNat (reg d zero four) a) (EqNat (reg d one four) b)
+def Any : Cfg -> Prop := fun (d : Cfg) => Truth
+# `(a, b)` is a witness iff the fenced baseline terminates, deleting the fence
+# reaches a final state observing `(a, b)`, and the baseline never does.
+def Witness : Ths -> Ops -> Ops -> Ths -> Heap -> Heap -> Nat -> Nat -> Prop :=
+  fun (left : Ths) (pre post : Ops) (right : Ths) (regs m : Heap) (a b : Nat) =>
+    And (SomeFinal (siteCfg left pre post right regs m yes) Any)
+      (And (SomeFinal (siteCfg left pre post right regs m no) (Obs a b))
+        (forall (d : Cfg), Reach (siteCfg left pre post right regs m yes) d -> Final d -> Not (Obs a b d)))
+
+def anyB : Cfg -> Bit := fun (d : Cfg) => yes
+theorem sound_any : forall (d : Cfg), Holds (anyB d) -> Any d := fun (d : Cfg) (h : Holds yes) => truth
+
+# Each Dekker fence independently excludes a real forbidden outcome.
+def thX : Th := mkTh (ocons stX (ocons mfence (ops1 (ldY four)))) r0 bnil
+def thY : Th := mkTh (ocons stY (ocons mfence (ops1 (ldX four)))) r0 bnil
+def m0 : Heap := fun (k : Nat) => zero
+def sbFF : Cfg := sb (ops1 mfence) (ops1 mfence)
+theorem chkBase : Holds (chkEx anyB (measure sbFF) sbFF) by decide
+theorem base_final : SomeFinal sbFF Any := exists_final_of_check Any anyB sound_any (measure sbFF) sbFF chkBase
+theorem chkSecond : Holds (chkEx bothZeroB (measure (sb onil (ops1 mfence))) (sb onil (ops1 mfence))) by decide
+theorem sb_second_fence_observed : SomeFinal (sb onil (ops1 mfence)) bothZero :=
+  exists_final_of_check bothZero bothZeroB sound_bothZero (measure (sb onil (ops1 mfence))) (sb onil (ops1 mfence)) chkSecond
+
+theorem dekker_first_needed : Witness tnil (ops1 stX) (ops1 (ldY four)) (tcons thY tnil) r0 m0 zero zero :=
+  @and_intro (SomeFinal sbFF Any) (And (SomeFinal (sb onil (ops1 mfence)) bothZero) (forall (d : Cfg), Reach sbFF d -> Final d -> Not (bothZero d)))
+    base_final
+    (@and_intro (SomeFinal (sb onil (ops1 mfence)) bothZero) (forall (d : Cfg), Reach sbFF d -> Final d -> Not (bothZero d))
+      sb_second_fence_observed sb_mfence_forbidden)
+theorem dekker_second_needed : Witness (tcons thX tnil) (ops1 stY) (ops1 (ldX four)) tnil r0 m0 zero zero :=
+  @and_intro (SomeFinal sbFF Any) (And (SomeFinal (sb (ops1 mfence) onil) bothZero) (forall (d : Cfg), Reach sbFF d -> Final d -> Not (bothZero d)))
+    base_final
+    (@and_intro (SomeFinal (sb (ops1 mfence) onil) bothZero) (forall (d : Cfg), Reach sbFF d -> Final d -> Not (bothZero d))
+      sb_one_fence_observed sb_mfence_forbidden)
+
+# ---- Regression: the checker's verdicts on the litmus set.
+theorem reg_sb : Holds (notB (check (sb onil onil))) by decide
+theorem reg_sb1 : Holds (notB (check (sb (ops1 mfence) onil))) by decide
+theorem reg_sbX : Holds (check sbX) by decide
+theorem reg_sbC : Holds (check sbC) by decide
+theorem reg_scan1 : Holds (scan (ops2 stX (ldX four)) mclean) by decide
+theorem reg_scan2 : Holds (notB (scan (ocons stX (ops2 (basic (li one one)) (ldX four))) mclean)) by decide
+theorem reg_scan3 : Holds (notB (scan (ocons stX (ops2 (ldX one) (ldX four))) mclean)) by decide
+theorem reg_scan4 : Holds (scan (ocons stX (ops2 (xadd five one three) (ldY four))) mclean) by decide
+
+# ---- The same syntactic hazard in isolation does not require a fence:
+# no observation is a witness.
+def solo : Bit -> Cfg := siteCfg tnil (ops1 stX) (ops1 (ldY four)) tnil r0 m0
+theorem chkSoloAll : Holds (chkAll bothZeroB (measure (solo no)) (solo no)) by decide
+theorem chkSoloEx : Holds (chkEx bothZeroB (measure (solo yes)) (solo yes)) by decide
+theorem eqn_trans (x y z : Nat) (h : EqNat x y) (k : EqNat y z) : EqNat x z := k (fun (w : Nat) => EqNat x w) h
+theorem eqn_symm (x y : Nat) (h : EqNat x y) : EqNat y x := h (fun (w : Nat) => EqNat w x) (eqNat_refl x)
+def ObsSame : Cfg -> Cfg -> Nat -> Nat -> Prop := fun (d e : Cfg) (a b : Nat) => Obs a b d -> bothZero d -> bothZero e -> Obs a b e
+theorem obs_same (d e : Cfg) (a b : Nat) : ObsSame d e a b :=
+  fun (o : Obs a b d) (zd : bothZero d) (ze : bothZero e) =>
+    @and_intro (EqNat (reg e zero four) a) (EqNat (reg e one four) b)
+      (eqn_trans (reg e zero four) zero a (@and_left (EqNat (reg e zero four) zero) (EqNat (reg e one four) zero) ze)
+        (eqn_trans zero (reg d zero four) a (eqn_symm (reg d zero four) zero (@and_left (EqNat (reg d zero four) zero) (EqNat (reg d one four) zero) zd))
+          (@and_left (EqNat (reg d zero four) a) (EqNat (reg d one four) b) o)))
+      (eqn_trans (reg e one four) zero b (@and_right (EqNat (reg e zero four) zero) (EqNat (reg e one four) zero) ze)
+        (eqn_trans zero (reg d one four) b (eqn_symm (reg d one four) zero (@and_right (EqNat (reg d zero four) zero) (EqNat (reg d one four) zero) zd))
+          (@and_right (EqNat (reg d zero four) a) (EqNat (reg d one four) b) o)))
+theorem solo_redundant (a b : Nat) (w : Witness tnil (ops1 stX) (ops1 (ldY four)) tnil r0 m0 a b) : Falsity :=
+  @and_left (SomeFinal (solo no) (Obs a b)) (forall (d : Cfg), Reach (solo yes) d -> Final d -> Not (Obs a b d))
+    (@and_right (SomeFinal (solo yes) Any) (And (SomeFinal (solo no) (Obs a b)) (forall (d : Cfg), Reach (solo yes) d -> Final d -> Not (Obs a b d))) w)
+    Falsity
+    (fun (d : Cfg) (p : And (Reach (solo no) d) (And (Final d) (Obs a b d))) =>
+      exists_final_of_check bothZero bothZeroB sound_bothZero (measure (solo yes)) (solo yes) chkSoloEx Falsity
+        (fun (e : Cfg) (q : And (Reach (solo yes) e) (And (Final e) (bothZero e))) =>
+          @and_right (SomeFinal (solo no) (Obs a b)) (forall (d : Cfg), Reach (solo yes) d -> Final d -> Not (Obs a b d))
+            (@and_right (SomeFinal (solo yes) Any) (And (SomeFinal (solo no) (Obs a b)) (forall (d : Cfg), Reach (solo yes) d -> Final d -> Not (Obs a b d))) w)
+            e (@and_left (Reach (solo yes) e) (And (Final e) (bothZero e)) q) (@and_left (Final e) (bothZero e) (@and_right (Reach (solo yes) e) (And (Final e) (bothZero e)) q))
+            (obs_same d e a b (@and_right (Final d) (Obs a b d) (@and_right (Reach (solo no) d) (And (Final d) (Obs a b d)) p))
+              (forall_final_of_check bothZero bothZeroB sound_bothZero (solo no) (measure (solo no)) chkSoloAll d
+                (@and_left (Reach (solo no) d) (And (Final d) (Obs a b d)) p) (@and_left (Final d) (Obs a b d) (@and_right (Reach (solo no) d) (And (Final d) (Obs a b d)) p)))
+              (@and_right (Final e) (bothZero e) (@and_right (Reach (solo yes) e) (And (Final e) (bothZero e)) q)))))

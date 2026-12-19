@@ -27,11 +27,13 @@ def frelease : FenceOrder := %ctor
 def facqRel : FenceOrder := %ctor
 def fseqCst : FenceOrder := %ctor
 def fenceRec : forall (C : FenceOrder -> Type), C facquire -> C frelease -> C facqRel -> C fseqCst -> forall (o : FenceOrder), C o := %rec
-def ScStore : Type := %type
-def exchange : ScStore := %ctor
-def movFence : ScStore := %ctor
-def scRec : forall (C : ScStore -> Type), C exchange -> C movFence -> forall (s : ScStore), C s := %rec
-def scInd : forall (C : ScStore -> Prop), C exchange -> C movFence -> forall (s : ScStore), C s := %rec
+# SeqCst-store strategy, encoded as a Bit (yes = xchg, no = mov+mfence) to stay
+# within the checker's 32-inductive environment cap when imported with TsoSC.
+def ScStore : Type := Bit
+def exchange : ScStore := yes
+def movFence : ScStore := no
+def scRec : forall (C : ScStore -> Type), C exchange -> C movFence -> forall (s : ScStore), C s := bitRec
+def scInd : forall (C : ScStore -> Prop), C exchange -> C movFence -> forall (s : ScStore), C s := bitInd
 
 def Atomic : Type := %type
 def aload : LoadOrder -> Nat -> Nat -> Atomic := %ctor
@@ -55,11 +57,11 @@ def anil : AList := %ctor
 def acons : Atomic -> AList -> AList := %ctor
 def alistRec : forall (C : AList -> Type), C anil -> (forall (h : Atomic) (t : AList), C t -> C (acons h t)) -> forall (l : AList), C l := %rec
 def aappend : AList -> AList -> AList := fun (l k : AList) => alistRec (fun (x : AList) => AList) k (fun (h : Atomic) (t r : AList) => acons h r) l
-def Blocks : Type := %type
-def bknil : Blocks := %ctor
-def bkcons : AList -> Blocks -> Blocks := %ctor
-def blocksInd : forall (C : Blocks -> Prop), C bknil -> (forall (h : AList) (t : Blocks), C t -> C (bkcons h t)) -> forall (l : Blocks), C l := %rec
-def blocksRec : forall (C : Blocks -> Type), C bknil -> (forall (h : AList) (t : Blocks), C t -> C (bkcons h t)) -> forall (l : Blocks), C l := %rec
+def ABlocks : Type := %type
+def bknil : ABlocks := %ctor
+def bkcons : AList -> ABlocks -> ABlocks := %ctor
+def blocksInd : forall (C : ABlocks -> Prop), C bknil -> (forall (h : AList) (t : ABlocks), C t -> C (bkcons h t)) -> forall (l : ABlocks), C l := %rec
+def blocksRec : forall (C : ABlocks -> Type), C bknil -> (forall (h : AList) (t : ABlocks), C t -> C (bkcons h t)) -> forall (l : ABlocks), C l := %rec
 
 # Store lowering for a given SeqCst-store strategy.
 def lowerStore : ScStore -> StoreOrder -> Nat -> Nat -> Nat -> Ops := fun (sc : ScStore) (o : StoreOrder) (a s t : Nat) =>
@@ -79,22 +81,22 @@ def flatWith : (Atomic -> Ops) -> AList -> Ops := fun (f : Atomic -> Ops) (l : A
 
 def Emitter : Type := AList -> Ops
 def model : ScStore -> AList -> Ops := fun (sc : ScStore) => flatWith (lower sc)
-def progsOf : (AList -> Ops) -> Blocks -> Progs := fun (e : AList -> Ops) (l : Blocks) =>
-  blocksRec (fun (x : Blocks) => Progs) pnil (fun (h : AList) (t : Blocks) (r : Progs) => pcons (e h) r) l
+def progsOf : (AList -> Ops) -> ABlocks -> Progs := fun (e : AList -> Ops) (l : ABlocks) =>
+  blocksRec (fun (x : ABlocks) => Progs) pnil (fun (h : AList) (t : ABlocks) (r : Progs) => pcons (e h) r) l
 
 # The ledger entry: projected rustc output equals the model, block by block.
 def Contract : ScStore -> (AList -> Ops) -> Prop := fun (sc : ScStore) (emit : AList -> Ops) =>
   forall (b : AList), Eq Ops (emit b) (model sc b)
 
-theorem progs_eq (sc : ScStore) (emit : AList -> Ops) (h : Contract sc emit) : forall (ts : Blocks), Eq Progs (progsOf emit ts) (progsOf (model sc) ts) :=
-  blocksInd (fun (ts : Blocks) => Eq Progs (progsOf emit ts) (progsOf (model sc) ts))
+theorem progs_eq (sc : ScStore) (emit : AList -> Ops) (h : Contract sc emit) : forall (ts : ABlocks), Eq Progs (progsOf emit ts) (progsOf (model sc) ts) :=
+  blocksInd (fun (ts : ABlocks) => Eq Progs (progsOf emit ts) (progsOf (model sc) ts))
     (eq_refl pnil)
-    (fun (b : AList) (t : Blocks) (ih : Eq Progs (progsOf emit t) (progsOf (model sc) t)) =>
+    (fun (b : AList) (t : ABlocks) (ih : Eq Progs (progsOf emit t) (progsOf (model sc) t)) =>
       @eq_subst Ops (emit b) (model sc b) (fun (q : Ops) => Eq Progs (pcons (emit b) (progsOf emit t)) (pcons q (progsOf (model sc) t))) (h b)
         (@eq_congr Progs Progs (progsOf emit t) (progsOf (model sc) t) (fun (r : Progs) => pcons (emit b) r) ih))
 
 # Transfer any reachable-state property without changing the TSO scheduler.
-theorem reach_claim (sc : ScStore) (emit : AList -> Ops) (h : Contract sc emit) (ts : Blocks) (d : Cfg) :
+theorem reach_claim (sc : ScStore) (emit : AList -> Ops) (h : Contract sc emit) (ts : ABlocks) (d : Cfg) :
     Iff (Reach (init (progsOf emit ts)) d) (Reach (init (progsOf (model sc) ts)) d) :=
   @and_intro (Reach (init (progsOf emit ts)) d -> Reach (init (progsOf (model sc) ts)) d) (Reach (init (progsOf (model sc) ts)) d -> Reach (init (progsOf emit ts)) d)
     (fun (r : Reach (init (progsOf emit ts)) d) => @eq_subst Progs (progsOf emit ts) (progsOf (model sc) ts) (fun (p : Progs) => Reach (init p) d) (progs_eq sc emit h ts) r)
@@ -133,7 +135,7 @@ theorem cas_failure (sc : ScStore) (o : RmwOrder) (f : LoadOrder) (d a e n : Nat
       (beq (m (r a)) (r e)) (upd m (r a) (r n)) (fun (hb : Holds (beq (m (r a)) (r e))) => hne (beq_sound (m (r a)) (r e) hb)))
 
 # Store buffering with Rust orders: store x/y from register 3 (scratch 6), load into 4.
-def dekker : StoreOrder -> LoadOrder -> AList -> Blocks := fun (so : StoreOrder) (lo : LoadOrder) (mid : AList) =>
+def dekker : StoreOrder -> LoadOrder -> AList -> ABlocks := fun (so : StoreOrder) (lo : LoadOrder) (mid : AList) =>
   bkcons (acons (astore so one three six) (aappend mid (acons (aload lo four two) anil)))
     (bkcons (acons (astore so two three six) (aappend mid (acons (aload lo four one) anil))) bknil)
 def sbAt : ScStore -> StoreOrder -> LoadOrder -> AList -> Cfg := fun (sc : ScStore) (so : StoreOrder) (lo : LoadOrder) (mid : AList) =>
