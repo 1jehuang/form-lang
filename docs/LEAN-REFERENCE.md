@@ -16,7 +16,9 @@ scripts/check-proof.py FormLang/Sys/Tso.lean
 
 [Audit.lean](../Audit.lean) **prints** axiom dependencies of selected results.
 Inspect them for `sorryAx` and anything beyond `propext`, `Classical.choice`
-and `Quot.sound`. It enforces that allowlist for the two statistics namespaces.
+and `Quot.sound`. It enforces that allowlist for every theorem under
+`FormLang.Statistics`, `FormLang.Architecture.ServiceStatistics`,
+`FormLang.KernelLevel` and `FormLang.Backend.KernelPrint`.
 [Levenshtein](../FormLang/Levenshtein.lean) enforces it on its listed roots
 during the build. Neither check validates the models' premises.
 
@@ -146,21 +148,35 @@ collection. Substitute `"$out/sys"` for `"$out/resident"` to check Sys.
    offset (0 to 32) can be specialized. Proofs remain actual arguments.
    For example, `n + i.succ` can be exposed as `(n + i).succ` without
    choosing a value for `i`. A known constructor can select its branch
-   before the adapter copies all the branches of a dependent match. If the
-   aligned attempt itself exhausts the expression budget, it can retry with
-   shorter representations of integer casts and indexed lemmas. An open
+   before the adapter copies all the branches of a dependent match. For a
+   match on a pair, the adapter can pass the two projections to the original
+   branch without evaluating the pair. For a generated literal match on Nat,
+   it can remove the transport when the standard decider compares equal
+   closed numerals. A retry can also use a branch lambda's checked type in
+   the recursor signature. The branch itself is still required.
+
+   If a dependent application like `h (read owner next)` gets stuck, the
+   adapter can lift `fun h owner next => h (read owner next)`. Lean checks
+   the lifted function. The Form proof must supply `h`, `owner` and `next`,
+   not just a parameter for the result. If the aligned attempt exhausts
+   the expression budget, it can retry with shorter representations of
+   integer casts and indexed lemmas. An open
    application may then be reused **within the same binder**, never in a
    sibling binder. Copies still count against the expanded size limit.
 3. [PortProof.form](../scripts/PortProof.form) renders ordinary Form
    theorems. An oversized declaration first gets shorter local names and
    less whitespace. If needed, it shares repeated subterms using
-   [transparent lets](FORM-LANGUAGE.md#explicit-scripts). A final retry
+   [transparent lets](FORM-LANGUAGE.md#explicit-scripts). A retry
    can share operands across successive premises and the conclusion. The
    printer counts uses **after** sharing larger terms: a subterm used only
    once in a shared value no longer gets its own binding. This saves parser
    actions without changing the expanded proof. Variables must be in scope at
    the insertion point. The printer compares bytes, not just hashes, and keeps
-   source and dependency names in comments.
+   source and dependency names in comments. If sharing still overflows and
+   the compact term alone exceeds 128 KiB, a last retry gives the dependency
+   binders distinct two-byte names instead of `d0`, `d1`, etc. The same
+   names appear at their uses and in the comments. The size limit still
+   includes the comments.
    [The driver](../scripts/test-term-replay.py) packs
    whole declarations into parts. The installed `--proof-frame` checker
    must accept the generalized theorems.
@@ -174,11 +190,13 @@ collection. Substitute `"$out/sys"` for `"$out/resident"` to check Sys.
 
 ### Coverage and limits
 
-`python3 -Bu scripts/test-term-replay.py --ports` requires **65 complete
-inventories** (797 theorem entries, 32,579 typed parameter occurrences),
+`python3 -Bu scripts/test-term-replay.py --ports` passed **76 of 76
+required inventories** (1,073 theorem entries, 47,415 typed parameter
+occurrences) with the list at `8b299ea6`. This regression set includes 20
+of the 43 Sys matches below, so the two totals overlap. The
+[resident suite](../scripts/check-resident.sh) runs this gate, including
 both checked-in examples, single and batch publication, and negative
-controls. The [resident suite](../scripts/check-resident.sh) runs this gate.
-A truncated inventory fails even if every supplied theorem checks.
+controls. A truncated inventory fails even if every supplied theorem checks.
 
 The gate includes [reset](../FormLang/Sys/KScrub.lean),
 [allocation](../FormLang/Sys/KCarve.lean), [scheduling](../FormLang/Sys/KReady.lean),
@@ -191,6 +209,33 @@ the proofs (`0fc8f9b9` to `4d4c2892`) gave identical types for all 142
 original named declarations, including 52 theorems. All 81 definition
 bodies and 13 constructor types also matched. No original named declaration
 gained an axiom dependency.
+
+The following eleven Sys inventories failed with the `894dbdea` adapter
+and printer. All are now required by `--ports`. The same Lean modules
+were used on both sides, without editing their proofs.
+
+| Sys module | Theorem entries | Typed parameter occurrences |
+| --- | ---: | ---: |
+| [KBitset](../FormLang/Sys/KBitset.lean) | 18 | 992 |
+| [KPartition](../FormLang/Sys/KPartition.lean) | 46 | 2,425 |
+| [KReadyProgressBatch](../FormLang/Sys/KReadyProgressBatch.lean) | 70 | 4,884 |
+| [KReadyProgressScan](../FormLang/Sys/KReadyProgressScan.lean) | 32 | 2,427 |
+| [KResident](../FormLang/Sys/KResident.lean) | 19 | 287 |
+| [KResidentIntakeAccount](../FormLang/Sys/KResidentIntakeAccount.lean) | 7 | 393 |
+| [KResidentOffer](../FormLang/Sys/KResidentOffer.lean) | 15 | 823 |
+| [KServiceABI](../FormLang/Sys/KServiceABI.lean) | 39 | 1,201 |
+| [KServiceDeviceImage](../FormLang/Sys/KServiceDeviceImage.lean) | 9 | 386 |
+| [KServiceMailboxBounds](../FormLang/Sys/KServiceMailboxBounds.lean) | 5 | 467 |
+| [KServiceWordImage](../FormLang/Sys/KServiceWordImage.lean) | 16 | 551 |
+| **Additional required inventories** | **276** | **14,836** |
+
+Nine previously failed the Form check. Replaying the rejected parts with
+both the 0.3 and 0.4 checkers still failed. The old printer refused the
+packets for `KResidentIntakeAccount` and `KServiceABI` before checking.
+In the latter, the packet for `History.refines._proof_1_2` was identical
+in both runs. With 239 short dependency names the declaration fits in
+128,984 bytes, including the comments. Two other generated match proofs
+in that module also needed the adapter changes.
 
 Two controls change a single argument in a witness, not its statement:
 
@@ -208,11 +253,41 @@ drop a successor in [`Block.atIndex`](../FormLang/Architecture/ServiceResidentAd
 replace a branch proof in [`Abort.clock`](../FormLang/Architecture/ServiceResidentAbortBudget.lean)
 with zero or change just one of two [shared premises](../FormLang/Architecture/ServiceResidentResponsiveFirstBill.lean).
 
+Two more controls select the branch for `1` instead of `0` in
+[`seed`](../FormLang/Sys/KReadyProgressBatch.lean) and replace an inner
+[`Query.read`](../FormLang/Sys/KReadyProgressScan.lean) owner with the
+outer owner, also a Nat. Both must fail in the intended theorem without
+replacing the previous proof frame. A separate 1,024-dependency test
+compares the emitted postfix operands to an independent sequence. The
+proof leaves have the same type, so checking the type alone would not
+detect a swapped reference.
+
 #### Whole-module surveys
 
-At `4d4c2892` the two surveys gave these counts. Only **complete** matches
-contribute to the numerators or the typed parameter totals. Entries include
-private and generated theorems. A name can occur in several module tables.
+Only **complete** matches contribute to the numerators and typed parameter
+totals. Entries include private and generated theorems. A name can occur
+in several module tables. With the adapter and printer through `a5ca43f6`
+and the inventory gates through `8b299ea6`, the new Sys survey gives:
+
+| Scope | Modules matched / surveyed | Theorem entries matched / total | Typed parameter occurrences |
+| --- | ---: | ---: | ---: |
+| All Sys | 43 / 156 | 684 / 6,835 | 32,044 |
+| Of which `Sys.K*` | 36 / 100 | 595 / 3,158 | 28,986 |
+| Sys portion of the resident audit | 18 / 41 | 262 / 1,080 | 14,072 |
+
+The remaining 113 Sys modules first stopped at the expression budget (74),
+Form check (17), conversion budget (17), empty inventory (3) or unsupported
+packet (2). All 32 earlier matches, including their 408 entries and 17,208
+typed parameter occurrences, passed the earlier witness matcher again.
+The new Sys survey crossed the `554061a2` host update. The Sys modules
+and migration code did not change in that merge. All 164 exported parts
+were separately checked with both pinned compilers. Their proof frames
+matched byte for byte. These comparisons cover the matches, not a second
+survey of all refusals under the earlier checker.
+
+**Historical comparison.** The last joint Sys and resident survey at
+`4d4c2892` gave the following counts. Do not combine its resident data with
+the newer Sys results as though the full resident inventory was rerun.
 
 | Scope | Modules matched / surveyed | Theorem entries matched / total | Typed parameter occurrences |
 | --- | ---: | ---: | ---: |
@@ -240,7 +315,7 @@ These are not counts of false theorems. For example, the `CirculateChannels`
 and `NotifySlice` inventories originally reached the 524,288 parser-action
 limit. Removing single-use aliases let both pass without raising it.
 
-#### What changed
+#### How the earlier surveys changed through `4d4c2892`
 
 Both surveys retained every module matched at `0100be51` (23 Sys and
 1,252 `ServiceResident*`). The Sys survey grew from 153 to 156 modules,
@@ -258,7 +333,7 @@ control grouped inputs in batches of 16 and checked each match in its own
 Lean environment. It covered both the accepted and rejected modules.
 Neither survey lost an earlier match.
 
-| Scope | Earlier adapter: modules / entries | Current adapter: modules / entries | Additional entries |
+| Scope | Earlier adapter: modules / entries | At `4d4c2892`: modules / entries | Additional entries |
 | --- | ---: | ---: | ---: |
 | Sys | 28 / 347 | 32 / 408 | 61 |
 | `ServiceResident*` | 1,307 / 8,071 | 1,390 / 8,577 | 506 |
@@ -273,10 +348,40 @@ of the seven refined ports, it accepted five (153 entries), missing
 
 #### Standalone checks
 
-A fresh QEMU TCG guest per collection reported all 408 and 8,577 theorem
-checks in order, without Lean in the guest. In separate batches, Linux and
-[Form Kernel](RESIDENT.md#linux-applications) under TCG produced identical
-`--proof-frame` bytes for every part:
+For the **43 matched Sys inventories**, Form 0.4.0 produced the same proof
+frames on Linux, direct KVM and QEMU TCG. Each guest checked all 684
+theorem entries in order without Lean. The 164 parts comprised 14,766,028
+source bytes. The concatenated frames totaled **152,402,912 bytes** per
+backend, SHA-256 `53bd7d17470e40caad9f2c9905419363eace6117799d782b3c95417409ac0900`.
+This checks the published parts, not the full Lean dependency environments.
+To compare the streams using the `sys` directory from the survey above:
+
+```bash
+(
+  set -eu
+  export LC_ALL=C
+  for p in "$out"/sys/*/Part*.form; do
+    ./form --proof-frame "$p" "$out/frame" >&2
+    cat "$out/frame"
+  done >"$out/linux.bin"
+  sha256sum "$out/linux.bin"
+  for backend in kvm tcg; do
+    .lake/serverless/form-kernel "--$backend" --ticks 360000 --wall-ms 3600000 \
+      --output-bytes 268435456 --file /form ./form --tree /proofs "$out/sys" \
+      --elf /bin/cat /bin/cat -- /bin/sh -ec '
+        for p in /proofs/*/Part*.form; do
+          /form --proof-frame "$p" frame >&2
+          /bin/cat frame
+        done' >"$out/$backend.bin"
+    cmp "$out/linux.bin" "$out/$backend.bin"
+  done
+)
+```
+
+At `4d4c2892` a fresh QEMU TCG guest per collection reported all 408 and
+8,577 theorem checks in order, without Lean in the guest. In separate
+batches, Linux and [Form Kernel](RESIDENT.md#linux-applications) under
+TCG produced identical `--proof-frame` bytes for every part:
 
 | Published collection | Form files | Source bytes | Frame bytes per backend |
 | --- | ---: | ---: | ---: |
@@ -286,8 +391,8 @@ checks in order, without Lean in the guest. In separate batches, Linux and
 We reran all Sys comparisons and reused the resident comparisons only after
 checking that the sources, compiler, launcher and guest image were byte
 identical. This is agreement on those inputs, not hardware qualification
-or a proof that two kernels are equivalent. The earlier KVM comparison
-covered the 8,071-entry collection, not the new additions.
+or a proof that two kernels are equivalent. The earlier KVM comparison of
+the resident survey covered the 8,071-entry collection, not its later additions.
 
 The [fixed service contract](../FormLang/Architecture/ServiceResident.lean)
 now ports in five parts (26 theorem entries). This models the serial
