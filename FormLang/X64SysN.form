@@ -1,0 +1,287 @@
+import X64Sys
+
+# Port of FormLang/Backend/X64Sys.lean, exact x86 instruction counts:
+# gsrun_straight, gsrun_while, x64_run_loop. `GSN ... n` is `GS` with the
+# x86 count fixed (Lean `SRun C E a s b s' c n`).
+def GSKN : IList -> Nat -> N -> Nat -> (Nat -> Prop) -> Int -> ISt -> Int -> MSt -> Cost -> Nat -> Prop :=
+  fun (C : IList) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (a : Int) (s : ISt) (b : Int) (ms2 : MSt) (c : Cost) (n : Nat) =>
+    forall (X : Prop), (forall (s2 : ISt), SRel ms2 s2 -> SRun (trL C) wb kb gp F a s b s2 c n -> X) -> X
+def GSN : IList -> Nat -> N -> Nat -> (Nat -> Prop) -> Int -> MSt -> Int -> MSt -> Cost -> Nat -> Prop :=
+  fun (C : IList) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (a : Int) (ms : MSt) (b : Int) (ms2 : MSt) (c : Cost) (n : Nat) =>
+    forall (s : ISt), SRel ms s -> GSKN C wb kb gp F a s b ms2 c n
+theorem gsn_refl (C : IList) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (ms : MSt) : GSN C wb kb gp F pc ms pc ms c0 zero :=
+  fun (s : ISt) (h : SRel ms s) (X : Prop) (k : forall (s2 : ISt), SRel ms s2 -> SRun (trL C) wb kb gp F pc s pc s2 c0 zero -> X) => k s h (srun_refl (trL C) wb kb gp F pc s)
+theorem gsn_trans {C : IList} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b d : Int} {s1 s2 s3 : MSt} {c1 c2 : Cost} {n1 n2 : Nat}
+    (h1 : GSN C wb kb gp F a s1 b s2 c1 n1) (h2 : GSN C wb kb gp F b s2 d s3 c2 n2) : GSN C wb kb gp F a s1 d s3 (costAdd c1 c2) (add n1 n2) :=
+  fun (s : ISt) (h : SRel s1 s) (X : Prop) (k : forall (u : ISt), SRel s3 u -> SRun (trL C) wb kb gp F a s d u (costAdd c1 c2) (add n1 n2) -> X) =>
+    h1 s h X (fun (t : ISt) (ht : SRel s2 t) (r1 : SRun (trL C) wb kb gp F a s b t c1 n1) =>
+      h2 t ht X (fun (u : ISt) (hu : SRel s3 u) (r2 : SRun (trL C) wb kb gp F b t d u c2 n2) => k u hu (srun_trans r1 r2)))
+theorem gsn_cast {C : IList} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b a2 b2 : Int} {s t : MSt} {c c2 : Cost} {n : Nat}
+    (h : GSN C wb kb gp F a s b t c n) (ha : Eq Int a a2) (hb : Eq Int b b2) (hc : Eq Cost c c2) : GSN C wb kb gp F a2 s b2 t c2 n :=
+  @eq_subst Cost c c2 (fun (z : Cost) => GSN C wb kb gp F a2 s b2 t z n) hc
+    (@eq_subst Int b b2 (fun (z : Int) => GSN C wb kb gp F a2 s z t c n) hb
+      (@eq_subst Int a a2 (fun (z : Int) => GSN C wb kb gp F z s b t c n) ha h))
+theorem gsn_ncast {C : IList} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a b : Int} {s t : MSt} {c : Cost} {n m : Nat}
+    (h : GSN C wb kb gp F a s b t c n) (e : Eq Nat n m) : GSN C wb kb gp F a s b t c m := @eq_subst Nat n m (fun (z : Nat) => GSN C wb kb gp F a s b t c z) e h
+theorem gsn_one {C : IList} {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {pc : Int} {ms : MSt} {i : Instr}
+    (hf : Eq OInstr (fetch C pc) (isome i)) (hs : SafeM wb kb gp F i ms) : GSN C wb kb gp F pc ms (stepPc i pc ms) (stepSt i ms) (stepC i) (add (xLen (trI i)) zero) :=
+  fun (s : ISt) (h : SRel ms s) (X : Prop) (k : forall (s2 : ISt), SRel (stepSt i ms) s2 -> SRun (trL C) wb kb gp F pc s (stepPc i pc ms) s2 (stepC i) (add (xLen (trI i)) zero) -> X) =>
+    k (isN (trI i) s) (st_ag i ms s h)
+      (@eq_subst Int (ipcN (trI i) pc s) (stepPc i pc ms) (fun (z : Int) => SRun (trL C) wb kb gp F pc s z (isN (trI i) s) (stepC i) (add (xLen (trI i)) zero)) (pc_ag i pc ms s h)
+        (@srun_cast (trL C) wb kb gp F pc (ipcN (trI i) pc s) s (isN (trI i) s) (costAdd (icostN (trI i)) c0) (stepC i) (add (xLen (trI i)) zero) (add (xLen (trI i)) zero)
+          (@eq_trans Cost (costAdd (icostN (trI i)) c0) (icostN (trI i)) (stepC i) (cost_add_zero (icostN (trI i))) (cost_ag i))
+          (eq_refl (add (xLen (trI i)) zero))
+          (@srun_one (trL C) wb kb gp F pc s (trI i) (fetch_trs hf) (safe_tr wb kb gp F i ms s h hs))))
+theorem gnstep_one {C : IList} {p : Int} {i : Instr} (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (st : MSt) (h : CodeAt C p (one1 i)) (g : SafeM wb kb gp F i st) :
+    GSN C wb kb gp F p st (stepPc i p st) (stepSt i st) (stepC i) (add (xLen (trI i)) zero) := @gsn_one C wb kb gp F p st i (codeAt_one h) g
+theorem gnbz_taken {C : IList} {p : Int} {r : Nat} {d : Int} (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (st : MSt) (hc : CodeAt C p (one1 (bz r d))) (hz : Eq Nat (sregs st r) zero) :
+    GSN C wb kb gp F p st (intAdd p d) st brC two :=
+  @eq_subst Bit (beq (sregs st r) zero) yes (fun (bb : Bit) => GSN C wb kb gp F p st (pick Int bb (intAdd p d) (intAdd p ione)) st brC two) (beq_zero_yes hz) (gnstep_one wb kb gp F st hc truth)
+theorem gnbz_fall {C : IList} {p : Int} {r : Nat} {d : Int} (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (st : MSt) (hc : CodeAt C p (one1 (bz r d))) (hz : Not (Eq Nat (sregs st r) zero)) :
+    GSN C wb kb gp F p st (intAdd p ione) st brC two :=
+  @eq_subst Bit (beq (sregs st r) zero) no (fun (bb : Bit) => GSN C wb kb gp F p st (pick Int bb (intAdd p d) (intAdd p ione)) st brC two) (beq_nz (sregs st r) hz) (gnstep_one wb kb gp F st hc truth)
+
+# Lean `xs s := ((compile s).map xLen).sum`.
+def xsL : IList -> Nat := ilistRec (fun (l : IList) => Nat) zero (fun (x : Instr) (t : IList) (r : Nat) => add (xLen (trI x)) r)
+def xs : Stmt -> Nat := fun (s : Stmt) => xsL (compile s)
+theorem xsL_app (B : IList) : forall (A : IList), Eq Nat (xsL (iapp A B)) (add (xsL A) (xsL B)) :=
+  ilistInd (fun (A : IList) => Eq Nat (xsL (iapp A B)) (add (xsL A) (xsL B))) (@eq_symm Nat (add zero (xsL B)) (xsL B) (nat_zero_add (xsL B)))
+    (fun (x : Instr) (t : IList) (ih : Eq Nat (xsL (iapp t B)) (add (xsL t) (xsL B))) =>
+      @eq_trans Nat (add (xLen (trI x)) (xsL (iapp t B))) (add (xLen (trI x)) (add (xsL t) (xsL B))) (add (add (xLen (trI x)) (xsL t)) (xsL B))
+        (@eq_congr Nat Nat (xsL (iapp t B)) (add (xsL t) (xsL B)) (fun (z : Nat) => add (xLen (trI x)) z) ih)
+        (@eq_symm Nat (add (add (xLen (trI x)) (xsL t)) (xsL B)) (add (xLen (trI x)) (add (xsL t) (xsL B))) (nat_add_assoc (xLen (trI x)) (xsL t) (xsL B))))
+
+# Statement shapes.
+def GCN : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Nat -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) (n : Nat) =>
+  forall (C : IList) (pos : Int), CodeAt C pos (compile s) -> GSN C wb kb gp F pos st (intAdd pos (ofNat (ilen (compile s)))) st2 c n
+def loopC : Stmt -> Cost := fun (b : Stmt) => costAdd (costAdd brC (scost b)) brC
+def loopY : Stmt -> Nat := fun (b : Stmt) => add (xs b) three
+def SRes : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  And (Eq Cost c (scost s)) (GCN wb kb gp F s st st2 c (xs s))
+def WBody : Nat -> N -> Nat -> (Nat -> Prop) -> Nat -> Stmt -> MSt -> MSt -> Cost -> Nat -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (r : Nat) (b : Stmt) (st st2 : MSt) (c : Cost) (k : Nat) =>
+  And (Eq Cost c (costAdd (nsm k (loopC b)) brC)) (GCN wb kb gp F (swhile r b) st st2 c (add (mul k (loopY b)) two))
+def WRes : Nat -> N -> Nat -> (Nat -> Prop) -> Nat -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (r : Nat) (b : Stmt) (st st2 : MSt) (c : Cost) =>
+  Ex Nat (WBody wb kb gp F r b st st2 c)
+def QBody : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> Nat -> Stmt -> MSt -> MSt -> Cost -> Nat -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (p : Stmt) (r : Nat) (b : Stmt) (st st2 : MSt) (c : Cost) (k : Nat) =>
+  And (Eq Cost c (costAdd (scost p) (costAdd (nsm k (loopC b)) brC))) (GCN wb kb gp F (sseq p (swhile r b)) st st2 c (add (xs p) (add (mul k (loopY b)) two)))
+def QRes : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> Nat -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (p : Stmt) (r : Nat) (b : Stmt) (st st2 : MSt) (c : Cost) =>
+  Ex Nat (QBody wb kb gp F p r b st st2 c)
+def YS : Stmt -> Prop := fun (s : Stmt) => Eq Bit (Straight s) yes
+def MS : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  YS s -> SRes wb kb gp F s st st2 c
+def MW : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  forall (r : Nat) (b : Stmt), Eq Stmt s (swhile r b) -> YS b -> WRes wb kb gp F r b st st2 c
+def MQ : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  forall (p : Stmt) (r : Nat) (b : Stmt), Eq Stmt s (sseq p (swhile r b)) -> YS p -> YS b -> QRes wb kb gp F p r b st st2 c
+def MM : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) =>
+  And (MS wb kb gp F s st st2 c) (And (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c))
+
+# Constructor discrimination and projections.
+def isW : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit) (fun (b : Basic) => no) (fun (s t : Stmt) (a b : Bit) => no)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => no) (fun (r : Nat) (s : Stmt) (a : Bit) => yes) (fun (D : IList) => no)
+def isQ : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit) (fun (b : Basic) => no) (fun (s t : Stmt) (a b : Bit) => isW t)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => no) (fun (r : Nat) (s : Stmt) (a : Bit) => no) (fun (D : IList) => no)
+def wR : Stmt -> Nat := stmtRec (fun (s : Stmt) => Nat) (fun (b : Basic) => zero) (fun (s t : Stmt) (a b : Nat) => zero)
+  (fun (r : Nat) (s t : Stmt) (a b : Nat) => zero) (fun (r : Nat) (s : Stmt) (a : Nat) => r) (fun (D : IList) => zero)
+def wB : Stmt -> Stmt := stmtRec (fun (s : Stmt) => Stmt) (fun (b : Basic) => sskip) (fun (s t : Stmt) (a b : Stmt) => sskip)
+  (fun (r : Nat) (s t : Stmt) (a b : Stmt) => sskip) (fun (r : Nat) (s : Stmt) (a : Stmt) => s) (fun (D : IList) => sskip)
+def sA : Stmt -> Stmt := stmtRec (fun (s : Stmt) => Stmt) (fun (b : Basic) => sskip) (fun (s t : Stmt) (a b : Stmt) => s)
+  (fun (r : Nat) (s t : Stmt) (a b : Stmt) => sskip) (fun (r : Nat) (s : Stmt) (a : Stmt) => sskip) (fun (D : IList) => sskip)
+def sB : Stmt -> Stmt := stmtRec (fun (s : Stmt) => Stmt) (fun (b : Basic) => sskip) (fun (s t : Stmt) (a b : Stmt) => t)
+  (fun (r : Nat) (s t : Stmt) (a b : Stmt) => sskip) (fun (r : Nat) (s : Stmt) (a : Stmt) => sskip) (fun (D : IList) => sskip)
+theorem mw_no (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) (hw : Eq Bit (isW s) no) : MW wb kb gp F s st st2 c :=
+  fun (r : Nat) (b : Stmt) (e : Eq Stmt s (swhile r b)) (hb : YS b) =>
+    @no_yes_false (WRes wb kb gp F r b st st2 c) (@eq_trans Bit no (isW s) yes (@eq_symm Bit (isW s) no hw) (@eq_congr Stmt Bit s (swhile r b) isW e))
+theorem mq_no (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) (hw : Eq Bit (isQ s) no) : MQ wb kb gp F s st st2 c :=
+  fun (p : Stmt) (r : Nat) (b : Stmt) (e : Eq Stmt s (sseq p (swhile r b))) (hp : YS p) (hb : YS b) =>
+    @no_yes_false (QRes wb kb gp F p r b st st2 c) (@eq_trans Bit no (isQ s) yes (@eq_symm Bit (isQ s) no hw) (@eq_congr Stmt Bit s (sseq p (swhile r b)) isQ e))
+theorem ms_no (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) (hw : Eq Bit (Straight s) no) : MS wb kb gp F s st st2 c :=
+  fun (hs : YS s) => @no_yes_false (SRes wb kb gp F s st st2 c) (@eq_trans Bit no (Straight s) yes (@eq_symm Bit (Straight s) no hw) hs)
+theorem mm_mk (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (st st2 : MSt) (c : Cost) (a : MS wb kb gp F s st st2 c) (b : MW wb kb gp F s st st2 c) (q : MQ wb kb gp F s st st2 c) : MM wb kb gp F s st st2 c :=
+  @and_intro (MS wb kb gp F s st st2 c) (And (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c)) a
+    (@and_intro (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c) b q)
+theorem mm_s {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (h : MM wb kb gp F s st st2 c) : MS wb kb gp F s st st2 c :=
+  @and_left (MS wb kb gp F s st st2 c) (And (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c)) h
+theorem mm_w {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (h : MM wb kb gp F s st st2 c) : MW wb kb gp F s st st2 c :=
+  @and_left (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c) (@and_right (MS wb kb gp F s st st2 c) (And (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c)) h)
+theorem mm_q {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (h : MM wb kb gp F s st st2 c) : MQ wb kb gp F s st st2 c :=
+  @and_right (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c) (@and_right (MS wb kb gp F s st st2 c) (And (MW wb kb gp F s st st2 c) (MQ wb kb gp F s st st2 c)) h)
+
+# Accessors.
+theorem gcnE {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} {n : Nat} (h : GCN wb kb gp F s st st2 c n) (C : IList) (pos : Int) (hc : CodeAt C pos (compile s)) :
+    GSN C wb kb gp F pos st (intAdd pos (ofNat (ilen (compile s)))) st2 c n := h C pos hc
+theorem sres_mk {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (e : Eq Cost c (scost s)) (g : GCN wb kb gp F s st st2 c (xs s)) : SRes wb kb gp F s st st2 c :=
+  @and_intro (Eq Cost c (scost s)) (GCN wb kb gp F s st st2 c (xs s)) e g
+theorem sres_c {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (h : SRes wb kb gp F s st st2 c) : Eq Cost c (scost s) :=
+  @and_left (Eq Cost c (scost s)) (GCN wb kb gp F s st st2 c (xs s)) h
+theorem sres_g {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (h : SRes wb kb gp F s st st2 c) : GCN wb kb gp F s st st2 c (xs s) :=
+  @and_right (Eq Cost c (scost s)) (GCN wb kb gp F s st st2 c (xs s)) h
+theorem wbody_mk {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {r : Nat} {b : Stmt} {st st2 : MSt} {c : Cost} {k : Nat} (e : Eq Cost c (costAdd (nsm k (loopC b)) brC))
+    (g : GCN wb kb gp F (swhile r b) st st2 c (add (mul k (loopY b)) two)) : WBody wb kb gp F r b st st2 c k :=
+  @and_intro (Eq Cost c (costAdd (nsm k (loopC b)) brC)) (GCN wb kb gp F (swhile r b) st st2 c (add (mul k (loopY b)) two)) e g
+theorem wb_c {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {r : Nat} {b : Stmt} {st st2 : MSt} {c : Cost} {k : Nat} (h : WBody wb kb gp F r b st st2 c k) : Eq Cost c (costAdd (nsm k (loopC b)) brC) :=
+  @and_left (Eq Cost c (costAdd (nsm k (loopC b)) brC)) (GCN wb kb gp F (swhile r b) st st2 c (add (mul k (loopY b)) two)) h
+theorem wb_g {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {r : Nat} {b : Stmt} {st st2 : MSt} {c : Cost} {k : Nat} (h : WBody wb kb gp F r b st st2 c k) : GCN wb kb gp F (swhile r b) st st2 c (add (mul k (loopY b)) two) :=
+  @and_right (Eq Cost c (costAdd (nsm k (loopC b)) brC)) (GCN wb kb gp F (swhile r b) st st2 c (add (mul k (loopY b)) two)) h
+theorem qbody_mk {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {p : Stmt} {r : Nat} {b : Stmt} {st st2 : MSt} {c : Cost} {k : Nat} (e : Eq Cost c (costAdd (scost p) (costAdd (nsm k (loopC b)) brC)))
+    (g : GCN wb kb gp F (sseq p (swhile r b)) st st2 c (add (xs p) (add (mul k (loopY b)) two))) : QBody wb kb gp F p r b st st2 c k :=
+  @and_intro (Eq Cost c (costAdd (scost p) (costAdd (nsm k (loopC b)) brC))) (GCN wb kb gp F (sseq p (swhile r b)) st st2 c (add (xs p) (add (mul k (loopY b)) two))) e g
+theorem wres_tr {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {r r2 : Nat} {b b2 : Stmt} {st st2 : MSt} {c : Cost} (e : Eq Stmt (swhile r b) (swhile r2 b2)) (h : WRes wb kb gp F r b st st2 c) : WRes wb kb gp F r2 b2 st st2 c :=
+  @eq_subst Nat r r2 (fun (z : Nat) => WRes wb kb gp F z b2 st st2 c) (@eq_congr Stmt Nat (swhile r b) (swhile r2 b2) wR e)
+    (@eq_subst Stmt b b2 (fun (z : Stmt) => WRes wb kb gp F r z st st2 c) (@eq_congr Stmt Stmt (swhile r b) (swhile r2 b2) wB e) h)
+theorem cadd_eq {a b a2 b2 : Cost} (e1 : Eq Cost a a2) (e2 : Eq Cost b b2) : Eq Cost (costAdd a b) (costAdd a2 b2) :=
+  @eq_subst Cost a a2 (fun (z : Cost) => Eq Cost (costAdd a b) (costAdd z b2)) e1 (@eq_congr Cost Cost b b2 (fun (z : Cost) => costAdd a z) e2)
+theorem wnz_cost (b : Stmt) (k : Nat) (c1 c2 : Cost) (e1 : Eq Cost c1 (scost b)) (ek : Eq Cost c2 (costAdd (nsm k (loopC b)) brC)) :
+    Eq Cost (costAdd (costAdd (costAdd brC c1) brC) c2) (costAdd (nsm (succ k) (loopC b)) brC) :=
+  @eq_subst Cost (scost b) c1 (fun (z : Cost) => Eq Cost (costAdd (costAdd (costAdd brC z) brC) c2) (costAdd (nsm (succ k) (loopC b)) brC)) (@eq_symm Cost c1 (scost b) e1)
+    (@eq_subst Cost (costAdd (nsm k (loopC b)) brC) c2 (fun (z : Cost) => Eq Cost (costAdd (loopC b) z) (costAdd (nsm (succ k) (loopC b)) brC)) (@eq_symm Cost c2 (costAdd (nsm k (loopC b)) brC) ek)
+      (@eq_symm Cost (costAdd (costAdd (loopC b) (nsm k (loopC b))) brC) (costAdd (loopC b) (costAdd (nsm k (loopC b)) brC)) (cost_add_assoc (loopC b) (nsm k (loopC b)) brC)))
+theorem ycomm (x : Nat) : Eq Nat (add (add two x) one) (add x three) := @eq_congr Nat Nat (add two x) (add x two) succ (nat_add_comm two x)
+theorem wnz_count (s : Stmt) (k : Nat) : Eq Nat (add (add (add two (xs s)) one) (add (mul k (loopY s)) two)) (add (mul (succ k) (loopY s)) two) :=
+  @eq_trans Nat (add (add (add two (xs s)) one) (add (mul k (loopY s)) two)) (add (loopY s) (add (mul k (loopY s)) two)) (add (mul (succ k) (loopY s)) two)
+    (@eq_congr Nat Nat (add (add two (xs s)) one) (loopY s) (fun (z : Nat) => add z (add (mul k (loopY s)) two)) (ycomm (xs s)))
+    (@eq_trans Nat (add (loopY s) (add (mul k (loopY s)) two)) (add (add (loopY s) (mul k (loopY s))) two) (add (mul (succ k) (loopY s)) two)
+      (@eq_symm Nat (add (add (loopY s) (mul k (loopY s))) two) (add (loopY s) (add (mul k (loopY s)) two)) (nat_add_assoc (loopY s) (mul k (loopY s)) two))
+      (@eq_congr Nat Nat (add (loopY s) (mul k (loopY s))) (mul (succ k) (loopY s)) (fun (z : Nat) => add z two)
+        (@eq_trans Nat (add (loopY s) (mul k (loopY s))) (add (mul k (loopY s)) (loopY s)) (mul (succ k) (loopY s))
+          (nat_add_comm (loopY s) (mul k (loopY s))) (@eq_symm Nat (mul (succ k) (loopY s)) (add (mul k (loopY s)) (loopY s)) (nat_succ_mul k (loopY s))))))
+
+# The induction cases.
+theorem mb (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : GBasic (SafeG wb kb gp F) (MM wb kb gp F) := fun (b : Basic) (st : MSt) (g : SafeG wb kb gp F b st) =>
+  mm_mk wb kb gp F (sbasic b) st (execB b st) (bcost b)
+    (fun (hs : YS (sbasic b)) => @sres_mk wb kb gp F (sbasic b) st (execB b st) (bcost b) (eq_refl (bcost b))
+      (fun (C : IList) (pos : Int) (hc : CodeAt C pos (one1 (ib b))) => gnstep_one wb kb gp F st hc g))
+    (mw_no wb kb gp F (sbasic b) st (execB b st) (bcost b) (eq_refl no)) (mq_no wb kb gp F (sbasic b) st (execB b st) (bcost b) (eq_refl no))
+theorem seq_sr (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (A : SRes wb kb gp F s st st1 c1) (B : SRes wb kb gp F t st1 st2 c2) : SRes wb kb gp F (sseq s t) st st2 (costAdd c1 c2) :=
+  @sres_mk wb kb gp F (sseq s t) st st2 (costAdd c1 c2) (cadd_eq (sres_c A) (sres_c B))
+      (fun (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (compile s) (compile t))) =>
+        gsn_ncast (gsn_cast (gsn_trans (gcnE (sres_g A) C pos (codeAt_left hc))
+            (gcnE (sres_g B) C (intAdd pos (ofNat (ilen (compile s)))) (codeAt_right hc)))
+          (eq_refl pos) (end_app pos (compile s) (compile t)) (eq_refl (costAdd c1 c2)))
+          (@eq_symm Nat (xsL (iapp (compile s) (compile t))) (add (xs s) (xs t)) (xsL_app (compile t) (compile s))))
+theorem seq_q (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : Stmt) (r : Nat) (b : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (A : SRes wb kb gp F s st st1 c1) (W : WRes wb kb gp F r b st1 st2 c2) :
+    QRes wb kb gp F s r b st st2 (costAdd c1 c2) :=
+  W (QRes wb kb gp F s r b st st2 (costAdd c1 c2))
+    (fun (k : Nat) (wk : WBody wb kb gp F r b st1 st2 c2 k) =>
+      ex_intro (QBody wb kb gp F s r b st st2 (costAdd c1 c2)) k
+        (@qbody_mk wb kb gp F s r b st st2 (costAdd c1 c2) k (cadd_eq (sres_c A) (wb_c wk))
+          (fun (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (compile s) (compile (swhile r b)))) =>
+            gsn_cast (gsn_trans (gcnE (sres_g A) C pos (codeAt_left hc)) (gcnE (wb_g wk) C (intAdd pos (ofNat (ilen (compile s)))) (codeAt_right hc)))
+              (eq_refl pos) (end_app pos (compile s) (compile (swhile r b))) (eq_refl (costAdd c1 c2)))))
+theorem mseq (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : EvSeq (MM wb kb gp F) := fun (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (ih1 : MM wb kb gp F s st st1 c1) (ih2 : MM wb kb gp F t st1 st2 c2) =>
+  mm_mk wb kb gp F (sseq s t) st st2 (costAdd c1 c2)
+    (fun (hs : YS (sseq s t)) => seq_sr wb kb gp F s t st st1 st2 c1 c2 (mm_s ih1 (andB_left (Straight s) (Straight t) hs)) (mm_s ih2 (andB_right (Straight s) (Straight t) hs)))
+    (mw_no wb kb gp F (sseq s t) st st2 (costAdd c1 c2) (eq_refl no))
+    (fun (p : Stmt) (r : Nat) (b : Stmt) (e : Eq Stmt (sseq s t) (sseq p (swhile r b))) (hp : YS p) (hb : YS b) =>
+      @eq_subst Stmt s p (fun (z : Stmt) => QRes wb kb gp F z r b st st2 (costAdd c1 c2)) (@eq_congr Stmt Stmt (sseq s t) (sseq p (swhile r b)) sA e)
+        (seq_q wb kb gp F s r b st st1 st2 c1 c2 (mm_s ih1 (@eq_subst Stmt p s YS (@eq_symm Stmt s p (@eq_congr Stmt Stmt (sseq s t) (sseq p (swhile r b)) sA e)) hp))
+          (mm_w ih2 r b (@eq_congr Stmt Stmt (sseq s t) (sseq p (swhile r b)) sB e) hb)))
+theorem mifz (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : EvIfZ (MM wb kb gp F) := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Eq Nat (sregs st r) zero) (ih : MM wb kb gp F s st st2 c) =>
+  mm_mk wb kb gp F (sifz r s t) st st2 (costAdd brC c) (ms_no wb kb gp F (sifz r s t) st st2 (costAdd brC c) (eq_refl no))
+    (mw_no wb kb gp F (sifz r s t) st st2 (costAdd brC c) (eq_refl no)) (mq_no wb kb gp F (sifz r s t) st st2 (costAdd brC c) (eq_refl no))
+theorem mifnz (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : EvIfNz (MM wb kb gp F) := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (ih : MM wb kb gp F t st st2 c) =>
+  mm_mk wb kb gp F (sifz r s t) st st2 (costAdd (costAdd brC c) brC) (ms_no wb kb gp F (sifz r s t) st st2 (costAdd (costAdd brC c) brC) (eq_refl no))
+    (mw_no wb kb gp F (sifz r s t) st st2 (costAdd (costAdd brC c) brC) (eq_refl no)) (mq_no wb kb gp F (sifz r s t) st st2 (costAdd (costAdd brC c) brC) (eq_refl no))
+theorem mskip (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : GSkip (MM wb kb gp F) := fun (st : MSt) =>
+  mm_mk wb kb gp F sskip st st c0
+    (fun (hs : YS sskip) => @sres_mk wb kb gp F sskip st st c0 (eq_refl c0)
+      (fun (C : IList) (pos : Int) (hc : CodeAt C pos inil) =>
+        gsn_cast (gsn_refl C wb kb gp F pos st) (eq_refl pos) (@eq_symm Int (intAdd pos (ofNat zero)) pos (int_add_zero pos)) (eq_refl c0)))
+    (mw_no wb kb gp F sskip st st c0 (eq_refl no)) (mq_no wb kb gp F sskip st st c0 (eq_refl no))
+theorem wz_g (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (r : Nat) (s : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) : GCN wb kb gp F (swhile r s) st st brC (add (mul zero (loopY s)) two) :=
+  fun (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s))))))) =>
+            gsn_ncast (gsn_cast (gnbz_taken wb kb gp F st (codeAt_left (codeAt_left hc)) hz) (eq_refl pos)
+    (@eq_congr Nat Int (add (ilen (compile s)) two) (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s)))))))
+      (fun (z : Nat) => intAdd pos (ofNat z))
+      (@eq_symm Nat (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s))))))) (add (ilen (compile s)) two)
+        (len3 (bz r (ofNat (add (ilen (compile s)) two))) (jmp (negSucc (ilen (compile s)))) (compile s))))
+    (eq_refl brC))
+              (@eq_symm Nat (add (mul zero (loopY s)) two) (add zero two) (@eq_congr Nat Nat (mul zero (loopY s)) zero (fun (z : Nat) => add z two) (nat_zero_mul (loopY s))))
+theorem mwz (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : EvWZ (MM wb kb gp F) := fun (r : Nat) (s : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) =>
+  mm_mk wb kb gp F (swhile r s) st st brC (ms_no wb kb gp F (swhile r s) st st brC (eq_refl no))
+    (fun (r2 : Nat) (b2 : Stmt) (e : Eq Stmt (swhile r s) (swhile r2 b2)) (hb : YS b2) =>
+      @wres_tr wb kb gp F r r2 s b2 st st brC e (ex_intro (WBody wb kb gp F r s st st brC) zero
+        (@wbody_mk wb kb gp F r s st st brC zero (@eq_symm Cost (costAdd c0 brC) brC (cost_zero_add brC)) (wz_g wb kb gp F r s st hz))))
+    (mq_no wb kb gp F (swhile r s) st st brC (eq_refl no))
+theorem wnz_res (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (A : SRes wb kb gp F s st st1 c1) (W : WRes wb kb gp F r s st1 st2 c2) :
+    WRes wb kb gp F r s st st2 (costAdd (costAdd (costAdd brC c1) brC) c2) :=
+  W (WRes wb kb gp F r s st st2 (costAdd (costAdd (costAdd brC c1) brC) c2))
+    (fun (k : Nat) (wk : WBody wb kb gp F r s st1 st2 c2 k) =>
+      ex_intro (WBody wb kb gp F r s st st2 (costAdd (costAdd (costAdd brC c1) brC) c2)) (succ k)
+        (@wbody_mk wb kb gp F r s st st2 (costAdd (costAdd (costAdd brC c1) brC) c2) (succ k) (wnz_cost s k c1 c2 (sres_c A) (wb_c wk))
+          (fun (C : IList) (pos : Int) (hc : CodeAt C pos (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (one1 (jmp (negSucc (ilen (compile s))))))) =>
+            gsn_ncast (gsn_trans
+    (gsn_trans
+      (gsn_trans (gnbz_fall wb kb gp F st (codeAt_left (codeAt_left hc)) hz)
+        (gsn_cast (gcnE (sres_g A) C (intAdd pos ione) (codeAt_right (codeAt_left hc))) (eq_refl (intAdd pos ione))
+          (end_app pos (one1 (bz r (ofNat (add (ilen (compile s)) two)))) (compile s)) (eq_refl c1)))
+      (gsn_cast (gnstep_one wb kb gp F st1 (codeAt_right hc) truth) (eq_refl (intAdd pos (ofNat (succ (ilen (compile s)))))) (back_end pos (ilen (compile s))) (eq_refl brC)))
+    (gcnE (wb_g wk) C pos hc)) (wnz_count s k))))
+theorem mwnz (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) : EvWNz (MM wb kb gp F) := fun (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (ih1 : MM wb kb gp F s st st1 c1) (ih2 : MM wb kb gp F (swhile r s) st1 st2 c2) =>
+  mm_mk wb kb gp F (swhile r s) st st2 (costAdd (costAdd (costAdd brC c1) brC) c2) (ms_no wb kb gp F (swhile r s) st st2 (costAdd (costAdd (costAdd brC c1) brC) c2) (eq_refl no))
+    (fun (r2 : Nat) (b2 : Stmt) (e : Eq Stmt (swhile r s) (swhile r2 b2)) (hb : YS b2) =>
+      @wres_tr wb kb gp F r r2 s b2 st st2 (costAdd (costAdd (costAdd brC c1) brC) c2) e (wnz_res wb kb gp F r s st st1 st2 c1 c2 hz (mm_s ih1 (@eq_subst Stmt b2 s YS (@eq_symm Stmt s b2 (@eq_congr Stmt Stmt (swhile r s) (swhile r2 b2) wB e)) hb))
+        (mm_w ih2 r s (eq_refl (swhile r s)) (@eq_subst Stmt b2 s YS (@eq_symm Stmt s b2 (@eq_congr Stmt Stmt (swhile r s) (swhile r2 b2) wB e)) hb))))
+    (mq_no wb kb gp F (swhile r s) st st2 (costAdd (costAdd (costAdd brC c1) brC) c2) (eq_refl no))
+
+theorem gsrun_mm {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (h : GEval (SafeG wb kb gp F) s st st2 c) : MM wb kb gp F s st st2 c :=
+  h (MM wb kb gp F) (mb wb kb gp F) (mseq wb kb gp F) (mifz wb kb gp F) (mifnz wb kb gp F) (mwz wb kb gp F) (mwnz wb kb gp F) (mskip wb kb gp F)
+
+# **gsrun_straight (Lean gsrun_straight).** A straight run costs `scost s` and
+# retires exactly `xs s` x86 instructions.
+theorem gsrun_straight {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost}
+    (h : GEval (SafeG wb kb gp F) s st st2 c) (hs : Eq Bit (Straight s) yes) :
+    And (Eq Cost c (scost s)) (forall (C : IList) (pos : Int), CodeAt C pos (compile s) -> GSN C wb kb gp F pos st (intAdd pos (ofNat (ilen (compile s)))) st2 c (xs s)) :=
+  mm_s (gsrun_mm h) hs
+
+# **gsrun_while (Lean gsrun_while).** A loop with a straight body runs `k`
+# iterations at cost `nsm k (brC + scost b + brC) + brC` and retires exactly
+# `k * (xs b + 3) + 2` x86 instructions.
+theorem gsrun_while {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {r : Nat} {b : Stmt} {st st2 : MSt} {c : Cost} (hb : Eq Bit (Straight b) yes)
+    (h : GEval (SafeG wb kb gp F) (swhile r b) st st2 c) :
+    Ex Nat (fun (k : Nat) => And (Eq Cost c (costAdd (nsm k (costAdd (costAdd brC (scost b)) brC)) brC))
+      (forall (C : IList) (pos : Int), CodeAt C pos (compile (swhile r b)) ->
+        GSN C wb kb gp F pos st (intAdd pos (ofNat (ilen (compile (swhile r b))))) st2 c (add (mul k (add (xs b) three)) two))) :=
+  mm_w (gsrun_mm h) r b (eq_refl (swhile r b)) hb
+
+# **x64_run_loop (Lean x64_run_loop).** Straight prelude, then a loop with a
+# straight body: the source cost fixes `k`, and the x86 run retires exactly
+# `xs p + (k * (xs b + 3) + 2)` instructions. Lean's existential over t2 is CPS as in XOut.
+def XOutN : Nat -> N -> Nat -> Nat -> (Nat -> Prop) -> (N -> N) -> IL -> XL -> XSt -> MSt -> Nat -> Prop :=
+  fun (wb : Nat) (kb : N) (gp sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (C : IL) (P : XL) (t : XSt) (st2 : MSt) (n : Nat) => forall (X : Prop),
+    (forall (t2 : XSt) (s2 : ISt), XSteps P (ofNat zero) t (ofNat (xstart C (illen C))) t2 n -> SRel st2 s2 -> Rel wb kb gp sp F m0 s2 t2 ->
+      Eq OXI (fetchX P (ofNat (xstart C (illen C)))) (oxsome xret) -> X) -> X
+theorem xoutn_of {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {wn : N} {c : Nat} {S : Stmt} {P : XL} {st st2 : MSt} {cs : Cost} {n : Nat}
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (hP : Eq XLR (lowerA (trL (compile S)) (x1 xret)) (xlrok P)) (g : GCN wb kb gp F S st st2 cs n)
+    (s0 : ISt) (h0 : SRel st s0) (t : XSt) (hR : Rel wb kb gp sp F m0 s0 t) : XOutN wb kb gp sp F m0 (trL (compile S)) P t st2 n :=
+  fun (X : Prop) (k : forall (t2 : XSt) (s2 : ISt), XSteps P (ofNat zero) t (ofNat (xstart (trL (compile S)) (illen (trL (compile S))))) t2 n -> SRel st2 s2 -> Rel wb kb gp sp F m0 s2 t2 ->
+      Eq OXI (fetchX P (ofNat (xstart (trL (compile S)) (illen (trL (compile S)))))) (oxsome xret) -> X) =>
+    gcnE g (compile S) (ofNat zero) (codeAt_self (compile S)) s0 h0 X
+      (fun (s2 : ISt) (h2 : SRel st2 s2) (r : SRun (trL (compile S)) wb kb gp F (ofNat zero) s0 (intAdd (ofNat zero) (ofNat (ilen (compile S)))) s2 cs n) =>
+        @x64_compile_correct wb kb gp sp F m0 wn c hK hc hwb hN hW (trL (compile S)) P hP s0 s2 cs n
+          (@eq_subst Int (intAdd (ofNat zero) (ofNat (ilen (compile S)))) (ofNat (illen (trL (compile S))))
+            (fun (z : Int) => SRun (trL (compile S)) wb kb gp F (ofNat zero) s0 z s2 cs n) (end0 (compile S)) r)
+          t hR X
+          (fun (hs : ISteps (trL (compile S)) (ofNat zero) s0 (ofNat (illen (trL (compile S)))) s2 cs) (t2 : XSt)
+            (x : XSteps P (ofNat zero) t (ofNat (xstart (trL (compile S)) (illen (trL (compile S))))) t2 n) (R2 : Rel wb kb gp sp F m0 s2 t2)
+            (f : Eq OXI (fetchX P (ofNat (xstart (trL (compile S)) (illen (trL (compile S)))))) (oxsome xret)) => k t2 s2 x h2 R2 f))
+theorem x64_run_loop {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {wn : N} {c : Nat} {p b : Stmt} {r : Nat} {P : XL} {st st2 : MSt} {cs : Cost}
+    (hp : Eq Bit (Straight p) yes) (hb : Eq Bit (Straight b) yes)
+    (hK : Eq N kb KBASE) (hc : Eq Nat (val kb) (mul u8 c)) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (hP : Eq XLR (lowerA (trL (compile (sseq p (swhile r b)))) (x1 xret)) (xlrok P)) (h : GEval (SafeG wb kb gp F) (sseq p (swhile r b)) st st2 cs)
+    (s0 : ISt) (h0 : SRel st s0) (t : XSt) (hR : Rel wb kb gp sp F m0 s0 t) :
+    Ex Nat (fun (k : Nat) => And (Eq Cost cs (costAdd (scost p) (costAdd (nsm k (costAdd (costAdd brC (scost b)) brC)) brC)))
+      (XOutN wb kb gp sp F m0 (trL (compile (sseq p (swhile r b)))) P t st2 (add (xs p) (add (mul k (add (xs b) three)) two)))) :=
+  mm_q (gsrun_mm h) p r b (eq_refl (sseq p (swhile r b))) hp hb
+    (Ex Nat (fun (k : Nat) => And (Eq Cost cs (costAdd (scost p) (costAdd (nsm k (costAdd (costAdd brC (scost b)) brC)) brC)))
+      (XOutN wb kb gp sp F m0 (trL (compile (sseq p (swhile r b)))) P t st2 (add (xs p) (add (mul k (add (xs b) three)) two)))))
+    (fun (k : Nat) (q : QBody wb kb gp F p r b st st2 cs k) =>
+      ex_intro (fun (k2 : Nat) => And (Eq Cost cs (costAdd (scost p) (costAdd (nsm k2 (costAdd (costAdd brC (scost b)) brC)) brC)))
+        (XOutN wb kb gp sp F m0 (trL (compile (sseq p (swhile r b)))) P t st2 (add (xs p) (add (mul k2 (add (xs b) three)) two)))) k
+        (@and_intro (Eq Cost cs (costAdd (scost p) (costAdd (nsm k (costAdd (costAdd brC (scost b)) brC)) brC)))
+          (XOutN wb kb gp sp F m0 (trL (compile (sseq p (swhile r b)))) P t st2 (add (xs p) (add (mul k (add (xs b) three)) two)))
+          (@and_left (Eq Cost cs (costAdd (scost p) (costAdd (nsm k (loopC b)) brC))) (GCN wb kb gp F (sseq p (swhile r b)) st st2 cs (add (xs p) (add (mul k (loopY b)) two))) q)
+          (@xoutn_of wb kb gp sp F m0 wn c (sseq p (swhile r b)) P st st2 cs (add (xs p) (add (mul k (add (xs b) three)) two)) hK hc hwb hN hW hP
+            (@and_right (Eq Cost cs (costAdd (scost p) (costAdd (nsm k (loopC b)) brC))) (GCN wb kb gp F (sseq p (swhile r b)) st st2 cs (add (xs p) (add (mul k (loopY b)) two))) q)
+            s0 h0 t hR)))
