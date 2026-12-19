@@ -1,0 +1,66 @@
+import XpsMapOps
+
+# Small total decision procedures over generated Counts. These construct
+# branch evidence; there is no decidability axiom or external arithmetic.
+theorem sxNat {d : XShift} {x : Count} (w : SXWord d x) : IsCount x :=
+  both_left (IsCount x) (LtN x (sxWordBase d)) w
+theorem sxBound {d : XShift} {x : Count} (w : SXWord d x) : LtN x (sxWordBase d) :=
+  both_right (IsCount x) (LtN x (sxWordBase d)) w
+theorem sxModNat {d : XShift} (law : XDouble d) : IsCount (sxWordBase d) :=
+  is_times (xBase32 d) (xBase32 d) (xBaseNat d law) (xBaseNat d law)
+theorem sxCapNat : XWordNat sxCap := xFourNat (xFourMore xLow) (xFourNat xLow xLowNat)
+theorem sxRowsNat : XWordNat sxRows := fun (d : XShift) (law : XDouble d) =>
+  xTwiceCount d law (d (xLow d)) (xTwiceCount d law (xLow d) (xLowNat d law))
+
+theorem sxSplit {x : Count} (hx : IsCount x) (Z : Prop)
+    (zero : EqN x zeroN -> Z) (positive : LtN zeroN x -> Z) : Z :=
+  nat_le_cases zeroN x hx Z (fun (e : EqN zeroN x) => zero (nat_symm zeroN x e)) positive
+
+theorem sxPosNE {x : Count} (pos : LtN zeroN x) : sxNE x zeroN :=
+  fun (eq : EqN x zeroN) => nat_not_succ_le_zero zeroN (eq (LtN zeroN) pos)
+
+theorem sxDecide {x y : Count} (hx : IsCount x) (hy : IsCount y) (Z : Prop)
+    (yes : EqN x y -> Z) (no : sxNE x y -> Z) : Z :=
+  sxCompare hx hy Z (fun (le : LeN x y) => nat_le_cases x y le Z yes
+    (fun (lt : LtN x y) => no (sxStrictNE hx lt)))
+    (fun (gt : LtN y x) => no (fun (e : EqN x y) => sxStrictNE hy gt (nat_symm x y e)))
+
+theorem sxAlignCase {x : Count} (h : IsCount x) (Z : Prop)
+    (yes : SXAligned x -> Z) (no : (SXAligned x -> VoidP) -> Z) : Z :=
+  divrem_exists x 8 h xByte8 (nat_succ_le_succ zeroN 7 xSeven) Z
+    (fun (q r : Count) (div : DivRem x 8 q r) =>
+      divrem_elim x 8 q r div Z (fun (hq : IsCount q) (hr : IsCount r) (lt : LtN r 8)
+        (eq : EqN (addN (timesI q 8) r) x) => sxSplit hr Z
+        (fun (z : EqN r zeroN) => yes (fun (P : Prop) (use : forall (a : Count), DivRem x 8 a zeroN -> P) =>
+          use q (z (DivRem x 8 q) div)))
+        (fun (pos : LtN zeroN r) => no (fun (ok : SXAligned x) =>
+          ok VoidP (fun (u : Count) (whole : DivRem x 8 u zeroN) => sxPosNE pos
+            (both_right (EqN q u) (EqN r zeroN) (divrem_unique x 8 q r u zeroN xByte8 div whole)))))))
+
+theorem sxAlignedPair {x y : Count} (hx : IsCount x) (hy : IsCount y) (Z : Prop)
+    (yes : SXAlign x y -> Z) (no : (SXAlign x y -> VoidP) -> Z) : Z :=
+  sxAlignCase hx Z (fun (a : SXAligned x) => sxAlignCase hy Z
+    (fun (b : SXAligned y) => yes (both_intro (SXAligned x) (SXAligned y) a b))
+    (fun (b : SXAligned y -> VoidP) => no (fun (h : SXAlign x y) => b (both_right (SXAligned x) (SXAligned y) h))))
+    (fun (a : SXAligned x -> VoidP) => no (fun (h : SXAlign x y) => a (both_left (SXAligned x) (SXAligned y) h)))
+
+# Unsigned base + size. In the wrapping case, build the actual low word
+# and prove the exact JB condition. No unbounded integer interpretation
+# of a wrapping ADD and no premise assuming the guard's verdict.
+theorem sxWrapped {d : XShift} {b size : Count} (law : XDouble d)
+    (base : SXWord d b) (len : SXWord d size) (carry : LeN (sxWordBase d) (addN b size))
+    (k : XSet) (take : forall (v : Count), LtN v b -> k v) : SXPlus d b size k :=
+  let w := sxWordBase d;
+  have hb : IsCount b := sxNat base;
+  have hw : IsCount w := sxModNat law;
+  have strict : LtN (addN b size) (addN w b) :=
+    nat_add_comm b w hb hw (LtN (addN b size))
+      (nat_add_succ b size hb (fun (n : Count) => LeN n (addN b w))
+        (nat_add_le_add_left (succN size) w b hb (sxBound len)));
+  fun (Z : Prop) (plain : LtN (addN b size) w -> k (addN b size) -> Z)
+    (wrap : forall (v : Count), SXWord d v -> EqN (addN w v) (addN b size) -> k v -> Z) =>
+  count_diff w (addN b size) hw carry Z (fun (v : Count) (hv : IsCount v) (eq : EqN (addN w v) (addN b size)) =>
+    have less : LtN v b := count_lt_cancel w v b hw hv hb
+      (nat_symm (addN w v) (addN b size) eq (fun (x : Count) => LtN x (addN w b)) strict);
+    wrap v (both_intro (IsCount v) (LtN v w) hv
+      (nat_lt_of_le_of_lt v b w (xLeWeak less) (sxBound base))) eq (take v less))

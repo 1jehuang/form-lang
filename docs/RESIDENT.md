@@ -58,16 +58,16 @@ Even a re-pinned v1 profile fails. Each root must declare
 changing an imported file or editing the profile without updating its pin
 stops the build. No previous proof frame can substitute for a fresh check.
 
-In 0.2.0, Form checks arities and the exact direct callee sets (749 distinct
+Form checks arities and the exact direct callee sets (753 distinct
 caller/callee pairs). Matching those sets alone says nothing about call order,
 frequency or arguments. The strict v2 profile also requires:
 
-* For each of 270 regular procedures, one bound for its direct effects
+* For each of 273 regular procedures, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 260 entry plans (249 handwritten bodies, ten generated policies and
+* 263 entry plans (252 handwritten bodies, ten generated policies and
   generated `Gate`) and 246 cut plans. Each reflected segment must match
   its plan up to return or the next cut, including call arguments and result
   continuations, for arbitrary handlers. For example, the
@@ -83,17 +83,61 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-[Entry](../scripts/kernel/Entry.form) alone contains all 26 trusted raw
+[Entry](../scripts/kernel/Entry.form) alone contains all 23 trusted raw
 interfaces and no regular procedures. Its layout laws do not verify the raw
-code. Raw calls carry all five effects. Of the 540 bounds above, 146 total
+code. Raw calls carry all five effects. Of the 546 bounds above, 149 total
 bounds allow all five, but direct bounds still apply. These checks do not
 verify the emitted x86, profile, checker, lowering, builder, assembler,
 linker or hardware.
+
+[Supervisor](../scripts/kernel/Supervisor.form) implements three former raw
+entries as ordinary checked procedures. `kZero` fills the specified byte span
+with zero, `kVacant` bypasses the scan for an empty range and otherwise requires
+a full zero prefix, and `kFlush` reloads the current root. Their direct masks
+are empty. The plans constrain calls and arguments, not the semantics of
+`kFill`, `kPrefix`, `kRoot` or `kSwitch`. The extra procedure frames and calls
+have a runtime cost. As before, use serialized entry, valid spans and stack,
+DF clear and PCID disabled.
 
 For 0.2.0 we checked all **1,144 required witnesses** with the same
 `--architecture` argument on Linux and inside fresh KVM and QEMU TCG
 guests. All 41 `--proof-frame` outputs (78,318,936 bytes in link order)
 matched byte for byte. This tests reproducibility, not the trust assumptions.
+
+### Verify the linked supervisor
+
+The host [build](../scripts/kernel/build.sh) runs [Seal](../scripts/kernel/Seal.form)
+then [checks a pinned digest](../scripts/kernel/check-link.sh) before publishing.
+It covers the exact architecture (including the source closure hashes), the
+RX segment, the 869 bytes of named read-only data including terminators, the
+initial writable segment and zero-fill length, with their load addresses.
+It does not bind optional trailing GNU property information, ELF section
+names or the symbol table. It applies to the normal host build, not to a
+standalone invocation of Build in a guest or an image swapped after the build.
+
+From the repository root, after building, run:
+
+```sh
+python3 -B scripts/kernel/linked.py
+python3 -B scripts/kernel/test_linked.py -v
+```
+
+The independent checker reads the pinned .form files, not generated assembly.
+It accounts for all **131,596 bytes** after the **1,727-byte trusted Entry**
+(including boot code and header), 273 regular procedures, 1,006 call sites
+including the two boot/trap callbacks, and every local branch target. It checks
+stack slots, arguments, widths and immediates, reconstructs the policy, word
+and dispatch expansions and resolves addresses from source object layout.
+The raw part is exact-byte pinned with an explicit trusted address inventory.
+The checker accepts both short and near branches only to the required labels.
+This is translation validation for this image, **not** a general compiler
+proof, an x86 semantics proof or hardware attestation.
+
+For each of six calls to `kPuts`, a backwards walk through every predecessor
+requires an immutable string definition. It checks the linked terminators and
+the loop shape. Assuming private frame slots, stable readable string mappings,
+faithful instructions and a returning `putByte`, at most 43 bytes including
+NUL are read per call. This does not infer bounds for arbitrary pointer loads.
 
 To review a change, run `./form --check scripts/kernel/Pages.form` (or the
 affected root). Inspect the code, dependency changes and required laws
@@ -102,6 +146,9 @@ before accepting a new closure digest. Update the reviewed
 each affected root, recheck the roots, then update the profile digest in
 `Build.form` and rebuild. Never derive a replacement pin during the build.
 Use `sha256sum scripts/kernel/Architecture.form` to check the recorded digest.
+For a link change, inspect the new image in a private builder directory and
+review the independent translation before replacing `linked.sha256`. Never
+derive a replacement pin in a production build.
 
 ### Supplying a job
 

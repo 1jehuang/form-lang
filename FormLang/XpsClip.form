@@ -1,0 +1,72 @@
+import XpsLive
+
+# fk_4_clip is the 21-byte adapter in front of overlaps. Its four
+# register arguments are the input tuple, not stack traffic. SUB/ADD
+# RSP,8 bracket the only nested call. Between CALL and RET we use the
+# two volatile cells for RAX and RDX. No descriptor read is possible.
+def sp1076 : Count := addN (timesI 4 sxRadix) 52
+def SCPosition (end : Count) : Prop :=
+  EqN (addN end (sxDistance sx2b sx04)) (addN sp1076 12)
+theorem scPosition : SCPosition 21 := nat_refl (addN sp1076 12)
+
+# Require both a terminating leaf and the continuation for EVERY pair
+# of registers reached by that leaf. The specific reflected page program
+# is supplied by the final receipt, not by the caller of mapSummary.
+def SCLeaf (leaf : XLeafRun) (kind bit page pages : Count) (k : SXNext) (f : SXFrame) : Prop :=
+  Both (XCanRun leaf kind bit page pages) (forall (a n : Count),
+    leaf kind bit page pages a n -> k (sxVal a) (sxVal n) f)
+def scInvoke (leaf : XLeafRun) : SXInst := sxInst (sxByte sx48 (sxByte sx83 (sxByte sxec (sxByte sx08
+  (sxByte sxe8 (sxByte sx2b (sxByte sx04 (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sx83 (sxByte sxc4
+  (sxByte sx08 sxNil)))))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    Both (SCPosition end) (sxRead4 sxH1 sxH2 sxH3 sxH4 f
+      (fun (kind bit page pages : Count) => SCLeaf leaf kind bit page pages k f)))
+# Fitting high and low halves make SHL by 32 followed by OR exactly a
+# radix join. Do not model the adapter RET as the scanner's LEAVE; RET.
+def scReturn : SXInst := sxInst (sxByte sx48 (sxByte sxc1 (sxByte sxe2 (sxByte sx20 (sxByte sx48 (sxByte sx09
+  (sxByte sxd0 (sxByte sxc3 sxNil))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => c (fun (y : Count) => Both (XFields (xBase32 d) x y)
+      (out (xPayload (xBase32 d) x y)))))
+def scProgram (leaf : XLeafRun) : SXProg := sxBlock (sxSeq (scInvoke leaf) scReturn)
+def scNoRead (p off width : Count) (k : XSet) : Prop := VoidP
+def scRun (d : XShift) (leaf : XLeafRun) (kind bit page pages unused : Count) (out : XSet) : Prop :=
+  SXRun (scProgram leaf) zeroN 21 d scNoRead sxNoCall sxNoCall
+    (sxArgs sxSmall kind bit page pages sxDead) out
+
+# A singleton scan has exactly the two returned fields, even on a
+# filtered-out or empty intersection. This gives bit bounds, not just
+# a statement that the selected set has the right cardinality.
+theorem scSingle {P : XSet} {a n : Count} (sel : XSelected P a n) : XUpdate a n zeroN zeroN a n :=
+  have hn : IsCount n := XSelected_count P a n sel;
+  sxSplit hn (XUpdate a n zeroN zeroN a n)
+    (fun (zero : EqN n zeroN) =>
+      nat_symm a zeroN (XSelected_canonical P a n sel zero) (fun (x : Count) => XUpdate a n zeroN zeroN x n)
+        (nat_symm n zeroN zero (XUpdate a n zeroN zeroN zeroN) (XUpdate_skip a n zeroN zeroN zero)))
+    (fun (pos : LtN zeroN n) => nat_add_zero n hn (XUpdate a n zeroN zeroN a)
+      (XUpdate_start a n zeroN zeroN pos (nat_refl zeroN)))
+theorem scFields {d : XShift} {k r a n start count : Count} (law : XDouble d)
+    (sel : XSelected (xAllowed d k r a n) start count) : XFields (xBase32 d) start count :=
+  xFieldsOfScan law (xInvStep d law xBoot k r a n start count zeroN zeroN start count
+    (xInvBoot d) (XClear_nil a (addN a n)) sel (scSingle sel))
+
+theorem scExecute {d : XShift} {leaf : XLeafRun} {k r a n : Count} (law : XDouble d)
+    (engine : XEngine d leaf) (input : XInput k r a n) (out : XSet)
+    (done : forall (x y : Count), leaf k r a n x y -> XSelected (xAllowed d k r a n) x y ->
+      XFields (xBase32 d) x y -> out (xPayload (xBase32 d) x y)) :
+    scRun d leaf k r a n zeroN out :=
+  let f := sxArgs sxSmall k r a n sxDead;
+  fun (go : SXJump) (h : sxRules (scProgram leaf) zeroN 21 d scNoRead sxNoCall sxNoCall out go) =>
+    engine k r a n input (go zeroN f)
+      (fun (run : XCanRun leaf k r a n) (all : XAllRuns d leaf k r a n) =>
+        let after := sxOp scReturn d scNoRead sxNoCall sxNoCall out 21 go (sxFall go 21);
+        h (nat_refl 21) f (both_intro (SCPosition 21) (SCLeaf leaf k r a n after f) scPosition
+          (both_intro (XCanRun leaf k r a n)
+            (forall (x y : Count), leaf k r a n x y -> after (sxVal x) (sxVal y) f) run
+            (fun (x y : Count) (reached : leaf k r a n x y) =>
+              have sel : XSelected (xAllowed d k r a n) x y := all x y reached;
+              have fields : XFields (xBase32 d) x y := scFields law sel;
+              both_intro (XFields (xBase32 d) x y) (out (xPayload (xBase32 d) x y)) fields
+                (done x y reached sel fields)))))

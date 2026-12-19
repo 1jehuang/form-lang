@@ -1,0 +1,182 @@
+import XpsHeaderCode
+import XpsMapWords
+
+# Admissibility is independent of machine execution. In particular a
+# rejection must rule out EVERY possible row count, not just one guess.
+structure SHValid (d : XShift) (b size s v rows : Count) : Prop where
+  version : EqN v 1; base : sxNE b zeroN; positive : LtN zeroN size;
+  capacity : LeN size (sxCap d); nowrap : LtN (addN b size) (sxWordBase d);
+  room : LeN 40 s; aligned : SXAlign b s; divided : DivRem size s rows zeroN;
+  bound : LeN rows (sxRows d)
+def SHInvalid (d : XShift) (b size s v : Count) : Prop :=
+  forall (rows : Count), SHValid d b size s v rows -> VoidP
+
+theorem shBuffer {d : XShift} {b size s v rows : Count} (hb : IsCount b) (hs : IsCount s)
+    (h : SHValid d b size s v rows) : XBuffer b size s rows (addN b size) :=
+  XBuffer_mk b size s rows (addN b size) hb hs (SHValid_positive d b size s v rows h)
+    (SHValid_room d b size s v rows h) (SHValid_divided d b size s v rows h) (nat_le_refl (addN b size))
+
+def SXFail (go : SXJump) : Prop := forall (f : SXFrame), go sp1060 f
+def SHReject (d : XShift) (go : SXJump) (b size s v : Count) : Prop := SHInvalid d b size s v -> SXFail go
+def SHStart (d : XShift) (go : SXJump) (b size s v : Count) : Prop :=
+  forall (rows : Count), SHValid d b size s v rows -> go sp534 (smStart b size s v rows (addN b size) zeroN)
+
+theorem shTaken (go : SXJump) (pc : Count) (f : SXFrame) (bad good : Prop) (h : bad)
+    (reject : SXFail go) : SHGuard go pc f bad good :=
+  sxYes bad good (go sp1060 f) (go pc f) h (reject f)
+theorem shFall (go : SXJump) (pc : Count) (f : SXFrame) (bad good : Prop) (h : good)
+    (next : go pc f) : SHGuard go pc f bad good :=
+  sxNo bad good (go sp1060 f) (go pc f) h next
+
+# The two DIVs use the same dividend and divisor. Prove the quotient
+# bound against every putative valid header using Euclidean uniqueness.
+theorem shCountRun (d : XShift) (go : SXJump) (b size s v rows : Count) (law : XDouble d)
+    (hs : IsCount s) (exactDiv : DivRem size s rows zeroN) (count : SHCount d go) (init : SHInit go)
+    (reject : SHReject d go b size s v)
+    (ok : LeN rows (sxRows d) -> go sp534 (smStart b size s v rows (addN b size) zeroN)) :
+    go sp458 (shCheck b size s v (addN b size) zeroN) :=
+  let top := addN b size;
+  let after := shAfterDiv d go b size s v top zeroN;
+  let frame := shRows b size s v top rows zeroN;
+  count b size s v top zeroN (sxDiv after exactDiv
+    (divrem_elim size s rows zeroN exactDiv (after rows zeroN)
+      (fun (hr : IsCount rows) (hz : IsCount zeroN) (pos : LtN zeroN s)
+        (eq : EqN (addN (timesI rows s) zeroN) size) =>
+        @sxCompare rows (sxRows d) hr (sxRowsNat d law) (after rows zeroN)
+          (fun (le : LeN rows (sxRows d)) =>
+            shFall go sp495 frame (LtN (sxRows d) rows) (LeN rows (sxRows d)) le
+              (init b size s v top rows zeroN (ok le)))
+          (fun (gt : LtN (sxRows d) rows) =>
+            shTaken go sp495 frame (LtN (sxRows d) rows) (LeN rows (sxRows d)) gt
+              (reject (fun (n : Count) (h : SHValid d b size s v n) =>
+                have same : EqN rows n := both_left (EqN rows n) (EqN zeroN zeroN)
+                  (divrem_unique size s rows zeroN n zeroN hs exactDiv (SHValid_divided d b size s v n h));
+                nat_not_lt_of_ge n (sxRows d) (same IsCount hr) (SHValid_bound d b size s v n h)
+                  (same (LtN (sxRows d)) gt)))))))
+
+theorem shWholeRun (d : XShift) (go : SXJump) (b size s v : Count) (law : XDouble d)
+    (hn : IsCount size) (hs : IsCount s) (room : LeN 40 s)
+    (whole : SHWhole go) (count : SHCount d go) (init : SHInit go) (reject : SHReject d go b size s v)
+    (ok : forall (rows : Count), DivRem size s rows zeroN -> LeN rows (sxRows d) ->
+      go sp534 (smStart b size s v rows (addN b size) zeroN)) :
+    go sp412 (shCheck b size s v (addN b size) zeroN) :=
+  let top := addN b size;
+  let after := shAfterMod go b size s v top;
+  have one : LeN 1 40 := nat_le_add_right 1 39 xOne (is_add 32 7 xByte32 xSeven);
+  whole b size s v top zeroN
+    (divrem_exists size s hn hs (nat_le_trans 1 40 s one room) (SXDiv size s after)
+      (fun (rows rem : Count) (div : DivRem size s rows rem) => sxDiv after div
+        (divrem_elim size s rows rem div (after rows rem)
+          (fun (hq : IsCount rows) (hr : IsCount rem) (lt : LtN rem s)
+            (eq : EqN (addN (timesI rows s) rem) size) => sxSplit hr (after rows rem)
+            (fun (z : EqN rem zeroN) =>
+              have good : DivRem size s rows zeroN := z (DivRem size s rows) div;
+              shFall go sp458 (shCheck b size s v top rem) (sxNE rem zeroN) (EqN rem zeroN) z
+                (nat_symm rem zeroN z (fun (r : Count) => go sp458 (shCheck b size s v top r))
+                  (shCountRun d go b size s v rows law hs good count init reject (ok rows good))))
+            (fun (pos : LtN zeroN rem) =>
+              shTaken go sp458 (shCheck b size s v top rem) (sxNE rem zeroN) (EqN rem zeroN) (sxPosNE pos)
+                (reject (fun (n : Count) (h : SHValid d b size s v n) => sxPosNE pos
+                  (both_right (EqN rows n) (EqN rem zeroN) (divrem_unique size s rows rem n zeroN hs div
+                    (SHValid_divided d b size s v n h))))))))))
+
+# The AND mask only branches on zero. If either operand is unaligned,
+# every possible nonzero low-bit result leads directly to Invalid.
+theorem shMaskRun (go : SXJump) (b size s v : Count) (hb : IsCount b) (hs : IsCount s)
+    (mask : SHAligned go) (no : (SXAlign b s -> VoidP) -> SXFail go)
+    (yes : SXAlign b s -> go sp412 (shCheck b size s v (addN b size) zeroN)) :
+    go sp347 (shLimit b size s v (addN b size)) :=
+  let top := addN b size;
+  let test := shAfterMask go b size s v top;
+  let aligned := SXAlign b s;
+  let other := forall (z : Count), sxNE z zeroN -> test z;
+  mask b size s v top (sxAlignedPair hb hs (SXMask3 b s test)
+    (fun (good : aligned) => sxYes aligned (aligned -> VoidP) (test zeroN) other good
+      (shFall go sp412 (shCheck b size s v top zeroN) (sxNE zeroN zeroN) (EqN zeroN zeroN)
+        (nat_refl zeroN) (yes good)))
+    (fun (bad : aligned -> VoidP) => sxNo aligned (aligned -> VoidP) (test zeroN) other bad
+      (fun (z : Count) (ne : sxNE z zeroN) => shTaken go sp412 (shCheck b size s v top z)
+        (sxNE z zeroN) (EqN z zeroN) ne (no bad))))
+
+theorem shStrideRun (d : XShift) (go : SXJump) (b size s v : Count) (hb : IsCount b) (hs : IsCount s)
+    (stride : SHStride go) (mask : SHAligned go) (reject : SHReject d go b size s v)
+    (ok : LeN 40 s -> SXAlign b s -> go sp412 (shCheck b size s v (addN b size) zeroN)) :
+    go sp327 (shLimit b size s v (addN b size)) :=
+  let top := addN b size;
+  let f := shLimit b size s v top;
+  have forty : IsCount 40 := is_add 32 8 xByte32 xByte8;
+  stride b size s v top (sxCompare forty hs (SHGuard go sp347 f (LtN s 40) (LeN 40 s))
+    (fun (good : LeN 40 s) => shFall go sp347 f (LtN s 40) (LeN 40 s) good
+      (shMaskRun go b size s v hb hs mask
+        (fun (bad : SXAlign b s -> VoidP) => reject (fun (n : Count) (h : SHValid d b size s v n) =>
+          bad (SHValid_aligned d b size s v n h))) (ok good)))
+    (fun (bad : LtN s 40) => shTaken go sp347 f (LtN s 40) (LeN 40 s) bad
+      (reject (fun (n : Count) (h : SHValid d b size s v n) =>
+        nat_not_lt_of_ge 40 s forty (SHValid_room d b size s v n h) bad))))
+
+theorem shWrapRun (d : XShift) (go : SXJump) (b size s v : Count) (law : XDouble d)
+    (hb : SXWord d b) (hn : SXWord d size) (wrap : SHWrap d go) (reject : SHReject d go b size s v)
+    (ok : LtN (addN b size) (sxWordBase d) -> go sp327 (shLimit b size s v (addN b size))) :
+    go sp295 (shFresh b size s v) :=
+  let end := addN b size;
+  let word := sxWordBase d;
+  let after := shAfterSum go b size s v;
+  have hw : IsCount word := sxModNat law;
+  wrap b size s v (sxCompare hw (is_add b size (sxNat hb) (sxNat hn)) (SXPlus d b size after)
+    (fun (carry : LeN word end) => sxWrapped law hb hn carry after
+      (fun (x : Count) (lt : LtN x b) => shTaken go sp327 (shLimit b size s v x) (LtN x b) (LeN b x) lt
+        (reject (fun (n : Count) (h : SHValid d b size s v n) =>
+          nat_not_lt_of_ge word end hw carry (SHValid_nowrap d b size s v n h)))))
+    (fun (good : LtN end word) => @sxPlain d b size after good
+      (shFall go sp327 (shLimit b size s v end) (LtN end b) (LeN b end)
+        (nat_le_add_right b size (sxNat hb) (sxNat hn)) (ok good))))
+
+# Establish the nonempty buffer gate before either division or a load.
+theorem shSizeRun (d : XShift) (go : SXJump) (b size s v : Count) (law : XDouble d)
+    (hn : IsCount size) (nonzero : SHSize go) (cap : SHCapacity d go) (reject : SHReject d go b size s v)
+    (ok : LtN zeroN size -> LeN size (sxCap d) -> go sp295 (shFresh b size s v)) :
+    go sp255 (shFresh b size s v) :=
+  let f := shFresh b size s v;
+  let limit := sxCap d;
+  nonzero b size s v (sxSplit hn (SHGuard go sp275 f (EqN size zeroN) (sxNE size zeroN))
+    (fun (zero : EqN size zeroN) => shTaken go sp275 f (EqN size zeroN) (sxNE size zeroN) zero
+      (reject (fun (n : Count) (h : SHValid d b size s v n) =>
+        sxPosNE (SHValid_positive d b size s v n h) zero)))
+    (fun (pos : LtN zeroN size) => shFall go sp275 f (EqN size zeroN) (sxNE size zeroN) (sxPosNE pos)
+      (cap b size s v (@sxCompare size limit hn (sxCapNat d law) (SHGuard go sp295 f (LtN limit size) (LeN size limit))
+        (fun (le : LeN size limit) => shFall go sp295 f (LtN limit size) (LeN size limit) le (ok pos le))
+        (fun (gt : LtN limit size) => shTaken go sp295 f (LtN limit size) (LeN size limit) gt
+          (reject (fun (n : Count) (h : SHValid d b size s v n) =>
+            nat_not_lt_of_ge size limit hn (SHValid_capacity d b size s v n h) gt)))))))
+
+theorem shArgsRun (d : XShift) (go : SXJump) (b size s v : Count) (hb : IsCount b) (hv : IsCount v)
+    (version : SHVersion go) (base : SHBase go) (reject : SHReject d go b size s v)
+    (ok : EqN v 1 -> sxNE b zeroN -> go sp255 (shFresh b size s v)) : go sp188 (shFresh b size s v) :=
+  let f := shFresh b size s v;
+  version b size s v (sxDecide hv xOne (SHGuard go sp235 f (sxNE v 1) (EqN v 1))
+    (fun (eq : EqN v 1) => shFall go sp235 f (sxNE v 1) (EqN v 1) eq
+      (base b size s v (sxDecide hb is_zero (SHGuard go sp255 f (EqN b zeroN) (sxNE b zeroN))
+        (fun (zero : EqN b zeroN) => shTaken go sp255 f (EqN b zeroN) (sxNE b zeroN) zero
+          (reject (fun (n : Count) (h : SHValid d b size s v n) => SHValid_base d b size s v n h zero)))
+        (fun (nonzero : sxNE b zeroN) => shFall go sp255 f (EqN b zeroN) (sxNE b zeroN) nonzero (ok eq nonzero)))))
+    (fun (ne : sxNE v 1) => shTaken go sp235 f (sxNE v 1) (EqN v 1) ne
+      (reject (fun (n : Count) (h : SHValid d b size s v n) => ne (SHValid_version d b size s v n h)))))
+
+# This derivation starts with unconstrained word inputs, not an XBuffer.
+# In particular it works even with every descriptor load disabled.
+theorem sxHeaderRun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (steps : sxRules sxHeader sp188 sp534 d rd inner clip post go) (law : XDouble d)
+    (b size s v : Count) (hb : SXWord d b) (hn : SXWord d size) (hs : IsCount s) (hv : IsCount v)
+    (reject : SHReject d go b size s v) (start : SHStart d go b size s v) :
+    go sp188 (sxArgs sxLarge b size s v sxDead) :=
+  sxHeaderOpen d rd inner clip post go steps (go sp188 (shFresh b size s v))
+    (fun (version : SHVersion go) (base : SHBase go) (nonzero : SHSize go) (cap : SHCapacity d go)
+      (wrap : SHWrap d go) (stride : SHStride go) (mask : SHAligned go) (whole : SHWhole go)
+      (count : SHCount d go) (init : SHInit go) =>
+      shArgsRun d go b size s v (sxNat hb) hv version base reject (fun (eq : EqN v 1) (ptr : sxNE b zeroN) =>
+      shSizeRun d go b size s v law (sxNat hn) nonzero cap reject (fun (pos : LtN zeroN size) (le : LeN size (sxCap d)) =>
+      shWrapRun d go b size s v law hb hn wrap reject (fun (top : LtN (addN b size) (sxWordBase d)) =>
+      shStrideRun d go b size s v (sxNat hb) hs stride mask reject (fun (room : LeN 40 s) (aligned : SXAlign b s) =>
+      shWholeRun d go b size s v law (sxNat hn) hs room whole count init reject
+        (fun (rows : Count) (exactDiv : DivRem size s rows zeroN) (bound : LeN rows (sxRows d)) =>
+          start rows (SHValid_mk d b size s v rows eq ptr pos le top room aligned exactDiv bound)))))))

@@ -1,0 +1,98 @@
+import XpsMapOps
+
+def sp549 : Count := addN (timesI 2 sxRadix) 37
+def sp623 : Count := addN (timesI 2 sxRadix) 111
+def sp714 : Count := addN (timesI 2 sxRadix) 202
+def sp809 : Count := addN (timesI 3 sxRadix) 41
+def sp871 : Count := addN (timesI 3 sxRadix) 103
+def sp895 : Count := addN (timesI 3 sxRadix) 127
+def sp919 : Count := addN (timesI 3 sxRadix) 151
+def sp986 : Count := addN (timesI 3 sxRadix) 218
+def sp1027 : Count := addN (timesI 4 sxRadix) 3
+
+# Instructions with known CL or contiguous low masks. Quotient and
+# remainder of division by the corresponding power of two. Where an
+# immediate is never read again, drop RCX rather than invent its value.
+def sxHalf (d : XShift) : Count :=
+  timesI (d (d (d (xFourMore (xFourMore xHigh) d)))) (xBase32 d)
+def sxMask12 : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sxff (sxByte sx0f (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sx21 (sxByte sxc8 sxNil))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => SXDiv x (sxUnit d) (fun (q r : Count) => k (sxVal r) sxDead f)))
+def sxShr63 : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sx3f (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sxd3 (sxByte sxe8 sxNil))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => SXDiv x (sxHalf d) (fun (q r : Count) => k (sxVal q) (sxVal sx3f) f)))
+def sxShr32 : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sx20 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sxd3 (sxByte sxe8 sxNil))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => SXDiv x (xBase32 d) (fun (q r : Count) => k (sxVal q) (sxVal sx20) f)))
+def sxMask32 : SXInst := sxInst (sxByte sx48 (sxByte sxb9 (sxByte sxff (sxByte sxff (sxByte sxff (sxByte sxff (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sx21 (sxByte sxc8 sxNil)))))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => SXDiv x (xBase32 d) (fun (q r : Count) => k (sxVal r) sxDead f)))
+
+# MOVABS 1<<52. XOR EDX,EDX before SUB leaves zero ready for CMOVB.
+# subW is the graph of saturated subtraction, including the borrow case.
+def sxPageLimit : SXInst := sxInst (sxByte sx48 (sxByte sxb8 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx10 (sxByte sx00 sxNil))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) => k (sxVal (sxLimit d)) c f)
+def SXMinus (x y : Count) (k : XSet) : Prop :=
+  forall (Z : Prop), (forall (v : Count), subW x y v -> k v -> Z) -> Z
+def sxSubtract : SXInst := sxLocal (sxByte sx31 (sxByte sxd2 (sxByte sx48 (sxByte sx29 (sxByte sxc8 (sxByte sx48 (sxByte sx0f (sxByte sx42 (sxByte sxc2 sxNil)))))))))
+  (fun (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => c (fun (y : Count) => SXMinus x y (fun (v : Count) => k (sxVal v) c f))))
+
+# The four standard argument moves into RDI, RSI, RDX and RCX. Their
+# displacements are the actual homes, including the ones not read later.
+def sxMove4 (u v x y : SXHome) : SXText :=
+  sxCat (sxFrom u sx48 sx7d 189) (sxCat (sxFrom v sx48 sx75 181)
+    (sxCat (sxFrom x sx48 sx55 sx95) (sxFrom y sx48 sx4d sx8d)))
+def sxRead4 (u v x y : SXHome) (f : SXFrame) (k : Count -> Count -> Count -> Count -> Prop) : Prop :=
+  sxGet u f (fun (di : Count) => sxGet v f (fun (si : Count) =>
+    sxGet x f (fun (dx : Count) => sxGet y f (k di si dx))))
+
+# Each cut ends after CALL and the subsequent RAX spill. Check the
+# signed PC equations with the spill length removed from the next RIP.
+# inner: CALL rel32=0xfffffd32, target +21, 7-byte spill. clip:
+# rel32=0xfffffcc2, target +0, 4-byte spill. Memory is read-only and
+# the callee must use a fresh disjoint frame. No scratch register survives.
+def SXInnerPC (end : Count) : Prop := EqN (addN end sx32) (addN 28 (timesI 3 sxRadix))
+def SXClipPC (end : Count) : Prop := EqN (addN end sxc2) (addN 4 (timesI 4 sxRadix))
+def sxCallInner : SXInst := sxInst
+  (sxCat (sxMove4 sxH1 sxH7 sxH3 sxH13)
+    (sxCat (sxFrom sxH14 sx4c sx45 sx85) (sxByte sxe8 (sxByte sx32 (sxByte sxfd (sxByte sxff (sxByte sxff sxNil)))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) => Both (SXInnerPC end)
+      (sxRead4 sxH1 sxH7 sxH3 sxH13 f (fun (di si dx cx : Count) =>
+        sxGet sxH14 f (fun (r8 : Count) => inner di si dx cx r8 (fun (v : Count) => k (sxVal v) sxDead f)))))
+def sxCallClip : SXInst := sxInst
+  (sxCat (sxMove4 sxH9 sxH12 sxH13 sxH11) (sxByte sxe8 (sxByte sxc2 (sxByte sxfc (sxByte sxff (sxByte sxff sxNil))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) => Both (SXClipPC end)
+      (sxRead4 sxH9 sxH12 sxH13 sxH11 f (fun (di si dx cx : Count) =>
+        clip di si dx cx zeroN (fun (v : Count) => k (sxVal v) sxDead f))))
+
+# CMP, JB with rel32 0xfffffe2b. The two-way edge obligation includes
+# the actual flag predicate and a signed equation for the backward target.
+def SXBackPC (end : Count) : Prop := EqN (addN end sx2b) (addN sp534 (timesI 2 sxRadix))
+def sxRowBack : SXInst := sxInst (sxByte sx48 (sxByte sx39 (sxByte sxc8 (sxByte sx0f (sxByte sx82 (sxByte sx2b (sxByte sxfe (sxByte sxff (sxByte sxff sxNil)))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    Both (SXBackPC end) (a (fun (x : Count) => c (fun (y : Count) =>
+      SXChoice (LtN x y) (LeN y x) (go sp534 f) (k a c f)))))
+
+# Use SHL without lost bits only if the shifted value fits. The OR
+# specialization requires an actually empty low half and a fitting first
+# page. The caller proves all three facts on the real output registers.
+def sxShl32 : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sx20 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sxd3 (sxByte sxe0 sxNil))))))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => Both (LtN (timesI x (xBase32 d)) (sxWordBase d))
+      (k (sxVal (timesI x (xBase32 d))) (sxVal 32) f)))
+def SXLowZero (b x : Count) : Prop := forall (Z : Prop), (forall (n : Count), DivRem x b n zeroN -> Z) -> Z
+def sxPackOr : SXInst := sxInst (sxByte sx48 (sxByte sx09 (sxByte sxc8 sxNil)))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) =>
+    a (fun (x : Count) => c (fun (y : Count) => Both (SXLowZero (xBase32 d) x)
+      (Both (LtN y (xBase32 d)) (k (sxVal (addN x y)) c f)))))

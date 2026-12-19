@@ -167,6 +167,7 @@ private structure Context where
   weight : Nat := 0
   extraBeta : Nat := 0
   spines : Bool := false
+  branches : Bool := false
 
 private abbrev Choices := Std.HashSet Expr
 
@@ -699,6 +700,23 @@ private def knownDecision (env : Environment) (e : Expr) : Bool := Id.run do
   let test := mkApp2 (mkConst ``Decidable.decide) args[1]! args[2]!
   return (constructor? env test).isSome
 
+-- Lean's literal matcher uses a dependent if and transports the selected
+-- branch back to the scrutinee. After reducing that if, its evidence is
+-- reflects_decide, not syntactically rfl. For the standard Nat decider on
+-- equal literals the source Eq.rec K rule returns the *original minor*.
+-- Do not replace an equality proof or assume an arbitrary test succeeded.
+private def literalBranch? (env : Environment) (e : Expr) : Option Expr := do
+  guard (e.isAppOfArity ``Eq.ndrec_symm 6)
+  let args := e.getAppArgs
+  let evidence := args[5]!
+  guard (args[0]!.isConstOf ``Nat && evidence.isAppOfArity ``Decidable.reflects_decide 2)
+  let dec := evidence.appArg!
+  guard (dec.isAppOfArity ``instDecidableEqNat 2 && dec.appFn!.appArg! == args[4]! &&
+    dec.appArg! == args[1]! && !dec.hasLooseBVars)
+  let k ← smallNat? env args[1]!
+  guard (smallNat? env args[4]! == some k)
+  return args[3]!
+
 -- Type spelling of an actual argument, before generalization. Look through
 -- only bounded head steps (including id wrappers and Not). This proposes a
 -- domain, never proves a conversion or replaces the actual argument.
@@ -751,7 +769,7 @@ private def checkAlone (env : Environment) (decl : Declaration) (fuel depth : US
 -- keeping the same function, binder order, premises and result. Only locals
 -- already captured by bindPrefix may occur in the replacement domains.
 private def alignPremises (env : Environment) (scope : Array Expr) (fn type : Expr)
-    (params actual : Array Expr) (branches : Bool := false) : StateT Context (Except String) Expr := do
+    (params actual : Array Expr) (minors : Bool := false) : StateT Context (Except String) Expr := do
   if actual.isEmpty || !(← get).align then return type
   let args := params ++ actual
   let mut ds := #[]
@@ -762,8 +780,10 @@ private def alignPremises (env : Environment) (scope : Array Expr) (fn type : Ex
   for arg in args, i in [:args.size] do
     let some pi := functionType? env t | break
     let mut d := pi.bindingDomain!
-    -- Do not copy whole induction steps into the eliminator interface.
-    if i ≥ params.size && !(branches && arg.consumeMData.isLambda) then
+    -- First avoid copying induction steps into the eliminator interface.
+    -- On a final retry use the branch's *type*, still checking the entire
+    -- recursor prefix against the proposal and supplying the actual lambda.
+    if i ≥ params.size && ((← get).branches || !(minors && arg.consumeMData.isLambda)) then
       if let some ty := stated? env scope arg then
         let lifted := ((ty.instantiateRev xs).abstract ys).liftLooseBVars 0 (i - params.size)
         if !lifted.hasFVar && lifted != d then
@@ -844,6 +864,11 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
           let ty ← ofExcept (checked (Kernel.check env {} fn))
           let f ← param fn ty "List.cons:Int.ofNat"
           return mkApp f (← visit scope x.appArg!)
+    if (← get).branches then
+      if let some x := literalBranch? env e then return ← visit scope x
+      -- The zero equation needs neither recursion nor exponentiation.
+      if e.isAppOfArity ``Nat.pow 2 && smallNat? env e.appArg! == some 0 then
+        return ← visit #[] (mkRawNatLit 1)
     if (← get).spines then
       if let some x := offsetStep? env e true then return ← visit scope x
   if let some b := compareLit? env e then return ← visit #[] b
@@ -885,7 +910,7 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
         let (fn, args) := bindPrefix scope (e.getAppPrefix cut)
         let type ← ofExcept (checked (Kernel.check env {} fn))
         let rest := e.getAppArgs.extract cut arity
-        let type ← alignPremises env scope fn type args rest (branches := true)
+        let type ← alignPremises env scope fn type args rest (minors := true)
         let f ← param fn type s!"rec:{token n.toString}"
         return mkAppN (mkAppN f args) (← rest.mapM (visit scope))
   match e with
@@ -1046,12 +1071,14 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
   let mut unfolds : Choices := {}
   let mut extraBeta := 0
   let mut spines := false
+  let mut branches := false
   let mut compact := false
   let mut proposals : Proposals := {}
   let attempts := 40
   for i in [:attempts] do
     let attempt : Except String (Expr × Expr × Context) := do
-      let (goal, st) ← translate env t.name unfolds #[] 0 t.type { extraBeta, proposals, align, spines, compact }
+      let (goal, st) ← translate env t.name unfolds #[] 0 t.type
+        { extraBeta, proposals, align, spines, compact, branches }
       let (proof, st) ← translate env t.name unfolds #[] 0 t.value st
       return (goal, proof, st)
     -- Existing aligned interfaces can already fit after the unaligned pass
@@ -1086,6 +1113,9 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
       -- still within the same bounded loop.
       if align && !spines then
         spines := true
+        continue
+      if align && !branches && i+1 < attempts then
+        branches := true
         continue
       return (r, false)
     return (r, true)

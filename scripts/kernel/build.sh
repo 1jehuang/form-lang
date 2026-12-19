@@ -49,6 +49,10 @@ build_abi() (
   ranges=$(./seal <form-kernel.elf) && [[ $ranges == "$((16#$ro)) $((16#$rw)) $((16#$end))" ]] || {
     echo 'Form Kernel: invalid supervisor load permissions or linker ranges' >&2; exit 1;
   }
+  # A matching source pin alone cannot detect a wrong backend or relocation.
+  bash "$src/check-link.sh" form-kernel.elf || {
+    echo 'Form Kernel: supervisor differs from checked source-to-x86 link' >&2; exit 1;
+  }
   assemble_unlinked Pack
   assemble_unlinked Run
   assemble_unlinked Bind

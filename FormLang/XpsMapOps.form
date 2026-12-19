@@ -1,0 +1,77 @@
+import XpsOverlap
+import IsaSub
+
+# Section-relative byte offsets, not instruction numbers. 188 is the
+# first byte of mapSummary, 1060 is its rejection block, 1069 the end.
+def sp188 : Count := 188
+def sp235 : Count := 235
+def sp255 : Count := 255
+def sp275 : Count := addN (timesI 1 sxRadix) 19
+def sp295 : Count := addN (timesI 1 sxRadix) 39
+def sp327 : Count := addN (timesI 1 sxRadix) 71
+def sp347 : Count := addN (timesI 1 sxRadix) 91
+def sp412 : Count := addN (timesI 1 sxRadix) 156
+def sp458 : Count := addN (timesI 1 sxRadix) 202
+def sp495 : Count := addN (timesI 1 sxRadix) 239
+def sp534 : Count := addN (timesI 2 sxRadix) 22
+def sp605 : Count := addN (timesI 2 sxRadix) 93
+def sp655 : Count := addN (timesI 2 sxRadix) 143
+def sp699 : Count := addN (timesI 2 sxRadix) 187
+def sp746 : Count := addN (timesI 2 sxRadix) 234
+def sp769 : Count := addN (timesI 3 sxRadix) 1
+def sp834 : Count := addN (timesI 3 sxRadix) 66
+def sp850 : Count := addN (timesI 3 sxRadix) 82
+def sp938 : Count := addN (timesI 3 sxRadix) 170
+def sp957 : Count := addN (timesI 3 sxRadix) 189
+def sp971 : Count := addN (timesI 3 sxRadix) 203
+def sp1003 : Count := addN (timesI 3 sxRadix) 235
+def sp1060 : Count := addN (timesI 4 sxRadix) 36
+def sp1069 : Count := addN (timesI 4 sxRadix) 45
+
+def sxNear (cc lo hi : Count) : SXText :=
+  sxByte sx0f (sxByte cc (sxByte lo (sxByte hi (sxByte sx00 (sxByte sx00 sxNil)))))
+def sxDistance (lo hi : Count) : Count := addN lo (timesI hi sxRadix)
+def sxNE32 (lo hi : Count) : SXInst := sxCmp (sxNear sx85 lo hi) (sxDistance lo hi) sxNE EqN
+def sxEQ32 (lo hi : Count) : SXInst := sxCmp (sxNear sx84 lo hi) (sxDistance lo hi) EqN sxNE
+def sxGT32 (lo hi : Count) : SXInst := sxCmp (sxNear sx87 lo hi) (sxDistance lo hi) sxAbove LeN
+def sxLT32 (lo hi : Count) : SXInst := sxCmp (sxNear sx82 lo hi) (sxDistance lo hi) LtN sxAtLeast
+
+# Two imm32 operands and MOV RAX,-1 (sign extension).
+def sxCap : XBits := xFourMore (xFourMore xLow)
+def sxRows (d : XShift) : Count := d (d (xLow d))
+def sxCapImm : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sx00 (sxByte sx00 (sxByte sx01 (sxByte sx00 sxNil)))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) => k a (sxVal (sxCap d)) f)
+def sxRowsImm : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sx00 (sxByte sx04 (sxByte sx00 (sxByte sx00 sxNil)))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) => k a (sxVal (sxRows d)) f)
+def sxInvalid : SXInst := sxInst (sxByte sx48 (sxByte sxc7 (sxByte sxc0 (sxByte sxff (sxByte sxff (sxByte sxff (sxByte sxff sxNil)))))))
+  (fun (d : XShift) (rd : SXLoad) (inner clip : SXCall) (out : XSet) (end : Count) (go : SXJump)
+    (k : SXNext) (a c : SXCell) (f : SXFrame) => k (sxVal (sxMaximum d)) c f)
+
+# XOR EDX,EDX sets the high dividend to zero before DIV RCX. The only
+# uses are the quotient in RAX and a MOV RAX,RDX of the remainder. A
+# witness of DivRem entails a positive divisor. For a word dividend and
+# high half zero the quotient fits in a word, including division by 1.
+def sxDivQ : SXInst := sxLocal (sxByte sx31 (sxByte sxd2 (sxByte sx48 (sxByte sxf7 (sxByte sxf1 sxNil)))))
+  (fun (k : SXNext) (a c : SXCell) (f : SXFrame) => a (fun (x : Count) => c (fun (y : Count) =>
+    SXDiv x y (fun (q r : Count) => k (sxVal q) c f))))
+def sxDivR : SXInst := sxLocal (sxByte sx31 (sxByte sxd2 (sxByte sx48 (sxByte sxf7 (sxByte sxf1 (sxByte sx48 (sxByte sx89 (sxByte sxd0 sxNil))))))))
+  (fun (k : SXNext) (a c : SXCell) (f : SXFrame) => a (fun (x : Count) => c (fun (y : Count) =>
+    SXDiv x y (fun (q r : Count) => k (sxVal r) c f))))
+
+# Only the zero test of (x OR y) AND 7 is live. Its zero case means
+# both low triples are zero. In the nonzero case allow *every* nonzero
+# residue, a stronger obligation than just the actual value. The temporary
+# OR result is spilled and reloaded at exactly the same permitted home.
+def SXAligned (x : Count) : Prop := forall (Z : Prop), (forall (q : Count), DivRem x 8 q zeroN -> Z) -> Z
+def SXAlign (x y : Count) : Prop := Both (SXAligned x) (SXAligned y)
+def SXMask3 (x y : Count) (k : XSet) : Prop :=
+  SXChoice (SXAlign x y) (SXAlign x y -> VoidP) (k zeroN) (forall (v : Count), sxNE v zeroN -> k v)
+def sxAlignMask : SXInst := sxLocal
+  (sxCat (sxByte sx48 (sxByte sx09 (sxByte sxc8 sxNil)))
+   (sxCat (sxByte sx48 (sxByte sx89 (sxMod sxH21 sx45 sx85)))
+    (sxCat (sxFrom sxH21 sx48 sx45 sx85) (sxByte sx48 (sxByte sxc7 (sxByte sxc1 (sxByte sx07 (sxByte sx00 (sxByte sx00 (sxByte sx00 (sxByte sx48 (sxByte sx21 (sxByte sxc8 sxNil)))))))))))))
+  (fun (k : SXNext) (a c : SXCell) (f : SXFrame) => a (fun (x : Count) => c (fun (y : Count) =>
+    sxUse sxH21 f (fun (old : SXCell) (write : SXCell -> SXFrame) =>
+      SXMask3 x y (fun (v : Count) => k (sxVal v) (sxVal 7) (write sxDead))))))

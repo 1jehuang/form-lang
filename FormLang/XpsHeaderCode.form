@@ -1,0 +1,224 @@
+import XpsMapOps
+
+# Nine failure edges share the return at +1060. Exact instructions in
+# link order, then the reduced block preconditions used by induction.
+# +188..235
+def shVersion : SXInst :=
+  sxSeq sxEnterL (sxSeq (sxAx sxH4) (sxSeq (sxCXimm sx01) (sxNE32 sx39 sx03)))
+# +235..255
+def shBase : SXInst :=
+  sxSeq (sxAx sxH1) (sxSeq (sxCXimm sx00) (sxEQ32 sx25 sx03))
+# +255..275
+def shSize : SXInst :=
+  sxSeq (sxAx sxH2) (sxSeq (sxCXimm sx00) (sxEQ32 sx11 sx03))
+# +275..295
+def shCapacity : SXInst :=
+  sxSeq (sxAx sxH2) (sxSeq sxCapImm (sxGT32 sxfd sx02))
+# +295..327
+def shWrap : SXInst :=
+  sxSeq (sxAx sxH1) (sxSeq (sxCx sxH2) (sxSeq sxAdd (sxSeq (sxSave sxH8)
+    (sxSeq (sxAx sxH8) (sxSeq (sxCx sxH1) (sxLT32 sxdd sx02))))))
+# +327..347
+def shStride : SXInst :=
+  sxSeq (sxAx sxH3) (sxSeq (sxCXimm sx28) (sxLT32 sxc9 sx02))
+# +347..412
+def shAligned : SXInst :=
+  sxSeq (sxAx sxH1) (sxSeq (sxCx sxH3) (sxSeq sxAlignMask (sxSeq (sxSave sxH21)
+    (sxSeq (sxAx sxH21) (sxSeq (sxCXimm sx00) (sxNE32 sx88 sx02))))))
+# +412..458
+def shWhole : SXInst :=
+  sxSeq (sxAx sxH2) (sxSeq (sxCx sxH3) (sxSeq sxDivR (sxSeq (sxSave sxH21)
+    (sxSeq (sxAx sxH21) (sxSeq (sxCXimm sx00) (sxNE32 sx5a sx02))))))
+# +458..495
+def shCount : SXInst :=
+  sxSeq (sxAx sxH2) (sxSeq (sxCx sxH3) (sxSeq sxDivQ (sxSeq (sxSave sxH6)
+    (sxSeq (sxAx sxH6) (sxSeq sxRowsImm (sxGT32 sx35 sx02))))))
+# +495..534
+def shInit : SXInst :=
+  sxSeq (sxAXimm sx00) (sxSeq (sxSave sxH5) (sxSeq (sxAXimm sx00)
+    (sxSeq (sxSave sxH19) (sxSeq (sxAXimm sx00) (sxSave sxH20)))))
+
+def sxHeaderAt458 : SXProg := sxLink sp495 (sxBlock shCount) (sxBlock shInit)
+def sxHeaderAt412 : SXProg := sxLink sp458 (sxBlock shWhole) sxHeaderAt458
+def sxHeaderAt347 : SXProg := sxLink sp412 (sxBlock shAligned) sxHeaderAt412
+def sxHeaderAt327 : SXProg := sxLink sp347 (sxBlock shStride) sxHeaderAt347
+def sxHeaderAt295 : SXProg := sxLink sp327 (sxBlock shWrap) sxHeaderAt327
+def sxHeaderAt275 : SXProg := sxLink sp295 (sxBlock shCapacity) sxHeaderAt295
+def sxHeaderAt255 : SXProg := sxLink sp275 (sxBlock shSize) sxHeaderAt275
+def sxHeaderAt235 : SXProg := sxLink sp255 (sxBlock shBase) sxHeaderAt255
+def sxHeader : SXProg := sxLink sp235 (sxBlock shVersion) sxHeaderAt235
+
+def shFrame (b size s v : Count) (rows limit check : SXCell) : SXFrame :=
+  sxFrame sxLarge (sxVal b) (sxVal size) (sxVal s) (sxVal v) sxDead rows sxDead limit
+    sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead sxDead check
+
+def shFresh (b size s v : Count) : SXFrame := shFrame b size s v sxDead sxDead sxDead
+def shLimit (b size s v limit : Count) : SXFrame := shFrame b size s v sxDead (sxVal limit) sxDead
+def shCheck (b size s v limit check : Count) : SXFrame := shFrame b size s v sxDead (sxVal limit) (sxVal check)
+def shRows (b size s v limit rows check : Count) : SXFrame :=
+  shFrame b size s v (sxVal rows) (sxVal limit) (sxVal check)
+
+# The values in the large frame follow Map.form's exact slot order.
+# Keep only the loop invariant's homes fixed. The other homes, including
+# three path-dependent partial-result slots, may still be uninitialized.
+def smFrame (b size s v rows limit off total least : Count)
+    (ptr kind phys pages attr first end left part count start check : SXCell) : SXFrame :=
+  sxFrame sxLarge (sxVal b) (sxVal size) (sxVal s) (sxVal v) (sxVal off) (sxVal rows) ptr (sxVal limit)
+    kind phys pages attr first end left part count start (sxVal total) (sxVal least) check
+
+def smStart (b size s v rows limit check : Count) : SXFrame :=
+  smFrame b size s v rows limit zeroN zeroN zeroN sxDead sxDead sxDead sxDead sxDead sxDead
+    sxDead sxDead sxDead sxDead sxDead (sxVal check)
+
+def SHGuard (go : SXJump) (pc : Count) (f : SXFrame) (bad ok : Prop) : Prop :=
+  SXChoice bad ok (go sp1060 f) (go pc f)
+
+def shAfterSum (go : SXJump) (b size s v limit : Count) : Prop :=
+  SHGuard go sp327 (shLimit b size s v limit) (LtN limit b) (LeN b limit)
+def shAfterMask (go : SXJump) (b size s v limit check : Count) : Prop :=
+  SHGuard go sp412 (shCheck b size s v limit check) (sxNE check zeroN) (EqN check zeroN)
+def shAfterMod (go : SXJump) (b size s v limit rows rem : Count) : Prop :=
+  SHGuard go sp458 (shCheck b size s v limit rem) (sxNE rem zeroN) (EqN rem zeroN)
+def shAfterDiv (d : XShift) (go : SXJump) (b size s v limit check rows rem : Count) : Prop :=
+  SHGuard go sp495 (shRows b size s v limit rows check) (LtN (sxRows d) rows) (LeN rows (sxRows d))
+
+def SHVersion (go : SXJump) : Prop :=
+  forall (b size s v : Count),
+    SHGuard go sp235 (shFresh b size s v) (sxNE v 1) (EqN v 1) ->
+    go sp188 (shFresh b size s v)
+theorem shVersionStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shVersion) sp188 sp235 d rd inner clip post go) : SHVersion go :=
+  fun (b size s v : Count)
+    (k : SHGuard go sp235 (shFresh b size s v) (sxNE v 1) (EqN v 1)) =>
+  h (nat_refl sp235) (shFresh b size s v) k
+
+def SHBase (go : SXJump) : Prop :=
+  forall (b size s v : Count),
+    SHGuard go sp255 (shFresh b size s v) (EqN b zeroN) (sxNE b zeroN) ->
+    go sp235 (shFresh b size s v)
+theorem shBaseStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shBase) sp235 sp255 d rd inner clip post go) : SHBase go :=
+  fun (b size s v : Count)
+    (k : SHGuard go sp255 (shFresh b size s v) (EqN b zeroN) (sxNE b zeroN)) =>
+  h (nat_refl sp255) (shFresh b size s v) k
+
+def SHSize (go : SXJump) : Prop :=
+  forall (b size s v : Count),
+    SHGuard go sp275 (shFresh b size s v) (EqN size zeroN) (sxNE size zeroN) ->
+    go sp255 (shFresh b size s v)
+theorem shSizeStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shSize) sp255 sp275 d rd inner clip post go) : SHSize go :=
+  fun (b size s v : Count)
+    (k : SHGuard go sp275 (shFresh b size s v) (EqN size zeroN) (sxNE size zeroN)) =>
+  h (nat_refl sp275) (shFresh b size s v) k
+
+def SHCapacity (d : XShift) (go : SXJump) : Prop :=
+  forall (b size s v : Count),
+    SHGuard go sp295 (shFresh b size s v) (LtN (sxCap d) size) (LeN size (sxCap d)) ->
+    go sp275 (shFresh b size s v)
+theorem shCapacityStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shCapacity) sp275 sp295 d rd inner clip post go) : SHCapacity d go :=
+  fun (b size s v : Count)
+    (k : SHGuard go sp295 (shFresh b size s v) (LtN (sxCap d) size) (LeN size (sxCap d))) =>
+  h (nat_refl sp295) (shFresh b size s v) k
+
+def SHWrap (d : XShift) (go : SXJump) : Prop :=
+  forall (b size s v : Count),
+    SXPlus d b size (shAfterSum go b size s v) ->
+    go sp295 (shFresh b size s v)
+theorem shWrapStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shWrap) sp295 sp327 d rd inner clip post go) : SHWrap d go :=
+  fun (b size s v : Count)
+    (k : SXPlus d b size (shAfterSum go b size s v)) =>
+  h (nat_refl sp327) (shFresh b size s v) k
+
+def SHStride (go : SXJump) : Prop :=
+  forall (b size s v limit : Count),
+    SHGuard go sp347 (shLimit b size s v limit) (LtN s 40) (LeN 40 s) ->
+    go sp327 (shLimit b size s v limit)
+theorem shStrideStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shStride) sp327 sp347 d rd inner clip post go) : SHStride go :=
+  fun (b size s v limit : Count)
+    (k : SHGuard go sp347 (shLimit b size s v limit) (LtN s 40) (LeN 40 s)) =>
+  h (nat_refl sp347) (shLimit b size s v limit) k
+
+def SHAligned (go : SXJump) : Prop :=
+  forall (b size s v limit : Count),
+    SXMask3 b s (shAfterMask go b size s v limit) ->
+    go sp347 (shLimit b size s v limit)
+theorem shAlignedStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shAligned) sp347 sp412 d rd inner clip post go) : SHAligned go :=
+  fun (b size s v limit : Count)
+    (k : SXMask3 b s (shAfterMask go b size s v limit)) =>
+  h (nat_refl sp412) (shLimit b size s v limit) k
+
+def SHWhole (go : SXJump) : Prop :=
+  forall (b size s v limit check : Count),
+    SXDiv size s (shAfterMod go b size s v limit) ->
+    go sp412 (shCheck b size s v limit check)
+theorem shWholeStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shWhole) sp412 sp458 d rd inner clip post go) : SHWhole go :=
+  fun (b size s v limit check : Count)
+    (k : SXDiv size s (shAfterMod go b size s v limit)) =>
+  h (nat_refl sp458) (shCheck b size s v limit check) k
+
+def SHCount (d : XShift) (go : SXJump) : Prop :=
+  forall (b size s v limit check : Count),
+    SXDiv size s (shAfterDiv d go b size s v limit check) ->
+    go sp458 (shCheck b size s v limit check)
+theorem shCountStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shCount) sp458 sp495 d rd inner clip post go) : SHCount d go :=
+  fun (b size s v limit check : Count)
+    (k : SXDiv size s (shAfterDiv d go b size s v limit check)) =>
+  h (nat_refl sp495) (shCheck b size s v limit check) k
+
+def SHInit (go : SXJump) : Prop :=
+  forall (b size s v limit rows check : Count),
+    go sp534 (smStart b size s v rows limit check) ->
+    go sp495 (shRows b size s v limit rows check)
+theorem shInitStep (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h : sxRules (sxBlock shInit) sp495 sp534 d rd inner clip post go) : SHInit go :=
+  fun (b size s v limit rows check : Count)
+    (k : go sp534 (smStart b size s v rows limit check)) =>
+  h (nat_refl sp534) (shRows b size s v limit rows check) k
+
+theorem sxHeaderOpen (d : XShift) (rd : SXLoad) (inner clip : SXCall) (post : XSet) (go : SXJump)
+    (h0 : sxRules sxHeader sp188 sp534 d rd inner clip post go) (Z : Prop)
+    (use : SHVersion go ->
+      SHBase go ->
+      SHSize go ->
+      SHCapacity d go ->
+      SHWrap d go ->
+      SHStride go ->
+      SHAligned go ->
+      SHWhole go ->
+      SHCount d go ->
+      SHInit go -> Z) : Z :=
+  h0 Z (fun (b0 : sxRules (sxBlock shVersion) sp188 sp235 d rd inner clip post go)
+    (h1 : sxRules sxHeaderAt235 sp235 sp534 d rd inner clip post go) =>
+  h1 Z (fun (b1 : sxRules (sxBlock shBase) sp235 sp255 d rd inner clip post go)
+    (h2 : sxRules sxHeaderAt255 sp255 sp534 d rd inner clip post go) =>
+  h2 Z (fun (b2 : sxRules (sxBlock shSize) sp255 sp275 d rd inner clip post go)
+    (h3 : sxRules sxHeaderAt275 sp275 sp534 d rd inner clip post go) =>
+  h3 Z (fun (b3 : sxRules (sxBlock shCapacity) sp275 sp295 d rd inner clip post go)
+    (h4 : sxRules sxHeaderAt295 sp295 sp534 d rd inner clip post go) =>
+  h4 Z (fun (b4 : sxRules (sxBlock shWrap) sp295 sp327 d rd inner clip post go)
+    (h5 : sxRules sxHeaderAt327 sp327 sp534 d rd inner clip post go) =>
+  h5 Z (fun (b5 : sxRules (sxBlock shStride) sp327 sp347 d rd inner clip post go)
+    (h6 : sxRules sxHeaderAt347 sp347 sp534 d rd inner clip post go) =>
+  h6 Z (fun (b6 : sxRules (sxBlock shAligned) sp347 sp412 d rd inner clip post go)
+    (h7 : sxRules sxHeaderAt412 sp412 sp534 d rd inner clip post go) =>
+  h7 Z (fun (b7 : sxRules (sxBlock shWhole) sp412 sp458 d rd inner clip post go)
+    (h8 : sxRules sxHeaderAt458 sp458 sp534 d rd inner clip post go) =>
+  h8 Z (fun (b8 : sxRules (sxBlock shCount) sp458 sp495 d rd inner clip post go)
+    (b9 : sxRules (sxBlock shInit) sp495 sp534 d rd inner clip post go) =>
+    use (shVersionStep d rd inner clip post go b0)
+      (shBaseStep d rd inner clip post go b1)
+      (shSizeStep d rd inner clip post go b2)
+      (shCapacityStep d rd inner clip post go b3)
+      (shWrapStep d rd inner clip post go b4)
+      (shStrideStep d rd inner clip post go b5)
+      (shAlignedStep d rd inner clip post go b6)
+      (shWholeStep d rd inner clip post go b7)
+      (shCountStep d rd inner clip post go b8)
+      (shInitStep d rd inner clip post go b9))))))))))

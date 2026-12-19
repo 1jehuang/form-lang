@@ -229,9 +229,9 @@ v1 and recomputes the digest. A v1 pin requires an unprefixed digest and `--unve
 `--unverified` with a `2:` pin. It cannot relax v2 checks.
 
 The [kernel profile](../scripts/kernel/Architecture.form) spans 41 modules.
-[Entry](../scripts/kernel/Entry.form) isolates 26 raw interfaces. Of 270
-procedures, 249 are handwritten and 11 generated (ten policy procedures and
-Gate). There are 260 flows with 246 cuts and ten reflected word results.
+[Entry](../scripts/kernel/Entry.form) isolates 23 raw interfaces. Of 273
+procedures, 252 are handwritten and 11 generated (ten policy procedures and
+Gate). There are 263 flows with 246 cuts and ten reflected word results.
 
 **What `ArchProc_NAME` proves.** For any state model and five step relations,
 if each permitted relation preserves an invariant (`ArchSafe`), every finite
