@@ -345,10 +345,11 @@ GATES = [
      'def bvNotB : Bit -> Bit := fun (a : Bit) => pick Bit a yes yes',
      'bv_beq_sound'),
     ('Utf8Lookup',
-     ['bn_shr_val', 'bn_trunc_val', 'u_fetch_val', 'u_flags_val', 'u_all_sound', 'u_table', 'flags_eq_pairRules'],
-     # The surrogate rule fires on lead byte 0xed.
-     '(andB (beq p (uD u14 u13)) (geB c (uD u10 zero)))',
-     '(andB (beq p (uD u14 u12)) (geB c (uD u10 zero)))',
+     ['bn_shr_val', 'bn_trunc_val', 'u_fetch_val', 'u_flags_val', 'u_lex', 'u_lexeq', 'u_pair_nib', 'u_flags_nib',
+      'u_all_sound', 'u_table', 'flags_eq_pairRules'],
+     # The surrogate rule (lead 0xed, continuation >= 0xa0) reports bit 3.
+     '(pick Nat (andB eED gA0) eight',
+     '(pick Nat (andB eED gA0) four',
      'u_table'),
 ]
 
