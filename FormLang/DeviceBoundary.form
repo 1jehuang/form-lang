@@ -1,0 +1,90 @@
+import Bytes
+
+# Port of FormLang/Hardware/DeviceBoundary.lean. These are abstract device
+# contracts, not an implementation of a named XPS interrupt controller or disk.
+# Interrupts are independent latched vectors. pending/enable only permit
+# delivery and never impose a deadline. The storage contract is for write-back
+# media with a successful full flush, stable retained media and independently
+# atomic blocks.
+# Encoding: Fin 256 vectors and UInt64 values are BinNat N (compared by nbeqS),
+# Bool is Bit, and the inductive Delivery is given by its two cases.
+
+def Irq : Type := %type
+def mkIrq : Bit -> (N -> Bit) -> Irq := %ctor
+def irqRec : forall (C : Irq -> Type), (forall (e : Bit) (p : N -> Bit), C (mkIrq e p)) -> forall (x : Irq), C x := %rec
+def enabled : Irq -> Bit := irqRec (fun (x : Irq) => Bit) (fun (e : Bit) (p : N -> Bit) => e)
+def pending : Irq -> N -> Bit := irqRec (fun (x : Irq) => N -> Bit) (fun (e : Bit) (p : N -> Bit) => p)
+
+def raise : Irq -> N -> Irq := fun (s : Irq) (v : N) =>
+  mkIrq (enabled s) (fun (i : N) => pick Bit (nbeqS i v) yes (pending s i))
+def taken : Irq -> N -> Irq := fun (s : Irq) (v : N) =>
+  mkIrq (enabled s) (fun (i : N) => pick Bit (nbeqS i v) no (pending s i))
+
+def ON : Type := %type
+def wnone : ON := %ctor
+def wsome : N -> ON := %ctor
+def onRec : forall (C : ON -> Type), C wnone -> (forall (v : N), C (wsome v)) -> forall (o : ON), C o := %rec
+
+# Delivery s none t holds iff t = s (wait). Delivery s (some v) t holds iff
+# the vector is enabled and pending and t = taken s v (take).
+def Delivery : Irq -> ON -> Irq -> Prop := fun (s : Irq) (o : ON) (t : Irq) =>
+  onRec (fun (x : ON) => Prop) (Eq Irq t s)
+    (fun (v : N) => And (Eq Bit (enabled s) yes) (And (Eq Bit (pending s v) yes) (Eq Irq t (taken s v)))) o
+theorem wait (s : Irq) : Delivery s wnone s := eq_refl s
+theorem take (s : Irq) (v : N) (he : Eq Bit (enabled s) yes) (hp : Eq Bit (pending s v) yes) :
+    Delivery s (wsome v) (taken s v) :=
+  and_intro he (@and_intro (Eq Bit (pending s v) yes) (Eq Irq (taken s v) (taken s v)) hp (eq_refl (taken s v)))
+
+theorem taken_clears (s : Irq) (v : N) : Eq Bit (pending (taken s v) v) no :=
+  nbeqS_refl v (fun (z : Bit) => Eq Bit (pick Bit z no (pending s v)) no -> Eq Bit (pick Bit (nbeqS v v) no (pending s v)) no)
+    (fun (q : Eq Bit (pick Bit (nbeqS v v) no (pending s v)) no) => q) (eq_refl no)
+
+theorem delivered_only_if {s t : Irq} {v : N} (h : Delivery s (wsome v) t) :
+    And (Eq Bit (enabled s) yes) (And (Eq Bit (pending s v) yes) (Eq Bit (pending t v) no)) :=
+  h (And (Eq Bit (enabled s) yes) (And (Eq Bit (pending s v) yes) (Eq Bit (pending t v) no)))
+    (fun (he : Eq Bit (enabled s) yes) (r : And (Eq Bit (pending s v) yes) (Eq Irq t (taken s v))) =>
+      r (And (Eq Bit (enabled s) yes) (And (Eq Bit (pending s v) yes) (Eq Bit (pending t v) no)))
+        (fun (hp : Eq Bit (pending s v) yes) (ht : Eq Irq t (taken s v)) =>
+          @and_intro (Eq Bit (enabled s) yes) (And (Eq Bit (pending s v) yes) (Eq Bit (pending t v) no)) he
+            (@and_intro (Eq Bit (pending s v) yes) (Eq Bit (pending t v) no) hp
+              (@eq_subst Irq (taken s v) t (fun (z : Irq) => Eq Bit (pending z v) no) (@eq_symm Irq t (taken s v) ht) (taken_clears s v)))))
+
+def Media : Type := Nat -> N
+def Storage : Type := %type
+def mkStorage : (Nat -> N) -> (Nat -> ON) -> Storage := %ctor
+def stRec : forall (C : Storage -> Type), (forall (d : Nat -> N) (p : Nat -> ON), C (mkStorage d p)) -> forall (x : Storage), C x := %rec
+def durable : Storage -> Nat -> N := stRec (fun (x : Storage) => Nat -> N) (fun (d : Nat -> N) (p : Nat -> ON) => d)
+def spending : Storage -> Nat -> ON := stRec (fun (x : Storage) => Nat -> ON) (fun (d : Nat -> N) (p : Nat -> ON) => p)
+def getDW : ON -> N -> N := fun (o : ON) (d : N) => onRec (fun (x : ON) => N) d (fun (v : N) => v) o
+
+def visible : Storage -> Nat -> N := fun (s : Storage) (i : Nat) => getDW (spending s i) (durable s i)
+def write : Storage -> Nat -> N -> Storage := fun (s : Storage) (i : Nat) (v : N) =>
+  mkStorage (durable s) (fun (j : Nat) => pick ON (beq j i) (wsome v) (spending s j))
+def flush : Storage -> Storage := fun (s : Storage) => mkStorage (visible s) (fun (j : Nat) => wnone)
+# No assumption that unflushed writes are always lost or always survive.
+def crashAllowed : Storage -> (Nat -> N) -> Prop := fun (s : Storage) (after : Nat -> N) =>
+  forall (i : Nat), Or (Eq N (after i) (durable s i)) (Eq N (after i) (visible s i))
+
+# Lean's flushed_survives concludes after = visible s by funext. Form has no
+# funext and we add no axioms, so we prove the pointwise statement only.
+# The function-equality form is left OPEN.
+theorem flushed_survives_at (s : Storage) (after : Nat -> N) (h : crashAllowed (flush s) after) (i : Nat) :
+    Eq N (after i) (visible s i) :=
+  h i (Eq N (after i) (visible s i)) (fun (e : Eq N (after i) (visible s i)) => e) (fun (e : Eq N (after i) (visible s i)) => e)
+
+theorem write_visible (s : Storage) (i : Nat) (v : N) : Eq N (visible (write s i v) i) v :=
+  beq_refl i (fun (z : Bit) => Eq N (getDW (pick ON z (wsome v) (spending s i)) (durable s i)) v -> Eq N (visible (write s i v) i) v)
+    (fun (q : Eq N (visible (write s i v) i) v) => q) (eq_refl v)
+
+theorem unflushed_ambiguous (s : Storage) (i : Nat) (v : N) (diff : Not (Eq N (durable s i) v)) :
+    Ex (Nat -> N) (fun (a : Nat -> N) => Ex (Nat -> N) (fun (b : Nat -> N) =>
+      And (crashAllowed (write s i v) a) (And (crashAllowed (write s i v) b) (Not (Eq N (a i) (b i)))))) :=
+  ex_intro (fun (a : Nat -> N) => Ex (Nat -> N) (fun (b : Nat -> N) =>
+      And (crashAllowed (write s i v) a) (And (crashAllowed (write s i v) b) (Not (Eq N (a i) (b i)))))) (durable s)
+    (ex_intro (fun (b : Nat -> N) => And (crashAllowed (write s i v) (durable s)) (And (crashAllowed (write s i v) b) (Not (Eq N (durable s i) (b i)))))
+      (visible (write s i v))
+      (@and_intro (crashAllowed (write s i v) (durable s)) (And (crashAllowed (write s i v) (visible (write s i v))) (Not (Eq N (durable s i) (visible (write s i v) i))))
+        (fun (j : Nat) => @or_inl (Eq N (durable s j) (durable s j)) (Eq N (durable s j) (visible (write s i v) j)) (eq_refl (durable s j)))
+        (@and_intro (crashAllowed (write s i v) (visible (write s i v))) (Not (Eq N (durable s i) (visible (write s i v) i)))
+          (fun (j : Nat) => @or_inr (Eq N (visible (write s i v) j) (durable s j)) (Eq N (visible (write s i v) j) (visible (write s i v) j)) (eq_refl (visible (write s i v) j)))
+          (fun (e : Eq N (durable s i) (visible (write s i v) i)) => diff (@eq_trans N (durable s i) (visible (write s i v) i) v e (write_visible s i v))))))
