@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression only: check the closed toy proof and run its byte comparator in QEMU.
+"""Check surface equivalence, the closed toy proof and its QEMU comparator.
 
 No candidate arguments, policy selection, publication, or alternate release path.
 """
@@ -51,6 +51,33 @@ def check_profile():
             continue
         raise AssertionError('accepted a different profile')
     print('PASS: pinned', PROFILE, 'and rejected altered profiles')
+
+
+def check_surfaces(work):
+    # Keep the statement fixed. Substitute only in the proof, once on the
+    # emission side and once on each of the artifact and runtime obligations.
+    library = work / 'surfaces'
+    library.mkdir()
+    for source in (ROOT / 'FormLang').glob('*.form'):
+        shutil.copyfile(source, library / source.name)
+    source = library / 'SysRelease.form'
+    frame = work / 'surfaces.frame'
+    cmd = [ROOT / 'form', '--proof-frame', source, frame]
+    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120)
+    if result.returncode or 'checked sys_release_iff_asm by term' not in result.stdout.splitlines():
+        raise AssertionError(result)
+    checked = frame.read_bytes()
+    statement, proof = source.read_text().rsplit('  by term ', 1)
+    for old, new in [('emit d a', 'emit d rNil'), ('runtime a))', 'runtime rNil))'),
+                     ('runtime a))', 'RFalse a))')]:
+        if proof.count(old) != 1:
+            raise AssertionError(old)
+        source.write_text(statement + '  by term ' + proof.replace(old, new))
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120)
+        if (result.returncode != 1 or result.stderr.strip() !=
+                'declaration sys_release_iff_asm failed type checking' or frame.read_bytes() != checked):
+            raise AssertionError((new, result))
+    print('PASS: native Sys/assembly release parity; changed output, artifact and runtime rejected')
 
 
 def check_terms(work):
@@ -133,5 +160,6 @@ if __name__ == '__main__':
     check_profile()
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
         root = Path(directory).resolve()
+        check_surfaces(root)
         check_terms(root)
         check_guest(root)

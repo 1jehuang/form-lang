@@ -19,6 +19,39 @@ MODULE = "FormLang.Levenshtein.VerticalCall"
 TOY = "demo-copy/toy-v6/exact-scope"
 
 
+def machine_image(repo, work, pointer):
+    # Local admission checks the layout law, not the store destination or translation.
+    leaf = work / pointer
+    leaf.mkdir()
+    source = leaf / "Vertical.form"
+    source.write_text(f"""system implements Checked
+machine .text
+machine fk_1_vertical:
+machine vpandn %ymm2,%ymm0,%ymm3
+machine vpandn %ymm2,%ymm1,%ymm1
+machine vpandn %ymm0,%ymm1,%ymm0
+machine vmovdqu %ymm3,(%{pointer})
+machine ret
+layout Out where a : 8; b : 8; c : 8; d : 8
+def Offset : Type2 := forall (X : Type1), (X -> X) -> X -> X
+def At (a b : Offset) : Prop := forall (P : Offset -> Prop), P b -> P a
+theorem outputSize : At Out_size 32 := by rfl
+""")
+    closure = hashlib.sha256(b"Vertical\0" + source.read_bytes() + b"\0").hexdigest()
+    model = leaf / "Checked.form"
+    model.write_text(f"""architecture 2
+module Vertical {closure}
+trust vertical 1
+law outputSize : At Out_size 32
+""")
+    pin = f"2:{hashlib.sha256(model.read_bytes()).hexdigest()} Vertical"
+    sp.run([repo / "form", "--assembly", "--architecture", pin, "Vertical.form", "raw.s"],
+           cwd=leaf, check=True, timeout=60)
+    sp.run(["as", "--64", "-o", "raw.o", "raw.s"], cwd=leaf, check=True)
+    sp.run(["objcopy", "-O", "binary", "-j", ".text", "raw.o", "raw.bin"], cwd=leaf, check=True)
+    return (leaf / "raw.bin").read_bytes()
+
+
 class VerticalBounds(unittest.TestCase):
     def test_two_gates(self):
         # A different ordering from the Lean witness. Each bit is one legal
@@ -186,7 +219,11 @@ class VerticalRelease(unittest.TestCase):
             witness = work / "Witness.lean"
             witness.write_bytes(archive.read("Witness.lean"))
         sp.run(["lake", "env", "lean", witness], cwd=repo, check=True)
-        raw.write_bytes(artifact)
+        canonical = machine_image(repo, work, "rdi")
+        wrong_pointer = machine_image(repo, work, "rsi")
+        self.assertEqual(canonical, good)
+        self.assertEqual(wrong_pointer, good[:15] + b"\x1e\xc3")
+        raw.write_bytes(canonical)
         replay = work / "replay.zip"
         sp.run(["./form", "--publish", raw, replay, "--profile", PROFILE,
                 "--certificate", MODULE + ".certificate"], cwd=repo, check=True, timeout=240)
@@ -195,7 +232,7 @@ class VerticalRelease(unittest.TestCase):
         for name, data in {
             "wrong gate": good[:2] + b"\xdb" + good[3:],
             "wrong output": good[:15] + b"\x0f\xc3",
-            "wrong pointer": good[:15] + b"\x1e\xc3",
+            "wrong pointer": wrong_pointer,
             "no store": good[:12] + b"\xc3",
             "no return": good[:-1],
             "extra byte": good + b"\x90",

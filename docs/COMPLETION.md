@@ -148,7 +148,8 @@ requirements below.
 - [ ] Release.4 Exercise fail-closed publication and archive independently reviewed production evidence.
 - [ ] Release.5 Reconcile all acceptance IDs, documentation and remaining limitations.
 
-Run `python3 scripts/test-runtime-release.py` and `python3 scripts/test-runtime-publish.py`
-with the pinned toolchain. Only `demo-copy/toy-v6/exact-scope` is in the
+Run `bash scripts/check-release.sh` with the pinned toolchain for the
+[shared Native and Assembly gates](RUNTIME-RELEASE.md#reproduce-the-release-checks).
+Only `demo-copy/toy-v6/exact-scope` is in the
 [registry](../config/runtime-policies.json). Apply the [release contract](RUNTIME-RELEASE.md),
 not toy success, to any proposed profile.

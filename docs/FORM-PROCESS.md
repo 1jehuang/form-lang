@@ -90,7 +90,7 @@ occupy host word indices `[100000,6000000)`, one byte per word.
 | Cells | Contract |
 | --- | --- |
 | 7600, 7610+i | 1–20 arguments including `git` or `lake`, pointers to strings ≤131072 bytes including NUL. |
-| 7601, 7602 | Stdin pointer and size. Ignore pointer at size zero. Maximum 131072 bytes with capture, 4500000 otherwise. |
+| 7601, 7602 | Stdin pointer and size. Ignore pointer at size zero. Maximum 4500000 bytes with or without capture. |
 | 7603 | 1 captures stdout, 0 inherits it. Always inherit stderr. |
 | 7604, 7605 | Success bit and captured length ≤1 MiB. Only on success use that prefix at 8000000, without NUL. Old data may remain. |
 
@@ -102,8 +102,15 @@ inheritable ones. Cell 65 saves the original native `envp` byte address.
 slash, command and NUL. `execve` inherits the environment and tries the next
 entry only on ENOENT or ENOTDIR. There is no shell fallback or sandbox.
 
-The child receives a rewound private memfd. The parent drains captured
+The child receives a rewound private memfd. Only after the complete stdin
+write may the host reuse that buffer for captured stdout. The parent drains
 stdout before waiting, handles short I/O and retries interruptions. Setup,
 I/O, close, exact PID and zero wait status must all succeed. A 180-second
 monotonic deadline triggers refusal and attempted kill/reap of that child,
 not descendants. It cannot bound blocking syscalls or roll back effects.
+
+For [live witnesses](../bootstrap/lake.form), the caller also checks that
+the exact receipt occupies the final complete line of stdout. An empty
+success, truncated receipt, wrong witness or trailing message fails. After
+a nonzero Lake exit, the host can relay up to 131072 bytes of captured
+diagnostics to stderr; it never returns those bytes as a successful receipt.

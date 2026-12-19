@@ -12,6 +12,29 @@ DEMO = 'FormLang.Experiments.RuntimeReleaseDemo'
 
 
 class Publish(unittest.TestCase):
+    def test_proof_is_not_approval(self):
+        # The key in test-runtime-release.py belongs only to that disposable
+        # checkout. Even an exact proof from the real codebase cannot add it.
+        model = 'FormLang.Experiments.ReleaseAdd'
+        profile = 'form-isa/fixture'
+        proof = ['--certificate', model + '.certificate']
+        with tempfile.TemporaryDirectory() as d:
+            assembly, image, dst = (Path(d) / name for name in ('add.form', 'sum.bin', 'out.zip'))
+            assembly.write_text('A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n')
+            native = ROOT / 'examples/image.form'
+            subprocess.run(['./form', '--kind', 'form', native, image], cwd=ROOT, check=True)
+            checked = subprocess.run(['./form', '--check-runtime', image, '--policy', model + '.policy',
+                                      *proof], cwd=ROOT, capture_output=True, text=True, check=True)
+            self.assertIn('certified sha256=' + hashlib.sha256(image.read_bytes()).hexdigest(), checked.stdout)
+            dst.write_bytes(b'prior publication')
+            for mode, src in [('--build', native), ('--build', assembly), ('--publish', image)]:
+                with self.subTest(mode=mode, source=src.name):
+                    result = subprocess.run(['./form', mode, src, dst, '--profile', profile, *proof],
+                                            cwd=ROOT, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn('no approved timing policy', result.stderr)
+                    self.assertEqual(dst.read_bytes(), b'prior publication')
+
     def test_publication(self):
         with tempfile.TemporaryDirectory() as d:
             src, dst = (Path(d) / n for n in ['input.bin', 'output.bin'])

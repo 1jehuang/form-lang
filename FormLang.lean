@@ -243,6 +243,7 @@ import FormLang.Sys.BulkCopy
 import FormLang.Sys.RootMark
 import FormLang.Sys.Examples
 import FormLang.Sys.Encode
+import FormLang.Sys.Release
 import FormLang.Sys.Opt
 import FormLang.Sys.Alloc
 import FormLang.Sys.Mmio

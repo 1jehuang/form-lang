@@ -66,9 +66,10 @@ theorem build_reject {ss host} : build ss host = none ↔ ¬ ∃ b, FromSources 
 local macro "seedFile(" n:num "," path:str "," named:term ")" : term =>
   `(Source.mk $n $path (include_str "../../" / $path) $named)
 
-/-- Both images embed the complete resource table, including the Church
-templates (100..126) consumed by `data.form`. Checking the module paths
-alone would miss a change to the generated proof terms. -/
+/-- Both images embed the complete resource table. Besides the Church
+templates (100..126), this includes the live release witness (553..569)
+and its positive receipt (579). Checking the module paths alone would miss
+a change to the generated proof terms or the required runtime claim. -/
 def hostText : String := include_str "../../bootstrap/host.txt"
 def registerSeed : String := include_str "../../bootstrap/registers-seed.form"
 

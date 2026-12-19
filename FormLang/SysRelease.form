@@ -1,0 +1,38 @@
+import CompilerWireStmt
+import Release
+
+# Fix one relation between portable code and complete artifacts, including
+# any required packing, linking and wrappers. A failed build has no witness.
+def SysEmits : (Code -> RBytes -> Prop) -> RBytes -> Prop :=
+  fun (emit : Code -> RBytes -> Prop) (a : RBytes) =>
+    forall (P : Prop), (forall (s : Stmt), WireStmt s -> emit (compileStmt s) a -> P) -> P
+def AsmEmits : (Code -> RBytes -> Prop) -> RBytes -> Prop :=
+  fun (emit : Code -> RBytes -> Prop) (a : RBytes) =>
+    forall (P : Prop), (forall (d : Code), Packed d -> emit d a -> P) -> P
+def SameImages : (Code -> RBytes -> Prop) -> Prop :=
+  fun (emit : Code -> RBytes -> Prop) => forall (a : RBytes),
+    Both (SysEmits emit a -> AsmEmits emit a) (AsmEmits emit a -> SysEmits emit a)
+
+# Compilation preserves wire formation. Conversely a whole program can be
+# one assembly block, and compileStmt (asm d) reduces to d, with no wrapper.
+theorem sys_emits_iff_asm : forall (emit : Code -> RBytes -> Prop), SameImages emit
+  by term fun (emit : Code -> RBytes -> Prop) (a : RBytes) =>
+    both_intro (SysEmits emit a -> AsmEmits emit a) (AsmEmits emit a -> SysEmits emit a)
+      (fun (h : SysEmits emit a) (P : Prop) (k : forall (d : Code), Packed d -> emit d a -> P) =>
+        h P (fun (s : Stmt) (w : WireStmt s) => k (compileStmt s) (compile_wire s w)))
+      (fun (h : AsmEmits emit a) (P : Prop)
+        (k : forall (s : Stmt), WireStmt s -> emit (compileStmt s) a -> P) =>
+        h P (fun (d : Code) (w : Packed d) => k (asm d) (wire_stmt_asm d w)))
+
+# Specialize to the full native release contract. The final bytes and the
+# proof travel together: changing surfaces grants no new release authority.
+theorem sys_release_iff_asm : forall (emit : Code -> RBytes -> Prop) (W : Type1) (M : Type1)
+    (allowed : W -> Prop) (metric : M -> Prop) (model : W -> RView M)
+    (reference : RView M -> Prop) (runtime : Prop),
+    SameImages (fun (d : Code) (a : RBytes) =>
+      Both (emit d a) (Released W M allowed metric model reference runtime a))
+  by term fun (emit : Code -> RBytes -> Prop) (W : Type1) (M : Type1)
+    (allowed : W -> Prop) (metric : M -> Prop) (model : W -> RView M)
+    (reference : RView M -> Prop) (runtime : Prop) =>
+    sys_emits_iff_asm (fun (d : Code) (a : RBytes) =>
+      Both (emit d a) (Released W M allowed metric model reference runtime a))

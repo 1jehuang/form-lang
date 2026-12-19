@@ -125,34 +125,43 @@ def dataFoldText :=
 def unverifiedText :=
   "--unverified".toList.map Char.toNat
 
+def runtimeClaimText :=
+  "example : _root_.FormLang.Runtime.ReleaseContract.runtimeMinimum _root_.$P = $R := rfl".toList.map Char.toNat
+
+def runtimeReceiptText :=
+  "FormRuntimeWitness: exact bytes and axioms checked".toList.map Char.toNat
+
 def missingProofText :=
   "missing implementation proof: use architecture 2, prove the whole @image or an affine result, or pass --unverified for unlinked code".toList.map Char.toNat
 
 structure Literal (xs : List Nat) (rs : List Row) : Prop where
   exactWords : xs = raw rs
   ordered : Ordered 0 rs
-  count : rs.length = 749
-  size : xs.length = 31978
+  count : rs.length = 752
+  size : xs.length = 32167
   small : ∀ x ∈ raw rs, x ≤ 127
   offset : (raw (rs.take 12)).length = 153
   suffix : Identifies rs 12 13 (Artifact.codes ProofInbox.suffix)
   elf : Identifies rs 9 10 elfText
   bytes : Identifies rs 135 141 bytesText
   carve : Identifies rs 292 299 carveText
-  arg3 : Identifies rs 527 708 arg3Text
+  runtimeClaim : Identifies rs 404 559 runtimeClaimText
+  runtimeReceipt : Identifies rs 424 579 runtimeReceiptText
+  arg3 : Identifies rs 530 708 arg3Text
   dataFold : Identifies rs 100 102 dataFoldText
-  unverified : Identifies rs 743 993 unverifiedText
-  missingProof : Identifies rs 744 994 missingProofText
+  unverified : Identifies rs 746 993 unverifiedText
+  missingProof : Identifies rs 747 994 missingProofText
 
 private def check (xs : List Char) : Bool :=
-  (readRows 749 0 xs).any fun rs =>
-    xs.length == 31978 && (raw (rs.take 12)).length == 153 &&
+  (readRows 752 0 xs).any fun rs =>
+    xs.length == 32167 && (raw (rs.take 12)).length == 153 &&
     entry rs 12 13 (Artifact.codes ProofInbox.suffix) &&
     entry rs 9 10 elfText && entry rs 135 141 bytesText &&
-    entry rs 292 299 carveText && entry rs 527 708 arg3Text &&
+    entry rs 292 299 carveText && entry rs 404 559 runtimeClaimText &&
+    entry rs 424 579 runtimeReceiptText && entry rs 530 708 arg3Text &&
     entry rs 100 102 dataFoldText &&
-    entry rs 743 993 unverifiedText &&
-    entry rs 744 994 missingProofText
+    entry rs 746 993 unverifiedText &&
+    entry rs 747 994 missingProofText
 
 private theorem check_sound {s : String} (ok : check s.toList = true) :
     ∃ rs, Literal (LinuxSeed.resourceWords s) rs := by
@@ -163,15 +172,16 @@ private theorem check_sound {s : String} (ok : check s.toList = true) :
     intro c hc
     exact small c.toNat (eq ▸ List.mem_map_of_mem hc)
   simp only [Bool.and_eq_true,beq_iff_eq,and_assoc] at good
-  obtain ⟨size,offset,suffix,elf,bytes,carve,arg3,dataFold,unverified,missingProof⟩ := good
+  obtain ⟨size,offset,suffix,elf,bytes,carve,claim,receipt,arg3,dataFold,unverified,missingProof⟩ := good
   rw [resource,ascii bound]
   exact ⟨rs,eq,ordered,count,(List.length_map _).trans size,small,offset,
-    entry_sound suffix,entry_sound elf,entry_sound bytes,entry_sound carve,entry_sound arg3,
+    entry_sound suffix,entry_sound elf,entry_sound bytes,entry_sound carve,
+    entry_sound claim,entry_sound receipt,entry_sound arg3,
     entry_sound dataFold,
     entry_sound unverified,
     entry_sound missingProof⟩
 
--- The only closed computation traverses 31978 characters and checks each
+-- The only closed computation traverses 32167 characters and checks each
 -- header against the preceding ID. No RAM states or ID pairs are enumerated.
 set_option maxRecDepth 65536 in
 set_option maxHeartbeats 4000000 in
@@ -181,7 +191,7 @@ private theorem checked : check LinuxSeed.hostText.toList = true := by
 
 theorem literal : ∃ rs, Literal codes rs := check_sound checked
 
-theorem codes_length : codes.length = 31978 := by
+theorem codes_length : codes.length = 32167 := by
   obtain ⟨_,h⟩ := literal
   exact h.size
 

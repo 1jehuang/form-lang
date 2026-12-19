@@ -73,6 +73,7 @@ import FormLang.Stage2.ResourcePipeline
 import FormLang.Stage2.SysReloc
 import FormLang.Stage2.Artifact
 import FormLang.Backend.Rv64ExecutionTranslator
+import FormLang.Sys.Release
 
 /-! Audit every declaration in the imported FormLang modules, including private
 helpers. This checks axiom dependencies, not the scope of a theorem's statement. -/

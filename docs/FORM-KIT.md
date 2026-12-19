@@ -189,6 +189,14 @@ Neither generated file is in the manifest. See `LICENSE` for terms.
 
 ## Try a toy certificate
 
+Native Form and assembly face the same release checks on the final bytes.
+Run `PATH='' ./form --check FormLang/SysRelease.form` to check the proof
+for portable Sys and assembly without Lean.
+
+A successful build does not authorize a release. The publisher requires
+an approved profile and a proof for the exact artifact, with no
+`--unverified` option.
+
 ```sh
 printf '\001\000' > toy.bin
 PATH='' ./form --publish toy.bin toy.zip --profile demo-copy/toy-v6/exact-scope --certificate ReleaseWitness.demoLiteral

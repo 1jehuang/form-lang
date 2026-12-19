@@ -66,9 +66,7 @@ if $reference; then
   python3 scripts/test-term-replay.py
   python3 scripts/test-logic-replay.py
   python3 scripts/test-proof-replay.py
-  lake build +FormLang.Experiments.RuntimeReleaseDemo
-  lake env lean scripts/ReleaseWitness.lean
-  python3 scripts/test-portable-release.py
+  bash scripts/check-release.sh
   lake exe nativeSafeCheck "$O/native2.elf" "$O/native3.elf"
   lake env lean --run scripts/NativeSeed.lean "$ref"
   cmp "$ref/native.txt" bootstrap/native.form

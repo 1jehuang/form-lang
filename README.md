@@ -21,6 +21,21 @@ Form is a systems programming language for writing low-level code and mathematic
 
 The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass and erases the proofs.
 
+## Four levels, one release contract
+
+These are ways of working with Form, not four mandatory compiler stages.
+
+| Level | Purpose | What you can use today |
+| --- | --- | --- |
+| **3 · Integration** | Bring Form into an existing codebase incrementally. | Call [SysV leaf objects](docs/FORM-HOST.md#sysv-leaf-objects) from Rust or C. This is an ABI boundary, not a Rust frontend. |
+| **2 · Native** | Write systems **and applications** in Form. Build abstractions by composing proofs, not by switching languages. | [System procedures, layouts and contracts](docs/FORM-LANGUAGE.md), registers and [Sys](docs/FORM-COMPILER.md#checked-sys). |
+| **1 · Assembly** | Choose instructions directly, for a whole program or an inline block. | [Form ISA records](docs/FORM-COMPILER.md#checked-sys), [assembly notation](FormLang/Asm.lean) and target-specific `machine` code with explicit trust boundaries. |
+| **0 · Super** | Search for better implementations of a specification. | [Search experiments](experiments/levenshtein/). GPU-accelerated superoptimization is a design goal, not a required or trusted compiler pass. |
+
+**A release certifies the final bytes, not how they were written.** Native and Assembly face the same [universal release gates](docs/RUNTIME-RELEASE.md#review-obligations): exact specification scope, functional correctness, memory safety, boundary and resource accounting, Pareto optimality, zero-cost safety and, when required, minimum modeled runtime. In-scope adapters count. A search result or a benchmark cannot replace a proof.
+
+Ordinary builds check the proofs you supply. **They do not grant release approval.** Only the [toy copy-and-halt profile](config/runtime-policies.json) is registered. No Form ISA or physical CPU profile is approved.
+
 ## Quickstart
 
 This private checkout builds an unpublished **Form 0.5.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). Try `./form --check examples/dialogue.form` to check a proof about a [branching protocol indexed by its start and end states](docs/FORM-LANGUAGE.md#indexed-church-data).
@@ -80,6 +95,21 @@ The [register copy proof](FormLang/ReflectedCopy.form#L5-L22) connects all three
 An unrelated theorem is not enough. Use a checked result equation, a whole-image proof or a strict [architecture 2 contract](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture). See the [admission rules](docs/FORM-KIT.md#what-form-accepts). Each guarantee depends on what the theorem states and assumes.
 
 Before writing a default scalar RV64 executable or a direct x86-64 object, Form also [checks the emitted bytes](docs/FORM-HOST.md#checking-emitted-code) against the instructions it checked. This does not prove the compiler itself correct or cover external assembly and linking.
+
+### Does writing assembly change the release requirements?
+
+No. Here the entire assembly program is one record: opcode 1, destination 2, inputs 0 and 1. It emits exactly the same 32 bytes as the register example:
+
+```sh
+d=$(mktemp -d)
+printf 'A 1 1 2 0 1\ntheorem sum : out2 = in0 + in1 by affine\n' > "$d/add.form"
+./form --kind form examples/image.form "$d/native.bin"
+./form --kind form "$d/add.form" "$d/assembly.bin"
+cmp "$d/native.bin" "$d/assembly.bin"
+./form --check FormLang/SysRelease.form
+```
+
+The last command checks the [Form proof](FormLang/SysRelease.form): portable Sys and assembly can produce the same set of releasable artifacts under the same translation and contract. There is also a [Lean reference proof](FormLang/Sys/Release.lean). In the [worked ADD model](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), either operand order is optimal and needs a proof for its own bytes. **Doing the same addition twice is correct but fails release**: it takes an extra instruction and twice the space.
 
 ## What does a snapshot cost?
 

@@ -23,6 +23,12 @@ one invocation. All supplied proofs still run. The [translation checks](FORM-HOS
 cover default scalar RV64 ELF and direct x86-64 objects, not all generated
 machine code. `--unverified` also opts out of the RV64 check.
 
+These are **build** rules. For [release](RUNTIME-RELEASE.md#one-decision-about-final-bytes),
+Native and Assembly use the same proof requirements on the final artifact.
+Neither inline instructions nor an explicitly trusted machine interface
+exempt any part of the reviewed boundary. [Compare a Sys ADD with its
+assembly record](RUNTIME-RELEASE.md#one-add-two-surfaces).
+
 ## Registers
 
 Save this as `sum.form` and run `./form --check sum.form`:

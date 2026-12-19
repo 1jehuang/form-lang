@@ -214,8 +214,13 @@ encodings. On an Intel Core Ultra X9 388H the review observed 133,312 calls
 across all alignments, 70 guarded boundary/ABI cases and 280 CLI comparisons
 against scalar DP. These observations are not proofs. The release rehearsal
 uses disposable commits at `HEAD` to check refusal, fixture ZIP replay and
-rejection of alternate bytes or proof. Adding a registry key breaks the toy
-seal. Any authorized change must coordinate the registry digest and proof
+rejection of alternate bytes or proof. It also assembles two `machine`
+leaves, each with its own strict architecture pin and output-layout law.
+Both pass local checks. Only the store through RDI produces the certified
+17 bytes; changing the pointer to RSI fails publication even after repinning.
+
+Adding a registry key breaks the toy seal. Any authorized change must
+coordinate the registry digest and proof
 revision (`bootstrap/host.txt` keys 188 and 577), portable provenance, host
 rebuild and rechecking both profiles.
 

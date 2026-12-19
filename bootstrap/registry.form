@@ -4,9 +4,10 @@
 # policy, scope, assumptions, metrics and runtime, in any order. Preserve
 # the entire selected value, not a reconstructed subset. Reject duplicate
 # fields, escaped keys/names, incomplete input and ambiguous selection.
-# [7770..1] selected object and length, [7772] profile length. Only the
-# generic path reads from disk and returns a policy name in [135].
-registers p end state ch token start left q selected found id field count index n key profiles low high
+# [7770..1] selected object and length, [7772] profile length, [7773]
+# selected runtime token. Only the generic path reads from disk, records
+# the full snapshot length in [7774] and returns a policy name in [135].
+registers p end state ch token start left q selected found id field count index n key profiles low high text code pair
 [75] = 600
 if [7726] == 2 goto load
 # Sealed publication: certify.form already checked the complete file's
@@ -25,8 +26,10 @@ load:
 [9999] = 20
 if [50005] != 1 goto halt
 p = 7250000
-end = p + [50006]
+[7774] = [50006]
+end = p + [7774]
 parse:
+[7773] = 0
 found = 0
 profiles = 0
 state = 1
@@ -42,6 +45,7 @@ if ch == 10 goto next
 if ch == 13 goto next
 token = ch
 start = p
+text = 0
 if ch == 34 goto string
 q = [1606]
 if ch == 116 goto boolean
@@ -63,37 +67,63 @@ p = p + 1
 if ch < 32 goto halt
 if ch >= 128 goto utf8
 if ch == 34 goto string_end
-if ch != 92 goto string
+if ch == 32 goto string
+if ch == 127 goto string
+if ch != 92 goto visible
 if state == 2 goto halt
 if state == 5 goto halt
 if field == 601 goto halt
 if p == end goto halt
 ch = [p]
 p = p + 1
-if ch == 34 goto string
-if ch == 47 goto string
-if ch == 92 goto string
+if ch == 34 goto visible
+if ch == 47 goto visible
+if ch == 92 goto visible
 if ch == 98 goto string
 if ch == 102 goto string
 if ch == 110 goto string
 if ch == 114 goto string
 if ch == 116 goto string
 if ch != 117 goto halt
+pair = 0
+unicode:
+code = 0
 left = 4
 hex:
 if p == end goto halt
 ch = [p]
 p = p + 1
 if ch < 48 goto halt
-if ch <= 57 goto digit
+if ch <= 57 goto decimal
 if ch < 65 goto halt
-if ch <= 70 goto digit
+if ch <= 70 goto upper
 if ch < 97 goto halt
 if ch > 102 goto halt
-digit:
+ch = ch - 32
+upper:
+ch = ch - 7
+decimal:
+ch = ch - 48
+code = code + code
+code = code + code
+code = code + code
+code = code + code + ch
 left = left - 1
 if left != 0 goto hex
-goto string
+if pair == 1 goto second
+if code < 55296 goto scalar
+if code >= 57344 goto scalar
+if code >= 56320 goto halt
+if end - p < 6 goto halt
+if [p] != 92 goto halt
+if [p + 1] != 117 goto halt
+p = p + 2
+pair = 1
+goto unicode
+second:
+if code < 56320 goto halt
+if code >= 57344 goto halt
+goto visible
 # Preserve raw UTF-8 descriptions without allowing overlong sequences,
 # isolated continuation bytes, surrogate scalars or values above U+10FFFF.
 utf8:
@@ -102,8 +132,10 @@ if ch > 244 goto halt
 low = 128
 high = 191
 left = 1
+code = ch - 192
 if ch < 224 goto continuation
 left = 2
+code = ch - 224
 if ch != 224 goto surrogate
 low = 160
 surrogate:
@@ -112,6 +144,7 @@ high = 159
 four:
 if ch < 240 goto continuation
 left = 3
+code = ch - 240
 if ch != 240 goto maximum
 low = 144
 maximum:
@@ -121,11 +154,33 @@ continuation:
 if p == end goto halt
 if [p] < low goto halt
 if [p] > high goto halt
+code = code + code
+code = code + code
+code = code + code
+code = code + code
+code = code + code
+code = code + code + [p] - 128
 p = p + 1
 low = 128
 high = 191
 left = left - 1
 if left != 0 goto continuation
+# Count text, not the length of its JSON representation. A scope or
+# metric made only of controls or Unicode whitespace is not a label.
+scalar:
+if code <= 32 goto string
+if code < 127 goto visible
+if code <= 160 goto string
+if code == 5760 goto string
+if code < 8192 goto visible
+if code <= 8202 goto string
+if code == 8232 goto string
+if code == 8233 goto string
+if code == 8239 goto string
+if code == 8287 goto string
+if code == 12288 goto string
+visible:
+text = 1
 goto string
 string_end:
 n = p - start - 1
@@ -155,7 +210,7 @@ state = 2
 goto next
 profile:
 if token != 34 goto halt
-if n == 0 goto halt
+if text == 0 goto halt
 if profiles >= 1024 goto halt
 # Unescaped keys: the next quote terminates each complete name. Reject
 # duplicates even if the selected profile is a different entry.
@@ -234,7 +289,7 @@ state = 11
 if field == 605 goto flag
 if field >= 603 goto array
 if token != 34 goto halt
-if n == 0 goto halt
+if text == 0 goto halt
 if field != 601 goto next
 if selected == 0 goto next
 if [7726] != 2 goto next
@@ -250,17 +305,23 @@ if index < n goto policy
 [205000 + n] = 0
 goto next
 flag:
-if token == 116 goto next
-if token == 102 goto next
-goto halt
+if token == 116 goto boolean_value
+if token != 102 goto halt
+boolean_value:
+if selected == 0 goto next
+[7773] = token
+goto next
 array:
 if token != 91 goto halt
 state = 8
 goto next
 array_start:
-if token == 93 goto array_end
+if token != 93 goto element
+if field == 604 goto halt
+goto array_end
 element:
 if token != 34 goto halt
+if text == 0 goto halt
 state = 9
 goto next
 comma:
