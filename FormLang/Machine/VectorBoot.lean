@@ -1,27 +1,8 @@
-import FormLang.Machine.VectorCheck
+import FormLang.Machine.VectorFile
 
 namespace FormLang.Machine.VectorBoot
 open Stage2 Backend.Rv64 Stage2.NativeBootstrap Stage2.NativeTrapRun Stage2.ProofVector
 open Stage2.ProofVector.Boot Simd.VectorMixed
-
-private def elfPrefix (n : Nat) : List UInt8 :=
-  let header := [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0].map (·.toUInt8) ++ le 0 8 ++
-    le 2 2 ++ le 0xf3 2 ++ le 1 4 ++ le RAM 8 ++ le 64 8 ++ le 0 8 ++ le 0 4 ++
-    le 64 2 ++ le 56 2 ++ le 1 2 ++ le 64 2 ++ le 0 2 ++ le 0 2
-  let ph := le 1 4 ++ le 7 4 ++ le 4096 8 ++ le RAM 8 ++ le RAM 8 ++ le n 8 ++ le n 8 ++
-    le 4096 8
-  header ++ ph ++ List.replicate (4096 - 64 - 56) 0
-
-private theorem elfPrefix_length (n : Nat) : (elfPrefix n).length = 4096 := by
-  simp only [elfPrefix, List.length_append, le, List.length_map, List.length_range,
-    List.length_replicate]
-  rfl
-
-private theorem elf_bytes (img : ByteArray) : (elf img).data.toList =
-    elfPrefix img.size ++ img.data.toList := by
-  unfold elf
-  simp only [ByteArray.data_append, Array.toList_append]
-  rfl
 
 private theorem slice {a b : Artifact.Bytes} (same : a.take 0x4000 = b.take 0x4000)
     (off n : Nat) (room : off + n ≤ 0x4000) :
@@ -30,32 +11,6 @@ private theorem slice {a b : Artifact.Bytes} (same : a.take 0x4000 = b.take 0x40
   rw [List.drop_take, List.drop_take, List.take_take, List.take_take,
     Nat.min_eq_left (by omega)] at h
   exact h
-
-private theorem words_length (ws : List Nat) : (words32 ws).length = ws.length * 4 := by
-  induction ws with
-  | nil => rfl
-  | cons x xs ih =>
-    unfold words32 at *
-    rw [List.flatMap_cons, List.length_append, ih, List.length_cons, Nat.succ_mul,
-      show (le x 4).length = 4 from rfl, Nat.add_comm]
-
-private theorem fixedPrefix (ws : List Nat) :
-    (NativeElf.bootImage []).data.toList.take 0x4000 =
-    (NativeElf.bootImage ws).data.toList.take 0x4000 := by
-  have len : (NativeElf.bootImage []).data.toList.length = 0x4000 := by
-    unfold NativeElf.bootImage
-    simp only [List.append_nil]
-    rw [words_length]
-    let read (m : Nat → Nat) (p n : Nat) := (List.range n).map fun i => m (p+i)
-    have length (m : Nat → Nat) (p n : Nat) : (read m p n).length = n := by
-      unfold read
-      rw [List.length_map, List.length_range]
-    exact congrArg (· * 4) (length _ _ 4096)
-
-  have eq : (NativeElf.bootImage ws).data.toList =
-      (NativeElf.bootImage []).data.toList ++ words32 ws := by
-    simp only [NativeElf.bootImage,List.toList_toArray,List.append_nil,words32,List.flatMap_append]
-  rw [eq,List.take_left' len, List.take_of_length_le (Nat.le_of_eq len)]
 
 private theorem transfer {a b x y : Artifact.Bytes}
     (old : NativeLoader.load a = some ⟨RAM,RAM,x⟩)
@@ -86,9 +41,7 @@ private theorem sizeBound {file : Artifact.Bytes} {img : ByteArray} (fit : Fits 
 
 private theorem mixedImage (P : List RInstr) (size : P.length * 4 ≤ 0xec000) (img : ByteArray) (pre : (NativeElf.bootImage (P.map RInstr.encode)).data.toList.take 0x4000 = img.data.toList.take 0x4000) (fit : Fits (elf img).data.toList) :
     Image (elf img).data.toList := by
-  have drop : (elf img).data.toList.drop 4096 =
-      img.data.toList := by
-    rw [elf_bytes,List.drop_left' (elfPrefix_length img.size)]
+  have drop := VectorFile.loaded img
   have new := NativeLoader.load_elf img (sizeBound fit drop)
   have old := NativeLoader.load_compilerImage P size
 
@@ -102,14 +55,12 @@ theorem checkedImage {rows file : ByteArray} (ok : VectorCheck.check rows file =
   have fit := VectorCheck.fits ok
   obtain ⟨p,_,raw,_,_,eq,_⟩ := VectorCheck.sound ok
   rw [← eq] at fit ⊢
-  exact mixedImage [] (by decide) _ (fixedPrefix _) fit
+  exact mixedImage [] (by decide) _ (VectorFile.fixedPrefix _) fit
 
-/-- Admission ensures placement below monitor scratch. Reset bytes, registers
-and initial vector state are arbitrary.
-ECALL is fetched, not retired. Live transfer is forward for every prefix. -/
-theorem cold {rows file : ByteArray} (ok : VectorCheck.check rows file = true) :
+/-- The live run contract for a particular recovered reservation plan. -/
+def Executes (rows file : ByteArray) (p : List Simd.Relocation.Row) : Prop :=
     let src := unpack 8 rows.data.toList
-    ∃ p, VectorCheck.recover rows = some p ∧ ∀ d : Input, ∃ t,
+    ∀ d : Input, ∃ t,
       Start file.data.toList d t ∧ bytes t = place file.data.toList d.ram ∧
       ∀ e, (Entry e 0 (d.project t) ↔ Capable e d) ∧
       let step := native e (code file.data.toList (bytes t))
@@ -121,7 +72,13 @@ theorem cold {rows file : ByteArray} (ok : VectorCheck.check rows file = true) :
             Live.Prefix d t e i u k ∧ fetch (code file.data.toList (bytes t)) i = some (.rv .ecall) ∧
             Live.Fetched t u.ram i w (.rv .ecall) ∧
             observe (u.project d) = out) ∧
-        (Unbounded (source src) 0 d.source ↔ Unbounded step 0 (d.project t))) := by
+        (Unbounded (source src) 0 d.source ↔ Unbounded step 0 (d.project t)))
+
+/-- Admission ensures placement below monitor scratch. Reset bytes, registers
+and initial vector state are arbitrary.
+ECALL is fetched, not retired. Live transfer is forward for every prefix. -/
+theorem cold {rows file : ByteArray} (ok : VectorCheck.check rows file = true) :
+    ∃ p, VectorCheck.recover rows = some p ∧ Executes rows file p := by
   obtain ⟨p,_,_,hp,_,_,correct⟩ := VectorCheck.sound ok
   refine ⟨p,hp,?_⟩
   intro d

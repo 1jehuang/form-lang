@@ -42,6 +42,12 @@ def trials(d):
 
     rv, reg = scalar('calc', 'registers a b c\nif a == 0 goto done\nb = b + c\ndone:\nc = 9\n')
     wide, stack = scalar('wide', ''.join(f'S L {i} {i}\n' for i in range(6, 27)) + 'P 1 2 26\n')
+    # Pin r19 to RAX with no use of r16. Its old RBX slot goes to r6
+    # before the vacant homes of r17/r18, irrespective of the code order.
+    rot = d / 'rot.form'
+    rot.write_text(''.join(f'S L {i} {i}\n' for i in [0, 1, 2, 3, 4, 5, 6, 19]) + 'P 1 2 19\n')
+    swap = ('sysv', emit(rot, 'rows', '--unverified', '--kind', 'form'),
+            emit(rot, 'o', '--unverified', '--object', 'rot', '--return', '19'), 'rot', '0', '19')
     copy = pair(Path('FormLang/ReflectedCopy.form'), flags=())
     vector = pair(Path('examples/simd.form'), 'vector')
     # Argument three is the runtime memory base, not a virtual register.
@@ -69,7 +75,7 @@ def trials(d):
                 raise AssertionError(f'{src} did not reproduce {pinned}')
             image = pinned
         stages.append((mode, rows, image))
-    clean = [rv, reg, wide, stack, copy, vector, live, fixed, *stages]
+    clean = [rv, reg, wide, stack, swap, copy, vector, live, fixed, *stages]
     check(clean)
 
     def flip(job, offset, field=2):
@@ -86,6 +92,7 @@ def trials(d):
               flip(reg, 18), flip(stack, 64),
               flip(live, 76), flip(live, 75), (*live[:4], '4096', live[5]),
               (*fixed[:4], 'arg3', fixed[5]), (*live[:5], '1,2'),
+              flip(swap, swap[2].read_bytes().index(b'\x48\xbb\x06', 64)),  # wrong r6 home
               flip(reg, code.index(b'\x0f\x84', 64) + 2),  # conditional displacement
               flip(reg, code.index(b'\x48\x89\xf0', 64) + 2),  # return move
               (*reg[:5], '2,1'), (*reg[:4], '4097', reg[5]), (*reg[:3], 'other', *reg[4:])]

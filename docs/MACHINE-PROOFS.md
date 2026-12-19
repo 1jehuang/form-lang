@@ -23,8 +23,8 @@ From the repository root, with the pinned Lean toolchain and a built
 
 ```sh
 lake build FormLang.Machine.Platform FormLang.Machine.ExecProof \
-  FormLang.Machine.VectorBoot FormLang.Machine.NaturalTrace \
-  FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
+  FormLang.Machine.Generated FormLang.Machine.NaturalTrace \
+  FormLang.Machine.ObjectGenerated FormLang.Machine.ObjectProgress FormLang.Machine.RVProgress
 lake env lean scripts/kernel/MachineAudit.lean
 
 d=$(mktemp -d)
@@ -67,6 +67,18 @@ machines are separate trust boundaries.
 
 ## What the generated-code proofs cover
 
+[Generated.end_to_end](../FormLang/Machine/Generated.lean) starts at the
+modeled proof-carrying compiler, **not** a successful machine check.
+For every installed scalar or mixed RV64 file it derives the independent
+check, the exact correspondence with the proof call's ISA snapshot and
+cold execution. It retains the existing seed, service and operating-system
+contracts and the destination-preservation result on failure.
+`Generated.checkedBuild` also works directly from the shared-fragment receipt.
+The proof uses [bounds on all lowered scalar operands](../FormLang/Machine/ScalarWords.lean)
+and [inversion of compact vector jumps](../FormLang/Machine/ExpandedRows.lean),
+including jumps to the terminal instruction. It does not extend the modeled
+frontend's language to every input accepted by the shipped CLI.
+
 * [Target.checked](../FormLang/Machine/Target.lean) gives unique canonical
   32-byte rows, without trusting an instruction map supplied by the emitter.
   [RVCold.rv64](../FormLang/Machine/RVCold.lean) constructs framed RAM and
@@ -79,6 +91,17 @@ machines are separate trust boundaries.
   live physical prefixes and fetched ECALL, and finite and unbounded behavior
   under `Capable` and `ScalarRAM`. In particular this requires a suitable
   vector configuration, including e64m2 and VLEN of at least 128.
+* [ObjectGenerated.sysv](../FormLang/Machine/ObjectGenerated.lean) proves
+  the scalar SysV writer correct from a successful **generation**, without
+  a checker premise. It constructs the allocation, both register and spill
+  instruction sequences, branch fixups and ELF container. The source guards
+  check operand and return registers, branch destinations, symbol length
+  and text capacity. [ObjectAllocated.correct](../FormLang/Machine/ObjectAllocated.lean)
+  proves the two allocation passes preserve argument homes and cover all
+  operand and result registers. The reference command above compares the
+  native object byte for byte with that writer as well as decoding it.
+  This does not assume or prove that every native frontend invocation
+  produces the same ISA or succeeds.
 * [Target.sysv](../FormLang/Machine/Target.lean) covers register and spilling
   x86-64 leaves. `Target.arena` checks the runtime-base object once for all
   callers. Both cover instruction counts, calls, returns and memory, including

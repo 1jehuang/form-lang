@@ -77,7 +77,8 @@ import FormLang.Sys.Release
 import FormLang.Backend.X64Fetched
 import FormLang.Machine.RVCold
 import FormLang.Machine.NaturalTrace
-import FormLang.Machine.VectorBoot
+import FormLang.Machine.Generated
+import FormLang.Machine.ObjectGenerated
 import FormLang.Machine.PagedUser
 import FormLang.Machine.LiveHost
 import FormLang.Machine.ExecProof
@@ -314,8 +315,15 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Machine.Target.arena
 #print axioms FormLang.Machine.Arena.checked
 #print axioms FormLang.Machine.Arena.sysv
+#print axioms FormLang.Machine.ObjectGenerated.writes
+#print axioms FormLang.Machine.ObjectGenerated.sysv
 #print axioms FormLang.Machine.NaturalTrace.sysv
 #print axioms FormLang.Machine.VectorBoot.cold
+#print axioms FormLang.Machine.ScalarWords.accepted
+#print axioms FormLang.Machine.VectorGenerated.emitted
+#print axioms FormLang.Machine.Generated.issued
+#print axioms FormLang.Machine.Generated.checkedBuild
+#print axioms FormLang.Machine.Generated.end_to_end
 #print axioms FormLang.Machine.ExecUnits.source
 #print axioms FormLang.Machine.ExecGlobals.loaded
 #print axioms FormLang.Machine.ExecWindows.labels
