@@ -4,7 +4,8 @@ import FormLang.Stage2.LinuxPortBytes
 /-! Pin the actual named driver and its invocation in `compile.form`. These
 are exact source/seed identities, not a proof that the host-side ported
 slots execute the algorithm, or that either path is reached at runtime. -/
--- This listing describes the mounted cold-stage program, not the extended frontend.
+-- Slot 21 is shared with the extended frontend. The slot 23 call below is
+-- the mounted cold-stage caller; it does not itself enforce the new policy.
 namespace FormLang.Stage2.ProofDriver
 open LinuxSeed
 
@@ -36,7 +37,8 @@ local macro "literalRows" "[" ss:str,* "]" : term => do
 private def setupRows : List (List Char) :=
   literalRows ["registers job end image size checked base kind names text stop count p ch dst parser src words n goal index start budget",
    "[12005] = 0", "[12006] = 1", "[12007] = 0", "[12008] = 0", "[12009] = 0", "[12010] = 0",
-   "[12011] = 0", "job = [12000]", "end = [12001]", "image = [12002]", "size = [12003]",
+   "[12011] = 0", "[12016] = 0", "p = 12020", "clear_results:", "[p] = 0", "p = p + 1",
+   "if p <= 12046 goto clear_results", "job = [12000]", "end = [12001]", "image = [12002]", "size = [12003]",
    "if job > end goto halt", "if end > 16777216 goto halt", "if end - job > 1048576 goto halt",
    "if image > 16777216 goto halt", "if size > 524288 goto halt",
    "if image + size > 16777216 goto halt", "if [12013] > 131072 goto halt",
@@ -87,7 +89,7 @@ private def termFrameRows : List (List Char) :=
    "if words > 1048577 goto halt", "n = [src]", "if n > 524288 goto halt", "if n > budget goto halt",
    "if n + n + 1 != words goto halt", "p = src + 1", "n = 0", "action:", "if [p] > 8 goto halt",
    "if [p] < 7 goto operand", "n = n + 1", "operand:", "p = p + 2", "if p < src + words goto action",
-   "if n != count goto halt", "goto stage"]
+   "if n != count goto halt", "[12016] = [base - 5]", "goto stage"]
 
 private def affineFrameRows : List (List Char) :=
   literalRows ["affine_frame:", "src = base + 1572864", "if words < 3 goto halt",
@@ -95,7 +97,9 @@ private def affineFrameRows : List (List Char) :=
    "if n > 131072 goto halt", "n = n + n", "if n + n != size goto halt", "n = [src + 1]",
    "if n == 0 goto halt", "if n > stop - text goto halt", "if words != 3 + size + n + n goto halt",
    "if [src + 2] > 26 goto halt", "p = 0", "compare:", "if [src + 3 + p] != [image + p] goto halt",
-   "p = p + 1", "if p < size goto compare"]
+   "p = p + 1", "if p < size goto compare", "index = 12020 + [src + 2]", "[index] = 1",
+   "p = image + 1", "written:", "if [p] == [src + 2] goto assigned", "p = p + 4",
+   "if p < image + size goto written", "goto stage", "assigned:", "[index] = 2"]
 
 private def stageRows : List (List Char) :=
   literalRows ["stage:", "p = 0", "save:", "[4000000 + p] = [src + p]", "p = p + 1", "if p < words goto save",
@@ -136,7 +140,7 @@ private def callRows : List (List Char) :=
 
 set_option maxRecDepth 20000 in
 theorem driver_blocks :
-    (LinuxPort.lines driver.text 1 336).filter (fun row => !row.isEmpty) =
+    (LinuxPort.lines driver.text 1 357).filter (fun row => !row.isEmpty) =
       (setupRows ++ nextJobRows ++ copyTextRows ++ invokeRows ++ termFrameRows ++
         affineFrameRows ++ stageRows ++ reportRows ++ finishRows) := by
   unfold LinuxPort.lines driver

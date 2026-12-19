@@ -1,4 +1,5 @@
 import FormLang.Stage2.HostedProofOutput
+import FormLang.Stage2.HostedProofReceipts
 
 /-! Slot 21's complete chronological dialogue. Each `cons` is a committed
 job, in declaration stream order, including any reports. A parser/frame
@@ -60,5 +61,9 @@ structure Executed (h : RAM) (io : Ports) (t : St) (es : List Event) : Prop wher
   checked : t.regs R.checked = (run h io).total
   status : At t.mem 12005 (ProofDriver.status (h 12000) (run h io))
   ordered : Ordered h io (h 12000) (run h io).seen es
+  /-- A rejected job may have provisional results. Only a successful return
+  exposes the fold over the exact visited inputs, starting with zeros. -/
+  receipts : (run h io).fault = none →
+    SameResults ((run h io).seen.foldl (Guards.mark h io) (fun _ => 0)) t.mem
 
 end FormLang.Stage2.HostedProof

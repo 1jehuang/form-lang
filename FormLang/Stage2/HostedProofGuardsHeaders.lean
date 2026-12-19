@@ -26,7 +26,7 @@ private theorem contents (pre : Stage h io j a n s) (bound : (frame h io j).leng
   exact frame_at k hk
 
 theorem logic (pre : Stage h io j a n s) (term : j.kind ≠ 3) (affine : j.kind ≠ 5) :
-    Tested B.logic_frame s (Pass h io j) := by
+    Tested B.logic_frame B.stage s (Pass h io j) := by
   unfold Pass
   rw [logic_iff term affine]
   dsimp only
@@ -55,7 +55,7 @@ theorem logic (pre : Stage h io j a n s) (term : j.kind ≠ 3) (affine : j.kind 
     (Run.jump (l := .stage) Run.refl)
 
 theorem term (pre : Stage h io j a n s) (kind : j.kind = 3) :
-    Tested B.term_frame s (Pass h io j) := by
+    Tested B.term_frame B.end_actions.tail s (Pass h io j) := by
   unfold Pass
   rw [term_iff kind]
   dsimp only
@@ -110,7 +110,7 @@ doubled twice, and found to match the original image size. -/
 private theorem affine_rows (ctx : Context h j a n) (pre : Stage h io j a n s)
     (here : At s.mem (s.regs R.src) (frame h io j)) (lo : 3 ≤ (frame h io j).length)
     (nonempty : 0 < (snapshot h).image.length) :
-    Tested (B.affine_frame.drop 8) s
+    Tested (B.affine_frame.drop 8) B.record_affine s
       (let y := (frame h io j)[1]?.getD 0
        0 < y ∧ y ≤ j.text.length ∧ (frame h io j).length = 3 + (snapshot h).image.length + 2 * y ∧
        (frame h io j)[2]?.getD 0 ≤ 26 ∧
@@ -144,7 +144,7 @@ private theorem affine_rows (ctx : Context h j a n) (pre : Stage h io j a n s)
   exact begin_compare (isa_cells here) orig exactSize nonempty size srcRoom imageRoom
 
 theorem affine (ctx : Context h j a n) (pre : Stage h io j a n s) (kind : j.kind = 5) :
-    Tested B.affine_frame.tail s (Pass h io j) := by
+    Tested B.affine_frame.tail B.record_affine s (Pass h io j) := by
   unfold Pass
   rw [affine_iff kind]
   dsimp only

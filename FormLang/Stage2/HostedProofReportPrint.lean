@@ -13,6 +13,11 @@ private def Apart (m u : RAM) : Prop := ∀ i, i < 9996 ∨ 9999 < i → u i = m
 private theorem Apart.trans (p : Apart m u) (q : Apart u v) : Apart m v :=
   fun i off => (q i off).trans (p i off)
 
+private theorem Apart.results (p : Apart m u) : SameResults m u := by
+  intro i hi
+  unfold ResultCell at hi
+  exact p i (.inr (by omega))
+
 private theorem Apart.data (p : Apart m u) (lo : 9999 < a) (bytes : At m a name) :
     At u a name := At_frame bytes (fun i low _ => p i (.inr (Nat.lt_of_lt_of_le lo low)))
 
@@ -88,7 +93,8 @@ cannot disturb a later job or the accumulated count. -/
 theorem printNames (cur : Cursor s ns) (ne : ns ≠ []) (ready : Next h a n s)
     (ok : s.mem 12006 = 0) (reg : s.regs R.kind = kind) (tag : 3 ≤ kind ∧ kind ≤ 5)
     (ending : At s.mem 12112 (suffix kind)) :
-    ∃ t es, Run B.report_name s B.next_job t es ∧ Printed kind (s.regs R.p) ns es ∧ Next h a n t := by
+    ∃ t es, Run B.report_name s B.next_job t es ∧ Printed kind (s.regs R.p) ns es ∧
+      Next h a n t ∧ SameResults s.mem t.mem := by
   induction ns generalizing s with
   | nil => exact (ne rfl).elim
   | cons name ns ih =>
@@ -99,10 +105,11 @@ theorem printNames (cur : Cursor s ns) (ne : ns ≠ []) (ready : Next h a n s)
     | nil =>
       have finish := cur.finish r.after
       rw [ite_eq_left zero] at finish
-      exact ⟨_,_,Run.thenSilent run finish,.cons hp hq hr .nil,next⟩
+      exact ⟨_,_,Run.thenSilent run finish,.cons hp hq hr .nil,next,same.results⟩
     | cons name' rest =>
       obtain ⟨more,cursor⟩ := cur.more (m := r.after) (fun i hi => same i (.inr hi))
-      obtain ⟨t,es,path,printed,post⟩ := ih cursor (by simp) next zero reg (same.data (by decide) ending)
-      exact ⟨t,p :: q :: r :: es,Run.trans run (Run.silentThen more path),.cons hp hq hr printed,post⟩
+      obtain ⟨t,es,path,printed,post,restSame⟩ := ih cursor (by simp) next zero reg (same.data (by decide) ending)
+      exact ⟨t,p :: q :: r :: es,Run.trans run (Run.silentThen more path),.cons hp hq hr printed,post,
+        same.results.trans restSame⟩
 
 end FormLang.Stage2.HostedProof.Report

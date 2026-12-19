@@ -1,4 +1,5 @@
 import FormLang.Stage2.ProofPortStage
+import FormLang.Stage2.HostedProofResult
 import FormLang.Stage2.HostPortVerified
 
 /-!
@@ -57,11 +58,26 @@ theorem Observed.native (obs : Observed seed h io (regs w (stage w x p snap)) s 
     loaded.ram obs.path obs.issued
   exact ⟨y,start,a,loaded,obs,⟨ip,addr,path⟩,ret⟩
 
+/-- Observe the verdict in translated RAM, not a supplied success bit. The
+same mapping reads back all 28 result words from that very execution. -/
+theorem returned_receipts (done : HostedProof.Executed h io s es) (ret : Returned w x s y)
+    (ok : flag w y = 1) : HostedProof.Receipts h io (HostPort.view w y).mem := by
+  have v : flag w y = ProofDriver.verdict h io :=
+    (ret.ram 12005 (by decide)).trans done.verdict_eq
+  have pass := ProofDriver.verdict_iff.mp (v.symm.trans ok)
+  refine ⟨pass,(done.receipts pass).trans ?_⟩
+  intro i hi
+  unfold HostedProof.ResultCell at hi
+  exact ret.ram i (by unfold LinuxSeed.hostWords; omega)
+
 variable (run : Native seed w x dirty p snap h io s es tr y)
 include run
 
 theorem Native.verdict : flag w y = ProofDriver.verdict h io :=
   (run.result.ram 12005 (by decide)).trans run.observed.done.verdict_eq
+
+theorem Native.receipts (ok : flag w y = 1) : HostedProof.Receipts h io (HostPort.view w y).mem :=
+  returned_receipts run.observed.done run.result ok
 
 theorem Native.words : ProofDriver.read (HostPort.view w y).mem 12005 7 =
     ProofDriver.status (h 12000) (ProofDriver.run h io) := by

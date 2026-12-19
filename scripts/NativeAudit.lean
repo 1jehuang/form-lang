@@ -96,6 +96,18 @@ run_meta do
 open FormLang.Stage2.NativeBootstrap in
 example (first second : Nat) : TwoGenerations first second := self_hosted first second
 
+-- No clean-RAM premise, presumed checker return or separately supplied
+-- transcript may justify a destination. These are the post-call words of
+-- the cold caller, not a proof of the extended frontend's admission test.
+open FormLang.Stage2 in
+example {seed fuel p s t e} (call : HostedCompile.Judged seed fuel p s t e)
+    (ok : t.mem 75 = 0) {r : Nat} (hr : r ≤ 26) :
+    t.mem (12020 + r) = 2 ↔
+      (∃ k < e.before 12003 / 4, e.before (e.before 12002 + 1 + 4*k) = r) ∧
+      ∃ j ∈ (ProofDriver.run e.before (ProofDriver.Budget.ports seed fuel)).seen,
+        j.kind = 5 ∧ ProofDriver.parsed e.before (ProofDriver.Budget.ports seed fuel) j
+          (ProofDriver.src j + 2) = r := (call.receipts ok).written_iff hr
+
 -- No successful compilation, checker bit, transcript or installed file
 -- may be assumed at the artifact boundary. Keep machine and OS contracts
 -- separate from acceptance, including on the vector branch.
@@ -263,6 +275,10 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Stage2.LinuxFile.publish_refines
 #print axioms FormLang.Stage2.ProofGate.Prepared.decide
 #print axioms FormLang.Stage2.HostedProof.execute
+#print axioms FormLang.Stage2.HostedProof.Receipts.written_iff
+#print axioms FormLang.Stage2.HostedProof.Receipts.image_iff
+#print axioms FormLang.Stage2.ProofGate.Port.Native.receipts
+#print axioms FormLang.Stage2.HostedCompile.Judged.receipts
 #print axioms FormLang.Stage2.ProofGate.Port.Native.coverage
 #print axioms FormLang.Stage2.ProofGate.Toolchain.Checked.failure
 #print axioms FormLang.Stage2.ProofGate.Toolchain.Outcome.consumed

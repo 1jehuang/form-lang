@@ -45,16 +45,17 @@ def names : NamedParse.Names :=
    octets% "start", octets% "budget"]
 
 inductive Label where
-  | fragments | next_job | name | letter | advance
+  | clear_results | fragments | next_job | name | letter | advance
   | name_end | payload | affine_input | copy_image | copy_text
   | character | parse | term_image | source_header | term_source
   | payload_header | term_payload | invoke | term_frame | action
-  | operand | affine_frame | compare | stage | save
+  | operand | affine_frame | compare | written | assigned | stage | save
   | restore | accepted | logic_suffix | term_suffix | parse_error
   | check_error | report | report_name | scan | found
   | print | next_name | finish | halt
 
 def Label.bytes : Label → NamedParse.Bytes
+  | .clear_results => octets% "clear_results"
   | .fragments => octets% "fragments"
   | .next_job => octets% "next_job"
   | .name => octets% "name"
@@ -78,6 +79,8 @@ def Label.bytes : Label → NamedParse.Bytes
   | .operand => octets% "operand"
   | .affine_frame => octets% "affine_frame"
   | .compare => octets% "compare"
+  | .written => octets% "written"
+  | .assigned => octets% "assigned"
   | .stage => octets% "stage"
   | .save => octets% "save"
   | .restore => octets% "restore"
@@ -256,12 +259,31 @@ def stage : Code :=
   .label Label.save.bytes ::
   save
 
+def assigned : Code :=
+  .scalar (.store (.reg R.index) (.lit 2)) ::
+  .label Label.stage.bytes ::
+  stage
+
+def written : Code :=
+  .branch ⟨(.load (.reg R.p)), .eq, (.load (.bin (.reg R.src) .add (.lit 2)))⟩ Label.assigned.bytes ::
+  .scalar (.assign R.p (.bin (.reg R.p) .add (.lit 4))) ::
+  .branch ⟨(.reg R.p), .lt, (.bin (.reg R.image) .add (.reg R.size))⟩ Label.written.bytes ::
+  .jump Label.stage.bytes ::
+  .label Label.assigned.bytes ::
+  assigned
+
+def record_affine : Code :=
+  .scalar (.assign R.index (.bin (.lit 12020) .add (.load (.bin (.reg R.src) .add (.lit 2))))) ::
+  .scalar (.store (.reg R.index) (.lit 1)) ::
+  .scalar (.assign R.p (.bin (.reg R.image) .add (.lit 1))) ::
+  .label Label.written.bytes ::
+  written
+
 def compare : Code :=
   .branch ⟨(.load (.bin (.bin (.reg R.src) .add (.lit 3)) .add (.reg R.p))), .ne, (.load (.bin (.reg R.image) .add (.reg R.p)))⟩ Label.halt.bytes ::
   .scalar (.assign R.p (.bin (.reg R.p) .add (.lit 1))) ::
   .branch ⟨(.reg R.p), .lt, (.reg R.size)⟩ Label.compare.bytes ::
-  .label Label.stage.bytes ::
-  stage
+  record_affine
 
 def begin_compare : Code :=
   .scalar (.assign R.p (.lit 0)) ::
@@ -286,6 +308,7 @@ def affine_frame : Code :=
 
 def end_actions : Code :=
   .branch ⟨(.reg R.n), .ne, (.reg R.count)⟩ Label.halt.bytes ::
+  .scalar (.store (.lit 12016) (.load (.bin (.reg R.base) .sub (.lit 5)))) ::
   .jump Label.stage.bytes ::
   .label Label.affine_frame.bytes ::
   affine_frame
@@ -561,6 +584,18 @@ def arguments : Code :=
   .scalar (.assign R.size (.load (.lit 12003))) ::
   bounds
 
+def clear_results : Code :=
+  .scalar (.store (.reg R.p) (.lit 0)) ::
+  .scalar (.assign R.p (.bin (.reg R.p) .add (.lit 1))) ::
+  .branch ⟨(.reg R.p), .le, (.lit 12046)⟩ Label.clear_results.bytes ::
+  arguments
+
+def clear : Code :=
+  .scalar (.store (.lit 12016) (.lit 0)) ::
+  .scalar (.assign R.p (.lit 12020)) ::
+  .label Label.clear_results.bytes ::
+  clear_results
+
 def entry : Code :=
   .scalar (.store (.lit 12005) (.lit 0)) ::
   .scalar (.store (.lit 12006) (.lit 1)) ::
@@ -569,11 +604,12 @@ def entry : Code :=
   .scalar (.store (.lit 12009) (.lit 0)) ::
   .scalar (.store (.lit 12010) (.lit 0)) ::
   .scalar (.store (.lit 12011) (.lit 0)) ::
-  arguments
+  clear
 
 end B
 
 def Label.cursor : Label → Code
+  | .clear_results => B.clear_results
   | .fragments => B.fragments
   | .next_job => B.next_job
   | .name => B.name
@@ -597,6 +633,8 @@ def Label.cursor : Label → Code
   | .operand => B.operand
   | .affine_frame => B.affine_frame
   | .compare => B.compare
+  | .written => B.written
+  | .assigned => B.assigned
   | .stage => B.stage
   | .save => B.save
   | .restore => B.restore
@@ -615,45 +653,48 @@ def Label.cursor : Label → Code
   | .halt => B.halt
 
 def Label.index : Label → Nat
-  | .fragments => 24
-  | .next_job => 37
-  | .name => 47
-  | .letter => 51
-  | .advance => 64
-  | .name_end => 67
-  | .payload => 73
-  | .affine_input => 83
-  | .copy_image => 87
-  | .copy_text => 93
-  | .character => 95
-  | .parse => 105
-  | .term_image => 112
-  | .source_header => 117
-  | .term_source => 121
-  | .payload_header => 126
-  | .term_payload => 130
-  | .invoke => 135
-  | .term_frame => 156
-  | .action => 166
-  | .operand => 170
-  | .affine_frame => 175
-  | .compare => 190
-  | .stage => 194
-  | .save => 196
-  | .restore => 202
-  | .accepted => 213
-  | .logic_suffix => 227
-  | .term_suffix => 235
-  | .parse_error => 242
-  | .check_error => 249
-  | .report => 254
-  | .report_name => 257
-  | .scan => 260
-  | .found => 265
-  | .print => 271
-  | .next_name => 281
-  | .finish => 286
-  | .halt => 291
+  | .clear_results => 9
+  | .fragments => 30
+  | .next_job => 43
+  | .name => 53
+  | .letter => 57
+  | .advance => 70
+  | .name_end => 73
+  | .payload => 79
+  | .affine_input => 89
+  | .copy_image => 93
+  | .copy_text => 99
+  | .character => 101
+  | .parse => 111
+  | .term_image => 118
+  | .source_header => 123
+  | .term_source => 127
+  | .payload_header => 132
+  | .term_payload => 136
+  | .invoke => 141
+  | .term_frame => 162
+  | .action => 172
+  | .operand => 176
+  | .affine_frame => 182
+  | .compare => 197
+  | .written => 204
+  | .assigned => 209
+  | .stage => 211
+  | .save => 213
+  | .restore => 219
+  | .accepted => 230
+  | .logic_suffix => 244
+  | .term_suffix => 252
+  | .parse_error => 259
+  | .check_error => 266
+  | .report => 271
+  | .report_name => 274
+  | .scan => 277
+  | .found => 282
+  | .print => 288
+  | .next_name => 298
+  | .finish => 303
+  | .halt => 308
 
 set_option maxRecDepth 4096 in
 theorem Label.anchor (l : Label) :

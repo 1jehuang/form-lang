@@ -87,23 +87,32 @@ private theorem prepared (next : Next h a n s) (kind : Nat) :
 printed trace describes returning writes, not availability of host I/O. -/
 theorem accepted (ctx : Context h j a n) (pre : Active h j a n s) :
     ∃ t logs, Run B.accepted s B.next_job t logs ∧ Reports h j a logs ∧
-      Next h (nextAt a j) (n + j.names.length) t := by
+      Next h (nextAt a j) (n + j.names.length) t ∧ SameResults s.mem t.mem := by
   obtain ⟨head,next⟩ := count ctx pre
+  have countedSame : SameResults s.mem (counted s).mem := by
+    intro i hi
+    unfold ResultCell at hi
+    exact ite_eq_right (show i ≠ 12006 by omega)
   have flag := next.keep.same 79 (by unfold Protected; decide)
   by_cases quiet : h 79 = 1
-  · refine ⟨counted s,[],Run.silentThen head ?_,?_,next⟩
+  · refine ⟨counted s,[],Run.silentThen head ?_,?_,next,countedSame⟩
     · exact Run.yes (l := .next_job) (decide_eq_true (flag.trans quiet))
         ⟨trivial,show 79 < 33554432 by decide⟩ trivial Run.refl
     · rw [Reports,ite_eq_left quiet]
   have loud : (counted s).mem 79 ≠ 1 := by rw [flag]; exact quiet
   have suffixPath := choose loud pre.live.kind ctx.tag
   let t := withSuffix (counted s) j.kind
+  have suffixSame : SameResults (counted s).mem t.mem := by
+    intro i hi
+    unfold ResultCell at hi
+    exact write_out (.inl (by omega))
   have ready := prepared next j.kind
   obtain ⟨start,cur⟩ := beginReport (s := t) ctx ready.keep pre.live.names pre.text
   have zero : t.mem 12006 = 0 := (write_out (m := (counted s).mem) (addr := 12112)
     (w := suffix j.kind) (i := 12006) (.inl (by decide))).trans rfl
-  obtain ⟨u,es,path,printed,post⟩ := printNames cur ctx.nonempty ready zero pre.live.kind ctx.tag write_at
-  refine ⟨u,es,Run.silentThen head (Run.silentThen suffixPath (Run.silentThen start path)),?_,post⟩
+  obtain ⟨u,es,path,printed,post,printSame⟩ := printNames cur ctx.nonempty ready zero pre.live.kind ctx.tag write_at
+  refine ⟨u,es,Run.silentThen head (Run.silentThen suffixPath (Run.silentThen start path)),?_,post,
+    countedSame.trans (suffixSame.trans printSame)⟩
   rw [Reports,ite_eq_right quiet]
   change Printed j.kind (s.regs R.names) j.names es at printed
   rwa [pre.live.names] at printed

@@ -54,8 +54,8 @@ def mode (s : St) :=
 
 def fill (s : St) := serve s (write s.mem 12100 fragments)
 
-private theorem initialized (s : St) : Run B.entry s B.arguments (init s) [] := by
-  exact stores s 12005 [0,1,0,0,0,0,0] B.arguments (by decide) (by decide) (by simp)
+private theorem initialized (s : St) : Run B.entry s B.clear (init s) [] := by
+  exact stores s 12005 [0,1,0,0,0,0,0] B.clear (by decide) (by decide) (by simp)
 
 private theorem arguments (s : St) : Run B.arguments s B.bounds (args s) [] := by
   iterate 4 refine literalRead (by decide) ?_
@@ -101,52 +101,114 @@ private theorem filled (s : St) : Run B.fragments s B.next_job (fill s) [] := by
 private theorem init_same (s : St) (i : Nat) (off : i < 12005 ∨ 12011 < i) :
     (init s).mem i = s.mem i := write_out off
 
-private theorem bounded (s : St) (ok : header s.mem = true) : header (init s).mem = true := by
-  simp only [header,init_same s 12000 (by decide),init_same s 12001 (by decide),
-    init_same s 12002 (by decide),init_same s 12003 (by decide),init_same s 12013 (by decide),
-    init_same s 12014 (by decide)]
+private structure Reset (s u : St) (k : Nat) : Prop where
+  frame : Preserved s.mem u.mem
+  status : Clear u.mem
+  image : u.mem 12016 = 0
+  cells : ∀ i, 12020 ≤ i → i < k → u.mem i = 0
+
+private theorem loop (s u : St) (n k : Nat) (lo : 12020 ≤ k) (last : k+n = 12046)
+    (ptr : u.regs R.p = k) (inv : Reset s u k) :
+    ∃ t, Run B.clear_results u B.arguments t [] ∧ Reset s t 12047 := by
+  induction n generalizing u k with
+  | _ =>
+    let v := setReg (store u k 0) R.p (k+1)
+    have step : Reset s v (k+1) := by
+      have same (i : Nat) (ne : i ≠ k) : v.mem i = u.mem i := ite_eq_right ne
+      refine ⟨fun i hi => (same i ?_).trans (inv.frame i hi),
+        inv.status.transport (fun i hi => same i (by omega)),
+        (same _ (by omega)).trans inv.image, fun i l h => ?_⟩
+      · unfold Protected at hi; omega
+      · by_cases eq : i = k
+        · subst i; exact ite_eq_left rfl
+        · exact (same i eq).trans (inv.cells i l (by omega))
+    have vp : v.regs R.p = k+1 := rfl
+    suffices tail : ∃ t, Run (.branch ⟨.reg R.p,.le,.lit 12046⟩ Label.clear_results.bytes ::
+        B.arguments) v B.arguments t [] ∧ Reset s t 12047 by
+      obtain ⟨t,path,post⟩ := tail
+      refine ⟨t,Run.store (show u.regs R.p ≠ 9999 by omega) trivial trivial
+        (show u.regs R.p < 33554432 by omega) ?_,post⟩
+      change Run _ (store u (u.regs R.p) 0) _ _ _
+      rw [ptr]
+      refine Run.assign ⟨trivial,trivial,show u.regs R.p + 1 < 2^64 by omega⟩ ?_
+      change Run _ (setReg (store u k 0) R.p (u.regs R.p + 1)) _ _ _
+      rw [ptr]; exact path
+    first
+    | rename_i n ih
+      obtain ⟨t,path,post⟩ := ih v (k+1) (by omega) (by omega) vp step
+      exact ⟨t,Run.yes (l := .clear_results) (decide_eq_true (show v.regs R.p ≤ 12046 by omega))
+        trivial trivial path,post⟩
+    | rw [show k+1 = 12047 by omega] at step
+      exact ⟨v,Run.no (decide_eq_false (show ¬ v.regs R.p ≤ 12046 by omega)) trivial trivial Run.refl,step⟩
+
+private theorem reset (s : St) : ∃ u, Run B.entry s B.arguments u [] ∧ Reset s u 12047 := by
+  let u := setReg (store (init s) 12016 0) R.p 12020
+  have inv : Reset s u 12020 := by
+    have same (i : Nat) (ne : i ≠ 12016) : u.mem i = (init s).mem i := ite_eq_right ne
+    have status : Clear (init s).mem := ⟨rfl,rfl,rfl,rfl,rfl⟩
+    exact ⟨fun i hi => (same i (by unfold Protected at hi; omega)).trans (init_same s i hi.2.1),
+      status.transport (fun i hi => same i (by omega)),rfl,fun i l h => by omega⟩
+  obtain ⟨t,path,post⟩ := loop s u 26 12020 (by decide) (by decide) rfl inv
+  exact ⟨t,(initialized s).trans (literalStore (by decide) (by decide)
+    (Run.assign trivial (Run.label path))),post⟩
+
+private theorem bounded (s u : St) (frame : Preserved s.mem u.mem) (ok : header s.mem = true) :
+    header u.mem = true := by
+  simp only [header,frame 12000 (by unfold Protected; decide),frame 12001 (by unfold Protected; decide),
+    frame 12002 (by unfold Protected; decide),frame 12003 (by unfold Protected; decide),
+    frame 12013 (by unfold Protected; decide),frame 12014 (by unfold Protected; decide)]
   exact ok
 
-private theorem ready (s : St) :
-    Regs s.mem 0 (mode (args (init s))) ∧
-      (mode (args (init s))).regs R.job = s.mem 12000 ∧ (mode (args (init s))).mem = (init s).mem := by
-  have sel : (args (init s)).mem 12012 = s.mem 12012 := init_same s 12012 (by decide)
+private theorem ready (s u : St) (frame : Preserved s.mem u.mem) :
+    Regs s.mem 0 (mode (args u)) ∧
+      (mode (args u)).regs R.job = s.mem 12000 ∧ (mode (args u)).mem = u.mem := by
+  have sel : (args u).mem 12012 = s.mem 12012 := frame 12012 (by unfold Protected; decide)
   dsimp only [mode]
   split
   · rename_i big
     have high : s.mem 12012 = 524288 := sel.symm.trans big
-    refine ⟨⟨rfl,rfl,init_same s 12001 (by decide),init_same s 12002 (by decide),init_same s 12003 (by decide),?_⟩,
-      init_same s 12000 (by decide),rfl⟩
+    refine ⟨⟨rfl,rfl,frame 12001 (by unfold Protected; decide),frame 12002 (by unfold Protected; decide),
+      frame 12003 (by unfold Protected; decide),?_⟩,frame 12000 (by unfold Protected; decide),rfl⟩
     rw [high]; rfl
   · rename_i small
     have low : s.mem 12012 ≠ 524288 := fun e => small (sel.trans e)
-    refine ⟨⟨rfl,rfl,init_same s 12001 (by decide),init_same s 12002 (by decide),init_same s 12003 (by decide),?_⟩,
-      init_same s 12000 (by decide),rfl⟩
+    refine ⟨⟨rfl,rfl,frame 12001 (by unfold Protected; decide),frame 12002 (by unfold Protected; decide),
+      frame 12003 (by unfold Protected; decide),?_⟩,frame 12000 (by unfold Protected; decide),rfl⟩
     simp only [budget,large,beq_iff_eq,ite_eq_right low]
     rfl
 
-private theorem fill_inv (s t : St) (same : t.mem = (init s).mem) :
-    Keep s.mem (fill t).mem ∧ Clear (fill t).mem := by
-  have data : (fill t).mem = write (init s).mem 12100 fragments := by
-    change write t.mem 12100 fragments = _
+/-- Clear both kinds of evidence before reading a job, even from an arbitrary
+incoming arena. The header and candidate ISA survive initialization. -/
+theorem start_clear (s : St) (ok : header s.mem = true) :
+    ∃ t, Run B.entry s B.next_job t [] ∧ Next s.mem (s.mem 12000) 0 t ∧
+      t.mem 12016 = 0 ∧ ∀ i, 12020 ≤ i → i ≤ 12046 → t.mem i = 0 := by
+  obtain ⟨u,path,inv⟩ := reset s
+  obtain ⟨regs,job,same⟩ := ready s u inv.frame
+  let v := mode (args u)
+  have data : (fill v).mem = write u.mem 12100 fragments := by
+    change write (mode (args u)).mem 12100 fragments = _
     rw [same]
-  rw [data]
-  have clear : Clear (init s).mem := ⟨rfl,rfl,rfl,rfl,rfl⟩
-  refine ⟨⟨fun i hi => ?_,write_at⟩,clear.transport (fun i hi => write_out (.inl (by omega)))⟩
-  have off := hi.2.2.1
-  rw [write_out]
-  · exact init_same s i hi.2.1
-  · change i < 12100 ∨ 12100 + 12 ≤ i
-    omega
+  have low (i : Nat) (h : i < 12100) : (fill v).mem i = u.mem i := by
+    rw [data]; exact write_out (.inl h)
+  have keep : Keep s.mem (fill v).mem := by
+    rw [data]
+    refine ⟨fun i hi => ?_,write_at⟩
+    have off := hi.2.2.1
+    rw [write_out]
+    · exact inv.frame i hi
+    · change i < 12100 ∨ 12100 + 12 ≤ i
+      omega
+  exact ⟨fill v,path.trans ((arguments _).trans
+    ((bounds _ (bounded s u inv.frame ok)).trans ((configure _).trans (filled _)))),
+    ⟨keep,inv.status.transport (fun i hi => low i (by omega)),
+      regs.transport (fun _ _ => rfl),job⟩,(low _ (by decide)).trans inv.image,
+    fun i l h => (low i (by omega)).trans (inv.cells i l (by omega))⟩
 
 /-- No premise about old statuses or a successful parser is needed. -/
 theorem start (s : St) (ok : header s.mem = true) :
     ∃ t, Run B.entry s B.next_job t [] ∧ Next s.mem (s.mem 12000) 0 t := by
-  obtain ⟨regs,job,same⟩ := ready s
-  obtain ⟨keep,clear⟩ := fill_inv _ _ same
-  exact ⟨_,(initialized s).trans ((arguments _).trans
-    ((bounds _ (bounded s ok)).trans ((configure _).trans (filled _)))),keep,clear,
-    regs.transport (fun _ _ => rfl),job⟩
+  obtain ⟨t,path,next,_⟩ := start_clear s ok
+  exact ⟨t,path,next⟩
 
 end Entry
 
@@ -169,8 +231,8 @@ private theorem path (pre : Next h (h 12001) (h 12004) s) :
 
 theorem stop (pre : Next h (h 12001) (h 12004) s) :
     ∃ t, Run B.next_job s B.halt t [] ∧ Preserved h t.mem ∧ t.regs R.checked = h 12004 ∧
-      At t.mem 12005 [1,0,0,0,0,0,0] := by
-  refine ⟨_,path pre,?_,pre.regs.checked,?_⟩
+      At t.mem 12005 [1,0,0,0,0,0,0] ∧ SameResults s.mem t.mem := by
+  refine ⟨_,path pre,?_,pre.regs.checked,?_,?_⟩
   · intro i hi
     have off := hi.2.1
     simp only [publish,store,HostPort.store,Isa.upd,ite_eq_right (show i ≠ 12005 by omega),
@@ -178,6 +240,10 @@ theorem stop (pre : Next h (h 12001) (h 12004) s) :
     exact pre.keep.same i hi
   · simp only [At_cons,At_nil,and_true]
     exact ⟨rfl,rfl,rfl,pre.clear.code,pre.clear.index,pre.clear.start,pre.clear.size⟩
+  · intro i hi
+    unfold ResultCell at hi
+    simp only [publish,store,HostPort.store,Isa.upd,ite_eq_right (show i ≠ 12005 by omega),
+      ite_eq_right (show i ≠ 12006 by omega),ite_eq_right (show i ≠ 12007 by omega)]
 
 end Finish
 end FormLang.Stage2.HostedProof
