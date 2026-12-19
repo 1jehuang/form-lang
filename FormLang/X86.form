@@ -128,8 +128,9 @@ def u21 : Nat := succ u20
 def nGTAG : N := pow2N u12
 def PT : N := pow2N u20
 def KBASE : N := pow2N u47
-def SPEC_CTRL : N := ofU (add (mulU u8 u9) zero)
-def PRED_CMD : N := nadd SPEC_CTRL (n1 nz)
+# 0x48 and 0x49 as binary literals.
+def SPEC_CTRL : N := n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))
+def PRED_CMD : N := n1 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))
 def n3 : N := ofU three
 def ctag : N -> N := divP three
 def cset : N -> N := fun (pa : N) => modP u12 (divP three pa)
@@ -428,3 +429,31 @@ theorem eqF_complete : forall (k : Nat), EqC k :=
           (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
           (@eq_trans Nat (val a) (val b) (add (bval (low b)) (twice (val (shr b)))) e (val_split b)))))
 theorem neq_complete (a b : N) (e : NEq a b) : Holds (neq a b) := eqF_complete (add (nlen a) (nlen b)) a b e
+
+theorem ibpb_clears (s : MSt) (h1 : NEq (mreg s (ofU one)) PRED_CMD) (h0 : Holds (low (mreg s nz))) (k : N) :
+    Eq ON (btb (scS (xstep iwrmsr s)) k) onn :=
+  holds_elim (fun (x : Bit) => Eq ON (btb (scS (pick SC x
+      (pick SC (low (mreg s nz)) (mkSC (wBtb s emptyBtb) (cv one zero zero zero zero zero zero one)) (mkSC s c1))
+      (pick SC (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1)))) k) onn)
+    (neq (mreg s (ofU one)) PRED_CMD) (neq_complete (mreg s (ofU one)) PRED_CMD h1)
+    (holds_elim (fun (x : Bit) => Eq ON (btb (scS (pick SC x (mkSC (wBtb s emptyBtb) (cv one zero zero zero zero zero zero one)) (mkSC s c1))) k) onn)
+      (low (mreg s nz)) h0 (eq_refl onn))
+theorem spec_ne_pred (e : NEq SPEC_CTRL PRED_CMD) : Falsity := holds_no (neq_complete SPEC_CTRL PRED_CMD e)
+theorem eq_tri (a b c : Nat) (h1 : Eq Nat a b) (h2 : Eq Nat a c) : Eq Nat b c := @eq_trans Nat b a c (@eq_symm Nat a b h1) h2
+theorem spec_pred_absurd (r : N) (h1 : NEq r SPEC_CTRL) (hp : Holds (neq r PRED_CMD)) : Falsity :=
+  spec_ne_pred (eq_tri (val r) (val SPEC_CTRL) (val PRED_CMD) h1 (neq_sound r PRED_CMD hp))
+def WrS : MSt -> SC := fun (s : MSt) => pick SC (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1)
+def WrP : MSt -> SC := fun (s : MSt) => pick SC (low (mreg s nz)) (mkSC (wBtb s emptyBtb) (cv one zero zero zero zero zero zero one)) (mkSC s c1)
+theorem r0_refl (s : MSt) : Eq N (mreg s nz) (mreg s nz) := eq_refl (mreg s nz)
+theorem wrs_spec (s : MSt) (h1 : NEq (mreg s (ofU one)) SPEC_CTRL) : Eq N (specCtrl (scS (WrS s))) (mreg s nz) :=
+  holds_elim (fun (x : Bit) => Eq N (specCtrl (scS (pick SC x (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1)))) (mreg s nz))
+    (neq (mreg s (ofU one)) SPEC_CTRL) (neq_complete (mreg s (ofU one)) SPEC_CTRL h1) (r0_refl s)
+theorem wr_nopred (s : MSt) (hb : Same (neq (mreg s (ofU one)) PRED_CMD) no) : Eq SC (xstep iwrmsr s) (WrS s) :=
+  pick_no (neq (mreg s (ofU one)) PRED_CMD) (WrP s) (WrS s) hb
+theorem specctrl_set (s : MSt) (h1 : NEq (mreg s (ofU one)) SPEC_CTRL) :
+    Eq N (specCtrl (scS (xstep iwrmsr s))) (mreg s nz) :=
+  bit_case (neq (mreg s (ofU one)) PRED_CMD) (Eq N (specCtrl (scS (xstep iwrmsr s))) (mreg s nz))
+    (fun (ha : Holds (neq (mreg s (ofU one)) PRED_CMD)) => spec_pred_absurd (mreg s (ofU one)) h1 ha (Eq N (specCtrl (scS (xstep iwrmsr s))) (mreg s nz)))
+    (fun (hb : Same (neq (mreg s (ofU one)) PRED_CMD) no) =>
+      @eq_subst SC (WrS s) (xstep iwrmsr s) (fun (r : SC) => Eq N (specCtrl (scS r)) (mreg s nz))
+        (@eq_symm SC (xstep iwrmsr s) (WrS s) (wr_nopred s hb)) (wrs_spec s h1))
