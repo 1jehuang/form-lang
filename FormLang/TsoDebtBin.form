@@ -6,15 +6,15 @@ import TsoBinBridge
 # `trace` is the unary replay of the production boundary sequence built from
 # TsoDebt's own definitions. `btrace` is the binary twin over a 260-cell list.
 #
-# PROVED here: the heap relation THR and its cell lemmas (hr_get, hr_nz,
-# hr_set, hr_bump, hr_*_idx, bidx_slot, bidx_lt), using TsoBinBridge.
-# OPEN: twin_trace (btrace = trace under val, for all inputs). Composing the
-#   cell lemmas twice (hr_bump on hr_bump) exhausts the checker budget,
-#   because theorem bodies are re-normalized at each instantiation. That is
-#   expected to be fixed by the pending opaque-theorem / lazy-delta kernel work.
-# OPEN: the per-snapshot oracle. Deciding one 12-value row of btrace after 10
-#   drain steps exhausts the budget today, so check-tso-debt.py still uses the
-#   legacy Lean oracle.
+# PROVED: twin_trace (fuel) (cap start p : N) :
+#   blval (btrace fuel cap start p) = trace fuel (val cap) (val start) (val p)
+# for every fuel and input, via the heap relation THR (260 cells) and the state
+# relation TSR, through charge/refill/round/step/drain/evt/row/go/init.
+# The proof caught a real twin bug (b3 was 7, not 3); that mutant is rejected
+# at tsr_work. Bounds use tb_lt_add, not decide on n260 (see ZzHrRepro).
+# OPEN: the per-snapshot oracle. Deciding one 12-value row of btrace after
+#   10 drain steps exhausts the checker budget today, so check-tso-debt.py
+#   still uses the legacy Lean oracle.
 
 # ---------------------------------------------------------------------------
 # Unary replay of the production boundary sequence (the model side).
@@ -393,6 +393,29 @@ theorem tw_total (m : Heap) (l : BH) (h : THR m l) : forall (k : Nat), TotP m l 
     (fun (n : Nat) (ih : TotP m l n) (hk : Le (succ n) n256) =>
       tw_add2 (btotal l n) (bget l (add four n)) (total m n) (m (add four n)) (ih (lt_le n n256 hk))
         (hr_get m l h (add four n) (add_le_add_l (succ n) n256 four hk)))
+# Stated with an explicit Eq type, so instantiating at n256 does not unfold TotP's natInd.
+theorem tw_total_at (m : Heap) (l : BH) (h : THR m l) (k : Nat) (hk : Le k n256) : Eq Nat (val (btotal l k)) (total m k) := tw_total m l h k hk
 theorem tw_cons (x : N) (y : Nat) (t : BL) (u : NList) (ex : Eq Nat (val x) y) (et : Eq NList (blval t) u) : Eq NList (blval (blcons x t)) (cons y u) :=
   @eq_subst Nat (val x) y (fun (z : Nat) => Eq NList (cons (val x) (blval t)) (cons z u)) ex
     (@eq_subst NList (blval t) u (fun (z : NList) => Eq NList (cons (val x) (blval t)) (cons (val x) z)) et (eq_refl (cons (val x) (blval t))))
+theorem tw_row (cpu : Nat) (s : DS) (b : BS) (h : TSR s b) (t : BL) (u : NList) (et : Eq NList (blval t) u) :
+    Eq NList (blval (brow b t)) (urow cpu s u) :=
+  (tw_cons (bget (bsM b) zero) (dsM s zero) (blcons (bget (bsM b) one) (blcons (bget (bsM b) two) (blcons (bget (bsM b) three) (blcons (bget (bsM b) four) (blcons (bget (bsM b) n5) (blcons (bget (bsM b) (succ n5)) (blcons (bget (bsM b) (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t))))))))))) (cons (dsM s one) (cons (dsM s two) (cons (dsM s three) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))))))))) (hr_get (dsM s) (bsM b) (tsr_m s b h) zero tw_lt0) (tw_cons (bget (bsM b) one) (dsM s one) (blcons (bget (bsM b) two) (blcons (bget (bsM b) three) (blcons (bget (bsM b) four) (blcons (bget (bsM b) n5) (blcons (bget (bsM b) (succ n5)) (blcons (bget (bsM b) (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t)))))))))) (cons (dsM s two) (cons (dsM s three) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))))))))) (hr_get (dsM s) (bsM b) (tsr_m s b h) one tw_lt1) (tw_cons (bget (bsM b) two) (dsM s two) (blcons (bget (bsM b) three) (blcons (bget (bsM b) four) (blcons (bget (bsM b) n5) (blcons (bget (bsM b) (succ n5)) (blcons (bget (bsM b) (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t))))))))) (cons (dsM s three) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))))))) (hr_get (dsM s) (bsM b) (tsr_m s b h) two tw_lt2) (tw_cons (bget (bsM b) three) (dsM s three) (blcons (bget (bsM b) four) (blcons (bget (bsM b) n5) (blcons (bget (bsM b) (succ n5)) (blcons (bget (bsM b) (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t)))))))) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))))))) (hr_get (dsM s) (bsM b) (tsr_m s b h) three tw_lt3) (tw_cons (bget (bsM b) four) (dsM s four) (blcons (bget (bsM b) n5) (blcons (bget (bsM b) (succ n5)) (blcons (bget (bsM b) (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t))))))) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))))) (hr_get (dsM s) (bsM b) (tsr_m s b h) four tw_lt4) (tw_cons (bget (bsM b) n5) (dsM s n5) (blcons (bget (bsM b) (succ n5)) (blcons (bget (bsM b) (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t)))))) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))))) (hr_get (dsM s) (bsM b) (tsr_m s b h) n5 tw_lt5) (tw_cons (bget (bsM b) (succ n5)) (dsM s (succ n5)) (blcons (bget (bsM b) (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t))))) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))) (hr_get (dsM s) (bsM b) (tsr_m s b h) (succ n5) tw_lt6) (tw_cons (bget (bsM b) (add four n255)) (dsM s (add four n255)) (blcons (btotal (bsM b) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t)))) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))) (hr_get (dsM s) (bsM b) (tsr_m s b h) (add four n255) tw_lt259) (tw_cons (btotal (bsM b) n256) (total (dsM s) n256) (blcons (bsC b) (blcons (bsR b) (blcons (bsW b) t))) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))) (tw_total_at (dsM s) (bsM b) (tsr_m s b h) n256 (le_refl n256)) (tw_cons (bsC b) (dsC s) (blcons (bsR b) (blcons (bsW b) t)) (cons (dsR s) (cons (dsW s) u)) (tsr_c s b h) (tw_cons (bsR b) (dsR s) (blcons (bsW b) t) (cons (dsW s) u) (tsr_r s b h) (tw_cons (bsW b) (dsW s) t u (tsr_w s b h) et))))))))))))
+
+def GoP : Nat -> N -> N -> BL -> Prop := fun (fuel : Nat) (cap p : N) (l : BL) =>
+  forall (i : Nat) (s : DS) (b : BS), TSR s b -> Eq NList (blval (bgo fuel cap p l i b)) (ugo fuel (val cap) (val p) (blval l) i s)
+theorem tw_go (fuel : Nat) (cap p : N) : forall (l : BL), GoP fuel cap p l :=
+  blInd (GoP fuel cap p) (fun (i : Nat) (s : DS) (b : BS) (h : TSR s b) => eq_refl nil)
+    (fun (cpu : N) (t : BL) (ih : GoP fuel cap p t) (i : Nat) (s : DS) (b : BS) (h : TSR s b) =>
+      tw_row (val cpu) (uevt fuel (val cap) (val p) i (val cpu) s) (bevt fuel cap p i cpu b) (tsr_evt fuel cap p i cpu s b h)
+        (bgo fuel cap p t (succ i) (bevt fuel cap p i cpu b)) (ugo fuel (val cap) (val p) (blval t) (succ i) (uevt fuel (val cap) (val p) i (val cpu) s))
+        (ih (succ i) (uevt fuel (val cap) (val p) i (val cpu) s) (bevt fuel cap p i cpu b) (tsr_evt fuel cap p i cpu s b h)))
+theorem tw_go_at (fuel : Nat) (cap p : N) (l : BL) (i : Nat) (s : DS) (b : BS) (h : TSR s b) :
+    Eq NList (blval (bgo fuel cap p l i b)) (ugo fuel (val cap) (val p) (blval l) i s) := tw_go fuel cap p l i s b h
+theorem tw_cpus : Eq NList (blval bcpus) ucpus := eq_refl ucpus
+
+# The twin trace is the unary model's trace under val, for every fuel and input.
+theorem twin_trace (fuel : Nat) (cap start p : N) : Eq NList (blval (btrace fuel cap start p)) (trace fuel (val cap) (val start) (val p)) :=
+  @eq_subst NList (blval bcpus) ucpus
+    (fun (z : NList) => Eq NList (blval (bgo fuel cap p bcpus zero (binit start))) (ugo fuel (val cap) (val p) z zero (uinit (val start))))
+    tw_cpus (tw_go_at fuel cap p bcpus zero (uinit (val start)) (binit start) (tsr_init start))
