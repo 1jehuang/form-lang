@@ -604,8 +604,15 @@ What is and is not determined (status):
   Both must check.
 * Fixed: a retry used to keep the binder floor of the abandoned attempt,
   so a declaration that ran out inside a binder was re-checked on a
-  shifted operand stack and could be rejected as ill typed. The retry
-  now restores the top-level floor.
+  shifted operand stack and could be rejected as ill typed.
+* Invariant (checked): each declaration start saves `sp` (9947) and
+  `floor` (9948). An exhausted attempt restores exactly those values,
+  and before the retry's first action the checker asserts that `sp` and
+  `floor` equal them. If they don't, the checker aborts with its own
+  verdict, "checker bug, retry stack differs from declaration start"
+  (term code 3, driver 12006 = 7, host message 302). It never reports
+  that as a refutation or as exhaustion. A mutant that restores `sp + 1`
+  must produce this message in `test-form-budget.py`.
 * OPEN: exact history independence of exhaustion. It needs the bucket
   table below, which makes the chain an environment-only function
   modulo order, plus a fuel charge per chain step that is order-free
