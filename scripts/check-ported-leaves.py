@@ -208,6 +208,12 @@ GATES = [
      '(consL Nat two (consL Nat zero (nilL Nat))) :=\n  eq_refl (consL Nat two (consL Nat zero (nilL Nat)))',
      '(consL Nat zero (consL Nat two (nilL Nat))) :=\n  eq_refl (consL Nat zero (consL Nat two (nilL Nat)))',
      'kp_ex_order'),
+    ('S2TermUniverseBase',
+     ['tubProd', 'tubRest', 'SeparatedAlgebra', 'tub_appK', 'tub_ex_prod'],
+     # The product of 2 and 3 with code 1 is claimed to be 5.
+     'two three) six := eq_refl six',
+     'two three) five := eq_refl five',
+     'tub_ex_prod'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
