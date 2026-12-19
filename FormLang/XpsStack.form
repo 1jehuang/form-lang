@@ -1,0 +1,119 @@
+import XpsAdapters
+
+# Universal paths of the linked call graph, in eight-byte slots *below*
+# incoming RSP. xsPush counts the active prefix too. Calls in sequence
+# are alternatives, not cumulative charges: a matching RET releases
+# the whole callee frame. Internal loop edges never reserve another one.
+def XSPath : Type2 := XSet -> Prop
+def xsEnd (P : XSet) : Prop := P 0
+def xsFork (x y : XSPath) (P : XSet) : Prop := Both (x P) (y P)
+def xsPush (n : Count) (x : XSPath) (P : XSet) : Prop :=
+  Both (P n) (x (fun (k : Count) => P (addN n k)))
+def XSCost (x : XSPath) (n : Count) : Prop := forall (P : XSet), (forall (k : Count), IsCount k -> LeN k n -> P k) -> x P
+
+theorem xsStop : XSCost xsEnd 0 := fun (P : XSet) (fit : forall (k : Count), IsCount k -> LeN k 0 -> P k) =>
+  fit 0 is_zero (nat_le_refl 0)
+theorem xsLift {x : XSPath} {n : Count} (a : Count) (ha : IsCount a) (hn : IsCount n) (h : XSCost x n) :
+    XSCost (xsPush a x) (addN a n) :=
+  fun (P : XSet) (fit : forall (k : Count), IsCount k -> LeN k (addN a n) -> P k) =>
+  both_intro (P a) (x (fun (k : Count) => P (addN a k))) (fit a ha (nat_le_add_right a n ha hn))
+    (h (fun (k : Count) => P (addN a k)) (fun (k : Count) (hk : IsCount k) (le : LeN k n) =>
+      fit (addN a k) (is_add a k ha hk) (nat_add_le_add_left k n a ha le)))
+theorem xsJoin {x y : XSPath} {n : Count} (a : XSCost x n) (b : XSCost y n) : XSCost (xsFork x y) n :=
+  fun (P : XSet) (fit : forall (k : Count), IsCount k -> LeN k n -> P k) => both_intro (x P) (y P) (a P fit) (b P fit)
+theorem xsPad {x : XSPath} {n : Count} (extra : Count) (hn : IsCount n) (he : IsCount extra) (h : XSCost x n) :
+    XSCost x (addN n extra) :=
+  fun (P : XSet) (fit : forall (k : Count), IsCount k -> LeN k (addN n extra) -> P k) =>
+    h P (fun (k : Count) (hk : IsCount k) (le : LeN k n) => fit k hk (nat_le_trans k n (addN n extra) le (nat_le_add_right n extra hn he)))
+
+# Names count 16-byte local blocks. The same numbers form the immediate
+# operands of the prologues quoted below. CALL + PUSH RBP consume one
+# more block. Thus every interior procedure keeps 16-byte call alignment.
+def xsReceive : Count := 2
+def xsReady : Count := 3
+def xsRound : Count := 3
+def xsRelay : Count := 3
+def xsInspect : Count := 8
+def xsTable : Count := 6
+def xsReport : Count := 6
+def xsDecimal : Count := 2
+def xsMap : Count := 11
+def xsOverlap : Count := 5
+def xsSlots (blocks : Count) : Count := addN 2 (timesI blocks 2)
+def xsFrame (blocks : Count) : XSPath -> XSPath := xsPush (xsSlots blocks)
+def XSAligned (blocks : Count) : Prop := EqN (xsSlots blocks) (timesI (succN blocks) 2)
+theorem xsAligned (blocks : Count) : XSAligned blocks := nat_refl (xsSlots blocks)
+
+# osScan jumps, so the scanner path charges exactly one return slot.
+# clip = CALL + SUB 8, then selector = CALL + six pushes. overlaps
+# reserves 80 bytes below saved RBP and the scanner reserves 176.
+def xsClipPath : XSPath := xsPush 2 (xsPush 7 xsEnd)
+def xsScanner : XSPath := xsFrame xsMap (xsFork (xsFrame xsOverlap xsEnd) xsClipPath)
+
+# A SYSCALL does not push onto the user stack. Each call to the syscall
+# adapter and the leaf pointer getters costs one return address.
+def xsLeaf : XSPath := xsPush 1 xsEnd
+def xsPollPath : XSPath := xsFrame xsReady xsLeaf
+def xsEventPath : XSPath := xsFrame xsRound (xsFork xsLeaf xsPollPath)
+def xsLinux : XSPath := xsFrame xsRelay (xsFork (xsFrame xsReceive xsLeaf)
+  (xsFork xsLeaf (xsFork xsScanner xsEventPath)))
+
+# CPU adapter saves RBX. The service wrappers use CALL, 40 bytes for
+# four shadow slots plus the last argument, then indirect CALL. Stop at
+# firmware entry, not at the bottom of the firmware's private execution.
+def xsCpuPath : XSPath := xsPush 2 xsEnd
+def xsServicePath : XSPath := xsPush 6 (xsPush 1 xsEnd)
+def xsFormatPath : XSPath := xsFrame xsReport (xsFork xsLeaf (xsFork xsCpuPath
+  (xsFork (xsFrame xsDecimal xsEnd) xsServicePath)))
+def xsProbe : XSPath := xsPush 3 (xsFrame xsInspect (xsFork (xsFrame xsTable xsEnd)
+  (xsFork xsLeaf (xsFork xsServicePath (xsFork xsScanner xsFormatPath)))))
+theorem xsFifthSlot : EqN (addN 32 8) 40 := nat_refl 40
+theorem xsServiceAlign : EqN (addN 8 40) (timesI 3 16) := nat_refl 48
+theorem xsEntryAlign : EqN (addN 8 (timesI 3 8)) 32 := nat_refl 32
+
+theorem xsNine : IsCount 9 := is_add 8 1 xByte8 xOne
+theorem xsTwelve : IsCount 12 := is_add 8 4 xByte8 xByte4
+theorem xsSix : IsCount 6 := is_add 4 2 xByte4 xByte2
+theorem xsThree : IsCount 3 := is_succ 2 xByte2
+theorem xsFourteen : IsCount 14 := is_add 8 6 xByte8 xsSix
+theorem xsEighteen : IsCount 18 := is_add 16 2 xByte16 xByte2
+theorem xsTwentyOne : IsCount 21 := is_add 14 7 xsFourteen xSeven
+theorem xsThirtySix : IsCount 36 := is_add 32 4 xByte32 xByte4
+
+theorem xsMapCost : XSCost xsScanner 36 :=
+  have clip : XSCost xsClipPath 9 := xsLift 2 xByte2 xSeven (xsLift 7 xSeven is_zero xsStop);
+  have overlap : XSCost (xsFrame xsOverlap xsEnd) 12 := xsLift 12 xsTwelve is_zero xsStop;
+  xsLift 24 (is_add 16 8 xByte16 xByte8) xsTwelve (xsJoin overlap (xsPad 3 xsNine xsThree clip))
+
+theorem xsLeafCost : XSCost xsLeaf 1 := xsLift 1 xOne is_zero xsStop
+theorem xsServiceCost : XSCost xsServicePath 7 := xsLift 6 xsSix xOne xsLeafCost
+theorem xsEventCost : XSCost xsEventPath 17 :=
+  have poll : XSCost xsPollPath 9 := xsLift 8 xByte8 xOne xsLeafCost;
+  xsLift 8 xByte8 xsNine (xsJoin (xsPad 8 xOne xByte8 xsLeafCost) poll)
+theorem xsFormatCost : XSCost xsFormatPath 21 :=
+  have cpu : XSCost xsCpuPath 2 := xsLift 2 xByte2 is_zero xsStop;
+  have decimal : XSCost (xsFrame xsDecimal xsEnd) 6 := xsLift 6 xsSix is_zero xsStop;
+  xsLift 14 xsFourteen xSeven (xsJoin (xsPad 6 xOne xsSix xsLeafCost)
+    (xsJoin (xsPad 5 xByte2 (is_add 4 1 xByte4 xOne) cpu) (xsJoin (xsPad 1 xsSix xOne decimal) xsServiceCost)))
+
+theorem xsLinuxCost : XSCost xsLinux 44 :=
+  have recv : XSCost (xsFrame xsReceive xsLeaf) 7 := xsLift 6 xsSix xOne xsLeafCost;
+  have gap : IsCount 29 := is_add 21 8 xsTwentyOne xByte8;
+  xsLift 8 xByte8 xsThirtySix (xsJoin (xsPad 29 xSeven gap recv)
+    (xsJoin (xsPad 35 xOne (is_add 32 3 xByte32 xsThree) xsLeafCost)
+      (xsJoin xsMapCost (xsPad 19 (is_add 16 1 xByte16 xOne) (is_add 16 3 xByte16 xsThree) xsEventCost))))
+
+theorem xsProbeCost : XSCost xsProbe 57 :=
+  have table : XSCost (xsFrame xsTable xsEnd) 14 := xsLift 14 xsFourteen is_zero xsStop;
+  xsLift 3 xsThree (is_add 18 36 xsEighteen xsThirtySix)
+    (xsLift 18 xsEighteen xsThirtySix (xsJoin (xsPad 22 xsFourteen (is_add 16 6 xByte16 xsSix) table)
+      (xsJoin (xsPad 35 xOne (is_add 32 3 xByte32 xsThree) xsLeafCost)
+        (xsJoin (xsPad 29 xSeven (is_add 21 8 xsTwentyOne xByte8) xsServiceCost)
+          (xsJoin xsMapCost (xsPad 15 xsTwentyOne (is_add 8 7 xByte8 xSeven) xsFormatCost))))))
+
+def XSBytes (x : XSPath) (limit : Count) : Prop := x (fun (k : Count) => LeN (timesI k 8) limit)
+theorem xsByteCost {x : XSPath} {slots : Count} (cost : XSCost x slots) : XSBytes x (timesI slots 8) :=
+  cost (fun (k : Count) => LeN (timesI k 8) (timesI slots 8))
+    (fun (k : Count) (hk : IsCount k) (le : LeN k slots) => times_mono k slots 8 hk xByte8 le)
+theorem xsLinuxBytes : XSBytes xsLinux 352 := xsByteCost xsLinuxCost
+theorem xsProbeBytes : XSBytes xsProbe 456 := xsByteCost xsProbeCost
