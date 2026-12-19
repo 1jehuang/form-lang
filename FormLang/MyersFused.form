@@ -1,0 +1,135 @@
+import MyersOpt
+
+# Port of Experiments/MyersFused.lean (theorems only; the String/IO assembly
+# emitters sweep, append, specialize, emitLoop are not proof content and are
+# NON-PORT). Lean BitVec w is a Nat with bvOk w; hi ++ lo is bvConcat.
+# PROVED: handoff (mf_handoff for every width succ k, mf_handoff64),
+#   alternative (mf_alternative for every width, no range hypotheses needed;
+#   mf_alternative256).
+def mfL : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvShl (add (succ k) (succ k)) one (bvConcat (succ k) hi lo)
+def mfA : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvOr (succ k) (bvShl (succ k) one hi) (bvShr k lo)
+def mfS : Nat -> Nat -> Nat := fun (k lo : Nat) => bvShl (succ k) one lo
+def mfR : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvConcat (succ k) (mfA k hi lo) (mfS k lo)
+theorem mf_ok_hi : forall (n x : Nat), bvOk n x -> forall (t : Nat), Eq Bit (bvTB x (add t n)) no :=
+  natInd (fun (n : Nat) => forall (x : Nat), bvOk n x -> forall (t : Nat), Eq Bit (bvTB x (add t n)) no)
+    (fun (x : Nat) (hx : bvOk zero x) (t : Nat) =>
+      @eq_subst Nat zero x (fun (z : Nat) => Eq Bit (bvTB z (add t zero)) no) (le_antisymm zero x (le_zero x) hx)
+        (@eq_congr Nat Bit (bvHs t zero) zero bvLsb (bv_hs_zero t)))
+    (fun (n : Nat) (ih : forall (x : Nat), bvOk n x -> forall (t : Nat), Eq Bit (bvTB x (add t n)) no) (x : Nat) (hx : bvOk (succ n) x) (t : Nat) =>
+      ih (half x) (half_lt x (pow2 n) (pow2_pos n) hx) t)
+theorem mf_shl0 (n x : Nat) (h : Lt zero n) : Eq Bit (bvTB (bvShl n one x) zero) no :=
+  @eq_trans Bit (bvTB (bvShl n one x) zero) (bvTB (bvTw one x) zero) no (bv_map2_tb (fun (a b : Bit) => a) n zero (bvTw one x) zero h) (bv_tw_lo one zero x decide)
+theorem mf_shlS (n x j : Nat) (h : Lt (succ j) n) : Eq Bit (bvTB (bvShl n one x) (succ j)) (bvTB x j) :=
+  @eq_trans Bit (bvTB (bvShl n one x) (succ j)) (bvTB (bvTw one x) (succ j)) (bvTB x j) (bv_map2_tb (fun (a b : Bit) => a) n (succ j) (bvTw one x) zero h) (bv_tw_hi j one x)
+theorem mf_pow2_add (a : Nat) : forall (b : Nat), Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)) :=
+  natInd (fun (b : Nat) => Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)))
+    (@eq_symm Nat (mul (pow2 a) one) (pow2 a) (mul_one (pow2 a)))
+    (fun (b : Nat) (ih : Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b))) =>
+      @eq_trans Nat (twice (pow2 (add a b))) (twice (mul (pow2 a) (pow2 b))) (mul (pow2 a) (twice (pow2 b)))
+        (@eq_congr Nat Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)) twice ih)
+        (@eq_symm Nat (mul (pow2 a) (add (pow2 b) (pow2 b))) (add (mul (pow2 a) (pow2 b)) (mul (pow2 a) (pow2 b))) (mul_add_r (pow2 a) (pow2 b) (pow2 b))))
+theorem mf_cat_ok (m h l : Nat) (hh : bvOk m h) (hl : bvOk m l) : bvOk (add m m) (bvConcat m h l) :=
+  @eq_subst Nat (mul (pow2 m) (pow2 m)) (pow2 (add m m)) (fun (z : Nat) => Lt (bvConcat m h l) z) (@eq_symm Nat (pow2 (add m m)) (mul (pow2 m) (pow2 m)) (mf_pow2_add m m))
+    (@eq_subst Nat (add (mul h (pow2 m)) l) (bvConcat m h l) (fun (z : Nat) => Lt z (mul (pow2 m) (pow2 m))) (@eq_symm Nat (bvConcat m h l) (add (mul h (pow2 m)) l) (bv_concat_val m h l))
+      (le_trans (succ (add (mul h (pow2 m)) l)) (add (mul h (pow2 m)) (pow2 m)) (mul (pow2 m) (pow2 m))
+        (add_le_add_l (succ l) (pow2 m) (mul h (pow2 m)) hl)
+        (@eq_subst Nat (mul (succ h) (pow2 m)) (add (mul h (pow2 m)) (pow2 m)) (fun (z : Nat) => Le z (mul (pow2 m) (pow2 m)))
+          (@eq_trans Nat (mul (succ h) (pow2 m)) (mul (pow2 m) (succ h)) (add (mul h (pow2 m)) (pow2 m)) (mul_comm (pow2 m) (succ h))
+            (@eq_congr Nat Nat (mul (pow2 m) h) (mul h (pow2 m)) (fun (z : Nat) => add z (pow2 m)) (mul_comm h (pow2 m))))
+          (mul_le_mul_r (pow2 m) (succ h) (pow2 m) hh))))
+theorem mf_clo (m h l : Nat) (hl : bvOk m l) (i : Nat) (hi : Lt i m) : Eq Bit (bvTB (bvConcat m h l) i) (bvTB l i) :=
+  @and_left (forall (i : Nat), Lt i m -> Eq Bit (bvTB (bvConcat m h l) i) (bvTB l i)) (forall (i : Nat), Eq Bit (bvTB (bvConcat m h l) (add i m)) (bvTB h i)) (bv_concat_tb m h l hl) i hi
+theorem mf_chi (m h l : Nat) (hl : bvOk m l) (i : Nat) : Eq Bit (bvTB (bvConcat m h l) (add i m)) (bvTB h i) :=
+  @and_right (forall (i : Nat), Lt i m -> Eq Bit (bvTB (bvConcat m h l) i) (bvTB l i)) (forall (i : Nat), Eq Bit (bvTB (bvConcat m h l) (add i m)) (bvTB h i)) (bv_concat_tb m h l hl) i
+theorem mf_or_no : forall (b : Bit), Eq Bit (bvOrB b no) b := bitInd (fun (b : Bit) => Eq Bit (bvOrB b no) b) (eq_refl yes) (eq_refl no)
+theorem mf_s_ok (k lo : Nat) : bvOk (succ k) (mfS k lo) := bv_shl_ok (succ k) one lo
+theorem mf_hand_lo (k hi lo : Nat) (hl : bvOk (succ k) lo) (i : Nat) (h2 : Lt i (add (succ k) (succ k))) (hlt : Lt i (succ k)) : Eq Bit (bvTB (mfL k hi lo) i) (bvTB (mfR k hi lo) i) :=
+  @eq_trans Bit (bvTB (mfL k hi lo) i) (bvTB (mfS k lo) i) (bvTB (mfR k hi lo) i)
+    (nat_cases i (fun (j : Nat) => Lt j (add (succ k) (succ k)) -> Lt j (succ k) -> Eq Bit (bvTB (mfL k hi lo) j) (bvTB (mfS k lo) j))
+      (fun (a : Lt zero (add (succ k) (succ k))) (b : Lt zero (succ k)) =>
+        @eq_trans Bit (bvTB (mfL k hi lo) zero) no (bvTB (mfS k lo) zero) (mf_shl0 (add (succ k) (succ k)) (bvConcat (succ k) hi lo) a) (@eq_symm Bit (bvTB (mfS k lo) zero) no (mf_shl0 (succ k) lo b)))
+      (fun (j : Nat) (a : Lt (succ j) (add (succ k) (succ k))) (b : Lt (succ j) (succ k)) =>
+        @eq_trans Bit (bvTB (mfL k hi lo) (succ j)) (bvTB (bvConcat (succ k) hi lo) j) (bvTB (mfS k lo) (succ j)) (mf_shlS (add (succ k) (succ k)) (bvConcat (succ k) hi lo) j a)
+          (@eq_trans Bit (bvTB (bvConcat (succ k) hi lo) j) (bvTB lo j) (bvTB (mfS k lo) (succ j)) (mf_clo (succ k) hi lo hl j (le_trans (succ j) (succ (succ j)) (succ k) (le_succ (succ j)) b))
+            (@eq_symm Bit (bvTB (mfS k lo) (succ j)) (bvTB lo j) (mf_shlS (succ k) lo j b))))
+      h2 hlt)
+    (@eq_symm Bit (bvTB (mfR k hi lo) i) (bvTB (mfS k lo) i) (mf_clo (succ k) (mfA k hi lo) (mfS k lo) (mf_s_ok k lo) i hlt))
+theorem mf_hand_cases (k hi lo : Nat) (hl : bvOk (succ k) lo) (t : Nat) (ht : Lt t (succ k)) :
+    Eq Bit (bvTB (bvConcat (succ k) hi lo) (add t k)) (bvOrB (bvTB (bvShl (succ k) one hi) t) (bvTB (bvShr k lo) t)) :=
+  nat_cases t (fun (u : Nat) => Lt u (succ k) -> Eq Bit (bvTB (bvConcat (succ k) hi lo) (add u k)) (bvOrB (bvTB (bvShl (succ k) one hi) u) (bvTB (bvShr k lo) u)))
+    (fun (u : Lt zero (succ k)) =>
+      @eq_subst Bit no (bvTB (bvShl (succ k) one hi) zero) (fun (c : Bit) => Eq Bit (bvTB (bvConcat (succ k) hi lo) (add zero k)) (bvOrB c (bvTB (bvShr k lo) zero)))
+        (@eq_symm Bit (bvTB (bvShl (succ k) one hi) zero) no (mf_shl0 (succ k) hi u))
+        (@eq_subst Nat k (add zero k) (fun (z : Nat) => Eq Bit (bvTB (bvConcat (succ k) hi lo) z) (bvTB lo k)) (@eq_symm Nat (add zero k) k (nat_zero_add k))
+          (mf_clo (succ k) hi lo hl k (le_refl (succ k)))))
+    (fun (s : Nat) (hs : Lt (succ s) (succ k)) =>
+      @eq_trans Bit (bvTB (bvConcat (succ k) hi lo) (add (succ s) k)) (bvTB hi s) (bvOrB (bvTB (bvShl (succ k) one hi) (succ s)) (bvTB (bvShr k lo) (succ s)))
+        (@eq_subst Nat (succ (add s k)) (add (succ s) k) (fun (z : Nat) => Eq Bit (bvTB (bvConcat (succ k) hi lo) z) (bvTB hi s)) (@eq_symm Nat (add (succ s) k) (succ (add s k)) (succ_add k s))
+          (mf_chi (succ k) hi lo hl s))
+        (@eq_symm Bit (bvOrB (bvTB (bvShl (succ k) one hi) (succ s)) (bvTB (bvShr k lo) (succ s))) (bvTB hi s)
+          (@eq_subst Bit (bvTB hi s) (bvTB (bvShl (succ k) one hi) (succ s)) (fun (c : Bit) => Eq Bit (bvOrB c (bvTB (bvShr k lo) (succ s))) (bvTB hi s))
+            (@eq_symm Bit (bvTB (bvShl (succ k) one hi) (succ s)) (bvTB hi s) (mf_shlS (succ k) hi s hs))
+            (@eq_subst Bit no (bvTB (bvShr k lo) (succ s)) (fun (c : Bit) => Eq Bit (bvOrB (bvTB hi s) c) (bvTB hi s))
+              (@eq_symm Bit (bvTB (bvShr k lo) (succ s)) no
+                (@eq_trans Bit (bvTB (bvShr k lo) (succ s)) (bvTB lo (add k (succ s))) no (bv_shr_tb k lo (succ s))
+                  (@eq_subst Nat (add s (succ k)) (add k (succ s)) (fun (z : Nat) => Eq Bit (bvTB lo z) no) (@eq_congr Nat Nat (add s k) (add k s) succ (add_comm s k))
+                    (mf_ok_hi (succ k) lo hl s))))
+              (mf_or_no (bvTB hi s))))))
+    ht
+theorem mf_hand_hi (k hi lo : Nat) (hl : bvOk (succ k) lo) (t : Nat) (h2 : Lt (add t (succ k)) (add (succ k) (succ k))) : Eq Bit (bvTB (mfL k hi lo) (add t (succ k))) (bvTB (mfR k hi lo) (add t (succ k))) :=
+  lt_or_le t (succ k) (Eq Bit (bvTB (mfL k hi lo) (add t (succ k))) (bvTB (mfR k hi lo) (add t (succ k))))
+    (fun (ht : Lt t (succ k)) =>
+      @eq_trans Bit (bvTB (mfL k hi lo) (add t (succ k))) (bvTB (bvConcat (succ k) hi lo) (add t k)) (bvTB (mfR k hi lo) (add t (succ k)))
+        (mf_shlS (add (succ k) (succ k)) (bvConcat (succ k) hi lo) (add t k) h2)
+        (@eq_trans Bit (bvTB (bvConcat (succ k) hi lo) (add t k)) (bvOrB (bvTB (bvShl (succ k) one hi) t) (bvTB (bvShr k lo) t)) (bvTB (mfR k hi lo) (add t (succ k)))
+          (mf_hand_cases k hi lo hl t ht)
+          (@eq_trans Bit (bvOrB (bvTB (bvShl (succ k) one hi) t) (bvTB (bvShr k lo) t)) (bvTB (mfA k hi lo) t) (bvTB (mfR k hi lo) (add t (succ k)))
+            (@eq_symm Bit (bvTB (mfA k hi lo) t) (bvOrB (bvTB (bvShl (succ k) one hi) t) (bvTB (bvShr k lo) t)) (bv_map2_tb bvOrB (succ k) t (bvShl (succ k) one hi) (bvShr k lo) ht))
+            (@eq_symm Bit (bvTB (mfR k hi lo) (add t (succ k))) (bvTB (mfA k hi lo) t) (mf_chi (succ k) (mfA k hi lo) (mfS k lo) (mf_s_ok k lo) t)))))
+    (fun (g : Le (succ k) t) => not_lt_le (add t (succ k)) (add (succ k) (succ k)) h2 (add_le_add_r (succ k) t g (succ k)) (Eq Bit (bvTB (mfL k hi lo) (add t (succ k))) (bvTB (mfR k hi lo) (add t (succ k)))))
+# Lean handoff, at every width succ k (Lean: k = 63).
+theorem mf_handoff (k hi lo : Nat) (hh : bvOk (succ k) hi) (hl : bvOk (succ k) lo) :
+    Eq Nat (bvShl (add (succ k) (succ k)) one (bvConcat (succ k) hi lo)) (bvConcat (succ k) (bvOr (succ k) (bvShl (succ k) one hi) (bvShr k lo)) (bvShl (succ k) one lo)) :=
+  bv_ext (add (succ k) (succ k)) (mfL k hi lo) (mfR k hi lo) (bv_shl_ok (add (succ k) (succ k)) one (bvConcat (succ k) hi lo))
+    (mf_cat_ok (succ k) (mfA k hi lo) (mfS k lo) (bv_or_ok (succ k) (bvShl (succ k) one hi) (bvShr k lo)) (mf_s_ok k lo))
+    (fun (i : Nat) (h2 : Lt i (add (succ k) (succ k))) =>
+      lt_or_le i (succ k) (Eq Bit (bvTB (mfL k hi lo) i) (bvTB (mfR k hi lo) i))
+        (fun (hlt : Lt i (succ k)) => mf_hand_lo k hi lo hl i h2 hlt)
+        (fun (hge : Le (succ k) i) =>
+          (fun (t : Nat) (e : Eq Nat (add t (succ k)) i) =>
+            @eq_subst Nat (add t (succ k)) i (fun (z : Nat) => Eq Bit (bvTB (mfL k hi lo) z) (bvTB (mfR k hi lo) z)) e
+              (mf_hand_hi k hi lo hl t (@eq_subst Nat i (add t (succ k)) (fun (z : Nat) => Lt z (add (succ k) (succ k))) (@eq_symm Nat (add t (succ k)) i e) h2)))
+          (natSub i (succ k)) (sub_add_le (succ k) i hge)))
+def mfK63 : Nat := pred (mul eight eight)
+theorem mf_handoff64 (hi lo : Nat) (hh : bvOk (mul eight eight) hi) (hl : bvOk (mul eight eight) lo) :
+    Eq Nat (bvShl (add (mul eight eight) (mul eight eight)) one (bvConcat (mul eight eight) hi lo)) (bvConcat (mul eight eight) (bvOr (mul eight eight) (bvShl (mul eight eight) one hi) (bvShr mfK63 lo)) (bvShl (mul eight eight) one lo)) :=
+  mf_handoff mfK63 hi lo hh hl
+theorem mf_handoff_ex : Eq Nat (bvShl (add four four) one (bvConcat four (succ eight) one)) (bvConcat four (bvOr four (bvShl four one (succ eight)) (bvShr three one)) (bvShl four one one)) := eq_refl (bvShl (add four four) one (bvConcat four (succ eight) one))
+# Lean alternative (stated at 256): bitwise identity under b &&& a = b.
+theorem mf_alt_bit : forall (a b x : Bit), Eq Bit (bvAndB b a) b -> Eq Bit (bvOrB (bvAndB (bvNotB x) a) b) (bvAndB (bvNotB (bvAndB (bvNotB b) x)) a) :=
+  bitInd (fun (a : Bit) => forall (b x : Bit), Eq Bit (bvAndB b a) b -> Eq Bit (bvOrB (bvAndB (bvNotB x) a) b) (bvAndB (bvNotB (bvAndB (bvNotB b) x)) a))
+    (bitInd (fun (b : Bit) => forall (x : Bit), Eq Bit (bvAndB b yes) b -> Eq Bit (bvOrB (bvAndB (bvNotB x) yes) b) (bvAndB (bvNotB (bvAndB (bvNotB b) x)) yes))
+      (bitInd (fun (x : Bit) => Eq Bit yes yes -> Eq Bit (bvOrB (bvAndB (bvNotB x) yes) yes) (bvAndB (bvNotB (bvAndB (bvNotB yes) x)) yes)) (fun (h : Eq Bit yes yes) => eq_refl yes) (fun (h : Eq Bit yes yes) => eq_refl yes))
+      (bitInd (fun (x : Bit) => Eq Bit no no -> Eq Bit (bvOrB (bvAndB (bvNotB x) yes) no) (bvAndB (bvNotB (bvAndB (bvNotB no) x)) yes)) (fun (h : Eq Bit no no) => eq_refl no) (fun (h : Eq Bit no no) => eq_refl yes)))
+    (bitInd (fun (b : Bit) => forall (x : Bit), Eq Bit (bvAndB b no) b -> Eq Bit (bvOrB (bvAndB (bvNotB x) no) b) (bvAndB (bvNotB (bvAndB (bvNotB b) x)) no))
+      (fun (x : Bit) (h : Eq Bit no yes) => holds_no (@eq_subst Bit yes no Holds (@eq_symm Bit no yes h) decide) (Eq Bit (bvOrB (bvAndB (bvNotB x) no) yes) (bvAndB (bvNotB (bvAndB (bvNotB yes) x)) no)))
+      (bitInd (fun (x : Bit) => Eq Bit no no -> Eq Bit (bvOrB (bvAndB (bvNotB x) no) no) (bvAndB (bvNotB (bvAndB (bvNotB no) x)) no)) (fun (h : Eq Bit no no) => eq_refl no) (fun (h : Eq Bit no no) => eq_refl no)))
+theorem mf_alternative (n a b x : Nat) (h : Eq Nat (bvAnd n b a) b) :
+    Eq Nat (bvOr n (bvAnd n (bvNot n x) a) b) (bvAnd n (bvNot n (bvAnd n (bvNot n b) x)) a) :=
+  bv_ext n (bvOr n (bvAnd n (bvNot n x) a) b) (bvAnd n (bvNot n (bvAnd n (bvNot n b) x)) a) (bv_or_ok n (bvAnd n (bvNot n x) a) b) (bv_and_ok n (bvNot n (bvAnd n (bvNot n b) x)) a)
+    (fun (i : Nat) (hi : Lt i n) =>
+      @eq_trans Bit (bvTB (bvOr n (bvAnd n (bvNot n x) a) b) i) (bvOrB (bvAndB (bvNotB (bvTB x i)) (bvTB a i)) (bvTB b i)) (bvTB (bvAnd n (bvNot n (bvAnd n (bvNot n b) x)) a) i)
+        (bv_m2 bvOrB n (bvAnd n (bvNot n x) a) b i hi (bvAndB (bvNotB (bvTB x i)) (bvTB a i)) (bvTB b i)
+          (bv_m2 bvAndB n (bvNot n x) a i hi (bvNotB (bvTB x i)) (bvTB a i) (bv_mnot n x i hi (bvTB x i) (eq_refl (bvTB x i))) (eq_refl (bvTB a i))) (eq_refl (bvTB b i)))
+        (@eq_trans Bit (bvOrB (bvAndB (bvNotB (bvTB x i)) (bvTB a i)) (bvTB b i)) (bvAndB (bvNotB (bvAndB (bvNotB (bvTB b i)) (bvTB x i))) (bvTB a i)) (bvTB (bvAnd n (bvNot n (bvAnd n (bvNot n b) x)) a) i)
+          (mf_alt_bit (bvTB a i) (bvTB b i) (bvTB x i)
+            (@eq_trans Bit (bvAndB (bvTB b i) (bvTB a i)) (bvTB (bvAnd n b a) i) (bvTB b i) (@eq_symm Bit (bvTB (bvAnd n b a) i) (bvAndB (bvTB b i) (bvTB a i)) (bv_map2_tb bvAndB n i b a hi))
+              (@eq_congr Nat Bit (bvAnd n b a) b (fun (z : Nat) => bvTB z i) h)))
+          (@eq_symm Bit (bvTB (bvAnd n (bvNot n (bvAnd n (bvNot n b) x)) a) i) (bvAndB (bvNotB (bvAndB (bvNotB (bvTB b i)) (bvTB x i))) (bvTB a i))
+            (bv_m2 bvAndB n (bvNot n (bvAnd n (bvNot n b) x)) a i hi (bvNotB (bvAndB (bvNotB (bvTB b i)) (bvTB x i))) (bvTB a i)
+              (bv_mnot n (bvAnd n (bvNot n b) x) i hi (bvAndB (bvNotB (bvTB b i)) (bvTB x i))
+                (bv_m2 bvAndB n (bvNot n b) x i hi (bvNotB (bvTB b i)) (bvTB x i) (bv_mnot n b i hi (bvTB b i) (eq_refl (bvTB b i))) (eq_refl (bvTB x i))))
+              (eq_refl (bvTB a i))))))
+def mfW256 : Nat := mul (add eight eight) (add eight eight)
+theorem mf_alternative256 (a b x : Nat) (h : Eq Nat (bvAnd mfW256 b a) b) :
+    Eq Nat (bvOr mfW256 (bvAnd mfW256 (bvNot mfW256 x) a) b) (bvAnd mfW256 (bvNot mfW256 (bvAnd mfW256 (bvNot mfW256 b) x)) a) := mf_alternative mfW256 a b x h
