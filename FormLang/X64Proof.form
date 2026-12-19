@@ -807,3 +807,63 @@ theorem sim_add {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat ->
                           (@eq_symm Nat (val (nadd (iregs s a) (iregs s b))) (add (val (iregs s a)) (val (iregs s b))) (nadd_sound (iregs s a) (iregs s b))) hs)))
                     (@add_val_eq (xr t qa) (xr t qb) (iregs s a) (iregs s b) (r_reg hR a qa ha) (r_reg hR b qb hb)))
                   (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth))))))))
+
+# Address computation `lea T, [GP + 8*qa]` and the direct-map facts for ld/st.
+def leaT : XSt -> N -> XSt := fun (t : XSt) (qa : N) => xset t T (nadd (xr t GP) (nmul N8 (xr t qa)))
+theorem t_t : Holds (neq T T) := neq_complete T T (eq_refl (val T))
+theorem lea_val {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N}
+    (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) : Eq Nat (val (xr (leaT t qa) T)) (gaddr gp (val (iregs s ra))) :=
+  @eq_trans Nat (val (xr (leaT t qa) T)) (val (nadd (xr t GP) (nmul N8 (xr t qa)))) (gaddr gp (val (iregs s ra)))
+    (@eq_congr N Nat (xr (leaT t qa) T) (nadd (xr t GP) (nmul N8 (xr t qa))) val (set_same t T (nadd (xr t GP) (nmul N8 (xr t qa))) T t_t))
+    (@eq_trans Nat (val (nadd (xr t GP) (nmul N8 (xr t qa)))) (add (val (xr t GP)) (val (nmul N8 (xr t qa)))) (gaddr gp (val (iregs s ra)))
+      (nadd_sound (xr t GP) (nmul N8 (xr t qa)))
+      (@eq_trans Nat (add (val (xr t GP)) (val (nmul N8 (xr t qa)))) (add gp (val (nmul N8 (xr t qa)))) (gaddr gp (val (iregs s ra)))
+        (@eq_congr Nat Nat (val (xr t GP)) gp (fun (z : Nat) => add z (val (nmul N8 (xr t qa)))) (r_gp hR))
+        (@eq_trans Nat (add gp (val (nmul N8 (xr t qa)))) (add gp (mul u8 (val (xr t qa)))) (gaddr gp (val (iregs s ra)))
+          (@eq_congr Nat Nat (val (nmul N8 (xr t qa))) (mul u8 (val (xr t qa))) (fun (z : Nat) => add gp z) (nmul_sound N8 (xr t qa)))
+          (@eq_congr Nat Nat (val (xr t qa)) (val (iregs s ra)) (fun (z : Nat) => add gp (mul u8 z)) (r_reg hR ra qa ha)))))
+theorem lea_rel {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {qa : N}
+    (hR : Rel wb kb gp sp F m0 s t) : Rel wb kb gp sp F m0 s (leaT t qa) :=
+  @rel_congr wb kb gp sp F m0 s t (leaT t qa) hR
+    (fun (q : N) (hu : NB q U) (ht : NB q T) => @eq_congr N Nat (xr (leaT t qa) q) (xr t q) val (set_other t T (nadd (xr t GP) (nmul N8 (xr t qa))) q ht))
+    (eq_refl (mmem (xm t))) (eq_refl (cpl (xm t)))
+theorem kb_le {kb x : N} (hK : Eq N kb KBASE) (h : Le (val kb) (val x)) : Holds (xle KBASE x) :=
+  @eq_subst N kb KBASE (fun (z : N) => Holds (xle z x)) hK (xle_holds kb x h)
+theorem kb_sub {kb x : N} (hK : Eq N kb KBASE) (h : Le (val kb) (val x)) : Eq Nat (val (xsub x KBASE)) (natSub (val x) (val kb)) :=
+  @eq_subst N kb KBASE (fun (z : N) => Eq Nat (val (xsub x z)) (natSub (val x) (val kb))) hK (xsub_val x kb h)
+theorem win_le {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {a : Nat} (h : Win wb kb gp F a) : Le (val kb) (gaddr gp a) :=
+  @and_left (Le (val kb) (gaddr gp a)) (And (Lt (gaddr gp a) (pow2 wb)) (Not (F (natSub (gaddr gp a) (val kb))))) h
+theorem lea_le {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N}
+    (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hw : Win wb kb gp F (val (iregs s ra))) : Le (val kb) (val (xr (leaT t qa) T)) :=
+  @eq_subst Nat (gaddr gp (val (iregs s ra))) (val (xr (leaT t qa) T)) (fun (z : Nat) => Le (val kb) z)
+    (@eq_symm Nat (val (xr (leaT t qa) T)) (gaddr gp (val (iregs s ra))) (@lea_val wb kb gp sp F m0 s t ra qa hR ha)) (@win_le wb kb gp F (val (iregs s ra)) hw)
+theorem lea_pa {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {ra : Nat} {qa : N}
+    (hK : Eq N kb KBASE) (hR : Rel wb kb gp sp F m0 s t) (ha : HQ ra qa) (hw : Win wb kb gp F (val (iregs s ra))) :
+    Eq Nat (val (xsub (xr (leaT t qa) T) KBASE)) (natSub (gaddr gp (val (iregs s ra))) (val kb)) :=
+  @eq_subst Nat (val (xr (leaT t qa) T)) (gaddr gp (val (iregs s ra))) (fun (z : Nat) => Eq Nat (val (xsub (xr (leaT t qa) T) KBASE)) (natSub z (val kb)))
+    (@lea_val wb kb gp sp F m0 s t ra qa hR ha) (@kb_sub kb (xr (leaT t qa) T) hK (@lea_le wb kb gp sp F m0 s t ra qa hR ha hw))
+
+# Lean sim_basic, `ld` case; Safe = Win of the address.
+def ldPa : XSt -> N -> N := fun (t : XSt) (qa : N) => xsub (xr (leaT t qa) T) KBASE
+theorem sim_ld {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {rd ra : Nat} {L : XL}
+    (hK : Eq N kb KBASE) (hL : Eq XLR (lowerB (ld rd ra)) (xlrok L)) (hR : Rel wb kb gp sp F m0 s t)
+    (hs : Win wb kb gp F (val (iregs s ra))) : SimB wb kb gp sp F m0 (ld rd ra) s t L :=
+  @lowerB_ld rd ra L hL (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (qd : N) (e1 : Ex N (fun (qa : N) =>
+      And (HQ rd qd) (And (HQ ra qa) (Eq XL L (x2 (xleaS T GP qa) (xld qd T)))))) =>
+    e1 (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (qa : N) (hh : And (HQ rd qd) (And (HQ ra qa) (Eq XL L (x2 (xleaS T GP qa) (xld qd T))))) =>
+      hh (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (hd : HQ rd qd) (hh2 : And (HQ ra qa) (Eq XL L (x2 (xleaS T GP qa) (xld qd T)))) =>
+        hh2 (SimB wb kb gp sp F m0 (ld rd ra) s t L) (fun (ha : HQ ra qa) (eL : Eq XL L (x2 (xleaS T GP qa) (xld qd T))) =>
+          @eq_subst XL (x2 (xleaS T GP qa) (xld qd T)) L (fun (z : XL) => SimB wb kb gp sp F m0 (ld rd ra) s t z) (@eq_symm XL L (x2 (xleaS T GP qa) (xld qd T)) eL)
+            (@and_intro (Rel wb kb gp sp F m0 (iset s rd (imem s (val (iregs s ra)))) (x86 (ild qd T) (leaT t qa))) (And (Holds yes) (And (Holds yes) Truth))
+              (@eq_subst XSt (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa))) (x86 (ild qd T) (leaT t qa))
+                (fun (z : XSt) => Rel wb kb gp sp F m0 (iset s rd (imem s (val (iregs s ra)))) z)
+                (@eq_symm XSt (x86 (ild qd T) (leaT t qa)) (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa)))
+                  (@x86_ld qd T (leaT t qa) (@kb_le kb (xr (leaT t qa) T) hK (@lea_le wb kb gp sp F m0 s t ra qa hR ha hs)) (r_sup hR)))
+                (@rel_ival wb kb gp sp F m0 s (xset (leaT t qa) qd (mmem (xm (leaT t qa)) (ldPa t qa))) rd (mmem (xm t) (ldPa t qa)) (imem s (val (iregs s ra)))
+                  (@rel_set wb kb gp sp F m0 s (leaT t qa) rd qd (mmem (xm t) (ldPa t qa)) (@lea_rel wb kb gp sp F m0 s t qa hR) hd
+                    (@eq_subst Nat (val (imem s (val (iregs s ra)))) (val (mmem (xm t) (ldPa t qa))) (fun (z : Nat) => Lt z (pow2 wb))
+                      (@eq_symm Nat (val (mmem (xm t) (ldPa t qa))) (val (imem s (val (iregs s ra)))) (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs)))
+                      (r_mword hR (val (iregs s ra)) hs)))
+                  (r_mem hR (val (iregs s ra)) hs (ldPa t qa) (@lea_pa wb kb gp sp F m0 s t ra qa hK hR ha hs))))
+              (@and_intro (Holds yes) (And (Holds yes) Truth) (fun (P : Bit -> Prop) (x : P yes) => x)
+                (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (x : P yes) => x) truth)))))))
