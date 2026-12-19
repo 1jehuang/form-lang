@@ -90,11 +90,12 @@ theorem garbage (P : Nat -> Prop) (h : P (add (gpow g16) (succ zero))) : P (add 
 
 
 def imported(binary):
-    """A real case: small lemmas after the large X64Proof import, once as
-    written and once after a declaration that leaves a dirty heap. Both
-    must check: a verdict may not depend on fuel spent, or garbage left,
-    by the import closure or earlier declarations."""
-    case = (ROOT/'FormLang'/'BudgetAfterImport.form').read_text()
+    """A real case: X64Proof (camel's compiler glue, cb_post onwards) after
+    its large import closure, once as written and once after a declaration
+    that leaves a dirty heap. Both must check: a verdict may not depend on
+    fuel spent, or garbage left, by the imports or earlier declarations.
+    Before per-declaration fuel and collect-and-retry, cb_ih exhausted."""
+    case = (ROOT/'FormLang'/'X64Proof.form').read_text()
     at = case.index('theorem cb_post')
     with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
         for path in (ROOT/'FormLang').glob('*.form'):
@@ -104,7 +105,7 @@ def imported(binary):
             source.write_text(text)
             r = subprocess.run([binary, '--check', source], text=True,
                                capture_output=True, timeout=900)
-            assert r.returncode == 0 and 'checked cb_post by term' in r.stdout, (name, r.stderr)
+            assert r.returncode == 0 and 'checked compile_correct_k by term' in r.stdout, (name, r.stderr)
     print('PASS: lemmas after a large import check, also after a dirty heap')
 
 
