@@ -1,0 +1,207 @@
+import ReleaseResetMemory
+import CompilerReadback
+import IsaDet
+
+# A prefix invariant indexed by the actual PC and machine state. The body
+# retains its pre-store header as witness until the back edge consumes it.
+def RfPred : Type2 := Count -> MSt -> Prop
+def rfA (s : MSt) : MSt := execB (li 16 1) s
+def rfB (s : MSt) : MSt := execB (li 17 0) (rfA s)
+def rfC (s : MSt) : MSt := execB (addI 18 1 17) (rfB s)
+def rfWrite (u : MSt) : MSt := execB (st 19 17) u
+def rfInc (u : MSt) : MSt := execB (addI 19 19 16) (rfWrite u)
+def RfHead (s : MSt) (P : RfPred) : Prop := forall (u : MSt), RsPrefix (resetStart s) u -> P 4 u
+def RfBody (s : MSt) (P : RfPred) (p : Count) (f : MSt -> MSt) : Prop :=
+  forall (u : MSt), RsPrefix (resetStart s) u -> NZReg 18 u -> P p (f u)
+def rfId (u : MSt) : MSt := u
+def RfInv (s : MSt) (p : Count) (t : MSt) : Prop := forall (P : RfPred),
+  P 0 s -> P 1 (rfA s) -> P 2 (rfB s) -> P 3 (rfC s) -> RfHead s P ->
+  RfBody s P 5 rfId -> RfBody s P 6 rfWrite -> RfBody s P 7 rfInc -> RfBody s P 8 resetStep ->
+  (forall (u : MSt), P 9 u) -> P p t
+
+theorem rfFirst (s : MSt) : RfInv s 0 s :=
+  fun (P : RfPred) (a : P 0 s) (b : P 1 (rfA s)) (c : P 2 (rfB s)) (d : P 3 (rfC s)) (e : RfHead s P)
+    (f : RfBody s P 5 rfId) (g : RfBody s P 6 rfWrite) (h : RfBody s P 7 rfInc)
+    (j : RfBody s P 8 resetStep) (k : forall (u : MSt), P 9 u) => a
+
+# Tag discriminators by shifting a proposition through five slots.
+def RfSlots : Type1 := RNum -> RNum -> RNum -> RNum -> RNum -> RNum
+def rfShift (f : RfSlots) : RfSlots := fun (a b c d e : RNum) => f b c d e rOne
+def rfSelect (n : Count) : RfSlots := n RfSlots rfShift (fun (a b c d e : RNum) => a)
+def RfNotData (n : Count) : Prop := rfSelect n rOne rOne rOne rZero rZero Prop (fun (x : Prop) => VoidP -> VoidP) VoidP
+def RfNotLoad (n : Count) : Prop := rfSelect n rOne rOne rOne rZero rOne Prop (fun (x : Prop) => VoidP -> VoidP) VoidP
+
+def RfAccess (s t : MSt) (i : Instr) : Prop := forall (Z : Prop),
+  ((EqN (opcode (encode i)) 3 -> VoidP) ->
+   (EqN (opcode (encode i)) 4 -> forall (Y : Prop),
+    (EqI i (ibasic (st 19 17)) -> RsPrefix (resetStart s) t -> NZReg 18 t -> Y) -> Y) -> Z) -> Z
+
+theorem rfOther (s t : MSt) (i : Instr) (ok : RfNotData (opcode (encode i))) : RfAccess s t i :=
+  fun (Z : Prop) (k : (EqN (opcode (encode i)) 3 -> VoidP) ->
+    (EqN (opcode (encode i)) 4 -> forall (Y : Prop),
+      (EqI i (ibasic (st 19 17)) -> RsPrefix (resetStart s) t -> NZReg 18 t -> Y) -> Y) -> Z) =>
+    k (fun (e : EqN (opcode (encode i)) 3) => e RfNotData ok)
+      (fun (e : EqN (opcode (encode i)) 4) (Y : Prop)
+        (l : EqI i (ibasic (st 19 17)) -> RsPrefix (resetStart s) t -> NZReg 18 t -> Y) => e RfNotData ok Y)
+
+theorem rfImage : Image resetCode := compile_image resetStmt (wire_stmt_is resetStmt resetWire)
+def RfRow (p : Count) (i : Instr) : Prop := Cell resetCode p i
+
+def rfOut (P : RfPred) : OutI := fun (p : Count) (s : MSt) (v : Vec) => P p s
+def RfNext (P : RfPred) (p : Count) (t : MSt) (i : Instr) : Prop :=
+  forall (a d : Count), IsCount a -> Decided (guardI i t) d -> Must (rfOut P) a p (stepI i t d)
+def RfCheck (s : MSt) (P : RfPred) (p : Count) (t : MSt) : Prop :=
+  forall (i : Instr), RfRow p i -> Both (RfAccess s t i) (RfNext P p t i)
+
+theorem rfForce (s : MSt) (P : RfPred) (p : Count) (t : MSt) (i : Instr)
+    (row : RfRow p i) (ok : RfAccess s t i) (step : RfNext P p t i) : RfCheck s P p t :=
+  fun (j : Instr) (got : RfRow p j) => cell_unique resetCode rfImage p i row p j got (nat_refl p)
+    (fun (l : Instr) => Both (RfAccess s t l) (RfNext P p t l))
+    (both_intro (RfAccess s t i) (RfNext P p t i) ok step)
+
+theorem rfBasic (s : MSt) (P : RfPred) (p : Count) (t : MSt) (b : Basic)
+    (hp : IsCount p) (row : RfRow (pc p) (ibasic b)) (ok : RfAccess s t (ibasic b))
+    (next : P (addN p 1) (execB b t)) : RfCheck s P (pc p) t :=
+  rfForce s P (pc p) t (ibasic b) row ok
+    (fun (a d : Count) (ha : IsCount a) (dec : Decided (AlwaysI t) d) =>
+      follow_cancel (rfOut P) a p (stepI (ibasic b) t d) ha hp is_zero next)
+
+theorem rfPlain (s : MSt) (P : RfPred) (p : Count) (t : MSt) (b : Basic)
+    (hp : IsCount p) (row : RfRow (pc p) (ibasic b)) (ok : RfNotData (opcode (encodeB b))) :
+    P (addN p 1) (execB b t) -> RfCheck s P (pc p) t :=
+  rfBasic s P p t b hp row (rfOther s t (ibasic b) ok)
+
+theorem rfStore (s u : MSt) (pre : RsPrefix (resetStart s) u) (nz : NZReg 18 u) :
+    RfAccess s u (ibasic (st 19 17)) :=
+  let i := ibasic (st 19 17);
+  fun (Z : Prop) (k : (EqN 4 3 -> VoidP) -> (EqN 4 4 -> forall (Y : Prop),
+      (EqI i i -> RsPrefix (resetStart s) u -> NZReg 18 u -> Y) -> Y) -> Z) =>
+    k (fun (e : EqN 4 3) => e RfNotLoad (fun (x : VoidP) => x))
+      (fun (e : EqN 4 4) (Y : Prop) (l : EqI i i -> RsPrefix (resetStart s) u -> NZReg 18 u -> Y) =>
+        l (fun (Q : Instr -> Prop) (q : Q i) => q) pre nz)
+
+theorem rfBranch (P : RfPred) (u : MSt) (out : P 9 u) (go : NZReg 18 u -> P 5 u) :
+    RfNext P 4 u (bz 18 5) :=
+  fun (a d : Count) (ha : IsCount a) (dec : Decided (ZeroReg 18 u) d) =>
+    dec (fun (z : Count) => Must (rfOut P) a 4 (stepI (bz 18 5) u z))
+      (fun (zero : ZeroReg 18 u) => follow_cancel (rfOut P) a 4 (stepI (bz 18 5) u 0) ha fourN is_zero out)
+      (fun (nz : NZReg 18 u) => follow_cancel (rfOut P) a 4 (stepI (bz 18 5) u 1) ha fourN is_zero (go nz))
+
+theorem rfAgain (s u : MSt) (pre : RsPrefix s u) (nz : NZReg 18 u) : RsPrefix s (resetStep u) :=
+  fun (P : MSt -> Prop) (z : P s) (f : forall (v : MSt), P v -> NZReg 18 v -> P (resetStep v)) =>
+    f u (pre P z f) nz
+
+# Split the compiled layout itself. Local progress proves both the fetch
+# contract and closure under any decision, with no edge required to inspect it.
+theorem rfInspect (s : MSt) (p : Count) (t : MSt) (inv : RfInv s p t) :
+    forall (P : RfPred), P 0 s -> P 1 (rfA s) -> P 2 (rfB s) -> P 3 (rfC s) -> RfHead s P ->
+    RfBody s P 5 rfId -> RfBody s P 6 rfWrite -> RfBody s P 7 rfInc -> RfBody s P 8 resetStep ->
+    (forall (u : MSt), P 9 u) -> RfCheck s P p t :=
+  let F := RfRow;
+  let setup := compileStmt resetSetup;
+  let loop := compileStmt resetLoop;
+  let body := compileStmt resetBody;
+  let i0 := ibasic (li 16 1);
+  let i1 := ibasic (li 17 0);
+  let i2 := ibasic (addI 18 1 17);
+  let i3 := ibasic (addI 19 0 17);
+  let i4 := bz 18 5;
+  let i5 := ibasic (st 19 17);
+  let i6 := ibasic (addI 19 19 16);
+  let i7 := ibasic (subI 18 18 16);
+  let i8 := back 3;
+  let copies := joinI (oneI i2) (oneI i3);
+  let rest := joinI (oneI i1) copies;
+  let bump := joinI (oneI i6) (oneI i7);
+  let test := lead 18 body;
+  have root : CodeAt F 0 resetCode := fun (x : Count) (i : Instr) (r : RfRow x i) =>
+    fetch_cell resetCode rfImage (addN 0 x) i (codeAt_self resetCode x i r);
+  let a := codeAt_left F 0 setup loop root;
+  let b := codeAt_right F 0 (oneI i0) rest a;
+  let c := codeAt_right F 1 (oneI i1) copies b;
+  let d := codeAt_right F 0 setup loop root;
+  let e := codeAt_left F 4 test (oneI i8) d;
+  let f := codeAt_right F 4 (oneI i4) body e;
+  let g := codeAt_right F 5 (oneI i5) bump f;
+  let n1 := is_succ 0 is_zero;
+  let n2 := is_succ 1 n1;
+  let n3 := is_succ 2 n2;
+  let n5 := is_succ 4 fourN;
+  let n6 := is_succ 5 n5;
+  let n7 := is_succ 6 n6;
+  let ok := fun (x : VoidP) => x;
+  fun (P : RfPred) (start : P 0 s) (one : P 1 (rfA s)) (two : P 2 (rfB s)) (three : P 3 (rfC s))
+      (head : RfHead s P) (store : RfBody s P 5 rfId) (inc : RfBody s P 6 rfWrite)
+      (dec : RfBody s P 7 rfInc) (jump : RfBody s P 8 resetStep) (end : forall (u : MSt), P 9 u) =>
+    inv (RfCheck s P)
+      (rfPlain s P 0 s (li 16 1) is_zero (codeAt_one F 0 i0 (codeAt_left F 0 (oneI i0) rest a)) ok one)
+      (rfPlain s P 1 (rfA s) (li 17 0) n1 (codeAt_one F 1 i1 (codeAt_left F 1 (oneI i1) copies b)) ok two)
+      (rfPlain s P 2 (rfB s) (addI 18 1 17) n2 (codeAt_one F 2 i2 (codeAt_left F 2 (oneI i2) (oneI i3) c)) ok three)
+      (rfPlain s P 3 (rfC s) (addI 19 0 17) n3 (codeAt_one F 3 i3 (codeAt_right F 2 (oneI i2) (oneI i3) c)) ok
+        (head (resetStart s) (fun (Q : MSt -> Prop) (z : Q (resetStart s))
+          (l : forall (v : MSt), Q v -> NZReg 18 v -> Q (resetStep v)) => z)))
+      (fun (u : MSt) (pre : RsPrefix (resetStart s) u) => rfForce s P 4 u i4
+        (codeAt_one F 4 i4 (codeAt_left F 4 (oneI i4) body e)) (rfOther s u i4 ok)
+        (rfBranch P u (end u) (store u pre)))
+      (fun (u : MSt) (pre : RsPrefix (resetStart s) u) (nz : NZReg 18 u) => rfBasic s P 5 u (st 19 17) n5
+        (codeAt_one F 5 i5 (codeAt_left F 5 (oneI i5) bump f)) (rfStore s u pre nz) (inc u pre nz))
+      (fun (u : MSt) (pre : RsPrefix (resetStart s) u) (nz : NZReg 18 u) => rfPlain s P 6 (rfWrite u) (addI 19 19 16) n6
+        (codeAt_one F 6 i6 (codeAt_left F 6 (oneI i6) (oneI i7) g)) ok (dec u pre nz))
+      (fun (u : MSt) (pre : RsPrefix (resetStart s) u) (nz : NZReg 18 u) => rfPlain s P 7 (rfInc u) (subI 18 18 16) n7
+        (codeAt_one F 7 i7 (codeAt_right F 6 (oneI i6) (oneI i7) g)) ok (jump u pre nz))
+      (fun (u : MSt) (pre : RsPrefix (resetStart s) u) (nz : NZReg 18 u) => rfForce s P 8 (resetStep u) i8
+        (codeAt_one F 8 i8 (codeAt_right F 4 test (oneI i8) d)) (rfOther s (resetStep u) i8 ok)
+        (fun (x y : Count) (hx : IsCount x) (hy : Decided (AlwaysI (resetStep u)) y) =>
+          follow_cancel (rfOut P) x 4 (stepI i8 (resetStep u) y) hx fourN fourN
+            (head (resetStep u) (rfAgain (resetStart s) u pre nz))))
+      (fun (u : MSt) (i : Instr) (row : F 9 i) =>
+        fetch_end resetCode rfImage i (cell_fetch resetCode rfImage 9 i row)
+          (Both (RfAccess s u i) (RfNext P 9 u i)))
+
+def RfSub (F : Fetch) : Prop := forall (p : Count) (i : Instr), F p i -> RfRow p i
+def RfPreserve (s : MSt) : Path := fun (p : Count) (u : MSt) (q : Count) (v : MSt) (x : Vec) =>
+  RfInv s p u -> RfInv s q v
+
+theorem rfAdvance (F : Fetch) (sub : RfSub F) (s : MSt) : DoI F (RfPreserve s) :=
+  fun (a : Count) (u : MSt) (i : Instr) (d : Count) (ha : IsCount a) (dec : Decided (guardI i u) d)
+      (hs : IsCount (startI (stepI i u d))) (got : F (addN a (startI (stepI i u d))) i) =>
+    let p := addN a (startI (stepI i u d));
+    fun (inv : RfInv s p u) (P : RfPred) (z : P 0 s) (b : P 1 (rfA s)) (c : P 2 (rfB s))
+        (e : P 3 (rfC s)) (h : RfHead s P) (f : RfBody s P 5 rfId) (g : RfBody s P 6 rfWrite)
+        (j : RfBody s P 7 rfInc) (k : RfBody s P 8 resetStep) (l : forall (v : MSt), P 9 v) =>
+      both_right (RfAccess s u i) (RfNext P p u i)
+        (rfInspect s p u inv P z b c e h f g j k l i (sub p i got)) a d ha dec (nat_refl p)
+
+theorem rfReach (F : Fetch) (sub : RfSub F) (s : MSt) (p : Count) (t : MSt) (x : Vec)
+    (run : Steps F 0 s p t x) : RfInv s p t :=
+  run (RfPreserve s) (fun (q : Count) (u : MSt) (h : RfInv s q u) => h)
+    (fun (q : Count) (u : MSt) (r : Count) (v : MSt) (y : Vec) (k : Count) (w : MSt) (z : Vec)
+      (edge : Edge F q u r v y) (ih : RfInv s r v -> RfInv s k w) (h : RfInv s q u) =>
+      ih (edge (RfPreserve s) (rfAdvance F sub s) h)) (rfFirst s)
+
+# No register, progress, address validity, or completed-run hypotheses.
+theorem rsFetchSafe (m : Regs) (base : Count) (at : At m base (assemble resetCode))
+    (s : MSt) (p : Count) (t : MSt) (x : Vec) (i : Instr)
+    (run : Steps (fetchW m base (span resetCode)) 0 s p t x)
+    (got : fetchW m base (span resetCode) p i) : RfAccess s t i :=
+  let F := fetchW m base (span resetCode);
+  let sub := fetchW_cell resetCode m base (compile_wire resetStmt resetWire) at;
+  let inv := rfReach F sub s p t x run;
+  let P := fun (q : Count) (u : MSt) => VoidP -> VoidP;
+  let ok := fun (v : VoidP) => v;
+  let body := fun (u : MSt) (pre : RsPrefix (resetStart s) u) (nz : NZReg 18 u) => ok;
+  both_left (RfAccess s t i) (RfNext P p t i)
+    (rfInspect s p t inv P ok ok ok ok (fun (u : MSt) (pre : RsPrefix (resetStart s) u) => ok)
+      body body body body (fun (u : MSt) => ok) i (sub p i got))
+
+# Instantiate safe with rsValid for allocation-specific authorization.
+theorem rsFetchAllowed (allow : Count -> Prop) (s t : MSt) (i : Instr)
+    (safe : RsSafe allow (resetStart s)) (access : RfAccess s t i) (tag : EqN (opcode (encode i)) 4)
+    (j : Count) (addr : regs t 19 j) :
+    Both (allow j) (Both (Rg t 17 0) (Reads (mem (execB (st 19 17) t)) j 0)) :=
+  let result := Both (allow j) (Both (Rg t 17 0) (Reads (mem (execB (st 19 17) t)) j 0));
+  access result (fun (no : EqN (opcode (encode i)) 3 -> VoidP)
+      (yes : EqN (opcode (encode i)) 4 -> forall (Y : Prop),
+        (EqI i (ibasic (st 19 17)) -> RsPrefix (resetStart s) t -> NZReg 18 t -> Y) -> Y) =>
+    yes tag result (fun (eq : EqI i (ibasic (st 19 17))) (pre : RsPrefix (resetStart s) t) (nz : NZReg 18 t) =>
+      safe t pre nz j addr))

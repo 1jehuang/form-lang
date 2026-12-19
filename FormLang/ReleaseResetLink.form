@@ -1,0 +1,92 @@
+import ReleaseReset
+import ReleaseResetFetch
+import ReleaseResetTrace
+
+# Only allocation and initial register facts are required. There is no
+# assumption about the legality of the path before the attempted store.
+def RsAuthorized (s t : MSt) (i : Instr) : Prop :=
+  forall (limit tok lo size : RNum) (init : RNum -> Prop) (b n : Count),
+  IsCount b -> IsCount n -> Rg s 0 b -> Rg s 1 n -> RIsNum tok -> RIsNum lo -> RIsNum size ->
+  RLe (rAdd lo size) limit -> RLe lo (rsAddr b) -> RLe (rsAddr (addN b n)) (rAdd lo size) ->
+  EqN (opcode (encode i)) 4 -> forall (j : Count), regs t 19 j ->
+  Both (RValid limit (rsStore tok lo size init j))
+    (Both (Rg t 17 0) (Reads (mem (execB (st 19 17) t)) j 0))
+
+def RsFetchLaw (F : Fetch) : Prop := forall (s : MSt) (p : Count) (t : MSt) (x : Vec) (i : Instr),
+  Steps F 0 s p t x -> F p i -> Both (RfAccess s t i) (RsAuthorized s t i)
+
+theorem rsEveryFetch (m : Regs) (a : Count) (at : At m a (assemble resetCode)) :
+    RsFetchLaw (fetchW m a (span resetCode)) :=
+  let F := fetchW m a (span resetCode);
+  fun (s : MSt) (p : Count) (t : MSt) (x : Vec) (i : Instr) (run : Steps F 0 s p t x) (got : F p i) =>
+    let access := rsFetchSafe m a at s p t x i run got;
+    both_intro (RfAccess s t i) (RsAuthorized s t i) access
+      (fun (limit tok lo size : RNum) (init : RNum -> Prop) (b n : Count)
+          (hb : IsCount b) (hn : IsCount n) (base : Rg s 0 b) (len : Rg s 1 n)
+          (ht : RIsNum tok) (hl : RIsNum lo) (hs : RIsNum size) (fit : RLe (rAdd lo size) limit)
+          (lower : RLe lo (rsAddr b)) (upper : RLe (rsAddr (addN b n)) (rAdd lo size)) =>
+        rsFetchAllowed (fun (j : Count) => RValid limit (rsStore tok lo size init j)) s t i
+          (rsValid limit tok lo size init b n s hb hn base len ht hl hs fit lower upper) access)
+
+# Any completed decoded run is itself a competitor in the one-slot price
+# model. Optimality in this coordinate is claimed only for an initially
+# dirty range; execution and the exact charge hold without that restriction.
+def RsPrice (b n : Count) (s t : MSt) (v : Vec) : Prop :=
+  Both (RsTrace b (mem s) (mem t) (v storeR)) (RsDirty b n (mem s) -> RsBest b n (mem s) v)
+
+def RsRunsWithPrice (m : Regs) (p : Count) : Prop := forall (s : MSt) (b n : Count),
+  IsCount b -> IsCount n -> Rg s 0 b -> Rg s 1 n -> forall (t : MSt) (v : Vec),
+  BinaryRun m p resetCode s t v -> RsPrice b n s t v
+
+theorem rsPriced (m : Regs) (p : Count) (at : At m p (assemble resetCode)) : RsRunsWithPrice m p :=
+  fun (s : MSt) (b n : Count) (hb : IsCount b) (hn : IsCount n) (base : Rg s 0 b) (len : Rg s 1 n)
+      (t : MSt) (v : Vec) (run : BinaryRun m p resetCode s t v) =>
+    let step := BinaryRun m p resetCode s;
+    let someRun := forall (Z : Prop), (forall (u : MSt) (w : Vec), step u w -> Z) -> Z;
+    let all := forall (u : MSt) (w : Vec), step u w -> Both (ResetResult b n s u w) (RsBest b n (mem s) w);
+    both_intro (RsTrace b (mem s) (mem t) (v storeR)) (RsDirty b n (mem s) -> RsBest b n (mem s) v)
+      (rsTraceActual m p at s b n hb hn base len t v run)
+      (fun (dirty : RsDirty b n (mem s)) =>
+        let priced := rsStoreFloor m p at s b n hb hn base len dirty;
+        both_right (ResetResult b n s t v) (RsBest b n (mem s) v) (both_right someRun all priced t v run))
+
+def RsDecoded (m : Regs) (p : Count) : Prop :=
+  Both (RsFetchLaw (fetchW m p (span resetCode))) (RsRunsWithPrice m p)
+
+theorem rsDecoded (m : Regs) (p : Count) (at : At m p (assemble resetCode)) : RsDecoded m p :=
+  both_intro (RsFetchLaw (fetchW m p (span resetCode))) (RsRunsWithPrice m p)
+    (rsEveryFetch m p at) (rsPriced m p at)
+
+# Cover arbitrary memory holding the compiler's rows as well as the result
+# of installing those rows over any previous instruction memory.
+def RsInstall (rows : Words) : Prop := forall (m : Regs) (p : Count), IsCount p ->
+  Both (At m p rows -> RsDecoded m p) (RsDecoded (loadImg m p rows) p)
+
+theorem rsInstall (rows : Words) (same : SameW rows (assemble resetCode)) : RsInstall rows :=
+  fun (m : Regs) (p : Count) (hp : IsCount p) =>
+    let loaded := loadImg m p rows;
+    let memCase := At m p rows -> RsDecoded m p;
+    both_intro memCase (RsDecoded loaded p)
+      (same memCase (fun (len : EqN (wordLen rows) (imageLen resetCode))
+          (read : ViewW rows (assemble resetCode)) (write : ViewW (assemble resetCode) rows)
+          (h : At m p rows) => rsDecoded m p (read m p h)))
+      (rsDecoded loaded p (load_same_image resetCode rows m p rfImage same hp))
+
+# One byte-indexed component statement, not a release certificate. The
+# execution conjunct includes totality, exact costs and framing for *all*
+# lengths, and exact equality of bs to the packed 288-byte image.
+def ResetComponent (bs : RBytes) : Prop :=
+  Both (ResetExecution bs) (RsInstall (imageWords rsRaw))
+
+# Reuse the compiler correspondence already carried by the execution
+# proof. Do not normalize the concrete image again at every use of At.
+theorem rsInstallRaw : RsInstall (imageWords rsRaw) :=
+  fun (m : Regs) (p : Count) (hp : IsCount p) =>
+    let rows := imageWords rsRaw;
+    let post := Both (At m p rows -> RsDecoded m p) (RsDecoded (loadImg m p rows) p);
+    rsRuns m p hp post (fun (same : SameW rows (assemble resetCode)) (old : At m p rows -> ResetLaw m p)
+        (new : ResetLaw (loadImg m p rows) p) => rsInstall rows same m p hp)
+
+theorem resetComponent : ResetComponent rsActual :=
+  both_intro (ResetExecution rsActual) (RsInstall (imageWords rsRaw)) resetExecution
+    rsInstallRaw

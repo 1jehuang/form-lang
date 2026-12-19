@@ -1,0 +1,134 @@
+import ResetProof
+
+# Observe only addresses >= b. Free transitions preserve all observed slots.
+# A paid transition may replace an entire graph slot, even by a non-function.
+def RsKeep (b : Count) (m t : Regs) : Prop :=
+  forall (j : Count), LeN b j -> SameSlot m t j
+
+def RsOne (b : Count) (m t : Regs) (a : Count) : Prop :=
+  forall (j : Count), LeN b j -> Diff a j -> SameSlot m t j
+
+def RsFree (b : Count) (P : Regs -> Count -> Prop) : Prop :=
+  forall (m t : Regs) (k : Count), P m k -> RsKeep b m t -> P t k
+
+def RsPay (b : Count) (P : Regs -> Count -> Prop) : Prop :=
+  forall (m t : Regs) (k a : Count), P m k -> IsCount a -> RsOne b m t a -> P t (succN k)
+
+def RsTrace (b : Count) (s t : Regs) (k : Count) : Prop :=
+  forall (P : Regs -> Count -> Prop), P s 0 -> RsFree b P -> RsPay b P -> P t k
+
+# If the head now reads zero we can replay the suffix projection with
+# exactly one fewer charge. No test for zero on arbitrary graphs is needed.
+def RsSaved (P : Regs -> Count -> Prop) (t : Regs) (k : Count) : Prop :=
+  forall (Z : Prop), (forall (i : Count), EqN (succN i) k -> P t i -> Z) -> Z
+
+def RsInv (b : Count) (P : Regs -> Count -> Prop) (t : Regs) (k : Count) : Prop :=
+  Both (P t k) (Reads t b 0 -> RsSaved P t k)
+
+theorem rsBack (m t : Regs) (b : Count) (f : SameSlot m t b) : Reads t b 0 -> Reads m b 0 :=
+  slotRead t m b 0 (fun (x : Count) =>
+    f x (Both (t b x -> m b x) (m b x -> t b x))
+      (fun (l : m b x -> t b x) (r : t b x -> m b x) => both_intro (t b x -> m b x) (m b x -> t b x) r l))
+
+theorem rsProject (b : Count) (hb : IsCount b) (s t : Regs) (k : Count)
+    (dirty : Reads s b 0 -> VoidP) (run : RsTrace b s t k) (clear : Reads t b 0) :
+    RsSaved (RsTrace (succN b) s) t k :=
+  let c := succN b;
+  let P := RsTrace c s;
+  let I := RsInv b P;
+  have lower : forall (j : Count), LeN c j -> LeN b j := fun (j : Count) =>
+    nat_le_trans b c j (nat_le_step b b (nat_le_refl b));
+  have free : RsFree c P := fun (m u : Regs) (i : Count) (r : P m i) (f : RsKeep c m u)
+      (Q : Regs -> Count -> Prop) (z : Q s 0) (l : RsFree c Q) (p : RsPay c Q) => l m u i (r Q z l p) f;
+  have pay : RsPay c P := fun (m u : Regs) (i a : Count) (r : P m i) (ha : IsCount a) (f : RsOne c m u a)
+      (Q : Regs -> Count -> Prop) (z : Q s 0) (l : RsFree c Q) (p : RsPay c Q) => p m u i a (r Q z l p) ha f;
+  have start : I s 0 := both_intro (P s 0) (Reads s b 0 -> RsSaved P s 0)
+    (fun (Q : Regs -> Count -> Prop) (z : Q s 0) (l : RsFree c Q) (p : RsPay c Q) => z)
+    (fun (h : Reads s b 0) => dirty h (RsSaved P s 0));
+  have idle : RsFree b I := fun (m u : Regs) (i : Count) (r : I m i) (f : RsKeep b m u) =>
+    let g := fun (j : Count) (h : LeN c j) => f j (lower j h);
+    r (I u i) (fun (v : P m i) (w : Reads m b 0 -> RsSaved P m i) =>
+      both_intro (P u i) (Reads u b 0 -> RsSaved P u i) (free m u i v g)
+        (fun (h : Reads u b 0) (Z : Prop) (d : forall (x : Count), EqN (succN x) i -> P u x -> Z) =>
+          w (rsBack m u b (f b (nat_le_refl b)) h) Z
+            (fun (x : Count) (e : EqN (succN x) i) (q : P m x) => d x e (free m u x q g))));
+  have step : RsPay b I := fun (m u : Regs) (i a : Count) (r : I m i) (ha : IsCount a) (f : RsOne b m u a) =>
+    let g := fun (j : Count) (h : LeN c j) => f j (lower j h);
+    let D := RsSaved P u (succN i);
+    r (I u (succN i)) (fun (v : P m i) (w : Reads m b 0 -> RsSaved P m i) =>
+      both_intro (P u (succN i)) (Reads u b 0 -> D) (pay m u i a v ha g)
+        (fun (h : Reads u b 0) =>
+          have hit : EqN a b -> D := fun (e : EqN a b) (Z : Prop)
+              (d : forall (x : Count), EqN (succN x) (succN i) -> P u x -> Z) =>
+            d i (nat_refl (succN i)) (free m u i v (fun (j : Count) (l : LeN c j) =>
+              g j l (fun (q : EqN a j) => diff_right b j hb l (e (fun (y : Count) => EqN y j) q))));
+          have miss : Diff a b -> D := fun (ne : Diff a b) (Z : Prop)
+              (d : forall (x : Count), EqN (succN x) (succN i) -> P u x -> Z) =>
+            w (rsBack m u b (f b (nat_le_refl b) ne) h) Z
+              (fun (x : Count) (e : EqN (succN x) i) (q : P m x) =>
+                d (succN x) (nat_congr succN (succN x) i e) (pay m u x a q ha g));
+          nat_le_total a ha b hb D
+            (fun (l : LeN a b) => nat_le_cases a b l D hit (fun (y : LtN a b) => miss (diff_right a b ha y)))
+            (fun (l : LeN b a) => nat_le_cases b a l D (fun (e : EqN b a) => hit (nat_symm b a e))
+              (fun (y : LtN b a) => miss (diff_left a b ha y)))));
+  both_right (P t k) (Reads t b 0 -> RsSaved P t k) (run I start idle step) clear
+
+def RsNeed (b end : Count) (s t : Regs) : Prop := forall (j : Count), LeN b j -> LtN j end ->
+  Both (Reads s j 0 -> VoidP) (Reads t j 0)
+
+def RsBound (n : Count) : Prop := forall (b : Count) (s t : Regs) (k : Count),
+  IsCount b -> RsTrace b s t k -> RsNeed b (addN b n) s t -> LeN n k
+
+theorem rsBound : forall (n : Count), IsCount n -> RsBound n :=
+  count_ind RsBound
+    (fun (b : Count) (s t : Regs) (k : Count) (hb : IsCount b) (r : RsTrace b s t k)
+        (need : RsNeed b (addN b 0) s t) =>
+      r (fun (u : Regs) (i : Count) => LeN 0 i) (nat_le_refl 0)
+        (fun (m u : Regs) (i : Count) (h : LeN 0 i) (f : RsKeep b m u) => h)
+        (fun (m u : Regs) (i a : Count) (h : LeN 0 i) (ha : IsCount a) (f : RsOne b m u a) => nat_le_step 0 i h))
+    (fun (n : Count) (hn : IsCount n) (ih : RsBound n) (b : Count) (s t : Regs) (k : Count)
+        (hb : IsCount b) (r : RsTrace b s t k) (need : RsNeed b (addN b (succN n)) s t) =>
+      let c := succN b;
+      let top := addN c n;
+      have all : RsNeed b top s t := nat_add_succ b n hb (fun (x : Count) => RsNeed b x s t) need;
+      let goal := LeN (succN n) k;
+      all b (nat_le_refl b) (nat_le_add_right c n (is_succ b hb) hn) goal
+        (fun (dirty : Reads s b 0 -> VoidP) (clear : Reads t b 0) =>
+          rsProject b hb s t k dirty r clear goal
+            (fun (i : Count) (e : EqN (succN i) k) (q : RsTrace c s t i) =>
+              e (LeN (succN n)) (nat_succ_le_succ n i (ih c s t i (is_succ b hb) q
+                (fun (j : Count) (l : LeN c j) => all j (nat_le_trans b c j (nat_le_step b b (nat_le_refl b)) l)))))))
+
+def RsDirty (b n : Count) (s : Regs) : Prop := forall (j : Count),
+  LeN b j -> LtN j (addN b n) -> Reads s j 0 -> VoidP
+
+theorem rsLower (b n : Count) (s t : Regs) (k : Count) (hb : IsCount b) (hn : IsCount n)
+    (dirty : RsDirty b n s) (run : RsTrace b s t k) (post : ResetRange b n s t) : LeN n k :=
+  rsBound n hn b s t k hb run (fun (j : Count) (l : LeN b j) (h : LtN j (addN b n)) =>
+    let inside := LeN b j -> LtN j (addN b n) -> Reads t j 0;
+    let frame := (LeN b j -> LtN j (addN b n) -> VoidP) -> SameSlot s t j;
+    both_intro (Reads s j 0 -> VoidP) (Reads t j 0) (dirty j l h) (both_left inside frame (post j) l h))
+
+# Compare the store coordinate only, on the same separating input graph.
+def RsBest (b n : Count) (s : Regs) (v : Vec) : Prop := forall (u : Regs) (k : Count),
+  RsTrace b s u k -> ResetRange b n s u -> LeN (v storeR) k
+
+theorem rsStoreFloor (m : Regs) (p : Count) (at : At m p (assemble resetCode))
+    (s : MSt) (b n : Count) (hb : IsCount b) (hn : IsCount n) (base : Rg s 0 b) (len : Rg s 1 n)
+    (dirty : RsDirty b n (mem s)) : TotalRun (BinaryRun m p resetCode s)
+      (fun (t : MSt) (v : Vec) => Both (ResetResult b n s t v) (RsBest b n (mem s) v)) :=
+  let run := BinaryRun m p resetCode s;
+  let post := ResetResult b n s;
+  let existsRun := forall (Z : Prop), (forall (t : MSt) (v : Vec), run t v -> Z) -> Z;
+  let all := forall (t : MSt) (v : Vec), run t v -> post t v;
+  let goal := forall (t : MSt) (v : Vec), run t v -> Both (post t v) (RsBest b n (mem s) v);
+  let law := resetBinary m p at s b n hb hn base len;
+  both_intro existsRun goal (both_left existsRun all law)
+    (fun (t : MSt) (v : Vec) (r : run t v) =>
+      let h := both_right existsRun all law t v r;
+      let best := RsBest b n (mem s) v;
+      both_intro (post t v) best h (both_right (ResetAfter b n s t) (ResetCost n v) h best
+        (fun (a : EqN (v instrR) (addN 5 (timesI n 5))) (l : EqN (v loadR) 0) (e : EqN (v storeR) n)
+            (j : EqN (v branchR) (addN 1 (timesI n 2))) (f : EqN (v flushR) 0)
+            (u : Regs) (k : Count) (q : RsTrace b (mem s) u k) (z : ResetRange b n (mem s) u) =>
+          nat_symm (v storeR) n e (fun (x : Count) => LeN x k) (rsLower b n (mem s) u k hb hn dirty q z))))
