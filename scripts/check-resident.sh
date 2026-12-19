@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 unset FORM_ANCHOR_ROOT
 scripts/kernel/build.sh
 python3 -B -Werror scripts/kernel/test_linked.py -v
-lake build FormLang.Backend.X64KernelPrintSites
+lake build FormLang.Backend.X64KernelPrintMemory
 lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
 python3 -B -Werror scripts/test-term-replay.py --ports
 python3 -B -Werror scripts/kernel/test_review.py -v

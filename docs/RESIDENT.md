@@ -118,7 +118,7 @@ From the repository root, after building, run:
 ```sh
 python3 -B scripts/kernel/linked.py
 python3 -B scripts/kernel/test_linked.py -v
-lake build FormLang.Backend.X64KernelPrintSites
+lake build FormLang.Backend.X64KernelPrintMemory
 lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
 ```
 
@@ -160,7 +160,19 @@ long-mode instruction meanings, fixed mappings, a private five-word stack
 window with a valid return, no interference or faults and successful OUT.
 It does not prove device delivery or infer safety for arbitrary pointers.
 
-That **input-byte count** is minimal on each input for any reader correct
+[Ram.installed_safe](../FormLang/Backend/X64KernelPrintMemory.lean) checks
+`Runtime.Memory.Valid` for **every attempted RAM operation** in those two
+bodies, including stack reads and writes from PUSH, CALL, LEAVE and both
+returns. An attempt is selected before the step succeeds. `first_probe`
+exhibits a first-byte attempt even on missing input, and `invalid_first`
+rules out a stale token, dead region or uninitialized first byte. The caller
+must supply live nonoverlapping storage, correct tokens, permissions, a
+readable initialized string span and an aligned 40-byte private stack window.
+Only the caller return is initially present on that stack. A concrete model
+grant is possible for every accepted row, not proof of the machine's mappings.
+
+`Ram.safe_replacement` supplies the same safe implementation across inputs.
+Its **input-byte count** is minimal on each input for any reader correct
 on every terminated string at the given address whose output depends only
 on bytes it probes. The proof changes an unseen byte to shorten or extend
 the string. Only the extension argument needs another representable address

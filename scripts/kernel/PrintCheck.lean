@@ -1,4 +1,4 @@
-import FormLang.Backend.X64KernelPrintSites
+import FormLang.Backend.X64KernelPrintMemory
 
 /-! Use the same offsets as the executable proof. Run after Seal and the
 independent supervisor link check. Never execute the input image. -/
@@ -11,6 +11,19 @@ private def parseRow (line : String) : Option Site.Row := do
 
 private def checkRow (image : ByteArray) (r : Site.Row) : IO Nat := do
   unless Site.accepts image r do throw <| IO.userError s!"unverified literal at {r.definePC}"
+  let state : State := ⟨puts, 32, 123, 0, 0, r.ptr, false, r.usePC+9, none, none,
+    none, none, [], []⟩
+  let steps := 23 * r.bytes.length + 14
+  let stop := r.ptr + r.bytes.length
+  let mem : Memory := fun a => if r.ptr ≤ a ∧ a ≤ stop then Site.data image a else none
+  let some done := fileRun image mem steps state | throw <| IO.userError "print execution failed"
+  unless done.pc == state.back && done.bp == state.bp && done.sp == 40 && done.ax == 0 &&
+      done.port.reverse == r.bytes.flatMap packet &&
+      done.reads.reverse == List.range' r.ptr (r.bytes.length+1) do
+    throw <| IO.userError "unexpected linked print trace"
+  let truncated : Memory := fun a => if a == stop then none else mem a
+  if (fileRun image truncated steps state).isSome then
+    throw <| IO.userError "printed an unterminated input"
   let mut count := 0
   for (start,len) in [(4096+r.definePC, 11), (4096+r.usePC, 9),
       (0x22000+(r.ptr-Site.ro), r.bytes.length+1)] do
