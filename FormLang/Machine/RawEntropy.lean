@@ -175,10 +175,10 @@ theorem prefix_frame (m : RAM) (sp bx d len a : Word) (ecx : UInt32) (cpu : CPU)
 
 theorem extraction {S} (io : RTC S) (s : S) (di : Word) :
     (wallRead io s di).1.toUInt8 = (io.inPort (io.outPort s 0x70 di.toUInt8) 0x71).1 := by
-  have e : di.toUInt32.toUInt64.toUInt8 = di.toUInt8 := by bv_decide
+  have e : di.toUInt32.toUInt64.toUInt8 = di.toUInt8 := by apply UInt8.toNat_inj.mp; simp <;> omega
   dsimp only [wallRead]
   rw [e]
   generalize (io.inPort (io.outPort s 0x70 di.toUInt8) 0x71).1 = b
-  bv_decide
+  apply UInt8.toNat_inj.mp; simp <;> omega
 
 end FormLang.Machine.RawEntropy

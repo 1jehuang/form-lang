@@ -5,18 +5,26 @@ import FormLang.Machine.ProcRAM
 namespace FormLang.Machine.ReturnStack
 open Proc Observable
 
-private theorem gap (p d e u v : Word) (hd : 8 ≤ d) (h : d ≤ 48)
+theorem frameGap (p d e u v : Word) (lo : 8 ≤ d) (hi : d ≤ 4611686018427387904)
     (he : e ≤ 8) (hu : u < 8) (hv : v < 8) : p-d+u ≠ p+e+v := by
-  bv_decide
+  change 8 ≤ d.toNat at lo
+  change d.toNat ≤ 4611686018427387904 at hi
+  change e.toNat ≤ 8 at he
+  change u.toNat < 8 at hu
+  change v.toNat < 8 at hv
+  intro eq
+  have hn := congrArg UInt64.toNat eq
+  simp only [UInt64.toNat_add, UInt64.toNat_sub] at hn
+  omega
 
 private theorem away (m : RAM) (p d e x : Word) (hd : 8 ≤ d) (h : d ≤ 48)
     (he : e ≤ 8) : readLE (writeLE m (p-d) x 8) (p+e) 8 = readLE m (p+e) 8 := by
   apply read_write_away
   intro i hi j hj
-  apply gap _ _ _ _ _ hd h he <;> rw [UInt64.lt_iff_toNat_lt] <;>
+  apply frameGap _ _ _ _ _ hd (UInt64.le_trans h (by decide)) he <;> rw [UInt64.lt_iff_toNat_lt] <;>
     simp [UInt64.toNat_ofNat] <;> omega
 
-private theorem saves (r : Regs) (f : Frame) (i : Nat) (rs : List Reg)
+theorem saves (r : Regs) (f : Frame) (i : Nat) (rs : List Reg)
     (h : i + rs.length ≤ 6) (e : Word) (he : e ≤ 8) :
     (saveArgs r f i rs).bp = f.bp ∧
     readLE (saveArgs r f i rs).mem (f.bp+e) 8 = readLE f.mem (f.bp+e) 8 := by

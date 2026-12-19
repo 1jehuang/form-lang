@@ -94,7 +94,13 @@ def pack (a d : Word) := a ||| (d <<< 32)
 
 theorem halves (x : Word) : pack (lo x) (hi x) = x ∧ lo (hi x) = hi x := by
   unfold pack lo hi
-  bv_decide
+  have hx := UInt64.toNat_lt x
+  constructor <;> apply UInt64.toNat_inj.mp <;> simp [Nat.shiftRight_eq_div_pow]
+  · have hb : (x.toNat / 4294967296) <<< 32 < 18446744073709551616 := by
+      rw [Nat.shiftLeft_eq]; omega
+    rw [Nat.mod_eq_of_lt hb, Nat.or_comm, ← Nat.shiftLeft_add_eq_or_of_lt (Nat.mod_lt _ (by decide : 0 < 2^32)), Nat.shiftLeft_eq]
+    omega
+  · omega
 
 /-- Local current non-global translations only. PCIDE off, stable legal CR3
     readback, canonical INVLPG operand. `keep` permits arbitrary extra eviction.
@@ -129,7 +135,10 @@ theorem paired (s : Core) (gs : Bool) :
     let t := setBase s gs
     (getBase t gs).ax = s.di ∧ (getBase t (!gs)).ax = (getBase s (!gs)).ax ∧
     t.cr2 = s.cr2 ∧ t.cr3 = s.cr3 ∧ t.cached = s.cached ∧ t.dx = hi s.di := by
-  have h : lo (lo s.di) = lo s.di := by unfold lo; bv_decide
+  have h : lo (lo s.di) = lo s.di := by
+    unfold lo
+    apply UInt64.toNat_inj.mp
+    simp
   cases gs <;> simp [readBase, setBase, writeTail, h, (halves s.di).2, (halves s.di).1]
 
 /-- Sample only, no serialization or monotonicity premise. -/
@@ -193,7 +202,7 @@ theorem roundtrip (m other : RAM) (a : Word) (x : FP) :
   funext i
   obtain ⟨n,h⟩ := i
   have bound : n < 2^64 := by unfold tracked at h; omega
-  have sub : a + UInt64.ofNat n - a = UInt64.ofNat n := by bv_decide
+  have sub : a + UInt64.ofNat n - a = UInt64.ofNat n := by rw [UInt64.add_comm, UInt64.add_sub_cancel]
   simp [load,save,sub,Nat.mod_eq_of_lt bound,h]
 
 end FormLang.Machine.RawControl

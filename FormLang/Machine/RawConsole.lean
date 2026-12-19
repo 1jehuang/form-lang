@@ -91,8 +91,8 @@ def run (m : RAM) (r : Regs) (a d c : UInt32) (gt : Bool) : List Op → List Eve
 def trace (m : RAM) (r : Regs) := run m r (r .ax).toUInt32 (r .dx).toUInt32 (r .cx).toUInt32 false
 
 private theorem low (a : UInt32) (v : UInt8) :
-    ((a &&& 0xffffff00) ||| v.toUInt32).toUInt8 = v := by bv_decide
-private theorem trunc (v : Word) : v.toUInt32.toUInt8 = v.toUInt8 := by bv_decide
+    ((a &&& 0xffffff00) ||| v.toUInt32).toUInt8 = v := by apply UInt8.toNat_inj.mp; simp <;> omega
+private theorem trunc (v : Word) : v.toUInt32.toUInt8 = v.toUInt8 := by apply UInt8.toNat_inj.mp; simp <;> omega
 
 theorem put_result (m : RAM) (r : Regs) : trace m r putByte =
     [serial 3,serial 1,serial 0,serial (r .di).toUInt8] := by
@@ -123,7 +123,7 @@ def exitWord (status : UInt8) : UInt32 := (if status.toUInt32 ≤ 126 then statu
 private theorem cap (s : UInt8) :
     (if s.toUInt32 > 126 then (126 : UInt32) else s.toUInt32) + 1 = exitWord s := by
   unfold exitWord
-  bv_decide
+  simp only [gt_iff_lt, UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le, ← Nat.not_le, ite_not]
 
 theorem halt_result (m : RAM) (r : Regs) : trace m r kHalt =
     [serial 4,serial 1,serial 0,serial (r .di).toUInt8,.dword 0xf4 (exitWord (r .di).toUInt8)] := by
@@ -132,7 +132,7 @@ theorem halt_result (m : RAM) (r : Regs) : trace m r kHalt =
 
 theorem exit_bounds (s : UInt8) : 1 ≤ exitWord s ∧ exitWord s ≤ 127 := by
   unfold exitWord
-  bv_decide
+  split <;> simp_all [UInt32.le_iff_toNat_le] <;> omega
 
 /-- Relative displacement FD is -3 from the end of HLT; JMP rel8. -/
 theorem back_edge (pc : Int) :

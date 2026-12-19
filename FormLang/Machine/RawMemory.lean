@@ -294,7 +294,7 @@ theorem fill_result (t : CPU) : Written t (body t kFill) .fill (t.r .si) (t.r .d
   induction n generalizing m i with
   | zero => rfl
   | succ n ih =>
-    have low : (t.r .si).toUInt32.toUInt64.toUInt8 = (t.r .si).toUInt8 := by bv_decide
+    have low : (t.r .si).toUInt32.toUInt64.toUInt8 = (t.r .si).toUInt8 := by apply UInt8.toNat_inj.mp; simp <;> omega
     rw [rep,rep,ih]
     simp only [Store.value,low]
 

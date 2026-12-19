@@ -179,12 +179,22 @@ theorem enter_slow (s : Saved) (f : Frame) : carry {s with tag := 0} f = false :
 theorem safe_flags (x : W) : (clean x &&& 0x202) = 0x202 ∧
     (clean x &&& ~~~(0x250fd7 : W)) = 0 := by
   unfold clean
-  bv_decide
+  constructor <;> rw [BitVec.and_or_distrib_right, BitVec.and_assoc] <;>
+    simp
 
 private theorem fastFlags (x : W) (h : (x &&& 0xfffffffffffff528) = 0)
     (b : x = clean x) : (x &&& 0x3c7fd7) ||| 2 = x := by
   unfold clean at b
-  bv_decide
+  have drop : x &&& 0x10000 = 0 := by
+    have e := congrArg (fun v : W => v &&& 0x10000) h
+    rw [BitVec.and_assoc] at e
+    exact e
+  have keep : x &&& 0x250dd5 = x &&& (0x250dd5 &&& 0x3c7fd7) := by
+    calc
+      _ = x &&& ((0x250dd5 &&& 0x3c7fd7) ||| 0x10000) := by rfl
+      _ = _ := by rw [BitVec.and_or_distrib_left, drop]; exact BitVec.or_zero
+  rw [b, BitVec.and_or_distrib_right, BitVec.and_assoc, BitVec.or_assoc, ← keep]
+  rfl
 
 theorem equivalent (s : Saved) (f : Frame) (h : carry s f = true) :
     sysret (force f) (restore (force f) true) = iret (force f) (restore (force f) true) := by
@@ -201,7 +211,11 @@ theorem equivalent (s : Saved) (f : Frame) (h : carry s f = true) :
   rw [ip,fl]
 
 private theorem low (x y : W) : ((x ||| y) >>> 47) = 0 ↔
-    x < 0x800000000000 ∧ y < 0x800000000000 := by bv_decide
+    x < 0x800000000000 ∧ y < 0x800000000000 := by
+  change ((x ||| y) >>> 47) = 0#64 ↔ _
+  rw [BitVec.ushiftRight_or_distrib, BitVec.or_eq_zero_iff]
+  simp [BitVec.lt_def, ← BitVec.toNat_inj, Nat.shiftRight_eq_div_pow]
+  <;> omega
 
 def expected (f : Frame) : User :=
   ⟨fun r => f (8 * r.ctorIdx),f 136,35,clean (f 152),f 160,27⟩

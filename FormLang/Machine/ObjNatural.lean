@@ -37,7 +37,14 @@ theorem Rel.byteAddr (r : Rel gp N s t) (a : Nat) :
   simp
 
 private theorem combine (x : UInt8) (y : Word) :
-    x.toUInt64 ||| (y <<< 8) = x.toUInt64 + 256 * y := by bv_decide
+    x.toUInt64 ||| (y <<< 8) = x.toUInt64 + 256 * y := by
+  apply UInt64.toBitVec_inj.mp
+  change (x.toBitVec.setWidth 64 ||| (y.toBitVec <<< (8 : Nat))) =
+    x.toBitVec.setWidth 64 + 256 * y.toBitVec
+  rw [BitVec.mul_comm, show (256 : BitVec 64) = BitVec.twoPow 64 8 by rfl,
+    ← BitVec.shiftLeft_eq_mul_twoPow, BitVec.add_eq_or_of_and_eq_zero]
+  ext i hi
+  by_cases h : i < 8 <;> simp [BitVec.getElem_setWidth, h, show (8 ≤ i) = ¬ i < 8 by simp]
 
 private theorem digit (m : RAM) (a : Word) (n : Nat) (hn : n < 8) :
     (readLE m a (n+1)).toNat = (m a).toNat + 256 * (readLE m (a+1) n).toNat ∧

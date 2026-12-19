@@ -3,10 +3,16 @@ import FormLang.Machine.Lower
 namespace FormLang.Machine.Proc
 
 private theorem mask_count (b : Word) : b.toUInt8.toUInt64 &&& 63 = b &&& 63 := by
-  bv_decide
+  apply UInt64.toNat_inj.mp
+  have mask (n : Nat) : n &&& 63 = n % 64 := Nat.and_two_pow_sub_one_eq_mod n 6
+  simp [mask] <;> omega
 
 private theorem div_guard (b : Word) : (b == 0 || decide (0 ≥ b)) = (b == 0) := by
-  bv_decide
+  apply Bool.eq_iff_iff.mpr
+  have h : 0 ≥ b ↔ b = 0 := by
+    rw [ge_iff_le, UInt64.le_iff_toNat_le, ← UInt64.toNat_inj]
+    simp
+  simp [h]
 
 private theorem quotient (a b : Word) : UInt64.ofNat (a.toNat / b.toNat) = a / b := by
   rw [← UInt64.toNat_div, UInt64.ofNat_toNat]

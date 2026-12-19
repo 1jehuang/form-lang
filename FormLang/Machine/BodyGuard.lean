@@ -18,14 +18,10 @@ def Safe (f : Frame) : Stmt → Prop
   | .store w a _ d => Away f (a.get f + d) w.bytes
   | _ => True
 
-private theorem gap (p d e u v : Word) (lo : 8 ≤ d) (hi : d ≤ 4611686018427387904)
-    (he : e ≤ 8) (hu : u < 8) (hv : v < 8) : p-d+u ≠ p+e+v := by
-  bv_decide
-
 theorem slotAway (f : Frame) (k : Nat) (hk : k < 2^59) : Away f (f.slot k) 8 := by
   intro e he i hi j hj
   have h : e ≤ 8 := by rcases he with rfl | rfl <;> decide
-  apply gap f.bp (8 * UInt64.ofNat (k+1)) e _ _ _ _ h
+  apply ReturnStack.frameGap f.bp (8 * UInt64.ofNat (k+1)) e _ _ _ _ h
   all_goals first | rw [UInt64.le_iff_toNat_le] | rw [UInt64.lt_iff_toNat_lt]
   all_goals simp [UInt64.toNat_mul, UInt64.toNat_ofNat] <;> omega
 

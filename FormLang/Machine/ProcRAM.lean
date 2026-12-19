@@ -39,7 +39,30 @@ private theorem step_rw (m : RAM) (a v : Word) (n : Nat) (hn : n < 8) :
     simp [UInt64.toNat_ofNat] at this
     omega
   generalize UInt64.ofNat (i+1) = x at *
-  bv_decide
+  intro e
+  apply h
+  rw [← UInt64.add_sub_cancel x a, UInt64.add_comm, e, UInt64.sub_self]
+
+private theorem low (x : BitVec 64) (i k : Nat) (hk : k < 64) :
+    (x % BitVec.ofNat 64 (2^k)).getLsbD i = (decide (i < k) && x.getLsbD i) := by
+  simp [← BitVec.testBit_toNat, BitVec.toNat_umod, Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide : 1 < 2) hk), Nat.testBit_mod_two_pow]
+
+private theorem readBits (m : RAM) (a v : Word) (n : Nat) (hn : n ≤ 8)
+    (i : Nat) (hi : i < 64) :
+    (readLE (writeLE m a v n) a n).toBitVec.getLsbD i =
+      (decide (i < 8*n) && v.toBitVec.getLsbD i) := by
+  induction n generalizing m a v i with
+  | zero => simp [readLE]
+  | succ n ih =>
+    rw [step_rw _ _ _ _ (by omega)]
+    have byte (x : BitVec 64) : (x % 256#64).getLsbD i =
+        (decide (i < 8) && x.getLsbD i) := low x i 8 (by decide)
+    simp [BitVec.getLsbD_shiftLeft, byte]
+    by_cases h : i < 8
+    · simp [h, show i < 8*(n+1) by omega]
+    · rw [ih _ _ _ (by omega) _ (by omega)]
+      simp [hi, h, BitVec.getLsbD_ushiftRight, show 8 + (i - 8) = i by omega,
+        show i - 8 < 8*n ↔ i < 8*(n+1) by omega]
 
 theorem read_write (m : RAM) (a v : Word) (w : Width) :
     readLE (writeLE m a v w.bytes) a w.bytes =
@@ -48,8 +71,15 @@ theorem read_write (m : RAM) (a v : Word) (w : Width) :
       | .half => v.toUInt16.toUInt64
       | .d => v.toUInt32.toUInt64
       | .q => v := by
-  cases w <;> simp only [Width.bytes] <;>
-    simp (disch := decide) only [step_rw, readLE.eq_1] <;> bv_decide
+  apply UInt64.toBitVec_inj.mp
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  rw [readBits _ _ _ _ (by cases w <;> decide) _ hi]
+  cases w <;> simp [Width.bytes]
+  · exact (low _ i 8 (by decide)).symm
+  · exact (low _ i 16 (by decide)).symm
+  · exact (low _ i 32 (by decide)).symm
+  · simp [hi]
 
 theorem read_write_q (m : RAM) (a v : Word) : readLE (writeLE m a v 8) a 8 = v :=
   read_write m a v .q
@@ -64,7 +94,15 @@ theorem Frame.read_write_slot (f : Frame) (i : Nat) (v : Word) :
 
 private theorem aligned_sep (p x y u v : Word) (hu : u < 8) (hv : v < 8)
     (h : p - 8*x ≠ p - 8*y) : p - 8*x + u ≠ p - 8*y + v := by
-  bv_decide
+  intro e
+  have he := congrArg UInt64.toNat e
+  simp [UInt64.toNat_add, UInt64.toNat_sub, UInt64.toNat_mul] at he
+  change UInt64.toNat u < 8 at hu
+  change UInt64.toNat v < 8 at hv
+  have huv : u = v := UInt64.toNat_inj.mp (by omega)
+  subst v
+  apply h
+  simpa using congrArg (fun t : UInt64 => t - u) e
 
 /-- Distinct indices can alias after 2^61 slots. Compare physical addresses. -/
 theorem Frame.slot_disjoint (f : Frame) (i j : Nat) (h : f.slot i ≠ f.slot j) :

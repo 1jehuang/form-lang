@@ -99,11 +99,41 @@ private theorem aligned (x : UInt64) (h : x &&& 4095 = 0) : x.toNat % 4096 = 0 :
   rw [← show 2^12 = 4096 by decide, ← Nat.and_two_pow_sub_one_eq_mod]
   exact congrArg UInt64.toNat h |> fun e => by rw [UInt64.toNat_and] at e; exact e
 
+private theorem maskZero (x : UInt64) : x &&& 4095 = 0 ↔ x.toNat % 4096 = 0 := by
+  refine ⟨aligned x, fun h => UInt64.toNat_inj.mp ?_⟩
+  rw [UInt64.toNat_and]
+  change x.toNat &&& (2^12 - 1) = 0
+  rw [Nat.and_two_pow_sub_one_eq_mod]
+  exact h
+
 private theorem rangeBits {v len} (h : Accepted v len) :
     pgLimit v len = v + len ∧ v < pgLimit v len ∧ pgLimit v len ≤ pgTop ∧
     v &&& 4095 = 0 ∧ pgLimit v len &&& 4095 = 0 := by
   unfold Accepted pgLimit pgTop at *
-  bv_decide
+  obtain ⟨hn, he, hm⟩ := h
+  have m := congrArg UInt64.toNat hm
+  rw [UInt64.toNat_and, UInt64.toNat_or, Nat.and_or_distrib_right] at m
+  change _ ||| _ = (0 : Nat) at m
+  obtain ⟨x,y⟩ := Nat.or_eq_zero_iff.mp m
+  have a := aligned v (UInt64.toNat_inj.mp (by rw [UInt64.toNat_and]; exact x))
+  have b := aligned len (UInt64.toNat_inj.mp (by rw [UInt64.toNat_and]; exact y))
+  split at he
+  · contradiction
+  next h =>
+    have hv : v.toNat < 140737488355328 := Nat.lt_of_not_ge (fun z => h (.inr (.inl z)))
+    have nt : ¬ (0x800000000000 : UInt64) < v := Nat.not_lt_of_ge (Nat.le_of_lt hv)
+    rw [ite_eq_right nt] at he
+    split at he
+    · exact (he rfl).elim
+    next hl =>
+      rw [ite_eq_right h, ite_eq_right nt, ite_eq_right hl, maskZero, maskZero]
+      have nz : len.toNat ≠ 0 := fun e => hn (UInt64.toNat_inj.mp e)
+      change ¬ (0x800000000000 - v : UInt64).toNat < len.toNat at hl
+      rw [UInt64.toNat_sub_of_le 0x800000000000 v (Nat.le_of_lt hv)] at hl
+      change ¬ 140737488355328 - v.toNat < len.toNat at hl
+      change _ = _ ∧ v.toNat < (v + len).toNat ∧ (v + len).toNat ≤ 140737488355328 ∧ _
+      rw [UInt64.toNat_add]
+      exact ⟨rfl, by omega, by omega, a, by omega⟩
 
 private theorem addExact (v len : UInt64) (h : v < v + len) :
     (v + len).toNat = v.toNat + len.toNat := by
@@ -133,7 +163,17 @@ def endPage (p lim : UInt64) : UInt64 :=
 theorem boundaryFacts (p : UInt64) (h : p < pgTop) :
     p < boundary p ∧ boundary p &&& 4095 = 0 ∧ (p ||| 0x1fffff) < boundary p := by
   unfold boundary pgTop at *
-  bv_decide
+  rw [maskZero]
+  have lo : p.toNat ≤ (p ||| 0x1fffff).toNat := by rw [UInt64.toNat_or]; exact Nat.left_le_or
+  have hi : (p ||| 0x1fffff).toNat ≤ p.toNat + 2097151 := by rw [UInt64.toNat_or]; exact Nat.or_le_add
+  have m : (p ||| 0x1fffff).toNat % 4096 ≥ 4095 := by
+    rw [UInt64.toNat_or, ← show 2^12 = 4096 by decide, ← Nat.and_two_pow_sub_one_eq_mod, Nat.and_or_distrib_right]
+    exact Nat.right_le_or
+  change p.toNat < 140737488355328 at h
+  change p.toNat < ((p ||| 0x1fffff) + 1).toNat ∧ _ ∧ (p ||| 0x1fffff).toNat < ((p ||| 0x1fffff) + 1).toNat
+  rw [UInt64.toNat_add]
+  simp only [UInt64.toNat_one]
+  omega
 
 private theorem clamp {p lim : UInt64} (w : Window lim p 12) (top : lim ≤ pgTop) :
     Window (endPage p lim) p 12 ∧ endPage p lim ≤ lim := by
