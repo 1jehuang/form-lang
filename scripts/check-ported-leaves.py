@@ -243,6 +243,11 @@ GATES = [
      # The wrapped sum of [5, 6, 7] mod 8 is claimed to be 3.
      '(nilL Nat)))))) two := eq_refl two', '(nilL Nat)))))) three := eq_refl three',
      'vr_ex_sum'),
+    ('S2TermModelAlgebra',
+     ['tmMax', 'tmSort', 'TmProductLaw', 'TmModel', 'TmHolds', 'tm_product', 'tm_mem_prod', 'tm_holds_specialize', 'tm_ex_sort0', 'tm_ex_sort'],
+     # The sort of (2, 3) is claimed to be 2 instead of max 3.
+     '(tmSort two three) three := eq_refl three', '(tmSort two three) two := eq_refl two',
+     'tm_ex_sort'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
