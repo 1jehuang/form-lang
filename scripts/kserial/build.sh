@@ -17,7 +17,9 @@ fi
 work=$(mktemp -d "$dir/.$2.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 sha256sum --check bootstrap/form.sha256
-./form --assembly "$src/$2.form" "$work/$2.s"
+# Only these two raw machine fixtures lack a Form model. The final bytes
+# must pass their Lean image gate below before being exposed to the caller.
+./form --assembly "$src/$2.form" "$work/$2.s" --unverified
 as --64 --fatal-warnings -o "$work/$2.o" "$work/$2.s"
 # The fixture includes raw .text in long mode, with no relocation step.
 if ! LC_ALL=C readelf -Wr "$work/$2.o" | grep -Fx 'There are no relocations in this file.' >/dev/null; then

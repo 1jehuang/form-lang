@@ -13,6 +13,7 @@ def check(work):
     sources = work / 'scripts/rv64'
     modules = work / 'FormLang'
     shutil.copytree(HERE, sources)
+    shutil.copyfile(HERE.parent / 'form_objects.py', sources.parent / 'form_objects.py')
     modules.mkdir()
     for path in (ROOT / 'FormLang').glob('*.form'):
         shutil.copyfile(path, modules / path.name)
@@ -43,7 +44,9 @@ def check(work):
                                 ('store-zero.form', 'T 27 0', 'T 27 1'),
                                 ('form-kernel.form.in', 'L 2 99', 'L 2 98')]:
         path = sources / file
-        reject(path, path.read_text().replace(before, after), 'differs from bootstrap reference')
+        reason = ('differs from bootstrap reference' if file == 'empty.form'
+                  else 'fixture_image failed type checking')
+        reject(path, path.read_text().replace(before, after), reason)
     for file, before, after in [('KernelReady.form', 'L 16 60', 'L 16 61'),
                                 ('KernelCarve.form', 'R 16 1', 'R 16 2')]:
         path = modules / file

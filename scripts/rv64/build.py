@@ -5,6 +5,8 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+from form_objects import with_image_claim
 
 
 def form(*args):
@@ -96,14 +98,24 @@ def build(directory):
                    cwd=ROOT, check=True)
     for name, text in programs():
         source = directory / f'{name}.form'
+        reference = directory / 'reference'
+        isa = reference / f'{name}.bin'
+        flags = ()
+        if name == 'empty':
+            # The monitor calibration has no rows to quote or destination.
+            # Still compare both outputs against the independent Lean files.
+            if isa.read_bytes():
+                raise ValueError('expected empty calibration ISA')
+            flags = ('--unverified',)
+        else:
+            text = with_image_claim(text, isa.read_bytes())
         with source.open('x', encoding='ascii') as stream:
             stream.write(text)
-        reference = directory / 'reference'
-        form('--kind', 'form', '--reference', reference / f'{name}.bin', source, directory / f'{name}.bin')
+        form(*flags, '--kind', 'form', '--reference', isa, source, directory / f'{name}.bin')
         # No trial/fallback: only the reference backend has the r27 virtual
         # zero lowering. rv64boot decodes that one checked Form ISA image.
         if name != 'store-zero':
-            form('--kind', 'elf', '--reference', reference / f'{name}.elf', source, directory / f'{name}.elf')
+            form(*flags, '--kind', 'elf', '--reference', reference / f'{name}.elf', source, directory / f'{name}.elf')
 
 
 if __name__ == '__main__':
