@@ -275,6 +275,12 @@ GATES = [
      'def exStrN : Nat := two',
      'def exStrN : Nat := three',
      'ex_straight'),
+    ('X64SysB',
+     ['Fit2', 'bx64_correct', 'ex_bx64_raise', 'ex_bx64'],
+     # The bx64 example's byte store gets scale 1 at width 64, which raise must reject.
+     'def exBxP : BStmt := bsseq (bsbasic (bli zero two)) (bsbasic (bstr w64 eight zero one))',
+     'def exBxP : BStmt := bsseq (bsbasic (bli zero two)) (bsbasic (bstr w64 one zero one))',
+     'ex_bx64_raise'),
     ('NatKServiceRecovery',
      ['sr_malformed', 'sr_refused', 'sr_admission', 'sr_deny', 'sr_refuse_session', 'sr_debited', 'sr_j_admission',
       'sr_j_cancelled', 'sr_j_executed', 'sr_j_ledger', 'sr_offline', 'sr_recovered', 'sr_quarantined',
