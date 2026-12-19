@@ -121,6 +121,13 @@ GATES = [
      '(cxMk one cxDone cxDone)) (nilL CxE)',
      '(cxMk one cxDone (cxLoaded zero))) (nilL CxE)',
      'cx_found_race'),
+    ('ArchServicePlatformInstallPorts',
+     ['ipStep', 'ipRun', 'ip_lofree', 'ip_chunk', 'ip_step_proj', 'ip_trace', 'ip_unique', 'ip_execute', 'ip_exact',
+      'ip_ex_out', 'ip_ex_movdx', 'ip_ex_empty', 'ip_ex_trunc', 'ip_ex_bad'],
+     # The boot bytes are claimed to take 35 instructions instead of 36.
+     'def ipN36 : Nat := val (n0 (n0 (n1 (n0 (n0 (n1 nz))))))',
+     'def ipN36 : Nat := val (n1 (n1 (n0 (n0 (n0 (n1 nz))))))',
+     'ip_execute'),
 ]
 
 if __name__ == '__main__':
