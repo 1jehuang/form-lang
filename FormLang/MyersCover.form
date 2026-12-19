@@ -1,0 +1,82 @@
+import MyersOpt
+
+# Port of Experiments/MyersCover.lean (block-call pair cover planning).
+# Masks are Nats with bvOk nine (Lean BitVec 9); getLsbD is bvTB, 1 <<< i is
+# bvShl nine i one. Concrete masks are BinNat literals bridged through val.
+# PROVED: triangular (mcv_triangular), capacity (mcv_capacity).
+# OPEN: no_short_call (Lean bv_decide SAT over 45 input bits; Form has no
+#   SAT/LRAT certificate checker). ring9, ring25, ring33 (Lean decide +kernel on
+#   an imperative loop with Nat |||; Form lacks an unbounded Nat lor and a
+#   verified BinNat-backed evaluator for this loop, unary evaluation of
+#   2^36..2^528 is infeasible). count is only used by no_short_call; not ported.
+def mcvNine : Nat := succ eight
+theorem mcv_l2 (f : Bit -> Bit -> Bit) (w : Nat) (x y : N) (a b : Nat) (ha : Eq Nat (val x) a) (hb : Eq Nat (val y) b) : Eq Nat (val (bnMap2 f w x y)) (bvMap2 f w a b) :=
+  @eq_subst Nat (val x) a (fun (z : Nat) => Eq Nat (val (bnMap2 f w x y)) (bvMap2 f w z b)) ha
+    (@eq_subst Nat (val y) b (fun (z : Nat) => Eq Nat (val (bnMap2 f w x y)) (bvMap2 f w (val x) z)) hb (bn_map2_val f w x y))
+def mcvN15 : N := n1 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (nz)))))))))
+def mcvV15 : Nat := val mcvN15
+def mcvN240 : N := n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (nz)))))))))
+def mcvV240 : Nat := val mcvN240
+def mcvN30 : N := n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (nz)))))))))
+def mcvV30 : Nat := val mcvN30
+def mcvN480 : N := n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (nz)))))))))
+def mcvV480 : Nat := val mcvN480
+def mcvN511 : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (nz)))))))))
+def mcvV511 : Nat := val mcvN511
+def mcvNear : Nat -> Nat -> Nat -> Nat := fun (i p t : Nat) => bvOr mcvNine (pick Nat (bvTB p i) t zero) (pick Nat (bvTB t i) p zero)
+def mcvLhs : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (a b c x y z i : Nat) =>
+  bvOr mcvNine (bvOr mcvNine (bvOr mcvNine (mcvNear i a x) (mcvNear i b y)) (mcvNear i c z)) (bvShl mcvNine i one)
+def mcvCovers : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (a b c x y z i : Nat) => Eq Nat (mcvLhs a b c x y z i) mcvV511
+def mcvComplete : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (a b c x y z : Nat) =>
+  And (mcvCovers a b c x y z zero) (And (mcvCovers a b c x y z one) (And (mcvCovers a b c x y z two) (And (mcvCovers a b c x y z three)
+    (And (mcvCovers a b c x y z four) (And (mcvCovers a b c x y z five) (And (mcvCovers a b c x y z six) (And (mcvCovers a b c x y z seven) (mcvCovers a b c x y z eight))))))))
+theorem mcv_tbN (x : N) (i : Nat) : Eq Bit (bvTB (val x) i) (low (shrK i x)) :=
+  @eq_trans Bit (bvLsb (bvShr i (val x))) (bvLsb (val (shrK i x))) (low (shrK i x)) (@eq_congr Nat Bit (bvShr i (val x)) (val (shrK i x)) bvLsb (bn_shr_val i x)) (bn_lsb (shrK i x))
+def mcvSelN : Nat -> N -> N -> N := fun (i : Nat) (p t : N) => pick N (low (shrK i p)) t nz
+theorem mcv_sel_val (i : Nat) (p t : N) : Eq Nat (val (mcvSelN i p t)) (pick Nat (bvTB (val p) i) (val t) zero) :=
+  @eq_subst Bit (low (shrK i p)) (bvTB (val p) i) (fun (c : Bit) => Eq Nat (val (mcvSelN i p t)) (pick Nat c (val t) zero)) (@eq_symm Bit (bvTB (val p) i) (low (shrK i p)) (mcv_tbN p i))
+    (mo_pickv (low (shrK i p)) t nz (val t) zero (eq_refl (val t)) (eq_refl zero))
+def mcvNearN : Nat -> N -> N -> N := fun (i : Nat) (p t : N) => bnMap2 bvOrB mcvNine (mcvSelN i p t) (mcvSelN i t p)
+theorem mcv_near_val (i : Nat) (p t : N) : Eq Nat (val (mcvNearN i p t)) (mcvNear i (val p) (val t)) :=
+  mcv_l2 bvOrB mcvNine (mcvSelN i p t) (mcvSelN i t p) (pick Nat (bvTB (val p) i) (val t) zero) (pick Nat (bvTB (val t) i) (val p) zero) (mcv_sel_val i p t) (mcv_sel_val i t p)
+def mcvShlN : Nat -> N := fun (i : Nat) => lowK mcvNine (shlK i (n1 nz))
+theorem mcv_shl_val (i : Nat) : Eq Nat (val (mcvShlN i)) (bvShl mcvNine i one) :=
+  @eq_symm Nat (bvTrunc mcvNine (bvTw i one)) (val (mcvShlN i))
+    (@eq_subst Nat (val (shlK i (n1 nz))) (bvTw i one) (fun (z : Nat) => Eq Nat (bvTrunc mcvNine z) (val (mcvShlN i)))
+      (@eq_trans Nat (val (shlK i (n1 nz))) (pow2 i) (bvTw i one)
+        (@eq_trans Nat (val (shlK i (n1 nz))) (mul (pow2 i) one) (pow2 i) (shlK_sound i (n1 nz)) (mul_one (pow2 i)))
+        (@eq_symm Nat (bvTw i one) (pow2 i) (@eq_trans Nat (bvTw i one) (mul one (pow2 i)) (pow2 i) (bv_tw_val i one) (one_mul (pow2 i)))))
+      (bn_trunc_val mcvNine (shlK i (n1 nz))))
+def mcvLhsN : N -> N -> N -> N -> N -> N -> Nat -> N := fun (a b c x y z : N) (i : Nat) =>
+  bnMap2 bvOrB mcvNine (bnMap2 bvOrB mcvNine (bnMap2 bvOrB mcvNine (mcvNearN i a x) (mcvNearN i b y)) (mcvNearN i c z)) (mcvShlN i)
+theorem mcv_lhs_val (a b c x y z : N) (i : Nat) : Eq Nat (val (mcvLhsN a b c x y z i)) (mcvLhs (val a) (val b) (val c) (val x) (val y) (val z) i) :=
+  mcv_l2 bvOrB mcvNine (bnMap2 bvOrB mcvNine (bnMap2 bvOrB mcvNine (mcvNearN i a x) (mcvNearN i b y)) (mcvNearN i c z)) (mcvShlN i)
+    (bvOr mcvNine (bvOr mcvNine (mcvNear i (val a) (val x)) (mcvNear i (val b) (val y))) (mcvNear i (val c) (val z))) (bvShl mcvNine i one)
+    (mcv_l2 bvOrB mcvNine (bnMap2 bvOrB mcvNine (mcvNearN i a x) (mcvNearN i b y)) (mcvNearN i c z)
+      (bvOr mcvNine (mcvNear i (val a) (val x)) (mcvNear i (val b) (val y))) (mcvNear i (val c) (val z))
+      (mcv_l2 bvOrB mcvNine (mcvNearN i a x) (mcvNearN i b y) (mcvNear i (val a) (val x)) (mcvNear i (val b) (val y)) (mcv_near_val i a x) (mcv_near_val i b y))
+      (mcv_near_val i c z))
+    (mcv_shl_val i)
+# A cover check decided on BinNat: the literal result is all ones.
+theorem mcv_cov (a b c x y z : N) (i : Nat) (h : Eq N (mcvLhsN a b c x y z i) mcvN511) : mcvCovers (val a) (val b) (val c) (val x) (val y) (val z) i :=
+  @eq_trans Nat (mcvLhs (val a) (val b) (val c) (val x) (val y) (val z) i) (val (mcvLhsN a b c x y z i)) mcvV511
+    (@eq_symm Nat (val (mcvLhsN a b c x y z i)) (mcvLhs (val a) (val b) (val c) (val x) (val y) (val z) i) (mcv_lhs_val a b c x y z i))
+    (@eq_congr N Nat (mcvLhsN a b c x y z i) mcvN511 val h)
+# Lean triangular: patterns 0..3 against 1..4 and 5..8, then 4..7 against 5..8.
+theorem mcv_triangular : mcvComplete mcvV15 mcvV15 mcvV240 mcvV30 mcvV480 mcvV480 :=
+  (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 zero (eq_refl mcvN511))
+    (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 one (eq_refl mcvN511))
+    (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 two (eq_refl mcvN511))
+    (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 three (eq_refl mcvN511))
+    (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 four (eq_refl mcvN511))
+    (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 five (eq_refl mcvN511))
+    (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 six (eq_refl mcvN511))
+    (and_intro (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 seven (eq_refl mcvN511))
+    (mcv_cov mcvN15 mcvN15 mcvN240 mcvN30 mcvN480 mcvN480 eight (eq_refl mcvN511))))))))))
+# Lean capacity: each sweep yields at most four pair answers.
+theorem mcv_capacity (pairs sweeps : Nat) (cover : Le pairs (mul four sweeps)) : Le (natDiv (add pairs three) four) sweeps :=
+  div_bound four decide (natDiv (add pairs three) four) sweeps three
+    (le_trans (mul (natDiv (add pairs three) four) four) (add pairs three) (add (mul sweeps four) three)
+      (div_mul_le (add pairs three) four)
+      (add_le_add_r pairs (mul sweeps four) (@eq_subst Nat (mul four sweeps) (mul sweeps four) (fun (z : Nat) => Le pairs z) (mul_comm sweeps four) cover) three))
+theorem mcv_capacity_ex : Le (natDiv (add five three) four) two := mcv_capacity five two decide
