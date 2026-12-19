@@ -1,4 +1,4 @@
-import FormLang.Machine.Kernel
+import FormLang.Machine.Admission
 import FormLang.Machine.Target
 import FormLang.Machine.VectorCheck
 
@@ -26,7 +26,7 @@ private def abi (s : String) : Option Obj.Result := do
 private def kernel (src dst : String) : IO Unit := do
   let i ← Proc.readInputs src
   let f := (← IO.FS.readBinFile dst).data
-  match Kernel.check i f with
+  match Kernel.admit i f with
   | .error e => compileError s!"{dst}: {e}"
   | .ok k =>
     IO.println s!"checked {dst}: {BootElf.textSize f} text bytes, {k.sites.length} sites, {i.ordinary.length} procedures, {i.trusted.length} primitives"
