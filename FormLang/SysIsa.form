@@ -1,0 +1,259 @@
+import X64Isa
+import NatDivMod
+
+# Port of FormLang/Cost.lean (at R = Res) and FormLang/Isa.lean on native Nat:
+# a small ISA with exact per-instruction costs. `Basic`, `SW` and `upd` are
+# TsoModel's (Lean's Tso uses the same `Isa.Basic`), `Int` is X64Isa's.
+# A `Cost Res` is the five counts (instr, load, store, branch, flush), so cost
+# equality is structural and needs no funext.
+
+# ---------------------------------------------------------------------------
+# Cost vectors.
+def Cost : Type := %type
+def mk : Nat -> Nat -> Nat -> Nat -> Nat -> Cost := %ctor
+def costRec : forall (C : Cost -> Type), (forall (i l s b f : Nat), C (mk i l s b f)) -> forall (c : Cost), C c := %rec
+def costInd : forall (C : Cost -> Prop), (forall (i l s b f : Nat), C (mk i l s b f)) -> forall (c : Cost), C c := %rec
+def cInstr : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => i)
+def cLoad : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => l)
+def cStore : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => s)
+def cBranch : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => b)
+def cFlush : Cost -> Nat := costRec (fun (c : Cost) => Nat) (fun (i l s b f : Nat) => f)
+def c0 : Cost := mk zero zero zero zero zero
+def cadd : Cost -> Cost -> Cost := fun (x y : Cost) =>
+  mk (add (cInstr x) (cInstr y)) (add (cLoad x) (cLoad y)) (add (cStore x) (cStore y)) (add (cBranch x) (cBranch y)) (add (cFlush x) (cFlush y))
+
+theorem cost_eta : forall (c : Cost), Eq Cost c (mk (cInstr c) (cLoad c) (cStore c) (cBranch c) (cFlush c)) :=
+  costInd (fun (c : Cost) => Eq Cost c (mk (cInstr c) (cLoad c) (cStore c) (cBranch c) (cFlush c)))
+    (fun (i l s b f : Nat) => eq_refl (mk i l s b f))
+theorem mk_congr {i l s b f i2 l2 s2 b2 f2 : Nat} (e1 : Eq Nat i i2) (e2 : Eq Nat l l2) (e3 : Eq Nat s s2) (e4 : Eq Nat b b2) (e5 : Eq Nat f f2) :
+    Eq Cost (mk i l s b f) (mk i2 l2 s2 b2 f2) :=
+  @eq_subst Nat i i2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk z l2 s2 b2 f2)) e1
+    (@eq_subst Nat l l2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i z s2 b2 f2)) e2
+      (@eq_subst Nat s s2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l z b2 f2)) e3
+        (@eq_subst Nat b b2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l s z f2)) e4
+          (@eq_subst Nat f f2 (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l s b z)) e5 (eq_refl (mk i l s b f))))))
+# Cost.ext
+theorem cost_ext {x y : Cost} (e1 : Eq Nat (cInstr x) (cInstr y)) (e2 : Eq Nat (cLoad x) (cLoad y)) (e3 : Eq Nat (cStore x) (cStore y))
+    (e4 : Eq Nat (cBranch x) (cBranch y)) (e5 : Eq Nat (cFlush x) (cFlush y)) : Eq Cost x y :=
+  @eq_trans Cost x (mk (cInstr x) (cLoad x) (cStore x) (cBranch x) (cFlush x)) y (cost_eta x)
+    (@eq_trans Cost (mk (cInstr x) (cLoad x) (cStore x) (cBranch x) (cFlush x)) (mk (cInstr y) (cLoad y) (cStore y) (cBranch y) (cFlush y)) y
+      (mk_congr e1 e2 e3 e4 e5) (@eq_symm Cost y (mk (cInstr y) (cLoad y) (cStore y) (cBranch y) (cFlush y)) (cost_eta y)))
+theorem cost_zero_add (a : Cost) : Eq Cost (cadd c0 a) a :=
+  @eq_symm Cost a (cadd c0 a) (@eq_trans Cost a (mk (cInstr a) (cLoad a) (cStore a) (cBranch a) (cFlush a)) (cadd c0 a) (cost_eta a)
+    (mk_congr (@eq_symm Nat (add zero (cInstr a)) (cInstr a) (nat_zero_add (cInstr a))) (@eq_symm Nat (add zero (cLoad a)) (cLoad a) (nat_zero_add (cLoad a)))
+      (@eq_symm Nat (add zero (cStore a)) (cStore a) (nat_zero_add (cStore a))) (@eq_symm Nat (add zero (cBranch a)) (cBranch a) (nat_zero_add (cBranch a)))
+      (@eq_symm Nat (add zero (cFlush a)) (cFlush a) (nat_zero_add (cFlush a)))))
+theorem cost_add_zero (a : Cost) : Eq Cost (cadd a c0) a := @eq_symm Cost a (cadd a c0) (cost_eta a)
+theorem cost_add_assoc (a b c : Cost) : Eq Cost (cadd (cadd a b) c) (cadd a (cadd b c)) :=
+  mk_congr (nat_add_assoc (cInstr a) (cInstr b) (cInstr c)) (nat_add_assoc (cLoad a) (cLoad b) (cLoad c))
+    (nat_add_assoc (cStore a) (cStore b) (cStore c)) (nat_add_assoc (cBranch a) (cBranch b) (cBranch c)) (nat_add_assoc (cFlush a) (cFlush b) (cFlush c))
+theorem cost_add_comm (a b : Cost) : Eq Cost (cadd a b) (cadd b a) :=
+  mk_congr (nat_add_comm (cInstr a) (cInstr b)) (nat_add_comm (cLoad a) (cLoad b))
+    (nat_add_comm (cStore a) (cStore b)) (nat_add_comm (cBranch a) (cBranch b)) (nat_add_comm (cFlush a) (cFlush b))
+
+# ---------------------------------------------------------------------------
+# Sub-word bytes.
+def swBytes : SW -> Nat := swRec (fun (k : SW) => Nat) one two four
+# Bytes `[o, o + k)` of the little-endian word `w`.
+def getB : Nat -> Nat -> Nat -> Nat := fun (w o k : Nat) => natMod (natDiv w (natPow n256 o)) (natPow n256 k)
+# `w` with bytes `[o, o + k)` replaced by the low `k` bytes of `v`.
+def putB : Nat -> Nat -> Nat -> Nat -> Nat := fun (w o k v : Nat) =>
+  add (natSub w (mul (getB w o k) (natPow n256 o))) (mul (natMod v (natPow n256 k)) (natPow n256 o))
+
+# ---------------------------------------------------------------------------
+# Instructions and machine state.
+def Instr : Type := %type
+def ib : Basic -> Instr := %ctor
+def bz : Nat -> Int -> Instr := %ctor
+def jmp : Int -> Instr := %ctor
+def instrRec : forall (C : Instr -> Type), (forall (b : Basic), C (ib b)) -> (forall (r : Nat) (d : Int), C (bz r d)) -> (forall (d : Int), C (jmp d)) -> forall (i : Instr), C i := %rec
+def instrInd : forall (C : Instr -> Prop), (forall (b : Basic), C (ib b)) -> (forall (r : Nat) (d : Int), C (bz r d)) -> (forall (d : Int), C (jmp d)) -> forall (i : Instr), C i := %rec
+
+def MSt : Type := %type
+def mst : Heap -> Heap -> MSt := %ctor
+def mstRec : forall (C : MSt -> Type), (forall (r m : Heap), C (mst r m)) -> forall (s : MSt), C s := %rec
+def mstInd : forall (C : MSt -> Prop), (forall (r m : Heap), C (mst r m)) -> forall (s : MSt), C s := %rec
+def sregs : MSt -> Heap := mstRec (fun (s : MSt) => Heap) (fun (r m : Heap) => r)
+def smem : MSt -> Heap := mstRec (fun (s : MSt) => Heap) (fun (r m : Heap) => m)
+theorem mst_eta : forall (s : MSt), Eq MSt s (mst (sregs s) (smem s)) :=
+  mstInd (fun (s : MSt) => Eq MSt s (mst (sregs s) (smem s))) (fun (r m : Heap) => eq_refl (mst r m))
+
+def execB : Basic -> MSt -> MSt := fun (b : Basic) (s : MSt) =>
+  basicRec (fun (x : Basic) => MSt)
+    (fun (rd n : Nat) => mst (upd (sregs s) rd n) (smem s))
+    (fun (rd a c : Nat) => mst (upd (sregs s) rd (add (sregs s a) (sregs s c))) (smem s))
+    (fun (rd a c : Nat) => mst (upd (sregs s) rd (natSub (sregs s a) (sregs s c))) (smem s))
+    (fun (rd ra : Nat) => mst (upd (sregs s) rd (smem s (sregs s ra))) (smem s))
+    (fun (ra rs : Nat) => mst (sregs s) (upd (smem s) (sregs s ra) (sregs s rs)))
+    s
+    (fun (k : SW) (rd ra : Nat) => mst (upd (sregs s) rd (getB (smem s (natDiv (sregs s ra) eight)) (natMod (sregs s ra) eight) (swBytes k))) (smem s))
+    (fun (k : SW) (ra rs : Nat) => mst (sregs s) (upd (smem s) (natDiv (sregs s ra) eight)
+      (putB (smem s (natDiv (sregs s ra) eight)) (natMod (sregs s ra) eight) (swBytes k) (sregs s rs))))
+    b
+
+def bcost : Basic -> Cost := basicRec (fun (x : Basic) => Cost)
+  (fun (rd n : Nat) => mk one zero zero zero zero)
+  (fun (rd a c : Nat) => mk one zero zero zero zero)
+  (fun (rd a c : Nat) => mk one zero zero zero zero)
+  (fun (rd ra : Nat) => mk one one zero zero zero)
+  (fun (ra rs : Nat) => mk one zero one zero zero)
+  (mk one zero zero zero one)
+  (fun (k : SW) (rd ra : Nat) => mk one one zero zero zero)
+  (fun (k : SW) (ra rs : Nat) => mk one zero one zero zero)
+
+# Cost of a branch or jump.
+def brC : Cost := mk one zero zero one zero
+
+# ---------------------------------------------------------------------------
+# Code images.
+def IList : Type := %type
+def inil : IList := %ctor
+def icons : Instr -> IList -> IList := %ctor
+def ilistRec : forall (C : IList -> Type), C inil -> (forall (x : Instr) (t : IList), C t -> C (icons x t)) -> forall (l : IList), C l := %rec
+def ilistInd : forall (C : IList -> Prop), C inil -> (forall (x : Instr) (t : IList), C t -> C (icons x t)) -> forall (l : IList), C l := %rec
+def OInstr : Type := %type
+def inone : OInstr := %ctor
+def isome : Instr -> OInstr := %ctor
+def oinstrRec : forall (C : OInstr -> Type), C inone -> (forall (i : Instr), C (isome i)) -> forall (o : OInstr), C o := %rec
+
+def iapp : IList -> IList -> IList := fun (a b : IList) => ilistRec (fun (l : IList) => IList) b (fun (x : Instr) (t r : IList) => icons x r) a
+def ilen : IList -> Nat := ilistRec (fun (l : IList) => Nat) zero (fun (x : Instr) (t : IList) (r : Nat) => succ r)
+def iget : IList -> Nat -> OInstr := ilistRec (fun (l : IList) => Nat -> OInstr) (fun (n : Nat) => inone)
+  (fun (x : Instr) (t : IList) (r : Nat -> OInstr) (n : Nat) => natRec (fun (m : Nat) => OInstr) (isome x) (fun (m : Nat) (u : OInstr) => r m) n)
+def imem : Instr -> IList -> Prop := fun (i : Instr) => ilistRec (fun (l : IList) => Prop) Falsity (fun (x : Instr) (t : IList) (r : Prop) => Or (Eq Instr x i) r)
+
+def oget : Instr -> OInstr -> Instr := fun (d : Instr) => oinstrRec (fun (o : OInstr) => Instr) d (fun (i : Instr) => i)
+def IsSome : OInstr -> Prop := oinstrRec (fun (o : OInstr) => Prop) Falsity (fun (i : Instr) => Truth)
+theorem none_ne_some {i : Instr} (e : Eq OInstr inone (isome i)) : Falsity := @eq_symm OInstr inone (isome i) e IsSome truth
+theorem some_inj {i j : Instr} (e : Eq OInstr (isome i) (isome j)) : Eq Instr i j := @eq_congr OInstr Instr (isome i) (isome j) (oget i) e
+
+def fetch : IList -> Int -> OInstr := fun (c : IList) (pc : Int) => pick OInstr (nonneg pc) (iget c (toNat pc)) inone
+
+# One instruction: next pc, next state, exact cost. Jumps are relative.
+# Lean's `stepI` triple, split into its three components.
+def stepPc : Instr -> Int -> MSt -> Int := fun (i : Instr) (pc : Int) (s : MSt) =>
+  instrRec (fun (x : Instr) => Int) (fun (b : Basic) => intAdd pc ione)
+    (fun (r : Nat) (d : Int) => pick Int (beq (sregs s r) zero) (intAdd pc d) (intAdd pc ione)) (fun (d : Int) => intAdd pc d) i
+def stepSt : Instr -> MSt -> MSt := fun (i : Instr) (s : MSt) =>
+  instrRec (fun (x : Instr) => MSt) (fun (b : Basic) => execB b s) (fun (r : Nat) (d : Int) => s) (fun (d : Int) => s) i
+def stepC : Instr -> Cost := instrRec (fun (x : Instr) => Cost) (fun (b : Basic) => bcost b) (fun (r : Nat) (d : Int) => brC) (fun (d : Int) => brC)
+
+def Steps : IList -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (C : IList) (a : Int) (s : MSt) (b : Int) (t : MSt) (c : Cost) =>
+  forall (R : Int -> MSt -> Int -> MSt -> Cost -> Prop),
+    (forall (pc : Int) (s : MSt), R pc s pc s c0) ->
+    (forall (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost),
+      Eq OInstr (fetch C pc) (isome i) -> R (stepPc i pc s) (stepSt i s) pc2 s2 c -> R pc s pc2 s2 (cadd (stepC i) c)) ->
+    R a s b t c
+
+theorem steps_refl (C : IList) (pc : Int) (s : MSt) : Steps C pc s pc s c0 :=
+  fun (R : Int -> MSt -> Int -> MSt -> Cost -> Prop) (r : forall (pc : Int) (s : MSt), R pc s pc s c0)
+    (st : forall (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost),
+      Eq OInstr (fetch C pc) (isome i) -> R (stepPc i pc s) (stepSt i s) pc2 s2 c -> R pc s pc2 s2 (cadd (stepC i) c)) => r pc s
+theorem steps_step (C : IList) (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost)
+    (hf : Eq OInstr (fetch C pc) (isome i)) (h : Steps C (stepPc i pc s) (stepSt i s) pc2 s2 c) : Steps C pc s pc2 s2 (cadd (stepC i) c) :=
+  fun (R : Int -> MSt -> Int -> MSt -> Cost -> Prop) (r : forall (pc : Int) (s : MSt), R pc s pc s c0)
+    (st : forall (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost),
+      Eq OInstr (fetch C pc) (isome i) -> R (stepPc i pc s) (stepSt i s) pc2 s2 c -> R pc s pc2 s2 (cadd (stepC i) c)) =>
+    st pc s i pc2 s2 c hf (h R r st)
+
+# Steps.cast
+theorem steps_cast {C : IList} {a b a2 b2 : Int} {s t : MSt} {c c2 : Cost} (h : Steps C a s b t c)
+    (ha : Eq Int a a2) (hb : Eq Int b b2) (hc : Eq Cost c c2) : Steps C a2 s b2 t c2 :=
+  @eq_subst Cost c c2 (fun (z : Cost) => Steps C a2 s b2 t z) hc
+    (@eq_subst Int b b2 (fun (z : Int) => Steps C a2 s z t c) hb
+      (@eq_subst Int a a2 (fun (z : Int) => Steps C z s b t c) ha h))
+
+def TransM : IList -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (C : IList) (a : Int) (s1 : MSt) (b : Int) (s2 : MSt) (c1 : Cost) =>
+  forall (d : Int) (s3 : MSt) (c2 : Cost), Steps C b s2 d s3 c2 -> Steps C a s1 d s3 (cadd c1 c2)
+# Steps.trans
+theorem steps_trans {C : IList} {a b d : Int} {s1 s2 s3 : MSt} {c1 c2 : Cost}
+    (h1 : Steps C a s1 b s2 c1) (h2 : Steps C b s2 d s3 c2) : Steps C a s1 d s3 (cadd c1 c2) :=
+  h1 (TransM C)
+    (fun (pc : Int) (s : MSt) (d : Int) (s3 : MSt) (c2 : Cost) (h : Steps C pc s d s3 c2) =>
+      @eq_subst Cost c2 (cadd c0 c2) (fun (z : Cost) => Steps C pc s d s3 z) (@eq_symm Cost (cadd c0 c2) c2 (cost_zero_add c2)) h)
+    (fun (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost) (hf : Eq OInstr (fetch C pc) (isome i))
+        (ih : TransM C (stepPc i pc s) (stepSt i s) pc2 s2 c) (d : Int) (s3 : MSt) (c2 : Cost) (h : Steps C pc2 s2 d s3 c2) =>
+      @eq_subst Cost (cadd (stepC i) (cadd c c2)) (cadd (cadd (stepC i) c) c2) (fun (z : Cost) => Steps C pc s d s3 z)
+        (@eq_symm Cost (cadd (cadd (stepC i) c) c2) (cadd (stepC i) (cadd c c2)) (cost_add_assoc (stepC i) c c2))
+        (steps_step C pc s i d s3 (cadd c c2) hf (ih d s3 c2 h)))
+    d s3 c2 h2
+
+# Steps.single
+theorem steps_single {C : IList} {pc : Int} {s : MSt} {i : Instr} (hf : Eq OInstr (fetch C pc) (isome i)) :
+    Steps C pc s (stepPc i pc s) (stepSt i s) (stepC i) :=
+  @eq_subst Cost (cadd (stepC i) c0) (stepC i) (fun (z : Cost) => Steps C pc s (stepPc i pc s) (stepSt i s) z) (cost_add_zero (stepC i))
+    (steps_step C pc s i (stepPc i pc s) (stepSt i s) c0 hf (steps_refl C (stepPc i pc s) (stepSt i s)))
+
+# Inversion of a run: it is empty, or it starts with a fetched instruction.
+def SInv : IList -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (C : IList) (a : Int) (s : MSt) (b : Int) (t : MSt) (c : Cost) =>
+  Or (And (Eq Int a b) (And (Eq MSt s t) (Eq Cost c c0)))
+    (Ex Instr (fun (i : Instr) => And (Eq OInstr (fetch C a) (isome i))
+      (Ex Cost (fun (c2 : Cost) => And (Steps C (stepPc i a s) (stepSt i s) b t c2) (Eq Cost c (cadd (stepC i) c2))))))
+def InvM : IList -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (C : IList) (a : Int) (s : MSt) (b : Int) (t : MSt) (c : Cost) =>
+  And (Steps C a s b t c) (SInv C a s b t c)
+theorem steps_inv {C : IList} {a b : Int} {s t : MSt} {c : Cost} (h : Steps C a s b t c) : SInv C a s b t c :=
+  @and_right (Steps C a s b t c) (SInv C a s b t c) (h (InvM C)
+    (fun (pc : Int) (s : MSt) => @and_intro (Steps C pc s pc s c0) (SInv C pc s pc s c0) (steps_refl C pc s)
+      (@or_inl (And (Eq Int pc pc) (And (Eq MSt s s) (Eq Cost c0 c0))) (Ex Instr (fun (i : Instr) => And (Eq OInstr (fetch C pc) (isome i))
+          (Ex Cost (fun (c2 : Cost) => And (Steps C (stepPc i pc s) (stepSt i s) pc s c2) (Eq Cost c0 (cadd (stepC i) c2))))))
+        (@and_intro (Eq Int pc pc) (And (Eq MSt s s) (Eq Cost c0 c0)) (eq_refl pc) (@and_intro (Eq MSt s s) (Eq Cost c0 c0) (eq_refl s) (eq_refl c0)))))
+    (fun (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost) (hf : Eq OInstr (fetch C pc) (isome i))
+        (ih : InvM C (stepPc i pc s) (stepSt i s) pc2 s2 c) =>
+      @and_intro (Steps C pc s pc2 s2 (cadd (stepC i) c)) (SInv C pc s pc2 s2 (cadd (stepC i) c))
+        (steps_step C pc s i pc2 s2 c hf (@and_left (Steps C (stepPc i pc s) (stepSt i s) pc2 s2 c) (SInv C (stepPc i pc s) (stepSt i s) pc2 s2 c) ih))
+        (@or_inr (And (Eq Int pc pc2) (And (Eq MSt s s2) (Eq Cost (cadd (stepC i) c) c0))) (Ex Instr (fun (j : Instr) => And (Eq OInstr (fetch C pc) (isome j))
+            (Ex Cost (fun (c2 : Cost) => And (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c2) (Eq Cost (cadd (stepC i) c) (cadd (stepC j) c2))))))
+          (@ex_intro Instr (fun (j : Instr) => And (Eq OInstr (fetch C pc) (isome j))
+              (Ex Cost (fun (c2 : Cost) => And (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c2) (Eq Cost (cadd (stepC i) c) (cadd (stepC j) c2))))) i
+            (@and_intro (Eq OInstr (fetch C pc) (isome i)) (Ex Cost (fun (c2 : Cost) => And (Steps C (stepPc i pc s) (stepSt i s) pc2 s2 c2) (Eq Cost (cadd (stepC i) c) (cadd (stepC i) c2))))
+              hf (@ex_intro Cost (fun (c2 : Cost) => And (Steps C (stepPc i pc s) (stepSt i s) pc2 s2 c2) (Eq Cost (cadd (stepC i) c) (cadd (stepC i) c2))) c
+                (@and_intro (Steps C (stepPc i pc s) (stepSt i s) pc2 s2 c) (Eq Cost (cadd (stepC i) c) (cadd (stepC i) c))
+                  (@and_left (Steps C (stepPc i pc s) (stepSt i s) pc2 s2 c) (SInv C (stepPc i pc s) (stepSt i s) pc2 s2 c) ih) (eq_refl (cadd (stepC i) c)))))))))
+
+def DetM : IList -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (C : IList) (a : Int) (s : MSt) (b : Int) (s1 : MSt) (c1 : Cost) =>
+  Eq OInstr (fetch C b) inone -> forall (s2 : MSt) (c2 : Cost), Steps C a s b s2 c2 -> And (Eq MSt s1 s2) (Eq Cost c1 c2)
+# **Determinism** (Steps.det). Runs from the same configuration to a halting pc
+# agree on final state and exact cost.
+theorem steps_det {C : IList} {a e : Int} {s s1 s2 : MSt} {c1 c2 : Cost}
+    (hend : Eq OInstr (fetch C e) inone) (h1 : Steps C a s e s1 c1) (h2 : Steps C a s e s2 c2) :
+    And (Eq MSt s1 s2) (Eq Cost c1 c2) :=
+  h1 (DetM C)
+    (fun (pc : Int) (s : MSt) (hn : Eq OInstr (fetch C pc) inone) (s2 : MSt) (c2 : Cost) (h : Steps C pc s pc s2 c2) =>
+      steps_inv h (And (Eq MSt s s2) (Eq Cost c0 c2))
+        (fun (l : And (Eq Int pc pc) (And (Eq MSt s s2) (Eq Cost c2 c0))) =>
+          @and_intro (Eq MSt s s2) (Eq Cost c0 c2) (@and_left (Eq MSt s s2) (Eq Cost c2 c0) (@and_right (Eq Int pc pc) (And (Eq MSt s s2) (Eq Cost c2 c0)) l))
+            (@eq_symm Cost c2 c0 (@and_right (Eq MSt s s2) (Eq Cost c2 c0) (@and_right (Eq Int pc pc) (And (Eq MSt s s2) (Eq Cost c2 c0)) l))))
+        (fun (r : Ex Instr (fun (i : Instr) => And (Eq OInstr (fetch C pc) (isome i))
+            (Ex Cost (fun (c3 : Cost) => And (Steps C (stepPc i pc s) (stepSt i s) pc s2 c3) (Eq Cost c2 (cadd (stepC i) c3)))))) =>
+          r (And (Eq MSt s s2) (Eq Cost c0 c2)) (fun (i : Instr) (k : And (Eq OInstr (fetch C pc) (isome i))
+              (Ex Cost (fun (c3 : Cost) => And (Steps C (stepPc i pc s) (stepSt i s) pc s2 c3) (Eq Cost c2 (cadd (stepC i) c3))))) =>
+            none_ne_some (@eq_trans OInstr inone (fetch C pc) (isome i) (@eq_symm OInstr (fetch C pc) inone hn)
+              (@and_left (Eq OInstr (fetch C pc) (isome i)) (Ex Cost (fun (c3 : Cost) => And (Steps C (stepPc i pc s) (stepSt i s) pc s2 c3) (Eq Cost c2 (cadd (stepC i) c3)))) k))
+              (And (Eq MSt s s2) (Eq Cost c0 c2)))))
+    (fun (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s1 : MSt) (c : Cost) (hf : Eq OInstr (fetch C pc) (isome i))
+        (ih : DetM C (stepPc i pc s) (stepSt i s) pc2 s1 c) (hn : Eq OInstr (fetch C pc2) inone) (s2 : MSt) (c2 : Cost) (h : Steps C pc s pc2 s2 c2) =>
+      steps_inv h (And (Eq MSt s1 s2) (Eq Cost (cadd (stepC i) c) c2))
+        (fun (l : And (Eq Int pc pc2) (And (Eq MSt s s2) (Eq Cost c2 c0))) =>
+          none_ne_some (@eq_trans OInstr inone (fetch C pc) (isome i)
+            (@eq_subst Int pc2 pc (fun (z : Int) => Eq OInstr inone (fetch C z))
+              (@eq_symm Int pc pc2 (@and_left (Eq Int pc pc2) (And (Eq MSt s s2) (Eq Cost c2 c0)) l)) (@eq_symm OInstr (fetch C pc2) inone hn)) hf)
+            (And (Eq MSt s1 s2) (Eq Cost (cadd (stepC i) c) c2)))
+        (fun (r : Ex Instr (fun (j : Instr) => And (Eq OInstr (fetch C pc) (isome j))
+            (Ex Cost (fun (c3 : Cost) => And (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c3) (Eq Cost c2 (cadd (stepC j) c3)))))) =>
+          r (And (Eq MSt s1 s2) (Eq Cost (cadd (stepC i) c) c2)) (fun (j : Instr) (k : And (Eq OInstr (fetch C pc) (isome j))
+              (Ex Cost (fun (c3 : Cost) => And (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c3) (Eq Cost c2 (cadd (stepC j) c3))))) =>
+            @and_right (Eq OInstr (fetch C pc) (isome j)) (Ex Cost (fun (c3 : Cost) => And (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c3) (Eq Cost c2 (cadd (stepC j) c3)))) k
+              (And (Eq MSt s1 s2) (Eq Cost (cadd (stepC i) c) c2))
+              (fun (c3 : Cost) (m : And (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c3) (Eq Cost c2 (cadd (stepC j) c3))) =>
+                (fun (eij : Eq Instr j i) =>
+                  (fun (q : And (Eq MSt s1 s2) (Eq Cost c c3)) =>
+                    @and_intro (Eq MSt s1 s2) (Eq Cost (cadd (stepC i) c) c2) (@and_left (Eq MSt s1 s2) (Eq Cost c c3) q)
+                      (@eq_trans Cost (cadd (stepC i) c) (cadd (stepC i) c3) c2
+                        (@eq_congr Cost Cost c c3 (cadd (stepC i)) (@and_right (Eq MSt s1 s2) (Eq Cost c c3) q))
+                        (@eq_subst Instr j i (fun (z : Instr) => Eq Cost (cadd (stepC z) c3) c2) eij
+                          (@eq_symm Cost c2 (cadd (stepC j) c3) (@and_right (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c3) (Eq Cost c2 (cadd (stepC j) c3)) m)))))
+                  (ih hn s2 c3 (@eq_subst Instr j i (fun (z : Instr) => Steps C (stepPc z pc s) (stepSt z s) pc2 s2 c3) eij
+                    (@and_left (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c3) (Eq Cost c2 (cadd (stepC j) c3)) m))))
+                (some_inj (@eq_trans OInstr (isome j) (fetch C pc) (isome i) (@eq_symm OInstr (fetch C pc) (isome j)
+                  (@and_left (Eq OInstr (fetch C pc) (isome j)) (Ex Cost (fun (c3 : Cost) => And (Steps C (stepPc j pc s) (stepSt j s) pc2 s2 c3) (Eq Cost c2 (cadd (stepC j) c3)))) k)) hf))))))
+    hend s2 c2 h2
