@@ -1,0 +1,124 @@
+import ObjectPlan
+import ObjectFields
+
+# LEA writes R14. MOVZX and 32-bit MOV use zero-extending reads.
+# All transfers preserve flags and R13 until the row projection.
+def omLea1 (i : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (xAlu W M T e b01 base (get i r)) v cf zf
+
+def omLea8 (i : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let offset := xAlu W M T e b03 (get i r) (xLit W M T e (xS8 b08));
+  k m r sp pc base fp (xAlu W M T e b01 base offset) v cf zf
+
+def omRead (w d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m (put d r (xRd W M T e w m u)) sp pc base fp u v cf zf
+
+def omWrite (w d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k (xWr W M T e w m u (get d r)) r sp pc base fp u v cf zf
+
+def omBytesLoad1 (a b : XByte) : XTape :=
+  x8 (oRex b08 b0e b b0f) b8d b34 (oMod b00 b b0f)
+    (oRex b08 a b00 b0e) b0f bb6 (oMod b00 a b0e)
+def omBytesLoad2 (a b : XByte) : XTape :=
+  x8 (oRex b08 b0e b b0f) b8d b34 (oMod b00 b b0f)
+    (oRex b08 a b00 b0e) b0f bb7 (oMod b00 a b0e)
+def omBytesLoad4 (a b : XByte) : XTape :=
+  x7 (oRex b08 b0e b b0f) b8d b34 (oMod b00 b b0f)
+    (oRex b00 a b00 b0e) b8b (oMod b00 a b0e)
+def omBytesLoad8 (a b : XByte) : XTape :=
+  x7 (oRex b08 b0e b b0f) b8d b34 (oMod bc0 b b0f)
+    (oRex b08 a b00 b0e) b8b (oMod b00 a b0e)
+def omBytesStore1 (a b : XByte) : XTape :=
+  x7 (oRex b08 b0e a b0f) b8d b34 (oMod b00 a b0f)
+    (oRex b00 b b00 b0e) b88 (oMod b00 b b0e)
+def omBytesStore2 (a b : XByte) : XTape :=
+  x8 (oRex b08 b0e a b0f) b8d b34 (oMod b00 a b0f)
+    b66 (oRex b00 b b00 b0e) b89 (oMod b00 b b0e)
+def omBytesStore4 (a b : XByte) : XTape :=
+  x7 (oRex b08 b0e a b0f) b8d b34 (oMod b00 a b0f)
+    (oRex b00 b b00 b0e) b89 (oMod b00 b b0e)
+def omBytesStore8 (a b : XByte) : XTape :=
+  x7 (oRex b08 b0e a b0f) b8d b34 (oMod bc0 a b0f)
+    (oRex b08 b b00 b0e) b89 (oMod b00 b b0e)
+
+inductive ODMem : XTape -> OStep -> Prop where
+  | omDecodeLoad1 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesLoad1 a b) (oThen (omLea1 b) (omRead b01 a))
+  | omDecodeLoad2 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesLoad2 a b) (oThen (omLea1 b) (omRead b02 a))
+  | omDecodeLoad4 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesLoad4 a b) (oThen (omLea1 b) (omRead b04 a))
+  | omDecodeLoad8 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesLoad8 a b) (oThen (omLea8 b) (omRead b08 a))
+  | omDecodeStore1 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesStore1 a b) (oThen (omLea1 a) (omWrite b01 b))
+  | omDecodeStore2 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesStore2 a b) (oThen (omLea1 a) (omWrite b02 b))
+  | omDecodeStore4 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesStore4 a b) (oThen (omLea1 a) (omWrite b04 b))
+  | omDecodeStore8 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+      ODMem (omBytesStore8 a b) (oThen (omLea8 a) (omWrite b08 b))
+
+theorem omLoad1 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesLoad1 a b) oDrop oDrop (oLoad b01 oOne (oToReg a) (oReg b)) :=
+  oSeal ODMem (omBytesLoad1 a b) oDrop oDrop (oLoad b01 oOne (oToReg a) (oReg b))
+    (oExact ODMem (omBytesLoad1 a b) oDrop (oThen (omLea1 b) (omRead b01 a))
+      (ODMem_omDecodeLoad1 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oLoad b01 oOne (oToReg a) (oReg b))) => h)
+
+theorem omLoad2 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesLoad2 a b) oDrop oDrop (oLoad b02 oOne (oToReg a) (oReg b)) :=
+  oSeal ODMem (omBytesLoad2 a b) oDrop oDrop (oLoad b02 oOne (oToReg a) (oReg b))
+    (oExact ODMem (omBytesLoad2 a b) oDrop (oThen (omLea1 b) (omRead b02 a))
+      (ODMem_omDecodeLoad2 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oLoad b02 oOne (oToReg a) (oReg b))) => h)
+
+theorem omLoad4 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesLoad4 a b) oDrop oDrop (oLoad b04 oOne (oToReg a) (oReg b)) :=
+  oSeal ODMem (omBytesLoad4 a b) oDrop oDrop (oLoad b04 oOne (oToReg a) (oReg b))
+    (oExact ODMem (omBytesLoad4 a b) oDrop (oThen (omLea1 b) (omRead b04 a))
+      (ODMem_omDecodeLoad4 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oLoad b04 oOne (oToReg a) (oReg b))) => h)
+
+theorem omLoad8 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesLoad8 a b) oDrop oDrop (oLoad b08 oEight (oToReg a) (oReg b)) :=
+  oSeal ODMem (omBytesLoad8 a b) oDrop oDrop (oLoad b08 oEight (oToReg a) (oReg b))
+    (oExact ODMem (omBytesLoad8 a b) oDrop (oThen (omLea8 b) (omRead b08 a))
+      (ODMem_omDecodeLoad8 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oLoad b08 oEight (oToReg a) (oReg b))) => h)
+
+theorem omStore1 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesStore1 a b) oDrop oDrop (oStore b01 oOne (oReg a) (oReg b)) :=
+  oSeal ODMem (omBytesStore1 a b) oDrop oDrop (oStore b01 oOne (oReg a) (oReg b))
+    (oExact ODMem (omBytesStore1 a b) oDrop (oThen (omLea1 a) (omWrite b01 b))
+      (ODMem_omDecodeStore1 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oStore b01 oOne (oReg a) (oReg b))) => h)
+
+theorem omStore2 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesStore2 a b) oDrop oDrop (oStore b02 oOne (oReg a) (oReg b)) :=
+  oSeal ODMem (omBytesStore2 a b) oDrop oDrop (oStore b02 oOne (oReg a) (oReg b))
+    (oExact ODMem (omBytesStore2 a b) oDrop (oThen (omLea1 a) (omWrite b02 b))
+      (ODMem_omDecodeStore2 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oStore b02 oOne (oReg a) (oReg b))) => h)
+
+theorem omStore4 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesStore4 a b) oDrop oDrop (oStore b04 oOne (oReg a) (oReg b)) :=
+  oSeal ODMem (omBytesStore4 a b) oDrop oDrop (oStore b04 oOne (oReg a) (oReg b))
+    (oExact ODMem (omBytesStore4 a b) oDrop (oThen (omLea1 a) (omWrite b04 b))
+      (ODMem_omDecodeStore4 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oStore b04 oOne (oReg a) (oReg b))) => h)
+
+theorem omStore8 (a b : XByte) (ha : OReg a) (hb : OReg b) :
+    OBound ODMem (omBytesStore8 a b) oDrop oDrop (oStore b08 oEight (oReg a) (oReg b)) :=
+  oSeal ODMem (omBytesStore8 a b) oDrop oDrop (oStore b08 oEight (oReg a) (oReg b))
+    (oExact ODMem (omBytesStore8 a b) oDrop (oThen (omLea8 a) (omWrite b08 b))
+      (ODMem_omDecodeStore8 a b ha hb))
+    (fun (P : OStep -> Prop) (h : P (oStore b08 oEight (oReg a) (oReg b))) => h)

@@ -1,0 +1,90 @@
+import ObjectView
+import ObjectSize
+
+# Check both directions of the assignment on every operand. oSingle and
+# oUnique therefore apply even to an allocator other than homes.form.
+# Only the first six virtual registers arrive in ABI-defined homes.
+inductive OArg : XByte -> XByte -> Prop where
+  | p0 : OArg b00 b07
+  | p1 : OArg b01 b06
+  | p2 : OArg b02 b02
+  | p3 : OArg b03 b01
+  | p4 : OArg b04 b08
+  | p5 : OArg b05 b09
+inductive OPin : XByte -> XByte -> Prop where
+  | arg (v a : XByte) (h : OArg v a) : OPin v a
+  | p6 (a : XByte) : OPin b06 a
+  | p7 (a : XByte) : OPin b07 a
+  | p8 (a : XByte) : OPin b08 a
+  | p9 (a : XByte) : OPin b09 a
+  | p10 (a : XByte) : OPin b0a a
+  | p11 (a : XByte) : OPin b0b a
+  | p12 (a : XByte) : OPin b0c a
+  | p13 (a : XByte) : OPin b0d a
+  | p14 (a : XByte) : OPin b0e a
+  | p15 (a : XByte) : OPin b0f a
+  | p16 (a : XByte) : OPin b10 a
+  | p17 (a : XByte) : OPin b11 a
+  | p18 (a : XByte) : OPin b12 a
+  | p19 (a : XByte) : OPin b13 a
+  | p20 (a : XByte) : OPin b14 a
+  | p21 (a : XByte) : OPin b15 a
+  | p22 (a : XByte) : OPin b16 a
+  | p23 (a : XByte) : OPin b17 a
+  | p24 (a : XByte) : OPin b18 a
+  | p25 (a : XByte) : OPin b19 a
+  | p26 (a : XByte) : OPin b1a a
+
+# The spill inverse indexes bits 7..3, the direct inverse bits 4..0.
+def oHigh (v : XByte) : XByte := fun (T : Type)
+    (k : T -> T -> T -> T -> T -> T -> T -> T -> T) (z o : T) =>
+  v T (fun (a b c d e f g h : T) => k z z z a b c d e) z o
+
+def ODHome (f g : OMap) (v a : XByte) : Prop :=
+  XPairP (OAt f g v a) (XPairP (OReg a) (OPin v a))
+def OSHome (f g : OMap) (v d : XByte) : Prop :=
+  XPairP (OAt f g v d) (OSlot v d)
+theorem oDirectHome (f g : OMap) (v a : XByte) (at : OAt f g v a) (reg : OReg a) (pin : OPin v a) :
+    ODHome f g v a := fun (Q : Prop) (k : OAt f g v a -> XPairP (OReg a) (OPin v a) -> Q) =>
+  k at (fun (Z : Prop) (h : OReg a -> OPin v a -> Z) => h reg pin)
+theorem oStackHome (f g : OMap) (v d : XByte) (at : OAt f g v d) (s : OSlot v d) : OSHome f g v d :=
+  fun (Q : Prop) (k : OAt f g v d -> OSlot v d -> Q) => k at s
+
+inductive OOperand : XByte -> OMap -> OMap -> XByte -> OVal -> ODest -> Prop where
+  | reg (f g : OMap) (v a : XByte) (h : ODHome f g v a) : OOperand b00 f g v (oReg a) (oToReg a)
+  | slot (f g : OMap) (v d : XByte) (h : OSHome f g v d) : OOperand b01 f g v (oSlot d) (oToSlot d)
+
+# Actual row indices and text offsets are <2^31. The machine displacement
+# is a two's-complement 32-bit quantity measured from the next byte, not
+# the start of this row. The logical distance is measured from THIS row.
+def oShort (a : XByte) : XTape := x4 a b00 b00 b00
+def oLong (n : XTape) : XTape := xJoin n (oShort b00)
+def oTiny (a : XByte) : XTape := oLong (oShort a)
+def OCompact (n : XTape) : Prop := forall (P : XTape -> Prop),
+  (forall (a b c : XByte), P (x4 a b c b00)) -> P n
+theorem oCompact (a b c : XByte) : OCompact (x4 a b c b00) :=
+  fun (P : XTape -> Prop) (k : forall (x y z : XByte), P (x4 x y z b00)) => k a b c
+
+# With both summands limited to 24 bits, the non-negative bound test
+# cannot succeed by wrapping around the 32-bit addition.
+inductive OWithin : XTape -> XTape -> Prop where
+  | fits (t room limit : XTape) (vt : OCompact t) (vr : OCompact room)
+      (h : OPlus t room limit) : OWithin t limit
+
+# lab maps the TARGET index to its actual text offset. The same lab
+# must check at each row in the consecutive whole program below.
+def OLayout : Type2 := XTape -> XTape
+inductive ODelta : OLayout -> XTape -> XTape -> XTape -> XByte -> XTape -> XTape -> Prop where
+  | forward (lab : OLayout) (limit idx next dist target : XTape) (a b c d : XByte)
+      (vd : OCompact dist) (inRange : OWithin target limit)
+      (row : OPlus idx dist target) (rel : OPlus next (x4 a b c d) (lab target)) :
+      ODelta lab limit idx next b00 dist (xS32 a b c d)
+  | back (lab : OLayout) (limit idx next dist target : XTape) (a b c d : XByte)
+      (vd : OCompact dist) (inRange : OWithin target limit)
+      (row : OPlus target dist idx) (rel : OPlus next (x4 a b c d) (lab target)) :
+      ODelta lab limit idx next b01 dist (xS32 a b c d)
+
+# A serialized ISA record is four full-width words, little endian.
+def oWire (op a : XByte) (b c : XTape) : XTape :=
+  xJoin (oTiny op) (xJoin (oTiny a) (xJoin b c))
+def oSmall (op a b c : XByte) : XTape := oWire op a (oTiny b) (oTiny c)

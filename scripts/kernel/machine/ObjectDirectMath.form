@@ -1,0 +1,69 @@
+import ObjectPlan
+import ObjectFields
+
+# R14=u, R13=v. Only SUB carry survives to a flag consumer.
+def odAbs (a : XByte) (n : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m (put a r (xLit W M T e n)) sp pc base fp u v cf zf
+def odLea (a b c : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m (put a r (xAlu W M T e b01 (get b r) (get c r))) sp pc base fp u v cf zf
+def odIn (b : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (get b r) v cf zf
+def odXor  : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp u (xLit W M T e xZero) xFalse xTrue
+def odMinus (c : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (xAlu W M T e b02 u (get c r)) v (xLt W M T e u (get c r)) zf
+def odBelow  : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (cf W v u) v cf zf
+def odOut (a : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m (put a r u) sp pc base fp u v cf zf
+
+def odImm (a : XByte) (n : XTape) : XTape :=
+  xJoin (x2 (oRex b08 b00 b00 a) (oPlus bb8 a)) n
+def odSib (a b c m : XByte) (tail : XTape) : XTape :=
+  xJoin (x4 (oRex b08 a c b) b8d (oMod m a b04) (oMod b00 c b)) tail
+def odSat (a b c : XByte) : XTape :=
+  xJoin (x6 (oRex b08 b b00 b0e) b89 (oMod bc0 b b0e) b45 b31 bed)
+    (x10 (oRex b08 c b00 b0e) b29 (oMod bc0 c b0e) b4d b0f b42 bf5
+      (oRex b08 b0e b00 a) b89 (oMod bc0 b0e a))
+def odSeq (a b c : XByte) : OStep :=
+  oThen (odIn b) (oThen odXor (oThen (odMinus c) (oThen odBelow (odOut a))))
+
+inductive ODMath : XTape -> OStep -> Prop where
+  | odDecodeConst (a : XByte) (n : XTape) (ha : OReg a) (hn : OWord n) :
+      ODMath (odImm a n) (odAbs a n)
+  | odDecodeAdd (a b c m : XByte) (tail : XTape) (ha : OReg a) (hb : OBase b m tail) (hc : OReg c) :
+      ODMath (odSib a b c m tail) (odLea a b c)
+  | odDecodeSub (a b c : XByte) (ha : OReg a) (hb : OReg b) (hc : OReg c) :
+      ODMath (odSat a b c) (odSeq a b c)
+
+theorem odConst (a : XByte) (n : XTape) (ha : OReg a) (hn : OWord n) :
+    OBound ODMath (odImm a n) oDrop oDrop (oConst (oToReg a) n) :=
+  oSeal ODMath (odImm a n) oDrop oDrop (oConst (oToReg a) n)
+    (oExact ODMath (odImm a n) oDrop (odAbs a n) (ODMath_odDecodeConst a n ha hn))
+    (fun (P : OStep -> Prop) (h : P (oConst (oToReg a) n)) => h)
+
+theorem odAdd (a b c m : XByte) (tail : XTape) (ha : OReg a) (hb : OBase b m tail) (hc : OReg c) :
+    OBound ODMath (odSib a b c m tail) oDrop oDrop (oAdd (oToReg a) (oReg b) (oReg c)) :=
+  oSeal ODMath (odSib a b c m tail) oDrop oDrop (oAdd (oToReg a) (oReg b) (oReg c))
+    (oExact ODMath (odSib a b c m tail) oDrop (odLea a b c) (ODMath_odDecodeAdd a b c m tail ha hb hc))
+    (fun (P : OStep -> Prop) (h : P (oAdd (oToReg a) (oReg b) (oReg c))) => h)
+
+theorem odSub (a b c : XByte) (ha : OReg a) (hb : OReg b) (hc : OReg c) :
+    OBound ODMath (odSat a b c) oDrop oDrop (oSub (oToReg a) (oReg b) (oReg c)) :=
+  oSeal ODMath (odSat a b c) oDrop oDrop (oSub (oToReg a) (oReg b) (oReg c))
+    (oExact ODMath (odSat a b c) oDrop (odSeq a b c) (ODMath_odDecodeSub a b c ha hb hc))
+    (fun (P : OStep -> Prop) (h : P (oSub (oToReg a) (oReg b) (oReg c))) => h)

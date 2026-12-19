@@ -20,12 +20,36 @@ sha256sum -c bootstrap/form.sha256
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == b286800e23a7f0ff50f78dfa5f3ffb9ab0fe426c2534923f2766ec0169641d46 ]] || {
+[[ ${evidence%% *} == 61a904cac6b7c81f9212820bf9abbf0e121d641fe35e3d918fe172c918c564da ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {
   bash "$src/machine/check.sh" "$root/form" "$@"
 }
+# Exercise the scalar writer in native Form on both paths. These are the
+# four resident leaf objects, NOT components of the Linux-ABI supervisor.
+# The resident path additionally compares the actual objects it will link
+# with independent reference files. Never use the reference as output.
+scalar_leaves() (
+  cd "$root"
+  leaf() {
+    local stem=$1 name=${1,,} base=$2 returns=$3
+    local -a opts=()
+    if [[ $base != 0 ]]; then opts+=(--base "$base"); fi
+    if [[ $returns != void ]]; then opts+=(--return "$returns"); fi
+    if $reference; then opts+=(--reference "$d/reference/$name.o"); fi
+    ./form --object "form_$name" "${opts[@]}" "FormLang/Kernel$stem.form" "$d/$name.o" >"$d/$name.form.log" || {
+      tail -10 "$d/$name.form.log"; return 1;
+    }
+    if $reference; then cmp "$d/reference/$name.o" "$d/$name.o"; fi
+    ./form --kind form "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
+    check_bytes object "$d/$name.rows" "$d/$name.o" "form_$name" "$base" "$returns"
+  }
+  leaf Reset 0 void
+  leaf Dispatch 0 void
+  leaf Invoke 0 4,5
+  leaf Ready 6291456 20
+)
 build_abi() (
   mkdir "$d/abi"
   cd "$d/abi"
@@ -55,6 +79,7 @@ build_abi() (
   assemble_unlinked Build
   ld -z noexecstack -o Build Build.o
   check_systems "$d/abi/Build" Build
+  if ! $reference; then scalar_leaves; fi
   ./Build "$root/form" "$src" >kernel.log || { tail -10 kernel.log; exit 1; }
   # The Multiboot header must be at the beginning of .text, inside the
   # first 8 KiB. Keep kernel storage out of the entire user range.
@@ -141,22 +166,7 @@ mkdir "$d/reference"
 lake env lean --run scripts/serverless/emit.lean "$d/reference"
 lake env lean --run scripts/kernel/Ready.lean "$d/reference/ready.o"
 lake env lean --run scripts/formboot/Dispatch.lean "$d/reference/dispatch.o" >"$d/dispatch.log"
-# Both paths require whole-ISA evidence as well as complete reference objects.
-form_leaf() {
-  local stem=$1 name=${1,,}
-  shift
-  ./form --object "form_$name" "$@" --reference "$d/reference/$name.o" \
-      "FormLang/Kernel$stem.form" "$d/$name.o" >"$d/$name.form.log" || {
-    tail -10 "$d/$name.form.log"; return 1;
-  }
-  cmp "$d/reference/$name.o" "$d/$name.o"
-  ./form --kind form "FormLang/Kernel$stem.form" "$d/$name.rows" >"$d/$name.rows.log"
-  tail -2 "$d/$name.form.log"
-}
-form_leaf Reset
-form_leaf Dispatch
-form_leaf Invoke --return 4,5
-form_leaf Ready --base 6291456 --return 20
+scalar_leaves
 # Re-decode the actual relocatables against the checked four-word ISA, not
 # just the other encoder. The ABI contract is part of each comparison.
 lake env lean --run scripts/MachineCode.lean \

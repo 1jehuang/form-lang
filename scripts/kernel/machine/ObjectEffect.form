@@ -1,0 +1,50 @@
+import Effects
+
+# SysV scalar objects. Direct mode: r holds allocated registers, base=R15,
+# u=R14, v=R13. Spill mode: base=R10, fp=R11, u=RAX, v=RCX. In both
+# modes sp is RSP and pc starts at the fall-through of the current row.
+# Stack and guest loads/stores use one memory, not disjoint by definition.
+# get and put are projections and single-register updates of the bank.
+# As in Effects the word algebra models 64-bit operations; no values,
+# alignments or non-aliasing of source operands are assumed here.
+def OGet (W R : Type1) : Type1 := XByte -> R -> W
+def OPut (W R : Type1) : Type1 := XByte -> R -> W -> R
+def OOut (W M R T : Type1) : Type2 :=
+  M -> R -> W -> W -> W -> W -> W -> W -> XBit -> XBit -> T
+def OStep : Type2 := forall (W M R T : Type1), XEnv W M T -> OGet W R -> OPut W R ->
+  OOut W M R T -> OOut W M R T
+def oThen (p q : OStep) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T) =>
+  p W M R T e get put (q W M R T e get put k)
+def oId : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R)
+    (k : OOut W M R T) => k
+def oDrop : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  k m r sp pc base fp z z xFalse xFalse
+
+# One complete fetched block. First prove a decode and substitute the
+# observable execution, then check the input liveness independently.
+def ODecode : Type2 := XTape -> OStep -> Prop
+def OCorrect (d : ODecode) (b : XTape) (o p : OStep) : Prop := forall (P : OStep -> Prop),
+  (forall (u : OStep), d b u -> P (oThen u o)) -> P p
+def OReads (i p : OStep) : Prop := forall (P : OStep -> Prop), P p -> P (oThen i p)
+def OBound (d : ODecode) (b : XTape) (i o p : OStep) : Prop := forall (Q : Prop),
+  (OCorrect d b o p -> OReads i p -> Q) -> Q
+theorem oExact (d : ODecode) (b : XTape) (o u : OStep) (h : d b u) : OCorrect d b o (oThen u o) :=
+  fun (P : OStep -> Prop) (use : forall (a : OStep), d b a -> P (oThen a o)) => use u h
+theorem oReads (p : OStep) : OReads oId p := fun (P : OStep -> Prop) (h : P p) => h
+theorem oSeal (d : ODecode) (b : XTape) (i o p : OStep) (run : OCorrect d b o p)
+    (reads : OReads i p) : OBound d b i o p :=
+  fun (Q : Prop) (f : OCorrect d b o p -> OReads i p -> Q) => f run reads
+theorem oExec (d : ODecode) (b : XTape) (o p : OStep) (h : OCorrect d b o p)
+    (P : OStep -> Prop) (yes : P p) (R : Prop)
+    (use : forall (u : OStep), d b u -> P (oThen u o) -> R) : R :=
+  h (fun (q : OStep) => P q -> R) use yes
+
+# Field widths are part of decoding, not conventions on a list variable.
+def OWord (v : XTape) : Prop := forall (P : XTape -> Prop),
+  (forall (a b c d e f g h : XByte), P (x8 a b c d e f g h)) -> P v
+theorem oWord (a b c d e f g h : XByte) : OWord (x8 a b c d e f g h) :=
+  fun (P : XTape -> Prop) (k : forall (a b c d e f g h : XByte), P (x8 a b c d e f g h)) =>
+    k a b c d e f g h

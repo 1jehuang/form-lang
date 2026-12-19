@@ -1,0 +1,67 @@
+import ObjectPlan
+
+# The first return move reads [R11 + disp8] into RAX; the optional
+# second uses RDX. Neither reads or writes the other result or the RAM.
+def orAX (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let at := xAlu W M T e b01 fp (xLit W M T e (xS8 d));
+  k m r sp pc base fp (xRd W M T e b08 m at) v cf zf
+def orDX (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let at := xAlu W M T e b01 fp (xLit W M T e (xS8 d));
+  k m (put b02 r (xRd W M T e b08 m at)) sp pc base fp u v cf zf
+def orFrame : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r (xAlu W M T e b01 fp (xLit W M T e (xS8 b70))) pc base fp u v cf zf
+def orRet : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r (xAlu W M T e b01 sp (xLit W M T e (xS8 b08))) (xRd W M T e b08 m sp) base fp u v cf zf
+def orKeep : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp u (xLit W M T e xZero) xFalse xFalse
+
+def orBytes0 : XTape := x5 b49 b8d b63 b70 bc3
+def orBytes1 (a : XByte) : XTape := xJoin (x4 b49 b8b b43 a) orBytes0
+def orBytes2 (a b : XByte) : XTape := xJoin (x8 b49 b8b b43 a b49 b8b b53 b) orBytes0
+inductive OSReturn : XTape -> OStep -> Prop where
+  | none : OSReturn orBytes0 (oThen orFrame orRet)
+  | one (a : XByte) : OSReturn (orBytes1 a) (oThen (orAX a) (oThen orFrame orRet))
+  | two (a b : XByte) : OSReturn (orBytes2 a b) (oThen (orAX a) (oThen (orDX b) (oThen orFrame orRet)))
+
+# Actual return address and stack effects, including when the return
+# slot was changed. Caller preservation is a separate frame property.
+def orPlan0 : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  let caller := xAlu W M T e b01 fp (xLit W M T e (xS8 b70));
+  let after := xAlu W M T e b01 caller (xLit W M T e (xS8 b08));
+  k m r after (xRd W M T e b08 m caller) base fp
+    z z xFalse xFalse
+theorem orReturn0 : OBound OSReturn orBytes0 oDrop oDrop orPlan0 :=
+  oSeal OSReturn orBytes0 oDrop oDrop orPlan0
+    (oExact OSReturn orBytes0 oDrop (oThen orFrame orRet) OSReturn_none)
+    (fun (P : OStep -> Prop) (h : P orPlan0) => h)
+
+def orPlan1 (a : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  let caller := xAlu W M T e b01 fp (xLit W M T e (xS8 b70));
+  let after := xAlu W M T e b01 caller (xLit W M T e (xS8 b08));
+  k m r after (xRd W M T e b08 m caller) base fp
+    (oSlot a W M R T e get m r fp) z xFalse xFalse
+theorem orReturn1 (a : XByte) : OBound OSReturn (orBytes1 a) oDrop orKeep (orPlan1 a) :=
+  oSeal OSReturn (orBytes1 a) oDrop orKeep (orPlan1 a)
+    (oExact OSReturn (orBytes1 a) orKeep (oThen (orAX a) (oThen orFrame orRet)) (OSReturn_one a))
+    (fun (P : OStep -> Prop) (h : P (orPlan1 a)) => h)
+
+def orPlan2 (a b : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T) (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let z := xLit W M T e xZero;
+  let caller := xAlu W M T e b01 fp (xLit W M T e (xS8 b70));
+  let after := xAlu W M T e b01 caller (xLit W M T e (xS8 b08));
+  k m (put b02 r (oSlot b W M R T e get m r fp)) after (xRd W M T e b08 m caller) base fp
+    (oSlot a W M R T e get m r fp) z xFalse xFalse
+theorem orReturn2 (a b : XByte) : OBound OSReturn (orBytes2 a b) oDrop orKeep (orPlan2 a b) :=
+  oSeal OSReturn (orBytes2 a b) oDrop orKeep (orPlan2 a b)
+    (oExact OSReturn (orBytes2 a b) orKeep (oThen (orAX a) (oThen (orDX b) (oThen orFrame orRet))) (OSReturn_two a b))
+    (fun (P : OStep -> Prop) (h : P (orPlan2 a b)) => h)

@@ -1,0 +1,60 @@
+import ObjectAddress
+
+# Source, not instruction spelling. One assigned location supplies
+# BOTH the read and the write of each serialized virtual register.
+inductive OWidth : XByte -> XByte -> XByte -> XByte -> OScale -> Prop where
+  | word : OWidth b03 b04 b00 b08 oEight
+  | byte : OWidth b08 b09 b00 b01 oOne
+  | half : OWidth b08 b09 b01 b02 oOne
+  | dword : OWidth b08 b09 b02 b04 oOne
+
+inductive OStatement : XByte -> OMap -> OMap -> OLayout -> XTape -> XTape -> XTape -> XTape -> OStep -> Prop where
+  | literal (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape) (a : XByte) (va : OVal) (wa : ODest)
+      (ha : OOperand mode f g a va wa) (n : XTape) (w : OWord n) :
+      OStatement mode f g lab limit idx next (oWire b00 a n xZero) (oConst wa n)
+  | add (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape)
+      (a b c : XByte) (va vb vc : OVal) (wa wb wc : ODest)
+      (ha : OOperand mode f g a va wa) (hb : OOperand mode f g b vb wb) (hc : OOperand mode f g c vc wc) :
+      OStatement mode f g lab limit idx next (oSmall b01 a b c) (oAdd wa vb vc)
+  | sub (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape)
+      (a b c : XByte) (va vb vc : OVal) (wa wb wc : ODest)
+      (ha : OOperand mode f g a va wa) (hb : OOperand mode f g b vb wb) (hc : OOperand mode f g c vc wc) :
+      OStatement mode f g lab limit idx next (oSmall b02 a b c) (oSub wa vb vc)
+  | load (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape) (rd wr arg width : XByte) (scale : OScale)
+      (h : OWidth rd wr arg width scale) (a b : XByte) (va vb : OVal) (wa wb : ODest)
+      (ha : OOperand mode f g a va wa) (hb : OOperand mode f g b vb wb) :
+      OStatement mode f g lab limit idx next (oSmall rd a b arg) (oLoad width scale wa vb)
+  | store (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape) (rd wr arg width : XByte) (scale : OScale)
+      (h : OWidth rd wr arg width scale) (a b : XByte) (va vb : OVal) (wa wb : ODest)
+      (ha : OOperand mode f g a va wa) (hb : OOperand mode f g b vb wb) :
+      OStatement mode f g lab limit idx next (oSmall wr a b arg) (oStore width scale va vb)
+  | fence (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape) :
+      OStatement mode f g lab limit idx next (oSmall b05 b00 b00 b00) oDrop
+  | branch (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape) (a : XByte) (va : OVal) (wa : ODest)
+      (ha : OOperand mode f g a va wa) (dir : XByte) (distance off : XTape)
+      (h : ODelta lab limit idx next dir distance off) :
+      OStatement mode f g lab limit idx next (oWire b06 a (oTiny dir) (oLong distance)) (oBranch va off)
+  | jump (mode : XByte) (f g : OMap) (lab : OLayout) (limit idx next : XTape) (dir : XByte) (distance off : XTape)
+      (h : ODelta lab limit idx next dir distance off) :
+      OStatement mode f g lab limit idx next (oWire b07 dir (oLong distance) xZero) (oJump off)
+
+# The outer descriptors are separate from the ISA. An eight-byte base
+# is an input, not a value guessed from the emitted object. A three-byte
+# result description gives the count followed by the selected operands.
+inductive OEntry : XByte -> XTape -> OStep -> Prop where
+  | direct (n : XTape) (h : OWord n) : OEntry b00 n (oeDirectPlan n)
+  | stack (n : XTape) (h : OWord n) : OEntry b01 n (oeSpillPlan n)
+
+inductive OLeave : XByte -> OMap -> OMap -> XTape -> OStep -> OStep -> Prop where
+  | direct0 (f g : OMap) : OLeave b00 f g (x3 b00 b00 b00) ogHide ogPlan0
+  | directAX (f g : OMap) (v : XByte) (h : ODHome f g v b00) :
+      OLeave b00 f g (x3 b01 v b00) ogHide ogPlan0
+  | direct1 (f g : OMap) (v a : XByte) (h : ODHome f g v a) (ha : OArg v a) :
+      OLeave b00 f g (x3 b01 v b00) ogHide (ogPlan1 a)
+  | direct2 (f g : OMap) (v w a b : XByte) (h : ODHome f g v a) (k : ODHome f g w b)
+      (ha : OArg v a) (hb : OArg w b) : OLeave b00 f g (x3 b02 v w) ogHide (ogPlan2 a b)
+  | stack0 (f g : OMap) : OLeave b01 f g (x3 b00 b00 b00) oDrop orPlan0
+  | stack1 (f g : OMap) (v a : XByte) (h : OSHome f g v a) :
+      OLeave b01 f g (x3 b01 v b00) orKeep (orPlan1 a)
+  | stack2 (f g : OMap) (v w a b : XByte) (h : OSHome f g v a) (k : OSHome f g w b) :
+      OLeave b01 f g (x3 b02 v w) orKeep (orPlan2 a b)

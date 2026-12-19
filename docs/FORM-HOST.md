@@ -102,7 +102,9 @@ the proof checker, the templates and the target ABI. They do not apply to
 arbitrary external assembly and linking after `--assembly`, or to the separate
 RV64 seed used for differential testing. The Form Kernel publisher separately
 checks the [linked x86-64 code](MACHINE-PROOFS.md#native-linked-x86-64) with
-Form. That does not reinstate missing source proofs for unverified inputs.
+Form and requires [whole-object execution proofs](MACHINE-PROOFS.md#native-scalar-sysv-objects)
+for four scalar leaves. Neither step reinstates missing source proofs for
+unverified inputs.
 
 Separately, [Target.check](../FormLang/Machine/Target.lean) checks canonical
 ISA rows against a scalar RV64 ELF or a named SysV object. On success,

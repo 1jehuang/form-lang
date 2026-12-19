@@ -96,12 +96,13 @@ bounds allow all five, but direct bounds still apply.
 Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
 It checks generated instructions in the supervisor and each Linux tool
 against the same build's source, and checks the entry, service and descriptor
-bytes separately. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
+bytes separately. It also builds and checks the four [scalar resident
+objects](MACHINE-PROOFS.md#native-scalar-sysv-objects). These objects do not
+form part of the supervisor text. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
 joins these code paths from the loaded entry under explicit fetch, ABI,
 memory and hardware conditions. It does not prove those conditions hold
 for every device, request or reachable state. A source pin protects the
-proof files and the quotation
-scripts, not the candidate ELF. A correct pin cannot substitute for a
+proof files and the quotation scripts, not the candidate ELF. A correct pin cannot substitute for a
 successful Form check. See [native byte proofs](MACHINE-PROOFS.md#native-linked-x86-64).
 This gate is in the host publisher, not in an invocation of the standalone
 guest builder. It does not verify arbitrary handwritten Linux code, system

@@ -1,7 +1,7 @@
 # Machine-code proofs
 
-Form checks **fetched execution from the loaded kernel entry** and
-**linked x86-64 statement traces** in the kernel build. The legacy checks cover additional targets and execution properties.
+Form checks **fetched execution from the loaded kernel entry** as well as
+**linked x86-64 statement traces and scalar SysV objects** in the kernel build. The legacy checks cover additional targets and execution properties.
 These are not a claim that Form already checks the entire proof chain.
 Rejection is not a proof of a compiler bug.
 
@@ -33,7 +33,7 @@ bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.
 python3 -B scripts/kernel/test_linked_bytes.py -v
 ```
 
-The two library commands check general rules. The next command applies them
+The library checks cover general rules. The driver then applies them
 to one real image. The publisher also checks ordinary code in the launcher,
 builder, packer, seal checker and probes; the longer build includes PortCode.
 A success count is a count of propositions, **not** of instructions, source
@@ -130,6 +130,53 @@ assembly or recover source obligations bypassed with `--unverified`. Neither
 the standalone guest builder nor an arbitrary external assembler invocation
 runs this host gate. The whole-machine results below that have not been
 ported remain open in Form.
+
+## Native scalar SysV objects
+
+Both kernel publishing paths compile Reset, Dispatch, Invoke and Ready
+and require [a whole-object witness](../scripts/kernel/machine/ObjectProduct.form)
+for each. These are the resident leaves, not inputs to the Linux-ABI
+supervisor. To check another small leaf:
+
+```sh
+d=$(mktemp -d)
+./form --kind form examples/double.form "$d/double.rows"
+./form --object double --return 2 examples/double.form "$d/double.o"
+bash scripts/kernel/machine/check.sh ./form object "$d/double.rows" "$d/double.o" double 0 2
+python3 -B scripts/kernel/test_object_bytes.py -v
+```
+
+The last three object arguments are the symbol, immediate memory base and
+result registers (`void`, one index or two comma-separated indices). The
+[envelope reader](../scripts/kernel/machine/ObjectFile.awk) checks the
+canonical relocatable, including section boundaries, padding and symbol.
+[Quotation](../scripts/kernel/machine/ObjectQuote.awk) proposes an assignment,
+row addresses and a decomposition of the literal ISA and text bytes. Form
+checks `objectLinked` against **both** tapes. A proposed home must agree with
+the read and write operands, the inverse map, arguments and results. A spill
+must use the signed slot displacement from the biased frame pointer. The
+[ordered suffix proof](../scripts/kernel/machine/ObjectBody.form) checks row
+widths, forward and backward displacements, fall-through, jumps to the end,
+and the result moves and RET. It cannot discard unreachable rows.
+
+[Each block](../scripts/kernel/machine/ObjectMachine.form) decodes according
+to its bytes and frame mode, not the desired result. The proof compares its
+live register, flag and memory effects with the allocated statement, including
+aliased operands, saturating subtraction, and word and subword accesses.
+[Execution](../scripts/kernel/machine/ObjectRuns.form) constructs the same
+sequence of byte fetches and a matching live output for every guarded source
+path. `oFromEntry` executes the prologue from the loaded entry before using the
+continuation. A visit is a block, not a hardware cycle.
+
+This is translation validation with a proof per product. It assumes faithful
+quotation and file reads, the Form checker, the word, memory and register
+operations, and a correctly loaded image. The source path is for the **allocated**
+program; a client must supply ABI, valid access, stack separation and live
+fetch conditions. This is not a proof of the allocator algorithm, the linker,
+concurrent memory ordering, or safety of every caller. The single-root checker
+can reject large objects at Form's resource limits. The standalone compiler's
+existing translation checks do not themselves run this host proof driver.
+The tests include raw opcode fixtures; they do not certify unverified source.
 
 ## Legacy reference checks
 

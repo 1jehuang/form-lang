@@ -1,0 +1,78 @@
+import ObjectPlan
+
+# R11 = fp, RAX = u, RCX = v. Only SUB carry reaches a flag consumer.
+# Other arithmetic flags are dead under oDrop.
+def oaImm (n : XTape) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (xLit W M T e n) v cf zf
+
+def oaRead (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (xRd W M T e b08 m (xAlu W M T e b01 fp (xLit W M T e (xS8 d)))) v cf zf
+
+def oaXor : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp u (xLit W M T e xZero) xFalse xTrue
+
+def oaPlus (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (xAlu W M T e b01 u (xRd W M T e b08 m (xAlu W M T e b01 fp (xLit W M T e (xS8 d))))) v xFalse xFalse
+
+def oaMinus (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  let rhs := (xRd W M T e b08 m (xAlu W M T e b01 fp (xLit W M T e (xS8 d))));
+  k m r sp pc base fp (xAlu W M T e b02 u rhs) v (xLt W M T e u rhs) xFalse
+
+def oaCmovb : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k m r sp pc base fp (cf W v u) v cf zf
+
+def oaWrite (d : XByte) : OStep := fun (W M R T : Type1) (e : XEnv W M T)
+    (get : OGet W R) (put : OPut W R) (k : OOut W M R T)
+    (m : M) (r : R) (sp pc base fp u v : W) (cf zf : XBit) =>
+  k (xWr W M T e b08 m (xAlu W M T e b01 fp (xLit W M T e (xS8 d))) u) r sp pc base fp u v cf zf
+
+def oaConstBytes (a : XByte) (n : XTape) : XTape :=
+  xJoin (x2 b48 bb8) (xJoin n (x4 b49 b89 b43 a))
+def oaConstRun (a : XByte) (n : XTape) : OStep :=
+  oThen (oaImm n) (oaWrite a)
+
+def oaAddBytes (a b c : XByte) : XTape :=
+  xJoin (x8 b49 b8b b43 b b49 b03 b43 c) (x4 b49 b89 b43 a)
+def oaAddRun (a b c : XByte) : OStep :=
+  oThen (oaRead b) (oThen (oaPlus c) (oaWrite a))
+
+def oaSubBytes (a b c : XByte) : XTape :=
+  xJoin (x6 b49 b8b b43 b b31 bc9)
+    (xJoin (x8 b49 b2b b43 c b48 b0f b42 bc1) (x4 b49 b89 b43 a))
+def oaSubRun (a b c : XByte) : OStep :=
+  oThen (oaRead b) (oThen oaXor (oThen (oaMinus c) (oThen oaCmovb (oaWrite a))))
+
+inductive OSMath : XTape -> OStep -> Prop where
+  | oaDecodeConst (a : XByte) (n : XTape) (h : OWord n) : OSMath (oaConstBytes a n) (oaConstRun a n)
+  | oaDecodeAdd (a b c : XByte) : OSMath (oaAddBytes a b c) (oaAddRun a b c)
+  | oaDecodeSub (a b c : XByte) : OSMath (oaSubBytes a b c) (oaSubRun a b c)
+
+theorem oaConst (a : XByte) (n : XTape) (h : OWord n) :
+    OBound OSMath (oaConstBytes a n) oDrop oDrop (oConst (oToSlot a) n) :=
+  oSeal OSMath (oaConstBytes a n) oDrop oDrop (oConst (oToSlot a) n)
+    (oExact OSMath (oaConstBytes a n) oDrop (oaConstRun a n) (OSMath_oaDecodeConst a n h))
+    (fun (P : OStep -> Prop) (yes : P (oConst (oToSlot a) n)) => yes)
+
+theorem oaAdd (a b c : XByte) :
+    OBound OSMath (oaAddBytes a b c) oDrop oDrop (oAdd (oToSlot a) (oSlot b) (oSlot c)) :=
+  oSeal OSMath (oaAddBytes a b c) oDrop oDrop (oAdd (oToSlot a) (oSlot b) (oSlot c))
+    (oExact OSMath (oaAddBytes a b c) oDrop (oaAddRun a b c) (OSMath_oaDecodeAdd a b c))
+    (fun (P : OStep -> Prop) (yes : P (oAdd (oToSlot a) (oSlot b) (oSlot c))) => yes)
+
+theorem oaSub (a b c : XByte) :
+    OBound OSMath (oaSubBytes a b c) oDrop oDrop (oSub (oToSlot a) (oSlot b) (oSlot c)) :=
+  oSeal OSMath (oaSubBytes a b c) oDrop oDrop (oSub (oToSlot a) (oSlot b) (oSlot c))
+    (oExact OSMath (oaSubBytes a b c) oDrop (oaSubRun a b c) (OSMath_oaDecodeSub a b c))
+    (fun (P : OStep -> Prop) (yes : P (oSub (oToSlot a) (oSlot b) (oSlot c))) => yes)
