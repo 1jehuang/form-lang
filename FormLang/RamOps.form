@@ -514,3 +514,51 @@ theorem boot_ready (B C W Cap K : Nat) (m : Nat -> Nat) (wide : RmFits W m) (z :
     (rep_init B C W Cap (rmFill m K rmZero four) (zero_fits W m wide z K four) small)
     (@and_intro (KValid Cap tlnil) (RmCache B K (rmBoot K C B m) tlnil) (valid_empty Cap)
       (fun (i : Param) (nz : Not (Eq Nat (rmBoot K C B m (add K (rmPIdx i))) zero)) => nz (boot_clear K C B m kc i) (KRef B tlnil (rmBoot K C B m (add K (rmPIdx i))) (keparam i))))
+
+# Lean execute_reject: a rejected run leaves memory unchanged and was either
+# short of fuel or a fresh table with no pool room.
+def RmRejWhy (B T C Cap L : Nat) (m : Nat -> Nat) (P : TL) (u : Table) (f : Nat) : Prop :=
+  Or (Same (leb (rmRequired m T C B Cap) f) no) (And (Same (leb (succ (tidx P u)) (tlen P)) no) (Same (leb (kAddrG B (tlen P)) L) no))
+theorem out_mem_none (m r : Nat -> Nat) (e : Eq RmOut (rmout m nnone) (rmout r nnone)) : Eq (Nat -> Nat) r m :=
+  @eq_symm (Nat -> Nat) m r (@eq_congr RmOut (Nat -> Nat) (rmout m nnone) (rmout r nnone) rmMem e)
+theorem expand_some_none (T C B : Nat) (m r : Nat -> Nat) (P Q : TL) (a : Nat) (X : Prop) (e : Eq RmOut (rmExpand T C B m P (psome Q a)) (rmout r nnone)) : X :=
+  no_some_none a X (@eq_congr RmOut NOpt (rmExpand T C B m P (psome Q a)) (rmout r nnone) rmPtr e)
+theorem expand_at (T C B : Nat) (m r : Nat -> Nat) (P : TL) (o v : POpt) (ei : Eq POpt o v) (e : Eq RmOut (rmExpand T C B m P o) (rmout r nnone)) : Eq RmOut (rmExpand T C B m P v) (rmout r nnone) :=
+  @eq_subst POpt o v (fun (z : POpt) => Eq RmOut (rmExpand T C B m P z) (rmout r nnone)) ei e
+theorem execute_reject (B T C W Cap L : Nat) (m r : Nat -> Nat) (P : TL) (u : Table) (f : Nat) (rep : RmRep B C W Cap m P) (tmp : RmBlock m T u)
+    (ran : Eq RmOut (rmExecute T C B Cap L m f) (rmout r nnone)) : And (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f) :=
+  (fun (rp : Eq RmOut (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmout r nnone)) =>
+    bit_cases (leb (rmRequired m T C B Cap) f) (And (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f))
+      (fun (y1 : Same (leb (rmRequired m T C B Cap) f) yes) =>
+        (fun (ex : Eq RmOut (rmExpand T C B m P (intern L B P u)) (rmout r nnone)) =>
+          bit_cases (leb (succ (tidx P u)) (tlen P)) (And (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f))
+            (fun (y2 : Same (leb (succ (tidx P u)) (tlen P)) yes) =>
+              expand_some_none T C B m r P P (kAddrG B (tidx P u)) (And (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f))
+                (expand_at T C B m r P (intern L B P u) (psome P (kAddrG B (tidx P u)))
+                  (pick_t POpt (leb (succ (tidx P u)) (tlen P)) (psome P (kAddrG B (tidx P u))) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) y2) ex))
+            (fun (n2 : Same (leb (succ (tidx P u)) (tlen P)) no) =>
+              (fun (ex2 : Eq RmOut (rmExpand T C B m P (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone)) (rmout r nnone)) =>
+                bit_cases (leb (kAddrG B (tlen P)) L) (And (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f))
+                  (fun (y3 : Same (leb (kAddrG B (tlen P)) L) yes) =>
+                    expand_some_none T C B m r P (tsnoc P u) (kAddrG B (tlen P)) (And (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f))
+                      (expand_at T C B m r P (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) (psome (tsnoc P u) (kAddrG B (tlen P)))
+                        (pick_t POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone y3) ex2))
+                  (fun (n3 : Same (leb (kAddrG B (tlen P)) L) no) =>
+                    @and_intro (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f)
+                      (out_mem_none m r (expand_at T C B m r P (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) pnone
+                        (pick_f POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone n3) ex2))
+                      (@or_inr (Same (leb (rmRequired m T C B Cap) f) no) (And (Same (leb (succ (tidx P u)) (tlen P)) no) (Same (leb (kAddrG B (tlen P)) L) no))
+                        (@and_intro (Same (leb (succ (tidx P u)) (tlen P)) no) (Same (leb (kAddrG B (tlen P)) L) no) n2 n3))))
+              (expand_at T C B m r P (intern L B P u) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone)
+                (pick_f POpt (leb (succ (tidx P u)) (tlen P)) (psome P (kAddrG B (tidx P u))) (pick POpt (leb (kAddrG B (tlen P)) L) (psome (tsnoc P u) (kAddrG B (tlen P))) pnone) n2) ex)))
+        (@eq_trans RmOut (rmExpand T C B m P (intern L B P u)) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmout r nnone)
+          (@eq_symm RmOut (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmExpand T C B m P (intern L B P u))
+            (pick_t RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone) y1)) rp))
+      (fun (n1 : Same (leb (rmRequired m T C B Cap) f) no) =>
+        @and_intro (Eq (Nat -> Nat) r m) (RmRejWhy B T C Cap L m P u f)
+          (out_mem_none m r (@eq_trans RmOut (rmout m nnone) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmout r nnone)
+            (@eq_symm RmOut (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmout m nnone)
+              (pick_f RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone) n1)) rp))
+          (@or_inl (Same (leb (rmRequired m T C B Cap) f) no) (And (Same (leb (succ (tidx P u)) (tlen P)) no) (Same (leb (kAddrG B (tlen P)) L) no)) n1)))
+  (@eq_trans RmOut (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (rmExecute T C B Cap L m f) (rmout r nnone)
+    (@eq_symm RmOut (rmExecute T C B Cap L m f) (pick RmOut (leb (rmRequired m T C B Cap) f) (rmExpand T C B m P (intern L B P u)) (rmout m nnone)) (execute_eq B T C W Cap L m P u rep tmp f)) ran)
