@@ -1,0 +1,66 @@
+import PList
+
+# Port of Experiments/MyersSimd.lean: the typed SIMD instruction buffer, the
+# Sys-staged builder (msSysStep/msSysLoop) and the register-level asm program
+# (msAsmStep/msAsmLoop). Reg, Fin 64, slots are Nat; Bool is Bit. Lean's Builder
+# (StateT (Array Op) over Sys = StateM Gen) is modeled by its only observable
+# state: Gen.next (Sys.fresh) and the Op array; Gen.code is never read by build.
+# temp is written in continuation style (do-notation bind); its panic branch
+# returns Lean's default Fin 16, zero.
+# PROVED: same_step (ms_same_step), same_vector_code (ms_same_vector_code).
+# NOT PORTED (no theorem mentions them): execOp/State/Loop.eval semantics;
+# NON-PORT: String/IO lower, render, emit, mnemonic.
+def msSBin : Type := %type
+def msBand : msSBin := %ctor
+def msBor : msSBin := %ctor
+def msBxor : msSBin := %ctor
+def msAndNot : msSBin := %ctor
+def msPlus : msSBin := %ctor
+def msSOp : Type := %type
+def msOnes : Nat -> msSOp := %ctor
+def msMov : Nat -> Nat -> msSOp := %ctor
+def msBin : msSBin -> Nat -> Nat -> Nat -> msSOp := %ctor
+def msShr : Nat -> Nat -> Nat -> msSOp := %ctor
+def msLookup : Nat -> Bit -> msSOp := %ctor
+def msReadCarry : Nat -> Nat -> msSOp := %ctor
+def msWriteCarry : Nat -> Nat -> msSOp := %ctor
+def msAdvance : msSOp := %ctor
+def msOutput : Nat -> Nat -> msSOp := %ctor
+def msSLoop : Type := %type
+def msMkLoop : List msSOp -> List msSOp -> List msSOp -> msSLoop := %ctor
+def msSt : Type := Prod Nat (List msSOp)
+def msNine : Nat := succ eight
+def msTen : Nat := succ msNine
+def ms13 : Nat := succ (succ (succ msTen))
+def ms14 : Nat := succ ms13
+def ms15 : Nat := succ ms14
+def ms63 : Nat := pred (mul eight eight)
+def msPutOp : msSOp -> msSt -> msSt := fun (op : msSOp) (s : msSt) => pair Nat (List msSOp) (fst Nat (List msSOp) s) (append msSOp (snd Nat (List msSOp) s) (consL msSOp op (nilL msSOp)))
+def msSRun : List (msSt -> msSt) -> msSt -> msSt := fun (l : List (msSt -> msSt)) => lrec (msSt -> msSt) (fun (l : List (msSt -> msSt)) => msSt -> msSt) (fun (s : msSt) => s)
+  (fun (f : msSt -> msSt) (fs : List (msSt -> msSt)) (r : msSt -> msSt) (s : msSt) => r (f s)) l
+def msSId : msSt -> msSt := fun (s : msSt) => s
+def msSTemp : (Nat -> msSt -> msSt) -> msSt -> msSt := fun (k : Nat -> msSt -> msSt) (s : msSt) =>
+  k (pick Nat (leb (succ (fst Nat (List msSOp) s)) msNine) (fst Nat (List msSOp) s) zero) (pair Nat (List msSOp) (succ (fst Nat (List msSOp) s)) (snd Nat (List msSOp) s))
+def msSBuild : (msSt -> msSt) -> List msSOp := fun (p : msSt -> msSt) => snd Nat (List msSOp) (p (pair Nat (List msSOp) two (nilL msSOp)))
+def msSAssign : Nat -> msSBin -> Nat -> Nat -> msSt -> msSt := fun (d : Nat) (f : msSBin) (a b : Nat) => msPutOp (msBin f d a b)
+def msSysStep : Bit -> Bit -> Bit -> msSt -> msSt := fun (first last second : Bit) =>
+  (fun (pv mv : Nat) =>
+    msSTemp (fun (eq : Nat) => msSTemp (fun (xv : Nat) => msSTemp (fun (xh : Nat) => msSTemp (fun (mh : Nat) => msSTemp (fun (ph : Nat) =>
+      (msSRun (consL (msSt -> msSt) (msPutOp (msLookup eq second)) (consL (msSt -> msSt) (msSAssign xv msBor eq mv) (consL (msSt -> msSt) (pick (msSt -> msSt) first msSId (msSRun (consL (msSt -> msSt) (msPutOp (msReadCarry ms14 zero)) (consL (msSt -> msSt) (msPutOp (msReadCarry ms13 one)) (consL (msSt -> msSt) (msPutOp (msShr ms14 ms14 ms63)) (consL (msSt -> msSt) (msPutOp (msShr ms13 ms13 ms63)) (consL (msSt -> msSt) (msSAssign eq msBor eq ms13) (nilL (msSt -> msSt))))))))) (consL (msSt -> msSt) (msSAssign mh msBand eq pv) (consL (msSt -> msSt) (msSAssign ph msBor pv eq) (consL (msSt -> msSt) (msSAssign xh msPlus mh pv) (consL (msSt -> msSt) (pick (msSt -> msSt) last (msSRun (consL (msSt -> msSt) (msSAssign mh msAndNot eq pv) (consL (msSt -> msSt) (msSAssign ph msBor ph xh) (consL (msSt -> msSt) (msSAssign mh msBxor mh xh) (consL (msSt -> msSt) (msSAssign ph msAndNot mv ph) (consL (msSt -> msSt) (msSAssign ph msPlus ph ph) (nilL (msSt -> msSt)))))))) (msSRun (consL (msSt -> msSt) (msSAssign ph msBor ph xh) (consL (msSt -> msSt) (msSAssign xh msAndNot xh pv) (consL (msSt -> msSt) (msSAssign ph msAndNot mv ph) (consL (msSt -> msSt) (msSAssign mh msBor mh xh) (consL (msSt -> msSt) (msPutOp (msWriteCarry zero ph)) (consL (msSt -> msSt) (msPutOp (msWriteCarry one mh)) (consL (msSt -> msSt) (msSAssign ph msPlus ph ph) (consL (msSt -> msSt) (msSAssign mh msPlus mh mh) (nilL (msSt -> msSt)))))))))))) (consL (msSt -> msSt) (pick (msSt -> msSt) first msSId (msSRun (consL (msSt -> msSt) (msSAssign ph msBor ph ms14) (consL (msSt -> msSt) (msSAssign mh msBor mh ms13) (nilL (msSt -> msSt)))))) (consL (msSt -> msSt) (msSAssign mv msAndNot ph xv) (consL (msSt -> msSt) (msSAssign pv msAndNot mh xv) (consL (msSt -> msSt) (msSAssign pv msAndNot pv ph) (consL (msSt -> msSt) (pick (msSt -> msSt) (andB first last) msSId (msPutOp (msAdvance))) (nilL (msSt -> msSt)))))))))))))))))))))
+  (pick Nat second msNine zero) (pick Nat second msTen one)
+def msSysLoop : Bit -> Bit -> Bit -> msSLoop := fun (paired first last : Bit) =>
+  msMkLoop (msSBuild (msSRun (consL (msSt -> msSt) (msPutOp (msOnes ms15)) (consL (msSt -> msSt) (msPutOp (msMov zero ms15)) (consL (msSt -> msSt) (msSAssign one msBxor one one) (consL (msSt -> msSt) (msPutOp (msShr ms14 ms15 ms63)) (consL (msSt -> msSt) (pick (msSt -> msSt) paired (msSRun (consL (msSt -> msSt) (msPutOp (msMov msNine zero)) (consL (msSt -> msSt) (msPutOp (msMov msTen one)) (nilL (msSt -> msSt))))) msSId) (nilL (msSt -> msSt)))))))))
+    (append msSOp (msSBuild (msSysStep first last no)) (pick (List msSOp) paired (msSBuild (msSysStep first last yes)) (nilL msSOp)))
+    (msSBuild (msSRun (consL (msSt -> msSt) (msPutOp (msOutput zero zero)) (consL (msSt -> msSt) (msPutOp (msOutput one one)) (consL (msSt -> msSt) (pick (msSt -> msSt) paired (msSRun (consL (msSt -> msSt) (msPutOp (msOutput two msNine)) (consL (msSt -> msSt) (msPutOp (msOutput three msTen)) (nilL (msSt -> msSt))))) msSId) (nilL (msSt -> msSt)))))))
+def msAsmStep : Bit -> Bit -> Bit -> List msSOp := fun (first last second : Bit) =>
+  (fun (p m : Nat) =>
+    (append msSOp (consL msSOp (msLookup two second) (consL msSOp (msBin msBor three two m) (nilL msSOp))) (append msSOp (pick (List msSOp) first (nilL msSOp) (consL msSOp (msReadCarry ms14 zero) (consL msSOp (msReadCarry ms13 one) (consL msSOp (msShr ms14 ms14 ms63) (consL msSOp (msShr ms13 ms13 ms63) (consL msSOp (msBin msBor two two ms13) (nilL msSOp))))))) (append msSOp (consL msSOp (msBin msBand five two p) (consL msSOp (msBin msBor six p two) (consL msSOp (msBin msPlus four five p) (nilL msSOp)))) (append msSOp (pick (List msSOp) last (consL msSOp (msBin msAndNot five two p) (consL msSOp (msBin msBor six six four) (consL msSOp (msBin msBxor five five four) (consL msSOp (msBin msAndNot six m six) (consL msSOp (msBin msPlus six six six) (nilL msSOp)))))) (consL msSOp (msBin msBor six six four) (consL msSOp (msBin msAndNot four four p) (consL msSOp (msBin msAndNot six m six) (consL msSOp (msBin msBor five five four) (consL msSOp (msWriteCarry zero six) (consL msSOp (msWriteCarry one five) (consL msSOp (msBin msPlus six six six) (consL msSOp (msBin msPlus five five five) (nilL msSOp)))))))))) (append msSOp (pick (List msSOp) first (nilL msSOp) (consL msSOp (msBin msBor six six ms14) (consL msSOp (msBin msBor five five ms13) (nilL msSOp)))) (append msSOp (consL msSOp (msBin msAndNot m six three) (consL msSOp (msBin msAndNot p five three) (consL msSOp (msBin msAndNot p p six) (nilL msSOp)))) (pick (List msSOp) (andB first last) (nilL msSOp) (consL msSOp msAdvance (nilL msSOp))))))))))
+  (pick Nat second msNine zero) (pick Nat second msTen one)
+def msAsmLoop : Bit -> Bit -> Bit -> msSLoop := fun (paired first last : Bit) =>
+  msMkLoop (append msSOp (consL msSOp (msOnes ms15) (consL msSOp (msMov zero ms15) (consL msSOp (msBin msBxor one one one) (consL msSOp (msShr ms14 ms15 ms63) (nilL msSOp))))) (pick (List msSOp) paired (consL msSOp (msMov msNine zero) (consL msSOp (msMov msTen one) (nilL msSOp))) (nilL msSOp)))
+    (append msSOp (msAsmStep first last no) (pick (List msSOp) paired (msAsmStep first last yes) (nilL msSOp)))
+    (append msSOp (consL msSOp (msOutput zero zero) (consL msSOp (msOutput one one) (nilL msSOp))) (pick (List msSOp) paired (consL msSOp (msOutput two msNine) (consL msSOp (msOutput three msTen) (nilL msSOp))) (nilL msSOp)))
+theorem ms_same_step : forall (first last second : Bit), Eq (List msSOp) (msSBuild (msSysStep first last second)) (msAsmStep first last second) :=
+  bitInd (fun (a : Bit) => forall (b c : Bit), Eq (List msSOp) (msSBuild (msSysStep a b c)) (msAsmStep a b c)) (bitInd (fun (b : Bit) => forall (c : Bit), Eq (List msSOp) (msSBuild (msSysStep yes b c)) (msAsmStep yes b c)) (bitInd (fun (c : Bit) => Eq (List msSOp) (msSBuild (msSysStep yes yes c)) (msAsmStep yes yes c)) (eq_refl (msAsmStep yes yes yes)) (eq_refl (msAsmStep yes yes no))) (bitInd (fun (c : Bit) => Eq (List msSOp) (msSBuild (msSysStep yes no c)) (msAsmStep yes no c)) (eq_refl (msAsmStep yes no yes)) (eq_refl (msAsmStep yes no no)))) (bitInd (fun (b : Bit) => forall (c : Bit), Eq (List msSOp) (msSBuild (msSysStep no b c)) (msAsmStep no b c)) (bitInd (fun (c : Bit) => Eq (List msSOp) (msSBuild (msSysStep no yes c)) (msAsmStep no yes c)) (eq_refl (msAsmStep no yes yes)) (eq_refl (msAsmStep no yes no))) (bitInd (fun (c : Bit) => Eq (List msSOp) (msSBuild (msSysStep no no c)) (msAsmStep no no c)) (eq_refl (msAsmStep no no yes)) (eq_refl (msAsmStep no no no))))
+theorem ms_same_vector_code : forall (paired first last : Bit), Eq msSLoop (msSysLoop paired first last) (msAsmLoop paired first last) :=
+  bitInd (fun (a : Bit) => forall (b c : Bit), Eq msSLoop (msSysLoop a b c) (msAsmLoop a b c)) (bitInd (fun (b : Bit) => forall (c : Bit), Eq msSLoop (msSysLoop yes b c) (msAsmLoop yes b c)) (bitInd (fun (c : Bit) => Eq msSLoop (msSysLoop yes yes c) (msAsmLoop yes yes c)) (eq_refl (msAsmLoop yes yes yes)) (eq_refl (msAsmLoop yes yes no))) (bitInd (fun (c : Bit) => Eq msSLoop (msSysLoop yes no c) (msAsmLoop yes no c)) (eq_refl (msAsmLoop yes no yes)) (eq_refl (msAsmLoop yes no no)))) (bitInd (fun (b : Bit) => forall (c : Bit), Eq msSLoop (msSysLoop no b c) (msAsmLoop no b c)) (bitInd (fun (c : Bit) => Eq msSLoop (msSysLoop no yes c) (msAsmLoop no yes c)) (eq_refl (msAsmLoop no yes yes)) (eq_refl (msAsmLoop no yes no))) (bitInd (fun (c : Bit) => Eq msSLoop (msSysLoop no no c) (msAsmLoop no no c)) (eq_refl (msAsmLoop no no yes)) (eq_refl (msAsmLoop no no no))))
