@@ -5,7 +5,7 @@ import FormLang.Backend.X64ShippedAccept
 /-! Non-vacuity of `ServicePilotOnly.check` and tenant B `Ready` from pilot-only checks.
 
 (1) `witness`: a sparse 0x18000-byte image holding exactly the bytes of the
-real `pilot.elf` (`~/.jcode/scratch/mail-boot.EnIOw71H/pilot.elf`, 106192 bytes)
+106192-byte `pilot.elf` embedded in `ServicePilotWitnessElf.lean`
 that `ServicePilotOnly.check` reads, zero elsewhere:
 `0x1310..0x1383` (PublishB call site, resume setup, restore bytes),
 `0x140f..0x1506` (Enter), the first 40 bytes of the 8 page tables
