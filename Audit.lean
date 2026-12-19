@@ -648,6 +648,15 @@ open FormLang
 #print axioms FormLang.Backend.X64.UserLink.tight_owns
 #print axioms FormLang.Backend.X64.UserLink.missing_invalid
 #print axioms FormLang.Backend.X64.UserLink.first_fault
+#print axioms FormLang.Backend.X64.UserLink.snapshot_some_iff
+#print axioms FormLang.Backend.X64.UserLink.snapshot_none_iff
+#print axioms FormLang.Backend.X64.UserLink.snapshot_some_iff_xlate
+#print axioms FormLang.Backend.X64.UserLink.walk_same_page
+#print axioms FormLang.Backend.X64.UserLink.copied_lane
+#print axioms FormLang.Backend.X64.UserLink.resolve_word
+#print axioms FormLang.Backend.X64.UserLink.snapshot_span
+#print axioms FormLang.Backend.X64.UserLink.snapshot_denied
+#print axioms FormLang.Backend.X64.UserLink.paged
 #print axioms FormLang.Sys.X86Ctl.ring3_gp
 #print axioms FormLang.Sys.X86Ctl.wrcr3_pcid
 #print axioms FormLang.Sys.X86Ctl.wrcr3_nopcid_full

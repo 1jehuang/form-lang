@@ -59,5 +59,5 @@ for m in notable land; do
 done
 
 # Validate the linked text and fixup spans, not just relocatable objects.
-lake build FormLang.Backend.X64UserCopySafety
+lake build FormLang.Backend.X64UserCopyPaged
 python3 -B "$src/check_user_link.py" "$O"
