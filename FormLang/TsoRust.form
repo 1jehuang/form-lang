@@ -1,0 +1,163 @@
+import Tso
+
+# M4.4: Rust atomic instruction selection on x86-64 (port of FormLang/Sys/TsoRust.lean).
+# `Contract sc emit` is the ledger assumption: the actual code, projected to TOp,
+# equals the model lowering block by block (exact trace equality). Scope and
+# caveats are as in docs/M4-RUST-ATOMICS.md. Cost is deliberately zero.
+
+# Orders, indexed by operation so invalid combinations cannot occur.
+def LoadOrder : Type := %type
+def lrelaxed : LoadOrder := %ctor
+def lacquire : LoadOrder := %ctor
+def lseqCst : LoadOrder := %ctor
+def StoreOrder : Type := %type
+def srelaxed : StoreOrder := %ctor
+def srelease : StoreOrder := %ctor
+def sseqCst : StoreOrder := %ctor
+def storeRec : forall (C : StoreOrder -> Type), C srelaxed -> C srelease -> C sseqCst -> forall (o : StoreOrder), C o := %rec
+def RmwOrder : Type := %type
+def rrelaxed : RmwOrder := %ctor
+def racquire : RmwOrder := %ctor
+def rrelease : RmwOrder := %ctor
+def racqRel : RmwOrder := %ctor
+def rseqCst : RmwOrder := %ctor
+def FenceOrder : Type := %type
+def facquire : FenceOrder := %ctor
+def frelease : FenceOrder := %ctor
+def facqRel : FenceOrder := %ctor
+def fseqCst : FenceOrder := %ctor
+def fenceRec : forall (C : FenceOrder -> Type), C facquire -> C frelease -> C facqRel -> C fseqCst -> forall (o : FenceOrder), C o := %rec
+def ScStore : Type := %type
+def exchange : ScStore := %ctor
+def movFence : ScStore := %ctor
+def scRec : forall (C : ScStore -> Type), C exchange -> C movFence -> forall (s : ScStore), C s := %rec
+def scInd : forall (C : ScStore -> Prop), C exchange -> C movFence -> forall (s : ScStore), C s := %rec
+
+def Atomic : Type := %type
+def aload : LoadOrder -> Nat -> Nat -> Atomic := %ctor
+def astore : StoreOrder -> Nat -> Nat -> Nat -> Atomic := %ctor
+def aswap : RmwOrder -> Nat -> Nat -> Nat -> Atomic := %ctor
+def acas : RmwOrder -> LoadOrder -> Nat -> Nat -> Nat -> Nat -> Atomic := %ctor
+def afetchAdd : RmwOrder -> Nat -> Nat -> Nat -> Atomic := %ctor
+def afence : FenceOrder -> Atomic := %ctor
+def atomicRec : forall (C : Atomic -> Type),
+  (forall (o : LoadOrder) (d a : Nat), C (aload o d a)) ->
+  (forall (o : StoreOrder) (a s t : Nat), C (astore o a s t)) ->
+  (forall (o : RmwOrder) (d a s : Nat), C (aswap o d a s)) ->
+  (forall (o : RmwOrder) (f : LoadOrder) (d a e n : Nat), C (acas o f d a e n)) ->
+  (forall (o : RmwOrder) (d a s : Nat), C (afetchAdd o d a s)) ->
+  (forall (o : FenceOrder), C (afence o)) ->
+  forall (x : Atomic), C x := %rec
+
+# One block of atomics and a list of per-thread blocks.
+def AList : Type := %type
+def anil : AList := %ctor
+def acons : Atomic -> AList -> AList := %ctor
+def alistRec : forall (C : AList -> Type), C anil -> (forall (h : Atomic) (t : AList), C t -> C (acons h t)) -> forall (l : AList), C l := %rec
+def aappend : AList -> AList -> AList := fun (l k : AList) => alistRec (fun (x : AList) => AList) k (fun (h : Atomic) (t r : AList) => acons h r) l
+def Blocks : Type := %type
+def bknil : Blocks := %ctor
+def bkcons : AList -> Blocks -> Blocks := %ctor
+def blocksInd : forall (C : Blocks -> Prop), C bknil -> (forall (h : AList) (t : Blocks), C t -> C (bkcons h t)) -> forall (l : Blocks), C l := %rec
+def blocksRec : forall (C : Blocks -> Type), C bknil -> (forall (h : AList) (t : Blocks), C t -> C (bkcons h t)) -> forall (l : Blocks), C l := %rec
+
+# Store lowering for a given SeqCst-store strategy.
+def lowerStore : ScStore -> StoreOrder -> Nat -> Nat -> Nat -> Ops := fun (sc : ScStore) (o : StoreOrder) (a s t : Nat) =>
+  storeRec (fun (x : StoreOrder) => Ops) (ops1 (basic (st a s))) (ops1 (basic (st a s)))
+    (scRec (fun (x : ScStore) => Ops) (ops1 (xchg t a s)) (ops2 (basic (st a s)) mfence) sc) o
+def lowerWith : (StoreOrder -> Nat -> Nat -> Nat -> Ops) -> Atomic -> Ops := fun (ls : StoreOrder -> Nat -> Nat -> Nat -> Ops) (x : Atomic) =>
+  atomicRec (fun (y : Atomic) => Ops)
+    (fun (o : LoadOrder) (d a : Nat) => ops1 (basic (ld d a)))
+    ls
+    (fun (o : RmwOrder) (d a s : Nat) => ops1 (xchg d a s))
+    (fun (o : RmwOrder) (f : LoadOrder) (d a e n : Nat) => ops1 (cmpxchg d a e n))
+    (fun (o : RmwOrder) (d a s : Nat) => ops1 (xadd d a s))
+    (fun (o : FenceOrder) => fenceRec (fun (z : FenceOrder) => Ops) onil onil onil (ops1 mfence) o) x
+def lower : ScStore -> Atomic -> Ops := fun (sc : ScStore) => lowerWith (lowerStore sc)
+def flatWith : (Atomic -> Ops) -> AList -> Ops := fun (f : Atomic -> Ops) (l : AList) =>
+  alistRec (fun (x : AList) => Ops) onil (fun (h : Atomic) (t : AList) (r : Ops) => oappend (f h) r) l
+
+def Emitter : Type := AList -> Ops
+def model : ScStore -> AList -> Ops := fun (sc : ScStore) => flatWith (lower sc)
+def progsOf : (AList -> Ops) -> Blocks -> Progs := fun (e : AList -> Ops) (l : Blocks) =>
+  blocksRec (fun (x : Blocks) => Progs) pnil (fun (h : AList) (t : Blocks) (r : Progs) => pcons (e h) r) l
+
+# The ledger entry: projected rustc output equals the model, block by block.
+def Contract : ScStore -> (AList -> Ops) -> Prop := fun (sc : ScStore) (emit : AList -> Ops) =>
+  forall (b : AList), Eq Ops (emit b) (model sc b)
+
+theorem progs_eq (sc : ScStore) (emit : AList -> Ops) (h : Contract sc emit) : forall (ts : Blocks), Eq Progs (progsOf emit ts) (progsOf (model sc) ts) :=
+  blocksInd (fun (ts : Blocks) => Eq Progs (progsOf emit ts) (progsOf (model sc) ts))
+    (eq_refl pnil)
+    (fun (b : AList) (t : Blocks) (ih : Eq Progs (progsOf emit t) (progsOf (model sc) t)) =>
+      @eq_subst Ops (emit b) (model sc b) (fun (q : Ops) => Eq Progs (pcons (emit b) (progsOf emit t)) (pcons q (progsOf (model sc) t))) (h b)
+        (@eq_congr Progs Progs (progsOf emit t) (progsOf (model sc) t) (fun (r : Progs) => pcons (emit b) r) ih))
+
+# Transfer any reachable-state property without changing the TSO scheduler.
+theorem reach_claim (sc : ScStore) (emit : AList -> Ops) (h : Contract sc emit) (ts : Blocks) (d : Cfg) :
+    Iff (Reach (init (progsOf emit ts)) d) (Reach (init (progsOf (model sc) ts)) d) :=
+  @and_intro (Reach (init (progsOf emit ts)) d -> Reach (init (progsOf (model sc) ts)) d) (Reach (init (progsOf (model sc) ts)) d -> Reach (init (progsOf emit ts)) d)
+    (fun (r : Reach (init (progsOf emit ts)) d) => @eq_subst Progs (progsOf emit ts) (progsOf (model sc) ts) (fun (p : Progs) => Reach (init p) d) (progs_eq sc emit h ts) r)
+    (fun (r : Reach (init (progsOf (model sc) ts)) d) => @eq_subst Progs (progsOf (model sc) ts) (progsOf emit ts) (fun (p : Progs) => Reach (init p) d) (@eq_symm Progs (progsOf emit ts) (progsOf (model sc) ts) (progs_eq sc emit h ts)) r)
+
+# Every supported RMW waits for a drained buffer, even on CAS failure.
+def Blocked : TOp -> Prop := fun (i : TOp) => forall (r : Heap) (a v : Nat) (b : Buf) (m : Heap), Eq Res (exec1 i r (bcons a v b) m) rnone
+theorem rmw_blocked (sc : ScStore) (o : RmwOrder) (f : LoadOrder) (d a s e : Nat) :
+    And (And (Eq Ops (lower sc (aswap o d a s)) (ops1 (xchg d a s))) (Blocked (xchg d a s)))
+      (And (And (Eq Ops (lower sc (acas o f d a e s)) (ops1 (cmpxchg d a e s))) (Blocked (cmpxchg d a e s)))
+           (And (Eq Ops (lower sc (afetchAdd o d a s)) (ops1 (xadd d a s))) (Blocked (xadd d a s)))) :=
+  @and_intro (And (Eq Ops (lower sc (aswap o d a s)) (ops1 (xchg d a s))) (Blocked (xchg d a s)))
+    (And (And (Eq Ops (lower sc (acas o f d a e s)) (ops1 (cmpxchg d a e s))) (Blocked (cmpxchg d a e s)))
+         (And (Eq Ops (lower sc (afetchAdd o d a s)) (ops1 (xadd d a s))) (Blocked (xadd d a s))))
+    (@and_intro (Eq Ops (lower sc (aswap o d a s)) (ops1 (xchg d a s))) (Blocked (xchg d a s)) (eq_refl (ops1 (xchg d a s)))
+      (fun (r : Heap) (a2 v : Nat) (b : Buf) (m : Heap) => eq_refl rnone))
+    (@and_intro (And (Eq Ops (lower sc (acas o f d a e s)) (ops1 (cmpxchg d a e s))) (Blocked (cmpxchg d a e s)))
+      (And (Eq Ops (lower sc (afetchAdd o d a s)) (ops1 (xadd d a s))) (Blocked (xadd d a s)))
+      (@and_intro (Eq Ops (lower sc (acas o f d a e s)) (ops1 (cmpxchg d a e s))) (Blocked (cmpxchg d a e s)) (eq_refl (ops1 (cmpxchg d a e s)))
+        (fun (r : Heap) (a2 v : Nat) (b : Buf) (m : Heap) => eq_refl rnone))
+      (@and_intro (Eq Ops (lower sc (afetchAdd o d a s)) (ops1 (xadd d a s))) (Blocked (xadd d a s)) (eq_refl (ops1 (xadd d a s)))
+        (fun (r : Heap) (a2 v : Nat) (b : Buf) (m : Heap) => eq_refl rnone)))
+
+# CAS failure returns the observed value and leaves shared memory unchanged.
+def CasG : Heap -> Nat -> Nat -> Heap -> Bit -> Prop := fun (r : Heap) (d a : Nat) (m : Heap) (c : Bit) => forall (u : Heap),
+  (Holds c -> Falsity) -> Eq Res (retire bnil (rsome (upd r d (m (r a))) bnil (pick Heap c u m))) (rsome (upd r d (m (r a))) bnil m)
+theorem cas_failure (sc : ScStore) (o : RmwOrder) (f : LoadOrder) (d a e n : Nat) (r m : Heap) (hne : Not (EqNat (m (r a)) (r e))) :
+    And (Eq Ops (lower sc (acas o f d a e n)) (ops1 (cmpxchg d a e n)))
+        (Eq Res (exec1 (cmpxchg d a e n) r bnil m) (rsome (upd r d (m (r a))) bnil m)) :=
+  @and_intro (Eq Ops (lower sc (acas o f d a e n)) (ops1 (cmpxchg d a e n)))
+    (Eq Res (exec1 (cmpxchg d a e n) r bnil m) (rsome (upd r d (m (r a))) bnil m))
+    (eq_refl (ops1 (cmpxchg d a e n)))
+    (bitInd (CasG r d a m)
+      (fun (u : Heap) (k : Holds yes -> Falsity) => k decide (Eq Res (retire bnil (rsome (upd r d (m (r a))) bnil (pick Heap yes u m))) (rsome (upd r d (m (r a))) bnil m)))
+      (fun (u : Heap) (k : Holds no -> Falsity) => eq_refl (rsome (upd r d (m (r a))) bnil m))
+      (beq (m (r a)) (r e)) (upd m (r a) (r n)) (fun (hb : Holds (beq (m (r a)) (r e))) => hne (beq_sound (m (r a)) (r e) hb)))
+
+# Store buffering with Rust orders: store x/y from register 3 (scratch 6), load into 4.
+def dekker : StoreOrder -> LoadOrder -> AList -> Blocks := fun (so : StoreOrder) (lo : LoadOrder) (mid : AList) =>
+  bkcons (acons (astore so one three six) (aappend mid (acons (aload lo four two) anil)))
+    (bkcons (acons (astore so two three six) (aappend mid (acons (aload lo four one) anil))) bknil)
+def sbAt : ScStore -> StoreOrder -> LoadOrder -> AList -> Cfg := fun (sc : ScStore) (so : StoreOrder) (lo : LoadOrder) (mid : AList) =>
+  init (progsOf (model sc) (dekker so lo mid))
+def Forbidden : Cfg -> Prop := fun (c : Cfg) => forall (d : Cfg), Reach c d -> Final d -> Not (bothZero d)
+
+theorem sc_store_forbidden : forall (sc : ScStore), Forbidden (sbAt sc sseqCst lseqCst anil) :=
+  scInd (fun (sc : ScStore) => Forbidden (sbAt sc sseqCst lseqCst anil)) sb_xchg_forbidden sb_mfence_forbidden
+
+theorem sc_fence_forbidden (sc : ScStore) : Forbidden (sbAt sc srelease lacquire (acons (afence fseqCst) anil)) := sb_mfence_forbidden
+
+# Negative control: an AcqRel fence is not a hardware store-load barrier.
+theorem acqRel_observed (sc : ScStore) :
+    Ex Cfg (fun (d : Cfg) => And (Reach (sbAt sc srelease lacquire (acons (afence facqRel) anil)) d) (And (Final d) (bothZero d))) :=
+  sb_relaxed_observed
+
+# Mutant compiler silently weakens SC stores. Even SC loads cannot save it.
+def weakStore : AList -> Ops := flatWith (lowerWith (fun (o : StoreOrder) (a s t : Nat) => ops1 (basic (st a s))))
+
+theorem weakStore_rejected (sc : ScStore) (h : Contract sc weakStore) : Falsity :=
+  sb_relaxed_observed Falsity (fun (d : Cfg) (p : And (Reach (sb onil onil) d) (And (Final d) (bothZero d))) =>
+    sc_store_forbidden sc d
+      (@and_left (Reach (sb onil onil) d -> Reach (sbAt sc sseqCst lseqCst anil) d) (Reach (sbAt sc sseqCst lseqCst anil) d -> Reach (sb onil onil) d)
+        (reach_claim sc weakStore h (dekker sseqCst lseqCst anil) d)
+        (@and_left (Reach (sb onil onil) d) (And (Final d) (bothZero d)) p))
+      (@and_left (Final d) (bothZero d) (@and_right (Reach (sb onil onil) d) (And (Final d) (bothZero d)) p))
+      (@and_right (Final d) (bothZero d) (@and_right (Reach (sb onil onil) d) (And (Final d) (bothZero d)) p)))

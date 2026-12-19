@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/m4.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 lake build FormLang FormLang.Sys.TsoRepair
-for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection X64Isa; do
+for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust X64Isa; do
   ./form --check "FormLang/$root.form" >/dev/null
 done
 lake env lean scripts/X64TsoCfg.lean
