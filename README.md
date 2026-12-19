@@ -9,17 +9,47 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Download](https://github.com/1jehuang/form-lang/releases/tag/v0.4.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](docs/RESIDENT.md#linux-applications) · [Design goals](https://jcode.sh/form-lang)
+[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.4.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
 
 </div>
 
-Form is an experimental, [source-available](#license) systems programming language for writing low-level code and mathematical proofs together. Our goal is software that is correct by construction and as fast as the hardware allows.
+Form is an experimental, [source-available](#license) systems language. You write programs and mathematical proofs in the same `.form` file. The compiler checks the proofs and erases them before emitting code. Much of the [library](FormLang/) consists of proofs alone.
 
-**In Form, the abstraction is a proof.** You choose the registers, memory accesses and branches. Once you prove that [four instructions implement a snapshot](#what-does-a-snapshot-cost) in a memory model, you can reason about snapshots instead of registers. That abstraction adds no instructions to the program.
+## Design principles
 
-**Form 0.4.0 requires a proof linked to executable input by default.** A theorem can refer directly to the normalized source (`@source`), Form instructions (`@image`) and RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). Change the code, and Form checks the proof against the new code. If the proof no longer holds, the build fails.
+A function should tell its callers what it does and how much work it takes for each input and starting state. Our goal is to catch an unnecessary copy as reliably as a wrong answer.
 
-The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass and erases the proofs.
+### Make cost part of the contract
+
+Can you take a snapshot of a workspace without copying a single page? In Form’s [memory model](FormLang/MemoryIsa.form), one page-table entry covers the workspace. The [snapshot](FormLang/Snapshot.form) marks it read-only and flushes the translation cache (TLB). **Four instructions, zero pages copied.** The proof covers taking the snapshot, not the cost of later writes.
+
+### Prove what work is unavoidable
+
+Suppose the entry must change and the TLB holds its old value. Every correct program in this model needs a write to change the entry and a flush to clear the stale translation. How close does the snapshot get to each minimum?
+
+| Resource | [Exact cost](FormLang/Snapshot.form) | [Lower bound](FormLang/SnapshotBound.form) |
+| :--- | ---: | ---: |
+| Instructions | 4 | 2 |
+| Cache lines touched | 1 | 1 |
+| Loads | 0 | 0 |
+| Page-table writes | 1 | 1 |
+| TLB flushes | 1 | 1 |
+
+The two extra instructions set up the address and value. When the registers already hold both, a [second implementation](FormLang/SnapshotClients.form#L95-L172) skips setup and reaches **all five lower bounds** with just a store and a flush. These are [modeled operations](docs/FORM-MATH.md#snapshot-cost), not CPU cycles.
+
+### Use proofs as abstractions
+
+You choose the registers, memory accesses and branches. Form [doesn’t run an optimizer](docs/FORM-COMPILER.md) over them. A [caller](FormLang/SnapshotCaller.form) can reason about one snapshot instead of four instructions. The proof preserves the cost without adding a wrapper.
+
+For example, a [loop](FormLang/SnapshotClients.form#L60-L93) checks twice whether the entry is zero. The first iteration changes it from zero to one. The second sees the new value and skips the work. Two iterations cost exactly one snapshot in this model.
+
+### Tie proofs to the implementation
+
+**Form 0.4.0 requires a linked proof for executable input by default.** An unrelated theorem won’t do. A proof can inspect the normalized source (`@source`), Form instructions (`@image`) or RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). The [quickstart](#quickstart) shows how swapping two operands preserves the answer but breaks a proof about the instruction.
+
+### State what you still trust
+
+The [snapshot model](docs/FORM-MATH.md#snapshot-cost) charges nothing for testing a condition. On a real processor, checking whether the registers are ready might cost more than the two instructions you save. That’s why the [assumptions travel with the proof](docs/FORM-MATH.md#transfer-a-cost-claim). A safety guarantee shouldn’t depend on a timing estimate.
 
 ## Quickstart
 
@@ -85,38 +115,26 @@ declaration exact_row failed type checking
 
 Addition commutes, so `sum` still holds. But `exact_row` compares the expected instruction with `@image` from **this build**. The operands changed places, so the proof fails and Form leaves the original `sum.elf` untouched.
 
-The [register copy proof](FormLang/ReflectedCopy.form#L5-L22) connects all three representations to a mathematical model of execution. This prevents the code and the model from silently drifting apart: if you change the implementation but keep the same theorem, you must still prove that the new code satisfies it.
+The [register copy proof](FormLang/ReflectedCopy.form#L5-L30) goes further: it connects the source, instructions and payload from one build to a model of execution.
 
-An unrelated theorem is not enough. Use a checked result equation, a whole-image proof or a strict [architecture 2 contract](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture). See the [admission rules](docs/FORM-KIT.md#what-form-accepts). Each guarantee depends on what the theorem states and assumes.
+For [proof linkage](docs/FORM-KIT.md#what-form-accepts), use a checked result equation, a whole-image proof or a strict [architecture 2 contract](docs/FORM-LANGUAGE.md#checking-a-system-against-an-architecture). `@source` or `@payload` alone is not enough. `--unverified` never excuses a failed proof.
 
 Before writing a default scalar RV64 executable or a direct x86-64 object, Form also [checks the emitted bytes](docs/FORM-HOST.md#checking-emitted-code) against the instructions it checked. This does not prove the compiler itself correct or cover external assembly and linking.
 
-## What does a snapshot cost?
+### What does a snapshot cost?
 
-Performance can be part of the specification. You can prove how much work an implementation does, then ask whether any correct implementation could do less.
-
-In Form’s [memory model](FormLang/MemoryIsa.form), one page-table entry covers a workspace. The snapshot implementation sets up the address and value, marks the entry read-only and flushes the translation cache (TLB). **It copies no pages.**
-
-Suppose the entry must change and the TLB holds its old value. Every correct implementation in this model needs at least one write and one flush. The table compares the implementation with the proven lower bounds for that case.
-
-| Resource | [Exact cost](FormLang/Snapshot.form) | [Lower bound](FormLang/SnapshotBound.form) |
-| :--- | ---: | ---: |
-| Instructions | 4 | 2 |
-| Cache lines touched | 1 | 1 |
-| Loads | 0 | 0 |
-| Page-table writes | 1 | 1 |
-| TLB flushes | 1 | 1 |
-
-Can we close the gap between four instructions and two? When the registers already hold the address and value, a [second implementation](FormLang/SnapshotClients.form#L95-L172) skips setup and reaches the **two-instruction minimum**. The model counts operations, not CPU cycles.
-
-The [caller proof](FormLang/SnapshotCaller.form) treats the original four instructions as a single operation with the same cost. A [loop](FormLang/SnapshotClients.form#L62-L93) checks twice whether the entry is zero. Starting from zero, the first iteration sets the entry to one, so the second skips the work. The loop pays for exactly one snapshot.
+Check the [cost table](#prove-what-work-is-unavoidable) and the program that reaches the lower bound:
 
 ```sh
 ./form --check FormLang/SnapshotBound.form
 ./form --check FormLang/SnapshotClients.form
 ```
 
-## Run Linux programs in Form Kernel
+Look for `snap_rival_exact` and `snap_rival_tight`. Together they show that the shorter version meets the bound when the registers are ready. The [counterexamples](FormLang/SnapshotClients.form#L17-L28) show why neither the write nor the flush suffices on its own.
+
+## What runs today
+
+### Run Linux programs in Form Kernel
 
 [Form Kernel](docs/RESIDENT.md#linux-applications) runs unmodified x86-64 Linux programs in a disposable VM. Build it from the **full checkout** with GNU binutils on Linux, using KVM or QEMU TCG. No Lean installation is needed.
 
@@ -128,13 +146,15 @@ scripts/kernel/build.sh form-kernel
 
 The builder requires all 41 supervisor modules to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each of the 270 procedures needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
 
-This checks source behavior up to a return or loop boundary, not every syscall guarantee, termination or the emitted x86. The 26 raw machine interfaces in `Entry.form` remain trusted.
-
 The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. The ABI is partial and this is not a production isolation boundary.
 
 To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
 
-## Self-hosting
+### Native performance
+
+The [edit-distance benchmark](experiments/levenshtein/README.md) compares native x86-64 implementations that count the edits needed to turn one string into another. A measurement tells you which version ran faster on that workload. It can’t tell you whether a faster version exists.
+
+### Self-hosting
 
 The [compiler and proof checker](bootstrap/) are written in Form. Rebuild on an executable filesystem with an empty `PATH`:
 
@@ -146,6 +166,12 @@ PATH='' "$d/build/form3" --audit
 
 Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
+## What remains open
+
+The kernel’s source checks stop at a return or loop boundary and trust 26 raw interfaces in `Entry.form`. A separate [Lean proof](FormLang/Machine/FullImage.lean#L89-L110) connects accepted supervisor images to a model CPU. It covers runs of arbitrary length if every step meets the stack depth and memory access conditions. It doesn’t establish every syscall guarantee or isolation on physical hardware.
+
+[Release certification](docs/RUNTIME-RELEASE.md) goes beyond an ordinary build. It requires proof of correctness, memory safety and optimality for the exact bytes under a reviewed contract. Only a toy copy task has passed. No Form instruction set or physical CPU is approved for production certification.
+
 ## Contributing
 
 See [Contributing](CONTRIBUTING.md) for the checks to run and what to include in a pull request. Please [report security concerns privately](SECURITY.md).
@@ -153,7 +179,5 @@ See [Contributing](CONTRIBUTING.md) for the checks to run and what to include in
 ## License
 
 Form is source-available under the [FormLang Community License 1.0](LICENSE). Evaluation, learning, research, development and testing outside production are permitted regardless of valuation. Production use has eligibility requirements, including a US$200 million valuation threshold that also applies to controlling parents. See the license for the full terms.
-
-[Release certification](docs/RUNTIME-RELEASE.md) is separate from proof checking and licensing.
 
 [Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Form Kernel](docs/RESIDENT.md) · [Paired demo](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)
