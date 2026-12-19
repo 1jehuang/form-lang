@@ -100,8 +100,10 @@ def build(d):
     run(d, FORM, '--object', 'form_page', '--return', '4,5', '--reference', 'reference.o',
         ROOT / 'FormLang/XpsPage.form', 'page.o')
     require((d / 'page.o').read_bytes() == (d / 'reference.o').read_bytes(), 'different Form object')
+    # These two firmware adapters have no v2 flow models. The linked
+    # page object above and the independent byte checks stay mandatory.
     for stem in ('Probe', 'Map'):
-        run(d, FORM, '--assembly', HERE / (stem + '.form'), stem + '.s')
+        run(d, FORM, '--assembly', HERE / (stem + '.form'), stem + '.s', '--unverified')
         for target, extension in [('x86_64-pc-win32', '.obj'), ('x86_64-linux-gnu', '.o')]:
             run(d, 'clang', '-target', target, '-c', stem + '.s', '-o', stem + extension)
     run(d, 'objcopy', '-O', 'pe-x86-64', '-j', '.text', 'page.o', 'Page.obj')

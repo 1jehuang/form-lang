@@ -28,7 +28,9 @@ def run(d, *cmd):
 
 
 def shared(d, stem):
-    run(d, FORM, '--assembly', KERNEL / (stem + '.form'), stem + '.s')
+    # Only the two legacy measurement fixtures lack linked flow models.
+    options = ['--unverified'] if stem in {'XpsQuery', 'XpsWalk'} else []
+    run(d, FORM, '--assembly', KERNEL / (stem + '.form'), stem + '.s', *options)
     run(d, 'cc', '-shared', '-nostdlib', '-Wl,-z,defs,-Bsymbolic,-z,noexecstack',
         '-o', stem + '.so', stem + '.s')
     return c.CDLL(str(d / (stem + '.so')))
