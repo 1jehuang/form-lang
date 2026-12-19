@@ -1,0 +1,67 @@
+import PageOwned
+import PageTraversal
+import UserTrail
+import FrameBytes
+
+# The same protected window contains the live instruction bytes and
+# the four PTEs. Thus the only frame disjointness check is exclusion
+# of all eight bytes of each touched stack word from that window.
+def JFull (W : Type1) (inc : W -> W) (win : W -> Prop) (a : W) : Prop :=
+  forall (q : W), FRange W inc b08 a q -> win q
+
+def JLoadLaw (W M : Type1) (e : XEnv W M XTest) (mem : M -> W -> XByte) (inc : W -> W) : Prop :=
+  forall (m n : M) (a : W),
+    (forall (q : W), FRange W inc b08 a q -> XSameByte (mem n q) (mem m q)) ->
+    HEq W (kLoad W M e n a) (kLoad W M e m a)
+
+def JCovered (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (win : W -> Prop) (m : M) (v cr : W) : Prop :=
+  forall (x y z : W), HEq W (uRead W M e m v cr b27) x ->
+      HEq W (uRead W M e m v x b1e) y ->
+      HEq W (uRead W M e m v y b15) z ->
+  forall (Z : Prop), (JClearNX W M e x ->
+      JClearNX W M e y ->
+      JClearNX W M e z ->
+      JFull W inc win (uSlot W M e v cr b27) ->
+      JFull W inc win (uSlot W M e v x b1e) ->
+      JFull W inc win (uSlot W M e v y b15) ->
+      JFull W inc win (uSlot W M e v z b0c) -> Z) -> Z
+
+def JOffCode (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (win : W -> Prop) (p : W) : Prop :=
+  forall (q : W), JTouch W M e p q -> fAway W inc win b08 q
+
+def JRootLaw (W M : Type1) (e : XEnv W M XTest) (read : M -> W) : Prop :=
+  forall (m : M) (q x : W), HEq W (read (kStore W M e m q x)) (read m)
+
+def jLeafAddress (W M : Type1) (e : XEnv W M XTest) (m : M) (cr v : W) : W :=
+  let next := uRead W M e m v;
+  uSlot W M e v (next (next (next cr b27) b1e) b15) b0c
+
+def JGuard (W M : Type1) (keep : M -> Prop) (read : M -> W) (cr : W) (m : M) : Prop :=
+  forall (Z : Prop),
+    (keep m ->
+     HEq W (read m) cr -> Z) -> Z
+
+theorem jGuard (W M : Type1) (keep : M -> Prop) (read : M -> W) (cr : W) (m : M)
+    (ok : keep m)
+    (root : HEq W (read m) cr) : JGuard W M keep read cr m :=
+  fun (Z : Prop) (use : keep m ->
+      HEq W (read m) cr -> Z) =>
+    use ok root
+
+def JFree (W M : Type1) (e : XEnv W M XTest) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (m : M) (read : M -> W) (p : W) : Prop :=
+  let keep := FKeep W M mem win m;
+  let safe := JGuard W M keep read (read m);
+  JRootLaw W M e read -> FWriteLaw W M e mem inc -> JOffCode W M e inc win p ->
+  forall (Z : Prop), (safe m -> JHold W M e p safe ->
+    (forall (n : M), safe n -> keep n) -> (forall (n : M), safe n -> HEq W (read n) (read m)) -> Z) -> Z
+
+def JPin (W M : Type1) (e : XEnv W M XTest) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (m : M) (I : M -> Prop) (q b : W) : Prop :=
+  JLoadLaw W M e mem inc -> JZero W M e ->
+  (forall (n : M), I n -> FKeep W M mem win m n) ->
+  JFull W inc win q -> HEq W (kLoad W M e m q) b -> JWatch W M e I q b
+
+def JIdentify (W M : Type1) (e : XEnv W M XTest) (m : M) (v cr : W) : Prop :=
+  forall (x y z : W), HEq W (uRead W M e m v cr b27) x ->
+      HEq W (uRead W M e m v x b1e) y ->
+      HEq W (uRead W M e m v y b15) z ->
+  HEq W (uSlot W M e v z b0c) (jLeafAddress W M e m cr v)

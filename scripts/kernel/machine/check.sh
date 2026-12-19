@@ -234,10 +234,10 @@ closure() {
   done
 }
 if (( kernel )); then
-  # The same 52 issued propositions have to match the memory profile,
-  # including all untaken arms, exact byte extents and ABI projections.
-  closure Paged page{1..52} issued{Limit,Init,Index,Flags,Fix,Take,Return} issued &&
-    closure Measured dist{1..52} measured{Limit,Init,Index,Flags,Fix,Take,Return} measured &
+  # A single receipt applies both ELF-derived profiles, including every
+  # untaken arm. The four proof inputs to JPaging are mandatory too.
+  closure Measured page{1..52} issued{Limit,Init,Index,Flags,Fix,Take,Return} issued \
+    dist{1..52} measured{Limit,Init,Index,Flags,Fix,Take,Return} measured jReceipt installedPages &
   pids+=("$!")
   # Fail early on a changed entrypoint or message, alongside the first
   # row batches. The other six proofs supplying HFinal are mandatory too.
@@ -262,14 +262,17 @@ if (( kernel )); then
   # independently budgeted frames below. Never accept just the row count.
   closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &&
     closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
-    closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &
+    closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
+    closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
+      jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &
   pids+=("$!")
   closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
     closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
       dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &&
     closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
-    closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &
+    closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
+    closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &
   pids+=("$!")
   (
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
@@ -278,7 +281,8 @@ if (( kernel )); then
         lSingle lCollect lWord lRefuse lDecides lMove lSource lResult lKernel lSafe lFull lUnblocked &&
     closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy &&
     closure UserSystem uDecide uExpose uGrant uDest uCommitted uExact uImage uServe uInterval \
-        uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem
+        uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem &&
+    closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun
   ) &
   pids+=("$!")
   (
@@ -286,7 +290,8 @@ if (( kernel )); then
     closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
       kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect &&
     closure HeadLaunch hToString hServicePrint hServiceHalt hRules hLaunch &&
-    closure HeadKernel hBridge hAdvance hAttach hKernel
+    closure HeadKernel hBridge hAdvance hAttach hKernel &&
+    closure PageFinal jMap jLift jUse jFour jService jWalkFile jShort jLimitFile jFinal
   ) &
   pids+=("$!")
   join

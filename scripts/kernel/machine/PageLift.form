@@ -1,0 +1,37 @@
+import PageImage
+
+theorem jLift (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : JLift W M cpu fetch :=
+  fun (keep : M -> Prop) (e : XEnv W M XTest) (pc : W) (b : XTape) (n : W)
+      (i o : XStep) (op : KOp W M) (vis : XVisible i) (abi : XFeeds i i)
+      (feed : XFeeds o o) (loaded : HLoaded W M fetch keep e pc b n)
+      (ready : HReady W M cpu keep e pc b n i o op) (m : M) (bp sp ax di si : W) (held : keep m) =>
+    let raw := jRegs W M e m bp sp pc ax di si;
+    let s := kRun W M (i W M XTest e) raw;
+    let out := kRun W M op s;
+    fun (a : XState W M) (live : XLive W M e i s a) (P : Prop)
+        (use : forall (t : XState W M) (addr : W) (code : XTape) (endpc : W) (tail : XVisits W),
+          KPhysical W M cpu fetch a t (xVisit W addr code endpc tail) -> hObserve W M e o out t -> P) =>
+      ready m held (fun (p : KOp W M) => forall (Q : Prop),
+        (forall (u : KOp W M), cpu m pc n e b u -> XVisible o ->
+          XLive W M e o (kRun W M p s) (kRun W M u a) -> Q) -> Q)
+        (fun (u : KOp W M) (decode : cpu m pc n e b u) (visOut : XVisible o)
+            (read : KReads W M i (kAfter W M e u o)) (Q : Prop)
+            (take : forall (r : KOp W M), cpu m pc n e b r -> XVisible o ->
+              XLive W M e o (kRun W M (kAfter W M e u o) s) (kRun W M r a) -> Q) =>
+          take u decode visOut (fun (k : XOut W M XTest) =>
+            xMoved W M e i s a live (kAfter W M e u o k)
+              (read e k (fun (z : XOut W M XTest) => XOutEq W M (i W M XTest e z) z)
+                (abi W M e (kAfter W M e u o k))))) P
+        (fun (u : KOp W M) (ok : cpu m pc n e b u) (seen : XVisible o)
+            (moved : XLive W M e o out (kRun W M u a)) =>
+          let t := kRun W M u a;
+          use t pc b n (xDone W)
+            (kNext W M cpu fetch a t m pc b n e u (xDone W)
+              (xLocated W M e i s a live vis m pc
+                (fun (k : M -> W -> XTest) =>
+                  let head := fun (r : M) (x y z : W) => k r z;
+                  vis W M e head
+                    (fun (w : XOut W M XTest) => XTestEq (s (xHead W M head)) (raw w))
+                    (fun (Q : XTest -> Prop) (h : Q (s (xHead W M head))) => h)))
+              (loaded m held) ok (kBase W M cpu fetch t))
+            (fun (k : XOut W M XTest) => xMoved W M e o out t moved (o W M XTest e k) (feed W M e k)))

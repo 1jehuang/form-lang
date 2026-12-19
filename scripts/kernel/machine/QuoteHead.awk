@@ -14,12 +14,14 @@ function headSave(body,    id) {
 function headPC(at) { return "(x8 " le32(at) " b00 b00 b00 b00)" }
 function byteWalk(out,id,a,z,    p,tail,rhs) {
     if (a<textLo || z>textHi || z<=a || z-a>40 || z>=16777216) reject("entry block size")
-    rhs="(hWalkEmpty " headPC(z) ")"
+    # Share the end PC across steps. Each byte and each successor is
+    # still checked, but a repeated literal can exhaust the reader.
+    rhs="(hWalkEmpty z)"
     for (p=z-1;p>=a;p--) {
         tail=p+1==z?"xEmpty":tape(p+1,z-p-1)
-        rhs="(hWalkByte " substr(le32(p),1,11) " b" octet[p] " " tail " " headPC(z) " " rhs ")"
+        rhs="(hWalkByte " substr(le32(p),1,11) " b" octet[p] " " tail " z " rhs ")"
     }
-    print "theorem " id " : HWalk " headPC(a) " " tape(a,z-a) " " headPC(z) " := " rhs > out
+    print "theorem " id " : HWalk " headPC(a) " " tape(a,z-a) " " headPC(z) " := let z := " headPC(z) "; " rhs > out
 }
 function headWalk(id,a,z) {
     byteWalk(head,"step" id,a,z)

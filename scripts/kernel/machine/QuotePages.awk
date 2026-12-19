@@ -25,7 +25,7 @@ function pageProof(    i) {
         pageAt[1]!=sym["fk_2_pgLimit"] || pageAt[10]!=sym["fk_2_pgWalk"])
         reject("missing page procedure")
     print "import MachineRows\nimport PageProfile" > pages
-    print "import PageProfile" > sizes
+    print "import PageReceipt\nimport Paged" > sizes
     for (i=1;i<=52;i++) {
         if (!(i in pageRow)) reject("missing page receipt")
         print "theorem page" i " : " pageRow[i] > pages
@@ -33,4 +33,6 @@ function pageProof(    i) {
     }
     pageJoin(pages,"JIssued","issued","page")
     pageJoin(sizes,"JDistance","measured","dist")
+    print "theorem installedPages : JPaging := jReceipt issued measured" >> sizes
+    if (close(sizes)) reject("page execution receipt")
 }

@@ -1,0 +1,67 @@
+import PageRejects
+import PageArithmetic
+import PageStops
+import PageExtend
+import PageResolve
+
+# The subtraction is reached only after the first three tests. Only its
+# fall-through after the fourth guard can reach addition and jpValid.
+def JInterval (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) (I : M -> Prop) : Prop :=
+  JMachine W M e Q E I JRangeWork -> JRangeEdges E -> HForward W M e -> UBits W M e ->
+  forall (r : JVars W) (v c : W), HEq W (r jkVA) v -> HEq W (r jkCount) c ->
+    JExit W M e Q jpLower r (jBounded W M e v c)
+
+theorem jInterval (W M : Type1) (e : XEnv W M XTest) (Q : JPath W) (E : JEdge) (I : M -> Prop) : JInterval W M e Q E I :=
+  fun (machine : JMachine W M e Q E I JRangeWork) (rows : JRangeEdges E)
+      (forward : HForward W M e) (bits : UBits W M e)
+      (r : JVars W) (v c : W) (va : HEq W (r jkVA) v) (count : HEq W (r jkCount) c) =>
+  let Z := JExit W M e Q jpLower r (jBounded W M e v c);
+  machine Z (fun
+    (tr : JTrans W Q)
+    (set : JAssign W M e Q E JRangeWork)
+    (calc : JCompute W M e Q E JRangeWork)
+    (minus : JMinus W M e Q E JRangeWork)
+    (read : JRead W M e Q E I JRangeWork)
+    (split : JBranch W M e Q E)
+    (jump : JGoto W M e Q E) =>
+  rows Z (fun
+    (eLower : E jpLower jpUpper jaLower)
+    (eUpper : E jpUpper jpEmpty jaUpper)
+    (eEmpty : E jpEmpty jpRoom jaEmpty)
+    (eRoom : E jpRoom jpLong jaRoom)
+    (eLong : E jpLong jpSum jaLong)
+    (eSum : E jpSum jpValid jaSum) =>
+  jRejects W M e forward Z (fun
+    (denyLower : HRelative W M e jpUpper (xS8 b60) jpInvalid)
+    (denyUpper : HRelative W M e jpEmpty (xS8 b4d) jpInvalid)
+    (denyEmpty : HRelative W M e jpRoom (xS8 b3d) jpInvalid)
+    (denyLong : HRelative W M e jpSum (xS8 b15) jpInvalid) =>
+  jStops W M e v c bits Z (fun
+    (lower : RBit (jFlag W M e ccLt v (kLit W M e uBegin)))
+    (upper : RBit (jFlag W M e ccGe v (kLit W M e uEnd)))
+    (empty : RBit (jFlag W M e ccEq c (kLit W M e xZero)))
+    (long : RBit (jFlag W M e ccGt c (jSpace W M e v))) =>
+  let zero := kLit W M e xZero;
+  let space := jSpace W M e v;
+  let sum := jEndSum W M e v c;
+  let s := jSet W r jkFrame space;
+  let guard := jFlag W M e;
+  let fits := guard ccGt c space W zero sum;
+  let length := guard ccEq c zero W zero fits;
+  let below := guard ccGe v (kLit W M e uEnd) W zero length;
+  let addr := jGiven W M e r jkVA v jnVA va;
+  let extend := jExtend W M e Q;
+  let branch := jResolve W M e Q E extend tr split;
+  jCalculate W M e Q E minus calc r v c va count eRoom eSum Z
+    (fun (room : Q jpRoom r jpLong s) (saved : HEq W (s jkCount) c)
+         (available : HEq W (s jkFrame) space) (add : JExit W M e Q jpSum s sum) =>
+      let last := branch jpLong jpSum (xS8 b15) s ccGt (jHome jkCount) (jHome jkFrame) c space sum
+        eLong (jGiven W M e s jkCount c jnCount saved) (jGiven W M e s jkFrame space jnFrame available)
+        denyLong long add;
+      let nonzero := branch jpEmpty jpRoom (xS8 b3d) r ccEq (jHome jkCount) (xImm xZero) c zero fits
+        eEmpty (jGiven W M e r jkCount c jnCount count) (jLiteral W M e r xZero)
+        denyEmpty empty (extend tr jpRoom jpLong r s fits room last);
+      let within := branch jpUpper jpEmpty (xS8 b4d) r ccGe (jHome jkVA) (xImm uEnd) v (kLit W M e uEnd) length
+        eUpper addr (jLiteral W M e r uEnd) denyUpper upper nonzero;
+      branch jpLower jpUpper (xS8 b60) r ccLt (jHome jkVA) (xImm uBegin) v (kLit W M e uBegin) below
+        eLower addr (jLiteral W M e r uBegin) denyLower lower within)))))

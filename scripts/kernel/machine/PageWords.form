@@ -1,0 +1,121 @@
+import PageBlocks
+import HeadOffsets
+import HeadArea
+
+# Machine laws for small unsigned words and mask operations. A byte
+# sum is compared at 64 bits so that overflow cannot justify saturation.
+def JUnequal (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (i j : XByte), HDiff i j ->
+    UBit (xEq W M XTest e (kLit W M e (uByte i)) (kLit W M e (uByte j))) xFalse
+
+def jNine (i : XByte) : XTape :=
+  xJoin (oSum i b00 b00 b00 b09 b00 b00 b00) (x4 b00 b00 b00 b00)
+def JMinusNine (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (i j : XByte), (forall (P : XTape -> Prop), P (jNine i) -> P (uByte j)) ->
+    HEq W (jSat W M e (kLit W M e (uByte j)) (kLit W M e (uByte b09))) (kLit W M e (uByte i))
+
+def jNoExec : XTape := x8 b00 b00 b00 b00 b00 b00 b00 b80
+def JClearNX (W M : Type1) (e : XEnv W M XTest) (x : W) : Prop :=
+  UBit (xEq W M XTest e (uBits W M e x jNoExec) (kLit W M e xZero)) xTrue
+
+def JAnys (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (x m v : W), UBit (xEq W M XTest e (xAlu W M XTest e b04 x m) v) xTrue ->
+    UBit (xEq W M XTest e v (kLit W M e xZero)) xFalse ->
+    UBit (xEq W M XTest e x (kLit W M e xZero)) xFalse
+
+def JMerge (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  let eq := fun (x y : W) => UBit (xEq W M XTest e x y) xTrue;
+  let bits := xAlu W M XTest e b04;
+  let union := xAlu W M XTest e b05;
+  forall (x m n r s : W), eq (bits x m) r -> eq (bits x n) s ->
+    eq (bits x (union m n)) (union r s)
+
+def JMask (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  let lit := kLit W M e;
+  let union := xAlu W M XTest e b05;
+  HEq W (union (lit (uByte b01)) (union (lit (uByte b80)) (lit jNoExec))) (lit jCheckMask)
+
+def JRights (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (x : W), UPass (uBranch W M e x) -> JClearNX W M e x ->
+    forall (Z : Prop), (UBit (xEq W M XTest e x (kLit W M e xZero)) xFalse ->
+      UBit (xEq W M XTest e (uBits W M e x jCheckMask) (kLit W M e (uByte b01))) xTrue ->
+      UPass (uWrite W M e x) -> Z) -> Z
+
+def JStride (W M : Type1) (e : XEnv W M XTest) (s n : XByte) : Prop :=
+  UBoth (UBit (xEq W M XTest e (kLit W M e (uByte s)) (kLit W M e (uByte b0c))) xFalse)
+    (HEq W (jSat W M e (kLit W M e (uByte s)) (kLit W M e (uByte b09))) (kLit W M e (uByte n)))
+
+def JTargets (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (Z : Prop),
+    (HRelative W M e jpBits (xS32 b6e b01 b00 b00) jpLeaf ->
+     HRelative W M e jpSpan (xS32 bc8 b00 b00 b00) jpDescend ->
+     HRelative W M e jpAbsent (xS32 b15 bfe bff bff) jpStep ->
+     HRelative W M e jpRestricted (xS8 b1b) jpFound -> Z) -> Z
+
+theorem jTargets (W M : Type1) (e : XEnv W M XTest)
+    (toLeaf : HRelative W M e jpBits (xS32 b6e b01 b00 b00) jpLeaf)
+    (toNext : HRelative W M e jpSpan (xS32 bc8 b00 b00 b00) jpDescend)
+    (toStep : HRelative W M e jpAbsent (xS32 b15 bfe bff bff) jpStep)
+    (toFound : HRelative W M e jpRestricted (xS8 b1b) jpFound) : JTargets W M e :=
+  fun (Z : Prop) (use : HRelative W M e jpBits (xS32 b6e b01 b00 b00) jpLeaf ->
+      HRelative W M e jpSpan (xS32 bc8 b00 b00 b00) jpDescend ->
+      HRelative W M e jpAbsent (xS32 b15 bfe bff bff) jpStep ->
+      HRelative W M e jpRestricted (xS8 b1b) jpFound -> Z) =>
+    use toLeaf toNext toStep toFound
+
+def JLaws (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (Z : Prop),
+    ((forall (x : W), UBit (xEq W M XTest e x x) xTrue) ->
+     JUnequal W M e ->
+     JMinusNine W M e ->
+     JAnys W M e ->
+     JMerge W M e ->
+     (forall (x : W), HEq W (xAlu W M XTest e b05 x (kLit W M e xZero)) x) ->
+     JMask W M e ->
+     HForward W M e ->
+     HBackward W M e -> Z) -> Z
+
+theorem jLaws (W M : Type1) (e : XEnv W M XTest)
+    (refl : (forall (x : W), UBit (xEq W M XTest e x x) xTrue))
+    (unequal : JUnequal W M e)
+    (minusNine : JMinusNine W M e)
+    (nonzero : JAnys W M e)
+    (join : JMerge W M e)
+    (empty : (forall (x : W), HEq W (xAlu W M XTest e b05 x (kLit W M e xZero)) x))
+    (mask : JMask W M e)
+    (forward : HForward W M e)
+    (backward : HBackward W M e) : JLaws W M e :=
+  fun (Z : Prop) (use : (forall (x : W), UBit (xEq W M XTest e x x) xTrue) ->
+      JUnequal W M e ->
+      JMinusNine W M e ->
+      JAnys W M e ->
+      JMerge W M e ->
+      (forall (x : W), HEq W (xAlu W M XTest e b05 x (kLit W M e xZero)) x) ->
+      JMask W M e ->
+      HForward W M e ->
+      HBackward W M e -> Z) =>
+    use refl unequal minusNine nonzero join empty mask forward backward
+
+def JArithmetic (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (Z : Prop),
+    ((forall (x : W), UBit (xEq W M XTest e x x) xTrue) ->
+     JRights W M e ->
+     JTargets W M e ->
+     JStride W M e b27 b1e ->
+     JStride W M e b1e b15 ->
+     JStride W M e b15 b0c -> Z) -> Z
+
+theorem jArithmetic (W M : Type1) (e : XEnv W M XTest)
+    (refl : (forall (x : W), UBit (xEq W M XTest e x x) xTrue))
+    (rights : JRights W M e)
+    (dest : JTargets W M e)
+    (db27 : JStride W M e b27 b1e)
+    (db1e : JStride W M e b1e b15)
+    (db15 : JStride W M e b15 b0c) : JArithmetic W M e :=
+  fun (Z : Prop) (use : (forall (x : W), UBit (xEq W M XTest e x x) xTrue) ->
+      JRights W M e ->
+      JTargets W M e ->
+      JStride W M e b27 b1e ->
+      JStride W M e b1e b15 ->
+      JStride W M e b15 b0c -> Z) =>
+    use refl rights dest db27 db1e db15

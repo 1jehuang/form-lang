@@ -1,0 +1,52 @@
+import PageProfile
+import PageRegister
+import HeadPlacement
+
+def JLift (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : Prop :=
+  forall (keep : M -> Prop) (e : XEnv W M XTest) (pc : W) (b : XTape) (n : W)
+      (i o : XStep) (op : KOp W M), XVisible i -> XFeeds i i -> XFeeds o o ->
+    HLoaded W M fetch keep e pc b n -> HReady W M cpu keep e pc b n i o op ->
+    JOnce W M (hPhysical W M cpu fetch) keep e pc i o op
+
+def JPlaced (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) : JRule :=
+  fun (a b n : XTape) (i o p : XStep) (g : FMask) => HPlaced W M mem inc win image env e a b
+def JCombine (R S T U : JRule) : Prop :=
+  forall (a b n : XTape) (i o p : XStep) (g : FMask),
+    R a b n i o p g -> S a b n i o p g -> T a b n i o p g -> U a b n i o p g
+
+def JUse (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M) : Prop :=
+  let go := hPhysical W M (kMachine W M port) (xFetch W M mem inc env);
+  let keep := FKeep W M mem win image;
+  forall (I : M -> Prop), (forall (m : M), I m -> keep m) -> HNextByte W M e inc ->
+    JCombine JIssued JDistance (JPlaced W M mem inc win image env e) (JExecuted W M e go I)
+
+def JWith (P : JRule -> Prop) : Prop := forall (R S T U : JRule), JCombine R S T U ->
+  P R -> P S -> P T -> P U
+
+# No imported rule is postulated: lift from the two captured profile
+# witnesses assuming the bytes are installed and I protects their image.
+def JMapOf (P : JRule -> Prop) (W M : Type1) (mem : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (e : XEnv W M XTest) (port : KPort W M) : Prop :=
+  let go := hPhysical W M (kMachine W M port) (xFetch W M mem inc env);
+  let keep := FKeep W M mem win image;
+  forall (I : M -> Prop), (forall (m : M), I m -> keep m) -> HNextByte W M e inc ->
+    P JIssued -> P JDistance -> P (JPlaced W M mem inc win image env e) ->
+    P (JExecuted W M e go I)
+
+# The profile is retained behind a fold: consumers may interpret each
+# receipt in any family closed under row-wise composition. This avoids
+# normalizing all 52 concrete terms at every use. jOriginal projects it
+# back to exactly the original (fully enumerated) JProfile.
+def JRows (R : JRule) : Prop :=
+  forall (P : JRule -> Prop), JWith P -> (forall (S : JRule), JProfile S -> P S) -> P R
+
+theorem jRows (R : JRule) (h : JProfile R) : JRows R :=
+  fun (P : JRule -> Prop) (zip : JWith P) (put : forall (S : JRule), JProfile S -> P S) => put R h
+
+theorem jCombine : JWith JRows :=
+  fun (R S T U : JRule) (each : JCombine R S T U)
+      (one : JRows R) (two : JRows S) (three : JRows T)
+      (P : JRule -> Prop) (zip : JWith P) (put : forall (L : JRule), JProfile L -> P L) =>
+    zip R S T U each (one P zip put) (two P zip put) (three P zip put)

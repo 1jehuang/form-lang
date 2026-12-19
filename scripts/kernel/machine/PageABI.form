@@ -1,0 +1,68 @@
+import PageRegister
+import PageFlow
+import GatePC
+
+# Observation before an ordinary two-argument procedure and immediately
+# after a returning one-word result. Other registers are not assumed zero.
+def jArgs (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp : W) (a : XTape) (v how : W) : HAt W M :=
+  let pc := kLit W M e a;
+  hObserve W M e xArg2 (jRegs W M e m bp sp pc pc v how)
+
+def jAx (W M : Type1) (e : XEnv W M XTest) (m : M) (bp sp pc x : W) : HAt W M :=
+  hObserve W M e xKeep (jRegs W M e m bp sp pc x pc pc)
+
+def jPrologue (W M : Type1) (e : XEnv W M XTest) (m : M) (p bp v how : W) : M :=
+  sHomes2 W M XTest e m p bp v how
+
+def jLocal (W M : Type1) (e : XEnv W M XTest) (bp : W) (size : XTape) : W := kSub W M e bp (kLit W M e size)
+def jStack (W M : Type1) (e : XEnv W M XTest) (bp : W) : W := jLocal W M e bp (xS8 b60)
+def jSave (W M : Type1) (e : XEnv W M XTest) (m : M) (sp : W) : M :=
+  kStore W M e m (kDown W M e sp) (kLit W M e jpSaved)
+
+def JEnter (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) : Prop :=
+  forall (a b n size : XTape), JExecuted W M e go keep a b n xArg2 xDrop (sEnter2 size) fEnter2 ->
+    forall (m : M) (bp sp v how : W), keep m ->
+      let p := kDown W M e sp;
+      go (jArgs W M e m bp sp a v how)
+        (hHere W M e (jPrologue W M e m p bp v how) p (jLocal W M e p size) (kLit W M e n))
+
+def JCall (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) : Prop :=
+  jrRoot (JExecuted W M e go keep) -> HRelative W M e jpSaved jdRoot pckRoot ->
+    forall (m : M) (bp sp : W), keep m ->
+      go (hHere W M e m bp sp (kLit W M e jpRoot))
+        (hHere W M e (jSave W M e m sp) bp (kDown W M e sp) (kLit W M e pckRoot))
+
+def JCapture (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) : Prop :=
+  jrSaved (JExecuted W M e go keep) -> forall (m : M) (bp sp cr : W), keep m ->
+    go (jAx W M e m bp sp (kLit W M e jpSaved) cr)
+      (hHere W M e (jWrite W M e bp m jkFrame cr) bp sp (kLit W M e jpMask))
+
+def JReturn (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) : Prop :=
+  forall (a b n : XTape) (val : XVal), JExecuted W M e go keep a b n xDrop xKeep (sReturn val) fNone ->
+    forall (m : M) (bp sp out : W), keep m -> HEq W (val W M XTest e m bp) out ->
+      let link := kUp W M e bp;
+      go (hHere W M e m bp sp (kLit W M e a))
+        (jAx W M e m (kLoad W M e m bp) (kUp W M e link) (kLoad W M e m link) out)
+
+def JReader (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) (read : M -> W) : Prop :=
+  forall (m : M) (bp sp : W), keep m ->
+    go (hHere W M e m bp sp (kLit W M e pckRoot))
+      (jAx W M e m bp (kUp W M e sp) (kLoad W M e m sp) (read m))
+
+def JABI (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop) : Prop :=
+  forall (Z : Prop),
+    (JEnter W M e go keep ->
+     JCall W M e go keep ->
+     JCapture W M e go keep ->
+     JReturn W M e go keep -> Z) -> Z
+
+theorem jABI (W M : Type1) (e : XEnv W M XTest) (go : HRel W M) (keep : M -> Prop)
+    (doEnter : JEnter W M e go keep)
+    (doCall : JCall W M e go keep)
+    (doCapture : JCapture W M e go keep)
+    (doReturn : JReturn W M e go keep) : JABI W M e go keep :=
+  fun (Z : Prop) (use : JEnter W M e go keep ->
+      JCall W M e go keep ->
+      JCapture W M e go keep ->
+      JReturn W M e go keep -> Z) =>
+    use doEnter doCall doCapture doReturn

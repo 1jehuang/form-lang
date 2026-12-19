@@ -1,0 +1,74 @@
+import PageABI
+import PageCells
+import HeadRam
+
+# Address of the word written by CALL after allocating 96 bytes.
+def jNested (W M : Type1) (e : XEnv W M XTest) (p : W) : W := kDown W M e (jStack W M e p)
+
+def JZero (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (x : W), HEq W (kAdd W M e x (kLit W M e xZero)) x
+
+def JLower (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (q : W), HEq W (jNested W M e q) (jCell W M e q b98)
+
+def JNonlocal (W M : Type1) (e : XEnv W M XTest) (p : W) (d : JKey) : Prop :=
+  forall (Z : Prop),
+    (HStill W M e p (jAddr W M e p d) ->
+     HStill W M e (kUp W M e p) (jAddr W M e p d) ->
+     HStill W M e (jAddr W M e p d) (jNested W M e p) -> Z) -> Z
+
+theorem jNonlocal (W M : Type1) (e : XEnv W M XTest) (p : W) (d : JKey)
+    (base : HStill W M e p (jAddr W M e p d))
+    (link : HStill W M e (kUp W M e p) (jAddr W M e p d))
+    (safe : HStill W M e (jAddr W M e p d) (jNested W M e p)) : JNonlocal W M e p d :=
+  fun (Z : Prop) (use : HStill W M e p (jAddr W M e p d) ->
+      HStill W M e (kUp W M e p) (jAddr W M e p d) ->
+      HStill W M e (jAddr W M e p d) (jNested W M e p) -> Z) =>
+    use base link safe
+
+def JLocals (W M : Type1) (e : XEnv W M XTest) (p : W) : Prop :=
+  forall (Z : Prop),
+    (JReadAfter W M e p ->
+     HReadBack W M e p ->
+     HStill W M e (kUp W M e p) p ->
+     HReadBack W M e (jNested W M e p) ->
+     HStill W M e p (jNested W M e p) ->
+     HStill W M e (kUp W M e p) (jNested W M e p) ->
+     (forall (d : JKey), JName d -> JNonlocal W M e p d) -> Z) -> Z
+
+theorem jLocals (W M : Type1) (e : XEnv W M XTest) (p : W)
+    (local : JReadAfter W M e p)
+    (saved : HReadBack W M e p)
+    (below : HStill W M e (kUp W M e p) p)
+    (pushed : HReadBack W M e (jNested W M e p))
+    (previous : HStill W M e p (jNested W M e p))
+    (caller : HStill W M e (kUp W M e p) (jNested W M e p))
+    (away : (forall (d : JKey), JName d -> JNonlocal W M e p d)) : JLocals W M e p :=
+  fun (Z : Prop) (use : JReadAfter W M e p ->
+      HReadBack W M e p ->
+      HStill W M e (kUp W M e p) p ->
+      HReadBack W M e (jNested W M e p) ->
+      HStill W M e p (jNested W M e p) ->
+      HStill W M e (kUp W M e p) (jNested W M e p) ->
+      (forall (d : JKey), JName d -> JNonlocal W M e p d) -> Z) =>
+    use local saved below pushed previous caller away
+
+# Address guards, independent of the values written into these cells.
+def JTouch (W M : Type1) (e : XEnv W M XTest) (p : W) (q : W) : Prop :=
+  forall (P : W -> Prop), P p -> P (jNested W M e p) ->
+    (forall (d : JKey), JName d -> P (jAddr W M e p d)) -> P q
+
+def JHold (W M : Type1) (e : XEnv W M XTest) (p : W) (hold : M -> Prop) : Prop :=
+  forall (m : M) (q x : W), hold m -> JTouch W M e p q -> hold (kStore W M e m q x)
+
+theorem jTouchFrame (W M : Type1) (e : XEnv W M XTest) (p : W) : JTouch W M e p p :=
+  fun (P : W -> Prop) (f : P p) (n : P (jNested W M e p))
+    (other : forall (d : JKey), JName d -> P (jAddr W M e p d)) => f
+
+theorem jTouchCall (W M : Type1) (e : XEnv W M XTest) (p : W) : JTouch W M e p (jNested W M e p) :=
+  fun (P : W -> Prop) (f : P p) (n : P (jNested W M e p))
+    (other : forall (d : JKey), JName d -> P (jAddr W M e p d)) => n
+
+theorem jTouchLocal (W M : Type1) (e : XEnv W M XTest) (p : W) (d : JKey) (name : JName d) : JTouch W M e p (jAddr W M e p d) :=
+  fun (P : W -> Prop) (f : P p) (n : P (jNested W M e p))
+    (other : forall (i : JKey), JName i -> P (jAddr W M e p i)) => other d name
