@@ -145,6 +145,41 @@ theorem successor_sound (h : Ready m P) (ref : Ref P p x) (bound : Bounded x 285
     rw [increment, ite_eq_right large, ref.read_eq]
     exact call
 
+private theorem repeat_increment {wire : Wire} (ok : Valid P) (out : Emitted P wire p k x) :
+    increment P p = some (P, k) := by
+  by_cases small : p < 16760144
+  · have call : increment P p = some (P, p+1) := by simp [increment, small]
+    have fits : (x.norm.row 15).base + 1 < 16760144 := by have := out.bound 15; omega
+    have ref := (increment_spec ok out.term fits call).2
+    rw [call, (Ref.eq_iff ok ref out.inferred).mpr (fun _ => rfl)]
+  · rw [increment, ite_eq_right small, out.term.read_eq]
+    change intern P (Expr.succ x).norm = some (P, k)
+    cases out.inferred with
+    | imm _ form =>
+      have live : (Expr.succ x).norm.Live := (out.term.live small).lift
+      exact False.elim (Table.not_live_lit (form ▸ live))
+    | ptr j addr slot _ =>
+      obtain ⟨lt, hit⟩ := List.getElem?_eq_some_iff.mp slot
+      have idx := ok.unique.idxOf_getElem j lt
+      rw [hit] at idx
+      simp [intern, idx, lt, addr]
+
+/-- Replay `level_sort` on the output pool of an actual successful `run`.
+Even a full pool must return the inferred field again. At most the temporary
+is rewritten. This does not presume any RAM simulation of the segment body. -/
+theorem replay_sort {origin : Pool} {wire : Wire} (ok : Valid origin)
+    (ran : run origin wire = some (P, p, k)) (h : Ready m P) (enough : 17120 ≤ fuel) :
+    successor m p fuel = ((if p < 16760144 then m else lift m p), some k) := by
+  obtain ⟨_, x, out⟩ := run_sound ok ran
+  rw [successor_eq h out.term out.bound, repeat_increment h.valid out]
+  split
+  · simp [expand, realize]
+  · next large =>
+    obtain ⟨start, tmp⟩ := lifted h out.term out.bound (Nat.le_of_not_gt large)
+    have cost := required_bounds start.rep tmp
+    rw [ite_eq_left (by omega)]
+    simp [expand, realize]
+
 /-- Materialize a completed table, e.g. at the exit of `level_mask`. -/
 def prepare (m : Mem) (u : Table) : Mem :=
   fill m 16760064 (fun _ q => u.word ⟨q % 80, by omega⟩) 80
