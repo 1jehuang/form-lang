@@ -524,7 +524,22 @@ which is not a refutation.
    same-kind binders (Pi tags 2 and 6, lambda 3) componentwise and is
    capped at 10000 steps per conversion. On a mismatch or at the cap it
    falls back to one full delta normal form of both sides (memoized per
-   node), then the usual eta and proof-irrelevant comparison. A first cut
+   node), then the usual eta and proof-irrelevant comparison. Before that
+   fallback it peels binders of the same kind with pointer-equal domains
+   off both sides. A normal form keeps its binders, so the bodies are
+   convertible exactly when the binders are, and the later comparisons
+   don't depend on the context. Without the peel, a shared hypothesis
+   such as `hf : Fit64 ..`, whose type unfolds to a unary 2^64, was
+   normalized as part of the whole statement and ran out of budget
+   (kq_repro q1). Regressions and mutants (no peel, no domain check)
+   are in scripts/test-form-budget.py. Folded majors of an over-applied
+   recursor (`execL (x1 i) t`, major at the recursor's arity, not last)
+   are found on the give-up path when the major's value is lambdas over a
+   constructor, so one unfolding contracts iota. Previously the last
+   argument was followed, missed the major, and the fallback normalized
+   all 18 xiRec minors (orangutan's zzg: 4.4 s to ~0). Deeper majors are
+   left to the memoized normal form: unfolding them lazily made BinNat's
+   `bin_sub_128` by decide 3.6x slower. A first cut
    normalized arguments call-by-value with a lazy head; it overflowed the
    rewrite stack on long runs (XpsPage) and was removed. Unshared lazy
    unfolding under binders past ~10^5 steps cost more than the memoized
