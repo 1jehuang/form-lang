@@ -57,3 +57,7 @@ for m in notable land; do
   [[ $rc == "$want" ]] || { echo "mutant $m: exit $rc, expected $want" >&2; exit 1; }
   echo "mutant $m killed (exit $rc)"
 done
+
+# Validate the linked text and fixup spans, not just relocatable objects.
+lake build FormLang.Backend.X64UserCopySafety
+python3 -B "$src/check_user_link.py" "$O"
