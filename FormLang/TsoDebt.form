@@ -783,3 +783,93 @@ theorem mint_period (l p : Nat) (hp : Lt zero p) : Eq Nat (mint l (add l p) p) o
     (@eq_congr Nat Nat (natSub (add l p) l) p (fun (q : Nat) => natDiv q p)
       (@eq_trans Nat (natSub (add l p) l) (natSub (add p l) l) p (@eq_congr Nat Nat (add l p) (add p l) (fun (q : Nat) => natSub q l) (add_comm l p)) (add_sub_cancel p l)))
     (div_self p hp)
+
+# ---------------------------------------------------------------------------
+# Liveness of pay_on
+def owed : Nat -> Heap -> Nat := fun (cpu : Nat) (m : Heap) => m (add four (slot cpu))
+theorem pickH_both (b : Bit) (X Y : Heap) (k v : Nat) (hx : Eq Nat (X k) v) (hy : Eq Nat (Y k) v) : Eq Nat (pick Heap b X Y k) v :=
+  bit_cases b (Eq Nat (pick Heap b X Y k) v)
+    (fun (e : Same b yes) => @eq_subst Bit yes b (fun (z : Bit) => Eq Nat (pick Heap z X Y k) v) (@eq_symm Bit b yes e) hx)
+    (fun (e : Same b no) => @eq_subst Bit no b (fun (z : Bit) => Eq Nat (pick Heap z X Y k) v) (@eq_symm Bit b no e) hy)
+theorem pickN_le (b : Bit) (X Y o : Nat) (hx : Le X o) (hy : Le Y o) : Le (pick Nat b X Y) o :=
+  bit_cases b (Le (pick Nat b X Y) o)
+    (fun (e : Same b yes) => @eq_subst Bit yes b (fun (z : Bit) => Le (pick Nat z X Y) o) (@eq_symm Bit b yes e) hx)
+    (fun (e : Same b no) => @eq_subst Bit no b (fun (z : Bit) => Le (pick Nat z X Y) o) (@eq_symm Bit b no e) hy)
+
+def REP : Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Prop := fun (cpu cap p now : Nat) (m : Heap) (q : Nat) =>
+  Eq Nat (m (add four (slot cpu))) q -> forall (r : Nat), Eq Nat (refill cap p now m one) r ->
+    Eq Nat (pick Heap (beq q zero) m (pick Heap (beq r zero) (refill cap p now m)
+      (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one))) (add four (slot cpu)))
+      (pick Nat (beq r zero) (m (add four (slot cpu))) (natSub (m (add four (slot cpu))) one))
+def REQ : Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Prop := fun (cpu cap p now : Nat) (m : Heap) (r : Nat) =>
+  Eq Nat (refill cap p now m one) r ->
+    Eq Nat (pick Heap (beq zero zero) m (pick Heap (beq r zero) (refill cap p now m)
+      (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one))) (add four (slot cpu)))
+      (pick Nat (beq r zero) (m (add four (slot cpu))) (natSub (m (add four (slot cpu))) one))
+def RES : Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Nat -> Prop := fun (cpu cap p now : Nat) (m : Heap) (x r : Nat) =>
+  Eq Nat (refill cap p now m one) r ->
+    Eq Nat (pick Heap (beq (succ x) zero) m (pick Heap (beq r zero) (refill cap p now m)
+      (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one))) (add four (slot cpu)))
+      (pick Nat (beq r zero) (m (add four (slot cpu))) (natSub (m (add four (slot cpu))) one))
+theorem re_gen (cpu cap p now : Nat) (m : Heap) : forall (q : Nat), REP cpu cap p now m q :=
+  fun (q : Nat) => nat_cases q (REP cpu cap p now m)
+    (fun (e : Eq Nat (m (add four (slot cpu))) zero) (r : Nat) => nat_cases r (REQ cpu cap p now m)
+      (fun (er : Eq Nat (refill cap p now m one) zero) => eq_refl (m (add four (slot cpu))))
+      (fun (y : Nat) (er : Eq Nat (refill cap p now m one) (succ y)) =>
+        @eq_trans Nat (m (add four (slot cpu))) zero (natSub (m (add four (slot cpu))) one) e
+          (@eq_symm Nat (natSub (m (add four (slot cpu))) one) zero (@eq_congr Nat Nat (m (add four (slot cpu))) zero (fun (z : Nat) => natSub z one) e))))
+    (fun (x : Nat) (e : Eq Nat (m (add four (slot cpu))) (succ x)) (r : Nat) => nat_cases r (RES cpu cap p now m x)
+      (fun (er : Eq Nat (refill cap p now m one) zero) => refill_slot cpu cap p now m)
+      (fun (y : Nat) (er : Eq Nat (refill cap p now m one) (succ y)) =>
+        dupd_same (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)))
+theorem round_effect (cpu cap p now : Nat) (m : Heap) :
+    Eq Nat (owed cpu (round cpu cap p now m)) (pick Nat (beq (refill cap p now m one) zero) (owed cpu m) (natSub (owed cpu m) one)) :=
+  re_gen cpu cap p now m (m (add four (slot cpu))) (eq_refl (m (add four (slot cpu)))) (refill cap p now m one) (eq_refl (refill cap p now m one))
+
+theorem nmin_pos (a b : Nat) (ha : Lt zero a) (hb : Lt zero b) : Lt zero (nmin a b) :=
+  bit_cases (leb a b) (Lt zero (nmin a b))
+    (fun (e : Same (leb a b) yes) => @eq_subst Bit yes (leb a b) (fun (z : Bit) => Lt zero (pick Nat z a b)) (@eq_symm Bit (leb a b) yes e) ha)
+    (fun (e : Same (leb a b) no) => @eq_subst Bit no (leb a b) (fun (z : Bit) => Lt zero (pick Nat z a b)) (@eq_symm Bit (leb a b) no e) hb)
+def RPos : Nat -> Nat -> Nat -> Heap -> Nat -> Prop := fun (cap p now : Nat) (m : Heap) (k : Nat) =>
+  Eq Nat (mint (m zero) now p) k -> Lt zero (refillK cap p now m k one)
+theorem refill_pos (cap p now : Nat) (m : Heap) (hp : Lt zero p) (hc : Lt zero cap) (he : Le (add (m zero) p) now) : Lt zero (refill cap p now m one) :=
+  nat_cases (mint (m zero) now p) (RPos cap p now m)
+    (fun (e : Eq Nat (mint (m zero) now p) zero) =>
+      not_lt_le now (add (m zero) p)
+        (rw_le (succ now) (add (add (m zero) (mul (mint (m zero) now p) p)) p) (succ now) (add (m zero) p) (eq_refl (succ now))
+          (@eq_trans Nat (add (add (m zero) (mul (mint (m zero) now p) p)) p) (add (add (m zero) (mul zero p)) p) (add (m zero) p)
+            (@eq_congr Nat Nat (mint (m zero) now p) zero (fun (k : Nat) => add (add (m zero) (mul k p)) p) e)
+            (@eq_congr Nat Nat (mul zero p) zero (fun (k : Nat) => add (add (m zero) k) p) (zero_mul p)))
+          (refill_floor p (m zero) now hp))
+        he (Lt zero (refillK cap p now m zero one)))
+    (fun (y : Nat) (e : Eq Nat (mint (m zero) now p) (succ y)) =>
+      rw_le one (nmin cap (add (m one) (succ y))) one (refillK cap p now m (succ y) one) (eq_refl one)
+        (@eq_symm Nat (refillK cap p now m (succ y) one) (nmin cap (add (m one) (succ y))) (dupd_same (refM cap p m (succ y)) one (nmin cap (add (m one) (succ y)))))
+        (nmin_pos cap (add (m one) (succ y)) hc (le_zero (add (m one) y))))
+    (eq_refl (mint (m zero) now p))
+def QDR : Nat -> Prop := fun (o : Nat) => Lt zero o -> Lt (natSub o one) o
+def QDP : Nat -> Nat -> Prop := fun (o r : Nat) => Lt zero r -> Le (pick Nat (beq r zero) o (natSub o one)) (natSub o one)
+theorem quiet_decrease (p cap now cpu : Nat) (m : Heap) (hp : Lt zero p) (hc : Lt zero cap) (he : Le (add (m zero) p) now) (hd : Lt zero (owed cpu m)) :
+    Lt (owed cpu (round cpu cap p now m)) (owed cpu m) :=
+  dlt_le (owed cpu (round cpu cap p now m)) (succ (natSub (owed cpu m) one)) (owed cpu m)
+    (rw_le (pick Nat (beq (refill cap p now m one) zero) (owed cpu m) (natSub (owed cpu m) one)) (natSub (owed cpu m) one)
+      (owed cpu (round cpu cap p now m)) (natSub (owed cpu m) one)
+      (@eq_symm Nat (owed cpu (round cpu cap p now m)) (pick Nat (beq (refill cap p now m one) zero) (owed cpu m) (natSub (owed cpu m) one)) (round_effect cpu cap p now m))
+      (eq_refl (natSub (owed cpu m) one))
+      (nat_cases (refill cap p now m one) (QDP (owed cpu m))
+        (fun (h : Lt zero zero) => lt_irrefl zero (Le (owed cpu m) (natSub (owed cpu m) one)) h)
+        (fun (y : Nat) (h : Lt zero (succ y)) => le_refl (natSub (owed cpu m) one))
+        (refill_pos cap p now m hp hc he)))
+    (nat_cases (owed cpu m) QDR (fun (h : Lt zero zero) => lt_irrefl zero (Lt (natSub zero one) zero) h)
+      (fun (x : Nat) (h : Lt zero (succ x)) => le_refl (succ x)) hd)
+
+def ZBP : Nat -> Nat -> Heap -> Nat -> Prop := fun (p now : Nat) (m : Heap) (k : Nat) => Eq Nat (mint (m zero) now p) k -> Eq Nat (refillK zero p now m k one) zero
+theorem zero_burst_stuck (cpu p now : Nat) (m : Heap) (h : Eq Nat (m one) zero) : Eq Nat (owed cpu (round cpu zero p now m)) (owed cpu m) :=
+  @eq_trans Nat (owed cpu (round cpu zero p now m)) (pick Nat (beq (refill zero p now m one) zero) (owed cpu m) (natSub (owed cpu m) one)) (owed cpu m)
+    (round_effect cpu zero p now m)
+    (@eq_subst Nat zero (refill zero p now m one) (fun (q : Nat) => Eq Nat (pick Nat (beq q zero) (owed cpu m) (natSub (owed cpu m) one)) (owed cpu m))
+      (@eq_symm Nat (refill zero p now m one) zero
+        (nat_cases (mint (m zero) now p) (ZBP p now m) (fun (e : Eq Nat (mint (m zero) now p) zero) => h)
+          (fun (y : Nat) (e : Eq Nat (mint (m zero) now p) (succ y)) => dupd_same (refM zero p m (succ y)) one (nmin zero (add (m one) (succ y))))
+          (eq_refl (mint (m zero) now p))))
+      (eq_refl (owed cpu m)))
