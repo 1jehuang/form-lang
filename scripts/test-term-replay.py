@@ -31,7 +31,7 @@ PORT_ROOTS = {'XpsTiming': 'FormLang.Hardware.TimingBoundary',
               'ResidentAgenda': 'FormLang.Architecture.ServiceResidentAdvanceAgenda'}
 HOSTED = {'Authority', 'KernelCarve', 'KernelDispatch', 'KernelExec', 'KernelInvoke', 'KernelLifecycle', 'KernelRanges',
           'KernelReady', 'KernelReset', 'KernelThreads', 'IsaRows', 'ResetCode', 'ResetCost', 'ResetExec',
-          'ResetLoop', 'ResetRange', 'ResetRegs',
+          'ResetLoop', 'ResetProof', 'ResetRange', 'ResetRegs',
           'XpsBridge', 'XpsBuffer', 'XpsCard', 'XpsDelete',
           'XpsEvent', 'XpsEvidence', 'XpsFold', 'XpsImage', 'XpsInterval', 'XpsPage', 'XpsRadix',
           'XpsHomes', 'XpsMachine', 'XpsOctets', 'XpsOpcodes', 'XpsOverlap', 'XpsOverlapCode', 'XpsPrefix',
