@@ -247,7 +247,7 @@ def natRec : (C : Nat -> Sort u) -> C zero -> ((n : Nat) -> C n -> C (succ n)) -
 Rules enforced in `bootstrap/term.form` (wire opcodes 10 `%type`, 11
 `%ctor`, 12 `%rec`, heap tags 7/8/9):
 
-- `%type` only at `T : Sort u` with `u` not Prop. At most 32 families.
+- `%type` only at `T : Sort u` with `u` not Prop. Families and constructors share one pool of 2499 four-word rows in `[16600004,16610000)`, between the heap and the tag heads. Exhaustion reports `declaration X failed: too many inductive types`.
 - `%ctor` belongs to the most recent open family. Its type must be a
   non-dependent Pi chain ending in the family. Every domain is the family
   itself or free of it (strict positivity, no nesting, no negative or

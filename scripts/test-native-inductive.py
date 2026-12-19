@@ -55,6 +55,17 @@ def main(binary=ROOT/'form'):
         for name, text in REJECT.items():
             r = check(text)
             assert r.returncode == 1, (name, r)
+        # Far more than the old 32-family cap: 1248 families with one
+        # constructor each plus Nat (3 rows) fill all 2499 rows and still check.
+        many = ''.join(f'def T{i} : Type := %type\ndef c{i} : T{i} := %ctor\n'
+                       for i in range(1248))
+        r = check(many + NAT + REC + 'def one : Nat := succ zero\n')
+        assert r.returncode == 0, r.stderr[-400:]
+        # One more row overflows with a distinct message naming the culprit.
+        r = check(many + NAT + REC + 'def T : Type := %type\ndef c : T := %ctor\n')
+        assert r.returncode == 1, r
+        assert r.stderr.strip() == ('declaration T failed: too many inductive types '
+                                    '(at most 2499 native types and constructors)'), r.stderr
         # decide checks exactly the iota-true instances.
         r = check(native + 'theorem t : Holds (beq two two) by decide\n')
         assert r.returncode == 0, r
@@ -62,6 +73,22 @@ def main(binary=ROOT/'form'):
         assert r.returncode == 1, r
         r = check(native + 'theorem t : EqB ff tt by term fun (P : Bool2 -> Prop) (h : P ff) => h\n')
         assert r.returncode == 1, r
+        # More than the old 32-family cap, each with a constructor and recursor.
+        many = ''.join(f'def T{i} : Type := %type\ndef c{i} : T{i} := %ctor\n'
+                       f'def r{i} : forall (C : T{i} -> Type), C c{i} -> forall (x : T{i}), C x := %rec\n'
+                       for i in range(100))
+        r = check(many)
+        assert r.returncode == 0, r
+        # The shared row pool holds exactly 2499 types and constructors.
+        full = ''.join(f'def T{i} : Type := %type\n' for i in range(2499))
+        r = check(full)
+        assert r.returncode == 0, r
+        r = check(full + 'def T2499 : Type := %type\n')
+        assert r.returncode == 1, r
+        assert r.stderr.strip() == ('declaration T2499 failed: too many inductive types '
+                                    '(at most 2499 native types and constructors)'), r
+        r = check(''.join(f'def T{i} : Type := %type\n' for i in range(2498)) + 'def c : T2497 := %ctor\ndef d : T2497 := %ctor\n')
+        assert r.returncode == 1 and 'declaration d failed: too many inductive types' in r.stderr, r
     print('native inductive: ok')
 
 
