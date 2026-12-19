@@ -1,0 +1,46 @@
+import VisitArrival
+import VisitStages
+
+def QDispatchCode (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : Prop :=
+  forall (Z : Prop),
+    (QAsmTimer W M go keep e get put out ->
+     QAsmChoose W M go keep e get put out ->
+     QAsmCopy W M go keep e get put out -> Z) -> Z
+
+def qPrepared (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (out : XByte -> M -> W -> M)
+    (m : M) (ax sp raw ip vec : W) : M :=
+  let notified := qNotice W M e out m ax vec;
+  let marked := qLabel W M e put notified ax vec;
+  qRemember W M e put marked sp raw ip
+
+# Both the original path to the saved state and the extended path end
+# in the same CPU relation. The extension addresses the entire frame in
+# unchanged RAM and passes its address to the linked call in RDI.
+def QAtCall (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M)
+    (start : HAt W M) (old : M) (bp ax di si dx cx r8 r9 : W)
+    (sp raw ip err vec : W) (cf zf : XBit) : Prop :=
+  let frame := qs22 W M e;
+  let T := qAll W M e get old bp ax di si dx cx r8 r9 sp raw ip err vec;
+  let prepared := fun (m : M) => qPrepared W M e put out m ax sp raw ip vec;
+  forall (Z : Prop), (forall (m : M),
+    go start (qSee W M e (xState W M m bp frame (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf)) ->
+    QKeep W M keep e m frame T -> QKeep W M keep e (prepared m) frame T ->
+    go start (hInput W M e (prepared m) bp frame (kAddr W M e bb8 b04) frame) -> Z) -> Z
+
+def QDispatch (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : Prop :=
+  forall (start : HAt W M) (old : M) (bp ax di si dx cx r8 r9 : W)
+    (sp raw ip err vec : W) (cf zf : XBit),
+    QArrival W M go keep e get start old bp ax di si dx cx r8 r9 sp raw ip err vec cf zf ->
+    QAtCall W M go keep e get put out start old bp ax di si dx cx r8 r9 sp raw ip err vec cf zf
+
+def QControl (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : Prop :=
+  HTrans W M go -> QPost W M go -> QFlagsOK W M e -> QUserCS W M e ->
+  QTransmit W M keep e out -> QPut W M keep e put -> QInspect W M keep e get ->
+  QDispatchCode W M go keep e get put out -> QDispatch W M go keep e get put out
+
+def QControlProof : Prop := forall (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M), QControl W M go keep e get put out

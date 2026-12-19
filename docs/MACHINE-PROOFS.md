@@ -42,6 +42,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/PageProfile.form
 ./form --check scripts/kernel/machine/UserSystem.form
 ./form --check scripts/kernel/machine/UserStable.form
+./form --check scripts/kernel/machine/VisitFinal.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -429,6 +430,44 @@ a priority model for faults. The external event authorizations, requests
 and resumed registers above are inputs. Large pages, speculative effects,
 reserved-bit faults, concurrent edits and accessed/dirty updates are outside
 the hardware profile.
+
+### From a user instruction or interrupt to kernelTrap
+
+[Visited](../scripts/kernel/machine/QuoteVisit.awk) walks all 669 bytes from
+`bootVectors` through the CALL of `kernelTrap` in the same ELF that supplies
+the generated procedures. This includes the padding in every 16-byte IDT
+stub. Form adds the actual rel32 to the fall-through PC and checks it
+against the separately quoted one-argument symbol. The build requires
+`installedTraps` and checks the seven inputs of
+[QCertified](../scripts/kernel/machine/VisitFinal.form) at their exact
+Form types, in separate invocations to bound proof expansion.
+
+The [entry rules](../scripts/kernel/machine/VisitEvents.form) start at an
+arbitrary user register file. SYSCALL requires a fetch of `0f 05` at the
+user PC. Hardware interrupts are events, not instructions. The
+[IDT proof](../scripts/kernel/machine/VisitCatalog.form) computes the
+slot from the vector and distinguishes the ten hardware error-code slots
+from the 23 others. The latter push a zero; the former retain the supplied
+error word. SYSCALL saves the following PC in RCX, flags in R11 and 256
+as its vector. The proof follows the actual SP spill and reload.
+
+[Dispatch](../scripts/kernel/machine/VisitControl.form) reads the physical
+frame. It checks the conditional PIC acknowledgement, both branches of
+the saved-AX test for 15, and the PC, SP and flags snapshot. The
+[delivery theorem](../scripts/kernel/machine/VisitArrived.form) reaches
+the linked callee with DI pointing to the frame, SP one word below it,
+the actual return address at SP, and [all 22 qword reads](../scripts/kernel/machine/VisitRecord.form)
+in the callee's memory. These include the original values of registers
+represented outside the explicit machine tuple, subject to the SYSCALL
+substitutions above. Neither a prepared frame nor a kernel trace is an input.
+
+This requires the loaded protected bytes, the indicated decoder and event
+authorizations, and [hardware laws](../scripts/kernel/machine/VisitRun.form)
+for word operations, flags, hidden registers, PIC output, the 22-word
+stack bank, link slot and SP spill. It does not prove that any event must
+occur, that a particular handler policy is correct, or that the caller
+will resume. Tests alter the fetched instruction, a CALL displacement,
+vector padding and saved words, and omit the final application.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame

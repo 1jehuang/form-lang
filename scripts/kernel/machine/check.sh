@@ -212,12 +212,12 @@ while (( $# )); do
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
       -v rates="$work/Rates.form" -v budgets="$work/budgets" \
-      -v pages="$work/Paged.form" -v sizes="$work/Measured.form" \
+      -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" \
       -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
       -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
       -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
-      -f "$q/QuotePages.awk" -f "$q/QuoteImage.awk" >"$work/unit"
+      -f "$q/QuotePages.awk" -f "$q/QuoteVisit.awk" -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
   cat "$work/unit" >>"$work/claims"
 done
@@ -287,6 +287,16 @@ closure() {
     fi
   done
 }
+# Form 0.4.0 cannot admit the entire expanded trap proof in one module.
+# Force the exact type of each argument of QCertified in Form. Merely
+# reusing a theorem name at a weaker type does not discharge it.
+trap_law() {
+  local root=$1 type=$2 name=$3
+  shift 3
+  printf 'import Visit%s\n\ntheorem bound%s : %s := %s\n' \
+    "$root" "$root" "$type" "$name" >"$work/Bind$root.form" || return 1
+  closure "Bind$root" "$name" "bound$root" "$@"
+}
 if (( kernel )); then
   # A single receipt applies both ELF-derived profiles, including every
   # untaken arm. The four proof inputs to JPaging are mandatory too.
@@ -302,6 +312,9 @@ if (( kernel )); then
       zPaid zRegion zInside zService zEntryOk zLocalOk zPushOk zCalls zEnters zRestore \
       zFetch zHandover zDescend zSave zHold zBook zBookLive zActivate zMemory zRetire &
   pids+=("$!")
+  closure Visited trap{0..38} qBranch trapTarget trapVectors trapEntry qVerified installedTraps &
+  pids+=("$!")
+  join
 fi
 for part in "$work"/Bundle*.form; do
   prove "$part" &
@@ -318,7 +331,9 @@ if (( kernel )); then
     closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
     closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
     closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
-      jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &
+      jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
+    trap_law Storage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
+    trap_law Proof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &
   pids+=("$!")
   closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
     kInstalled kExecute kReset kRunning kFromBoot &&
@@ -326,7 +341,8 @@ if (( kernel )); then
       dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &&
     closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
     closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
-    closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &
+    closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&
+    trap_law Results QResults qResults qOutSys qOutError qOutSimple &
   pids+=("$!")
   (
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
@@ -336,7 +352,9 @@ if (( kernel )); then
     closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy &&
     closure UserSystem uDecide uExpose uGrant uDest uCommitted uExact uImage uServe uInterval \
         uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem &&
-    closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun
+    closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun &&
+    trap_law Control QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
+    trap_law Catalog QVCheck qVectors qIndex qRebase qIssue qTable
   ) &
   pids+=("$!")
   (
@@ -345,7 +363,9 @@ if (( kernel )); then
       kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect &&
     closure HeadLaunch hToString hServicePrint hServiceHalt hRules hLaunch &&
     closure HeadKernel hBridge hAdvance hAttach hKernel &&
-    closure PageFinal jMap jLift jUse jFour jService jWalkFile jShort jLimitFile jFinal
+    closure PageFinal jMap jLift jUse jFour jService jWalkFile jShort jLimitFile jFinal &&
+    trap_law Entrance QEntryProof qEntry qLift qEvent qSysReady qSyscall qRaiseOne qRaiseTwo &&
+    trap_law Router QRCheck qRouted qBare qDirect qMatchCall qIssue
   ) &
   pids+=("$!")
   join

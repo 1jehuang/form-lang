@@ -1,0 +1,38 @@
+import VisitRecord
+import VisitDirect
+
+def qInvoked (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (out : XByte -> M -> W -> M)
+    (m : M) (ax sp raw ip vec : W) : M :=
+  let frame := qs22 W M e;
+  hPush W M e (qPrepared W M e put out m ax sp raw ip vec) frame (kLit W M e qResume)
+
+# The same physical machine reaches the post-save PC, CALL site, and
+# actual linked kernelTrap, with a freshly written link below the frame.
+def QDone (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) (target : XTape)
+    (start : HAt W M) (user : M) (r11 : W) (bp ax di si dx cx r8 r9 : W)
+    (sp raw ip err vec : W) (cf zf : XBit) : Prop :=
+  let frame := qs22 W M e;
+  let slot := kDown W M e frame;
+  forall (Z : Prop), (forall (m : M),
+    let prepared := qPrepared W M e put out m ax sp raw ip vec;
+    let n := qInvoked W M e put out m ax sp raw ip vec;
+    go start (qSee W M e (xState W M m bp frame (kAddr W M e b6a b04) ax di si dx cx r8 r9 cf zf)) ->
+    go start (hInput W M e prepared bp frame (kLit W M e qGate) frame) -> keep n ->
+    HCell W M e n slot (kLit W M e qResume) ->
+    QRecord W M e get user n r11 bp ax di si dx cx r8 r9 sp raw ip err vec ->
+    go start (hInput W M e n bp slot (kLit W M e target) frame) -> Z) -> Z
+
+def QDeliver (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) (target : XTape) : Prop :=
+  forall (start : HAt W M) (old : M) (bp ax di si dx cx r8 r9 : W)
+    (sp raw ip err vec : W) (cf zf : XBit)
+      (user : M) (r11 : W),
+    QOrigin W M get user old r11 ->
+    QArrival W M go keep e get start old bp ax di si dx cx r8 r9 sp raw ip err vec cf zf ->
+    QDone W M go keep e get put out target start user r11 bp ax di si dx cx r8 r9 sp raw ip err vec cf zf
+
+def QDeliverProof : Prop := forall (W M : Type1) (go : HRel W M) (keep : M -> Prop) (e : XEnv W M XTest)
+    (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) (target : XTape),
+  HTrans W M go -> QCallHold W M keep e -> QReport W M e get -> QInspect W M keep e get ->
+  QDispatch W M go keep e get put out -> QInvoke W M go keep e target -> QDeliver W M go keep e get put out target
