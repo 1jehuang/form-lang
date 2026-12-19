@@ -1,0 +1,227 @@
+import NatExec
+import NatLin
+import TenantTable
+import NatMod
+
+# Port of FormLang/Sys/Kernel.lean: a tiny multi-tenant kernel with a
+# per-tenant bump allocator and a round-robin scheduler. Both reference
+# statements are straight-line, so straight_eval and compile_run give exact,
+# state-independent ISA costs. Layout (TenantTable.form): tenant i's record is
+# the 4 words at rec i = TT + 4 i (base, limit, hp, next). The current
+# tenant's record address lives at word CUR.
+# Names carry an sk/Sk prefix (yield -> skYield, tAlloc -> skAlloc, ...).
+# Lean `let st' := srun ...` is written out. Lean `% N` is NatDivMod's natMod,
+# whose remainder lemmas come from the shared NatMod (nmod_*).
+# Status: tAlloc_cost, tAlloc_code, tAlloc_spec, tAlloc_isolated,
+# tAlloc_in_bounds, yield_cost, yield_code, yield_spec, yield_ring,
+# yieldN_ring, yield_fair all PROVED. No OPEN items, no axioms.
+
+def skN16 : Nat := add (add (add four four) four) four
+def skN17 : Nat := succ skN16
+def skN18 : Nat := succ skN17
+def skN19 : Nat := succ skN18
+def skN20 : Nat := succ skN19
+
+# Update and order helpers.
+theorem sk_beq_no (m n : Nat) (ne : Not (Eq Nat m n)) : Same (beq m n) no :=
+  bit_cases (beq m n) (Same (beq m n) no)
+    (fun (hy : Same (beq m n) yes) => ne (beq_sound m n hy) (Same (beq m n) no))
+    (fun (hn : Same (beq m n) no) => hn)
+theorem sk_read_other (f : Nat -> Nat) (k v i : Nat) (ne : Not (Eq Nat i k)) : Eq Nat (upd f k v i) (f i) :=
+  pick_f Nat (beq k i) v (f i) (sk_beq_no k i (fun (q : Eq Nat k i) => ne (@eq_symm Nat k i q)))
+theorem sk_lt_ne (a b : Nat) (h : Lt a b) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => lt_irrefl b Falsity (@eq_subst Nat a b (fun (z : Nat) => Lt z b) e h)
+theorem sk_lt_succ (r N : Nat) (h : Le (succ r) N) (ne : Not (Eq Nat (succ r) N)) : Lt (succ r) N :=
+  lt_or_le (succ r) N (Lt (succ r) N) (fun (l : Lt (succ r) N) => l)
+    (fun (g : Le N (succ r)) => ne (le_antisymm (succ r) N h g) (Lt (succ r) N))
+
+# Record layout separation.
+theorem sk_cur_lt (j g : Nat) : Lt CUR (add (rec j) g) :=
+  le_trans (succ CUR) TT (add (rec j) g) decide
+    (le_trans TT (rec j) (add (rec j) g) (le_add_r TT (mul j four)) (le_add_r (rec j) g))
+theorem sk_rec_sep (j i f g : Nat) (h : Lt j i) (hf : Lt f four) : Lt (add (rec j) f) (add (rec i) g) :=
+  le_trans (succ (add (rec j) f)) (add (rec j) four) (add (rec i) g) (add_le_add_l (succ f) four (rec j) hf)
+    (le_trans (add (rec j) four) (rec (succ j)) (add (rec i) g)
+      (le_of_eq (add (rec j) four) (rec (succ j))
+        (@eq_trans Nat (add (rec j) four) (add TT (add (mul j four) four)) (rec (succ j))
+          (add_assoc TT (mul j four) four)
+          (@eq_congr Nat Nat (add (mul j four) four) (mul (succ j) four) (add TT) (@eq_symm Nat (mul (succ j) four) (add (mul j four) four) (nat_succ_mul j four)))))
+      (le_trans (rec (succ j)) (rec i) (add (rec i) g)
+        (add_le_add_l (mul (succ j) four) (mul i four) TT (mul_le_mul_r four (succ j) i h))
+        (le_add_r (rec i) g)))
+theorem sk_rec_ne (j i f : Nat) (hj : Not (Eq Nat j i)) (hf : Lt f four) : Not (Eq Nat (add (rec j) f) (add (rec i) two)) :=
+  lt_or_le j i (Not (Eq Nat (add (rec j) f) (add (rec i) two)))
+    (fun (l : Lt j i) => sk_lt_ne (add (rec j) f) (add (rec i) two) (sk_rec_sep j i f two l hf))
+    (fun (g : Le i j) => lt_or_le i j (Not (Eq Nat (add (rec j) f) (add (rec i) two)))
+      (fun (l : Lt i j) (e : Eq Nat (add (rec j) f) (add (rec i) two)) =>
+        sk_lt_ne (add (rec i) two) (add (rec j) f) (sk_rec_sep i j two f l decide) (@eq_symm Nat (add (rec j) f) (add (rec i) two) e))
+      (fun (g2 : Le j i) (e : Eq Nat (add (rec j) f) (add (rec i) two)) => hj (le_antisymm j i g2 g)))
+
+## Per-tenant allocator (record pointer in r0).
+def skAllocCode : Nat -> Stmt := fun (n : Nat) =>
+  sseq (sseq (sseq (sseq (sseq (sbasic (li skN16 two)) (sbasic (iadd skN17 zero skN16))) (sbasic (ld skN18 skN17)))
+    (sbasic (li skN19 n))) (sbasic (iadd skN20 skN18 skN19))) (sbasic (st skN17 skN20))
+# Reference for the six allocator instructions in the monitored ring.
+def skAlloc : Nat -> Stmt := fun (n : Nat) => skAllocCode n
+theorem sk_alloc_cost (n : Nat) : Eq Cost (scost (skAlloc n)) (mk six one one zero zero) := eq_refl (mk six one one zero zero)
+theorem sk_alloc_code (n : Nat) : Eq Stmt (skAlloc n) (skAllocCode n) := eq_refl (skAllocCode n)
+
+def skAfter : Nat -> MSt -> MSt := fun (n : Nat) (st : MSt) => srun (skAlloc n) st
+def skHpA : MSt -> Nat := fun (st : MSt) => add (sregs st zero) two
+def SkAllocFrame : Nat -> MSt -> Prop := fun (n : Nat) (st : MSt) =>
+  forall (j : Nat), Not (Eq Nat j (skHpA st)) -> Eq Nat (smem (skAfter n st) j) (smem st j)
+def SkAllocSteps : Nat -> MSt -> Prop := fun (n : Nat) (st : MSt) =>
+  Steps (compile (skAlloc n)) (ofNat zero) st (ofNat (ilen (compile (skAlloc n)))) (skAfter n st) (mk six one one zero zero)
+
+theorem sk_alloc_frame (n : Nat) (st : MSt) : SkAllocFrame n st :=
+  fun (j : Nat) (hj : Not (Eq Nat j (skHpA st))) => sk_read_other (smem st) (skHpA st) (add (smem st (skHpA st)) n) j hj
+
+# Lean tAlloc_spec: allocator spec, every state.
+theorem sk_alloc_spec (n : Nat) (st : MSt) :
+    And (Eq Nat (sregs (skAfter n st) skN18) (smem st (skHpA st)))
+      (And (Eq Nat (smem (skAfter n st) (skHpA st)) (add (smem st (skHpA st)) n)) (And (SkAllocFrame n st) (SkAllocSteps n st))) :=
+  @and_intro (Eq Nat (sregs (skAfter n st) skN18) (smem st (skHpA st)))
+    (And (Eq Nat (smem (skAfter n st) (skHpA st)) (add (smem st (skHpA st)) n)) (And (SkAllocFrame n st) (SkAllocSteps n st)))
+    (eq_refl (smem st (skHpA st)))
+    (@and_intro (Eq Nat (smem (skAfter n st) (skHpA st)) (add (smem st (skHpA st)) n)) (And (SkAllocFrame n st) (SkAllocSteps n st))
+      (pick_t Nat (beq (skHpA st) (skHpA st)) (add (smem st (skHpA st)) n) (smem st (skHpA st)) (beq_refl (skHpA st)))
+      (@and_intro (SkAllocFrame n st) (SkAllocSteps n st) (sk_alloc_frame n st)
+        (@compile_run (skAlloc n) st (skAfter n st) (scost (skAlloc n)) (straight_eval (skAlloc n) (eq_refl yes) st))))
+
+# Lean tAlloc_isolated: no other tenant's record and not CUR is touched.
+theorem sk_alloc_isolated (n i : Nat) (st : MSt) (hr : Eq Nat (sregs st zero) (rec i)) :
+    And (Eq Nat (smem (skAfter n st) CUR) (smem st CUR))
+      (forall (j f : Nat), Not (Eq Nat j i) -> Lt f four -> Eq Nat (smem (skAfter n st) (add (rec j) f)) (smem st (add (rec j) f))) :=
+  @and_intro (Eq Nat (smem (skAfter n st) CUR) (smem st CUR))
+    (forall (j f : Nat), Not (Eq Nat j i) -> Lt f four -> Eq Nat (smem (skAfter n st) (add (rec j) f)) (smem st (add (rec j) f)))
+    (sk_alloc_frame n st CUR
+      (@eq_symm Nat (sregs st zero) (rec i) hr (fun (z : Nat) => Not (Eq Nat CUR (add z two)))
+        (sk_lt_ne CUR (add (rec i) two) (sk_cur_lt i two))))
+    (fun (j f : Nat) (hj : Not (Eq Nat j i)) (hf : Lt f four) =>
+      sk_alloc_frame n st (add (rec j) f)
+        (@eq_symm Nat (sregs st zero) (rec i) hr (fun (z : Nat) => Not (Eq Nat (add (rec j) f) (add z two))) (sk_rec_ne j i f hj hf)))
+
+# Lean tAlloc_in_bounds: under base <= hp and hp + n <= limit the returned
+# block [p, p + n) lies inside [base, limit) and base, limit are unchanged.
+theorem sk_alloc_in_bounds (n : Nat) (st : MSt)
+    (hb : Le (smem st (sregs st zero)) (smem st (skHpA st)))
+    (hl : Le (add (smem st (skHpA st)) n) (smem st (add (sregs st zero) one))) :
+    And (Le (smem st (sregs st zero)) (sregs (skAfter n st) skN18))
+      (And (Le (add (sregs (skAfter n st) skN18) n) (smem st (add (sregs st zero) one)))
+        (And (Eq Nat (smem (skAfter n st) (sregs st zero)) (smem st (sregs st zero)))
+          (Eq Nat (smem (skAfter n st) (add (sregs st zero) one)) (smem st (add (sregs st zero) one))))) :=
+  @and_intro (Le (smem st (sregs st zero)) (sregs (skAfter n st) skN18))
+    (And (Le (add (sregs (skAfter n st) skN18) n) (smem st (add (sregs st zero) one)))
+      (And (Eq Nat (smem (skAfter n st) (sregs st zero)) (smem st (sregs st zero)))
+        (Eq Nat (smem (skAfter n st) (add (sregs st zero) one)) (smem st (add (sregs st zero) one)))))
+    hb
+    (@and_intro (Le (add (sregs (skAfter n st) skN18) n) (smem st (add (sregs st zero) one)))
+      (And (Eq Nat (smem (skAfter n st) (sregs st zero)) (smem st (sregs st zero)))
+        (Eq Nat (smem (skAfter n st) (add (sregs st zero) one)) (smem st (add (sregs st zero) one))))
+      hl
+      (@and_intro (Eq Nat (smem (skAfter n st) (sregs st zero)) (smem st (sregs st zero)))
+        (Eq Nat (smem (skAfter n st) (add (sregs st zero) one)) (smem st (add (sregs st zero) one)))
+        (sk_alloc_frame n st (sregs st zero) (sk_lt_ne (sregs st zero) (skHpA st) (le_succ (succ (sregs st zero)))))
+        (sk_alloc_frame n st (add (sregs st zero) one) (sk_lt_ne (succ (sregs st zero)) (skHpA st) (le_refl (skHpA st))))))
+
+## Scheduler: round-robin through next pointers.
+def skYieldCode : Stmt :=
+  sseq (sseq (sseq (sseq (sseq (sbasic (li skN16 CUR)) (sbasic (ld skN17 skN16))) (sbasic (li skN18 three)))
+    (sbasic (iadd skN19 skN17 skN18))) (sbasic (ld skN20 skN19))) (sbasic (st skN16 skN20))
+# Follow the current tenant's next pointer, returning it in r20.
+def skYield : Stmt := skYieldCode
+theorem sk_yield_cost : Eq Cost (scost skYield) (mk six two one zero zero) := eq_refl (mk six two one zero zero)
+theorem sk_yield_code : Eq Stmt skYield skYieldCode := eq_refl skYieldCode
+
+def skNextOf : MSt -> Nat := fun (st : MSt) => smem st (add (smem st CUR) three)
+def SkYieldFrame : MSt -> Prop := fun (st : MSt) =>
+  forall (j : Nat), Not (Eq Nat j CUR) -> Eq Nat (smem (srun skYield st) j) (smem st j)
+def SkYieldSteps : MSt -> Prop := fun (st : MSt) =>
+  Steps (compile skYield) (ofNat zero) st (ofNat (ilen (compile skYield))) (srun skYield st) (mk six two one zero zero)
+theorem sk_yield_frame (st : MSt) : SkYieldFrame st :=
+  fun (j : Nat) (hj : Not (Eq Nat j CUR)) => sk_read_other (smem st) CUR (skNextOf st) j hj
+
+# Lean yield_spec: scheduler spec, every state.
+theorem sk_yield_spec (st : MSt) :
+    And (Eq Nat (smem (srun skYield st) CUR) (skNextOf st))
+      (And (Eq Nat (sregs (srun skYield st) skN20) (skNextOf st)) (And (SkYieldFrame st) (SkYieldSteps st))) :=
+  @and_intro (Eq Nat (smem (srun skYield st) CUR) (skNextOf st))
+    (And (Eq Nat (sregs (srun skYield st) skN20) (skNextOf st)) (And (SkYieldFrame st) (SkYieldSteps st)))
+    (eq_refl (skNextOf st))
+    (@and_intro (Eq Nat (sregs (srun skYield st) skN20) (skNextOf st)) (And (SkYieldFrame st) (SkYieldSteps st))
+      (eq_refl (skNextOf st))
+      (@and_intro (SkYieldFrame st) (SkYieldSteps st) (sk_yield_frame st)
+        (@compile_run skYield st (srun skYield st) (scost skYield) (straight_eval skYield (eq_refl yes) st))))
+
+theorem sk_yield_ring (N i : Nat) (st : MSt) (hR : Ring N (smem st)) (hi : Lt i N) (hc : Eq Nat (smem st CUR) (rec i)) :
+    And (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st))) :=
+  @and_intro (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st)))
+    (@eq_symm Nat (smem st CUR) (rec i) hc (fun (z : Nat) => Eq Nat (smem st (add z three)) (rec (natMod (succ i) N))) (hR i hi))
+    (fun (j : Nat) (hj : Lt j N) =>
+      @eq_trans Nat (smem (srun skYield st) (add (rec j) three)) (smem st (add (rec j) three)) (rec (natMod (succ j) N))
+        (sk_yield_frame st (add (rec j) three)
+          (fun (e : Eq Nat (add (rec j) three) CUR) => sk_lt_ne CUR (add (rec j) three) (sk_cur_lt j three) (@eq_symm Nat (add (rec j) three) CUR e)))
+        (hR j hj))
+
+# k scheduler steps.
+def skYieldN : Nat -> MSt -> MSt :=
+  natRec (fun (k : Nat) => MSt -> MSt) (fun (st : MSt) => st) (fun (k : Nat) (r : MSt -> MSt) (st : MSt) => r (srun skYield st))
+
+def SkRingAt : Nat -> Nat -> Nat -> MSt -> Prop := fun (N k i : Nat) (st : MSt) =>
+  And (Eq Nat (smem (skYieldN k st) CUR) (rec (natMod (add i k) N))) (Ring N (smem (skYieldN k st)))
+def SkRingP : Nat -> Nat -> Prop := fun (N k : Nat) =>
+  forall (i : Nat) (st : MSt), Ring N (smem st) -> Lt i N -> Eq Nat (smem st CUR) (rec i) -> SkRingAt N k i st
+
+theorem sk_yieldN_ring (N : Nat) (hN : Lt zero N) : forall (k : Nat), SkRingP N k :=
+  natInd (SkRingP N)
+    (fun (i : Nat) (st : MSt) (hR : Ring N (smem st)) (hi : Lt i N) (hc : Eq Nat (smem st CUR) (rec i)) =>
+      @and_intro (Eq Nat (smem st CUR) (rec (natMod i N))) (Ring N (smem st))
+        (@eq_trans Nat (smem st CUR) (rec i) (rec (natMod i N)) hc
+          (@eq_congr Nat Nat i (natMod i N) rec (@eq_symm Nat (natMod i N) i (nmod_of_lt N i hi))))
+        hR)
+    (fun (k : Nat) (ih : SkRingP N k) (i : Nat) (st : MSt) (hR : Ring N (smem st)) (hi : Lt i N) (hc : Eq Nat (smem st CUR) (rec i)) =>
+      have y : And (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st))) := sk_yield_ring N i st hR hi hc;
+      have r : SkRingAt N k (natMod (succ i) N) (srun skYield st) :=
+        ih (natMod (succ i) N) (srun skYield st)
+          (@and_right (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st))) y)
+          (nmod_lt N hN (succ i))
+          (@and_left (Eq Nat (smem (srun skYield st) CUR) (rec (natMod (succ i) N))) (Ring N (smem (srun skYield st))) y);
+      have e : Eq Nat (natMod (add (natMod (succ i) N) k) N) (natMod (add i (succ k)) N) :=
+        @eq_trans Nat (natMod (add (natMod (succ i) N) k) N) (natMod (add (succ i) k) N) (natMod (add i (succ k)) N)
+          (eq_symm (nmod_shift N hN (succ i) k))
+          (@eq_congr Nat Nat (add (succ i) k) (succ (add i k)) (fun (z : Nat) => natMod z N) (succ_add k i));
+      @and_intro (Eq Nat (smem (skYieldN (succ k) st) CUR) (rec (natMod (add i (succ k)) N))) (Ring N (smem (skYieldN (succ k) st)))
+        (@eq_trans Nat (smem (skYieldN k (srun skYield st)) CUR) (rec (natMod (add (natMod (succ i) N) k) N)) (rec (natMod (add i (succ k)) N))
+          (@and_left (Eq Nat (smem (skYieldN k (srun skYield st)) CUR) (rec (natMod (add (natMod (succ i) N) k) N))) (Ring N (smem (skYieldN k (srun skYield st)))) r)
+          (@eq_congr Nat Nat (natMod (add (natMod (succ i) N) k) N) (natMod (add i (succ k)) N) rec e))
+        (@and_right (Eq Nat (smem (skYieldN k (srun skYield st)) CUR) (rec (natMod (add (natMod (succ i) N) k) N))) (Ring N (smem (skYieldN k (srun skYield st)))) r))
+
+# Lean yield_fair: from any tenant, every tenant j < N runs within N yields.
+def SkFairAt : Nat -> Nat -> MSt -> Nat -> Prop := fun (N j : Nat) (st : MSt) (k : Nat) =>
+  And (Lt k N) (Eq Nat (smem (skYieldN k st) CUR) (rec j))
+theorem sk_yield_fair (N i j : Nat) (st : MSt) (hR : Ring N (smem st)) (hi : Lt i N) (hj : Lt j N)
+    (hc : Eq Nat (smem st CUR) (rec i)) : Ex Nat (SkFairAt N j st) :=
+  have hN : Lt zero N := le_trans (succ zero) (succ j) N (le_zero j) hj;
+  have le : Le i (add j N) := le_trans i N (add j N) (lt_le i N hi) (le_add_l j N);
+  have r : SkRingAt N (natMod (natSub (add j N) i) N) i st := sk_yieldN_ring N hN (natMod (natSub (add j N) i) N) i st hR hi hc;
+  have e : Eq Nat (natMod (add i (natMod (natSub (add j N) i) N)) N) j :=
+    @eq_trans Nat (natMod (add i (natMod (natSub (add j N) i) N)) N) (natMod (add (natMod (natSub (add j N) i) N) i) N) j
+      (@eq_congr Nat Nat (add i (natMod (natSub (add j N) i) N)) (add (natMod (natSub (add j N) i) N) i) (fun (z : Nat) => natMod z N)
+        (add_comm i (natMod (natSub (add j N) i) N)))
+      (@eq_trans Nat (natMod (add (natMod (natSub (add j N) i) N) i) N) (natMod (add (natSub (add j N) i) i) N) j
+        (eq_symm (nmod_shift N hN (natSub (add j N) i) i))
+        (@eq_trans Nat (natMod (add (natSub (add j N) i) i) N) (natMod (add j N) N) j
+          (@eq_congr Nat Nat (add (natSub (add j N) i) i) (add j N) (fun (z : Nat) => natMod z N) (sub_add_le i (add j N) le))
+          (@eq_trans Nat (natMod (add j N) N) (natMod j N) j (nmod_add_mod_self N hN j) (nmod_of_lt N j hj))));
+  @ex_intro Nat (SkFairAt N j st) (natMod (natSub (add j N) i) N)
+    (@and_intro (Lt (natMod (natSub (add j N) i) N) N) (Eq Nat (smem (skYieldN (natMod (natSub (add j N) i) N) st) CUR) (rec j))
+      (nmod_lt N hN (natSub (add j N) i))
+      (@eq_trans Nat (smem (skYieldN (natMod (natSub (add j N) i) N) st) CUR) (rec (natMod (add i (natMod (natSub (add j N) i) N)) N)) (rec j)
+        (@and_left (Eq Nat (smem (skYieldN (natMod (natSub (add j N) i) N) st) CUR) (rec (natMod (add i (natMod (natSub (add j N) i) N)) N)))
+          (Ring N (smem (skYieldN (natMod (natSub (add j N) i) N) st))) r)
+        (@eq_congr Nat Nat (natMod (add i (natMod (natSub (add j N) i) N)) N) j rec e)))
+
+# Concrete instances: on a 3-tenant ring, tenant 2 wraps to tenant 0, and the
+# allocator costs 6 instructions with 1 load and 1 store.
+theorem sk_ex_wrap : Eq Nat (natMod (succ two) three) zero := eq_refl zero
+theorem sk_ex_cost : Eq Cost (scost (skAlloc five)) (mk six one one zero zero) := eq_refl (mk six one one zero zero)

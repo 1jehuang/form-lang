@@ -1,0 +1,69 @@
+import S2TermUniverseBase
+
+# Port of FormLang/Stage2/TermModelAlgebra.lean: an external algebra of
+# realizers and type codes. Model D is a hypothesis, not an existence theorem.
+# As in S2TermUniverseBase, the Lean structure's data (app, K, S, mem, univ,
+# prodCode) become parameters and its proof fields become the conjuncts of
+# the predicate TmModel, in Lean field order. Lean `max` is tmMax and
+# `if j = 0 then 0 else max i j` is tmSort.
+# Theorems: mem_prod, Holds.specialize PROVED. No OPEN items, no axioms.
+
+def tmMax : Nat -> Nat -> Nat := fun (i j : Nat) => pick Nat (leb i j) j i
+def tmSort : Nat -> Nat -> Nat := fun (i j : Nat) => pick Nat (isZero j) zero (tmMax i j)
+
+# The product law for domain a in universe i and family b into universe j.
+def TmProductLaw : forall (D : Type), (D -> D -> D) -> (D -> D -> Prop) -> (Nat -> D) -> D -> D -> D -> Nat -> Nat -> Prop :=
+  fun (D : Type) (app : D -> D -> D) (mem : D -> D -> Prop) (univ : Nat -> D) (prodCode a b : D) (i j : Nat) =>
+    mem a (univ i) -> (forall (x : D), mem x a -> mem (app b x) (univ j)) ->
+      And (mem (tubProd D app prodCode a b) (univ (tmSort i j)))
+        (forall (f : D), Iff (mem f (tubProd D app prodCode a b)) (forall (x : D), mem x a -> mem (app f x) (app b x)))
+
+# Fields appK, appS and extensional.
+def TmSK : forall (D : Type), (D -> D -> D) -> D -> D -> Prop :=
+  fun (D : Type) (app : D -> D -> D) (K S : D) =>
+    And (forall (x y : D), Eq D (app (app K x) y) x)
+    (And (forall (f g x : D), Eq D (app (app (app S f) g) x) (app (app f x) (app g x)))
+      (forall (f g : D), (forall (x : D), Eq D (app f x) (app g x)) -> Eq D f g))
+def TmSucc : forall (D : Type), (D -> D -> Prop) -> (Nat -> D) -> Prop :=
+  fun (D : Type) (mem : D -> D -> Prop) (univ : Nat -> D) => forall (i : Nat), mem (univ i) (univ (succ i))
+def TmProducts : forall (D : Type), (D -> D -> D) -> (D -> D -> Prop) -> (Nat -> D) -> D -> Prop :=
+  fun (D : Type) (app : D -> D -> D) (mem : D -> D -> Prop) (univ : Nat -> D) (prodCode : D) =>
+    forall (a b : D) (i j : Nat), TmProductLaw D app mem univ prodCode a b i j
+
+def TmModel : forall (D : Type), (D -> D -> D) -> D -> D -> (D -> D -> Prop) -> (Nat -> D) -> D -> Prop :=
+  fun (D : Type) (app : D -> D -> D) (K S : D) (mem : D -> D -> Prop) (univ : Nat -> D) (prodCode : D) =>
+    And (TmSK D app K S) (And (TmSucc D mem univ) (TmProducts D app mem univ prodCode))
+
+# Truth is inhabitation of a proposition, not a primitive valuation.
+def TmHolds : forall (D : Type), (D -> D -> Prop) -> (Nat -> D) -> D -> Prop :=
+  fun (D : Type) (mem : D -> D -> Prop) (univ : Nat -> D) (p : D) => And (mem p (univ zero)) (Ex D (fun (r : D) => mem r p))
+
+theorem tm_product (D : Type) (app : D -> D -> D) (K S : D) (mem : D -> D -> Prop) (univ : Nat -> D) (prodCode : D)
+    (M : TmModel D app K S mem univ prodCode) : forall (a b : D) (i j : Nat), TmProductLaw D app mem univ prodCode a b i j :=
+  @and_right (TmSucc D mem univ) (TmProducts D app mem univ prodCode)
+    (@and_right (TmSK D app K S) (And (TmSucc D mem univ) (TmProducts D app mem univ prodCode)) M)
+
+# Both directions use the same realizer on every input.
+theorem tm_mem_prod (D : Type) (app : D -> D -> D) (K S : D) (mem : D -> D -> Prop) (univ : Nat -> D) (prodCode : D)
+    (M : TmModel D app K S mem univ prodCode) (a b f : D) (i j : Nat)
+    (dom : mem a (univ i)) (family : forall (x : D), mem x a -> mem (app b x) (univ j)) :
+    Iff (mem f (tubProd D app prodCode a b)) (forall (x : D), mem x a -> mem (app f x) (app b x)) :=
+  @and_right (mem (tubProd D app prodCode a b) (univ (tmSort i j)))
+    (forall (f : D), Iff (mem f (tubProd D app prodCode a b)) (forall (x : D), mem x a -> mem (app f x) (app b x)))
+    (tm_product D app K S mem univ prodCode M a b i j dom family) f
+
+theorem tm_holds_specialize (D : Type) (app : D -> D -> D) (K S : D) (mem : D -> D -> Prop) (univ : Nat -> D) (prodCode : D)
+    (M : TmModel D app K S mem univ prodCode) (a b : D) (i : Nat)
+    (dom : mem a (univ i)) (family : forall (x : D), mem x a -> mem (app b x) (univ zero))
+    (all : TmHolds D mem univ (tubProd D app prodCode a b)) (x : D) (arg : mem x a) : TmHolds D mem univ (app b x) :=
+  @and_intro (mem (app b x) (univ zero)) (Ex D (fun (r : D) => mem r (app b x))) (family x arg)
+    (@and_right (mem (tubProd D app prodCode a b) (univ zero)) (Ex D (fun (r : D) => mem r (tubProd D app prodCode a b))) all (Ex D (fun (r : D) => mem r (app b x)))
+      (fun (f : D) (hf : mem f (tubProd D app prodCode a b)) =>
+        ex_intro (fun (r : D) => mem r (app b x)) (app f x)
+          (@and_left (mem f (tubProd D app prodCode a b) -> forall (x : D), mem x a -> mem (app f x) (app b x))
+            ((forall (x : D), mem x a -> mem (app f x) (app b x)) -> mem f (tubProd D app prodCode a b))
+            (tm_mem_prod D app K S mem univ prodCode M a b f i zero dom family) hf x arg)))
+
+# Concrete instances: sort of (2, 0) is 0 and sort of (2, 3) is max 3.
+theorem tm_ex_sort0 : Eq Nat (tmSort two zero) zero := eq_refl zero
+theorem tm_ex_sort : Eq Nat (tmSort two three) three := eq_refl three

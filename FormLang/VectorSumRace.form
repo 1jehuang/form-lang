@@ -1,0 +1,104 @@
+import NatMod
+import PList
+
+# Port of FormLang/Experiments/VectorSumRace.lean: four rotating accumulator
+# lanes compute the same wrapping sum as a scalar fold.
+# Lean states the theorems for UInt64. Here they are proved for every
+# commutative, associative addition on any type W (vrHorizontalStep,
+# vrHorizontalFold, vrVectorSum), which is stronger. They are then
+# instantiated at wrapping addition modulo any positive N, and at the UInt64
+# modulus 2^64 (vr_vector_sum_u64), where Lean UInt64 + is addition mod 2^64
+# on toNat. Lanes is the pair ((a, b), (c, d)).
+# Theorems: horizontal_step, horizontal_fold, vector_sum_eq_scalar PROVED
+# (generic and at 2^64). No OPEN items, no axioms.
+
+def VLanes : Type -> Type := fun (W : Type) => Prod (Prod W W) (Prod W W)
+def vrMk : forall (W : Type), W -> W -> W -> W -> VLanes W :=
+  fun (W : Type) (a b c d : W) => pair (Prod W W) (Prod W W) (pair W W a b) (pair W W c d)
+def vrA : forall (W : Type), VLanes W -> W := fun (W : Type) (s : VLanes W) => fst W W (fst (Prod W W) (Prod W W) s)
+def vrB : forall (W : Type), VLanes W -> W := fun (W : Type) (s : VLanes W) => snd W W (fst (Prod W W) (Prod W W) s)
+def vrC : forall (W : Type), VLanes W -> W := fun (W : Type) (s : VLanes W) => fst W W (snd (Prod W W) (Prod W W) s)
+def vrD : forall (W : Type), VLanes W -> W := fun (W : Type) (s : VLanes W) => snd W W (snd (Prod W W) (Prod W W) s)
+
+# Add to the first lane, then rotate it to the back of the queue.
+def vrStep : forall (W : Type), (W -> W -> W) -> VLanes W -> W -> VLanes W :=
+  fun (W : Type) (f : W -> W -> W) (s : VLanes W) (x : W) => vrMk W (vrB W s) (vrC W s) (vrD W s) (f (vrA W s) x)
+def vrHorizontal : forall (W : Type), (W -> W -> W) -> VLanes W -> W :=
+  fun (W : Type) (f : W -> W -> W) (s : VLanes W) => f (f (vrA W s) (vrB W s)) (f (vrC W s) (vrD W s))
+
+def VrComm : forall (W : Type), (W -> W -> W) -> Prop := fun (W : Type) (f : W -> W -> W) => forall (x y : W), Eq W (f x y) (f y x)
+def VrAssoc : forall (W : Type), (W -> W -> W) -> Prop := fun (W : Type) (f : W -> W -> W) => forall (x y z : W), Eq W (f (f x y) z) (f x (f y z))
+
+# (b+c)+(d+a) = (a+b)+(c+d).
+theorem vr_rot (W : Type) (f : W -> W -> W) (C : VrComm W f) (A : VrAssoc W f) (a b c d : W) :
+    Eq W (f (f b c) (f d a)) (f (f a b) (f c d)) :=
+  @eq_trans W (f (f b c) (f d a)) (f (f (f b c) d) a) (f (f a b) (f c d)) (@eq_symm W (f (f (f b c) d) a) (f (f b c) (f d a)) (A (f b c) d a))
+    (@eq_trans W (f (f (f b c) d) a) (f a (f (f b c) d)) (f (f a b) (f c d)) (C (f (f b c) d) a)
+      (@eq_trans W (f a (f (f b c) d)) (f a (f b (f c d))) (f (f a b) (f c d))
+        (@eq_congr W W (f (f b c) d) (f b (f c d)) (f a) (A b c d))
+        (@eq_symm W (f (f a b) (f c d)) (f a (f b (f c d))) (A a b (f c d)))))
+
+# (b+c)+(d+(a+x)) = ((a+b)+(c+d))+x.
+theorem vr_step_core (W : Type) (f : W -> W -> W) (C : VrComm W f) (A : VrAssoc W f) (a b c d x : W) :
+    Eq W (f (f b c) (f d (f a x))) (f (f (f a b) (f c d)) x) :=
+  @eq_trans W (f (f b c) (f d (f a x))) (f (f b c) (f (f d a) x)) (f (f (f a b) (f c d)) x)
+    (@eq_congr W W (f d (f a x)) (f (f d a) x) (fun (t : W) => f (f b c) t) (@eq_symm W (f (f d a) x) (f d (f a x)) (A d a x)))
+    (@eq_trans W (f (f b c) (f (f d a) x)) (f (f (f b c) (f d a)) x) (f (f (f a b) (f c d)) x)
+      (@eq_symm W (f (f (f b c) (f d a)) x) (f (f b c) (f (f d a) x)) (A (f b c) (f d a) x))
+      (@eq_congr W W (f (f b c) (f d a)) (f (f a b) (f c d)) (fun (t : W) => f t x) (vr_rot W f C A a b c d)))
+
+theorem vrHorizontalStep (W : Type) (f : W -> W -> W) (C : VrComm W f) (A : VrAssoc W f) (s : VLanes W) (x : W) :
+    Eq W (vrHorizontal W f (vrStep W f s x)) (f (vrHorizontal W f s) x) :=
+  vr_step_core W f C A (vrA W s) (vrB W s) (vrC W s) (vrD W s) x
+
+# The invariant holds after any prefix, including a partial group of four.
+theorem vrHorizontalFold (W : Type) (f : W -> W -> W) (C : VrComm W f) (A : VrAssoc W f) :
+    forall (xs : List W) (s : VLanes W),
+      Eq W (vrHorizontal W f (foldl W (VLanes W) (vrStep W f) s xs)) (foldl W W f (vrHorizontal W f s) xs) :=
+  lind W (fun (xs : List W) => forall (s : VLanes W),
+      Eq W (vrHorizontal W f (foldl W (VLanes W) (vrStep W f) s xs)) (foldl W W f (vrHorizontal W f s) xs))
+    (fun (s : VLanes W) => eq_refl (vrHorizontal W f s))
+    (fun (x : W) (xs : List W)
+         (ih : forall (s : VLanes W), Eq W (vrHorizontal W f (foldl W (VLanes W) (vrStep W f) s xs)) (foldl W W f (vrHorizontal W f s) xs))
+         (s : VLanes W) =>
+      @eq_trans W (vrHorizontal W f (foldl W (VLanes W) (vrStep W f) (vrStep W f s x) xs))
+        (foldl W W f (vrHorizontal W f (vrStep W f s x)) xs) (foldl W W f (f (vrHorizontal W f s) x) xs)
+        (ih (vrStep W f s x))
+        (@eq_congr W W (vrHorizontal W f (vrStep W f s x)) (f (vrHorizontal W f s) x) (fun (t : W) => foldl W W f t xs) (vrHorizontalStep W f C A s x)))
+
+theorem vrVectorSum (W : Type) (f : W -> W -> W) (C : VrComm W f) (A : VrAssoc W f) (z : W) (xs : List W) :
+    Eq W (vrHorizontal W f (foldl W (VLanes W) (vrStep W f) (vrMk W z z z z) xs)) (foldl W W f (vrHorizontal W f (vrMk W z z z z)) xs) :=
+  vrHorizontalFold W f C A xs (vrMk W z z z z)
+
+# Wrapping addition modulo a positive N is commutative and associative.
+def vrWadd : Nat -> Nat -> Nat -> Nat := fun (N a b : Nat) => natMod (add a b) N
+theorem vr_wadd_comm (N : Nat) : VrComm Nat (vrWadd N) :=
+  fun (a b : Nat) => @eq_congr Nat Nat (add a b) (add b a) (fun (t : Nat) => natMod t N) (add_comm a b)
+theorem vr_wadd_assoc (N : Nat) (pos : Lt zero N) : VrAssoc Nat (vrWadd N) :=
+  fun (a b c : Nat) =>
+    @eq_trans Nat (natMod (add (natMod (add a b) N) c) N) (natMod (add (add a b) c) N) (natMod (add a (natMod (add b c) N)) N)
+      (@eq_symm Nat (natMod (add (add a b) c) N) (natMod (add (natMod (add a b) N) c) N) (nmod_shift N pos (add a b) c))
+    (@eq_trans Nat (natMod (add (add a b) c) N) (natMod (add a (add b c)) N) (natMod (add a (natMod (add b c) N)) N)
+      (@eq_congr Nat Nat (add (add a b) c) (add a (add b c)) (fun (t : Nat) => natMod t N) (add_assoc a b c))
+    (@eq_trans Nat (natMod (add a (add b c)) N) (natMod (add (add b c) a) N) (natMod (add a (natMod (add b c) N)) N)
+      (@eq_congr Nat Nat (add a (add b c)) (add (add b c) a) (fun (t : Nat) => natMod t N) (add_comm a (add b c)))
+    (@eq_trans Nat (natMod (add (add b c) a) N) (natMod (add (natMod (add b c) N) a) N) (natMod (add a (natMod (add b c) N)) N)
+      (nmod_shift N pos (add b c) a) (vr_wadd_comm N (natMod (add b c) N) a))))
+
+theorem vr_pow2_pos : forall (e : Nat), Lt zero (natPow two e) :=
+  natInd (fun (e : Nat) => Lt zero (natPow two e)) decide
+    (fun (e : Nat) (ih : Lt zero (natPow two e)) =>
+      le_trans one (natPow two e) (mul (natPow two e) two) ih (le_add_l (add zero (natPow two e)) (natPow two e)))
+
+def vrSixtyFour : Nat := mul eight eight
+def vrU64 : Nat := natPow two vrSixtyFour
+
+# Lean vector_sum_eq_scalar at UInt64: lanes start at 0, wrapping mod 2^64.
+theorem vr_vector_sum_u64 (xs : List Nat) :
+    Eq Nat (vrHorizontal Nat (vrWadd vrU64) (foldl Nat (VLanes Nat) (vrStep Nat (vrWadd vrU64)) (vrMk Nat zero zero zero zero) xs))
+      (foldl Nat Nat (vrWadd vrU64) (vrHorizontal Nat (vrWadd vrU64) (vrMk Nat zero zero zero zero)) xs) :=
+  vrVectorSum Nat (vrWadd vrU64) (vr_wadd_comm vrU64) (vr_wadd_assoc vrU64 (vr_pow2_pos vrSixtyFour)) zero xs
+
+# Concrete instance mod 8: after [5, 6, 7] the lanes are (0, 5, 6, 7), sum 18 mod 8 = 2.
+theorem vr_ex_sum : Eq Nat (vrHorizontal Nat (vrWadd eight) (foldl Nat (VLanes Nat) (vrStep Nat (vrWadd eight)) (vrMk Nat zero zero zero zero)
+    (consL Nat five (consL Nat six (consL Nat seven (nilL Nat)))))) two := eq_refl two

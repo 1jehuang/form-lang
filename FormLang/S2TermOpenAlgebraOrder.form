@@ -1,0 +1,83 @@
+import S2TermOpenAlgebra
+
+# Port of FormLang/Stage2/TermOpenAlgebraOrder.lean: ordered neutral
+# observations. Primality concerns only finite joins built from neutral spines.
+# Lean `[LE R]` is an explicit relation le. The inductive Props Cover and SpineLE
+# use the least-predicate (impredicative) encoding. The NeutralOrder structure
+# becomes a conjunction of named field predicates, with data (app, K, S, atom,
+# join) as parameters. Names carry a too/Too prefix where they could clash.
+# Status: spine_le PROVED. No OPEN items, no axioms.
+
+def Cover : forall (R T : Type), (R -> R -> R) -> (R -> R -> R) -> (T -> R) -> (T -> List R -> Prop) -> R -> Prop :=
+  fun (R T : Type) (app join : R -> R -> R) (atom : T -> R) (P : T -> List R -> Prop) (y : R) =>
+    forall (C : R -> Prop), (forall (i : T) (xs : List R), P i xs -> C (toaSpine R T app atom i xs)) ->
+      (forall (a b : R), C a -> C b -> C (join a b)) -> C y
+theorem cover_head (R T : Type) (app join : R -> R -> R) (atom : T -> R) (P : T -> List R -> Prop) (i : T) (xs : List R) (h : P i xs) :
+    Cover R T app join atom P (toaSpine R T app atom i xs) :=
+  fun (C : R -> Prop) (hd : forall (i2 : T) (xs2 : List R), P i2 xs2 -> C (toaSpine R T app atom i2 xs2)) (jn : forall (a b : R), C a -> C b -> C (join a b)) => hd i xs h
+theorem cover_join (R T : Type) (app join : R -> R -> R) (atom : T -> R) (P : T -> List R -> Prop) (a b : R)
+    (ha : Cover R T app join atom P a) (hb : Cover R T app join atom P b) : Cover R T app join atom P (join a b) :=
+  fun (C : R -> Prop) (hd : forall (i2 : T) (xs2 : List R), P i2 xs2 -> C (toaSpine R T app atom i2 xs2)) (jn : forall (u v : R), C u -> C v -> C (join u v)) =>
+    jn a b (ha C hd jn) (hb C hd jn)
+
+def SpineLE : forall (R : Type), (R -> R -> Prop) -> List R -> List R -> Prop :=
+  fun (R : Type) (le : R -> R -> Prop) (xs ys : List R) =>
+    forall (C : List R -> List R -> Prop), C (nilL R) (nilL R) ->
+      (forall (x y : R) (us vs : List R), le x y -> C us vs -> C (consL R x us) (consL R y vs)) -> C xs ys
+theorem spineLE_nil (R : Type) (le : R -> R -> Prop) : SpineLE R le (nilL R) (nilL R) :=
+  fun (C : List R -> List R -> Prop) (n : C (nilL R) (nilL R)) (c : forall (x y : R) (us vs : List R), le x y -> C us vs -> C (consL R x us) (consL R y vs)) => n
+theorem spineLE_cons (R : Type) (le : R -> R -> Prop) (x y : R) (xs ys : List R) (h : le x y) (t : SpineLE R le xs ys) :
+    SpineLE R le (consL R x xs) (consL R y ys) :=
+  fun (C : List R -> List R -> Prop) (n : C (nilL R) (nilL R)) (c : forall (x2 y2 : R) (us vs : List R), le x2 y2 -> C us vs -> C (consL R x2 us) (consL R y2 vs)) =>
+    c x y xs ys h (t C n c)
+
+def TooRefl : forall (R : Type), (R -> R -> Prop) -> Prop := fun (R : Type) (le : R -> R -> Prop) => forall (x : R), le x x
+def TooTrans : forall (R : Type), (R -> R -> Prop) -> Prop := fun (R : Type) (le : R -> R -> Prop) => forall (x y z : R), le x y -> le y z -> le x z
+def TooMono : forall (R : Type), (R -> R -> Prop) -> (R -> R -> R) -> Prop := fun (R : Type) (le : R -> R -> Prop) (app : R -> R -> R) =>
+  forall (f g x y : R), le f g -> le x y -> le (app f x) (app g y)
+def TooJoinL : forall (R : Type), (R -> R -> Prop) -> (R -> R -> R) -> Prop := fun (R : Type) (le : R -> R -> Prop) (join : R -> R -> R) => forall (x y : R), le x (join x y)
+def TooJoinR : forall (R : Type), (R -> R -> Prop) -> (R -> R -> R) -> Prop := fun (R : Type) (le : R -> R -> Prop) (join : R -> R -> R) => forall (x y : R), le y (join x y)
+def TooAppJoin : forall (R : Type), (R -> R -> R) -> (R -> R -> R) -> Prop := fun (R : Type) (app join : R -> R -> R) =>
+  forall (f g x : R), Eq R (app (join f g) x) (join (app f x) (app g x))
+def TooPrime : forall (R T : Type), (R -> R -> Prop) -> (R -> R -> R) -> (R -> R -> R) -> (T -> R) -> Prop :=
+  fun (R T : Type) (le : R -> R -> Prop) (app join : R -> R -> R) (atom : T -> R) =>
+    forall (P : T -> List R -> Prop) (i : T) (xs : List R) (y : R), Cover R T app join atom P y -> le (toaSpine R T app atom i xs) y ->
+      Ex (List R) (fun (ys : List R) => And (P i ys) (SpineLE R le xs ys))
+
+def NeutralOrder : forall (R T : Type), (R -> R -> Prop) -> (R -> R -> R) -> R -> R -> (T -> R) -> (R -> R -> R) -> Prop :=
+  fun (R T : Type) (le : R -> R -> Prop) (app : R -> R -> R) (K S : R) (atom : T -> R) (join : R -> R -> R) =>
+    And (NeutralAlgebra R T app K S atom) (And (TooRefl R le) (And (TooTrans R le) (And (TooMono R le app)
+      (And (TooJoinL R le join) (And (TooJoinR R le join) (And (TooAppJoin R app join) (TooPrime R T le app join atom)))))))
+
+theorem too_prime (R T : Type) (le : R -> R -> Prop) (app : R -> R -> R) (K S : R) (atom : T -> R) (join : R -> R -> R)
+    (A : NeutralOrder R T le app K S atom join) : TooPrime R T le app join atom :=
+  A (TooPrime R T le app join atom) (fun (a0 : NeutralAlgebra R T app K S atom) (r1 : And (TooRefl R le) (And (TooTrans R le) (And (TooMono R le app)
+      (And (TooJoinL R le join) (And (TooJoinR R le join) (And (TooAppJoin R app join) (TooPrime R T le app join atom))))))) =>
+    r1 (TooPrime R T le app join atom) (fun (a1 : TooRefl R le) (r2 : And (TooTrans R le) (And (TooMono R le app) (And (TooJoinL R le join) (And (TooJoinR R le join) (And (TooAppJoin R app join) (TooPrime R T le app join atom)))))) =>
+    r2 (TooPrime R T le app join atom) (fun (a2 : TooTrans R le) (r3 : And (TooMono R le app) (And (TooJoinL R le join) (And (TooJoinR R le join) (And (TooAppJoin R app join) (TooPrime R T le app join atom))))) =>
+    r3 (TooPrime R T le app join atom) (fun (a3 : TooMono R le app) (r4 : And (TooJoinL R le join) (And (TooJoinR R le join) (And (TooAppJoin R app join) (TooPrime R T le app join atom)))) =>
+    r4 (TooPrime R T le app join atom) (fun (a4 : TooJoinL R le join) (r5 : And (TooJoinR R le join) (And (TooAppJoin R app join) (TooPrime R T le app join atom))) =>
+    r5 (TooPrime R T le app join atom) (fun (a5 : TooJoinR R le join) (r6 : And (TooAppJoin R app join) (TooPrime R T le app join atom)) =>
+    @and_right (TooAppJoin R app join) (TooPrime R T le app join atom) r6))))))
+
+def TooAt : forall (R T : Type), (R -> R -> Prop) -> T -> List R -> T -> List R -> Prop :=
+  fun (R T : Type) (le : R -> R -> Prop) (j : T) (ys : List R) (k : T) (ws : List R) => And (Eq T k j) (Eq (List R) ws ys)
+
+# The singleton-cover case also reflects order of the head and arguments.
+theorem too_spine_le (R T : Type) (le : R -> R -> Prop) (app : R -> R -> R) (K S : R) (atom : T -> R) (join : R -> R -> R)
+    (A : NeutralOrder R T le app K S atom join) (i j : T) (xs ys : List R)
+    (h : le (toaSpine R T app atom i xs) (toaSpine R T app atom j ys)) : And (Eq T i j) (SpineLE R le xs ys) :=
+  too_prime R T le app K S atom join A (TooAt R T le j ys) i xs (toaSpine R T app atom j ys)
+    (cover_head R T app join atom (TooAt R T le j ys) j ys (@and_intro (Eq T j j) (Eq (List R) ys ys) (eq_refl j) (eq_refl ys))) h
+    (And (Eq T i j) (SpineLE R le xs ys))
+    (fun (zs : List R) (w : And (TooAt R T le j ys i zs) (SpineLE R le xs zs)) =>
+      @and_left (TooAt R T le j ys i zs) (SpineLE R le xs zs) w (And (Eq T i j) (SpineLE R le xs ys))
+        (fun (hi : Eq T i j) (hz : Eq (List R) zs ys) =>
+          @and_intro (Eq T i j) (SpineLE R le xs ys) hi
+            (hz (fun (q : List R) => SpineLE R le xs q) (@and_right (TooAt R T le j ys i zs) (SpineLE R le xs zs) w))))
+
+# Concrete instance: [1, 2] <= [1, 3] pointwise under Nat Le.
+theorem too_ex_spine : SpineLE Nat Le (consL Nat one (consL Nat two (nilL Nat))) (consL Nat one (consL Nat three (nilL Nat))) :=
+  spineLE_cons Nat Le one one (consL Nat two (nilL Nat)) (consL Nat three (nilL Nat)) decide
+    (spineLE_cons Nat Le two three (nilL Nat) (nilL Nat) decide (spineLE_nil Nat Le))
+theorem too_ex_join : Eq Nat (toaSpine Nat Nat add (fun (n : Nat) => n) one (consL Nat two (nilL Nat))) three := eq_refl three

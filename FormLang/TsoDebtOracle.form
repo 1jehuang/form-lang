@@ -257,37 +257,390 @@ theorem dh_round (cpu cap p now : N) (m : Heap) (t : DH) (h : DHR m t) :
       (dh_roundT (dkx cpu) (dkx_lt cpu) m t h (refill (val cap) (val p) (val now) m) (drefill cap p now t) (dh_refill cap p now m t h)))
 
 # ---------------------------------------------------------------------------
-# State twin. Shared subterms are passed through a lambda so the evaluator
-# computes them once.
+# Total over cells 4..259 of the real TsoDebt heap, tracked incrementally by
+# the twin (a 256-cell sum per row is too slow to evaluate).
+theorem to_cancel_s (X T x : Nat) (e : Eq Nat (add X x) (add T (add x one))) : Eq Nat X (add T one) :=
+  add_cancel_r X (succ T) x (@eq_trans Nat (add X x) (succ (add T x)) (add (succ T) x) e (@eq_symm Nat (add (succ T) x) (succ (add T x)) (succ_add x T)))
+def SubP : Nat -> Nat -> Nat -> Prop := fun (X T z : Nat) => Same (beq z zero) no -> Eq Nat (add X z) (add T (natSub z one)) -> Eq Nat X (natSub T one)
+theorem to_cancel_p (X T x : Nat) : SubP X T x :=
+  nat_cases x (SubP X T)
+    (fun (h : Same (beq zero zero) no) (e : Eq Nat (add X zero) (add T (natSub zero one))) => bit_no_not (beq zero zero) h (beq_refl zero) (Eq Nat X (natSub T one)))
+    (fun (k : Nat) (h : Same (beq (succ k) zero) no) (e : Eq Nat (add X (succ k)) (add T (natSub (succ k) one))) =>
+      @eq_subst Nat (succ X) T (fun (z : Nat) => Eq Nat X (natSub z one))
+        (@eq_symm Nat T (succ X) (add_cancel_r T (succ X) k
+          (@eq_trans Nat (add T k) (succ (add X k)) (add (succ X) k) (@eq_symm Nat (succ (add X k)) (add T k) e) (@eq_symm Nat (add (succ X) k) (succ (add X k)) (succ_add k X)))))
+        (eq_refl X))
+theorem tot_upd (m : Heap) (a v : Nat) (h : Lt a four) : Eq Nat (total (upd m a v) n256) (total m n256) :=
+  below m a v n256 (@or_inl (Lt a four) (Le (add four n256) a) h)
+theorem tot_bb (m : Heap) : Eq Nat (total (bump (bump m two) three) n256) (total m n256) :=
+  @eq_trans Nat (total (bump (bump m two) three) n256) (total (bump m two) n256) (total m n256)
+    (tot_upd (bump m two) three (add (bump m two three) one) decide) (tot_upd m two (add (m two) one) decide)
+theorem tot_bump (m : Heap) (i : Nat) (lt : Lt i n256) : Eq Nat (total (bump m (add four i)) n256) (add (total m n256) one) :=
+  to_cancel_s (total (bump m (add four i)) n256) (total m n256) (m (add four i)) (replace m i (add (m (add four i)) one) n256 lt)
+theorem tot_charge (cpu : Nat) (m : Heap) :
+    Eq Nat (total (chargeOn cpu m) n256) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256)) :=
+  bit_cases (beq (m one) zero) (Eq Nat (total (chargeOn cpu m) n256) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256)))
+    (fun (y : Same (beq (m one) zero) yes) =>
+      @eq_trans Nat (total (chargeOn cpu m) n256) (total (bump (bump (bump m two) three) (add four (slot cpu))) n256) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256))
+        (@eq_congr Heap Nat (chargeOn cpu m) (bump (bump (bump m two) three) (add four (slot cpu))) (fun (z : Heap) => total z n256)
+          (@tw_pick_yes Heap (beq (m one) zero) (bump (bump (bump m two) three) (add four (slot cpu))) (upd (bump m two) one (natSub (m one) one)) y))
+        (@eq_trans Nat (total (bump (bump (bump m two) three) (add four (slot cpu))) n256) (add (total m n256) one) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256))
+          (@eq_trans Nat (total (bump (bump (bump m two) three) (add four (slot cpu))) n256) (add (total (bump (bump m two) three) n256) one) (add (total m n256) one)
+            (tot_bump (bump (bump m two) three) (slot cpu) (slot_lt cpu))
+            (@eq_congr Nat Nat (total (bump (bump m two) three) n256) (total m n256) (fun (z : Nat) => add z one) (tot_bb m)))
+          (@eq_symm Nat (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256)) (add (total m n256) one)
+            (@tw_pick_yes Nat (beq (m one) zero) (add (total m n256) one) (total m n256) y))))
+    (fun (q : Same (beq (m one) zero) no) =>
+      @eq_trans Nat (total (chargeOn cpu m) n256) (total (upd (bump m two) one (natSub (m one) one)) n256) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256))
+        (@eq_congr Heap Nat (chargeOn cpu m) (upd (bump m two) one (natSub (m one) one)) (fun (z : Heap) => total z n256)
+          (@tw_pick_no Heap (beq (m one) zero) (bump (bump (bump m two) three) (add four (slot cpu))) (upd (bump m two) one (natSub (m one) one)) q))
+        (@eq_trans Nat (total (upd (bump m two) one (natSub (m one) one)) n256) (total m n256) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256))
+          (@eq_trans Nat (total (upd (bump m two) one (natSub (m one) one)) n256) (total (bump m two) n256) (total m n256)
+            (tot_upd (bump m two) one (natSub (m one) one) decide) (tot_upd m two (add (m two) one) decide))
+          (@eq_symm Nat (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256)) (total m n256)
+            (@tw_pick_no Nat (beq (m one) zero) (add (total m n256) one) (total m n256) q))))
+theorem tot_refillK (cap p now : Nat) (m : Heap) (k : Nat) : Eq Nat (total (refillK cap p now m k) n256) (total m n256) :=
+  bit_cases (beq k zero) (Eq Nat (total (refillK cap p now m k) n256) (total m n256))
+    (fun (y : Same (beq k zero) yes) =>
+      @eq_congr Heap Nat (refillK cap p now m k) m (fun (z : Heap) => total z n256)
+        (@tw_pick_yes Heap (beq k zero) m (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) y))
+    (fun (q : Same (beq k zero) no) =>
+      @eq_trans Nat (total (refillK cap p now m k) n256) (total (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) n256) (total m n256)
+        (@eq_congr Heap Nat (refillK cap p now m k) (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) (fun (z : Heap) => total z n256)
+          (@tw_pick_no Heap (beq k zero) m (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) q))
+        (@eq_trans Nat (total (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) n256) (total (upd m zero (add (m zero) (mul k p))) n256) (total m n256)
+          (tot_upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k)) decide)
+          (tot_upd m zero (add (m zero) (mul k p)) decide)))
+theorem refillK_hi (cap p now : Nat) (m : Heap) (k x : Nat) : Eq Nat (refillK cap p now m k (add four x)) (m (add four x)) :=
+  bit_cases (beq k zero) (Eq Nat (refillK cap p now m k (add four x)) (m (add four x)))
+    (fun (y : Same (beq k zero) yes) =>
+      @eq_congr Heap Nat (refillK cap p now m k) m (fun (z : Heap) => z (add four x))
+        (@tw_pick_yes Heap (beq k zero) m (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) y))
+    (fun (q : Same (beq k zero) no) =>
+      @eq_trans Nat (refillK cap p now m k (add four x)) (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k)) (add four x)) (m (add four x))
+        (@eq_congr Heap Nat (refillK cap p now m k) (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) (fun (z : Heap) => z (add four x))
+          (@tw_pick_no Heap (beq k zero) m (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k))) q))
+        (@eq_trans Nat (upd (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k)) (add four x)) (upd m zero (add (m zero) (mul k p)) (add four x)) (m (add four x))
+          (dupd_other (upd m zero (add (m zero) (mul k p))) one (nmin cap (add (m one) k)) (add four x) (dne4r one x decide))
+          (dupd_other m zero (add (m zero) (mul k p)) (add four x) (dne4r zero x decide))))
+# Spec-side total of one round, with the refill and pay branches exposed.
+def RT : Nat -> Nat -> Nat -> Nat -> Heap -> Nat := fun (cpu cap p now : Nat) (m : Heap) =>
+  pick Nat (beq (m (add four (slot cpu))) zero) (total m n256)
+    (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one))
+theorem tot_roundT (cpu cap p now : Nat) (m : Heap) (hm : Same (beq (m (add four (slot cpu))) zero) no) :
+    Eq Nat (total (roundT (add four (slot cpu)) m (refill cap p now m)) n256)
+      (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one)) :=
+  bit_cases (beq (refill cap p now m one) zero)
+    (Eq Nat (total (roundT (add four (slot cpu)) m (refill cap p now m)) n256) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one)))
+    (fun (y : Same (beq (refill cap p now m one) zero) yes) =>
+      @eq_trans Nat (total (roundT (add four (slot cpu)) m (refill cap p now m)) n256) (total (refill cap p now m) n256) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one))
+        (@eq_congr Heap Nat (roundT (add four (slot cpu)) m (refill cap p now m)) (refill cap p now m) (fun (z : Heap) => total z n256)
+          (@tw_pick_yes Heap (beq (refill cap p now m one) zero) (refill cap p now m)
+            (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) y))
+        (@eq_trans Nat (total (refill cap p now m) n256) (total m n256) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one))
+          (tot_refillK cap p now m (mint (m zero) now p))
+          (@eq_symm Nat (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one)) (total m n256)
+            (@tw_pick_yes Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one) y))))
+    (fun (q : Same (beq (refill cap p now m one) zero) no) =>
+      @eq_trans Nat (total (roundT (add four (slot cpu)) m (refill cap p now m)) n256)
+        (total (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) n256)
+        (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one))
+        (@eq_congr Heap Nat (roundT (add four (slot cpu)) m (refill cap p now m))
+          (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) (fun (z : Heap) => total z n256)
+          (@tw_pick_no Heap (beq (refill cap p now m one) zero) (refill cap p now m)
+            (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) q))
+        (@eq_trans Nat (total (upd (upd (refill cap p now m) one (natSub (refill cap p now m one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) n256)
+          (natSub (total m n256) one) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one))
+          (to_cancel_p (total (upd (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) n256) (total m n256) (m (add four (slot cpu))) hm (@eq_trans Nat (add (total (upd (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) n256) (m (add four (slot cpu)))) (add (total (upd (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) n256) ((upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu)))) (add (total m n256) (natSub (m (add four (slot cpu))) one))
+            (@eq_congr Nat Nat (m (add four (slot cpu))) ((upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu))) (fun (z : Nat) => add (total (upd (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) n256) z) (@eq_symm Nat ((upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu))) (m (add four (slot cpu))) (@eq_trans Nat ((upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu))) ((refill cap p now m) (add four (slot cpu))) (m (add four (slot cpu))) (dupd_other (refill cap p now m) one (natSub ((refill cap p now m) one) one) (add four (slot cpu)) (dne4r one (slot cpu) decide)) (refillK_hi cap p now m (mint (m zero) now p) (slot cpu)))))
+            (@eq_trans Nat (add (total (upd (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu)) (natSub (m (add four (slot cpu))) one)) n256) ((upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (add four (slot cpu)))) (add (total (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) n256) (natSub (m (add four (slot cpu))) one)) (add (total m n256) (natSub (m (add four (slot cpu))) one))
+              (replace (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) (slot cpu) (natSub (m (add four (slot cpu))) one) n256 (slot_lt cpu))
+              (@eq_congr Nat Nat (total (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) n256) (total m n256) (fun (z : Nat) => add z (natSub (m (add four (slot cpu))) one)) (@eq_trans Nat (total (upd (refill cap p now m) one (natSub ((refill cap p now m) one) one)) n256) (total (refill cap p now m) n256) (total m n256) (tot_upd (refill cap p now m) one (natSub ((refill cap p now m) one) one) decide) (tot_refillK cap p now m (mint (m zero) now p)))))))
+          (@eq_symm Nat (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one)) (natSub (total m n256) one)
+            (@tw_pick_no Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one) q))))
+theorem tot_round (cpu cap p now : Nat) (m : Heap) : Eq Nat (total (round cpu cap p now m) n256) (RT cpu cap p now m) :=
+  bit_cases (beq (m (add four (slot cpu))) zero) (Eq Nat (total (round cpu cap p now m) n256) (RT cpu cap p now m))
+    (fun (y : Same (beq (m (add four (slot cpu))) zero) yes) =>
+      @eq_trans Nat (total (round cpu cap p now m) n256) (total m n256) (RT cpu cap p now m)
+        (@eq_congr Heap Nat (round cpu cap p now m) m (fun (z : Heap) => total z n256)
+          (@tw_pick_yes Heap (beq (m (add four (slot cpu))) zero) m (roundT (add four (slot cpu)) m (refill cap p now m)) y))
+        (@eq_symm Nat (RT cpu cap p now m) (total m n256)
+          (@tw_pick_yes Nat (beq (m (add four (slot cpu))) zero) (total m n256) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one)) y)))
+    (fun (q : Same (beq (m (add four (slot cpu))) zero) no) =>
+      @eq_trans Nat (total (round cpu cap p now m) n256) (total (roundT (add four (slot cpu)) m (refill cap p now m)) n256) (RT cpu cap p now m)
+        (@eq_congr Heap Nat (round cpu cap p now m) (roundT (add four (slot cpu)) m (refill cap p now m)) (fun (z : Heap) => total z n256)
+          (@tw_pick_no Heap (beq (m (add four (slot cpu))) zero) m (roundT (add four (slot cpu)) m (refill cap p now m)) q))
+        (@eq_trans Nat (total (roundT (add four (slot cpu)) m (refill cap p now m)) n256) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one)) (RT cpu cap p now m)
+          (tot_roundT cpu cap p now m q)
+          (@eq_symm Nat (RT cpu cap p now m) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one))
+            (@tw_pick_no Nat (beq (m (add four (slot cpu))) zero) (total m n256) (pick Nat (beq (refill cap p now m one) zero) (total m n256) (natSub (total m n256) one)) q))))
+
+
+
+# ---------------------------------------------------------------------------
+# State twin. dX carries the running total of cells 4..259. Branches are
+# selected as functions and applied afterwards. dsF forces the state to a
+# literal after each step so the kernel never re-evaluates a shared history.
 def DSt : Type := %type
-def mkD : DH -> N -> N -> N -> DSt := %ctor
-def dsRecD : forall (C : DSt -> Type), (forall (m : DH) (c r w : N), C (mkD m c r w)) -> forall (s : DSt), C s := %rec
-def dM : DSt -> DH := dsRecD (fun (s : DSt) => DH) (fun (m : DH) (c r w : N) => m)
-def dC : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w : N) => c)
-def dR : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w : N) => r)
-def dW : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w : N) => w)
+def mkD : DH -> N -> N -> N -> N -> DSt := %ctor
+def dsRecD : forall (C : DSt -> Type), (forall (m : DH) (c r w x : N), C (mkD m c r w x)) -> forall (s : DSt), C s := %rec
+def dsIndD : forall (C : DSt -> Prop), (forall (m : DH) (c r w x : N), C (mkD m c r w x)) -> forall (s : DSt), C s := %rec
+def dM : DSt -> DH := dsRecD (fun (s : DSt) => DH) (fun (m : DH) (c r w x : N) => m)
+def dC : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w x : N) => c)
+def dR : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w x : N) => r)
+def dW : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w x : N) => w)
+def dX : DSt -> N := dsRecD (fun (s : DSt) => N) (fun (m : DH) (c r w x : N) => x)
 def dowed : N -> DH -> N := fun (cpu : N) (m : DH) => dg m (dkx cpu)
-def dworkK : N -> DSt -> DH -> DSt := fun (cpu : N) (s : DSt) (m2 : DH) =>
+def dCT : DH -> N -> N := fun (m : DH) (x : N) => pick N (neq (dg m tbOne) nz) (dadd x tbOne) x
+def dRT : N -> N -> N -> N -> DH -> N -> N := fun (cpu cap p now : N) (m : DH) (x : N) =>
+  pick N (neq (dg m (dkx cpu)) nz) x (pick N (neq (dg (drefill cap p now m) tbOne) nz) x (dsub x tbOne))
+def dworkK : N -> DSt -> DH -> N -> DSt := fun (cpu : N) (s : DSt) (m2 : DH) (x2 : N) =>
   pick (DSt -> DSt) (neq (dowed cpu m2) (dowed cpu (dM s)))
-    (fun (u : DSt) => mkD m2 (dadd (dC u) b3) (dadd (dR u) tbOne) (dadd (dW u) tbOne))
-    (fun (u : DSt) => mkD m2 (dC u) (dadd (dR u) tbOne) (dW u)) s
-def dwork : N -> N -> N -> DSt -> DSt := fun (cpu cap p : N) (s : DSt) => dworkK cpu s (dround cpu cap p (dC s) (dM s))
+    (fun (u : DSt) => mkD m2 (dadd (dC u) b3) (dadd (dR u) tbOne) (dadd (dW u) tbOne) x2)
+    (fun (u : DSt) => mkD m2 (dC u) (dadd (dR u) tbOne) (dW u) x2) s
+# The refilled heap is passed through a lambda so it is computed once per step.
+def dwR : N -> DSt -> DH -> DSt := fun (cpu : N) (s : DSt) (r : DH) =>
+  dworkK cpu s (pick DH (neq (dg (dM s) (dkx cpu)) nz) (dM s) (droundT (dkx cpu) (dM s) r))
+    (pick N (neq (dg (dM s) (dkx cpu)) nz) (dX s) (pick N (neq (dg r tbOne) nz) (dX s) (dsub (dX s) tbOne)))
+def dwork : N -> N -> N -> DSt -> DSt := fun (cpu cap p : N) (s : DSt) => dwR cpu s (drefill cap p (dC s) (dM s))
 def dstep : N -> N -> N -> DSt -> DSt := fun (cpu cap p : N) (s : DSt) =>
   pick (DSt -> DSt) (neq (dowed cpu (dM s)) nz) (fun (u : DSt) => u) (dwork cpu cap p) s
+def dtF : forall (R : Type), DTr -> (DTr -> R) -> R := fun (R : Type) (t : DTr) =>
+  dtRec (fun (x : DTr) => (DTr -> R) -> R) (fun (k : DTr -> R) => k dz)
+    (fun (v : N) (k : DTr -> R) => dF R v (fun (w : N) => k (dv w)))
+    (fun (l r : DTr) (rl rr : (DTr -> R) -> R) (k : DTr -> R) => rl (fun (a : DTr) => rr (fun (b : DTr) => k (dnd a b)))) t
+def dsK : DH -> N -> N -> N -> N -> DSt := fun (m : DH) (c r w x : N) =>
+  dtF DSt m (fun (m2 : DH) => dF DSt c (fun (c2 : N) => dF DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m2 c2 r2 w2 x2)))))
+def dsF : DSt -> DSt := dsRecD (fun (s : DSt) => DSt) dsK
 def ddrain : Nat -> N -> N -> N -> DSt -> DSt := fun (fuel : Nat) (cpu cap p : N) (s : DSt) =>
-  natRec (fun (x : Nat) => DSt) s (fun (x : Nat) (r : DSt) => dstep cpu cap p r) fuel
+  natRec (fun (x : Nat) => DSt) s (fun (x : Nat) (r : DSt) => dsF (dstep cpu cap p r)) fuel
 def devt : Nat -> N -> N -> Nat -> N -> DSt -> DSt := fun (fuel : Nat) (cap p : N) (i : Nat) (cpu : N) =>
-  pick (DSt -> DSt) (leb (succ i) n8) (fun (u : DSt) => mkD (dcharge cpu (dM u)) (dC u) (dR u) (dW u))
-    (fun (u : DSt) => ddrain fuel cpu cap p (pick DSt (beq i n10) (mkD (dM u) (dadd (dC u) b57) (dR u) (dW u)) u))
+  pick (DSt -> DSt) (leb (succ i) n8) (fun (u : DSt) => dsF (mkD (dcharge cpu (dM u)) (dC u) (dR u) (dW u) (dCT (dM u) (dX u))))
+    (fun (u : DSt) => ddrain fuel cpu cap p (pick DSt (beq i n10) (mkD (dM u) (dadd (dC u) b57) (dR u) (dW u) (dX u)) u))
 def dk5 : N := n1 (n0 tbOne)
 def dk6 : N := n0 (n1 tbOne)
 def dk259 : N := n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 tbOne)))))))
 def drow : DSt -> BL -> BL := fun (s : DSt) (t : BL) =>
   blcons (dg (dM s) nz) (blcons (dg (dM s) tbOne) (blcons (dg (dM s) dk2) (blcons (dg (dM s) b3) (blcons (dg (dM s) dk4) (blcons (dg (dM s) dk5) (blcons (dg (dM s) dk6)
-  (blcons (dg (dM s) dk259) (blcons (dtot (dM s) n256 dk4) (blcons (dC s) (blcons (dR s) (blcons (dW s) t)))))))))))
+  (blcons (dg (dM s) dk259) (blcons (dX s) (blcons (dC s) (blcons (dR s) (blcons (dW s) t)))))))))))
 def dgoK : (Nat -> DSt -> BL) -> Nat -> DSt -> BL := fun (r : Nat -> DSt -> BL) (i : Nat) (s2 : DSt) => drow s2 (r (succ i) s2)
 def dgo : Nat -> N -> N -> BL -> Nat -> DSt -> BL := fun (fuel : Nat) (cap p : N) =>
   blRec (fun (l : BL) => Nat -> DSt -> BL) (fun (i : Nat) (s : DSt) => blnil)
     (fun (cpu : N) (t : BL) (r : Nat -> DSt -> BL) (i : Nat) (s : DSt) => dgoK r i (devt fuel cap p i cpu s))
-def dinit : N -> DSt := fun (start : N) => mkD (ds dz tbOne start) nz nz nz
+def dinit : N -> DSt := fun (start : N) => mkD (ds dz tbOne start) nz nz nz nz
 def dtrace : Nat -> N -> N -> N -> BL := fun (fuel : Nat) (cap start p : N) => dgo fuel cap p bcpus zero (dinit start)
+def dbleq : BL -> BL -> Bit := blRec (fun (x : BL) => BL -> Bit)
+  (blRec (fun (x : BL) => Bit) yes (fun (b : N) (t : BL) (r : Bit) => no))
+  (fun (b : N) (t : BL) (r : BL -> Bit) => blRec (fun (x : BL) => Bit) no (fun (c : N) (u : BL) (s : Bit) => andB (neq b c) (r u)))
+
+# ---------------------------------------------------------------------------
+# Forcing is the identity.
+def DtFP : Type -> DTr -> Prop := fun (R : Type) (t : DTr) => forall (k : DTr -> R), Eq R (dtF R t k) (k t)
+theorem dtf_id (R : Type) : forall (t : DTr), DtFP R t :=
+  dtInd (DtFP R) (fun (k : DTr -> R) => eq_refl (k dz))
+    (fun (v : N) (k : DTr -> R) => df_id R v (fun (w : N) => k (dv w)))
+    (fun (l r : DTr) (il : DtFP R l) (ir : DtFP R r) (k : DTr -> R) =>
+      @eq_trans R (dtF R (dnd l r) k) (dtF R r (fun (b : DTr) => k (dnd l b))) (k (dnd l r))
+        (il (fun (a : DTr) => dtF R r (fun (b : DTr) => k (dnd a b)))) (ir (fun (b : DTr) => k (dnd l b))))
+theorem dsk_id (m : DH) (c r w x : N) : Eq DSt (dsK m c r w x) (mkD m c r w x) :=
+  @eq_trans DSt (dsK m c r w x) (dF DSt c (fun (c2 : N) => dF DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c2 r2 w2 x2))))) (mkD m c r w x)
+    (dtf_id DSt m (fun (m2 : DH) => dF DSt c (fun (c2 : N) => dF DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m2 c2 r2 w2 x2))))))
+  (@eq_trans DSt (dF DSt c (fun (c2 : N) => dF DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c2 r2 w2 x2))))) (dF DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c r2 w2 x2)))) (mkD m c r w x)
+    (df_id DSt c (fun (c2 : N) => dF DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c2 r2 w2 x2)))))
+  (@eq_trans DSt (dF DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c r2 w2 x2)))) (dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c r w2 x2))) (mkD m c r w x)
+    (df_id DSt r (fun (r2 : N) => dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c r2 w2 x2))))
+  (@eq_trans DSt (dF DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c r w2 x2))) (dF DSt x (fun (x2 : N) => mkD m c r w x2)) (mkD m c r w x)
+    (df_id DSt w (fun (w2 : N) => dF DSt x (fun (x2 : N) => mkD m c r w2 x2)))
+    (df_id DSt x (fun (x2 : N) => mkD m c r w x2)))))
+theorem dsf_id : forall (s : DSt), Eq DSt (dsF s) s := dsIndD (fun (s : DSt) => Eq DSt (dsF s) s) dsk_id
+
+# ---------------------------------------------------------------------------
+# Relation to the unary model of TsoDebtBin, whose trace is the real TsoDebt run.
+
+def DSR : DS -> DSt -> Prop := fun (s : DS) (b : DSt) => (And (DHR (dsM s) (dM b)) (And (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))))))
+theorem dsr_m (s : DS) (b : DSt) (h : DSR s b) : (DHR (dsM s) (dM b)) := (@and_left (DHR (dsM s) (dM b)) (And (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))))) h)
+theorem dsr_x (s : DS) (b : DSt) (h : DSR s b) : (Eq Nat (val (dX b)) (total (dsM s) n256)) := (@and_left (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)))) (@and_right (DHR (dsM s) (dM b)) (And (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))))) h))
+theorem dsr_c (s : DS) (b : DSt) (h : DSR s b) : (Eq Nat (val (dC b)) (dsC s)) := (@and_left (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))) (@and_right (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)))) (@and_right (DHR (dsM s) (dM b)) (And (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))))) h)))
+theorem dsr_r (s : DS) (b : DSt) (h : DSR s b) : (Eq Nat (val (dR b)) (dsR s)) := (@and_left (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)) (@and_right (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))) (@and_right (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)))) (@and_right (DHR (dsM s) (dM b)) (And (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))))) h))))
+theorem dsr_w (s : DS) (b : DSt) (h : DSR s b) : (Eq Nat (val (dW b)) (dsW s)) := (@and_right (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)) (@and_right (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))) (@and_right (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)))) (@and_right (DHR (dsM s) (dM b)) (And (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))))) h))))
+theorem dsr_mk (m : Heap) (c r w : Nat) (l : DH) (bc br bw bx : N) (h0 : DHR m l) (hx : Eq Nat (val bx) (total m n256)) (hc : Eq Nat (val bc) c) (hr : Eq Nat (val br) r) (hw : Eq Nat (val bw) w) :
+    DSR (mkDS m c r w) (mkD l bc br bw bx) := (@and_intro (DHR (dsM (mkDS m c r w)) (dM (mkD l bc br bw bx))) (And (Eq Nat (val (dX (mkD l bc br bw bx))) (total (dsM (mkDS m c r w)) n256)) (And (Eq Nat (val (dC (mkD l bc br bw bx))) (dsC (mkDS m c r w))) (And (Eq Nat (val (dR (mkD l bc br bw bx))) (dsR (mkDS m c r w))) (Eq Nat (val (dW (mkD l bc br bw bx))) (dsW (mkDS m c r w)))))) h0 (@and_intro (Eq Nat (val (dX (mkD l bc br bw bx))) (total (dsM (mkDS m c r w)) n256)) (And (Eq Nat (val (dC (mkD l bc br bw bx))) (dsC (mkDS m c r w))) (And (Eq Nat (val (dR (mkD l bc br bw bx))) (dsR (mkDS m c r w))) (Eq Nat (val (dW (mkD l bc br bw bx))) (dsW (mkDS m c r w))))) hx (@and_intro (Eq Nat (val (dC (mkD l bc br bw bx))) (dsC (mkDS m c r w))) (And (Eq Nat (val (dR (mkD l bc br bw bx))) (dsR (mkDS m c r w))) (Eq Nat (val (dW (mkD l bc br bw bx))) (dsW (mkDS m c r w)))) hc (@and_intro (Eq Nat (val (dR (mkD l bc br bw bx))) (dsR (mkDS m c r w))) (Eq Nat (val (dW (mkD l bc br bw bx))) (dsW (mkDS m c r w))) hr hw))))
+theorem dsr_f (s : DS) (b : DSt) (h : DSR s b) : DSR s (dsF b) := @eq_subst DSt b (dsF b) (fun (z : DSt) => DSR s z) (@eq_symm DSt (dsF b) b (dsf_id b)) h
+
+theorem dt_tot_charge (cpu : N) (m : Heap) (t : DH) (x : N) (h : DHR m t) (hx : Eq Nat (val x) (total m n256)) :
+    Eq Nat (val (dCT t x)) (total (chargeOn (val cpu) m) n256) :=
+  @eq_trans Nat (val (dCT t x)) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256)) (total (chargeOn (val cpu) m) n256)
+    (@tw_pick_rel Nat N (fun (a : Nat) (v : N) => Eq Nat (val v) a) (add (total m n256) one) (total m n256) (dadd x tbOne) x
+      (beq (m one) zero) (neq (dg t tbOne) nz) (tw_sel (dg t tbOne) nz (m one) zero (h tbOne tw_lt1) (eq_refl zero))
+      (tw_dadd x tbOne (total m n256) one hx (eq_refl one)) hx)
+    (@eq_symm Nat (total (chargeOn (val cpu) m) n256) (pick Nat (beq (m one) zero) (add (total m n256) one) (total m n256)) (tot_charge (val cpu) m))
+theorem dt_tot_round (cpu cap p now : N) (m : Heap) (t : DH) (x : N) (h : DHR m t) (hx : Eq Nat (val x) (total m n256)) :
+    Eq Nat (val (dRT cpu cap p now t x)) (total (round (val cpu) (val cap) (val p) (val now) m) n256) :=
+  @eq_trans Nat (val (dRT cpu cap p now t x)) (RT (val cpu) (val cap) (val p) (val now) m) (total (round (val cpu) (val cap) (val p) (val now) m) n256)
+    (@tw_pick_rel Nat N (fun (a : Nat) (v : N) => Eq Nat (val v) a)
+      (total m n256) (pick Nat (beq (refill (val cap) (val p) (val now) m one) zero) (total m n256) (natSub (total m n256) one))
+      x (pick N (neq (dg (drefill cap p now t) tbOne) nz) x (dsub x tbOne))
+      (beq (m (add four (slot (val cpu)))) zero) (neq (dg t (dkx cpu)) nz)
+      (tw_sel (dg t (dkx cpu)) nz (m (add four (slot (val cpu)))) zero (dh_get_idx m t h cpu) (eq_refl zero)) hx
+      (@tw_pick_rel Nat N (fun (a : Nat) (v : N) => Eq Nat (val v) a) (total m n256) (natSub (total m n256) one) x (dsub x tbOne)
+        (beq (refill (val cap) (val p) (val now) m one) zero) (neq (dg (drefill cap p now t) tbOne) nz)
+        (tw_sel (dg (drefill cap p now t) tbOne) nz (refill (val cap) (val p) (val now) m one) zero (dh_refill cap p now m t h tbOne tw_lt1) (eq_refl zero))
+        hx (tw_dsub x tbOne (total m n256) one hx (eq_refl one))))
+    (@eq_symm Nat (total (round (val cpu) (val cap) (val p) (val now) m) n256) (RT (val cpu) (val cap) (val p) (val now) m) (tot_round (val cpu) (val cap) (val p) (val now) m))
+theorem dsr_round_m (cpu cap p : N) (s : DS) (b : DSt) (h : DSR s b) :
+    DHR (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (dround cpu cap p (dC b) (dM b)) :=
+  @eq_subst Nat (val (dC b)) (dsC s) (fun (z : Nat) => DHR (round (val cpu) (val cap) (val p) z (dsM s)) (dround cpu cap p (dC b) (dM b)))
+    (dsr_c s b h) (dh_round cpu cap p (dC b) (dsM s) (dM b) (dsr_m s b h))
+theorem dsr_round_x (cpu cap p : N) (s : DS) (b : DSt) (h : DSR s b) :
+    Eq Nat (val (dRT cpu cap p (dC b) (dM b) (dX b))) (total (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) n256) :=
+  @eq_subst Nat (val (dC b)) (dsC s) (fun (z : Nat) => Eq Nat (val (dRT cpu cap p (dC b) (dM b) (dX b))) (total (round (val cpu) (val cap) (val p) z (dsM s)) n256))
+    (dsr_c s b h) (dt_tot_round cpu cap p (dC b) (dsM s) (dM b) (dX b) (dsr_m s b h) (dsr_x s b h))
+
+theorem dsr_work (cpu cap p : N) (s : DS) (b : DSt) (h : DSR s b) : DSR (pick DS (beq (owed (val cpu) (round (val cpu) (val cap) (val p) (dsC s) (dsM s))) (owed (val cpu) (dsM s))) (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (add (dsC s) three) (succ (dsR s)) (succ (dsW s))) (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (dsC s) (succ (dsR s)) (dsW s))) (dwork cpu cap p b) :=
+  @eq_subst DSt (pick DSt (neq (dowed cpu (dround cpu cap p (dC b) (dM b))) (dowed cpu (dM b))) (mkD (dround cpu cap p (dC b) (dM b)) (dadd (dC b) b3) (dadd (dR b) tbOne) (dadd (dW b) tbOne) (dRT cpu cap p (dC b) (dM b) (dX b))) (mkD (dround cpu cap p (dC b) (dM b)) (dC b) (dadd (dR b) tbOne) (dW b) (dRT cpu cap p (dC b) (dM b) (dX b)))) (dwork cpu cap p b) (fun (z : DSt) => DSR (pick DS (beq (owed (val cpu) (round (val cpu) (val cap) (val p) (dsC s) (dsM s))) (owed (val cpu) (dsM s))) (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (add (dsC s) three) (succ (dsR s)) (succ (dsW s))) (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (dsC s) (succ (dsR s)) (dsW s))) z)
+    (@eq_symm DSt (dwork cpu cap p b) (pick DSt (neq (dowed cpu (dround cpu cap p (dC b) (dM b))) (dowed cpu (dM b))) (mkD (dround cpu cap p (dC b) (dM b)) (dadd (dC b) b3) (dadd (dR b) tbOne) (dadd (dW b) tbOne) (dRT cpu cap p (dC b) (dM b) (dX b))) (mkD (dround cpu cap p (dC b) (dM b)) (dC b) (dadd (dR b) tbOne) (dW b) (dRT cpu cap p (dC b) (dM b) (dX b)))) (@tw_pick_app DSt DSt (fun (u : DSt) => mkD (dround cpu cap p (dC b) (dM b)) (dadd (dC u) b3) (dadd (dR u) tbOne) (dadd (dW u) tbOne) (dRT cpu cap p (dC b) (dM b) (dX b))) (fun (u : DSt) => mkD (dround cpu cap p (dC b) (dM b)) (dC u) (dadd (dR u) tbOne) (dW u) (dRT cpu cap p (dC b) (dM b) (dX b))) b (neq (dowed cpu (dround cpu cap p (dC b) (dM b))) (dowed cpu (dM b)))))
+    (@tw_pick_rel DS DSt DSR (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (add (dsC s) three) (succ (dsR s)) (succ (dsW s))) (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (dsC s) (succ (dsR s)) (dsW s)) (mkD (dround cpu cap p (dC b) (dM b)) (dadd (dC b) b3) (dadd (dR b) tbOne) (dadd (dW b) tbOne) (dRT cpu cap p (dC b) (dM b) (dX b))) (mkD (dround cpu cap p (dC b) (dM b)) (dC b) (dadd (dR b) tbOne) (dW b) (dRT cpu cap p (dC b) (dM b) (dX b))) (beq (owed (val cpu) (round (val cpu) (val cap) (val p) (dsC s) (dsM s))) (owed (val cpu) (dsM s))) (neq (dowed cpu (dround cpu cap p (dC b) (dM b))) (dowed cpu (dM b)))
+      (tw_sel (dowed cpu (dround cpu cap p (dC b) (dM b))) (dowed cpu (dM b)) (owed (val cpu) (round (val cpu) (val cap) (val p) (dsC s) (dsM s))) (owed (val cpu) (dsM s)) (dh_get_idx (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (dround cpu cap p (dC b) (dM b)) (dsr_round_m cpu cap p s b h) cpu) (dh_get_idx (dsM s) (dM b) (dsr_m s b h) cpu))
+      (dsr_mk (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (add (dsC s) three) (succ (dsR s)) (succ (dsW s)) (dround cpu cap p (dC b) (dM b)) (dadd (dC b) b3) (dadd (dR b) tbOne) (dadd (dW b) tbOne) (dRT cpu cap p (dC b) (dM b) (dX b)) (dsr_round_m cpu cap p s b h) (dsr_round_x cpu cap p s b h)
+        (tw_dadd (dC b) b3 (dsC s) three (dsr_c s b h) (eq_refl three)) (tw_dadd (dR b) tbOne (dsR s) one (dsr_r s b h) (eq_refl one)) (tw_dadd (dW b) tbOne (dsW s) one (dsr_w s b h) (eq_refl one)))
+      (dsr_mk (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (dsC s) (succ (dsR s)) (dsW s) (dround cpu cap p (dC b) (dM b)) (dC b) (dadd (dR b) tbOne) (dW b) (dRT cpu cap p (dC b) (dM b) (dX b)) (dsr_round_m cpu cap p s b h) (dsr_round_x cpu cap p s b h)
+        (dsr_c s b h) (tw_dadd (dR b) tbOne (dsR s) one (dsr_r s b h) (eq_refl one)) (dsr_w s b h)))
+theorem dsr_step (cpu cap p : N) (s : DS) (b : DSt) (h : DSR s b) : DSR (ustep (val cpu) (val cap) (val p) s) (dstep cpu cap p b) :=
+  @eq_subst DSt (pick DSt (neq (dowed cpu (dM b)) nz) b (dwork cpu cap p b)) (dstep cpu cap p b) (fun (z : DSt) => DSR (ustep (val cpu) (val cap) (val p) s) z)
+    (@eq_symm DSt (dstep cpu cap p b) (pick DSt (neq (dowed cpu (dM b)) nz) b (dwork cpu cap p b)) (@tw_pick_app DSt DSt (fun (u : DSt) => u) (dwork cpu cap p) b (neq (dowed cpu (dM b)) nz)))
+    (@tw_pick_rel DS DSt DSR s (pick DS (beq (owed (val cpu) (round (val cpu) (val cap) (val p) (dsC s) (dsM s))) (owed (val cpu) (dsM s))) (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (add (dsC s) three) (succ (dsR s)) (succ (dsW s))) (mkDS (round (val cpu) (val cap) (val p) (dsC s) (dsM s)) (dsC s) (succ (dsR s)) (dsW s))) b (dwork cpu cap p b) (beq (owed (val cpu) (dsM s)) zero) (neq (dowed cpu (dM b)) nz)
+      (tw_sel (dowed cpu (dM b)) nz (owed (val cpu) (dsM s)) zero (dh_get_idx (dsM s) (dM b) (dsr_m s b h) cpu) (eq_refl zero))
+      h (dsr_work cpu cap p s b h))
+def DsrDrainP : N -> N -> N -> Nat -> Prop := fun (cpu cap p : N) (n : Nat) =>
+  forall (s : DS) (b : DSt), DSR s b -> DSR (udrain n (val cpu) (val cap) (val p) s) (ddrain n cpu cap p b)
+theorem dsr_drain (cpu cap p : N) : forall (n : Nat), DsrDrainP cpu cap p n :=
+  natInd (DsrDrainP cpu cap p) (fun (s : DS) (b : DSt) (h : DSR s b) => h)
+    (fun (n : Nat) (ih : DsrDrainP cpu cap p n) (s : DS) (b : DSt) (h : DSR s b) =>
+      dsr_f (udrain (succ n) (val cpu) (val cap) (val p) s) (dstep cpu cap p (ddrain n cpu cap p b))
+        (dsr_step cpu cap p (udrain n (val cpu) (val cap) (val p) s) (ddrain n cpu cap p b) (ih s b h)))
+theorem dsr_evt (fuel : Nat) (cap p : N) (i : Nat) (cpu : N) (s : DS) (b : DSt) (h : DSR s b) :
+    DSR (uevt fuel (val cap) (val p) i (val cpu) s) (devt fuel cap p i cpu b) :=
+  @eq_subst DSt (pick DSt (leb (succ i) n8) (dsF (mkD (dcharge cpu (dM b)) (dC b) (dR b) (dW b) (dCT (dM b) (dX b)))) (ddrain fuel cpu cap p (pick DSt (beq i n10) (mkD (dM b) (dadd (dC b) b57) (dR b) (dW b) (dX b)) b))) (devt fuel cap p i cpu b) (fun (z : DSt) => DSR (uevt fuel (val cap) (val p) i (val cpu) s) z)
+    (@eq_symm DSt (devt fuel cap p i cpu b) (pick DSt (leb (succ i) n8) (dsF (mkD (dcharge cpu (dM b)) (dC b) (dR b) (dW b) (dCT (dM b) (dX b)))) (ddrain fuel cpu cap p (pick DSt (beq i n10) (mkD (dM b) (dadd (dC b) b57) (dR b) (dW b) (dX b)) b))) (@tw_pick_app DSt DSt (fun (u : DSt) => dsF (mkD (dcharge cpu (dM u)) (dC u) (dR u) (dW u) (dCT (dM u) (dX u)))) (fun (u : DSt) => ddrain fuel cpu cap p (pick DSt (beq i n10) (mkD (dM u) (dadd (dC u) b57) (dR u) (dW u) (dX u)) u)) b (leb (succ i) n8)))
+    (@tw_pick_rel DS DSt DSR (mkDS (chargeOn (val cpu) (dsM s)) (dsC s) (dsR s) (dsW s)) (udrain fuel (val cpu) (val cap) (val p) (pick DS (beq i n10) (mkDS (dsM s) (add (dsC s) n57) (dsR s) (dsW s)) s)) (dsF (mkD (dcharge cpu (dM b)) (dC b) (dR b) (dW b) (dCT (dM b) (dX b)))) (ddrain fuel cpu cap p (pick DSt (beq i n10) (mkD (dM b) (dadd (dC b) b57) (dR b) (dW b) (dX b)) b)) (leb (succ i) n8) (leb (succ i) n8) (eq_refl (leb (succ i) n8))
+      (dsr_f (mkDS (chargeOn (val cpu) (dsM s)) (dsC s) (dsR s) (dsW s)) (mkD (dcharge cpu (dM b)) (dC b) (dR b) (dW b) (dCT (dM b) (dX b))) (dsr_mk (chargeOn (val cpu) (dsM s)) (dsC s) (dsR s) (dsW s) (dcharge cpu (dM b)) (dC b) (dR b) (dW b) (dCT (dM b) (dX b))
+        (dh_charge cpu (dsM s) (dM b) (dsr_m s b h)) (dt_tot_charge cpu (dsM s) (dM b) (dX b) (dsr_m s b h) (dsr_x s b h)) (dsr_c s b h) (dsr_r s b h) (dsr_w s b h)))
+      (dsr_drain cpu cap p fuel (pick DS (beq i n10) (mkDS (dsM s) (add (dsC s) n57) (dsR s) (dsW s)) s) (pick DSt (beq i n10) (mkD (dM b) (dadd (dC b) b57) (dR b) (dW b) (dX b)) b)
+        (@tw_pick_rel DS DSt DSR (mkDS (dsM s) (add (dsC s) n57) (dsR s) (dsW s)) s (mkD (dM b) (dadd (dC b) b57) (dR b) (dW b) (dX b)) b (beq i n10) (beq i n10) (eq_refl (beq i n10))
+          (dsr_mk (dsM s) (add (dsC s) n57) (dsR s) (dsW s) (dM b) (dadd (dC b) b57) (dR b) (dW b) (dX b) (dsr_m s b h) (dsr_x s b h)
+            (tw_dadd (dC b) b57 (dsC s) n57 (dsr_c s b h) (eq_refl n57)) (dsr_r s b h) (dsr_w s b h))
+          h)))
+theorem dw_row (cpu : Nat) (s : DS) (b : DSt) (h : DSR s b) (t : BL) (u : NList) (et : Eq NList (blval t) u) :
+    Eq NList (blval (drow b t)) (urow cpu s u) := (tw_cons (dg (dM b) nz) (dsM s zero) (blcons (dg (dM b) tbOne) (blcons (dg (dM b) dk2) (blcons (dg (dM b) b3) (blcons (dg (dM b) dk4) (blcons (dg (dM b) dk5) (blcons (dg (dM b) dk6) (blcons (dg (dM b) dk259) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t))))))))))) (cons (dsM s one) (cons (dsM s two) (cons (dsM s three) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))))))))) (dsr_m s b h nz tw_lt0) (tw_cons (dg (dM b) tbOne) (dsM s one) (blcons (dg (dM b) dk2) (blcons (dg (dM b) b3) (blcons (dg (dM b) dk4) (blcons (dg (dM b) dk5) (blcons (dg (dM b) dk6) (blcons (dg (dM b) dk259) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t)))))))))) (cons (dsM s two) (cons (dsM s three) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))))))))) (dsr_m s b h tbOne tw_lt1) (tw_cons (dg (dM b) dk2) (dsM s two) (blcons (dg (dM b) b3) (blcons (dg (dM b) dk4) (blcons (dg (dM b) dk5) (blcons (dg (dM b) dk6) (blcons (dg (dM b) dk259) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t))))))))) (cons (dsM s three) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))))))) (dsr_m s b h dk2 tw_lt2) (tw_cons (dg (dM b) b3) (dsM s three) (blcons (dg (dM b) dk4) (blcons (dg (dM b) dk5) (blcons (dg (dM b) dk6) (blcons (dg (dM b) dk259) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t)))))))) (cons (dsM s four) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))))))) (dsr_m s b h b3 tw_lt3) (tw_cons (dg (dM b) dk4) (dsM s four) (blcons (dg (dM b) dk5) (blcons (dg (dM b) dk6) (blcons (dg (dM b) dk259) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t))))))) (cons (dsM s n5) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))))) (dsr_m s b h dk4 tw_lt4) (tw_cons (dg (dM b) dk5) (dsM s n5) (blcons (dg (dM b) dk6) (blcons (dg (dM b) dk259) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t)))))) (cons (dsM s (succ n5)) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))))) (dsr_m s b h dk5 tw_lt5) (tw_cons (dg (dM b) dk6) (dsM s (succ n5)) (blcons (dg (dM b) dk259) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t))))) (cons (dsM s (add four n255)) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))))) (dsr_m s b h dk6 tw_lt6) (tw_cons (dg (dM b) dk259) (dsM s (add four n255)) (blcons (dX b) (blcons (dC b) (blcons (dR b) (blcons (dW b) t)))) (cons (total (dsM s) n256) (cons (dsC s) (cons (dsR s) (cons (dsW s) u)))) (dsr_m s b h dk259 tw_lt259) (tw_cons (dX b) (total (dsM s) n256) (blcons (dC b) (blcons (dR b) (blcons (dW b) t))) (cons (dsC s) (cons (dsR s) (cons (dsW s) u))) (dsr_x s b h) (tw_cons (dC b) (dsC s) (blcons (dR b) (blcons (dW b) t)) (cons (dsR s) (cons (dsW s) u)) (dsr_c s b h) (tw_cons (dR b) (dsR s) (blcons (dW b) t) (cons (dsW s) u) (dsr_r s b h) (tw_cons (dW b) (dsW s) t u (dsr_w s b h) et))))))))))))
+def DGoP : Nat -> N -> N -> BL -> Prop := fun (fuel : Nat) (cap p : N) (l : BL) =>
+  forall (i : Nat) (s : DS) (b : DSt), DSR s b -> Eq NList (blval (dgo fuel cap p l i b)) (ugo fuel (val cap) (val p) (blval l) i s)
+theorem dw_go (fuel : Nat) (cap p : N) : forall (l : BL), DGoP fuel cap p l :=
+  blInd (DGoP fuel cap p) (fun (i : Nat) (s : DS) (b : DSt) (h : DSR s b) => eq_refl nil)
+    (fun (cpu : N) (t : BL) (ih : DGoP fuel cap p t) (i : Nat) (s : DS) (b : DSt) (h : DSR s b) =>
+      dw_row (val cpu) (uevt fuel (val cap) (val p) i (val cpu) s) (devt fuel cap p i cpu b) (dsr_evt fuel cap p i cpu s b h)
+        (dgo fuel cap p t (succ i) (devt fuel cap p i cpu b)) (ugo fuel (val cap) (val p) (blval t) (succ i) (uevt fuel (val cap) (val p) i (val cpu) s))
+        (ih (succ i) (uevt fuel (val cap) (val p) i (val cpu) s) (devt fuel cap p i cpu b) (dsr_evt fuel cap p i cpu s b h)))
+theorem dw_go_at (fuel : Nat) (cap p : N) (l : BL) (i : Nat) (s : DS) (b : DSt) (h : DSR s b) :
+    Eq NList (blval (dgo fuel cap p l i b)) (ugo fuel (val cap) (val p) (blval l) i s) := dw_go fuel cap p l i s b h
+theorem tot_mem0 : forall (n : Nat), Eq Nat (total mem0 n) zero :=
+  natInd (fun (n : Nat) => Eq Nat (total mem0 n) zero) (eq_refl zero) (fun (n : Nat) (ih : Eq Nat (total mem0 n) zero) => ih)
+theorem dh_mem0 : DHR mem0 dz := fun (k : N) (lk : Lt (val k) n260) => @eq_congr N Nat (dget n9 dz k) nz val (tt_get_tz n9 k)
+theorem dsr_init (start : N) : DSR (uinit (val start)) (dinit start) :=
+  dsr_mk (upd mem0 one (val start)) zero zero zero (ds dz tbOne start) nz nz nz nz
+    (dh_set mem0 dz dh_mem0 tbOne tw_lt1 start (val start) (eq_refl (val start)))
+    (@eq_symm Nat (total (upd mem0 one (val start)) n256) zero
+      (@eq_trans Nat (total (upd mem0 one (val start)) n256) (total mem0 n256) zero (tot_upd mem0 one (val start) decide) (tot_mem0 n256)))
+    (eq_refl zero) (eq_refl zero) (eq_refl zero)
+# The evaluated trace is the unary model's trace, for every fuel and input.
+theorem dtrace_eq (fuel : Nat) (cap start p : N) : Eq NList (blval (dtrace fuel cap start p)) (trace fuel (val cap) (val start) (val p)) :=
+  @eq_subst NList (blval bcpus) ucpus
+    (fun (z : NList) => Eq NList (blval (dgo fuel cap p bcpus zero (dinit start))) (ugo fuel (val cap) (val p) z zero (uinit (val start))))
+    tw_cpus (dw_go_at fuel cap p bcpus zero (uinit (val start)) (dinit start) (dsr_init start))
+
+# dbleq decides blval equality, so a decided trace check is a theorem about trace.
+theorem dno_any (X : Prop) (g : Holds no) : X := bit_no_not no (fun (P : Bit -> Prop) (q : P no) => q) g X
+theorem dand_l (b : Bit) : forall (a : Bit), Holds (andB a b) -> Holds a :=
+  bitInd (fun (a : Bit) => Holds (andB a b) -> Holds a) (fun (g : Holds b) => holds_yes) (fun (g : Holds no) => g)
+theorem dand_r (b : Bit) : forall (a : Bit), Holds (andB a b) -> Holds b :=
+  bitInd (fun (a : Bit) => Holds (andB a b) -> Holds b) (fun (g : Holds b) => g) (fun (g : Holds no) => dno_any (Holds b) g)
+def DbP : BL -> Prop := fun (a : BL) => forall (b : BL), Holds (dbleq a b) -> Eq NList (blval a) (blval b)
+theorem dbleq_sound : forall (a : BL), DbP a :=
+  blInd DbP
+    (fun (b : BL) => blInd (fun (z : BL) => Holds (dbleq blnil z) -> Eq NList (blval blnil) (blval z)) (fun (g : Holds yes) => eq_refl nil)
+      (fun (c : N) (u : BL) (iu : Holds (dbleq blnil u) -> Eq NList (blval blnil) (blval u)) (g : Holds no) => dno_any (Eq NList nil (blval (blcons c u))) g) b)
+    (fun (x : N) (t : BL) (ih : DbP t) (b : BL) =>
+      blInd (fun (z : BL) => Holds (dbleq (blcons x t) z) -> Eq NList (blval (blcons x t)) (blval z))
+        (fun (g : Holds no) => dno_any (Eq NList (blval (blcons x t)) nil) g)
+        (fun (c : N) (u : BL) (iu : Holds (dbleq (blcons x t) u) -> Eq NList (blval (blcons x t)) (blval u)) (g : Holds (andB (neq x c) (dbleq t u))) =>
+          tw_cons x (val c) t (blval u) (neq_sound x c (dand_l (dbleq t u) (neq x c) g)) (ih u (dand_r (dbleq t u) (neq x c) g))) b)
+# Oracle form: a decided row check is the unary model's trace.
+theorem dtrace_rows (fuel : Nat) (cap start p : N) (l : BL) (g : Holds (dbleq (dtrace fuel cap start p) l)) :
+    Eq NList (trace fuel (val cap) (val start) (val p)) (blval l) :=
+  @eq_trans NList (trace fuel (val cap) (val start) (val p)) (blval (dtrace fuel cap start p)) (blval l)
+    (@eq_symm NList (blval (dtrace fuel cap start p)) (trace fuel (val cap) (val start) (val p)) (dtrace_eq fuel cap start p))
+    (dbleq_sound (dtrace fuel cap start p) l g)
+
+# ---------------------------------------------------------------------------
+# Per-event certificates. dteq compares tries by cell value (dz matches any
+# all-zero subtree); dseq compares states. A decided dseq lets an evaluated
+# event be replaced by a literal state, so each event is its own declaration.
+def dzr : DTr -> Bit := dtRec (fun (x : DTr) => Bit) yes (fun (v : N) => neq v nz) (fun (l r : DTr) (a b : Bit) => andB a b)
+def dteq : DTr -> DTr -> Bit := dtRec (fun (x : DTr) => DTr -> Bit) dzr
+  (fun (v : N) (u : DTr) => dtRec (fun (x : DTr) => Bit) (neq v nz) (fun (w : N) => neq v w) (fun (a b : DTr) (x y : Bit) => no) u)
+  (fun (l r : DTr) (rl rr : DTr -> Bit) (u : DTr) => dtRec (fun (x : DTr) => Bit) (andB (rl dz) (rr dz)) (fun (w : N) => no) (fun (a b : DTr) (x y : Bit) => andB (rl a) (rr b)) u)
+def V0P : DTr -> Prop := fun (t : DTr) => forall (u : DTr), Holds (dteq t u) -> Eq Nat (val (dval t)) (val (dval u))
+theorem dteq_v0 : forall (t : DTr), V0P t :=
+  dtInd V0P
+    (fun (u : DTr) => dtInd (fun (z : DTr) => Holds (dteq dz z) -> Eq Nat (val (dval dz)) (val (dval z)))
+      (fun (g : Holds yes) => eq_refl zero)
+      (fun (w : N) (g : Holds (neq w nz)) => @eq_symm Nat (val w) zero (neq_sound w nz g))
+      (fun (a b : DTr) (ia : Holds (dteq dz a) -> Eq Nat (val (dval dz)) (val (dval a))) (ib : Holds (dteq dz b) -> Eq Nat (val (dval dz)) (val (dval b))) (g : Holds (dteq dz (dnd a b))) => eq_refl zero) u)
+    (fun (v : N) (u : DTr) => dtInd (fun (z : DTr) => Holds (dteq (dv v) z) -> Eq Nat (val (dval (dv v))) (val (dval z)))
+      (fun (g : Holds (neq v nz)) => neq_sound v nz g)
+      (fun (w : N) (g : Holds (neq v w)) => neq_sound v w g)
+      (fun (a b : DTr) (ia : Holds (dteq (dv v) a) -> Eq Nat (val v) (val (dval a))) (ib : Holds (dteq (dv v) b) -> Eq Nat (val v) (val (dval b))) (g : Holds no) => dno_any (Eq Nat (val v) zero) g) u)
+    (fun (l r : DTr) (il : V0P l) (ir : V0P r) (u : DTr) => dtInd (fun (z : DTr) => Holds (dteq (dnd l r) z) -> Eq Nat (val (dval (dnd l r))) (val (dval z)))
+      (fun (g : Holds (andB (dteq l dz) (dteq r dz))) => eq_refl zero)
+      (fun (w : N) (g : Holds no) => dno_any (Eq Nat zero (val w)) g)
+      (fun (a b : DTr) (ia : Holds (dteq (dnd l r) a) -> Eq Nat zero (val (dval a))) (ib : Holds (dteq (dnd l r) b) -> Eq Nat zero (val (dval b))) (g : Holds (andB (dteq l a) (dteq r b))) => eq_refl zero) u)
+theorem dzz : Holds (dteq dz dz) := holds_yes
+def ChP : DTr -> Prop := fun (t : DTr) => forall (u : DTr) (b : Bit), Holds (dteq t u) -> Holds (dteq (dch b t) (dch b u))
+theorem dteq_ch : forall (t : DTr), ChP t :=
+  dtInd ChP
+    (fun (u : DTr) (b : Bit) => dtInd (fun (z : DTr) => Holds (dteq dz z) -> Holds (dteq (dch b dz) (dch b z)))
+      (fun (g : Holds yes) => dzz) (fun (w : N) (g : Holds (neq w nz)) => dzz)
+      (fun (a c : DTr) (ia : Holds (dteq dz a) -> Holds (dteq dz (dch b a))) (ic : Holds (dteq dz c) -> Holds (dteq dz (dch b c))) (g : Holds (andB (dzr a) (dzr c))) =>
+        bitInd (fun (e : Bit) => Holds (dteq dz (pick DTr e c a))) (dand_r (dzr c) (dzr a) g) (dand_l (dzr c) (dzr a) g) b) u)
+    (fun (v : N) (u : DTr) (b : Bit) => dtInd (fun (z : DTr) => Holds (dteq (dv v) z) -> Holds (dteq dz (dch b z)))
+      (fun (g : Holds (neq v nz)) => dzz) (fun (w : N) (g : Holds (neq v w)) => dzz)
+      (fun (a c : DTr) (ia : Holds (dteq (dv v) a) -> Holds (dteq dz (dch b a))) (ic : Holds (dteq (dv v) c) -> Holds (dteq dz (dch b c))) (g : Holds no) => dno_any (Holds (dteq dz (dch b (dnd a c)))) g) u)
+    (fun (l r : DTr) (il : ChP l) (ir : ChP r) (u : DTr) (b : Bit) => dtInd (fun (z : DTr) => Holds (dteq (dnd l r) z) -> Holds (dteq (pick DTr b r l) (dch b z)))
+      (fun (g : Holds (andB (dteq l dz) (dteq r dz))) =>
+        bitInd (fun (e : Bit) => Holds (dteq (pick DTr e r l) dz)) (dand_r (dteq r dz) (dteq l dz) g) (dand_l (dteq r dz) (dteq l dz) g) b)
+      (fun (w : N) (g : Holds no) => dno_any (Holds (dteq (pick DTr b r l) dz)) g)
+      (fun (a c : DTr) (ia : Holds (dteq (dnd l r) a) -> Holds (dteq (pick DTr b r l) (dch b a))) (ic : Holds (dteq (dnd l r) c) -> Holds (dteq (pick DTr b r l) (dch b c))) (g : Holds (andB (dteq l a) (dteq r c))) =>
+        bitInd (fun (e : Bit) => Holds (dteq (pick DTr e r l) (pick DTr e c a))) (dand_r (dteq r c) (dteq l a) g) (dand_l (dteq r c) (dteq l a) g) b) u)
+def DgP : Nat -> Prop := fun (d : Nat) => forall (t u : DTr) (k : N), Holds (dteq t u) -> Eq Nat (val (dget d t k)) (val (dget d u k))
+theorem dteq_get : forall (d : Nat), DgP d :=
+  natInd DgP (fun (t u : DTr) (k : N) (g : Holds (dteq t u)) => dteq_v0 t u g)
+    (fun (d : Nat) (ih : DgP d) (t u : DTr) (k : N) (g : Holds (dteq t u)) => ih (dch (low k) t) (dch (low k) u) (shr k) (dteq_ch t u (low k) g))
+def dseq : DSt -> DSt -> Bit := fun (a b : DSt) =>
+  andB (dteq (dM a) (dM b)) (andB (neq (dX a) (dX b)) (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b)))))
+theorem dsr_cert (s : DS) (a b : DSt) (h : DSR s a) (g : Holds (dseq a b)) : DSR s b :=
+  (@and_intro (DHR (dsM s) (dM b)) (And (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))))) (fun (k : N) (lk : Lt (val k) n260) => @eq_trans Nat (val (dg (dM b) k)) (val (dg (dM a) k)) (dsM s (val k))
+      (@eq_symm Nat (val (dg (dM a) k)) (val (dg (dM b) k)) (dteq_get n9 (dM a) (dM b) k (dand_l (andB (neq (dX a) (dX b)) (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))))) (dteq (dM a) (dM b)) g))) (dsr_m s a h k lk)) (@and_intro (Eq Nat (val (dX b)) (total (dsM s) n256)) (And (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)))) (@eq_trans Nat (val (dX b)) (val (dX a)) (total (dsM s) n256) (@eq_symm Nat (val (dX a)) (val (dX b)) (neq_sound (dX a) (dX b) (dand_l (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b)))) (neq (dX a) (dX b)) (dand_r (andB (neq (dX a) (dX b)) (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))))) (dteq (dM a) (dM b)) g)))) (dsr_x s a h)) (@and_intro (Eq Nat (val (dC b)) (dsC s)) (And (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s))) (@eq_trans Nat (val (dC b)) (val (dC a)) (dsC s) (@eq_symm Nat (val (dC a)) (val (dC b)) (neq_sound (dC a) (dC b) (dand_l (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))) (neq (dC a) (dC b)) (dand_r (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b)))) (neq (dX a) (dX b)) (dand_r (andB (neq (dX a) (dX b)) (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))))) (dteq (dM a) (dM b)) g))))) (dsr_c s a h)) (@and_intro (Eq Nat (val (dR b)) (dsR s)) (Eq Nat (val (dW b)) (dsW s)) (@eq_trans Nat (val (dR b)) (val (dR a)) (dsR s) (@eq_symm Nat (val (dR a)) (val (dR b)) (neq_sound (dR a) (dR b) (dand_l (neq (dW a) (dW b)) (neq (dR a) (dR b)) (dand_r (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))) (neq (dC a) (dC b)) (dand_r (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b)))) (neq (dX a) (dX b)) (dand_r (andB (neq (dX a) (dX b)) (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))))) (dteq (dM a) (dM b)) g)))))) (dsr_r s a h)) (@eq_trans Nat (val (dW b)) (val (dW a)) (dsW s) (@eq_symm Nat (val (dW a)) (val (dW b)) (neq_sound (dW a) (dW b) (dand_r (neq (dW a) (dW b)) (neq (dR a) (dR b)) (dand_r (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))) (neq (dC a) (dC b)) (dand_r (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b)))) (neq (dX a) (dX b)) (dand_r (andB (neq (dX a) (dX b)) (andB (neq (dC a) (dC b)) (andB (neq (dR a) (dR b)) (neq (dW a) (dW b))))) (dteq (dM a) (dM b)) g)))))) (dsr_w s a h))))))
+# One event of the row loop, closed by a certificate for its post state.
+def CertB : Nat -> N -> N -> BL -> BL -> Nat -> DSt -> Prop := fun (fuel : Nat) (cap p : N) (l rows : BL) (i : Nat) (b : DSt) =>
+  forall (s : DS), DSR s b -> Eq NList (ugo fuel (val cap) (val p) (blval l) i s) (blval rows)
+theorem cert_nil (fuel : Nat) (cap p : N) (i : Nat) (b : DSt) : CertB fuel cap p blnil blnil i b := fun (s : DS) (h : DSR s b) => eq_refl nil
+theorem cert_cons (fuel : Nat) (cap p cpu : N) (t rows : BL) (i : Nat) (b0 b2 : DSt)
+    (g : Holds (dseq (devt fuel cap p i cpu b0) b2)) (k : CertB fuel cap p t rows (succ i) b2) : CertB fuel cap p (blcons cpu t) (drow b2 rows) i b0 :=
+  fun (s : DS) (h : DSR s b0) =>
+    @eq_symm NList (blval (drow b2 rows)) (ugo fuel (val cap) (val p) (blval (blcons cpu t)) i s)
+      (dw_row (val cpu) (uevt fuel (val cap) (val p) i (val cpu) s) b2
+        (dsr_cert (uevt fuel (val cap) (val p) i (val cpu) s) (devt fuel cap p i cpu b0) b2 (dsr_evt fuel cap p i cpu s b0 h) g)
+        rows (ugo fuel (val cap) (val p) (blval t) (succ i) (uevt fuel (val cap) (val p) i (val cpu) s))
+        (@eq_symm NList (ugo fuel (val cap) (val p) (blval t) (succ i) (uevt fuel (val cap) (val p) i (val cpu) s)) (blval rows)
+          (k (uevt fuel (val cap) (val p) i (val cpu) s) (dsr_cert (uevt fuel (val cap) (val p) i (val cpu) s) (devt fuel cap p i cpu b0) b2 (dsr_evt fuel cap p i cpu s b0 h) g))))
+theorem cert_trace (fuel : Nat) (cap start p : N) (rows : BL) (k : CertB fuel cap p bcpus rows zero (dinit start)) :
+    Eq NList (trace fuel (val cap) (val start) (val p)) (blval rows) := k (uinit (val start)) (dsr_init start)

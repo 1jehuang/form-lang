@@ -1,0 +1,216 @@
+import BootPortSetup
+
+# Port of FormLang/Architecture/ServicePlatformInstallPorts.lean: instruction
+# count for the sequential, interference-free BootPortSetup projection. PC is a
+# byte offset. No cycle, device response or full CPU semantics are assumed.
+# Lean `State` is ipState, `Option (List UInt8 x State)` is IOR (curried pair).
+# `step` decodes one instruction by driving BootPortSetup's own byte machine
+# (stepB) from the idle mode until it is idle again, so the decoder accepts
+# exactly the eight Lean encodings and rejects empty input, unsupported
+# encodings and truncated operands. No axioms, no funext, nothing OPEN.
+#   PROVED trace  (ip_trace)   complete runs agree with BootPortSetup.run
+#   PROVED exact  (ip_exact)   the boot bytes run in exactly 36 steps to one state
+#   private helpers emit/step_projected/unique/append_events/execute are
+#   ip_emit/ip_step_proj/ip_unique/ip_fold/ip_execute.
+
+def ipState : Type := %type
+def ipS : Nat -> B8 -> B8 -> W16 -> TL -> ipState := %ctor
+def ipsRec : forall (C : ipState -> Type), (forall (pc : Nat) (al ah : B8) (dx : W16) (log : TL), C (ipS pc al ah dx log)) -> forall (s : ipState), C s := %rec
+def ipPc : ipState -> Nat := ipsRec (fun (s : ipState) => Nat) (fun (pc : Nat) (al ah : B8) (dx : W16) (log : TL) => pc)
+def ipAl : ipState -> B8 := ipsRec (fun (s : ipState) => B8) (fun (pc : Nat) (al ah : B8) (dx : W16) (log : TL) => al)
+def ipAh : ipState -> B8 := ipsRec (fun (s : ipState) => B8) (fun (pc : Nat) (al ah : B8) (dx : W16) (log : TL) => ah)
+def ipDx : ipState -> W16 := ipsRec (fun (s : ipState) => W16) (fun (pc : Nat) (al ah : B8) (dx : W16) (log : TL) => dx)
+def ipLog : ipState -> TL := ipsRec (fun (s : ipState) => TL) (fun (pc : Nat) (al ah : B8) (dx : W16) (log : TL) => log)
+
+# Optional emitted OUT event of one instruction.
+def ipEvt : Type := %type
+def evNone : ipEvt := %ctor
+def evSome : W16 -> B8 -> ipEvt := %ctor
+def ipEvtRec : forall (C : ipEvt -> Type), C evNone -> (forall (p : W16) (v : B8), C (evSome p v)) -> forall (e : ipEvt), C e := %rec
+def ipEvtInd : forall (C : ipEvt -> Prop), C evNone -> (forall (p : W16) (v : B8), C (evSome p v)) -> forall (e : ipEvt), C e := %rec
+
+# One decoded instruction: rest, AL, AH, DX, scratch byte, event, byte count.
+def ipCR : Type := %type
+def crFail : ipCR := %ctor
+def crOk : BL -> B8 -> B8 -> W16 -> B8 -> ipEvt -> Nat -> ipCR := %ctor
+def ipCRRec : forall (C : ipCR -> Type), C crFail -> (forall (ys : BL) (al ah : B8) (dx : W16) (lo : B8) (e : ipEvt) (n : Nat), C (crOk ys al ah dx lo e n)) -> forall (r : ipCR), C r := %rec
+def ipCRInd : forall (C : ipCR -> Prop), C crFail -> (forall (ys : BL) (al ah : B8) (dx : W16) (lo : B8) (e : ipEvt) (n : Nat), C (crOk ys al ah dx lo e n)) -> forall (r : ipCR), C r := %rec
+
+def IOR : Type := %type
+def orNone : IOR := %ctor
+def orSome : BL -> ipState -> IOR := %ctor
+def ipORRec : forall (C : IOR -> Type), C orNone -> (forall (xs : BL) (s : ipState), C (orSome xs s)) -> forall (o : IOR), C o := %rec
+def ipORInd : forall (C : IOR -> Prop), C orNone -> (forall (xs : BL) (s : ipState), C (orSome xs s)) -> forall (o : IOR), C o := %rec
+
+def ipModeInd : forall (C : Mode -> Prop), C mIdle -> C m66 -> C mDxLo -> C mDxHi -> C mAxLo -> C mAxHi -> C mAl -> C mMov -> C mInc -> C mXor -> C mOut -> forall (m : Mode), C m := %rec
+def ipStInd : forall (C : St -> Prop), (forall (m : Mode) (al ah : B8) (dx : W16) (lo : B8), C (mkSt m al ah dx lo)) -> forall (s : St), C s := %rec
+def ipSResInd : forall (C : SRes -> Prop), C srFail -> (forall (s : St), C (srGo s)) -> (forall (p : W16) (v : B8) (s : St), C (srOut p v s)) -> forall (r : SRes), C r := %rec
+def ipOTInd : forall (C : OT -> Prop), C runNone -> (forall (t : TL), C (runSome t)) -> forall (o : OT), C o := %rec
+def ipTLInd : forall (C : TL -> Prop), C trnil -> (forall (p : W16) (v : B8) (t : TL), C t -> C (trcons p v t)) -> forall (l : TL), C l := %rec
+
+# Decoder: feed bytes to stepB until the machine is idle again.
+def ipGo : BL -> (St -> Nat -> ipCR) -> St -> Nat -> ipCR := fun (t : BL) (r : St -> Nat -> ipCR) (u : St) (c : Nat) =>
+  stRec (fun (z : St) => ipCR) (fun (m : Mode) (al ah : B8) (dx : W16) (lo : B8) => modeRec (fun (z : Mode) => ipCR) (crOk t al ah dx lo evNone c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) (r (mkSt m al ah dx lo) c) m) u
+def ipOut : BL -> W16 -> B8 -> St -> Nat -> ipCR := fun (t : BL) (p : W16) (v : B8) (u : St) (c : Nat) =>
+  stRec (fun (z : St) => ipCR) (fun (m : Mode) (al ah : B8) (dx : W16) (lo : B8) => modeRec (fun (z : Mode) => ipCR) (crOk t al ah dx lo (evSome p v) c) crFail crFail crFail crFail crFail crFail crFail crFail crFail crFail m) u
+def ipArm : BL -> (St -> Nat -> ipCR) -> Nat -> SRes -> ipCR := fun (t : BL) (r : St -> Nat -> ipCR) (c : Nat) (x : SRes) =>
+  sresRec (fun (z : SRes) => ipCR) crFail (fun (u : St) => ipGo t r u (succ c)) (fun (p : W16) (v : B8) (u : St) => ipOut t p v u (succ c)) x
+def ipChunk : BL -> St -> Nat -> ipCR := blRec (fun (l : BL) => St -> Nat -> ipCR) (fun (s : St) (c : Nat) => crFail)
+  (fun (h : B8) (t : BL) (r : St -> Nat -> ipCR) (s : St) (c : Nat) => ipArm t r c (stepB h s))
+def ipLogUp : TL -> ipEvt -> TL := fun (l : TL) (e : ipEvt) => ipEvtRec (fun (z : ipEvt) => TL) l (fun (p : W16) (v : B8) => tappend l (trcons p v trnil)) e
+def ipFin : ipState -> ipCR -> IOR := fun (s : ipState) (r : ipCR) => ipCRRec (fun (z : ipCR) => IOR) orNone
+  (fun (ys : BL) (al ah : B8) (dx : W16) (lo : B8) (e : ipEvt) (n : Nat) => orSome ys (ipS (add (ipPc s) n) al ah dx (ipLogUp (ipLog s) e))) r
+def ipSt0 : ipState -> St := fun (s : ipState) => mkSt mIdle (ipAl s) (ipAh s) (ipDx s) x00
+def ipStep : BL -> ipState -> IOR := fun (xs : BL) (s : ipState) => ipFin s (ipChunk xs (ipSt0 s) zero)
+def orBind : IOR -> (BL -> ipState -> IOR) -> IOR := fun (o : IOR) (k : BL -> ipState -> IOR) => ipORRec (fun (z : IOR) => IOR) orNone k o
+# Charge one unit per decoded instruction, returning the unexecuted suffix.
+def ipRun : Nat -> BL -> ipState -> IOR := natRec (fun (n : Nat) => BL -> ipState -> IOR) (fun (xs : BL) (s : ipState) => orSome xs s)
+  (fun (n : Nat) (r : BL -> ipState -> IOR) (xs : BL) (s : ipState) => orBind (ipStep xs s) r)
+
+# Lean `(BootPortSetup.run xs s.al s.ah s.dx).map (s.log ++ .)`.
+def otMapA : TL -> OT -> OT := fun (l : TL) (o : OT) => otRec (fun (z : OT) => OT) runNone (fun (t : TL) => runSome (tappend l t)) o
+def ipProj : BL -> ipState -> OT := fun (xs : BL) (s : ipState) => otMapA (ipLog s) (run xs (ipAl s) (ipAh s) (ipDx s))
+def ipEv : ipEvt -> OT -> OT := fun (e : ipEvt) (o : OT) => ipEvtRec (fun (z : ipEvt) => OT) o (fun (p : W16) (v : B8) => omapc p v o) e
+
+# Concrete instances.
+def ipS0 : ipState := ipS zero x01 x02 (w16 xf8 x03) trnil
+theorem ip_ex_out : Eq IOR (ipStep (lcons xee (lcons x00 lnil)) ipS0) (orSome (lcons x00 lnil) (ipS one x01 x02 (w16 xf8 x03) (trcons (w16 xf8 x03) x01 trnil))) := eq_refl (ipStep (lcons xee (lcons x00 lnil)) ipS0)
+theorem ip_ex_movdx : Eq IOR (ipStep (lcons x66 (lcons xba (lcons x21 (lcons x00 lnil)))) ipS0) (orSome lnil (ipS four x01 x02 (w16 x21 x00) trnil)) := eq_refl (ipStep (lcons x66 (lcons xba (lcons x21 (lcons x00 lnil)))) ipS0)
+theorem ip_ex_empty : Eq IOR (ipStep lnil ipS0) orNone := eq_refl orNone
+theorem ip_ex_trunc : Eq IOR (ipStep (lcons x66 (lcons xba (lcons x21 lnil))) ipS0) orNone := eq_refl orNone
+theorem ip_ex_bad : Eq IOR (ipStep (lcons x88 (lcons x00 lnil)) ipS0) orNone := eq_refl orNone
+
+# List lemmas.
+theorem ip_app_nil : forall (l : TL), Eq TL (tappend l trnil) l :=
+  ipTLInd (fun (l : TL) => Eq TL (tappend l trnil) l) (eq_refl trnil)
+    (fun (p : W16) (v : B8) (t : TL) (ih : Eq TL (tappend t trnil) t) => @eq_congr TL TL (tappend t trnil) t (trcons p v) ih)
+theorem ip_app_assoc : forall (a b c : TL), Eq TL (tappend (tappend a b) c) (tappend a (tappend b c)) :=
+  ipTLInd (fun (a : TL) => forall (b c : TL), Eq TL (tappend (tappend a b) c) (tappend a (tappend b c))) (fun (b c : TL) => eq_refl (tappend b c))
+    (fun (p : W16) (v : B8) (t : TL) (ih : forall (b c : TL), Eq TL (tappend (tappend t b) c) (tappend t (tappend b c))) (b c : TL) =>
+      @eq_congr TL TL (tappend (tappend t b) c) (tappend t (tappend b c)) (trcons p v) (ih b c))
+theorem ip_emit : forall (e : ipEvt) (l : TL) (o : OT), Eq OT (otMapA l (ipEv e o)) (otMapA (ipLogUp l e) o) :=
+  ipEvtInd (fun (e : ipEvt) => forall (l : TL) (o : OT), Eq OT (otMapA l (ipEv e o)) (otMapA (ipLogUp l e) o))
+    (fun (l : TL) (o : OT) => eq_refl (otMapA l o))
+    (fun (p : W16) (v : B8) (l : TL) => ipOTInd (fun (o : OT) => Eq OT (otMapA l (omapc p v o)) (otMapA (tappend l (trcons p v trnil)) o)) (eq_refl runNone)
+      (fun (t : TL) => @eq_congr TL OT (tappend l (trcons p v t)) (tappend (tappend l (trcons p v trnil)) t) runSome (@eq_symm TL (tappend (tappend l (trcons p v trnil)) t) (tappend l (trcons p v t)) (ip_app_assoc l (trcons p v trnil) t))))
+
+# The scratch byte of stepB is dead in every mode except mDxHi and mAxHi.
+def ipDead : Mode -> Bit := modeRec (fun (m : Mode) => Bit) yes yes yes no yes no yes yes yes yes yes
+def ipLF : BL -> Prop := fun (l : BL) => forall (m : Mode), Holds (ipDead m) -> forall (al ah : B8) (dx : W16) (lo lo2 : B8),
+    Eq OT (runS l (mkSt m al ah dx lo)) (runS l (mkSt m al ah dx lo2))
+def ipK : BL -> SRes -> OT := fun (t : BL) (r : SRes) => sresRec (fun (x : SRes) => OT) runNone (fun (u : St) => runS t u) (fun (p : W16) (v : B8) (u : St) => omapc p v (runS t u)) r
+def ipR : BL -> SRes -> SRes -> Prop := fun (t : BL) (x y : SRes) => Eq OT (ipK t x) (ipK t y)
+theorem ip_pick2 (t : BL) (b : Bit) (x1 x2 y1 y2 : SRes) (hx : ipR t x1 x2) (hy : ipR t y1 y2) : ipR t (pick SRes b x1 y1) (pick SRes b x2 y2) :=
+  bitInd (fun (c : Bit) => ipR t (pick SRes c x1 y1) (pick SRes c x2 y2)) hx hy b
+theorem ip_go (t : BL) (ih : ipLF t) (m : Mode) (d : Holds (ipDead m)) (al ah : B8) (dx : W16) (lo lo2 : B8) : ipR t (srGo (mkSt m al ah dx lo)) (srGo (mkSt m al ah dx lo2)) := ih m d al ah dx lo lo2
+theorem ip_out (t : BL) (ih : ipLF t) (p : W16) (v : B8) (al ah : B8) (dx : W16) (lo lo2 : B8) : ipR t (srOut p v (mkSt mIdle al ah dx lo)) (srOut p v (mkSt mIdle al ah dx lo2)) :=
+  @eq_congr OT OT (runS t (mkSt mIdle al ah dx lo)) (runS t (mkSt mIdle al ah dx lo2)) (omapc p v) (ih mIdle decide al ah dx lo lo2)
+theorem ip_fail (t : BL) : ipR t srFail srFail := eq_refl runNone
+theorem ip_same (t : BL) (x : SRes) : ipR t x x := eq_refl (ipK t x)
+theorem ip_lofree_cons (h : B8) (t : BL) (ih : ipLF t) : ipLF (lcons h t) :=
+  ipModeInd (fun (m : Mode) => Holds (ipDead m) -> (forall (al ah : B8) (dx : W16) (lo lo2 : B8), Eq OT (runS (lcons h t) (mkSt m al ah dx lo)) (runS (lcons h t) (mkSt m al ah dx lo2))))
+    (fun (d : Holds (ipDead mIdle)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_pick2 t (beqB8 h x66) (srGo (mkSt m66 al ah dx lo)) (srGo (mkSt m66 al ah dx lo2)) (pick SRes (beqB8 h xb0) (srGo (mkSt mAl al ah dx lo)) (pick SRes (beqB8 h x88) (srGo (mkSt mMov al ah dx lo)) (pick SRes (beqB8 h x31) (srGo (mkSt mXor al ah dx lo)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo)) srFail))))) (pick SRes (beqB8 h xb0) (srGo (mkSt mAl al ah dx lo2)) (pick SRes (beqB8 h x88) (srGo (mkSt mMov al ah dx lo2)) (pick SRes (beqB8 h x31) (srGo (mkSt mXor al ah dx lo2)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo2)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo2)) srFail))))) (ip_go t ih m66 decide al ah dx lo lo2) (ip_pick2 t (beqB8 h xb0) (srGo (mkSt mAl al ah dx lo)) (srGo (mkSt mAl al ah dx lo2)) (pick SRes (beqB8 h x88) (srGo (mkSt mMov al ah dx lo)) (pick SRes (beqB8 h x31) (srGo (mkSt mXor al ah dx lo)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo)) srFail)))) (pick SRes (beqB8 h x88) (srGo (mkSt mMov al ah dx lo2)) (pick SRes (beqB8 h x31) (srGo (mkSt mXor al ah dx lo2)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo2)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo2)) srFail)))) (ip_go t ih mAl decide al ah dx lo lo2) (ip_pick2 t (beqB8 h x88) (srGo (mkSt mMov al ah dx lo)) (srGo (mkSt mMov al ah dx lo2)) (pick SRes (beqB8 h x31) (srGo (mkSt mXor al ah dx lo)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo)) srFail))) (pick SRes (beqB8 h x31) (srGo (mkSt mXor al ah dx lo2)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo2)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo2)) srFail))) (ip_go t ih mMov decide al ah dx lo lo2) (ip_pick2 t (beqB8 h x31) (srGo (mkSt mXor al ah dx lo)) (srGo (mkSt mXor al ah dx lo2)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo)) srFail)) (pick SRes (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo2)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo2)) srFail)) (ip_go t ih mXor decide al ah dx lo lo2) (ip_pick2 t (beqB8 h xee) (srOut dx al (mkSt mIdle al ah dx lo)) (srOut dx al (mkSt mIdle al ah dx lo2)) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo)) srFail) (pick SRes (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo2)) srFail) (ip_out t ih dx al al ah dx lo lo2) (ip_pick2 t (beqB8 h xe6) (srGo (mkSt mOut al ah dx lo)) (srGo (mkSt mOut al ah dx lo2)) srFail srFail (ip_go t ih mOut decide al ah dx lo lo2) (ip_fail t))))))))
+    (fun (d : Holds (ipDead m66)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_pick2 t (beqB8 h xba) (srGo (mkSt mDxLo al ah dx lo)) (srGo (mkSt mDxLo al ah dx lo2)) (pick SRes (beqB8 h xb8) (srGo (mkSt mAxLo al ah dx lo)) (pick SRes (beqB8 h xff) (srGo (mkSt mInc al ah dx lo)) srFail)) (pick SRes (beqB8 h xb8) (srGo (mkSt mAxLo al ah dx lo2)) (pick SRes (beqB8 h xff) (srGo (mkSt mInc al ah dx lo2)) srFail)) (ip_go t ih mDxLo decide al ah dx lo lo2) (ip_pick2 t (beqB8 h xb8) (srGo (mkSt mAxLo al ah dx lo)) (srGo (mkSt mAxLo al ah dx lo2)) (pick SRes (beqB8 h xff) (srGo (mkSt mInc al ah dx lo)) srFail) (pick SRes (beqB8 h xff) (srGo (mkSt mInc al ah dx lo2)) srFail) (ip_go t ih mAxLo decide al ah dx lo lo2) (ip_pick2 t (beqB8 h xff) (srGo (mkSt mInc al ah dx lo)) (srGo (mkSt mInc al ah dx lo2)) srFail srFail (ip_go t ih mInc decide al ah dx lo lo2) (ip_fail t)))))
+    (fun (d : Holds (ipDead mDxLo)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_same t (srGo (mkSt mDxHi al ah dx h))))
+    (fun (d : Holds no) => holds_no d (forall (al ah : B8) (dx : W16) (lo lo2 : B8), Eq OT (runS (lcons h t) (mkSt mDxHi al ah dx lo)) (runS (lcons h t) (mkSt mDxHi al ah dx lo2))))
+    (fun (d : Holds (ipDead mAxLo)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_same t (srGo (mkSt mAxHi al ah dx h))))
+    (fun (d : Holds no) => holds_no d (forall (al ah : B8) (dx : W16) (lo lo2 : B8), Eq OT (runS (lcons h t) (mkSt mAxHi al ah dx lo)) (runS (lcons h t) (mkSt mAxHi al ah dx lo2))))
+    (fun (d : Holds (ipDead mAl)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_go t ih mIdle decide h ah dx lo lo2))
+    (fun (d : Holds (ipDead mMov)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_pick2 t (beqB8 h xe0) (srGo (mkSt mIdle ah ah dx lo)) (srGo (mkSt mIdle ah ah dx lo2)) srFail srFail (ip_go t ih mIdle decide ah ah dx lo lo2) (ip_fail t)))
+    (fun (d : Holds (ipDead mInc)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_pick2 t (beqB8 h xc2) (srGo (mkSt mIdle al ah (inc16 dx) lo)) (srGo (mkSt mIdle al ah (inc16 dx) lo2)) srFail srFail (ip_go t ih mIdle decide al ah (inc16 dx) lo lo2) (ip_fail t)))
+    (fun (d : Holds (ipDead mXor)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_pick2 t (beqB8 h xc0) (srGo (mkSt mIdle x00 x00 dx lo)) (srGo (mkSt mIdle x00 x00 dx lo2)) srFail srFail (ip_go t ih mIdle decide x00 x00 dx lo lo2) (ip_fail t)))
+    (fun (d : Holds (ipDead mOut)) (al ah : B8) (dx : W16) (lo lo2 : B8) => (ip_out t ih (w16 h x00) al al ah dx lo lo2))
+theorem ip_lofree : forall (l : BL), ipLF l :=
+  blInd (fun (l : BL) => ipLF l)
+  (fun (m : Mode) (d : Holds (ipDead m)) (al ah : B8) (dx : W16) (lo lo2 : B8) => eq_refl (runS lnil (mkSt m al ah dx lo)))
+  ip_lofree_cons
+
+# Each decoded instruction preserves the original decoder's output.
+def ipCI : OT -> ipCR -> Prop := fun (lhs : OT) (r : ipCR) => ipCRRec (fun (z : ipCR) => Prop) Truth
+  (fun (ys : BL) (al ah : B8) (dx : W16) (lo : B8) (e : ipEvt) (n : Nat) => Eq OT lhs (ipEv e (runS ys (mkSt mIdle al ah dx lo)))) r
+theorem ip_chunk : forall (xs : BL) (st : St) (c : Nat), ipCI (runS xs st) (ipChunk xs st c) :=
+  blInd (fun (xs : BL) => forall (st : St) (c : Nat), ipCI (runS xs st) (ipChunk xs st c)) (fun (st : St) (c : Nat) => truth)
+    (fun (h : B8) (t : BL) (ih : forall (st : St) (c : Nat), ipCI (runS t st) (ipChunk t st c)) (st : St) (c : Nat) =>
+      ipSResInd (fun (r : SRes) => ipCI (ipK t r) (ipArm t (ipChunk t) c r)) truth
+        (ipStInd (fun (u : St) => ipCI (runS t u) (ipGo t (ipChunk t) u (succ c))) (fun (m : Mode) (al ah : B8) (dx : W16) (lo : B8) =>
+          ipModeInd (fun (m : Mode) => ipCI (runS t (mkSt m al ah dx lo)) (ipGo t (ipChunk t) (mkSt m al ah dx lo) (succ c)))
+            (eq_refl (runS t (mkSt mIdle al ah dx lo))) (ih (mkSt m66 al ah dx lo) (succ c)) (ih (mkSt mDxLo al ah dx lo) (succ c)) (ih (mkSt mDxHi al ah dx lo) (succ c)) (ih (mkSt mAxLo al ah dx lo) (succ c)) (ih (mkSt mAxHi al ah dx lo) (succ c)) (ih (mkSt mAl al ah dx lo) (succ c)) (ih (mkSt mMov al ah dx lo) (succ c)) (ih (mkSt mInc al ah dx lo) (succ c)) (ih (mkSt mXor al ah dx lo) (succ c)) (ih (mkSt mOut al ah dx lo) (succ c)) m))
+        (fun (p : W16) (v : B8) => ipStInd (fun (u : St) => ipCI (omapc p v (runS t u)) (ipOut t p v u (succ c))) (fun (m : Mode) (al ah : B8) (dx : W16) (lo : B8) =>
+          ipModeInd (fun (m : Mode) => ipCI (omapc p v (runS t (mkSt m al ah dx lo))) (ipOut t p v (mkSt m al ah dx lo) (succ c)))
+            (eq_refl (omapc p v (runS t (mkSt mIdle al ah dx lo)))) truth truth truth truth truth truth truth truth truth truth m))
+        (stepB h st))
+
+def ipSI : BL -> ipState -> IOR -> Prop := fun (xs : BL) (s : ipState) (r : IOR) => ipORRec (fun (z : IOR) => Prop) Truth (fun (ys : BL) (u : ipState) => Eq OT (ipProj xs s) (ipProj ys u)) r
+theorem ip_fin (xs : BL) (s : ipState) : forall (r : ipCR), ipCI (runS xs (ipSt0 s)) r -> ipSI xs s (ipFin s r) :=
+  ipCRInd (fun (r : ipCR) => ipCI (runS xs (ipSt0 s)) r -> ipSI xs s (ipFin s r)) (fun (k : Truth) => truth)
+    (fun (ys : BL) (al ah : B8) (dx : W16) (lo : B8) (e : ipEvt) (n : Nat) (hc : Eq OT (runS xs (ipSt0 s)) (ipEv e (runS ys (mkSt mIdle al ah dx lo)))) =>
+      @eq_trans OT (otMapA (ipLog s) (runS xs (ipSt0 s))) (otMapA (ipLog s) (ipEv e (runS ys (mkSt mIdle al ah dx x00)))) (otMapA (ipLogUp (ipLog s) e) (runS ys (mkSt mIdle al ah dx x00)))
+        (@eq_trans OT (otMapA (ipLog s) (runS xs (ipSt0 s))) (otMapA (ipLog s) (ipEv e (runS ys (mkSt mIdle al ah dx lo)))) (otMapA (ipLog s) (ipEv e (runS ys (mkSt mIdle al ah dx x00))))
+          (@eq_congr OT OT (runS xs (ipSt0 s)) (ipEv e (runS ys (mkSt mIdle al ah dx lo))) (otMapA (ipLog s)) hc)
+          (@eq_congr OT OT (runS ys (mkSt mIdle al ah dx lo)) (runS ys (mkSt mIdle al ah dx x00)) (fun (o : OT) => otMapA (ipLog s) (ipEv e o)) (ip_lofree ys mIdle decide al ah dx lo x00)))
+        (ip_emit e (ipLog s) (runS ys (mkSt mIdle al ah dx x00))))
+theorem ip_step_proj (xs : BL) (s : ipState) : ipSI xs s (ipStep xs s) := ip_fin xs s (ipChunk xs (ipSt0 s) zero) (ip_chunk xs (ipSt0 s) zero)
+theorem ip_si_trans (xs : BL) (s : ipState) (ys : BL) (u : ipState) (h : Eq OT (ipProj xs s) (ipProj ys u)) : forall (r : IOR), ipSI ys u r -> ipSI xs s r :=
+  ipORInd (fun (r : IOR) => ipSI ys u r -> ipSI xs s r) (fun (k : Truth) => truth)
+    (fun (zs : BL) (v : ipState) (k : Eq OT (ipProj ys u) (ipProj zs v)) => @eq_trans OT (ipProj xs s) (ipProj ys u) (ipProj zs v) h k)
+theorem ip_bind (xs : BL) (s : ipState) (n : Nat) (ih : forall (ys : BL) (u : ipState), ipSI ys u (ipRun n ys u)) : forall (r : IOR), ipSI xs s r -> ipSI xs s (orBind r (ipRun n)) :=
+  ipORInd (fun (r : IOR) => ipSI xs s r -> ipSI xs s (orBind r (ipRun n))) (fun (k : Truth) => truth)
+    (fun (ys : BL) (u : ipState) (h : Eq OT (ipProj xs s) (ipProj ys u)) => ip_si_trans xs s ys u h (ipRun n ys u) (ih ys u))
+theorem ip_run_proj : forall (n : Nat) (xs : BL) (s : ipState), ipSI xs s (ipRun n xs s) :=
+  natInd (fun (n : Nat) => forall (xs : BL) (s : ipState), ipSI xs s (ipRun n xs s)) (fun (xs : BL) (s : ipState) => eq_refl (ipProj xs s))
+    (fun (n : Nat) (ih : forall (xs : BL) (s : ipState), ipSI xs s (ipRun n xs s)) (xs : BL) (s : ipState) => ip_bind xs s n ih (ipStep xs s) (ip_step_proj xs s))
+
+# Lean `trace`: any complete successful execution agrees with the original trace decoder.
+theorem ip_trace (fuel : Nat) (xs : BL) (s t : ipState) (h : Eq IOR (ipRun fuel xs s) (orSome lnil t)) :
+    Eq OT (otMapA (ipLog s) (run xs (ipAl s) (ipAh s) (ipDx s))) (runSome (ipLog t)) :=
+  @eq_trans OT (ipProj xs s) (ipProj lnil t) (runSome (ipLog t)) (@eq_subst IOR (ipRun fuel xs s) (orSome lnil t) (ipSI xs s) h (ip_run_proj fuel xs s))
+    (@eq_congr TL OT (tappend (ipLog t) trnil) (ipLog t) runSome (ip_app_nil (ipLog t)))
+
+# Uniqueness of the complete run.
+theorem ip_discr (ys : BL) (u : ipState) (e : Eq IOR orNone (orSome ys u)) : Falsity :=
+  @eq_subst IOR orNone (orSome ys u) (fun (o : IOR) => ipORRec (fun (z : IOR) => Prop) Truth (fun (a : BL) (b : ipState) => Falsity) o) e truth
+theorem ip_fst (a c : BL) (b d : ipState) (e : Eq IOR (orSome a b) (orSome c d)) : Eq BL a c :=
+  @eq_congr IOR BL (orSome a b) (orSome c d) (fun (o : IOR) => ipORRec (fun (z : IOR) => BL) a (fun (x : BL) (y : ipState) => x) o) e
+theorem ip_snd (a c : BL) (b d : ipState) (e : Eq IOR (orSome a b) (orSome c d)) : Eq ipState b d :=
+  @eq_congr IOR ipState (orSome a b) (orSome c d) (fun (o : IOR) => ipORRec (fun (z : IOR) => ipState) b (fun (x : BL) (y : ipState) => y) o) e
+theorem ip_nil_stuck (n : Nat) (xs : BL) (s u : ipState) (e : Eq BL xs lnil) (k : Eq IOR (ipRun (succ n) xs s) (orSome lnil u)) : Falsity :=
+  ip_discr lnil u (@eq_subst BL xs lnil (fun (z : BL) => Eq IOR (ipRun (succ n) z s) (orSome lnil u)) e k)
+def ipUQ : Nat -> Nat -> ipState -> ipState -> Prop := fun (n m : Nat) (t u : ipState) => And (Eq Nat n m) (Eq ipState t u)
+theorem ip_unique (t u : ipState) : forall (n m : Nat) (xs : BL) (s : ipState), Eq IOR (ipRun n xs s) (orSome lnil t) -> Eq IOR (ipRun m xs s) (orSome lnil u) -> ipUQ n m t u :=
+  natInd (fun (n : Nat) => forall (m : Nat) (xs : BL) (s : ipState), Eq IOR (ipRun n xs s) (orSome lnil t) -> Eq IOR (ipRun m xs s) (orSome lnil u) -> ipUQ n m t u)
+    (fun (m : Nat) (xs : BL) (s : ipState) (h : Eq IOR (orSome xs s) (orSome lnil t)) =>
+      natInd (fun (m : Nat) => Eq IOR (ipRun m xs s) (orSome lnil u) -> ipUQ zero m t u)
+        (fun (k : Eq IOR (orSome xs s) (orSome lnil u)) => @and_intro (Eq Nat zero zero) (Eq ipState t u) (eq_refl zero)
+          (@eq_trans ipState t s u (@eq_symm ipState s t (ip_snd xs lnil s t h)) (ip_snd xs lnil s u k)))
+        (fun (m : Nat) (im : Eq IOR (ipRun m xs s) (orSome lnil u) -> ipUQ zero m t u) (k : Eq IOR (ipRun (succ m) xs s) (orSome lnil u)) =>
+          ip_nil_stuck m xs s u (ip_fst xs lnil s t h) k (ipUQ zero (succ m) t u)) m)
+    (fun (n : Nat) (ih : forall (m : Nat) (xs : BL) (s : ipState), Eq IOR (ipRun n xs s) (orSome lnil t) -> Eq IOR (ipRun m xs s) (orSome lnil u) -> ipUQ n m t u) (m : Nat) (xs : BL) (s : ipState) (h : Eq IOR (ipRun (succ n) xs s) (orSome lnil t)) =>
+      natInd (fun (m : Nat) => Eq IOR (ipRun m xs s) (orSome lnil u) -> ipUQ (succ n) m t u)
+        (fun (k : Eq IOR (orSome xs s) (orSome lnil u)) => ip_nil_stuck n xs s t (ip_fst xs lnil s u k) h (ipUQ (succ n) zero t u))
+        (fun (m : Nat) (im : Eq IOR (ipRun m xs s) (orSome lnil u) -> ipUQ (succ n) m t u) =>
+          ipORInd (fun (r : IOR) => Eq IOR (orBind r (ipRun n)) (orSome lnil t) -> Eq IOR (orBind r (ipRun m)) (orSome lnil u) -> ipUQ (succ n) (succ m) t u)
+            (fun (h2 : Eq IOR orNone (orSome lnil t)) (k : Eq IOR orNone (orSome lnil u)) => ip_discr lnil t h2 (ipUQ (succ n) (succ m) t u))
+            (fun (ys : BL) (v : ipState) (h2 : Eq IOR (ipRun n ys v) (orSome lnil t)) (k : Eq IOR (ipRun m ys v) (orSome lnil u)) =>
+              (fun (q : ipUQ n m t u) => @and_intro (Eq Nat (succ n) (succ m)) (Eq ipState t u) (@eq_congr Nat Nat n m succ (@and_left (Eq Nat n m) (Eq ipState t u) q)) (@and_right (Eq Nat n m) (Eq ipState t u) q))
+                (ih m ys v h2 k))
+            (ipStep xs s) h) m)
+
+# The boot bytes: exactly 36 instructions, 77 bytes, one final state.
+def ipFold : TL -> TL -> TL := tlRec (fun (e : TL) => TL -> TL) (fun (l : TL) => l) (fun (p : W16) (v : B8) (t : TL) (r : TL -> TL) (l : TL) => r (tappend l (trcons p v trnil)))
+theorem ip_fold : forall (e l : TL), Eq TL (ipFold e l) (tappend l e) :=
+  ipTLInd (fun (e : TL) => forall (l : TL), Eq TL (ipFold e l) (tappend l e)) (fun (l : TL) => @eq_symm TL (tappend l trnil) l (ip_app_nil l))
+    (fun (p : W16) (v : B8) (t : TL) (ih : forall (l : TL), Eq TL (ipFold t l) (tappend l t)) (l : TL) =>
+      @eq_trans TL (ipFold t (tappend l (trcons p v trnil))) (tappend (tappend l (trcons p v trnil)) t) (tappend l (trcons p v t)) (ih (tappend l (trcons p v trnil))) (ip_app_assoc l (trcons p v trnil) t))
+def ipN36 : Nat := val (n0 (n0 (n1 (n0 (n0 (n1 nz))))))
+def ipEvents : TL := tappend (tappend uart pit) pic
+def ipFinal : ipState -> ipState := fun (s : ipState) => ipS (add (ipPc s) (val span)) xfe xe9 (w16 xfb x03) (tappend (ipLog s) ipEvents)
+theorem ip_execute (s : ipState) : Eq IOR (ipRun ipN36 bytes s) (orSome lnil (ipFinal s)) :=
+  @eq_subst TL (ipFold ipEvents (ipLog s)) (tappend (ipLog s) ipEvents) (fun (z : TL) => Eq IOR (ipRun ipN36 bytes s) (orSome lnil (ipS (add (ipPc s) (val span)) xfe xe9 (w16 xfb x03) z)))
+    (ip_fold ipEvents (ipLog s)) (eq_refl (ipRun ipN36 bytes s))
+# Lean `exact`.
+theorem ip_exact (s : ipState) (fuel : Nat) (t : ipState) : Iff (Eq IOR (ipRun fuel bytes s) (orSome lnil t)) (And (Eq Nat fuel ipN36) (Eq ipState t (ipFinal s))) :=
+  @and_intro (Eq IOR (ipRun fuel bytes s) (orSome lnil t) -> And (Eq Nat fuel ipN36) (Eq ipState t (ipFinal s))) (And (Eq Nat fuel ipN36) (Eq ipState t (ipFinal s)) -> Eq IOR (ipRun fuel bytes s) (orSome lnil t))
+    (fun (h : Eq IOR (ipRun fuel bytes s) (orSome lnil t)) => ip_unique t (ipFinal s) fuel ipN36 bytes s h (ip_execute s))
+    (fun (a : And (Eq Nat fuel ipN36) (Eq ipState t (ipFinal s))) =>
+      @eq_subst Nat ipN36 fuel (fun (z : Nat) => Eq IOR (ipRun z bytes s) (orSome lnil t)) (@eq_symm Nat fuel ipN36 (@and_left (Eq Nat fuel ipN36) (Eq ipState t (ipFinal s)) a))
+        (@eq_subst ipState (ipFinal s) t (fun (z : ipState) => Eq IOR (ipRun ipN36 bytes s) (orSome lnil z)) (@eq_symm ipState t (ipFinal s) (@and_right (Eq Nat fuel ipN36) (Eq ipState t (ipFinal s)) a)) (ip_execute s)))

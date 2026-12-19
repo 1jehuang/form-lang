@@ -1,0 +1,203 @@
+import ArchSearch
+import ArchScheduler
+
+# Port of FormLang/Architecture/Dispatch.lean: discover a new scheduler
+# controller from two partial optimizations. Lean's Spec / Certified / Family
+# are passed as fields, as in ArchScheduler. Lean `Cost <=` is ArchSynthesis's
+# CLe. Lean `mk a b c d` is `mk a b c d zero` (the flush field). Names carry a
+# dp/Dp prefix.
+# Lean `winner := results.head h` is written as the head of `results` with
+# `fallback` as the (unreachable) default. dp_results_one proves results is
+# exactly [winner] by eq_refl, so the default is never used.
+# Status:
+# - preserve, linear, certified (dp_checked/dp_exact), the four `example`s,
+#   choice, novel, optimal, enabled, fair_ticks, run, baseline_cost: PROVED.
+# - synthesized (results = [fun _ => arithmetic]): OPEN, Lean proves it with
+#   funext. NON-PORT substitute: dp_synthesized, which says results = [winner]
+#   and winner a = arithmetic for every action a.
+
+def DpAction : Type := %type
+def dpTick : DpAction := %ctor
+def dpPeek : DpAction := %ctor
+def dpActRec : forall (C : DpAction -> Type), C dpTick -> C dpPeek -> forall (a : DpAction), C a := %rec
+def dpActInd : forall (C : DpAction -> Prop), C dpTick -> C dpPeek -> forall (a : DpAction), C a := %rec
+
+def dpActEq : DpAction -> DpAction -> Bit := fun (a b : DpAction) =>
+  dpActRec (fun (x : DpAction) => Bit) (dpActRec (fun (x : DpAction) => Bit) yes no b) (dpActRec (fun (x : DpAction) => Bit) no yes b) a
+def DpSound : DpAction -> DpAction -> Prop := fun (x y : DpAction) => Holds (dpActEq x y) -> Eq DpAction x y
+theorem dp_act_refl (x : DpAction) : Holds (dpActEq x x) := dpActInd (fun (z : DpAction) => Holds (dpActEq z z)) decide decide x
+theorem dp_act_dec : DecEq DpAction dpActEq :=
+  fun (x y : DpAction) =>
+    @and_intro (DpSound x y) (Eq DpAction x y -> Holds (dpActEq x y))
+      (dpActInd (fun (u : DpAction) => DpSound u y)
+        (dpActInd (fun (v : DpAction) => DpSound dpTick v) (fun (h : Holds yes) => eq_refl dpTick)
+          (fun (h : Holds no) => holds_no h (Eq DpAction dpTick dpPeek)) y)
+        (dpActInd (fun (v : DpAction) => DpSound dpPeek v) (fun (h : Holds no) => holds_no h (Eq DpAction dpPeek dpTick))
+          (fun (h : Holds yes) => eq_refl dpPeek) y)
+        x)
+      (fun (e : Eq DpAction x y) => e (fun (z : DpAction) => Holds (dpActEq x z)) (dp_act_refl x))
+
+def dpPlanEq : SchPlan -> SchPlan -> Bit := fun (p q : SchPlan) =>
+  schPlanRec (fun (x : SchPlan) => Bit) (schPlanRec (fun (x : SchPlan) => Bit) yes no q) (schPlanRec (fun (x : SchPlan) => Bit) no yes q) p
+
+# A peek reports the next tenant but does not dispatch it.
+def dpPeekStep : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (Eq (Nat -> Nat) (smem t) (smem s)) (Eq Nat (sregs t skN20) (skNextOf s))
+def dpEnabled : MSt -> DpAction -> Prop := fun (s : MSt) (a : DpAction) => Truth
+def dpNext : MSt -> DpAction -> MSt -> Cost -> Prop := fun (s : MSt) (a : DpAction) (t : MSt) (c : Cost) =>
+  dpActRec (fun (x : DpAction) => Prop) (schStep s t) (dpPeekStep s t) a
+def DpReadyMem : (Nat -> Nat) -> Prop := fun (m : Nat -> Nat) =>
+  And (Ring two m) (Ex Nat (fun (i : Nat) => And (Lt i two) (Eq Nat (m CUR) (rec i))))
+
+theorem dp_preserve : SpecPreserve MSt DpAction dpEnabled dpNext schReady :=
+  fun (s : MSt) (a : DpAction) (t : MSt) (c : Cost) (hs : schReady s) (ha : Truth) =>
+    dpActInd (fun (x : DpAction) => dpNext s x t c -> schReady t)
+      (fun (hn : schStep s t) => sch_preserves s t hs hn)
+      (fun (hn : dpPeekStep s t) =>
+        @eq_symm (Nat -> Nat) (smem t) (smem s) (@and_left (Eq (Nat -> Nat) (smem t) (smem s)) (Eq Nat (sregs t skN20) (skNextOf s)) hn) DpReadyMem hs)
+      a
+
+def dpInspect : SchPlan -> Stmt := fun (p : SchPlan) => schPlanRec (fun (x : SchPlan) => Stmt)
+  (sseq (sbasic (li skN16 CUR)) (sseq (sbasic (ld skN17 skN16))
+    (sseq (sbasic (li skN18 three)) (sseq (sbasic (iadd skN19 skN17 skN18)) (sbasic (ld skN20 skN19))))))
+  (sseq (sbasic (li skN16 CUR)) (sseq (sbasic (ld skN17 skN16))
+    (sseq (sbasic (li skN18 sc132)) (sbasic (isub skN20 skN18 skN17)))))
+  p
+
+def dpAction : SchPlan -> DpAction -> Stmt := fun (p : SchPlan) (a : DpAction) =>
+  dpActRec (fun (x : DpAction) => Stmt) (schProgram p unit) (dpInspect p) a
+
+theorem dp_linear (p : SchPlan) (a : DpAction) : Eq Bit (Straight (dpAction p a)) yes :=
+  dpActInd (fun (x : DpAction) => Eq Bit (Straight (dpAction p x)) yes)
+    (sch_straight p unit)
+    (schPlanInd (fun (q : SchPlan) => Eq Bit (Straight (dpAction q dpPeek)) yes) (eq_refl yes) (eq_refl yes) p)
+    a
+
+theorem dp_correct (p : SchPlan) (a : DpAction) (s : MSt) (hs : schReady s) : dpNext s a (srun (dpAction p a) s) (scost (dpAction p a)) :=
+  dpActInd (fun (x : DpAction) => dpNext s x (srun (dpAction p x) s) (scost (dpAction p x)))
+    (sch_correct p unit s hs)
+    (schPlanInd (fun (q : SchPlan) => dpPeekStep s (srun (dpInspect q) s))
+      (@and_intro (Eq (Nat -> Nat) (smem s) (smem s)) (Eq Nat (skNextOf s) (skNextOf s)) (eq_refl (smem s)) (eq_refl (skNextOf s)))
+      (@and_intro (Eq (Nat -> Nat) (smem s) (smem s)) (Eq Nat (natSub sc132 (smem s CUR)) (skNextOf s)) (eq_refl (smem s)) (sch_other s hs))
+      p)
+    a
+
+theorem dp_checked : CheckedAll MSt DpAction SchPlan dpEnabled dpNext schReady schView dpAction :=
+  fun (p : SchPlan) (s : MSt) (a : DpAction) (hs : schReady s) (ha : Truth) =>
+    @ex_intro MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval (dpAction p a) s t c) (dpNext s a t c))) (srun (dpAction p a) s)
+      (@ex_intro Cost (fun (c : Cost) => And (Eval (dpAction p a) s (srun (dpAction p a) s) c) (dpNext s a (srun (dpAction p a) s) c)) (scost (dpAction p a))
+        (@and_intro (Eval (dpAction p a) s (srun (dpAction p a) s) (scost (dpAction p a))) (dpNext s a (srun (dpAction p a) s) (scost (dpAction p a)))
+          (straight_eval (dpAction p a) (dp_linear p a) s) (dp_correct p a s hs)))
+
+def dpPrice : SchPlan -> DpAction -> Cost := sprice SchPlan DpAction dpAction
+theorem dp_exact : ExactCost MSt DpAction SchPlan dpEnabled schReady schView dpAction dpPrice :=
+  straight MSt DpAction SchPlan dpEnabled schReady schView dpAction dp_linear
+
+def DpPolicy : Type := DpAction -> SchPlan
+def dpMixPrice : DpPolicy -> DpAction -> Cost := mixPrice DpAction SchPlan dpPrice
+def dpOptimizeTick : DpPolicy := fun (a : DpAction) => dpActRec (fun (x : DpAction) => SchPlan) schArithmetic schBaseline a
+def dpOptimizePeek : DpPolicy := fun (a : DpAction) => dpActRec (fun (x : DpAction) => SchPlan) schBaseline schArithmetic a
+def dpTraining : List DpPolicy := consL DpPolicy dpOptimizeTick (consL DpPolicy dpOptimizePeek (nilL DpPolicy))
+def dpFallback : DpPolicy := fun (a : DpAction) => schBaseline
+def dpWork : List DpAction := consL DpAction dpTick (consL DpAction dpPeek (consL DpAction dpTick (nilL DpAction)))
+def dpUnrestricted : DpPolicy -> Bit := fun (p : DpPolicy) => yes
+def dpSeed : List DpPolicy := consL DpPolicy dpOptimizeTick (nilL DpPolicy)
+
+def dpResults : List DpPolicy := solve DpAction SchPlan dpActEq dpPlanEq dpPrice dpTraining dpFallback dpWork dpUnrestricted dpSeed
+
+# The inferred controller is neither supplied example. One branch is skipped
+# before generation. Disallowing the seed forces that branch back into play.
+def dpGroups : List (Branch DpPolicy) := branches DpAction SchPlan dpActEq dpPrice (learn DpAction SchPlan dpPlanEq dpTraining) dpFallback dpTick dpWork
+def dpScore : DpPolicy -> Cost := fun (i : DpPolicy) => wprice DpAction DpPolicy dpMixPrice i dpWork
+theorem dp_ex_skip : Eq (List Bit) (map (Branch DpPolicy) Bit (skip DpPolicy dpScore dpUnrestricted dpSeed) dpGroups)
+    (consL Bit no (consL Bit yes (nilL Bit))) := eq_refl (consL Bit no (consL Bit yes (nilL Bit)))
+theorem dp_ex_noskip : Eq (List Bit) (map (Branch DpPolicy) Bit (skip DpPolicy dpScore (fun (p : DpPolicy) => no) dpSeed) dpGroups)
+    (consL Bit no (consL Bit no (nilL Bit))) := eq_refl (consL Bit no (consL Bit no (nilL Bit)))
+theorem dp_ex_discover : Eq Nat (length DpPolicy (discover DpAction SchPlan dpActEq dpPlanEq dpTraining dpFallback dpWork)) four := eq_refl four
+theorem dp_ex_restricted : Eq (List (Prod SchPlan SchPlan))
+    (map DpPolicy (Prod SchPlan SchPlan) (fun (p : DpPolicy) => pair SchPlan SchPlan (p dpTick) (p dpPeek))
+      (solve DpAction SchPlan dpActEq dpPlanEq dpPrice dpTraining dpFallback dpWork (fun (p : DpPolicy) => dpPlanEq (p dpTick) schBaseline) dpSeed))
+    (consL (Prod SchPlan SchPlan) (pair SchPlan SchPlan schBaseline schArithmetic) (nilL (Prod SchPlan SchPlan))) :=
+  eq_refl (consL (Prod SchPlan SchPlan) (pair SchPlan SchPlan schBaseline schArithmetic) (nilL (Prod SchPlan SchPlan)))
+
+def dpWinner : DpPolicy := lrec DpPolicy (fun (l : List DpPolicy) => DpPolicy) dpFallback (fun (x : DpPolicy) (xs : List DpPolicy) (r : DpPolicy) => x) dpResults
+
+theorem dp_results_one : Eq (List DpPolicy) dpResults (consL DpPolicy dpWinner (nilL DpPolicy)) := eq_refl dpResults
+
+theorem dp_choice (a : DpAction) : Eq SchPlan (dpWinner a) schArithmetic :=
+  dpActInd (fun (x : DpAction) => Eq SchPlan (dpWinner x) schArithmetic) (eq_refl schArithmetic) (eq_refl schArithmetic) a
+
+theorem dp_synthesized : And (Eq (List DpPolicy) dpResults (consL DpPolicy dpWinner (nilL DpPolicy)))
+    (forall (a : DpAction), Eq SchPlan (dpWinner a) schArithmetic) :=
+  @and_intro (Eq (List DpPolicy) dpResults (consL DpPolicy dpWinner (nilL DpPolicy))) (forall (a : DpAction), Eq SchPlan (dpWinner a) schArithmetic)
+    dp_results_one dp_choice
+
+def dpIsArith : SchPlan -> Bit := fun (q : SchPlan) => schPlanRec (fun (x : SchPlan) => Bit) no yes q
+theorem dp_novel : Not (Mem DpPolicy dpWinner dpTraining) :=
+  fun (h : Mem DpPolicy dpWinner dpTraining) =>
+    h Falsity
+      (fun (e : Eq DpPolicy dpWinner dpOptimizeTick) => holds_no (e (fun (f : DpPolicy) => Holds (dpIsArith (f dpPeek))) decide))
+      (fun (h2 : Or (Eq DpPolicy dpWinner dpOptimizePeek) (Mem DpPolicy dpWinner (nilL DpPolicy))) =>
+        h2 Falsity
+          (fun (e : Eq DpPolicy dpWinner dpOptimizePeek) => holds_no (e (fun (f : DpPolicy) => Holds (dpIsArith (f dpTick))) decide))
+          (fun (f : Falsity) => f))
+
+# A stronger result than winning this trace: no policy over these productions
+# can improve any resource for any finite sequence of actions.
+def DpArithLe : SchPlan -> DpAction -> Prop := fun (q : SchPlan) (a : DpAction) => CLe (dpPrice schArithmetic a) (dpPrice q a)
+theorem dp_arith_le (q : SchPlan) (a : DpAction) : DpArithLe q a :=
+  schPlanInd (fun (q2 : SchPlan) => DpArithLe q2 a)
+    (dpActInd (fun (x : DpAction) => DpArithLe schBaseline x)
+      (rixInd (fun (r : RIx) => Holds (leb (cget r (dpPrice schArithmetic dpTick)) (cget r (dpPrice schBaseline dpTick)))) decide decide decide decide decide)
+      (rixInd (fun (r : RIx) => Holds (leb (cget r (dpPrice schArithmetic dpPeek)) (cget r (dpPrice schBaseline dpPeek)))) decide decide decide decide decide)
+      a)
+    (fun (r : RIx) => le_refl (cget r (dpPrice schArithmetic a)))
+    q
+
+def DpOptP : DpPolicy -> List DpAction -> Prop := fun (p : DpPolicy) (as : List DpAction) =>
+  CLe (totalPrice DpAction DpPolicy dpMixPrice dpWinner as) (totalPrice DpAction DpPolicy dpMixPrice p as)
+theorem dp_optimal (p : DpPolicy) (as : List DpAction) : DpOptP p as :=
+  lind DpAction (DpOptP p)
+    (fun (r : RIx) => le_refl (cget r c0))
+    (fun (a : DpAction) (rest : List DpAction) (ih : DpOptP p rest) =>
+      cle_add (dpPrice (dpWinner a) a) (dpPrice (p a) a)
+        (totalPrice DpAction DpPolicy dpMixPrice dpWinner rest) (totalPrice DpAction DpPolicy dpMixPrice p rest)
+        (@eq_symm SchPlan (dpWinner a) schArithmetic (dp_choice a) (fun (z : SchPlan) => CLe (dpPrice z a) (dpPrice (p a) a)) (dp_arith_le (p a) a))
+        ih)
+    as
+
+def DpEnP : List DpAction -> Prop := fun (as : List DpAction) => forall (s : MSt), EnabledWorkload MSt DpAction dpEnabled dpNext s as
+theorem dp_enabled (s : MSt) (as : List DpAction) : EnabledWorkload MSt DpAction dpEnabled dpNext s as :=
+  lind DpAction DpEnP (fun (x : MSt) => truth)
+    (fun (a : DpAction) (rest : List DpAction) (ih : DpEnP rest) (x : MSt) =>
+      @and_intro Truth (forall (t : MSt) (c : Cost), dpNext x a t c -> EnabledWorkload MSt DpAction dpEnabled dpNext t rest)
+        truth (fun (t : MSt) (c : Cost) (h : dpNext x a t c) => ih t))
+    as s
+
+def dpImage : IList := compile (workloadCode DpAction DpPolicy (mixBuild DpAction SchPlan dpAction) dpWinner dpWork)
+
+# Bound is measured in actual dispatches, not in peeks or wall time.
+theorem dp_fair_ticks (x : Nat -> MSt) (c : Nat -> Cost) (hs : schReady (x zero))
+    (runs : forall (n : Nat), Run DpAction (mixBuild DpAction SchPlan dpAction dpWinner) (x n) dpTick (x (succ n)) (c n))
+    (n j : Nat) (hj : Lt j two) : Ex Nat (fun (k : Nat) => And (Lt k two) (Eq Nat (smem (x (add n k)) CUR) (rec j))) :=
+  sch_fair (dpWinner dpTick) x c hs runs n j hj
+
+def dpRunCost : Cost := mk (add ten four) three two zero zero
+theorem dp_run (s : MSt) (hs : schReady s) :
+    Ex MSt (fun (t : MSt) => And (Steps dpImage (ofNat zero) s (ofNat (ilen dpImage)) t dpRunCost) (schReady t)) :=
+  @and_right (Undom (List DpAction) DpPolicy (wprice DpAction DpPolicy dpMixPrice) dpWork dpUnrestricted
+        (append DpPolicy dpSeed (discover DpAction SchPlan dpActEq dpPlanEq dpTraining dpFallback dpWork)) dpWinner)
+      (CompiledW MSt DpAction DpPolicy schReady schView (mixBuild DpAction SchPlan dpAction) dpMixPrice dpWinner s dpWork)
+    (@and_right (Holds (dpUnrestricted dpWinner))
+      (And (Undom (List DpAction) DpPolicy (wprice DpAction DpPolicy dpMixPrice) dpWork dpUnrestricted
+          (append DpPolicy dpSeed (discover DpAction SchPlan dpActEq dpPlanEq dpTraining dpFallback dpWork)) dpWinner)
+        (CompiledW MSt DpAction DpPolicy schReady schView (mixBuild DpAction SchPlan dpAction) dpMixPrice dpWinner s dpWork))
+      (solve_compiled MSt DpAction SchPlan dpEnabled dpNext schReady dp_preserve schView dpAction dpPrice dp_checked dp_exact
+        dpActEq dp_act_dec dpPlanEq dpTraining dpFallback dpWork dpUnrestricted dpSeed dpWinner
+        (mem_head DpPolicy dpWinner (nilL DpPolicy)) s hs (dp_enabled s dpWork)))
+
+theorem dp_baseline_cost : Eq Cost (totalPrice DpAction DpPolicy dpMixPrice dpFallback dpWork) (mk (add ten seven) six two zero zero) :=
+  eq_refl (mk (add ten seven) six two zero zero)
+
+# Concrete instance: the winner's total price is the run cost 14/3/2/0.
+theorem dp_ex_price : Eq Cost (totalPrice DpAction DpPolicy dpMixPrice dpWinner dpWork) dpRunCost := eq_refl dpRunCost

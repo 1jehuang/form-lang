@@ -1,0 +1,461 @@
+import NatExec
+import TenantTable
+import NatLin
+import NatMod
+
+# Port of FormLang/Sys/KReady.lean. Bounded round robin over the Kernel ring.
+# Word 60 (CUR) points to the current record. r0 = N, r1 = flag displacement
+# D. Record j at 64+4*j has its next pointer at +3 and a runtime flag at +D,
+# zero blocked. Only r16..r24 are scratch. r20 reports success, r17 is the
+# resulting current pointer. A miss does not store. No axioms.
+# Encoding: names carry a kr prefix (candidate -> krCandidate, Ran -> KrRan,
+# ...). schedule is krScheduleStmt, whose image is krSchedule in
+# KernelReady.form. Lean's #guard samples are `by decide` over `exec`. Lean's private `Inv` structure is a
+# Church-encoded record. The scan is proved by induction on the remaining
+# budget n, with the hit index written d + j (j blocked probes from here)
+# so no subtraction appears in the costs.
+
+def krR16 : Nat := add (add (add four four) four) four
+def krR17 : Nat := succ krR16
+def krR18 : Nat := succ krR17
+def krR19 : Nat := succ krR18
+def krR20 : Nat := succ krR19
+def krR21 : Nat := succ krR20
+def krR22 : Nat := succ krR21
+def krR23 : Nat := succ krR22
+def krR24 : Nat := succ krR23
+def krTwelve : Nat := add eight four
+def krEighteen : Nat := add krTwelve six
+
+# ---- Program (statement witness for KernelReady.form).
+
+def krSetup : Stmt :=
+  sseq (sseq (sseq (sseq (sseq (sbasic (li krR16 CUR)) (sbasic (ld krR17 krR16)))
+    (sbasic (li krR18 three))) (sbasic (li krR19 one))) (sbasic (li krR20 zero))) (sbasic (iadd krR21 zero krR20))
+def krProbe : Stmt :=
+  sseq (sseq (sseq (sbasic (iadd krR22 krR17 krR18)) (sbasic (ld krR17 krR22)))
+    (sbasic (iadd krR23 krR17 one))) (sbasic (ld krR24 krR23))
+def krAccept : Stmt := sseq (sseq (sbasic (st krR16 krR17)) (sbasic (li krR20 one))) (sbasic (li krR21 zero))
+def krSkip : Stmt := sbasic (isub krR21 krR21 krR19)
+def krBody : Stmt := sseq krProbe (sifz krR24 krSkip krAccept)
+def krScanStmt : Stmt := swhile krR21 krBody
+def krScheduleStmt : Stmt := sseq krSetup krScanStmt
+
+# Candidate after skipping k successors.
+def krCandidate : Nat -> Nat -> Nat -> Nat := fun (N i k : Nat) => natMod (add (add i k) one) N
+def krFlag : (Nat -> Nat) -> Nat -> Nat -> Nat := fun (m : Nat -> Nat) (D j : Nat) => m (add (rec j) D)
+def KrPast : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> Prop := fun (m : Nat -> Nat) (D N i k : Nat) =>
+  forall (t : Nat), Lt t k -> Eq Nat (krFlag m D (krCandidate N i t)) zero
+def KrFirst : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> Prop := fun (m : Nat -> Nat) (D N i k : Nat) =>
+  And (Not (Eq Nat (krFlag m D (krCandidate N i k)) zero)) (KrPast m D N i k)
+
+# Every task, including the current one, is considered within the budget.
+theorem kr_covers (N i j : Nat) (hi : Lt i N) (hj : Lt j N) :
+    Ex Nat (fun (k : Nat) => And (Lt k N) (Eq Nat (krCandidate N i k) j)) :=
+  lt_or_le i j (Ex Nat (fun (k : Nat) => And (Lt k N) (Eq Nat (krCandidate N i k) j)))
+    (fun (h : Lt i j) =>
+      @ex_intro Nat (fun (k : Nat) => And (Lt k N) (Eq Nat (krCandidate N i k) j)) (natSub j (succ i))
+        (@and_intro (Lt (natSub j (succ i)) N) (Eq Nat (krCandidate N i (natSub j (succ i))) j)
+          (le_trans (succ (natSub j (succ i))) (succ j) N (sub_le (succ i) j) hj)
+          (@eq_trans Nat (natMod (succ (add i (natSub j (succ i)))) N) (natMod j N) j
+            (@eq_congr Nat Nat (succ (add i (natSub j (succ i)))) j (fun (z : Nat) => natMod z N)
+              (@eq_trans Nat (succ (add i (natSub j (succ i)))) (succ (add (natSub j (succ i)) i)) j
+                (@eq_congr Nat Nat (add i (natSub j (succ i))) (add (natSub j (succ i)) i) (fun (z : Nat) => succ z) (add_comm i (natSub j (succ i))))
+                (sub_add_le (succ i) j h)))
+            (nmod_of_lt N j hj))))
+    (fun (h : Le j i) =>
+      have le1 : Le (succ i) (add j N) := le_trans (succ i) N (add j N) hi (le_add_l j N);
+      have ek : Eq Nat (succ (add (natSub (add j N) (succ i)) i)) (add j N) := sub_add_le (succ i) (add j N) le1;
+      @ex_intro Nat (fun (k : Nat) => And (Lt k N) (Eq Nat (krCandidate N i k) j)) (natSub (add j N) (succ i))
+        (@and_intro (Lt (natSub (add j N) (succ i)) N) (Eq Nat (krCandidate N i (natSub (add j N) (succ i))) j)
+          (add_le_cancel_r (succ (natSub (add j N) (succ i))) N i
+            (rw_le (add j N) (add i N) (add (succ (natSub (add j N) (succ i))) i) (add N i)
+              (eq_symm (@eq_trans Nat (add (succ (natSub (add j N) (succ i))) i) (succ (add (natSub (add j N) (succ i)) i)) (add j N)
+                (succ_add i (natSub (add j N) (succ i))) ek))
+              (add_comm i N) (add_le_add_r j i h N)))
+          (@eq_trans Nat (natMod (succ (add i (natSub (add j N) (succ i)))) N) (natMod (add j N) N) j
+            (@eq_congr Nat Nat (succ (add i (natSub (add j N) (succ i)))) (add j N) (fun (z : Nat) => natMod z N)
+              (@eq_trans Nat (succ (add i (natSub (add j N) (succ i)))) (succ (add (natSub (add j N) (succ i)) i)) (add j N)
+                (@eq_congr Nat Nat (add i (natSub (add j N) (succ i))) (add (natSub (add j N) (succ i)) i) (fun (z : Nat) => succ z) (add_comm i (natSub (add j N) (succ i))))
+                ek))
+            (nmod_add_self N j hj))))
+
+# ---- Loop invariant (Lean's private `Inv` structure as a Church record).
+
+def KrInv : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (m : Nat -> Nat) (D N i d n : Nat) (s : MSt) =>
+  forall (R : Prop), (Eq (Nat -> Nat) (smem s) m -> Eq Nat (sregs s one) D -> Eq Nat (sregs s krR16) CUR -> Eq Nat (sregs s krR17) (rec (natMod (add i d) N)) -> Eq Nat (sregs s krR18) three -> Eq Nat (sregs s krR19) one -> Eq Nat (sregs s krR20) zero -> Eq Nat (sregs s krR21) n -> R) -> R
+theorem kr_inv_mk (m : Nat -> Nat) (D N i d n : Nat) (s : MSt) (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) : KrInv m D N i d n s :=
+  fun (R : Prop) (k : Eq (Nat -> Nat) (smem s) m -> Eq Nat (sregs s one) D -> Eq Nat (sregs s krR16) CUR -> Eq Nat (sregs s krR17) (rec (natMod (add i d) N)) -> Eq Nat (sregs s krR18) three -> Eq Nat (sregs s krR19) one -> Eq Nat (sregs s krR20) zero -> Eq Nat (sregs s krR21) n -> R) => k x0 x1 x2 x3 x4 x5 x6 x7
+theorem kr_inv_mem {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq (Nat -> Nat) (smem s) m :=
+  h (Eq (Nat -> Nat) (smem s) m) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x0)
+theorem kr_inv_off {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq Nat (sregs s one) D :=
+  h (Eq Nat (sregs s one) D) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x1)
+theorem kr_inv_cur {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq Nat (sregs s krR16) CUR :=
+  h (Eq Nat (sregs s krR16) CUR) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x2)
+theorem kr_inv_ptr {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq Nat (sregs s krR17) (rec (natMod (add i d) N)) :=
+  h (Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x3)
+theorem kr_inv_link {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq Nat (sregs s krR18) three :=
+  h (Eq Nat (sregs s krR18) three) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x4)
+theorem kr_inv_one {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq Nat (sregs s krR19) one :=
+  h (Eq Nat (sregs s krR19) one) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x5)
+theorem kr_inv_found {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq Nat (sregs s krR20) zero :=
+  h (Eq Nat (sregs s krR20) zero) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x6)
+theorem kr_inv_left {m : Nat -> Nat} {D N i d n : Nat} {s : MSt} (h : KrInv m D N i d n s) : Eq Nat (sregs s krR21) n :=
+  h (Eq Nat (sregs s krR21) n) (fun (x0 : Eq (Nat -> Nat) (smem s) m) (x1 : Eq Nat (sregs s one) D) (x2 : Eq Nat (sregs s krR16) CUR) (x3 : Eq Nat (sregs s krR17) (rec (natMod (add i d) N))) (x4 : Eq Nat (sregs s krR18) three) (x5 : Eq Nat (sregs s krR19) one) (x6 : Eq Nat (sregs s krR20) zero) (x7 : Eq Nat (sregs s krR21) n) => x7)
+
+# ---- Exact costs.
+def krBlkC : Cost := costAdd (costAdd brC (costAdd (scost krProbe) (costAdd brC (scost krSkip)))) brC
+def krScanHit : Nat -> Cost := fun (j : Nat) => mk (add (mul eight j) krTwelve) (add (mul two j) two) one (add (mul three j) five) zero
+def krScanMiss : Nat -> Cost := fun (n : Nat) => mk (add (mul eight n) one) (mul two n) zero (add (mul three n) one) zero
+
+# Exact Form ISA cost after k blocked successors and one successful probe.
+def krHitCost : Nat -> Cost := fun (k : Nat) => mk (add (mul eight k) krEighteen) (add (mul two k) three) one (add (mul three k) five) zero
+def krMissCost : Nat -> Cost := fun (N : Nat) => mk (add (mul eight N) seven) (add (mul two N) one) zero (add (mul three N) one) zero
+
+# A blocked probe adds one per-probe charge, leaving the terminal cost unchanged.
+theorem kr_count (a n t : Nat) : Eq Nat (add a (add (mul a n) t)) (add (mul a (succ n)) t) :=
+  @eq_trans Nat (add a (add (mul a n) t)) (add (add a (mul a n)) t) (add (add (mul a n) a) t)
+    (eq_symm (add_assoc a (mul a n) t))
+    (@eq_congr Nat Nat (add a (mul a n)) (add (mul a n) a) (fun (z : Nat) => add z t) (add_comm a (mul a n)))
+theorem kr_blk_hit (j : Nat) : Eq Cost (costAdd krBlkC (krScanHit j)) (krScanHit (succ j)) :=
+  @cost_ext (costAdd krBlkC (krScanHit j)) (krScanHit (succ j)) (kr_count eight j krTwelve) (kr_count two j two) (eq_refl one) (kr_count three j five) (eq_refl zero)
+theorem kr_blk_miss (n : Nat) : Eq Cost (costAdd krBlkC (krScanMiss n)) (krScanMiss (succ n)) :=
+  @cost_ext (costAdd krBlkC (krScanMiss n)) (krScanMiss (succ n)) (kr_count eight n one) (add_comm two (mul two n)) (eq_refl zero) (kr_count three n one) (eq_refl zero)
+theorem kr_setup_hit (k : Nat) : Eq Cost (costAdd (scost krSetup) (krScanHit k)) (krHitCost k) :=
+  @cost_ext (costAdd (scost krSetup) (krScanHit k)) (krHitCost k) (add_swap six (mul eight k) krTwelve) (add_swap one (mul two k) two) (eq_refl one) (zero_add (add (mul three k) five)) (eq_refl zero)
+theorem kr_setup_miss (N : Nat) : Eq Cost (costAdd (scost krSetup) (krScanMiss N)) (krMissCost N) :=
+  @cost_ext (costAdd (scost krSetup) (krScanMiss N)) (krMissCost N) (add_swap six (mul eight N) one) (add_comm one (mul two N)) (eq_refl zero) (zero_add (add (mul three N) one)) (eq_refl zero)
+
+# ---- Probing advances the pointer and reads its flag, leaving the counter alone.
+theorem kr_probe_spec (m : Nat -> Nat) (D N i d n : Nat) (s : MSt) (hr : Ring N m) (hi : Lt i N) (h : KrInv m D N i d n s) :
+    And (KrInv m D N i (succ d) n (srun krProbe s)) (Eq Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d))) :=
+  have pos : Lt zero N := nmod_pos i N hi;
+  have t1 : Eq Nat (smem s (add (sregs s krR17) (sregs s krR18))) (m (add (sregs s krR17) (sregs s krR18))) :=
+    @eq_subst (Nat -> Nat) (smem s) m (fun (f : Nat -> Nat) => Eq Nat (smem s (add (sregs s krR17) (sregs s krR18))) (f (add (sregs s krR17) (sregs s krR18))))
+      (kr_inv_mem h) (eq_refl (smem s (add (sregs s krR17) (sregs s krR18))));
+  have t2 : Eq Nat (smem s (add (sregs s krR17) (sregs s krR18))) (m (add (rec (natMod (add i d) N)) (sregs s krR18))) :=
+    @eq_subst Nat (sregs s krR17) (rec (natMod (add i d) N)) (fun (z : Nat) => Eq Nat (smem s (add (sregs s krR17) (sregs s krR18))) (m (add z (sregs s krR18))))
+      (kr_inv_ptr h) t1;
+  have t3 : Eq Nat (smem s (add (sregs s krR17) (sregs s krR18))) (m (add (rec (natMod (add i d) N)) three)) :=
+    @eq_subst Nat (sregs s krR18) three (fun (z : Nat) => Eq Nat (smem s (add (sregs s krR17) (sregs s krR18))) (m (add (rec (natMod (add i d) N)) z)))
+      (kr_inv_link h) t2;
+  have next : Eq Nat (smem s (add (sregs s krR17) (sregs s krR18))) (rec (krCandidate N i d)) :=
+    @eq_trans Nat (smem s (add (sregs s krR17) (sregs s krR18))) (m (add (rec (natMod (add i d) N)) three)) (rec (krCandidate N i d)) t3
+      (@eq_trans Nat (m (add (rec (natMod (add i d) N)) three)) (rec (natMod (succ (natMod (add i d) N)) N)) (rec (krCandidate N i d))
+        (hr (natMod (add i d) N) (nmod_lt N pos (add i d)))
+        (@eq_congr Nat Nat (natMod (succ (natMod (add i d) N)) N) (natMod (succ (add i d)) N) rec (nmod_succ_mod N pos (add i d))));
+  have u1 : Eq Nat (sregs (srun krProbe s) krR24) (smem s (add (rec (krCandidate N i d)) (sregs s one))) :=
+    @eq_subst Nat (smem s (add (sregs s krR17) (sregs s krR18))) (rec (krCandidate N i d))
+      (fun (z : Nat) => Eq Nat (smem s (add (smem s (add (sregs s krR17) (sregs s krR18))) (sregs s one))) (smem s (add z (sregs s one))))
+      next (eq_refl (smem s (add (smem s (add (sregs s krR17) (sregs s krR18))) (sregs s one))));
+  have u2 : Eq Nat (sregs (srun krProbe s) krR24) (m (add (rec (krCandidate N i d)) (sregs s one))) :=
+    @eq_subst (Nat -> Nat) (smem s) m (fun (f : Nat -> Nat) => Eq Nat (sregs (srun krProbe s) krR24) (f (add (rec (krCandidate N i d)) (sregs s one))))
+      (kr_inv_mem h) u1;
+  have u3 : Eq Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d)) :=
+    @eq_subst Nat (sregs s one) D (fun (z : Nat) => Eq Nat (sregs (srun krProbe s) krR24) (m (add (rec (krCandidate N i d)) z)))
+      (kr_inv_off h) u2;
+  @and_intro (KrInv m D N i (succ d) n (srun krProbe s)) (Eq Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d)))
+    (kr_inv_mk m D N i (succ d) n (srun krProbe s) (kr_inv_mem h) (kr_inv_off h) (kr_inv_cur h) next
+      (kr_inv_link h) (kr_inv_one h) (kr_inv_found h) (kr_inv_left h))
+    u3
+
+# ---- The scan, by induction on the remaining budget n.
+def KrSel : (Nat -> Nat) -> MSt -> Nat -> Prop := fun (m : Nat -> Nat) (u : MSt) (j : Nat) =>
+  And (Eq Nat (sregs u krR20) one) (And (Eq Nat (sregs u krR17) (rec j)) (Eq (Nat -> Nat) (smem u) (upd m CUR (rec j))))
+def KrHitAt : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (m : Nat -> Nat) (D N i k : Nat) (u : MSt) =>
+  And (Lt k N) (And (KrFirst m D N i k) (KrSel m u (krCandidate N i k)))
+def KrScanHit : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (m : Nat -> Nat) (D N i d : Nat) (s : MSt) =>
+  Ex Nat (fun (j : Nat) => Ex MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanHit j)) (KrHitAt m D N i (add d j) u)))
+def KrScanMiss : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (m : Nat -> Nat) (D N i n : Nat) (s : MSt) =>
+  And (forall (t : Nat), Lt t N -> Eq Nat (krFlag m D (krCandidate N i t)) zero) (Ex MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanMiss n)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))))
+def KrScanP : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> Prop := fun (m : Nat -> Nat) (D N i n : Nat) =>
+  forall (d : Nat) (s : MSt), KrInv m D N i d n s -> Eq Nat (add d n) N -> KrPast m D N i d -> Or (KrScanHit m D N i d s) (KrScanMiss m D N i n s)
+
+theorem kr_scan_base (m : Nat -> Nat) (D N i : Nat) (hi : Lt i N) : KrScanP m D N i zero :=
+  fun (d : Nat) (s : MSt) (h : KrInv m D N i d zero s) (len : Eq Nat d N) (past : KrPast m D N i d) =>
+    @or_inr (KrScanHit m D N i d s) (KrScanMiss m D N i zero s)
+      (@and_intro (forall (t : Nat), Lt t N -> Eq Nat (krFlag m D (krCandidate N i t)) zero) (Ex MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanMiss zero)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))))
+        (fun (t : Nat) (ht : Lt t N) => past t (@eq_subst Nat N d (fun (z : Nat) => Lt t z) (eq_symm len) ht))
+        (@ex_intro MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanMiss zero)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))) s
+          (@and_intro (Eval krScanStmt s s (krScanMiss zero)) (And (Eq Nat (sregs s krR20) zero) (And (Eq Nat (sregs s krR17) (rec i)) (Eq (Nat -> Nat) (smem s) m)))
+            (@eval_w_z krR21 krBody s (kr_inv_left h))
+            (@and_intro (Eq Nat (sregs s krR20) zero) (And (Eq Nat (sregs s krR17) (rec i)) (Eq (Nat -> Nat) (smem s) m)) (kr_inv_found h)
+              (@and_intro (Eq Nat (sregs s krR17) (rec i)) (Eq (Nat -> Nat) (smem s) m)
+                (@eq_trans Nat (sregs s krR17) (rec (natMod (add i d) N)) (rec i) (kr_inv_ptr h)
+                  (@eq_congr Nat Nat (natMod (add i d) N) i rec
+                    (@eq_trans Nat (natMod (add i d) N) (natMod (add i N) N) i
+                      (@eq_congr Nat Nat d N (fun (z : Nat) => natMod (add i z) N) len) (nmod_add_self N i hi))))
+                (kr_inv_mem h))))))
+
+theorem kr_scan_step (m : Nat -> Nat) (D N i : Nat) (hr : Ring N m) (hi : Lt i N) (n : Nat) (ih : KrScanP m D N i n) : KrScanP m D N i (succ n) :=
+  fun (d : Nat) (s : MSt) (h : KrInv m D N i d (succ n) s) (len : Eq Nat (add d (succ n)) N) (past : KrPast m D N i d) =>
+    have pv : And (KrInv m D N i (succ d) (succ n) (srun krProbe s)) (Eq Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d))) := kr_probe_spec m D N i d (succ n) s hr hi h;
+    have hv : KrInv m D N i (succ d) (succ n) (srun krProbe s) := @and_left (KrInv m D N i (succ d) (succ n) (srun krProbe s)) (Eq Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d))) pv;
+    have fv : Eq Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d)) := @and_right (KrInv m D N i (succ d) (succ n) (srun krProbe s)) (Eq Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d))) pv;
+    have ep : Eval krProbe s (srun krProbe s) (scost krProbe) := straight_eval krProbe (eq_refl yes) s;
+    have nz : Not (Eq Nat (sregs s krR21) zero) := fun (e : Eq Nat (sregs s krR21) zero) =>
+      succ_ne_zero n Falsity (@eq_trans Nat (succ n) (sregs s krR21) zero (eq_symm (kr_inv_left h)) e);
+    zero_or_nz (krFlag m D (krCandidate N i d)) (Or (KrScanHit m D N i d s) (KrScanMiss m D N i (succ n) s))
+      (fun (z : Eq Nat (krFlag m D (krCandidate N i d)) zero) =>
+        have a1 : Eq Nat (natSub (sregs (srun krProbe s) krR21) (sregs (srun krProbe s) krR19)) (natSub (succ n) (sregs (srun krProbe s) krR19)) :=
+          @eq_subst Nat (sregs (srun krProbe s) krR21) (succ n) (fun (q : Nat) => Eq Nat (natSub (sregs (srun krProbe s) krR21) (sregs (srun krProbe s) krR19)) (natSub q (sregs (srun krProbe s) krR19)))
+            (kr_inv_left hv) (eq_refl (natSub (sregs (srun krProbe s) krR21) (sregs (srun krProbe s) krR19)));
+        have a2 : Eq Nat (natSub (sregs (srun krProbe s) krR21) (sregs (srun krProbe s) krR19)) n :=
+          @eq_subst Nat (sregs (srun krProbe s) krR19) one (fun (q : Nat) => Eq Nat (natSub (sregs (srun krProbe s) krR21) (sregs (srun krProbe s) krR19)) (natSub (succ n) q))
+            (kr_inv_one hv) a1;
+        have hw : KrInv m D N i (succ d) n (execB (isub krR21 krR21 krR19) (srun krProbe s)) := kr_inv_mk m D N i (succ d) n (execB (isub krR21 krR21 krR19) (srun krProbe s)) (kr_inv_mem hv) (kr_inv_off hv) (kr_inv_cur hv) (kr_inv_ptr hv)
+          (kr_inv_link hv) (kr_inv_one hv) (kr_inv_found hv) a2;
+        have hz24 : Eq Nat (sregs (srun krProbe s) krR24) zero := @eq_trans Nat (sregs (srun krProbe s) krR24) (krFlag m D (krCandidate N i d)) zero fv z;
+        have stepE : forall (u : MSt) (c : Cost), Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u c -> Eval krScanStmt s u (costAdd krBlkC c) :=
+          fun (u : MSt) (c : Cost) (e : Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u c) =>
+            @eval_w_nz krR21 krBody s (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (costAdd (scost krProbe) (costAdd brC (scost krSkip))) c nz
+              (@eval_seq krProbe (sifz krR24 krSkip krAccept) s (srun krProbe s) (execB (isub krR21 krR21 krR19) (srun krProbe s)) (scost krProbe) (costAdd brC (scost krSkip)) ep
+                (@eval_ifz_z krR24 krSkip krAccept (srun krProbe s) (execB (isub krR21 krR21 krR19) (srun krProbe s)) (scost krSkip) hz24 (straight_eval krSkip (eq_refl yes) (srun krProbe s))))
+              e;
+        have past2 : KrPast m D N i (succ d) := fun (t : Nat) (ht : Lt t (succ d)) =>
+          nmod_lt_succ_cases t d ht (Eq Nat (krFlag m D (krCandidate N i t)) zero) (past t)
+            (fun (e : Eq Nat t d) => @eq_subst Nat d t (fun (x : Nat) => Eq Nat (krFlag m D (krCandidate N i x)) zero) (eq_symm e) z);
+        have len2 : Eq Nat (add (succ d) n) N := @eq_trans Nat (add (succ d) n) (succ (add d n)) N (succ_add n d) len;
+        ih (succ d) (execB (isub krR21 krR21 krR19) (srun krProbe s)) hw len2 past2 (Or (KrScanHit m D N i d s) (KrScanMiss m D N i (succ n) s))
+          (fun (hit : (KrScanHit m D N i (succ d) (execB (isub krR21 krR21 krR19) (srun krProbe s)))) =>
+            @or_inl (KrScanHit m D N i d s) (KrScanMiss m D N i (succ n) s)
+              (hit (KrScanHit m D N i d s) (fun (j : Nat) (hj : Ex MSt (fun (u : MSt) => And (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanHit j)) (KrHitAt m D N i (add (succ d) j) u))) =>
+                hj (KrScanHit m D N i d s) (fun (u : MSt) (hu : And (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanHit j)) (KrHitAt m D N i (add (succ d) j) u)) =>
+                  @ex_intro Nat (fun (j : Nat) => Ex MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanHit j)) (KrHitAt m D N i (add d j) u))) (succ j)
+                    (@ex_intro MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanHit (succ j))) (KrHitAt m D N i (add d (succ j)) u)) u
+                      (@and_intro (Eval krScanStmt s u (krScanHit (succ j))) (KrHitAt m D N i (add d (succ j)) u)
+                        (@eq_subst Cost (costAdd krBlkC (krScanHit j)) (krScanHit (succ j)) (fun (c : Cost) => Eval krScanStmt s u c) (kr_blk_hit j)
+                          (stepE u (krScanHit j) (@and_left (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanHit j)) (KrHitAt m D N i (add (succ d) j) u) hu)))
+                        (@eq_subst Nat (add (succ d) j) (add d (succ j)) (fun (k : Nat) => KrHitAt m D N i k u) (succ_add j d)
+                          (@and_right (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanHit j)) (KrHitAt m D N i (add (succ d) j) u) hu))))))))
+          (fun (miss : (KrScanMiss m D N i n (execB (isub krR21 krR21 krR19) (srun krProbe s)))) =>
+            @or_inr (KrScanHit m D N i d s) (KrScanMiss m D N i (succ n) s)
+              (@and_intro (forall (t : Nat), Lt t N -> Eq Nat (krFlag m D (krCandidate N i t)) zero) (Ex MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanMiss (succ n))) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))))
+                (@and_left (forall (t : Nat), Lt t N -> Eq Nat (krFlag m D (krCandidate N i t)) zero) (Ex MSt (fun (u : MSt) => And (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanMiss n)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m))))) miss)
+                (@and_right (forall (t : Nat), Lt t N -> Eq Nat (krFlag m D (krCandidate N i t)) zero) (Ex MSt (fun (u : MSt) => And (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanMiss n)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m))))) miss (Ex MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanMiss (succ n))) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))))
+                  (fun (u : MSt) (hu : And (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanMiss n)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))) =>
+                    @ex_intro MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanMiss (succ n))) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))) u
+                      (@and_intro (Eval krScanStmt s u (krScanMiss (succ n))) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m)))
+                        (@eq_subst Cost (costAdd krBlkC (krScanMiss n)) (krScanMiss (succ n)) (fun (c : Cost) => Eval krScanStmt s u c) (kr_blk_miss n)
+                          (stepE u (krScanMiss n) (@and_left (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanMiss n)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m))) hu)))
+                        (@and_right (Eval krScanStmt (execB (isub krR21 krR21 krR19) (srun krProbe s)) u (krScanMiss n)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) m))) hu)))))))
+      (fun (z : Not (Eq Nat (krFlag m D (krCandidate N i d)) zero)) =>
+        have ea : Eval krAccept (srun krProbe s) (srun krAccept (srun krProbe s)) (scost krAccept) := straight_eval krAccept (eq_refl yes) (srun krProbe s);
+        have hz24 : Not (Eq Nat (sregs (srun krProbe s) krR24) zero) := fun (e : Eq Nat (sregs (srun krProbe s) krR24) zero) =>
+          z (@eq_trans Nat (krFlag m D (krCandidate N i d)) (sregs (srun krProbe s) krR24) zero (eq_symm fv) e);
+        have e : Eval krScanStmt s (srun krAccept (srun krProbe s)) (krScanHit zero) :=
+          @eval_w_nz krR21 krBody s (srun krAccept (srun krProbe s)) (srun krAccept (srun krProbe s)) (costAdd (scost krProbe) (costAdd (costAdd brC (scost krAccept)) brC)) brC nz
+            (@eval_seq krProbe (sifz krR24 krSkip krAccept) s (srun krProbe s) (srun krAccept (srun krProbe s)) (scost krProbe) (costAdd (costAdd brC (scost krAccept)) brC) ep
+              (@eval_ifz_nz krR24 krSkip krAccept (srun krProbe s) (srun krAccept (srun krProbe s)) (scost krAccept) hz24 ea))
+            (@eval_w_z krR21 krBody (srun krAccept (srun krProbe s)) (eq_refl zero));
+        have b1 : Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd m (sregs (srun krProbe s) krR16) (sregs (srun krProbe s) krR17)) :=
+          @eq_subst (Nat -> Nat) (smem (srun krProbe s)) m (fun (f : Nat -> Nat) => Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd f (sregs (srun krProbe s) krR16) (sregs (srun krProbe s) krR17)))
+            (kr_inv_mem hv) (eq_refl (smem (srun krAccept (srun krProbe s))));
+        have b2 : Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd m CUR (sregs (srun krProbe s) krR17)) :=
+          @eq_subst Nat (sregs (srun krProbe s) krR16) CUR (fun (q : Nat) => Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd m q (sregs (srun krProbe s) krR17))) (kr_inv_cur hv) b1;
+        have b3 : Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd m CUR (rec (krCandidate N i d))) :=
+          @eq_subst Nat (sregs (srun krProbe s) krR17) (rec (krCandidate N i d)) (fun (q : Nat) => Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd m CUR q)) (kr_inv_ptr hv) b2;
+        @or_inl (KrScanHit m D N i d s) (KrScanMiss m D N i (succ n) s)
+          (@ex_intro Nat (fun (j : Nat) => Ex MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanHit j)) (KrHitAt m D N i (add d j) u))) zero
+            (@ex_intro MSt (fun (u : MSt) => And (Eval krScanStmt s u (krScanHit zero)) (KrHitAt m D N i (add d zero) u)) (srun krAccept (srun krProbe s))
+              (@and_intro (Eval krScanStmt s (srun krAccept (srun krProbe s)) (krScanHit zero)) (KrHitAt m D N i d (srun krAccept (srun krProbe s))) e
+                (@and_intro (Lt d N) (And (KrFirst m D N i d) (KrSel m (srun krAccept (srun krProbe s)) (krCandidate N i d)))
+                  (@eq_subst Nat (add d (succ n)) N (fun (q : Nat) => Le (succ d) q) len (le_add_r d n))
+                  (@and_intro (KrFirst m D N i d) (KrSel m (srun krAccept (srun krProbe s)) (krCandidate N i d))
+                    (@and_intro (Not (Eq Nat (krFlag m D (krCandidate N i d)) zero)) (KrPast m D N i d) z past)
+                    (@and_intro (Eq Nat (sregs (srun krAccept (srun krProbe s)) krR20) one) (And (Eq Nat (sregs (srun krAccept (srun krProbe s)) krR17) (rec (krCandidate N i d))) (Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd m CUR (rec (krCandidate N i d)))))
+                      (eq_refl one)
+                      (@and_intro (Eq Nat (sregs (srun krAccept (srun krProbe s)) krR17) (rec (krCandidate N i d))) (Eq (Nat -> Nat) (smem (srun krAccept (srun krProbe s))) (upd m CUR (rec (krCandidate N i d))))
+                        (kr_inv_ptr hv) b3))))))))
+
+theorem kr_scan_spec (m : Nat -> Nat) (D N i : Nat) (hr : Ring N m) (hi : Lt i N) : forall (n : Nat), KrScanP m D N i n :=
+  natInd (KrScanP m D N i) (kr_scan_base m D N i hi) (kr_scan_step m D N i hr hi)
+
+# ---- Source and compiled executions agree, including the entire cost vector.
+def KrRan : MSt -> MSt -> Cost -> Prop := fun (s u : MSt) (c : Cost) =>
+  And (Eval krScheduleStmt s u c) (Steps (compile krScheduleStmt) (ofNat zero) s (ofNat (ilen (compile krScheduleStmt))) u c)
+theorem kr_ran (s u : MSt) (c : Cost) (e : Eval krScheduleStmt s u c) : KrRan s u c :=
+  @and_intro (Eval krScheduleStmt s u c) (Steps (compile krScheduleStmt) (ofNat zero) s (ofNat (ilen (compile krScheduleStmt))) u c) e (compile_run e)
+def KrSelected : MSt -> MSt -> Nat -> Prop := fun (s u : MSt) (j : Nat) => KrSel (smem s) u j
+def KrIdle : MSt -> MSt -> Prop := fun (s u : MSt) =>
+  And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (smem s CUR)) (Eq (Nat -> Nat) (smem u) (smem s)))
+
+# Total dichotomy. The first probe is the successor, the last is i itself.
+# Both outcomes include the exact memory frame, even for non-Boolean flags.
+theorem kr_schedule_spec (N i : Nat) (s : MSt) (hn : Eq Nat (sregs s zero) N) (hr : Ring N (smem s)) (hi : Lt i N)
+    (hc : Eq Nat (smem s CUR) (rec i)) : Or (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u)))) :=
+  have init : Eval krSetup s (srun krSetup s) (scost krSetup) := straight_eval krSetup (eq_refl yes) s;
+  have inv : KrInv (smem s) (sregs s one) N i zero N (srun krSetup s) :=
+    kr_inv_mk (smem s) (sregs s one) N i zero N (srun krSetup s) (eq_refl (smem s)) (eq_refl (sregs s one)) (eq_refl CUR)
+      (@eq_trans Nat (smem s CUR) (rec i) (rec (natMod i N)) hc (@eq_congr Nat Nat i (natMod i N) rec (eq_symm (nmod_of_lt N i hi))))
+      (eq_refl three) (eq_refl one) (eq_refl zero) hn;
+  kr_scan_spec (smem s) (sregs s one) N i hr hi N zero (srun krSetup s) inv (zero_add N)
+    (fun (t : Nat) (ht : Lt t zero) => not_succ_le_zero t (Eq Nat (krFlag (smem s) (sregs s one) (krCandidate N i t)) zero) ht)
+    (Or (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u)))))
+    (fun (hit : (KrScanHit (smem s) (sregs s one) N i zero (srun krSetup s))) =>
+      hit (Or (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))))) (fun (j : Nat) (hj : Ex MSt (fun (u : MSt) => And (Eval krScanStmt (srun krSetup s) u (krScanHit j)) (KrHitAt (smem s) (sregs s one) N i (add zero j) u))) =>
+        hj (Or (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))))) (fun (u : MSt) (hu : And (Eval krScanStmt (srun krSetup s) u (krScanHit j)) (KrHitAt (smem s) (sregs s one) N i (add zero j) u)) =>
+          have ha : (KrHitAt (smem s) (sregs s one) N i j u) := @eq_subst Nat (add zero j) j (fun (k : Nat) => KrHitAt (smem s) (sregs s one) N i k u) (zero_add j)
+            (@and_right (Eval krScanStmt (srun krSetup s) u (krScanHit j)) (KrHitAt (smem s) (sregs s one) N i (add zero j) u) hu);
+          have hb : And (KrFirst (smem s) (sregs s one) N i j) (KrSel (smem s) u (krCandidate N i j)) :=
+            @and_right (Lt j N) (And (KrFirst (smem s) (sregs s one) N i j) (KrSel (smem s) u (krCandidate N i j))) ha;
+          @or_inl (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))))
+            (@ex_intro Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k))))))) j
+              (@ex_intro MSt (fun (u : MSt) => And (Lt j N) (And (KrFirst (smem s) (sregs s one) N i j) (And (KrRan s u (krHitCost j)) (KrSelected s u (krCandidate N i j))))) u
+                (@and_intro (Lt j N) (And (KrFirst (smem s) (sregs s one) N i j) (And (KrRan s u (krHitCost j)) (KrSelected s u (krCandidate N i j))))
+                  (@and_left (Lt j N) (And (KrFirst (smem s) (sregs s one) N i j) (KrSel (smem s) u (krCandidate N i j))) ha)
+                  (@and_intro (KrFirst (smem s) (sregs s one) N i j) (And (KrRan s u (krHitCost j)) (KrSelected s u (krCandidate N i j)))
+                    (@and_left (KrFirst (smem s) (sregs s one) N i j) (KrSel (smem s) u (krCandidate N i j)) hb)
+                    (@and_intro (KrRan s u (krHitCost j)) (KrSelected s u (krCandidate N i j))
+                      (kr_ran s u (krHitCost j)
+                        (@eq_subst Cost (costAdd (scost krSetup) (krScanHit j)) (krHitCost j) (fun (c : Cost) => Eval krScheduleStmt s u c) (kr_setup_hit j)
+                          (@eval_seq krSetup krScanStmt s (srun krSetup s) u (scost krSetup) (krScanHit j) init
+                            (@and_left (Eval krScanStmt (srun krSetup s) u (krScanHit j)) (KrHitAt (smem s) (sregs s one) N i (add zero j) u) hu))))
+                      (@and_right (KrFirst (smem s) (sregs s one) N i j) (KrSel (smem s) u (krCandidate N i j)) hb)))))))))
+    (fun (miss : (KrScanMiss (smem s) (sregs s one) N i N (srun krSetup s))) =>
+      have all : (forall (t : Nat), Lt t N -> Eq Nat (krFlag (smem s) (sregs s one) (krCandidate N i t)) zero) := @and_left (forall (t : Nat), Lt t N -> Eq Nat (krFlag (smem s) (sregs s one) (krCandidate N i t)) zero) (Ex MSt (fun (u : MSt) => And (Eval krScanStmt (srun krSetup s) u (krScanMiss N)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)))))) miss;
+      @or_inr (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))))
+        (@and_intro (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u)))
+          (fun (j : Nat) (hj : Lt j N) =>
+            kr_covers N i j hi hj (Eq Nat (krFlag (smem s) (sregs s one) j) zero)
+              (fun (k : Nat) (hk : And (Lt k N) (Eq Nat (krCandidate N i k) j)) =>
+                @eq_subst Nat (krCandidate N i k) j (fun (x : Nat) => Eq Nat (krFlag (smem s) (sregs s one) x) zero)
+                  (@and_right (Lt k N) (Eq Nat (krCandidate N i k) j) hk)
+                  (all k (@and_left (Lt k N) (Eq Nat (krCandidate N i k) j) hk))))
+          (@and_right (forall (t : Nat), Lt t N -> Eq Nat (krFlag (smem s) (sregs s one) (krCandidate N i t)) zero) (Ex MSt (fun (u : MSt) => And (Eval krScanStmt (srun krSetup s) u (krScanMiss N)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)))))) miss (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u)))
+            (fun (u : MSt) (hu : And (Eval krScanStmt (srun krSetup s) u (krScanMiss N)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s))))) =>
+              have o : (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)))) := @and_right (Eval krScanStmt (srun krSetup s) u (krScanMiss N)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)))) hu;
+              have o2 : And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)) :=
+                @and_right (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s))) o;
+              @ex_intro MSt (fun (u2 : MSt) => And (KrRan s u2 (krMissCost N)) (KrIdle s u2)) u
+                (@and_intro (KrRan s u (krMissCost N)) (KrIdle s u)
+                  (kr_ran s u (krMissCost N)
+                    (@eq_subst Cost (costAdd (scost krSetup) (krScanMiss N)) (krMissCost N) (fun (c : Cost) => Eval krScheduleStmt s u c) (kr_setup_miss N)
+                      (@eval_seq krSetup krScanStmt s (srun krSetup s) u (scost krSetup) (krScanMiss N) init
+                        (@and_left (Eval krScanStmt (srun krSetup s) u (krScanMiss N)) (And (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)))) hu))))
+                  (@and_intro (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (smem s CUR)) (Eq (Nat -> Nat) (smem u) (smem s)))
+                    (@and_left (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s))) o)
+                    (@and_intro (Eq Nat (sregs u krR17) (smem s CUR)) (Eq (Nat -> Nat) (smem u) (smem s))
+                      (@eq_trans Nat (sregs u krR17) (rec i) (smem s CUR)
+                        (@and_left (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)) o2) (eq_symm hc))
+                      (@and_right (Eq Nat (sregs u krR17) (rec i)) (Eq (Nat -> Nat) (smem u) (smem s)) o2))))))))
+
+theorem kr_selection (N i : Nat) (s : MSt) (hn : Eq Nat (sregs s zero) N) (hr : Ring N (smem s)) (hi : Lt i N)
+    (hc : Eq Nat (smem s CUR) (rec i)) (ready : Ex Nat (fun (j : Nat) => And (Lt j N) (Not (Eq Nat (krFlag (smem s) (sregs s one) j) zero)))) : (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) :=
+  kr_schedule_spec N i s hn hr hi hc (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (fun (x : (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k))))))))) => x)
+    (fun (y : (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))))) => ready (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))))))) (fun (j : Nat) (hj : And (Lt j N) (Not (Eq Nat (krFlag (smem s) (sregs s one) j) zero))) =>
+      @and_right (Lt j N) (Not (Eq Nat (krFlag (smem s) (sregs s one) j) zero)) hj
+        (@and_left (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))) y j (@and_left (Lt j N) (Not (Eq Nat (krFlag (smem s) (sregs s one) j) zero)) hj)) (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k))))))))))
+
+theorem kr_no_ready (N i : Nat) (s : MSt) (hn : Eq Nat (sregs s zero) N) (hr : Ring N (smem s)) (hi : Lt i N)
+    (hc : Eq Nat (smem s CUR) (rec i)) (blocked : (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero)) : (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))) :=
+  kr_schedule_spec N i s hn hr hi hc (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u)))
+    (fun (x : (Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k))))))))) => x (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))) (fun (k : Nat) (hk : (Ex MSt (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k))))))) => hk (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))) (fun (u : MSt) (hu : (fun (u : MSt) => And (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k))))) u) =>
+      @and_left (Not (Eq Nat (krFlag (smem s) (sregs s one) (krCandidate N i k)) zero)) (KrPast (smem s) (sregs s one) N i k)
+        (@and_left (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))
+          (@and_right (Lt k N) (And (KrFirst (smem s) (sregs s one) N i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate N i k)))) hu))
+        (blocked (krCandidate N i k) (nmod_lt N (nmod_pos i N hi) (add (add i k) one))) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))))))
+    (fun (y : (And (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))))) => @and_right (forall (j : Nat), Lt j N -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost N)) (KrIdle s u))) y)
+
+# ---- In either case all records, flags and unrelated memory survive.
+theorem kr_upd_other (f : Nat -> Nat) (a x k : Nat) (ne : Not (Eq Nat k a)) : Eq Nat (upd f a x k) (f k) :=
+  bit_cases (beq a k) (Eq Nat (upd f a x k) (f k))
+    (fun (y : Same (beq a k) yes) => ne (@eq_symm Nat a k (beq_sound a k y)) (Eq Nat (upd f a x k) (f k)))
+    (fun (n0 : Same (beq a k) no) => pick_f Nat (beq a k) x (f k) n0)
+theorem kr_cur_tt : Lt CUR TT := decide
+theorem kr_addr (j D : Nat) : Not (Eq Nat (add (rec j) D) CUR) :=
+  fun (e : Eq Nat (add (rec j) D) CUR) =>
+    not_lt_le CUR TT kr_cur_tt
+      (@eq_subst Nat (add (rec j) D) CUR (fun (z : Nat) => Le TT z) e
+        (le_trans TT (rec j) (add (rec j) D) (le_add_r TT (mul j four)) (le_add_r (rec j) D)))
+      Falsity
+
+theorem kr_isolated (s u : MSt) (N : Nat) (hr : Ring N (smem s)) (out : Or (Ex Nat (fun (j : Nat) => KrSelected s u j)) (KrIdle s u)) :
+    And (forall (a : Nat), Not (Eq Nat a CUR) -> Eq Nat (smem u a) (smem s a))
+      (And (Ring N (smem u)) (forall (D j : Nat), Eq Nat (krFlag (smem u) D j) (krFlag (smem s) D j))) :=
+  have frame : forall (a : Nat), Not (Eq Nat a CUR) -> Eq Nat (smem u a) (smem s a) :=
+    fun (a : Nat) (ha : Not (Eq Nat a CUR)) =>
+      out (Eq Nat (smem u a) (smem s a))
+        (fun (ex : Ex Nat (fun (j : Nat) => KrSelected s u j)) => ex (Eq Nat (smem u a) (smem s a))
+          (fun (j : Nat) (hj : KrSelected s u j) =>
+            @eq_subst (Nat -> Nat) (upd (smem s) CUR (rec j)) (smem u) (fun (f : Nat -> Nat) => Eq Nat (f a) (smem s a))
+              (eq_symm (@and_right (Eq Nat (sregs u krR17) (rec j)) (Eq (Nat -> Nat) (smem u) (upd (smem s) CUR (rec j)))
+                (@and_right (Eq Nat (sregs u krR20) one) (And (Eq Nat (sregs u krR17) (rec j)) (Eq (Nat -> Nat) (smem u) (upd (smem s) CUR (rec j)))) hj)))
+              (kr_upd_other (smem s) CUR (rec j) a ha)))
+        (fun (hi : KrIdle s u) =>
+          @eq_subst (Nat -> Nat) (smem s) (smem u) (fun (f : Nat -> Nat) => Eq Nat (f a) (smem s a))
+            (eq_symm (@and_right (Eq Nat (sregs u krR17) (smem s CUR)) (Eq (Nat -> Nat) (smem u) (smem s))
+              (@and_right (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (smem s CUR)) (Eq (Nat -> Nat) (smem u) (smem s))) hi)))
+            (eq_refl (smem s a)));
+  @and_intro (forall (a : Nat), Not (Eq Nat a CUR) -> Eq Nat (smem u a) (smem s a))
+    (And (Ring N (smem u)) (forall (D j : Nat), Eq Nat (krFlag (smem u) D j) (krFlag (smem s) D j))) frame
+    (@and_intro (Ring N (smem u)) (forall (D j : Nat), Eq Nat (krFlag (smem u) D j) (krFlag (smem s) D j))
+      (fun (j : Nat) (hj : Lt j N) =>
+        @eq_trans Nat (smem u (add (rec j) three)) (smem s (add (rec j) three)) (rec (natMod (succ j) N))
+          (frame (add (rec j) three) (kr_addr j three)) (hr j hj))
+      (fun (D j : Nat) => frame (add (rec j) D) (kr_addr j D)))
+
+# ---- Only r16..r24 are scratch.
+def KrKeeps : Nat -> Stmt -> Prop := fun (r : Nat) => stmtRec (fun (p : Stmt) => Prop)
+  (fun (b : Basic) => forall (st : MSt), Eq Nat (sregs (execB b st) r) (sregs st r))
+  (fun (p q : Stmt) (a b : Prop) => And a b) (fun (x : Nat) (p q : Stmt) (a b : Prop) => And a b)
+  (fun (x : Nat) (p : Stmt) (a : Prop) => a) (fun (D : IList) => Falsity)
+
+theorem kr_kept {p : Stmt} {st u : MSt} {c : Cost} (r : Nat) (e : Eval p st u c) : KrKeeps r p -> Eq Nat (sregs u r) (sregs st r) :=
+  e (fun (p : Stmt) (st : MSt) (u : MSt) (c : Cost) => KrKeeps r p -> Eq Nat (sregs u r) (sregs st r))
+    (fun (b : Basic) (st0 : MSt) (k : KrKeeps r (sbasic b)) => k st0)
+    (fun (p1 p2 : Stmt) (s0 s1 s2 : MSt) (c1 c2 : Cost) (h1 : (KrKeeps r p1 -> Eq Nat (sregs s1 r) (sregs s0 r))) (h2 : (KrKeeps r p2 -> Eq Nat (sregs s2 r) (sregs s1 r))) (k : KrKeeps r (sseq p1 p2)) =>
+      @eq_trans Nat (sregs s2 r) (sregs s1 r) (sregs s0 r) (h2 (@and_right (KrKeeps r p1) (KrKeeps r p2) k)) (h1 (@and_left (KrKeeps r p1) (KrKeeps r p2) k)))
+    (fun (x : Nat) (p1 p2 : Stmt) (s0 s2 : MSt) (c0 : Cost) (hz : Eq Nat (sregs s0 x) zero) (h : (KrKeeps r p1 -> Eq Nat (sregs s2 r) (sregs s0 r))) (k : KrKeeps r (sifz x p1 p2)) =>
+      h (@and_left (KrKeeps r p1) (KrKeeps r p2) k))
+    (fun (x : Nat) (p1 p2 : Stmt) (s0 s2 : MSt) (c0 : Cost) (hz : Not (Eq Nat (sregs s0 x) zero)) (h : (KrKeeps r p2 -> Eq Nat (sregs s2 r) (sregs s0 r))) (k : KrKeeps r (sifz x p1 p2)) =>
+      h (@and_right (KrKeeps r p1) (KrKeeps r p2) k))
+    (fun (x : Nat) (p1 : Stmt) (s0 : MSt) (hz : Eq Nat (sregs s0 x) zero) (k : KrKeeps r (swhile x p1)) => eq_refl (sregs s0 r))
+    (fun (x : Nat) (p1 : Stmt) (s0 s1 s2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs s0 x) zero)) (h1 : (KrKeeps r p1 -> Eq Nat (sregs s1 r) (sregs s0 r))) (h2 : (KrKeeps r (swhile x p1) -> Eq Nat (sregs s2 r) (sregs s1 r))) (k : KrKeeps r (swhile x p1)) =>
+      @eq_trans Nat (sregs s2 r) (sregs s1 r) (sregs s0 r) (h2 k) (h1 k))
+    (fun (D : IList) (s0 s2 : MSt) (c0 : Cost) (hs : Steps D (ofNat zero) s0 (ofNat (ilen D)) s2 c0) (k : KrKeeps r (sasm D)) => k (Eq Nat (sregs s2 r) (sregs s0 r)))
+
+theorem kr_out_ne (r a : Nat) (outside : Or (Lt r krR16) (Lt krR24 r)) (l1 : Le krR16 a) (l2 : Le a krR24) : Not (Eq Nat r a) :=
+  fun (e : Eq Nat r a) => outside Falsity
+    (fun (x : Lt r krR16) => not_lt_le a krR16 (@eq_subst Nat r a (fun (z : Nat) => Lt z krR16) e x) l1 Falsity)
+    (fun (x : Lt krR24 r) => not_lt_le krR24 a (@eq_subst Nat r a (fun (z : Nat) => Lt krR24 z) e x) l2 Falsity)
+
+theorem kr_keeps (r : Nat) (outside : Or (Lt r krR16) (Lt krR24 r)) : KrKeeps r krScheduleStmt :=
+  (@and_intro (KrKeeps r (sseq (sseq (sseq (sseq (sseq (sbasic (li krR16 CUR)) (sbasic (ld krR17 krR16))) (sbasic (li krR18 three))) (sbasic (li krR19 one))) (sbasic (li krR20 zero))) (sbasic (iadd krR21 zero krR20)))) (KrKeeps r (swhile krR21 (sseq (sseq (sseq (sseq (sbasic (iadd krR22 krR17 krR18)) (sbasic (ld krR17 krR22))) (sbasic (iadd krR23 krR17 one))) (sbasic (ld krR24 krR23))) (sifz krR24 (sbasic (isub krR21 krR21 krR19)) (sseq (sseq (sbasic (st krR16 krR17)) (sbasic (li krR20 one))) (sbasic (li krR21 zero))))))) (@and_intro (KrKeeps r (sseq (sseq (sseq (sseq (sbasic (li krR16 CUR)) (sbasic (ld krR17 krR16))) (sbasic (li krR18 three))) (sbasic (li krR19 one))) (sbasic (li krR20 zero)))) (KrKeeps r (sbasic (iadd krR21 zero krR20))) (@and_intro (KrKeeps r (sseq (sseq (sseq (sbasic (li krR16 CUR)) (sbasic (ld krR17 krR16))) (sbasic (li krR18 three))) (sbasic (li krR19 one)))) (KrKeeps r (sbasic (li krR20 zero))) (@and_intro (KrKeeps r (sseq (sseq (sbasic (li krR16 CUR)) (sbasic (ld krR17 krR16))) (sbasic (li krR18 three)))) (KrKeeps r (sbasic (li krR19 one))) (@and_intro (KrKeeps r (sseq (sbasic (li krR16 CUR)) (sbasic (ld krR17 krR16)))) (KrKeeps r (sbasic (li krR18 three))) (@and_intro (KrKeeps r (sbasic (li krR16 CUR))) (KrKeeps r (sbasic (ld krR17 krR16))) (fun (st : MSt) => kr_upd_other (sregs st) krR16 CUR r (kr_out_ne r krR16 outside decide decide)) (fun (st : MSt) => kr_upd_other (sregs st) krR17 (smem st (sregs st krR16)) r (kr_out_ne r krR17 outside decide decide))) (fun (st : MSt) => kr_upd_other (sregs st) krR18 three r (kr_out_ne r krR18 outside decide decide))) (fun (st : MSt) => kr_upd_other (sregs st) krR19 one r (kr_out_ne r krR19 outside decide decide))) (fun (st : MSt) => kr_upd_other (sregs st) krR20 zero r (kr_out_ne r krR20 outside decide decide))) (fun (st : MSt) => kr_upd_other (sregs st) krR21 (add (sregs st zero) (sregs st krR20)) r (kr_out_ne r krR21 outside decide decide))) (@and_intro (KrKeeps r (sseq (sseq (sseq (sbasic (iadd krR22 krR17 krR18)) (sbasic (ld krR17 krR22))) (sbasic (iadd krR23 krR17 one))) (sbasic (ld krR24 krR23)))) (KrKeeps r (sifz krR24 (sbasic (isub krR21 krR21 krR19)) (sseq (sseq (sbasic (st krR16 krR17)) (sbasic (li krR20 one))) (sbasic (li krR21 zero))))) (@and_intro (KrKeeps r (sseq (sseq (sbasic (iadd krR22 krR17 krR18)) (sbasic (ld krR17 krR22))) (sbasic (iadd krR23 krR17 one)))) (KrKeeps r (sbasic (ld krR24 krR23))) (@and_intro (KrKeeps r (sseq (sbasic (iadd krR22 krR17 krR18)) (sbasic (ld krR17 krR22)))) (KrKeeps r (sbasic (iadd krR23 krR17 one))) (@and_intro (KrKeeps r (sbasic (iadd krR22 krR17 krR18))) (KrKeeps r (sbasic (ld krR17 krR22))) (fun (st : MSt) => kr_upd_other (sregs st) krR22 (add (sregs st krR17) (sregs st krR18)) r (kr_out_ne r krR22 outside decide decide)) (fun (st : MSt) => kr_upd_other (sregs st) krR17 (smem st (sregs st krR22)) r (kr_out_ne r krR17 outside decide decide))) (fun (st : MSt) => kr_upd_other (sregs st) krR23 (add (sregs st krR17) (sregs st one)) r (kr_out_ne r krR23 outside decide decide))) (fun (st : MSt) => kr_upd_other (sregs st) krR24 (smem st (sregs st krR23)) r (kr_out_ne r krR24 outside decide decide))) (@and_intro (KrKeeps r (sbasic (isub krR21 krR21 krR19))) (KrKeeps r (sseq (sseq (sbasic (st krR16 krR17)) (sbasic (li krR20 one))) (sbasic (li krR21 zero)))) (fun (st : MSt) => kr_upd_other (sregs st) krR21 (natSub (sregs st krR21) (sregs st krR19)) r (kr_out_ne r krR21 outside decide decide)) (@and_intro (KrKeeps r (sseq (sbasic (st krR16 krR17)) (sbasic (li krR20 one)))) (KrKeeps r (sbasic (li krR21 zero))) (@and_intro (KrKeeps r (sbasic (st krR16 krR17))) (KrKeeps r (sbasic (li krR20 one))) (fun (st : MSt) => eq_refl (sregs st r)) (fun (st : MSt) => kr_upd_other (sregs st) krR20 one r (kr_out_ne r krR20 outside decide decide))) (fun (st : MSt) => kr_upd_other (sregs st) krR21 zero r (kr_out_ne r krR21 outside decide decide))))))
+
+theorem kr_register_frame (s u : MSt) (c : Cost) (h : KrRan s u c) (r : Nat) (outside : Or (Lt r krR16) (Lt krR24 r)) :
+    Eq Nat (sregs u r) (sregs s r) :=
+  kr_kept r (@and_left (Eval krScheduleStmt s u c) (Steps (compile krScheduleStmt) (ofNat zero) s (ofNat (ilen (compile krScheduleStmt))) u c) h) (kr_keeps r outside)
+
+# ---- Instances. N=3, D=12, current=1, probe order 2,0,1. Arguments are flags in task order.
+def krSample : Nat -> Nat -> Nat -> MSt := fun (a b c : Nat) =>
+  mst (upd (upd mem0 zero three) one krTwelve)
+    (upd (upd (upd (upd (upd (upd (upd mem0 CUR (rec one)) (add (rec zero) three) (rec one)) (add (rec one) three) (rec two))
+      (add (rec two) three) (rec zero)) (add (rec zero) krTwelve) a) (add (rec one) krTwelve) b) (add (rec two) krTwelve) c)
+def krCheck : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Bit := fun (a b c e20 e17 ei : Nat) =>
+  oresRec (fun (o : ORes) => Bit) no
+    (fun (u : MSt) (k : Cost) => andB (beq (sregs u krR20) e20) (andB (beq (sregs u krR17) e17) (andB (beq (smem u CUR) e17) (beq (cInstr k) ei))))
+    (exec krR16 krScheduleStmt (krSample a b c))
+theorem kr_sample_hit : Holds (krCheck one one zero one (rec zero) (add krEighteen eight)) by decide
+theorem kr_sample_idle : Holds (krCheck zero zero zero zero (rec one) (add (mul eight three) seven)) by decide
+theorem kr_sample_self : Holds (krCheck zero seven zero one (rec one) (add (mul eight two) krEighteen)) by decide
+theorem kr_sample_first : Holds (krCheck one one two one (rec two) krEighteen) by decide
+
+# The proved dichotomy applied to the first sample: a task is ready, so the
+# scheduler selects one and the exact compiled cost is krHitCost of the first hit.
+theorem kr_sample_ring : Ring three (smem (krSample one one zero)) :=
+  fun (j : Nat) (hj : Lt j three) =>
+    nat_cases j (fun (x : Nat) => Lt x three -> Eq Nat (smem (krSample one one zero) (add (rec x) three)) (rec (natMod (succ x) three)))
+      (fun (h : Lt zero three) => eq_refl (rec one))
+      (fun (p : Nat) => nat_cases p (fun (y : Nat) => Lt (succ y) three -> Eq Nat (smem (krSample one one zero) (add (rec (succ y)) three)) (rec (natMod (succ (succ y)) three)))
+        (fun (h : Lt one three) => eq_refl (rec two))
+        (fun (q : Nat) => nat_cases q (fun (z : Nat) => Lt (succ (succ z)) three -> Eq Nat (smem (krSample one one zero) (add (rec (succ (succ z))) three)) (rec (natMod (succ (succ (succ z))) three)))
+          (fun (h : Lt two three) => eq_refl (rec zero))
+          (fun (t : Nat) (h : Lt (succ (succ (succ t))) three) => not_succ_le_zero t (Eq Nat (smem (krSample one one zero) (add (rec (succ (succ (succ t)))) three)) (rec (natMod (succ (succ (succ (succ t)))) three))) h)))
+      hj
+theorem ex_kr_select : Ex Nat (fun (k : Nat) => Ex MSt (fun (u : MSt) => And (Lt k three) (And (KrFirst (smem (krSample one one zero)) (sregs (krSample one one zero) one) three one k)
+    (And (KrRan (krSample one one zero) u (krHitCost k)) (KrSelected (krSample one one zero) u (krCandidate three one k)))))) :=
+  kr_selection three one (krSample one one zero) (eq_refl three) kr_sample_ring decide (eq_refl (rec one))
+    (@ex_intro Nat (fun (j : Nat) => And (Lt j three) (Not (Eq Nat (krFlag (smem (krSample one one zero)) (sregs (krSample one one zero) one) j) zero))) zero
+      (@and_intro (Lt zero three) (Not (Eq Nat (krFlag (smem (krSample one one zero)) (sregs (krSample one one zero) one) zero) zero)) decide
+        (fun (e : Eq Nat one zero) => succ_ne_zero zero Falsity e)))

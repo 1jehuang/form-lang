@@ -1,0 +1,57 @@
+import NatDivMod
+import PList
+
+# Port of FormLang/Experiments/SysVDisp8.lean: decode a complete stream of
+# MOV r64, [rdi + offset] loads into (destination, offset) pairs. Only REX.W
+# with optional REX.R and absent or nonnegative signed-byte displacements are
+# accepted. Lean's well-founded `decode` is the fuelled svDecodeF; svDecode
+# supplies fuel length+1, which is enough because each step consumes at least
+# one byte, so the result equals Lean's on every input. Hex literals are
+# svHx hi lo. Names carry a sv prefix.
+# Status: decoded PROVED. No OPEN items, no axioms.
+
+def svHx : Nat -> Nat -> Nat := fun (h l : Nat) => add (mul h (mul eight two)) l
+def svB : Nat := add eight three
+def svC : Nat := add eight four
+def svF : Nat := add eight seven
+def sv64 : Nat := mul eight eight
+def sv128 : Nat := mul sv64 two
+
+def SvOut : Type := Option (List (Prod Nat Nat))
+def svCase : forall (B : Type), List Nat -> B -> (Nat -> List Nat -> B) -> B :=
+  fun (B : Type) (l : List Nat) (n : B) (c : Nat -> List Nat -> B) => lrec Nat (fun (x : List Nat) => B) n (fun (x : Nat) (xs : List Nat) (r : B) => c x xs) l
+def svCons : Prod Nat Nat -> SvOut -> SvOut := fun (p : Prod Nat Nat) (o : SvOut) =>
+  optionRec (List (Prod Nat Nat)) (fun (x : SvOut) => SvOut) (none (List (Prod Nat Nat)))
+    (fun (l : List (Prod Nat Nat)) => some (List (Prod Nat Nat)) (consL (Prod Nat Nat) p l)) o
+def svNone : SvOut := none (List (Prod Nat Nat))
+
+def svStep : (List Nat -> SvOut) -> List Nat -> SvOut := fun (rec : List Nat -> SvOut) (bs : List Nat) =>
+  svCase SvOut bs (some (List (Prod Nat Nat)) (nilL (Prod Nat Nat))) (fun (rex : Nat) (t1 : List Nat) =>
+    svCase SvOut t1 svNone (fun (op : Nat) (t2 : List Nat) =>
+      svCase SvOut t2 svNone (fun (m : Nat) (rest : List Nat) =>
+        pick SvOut (andB (andB (orB (beq rex (svHx four eight)) (beq rex (svHx four svC))) (beq op (svHx eight svB))) (beq (natMod m eight) seven))
+          (pick SvOut (beq (natDiv m sv64) zero)
+            (svCons (pair Nat Nat (add (natMod (natDiv m eight) eight) (pick Nat (beq rex (svHx four svC)) eight zero)) zero) (rec rest))
+            (pick SvOut (beq (natDiv m sv64) one)
+              (svCase SvOut rest svNone (fun (d : Nat) (tail : List Nat) =>
+                pick SvOut (leb (succ d) sv128)
+                  (svCons (pair Nat Nat (add (natMod (natDiv m eight) eight) (pick Nat (beq rex (svHx four svC)) eight zero)) d) (rec tail))
+                  svNone))
+              svNone))
+          svNone)))
+
+def svDecodeF : Nat -> List Nat -> SvOut := natRec (fun (n : Nat) => List Nat -> SvOut) (fun (bs : List Nat) => svNone)
+  (fun (n : Nat) (r : List Nat -> SvOut) => svStep r)
+def svDecode : List Nat -> SvOut := fun (bs : List Nat) => svDecodeF (succ (length Nat bs)) bs
+
+def svL : Nat -> List Nat -> List Nat := consL Nat
+def svBytes : List Nat :=
+  svL (svHx four eight) (svL (svHx eight svB) (svL (svHx zero seven) (svL (svHx four eight) (svL (svHx eight svB) (svL (svHx seven seven) (svL (svHx zero eight) (svL (svHx four eight) (svL (svHx eight svB) (svL (svHx five seven) (svL (svHx one zero) (svL (svHx four eight) (svL (svHx eight svB) (svL (svHx four svF) (svL (svHx one eight) (svL (svHx four svC) (svL (svHx eight svB) (svL (svHx four seven) (svL (svHx two zero) (svL (svHx four svC) (svL (svHx eight svB) (svL (svHx four svF) (svL (svHx two eight) (nilL Nat)))))))))))))))))))))))
+
+def svP : Nat -> Nat -> List (Prod Nat Nat) -> List (Prod Nat Nat) := fun (a b : Nat) => consL (Prod Nat Nat) (pair Nat Nat a b)
+def svExpected : List (Prod Nat Nat) :=
+  svP zero zero (svP six eight (svP two (svHx one zero) (svP one (svHx one eight)
+    (svP eight (svHx two zero) (svP (add eight one) (svHx two eight) (nilL (Prod Nat Nat)))))))
+
+theorem sv_decoded : Eq SvOut (svDecode svBytes) (some (List (Prod Nat Nat)) svExpected) :=
+  eq_refl (some (List (Prod Nat Nat)) svExpected)
