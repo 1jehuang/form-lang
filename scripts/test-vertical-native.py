@@ -4,10 +4,13 @@
 import os
 import platform
 import random
+import shutil
 import subprocess as sp
 import sys
 import tempfile
+from hashlib import sha256
 from pathlib import Path
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,6 +60,40 @@ def check_cli(binary):
     print(f"{count} distances matched scalar DP, {len(invalid)} invalid calls rejected")
 
 
+def check_release(work, out):
+    # Use the real builder, not a test invocation of --publish. A fresh layout
+    # pin can authorize assembly, but it cannot authorize another store address.
+    repo = work / "mutant"
+    with ZipFile(out / "vertical.zip") as bundle:
+        if bundle.read("artifact.bin") != (out / "vertical.bin").read_bytes():
+            raise AssertionError("certificate does not contain the assembled leaf")
+        bundle.extractall(repo)
+    shutil.copy2(ROOT / "form", repo / "form")
+    (repo / "scripts").mkdir()
+    shutil.copyfile(ROOT / "scripts/build-vertical.py", repo / "scripts/build-vertical.py")
+    example = Path("examples/levenshtein")
+    src = shutil.copytree(ROOT / example, repo / example)
+    source, bounds = src / "Vertical.form", src / "VerticalBounds.form"
+
+    def digest(data):
+        return sha256(b"Vertical\0" + data + b"\0").hexdigest()
+
+    old = source.read_bytes()
+    new = old.replace(b"(%rdi)", b"(%rsi)", 1)
+    if old == new or bounds.read_text().count(digest(old)) != 1:
+        raise AssertionError("missing production store or architecture pin")
+    source.write_bytes(new)
+    bounds.write_text(bounds.read_text().replace(digest(old), digest(new)))
+    (src / "Vertical.pin").write_text(f"2:{sha256(bounds.read_bytes()).hexdigest()} Vertical\n")
+    rejected = work / "rejected"
+    result = sp.run([sys.executable, "scripts/build-vertical.py", rejected], cwd=repo,
+                    capture_output=True, timeout=120)
+    if (result.returncode != 1 or b"release refused: unregistered certificate" not in result.stderr
+            or os.path.lexists(rejected)):
+        raise AssertionError((result, rejected))
+    print("Certified leaf matched; re-pinned RSI store refused before exposing the build")
+
+
 def main():
     cpuinfo = Path("/proc/cpuinfo")
     if (
@@ -69,6 +106,7 @@ def main():
         work = Path(tmp).resolve()
         out, checker = work / "build", work / "vertical-test"
         sp.run([sys.executable, "scripts/build-vertical.py", out], cwd=ROOT, check=True)
+        check_release(work, out)
         flags = ["-O2", "-mavx2", "-Wall", "-Wextra", "-Werror", "-Iexamples/levenshtein"]
         sources = [
             "scripts/levenshtein/vertical-test.c",
