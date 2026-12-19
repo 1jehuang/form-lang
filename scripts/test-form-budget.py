@@ -80,6 +80,7 @@ def main(binary=ROOT/'form'):
         assert deep.returncode == 0, deep
     print('PASS: lazy delta states 2^47; forcing it exhausts, distinct from refutation')
     choice(binary)
+    iota_memo(binary)
     mutant(binary)
     imported(binary)
 
@@ -185,6 +186,35 @@ def choice(binary):
         r = run(bad, source, CHOICE.format(k='n47'))
         assert r.returncode != 0 and BUDGET in r.stderr, r
     print('PASS: lazy conversion backs out of a same-head branch and reduces folded majors')
+
+
+# camel's Lt three n260 (ZzHrRepro), reduced to Native: leb k n with an
+# eagerly computed, unused recursive argument recomputes the same iota
+# redexes binomial(n, k) times unless contractions are memoized.
+LEB = '''def leb : Nat -> Nat -> Nat := fun (m : Nat) => natRec (fun (x : Nat) => Nat -> Nat) (fun (n : Nat) => succ zero)
+  (fun (k : Nat) (r : Nat -> Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (s : Nat) => r j) n) m
+def n8 : Nat := succ (succ n6)
+def n16 : Nat := add n8 n8
+def N : Nat := pow2 {e}
+'''
+
+
+def iota_memo(binary):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
+        source = tmp/'Leb.form'
+        ok = 'theorem le (P : Nat -> Prop) (h : P (succ zero)) : P (leb n16 N) := h\n'
+        r = run(binary, source, LEB.format(e='n8') + ok)
+        assert 'checked le by term' in r.stdout, r
+        # Still a refutation: 2^3 < 16.
+        r = run(binary, source, LEB.format(e='(succ (succ (succ zero)))') + ok)
+        assert r.returncode != 0 and 'le failed type checking' in r.stderr, r
+        # Mutant: no iota memo.
+        bad = build_mutant(binary, tmp, 'if a < 2600000 goto iota_plain\n', 'goto iota_plain\n')
+        r = run(bad, source, LEB.format(e='n8') + ok)
+        assert r.returncode != 0 and BUDGET in r.stderr, r
+    print('PASS: iota contractions are memoized, leb k n is not binomial')
 
 
 if __name__ == '__main__':

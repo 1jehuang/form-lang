@@ -493,6 +493,13 @@ which is not a refutation.
    That call-by-name duplication made lazy cost 2.7x eager on Tso
    (8.05M against 2.95M, with 360k unfolds). With the memo, Tso costs
    325k.
+   *Iota memo.* Every iota contraction built by intern is memoized per
+   (recursor spine, major, tag) in the rewrite memo slots. Iota passes
+   the recursive result eagerly, so without the memo `leb k n` (whose
+   step ignores that result) cost binomial(n, k): `Lt three n260`
+   exhausted, while with the memo it checks in milliseconds. Regression:
+   `test-form-budget.py` `iota_memo()`, including a mutant without the
+   memo, which must exhaust.
 6. *Budget.* Fuel resets at each commit, with a per-frame cap so the
    total stays bounded. The heap stays shared, because hash-consed nodes
    outlive declarations. Exhaustion of fuel, heap or stack always takes
