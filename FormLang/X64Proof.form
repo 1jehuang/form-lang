@@ -1,4 +1,5 @@
 import X64
+import X64Word
 
 # Port of FormLang/Backend/X64Proof.lean: a semantics for the x86-64 subset XI
 # over X86's MSt, and the correctness of the lowering `lowerA`.
@@ -487,3 +488,158 @@ theorem lowerB_ldw {k : SW} {rd ra : Nat} {L : XL} (h : Eq XLR (lowerB (ldw k rd
 theorem lowerB_stw {k : SW} {ra rs : Nat} {L : XL} (h : Eq XLR (lowerB (stw k ra rs)) (xlrok L)) :
     HS2 ra rs (fun (qa qs : N) => x2 (xlea T GP qa) (xstn (swBy k) T qs)) L :=
   bind2 ra rs (fun (qa qs : N) => x2 (xlea T GP qa) (xstn (swBy k) T qs)) L h
+
+# ---------------------------------------------------------------------------
+# Value lemmas for the x86 arithmetic used by the lowering.
+def XSE : Nat -> Prop := fun (k : Nat) => forall (a b : N) (c : Bit), Eq N (xsubF k a b c) (sres (subF k a b c))
+theorem xsubF_eq : forall (k : Nat), XSE k :=
+  natInd XSE (fun (a b : N) (c : Bit) => eq_refl nz)
+    (fun (k : Nat) (ih : XSE k) (a b : N) (c : Bit) =>
+      @eq_congr N N (xsubF k (shr a) (shr b) (maj (notB (low a)) (low b) c)) (sres (subF k (shr a) (shr b) (bor (low a) (low b) c)))
+        (ncons (xor3 (low a) (low b) c)) (ih (shr a) (shr b) (maj (notB (low a)) (low b) c)))
+
+theorem xle_holds (a b : N) (h : Le (val a) (val b)) : Holds (xle a b) :=
+  @eq_subst Bit (leb (val a) (val b)) (xle a b) (fun (z : Bit) => Holds z) (@eq_symm Bit (xle a b) (leb (val a) (val b)) (xle_val a b)) h
+theorem xle_le (a b : N) (h : Holds (xle a b)) : Le (val a) (val b) :=
+  @eq_subst Bit (xle a b) (leb (val a) (val b)) (fun (z : Bit) => Holds z) (xle_val a b) h
+
+# The sub-word result of `subF` when no borrow can occur.
+theorem sres_val (K : Nat) (a b : N) (hl : Le (val b) (val a))
+    (inv : Eq Nat (add (val (sres (subF K a b no))) (val b)) (add (val a) (pick Nat (sbor (subF K a b no)) (pow2 K) zero)))
+    (bl : Lt (val (sres (subF K a b no))) (pow2 K)) :
+    Eq Nat (val (sres (subF K a b no))) (natSub (val a) (val b)) :=
+  bit_case (sbor (subF K a b no)) (Eq Nat (val (sres (subF K a b no))) (natSub (val a) (val b)))
+    (fun (hy : Holds (sbor (subF K a b no))) =>
+      big_contra (pow2 K) (val (sres (subF K a b no))) zero (natSub (val a) (val b)) bl
+        (@eq_trans Nat (val (sres (subF K a b no))) (add (natSub (val a) (val b)) (pow2 K)) (add zero (add (natSub (val a) (val b)) (pow2 K)))
+          (add_cancel_r (val (sres (subF K a b no))) (add (natSub (val a) (val b)) (pow2 K)) (val b)
+            (@eq_trans Nat (add (val (sres (subF K a b no))) (val b)) (add (val a) (pow2 K)) (add (add (natSub (val a) (val b)) (pow2 K)) (val b))
+              (@eq_trans Nat (add (val (sres (subF K a b no))) (val b)) (add (val a) (pick Nat (sbor (subF K a b no)) (pow2 K) zero)) (add (val a) (pow2 K))
+                inv (@eq_congr Nat Nat (pick Nat (sbor (subF K a b no)) (pow2 K) zero) (pow2 K) (add (val a)) (@pick_holds Nat (sbor (subF K a b no)) (pow2 K) zero hy)))
+              (@eq_subst Nat (add (val b) (natSub (val a) (val b))) (val a)
+                (fun (z : Nat) => Eq Nat (add z (pow2 K)) (add (add (natSub (val a) (val b)) (pow2 K)) (val b)))
+                (@eq_symm Nat (val a) (add (val b) (natSub (val a) (val b))) (le_diff (val b) (val a) hl))
+                (ac_eq (lcons (val b) (lcons (natSub (val a) (val b)) (lcons (pow2 K) lnil)))
+                  (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat one) (aat two)) (aat zero)) decide))))
+          (@eq_symm Nat (add zero (add (natSub (val a) (val b)) (pow2 K))) (add (natSub (val a) (val b)) (pow2 K)) (zero_add (add (natSub (val a) (val b)) (pow2 K)))))
+        (Eq Nat (val (sres (subF K a b no))) (natSub (val a) (val b))))
+    (fun (hn : Same (sbor (subF K a b no)) no) =>
+      @eq_symm Nat (natSub (val a) (val b)) (val (sres (subF K a b no)))
+        (le_sub_of_add (val (sres (subF K a b no))) (val a) (val b)
+          (@eq_trans Nat (add (val (sres (subF K a b no))) (val b)) (add (val a) (pick Nat (sbor (subF K a b no)) (pow2 K) zero)) (val a)
+            inv (@eq_congr Nat Nat (pick Nat (sbor (subF K a b no)) (pow2 K) zero) zero (add (val a)) (@pick_no Nat (sbor (subF K a b no)) (pow2 K) zero hn)))))
+
+theorem xsub_val (a b : N) (hl : Le (val b) (val a)) : Eq Nat (val (xsub a b)) (natSub (val a) (val b)) :=
+  @eq_trans Nat (val (xsub a b)) (val (sres (subF (add (nlen a) (nlen b)) a b no))) (natSub (val a) (val b))
+    (@eq_congr N Nat (xsub a b) (sres (subF (add (nlen a) (nlen b)) a b no)) val
+      (@eq_trans N (xsub a b) (xsubF (add (nlen a) (nlen b)) a b no) (sres (subF (add (nlen a) (nlen b)) a b no))
+        (@pick_holds N (xle b a) (xsubF (add (nlen a) (nlen b)) a b no) nz (xle_holds b a hl))
+        (xsubF_eq (add (nlen a) (nlen b)) a b no)))
+    (sres_val (add (nlen a) (nlen b)) a b hl
+      (subF_sound (add (nlen a) (nlen b)) a b no (leb_add (nlen a) (nlen b)) (leb_add_r (nlen a) (nlen b)))
+      (below_lt (val (sres (subF (add (nlen a) (nlen b)) a b no))) (pow2 (add (nlen a) (nlen b)))
+        (len_below (add (nlen a) (nlen b)) (sres (subF (add (nlen a) (nlen b)) a b no)) (subF_len (add (nlen a) (nlen b)) a b no))))
+
+theorem pow2N_val : forall (k : Nat), Eq Nat (val (pow2N k)) (pow2 k) :=
+  natInd (fun (k : Nat) => Eq Nat (val (pow2N k)) (pow2 k)) (eq_refl one)
+    (fun (k : Nat) (ih : Eq Nat (val (pow2N k)) (pow2 k)) => @eq_congr Nat Nat (val (pow2N k)) (pow2 k) twice ih)
+theorem ofU_val : forall (n : Nat), Eq Nat (val (ofU n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (val (ofU n)) n) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (val (ofU n)) n) =>
+      @eq_trans Nat (val (nadd (ofU n) (n1 nz))) (add (val (ofU n)) one) (succ n) (nadd_sound (ofU n) (n1 nz))
+        (@eq_congr Nat Nat (val (ofU n)) n succ ih))
+
+# ---------------------------------------------------------------------------
+# Register homes respect value equality.
+theorem neq_bit (a b c : N) (e : NEq a b) : Eq Bit (neq a c) (neq b c) :=
+  bit_case (neq a c) (Eq Bit (neq a c) (neq b c))
+    (fun (ha : Holds (neq a c)) =>
+      @eq_trans Bit (neq a c) yes (neq b c) ha
+        (@eq_symm Bit (neq b c) yes (neq_complete b c (@eq_trans Nat (val b) (val a) (val c) (@eq_symm Nat (val a) (val b) e) (neq_sound a c ha)))))
+    (fun (na : Same (neq a c) no) =>
+      bit_case (neq b c) (Eq Bit (neq a c) (neq b c))
+        (fun (hb : Holds (neq b c)) =>
+          holds_no (@eq_subst Bit (neq a c) no (fun (z : Bit) => Holds z) na
+            (neq_complete a c (@eq_trans Nat (val a) (val b) (val c) e (neq_sound b c hb)))) (Eq Bit (neq a c) (neq b c)))
+        (fun (nb : Same (neq b c) no) => @eq_trans Bit (neq a c) no (neq b c) na (@eq_symm Bit (neq b c) no nb)))
+def hinvB : Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Bit -> Nat := fun (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 : Bit) => (pick Nat b0 zero (pick Nat b1 one (pick Nat b2 two (pick Nat b3 three (pick Nat b4 four (pick Nat b5 five (pick Nat b6 u16 (pick Nat b7 u17 (pick Nat b8 u18 (pick Nat b9 u19 (pick Nat b10 u20 (pick Nat b11 u21 zero))))))))))))
+theorem hinv_resp (a b : N) (e : NEq a b) : Eq Nat (hinv a) (hinv b) :=
+  (@eq_subst Bit (neq a (n0 (n0 (n1 (n1 nz))))) (neq b (n0 (n0 (n1 (n1 nz))))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) (neq b (n0 (n0 (n0 (n1 nz))))) (neq b (n1 (n0 (n0 (n1 nz))))) (neq b nz) (neq b (n0 (n1 (n0 (n1 nz))))) (neq b (n1 (n1 (n0 (n1 nz))))) (neq b (n1 (n1 nz))) (neq b (n1 (n0 (n1 nz)))) z)) (neq_bit a b (n0 (n0 (n1 (n1 nz)))) e) (@eq_subst Bit (neq a (n1 (n0 (n1 nz)))) (neq b (n1 (n0 (n1 nz)))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) (neq b (n0 (n0 (n0 (n1 nz))))) (neq b (n1 (n0 (n0 (n1 nz))))) (neq b nz) (neq b (n0 (n1 (n0 (n1 nz))))) (neq b (n1 (n1 (n0 (n1 nz))))) (neq b (n1 (n1 nz))) z (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n1 (n0 (n1 nz))) e) (@eq_subst Bit (neq a (n1 (n1 nz))) (neq b (n1 (n1 nz))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) (neq b (n0 (n0 (n0 (n1 nz))))) (neq b (n1 (n0 (n0 (n1 nz))))) (neq b nz) (neq b (n0 (n1 (n0 (n1 nz))))) (neq b (n1 (n1 (n0 (n1 nz))))) z (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n1 (n1 nz)) e) (@eq_subst Bit (neq a (n1 (n1 (n0 (n1 nz))))) (neq b (n1 (n1 (n0 (n1 nz))))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) (neq b (n0 (n0 (n0 (n1 nz))))) (neq b (n1 (n0 (n0 (n1 nz))))) (neq b nz) (neq b (n0 (n1 (n0 (n1 nz))))) z (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n1 (n1 (n0 (n1 nz)))) e) (@eq_subst Bit (neq a (n0 (n1 (n0 (n1 nz))))) (neq b (n0 (n1 (n0 (n1 nz))))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) (neq b (n0 (n0 (n0 (n1 nz))))) (neq b (n1 (n0 (n0 (n1 nz))))) (neq b nz) z (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n0 (n1 (n0 (n1 nz)))) e) (@eq_subst Bit (neq a nz) (neq b nz) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) (neq b (n0 (n0 (n0 (n1 nz))))) (neq b (n1 (n0 (n0 (n1 nz))))) z (neq a (n0 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b nz e) (@eq_subst Bit (neq a (n1 (n0 (n0 (n1 nz))))) (neq b (n1 (n0 (n0 (n1 nz))))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) (neq b (n0 (n0 (n0 (n1 nz))))) z (neq a nz) (neq a (n0 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n1 (n0 (n0 (n1 nz)))) e) (@eq_subst Bit (neq a (n0 (n0 (n0 (n1 nz))))) (neq b (n0 (n0 (n0 (n1 nz))))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) (neq b (n1 nz)) z (neq a (n1 (n0 (n0 (n1 nz))))) (neq a nz) (neq a (n0 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n0 (n0 (n0 (n1 nz)))) e) (@eq_subst Bit (neq a (n1 nz)) (neq b (n1 nz)) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (neq b (n0 (n1 nz))) z (neq a (n0 (n0 (n0 (n1 nz))))) (neq a (n1 (n0 (n0 (n1 nz))))) (neq a nz) (neq a (n0 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n1 nz) e) (@eq_subst Bit (neq a (n0 (n1 nz))) (neq b (n0 (n1 nz))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) z (neq a (n1 nz)) (neq a (n0 (n0 (n0 (n1 nz))))) (neq a (n1 (n0 (n0 (n1 nz))))) (neq a nz) (neq a (n0 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n0 (n1 nz)) e) (@eq_subst Bit (neq a (n0 (n1 (n1 nz)))) (neq b (n0 (n1 (n1 nz)))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB (neq b (n1 (n1 (n1 nz)))) z (neq a (n0 (n1 nz))) (neq a (n1 nz)) (neq a (n0 (n0 (n0 (n1 nz))))) (neq a (n1 (n0 (n0 (n1 nz))))) (neq a nz) (neq a (n0 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n0 (n1 (n1 nz))) e) (@eq_subst Bit (neq a (n1 (n1 (n1 nz)))) (neq b (n1 (n1 (n1 nz)))) (fun (z : Bit) => Eq Nat (hinv a) (hinvB z (neq a (n0 (n1 (n1 nz)))) (neq a (n0 (n1 nz))) (neq a (n1 nz)) (neq a (n0 (n0 (n0 (n1 nz))))) (neq a (n1 (n0 (n0 (n1 nz))))) (neq a nz) (neq a (n0 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 (n0 (n1 nz))))) (neq a (n1 (n1 nz))) (neq a (n1 (n0 (n1 nz)))) (neq a (n0 (n0 (n1 (n1 nz))))))) (neq_bit a b (n1 (n1 (n1 nz))) e) (eq_refl (hinv a))))))))))))))
+theorem home_neq {r r2 : Nat} {q q2 : N} (h : HQ r q) (h2 : HQ r2 q2) (e : NEq q q2) : Eq Nat r r2 :=
+  @eq_trans Nat r (hinv q) r2 (@eq_symm Nat (hinv q) r (home_inv h))
+    (@eq_trans Nat (hinv q) (hinv q2) r2 (hinv_resp q q2 e) (home_inv h2))
+
+# ---------------------------------------------------------------------------
+# Isa semantics (Lean FormLang/Isa.lean: MSt, upd, getB, putB, execB).
+# Restatement: Isa values are BinNat `N` read through `val` (Lean: Nat), so
+# register and memory contents are compared with `val`. Memory is indexed by
+# the Nat word address `val x`; byte address x splits as word `val (shrK 3 x)`
+# (Lean x / 8) and offset `lowK 3 x` (Lean x % 8). getB/putB are gB/pB above
+# (shrK/lowK/shlK by 8*o bits for Lean's / 256^o, % 256^k, * 256^o).
+def ISt : Type := %type
+def mkIS : (Nat -> N) -> (Nat -> N) -> ISt := %ctor
+def isRec : forall (C : ISt -> Type), (forall (r m : Nat -> N), C (mkIS r m)) -> forall (s : ISt), C s := %rec
+def iregs : ISt -> Nat -> N := isRec (fun (s : ISt) => Nat -> N) (fun (r m : Nat -> N) => r)
+def imem : ISt -> Nat -> N := isRec (fun (s : ISt) => Nat -> N) (fun (r m : Nat -> N) => m)
+def iupd : (Nat -> N) -> Nat -> N -> Nat -> N := fun (f : Nat -> N) (k : Nat) (v : N) (j : Nat) => pick N (beq j k) v (f j)
+def iset : ISt -> Nat -> N -> ISt := fun (s : ISt) (rd : Nat) (v : N) => mkIS (iupd (iregs s) rd v) (imem s)
+def isetM : ISt -> Nat -> N -> ISt := fun (s : ISt) (a : Nat) (v : N) => mkIS (iregs s) (iupd (imem s) a v)
+def wq : N -> Nat := fun (x : N) => val (shrK u3 x)
+def wo : N -> N := fun (x : N) => lowK u3 x
+def iexecB : Basic -> ISt -> ISt := basicRec (fun (b : Basic) => ISt -> ISt)
+  (fun (rd n : Nat) (s : ISt) => iset s rd (ofU n))
+  (fun (rd a b : Nat) (s : ISt) => iset s rd (nadd (iregs s a) (iregs s b)))
+  (fun (rd a b : Nat) (s : ISt) => iset s rd (nsub (iregs s a) (iregs s b)))
+  (fun (rd ra : Nat) (s : ISt) => iset s rd (imem s (val (iregs s ra))))
+  (fun (ra rs : Nat) (s : ISt) => isetM s (val (iregs s ra)) (iregs s rs))
+  (fun (s : ISt) => s)
+  (fun (k : SW) (rd ra : Nat) (s : ISt) => iset s rd (gB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k)))
+  (fun (k : SW) (ra rs : Nat) (s : ISt) => isetM s (wq (iregs s ra)) (pB (imem s (wq (iregs s ra))) (wo (iregs s ra)) (swBy k) (iregs s rs)))
+
+# ---------------------------------------------------------------------------
+# Environment and representation relation. Restatements: Lean's `Env` record
+# (gp, sp, F, m0) is passed as four separate parameters. The word width and
+# KBASE are parameters `wb` (bits) and `kb`, instantiated as wb = 64 and
+# kb = KBASE via hypotheses; see ZzCamelValRepro.form for why the closed
+# values cannot appear under `val`.
+def gaddr : Nat -> Nat -> Nat := fun (gp a : Nat) => add gp (mul u8 a)
+def Win : Nat -> N -> Nat -> (Nat -> Prop) -> Nat -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (a : Nat) =>
+  And (Le (val kb) (gaddr gp a)) (And (Lt (gaddr gp a) (pow2 wb)) (Not (F (natSub (gaddr gp a) (val kb)))))
+# Lean `x % k.bytes = 0`: the low log2(k.bytes) bits of x are zero.
+def swLg : SW -> Nat := swRec (fun (k : SW) => Nat) zero one two
+def SubWin : Nat -> N -> Nat -> (Nat -> Prop) -> SW -> N -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (k : SW) (x : N) =>
+  And (Win wb kb gp F (wq x)) (And (Eq Nat (val (lowK (swLg k) x)) zero) (Ex Nat (fun (g : Nat) => Eq Nat gp (mul u8 g))))
+
+def FGp : Nat -> XSt -> Prop := fun (gp : Nat) (t : XSt) => Eq Nat (val (xr t GP)) gp
+def FSp : Nat -> XSt -> Prop := fun (sp : Nat) (t : XSt) => Eq Nat (val (xr t RSP)) sp
+def FReg : ISt -> XSt -> Prop := fun (s : ISt) (t : XSt) => forall (r : Nat) (q : N), HQ r q -> Eq Nat (val (xr t q)) (val (iregs s r))
+def FWord : Nat -> ISt -> Prop := fun (wb : Nat) (s : ISt) => forall (r : Nat) (q : N), HQ r q -> Lt (val (iregs s r)) (pow2 wb)
+def FMem : Nat -> N -> Nat -> (Nat -> Prop) -> ISt -> XSt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : ISt) (t : XSt) =>
+  forall (a : Nat), Win wb kb gp F a -> forall (p : N), Eq Nat (val p) (natSub (gaddr gp a) (val kb)) -> Eq Nat (val (mmem (xm t) p)) (val (imem s a))
+def FMword : Nat -> N -> Nat -> (Nat -> Prop) -> ISt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : ISt) =>
+  forall (a : Nat), Win wb kb gp F a -> Lt (val (imem s a)) (pow2 wb)
+def FFrame : (Nat -> Prop) -> (Nat -> Nat) -> XSt -> Prop := fun (F : Nat -> Prop) (m0 : Nat -> Nat) (t : XSt) =>
+  forall (p : N), F (val p) -> Eq Nat (val (mmem (xm t) p)) (m0 (val p))
+def Rel : Nat -> N -> Nat -> Nat -> (Nat -> Prop) -> (Nat -> Nat) -> ISt -> XSt -> Prop :=
+  fun (wb : Nat) (kb : N) (gp sp : Nat) (F : Nat -> Prop) (m0 : Nat -> Nat) (s : ISt) (t : XSt) => forall (X : Prop),
+    (FGp gp t -> FSp sp t -> FReg s t -> FWord wb s -> FMem wb kb gp F s t -> FMword wb kb gp F s -> FFrame F m0 t -> Sup t -> X) -> X
+theorem mkRel {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt}
+    (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) :
+    Rel wb kb gp sp F m0 s t :=
+  fun (X : Prop) (z : FGp gp t -> FSp sp t -> FReg s t -> FWord wb s -> FMem wb kb gp F s t -> FMword wb kb gp F s -> FFrame F m0 t -> Sup t -> X) => z a b c d e f g k
+theorem r_gp {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : FGp gp t :=
+  h (FGp gp t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => a)
+theorem r_sp {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : FSp sp t :=
+  h (FSp sp t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => b)
+theorem r_reg {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : FReg s t :=
+  h (FReg s t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => c)
+theorem r_word {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : FWord wb s :=
+  h (FWord wb s) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => d)
+theorem r_mem {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : FMem wb kb gp F s t :=
+  h (FMem wb kb gp F s t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => e)
+theorem r_mword {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : FMword wb kb gp F s :=
+  h (FMword wb kb gp F s) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => f)
+theorem r_frame {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : FFrame F m0 t :=
+  h (FFrame F m0 t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => g)
+theorem r_sup {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : Sup t :=
+  h (Sup t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => k)
