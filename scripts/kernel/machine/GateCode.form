@@ -1,0 +1,44 @@
+import GateCatalog
+import TraceTable
+
+# Specialize the generated instruction semantics to the very same exit
+# continuations, memory, and register operations as the privileged gates.
+# n is computed by folding byte successor over the live fetch, not read
+# from a source annotation.
+def kPlain (W M : Type1) (e : XEnv W M XTest) (n : W) (p : XStep) : KOp W M :=
+  fun (k : XOut W M XTest) => xFall W M n (p W M XTest e k)
+
+def kX86 (W M : Type1) (e : XEnv W M XTest) (n : W) : KDecode W M :=
+  fun (b : XTape) (p : KOp W M) => forall (P : KOp W M -> Prop),
+    (forall (u : XStep), XBlock b u -> P (kPlain W M e n u)) -> P p
+
+theorem kOrdinary (W M : Type1) (e : XEnv W M XTest) (n : W)
+    (b : XTape) (i o p : XStep) (row : XBound b i o p) :
+    KReady W M (kX86 W M e n) e b i o (kPlain W M e n p) :=
+  row (KReady W M (kX86 W M e n) e b i o (kPlain W M e n p))
+    (fun (correct : XCorrect b o p) (read : XReads i p) (vis : XVisible o) =>
+      correct (fun (r : XStep) => XReads i r -> KReady W M (kX86 W M e n) e b i o (kPlain W M e n r))
+        (fun (u : XStep) (block : XBlock b u) (live : XReads i (xThen u o)) =>
+          kSeal W M (kX86 W M e n) e b i o (kPlain W M e n u)
+            (fun (P : KOp W M -> Prop) (use : forall (r : XStep), XBlock b r -> P (kPlain W M e n r)) =>
+              use u block) vis (fun (v : XEnv W M XTest) => live W M e v n)) read)
+
+# No target step or outcome premise. The projection of the previous
+# instruction may forget registers, but only ones the next does not read.
+def KMatched (W M : Type1) (d : KDecode W M) (e : XEnv W M XTest)
+    (s t : XState W M) (b : XTape) (o : XStep) (p : KOp W M) : Prop :=
+  forall (Q : Prop), (forall (u : KOp W M), d b u -> XVisible o ->
+    XLive W M e o (kRun W M p s) (kRun W M u t) -> Q) -> Q
+
+theorem kMatched (W M : Type1) (d : KDecode W M) (v e : XEnv W M XTest)
+    (s t : XState W M) (b : XTape) (l i o : XStep) (p : KOp W M)
+    (live : XLive W M v l s t) (feed : XFeeds l i) (ready : KReady W M d e b i o p) :
+    KMatched W M d e s t b o p :=
+  ready (KMatched W M d e s t b o)
+    (fun (u : KOp W M) (decode : d b u) (vis : XVisible o) (read : KReads W M i (kAfter W M e u o))
+        (Q : Prop) (use : forall (a : KOp W M), d b a -> XVisible o ->
+          XLive W M e o (kRun W M (kAfter W M e u o) s) (kRun W M a t) -> Q) =>
+      use u decode vis (fun (k : XOut W M XTest) =>
+        xMoved W M v l s t live (kAfter W M e u o k)
+          (read v k (fun (z : XOut W M XTest) => XOutEq W M (l W M XTest v z) z)
+            (feed W M v (kAfter W M e u o k)))))

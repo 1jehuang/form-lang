@@ -1,0 +1,114 @@
+import GateState
+import TrapPop
+# Long mode, fault-free, correct fetch at the selected label, qword RAM
+# and product fields. Frame at incoming RSP: fifteen saves, vector/error,
+# RIP CS RFLAGS RSP SS. Even timer wake into kernel must supply the full
+# long-mode IRETQ frame with valid same-CPL selectors and stack.
+# sys installs STAR-derived descriptors/mode, slow installs CS/SS and mode.
+# Both take raw flags last and retain residual architectural flags in M.
+# mask computes resulting flags from old hardware state and raw operand
+# (true SYSRETQ, false IRETQ), including privilege and reserved-bit rules.
+# bit reads CF/ZF, field reads IF/DF by architectural bit number.
+def kpBytes : XTape := xJoin entrybootPop entrybootSlowReturn
+def kpIretBytes : XTape := xJoin entrybootIret kpBytes
+def kpCommit (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) (k : XOut W M XTest) (m : M) (fast : XBit)
+    (g : RpRegs W) (pc sp raw : W) (install : M -> M) : XTest :=
+  g XTest (fun (ax bx cx dx si di bp r8 r9 r10 r11 r12 r13 r14 r15 : W) =>
+    let flags := mask fast m raw;
+    let m3 := put b03 m bx;
+    let m10 := put b0a m3 r10;
+    let m11 := put b0b m10 r11;
+    let m12 := put b0c m11 r12;
+    let m13 := put b0d m12 r13;
+    let m14 := put b0e m13 r14;
+    let m15 := put b0f m14 r15;
+    let mi := put b10 (install m15) (field b09 flags);
+    k (put b11 mi (field b0a flags)) bp sp pc ax di si dx cx r8 r9 (bit b00 flags) (bit b06 flags))
+def kpExecute (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) (carry : XBit -> XBit) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let fast := fun (g : RpRegs W) (stack target raw : W) =>
+      kpCommit W M e get put sys slow mask bit field k m xTrue g target stack raw (fun (s : M) => sys s raw);
+    let ret := fun (g : RpRegs W) (ip cs raw stack ss : W) =>
+      kpCommit W M e get put sys slow mask bit field k m xFalse g ip stack raw (fun (s : M) => slow s cs ss raw);
+    rpExec W XTest fast ret ax (get b03 m) cx dx si di bp r8 r9 (get b0a m) (get b0b m) (get b0c m) (get b0d m) (get b0e m) (get b0f m)
+      (kLoad W M e m (kSlot W M e sp b00))
+      (kLoad W M e m (kSlot W M e sp b08))
+      (kLoad W M e m (kSlot W M e sp b10))
+      (kLoad W M e m (kSlot W M e sp b18))
+      (kLoad W M e m (kSlot W M e sp b20))
+      (kLoad W M e m (kSlot W M e sp b28))
+      (kLoad W M e m (kSlot W M e sp b30))
+      (kLoad W M e m (kSlot W M e sp b38))
+      (kLoad W M e m (kSlot W M e sp b40))
+      (kLoad W M e m (kSlot W M e sp b48))
+      (kLoad W M e m (kSlot W M e sp b50))
+      (kLoad W M e m (kSlot W M e sp b58))
+      (kLoad W M e m (kSlot W M e sp b60))
+      (kLoad W M e m (kSlot W M e sp b68))
+      (kLoad W M e m (kSlot W M e sp b70))
+      (kLoad W M e m (kSlot W M e sp b78))
+      (kLoad W M e m (kSlot W M e sp b80))
+      (kLoad W M e m (kSlot W M e sp b88))
+      (kLoad W M e m (kSlot W M e sp b90))
+      (kLoad W M e m (kSlot W M e sp b98))
+      (kLoad W M e m (kSlot W M e sp ba0))
+      (kLoad W M e m (kSlot W M e sp ba8))
+      (carry cf)
+def kpRestore (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) (carry : XBit -> XBit) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let fast := fun (g : RpRegs W) (stack target raw : W) =>
+      kpCommit W M e get put sys slow mask bit field k m xTrue g target stack raw (fun (s : M) => sys s raw);
+    let ret := fun (g : RpRegs W) (ip cs raw stack ss : W) =>
+      kpCommit W M e get put sys slow mask bit field k m xFalse g ip stack raw (fun (s : M) => slow s cs ss raw);
+    let vax := kLoad W M e m (kSlot W M e sp b70);
+    let vbx := kLoad W M e m (kSlot W M e sp b68);
+    let vcx := kLoad W M e m (kSlot W M e sp b60);
+    let vdx := kLoad W M e m (kSlot W M e sp b58);
+    let vsi := kLoad W M e m (kSlot W M e sp b50);
+    let vdi := kLoad W M e m (kSlot W M e sp b48);
+    let vbp := kLoad W M e m (kSlot W M e sp b40);
+    let vr8 := kLoad W M e m (kSlot W M e sp b38);
+    let vr9 := kLoad W M e m (kSlot W M e sp b30);
+    let vr10 := kLoad W M e m (kSlot W M e sp b28);
+    let vr11 := kLoad W M e m (kSlot W M e sp b20);
+    let vr12 := kLoad W M e m (kSlot W M e sp b18);
+    let vr13 := kLoad W M e m (kSlot W M e sp b10);
+    let vr14 := kLoad W M e m (kSlot W M e sp b08);
+    let vr15 := kLoad W M e m (kSlot W M e sp b00);
+    let vip := kLoad W M e m (kSlot W M e sp b88);
+    let vcs := kLoad W M e m (kSlot W M e sp b90);
+    let vraw := kLoad W M e m (kSlot W M e sp b98);
+    let vstack := kLoad W M e m (kSlot W M e sp ba0);
+    let vss := kLoad W M e m (kSlot W M e sp ba8);
+    let g := rpRegs W vax vbx vcx vdx vsi vdi vbp vr8 vr9 vr10 vr11 vr12 vr13 vr14 vr15;
+    carry cf XTest (fast g vstack vcx vr11) (ret g vip vcs vraw vstack vss)
+def kpKeep (cf : XBit) : XBit := cf
+# Indexed elimination over the two entry points of the same opcode fold.
+def kpDecode (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) : KDecode W M :=
+  fun (bytes : XTape) (op : KOp W M) => forall (P : KDecode W M),
+    P (xJoin (rpBody W) rpSlow) (kpExecute W M e get put sys slow mask bit field kpKeep) ->
+    P (xJoin (x1 bf8) (xJoin (rpBody W) rpSlow)) (kpExecute W M e get put sys slow mask bit field rpClc) -> P bytes op
+theorem kpPopReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) :
+  KReady W M (kpDecode W M e get put sys slow mask bit field) e kpBytes kCF xId (kpRestore W M e get put sys slow mask bit field kpKeep) :=
+  kSeal W M (kpDecode W M e get put sys slow mask bit field) e kpBytes kCF xId (kpRestore W M e get put sys slow mask bit field kpKeep)
+    (fun (P : KDecode W M) (pop : P (xJoin (rpBody W) rpSlow) (kpExecute W M e get put sys slow mask bit field kpKeep))
+      (clc : P (xJoin (x1 bf8) (xJoin (rpBody W) rpSlow)) (kpExecute W M e get put sys slow mask bit field rpClc)) => pop) xVisibleId
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M (kpRestore W M e get put sys slow mask bit field kpKeep k))
+theorem kpIretReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (sys : M -> W -> M) (slow : M -> W -> W -> W -> M)
+    (mask : XBit -> M -> W -> W) (bit : XByte -> W -> XBit) (field : XByte -> W -> W) :
+  KReady W M (kpDecode W M e get put sys slow mask bit field) e kpIretBytes xDrop xId (kpRestore W M e get put sys slow mask bit field rpClc) :=
+  kSeal W M (kpDecode W M e get put sys slow mask bit field) e kpIretBytes xDrop xId (kpRestore W M e get put sys slow mask bit field rpClc)
+    (fun (P : KDecode W M) (pop : P (xJoin (rpBody W) rpSlow) (kpExecute W M e get put sys slow mask bit field kpKeep))
+      (clc : P (xJoin (x1 bf8) (xJoin (rpBody W) rpSlow)) (kpExecute W M e get put sys slow mask bit field rpClc)) => clc) xVisibleId
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M (kpRestore W M e get put sys slow mask bit field rpClc k))

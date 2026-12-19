@@ -1,0 +1,198 @@
+import GateState
+import EntryImage
+# Fixed placement, RIP at start. Flat long mode, writable stack and spill
+# disjoint from each other and code. No faults or interference.
+def kaPushBytes : XTape :=
+  xJoin (x10 bfc b50 b53 b51 b52 b56 b57 b55 b41 b50)
+    (xJoin (x10 b41 b51 b41 b52 b41 b53 b41 b54 b41 b55) (x4 b41 b56 b41 b57))
+def kaSeq (W M : Type1) (u v : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) => u (v k)
+
+def kaPush (W M : Type1) (e : XEnv W M XTest) (next : XByte) (value : M -> W -> W -> W -> W -> W -> W -> W -> W -> W) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let dst := kDown W M e sp;
+    k (kStore W M e m dst (value m bp ax di si dx cx r8 r9)) bp dst (kAddr W M e next b04) ax di si dx cx r8 r9 cf zf
+
+def kaSpill (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    k (kStore W M e m (kLit W M e (x8 b50 b20 b12 b00 b00 b00 b00 b00)) sp) bp sp (kAddr W M e b38 b04) ax di si dx cx r8 r9 cf zf
+
+def kaReset (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    k m bp (kLit W M e (x8 b00 bd0 b16 b00 b00 b00 b00 b00)) (kAddr W M e b3d b04) ax di si dx cx r8 r9 cf zf
+
+def KaPrimitive : Type2 := forall (W M : Type1), XEnv W M XTest -> KGet W M -> KPut W M -> KOp W M
+
+def kaHidden (next reg : XByte) : KaPrimitive :=
+  fun (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) =>
+    kaPush W M e next (fun (m : M) (bp ax di si dx cx r8 r9 : W) => get reg m)
+
+def kaImmediate (next : XByte) (bytes : XTape) : KaPrimitive :=
+  fun (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) =>
+    kaPush W M e next (fun (m : M) (bp ax di si dx cx r8 r9 : W) => kLit W M e bytes)
+
+def kaSS : KaPrimitive := kaImmediate b3f (x8 b1b b00 b00 b00 b00 b00 b00 b00)
+
+def kaReload (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b46 (fun (m : M) (bp ax di si dx cx r8 r9 : W) => kLoad W M e m (kLit W M e (x8 b50 b20 b12 b00 b00 b00 b00 b00)))
+
+def kaFlags : KaPrimitive := kaHidden b48 b0b
+
+def kaCS : KaPrimitive := kaImmediate b4a (x8 b23 b00 b00 b00 b00 b00 b00 b00)
+
+def kaIP (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b4b (fun (m : M) (bp ax di si dx cx r8 r9 : W) => cx)
+
+def kaError : KaPrimitive := kaImmediate b4d xZero
+
+def kaVector : KaPrimitive := kaImmediate b52 (x8 b00 b01 b00 b00 b00 b00 b00 b00)
+
+def kaCld (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    k (put b11 m (kLit W M e xZero)) bp sp (kAddr W M e b53 b04) ax di si dx cx r8 r9 cf zf
+
+def kaR0 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b54 (fun (m : M) (bp ax di si dx cx r8 r9 : W) => ax)
+
+def kaR3 : KaPrimitive := kaHidden b55 b03
+
+def kaR1 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b56 (fun (m : M) (bp ax di si dx cx r8 r9 : W) => cx)
+
+def kaR2 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b57 (fun (m : M) (bp ax di si dx cx r8 r9 : W) => dx)
+
+def kaR6 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b58 (fun (m : M) (bp ax di si dx cx r8 r9 : W) => si)
+
+def kaR7 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b59 (fun (m : M) (bp ax di si dx cx r8 r9 : W) => di)
+
+def kaR5 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b5a (fun (m : M) (bp ax di si dx cx r8 r9 : W) => bp)
+
+def kaR8 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b5c (fun (m : M) (bp ax di si dx cx r8 r9 : W) => r8)
+
+def kaR9 (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  kaPush W M e b5e (fun (m : M) (bp ax di si dx cx r8 r9 : W) => r9)
+
+def kaR10 : KaPrimitive := kaHidden b60 b0a
+
+def kaR11 : KaPrimitive := kaHidden b62 b0b
+
+def kaR12 : KaPrimitive := kaHidden b64 b0c
+
+def kaR13 : KaPrimitive := kaHidden b66 b0d
+
+def kaR14 : KaPrimitive := kaHidden b68 b0e
+
+def kaR15 : KaPrimitive := kaHidden b6a b0f
+
+def kaDecode (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (start stop : XByte) : KDecode W M :=
+  fun (bytes : XTape) (op : KOp W M) => forall (r : XByte -> XByte -> KDecode W M)
+    (hSpill : r b30 b38 (x8 b48 b89 b24 b25 b50 b20 b12 b00) (kaSpill W M e get put))
+    (hReset : r b38 b3d (x5 bbc b00 bd0 b16 b00) (kaReset W M e get put))
+    (hSS : r b3d b3f (x2 b6a b1b) (kaSS W M e get put))
+    (hReload : r b3f b46 (x7 bff b34 b25 b50 b20 b12 b00) (kaReload W M e get put))
+    (hFlags : r b46 b48 (x2 b41 b53) (kaFlags W M e get put))
+    (hCS : r b48 b4a (x2 b6a b23) (kaCS W M e get put))
+    (hIP : r b4a b4b (x1 b51) (kaIP W M e get put))
+    (hError : r b4b b4d (x2 b6a b00) (kaError W M e get put))
+    (hVector : r b4d b52 (x5 b68 b00 b01 b00 b00) (kaVector W M e get put))
+    (hCld : r b52 b53 (x1 bfc) (kaCld W M e get put))
+    (hR0 : r b53 b54 (x1 b50) (kaR0 W M e get put))
+    (hR3 : r b54 b55 (x1 b53) (kaR3 W M e get put))
+    (hR1 : r b55 b56 (x1 b51) (kaR1 W M e get put))
+    (hR2 : r b56 b57 (x1 b52) (kaR2 W M e get put))
+    (hR6 : r b57 b58 (x1 b56) (kaR6 W M e get put))
+    (hR7 : r b58 b59 (x1 b57) (kaR7 W M e get put))
+    (hR5 : r b59 b5a (x1 b55) (kaR5 W M e get put))
+    (hR8 : r b5a b5c (x2 b41 b50) (kaR8 W M e get put))
+    (hR9 : r b5c b5e (x2 b41 b51) (kaR9 W M e get put))
+    (hR10 : r b5e b60 (x2 b41 b52) (kaR10 W M e get put))
+    (hR11 : r b60 b62 (x2 b41 b53) (kaR11 W M e get put))
+    (hR12 : r b62 b64 (x2 b41 b54) (kaR12 W M e get put))
+    (hR13 : r b64 b66 (x2 b41 b55) (kaR13 W M e get put))
+    (hR14 : r b66 b68 (x2 b41 b56) (kaR14 W M e get put))
+    (hR15 : r b68 b6a (x2 b41 b57) (kaR15 W M e get put))
+    (join : forall (i j l : XByte) (s t : XTape) (u v : KOp W M),
+      r i j s u -> r j l t v -> r i l (xJoin s t) (kaSeq W M u v)),
+    r start stop bytes op
+
+def kaSys (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  (kaSeq W M (kaSeq W M (kaSeq W M (kaSpill W M e get put) (kaReset W M e get put)) (kaSeq W M (kaSS W M e get put) (kaReload W M e get put)))
+    (kaSeq W M (kaSeq W M (kaFlags W M e get put) (kaCS W M e get put)) (kaSeq W M (kaIP W M e get put)
+        (kaSeq W M (kaError W M e get put) (kaVector W M e get put)))))
+
+def kaSave (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) : KOp W M :=
+  (kaSeq W M (kaSeq W M (kaSeq W M (kaSeq W M (kaCld W M e get put) (kaR0 W M e get put)) (kaSeq W M (kaR3 W M e get put) (kaR1 W M e get put)))
+      (kaSeq W M (kaSeq W M (kaR2 W M e get put) (kaR6 W M e get put)) (kaSeq W M (kaR7 W M e get put) (kaR5 W M e get put))))
+    (kaSeq W M (kaSeq W M (kaSeq W M (kaR8 W M e get put) (kaR9 W M e get put)) (kaSeq W M (kaR10 W M e get put) (kaR11 W M e get put)))
+      (kaSeq W M (kaSeq W M (kaR12 W M e get put) (kaR13 W M e get put)) (kaSeq W M (kaR14 W M e get put) (kaR15 W M e get put)))))
+
+# Build both traces under the same instruction rules. Each join infers
+# its byte tapes, operations and adjacent offsets from the two subproofs.
+theorem kaTraces (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M)
+    (i j : XByte) (bytes : XTape) (op : KOp W M)
+    (choose : forall (r : XByte -> XByte -> KDecode W M),
+      r b30 b52 entrybootSys (kaSys W M e get put) ->
+      r b52 b6a kaPushBytes (kaSave W M e get put) -> r i j bytes op) :
+    kaDecode W M e get put i j bytes op :=
+  fun (r : XByte -> XByte -> KDecode W M)
+    (hSpill : r b30 b38 (x8 b48 b89 b24 b25 b50 b20 b12 b00) (kaSpill W M e get put))
+    (hReset : r b38 b3d (x5 bbc b00 bd0 b16 b00) (kaReset W M e get put))
+    (hSS : r b3d b3f (x2 b6a b1b) (kaSS W M e get put))
+    (hReload : r b3f b46 (x7 bff b34 b25 b50 b20 b12 b00) (kaReload W M e get put))
+    (hFlags : r b46 b48 (x2 b41 b53) (kaFlags W M e get put))
+    (hCS : r b48 b4a (x2 b6a b23) (kaCS W M e get put))
+    (hIP : r b4a b4b (x1 b51) (kaIP W M e get put))
+    (hError : r b4b b4d (x2 b6a b00) (kaError W M e get put))
+    (hVector : r b4d b52 (x5 b68 b00 b01 b00 b00) (kaVector W M e get put))
+    (hCld : r b52 b53 (x1 bfc) (kaCld W M e get put))
+    (hR0 : r b53 b54 (x1 b50) (kaR0 W M e get put))
+    (hR3 : r b54 b55 (x1 b53) (kaR3 W M e get put))
+    (hR1 : r b55 b56 (x1 b51) (kaR1 W M e get put))
+    (hR2 : r b56 b57 (x1 b52) (kaR2 W M e get put))
+    (hR6 : r b57 b58 (x1 b56) (kaR6 W M e get put))
+    (hR7 : r b58 b59 (x1 b57) (kaR7 W M e get put))
+    (hR5 : r b59 b5a (x1 b55) (kaR5 W M e get put))
+    (hR8 : r b5a b5c (x2 b41 b50) (kaR8 W M e get put))
+    (hR9 : r b5c b5e (x2 b41 b51) (kaR9 W M e get put))
+    (hR10 : r b5e b60 (x2 b41 b52) (kaR10 W M e get put))
+    (hR11 : r b60 b62 (x2 b41 b53) (kaR11 W M e get put))
+    (hR12 : r b62 b64 (x2 b41 b54) (kaR12 W M e get put))
+    (hR13 : r b64 b66 (x2 b41 b55) (kaR13 W M e get put))
+    (hR14 : r b66 b68 (x2 b41 b56) (kaR14 W M e get put))
+    (hR15 : r b68 b6a (x2 b41 b57) (kaR15 W M e get put))
+    (join : forall (i j l : XByte) (s t : XTape) (u v : KOp W M),
+      r i j s u -> r j l t v -> r i l (xJoin s t) (kaSeq W M u v)) =>
+    choose r
+      (join _ _ _ _ _ _ _ (join _ _ _ _ _ _ _
+          (join _ _ _ _ _ _ _ hSpill hReset) (join _ _ _ _ _ _ _ hSS hReload))
+        (join _ _ _ _ _ _ _ (join _ _ _ _ _ _ _ hFlags hCS)
+          (join _ _ _ _ _ _ _ hIP (join _ _ _ _ _ _ _ hError hVector))))
+      (join _ _ _ _ _ _ _ (join _ _ _ _ _ _ _
+          (join _ _ _ _ _ _ _ (join _ _ _ _ _ _ _ hCld hR0)
+            (join _ _ _ _ _ _ _ hR3 hR1)) (join _ _ _ _ _ _ _
+            (join _ _ _ _ _ _ _ hR2 hR6) (join _ _ _ _ _ _ _ hR7 hR5)))
+        (join _ _ _ _ _ _ _ (join _ _ _ _ _ _ _
+            (join _ _ _ _ _ _ _ hR8 hR9) (join _ _ _ _ _ _ _ hR10 hR11))
+          (join _ _ _ _ _ _ _ (join _ _ _ _ _ _ _ hR12 hR13)
+            (join _ _ _ _ _ _ _ hR14 hR15))))
+
+theorem kaSysReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) :
+    KReady W M (kaDecode W M e get put b30 b52) e entrybootSys xId xId (kaSys W M e get put) :=
+  kUncut W M (kaDecode W M e get put b30 b52) e entrybootSys (kaSys W M e get put)
+    (kaTraces W M e get put b30 b52 entrybootSys (kaSys W M e get put)
+      (fun (r : XByte -> XByte -> KDecode W M)
+        (sys : r b30 b52 entrybootSys (kaSys W M e get put))
+        (saved : r b52 b6a kaPushBytes (kaSave W M e get put)) => sys))
+
+theorem kaSaveReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) :
+    KReady W M (kaDecode W M e get put b52 b6a) e kaPushBytes xId xId (kaSave W M e get put) :=
+  kUncut W M (kaDecode W M e get put b52 b6a) e kaPushBytes (kaSave W M e get put)
+    (kaTraces W M e get put b52 b6a kaPushBytes (kaSave W M e get put)
+      (fun (r : XByte -> XByte -> KDecode W M)
+        (sys : r b30 b52 entrybootSys (kaSys W M e get put))
+        (saved : r b52 b6a kaPushBytes (kaSave W M e get put)) => saved))

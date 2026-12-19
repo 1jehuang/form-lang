@@ -1,0 +1,96 @@
+import GateInstall
+
+# Machine steps use live RAM, actual RIP, the hardware rules and the
+# bytes read. Neither projections nor a checked image appear here.
+def KNext (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) (r : XPath W M) : Prop :=
+  forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest : XVisits W), XLocated W M s m pc -> fetch m pc b n e -> cpu m pc n e b u ->
+    r (kRun W M u s) t rest -> r s t (xVisit W pc b n rest)
+def KPhysical (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : XPath W M :=
+  fun (s t : XState W M) (h : XVisits W) => forall (r : XPath W M),
+    XBase W M r -> KNext W M cpu fetch r -> r s t h
+
+theorem kBase (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : XBase W M (KPhysical W M cpu fetch) :=
+  fun (s : XState W M) (r : XPath W M) (base : XBase W M r) (next : KNext W M cpu fetch r) => base s
+
+theorem kNext (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : KNext W M cpu fetch (KPhysical W M cpu fetch) :=
+  fun (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest : XVisits W) (loc : XLocated W M s m pc) (f : fetch m pc b n e) (ok : cpu m pc n e b u)
+      (tail : KPhysical W M cpu fetch (kRun W M u s) t rest) (r : XPath W M)
+      (base : XBase W M r) (next : KNext W M cpu fetch r) =>
+    next s t m pc b n e u rest loc f ok (tail r base next)
+
+# The source consults the unified registry. A path may cross privilege
+# boundaries and invoke a generated procedure or service repeatedly.
+def KAdvance (W M : Type1) (fetch : XFetch W M) (db : KSites W M) (r : XSPath W M) : Prop :=
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (rest : XVisits W),
+    XLocated W M s m pc -> fetch m pc b n e -> db m pc b n e i o p -> XFeeds l i ->
+    r e o (kRun W M p s) z last t rest -> r v l s z last t (xVisit W pc b n rest)
+def KSource (W M : Type1) (fetch : XFetch W M) (db : KSites W M) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (r : XSPath W M), XSeed W M r -> KAdvance W M fetch db r -> r v l s z last t h
+
+theorem kSeed (W M : Type1) (fetch : XFetch W M) (db : KSites W M) : XSeed W M (KSource W M fetch db) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (r : XSPath W M) (seed : XSeed W M r)
+      (advance : KAdvance W M fetch db r) => seed v l s
+
+theorem kAdvance (W M : Type1) (fetch : XFetch W M) (db : KSites W M) :
+    KAdvance W M fetch db (KSource W M fetch db) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (rest : XVisits W)
+      (loc : XLocated W M s m pc) (f : fetch m pc b n e) (site : db m pc b n e i o p) (abi : XFeeds l i)
+      (tail : KSource W M fetch db e o (kRun W M p s) z last t rest)
+      (r : XSPath W M) (seed : XSeed W M r) (advance : KAdvance W M fetch db r) =>
+    advance v l s z last t m pc b n e i o p rest loc f site abi (tail r seed advance)
+
+# The witness is a genuine target path, not a path over projected states.
+def KReaches (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) (a : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) : Prop :=
+  forall (Q : Prop), (forall (d : XState W M), KPhysical W M cpu fetch a d h ->
+    XVisible last -> XLive W M z last t d -> Q) -> Q
+
+def KRefines (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (a : XState W M), XVisible l -> XLive W M v l s a -> KReaches W M cpu fetch a z last t h
+
+theorem kAtRest (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) : XSeed W M (KRefines W M cpu fetch) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s a : XState W M) (vis : XVisible l) (live : XLive W M v l s a)
+      (Q : Prop) (use : forall (d : XState W M), KPhysical W M cpu fetch a d (xDone W) ->
+        XVisible l -> XLive W M v l s d -> Q) => use a (kBase W M cpu fetch a) vis live
+
+theorem kInMotion (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) (db : KSites W M) (checked : KGood W M cpu db) :
+    KAdvance W M fetch db (KRefines W M cpu fetch) :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (rest : XVisits W)
+      (loc : XLocated W M s m pc) (f : fetch m pc b n e) (site : db m pc b n e i o p) (abi : XFeeds l i)
+      (ih : KRefines W M cpu fetch e o (kRun W M p s) z last t rest)
+      (a : XState W M) (vis : XVisible l) (live : XLive W M v l s a) =>
+    kMatched W M (cpu m pc n e) v e s a b l i o p live abi (checked m pc b n e i o p site)
+      (KReaches W M cpu fetch a z last t (xVisit W pc b n rest))
+      (fun (u : KOp W M) (ok : cpu m pc n e b u) (seen : XVisible o)
+          (moved : XLive W M e o (kRun W M p s) (kRun W M u a)) (Q : Prop)
+          (use : forall (d : XState W M), KPhysical W M cpu fetch a d (xVisit W pc b n rest) ->
+            XVisible last -> XLive W M z last t d -> Q) =>
+        ih (kRun W M u a) seen moved Q
+          (fun (d : XState W M) (tail : KPhysical W M cpu fetch (kRun W M u a) d rest) =>
+            use d (kNext W M cpu fetch a d m pc b n e u rest (xLocated W M v l s a live vis m pc loc) f ok tail)))
+
+# Simulation from any compatible handoff (including a raw helper return).
+theorem kRefinement (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) (db : KSites W M) (checked : KGood W M cpu db)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (prefix : KSource W M fetch db v l s z last t h) : KRefines W M cpu fetch v l s z last t h :=
+  prefix (KRefines W M cpu fetch) (kAtRest W M cpu fetch) (kInMotion W M cpu fetch db checked)
+
+# No premise about target execution, target success or kept dead registers.
+theorem kExecute (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M) (db : KSites W M) (checked : KGood W M cpu db)
+    (v : XEnv W M XTest) (s : XState W M) (z : XEnv W M XTest) (last : XStep)
+    (t : XState W M) (h : XVisits W) (prefix : KSource W M fetch db v xId s z last t h) :
+    KReaches W M cpu fetch s z last t h :=
+  kRefinement W M cpu fetch db checked v xId s z last t h prefix s xVisibleId (xStart W M v s)

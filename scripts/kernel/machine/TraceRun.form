@@ -1,32 +1,34 @@
-import Trace
+import TraceShape
 
-# A visit records the actual fetch PC, bytes and post-block fall-through.
-# There is no assumption that execution is linear or loop-free. One visit
-# may execute several primitive instructions, or end in a division fault.
-def XVisits (W : Type1) : Type2 := forall (T : Type1), (W -> XTape -> W -> T -> T) -> T -> T
-def xDone (W : Type1) : XVisits W := fun (T : Type1) (c : W -> XTape -> W -> T -> T) (z : T) => z
-def xVisit (W : Type1) (pc : W) (b : XTape) (n : W) (h : XVisits W) : XVisits W :=
-  fun (T : Type1) (c : W -> XTape -> W -> T -> T) (z : T) => c pc b n (h T c z)
+# Transfer the read contract through an arbitrary previous observation.
+theorem xErase (W M : Type1) (v e : XEnv W M XTest) (prev i p : XStep) (n : W)
+    (feed : XFeeds prev i) (read : XReads i p) (k : XOut W M XTest) :
+    XOutEq W M (prev W M XTest v (xFall W M n (p W M XTest e k))) (xFall W M n (p W M XTest e k)) :=
+  read W M e v n k (fun (z : XOut W M XTest) => XOutEq W M (prev W M XTest v z) z)
+    (feed W M v (xFall W M n (p W M XTest e k)))
 
-def XCount : Type1 := forall (T : Type), T -> (T -> T) -> T
-def xNone : XCount := fun (T : Type) (z : T) (s : T -> T) => z
-def xMore (a : XCount) : XCount := fun (T : Type) (z : T) (s : T -> T) => s (a T z s)
-def xCount (W : Type1) (h : XVisits W) : XCount :=
-  h XCount (fun (pc : W) (b : XTape) (n : W) => xMore) xNone
+# Produce an executable machine block. Do not assume that it succeeds, that
+# it takes a particular branch, or that any of its dead results are zero.
+def XMatched (W M : Type1) (e : XEnv W M XTest) (n : W) (s t : XState W M)
+    (b : XTape) (o p : XStep) : Prop := forall (Q : Prop),
+  (forall (u : XStep), XBlock b u -> XVisible o ->
+    XLive W M e o (xRun W M n e p s) (xRun W M n e u t) -> Q) -> Q
 
-# Fetch relates live RAM and PC to the stable block bytes, fall-through
-# address and machine algebra (including any internal RIP-relative base).
-# Use a partial relation to enforce mapping/access guards. Do not put
-# target instruction success or a target run in the source contract.
-def XFetch (W M : Type1) : Type2 := M -> W -> XTape -> W -> XEnv W M XTest -> Prop
-def XImage (W : Type1) : Type2 := W -> XTape -> XStep -> XStep -> XStep -> Prop
-def XChecked (W : Type1) (db : XImage W) : Prop :=
-  forall (pc : W) (b : XTape) (i o p : XStep), db pc b i o p -> XBound b i o p
+theorem xMatched (W M : Type1) (v e : XEnv W M XTest) (n : W) (s t : XState W M)
+    (b : XTape) (prev i o p : XStep) (live : XLive W M v prev s t)
+    (feed : XFeeds prev i) (row : XBound b i o p) : XMatched W M e n s t b o p :=
+  row (XMatched W M e n s t b o p)
+    (fun (correct : XCorrect b o p) (r : XReads i p) (vis : XVisible o) =>
+      correct (fun (g : XStep) => XReads i g -> XMatched W M e n s t b o g)
+        (fun (u : XStep) (block : XBlock b u) (read : XReads i (xThen u o)) (Q : Prop)
+            (use : forall (a : XStep), XBlock b a -> XVisible o ->
+              XLive W M e o (xRun W M n e (xThen u o) s) (xRun W M n e a t) -> Q) =>
+          use u block vis (fun (k : XOut W M XTest) =>
+            xMoved W M v prev s t live (xFall W M n (xThen u o W M XTest e k))
+              (xErase W M v e prev i (xThen u o) n feed read k))) r)
 
 # The target does not consult the image, a source transformer, or even
 # a projection: its only executable edge is decoding the fetched bytes.
-def XPath (W M : Type1) : Type2 := XState W M -> XState W M -> XVisits W -> Prop
-def XBase (W M : Type1) (r : XPath W M) : Prop := forall (s : XState W M), r s s (xDone W)
 def XNext (W M : Type1) (fetch : XFetch W M) (r : XPath W M) : Prop :=
   forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
       (u : XStep) (rest : XVisits W), XLocated W M s m pc -> fetch m pc b n e -> XBlock b u ->
@@ -47,10 +49,6 @@ theorem xNext (W M : Type1) (fetch : XFetch W M) : XNext W M fetch (XPhysical W 
 
 # The source uses the plan of the row at its PC. Its guards use only
 # the live source RAM, layout, environment and calling convention.
-def XSPath (W M : Type1) : Type2 := XEnv W M XTest -> XStep -> XState W M ->
-  XEnv W M XTest -> XStep -> XState W M -> XVisits W -> Prop
-def XSeed (W M : Type1) (r : XSPath W M) : Prop :=
-  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M), r v l s v l s (xDone W)
 def XAdvance (W M : Type1) (fetch : XFetch W M) (db : XImage W) (r : XSPath W M) : Prop :=
   forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
       (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)

@@ -1,0 +1,48 @@
+import GateRun
+
+def kAppend (W : Type1) (h j : XVisits W) : XVisits W :=
+  fun (T : Type1) (c : W -> XTape -> W -> T -> T) (z : T) => h T c (j T c z)
+
+# Fold the prefix into a function waiting for the matching suffix.
+theorem kPhysicalAppend (W M : Type1) (cpu : KISA W M) (fetch : XFetch W M)
+    (a mid endState : XState W M) (h j : XVisits W)
+    (left : KPhysical W M cpu fetch a mid h) (right : KPhysical W M cpu fetch mid endState j) :
+    KPhysical W M cpu fetch a endState (kAppend W h j) :=
+  left (fun (s t : XState W M) (xs : XVisits W) =>
+      KPhysical W M cpu fetch t endState j -> KPhysical W M cpu fetch s endState (kAppend W xs j))
+    (fun (s : XState W M) (r : KPhysical W M cpu fetch s endState j) => r)
+    (fun (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest : XVisits W) (loc : XLocated W M s m pc) (f : fetch m pc b n e) (ok : cpu m pc n e b u)
+      (ih : KPhysical W M cpu fetch t endState j ->
+        KPhysical W M cpu fetch (kRun W M u s) endState (kAppend W rest j))
+      (r : KPhysical W M cpu fetch t endState j) =>
+      kNext W M cpu fetch s endState m pc b n e u (kAppend W rest j) loc f ok (ih r)) right
+
+# Fold the prefix into a function waiting for the matching suffix.
+theorem kSourceAppend (W M : Type1) (fetch : XFetch W M) (db : KSites W M)
+    (start bridge finish : XEnv W M XTest) (first seam finalStep : XStep)
+    (a mid endState : XState W M) (h j : XVisits W)
+    (left : KSource W M fetch db start first a bridge seam mid h) (right : KSource W M fetch db bridge seam mid finish finalStep endState j) :
+    KSource W M fetch db start first a finish finalStep endState (kAppend W h j) :=
+  left (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (xs : XVisits W) =>
+      KSource W M fetch db z last t finish finalStep endState j -> KSource W M fetch db v l s finish finalStep endState (kAppend W xs j))
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (r : KSource W M fetch db v l s finish finalStep endState j) => r)
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W)
+      (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (rest : XVisits W)
+      (loc : XLocated W M s m pc) (f : fetch m pc b n e) (site : db m pc b n e i o p) (abi : XFeeds l i)
+      (ih : KSource W M fetch db z last t finish finalStep endState j ->
+        KSource W M fetch db e o (kRun W M p s) finish finalStep endState (kAppend W rest j))
+      (r : KSource W M fetch db z last t finish finalStep endState j) =>
+      kAdvance W M fetch db v l s finish finalStep endState m pc b n e i o p (kAppend W rest j) loc f site abi (ih r)) right
+
+# A closed source segment can run twice without resetting the target at the seam.
+theorem kRepeatLinked (W M : Type1) (addr : XTape -> W) (db : XImage W) (raw : KIndex W M)
+    (port : KPort W M) (ok : XChecked W db) (valid : KValid W M raw) (fetch : XFetch W M)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M) (h : XVisits W)
+    (loop : KSource W M fetch (kMount W M addr db raw port) v l s v l s h) :
+    KRefines W M (kMachine W M port) fetch v l s v l s (kAppend W h h) :=
+  kRefinement W M (kMachine W M port) fetch (kMount W M addr db raw port)
+    (kInstalled W M addr db raw port ok valid) v l s v l s (kAppend W h h)
+    (kSourceAppend W M fetch (kMount W M addr db raw port) v v v l l l s s s h h loop loop)

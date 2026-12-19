@@ -1,0 +1,97 @@
+import Gate
+import LiveView
+import RawRegisters
+
+# RawRegisters successful execution assumptions apply. All sealed plans end
+# in RET. Keep previous and current memory so PC reads the pre-RET stack,
+# while emit includes RET itself. Intermediate RIP is dead in these plans.
+# Device fetch is pure. Flags are dead under both output projections.
+def krMem (M : Type1) : Type1 := (M -> M -> M) -> M
+def krNow (M : Type1) (s : krMem M) : M := s (fun (a b : M) => b)
+def krLift (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) (p : RrStep) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    p W (krMem M) XTest lit lo hi sh
+      (fun (s : W) => xAlu W M XTest e b01 s (xLit W M XTest e xEight)) bor
+      (fun (b : XByte) (h : krMem M) => fetch b (krNow M h))
+      (fun (b : XByte) (h : krMem M) (x y z : W) (f : M -> M -> M) =>
+        f (krNow M h) (emit b (krNow M h) x y z))
+      (fun (h : krMem M) (a c d i s r : W) =>
+        k (krNow M h) bp s (xRd W M XTest e b08 (h (fun (u v : M) => u)) sp)
+          a i si d c r8 r9 cf zf)
+      (fun (f : M -> M -> M) => f m m) ax cx dx di sp pc
+
+def krD (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) : KDecode W M :=
+  fun (b : XTape) (u : KOp W M) => forall (P : KOp W M -> Prop),
+    (forall (p : RrStep), RrRun b p -> P (krLift W M e lit lo hi sh bor fetch emit p)) -> P u
+
+theorem krSeal (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) (b : XTape) (p : RrStep) (run : RrRun b p)
+    (i o : XStep) (vis : XVisible o) (reads : KReads W M i (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit p) o)) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e b i o (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit p) o) :=
+  kSeal W M (krD W M e lit lo hi sh bor fetch emit) e b i o (krLift W M e lit lo hi sh bor fetch emit p)
+    (fun (P : KOp W M -> Prop) (use : forall (q : RrStep), RrRun b q -> P (krLift W M e lit lo hi sh bor fetch emit q)) => use p run) vis reads
+
+theorem krkSetGS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e (xJoin entrykSetGS (xJoin entrykGetGS (xJoin entrykSetFS entrykSetBase))) xArg1 xDrop
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSetGSPlan) xDrop) :=
+  krSeal W M e lit lo hi sh bor fetch emit (xJoin entrykSetGS (xJoin entrykGetGS (xJoin entrykSetFS entrykSetBase))) rrkSetGSPlan rrkSetGS xArg1 xDrop xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSetGSPlan) xDrop) k))
+
+theorem krkSetFS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e (xJoin entrykSetFS entrykSetBase) xArg1 xDrop
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSetFSPlan) xDrop) :=
+  krSeal W M e lit lo hi sh bor fetch emit (xJoin entrykSetFS entrykSetBase) rrkSetFSPlan rrkSetFS xArg1 xDrop xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSetFSPlan) xDrop) k))
+
+theorem krkGetGS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e (xJoin entrykGetGS (xJoin entrykSetFS (xJoin entrykSetBase (xJoin entrykGetFS (xJoin entrykClock entrybootJoin))))) xArg0 xKeep
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkGetGSPlan) xKeep) :=
+  krSeal W M e lit lo hi sh bor fetch emit (xJoin entrykGetGS (xJoin entrykSetFS (xJoin entrykSetBase (xJoin entrykGetFS (xJoin entrykClock entrybootJoin))))) rrkGetGSPlan rrkGetGS xArg0 xKeep xVisibleKeep
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkGetGSPlan) xKeep) k))
+
+theorem krkGetFS (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e (xJoin entrykGetFS (xJoin entrykClock entrybootJoin)) xArg0 xKeep
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkGetFSPlan) xKeep) :=
+  krSeal W M e lit lo hi sh bor fetch emit (xJoin entrykGetFS (xJoin entrykClock entrybootJoin)) rrkGetFSPlan rrkGetFS xArg0 xKeep xVisibleKeep
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkGetFSPlan) xKeep) k))
+
+theorem krkClock (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e (xJoin entrykClock entrybootJoin) xArg0 xKeep
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkClockPlan) xKeep) :=
+  krSeal W M e lit lo hi sh bor fetch emit (xJoin entrykClock entrybootJoin) rrkClockPlan rrkClock xArg0 xKeep xVisibleKeep
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkClockPlan) xKeep) k))
+
+theorem krreadFault (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e entryreadFault xArg0 xKeep
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrreadFaultPlan) xKeep) :=
+  krSeal W M e lit lo hi sh bor fetch emit entryreadFault rrreadFaultPlan rrreadFault xArg0 xKeep xVisibleKeep
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrreadFaultPlan) xKeep) k))
+
+theorem krkRoot (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e entrykRoot xArg0 xKeep
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkRootPlan) xKeep) :=
+  krSeal W M e lit lo hi sh bor fetch emit entrykRoot rrkRootPlan rrkRoot xArg0 xKeep xVisibleKeep
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkRootPlan) xKeep) k))
+
+theorem krkSwitch (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e entrykSwitch xArg1 xDrop
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSwitchPlan) xDrop) :=
+  krSeal W M e lit lo hi sh bor fetch emit entrykSwitch rrkSwitchPlan rrkSwitch xArg1 xDrop xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSwitchPlan) xDrop) k))
+
+theorem krkInvalidate (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e entrykInvalidate xArg1 xDrop
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkInvalidatePlan) xDrop) :=
+  krSeal W M e lit lo hi sh bor fetch emit entrykInvalidate rrkInvalidatePlan rrkInvalidate xArg1 xDrop xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkInvalidatePlan) xDrop) k))
+
+theorem krkSaveFP (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e entrykSaveFP xArg1 xDrop
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSaveFPPlan) xDrop) :=
+  krSeal W M e lit lo hi sh bor fetch emit entrykSaveFP rrkSaveFPPlan rrkSaveFP xArg1 xDrop xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkSaveFPPlan) xDrop) k))
+
+theorem krkLoadFP (W M : Type1) (e : XEnv W M XTest) (lit : XTape -> W) (lo hi sh : W -> W) (bor : W -> W -> W) (fetch : XByte -> M -> W -> W) (emit : XByte -> M -> W -> W -> W -> M) :
+    KReady W M (krD W M e lit lo hi sh bor fetch emit) e entrykLoadFP xArg1 xDrop
+      (kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkLoadFPPlan) xDrop) :=
+  krSeal W M e lit lo hi sh bor fetch emit entrykLoadFP rrkLoadFPPlan rrkLoadFP xArg1 xDrop xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) => xTrivial W M ((kAfter W M e (krLift W M e lit lo hi sh bor fetch emit rrkLoadFPPlan) xDrop) k))

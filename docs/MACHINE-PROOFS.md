@@ -1,7 +1,7 @@
 # Machine-code proofs
 
-Form checks **execution of linked x86-64 statement traces** in the kernel
-build. The legacy checks cover additional targets and execution properties.
+Form checks **fetched execution from the loaded kernel entry** and
+**linked x86-64 statement traces** in the kernel build. The legacy checks cover additional targets and execution properties.
 These are not a claim that Form already checks the entire proof chain.
 Rejection is not a proof of a compiler bug.
 
@@ -27,6 +27,8 @@ outputs. This includes checking a newly linked builder and segment checker
 scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/MachineRows.form
 ./form --check scripts/kernel/machine/RawProofs.form
+./form --check scripts/kernel/machine/GateLaws.form
+./form --check scripts/kernel/machine/KernelRun.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
 python3 -B scripts/kernel/test_linked_bytes.py -v
 ```
@@ -65,7 +67,7 @@ lines or successful boot tests.
 * [xLinked](../scripts/kernel/machine/LinkedRun.form) composes these
   certificates by [induction on a source path](../scripts/kernel/machine/TraceRun.form),
   not by running a list of blocks in file order. At each source step the
-  PC and memory must provide the [exact live bytes](../scripts/kernel/machine/TraceFetch.form)
+  PC and memory must provide the [exact live bytes](../scripts/kernel/machine/FetchView.form)
   of a row and the previous output must provide its inputs. The theorem
   constructs a target execution with the same sequence of PCs, byte slices
   and fall-through addresses, and equal final live state. It does not require
@@ -83,6 +85,32 @@ lines or successful boot tests.
   [TrapSnapshot](../scripts/kernel/machine/TrapSnapshot.form) checks the
   register order. These are local transitions. REP operations, privilege
   changes, device responses and interrupt delivery have explicit contracts.
+* [kFromBoot](../scripts/kernel/machine/KernelRun.form) specializes the
+  [cold-execution theorem](../scripts/kernel/machine/GateStart.form) to the
+  actual [boot and trap](../scripts/kernel/machine/BootCatalog.form) and
+  [service](../scripts/kernel/machine/ServiceCatalog.form) tables. Form
+  checks both the PC and the bytes of each fixed interval, including
+  the split after the trap pushes. [kReset](../scripts/kernel/machine/GateCold.form)
+  executes the first block at the loaded Multiboot entry without a source
+  path premise. For **every guarded source continuation** after its setup
+  effects, the theorem constructs a machine path from that entry. The
+  [machine transition](../scripts/kernel/machine/GateInstall.form) reads
+  live memory and uses the instruction and hardware rules, not a source
+  lookup. The proof preserves the ordered visits, resulting RAM, PC and
+  live registers across generated code, calls into handwritten helpers,
+  and returns. It does not assume the existence of a machine execution.
+* [External events](../scripts/kernel/machine/GateEvents.form) are distinct
+  empty-tape visits. A user epoch provides register and memory effects;
+  Form checks the modeled [hardware delivery](../scripts/kernel/machine/GateEdges.form)
+  for SYSCALL and interrupts, not the user program or permission to apply
+  its effects. The platform must enable only the appropriate rules at the
+  corresponding PCs, with the specified mode, flags, memory and devices.
+  A visit is not an instruction or a cycle. The [progress theorem](../scripts/kernel/machine/GateProgress.form)
+  lifts arbitrarily long *guarded* prefixes. [Memory preservation](../scripts/kernel/machine/GateMemory.form)
+  reduces the live-code condition to initial image agreement, covered
+  fetches and per-step preservation of that window. Establishing these
+  conditions and the memory, ABI and platform guards for all reachable
+  states remains separate from translating the running code.
 
 Trust includes the Form executable and term checker, file and symbol input,
 the quotation scripts (including completeness, source interpretation, frame
@@ -93,7 +121,9 @@ it does not prove those programs correct. The rejection suite changes
 source, code, descriptors, a vector and permissions. It also removes, alters
 and then re-pins a false proof in an isolated publisher fixture. Further
 controls drop a live argument or result, read a byte twice, and use the
-old PC instead of the fall-through address on the machine path.
+old PC instead of the fall-through address on the machine path. They also
+reverse a PUSH, shift the vector and SYSCALL destinations, lose the return
+flag, and change privileged operands.
 
 Checking ordinary regions in a Linux utility does not verify its handwritten
 assembly or recover source obligations bypassed with `--unverified`. Neither

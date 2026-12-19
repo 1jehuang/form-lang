@@ -3,10 +3,12 @@ function entryPin(name,pc) {
     if (!(name in sym) || sym[name]!=pc) reject("entry symbol mismatch: " name)
     entryPinned[name]=1
 }
-function entryPart(pc,end,expected,    actual) {
+function entryPart(pc,end,expected,    loc) {
     if (pc!=entryNext || end<=pc || end>1050303) reject("entry partition")
-    actual=tape(pc,end-pc)
-    emit("EntryMatch " expected " " actual " := entrySame " expected)
+    loc="pc" substr(expected,6) " " expected
+    emit("EntryAt " loc " " site(pc,end-pc) " := entryAt " loc)
+    if (expected=="entrybootTrap")
+        emit("EntryMatch pcAfterPush (x8 " le32(pc+24) " b00 b00 b00 b00) := entrySame pcAfterPush")
     entryNext=end
 }
 function entryCall(pc,name,    target,d,loc,stmt) {

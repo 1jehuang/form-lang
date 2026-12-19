@@ -1,0 +1,419 @@
+import Gate
+import LiveView
+import RawRandom
+
+# Site-specific opcode relations: use only at RawRandom layout.
+# RawRandom hardware preconditions apply. addr hi lo gives the exact
+# image address. M splits losslessly into RAM/context A, RBX and
+# device/history D via ram, bx, dev with pack inverse. Device actions
+# thread D in issue order, RAM effects thread A. CPU here is only
+# CPUID leaf one, independent of incoming ECX. No progress assumed.
+# Incoming flags unused, outgoing flags dead at every cut.
+
+def knCpu (D W O : Type1) : Type1 :=
+  D -> W -> W -> (D -> W -> W -> W -> W -> O) -> O
+
+def knDraw (D W O : Type1) : Type1 :=
+  D -> ((O -> O -> O) -> D -> W -> O) -> O
+
+def knInput (D W O : Type1) : Type1 :=
+  D -> XByte -> (D -> W -> O) -> O
+
+def knStep : Type2 := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O), RnK W M D O
+
+def knLift (W M A D : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> XTest -> XTest -> XTest)
+    (save put8 : A -> W -> W -> A) (load : A -> W -> W)
+    (cpu : D -> W -> (D -> W -> W -> W -> W -> XTest) -> XTest)
+    (draw : knDraw D W XTest)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W XTest)
+    (replaceAL : W -> W -> W)
+    (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev : M -> D) (pack : A -> W -> D -> M) (op : knStep) : KOp W M :=
+  fun (k : XOut W M XTest) (mem : M) (bp sp ip ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let ret := fun (target a b c d p n s : W) (m : A) (h : D) (flag : XTest -> XTest -> XTest) =>
+      k (pack m b h) bp s target a p n d c r8 r9 xFalse xFalse;
+    op W A D XTest lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load
+      (fun (h : D) (leaf sub : W) => cpu h leaf) draw portOut portIn replaceAL
+      (fun (hi lo : XByte) => ret (addr hi lo)) ret ax (bx mem) cx dx di si sp (ram mem) (dev mem)
+      (fun (yes no : XTest) => no)
+
+def knDecode (W M : Type1) (run : XTape -> knStep -> Prop) (lift : knStep -> KOp W M) : KDecode W M :=
+  fun (t : XTape) (u : KOp W M) => forall (P : KOp W M -> Prop),
+    (forall (p : knStep), run t p -> P (lift p)) -> P u
+
+def knC : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let z := xLit W M O e xZero;
+  k m bp sp pc z di si z cx z z xFalse xFalse
+
+theorem knVisC : XVisible knC :=
+  fun (W M : Type1) (e : XEnv W M XTest) (k : M -> W -> W -> W -> XTest) =>
+    xTrivial W M (xHead W M k)
+
+def knCA : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let z := xLit W M O e xZero;
+  k m bp sp pc ax di si z cx z z xFalse xFalse
+
+theorem knVisCA : XVisible knCA :=
+  fun (W M : Type1) (e : XEnv W M XTest) (k : M -> W -> W -> W -> XTest) =>
+    xTrivial W M (xHead W M k)
+
+theorem knCToknC : XFeeds knC knC :=
+  fun (W M : Type1) (e : XEnv W M XTest) (k : XOut W M XTest) =>
+    xTrivial W M (knC W M XTest e k)
+
+theorem knCAToknC : XFeeds knCA knC :=
+  fun (W M : Type1) (e : XEnv W M XTest) (k : XOut W M XTest) =>
+    xTrivial W M (knC W M XTest e k)
+
+theorem knCAToknCA : XFeeds knCA knCA :=
+  fun (W M : Type1) (e : XEnv W M XTest) (k : XOut W M XTest) =>
+    xTrivial W M (knCA W M XTest e k)
+
+theorem knCAToxArg2 : XFeeds knCA xArg2 :=
+  fun (W M : Type1) (e : XEnv W M XTest) (k : XOut W M XTest) =>
+    xTrivial W M (xArg2 W M XTest e k)
+
+# Keep the environment quantified once. Each site still proves that
+# masking its inputs preserves the actual lifted continuation.
+def knSite (run : XTape -> knStep -> Prop) (t : XTape) (op : knStep) (i o : XStep) : Prop :=
+  forall (W M A D : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> XTest -> XTest -> XTest)
+    (save put8 : A -> W -> W -> A) (load : A -> W -> W)
+    (cpu : D -> W -> (D -> W -> W -> W -> W -> XTest) -> XTest)
+    (draw : knDraw D W XTest)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W XTest)
+    (replaceAL : W -> W -> W)
+    (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev : M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest),
+    let lift := (knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack);
+    KReady W M (knDecode W M run lift) e t i o (kAfter W M e (lift op) o)
+
+def knReadsSite (op : knStep) (i o : XStep) : Prop :=
+  forall (W M A D : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> XTest -> XTest -> XTest)
+    (save put8 : A -> W -> W -> A) (load : A -> W -> W)
+    (cpu : D -> W -> (D -> W -> W -> W -> W -> XTest) -> XTest)
+    (draw : knDraw D W XTest)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W XTest)
+    (replaceAL : W -> W -> W)
+    (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev : M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest),
+      KReads W M i (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) op) o)
+
+# Conversion to each site's input mask checks its specific dependencies.
+theorem knReadsSelf (op : knStep) (o : XStep) : knReadsSite op xId o :=
+  fun (W M A D : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> XTest -> XTest -> XTest)
+    (save put8 : A -> W -> W -> A) (load : A -> W -> W)
+    (cpu : D -> W -> (D -> W -> W -> W -> W -> XTest) -> XTest)
+    (draw : knDraw D W XTest)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W XTest)
+    (replaceAL : W -> W -> W)
+    (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev : M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) =>
+      kReadsId W M (kAfter W M e ((knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack) op) o)
+
+theorem knSealSite (run : XTape -> knStep -> Prop) (t : XTape) (op : knStep) (i o : XStep)
+    (decoded : run t op) (vis : XVisible o)
+    (reads : knReadsSite op i o) :
+    knSite run t op i o :=
+  fun (W M A D : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> XTest -> XTest -> XTest)
+    (save put8 : A -> W -> W -> A) (load : A -> W -> W)
+    (cpu : D -> W -> (D -> W -> W -> W -> W -> XTest) -> XTest)
+    (draw : knDraw D W XTest)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W XTest)
+    (replaceAL : W -> W -> W)
+    (addr : XByte -> XByte -> W) (ram : M -> A) (bx : M -> W) (dev : M -> D) (pack : A -> W -> D -> M) (e : XEnv W M XTest) =>
+    let lift := (knLift W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack);
+    kSeal W M (knDecode W M run lift) e t i o (lift op)
+      (fun (P : KOp W M -> Prop) (use : forall (q : knStep), run t q -> P (lift q)) =>
+        use op decoded) vis (reads W M A D lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL addr ram bx dev pack e)
+
+def knCount (count hi lo : XByte) : knStep :=
+  fun (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) =>
+    fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) =>
+      pc hi lo a b (lit count) d p n s m h f
+
+def knRule (K : Type1) (R : XTape -> K -> Prop) (bytes : XTape) (step : K -> K) : Prop :=
+  forall (t : XTape) (k : K), R t k -> R (xJoin bytes t) (step k)
+
+def kngetEntropy : knStep := fun (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) =>
+  (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (zero n) (pc b06 bb2 a b c d p n s m h (zero n)) (cpu h (zx32 (lit b01)) (zx32 c) (fun (u : D) (i j l r : W) => (bit30clear l) (pc b06 b98 i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l)) (pc b06 b8b i (load (save m (minus8 s) b) (minus8 s)) l r p n (plus8 (minus8 s)) (save m (minus8 s) b) u (bit30clear l)))))
+
+def knRgetEntropy (tape : XTape) (op : knStep) : Prop := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
+    (rnEnd : R xEmpty (pc b06 b8b))
+    (rn740d : knRule (RnK W M D O) R (x2 b74 b0d)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 b98 a b c d p n s m h f) (k a b c d p n s m h f)))
+    (rnf7c100000040 : knRule (RnK W M D O) R (x6 bf7 bc1 b00 b00 b00 b40)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m h (bit30clear c)))
+    (rn5b : knRule (RnK W M D O) R (x1 b5b)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a (load m s) c d p n (plus8 s) m h f))
+    (rn0fa2 : knRule (RnK W M D O) R (x2 b0f ba2)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => cpu h (zx32 a) (zx32 c) (fun (u : D) (i j l r : W) => k i j l r p n s m u f)))
+    (rnb801000000 : knRule (RnK W M D O) R (x5 bb8 b01 b00 b00 b00)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (lit b01) b c d p n s m h f))
+    (rn53 : knRule (RnK W M D O) R (x1 b53)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n (minus8 s) (save m (minus8 s) b) h f))
+    (rn7438 : knRule (RnK W M D O) R (x2 b74 b38)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bb2 a b c d p n s m h f) (k a b c d p n s m h f)))
+    (rn4885f6 : knRule (RnK W M D O) R (x3 b48 b85 bf6)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m h (zero n))),
+    R tape (op W M D O lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL pc jump)
+
+theorem knRungetEntropy : knRgetEntropy entrygetEntropy kngetEntropy := rngetEntropy
+
+theorem knReadygetEntropy : knSite knRgetEntropy entrygetEntropy kngetEntropy xArg2 xArg2 :=
+  knSealSite knRgetEntropy entrygetEntropy kngetEntropy xArg2 xArg2 knRungetEntropy xVisibleArg2
+    (knReadsSelf kngetEntropy xArg2)
+
+def knentropyWord : knStep := knCount b0a b06 b90
+
+def knCountRule (count hi lo : XByte) (tape : XTape) (op : knStep) : Prop := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
+    (rnEnd : R xEmpty (pc hi lo))
+    (movCount : knRule (RnK W M D O) R (x5 bb9 count b00 b00 b00)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b (lit count) d p n s m h f)),
+    R tape (op W M D O lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL pc jump)
+
+def knRentropyWord : XTape -> knStep -> Prop := knCountRule b0a b06 b90
+
+theorem knRunentropyWord : knRentropyWord entryentropyWord knentropyWord := rnentropyWord
+
+theorem knReadyentropyWord : knSite knRentropyWord entryentropyWord knentropyWord xArg2 knC :=
+  knSealSite knRentropyWord entryentropyWord knentropyWord xArg2 knC knRunentropyWord knVisC
+    (knReadsSelf knentropyWord knC)
+
+def knentropyTry : knStep := fun (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) =>
+  (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => draw h (fun (g : O -> O -> O) (u : D) (v : W) => g (pc b06 b9b v b c d p n s m u g) (zero (dec c) (pc b06 b98 v b (dec c) d p n s m u g) (pc b06 b90 v b (dec c) d p n s m u g))))
+
+def knRentropyTry (tape : XTape) (op : knStep) : Prop := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
+    (rnEnd : R xEmpty (pc b06 b98))
+    (rne2f8 : knRule (RnK W M D O) R (x2 be2 bf8)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => zero (dec c) (k a b (dec c) d p n s m h f) (pc b06 b90 a b (dec c) d p n s m h f)))
+    (rn7205 : knRule (RnK W M D O) R (x2 b72 b05)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 b9b a b c d p n s m h f) (k a b c d p n s m h f)))
+    (rn480fc7f0 : knRule (RnK W M D O) R (x4 b48 b0f bc7 bf0)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => draw h (fun (g : O -> O -> O) (u : D) (v : W) => k v b c d p n s m u g))),
+    R tape (op W M D O lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL pc jump)
+
+theorem knRunentropyTry : knRentropyTry entryentropyTry knentropyTry := rnentropyTry
+
+theorem knReadyentropyTry : knSite knRentropyTry entryentropyTry knentropyTry knC knCA :=
+  knSealSite knRentropyTry entryentropyTry knentropyTry knC knCA knRunentropyTry knVisCA
+    (knReadsSelf knentropyTry knCA)
+
+def knentropyBad : knStep := fun (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) =>
+  (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) (lit b00) b c d p n (plus8 s) m h (zero (lit b00)))
+
+def knRentropyBad (tape : XTape) (op : knStep) : Prop := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
+    (rnEnd : R xEmpty (pc b06 b9b))
+    (rnc3 : knRule (RnK W M D O) R (x1 bc3)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f))
+    (rn31c0 : knRule (RnK W M D O) R (x2 b31 bc0)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (lit b00) b c d p n s m h (zero (lit b00)))),
+    R tape (op W M D O lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL pc jump)
+
+theorem knRunentropyBad : knRentropyBad entryentropyBad knentropyBad := rnentropyBad
+
+theorem knReadyentropyBad : knSite knRentropyBad entryentropyBad knentropyBad xArg2 xKeep :=
+  knSealSite knRentropyBad entryentropyBad knentropyBad xArg2 xKeep knRunentropyBad xVisibleKeep
+    (knReadsSelf knentropyBad xKeep)
+
+def knentropyHave : knStep := knCount b08 b06 ba0
+
+def knRentropyHave : XTape -> knStep -> Prop := knCountRule b08 b06 ba0
+
+theorem knRunentropyHave : knRentropyHave entryentropyHave knentropyHave := rnentropyHave
+
+theorem knReadyentropyHave : knSite knRentropyHave entryentropyHave knentropyHave knCA knCA :=
+  knSealSite knRentropyHave entryentropyHave knentropyHave knCA knCA knRunentropyHave knVisCA
+    (knReadsSelf knentropyHave knCA)
+
+def knentropyByte : knStep := fun (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) =>
+  (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => (zero (dec n)) (pc b06 bb2 a b c d (inc p) (dec n) s (put8 m p (lo8 a)) h (zero (dec n))) (zero (dec c) (pc b06 b8b (shr8 a) b (dec c) d (inc p) (dec n) s (put8 m p (lo8 a)) h (zero (shr8 a))) (pc b06 ba0 (shr8 a) b (dec c) d (inc p) (dec n) s (put8 m p (lo8 a)) h (zero (shr8 a)))))
+
+def knRentropyByte (tape : XTape) (op : knStep) : Prop := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
+    (rnEnd : R xEmpty (pc b06 bb2))
+    (rnebd9 : knRule (RnK W M D O) R (x2 beb bd9)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => pc b06 b8b a b c d p n s m h f))
+    (rne2f0 : knRule (RnK W M D O) R (x2 be2 bf0)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => zero (dec c) (k a b (dec c) d p n s m h f) (pc b06 ba0 a b (dec c) d p n s m h f)))
+    (rn48c1e808 : knRule (RnK W M D O) R (x4 b48 bc1 be8 b08)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (shr8 a) b c d p n s m h (zero (shr8 a))))
+    (rn7408 : knRule (RnK W M D O) R (x2 b74 b08)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => f (pc b06 bb2 a b c d p n s m h f) (k a b c d p n s m h f)))
+    (rn48ffce : knRule (RnK W M D O) R (x3 b48 bff bce)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p (dec n) s m h (zero (dec n))))
+    (rn48ffc7 : knRule (RnK W M D O) R (x3 b48 bff bc7)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d (inc p) n s m h (zero (inc p))))
+    (rn8807 : knRule (RnK W M D O) R (x2 b88 b07)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s (put8 m p (lo8 a)) h f)),
+    R tape (op W M D O lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL pc jump)
+
+theorem knRunentropyByte : knRentropyByte entryentropyByte knentropyByte := rnentropyByte
+
+theorem knReadyentropyByte : knSite knRentropyByte entryentropyByte knentropyByte knCA knCA :=
+  knSealSite knRentropyByte entryentropyByte knentropyByte knCA knCA knRunentropyByte knVisCA
+    (knReadsSelf knentropyByte knCA)
+
+def knentropyOK : knStep := fun (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) =>
+  (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) (lit b01) b c d p n (plus8 s) m h f)
+
+def knRentropyOK (tape : XTape) (op : knStep) : Prop := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
+    (rnEnd : R xEmpty (pc b06 bb8))
+    (rnc3 : knRule (RnK W M D O) R (x1 bc3)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f))
+    (rnb801000000 : knRule (RnK W M D O) R (x5 bb8 b01 b00 b00 b00)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (lit b01) b c d p n s m h f)),
+    R tape (op W M D O lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL pc jump)
+
+theorem knRunentropyOK : knRentropyOK entryentropyOK knentropyOK := rnentropyOK
+
+theorem knReadyentropyOK : knSite knRentropyOK entryentropyOK knentropyOK xArg2 xKeep :=
+  knSealSite knRentropyOK entryentropyOK knentropyOK xArg2 xKeep knRunentropyOK xVisibleKeep
+    (knReadsSelf knentropyOK xKeep)
+
+def knwallRead : knStep := fun (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) =>
+  (fun (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => portIn (portOut h b70 (lo8 (zx32 p))) b71 (fun (u : D) (v : W) => jump (load m s) (replaceAL (zx32 p) v) b c d p n (plus8 s) m u f))
+
+def knRwallRead (tape : XTape) (op : knStep) : Prop := forall (W M D O : Type1)
+    (lit : XByte -> W) (inc dec plus8 minus8 shr8 lo8 zx32 : W -> W)
+    (zero bit30clear : W -> O -> O -> O)
+    (save put8 : M -> W -> W -> M) (load : M -> W -> W)
+    (cpu : knCpu D W O)
+    (draw : knDraw D W O)
+    (portOut : D -> XByte -> W -> D) (portIn : knInput D W O)
+    (replaceAL : W -> W -> W) (pc : XByte -> XByte -> RnK W M D O)
+    (jump : W -> RnK W M D O) (R : XTape -> RnK W M D O -> Prop)
+    (rnEnd : R xEmpty (pc b06 bbf))
+    (rnc3 : knRule (RnK W M D O) R (x1 bc3)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => jump (load m s) a b c d p n (plus8 s) m h f))
+    (rne471 : knRule (RnK W M D O) R (x2 be4 b71)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => portIn h b71 (fun (u : D) (v : W) => k (replaceAL a v) b c d p n s m u f)))
+    (rne670 : knRule (RnK W M D O) R (x2 be6 b70)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k a b c d p n s m (portOut h b70 (lo8 a)) f))
+    (rn89f8 : knRule (RnK W M D O) R (x2 b89 bf8)
+      (fun (k : RnK W M D O) (a b c d p n s : W) (m : M) (h : D) (f : O -> O -> O) => k (zx32 p) b c d p n s m h f)),
+    R tape (op W M D O lit inc dec plus8 minus8 shr8 lo8 zx32 zero bit30clear save put8 load cpu draw portOut portIn replaceAL pc jump)
+
+theorem knRunwallRead : knRwallRead entrywallRead knwallRead := rnwallRead
+
+theorem knReadywallRead : knSite knRwallRead entrywallRead knwallRead xArg1 xKeep :=
+  knSealSite knRwallRead entrywallRead knwallRead xArg1 xKeep knRunwallRead xVisibleKeep
+    (knReadsSelf knwallRead xKeep)

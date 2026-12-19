@@ -1,0 +1,184 @@
+import GateState
+import EntryImage
+# Long mode, fixed image at 0x100000, flat fault-free private RAM,
+# stable code, permitted OUT. out port m ax emits low AL only and
+# preserves RAM and hidden registers. Standard 64-bit ALU and comparisons.
+# Suffix PC index is the low byte in page 0x1004xx. Taken transfers
+# exit to k rather than executing the lexical suffix. Only CF/ZF modeled.
+def kdTrapBytes : XTape := (xJoin (x10 b48 b83 b7c b24 b78 b20 b75 b1b bb0 b20) (xJoin (x10 be6 b20 b48 b83 bbc b24 b90 b00 b00 b00) (xJoin (x10 b08 b75 b0c b48 bff b05 b98 bcb b06 b00) (xJoin (x5 be9 bed b00 b00 b00) xEmpty))))
+
+def kdCompare (slot imm next : XByte) (W M : Type1) (e : XEnv W M XTest) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let a := kLoad W M e m (kSlot W M e sp slot);
+    let v := kLit W M e (xS8 imm);
+    (q k m bp sp (kAddr W M e next b04) ax di si dx cx r8 r9 (xLt W M XTest e a v) (xEq W M XTest e a v))
+
+def kdJne (next target : XByte) (W M : Type1) (e : XEnv W M XTest) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    zf XTest (q k m bp sp (kAddr W M e next b04) ax di si dx cx r8 r9 cf zf)
+    (k m bp sp (kAddr W M e target b04) ax di si dx cx r8 r9 cf zf)
+
+def kdAl (W M : Type1) (e : XEnv W M XTest) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let hi := xAlu W M XTest e b04 ax (kLit W M e (x8 b00 bff bff bff bff bff bff bff));
+    (q k m bp sp (kAddr W M e b74 b04) (kAdd W M e hi (kLit W M e (xS8 b20))) di si dx cx r8 r9 cf zf)
+
+def kdEoi (W M : Type1) (e : XEnv W M XTest) (out : XByte -> M -> W -> M) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    (q k (out b20 m ax) bp sp (kAddr W M e b76 b04) ax di si dx cx r8 r9 cf zf)
+
+# RIP 100488 + 6cb98 = 16d020. INC leaves CF unchanged.
+def kdInc (W M : Type1) (e : XEnv W M XTest) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    let a := kLit W M e (xS32 b20 bd0 b16 b00);
+    let v := kAdd W M e (kLoad W M e m a) (kLit W M e (xS8 b01));
+    (q k (kStore W M e m a v) bp sp (kAddr W M e b88 b04) ax di si dx cx r8 r9 cf (xEq W M XTest e v (kLit W M e xZero)))
+# RIP 10048d + ed = 10057a.
+
+def kdWake (W M : Type1) (e : XEnv W M XTest) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    (k m bp sp (kAddr W M e b7a b05) ax di si dx cx r8 r9 cf zf)
+
+def kdLoadSlot (reg slot next : XByte) (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    (q k (put reg m (kLoad W M e m (kSlot W M e sp slot))) bp sp (kAddr W M e next b04) ax di si dx cx r8 r9 cf zf)
+
+def kdClear (W M : Type1) (e : XEnv W M XTest) (put : KPut W M) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    (q k (put b0c m (kLit W M e xZero)) bp sp (kAddr W M e b9d b04) ax di si dx cx r8 r9 xFalse xTrue)
+
+def kdArg (W M : Type1) (e : XEnv W M XTest) (q : KOp W M) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    (q k m bp sp (kAddr W M e bb8 b04) ax sp si dx cx r8 r9 cf zf)
+
+def kdEnd (W M : Type1) : KOp W M := fun (k : XOut W M XTest) => k
+
+def kdStep (W M : Type1) (r : XByte -> KDecode W M) (here next : XByte)
+    (bytes : XTape) (op : KOp W M -> KOp W M) : Prop :=
+  forall (a : XTape) (q : KOp W M), r next a q -> r here (xJoin bytes a) (op q)
+
+def kdAt (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) (start : XByte) (a : XTape) (u : KOp W M) : Prop :=
+  forall (r : XByte -> KDecode W M)
+    (endb8d : r b8d xEmpty (kdEnd W M))
+    (endb9d : r b9d xEmpty (kdEnd W M))
+    (endbb8 : r bb8 xEmpty (kdEnd W M))
+    (kdVectorR : kdStep W M r b6a b70 (x6 b48 b83 b7c b24 b78 b20) (kdCompare b78 b20 b70 W M e))
+    (kdOrdinaryR : kdStep W M r b70 b72 (x2 b75 b1b) (kdJne b72 b8d W M e))
+    (kdAlR : kdStep W M r b72 b74 (x2 bb0 b20) (kdAl W M e))
+    (kdEoiR : kdStep W M r b74 b76 (x2 be6 b20) (kdEoi W M e out))
+    (kdCsR : kdStep W M r b76 b7f (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (kdCompare b90 b08 b7f W M e))
+    (kdUserR : kdStep W M r b7f b81 (x2 b75 b0c) (kdJne b81 b8d W M e))
+    (kdIncR : kdStep W M r b81 b88 (x7 b48 bff b05 b98 bcb b06 b00) (kdInc W M e))
+    (kdWakeR : kdStep W M r b88 b8d (x5 be9 bed b00 b00 b00) (kdWake W M e))
+    (kdLoadcR : kdStep W M r b8d b92 (x5 b4c b8b b64 b24 b78) (kdLoadSlot b0c b78 b92 W M e put))
+    (kdSysR : kdStep W M r b92 b98 (x6 b48 b83 b7c b24 b70 b0f) (kdCompare b70 b0f b98 W M e))
+    (kdKeepR : kdStep W M r b98 b9a (x2 b75 b03) (kdJne b9a b9d W M e))
+    (kdClearR : kdStep W M r b9a b9d (x3 b45 b31 be4) (kdClear W M e put))
+    (kdLoaddR : kdStep W M r b9d ba5 (x8 b4c b8b bac b24 b88 b00 b00 b00) (kdLoadSlot b0d b88 ba5 W M e put))
+    (kdLoadeR : kdStep W M r ba5 bad (x8 b4c b8b bb4 b24 ba0 b00 b00 b00) (kdLoadSlot b0e ba0 bad W M e put))
+    (kdLoadfR : kdStep W M r bad bb5 (x8 b4c b8b bbc b24 b98 b00 b00 b00) (kdLoadSlot b0f b98 bb5 W M e put))
+    (kdArgR : kdStep W M r bb5 bb8 (x3 b48 b89 be7) (kdArg W M e)), r start a u
+
+def kdDecode (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : KDecode W M :=
+  fun (a : XTape) (u : KOp W M) => forall (P : Prop),
+    (forall (start : XByte), (kdAt W M e get put out start a u) -> P) -> P
+
+def kdTrapOp (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : KOp W M := (kdCompare b78 b20 b70 W M e (kdJne b72 b8d W M e (kdAl W M e (kdEoi W M e out (kdCompare b90 b08 b7f W M e (kdJne b81 b8d W M e (kdInc W M e (kdWake W M e (kdEnd W M)))))))))
+
+theorem kdTrapReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    KReady W M (kdDecode W M e get put out) e kdTrapBytes xId xId (kdTrapOp W M e get put out) :=
+  kUncut W M (kdDecode W M e get put out) e kdTrapBytes (kdTrapOp W M e get put out)
+    (fun (P : Prop) (use : forall (start : XByte), (kdAt W M e get put out start kdTrapBytes (kdTrapOp W M e get put out)) -> P) =>
+    use b6a (fun (r : XByte -> KDecode W M)
+    (endb8d : r b8d xEmpty (kdEnd W M))
+    (endb9d : r b9d xEmpty (kdEnd W M))
+    (endbb8 : r bb8 xEmpty (kdEnd W M))
+    (kdVectorR : kdStep W M r b6a b70 (x6 b48 b83 b7c b24 b78 b20) (kdCompare b78 b20 b70 W M e))
+    (kdOrdinaryR : kdStep W M r b70 b72 (x2 b75 b1b) (kdJne b72 b8d W M e))
+    (kdAlR : kdStep W M r b72 b74 (x2 bb0 b20) (kdAl W M e))
+    (kdEoiR : kdStep W M r b74 b76 (x2 be6 b20) (kdEoi W M e out))
+    (kdCsR : kdStep W M r b76 b7f (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (kdCompare b90 b08 b7f W M e))
+    (kdUserR : kdStep W M r b7f b81 (x2 b75 b0c) (kdJne b81 b8d W M e))
+    (kdIncR : kdStep W M r b81 b88 (x7 b48 bff b05 b98 bcb b06 b00) (kdInc W M e))
+    (kdWakeR : kdStep W M r b88 b8d (x5 be9 bed b00 b00 b00) (kdWake W M e))
+    (kdLoadcR : kdStep W M r b8d b92 (x5 b4c b8b b64 b24 b78) (kdLoadSlot b0c b78 b92 W M e put))
+    (kdSysR : kdStep W M r b92 b98 (x6 b48 b83 b7c b24 b70 b0f) (kdCompare b70 b0f b98 W M e))
+    (kdKeepR : kdStep W M r b98 b9a (x2 b75 b03) (kdJne b9a b9d W M e))
+    (kdClearR : kdStep W M r b9a b9d (x3 b45 b31 be4) (kdClear W M e put))
+    (kdLoaddR : kdStep W M r b9d ba5 (x8 b4c b8b bac b24 b88 b00 b00 b00) (kdLoadSlot b0d b88 ba5 W M e put))
+    (kdLoadeR : kdStep W M r ba5 bad (x8 b4c b8b bb4 b24 ba0 b00 b00 b00) (kdLoadSlot b0e ba0 bad W M e put))
+    (kdLoadfR : kdStep W M r bad bb5 (x8 b4c b8b bbc b24 b98 b00 b00 b00) (kdLoadSlot b0f b98 bb5 W M e put))
+    (kdArgR : kdStep W M r bb5 bb8 (x3 b48 b89 be7) (kdArg W M e)) =>
+      (kdVectorR (xJoin (x2 b75 b1b) (xJoin (x2 bb0 b20) (xJoin (x2 be6 b20) (xJoin (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (xJoin (x2 b75 b0c) (xJoin (x7 b48 bff b05 b98 bcb b06 b00) (xJoin (x5 be9 bed b00 b00 b00) xEmpty))))))) (kdJne b72 b8d W M e (kdAl W M e (kdEoi W M e out (kdCompare b90 b08 b7f W M e (kdJne b81 b8d W M e (kdInc W M e (kdWake W M e (kdEnd W M))))))))
+      (kdOrdinaryR (xJoin (x2 bb0 b20) (xJoin (x2 be6 b20) (xJoin (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (xJoin (x2 b75 b0c) (xJoin (x7 b48 bff b05 b98 bcb b06 b00) (xJoin (x5 be9 bed b00 b00 b00) xEmpty)))))) (kdAl W M e (kdEoi W M e out (kdCompare b90 b08 b7f W M e (kdJne b81 b8d W M e (kdInc W M e (kdWake W M e (kdEnd W M)))))))
+      (kdAlR (xJoin (x2 be6 b20) (xJoin (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (xJoin (x2 b75 b0c) (xJoin (x7 b48 bff b05 b98 bcb b06 b00) (xJoin (x5 be9 bed b00 b00 b00) xEmpty))))) (kdEoi W M e out (kdCompare b90 b08 b7f W M e (kdJne b81 b8d W M e (kdInc W M e (kdWake W M e (kdEnd W M))))))
+      (kdEoiR (xJoin (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (xJoin (x2 b75 b0c) (xJoin (x7 b48 bff b05 b98 bcb b06 b00) (xJoin (x5 be9 bed b00 b00 b00) xEmpty)))) (kdCompare b90 b08 b7f W M e (kdJne b81 b8d W M e (kdInc W M e (kdWake W M e (kdEnd W M)))))
+      (kdCsR (xJoin (x2 b75 b0c) (xJoin (x7 b48 bff b05 b98 bcb b06 b00) (xJoin (x5 be9 bed b00 b00 b00) xEmpty))) (kdJne b81 b8d W M e (kdInc W M e (kdWake W M e (kdEnd W M))))
+      (kdUserR (xJoin (x7 b48 bff b05 b98 bcb b06 b00) (xJoin (x5 be9 bed b00 b00 b00) xEmpty)) (kdInc W M e (kdWake W M e (kdEnd W M)))
+      (kdIncR (xJoin (x5 be9 bed b00 b00 b00) xEmpty) (kdWake W M e (kdEnd W M))
+      (kdWakeR xEmpty (kdEnd W M)
+      endb8d))))))))))
+
+def kdDispatchOp (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : KOp W M := (kdLoadSlot b0c b78 b92 W M e put (kdCompare b70 b0f b98 W M e (kdJne b9a b9d W M e (kdClear W M e put (kdEnd W M)))))
+
+theorem kdDispatchReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    KReady W M (kdDecode W M e get put out) e entrybootDispatch xId xId (kdDispatchOp W M e get put out) :=
+  kUncut W M (kdDecode W M e get put out) e entrybootDispatch (kdDispatchOp W M e get put out)
+    (fun (P : Prop) (use : forall (start : XByte), (kdAt W M e get put out start entrybootDispatch (kdDispatchOp W M e get put out)) -> P) =>
+    use b8d (fun (r : XByte -> KDecode W M)
+    (endb8d : r b8d xEmpty (kdEnd W M))
+    (endb9d : r b9d xEmpty (kdEnd W M))
+    (endbb8 : r bb8 xEmpty (kdEnd W M))
+    (kdVectorR : kdStep W M r b6a b70 (x6 b48 b83 b7c b24 b78 b20) (kdCompare b78 b20 b70 W M e))
+    (kdOrdinaryR : kdStep W M r b70 b72 (x2 b75 b1b) (kdJne b72 b8d W M e))
+    (kdAlR : kdStep W M r b72 b74 (x2 bb0 b20) (kdAl W M e))
+    (kdEoiR : kdStep W M r b74 b76 (x2 be6 b20) (kdEoi W M e out))
+    (kdCsR : kdStep W M r b76 b7f (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (kdCompare b90 b08 b7f W M e))
+    (kdUserR : kdStep W M r b7f b81 (x2 b75 b0c) (kdJne b81 b8d W M e))
+    (kdIncR : kdStep W M r b81 b88 (x7 b48 bff b05 b98 bcb b06 b00) (kdInc W M e))
+    (kdWakeR : kdStep W M r b88 b8d (x5 be9 bed b00 b00 b00) (kdWake W M e))
+    (kdLoadcR : kdStep W M r b8d b92 (x5 b4c b8b b64 b24 b78) (kdLoadSlot b0c b78 b92 W M e put))
+    (kdSysR : kdStep W M r b92 b98 (x6 b48 b83 b7c b24 b70 b0f) (kdCompare b70 b0f b98 W M e))
+    (kdKeepR : kdStep W M r b98 b9a (x2 b75 b03) (kdJne b9a b9d W M e))
+    (kdClearR : kdStep W M r b9a b9d (x3 b45 b31 be4) (kdClear W M e put))
+    (kdLoaddR : kdStep W M r b9d ba5 (x8 b4c b8b bac b24 b88 b00 b00 b00) (kdLoadSlot b0d b88 ba5 W M e put))
+    (kdLoadeR : kdStep W M r ba5 bad (x8 b4c b8b bb4 b24 ba0 b00 b00 b00) (kdLoadSlot b0e ba0 bad W M e put))
+    (kdLoadfR : kdStep W M r bad bb5 (x8 b4c b8b bbc b24 b98 b00 b00 b00) (kdLoadSlot b0f b98 bb5 W M e put))
+    (kdArgR : kdStep W M r bb5 bb8 (x3 b48 b89 be7) (kdArg W M e)) =>
+      (kdLoadcR (xJoin (x6 b48 b83 b7c b24 b70 b0f) (xJoin (x2 b75 b03) (xJoin (x3 b45 b31 be4) xEmpty))) (kdCompare b70 b0f b98 W M e (kdJne b9a b9d W M e (kdClear W M e put (kdEnd W M))))
+      (kdSysR (xJoin (x2 b75 b03) (xJoin (x3 b45 b31 be4) xEmpty)) (kdJne b9a b9d W M e (kdClear W M e put (kdEnd W M)))
+      (kdKeepR (xJoin (x3 b45 b31 be4) xEmpty) (kdClear W M e put (kdEnd W M))
+      (kdClearR xEmpty (kdEnd W M)
+      endb9d))))))
+
+def kdSnapshotOp (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) : KOp W M := (kdLoadSlot b0d b88 ba5 W M e put (kdLoadSlot b0e ba0 bad W M e put (kdLoadSlot b0f b98 bb5 W M e put (kdArg W M e (kdEnd W M)))))
+
+theorem kdSnapshotReady (W M : Type1) (e : XEnv W M XTest) (get : KGet W M) (put : KPut W M) (out : XByte -> M -> W -> M) :
+    KReady W M (kdDecode W M e get put out) e entrybootSnapshot xId xId (kdSnapshotOp W M e get put out) :=
+  kUncut W M (kdDecode W M e get put out) e entrybootSnapshot (kdSnapshotOp W M e get put out)
+    (fun (P : Prop) (use : forall (start : XByte), (kdAt W M e get put out start entrybootSnapshot (kdSnapshotOp W M e get put out)) -> P) =>
+    use b9d (fun (r : XByte -> KDecode W M)
+    (endb8d : r b8d xEmpty (kdEnd W M))
+    (endb9d : r b9d xEmpty (kdEnd W M))
+    (endbb8 : r bb8 xEmpty (kdEnd W M))
+    (kdVectorR : kdStep W M r b6a b70 (x6 b48 b83 b7c b24 b78 b20) (kdCompare b78 b20 b70 W M e))
+    (kdOrdinaryR : kdStep W M r b70 b72 (x2 b75 b1b) (kdJne b72 b8d W M e))
+    (kdAlR : kdStep W M r b72 b74 (x2 bb0 b20) (kdAl W M e))
+    (kdEoiR : kdStep W M r b74 b76 (x2 be6 b20) (kdEoi W M e out))
+    (kdCsR : kdStep W M r b76 b7f (x9 b48 b83 bbc b24 b90 b00 b00 b00 b08) (kdCompare b90 b08 b7f W M e))
+    (kdUserR : kdStep W M r b7f b81 (x2 b75 b0c) (kdJne b81 b8d W M e))
+    (kdIncR : kdStep W M r b81 b88 (x7 b48 bff b05 b98 bcb b06 b00) (kdInc W M e))
+    (kdWakeR : kdStep W M r b88 b8d (x5 be9 bed b00 b00 b00) (kdWake W M e))
+    (kdLoadcR : kdStep W M r b8d b92 (x5 b4c b8b b64 b24 b78) (kdLoadSlot b0c b78 b92 W M e put))
+    (kdSysR : kdStep W M r b92 b98 (x6 b48 b83 b7c b24 b70 b0f) (kdCompare b70 b0f b98 W M e))
+    (kdKeepR : kdStep W M r b98 b9a (x2 b75 b03) (kdJne b9a b9d W M e))
+    (kdClearR : kdStep W M r b9a b9d (x3 b45 b31 be4) (kdClear W M e put))
+    (kdLoaddR : kdStep W M r b9d ba5 (x8 b4c b8b bac b24 b88 b00 b00 b00) (kdLoadSlot b0d b88 ba5 W M e put))
+    (kdLoadeR : kdStep W M r ba5 bad (x8 b4c b8b bb4 b24 ba0 b00 b00 b00) (kdLoadSlot b0e ba0 bad W M e put))
+    (kdLoadfR : kdStep W M r bad bb5 (x8 b4c b8b bbc b24 b98 b00 b00 b00) (kdLoadSlot b0f b98 bb5 W M e put))
+    (kdArgR : kdStep W M r bb5 bb8 (x3 b48 b89 be7) (kdArg W M e)) =>
+      (kdLoaddR (xJoin (x8 b4c b8b bb4 b24 ba0 b00 b00 b00) (xJoin (x8 b4c b8b bbc b24 b98 b00 b00 b00) (xJoin (x3 b48 b89 be7) xEmpty))) (kdLoadSlot b0e ba0 bad W M e put (kdLoadSlot b0f b98 bb5 W M e put (kdArg W M e (kdEnd W M))))
+      (kdLoadeR (xJoin (x8 b4c b8b bbc b24 b98 b00 b00 b00) (xJoin (x3 b48 b89 be7) xEmpty)) (kdLoadSlot b0f b98 bb5 W M e put (kdArg W M e (kdEnd W M)))
+      (kdLoadfR (xJoin (x3 b48 b89 be7) xEmpty) (kdArg W M e (kdEnd W M))
+      (kdArgR xEmpty (kdEnd W M)
+      endbb8))))))

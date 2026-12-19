@@ -1,0 +1,67 @@
+import Gate
+import LiveView
+import StringServices
+
+# StringServices access, DF and iteration assumptions apply. RET uses final
+# memory. Returned flags are dead placeholders, not postconditions.
+def ksLift (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) (p : RsStep) : KOp W M :=
+  fun (k : XOut W M XTest) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+    p W M XTest e times (fun (ram : M) (stack target a d s t c : W) =>
+      k ram bp stack target a d s t c r8 r9 xFalse xFalse) m sp ax di si dx cx (zf XTest)
+
+def ksDecode (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) : KDecode W M :=
+  fun (b : XTape) (u : KOp W M) => forall (P : KOp W M -> Prop),
+    (forall (p : RsStep), RsRun b p -> P (ksLift W M e times p)) -> P u
+
+theorem ksWitness (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W)
+    (b : XTape) (p : RsStep) (h : RsRun b p) : ksDecode W M e times b (ksLift W M e times p) :=
+  fun (P : KOp W M -> Prop) (use : forall (q : RsStep), RsRun b q -> P (ksLift W M e times q)) => use p h
+
+# Only for a guarded positive count with more implementing count minus one.
+def ksPositive (W : Type1) (more : RsTimes W) : RsTimes W :=
+  fun (w : W) (T : Type1) (step : T -> T) (x : T) => step (more w T step x)
+
+theorem ksFill (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    KReady W M (ksDecode W M e times) e entrykFill xArg3 xDrop
+      (kAfter W M e (ksLift W M e times rsFillEffect) xDrop) :=
+  kSeal W M (ksDecode W M e times) e entrykFill xArg3 xDrop
+    (ksLift W M e times rsFillEffect)
+    (ksWitness W M e times entrykFill rsFillEffect rsFill) xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) =>
+      xTrivial W M ((kAfter W M e (ksLift W M e times rsFillEffect) xDrop) k))
+
+theorem ksCopy (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    KReady W M (ksDecode W M e times) e entrykCopy xArg3 xDrop
+      (kAfter W M e (ksLift W M e times rsCopyEffect) xDrop) :=
+  kSeal W M (ksDecode W M e times) e entrykCopy xArg3 xDrop
+    (ksLift W M e times rsCopyEffect)
+    (ksWitness W M e times entrykCopy rsCopyEffect rsCopy) xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) =>
+      xTrivial W M ((kAfter W M e (ksLift W M e times rsCopyEffect) xDrop) k))
+
+theorem ksSetWords (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    KReady W M (ksDecode W M e times) e entrykSetWords xArg3 xDrop
+      (kAfter W M e (ksLift W M e times rsSetWordsEffect) xDrop) :=
+  kSeal W M (ksDecode W M e times) e entrykSetWords xArg3 xDrop
+    (ksLift W M e times rsSetWordsEffect)
+    (ksWitness W M e times entrykSetWords rsSetWordsEffect rsSetWords) xVisibleDrop
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) =>
+      xTrivial W M ((kAfter W M e (ksLift W M e times rsSetWordsEffect) xDrop) k))
+
+theorem ksPrefix (W M : Type1) (e : XEnv W M XTest) (times : RsTimes W) :
+    KReady W M (ksDecode W M e times) e (xJoin entrykPrefix entrykPrefixDone) xId xKeep
+      (kAfter W M e (ksLift W M e times rsPrefixEffect) xKeep) :=
+  kSeal W M (ksDecode W M e times) e (xJoin entrykPrefix entrykPrefixDone) xId xKeep
+    (ksLift W M e times rsPrefixEffect)
+    (ksWitness W M e times (xJoin entrykPrefix entrykPrefixDone) rsPrefixEffect rsPrefix) xVisibleKeep
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) =>
+      xTrivial W M ((kAfter W M e (ksLift W M e times rsPrefixEffect) xKeep) k))
+
+theorem ksPrefixPositive (W M : Type1) (e : XEnv W M XTest) (more : RsTimes W) :
+    KReady W M (ksDecode W M e (ksPositive W more)) e (xJoin entrykPrefix entrykPrefixDone) xArg3 xKeep
+      (kAfter W M e (ksLift W M e (ksPositive W more) rsPrefixEffect) xKeep) :=
+  kSeal W M (ksDecode W M e (ksPositive W more)) e (xJoin entrykPrefix entrykPrefixDone) xArg3 xKeep
+    (ksLift W M e (ksPositive W more) rsPrefixEffect)
+    (ksWitness W M e (ksPositive W more) (xJoin entrykPrefix entrykPrefixDone) rsPrefixEffect rsPrefix) xVisibleKeep
+    (fun (v : XEnv W M XTest) (k : XOut W M XTest) =>
+      xTrivial W M ((kAfter W M e (ksLift W M e (ksPositive W more) rsPrefixEffect) xKeep) k))

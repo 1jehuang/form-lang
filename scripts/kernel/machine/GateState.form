@@ -1,0 +1,31 @@
+import Gate
+import LiveView
+
+# Privileged code uses the same M as generated code. In addition to
+# byte-addressed RAM it includes the device/event history and hidden
+# state: b03 RBX, b0a..b0f R10..15, b10 IF, b11 DF. Supply get/put for
+# this product. Writes to ordinary RAM must not change the hidden fields.
+def KGet (W M : Type1) : Type1 := XByte -> M -> W
+def KPut (W M : Type1) : Type1 := XByte -> M -> W -> M
+
+def kLit (W M : Type1) (e : XEnv W M XTest) : XTape -> W := xLit W M XTest e
+def kAdd (W M : Type1) (e : XEnv W M XTest) : W -> W -> W := xAlu W M XTest e b01
+def kSub (W M : Type1) (e : XEnv W M XTest) : W -> W -> W := xAlu W M XTest e b02
+def kLoad (W M : Type1) (e : XEnv W M XTest) : M -> W -> W := xRd W M XTest e b08
+def kStore (W M : Type1) (e : XEnv W M XTest) : M -> W -> W -> M := xWr W M XTest e b08
+def kDown (W M : Type1) (e : XEnv W M XTest) (sp : W) : W := kSub W M e sp (kLit W M e xEight)
+def kUp (W M : Type1) (e : XEnv W M XTest) (sp : W) : W := kAdd W M e sp (kLit W M e xEight)
+def kAddr (W M : Type1) (e : XEnv W M XTest) (lo hi : XByte) : W :=
+  kLit W M e (x8 lo hi b10 b00 b00 b00 b00 b00)
+def kSlot (W M : Type1) (e : XEnv W M XTest) (sp : W) (off : XByte) : W :=
+  kAdd W M e sp (kLit W M e (x8 off b00 b00 b00 b00 b00 b00 b00))
+
+# Validation selects SYSRET vs IRET through the carry flag; it must survive
+# a boundary even though the register image about to be reloaded need not.
+def kCF : XStep := fun (W M O : Type1) (e : XEnv W M O) (k : XOut W M O)
+    (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+  let z := xLit W M O e xZero; k m bp sp pc z z z z z z z cf xFalse
+
+theorem kVisibleCF : XVisible kCF := xVisibleId
+theorem kFeedsCF : XFeeds kCF kCF := xFeedsId kCF
+theorem kCFDrop : XFeeds kCF xDrop := xFeedsId xDrop

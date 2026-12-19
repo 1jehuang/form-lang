@@ -25,10 +25,6 @@ case $kind in
     [[ $inventory == "2:${digest%% *} $roots" && -n $roots ]] || {
       echo 'machine input: supervisor inventory or architecture pin mismatch' >&2; exit 1;
     }
-    # Include local boot and service executions, not just fixed byte slices.
-    "$form" --check "$work/RawProofs.form" >"$work/raw.log" || {
-      tail -6 "$work/raw.log" >&2; exit 1;
-    }
     set -- "$1" "${roots// /,}"
     ;;
   port) kernel=0; [[ $# == 1 ]]; src=$src/..; set -- "$1" PortCode ;;
@@ -57,7 +53,7 @@ done
 # Split below the host source limit. Each independent chunk must return
 # exactly one checked theorem for every requested row, in order.
 awk -v dir="$work" -v kernel="$kernel" '
-  !/^theorem Bound[0-9]+ : (XReady|EntryMatch) / || length($0)>110000 {exit 1}
+  !/^theorem Bound[0-9]+ : (XReady|EntryMatch|EntryAt) / || length($0)>110000 {exit 1}
   {
     if (!out || bytes + length($0) > 117000) {
       if (out) close(out)
@@ -72,7 +68,7 @@ awk -v dir="$work" -v kernel="$kernel" '
       print "import " name > group
       out=dir "/" name ".form"
       print "import MachineRows" > out
-      if (kernel) print "import DescriptorBytes" > out
+      if (kernel) print "import DescriptorBytes\nimport GatePC" > out
       bytes=0
     }
     $2="Bound" NR
@@ -103,6 +99,27 @@ for part in "$work"/Bundle*.form; do
   if (( ${#pids[@]} == 4 )); then join; fi
 done
 join
+# Requiring the precise exported theorem names also rejects a deleted
+# import or an empty but syntactically valid module. Independent roots
+# bound the native parser's peak size; every root is mandatory.
+closure() {
+  local root=$1 name
+  shift
+  prove "$work/$root.form"
+  for name; do
+    if ! grep -Fxq "checked $name by term" "$work/$root.form.log"; then
+      echo "incomplete machine evidence: $root.$name" >&2
+      return 1
+    fi
+  done
+}
+if (( kernel )); then
+  closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy
+  closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
+    kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect
+  closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
+    kInstalled kExecute kReset kRunning kFromBoot
+fi
 awk -v n="$(cat "$work/expected")" '
   $1=="checked" && $2~/^Bound[0-9]+$/ {
     count++

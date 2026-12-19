@@ -1,0 +1,73 @@
+import GateRun
+import TraceFetch
+
+def KMSpan (W : Type1) (win : W -> Prop) (inc : W -> W) (p : W) (b : XTape) : Prop :=
+  b (W -> Prop) (fun (a : XByte) (k : W -> Prop) (q : W) => XPairP (win q) (k (inc q)))
+    (fun (q : W) => forall (R : Prop), R -> R) p
+
+def KMTransfer (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M) (m : M) (b : XTape) : Prop :=
+  forall (p : W), KMSpan W win inc p b -> XLoaded W M byte inc image p b -> XLoaded W M byte inc m p b
+
+theorem KMRead (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M) (m : M)
+    (same : forall (q : W), win q -> XSameByte (byte m q) (byte image q))
+    (b : XTape) (finite : XFiniteTape b) : KMTransfer W M byte inc win image m b :=
+  finite (KMTransfer W M byte inc win image m)
+    (fun (p : W) (span : KMSpan W win inc p xEmpty) (h : XLoaded W M byte inc image p xEmpty) => h)
+    (fun (a : XByte) (t : XTape) (ih : KMTransfer W M byte inc win image m t) (p : W)
+      (span : KMSpan W win inc p (xJoin (x1 a) t)) (h : XLoaded W M byte inc image p (xJoin (x1 a) t))
+      (R : Prop) (k : XSameByte (byte m p) a -> XLoaded W M byte inc m (inc p) t -> R) =>
+      span R (fun (w : win p) (tail : KMSpan W win inc (inc p) t) =>
+        h R (fun (eq : XSameByte (byte image p) a) (rest : XLoaded W M byte inc image (inc p) t) =>
+          k (fun (P : XByte -> Prop) (u : P (byte m p)) => eq P (same p w P u)) (ih (inc p) tail rest))))
+
+# The image names a version. Only bytes are frozen, not the environment.
+def KMFetch (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : XFetch W M :=
+  fun (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) =>
+    XPairP (XFiniteTape b) (XPairP (KMSpan W win inc pc b)
+      (xFetch W M byte inc (fun (ignored : M) => env m) image pc b n e))
+
+def KMFixed (W M : Type1) (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (s : XState W M) : Prop :=
+  forall (m : M) (pc : W), XLocated W M s m pc -> forall (q : W), win q -> XSameByte (byte m q) (byte image q)
+
+# Every enabled local update keeps the window equal to its immediate predecessor.
+def KMKeeps (W M : Type1) (byte : M -> W -> XByte) (win : W -> Prop) (fetch : XFetch W M) (db : KSites W M) : Prop :=
+  forall (s : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (l i o : XStep) (p : KOp W M), XLocated W M s m pc -> fetch m pc b n e -> db m pc b n e i o p ->
+    XFeeds l i -> KMFixed W M byte win m (kRun W M p s)
+
+def KMGuard (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (db : KSites W M) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) => KMFixed W M byte win image s -> KSource W M (xFetch W M byte inc env) db v l s z last t h
+
+theorem KMPrefix (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (db : KSites W M)
+    (keep : KMKeeps W M byte win (KMFetch W M byte inc win image env) db) (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (path : KSource W M (KMFetch W M byte inc win image env) db v l s z last t h) : KMGuard W M byte inc win image env db v l s z last t h :=
+  path (KMGuard W M byte inc win image env db)
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M) (start : KMFixed W M byte win image s) =>
+      kSeed W M (xFetch W M byte inc env) db v l s)
+    (fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (i o : XStep) (p : KOp W M) (rest : XVisits W) (loc : XLocated W M s m pc)
+      (f : KMFetch W M byte inc win image env m pc b n e) (site : db m pc b n e i o p) (abi : XFeeds l i)
+      (ih : KMGuard W M byte inc win image env db e o (kRun W M p s) z last t rest) (start : KMFixed W M byte win image s) =>
+      kAdvance W M (xFetch W M byte inc env) db v l s z last t m pc b n e i o p rest loc
+        (fun (R : Prop) (k : XLoaded W M byte inc m pc b ->
+            (forall (P : W -> XEnv W M XTest -> Prop), P (xEnd W inc pc b) (env m pc b) -> P n e) -> R) =>
+          f R (fun (finite : XFiniteTape b) (pair : XPairP (KMSpan W win inc pc b)
+              (xFetch W M byte inc (fun (ignored : M) => env m) image pc b n e)) =>
+            pair R (fun (span : KMSpan W win inc pc b)
+                (read : xFetch W M byte inc (fun (ignored : M) => env m) image pc b n e) =>
+              read R (fun (loaded : XLoaded W M byte inc image pc b) =>
+                k (KMRead W M byte inc win image m (start m pc loc) b finite pc span loaded))))) site abi
+        (ih (fun (u : M) (r : W) (at : XLocated W M (kRun W M p s) u r) (q : W) (w : win q)
+            (P : XByte -> Prop) (x : P (byte u q)) =>
+          start m pc loc q w P (keep s m pc b n e l i o p loc f site abi u r at q w P x))))
+
+theorem KMExecute (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (db : KSites W M) (cpu : KISA W M) (checked : KGood W M cpu db)
+    (keep : KMKeeps W M byte win (KMFetch W M byte inc win image env) db)
+    (v : XEnv W M XTest) (s : XState W M) (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (start : KMFixed W M byte win image s) (path : KSource W M (KMFetch W M byte inc win image env) db v xId s z last t h) :
+    KReaches W M cpu (xFetch W M byte inc env) s z last t h :=
+  kExecute W M cpu (xFetch W M byte inc env) db checked v s z last t h
+    (KMPrefix W M byte inc win image env db keep v xId s z last t h path start)
