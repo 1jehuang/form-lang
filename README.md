@@ -17,13 +17,15 @@ Form is a systems programming language for writing low-level code and mathematic
 
 **In Form, the abstraction is a proof.** You choose the registers, memory accesses and branches. Once you prove that [four instructions implement a snapshot](#what-does-a-snapshot-cost) in a memory model, you can reason about snapshots instead of registers. That abstraction adds no instructions to the program.
 
-**Form 0.4.0 requires a proof linked to executable input by default.** A theorem can refer directly to the normalized source (`@source`), Form instructions (`@image`) and RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). Change the code, and Form checks the proof against the new code. If the proof no longer holds, the build fails.
+**Form 0.5.0 requires a proof linked to executable input by default.** A theorem can refer directly to the normalized source (`@source`), Form instructions (`@image`) and RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). Change the code, and Form checks the proof against the new code. If the proof no longer holds, the build fails.
 
 The compiler’s main job is to check the mathematics. Most `.form` files in the [library](FormLang/) contain only definitions and proofs, with no binary to emit. When you do build an executable, Form translates your code without an optimization pass and erases the proofs.
 
 ## Quickstart
 
-This checkout also has a local runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects); its compiler digest differs from the tagged kit. On **Linux x86-64**, use a trusted Form 0.4.0 checkout or the matching development kit and `SHA256SUMS`. For the kit, run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+This private checkout builds an unpublished **Form 0.5.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). Try `./form --check examples/dialogue.form` to check a proof about a [branching protocol indexed by its start and end states](docs/FORM-LANGUAGE.md#indexed-church-data).
+
+The private release `v0.4.0` has the same proof requirement but lacks `--base arg3` and the new proof syntax. Its compiler digest differs from this checkout. On **Linux x86-64**, use a trusted checkout or the private 0.4.0 development kit and `SHA256SUMS`. For the kit, run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
 
 Here’s a program and a proof about it:
 

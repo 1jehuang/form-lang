@@ -16,7 +16,7 @@ bare-metal RV64 ELF respectively.
 
 ## What Form accepts
 
-Form 0.4.0 checks declaration-only libraries as before. `--check` still
+Form 0.5.0 checks declaration-only libraries as before. `--check` still
 requires a declaration. For executable input, ordinary modes (including
 `--check`) require one of these links by default:
 
@@ -51,10 +51,14 @@ of the checkers, the CPU, or the assembler and linker used after `--assembly`.
 
 ## Language version and release
 
-Beside `form-0.4.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+This guide covers the unpublished local kit. The private `v0.4.0` release
+has the same proof defaults but not the new syntax or `--base arg3`.
+
+Beside `form-0.5.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.4.0. This local build also supports a
-third-argument memory base for x86-64 leaves. For example:
+`./form --version` reports Form 0.5.0. This version adds indexed Church
+data, result-driven inference and scoped `assumption` to the proof language.
+The explicit third-argument memory base for x86-64 leaves is also new:
 
 ```sh
 printf 'R 16 0\n' > Read.form
@@ -70,6 +74,25 @@ certification. Pin the compiler independently. `REVISION` identifies the
 manifest. Before 1.0, new features and incompatible grammar, proof or ABI
 changes bump the minor version. Compatible fixes bump the patch version.
 Released bytes are never replaced.
+
+## Compose indexed proofs
+
+Save this as `Walk.form` and run `./form --check Walk.form`:
+
+```text
+inductive Walk (S : Type) : S -> S -> Type1 where
+  | stay (i : S) : Walk S i i
+  | step (i j k : S) (tail : Walk S j k) : Walk S i k
+theorem stays {S : Type} {i : S} : Walk_valid S i i (Walk_stay S i) :=
+  Walk_valid_stay S i
+theorem once (S : Type) (i j : S) :
+    Walk_valid S i j (Walk_step S i j j (Walk_stay S j)) :=
+  Walk_valid_step S i j j (Walk_stay S j) stays
+```
+
+`stays` needs no arguments here. The expected validity proof for the tail
+determines both `S` and `j`. Replace the final `stays` with `(@stays S i)`
+to see why the state matters. These declarations generate no program code.
 
 ## Break one proof
 

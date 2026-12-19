@@ -161,14 +161,16 @@ def build(d):
 def kernel_build(d):
     # Use the real pinned supervisor builder in a private tree. Do not
     # replace the developer's .lake/serverless publications or reuse an
-    # unchecked launcher. Only trusted .form inputs and a pinned host.
+    # unchecked launcher. Keep the supervisor link check and its pin with
+    # the builder; do not synthesize a pin from the freshly linked ELF.
     root = d / 'guest'
     src = root / 'scripts/kernel'
     src.mkdir(parents=True)
     (root / 'bootstrap').mkdir()
     shutil.copy(FORM, root)
     shutil.copy(ROOT / 'bootstrap/form.sha256', root / 'bootstrap')
-    shutil.copy(hardware.KERNEL / 'build.sh', src)
+    for name in ('build.sh', 'check-link.sh', 'linked.sha256'):
+        shutil.copy(hardware.KERNEL / name, src)
     for path in hardware.KERNEL.glob('*.form'):
         shutil.copyfile(path, src / path.name)
     run(root, 'bash', 'scripts/kernel/build.sh', 'form-kernel', timeout=420)

@@ -69,10 +69,12 @@ private theorem ordered_headers {rs : List Row} {prev : Nat} (h : Ordered prev r
         ih,List.take_succ_cons,digit valid.first,digit valid.second,digit valid.third]
       rfl
 
--- One closed check, stopping after row 140.
+-- One closed check, stopping after ID 140. IDs 100..126 are the data
+-- templates between the last contiguous diagnostics and the CLI options.
 set_option maxRecDepth 65536 in
 private theorem prefix_headers :
-    headers 108 LinuxSeed.hostText.toList = List.range' 1 97 ++ [99] ++ List.range' 131 10 := by
+    headers 135 LinuxSeed.hostText.toList =
+      List.range' 1 97 ++ List.range' 99 28 ++ List.range' 131 10 := by
   rw [LinuxSeed.hostText,String.toList_ofList]
   decide +kernel
 
@@ -100,9 +102,9 @@ theorem Indexed.error {m : Mem} {t : St} (idx : Indexed m t) {id : Nat}
   obtain ⟨rs,h,done⟩ := idx.layout
   have ids := prefix_headers
   rw [chars (s := LinuxSeed.hostText) h,ordered_headers h.ordered] at ids
-  have hit : id ∈ (rs.take 108).map Row.id := by
+  have hit : id ∈ (rs.take 135).map Row.id := by
     rw [ids]
-    simp only [List.mem_append,List.mem_singleton,List.mem_range'_1]
+    simp only [List.mem_append,List.mem_range'_1]
     omega
   obtain ⟨r,mem,rfl⟩ := List.mem_map.mp hit
   exact row_literal h done (List.mem_of_mem_take mem)

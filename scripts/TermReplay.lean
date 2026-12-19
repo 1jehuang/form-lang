@@ -366,6 +366,13 @@ private def expose? (env : Environment) (extraBeta : Nat) (e : Expr) (fuel : Nat
       return (c, t.getAppArgs)
     if let some b := compareLit? env t then return ← expose? env extraBeta b fuel
     if let some body := delta? env head then return ← expose? env extraBeta (mkAppN body t.getAppArgs) fuel
+  -- A projection may need a record built by matching on an opaque pair.
+  -- Product eta exposes the original minor with *both* fields supplied,
+  -- without evaluating the pair. Spend one of the existing retry steps.
+  if extraBeta > 0 && t.isAppOfArity ``Prod.rec 5 then
+    let obj := t.appArg!
+    let value := mkApp2 t.appFn!.appArg! (.proj ``Prod 0 obj) (.proj ``Prod 1 obj)
+    return ← expose? env (extraBeta-1) value fuel
   let step ← reduceCase? env t fun s => expose? env extraBeta s (fuel/2)
   expose? env extraBeta step (fuel/2)
 

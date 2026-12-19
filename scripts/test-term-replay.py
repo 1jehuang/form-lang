@@ -293,6 +293,8 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KReadyProgressScan',
               'FormLang.Sys.KBitset',
               'FormLang.Sys.KServiceDeviceImage',
+              # Project the next count through a match on an opaque pair.
+              'FormLang.Sys.KResidentOffer',
               # Require every theorem, including the loop, frame and exact-cost
               # witnesses for these kernel leaves and both boot plan families.
               'FormLang.Sys.KScrub',
@@ -1184,7 +1186,8 @@ def hosted(work, modules):
             'Leaves', 'LeafGuard', 'LeafResults', 'LeafProbe', 'RunLaw', 'Routes', 'RouteLaw'} <= {p.stem for p in kernel}:
         raise ValueError('missing system proof roots')
     roots = [LIBRARY/'Equality.form', *(LIBRARY/f'{n}.form' for n in sorted(HOSTED)),
-             native.ROOT/'examples/conversion.form', *kernel, native.ROOT/'scripts/LevelLaw.form',
+             native.ROOT/'examples/conversion.form', native.ROOT/'examples/dialogue.form',
+             *kernel, native.ROOT/'scripts/LevelLaw.form',
              LIBRARY/'XpsBounds.form', *migrated(work)]
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         results = [emitted(path, Path(tmp)/f'raw{i}', unverified=path in fixtures)

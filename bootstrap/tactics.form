@@ -4,9 +4,8 @@
 # Each prefix is optional/repeatable. apply supplies one final argument.
 # Assertions are typed lambda applications (not definitional lets).
 # Plain first intro h k; infers complete Pi groups and outer arrows.
-# Bare assumption matches the last inferred atomic domain or a trailing
-# header (h : P) : P with atomic P.
-# Only terminal tauto searches and generates fresh names. The ordinary term
+# Terminal assumption matches visible binders against a syntactic goal.
+# Only terminal tauto generates fresh names. The ordinary term
 # parser and kernel must still accept all binders, types and proof terms.
 registers p end out depth ch split start key mode a z b cut sp i j goal last t ctx node q heap
 [75] = 736
@@ -19,8 +18,10 @@ if end > 18612226 goto halt
 if out < 800000 goto halt
 if out >= [14503] goto halt
 if [14503] > 1586434 goto halt
-q = 0
-sp = 2100000
+# Leave the induction lexer and local matching tables below the stack.
+ctx = 0
+heap = 0
+sp = 2300000
 depth = 0
 split = 0
 # Validate the complete line even when returning an unchanged declaration.
@@ -61,6 +62,7 @@ if [p] != 98 goto copy
 if [p + 1] != 121 goto copy
 if [p + 2] != 32 goto copy
 z = split + 2
+q = out + z - a
 p = p + 3
 mode = 1
 goto copy
@@ -242,7 +244,7 @@ arrow:
 out = out + 3
 goto command
 unwind:
-if sp == 2100000 goto done
+if sp == 2300000 goto done
 sp = sp - 2
 if out >= [14503] goto halt
 [out] = 41
@@ -269,10 +271,6 @@ if p != start + 5 goto halt
 goto tauto
 assumption:
 if key == 31343868527 goto tauto_word
-if sp == 2100000 goto bare
-if sp != 2100002 goto halt
-if q == 0 goto halt
-bare:
 if p != start + 10 goto halt
 if [start] != 97 goto halt
 if [start + 1] != 115 goto halt
@@ -289,15 +287,9 @@ if p == end goto header
 if [p] != 32 goto halt
 p = p + 1
 goto trailing
-# Match the exact suffix (name : atom) : atom before :=, rejecting
-# shadowing of the atom by name. No intervening tactic binders allowed.
+# Keep the constant-space atomic suffix path even for very large headers.
 header:
-if sp == 2100000 goto old_header
-a = ctx
-z = heap
-mode = 5
-goto terminal
-old_header:
+if sp != 2300000 goto locals
 i = split
 trim:
 if i <= [14500] goto halt
@@ -310,34 +302,40 @@ atom:
 if i <= [14500] goto halt
 ch = [i - 1]
 if ch == 32 goto separator
-if ch == 40 goto halt
-if ch == 41 goto halt
+if ch < 48 goto locals
+if ch <= 57 goto atom_more
+if ch < 65 goto locals
+if ch <= 90 goto atom_more
+if ch == 95 goto atom_more
+if ch < 97 goto locals
+if ch > 122 goto locals
+atom_more:
 i = i - 1
 goto atom
 separator:
 goal = i
 if i < [14500] + 4 goto halt
-if [i - 2] != 58 goto halt
-if [i - 3] != 32 goto halt
-if [i - 4] != 41 goto halt
+if [i - 2] != 58 goto locals
+if [i - 3] != 32 goto locals
+if [i - 4] != 41 goto locals
 i = i - 4
 j = last
 match:
 if i <= [14500] goto halt
 i = i - 1
 j = j - 1
-if [i] != [j] goto halt
+if [i] != [j] goto locals
 if j > goal goto match
 if i < [14500] + 4 goto halt
-if [i - 1] != 32 goto halt
-if [i - 2] != 58 goto halt
-if [i - 3] != 32 goto halt
+if [i - 1] != 32 goto locals
+if [i - 2] != 58 goto locals
+if [i - 3] != 32 goto locals
 z = i - 3
 a = z
 binder:
 if a <= [14500] goto halt
 if [a - 1] == 40 goto compare
-if [a - 1] == 32 goto halt
+if [a - 1] == 32 goto locals
 a = a - 1
 goto binder
 compare:
@@ -352,10 +350,247 @@ i = i + 1
 j = j + 1
 if i < z goto shadow
 goto halt
+# Re-lex the emitted header and open prefix, skipping :=. The ordinary
+# lowering has already turned intros into (fun ... => and have/let into
+# ((fun ... =>. Assertion values stay outside the new scope on the stack.
+locals:
+mode = 18
+p = [14502]
+split = q - 2
+cut = q
+end = out
+z = heap
+goto ind_begin
+local_tokens:
+# Bound rescans of nested parentheses and repeated grouped domains.
+ch = 65536
+p = z
+heap = last
+q = goal
+last = q
+goal = ctx
+ctx = 2200000
+t = 2100002
+mode = 0
+# Modes 0 header, 1 inferred intro, 2 assertion, 3 typed intro.
+# At most 8192 rows (name token, domain begin/end) from 2200000.
+# The occurrence bindings at token + 150000 start at 2250000.
+local_group:
+if t >= heap goto halt
+if [t] == 40 goto local_names
+if [t] == 123 goto local_names
+if mode == 0 goto local_result
+if [t] != 61 goto halt
+if [t + 1] != 62 goto halt
+t = t + 2
+if mode == 1 goto local_goal
+goto local_prefix
+local_names:
+a = t + 1
+cut = a
+local_colon:
+if [cut] == 58 goto local_domain
+if [cut] < 2130001 goto halt
+cut = cut + 1
+goto local_colon
+local_domain:
+if cut == a goto halt
+b = cut + 1
+z = b
+depth = 0
+local_scan:
+if z >= heap goto halt
+key = [z]
+if key == 40 goto local_open
+if key == 123 goto local_open
+if key == 41 goto local_close
+if key != 125 goto local_step
+local_close:
+if depth == 0 goto local_end
+depth = depth - 1
+goto local_step
+local_open:
+depth = depth + 1
+local_step:
+z = z + 1
+goto local_scan
+local_end:
+t = z + 1
+goto resolve
+local_result:
+if [t] != 58 goto halt
+if t >= q goto halt
+if goal != 0 goto local_inferred
+goal = t + 1
+t = q
+goto local_goal
+local_inferred:
+# Locate the saved residual span. Resolve it only after binding the
+# inferred lambda, since it can mention the introduced Pi names.
+i = goal
+goal = t + 1
+local_first:
+if goal >= last goto halt
+if [goal + 10000] == i goto local_last
+goal = goal + 1
+goto local_first
+local_last:
+if last <= goal goto halt
+if [last + 19999] == p goto local_intro
+last = last - 1
+goto local_last
+local_intro:
+t = q + 2
+mode = 1
+goto local_group
+local_goal:
+mode = 4
+b = goal
+z = last
+# Record the binding of each identifier at its occurrence. A later
+# binder can hide a proof name or change the meaning of its annotation.
+resolve:
+if b >= z goto halt
+i = b
+resolve_token:
+node = [i]
+if node < 2130001 goto resolve_next
+[i + 150000] = [node + 3]
+resolve_next:
+i = i + 1
+if i < z goto resolve_token
+if mode == 4 goto local_prefix
+local_bind:
+node = [a]
+[node + 3] = ctx
+[ctx] = a
+[ctx + 1] = b
+[ctx + 2] = z
+ctx = ctx + 3
+if mode == 3 goto local_peel
+local_bound:
+a = a + 1
+if a < cut goto local_bind
+goto local_group
+local_prefix:
+if t == heap goto local_search
+if t >= heap goto halt
+if [t] != 40 goto halt
+mode = 3
+t = t + 2
+if [t - 1] != 40 goto local_group
+if t >= heap goto halt
+if [t + 1] == 41 goto local_apply
+mode = 2
+t = t + 1
+goto local_group
+# ((f) where f is a local with a visible arrow. The checker validates
+# its result and the types of all typed introductions and assertions.
+local_apply:
+node = [t]
+if node < 2130001 goto halt
+i = [node + 3]
+if i == 0 goto halt
+goal = [i + 1]
+last = [i + 2]
+t = t + 2
+mode = 7
+goto local_peel
+local_search:
+mode = 5
+local_peel:
+i = goal
+j = last
+# Strip only parentheses enclosing the entire span, on both sides.
+local_outer:
+if i >= j goto halt
+if [i] != 40 goto local_ready
+start = i
+depth = 0
+local_parens:
+if ch == 0 goto halt
+ch = ch - 1
+if start >= j goto halt
+if [start] != 40 goto local_right
+depth = depth + 1
+local_right:
+if [start] != 41 goto local_advance
+depth = depth - 1
+local_advance:
+start = start + 1
+if depth != 0 goto local_parens
+if start != j goto local_ready
+i = i + 1
+j = j - 1
+goto local_outer
+local_ready:
+if mode == 6 goto local_compare
+goal = i
+last = j
+if mode == 5 goto local_candidate
+depth = 0
+local_arrow:
+if ch == 0 goto halt
+ch = ch - 1
+if i + 2 >= j goto halt
+key = [i]
+if key == 40 goto arrow_open
+if key == 41 goto arrow_close
+if depth != 0 goto arrow_step
+if key == 44 goto halt
+if key == 60 goto halt
+if key == 45 goto arrow_found
+goto arrow_step
+arrow_open:
+depth = depth + 1
+goto arrow_step
+arrow_close:
+if depth == 0 goto halt
+depth = depth - 1
+arrow_step:
+i = i + 1
+goto local_arrow
+arrow_found:
+if [i + 1] != 62 goto halt
+if mode == 7 goto apply_goal
+goal = i + 2
+goto local_bound
+apply_goal:
+last = i
+goto local_prefix
+# Newest visible matching name wins. No unification or conversion here.
+local_candidate:
+if ctx == 2200000 goto halt
+ctx = ctx - 3
+a = [ctx]
+node = [a]
+if [node + 3] != ctx goto local_candidate
+i = [ctx + 1]
+j = [ctx + 2]
+mode = 6
+goto local_outer
+local_compare:
+if j - i != last - goal goto local_candidate
+b = goal
+local_equal:
+if ch == 0 goto halt
+ch = ch - 1
+if [i] != [b] goto local_candidate
+if [i] < 2130001 goto local_more
+if [i + 150000] != [b + 150000] goto local_candidate
+local_more:
+i = i + 1
+b = b + 1
+if i < j goto local_equal
+z = [a + 20000]
+a = [a + 10000]
+p = end
+mode = 5
+goto terminal
 # First command only: reuse the tauto token arena before pushing any
 # continuation. Lex header and names separately with a zero sentinel.
 plain:
-if sp != 2100000 goto halt
+if sp != 2300000 goto halt
 mode = 7
 t = 2100000
 p = [14500]
@@ -561,16 +796,10 @@ if [goal] != 44 goto halt
 goal = goal + 3
 goto peel
 inferred:
-# Only the final introduced local at an identical atomic result.
-q = 0
-if last != goal + 3 goto inferred_done
-if z != b + 3 goto inferred_done
-if [b] < 65 goto inferred_done
-if [b] != [goal] goto inferred_done
-q = 1
-inferred_done:
-heap = [ctx - 1]
-ctx = [ctx - 2]
+# Save the residual goal in the copied header. Later commands preserve
+# ctx, heap and q (the first byte after the outer :=).
+ctx = [goal + 1] - [14500] + [14502]
+heap = [last - 1] - [14500] + [14502]
 [sp] = 0
 sp = sp + 2
 if out + 3 > [14503] goto halt
@@ -579,7 +808,7 @@ goto arrow
 # Identifier keys are injective up to eight bytes. Longer theorem names
 # need no key. Reserve ZZ for the fresh branch variables.
 tauto:
-if sp != 2100000 goto halt
+if sp != 2300000 goto halt
 if p == end goto lex_header
 if [p] != 32 goto halt
 p = p + 1
@@ -1388,6 +1617,7 @@ ind_init:
 if out != [14502] + split - [14500] + 2 goto halt
 cut = p
 p = [14500]
+ind_begin:
 t = 2100000
 heap = 2130001
 [2130000] = 0
@@ -1404,6 +1634,11 @@ if ch <= 90 goto ind_name
 if ch < 97 goto ind_punct
 if ch <= 122 goto ind_name
 ind_punct:
+# Keep numerals whole for syntactic matching (1 2 is not 12).
+if mode != 18 goto ind_char
+if ch < 48 goto ind_char
+if ch <= 57 goto ind_name
+ind_char:
 node = ch
 p = p + 1
 goto ind_store
@@ -1457,6 +1692,7 @@ goto ind_lex
 ind_tokens:
 [t] = 0
 last = t
+if mode == 18 goto local_tokens
 if goal < 2100003 goto halt
 if goal + 5 >= last goto halt
 if [goal] < 2130001 goto halt
