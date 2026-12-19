@@ -249,6 +249,12 @@ GATES = [
      '(bstr w64 eight zero one)',
      '(bstr w64 one zero one)',
      'ex_raise'),
+    ('X64SysN',
+     ['gsrun_straight', 'gsrun_while', 'x64_run_loop', 'ex_straight'],
+     # The straight instance is claimed to retire three x86 instructions instead of two.
+     'def exStrN : Nat := two',
+     'def exStrN : Nat := three',
+     'ex_straight'),
 ]
 
 if __name__ == '__main__':
