@@ -143,6 +143,13 @@ GATES = [
      'pick Cost fit hitCost (bcPlanRec (fun (x : BcPlan) => Cost) (mk seven two',
      'pick Cost fit hitCost (bcPlanRec (fun (x : BcPlan) => Cost) (mk six two',
      'bc_eager_miss'),
+    ('NatSysKernel',
+     ['sk_mod_lt', 'sk_mod_of_lt', 'sk_mod_add_mod', 'sk_add_mod_self', 'sk_alloc_spec', 'sk_alloc_isolated',
+      'sk_alloc_in_bounds', 'sk_yield_frame', 'sk_yield_spec', 'sk_yield_ring', 'sk_yieldN_ring', 'sk_yield_fair', 'sk_ex_wrap', 'sk_ex_cost'],
+     # yield follows the hp field (offset 2) instead of next (offset 3).
+     '(sbasic (li skN18 three)))',
+     '(sbasic (li skN18 two)))',
+     'sk_yield_frame'),
 ]
 
 if __name__ == '__main__':
