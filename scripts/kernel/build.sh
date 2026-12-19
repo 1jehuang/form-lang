@@ -76,7 +76,7 @@ build_abi() (
   if $reference; then
     (
       cd "$root"
-      lake build FormLang.Machine.EndToEnd FormLang.Machine.Target FormLang.Machine.VectorBoot \
+      lake build FormLang.Machine.Ranked FormLang.Machine.Target FormLang.Machine.VectorBoot \
         >"$d/machine.log" 2>&1 || { tail -40 "$d/machine.log"; exit 1; }
       lake env lean --run scripts/MachineCode.lean kernel scripts/kernel "$d/abi/form-kernel.elf"
     )
