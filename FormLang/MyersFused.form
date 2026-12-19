@@ -1,11 +1,16 @@
 import MyersOpt
+import PList
+import NatMinMax
 
 # Port of Experiments/MyersFused.lean (theorems only; the String/IO assembly
 # emitters sweep, append, specialize, emitLoop are not proof content and are
 # NON-PORT). Lean BitVec w is a Nat with bvOk w; hi ++ lo is bvConcat.
 # PROVED: handoff (mf_handoff for every width succ k, mf_handoff64),
 #   alternative (mf_alternative for every width, no range hypotheses needed;
-#   mf_alternative256).
+#   mf_alternative256). Windows: coverage (mf_coverage, with Lean's Nodup as
+#   mf_Nodup = Pairwise-equivalent "head not in tail" recursion), withinLine
+#   (mf_within_line, Fin as Lt bounds). Stagger: endpoints (mf_endpoints, no
+#   omega: explicit linear lemmas), resume (mf_resume, any types A B).
 def mfL : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvShl (add (succ k) (succ k)) one (bvConcat (succ k) hi lo)
 def mfA : Nat -> Nat -> Nat -> Nat := fun (k hi lo : Nat) => bvOr (succ k) (bvShl (succ k) one hi) (bvShr k lo)
 def mfS : Nat -> Nat -> Nat := fun (k lo : Nat) => bvShl (succ k) one lo
@@ -133,3 +138,115 @@ theorem mf_alternative (n a b x : Nat) (h : Eq Nat (bvAnd n b a) b) :
 def mfW256 : Nat := mul (add eight eight) (add eight eight)
 theorem mf_alternative256 (a b x : Nat) (h : Eq Nat (bvAnd mfW256 b a) b) :
     Eq Nat (bvOr mfW256 (bvAnd mfW256 (bvNot mfW256 x) a) b) (bvAnd mfW256 (bvNot mfW256 (bvAnd mfW256 (bvNot mfW256 b) x)) a) := mf_alternative mfW256 a b x h
+
+# Windows.
+def mfP : Type := Prod Nat Nat
+def mfRange : Nat -> List Nat := natRec (fun (n : Nat) => List Nat) (nilL Nat) (fun (n : Nat) (r : List Nat) => append Nat r (consL Nat n (nilL Nat)))
+def mfNine : Nat := succ eight
+def mfEdge : Nat -> Nat -> Nat -> mfP := fun (r t k : Nat) =>
+  pair Nat Nat (nmin (natMod (add (add r t) k) mfNine) (natMod (add (add r t) four) mfNine)) (natMax (natMod (add (add r t) k) mfNine) (natMod (add (add r t) four) mfNine))
+def mfEdges : List mfP := flatMap Nat mfP (fun (r : Nat) => flatMap Nat mfP (fun (t : Nat) => map Nat mfP (fun (k : Nat) => mfEdge r t k) (mfRange four)) (mfRange three))
+  (consL Nat zero (consL Nat three (consL Nat six (nilL Nat))))
+def mfNodup : List mfP -> Prop := fun (l : List mfP) => lrec mfP (fun (l : List mfP) => Prop) Truth (fun (x : mfP) (xs : List mfP) (r : Prop) => And (Not (Mem mfP x xs)) r) l
+def mfPeq : mfP -> mfP -> Bit := fun (x y : mfP) => andB (beq (fst Nat Nat x) (fst Nat Nat y)) (beq (snd Nat Nat x) (snd Nat Nat y))
+def mfElem : mfP -> List mfP -> Bit := fun (a : mfP) (l : List mfP) => lrec mfP (fun (l : List mfP) => Bit) no (fun (x : mfP) (xs : List mfP) (r : Bit) => orB (mfPeq a x) r) l
+def mfNodupB : List mfP -> Bit := fun (l : List mfP) => lrec mfP (fun (l : List mfP) => Bit) yes (fun (x : mfP) (xs : List mfP) (r : Bit) => pick Bit (mfElem x xs) no r) l
+theorem mf_beq_refl : forall (x : Nat), Holds (beq x x) := natInd (fun (x : Nat) => Holds (beq x x)) decide (fun (k : Nat) (ih : Holds (beq k k)) => ih)
+theorem mf_peq_refl : forall (x : mfP), Holds (mfPeq x x) :=
+  prodInd Nat Nat (fun (x : mfP) => Holds (mfPeq x x)) (fun (a b : Nat) => mpr (Holds (andB (beq a a) (beq b b))) (And (Holds (beq a a)) (Holds (beq b b))) (holds_andB (beq a a) (beq b b)) (@and_intro (Holds (beq a a)) (Holds (beq b b)) (mf_beq_refl a) (mf_beq_refl b)))
+theorem mf_elem_mem (a : mfP) : forall (l : List mfP), Mem mfP a l -> Holds (mfElem a l) :=
+  lind mfP (fun (l : List mfP) => Mem mfP a l -> Holds (mfElem a l)) (fun (m : Mem mfP a (nilL mfP)) => mem_nil mfP a (Holds no) m)
+    (fun (x : mfP) (xs : List mfP) (ih : Mem mfP a xs -> Holds (mfElem a xs)) (m : Or (Eq mfP a x) (Mem mfP a xs)) =>
+      mpr (Holds (orB (mfPeq a x) (mfElem a xs))) (Or (Holds (mfPeq a x)) (Holds (mfElem a xs))) (holds_orB (mfPeq a x) (mfElem a xs))
+        (m (Or (Holds (mfPeq a x)) (Holds (mfElem a xs)))
+          (fun (e : Eq mfP a x) => @or_inl (Holds (mfPeq a x)) (Holds (mfElem a xs)) (@eq_subst mfP a x (fun (z : mfP) => Holds (mfPeq a z)) e (mf_peq_refl a)))
+          (fun (h : Mem mfP a xs) => @or_inr (Holds (mfPeq a x)) (Holds (mfElem a xs)) (ih h))))
+theorem mf_pick_split : forall (c : Bit) (r : Bit), Holds (pick Bit c no r) -> And (Holds c -> Falsity) (Holds r) :=
+  bitInd (fun (c : Bit) => forall (r : Bit), Holds (pick Bit c no r) -> And (Holds c -> Falsity) (Holds r))
+    (fun (r : Bit) (h : Holds no) => holds_no h (And (Holds yes -> Falsity) (Holds r)))
+    (fun (r : Bit) (h : Holds r) => @and_intro (Holds no -> Falsity) (Holds r) holds_no h)
+theorem mf_nodup_sound : forall (l : List mfP), Holds (mfNodupB l) -> mfNodup l :=
+  lind mfP (fun (l : List mfP) => Holds (mfNodupB l) -> mfNodup l) (fun (h : Holds yes) => truth)
+    (fun (x : mfP) (xs : List mfP) (ih : Holds (mfNodupB xs) -> mfNodup xs) (h : Holds (pick Bit (mfElem x xs) no (mfNodupB xs))) =>
+      (mf_pick_split (mfElem x xs) (mfNodupB xs) h) (And (Not (Mem mfP x xs)) (mfNodup xs))
+        (fun (n : Holds (mfElem x xs) -> Falsity) (r : Holds (mfNodupB xs)) =>
+          @and_intro (Not (Mem mfP x xs)) (mfNodup xs) (fun (m : Mem mfP x xs) => n (mf_elem_mem x xs m)) (ih r)))
+def mfValid : mfP -> Bit := fun (e : mfP) => andB (leb (succ (fst Nat Nat e)) (snd Nat Nat e)) (leb (succ (snd Nat Nat e)) mfNine)
+theorem mf_coverage : And (Eq Nat (length mfP mfEdges) (mul (succ five) (succ five))) (And (mfNodup mfEdges) (Eq Bit (all mfP mfValid mfEdges) yes)) :=
+  @and_intro (Eq Nat (length mfP mfEdges) (mul (succ five) (succ five))) (And (mfNodup mfEdges) (Eq Bit (all mfP mfValid mfEdges) yes))
+    (eq_refl (mul (succ five) (succ five)))
+    (@and_intro (mfNodup mfEdges) (Eq Bit (all mfP mfValid mfEdges) yes) (mf_nodup_sound mfEdges decide) (eq_refl yes))
+theorem mf_within_line (t k : Nat) (ht : Lt t three) (hk : Lt k four) : Le (add (mul eight (add t k)) eight) (mul eight eight) :=
+  le_trans (add (mul eight (add t k)) eight) (add (mul eight five) eight) (mul eight eight)
+    (add_le_add_r (mul eight (add t k)) (mul eight five)
+      (@eq_subst Nat (mul five eight) (mul eight five) (fun (z : Nat) => Le (mul eight (add t k)) z) (mul_comm eight five)
+        (@eq_subst Nat (mul (add t k) eight) (mul eight (add t k)) (fun (z : Nat) => Le z (mul five eight)) (mul_comm eight (add t k))
+          (mul_le_mul_r eight (add t k) five (add_le_add t two k three ht hk))))
+      eight)
+    decide
+
+# Stagger.
+theorem mf_lin_p (a : Nat) : forall (p : Nat), Eq Nat (add (mul four a) (mul three p)) (add (add (add a (add a p)) (add a p)) (add a p)) :=
+  natInd (fun (p : Nat) => Eq Nat (add (mul four a) (mul three p)) (add (add (add a (add a p)) (add a p)) (add a p)))
+    (@eq_trans Nat (mul four a) (mul a four) (add (add (add a a) a) a) (mul_comm a four)
+      (@eq_congr Nat Nat (add zero a) a (fun (z : Nat) => add (add (add z a) a) a) (nat_zero_add a)))
+    (fun (p : Nat) (ih : Eq Nat (add (mul four a) (mul three p)) (add (add (add a (add a p)) (add a p)) (add a p))) =>
+      @eq_trans Nat (succ (succ (succ (add (mul four a) (mul three p))))) (succ (succ (succ (add (add (add a (add a p)) (add a p)) (add a p))))) (add (add (add a (add a (succ p))) (add a (succ p))) (add a (succ p)))
+        (@eq_congr Nat Nat (add (mul four a) (mul three p)) (add (add (add a (add a p)) (add a p)) (add a p)) (fun (z : Nat) => succ (succ (succ z))) ih)
+        (@eq_symm Nat (succ (add (succ (add (succ (add a (add a p))) (add a p))) (add a p))) (succ (succ (succ (add (add (add a (add a p)) (add a p)) (add a p)))))
+          (@eq_trans Nat (succ (add (succ (add (succ (add a (add a p))) (add a p))) (add a p))) (succ (add (succ (succ (add (add a (add a p)) (add a p)))) (add a p))) (succ (succ (succ (add (add (add a (add a p)) (add a p)) (add a p)))))
+            (@eq_congr Nat Nat (add (succ (add a (add a p))) (add a p)) (succ (add (add a (add a p)) (add a p))) (fun (z : Nat) => succ (add (succ z) (add a p))) (succ_add (add a p) (add a (add a p))))
+            (@eq_trans Nat (succ (add (succ (succ (add (add a (add a p)) (add a p)))) (add a p))) (succ (succ (add (succ (add (add a (add a p)) (add a p))) (add a p)))) (succ (succ (succ (add (add (add a (add a p)) (add a p)) (add a p)))))
+              (@eq_congr Nat Nat (add (succ (succ (add (add a (add a p)) (add a p)))) (add a p)) (succ (add (succ (add (add a (add a p)) (add a p))) (add a p))) succ (succ_add (add a p) (succ (add (add a (add a p)) (add a p)))))
+              (@eq_congr Nat Nat (add (succ (add (add a (add a p)) (add a p))) (add a p)) (succ (add (add (add a (add a p)) (add a p)) (add a p))) (fun (z : Nat) => succ (succ z)) (succ_add (add a p) (add (add a (add a p)) (add a p))))))))
+theorem mf_lin_q (a p : Nat) : forall (q : Nat), Eq Nat (add (add (mul four a) (mul three p)) (mul two q)) (add (add (add a (add a p)) (add (add a p) q)) (add (add a p) q)) :=
+  natInd (fun (q : Nat) => Eq Nat (add (add (mul four a) (mul three p)) (mul two q)) (add (add (add a (add a p)) (add (add a p) q)) (add (add a p) q)))
+    (mf_lin_p a p)
+    (fun (q : Nat) (ih : Eq Nat (add (add (mul four a) (mul three p)) (mul two q)) (add (add (add a (add a p)) (add (add a p) q)) (add (add a p) q))) =>
+      @eq_trans Nat (succ (succ (add (add (mul four a) (mul three p)) (mul two q)))) (succ (succ (add (add (add a (add a p)) (add (add a p) q)) (add (add a p) q)))) (succ (add (succ (add (add a (add a p)) (add (add a p) q))) (add (add a p) q)))
+        (@eq_congr Nat Nat (add (add (mul four a) (mul three p)) (mul two q)) (add (add (add a (add a p)) (add (add a p) q)) (add (add a p) q)) (fun (z : Nat) => succ (succ z)) ih)
+        (@eq_congr Nat Nat (succ (add (add (add a (add a p)) (add (add a p) q)) (add (add a p) q))) (add (succ (add (add a (add a p)) (add (add a p) q))) (add (add a p) q)) succ
+          (@eq_symm Nat (add (succ (add (add a (add a p)) (add (add a p) q))) (add (add a p) q)) (succ (add (add (add a (add a p)) (add (add a p) q)) (add (add a p) q))) (succ_add (add (add a p) q) (add (add a (add a p)) (add (add a p) q))))))
+theorem mf_lin4 (a p q : Nat) : forall (r : Nat), Eq Nat (add (add (add (mul four a) (mul three p)) (mul two q)) r) (add (add (add a (add a p)) (add (add a p) q)) (add (add (add a p) q) r)) :=
+  natInd (fun (r : Nat) => Eq Nat (add (add (add (mul four a) (mul three p)) (mul two q)) r) (add (add (add a (add a p)) (add (add a p) q)) (add (add (add a p) q) r)))
+    (mf_lin_q a p q)
+    (fun (r : Nat) (ih : Eq Nat (add (add (add (mul four a) (mul three p)) (mul two q)) r) (add (add (add a (add a p)) (add (add a p) q)) (add (add (add a p) q) r))) =>
+      @eq_congr Nat Nat (add (add (add (mul four a) (mul three p)) (mul two q)) r) (add (add (add a (add a p)) (add (add a p) q)) (add (add (add a p) q) r)) succ ih)
+theorem mf_endpoints (a b c d : Nat) (ab : Le a b) (bc : Le b c) (cd : Le c d) :
+    And (Eq Nat (add a (natSub b a)) b) (And (Eq Nat (add (add a (natSub b a)) (natSub c b)) c) (And (Eq Nat (add (add (add a (natSub b a)) (natSub c b)) (natSub d c)) d)
+      (Eq Nat (add (add (add (mul four a) (mul three (natSub b a))) (mul two (natSub c b))) (natSub d c)) (add (add (add a b) c) d)))) :=
+  (fun (e1 : Eq Nat (add a (natSub b a)) b) =>
+    (fun (e2 : Eq Nat (add (add a (natSub b a)) (natSub c b)) c) =>
+      (fun (e3 : Eq Nat (add (add (add a (natSub b a)) (natSub c b)) (natSub d c)) d) =>
+        @and_intro (Eq Nat (add a (natSub b a)) b) (And (Eq Nat (add (add a (natSub b a)) (natSub c b)) c) (And (Eq Nat (add (add (add a (natSub b a)) (natSub c b)) (natSub d c)) d)
+          (Eq Nat (add (add (add (mul four a) (mul three (natSub b a))) (mul two (natSub c b))) (natSub d c)) (add (add (add a b) c) d)))) e1
+          (@and_intro (Eq Nat (add (add a (natSub b a)) (natSub c b)) c) (And (Eq Nat (add (add (add a (natSub b a)) (natSub c b)) (natSub d c)) d)
+            (Eq Nat (add (add (add (mul four a) (mul three (natSub b a))) (mul two (natSub c b))) (natSub d c)) (add (add (add a b) c) d))) e2
+            (@and_intro (Eq Nat (add (add (add a (natSub b a)) (natSub c b)) (natSub d c)) d)
+              (Eq Nat (add (add (add (mul four a) (mul three (natSub b a))) (mul two (natSub c b))) (natSub d c)) (add (add (add a b) c) d)) e3
+              (@eq_subst Nat (add a (natSub b a)) b (fun (z : Nat) => Eq Nat (add (add (add (mul four a) (mul three (natSub b a))) (mul two (natSub c b))) (natSub d c)) (add (add (add a z) c) d)) e1
+                (@eq_subst Nat (add (add a (natSub b a)) (natSub c b)) c (fun (z : Nat) => Eq Nat (add (add (add (mul four a) (mul three (natSub b a))) (mul two (natSub c b))) (natSub d c)) (add (add (add a (add a (natSub b a))) z) d)) e2
+                  (@eq_subst Nat (add (add (add a (natSub b a)) (natSub c b)) (natSub d c)) d (fun (z : Nat) => Eq Nat (add (add (add (mul four a) (mul three (natSub b a))) (mul two (natSub c b))) (natSub d c)) (add (add (add a (add a (natSub b a))) (add (add a (natSub b a)) (natSub c b))) z)) e3
+                    (mf_lin4 a (natSub b a) (natSub c b) (natSub d c))))))))
+      (@eq_subst Nat c (add (add a (natSub b a)) (natSub c b)) (fun (z : Nat) => Eq Nat (add z (natSub d c)) d) (@eq_symm Nat (add (add a (natSub b a)) (natSub c b)) c e2)
+        (@eq_trans Nat (add c (natSub d c)) (add (natSub d c) c) d (add_comm c (natSub d c)) (sub_add_le c d cd))))
+    (@eq_subst Nat b (add a (natSub b a)) (fun (z : Nat) => Eq Nat (add z (natSub c b)) c) (@eq_symm Nat (add a (natSub b a)) b e1)
+      (@eq_trans Nat (add b (natSub c b)) (add (natSub c b) b) c (add_comm b (natSub c b)) (sub_add_le b c bc))))
+  (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b ab))
+theorem mf_endpoints_ex : Eq Nat (add (add (add (mul four one) (mul three (natSub two one))) (mul two (natSub two two))) (natSub five two)) (add (add (add one two) two) five) := eq_refl (add (add (add one two) two) five)
+def mfFoldl : forall (A : Type) (B : Type), (A -> B -> A) -> A -> List B -> A := fun (A : Type) (B : Type) (step : A -> B -> A) (init : A) (l : List B) =>
+  lrec B (fun (l : List B) => A -> A) (fun (acc : A) => acc) (fun (x : B) (xs : List B) (r : A -> A) (acc : A) => r (step acc x)) l init
+theorem mf_foldl_append (A : Type) (B : Type) (step : A -> B -> A) (m : List B) : forall (l : List B) (init : A),
+    Eq A (mfFoldl A B step init (append B l m)) (mfFoldl A B step (mfFoldl A B step init l) m) :=
+  lind B (fun (l : List B) => forall (init : A), Eq A (mfFoldl A B step init (append B l m)) (mfFoldl A B step (mfFoldl A B step init l) m))
+    (fun (init : A) => eq_refl (mfFoldl A B step init m))
+    (fun (x : B) (xs : List B) (ih : forall (init : A), Eq A (mfFoldl A B step init (append B xs m)) (mfFoldl A B step (mfFoldl A B step init xs) m)) (init : A) => ih (step init x))
+# Lean resume: a.foldl, then b, c, d equals (a ++ b ++ c ++ d).foldl (++ is right associative).
+theorem mf_resume (A : Type) (B : Type) (step : A -> B -> A) (init : A) (a b c d : List B) :
+    Eq A (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step init a) b) c) d) (mfFoldl A B step init (append B a (append B b (append B c d)))) :=
+  @eq_symm A (mfFoldl A B step init (append B a (append B b (append B c d)))) (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step init a) b) c) d)
+    (@eq_trans A (mfFoldl A B step init (append B a (append B b (append B c d)))) (mfFoldl A B step (mfFoldl A B step init a) (append B b (append B c d))) (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step init a) b) c) d)
+      (mf_foldl_append A B step (append B b (append B c d)) a init)
+      (@eq_trans A (mfFoldl A B step (mfFoldl A B step init a) (append B b (append B c d))) (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step init a) b) (append B c d)) (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step (mfFoldl A B step init a) b) c) d)
+        (mf_foldl_append A B step (append B c d) b (mfFoldl A B step init a))
+        (mf_foldl_append A B step d c (mfFoldl A B step (mfFoldl A B step init a) b))))
