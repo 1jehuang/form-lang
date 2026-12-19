@@ -1,5 +1,6 @@
 import NatLin
 import BinNat
+import BinNeq
 
 # Shared BinNat bridge for the binary twins of the TSO models (TsoDebtBin,
 # TsoPoolBin). Every lemma relates a binary operation to its unary meaning
@@ -8,74 +9,10 @@ import BinNat
 
 # ---------------------------------------------------------------------------
 # Bits.
-theorem tb_no_false (h : Holds no) (X : Prop) : X :=
-  yes_ne_no (@eq_symm Bit no yes h) X
-theorem tb_bit_ext : forall (x y : Bit), (Holds x -> Holds y) -> (Holds y -> Holds x) -> Eq Bit x y :=
-  bitInd (fun (x : Bit) => forall (y : Bit), (Holds x -> Holds y) -> (Holds y -> Holds x) -> Eq Bit x y)
-    (bitInd (fun (y : Bit) => (Holds yes -> Holds y) -> (Holds y -> Holds yes) -> Eq Bit yes y)
-      (fun (f : Holds yes -> Holds yes) (g : Holds yes -> Holds yes) => eq_refl yes)
-      (fun (f : Holds yes -> Holds no) (g : Holds no -> Holds yes) => tb_no_false (f decide) (Eq Bit yes no)))
-    (bitInd (fun (y : Bit) => (Holds no -> Holds y) -> (Holds y -> Holds no) -> Eq Bit no y)
-      (fun (f : Holds no -> Holds yes) (g : Holds yes -> Holds no) => tb_no_false (g decide) (Eq Bit no yes))
-      (fun (f : Holds no -> Holds no) (g : Holds no -> Holds no) => eq_refl no))
 theorem tb_pick_val (a b : N) : forall (c : Bit), Eq Nat (val (pick N c a b)) (pick Nat c (val a) (val b)) :=
   bitInd (fun (c : Bit) => Eq Nat (val (pick N c a b)) (pick Nat c (val a) (val b))) (eq_refl (val a)) (eq_refl (val b))
 
-# ---------------------------------------------------------------------------
-# neq completeness (port of X86.eqF_complete).
-def TbPB : Type := %type
-def tbMkPB : Bit -> Nat -> TbPB := %ctor
-def tbPBRec : forall (C : TbPB -> Type), (forall (b : Bit) (h : Nat), C (tbMkPB b h)) -> forall (p : TbPB), C p := %rec
-def tbPBB : TbPB -> Bit := tbPBRec (fun (p : TbPB) => Bit) (fun (b : Bit) (h : Nat) => b)
-def tbPBH : TbPB -> Nat := tbPBRec (fun (p : TbPB) => Nat) (fun (b : Bit) (h : Nat) => h)
-def tbPBStep : TbPB -> TbPB := tbPBRec (fun (p : TbPB) => TbPB) (fun (b : Bit) (h : Nat) => tbMkPB (notB b) (pick Nat b (succ h) h))
-def tbParh : Nat -> TbPB := natRec (fun (n : Nat) => TbPB) (tbMkPB no zero) (fun (n : Nat) (r : TbPB) => tbPBStep r)
-theorem tb_holds_elim (P : Bit -> Prop) (b : Bit) (h : Holds b) (p : P yes) : P b :=
-  h (fun (x : Bit) => P x -> P b) (fun (e : P b) => e) p
-theorem tb_twice_succ (u : Nat) : Eq Nat (twice (succ u)) (succ (succ (twice u))) :=
-  @eq_congr Nat Nat (add (succ u) u) (succ (add u u)) succ (nat_succ_add u u)
-theorem tb_parh_twice : forall (u : Nat), Eq TbPB (tbParh (twice u)) (tbMkPB no u) :=
-  natInd (fun (u : Nat) => Eq TbPB (tbParh (twice u)) (tbMkPB no u)) (eq_refl (tbMkPB no zero))
-    (fun (u : Nat) (ih : Eq TbPB (tbParh (twice u)) (tbMkPB no u)) =>
-      @eq_subst Nat (succ (succ (twice u))) (twice (succ u)) (fun (z : Nat) => Eq TbPB (tbParh z) (tbMkPB no (succ u)))
-        (@eq_symm Nat (twice (succ u)) (succ (succ (twice u))) (tb_twice_succ u))
-        (@eq_congr TbPB TbPB (tbParh (twice u)) (tbMkPB no u) (fun (p : TbPB) => tbPBStep (tbPBStep p)) ih))
-theorem tb_parh_bit : forall (x : Bit) (u : Nat), Eq TbPB (tbParh (add (bval x) (twice u))) (tbMkPB x u) :=
-  bitInd (fun (x : Bit) => forall (u : Nat), Eq TbPB (tbParh (add (bval x) (twice u))) (tbMkPB x u))
-    (fun (u : Nat) => @eq_subst Nat (succ (twice u)) (add one (twice u)) (fun (z : Nat) => Eq TbPB (tbParh z) (tbMkPB yes u))
-      (nat_add_comm (twice u) one)
-      (@eq_congr TbPB TbPB (tbParh (twice u)) (tbMkPB no u) tbPBStep (tb_parh_twice u)))
-    (fun (u : Nat) => @eq_subst Nat (twice u) (add zero (twice u)) (fun (z : Nat) => Eq TbPB (tbParh z) (tbMkPB no u))
-      (@eq_symm Nat (add zero (twice u)) (twice u) (nat_zero_add (twice u))) (tb_parh_twice u))
-theorem tb_bit_split_inj (x y : Bit) (u v : Nat) (e : Eq Nat (add (bval x) (twice u)) (add (bval y) (twice v))) :
-    Eq TbPB (tbMkPB x u) (tbMkPB y v) :=
-  @eq_trans TbPB (tbMkPB x u) (tbParh (add (bval x) (twice u))) (tbMkPB y v)
-    (@eq_symm TbPB (tbParh (add (bval x) (twice u))) (tbMkPB x u) (tb_parh_bit x u))
-    (@eq_trans TbPB (tbParh (add (bval x) (twice u))) (tbParh (add (bval y) (twice v))) (tbMkPB y v)
-      (@eq_congr Nat TbPB (add (bval x) (twice u)) (add (bval y) (twice v)) tbParh e) (tb_parh_bit y v))
-theorem tb_beqB_refl : forall (z : Bit), Holds (beqB z z) := bitInd (fun (z : Bit) => Holds (beqB z z)) decide decide
-theorem tb_holds_and (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) :=
-  tb_holds_elim (fun (x : Bit) => Holds (andB x b)) a ha hb
-def TbEqC : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Holds (eqF k a b)
-theorem tb_eqF_complete : forall (k : Nat), TbEqC k :=
-  natInd TbEqC (fun (a b : N) (e : Eq Nat (val a) (val b)) => decide)
-    (fun (k : Nat) (ih : TbEqC k) (a b : N) (e : Eq Nat (val a) (val b)) =>
-      (fun (j : Eq TbPB (tbMkPB (low a) (val (shr a))) (tbMkPB (low b) (val (shr b)))) =>
-        tb_holds_and (beqB (low a) (low b)) (eqF k (shr a) (shr b))
-          (@eq_subst Bit (low a) (low b) (fun (z : Bit) => Holds (beqB (low a) z))
-            (@eq_congr TbPB Bit (tbMkPB (low a) (val (shr a))) (tbMkPB (low b) (val (shr b))) tbPBB j) (tb_beqB_refl (low a)))
-          (ih (shr a) (shr b) (@eq_congr TbPB Nat (tbMkPB (low a) (val (shr a))) (tbMkPB (low b) (val (shr b))) tbPBH j)))
-      (tb_bit_split_inj (low a) (low b) (val (shr a)) (val (shr b))
-        (@eq_trans Nat (add (bval (low a)) (twice (val (shr a)))) (val a) (add (bval (low b)) (twice (val (shr b))))
-          (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
-          (@eq_trans Nat (val a) (val b) (add (bval (low b)) (twice (val (shr b)))) e (val_split b)))))
-theorem tb_neq_complete (a b : N) (e : Eq Nat (val a) (val b)) : Holds (neq a b) := tb_eqF_complete (add (nlen a) (nlen b)) a b e
-
-# The binary equality test is the unary one under val.
-theorem tb_neq_beq (a b : N) : Eq Bit (neq a b) (beq (val a) (val b)) :=
-  tb_bit_ext (neq a b) (beq (val a) (val b))
-    (fun (h : Holds (neq a b)) => beq_complete (val a) (val b) (neq_sound a b h))
-    (fun (h : Holds (beq (val a) (val b))) => tb_neq_complete a b (beq_sound (val a) (val b) h))
+# neq completeness and tb_neq_beq now live in BinNeq (imported above).
 
 # ---------------------------------------------------------------------------
 # Order and min.
