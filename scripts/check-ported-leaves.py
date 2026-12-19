@@ -298,6 +298,11 @@ GATES = [
      # The lazy kernel never performs the pending shootdown before an unaware write.
      'let c := andB lazy (andB (notB a) (mxPend Th s));', 'let c := andB lazy (andB (notB a) no);',
      'mx_inv_step'),
+    ('TenancyConc',
+     ['qcStep', 'qcRnd', 'qcObs', 'QcNI', 'qc_inv_step', 'qc_other_step', 'qc_own_step', 'qc_round_ni', 'qc_tdma_ni', 'qc_contention_leaks', 'qc_coherence_leaks', 'qc_ex_cont', 'qc_ex_coh'],
+     # Every access updates the caches, ignoring line ownership.
+     '(orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x)))\n', '(orB (e (own (snd Bit Nat x)) u) yes)\n',
+     'qc_inv_step'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
