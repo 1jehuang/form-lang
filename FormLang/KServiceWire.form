@@ -13,9 +13,11 @@ import ServicePump
 #   typing supplies it.
 #
 # PROVED here: get_put, get_sound, fits_iff, ReqEq equivalence, fReq_eta,
-# and traverse (decoder walk over an encoded frame).
-# OPEN (statements written, blocked on checker lazy-delta, raccoon): len_fits,
-# decode_complete, decode_sound, decode_iff, decode_encode, packet_bound,
+# traverse (decoder walk over an encoded frame), len_fits and
+# decode_complete (Lean decode_encode direction: owner, Representable and
+# encode q = packet give decode owner packet = some q up to ReqEq).
+# decode_encode is the corollary at packet = encode q.
+# OPEN: decode_sound, decode_iff, packet_bound,
 # no_trailing. Instantiating a proved theorem at a closed numeral (k256,
 # 2^64) currently exhausts the checker budget.
 def bsInd : forall (C : BS -> Prop), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
@@ -609,3 +611,78 @@ theorem fits_le (k : Nat) (a b : N) (h : Holds (leb (val a) (val b))) (fb : Fits
     (below_le (val a) (val b) (pow2 k) h (iff_mp (Fits k b) (Below (val b) (pow2 k)) (fits_iff k b) fb))
 theorem k256_fits : Fits (bw two) k256 := eq_refl zero
 theorem fits_le256 (k : Nat) (L : N) (h : Holds (leb (val L) (val k256))) (f : Fits k k256) : Fits k L := fits_le k L k256 h f
+theorem len_fits (L : N) (h : Holds (nle L k256)) : Fits (bw two) L :=
+  fits_le256 (bw two) L (iff_mp (Holds (nle L k256)) (Holds (leb (val L) (val k256))) (nle_iff L k256) h) k256_fits
+def TL : N -> N -> N -> BS -> BS := fun (f i L : N) (T2 : BS) => bsCons f (bsCons i (putW two L T2))
+theorem traverse (owner : N) (P : OReq -> Prop) (e f i L : N) (T2 packet : BS)
+    (be : Fits sixtyFour e) (bl : Fits (bw two) L)
+    (hp : BSEq packet (putW eight e (TL f i L T2)))
+    (k : forall (m h1 h2 s : N) (c : BS), VEq m e -> VEq h1 f -> VEq h2 i -> VEq s L -> BSEq c T2 -> P (DF owner m h2 h1 s c)) :
+    P (wireDecode owner packet) :=
+  oget_elim e (TL f i L T2) (fun (o : ONB) => P (D0 owner o))
+    (fun (m : N) (tl : BS) (em : VEq m e) =>
+      bsCase (fun (tl : BS) => BSEq tl (TL f i L T2) -> P (D1 owner m tl))
+        (fun (x : Falsity) => x (P (D1 owner m bsNil)))
+        (fun (h1 : N) (t1 : BS) (q1 : And (VEq h1 f) (BSEq t1 (bsCons i (putW two L T2)))) =>
+          bsCase (fun (t1 : BS) => BSEq t1 (bsCons i (putW two L T2)) -> P (D1 owner m (bsCons h1 t1)))
+            (fun (x : Falsity) => x (P (D1 owner m (bsCons h1 bsNil))))
+            (fun (h2 : N) (t2 : BS) (q2 : And (VEq h2 i) (BSEq t2 (putW two L T2))) =>
+              oget_elim L T2 (fun (o : ONB) => P (D3 owner m h1 h2 o))
+                (fun (s : N) (c : BS) (es : VEq s L) (ec : BSEq c T2) =>
+                  @eq_subst OReq (DF owner m h2 h1 s c) (D3 owner m h1 h2 (ONBSome s c)) P
+                    (@eq_symm OReq (D3 owner m h1 h2 (ONBSome s c)) (DF owner m h2 h1 s c) (d3_some owner m h1 h2 s c))
+                    (k m h1 h2 s c em (@and_left (VEq h1 f) (BSEq t1 (bsCons i (putW two L T2))) q1) (@and_left (VEq h2 i) (BSEq t2 (putW two L T2)) q2) es ec))
+                (getW two t2)
+                (get_put two L T2 t2 bl (@and_right (VEq h2 i) (BSEq t2 (putW two L T2)) q2)))
+            t1 (@and_right (VEq h1 f) (BSEq t1 (bsCons i (putW two L T2))) q1))
+        tl)
+    (getW eight packet)
+    (get_put eight e (TL f i L T2) packet be hp)
+
+# ---------------------------------------------------------------------------
+# Statements.
+def ODec : OReq -> Req -> Prop := fun (o : OReq) (q : Req) => OReqRec (fun (x : OReq) => Prop) Falsity (fun (p : Req) => ReqEq p q) o
+def Repr : Req -> Prop := fun (q : Req) => And (Fits sixtyFour (Req_epoch q)) (Holds (leb (bsLenU (Req_code q)) (val k256)))
+def RBytes : Req -> Prop := fun (q : Req) => And (Byte (Req_input q)) (AllB (Req_code q))
+def Spec : N -> BS -> Req -> Prop := fun (owner : N) (packet : BS) (q : Req) =>
+  And (VEq (Req_owner q) owner) (And (Repr q) (And (RBytes q) (BSEq (wireEncode q) packet)))
+def encF : Req -> BS := fun (q : Req) => putW eight (Req_epoch q) (TL (pick N (Req_cancel q) k1 nz) (Req_input q) (bsLen (Req_code q)) (Req_code q))
+theorem enc_eq (q : Req) : Eq BS (wireEncode q) (encF q) := fReq_eta q BS encF
+theorem eqbs (a b : BS) (e : Eq BS a b) : BSEq a b := @eq_subst BS a b (fun (z : BS) => BSEq a z) e (bseq_refl a)
+theorem repr_len (q : Req) (hr : Repr q) : Holds (nle (bsLen (Req_code q)) k256) :=
+  iff_mpr (Holds (nle (bsLen (Req_code q)) k256)) (Holds (leb (val (bsLen (Req_code q))) (val k256))) (nle_iff (bsLen (Req_code q)) k256)
+    (@eq_subst Nat (bsLenU (Req_code q)) (val (bsLen (Req_code q))) (fun (z : Nat) => Holds (leb z (val k256)))
+      (@eq_symm Nat (val (bsLen (Req_code q))) (bsLenU (Req_code q)) (val_bsLen (Req_code q)))
+      (@and_right (Fits sixtyFour (Req_epoch q)) (Holds (leb (bsLenU (Req_code q)) (val k256))) hr))
+theorem enc_packet (q : Req) (packet : BS) (he : BSEq (wireEncode q) packet) : BSEq packet (encF q) :=
+  bseq_symm (encF q) packet (@eq_subst BS (wireEncode q) (encF q) (fun (z : BS) => BSEq z packet) (enc_eq q) he)
+
+theorem decode_complete (owner : N) (packet : BS) (q : Req) (ho : VEq (Req_owner q) owner) (hr : Repr q) (he : BSEq (wireEncode q) packet) :
+    ODec (wireDecode owner packet) q :=
+  traverse owner (fun (o : OReq) => ODec o q) (Req_epoch q) (pick N (Req_cancel q) k1 nz) (Req_input q) (bsLen (Req_code q)) (Req_code q) packet
+    (@and_left (Fits sixtyFour (Req_epoch q)) (Holds (leb (bsLenU (Req_code q)) (val k256))) hr)
+    (len_fits (bsLen (Req_code q)) (repr_len q hr))
+    (enc_packet q packet he)
+    (fun (m h1 h2 s : N) (c : BS) (em : VEq m (Req_epoch q)) (e1 : VEq h1 (pick N (Req_cancel q) k1 nz)) (e2 : VEq h2 (Req_input q))
+         (es : VEq s (bsLen (Req_code q))) (ec : BSEq c (Req_code q)) =>
+      @eq_subst OReq (OReqSome (req owner m h2 c (neq h1 k1))) (DF owner m h2 h1 s c) (fun (z : OReq) => ODec z q)
+        (@eq_symm OReq (DF owner m h2 h1 s c) (OReqSome (req owner m h2 c (neq h1 k1)))
+          (@eq_trans OReq (DF owner m h2 h1 s c) (pick OReq (eqN (bsLen c) s) (OReqSome (req owner m h2 c (neq h1 k1))) OReqNone) (OReqSome (req owner m h2 c (neq h1 k1)))
+            (pick_true OReq (andB (nle h1 k1) (nle s k256))
+              (w_holds_and (nle h1 k1) (nle s k256)
+                (iff_mpr (Holds (nle h1 k1)) (Holds (leb (val h1) (val k1))) (nle_iff h1 k1)
+                  (@eq_subst Nat (val (pick N (Req_cancel q) k1 nz)) (val h1) (fun (z : Nat) => Holds (leb z one))
+                    (@eq_symm Nat (val h1) (val (pick N (Req_cancel q) k1 nz)) e1) (pick_le1 (Req_cancel q))))
+                (nle_veq (bsLen (Req_code q)) s k256 (veq_symm s (bsLen (Req_code q)) es) (repr_len q hr)))
+              (pick OReq (eqN (bsLen c) s) (OReqSome (req owner m h2 c (neq h1 k1))) OReqNone) OReqNone)
+            (pick_true OReq (eqN (bsLen c) s)
+              (eqN_complete (bsLen c) s
+                (@eq_trans Nat (val (bsLen c)) (val (bsLen (Req_code q))) (val s)
+                  (@eq_congr N Nat (bsLen c) (bsLen (Req_code q)) val (bseq_len c (Req_code q) ec))
+                  (@eq_symm Nat (val s) (val (bsLen (Req_code q))) es)))
+              (OReqSome (req owner m h2 c (neq h1 k1))) OReqNone)))
+        (re5 owner (Req_owner q) m (Req_epoch q) h2 (Req_input q) c (Req_code q) (neq h1 k1) (Req_cancel q)
+          (veq_symm (Req_owner q) owner ho) em e2 ec (cancel_rt h1 (Req_cancel q) e1)))
+# Lean decode_encode (owner taken from q).
+theorem decode_encode (q : Req) (hr : Repr q) : ODec (wireDecode (Req_owner q) (wireEncode q)) q :=
+  decode_complete (Req_owner q) (wireEncode q) q (veq_refl (Req_owner q)) hr (bseq_refl (wireEncode q))
