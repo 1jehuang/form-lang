@@ -72,3 +72,119 @@ theorem param_fail_zero (T C B Cap L K : Nat) (m r : Nat -> Nat) (i : Param) (f 
 
 # Concrete instance: the fixture layout K=9911, param 3 is slot 9914.
 theorem rf_ex_slot3 : Eq Nat (rmPIdx kp3) three := eq_refl three
+
+# Scan cost through a pool whose first k blocks differ from the
+# temporary at offset 0 and whose block k matches all 80 words. Generic
+# in memory, base, steps and fuel. Block j sits at rfAdr p j = p + 80j.
+def rfAdr (p j : Nat) : Nat := natRec (fun (x : Nat) => Nat -> Nat) (fun (a : Nat) => a) (fun (i : Nat) (r : Nat -> Nat) (a : Nat) => r (add a kl80)) j p
+def RfMiss (m : Nat -> Nat) (T C p k : Nat) : Prop :=
+  forall (j : Nat), Lt j k -> And (Same (beq (rfAdr p j) (m C)) no) (Same (beq (m (rfAdr p j)) (m T)) no)
+def RfHit (m : Nat -> Nat) (T C a : Nat) : Prop := And (Same (beq a (m C)) no) (RmAgree m a T zero kl80)
+def RfMisA (m : Nat -> Nat) (a T n : Nat) : Prop := forall (q : Nat), Le (add q n) kl80 -> RmAgree m a T q kl80 -> Eq NOpt (rmMis m a T n q) nnone
+
+theorem rf_mis_agree (m : Nat -> Nat) (a T : Nat) : forall (n : Nat), RfMisA m a T n :=
+  natInd (RfMisA m a T)
+    (fun (q : Nat) (b : Le q kl80) (h : RmAgree m a T q kl80) => eq_refl nnone)
+    (fun (n : Nat) (ih : RfMisA m a T n) (q : Nat) (b : Le (add q (succ n)) kl80) (h : RmAgree m a T q kl80) =>
+      @eq_trans NOpt (rmMis m a T (succ n) q) (rmMis m a T n (succ q)) nnone
+        (pick_t NOpt (beq (m (add a q)) (m (add T q))) (rmMis m a T n (succ q)) (nsome q)
+          (rm_same_yes (m (add a q)) (m (add T q)) (h q (le_refl q) (le_trans (succ q) (add q (succ n)) kl80 (le_add_r q n) b))))
+        (ih (succ q) (@eq_subst Nat (succ (add q n)) (add (succ q) n) (fun (z : Nat) => Le z kl80) (@eq_symm Nat (add (succ q) n) (succ (add q n)) (succ_add n q)) b)
+          (fun (k : Nat) (lo : Le (succ q) k) (hi : Lt k kl80) => h k (le_trans q (succ q) k (le_succ q) lo) hi)))
+
+theorem rf_mis_miss (m : Nat -> Nat) (p T x : Nat) (d : Same (beq (m p) (m T)) no) : Eq NOpt (rmMis m p T (nmin (succ x) kl80) zero) (nsome zero) :=
+  bit_cases (leb (succ x) kl80) (Eq NOpt (rmMis m p T (nmin (succ x) kl80) zero) (nsome zero))
+    (fun (y : Same (leb (succ x) kl80) yes) => @eq_symm Bit (leb (succ x) kl80) yes y (fun (c : Bit) => Eq NOpt (rmMis m p T (pick Nat c (succ x) kl80) zero) (nsome zero))
+      (pick_f NOpt (beq (m p) (m T)) (rmMis m p T x (succ zero)) (nsome zero) d))
+    (fun (y : Same (leb (succ x) kl80) no) => @eq_symm Bit (leb (succ x) kl80) no y (fun (c : Bit) => Eq NOpt (rmMis m p T (pick Nat c (succ x) kl80) zero) (nsome zero))
+      (pick_f NOpt (beq (m p) (m T)) (rmMis m p T (pred kl80) (succ zero)) (nsome zero) d))
+
+def RfRes (m : Nat -> Nat) (T C k p s g : Nat) : Prop :=
+  And (Eq Stop (rmScan m T C s p (add g k)) (pick Stop (leb kl80 g) (shit (rfAdr p k)) sspent))
+      (Eq Nat (alSum (rmTrace m T C s p (add g k))) (add (nmin g kl80) k))
+def RfScan (m : Nat -> Nat) (T C k : Nat) : Prop :=
+  forall (p : Nat), RfMiss m T C p k -> RfHit m T C (rfAdr p k) -> forall (s g : Nat), Lt k s -> RfRes m T C k p s g
+
+theorem rf_scan (m : Nat -> Nat) (T C : Nat) : forall (k : Nat), RfScan m T C k :=
+  natInd (RfScan m T C)
+    (fun (p : Nat) (miss : RfMiss m T C p zero) (hit : RfHit m T C p) (s g : Nat) =>
+      nat_cases s (fun (s : Nat) => Lt zero s -> RfRes m T C zero p s g)
+        (fun (l : Lt zero zero) => not_succ_le_zero zero (RfRes m T C zero p zero g) l)
+        (fun (s2 : Nat) (l : Lt zero (succ s2)) =>
+          (fun (mis : Eq NOpt (rmMis m p T (nmin g kl80) zero) nnone) =>
+            @and_intro (Eq Stop (rmScan m T C (succ s2) p g) (pick Stop (leb kl80 g) (shit p) sspent)) (Eq Nat (alSum (rmTrace m T C (succ s2) p g)) (nmin g kl80))
+              (@eq_trans Stop (rmScan m T C (succ s2) p g) (rmStep m T (rmScan m T C s2) p g (rmMis m p T (nmin g kl80) zero)) (pick Stop (leb kl80 g) (shit p) sspent)
+                (pick_f Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C s2) p g (rmMis m p T (nmin g kl80) zero)) (@and_left (Same (beq p (m C)) no) (RmAgree m p T zero kl80) hit))
+                (@eq_symm NOpt (rmMis m p T (nmin g kl80) zero) nnone mis (fun (o : NOpt) => Eq Stop (rmStep m T (rmScan m T C s2) p g o) (pick Stop (leb kl80 g) (shit p) sspent)) (eq_refl (pick Stop (leb kl80 g) (shit p) sspent))))
+              (@eq_trans Nat (alSum (rmTrace m T C (succ s2) p g)) (alSum (rmTStep (rmTrace m T C s2) p g (rmMis m p T (nmin g kl80) zero))) (nmin g kl80)
+                (@eq_congr AL Nat (rmTrace m T C (succ s2) p g) (rmTStep (rmTrace m T C s2) p g (rmMis m p T (nmin g kl80) zero)) alSum
+                  (pick_f AL (beq p (m C)) alnil (rmTStep (rmTrace m T C s2) p g (rmMis m p T (nmin g kl80) zero)) (@and_left (Same (beq p (m C)) no) (RmAgree m p T zero kl80) hit)))
+                (@eq_symm NOpt (rmMis m p T (nmin g kl80) zero) nnone mis (fun (o : NOpt) => Eq Nat (alSum (rmTStep (rmTrace m T C s2) p g o)) (nmin g kl80)) (eq_refl (nmin g kl80)))))
+          (rf_mis_agree m p T (nmin g kl80) zero
+            (@eq_subst Nat (nmin g kl80) (add zero (nmin g kl80)) (fun (z : Nat) => Le z kl80) (@eq_symm Nat (add zero (nmin g kl80)) (nmin g kl80) (zero_add (nmin g kl80))) (nmin_le_r g kl80))
+            (@and_right (Same (beq p (m C)) no) (RmAgree m p T zero kl80) hit))))
+    (fun (k : Nat) (ih : RfScan m T C k) (p : Nat) (miss : RfMiss m T C p (succ k)) (hit : RfHit m T C (rfAdr p (succ k))) (s g : Nat) =>
+      nat_cases s (fun (s : Nat) => Lt (succ k) s -> RfRes m T C (succ k) p s g)
+        (fun (l : Lt (succ k) zero) => not_succ_le_zero (succ k) (RfRes m T C (succ k) p zero g) l)
+        (fun (s2 : Nat) (l : Lt (succ k) (succ s2)) =>
+          (fun (m0 : And (Same (beq p (m C)) no) (Same (beq (m p) (m T)) no)) (r : RfRes m T C k (add p kl80) s2 g) =>
+            (fun (mis : Eq NOpt (rmMis m p T (nmin (succ (add g k)) kl80) zero) (nsome zero)) =>
+              @and_intro (Eq Stop (rmScan m T C (succ s2) p (succ (add g k))) (pick Stop (leb kl80 g) (shit (rfAdr p (succ k))) sspent))
+                (Eq Nat (alSum (rmTrace m T C (succ s2) p (succ (add g k)))) (succ (add (nmin g kl80) k)))
+                (@eq_trans Stop (rmScan m T C (succ s2) p (succ (add g k))) (rmStep m T (rmScan m T C s2) p (succ (add g k)) (rmMis m p T (nmin (succ (add g k)) kl80) zero)) (pick Stop (leb kl80 g) (shit (rfAdr p (succ k))) sspent)
+                  (pick_f Stop (beq p (m C)) (sfresh p) (rmStep m T (rmScan m T C s2) p (succ (add g k)) (rmMis m p T (nmin (succ (add g k)) kl80) zero)) (@and_left (Same (beq p (m C)) no) (Same (beq (m p) (m T)) no) m0))
+                  (@eq_symm NOpt (rmMis m p T (nmin (succ (add g k)) kl80) zero) (nsome zero) mis (fun (o : NOpt) => Eq Stop (rmStep m T (rmScan m T C s2) p (succ (add g k)) o) (pick Stop (leb kl80 g) (shit (rfAdr p (succ k))) sspent))
+                    (@and_left (Eq Stop (rmScan m T C s2 (add p kl80) (add g k)) (pick Stop (leb kl80 g) (shit (rfAdr (add p kl80) k)) sspent)) (Eq Nat (alSum (rmTrace m T C s2 (add p kl80) (add g k))) (add (nmin g kl80) k)) r)))
+                (@eq_trans Nat (alSum (rmTrace m T C (succ s2) p (succ (add g k)))) (alSum (rmTStep (rmTrace m T C s2) p (succ (add g k)) (rmMis m p T (nmin (succ (add g k)) kl80) zero))) (succ (add (nmin g kl80) k))
+                  (@eq_congr AL Nat (rmTrace m T C (succ s2) p (succ (add g k))) (rmTStep (rmTrace m T C s2) p (succ (add g k)) (rmMis m p T (nmin (succ (add g k)) kl80) zero)) alSum
+                    (pick_f AL (beq p (m C)) alnil (rmTStep (rmTrace m T C s2) p (succ (add g k)) (rmMis m p T (nmin (succ (add g k)) kl80) zero)) (@and_left (Same (beq p (m C)) no) (Same (beq (m p) (m T)) no) m0)))
+                  (@eq_symm NOpt (rmMis m p T (nmin (succ (add g k)) kl80) zero) (nsome zero) mis (fun (o : NOpt) => Eq Nat (alSum (rmTStep (rmTrace m T C s2) p (succ (add g k)) o)) (succ (add (nmin g kl80) k)))
+                    (@eq_trans Nat (add one (alSum (rmTrace m T C s2 (add p kl80) (add g k)))) (add one (add (nmin g kl80) k)) (succ (add (nmin g kl80) k))
+                      (@eq_congr Nat Nat (alSum (rmTrace m T C s2 (add p kl80) (add g k))) (add (nmin g kl80) k) (add one)
+                        (@and_right (Eq Stop (rmScan m T C s2 (add p kl80) (add g k)) (pick Stop (leb kl80 g) (shit (rfAdr (add p kl80) k)) sspent)) (Eq Nat (alSum (rmTrace m T C s2 (add p kl80) (add g k))) (add (nmin g kl80) k)) r))
+                      (add_comm one (add (nmin g kl80) k))))))
+              (rf_mis_miss m p T (add g k) (@and_right (Same (beq p (m C)) no) (Same (beq (m p) (m T)) no) m0)))
+            (miss zero (le_zero k))
+            (ih (add p kl80) (fun (j : Nat) (lj : Lt j k) => miss (succ j) lj) hit s2 g l)))
+
+theorem rf_nmin80 (g : Nat) (big : Le kl80 g) : Eq Nat (nmin g kl80) kl80 :=
+  bit_cases (leb g kl80) (Eq Nat (nmin g kl80) kl80)
+    (fun (y : Same (leb g kl80) yes) => @eq_trans Nat (nmin g kl80) g kl80 (pick_t Nat (leb g kl80) g kl80 y) (le_antisymm g kl80 y big))
+    (fun (y : Same (leb g kl80) no) => pick_f Nat (leb g kl80) g kl80 y)
+
+# Lean "required input == 372" (general form): k offset-0 misses then a
+# full hit cost 80 (precharge) + k + 80.
+theorem rf_required_g (m : Nat -> Nat) (T C B Cap k g : Nat) (miss : RfMiss m T C B k) (hit : RfHit m T C (rfAdr B k)) (room : Lt k Cap) (big : Le kl80 g) :
+    Eq Nat (alSum (rmTrace m T C Cap B (add g k))) (add kl80 k) :=
+  @eq_trans Nat (alSum (rmTrace m T C Cap B (add g k))) (add (nmin g kl80) k) (add kl80 k)
+    (@and_right (Eq Stop (rmScan m T C Cap B (add g k)) (pick Stop (leb kl80 g) (shit (rfAdr B k)) sspent)) (Eq Nat (alSum (rmTrace m T C Cap B (add g k))) (add (nmin g kl80) k))
+      (rf_scan m T C k B miss hit Cap g room))
+    (@eq_congr Nat Nat (nmin g kl80) kl80 (fun (z : Nat) => add z k) (rf_nmin80 g big))
+theorem rf_required (m : Nat -> Nat) (T C B Cap k : Nat) (miss : RfMiss m T C B k) (hit : RfHit m T C (rfAdr B k)) (room : Lt k Cap)
+    (fuel : Le (add k kl80) (mul Cap kl80)) : Eq Nat (rmRequired m T C B Cap) (add kl80 (add kl80 k)) :=
+  @eq_subst Nat (add (natSub (mul Cap kl80) k) k) (mul Cap kl80) (fun (z : Nat) => Eq Nat (add kl80 (alSum (rmTrace m T C Cap B z))) (add kl80 (add kl80 k)))
+    (sub_add_le k (mul Cap kl80) (le_trans k (add k kl80) (mul Cap kl80) (le_add_r k kl80) fuel))
+    (@eq_congr Nat Nat (alSum (rmTrace m T C Cap B (add (natSub (mul Cap kl80) k) k))) (add kl80 k) (add kl80)
+      (rf_required_g m T C B Cap k (natSub (mul Cap kl80) k) miss hit room (rm_le_sub k kl80 (mul Cap kl80) fuel)))
+
+# Lean "execute input 372 = (_, some (address 212))" and "(execute input
+# 371).2 = none" (general form): with fuel 80 + g + k the execute hits
+# block k when g >= 80 and is refused when g < 80, memory unchanged.
+theorem rf_lookup (m : Nat -> Nat) (T C B Cap k g : Nat) (miss : RfMiss m T C B k) (hit : RfHit m T C (rfAdr B k)) (room : Lt k Cap) :
+    Eq Stop (rmLookupS m T C B Cap (add kl80 (add g k))) (pick Stop (leb kl80 g) (shit (rfAdr B k)) sspent) :=
+  @eq_trans Stop (rmLookupS m T C B Cap (add kl80 (add g k))) (rmScan m T C Cap B (natSub (add kl80 (add g k)) kl80)) (pick Stop (leb kl80 g) (shit (rfAdr B k)) sspent)
+    (pick_t Stop (leb kl80 (add kl80 (add g k))) (rmScan m T C Cap B (natSub (add kl80 (add g k)) kl80)) sspent (le_add_r kl80 (add g k)))
+    (@eq_symm Nat (natSub (add kl80 (add g k)) kl80) (add g k) (fm_sub (add g k))
+      (fun (z : Nat) => Eq Stop (rmScan m T C Cap B z) (pick Stop (leb kl80 g) (shit (rfAdr B k)) sspent))
+      (@and_left (Eq Stop (rmScan m T C Cap B (add g k)) (pick Stop (leb kl80 g) (shit (rfAdr B k)) sspent)) (Eq Nat (alSum (rmTrace m T C Cap B (add g k))) (add (nmin g kl80) k))
+        (rf_scan m T C k B miss hit Cap g room)))
+theorem rf_execute_hit (m : Nat -> Nat) (T C B Cap L k g : Nat) (miss : RfMiss m T C B k) (hit : RfHit m T C (rfAdr B k)) (room : Lt k Cap) (big : Le kl80 g) :
+    Eq RmOut (rmExecute T C B Cap L m (add kl80 (add g k))) (rmout m (nsome (rfAdr B k))) :=
+  @eq_congr Stop RmOut (rmLookupS m T C B Cap (add kl80 (add g k))) (shit (rfAdr B k)) (rmFinish T C L m)
+    (@eq_trans Stop (rmLookupS m T C B Cap (add kl80 (add g k))) (pick Stop (leb kl80 g) (shit (rfAdr B k)) sspent) (shit (rfAdr B k))
+      (rf_lookup m T C B Cap k g miss hit room) (pick_t Stop (leb kl80 g) (shit (rfAdr B k)) sspent big))
+theorem rf_execute_short (m : Nat -> Nat) (T C B Cap L k g : Nat) (miss : RfMiss m T C B k) (hit : RfHit m T C (rfAdr B k)) (room : Lt k Cap) (short : Lt g kl80) :
+    Eq RmOut (rmExecute T C B Cap L m (add kl80 (add g k))) (rmout m nnone) :=
+  @eq_congr Stop RmOut (rmLookupS m T C B Cap (add kl80 (add g k))) sspent (rmFinish T C L m)
+    (@eq_trans Stop (rmLookupS m T C B Cap (add kl80 (add g k))) (pick Stop (leb kl80 g) (shit (rfAdr B k)) sspent) sspent
+      (rf_lookup m T C B Cap k g miss hit room) (pick_f Stop (leb kl80 g) (shit (rfAdr B k)) sspent (rm_bit_no (leb kl80 g) (fun (h : Le kl80 g) => lt_irrefl g Falsity (le_trans (succ g) kl80 g short h)))))
