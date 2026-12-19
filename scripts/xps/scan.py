@@ -1,4 +1,5 @@
 """Quote linked scanner bytes as data. Native Form checks the entire code and run."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import struct
@@ -23,52 +24,108 @@ def quote(data):
     return lines
 
 
-def receipt(data):
-    return '\n'.join(['import XpsOverlap', *quote(data),
-                      'theorem linked : SOChecked raw0 := soLinked raw0 '
-                      '(fun (P : SXText -> Prop) (h : P (sxImage sxOverlaps)) => h)', ''])
+def selector(d):
+    # XpsPage contains code, so it must be the root, not a proof-only
+    # import. Retain the entire program and proofs through pageEngine.
+    # Omit unrelated history, snapshot and Linux receipt specializations
+    # to stay within the hosted kernel's normalization budget.
+    dependencies(d, 'XpsMap')
+    dependencies(d, 'XpsPage')
+    source = (d / 'XpsPage.form').read_text()
+    head, marker, _ = source.partition('\ntheorem pageScan ')
+    require(marker and '\ntheorem pageEngine ' in head, 'missing selector proof boundary')
+    return head
 
 
-def verify(d, data, refuse=False):
-    src = d / 'Scanner.form'
-    src.write_text(receipt(data))
-    frame = d / 'scanner.frame'
-    args = ['--check', src] if refuse else ['--proof-frame', src, frame]
-    proc = sp.run([ROOT / 'form', *args], cwd=d, env={'PATH': ''},
-                  stdout=sp.PIPE, stderr=sp.STDOUT, timeout=150)
-    if refuse:
-        require(proc.returncode == 1 and b'declaration linked failed type checking' in proc.stdout.splitlines(),
-                'wrong scanner accepted or rejected for a different reason')
-        return
-    names = proc.stdout.splitlines()[:-1]
-    require(proc.returncode == 0 and names[-1:] == [b'checked linked by term'],
-            'could not check linked scanner: ' + proc.stdout[-320:].decode(errors='replace'))
-    raw = frame.read_bytes()
+def receipt(page, data):
+    return '\n'.join(['import XpsMap', page, *quote(data),
+                      'theorem linked (d : XShift) (law : XDouble d) : SMChecked raw0 d (XReaches @image d) :=',
+                      '  smLinked raw0 d (XReaches @image d) law (pageEngine d law)',
+                      '    (fun (P : SXText -> Prop) (h : P (smImage (XReaches @image d))) => h)', ''])
+
+
+def native(d, *args):
+    return sp.run([ROOT / 'form', *args], cwd=d, env={'PATH': ''},
+                  stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
+
+
+def replay(d, frame, names):
+    raw = bytearray(frame.read_bytes())
+    require(len(raw) >= 8, 'missing scanner proof frame')
     count, = struct.unpack_from('<Q', raw)
     require(0 < count <= 524288 and len(raw) == 8 + count * 16, 'bad scanner proof frame')
-    proofs = sum(op == 8 for op, arg in struct.iter_unpack('<QQ', memoryview(raw)[8:]))
-    replay = sp.run(['lean', '--run', 'scripts/TermReplay.lean', frame], cwd=ROOT,
-                    capture_output=True, timeout=240)
-    require(replay.returncode == 0 and replay.stdout == f'ok {len(names)} {proofs}\n'.encode(),
-            'independent scanner replay failed: ' + replay.stdout[-180:].decode(errors='replace'))
-    return dict(actions=count, declarations=len(names), theorems=proofs)
+    commits = [(i, op) for i, (op, _) in enumerate(struct.iter_unpack('<QQ', memoryview(raw)[8:]))
+               if op in (7, 8)]
+    require(len(commits) == len(names) and names[-3:] == [b'checked raw24 by term',
+            b'checked raw0 by term', b'checked linked by term'], 'unexpected scanner declarations')
+    proofs = sum(op == 8 for _, op in commits)
+    # Replace the target's raw0 with the same-typed raw24 (drop 24 bytes).
+    # Leave its proof and all earlier declarations untouched. Require a Lean
+    # kernel rejection at linked, not a parser error or a broken frame.
+    start = 8 + (commits[-2][0] + 1) * 16
+    refs = [i for i in range(start, len(raw), 16)
+            if struct.unpack_from('<QQ', raw, i) == (2, len(names)-1)]
+    require(len(refs) == 2, 'unexpected raw0 references')
+    struct.pack_into('<Q', raw, refs[0]+8, len(names)-2)
+    wrong = d / 'wrong.frame'
+    wrong.write_bytes(raw)
+    proc = sp.run(['lean', '--run', 'scripts/TermReplay.lean', frame, wrong], cwd=ROOT,
+                  capture_output=True, timeout=240)
+    expected = f'ok {len(names)} {proofs}\nreject {len(names)} kernel\n'.encode()
+    require(proc.returncode == 1 and proc.stdout == expected,
+            'independent scanner replay failed: ' + proc.stdout[-240:].decode(errors='replace'))
+    return dict(actions=count, declarations=len(names), theorems=proofs, wrong_image_rejected=True)
 
 
-def check(text, symbols):
-    start = symbols['fk_5_overlaps'] - symbols['efi_main']
-    end = symbols['fk_4_mapSummary'] - symbols['efi_main']
-    require(0 <= start < end <= len(text) and end - start == 167 and
-            symbols['fk_5_overlaps'] == symbols['fk_4_clip'] + 21, 'overlap link drift')
+def verify(d, page, data, reference):
+    src = d / 'Scanner.form'
+    src.write_text(receipt(page, data))
+    # Reproduce the linked leaf from this very root, with the actual
+    # register pair, rather than specializing to an unrelated engine.
+    obj = d / 'selector.o'
+    build = native(d, '--object', 'form_page', '--return', '4,5', '--reference', reference, src, obj)
+    require(build.returncode == 0 and obj.read_bytes() == reference.read_bytes(),
+            'scanner selector differs: ' + build.stdout[-320:].decode(errors='replace'))
+    frame = d / 'scanner.frame'
+    proc = native(d, '--proof-frame', src, frame)
+    names = proc.stdout.splitlines()[:-1]
+    require(proc.returncode == 0 and names == build.stdout.splitlines()[:-1] and
+            all(f'checked {name} by term'.encode() in names for name in
+                ('sxOverlapsRun', 'sxHeaderRun', 'scExecute', 'sxMapRun', 'pageEngine', 'linked')),
+            'could not check linked scanner: ' + proc.stdout[-320:].decode(errors='replace'))
+    return replay(d, frame, names)
+
+
+def check(text, symbols, reference):
+    clip = symbols['fk_4_clip']
+    start = clip - symbols['efi_main']
+    end = start + 1069
+    require(0 <= start < end and end+7 < len(text) and
+            symbols['fk_5_overlaps'] == clip+21 and symbols['fk_4_mapSummary'] == clip+188 and
+            symbols['form_page'] == clip+1076, 'scanner link drift')
+    # Exclude seven bytes of padding before form_page. The full text and
+    # the object at the leaf symbol are checked by check.build separately.
     data = text[start:end]
     with tempfile.TemporaryDirectory(prefix='xps-scanner-', dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         d = Path(tmp).resolve()
-        dependencies(d, 'XpsOverlap')
-        audit = verify(d, data)
-        # Read offset, strict JA and short loop displacement. These are
-        # quoted data only. Neither a mutation nor a probe is launched here.
-        mutations = (0x38, 0x82, 0x94)
-        for i in mutations:
+        page = selector(d)
+        audit = verify(d, page, data, reference.resolve())
+        # Offsets from clip. Exercise each call, both load paths, flag
+        # direction, loop displacements, the minimum and the bad return.
+        # Only quoted data changes. Never assemble or launch a mutation.
+        mutations = (5, 77, 151, 169, 322, 556, 694, 735, 826, 955, 999, 1063)
+
+        def refuse(i):
             altered = bytearray(data)
             altered[i] ^= 1
-            verify(d, altered, refuse=True)
-        return dict(bytes=len(data), corruptions_rejected=len(mutations), lean_replay=audit)
+            src = d / f'Changed{i}.form'
+            src.write_text(receipt(page, altered))
+            proc = native(d, '--check', src)
+            require(proc.returncode == 1 and
+                    b'declaration linked failed type checking' in proc.stdout.splitlines(),
+                    f'wrong scanner at +{i} accepted or rejected for a different reason')
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(refuse, mutations))
+        return dict(bytes=len(data), clip=21, overlaps=167, mapSummary=881,
+                    corruptions_rejected=len(mutations), lean_replay=audit)

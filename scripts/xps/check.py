@@ -331,7 +331,7 @@ def check(d, portable):
     if not portable:
         run(ROOT, sys.executable, '-B', 'scripts/check-xps388h.py')
     image, text, spans = build(d)
-    scanner = scan.check(text, linked_symbols(d, 'twin.so'))
+    scanner = scan.check(text, linked_symbols(d, 'twin.so'), d / 'reference.o')
     media(d, image)
     app = link_relay(d, text)
     evidence = dict(architecture=FIRMWARE, efi_sha256=digest(image), text_sha256=digest(text),
