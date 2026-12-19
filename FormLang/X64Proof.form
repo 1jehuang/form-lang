@@ -643,3 +643,76 @@ theorem r_frame {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat ->
   h (FFrame F m0 t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => g)
 theorem r_sup {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} (h : Rel wb kb gp sp F m0 s t) : Sup t :=
   h (Sup t) (fun (a : FGp gp t) (b : FSp sp t) (c : FReg s t) (d : FWord wb s) (e : FMem wb kb gp F s t) (f : FMword wb kb gp F s) (g : FFrame F m0 t) (k : Sup t) => k)
+
+# ---------------------------------------------------------------------------
+# Rel.set and Rel.congr.
+theorem nb_sym {a b : N} (h : NB a b) : NB b a :=
+  bit_case (neq b a) (NB b a)
+    (fun (hb : Holds (neq b a)) => holds_no (@eq_subst Bit (neq a b) no (fun (z : Bit) => Holds z) h
+      (neq_complete a b (@eq_symm Nat (val b) (val a) (neq_sound b a hb)))) (NB b a))
+    (fun (n : Same (neq b a) no) => n)
+def HOK5 : N -> Prop := fun (q : N) => And (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP)))
+theorem hq5 {r : Nat} {q : N} (h : HQ r q) : HOK5 q := @and_right (NLt (val q) u16) (HOK5 q) (@home_hn r q h)
+theorem hq_rsp {r : Nat} {q : N} (h : HQ r q) : NB q RSP := @and_left (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP))) (@hq5 r q h)
+theorem hq_u {r : Nat} {q : N} (h : HQ r q) : NB q U :=
+  @and_left (NB q U) (And (NB q T) (NB q GP)) (@and_right (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP))) (@hq5 r q h))
+theorem hq_t {r : Nat} {q : N} (h : HQ r q) : NB q T :=
+  @and_left (NB q T) (NB q GP) (@and_right (NB q U) (And (NB q T) (NB q GP)) (@and_right (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP))) (@hq5 r q h)))
+theorem hq_gp {r : Nat} {q : N} (h : HQ r q) : NB q GP :=
+  @and_right (NB q T) (NB q GP) (@and_right (NB q U) (And (NB q T) (NB q GP)) (@and_right (NB q RSP) (And (NB q U) (And (NB q T) (NB q GP))) (@hq5 r q h)))
+
+# Reading a register other than the written one.
+theorem set_other (t : XSt) (q v p : N) (h : NB p q) : Eq N (xr (xset t q v) p) (xr t p) := @pick_no N (neq p q) v (xr t p) h
+theorem set_same (t : XSt) (q v p : N) (h : Holds (neq p q)) : Eq N (xr (xset t q v) p) v := @pick_holds N (neq p q) v (xr t p) h
+
+theorem rel_set {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t : XSt} {rd : Nat} {q v : N}
+    (h : Rel wb kb gp sp F m0 s t) (hq : HQ rd q) (hv : Lt (val v) (pow2 wb)) :
+    Rel wb kb gp sp F m0 (iset s rd v) (xset t q v) :=
+  @mkRel wb kb gp sp F m0 (iset s rd v) (xset t q v)
+    (@eq_trans Nat (val (xr (xset t q v) GP)) (val (xr t GP)) gp
+      (@eq_congr N Nat (xr (xset t q v) GP) (xr t GP) val (set_other t q v GP (@nb_sym q GP (@hq_gp rd q hq)))) (r_gp h))
+    (@eq_trans Nat (val (xr (xset t q v) RSP)) (val (xr t RSP)) sp
+      (@eq_congr N Nat (xr (xset t q v) RSP) (xr t RSP) val (set_other t q v RSP (@nb_sym q RSP (@hq_rsp rd q hq)))) (r_sp h))
+    (fun (r : Nat) (q2 : N) (hr : HQ r q2) =>
+      bit_case (beq r rd) (Eq Nat (val (xr (xset t q v) q2)) (val (iregs (iset s rd v) r)))
+        (fun (hy : Holds (beq r rd)) =>
+          @eq_trans Nat (val (xr (xset t q v) q2)) (val v) (val (iregs (iset s rd v) r))
+            (@eq_congr N Nat (xr (xset t q v) q2) v val (set_same t q v q2 (neq_complete q2 q
+              (@eq_congr N Nat q2 q val (@hosome_inj q2 q (@eq_trans OHN (hosome q2) (homeO rd) (hosome q)
+                (@eq_symm OHN (homeO rd) (hosome q2) (@eq_subst Nat r rd (fun (z : Nat) => HQ z q2) (beq_sound r rd hy) hr)) hq))))))
+            (@eq_symm Nat (val (iregs (iset s rd v) r)) (val v) (@eq_congr N Nat (pick N (beq r rd) v (iregs s r)) v val (@pick_holds N (beq r rd) v (iregs s r) hy))))
+        (fun (hn : Same (beq r rd) no) =>
+          bit_case (neq q2 q) (Eq Nat (val (xr (xset t q v) q2)) (val (iregs (iset s rd v) r)))
+            (fun (he : Holds (neq q2 q)) => holds_no
+              (@eq_subst Bit (beq r rd) no (fun (z : Bit) => Holds z) hn (beq_complete r rd (@home_neq r rd q2 q hr hq (neq_sound q2 q he))))
+              (Eq Nat (val (xr (xset t q v) q2)) (val (iregs (iset s rd v) r))))
+            (fun (ne : Same (neq q2 q) no) =>
+              @eq_trans Nat (val (xr (xset t q v) q2)) (val (xr t q2)) (val (iregs (iset s rd v) r))
+                (@eq_congr N Nat (xr (xset t q v) q2) (xr t q2) val (set_other t q v q2 ne))
+                (@eq_trans Nat (val (xr t q2)) (val (iregs s r)) (val (iregs (iset s rd v) r)) (r_reg h r q2 hr)
+                  (@eq_symm Nat (val (iregs (iset s rd v) r)) (val (iregs s r))
+                    (@eq_congr N Nat (pick N (beq r rd) v (iregs s r)) (iregs s r) val (@pick_no N (beq r rd) v (iregs s r) hn)))))))
+    (fun (r : Nat) (q2 : N) (hr : HQ r q2) =>
+      pick_case (fun (z : N) => Lt (val z) (pow2 wb)) (beq r rd) v (iregs s r) (fun (hy : Holds (beq r rd)) => hv)
+        (fun (hn : Same (beq r rd) no) => r_word h r q2 hr))
+    (r_mem h) (r_mword h) (r_frame h) (r_sup h)
+
+def KeepR : XSt -> XSt -> Prop := fun (t2 t : XSt) => forall (q : N), NB q U -> NB q T -> Eq Nat (val (xr t2 q)) (val (xr t q))
+theorem gp_u : NB GP U := fun (P : Bit -> Prop) (x : P no) => x
+theorem gp_t : NB GP T := fun (P : Bit -> Prop) (x : P no) => x
+theorem rsp_u : NB RSP U := fun (P : Bit -> Prop) (x : P no) => x
+theorem rsp_t : NB RSP T := fun (P : Bit -> Prop) (x : P no) => x
+theorem rel_congr {wb : Nat} {kb : N} {gp sp : Nat} {F : Nat -> Prop} {m0 : Nat -> Nat} {s : ISt} {t t2 : XSt}
+    (h : Rel wb kb gp sp F m0 s t) (hx : KeepR t2 t) (hm : Eq Mem (mmem (xm t2)) (mmem (xm t))) (hc : Eq N (cpl (xm t2)) (cpl (xm t))) :
+    Rel wb kb gp sp F m0 s t2 :=
+  @mkRel wb kb gp sp F m0 s t2
+    (@eq_trans Nat (val (xr t2 GP)) (val (xr t GP)) gp (hx GP gp_u gp_t) (r_gp h))
+    (@eq_trans Nat (val (xr t2 RSP)) (val (xr t RSP)) sp (hx RSP rsp_u rsp_t) (r_sp h))
+    (fun (r : Nat) (q : N) (hr : HQ r q) => @eq_trans Nat (val (xr t2 q)) (val (xr t q)) (val (iregs s r)) (hx q (@hq_u r q hr) (@hq_t r q hr)) (r_reg h r q hr))
+    (r_word h)
+    (fun (a : Nat) (ha : Win wb kb gp F a) (p : N) (hp : Eq Nat (val p) (natSub (gaddr gp a) (val kb))) =>
+      @eq_subst Mem (mmem (xm t)) (mmem (xm t2)) (fun (z : Mem) => Eq Nat (val (z p)) (val (imem s a))) (@eq_symm Mem (mmem (xm t2)) (mmem (xm t)) hm) (r_mem h a ha p hp))
+    (r_mword h)
+    (fun (p : N) (hp : F (val p)) =>
+      @eq_subst Mem (mmem (xm t)) (mmem (xm t2)) (fun (z : Mem) => Eq Nat (val (z p)) (m0 (val p))) (@eq_symm Mem (mmem (xm t2)) (mmem (xm t)) hm) (r_frame h p hp))
+    (@eq_subst N (cpl (xm t)) (cpl (xm t2)) (fun (z : N) => Not (NEq z n3)) (@eq_symm N (cpl (xm t2)) (cpl (xm t)) hc) (r_sup h))
