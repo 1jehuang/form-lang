@@ -1,0 +1,81 @@
+import XpsTables
+
+# Primitive arithmetic for this restricted vocabulary. The hardware
+# boundary interprets ADD as low-word projection, not unbounded addition.
+# The quotient of the entire sum need not be provided to the program.
+def XWAdd (d : XShift) (plus : XABin) : Prop := forall (a b : Count), IsCount a -> IsCount b ->
+  forall (Z : Prop), (forall (carry : Count), DivRem (addN a b) (sxWordBase d) carry (plus a b) -> Z) -> Z
+
+theorem xwLow (d : XShift) (law : XDouble d) (plus : XABin) (op : XWAdd d plus)
+    (a b q r : Count) (ha : IsCount a) (hb : IsCount b)
+    (spec : DivRem (addN a b) (sxWordBase d) q r) : EqN (plus a b) r :=
+  let base := sxWordBase d;
+  let n := addN a b;
+  op a b ha hb (EqN (plus a b) r) (fun (k : Count) (run : DivRem n base k (plus a b)) =>
+    both_right (EqN k q) (EqN (plus a b) r) (divrem_unique n base k (plus a b) q r (sxModNat law) run spec))
+
+theorem xwPlain (d : XShift) (law : XDouble d) (plus : XABin) (op : XWAdd d plus) : XFAdd d plus :=
+  fun (a b : Count) (ha : IsCount a) (hb : IsCount b) (lt : LtN (addN a b) (sxWordBase d)) =>
+  let n := addN a b;
+  smShare law xwLow d law plus op a b 0 n ha hb
+    (divrem_intro n (sxWordBase d) 0 n is_zero (is_add a b ha hb) lt (nat_refl n))
+
+theorem xwCarry (d : XShift) (law : XDouble d) (plus : XABin) (op : XWAdd d plus) : XFCarry d plus :=
+  fun (a b : Count) (ha : SXWord d a) (hb : SXWord d b) (over : LeN (sxWordBase d) (addN a b)) =>
+  let base := sxWordBase d;
+  let n := addN a b;
+  let result := fun (r : Count) => Both (IsCount r) (EqN (addN base r) n);
+  let goal := result (plus a b);
+  let k := fun (r : Count) => LtN r a;
+  smShare law (@sxWrapped d a b) law ha hb over k (fun (r : Count) (lt : LtN r a) => lt) goal
+    (fun (lt : LtN n base) (unused : k n) => xfContrary (sxModNat law) lt over goal)
+    (fun (v : Count) (hv : SXWord d v) (eq : EqN (addN base v) n) (less : k v) =>
+      have split : DivRem n base 1 v := divrem_intro n base 1 v xOne (sxNat hv) (sxBound hv) eq;
+      nat_symm (plus a b) v (smShare law xwLow d law plus op a b 1 v (sxNat ha) (sxNat hb) split) result
+        (both_intro (IsCount v) (EqN (addN base v) n) (sxNat hv) eq))
+
+# A bit is the low remainder after division by the place weight. This
+# definition mentions neither the EFI constants nor a CRC iteration.
+def XWPower (i value : Count) : Prop := forall (R : Count -> Count -> Prop), R 0 1 ->
+  (forall (j n : Count), R j n -> R (succN j) (addN n n)) -> R i value
+def XWBit (x place bit : Count) : Prop := forall (Z : Prop),
+  (forall (q r k : Count), DivRem x place q r -> DivRem q 2 k bit -> Z) -> Z
+def XWBinary (d : XShift) (op : XABin) (relation : Count -> Count -> Count -> Prop) : Prop :=
+  forall (a b : Count), SXWord d a -> SXWord d b -> forall (i place x y z : Count),
+    XWPower i place -> LtN i sx40 -> XWBit a place x -> XWBit b place y -> XWBit (op a b) place z -> relation x y z
+def xwAnd (x y z : Count) : Prop := EqN z (timesI x y)
+def xwXor (x y z : Count) : Prop := XEither (Both (EqN x y) (EqN z 0)) (Both (sxNE x y) (EqN z 1))
+def XWRight (d : XShift) (shr : XABin) : Prop := forall (x i place : Count), SXWord d x ->
+  XWPower i place -> LtN i sx40 -> forall (Z : Prop), (forall (r : Count), DivRem x place (shr x i) r -> Z) -> Z
+
+theorem xwUnit : XWPower 0 1 := fun (R : Count -> Count -> Prop) (unit : R 0 1)
+    (step : forall (j n : Count), R j n -> R (succN j) (addN n n)) => unit
+theorem xwUp {d : XShift} {i n : Count} (law : XDouble d) (hn : IsCount n) (h : XWPower i n) :
+    XWPower (succN i) (d n) :=
+  law n hn (XWPower (succN i)) (fun (R : Count -> Count -> Prop) (unit : R 0 1)
+    (step : forall (j v : Count), R j v -> R (succN j) (addN v v)) => step i n (h R unit step))
+
+theorem xwFour {d : XShift} {i n : Count} (law : XDouble d) (hn : IsCount n) (h : XWPower i n) :
+    XWPower (addN 4 i) (d (d (d (d n)))) :=
+  have a : IsCount (d n) := xTwiceCount d law n hn;
+  have b : IsCount (d (d n)) := xTwiceCount d law (d n) a;
+  xwUp law (xTwiceCount d law (d (d n)) b) (xwUp law b (xwUp law a (xwUp law hn h)))
+
+theorem xwWeight (d : XShift) (law : XDouble d) : XWPower 32 (xBase32 d) :=
+  let ladder := fun (i : Count) (x : XBits) => Both (IsCount (x d)) (XWPower i (x d));
+  have start : ladder 0 xOneBit := xOneBitValue d law (fun (n : Count) => Both (IsCount n) (XWPower 0 n))
+    (both_intro (IsCount 1) (XWPower 0 1) xOne xwUnit);
+  have step : forall (i : Count) (x : XBits), ladder i x -> ladder (addN 4 i) (xFourMore x) :=
+    fun (i : Count) (x : XBits) (h : ladder i x) =>
+    let p := x d;
+    h (ladder (addN 4 i) (xFourMore x)) (fun (hp : IsCount p) (pow : XWPower i p) =>
+      have a : IsCount (d p) := xTwiceCount d law p hp;
+      have b : IsCount (d (d p)) := xTwiceCount d law (d p) a;
+      both_intro (IsCount (xFourMore x d)) (XWPower (addN 4 i) (xFourMore x d))
+        (xTwiceCount d law (d (d (d p))) (xTwiceCount d law (d (d p)) b))
+        (smShare law (@xwFour d i p) law hp pow));
+  have low : ladder 8 xLow := step 4 (xFourMore xOneBit) (step 0 xOneBit start);
+  have high : ladder 20 xHigh := step 16 (xFourMore (xFourMore xLow))
+    (step 12 (xFourMore xLow) (step 8 xLow low));
+  both_right (IsCount (xBase32 d)) (XWPower 32 (xBase32 d))
+    (step 28 (xFourMore (xFourMore xHigh)) (step 24 (xFourMore xHigh) (step 20 xHigh high)))

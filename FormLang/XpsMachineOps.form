@@ -1,0 +1,66 @@
+import IsaSub
+import XpsWordOps
+import XpsMapResult
+
+# SUB followed by CMOVB from a zero register implements subW. Only
+# the nonborrowing case is reached on the two clients' countdowns.
+def XWSub (op : XABin) : Prop := forall (a b : Count), IsCount a -> IsCount b -> subW a b (op a b)
+theorem xwMinus (op : XABin) (sub : XWSub op) : XASat op :=
+  fun (n k : Count) (hn : IsCount n) (hk : IsCount k) =>
+  let a := addN n k;
+  nat_symm k (op a n) (both_right (subW a n k) (forall (x : Count), subW a n x -> EqN k x)
+    (sub_diff_result a n k hn hk (nat_refl a)) (op a n) (sub a n (is_add n k hn hk) hn))
+
+# Every weight denotes a positive divisor, every natural word has a
+# bit at that position. The bitwise truth tables are not conditional
+# on the caller providing a successful bit extraction.
+theorem xwPositive (i place : Count) (p : XWPower i place) : LtN 0 place :=
+  p (fun (j n : Count) => LtN 0 n) (nat_le_refl 1)
+    (fun (j n : Count) (pos : LtN 0 n) =>
+      have h : IsCount n := xLeWeak pos;
+      nat_le_trans 1 n (addN n n) pos (nat_le_add_right n n h h))
+
+theorem xwBit (i place x : Count) (p : XWPower i place) (h : IsCount x) (Z : Prop)
+    (take : forall (v : Count), XWBit x place v -> Z) : Z :=
+  have pos : LtN 0 place := xwPositive i place p;
+  divrem_exists x place h (xLeWeak pos) pos Z (fun (q r : Count) (a : DivRem x place q r) =>
+    divrem_elim x place q r a Z (fun (hq : IsCount q) (hr : IsCount r) (lt : LtN r place)
+      (e : EqN (addN (timesI q place) r) x) =>
+      divrem_exists q 2 hq xByte2 (nat_le_step 1 1 (nat_le_refl 1)) Z
+        (fun (k v : Count) (b : DivRem q 2 k v) => take v
+          (fun (Y : Prop) (use : forall (u s t : Count), DivRem x place u s -> DivRem u 2 t v -> Y) =>
+            use q r k a b))))
+
+theorem xwHigh (d : XShift) (law : XDouble d) (shr : XABin) (op : XWRight d shr) : XPShift d shr :=
+  fun (w q r : Count) (hw : SXWord d w) (spec : DivRem w (xBase32 d) q r) =>
+  let base := xBase32 d;
+  have count : LtN 32 sx40 := nat_le_add_right 33 31 (is_succ 32 xByte32)
+    (is_add 24 7 xfTwentyFour xSeven);
+  op w 32 base hw (smShare law xwWeight d law) count (EqN (shr w 32) q)
+    (fun (v : Count) (run : DivRem w base (shr w 32) v) =>
+      both_left (EqN (shr w 32) q) (EqN v r) (divrem_unique w base (shr w 32) v q r (xBaseNat d law) run spec))
+
+# Total implementations may choose arbitrary word results outside
+# machine inputs. For words, impose the AND and XOR truth tables and
+# logical SHR at every in-range count. There is no program-specific
+# premise about an EFI header, a CRC byte, a map, or a console field.
+def XWRange (d : XShift) (op : XABin) : Prop := forall (a b : Count), SXWord d (op a b)
+structure XWMachine (d : XShift) (plus sat mask mix shr : XABin) : Prop where
+  add : XWAdd d plus; sub : XWSub sat;
+  masked : XWRange d mask; mixed : XWRange d mix; shifted : XWRange d shr;
+  conjunction : XWBinary d mask xwAnd; exclusive : XWBinary d mix xwXor; right : XWRight d shr
+
+theorem xwNatural (d : XShift) (op : XABin) (h : XWRange d op) : XFNatural op :=
+  fun (a : Count) (b : Count) => @sxNat d (op a b) (h a b)
+
+theorem xwRefine (d : XShift) (law : XDouble d) (plus sat mask mix shr : XABin)
+    (cpu : XWMachine d plus sat mask mix shr) (Z : Prop)
+    (take : XFAdd d plus -> XFCarry d plus -> XASat sat -> XFNatural mask -> XFNatural mix ->
+      XFNatural shr -> XPShift d shr -> Z) : Z :=
+  have op : XWAdd d plus := XWMachine_add d plus sat mask mix shr cpu;
+  take (smShare law xwPlain d law plus op) (smShare law xwCarry d law plus op)
+    (xwMinus sat (XWMachine_sub d plus sat mask mix shr cpu))
+    (xwNatural d mask (XWMachine_masked d plus sat mask mix shr cpu))
+    (xwNatural d mix (XWMachine_mixed d plus sat mask mix shr cpu))
+    (xwNatural d shr (XWMachine_shifted d plus sat mask mix shr cpu))
+    (smShare law xwHigh d law shr (XWMachine_right d plus sat mask mix shr cpu))
