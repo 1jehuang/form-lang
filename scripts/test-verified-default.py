@@ -69,7 +69,34 @@ def exercise(compiler, work):
     if not marker or '@image' not in quote:
         raise AssertionError('image fixture changed')
     for mode in ((), check, ('--proof-frame',)):
-        case('image without affine', quote, mode)
+        # Unlike a bare reference, this target relates a pre-existing model
+        # to the entire image. The proof's spelling and name are irrelevant.
+        case('whole image', quote.replace('exact_row', 'renamed'), mode, 'ok')
+        case('changed instruction', quote.replace('x + y', 'y + x'), mode, 'reject', 'reject')
+        prefix = quote.split('theorem exact_row', 1)[0]
+        case('quotation only', prefix + 'def seen : ImageFold := @image\n', mode)
+        case('quote in premise', quote.replace('P expected', 'P @image'), mode)
+        case('model aliases image', prefix + 'def mirror : ImageFold := @image\n' +
+             'theorem t (P : ImageFold -> Prop) (h : P mirror) : P @image := h\n', mode)
+        case('dropped quote', prefix +
+             'theorem t (P : ImageFold -> Prop) (h : P expected) : '
+             'P ((fun (x : ImageFold) => expected) @image) := h\n', mode)
+        case('unrelated later proof', prefix +
+             'def seen : ImageFold := @image\ntheorem exact_row (P : Prop) (x : P) : P := x\n', mode)
+
+    pair = 'S P 2 0 1 L 3 7\n' + proof
+    case('unproved final register', pair)
+    case('selected result', pair, ('--object', 'leaf', '--return', '2'), 'ok')
+    case('unproved second return', pair, ('--object', 'leaf', '--return', '2,3'))
+    case('both results', pair + 'theorem seven : out3 = 7 by affine\n',
+         ('--object', 'leaf', '--return', '2,3'), 'ok')
+    case('only preserved return', pair + 'theorem same : out0 = in0 by affine\n',
+         ('--object', 'leaf', '--return', '0'))
+    (work / 'Imported.form').write_text(definition)
+    case('imports only', 'import Imported\n' + registers)
+    (work / 'raw.sys').write_text(raw)
+    run('raw suffix', ['raw.sys', 'artifact'], 'missing')
+    run('explicit raw', [OPT, 'raw.sys', 'artifact'], 'ok', True)
 
     plain = 'system\nproc leaf x\nreturn x\nend\n'
     assembly = ('--assembly',)

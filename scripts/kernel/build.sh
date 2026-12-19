@@ -96,13 +96,12 @@ mkdir "$d/reference"
 lake env lean --run scripts/serverless/emit.lean "$d/reference"
 lake env lean --run scripts/kernel/Ready.lean "$d/reference/ready.o"
 lake env lean --run scripts/formboot/Dispatch.lean "$d/reference/dispatch.o" >"$d/dispatch.log"
-# These fixed raw leaves have image-row claims, not register proofs.
-# Keep the claims, reference checks and byte comparisons for both paths.
+# Both paths require whole-ISA evidence as well as complete reference objects.
 form_leaf() {
   local stem=$1 name=${1,,}
   shift
   ./form --object "form_$name" "$@" --reference "$d/reference/$name.o" \
-      "FormLang/Kernel$stem.form" "$d/$name.o" --unverified >"$d/$name.form.log" || {
+      "FormLang/Kernel$stem.form" "$d/$name.o" >"$d/$name.form.log" || {
     tail -10 "$d/$name.form.log"; return 1;
   }
   cmp "$d/reference/$name.o" "$d/$name.o"
@@ -141,7 +140,7 @@ port_leaf() {
     sed -n '/^def /,$p' "FormLang/Kernel$stem.form"
   } >"$d/ported/$stem.form"
   ./form --object "form_$name" "$@" --reference "$d/$name.o" \
-    "$d/ported/$stem.form" "$d/ported/$name.o" --unverified >"$d/$name.port.log" || {
+    "$d/ported/$stem.form" "$d/ported/$name.o" >"$d/$name.port.log" || {
     tail -10 "$d/$name.port.log"; return 1;
   }
   cmp "$d/reference/$name.o" "$d/ported/$name.o"
