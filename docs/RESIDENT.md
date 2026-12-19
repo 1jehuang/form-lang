@@ -56,16 +56,16 @@ Even a re-pinned v1 profile fails. Each root must declare
 changing an imported file or editing the profile without updating its pin
 stops the build. No previous proof frame can substitute for a fresh check.
 
-In 0.2.0, Form checks arities and the exact direct callee sets (749 distinct
+Form checks arities and the exact direct callee sets (753 distinct
 caller/callee pairs). Matching those sets alone says nothing about call order,
 frequency or arguments. The strict v2 profile also requires:
 
-* For each of 270 regular procedures, one bound for its direct effects
+* For each of 273 regular procedures, one bound for its direct effects
   and one including callees’ bounds. [Authority](../FormLang/Authority.form)
   proves preservation over finite traces **if** each allowed step preserves
   the invariant. This is not memory safety. For example, permission to load
   says nothing about whether a particular address is valid.
-* 260 entry plans (249 handwritten bodies, ten generated policies and
+* 263 entry plans (252 handwritten bodies, ten generated policies and
   generated `Gate`) and 246 cut plans. Each reflected segment must match
   its plan up to return or the next cut, including call arguments and result
   continuations, for arbitrary handlers. For example, the
@@ -81,12 +81,21 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-[Entry](../scripts/kernel/Entry.form) alone contains all 26 trusted raw
+[Entry](../scripts/kernel/Entry.form) alone contains all 23 trusted raw
 interfaces and no regular procedures. Its layout laws do not verify the raw
-code. Raw calls carry all five effects. Of the 540 bounds above, 146 total
+code. Raw calls carry all five effects. Of the 546 bounds above, 149 total
 bounds allow all five, but direct bounds still apply. These checks do not
 verify the emitted x86, profile, checker, lowering, builder, assembler,
 linker or hardware.
+
+[Supervisor](../scripts/kernel/Supervisor.form) implements three former raw
+entries as ordinary checked procedures. `kZero` fills the specified byte span
+with zero, `kVacant` bypasses the scan for an empty range and otherwise requires
+a full zero prefix, and `kFlush` reloads the current root. Their direct masks
+are empty. The plans constrain calls and arguments, not the semantics of
+`kFill`, `kPrefix`, `kRoot` or `kSwitch`. The extra procedure frames and calls
+have a runtime cost. As before, use serialized entry, valid spans and stack,
+DF clear and PCID disabled.
 
 For 0.2.0 we checked all **1,144 required witnesses** with the same
 `--architecture` argument on Linux and inside fresh KVM and QEMU TCG

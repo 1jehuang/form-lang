@@ -830,6 +830,14 @@ class FormApplications(unittest.TestCase):
         results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
         self._assert_repinned_rejected(baseline, b'ArchResult_pgPublish')
 
+    def test_machine_specializations_require_flow(self):
+        self._check_flows('Supervisor', [
+            (b'kZero', b'call kFill dst 0 bytes', b'call kFill dst 1 bytes'),
+            (b'kVacant', b'if n == 0 goto vacant', b'if n == 0 goto occupied'),
+            (b'kVacant', b'if matched != n', b'if matched == n'),
+            (b'kFlush', b'call kSwitch root', b'call kSwitch 0'),
+        ])
+
     def test_pages_requires_flow(self):
         self._check_flows('Pages', [
             (b'pgFill', b'store64 slot bits', b'store64 slot phys'),
