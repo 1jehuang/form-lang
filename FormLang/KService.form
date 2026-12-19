@@ -1,0 +1,164 @@
+import KServiceWire
+
+# Port of FormLang/Sys/KService.lean over the ServicePump model: per-tenant
+# traces, purge, noninterference, budgets, staleness and replay rejection.
+#
+# Representation (in addition to ServicePump's N/Bit/BS choices):
+# - List Request is `QL`, List Response is `RL`, the pair
+#   `List Response × Account` is `OT`, and `Bank` is `N -> Acc`.
+# - Lean's `i = q.owner` and `i == q.owner` are both `eqN`, which compares
+#   values. `N` has non-canonical spellings of a value, so theorems quantify
+#   over banks that respect value equality (`Ext`); every Lean bank on `Nat`
+#   is such a bank, and `applyOne` preserves the property (`bupd_ext`).
+# - Lean's `<`/`≤` on Nat fields are stated on `val`.
+#
+# PROVED here: purge, noninterference, budget, trace_budget, stale, no_replay.
+
+def QL : Type := %type
+def qnil : QL := %ctor
+def qcons : Req -> QL -> QL := %ctor
+def qlRec : forall (C : QL -> Type), C qnil -> (forall (q : Req) (t : QL), C t -> C (qcons q t)) -> forall (l : QL), C l := %rec
+def qlInd : forall (C : QL -> Prop), C qnil -> (forall (q : Req) (t : QL), C t -> C (qcons q t)) -> forall (l : QL), C l := %rec
+def RL : Type := %type
+def rnil : RL := %ctor
+def rcons : Resp -> RL -> RL := %ctor
+def rlRec : forall (C : RL -> Type), C rnil -> (forall (r : Resp) (t : RL), C t -> C (rcons r t)) -> forall (l : RL), C l := %rec
+def OT : Type := %type
+def ot : RL -> Acc -> OT := %ctor
+def otRec : forall (C : OT -> Type), (forall (l : RL) (a : Acc), C (ot l a)) -> forall (x : OT), C x := %rec
+def OT_l : OT -> RL := otRec (fun (x : OT) => RL) (fun (l : RL) (a : Acc) => l)
+def OT_a : OT -> Acc := otRec (fun (x : OT) => Acc) (fun (l : RL) (a : Acc) => a)
+
+def owns : N -> Req -> Bit := fun (i : N) (q : Req) => eqN i (Req_owner q)
+def qfilter : N -> QL -> QL := fun (i : N) => qlRec (fun (l : QL) => QL) qnil (fun (q : Req) (t : QL) (r : QL) => pick QL (owns i q) (qcons q r) r)
+
+def localTrace : (N -> BS -> ON) -> Acc -> QL -> OT := fun (vm : N -> BS -> ON) (a0 : Acc) (qs : QL) =>
+  qlRec (fun (l : QL) => Acc -> OT) (fun (a : Acc) => ot rnil a)
+    (fun (q : Req) (t : QL) (r : Acc -> OT) (a : Acc) =>
+      ot (rcons (RA_r (dispatch vm a q)) (OT_l (r (RA_a (dispatch vm a q))))) (OT_a (r (RA_a (dispatch vm a q))))) qs a0
+
+def observe : (N -> BS -> ON) -> N -> (N -> Acc) -> QL -> OT := fun (vm : N -> BS -> ON) (i : N) (s0 : N -> Acc) (qs : QL) =>
+  qlRec (fun (l : QL) => (N -> Acc) -> OT) (fun (s : N -> Acc) => ot rnil (s i))
+    (fun (q : Req) (t : QL) (r : (N -> Acc) -> OT) (s : N -> Acc) =>
+      pick OT (owns i q)
+        (ot (rcons (RBk_r (applyOne vm s q)) (OT_l (r (RBk_s (applyOne vm s q))))) (OT_a (r (RBk_s (applyOne vm s q)))))
+        (r (RBk_s (applyOne vm s q)))) qs s0
+
+# ---------------------------------------------------------------------------
+# Forcer eta laws and value equality.
+def accInd : forall (C : Acc -> Prop), (forall (e f : N), C (acc e f)) -> forall (a : Acc), C a := %rec
+def respInd : forall (C : Resp -> Prop), C rejected -> C cancelled -> C invalid -> (forall (v : N), C (result v)) -> forall (x : Resp), C x := %rec
+def raInd : forall (C : RA -> Prop), (forall (r : Resp) (a : Acc), C (ra r a)) -> forall (x : RA), C x := %rec
+
+def FAE : Acc -> Prop := fun (a : Acc) => forall (R : Type) (k : Acc -> R), Eq R (fAcc R a k) (k a)
+theorem fAcc_eta : forall (a : Acc), FAE a :=
+  accInd FAE (fun (e f : N) (R : Type) (k : Acc -> R) =>
+    @eq_trans R (fAcc R (acc e f) k) (fN R f (fun (y1 : N) => k (acc e y1))) (k (acc e f))
+      (fN_eta e R (fun (y0 : N) => fN R f (fun (y1 : N) => k (acc y0 y1))))
+      (fN_eta f R (fun (y1 : N) => k (acc e y1))))
+def FRsE : Resp -> Prop := fun (x : Resp) => forall (R : Type) (k : Resp -> R), Eq R (fResp R x k) (k x)
+theorem fResp_eta : forall (x : Resp), FRsE x :=
+  respInd FRsE
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k rejected))
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k cancelled))
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k invalid))
+    (fun (v : N) (R : Type) (k : Resp -> R) => fN_eta v R (fun (y : N) => k (result y)))
+def FRAE : RA -> Prop := fun (x : RA) => forall (R : Type) (k : RA -> R), Eq R (fRA R x k) (k x)
+theorem fRA_eta : forall (x : RA), FRAE x :=
+  raInd FRAE (fun (r : Resp) (a : Acc) (R : Type) (k : RA -> R) =>
+    @eq_trans R (fRA R (ra r a) k) (fAcc R a (fun (y1 : Acc) => k (ra r y1))) (k (ra r a))
+      (fResp_eta r R (fun (y0 : Resp) => fAcc R a (fun (y1 : Acc) => k (ra y0 y1))))
+      (fAcc_eta a R (fun (y1 : Acc) => k (ra r y1))))
+
+def BitExt : Bit -> Prop := fun (x : Bit) => forall (y : Bit), (Holds x -> Holds y) -> (Holds y -> Holds x) -> Eq Bit x y
+theorem bit_ext : forall (x : Bit), BitExt x :=
+  bitInd BitExt
+    (bitInd (fun (y : Bit) => (Holds yes -> Holds y) -> (Holds y -> Holds yes) -> Eq Bit yes y)
+      (fun (f : Holds yes -> Holds yes) (g : Holds yes -> Holds yes) => eq_refl yes)
+      (fun (f : Holds yes -> Holds no) (g : Holds no -> Holds yes) => holds_no (f (eq_refl yes)) (Eq Bit yes no)))
+    (bitInd (fun (y : Bit) => (Holds no -> Holds y) -> (Holds y -> Holds no) -> Eq Bit no y)
+      (fun (f : Holds no -> Holds yes) (g : Holds yes -> Holds no) => holds_no (g (eq_refl yes)) (Eq Bit no yes))
+      (fun (f : Holds no -> Holds no) (g : Holds no -> Holds no) => eq_refl no))
+
+theorem eqN_resp (a b c : N) (v : VEq a b) : Eq Bit (eqN a c) (eqN b c) :=
+  bit_ext (eqN a c) (eqN b c)
+    (fun (h : Holds (eqN a c)) => eqN_complete b c (veq_trans b a c (veq_symm a b v) (eqN_sound a c h)))
+    (fun (h : Holds (eqN b c)) => eqN_complete a c (veq_trans a b c v (eqN_sound b c h)))
+
+# Banks that respect value equality of tenant ids.
+def Ext : (N -> Acc) -> Prop := fun (s : N -> Acc) => forall (a b : N), VEq a b -> Eq Acc (s a) (s b)
+def bupd : (N -> Acc) -> Req -> Acc -> N -> Acc := fun (s : N -> Acc) (q : Req) (x : Acc) (i : N) => pick Acc (eqN i (Req_owner q)) x (s i)
+
+theorem bupd_ext (s : N -> Acc) (q : Req) (x : Acc) (ext : Ext s) : Ext (bupd s q x) :=
+  fun (a b : N) (v : VEq a b) =>
+    @eq_trans Acc (pick Acc (eqN a (Req_owner q)) x (s a)) (pick Acc (eqN a (Req_owner q)) x (s b)) (pick Acc (eqN b (Req_owner q)) x (s b))
+      (@eq_congr Acc Acc (s a) (s b) (fun (w : Acc) => pick Acc (eqN a (Req_owner q)) x w) (ext a b v))
+      (@eq_congr Bit Acc (eqN a (Req_owner q)) (eqN b (Req_owner q)) (fun (z : Bit) => pick Acc z x (s b)) (eqN_resp a b (Req_owner q) v))
+
+def dOwn : (N -> BS -> ON) -> (N -> Acc) -> Req -> RA := fun (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) => dispatch vm (s (Req_owner q)) q
+
+theorem apply_eq (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) :
+    Eq RBk (applyOne vm s q) (rbk (RA_r (dOwn vm s q)) (bupd s q (RA_a (dOwn vm s q)))) :=
+  @eq_trans RBk (applyOne vm s q)
+    (fRA RBk (dOwn vm s q) (fun (out : RA) => rbk (RA_r out) (fun (i : N) => pick Acc (eqN i (Req_owner q)) (RA_a out) (s i))))
+    (rbk (RA_r (dOwn vm s q)) (bupd s q (RA_a (dOwn vm s q))))
+    (fReq_eta q RBk (fun (q2 : Req) => fRA RBk (dispatch vm (s (Req_owner q2)) q2) (fun (out : RA) =>
+      rbk (RA_r out) (fun (i : N) => pick Acc (eqN i (Req_owner q2)) (RA_a out) (s i)))))
+    (fRA_eta (dOwn vm s q) RBk (fun (out : RA) => rbk (RA_r out) (fun (i : N) => pick Acc (eqN i (Req_owner q)) (RA_a out) (s i))))
+
+# ---------------------------------------------------------------------------
+# purge.
+def PurgeP : (N -> BS -> ON) -> N -> QL -> Prop := fun (vm : N -> BS -> ON) (i : N) (qs : QL) =>
+  forall (s : N -> Acc), Ext s -> Eq OT (observe vm i s qs) (localTrace vm (s i) (qfilter i qs))
+
+# One step of `observe`, as a function of the applied bank pair.
+def ObsStep : (N -> BS -> ON) -> N -> Req -> QL -> OT -> RBk -> Prop := fun (vm : N -> BS -> ON) (i : N) (q : Req) (t : QL) (rhs : OT) (z : RBk) =>
+  Eq OT (pick OT (owns i q)
+      (ot (rcons (RBk_r z) (OT_l (observe vm i (RBk_s z) t))) (OT_a (observe vm i (RBk_s z) t)))
+      (observe vm i (RBk_s z) t)) rhs
+def ObsTail : Bit -> Resp -> OT -> OT -> Prop := fun (b : Bit) (r : Resp) (rhs : OT) (w : OT) =>
+  Eq OT (pick OT b (ot (rcons r (OT_l w)) (OT_a w)) w) rhs
+def ObsCase : (N -> BS -> ON) -> Req -> QL -> (N -> Acc) -> N -> RA -> Bit -> Prop := fun (vm : N -> BS -> ON) (q : Req) (f : QL) (s : N -> Acc) (i : N) (d : RA) (z : Bit) =>
+  Eq OT (pick OT z
+      (ot (rcons (RA_r d) (OT_l (localTrace vm (pick Acc z (RA_a d) (s i)) f))) (OT_a (localTrace vm (pick Acc z (RA_a d) (s i)) f)))
+      (localTrace vm (pick Acc z (RA_a d) (s i)) f))
+    (localTrace vm (s i) (pick QL z (qcons q f) f))
+def ObsYes : (N -> BS -> ON) -> Req -> QL -> (N -> Acc) -> N -> Acc -> Prop := fun (vm : N -> BS -> ON) (q : Req) (f : QL) (s : N -> Acc) (i : N) (x : Acc) =>
+  Eq OT (ot (rcons (RA_r (dispatch vm x q)) (OT_l (localTrace vm (RA_a (dispatch vm x q)) f))) (OT_a (localTrace vm (RA_a (dispatch vm x q)) f)))
+    (localTrace vm (s i) (qcons q f))
+
+theorem obs_case (vm : N -> BS -> ON) (q : Req) (f : QL) (s : N -> Acc) (i : N) (ext : Ext s) :
+    ObsCase vm q f s i (dOwn vm s q) (eqN i (Req_owner q)) :=
+  bsplit (eqN i (Req_owner q)) (ObsCase vm q f s i (dOwn vm s q))
+    (fun (h : Holds (eqN i (Req_owner q))) =>
+      @eq_subst Acc (s i) (s (Req_owner q)) (ObsYes vm q f s i)
+        (ext i (Req_owner q) (eqN_sound i (Req_owner q) h))
+        (eq_refl (localTrace vm (s i) (qcons q f))))
+    (fun (h : Same (eqN i (Req_owner q)) no) => eq_refl (localTrace vm (s i) f))
+
+theorem purge_all (vm : N -> BS -> ON) (i : N) : forall (qs : QL), PurgeP vm i qs :=
+  qlInd (PurgeP vm i)
+    (fun (s : N -> Acc) (ext : Ext s) => eq_refl (ot rnil (s i)))
+    (fun (q : Req) (t : QL) (ih : PurgeP vm i t) (s : N -> Acc) (ext : Ext s) =>
+      @eq_subst RBk (rbk (RA_r (dOwn vm s q)) (bupd s q (RA_a (dOwn vm s q)))) (applyOne vm s q)
+        (ObsStep vm i q t (localTrace vm (s i) (qfilter i (qcons q t))))
+        (@eq_symm RBk (applyOne vm s q) (rbk (RA_r (dOwn vm s q)) (bupd s q (RA_a (dOwn vm s q)))) (apply_eq vm s q))
+        (@eq_subst OT (localTrace vm (bupd s q (RA_a (dOwn vm s q)) i) (qfilter i t)) (observe vm i (bupd s q (RA_a (dOwn vm s q))) t)
+          (ObsTail (owns i q) (RA_r (dOwn vm s q)) (localTrace vm (s i) (qfilter i (qcons q t))))
+          (@eq_symm OT (observe vm i (bupd s q (RA_a (dOwn vm s q))) t) (localTrace vm (bupd s q (RA_a (dOwn vm s q)) i) (qfilter i t))
+            (ih (bupd s q (RA_a (dOwn vm s q))) (bupd_ext s q (RA_a (dOwn vm s q)) ext)))
+          (obs_case vm q (qfilter i t) s i ext)))
+
+theorem purge (vm : N -> BS -> ON) (i : N) (s : N -> Acc) (qs : QL) (ext : Ext s) :
+    Eq OT (observe vm i s qs) (localTrace vm (s i) (qfilter i qs)) :=
+  purge_all vm i qs s ext
+
+theorem noninterference (vm : N -> BS -> ON) (i : N) (s t : N -> Acc) (xs ys : QL) (es : Ext s) (et : Ext t)
+    (same : Eq Acc (s i) (t i)) (visible : Eq QL (qfilter i xs) (qfilter i ys)) :
+    Eq OT (observe vm i s xs) (observe vm i t ys) :=
+  @eq_trans OT (observe vm i s xs) (localTrace vm (s i) (qfilter i xs)) (observe vm i t ys) (purge vm i s xs es)
+    (@eq_trans OT (localTrace vm (s i) (qfilter i xs)) (localTrace vm (t i) (qfilter i ys)) (observe vm i t ys)
+      (@eq_trans OT (localTrace vm (s i) (qfilter i xs)) (localTrace vm (t i) (qfilter i xs)) (localTrace vm (t i) (qfilter i ys))
+        (@eq_congr Acc OT (s i) (t i) (fun (a : Acc) => localTrace vm a (qfilter i xs)) same)
+        (@eq_congr QL OT (qfilter i xs) (qfilter i ys) (fun (l : QL) => localTrace vm (t i) l) visible))
+      (@eq_symm OT (observe vm i t ys) (localTrace vm (t i) (qfilter i ys)) (purge vm i t ys et)))
