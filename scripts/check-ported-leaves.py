@@ -93,6 +93,13 @@ GATES = [
      '(sbasic (st three kcN18))',
      '(sbasic (st four kcN18))',
      'carve_fit'),
+    ('HwServiceIrq',
+     ['irq_pending_of_bypass', 'irq_ticks_mono', 'irq_progress', 'irq_count_bound', 'irq_tick_index', 'irq_bound',
+      'irq_repeat_step', 'irq_starvation', 'irq_fair_witness', 'ex_starve', 'ex_fair', 'ex_ticks'],
+     # A delivery adds zero ticks and a non-delivery adds one.
+     'add r (pick Nat (siHit (tevent t n) v) one zero)',
+     'add r (pick Nat (siHit (tevent t n) v) zero one)',
+     'ticks_le_add'),
 ]
 
 if __name__ == '__main__':
