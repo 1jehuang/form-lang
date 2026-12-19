@@ -1,0 +1,223 @@
+import TsoModel
+
+# x86-TSO litmus results (port of the 19 `decide` proofs in FormLang/Sys/Tso.lean).
+# Every outcome is over every interleaving and flush schedule: `Reach` from
+# `init`, then `Final`. Each proof runs the enumeration checker by `decide`
+# and applies the proved soundness of `chkAll` / `chkEx`. The two IRIW
+# halves instead decide an explicit schedule (see `step_nth`).
+
+def Sound : (Cfg -> Prop) -> (Cfg -> Bit) -> Prop := fun (P : Cfg -> Prop) (Pb : Cfg -> Bit) => forall (d : Cfg), Holds (Pb d) -> P d
+def Complete : (Cfg -> Prop) -> (Cfg -> Bit) -> Prop := fun (P : Cfg -> Prop) (Pb : Cfg -> Bit) => forall (d : Cfg), P d -> Holds (Pb d)
+theorem and_holds : forall (a b : Bit), Holds a -> Holds b -> Holds (andB a b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds a -> Holds b -> Holds (andB a b))
+    (fun (b : Bit) (u : Holds yes) (v : Holds b) => v)
+    (fun (b : Bit) (u : Holds no) (v : Holds b) => u)
+theorem sound_eq (f g : Cfg -> Nat) : Sound (fun (d : Cfg) => EqNat (f d) (g d)) (fun (d : Cfg) => beq (f d) (g d)) :=
+  fun (d : Cfg) => beq_sound (f d) (g d)
+theorem complete_eq (f g : Cfg -> Nat) : Complete (fun (d : Cfg) => EqNat (f d) (g d)) (fun (d : Cfg) => beq (f d) (g d)) :=
+  fun (d : Cfg) => beq_complete (f d) (g d)
+theorem sound_and (P Q : Cfg -> Prop) (Pb Qb : Cfg -> Bit) (sp : Sound P Pb) (sq : Sound Q Qb) :
+    Sound (fun (d : Cfg) => And (P d) (Q d)) (fun (d : Cfg) => andB (Pb d) (Qb d)) :=
+  fun (d : Cfg) (h : Holds (andB (Pb d) (Qb d))) =>
+    @and_intro (P d) (Q d) (sp d (and_left (and_split (Pb d) (Qb d) h))) (sq d (and_right (and_split (Pb d) (Qb d) h)))
+theorem complete_and (P Q : Cfg -> Prop) (Pb Qb : Cfg -> Bit) (sp : Complete P Pb) (sq : Complete Q Qb) :
+    Complete (fun (d : Cfg) => And (P d) (Q d)) (fun (d : Cfg) => andB (Pb d) (Qb d)) :=
+  fun (d : Cfg) (h : And (P d) (Q d)) => and_holds (Pb d) (Qb d) (sp d (and_left h)) (sq d (and_right h))
+theorem sound_not (P : Cfg -> Prop) (Pb : Cfg -> Bit) (cp : Complete P Pb) : Sound (fun (d : Cfg) => Not (P d)) (fun (d : Cfg) => notB (Pb d)) :=
+  fun (d : Cfg) (h : Holds (notB (Pb d))) (p : P d) => not_use (Pb d) h (cp d p)
+
+# Addresses x = 0, y = 1. Results land in registers 4 and 5.
+def X : Nat := zero
+def Y : Nat := one
+def stX : TOp := basic (st one three)
+def stY : TOp := basic (st two three)
+def ldX : Nat -> TOp := fun (rd : Nat) => basic (ld rd one)
+def ldY : Nat -> TOp := fun (rd : Nat) => basic (ld rd two)
+def ops1 : TOp -> Ops := fun (a : TOp) => ocons a onil
+def ops2 : TOp -> TOp -> Ops := fun (a b : TOp) => ocons a (ocons b onil)
+def progs2 : Ops -> Ops -> Progs := fun (a b : Ops) => pcons a (pcons b pnil)
+
+# Register equations as decidable predicates.
+def RegIs : Nat -> Nat -> Nat -> Cfg -> Prop := fun (i k v : Nat) (d : Cfg) => EqNat (reg d i k) v
+def regIsB : Nat -> Nat -> Nat -> Cfg -> Bit := fun (i k v : Nat) (d : Cfg) => beq (reg d i k) v
+theorem sound_reg (i k v : Nat) : Sound (RegIs i k v) (regIsB i k v) := sound_eq (fun (d : Cfg) => reg d i k) (fun (d : Cfg) => v)
+theorem complete_reg (i k v : Nat) : Complete (RegIs i k v) (regIsB i k v) := complete_eq (fun (d : Cfg) => reg d i k) (fun (d : Cfg) => v)
+# `reg c i 4 = a /\ reg c i 5 = b`.
+def outcome2 : Cfg -> Nat -> Nat -> Nat -> Prop := fun (c : Cfg) (i a b : Nat) => And (EqNat (reg c i four) a) (EqNat (reg c i five) b)
+def outcome2B : Nat -> Nat -> Nat -> Cfg -> Bit := fun (i a b : Nat) (c : Cfg) => andB (regIsB i four a c) (regIsB i five b c)
+theorem sound_o2 (i a b : Nat) : Sound (fun (d : Cfg) => outcome2 d i a b) (outcome2B i a b) :=
+  sound_and (RegIs i four a) (RegIs i five b) (regIsB i four a) (regIsB i five b) (sound_reg i four a) (sound_reg i five b)
+theorem complete_o2 (i a b : Nat) : Complete (fun (d : Cfg) => outcome2 d i a b) (outcome2B i a b) :=
+  complete_and (RegIs i four a) (RegIs i five b) (regIsB i four a) (regIsB i five b) (complete_reg i four a) (complete_reg i five b)
+
+# ---- SB (store buffering, Dekker).
+def sb : Ops -> Ops -> Cfg := fun (f0 f1 : Ops) => init (progs2 (ocons stX (oappend f0 (ops1 (ldY four)))) (ocons stY (oappend f1 (ops1 (ldX four)))))
+def bothZero : Cfg -> Prop := fun (c : Cfg) => And (EqNat (reg c zero four) zero) (EqNat (reg c one four) zero)
+def bothZeroB : Cfg -> Bit := fun (c : Cfg) => andB (regIsB zero four zero c) (regIsB one four zero c)
+theorem sound_bothZero : Sound bothZero bothZeroB :=
+  sound_and (RegIs zero four zero) (RegIs one four zero) (regIsB zero four zero) (regIsB one four zero) (sound_reg zero four zero) (sound_reg one four zero)
+theorem complete_bothZero : Complete bothZero bothZeroB :=
+  complete_and (RegIs zero four zero) (RegIs one four zero) (regIsB zero four zero) (regIsB one four zero) (complete_reg zero four zero) (complete_reg one four zero)
+def notBothZero : Cfg -> Prop := fun (d : Cfg) => Not (bothZero d)
+def notBothZeroB : Cfg -> Bit := fun (d : Cfg) => notB (bothZeroB d)
+theorem sound_notBothZero : Sound notBothZero notBothZeroB := sound_not bothZero bothZeroB complete_bothZero
+
+# Observed under TSO: both loads read 0 (the one x86 relaxation).
+theorem chk1 : Holds (chkEx bothZeroB (measure (sb onil onil)) (sb onil onil)) by decide
+theorem sb_relaxed_observed : Ex Cfg (fun (d : Cfg) => And (Reach (sb onil onil) d) (And (Final d) (bothZero d))) :=
+  exists_final_of_check bothZero bothZeroB sound_bothZero (measure (sb onil onil)) (sb onil onil) chk1
+# One `mfence` is not enough.
+theorem chk2 : Holds (chkEx bothZeroB (measure (sb (ops1 mfence) onil)) (sb (ops1 mfence) onil)) by decide
+theorem sb_one_fence_observed : Ex Cfg (fun (d : Cfg) => And (Reach (sb (ops1 mfence) onil) d) (And (Final d) (bothZero d))) :=
+  exists_final_of_check bothZero bothZeroB sound_bothZero (measure (sb (ops1 mfence) onil)) (sb (ops1 mfence) onil) chk2
+# `mfence` on both CPUs forbids both-zero.
+theorem chk3 : Holds (chkAll notBothZeroB (measure (sb (ops1 mfence) (ops1 mfence))) (sb (ops1 mfence) (ops1 mfence))) by decide
+theorem sb_mfence_forbidden : forall (d : Cfg), Reach (sb (ops1 mfence) (ops1 mfence)) d -> Final d -> Not (bothZero d) :=
+  forall_final_of_check notBothZero notBothZeroB sound_notBothZero (sb (ops1 mfence) (ops1 mfence)) (measure (sb (ops1 mfence) (ops1 mfence))) chk3
+# `Sys.fence` (lowered as `mfence`) on both CPUs also forbids it.
+theorem chk4 : Holds (chkAll notBothZeroB (measure (sb (ops1 (basic fence)) (ops1 (basic fence)))) (sb (ops1 (basic fence)) (ops1 (basic fence)))) by decide
+theorem sb_sysfence_forbidden : forall (d : Cfg), Reach (sb (ops1 (basic fence)) (ops1 (basic fence))) d -> Final d -> Not (bothZero d) :=
+  forall_final_of_check notBothZero notBothZeroB sound_notBothZero (sb (ops1 (basic fence)) (ops1 (basic fence))) (measure (sb (ops1 (basic fence)) (ops1 (basic fence)))) chk4
+# Locked stores (`xchg`, the SeqCst store lowering) forbid it without `mfence`.
+def sbX : Cfg := init (progs2 (ops2 (xchg six one three) (ldY four)) (ops2 (xchg six two three) (ldX four)))
+theorem chk5 : Holds (chkAll notBothZeroB (measure sbX) sbX) by decide
+theorem sb_xchg_forbidden : forall (d : Cfg), Reach sbX d -> Final d -> Not (bothZero d) :=
+  forall_final_of_check notBothZero notBothZeroB sound_notBothZero sbX (measure sbX) chk5
+# `lock cmpxchg` as the store (expected 0, register 7 = 0) also forbids it.
+def sbC : Cfg := init (progs2 (ops2 (cmpxchg six one seven three) (ldY four)) (ops2 (cmpxchg six two seven three) (ldX four)))
+theorem chk6 : Holds (chkAll notBothZeroB (measure sbC) sbC) by decide
+theorem sb_cmpxchg_forbidden : forall (d : Cfg), Reach sbC d -> Final d -> Not (bothZero d) :=
+  forall_final_of_check notBothZero notBothZeroB sound_notBothZero sbC (measure sbC) chk6
+
+# ---- MP (message passing): TSO keeps store-store and load-load order.
+def mp : Cfg := init (progs2 (ops2 stX stY) (ops2 (ldY four) (ldX five)))
+theorem chk7 : Holds (chkAll (fun (d : Cfg) => notB (outcome2B one one zero d)) (measure mp) mp) by decide
+theorem mp_forbidden : forall (d : Cfg), Reach mp d -> Final d -> Not (outcome2 d one one zero) :=
+  forall_final_of_check (fun (d : Cfg) => Not (outcome2 d one one zero)) (fun (d : Cfg) => notB (outcome2B one one zero d)) (sound_not (fun (d : Cfg) => outcome2 d one one zero) (outcome2B one one zero) (complete_o2 one one zero)) mp (measure mp) chk7
+theorem chk8 : Holds (chkEx (outcome2B one zero zero) (measure mp) mp) by decide
+theorem chk9 : Holds (chkEx (outcome2B one zero one) (measure mp) mp) by decide
+theorem chk10 : Holds (chkEx (outcome2B one one one) (measure mp) mp) by decide
+theorem mp_others_observed :
+    And (Ex Cfg (fun (d : Cfg) => And (Reach mp d) (And (Final d) (outcome2 d one zero zero))))
+      (And (Ex Cfg (fun (d : Cfg) => And (Reach mp d) (And (Final d) (outcome2 d one zero one))))
+        (Ex Cfg (fun (d : Cfg) => And (Reach mp d) (And (Final d) (outcome2 d one one one))))) :=
+  and_intro (exists_final_of_check (fun (d : Cfg) => outcome2 d one zero zero) (outcome2B one zero zero) (sound_o2 one zero zero) (measure mp) mp chk8)
+    (and_intro (exists_final_of_check (fun (d : Cfg) => outcome2 d one zero one) (outcome2B one zero one) (sound_o2 one zero one) (measure mp) mp chk9)
+      (exists_final_of_check (fun (d : Cfg) => outcome2 d one one one) (outcome2B one one one) (sound_o2 one one one) (measure mp) mp chk10))
+
+# ---- LB (load buffering): TSO never lets a store overtake an earlier load.
+def lb : Cfg := init (progs2 (ops2 (ldX four) stY) (ops2 (ldY four) stX))
+def bothOne : Cfg -> Prop := fun (c : Cfg) => And (EqNat (reg c zero four) one) (EqNat (reg c one four) one)
+def Regs2 : Nat -> Nat -> Cfg -> Prop := fun (a b : Nat) (d : Cfg) => And (EqNat (reg d zero four) a) (EqNat (reg d one four) b)
+def regs2B : Nat -> Nat -> Cfg -> Bit := fun (a b : Nat) (d : Cfg) => andB (regIsB zero four a d) (regIsB one four b d)
+theorem sound_regs2 (a b : Nat) : Sound (Regs2 a b) (regs2B a b) :=
+  sound_and (RegIs zero four a) (RegIs one four b) (regIsB zero four a) (regIsB one four b) (sound_reg zero four a) (sound_reg one four b)
+theorem complete_regs2 (a b : Nat) : Complete (Regs2 a b) (regs2B a b) :=
+  complete_and (RegIs zero four a) (RegIs one four b) (regIsB zero four a) (regIsB one four b) (complete_reg zero four a) (complete_reg one four b)
+theorem chk11 : Holds (chkAll (fun (d : Cfg) => notB (regs2B one one d)) (measure lb) lb) by decide
+theorem lb_forbidden : forall (d : Cfg), Reach lb d -> Final d -> Not (bothOne d) :=
+  forall_final_of_check (fun (d : Cfg) => Not (bothOne d)) (fun (d : Cfg) => notB (regs2B one one d)) (sound_not bothOne (regs2B one one) (complete_regs2 one one)) lb (measure lb) chk11
+theorem chk12 : Holds (chkEx (regs2B zero zero) (measure lb) lb) by decide
+theorem chk13 : Holds (chkEx (regs2B one zero) (measure lb) lb) by decide
+theorem chk14 : Holds (chkEx (regs2B zero one) (measure lb) lb) by decide
+theorem lb_others_observed :
+    And (Ex Cfg (fun (d : Cfg) => And (Reach lb d) (And (Final d) (And (EqNat (reg d zero four) zero) (EqNat (reg d one four) zero)))))
+      (And (Ex Cfg (fun (d : Cfg) => And (Reach lb d) (And (Final d) (And (EqNat (reg d zero four) one) (EqNat (reg d one four) zero)))))
+        (Ex Cfg (fun (d : Cfg) => And (Reach lb d) (And (Final d) (And (EqNat (reg d zero four) zero) (EqNat (reg d one four) one)))))) :=
+  and_intro (exists_final_of_check (Regs2 zero zero) (regs2B zero zero) (sound_regs2 zero zero) (measure lb) lb chk12)
+    (and_intro (exists_final_of_check (Regs2 one zero) (regs2B one zero) (sound_regs2 one zero) (measure lb) lb chk13)
+      (exists_final_of_check (Regs2 zero one) (regs2B zero one) (sound_regs2 zero one) (measure lb) lb chk14))
+
+# ---- IRIW: stores are multi-copy atomic, so the two readers agree on the order of the two writes.
+def iriw : Cfg := init (pcons (ops1 stX) (pcons (ops1 stY) (progs2 (ops2 (ldX four) (ldY five)) (ops2 (ldY four) (ldX five)))))
+def Both2 : Nat -> Nat -> Nat -> Nat -> Cfg -> Prop := fun (a b x y : Nat) (d : Cfg) => And (outcome2 d two a b) (outcome2 d three x y)
+def both2B : Nat -> Nat -> Nat -> Nat -> Cfg -> Bit := fun (a b x y : Nat) (d : Cfg) => andB (outcome2B two a b d) (outcome2B three x y d)
+theorem sound_both2 (a b x y : Nat) : Sound (Both2 a b x y) (both2B a b x y) :=
+  sound_and (fun (d : Cfg) => outcome2 d two a b) (fun (d : Cfg) => outcome2 d three x y) (outcome2B two a b) (outcome2B three x y) (sound_o2 two a b) (sound_o2 three x y)
+theorem complete_both2 (a b x y : Nat) : Complete (Both2 a b x y) (both2B a b x y) :=
+  complete_and (fun (d : Cfg) => outcome2 d two a b) (fun (d : Cfg) => outcome2 d three x y) (outcome2B two a b) (outcome2B three x y) (complete_o2 two a b) (complete_o2 three x y)
+theorem chk15 : Holds (chkAll (fun (d : Cfg) => notB (both2B one zero one zero d)) (measure iriw) iriw) by decide
+theorem iriw_forbidden : forall (d : Cfg), Reach iriw d -> Final d -> Not (And (outcome2 d two one zero) (outcome2 d three one zero)) :=
+  forall_final_of_check (fun (d : Cfg) => Not (Both2 one zero one zero d)) (fun (d : Cfg) => notB (both2B one zero one zero d)) (sound_not (Both2 one zero one zero) (both2B one zero one zero) (complete_both2 one zero one zero)) iriw (measure iriw) chk15
+# Existence uses explicit schedules: each step picks a successor index in
+# `succs` (per CPU in order, flush before execute), so the witness proof stays
+# the size of the run instead of replaying the IRIW search.
+# half1: CPU0 stores x and flushes, CPU2 reads x=1 y=0, CPU1 stores y and
+# flushes, CPU3 reads y=1 x=1.
+def hac0 : Cfg := iriw
+def hac1 : Cfg := nthC (succs hac0) zero
+theorem haok0 : Holds (nthB yesC (succs hac0) zero) by decide
+def hac2 : Cfg := nthC (succs hac1) zero
+theorem haok1 : Holds (nthB yesC (succs hac1) zero) by decide
+def hac3 : Cfg := nthC (succs hac2) one
+theorem haok2 : Holds (nthB yesC (succs hac2) one) by decide
+def hac4 : Cfg := nthC (succs hac3) one
+theorem haok3 : Holds (nthB yesC (succs hac3) one) by decide
+def hac5 : Cfg := nthC (succs hac4) zero
+theorem haok4 : Holds (nthB yesC (succs hac4) zero) by decide
+def hac6 : Cfg := nthC (succs hac5) zero
+theorem haok5 : Holds (nthB yesC (succs hac5) zero) by decide
+def hac7 : Cfg := nthC (succs hac6) zero
+theorem haok6 : Holds (nthB yesC (succs hac6) zero) by decide
+def hac8 : Cfg := nthC (succs hac7) zero
+theorem haok7 : Holds (nthB yesC (succs hac7) zero) by decide
+theorem haend : Holds (andB (finalB hac8) (both2B one zero one one hac8)) by decide
+theorem has8 : SomeFinal hac8 (Both2 one zero one one) := exists_head (Both2 one zero one one) (both2B one zero one one) (sound_both2 one zero one one) hac8 haend
+theorem has7 : SomeFinal hac7 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac7 hac8 (step_nth hac7 zero haok7) has8
+theorem has6 : SomeFinal hac6 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac6 hac7 (step_nth hac6 zero haok6) has7
+theorem has5 : SomeFinal hac5 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac5 hac6 (step_nth hac5 zero haok5) has6
+theorem has4 : SomeFinal hac4 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac4 hac5 (step_nth hac4 zero haok4) has5
+theorem has3 : SomeFinal hac3 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac3 hac4 (step_nth hac3 one haok3) has4
+theorem has2 : SomeFinal hac2 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac2 hac3 (step_nth hac2 one haok2) has3
+theorem has1 : SomeFinal hac1 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac1 hac2 (step_nth hac1 zero haok1) has2
+theorem has0 : SomeFinal hac0 (Both2 one zero one one) := somefinal_back (Both2 one zero one one) hac0 hac1 (step_nth hac0 zero haok0) has1
+theorem iriw_half1 : Ex Cfg (fun (d : Cfg) => And (Reach iriw d) (And (Final d) (And (outcome2 d two one zero) (outcome2 d three one one)))) := has0
+# half2: CPU1 stores y and flushes, CPU3 reads y=1 x=0, CPU0 stores x and
+# flushes, CPU2 reads x=1 y=1.
+def hbc0 : Cfg := iriw
+def hbc1 : Cfg := nthC (succs hbc0) one
+theorem hbok0 : Holds (nthB yesC (succs hbc0) one) by decide
+def hbc2 : Cfg := nthC (succs hbc1) one
+theorem hbok1 : Holds (nthB yesC (succs hbc1) one) by decide
+def hbc3 : Cfg := nthC (succs hbc2) two
+theorem hbok2 : Holds (nthB yesC (succs hbc2) two) by decide
+def hbc4 : Cfg := nthC (succs hbc3) two
+theorem hbok3 : Holds (nthB yesC (succs hbc3) two) by decide
+def hbc5 : Cfg := nthC (succs hbc4) zero
+theorem hbok4 : Holds (nthB yesC (succs hbc4) zero) by decide
+def hbc6 : Cfg := nthC (succs hbc5) zero
+theorem hbok5 : Holds (nthB yesC (succs hbc5) zero) by decide
+def hbc7 : Cfg := nthC (succs hbc6) zero
+theorem hbok6 : Holds (nthB yesC (succs hbc6) zero) by decide
+def hbc8 : Cfg := nthC (succs hbc7) zero
+theorem hbok7 : Holds (nthB yesC (succs hbc7) zero) by decide
+theorem hbend : Holds (andB (finalB hbc8) (both2B one one one zero hbc8)) by decide
+theorem hbs8 : SomeFinal hbc8 (Both2 one one one zero) := exists_head (Both2 one one one zero) (both2B one one one zero) (sound_both2 one one one zero) hbc8 hbend
+theorem hbs7 : SomeFinal hbc7 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc7 hbc8 (step_nth hbc7 zero hbok7) hbs8
+theorem hbs6 : SomeFinal hbc6 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc6 hbc7 (step_nth hbc6 zero hbok6) hbs7
+theorem hbs5 : SomeFinal hbc5 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc5 hbc6 (step_nth hbc5 zero hbok5) hbs6
+theorem hbs4 : SomeFinal hbc4 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc4 hbc5 (step_nth hbc4 zero hbok4) hbs5
+theorem hbs3 : SomeFinal hbc3 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc3 hbc4 (step_nth hbc3 two hbok3) hbs4
+theorem hbs2 : SomeFinal hbc2 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc2 hbc3 (step_nth hbc2 two hbok2) hbs3
+theorem hbs1 : SomeFinal hbc1 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc1 hbc2 (step_nth hbc1 one hbok1) hbs2
+theorem hbs0 : SomeFinal hbc0 (Both2 one one one zero) := somefinal_back (Both2 one one one zero) hbc0 hbc1 (step_nth hbc0 one hbok0) hbs1
+theorem iriw_half2 : Ex Cfg (fun (d : Cfg) => And (Reach iriw d) (And (Final d) (And (outcome2 d two one one) (outcome2 d three one zero)))) := hbs0
+theorem iriw_disagreeing_halves_observed :
+    And (Ex Cfg (fun (d : Cfg) => And (Reach iriw d) (And (Final d) (And (outcome2 d two one zero) (outcome2 d three one one)))))
+      (Ex Cfg (fun (d : Cfg) => And (Reach iriw d) (And (Final d) (And (outcome2 d two one one) (outcome2 d three one zero))))) :=
+  and_intro iriw_half1 iriw_half2
+
+# ---- Locked RMW atomicity: two concurrent `lock xadd` never lose an update.
+def incr2 : Cfg := init (progs2 (ops1 (xadd four one three)) (ops1 (xadd four one three)))
+def MemIs : Nat -> Cfg -> Prop := fun (v : Nat) (d : Cfg) => EqNat (mem d X) v
+def memIsB : Nat -> Cfg -> Bit := fun (v : Nat) (d : Cfg) => beq (mem d X) v
+theorem sound_mem (v : Nat) : Sound (MemIs v) (memIsB v) := sound_eq (fun (d : Cfg) => mem d X) (fun (d : Cfg) => v)
+theorem chk18 : Holds (chkAll (memIsB two) (measure incr2) incr2) by decide
+theorem xadd_no_lost_update : forall (d : Cfg), Reach incr2 d -> Final d -> EqNat (mem d X) two :=
+  forall_final_of_check (MemIs two) (memIsB two) (sound_mem two) incr2 (measure incr2) chk18
+# Plain load/add/store increments do lose an update under TSO.
+def incrPlain : Ops := ocons (ldX four) (ocons (basic (iadd four four three)) (ocons (basic (st one four)) onil))
+def incr2Plain : Cfg := init (progs2 incrPlain incrPlain)
+theorem chk19 : Holds (chkEx (memIsB one) (measure incr2Plain) incr2Plain) by decide
+theorem plain_lost_update_observed : Ex Cfg (fun (d : Cfg) => And (Reach incr2Plain d) (And (Final d) (EqNat (mem d X) one))) :=
+  exists_final_of_check (MemIs one) (memIsB one) (sound_mem one) (measure incr2Plain) incr2Plain chk19
