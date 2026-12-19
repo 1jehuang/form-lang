@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
-# Rehearse approval and refusal at the release boundary, never edit the
-# checkout's registry. The vertical test builds a local clone of HEAD.
+# Check the approved specs with the shipped Form host. Re-seal experiments
+# live only in temporary directories. No external prover or Git edits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lake build +FormLang.Sys.Release +FormLang.Stage2.HostPacking \
-  +FormLang.Experiments.ReleaseAdd +FormLang.Experiments.RuntimeReleaseDemo
-lake env lean scripts/ReleaseWitness.lean
-python3 scripts/check-proof.py scripts/ReleaseSurfaces.lean
+sha256sum -c bootstrap/form.sha256
+python3 scripts/check-release-inputs.py
+# Reseal tests build temporary compilers. Start from the exact pinned
+# checker, not an unbuilt or partly edited set of bootstrap sources.
+work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-release.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+./form --rebuild "$work/form"
+cmp form "$work/form"
+./form --check FormLang/ReleaseAddControls.form
 python3 scripts/test-release-form.py
 python3 scripts/test-portable-release.py
-python3 scripts/test-runtime-release.py
-python3 scripts/test-runtime-publish.py
-python3 scripts/test-levenshtein-release.py
+python3 scripts/test-runtime-release.py NativeRelease
+python3 scripts/test-runtime-publish.py Publish
+python3 scripts/test-release-seal.py
+python3 scripts/test-copy-release.py
+python3 scripts/test-inline-release.py
 python3 scripts/test-vertical-release.py
+# Component proof only. Do not turn a reset check into a release claim.
+python3 scripts/test-reset-release.py
