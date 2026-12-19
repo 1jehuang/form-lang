@@ -303,6 +303,11 @@ GATES = [
      # Every access updates the caches, ignoring line ownership.
      '(orB (e (own (snd Bit Nat x)) u) (sh (snd Bit Nat x)))\n', '(orB (e (own (snd Bit Nat x)) u) yes)\n',
      'qc_inv_step'),
+    ('RamReplayFacts',
+     ['stopInd', 'RfFin', 'finish_none', 'execute_none', 'RfRem', 'remember_none', 'param_fail_zero', 'rf_ex_slot3'],
+     # A refused parameter call claims to publish a nonzero cache entry.
+     '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) zero :=', '(ran : Eq RmOut (rmParameter T C B Cap L K m i f) (rmout r nnone)) : Eq Nat (r (add K (rmPIdx i))) one :=',
+     'param_fail_zero'),
     ('ByteRaise',
      ['raiseB', 'raise', 'bcompile', 'lowB_raiseB', 'lower_raise', 'bcompile_correct', 'ex_raise', 'ex_bcompile'],
      # The byte store gets scale 1 at width 64, which raiseB must reject.
