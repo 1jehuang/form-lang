@@ -9,6 +9,8 @@ empty stack, no pin/CoW/charge. Compare result/address, bump start and remaining
 bytes, and every bitmap word. No assertion about projected-out metadata writes.
 """
 import argparse
+import concurrent.futures
+import hashlib
 from pathlib import Path
 import random
 import re
@@ -37,6 +39,104 @@ def form_gate(root, old, new, decl):
         if r.returncode == 0 or f'declaration {decl} failed type checking' not in r.stdout + r.stderr:
             raise SystemExit(f'{root} mutant not rejected at {decl}: {(r.stdout + r.stderr)[-500:]}')
     print(f'{root}.form checked; mutant rejected at {decl}')
+
+
+HEX = '0123456789abcdef'
+OPS = ('zero', 'one', 'two', 'three', 'four', 'five')
+
+
+def hexN(n):
+    """BinNat literal through FormLang/HexLit.form (little-endian hex digits)."""
+    digits = []
+    while n:
+        digits.append(HEX[n & 15])
+        n >>= 4
+    return '(hdec ' + ''.join(f'(h{d} ' for d in digits) + 'hz' + ')' * len(digits) + ')'
+
+
+def hexBL(xs):
+    return ''.join(f'(blcons {hexN(x)} ' for x in xs) + 'blnil' + ')' * len(xs)
+
+
+def oracle_line(i, row, out):
+    """One snapshot as a PLine theorem: the TsoPool model probe equals the Rust output."""
+    op, n, cursor, w, f, *bm = row
+    ret, nxt, rem, *cells = out
+    heap = [bm[0] if bm else 0, cursor, *bm]  # Lean probe: m 1 = cursor, m a = bm[a-2]
+    args = f'{OPS[op]} {hexN(n)} {hexN(w)} {hexN(f)} i{i} {hexN(ret)} {hexN(nxt)} {hexN(rem)} e{i}'
+    return (f'def i{i} : BL := {hexBL(heap)}\ndef e{i} : BL := {hexBL(cells)}\n'
+            f'theorem v{i} : PLine {args} :=\n  po_line {args} (fun (P : Bit -> Prop) (q : P yes) => q)\n')
+
+
+def form_imports(name, seen=None):
+    seen = set() if seen is None else seen
+    if name not in seen:
+        seen.add(name)
+        for line in (ROOT / f'FormLang/{name}.form').read_text().splitlines():
+            if line.startswith('import '):
+                form_imports(line.split()[1], seen)
+    return seen
+
+
+def form_oracle(rows, actual, cap=30000):
+    """Check every snapshot against the Form model (FormLang/TsoPoolOracle.form, po_line).
+
+    Chunks stay under the checker's source-size cap. A pass is cached by the hash of ./form,
+    every transitively imported module and the generated chunks (vectors and Rust output).
+    """
+    lines = [oracle_line(i, list(map(int, row.split())), list(map(int, out.split())))
+             for i, (row, out) in enumerate(zip(rows, actual))]
+    chunks, cur = [], []
+    for text in lines:
+        if cur and sum(map(len, cur)) + len(text) > cap:
+            chunks.append(cur)
+            cur = []
+        cur.append(text)
+    chunks.append(cur)
+    digest = hashlib.sha256((ROOT / 'form').read_bytes())
+    for name in sorted(form_imports('TsoPoolOracle')):
+        digest.update(name.encode() + b'\0' + (ROOT / f'FormLang/{name}.form').read_bytes())
+    for text in lines:
+        digest.update(text.encode())
+    stamp = Path(os.getenv('XDG_CACHE_HOME', Path.home() / '.cache')) / 'form-lang/tso-pool-oracle' / digest.hexdigest()
+    if stamp.exists():
+        print(f'Form oracle: {len(rows)} snapshots cached ({digest.hexdigest()[:12]})')
+        return
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        work = Path(tmp)
+        shutil.copytree(ROOT / 'FormLang', work / 'FormLang', ignore=shutil.ignore_patterns('*.lean', '*.olean'))
+        shutil.copy2(ROOT / 'form', work / 'form')
+        # Control: snapshot 0 with its expected next start 4096 changed to 4097 everywhere.
+        bad = chunks[0][0].replace('(hdec (h0 (h0 (h0 (h1 hz)))))', '(hdec (h1 (h0 (h0 (h1 hz)))))')
+        if bad == chunks[0][0]:
+            raise SystemExit('Form oracle control anchor drift')
+        counter = iter(range(1 << 30))
+
+        def check(chunk, control=False):
+            """Check one chunk; split it on a checker budget exhaustion (never on a refutation)."""
+            name = f'TsoPoolOracleV{next(counter)}'
+            (work / f'FormLang/{name}.form').write_text('import TsoPoolOracle\n' + (bad if control else ''.join(chunk)))
+            r = subprocess.run(['./form', '--check', f'FormLang/{name}.form'], cwd=work, capture_output=True, text=True)
+            log = r.stdout + r.stderr
+            if control:
+                if r.returncode == 0 or 'failed type checking' not in log:
+                    raise SystemExit('Form oracle accepted a corrupted expected value')
+                return
+            if r.returncode != 0:
+                if 'checker budget exhausted' in log and len(chunk) > 1:
+                    half = len(chunk) // 2
+                    check(chunk[:half])
+                    check(chunk[half:])
+                    return
+                raise SystemExit(f'Form oracle rejected {name}: {log[-500:]}')
+        jobs = max(1, (os.cpu_count() or 2) * 3 // 4)
+        with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+            futures = [pool.submit(check, chunks[0], True)] + [pool.submit(check, c) for c in chunks]
+            for future in concurrent.futures.as_completed(futures):
+                future.result()
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(f'{len(rows)} snapshots\n')
+    print(f'Form oracle: {len(rows)} HAL snapshots match the TsoPool model (po_line); control rejected')
 
 
 def cases():
@@ -76,6 +176,7 @@ def main():
     src = parser.parse_args().kernel.resolve() / 'crates/hal/src'
     form_gate('TsoPool', '  Rq s (withI (writeP s c zero zero) (aput Bit (pins s) c no))', '  Rq s (withI (writeP s c zero zero) (pins s))', 'pstep_drop')
     form_gate('TsoPoolBin', '(r (shr a) (shr b))) k', '(r (shr a) (shr a))) k', 'pb_bw_sound')
+    form_gate('TsoPoolOracle', '(fun (g : N) (a : Nat) (v : N) => bfa g)', '(fun (g : N) (a : Nat) (v : N) => g)', 'po_ret')
     form_gate('TsoPoolObserved', 'pheld (withH x (grant H one roK64)) one roK64 :=', 'pheld (withH x (grant H one roK64)) zero roK64 :=', 'ro_q1g')
     rows = [' '.join(map(str, row)) for row in cases()]
     vectors = '\n'.join(rows) + '\n'
@@ -121,6 +222,7 @@ def main():
                     i = differences[0]
                     raise AssertionError(f'{rows[i]}: Lean={expected[i]}, Rust={actual[i]}')
                 print(f'{src}: {len(rows)} HAL/Lean pool snapshots agree')
+                form_oracle(rows, actual)
             elif not differences:
                 raise AssertionError(f'surviving mutant: {label}')
             else:
