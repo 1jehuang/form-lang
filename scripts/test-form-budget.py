@@ -79,8 +79,9 @@ def main(binary=ROOT/'form'):
                      'theorem deep (P : Nat -> Prop) (h : P (add k1 k1)) : P (pow2 (succ n6)) := h\n')
         assert deep.returncode == 0, deep
     print('PASS: lazy delta states 2^47; forcing it exhausts, distinct from refutation')
-    imported(binary)
+    choice(binary)
     mutant(binary)
+    imported(binary)
 
 
 GARBAGE = '''def gdbl : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k : Nat) (r : Nat) => succ (succ r))
@@ -113,31 +114,77 @@ def imported(binary):
 RETRY_BUG = 'failed: checker bug, retry stack differs from declaration start'
 
 
+def build_mutant(binary, tmp, old, new):
+    """Rebuild the kernel from a copy of bootstrap/ with one edit to term.form."""
+    shutil.copytree(ROOT/'bootstrap', tmp/'bootstrap')
+    term = tmp/'bootstrap'/'term.form'
+    text = term.read_text()
+    assert text.count(old) == 1, f'mutation site not found: {old!r}'
+    term.write_text(text.replace(old, new))
+    bad = tmp/'mutant'
+    r = subprocess.run([binary, '--rebuild', bad], cwd=tmp, text=True,
+                       capture_output=True, timeout=600)
+    assert r.returncode == 0 and bad.exists(), r
+    shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
+    return bad
+
+
+def run(binary, source, text):
+    source.write_text(PRELUDE + text)
+    return subprocess.run([binary, '--check', source], text=True,
+                          capture_output=True, timeout=300)
+
+
 def mutant(binary):
     """The retry asserts sp and floor equal their declaration-start values.
     A kernel that restores sp + 1 must abort with its own verdict, never
     reporting a refutation or exhaustion."""
-    restore = 'floor = [9948]\nsp = [9947]\n'
     with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
         tmp = Path(tmp)
-        shutil.copytree(ROOT/'bootstrap', tmp/'bootstrap')
-        term = tmp/'bootstrap'/'term.form'
-        text = term.read_text()
-        assert text.count(restore) == 1, 'retry restore not found'
-        term.write_text(text.replace(restore, 'floor = [9948]\nsp = [9947] + 1\n'))
-        bad = tmp/'mutant'
-        r = subprocess.run([binary, '--rebuild', bad], cwd=tmp, text=True,
-                           capture_output=True, timeout=600)
-        assert r.returncode == 0 and bad.exists(), r
-        shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
-        source = tmp/'Budget.form'
-        source.write_text(PRELUDE + 'def big : Nat := pow2 n47\n'
-                          'theorem forced (P : Nat -> Prop) (h : P (add big zero)) : P (add zero big) := h\n')
-        r = subprocess.run([bad, '--check', source], text=True,
-                           capture_output=True, timeout=120)
+        bad = build_mutant(binary, tmp, 'floor = [9948]\nsp = [9947]\n',
+                           'floor = [9948]\nsp = [9947] + 1\n')
+        r = run(bad, tmp/'Budget.form', 'def big : Nat := pow2 n47\n'
+                'theorem forced (P : Nat -> Prop) (h : P (add big zero)) : P (add zero big) := h\n')
         assert r.returncode != 0 and RETRY_BUG in r.stderr, r
         assert BUDGET not in r.stderr and 'failed type checking' not in r.stderr, r
     print('PASS: a broken retry stack restore aborts with its own verdict')
+
+
+# orangutan's ps_hs1 at closed K (ZzKRepro), reduced to Native: the goal
+# needs add (add K M) 2 = add K (mul 2 (succ r)) with K = 2^47. Matching
+# the shared head add compares K with add K M, which can only fail by
+# evaluating K. The checker must back out of that branch, unfold add
+# instead, and unfold the folded majors 2 and mul so iota fires.
+CHOICE = '''def mul : Nat -> Nat -> Nat := fun (m : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (x : Nat) (r : Nat) => add r m) n
+def n2 : Nat := succ (succ zero)
+def K : Nat := pow2 {k}
+theorem major (P : Nat -> Prop) (h : P (add K n2)) : P (succ (succ K)) := h
+theorem assoc (P : Nat -> Prop) (r : Nat) (h : P (add K (add r n2))) : P (add (add K r) n2) := h
+theorem ps_hs1 (P : Nat -> Prop) (r : Nat) (h : P (add K (mul n2 (succ r)))) : P (add (add K (mul n2 r)) n2) := h
+'''
+WRONG = 'theorem wrong (P : Nat -> Prop) (r : Nat) (h : P (add K (mul n2 (succ r)))) : P (add (add K (mul n2 r)) n6) := h\n'
+
+
+def choice(binary):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+        tmp = Path(tmp)
+        shutil.copy(ROOT/'FormLang'/'Native.form', tmp/'Native.form')
+        source = tmp/'Choice.form'
+        r = run(binary, source, CHOICE.format(k='n47'))
+        for name in ('major', 'assoc', 'ps_hs1'):
+            assert f'checked {name} by term' in r.stdout, (name, r)
+        # Still a refutation when K is small, never accepted when K is huge.
+        r = run(binary, source, CHOICE.format(k='n6') + WRONG)
+        assert r.returncode != 0 and 'wrong failed type checking' in r.stderr, r
+        r = run(binary, source, CHOICE.format(k='n47') + WRONG)
+        assert r.returncode != 0 and 'checked wrong' not in r.stdout, r
+        # Mutant: no choice point, the shared head commits to its arguments.
+        bad = build_mutant(binary, tmp, 'q = p + p + 9998\nif [q] == 0 goto lazy_rigid\n',
+                           'q = p + p + 9998\nif [q] != 0 goto lazy_same_length\n'
+                           'if [q] == 0 goto lazy_rigid\n')
+        r = run(bad, source, CHOICE.format(k='n47'))
+        assert r.returncode != 0 and BUDGET in r.stderr, r
+    print('PASS: lazy conversion backs out of a same-head branch and reduces folded majors')
 
 
 if __name__ == '__main__':
