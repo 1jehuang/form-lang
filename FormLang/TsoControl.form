@@ -1,0 +1,423 @@
+import TsoModel
+
+# Static-PC control for the existing TSO data effects (port of
+# FormLang/Sys/TsoControl.lean). Code is immutable, branches inspect saved
+# registers and every effect/control/flush is separately scheduled. This is an
+# operational source extension, not x64 branch decoding, SC loop reduction or
+# an implicit fairness contract. Lean names `Control.Step`/`Control.Run` are
+# `CStep`/`Run` here, so they do not clash with the data model's `Step`.
+
+def Instr : Type := %type
+def effect : TOp -> Instr := %ctor
+def branchZero : Nat -> Nat -> Instr := %ctor
+def jump : Nat -> Instr := %ctor
+def instrRec : forall (C : Instr -> Type), (forall (o : TOp), C (effect o)) -> (forall (r t : Nat), C (branchZero r t)) ->
+  (forall (t : Nat), C (jump t)) -> forall (a : Instr), C a := %rec
+def instrInd : forall (C : Instr -> Prop), (forall (o : TOp), C (effect o)) -> (forall (r t : Nat), C (branchZero r t)) ->
+  (forall (t : Nat), C (jump t)) -> forall (a : Instr), C a := %rec
+
+def Instrs : Type := %type
+def inil : Instrs := %ctor
+def icons : Instr -> Instrs -> Instrs := %ctor
+def instrsRec : forall (C : Instrs -> Type), C inil -> (forall (h : Instr) (t : Instrs), C t -> C (icons h t)) -> forall (l : Instrs), C l := %rec
+def instrsInd : forall (C : Instrs -> Prop), C inil -> (forall (h : Instr) (t : Instrs), C t -> C (icons h t)) -> forall (l : Instrs), C l := %rec
+def ilength : Instrs -> Nat := instrsRec (fun (l : Instrs) => Nat) zero (fun (h : Instr) (t : Instrs) (r : Nat) => succ r)
+
+# `p[i]?`.
+def OInstr : Type := %type
+def inone : OInstr := %ctor
+def isome : Instr -> OInstr := %ctor
+def oinstrRec : forall (C : OInstr -> Type), C inone -> (forall (a : Instr), C (isome a)) -> forall (o : OInstr), C o := %rec
+def oinstrInd : forall (C : OInstr -> Prop), C inone -> (forall (a : Instr), C (isome a)) -> forall (o : OInstr), C o := %rec
+def iget : Instrs -> Nat -> OInstr := instrsRec (fun (l : Instrs) => Nat -> OInstr) (fun (i : Nat) => inone)
+  (fun (h : Instr) (t : Instrs) (r : Nat -> OInstr) (i : Nat) => natRec (fun (x : Nat) => OInstr) (isome h) (fun (j : Nat) (u : OInstr) => r j) i)
+def IMem : Instr -> Instrs -> Prop := fun (x : Instr) => instrsRec (fun (l : Instrs) => Prop) Falsity
+  (fun (h : Instr) (t : Instrs) (r : Prop) => Or (Eq Instr x h) r)
+
+# A CPU: immutable image, pc, registers, FIFO store buffer.
+def Cpu : Type := %type
+def mkCpu : Instrs -> Nat -> Heap -> Buf -> Cpu := %ctor
+def cpuRec : forall (C : Cpu -> Type), (forall (p : Instrs) (pc : Nat) (r : Heap) (b : Buf), C (mkCpu p pc r b)) -> forall (u : Cpu), C u := %rec
+def cpuInd : forall (C : Cpu -> Prop), (forall (p : Instrs) (pc : Nat) (r : Heap) (b : Buf), C (mkCpu p pc r b)) -> forall (u : Cpu), C u := %rec
+def image : Cpu -> Instrs := cpuRec (fun (u : Cpu) => Instrs) (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) => p)
+def cpc : Cpu -> Nat := cpuRec (fun (u : Cpu) => Nat) (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) => pc)
+def cregs : Cpu -> Heap := cpuRec (fun (u : Cpu) => Heap) (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) => r)
+def cbuf : Cpu -> Buf := cpuRec (fun (u : Cpu) => Buf) (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) => b)
+def cpuDefault : Cpu := mkCpu inil zero (fun (k : Nat) => zero) bnil
+
+def Cpus : Type := %type
+def unil : Cpus := %ctor
+def ucons : Cpu -> Cpus -> Cpus := %ctor
+def cpusRec : forall (C : Cpus -> Type), C unil -> (forall (h : Cpu) (t : Cpus), C t -> C (ucons h t)) -> forall (l : Cpus), C l := %rec
+def cpusInd : forall (C : Cpus -> Prop), C unil -> (forall (h : Cpu) (t : Cpus), C t -> C (ucons h t)) -> forall (l : Cpus), C l := %rec
+def ulength : Cpus -> Nat := cpusRec (fun (l : Cpus) => Nat) zero (fun (h : Cpu) (t : Cpus) (r : Nat) => succ r)
+def unth : Cpus -> Nat -> Cpu := cpusRec (fun (l : Cpus) => Nat -> Cpu) (fun (i : Nat) => cpuDefault)
+  (fun (h : Cpu) (t : Cpus) (r : Nat -> Cpu) (i : Nat) => natRec (fun (x : Nat) => Cpu) h (fun (j : Nat) (u : Cpu) => r j) i)
+def uset : Cpus -> Nat -> Cpu -> Cpus := fun (l : Cpus) => cpusRec (fun (l : Cpus) => Nat -> Cpu -> Cpus) (fun (i : Nat) (x : Cpu) => unil)
+  (fun (h : Cpu) (t : Cpus) (r : Nat -> Cpu -> Cpus) (i : Nat) (x : Cpu) =>
+    natRec (fun (n : Nat) => Cpus) (ucons x t) (fun (j : Nat) (u : Cpus) => ucons h (r j x)) i) l
+def UMem : Cpu -> Cpus -> Prop := fun (x : Cpu) => cpusRec (fun (l : Cpus) => Prop) Falsity
+  (fun (h : Cpu) (t : Cpus) (r : Prop) => Or (Eq Cpu x h) r)
+
+# `cpus.map Cpu.image`.
+def Images : Type := %type
+def gnil : Images := %ctor
+def gcons : Instrs -> Images -> Images := %ctor
+def images : Cpus -> Images := cpusRec (fun (l : Cpus) => Images) gnil (fun (h : Cpu) (t : Cpus) (r : Images) => gcons (image h) r)
+
+def Machine : Type := %type
+def mkMachine : Cpus -> Heap -> Machine := %ctor
+def machineRec : forall (C : Machine -> Type), (forall (u : Cpus) (m : Heap), C (mkMachine u m)) -> forall (x : Machine), C x := %rec
+def cpus : Machine -> Cpus := machineRec (fun (x : Machine) => Cpus) (fun (u : Cpus) (m : Heap) => u)
+def mmem : Machine -> Heap := machineRec (fun (x : Machine) => Heap) (fun (u : Cpus) (m : Heap) => m)
+
+# One CPU-local transition. `if r a = 0 then target else pc+1` is `pick (beq (r a) 0)`.
+def LRel : Type := Cpu -> Heap -> Cpu -> Heap -> Prop
+def LEff : LRel -> Prop := fun (R : LRel) =>
+  forall (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap),
+    Eq OInstr (iget p pc) (isome (effect o)) -> Eq Res (exec1 o r b m) (rsome r2 b2 n) ->
+    R (mkCpu p pc r b) m (mkCpu p (succ pc) r2 b2) n
+def LBr : LRel -> Prop := fun (R : LRel) =>
+  forall (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat),
+    Eq OInstr (iget p pc) (isome (branchZero a target)) ->
+    R (mkCpu p pc r b) m (mkCpu p (pick Nat (beq (r a) zero) target (succ pc)) r b) m
+def LJmp : LRel -> Prop := fun (R : LRel) =>
+  forall (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat),
+    Eq OInstr (iget p pc) (isome (jump target)) -> R (mkCpu p pc r b) m (mkCpu p target r b) m
+def LFl : LRel -> Prop := fun (R : LRel) =>
+  forall (p : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap),
+    R (mkCpu p pc r (bcons a v b)) m (mkCpu p pc r b) (upd m a v)
+def Local : Cpu -> Heap -> Cpu -> Heap -> Prop := fun (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) =>
+  forall (R : LRel), LEff R -> LBr R -> LJmp R -> LFl R -> R u m v n
+theorem local_effect (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+    (e1 : Eq OInstr (iget p pc) (isome (effect o))) (e2 : Eq Res (exec1 o r b m) (rsome r2 b2 n)) :
+    Local (mkCpu p pc r b) m (mkCpu p (succ pc) r2 b2) n :=
+  fun (R : LRel) (fe : LEff R) (fb : LBr R) (fj : LJmp R) (ff : LFl R) => fe p pc r b m o r2 b2 n e1 e2
+theorem local_branch (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat)
+    (e1 : Eq OInstr (iget p pc) (isome (branchZero a target))) :
+    Local (mkCpu p pc r b) m (mkCpu p (pick Nat (beq (r a) zero) target (succ pc)) r b) m :=
+  fun (R : LRel) (fe : LEff R) (fb : LBr R) (fj : LJmp R) (ff : LFl R) => fb p pc r b m a target e1
+theorem local_jump (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat)
+    (e1 : Eq OInstr (iget p pc) (isome (jump target))) : Local (mkCpu p pc r b) m (mkCpu p target r b) m :=
+  fun (R : LRel) (fe : LEff R) (fb : LBr R) (fj : LJmp R) (ff : LFl R) => fj p pc r b m target e1
+theorem local_flush (p : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap) :
+    Local (mkCpu p pc r (bcons a v b)) m (mkCpu p pc r b) (upd m a v) :=
+  fun (R : LRel) (fe : LEff R) (fb : LBr R) (fj : LJmp R) (ff : LFl R) => ff p pc r a v b m
+
+def CStep : Machine -> Machine -> Prop := fun (x y : Machine) =>
+  Ex Nat (fun (i : Nat) => And (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) =>
+    And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))))
+
+def Run : Machine -> Machine -> Prop := fun (x y : Machine) =>
+  forall (R : Machine -> Machine -> Prop), (forall (z : Machine), R z z) ->
+    (forall (a b c : Machine), CStep a b -> R b c -> R a c) -> R x y
+theorem run_refl (x : Machine) : Run x x :=
+  fun (R : Machine -> Machine -> Prop) (r : forall (z : Machine), R z z) (s : forall (a b c : Machine), CStep a b -> R b c -> R a c) => r x
+theorem run_step (x y z : Machine) (h : CStep x y) (k : Run y z) : Run x z :=
+  fun (R : Machine -> Machine -> Prop) (r : forall (z : Machine), R z z) (s : forall (a b c : Machine), CStep a b -> R b c -> R a c) => s x y z h (k R r s)
+
+# Exact relationship to the existing data model, for any future dynamic
+# suffix. Effects use its `exec1`, flushes use its FIFO rule and control stutters.
+# The suffix is not claimed to equal the static CFG or to bound loop length.
+def Replay : Cpu -> Heap -> Cpu -> Heap -> Prop := fun (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) =>
+  forall (tail : Ops), Ex Ops (fun (head : Ops) =>
+    Or (And (Eq Ops head tail) (And (Eq Heap (cregs u) (cregs v)) (And (Eq Buf (cbuf u) (cbuf v)) (Eq Heap m n))))
+      (TStep (mkTh head (cregs u) (cbuf u)) m (mkTh tail (cregs v) (cbuf v)) n))
+theorem replay_stutter (p : Instrs) (pc pc2 : Nat) (r : Heap) (b : Buf) (m : Heap) : Replay (mkCpu p pc r b) m (mkCpu p pc2 r b) m :=
+  fun (tail : Ops) => ex_intro (fun (head : Ops) =>
+    Or (And (Eq Ops head tail) (And (Eq Heap r r) (And (Eq Buf b b) (Eq Heap m m))))
+      (TStep (mkTh head r b) m (mkTh tail r b) m)) tail
+    (@or_inl (And (Eq Ops tail tail) (And (Eq Heap r r) (And (Eq Buf b b) (Eq Heap m m)))) (TStep (mkTh tail r b) m (mkTh tail r b) m)
+      (@and_intro (Eq Ops tail tail) (And (Eq Heap r r) (And (Eq Buf b b) (Eq Heap m m))) (eq_refl tail)
+        (@and_intro (Eq Heap r r) (And (Eq Buf b b) (Eq Heap m m)) (eq_refl r) (@and_intro (Eq Buf b b) (Eq Heap m m) (eq_refl b) (eq_refl m)))))
+theorem local_replay (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (h : Local u m v n) : Replay u m v n :=
+  h Replay
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+        (e1 : Eq OInstr (iget p pc) (isome (effect o))) (e2 : Eq Res (exec1 o r b m) (rsome r2 b2 n)) (tail : Ops) =>
+      ex_intro (fun (head : Ops) =>
+        Or (And (Eq Ops head tail) (And (Eq Heap r r2) (And (Eq Buf b b2) (Eq Heap m n)))) (TStep (mkTh head r b) m (mkTh tail r2 b2) n)) (ocons o tail)
+        (@or_inr (And (Eq Ops (ocons o tail) tail) (And (Eq Heap r r2) (And (Eq Buf b b2) (Eq Heap m n)))) (TStep (mkTh (ocons o tail) r b) m (mkTh tail r2 b2) n)
+          (tstep_exec o tail r b m r2 b2 n e2)))
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat) (e1 : Eq OInstr (iget p pc) (isome (branchZero a target))) =>
+      replay_stutter p pc (pick Nat (beq (r a) zero) target (succ pc)) r b m)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat) (e1 : Eq OInstr (iget p pc) (isome (jump target))) =>
+      replay_stutter p pc target r b m)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap) (tail : Ops) =>
+      ex_intro (fun (head : Ops) =>
+        Or (And (Eq Ops head tail) (And (Eq Heap r r) (And (Eq Buf (bcons a v b) b) (Eq Heap m (upd m a v))))) (TStep (mkTh head r (bcons a v b)) m (mkTh tail r b) (upd m a v))) tail
+        (@or_inr (And (Eq Ops tail tail) (And (Eq Heap r r) (And (Eq Buf (bcons a v b) b) (Eq Heap m (upd m a v))))) (TStep (mkTh tail r (bcons a v b)) m (mkTh tail r b) (upd m a v))
+          (tstep_flush tail r a v b m)))
+
+theorem local_image (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) (h : Local u m v n) : Eq Instrs (image v) (image u) :=
+  h (fun (u : Cpu) (m : Heap) (v : Cpu) (n : Heap) => Eq Instrs (image v) (image u))
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (o : TOp) (r2 : Heap) (b2 : Buf) (n : Heap)
+        (e1 : Eq OInstr (iget p pc) (isome (effect o))) (e2 : Eq Res (exec1 o r b m) (rsome r2 b2 n)) => eq_refl p)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (a target : Nat) (e1 : Eq OInstr (iget p pc) (isome (branchZero a target))) => eq_refl p)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (b : Buf) (m : Heap) (target : Nat) (e1 : Eq OInstr (iget p pc) (isome (jump target))) => eq_refl p)
+    (fun (p : Instrs) (pc : Nat) (r : Heap) (a v : Nat) (b : Buf) (m : Heap) => eq_refl p)
+
+# ---- List lemmas (`List.length_set`, `getElem_set_self/ne`, `set_getElem_self`, `set_set`).
+theorem nat_dec (i j : Nat) : Or (Eq Nat i j) (Not (Eq Nat i j)) :=
+  bitInd (fun (bb : Bit) => Same (beq i j) bb -> Or (Eq Nat i j) (Not (Eq Nat i j)))
+    (fun (e : Same (beq i j) yes) => @or_inl (Eq Nat i j) (Not (Eq Nat i j)) (beq_sound i j e))
+    (fun (e : Same (beq i j) no) => @or_inr (Eq Nat i j) (Not (Eq Nat i j))
+      (fun (q : Eq Nat i j) => yes_ne_no (beq_complete i j q (fun (z : Bit) => Same z no) e)))
+    (beq i j) (fun (P : Bit -> Prop) (h : P (beq i j)) => h)
+
+theorem tlength_set : forall (l : Ths) (i : Nat) (x : Th), Eq Nat (tlength (tset l i x)) (tlength l) :=
+  thsInd (fun (l : Ths) => forall (i : Nat) (x : Th), Eq Nat (tlength (tset l i x)) (tlength l))
+    (fun (i : Nat) (x : Th) => eq_refl zero)
+    (fun (h : Th) (t : Ths) (ih : forall (i : Nat) (x : Th), Eq Nat (tlength (tset t i x)) (tlength t)) =>
+      natInd (fun (i : Nat) => forall (x : Th), Eq Nat (tlength (tset (tcons h t) i x)) (tlength (tcons h t)))
+        (fun (x : Th) => eq_refl (succ (tlength t)))
+        (fun (j : Nat) (u : forall (x : Th), Eq Nat (tlength (tset (tcons h t) j x)) (tlength (tcons h t))) (x : Th) =>
+          eq_congr succ (ih j x)))
+theorem tnth_set_same : forall (l : Ths) (i : Nat) (x : Th), Lt i (tlength l) -> Eq Th (nth (tset l i x) i) x :=
+  thsInd (fun (l : Ths) => forall (i : Nat) (x : Th), Lt i (tlength l) -> Eq Th (nth (tset l i x) i) x)
+    (fun (i : Nat) (x : Th) (lt : Holds no) => holds_no lt (Eq Th (nth tnil i) x))
+    (fun (h : Th) (t : Ths) (ih : forall (i : Nat) (x : Th), Lt i (tlength t) -> Eq Th (nth (tset t i x) i) x) =>
+      natInd (fun (i : Nat) => forall (x : Th), Lt i (tlength (tcons h t)) -> Eq Th (nth (tset (tcons h t) i x) i) x)
+        (fun (x : Th) (lt : Holds yes) => eq_refl x)
+        (fun (j : Nat) (u : forall (x : Th), Lt j (tlength (tcons h t)) -> Eq Th (nth (tset (tcons h t) j x) j) x) (x : Th) (lt : Lt j (tlength t)) =>
+          ih j x lt))
+theorem tnth_set_ne : forall (l : Ths) (i : Nat) (x : Th) (j : Nat), Not (Eq Nat i j) -> Eq Th (nth (tset l i x) j) (nth l j) :=
+  thsInd (fun (l : Ths) => forall (i : Nat) (x : Th) (j : Nat), Not (Eq Nat i j) -> Eq Th (nth (tset l i x) j) (nth l j))
+    (fun (i : Nat) (x : Th) (j : Nat) (ne : Not (Eq Nat i j)) => eq_refl (nth tnil j))
+    (fun (h : Th) (t : Ths) (ih : forall (i : Nat) (x : Th) (j : Nat), Not (Eq Nat i j) -> Eq Th (nth (tset t i x) j) (nth t j)) =>
+      natInd (fun (i : Nat) => forall (x : Th) (j : Nat), Not (Eq Nat i j) -> Eq Th (nth (tset (tcons h t) i x) j) (nth (tcons h t) j))
+        (fun (x : Th) => natInd (fun (j : Nat) => Not (Eq Nat zero j) -> Eq Th (nth (tset (tcons h t) zero x) j) (nth (tcons h t) j))
+          (fun (ne : Not (Eq Nat zero zero)) => ne (eq_refl zero) (Eq Th x h))
+          (fun (k : Nat) (u : Not (Eq Nat zero k) -> Eq Th (nth (tset (tcons h t) zero x) k) (nth (tcons h t) k)) (ne : Not (Eq Nat zero (succ k))) => eq_refl (nth t k)))
+        (fun (i2 : Nat) (v : forall (x : Th) (j : Nat), Not (Eq Nat i2 j) -> Eq Th (nth (tset (tcons h t) i2 x) j) (nth (tcons h t) j)) (x : Th) =>
+          natInd (fun (j : Nat) => Not (Eq Nat (succ i2) j) -> Eq Th (nth (tset (tcons h t) (succ i2) x) j) (nth (tcons h t) j))
+            (fun (ne : Not (Eq Nat (succ i2) zero)) => eq_refl h)
+            (fun (k : Nat) (u : Not (Eq Nat (succ i2) k) -> Eq Th (nth (tset (tcons h t) (succ i2) x) k) (nth (tcons h t) k)) (ne : Not (Eq Nat (succ i2) (succ k))) =>
+              ih i2 x k (fun (e : Eq Nat i2 k) => ne (congSucc i2 k e)))))
+theorem tset_nth : forall (l : Ths) (i : Nat), Eq Ths (tset l i (nth l i)) l :=
+  thsInd (fun (l : Ths) => forall (i : Nat), Eq Ths (tset l i (nth l i)) l)
+    (fun (i : Nat) => eq_refl tnil)
+    (fun (h : Th) (t : Ths) (ih : forall (i : Nat), Eq Ths (tset t i (nth t i)) t) =>
+      natInd (fun (i : Nat) => Eq Ths (tset (tcons h t) i (nth (tcons h t) i)) (tcons h t))
+        (eq_refl (tcons h t))
+        (fun (j : Nat) (u : Eq Ths (tset (tcons h t) j (nth (tcons h t) j)) (tcons h t)) => eq_congr (tcons h) (ih j)))
+theorem tset_set : forall (l : Ths) (i : Nat) (a b : Th), Eq Ths (tset (tset l i a) i b) (tset l i b) :=
+  thsInd (fun (l : Ths) => forall (i : Nat) (a b : Th), Eq Ths (tset (tset l i a) i b) (tset l i b))
+    (fun (i : Nat) (a b : Th) => eq_refl tnil)
+    (fun (h : Th) (t : Ths) (ih : forall (i : Nat) (a b : Th), Eq Ths (tset (tset t i a) i b) (tset t i b)) =>
+      natInd (fun (i : Nat) => forall (a b : Th), Eq Ths (tset (tset (tcons h t) i a) i b) (tset (tcons h t) i b))
+        (fun (a b : Th) => eq_refl (tcons b t))
+        (fun (j : Nat) (u : forall (a b : Th), Eq Ths (tset (tset (tcons h t) j a) j b) (tset (tcons h t) j b)) (a b : Th) => eq_congr (tcons h) (ih j a b)))
+
+theorem ulength_set : forall (l : Cpus) (i : Nat) (x : Cpu), Eq Nat (ulength (uset l i x)) (ulength l) :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat) (x : Cpu), Eq Nat (ulength (uset l i x)) (ulength l))
+    (fun (i : Nat) (x : Cpu) => eq_refl zero)
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat) (x : Cpu), Eq Nat (ulength (uset t i x)) (ulength t)) =>
+      natInd (fun (i : Nat) => forall (x : Cpu), Eq Nat (ulength (uset (ucons h t) i x)) (ulength (ucons h t)))
+        (fun (x : Cpu) => eq_refl (succ (ulength t)))
+        (fun (j : Nat) (u : forall (x : Cpu), Eq Nat (ulength (uset (ucons h t) j x)) (ulength (ucons h t))) (x : Cpu) =>
+          eq_congr succ (ih j x)))
+theorem unth_set_same : forall (l : Cpus) (i : Nat) (x : Cpu), Lt i (ulength l) -> Eq Cpu (unth (uset l i x) i) x :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat) (x : Cpu), Lt i (ulength l) -> Eq Cpu (unth (uset l i x) i) x)
+    (fun (i : Nat) (x : Cpu) (lt : Holds no) => holds_no lt (Eq Cpu (unth unil i) x))
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat) (x : Cpu), Lt i (ulength t) -> Eq Cpu (unth (uset t i x) i) x) =>
+      natInd (fun (i : Nat) => forall (x : Cpu), Lt i (ulength (ucons h t)) -> Eq Cpu (unth (uset (ucons h t) i x) i) x)
+        (fun (x : Cpu) (lt : Holds yes) => eq_refl x)
+        (fun (j : Nat) (u : forall (x : Cpu), Lt j (ulength (ucons h t)) -> Eq Cpu (unth (uset (ucons h t) j x) j) x) (x : Cpu) (lt : Lt j (ulength t)) =>
+          ih j x lt))
+theorem unth_set_ne : forall (l : Cpus) (i : Nat) (x : Cpu) (j : Nat), Not (Eq Nat i j) -> Eq Cpu (unth (uset l i x) j) (unth l j) :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat) (x : Cpu) (j : Nat), Not (Eq Nat i j) -> Eq Cpu (unth (uset l i x) j) (unth l j))
+    (fun (i : Nat) (x : Cpu) (j : Nat) (ne : Not (Eq Nat i j)) => eq_refl (unth unil j))
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat) (x : Cpu) (j : Nat), Not (Eq Nat i j) -> Eq Cpu (unth (uset t i x) j) (unth t j)) =>
+      natInd (fun (i : Nat) => forall (x : Cpu) (j : Nat), Not (Eq Nat i j) -> Eq Cpu (unth (uset (ucons h t) i x) j) (unth (ucons h t) j))
+        (fun (x : Cpu) => natInd (fun (j : Nat) => Not (Eq Nat zero j) -> Eq Cpu (unth (uset (ucons h t) zero x) j) (unth (ucons h t) j))
+          (fun (ne : Not (Eq Nat zero zero)) => ne (eq_refl zero) (Eq Cpu x h))
+          (fun (k : Nat) (u : Not (Eq Nat zero k) -> Eq Cpu (unth (uset (ucons h t) zero x) k) (unth (ucons h t) k)) (ne : Not (Eq Nat zero (succ k))) => eq_refl (unth t k)))
+        (fun (i2 : Nat) (v : forall (x : Cpu) (j : Nat), Not (Eq Nat i2 j) -> Eq Cpu (unth (uset (ucons h t) i2 x) j) (unth (ucons h t) j)) (x : Cpu) =>
+          natInd (fun (j : Nat) => Not (Eq Nat (succ i2) j) -> Eq Cpu (unth (uset (ucons h t) (succ i2) x) j) (unth (ucons h t) j))
+            (fun (ne : Not (Eq Nat (succ i2) zero)) => eq_refl h)
+            (fun (k : Nat) (u : Not (Eq Nat (succ i2) k) -> Eq Cpu (unth (uset (ucons h t) (succ i2) x) k) (unth (ucons h t) k)) (ne : Not (Eq Nat (succ i2) (succ k))) =>
+              ih i2 x k (fun (e : Eq Nat i2 k) => ne (congSucc i2 k e)))))
+theorem uset_nth : forall (l : Cpus) (i : Nat), Eq Cpus (uset l i (unth l i)) l :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat), Eq Cpus (uset l i (unth l i)) l)
+    (fun (i : Nat) => eq_refl unil)
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat), Eq Cpus (uset t i (unth t i)) t) =>
+      natInd (fun (i : Nat) => Eq Cpus (uset (ucons h t) i (unth (ucons h t) i)) (ucons h t))
+        (eq_refl (ucons h t))
+        (fun (j : Nat) (u : Eq Cpus (uset (ucons h t) j (unth (ucons h t) j)) (ucons h t)) => eq_congr (ucons h) (ih j)))
+theorem uset_set : forall (l : Cpus) (i : Nat) (a b : Cpu), Eq Cpus (uset (uset l i a) i b) (uset l i b) :=
+  cpusInd (fun (l : Cpus) => forall (i : Nat) (a b : Cpu), Eq Cpus (uset (uset l i a) i b) (uset l i b))
+    (fun (i : Nat) (a b : Cpu) => eq_refl unil)
+    (fun (h : Cpu) (t : Cpus) (ih : forall (i : Nat) (a b : Cpu), Eq Cpus (uset (uset t i a) i b) (uset t i b)) =>
+      natInd (fun (i : Nat) => forall (a b : Cpu), Eq Cpus (uset (uset (ucons h t) i a) i b) (uset (ucons h t) i b))
+        (fun (a b : Cpu) => eq_refl (ucons b t))
+        (fun (j : Nat) (u : forall (a b : Cpu), Eq Cpus (uset (uset (ucons h t) j a) j b) (uset (ucons h t) j b)) (a b : Cpu) => eq_congr (ucons h) (ih j a b)))
+
+theorem th_eta (t : Th) : Eq Th t (mkTh (prog t) (regs t) (buf t)) :=
+  thInd (fun (t : Th) => Eq Th t (mkTh (prog t) (regs t) (buf t))) (fun (p : Ops) (r : Heap) (b : Buf) => eq_refl (mkTh p r b)) t
+theorem cfg_eta (c : Cfg) : Eq Cfg c (mkCfg (ths c) (mem c)) :=
+  cfgInd (fun (c : Cfg) => Eq Cfg c (mkCfg (ths c) (mem c))) (fun (t : Ths) (m : Heap) => eq_refl (mkCfg t m)) c
+theorem mkth_congr (p p2 : Ops) (r r2 : Heap) (b b2 : Buf) (ep : Eq Ops p p2) (er : Eq Heap r r2) (eb : Eq Buf b b2) :
+    Eq Th (mkTh p r b) (mkTh p2 r2 b2) :=
+  eq_subst (fun (z : Ops) => Eq Th (mkTh p r b) (mkTh z r2 b2)) ep
+    (eq_subst (fun (z : Heap) => Eq Th (mkTh p r b) (mkTh p z b2)) er
+      (eq_subst (fun (z : Buf) => Eq Th (mkTh p r b) (mkTh p r z)) eb (eq_refl (mkTh p r b))))
+
+# The control extension and old finite-path model agree on all data state.
+# Programs are deliberately omitted: a finite dynamic path is reconstructed.
+def CpuMatch : Cfg -> Machine -> Nat -> Prop := fun (c : Cfg) (x : Machine) (i : Nat) =>
+  And (Eq Heap (regs (nth (ths c) i)) (cregs (unth (cpus x) i))) (Eq Buf (buf (nth (ths c) i)) (cbuf (unth (cpus x) i)))
+def DataMatch : Cfg -> Machine -> Prop := fun (c : Cfg) (x : Machine) =>
+  And (Eq Heap (mem c) (mmem x)) (And (Eq Nat (tlength (ths c)) (ulength (cpus x)))
+    (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i))
+theorem dm_intro (c : Cfg) (x : Machine) (hm : Eq Heap (mem c) (mmem x)) (hl : Eq Nat (tlength (ths c)) (ulength (cpus x)))
+    (hc : forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i) : DataMatch c x :=
+  @and_intro (Eq Heap (mem c) (mmem x)) (And (Eq Nat (tlength (ths c)) (ulength (cpus x))) (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i)) hm
+    (@and_intro (Eq Nat (tlength (ths c)) (ulength (cpus x))) (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i) hl hc)
+theorem dm_mem (c : Cfg) (x : Machine) (h : DataMatch c x) : Eq Heap (mem c) (mmem x) := @and_left (Eq Heap (mem c) (mmem x)) (And (Eq Nat (tlength (ths c)) (ulength (cpus x))) (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i)) h
+theorem dm_len (c : Cfg) (x : Machine) (h : DataMatch c x) : Eq Nat (tlength (ths c)) (ulength (cpus x)) := @and_left (Eq Nat (tlength (ths c)) (ulength (cpus x))) (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i) (@and_right (Eq Heap (mem c) (mmem x)) (And (Eq Nat (tlength (ths c)) (ulength (cpus x))) (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i)) h)
+theorem dm_cpu (c : Cfg) (x : Machine) (h : DataMatch c x) : forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i :=
+  @and_right (Eq Nat (tlength (ths c)) (ulength (cpus x))) (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i) (@and_right (Eq Heap (mem c) (mmem x)) (And (Eq Nat (tlength (ths c)) (ulength (cpus x))) (forall (i : Nat), Lt i (tlength (ths c)) -> Lt i (ulength (cpus x)) -> CpuMatch c x i)) h)
+
+def ProjGoal : Machine -> Cfg -> Prop := fun (x : Machine) (d : Cfg) => Ex Cfg (fun (c : Cfg) => And (DataMatch c x) (Or (Eq Cfg c d) (Step c d)))
+
+theorem cm_intro (c : Cfg) (x : Machine) (j : Nat) (hr : Eq Heap (regs (nth (ths c) j)) (cregs (unth (cpus x) j)))
+    (hb : Eq Buf (buf (nth (ths c) j)) (cbuf (unth (cpus x) j))) : CpuMatch c x j :=
+  @and_intro (Eq Heap (regs (nth (ths c) j)) (cregs (unth (cpus x) j))) (Eq Buf (buf (nth (ths c) j)) (cbuf (unth (cpus x) j))) hr hb
+
+theorem match_set (d : Cfg) (x : Machine) (i : Nat) (u : Cpu) (n : Heap) (t : Th)
+    (hc : Lt i (tlength (ths d))) (len2 : Eq Nat (tlength (ths d)) (ulength (cpus x)))
+    (relcpu : forall (j : Nat), Lt j (tlength (ths d)) -> Lt j (ulength (uset (cpus x) i u)) -> CpuMatch d (mkMachine (uset (cpus x) i u) n) j)
+    (tr : Eq Heap (regs t) (cregs (unth (cpus x) i))) (tb : Eq Buf (buf t) (cbuf (unth (cpus x) i))) :
+    DataMatch (mkCfg (tset (ths d) i t) (mmem x)) x :=
+  dm_intro (mkCfg (tset (ths d) i t) (mmem x)) x (eq_refl (mmem x))
+    (@eq_trans Nat (tlength (tset (ths d) i t)) (tlength (ths d)) (ulength (cpus x)) (tlength_set (ths d) i t) len2)
+    (fun (j : Nat) (hj : Lt j (tlength (tset (ths d) i t))) (hx : Lt j (ulength (cpus x))) =>
+      nat_dec i j (CpuMatch (mkCfg (tset (ths d) i t) (mmem x)) x j)
+        (fun (e : Eq Nat i j) =>
+          @eq_subst Nat i j (fun (z : Nat) => CpuMatch (mkCfg (tset (ths d) i t) (mmem x)) x z) e
+            (@eq_subst Th t (nth (tset (ths d) i t) i) (fun (z : Th) => And (Eq Heap (regs z) (cregs (unth (cpus x) i))) (Eq Buf (buf z) (cbuf (unth (cpus x) i))))
+              (@eq_symm Th (nth (tset (ths d) i t) i) t (tnth_set_same (ths d) i t hc))
+              (@and_intro (Eq Heap (regs t) (cregs (unth (cpus x) i))) (Eq Buf (buf t) (cbuf (unth (cpus x) i))) tr tb)))
+        (fun (ne : Not (Eq Nat i j)) =>
+          @eq_subst Th (nth (ths d) j) (nth (tset (ths d) i t) j) (fun (z : Th) => And (Eq Heap (regs z) (cregs (unth (cpus x) j))) (Eq Buf (buf z) (cbuf (unth (cpus x) j))))
+            (@eq_symm Th (nth (tset (ths d) i t) j) (nth (ths d) j) (tnth_set_ne (ths d) i t j ne))
+            (@eq_subst Cpu (unth (uset (cpus x) i u) j) (unth (cpus x) j) (fun (z : Cpu) => And (Eq Heap (regs (nth (ths d) j)) (cregs z)) (Eq Buf (buf (nth (ths d) j)) (cbuf z)))
+              (unth_set_ne (cpus x) i u j ne)
+              (relcpu j (@eq_subst Nat (tlength (tset (ths d) i t)) (tlength (ths d)) (fun (z : Nat) => Lt j z) (tlength_set (ths d) i t) hj)
+                (@eq_subst Nat (ulength (cpus x)) (ulength (uset (cpus x) i u)) (fun (z : Nat) => Lt j z) (@eq_symm Nat (ulength (uset (cpus x) i u)) (ulength (cpus x)) (ulength_set (cpus x) i u)) hx)))))
+
+theorem same_set (d : Cfg) (i : Nat) (t : Th) (hm : Heap) (et : Eq Th t (nth (ths d) i)) (em : Eq Heap hm (mem d)) :
+    Eq Cfg (mkCfg (tset (ths d) i t) hm) d :=
+  @eq_subst Th (nth (ths d) i) t (fun (z : Th) => Eq Cfg (mkCfg (tset (ths d) i z) hm) d) (@eq_symm Th t (nth (ths d) i) et)
+    (@eq_subst Ths (ths d) (tset (ths d) i (nth (ths d) i)) (fun (z : Ths) => Eq Cfg (mkCfg z hm) d) (@eq_symm Ths (tset (ths d) i (nth (ths d) i)) (ths d) (tset_nth (ths d) i))
+      (@eq_subst Heap (mem d) hm (fun (z : Heap) => Eq Cfg (mkCfg (ths d) z) d) (@eq_symm Heap hm (mem d) em)
+        (@eq_symm Cfg d (mkCfg (ths d) (mem d)) (cfg_eta d))))
+
+def StepBody : Cfg -> Cfg -> Nat -> Prop := fun (c d : Cfg) (i : Nat) => And (Lt i (tlength (ths c))) (Ex Th (fun (t : Th) => Ex Heap (fun (m : Heap) =>
+    And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m)))))
+theorem step_intro (c d : Cfg) (i : Nat) (t : Th) (m : Heap) (hi : Lt i (tlength (ths c))) (s : TStep (nth (ths c) i) (mem c) t m)
+    (e : Eq Cfg d (mkCfg (tset (ths c) i t) m)) : Step c d :=
+  ex_intro (StepBody c d) i
+    (@and_intro (Lt i (tlength (ths c))) (Ex Th (fun (t : Th) => Ex Heap (fun (m : Heap) => And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m))))) hi
+      (ex_intro (fun (t : Th) => Ex Heap (fun (m : Heap) => And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m)))) t
+        (ex_intro (fun (m : Heap) => And (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m))) m
+          (@and_intro (TStep (nth (ths c) i) (mem c) t m) (Eq Cfg d (mkCfg (tset (ths c) i t) m)) s e))))
+
+theorem step_set (d : Cfg) (i : Nat) (t : Th) (hm : Heap) (hc : Lt i (tlength (ths d))) (s : TStep t hm (nth (ths d) i) (mem d)) :
+    Step (mkCfg (tset (ths d) i t) hm) d :=
+  step_intro (mkCfg (tset (ths d) i t) hm) d i (nth (ths d) i) (mem d)
+    (@eq_subst Nat (tlength (ths d)) (tlength (tset (ths d) i t)) (fun (z : Nat) => Lt i z) (@eq_symm Nat (tlength (tset (ths d) i t)) (tlength (ths d)) (tlength_set (ths d) i t)) hc)
+    (@eq_subst Th t (nth (tset (ths d) i t) i) (fun (z : Th) => TStep z hm (nth (ths d) i) (mem d)) (@eq_symm Th (nth (tset (ths d) i t) i) t (tnth_set_same (ths d) i t hc)) s)
+    (@eq_subst Ths (ths d) (tset (tset (ths d) i t) i (nth (ths d) i)) (fun (z : Ths) => Eq Cfg d (mkCfg z (mem d)))
+      (@eq_symm Ths (tset (tset (ths d) i t) i (nth (ths d) i)) (ths d)
+        (@eq_trans Ths (tset (tset (ths d) i t) i (nth (ths d) i)) (tset (ths d) i (nth (ths d) i)) (ths d) (tset_set (ths d) i t (nth (ths d) i)) (tset_nth (ths d) i)))
+      (cfg_eta d))
+
+theorem proj_intro (x : Machine) (d c : Cfg) (m : DataMatch c x) (o : Or (Eq Cfg c d) (Step c d)) : ProjGoal x d :=
+  ex_intro (fun (c : Cfg) => And (DataMatch c x) (Or (Eq Cfg c d) (Step c d))) c
+    (@and_intro (DataMatch c x) (Or (Eq Cfg c d) (Step c d)) m o)
+
+theorem project_core (x : Machine) (d : Cfg) (i : Nat) (u : Cpu) (n : Heap) (head : Ops)
+    (hc : Lt i (tlength (ths d))) (len2 : Eq Nat (tlength (ths d)) (ulength (cpus x)))
+    (hr : Eq Heap (regs (nth (ths d) i)) (cregs u)) (hb : Eq Buf (buf (nth (ths d) i)) (cbuf u)) (rmem : Eq Heap (mem d) n)
+    (relcpu : forall (j : Nat), Lt j (tlength (ths d)) -> Lt j (ulength (uset (cpus x) i u)) -> CpuMatch d (mkMachine (uset (cpus x) i u) n) j)
+    (ev : Or (And (Eq Ops head (prog (nth (ths d) i))) (And (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n)))) (TStep (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mmem x) (mkTh (prog (nth (ths d) i)) (cregs u) (cbuf u)) n)) : ProjGoal x d :=
+  ev (ProjGoal x d)
+    (fun (a : And (Eq Ops head (prog (nth (ths d) i))) (And (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n)))) =>
+      proj_intro x d (mkCfg (tset (ths d) i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i)))) (mmem x))
+        (match_set d x i u n (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) hc len2 relcpu (eq_refl (cregs (unth (cpus x) i))) (eq_refl (cbuf (unth (cpus x) i))))
+        (@or_inl (Eq Cfg (mkCfg (tset (ths d) i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i)))) (mmem x)) d) (Step (mkCfg (tset (ths d) i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i)))) (mmem x)) d)
+          (same_set d i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mmem x)
+            (@eq_trans Th (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mkTh (prog (nth (ths d) i)) (regs (nth (ths d) i)) (buf (nth (ths d) i))) (nth (ths d) i)
+              (mkth_congr head (prog (nth (ths d) i)) (cregs (unth (cpus x) i)) (regs (nth (ths d) i)) (cbuf (unth (cpus x) i)) (buf (nth (ths d) i))
+                (@and_left (Eq Ops head (prog (nth (ths d) i))) (And (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))) a)
+                (@eq_trans Heap (cregs (unth (cpus x) i)) (cregs u) (regs (nth (ths d) i)) (@and_left (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))
+                  (@and_right (Eq Ops head (prog (nth (ths d) i))) (And (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))) a)) (@eq_symm Heap (regs (nth (ths d) i)) (cregs u) hr))
+                (@eq_trans Buf (cbuf (unth (cpus x) i)) (cbuf u) (buf (nth (ths d) i)) (@and_left (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n) (@and_right (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))
+                  (@and_right (Eq Ops head (prog (nth (ths d) i))) (And (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))) a))) (@eq_symm Buf (buf (nth (ths d) i)) (cbuf u) hb)))
+              (@eq_symm Th (nth (ths d) i) (mkTh (prog (nth (ths d) i)) (regs (nth (ths d) i)) (buf (nth (ths d) i))) (th_eta (nth (ths d) i))))
+            (@eq_trans Heap (mmem x) n (mem d) (@and_right (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n) (@and_right (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))
+                  (@and_right (Eq Ops head (prog (nth (ths d) i))) (And (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))) a))) (@eq_symm Heap (mem d) n rmem)))))
+    (fun (sv : TStep (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mmem x) (mkTh (prog (nth (ths d) i)) (cregs u) (cbuf u)) n) =>
+      proj_intro x d (mkCfg (tset (ths d) i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i)))) (mmem x))
+        (match_set d x i u n (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) hc len2 relcpu (eq_refl (cregs (unth (cpus x) i))) (eq_refl (cbuf (unth (cpus x) i))))
+        (@or_inr (Eq Cfg (mkCfg (tset (ths d) i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i)))) (mmem x)) d) (Step (mkCfg (tset (ths d) i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i)))) (mmem x)) d)
+          (step_set d i (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mmem x) hc
+            (@eq_subst Heap n (mem d) (fun (z : Heap) => TStep (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mmem x) (nth (ths d) i) z) (@eq_symm Heap (mem d) n rmem)
+              (@eq_subst Th (mkTh (prog (nth (ths d) i)) (cregs u) (cbuf u)) (nth (ths d) i) (fun (z : Th) => TStep (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mmem x) z n)
+                (@eq_trans Th (mkTh (prog (nth (ths d) i)) (cregs u) (cbuf u)) (mkTh (prog (nth (ths d) i)) (regs (nth (ths d) i)) (buf (nth (ths d) i))) (nth (ths d) i)
+                  (mkth_congr (prog (nth (ths d) i)) (prog (nth (ths d) i)) (cregs u) (regs (nth (ths d) i)) (cbuf u) (buf (nth (ths d) i)) (eq_refl (prog (nth (ths d) i)))
+                    (@eq_symm Heap (regs (nth (ths d) i)) (cregs u) hr) (@eq_symm Buf (buf (nth (ths d) i)) (cbuf u) hb))
+                  (@eq_symm Th (nth (ths d) i) (mkTh (prog (nth (ths d) i)) (regs (nth (ths d) i)) (buf (nth (ths d) i))) (th_eta (nth (ths d) i))))
+                sv)))))
+
+# Backward synthesis of the dynamic effect path for one actual control step.
+# No future control decisions or memory values are guessed by the semantics.
+theorem step_project_at (x : Machine) (d : Cfg) (i : Nat) (u : Cpu) (n : Heap) (hi : Lt i (ulength (cpus x)))
+    (act : Local (unth (cpus x) i) (mmem x) u n) (rel : DataMatch d (mkMachine (uset (cpus x) i u) n)) : ProjGoal x d :=
+  have len2 : Eq Nat (tlength (ths d)) (ulength (cpus x)) :=
+    @eq_trans Nat (tlength (ths d)) (ulength (uset (cpus x) i u)) (ulength (cpus x)) (dm_len d (mkMachine (uset (cpus x) i u) n) rel) (ulength_set (cpus x) i u);
+  have hc : Lt i (tlength (ths d)) := @eq_subst Nat (ulength (cpus x)) (tlength (ths d)) (fun (z : Nat) => Lt i z) (@eq_symm Nat (tlength (ths d)) (ulength (cpus x)) len2) hi;
+  have hi2 : Lt i (ulength (uset (cpus x) i u)) := @eq_subst Nat (ulength (cpus x)) (ulength (uset (cpus x) i u)) (fun (z : Nat) => Lt i z) (@eq_symm Nat (ulength (uset (cpus x) i u)) (ulength (cpus x)) (ulength_set (cpus x) i u)) hi;
+  have hu : CpuMatch d (mkMachine (uset (cpus x) i u) n) i := dm_cpu d (mkMachine (uset (cpus x) i u) n) rel i hc hi2;
+  have hu2 : And (Eq Heap (regs (nth (ths d) i)) (cregs u)) (Eq Buf (buf (nth (ths d) i)) (cbuf u)) :=
+    @eq_subst Cpu (unth (uset (cpus x) i u) i) u (fun (z : Cpu) => And (Eq Heap (regs (nth (ths d) i)) (cregs z)) (Eq Buf (buf (nth (ths d) i)) (cbuf z)))
+      (unth_set_same (cpus x) i u hi) hu;
+  local_replay (unth (cpus x) i) (mmem x) u n act (prog (nth (ths d) i)) (ProjGoal x d)
+    (fun (head : Ops) (ev : Or (And (Eq Ops head (prog (nth (ths d) i))) (And (Eq Heap (cregs (unth (cpus x) i)) (cregs u)) (And (Eq Buf (cbuf (unth (cpus x) i)) (cbuf u)) (Eq Heap (mmem x) n))))
+        (TStep (mkTh head (cregs (unth (cpus x) i)) (cbuf (unth (cpus x) i))) (mmem x) (mkTh (prog (nth (ths d) i)) (cregs u) (cbuf u)) n)) =>
+      project_core x d i u n head hc len2
+        (@and_left (Eq Heap (regs (nth (ths d) i)) (cregs u)) (Eq Buf (buf (nth (ths d) i)) (cbuf u)) hu2)
+        (@and_right (Eq Heap (regs (nth (ths d) i)) (cregs u)) (Eq Buf (buf (nth (ths d) i)) (cbuf u)) hu2)
+        (dm_mem d (mkMachine (uset (cpus x) i u) n) rel) (dm_cpu d (mkMachine (uset (cpus x) i u) n) rel) ev)
+
+theorem step_project (x y : Machine) (d : Cfg) (act : CStep x y) (rel : DataMatch d y) : (Ex Cfg (fun (c : Cfg) => And (DataMatch c x) (Or (Eq Cfg c d) (Step c d)))) :=
+  act (ProjGoal x d) (fun (i : Nat) (h : And (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) =>
+      And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))))) =>
+    @and_right (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))) h (ProjGoal x d)
+      (fun (u : Cpu) (h2 : Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)))) =>
+        h2 (ProjGoal x d) (fun (n : Heap) (h3 : And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))) =>
+          step_project_at x d i u n (@and_left (Lt i (ulength (cpus x))) (Ex Cpu (fun (u : Cpu) => Ex Heap (fun (n : Heap) => And (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n))))) h)
+            (@and_left (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) h3)
+            (@eq_subst Machine y (mkMachine (uset (cpus x) i u) n) (fun (z : Machine) => DataMatch d z) (@and_right (Local (unth (cpus x) i) (mmem x) u n) (Eq Machine y (mkMachine (uset (cpus x) i u) n)) h3) rel))))
+
+# Every finite runtime-PC execution, including any number of back edges,
+# replays as one existing TSO execution of its synthesized per-CPU dynamic paths.
+# Any selected endpoint suffix may be retained. This is not a static CFG/SC
+# reduction or an a priori finite unrolling assumption.
+theorem run_project (x y : Machine) (run : Run x y) (d : Cfg) (rel : DataMatch d y) :
+    Ex Cfg (fun (c : Cfg) => And (DataMatch c x) (Reach c d)) :=
+  run (fun (x y : Machine) => forall (d : Cfg), DataMatch d y -> Ex Cfg (fun (c : Cfg) => And (DataMatch c x) (Reach c d)))
+    (fun (z : Machine) (d : Cfg) (rel : DataMatch d z) =>
+      ex_intro (fun (c : Cfg) => And (DataMatch c z) (Reach c d)) d (@and_intro (DataMatch d z) (Reach d d) rel (reach_refl d)))
+    (fun (a b e : Machine) (act : CStep a b) (ih : forall (d : Cfg), DataMatch d e -> Ex Cfg (fun (c : Cfg) => And (DataMatch c b) (Reach c d))) (d : Cfg) (rel : DataMatch d e) =>
+      ih d rel (Ex Cfg (fun (c : Cfg) => And (DataMatch c a) (Reach c d)))
+        (fun (mid : Cfg) (mm : And (DataMatch mid b) (Reach mid d)) =>
+          step_project a b mid act (@and_left (DataMatch mid b) (Reach mid d) mm) (Ex Cfg (fun (c : Cfg) => And (DataMatch c a) (Reach c d)))
+            (fun (c : Cfg) (cm : And (DataMatch c a) (Or (Eq Cfg c mid) (Step c mid))) =>
+              ex_intro (fun (c : Cfg) => And (DataMatch c a) (Reach c d)) c
+                (@and_intro (DataMatch c a) (Reach c d) (@and_left (DataMatch c a) (Or (Eq Cfg c mid) (Step c mid)) cm)
+                  (@and_right (DataMatch c a) (Or (Eq Cfg c mid) (Step c mid)) cm (Reach c d)
+                    (fun (e1 : Eq Cfg c mid) => @eq_subst Cfg mid c (fun (z : Cfg) => Reach z d) (@eq_symm Cfg c mid e1) (@and_right (DataMatch mid b) (Reach mid d) mm))
+                    (fun (s : Step c mid) => reach_step c mid d s (@and_right (DataMatch mid b) (Reach mid d) mm)))))))
+    d rel
