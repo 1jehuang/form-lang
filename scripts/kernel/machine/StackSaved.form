@@ -1,0 +1,47 @@
+import StackObserve
+
+# The two cells consumed by LEAVE; RET. All equalities are on loads
+# from the actual post-store memory, not an abstract call stack.
+def ZValue (W M : Type1) (e : XEnv W M XTest) (at x : W) (m : M) : Prop :=
+  ZEq W (kLoad W M e m at) x
+
+def ZSaved (W M : Type1) (e : XEnv W M XTest) (base link old dest : W) (m : M) : Prop :=
+  forall (Q : Prop), (ZValue W M e base old m -> ZValue W M e link dest m -> Q) -> Q
+
+def ZReadsBack (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (m : M) (a x : W), ZValue W M e a x (kStore W M e m a x)
+
+def ZApart (W M : Type1) (e : XEnv W M XTest) (write read : W) : Prop :=
+  forall (m : M) (v : W), ZValue W M e read (kLoad W M e m read) (kStore W M e m write v)
+
+def ZNeighbor (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (link : W), ZApart W M e (kDown W M e link) link
+
+def zHomeAddress (W M : Type1) (e : XEnv W M XTest) (link : W) (off : XByte) : W :=
+  kAdd W M e (kDown W M e link) (kLit W M e (xS8 off))
+
+def ZLower (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (link : W) (off : XByte), ZLocal off ->
+    let a := zHomeAddress W M e link off;
+    forall (Q : Prop), (ZApart W M e a (kDown W M e link) -> ZApart W M e a link -> Q) -> Q
+
+def ZSave : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest), ZReadsBack W M e -> ZNeighbor W M e ->
+  forall (m : M) (link old dest : W), ZValue W M e link dest m ->
+    let base := kDown W M e link;
+    ZSaved W M e base link old dest (kStore W M e m base old)
+
+def ZHold : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest), ZLower W M e ->
+  forall (link old dest : W) (s : M) (off : XByte) (v : W), ZLocal off ->
+    let saved := ZSaved W M e (kDown W M e link) link old dest;
+    saved s -> saved (kStore W M e s (zHomeAddress W M e link off) v)
+
+def ZProtects (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (read : W) : Prop :=
+  forall (w : XByte) (a : W), ok w a -> forall (m : M) (v : W),
+    ZValue W M e read (kLoad W M e m read) (xWr W M XTest e w m a v)
+
+def ZStores : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (base link old dest : W),
+    ZProtects W M e ok base -> ZProtects W M e ok link ->
+    FStores W M e ok (ZSaved W M e base link old dest)

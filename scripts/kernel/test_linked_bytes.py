@@ -64,6 +64,18 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_stack_laws(self):
+        self.check_mutations([
+            ('StackCost', 'StackCost', 'pack fu ft fq', 'pack fu fr fq', 'zPay'),
+            ('StackSpend', 'StackSpend', 'zSpentExact zThrice zNThrice', 'zSpentExact zTwice zNTwice', 'zWalkPays'),
+            ('StackEntry', 'StackEntry', 'zOpen u r', 'zOpen r u', 'zEntryOpen'),
+            ('StackSafety', 'StackSafety', 'zWithin (zBottom p u)', 'zWithin (zBaseAt u)', 'zRegion'),
+            ('StackSend', 'StackSend', 'm sp n) bp sp', 'm sp pc) bp sp', 'zSend'),
+            ('StackRestore', 'StackRestore', 'let q := loc (zBaseAt u)', 'let q := loc (xMore u)', 'zRestore'),
+            ('StackHomes', 'StackHomes', 'zSHBare zSH0 zSH1', 'zSHBare zSH1 zSH0', 'zEnters'),
+            ('StackFetch', 'StackFetch', 'mem fp st target head', 'mem st fp target head', 'zFetch'),
+        ])
+
     def test_output_prefix(self):
         self.check_mutations([
             ('HeadTurn', 'HeadTurn', 'linePut saved bp sp v', 'linePut saved bp sp q', 'hRunTurn'),
@@ -280,6 +292,54 @@ class LinkedBytes(unittest.TestCase):
         self.assertIn(pin, script.read_text())
         script.write_text(script.read_text().replace(pin, digest()))
         reject(PROOF)
+
+    def test_stack_receipts(self):
+        script = self.work / 'machine' / CHECK.name
+        shutil.copytree(CHECK.parent, script.parent)
+        for src in CHECK.parent.parent.glob('*.form'):
+            shutil.copyfile(src, self.work / src.name)
+        # Match a larger kernelStart declaration and a real SUB rsp,imm32.
+        # Adding unused slots changes no other offsets, but the entire
+        # call tree below this entry now exceeds the fresh-root budget.
+        source = self.work / 'Supervisor.form'
+        original = source.read_text()
+        start = original.index('proc kernelStart mbi\n')
+        at = original.index('msg = addr banner\n', start)
+        extra = 94
+        locals_ = ''.join('local ' + ' '.join(f'pad{i}' for i in range(k, min(k+10, extra)))
+                          + '\n' for k in range(0, extra, 10))
+        source.write_text(original[:at] + locals_ + original[at:])
+        off, _ = locate(KERNEL, 'fk_1_kernelStart')
+        data = bytearray(KERNEL.read_bytes())
+        self.assertEqual(data[off:off+7], bytes.fromhex('55 48 89 e5 48 81 ec'))
+        size, = struct.unpack_from('<I', data, off+7)
+        struct.pack_into('<I', data, off+7, size + 8 * extra)
+        candidate = self.work / KERNEL.name
+        candidate.write_bytes(data)
+        self.check(candidate, kernel=True, script=script, error='price inequality')
+        source.write_text(original)
+
+        # No code changed. A bad or incomplete claim generator must not
+        # turn a real valid instruction certificate into a resource proof.
+        quote = script.parent / 'QuoteStack.awk'
+        text = quote.read_text()
+        for old, new, error in [
+            ('print "Bound" bound,x', 'if (kind!="ZVisit") print "Bound" bound,x', 'stack missing'),
+            ('? "zIdleCost"', '? "zOne"', 'stack service cost'),
+            ('225-zFee[name]', '224-zFee[name]', PROOF),
+        ]:
+            with self.subTest(claim=old):
+                self.assertEqual(text.count(old), 1)
+                quote.write_text(text.replace(old, new))
+                log = self.check(KERNEL, kernel=True, script=script, error=error)
+                if error == PROOF:
+                    self.assertIn('declaration Weigh1 failed type checking', log)
+        quote.write_text(text)
+        execution = script.parent / 'StackExecution.form'
+        stem, _ = execution.read_text().split('theorem zActivate ')
+        execution.write_text(stem)
+        self.check(KERNEL, kernel=True, script=script,
+                   error='incomplete machine evidence: StackExecution.zActivate')
 
     def test_entry_receipt(self):
         # Preserve lengths and edit the source AND the ELF identically.

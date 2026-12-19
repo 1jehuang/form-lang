@@ -1,0 +1,55 @@
+import StackHomes
+import StackEnable
+import StackGrant
+import StackSave
+import StackInstall
+import StackFetch
+
+# The entry has the space, the exact mask and the pair of saved values
+# that subsequent body writes must preserve for this particular return.
+def ZBooked (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (loc : XCount -> W) (ok : FPermit W) (p : ZNode) (u : XCount)
+    (b : XTape) (mask : FMask) (m : M) (old dest n : W) (t : XState W M) : Prop :=
+  let link := loc (xMore u);
+  let bp := loc (zBaseAt u);
+  let sp := loc (zBottom p u);
+  forall (Q : Prop), (forall (mem : M) (out : XState W M),
+    ZRegion p u -> mask W M e ok m old link -> ZSaved W M e bp link old dest mem ->
+    ZTransition W M port fetch e t (kLit W M e (zPC p)) b n xDrop out mem bp sp n -> Q) -> Q
+
+theorem zBook (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (loc : XCount -> W) (ok : FPermit W) (down : ZDown W M e loc) (sub : ZSubtract W M e loc)
+    (zero : forall (x : W), ZEq W x (kSub W M e x (kLit W M e xZero)))
+    (offset : ZOffset W M e loc) (bank : ZBank W loc ok)
+    (read : ZReadsBack W M e) (near : ZNeighbor W M e) (lower : ZLower W M e)
+    (p : ZNode) (u r : XCount) (path : ZPath W M e p u r)
+    (b : XTape) (i op : XStep) (mask : FMask) (entry : ZEntry p b i op mask)
+    (m : M) (old dest n ax di si dx cx r8 r9 : W) (cf zf : XBit) (t : XState W M)
+    (linkOK : ZValue W M e (loc (xMore u)) dest m)
+    (live : XLive W M e i (xState W M m old (loc (xMore u)) (kLit W M e (zPC p)) ax di si dx cx r8 r9 cf zf) t)
+    (loaded : fetch m (kLit W M e (zPC p)) b n e) :
+    ZBooked W M port fetch e loc ok p u b mask m old dest n t :=
+  let link := loc (xMore u);
+  let q := kDown W M e link;
+  let pc := kLit W M e (zPC p);
+  let bp := loc (zBaseAt u);
+  let sp := loc (zBottom p u);
+  let post := ZSaved W M e q link old dest;
+  let s := xState W M m old link pc ax di si dx cx r8 r9 cf zf;
+  let out := xRun W M n e op s;
+  let space := zRegion W M e p u r path b i op mask entry;
+  let grant := zEntryOk W M e loc ok zPushOk zLocalOk down offset bank p u r path b i op mask entry m old;
+  fun (Q : Prop) (k : forall (mem : M) (result : XState W M),
+      ZRegion p u -> mask W M e ok m old link -> ZSaved W M e bp link old dest mem ->
+      ZTransition W M port fetch e t pc b n xDrop result mem bp sp n -> Q) =>
+    entry Q (fun (d : XTape) (pre : ZGenerated p) (row : DReady (zPC p) b i xDrop op mask)
+        (shape : ZEnter d i op mask) (size : ZBytes d (zSlots p)) (homes : ZCapacity (zSlots p) mask) (abi : ZApplies p i) =>
+      let raw := zEnters d i op mask shape W M e n m old link pc ax di si dx cx r8 r9 cf zf post
+        (zero q) (zSave W M e read near m link old dest linkOK) (zHold W M e lower link old dest);
+      zInstall W M e loc down sub d (zSlots p) size op n u m old pc ax di si dx cx r8 r9 cf zf post raw Q
+        (fun (mem : M) (saved : post mem) (head : ZHead W M mem bp sp n out) =>
+          k mem out space grant
+            (down (xMore u) (fun (v : W) => ZSaved W M e v link old dest mem) saved)
+            (zFetch (zPC p) b i xDrop op mask row W M port fetch e s t m pc n mem bp sp n
+              (zLocated W M s m old link pc (zHead W M m old link pc ax di si dx cx r8 r9 cf zf))
+              live loaded head)))

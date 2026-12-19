@@ -1,0 +1,38 @@
+import StackOps
+import ControlRows
+
+# Observe memory, BP, SP and the next PC. Keeping the remaining registers
+# abstract here is essential: the machine does not erase them at a CALL.
+def ZHead (W M : Type1) (m : M) (bp sp pc : W) (s : XState W M) : Prop :=
+  forall (k : M -> W -> W -> W -> XTest), XTestEq (k m bp sp pc) (s (xHead W M k))
+
+theorem zHead (W M : Type1) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) :
+    ZHead W M m bp sp pc (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) :=
+  fun (k : M -> W -> W -> W -> XTest) (P : XTest -> Prop) (h : P (k m bp sp pc)) => h
+
+def ZReturns : Prop :=
+  forall (v : XVal) (W M : Type1) (e : XEnv W M XTest) (n : W) (m : M)
+    (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let link := kUp W M e bp;
+    ZHead W M m (kLoad W M e m bp) (kUp W M e link) (kLoad W M e m link)
+      (xRun W M n e (sReturn v) (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))
+
+def ZLocal (d : XByte) : Prop := forall (P : XByte -> Prop),
+  P bf8 -> P bf0 -> P be8 -> P be0 -> P bd8 -> P bd0 -> P d
+
+def ZLanded (W M : Type1) (post : M -> Prop) (bp sp n : W) (s : XState W M) : Prop :=
+  forall (Q : Prop), (forall (t : M), post t -> ZHead W M t bp sp n s -> Q) -> Q
+
+def ZEq (W : Type1) (a b : W) : Prop := forall (P : W -> Prop), P a -> P b
+
+def ZEnters : Prop :=
+  forall (d : XTape) (i p : XStep) (g : FMask), ZEnter d i p g ->
+  forall (W M : Type1) (e : XEnv W M XTest) (n : W) (m : M)
+    (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (post : M -> Prop),
+    let q := kDown W M e sp;
+    ZEq W q (kSub W M e q (kLit W M e xZero)) ->
+    post (kStore W M e m q bp) ->
+    (forall (s : M) (off : XByte) (v : W), ZLocal off -> post s ->
+      post (kStore W M e s (kAdd W M e q (kLit W M e (xS8 off))) v)) ->
+    ZLanded W M post q (kSub W M e q (kLit W M e d)) n
+      (xRun W M n e p (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))

@@ -1,0 +1,63 @@
+import StackDeep
+import StackLive
+import StackExit
+import StackMemory
+import GateAppend
+
+# The physical trace and the two saved words for every compatible
+# CALL/prologue pair in the emitted code. An activation still carries
+# its credit; there is no global step or recursion counter.
+def ZFrame (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (loc : XCount -> W) (ok : FPermit W) (p : ZNode) (u r : XCount) (a b n h : XTape)
+    (mask : FMask) (m : M) (old next : W) (s : XState W M) : Prop :=
+  let addr := kLit W M e a;
+  let ret := kLit W M e n;
+  let first := kLit W M e (zPC p);
+  let link := loc (xMore u);
+  let pushed := kStore W M e m link ret;
+  let bp := loc (zBaseAt u);
+  let sp := loc (zBottom p u);
+  forall (R : Prop), (forall (t : XState W M) (mem : M),
+    ZPath W M e p u r -> ZRegion p u -> fTop W M e ok m old (loc u) -> mask W M e ok pushed old link ->
+    KPhysical W M (kMachine W M port) fetch s t (xVisit W addr b ret (xVisit W first h next (xDone W))) ->
+    ZHead W M mem bp sp next t -> ZSaved W M e bp link old ret mem -> R) -> R
+
+theorem zActivate (W M : Type1) (port : KPort W M) (fetch : XFetch W M) (e : XEnv W M XTest)
+    (loc : XCount -> W) (ok : FPermit W) (down : ZDown W M e loc) (sub : ZSubtract W M e loc)
+    (zero : forall (x : W), ZEq W x (kSub W M e x (kLit W M e xZero)))
+    (offset : ZOffset W M e loc) (bank : ZBank W loc ok)
+    (read : ZReadsBack W M e) (near : ZNeighbor W M e) (lower : ZLower W M e)
+    (p : ZNode) (u r : XCount) (a b n : XTape) (o : XStep) (m : M) (old : W) (s : XState W M)
+    (arrived : ZArrival W M port fetch e loc ok p u r a b n o m old s)
+    (h : XTape) (i op : XStep) (mask : FMask) (entry : ZEntry p h i op mask)
+    (next : W)
+    (loaded : fetch (kStore W M e m (loc (xMore u)) (kLit W M e n)) (kLit W M e (zPC p)) h next e) :
+    ZFrame W M port fetch e loc ok p u r a b n h mask m old next s :=
+  let addr := kLit W M e a;
+  let ret := kLit W M e n;
+  let first := kLit W M e (zPC p);
+  let link := loc (xMore u);
+  let pushed := kStore W M e m link ret;
+  let bp := loc (zBaseAt u);
+  let sp := loc (zBottom p u);
+  let cpu := kMachine W M port;
+  let left := xVisit W addr b ret (xDone W);
+  let right := xVisit W first h next (xDone W);
+  fun (R : Prop) (k : forall (t : XState W M) (mem : M),
+      ZPath W M e p u r -> ZRegion p u -> fTop W M e ok m old (loc u) -> mask W M e ok pushed old link ->
+      KPhysical W M cpu fetch s t (xVisit W addr b ret right) ->
+      ZHead W M mem bp sp next t -> ZSaved W M e bp link old ret mem -> R) =>
+    arrived R (fun (out : XState W M) (path : ZPath W M e p u r) (fits : ZAllow (xMore u))
+        (one : fTop W M e ok m old (loc u)) (feed : XFeeds o (zABI p))
+        (tuple : ZTuple W M pushed old link first out)
+        (call : ZTransition W M port fetch e s addr b ret o out pushed old link first) =>
+      call R (fun (mid : XState W M) (hit : KPhysical W M cpu fetch s mid left)
+          (live : XLive W M e o out mid) (seen : ZHead W M pushed old link first mid) =>
+        zBookLive W M port fetch e loc ok down sub zero offset bank read near lower
+          p u r path h i op mask entry pushed old ret next mid out o tuple live feed (read m link ret) loaded R
+          (fun (mem : M) (result : XState W M) (area : ZRegion p u) (all : mask W M e ok pushed old link)
+            (held : ZSaved W M e bp link old ret mem)
+            (run : ZTransition W M port fetch e mid first h next xDrop result mem bp sp next) =>
+            run R (fun (t : XState W M) (done : KPhysical W M cpu fetch mid t right)
+                (after : XLive W M e xDrop result t) (frame : ZHead W M mem bp sp next t) =>
+              k t mem path area one all (kPhysicalAppend W M cpu fetch s mid t left right hit done) frame held))))

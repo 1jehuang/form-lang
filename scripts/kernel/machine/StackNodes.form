@@ -1,0 +1,51 @@
+import StackDigits
+import StackFrame
+
+# One immutable description per linked entry. A generated procedure pays
+# both pushes (return and caller BP) and the rounded allocation. A service
+# has no generated body: its fee includes the incoming return word.
+def ZNode : Type3 := forall (T : Type2),
+  (XTape -> XTape -> XCount -> XCount -> XCount -> XStep -> T) -> T
+
+def zCode (pc end : XTape) (slots body : XCount) (view : XStep) : ZNode :=
+  fun (T : Type2) (k : XTape -> XTape -> XCount -> XCount -> XCount -> XStep -> T) =>
+    k pc end slots body (zPrice slots body) view
+
+def zPort (pc : XTape) (fee : XCount) (view : XStep) : ZNode :=
+  fun (T : Type2) (k : XTape -> XTape -> XCount -> XCount -> XCount -> XStep -> T) =>
+    k pc pc xNone xNone fee view
+
+def zPC (p : ZNode) : XTape :=
+  p XTape (fun (pc end : XTape) (slots body fee : XCount) (view : XStep) => pc)
+def zEnd (p : ZNode) : XTape :=
+  p XTape (fun (pc end : XTape) (slots body fee : XCount) (view : XStep) => end)
+def zSlots (p : ZNode) : XCount :=
+  p (XTape -> XCount) (fun (pc end : XTape) (slots body fee : XCount) (view : XStep) (unused : XTape) => slots) xEmpty
+def zBody (p : ZNode) : XCount :=
+  p (XTape -> XCount) (fun (pc end : XTape) (slots body fee : XCount) (view : XStep) (unused : XTape) => body) xEmpty
+def zFee (p : ZNode) : XCount :=
+  p (XTape -> XCount) (fun (pc end : XTape) (slots body fee : XCount) (view : XStep) (unused : XTape) => fee) xEmpty
+
+def zABI (p : ZNode) : XStep :=
+  p XStep (fun (pc end : XTape) (slots body fee : XCount) (view : XStep) => view)
+
+# The receiving view is fixed by the very same node as the destination
+# PC and the price. Supply this lemma at each concrete prologue.
+def ZApplies (p : ZNode) (i : XStep) : Prop :=
+  forall (o : XStep), XFeeds o (zABI p) -> XFeeds o i
+
+theorem zApplies (p : ZNode) : ZApplies p (zABI p) :=
+  fun (o : XStep) (h : XFeeds o (zABI p)) => h
+
+# This is not a price oracle. The dual inequalities at a call can be
+# discharged only by a padding witness in the proved interval order.
+theorem zSlack (a extra : XCount) (pad : ZNum extra) : ZLe a (zPlus extra a) :=
+  zShift xNone extra a pad
+
+theorem zCeiling (p : ZNode) (valid : ZRoom (zFee p)) (cap : ZLe (zFee p) zRoot) : ZTop (zFee p) :=
+  fun (Q : Prop) (k : ZNum (zFee p) -> ZLe (zFee p) zRoot -> Q) =>
+    valid Q (fun (f : ZNum (zFee p)) (lo : ZLe zOne (zFee p)) => k f cap)
+
+theorem zDevice (n : XCount) (fn : ZNum n) : ZRoom (xMore n) :=
+  fun (Q : Prop) (k : ZNum (xMore n) -> ZLe zOne (xMore n) -> Q) =>
+    k (zAdd n fn) (zOrdMore xNone n fn)
