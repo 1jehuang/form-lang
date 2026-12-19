@@ -610,3 +610,73 @@ theorem extend_cas (s b cap p hi : Nat) (m : Heap) (j v g u z n a w r f G U Z N 
           (fun (q : Ths) => Run s b cap p hi (mkCfg q (upd m j v)) G U Z N A W R F)
           (@eq_symm Ths (dapp (dapp l (tcons (casDone m j v) tnil)) tail) (dapp l (tcons (casDone m j v) tail)) (dapp_snoc (casDone m j v) tail l))
           (site (mkCfg (dapp l (tcons (casTh m j v) tail)) m) (mkCfg (dapp l (tcons (casDone m j v) tail)) (upd m j v)) hl (cas_fresh m j v l tail))))
+
+# ---------------------------------------------------------------------------
+# charge_replay
+def chargeInc : Nat -> Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop :=
+  fun (s b cap p hi : Nat) (m : Heap) (g u z n f : Nat) => Real s b cap p hi (bump m two) g u z n one zero zero f
+theorem charge_inc (s b cap p hi : Nat) (m : Heap) (g u z n f : Nat) (h : Real s b cap p hi m g u z n zero zero zero f) : chargeInc s b cap p hi m g u z n f :=
+  extend_inc s b cap p hi m two g u z n zero zero zero f g u z n one zero zero f h
+    (fun (c d : Cfg) (hr : Run s b cap p hi c g u z n zero zero zero f) (e : Inc c d two) => run_charge s b cap p hi c d g u z n zero zero zero f hr e)
+theorem charge_z (s b cap p hi : Nat) (m : Heap) (cpu g u z n f : Nat) (h : Real s b cap p hi m g u z n zero zero zero f) :
+    Boundary s b cap p hi (bump (bump (bump m two) three) (add four (slot cpu))) :=
+  bnd_mk s b cap p hi (bump (bump (bump m two) three) (add four (slot cpu))) g u z n f
+    (extend_inc s b cap p hi (bump (bump m two) three) (add four (slot cpu)) g u z n zero one zero f g u z n zero zero zero f
+      (extend_inc s b cap p hi (bump m two) three g u z n one zero zero f g u z n zero one zero f (charge_inc s b cap p hi m g u z n f h)
+        (fun (c d : Cfg) (hr : Run s b cap p hi c g u z n one zero zero f) (e : Inc c d three) => run_throttle s b cap p hi c d g u z n zero zero zero f hr e))
+      (fun (c d : Cfg) (hr : Run s b cap p hi c g u z n zero one zero f) (e : Inc c d (add four (slot cpu))) => run_book s b cap p hi c d cpu g u z n zero zero zero f hr e))
+theorem charge_s (s b cap p hi : Nat) (m : Heap) (g u z n f : Nat) (h : Real s b cap p hi m g u z n zero zero zero f) (x : Nat) (hx : Eq Nat (m one) (succ x)) :
+    Boundary s b cap p hi (upd (bump m two) one (natSub (m one) one)) :=
+  bnd_mk s b cap p hi (upd (bump m two) one (natSub (m one) one)) (add g one) u z n f
+    (extend_cas s b cap p hi (bump m two) one (natSub (m one) one) g u z n one zero zero f (add g one) u z n zero zero zero f (charge_inc s b cap p hi m g u z n f h)
+      (fun (c d : Cfg) (hr : Run s b cap p hi c g u z n one zero zero f) (e : Cas c d one (m one) (natSub (m one) one) (m one)) =>
+        run_direct s b cap p hi c d (m one) g u z n zero zero zero f hr
+          (@eq_subst Nat (succ x) (m one) (fun (q : Nat) => Lt zero q) (@eq_symm Nat (m one) (succ x) hx) (le_zero x)) e))
+def ChargeP : Nat -> Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Nat -> Prop := fun (s b cap p hi : Nat) (m : Heap) (cpu q : Nat) =>
+  Eq Nat (m one) q -> Boundary s b cap p hi (pick Heap (beq q zero) (bump (bump (bump m two) three) (add four (slot cpu))) (upd (bump m two) one (natSub (m one) one)))
+theorem charge_replay (s b cap p hi : Nat) (m : Heap) (h : Boundary s b cap p hi m) (cpu : Nat) : Boundary s b cap p hi (chargeOn cpu m) :=
+  bnd_elim s b cap p hi m (Boundary s b cap p hi (chargeOn cpu m)) h
+    (fun (g u z n f : Nat) (hr : Real s b cap p hi m g u z n zero zero zero f) =>
+      nat_cases (m one) (ChargeP s b cap p hi m cpu)
+        (fun (e : Eq Nat (m one) zero) => charge_z s b cap p hi m cpu g u z n f hr)
+        (fun (x : Nat) (e : Eq Nat (m one) (succ x)) => charge_s s b cap p hi m g u z n f hr x e)
+        (eq_refl (m one)))
+
+# ---------------------------------------------------------------------------
+# refill_replay
+def rpk : Nat -> Nat -> Nat := fun (a k : Nat) => pick Nat (beq a a) k zero
+def refM : Nat -> Nat -> Heap -> Nat -> Heap := fun (cap p : Nat) (m : Heap) (k : Nat) => upd m zero (add (m zero) (mul k p))
+theorem refill_claim (s b cap p hi now : Nat) (m : Heap) (g u z n f y : Nat) (h : Real s b cap p hi m g u z n zero zero zero f) (hn : Le now hi)
+    (e : Eq Nat (mint (m zero) now p) (succ y)) :
+    Real s b cap p hi (refM cap p m (succ y)) g (add u (rpk (m zero) (succ y))) z (add n (rpk (m zero) (succ y))) zero zero zero f :=
+  extend_cas s b cap p hi m zero (add (m zero) (mul (succ y) p)) g u z n zero zero zero f g (add u (rpk (m zero) (succ y))) z (add n (rpk (m zero) (succ y))) zero zero zero f h
+    (fun (c d : Cfg) (hr : Run s b cap p hi c g u z n zero zero zero f) (ec : Cas c d zero (m zero) (add (m zero) (mul (succ y) p)) (m zero)) =>
+      run_claim s b cap p hi c d (m zero) now (succ y) (m zero) g u z n zero zero zero f hr hn
+        (@eq_symm Nat (mint (m zero) now p) (succ y) e) (le_zero y) ec)
+theorem refill_s (s b cap p hi now : Nat) (m : Heap) (g u z n f y : Nat) (h : Real s b cap p hi m g u z n zero zero zero f) (hn : Le now hi)
+    (e : Eq Nat (mint (m zero) now p) (succ y)) : Boundary s b cap p hi (refillK cap p now m (succ y)) :=
+  bnd_mk s b cap p hi (refillK cap p now m (succ y)) g
+    (natSub (add u (rpk (m zero) (succ y))) (rpk (m one) (succ y)))
+    (add z (pick Nat (beq (m one) (m one)) (natSub (add (m one) (succ y)) cap) zero))
+    (add n (rpk (m zero) (succ y))) f
+    (extend_cas s b cap p hi (refM cap p m (succ y)) one (nmin cap (add (m one) (succ y)))
+      g (add u (rpk (m zero) (succ y))) z (add n (rpk (m zero) (succ y))) zero zero zero f
+      g (natSub (add u (rpk (m zero) (succ y))) (rpk (m one) (succ y))) (add z (pick Nat (beq (m one) (m one)) (natSub (add (m one) (succ y)) cap) zero)) (add n (rpk (m zero) (succ y))) zero zero zero f
+      (refill_claim s b cap p hi now m g u z n f y h hn e)
+      (fun (c d : Cfg) (hr : Run s b cap p hi c g (add u (rpk (m zero) (succ y))) z (add n (rpk (m zero) (succ y))) zero zero zero f)
+          (ec : Cas c d one (m one) (nmin cap (add (m one) (succ y))) (m one)) =>
+        run_credit s b cap p hi c d (m one) (succ y) (m one) g (add u (rpk (m zero) (succ y))) z (add n (rpk (m zero) (succ y))) zero zero zero f hr
+          (rw_le (succ y) (add u (succ y)) (succ y) (add u (rpk (m zero) (succ y))) (eq_refl (succ y))
+            (@eq_congr Nat Nat (succ y) (rpk (m zero) (succ y)) (add u) (@eq_symm Nat (rpk (m zero) (succ y)) (succ y) (pickN_refl (m zero) (succ y) zero)))
+            (le_add_l u (succ y)))
+          ec))
+def RefillP : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Heap -> Nat -> Prop := fun (s b cap p hi now : Nat) (m : Heap) (q : Nat) =>
+  Eq Nat (mint (m zero) now p) q -> Boundary s b cap p hi (refillK cap p now m q)
+theorem refill_replay (s b cap p hi : Nat) (m : Heap) (h : Boundary s b cap p hi m) (now : Nat) (hn : Le now hi) :
+    Boundary s b cap p hi (refill cap p now m) :=
+  nat_cases (mint (m zero) now p) (RefillP s b cap p hi now m)
+    (fun (e : Eq Nat (mint (m zero) now p) zero) => h)
+    (fun (y : Nat) (e : Eq Nat (mint (m zero) now p) (succ y)) =>
+      bnd_elim s b cap p hi m (Boundary s b cap p hi (refillK cap p now m (succ y))) h
+        (fun (g u z n f : Nat) (hr : Real s b cap p hi m g u z n zero zero zero f) => refill_s s b cap p hi now m g u z n f y hr hn e))
+    (eq_refl (mint (m zero) now p))
