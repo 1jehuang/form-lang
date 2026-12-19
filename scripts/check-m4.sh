@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/m4.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 lake build FormLang FormLang.Sys.TsoRepair
-for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub X86 X64; do
+for root in Tso TsoModel TsoControl TsoControlFence TsoControlFenceTest TsoSC TsoControlProjection TsoRust TsoFence TsoSys ByteNat ByteMach ByteCopy ByteZero X64Isa NatDivMod SysIsa NatCompiler NatExec NatKScrub X86 X64; do
   ./form --check "FormLang/$root.form" >/dev/null
 done
 # Mutant: ld opcode 8B -> 8A must be rejected.
