@@ -20,7 +20,7 @@ end StatisticsRegression
 open Lean in
 run_meta do
   let env ← getEnv
-  for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics] do
+  for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics, `FormLang.KernelLevel] do
     let names := env.constants.fold (fun acc n d =>
       if root.isPrefixOf n && d.isTheorem then n :: acc else acc) []
     if names.isEmpty then throwError "No theorems exported under {root}"
@@ -31,6 +31,12 @@ run_meta do
     logInfo m!"{root}: audited {names.length} theorems"
 
 open FormLang
+#print axioms FormLang.KernelLevel.Expr.words_eq_iff
+#print axioms FormLang.KernelLevel.Ref.eq_iff
+#print axioms FormLang.KernelLevel.Ref.zero_iff
+#print axioms FormLang.KernelLevel.pi_formation
+#print axioms FormLang.KernelLevel.run_sound
+#print axioms FormLang.KernelLevel.conversion_iff
 #print axioms FormLang.Stage2.NativeEncoding.word_exec
 #print axioms FormLang.Stage2.NativeProof.template_correct
 #print axioms FormLang.Architecture.BootCacheData.Ready.store
