@@ -6,6 +6,8 @@ set -euo pipefail
 export LC_ALL=C
 O=${1:-${TMPDIR:-/tmp}/formlang-x64}
 src=$(dirname "$0")/x64
+sha256sum --check --status bootstrap/form.sha256
+python3 -B "$src/test_user_copy.py"
 lake exe x64obj "$O"
 
 # Require exactly the relative user-load and landing fields when present.
@@ -55,3 +57,7 @@ for m in notable land; do
   [[ $rc == "$want" ]] || { echo "mutant $m: exit $rc, expected $want" >&2; exit 1; }
   echo "mutant $m killed (exit $rc)"
 done
+
+# Validate the linked text and fixup spans, not just relocatable objects.
+lake build FormLang.Backend.X64UserCopyPaged
+python3 -B "$src/check_user_link.py" "$O"

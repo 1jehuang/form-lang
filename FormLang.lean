@@ -140,8 +140,8 @@ import FormLang.Backend.X64GuardBaseEnv
 import FormLang.Backend.X64TsoCfgGp
 import FormLang.Backend.X64TsoCfgGpFence
 import FormLang.Backend.X64TsoCfgGpAlloc
-import FormLang.Backend.X64TsoCfgGpMemory
-import FormLang.Backend.X64KernelPrintMemory
+import FormLang.Backend.X64TsoCfgGpAuthority
+import FormLang.Backend.X64KernelPrintFrame
 import FormLang.Architecture.BootExecution
 import FormLang.Architecture.BootCacheLive
 import FormLang.Sys.TsoPrefix
@@ -165,6 +165,7 @@ import FormLang.Stack
 import FormLang.Gap
 import FormLang.Ledger
 import FormLang.KernelLevelFrame
+import FormLang.KernelLevelRamOps
 import FormLang.Tactics
 import FormLang.Example
 import FormLang.Footprint
@@ -310,6 +311,7 @@ import FormLang.Backend.X64Sys
 import FormLang.Backend.X64Enc
 import FormLang.Backend.X64Tso
 import FormLang.Backend.X64UserCopy
+import FormLang.Backend.X64UserCopyPaged
 import FormLang.Asm
 
 import FormLang.Hardware.Xps388H

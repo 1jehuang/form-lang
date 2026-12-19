@@ -169,6 +169,7 @@ private structure Context where
   spines : Bool := false
   branches : Bool := false
   indices : Bool := false
+  operands : Bool := false
 
 private abbrev Choices := Std.HashSet Expr
 
@@ -708,6 +709,50 @@ private def knownDecision (env : Environment) (e : Expr) : Bool := Id.run do
   let test := mkApp2 (mkConst ``Decidable.decide) args[1]! args[2]!
   return (constructor? env test).isSome
 
+-- An inner append can expose a constructor only after its class projections
+-- have reduced. Abstracting the outer operation first loses that conversion.
+-- Take one step, only using definitions already selected by the search.
+private def operandStep? (env : Environment) (unfolds : Choices) (extraBeta : Nat)
+    (e : Expr) : Option Expr := do
+  let x := e.consumeMData
+  if x.isHeadBetaTarget then return x.headBeta
+  if let some y := compute? env x extraBeta then return y
+  let f := x.getAppFn
+  guard (f.isConst && unfolds.contains f)
+  if keepData f.constName! then return ← listStep? env x
+  let d ← delta? env f
+  guard (!carriesMotive d || knownDecision env x)
+  return (mkAppN d x.getAppArgs).headBeta
+
+-- Do not inline proof bindings. A let-bound record, however, can hide the
+-- constructor from a field projection until after it has been abstracted.
+private def recordValue (env : Environment) (v : Expr) : Bool := Id.run do
+  let .const n _ := v.getAppFn | return false
+  let some (.ctorInfo c) := env.find? n | return false
+  let some (.inductInfo ind) := env.find? c.induct | return false
+  let mut ty := ind.type
+  while ty.isForall do ty := ty.bindingBody!
+  let .sort u := ty | return false
+  return u.isNeverZero && !c.isUnsafe && ind.ctors.length == 1 && ind.numIndices == 0 &&
+    c.numFields != 0 && v.getAppNumArgs == c.numParams + c.numFields
+
+-- For h (make x y), a dependent result may project a field of make x y.
+-- Lift (fun x y h => h (make x y)), not the proof h or its conclusion.
+-- Require a single delta step to a concrete record and only local inputs.
+private def recordIndex? (env : Environment) (scope : Array Expr) (e : Expr) :
+    Option (Expr × Array Expr × Expr × String) := do
+  let .app (.const n us) x := e | none
+  guard (x.isApp && x.getAppArgs.all (·.isBVar))
+  let some (.thmInfo info) := env.find? n | none
+  let d ← delta? env x.getAppFn
+  guard (recordValue env (mkAppN d x.getAppArgs).headBeta)
+  let t := info.type.instantiateLevelParams info.levelParams us
+  guard (t.isForall && t.bindingBody!.hasLooseBVar 0)
+  let body := mkApp (mkBVar 0) (x.liftLooseBVars 0 1)
+  let (fn, args) := bindPrefix scope (mkLambda `h .default t body)
+  let type ← (Kernel.check env {} fn).toOption
+  return (fn, args, type, token x.getAppFn.constName!.toString)
+
 -- Lean's literal matcher uses a dependent if and transports the selected
 -- branch back to the scrutinee. After reducing that if, its evidence is
 -- reflects_decide, not syntactically rfl. For the standard Nat decider on
@@ -946,6 +991,10 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
       if let some k := smallNat? env e then return ← visit #[] (mkRawNatLit k)
       if !(← get).spines then
         if let some x := offsetStep? env e false then return ← visit scope x
+      if (← get).operands && e.isAppOfArity ``List.append 3 then
+        -- Charge a fresh visit to the entire application for each step.
+        if let some x := operandStep? env unfolds (← get).extraBeta e.appFn!.appArg! then
+          return ← visit scope (mkApp2 e.appFn!.appFn! x e.appArg!)
     else
       if let some d := delta? env head then
         if let some x := literalDecision? env e then return ← visit #[] x
@@ -954,10 +1003,23 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
           -- scrutinee. Reduce that single redex before copying every
           -- dependent branch into a generic eliminator parameter.
           if (← get).align then
-            if let some x := compute? env (mkAppN d e.getAppArgs).headBeta (← get).extraBeta then
+            let call := (mkAppN d e.getAppArgs).headBeta
+            if let some x := compute? env call (← get).extraBeta then
               return ← visit scope x
+            -- A splitter can quantify over evidence for the selected arm.
+            -- When its scrutinee is symbolic, keep this actual motive in
+            -- the eliminator's prefix so each minor sees its constructor.
+            -- Non-quantified motives must still share the generic function.
+            if (← get).operands && e.getAppArgs[0]?.any (fun m => m.isLambda && m.bindingBody!.isForall) then
+              if let .const n _ := call.getAppFn then
+                if let some (.recInfo r) := env.find? n then
+                  if call.getAppNumArgs > r.getMajorIdx then return ← visit scope call
           return mkAppN (← visit #[] d) (← e.getAppArgs.mapM (visit scope))
         return ← visit scope (mkAppN d e.getAppArgs).headBeta
+      if (← get).align then
+        if let some (fn, args, type, name) := recordIndex? env scope e then
+          let f ← param fn type s!"index:{name}"
+          return mkApp (mkAppN f args) (← visit scope e.appFn!)
       if let some (fn, args, type, rest) := specializeData? env scope e (← get) then
         let type ← alignPremises env scope fn type args rest
         let f ← param fn type s!"lemma:{token head.constName!.toString}"
@@ -984,6 +1046,8 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
   match e with
   | .mdata _ t => visit scope t
   | .letE _ a v b true =>
+    if (← get).operands && b.hasLooseBVar 0 && recordValue env v then
+      return ← visit scope (b.instantiate1 v)
     let fn := mkLambda `x .default (← visit scope a) (← under a b)
     return mkApp fn (← visit scope v)
   | .letE _ _ v b false => visit scope (b.instantiate1 v)
@@ -1141,13 +1205,14 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
   let mut spines := false
   let mut branches := false
   let mut indices := false
+  let mut operands := false
   let mut compact := false
   let mut proposals : Proposals := {}
   let attempts := 40
   for i in [:attempts] do
     let attempt : Except String (Expr × Expr × Context) := do
       let (goal, st) ← translate env t.name unfolds #[] 0 t.type
-        { extraBeta, proposals, align, spines, compact, branches, indices }
+        { extraBeta, proposals, align, spines, compact, branches, indices, operands }
       let (proof, st) ← translate env t.name unfolds #[] 0 t.value st
       return (goal, proof, st)
     -- Existing aligned interfaces can already fit after the unaligned pass
@@ -1188,6 +1253,9 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
         continue
       if align && !indices && i+1 < attempts then
         indices := true
+        continue
+      if align && !operands && i+1 < attempts then
+        operands := true
         continue
       return (r, false)
     return (r, true)

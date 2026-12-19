@@ -53,9 +53,15 @@ lower bound, exhibit an attaining design or report the gap.
 - [ ] M6.3 Include setup, wrappers, allocation, copies, communication, traffic and context switches.
 - [ ] M6.4 Prove prefix memory safety for failed attempts and competitors too.
   - [x] [Linked supervisor print path](RESIDENT.md#verify-the-linked-supervisor):
-    data and implicit stack attempts, under stable grants. One safe implementation
-    matches the per-input byte-probe lower bound even against unsafe readers.
-    This is not whole-artifact runtime or general allocation safety.
+    derive the literal and prove frame access validity in the four-caller
+    effect model. Under the private-frame ABI and stable grants the printer
+    covers data and implicit stack attempts and attains the per-input byte-probe
+    lower bound even against unsafe readers. This excludes unrelated pointer
+    accesses and is not whole-artifact runtime or general allocation safety.
+  - [x] [Aligned user-copy leaf](M2-CACHE.md#check-a-linked-faulting-user-copy):
+    attain the pointwise word-probe bound on every frozen partial view,
+    including an attempted read of the first missing word. This does not bound
+    competitors with page metadata or prove fastest execution.
 - [ ] M6.5 Establish reference fidelity and complete competitor coverage per release spec.
 - [ ] M6.6 Transfer Pareto, zero safety overhead and requested runtime bounds to the deployed artifact.
 - [ ] M6.7 Obtain independent production approval. The [AVX2 leaf review](LEVENSHTEIN-RELEASE.md) is not registration.
@@ -68,7 +74,10 @@ lower bound, exhibit an attaining design or report the gap.
 - [ ] M4.2 Complete allocation, address and emitted-byte transfer to TSO.
   - [x] [Allocated GP traces](../FormLang/Backend/X64TsoCfgGpMemory.lean):
     decoded byte-PC execution, aligned full-width MOVs and earlier FIFO store
-    provenance. Spills, mixed widths and general linked execution remain open.
+    provenance. With checked bounds and a stable grant,
+    [GP authority](M4-RUST-ATOMICS.md#authorize-gp-data-attempts-before-retirement)
+    covers attempted MOVs and FIFO publication before they succeed. Spills,
+    mixed widths and general linked execution remain open.
 - [x] M4.3 Verify automatic fences through loops and joins for supported static CFGs (`Control.Fence.place_safe`, `trace`).
 - [ ] M4.4 Transfer optimized Rust synchronization to linked code beyond selected projections.
 - [ ] M4.5 Extend progress to production locks, queues, wakeups and shootdowns.
@@ -89,6 +98,8 @@ requirements below.
   - [x] [Supervisor translation validation](RESIDENT.md#verify-the-linked-supervisor):
     check all ordinary bodies and calls against the link in the development gate,
     enforce the pin in the host build and check dynamic fetch for the print path.
+    In the four decoded calling procedures, every reached print argument has
+    an earlier LEA, save and reload on the same path in the caller model.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
@@ -121,6 +132,10 @@ requirements below.
     prove universal level comparison, declaration commit and previous-slot
     preservation in the block model. Check the native RV64 pool and globals
     against the model on acceptance and after malformed extensions.
+  - [x] [Symbolic interning](FORM-KERNEL.md#symbolic-level-ram-refinement):
+    prove exact local fuel, lookup and append, rejection and preservation in
+    word RAM. Compare full-pool hits and misses and last-word differences
+    on RV64. Instruction-level checker refinement remains open.
   - [x] [Ordinary Linux execution](M1-IO.md#ordinary-linux-command) through the
     actual proof and file calls to installed scalar/RVV bytes and their cold,
     live-RAM consumers. Rejection and incomplete measurement are distinct.
@@ -137,6 +152,10 @@ requirements below.
 - [x] M3.1 Reconcile HAL substitutions with Framekernel's co-development inventory ([scoped audit](M2-CACHE.md#framekernel-handoff), `a7c6840`).
 - [ ] M3.2 Prove SysV, UEFI, object, linker and generated Rust/Verus correspondence.
 - [ ] M3.3 Verify deployed copy, zero, PTE, faulting user copy and device leaves.
+  - [x] [Linked user-copy fixture](M2-CACHE.md#check-a-linked-faulting-user-copy):
+    check the text and relocated read-fixup record, prove the copied bytes,
+    exact first-fault recovery and pre-attempt bounds in a frozen walk model.
+    This is not a deployed HAL user-copy substitution or a trap-handler proof.
 - [ ] M3.4 Run differential, boot, SMP, snapshot and hardware calibration checks.
 - [ ] M3.5 Measure Miri/Kani coverage and check times before and after migration.
 

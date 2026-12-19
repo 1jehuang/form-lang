@@ -31,6 +31,8 @@ set -e
 for test in TsoPrefix TsoControl X64TsoControl X64Guard{Shared,Env,BaseEnv} X64TsoCfgGp{,Fence,Alloc,Bytes}; do
   lake env lean "scripts/$test.lean"
 done
+lake build FormLang.Backend.X64TsoCfgGpAuthority
+lake env lean --run scripts/X64TsoGpAuthority.lean
 ```
 
 ## Choose the right ordering claim
@@ -143,6 +145,55 @@ one byte-level iteration with an intervening peer write, rules out issuing
 MFENCE while a store is pending, and rejects changed REX.W, scale, fence,
 relative target, truncation and suffix bytes. A separate ADD-computed address
 test confines every decoded access to bytes 4096 through 4151.
+
+### Authorize GP data attempts before retirement
+
+[`Alloc.Authority.certified`](../FormLang/Backend/X64TsoCfgGpAuthority.lean)
+keeps `Images`, `Entry`, `Safe` and the same finite `ByteStep` traces. It adds
+source word confinement and **one stable caller grant**. At any sample of any
+CPU, `decoded` inspects the next MOV's byte PC and address register, while
+`publication` independently inspects the FIFO head. Both can select attempts
+at once. Neither requires permission, retirement, a flush or even a successor
+state. `History.attempts` proves [`Runtime.Memory.Valid`](../FormLang/RuntimeMemory.lean)
+with limit `2^64`, width eight and alignment eight for each such attempt.
+
+- Choose `Window.reads` and `Window.writes` as separate counts of words starting
+  at GP. `Confined` bounds each original source address index at its load or
+  store PC, including after interference. Use `confined_of_inv` for a custom
+  invariant, or [`check w cap s`](../FormLang/Backend/X64TsoCfgGpAuthoritySource.lean)
+  for a finite, conservative check. It verifies initial operands and all CFG
+  assignments against inclusive register bounds, including ADD sums. A load
+  result must admit every 64-bit word. `check_sound` derives **both** `Safe`
+  and `Confined` given `Entry` and fitting windows. Failure is inconclusive.
+- `Owns` requires a live allocation containing both windows without wrap and
+  a matching token carried via GP. Each nonempty window needs its respective
+  permission. Every byte of the read window must already be initialized.
+  Write-only output bytes need not be. `checked` combines the source check
+  with `Owns`. For decidable initialization, `checkGrant_iff` and `every_attempt`
+  give the executable-check interface. The checks do not install a mapping,
+  mint a token or prove that external metadata is truthful. Keep the grant,
+  mappings, permissions and guaranteed initialization stable through all
+  competing writes and **until publication**, even after the body ends.
+- `History.cells` covers even non-head entries at index `k`. Each has current
+  write authority and matching source provenance in `ss.take k`. On the same
+  trace, `History.enqueued` recovers a decoded store actually issued by that
+  CPU at some `i < k`, its source operands and exact append at `i+1`. Identical
+  writes need not have unique witnesses. `History.flush` gives the authorized
+  FIFO-head publication and byte frame without assuming it occurred.
+
+[`check-m4.sh`](../scripts/check-m4.sh) runs the [executable regression](../scripts/X64TsoGpAuthority.lean)
+and the [namespace audit](LEAN-REFERENCE.md#building-and-checking-proofs).
+The regression checks a 45-byte image with a peer update between LEA and
+MOV, an ADD-computed destination, two queued stores, scratch reuse and a
+flush after halt. It also stops traces
+immediately before the load and first store. A stale token, dead grant, missing
+read or write permission, missing last input byte and one-byte-short region
+are rejected and still yield actual invalid attempts. In particular,
+`stale_at_flush` exhibits the old queue head under a different allocation
+token. Authority at enqueue alone cannot justify publication.
+This covers modeled data RAM only, not instruction-fetch authority,
+arbitrary foreign agents, revocation, allocation reuse, page-table checks
+or fault handling.
 
 ### Polling progress
 

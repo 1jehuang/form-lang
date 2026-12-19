@@ -145,8 +145,9 @@ done
 ```
 
 For a fresh build, point `K` at a separate trusted kernel build checkout of
-the same revision with its toolchain, QEMU and OVMF. In the same shell, run
-these writable checks and require `LEAF_LINKED = true` in the host test.
+the same revision with its toolchain, QEMU and OVMF. Use the kernel's pinned
+Lean even for temporary directories outside its checkout. In the same shell,
+run these writable checks and require `LEAF_LINKED = true` in the host test.
 
 ```bash
 (
@@ -157,10 +158,20 @@ these writable checks and require `LEAF_LINKED = true` in the host test.
   python3 scripts/verify-form-leaf.py --objects "$O"
   scripts/run-qemu-smp4-entry.sh
   scripts/run-qemu-rustc-smp4.sh
+  ELAN_TOOLCHAIN=$(cat proofs/lean/lean-toolchain) || exit 1
+  export ELAN_TOOLCHAIN
   bash scripts/verify-form-reuse.sh
   bash scripts/verify-lean-link.sh
 )
 ```
+
+With Form `622aed24` and Framekernel `1a194129` the copy and zero bodies in
+EFI matched 116 and 117 bytes respectively. Four Rust host tests and QEMU
+UEFI, SMP4 entry and SMP4 Rust compiler runs passed. The kernel refused two
+altered ABIs and two damaged objects. Its Lean reuse and link checks used
+Form `673e3676` and Lean 4.36.0, **not** the newer object producer. These
+are separate development checks, not proof of hardware performance or of
+compiled Rust behavior.
 
 - **G1 to G4, G10, G16, G17:** use `extern "sysv64"` even on UEFI, not
   Microsoft x64. At base zero pass aligned addresses divided by eight.
@@ -173,10 +184,9 @@ these writable checks and require `LEAF_LINKED = true` in the host test.
   pointer provenance, nonwrapping nonfaulting mappings outside the stack,
   Verus `external_body` correspondence and ELF/COFF conversion through callers.
 - **G5/G18, G6, G7/G14, G9, G25:** `X86Pte` models local invalidation, not
-  concurrent A/D or reuse. `uc_x64_contract` covers handwritten quadword user
-  reads with `__ex_table` fixup and remaining count. Host SIGSEGV tests reject
-  missing and wrong landings, not a proof of byte tails, faulting stores or
-  page walks. `X86Ctl`, `X86PortMmio` and `X86DeviceObserver` are models.
+  concurrent A/D or reuse. See [linked user-copy checks](#check-a-linked-faulting-user-copy)
+  for the frozen walk and faulting quadword contract. `X86Ctl`, `X86PortMmio`
+  and `X86DeviceObserver` are models.
   Descriptor writes and AP shadow comparisons do not replace drivers or scheduling.
 
 Keep Rust, Miri and Kani until differential, boot, SMP, snapshot and cost gates
@@ -189,3 +199,83 @@ lake build FormLang.Experiments.{TsoTicket,TsoWriteback,SharedSnapshot}
 ```
 
 Snapshot root costs exclude payload construction and recursive reclamation.
+
+### Check a linked faulting user copy
+
+Run `bash scripts/x64-obj.sh "$O"` as above. The **quadword** user-copy
+fixture is separate from the two frame leaves linked into Framekernel. It
+takes byte addresses in RDI (destination) and RSI (source), and a **word
+count** `n` in RDX. If `j` whole words succeed before the first failure, RAX
+must be `n - j`. Failure on the first word leaves all output unchanged.
+An empty request makes no probe.
+
+**What admission checks.** The [raw entry](../scripts/x64/form_copy_from_user.form)
+has a fixed [architecture-v2 profile](../scripts/x64/UserCopyModel.form).
+It checks the source closure, arity and five [layout laws](../scripts/x64/UserCopyAbi.form):
+stride eight, field offsets 0/4/8, size 12. The [builder](../scripts/x64/emit.py)
+checks that the trusted alias and the public symbol coincide, verifies the
+two PC32 relocations and passes the read record to `x64obj` for packaging. The deliberately broken
+controls have a [different profile](../scripts/x64/UserCopyControls.form).
+A layout proof is not an execution proof. The [admission controls](../scripts/x64/test_user_copy.py)
+separately test stale pins and wrong layouts in re-pinned private fixtures,
+requiring rejected attempts to preserve the previous assembly.
+
+**What Lean proves.** [`UserLink.Image.check`](../FormLang/Backend/X64UserCopyLink.lean)
+requires the 55 text bytes and a separate aligned read record. Each signed
+displacement is relative to **its own field**. In the checked image only the
+load at `+0x1d` can recover, at the result move `+0x33`, not RET `+0x36`.
+The executor fetches from bytes and uses end-relative branches. Its
+[unique completed run](../FormLang/Backend/X64UserCopyTrace.lean) preserves
+the other destination words, RSP, callee-saved registers and DF. Any finite
+prefix extends to the same state immediately **before** RET.
+
+| Outcome | Reads attempted | Writes | Retired instructions before RET |
+| --- | ---: | ---: | ---: |
+| Success (`j = n`) | `j` | `j` | `8j + 5` |
+| Early fault (`j < n`) | `j + 1` | `j` | `8j + 5` |
+
+[`installed` and `first_fault`](../FormLang/Backend/X64UserCopySafety.lean)
+require a supervisor-mode entry, distinct live tokens, aligned spans and a
+private writable direct-map destination. The readable reservation lies below
+`KBASE`. Every **present** source word must be initialized. No initial output
+value is required. At any prefix, the next explicit store and any present
+read satisfy [`Memory.Valid`](../FormLang/RuntimeMemory.lean). The missing
+word is in range but need not be initialized. The load is reached after
+`8j + 4` retirements. Recovery leaves the state unchanged and charges zero
+retirements, then one move sets RAX. The tight-grant example proves this is
+**not** permission to treat the missing word as a successful load.
+
+[`paged`](../FormLang/Backend/X64UserCopyPaged.lean) constructs the source
+[view](../FormLang/Backend/X64UserCopyWord.lean) from the entry walk and a
+frozen byte RAM. No successful mapping is presumed. Within an aligned word,
+the page number fixes the leaf even for large pages or cached prefixes.
+The walk must permit the read and all eight consecutive physical bytes must
+fit. Each corresponding little-endian destination lane equals its source
+byte. A rejected word has a first failing byte in the sequential check,
+not necessarily the processor's reported fault address. `snapshot_some_iff_xlate`
+connects the byte translations to `X86.xlate` on misses from the same state.
+The access policy is [`PagedRam.env`](../FormLang/Hardware/PagedRam.lean),
+not an independent guarantee of user ownership or coherence on TLB hits.
+
+**Optimality.** A competitor may be unsafe, probe out of order and need only
+report the right remainder. It must work on **all** frozen partial word views
+and its answer must depend only on the values or failures it probes. Changing
+the presence of any unprobed required word would change the correct answer.
+The linked leaf realizes one strategy attaining this lower bound on each
+view. No lower bound for competitors using page metadata, wider accesses or
+other side channels follows. Counts exclude handler work and are not cycles.
+
+**What was observed.** At `88f52ca2` [the extractor](../scripts/x64/check_user_link.py)
+used GNU `nm` and file-backed, nonwritable ELF load segments in three C links.
+The [Lean regression](../scripts/x64/UserLink.lean) accepted the normal link,
+rejected 67 single-byte changes and four bad layouts, and distinguished a
+missing table from an incorrect landing on RET. It ran 102 partial-view and
+five paged traces, including a page crossing, SMAP and PKRU denial, and a
+last-byte physical bound. Separately, the [native SIGSEGV test](../scripts/x64/harness_uc.c)
+passed 4,000 cases (1,828 faults). The two broken links exited 3 and 1.
+
+The ELF reader, loader and correspondence of the model with physical
+execution remain external. Keep code, mappings and byte RAM stable, without
+physical aliasing of output with input, tables or code. No concurrent
+remapping, trap delivery, handler accesses, RET stack access, byte tails,
+faulting stores or whole-kernel correctness are proved.
