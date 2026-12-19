@@ -991,3 +991,40 @@ theorem xlate_keeps (s : MSt) (va : N) (wr : Bit) (q v : N) (h : NN (tlb s q v))
   pick_both (fun (r : XR) => NN (xtlb r q v)) (xle KBASE va) (mkXR (pick ON (isUser s) onn (osn (xsub va KBASE))) (tlb s) zero (mmem s)) (XIN s va wr) h
     (pick_both (fun (r : XR) => NN (xtlb r q v)) (hitOk s va wr) (xlateHit s va wr (ogetD (look (tlb s) (pcid s) (vpn va)) nz)) (xmiss s va wr) h
       (xmiss_keeps s va wr q v h))
+
+# Per-instruction cost facts, generic over a cost predicate.
+def HN : (XCost -> Prop) -> Prop := fun (Q : XCost -> Prop) => forall (w : Nat), Q (cv one zero zero zero zero w zero zero)
+def HL : (XCost -> Prop) -> Prop := fun (Q : XCost -> Prop) => forall (w k : Nat), Q (cadd (cv one one one zero zero w zero zero) (cd k))
+def HS : (XCost -> Prop) -> Prop := fun (Q : XCost -> Prop) => forall (w k : Nat) (b : Bit), Q (cadd (cv one one zero (pick Nat b one zero) zero w zero zero) (cd k))
+theorem ld_cost (Q : XCost -> Prop) (hn : HN Q) (hs : HL Q) (rd ra : N) (s : MSt) : Q (scC (xstepLd rd ra s)) :=
+  (fun (va : N) => xrInd (fun (r : XR) => Q (scC (xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) => onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o) r)))
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) => onInd (fun (o : ON) => Q (scC (onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o))) (hn w) (fun (pa : N) => (hs w (dcMiss s va pa))) o) (xlate s va no)) (mreg s ra)
+theorem st_cost (Q : XCost -> Prop) (hn : HN Q) (hs : HS Q) (ra rs : N) (s : MSt) : Q (scC (xstepSt ra rs s)) :=
+  (fun (va : N) => xrInd (fun (r : XR) => Q (scC (xrRec (fun (r : XR) => SC) (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) => onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o) r)))
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) => onInd (fun (o : ON) => Q (scC (onRec (fun (o : ON) => SC) (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero)) (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa)) (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o))) (hn w) (fun (pa : N) => (hs w (dcMiss s va pa) (xle PT pa))) o) (xlate s va yes)) (mreg s ra)
+def cIbpb : XCost := cv one zero zero zero zero zero zero one
+def cLf : XCost := cv one zero zero zero zero zero one zero
+theorem wrmsr_cost (Q : XCost -> Prop) (h1 : Q c1) (hb : Q cIbpb) (s : MSt) : Q (scC (stepWrmsr s)) :=
+  pick_both (fun (r : SC) => Q (scC r)) (neq (mreg s (ofU one)) PRED_CMD)
+    (pick SC (low (mreg s nz)) (mkSC (wBtb s emptyBtb) cIbpb) (mkSC s c1))
+    (pick SC (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1))
+    (pick_both (fun (r : SC) => Q (scC r)) (low (mreg s nz)) (mkSC (wBtb s emptyBtb) cIbpb) (mkSC s c1) hb h1)
+    (pick_both (fun (r : SC) => Q (scC r)) (neq (mreg s (ofU one)) SPEC_CTRL) (mkSC (wSpecCtrl s (mreg s nz)) c1) (mkSC s c1) h1 h1)
+theorem step_cost (Q : XCost -> Prop) (h1 : Q c1) (hf : Q cfl) (hl : Q cLf) (hb : Q cIbpb) (hn : HN Q) (hld : HL Q) (hst : HS Q) :
+    forall (o : XInsn) (s : MSt), Q (scC (xstep o s)) :=
+  xinsnInd (fun (o : XInsn) => forall (s : MSt), Q (scC (xstep o s)))
+    (fun (rd v : N) (s : MSt) => h1) (fun (rd a b : N) (s : MSt) => h1)
+    (fun (rd ra : N) (s : MSt) => ld_cost Q hn hld rd ra s) (fun (ra rs : N) (s : MSt) => st_cost Q hn hst ra rs s)
+    (fun (rs : N) (s : MSt) => hf) (fun (ra : N) (s : MSt) => hf) (fun (ty rq ra : N) (s : MSt) => hf)
+    (fun (s : MSt) => hl) (fun (s : MSt) => wrmsr_cost Q h1 hb s)
+def QPL : XCost -> Prop := fun (c : XCost) => Holds (leb (c rptw) (c rline))
+def QFI : XCost -> Prop := fun (c : XCost) => Holds (leb (c rflush) (c rinsn))
+def QFP : XCost -> Prop := fun (c : XCost) => Holds (leb (add (c rflush) (c rptw)) (c rinsn))
+theorem ptw_le_line (o : XInsn) (s : MSt) : QPL (scC (xstep o s)) :=
+  step_cost QPL decide decide decide decide (fun (w : Nat) => decide) (fun (w k : Nat) => decide)
+    (fun (w k : Nat) (b : Bit) => pick_both (fun (n : Nat) => Holds (leb (add n zero) one)) b one zero decide decide) o s
+theorem flush_le_insn (o : XInsn) (s : MSt) : QFI (scC (xstep o s)) :=
+  step_cost QFI decide decide decide decide (fun (w : Nat) => decide) (fun (w k : Nat) => decide) (fun (w k : Nat) (b : Bit) => decide) o s
+theorem fp_le_insn (o : XInsn) (s : MSt) : QFP (scC (xstep o s)) :=
+  step_cost QFP decide decide decide decide (fun (w : Nat) => decide) (fun (w k : Nat) => decide)
+    (fun (w k : Nat) (b : Bit) => pick_both (fun (n : Nat) => Holds (leb (add zero (add n zero)) one)) b one zero decide decide) o s
