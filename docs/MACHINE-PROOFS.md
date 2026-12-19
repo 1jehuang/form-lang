@@ -654,7 +654,7 @@ reverse the live-state transfer and run with the wrong window.
 
 ### From the installed image to console output
 
-Under the stronger write policy, [LBProfile](../scripts/kernel/machine/LitProfile.form)
+Under the stronger write policy, [LBProfile](../scripts/kernel/machine/LitBoot.form)
 retains the four loads, both earlier results and the live read-only
 invariant. Its startup result uses the **same** image, registers,
 argument, port and decoder.
@@ -680,10 +680,9 @@ argument, port and decoder.
   within its module and reduction budgets. The build checks their typed
   producers and rejects a missing proof or a changed file index.
 
-[LBTerminal](../scripts/kernel/machine/LitSystem.form) still requires
-zero reflection for byte literals, the word pop-after-push identity,
-two RAM-preserving output
-operations and the two raw output port laws. The observer and hardware
+[LBTerminal](../scripts/kernel/machine/LitSystem.form) is the intermediate
+contract for byte reflection, the word pop-after-push identity,
+two RAM-preserving output operations and the two raw output port laws. The observer and hardware
 boundaries above still apply. Reaching the next check with a nonzero
 argument does not establish a running scheduler.
 
@@ -707,6 +706,38 @@ at that same state, not at a separately postulated machine. The older
 word-law path to the address equations remains checked via `hFromWords`.
 The linked tests reject incorrect addresses, a repeated endpoint,
 misdirected permission, and a bogus disjointness argument.
+
+### Running the native output bank
+
+[odPlan](../scripts/kernel/machine/OutletPrepare.form) installs the
+six-entry output shelf in the same board as the other eleven panels.
+It derives both availability of that board and visibility of the output
+entries. It needs those other panels and the wake contract, not a second
+catalog or a list of port decisions. `wiredPorts` in the generated
+receipt uses the **same** walks 17 and 18 as the startup proof. Form
+checks their full tapes and the strict order of their physical PCs.
+[odBoth](../scripts/kernel/machine/OutletPair.form) uses that order,
+the current PC and the two image settings to derive the port grants for
+`putByte` and `kHalt` at their own instruction ends. It selects the
+actual first and fourth leaves, with their exact decoder, effect and mask.
+
+[odObserve](../scripts/kernel/machine/OutletObserve.form) connects both
+grants to the reached state. [odEngine](../scripts/kernel/machine/OutletEngine.form)
+supplies its engine at `lbExecute` and `odStatus`: the arbitrary-fuel
+kernel and `HPublished` use one machine and one boot history.
+[odStart](../scripts/kernel/machine/OutletStart.form) uses the CPU's
+`bmOut` for both channels, with the actual port number and value. The
+RAM projection is unchanged by construction. The build checks the
+producer types and the [file application](../scripts/kernel/machine/OutletUpgrade.form)
+(`poweredImage`) at the ELF load and CALL indices in separate Form units.
+It rejects swapped walks, changed indices, missing results and invalid
+channel, decoder or bank witnesses.
+
+This discharges the two independent output port and RAM-frame hypotheses
+for this board. Word representation (including the low octet of a byte
+literal), pop-after-push, orbit and the earlier machine laws still apply.
+The OUT operation updates the modeled device plane. Whether a physical
+device displays the bytes or powers off remains outside the theorem.
 
 ### Resuming the running kernel
 

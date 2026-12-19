@@ -95,4 +95,11 @@ function loads(args,    data,params,gaps,f) {
     print "theorem reachedImage : LBPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" \
         " := lbPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" > f
     close(f)
+    f="Powered.form"
+    print "import OutletUpgrade" > f
+    print "import Positioned" > f
+    print "import LoadRangePC" > f
+    print "theorem poweredImage : ODPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" \
+        " := odPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" > f
+    close(f)
 }

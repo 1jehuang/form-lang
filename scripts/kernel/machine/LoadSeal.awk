@@ -29,13 +29,18 @@ function ldFinish(f,    line) {
 }
 # Neither the type of a shortened claim nor an omitted provider can
 # stand in for the proof accepted by the per-module Form checks.
-function ldConsole(    f,prefix,line,hits) {
+function ldConsole(    f,prefix,line,hits,wired) {
     f=root "/Brought.form"
     prefix="theorem handedStart : HExports elfBootTarget := "
-    while ((getline line < f)>0) if (index(line,prefix)==1) hits++
+    while ((getline line < f)>0) {
+        if (index(line,prefix)==1) hits++
+        if (index(line,"theorem wiredPorts : ODMap := ")==1) wired++
+    }
     close(f)
     if (hits!=1) reject("console handoff")
     rxChecked(f,"handedStart")
+    if (wired!=1) reject("output services")
+    rxChecked(f,"wiredPorts")
     f=root "/Label.form"
     rxLine(f,"import LoadIndex")
     rxLine(f,"import LitIndex")
@@ -58,6 +63,17 @@ function ldConsole(    f,prefix,line,hits) {
     rxLine(f,"import LoadRangePC")
     rxLine(f,"theorem reachedImage : LBPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC",1)
     rxDone(f,"reachedImage")
+    f=root "/Powered.form"
+    rxLine(f,"import OutletUpgrade")
+    rxLine(f,"import Positioned")
+    rxLine(f,"import LoadRangePC")
+    rxLine(f,"theorem poweredImage : ODPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC",1)
+    rxDone(f,"poweredImage")
+    rxChecked(root "/BindOutletPrepare.form","boundOutletPrepare")
+    rxChecked(root "/BindOutletPair.form","boundOutletPair")
+    rxChecked(root "/BindOutletStart.form","boundOutletStart")
+    rxChecked(root "/BindOutletEngine.form","boundOutletEngine")
+    rxChecked(root "/BindOutletObserve.form","boundOutletObserve")
     rxChecked(root "/BindLitSupply.form","boundLitSupply")
     rxChecked(root "/BindLitPackage.form","boundLitPackage")
     rxChecked(root "/BindLitTools.form","boundLitTools")
@@ -70,6 +86,7 @@ function ldConsole(    f,prefix,line,hits) {
     rxChecked(root "/BindHeadResult.form","hFromWords")
     rxChecked(root "/BindHeadResult.form","boundHeadResult")
     rxChecked(root "/BindHeadKernel.form","boundHeadKernel")
+    print "Form: checked print and halt on the native output bank"
     print "Form: checked loaded console strings and entry handoff"
 }
 function verifyLoad(    f,data,args,params,total) {

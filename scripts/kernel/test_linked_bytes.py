@@ -323,7 +323,7 @@ class LinkedBytes(unittest.TestCase):
         script = self.staged_checker()
         quote, boundary, _ = script.read_text().partition('\nprove() {')
         self.assertTrue(boundary)
-        script.write_text(quote + 'cp "$work"/{LoadRangePC,LoadIndex,Positioned,Label,Outcome,Landed}.form "$src/"\n')
+        script.write_text(quote + 'cp "$work"/{LoadRangePC,LoadIndex,Positioned,Label,Outcome,Landed,Brought,Powered}.form "$src/"\n')
         subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
         lines = (self.work / 'LoadIndex.form').read_text().splitlines()
         line, = (s for s in lines if s.startswith('def ldConstants : XTape := '))
@@ -338,6 +338,8 @@ class LinkedBytes(unittest.TestCase):
         cases.extend([
             ('Outcome', 'Outcome', 'LBAt elfBootTarget', 'LBAt elfBootReturn', 'atImage'),
             ('Landed', 'Landed', 'lbPlaced ldHead ldRO', 'lbPlaced ldHead ldRW', 'reachedImage'),
+            ('Brought', 'Brought', 'pair step17 step18', 'pair step18 step17', 'wiredPorts'),
+            ('Powered', 'Powered', 'odPlaced ldHead ldRO', 'odPlaced ldHead ldRW', 'poweredImage'),
         ])
         self.check_mutations(cases)
 
@@ -351,6 +353,19 @@ class LinkedBytes(unittest.TestCase):
             ('CellBreak', 'CellBreak', 'ij q ri', 'ij q rj', 'ctBreak'),
             ('CellAdvance', 'CellAdvance', 'ctFirst W inc a', 'ctFirst W inc b', 'ctTrans'),
             ('CellProof', 'CellProof', 'ordered i j l r diff', 'ordered i i l l diff', 'ctBuild'),
+        ])
+
+    def test_native_console(self):
+        self.check_mutations([
+            ('OutletBoard', 'OutletBoard', 'row : dOutput m pc', 'row : dRegisters m pc', 'odRoots'),
+            ('OutletStop', 'OutletStop', 'hit : P pckHalt', 'hit : P pcputByte', 'odHLeaf'),
+            ('OutletPrint', 'OutletPrint', 'h : P pcputByte entryputByte', 'h : P pcputByte entrykHalt', 'odPrinted'),
+            ('OutletPrint', 'OutletPrint', 'outputFramePutByteMask W M send)) => h',
+             'outputFramePutByteMask W M wide)) => h', 'odPrinted'),
+            ('OutletThere', 'OutletThere', 'grant W M inc e small big', 'grant W M inc e big small', 'odPermit'),
+            ('OutletGrant', 'OutletGrant', 'takeRow a b xArg1', 'takeRow b a xArg1', 'odGrant'),
+            ('OutletHardware', 'OutletHardware', '(quiet be9)', '(quiet bf4)', 'odTerminal'),
+            ('OutletHardware', 'OutletHardware', '=> print m)', '=> halt m)', 'odTerminal'),
         ])
 
     def test_generated_inventory(self):

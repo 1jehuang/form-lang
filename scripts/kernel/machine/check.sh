@@ -308,7 +308,7 @@ if (( kernel )); then
   # Fail early on a changed entrypoint or message, alongside the first
   # row batches. The other six proofs supplying HFinal are mandatory too.
   closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
-      run{1..16} step{1..20} started handedStart verifiedStart iChart walkedEntry &
+      run{1..16} step{1..20} started handedStart verifiedStart iChart walkedEntry wiredPorts &
   pids+=("$!")
   closure Returned exit{Resume,Enter,Tests,Start,Handler,Clear,Pop,Slow,Fatal,Halt} \
       yAppend yDistance returnBytes yVerified installedReturns &&
@@ -373,6 +373,7 @@ if (( kernel )); then
   # independently budgeted frames below. Never accept just the row count.
   native_laws Paging Saves Router &&
     closure Guarded saBefore saRelease segmentBelow guardedImage &&
+    bound_law OutletPair ODBoth odBoth odPoint odGrant odPermit odSelect odPrinted odHLeaf odHalted &&
     closure Outcome lbOutput lbLayout lbFinish lbAt atImage &&
     bound_law LitPackage '((MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof) -> forall (sites : NLayout), LBOutputs sites -> LBPackage hpStart sites)' lbPackage mwSeparate roLift roAddLeft gReadTape rxUnroll lbPack &&
     closure Complete ldRelease installedFile &&
@@ -405,6 +406,8 @@ if (( kernel )); then
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
     closure Landed lbUpgrade lbPlaced reachedImage &&
+    closure Powered odUpgrade odQuiet odPlaced poweredImage &&
+    bound_law OutletStart ODStart odStart &&
     bound_law LitSupply '(MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof)' lbSupplied lbConstants lbCode lbRows lbPick lbStrings lbAlign lbLead lbPlaces lbProof &&
     bound_law LockProof ROProof roProof ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
       ldMerge ldTape ldPiece ldNext ldInsert ldPre ldInitial roDecide roAddLeft roFind roWindow \
@@ -434,6 +437,7 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Mode Strings Random Output &&
+    bound_law OutletPrepare ODPlan odPlan nOffer nInitOutput odRoots &&
     closure Spoken lbFrames lbFrameIO lbSystem lbMessage lbVoice lbSpoken atBoot &&
     bound_law LitInitialize '(LBTools -> BMFact -> LBStart)' lbInitialize lbStart &&
     bound_law SpanLink '(SAGuards -> SALink)' saLink saWalk saAdjacent saFit saUpper saClear \
@@ -463,6 +467,8 @@ if (( kernel )); then
   (
     native_laws Registers Validation Restore &&
     bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
+    bound_law OutletEngine '(ODEngine lbExecute odStatus)' odEngine &&
+    bound_law OutletObserve ODObserve odObserve odSystem odAccept odTerminal odCard odReflect &&
     bound_law LitDispatch 'LBContinue' lbDispatch lbEntry lbContinue lbExecute &&
     bound_law SpanService '(forall (rows : FSheet) (start : XTape), SAChange (iExecute rows start) (saExecute rows start))' \
         saChange saRip saExecute &&
