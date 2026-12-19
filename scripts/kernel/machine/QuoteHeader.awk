@@ -32,7 +32,7 @@ function rawLeaf(i,a,n,call,    t,b,id,nextPC,advance,proof) {
         high[i]="unit" call
         print "def " high[i] " : RXList := rxOne " b " " t > dest
     }
-    advance="(raAdvance " substr(le32(a),1,11) " " byte8(n) " " t " raCount" n ")"
+    advance="(saSlice " substr(le32(a),1,11) " " byte8(n) " " t " raCount" n ")"
     proof=(call?"rxPriceAt":"rxPartAt") " " b " " t " " nextPC " " nativeFinite(a,n) " " advance
     print "theorem " rule[i] " : RXChain " b " " t " " nextPC " " high[i] " rxNone := " proof > dest
 }

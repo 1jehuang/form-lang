@@ -34,7 +34,7 @@ function leaf(i,    a,n,j,here,there,pay,proof,cell,t,fin) {
     print "def " cell " : RXList := rxOne " here " " body[i] > dest
     high[i]=pay?cell:"rxNone";low[i]=pay?"rxNone":cell
     t=body[i]; fin=nativeFinite(a,n)
-    proof="(raAdvance " substr(le32(a),1,11) " " byte8(n) " " t " raCount" n ")"
+    proof="(saSlice " substr(le32(a),1,11) " " byte8(n) " " t " raCount" n ")"
     print "theorem " rule[i] " : RXChain " here " " t " " there " " high[i] " " low[i] " := " (pay?"rxPriceAt":"rxPlainAt") " " here " " t " " there " " fin " " proof > dest
 }
 
@@ -172,12 +172,25 @@ END {
     aggregate()
     arrange()
     rawMode=1; header()
+    # The protected release reuses the installation receipt at these exact
+    # indices. Each consumer is checked at its own native import budget.
+    args="elfBootSite elfBootCall elfBootReturn elfBootTarget edgePC endPC"
     dest="Installed.form"
     print "import InstallRelease\nimport Positioned" > dest
     print "theorem boundLabel : RXLabel := rxLabel" > dest
     print "def edgePC : XTape := " edge[1] > dest
     print "def endPC : XTape := " edge[pieces+1] > dest
-    args="elfBootSite elfBootCall elfBootReturn elfBootTarget edgePC endPC"
     print "theorem installedImage : RXBundle " args " := rxRelease " args > dest
+    close(dest)
+    dest="Guarded.form"
+    print "import SpanRelease\nimport Positioned" > dest
+    print "def edgePC : XTape := " edge[1] > dest
+    print "def endPC : XTape := " edge[pieces+1] > dest
+    # Little endian low24 and the positive difference minus one. The
+    # saBefore application checks the reconstructed upper limit in Form.
+    floorPC=elfNum("122000")
+    if (textHi>=floorPC) reject("no positive setup gap")
+    print "theorem segmentBelow : SABefore endPC saFloor := saBefore " substr(le32(textHi),1,11) " " substr(le32(floorPC-textHi-1),1,11) > dest
+    print "theorem guardedImage : RXBundle " args " -> SALink -> SABundle " args " := saRelease " args " segmentBelow" > dest
     close(dest)
 }

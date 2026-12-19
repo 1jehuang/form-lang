@@ -54,6 +54,11 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/ByteCertified.form
 ./form --check scripts/kernel/machine/ByteReal.form
 ./form --check scripts/kernel/machine/ByteService.form
+./form --check scripts/kernel/machine/InstallRelease.form
+./form --check scripts/kernel/machine/SpanGuards.form
+./form --check scripts/kernel/machine/SpanService.form
+./form --check scripts/kernel/machine/SpanLink.form
+./form --check scripts/kernel/machine/SpanRelease.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -537,6 +542,45 @@ Tests reverse the two calls, lose a window, change the setup bytes, reuse a
 row, remove the call queue and swap the endpoints. Further tests change the
 actual byte writes, address updates, preservation laws and list proofs.
 
+### Keeping boot writes out of executable memory
+
+[SpanRelease](../scripts/kernel/machine/SpanRelease.form) strengthens the
+installation theorem. It uses the same installer, entry tuple, generated
+table and hardware. In [SpanProfile](../scripts/kernel/machine/SpanProfile.form)
+the caller no longer supplies a non-repeating copy, permissions for
+individual setup writes, or disjointness of the first generated frames.
+
+1. [SpanWalk](../scripts/kernel/machine/SpanWalk.form) uses each checked
+   origin and length to prove that the entire copy advances strictly.
+   [SpanProtect](../scripts/kernel/machine/SpanProtect.form) then instantiates
+   byte coverage with an order predicate. Every byte of **every** decoder
+   window is below the one-past endpoint, including overlapping views.
+2. The endpoint must be strictly below `0x122000`. For the current public
+   ELF it is `0x120838`. The adapter supplies a positive difference, checked
+   by [addition with carry](../scripts/kernel/machine/SpanLiteral.form).
+   Stale endpoints and images reaching that conservative limit fail closed.
+3. [SpanGuards](../scripts/kernel/machine/SpanGuards.form) covers the 16
+   fixed stores, all 1,024 leaf, 1,534 large-page and 33 gate iterations
+   (including field offsets), and all eight bytes at each of nine entry
+   stack slots. The [budget](../scripts/kernel/machine/SpanBudget.form)
+   bounds the number of strides, not the number of bytes. A guard is for
+   the full write width, not just its first address.
+4. [SpanStart](../scripts/kernel/machine/SpanStart.form) applies those
+   proofs to the copied state. [SpanService](../scripts/kernel/machine/SpanService.form)
+   uses the stack proof and derives the banner RIP from the general
+   seven-byte LEA rule. The publisher requires the consumer at the actual
+   file endpoints and checks each universal argument at its full type.
+
+The [arithmetic domain](../scripts/kernel/machine/SpanZone.form) starts at
+any unsigned 24-bit literal and allows up to 2,048 strides of 0 to 127
+bytes. The machine must implement order, non-wrapping successor in this
+domain, the specified additions, literal extension and subtraction, and
+the loop counters and arrays. These are machine hypotheses, not a proof
+of the hardware. This separation result does not grant arbitrary later
+stores or assert that all workloads avoid a stopped or refused step.
+The tests change the endpoint, stack identity, widths, stride, gate field,
+budget, copy cursor and history of earlier writes.
+
 ### Resuming the running kernel
 
 [AskSweep](../scripts/kernel/machine/AskSweep.form) proves by induction that the last state is still regular: a concrete register tuple
@@ -674,7 +718,8 @@ for these four visits or decision about raw devices is supplied.
 In addition to the byte-machine contract this construction needs the
 signed address rules, RIP at the end of the banner LEA, distinct byte
 positions within an eight-byte word and startup stack words outside the
-protected code window. It stops **before** reading a character. The longer
+protected code window. The protected release above derives the RIP and
+stack premises from uniform laws. It stops **before** reading a character. The longer
 banner and zero-argument halt proof above uses its own memory and I/O
 conditions. Neither result asserts that every later access succeeds.
 

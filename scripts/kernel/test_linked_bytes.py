@@ -222,7 +222,7 @@ class LinkedBytes(unittest.TestCase):
         script = self.staged_checker()
         quote, boundary, _ = script.read_text().partition('\nprove() {')
         self.assertTrue(boundary)
-        script.write_text(quote + 'cp "$work"/{Slabs,Slices,Positioned,Backing,Sort0001,Sequence,Installed}.form "$src/"\n')
+        script.write_text(quote + 'cp "$work"/{Slabs,Slices,Positioned,Backing,Sort0001,Sequence,Installed,Guarded}.form "$src/"\n')
         subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
         self.check_mutations([
             ('Slabs', 'Slabs', '(rxCat unit1 unit2) rxNone :=', '(rxCat unit2 unit1) rxNone :=', 'HeadChain'),
@@ -230,6 +230,8 @@ class LinkedBytes(unittest.TestCase):
             ('Backing', 'Backing', 'rawText pcSetup (rxPrefix elfBootCall)',
              'rawText pcSetup (rxPrefix elfBootTarget)', 'setupBacking'),
             ('Installed', 'Installed', 'edgePC endPC := rxRelease', 'endPC edgePC := rxRelease', 'installedImage'),
+            ('Guarded', 'Guarded', 'SABefore endPC saFloor', 'SABefore endPC endPC', 'segmentBelow'),
+            ('Guarded', 'Guarded', 'edgePC endPC := saRelease', 'endPC edgePC := saRelease', 'guardedImage'),
         ])
         # Both proof terms repeat their inputs. Change just the first
         # occurrence in the type, keeping the original proof intact.
@@ -237,6 +239,18 @@ class LinkedBytes(unittest.TestCase):
             ('Sort0001', 'Sort0001', '(rxRow row1)', '(rxRow row2)', 'Sorted1'),
             ('Sequence', 'Sequence', '(rxCat (rxCat calls ', '(rxCat (rxCat rxNone ', 'Organized'),
         ], unique=False)
+
+    def test_span_protection(self):
+        self.check_mutations([
+            ('SpanThread', 'SpanThread', 'go (inc p) k tail', 'go p k tail', 'saThread'),
+            ('SpanBytes', 'SpanBytes', 'tr endPC p6 p7 h6', 'tr endPC p5 p7 h6', 'saBytes'),
+            ('SpanDepth', 'SpanDepth', 'use resume38 frame30 ptr28', 'use resume38 ptr28 frame30', 'saDeeper'),
+            ('SpanFixed', 'SpanFixed', 'saCap) b04 lWidth4', 'saCap) b02 lWidth2', 'saFixed'),
+            ('SpanGate', 'SpanGate', 'field raLen6 b06 raCount6', 'field raLen2 b02 raCount2', 'saGate'),
+            ('SpanBudget', 'SpanBudget', 'sbGrow1 (xMore xNone) (xMore xNone)', 'sbGrow1 (xMore xNone) xNone', 'sbGate'),
+            ('SpanAccess', 'SpanAccess', 'step j (addr (xMore j))', 'step j (addr j)', 'saStride'),
+            ('SpanClear', 'SpanClear', 'ih (inc p) (rxBefore W prior p)', 'ih (inc p) prior', 'saClear'),
+        ])
 
     def test_generated_inventory(self):
         self.check_mutations([

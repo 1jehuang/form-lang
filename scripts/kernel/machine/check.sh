@@ -356,11 +356,15 @@ if (( kernel )); then
   closure Installed boundLabel rxLabel rxSeries rxMore rxUntouched rxRepeat rxWritten \
       rxGlue rxUnroll rxRoll rxIssued rxPacked rxSetup rxForward rxPlace rxStart \
       iConnect rxLink rxRelease installedImage
+  # Guarded consumes the very same RXBundle. Check its SALink provider,
+  # its universal permission argument and its entry-service refinement at
+  # their exact types in the four work queues below.
   # Expensive, independent static theorems share the same concurrency
   # ceiling as the row bundles. All jobs are joined before acceptance.
   # verifiedStart consumes the exact witness types produced by the six
   # independently budgeted frames below. Never accept just the row count.
   native_laws Paging Saves Router &&
+    closure Guarded saBefore saRelease segmentBelow guardedImage &&
     bound_law Launched "CLaunched ${startup[*]}" broughtUp "${startup[@]}" \
       cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch &&
     closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
@@ -389,6 +393,8 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    bound_law SpanGuards SAGuards saGuards saOrigins saTables saBudget saHead saTail saSaved saInner \
+      saFixed saFields saPermit saMove saStride saSolve saInside saLeaf saPage saGate &&
     bound_law ByteReal BMTranslate bmTranslate bmDispatch bmInstall bmSpecialize bmPorts \
       bmWorld bmLaw bmOld bmBX bmFlags bmOutRam bmUpSetup bmUpGate &&
     bound_law NativePresent NOffer nOffer nPack nRoll &&
@@ -409,6 +415,8 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Mode Strings Random Output &&
+    bound_law SpanLink '(SAGuards -> SALink)' saLink saWalk saAdjacent saFit saUpper saClear \
+        saStart saUpgrade saSlice saAdvance saThread saRise &&
     closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
     closure ServiceMasks rServiceMasksChecked randomFramewallRead RegisterFramekSaveFP &&
     closure LimitFull cEntryFixed cEntryPC cEntryRead cContinue cFollow cKernel \
@@ -433,6 +441,8 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Registers Validation Restore &&
+    bound_law SpanService '(forall (rows : FSheet) (start : XTape), SAChange (iExecute rows start) (saExecute rows start))' \
+        saChange saRip saExecute &&
     bound_law InFinal '(forall (pc code ret start : XTape), MWLinked pc code ret start -> ILaunch bmExecute pc code ret start)' iFinal &&
     bound_law ByteService '(BMTranslate -> BMClosed bmExecute)' bmRuntime bmExecute MWDelivered EKernel &&
     closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&

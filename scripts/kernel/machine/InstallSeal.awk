@@ -126,6 +126,21 @@ function rxBacking(    f,line,base,native,setup) {
     if (native!=1 || setup!=1) reject("backing")
     rxChecked(f,"HeadChain"); rxChecked(f,"nativeBacking"); rxChecked(f,"setupBacking")
 }
+function verifyGuard(    f,args) {
+    f=root "/Guarded.form"
+    args="elfBootSite elfBootCall elfBootReturn elfBootTarget edgePC endPC"
+    rxLine(f,"import SpanRelease")
+    rxLine(f,"import Positioned")
+    rxLine(f,"def edgePC : XTape := " rxPc(rxSplit))
+    rxLine(f,"def endPC : XTape := " rxPc(textHi))
+    rxLine(f,"theorem segmentBelow : SABefore endPC saFloor",1)
+    rxLine(f,"theorem guardedImage : RXBundle " args " -> SALink -> SABundle " args,1)
+    rxDone(f,"guardedImage")
+    rxChecked(f,"segmentBelow")
+    rxChecked(root "/BindSpanLink.form","boundSpanLink")
+    rxChecked(root "/BindSpanGuards.form","boundSpanGuards")
+    rxChecked(root "/BindSpanService.form","boundSpanService")
+}
 function verifyInstall(    f) {
     image(root "/bytes",root "/symbols",1)
     if (files!=1 || rxTotal!=leaves || rxTotal<3 || rxId[1]!=1 || rxId[2]!=2 || textLo!=1048576) reject("extent")
@@ -144,5 +159,6 @@ function verifyInstall(    f) {
     rxLine(f,"theorem installedImage : RXBundle elfBootSite elfBootCall elfBootReturn elfBootTarget edgePC endPC",1)
     rxDone(f,"installedImage")
     rxChecked(f,"boundLabel")
+    verifyGuard()
     print "Form: checked placement of " textHi-textLo " executable bytes in " rxK+1 " contiguous fragments"
 }
