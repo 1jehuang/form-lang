@@ -1,15 +1,15 @@
 import MyersOpt
 
-# Port of Experiments/MyersGates.lean: gate-count bounds for the Myers
-# horizontal update ph = mv | ~(pv | xh), mh = pv & xh.
-# Tables are 16-bit Nats (Lean BitVec 16), opcodes Nats with bvOk two (BitVec 2),
-# indices Nats with bvOk four (BitVec 4). Concrete tables are BinNat literals
-# read through val; checks run on N and are bridged by bn_map2_val.
-# Lean `gate` is moGate (MyersOpt) at width mgW = 16.
-# PROVED: mg_not_free (Lean not_free), mg_six (Lean six), mg_ex (instance).
-# OPEN: no_five. Lean discharges it with a bv_decide SAT certificate over
-#   4^5 * 16^10 programs; Form has no SAT/LRAT certificate checker yet and
-#   enumeration is infeasible. Needs an LRAT checker in Form. No substitute.
+# Port of Experiments/MyersGates.lean: lower bounds on gate counts for the
+# Myers ph/mh pair. 16-bit tables are Nats (Lean BitVec 16) read through val
+# of BinNat literals; opcodes are bvOk 2 Nats, indices bvOk 4 Nats.
+# Gate semantics reuse moGate (MyersOpt), which is width generic.
+# Status:
+#   mg_not_free (Lean not_free)  PROVED, by a 16-row binary table.
+#   mg_six      (Lean six)       PROVED, by binary evaluation and bridges.
+#   no_five                      OPEN. Lean checks a bv_decide SAT certificate
+#     over ~10^15 programs. Form has no LRAT/SAT certificate checker yet, and
+#     enumeration is infeasible. No substitute is claimed.
 def mgW : Nat := add eight eight
 def mgNine : Nat := succ eight
 def mgTen : Nat := succ mgNine
@@ -24,17 +24,16 @@ def mgSum : Nat := val mgSumN
 def mgOnesN : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (nz))))))))))))))))
 def mgOnes : Nat := val mgOnesN
 def mgNotN : N -> N := fun (x : N) => bnMap2 (fun (a b : Bit) => bvNotB a) mgW x nz
+theorem mg_l2 (f : Bit -> Bit -> Bit) (x y : N) (a b : Nat) (ha : Eq Nat (val x) a) (hb : Eq Nat (val y) b) : Eq Nat (val (bnMap2 f mgW x y)) (bvMap2 f mgW a b) :=
+  @eq_subst Nat (val x) a (fun (z : Nat) => Eq Nat (val (bnMap2 f mgW x y)) (bvMap2 f mgW z b)) ha
+    (@eq_subst Nat (val y) b (fun (z : Nat) => Eq Nat (val (bnMap2 f mgW x y)) (bvMap2 f mgW (val x) z)) hb (bn_map2_val f mgW x y))
+theorem mg_lnot (x : N) (a : Nat) (ha : Eq Nat (val x) a) : Eq Nat (val (mgNotN x)) (bvNot mgW a) := mg_l2 (fun (a2 b2 : Bit) => bvNotB a2) x nz a zero ha (eq_refl zero)
 def mgXh : Nat := bvOr mgW (bvXor mgW mgSum mgPv) mgEq
 def mgPh : Nat := bvOr mgW mgMv (bvNot mgW (bvOr mgW mgPv mgXh))
 def mgMh : Nat := bvAnd mgW mgPv mgXh
 def mgXhN : N := bnMap2 bvOrB mgW (bnMap2 bvXorB mgW mgSumN mgPvN) mgEqN
 def mgPhN : N := bnMap2 bvOrB mgW mgMvN (mgNotN (bnMap2 bvOrB mgW mgPvN mgXhN))
 def mgMhN : N := bnMap2 bvAndB mgW mgPvN mgXhN
-theorem mg_l2 (f : Bit -> Bit -> Bit) (x y : N) (a b : Nat) (ha : Eq Nat (val x) a) (hb : Eq Nat (val y) b) : Eq Nat (val (bnMap2 f mgW x y)) (bvMap2 f mgW a b) :=
-  @eq_subst Nat (val x) a (fun (z : Nat) => Eq Nat (val (bnMap2 f mgW x y)) (bvMap2 f mgW z b)) ha
-    (@eq_subst Nat (val y) b (fun (z : Nat) => Eq Nat (val (bnMap2 f mgW x y)) (bvMap2 f mgW (val x) z)) hb (bn_map2_val f mgW x y))
-theorem mg_lnot (x : N) (a : Nat) (ha : Eq Nat (val x) a) : Eq Nat (val (mgNotN x)) (bvNot mgW a) :=
-  mg_l2 (fun (a2 b2 : Bit) => bvNotB a2) x nz a zero ha (eq_refl zero)
 theorem mg_xh_val : Eq Nat (val mgXhN) mgXh :=
   mg_l2 bvOrB (bnMap2 bvXorB mgW mgSumN mgPvN) mgEqN (bvXor mgW mgSum mgPv) mgEq (mg_l2 bvXorB mgSumN mgPvN mgSum mgPv (eq_refl (val mgSumN)) (eq_refl (val mgPvN))) (eq_refl (val mgEqN))
 theorem mg_ph_val : Eq Nat (val mgPhN) mgPh :=
@@ -53,24 +52,11 @@ theorem mg_gate_val (op : Nat) (x y : N) (a b : Nat) (ha : Eq Nat (val x) a) (hb
       (mo_pickv (beq op two) (bnMap2 bvXorB mgW x y) (bnMap2 bvAndB mgW (mgNotN x) y) (bvXor mgW a b) (bvAnd mgW (bvNot mgW a) b)
         (mg_l2 bvXorB x y a b ha hb)
         (mg_l2 bvAndB (mgNotN x) y (bvNot mgW a) b (mg_lnot x a ha) hb)))
-def mgPick : Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (i t2 u2 v2 w2 : Nat) =>
-  (pick Nat (beq i zero) mgPv (pick Nat (beq i one) mgEq (pick Nat (beq i two) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))))))))
-def mgPickN : Nat -> N -> N -> N -> N -> N := fun (i : Nat) (t u v w : N) =>
-  (pick N (beq i zero) mgPvN (pick N (beq i one) mgEqN (pick N (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))))))))
+def mgPick : Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (i t2 u2 v2 w2 : Nat) => (pick Nat (beq i zero) mgPv (pick Nat (beq i one) mgEq (pick Nat (beq i two) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))))))))
+def mgPickN : Nat -> N -> N -> N -> N -> N := fun (i : Nat) (t u v w : N) => (pick N (beq i zero) mgPvN (pick N (beq i one) mgEqN (pick N (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))))))))
 theorem mg_pick_val (i : Nat) (t u v w : N) (t2 u2 v2 w2 : Nat) (ht : Eq Nat (val t) t2) (hu : Eq Nat (val u) u2) (hv : Eq Nat (val v) v2) (hw : Eq Nat (val w) w2) : Eq Nat (val (mgPickN i t u v w)) (mgPick i t2 u2 v2 w2) :=
-  (mo_pickv (beq i zero) mgPvN (pick N (beq i one) mgEqN (pick N (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))))))) mgPv (pick Nat (beq i one) mgEq (pick Nat (beq i two) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))))))) (eq_refl (val mgPvN))
-    (mo_pickv (beq i one) mgEqN (pick N (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))))))))) mgEq (pick Nat (beq i two) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))))))))) (eq_refl (val mgEqN))
-    (mo_pickv (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))))) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))))) (eq_refl (val mgMvN))
-    (mo_pickv (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))))))) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))))))) (eq_refl (val mgSumN))
-    (mo_pickv (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))) (mg_l2 bvAndB mgPvN mgEqN mgPv mgEq (eq_refl (val mgPvN)) (eq_refl (val mgEqN)))
-    (mo_pickv (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))))) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))))) (eq_refl (val mgOnesN))
-    (mo_pickv (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))) ht
-    (mo_pickv (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))) hu
-    (mo_pickv (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)) hv
-    (mo_pickv (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero) hw
-    (mo_pickv (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz (bvOr mgW mgEq mgMv) zero (mg_l2 bvOrB mgEqN mgMvN mgEq mgMv (eq_refl (val mgEqN)) (eq_refl (val mgMvN)))
-    (eq_refl zero))))))))))))
-# Lean agrees: equality outside the rows where Pv and Mv overlap.
+  (mo_pickv (beq i zero) mgPvN (pick N (beq i one) mgEqN (pick N (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))))))) mgPv (pick Nat (beq i one) mgEq (pick Nat (beq i two) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))))))) (eq_refl (val mgPvN)) (mo_pickv (beq i one) mgEqN (pick N (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))))))))) mgEq (pick Nat (beq i two) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))))))))) (eq_refl (val mgEqN)) (mo_pickv (beq i two) mgMvN (pick N (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))))) mgMv (pick Nat (beq i three) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))))) (eq_refl (val mgMvN)) (mo_pickv (beq i three) mgSumN (pick N (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))))))) mgSum (pick Nat (beq i four) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))))))) (eq_refl (val mgSumN)) (mo_pickv (beq i four) (bnMap2 bvAndB mgW mgPvN mgEqN) (pick N (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))))) (bvAnd mgW mgPv mgEq) (pick Nat (beq i five) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))))) (mg_l2 bvAndB mgPvN mgEqN mgPv mgEq (eq_refl (val mgPvN)) (eq_refl (val mgEqN))) (mo_pickv (beq i five) mgOnesN (pick N (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))))) mgOnes (pick Nat (beq i six) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))))) (eq_refl (val mgOnesN)) (mo_pickv (beq i six) t (pick N (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)))) t2 (pick Nat (beq i seven) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)))) ht (mo_pickv (beq i seven) u (pick N (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz))) u2 (pick Nat (beq i eight) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero))) hu (mo_pickv (beq i eight) v (pick N (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz)) v2 (pick Nat (beq i mgNine) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero)) hv (mo_pickv (beq i mgNine) w (pick N (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz) w2 (pick Nat (beq i mgTen) (bvOr mgW mgEq mgMv) zero) hw (mo_pickv (beq i mgTen) (bnMap2 bvOrB mgW mgEqN mgMvN) nz (bvOr mgW mgEq mgMv) zero (mg_l2 bvOrB mgEqN mgMvN mgEq mgMv (eq_refl (val mgEqN)) (eq_refl (val mgMvN))) (eq_refl zero))))))))))))
+# Lean agrees: ignore rows where Pv and Mv overlap.
 def mgMask : Nat := bvNot mgW (bvAnd mgW mgPv mgMv)
 def mgAgrees : Nat -> Nat -> Prop := fun (a b : Nat) => Eq Nat (bvAnd mgW a mgMask) (bvAnd mgW b mgMask)
 def mgMaskN : N := mgNotN (bnMap2 bvAndB mgW mgPvN mgMvN)
@@ -88,19 +74,16 @@ def mgP0 : Nat -> N := fun (i : Nat) => mgPickN i nz nz nz nz
 def mgCell : Nat -> Bit := fun (i : Nat) => andB (notB (mgSameN (mgP0 i) mgPhN)) (notB (mgSameN (mgP0 i) mgMhN))
 theorem mg_tab : Holds (moAll mgW mgCell) := decide
 theorem mg_phmh : Holds (notB (mgSameN mgPhN mgMhN)) := decide
-theorem mg_p0_val (i : Nat) : Eq Nat (val (mgP0 i)) (mgPick i zero zero zero zero) :=
-  mg_pick_val i nz nz nz nz zero zero zero zero (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero)
-# Lean not_free: no free input agrees with ph or mh, and ph, mh differ.
-theorem mg_not_free (i : Nat) (hi : bvOk four i) :
-    And (Not (mgAgrees (mgPick i zero zero zero zero) mgPh)) (And (Not (mgAgrees (mgPick i zero zero zero zero) mgMh)) (Not (mgAgrees mgPh mgMh))) :=
-  bv_hand (notB (mgSameN (mgP0 i) mgPhN)) (notB (mgSameN (mgP0 i) mgMhN)) (mo_all_sound mgCell mgW mg_tab i hi)
-    (And (Not (mgAgrees (mgPick i zero zero zero zero) mgPh)) (And (Not (mgAgrees (mgPick i zero zero zero zero) mgMh)) (Not (mgAgrees mgPh mgMh))))
+def mgNF : Nat -> Prop := fun (i : Nat) => And (Not (mgAgrees (mgPick i zero zero zero zero) mgPh)) (And (Not (mgAgrees (mgPick i zero zero zero zero) mgMh)) (Not (mgAgrees mgPh mgMh)))
+# Lean not_free: no free input (index i of BitVec 4) matches ph or mh, and ph differs from mh.
+theorem mg_not_free (i : Nat) (hi : bvOk four i) : mgNF i :=
+  bv_hand (notB (mgSameN (mgP0 i) mgPhN)) (notB (mgSameN (mgP0 i) mgMhN)) (mo_all_sound mgCell mgW mg_tab i hi) (mgNF i)
     (fun (h1 : Holds (notB (mgSameN (mgP0 i) mgPhN))) (h2 : Holds (notB (mgSameN (mgP0 i) mgMhN))) =>
-      and_intro (mg_nagree (mgP0 i) mgPhN (mgPick i zero zero zero zero) mgPh (mg_p0_val i) mg_ph_val h1)
-        (and_intro (mg_nagree (mgP0 i) mgMhN (mgPick i zero zero zero zero) mgMh (mg_p0_val i) mg_mh_val h2)
+      and_intro (mg_nagree (mgP0 i) mgPhN (mgPick i zero zero zero zero) mgPh (mg_pick_val i nz nz nz nz zero zero zero zero (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero)) mg_ph_val h1)
+        (and_intro (mg_nagree (mgP0 i) mgMhN (mgPick i zero zero zero zero) mgMh (mg_pick_val i nz nz nz nz zero zero zero zero (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero)) mg_mh_val h2)
           (mg_nagree mgPhN mgMhN mgPh mgMh mg_ph_val mg_mh_val mg_phmh)))
 
-# Lean six: a six-gate program computing both targets (lets as defs).
+# Lean six: a six-gate program computing both targets.
 def mgSu : Nat := bvAnd mgW mgPv mgEq
 def mgSa : Nat := moGate mgW one mgPv mgEq
 def mgSb : Nat := moGate mgW two mgSa mgOnes
@@ -120,12 +103,16 @@ theorem mg_six_ph_n : Eq N (mgGateN one mgScN mgMvN) mgPhN := eq_refl mgPhN
 theorem mg_six_mh_n : Eq N (mgGateN one mgSuN mgSdN) mgMhN := eq_refl mgMhN
 theorem mg_six : And (Eq Nat (moGate mgW one mgSc mgMv) mgPh) (Eq Nat (moGate mgW one mgSu mgSd) mgMh) :=
   and_intro
-    (@eq_trans Nat (moGate mgW one mgSc mgMv) (val (mgGateN one mgScN mgMvN)) mgPh
-      (@eq_symm Nat (val (mgGateN one mgScN mgMvN)) (moGate mgW one mgSc mgMv) (mg_gate_val one mgScN mgMvN mgSc mgMv mg_sc_val (eq_refl (val mgMvN))))
-      (@eq_trans Nat (val (mgGateN one mgScN mgMvN)) (val mgPhN) mgPh (@eq_congr N Nat (mgGateN one mgScN mgMvN) mgPhN val mg_six_ph_n) mg_ph_val))
-    (@eq_trans Nat (moGate mgW one mgSu mgSd) (val (mgGateN one mgSuN mgSdN)) mgMh
-      (@eq_symm Nat (val (mgGateN one mgSuN mgSdN)) (moGate mgW one mgSu mgSd) (mg_gate_val one mgSuN mgSdN mgSu mgSd mg_su_val mg_sd_val))
-      (@eq_trans Nat (val (mgGateN one mgSuN mgSdN)) (val mgMhN) mgMh (@eq_congr N Nat (mgGateN one mgSuN mgSdN) mgMhN val mg_six_mh_n) mg_mh_val))
+    (@eq_trans Nat (moGate mgW one mgSc mgMv) (val mgPhN) mgPh
+      (@eq_trans Nat (moGate mgW one mgSc mgMv) (val (mgGateN one mgScN mgMvN)) (val mgPhN)
+        (@eq_symm Nat (val (mgGateN one mgScN mgMvN)) (moGate mgW one mgSc mgMv) (mg_gate_val one mgScN mgMvN mgSc mgMv mg_sc_val (eq_refl (val mgMvN))))
+        (@eq_congr N Nat (mgGateN one mgScN mgMvN) mgPhN val mg_six_ph_n))
+      mg_ph_val)
+    (@eq_trans Nat (moGate mgW one mgSu mgSd) (val mgMhN) mgMh
+      (@eq_trans Nat (moGate mgW one mgSu mgSd) (val (mgGateN one mgSuN mgSdN)) (val mgMhN)
+        (@eq_symm Nat (val (mgGateN one mgSuN mgSdN)) (moGate mgW one mgSu mgSd) (mg_gate_val one mgSuN mgSdN mgSu mgSd mg_su_val mg_sd_val))
+        (@eq_congr N Nat (mgGateN one mgSuN mgSdN) mgMhN val mg_six_mh_n))
+      mg_mh_val)
 
-# Concrete instance: index 5 picks the all-ones table, so it is not ph.
-theorem mg_ex : Eq Nat (mgPick five zero zero zero zero) mgOnes := eq_refl mgOnes
+# Concrete instance at width 4: 5 OR 3 = 7.
+theorem mg_ex : Eq Nat (moGate four one five three) seven := eq_refl seven
