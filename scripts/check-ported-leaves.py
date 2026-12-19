@@ -383,6 +383,13 @@ GATES = [
      'bvOr n (mcU n P E) (bvAnd n (bvNot n (mcS n P E)) P)\n',
      'bvOr n (mcU n P E) (bvAnd n (mcS n P E) P)\n',
      'mc_b_tb'),
+    ('MyersOpt',
+     ['moGate', 'moInput', 'moSpec', 'mo_tab', 'mo_gate_val', 'mo_input_val', 'mo_same', 'mo_cell', 'no_two',
+      'mo_wit_x', 'mo_wit_n', 'witnesses', 'mo_ex'],
+     # Opcode 3 becomes OR-NOT, which would allow a two-gate solution.
+     '(pick Nat (beq op two) (bvXor n x y) (bvAnd n (bvNot n x) y)))',
+     '(pick Nat (beq op two) (bvXor n x y) (bvOr n (bvNot n x) y)))',
+     'mo_gate_val'),
 ]
 
 if __name__ == '__main__':

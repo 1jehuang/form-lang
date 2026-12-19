@@ -1,0 +1,196 @@
+import BitVec
+
+# Port of Experiments/MyersOpt.lean: certificate for c | ~(a | b).
+# Tables are 8-bit Nats (Lean BitVec 8); opcodes and input indices are Nats
+# with bvOk 2 / bvOk 3 (Lean BitVec 2 / BitVec 3).
+def moGate : Nat -> Nat -> Nat -> Nat -> Nat := fun (n op x y : Nat) =>
+  pick Nat (beq op zero) (bvAnd n x y) (pick Nat (beq op one) (bvOr n x y)
+    (pick Nat (beq op two) (bvXor n x y) (bvAnd n (bvNot n x) y)))
+def moAa : N := n0 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (nz))))))))
+def moCc : N := n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (nz))))))))
+def moF0 : N := n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (nz))))))))
+def moFf : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (nz))))))))
+def moZ8 : N := n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (nz))))))))
+def moInput : Nat -> Nat -> Nat := fun (i tmp : Nat) =>
+  pick Nat (beq i zero) (val moAa) (pick Nat (beq i one) (val moCc) (pick Nat (beq i two) (val moF0) (pick Nat (beq i three) (val moFf) (pick Nat (beq i four) zero tmp))))
+def moSpec : Nat -> Nat -> Nat -> Nat -> Nat := fun (n a b c : Nat) => bvOr n c (bvNot n (bvOr n a b))
+def mo8 : Nat := eight
+def moGateN : Nat -> N -> N -> N := fun (op : Nat) (x y : N) =>
+  pick N (beq op zero) (bnMap2 bvAndB mo8 x y) (pick N (beq op one) (bnMap2 bvOrB mo8 x y)
+    (pick N (beq op two) (bnMap2 bvXorB mo8 x y) (bnMap2 bvAndB mo8 (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz) y)))
+def moInputN : Nat -> N -> N := fun (i : Nat) (t : N) =>
+  pick N (beq i zero) moAa (pick N (beq i one) moCc (pick N (beq i two) moF0 (pick N (beq i three) moFf (pick N (beq i four) moZ8 t))))
+def moSpecN : N := bnMap2 bvOrB mo8 moF0 (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 (bnMap2 bvOrB mo8 moAa moCc) nz)
+def moAll : Nat -> (Nat -> Bit) -> Bit := fun (n : Nat) (f : Nat -> Bit) => natRec (fun (x : Nat) => Bit) yes (fun (j : Nat) (r : Bit) => andB (f j) r) n
+def moSame : Nat -> N -> N -> Bit := natRec (fun (k : Nat) => N -> N -> Bit) (fun (a b : N) => yes) (fun (k : Nat) (r : N -> N -> Bit) (a b : N) => andB (bvBeq (low a) (low b)) (r (shr a) (shr b)))
+def moT : Nat -> Nat -> Nat -> N := fun (p i j : Nat) => moGateN p (moInputN i nz) (moInputN j nz)
+def moCell : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Bit := fun (p q i j k l : Nat) =>
+  notB (moSame mo8 (moGateN q (moInputN k (moT p i j)) (moInputN l (moT p i j))) moSpecN)
+def L4 : Nat := succ (succ (succ (succ zero)))
+def L8 : Nat := succ (succ (succ (succ L4)))
+theorem mo_tab : Holds (moAll L4 (fun (p : Nat) => moAll L4 (fun (q : Nat) => moAll L8 (fun (i : Nat) => moAll L8 (fun (j : Nat) =>
+  moAll L8 (fun (k : Nat) => moAll L8 (fun (l : Nat) => moCell p q i j k l))))))) := decide
+
+# Bridges from the binary evaluator to the Nat definitions.
+theorem mo_pickv (c : Bit) (x y : N) (x2 y2 : Nat) (hx : Eq Nat (val x) x2) (hy : Eq Nat (val y) y2) : Eq Nat (val (pick N c x y)) (pick Nat c x2 y2) :=
+  bitInd (fun (d : Bit) => Eq Nat (val (pick N d x y)) (pick Nat d x2 y2)) hx hy c
+theorem mo_gate_val (op : Nat) (x y : N) (x2 y2 : Nat) (hx : Eq Nat (val x) x2) (hy : Eq Nat (val y) y2) : Eq Nat (val (moGateN op x y)) (moGate mo8 op x2 y2) :=
+  @eq_subst Nat (val x) x2 (fun (z : Nat) => Eq Nat (val (moGateN op x y)) (moGate mo8 op z y2)) hx
+  (@eq_subst Nat (val y) y2 (fun (z : Nat) => Eq Nat (val (moGateN op x y)) (moGate mo8 op (val x) z)) hy
+    (mo_pickv (beq op zero) (bnMap2 bvAndB mo8 x y) (pick N (beq op one) (bnMap2 bvOrB mo8 x y) (pick N (beq op two) (bnMap2 bvXorB mo8 x y) (bnMap2 bvAndB mo8 (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz) y)))
+      (bvAnd mo8 (val x) (val y)) (pick Nat (beq op one) (bvOr mo8 (val x) (val y)) (pick Nat (beq op two) (bvXor mo8 (val x) (val y)) (bvAnd mo8 (bvNot mo8 (val x)) (val y))))
+      (bn_map2_val bvAndB mo8 x y)
+      (mo_pickv (beq op one) (bnMap2 bvOrB mo8 x y) (pick N (beq op two) (bnMap2 bvXorB mo8 x y) (bnMap2 bvAndB mo8 (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz) y))
+        (bvOr mo8 (val x) (val y)) (pick Nat (beq op two) (bvXor mo8 (val x) (val y)) (bvAnd mo8 (bvNot mo8 (val x)) (val y)))
+        (bn_map2_val bvOrB mo8 x y)
+        (mo_pickv (beq op two) (bnMap2 bvXorB mo8 x y) (bnMap2 bvAndB mo8 (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz) y)
+          (bvXor mo8 (val x) (val y)) (bvAnd mo8 (bvNot mo8 (val x)) (val y))
+          (bn_map2_val bvXorB mo8 x y)
+          (@eq_trans Nat (val (bnMap2 bvAndB mo8 (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz) y)) (bvAnd mo8 (val (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz)) (val y)) (bvAnd mo8 (bvNot mo8 (val x)) (val y))
+            (bn_map2_val bvAndB mo8 (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz) y)
+            (@eq_congr Nat Nat (val (bnMap2 (fun (a b : Bit) => bvNotB a) mo8 x nz)) (bvNot mo8 (val x)) (fun (z : Nat) => bvAnd mo8 z (val y)) (bn_map2_val (fun (a b : Bit) => bvNotB a) mo8 x nz)))))))
+theorem mo_input_val (i : Nat) (t : N) (x : Nat) (ht : Eq Nat (val t) x) : Eq Nat (val (moInputN i t)) (moInput i x) :=
+  mo_pickv (beq i zero) moAa (pick N (beq i one) moCc (pick N (beq i two) moF0 (pick N (beq i three) moFf (pick N (beq i four) moZ8 t)))) (val moAa)
+    (pick Nat (beq i one) (val moCc) (pick Nat (beq i two) (val moF0) (pick Nat (beq i three) (val moFf) (pick Nat (beq i four) zero x)))) (eq_refl (val moAa))
+  (mo_pickv (beq i one) moCc (pick N (beq i two) moF0 (pick N (beq i three) moFf (pick N (beq i four) moZ8 t))) (val moCc)
+    (pick Nat (beq i two) (val moF0) (pick Nat (beq i three) (val moFf) (pick Nat (beq i four) zero x))) (eq_refl (val moCc))
+  (mo_pickv (beq i two) moF0 (pick N (beq i three) moFf (pick N (beq i four) moZ8 t)) (val moF0)
+    (pick Nat (beq i three) (val moFf) (pick Nat (beq i four) zero x)) (eq_refl (val moF0))
+  (mo_pickv (beq i three) moFf (pick N (beq i four) moZ8 t) (val moFf) (pick Nat (beq i four) zero x) (eq_refl (val moFf))
+  (mo_pickv (beq i four) moZ8 t zero x (eq_refl zero) ht))))
+theorem mo_spec_val : Eq Nat (val moSpecN) (moSpec mo8 (val moAa) (val moCc) (val moF0)) := eq_refl (val moSpecN)
+theorem mo_andI (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) :=
+  bitInd (fun (x : Bit) => Holds x -> Holds (andB x b)) (fun (h : Holds yes) => hb) (fun (h : Holds no) => h) a ha
+theorem mo_beq_self (x : Bit) : Holds (bvBeq x x) := bitInd (fun (y : Bit) => Holds (bvBeq y y)) holds_yes holds_yes x
+def MoS : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Holds (moSame k a b)
+theorem mo_same : forall (k : Nat), MoS k :=
+  natInd MoS (fun (a b : N) (e : Eq Nat (val a) (val b)) => holds_yes)
+    (fun (k : Nat) (ih : MoS k) (a b : N) (e : Eq Nat (val a) (val b)) =>
+      mo_andI (bvBeq (low a) (low b)) (moSame k (shr a) (shr b))
+        (@eq_subst Bit (bvLsb (val a)) (low a) (fun (z : Bit) => Holds (bvBeq z (low b))) (bn_lsb a)
+          (@eq_subst Bit (bvLsb (val b)) (low b) (fun (z : Bit) => Holds (bvBeq (bvLsb (val a)) z)) (bn_lsb b)
+            (@eq_subst Nat (val a) (val b) (fun (z : Nat) => Holds (bvBeq (bvLsb (val a)) (bvLsb z))) e (mo_beq_self (bvLsb (val a))))))
+        (ih (shr a) (shr b)
+          (@eq_trans Nat (val (shr a)) (half (val a)) (val (shr b)) (@eq_symm Nat (half (val a)) (val (shr a)) (bn_half a))
+            (@eq_trans Nat (half (val a)) (half (val b)) (val (shr b)) (@eq_congr Nat Nat (val a) (val b) half e) (bn_half b)))))
+def MoAS : (Nat -> Bit) -> Nat -> Prop := fun (f : Nat -> Bit) (n : Nat) => Holds (moAll n f) -> forall (o : Nat), Lt o n -> Holds (f o)
+theorem mo_all_sound (f : Nat -> Bit) : forall (n : Nat), MoAS f n :=
+  natInd (MoAS f) (fun (h : Holds yes) (o : Nat) (l : Lt o zero) => holds_no l (Holds (f o)))
+    (fun (n : Nat) (ih : MoAS f n) (h : Holds (andB (f n) (moAll n f))) (o : Nat) (l : Lt o (succ n)) =>
+      (bv_hand (f n) (moAll n f) h) (Holds (f o))
+        (fun (hf : Holds (f n)) (hr : Holds (moAll n f)) =>
+          lt_or_le o n (Holds (f o)) (fun (lt : Lt o n) => ih hr o lt)
+            (fun (ge : Le n o) => @eq_subst Nat n o (fun (z : Nat) => Holds (f z)) (le_antisymm n o ge l) hf)))
+theorem mo_notE (x : Bit) (hn : Holds (notB x)) (h : Holds x) : Falsity :=
+  bitInd (fun (y : Bit) => Holds (notB y) -> Holds y -> Falsity) (fun (a : Holds no) (b : Holds yes) => holds_no a Falsity) (fun (a : Holds yes) (b : Holds no) => holds_no b Falsity) x hn h
+
+theorem mo_cell (p q i j k l : Nat) (hp : bvOk two p) (hq : bvOk two q) (hi : bvOk three i) (hj : bvOk three j) (hk : bvOk three k) (hl : bvOk three l) : Holds (moCell p q i j k l) :=
+  (mo_all_sound (fun (l2 : Nat) => moCell p q i j k l2) L8 (mo_all_sound (fun (k2 : Nat) => moAll L8 (fun (l2 : Nat) => moCell p q i j k2 l2)) L8 (mo_all_sound (fun (j2 : Nat) => moAll L8 (fun (k2 : Nat) => moAll L8 (fun (l2 : Nat) => moCell p q i j2 k2 l2))) L8 (mo_all_sound (fun (i2 : Nat) => moAll L8 (fun (j2 : Nat) => moAll L8 (fun (k2 : Nat) => moAll L8 (fun (l2 : Nat) => moCell p q i2 j2 k2 l2)))) L8 (mo_all_sound (fun (q2 : Nat) => moAll L8 (fun (i2 : Nat) => moAll L8 (fun (j2 : Nat) => moAll L8 (fun (k2 : Nat) => moAll L8 (fun (l2 : Nat) => moCell p q2 i2 j2 k2 l2))))) L4 (mo_all_sound (fun (p2 : Nat) => moAll L4 (fun (q2 : Nat) => moAll L8 (fun (i2 : Nat) => moAll L8 (fun (j2 : Nat) => moAll L8 (fun (k2 : Nat) => moAll L8 (fun (l2 : Nat) => moCell p2 q2 i2 j2 k2 l2)))))) L4 mo_tab p hp) q hq) i hi) j hj) k hk) l hl)
+def moTn : Nat -> Nat -> Nat -> Nat := fun (p i j : Nat) => moGate mo8 p (moInput i zero) (moInput j zero)
+# All two-gate programs over the eight rows fail to compute the spec.
+theorem no_two (p q i j k l : Nat) (hp : bvOk two p) (hq : bvOk two q) (hi : bvOk three i) (hj : bvOk three j) (hk : bvOk three k) (hl : bvOk three l)
+    (e : Eq Nat (moGate mo8 q (moInput k (moTn p i j)) (moInput l (moTn p i j))) (moSpec mo8 (val moAa) (val moCc) (val moF0))) : Falsity :=
+  mo_notE (moSame mo8 (moGateN q (moInputN k (moT p i j)) (moInputN l (moT p i j))) moSpecN)
+    (mo_cell p q i j k l hp hq hi hj hk hl)
+    (mo_same mo8 (moGateN q (moInputN k (moT p i j)) (moInputN l (moT p i j))) moSpecN
+      (@eq_trans Nat (val (moGateN q (moInputN k (moT p i j)) (moInputN l (moT p i j)))) (moGate mo8 q (moInput k (moTn p i j)) (moInput l (moTn p i j))) (val moSpecN)
+        (mo_gate_val q (moInputN k (moT p i j)) (moInputN l (moT p i j)) (moInput k (moTn p i j)) (moInput l (moTn p i j))
+          (mo_input_val k (moT p i j) (moTn p i j) (mo_gate_val p (moInputN i nz) (moInputN j nz) (moInput i zero) (moInput j zero) (mo_input_val i nz zero (eq_refl zero)) (mo_input_val j nz zero (eq_refl zero))))
+          (mo_input_val l (moT p i j) (moTn p i j) (mo_gate_val p (moInputN i nz) (moInputN j nz) (moInput i zero) (moInput j zero) (mo_input_val i nz zero (eq_refl zero)) (mo_input_val j nz zero (eq_refl zero)))))
+        (@eq_trans Nat (moGate mo8 q (moInput k (moTn p i j)) (moInput l (moTn p i j))) (moSpec mo8 (val moAa) (val moCc) (val moF0)) (val moSpecN) e
+          (@eq_symm Nat (val moSpecN) (moSpec mo8 (val moAa) (val moCc) (val moF0)) mo_spec_val))))
+
+# Witnesses at every width (Lean: 256), for both NOT encodings (op 2 and 3).
+def mo_wx0T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvOrB (bvXorB (bvOrB b0 b1) yes) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1)))
+theorem mo_wx0_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx0T b0x b1x b2x)))) := decide
+theorem mo_wx0_bit (b0 b1 b2 : Bit) : Eq Bit (bvOrB (bvXorB (bvOrB b0 b1) yes) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) := bv_beq_sound (bvOrB (bvXorB (bvOrB b0 b1) yes) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) (bv_all1 (fun (b2x : Bit) => mo_wx0T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx0T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx0T b0x b1x b2x))) mo_wx0_dec b0) b1) b2)
+theorem mo_wx0 (n a b c : Nat) : Eq Nat (bvOr n (bvXor n (bvOr n a b) (bvOnes n)) c) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvOr n (bvXor n (bvOr n a b) (bvOnes n)) c) (bvOr n c (bvNot n (bvOr n a b))) (bv_or_ok n (bvXor n (bvOr n a b) (bvOnes n)) c) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvOr n (bvXor n (bvOr n a b) (bvOnes n)) c) i) (bvOrB (bvXorB (bvOrB (bvTB a i) (bvTB b i)) yes) (bvTB c i)) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvOrB n (bvXor n (bvOr n a b) (bvOnes n)) c i hi (bvXorB (bvOrB (bvTB a i) (bvTB b i)) yes) (bvTB c i) (bv_m2 bvXorB n (bvOr n a b) (bvOnes n) i hi (bvOrB (bvTB a i) (bvTB b i)) yes (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi)) (eq_refl (bvTB c i)))
+      (@eq_trans Bit (bvOrB (bvXorB (bvOrB (bvTB a i) (bvTB b i)) yes) (bvTB c i)) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wx0_bit (bvTB a i) (bvTB b i) (bvTB c i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def mo_wx1T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvXorB (bvAndB (bvNotB b0) (bvOrB b1 b2)) yes) (bvOrB b0 (bvNotB (bvOrB b1 b2)))
+theorem mo_wx1_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx1T b0x b1x b2x)))) := decide
+theorem mo_wx1_bit (b0 b1 b2 : Bit) : Eq Bit (bvXorB (bvAndB (bvNotB b0) (bvOrB b1 b2)) yes) (bvOrB b0 (bvNotB (bvOrB b1 b2))) := bv_beq_sound (bvXorB (bvAndB (bvNotB b0) (bvOrB b1 b2)) yes) (bvOrB b0 (bvNotB (bvOrB b1 b2))) (bv_all1 (fun (b2x : Bit) => mo_wx1T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx1T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx1T b0x b1x b2x))) mo_wx1_dec b0) b1) b2)
+theorem mo_wx1 (n c a b : Nat) : Eq Nat (bvXor n (bvAnd n (bvNot n c) (bvOr n a b)) (bvOnes n)) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvXor n (bvAnd n (bvNot n c) (bvOr n a b)) (bvOnes n)) (bvOr n c (bvNot n (bvOr n a b))) (bv_xor_ok n (bvAnd n (bvNot n c) (bvOr n a b)) (bvOnes n)) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvXor n (bvAnd n (bvNot n c) (bvOr n a b)) (bvOnes n)) i) (bvXorB (bvAndB (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i))) yes) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvXorB n (bvAnd n (bvNot n c) (bvOr n a b)) (bvOnes n) i hi (bvAndB (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i))) yes (bv_m2 bvAndB n (bvNot n c) (bvOr n a b) i hi (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i)) (bv_mnot n c i hi (bvTB c i) (eq_refl (bvTB c i))) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i)))) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi))
+      (@eq_trans Bit (bvXorB (bvAndB (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i))) yes) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wx1_bit (bvTB c i) (bvTB a i) (bvTB b i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def mo_wx2T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvOrB (bvAndB (bvNotB b0) (bvXorB b1 yes)) b2) (bvOrB b2 (bvNotB (bvOrB b1 b0)))
+theorem mo_wx2_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx2T b0x b1x b2x)))) := decide
+theorem mo_wx2_bit (b0 b1 b2 : Bit) : Eq Bit (bvOrB (bvAndB (bvNotB b0) (bvXorB b1 yes)) b2) (bvOrB b2 (bvNotB (bvOrB b1 b0))) := bv_beq_sound (bvOrB (bvAndB (bvNotB b0) (bvXorB b1 yes)) b2) (bvOrB b2 (bvNotB (bvOrB b1 b0))) (bv_all1 (fun (b2x : Bit) => mo_wx2T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx2T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx2T b0x b1x b2x))) mo_wx2_dec b0) b1) b2)
+theorem mo_wx2 (n b a c : Nat) : Eq Nat (bvOr n (bvAnd n (bvNot n b) (bvXor n a (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvOr n (bvAnd n (bvNot n b) (bvXor n a (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) (bv_or_ok n (bvAnd n (bvNot n b) (bvXor n a (bvOnes n))) c) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvOr n (bvAnd n (bvNot n b) (bvXor n a (bvOnes n))) c) i) (bvOrB (bvAndB (bvNotB (bvTB b i)) (bvXorB (bvTB a i) yes)) (bvTB c i)) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvOrB n (bvAnd n (bvNot n b) (bvXor n a (bvOnes n))) c i hi (bvAndB (bvNotB (bvTB b i)) (bvXorB (bvTB a i) yes)) (bvTB c i) (bv_m2 bvAndB n (bvNot n b) (bvXor n a (bvOnes n)) i hi (bvNotB (bvTB b i)) (bvXorB (bvTB a i) yes) (bv_mnot n b i hi (bvTB b i) (eq_refl (bvTB b i))) (bv_m2 bvXorB n a (bvOnes n) i hi (bvTB a i) yes (eq_refl (bvTB a i)) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi))) (eq_refl (bvTB c i)))
+      (@eq_trans Bit (bvOrB (bvAndB (bvNotB (bvTB b i)) (bvXorB (bvTB a i) yes)) (bvTB c i)) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wx2_bit (bvTB b i) (bvTB a i) (bvTB c i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def mo_wx3T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvOrB (bvAndB (bvNotB b0) (bvXorB b1 yes)) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1)))
+theorem mo_wx3_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx3T b0x b1x b2x)))) := decide
+theorem mo_wx3_bit (b0 b1 b2 : Bit) : Eq Bit (bvOrB (bvAndB (bvNotB b0) (bvXorB b1 yes)) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) := bv_beq_sound (bvOrB (bvAndB (bvNotB b0) (bvXorB b1 yes)) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) (bv_all1 (fun (b2x : Bit) => mo_wx3T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx3T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wx3T b0x b1x b2x))) mo_wx3_dec b0) b1) b2)
+theorem mo_wx3 (n a b c : Nat) : Eq Nat (bvOr n (bvAnd n (bvNot n a) (bvXor n b (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvOr n (bvAnd n (bvNot n a) (bvXor n b (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) (bv_or_ok n (bvAnd n (bvNot n a) (bvXor n b (bvOnes n))) c) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvOr n (bvAnd n (bvNot n a) (bvXor n b (bvOnes n))) c) i) (bvOrB (bvAndB (bvNotB (bvTB a i)) (bvXorB (bvTB b i) yes)) (bvTB c i)) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvOrB n (bvAnd n (bvNot n a) (bvXor n b (bvOnes n))) c i hi (bvAndB (bvNotB (bvTB a i)) (bvXorB (bvTB b i) yes)) (bvTB c i) (bv_m2 bvAndB n (bvNot n a) (bvXor n b (bvOnes n)) i hi (bvNotB (bvTB a i)) (bvXorB (bvTB b i) yes) (bv_mnot n a i hi (bvTB a i) (eq_refl (bvTB a i))) (bv_m2 bvXorB n b (bvOnes n) i hi (bvTB b i) yes (eq_refl (bvTB b i)) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi))) (eq_refl (bvTB c i)))
+      (@eq_trans Bit (bvOrB (bvAndB (bvNotB (bvTB a i)) (bvXorB (bvTB b i) yes)) (bvTB c i)) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wx3_bit (bvTB a i) (bvTB b i) (bvTB c i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def mo_wn0T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvOrB (bvAndB (bvNotB (bvOrB b0 b1)) yes) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1)))
+theorem mo_wn0_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn0T b0x b1x b2x)))) := decide
+theorem mo_wn0_bit (b0 b1 b2 : Bit) : Eq Bit (bvOrB (bvAndB (bvNotB (bvOrB b0 b1)) yes) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) := bv_beq_sound (bvOrB (bvAndB (bvNotB (bvOrB b0 b1)) yes) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) (bv_all1 (fun (b2x : Bit) => mo_wn0T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn0T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn0T b0x b1x b2x))) mo_wn0_dec b0) b1) b2)
+theorem mo_wn0 (n a b c : Nat) : Eq Nat (bvOr n (bvAnd n (bvNot n (bvOr n a b)) (bvOnes n)) c) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvOr n (bvAnd n (bvNot n (bvOr n a b)) (bvOnes n)) c) (bvOr n c (bvNot n (bvOr n a b))) (bv_or_ok n (bvAnd n (bvNot n (bvOr n a b)) (bvOnes n)) c) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvOr n (bvAnd n (bvNot n (bvOr n a b)) (bvOnes n)) c) i) (bvOrB (bvAndB (bvNotB (bvOrB (bvTB a i) (bvTB b i))) yes) (bvTB c i)) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvOrB n (bvAnd n (bvNot n (bvOr n a b)) (bvOnes n)) c i hi (bvAndB (bvNotB (bvOrB (bvTB a i) (bvTB b i))) yes) (bvTB c i) (bv_m2 bvAndB n (bvNot n (bvOr n a b)) (bvOnes n) i hi (bvNotB (bvOrB (bvTB a i) (bvTB b i))) yes (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i)))) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi)) (eq_refl (bvTB c i)))
+      (@eq_trans Bit (bvOrB (bvAndB (bvNotB (bvOrB (bvTB a i) (bvTB b i))) yes) (bvTB c i)) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wn0_bit (bvTB a i) (bvTB b i) (bvTB c i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def mo_wn1T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvAndB (bvNotB (bvAndB (bvNotB b0) (bvOrB b1 b2))) yes) (bvOrB b0 (bvNotB (bvOrB b1 b2)))
+theorem mo_wn1_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn1T b0x b1x b2x)))) := decide
+theorem mo_wn1_bit (b0 b1 b2 : Bit) : Eq Bit (bvAndB (bvNotB (bvAndB (bvNotB b0) (bvOrB b1 b2))) yes) (bvOrB b0 (bvNotB (bvOrB b1 b2))) := bv_beq_sound (bvAndB (bvNotB (bvAndB (bvNotB b0) (bvOrB b1 b2))) yes) (bvOrB b0 (bvNotB (bvOrB b1 b2))) (bv_all1 (fun (b2x : Bit) => mo_wn1T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn1T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn1T b0x b1x b2x))) mo_wn1_dec b0) b1) b2)
+theorem mo_wn1 (n c a b : Nat) : Eq Nat (bvAnd n (bvNot n (bvAnd n (bvNot n c) (bvOr n a b))) (bvOnes n)) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvAnd n (bvNot n (bvAnd n (bvNot n c) (bvOr n a b))) (bvOnes n)) (bvOr n c (bvNot n (bvOr n a b))) (bv_and_ok n (bvNot n (bvAnd n (bvNot n c) (bvOr n a b))) (bvOnes n)) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvAnd n (bvNot n (bvAnd n (bvNot n c) (bvOr n a b))) (bvOnes n)) i) (bvAndB (bvNotB (bvAndB (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i)))) yes) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvAndB n (bvNot n (bvAnd n (bvNot n c) (bvOr n a b))) (bvOnes n) i hi (bvNotB (bvAndB (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i)))) yes (bv_mnot n (bvAnd n (bvNot n c) (bvOr n a b)) i hi (bvAndB (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i))) (bv_m2 bvAndB n (bvNot n c) (bvOr n a b) i hi (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i)) (bv_mnot n c i hi (bvTB c i) (eq_refl (bvTB c i))) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi))
+      (@eq_trans Bit (bvAndB (bvNotB (bvAndB (bvNotB (bvTB c i)) (bvOrB (bvTB a i) (bvTB b i)))) yes) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wn1_bit (bvTB c i) (bvTB a i) (bvTB b i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def mo_wn2T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvOrB (bvAndB (bvNotB b0) (bvAndB (bvNotB b1) yes)) b2) (bvOrB b2 (bvNotB (bvOrB b1 b0)))
+theorem mo_wn2_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn2T b0x b1x b2x)))) := decide
+theorem mo_wn2_bit (b0 b1 b2 : Bit) : Eq Bit (bvOrB (bvAndB (bvNotB b0) (bvAndB (bvNotB b1) yes)) b2) (bvOrB b2 (bvNotB (bvOrB b1 b0))) := bv_beq_sound (bvOrB (bvAndB (bvNotB b0) (bvAndB (bvNotB b1) yes)) b2) (bvOrB b2 (bvNotB (bvOrB b1 b0))) (bv_all1 (fun (b2x : Bit) => mo_wn2T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn2T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn2T b0x b1x b2x))) mo_wn2_dec b0) b1) b2)
+theorem mo_wn2 (n b a c : Nat) : Eq Nat (bvOr n (bvAnd n (bvNot n b) (bvAnd n (bvNot n a) (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvOr n (bvAnd n (bvNot n b) (bvAnd n (bvNot n a) (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) (bv_or_ok n (bvAnd n (bvNot n b) (bvAnd n (bvNot n a) (bvOnes n))) c) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvOr n (bvAnd n (bvNot n b) (bvAnd n (bvNot n a) (bvOnes n))) c) i) (bvOrB (bvAndB (bvNotB (bvTB b i)) (bvAndB (bvNotB (bvTB a i)) yes)) (bvTB c i)) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvOrB n (bvAnd n (bvNot n b) (bvAnd n (bvNot n a) (bvOnes n))) c i hi (bvAndB (bvNotB (bvTB b i)) (bvAndB (bvNotB (bvTB a i)) yes)) (bvTB c i) (bv_m2 bvAndB n (bvNot n b) (bvAnd n (bvNot n a) (bvOnes n)) i hi (bvNotB (bvTB b i)) (bvAndB (bvNotB (bvTB a i)) yes) (bv_mnot n b i hi (bvTB b i) (eq_refl (bvTB b i))) (bv_m2 bvAndB n (bvNot n a) (bvOnes n) i hi (bvNotB (bvTB a i)) yes (bv_mnot n a i hi (bvTB a i) (eq_refl (bvTB a i))) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi))) (eq_refl (bvTB c i)))
+      (@eq_trans Bit (bvOrB (bvAndB (bvNotB (bvTB b i)) (bvAndB (bvNotB (bvTB a i)) yes)) (bvTB c i)) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wn2_bit (bvTB b i) (bvTB a i) (bvTB c i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def mo_wn3T : Bit -> Bit -> Bit -> Bit := fun (b0 b1 b2 : Bit) => bvBeq (bvOrB (bvAndB (bvNotB b0) (bvAndB (bvNotB b1) yes)) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1)))
+theorem mo_wn3_dec : Holds (bvAll1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn3T b0x b1x b2x)))) := decide
+theorem mo_wn3_bit (b0 b1 b2 : Bit) : Eq Bit (bvOrB (bvAndB (bvNotB b0) (bvAndB (bvNotB b1) yes)) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) := bv_beq_sound (bvOrB (bvAndB (bvNotB b0) (bvAndB (bvNotB b1) yes)) b2) (bvOrB b2 (bvNotB (bvOrB b0 b1))) (bv_all1 (fun (b2x : Bit) => mo_wn3T b0 b1 b2x) (bv_all1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn3T b0 b1x b2x)) (bv_all1 (fun (b0x : Bit) => bvAll1 (fun (b1x : Bit) => bvAll1 (fun (b2x : Bit) => mo_wn3T b0x b1x b2x))) mo_wn3_dec b0) b1) b2)
+theorem mo_wn3 (n a b c : Nat) : Eq Nat (bvOr n (bvAnd n (bvNot n a) (bvAnd n (bvNot n b) (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) :=
+  bv_ext n (bvOr n (bvAnd n (bvNot n a) (bvAnd n (bvNot n b) (bvOnes n))) c) (bvOr n c (bvNot n (bvOr n a b))) (bv_or_ok n (bvAnd n (bvNot n a) (bvAnd n (bvNot n b) (bvOnes n))) c) (bv_or_ok n c (bvNot n (bvOr n a b))) (fun (i : Nat) (hi : Lt i n) =>
+    @eq_trans Bit (bvTB (bvOr n (bvAnd n (bvNot n a) (bvAnd n (bvNot n b) (bvOnes n))) c) i) (bvOrB (bvAndB (bvNotB (bvTB a i)) (bvAndB (bvNotB (bvTB b i)) yes)) (bvTB c i)) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bv_m2 bvOrB n (bvAnd n (bvNot n a) (bvAnd n (bvNot n b) (bvOnes n))) c i hi (bvAndB (bvNotB (bvTB a i)) (bvAndB (bvNotB (bvTB b i)) yes)) (bvTB c i) (bv_m2 bvAndB n (bvNot n a) (bvAnd n (bvNot n b) (bvOnes n)) i hi (bvNotB (bvTB a i)) (bvAndB (bvNotB (bvTB b i)) yes) (bv_mnot n a i hi (bvTB a i) (eq_refl (bvTB a i))) (bv_m2 bvAndB n (bvNot n b) (bvOnes n) i hi (bvNotB (bvTB b i)) yes (bv_mnot n b i hi (bvTB b i) (eq_refl (bvTB b i))) (bv_map2_tb (fun (a2 b2 : Bit) => yes) n i zero zero hi))) (eq_refl (bvTB c i)))
+      (@eq_trans Bit (bvOrB (bvAndB (bvNotB (bvTB a i)) (bvAndB (bvNotB (bvTB b i)) yes)) (bvTB c i)) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (mo_wn3_bit (bvTB a i) (bvTB b i) (bvTB c i)) (@eq_symm Bit (bvTB (bvOr n c (bvNot n (bvOr n a b))) i) (bvOrB (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i)))) (bv_m2 bvOrB n c (bvNot n (bvOr n a b)) i hi (bvTB c i) (bvNotB (bvOrB (bvTB a i) (bvTB b i))) (eq_refl (bvTB c i)) (bv_mnot n (bvOr n a b) i hi (bvOrB (bvTB a i) (bvTB b i)) (bv_m2 bvOrB n a b i hi (bvTB a i) (bvTB b i) (eq_refl (bvTB a i)) (eq_refl (bvTB b i))))))))
+def moInv : Nat -> Nat -> Nat -> Nat := fun (n op x : Nat) => moGate n op x (bvOnes n)
+def MoW : Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (n op a b c : Nat) =>
+  And (Eq Nat (moGate n one (moInv n op (moGate n one a b)) c) (moSpec n a b c))
+  (And (Eq Nat (moInv n op (moGate n three c (moGate n one a b))) (moSpec n a b c))
+  (And (Eq Nat (moGate n one (moGate n three b (moInv n op a)) c) (moSpec n a b c))
+       (Eq Nat (moGate n one (moGate n three a (moInv n op b)) c) (moSpec n a b c))))
+theorem mo_wit_x (n a b c : Nat) : MoW n two a b c :=
+  @and_intro (Eq Nat (moGate n one (moInv n two (moGate n one a b)) c) (moSpec n a b c))
+    (And (Eq Nat (moInv n two (moGate n three c (moGate n one a b))) (moSpec n a b c))
+      (And (Eq Nat (moGate n one (moGate n three b (moInv n two a)) c) (moSpec n a b c)) (Eq Nat (moGate n one (moGate n three a (moInv n two b)) c) (moSpec n a b c))))
+    (mo_wx0 n a b c)
+    (@and_intro (Eq Nat (moInv n two (moGate n three c (moGate n one a b))) (moSpec n a b c))
+      (And (Eq Nat (moGate n one (moGate n three b (moInv n two a)) c) (moSpec n a b c)) (Eq Nat (moGate n one (moGate n three a (moInv n two b)) c) (moSpec n a b c)))
+      (mo_wx1 n c a b)
+      (@and_intro (Eq Nat (moGate n one (moGate n three b (moInv n two a)) c) (moSpec n a b c)) (Eq Nat (moGate n one (moGate n three a (moInv n two b)) c) (moSpec n a b c))
+        (mo_wx2 n b a c) (mo_wx3 n a b c)))
+theorem mo_wit_n (n a b c : Nat) : MoW n three a b c :=
+  @and_intro (Eq Nat (moGate n one (moInv n three (moGate n one a b)) c) (moSpec n a b c))
+    (And (Eq Nat (moInv n three (moGate n three c (moGate n one a b))) (moSpec n a b c))
+      (And (Eq Nat (moGate n one (moGate n three b (moInv n three a)) c) (moSpec n a b c)) (Eq Nat (moGate n one (moGate n three a (moInv n three b)) c) (moSpec n a b c))))
+    (mo_wn0 n a b c)
+    (@and_intro (Eq Nat (moInv n three (moGate n three c (moGate n one a b))) (moSpec n a b c))
+      (And (Eq Nat (moGate n one (moGate n three b (moInv n three a)) c) (moSpec n a b c)) (Eq Nat (moGate n one (moGate n three a (moInv n three b)) c) (moSpec n a b c)))
+      (mo_wn1 n c a b)
+      (@and_intro (Eq Nat (moGate n one (moGate n three b (moInv n three a)) c) (moSpec n a b c)) (Eq Nat (moGate n one (moGate n three a (moInv n three b)) c) (moSpec n a b c))
+        (mo_wn2 n b a c) (mo_wn3 n a b c)))
+def moW256 : Nat := mul bvW64 four
+theorem witnesses (a b c op : Nat) (h : Or (Eq Nat op two) (Eq Nat op three)) : MoW moW256 op a b c :=
+  h (MoW moW256 op a b c)
+    (fun (e : Eq Nat op two) => @eq_subst Nat two op (fun (z : Nat) => MoW moW256 z a b c) (@eq_symm Nat op two e) (mo_wit_x moW256 a b c))
+    (fun (e : Eq Nat op three) => @eq_subst Nat three op (fun (z : Nat) => MoW moW256 z a b c) (@eq_symm Nat op three e) (mo_wit_n moW256 a b c))
+
+# Concrete instance at width 4: a, b, c = 5, 3, 6.
+def moFive : Nat := add four one
+def moSix : Nat := add four two
+theorem mo_ex : Eq Nat (moGate four one (moInv four two (moGate four one moFive three)) moSix) (moSpec four moFive three moSix) :=
+  eq_refl (moSpec four moFive three moSix)
