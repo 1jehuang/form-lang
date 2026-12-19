@@ -42,19 +42,20 @@ class RVBytes(unittest.TestCase):
         self.env = dict(os.environ, TMPDIR=tmp.name)
         self.rows, self.obj = self.d/'leaf.rows', self.d/'leaf.elf'
 
-    def emit(self, src, *, unverified=False):
+    def emit(self, src, *, unverified=False, positive=True):
         flags = ['--unverified'] if unverified else []
         for kind, path in [('form', self.rows), ('elf', self.obj)]:
             subprocess.run(['./form', *flags, '--kind', kind, src, path], check=True,
                            stdout=subprocess.DEVNULL, timeout=60, env=self.env)
         self.wire, self.elf = self.rows.read_bytes(), self.obj.read_bytes()
-        self.check(None)
+        if positive:
+            self.check(None)
 
     def check(self, error=PROOF, *, wire=None, elf=None, machine=MACHINE):
         self.rows.write_bytes(self.wire if wire is None else wire)
         self.obj.write_bytes(self.elf if elf is None else elf)
         p = subprocess.run(['bash', machine/'check.sh', './form', 'rv64', self.rows, self.obj],
-                           capture_output=True, text=True, timeout=60, env=self.env)
+                           capture_output=True, text=True, timeout=180, env=self.env)
         if error is None:
             expected = f'Form: checked scalar RV64, {len(self.wire)//32} rows\n'
             self.assertEqual((p.returncode, p.stdout, p.stderr), (0, expected, ''))
@@ -62,6 +63,78 @@ class RVBytes(unittest.TestCase):
             self.assertEqual((p.returncode, p.stdout), (1, ''), p.stderr)
             self.assertEqual(p.stderr.partition('\n')[0], error)
         return p.stderr
+
+    def test_startup(self):
+        for path in MACHINE.glob('*.form'):
+            shutil.copy(path, self.d)
+
+        def check(root):
+            return subprocess.run(['./form', '--check', root], env=self.env,
+                                  capture_output=True, text=True, timeout=120)
+
+        cases = {
+            'RvEntryCsr': [('write op lo hi x h', 'write op hi lo x h', 'rbProgram')],
+            'RvEntryBits': [('rvOrd5 b1f b00', 'rvOrd5 b1e b00', 'rbMakePmpCfg')],
+            'RvEntryZero': [('rvI b13 b00 d b00 b00 b00', 'rvI b13 b00 d b00 b01 b00', 'rbWzOne')],
+            'RvEntryReturn': [
+                ('(rvLit W M R e xZero) epc)', 'tp epc)', 'rbHandoffChecked'),
+                ('(rvLit W M R e xZero) epc)', '(rvLit W M R e xZero) gp)', 'rbHandoffChecked'),
+            ],
+        }
+        for module, mutations in cases.items():
+            root = self.d/(module+'.form')
+            source = root.read_text()
+            good = check(root)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            for old, new, theorem in mutations:
+                with self.subTest(module=module, replacement=new):
+                    self.assertEqual(source.count(old), 1)
+                    try:
+                        root.write_text(source.replace(old, new))
+                        bad = check(root)
+                    finally:
+                        root.write_text(source)
+                    self.assertEqual(bad.returncode, 1, bad.stderr)
+                    self.assertEqual(bad.stderr.strip(), f'declaration {theorem} failed type checking')
+
+    def snapshot(self):
+        root = self.d/MACHINE
+        root.mkdir(parents=True)
+        for pattern in ('*.form', '*.awk', 'check.sh'):
+            for path in MACHINE.glob(pattern):
+                shutil.copy(path, root)
+        (self.d/'bootstrap').mkdir()
+        shutil.copy('bootstrap/host.txt', self.d/'bootstrap')
+        return root
+
+    def test_entry_link(self):
+        self.emit('FormLang/KernelReset.form', positive=False)
+        root = self.snapshot()
+        # Change the quote *after* the trusted envelope check, so neither
+        # the template pin nor a short file can account for rejection.
+        quote = root/'RvQuote.awk'
+        original = quote.read_text()
+        for offset, theorem in ((24, 'headerLinked'), (4096+239, 'entryLinked')):
+            with self.subTest(offset=offset):
+                before = '    rvEntry()'
+                self.assertEqual(original.count(before), 2)
+                quote.write_text(original.replace(before, f'    E[{offset}]++; rvEntry()'))
+                self.assertIn(f'declaration {theorem} failed type checking', self.check(machine=root))
+        quote.write_text(original.replace('theorem payloadStarted', 'theorem omitted'))
+        self.check('incomplete RV64 proof: payloadStarted', machine=root)
+        quote.write_text(original)
+        boot = root/'RvFromReset.form'
+        boot.write_text(boot.read_text().replace('theorem rbFromReset', 'theorem omitted'))
+        self.check('incomplete RV64 proof: rbFromReset', machine=root)
+
+        # An invalid second member must not release even the first report.
+        other = self.d/'second.elf'
+        other.write_bytes(flip(self.elf, 4096))
+        result = subprocess.run(['bash', MACHINE/'check.sh', './form', 'rv64', self.rows,
+                                 self.obj, self.rows, other], capture_output=True,
+                                text=True, timeout=120, env=self.env)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, '', INPUT+'scalar ELF mismatch at word 1024\n'))
 
     def test_reset(self):
         self.emit('FormLang/KernelReset.form')
@@ -99,13 +172,7 @@ class RVBytes(unittest.TestCase):
                 self.check(elf=flip(self.elf, offset+3, 128))  # displacement sign
 
         # Change only the decoder's SFENCE.VMA encoding, not its proof.
-        root = self.d/MACHINE
-        root.mkdir(parents=True)
-        for pattern in ('*.form', '*.awk', 'check.sh'):
-            for path in MACHINE.glob(pattern):
-                shutil.copy(path, root)
-        (self.d/'bootstrap').mkdir()
-        shutil.copy('bootstrap/host.txt', self.d/'bootstrap')
+        root = self.snapshot()
         isa = root/'RvIsa.form'
         text = isa.read_text()
         rule = 'RVInsn (x4 b73 b00 b00 b12) rvDo_fence'

@@ -302,7 +302,7 @@ serialized ISA against the payload in **that file**. These are additional
 target checks, not code executed by the x86-64 supervisor. For one example:
 
 ```sh
-./form --check scripts/kernel/machine/RvParts.form
+./form --check scripts/kernel/machine/RvFromReset.form
 d=$(mktemp -d)
 ./form --kind form FormLang/KernelReset.form "$d/reset.rows"
 ./form --kind elf FormLang/KernelReset.form "$d/reset.elf"
@@ -336,13 +336,44 @@ python3 -B scripts/kernel/test_rv_bytes.py -v
   the eight SD locations from protected code. [Prefix progress](../scripts/kernel/machine/RvProgress.form)
   gives at least one four-byte word per source visit, not a cycle estimate.
 
-The trusted reader checks the file envelope, including entry and trap bytes
-against the pinned compiler resource. The Form execution theorem concerns
-**the scalar payload** up to, not through, the terminal ECALL. It assumes the
-specified 64-bit register, memory, arithmetic and address operations and
-successful accesses. It does not verify the loader's execution, privileged
-setup, external memory ordering, vector instructions, or all source safety
-conditions. It does not convert an unverified fixture into verified source.
+### From the RV64 ELF entry to the payload
+
+[rbFromReset](../scripts/kernel/machine/RvFromReset.form) starts at the
+ELF entry, not with a preinitialized scalar machine. For every guarded
+source prefix that works with the visible registers zero, it constructs
+a machine path from **arbitrary incoming register values**. The trace is
+the actual 240-byte entry followed by that prefix's retired instructions.
+There is no supplied reset execution or replacement RAM at the boundary.
+
+* [The ELF header](../scripts/kernel/machine/RvEntryHeader.form) fixes a
+  single load segment at file offset 4,096, entry and load address
+  `0x80000000`, and the file and memory sizes. The checked segment length is
+  16,384 plus the payload bytes. The reader bounds the sizes before the
+  32-bit addition. The vector and payload addresses are entry plus 2,048
+  and 16,384 respectively.
+* [RV64 entry](../scripts/kernel/machine/RvStartup.form) fetches and
+  executes the 60 words. It derives the values passed to the seven CSR
+  operations on MTVEC, PMPADDR0, PMPCFG0, SATP, MSTATUS and MEPC, sets
+  x3, clears x5–x31, samples MINSTRET into MSCRATCH, clears x4 and takes
+  MRET to `0x80004000`. [Readback](../scripts/kernel/machine/RvClearRead.form)
+  establishes the zero bank from register read-after-write and preservation
+  of zero under other zero writes. The counter value is not a timing claim.
+* [The linker](../scripts/kernel/machine/RvCold.form) uses that bank and
+  the same RAM for the payload. The [quote](../scripts/kernel/machine/RvQuote.awk)
+  checks the actual header, entry and payload. Both the single-range and
+  split-range roots require the checked reset law for those bytes. The
+  [publisher](../scripts/kernel/machine/check.sh) checks this universal
+  proof once per batch, with the same proof modules as the per-file roots,
+  and emits no acceptance report if any member or proof stage fails.
+
+The trusted reader still checks the envelope, including the trap bytes
+and page tables against the compiler layout. Assume successful ELF loading,
+64-bit arithmetic and register laws, permitted CSR effects and MRET,
+compatible translations, the stated data base, successful accesses and no
+interference. The theorem stops at or before ECALL. It does not prove trap
+service, page-walk behavior, external memory ordering, vector execution or
+that every source program respects the guards. It does not turn an
+unverified fixture into verified source.
 
 ## Legacy reference checks
 

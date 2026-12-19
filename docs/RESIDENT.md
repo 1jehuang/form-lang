@@ -98,8 +98,10 @@ It checks generated instructions in the supervisor and each Linux tool
 against the same build's source, and checks the entry, service and descriptor
 bytes separately. It also builds and checks the four [scalar resident
 objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
-[scalar RV64 payloads](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
-forms part of the supervisor text. For each resident object, Form checks
+[scalar RV64 images](MACHINE-PROOFS.md#native-scalar-rv64). Neither set
+forms part of the supervisor text. On RV64, Form handles the 60 reset words
+through MRET and guarded payload execution from the resulting zeroed bank.
+For each resident object, Form checks
 the original virtual registers through register allocation, entry pushes,
 spills and the return to the caller under the documented ABI, memory and
 source-path conditions. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)

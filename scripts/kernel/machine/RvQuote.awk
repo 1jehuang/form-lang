@@ -138,6 +138,22 @@ function joinRanges(first,    mid,name,rest,span) {
     }
     return name
 }
+# The envelope check is not the proof. Bind the ELF header, its two
+# sizes, the entry PC and every instruction up to MRET in Form too.
+function rvBytes(p,n) {
+    if (n <= 64) return tape(E,p,n)
+    return "(xJoin " tape(E,p,64) " " rvBytes(p+64,n-64) ")"
+}
+function rvEntry(    bytes,size) {
+    bytes = en - origin
+    size = en - 4096
+    print "import RvBootContract" > root
+    print "import RvEntryHeader" > root
+    print "theorem headerLinked : RBHeader " rvBytes(0,120) " " le(size) " " le(bytes) " :=" > root
+    print "  rbHeaderChecked" oqDigits(bytes,4) > root
+    print "def fileEntry : XTape := " rvBytes(4096,240) > root
+    print "theorem entryLinked (proved : RBLink rbResetWord rbEntry) : RBLink rbResetWord fileEntry := proved" > root
+}
 FILENAME == ARGV[1] { for (f = 1; f <= NF; f++) S[sn++] = $f+0; next }
 FILENAME == ARGV[2] { for (f = 1; f <= NF; f++) E[en++] = $f+0; next }
 END {
@@ -184,13 +200,20 @@ END {
     root = out "/Payload.form"
     if (last == rows) {
         print "import Range0" > root
+        rvEntry()
         print "theorem payloadLinked : RVChecked certN wire0 (xJoin text0 " tape(E,stop,4) ") :=" > root
         print "  fun (accept : RVLinkLaw) => accept certLab certN wire0 text0 book0 " low(rows) " rvFirst part0" > root
+        data = "certN wire0 (xJoin text0 " tape(E,stop,4) ")"
+        print "theorem payloadStarted (start : RBLink rbResetWord rbEntry) (accept : RVLinkLaw) : RBArtifact rbResetWord fileEntry " data " :=" > root
+        print "  entryLinked start " data " (payloadLinked accept)" > root
     } else {
         print "import Layout" > root
+        rvEntry()
         joinRanges(0)
         print "theorem payloadLinked : RVComplete certN " tape(E,stop,4) " group0 :=" > root
         print "  rvClose certLab certN group0 " low(rows) " rvFirst ready0" > root
+        print "theorem payloadStarted (start : RBLink rbResetWord rbEntry) : RBRanges rbResetWord fileEntry certN " tape(E,stop,4) " group0 :=" > root
+        print "  rbJoin rbResetWord fileEntry (entryLinked start) certLab certN group0 " low(rows) " rvFirst ready0" > root
         for (i=0; i<rows; i=cut[i]) print i, cut[i]
     }
     close(root)
