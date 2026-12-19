@@ -1,0 +1,41 @@
+import X64EncD
+
+# Per-constructor decoding of the encoder output.
+theorem r16_nz : R16 nz := eq_refl no
+theorem neq_yes (a b : N) (h : NEq a b) : Eq Bit (neq a b) yes := same_eq (neq a b) yes (neq_complete a b h)
+theorem n2_yes (a b c d : N) (h1 : NEq a c) (h2 : NEq b d) : Eq Bit (n2 a b c d) yes :=
+  @eq_subst Bit yes (neq a c) (fun (z : Bit) => Eq Bit (andB z (neq b d)) yes) (@eq_symm Bit (neq a c) yes (neq_yes a c h1))
+    (neq_yes b d h2)
+
+# rr w op reg rm with reg, rm < 16, after the REX rewrite.
+def rrT : Bytes -> N -> N -> Bytes -> Bytes := fun (op : Bytes) (reg rm : N) (rest : Bytes) => bsapp (bsapp op (bsone (modrm (n1 (n1 nz)) reg rm))) rest
+theorem rr_canon (op : Bytes) (reg rm : N) (hr : R16 reg) (hm : R16 rm) (rest : Bytes) :
+    Eq Bytes (bsapp (rr (n1 nz) op reg rm) rest) (bscons (rexB (n1 nz) (hiB reg) (hiB nz) (hiB rm)) (rrT op reg rm rest)) :=
+  @eq_congr N Bytes (rex (n1 nz) reg nz rm) (rexB (n1 nz) (hiB reg) (hiB nz) (hiB rm)) (fun (z : N) => bscons z (rrT op reg rm rest))
+    (rex_canon (n1 nz) (n1 nz) reg nz rm (eq_refl (val (n1 nz))) hr r16_nz hm)
+
+def movRres : N -> N -> DR := fun (rd rs : N) => drsome (xmovR (ext (hiB rd) (lowK three rd)) (ext (hiB rs) (lowK three rs))) three
+theorem ed_movR_eq (rd rs : N) (hd : R16 rd) (hs : R16 rs) (rest : Bytes) :
+    Eq DR (dec (bsapp (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd) rest)) (movRres rd rs) :=
+  @eq_subst Bytes (bscons (rexB (n1 nz) (hiB rs) (hiB nz) (hiB rd)) (rrT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd rest))
+    (bsapp (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd) rest)
+    (fun (z : Bytes) => Eq DR (dec z) (movRres rd rs))
+    (@eq_symm Bytes (bsapp (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd) rest)
+      (bscons (rexB (n1 nz) (hiB rs) (hiB nz) (hiB rd)) (rrT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd rest))
+      (rr_canon (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd hs hd rest))
+    (@eq_trans DR (dec (bscons (rexB (n1 nz) (hiB rs) (hiB nz) (hiB rd)) (rrT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd rest)))
+      (addLen one (dBody no (n1 nz) (hiB rs) (n0 nz) (hiB rd) yes (rrT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd rest)))
+      (movRres rd rs)
+      (dec_rexB yes (low (shrK three rs)) no (low (shrK three rd)) (rrT (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd rest))
+      (@eq_subst MR (mrsome (ext (hiB rs) (lowK three rs)) (oreg (ext (hiB rd) (lowK three rd))) one)
+        (dModrm (hiB rs) (n0 nz) (hiB rd) (bscons (modrm (n1 (n1 nz)) rs rd) rest))
+        (fun (m : MR) => Eq DR (addLen one (dRM (n1 nz) yes (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) m)) (movRres rd rs))
+        (@eq_symm MR (dModrm (hiB rs) (n0 nz) (hiB rd) (bscons (modrm (n1 (n1 nz)) rs rd) rest)) (mrsome (ext (hiB rs) (lowK three rs)) (oreg (ext (hiB rd) (lowK three rd))) one)
+          (dModrm_reg (hiB rs) (n0 nz) (hiB rd) rs rd rest))
+        (eq_refl (movRres rd rs))))
+theorem ed_movR (rd rs : N) (hd : R16 rd) (hs : R16 rs) (rest : Bytes) :
+    DecIs (dec (bsapp (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd) rest)) (xmovR rd rs) three :=
+  @eq_subst DR (movRres rd rs) (dec (bsapp (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd) rest))
+    (fun (d : DR) => DecIs d (xmovR rd rs) three)
+    (@eq_symm DR (dec (bsapp (rr (n1 nz) (bscons (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) bsnil) rs rd) rest)) (movRres rd rs) (ed_movR_eq rd rs hd hs rest))
+    (and_intro (n2_yes (ext (hiB rd) (lowK three rd)) (ext (hiB rs) (lowK three rs)) rd rs (ext_canon rd hd) (ext_canon rs hs)) (eq_refl three))
