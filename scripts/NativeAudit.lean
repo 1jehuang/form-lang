@@ -74,6 +74,13 @@ import FormLang.Stage2.SysReloc
 import FormLang.Stage2.Artifact
 import FormLang.Backend.Rv64ExecutionTranslator
 import FormLang.Sys.Release
+import FormLang.Backend.X64Fetched
+import FormLang.Machine.RVCold
+import FormLang.Machine.NaturalTrace
+import FormLang.Machine.VectorBoot
+import FormLang.Machine.PagedUser
+import FormLang.Machine.LiveHost
+import FormLang.Machine.ExecProof
 
 /-! Audit every declaration in the imported FormLang modules, including private
 helpers. This checks axiom dependencies, not the scope of a theorem's statement. -/
@@ -284,3 +291,36 @@ example {j w d e prog x final k logs pre ev snap file rs}
 #print axioms FormLang.Stage2.ProofGate.Toolchain.Checked.failure
 #print axioms FormLang.Stage2.ProofGate.Toolchain.Outcome.consumed
 #print axioms FormLang.Stage2.ProofGate.Toolchain.end_to_end
+#print axioms FormLang.Machine.LiveHost.execute
+#print axioms FormLang.Backend.X64.Fetched.object_sysv
+#print axioms FormLang.Machine.Target.checked
+#print axioms FormLang.Machine.Target.rv64
+#print axioms FormLang.Machine.RVCold.rv64
+#print axioms FormLang.Machine.Target.sysv
+#print axioms FormLang.Machine.NaturalTrace.sysv
+#print axioms FormLang.Machine.VectorBoot.cold
+#print axioms FormLang.Machine.ExecUnits.source
+#print axioms FormLang.Machine.ExecGlobals.loaded
+#print axioms FormLang.Machine.ExecWindows.labels
+#print axioms FormLang.Machine.ExecLink.covered
+#print axioms FormLang.Machine.ExecLink.execution
+#print axioms FormLang.Machine.RowSite.Ordered.siteAt
+#print axioms FormLang.Machine.KernelOrder.rowAt
+#print axioms FormLang.Machine.Kernel.binding
+#print axioms FormLang.Machine.Kernel.Certified.covered
+#print axioms FormLang.Machine.Supervisor.fault
+#print axioms FormLang.Machine.Supervisor.step
+#print axioms FormLang.Machine.EndToEnd.execute
+#print axioms FormLang.Machine.EndToEnd.forever
+#print axioms FormLang.Machine.TraceObservation.user
+#print axioms FormLang.Machine.TraceObservation.divide
+#print axioms FormLang.Machine.Preflight.frontier
+#print axioms FormLang.Machine.Preflight.complete
+#print axioms FormLang.Machine.StackBound.paid
+#print axioms FormLang.Machine.Ranked.first
+#print axioms FormLang.Machine.Ranked.execution
+#print axioms FormLang.Machine.Running.checked
+#print axioms FormLang.Machine.Running.execution
+#print axioms FormLang.Machine.UserWalk.walk_iff
+#print axioms FormLang.Machine.PagedUser.fixed
+#print axioms FormLang.Machine.PagedUser.execution

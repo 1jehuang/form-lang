@@ -113,7 +113,8 @@ theorem Sent.resume (h : Sent w initial s ev x) (stack : Stack w)
   · intro p hp
     exact (effect.frame p hp.ram hp.deep).trans ((encode_frame _ _ _ _ hp.slot).trans (h.frame p hp))
 
-theorem Sent.action (h : Sent w initial s ev x) (ok : verify bs = true) (stack : Stack w)
+theorem Sent.action (h : Sent w initial s ev x) {stage : LinuxSeed.Stage}
+    (ok : stage.verify bs = true) (stack : Stack w)
     (site : Site bs ip) (cmd : Command ev) (allowed : service history ev)
     (reply : Bounded ev.before → Bounded ev.after) :
     ∃ u exit y post, Action bs w service history ev ip x u exit y post ∧

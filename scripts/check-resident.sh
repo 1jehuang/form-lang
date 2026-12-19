@@ -7,6 +7,11 @@ scripts/kernel/build.sh
 python3 -B -Werror scripts/kernel/test_linked.py -v
 lake build FormLang.Backend.X64KernelPrintMemory
 lake env lean --run scripts/kernel/PrintCheck.lean .lake/serverless/form-kernel.elf
+lake env lean --run scripts/kernel/UserVectors.lean
+lake env lean --run scripts/kernel/MachineFaults.lean scripts/kernel .lake/serverless/form-kernel.elf
+.lake/build/bin/machineRun scripts/kernel .lake/serverless/form-kernel.elf
+lake env lean --run scripts/kernel/ExecFixtures.lean scripts/kernel .lake/serverless
+lake env lean --run scripts/kernel/ExecMutants.lean scripts/kernel .lake/serverless
 python3 -B -Werror scripts/test-term-replay.py --ports
 python3 -B -Werror scripts/kernel/test_review.py -v
 python3 -B -Werror scripts/kernel/test_machine.py

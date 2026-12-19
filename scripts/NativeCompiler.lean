@@ -68,11 +68,20 @@ private def writeNative (dir : String) (ws : List Nat) : IO Unit := do
     let img := shell.extract 0 0x4000 ++ ⟨(words32 ws).toArray⟩
     IO.FS.writeBinFile s!"{dir}/payload.elf" (elf img)
 
+-- Match scripts/rv64_guest.py: explicit override, system install, then a local install.
+private def qemuCommand : IO String := do
+  if let some cmd ← IO.getEnv "QEMU" then
+    if !cmd.isEmpty then return cmd
+  let name := "qemu-system-riscv64"
+  for dir in System.SearchPath.parse ((← IO.getEnv "PATH").getD "") do
+    if ← (dir / name).pathExists then return name
+  if let some home ← IO.getEnv "HOME" then
+    let localPath := System.FilePath.mk home / ".local/qemu-rv/usr/bin" / name
+    if !home.isEmpty && (← localPath.pathExists) then return localPath.toString
+  throw (IO.userError s!"{name} not found; set QEMU to the executable path")
+
 private def qemuGate (dir : String) : IO Unit := do
-  let home ← IO.getEnv "HOME"
-  let qemu := (← IO.getEnv "QEMU").getD s!"{home.getD "/home/jeremy"}/.local/qemu-rv/usr/bin/qemu-system-riscv64"
-  unless (← System.FilePath.pathExists qemu) do
-    throw (IO.userError s!"QEMU missing at {qemu}, set QEMU to the executable path")
+  let qemu ← qemuCommand
   let out ← IO.Process.output {cmd := "timeout", args := #["20", qemu,
     "-M", "virt", "-bios", "none", "-nographic", "-icount", "shift=0",
     "-kernel", s!"{dir}/payload.elf"]}

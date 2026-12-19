@@ -14,30 +14,36 @@ open LinuxSeed
 open LinuxExec (State Block place ops returnIP)
 open Isa (Instr MSt)
 
-structure Installed (bs : Bytes) (id start : Nat) (code : List Instr) : Prop where
-  verified : verify bs = true
+/-- The code and its landing slots are checked against the selected stage's sources.
+The default keeps existing frozen-control proofs about the core only. -/
+structure Installed (bs : Bytes) (id start : Nat) (code : List Instr)
+    (stage : Stage := .core) : Prop where
+  verified : stage.verify bs = true
   host : 20 ≤ id
   module : ∃ b pre, decode bs = some b ∧ Embedded bs b pre ⟨id,code⟩ ∧ start = offset pre
 
-variable {bs : Bytes} {id start n : Nat} {w : Window} {initial x : State} {s t : MSt}
+variable {stage : Stage} {bs : Bytes} {id start n : Nat} {w : Window} {initial x : State} {s t : MSt}
   {code : List Instr} {pc dst : Int} {i : Instr} {service : Service} {history es : List Event}
 
-theorem installed (ok : verify bs = true) (host : 20 ≤ id) (get : extract bs id = some code) :
-    ∃ start, Installed bs id start code := by
+theorem installed_at (ok : stage.verify bs = true) (host : 20 ≤ id) (get : extract bs id = some code) :
+    ∃ start, Installed bs id start code stage := by
   obtain ⟨_,_,file⟩ := verify_iff.mp ok
   obtain ⟨pre,_,order⟩ := List.append_of_mem ((extract_exact file).mp get)
   exact ⟨_,ok,host,_,pre,file,embedded file order,rfl⟩
 
-theorem Installed.address (g : Installed bs id start code) :
+theorem installed (ok : verify bs = true) (host : 20 ≤ id) (get : extract bs id = some code) :
+    ∃ start, Installed bs id start code := installed_at (stage := .core) ok host get
+
+theorem Installed.address (g : Installed bs id start code stage) :
     LinuxSeed.address bs id = some (imageBase+start) := by
   obtain ⟨_,_,_,e,rfl⟩ := g.module
   exact e.address
 
-theorem Installed.ret (g : Installed bs id start code) : Block bs (place start code.length) [.ret] := by
+theorem Installed.ret (g : Installed bs id start code stage) : Block bs (place start code.length) [.ret] := by
   obtain ⟨_,_,_,e,rfl⟩ := g.module
   exact LinuxExec.return_block e
 
-theorem Installed.fetched (g : Installed bs id start code) (f : Isa.fetch code pc = some i) :
+theorem Installed.fetched (g : Installed bs id start code stage) (f : Isa.fetch code pc = some i) :
     supported i = true ∧ inRange pc.toNat code.length i = true ∧
     2560 ≤ place start pc ∧ place start pc < 6400000 ∧
     slice bs (place start pc) 40 = bytes (slot true (place start pc) i).words := by
@@ -59,7 +65,7 @@ private theorem bankOnly {ip j : Nat} (rel : Rel w initial s x)
   obtain ⟨y,run,post⟩ := h
   exact ⟨_,y,run,rel.follow post mem⟩
 
-theorem Installed.ordinary (g : Installed bs id start code) (f : Isa.fetch code pc = some i)
+theorem Installed.ordinary (g : Installed bs id start code stage) (f : Isa.fetch code pc = some i)
     (rel : Rel w initial s x) (ok : Ordinary true i s) :
     ∃ n, Reaches bs w initial (place start pc) x (place start (Isa.stepI i pc s).1)
       (Isa.stepI i pc s).2.1 n := by
@@ -117,7 +123,7 @@ private theorem next {ev : Event} (h : Fragment service history (ev :: es)) :
   cases h.dialogue with
   | cons allowed tail => exact ⟨allowed,cmd,reply,tail,cmds,replies⟩
 
-theorem Installed.trace (g : Installed bs id start code) (stack : Stack w)
+theorem Installed.trace (g : Installed bs id start code stage) (stack : Stack w)
     (path : Trace true code pc s dst t es) (rel : Rel w initial s x)
     (events : Fragment service history es) :
     ∃ z, Steps bs w service history (place start pc) x (place start dst) z es ∧ Rel w initial t z := by
@@ -141,7 +147,7 @@ theorem Installed.trace (g : Installed bs id start code) (stack : Stack w)
 
 /-- Execute the final outer RET after the last row. Neither stack word is
 replaced by a source PC. -/
-theorem Installed.finish (g : Installed bs id start code) (stack : Stack w)
+theorem Installed.finish (g : Installed bs id start code stage) (stack : Stack w)
     (entry : Entry w x) (rel : Rel w x s x) (path : Trace true code 0 s code.length t es)
     (contract : Contract service es) {out : NamedScalar.State n}
     (homes : n ≤ 26) (result : NamedScalar.view n t = out) :

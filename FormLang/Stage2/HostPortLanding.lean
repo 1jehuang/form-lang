@@ -30,7 +30,8 @@ inductive Landing (bs : Bytes) (ev : Event) : Nat → Prop where
 
 variable {bs : Bytes} {ev : Event} {exit : Nat}
 
-theorem Command.landing (cmd : Command ev) (ok : verify bs = true) : ∃ pc, Landing bs ev pc := by
+theorem Command.landing (cmd : Command ev) {stage : LinuxSeed.Stage}
+    (ok : stage.verify bs = true) : ∃ pc, Landing bs ev pc := by
   obtain ⟨lo,hi,width⟩ := cmd
   by_cases nested : 7 ≤ ev.command
   · obtain ⟨b,_,file⟩ := verify_iff.mp ok
@@ -65,7 +66,8 @@ private def exits : List Nat := [0x2c8,0x2a8,0x2ef,0x251,0x227,0x232,0x247,0x24d
 private theorem pinned : exits.all (fun pc => decide (0x100 ≤ pc ∧ pc < 0x100 + 624 ∧
     slice (bytes launcher) (pc-0x100) 1 = [195])) = true := by decide +kernel
 
-theorem Landing.block (land : Landing bs ev exit) (ok : verify bs = true) : Block bs exit [.ret] := by
+theorem Landing.block (land : Landing bs ev exit) {stage : LinuxSeed.Stage}
+    (ok : stage.verify bs = true) : Block bs exit [.ret] := by
   obtain ⟨_,_,file⟩ := verify_iff.mp ok
   have member : exit ∈ exits := by cases land <;> decide
   obtain ⟨lo,hi,pin⟩ := of_decide_eq_true (List.all_eq_true.mp pinned _ member)

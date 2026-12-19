@@ -9,11 +9,11 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](docs/RESIDENT.md#linux-applications) · [Design goals](https://jcode.sh/form-lang)
+[Download](https://github.com/1jehuang/form-lang/releases/tag/v0.4.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](docs/RESIDENT.md#linux-applications) · [Design goals](https://jcode.sh/form-lang)
 
 </div>
 
-Form is a systems programming language for writing low-level code and mathematical proofs together. Our goal is software that is correct by construction and as fast as the hardware allows.
+Form is an experimental, [source-available](#license) systems programming language for writing low-level code and mathematical proofs together. Our goal is software that is correct by construction and as fast as the hardware allows.
 
 **In Form, the abstraction is a proof.** You choose the registers, memory accesses and branches. Once you prove that [four instructions implement a snapshot](#what-does-a-snapshot-cost) in a memory model, you can reason about snapshots instead of registers. That abstraction adds no instructions to the program.
 
@@ -38,9 +38,21 @@ Ordinary builds check the proofs you supply. **They do not grant release approva
 
 ## Quickstart
 
-This private checkout builds an unpublished **Form 0.5.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). Try `./form --check examples/dialogue.form` to check a proof about a [branching protocol indexed by its start and end states](docs/FORM-LANGUAGE.md#indexed-church-data).
+This private checkout builds an unpublished **Form 0.5.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). Try `./form --check examples/dialogue.form` to check a proof about a [branching protocol indexed by its start and end states](docs/FORM-LANGUAGE.md#indexed-church-data). The published kit below has the same proof requirement but not the new proof syntax or `--base arg3`. Its compiler digest differs from this checkout.
 
-The private release `v0.4.0` has the same proof requirement but lacks `--base arg3` and the new proof syntax. Its compiler digest differs from this checkout. On **Linux x86-64**, use a trusted checkout or the private 0.4.0 development kit and `SHA256SUMS`. For the kit, run `sha256sum -c SHA256SUMS` beside the archive before unpacking. From the unpacked directory or a trusted checkout, run `./form --version`. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+On **Linux x86-64**, the compiler runs directly from the development kit or a trusted checkout. You don’t need Lean, Python or a system compiler to check your first proof.
+
+**Development kit:** Download the [Form 0.4.0 archive](https://github.com/1jehuang/form-lang/releases/download/v0.4.0/form-0.4.0-linux-x86_64.tar.gz) and [SHA256SUMS](https://github.com/1jehuang/form-lang/releases/download/v0.4.0/SHA256SUMS) into a fresh directory. Verify the checksum before unpacking:
+
+```sh
+sha256sum -c SHA256SUMS && tar -xzf form-0.4.0-linux-x86_64.tar.gz
+cd form-linux-x86_64
+./form --version
+```
+
+**Full checkout:** For Form Kernel and the Lean reference proofs, use this repository instead. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+
+### Check a proof
 
 Here’s a program and a proof about it:
 
@@ -61,7 +73,7 @@ The [full example](examples/image.form) adds a second theorem, `exact_row`, that
 
 ### Do the proofs change the binary?
 
-Build a **bare-metal RV64** executable, then remove both proofs. The plain source would be rejected by default. For this comparison alone, `--unverified` allows the missing proof link. `--reference` requires the two files to match byte for byte.
+Build a **bare-metal RV64** executable, then remove both proofs. The plain source would be rejected by default. For this comparison alone, `--unverified` allows the missing proof link and skips the RV64 translation check. `--reference` requires the two files to match byte for byte.
 
 ```sh
 work=$(mktemp -d)
@@ -138,7 +150,7 @@ The [caller proof](FormLang/SnapshotCaller.form) treats the original four instru
 
 ## Run Linux programs in Form Kernel
 
-[Form Kernel](docs/RESIDENT.md#linux-applications) runs unmodified x86-64 Linux programs in a disposable VM. Build it from Form with GNU binutils on Linux, using KVM or QEMU TCG. No Lean installation is needed.
+[Form Kernel](docs/RESIDENT.md#linux-applications) runs unmodified x86-64 Linux programs in a disposable VM. Build it from the **full checkout** with GNU binutils on Linux, using KVM or QEMU TCG. No Lean installation is needed.
 
 ```sh
 scripts/kernel/build.sh form-kernel
@@ -166,6 +178,14 @@ PATH='' "$d/build/form3" --audit
 
 Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
-Form is experimental and [source-available](LICENSE). [Release certification](docs/RUNTIME-RELEASE.md) is separate from proof checking.
+## Contributing
+
+See [Contributing](CONTRIBUTING.md) for the checks to run and what to include in a pull request. Please [report security concerns privately](SECURITY.md).
+
+## License
+
+Form is source-available under the [FormLang Community License 1.0](LICENSE). Evaluation, learning, research, development and testing outside production are permitted regardless of valuation. Production use has eligibility requirements, including a US$200 million valuation threshold that also applies to controlling parents. See the license for the full terms.
+
+[Release certification](docs/RUNTIME-RELEASE.md) is separate from proof checking and licensing.
 
 [Examples](examples/) · [CLI and kit](docs/FORM-HOST.md) · [Lean reference](docs/LEAN-REFERENCE.md) · [Form Kernel](docs/RESIDENT.md) · [Paired demo](docs/SERVERLESS.md) · [Roadmap](docs/COMPLETION.md)

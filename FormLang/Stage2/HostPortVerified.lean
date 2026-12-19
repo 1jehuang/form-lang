@@ -30,7 +30,7 @@ view. All scratch register and addition bounds are obtained from lowering
 and the mapped initial state, using boundedness of each actual response. -/
 theorem verified_named_of_mapped {p : NamedControl.Program} {src : NamedParse.Bytes}
     {out : NamedScalar.State p.names.length}
-    (ok : verify bs = true) (host : 20 ≤ id)
+    {stage : LinuxSeed.Stage} (ok : stage.verify bs = true) (host : 20 ≤ id)
     (source : NamedControl.Admitted src p ∧ extract bs id = some p.code)
     (stack : Stack w) (entry : Entry w x) (ram : Mapped w x.mem h)
     (path : SafePath p.body p.body ⟨(NamedScalar.view p.names.length (view w x)).regs,h⟩ [] out es)
@@ -42,7 +42,7 @@ theorem verified_named_of_mapped {p : NamedControl.Program} {src : NamedParse.By
   change SafePath p.body p.body (NamedScalar.view p.names.length s) [] out es at path
   have homes := source.1.valid.homes
   obtain ⟨t,trace,result⟩ := path.lower source.1.lowered (rel.fits homes) contract.replies
-  obtain ⟨start,g⟩ := installed ok host source.2
+  obtain ⟨start,g⟩ := installed_at ok host source.2
   obtain ⟨y,run,last⟩ := g.finish stack entry rel trace contract homes result
   exact ⟨start,y,g.address,run,last⟩
 

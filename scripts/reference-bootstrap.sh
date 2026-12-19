@@ -62,6 +62,7 @@ if $reference; then
   mapfile -t evidence < <(sed -n 's/^import \(FormLang\..*\)/\1/p' scripts/NativeAudit.lean)
   lake build "${evidence[@]}"
   lake env lean scripts/NativeAudit.lean
+  python3 scripts/test-machine-code.py
   # Independent replays use the just-audited source, proof and receipt modules.
   python3 scripts/test-term-replay.py
   python3 scripts/test-logic-replay.py
