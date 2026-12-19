@@ -5,7 +5,7 @@ import FormLang.Runtime
 
 /-! One complete SysV leaf for the Myers vertical update. Inputs YMM0..2 =
 (A = ~PH, B = MH, X = Eq | Mv). Return P in YMM0 and write M to [RDI].
-Unlike the inline profile, all YMM registers may be clobbered. Competitors
+Unlike the inline spec, all YMM registers may be clobbered. Competitors
 may place the store anywhere, including before a destructive register use.
 Only instruction count and encoded size are ranked. -/
 namespace FormLang.Levenshtein.VerticalCall
@@ -46,7 +46,7 @@ def allowed (w : World) := enabled w.features = true
 
 def exampleWorld : World := ⟨⟨true,true,true,true,true,true⟩, fun _ _ => 0⟩
 
-abbrev profile (w : World) : Profile where
+abbrev spec (w : World) : Spec where
   Case := Input
   nonempty := ⟨sample⟩
   correct bs := ∃ c, Hardware.Avx2Leaf.decode bs = some c
@@ -71,11 +71,11 @@ source in the intermediate state. Successful admission promises normal
 return and exactly the two stated accesses under the caller preconditions.
 Byte framing, opcodes, admissible environments and prices are shared. -/
 def referenceView (w : World) : WorldView Resource where
-  profile := profile w
+  spec := spec w
   behaves i bs := ∃ c, Hardware.Avx2Leaf.decode bs = some c ∧ ∃ mid last,
     Trace c.pre i.regs mid ∧ Trace c.post mid last ∧ Result i.regs (mid c.src) (last 0)
-  boundaryOK _ bs := (profile w).correct bs
-  attempted i bs e := (profile w).correct bs ∧ (e = i.frame.output ∨ e = i.frame.pop)
+  boundaryOK _ bs := (spec w).correct bs
+  attempted i bs e := (spec w).correct bs ∧ (e = i.frame.output ∨ e = i.frame.pop)
   addressLimit := limit
   cost _ := bill
   body _ := body
@@ -85,7 +85,7 @@ abbrev policy : ReleaseContract where
   World := World
   allowed := allowed
   consistent := ⟨exampleWorld,rfl⟩
-  profile := profile
+  spec := spec
   Metric := Resource
   metricsNonempty := ⟨.instructions⟩
   behaves w i bs := Returns w.features i bs (Result i.regs)

@@ -2,7 +2,7 @@ import FormLang.Runtime
 
 /-! A toy target, not a real chip. Opcodes 1 and 2 both copy the input to
 output. Each emits one execution event, but its latency depends on the fixed
-profile. Opcode 0 halts. Only a single copy followed by halt is a legal,
+spec. Opcode 0 halts. Only a single copy followed by halt is a legal,
 terminating implementation of the copy contract on this target. -/
 namespace FormLang.Experiments.RuntimeReleaseDemo
 open FormLang.Runtime
@@ -48,7 +48,7 @@ theorem alternateCert : Certificate alternate second where
   correct := Copies.viaSecond
   fastest := by intro other h; cases h <;> decide
 
-theorem wrongProfileInsufficient :
+theorem wrongSpecInsufficient :
     Certificate alternate second ∧ ¬ Certificate policy second :=
   ⟨alternateCert, slowerCannotPass⟩
 
@@ -66,7 +66,7 @@ inductive Input where
   | short
   | long
 
-def releaseProfile : Profile where
+def releaseSpec : Spec where
   Case := Input
   nonempty := ⟨.short⟩
   correct := Copies
@@ -74,7 +74,7 @@ def releaseProfile : Profile where
     | .short => policy.cycles bs
     | .long => 2 * policy.cycles bs
 
-theorem singleWorldCert : Pointwise releaseProfile first := by
+theorem singleWorldCert : Pointwise releaseSpec first := by
   intro i
   constructor
   · exact Copies.viaFirst
@@ -87,7 +87,7 @@ def documented : HardwareContract where
   World := Input → Nat
   allowed := fun _ => True
   consistent := ⟨fun _ => 0, trivial⟩
-  profile overhead := { releaseProfile with cycles := fun i bs => releaseProfile.cycles i bs + overhead i }
+  spec overhead := { releaseSpec with cycles := fun i bs => releaseSpec.cycles i bs + overhead i }
 
 theorem releaseCert : Guaranteed documented first := by
   intro overhead _ i
@@ -131,14 +131,14 @@ theorem attemptsValid {bs : Bytes} {e : Memory.Attempt} (h : attempts bs e) :
 /-- Toy reference specification in release observables: both input cases,
 all byte strings, any shared per-case overhead, and a terminating boundary. -/
 def referenceView (overhead : Input → Nat) : WorldView Metric where
-  profile := { releaseProfile with cycles := fun i bs => releaseProfile.cycles i bs + overhead i }
+  spec := { releaseSpec with cycles := fun i bs => releaseSpec.cycles i bs + overhead i }
   attempted := fun _ => attempts
   addressLimit := 2
   behaves := fun _ bs => Copies bs
   cost := fun i bs m => match m with
-    | .cycles => releaseProfile.cycles i bs + overhead i
+    | .cycles => releaseSpec.cycles i bs + overhead i
     | .size => bs.length
-  body := fun i bs m => match m with | .cycles => releaseProfile.cycles i bs | .size => bs.length
+  body := fun i bs m => match m with | .cycles => releaseSpec.cycles i bs | .size => bs.length
   glue := fun i _ m => match m with | .cycles => overhead i | .size => 0
   boundaryOK := fun _ bs => bs.getLast? = some 0
 
@@ -150,10 +150,10 @@ def releasePolicy : ReleaseContract where
   addressLimit _ := 2
   behaves _ _ bs := Copies bs
   cost w i bs m := match m with
-    | .cycles => (documented.profile w).cycles i bs
+    | .cycles => (documented.spec w).cycles i bs
     | .size => bs.length
   body _ i bs m := match m with
-    | .cycles => releaseProfile.cycles i bs
+    | .cycles => releaseSpec.cycles i bs
     | .size => bs.length
   glue w i _ m := match m with
     | .cycles => w i
@@ -183,7 +183,7 @@ theorem fullCert : Released releasePolicy first where
     fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 /-- Now opcode 2 wins on the short input, but opcode 1 still wins on the long one. -/
-def crossover : Profile where
+def crossover : Spec where
   Case := Input
   nonempty := ⟨.short⟩
   correct := Copies
@@ -209,7 +209,7 @@ theorem aggregateWinnerCannotPass : ¬ Pointwise crossover first := by
   exact rejectsSlower (a := first) (p := crossover.atCase Input.short) Copies.viaSecond
     aggregateHidesLoss.2 (h Input.short)
 
-/-- Neither implementation passes the per-input gate for this profile. -/
+/-- Neither implementation passes the per-input gate for this spec. -/
 theorem crossoverHasNoWinner : ¬ ∃ bs, Pointwise crossover bs := by
   rintro ⟨bs, h⟩
   have ok : Copies bs := (h Input.short).correct

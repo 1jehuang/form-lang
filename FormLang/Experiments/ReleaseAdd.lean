@@ -63,21 +63,21 @@ def charge (a : Artifact) : Metric → Nat
   | .records => a.length / 32
   | .bytes => a.length
 
-def profile : Profile where
+def spec : Spec where
   Case := Regs
   nonempty := ⟨(0,0,0)⟩
   correct a := ∃ p, pack p = a
   cycles _ a := charge a .records
 
-def spec : WorldView Metric :=
-  ⟨profile, meets, fun _ => charge, fun _ => charge, fun _ _ _ => 0,
+def referenceView : WorldView Metric :=
+  ⟨spec, meets, fun _ => charge, fun _ => charge, fun _ _ _ => 0,
     meets, 2^64, fun _ _ _ => False⟩
 
 def policy : ReleaseContract where
   World := Unit
   allowed _ := True
   consistent := ⟨(), trivial⟩
-  profile _ := profile
+  spec _ := spec
   Metric := Metric
   metricsNonempty := ⟨.records⟩
   behaves _ := meets
@@ -88,7 +88,7 @@ def policy : ReleaseContract where
   addressLimit _ := 2^64
   attempted _ _ _ _ := False
   runtimeMinimum := false
-  reference v := spec = v
+  reference v := referenceView = v
 
 theorem correct : policy.Correct () bytes :=
   ⟨⟨[(false,true)], rfl⟩, fun _ => ⟨[(false,true)], rfl, rfl⟩, fun _ _ h => h.elim⟩
