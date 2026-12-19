@@ -62,10 +62,11 @@ implicit universe promotion, a floor crossing, `3,1` or internal opcode 9.
 
 ## Native term extensions
 
-The action, rewriting and RAM proofs here do not cover these extensions
-to [term.form](../bootstrap/term.form). Wire opcodes 9 and above are
-rejected. Level operations 10 through 15 are **logical** codes encoded
-as consecutive `(0,arg)` pairs, not new top-level opcodes.
+The baseline action, rewriting and RAM proofs do not cover these extensions
+to [term.form](../bootstrap/term.form). A separate Lean proof covers the
+symbolic level algorithm below. Wire opcodes 9 and above are rejected.
+Level operations 10 through 15 are **logical** codes encoded as consecutive
+`(0,arg)` pairs, not new top-level opcodes.
 
 | Code | `arg` | Postfix effect |
 | --- | --- | --- |
@@ -90,6 +91,54 @@ fails for `a>0,b=0`, and `Sort{u}` is not necessarily `Prop`.
 [Replay cases](../scripts/test-term-replay.py) also distinguish Form from
 Lean: Form identifies `imax(u,imax(v,w))` with `imax(max(u,v),w)` where
 Lean replay does not.
+
+### Symbolic level conversion
+
+In [KernelLevelRows](../FormLang/KernelLevelRows.lean), `Expr.words_eq_iff`
+proves that equality at all 80 offsets is equivalent to equality under **all**
+assignments of the four natural parameters. For row `m`, parameter `i` is
+positive exactly when `floor(m/2^i) mod 2 = 1`. Write each positive value as
+`1+t_i`. The five words at `5*m` represent the maximum of a base and the
+arms `c_i+t_i` with `c_i != 0`. The base dominates every coefficient, so
+the right base alone suffices for the `imax` zero test. Conversely, the
+all-zero offsets recover the base, and raising a single offset recovers
+the corresponding coefficient, including absence of an arm.
+
+[KernelLevelPool](../FormLang/KernelLevelPool.lean) models immediates and
+the ordered pool at `16760144+80*i`. Interning compares all offsets and
+applies the allocation guard only on misses. A symbolic result retains
+a live arm in row 15, so it cannot duplicate an immediate. `Ref.eq_iff`
+and `Ref.zero_iff` justify scalar equality and the `Prop` guard for represented
+levels in a duplicate-free pool of at most 213 entries. `pi_formation`
+uses the computed `imax` and the existing [declarative Pi rule](../FormLang/Stage2/TermRules.lean)
+given checked domain and body sorts under the same parameter assignment.
+
+[KernelLevel](../FormLang/KernelLevel.lean) consumes one complete extended
+Sort run including `(0,1063)`. `run_sound` starts from any valid pool
+(including empty), checks the numeric stack against expression parsing,
+preserves old references and represents both the Sort level and its successor.
+`Emitted.words` bounds their coefficients by 285 and 286, not their semantic
+values. `conversion_iff` compares two successful runs sharing the pool,
+including the first target against the second inferred type.
+
+This is a block model with the native stack, pair and pool limits. It uses
+natural arithmetic, models mask generation by its period, and redoes lookup
+instead of trusting the variable cache (`cached_param` proves agreement for a
+valid hit). It does not derive a run from machine instructions, verify RAM
+isolation or fuel, or extend the baseline proof to the whole checker.
+The optional [RV64 regression](../scripts/test-kernel-level.py) compares the
+actual cache, pool cursor, every interned word and both global Sort fields
+against the [executable model](../scripts/KernelLevelReplay.lean) on one
+frame with prefilled level storage. This is an observation, not a refinement
+proof. With Lean, and for the regression also Python, `bootstrap/native.elf`
+and RV64 QEMU, run:
+
+```sh
+lake build FormLang.KernelLevel
+python3 scripts/test-kernel-level.py
+```
+
+### Other conversion extensions
 
 At application and commit, type conversion can go beyond identical beta
 normals. Function eta contracts `fun x => f x` only if `x` is free nowhere
