@@ -1,0 +1,82 @@
+import NatExec
+
+# Port of Sys/ByteMem.lean, guarded word runs: `GEval g` is `Eval` restricted
+# to runs in which every executed basic instruction satisfies the run-time
+# guard `g` (and no inline machine code other than the empty block).
+
+def GBasic : (Basic -> MSt -> Prop) -> (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (g : Basic -> MSt -> Prop) (R : Stmt -> MSt -> MSt -> Cost -> Prop) =>
+  forall (b : Basic) (st : MSt), g b st -> R (sbasic b) st (execB b st) (bcost b)
+def GSkip : (Stmt -> MSt -> MSt -> Cost -> Prop) -> Prop := fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) => forall (st : MSt), R sskip st st c0
+def GEval : (Basic -> MSt -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (g : Basic -> MSt -> Prop) (s0 : Stmt) (st0 : MSt) (st9 : MSt) (c9 : Cost) =>
+  forall (R : Stmt -> MSt -> MSt -> Cost -> Prop), GBasic g R -> EvSeq R -> EvIfZ R -> EvIfNz R -> EvWZ R -> EvWNz R -> GSkip R -> R s0 st0 st9 c9
+
+theorem g_basic {g : Basic -> MSt -> Prop} {b : Basic} {st : MSt} (h : g b st) : GEval g (sbasic b) st (execB b st) (bcost b) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : GBasic g R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : GSkip R) => p1 b st h
+theorem g_seq {g : Basic -> MSt -> Prop} {s t : Stmt} {st st1 st2 : MSt} {c1 c2 : Cost} (h1 : GEval g s st st1 c1) (h2 : GEval g t st1 st2 c2) :
+    GEval g (sseq s t) st st2 (costAdd c1 c2) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : GBasic g R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : GSkip R) =>
+    p2 s t st st1 st2 c1 c2 (h1 R p1 p2 p3 p4 p5 p6 p7) (h2 R p1 p2 p3 p4 p5 p6 p7)
+theorem g_ifz_z {g : Basic -> MSt -> Prop} {r : Nat} {s t : Stmt} {st st2 : MSt} {c : Cost} (hz : Eq Nat (sregs st r) zero) (h : GEval g s st st2 c) :
+    GEval g (sifz r s t) st st2 (costAdd brC c) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : GBasic g R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : GSkip R) =>
+    p3 r s t st st2 c hz (h R p1 p2 p3 p4 p5 p6 p7)
+theorem g_ifz_nz {g : Basic -> MSt -> Prop} {r : Nat} {s t : Stmt} {st st2 : MSt} {c : Cost} (hz : Not (Eq Nat (sregs st r) zero)) (h : GEval g t st st2 c) :
+    GEval g (sifz r s t) st st2 (costAdd (costAdd brC c) brC) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : GBasic g R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : GSkip R) =>
+    p4 r s t st st2 c hz (h R p1 p2 p3 p4 p5 p6 p7)
+theorem g_w_z {g : Basic -> MSt -> Prop} {r : Nat} {s : Stmt} {st : MSt} (hz : Eq Nat (sregs st r) zero) : GEval g (swhile r s) st st brC :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : GBasic g R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : GSkip R) =>
+    p5 r s st hz
+theorem g_w_nz {g : Basic -> MSt -> Prop} {r : Nat} {s : Stmt} {st st1 st2 : MSt} {c1 c2 : Cost} (hz : Not (Eq Nat (sregs st r) zero))
+    (h1 : GEval g s st st1 c1) (h2 : GEval g (swhile r s) st1 st2 c2) :
+    GEval g (swhile r s) st st2 (costAdd (costAdd (costAdd brC c1) brC) c2) :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : GBasic g R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : GSkip R) =>
+    p6 r s st st1 st2 c1 c2 hz (h1 R p1 p2 p3 p4 p5 p6 p7) (h2 R p1 p2 p3 p4 p5 p6 p7)
+theorem g_skip {g : Basic -> MSt -> Prop} (st : MSt) : GEval g sskip st st c0 :=
+  fun (R : Stmt -> MSt -> MSt -> Cost -> Prop) (p1 : GBasic g R) (p2 : EvSeq R) (p3 : EvIfZ R) (p4 : EvIfNz R) (p5 : EvWZ R) (p6 : EvWNz R) (p7 : GSkip R) => p7 st
+
+# Closure of the other constructors under any relation built from them.
+theorem ev_seq_c : EvSeq Eval := fun (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (h1 : Eval s st st1 c1) (h2 : Eval t st1 st2 c2) => @eval_seq s t st st1 st2 c1 c2 h1 h2
+theorem ev_ifz_c : EvIfZ Eval := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Eq Nat (sregs st r) zero) (h : Eval s st st2 c) => @eval_ifz_z r s t st st2 c hz h
+theorem ev_ifnz_c : EvIfNz Eval := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (h : Eval t st st2 c) => @eval_ifz_nz r s t st st2 c hz h
+theorem ev_wz_c : EvWZ Eval := fun (r : Nat) (s : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) => @eval_w_z r s st hz
+theorem ev_wnz_c : EvWNz Eval := fun (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (h1 : Eval s st st1 c1) (h2 : Eval (swhile r s) st1 st2 c2) =>
+  @eval_w_nz r s st st1 st2 c1 c2 hz h1 h2
+theorem ge_seq_c (g : Basic -> MSt -> Prop) : EvSeq (GEval g) := fun (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (h1 : GEval g s st st1 c1) (h2 : GEval g t st1 st2 c2) =>
+  @g_seq g s t st st1 st2 c1 c2 h1 h2
+theorem ge_ifz_c (g : Basic -> MSt -> Prop) : EvIfZ (GEval g) := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Eq Nat (sregs st r) zero) (h : GEval g s st st2 c) =>
+  @g_ifz_z g r s t st st2 c hz h
+theorem ge_ifnz_c (g : Basic -> MSt -> Prop) : EvIfNz (GEval g) := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (h : GEval g t st st2 c) =>
+  @g_ifz_nz g r s t st st2 c hz h
+theorem ge_wz_c (g : Basic -> MSt -> Prop) : EvWZ (GEval g) := fun (r : Nat) (s : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) => @g_w_z g r s st hz
+theorem ge_wnz_c (g : Basic -> MSt -> Prop) : EvWNz (GEval g) := fun (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (h1 : GEval g s st st1 c1) (h2 : GEval g (swhile r s) st1 st2 c2) =>
+  @g_w_nz g r s st st1 st2 c1 c2 hz h1 h2
+
+# A guarded run is a run (Lean GEval.eval).
+theorem geval_eval {g : Basic -> MSt -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (h : GEval g s st st2 c) : Eval s st st2 c :=
+  h Eval (fun (b : Basic) (st0 : MSt) (x : g b st0) => eval_basic b st0) ev_seq_c ev_ifz_c ev_ifnz_c ev_wz_c ev_wnz_c eval_skip
+# Lean GEval.mono.
+theorem geval_mono {g g2 : Basic -> MSt -> Prop} {s : Stmt} {st st2 : MSt} {c : Cost} (hg : forall (b : Basic) (st0 : MSt), g b st0 -> g2 b st0)
+    (h : GEval g s st st2 c) : GEval g2 s st st2 c :=
+  h (GEval g2) (fun (b : Basic) (st0 : MSt) (x : g b st0) => @g_basic g2 b st0 (hg b st0 x))
+    (ge_seq_c g2) (ge_ifz_c g2) (ge_ifnz_c g2) (ge_wz_c g2) (ge_wnz_c g2) (fun (st0 : MSt) => @g_skip g2 st0)
+
+# Guards hold along a straight-line run (Lean GOk).
+def GOk : (Basic -> MSt -> Prop) -> Stmt -> MSt -> Prop := fun (g : Basic -> MSt -> Prop) => stmtRec (fun (s : Stmt) => MSt -> Prop)
+  (fun (b : Basic) (st : MSt) => g b st)
+  (fun (s t : Stmt) (ps pt : MSt -> Prop) (st : MSt) => And (ps st) (pt (srun s st)))
+  (fun (r : Nat) (s t : Stmt) (ps pt : MSt -> Prop) (st : MSt) => Falsity)
+  (fun (r : Nat) (s : Stmt) (ps : MSt -> Prop) (st : MSt) => Falsity)
+  (fun (D : IList) (st : MSt) => ilistRec (fun (l : IList) => Prop) Truth (fun (x : Instr) (t : IList) (p : Prop) => Falsity) D)
+def GSt : (Basic -> MSt -> Prop) -> Stmt -> Prop := fun (g : Basic -> MSt -> Prop) (s : Stmt) => forall (st : MSt), GOk g s st -> GEval g s st (srun s st) (scost s)
+def GAsm : (Basic -> MSt -> Prop) -> IList -> Prop := fun (g : Basic -> MSt -> Prop) (D : IList) => GSt g (sasm D)
+theorem gstraight {g : Basic -> MSt -> Prop} : forall (s : Stmt) (st : MSt), GOk g s st -> GEval g s st (srun s st) (scost s) :=
+  stmtInd (GSt g)
+    (fun (b : Basic) (st : MSt) (h : g b st) => @g_basic g b st h)
+    (fun (s t : Stmt) (ihs : GSt g s) (iht : GSt g t) (st : MSt) (h : And (GOk g s st) (GOk g t (srun s st))) =>
+      @g_seq g s t st (srun s st) (srun t (srun s st)) (scost s) (scost t)
+        (ihs st (@and_left (GOk g s st) (GOk g t (srun s st)) h)) (iht (srun s st) (@and_right (GOk g s st) (GOk g t (srun s st)) h)))
+    (fun (r : Nat) (s t : Stmt) (ihs : GSt g s) (iht : GSt g t) (st : MSt) (h : Falsity) => h (GEval g (sifz r s t) st st c0))
+    (fun (r : Nat) (s : Stmt) (ihs : GSt g s) (st : MSt) (h : Falsity) => h (GEval g (swhile r s) st st c0))
+    (ilistInd (GAsm g) (fun (st : MSt) (h : Truth) => @g_skip g st)
+      (fun (x : Instr) (t : IList) (ih : GAsm g t) (st : MSt) (h : Falsity) => h (GEval g (sasm (icons x t)) st st c0)))
