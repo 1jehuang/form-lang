@@ -20,7 +20,8 @@ end StatisticsRegression
 open Lean in
 run_meta do
   let env ← getEnv
-  for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics, `FormLang.KernelLevel] do
+  for root in #[`FormLang.Statistics, `FormLang.Architecture.ServiceStatistics,
+      `FormLang.KernelLevel, `FormLang.Backend.KernelPrint] do
     let names := env.constants.fold (fun acc n d =>
       if root.isPrefixOf n && d.isTheorem then n :: acc else acc) []
     if names.isEmpty then throwError "No theorems exported under {root}"
@@ -37,6 +38,11 @@ open FormLang
 #print axioms FormLang.KernelLevel.pi_formation
 #print axioms FormLang.KernelLevel.run_sound
 #print axioms FormLang.KernelLevel.conversion_iff
+#print axioms FormLang.Backend.KernelPrint.fetch_at
+#print axioms FormLang.Backend.KernelPrint.fileRun_eq
+#print axioms FormLang.Backend.KernelPrint.prefix_safe
+#print axioms FormLang.Backend.KernelPrint.lower
+#print axioms FormLang.Backend.KernelPrint.linked
 #print axioms FormLang.Stage2.NativeEncoding.word_exec
 #print axioms FormLang.Stage2.NativeProof.template_correct
 #print axioms FormLang.Architecture.BootCacheData.Ready.store
@@ -685,6 +691,15 @@ open FormLang
 #print axioms FormLang.Sys.X86Spec.placement_cost
 
 -- M4: TSO, reduction, fence witnesses, atomic projection and kernel protocols.
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Fenced.Layout.trace_iff
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Fenced.Cells.local_effect
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.emitted_trace
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.decoded
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.observations
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.address
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.load
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.Sample.store
+#print axioms FormLang.Backend.X64.TsoCfg.Gp.Alloc.certified
 #print axioms FormLang.Sys.Tso.Control.Fence.pending_guard
 #print axioms FormLang.Sys.Tso.Control.Fence.place_safe
 #print axioms FormLang.Sys.Tso.Control.Fence.trace

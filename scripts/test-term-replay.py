@@ -36,6 +36,7 @@ HOSTED = {'Authority', 'KernelCarve', 'KernelDispatch', 'KernelExec', 'KernelInv
           'XpsHeader', 'XpsHeaderCode', 'XpsMapOps', 'XpsMapWords',
           'XpsRowOps', 'XpsMapCode', 'XpsLive', 'XpsRowSteps', 'XpsUpdateSteps', 'XpsTailSteps', 'XpsClip', 'XpsExtent',
           'XpsRows', 'XpsValidate', 'XpsAccumulate', 'XpsUpdate', 'XpsAdvance',
+          'XpsMap',
           'XpsReply', 'XpsSelector', 'XpsSnapshot',
           'XpsSummary', 'XpsTable', 'XpsTrace', 'XpsWindow', *PORT_ROOTS}
 
@@ -288,6 +289,10 @@ PORT_CASES = [*PORT_ROOTS.values(),
               'FormLang.Sys.KServiceMailboxBounds',
               'FormLang.Sys.KServiceWordImage',
               'FormLang.Sys.KServiceABI',
+              # Higher-order hypotheses applied at constructor indices.
+              'FormLang.Sys.KReadyProgressScan',
+              'FormLang.Sys.KBitset',
+              'FormLang.Sys.KServiceDeviceImage',
               # Require every theorem, including the loop, frame and exact-cost
               # witnesses for these kernel leaves and both boot plan families.
               'FormLang.Sys.KScrub',
@@ -700,6 +705,24 @@ def literal_match_control(work):
                 header.split()[0])
 
 
+def query_owner_control(work):
+    # The inner read and outer read have distinct owners, both Nat. Change
+    # only the inner combinator application, not its continuation or motive.
+    directory = work/'FormLang.Sys.KReadyProgressScan'
+    marker = b'.Progress.Query.brecOn.eq\n'
+    src, = [p for p in directory.glob('Part*.form') if marker in p.read_bytes()]
+    data = src.read_bytes()
+    record = data.split(marker, 1)[1].split(b'\n# FormLang.', 1)[0]
+    header, proof = record.split(b':= (fun')
+    read, = re.findall(rb'(?m)^# (d\d+) index:\S+\.Query\.read$', header)
+    call = b'('+read+b' x0 x2 x7 x8 x9)'
+    if proof.count(call) != 1:
+        raise AssertionError('expected one nested read specialization')
+    changed = proof.replace(call, call.replace(b'x7', b'x3'))
+    theorem = header.split(b'\ntheorem ')[1].split()[0]
+    reject_edit(src, work/'WrongQuery.form', data.replace(record, header+b':= (fun'+changed, 1), theorem)
+
+
 def image_fetch_control(work):
     # Keep the supplied image and theorem fixed. Instantiate fetchW_load at
     # zero rather than OUT in just one proof step, still a Nat argument.
@@ -802,6 +825,7 @@ def migration_controls(work, env):
     compact_control(work)
     short_dependency_control(work)
     literal_match_control(work)
+    query_owner_control(work)
     shared_address_control(work)
     shared_premise_control(work)
     image_fetch_control(work)
@@ -1005,7 +1029,8 @@ def ports(work, args):
         migration_controls(work, env)
         print('PASS: complete inventories, single and batch publication, bundle and frame boundaries, '
               'interfaces, wrong index, missing successor, shifted offset, wrong minor, shared address, '
-              'shared premise, wrong fetch base, wrong probe loads and changed proofs')
+              'shared premise, wrong literal branch, wrong query owner, wrong fetch base, '
+              'wrong probe loads and changed proofs')
     print(f'Validated {len(accepted)}/{len(modules)} complete theorem inventories, '
           f'{sum(x for x, _ in accepted.values())} theorems, '
           f'{sum(y for _, y in accepted.values())} typed parameters')

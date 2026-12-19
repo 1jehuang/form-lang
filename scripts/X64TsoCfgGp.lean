@@ -1,5 +1,5 @@
 import Lean
-import FormLang.Backend.X64TsoCfgGpAlloc
+import FormLang.Backend.X64TsoCfgGpMemory
 
 /-! Dynamic GP-relative addresses: the load address is computed at runtime by
 `add`, and a peer overwrites the target word between LEA and MOV. -/
@@ -82,11 +82,13 @@ private theorem good_fit {d} (h : Good d) : ∀ t ∈ d.cpus, Fits 4096 t d.mem 
   · exact ⟨by unfold W64; omega,readB_bound buf h.1⟩
   · exact ⟨by unfold W64; omega,regs 3⟩
 
-theorem safe : Safe 4096 src := by
-  refine safe_of_inv Good ⟨fun a => ?_,?_⟩ good_step good_fit
+private theorem initial : Good src := by
+  refine ⟨fun a => ?_,?_⟩
   · simp only [src,view,m0,upd,zero]; split <;> decide
   · intro t ht; simp [src] at ht; subst ht
     exact ⟨rfl,by simp [zero],by simp [zero],fun _ => by simp [zero,W64],by simp⟩
+
+theorem safe : Safe 4096 src := safe_of_inv Good initial good_step good_fit
 
 /-- Peer overwrites native byte 4144 (source word 6) with 99 after the LEA. -/
 def peer : Nat → Nat := upd m0 4144 99
@@ -144,9 +146,48 @@ theorem allocated_trace {m xs} (mem : src.mem = view 4096 m)
     ∃ ss, Prefix.Trace SourceStep src ss ∧ Prefix.Aligned (Alloc.Observes 4096) ss xs :=
   Alloc.compile_trace_src (by intro u hu; simp [src] at hu; subst hu; rfl) mem safe tr
 
+private theorem reachable {s ss} (inv : Good s) (tr : Prefix.Trace SourceStep s ss) :
+    ∀ t ∈ ss, Good t := by
+  induction tr with
+  | stop => intro t ht; cases List.mem_singleton.mp ht; exact inv
+  | next event _ ih =>
+    intro t ht
+    rcases List.mem_cons.mp ht with rfl | ht
+    · exact inv
+    · exact ih (good_step inv event) t ht
+
+private def bytes (_ : Nat) := (Alloc.emit prog).getD []
+
+/-- Even under unrestricted foreign 64-bit writes, both MOVs through the
+ADD-computed index stay inside the first seven words. All eight lanes fit. -/
+theorem computed {ys} (tr : Prefix.Trace (Fenced.ByteStep bytes)
+    (Fenced.project (compileMachine 4096 (Control.Fence.transform (Homes.allocate src)) m0)) ys)
+    {y} (seen : y ∈ ys) (j : Nat) (hj : j < y.cpus.length) {w a r n}
+    (hit : Fenced.read (bytes j) y.cpus[j].pc = some (Fenced.mov w a r,n)) :
+    4096 ≤ y.cpus[j].regs a ∧ y.cpus[j].regs a + 7 < 4152 := by
+  have images : Alloc.Images src bytes := by
+    intro i hi; cases i
+    · change Alloc.emit prog = some (bytes 0); decide +kernel
+    · simp [src] at hi
+  have entry : Alloc.Entry 4096 src m0 := by
+    refine ⟨rfl,by decide,rfl,fun p _ => ?_,?_,?_⟩
+    · simp only [m0,upd,zero]; split <;> decide
+    · intro t ht _ _ _; cases List.mem_singleton.mp ht; exact (by decide : 0 < W64)
+    · intro t ht; cases List.mem_singleton.mp ht; rfl
+  obtain ⟨ss,run,pairs,_⟩ := Alloc.certified images entry safe tr
+  obtain ⟨s,hs,pair⟩ := pairs.right_mem y seen
+  have h : j < s.cpus.length := pair.observations.2.1.symm ▸ hj
+  obtain ⟨b,c,origin⟩ := pair.address j h hj hit
+  obtain ⟨img,_,bound,_⟩ := (reachable initial run s hs).2 _ (List.getElem_mem h)
+  have site := List.mem_of_getElem? origin.source
+  rw [img] at site
+  have addr : b = 2 := by cases w <;> simp [prog,Fenced.access] at site <;> simp [site]
+  rw [origin.effective,addr]; unfold va; omega
+
 open Lean in
 run_meta do
-  for n in #[``compile_trace, ``env_sim, ``local_sim, ``safe_of_inv, ``safe, ``dynamic, ``allocated_trace, ``Alloc.safe_lift] do
+  for n in #[``compile_trace, ``env_sim, ``local_sim, ``safe_of_inv, ``safe, ``dynamic,
+      ``allocated_trace, ``Alloc.safe_lift, ``computed] do
     let axs ← collectAxioms n
     for ax in axs do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

@@ -168,6 +168,7 @@ private structure Context where
   extraBeta : Nat := 0
   spines : Bool := false
   branches : Bool := false
+  indices : Bool := false
 
 private abbrev Choices := Std.HashSet Expr
 
@@ -755,6 +756,61 @@ private def stated? (env : Environment) (scope : Array Expr) (x : Expr)
     ty := pi.bindingBody!.instantiate1 a
   return ty
 
+-- In h (read owner next), the result type of h can compute on `read`.
+-- Once h is an opaque variable, unfolding the result at its other uses
+-- cannot recover this conversion. Lift (fun h owner next => h (read owner
+-- next)), *not* the particular h or its result. The supplied function,
+-- including any proof arguments, and the constructor fields stay explicit.
+private def indexApp? (env : Environment) (scope : Array Expr) (e : Expr) :
+    Option (Expr × Array Expr × Expr × Array Expr × String) := do
+  let .app h arg := e | none
+  guard (h.isBVar || h.getAppFn.constName?.any (fun n => (env.find? n).any (·.isTheorem)))
+  let ty ← stated? env scope h
+  let pi ← functionType? env ty
+  guard (pi.bindingBody!.hasLooseBVar 0)
+  let (body, actual, name) ← if pi.bindingDomain!.isConstOf ``Nat then do
+    if arg.hasLooseBVars then
+      guard h.isBVar
+      let p ← predecessor? env arg
+      let x := mkApp (mkConst ``Nat.succ) (mkBVar 0)
+      pure (mkLambda `i .default (mkConst ``Nat) (mkApp (mkBVar 1) x), #[p], "succ")
+    else
+      guard (h.getAppArgs.all (fun a => !a.hasLooseBVars && (smallNat? env a).isSome))
+      let k ← smallNat? env arg
+      guard (k ≤ offsetLimit)
+      guard (← (Kernel.isDefEq env {} arg (mkRawNatLit k)).toOption)
+      pure (mkApp (mkBVar 0) (mkRawNatLit k), #[], s!"nat:{k}")
+  else do
+    let .const n _ := arg.getAppFn | none
+    let some (.ctorInfo c) := env.find? n | none
+    let some (.inductInfo ind) := env.find? c.induct | none
+    guard ((h.isBVar && c.numParams == 0) || c.induct == ``List || c.induct == ``Option)
+    let mut t := ind.type
+    while t.isForall do t := t.bindingBody!
+    let .sort u := t | none
+    guard (u.isNeverZero && !c.isUnsafe && c.numFields ≤ 4 && arg.getAppNumArgs == c.numParams + c.numFields)
+    let ctor := arg.getAppPrefix c.numParams
+    -- For a singleton, specialize both cons and the empty spine, not its element.
+    let singleton := n == ``List.cons && arg.appArg!.isAppOfArity ``List.nil 1 &&
+      arg.appArg!.appArg! == ctor.appArg!
+    let count := if singleton then c.numFields-1 else c.numFields
+    let fields := arg.getAppArgs.extract c.numParams (c.numParams + count)
+    -- Make room for h outside the field binders. Only independent fields.
+    let mut ct := (← stated? env scope ctor).liftLooseBVars 0 1
+    let mut ds := #[]
+    for _ in [:count] do
+      guard (ct.isForall && !ct.bindingBody!.hasLooseBVar 0)
+      ds := ds.push ct.bindingDomain!
+      ct := ct.bindingBody!
+    let mut x := ctor.liftLooseBVars 0 (count+1)
+    for i in [:count] do x := mkApp x (mkBVar (count-1-i))
+    if singleton then x := mkApp x (arg.appArg!.liftLooseBVars 0 (count+1))
+    let body := ds.foldr (fun d b => mkLambda `x .default d b) (mkApp (mkBVar count) x)
+    pure (body, fields, token n.toString)
+  let (fn, params) := bindPrefix scope (mkLambda `h .default ty body)
+  let type ← (Kernel.check env {} fn).toOption
+  return (fn, params, type, actual, name)
+
 -- Kernel queries charge a thread-local counter in the pinned Lean build.
 -- Meter each submission independently of earlier searches in the batch.
 -- Wait immediately and discard the environment: no concurrent mutation.
@@ -781,7 +837,7 @@ private def alignPremises (env : Environment) (scope : Array Expr) (fn type : Ex
     let some pi := functionType? env t | break
     let mut d := pi.bindingDomain!
     -- First avoid copying induction steps into the eliminator interface.
-    -- On a final retry use the branch's *type*, still checking the entire
+    -- On a later retry use the branch's *type*, still checking the entire
     -- recursor prefix against the proposal and supplying the actual lambda.
     if i ≥ params.size && ((← get).branches || !(minors && arg.consumeMData.isLambda)) then
       if let some ty := stated? env scope arg then
@@ -864,6 +920,11 @@ private partial def translate (env : Environment) (root : Name) (unfolds : Choic
           let ty ← ofExcept (checked (Kernel.check env {} fn))
           let f ← param fn ty "List.cons:Int.ofNat"
           return mkApp f (← visit scope x.appArg!)
+    if (← get).indices then
+      if let some (fn, params, type, actual, name) := indexApp? env scope e then
+        let f ← param fn type s!"index:{name}"
+        let applied := mkApp (mkAppN f params) (← visit scope e.appFn!)
+        return mkAppN applied (← actual.mapM (visit scope))
     if (← get).branches then
       if let some x := literalBranch? env e then return ← visit scope x
       -- The zero equation needs neither recursion nor exponentiation.
@@ -1072,13 +1133,14 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
   let mut extraBeta := 0
   let mut spines := false
   let mut branches := false
+  let mut indices := false
   let mut compact := false
   let mut proposals : Proposals := {}
   let attempts := 40
   for i in [:attempts] do
     let attempt : Except String (Expr × Expr × Context) := do
       let (goal, st) ← translate env t.name unfolds #[] 0 t.type
-        { extraBeta, proposals, align, spines, compact, branches }
+        { extraBeta, proposals, align, spines, compact, branches, indices }
       let (proof, st) ← translate env t.name unfolds #[] 0 t.value st
       return (goal, proof, st)
     -- Existing aligned interfaces can already fit after the unaligned pass
@@ -1116,6 +1178,9 @@ private def search (env : Environment) (t : TheoremVal) (align : Bool) :
         continue
       if align && !branches && i+1 < attempts then
         branches := true
+        continue
+      if align && !indices && i+1 < attempts then
+        indices := true
         continue
       return (r, false)
     return (r, true)
