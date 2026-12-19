@@ -1251,3 +1251,70 @@ theorem rep_filled (B C W Cap T : Nat) (m : Nat -> Nat) (P : TL) (f : (Nat -> Na
             (fill_outside m T f (add (kAddrG B i) q) kl80 (@or_inr (Lt (add (kAddrG B i) q) T) (Le (add T kl80) (add (kAddrG B i) q))
               (le_trans (add T kl80) (kAddrG B i) (add (kAddrG B i) q) (le_trans (add T kl80) B (kAddrG B i) lay (address_base B i)) (le_add_r (kAddrG B i) q))))
             (rep_entry h i u sl q hq))))
+
+# Lean Ops successor (`level_succ`): scalars bump in place, pointers build
+# the lifted temporary and run the interner.
+def rmSuccessor (T C B Cap L : Nat) (m : Nat -> Nat) (p f : Nat) : RmOut :=
+  pick RmOut (leb (succ p) B) (rmout m (nsome (succ p))) (rmExecute T C B Cap L (rmLift T m p) f)
+def RmLiftFits (T W : Nat) (m : Nat -> Nat) (p : Nat) : Prop := forall (q : Nat), Lt q kl80 -> Lt (rmLift T m p (add T q)) W
+
+theorem source_block (B C W Cap T : Nat) (m : Nat -> Nat) (P : TL) (p : Nat) (x : LExpr) (rep : RmRep B C W Cap m P) (ref : KRef B P p x)
+    (large : Not (Lt p B)) : RmBlock m p (klNorm x) :=
+  ref_cases B P p x (RmBlock m p (klNorm x)) ref
+    (fun (s : Lt p B) (e : Eq Table (klNorm x) (klTLit p)) => large s (RmBlock m p (klNorm x)))
+    (fun (i : Nat) (a : Eq Nat p (kAddrG B i)) (sl : Eq TOpt (tget P i) (tsome (klNorm x))) (lv : KLive (klNorm x)) =>
+      @eq_subst Nat (kAddrG B i) p (fun (z : Nat) => RmBlock m z (klNorm x)) (@eq_symm Nat p (kAddrG B i) a) (rep_entry rep i (klNorm x) sl))
+
+theorem rm_not_lt_le (p B : Nat) (h : Not (Lt p B)) : Le B p := lt_or_le p B (Le B p) (fun (l : Lt p B) => h l (Le B p)) (fun (k : Le B p) => k)
+
+# Lean successor_eq: the only extra failure is too little fuel.
+theorem successor_eq (B C W Cap T L : Nat) (m : Nat -> Nat) (P : TL) (p : Nat) (x : LExpr) (rep : RmRep B C W Cap m P) (ref : KRef B P p x)
+    (lay : Le (add T kl80) B) (hc : Lt C T) (nf : RmLiftFits T W m p) (f : Nat) :
+    Eq RmOut (rmSuccessor T C B Cap L m p f)
+      (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+        (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone))) :=
+  kl_bcase (leb (succ p) B) (Eq RmOut (rmSuccessor T C B Cap L m p f)
+      (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+        (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone))))
+    (fun (small : Lt p B) =>
+      @eq_trans RmOut (rmSuccessor T C B Cap L m p f) (rmout m (nsome (succ p)))
+        (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+          (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)))
+        (kp_pt RmOut (leb (succ p) B) (rmout m (nsome (succ p))) (rmExecute T C B Cap L (rmLift T m p) f) small)
+        (@eq_symm RmOut (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+            (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone))) (rmout m (nsome (succ p)))
+          (@eq_trans RmOut (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+              (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)))
+            (rmExpand T C B m P (psome P (succ p))) (rmout m (nsome (succ p)))
+            (@eq_trans RmOut (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+                (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)))
+              (rmExpand T C B m P (increment L B P p)) (rmExpand T C B m P (psome P (succ p)))
+              (kp_pt RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+                (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)) small)
+              (@eq_congr POpt RmOut (increment L B P p) (psome P (succ p)) (rmExpand T C B m P)
+                (kp_pt POpt (leb (succ p) B) (psome P (succ p)) (toRec (fun (o : TOpt) => POpt) pnone (fun (u : Table) => intern L B P (klTLift u)) (read B P p)) small)))
+            (@eq_congr (Nat -> Nat) RmOut (rmRealize T C B m P P) m (fun (z : Nat -> Nat) => rmout z (nsome (succ p)))
+              (pick_f (Nat -> Nat) (leb (succ (tlen P)) (tlen P)) (rmAppend T C m (kAddrG B (tlen P))) m (rm_leb_succ_self (tlen P)))))))
+    (fun (large : Not (Lt p B)) =>
+      @eq_trans RmOut (rmSuccessor T C B Cap L m p f) (rmExecute T C B Cap L (rmLift T m p) f)
+        (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+          (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)))
+        (kp_pf RmOut (leb (succ p) B) (rmout m (nsome (succ p))) (rmExecute T C B Cap L (rmLift T m p) f) large)
+        (@eq_trans RmOut (rmExecute T C B Cap L (rmLift T m p) f)
+          (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone))
+          (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+            (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)))
+          (@eq_subst POpt (intern L B P (klTLift (klNorm x))) (increment L B P p)
+            (fun (o : POpt) => Eq RmOut (rmExecute T C B Cap L (rmLift T m p) f)
+              (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P o) (rmout (rmLift T m p) nnone)))
+            (@eq_symm POpt (increment L B P p) (intern L B P (klTLift (klNorm x)))
+              (@eq_trans POpt (increment L B P p) (toRec (fun (o : TOpt) => POpt) pnone (fun (u : Table) => intern L B P (klTLift u)) (read B P p)) (intern L B P (klTLift (klNorm x)))
+                (kp_pf POpt (leb (succ p) B) (psome P (succ p)) (toRec (fun (o : TOpt) => POpt) pnone (fun (u : Table) => intern L B P (klTLift u)) (read B P p)) large)
+                (@eq_congr TOpt POpt (read B P p) (tsome (klNorm x)) (toRec (fun (o : TOpt) => POpt) pnone (fun (u : Table) => intern L B P (klTLift u))) (read_eq B P p x ref))))
+            (execute_eq B T C W Cap L (rmLift T m p) P (klTLift (klNorm x)) (rep_filled B C W Cap T m P (rmLiftF p) rep lay hc nf)
+              (lift_block T p m (klNorm x) (le_trans (add T kl80) B p lay (rm_not_lt_le p B large)) (source_block B C W Cap T m P p x rep ref large)) f))
+          (@eq_symm RmOut (pick RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+              (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)))
+            (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone))
+            (kp_pf RmOut (leb (succ p) B) (rmExpand T C B m P (increment L B P p))
+              (pick RmOut (leb (rmRequired (rmLift T m p) T C B Cap) f) (rmExpand T C B (rmLift T m p) P (increment L B P p)) (rmout (rmLift T m p) nnone)) large))))
