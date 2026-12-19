@@ -570,3 +570,43 @@ theorem init_ok : forall (l : Ths), Holds (chkT l) -> AllT (Init Checked) l :=
 
 theorem reduction (c d : Cfg) (ok : Holds (check c)) (h : Reach c d) (fin : Final d) : Runs c d :=
   reduction_of_invariant Checked checked_discipline c d (init_ok (ths c) ok) h fin
+
+# Every SC step is also possible on TSO: schedule the issuing CPU's flushes
+# right after the instruction, draining its whole write list in FIFO order.
+theorem reach_trans (c d e : Cfg) (h : Reach c d) (g : Reach d e) : Reach c e :=
+  h (fun (x y : Cfg) => Reach y e -> Reach x e) (fun (x : Cfg) (k : Reach x e) => k)
+    (fun (x y z : Cfg) (s : Step x y) (ih : Reach z e -> Reach y e) (k : Reach z e) => reach_step x y e s (ih k)) g
+def FlushAllG : Ths -> Nat -> Ops -> Heap -> Buf -> Prop := fun (ts : Ths) (i : Nat) (p : Ops) (r : Heap) (w : Buf) =>
+  forall (n : Heap), Reach (mkCfg (tset ts i (mkTh p r w)) n) (mkCfg (tset ts i (mkTh p r bnil)) (foldW n w))
+theorem drain (ts : Ths) (i : Nat) (hi : Lt i (tlength ts)) (p : Ops) (r : Heap) : forall (w : Buf), FlushAllG ts i p r w :=
+  bufInd (FlushAllG ts i p r)
+    (fun (n : Heap) => reach_refl (mkCfg (tset ts i (mkTh p r bnil)) n))
+    (fun (a v : Nat) (t : Buf) (ih : FlushAllG ts i p r t) (n : Heap) =>
+      reach_step (mkCfg (tset ts i (mkTh p r (bcons a v t))) n) (mkCfg (tset ts i (mkTh p r t)) (upd n a v)) (mkCfg (tset ts i (mkTh p r bnil)) (foldW (upd n a v) t))
+        (step_intro (mkCfg (tset ts i (mkTh p r (bcons a v t))) n) (mkCfg (tset ts i (mkTh p r t)) (upd n a v)) i (mkTh p r t) (upd n a v)
+          (@eq_subst Nat (tlength ts) (tlength (tset ts i (mkTh p r (bcons a v t)))) (fun (z : Nat) => Lt i z)
+            (@eq_symm Nat (tlength (tset ts i (mkTh p r (bcons a v t)))) (tlength ts) (tlength_set ts i (mkTh p r (bcons a v t)))) hi)
+          (@eq_subst Th (mkTh p r (bcons a v t)) (nth (tset ts i (mkTh p r (bcons a v t))) i) (fun (z : Th) => TStep z n (mkTh p r t) (upd n a v))
+            (@eq_symm Th (nth (tset ts i (mkTh p r (bcons a v t))) i) (mkTh p r (bcons a v t)) (tnth_set_same ts i (mkTh p r (bcons a v t)) hi))
+            (tstep_flush p r a v t n))
+          (@eq_subst Ths (tset ts i (mkTh p r t)) (tset (tset ts i (mkTh p r (bcons a v t))) i (mkTh p r t)) (fun (z : Ths) => Eq Cfg (mkCfg (tset ts i (mkTh p r t)) (upd n a v)) (mkCfg z (upd n a v)))
+            (@eq_symm Ths (tset (tset ts i (mkTh p r (bcons a v t))) i (mkTh p r t)) (tset ts i (mkTh p r t)) (tset_set ts i (mkTh p r (bcons a v t)) (mkTh p r t)))
+            (eq_refl (mkCfg (tset ts i (mkTh p r t)) (upd n a v)))))
+        (ih (upd n a v)))
+def LReachG : Ths -> Nat -> Cfg -> Th -> Heap -> Th -> Heap -> Prop := fun (ts : Ths) (i : Nat) (d : Cfg) (s : Th) (m : Heap) (t : Th) (n : Heap) =>
+  Eq Th (nth ts i) s -> Reach (mkCfg (tset ts i t) n) d -> Reach (mkCfg ts m) d
+theorem runs_step_reach (ts : Ths) (m : Heap) (t : Th) (n : Heap) (d : Cfg) (i : Nat) (hi : Lt i (tlength ts))
+    (h : SLocal (nth ts i) m t n) (tail : Reach (mkCfg (tset ts i t) n) d) : Reach (mkCfg ts m) d :=
+  h (LReachG ts i d)
+    (fun (o : TOp) (p : Ops) (r : Heap) (n0 : Heap) (r2 : Heap) (w : Buf) (n2 : Heap) (e : Eq Res (exec1 o r bnil n0) (rsome r2 w n2))
+      (he : Eq Th (nth ts i) (mkTh (ocons o p) r bnil)) (k : Reach (mkCfg (tset ts i (mkTh p r2 bnil)) (foldW n2 w)) d) =>
+      reach_step (mkCfg ts n0) (mkCfg (tset ts i (mkTh p r2 w)) n2) d
+        (step_intro (mkCfg ts n0) (mkCfg (tset ts i (mkTh p r2 w)) n2) i (mkTh p r2 w) n2 hi
+          (@eq_subst Th (mkTh (ocons o p) r bnil) (nth ts i) (fun (z : Th) => TStep z n0 (mkTh p r2 w) n2) (@eq_symm Th (nth ts i) (mkTh (ocons o p) r bnil) he)
+            (tstep_exec o p r bnil n0 r2 w n2 e))
+          (eq_refl (mkCfg (tset ts i (mkTh p r2 w)) n2)))
+        (reach_trans (mkCfg (tset ts i (mkTh p r2 w)) n2) (mkCfg (tset ts i (mkTh p r2 bnil)) (foldW n2 w)) d (drain ts i hi p r2 w n2) k))
+    (eq_refl (nth ts i)) tail
+theorem runs_reach (c d : Cfg) (h : Runs c d) : Reach c d := h Reach reach_refl runs_step_reach
+theorem final_iff (c d : Cfg) (ok : Holds (check c)) (fin : Final d) : Iff (Reach c d) (Runs c d) :=
+  @and_intro (Reach c d -> Runs c d) (Runs c d -> Reach c d) (fun (h : Reach c d) => reduction c d ok h fin) (runs_reach c d)
