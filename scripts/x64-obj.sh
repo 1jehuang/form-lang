@@ -6,6 +6,8 @@ set -euo pipefail
 export LC_ALL=C
 O=${1:-${TMPDIR:-/tmp}/formlang-x64}
 src=$(dirname "$0")/x64
+sha256sum --check --status bootstrap/form.sha256
+python3 -B "$src/test_user_copy.py"
 lake exe x64obj "$O"
 
 # Require exactly the relative user-load and landing fields when present.

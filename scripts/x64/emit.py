@@ -1,6 +1,7 @@
 """Build private inputs to x64obj. Only x64obj publishes the checked outputs."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -9,6 +10,11 @@ sys.path.insert(0, str(HERE.parent))
 from form_objects import ROOT, checked_fixture
 
 USER = 'form_copy_from_user'
+# Do not derive a pin from the candidate. The two deliberately broken
+# fixup tables have their own profile, never accepted for the real leaf.
+USER_PIN = '2:8c47ef88abf1effffc825ebe2f542183bfc8cce7d65540ba064a0064230b665a form_copy_from_user'
+CONTROL_PIN = ('2:9b0e2ce5bdb5a413d976bb8d95a554d20344a618503d5b8acf95007af0e48777 '
+               'form_copy_from_user_mut_notable form_copy_from_user_mut_land')
 
 
 def run(*args):
@@ -38,13 +44,17 @@ def read_fixup(obj, data):
     return ' '.join(targets)
 
 
-def assemble_user(directory, name, source):
+def assemble_user(directory, source, entry):
+    name = source.stem
+    pin = USER_PIN if name == USER else CONTROL_PIN
     assembly = directory / f'{name}.s'
     obj = directory / f'{name}.gas.o'
-    run('./form', '--assembly', source, assembly)
+    run('./form', '--assembly', '--architecture', pin, source, assembly)
     run('as', '--64', '--fatal-warnings', '-o', obj, assembly)
     if run('nm', '-g', obj).split() != ['0000000000000000', 'T', USER]:
         raise ValueError(f'{obj}: expected only {USER} at .text+0')
+    if f'0000000000000000 t fk_3_{entry}' not in run('nm', obj).splitlines():
+        raise ValueError(f'{obj}: raw entry does not coincide with {USER}')
     for section in ('.text', '.data'):
         run('objcopy', '-O', 'binary', '-j', section, obj, directory / (name + section))
     fixup = read_fixup(obj, (directory / f'{name}.data').read_bytes())
@@ -59,18 +69,24 @@ def build(directory, symbols):
     # Assemble the bare leaf instead. Mutate the *source*, never the ELF.
     run('sha256sum', '--check', '--status', 'bootstrap/form.sha256')
     source = HERE / f'{USER}.form'
-    assemble_user(directory, USER, source)
+    assemble_user(directory, source, 'copyUser')
     text = source.read_text(encoding='ascii')
     table = 'machine .data\n'
-    landing = 'machine .long userDone - .\n'
+    landing = 'machine .long userDone - '
     if text.count(table) != 1 or text.count(landing) != 1:
         raise ValueError('expected a unique user-copy table and recovery label')
-    for suffix, mutant in [('notable', text.partition(table)[0] + table),
-                           ('land', text.replace(landing, 'machine .long userReturn - .\n'))]:
+    for dependency in ('UserCopyAbi.form', 'UserCopyControls.form'):
+        shutil.copyfile(HERE / dependency, directory / dependency)
+    for suffix, entry, mutant in [
+        ('notable', 'noTable', text.partition(table)[0] + table),
+        ('land', 'badLanding', text.replace(landing, 'machine .long userReturn - ')),
+    ]:
         name = f'{USER}_mut_{suffix}'
         path = directory / f'{name}.form'
+        mutant = mutant.replace('UserCopyModel', 'UserCopyControls')
+        mutant = mutant.replace('fk_3_copyUser:', f'fk_3_{entry}:')
         path.write_text(mutant, encoding='ascii')
-        assemble_user(directory, name, path)
+        assemble_user(directory, path, entry)
 
 
 if __name__ == '__main__':
