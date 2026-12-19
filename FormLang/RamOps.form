@@ -195,3 +195,47 @@ theorem repeat_increment (L C B : Nat) (g : KGuard L C B) (P : TL) (a b : Nat) (
             ref_lit_live (kesucc x) b fb (live_lift (klNorm x) (live B P a x ra large)) (Eq POpt (intern L B P (klTLift (klNorm x))) (psome P b)))
           (fun (j : Nat) (aj : Eq Nat b (kAddrG B j)) (sj : Eq TOpt (tget P j) (tsome (klNorm (kesucc x)))) (lv : KLive (klNorm (kesucc x))) =>
             intern_hit L B P (klTLift (klNorm x)) b j (@and_left (TNodup P) (Le (tlen P) C) ok) aj sj)))
+
+theorem expand_same (T C B : Nat) (m : Nat -> Nat) (P : TL) (b : Nat) : Eq RmOut (rmExpand T C B m P (psome P b)) (rmout m (nsome b)) :=
+  @eq_congr (Nat -> Nat) RmOut (rmRealize T C B m P P) m (fun (z : Nat -> Nat) => rmout z (nsome b))
+    (pick_f (Nat -> Nat) (leb (succ (tlen P)) (tlen P)) (rmAppend T C m (kAddrG B (tlen P))) m (rm_leb_succ_self (tlen P)))
+
+theorem rm_bit_no (c : Bit) (h : Not (Holds c)) : Same c no :=
+  bit_cases c (Same c no) (fun (y : Same c yes) => h y (Same c no)) (fun (n : Same c no) => n)
+
+def RmSortG (T C B Cap : Nat) (m : Nat -> Nat) (P : TL) (a b f : Nat) (c : Bit) : Prop :=
+  Eq RmOut (pick RmOut c (rmExpand T C B m P (psome P b))
+      (pick RmOut (leb (rmRequired (rmLift T m a) T C B Cap) f) (rmExpand T C B (rmLift T m a) P (psome P b)) (rmout (rmLift T m a) nnone)))
+    (rmout (pick (Nat -> Nat) c m (rmLift T m a)) (nsome b))
+
+# Lean replay_sort: replaying `level_sort` on an emitted pair returns the
+# inferred field again with the fixed budget 80 + 80 Cap. At most the
+# temporary is rewritten.
+theorem replay_sort (B C W Cap T L : Nat) (g : KGuard L Cap B) (m : Nat -> Nat) (P : TL) (a b : Nat) (x : LExpr) (rep : RmRep B C W Cap m P) (ok : KValid Cap P)
+    (ra : KRef B P a x) (rb : KRef B P b (kesucc x)) (fits : Lt (succ (klBase (klRow (klNorm x) klTop))) B)
+    (lay : Le (add T kl80) B) (hc : Lt C T) (nf : RmLiftFits T W m a) (f : Nat) (enough : Le (add kl80 (mul Cap kl80)) f) :
+    Eq RmOut (rmSuccessor T C B Cap L m a f) (rmout (pick (Nat -> Nat) (leb (succ a) B) m (rmLift T m a)) (nsome b)) :=
+  @eq_trans RmOut (rmSuccessor T C B Cap L m a f)
+    (pick RmOut (leb (succ a) B) (rmExpand T C B m P (psome P b))
+      (pick RmOut (leb (rmRequired (rmLift T m a) T C B Cap) f) (rmExpand T C B (rmLift T m a) P (psome P b)) (rmout (rmLift T m a) nnone)))
+    (rmout (pick (Nat -> Nat) (leb (succ a) B) m (rmLift T m a)) (nsome b))
+    (@eq_subst POpt (increment L B P a) (psome P b)
+      (fun (o : POpt) => Eq RmOut (rmSuccessor T C B Cap L m a f)
+        (pick RmOut (leb (succ a) B) (rmExpand T C B m P o)
+          (pick RmOut (leb (rmRequired (rmLift T m a) T C B Cap) f) (rmExpand T C B (rmLift T m a) P o) (rmout (rmLift T m a) nnone))))
+      (repeat_increment L Cap B g P a b x ok ra rb fits)
+      (successor_eq B C W Cap T L m P a x rep ra lay hc nf f))
+    (kl_bcase (leb (succ a) B) (RmSortG T C B Cap m P a b f (leb (succ a) B))
+      (fun (small : Lt a B) => @eq_symm Bit (leb (succ a) B) yes small (RmSortG T C B Cap m P a b f) (expand_same T C B m P b))
+      (fun (large : Not (Lt a B)) =>
+        @eq_symm Bit (leb (succ a) B) no (rm_bit_no (leb (succ a) B) large) (RmSortG T C B Cap m P a b f)
+          (@eq_trans RmOut (pick RmOut (leb (rmRequired (rmLift T m a) T C B Cap) f) (rmExpand T C B (rmLift T m a) P (psome P b)) (rmout (rmLift T m a) nnone))
+            (rmExpand T C B (rmLift T m a) P (psome P b)) (rmout (rmLift T m a) (nsome b))
+            (pick_t RmOut (leb (rmRequired (rmLift T m a) T C B Cap) f) (rmExpand T C B (rmLift T m a) P (psome P b)) (rmout (rmLift T m a) nnone)
+              (le_trans (rmRequired (rmLift T m a) T C B Cap) (add kl80 (mul Cap kl80)) f
+                (le_trans (rmRequired (rmLift T m a) T C B Cap) (add kl80 (mul (tlen P) kl80)) (add kl80 (mul Cap kl80))
+                  (@and_right (Le kl80 (rmRequired (rmLift T m a) T C B Cap)) (Le (rmRequired (rmLift T m a) T C B Cap) (add kl80 (mul (tlen P) kl80)))
+                    (required_bounds B T C W Cap (rmLift T m a) P (rep_filled B C W Cap T m P (rmLiftF a) rep lay hc nf)))
+                  (add_le_add_l (mul (tlen P) kl80) (mul Cap kl80) kl80 (mul_le_mul_r kl80 (tlen P) Cap (rep_cap rep))))
+                enough))
+            (expand_same T C B (rmLift T m a) P b))))
