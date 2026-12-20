@@ -387,6 +387,37 @@ checks the exact types and requires each fresh receipt. Negative controls
 substitute the old memory, a projected state, the wrong table or the
 wrong history even when its type is the same as the intended argument.
 
+### Loading the source and physical execution from one image
+
+A boot proof must not take the native board for the source path from
+one machine and the register transitions from a different one.
+[JointCell](../scripts/kernel/machine/JointCell.form) puts both proofs on
+**one page**. Six applications use the same bank and arguments for both
+judgements: mode, validation, strings, output, registers and random.
+[JointAssemble](../scripts/kernel/machine/JointAssemble.form) uses these
+pages, the other five banks and the same event page to construct both
+views of `nBoard`. Each view is indexed by the current memory and PC, not
+by the initial values. The register page uses the separately checked
+`URInitRegisters` law to avoid reducing its proofs twice.
+
+[JointIssue](../scripts/kernel/machine/JointIssue.form) takes the one
+`MWLoaded` footprint for the finite setup tape, native sites and printed
+batch. Given the table's stock and pin, the window and equality laws, and
+the jointly prepared deck, it produces all five results together: window
+validity, setup coverage, the generated image, native availability and the
+loaded physical site. The last two use the same deck and native bytes.
+There is no separate assumption of native boot coverage.
+[JointLink](../scripts/kernel/machine/JointLink.form) applies the generic
+proof at `nLinkedSlots` and `wdSite` through a continuation; use `JVStart`
+and the identity to obtain the deployment itself. This does not supply a
+firmware loader, prove device grants, or certify every write as safe.
+
+The build checks each paired application alongside the old page claim in
+one Form invocation. Independent replay checks both exact declarations
+and receipts as well as the board and image consumers. Mutations switch
+event pages, reuse reset memory or PC, change a bank argument, or
+substitute a different byte window or table.
+
 ### From Multiboot to the first generated instruction
 
 [`cFromMultiboot`](../scripts/kernel/machine/ColdBoot.form) constructs a

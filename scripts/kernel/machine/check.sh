@@ -287,6 +287,15 @@ bound_law() {
 }
 # Require the exact provider types consumed by nRoll, not just the
 # existence of a final theorem in each separately checked family.
+# One check for both existing page claims and the shared concrete page.
+# Keep the old module receipt alongside its stronger co-instantiation.
+joint_law() {
+  local family=$1 root=$2 type=$3 name=$4 jt=$5
+  shift 5
+  printf 'import Joint%s\n\ntheorem bound%s : %s := %s\ntheorem boundJoint%s : %s := jvInit%s\n' \
+    "$family" "$root" "$type" "$name" "$family" "$jt" "$family" >"$work/Bind$root.form" || return 1
+  closure "Bind$root" "$name" "bound$root" "jvInit$family" "boundJoint$family" "$@"
+}
 native_laws() {
   local family
   for family; do
@@ -437,12 +446,13 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    bound_law JointAssemble '(NRoll -> JVBoard)' jvBoard jvNormal jvReal urRoll &&
     bound_law VoyagePromote 'VOPromote' voPromote VOPersist PAExecute voWith &&
     bound_law WardRelease WDLink wdLink wdRelease wdTurn paApply &&
     bound_law PatrolLinked PAProofs paAll paResolve paPick paClean paBoth paChoice urEquipment paMove paRun &&
-    bound_law UprightBankMode URInitMode urInitMode \
+    joint_law Mode UprightBankMode URInitMode urInitMode 'JVInitMode' \
         urFatal urMatch urWhole urSame urMake urBind &&
-    bound_law UprightBankOutput URInitOutput urInitOutput \
+    joint_law Output UprightBankOutput URInitOutput urInitOutput 'JVInitOutput' \
         urPutByte urBurst urDebug urHalt urStop urSleep &&
     bound_law UprightEquipment URBus urEquipment \
         urHardware urBus urCanon urFull urGranted urRead &&
@@ -483,7 +493,7 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Mode Strings Random Output &&
-    bound_law UprightBankRandom URInitRandom urInitRandom \
+    joint_law Random UprightBankRandom URInitRandom urInitRandom 'JVInitRandom' \
         urFeature urWord urTry urBad urWall urHave urByte urOK &&
     bound_law VoyageApply 'VOExact' voExact voSelect wdTurn paApply &&
     bound_law WardInstall WDInstall wdInstall wdAdapt paInstall urMount nBounds &&
@@ -493,6 +503,7 @@ if (( kernel )); then
     bound_law OutletPrepare ODPlan odPlan nOffer nInitOutput odRoots &&
     closure Spoken lbFrames lbFrameIO lbSystem lbMessage lbVoice lbSpoken atBoot &&
     bound_law MirrorLink 'MRLink' mrJoin fpStatus mrStatus &&
+    bound_law JointLink '(forall (claim : NLayout -> WDSetup -> Prop), (JVBundle JVStart -> JVBundle claim) -> JVCase claim)' jvLink jvLoad jvImage jvStart jvMount jvPlant jvExact jvBundle &&
     bound_law VoyageServe 'VOServe' voServe WDPhysical PAExecute voWith &&
     bound_law FootCheck '(FPRates -> FPAdmit -> FPFlight -> FPFollow -> forall (site code ret start : XTape), FPBook site code ret start -> FPRepeat fpCost start)' fpRepeat fpCost smMotion smCaller &&
     bound_law LitInitialize '(LBTools -> BMFact -> LBStart)' lbInitialize lbStart &&
@@ -521,11 +532,12 @@ if (( kernel )); then
   ) &
   pids+=("$!")
   (
-    native_laws Registers Validation Restore &&
+    joint_law Registers ShelfRegisters NInitRegisters nInitRegisters '(URInitRegisters -> JVInitRegisters)' &&
+    native_laws Validation Restore &&
     bound_law PatrolInstall PAInstall paInstall paNotice paOverlay nExactLayout nInFile nInspect nChecked &&
-    bound_law UprightBankStrings URInitStrings urInitStrings \
+    joint_law Strings UprightBankStrings URInitStrings urInitStrings 'JVInitStrings' \
         urPaid urFill urSetWords urZero urCopy urPrefix urPrefixPositive urVacant &&
-    bound_law UprightBankValidation URInitValidation urInitValidation \
+    joint_law Validation UprightBankValidation URInitValidation urInitValidation 'JVInitValidation' \
         urResume urEnter &&
     bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
     bound_law FootLift 'FPLift' fpLift &&

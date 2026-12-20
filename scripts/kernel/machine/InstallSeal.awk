@@ -144,6 +144,15 @@ function verifyGuard(    f,args) {
 # Replay the three addresses against physical .text order, not the
 # quotation helper's arithmetic. Form proves the interior comparisons
 # and specialization to nLinkedSlots. Check both typed cuts as well.
+function jointBound(family,module,type,name,jt,    f) {
+    f=root "/Bind" module ".form"
+    rxLine(f,"import Joint" family)
+    rxLine(f,"")
+    rxLine(f,"theorem bound" module " : " type " := " name)
+    rxLine(f,"theorem boundJoint" family " : " jt " := jvInit" family)
+    rxDone(f,"boundJoint" family)
+    rxChecked(f,"bound" module)
+}
 function wdBound(module,type,name,    f) {
     f=root "/Bind" module ".form"
     rxLine(f,"import " module)
@@ -175,6 +184,14 @@ function verifyOrigins(    f,line,args,n) {
     wdBound("VoyageLift","(forall (scope : MRScope), MRDerive scope -> forall (permit : VOPermit) (story : VOStory), VOLaw permit story -> MRLift (voWith permit (VOKernel scope story)))","voLift")
     wdBound("VoyageLaw","(STAppend -> VOLaw PAExecute VOPersist)","voLaw")
     wdBound("VoyageApply","VOExact","voExact")
+    wdBound("JointAssemble","(NRoll -> JVBoard)","jvBoard")
+    wdBound("JointLink","(forall (claim : NLayout -> WDSetup -> Prop), (JVBundle JVStart -> JVBundle claim) -> JVCase claim)","jvLink")
+    jointBound("Mode","UprightBankMode","URInitMode","urInitMode","JVInitMode")
+    jointBound("Output","UprightBankOutput","URInitOutput","urInitOutput","JVInitOutput")
+    jointBound("Random","UprightBankRandom","URInitRandom","urInitRandom","JVInitRandom")
+    jointBound("Registers","ShelfRegisters","NInitRegisters","nInitRegisters","(URInitRegisters -> JVInitRegisters)")
+    jointBound("Strings","UprightBankStrings","URInitStrings","urInitStrings","JVInitStrings")
+    jointBound("Validation","UprightBankValidation","URInitValidation","urInitValidation","JVInitValidation")
 }
 function verifyInstall(    f) {
     image(root "/bytes",root "/symbols",1)

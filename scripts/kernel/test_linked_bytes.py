@@ -576,6 +576,18 @@ class LinkedBytes(unittest.TestCase):
             ('VoyageInventory', 'VoyageInventory', '=> ready', '=> pass', 'voSelect'),
         ])
 
+    def test_joint_installation(self):
+        self.check_mutations([
+            ('JointStrings', 'JointStrings', 'urInitStrings W M times more', 'urInitStrings W M more times', 'jvInitStrings'),
+            ('JointMode', 'JointMode', 'nInitMode W M get put narrow alu sys cr lo hi', 'nInitMode W M get put narrow alu sys cr hi lo', 'jvInitMode'),
+            ('JointOutput', 'JointOutput', 'above send wide rep sleep reply)\n      (urInitOutput', 'above wide send rep sleep reply)\n      (urInitOutput', 'jvInitOutput'),
+            ('JointAssemble', 'JointAssemble', 'dRegisters dRandom dEvents;', 'dRegisters dRandom dRandom;', 'jvBoard'),
+            ('JointIssue', 'JointIssue', 'mount photo W M event', 'mount photo W M (fun (m : M) => event image)', 'jvStart'),
+            ('JointIssue', 'JointIssue', 'mount photo W M event deck', 'mount photo W M (fun (m : M) (at : W) => event m pc) deck', 'jvStart'),
+            ('JointExtract', 'JointExtract', 'nContrast sites (gPrint batch)', 'nContrast sites prefix', 'jvImage'),
+            ('JointExtract', 'JointExtract', 'pin W M addr byte inc win', 'pin W M addr byte inc base', 'jvImage'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
