@@ -15,7 +15,7 @@ sed 's/^def krc1023 : N := (n1 (n1 /def krc1023 : N := (n0 (n1 /' FormLang/KRese
 if cmp -s FormLang/KResetCheck.form "$mut"; then echo "kreset mutant did not apply" >&2; exit 1; fi
 if mout=$(./form --check "$mut" 2>&1); then echo "kreset mutant was accepted" >&2; exit 1; fi
 grep -q "declaration krc_a1 failed" <<<"$mout" || { echo "kreset mutant rejected elsewhere: $mout" >&2; exit 1; }
-# Form counterparts of Lean lowers and execute (simulate_prefix OPEN, see header).
+# Form counterparts of Lean lowers and execute (simulate_prefix PROVED).
 ./form --check FormLang/KResetMap.form >/dev/null
 sed 's/^theorem kr_lowers : Eq XLR (lowerA scCode (x1 xret))/theorem kr_lowers : Eq XLR (lowerA scCode xlnil)/' FormLang/KResetMap.form >"$mut"
 if cmp -s FormLang/KResetMap.form "$mut"; then echo "kreset map mutant did not apply" >&2; exit 1; fi
