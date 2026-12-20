@@ -67,6 +67,9 @@ PORTED = {
     'FormLang.Backend.X64.Dispatch.decoded': ('X64DispatchDecoded', 'disp_decoded', ''),
     'FormLang.Backend.X64.Dispatch.Low.competitor': ('X64DispatchPlans', 'competitor', ''),
     'FormLang.Backend.X64.Dispatch.Low.text_size': ('X64DispatchPlans', 'text_size', 'size via DPSize'),
+    S + 'KImage.execution': ('NatKImage', 'execution', 'At as recursive KAt'),
+    S + 'KImage.history_iff': ('NatKImage', 'history_iff', ''),
+    S + 'KImage.capstone': ('NatKImage', 'capstone', ''),
     S + 'KCarve.decoded': ('X64CarveDecoded', 'carve_decoded', 'text values = pin'),
     S + 'KCarve.exactObject': ('X64CarveObj', 'carve_exact', 'any symbol name; text values = pin'),
     S + 'KAdmission.layout': ('KAdmissionLayout', 'kaLayout', ''),
@@ -123,8 +126,7 @@ OPEN = {
         'Low.execute', 'Low.paired')},
     S + 'KCarve.carve_srun': 'no Form port of KCarveX64',
     S + 'KCarve.carve_sysv': 'no Form port of KCarveX64',
-    **{S + 'KImage.' + n: 'no Form port of KImage' for n in (
-        'execution', 'history_iff', 'capstone', 'compile_handler')},
+    S + 'KImage.compile_handler': 'no Form port of Stage2 Pipeline',
 }
 
 

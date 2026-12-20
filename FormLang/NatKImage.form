@@ -136,3 +136,80 @@ theorem execution (code : Nat -> Nat) (s : Stmt) (x y : MSt) (c : Cost) (valid :
   @and_intro (Execute code s x y c -> Steps (compile s) (ofNat zero) x (ofNat (ilen (compile s))) y c) (Steps (compile s) (ofNat zero) x (ofNat (ilen (compile s))) y c -> Execute code s x y c)
     (stepsF_ext (fetchW code kiOUT (ilen (compile s))) (fetch (compile s)) (fetchW_load code kiOUT (compile s) valid) (ofNat zero) x (ofNat (ilen (compile s))) y c)
     (stepsF_ext (fetch (compile s)) (fetchW code kiOUT (ilen (compile s))) (fun (pc : Int) => @eq_symm OInstr (fetchW code kiOUT (ilen (compile s)) pc) (fetch (compile s) pc) (fetchW_load code kiOUT (compile s) valid pc)) (ofNat zero) x (ofNat (ilen (compile s))) y c)
+
+# Prop eliminator for NList (as SysEncode's akSwInd for SW).
+def kiListInd : forall (C : NList -> Prop), C nil -> (forall (h : Nat) (t : NList), C t -> C (cons h t)) -> forall (l : NList), C l := %rec
+# The backward image: the words overlaid on memory cell by cell from base.
+def kiOvr : NList -> Nat -> (Nat -> Nat) -> Nat -> Nat := fun (xs : NList) =>
+  listRec (fun (l : NList) => Nat -> (Nat -> Nat) -> Nat -> Nat) (fun (c : Nat) (m : Nat -> Nat) => m)
+    (fun (h : Nat) (t : NList) (r : Nat -> (Nat -> Nat) -> Nat -> Nat) (c : Nat) (m : Nat -> Nat) => r (succ c) (upd m c h)) xs
+theorem ki_lt_irr : forall (c : Nat), Eq Bit (leb (succ c) c) no :=
+  natInd (fun (c : Nat) => Eq Bit (leb (succ c) c) no) (eq_refl no) (fun (c : Nat) (ih : Eq Bit (leb (succ c) c) no) => ih)
+theorem ki_beq_self : forall (c : Nat), Eq Bit (beq c c) yes :=
+  natInd (fun (c : Nat) => Eq Bit (beq c c) yes) (eq_refl yes) (fun (c : Nat) (ih : Eq Bit (beq c c) yes) => ih)
+theorem ki_ne (a c : Nat) (lt : Lt a c) : Eq Bit (beq c a) no :=
+  bitInd (fun (b : Bit) => Eq Bit (beq c a) b -> Eq Bit (beq c a) no)
+    (fun (e : Eq Bit (beq c a) yes) =>
+      have hb : Holds (beq c a) := @eq_subst Bit yes (beq c a) (fun (b : Bit) => Holds b) (@eq_symm Bit (beq c a) yes e) decide;
+      have cc : Lt c c := beq_sound c a hb (fun (x : Nat) => Lt x c -> Lt c c) (fun (z : Lt c c) => z) lt;
+      holds_no (@eq_subst Bit (leb (succ c) c) no (fun (b : Bit) => Holds b) (ki_lt_irr c) cc) (Eq Bit (beq c a) no))
+    (fun (e : Eq Bit (beq c a) no) => e)
+    (beq c a) (eq_refl (beq c a))
+def KiLow : NList -> Prop := fun (xs : NList) => forall (c : Nat) (m : Nat -> Nat) (a : Nat), Lt a c -> Eq Nat (kiOvr xs c m a) (m a)
+theorem ki_low : forall (xs : NList), KiLow xs :=
+  kiListInd KiLow
+    (fun (c : Nat) (m : Nat -> Nat) (a : Nat) (lt : Lt a c) => eq_refl (m a))
+    (fun (h : Nat) (t : NList) (ih : KiLow t) (c : Nat) (m : Nat -> Nat) (a : Nat) (lt : Lt a c) =>
+      @eq_trans Nat (kiOvr t (succ c) (upd m c h) a) (upd m c h a) (m a) (ih (succ c) (upd m c h) a (leb_succ (succ a) c lt))
+        (@eq_congr Bit Nat (beq c a) no (fun (b : Bit) => pick Nat b h (m a)) (ki_ne a c lt)))
+def KiOA : NList -> Prop := fun (xs : NList) => forall (c : Nat) (m : Nat -> Nat), KAt (kiOvr xs c m) c xs
+theorem ki_ovr_at : forall (xs : NList), KiOA xs :=
+  kiListInd KiOA
+    (fun (c : Nat) (m : Nat -> Nat) => truth)
+    (fun (h : Nat) (t : NList) (ih : KiOA t) (c : Nat) (m : Nat -> Nat) =>
+      @and_intro (Eq Nat (kiOvr t (succ c) (upd m c h) c) h) (KAt (kiOvr t (succ c) (upd m c h)) (succ c) t)
+        (@eq_trans Nat (kiOvr t (succ c) (upd m c h) c) (upd m c h c) h (ki_low t (succ c) (upd m c h) c (leb_refl c))
+          (@eq_congr Bit Nat (beq c c) yes (fun (b : Bit) => pick Nat b h (m c)) (ki_beq_self c)))
+        (ih (succ c) (upd m c h)))
+def kiImg : Stmt -> Nat -> Nat := fun (p : Stmt) => kiOvr (kaAsm (compile p)) kiOUT mem0
+theorem ki_valid (p : Stmt) : Valid (kiImg p) p := ki_ovr_at (kaAsm (compile p)) kiOUT mem0
+
+# **History (Lean KImage.History)**: Run2 with every step executed from a
+# validated word image (the kernel image for calls, any image for kernel work).
+def KHSysC : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> (List KEv -> MSt -> List KOb -> Prop) -> Prop := fun (code : Nat -> Nat) (KF PO VS u : Nat) (C : List KEv -> MSt -> List KOb -> Prop) =>
+  forall (v : Nat) (o : TsOp) (t : List KEv) (st st2 : MSt) (c : Cost) (L : List KOb), Eq Nat (smem st CUR) (rec v) ->
+    Execute code (kcall2 KF PO VS) (karm o st) st2 c -> C t st2 L -> C (consL KEv (pair Nat TsOp v o) t) st (append KOb (kOne v u (sregs st2 scRES) c) L)
+def KHKevC : Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> (List KEv -> MSt -> List KOb -> Prop) -> Prop :=
+  fun (N PO VS : Nat) (pt own : Nat -> Nat) (C : List KEv -> MSt -> List KOb -> Prop) =>
+    forall (t : List KEv) (st st2 : MSt) (L : List KOb) (p : Stmt) (image : Nat -> Nat) (c : Cost), Valid image p -> Execute image p st st2 c -> KOnly2 N PO VS pt own st st2 -> C t st2 L -> C t st L
+def History : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> Nat -> List KEv -> MSt -> List KOb -> Prop :=
+  fun (code : Nat -> Nat) (N KF PO VS : Nat) (pt own : Nat -> Nat) (u : Nat) (t : List KEv) (st : MSt) (L : List KOb) =>
+    forall (C : List KEv -> MSt -> List KOb -> Prop), KNilC C -> KHSysC code KF PO VS u C -> KHKevC N PO VS pt own C -> C t st L
+
+theorem history_iff (code : Nat -> Nat) (N KF PO VS : Nat) (pt own : Nat -> Nat) (u : Nat) (xs : List KEv) (s : MSt) (L : List KOb) (ok : Valid code (kcall2 KF PO VS)) :
+    Iff (History code N KF PO VS pt own u xs s L) (KRun2 N KF PO VS pt own u xs s L) :=
+  @and_intro (History code N KF PO VS pt own u xs s L -> KRun2 N KF PO VS pt own u xs s L) (KRun2 N KF PO VS pt own u xs s L -> History code N KF PO VS pt own u xs s L)
+    (fun (h : History code N KF PO VS pt own u xs s L) (C : List KEv -> MSt -> List KOb -> Prop) (n : KNilC C) (sy : K2SysC KF PO VS u C) (kv : K2KevC N PO VS pt own C) =>
+      h C n
+        (fun (v : Nat) (o : TsOp) (t : List KEv) (st st2 : MSt) (c : Cost) (L2 : List KOb) (e : Eq Nat (smem st CUR) (rec v)) (ex : Execute code (kcall2 KF PO VS) (karm o st) st2 c) (r : C t st2 L2) =>
+          sy v o t st st2 c L2 e (@and_left (Execute code (kcall2 KF PO VS) (karm o st) st2 c -> KSteps (kcall2 KF PO VS) (karm o st) st2 c) (KSteps (kcall2 KF PO VS) (karm o st) st2 c -> Execute code (kcall2 KF PO VS) (karm o st) st2 c) (execution code (kcall2 KF PO VS) (karm o st) st2 c ok) ex) r)
+        (fun (t : List KEv) (st st2 : MSt) (L2 : List KOb) (p : Stmt) (image : Nat -> Nat) (c : Cost) (vi : Valid image p) (ex : Execute image p st st2 c) (ko : KOnly2 N PO VS pt own st st2) (r : C t st2 L2) =>
+          kv t st st2 L2 p c (@and_left (Execute image p st st2 c -> KSteps p st st2 c) (KSteps p st st2 c -> Execute image p st st2 c) (execution image p st st2 c vi) ex) ko r))
+    (fun (h : KRun2 N KF PO VS pt own u xs s L) (C : List KEv -> MSt -> List KOb -> Prop) (n : KNilC C) (sy : KHSysC code KF PO VS u C) (kv : KHKevC N PO VS pt own C) =>
+      h C n
+        (fun (v : Nat) (o : TsOp) (t : List KEv) (st st2 : MSt) (c : Cost) (L2 : List KOb) (e : Eq Nat (smem st CUR) (rec v)) (ks : KSteps (kcall2 KF PO VS) (karm o st) st2 c) (r : C t st2 L2) =>
+          sy v o t st st2 c L2 e (@and_right (Execute code (kcall2 KF PO VS) (karm o st) st2 c -> KSteps (kcall2 KF PO VS) (karm o st) st2 c) (KSteps (kcall2 KF PO VS) (karm o st) st2 c -> Execute code (kcall2 KF PO VS) (karm o st) st2 c) (execution code (kcall2 KF PO VS) (karm o st) st2 c ok) ks) r)
+        (fun (t : List KEv) (st st2 : MSt) (L2 : List KOb) (p : Stmt) (c : Cost) (ks : KSteps p st st2 c) (ko : KOnly2 N PO VS pt own st st2) (r : C t st2 L2) =>
+          kv t st st2 L2 p (kiImg p) c (ki_valid p) (@and_right (Execute (kiImg p) p st st2 c -> KSteps p st st2 c) (KSteps p st st2 c -> Execute (kiImg p) p st st2 c) (execution (kiImg p) p st st2 c (ki_valid p)) ks) ko r))
+
+# **capstone (Lean KImage.capstone)**: noninterference and observed costs for
+# histories executed from the validated kernel image.
+def KiCap : Nat -> (Nat -> Nat) -> (Nat -> Nat) -> Nat -> Nat -> List KEv -> MSt -> List KOb -> List KOb -> Prop := fun (VS : Nat) (pt own : Nat -> Nat) (u : Nat) (P : Nat) (xs : List KEv) (s : MSt) (L R : List KOb) =>
+  And (Eq (List KOb) L R) (Eq (List Cost) (map KOb Cost (snd Nat Cost) L) (map KEv Cost (kcF2 u own) (kPg u (kc2Xlate (smem s) pt VS xs))))
+theorem capstone (code : Nat -> Nat) (N KF PO VS P : Nat) (pt own : Nat -> Nat) (u : Nat) (valid : Valid code (kcall2 KF PO VS)) (layout : Layout2 N KF PO VS pt own)
+    (xs : List KEv) (s : MSt) (L R : List KOb) (users : KUsers N xs) (inv : Inv2 N PO VS pt own (smem s) s)
+    (full : History code N KF PO VS pt own u xs s L) (solo : History code N KF PO VS pt own u (kPg u xs) s R) : KiCap VS pt own u P xs s L R :=
+  have f : KRun2 N KF PO VS pt own u xs s L := @and_left (History code N KF PO VS pt own u xs s L -> KRun2 N KF PO VS pt own u xs s L) (KRun2 N KF PO VS pt own u xs s L -> History code N KF PO VS pt own u xs s L) (history_iff code N KF PO VS pt own u xs s L valid) full;
+  have g : KRun2 N KF PO VS pt own u (kPg u xs) s R := @and_left (History code N KF PO VS pt own u (kPg u xs) s R -> KRun2 N KF PO VS pt own u (kPg u xs) s R) (KRun2 N KF PO VS pt own u (kPg u xs) s R -> History code N KF PO VS pt own u (kPg u xs) s R) (history_iff code N KF PO VS pt own u (kPg u xs) s R valid) solo;
+  @and_intro (Eq (List KOb) L R) (Eq (List Cost) (map KOb Cost (snd Nat Cost) L) (map KEv Cost (kcF2 u own) (kPg u (kc2Xlate (smem s) pt VS xs))))
+    (kc2_ni N KF PO VS P pt own layout u xs s users inv L R f g) (kc2_obs N KF PO VS P pt own layout u xs s users inv L f)
