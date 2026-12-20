@@ -883,6 +883,31 @@ GATES = [
      # Data mutant at fsl_run_loop.
      '    (succ n) n (le_refl n)', '    n n (le_refl n)',
      'fsl_run_loop'),
+    ('ImgObjectSpec',
+     ['ios_code', 'ios_clone'],
+     # Data mutant at ios_code.
+     '  Ex XL (fun (B : XL) => And (Eq XLR (lowerA (trL C) (xlapp epi (x1 xret))) (xlrok B))', '  Ex XL (fun (B : XL) => And (Eq XLR (lowerA (trL C) (x1 xret)) (xlrok B))',
+     'ios_code'),
+    ('ArchPairedRole',
+     [],
+     # Data mutant at pp_offN.
+     'roleRec (fun (r : Role) => N) ppx1640 ppx19050', 'roleRec (fun (r : Role) => N) ppx1640 rinvoke',
+     'pp_offN'),
+    ('X64DispatchLowRun',
+     ['xs_stepE', 'st_s1', 'st_s3', 'st_s6', 'st_s7', 'e_s2', 'e_s4', 'e_s7', 'run5', 'jz_next', 'tail_z', 'tail_n', 'dl_lcancel', 'dl_8pos', 'dl_mcancel', 'dl_n8', 'dl_neq_no', 'n_pc', 'n_pp', 'n_pd', 'ld_val', 'mem7', 'run_c', 'run', 'dl_beq', 'dl_vpick', 'dl_pc', 'dl_m8', 'dl_a8', 'dl_at_val', 'dl_bitL', 'dl_bitZ', 'dl_rhs_eq', 'dl_w_eq', 'dl_hk', 'dl_vP', 'dl_vQ', 'dl_vw', 'dl_fp', 'dl_frame', 'execute'],
+     # Data mutant at dl_rhs_eq.
+     '(sregs (dlView t) zero) (sregs (dlView t) two))', '(sregs (dlView t) zero) (sregs (dlView t) one))',
+     'dl_rhs_eq'),
+    ('FrontSafe',
+     ['fsf_wf_r', 'fsf_le_d10', 'fsf_acc_bound', 'fsf_next', 'fsf_digit', 'fsf_len_app', 'fsf_step_len', 'fsf_stream', 'fsf_res_mk', 'fsf_cap', 'fsf_lt0_32', 'fsf_last', 'fsf_invw_mk', 'fsf_step_w', 'fsf_e1', 'fsf_tail_ok', 'fsf_loop_ok', 'fsf_scan', 'fsf_init_ok', 'fsf_init_inv', 'fsf_front_safe_at'],
+     # Mutant at fsf_front_safe_at.
+     '(fsf_init_inv txt inn cs hz st hin hlen)', '(fsf_init_inv txt inn cs hz st hin hin)',
+     'fsf_front_safe_at'),
+    ('FrontSafeStd',
+     ['fsf_tmpl5', 'fsf_kwz1', 'fsf_zeros_len', 'fsf_le_app', 'fsf_step5', 'fsf_ac', 'fsf_run5', 'fsf_t5_app', 'fsf_t5_flush', 'fsf_t5_kw', 'fsf_lex5', 'fsf_ser_len', 'fsf_p_pos', 'fsf_lt_dbl', 'fsf_text_g', 'fsf_text', 'fsf_f5g', 'fsf_g_add', 'fsf_g_mono', 'fsf_g_pow', 'fsf_room_g', 'fsf_ser_in', 'fsf_room', 'fsf_lo', 'fsf_front_safe', 'fsf_ex1_ser', 'fsf_tt', 'fsf_ex1_small', 'fsf_ex1_wf', 'fsf_5_w', 'fsf_ex1_safe'],
+     # Mutant at fsf_g_add.
+     '(add_assoc (fsfG a) (fsfG b) eight)', '(add_assoc (fsfG b) (fsfG a) eight)',
+     'fsf_g_add'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
