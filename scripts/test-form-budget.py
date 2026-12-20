@@ -151,6 +151,7 @@ def main(binary=ROOT/'form'):
     mutant(binary)
     imported(binary)
     shared_major(binary)
+    nested_majors(binary)
 
 
 GARBAGE = '''def gdbl : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k : Nat) (r : Nat) => succ (succ r))
@@ -395,5 +396,16 @@ def shared_major(binary):
     print('PASS: a shared folded major stays folded under a common recursor head')
 
 
+def nested_majors(binary):
+    """mo_tab folds six nested natRec decisions (moAll) over closed bodies.
+    Reducing each recursor major on a closed delta memo miss and then
+    traversing the rebuilt spine again exhausted its budget (e5504c02)."""
+    r = subprocess.run([binary, '--check', ROOT/'FormLang/MyersGates.form'],
+                       text=True, capture_output=True, timeout=300)
+    assert r.returncode == 0 and 'checked mo_tab by term' in r.stdout, r
+    print('PASS: nested closed recursor majors (mo_tab) stay within budget')
+
+
 if __name__ == '__main__':
     main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT/'form')
+
