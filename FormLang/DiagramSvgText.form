@@ -1,0 +1,129 @@
+import DiagramSvgCodec
+
+# XML 1.0 character data. The reader supplies ASCII. Keep the printable
+# range and encode the three legal controls as references (including CR,
+# which an XML parser would otherwise normalize). Replace other Nats by '?'.
+def dsAllowed (c : Nat) : Bit := orB (andB (leb dn32 c) (leb c dn126))
+  (orB (beq c dn9) (orB (beq c dn10) (beq c dn13)))
+def dsScalar (c : Nat) : Nat := pick Nat (dsAllowed c) c dn63
+def dsSpecial (c : Nat) : Bit := orB (beq c dn60) (orB (beq c dn62)
+  (orB (beq c dn38) (orB (beq c dn34) (orB (beq c dn39)
+  (orB (beq c dn9) (orB (beq c dn10) (orB (beq c dn13) no)))))))
+
+# &lt;  &gt;  &amp;  &quot;  &apos;  &#9;  &#10;  &#13;
+def dsLt : DText := dPut dn38 (dPut dn108 (dPut dn116 (dPut dn59 dEmpty)))
+def dsGt : DText := dPut dn38 (dPut dn103 (dPut dn116 (dPut dn59 dEmpty)))
+def dsAmp : DText := dPut dn38 (dPut dn97 (dPut dn109 (dPut dn112 (dPut dn59 dEmpty))))
+def dsQuot : DText := dPut dn38 (dPut dn113 (dPut dn117 (dPut dn111 (dPut dn116 (dPut dn59 dEmpty)))))
+def dsApos : DText := dPut dn38 (dPut dn97 (dPut dn112 (dPut dn111 (dPut dn115 (dPut dn59 dEmpty)))))
+def dsTab : DText := dPut dn38 (dPut dn35 (dPut dn57 (dPut dn59 dEmpty)))
+def dsLf : DText := dPut dn38 (dPut dn35 (dPut dn49 (dPut dn48 (dPut dn59 dEmpty))))
+def dsCr : DText := dPut dn38 (dPut dn35 (dPut dn49 (dPut dn51 (dPut dn59 dEmpty))))
+
+# Token semantics, independent of the lookup and traversal below. Only a
+# non-special XML character can stand alone. There is no production for a
+# bare ampersand, a raw quote or a tag delimiter.
+def DSvgToken (c : Nat) (s : DText) : Prop := forall (P : Nat -> DText -> Prop),
+  (forall (x : Nat), Holds (dsAllowed x) -> Same (dsSpecial x) no -> P x (dPut x dEmpty)) ->
+  P dn60 dsLt -> P dn62 dsGt -> P dn38 dsAmp -> P dn34 dsQuot -> P dn39 dsApos ->
+  P dn9 dsTab -> P dn10 dsLf -> P dn13 dsCr -> P c s
+def DSvgText (raw xml : DText) : Prop := forall (P : DText -> DText -> Prop), P dEmpty dEmpty ->
+  (forall (c : Nat) (a xs ys : DText), DSvgToken c a -> P xs ys -> P (dPut c xs) (dCat a ys)) -> P raw xml
+
+def dsEntity (c : Nat) : DText := pick DText (beq c dn60) dsLt (pick DText (beq c dn62) dsGt
+  (pick DText (beq c dn38) dsAmp (pick DText (beq c dn34) dsQuot (pick DText (beq c dn39) dsApos
+  (pick DText (beq c dn9) dsTab (pick DText (beq c dn10) dsLf (pick DText (beq c dn13) dsCr dEmpty)))))))
+def dsAtom (c : Nat) : DText := pick DText (dsSpecial c) (dsEntity c) (dPut c dEmpty)
+def dsEscape : DText -> DText := flatMap Nat Nat (fun (c : Nat) => dsAtom (dsScalar c))
+def dsWriteChar (c : Nat) : DSvgWriter :=
+  let x := dsScalar c;
+  pick DSvgWriter (dsSpecial x) (dCat (dsEntity x)) (dPut x)
+def dsWriteText : DText -> DSvgWriter := lrec Nat (fun (xs : DText) => DSvgWriter) (dCat dEmpty)
+  (fun (c : Nat) (xs : DText) (r : DSvgWriter) => dsSeq (dsWriteChar c) r)
+
+theorem ds_scalar (c : Nat) : Holds (dsAllowed (dsScalar c)) :=
+  bit_cases (dsAllowed c) (Holds (dsAllowed (dsScalar c)))
+    (fun (h : Holds (dsAllowed c)) => @eq_symm Nat (dsScalar c) c (pick_t Nat (dsAllowed c) c dn63 h)
+      (fun (x : Nat) => Holds (dsAllowed x)) h)
+    (fun (h : Same (dsAllowed c) no) => @eq_symm Nat (dsScalar c) dn63 (pick_f Nat (dsAllowed c) c dn63 h)
+      (fun (x : Nat) => Holds (dsAllowed x)) holds_yes)
+
+def DSvgMatch (P : Nat -> DText -> Prop) (c : Nat) (b : Bit) (s : DText) : Prop := Holds b -> P c s
+theorem ds_miss (P : Nat -> DText -> Prop) (c : Nat) : DSvgMatch P c no dEmpty :=
+  fun (bad : Holds no) => holds_no bad (P c dEmpty)
+theorem ds_match {k : Nat} {x : DText} {b : Bit} {y : DText} (P : Nat -> DText -> Prop) (c : Nat)
+    (hit : P k x) (miss : DSvgMatch P c b y) :
+    DSvgMatch P c (orB (beq c k) b) (pick DText (beq c k) x y) :=
+  bit_cases (beq c k) (Holds (orB (beq c k) b) -> P c (pick DText (beq c k) x y))
+    (fun (h : Holds (beq c k)) (u : Holds (orB (beq c k) b)) =>
+      @eq_symm DText (pick DText (beq c k) x y) x (pick_t DText (beq c k) x y h) (P c)
+        (@eq_symm Nat c k (beq_sound c k h) (fun (z : Nat) => P z x) hit))
+    (fun (h : Same (beq c k) no) (u : Holds (orB (beq c k) b)) =>
+      @eq_symm DText (pick DText (beq c k) x y) y (pick_f DText (beq c k) x y h) (P c)
+        (miss (h (fun (v : Bit) => Holds (orB v b)) u)))
+
+theorem ds_token (c : Nat) (ok : Holds (dsAllowed c)) : DSvgToken c (dsAtom c) :=
+  fun (P : Nat -> DText -> Prop)
+      (raw : forall (x : Nat), Holds (dsAllowed x) -> Same (dsSpecial x) no -> P x (dPut x dEmpty))
+      (lt : P dn60 dsLt) (gt : P dn62 dsGt) (amp : P dn38 dsAmp) (quot : P dn34 dsQuot) (apos : P dn39 dsApos)
+      (tab : P dn9 dsTab) (lf : P dn10 dsLf) (cr : P dn13 dsCr) =>
+    bit_cases (dsSpecial c) (P c (dsAtom c))
+      (fun (h : Holds (dsSpecial c)) => @eq_symm DText (dsAtom c) (dsEntity c)
+        (pick_t DText (dsSpecial c) (dsEntity c) (dPut c dEmpty) h) (P c)
+        (ds_match P c lt (ds_match P c gt (ds_match P c amp (ds_match P c quot (ds_match P c apos
+          (ds_match P c tab (ds_match P c lf (ds_match P c cr
+            (ds_miss P c)))))))) h))
+      (fun (h : Same (dsSpecial c) no) => @eq_symm DText (dsAtom c) (dPut c dEmpty)
+        (pick_f DText (dsSpecial c) (dsEntity c) (dPut c dEmpty) h) (P c) (raw c ok h))
+
+theorem ds_escaped : forall (xs : DText), DSvgText (map Nat Nat dsScalar xs) (dsEscape xs) :=
+  lind Nat (fun (xs : DText) => DSvgText (map Nat Nat dsScalar xs) (dsEscape xs))
+    (fun (P : DText -> DText -> Prop) (z : P dEmpty dEmpty)
+        (s : forall (c : Nat) (a xs ys : DText), DSvgToken c a -> P xs ys -> P (dPut c xs) (dCat a ys)) => z)
+    (fun (c : Nat) (xs : DText) (ih : DSvgText (map Nat Nat dsScalar xs) (dsEscape xs))
+        (P : DText -> DText -> Prop) (z : P dEmpty dEmpty)
+        (s : forall (x : Nat) (a l r : DText), DSvgToken x a -> P l r -> P (dPut x l) (dCat a r)) =>
+      s (dsScalar c) (dsAtom (dsScalar c)) (map Nat Nat dsScalar xs) (dsEscape xs)
+        (ds_token (dsScalar c) (ds_scalar c)) (ih P z s))
+theorem ds_scalar_identity : forall (xs : DText), Holds (all Nat dsAllowed xs) -> Eq DText (map Nat Nat dsScalar xs) xs :=
+  lind Nat (fun (xs : DText) => Holds (all Nat dsAllowed xs) -> Eq DText (map Nat Nat dsScalar xs) xs)
+    (fun (ok : Holds yes) => eq_refl dEmpty)
+    (fun (c : Nat) (xs : DText) (ih : Holds (all Nat dsAllowed xs) -> Eq DText (map Nat Nat dsScalar xs) xs)
+        (ok : Holds (all Nat dsAllowed (dPut c xs))) =>
+      pick_t Nat (dsAllowed c) c dn63 (land_l (dsAllowed c) (all Nat dsAllowed xs) ok)
+        (fun (k : Nat) => Eq DText (dPut (dsScalar c) (map Nat Nat dsScalar xs)) (dPut k xs))
+        (@eq_congr DText DText (map Nat Nat dsScalar xs) xs (dPut (dsScalar c))
+          (ih (land_r (dsAllowed c) (all Nat dsAllowed xs) ok))))
+theorem d_svg_text_faithful (xs : DText) (ok : Holds (all Nat dsAllowed xs)) : DSvgText xs (dsEscape xs) :=
+  ds_scalar_identity xs ok (fun (s : DText) => DSvgText s (dsEscape xs)) (ds_escaped xs)
+
+theorem ds_char (c : Nat) : DSvgWrites (dsWriteChar c) (dsAtom (dsScalar c)) :=
+  ds_choice (dsSpecial (dsScalar c)) (ds_bytes (dsEntity (dsScalar c))) (ds_byte (dsScalar c))
+theorem ds_text : forall (xs : DText), DSvgWrites (dsWriteText xs) (dsEscape xs) :=
+  lind Nat (fun (xs : DText) => DSvgWrites (dsWriteText xs) (dsEscape xs)) (ds_bytes dEmpty)
+    (fun (c : Nat) (xs : DText) (ih : DSvgWrites (dsWriteText xs) (dsEscape xs)) => ds_seq (ds_char c) ih)
+
+# Every emitted text byte is printable, with no raw tag delimiters or quotes.
+# Ampersands are possible only as the first byte of the eight fixed tokens.
+def dsClean (c : Nat) : Bit := orB (beq c dn38) (andB (dsAllowed c) (notB (dsSpecial c)))
+def DSvgClean (s : DText) : Prop := Holds (all Nat dsClean s)
+theorem ds_clean_token (c : Nat) (s : DText) (h : DSvgToken c s) : DSvgClean s :=
+  h (fun (x : Nat) (t : DText) => DSvgClean t)
+    (fun (x : Nat) (ok : Holds (dsAllowed x)) (plain : Same (dsSpecial x) no) =>
+      let b := andB (dsAllowed x) (notB (dsSpecial x));
+      have safe : Holds b := @eq_trans Bit b (notB (dsSpecial x)) yes
+        (pick_t Bit (dsAllowed x) (notB (dsSpecial x)) no ok) (pick_f Bit (dsSpecial x) no yes plain);
+      have clean : Holds (dsClean x) := bitInd (fun (k : Bit) => Holds (orB k b)) holds_yes safe (beq x dn38);
+      pick_t Bit (dsClean x) yes no clean)
+    holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes
+
+theorem ds_clean_cat (ys : DText) (ok : DSvgClean ys) : forall (xs : DText), DSvgClean xs -> DSvgClean (dCat xs ys) :=
+  lind Nat (fun (xs : DText) => DSvgClean xs -> DSvgClean (dCat xs ys)) (fun (u : DSvgClean dEmpty) => ok)
+    (fun (c : Nat) (xs : DText) (ih : DSvgClean xs -> DSvgClean (dCat xs ys)) (h : DSvgClean (dPut c xs)) =>
+      @eq_trans Bit (all Nat dsClean (dPut c (dCat xs ys))) (all Nat dsClean (dCat xs ys)) yes
+        (pick_t Bit (dsClean c) (all Nat dsClean (dCat xs ys)) no (land_l (dsClean c) (all Nat dsClean xs) h))
+        (ih (land_r (dsClean c) (all Nat dsClean xs) h)))
+theorem d_svg_no_markup (xs : DText) : DSvgClean (dsEscape xs) :=
+  ds_escaped xs (fun (u v : DText) => DSvgClean v) holds_yes
+    (fun (c : Nat) (a u v : DText) (h : DSvgToken c a) (ih : DSvgClean v) =>
+      ds_clean_cat v ih a (ds_clean_token c a h))
