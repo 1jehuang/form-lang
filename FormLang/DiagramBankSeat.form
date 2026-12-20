@@ -1,0 +1,63 @@
+import DiagramBankDepth
+import DiagramBankFeed
+import DiagramBankThrough
+
+# Consequences of the exact four-turn bill. Use the same feeder as the
+# two incident arrows. No permutation of the panel order is presumed.
+def dkvSeat (p : DPlan) (a r : DRect) (d : DDir) (b : DRect) : Prop :=
+  And (dkdBranch a r b) (And (Mem DRect b (dBoxes p)) (dvrSide r b d))
+def dkvFace (p : DPlan) (a r : DRect) (d : DDir) (b : DRect) : Prop :=
+  And (dkfDock r b d) (Eq DDir d dBT -> Ex Nat (dkmThrough p a r b))
+def dkvSharp (p : DPlan) (a r : DRect) (d : DDir) (b : DRect) : Prop :=
+  And (dkvSeat p a r d b) (dkvFace p a r d b)
+def dkvDepth (a r : DRect) : Prop := Le (add (dBottom a) dn59) (dTop r)
+def dkvPay (p : DPlan) (a r : DRect) (d : DDir) (b : DRect) (n : Nat) : Prop :=
+  dkvDepth a r -> And (Le (dkfPrice d) n) (Le n (dkfPrice d) -> dkvSharp p a r d b)
+
+theorem dkv_lt {a b : DRect} (gap : dkdGap a b) : dbaBefore a b :=
+  le_trans (succ (dBottom a)) (add (dBottom a) dn16) (dTop b) (add_le_add_l one dn16 (dBottom a) (le_zero dn15)) gap
+
+theorem dkv_arm (p : DPlan) (a r b : DRect) (w z : DWire) (d : DDir)
+    (A : dspSized a dn12 six) (R : dspSized r dn18 dn10) (B : dspSized b dn12 six)
+    (mem : Mem DRect b (dBoxes p)) (gaps : And (dkdGap a b) (dkdGap b r))
+    (start : darArrow a b dRound dBox w) (end : dbpIn r b z d)
+    (room : darRoom p w) (roomZ : darRoom p z) (line : Eq Nat (dqsTurns w) zero)
+    (hit : Eq Nat (dqsTurns z) (dvrMin d)) (notSouth : Not (Eq DDir d dTB)) :
+    And (dkvSeat p a r d b) (dkvPay p a r d b (add (dqsDistance z) (dqsDistance w))) :=
+  let ab := @dkv_lt a b (and_left gaps);
+  let br := @dkv_lt b r (and_right gaps);
+  let s := dbpLast z;
+  let t := dbpFirst z;
+  let n := dqsTurns z;
+  let c := dqsDistance z;
+  let cost := add c (dqsDistance w);
+  have data : And (dbpRay r d three s) (And (dbcNormal dBox b one t) (dpaWalk s t n c)) := end;
+  let price := dvr_up r b no d s t three n c (le_zero two) br (and_left data)
+    (and_left (and_right data)) (and_right (and_right data));
+  let link := dba_link a b w A B ab start line;
+  have wing : dvrSide r b d := and_right price (le_refl three) hit;
+  have seat : dkvSeat p a r d b := and_intro (and_intro B (and_intro link gaps))
+    (and_intro mem wing);
+  have through : Eq DDir d dBT -> Ex Nat (dkmThrough p a r b) := fun (e : Eq DDir d dBT) =>
+    dkm_through p a r b w z ab br start (e (dbpIn r b z) end) room roomZ line
+      (e (fun (i : DDir) => Eq Nat n (dvrMin i)) hit);
+  @and_intro (dkvSeat p a r d b) (dkvPay p a r d b cost) seat
+    (fun (depth : dkvDepth a r) =>
+      let bill := dkf_rate r b z d (dBottom a) (dqsDistance w) R br depth (dkf_panel a b w B ab start line) end hit notSouth;
+      @and_intro (Le (dkfPrice d) cost) (Le cost (dkfPrice d) -> dkvSharp p a r d b) (and_left bill)
+        (fun (cap : Le cost (dkfPrice d)) => and_intro seat (@and_intro (dkfDock r b d) (Eq DDir d dBT -> Ex Nat (dkmThrough p a r b)) (and_right bill cap) through)))
+
+theorem dkv_row {p : DPlan} {a r : DRect} {d : DDir} {b : DRect} (h : dkvSeat p a r d b) : dkdBranch a r b :=
+  @and_left (dkdBranch a r b) (And (Mem DRect b (dBoxes p)) (dvrSide r b d)) h
+theorem dkv_info {p : DPlan} {a r : DRect} {d : DDir} {b : DRect} (h : dkvSeat p a r d b) :
+    And (Mem DRect b (dBoxes p)) (dvrSide r b d) :=
+  @and_right (dkdBranch a r b) (And (Mem DRect b (dBoxes p)) (dvrSide r b d)) h
+theorem dkv_link {a r b : DRect} (h : dkdBranch a r b) : draLink a b :=
+  and_left (@and_right (dspSized b dn12 six) (And (draLink a b) (And (dkdGap a b) (dkdGap b r))) h)
+theorem dkv_between {a r b : DRect} (h : dkdBranch a r b) : And (dbaBefore a b) (dbaBefore b r) :=
+  let gaps := and_right (@and_right (dspSized b dn12 six) (And (draLink a b) (And (dkdGap a b) (dkdGap b r))) h);
+  and_intro (@dkv_lt a b (and_left gaps)) (@dkv_lt b r (and_right gaps))
+theorem dkv_obstruct {p : DPlan} {a r : DRect} {d : DDir} {b : DRect} (h : dkvSeat p a r d b) : dbaArm p a r d :=
+  let v := dkv_row h;
+  let pos := dkv_between v;
+  dba_wing p a r b (and_left (dkv_info h)) (and_left pos) (and_right pos) (dkv_link v) d (and_right (dkv_info h))

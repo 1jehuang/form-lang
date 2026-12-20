@@ -159,6 +159,61 @@ def DBankTurnFloor (g : DGraph) : Prop :=
   forall (p : DPlan), DLegible g p -> Le (dAgainst g p) one -> Le (dSharedUnits p) two ->
     Le four (dqsSum DWire dqsTurns (dWires p))
 
+# Unpack the real node and wire lists once. Both the bend bound and its
+# sharp distance sequel use these same indexed occurrences.
+theorem dbk_visit (g : DGraph) (sizes : dbkSizes (dbkGraph g)) (p : DPlan) (ok : DLegible (dbkGraph g) p)
+    (Q : List DWire -> Prop)
+    (give : forall (a b c u v w x y z : DWire),
+    dbkPanel p zero -> dbkPanel p one -> dbkPanel p two -> dbkPanel p three ->
+    dflNode p four (dNodeAt (dbkGraph g) four) -> Mem DRect (dBoxAt p four) (dBoxes p) ->
+    dflNode p five (dNodeAt (dbkGraph g) five) ->
+    dbkArrow p zero zero one dRound dBox a -> dbkArrow p one zero two dRound dBox b ->
+    dbkArrow p two zero three dRound dBox c -> dbkArrow p three one four dBox dDiamond u ->
+    dbkArrow p four two four dBox dDiamond v -> dbkArrow p five three four dBox dDiamond w ->
+    dbkArrow p six four six dDiamond dRound x -> dbkArrow p seven four five dDiamond dBox y ->
+    dbkArrow p eight five zero dBox dRound z ->
+    Q (dbkNine DWire a b c u v w x y z)) : Q (dWires p) :=
+  let h := dbkGraph g;
+  let node := dNodeAt h;
+  let half := fun (i : Nat) => dNodeHW (node i);
+  have dims : And (And (Eq Nat (half zero) dn12) (Eq Nat (half one) dn12))
+    (And (And (Eq Nat (half two) dn12) (Eq Nat (half three) dn12)) (Le dn18 (half four))) := sizes;
+  let box := dBoxAt p;
+  let ws := dWires p;
+  have valid : DValid h p := @and_left (DValid h p) (DReadable h p) ok;
+  let read := fun (i : Nat) => dfl_node h p valid i (node i);
+  let mem := fun (i : Nat) (v : dflNode p i (node i)) =>
+    @and_right (dcvNodeOK p (pair DNode DRect (node i) (box i))) (Mem DRect (box i) (dBoxes p)) v;
+  let sized := fun (i : Nat) (v : dflNode p i (node i)) (w : Eq Nat (half i) dn12) =>
+    @and_intro (dspSized (box i) dn12 (dNodeHH (node i))) (Mem DRect (box i) (dBoxes p))
+      (dar_size p i (node i) dn12 v w) (mem i v);
+  let at := fun (i : Nat) => eq_refl (some DNode (node i));
+  have S : dbkPanel p zero := sized zero (read zero (at zero)) (and_left (and_left dims));
+  have L : dbkPanel p one := sized one (read one (at one)) (and_right (and_left dims));
+  have M : dbkPanel p two := sized two (read two (at two)) (and_left (and_left (and_right dims)));
+  have R : dbkPanel p three := sized three (read three (at three)) (and_right (and_left (and_right dims)));
+  let hub := read four (at four);
+  let f := read five (at five);
+  let D := mem four hub;
+  let F := mem five f;
+  let P := fun (ls : List DWire) => Eq (List DWire) ls ws -> Q ls;
+  have len : Eq Nat (length DWire ws) dn9 := and_right (and_left (dfl_data h p valid));
+  dbk_nine P (fun (a b c u v w x y z : DWire) (list : Eq (List DWire) (dbkNine DWire a b c u v w x y z) ws) =>
+    let get := fun (i : Nat) (t : DWire) => list (fun (ls : List DWire) => dcvGet DWire ls i t);
+    let edge := fun (i : Nat) => eq_refl (some DEdge (dEdgeAt h i));
+    let arc := dbk_arrow h p ok;
+    give a b c u v w x y z S L M R hub D f
+      (arc zero zero one a (edge zero) (get zero a (eq_refl (some DWire a))) (dbk_mem S))
+      (arc one zero two b (edge one) (get one b (eq_refl (some DWire b))) (dbk_mem S))
+      (arc two zero three c (edge two) (get two c (eq_refl (some DWire c))) (dbk_mem S))
+      (arc three one four u (edge three) (get three u (eq_refl (some DWire u))) (dbk_mem L))
+      (arc four two four v (edge four) (get four v (eq_refl (some DWire v))) (dbk_mem M))
+      (arc five three four w (edge five) (get five w (eq_refl (some DWire w))) (dbk_mem R))
+      (arc six four six x (edge six) (get six x (eq_refl (some DWire x))) D)
+      (arc seven four five y (edge seven) (get seven y (eq_refl (some DWire y))) D)
+      (arc eight five zero z (edge eight) (get eight z (eq_refl (some DWire z))) F))
+    ws len (eq_refl ws)
+
 theorem dbk_turns (g : DGraph) (sizes : dbkSizes (dbkGraph g)) : DBankTurnFloor (dbkGraph g) :=
   let h := dbkGraph g;
   let node := dNodeAt h;
@@ -166,43 +221,13 @@ theorem dbk_turns (g : DGraph) (sizes : dbkSizes (dbkGraph g)) : DBankTurnFloor 
   have dims : And (And (Eq Nat (half zero) dn12) (Eq Nat (half one) dn12))
     (And (And (Eq Nat (half two) dn12) (Eq Nat (half three) dn12)) (Le dn18 (half four))) := sizes;
   fun (p : DPlan) (ok : DLegible h p) (fault : Le (dAgainst h p) one) (limit : Le (dSharedUnits p) two) =>
-    let box := dBoxAt p;
-    let ws := dWires p;
-    have valid : DValid h p := @and_left (DValid h p) (DReadable h p) ok;
-    let read := fun (i : Nat) => dfl_node h p valid i (node i);
-    let mem := fun (i : Nat) (v : dflNode p i (node i)) =>
-      @and_right (dcvNodeOK p (pair DNode DRect (node i) (box i))) (Mem DRect (box i) (dBoxes p)) v;
-    let sized := fun (i : Nat) (v : dflNode p i (node i)) (w : Eq Nat (half i) dn12) =>
-      @and_intro (dspSized (box i) dn12 (dNodeHH (node i))) (Mem DRect (box i) (dBoxes p))
-        (dar_size p i (node i) dn12 v w) (mem i v);
-    let at := fun (i : Nat) => eq_refl (some DNode (node i));
-    have S : dbkPanel p zero := sized zero (read zero (at zero)) (and_left (and_left dims));
-    have L : dbkPanel p one := sized one (read one (at one)) (and_right (and_left dims));
-    have M : dbkPanel p two := sized two (read two (at two)) (and_left (and_left (and_right dims)));
-    have R : dbkPanel p three := sized three (read three (at three)) (and_right (and_left (and_right dims)));
-    let hub := read four (at four);
-    let wide := dbk_wide p (node four) hub (and_right (and_right dims));
-    let D := mem four hub;
-    let F := mem five (read five (at five));
-    let stems := and_right (d_legible_ports h p ok);
-    let sum := dqsSum DWire dqsTurns;
-    let P := fun (ls : List DWire) => Eq (List DWire) ls ws -> Le four (sum ls);
-    have len : Eq Nat (length DWire ws) dn9 := and_right (and_left (dfl_data h p valid));
-    dbk_nine P (fun (a b c u v w x y z : DWire) (list : Eq (List DWire) (dbkNine DWire a b c u v w x y z) ws) =>
-      let get := fun (i : Nat) (t : DWire) => list (fun (ls : List DWire) => dcvGet DWire ls i t);
-      let edge := fun (i : Nat) => eq_refl (some DEdge (dEdgeAt h i));
-      let arc := dbk_arrow h p ok;
-      dbk_bill p a b c u v w x y z limit stems (dbk_place g p fault) S L M R wide D
-        (arc zero zero one a (edge zero) (get zero a (eq_refl (some DWire a))) (dbk_mem S))
-        (arc one zero two b (edge one) (get one b (eq_refl (some DWire b))) (dbk_mem S))
-        (arc two zero three c (edge two) (get two c (eq_refl (some DWire c))) (dbk_mem S))
-        (arc three one four u (edge three) (get three u (eq_refl (some DWire u))) (dbk_mem L))
-        (arc four two four v (edge four) (get four v (eq_refl (some DWire v))) (dbk_mem M))
-        (arc five three four w (edge five) (get five w (eq_refl (some DWire w))) (dbk_mem R))
-        (arc six four six x (edge six) (get six x (eq_refl (some DWire x))) D)
-        (arc seven four five y (edge seven) (get seven y (eq_refl (some DWire y))) D)
-        (arc eight five zero z (edge eight) (get eight z (eq_refl (some DWire z))) F))
-      ws len (eq_refl ws)
+    dbk_visit g sizes p ok (fun (ws : List DWire) => Le four (dqsSum DWire dqsTurns ws))
+      (fun (a b c u v w x y z : DWire)
+        (S : dbkPanel p zero) (L : dbkPanel p one) (M : dbkPanel p two) (R : dbkPanel p three)
+        (hub : dflNode p four (node four)) (D : Mem DRect (dBoxAt p four) (dBoxes p))
+        (f : dflNode p five (node five)) =>
+        dbk_bill p a b c u v w x y z limit (and_right (d_legible_ports h p ok)) (dbk_place g p fault) S L M R
+          (dbk_wide p (node four) hub (and_right (and_right dims))) D)
 
 theorem d_bank_turn_floor (g : DGraph) (family : DBankFamily g) : DBankTurnFloor g :=
   let P := fun (a : DGraph) => dbkSizes a -> DBankTurnFloor a;

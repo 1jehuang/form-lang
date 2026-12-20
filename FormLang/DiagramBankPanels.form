@@ -1,0 +1,45 @@
+import DiagramFloor
+
+def dkpPad (p : DPlan) : Prop := forall (r : DRect), Mem DRect r (dBoxes p) -> Holds (dPadded p r)
+theorem dkp_pad (p : DPlan) (h : Eq Nat zero (dUnpadded p)) : dkpPad p :=
+  dcv_forward (d_no_faults DRect (dPadded p) (dBoxes p)) (@eq_symm Nat zero (dUnpadded p) h)
+
+# Recover the actual box occurrences before applying the ordered clearance
+# rule. Membership alone would not identify the indices, and dBoxAt has a
+# default outside the plan.
+theorem dkp_panels (g : DGraph) (p : DPlan) (ok : DLegible g p) (len : Eq Nat (length DNode (dNodes g)) seven) :
+    (let b := dBoxAt p;
+     And (dpnSeparated (b one) (b two)) (And (dpnSeparated (b one) (b three)) (dpnSeparated (b two) (b three)))) :=
+  let b := dBoxAt p;
+  let bs := dBoxes p;
+  let rest := And (DSimple p) (And (DCaptionClear g p) (And (DBoundaryClear g p)
+    (And (DDocksClear p) (And (DJoinsClear p) (DStemsClear p)))));
+  have read : And (DFramed g p) (And (DPanelsClear g p) rest) := @and_right (DValid g p) (DReadable g p) ok;
+  have panels : And (dcvOrdered DRect dpnSeparated bs)
+      (And (dcvAligned DEdge DWire (dpnTagOK p) (dEdges g) (dWires p))
+           (dcvOrderedAligned DEdge DWire dpnPairOK (dEdges g) (dWires p))) := and_left (and_right read);
+  let valid := @and_left (DValid g p) (DReadable g p) ok;
+  have size : Eq Nat (length DRect bs) seven := len (Eq Nat (length DRect bs))
+    (and_left (and_left (dfl_data g p valid)));
+  let get := fun (i : Nat) (hi : Lt i seven) =>
+    let hit := dcvGet DRect bs i;
+    dwv_get_exists DRect bs i (@eq_symm Nat (length DRect bs) seven size (Lt i) hi) (hit (b i))
+      (fun (r : DRect) (h : hit r) =>
+        have e : Eq DRect (b i) r := @eq_congr (Option DRect) DRect (getO DRect bs i) (some DRect r)
+          (optGet DRect dBlank) h;
+        @eq_symm DRect (b i) r e hit h);
+  let x := get one holds_yes;
+  let y := get two holds_yes;
+  let z := get three holds_yes;
+  let gap := fun (i j : Nat) => and_left panels i j (b i) (b j);
+  let sep := fun (i j : Nat) => dpnSeparated (b i) (b j);
+  @and_intro (sep one two) (And (sep one three) (sep two three)) (gap one two holds_yes x y)
+    (@and_intro (sep one three) (sep two three) (gap one three holds_yes x z) (gap two three holds_yes y z))
+
+theorem dkp_edge (g : DGraph) (p : DPlan) (ok : DValid g p) (i : Nat) (e : DEdge) (w : DWire)
+    (edge : dcvGet DEdge (dEdges g) i e) (wire : dcvGet DWire (dWires p) i w)
+    (gap : Holds (dProgress (dDirection g) dn16 (dBoxAt p (dSource e)) (dBoxAt p (dTarget e)))) : Le dn16 (dqsDistance w) :=
+  let z := pair DEdge DWire e w;
+  have at : dcvMatch DEdge DWire (dEdges g) (dWires p) z :=
+    @ex_intro Nat (fun (j : Nat) => dcvAt DEdge DWire (dEdges g) (dWires p) j z) i (and_intro edge wire);
+  d_wire_gap g p e w dn16 (and_right (and_right (dfl_data g p ok)) z at) gap

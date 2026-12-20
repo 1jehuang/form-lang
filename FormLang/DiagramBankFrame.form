@@ -1,0 +1,71 @@
+import DiagramBankSeat
+import DiagramBankOuter
+
+# A straight last arrow from below would require a lane through the
+# entire bank. Both flanks are occupied, so the feedback panel must be
+# upstream instead. The argument works for all assignments of the ports.
+theorem dkw_fold (p : DPlan) (a r f l m h : DRect) (z : DWire) (i j k : DDir)
+    (diff : dspDistinct i j k dTB) (ar : dbaBefore a r) (either : Or (dkdGap r f) (dkdGap f a))
+    (R : dspSized r dn18 dn10) (mr : Mem DRect r (dBoxes p))
+    (I : dkvSeat p a r i l) (J : dkvSeat p a r j m) (K : dkvSeat p a r k h)
+    (back : darArrow f a dBox dRound z) (room : darRoom p z) (line : Eq Nat (dqsTurns z) zero) : dkdGap f a :=
+  let halves := dkc_halves r dn18 dn10 R;
+  let wide := @dsn_step (dLeft r) dn18 (dCX r) dn18 (dRight r)
+    (le_of_eq (add (dLeft r) dn18) (dCX r) (and_left halves))
+    (le_of_eq (add (dCX r) dn18) (dRight r) (and_right halves));
+  let goal := dkdGap f a;
+  either goal (fun (gap : dkdGap r f) =>
+    let rf := @dkv_lt r f gap;
+    dba_rail p a f z (dba_via a r f ar rf) back room line goal
+      (fun (x : Nat) (lo : Le (dLeft a) x) (hi : Le x (dRight a)) (rail : dbaCorridor p a f x) =>
+        let all := and_left (dsp_full i j k dTB diff) (draBank a r x)
+          (dkv_obstruct I f x rf lo hi rail) (dkv_obstruct J f x rf lo hi rail) (dkv_obstruct K f x rf lo hi rail) truth;
+        dra_blocked a r x wide (all dRL) (all dLR) (rail r mr ar rf) goal)) (fun (fa : goal) => fa)
+
+theorem dkw_window {a r b : DRect} (h : dkdBranch a r b) : dkcWindow a r b :=
+  let gaps := And (dkdGap a b) (dkdGap b r);
+  h (dkcWindow a r b) (fun (s : dspSized b dn12 six) (rest : And (draLink a b) gaps) => and_intro s (and_right rest))
+
+theorem dkw_clear {p : DPlan} {a r : DRect} {d : DDir} {b f : DRect} {t : Nat}
+    (h : dkvSeat p a r d b) (fa : dbaBefore f a) (rail : dbaCorridor p f r t) : draClear t b :=
+  let pos := dkv_between (dkv_row h);
+  rail b (and_left (dkv_info h)) (dba_via f a b fa (and_left pos)) (and_right pos)
+
+theorem dkw_reach (p : DPlan) (a r f w e : DRect) (t : Nat) (R : dspSized r dn18 dn10)
+    (fa : dbaBefore f a) (clear : draClear t r) (rail : dbaCorridor p f r t)
+    (W : dkvSeat p a r dRL w) (E : dkvSeat p a r dLR e) : dkdOffset r t :=
+  dku_offset a r w e t R (dkv_link (dkv_row W)) (dkv_link (dkv_row E))
+    (and_right (dkv_info W)) (and_right (dkv_info E)) clear (dkw_clear W fa rail) (dkw_clear E fa rail)
+
+# Equality of the distance bill fixes both the outside track and each
+# wing's dock. The unused gap between the two wing boxes now matters:
+# the central entry must pass them without grazing either one.
+theorem dkw_width (p : DPlan) (a r f w b e : DRect) (t : Nat)
+    (R : dspSized r dn18 dn10) (depth : Le (dTop r) (add (dBottom a) dn59))
+    (fa : dbaBefore f a) (rail : dbaCorridor p f r t) (dock : dvrInset f t) (side : dkdExact r t)
+    (pad : forall (v : DRect), Mem DRect v (dBoxes p) -> Holds (dPadded p v)) (mf : Mem DRect f (dBoxes p))
+    (west : dkvSharp p a r dRL w) (mid : dkvSharp p a r dBT b) (east : dkvSharp p a r dLR e)
+    (bw : dpnSeparated b w) (be : dpnSeparated b e) : Le dn71 (dWidth p) :=
+  let seat := dkvSeat p a r;
+  let face := dkvFace p a r;
+  let W := @and_left (seat dRL w) (face dRL w) west;
+  let B := @and_left (seat dBT b) (face dBT b) mid;
+  let E := @and_left (seat dLR e) (face dLR e) east;
+  let turn := fun (d : DDir) (v : DRect) (h : dkvSharp p a r d v) =>
+    @and_left (dkfDock r v d) (Eq DDir d dBT -> Ex Nat (dkmThrough p a r v)) (@and_right (seat d v) (face d v) h);
+  let channel := dkmThrough p a r b;
+  let through := @and_right (dkfDock r b dBT) (Eq DDir dBT dBT -> Ex Nat channel) (@and_right (seat dBT b) (face dBT b) mid);
+  through (eq_refl dBT) (Le dn71 (dWidth p)) (fun (u : Nat) (walk : channel u) =>
+    let tracks := fun (v : DRect) => And (dbaBefore v b -> draClear u v) (dbaBefore b v -> draClear (dCX r) v);
+    have data : And (dvrInset b u) (And (dvrInset b (dCX r))
+      (forall (v : DRect), Mem DRect v (dBoxes p) -> dbaBefore a v -> dbaBefore v r -> tracks v)) := walk;
+    let lane := fun (d : DDir) (v : DRect) (h : dkvSeat p a r d v) (sep : dpnSeparated b v) =>
+      let loc := dkv_between (dkv_row h);
+      @and_intro (dpnSeparated b v) (tracks v) sep
+        (and_right (and_right data) v (and_left (dkv_info h)) (and_left loc) (and_right loc));
+    let span := dkc_span a r w b e t u R depth
+      (dkw_window (dkv_row W)) (dkw_window (dkv_row B)) (dkw_window (dkv_row E))
+      (and_right (dkv_info W)) (and_right (dkv_info E)) (turn dRL w west) (turn dLR e east)
+      (and_left data) (and_left (and_right data)) (lane dRL w W bw) (lane dLR e E be)
+      (dkw_clear W fa rail) (dkw_clear B fa rail) (dkw_clear E fa rail);
+    dkd_width p r f w e t (pad f mf) (pad w (and_left (dkv_info W))) (pad e (and_left (dkv_info E))) dock side span)
