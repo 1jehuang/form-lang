@@ -1,6 +1,8 @@
 import X64Enc
 import NatCompiler
 import BulkCopyNat
+import NatLin
+import Ext
 import Ext
 
 # Port of FormLang/Sys/KSerial.lean (legacy Lean, read only) to Form.
@@ -238,3 +240,160 @@ theorem ks_decoded_b : Holds (okwIs (ksWalk ks19 zero ksTxBytes) ksExpected) := 
 theorem ks_decoded : Ex Bytes (fun (bs : Bytes) => And (Holds (brIs ksImage bs)) (Holds (okwIs (ksWalk ks19 zero bs) ksExpected))) :=
   @ex_intro Bytes (fun (bs : Bytes) => And (Holds (brIs ksImage bs)) (Holds (okwIs (ksWalk ks19 zero bs) ksExpected))) ksTxBytes
     (@and_intro (Holds (brIs ksImage ksTxBytes)) (Holds (okwIs (ksWalk ks19 zero ksTxBytes) ksExpected)) ks_image ks_decoded_b)
+
+# ---------------------------------------------------------------------------
+# Port model (Lean X86PortMmio subset). Form's strict positivity rejects the
+# Lean `Prog` constructor `rd .. (k : Nat -> Prog)`, so a program is its
+# strategy: the outcome (events, result) for every stream of read results.
+# Finite interaction trees are equal iff their strategies are, so `ports` is
+# stated as equality of strategies. Reads consume the stream head.
+def KSp : Type := %type
+def kspPort : KSp := %ctor
+def kspMmio : KSp := %ctor
+def kspRec : forall (C : KSp -> Type), C kspPort -> C kspMmio -> forall (x : KSp), C x := %rec
+def KWd : Type := %type
+def kw8 : KWd := %ctor
+def kw16 : KWd := %ctor
+def kw32 : KWd := %ctor
+def kw64 : KWd := %ctor
+def kwdRec : forall (C : KWd -> Type), C kw8 -> C kw16 -> C kw32 -> C kw64 -> forall (w : KWd), C w := %rec
+def kwBytes : KWd -> Nat := kwdRec (fun (w : KWd) => Nat) one two four eight
+def KFits : KWd -> Nat -> Prop := fun (w : KWd) (v : Nat) => Lt v (natPow two (mul eight (kwBytes w)))
+def kwIs64 : KWd -> Bit := kwdRec (fun (w : KWd) => Bit) no no no yes
+def kwIs8 : KWd -> Bit := kwdRec (fun (w : KWd) => Bit) yes no no no
+def kspIsPort : KSp -> Bit := kspRec (fun (x : KSp) => Bit) yes no
+# Lean `admitted`: ports below 2^16 and not 64-bit, MMIO aligned.
+def KAdm : KSp -> Nat -> KWd -> Prop := fun (sp : KSp) (a : Nat) (w : KWd) => kspRec (fun (x : KSp) => Prop)
+  (And (Lt a (natPow two ks16)) (Eq Bit (kwIs64 w) no)) (Eq Nat (natMod a (kwBytes w)) zero) sp
+
+def KEv : Type := %type
+def kerd : KSp -> Nat -> KWd -> Nat -> KEv := %ctor
+def kewr : KSp -> Nat -> KWd -> Nat -> KEv := %ctor
+def kevRec : forall (C : KEv -> Type), (forall (sp : KSp) (a : Nat) (w : KWd) (v : Nat), C (kerd sp a w v)) ->
+  (forall (sp : KSp) (a : Nat) (w : KWd) (v : Nat), C (kewr sp a w v)) -> forall (e : KEv), C e := %rec
+def KEvs : Type := %type
+def kenil : KEvs := %ctor
+def kecons : KEv -> KEvs -> KEvs := %ctor
+def kevsRec : forall (C : KEvs -> Type), C kenil -> (forall (e : KEv) (t : KEvs), C t -> C (kecons e t)) -> forall (l : KEvs), C l := %rec
+def kelen : KEvs -> Nat := kevsRec (fun (l : KEvs) => Nat) zero (fun (e : KEv) (t : KEvs) (r : Nat) => succ r)
+
+def KOut : Type := %type
+def kout : KEvs -> Bit -> KOut := %ctor
+def koutRec : forall (C : KOut -> Type), (forall (t : KEvs) (x : Bit), C (kout t x)) -> forall (o : KOut), C o := %rec
+def koutInd : forall (C : KOut -> Prop), (forall (t : KEvs) (x : Bit), C (kout t x)) -> forall (o : KOut), C o := %rec
+def koOps : KOut -> KEvs := koutRec (fun (o : KOut) => KEvs) (fun (t : KEvs) (x : Bit) => t)
+def koRes : KOut -> Bit := koutRec (fun (o : KOut) => Bit) (fun (t : KEvs) (x : Bit) => x)
+def koCons : KEv -> KOut -> KOut := fun (e : KEv) (o : KOut) => kout (kecons e (koOps o)) (koRes o)
+def KIn : Type := Nat -> Nat
+def KProg : Type := KIn -> KOut
+def kpret : Bit -> KProg := fun (x : Bit) (inp : KIn) => kout kenil x
+def kprd : KSp -> Nat -> KWd -> (Nat -> KProg) -> KProg := fun (sp : KSp) (a : Nat) (w : KWd) (k : Nat -> KProg) (inp : KIn) =>
+  koCons (kerd sp a w (inp zero)) (k (inp zero) (fun (i : Nat) => inp (succ i)))
+def kpwr : KSp -> Nat -> KWd -> Nat -> KProg -> KProg := fun (sp : KSp) (a : Nat) (w : KWd) (v : Nat) (k : KProg) (inp : KIn) =>
+  koCons (kewr sp a w v) (k inp)
+
+def KUart : Type := %type
+def kuart : Bit -> NList -> KUart := %ctor
+def kuartRec : forall (C : KUart -> Type), (forall (t : Bit) (l : NList), C (kuart t l)) -> forall (u : KUart), C u := %rec
+def kuThre : KUart -> Bit := kuartRec (fun (u : KUart) => Bit) (fun (t : Bit) (l : NList) => t)
+def kuSent : KUart -> NList := kuartRec (fun (u : KUart) => NList) (fun (t : Bit) (l : NList) => l)
+def ksSnoc : NList -> Nat -> NList := fun (l : NList) (x : Nat) => listRec (fun (q : NList) => NList) (cons x nil) (fun (h : Nat) (t r : NList) => cons h r) l
+# v.testBit 5
+def ksBit5 : Nat -> Bit := fun (v : Nat) => beq (natMod (natDiv v ks32) two) one
+def ksAtLsr : KSp -> Nat -> KWd -> Bit := fun (sp : KSp) (a : Nat) (w : KWd) => andB (kspIsPort sp) (andB (beq a ksLsr) (kwIs8 w))
+def ksAtThr : KSp -> Nat -> KWd -> Bit := fun (sp : KSp) (a : Nat) (w : KWd) => andB (kspIsPort sp) (andB (beq a ksBase) (kwIs8 w))
+# Lean uart16550 (PC16550D, SNLS378C): LSR reports THRE in bit 5 and THRE may
+# rise at any time. A THR write while THRE is set queues the byte and clears
+# THRE. Every other access is unconstrained.
+def KLsrOk : KUart -> Nat -> KUart -> Prop := fun (s : KUart) (v : Nat) (s1 : KUart) =>
+  And (Eq Bit (ksBit5 v) (kuThre s)) (And (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes))
+def KRead : KUart -> KSp -> Nat -> KWd -> Nat -> KUart -> Prop := fun (s : KUart) (sp : KSp) (a : Nat) (w : KWd) (v : Nat) (s1 : KUart) =>
+  And (KFits w v) (Holds (ksAtLsr sp a w) -> KLsrOk s v s1)
+def KWrite : KUart -> KSp -> Nat -> KWd -> Nat -> KUart -> Prop := fun (s : KUart) (sp : KSp) (a : Nat) (w : KWd) (v : Nat) (s1 : KUart) =>
+  Holds (andB (ksAtThr sp a w) (kuThre s)) -> Eq KUart s1 (kuart no (ksSnoc (kuSent s) v))
+# The device accepts the event sequence from s to s2 (Lean Run's rd/wr rules).
+def KDevE : KEv -> (KUart -> KUart -> Prop) -> KUart -> KUart -> Prop := fun (e : KEv) (r : KUart -> KUart -> Prop) (s s2 : KUart) =>
+  kevRec (fun (x : KEv) => Prop)
+    (fun (sp : KSp) (a : Nat) (w : KWd) (v : Nat) => Ex KUart (fun (s1 : KUart) => And (KAdm sp a w) (And (KRead s sp a w v s1) (r s1 s2))))
+    (fun (sp : KSp) (a : Nat) (w : KWd) (v : Nat) => Ex KUart (fun (s1 : KUart) => And (KAdm sp a w) (And (KFits w v) (And (KWrite s sp a w v s1) (r s1 s2))))) e
+def KDev : KEvs -> KUart -> KUart -> Prop := kevsRec (fun (l : KEvs) => KUart -> KUart -> Prop)
+  (fun (s s2 : KUart) => Eq KUart s2 s)
+  (fun (e : KEv) (t : KEvs) (r : KUart -> KUart -> Prop) => KDevE e r)
+# Lean `Run uart16550 s p tr x s2`.
+def ksRun : KUart -> KProg -> KEvs -> Bit -> KUart -> Prop := fun (s : KUart) (p : KProg) (tr : KEvs) (x : Bit) (s2 : KUart) =>
+  Ex KIn (fun (inp : KIn) => And (Eq KOut (p inp) (kout tr x)) (KDev tr s s2))
+theorem ks_ko_ops {o : KOut} {tr : KEvs} {x : Bit} (e : Eq KOut o (kout tr x)) : Eq KEvs (koOps o) tr := @eq_congr KOut KEvs o (kout tr x) koOps e
+theorem ks_ko_res {o : KOut} {tr : KEvs} {x : Bit} (e : Eq KOut o (kout tr x)) : Eq Bit (koRes o) x := @eq_congr KOut Bit o (kout tr x) koRes e
+theorem ks_ko_eta : forall (o : KOut), Eq KOut o (kout (koOps o) (koRes o)) :=
+  koutInd (fun (o : KOut) => Eq KOut o (kout (koOps o) (koRes o))) (fun (t : KEvs) (x : Bit) => eq_refl (kout t x))
+
+# Lean `putc`: poll LSR at most n times, write c to THR once THRE is seen.
+def ksPutW : Nat -> KProg := fun (c : Nat) => kpwr kspPort ksBase kw8 c (kpret yes)
+def ksPutc : Nat -> Nat -> KProg := fun (c n : Nat) => natRec (fun (m : Nat) => KProg) (kpret no)
+  (fun (m : Nat) (r : KProg) => kprd kspPort ksLsr kw8 (fun (v : Nat) => pick KProg (ksBit5 v) (ksPutW c) r)) n
+def ksSentIf : Bit -> NList -> Nat -> NList := fun (ok : Bit) (l : NList) (c : Nat) => pick NList ok (ksSnoc l c) l
+def KPS : Nat -> Nat -> Prop := fun (c n : Nat) => forall (inp : KIn) (s s2 : KUart),
+  KDev (koOps (ksPutc c n inp)) s s2 -> Eq NList (kuSent s2) (ksSentIf (koRes (ksPutc c n inp)) (kuSent s) c)
+def KPB : Nat -> Nat -> KUart -> KUart -> KUart -> KIn -> Nat -> Bit -> Prop := fun (c n : Nat) (s s1 s2 : KUart) (tl : KIn) (v : Nat) (b : Bit) =>
+  Eq Bit (ksBit5 v) b -> KDev (koOps (pick KProg b (ksPutW c) (ksPutc c n) tl)) s1 s2 ->
+    Eq NList (kuSent s2) (ksSentIf (koRes (pick KProg b (ksPutW c) (ksPutc c n) tl)) (kuSent s) c)
+def KWrE : KUart -> Nat -> KUart -> KUart -> Prop := fun (s1 : KUart) (c : Nat) (s2 s3 : KUart) =>
+  And (KAdm kspPort ksBase kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3)))
+
+theorem ks_putc_succ (c n : Nat) (ih : KPS c n) (inp : KIn) (s s2 : KUart) (s1 : KUart) (lsr : KLsrOk s (inp zero) s1)
+    (d : KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2) :
+    Eq NList (kuSent s2) (ksSentIf (koRes (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) (kuSent s) c) :=
+  bitInd (KPB c n s s1 s2 (fun (i : Nat) => inp (succ i)) (inp zero))
+    (fun (e : Eq Bit (ksBit5 (inp zero)) yes) (dw : Ex KUart (fun (s3 : KUart) => KWrE s1 c s2 s3)) =>
+      dw (Eq NList (kuSent s2) (ksSnoc (kuSent s) c)) (fun (s3 : KUart) (w : KWrE s1 c s2 s3) =>
+        @eq_trans NList (kuSent s2) (kuSent s3) (ksSnoc (kuSent s) c)
+          (@eq_congr KUart NList s2 s3 kuSent (@and_right (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3)
+            (@and_right (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))
+              (@and_right (KAdm kspPort ksBase kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))) w))))
+          (@eq_trans NList (kuSent s3) (ksSnoc (kuSent s1) c) (ksSnoc (kuSent s) c)
+            (@eq_congr KUart NList s3 (kuart no (ksSnoc (kuSent s1) c)) kuSent
+              (@and_left (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3)
+                (@and_right (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))
+                  (@and_right (KAdm kspPort ksBase kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))) w))
+                (@and_right (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)
+                  (@and_right (Eq Bit (ksBit5 (inp zero)) (kuThre s)) (And (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)) lsr)
+                  (@eq_trans Bit (kuThre s) (ksBit5 (inp zero)) yes
+                    (@eq_symm Bit (ksBit5 (inp zero)) (kuThre s) (@and_left (Eq Bit (ksBit5 (inp zero)) (kuThre s)) (And (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)) lsr)) e))))
+            (@eq_congr NList NList (kuSent s1) (kuSent s) (fun (l : NList) => ksSnoc l c)
+              (@and_left (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)
+                (@and_right (Eq Bit (ksBit5 (inp zero)) (kuThre s)) (And (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)) lsr))))))
+    (fun (e : Eq Bit (ksBit5 (inp zero)) no) (dn : KDev (koOps (ksPutc c n (fun (i : Nat) => inp (succ i)))) s1 s2) =>
+      @eq_subst NList (kuSent s1) (kuSent s) (fun (l : NList) => Eq NList (kuSent s2) (ksSentIf (koRes (ksPutc c n (fun (i : Nat) => inp (succ i)))) l c))
+        (@and_left (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)
+          (@and_right (Eq Bit (ksBit5 (inp zero)) (kuThre s)) (And (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)) lsr))
+        (ih (fun (i : Nat) => inp (succ i)) s1 s2 dn))
+    (ksBit5 (inp zero)) (eq_refl (ksBit5 (inp zero))) d
+
+theorem ks_putc_strat (c : Nat) : forall (n : Nat), KPS c n :=
+  natInd (KPS c)
+    (fun (inp : KIn) (s s2 : KUart) (d : Eq KUart s2 s) => @eq_congr KUart NList s2 s kuSent d)
+    (fun (n : Nat) (ih : KPS c n) (inp : KIn) (s s2 : KUart)
+        (d : Ex KUart (fun (s1 : KUart) => And (KAdm kspPort ksLsr kw8) (And (KRead s kspPort ksLsr kw8 (inp zero) s1)
+          (KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2)))) =>
+      d (Eq NList (kuSent s2) (ksSentIf (koRes (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) (kuSent s) c))
+        (fun (s1 : KUart) (q : And (KAdm kspPort ksLsr kw8) (And (KRead s kspPort ksLsr kw8 (inp zero) s1)
+            (KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2))) =>
+          ks_putc_succ c n ih inp s s2 s1
+            (@and_right (KFits kw8 (inp zero)) (Holds (ksAtLsr kspPort ksLsr kw8) -> KLsrOk s (inp zero) s1)
+              (@and_left (KRead s kspPort ksLsr kw8 (inp zero) s1) (KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2)
+                (@and_right (KAdm kspPort ksLsr kw8) (And (KRead s kspPort ksLsr kw8 (inp zero) s1)
+                  (KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2)) q)) decide)
+            (@and_right (KRead s kspPort ksLsr kw8 (inp zero) s1) (KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2)
+              (@and_right (KAdm kspPort ksLsr kw8) (And (KRead s kspPort ksLsr kw8 (inp zero) s1)
+                (KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2)) q))))
+
+# Lean `putc_spec`: in every allowed world success sends exactly c, timeout nothing.
+theorem ks_putc_spec (c n : Nat) (s s2 : KUart) (tr : KEvs) (ok : Bit) (h : ksRun s (ksPutc c n) tr ok s2) :
+    Eq NList (kuSent s2) (ksSentIf ok (kuSent s) c) :=
+  h (Eq NList (kuSent s2) (ksSentIf ok (kuSent s) c)) (fun (inp : KIn) (q : And (Eq KOut (ksPutc c n inp) (kout tr ok)) (KDev tr s s2)) =>
+    @eq_subst Bit (koRes (ksPutc c n inp)) ok (fun (z : Bit) => Eq NList (kuSent s2) (ksSentIf z (kuSent s) c))
+      (ks_ko_res (@and_left (Eq KOut (ksPutc c n inp) (kout tr ok)) (KDev tr s s2) q))
+      (ks_putc_strat c n inp s s2
+        (@eq_subst KEvs tr (koOps (ksPutc c n inp)) (fun (z : KEvs) => KDev z s s2)
+          (@eq_symm KEvs (koOps (ksPutc c n inp)) tr (ks_ko_ops (@and_left (Eq KOut (ksPutc c n inp) (kout tr ok)) (KDev tr s s2) q)))
+          (@and_right (Eq KOut (ksPutc c n inp) (kout tr ok)) (KDev tr s s2) q))))
