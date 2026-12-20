@@ -22,6 +22,39 @@ function windows(    line,t,f,i,j,k,a,n,s) {
     close("Mounted.form")
     if (!strips) reject("no windows")
 }
+# Native origins must be distinct from both priced assembly CALLs and
+# strictly below the generated body. Use positive little-endian deltas
+# as proof arguments, not host arithmetic as a separation oracle.
+function wdPositive(a,b) {
+    if (a>=b) reject("native origin overlaps CALL or generated text")
+    return "(saBefore " substr(le32(a),1,11) " " substr(le32(b-a-1),1,11) ")"
+}
+function wdMap(x,y,z,    out,k,a,l,r,args,p,bodyType) {
+    out="Origins.form"
+    print "import NativeManifest\nimport WardSeal" > out
+    print "def firstCall : XTape := " lit(x) > out
+    print "def otherCall : XTape := " lit(y) > out
+    print "def edgePC : XTape := " lit(z) > out
+    args="firstCall otherCall edgePC"
+    for (k=1;k<=strips;k++) {
+        if (k in arguments) {
+            a=firstByte[k]
+            bodyType="WDBand " args " " lit(a)
+            if (a<x) p="wdFirst " args " " lit(a) " " wdPositive(a,x)
+            else if (a<y) p="wdBetween " args " " lit(a) " " wdPositive(x,a) " " wdPositive(a,y)
+            else p="wdLast " args " " lit(a) " " wdPositive(y,a) " " wdPositive(a,z)
+        } else {
+            l=childA[k]; r=childB[k]
+            bodyType="XPairP band" l " band" r
+            p="wdPair band" l " band" r " limits" l " limits" r
+        }
+        print "def band" k " : Prop := " bodyType > out
+        print "theorem limits" k " : band" k " := " p > out
+    }
+    print "theorem originMap : WDMap " args " nLinkedSlots := wdChart " args " nLinkedSlots " wdPositive(x,y) " " wdPositive(y,z) " limits" strips > out
+    print "theorem wardedImage : WDFence " args " nLinkedSlots := wdSeal " args " nLinkedSlots originMap" > out
+    close(out)
+}
 function rawLeaf(i,a,n,call,    t,b,id,nextPC,advance,proof) {
     t=call ? "tape" call : "slab" i
     b=lit(a); nextPC=lit(a+n); body[i]=t; rule[i]="raw" i
@@ -63,6 +96,7 @@ function header(    i,j,k,a,n,call1,call2,topNode,covering,u,v,l,r,receipt) {
     cut[call1]=cut[call1+5]=cut[call2]=cut[call2+5]=1
     cut[textLo+12]=1
     windows()
+    wdMap(call1,call2,headEnd)
     dest="Slabs.form"
     print "import InstallChain" > dest
     nodes=0; i=0

@@ -322,6 +322,35 @@ preserve register shape independently of its grant.
   the accepted requests, not a candidate physical run. The theorem does
   not assert that the next request, if any, will be granted.
 
+### Excluding native entries at generated instruction addresses
+
+The address condition above is now a theorem for the installed image.
+It is not inferred from decoder uniqueness. The publisher reads the same
+83 physical entries that make up `nLinkedSlots`. For each one, Form checks
+[an interval witness](../scripts/kernel/machine/WardBands.form) from the
+actual little-endian words. Each address is before the first assembly CALL,
+strictly between the two CALLs, or after the second CALL and strictly before
+the generated body. Several native entries can still share a PC.
+
+The [chain proof](../scripts/kernel/machine/WardChain.form) propagates a
+strict bound through all the placed instruction windows. The
+[fence](../scripts/kernel/machine/WardFence.form) combines both CALLs with
+**both** queues and uses the ordered script and its actual stock to exclude
+every generated key. It needs the segment arithmetic laws below, not a
+premise about which addresses occur in the table. This concerns entry PCs,
+not a claim that every instruction tape is disjoint from every other tape.
+
+[Installation](../scripts/kernel/machine/WardInstall.form) uses the same
+slot layout and loaded, prepared deck. [The byte-world application](../scripts/kernel/machine/WardControl.form)
+uses the CPU's literal reader and increment for placement as well as for
+execution. [WardRelease](../scripts/kernel/machine/WardRelease.form)
+retains the exact row table, source projection and append operation. Form
+checks the concrete fence and the installation and execution consumers in
+separate cuts so the 83-entry page need not be unfolded in every proof.
+Independent replay compares the three addresses with the executable's
+physical row order and requires all four receipts. Tests duplicate a CALL,
+move the start of the body and change the order and exclusion proofs.
+
 ### From Multiboot to the first generated instruction
 
 [`cFromMultiboot`](../scripts/kernel/machine/ColdBoot.form) constructs a

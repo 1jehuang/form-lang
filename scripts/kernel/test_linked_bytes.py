@@ -222,7 +222,7 @@ class LinkedBytes(unittest.TestCase):
         script = self.staged_checker()
         quote, boundary, _ = script.read_text().partition('\nprove() {')
         self.assertTrue(boundary)
-        script.write_text(quote + 'cp "$work"/{Slabs,Slices,Positioned,Backing,Sort0001,Sequence,Installed,Guarded}.form "$src/"\n')
+        script.write_text(quote + 'cp "$work"/{Slabs,Slices,Positioned,Backing,Sort0001,Sequence,Installed,Guarded,Origins}.form "$src/"\n')
         subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
         self.check_mutations([
             ('Slabs', 'Slabs', '(rxCat unit1 unit2) rxNone :=', '(rxCat unit2 unit1) rxNone :=', 'HeadChain'),
@@ -230,6 +230,10 @@ class LinkedBytes(unittest.TestCase):
             ('Backing', 'Backing', 'rawText pcSetup (rxPrefix elfBootCall)',
              'rawText pcSetup (rxPrefix elfBootTarget)', 'setupBacking'),
             ('Installed', 'Installed', 'edgePC endPC := rxRelease', 'endPC edgePC := rxRelease', 'installedImage'),
+            ('Origins', 'Origins', 'WDMap firstCall otherCall edgePC',
+             'WDMap firstCall firstCall edgePC', 'originMap'),
+            ('Origins', 'Origins', 'WDFence firstCall otherCall edgePC',
+             'WDFence firstCall otherCall otherCall', 'wardedImage'),
             ('Guarded', 'Guarded', 'SABefore endPC saFloor', 'SABefore endPC endPC', 'segmentBelow'),
             ('Guarded', 'Guarded', 'edgePC endPC := saRelease', 'endPC edgePC := saRelease', 'guardedImage'),
         ])
@@ -546,6 +550,18 @@ class LinkedBytes(unittest.TestCase):
             ('PatrolMove', 'PatrolMove', 'kAppend W h g', 'kAppend W g h', 'paMove'),
             ('PatrolMove', 'PatrolMove', 'stable m pc loc', 'stable image pc loc', 'paMove'),
             ('PatrolPick', 'PatrolPick', 'accepted l s pc b n', 'accepted l s n b pc', 'paPick'),
+        ])
+
+    def test_static_origins(self):
+        self.check_mutations([
+            ('WardQueue', 'WardQueue', 'first mx', 'first my', 'wdTrack'),
+            ('WardQueue', 'WardQueue', 'second my', 'second mx', 'wdTrack'),
+            ('WardFence', 'WardFence', 'table W addr (addr a)', 'table W addr (addr b)', 'wdResolve'),
+            ('WardConnect', 'WardConnect', 'hl hm)', 'hl hn)', 'wdJoin'),
+            ('WardConnect', 'WardConnect', 'hu hn)', 'hu hm)', 'wdJoin'),
+            ('WardMember', 'WardMember', 'never q (same (lt q) later)', 'never q later', 'wdPlace'),
+            ('WardLength', 'WardLength', 'saAdvance a t z slice', 'saAdvance a t a slice', 'wdCut'),
+            ('WardExclude', 'WardExclude', 'eq : DEq W (addr a) q', 'eq : DEq W (addr b) q', 'wdTable'),
         ])
 
     def test_generated_inventory(self):

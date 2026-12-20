@@ -394,6 +394,8 @@ if (( kernel )); then
     bound_law PatrolUse PAApply paApply paDispatch paRelease bmWorld stInstall &&
     bound_law UprightBankRegisters URInitRegisters urInitRegisters \
         urSetGS urSetFS urGetGS urGetFS urInvalidate urSaveFP urLoadFP urFlush urClock urFault urRoot urSwitch &&
+    # These cuts share Assembled/Organized with the exact service slots.
+    closure Origins wdSeal wdResolve wdView wdTable wdTrack originMap wardedImage &&
     closure Guarded saBefore saRelease segmentBelow guardedImage &&
     bound_law FootRates 'FPRates' fpRates fpIdle fpPlaces fpRoot fpCall fpChild fpPay &&
     bound_law MeterStart '(SMStart smWatch)' smStart smOne smCaller smEnter smCall smReturn smLeaf smFlat smStop \
@@ -434,6 +436,7 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    bound_law WardRelease WDLink wdLink wdRelease wdTurn paApply &&
     bound_law PatrolLinked PAProofs paAll paResolve paPick paClean paBoth paChoice urEquipment paMove paRun &&
     bound_law UprightBankMode URInitMode urInitMode \
         urFatal urMatch urWhole urSame urMake urBind &&
@@ -480,6 +483,7 @@ if (( kernel )); then
     native_laws Mode Strings Random Output &&
     bound_law UprightBankRandom URInitRandom urInitRandom \
         urFeature urWord urTry urBad urWall urHave urByte urOK &&
+    bound_law WardInstall WDInstall wdInstall wdAdapt paInstall urMount nBounds &&
     bound_law UprightBoard URDeploy urDeploy \
         urRoll urMount urFree urCombine &&
     bound_law FootAfter 'FPFollow' fpAfter fpFollow fpAccept fpReject fpAppend &&

@@ -141,6 +141,36 @@ function verifyGuard(    f,args) {
     rxChecked(root "/BindSpanGuards.form","boundSpanGuards")
     rxChecked(root "/BindSpanService.form","boundSpanService")
 }
+# Replay the three addresses against physical .text order, not the
+# quotation helper's arithmetic. Form proves the interior comparisons
+# and specialization to nLinkedSlots. Check both typed cuts as well.
+function wdBound(module,type,name,    f) {
+    f=root "/Bind" module ".form"
+    rxLine(f,"import " module)
+    rxLine(f,"")
+    rxLine(f,"theorem bound" module " : " type " := " name)
+    rxDone(f,"bound" module)
+}
+function verifyOrigins(    f,line,args,n) {
+    f=root "/Origins.form"
+    rxLine(f,"import NativeManifest")
+    rxLine(f,"import WardSeal")
+    rxLine(f,"def firstCall : XTape := " rxPc(rxAt[1]))
+    rxLine(f,"def otherCall : XTape := " rxPc(rxAt[2]))
+    rxLine(f,"def edgePC : XTape := " rxPc(rxSplit))
+    while ((getline line < f)>0 && line~/^def band[0-9]+ /) {
+        n++
+        if (index(line,"def band" n " : Prop := ")!=1) reject("origin order")
+        rxLine(f,"theorem limits" n " : band" n,1)
+    }
+    args="firstCall otherCall edgePC nLinkedSlots"
+    if (!n || index(line,"theorem originMap : WDMap " args " := ")!=1) reject("origin map")
+    rxLine(f,"theorem wardedImage : WDFence " args " := wdSeal " args " originMap")
+    rxDone(f,"wardedImage")
+    rxChecked(f,"originMap")
+    wdBound("WardInstall","WDInstall","wdInstall")
+    wdBound("WardRelease","WDLink","wdLink")
+}
 function verifyInstall(    f) {
     image(root "/bytes",root "/symbols",1)
     if (files!=1 || rxTotal!=leaves || rxTotal<3 || rxId[1]!=1 || rxId[2]!=2 || textLo!=1048576) reject("extent")
@@ -150,6 +180,7 @@ function verifyInstall(    f) {
     rxBacking()
     rxAssembly()
     rxSorting()
+    verifyOrigins()
     f=root "/Installed.form"
     rxLine(f,"import InstallRelease")
     rxLine(f,"import Positioned")
