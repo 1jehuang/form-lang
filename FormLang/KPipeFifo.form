@@ -1,7 +1,7 @@
 import KPipe
 
 # Port of the FIFO refinement half of FormLang/Sys/KPipe.lean (legacy
-# Lean): Ring, init, Isolated, send_fifo, receive_fifo. Lean List Nat is
+# Lean): KRing, init, Isolated, send_fifo, receive_fifo. Lean List Nat is
 # NL with kpLen / kpApp / lget; Lean xs[k] is lget xs k under k < length.
 
 def kpLen : NL -> Nat := nlRec (fun (x : NL) => Nat) zero (fun (h : Nat) (t : NL) (r : Nat) => succ r)
@@ -23,18 +23,18 @@ theorem kp_get_snoc_len (x : Nat) : forall (xs : NL), Eq Nat (lget (kpSnoc xs x)
     (fun (y : Nat) (t : NL) (ih : Eq Nat (lget (kpSnoc t x) (kpLen t)) x) => ih)
 
 # Lean Ring (Church-encoded structure with the same six fields).
-def Ring : (Nat -> Nat) -> Nat -> Nat -> Nat -> NL -> Prop := fun (m : Nat -> Nat) (a c h : Nat) (xs : NL) =>
+def KRing : (Nat -> Nat) -> Nat -> Nat -> Nat -> NL -> Prop := fun (m : Nat -> Nat) (a c h : Nat) (xs : NL) =>
   forall (R : Prop), (Lt h c -> Le (kpLen xs) c -> Eq Nat (m a) (kpLen xs) -> Eq Nat (m (add a one)) h ->
     Eq Nat (m (add a two)) (kpPos c h (kpLen xs)) ->
     (forall (k : Nat), Lt k (kpLen xs) -> Eq Nat (m (add (add a three) (kpPos c h k))) (lget xs k)) -> R) -> R
 theorem kp_ring_intro (m : Nat -> Nat) (a c h : Nat) (xs : NL) (f1 : Lt h c) (f2 : Le (kpLen xs) c) (f3 : Eq Nat (m a) (kpLen xs)) (f4 : Eq Nat (m (add a one)) h)
-    (f5 : Eq Nat (m (add a two)) (kpPos c h (kpLen xs))) (f6 : forall (k : Nat), Lt k (kpLen xs) -> Eq Nat (m (add (add a three) (kpPos c h k))) (lget xs k)) : Ring m a c h xs :=
+    (f5 : Eq Nat (m (add a two)) (kpPos c h (kpLen xs))) (f6 : forall (k : Nat), Lt k (kpLen xs) -> Eq Nat (m (add (add a three) (kpPos c h k))) (lget xs k)) : KRing m a c h xs :=
   fun (R : Prop) (k : Lt h c -> Le (kpLen xs) c -> Eq Nat (m a) (kpLen xs) -> Eq Nat (m (add a one)) h ->
     Eq Nat (m (add a two)) (kpPos c h (kpLen xs)) ->
     (forall (k : Nat), Lt k (kpLen xs) -> Eq Nat (m (add (add a three) (kpPos c h k))) (lget xs k)) -> R) => k f1 f2 f3 f4 f5 f6
 
 # Lean init.
-theorem kp_init (m : Nat -> Nat) (a c : Nat) (hc : Lt zero c) (n : Eq Nat (m a) zero) (h : Eq Nat (m (add a one)) zero) (t : Eq Nat (m (add a two)) zero) : Ring m a c zero lnil :=
+theorem kp_init (m : Nat -> Nat) (a c : Nat) (hc : Lt zero c) (n : Eq Nat (m a) zero) (h : Eq Nat (m (add a one)) zero) (t : Eq Nat (m (add a two)) zero) : KRing m a c zero lnil :=
   kp_ring_intro m a c zero lnil hc (le_zero c) n h
     (@eq_trans Nat (m (add a two)) zero (kpPos c zero zero) t (@eq_symm Nat (kpPos c zero zero) zero (pick_t Nat (leb one c) zero (natSub zero c) hc)))
     (fun (k : Nat) (hk : Lt k zero) => not_succ_le_zero k (Eq Nat (m (add (add a three) (kpPos c zero k))) (lget lnil k)) hk)
@@ -60,7 +60,7 @@ def kTi : MSt -> Nat := fun (s : MSt) => smem s (add (kA s) two)
 def kSl : MSt -> Nat := fun (s : MSt) => add (add (kA s) three) (kTi s)
 def kX : MSt -> Nat -> Nat -> Nat := fun (s : MSt) (v : Nat) => upd (upd (smem s) (kSl s) (sregs s two)) (add (kA s) two) v
 def kSM : MSt -> Nat -> Nat := fun (s : MSt) => kpSendMem s (kpPos (kC s) (kTi s) one)
-def kRS : MSt -> NL -> Nat -> Prop := fun (s : MSt) (xs : NL) (h : Nat) => Ring (smem s) (kA s) (kC s) h xs
+def kRS : MSt -> NL -> Nat -> Prop := fun (s : MSt) (xs : NL) (h : Nat) => KRing (smem s) (kA s) (kC s) h xs
 
 theorem kp_sm_a (s : MSt) (j : Nat) (n : Not (Eq Nat (kA s) j)) (nt : Not (Eq Nat (add (kA s) two) j)) (ns : Not (Eq Nat (kSl s) j)) : Eq Nat (kSM s j) (smem s j) :=
   @eq_trans Nat (kSM s j) (kX s (kpPos (kC s) (kTi s) one) j) (smem s j) (kp_upd_ne (kX s (kpPos (kC s) (kTi s) one)) (kA s) (add (smem s (kA s)) one) j n)
@@ -100,8 +100,8 @@ theorem kp_sf_data (s : MSt) (h : Nat) (xs : NL) (hh : Lt h (kC s)) (sp : Lt (kp
               (kp_upd_eq (smem s) (kSl s) (sregs s two)))
             (@eq_symm Nat (lget (kpSnoc xs (sregs s two)) (kpLen xs)) (sregs s two) (kp_get_snoc_len (sregs s two) xs)))))
 
-theorem kp_sf_ring (s : MSt) (h : Nat) (xs : NL) (r : kRS s xs h) (sp : Lt (kpLen xs) (kC s)) : Ring (kSM s) (kA s) (kC s) h (kpSnoc xs (sregs s two)) :=
-  r (Ring (kSM s) (kA s) (kC s) h (kpSnoc xs (sregs s two)))
+theorem kp_sf_ring (s : MSt) (h : Nat) (xs : NL) (r : kRS s xs h) (sp : Lt (kpLen xs) (kC s)) : KRing (kSM s) (kA s) (kC s) h (kpSnoc xs (sregs s two)) :=
+  r (KRing (kSM s) (kA s) (kC s) h (kpSnoc xs (sregs s two)))
    (fun (hh : Lt h (kC s)) (f2 : Le (kpLen xs) (kC s)) (cnt : Eq Nat (smem s (kA s)) (kpLen xs)) (hd : Eq Nat (smem s (add (kA s) one)) h)
         (tl : Eq Nat (kTi s) (kpPos (kC s) h (kpLen xs))) (dt : forall (k : Nat), Lt k (kpLen xs) -> Eq Nat (smem s (add (add (kA s) three) (kpPos (kC s) h k))) (lget xs k)) =>
     kp_ring_intro (kSM s) (kA s) (kC s) h (kpSnoc xs (sregs s two)) hh
@@ -140,7 +140,7 @@ theorem kp_sf_iso (s : MSt) (hi : Lt (kTi s) (kC s)) (j : Nat) (o : kOut s j) : 
 # Lean send_fifo.
 def KSendFifo : MSt -> Nat -> NL -> MSt -> Prop := fun (s : MSt) (h : Nat) (xs : NL) (t : MSt) =>
   And (Eval kpSend s t (kpOkCost yes (kC s) (kTi s))) (And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s))
-    (And (Ring (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))))))
+    (And (KRing (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))))))
 theorem kp_send_fifo (s : MSt) (h : Nat) (xs : NL) (r : kRS s xs h) (sp : Lt (kpLen xs) (kC s)) : Ex MSt (KSendFifo s h xs) :=
   r (Ex MSt (KSendFifo s h xs))
    (fun (hh : Lt h (kC s)) (f2 : Le (kpLen xs) (kC s)) (cnt : Eq Nat (smem s (kA s)) (kpLen xs)) (hd : Eq Nat (smem s (add (kA s) one)) h)
@@ -155,14 +155,14 @@ theorem kp_send_fifo (s : MSt) (h : Nat) (xs : NL) (r : kRS s xs h) (sp : Lt (kp
            o4 (Ex MSt (KSendFifo s h xs)) (fun (h1 : Eq Nat (sregs t one) (kC s)) (hm : Eq (Nat -> Nat) (smem t) (kSM s)) =>
             ex_intro (KSendFifo s h xs) t
               (@and_intro (Eval kpSend s t (kpOkCost yes (kC s) (kTi s))) (And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s))
-                  (And (Ring (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s)))))) ev
+                  (And (KRing (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s)))))) ev
                (@and_intro (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s))
-                  (And (Ring (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))))) h3
+                  (And (KRing (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))))) h3
                 (@and_intro (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s))
-                  (And (Ring (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s)))) h0
-                 (@and_intro (Eq Nat (sregs t one) (kC s)) (And (Ring (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))) h1
-                  (@and_intro (Ring (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))
-                    (@eq_subst (Nat -> Nat) (kSM s) (smem t) (fun (F : Nat -> Nat) => Ring F (kA s) (kC s) h (kpSnoc xs (sregs s two))) (@eq_symm (Nat -> Nat) (smem t) (kSM s) hm)
+                  (And (KRing (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s)))) h0
+                 (@and_intro (Eq Nat (sregs t one) (kC s)) (And (KRing (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))) h1
+                  (@and_intro (KRing (smem t) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s t (kA s) (kC s))
+                    (@eq_subst (Nat -> Nat) (kSM s) (smem t) (fun (F : Nat -> Nat) => KRing F (kA s) (kC s) h (kpSnoc xs (sregs s two))) (@eq_symm (Nat -> Nat) (smem t) (kSM s) hm)
                       (kp_sf_ring s h xs r sp))
                     (fun (j : Nat) (o : kOut s j) =>
                       @eq_subst (Nat -> Nat) (kSM s) (smem t) (fun (F : Nat -> Nat) => Eq Nat (F j) (smem s j)) (@eq_symm (Nat -> Nat) (smem t) (kSM s) hm)
@@ -177,8 +177,8 @@ theorem kp_rm_a (s : MSt) (j : Nat) (n : Not (Eq Nat (kA s) j)) (n1 : Not (Eq Na
     (kp_upd_ne (smem s) (add (kA s) one) (kpPos (kC s) (kpI s) one) j n1)
 theorem kp_one_le (h c : Nat) (hh : Lt h c) : Le one c := le_trans one (succ h) c (le_zero h) hh
 
-theorem kp_rf_ring (s : MSt) (h x : Nat) (xs : NL) (r : kRS s (lcons x xs) h) : Ring (kRM s) (kA s) (kC s) (kpPos (kC s) h one) xs :=
-  r (Ring (kRM s) (kA s) (kC s) (kpPos (kC s) h one) xs)
+theorem kp_rf_ring (s : MSt) (h x : Nat) (xs : NL) (r : kRS s (lcons x xs) h) : KRing (kRM s) (kA s) (kC s) (kpPos (kC s) h one) xs :=
+  r (KRing (kRM s) (kA s) (kC s) (kpPos (kC s) h one) xs)
    (fun (hh : Lt h (kC s)) (f2 : Le (succ (kpLen xs)) (kC s)) (cnt : Eq Nat (smem s (kA s)) (succ (kpLen xs))) (hd : Eq Nat (kpI s) h)
         (tl : Eq Nat (kTi s) (kpPos (kC s) h (succ (kpLen xs))))
         (dt : forall (k : Nat), Lt k (succ (kpLen xs)) -> Eq Nat (smem s (add (add (kA s) three) (kpPos (kC s) h k))) (lget (lcons x xs) k)) =>
@@ -215,12 +215,12 @@ theorem kp_rf_iso (s : MSt) (j : Nat) (o : kOut s j) : Eq Nat (kRM s j) (smem s 
 # Lean receive_fifo.
 def KRecvFifo : MSt -> Nat -> Nat -> NL -> MSt -> Prop := fun (s : MSt) (h x : Nat) (xs : NL) (t : MSt) =>
   And (Eval kpReceive s t (kpOkCost no (kC s) h)) (And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t four) x) (And (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s))
-    (And (Ring (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s)))))))
+    (And (KRing (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s)))))))
 def KRF2 : MSt -> Nat -> Nat -> NL -> MSt -> Prop := fun (s : MSt) (h x : Nat) (xs : NL) (t : MSt) =>
   And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t four) x) (And (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s))
-    (And (Ring (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))))))
+    (And (KRing (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))))))
 def KRF4 : MSt -> Nat -> NL -> MSt -> Prop := fun (s : MSt) (h : Nat) (xs : NL) (t : MSt) =>
-  And (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s)) (And (Ring (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))))
+  And (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s)) (And (KRing (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))))
 theorem kp_receive_fifo (s : MSt) (h x : Nat) (xs : NL) (r : kRS s (lcons x xs) h) : Ex MSt (KRecvFifo s h x xs) :=
   r (Ex MSt (KRecvFifo s h x xs))
    (fun (hh : Lt h (kC s)) (f2 : Le (succ (kpLen xs)) (kC s)) (cnt : Eq Nat (smem s (kA s)) (succ (kpLen xs))) (hd : Eq Nat (kpI s) h)
@@ -248,10 +248,10 @@ theorem kp_receive_fifo (s : MSt) (h x : Nat) (xs : NL) (r : kRS s (lcons x xs) 
                       (@eq_congr Nat Nat (kpI s) (kpPos (kC s) h zero) (fun (z : Nat) => smem s (add (add (kA s) three) z))
                         (@eq_trans Nat (kpI s) h (kpPos (kC s) h zero) hd (@eq_symm Nat (kpPos (kC s) h zero) h (pick_t Nat (leb (succ h) (kC s)) h (natSub h (kC s)) hh))))
                       (dt zero (le_zero (kpLen xs)))))
-                 (@and_intro (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s)) (And (Ring (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s)))) h0
-                  (@and_intro (Eq Nat (sregs t one) (kC s)) (And (Ring (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))) h1
-                   (@and_intro (Ring (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))
-                    (@eq_subst (Nat -> Nat) (kRM s) (smem t) (fun (F : Nat -> Nat) => Ring F (kA s) (kC s) (kpPos (kC s) h one) xs) (@eq_symm (Nat -> Nat) (smem t) (kRM s) hm)
+                 (@and_intro (Eq Nat (sregs t zero) (kA s)) (And (Eq Nat (sregs t one) (kC s)) (And (KRing (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s)))) h0
+                  (@and_intro (Eq Nat (sregs t one) (kC s)) (And (KRing (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))) h1
+                   (@and_intro (KRing (smem t) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s t (kA s) (kC s))
+                    (@eq_subst (Nat -> Nat) (kRM s) (smem t) (fun (F : Nat -> Nat) => KRing F (kA s) (kC s) (kpPos (kC s) h one) xs) (@eq_symm (Nat -> Nat) (smem t) (kRM s) hm)
                       (kp_rf_ring s h x xs r))
                     (fun (j : Nat) (o : kOut s j) =>
                       @eq_subst (Nat -> Nat) (kRM s) (smem t) (fun (F : Nat -> Nat) => Eq Nat (F j) (smem s j)) (@eq_symm (Nat -> Nat) (smem t) (kRM s) hm)
