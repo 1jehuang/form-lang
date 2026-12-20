@@ -1,0 +1,150 @@
+import DiagramSpoke
+
+# Change only the distance inequality on the chosen face. In particular,
+# a smaller marker margin cannot move the attachment to a different side.
+theorem dspn_adjust (k m lo hi a b : Nat) (out : dbcOutward k lo hi a b)
+    (low : Le (add b k) lo -> Le (add b m) lo)
+    (high : Le (add hi k) b -> Le (add hi m) b) : dbcOutward m lo hi a b :=
+  let L := fun (n : Nat) => And (Eq Nat a lo) (Le (add b n) lo);
+  let H := fun (n : Nat) => And (Eq Nat a hi) (Le (add hi n) b);
+  out (Or (L m) (H m))
+    (fun (p : And (Eq Nat a lo) (Le (add b k) lo)) =>
+      @or_inl (L m) (H m) (and_intro (and_left p) (low (and_right p))))
+    (fun (p : And (Eq Nat a hi) (Le (add hi k) b)) =>
+      @or_inr (L m) (H m) (and_intro (and_left p) (high (and_right p))))
+
+theorem dsp_reduce (s : DShape) (r : DRect) (k m : Nat) (u : dcvLeg)
+    (small : Le m k) (normal : dbcNormal s r k u) : dbcNormal s r m u :=
+  let a := dcvA u;
+  let b := dcvB u;
+  let X := fun (n : Nat) => dbcOutward n (dLeft r) (dRight r) (dX a) (dX b);
+  let Y := fun (n : Nat) => dbcOutward n (dTop r) (dBottom r) (dY a) (dY b);
+  let sx := And (Eq Nat (dX a) (dX b)) (dbcOnSide s (dLeft r) (dCX r) (dRight r) (dX a));
+  let sy := And (Eq Nat (dY a) (dY b)) (dbcOnSide s (dTop r) (dCY r) (dBottom r) (dY a));
+  let shrink := fun (x y : Nat) => le_trans (add x m) (add x k) y (add_le_add_l m k x small);
+  let move := fun (lo hi x y : Nat) (h : dbcOutward k lo hi x y) =>
+    dspn_adjust k m lo hi x y h (shrink y lo) (shrink hi y);
+  normal (dbcNormal s r m u)
+    (fun (h : And (X k) sy) => @or_inl (And (X m) sy) (And (Y m) sx)
+      (@and_intro (X m) sy (move (dLeft r) (dRight r) (dX a) (dX b) (and_left h)) (and_right h)))
+    (fun (h : And (Y k) sx) => @or_inr (And (X m) sy) (And (Y m) sx)
+      (@and_intro (Y m) sx (move (dTop r) (dBottom r) (dY a) (dY b) (and_left h)) (and_right h)))
+
+# Even on a collapsed or clipped rectangle the fixed coordinate belongs
+# to the closed span. Clearance on that axis can only certify margin zero.
+theorem dspn_fixed (s : DShape) (mid half t v m : Nat)
+    (fixed : And (Eq Nat t v) (dbcOnSide s (natSub mid half) mid (add mid half) t))
+    (clear : dbcBeyond zero m t v (natSub mid half) (add mid half)) : Le m zero :=
+  let lo := natSub mid half;
+  let hi := add mid half;
+  let inside := fun (x : Nat) => And (Le lo x) (Le x hi);
+  let center := fun (e : Eq Nat t mid) => @eq_symm Nat t mid e inside
+    (and_intro (sub_le half mid) (le_add_r mid half));
+  have bounds : And (Le lo v) (Le v hi) := and_left fixed inside
+    (dShapeInd (fun (z : DShape) => dbcOnSide z lo mid hi t -> inside t)
+      (fun (p : And (Lt lo t) (Lt t hi)) => and_intro (lt_le lo t (and_left p)) (lt_le t hi (and_right p)))
+      (fun (p : And (Le (add lo two) t) (Le (add t two) hi)) => and_intro
+        (le_trans lo (add lo two) t (le_add_r lo two) (and_left p))
+        (le_trans t (add t two) hi (le_add_r t two) (and_right p)))
+      center center center s (and_right fixed));
+  clear (Le m zero)
+    (fun (p : And (Le t lo) (Le (add v m) lo)) =>
+      add_le_cancel_l m zero v (le_trans (add v m) lo v (and_right p) (and_left bounds)))
+    (fun (p : And (Le hi t) (Le (add hi m) v)) =>
+      add_le_cancel_l m zero hi (le_trans (add hi m) v hi (and_right p) (and_right bounds)))
+
+theorem dspn_strict (k x y : Nat) (pos : Le one k) (gap : Le (add x k) y) : Lt x y :=
+  le_trans (succ x) (add x k) y (add_le_add_l one k x pos) gap
+
+# On the moving axis the positive departure excludes clearance on the
+# opposite side. The surviving half-plane supplies the exact new margin.
+theorem dspn_moving (k m mid half a b : Nat) (pos : Le one k)
+    (out : dbcOutward k (natSub mid half) (add mid half) a b)
+    (clear : dbcBeyond zero m a b (natSub mid half) (add mid half)) :
+    dbcOutward m (natSub mid half) (add mid half) a b :=
+  let lo := natSub mid half;
+  let hi := add mid half;
+  let ordered := le_trans lo mid hi (sub_le half mid) (le_add_r mid half);
+  dspn_adjust k m lo hi a b out
+    (fun (gap : Le (add b k) lo) => clear (Le (add b m) lo)
+      (fun (p : And (Le a lo) (Le (add b m) lo)) => and_right p)
+      (fun (p : And (Le hi a) (Le (add hi m) b)) =>
+        not_lt_le b lo (dspn_strict k b lo pos gap)
+          (le_trans lo hi b ordered (le_trans hi (add hi m) b (le_add_r hi m) (and_right p))) (Le (add b m) lo)))
+    (fun (gap : Le (add hi k) b) => clear (Le (add hi m) b)
+      (fun (p : And (Le a lo) (Le (add b m) lo)) =>
+        not_lt_le hi b (dspn_strict k hi b pos gap)
+          (le_trans b lo hi (le_trans b (add b m) lo (le_add_r b m) (and_right p)) ordered) (Le (add hi m) b))
+      (fun (p : And (Le hi a) (Le (add hi m) b)) => and_right p))
+
+theorem dsp_strengthen (s : DShape) (r : DRect) (k m : Nat) (u : dcvLeg)
+    (pos : Le one k) (normal : dbcNormal s r k u) (clear : dbcAvoids zero m r u) : dbcNormal s r m u :=
+  let a := dcvA u;
+  let b := dcvB u;
+  let X := fun (n : Nat) => dbcOutward n (dLeft r) (dRight r) (dX a) (dX b);
+  let Y := fun (n : Nat) => dbcOutward n (dTop r) (dBottom r) (dY a) (dY b);
+  let sx := And (Eq Nat (dX a) (dX b)) (dbcOnSide s (dLeft r) (dCX r) (dRight r) (dX a));
+  let sy := And (Eq Nat (dY a) (dY b)) (dbcOnSide s (dTop r) (dCY r) (dBottom r) (dY a));
+  let cx := dbcBeyond zero m (dX a) (dX b) (dLeft r) (dRight r);
+  let cy := dbcBeyond zero m (dY a) (dY b) (dTop r) (dBottom r);
+  let R := dbcNormal s r m u;
+  let trivial := fun (z : Le m zero) => dsp_reduce s r k m u (le_trans m zero k z (le_zero k)) normal;
+  normal R
+    (fun (h : And (X k) sy) => clear R
+      (fun (c : cx) => @or_inl (And (X m) sy) (And (Y m) sx)
+        (and_intro (dspn_moving k m (dCX r) (dHW r) (dX a) (dX b) pos (and_left h) c) (and_right h)))
+      (fun (c : cy) => trivial (dspn_fixed s (dCY r) (dHH r) (dY a) (dY b) m (and_right h) c)))
+    (fun (h : And (Y k) sx) => clear R
+      (fun (c : cx) => trivial (dspn_fixed s (dCX r) (dHW r) (dX a) (dX b) m (and_right h) c))
+      (fun (c : cy) => @or_inr (And (X m) sy) (And (Y m) sx)
+        (and_intro (dspn_moving k m (dCY r) (dHH r) (dY a) (dY b) pos (and_left h) c) (and_right h))))
+
+# Unlike dpr_exit, carry the original k-unit bound through the face split.
+theorem dspn_face (k lo hi a b : Nat) (out : dbcOutward k lo hi a b)
+    (P : Nat -> Prop) (low : Le (add b k) lo -> P lo) (high : Le (add hi k) b -> P hi) : P a :=
+  out (P a)
+    (fun (u : And (Eq Nat a lo) (Le (add b k) lo)) => @eq_symm Nat a lo (and_left u) P (low (and_right u)))
+    (fun (u : And (Eq Nat a hi) (Le (add hi k) b)) => @eq_symm Nat a hi (and_left u) P (high (and_right u)))
+
+# Use the same direction witness for the priced ray and for overlap
+# counting. Only the latter discards the size of the marker margin.
+theorem dsp_orientation (r : DRect) (a b : DPoint) (k : Nat) (pos : Le one k)
+    (normal : dbcNormal dDiamond r k (pair DPoint DPoint a b)) :
+    Ex DDir (fun (d : DDir) => And (dspRay r d k a b) (dptNormal r d (pair DPoint DPoint a b))) :=
+  let Q := fun (s : dcvLeg) (d : DDir) => And (dspRay r d k (dcvA s) (dcvB s)) (dptNormal r d s);
+  let leg := fun (d : DDir) => dptLeg (dHorizontal d) (dptFixed r d) (dptStart r d);
+  let beyond := fun (d : DDir) => dptBeyond (notB (dBackward d)) (dptStart r d);
+  let put := fun (d : DDir) (z : Nat) (p : beyond d z)
+      (ray : dspRay r d k (dcvA (leg d z)) (dcvB (leg d z))) =>
+    have port : dptNormal r d (leg d z) := @ex_intro Nat
+      (fun (w : Nat) => And (beyond d w) (Eq dqsSegment (leg d w) (leg d z))) z
+      (and_intro p (@eq_refl dqsSegment (leg d z)));
+    @ex_intro DDir (Q (leg d z)) d (and_intro ray port);
+  let P := fun (x y u v : Nat) => Ex DDir (Q (pair DPoint DPoint (dPoint x y) (dPoint u v)));
+  let x := dX a;
+  let y := dY a;
+  let u := dX b;
+  let v := dY b;
+  let cx := dCX r;
+  let cy := dCY r;
+  let L := dLeft r;
+  let H := dRight r;
+  let T := dTop r;
+  let B := dBottom r;
+  have fx : And (Eq Nat cx cx) (Eq Nat cx cx) := and_intro (eq_refl cx) (eq_refl cx);
+  have fy : And (Eq Nat cy cy) (Eq Nat cy cy) := and_intro (eq_refl cy) (eq_refl cy);
+  djv_eta a (fun (t : DPoint) => Ex DDir (Q (pair DPoint DPoint t b)))
+    (djv_eta b (fun (t : DPoint) => Ex DDir (Q (pair DPoint DPoint (dPoint x y) t)))
+      (normal (P x y u v)
+        (fun (h : And (dbcOutward k L H x u) (And (Eq Nat y v) (Eq Nat y cy))) =>
+          and_left (and_right h) (P x y u)
+            (@eq_symm Nat y cy (and_right (and_right h)) (fun (z : Nat) => P x z u z)
+              (dspn_face k L H x u (and_left h) (fun (z : Nat) => P z cy u cy)
+                (fun (p : Le (add u k) L) => put dRL u (dspn_strict k u L pos p) (and_intro fy (and_intro (eq_refl L) p)))
+                (fun (p : Le (add H k) u) => put dLR u (dspn_strict k H u pos p) (and_intro fy (and_intro (eq_refl H) p))))))
+        (fun (h : And (dbcOutward k T B y v) (And (Eq Nat x u) (Eq Nat x cx))) =>
+          and_left (and_right h) (fun (z : Nat) => P x y z v)
+            (@eq_symm Nat x cx (and_right (and_right h)) (fun (z : Nat) => P z y z v)
+              (dspn_face k T B y v (and_left h) (fun (z : Nat) => P cx z cx v)
+                (fun (p : Le (add v k) T) => put dBT v (dspn_strict k v T pos p) (and_intro fx (and_intro (eq_refl T) p)))
+                (fun (p : Le (add B k) v) => put dTB v (dspn_strict k B v pos p) (and_intro fx (and_intro (eq_refl B) p))))))))

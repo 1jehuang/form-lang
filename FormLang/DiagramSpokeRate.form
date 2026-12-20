@@ -1,0 +1,97 @@
+import DiagramSpokeWalk
+import DiagramSpokeNormal
+import DiagramSpokeDirect
+import DiagramSpokeElbow
+import DiagramSpokeDogleg
+
+# A branch with bends needs two units at both ends and three at its
+# marked end. The estimate does not depend on which end has the marker.
+def dpaRoom (t m n : Nat) : Prop :=
+  Le one t -> And (Le two m) (And (Le two n) (Le five (add m n)))
+def dpaBill (r b : DRect) (round : Bit) (k : Nat) (s : dcvLeg) (t c : Nat) (d : DDir) : Prop :=
+  And (dptNormal r d (dpaSeg (dcvA s) (dcvB s))) (dspRate r b round k d t c)
+def dpaPrice (r b : DRect) (round : Bit) (k : Nat) (s v : dcvLeg) (t c : Nat) : Prop :=
+  forall (m n : Nat), Le one m -> Le one n -> dpaRoom t m n ->
+    dbcNormal dDiamond r m s -> dbcNormal (dspShape round) b n v -> Ex DDir (dpaBill r b round k s t c)
+
+theorem dpa_bill (r b : DRect) (round : Bit) (k : Nat) (a u : DPoint) (t c m : Nat) (pos : Le one m)
+    (out : dbcNormal dDiamond r m (dpaSeg a u))
+    (bound : forall (d : DDir), dspRay r d m a u -> dspRate r b round k d t c) :
+    Ex DDir (dpaBill r b round k (dpaSeg a u) t c) :=
+  let P := dpaBill r b round k (dpaSeg a u) t c;
+  dsp_orientation r a u m pos out (Ex DDir P)
+    (fun (d : DDir) (h : And (dspRay r d m a u) (dptNormal r d (dpaSeg a u))) =>
+      @ex_intro DDir P d (@and_intro (dptNormal r d (dpaSeg a u)) (dspRate r b round k d t c)
+        (and_right h) (bound d (and_left h))))
+
+theorem dpa_line (r b : DRect) (round : Bit) (k : Nat) (pos : Le one k) (gap : dspGap r b k) :
+    dpaLine (dpaPrice r b round k) :=
+  fun (a z : DPoint) (m n : Nat) (pm : Le one m) (pn : Le one n) (room : dpaRoom zero m n)
+      (s : dbcNormal dDiamond r m (dpaSeg a z)) (v : dspPeer b round n z a) =>
+    dpa_bill r b round k a z zero (dspLeg a z) one (le_refl one)
+      (dsp_reduce dDiamond r m one (dpaSeg a z) pm s)
+      (fun (d : DDir) (ray : dspRay r d one a z) => dsp_direct r b round k d pos gap a z ray
+        (dsp_reduce (dspShape round) b n one (dpaSeg z a) pn v))
+
+theorem dpa_elbow (r b : DRect) (round : Bit) (k : Nat) (hub : dspSized r dn14 dn10)
+    (peer : dspSized b dn12 six) (pos : Le one k) (gap : dspGap r b k) : dpaElbow (dpaPrice r b round k) :=
+  fun (a q z : DPoint) (turn : dspTurn a q z) (m n : Nat) (pm : Le one m) (pn : Le one n)
+      (room : dpaRoom one m n) (s : dbcNormal dDiamond r m (dpaSeg a q)) (v : dspPeer b round n z q) =>
+    have sizes : And (Le two m) (And (Le two n) (Le five (add m n))) := room (le_refl one);
+    dpa_bill r b round k a q one (add (dspLeg q z) (dspLeg a q)) two (le_step one one (le_refl one))
+      (dsp_reduce dDiamond r m two (dpaSeg a q) (and_left sizes) s)
+      (fun (d : DDir) (ray : dspRay r d two a q) => dsp_elbow r b round k d hub peer pos gap a q z ray
+        (dsp_reduce (dspShape round) b n two (dpaSeg z q) (and_left (and_right sizes)) v) turn)
+
+theorem dpa_dogleg (r b : DRect) (round : Bit) (k : Nat) (hub : dspSized r dn14 dn10)
+    (peer : dspSized b dn12 six) (pos : Le one k) (gap : dspGap r b k) : dpaDogleg (dpaPrice r b round k) :=
+  fun (a u v z : DPoint) (x : dspTurn a u v) (y : dspTurn u v z) (axis : dcvOrthogonal (dpaSeg u v))
+      (m n : Nat) (pm : Le one m) (pn : Le one n) (room : dpaRoom two m n)
+      (s : dbcNormal dDiamond r m (dpaSeg a u)) (e : dspPeer b round n z v) =>
+    have sizes : And (Le two m) (And (Le two n) (Le five (add m n))) := room (le_step one one (le_refl one));
+    dpa_bill r b round k a u two (add (add (dspLeg v z) (dspLeg u v)) (dspLeg a u)) m pm s
+      (fun (d : DDir) (ray : dspRay r d m a u) => dsp_dogleg r b round k d hub peer pos gap a u v z m n
+        (and_left sizes) (and_left (and_right sizes)) (and_right (and_right sizes)) ray e x y axis)
+
+# No finite route enumeration. For longer paths the minimum is already
+# strict and neither conditional charge is needed.
+theorem dpa_long_rate (r b : DRect) (round : Bit) (k : Nat) (d : DDir) (n c : Nat) :
+    dspRate r b round k d (succ (succ (succ n))) c :=
+  let u := succ (succ (succ n));
+  let t := dspMin d;
+  let x := dspPrice k d;
+  let base := And (dspStripe r b round d) (Le x c);
+  let higher := And (Le (add x three) c) (Eq Nat c (add x three) -> And (Holds (dHorizontal d)) (dspTall r b));
+  have small : Le t one := bitInd (fun (f : Bit) => Le (pick Nat f zero one) one)
+    (le_zero one) (le_refl one) (dHorizontal d);
+  have low : Lt (succ t) u := le_trans (succ (succ t)) three u small (le_zero n);
+  have below : Lt t u := le_trans (succ t) (succ (succ t)) u (le_step (succ t) (succ t) (le_refl (succ t))) low;
+  have miss : Eq Nat u t -> base := fun (e : Eq Nat u t) => not_lt_le t u below (le_of_eq u t e) base;
+  have far : Eq Nat u (succ t) -> higher := fun (e : Eq Nat u (succ t)) =>
+    not_lt_le (succ t) u low (le_of_eq u (succ t) e) higher;
+  and_intro (lt_le t u below) (and_intro miss far)
+
+theorem dpa_long (r b : DRect) (round : Bit) (k : Nat) : dpaLong (dpaPrice r b round k) :=
+  fun (s v : dcvLeg) (n c m h : Nat) (pm : Le one m) (ph : Le one h)
+      (room : dpaRoom (succ (succ (succ n))) m h) (out : dbcNormal dDiamond r m s)
+      (end : dbcNormal (dspShape round) b h v) =>
+    dpa_bill r b round k (dcvA s) (dcvB s) (succ (succ (succ n))) c m pm out
+      (fun (d : DDir) (ray : dspRay r d m (dcvA s) (dcvB s)) => dpa_long_rate r b round k d n c)
+
+def DSpoke (r b : DRect) (round : Bit) (k : Nat) (w : DWire) (d : DDir) : Prop :=
+  And (dprUses r d w) (dspRate r b round k d (dqsTurns w) (dqsDistance w))
+theorem dpa_price (r b : DRect) (round : Bit) (k : Nat) (hub : dspSized r dn14 dn10)
+    (peer : dspSized b dn12 six) (pos : Le one k) (gap : dspGap r b k)
+    (w : DWire) (s v : dcvLeg) (walk : dpaWalk s v (dqsTurns w) (dqsDistance w))
+    (leg : dprHas w (dpaSeg (dcvA s) (dcvB s))) (m n : Nat) (pm : Le one m) (pn : Le one n)
+    (room : dpaRoom (dqsTurns w) m n) (out : dbcNormal dDiamond r m s) (end : dbcNormal (dspShape round) b n v) :
+    Ex DDir (DSpoke r b round k w) :=
+  let P := DSpoke r b round k w;
+  let ray := dpaSeg (dcvA s) (dcvB s);
+  let rate := fun (d : DDir) => dspRate r b round k d (dqsTurns w) (dqsDistance w);
+  walk (dpaPrice r b round k) (dpa_line r b round k pos gap)
+    (dpa_elbow r b round k hub peer pos gap) (dpa_dogleg r b round k hub peer pos gap)
+    (dpa_long r b round k) m n pm pn room out end (Ex DDir P)
+    (fun (d : DDir) (h : And (dptNormal r d ray) (rate d)) =>
+      have uses : dprUses r d w := @ex_intro dqsSegment (dprUse r d w) ray (and_intro leg (and_left h));
+      @ex_intro DDir P d (and_intro uses (and_right h)))

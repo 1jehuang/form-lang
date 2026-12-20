@@ -1,0 +1,82 @@
+import DiagramSpoke
+
+# A peer spans at most twelve units, even with truncated subtraction.
+# A vertical stripe puts the hub equator outside that span. Inside it,
+# the order of the two centers determines the horizontal direction.
+theorem dsp_stripe_unique (r b : DRect) (peer : dspSized b dn12 six) (x y : DDir)
+    (sx : dspStripe r b no x) (sy : dspStripe r b no y) : Eq DDir x y :=
+  let c := dCY r;
+  let lo := dTop b;
+  let hi := dBottom b;
+  have dims : And (And (Eq Nat (dHW b) dn12) (Eq Nat (dHH b) six))
+    (And (Le dn12 (dCX b)) (Le six (dCY b))) := peer;
+  have span : Le hi (add lo dn12) :=
+    @eq_symm Nat (dHH b) six (and_right (and_left dims))
+      (fun (h : Nat) => Le (add (dCY b) h) (add (natSub (dCY b) h) dn12))
+      (add_le_add_r (dCY b) (add (natSub (dCY b) six) six) (le_sub_add (dCY b) six) six);
+  let reverse := fun (m n : Nat) (h : Lt m n) =>
+    bit_cases (leb n m) (Same (leb n m) no)
+      (fun (le : Le n m) => not_lt_le m n h le (Same (leb n m) no))
+      (fun (e : Same (leb n m) no) => e);
+  let side := fun (a z : DRect) (h : Lt (dRight a) (dLeft z)) =>
+    le_trans (succ (dCX a)) (succ (dRight a)) (dCX z) (le_add_r (dCX a) (dHW a))
+      (le_trans (succ (dRight a)) (dLeft z) (dCX z) h (sub_le (dHW z) (dCX z)));
+  let right := leb (dCX r) (dCX b);
+  let across := pick DDir right dLR dRL;
+  let rest := pick DDir (leb hi c) dBT across;
+  let dir := pick DDir (leb c lo) dTB rest;
+  let past := fun (h : Lt lo c) => pick_f DDir (leb c lo) dTB rest (reverse lo c h);
+  let middle := fun (m : dspMiddle r b) => m (Eq DDir dir across)
+    (fun (a : Lt lo c) (z : Lt c hi) =>
+      @eq_trans DDir dir rest across (past a) (pick_f DDir (leb hi c) dBT across (reverse c hi z)));
+  have unique : forall (d : DDir), dspStripe r b no d -> Eq DDir dir d :=
+    dDirInd (fun (d : DDir) => dspStripe r b no d -> Eq DDir dir d)
+      (fun (h : dspDown r b dn13) =>
+        let below := add_le_cancel_r (succ c) lo dn12 (le_trans (add c dn13) hi (add lo dn12) h span);
+        pick_t DDir (leb c lo) dTB rest (lt_le c lo below))
+      (fun (h : dspUp r b dn13) =>
+        let over := le_trans (succ lo) (add lo dn13) c (le_add_r (succ lo) dn12) h;
+        let above := le_trans hi (add lo dn13) c (le_step hi (add lo dn12) span) h;
+        @eq_trans DDir dir rest dBT (past over) (pick_t DDir (leb hi c) dBT across above))
+      (fun (h : And (dspMiddle r b) (Lt (dRight r) (dLeft b))) =>
+        @eq_trans DDir dir across dLR (middle (and_left h))
+          (pick_t DDir right dLR dRL (lt_le (dCX r) (dCX b) (side r b (and_right h)))))
+      (fun (h : And (dspMiddle r b) (Lt (dRight b) (dLeft r))) =>
+        @eq_trans DDir dir across dRL (middle (and_left h))
+          (pick_f DDir right dLR dRL (reverse (dCX b) (dCX r) (side b r (and_right h)))));
+  @eq_trans DDir x dir y (@eq_symm DDir dir x (unique x sx)) (unique y sy)
+
+def dspWing (p : DPlan) (r : DRect) : DDir -> Prop :=
+  dDirRec (fun (d : DDir) => Prop)
+    (Le (add (dCY r) dn22) (dHeight p)) (Le dn22 (dCY r)) Truth Truth
+
+# A round stripe already reaches fourteen. For a box, the tall witness
+# gives a fourteen-unit stripe whose direction must be the given one.
+# The canvas inset then supplies the remaining eight units.
+theorem dsp_wing (p : DPlan) (r b : DRect) (round : Bit) (d : DDir)
+    (peer : dspSized b dn12 six) (pad : Holds (dPadded p b)) (s : dspStripe r b round d)
+    (tall : Same round no -> dspTall r b) : dspWing p r d :=
+  let S := dspStripe r b yes;
+  let stripe := fun (t : Bit) => dspStripe r b t d;
+  have full : S d := bit_cases round (S d)
+    (fun (e : Same round yes) => e stripe s)
+    (fun (e : Same round no) =>
+      let box := e stripe s;
+      tall e (S d)
+        (fun (h : dspDown r b dn14) =>
+          dsp_stripe_unique r b peer dTB d (lt_le (add (dCY r) dn13) (dBottom b) h) box S h)
+        (fun (h : dspUp r b dn14) =>
+          dsp_stripe_unique r b peer dBT d (lt_le (add (dTop b) dn13) (dCY r) h) box S h));
+  let l := leb dInset (dLeft b);
+  let t := leb dInset (dTop b);
+  let u := leb (add (dRight b) dInset) (dWidth p);
+  let v := leb (add (dBottom b) dInset) (dHeight p);
+  let top := land_r l t (land_l (andB l t) (andB u v) pad);
+  let bottom := land_r u v (land_r (andB l t) (andB u v) pad);
+  dDirInd (fun (dir : DDir) => S dir -> dspWing p r dir)
+    (fun (h : dspDown r b dn14) =>
+      le_trans (add (dCY r) dn22) (add (dBottom b) dInset) (dHeight p)
+        (add_le_add_r (add (dCY r) dn14) (dBottom b) h dInset) bottom)
+    (fun (h : dspUp r b dn14) =>
+      le_trans dn22 (add (dTop b) dn14) (dCY r) (add_le_add_r dInset (dTop b) top dn14) h)
+    (fun (h : S dLR) => truth) (fun (h : S dRL) => truth) d full

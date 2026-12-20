@@ -1,0 +1,102 @@
+import DiagramSpokeRate
+
+# A certificate about a real arrow occurrence. For a direct route the
+# source clear run is at least one. If it bends, use the stronger
+# two-unit clearance of the first elbow from its own node envelope.
+def darArrow (r b : DRect) (s t : DShape) (w : DWire) : Prop :=
+  let xs := dPath w;
+  let a := dpaFirst xs;
+  let z := dpaLast xs;
+  forall (P : Prop), (forall (m : Nat), Le one m -> (Le one (dqsTurns w) -> Le two m) ->
+    dpaWalk a z (dqsTurns w) (dqsDistance w) -> dprHas w a -> dprHas w z ->
+    dbcNormal s r m a -> dbcNormal t b three z -> P) -> P
+
+theorem dar_start (r : DRect) (s : DShape) (a z : dcvLeg) (xs : List DPoint) (n t : Nat)
+    (count : Eq Nat t (pred (pred n))) (start : dbcNormal s r one a) (clear : dbcBoxOK n a z xs r)
+    (P : Prop) (give : forall (m : Nat), Le one m -> (Le one t -> Le two m) -> dbcNormal s r m a -> P) : P :=
+  let enter := dbcAvoids zero two r a;
+  let leave := dbcAvoids zero two r z;
+  let direct := And (Eq Nat n two) (Or (dbcContactOK r a) (dbcContactOK r z));
+  let inside := dcvAligned DPoint DPoint (dbcAvoids two two r) xs (tailL DPoint xs);
+  @and_left (Or (And enter leave) direct) inside clear P
+    (fun (legs : And enter leave) => give two (le_zero one) (fun (h : Le one t) => le_refl two)
+      (dsp_strengthen s r one two a (le_refl one) start (and_left legs)))
+    (fun (oneleg : direct) =>
+      have len : Eq Nat n two := @and_left (Eq Nat n two) (Or (dbcContactOK r a) (dbcContactOK r z)) oneleg;
+      have nil : Eq Nat t zero := len (fun (k : Nat) => Eq Nat t (pred (pred k))) count;
+      give one (le_refl one) (fun (turn : Le one t) => not_succ_le_zero zero (Le two one)
+        (nil (Le one) turn)) start)
+
+theorem dar_arrow (g : DGraph) (p : DPlan) (ok : DLegible g p)
+    (i j : Nat) (label : DText) (w : DWire)
+    (at : dcvMatch DEdge DWire (dEdges g) (dWires p) (pair DEdge DWire (dEdge i j label dArrow) w))
+    (src : Mem DRect (dBoxAt p i) (dBoxes p)) :
+    darArrow (dBoxAt p i) (dBoxAt p j) (dShapeOf (dNodeAt g i)) (dShapeOf (dNodeAt g j)) w :=
+  let es := dEdges g;
+  let ws := dWires p;
+  let e := dEdge i j label dArrow;
+  let pairw := pair DEdge DWire e w;
+  let xs := dPath w;
+  let n := length DPoint xs;
+  let a := dpaFirst xs;
+  let z := dpaLast xs;
+  let r := dBoxAt p i;
+  let b := dBoxAt p j;
+  let s := dShapeOf (dNodeAt g i);
+  let t := dShapeOf (dNodeAt g j);
+  have valid : DValid g p := @and_left (DValid g p) (DReadable g p) ok;
+  have bounds : DBoundaryClear g p := and_left (d_legible_ports g p ok);
+  let rest := And (DCaptionClear g p) (And (DBoundaryClear g p)
+    (And (DDocksClear p) (And (DJoinsClear p) (DStemsClear p))));
+  have read : And (DFramed g p) (And (DPanelsClear g p) (And (DSimple p) rest)) :=
+    @and_right (DValid g p) (DReadable g p) ok;
+  have simple : DSimple p := and_left (and_right (and_right read));
+  have mem : Mem DWire w ws := dpr_member es ws pairw (dcv_backward (dcv_zip_mem DEdge DWire es ws pairw) at);
+  have route : dcvWireOK g p pairw := and_right (and_right (dfl_data g p valid)) pairw at;
+  let attached := And (dcvAttached g p i (dcvA a)) (dcvAttached g p j (dcvA z));
+  let safe := And (dcvEach DPoint (dcvInCanvas p) xs) (dcvAligned DPoint DPoint (dcvLegOK p) xs (tailL DPoint xs));
+  have len : Le two n := @and_left (Le two n) (And attached (And safe (dcvLabelOK p e (dTag w) xs))) route;
+  have h : And (And (dbcNormal s r one a) (dbcNormal t b three z))
+      (dcvEach DRect (dbcBoxOK n a z (dbcInner xs)) (dBoxes p)) := bounds pairw at;
+  have out : dprHas w a := @or_inl (Mem dqsSegment a (dqsRaw w)) (Mem dqsSegment (dprFlip a) (dqsRaw w))
+    (dpr_window xs zero len);
+  have back : dprHas w z := @or_inr (Mem dqsSegment z (dqsRaw w)) (Mem dqsSegment (dprFlip z) (dqsRaw w))
+    (dpr_last xs len);
+  have walk : dpaWalk a z (dqsTurns w) (dqsDistance w) := dpa_walk w len (dtn_route_axis g p e w route) (simple w mem);
+  fun (P : Prop) (give : forall (m : Nat), Le one m -> (Le one (dqsTurns w) -> Le two m) ->
+      dpaWalk a z (dqsTurns w) (dqsDistance w) -> dprHas w a -> dprHas w z ->
+      dbcNormal s r m a -> dbcNormal t b three z -> P) =>
+    dar_start r s a z (dbcInner xs) n (dqsTurns w) (d_legible_turns g p ok w mem)
+      (and_left (and_left h)) (and_right h r src) P
+      (fun (m : Nat) (pos : Le one m) (turn : Le one (dqsTurns w) -> Le two m) (start : dbcNormal s r m a) =>
+        give m pos turn walk out back start (and_right (and_left h)))
+
+theorem d_spoke_out (r b : DRect) (round : Bit) (k : Nat) (hub : dspSized r dn14 dn10)
+    (peer : dspSized b dn12 six) (pos : Le one k) (gap : dspGap r b k)
+    (w : DWire) (wire : darArrow r b dDiamond (dspShape round) w) : Ex DDir (DSpoke r b round k w) :=
+  let a := dpaFirst (dPath w);
+  let z := dpaLast (dPath w);
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  wire (Ex DDir (DSpoke r b round k w))
+    (fun (m : Nat) (pm : Le one m) (turn : Le one n -> Le two m) (walk : dpaWalk a z n c)
+        (first : dprHas w a) (last : dprHas w z)
+        (start : dbcNormal dDiamond r m a) (end : dbcNormal (dspShape round) b three z) =>
+      have room : dpaRoom n m three := fun (h : Le one n) =>
+        and_intro (turn h) (and_intro (le_zero one) (add_le_add_r two m (turn h) three));
+      dpa_price r b round k hub peer pos gap w a z walk first m three pm (le_zero two) room start end)
+
+theorem d_spoke_in (r b : DRect) (round : Bit) (k : Nat) (hub : dspSized r dn14 dn10)
+    (peer : dspSized b dn12 six) (pos : Le one k) (gap : dspGap r b k)
+    (w : DWire) (wire : darArrow b r (dspShape round) dDiamond w) : Ex DDir (DSpoke r b round k w) :=
+  let a := dpaFirst (dPath w);
+  let z := dpaLast (dPath w);
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  wire (Ex DDir (DSpoke r b round k w))
+    (fun (m : Nat) (pm : Le one m) (turn : Le one n -> Le two m) (walk : dpaWalk a z n c)
+        (first : dprHas w a) (last : dprHas w z)
+        (start : dbcNormal (dspShape round) b m a) (end : dbcNormal dDiamond r three z) =>
+      have room : dpaRoom n three m := fun (h : Le one n) =>
+        and_intro (le_zero one) (and_intro (turn h) (add_le_add_l two m three (turn h)));
+      dpa_price r b round k hub peer pos gap w z a (dpa_reverse a z n c walk) last three m (le_zero two) pm room end start)

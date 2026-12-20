@@ -1,0 +1,165 @@
+import DiagramSpoke
+import DiagramTurns
+
+# Classify a real walk by its first two and last two vertices. The last
+# leg, like the first, points out from its incident node. Keep paths of
+# every length in the domain: three or more turns need no local pricing.
+def dpaSeg : DPoint -> DPoint -> dcvLeg := pair DPoint DPoint
+def dpaLine (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) : Prop :=
+  forall (a z : DPoint), P (dpaSeg a z) (dpaSeg z a) zero (dspLeg a z)
+def dpaElbow (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) : Prop :=
+  forall (a q z : DPoint), dspTurn a q z ->
+    P (dpaSeg a q) (dpaSeg z q) one (add (dspLeg q z) (dspLeg a q))
+def dpaDogleg (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) : Prop :=
+  forall (a u v z : DPoint), dspTurn a u v -> dspTurn u v z -> dcvOrthogonal (dpaSeg u v) ->
+    P (dpaSeg a u) (dpaSeg z v) two (add (add (dspLeg v z) (dspLeg u v)) (dspLeg a u))
+def dpaLong (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) : Prop :=
+  forall (a b : dcvLeg) (n c : Nat), P a b (succ (succ (succ n))) c
+def dpaWalk (a b : dcvLeg) (n c : Nat) : Prop :=
+  forall (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop),
+    dpaLine P -> dpaElbow P -> dpaDogleg P -> dpaLong P -> P a b n c
+
+def dpaFirst (ts : List DPoint) : dcvLeg := dbcLeg ts zero one
+def dpaLast (ts : List DPoint) : dcvLeg :=
+  let n := pred (length DPoint ts);
+  dbcLeg ts n (pred n)
+def dpaJoints (ts : List DPoint) : List dsmJoint :=
+  let us := dcvLegs ts;
+  dcvZip dcvLeg dcvLeg us (tailL dcvLeg us)
+
+theorem dpa_cases (P : List DPoint -> Prop) (empty : P (nilL DPoint))
+    (full : forall (a : DPoint) (ts : List DPoint), P (consL DPoint a ts)) : forall (ts : List DPoint), P ts :=
+  lind DPoint P empty (fun (a : DPoint) (ts : List DPoint) (ih : P ts) => full a ts)
+
+def dpaTrace (ts : List DPoint) : Prop :=
+  Le two (length DPoint ts) -> AllP dcvLeg dcvAxis (dcvLegs ts) -> AllP dsmJoint dsmTurn (dpaJoints ts) ->
+  dpaWalk (dpaFirst ts) (dpaLast ts) (pred (pred (length DPoint ts))) (ddLength ts)
+
+theorem dpa_two (a z : DPoint) : dpaTrace (dPath (dqsLine a z)) :=
+  let ts := dPath (dqsLine a z);
+  fun (len : Le two two) (axes : AllP dcvLeg dcvAxis (dcvLegs ts)) (bend : AllP dsmJoint dsmTurn (dpaJoints ts))
+      (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) (line : dpaLine P) (elbow : dpaElbow P)
+      (dogleg : dpaDogleg P) (long : dpaLong P) =>
+    let c := dspLeg a z;
+    @eq_symm Nat (add zero c) c (zero_add c) (P (dpaSeg a z) (dpaSeg z a) zero) (line a z)
+
+def dpaJoint (a b c : DPoint) : dsmJoint := pair dcvLeg dcvLeg (dpaSeg a b) (dpaSeg b c)
+theorem dpa_three (a q z : DPoint) : dpaTrace (dPath (dqsVia a (dqsLine q z))) :=
+  let ts := dPath (dqsVia a (dqsLine q z));
+  fun (len : Le two three) (axes : AllP dcvLeg dcvAxis (dcvLegs ts)) (bend : AllP dsmJoint dsmTurn (dpaJoints ts))
+      (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) (line : dpaLine P) (elbow : dpaElbow P)
+      (dogleg : dpaDogleg P) (long : dpaLong P) =>
+    let j := dpaJoint a q z;
+    let rot := dcv_forward (dsm_turn j) (bend j (mem_head dsmJoint j (nilL dsmJoint)));
+    let c := dspLeg q z;
+    @eq_symm Nat (add zero c) c (zero_add c)
+      (fun (x : Nat) => P (dpaSeg a q) (dpaSeg z q) one (add x (dspLeg a q))) (elbow a q z rot)
+
+theorem dpa_four (a u v z : DPoint) : dpaTrace (dPath (dqsVia a (dqsVia u (dqsLine v z)))) :=
+  let ts := dPath (dqsVia a (dqsVia u (dqsLine v z)));
+  fun (len : Le two four) (axes : AllP dcvLeg dcvAxis (dcvLegs ts)) (bend : AllP dsmJoint dsmTurn (dpaJoints ts))
+      (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) (line : dpaLine P) (elbow : dpaElbow P)
+      (dogleg : dpaDogleg P) (long : dpaLong P) =>
+    let j := dpaJoint a u v;
+    let k := dpaJoint u v z;
+    let rest := consL dsmJoint k (nilL dsmJoint);
+    let first := dcv_forward (dsm_turn j) (bend j (mem_head dsmJoint j rest));
+    let second := dcv_forward (dsm_turn k) (bend k (mem_tail dsmJoint k j rest (mem_head dsmJoint k (nilL dsmJoint))));
+    let s := dpaSeg u v;
+    let end := consL dcvLeg (dpaSeg v z) (nilL dcvLeg);
+    let axis := dcv_forward (dcv_axis s) (axes s
+      (mem_tail dcvLeg s (dpaSeg a u) (consL dcvLeg s end) (mem_head dcvLeg s end)));
+    let c := dspLeg v z;
+    @eq_symm Nat (add zero c) c (zero_add c)
+      (fun (x : Nat) => P (dpaSeg a u) (dpaSeg z v) two (add (add x (dspLeg u v)) (dspLeg a u)))
+      (dogleg a u v z first second axis)
+
+theorem dpa_trace : forall (ts : List DPoint), dpaTrace ts :=
+  let put := consL DPoint;
+  let nil := nilL DPoint;
+  let missing := fun (ts : List DPoint) (bad : Le two (length DPoint ts) -> Falsity) =>
+    let A := AllP dcvLeg dcvAxis (dcvLegs ts);
+    let B := AllP dsmJoint dsmTurn (dpaJoints ts);
+    let W := dpaWalk (dpaFirst ts) (dpaLast ts) (pred (pred (length DPoint ts))) (ddLength ts);
+    fun (len : Le two (length DPoint ts)) => bad len (A -> B -> W);
+  dpa_cases dpaTrace (missing nil (not_succ_le_zero one Falsity)) (fun (a : DPoint) =>
+    dpa_cases (fun (ts : List DPoint) => dpaTrace (put a ts))
+      (missing (put a nil) (not_succ_le_zero zero Falsity)) (fun (u : DPoint) =>
+      dpa_cases (fun (ts : List DPoint) => dpaTrace (put a (put u ts))) (dpa_two a u) (fun (v : DPoint) =>
+        dpa_cases (fun (ts : List DPoint) => dpaTrace (put a (put u (put v ts)))) (dpa_three a u v) (fun (z : DPoint) =>
+          dpa_cases (fun (ts : List DPoint) => dpaTrace (put a (put u (put v (put z ts))))) (dpa_four a u v z)
+            (fun (x : DPoint) (xs : List DPoint) =>
+              let ts := put a (put u (put v (put z (put x xs))));
+              fun (len : Le two (length DPoint ts)) (axes : AllP dcvLeg dcvAxis (dcvLegs ts))
+                  (bend : AllP dsmJoint dsmTurn (dpaJoints ts)) (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop)
+                  (line : dpaLine P) (elbow : dpaElbow P) (dogleg : dpaDogleg P) (long : dpaLong P) =>
+                long (dpaFirst ts) (dpaLast ts) (length DPoint xs) (ddLength ts))))))
+
+theorem dpa_walk (w : DWire) (len : Le two (length DPoint (dPath w)))
+    (axes : AllP dcvLeg dcvAxis (dcvLegs (dPath w))) (simple : dsmWireOK w) :
+    dpaWalk (dpaFirst (dPath w)) (dpaLast (dPath w)) (dqsTurns w) (dqsDistance w) :=
+  let ts := dPath w;
+  let js := dpaJoints ts;
+  have turns : AllP dsmJoint dsmTurn js := dcv_forward (all_true dsmJoint dsmTurn js)
+    (land_l (all dsmJoint dsmTurn js) (dcvPairs dsmJoint dsmApart js) (dcv_backward (dsm_wire w) simple));
+  @eq_symm Nat (dqsTurns w) (pred (pred (length DPoint ts))) (d_turns w axes simple)
+    (fun (t : Nat) => dpaWalk (dpaFirst ts) (dpaLast ts) t (dqsDistance w)) (dpa_trace ts len axes turns)
+
+# Reading an arrival outwards preserves the actual measured length.
+theorem dpa_delta (x y : Nat) : Eq Nat (dqsDelta x y) (dqsDelta y x) :=
+  have hi : Eq Nat (natMax x y) (natMax y x) := le_antisymm (natMax x y) (natMax y x)
+    (max_le x y (natMax y x) (le_max_r y x) (le_max_l y x))
+    (max_le y x (natMax x y) (le_max_r x y) (le_max_l x y));
+  have lo : Eq Nat (nmin x y) (nmin y x) := le_antisymm (nmin x y) (nmin y x)
+    (le_min (nmin x y) y x (nmin_le_r x y) (nmin_le_l x y))
+    (le_min (nmin y x) x y (nmin_le_r y x) (nmin_le_l y x));
+  hi (fun (h : Nat) => Eq Nat (dqsDelta x y) (natSub h (nmin y x)))
+    (@eq_congr Nat Nat (nmin x y) (nmin y x) (natSub (natMax x y)) lo)
+theorem dpa_leg (a b : DPoint) : Eq Nat (dspLeg a b) (dspLeg b a) :=
+  add_eq2 (dqsDelta (dX a) (dX b)) (dqsDelta (dX b) (dX a))
+    (dqsDelta (dY a) (dY b)) (dqsDelta (dY b) (dY a)) (dpa_delta (dX a) (dX b)) (dpa_delta (dY a) (dY b))
+
+theorem dpa_axis (u v : DPoint) (ok : dcvOrthogonal (dpaSeg u v)) : dcvOrthogonal (dpaSeg v u) :=
+  let X := fun (a b : DPoint) => Eq Nat (dX a) (dX b);
+  let Y := fun (a b : DPoint) => Eq Nat (dY a) (dY b);
+  let left := And (X v u) (Not (Y v u));
+  let right := And (Y v u) (Not (X v u));
+  let rev := fun (f : DPoint -> Nat) => @eq_symm Nat (f u) (f v);
+  let neg := fun (f : DPoint -> Nat) (ne : Not (Eq Nat (f u) (f v))) (e : Eq Nat (f v) (f u)) =>
+    ne (@eq_symm Nat (f v) (f u) e);
+  ok (Or left right)
+    (fun (h : And (X u v) (Not (Y u v))) => @or_inl left right
+      (@and_intro (X v u) (Not (Y v u)) (rev dX (and_left h)) (neg dY (and_right h))))
+    (fun (h : And (Y u v) (Not (X u v))) => @or_inr left right
+      (@and_intro (Y v u) (Not (X v u)) (rev dY (and_left h)) (neg dX (and_right h))))
+
+theorem dpa_bend (a b c : DPoint) (ok : dspTurn a b c) : dspTurn c b a :=
+  let X := fun (u v : DPoint) => Eq Nat (dX u) (dX v);
+  let Y := fun (u v : DPoint) => Eq Nat (dY u) (dY v);
+  let left := And (X c b) (Y b a);
+  let right := And (Y c b) (X b a);
+  ok (Or left right)
+    (fun (h : And (X a b) (Y b c)) => @or_inr left right
+      (and_intro (@eq_symm Nat (dY b) (dY c) (and_right h)) (@eq_symm Nat (dX a) (dX b) (and_left h))))
+    (fun (h : And (Y a b) (X b c)) => @or_inl left right
+      (and_intro (@eq_symm Nat (dX b) (dX c) (and_right h)) (@eq_symm Nat (dY a) (dY b) (and_left h))))
+
+theorem dpa_reverse (s t : dcvLeg) (n c : Nat) (walk : dpaWalk s t n c) : dpaWalk t s n c :=
+  fun (P : dcvLeg -> dcvLeg -> Nat -> Nat -> Prop) (line : dpaLine P) (elbow : dpaElbow P)
+      (dogleg : dpaDogleg P) (long : dpaLong P) =>
+    let f := dspLeg;
+    let rev := dpa_leg;
+    walk (fun (x y : dcvLeg) => P y x)
+      (fun (a z : DPoint) => rev z a (P (dpaSeg z a) (dpaSeg a z) zero) (line z a))
+      (fun (a q z : DPoint) (turn : dspTurn a q z) =>
+        let price := P (dpaSeg z q) (dpaSeg a q) one;
+        add_comm (f a q) (f q z) price
+          (add_eq2 (f q a) (f a q) (f z q) (f q z) (rev q a) (rev z q) price
+            (elbow z q a (dpa_bend a q z turn))))
+      (fun (a u v z : DPoint) (turn : dspTurn a u v) (bend : dspTurn u v z) (axis : dcvOrthogonal (dpaSeg u v)) =>
+        let price := P (dpaSeg z v) (dpaSeg a u) two;
+        dsn_reverse (f a u) (f u v) (f v z) price
+          (add_eq2 (add (f u a) (f v u)) (add (f a u) (f u v)) (f z v) (f v z)
+            (add_eq2 (f u a) (f a u) (f v u) (f u v) (rev u a) (rev v u)) (rev z v) price
+            (dogleg z v u a (dpa_bend u v z bend) (dpa_bend a u v turn) (dpa_axis u v axis))))
+      (fun (x y : dcvLeg) => long y x)
