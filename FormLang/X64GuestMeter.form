@@ -1,0 +1,59 @@
+import X64Guest
+import NatKInvoke
+
+# Port of FormLang/Backend/X64GuestMeter.lean: exact lowering-weighted guest
+# cost up to, but excluding, RET. Part 1: the meter function and meter_bound.
+#
+# Representation: Lean `List UInt8` program is the Req code BS (bytes N),
+# `x.toNat` is `val x`, the accumulator is Nat (as in Lean).
+# Lean's `21 + meter a xs` is written `add (meter a xs) gm21` (commuted).
+#
+# PROVED: meter_bound (same statement: meter a xs <= 45 * length xs).
+# OPEN: meter_srun (private Walk certificate over the lowered x86 run of
+# trL kiG; Form's GS hides the instruction count n inside GSK, so the port
+# must invert X64Proof.SRun over ISt). Not yet ported.
+
+def gm5 : Nat := succ (succ (succ (succ (succ zero))))
+def gm10 : Nat := add gm5 gm5
+def gm20 : Nat := add gm10 gm10
+def gm40 : Nat := add gm20 gm20
+def gm21 : Nat := succ gm20
+def gm37 : Nat := add gm20 (add gm10 (succ (succ gm5)))
+def gm38 : Nat := succ gm37
+def gm41 : Nat := succ gm40
+def gm45 : Nat := add gm40 gm5
+
+def meterStep : Nat -> (Nat -> Nat) -> Nat -> Nat := fun (v : Nat) (r : Nat -> Nat) (a : Nat) =>
+  pick Nat (beq v zero) (add (r a) gm21)
+    (pick Nat (beq v one) (pick Nat (beq a gN255) (add (r zero) gm37) (add (r (succ a)) gm38))
+      (pick Nat (beq v two) (pick Nat (beq a zero) (add (r gN255) gm40) (add (r (pred a)) gm45)) gm41))
+def meterF : BS -> Nat -> Nat := bsRec (fun (l : BS) => Nat -> Nat) (fun (a : Nat) => zero)
+  (fun (h : N) (t : BS) (r : Nat -> Nat) => meterStep (val h) r)
+def meter : Nat -> BS -> Nat := fun (a : Nat) (xs : BS) => meterF xs a
+
+def gmBsInd : forall (C : BS -> Prop), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+theorem gm_pick_le (b : Bit) (x y z : Nat) (hx : Le x z) (hy : Le y z) : Le (pick Nat b x y) z :=
+  bit_cases b (Le (pick Nat b x y) z)
+    (fun (e : Same b yes) => @eq_subst Nat x (pick Nat b x y) (fun (w : Nat) => Le w z)
+      (@eq_symm Nat (pick Nat b x y) x (pick_t Nat b x y e)) hx)
+    (fun (e : Same b no) => @eq_subst Nat y (pick Nat b x y) (fun (w : Nat) => Le w z)
+      (@eq_symm Nat (pick Nat b x y) y (pick_f Nat b x y e)) hy)
+theorem gm_term (M x k : Nat) (hx : Le x M) (hk : Le k gm45) : Le (add x k) (add M gm45) := add_le_add x M k gm45 hx hk
+
+theorem meter_bound : forall (xs : BS) (a : Nat), Le (meter a xs) (mul gm45 (bsLenU xs)) :=
+  gmBsInd (fun (xs : BS) => forall (a : Nat), Le (meter a xs) (mul gm45 (bsLenU xs)))
+    (fun (a : Nat) => le_zero zero)
+    (fun (h : N) (t : BS) (ih : forall (a : Nat), Le (meter a t) (mul gm45 (bsLenU t))) (a : Nat) =>
+      gm_pick_le (beq (val h) zero) (add (meterF t a) gm21) (pick Nat (beq (val h) one) (pick Nat (beq a gN255) (add (meterF t zero) gm37) (add (meterF t (succ a)) gm38))
+        (pick Nat (beq (val h) two) (pick Nat (beq a zero) (add (meterF t gN255) gm40) (add (meterF t (pred a)) gm45)) gm41)) (add (mul gm45 (bsLenU t)) gm45)
+        (gm_term (mul gm45 (bsLenU t)) (meterF t a) gm21 (ih a) decide)
+        (gm_pick_le (beq (val h) one) (pick Nat (beq a gN255) (add (meterF t zero) gm37) (add (meterF t (succ a)) gm38))
+          (pick Nat (beq (val h) two) (pick Nat (beq a zero) (add (meterF t gN255) gm40) (add (meterF t (pred a)) gm45)) gm41) (add (mul gm45 (bsLenU t)) gm45)
+          (gm_pick_le (beq a gN255) (add (meterF t zero) gm37) (add (meterF t (succ a)) gm38) (add (mul gm45 (bsLenU t)) gm45)
+            (gm_term (mul gm45 (bsLenU t)) (meterF t zero) gm37 (ih zero) decide)
+            (gm_term (mul gm45 (bsLenU t)) (meterF t (succ a)) gm38 (ih (succ a)) decide))
+          (gm_pick_le (beq (val h) two) (pick Nat (beq a zero) (add (meterF t gN255) gm40) (add (meterF t (pred a)) gm45)) gm41 (add (mul gm45 (bsLenU t)) gm45)
+            (gm_pick_le (beq a zero) (add (meterF t gN255) gm40) (add (meterF t (pred a)) gm45) (add (mul gm45 (bsLenU t)) gm45)
+              (gm_term (mul gm45 (bsLenU t)) (meterF t gN255) gm40 (ih gN255) decide)
+              (gm_term (mul gm45 (bsLenU t)) (meterF t (pred a)) gm45 (ih (pred a)) (le_refl gm45)))
+            (le_trans gm41 gm45 (add (mul gm45 (bsLenU t)) gm45) decide (le_add_l (mul gm45 (bsLenU t)) gm45)))))
