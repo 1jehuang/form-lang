@@ -414,8 +414,9 @@ def parametric_majors(binary):
     r = subprocess.run([binary, '--check', ROOT/'FormLang/DiagramSamples.form'],
                        text=True, capture_output=True, timeout=300)
     assert r.returncode == 0, r.stderr
-    for name in ('d_retry_score', 'd_build_score'):
-        assert f'checked {name} by term' in r.stdout.splitlines(), (name, r.stdout[-500:])
+    checked = set(r.stdout.splitlines())
+    for name in ('d_retry_score', 'd_build_score', 'd_retry_search', 'd_build_search', 'd_proposals_bound'):
+        assert f'checked {name} by term' in checked, (name, r.stdout[-500:])
     print('PASS: closed parametric recursors check ranked Build and Retry scores')
 
 

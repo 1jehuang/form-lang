@@ -71,8 +71,8 @@ filterMain src = some bs  iff  DCheckedOutput src bs
 3. [`DSvg`](../FormLang/DiagramSvg.form) specifies the ordered edge, caption
    and node layers, decimal coordinates and escaped character data. The
    exact document spelling is fixed. [Label and byte proofs](../FormLang/DiagramBytes.form)
-   relate escaped text to the original graph labels and bound every output
-   number by 126. The grammar uses static SVG, not scripts or HTML.
+   relate escaped text to the original graph labels. Every emitted byte is
+   at most 126. The grammar uses static SVG, not scripts or HTML.
 
 The command checks `filter_sound` from `DiagramRender.form`. It then checks
 literal equality **and** the specification for the proposed buffer in a fresh
@@ -95,10 +95,12 @@ python3 -B scripts/test-form-filter.py
 ```
 
 The [sample proofs](../FormLang/DiagramSamples.form) compute the full ranked
-search for the two illustrated files. They are clients, not renderer imports.
-The external regression compares the input constants with both files, checks
-the SVGs byte for byte and independently reads XML, labels, endpoints,
-geometry and scores. It also tries damaged results and rejected programs.
+search for the two illustrated files. They also prove the exact proposal
+counts and minimum number of shared runs in each search. They are clients,
+not renderer imports. The external regression compares the input constants
+and fresh SVGs byte for byte with the corresponding files. It independently
+reads XML, labels, endpoints, geometry and scores. It also tries damaged
+results and rejected programs.
 The generic filter tests include a deliberately changed proposed byte. These
 tests complement the proofs and are not part of the renderer.
 

@@ -85,6 +85,11 @@ shows that computing it with saturation at 25 makes exactly the right choice:
   with a separate lane per edge occurrence. This proposal is subject to the
   same checks. It is not the reserve.
 
+The [proposal count proof](../FormLang/DiagramProposalCount.form) counts
+occurrences before filtering: exactly `N + 1` when `N ≤ 24`, otherwise four.
+There are never more than 25 ranked proposals. This is not a bound on the
+cost of validating one plan or on the number of graph elements.
+
 [`DAlternative`](../FormLang/DiagramSolve.form) describes this family without
 calling the selector. [`d_candidates_iff` and `d_every_order`](../FormLang/DiagramOptimal.form)
 connect enumeration and the all-orders guarantee to that relation. The
@@ -111,16 +116,21 @@ the reserve.
 
 [`d_retry_score` and `d_build_score`](../FormLang/DiagramSamples.form) prove
 successful reading, a **ranked** winner, the order count, measured vector and
-checked output for the two literal inputs. There are 3 and 13 proposals
-respectively including the extra outside-track plan, before validity checks.
+checked output for the two literal inputs. In that same module,
+`d_retry_search` and `d_build_search` give 3 and 13 proposals respectively,
+including the extra outside-track plan. For every reading of Build, the
+winner attains one shared run and **every admissible ranked alternative has
+at least one**. This follows from the first score coordinate and optimality,
+without any assumption about outward normals.
+
 The [external regression](../scripts/test-diagram-svg.py) matches the literals
 to both files and independently measures all four SVGs. Tiny and Labels here
 are measurements, not additional closed score theorems.
 
 In [Build](../examples/mermaid/build.svg), the two exits from *All pass?*
-share the segment `(66,96)` to `(66,98)`: one event, two grid units. The
-[conditional port bound](../FormLang/DiagramPorts.form) says that `n` wire
-occurrences using outward-normal legs at four cardinal ports force at least
+share the segment `(66,96)` to `(66,98)`: one event, two grid units.
+A separate [local port bound](../FormLang/DiagramPorts.form) says that `n`
+wire occurrences using outward-normal legs at four cardinal ports force at least
 `max(0, n - 4)` overlap events. Orient arrivals outward for this local test.
 The separate five-leg witness attains one event. This does not prove that
 all `DValid` drawings of Build require an overlap, or minimize shared length.

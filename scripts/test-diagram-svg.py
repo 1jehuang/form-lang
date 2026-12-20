@@ -260,12 +260,15 @@ def run_filter(directory):
     # --eval is a regression cross-check, not how the renderer gets its
     # input or evidence. Compare the entire constructor spelling, including
     # the final newline of each tracked file. Do not accept a name prefix.
-    for name in ('retry', 'build'):
+    def literal(name):
         raw = (ROOT/'examples/mermaid'/(name + '.mmd')).read_bytes()
-        args = [ROOT/'form', '--eval', ROOT/'FormLang/DiagramSamples.form', f'd{name.title()}Input']
-        out = subprocess.check_output(args, cwd=directory, env={'PATH': ''}, timeout=300)
         terms = b''.join(b'(consL Nat ' + b'(succ '*c + b'zero' + b')'*c + b' ' for c in raw)
-        check(out == terms + b'(nilL Nat)' + b')'*len(raw) + b'\n', f'stale sample input: {name}')
+        return terms + b'(nilL Nat)' + b')'*len(raw)
+
+    args = [ROOT/'form', '--eval', ROOT/'FormLang/DiagramSamples.form', 'dSampleInputs']
+    out = subprocess.check_output(args, cwd=directory, env={'PATH': ''}, timeout=300)
+    expected = b'(pair (List Nat) (List Nat) ' + literal('retry') + b' ' + literal('build') + b')\n'
+    check(out == expected, 'sample proof inputs differ from retry.mmd or build.mmd')
 
     for name in CASES:
         src = ROOT/'examples/mermaid'/(name + '.mmd')
