@@ -1,0 +1,62 @@
+import DiagramRank
+import DiagramOrders
+import DiagramMin
+import DiagramCheck
+import DiagramRoute
+import DiagramScore
+
+# Decide the search regime before constructing or scoring any drawings.
+# Bound partial products as well as the result. A very wide layer must
+# never construct a factorial-sized unary Nat or permutation prefix.
+def dCut (x : Nat) : Nat := nmin dn25 x
+def dVolume : Nat -> Nat := natRec (fun (i : Nat) => Nat) one
+  (fun (i n : Nat) => pick Nat (leb dn25 n) dn25 (dCut (mul n (succ i))))
+def dSpace : DRows -> Nat := lrec (List Nat) (fun (rs : DRows) => Nat) one
+  (fun (row : List Nat) (rs : DRows) (n : Nat) => dCut (mul n (dVolume (length Nat row))))
+def dExhaustive (rs : DRows) : Bit := leb (dSpace rs) dn24
+
+# A large drawing keeps the original order as a competitor. Two additional
+# sweeps order each row by first contact with the previous row, once from
+# the sources and once from the sinks. Emit each destination at most once,
+# then append the as-yet unconnected members in original order.
+def dTouch (g : DGraph) (back : Bit) (u v : Nat) : Bit :=
+  let a := pick Nat back v u;
+  let b := pick Nat back u v;
+  any DEdge (fun (e : DEdge) => andB (beq a (dSource e)) (beq b (dTarget e))) (dEdges g)
+def dContact (g : DGraph) (back : Bit) (prev row : List Nat) : List Nat :=
+  let seen := flatMap Nat Nat (fun (i : Nat) => filter Nat (dTouch g back i) row) prev;
+  eraseDupsF Nat beq (length Nat row) (append Nat seen row)
+def dSweep (g : DGraph) (back : Bit) (rs : DRows) : DRows :=
+  lrec (List Nat) (fun (rows : DRows) => List Nat -> DRows)
+    (fun (prev : List Nat) => nilL (List Nat))
+    (fun (row : List Nat) (rows : DRows) (next : List Nat -> DRows) (prev : List Nat) =>
+      let sorted := dContact g back prev row;
+      consL (List Nat) sorted (next sorted)) rs dEmpty
+def dSourceOrder (g : DGraph) (rs : DRows) : DRows := dSweep g no rs
+def dSinkOrder (g : DGraph) (rs : DRows) : DRows :=
+  reverse (List Nat) (dSweep g yes (reverse (List Nat) rs))
+
+def dSchedules (g : DGraph) (rs : DRows) : Bit -> List DRows :=
+  bitRec (fun (b : Bit) => List DRows) (dOrders rs)
+    (consL DRows rs (consL DRows (dSourceOrder g rs) (consL DRows (dSinkOrder g rs) (nilL DRows))))
+
+# Second family: route every occurrence on its own outer track on the
+# stable base ranking. The geometry checker still gets the last word.
+def dEscapePlan (g : DGraph) (rs : DRows) : DPlan := dgrDraw g yes rs
+def dProposals (g : DGraph) : List DPlan :=
+  let rs := dLayers g;
+  let orders := dSchedules g rs (dExhaustive rs);
+  append DPlan (map DRows DPlan (dgrDraw g no) orders) (consL DPlan (dEscapePlan g rs) (nilL DPlan))
+def dSolve (g : DGraph) : Option DPlan := dSelect DPlan (dValid g) dScore (dProposals g)
+
+# The drawing space is a relation on the input, not an assertion that
+# some code returned p. In the exact regime its quantifier covers every
+# within-rank permutation, including those the chosen placement displaced.
+def DScheduled (g : DGraph) (rs order : DRows) : Bit -> Prop :=
+  bitRec (fun (b : Bit) => Prop) (DReorder rs order)
+    (Or (Eq DRows order rs) (Or (Eq DRows order (dSourceOrder g rs)) (Eq DRows order (dSinkOrder g rs))))
+def DAlternative (g : DGraph) (p : DPlan) : Prop :=
+  let rs := dLayers g;
+  Or (Ex DRows (fun (order : DRows) =>
+    And (DScheduled g rs order (dExhaustive rs)) (Eq DPlan (dgrDraw g no order) p)))
+    (Eq DPlan p (dEscapePlan g rs))
