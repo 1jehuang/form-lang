@@ -1,0 +1,72 @@
+import DiagramCheck
+import DiagramScore
+import DiagramLex
+
+# A flowchart is read along its declared axis. A missing arrowhead or two
+# heads gives no preferred order. Loops cannot advance. Count occurrences,
+# not distinct endpoint pairs, and do not consult the ranker or router.
+def dOneWay : DStyle -> Bit := dStyleRec (fun (s : DStyle) => Bit) yes yes yes no no
+def dDirected (e : DEdge) : Bit := andB (dOneWay (dStyleOf e)) (notB (beq (dSource e) (dTarget e)))
+def dTrailing (dir : DDir) (a b : DRect) : Nat :=
+  dDirRec (fun (d : DDir) => Nat) (dBottom a) (dBottom b) (dRight a) (dRight b) dir
+def dLeading (dir : DDir) (a b : DRect) : Nat :=
+  dDirRec (fun (d : DDir) => Nat) (dTop b) (dTop a) (dLeft b) (dLeft a) dir
+
+def dProgress (dir : DDir) (gap : Nat) (a b : DRect) : Bit :=
+  leb (add (dTrailing dir a b) gap) (dLeading dir a b)
+def dAdvance (g : DGraph) (p : DPlan) (gap : Nat) (e : DEdge) : Bit :=
+  orB (notB (dDirected e)) (dProgress (dDirection g) gap (dBoxAt p (dSource e)) (dBoxAt p (dTarget e)))
+
+# One grid unit of progress means the projections of the closed boxes
+# are strictly ordered. Eight units (32 CSS pixels) are the design inset.
+# Aim for one inset on either side of a flow gap. Failure to reach that
+# target is not a license to run an arrow backwards or obscure a label.
+def dInset : Nat := eight
+def dFlowGap : Nat := add dInset dInset
+def dPadded (p : DPlan) (r : DRect) : Bit :=
+  andB (andB (leb dInset (dLeft r)) (leb dInset (dTop r)))
+       (andB (leb (add (dRight r) dInset) (dWidth p)) (leb (add (dBottom r) dInset) (dHeight p)))
+def dFaults (A : Type) (test : A -> Bit) : List A -> Nat :=
+  dqsCount A (fun (x : A) => notB (test x))
+def dAgainst (g : DGraph) (p : DPlan) : Nat := dFaults DEdge (dAdvance g p one) (dEdges g)
+def dShort (g : DGraph) (p : DPlan) : Nat := dFaults DEdge (dAdvance g p dFlowGap) (dEdges g)
+def dUnpadded (p : DPlan) : Nat := dFaults DRect (dPadded p) (dBoxes p)
+
+# One occurrence of shared ink can be a short common fork or a long
+# double trace. Break ties on the actual length of common intervals.
+def dCommonUnits (a b c d : Nat) : Nat :=
+  natSub (nmin (natMax a b) (natMax c d)) (natMax (nmin a b) (nmin c d))
+def dSharedExtent (s t : dqsSegment) : Nat :=
+  pick Nat (dqsOverlap s t)
+    (pick Nat (dqsSameX s) (dCommonUnits (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t))
+                           (dCommonUnits (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t))) zero
+def dSharedUnits (p : DPlan) : Nat :=
+  dqsSum (Prod DWire DWire) (fun (ab : Prod DWire DWire) =>
+    dqsSum dqsSegment (fun (s : dqsSegment) =>
+      dqsSum dqsSegment (dSharedExtent s) (dqsRaw (snd DWire DWire ab))) (dqsRaw (fst DWire DWire ab)))
+    (dqsTriangle (dWires p))
+
+# Full policy in priority order. This definition sees the graph and the
+# final plan only. In particular it must not depend on proposal generation.
+# Comfort breaks ties immediately before each pressure to shrink: spacing
+# before wire length, frame before canvas. Never pay for padding with an
+# avoidable crossing, untraceable fork or extra turn.
+def dObjective (g : DGraph) (p : DPlan) : DText :=
+  dPut (dAgainst g p) (dPut (dqsWireCount dqsOverlap (dWires p)) (dPut (dSharedUnits p)
+    (dPut (dqsWireCount dqsCross (dWires p)) (dPut (dqsSum DWire dqsTurns (dWires p))
+    (dPut (dShort g p) (dPut (dqsSum DWire dqsDistance (dWires p))
+    (dPut (dUnpadded p) (dPut (add (dWidth p) (dHeight p)) dEmpty))))))))
+
+# Keep each coordinate of the fused scan in order. Insert the new prices
+# without projecting the entire scan repeatedly.
+def dKeepCost (k : DText -> DText) : DText -> DText :=
+  lrec Nat (fun (l : DText) => DText) dEmpty
+    (fun (x : Nat) (xs r : DText) => dPut x (k xs))
+def dCharge (g : DGraph) (p : DPlan) : DText -> DText :=
+  dKeepCost (fun (xs : DText) => dPut (dSharedUnits p)
+    (dKeepCost (dKeepCost (fun (ys : DText) => dPut (dShort g p)
+      (dKeepCost (dPut (dUnpadded p)) ys))) xs))
+def dPrice (g : DGraph) (p : DPlan) : DText := dPut (dAgainst g p) (dCharge g p (dScore p))
+theorem d_price_exact (g : DGraph) (p : DPlan) : Eq DText (dPrice g p) (dObjective g p) :=
+  @eq_congr DText DText (dScore p) (dMeasurements p)
+    (fun (cost : DText) => dPut (dAgainst g p) (dCharge g p cost)) (d_score_exact p)

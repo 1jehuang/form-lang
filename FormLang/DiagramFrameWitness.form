@@ -1,0 +1,78 @@
+import DiagramFrame
+import DiagramWitness
+
+# Strengthen the constructive reserve's old weak canvas bounds. No appeal
+# to the ranking algorithm (or assumptions about the number of loops).
+theorem df_slot (g : DGraph) (k : Nat) (r : DRect) (hk : Lt k (add (dwvN g) (dwvM g)))
+    (slot : dwvSlot g k r) : DFBox (dWitness g) r :=
+  let w := dwvW g;
+  let m := dwvM g;
+  let p := dWitness g;
+  let x := DFInside (dWidth p) (dLeft r) (dRight r);
+  let y := DFInside (dHeight p) (dTop r) (dBottom r);
+  have a : x := dwv_cell g k r slot x
+    (fun (l : Le (dwvStart w k) (dLeft r)) (h : Lt (dRight r) (dwvStart w (succ k))) =>
+      and_intro (@dwv_before zero (dwvStart w k) (dLeft r) (le_trans one six (dwvStart w k) holds_yes (le_add_r six (mul k (add (add w w) six)))) l)
+        (dwv_before h (dwv_start_mono w (succ k) (add (dwvN g) m) hk)));
+  have b : y := dwv_band g k r slot y
+    (fun (t : Le (dwvRoof g) (dTop r)) (u : Le (dBottom r) (dwvFloor g)) =>
+      and_intro (@dwv_before zero (dwvRoof g) (dTop r) (le_trans one six (dwvRoof g) holds_yes (le_add_l (dwvOffset m) six)) t)
+        (dwv_after u (dwv_lower_lt (dwvFloor g) m)));
+  and_intro a b
+
+theorem df_node (g : DGraph) (i : Nat) (h : Lt i (dwvN g)) : DFBox (dWitness g) (dwvNode g i) :=
+  df_slot g i (dwvNode g i) (dwv_before h (le_add_r (dwvN g) (dwvM g))) (dwv_node g i h)
+
+theorem df_lower (g : DGraph) (i : Nat) (h : Lt i (dwvM g)) :
+    Lt (dwvLower (dwvFloor g) i) (dHeight (dWitness g)) :=
+  let a := mul i three;
+  have step : Lt a (mul (succ i) three) := @eq_symm Nat (mul (succ i) three) (add a three) (succ_mul i three)
+    (Lt a) (add_le_add_l one three a holds_yes);
+  have next : Lt (dwvOffset i) (dwvOffset (succ i)) := add_le_add_r (succ a) (mul (succ i) three) step six;
+  add_le_add_l (succ (dwvOffset i)) (dwvOffset (dwvM g)) (dwvFloor g)
+    (dwv_before next (dwv_offset_mono (succ i) (dwvM g) h))
+
+theorem df_at (p : DPlan) (r : DRect) (y : Nat) (h : DFBox p r) (v : DFInside (dHeight p) y y) :
+    DFPt p (dwvAtY r y) :=
+  have x : DFInside (dWidth p) (dLeft r) (dRight r) :=
+    @and_left (DFInside (dWidth p) (dLeft r) (dRight r)) (DFInside (dHeight p) (dTop r) (dBottom r)) h;
+  x (DFPt p (dwvAtY r y)) (fun (l : Lt zero (dLeft r)) (a : Lt (dRight r) (dWidth p)) =>
+    and_intro (and_intro (dwv_before l (dwv_left_le r)) (dwv_after (dwv_cx_le r) a)) v)
+
+theorem df_path (p : DPlan) (a b t : DRect) (u v : Nat) (ha : DFBox p a) (hb : DFBox p b) (ht : DFBox p t)
+    (hu : Lt zero u) (hv : Lt v (dHeight p)) (o : dwvOuter u v t) :
+    dcvEach DPoint (DFPt p) (dwvPath a b t u v) :=
+  let H := dHeight p;
+  let Y := fun (x : Nat) => DFInside H x x;
+  have uv : Le u v := lt_le u v (dwv_rail_order u v t o);
+  have up : Y u := and_intro hu (dwv_after uv hv);
+  have down : Y v := and_intro (dwv_before hu uv) hv;
+  have first : Y (dTop a) := @and_right (DFInside (dWidth p) (dLeft a) (dRight a)) (DFInside H (dTop a) (dBottom a)) ha
+    (Y (dTop a)) (fun (l : Lt zero (dTop a)) (r : Lt (dBottom a) H) => and_intro l (dwv_after (dwv_top_le a) r));
+  have last : Y (dBottom b) := @and_right (DFInside (dWidth p) (dLeft b) (dRight b)) (DFInside H (dTop b) (dBottom b)) hb
+    (Y (dBottom b)) (fun (l : Lt zero (dTop b)) (r : Lt (dBottom b) H) => and_intro (dwv_before l (dwv_top_le b)) r);
+  dwv_each_six (DFPt p) (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
+      (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+    (df_at p a (dTop a) ha first) (df_at p a u ha up) (df_at p t u ht up)
+    (df_at p t v ht down) (df_at p b v hb down) (df_at p b (dBottom b) hb last)
+
+theorem df_wire (g : DGraph) (safe : DReadSafe g) (i : Nat) (e : DEdge) (h : dcvGet DEdge (dEdges g) i e) :
+    DFRoute (dWitness g) (dwvRoute g i e) :=
+  let p := dWitness g;
+  let m := dwvM g;
+  let s := dSource e;
+  let d := dTarget e;
+  let k := add (dwvN g) i;
+  let t := dwvLabel g i e;
+  have hi : Lt i m := dwv_get_lt DEdge e (dEdges g) i h;
+  have slot : dwvSlot g k t := dwv_label g i e h;
+  have tag : DFBox p t := df_slot g k t (add_le_add_l (succ i) m (dwvN g) hi) slot;
+  dwv_endpoints g safe i e h (DFRoute p (dwvRoute g i e))
+    (fun (hs : Lt s (dwvN g)) (hd : Lt d (dwvN g)) =>
+      and_intro (df_path p (dwvNode g s) (dwvNode g d) t (dwvUpper m i) (dwvLower (dwvFloor g) i)
+        (df_node g s hs) (df_node g d hd) tag holds_yes (df_lower g i hi) (dwv_outer g i k t slot))
+        (@or_inr (Eq DText (dCaption e) dEmpty) (DFBox p t) tag))
+
+theorem d_witness_framed (g : DGraph) (safe : DReadSafe g) : DFramed g (dWitness g) :=
+  and_intro (dwv_each_box g (DFBox (dWitness g)) (df_node g))
+    (dwv_aligned DEdge DWire (dwvWire g (dwvBoxes g)) (dEdges g) (DFRoute (dWitness g)) (df_wire g safe))
