@@ -3,19 +3,26 @@ import NatCompiler
 import BulkCopyNat
 import NatLin
 import Ext
-import Ext
 
 # Port of FormLang/Sys/KSerial.lean (legacy Lean, read only) to Form.
 # COM1 TX reference for scripts/kserial/tx.form. Prefix ks avoids clashes.
 # Stmt memory is pure: successive LSR inputs are fresh slots indexed by the
 # remaining budget, slot zero is THR. The target substitutes IN+mask and OUT
 # for these accesses. Assumes exclusive initialized 16550, DLAB clear.
-# PROVED: generated (ks_generated), Target.emitted (ks_emitted, 88 bytes),
-#   Target.decoded (ks_decoded), ports (ks_ports), putc_spec (ks_putc_spec),
-#   transmit (ks_transmit), checked (ks_checked).
-# OPEN: replay_exists, Target.mask, Target.cpu_decodes (generic enc_dec), and
-#   the generic DeviceSpec/admitted/read_fits layer (only the 16550 relation
-#   is transcribed, as the Run inductive ksRun).
+# PROVED: generated (ks_generated), checked (ks_checked, with simulate as
+#   ks_sim and putc_spec as ks_putc_spec), ports (ks_ports), transmit
+#   (ks_transmit), Target.emitted (ks_emitted: 88 bytes, equal by value to
+#   `as` on tx.form), Target.decoded (ks_decoded).
+# Modelling: a Lean Prog is a W-type (rd has a Nat-indexed continuation),
+#   which Form's strict positivity rejects, so a program is its strategy
+#   (KIn -> KOut: events and result for every stream of read values) and
+#   ksRun picks such a stream. ports is equality of strategies (funext).
+#   Drive fuel is an argument equal to Lean's 5 * budget + 12 (ks_ports,
+#   ks_transmit) because the checker keeps terms normal and would unroll a
+#   literal fuel chain symbolically.
+# OPEN: replay_exists, Target.mask (v &&& 32), Target.cpu_decodes (generic
+#   enc_dec), run_reads_fit and the generic DeviceSpec layer (only the 16550
+#   relation is transcribed).
 
 # ---------------------------------------------------------------------------
 # Numerals.
@@ -30,23 +37,23 @@ def ksLoop : Stmt := swhile one (sseq (sbasic (ld ks18 one))
   (sifz ks18 (sbasic (isub one one ks17)) (sseq (sseq (sbasic (st ks16 zero))
     (sbasic (li ks16 one))) (sbasic (li one zero)))))
 def ksTx : Stmt := sseq (sseq (sbasic (li ks16 zero)) (sbasic (li ks17 one))) ksLoop
-def ksCode : IList := compile ksTx
+def ksTxCode : IList := compile ksTx
 
-# Lean `generated`.
-theorem ks_generated : Eq IList ksCode
-  (icons (ib (li ks16 zero)) (icons (ib (li ks17 one)) (icons (bz one (ofNat (succ eight))) (icons (ib (ld ks18 one))
+def ksCodeL : IList :=
+  icons (ib (li ks16 zero)) (icons (ib (li ks17 one)) (icons (bz one (ofNat (succ eight))) (icons (ib (ld ks18 one))
   (icons (bz ks18 (ofNat five)) (icons (ib (st ks16 zero)) (icons (ib (li ks16 one)) (icons (ib (li one zero))
-  (icons (jmp (ofNat two)) (icons (ib (isub one one ks17)) (icons (jmp (negSucc seven)) inil))))))))))) :=
-  eq_refl ksCode
+  (icons (jmp (ofNat two)) (icons (ib (isub one one ks17)) (icons (jmp (negSucc seven)) inil))))))))))
+# Lean `generated`: the stream interpreted by `drive` and lowered by Target.
+theorem ks_generated : Eq IList ksTxCode ksCodeL := eq_refl ksTxCode
 
 # ---------------------------------------------------------------------------
 # Target: Form ISA -> x86-64 bytes with two port extensions.
 def ksNB : N := (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))
 def ksNL : N := (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))
 # COM1 base 0x3F8 (THR) and LSR = base + 5, shared by the Nat port model.
-def ksBase : Nat := val ksNB
+def ksThr : Nat := val ksNB
 def ksLsr : Nat := val ksNL
-theorem ks_lsr : Eq Nat ksLsr (add ksBase five) := eq_refl ksLsr
+theorem ks_lsr : Eq Nat ksLsr (add ksThr five) := eq_refl ksLsr
 def kx0 : N := nz
 def kx1 : N := (n1 nz)
 def kx2 : N := (n0 (n1 nz))
@@ -60,30 +67,30 @@ def kxE0 : N := (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))
 def kx20 : N := (n0 (n0 (n0 (n0 (n0 (n1 nz))))))
 
 # Lean Target.Op. IN AL,DX then AND EAX,32 is `sample`, OUT DX,AL is `send`.
-def KOp : Type := %type
-def kcpu : XI -> KOp := %ctor
-def ksample : KOp := %ctor
-def ksend : KOp := %ctor
-def kopRec : forall (C : KOp -> Type), (forall (i : XI), C (kcpu i)) -> C ksample -> C ksend -> forall (o : KOp), C o := %rec
+def KSOp : Type := %type
+def kcpu : XI -> KSOp := %ctor
+def ksample : KSOp := %ctor
+def ksend : KSOp := %ctor
+def ksopRec : forall (C : KSOp -> Type), (forall (i : XI), C (kcpu i)) -> C ksample -> C ksend -> forall (o : KSOp), C o := %rec
 def KOps : Type := %type
 def konil : KOps := %ctor
-def kocons : KOp -> KOps -> KOps := %ctor
-def kopsRec : forall (C : KOps -> Type), C konil -> (forall (o : KOp) (t : KOps), C t -> C (kocons o t)) -> forall (l : KOps), C l := %rec
+def kocons : KSOp -> KOps -> KOps := %ctor
+def kopsRec : forall (C : KOps -> Type), C konil -> (forall (o : KSOp) (t : KOps), C t -> C (kocons o t)) -> forall (l : KOps), C l := %rec
 def KOR : Type := %type
 def korok : KOps -> KOR := %ctor
 def korerr : KOR := %ctor
 def korRec : forall (C : KOR -> Type), (forall (l : KOps), C (korok l)) -> C korerr -> forall (r : KOR), C r := %rec
-def ko1 : KOp -> KOR := fun (a : KOp) => korok (kocons a konil)
-def ko2 : KOp -> KOp -> KOR := fun (a b : KOp) => korok (kocons a (kocons b konil))
+def ko1 : KSOp -> KOR := fun (a : KSOp) => korok (kocons a konil)
+def ko2 : KSOp -> KSOp -> KOR := fun (a b : KSOp) => korok (kocons a (kocons b konil))
 
-def ksOpBytes : Int -> KOp -> BR := fun (rel : Int) => kopRec (fun (o : KOp) => BR)
+def ksOpBytes : Int -> KSOp -> BR := fun (rel : Int) => ksopRec (fun (o : KSOp) => BR)
   (fun (i : XI) => xenc rel i)
   (brok (bscons kxEC (bscons kx83 (bscons kxE0 (bsone kx20)))))
   (brok (bsone kxEE))
 def ksChunk : Int -> KOps -> BR := fun (rel : Int) => kopsRec (fun (l : KOps) => BR) (brok bsnil)
-  (fun (o : KOp) (t : KOps) (r : BR) => bbind (ksOpBytes rel o) (fun (b : Bytes) => bbind r (fun (q : Bytes) => brok (bsapp b q))))
+  (fun (o : KSOp) (t : KOps) (r : BR) => bbind (ksOpBytes rel o) (fun (b : Bytes) => bbind r (fun (q : Bytes) => brok (bsapp b q))))
 
-def b3 : Bit -> Bit -> Bit -> Bit := fun (a b c : Bit) => andB a (andB b c)
+def ksAnd3 : Bit -> Bit -> Bit -> Bit := fun (a b c : Bit) => andB a (andB b c)
 # Lean Target.select: byte RDI, remaining RSI, flag R8, one RCX, sample RAX, scratch RDX.
 def ksSelect : Instr -> KOR := instrRec (fun (i : Instr) => KOR)
   (fun (b : Basic) => basicRec (fun (x : Basic) => KOR)
@@ -93,7 +100,7 @@ def ksSelect : Instr -> KOR := instrRec (fun (i : Instr) => KOR)
       (pick KOR (andB (beq rd ks16) (beq n one)) (ko1 (kcpu (xmovI kx8 kx1)))
       (pick KOR (andB (beq rd one) (beq n zero)) (ko1 (kcpu (xzero kx6))) korerr))))
     (fun (rd a c : Nat) => korerr)
-    (fun (rd a c : Nat) => pick KOR (b3 (beq rd one) (beq a one) (beq c ks17)) (ko1 (kcpu (xsubR kx6 kx1))) korerr)
+    (fun (rd a c : Nat) => pick KOR (ksAnd3 (beq rd one) (beq a one) (beq c ks17)) (ko1 (kcpu (xsubR kx6 kx1))) korerr)
     (fun (rd ra : Nat) => pick KOR (andB (beq rd ks18) (beq ra one)) (ko2 (kcpu (xmovI kx2 ksNL)) ksample) korerr)
     (fun (ra rs : Nat) => pick KOR (andB (beq ra ks16) (beq rs zero))
       (korok (kocons (kcpu (xmovI kx2 ksNB)) (kocons (kcpu (xmovR kx0 kx7)) (kocons ksend konil)))) korerr)
@@ -120,52 +127,52 @@ def ksImgF : IList -> IList -> Nat -> BR := fun (C : IList) => ilistRec (fun (l 
         pick BR (beq (bslen bs) (ksSize i)) (bbind (r (succ k)) (fun (q : Bytes) => brok (bsapp bs q))) brerr))
       brerr)
 def ksExit : BR := ksChunk (ofNat zero) (kocons (kcpu (xmovR kx0 kx8)) (kocons (kcpu xret) konil))
-def ksImage : BR := bbind (ksImgF ksCode ksCode zero) (fun (p : Bytes) => bbind ksExit (fun (e : Bytes) => brok (bsapp p e)))
+def ksImage : BR := bbind (ksImgF ksTxCode ksTxCode zero) (fun (p : Bytes) => bbind ksExit (fun (e : Bytes) => brok (bsapp p e)))
 
 # The 88 bytes, identical to `as` on scripts/kserial/tx.form.
-def kb00 : N := nz
-def kb01 : N := (n1 nz)
-def kb03 : N := (n1 (n1 nz))
-def kb0f : N := (n1 (n1 (n1 (n1 nz))))
-def kb1f : N := (n1 (n1 (n1 (n1 (n1 nz)))))
-def kb20 : N := (n0 (n0 (n0 (n0 (n0 (n1 nz))))))
-def kb29 : N := (n1 (n0 (n0 (n1 (n0 (n1 nz))))))
-def kb31 : N := (n1 (n0 (n0 (n0 (n1 (n1 nz))))))
-def kb3e : N := (n0 (n1 (n1 (n1 (n1 (n1 nz))))))
-def kb45 : N := (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))
-def kb48 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))
-def kb49 : N := (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))
-def kb4c : N := (n0 (n0 (n1 (n1 (n0 (n0 (n1 nz)))))))
-def kb83 : N := (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))
-def kb84 : N := (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))
-def kb85 : N := (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))
-def kb89 : N := (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))
-def kbb8 : N := (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
-def kbb9 : N := (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
-def kbba : N := (n0 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
-def kbc0 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))
-def kbc3 : N := (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))
-def kbce : N := (n0 (n1 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))))
-def kbe0 : N := (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))
-def kbe9 : N := (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))))
-def kbec : N := (n0 (n0 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
-def kbee : N := (n0 (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
-def kbf6 : N := (n0 (n1 (n1 (n0 (n1 (n1 (n1 (n1 nz))))))))
-def kbf8 : N := (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz))))))))
-def kbfd : N := (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
-def kbff : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def kyb00 : N := nz
+def kyb01 : N := (n1 nz)
+def kyb03 : N := (n1 (n1 nz))
+def kyb0f : N := (n1 (n1 (n1 (n1 nz))))
+def kyb1f : N := (n1 (n1 (n1 (n1 (n1 nz)))))
+def kyb20 : N := (n0 (n0 (n0 (n0 (n0 (n1 nz))))))
+def kyb29 : N := (n1 (n0 (n0 (n1 (n0 (n1 nz))))))
+def kyb31 : N := (n1 (n0 (n0 (n0 (n1 (n1 nz))))))
+def kyb3e : N := (n0 (n1 (n1 (n1 (n1 (n1 nz))))))
+def kyb45 : N := (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))
+def kyb48 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))
+def kyb49 : N := (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))
+def kyb4c : N := (n0 (n0 (n1 (n1 (n0 (n0 (n1 nz)))))))
+def kyb83 : N := (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kyb84 : N := (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kyb85 : N := (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kyb89 : N := (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))
+def kybb8 : N := (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
+def kybb9 : N := (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
+def kybba : N := (n0 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
+def kybc0 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))
+def kybc3 : N := (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))
+def kybce : N := (n0 (n1 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))))
+def kybe0 : N := (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))
+def kybe9 : N := (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kybec : N := (n0 (n0 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kybee : N := (n0 (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kybf6 : N := (n0 (n1 (n1 (n0 (n1 (n1 (n1 (n1 nz))))))))
+def kybf8 : N := (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def kybfd : N := (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def kybff : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
 def ksTxBytes : Bytes :=
-  (bscons kb45 (bscons kb31 (bscons kbc0 (bscons kb48 (bscons kbb9 (bscons kb01 (bscons kb00 (bscons kb00
-  (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kb85 (bscons kbf6
-  (bscons kb0f (bscons kb84 (bscons kb3e (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kbba
-  (bscons kbfd (bscons kb03 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00
-  (bscons kbec (bscons kb83 (bscons kbe0 (bscons kb20 (bscons kb48 (bscons kb85 (bscons kbc0 (bscons kb0f
-  (bscons kb84 (bscons kb1f (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kbba (bscons kbf8
-  (bscons kb03 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48
-  (bscons kb89 (bscons kbf8 (bscons kbee (bscons kb49 (bscons kbb8 (bscons kb01 (bscons kb00 (bscons kb00
-  (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb31 (bscons kbf6 (bscons kbe9
-  (bscons kb03 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kb29 (bscons kbce (bscons kbe9
-  (bscons kbb9 (bscons kbff (bscons kbff (bscons kbff (bscons kb4c (bscons kb89 (bscons kbc0 (bscons kbc3 bsnil))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  (bscons kyb45 (bscons kyb31 (bscons kybc0 (bscons kyb48 (bscons kybb9 (bscons kyb01 (bscons kyb00 (bscons kyb00
+  (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb48 (bscons kyb85 (bscons kybf6
+  (bscons kyb0f (bscons kyb84 (bscons kyb3e (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb48 (bscons kybba
+  (bscons kybfd (bscons kyb03 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00
+  (bscons kybec (bscons kyb83 (bscons kybe0 (bscons kyb20 (bscons kyb48 (bscons kyb85 (bscons kybc0 (bscons kyb0f
+  (bscons kyb84 (bscons kyb1f (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb48 (bscons kybba (bscons kybf8
+  (bscons kyb03 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb48
+  (bscons kyb89 (bscons kybf8 (bscons kybee (bscons kyb49 (bscons kybb8 (bscons kyb01 (bscons kyb00 (bscons kyb00
+  (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb31 (bscons kybf6 (bscons kybe9
+  (bscons kyb03 (bscons kyb00 (bscons kyb00 (bscons kyb00 (bscons kyb48 (bscons kyb29 (bscons kybce (bscons kybe9
+  (bscons kybb9 (bscons kybff (bscons kybff (bscons kybff (bscons kyb4c (bscons kyb89 (bscons kybc0 (bscons kybc3 bsnil))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 # Byte values agree (N fields compared by value, as X64Enc does).
 theorem ks_image : Holds (brIs ksImage ksTxBytes) := decide
 def ks88 : Nat := mul eight (add five six)
@@ -301,7 +308,7 @@ def ksSnoc : NList -> Nat -> NList := fun (l : NList) (x : Nat) => listRec (fun 
 # v.testBit 5
 def ksBit5 : Nat -> Bit := fun (v : Nat) => beq (natMod (natDiv v ks32) two) one
 def ksAtLsr : KSp -> Nat -> KWd -> Bit := fun (sp : KSp) (a : Nat) (w : KWd) => andB (kspIsPort sp) (andB (beq a ksLsr) (kwIs8 w))
-def ksAtThr : KSp -> Nat -> KWd -> Bit := fun (sp : KSp) (a : Nat) (w : KWd) => andB (kspIsPort sp) (andB (beq a ksBase) (kwIs8 w))
+def ksAtThr : KSp -> Nat -> KWd -> Bit := fun (sp : KSp) (a : Nat) (w : KWd) => andB (kspIsPort sp) (andB (beq a ksThr) (kwIs8 w))
 # Lean uart16550 (PC16550D, SNLS378C): LSR reports THRE in bit 5 and THRE may
 # rise at any time. A THR write while THRE is set queues the byte and clears
 # THRE. Every other access is unconstrained.
@@ -328,33 +335,33 @@ theorem ks_ko_eta : forall (o : KOut), Eq KOut o (kout (koOps o) (koRes o)) :=
   koutInd (fun (o : KOut) => Eq KOut o (kout (koOps o) (koRes o))) (fun (t : KEvs) (x : Bit) => eq_refl (kout t x))
 
 # Lean `putc`: poll LSR at most n times, write c to THR once THRE is seen.
-def ksPutW : Nat -> KProg := fun (c : Nat) => kpwr kspPort ksBase kw8 c (kpret yes)
+def ksPutW : Nat -> KProg := fun (c : Nat) => kpwr kspPort ksThr kw8 c (kpret yes)
 def ksPutc : Nat -> Nat -> KProg := fun (c n : Nat) => natRec (fun (m : Nat) => KProg) (kpret no)
   (fun (m : Nat) (r : KProg) => kprd kspPort ksLsr kw8 (fun (v : Nat) => pick KProg (ksBit5 v) (ksPutW c) r)) n
 def ksSentIf : Bit -> NList -> Nat -> NList := fun (ok : Bit) (l : NList) (c : Nat) => pick NList ok (ksSnoc l c) l
 def KPS : Nat -> Nat -> Prop := fun (c n : Nat) => forall (inp : KIn) (s s2 : KUart),
   KDev (koOps (ksPutc c n inp)) s s2 -> Eq NList (kuSent s2) (ksSentIf (koRes (ksPutc c n inp)) (kuSent s) c)
-def KPB : Nat -> Nat -> KUart -> KUart -> KUart -> KIn -> Nat -> Bit -> Prop := fun (c n : Nat) (s s1 s2 : KUart) (tl : KIn) (v : Nat) (b : Bit) =>
+def KSPB : Nat -> Nat -> KUart -> KUart -> KUart -> KIn -> Nat -> Bit -> Prop := fun (c n : Nat) (s s1 s2 : KUart) (tl : KIn) (v : Nat) (b : Bit) =>
   Eq Bit (ksBit5 v) b -> KDev (koOps (pick KProg b (ksPutW c) (ksPutc c n) tl)) s1 s2 ->
     Eq NList (kuSent s2) (ksSentIf (koRes (pick KProg b (ksPutW c) (ksPutc c n) tl)) (kuSent s) c)
 def KWrE : KUart -> Nat -> KUart -> KUart -> Prop := fun (s1 : KUart) (c : Nat) (s2 s3 : KUart) =>
-  And (KAdm kspPort ksBase kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3)))
+  And (KAdm kspPort ksThr kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksThr kw8 c s3) (Eq KUart s2 s3)))
 
 theorem ks_putc_succ (c n : Nat) (ih : KPS c n) (inp : KIn) (s s2 : KUart) (s1 : KUart) (lsr : KLsrOk s (inp zero) s1)
     (d : KDev (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) s1 s2) :
     Eq NList (kuSent s2) (ksSentIf (koRes (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))) (kuSent s) c) :=
-  bitInd (KPB c n s s1 s2 (fun (i : Nat) => inp (succ i)) (inp zero))
+  bitInd (KSPB c n s s1 s2 (fun (i : Nat) => inp (succ i)) (inp zero))
     (fun (e : Eq Bit (ksBit5 (inp zero)) yes) (dw : Ex KUart (fun (s3 : KUart) => KWrE s1 c s2 s3)) =>
       dw (Eq NList (kuSent s2) (ksSnoc (kuSent s) c)) (fun (s3 : KUart) (w : KWrE s1 c s2 s3) =>
         @eq_trans NList (kuSent s2) (kuSent s3) (ksSnoc (kuSent s) c)
-          (@eq_congr KUart NList s2 s3 kuSent (@and_right (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3)
-            (@and_right (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))
-              (@and_right (KAdm kspPort ksBase kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))) w))))
+          (@eq_congr KUart NList s2 s3 kuSent (@and_right (KWrite s1 kspPort ksThr kw8 c s3) (Eq KUart s2 s3)
+            (@and_right (KFits kw8 c) (And (KWrite s1 kspPort ksThr kw8 c s3) (Eq KUart s2 s3))
+              (@and_right (KAdm kspPort ksThr kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksThr kw8 c s3) (Eq KUart s2 s3))) w))))
           (@eq_trans NList (kuSent s3) (ksSnoc (kuSent s1) c) (ksSnoc (kuSent s) c)
             (@eq_congr KUart NList s3 (kuart no (ksSnoc (kuSent s1) c)) kuSent
-              (@and_left (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3)
-                (@and_right (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))
-                  (@and_right (KAdm kspPort ksBase kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksBase kw8 c s3) (Eq KUart s2 s3))) w))
+              (@and_left (KWrite s1 kspPort ksThr kw8 c s3) (Eq KUart s2 s3)
+                (@and_right (KFits kw8 c) (And (KWrite s1 kspPort ksThr kw8 c s3) (Eq KUart s2 s3))
+                  (@and_right (KAdm kspPort ksThr kw8) (And (KFits kw8 c) (And (KWrite s1 kspPort ksThr kw8 c s3) (Eq KUart s2 s3))) w))
                 (@and_right (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)
                   (@and_right (Eq Bit (ksBit5 (inp zero)) (kuThre s)) (And (Eq NList (kuSent s1) (kuSent s)) (Eq Bit (kuThre s) yes -> Eq Bit (kuThre s1) yes)) lsr)
                   (@eq_trans Bit (kuThre s) (ksBit5 (inp zero)) yes
@@ -397,3 +404,399 @@ theorem ks_putc_spec (c n : Nat) (s s2 : KUart) (tr : KEvs) (ok : Bit) (h : ksRu
         (@eq_subst KEvs tr (koOps (ksPutc c n inp)) (fun (z : KEvs) => KDev z s s2)
           (@eq_symm KEvs (koOps (ksPutc c n inp)) tr (ks_ko_ops (@and_left (Eq KOut (ksPutc c n inp) (kout tr ok)) (KDev tr s s2) q)))
           (@and_right (Eq KOut (ksPutc c n inp) (kout tr ok)) (KDev tr s s2) q))))
+
+# ---------------------------------------------------------------------------
+# Lean `drive`: interactive interpretation of the compiled Form ISA. Only the
+# two selected access sites change semantics. A bad pc or exhausted fuel
+# traps (non-admitted 64-bit port read), distinct from returning false.
+def ks10 : Nat := add five five
+def ks11 : Nat := succ ks10
+def ks12 : Nat := succ ks11
+def ksTrap : KProg := kprd kspPort ksThr kw64 (fun (v : Nat) => kpret no)
+def ksSample : MSt -> Nat -> MSt := fun (s : MSt) (v : Nat) => mst (upd (sregs s) ks18 (pick Nat (ksBit5 v) ks32 zero)) (smem s)
+def ksSite : (Int -> MSt -> KProg) -> Int -> MSt -> Instr -> KProg := fun (r : Int -> MSt -> KProg) (pc : Int) (s : MSt) =>
+  instrRec (fun (i : Instr) => KProg)
+  (fun (b : Basic) => basicRec (fun (x : Basic) => KProg)
+    (fun (rd n : Nat) => r (intAdd pc ione) (execB b s))
+    (fun (rd a c : Nat) => r (intAdd pc ione) (execB b s))
+    (fun (rd a c : Nat) => r (intAdd pc ione) (execB b s))
+    (fun (rd ra : Nat) => pick KProg (andB (beq rd ks18) (beq ra one))
+      (kprd kspPort ksLsr kw8 (fun (v : Nat) => r (intAdd pc ione) (ksSample s v))) (r (intAdd pc ione) (execB b s)))
+    (fun (ra rs : Nat) => pick KProg (andB (beq ra ks16) (beq rs zero))
+      (kpwr kspPort ksThr kw8 (sregs s zero) (r (intAdd pc ione) s)) (r (intAdd pc ione) (execB b s)))
+    (r (intAdd pc ione) (execB b s))
+    (fun (k : SW) (rd ra : Nat) => r (intAdd pc ione) (execB b s))
+    (fun (k : SW) (ra rs : Nat) => r (intAdd pc ione) (execB b s)) b)
+  (fun (q : Nat) (d : Int) => r (stepPc (bz q d) pc s) s)
+  (fun (d : Int) => r (intAdd pc d) s)
+def ksDrive : Nat -> Int -> MSt -> KProg := natRec (fun (f : Nat) => Int -> MSt -> KProg)
+  (fun (pc : Int) (s : MSt) => ksTrap)
+  (fun (f : Nat) (r : Int -> MSt -> KProg) (pc : Int) (s : MSt) =>
+    oinstrRec (fun (o : OInstr) => KProg)
+      (pick KProg (ieq pc (ofNat (ilen ksCodeL))) (kpret (notB (beq (sregs s ks16) zero))) ksTrap)
+      (ksSite r pc s) (fetch ksCodeL pc))
+
+def ksSampleB : MSt -> Bit -> MSt := fun (s : MSt) (b : Bit) => mst (upd (sregs s) ks18 (pick Nat b ks32 zero)) (smem s)
+# Form's checker keeps terms normal, so a drive term whose fuel is a literal
+# successor chain is unrolled symbolically. Proofs therefore keep the fuel a
+# variable bounded below (Lean loop_ports' `enough`) and peel one step at a time.
+theorem ks_dec (k : Nat) (P : Nat -> Prop) (step : forall (g : Nat), Le k g -> P (succ g)) : forall (f : Nat), Le (succ k) f -> P f :=
+  natInd (fun (f : Nat) => Le (succ k) f -> P f) (fun (h : Le (succ k) zero) => not_succ_le_zero k (P zero) h)
+    (fun (g : Nat) (ih : Le (succ k) g -> P g) (h : Le (succ k) (succ g)) => step g h)
+theorem ks_dec2 (k : Nat) (P : Nat -> Prop) (step : forall (g : Nat), Le k g -> P (succ (succ g))) : forall (f : Nat), Le (succ (succ k)) f -> P f :=
+  ks_dec (succ k) P (fun (g : Nat) (h : Le (succ k) g) => ks_dec k (fun (y : Nat) => P (succ y)) step g h)
+
+# One or two instructions at a time (Lean head_step .. exit_step).
+theorem ks_init_step (f : Nat) (s : MSt) (inp : KIn) :
+    Eq KOut (ksDrive (succ (succ f)) (ofNat zero) s inp) (ksDrive f (ofNat two) (execB (li ks17 one) (execB (li ks16 zero) s)) inp) :=
+  eq_refl (ksDrive f (ofNat two) (execB (li ks17 one) (execB (li ks16 zero) s)) inp)
+theorem ks_head (f : Nat) (s : MSt) (inp : KIn) :
+    Eq KOut (ksDrive (succ f) (ofNat two) s inp) (ksDrive f (pick Int (beq (sregs s one) zero) (ofNat ks11) (ofNat three)) s inp) :=
+  eq_refl (ksDrive f (pick Int (beq (sregs s one) zero) (ofNat ks11) (ofNat three)) s inp)
+theorem ks_halt (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ f) (ofNat ks11) s inp) (kout kenil (notB (beq (sregs s ks16) zero))) :=
+  eq_refl (kout kenil (notB (beq (sregs s ks16) zero)))
+theorem ks_read (f : Nat) (s : MSt) (inp : KIn) :
+    Eq KOut (ksDrive (succ f) (ofNat three) s inp) (koCons (kerd kspPort ksLsr kw8 (inp zero)) (ksDrive f (ofNat four) (ksSample s (inp zero)) (fun (i : Nat) => inp (succ i)))) :=
+  eq_refl (koCons (kerd kspPort ksLsr kw8 (inp zero)) (ksDrive f (ofNat four) (ksSample s (inp zero)) (fun (i : Nat) => inp (succ i))))
+theorem ks_test_y (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ f) (ofNat four) (ksSampleB s yes) inp) (ksDrive f (ofNat five) (ksSampleB s yes) inp) :=
+  eq_refl (ksDrive f (ofNat five) (ksSampleB s yes) inp)
+theorem ks_test_n (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ f) (ofNat four) (ksSampleB s no) inp) (ksDrive f (ofNat (succ eight)) (ksSampleB s no) inp) :=
+  eq_refl (ksDrive f (ofNat (succ eight)) (ksSampleB s no) inp)
+theorem ks_busy (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ (succ f)) (ofNat (succ eight)) s inp) (ksDrive f (ofNat two) (execB (isub one one ks17) s) inp) :=
+  eq_refl (ksDrive f (ofNat two) (execB (isub one one ks17) s) inp)
+theorem ks_send (f : Nat) (s : MSt) (inp : KIn) :
+    Eq KOut (ksDrive (succ f) (ofNat five) s inp) (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (ksDrive f (ofNat six) s inp)) :=
+  eq_refl (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (ksDrive f (ofNat six) s inp))
+def ksDone : MSt -> MSt := fun (s : MSt) => execB (li one zero) (execB (li ks16 one) s)
+theorem ks_exit_a (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ (succ f)) (ofNat six) s inp) (ksDrive f (ofNat eight) (ksDone s) inp) :=
+  eq_refl (ksDrive f (ofNat eight) (ksDone s) inp)
+theorem ks_exit_b (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ (succ f)) (ofNat eight) s inp) (ksDrive f (ofNat two) s inp) :=
+  eq_refl (ksDrive f (ofNat two) s inp)
+theorem ks_head_done (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ f) (ofNat two) (ksDone s) inp) (ksDrive f (ofNat ks11) (ksDone s) inp) :=
+  eq_refl (ksDrive f (ofNat ks11) (ksDone s) inp)
+theorem ks_halt_done (f : Nat) (s : MSt) (inp : KIn) : Eq KOut (ksDrive (succ f) (ofNat ks11) (ksDone s) inp) (kout kenil yes) := eq_refl (kout kenil yes)
+
+# Lean exit_step then halt_step: 6 instructions from pc 6.
+theorem ks_exit (s : MSt) (inp : KIn) : forall (f : Nat), Le six f -> Eq KOut (ksDrive f (ofNat six) s inp) (kout kenil yes) :=
+  ks_dec2 four (fun (f : Nat) => Eq KOut (ksDrive f (ofNat six) s inp) (kout kenil yes)) (fun (g : Nat) (h : Le four g) =>
+    @eq_trans KOut (ksDrive (succ (succ g)) (ofNat six) s inp) (ksDrive g (ofNat eight) (ksDone s) inp) (kout kenil yes) (ks_exit_a g s inp)
+      (ks_dec2 two (fun (f : Nat) => Eq KOut (ksDrive f (ofNat eight) (ksDone s) inp) (kout kenil yes)) (fun (g2 : Nat) (h2 : Le two g2) =>
+        @eq_trans KOut (ksDrive (succ (succ g2)) (ofNat eight) (ksDone s) inp) (ksDrive g2 (ofNat two) (ksDone s) inp) (kout kenil yes) (ks_exit_b g2 (ksDone s) inp)
+          (ks_dec one (fun (f : Nat) => Eq KOut (ksDrive f (ofNat two) (ksDone s) inp) (kout kenil yes)) (fun (g3 : Nat) (h3 : Le one g3) =>
+            @eq_trans KOut (ksDrive (succ g3) (ofNat two) (ksDone s) inp) (ksDrive g3 (ofNat ks11) (ksDone s) inp) (kout kenil yes) (ks_head_done g3 s inp)
+              (ks_dec zero (fun (f : Nat) => Eq KOut (ksDrive f (ofNat ks11) (ksDone s) inp) (kout kenil yes)) (fun (g4 : Nat) (h4 : Le zero g4) => ks_halt_done g4 s inp) g3 h3))
+            g2 h2))
+        g h))
+
+def ksF : Nat -> Nat := fun (n : Nat) => add (mul five n) ks10
+def ksX : Nat -> Nat -> Nat := fun (n k : Nat) => add (mul five n) k
+def KLP : Nat -> Nat -> Prop := fun (c n : Nat) => forall (f : Nat), Le (ksF n) f -> forall (s : MSt), Eq Nat (sregs s zero) c -> Eq Nat (sregs s one) n ->
+  Eq Nat (sregs s ks16) zero -> Eq Nat (sregs s ks17) one -> forall (inp : KIn), Eq KOut (ksDrive f (ofNat two) s inp) (ksPutc c n inp)
+def KLQ : Nat -> Nat -> Nat -> MSt -> KIn -> Bit -> Prop := fun (c n g : Nat) (s : MSt) (tl : KIn) (b : Bit) =>
+  Eq KOut (ksDrive g (ofNat four) (ksSampleB s b) tl) (pick KProg b (ksPutW c) (ksPutc c n) tl)
+
+# THRE seen: one THR write, then return true.
+theorem ks_q_yes (s : MSt) (tl : KIn) : forall (g : Nat), Le eight g ->
+    Eq KOut (ksDrive g (ofNat four) (ksSampleB s yes) tl) (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (kout kenil yes)) :=
+  ks_dec seven (fun (f : Nat) => Eq KOut (ksDrive f (ofNat four) (ksSampleB s yes) tl) (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (kout kenil yes)))
+    (fun (g : Nat) (h : Le seven g) =>
+      @eq_trans KOut (ksDrive (succ g) (ofNat four) (ksSampleB s yes) tl) (ksDrive g (ofNat five) (ksSampleB s yes) tl) (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (kout kenil yes))
+        (ks_test_y g s tl)
+        (ks_dec six (fun (f : Nat) => Eq KOut (ksDrive f (ofNat five) (ksSampleB s yes) tl) (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (kout kenil yes)))
+          (fun (g2 : Nat) (h2 : Le six g2) =>
+            @eq_trans KOut (ksDrive (succ g2) (ofNat five) (ksSampleB s yes) tl) (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (ksDrive g2 (ofNat six) (ksSampleB s yes) tl))
+                (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (kout kenil yes))
+              (ks_send g2 (ksSampleB s yes) tl)
+              (@eq_congr KOut KOut (ksDrive g2 (ofNat six) (ksSampleB s yes) tl) (kout kenil yes) (koCons (kewr kspPort ksThr kw8 (sregs s zero)))
+                (ks_exit (ksSampleB s yes) tl g2 h2)))
+          g h))
+
+theorem ks_loop_ports (c : Nat) : forall (n : Nat), KLP c n :=
+  natInd (KLP c)
+    (fun (f : Nat) (hf : Le ks10 f) (s : MSt) (a : Eq Nat (sregs s zero) c) (b : Eq Nat (sregs s one) zero) (z : Eq Nat (sregs s ks16) zero) (o : Eq Nat (sregs s ks17) one) (inp : KIn) =>
+      ks_dec (succ eight) (fun (f : Nat) => Eq KOut (ksDrive f (ofNat two) s inp) (kout kenil no)) (fun (g : Nat) (h : Le (succ eight) g) =>
+        @eq_trans KOut (ksDrive (succ g) (ofNat two) s inp) (ksDrive g (pick Int (beq (sregs s one) zero) (ofNat ks11) (ofNat three)) s inp) (kout kenil no)
+          (ks_head g s inp)
+          (@eq_trans KOut (ksDrive g (pick Int (beq (sregs s one) zero) (ofNat ks11) (ofNat three)) s inp) (ksDrive g (ofNat ks11) s inp) (kout kenil no)
+            (@eq_congr Nat KOut (sregs s one) zero (fun (y : Nat) => ksDrive g (pick Int (beq y zero) (ofNat ks11) (ofNat three)) s inp) b)
+            (ks_dec eight (fun (f : Nat) => Eq KOut (ksDrive f (ofNat ks11) s inp) (kout kenil no)) (fun (g2 : Nat) (h2 : Le eight g2) =>
+              @eq_trans KOut (ksDrive (succ g2) (ofNat ks11) s inp) (kout kenil (notB (beq (sregs s ks16) zero))) (kout kenil no)
+                (ks_halt g2 s inp)
+                (@eq_congr Nat KOut (sregs s ks16) zero (fun (y : Nat) => kout kenil (notB (beq y zero))) z))
+              g h)))
+        f hf)
+    (fun (n : Nat) (ih : KLP c n) (f : Nat) (hf : Le (ksF (succ n)) f) (s : MSt) (a : Eq Nat (sregs s zero) c) (b : Eq Nat (sregs s one) (succ n))
+        (z : Eq Nat (sregs s ks16) zero) (o : Eq Nat (sregs s ks17) one) (inp : KIn) =>
+      ks_dec (ksX n (add ks10 four)) (fun (f : Nat) => Eq KOut (ksDrive f (ofNat two) s inp) (ksPutc c (succ n) inp)) (fun (g : Nat) (h : Le (ksX n (add ks10 four)) g) =>
+        @eq_trans KOut (ksDrive (succ g) (ofNat two) s inp) (ksDrive g (pick Int (beq (sregs s one) zero) (ofNat ks11) (ofNat three)) s inp) (ksPutc c (succ n) inp)
+          (ks_head g s inp)
+          (@eq_trans KOut (ksDrive g (pick Int (beq (sregs s one) zero) (ofNat ks11) (ofNat three)) s inp) (ksDrive g (ofNat three) s inp) (ksPutc c (succ n) inp)
+            (@eq_congr Nat KOut (sregs s one) (succ n) (fun (y : Nat) => ksDrive g (pick Int (beq y zero) (ofNat ks11) (ofNat three)) s inp) b)
+            (ks_dec (ksX n (add ks10 three)) (fun (f : Nat) => Eq KOut (ksDrive f (ofNat three) s inp) (ksPutc c (succ n) inp)) (fun (g2 : Nat) (h2 : Le (ksX n (add ks10 three)) g2) =>
+              @eq_trans KOut (ksDrive (succ g2) (ofNat three) s inp)
+                  (koCons (kerd kspPort ksLsr kw8 (inp zero)) (ksDrive g2 (ofNat four) (ksSample s (inp zero)) (fun (i : Nat) => inp (succ i)))) (ksPutc c (succ n) inp)
+                (ks_read g2 s inp)
+                (@eq_congr KOut KOut (ksDrive g2 (ofNat four) (ksSample s (inp zero)) (fun (i : Nat) => inp (succ i)))
+                    (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i))) (koCons (kerd kspPort ksLsr kw8 (inp zero)))
+                  (bitInd (KLQ c n g2 s (fun (i : Nat) => inp (succ i)))
+                    (@eq_trans KOut (ksDrive g2 (ofNat four) (ksSampleB s yes) (fun (i : Nat) => inp (succ i))) (koCons (kewr kspPort ksThr kw8 (sregs s zero)) (kout kenil yes))
+                        (koCons (kewr kspPort ksThr kw8 c) (kout kenil yes))
+                      (ks_q_yes s (fun (i : Nat) => inp (succ i)) g2 (le_trans eight (ksX n (add ks10 three)) g2 decide h2))
+                      (@eq_congr Nat KOut (sregs s zero) c (fun (y : Nat) => koCons (kewr kspPort ksThr kw8 y) (kout kenil yes)) a))
+                    (ks_dec (ksX n ks12) (fun (f : Nat) => Eq KOut (ksDrive f (ofNat four) (ksSampleB s no) (fun (i : Nat) => inp (succ i))) (ksPutc c n (fun (i : Nat) => inp (succ i))))
+                      (fun (g3 : Nat) (h3 : Le (ksX n ks12) g3) =>
+                        @eq_trans KOut (ksDrive (succ g3) (ofNat four) (ksSampleB s no) (fun (i : Nat) => inp (succ i)))
+                            (ksDrive g3 (ofNat (succ eight)) (ksSampleB s no) (fun (i : Nat) => inp (succ i))) (ksPutc c n (fun (i : Nat) => inp (succ i)))
+                          (ks_test_n g3 s (fun (i : Nat) => inp (succ i)))
+                          (ks_dec2 (ksF n) (fun (f : Nat) => Eq KOut (ksDrive f (ofNat (succ eight)) (ksSampleB s no) (fun (i : Nat) => inp (succ i))) (ksPutc c n (fun (i : Nat) => inp (succ i))))
+                            (fun (g4 : Nat) (h4 : Le (ksF n) g4) =>
+                              @eq_trans KOut (ksDrive (succ (succ g4)) (ofNat (succ eight)) (ksSampleB s no) (fun (i : Nat) => inp (succ i)))
+                                  (ksDrive g4 (ofNat two) (execB (isub one one ks17) (ksSampleB s no)) (fun (i : Nat) => inp (succ i))) (ksPutc c n (fun (i : Nat) => inp (succ i)))
+                                (ks_busy g4 (ksSampleB s no) (fun (i : Nat) => inp (succ i)))
+                                (ih g4 h4 (execB (isub one one ks17) (ksSampleB s no)) a
+                                  (@eq_subst Nat one (sregs s ks17) (fun (y : Nat) => Eq Nat (natSub (sregs s one) y) n) (@eq_symm Nat (sregs s ks17) one o)
+                                    (@eq_subst Nat (succ n) (sregs s one) (fun (y : Nat) => Eq Nat (natSub y one) n) (@eq_symm Nat (sregs s one) (succ n) b) (eq_refl n)))
+                                  z o (fun (i : Nat) => inp (succ i))))
+                            g3 h3))
+                      g2 h2)
+                    (ksBit5 (inp zero)))))
+              g h)))
+        f hf)
+
+# Lean `ports`: equality of interaction strategies, not just of the final
+# output. No speculative read at budget zero, no polling after first THRE.
+# The fuel is any f equal to Lean's 5 * budget + 12.
+theorem ks_ports (s : MSt) (f : Nat) (hf : Eq Nat f (add (mul five (sregs s one)) ks12)) :
+    Eq KProg (ksDrive f (ofNat zero) s) (ksPutc (sregs s zero) (sregs s one)) :=
+  funext KIn (fun (inp : KIn) => KOut) (ksDrive f (ofNat zero) s) (ksPutc (sregs s zero) (sregs s one))
+    (fun (inp : KIn) => ks_dec2 (ksF (sregs s one)) (fun (y : Nat) => Eq KOut (ksDrive y (ofNat zero) s inp) (ksPutc (sregs s zero) (sregs s one) inp))
+      (fun (g : Nat) (h : Le (ksF (sregs s one)) g) =>
+        @eq_trans KOut (ksDrive (succ (succ g)) (ofNat zero) s inp) (ksDrive g (ofNat two) (execB (li ks17 one) (execB (li ks16 zero) s)) inp) (ksPutc (sregs s zero) (sregs s one) inp)
+          (ks_init_step g s inp)
+          (ks_loop_ports (sregs s zero) (sregs s one) g h (execB (li ks17 one) (execB (li ks16 zero) s))
+            (eq_refl (sregs s zero)) (eq_refl (sregs s one)) (eq_refl zero) (eq_refl one) inp))
+      f (le_of_eq (add (mul five (sregs s one)) ks12) f (@eq_symm Nat f (add (mul five (sregs s one)) ks12) hf)))
+
+# Lean `invoke c budget` is ksDrive (5 * budget + 12) 0 (ksInit c budget):
+# word-sized ABI, byte in r0, budget in r1.
+def ksInit : Nat -> Nat -> MSt := fun (c budget : Nat) => mst (fun (i : Nat) => pick Nat (beq i zero) c (pick Nat (beq i one) budget zero)) (fun (i : Nat) => zero)
+def ksInvoke : Nat -> Nat -> Nat -> KProg := fun (c budget f : Nat) => ksDrive f (ofNat zero) (ksInit c budget)
+
+# Lean `transmit`.
+theorem ks_transmit (c budget f : Nat) (hf : Eq Nat f (add (mul five budget) ks12)) (u u2 : KUart) (tr : KEvs) (ok : Bit)
+    (h : ksRun u (ksInvoke c budget f) tr ok u2) : Eq NList (kuSent u2) (ksSentIf ok (kuSent u) c) :=
+  ks_putc_spec c budget u u2 tr ok
+    (@eq_subst KProg (ksInvoke c budget f) (ksPutc c budget) (fun (p : KProg) => ksRun u p tr ok u2) (ks_ports (ksInit c budget) f hf) h)
+
+# ---------------------------------------------------------------------------
+# Lean `checked`: every permitted device run replays on the Stmt witness and
+# on the Form ISA, including timeout. No fairness or readiness assumption.
+# Input slots beyond the actual read prefix are irrelevant (Lean `replay`).
+def ksReplay : Heap -> Nat -> KEvs -> Prop := fun (m : Heap) => natRec (fun (n : Nat) => KEvs -> Prop) (fun (es : KEvs) => Truth)
+  (fun (n : Nat) (r : KEvs -> Prop) (es : KEvs) => kevsRec (fun (l : KEvs) => Prop) Truth
+    (fun (e : KEv) (t : KEvs) (u : Prop) => kevRec (fun (x : KEv) => Prop)
+      (fun (sp : KSp) (a : Nat) (w : KWd) (v : Nat) => And (Eq Nat (m (succ n)) (pick Nat (ksBit5 v) ks32 zero)) (r t))
+      (fun (sp : KSp) (a : Nat) (w : KWd) (v : Nat) => Truth) e) es)
+def ksToN : Bit -> Nat := fun (b : Bit) => pick Nat b one zero
+def ksPost : MSt -> MSt -> Bit -> KEvs -> Cost -> Prop := fun (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) =>
+  And (Eq Nat (sregs t ks16) (ksToN ok)) (And (Eq Nat (sregs t one) zero)
+    (And (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s)))
+    (And (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one))))))
+theorem ks_post_intro (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p1 : Eq Nat (sregs t ks16) (ksToN ok)) (p2 : Eq Nat (sregs t one) zero)
+    (p3 : Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s))) (p4 : Eq Nat (cStore k) (ksToN ok))
+    (p5 : Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (p6 : Le (cLoad k) (sregs s one)) : ksPost s t ok tr k :=
+  @and_intro (Eq Nat (sregs t ks16) (ksToN ok)) (And (Eq Nat (sregs t one) zero) (And (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s)))
+    (And (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)))))) p1
+  (@and_intro (Eq Nat (sregs t one) zero) (And (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s)))
+    (And (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one))))) p2
+  (@and_intro (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s)))
+    (And (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)))) p3
+  (@and_intro (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one))) p4
+  (@and_intro (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)) p5 p6))))
+def KSP2 : MSt -> MSt -> Bit -> KEvs -> Cost -> Prop := fun (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) =>
+  And (Eq Nat (sregs t one) zero) (And (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s)))
+    (And (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)))))
+def KSP3 : MSt -> MSt -> Bit -> KEvs -> Cost -> Prop := fun (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) =>
+  And (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s)))
+    (And (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one))))
+def KSP4 : MSt -> MSt -> Bit -> KEvs -> Cost -> Prop := fun (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) =>
+  And (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)))
+theorem ks_p1 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : Eq Nat (sregs t ks16) (ksToN ok) :=
+  @and_left (Eq Nat (sregs t ks16) (ksToN ok)) (KSP2 s t ok tr k) p
+theorem ks_p2 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : Eq Nat (sregs t one) zero :=
+  @and_left (Eq Nat (sregs t one) zero) (KSP3 s t ok tr k) (@and_right (Eq Nat (sregs t ks16) (ksToN ok)) (KSP2 s t ok tr k) p)
+theorem ks_p34 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : KSP3 s t ok tr k :=
+  @and_right (Eq Nat (sregs t one) zero) (KSP3 s t ok tr k) (@and_right (Eq Nat (sregs t ks16) (ksToN ok)) (KSP2 s t ok tr k) p)
+theorem ks_p3 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s)) :=
+  @and_left (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s))) (KSP4 s t ok tr k) (ks_p34 s t ok tr k p)
+theorem ks_p4 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : Eq Nat (cStore k) (ksToN ok) :=
+  @and_left (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)))
+    (@and_right (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s))) (KSP4 s t ok tr k) (ks_p34 s t ok tr k p))
+theorem ks_p56 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)) :=
+  @and_right (Eq Nat (cStore k) (ksToN ok)) (And (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)))
+    (@and_right (Eq Heap (smem t) (pick Heap ok (upd (smem s) zero (sregs s zero)) (smem s))) (KSP4 s t ok tr k) (ks_p34 s t ok tr k p))
+theorem ks_p5 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr) :=
+  @and_left (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)) (ks_p56 s t ok tr k p)
+theorem ks_p6 (s t : MSt) (ok : Bit) (tr : KEvs) (k : Cost) (p : ksPost s t ok tr k) : Le (cLoad k) (sregs s one) :=
+  @and_right (Eq Nat (add (cLoad k) (ksToN ok)) (kelen tr)) (Le (cLoad k) (sregs s one)) (ks_p56 s t ok tr k p)
+
+theorem ks_one_add (x : Nat) : Eq Nat (add one x) (succ x) :=
+  @eq_trans Nat (add one x) (succ (add zero x)) (succ x) (succ_add x zero) (@eq_congr Nat Nat (add zero x) x succ (zero_add x))
+theorem ks_load (l o : Nat) : Eq Nat (add (add one l) o) (succ (add l o)) :=
+  @eq_trans Nat (add (add one l) o) (add one (add l o)) (succ (add l o)) (add_assoc one l o) (ks_one_add (add l o))
+
+def ksLd : MSt -> MSt := fun (s : MSt) => execB (ld ks18 one) s
+def ksLoopBody : Stmt := sseq (sbasic (ld ks18 one)) (sifz ks18 (sbasic (isub one one ks17)) (sseq (sseq (sbasic (st ks16 zero)) (sbasic (li ks16 one))) (sbasic (li one zero))))
+def ksSent1 : MSt -> MSt := fun (s : MSt) => execB (li one zero) (execB (li ks16 one) (execB (st ks16 zero) (ksLd s)))
+def ksCY : Cost := costAdd (bcost (ld ks18 one)) (costAdd (costAdd brC (costAdd (costAdd (bcost (st ks16 zero)) (bcost (li ks16 one))) (bcost (li one zero)))) brC)
+def ksCN : Cost := costAdd (bcost (ld ks18 one)) (costAdd brC (bcost (isub one one ks17)))
+def ksIter : Cost -> Cost -> Cost := fun (c1 c2 : Cost) => costAdd (costAdd (costAdd brC c1) brC) c2
+
+def KRes : Nat -> MSt -> KEvs -> Bit -> Prop := fun (c : Nat) (s : MSt) (tr : KEvs) (ok : Bit) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (k : Cost) => And (Eval ksLoop s t k) (ksPost s t ok tr k)))
+def KSim : Nat -> Nat -> Prop := fun (c n : Nat) => forall (inp : KIn) (s : MSt), Eq Nat (sregs s one) n -> Eq Nat (sregs s ks16) zero ->
+  Eq Nat (sregs s ks17) one -> ksReplay (smem s) n (koOps (ksPutc c n inp)) -> KRes c s (koOps (ksPutc c n inp)) (koRes (ksPutc c n inp))
+def KSB : Nat -> Nat -> MSt -> Nat -> KIn -> Bit -> Prop := fun (c n : Nat) (s : MSt) (v : Nat) (tl : KIn) (b : Bit) =>
+  Eq Nat (smem s (succ n)) (pick Nat b ks32 zero) -> ksReplay (smem s) n (koOps (pick KProg b (ksPutW c) (ksPutc c n) tl)) ->
+    KRes c s (kecons (kerd kspPort ksLsr kw8 v) (koOps (pick KProg b (ksPutW c) (ksPutc c n) tl))) (koRes (pick KProg b (ksPutW c) (ksPutc c n) tl))
+
+theorem ks_nz (n : Nat) (s : MSt) (b : Eq Nat (sregs s one) (succ n)) : Not (Eq Nat (sregs s one) zero) :=
+  fun (e : Eq Nat (sregs s one) zero) => succ_ne_zero n Falsity (@eq_trans Nat (succ n) (sregs s one) zero (@eq_symm Nat (sregs s one) (succ n) b) e)
+
+# THRE seen: sample, write THR, set flag, clear budget, leave the loop.
+theorem ks_sim_yes (c n : Nat) (s : MSt) (v : Nat) (tl : KIn) (b : Eq Nat (sregs s one) (succ n)) (z : Eq Nat (sregs s ks16) zero) : KSB c n s v tl yes :=
+  fun (hm : Eq Nat (smem s (succ n)) ks32) (hr : ksReplay (smem s) n (kecons (kewr kspPort ksThr kw8 c) kenil)) =>
+  @ex_intro MSt (fun (t : MSt) => Ex Cost (fun (k : Cost) => And (Eval ksLoop s t k) (ksPost s t yes (kecons (kerd kspPort ksLsr kw8 v) (kecons (kewr kspPort ksThr kw8 c) kenil)) k)))
+    (ksSent1 s)
+  (@ex_intro Cost (fun (k : Cost) => And (Eval ksLoop s (ksSent1 s) k) (ksPost s (ksSent1 s) yes (kecons (kerd kspPort ksLsr kw8 v) (kecons (kewr kspPort ksThr kw8 c) kenil)) k))
+    (ksIter ksCY brC)
+  (@and_intro (Eval ksLoop s (ksSent1 s) (ksIter ksCY brC)) (ksPost s (ksSent1 s) yes (kecons (kerd kspPort ksLsr kw8 v) (kecons (kewr kspPort ksThr kw8 c) kenil)) (ksIter ksCY brC))
+    (@eval_w_nz one ksLoopBody s (ksSent1 s) (ksSent1 s) ksCY brC (ks_nz n s b)
+      (@eval_seq (sbasic (ld ks18 one)) (sifz ks18 (sbasic (isub one one ks17)) (sseq (sseq (sbasic (st ks16 zero)) (sbasic (li ks16 one))) (sbasic (li one zero))))
+          s (ksLd s) (ksSent1 s) (bcost (ld ks18 one)) (costAdd (costAdd brC (costAdd (costAdd (bcost (st ks16 zero)) (bcost (li ks16 one))) (bcost (li one zero)))) brC)
+        (eval_basic (ld ks18 one) s)
+        (@eval_ifz_nz ks18 (sbasic (isub one one ks17)) (sseq (sseq (sbasic (st ks16 zero)) (sbasic (li ks16 one))) (sbasic (li one zero))) (ksLd s) (ksSent1 s)
+            (costAdd (costAdd (bcost (st ks16 zero)) (bcost (li ks16 one))) (bcost (li one zero)))
+          (fun (e : Eq Nat (smem s (sregs s one)) zero) => succ_ne_zero (pred ks32) Falsity
+            (@eq_trans Nat ks32 (smem s (succ n)) zero (@eq_symm Nat (smem s (succ n)) ks32 hm)
+              (@eq_subst Nat (sregs s one) (succ n) (fun (y : Nat) => Eq Nat (smem s y) zero) b e)))
+          (@eval_seq (sseq (sbasic (st ks16 zero)) (sbasic (li ks16 one))) (sbasic (li one zero)) (ksLd s) (execB (li ks16 one) (execB (st ks16 zero) (ksLd s))) (ksSent1 s)
+              (costAdd (bcost (st ks16 zero)) (bcost (li ks16 one))) (bcost (li one zero))
+            (@eval_seq (sbasic (st ks16 zero)) (sbasic (li ks16 one)) (ksLd s) (execB (st ks16 zero) (ksLd s)) (execB (li ks16 one) (execB (st ks16 zero) (ksLd s)))
+                (bcost (st ks16 zero)) (bcost (li ks16 one))
+              (eval_basic (st ks16 zero) (ksLd s)) (eval_basic (li ks16 one) (execB (st ks16 zero) (ksLd s))))
+            (eval_basic (li one zero) (execB (li ks16 one) (execB (st ks16 zero) (ksLd s)))))))
+      (@eval_w_z one ksLoopBody (ksSent1 s) (eq_refl zero)))
+    (ks_post_intro s (ksSent1 s) yes (kecons (kerd kspPort ksLsr kw8 v) (kecons (kewr kspPort ksThr kw8 c) kenil)) (ksIter ksCY brC)
+      (eq_refl one) (eq_refl zero)
+      (@eq_congr Nat Heap (sregs s ks16) zero (fun (y : Nat) => upd (smem s) y (sregs s zero)) z)
+      (eq_refl one) (eq_refl two)
+      (@eq_subst Nat (succ n) (sregs s one) (fun (y : Nat) => Le one y) (@eq_symm Nat (sregs s one) (succ n) b) decide))))
+
+def ksNext : MSt -> MSt := fun (s : MSt) => execB (isub one one ks17) (ksLd s)
+# THRE clear: sample, decrement the budget, poll again.
+theorem ks_sim_no (c n : Nat) (s : MSt) (v : Nat) (tl : KIn) (b : Eq Nat (sregs s one) (succ n)) (z : Eq Nat (sregs s ks16) zero) (o : Eq Nat (sregs s ks17) one)
+    (ih : KSim c n) : KSB c n s v tl no :=
+  fun (hm : Eq Nat (smem s (succ n)) zero) (hr : ksReplay (smem s) n (koOps (ksPutc c n tl))) =>
+  ih tl (ksNext s)
+    (@eq_subst Nat one (sregs s ks17) (fun (y : Nat) => Eq Nat (natSub (sregs s one) y) n) (@eq_symm Nat (sregs s ks17) one o)
+      (@eq_subst Nat (succ n) (sregs s one) (fun (y : Nat) => Eq Nat (natSub y one) n) (@eq_symm Nat (sregs s one) (succ n) b) (eq_refl n)))
+    z o hr
+    (KRes c s (kecons (kerd kspPort ksLsr kw8 v) (koOps (ksPutc c n tl))) (koRes (ksPutc c n tl)))
+    (fun (t : MSt) (q : Ex Cost (fun (k : Cost) => And (Eval ksLoop (ksNext s) t k) (ksPost (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k))) =>
+      q (KRes c s (kecons (kerd kspPort ksLsr kw8 v) (koOps (ksPutc c n tl))) (koRes (ksPutc c n tl)))
+      (fun (k : Cost) (r : And (Eval ksLoop (ksNext s) t k) (ksPost (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k)) =>
+        (fun (p : ksPost (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k) =>
+        @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (k2 : Cost) => And (Eval ksLoop s t2 k2) (ksPost s t2 (koRes (ksPutc c n tl)) (kecons (kerd kspPort ksLsr kw8 v) (koOps (ksPutc c n tl))) k2))) t
+        (@ex_intro Cost (fun (k2 : Cost) => And (Eval ksLoop s t k2) (ksPost s t (koRes (ksPutc c n tl)) (kecons (kerd kspPort ksLsr kw8 v) (koOps (ksPutc c n tl))) k2)) (ksIter ksCN k)
+        (@and_intro (Eval ksLoop s t (ksIter ksCN k)) (ksPost s t (koRes (ksPutc c n tl)) (kecons (kerd kspPort ksLsr kw8 v) (koOps (ksPutc c n tl))) (ksIter ksCN k))
+          (@eval_w_nz one ksLoopBody s (ksNext s) t ksCN k (ks_nz n s b)
+            (@eval_seq (sbasic (ld ks18 one)) (sifz ks18 (sbasic (isub one one ks17)) (sseq (sseq (sbasic (st ks16 zero)) (sbasic (li ks16 one))) (sbasic (li one zero))))
+                s (ksLd s) (ksNext s) (bcost (ld ks18 one)) (costAdd brC (bcost (isub one one ks17)))
+              (eval_basic (ld ks18 one) s)
+              (@eval_ifz_z ks18 (sbasic (isub one one ks17)) (sseq (sseq (sbasic (st ks16 zero)) (sbasic (li ks16 one))) (sbasic (li one zero))) (ksLd s) (ksNext s)
+                  (bcost (isub one one ks17))
+                (@eq_subst Nat (succ n) (sregs s one) (fun (y : Nat) => Eq Nat (smem s y) zero) (@eq_symm Nat (sregs s one) (succ n) b) hm)
+                (eval_basic (isub one one ks17) (ksLd s))))
+            (@and_left (Eval ksLoop (ksNext s) t k) (ksPost (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k) r))
+          (ks_post_intro s t (koRes (ksPutc c n tl)) (kecons (kerd kspPort ksLsr kw8 v) (koOps (ksPutc c n tl))) (ksIter ksCN k)
+            (ks_p1 (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k p)
+            (ks_p2 (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k p)
+            (ks_p3 (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k p)
+            (@eq_trans Nat (add zero (cStore k)) (cStore k) (ksToN (koRes (ksPutc c n tl))) (zero_add (cStore k))
+              (ks_p4 (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k p))
+            (@eq_trans Nat (add (add one (cLoad k)) (ksToN (koRes (ksPutc c n tl)))) (succ (add (cLoad k) (ksToN (koRes (ksPutc c n tl))))) (succ (kelen (koOps (ksPutc c n tl))))
+              (ks_load (cLoad k) (ksToN (koRes (ksPutc c n tl))))
+              (@eq_congr Nat Nat (add (cLoad k) (ksToN (koRes (ksPutc c n tl)))) (kelen (koOps (ksPutc c n tl))) succ
+                (ks_p5 (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k p)))
+            (rw_le (succ (cLoad k)) (succ n) (add one (cLoad k)) (sregs s one) (@eq_symm Nat (add one (cLoad k)) (succ (cLoad k)) (ks_one_add (cLoad k)))
+              (@eq_symm Nat (sregs s one) (succ n) b)
+              (@eq_subst Nat (natSub (sregs s one) (sregs s ks17)) n (fun (y : Nat) => Le (cLoad k) y)
+                (@eq_subst Nat one (sregs s ks17) (fun (y : Nat) => Eq Nat (natSub (sregs s one) y) n) (@eq_symm Nat (sregs s ks17) one o)
+                  (@eq_subst Nat (succ n) (sregs s one) (fun (y : Nat) => Eq Nat (natSub y one) n) (@eq_symm Nat (sregs s one) (succ n) b) (eq_refl n)))
+                (ks_p6 (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k p)))))))
+        (@and_right (Eval ksLoop (ksNext s) t k) (ksPost (ksNext s) t (koRes (ksPutc c n tl)) (koOps (ksPutc c n tl)) k) r)))
+
+# Lean `simulate`.
+theorem ks_sim (c : Nat) : forall (n : Nat), KSim c n :=
+  natInd (KSim c)
+    (fun (inp : KIn) (s : MSt) (b : Eq Nat (sregs s one) zero) (z : Eq Nat (sregs s ks16) zero) (o : Eq Nat (sregs s ks17) one) (hr : Truth) =>
+      @ex_intro MSt (fun (t : MSt) => Ex Cost (fun (k : Cost) => And (Eval ksLoop s t k) (ksPost s t no kenil k))) s
+      (@ex_intro Cost (fun (k : Cost) => And (Eval ksLoop s s k) (ksPost s s no kenil k)) brC
+      (@and_intro (Eval ksLoop s s brC) (ksPost s s no kenil brC) (@eval_w_z one ksLoopBody s b)
+        (ks_post_intro s s no kenil brC z b (eq_refl (smem s)) (eq_refl zero) (eq_refl zero) decide))))
+    (fun (n : Nat) (ih : KSim c n) (inp : KIn) (s : MSt) (b : Eq Nat (sregs s one) (succ n)) (z : Eq Nat (sregs s ks16) zero) (o : Eq Nat (sregs s ks17) one)
+        (hr : And (Eq Nat (smem s (succ n)) (pick Nat (ksBit5 (inp zero)) ks32 zero))
+          (ksReplay (smem s) n (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i)))))) =>
+      bitInd (KSB c n s (inp zero) (fun (i : Nat) => inp (succ i)))
+        (ks_sim_yes c n s (inp zero) (fun (i : Nat) => inp (succ i)) b z)
+        (ks_sim_no c n s (inp zero) (fun (i : Nat) => inp (succ i)) b z o ih)
+        (ksBit5 (inp zero))
+        (@and_left (Eq Nat (smem s (succ n)) (pick Nat (ksBit5 (inp zero)) ks32 zero))
+          (ksReplay (smem s) n (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i))))) hr)
+        (@and_right (Eq Nat (smem s (succ n)) (pick Nat (ksBit5 (inp zero)) ks32 zero))
+          (ksReplay (smem s) n (koOps (pick KProg (ksBit5 (inp zero)) (ksPutW c) (ksPutc c n) (fun (i : Nat) => inp (succ i))))) hr))
+
+def ksInitS : MSt -> MSt := fun (s : MSt) => execB (li ks17 one) (execB (li ks16 zero) s)
+def ksCI : Cost := costAdd (bcost (li ks16 zero)) (bcost (li ks17 one))
+def KChk : MSt -> Bit -> KEvs -> Prop := fun (s : MSt) (ok : Bit) (tr : KEvs) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (k : Cost) => And (Eval ksTx s t k) (And (Steps ksTxCode (ofNat zero) s (ofNat (ilen ksTxCode)) t k) (ksPost s t ok tr k))))
+theorem ks_chk (s : MSt) (ok : Bit) (tr : KEvs) (h : KRes (sregs s zero) (ksInitS s) tr ok) : KChk s ok tr :=
+  h (KChk s ok tr) (fun (t : MSt) (q : Ex Cost (fun (k : Cost) => And (Eval ksLoop (ksInitS s) t k) (ksPost (ksInitS s) t ok tr k))) =>
+    q (KChk s ok tr) (fun (k : Cost) (r : And (Eval ksLoop (ksInitS s) t k) (ksPost (ksInitS s) t ok tr k)) =>
+      (fun (ev : Eval ksTx s t (costAdd ksCI k)) (p : ksPost (ksInitS s) t ok tr k) =>
+        @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (k2 : Cost) => And (Eval ksTx s t2 k2) (And (Steps ksTxCode (ofNat zero) s (ofNat (ilen ksTxCode)) t2 k2) (ksPost s t2 ok tr k2)))) t
+        (@ex_intro Cost (fun (k2 : Cost) => And (Eval ksTx s t k2) (And (Steps ksTxCode (ofNat zero) s (ofNat (ilen ksTxCode)) t k2) (ksPost s t ok tr k2))) (costAdd ksCI k)
+        (@and_intro (Eval ksTx s t (costAdd ksCI k)) (And (Steps ksTxCode (ofNat zero) s (ofNat (ilen ksTxCode)) t (costAdd ksCI k)) (ksPost s t ok tr (costAdd ksCI k))) ev
+          (@and_intro (Steps ksTxCode (ofNat zero) s (ofNat (ilen ksTxCode)) t (costAdd ksCI k)) (ksPost s t ok tr (costAdd ksCI k))
+            (compile_run ev)
+            (ks_post_intro s t ok tr (costAdd ksCI k)
+              (ks_p1 (ksInitS s) t ok tr k p) (ks_p2 (ksInitS s) t ok tr k p) (ks_p3 (ksInitS s) t ok tr k p)
+              (@eq_trans Nat (add zero (cStore k)) (cStore k) (ksToN ok) (zero_add (cStore k)) (ks_p4 (ksInitS s) t ok tr k p))
+              (@eq_trans Nat (add (add zero (cLoad k)) (ksToN ok)) (add (cLoad k) (ksToN ok)) (kelen tr)
+                (@eq_congr Nat Nat (add zero (cLoad k)) (cLoad k) (fun (y : Nat) => add y (ksToN ok)) (zero_add (cLoad k))) (ks_p5 (ksInitS s) t ok tr k p))
+              (rw_le (cLoad k) (sregs s one) (add zero (cLoad k)) (sregs s one) (@eq_symm Nat (add zero (cLoad k)) (cLoad k) (zero_add (cLoad k))) (eq_refl (sregs s one))
+                (ks_p6 (ksInitS s) t ok tr k p)))))))
+      (@eval_seq (sseq (sbasic (li ks16 zero)) (sbasic (li ks17 one))) ksLoop s (ksInitS s) t ksCI k
+        (@eval_seq (sbasic (li ks16 zero)) (sbasic (li ks17 one)) s (execB (li ks16 zero) s) (ksInitS s) (bcost (li ks16 zero)) (bcost (li ks17 one))
+          (eval_basic (li ks16 zero) s) (eval_basic (li ks17 one) (execB (li ks16 zero) s)))
+        (@and_left (Eval ksLoop (ksInitS s) t k) (ksPost (ksInitS s) t ok tr k) r))
+      (@and_right (Eval ksLoop (ksInitS s) t k) (ksPost (ksInitS s) t ok tr k) r)))
+
+# Lean `checked`: every permitted device run of putc (byte r0, budget r1)
+# replays on the Stmt witness and on the compiled Form ISA, with the exact
+# store/load accounting. Success means queued, not drained.
+theorem ks_checked (s : MSt) (u u2 : KUart) (tr : KEvs) (ok : Bit) (h : ksRun u (ksPutc (sregs s zero) (sregs s one)) tr ok u2)
+    (r : ksReplay (smem s) (sregs s one) tr) :
+    And (Eq NList (kuSent u2) (ksSentIf ok (kuSent u) (sregs s zero))) (KChk s ok tr) :=
+  @and_intro (Eq NList (kuSent u2) (ksSentIf ok (kuSent u) (sregs s zero))) (KChk s ok tr)
+    (ks_putc_spec (sregs s zero) (sregs s one) u u2 tr ok h)
+    (h (KChk s ok tr) (fun (inp : KIn) (q : And (Eq KOut (ksPutc (sregs s zero) (sregs s one) inp) (kout tr ok)) (KDev tr u u2)) =>
+      (fun (eo : Eq KEvs (koOps (ksPutc (sregs s zero) (sregs s one) inp)) tr) (er : Eq Bit (koRes (ksPutc (sregs s zero) (sregs s one) inp)) ok) =>
+        @eq_subst Bit (koRes (ksPutc (sregs s zero) (sregs s one) inp)) ok (fun (y : Bit) => KChk s y tr) er
+          (@eq_subst KEvs (koOps (ksPutc (sregs s zero) (sregs s one) inp)) tr (fun (y : KEvs) => KChk s (koRes (ksPutc (sregs s zero) (sregs s one) inp)) y) eo
+            (ks_chk s (koRes (ksPutc (sregs s zero) (sregs s one) inp)) (koOps (ksPutc (sregs s zero) (sregs s one) inp))
+              (ks_sim (sregs s zero) (sregs s one) inp (ksInitS s) (eq_refl (sregs s one)) (eq_refl zero) (eq_refl one)
+                (@eq_subst KEvs tr (koOps (ksPutc (sregs s zero) (sregs s one) inp)) (fun (y : KEvs) => ksReplay (smem s) (sregs s one) y) (@eq_symm KEvs (koOps (ksPutc (sregs s zero) (sregs s one) inp)) tr eo) r)))))
+        (ks_ko_ops (@and_left (Eq KOut (ksPutc (sregs s zero) (sregs s one) inp) (kout tr ok)) (KDev tr u u2) q))
+        (ks_ko_res (@and_left (Eq KOut (ksPutc (sregs s zero) (sregs s one) inp) (kout tr ok)) (KDev tr u u2) q))))
