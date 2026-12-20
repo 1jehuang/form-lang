@@ -1,0 +1,471 @@
+import NatSyscall
+import NatTrap
+import NatSysKernel
+import KSnapshot
+
+# Port of FormLang/Sys/KCapstone.lean (legacy Lean, frozen), part 1: the
+# syscall path. dispatch_exact (Lean) is kd_exact, kcall_step is kc_step.
+# The decider te stands for Lean [DecidableEq Tn]; Lean `decide (own a = u)`
+# is te (own a) u. Lean exec 20 + exec_sound is replaced by the explicit
+# Eval witnesses of NatSyscall.
+
+def kd10 : Nat := add (add four four) two
+def kd11 : Nat := succ kd10
+def kd14 : Nat := add kd10 four
+def kd16 : Nat := add kd14 two
+def kd17 : Nat := succ kd16
+
+# Lean dcost.
+def kdcost : TsOp -> Bit -> Cost := fun (o : TsOp) (b : Bit) => tsOpRec (fun (o : TsOp) => Cost)
+  (fun (a : Nat) => pick Cost b (mk kd11 one zero two zero) (mk kd10 zero zero three zero))
+  (fun (a v : Nat) => pick Cost b (mk kd14 zero one four zero) (mk kd14 zero zero five zero))
+  (fun (i : Nat) => pick Cost b (mk kd17 one zero five one) (mk kd16 zero zero six one)) o
+
+# Straight code writing only registers >= 16 keeps r0..r15.
+def kcLoB : Basic -> Bit := basicRec (fun (x : Basic) => Bit)
+  (fun (rd n : Nat) => leb sc16 rd) (fun (rd a b : Nat) => leb sc16 rd) (fun (rd a b : Nat) => leb sc16 rd)
+  (fun (rd ra : Nat) => leb sc16 rd) (fun (ra rs : Nat) => yes) yes
+  (fun (k : SW) (rd ra : Nat) => leb sc16 rd) (fun (k : SW) (ra rs : Nat) => yes)
+def kcLo : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit) kcLoB (fun (s t : Stmt) (a b : Bit) => andB a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => yes) (fun (r : Nat) (s : Stmt) (a : Bit) => yes) (fun (D : IList) => yes)
+def KcKeep : MSt -> MSt -> Prop := fun (st st2 : MSt) => forall (j : Nat), Lt j sc16 -> Eq Nat (sregs st2 j) (sregs st j)
+theorem kc_upd_lo (f : Nat -> Nat) (rd v j : Nat) (h : Eq Bit (leb sc16 rd) yes) (hj : Lt j sc16) : Eq Nat (upd f rd v j) (f j) :=
+  sk_read_other f rd v j (fun (e : Eq Nat j rd) => tr_lt_le_ne j sc16 rd hj h e)
+theorem kc_lob : forall (b : Basic), Eq Bit (kcLoB b) yes -> forall (st : MSt), KcKeep st (execB b st) :=
+  basicInd (fun (b : Basic) => Eq Bit (kcLoB b) yes -> forall (st : MSt), KcKeep st (execB b st))
+    (fun (rd n : Nat) (h : Eq Bit (leb sc16 rd) yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => kc_upd_lo (sregs st) rd n j h hj)
+    (fun (rd a c : Nat) (h : Eq Bit (leb sc16 rd) yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => kc_upd_lo (sregs st) rd (add (sregs st a) (sregs st c)) j h hj)
+    (fun (rd a c : Nat) (h : Eq Bit (leb sc16 rd) yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => kc_upd_lo (sregs st) rd (natSub (sregs st a) (sregs st c)) j h hj)
+    (fun (rd ra : Nat) (h : Eq Bit (leb sc16 rd) yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => kc_upd_lo (sregs st) rd (smem st (sregs st ra)) j h hj)
+    (fun (ra rs : Nat) (h : Eq Bit yes yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => eq_refl (sregs st j))
+    (fun (h : Eq Bit yes yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => eq_refl (sregs st j))
+    (fun (k : SW) (rd ra : Nat) (h : Eq Bit (leb sc16 rd) yes) (st : MSt) (j : Nat) (hj : Lt j sc16) =>
+      kc_upd_lo (sregs st) rd (getB (smem st (natDiv (sregs st ra) eight)) (natMod (sregs st ra) eight) (swBytes k)) j h hj)
+    (fun (k : SW) (ra rs : Nat) (h : Eq Bit yes yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => eq_refl (sregs st j))
+theorem kc_lo : forall (s : Stmt), Eq Bit (kcLo s) yes -> forall (st : MSt), KcKeep st (srun s st) :=
+  stmtInd (fun (s : Stmt) => Eq Bit (kcLo s) yes -> forall (st : MSt), KcKeep st (srun s st))
+    kc_lob
+    (fun (s t : Stmt) (ihs : Eq Bit (kcLo s) yes -> forall (st : MSt), KcKeep st (srun s st)) (iht : Eq Bit (kcLo t) yes -> forall (st : MSt), KcKeep st (srun t st))
+        (h : Eq Bit (andB (kcLo s) (kcLo t)) yes) (st : MSt) (j : Nat) (hj : Lt j sc16) =>
+      @eq_trans Nat (sregs (srun t (srun s st)) j) (sregs (srun s st) j) (sregs st j)
+        (iht (andB_right (kcLo s) (kcLo t) h) (srun s st) j hj) (ihs (andB_left (kcLo s) (kcLo t) h) st j hj))
+    (fun (r : Nat) (s t : Stmt) (a : Eq Bit (kcLo s) yes -> forall (st : MSt), KcKeep st (srun s st)) (b : Eq Bit (kcLo t) yes -> forall (st : MSt), KcKeep st (srun t st))
+        (h : Eq Bit yes yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => eq_refl (sregs st j))
+    (fun (r : Nat) (s : Stmt) (a : Eq Bit (kcLo s) yes -> forall (st : MSt), KcKeep st (srun s st)) (h : Eq Bit yes yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => eq_refl (sregs st j))
+    (fun (D : IList) (h : Eq Bit yes yes) (st : MSt) (j : Nat) (hj : Lt j sc16) => eq_refl (sregs st j))
+
+# The six dispatcher paths keep r0..r15.
+def kcPA : Stmt := sseq scPre scChkA
+def kcPB : Stmt := sseq scPre scOp
+theorem kc_keepA0 (st : MSt) : KcKeep st (scSA st) := kc_lo kcPA (eq_refl yes) st
+theorem kc_keepA1 (st : MSt) : KcKeep st (srun scLdA (scSA st)) := kc_lo (sseq kcPA scLdA) (eq_refl yes) st
+theorem kc_keepS0 (st : MSt) : KcKeep st (scSS st) := kc_lo (sseq kcPB scChkS) (eq_refl yes) st
+theorem kc_keepS1 (st : MSt) : KcKeep st (srun scStB (scSS st)) := kc_lo (sseq (sseq kcPB scChkS) scStB) (eq_refl yes) st
+theorem kc_keepC0 (st : MSt) : KcKeep st (scSC st) := kc_lo (sseq kcPB scChkC) (eq_refl yes) st
+theorem kc_keepC1 (st : MSt) : KcKeep st (srun scLdC (scSC st)) := kc_lo (sseq (sseq kcPB scChkC) scLdC) (eq_refl yes) st
+
+# Lean dispatch_exact: refinement, exact cost, r0..r15 kept.
+def KdPost : forall (Tn : Type), MSt -> MSt -> TsR Tn -> Prop := fun (Tn : Type) (st st2 : MSt) (r : TsR Tn) =>
+  And (Eq Heap (smem st2) (tsMem Tn (fst (TsS Tn) PNN r))) (And (Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (KcKeep st st2))
+def KdG : forall (Tn : Type), MSt -> TsR Tn -> Cost -> Prop := fun (Tn : Type) (st : MSt) (r : TsR Tn) (c : Cost) =>
+  Ex MSt (fun (st2 : MSt) => And (Eval scDispatch st st2 c) (KdPost Tn st st2 r))
+theorem kd_pack (Tn : Type) (st st2 : MSt) (c : Cost) (r : TsR Tn) (e : Eval scDispatch st st2 c)
+    (m : Eq Heap (smem st2) (tsMem Tn (fst (TsS Tn) PNN r))) (x : Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (k : KcKeep st st2) : KdG Tn st r c :=
+  @ex_intro MSt (fun (z : MSt) => And (Eval scDispatch st z c) (KdPost Tn st z r)) st2
+    (@and_intro (Eval scDispatch st st2 c) (KdPost Tn st st2 r) e
+      (@and_intro (Eq Heap (smem st2) (tsMem Tn (fst (TsS Tn) PNN r))) (And (Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (KcKeep st st2)) m
+        (@and_intro (Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (KcKeep st st2) x k)))
+def KdGo : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Tn -> TsOp -> TsS Tn -> MSt -> Prop :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn) (o : TsOp) (s : TsS Tn) (st : MSt) =>
+    KdG Tn st (tsStep Tn te own P yes u o s) (kdcost o (te (own (scOpAddr o)) u))
+
+theorem kd_ld (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (a : Nat) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u (tsLd a) s st) : KdGo Tn te own P u (tsLd a) s st :=
+  sc_un Tn own u (tsLd a) s st h (KdGo Tn te own P u (tsLd a) s st)
+    (fun (hown : ScOwnR Tn own u st) (h0 : Eq Nat (sregs st zero) zero) (h1 : Eq Nat (sregs st one) a) (h2 : Eq Nat (sregs st two) zero) (hm : Eq Heap (smem st) (tsMem Tn s)) =>
+      sc_case Tn te own u sound trefl st a h1 hown (fun (b : Bit) => KdG Tn st (tsLdR Tn te u a b s) (kdcost (tsLd a) b))
+        (fun (hz : Eq Nat (scKV st) zero) => kd_pack Tn st (srun scLdA (scSA st)) (scCA (costAdd brC (scost scLdA))) (tsLdR Tn te u a yes s)
+          (sc_evA st (srun scLdA (scSA st)) (costAdd brC (scost scLdA)) h0 (sc_tz sc22 scLdA (sasm inil) (scSA st) hz (eq_refl yes)))
+          hm (sc_rd Tn s st a h1 hm) (kc_keepA1 st))
+        (fun (hz : Not (Eq Nat (scKV st) zero)) => kd_pack Tn st (scSA st) (scCA scSkC) (tsLdR Tn te u a no s)
+          (sc_evA st (scSA st) scSkC h0 (sc_tnz sc22 scLdA (scSA st) hz)) hm (eq_refl zero) (kc_keepA0 st)))
+theorem kd_st (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (a v : Nat) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u (tsSt a v) s st) : KdGo Tn te own P u (tsSt a v) s st :=
+  sc_un Tn own u (tsSt a v) s st h (KdGo Tn te own P u (tsSt a v) s st)
+    (fun (hown : ScOwnR Tn own u st) (h0 : Eq Nat (sregs st zero) one) (h1 : Eq Nat (sregs st one) a) (h2 : Eq Nat (sregs st two) v) (hm : Eq Heap (smem st) (tsMem Tn s)) =>
+      sc_case Tn te own u sound trefl st a h1 hown (fun (b : Bit) => KdG Tn st (tsStR Tn a v b s) (kdcost (tsSt a v) b))
+        (fun (hz : Eq Nat (scKV st) zero) => kd_pack Tn st (srun scStB (scSS st)) (scCS (costAdd brC (scost scStB))) (tsStR Tn a v yes s)
+          (sc_evS st (srun scStB (scSS st)) (costAdd brC (scost scStB)) h0 (sc_tz sc30 scStB (sasm inil) (scSS st) hz (eq_refl yes)))
+          (sc_upd (smem st) (tsMem Tn s) (sregs st one) a (sregs st two) v hm h1 h2) (eq_refl zero) (kc_keepS1 st))
+        (fun (hz : Not (Eq Nat (scKV st) zero)) => kd_pack Tn st (scSS st) (scCS scSkC) (tsStR Tn a v no s)
+          (sc_evS st (scSS st) scSkC h0 (sc_tnz sc30 scStB (scSS st) hz)) hm (eq_refl zero) (kc_keepS0 st)))
+theorem kd_call (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (a : Nat) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u (tsCall a) s st) : KdGo Tn te own P u (tsCall a) s st :=
+  sc_un Tn own u (tsCall a) s st h (KdGo Tn te own P u (tsCall a) s st)
+    (fun (hown : ScOwnR Tn own u st) (h0 : Eq Nat (sregs st zero) two) (h1 : Eq Nat (sregs st one) a) (h2 : Eq Nat (sregs st two) zero) (hm : Eq Heap (smem st) (tsMem Tn s)) =>
+      sc_case Tn te own u sound trefl st a h1 hown (fun (b : Bit) => KdG Tn st (tsCallR Tn s a b) (kdcost (tsCall a) b))
+        (fun (hz : Eq Nat (scKV st) zero) => kd_pack Tn st (srun scLdC (scSC st)) (scCC (costAdd brC (scost scLdC))) (tsCallR Tn s a yes)
+          (sc_evC st (srun scLdC (scSC st)) (costAdd brC (scost scLdC)) h0 (sc_tz sc35 scLdC (sasm inil) (scSC st) hz (eq_refl yes)))
+          hm (sc_rd Tn s st a h1 hm) (kc_keepC1 st))
+        (fun (hz : Not (Eq Nat (scKV st) zero)) => kd_pack Tn st (scSC st) (scCC scSkC) (tsCallR Tn s a no)
+          (sc_evC st (scSC st) scSkC h0 (sc_tnz sc35 scLdC (scSC st) hz)) hm (eq_refl zero) (kc_keepC0 st)))
+theorem kd_exact (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (o : TsOp) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u o s st) : KdGo Tn te own P u o s st :=
+  tsOpInd (fun (o : TsOp) => ScHyp Tn own u o s st -> KdGo Tn te own P u o s st)
+    (fun (a : Nat) => kd_ld Tn te own P u sound trefl a s st)
+    (fun (a v : Nat) => kd_st Tn te own P u sound trefl a v s st)
+    (fun (i : Nat) => kd_call Tn te own P u sound trefl i s st) o h
+
+# Kernel layout (Lean SCR, frm, bounds, kcall, kcost).
+def kcSCR : Nat := mul ten four
+def kcFrm : Nat -> Nat -> Nat := fun (FR u : Nat) => add FR (mul four u)
+def kcBounds : Nat -> Stmt := fun (u : Nat) =>
+  sseq (sseq (sseq (sbasic (li kcSCR (rec u))) (sbasic (ld three kcSCR))) (sbasic (li kcSCR (add (rec u) one)))) (sbasic (ld four kcSCR))
+def kcall : Nat -> Nat -> Stmt := fun (FR u : Nat) =>
+  sseq (sseq (sseq (trSave (kcFrm FR u) kcSCR three) (kcBounds u)) scDispatch) (trRestore (kcFrm FR u) kcSCR three)
+def kcost : TsOp -> Bit -> Cost := fun (o : TsOp) (b : Bit) =>
+  costAdd (costAdd (costAdd (mk (mul two three) zero three zero zero) (mk four two zero zero zero)) (kdcost o b)) (mk (mul two three) three zero zero zero)
+def kc27 : Nat := add kd17 kd10
+def kc32 : Nat := add kd16 kd16
+def kc33 : Nat := succ kc32
+theorem kcost_ld_ok (a : Nat) : Eq Cost (kcost (tsLd a) yes) (mk kc27 six three two zero) := eq_refl (mk kc27 six three two zero)
+theorem kcost_call_ok (i : Nat) : Eq Cost (kcost (tsCall i) yes) (mk kc33 six three five one) := eq_refl (mk kc33 six three five one)
+theorem kcost_call_bad (i : Nat) : Eq Cost (kcost (tsCall i) no) (mk kc32 five three six one) := eq_refl (mk kc32 five three six one)
+theorem kc_bounds_cost (u : Nat) : Eq Cost (scost (kcBounds u)) (mk four two zero zero zero) := eq_refl (mk four two zero zero zero)
+
+# Lean Layout, Inv, Rel, arm.
+def KLayI : Nat -> Nat -> (Nat -> Nat) -> Nat -> Prop := fun (N FR : Nat) (own : Nat -> Nat) (i : Nat) =>
+  And (Eq Nat (own (rec i)) N) (And (Eq Nat (own (add (rec i) one)) N) (forall (j : Nat), Lt j three -> Eq Nat (own (add (kcFrm FR i) j)) N))
+def KLayout : Nat -> Nat -> (Nat -> Nat) -> Prop := fun (N FR : Nat) (own : Nat -> Nat) =>
+  And (Le (rec N) FR) (forall (i : Nat), Lt i N -> KLayI N FR own i)
+def KInv : Nat -> (Nat -> Nat) -> MSt -> Prop := fun (N : Nat) (own : Nat -> Nat) (st : MSt) =>
+  forall (i : Nat), Lt i N -> forall (a : Nat), Iff (Eq Nat (own a) i) (ScBounds (smem st (rec i)) a (smem st (add (rec i) one)))
+def KRel : Nat -> (Nat -> Nat) -> TsS Nat -> MSt -> Prop := fun (N : Nat) (own : Nat -> Nat) (s : TsS Nat) (st : MSt) =>
+  forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (smem st a) (tsMem Nat s a)
+def karm : TsOp -> MSt -> MSt := fun (o : TsOp) (st : MSt) =>
+  mst (upd (upd (upd (sregs st) zero (scOpCode o)) one (scOpAddr o)) two (scOpVal o)) (smem st)
+
+theorem kl_le {N FR : Nat} {own : Nat -> Nat} (h : KLayout N FR own) : Le (rec N) FR := @and_left (Le (rec N) FR) (forall (i : Nat), Lt i N -> KLayI N FR own i) h
+theorem kl_i {N FR : Nat} {own : Nat -> Nat} (h : KLayout N FR own) (i : Nat) (hi : Lt i N) : KLayI N FR own i := @and_right (Le (rec N) FR) (forall (i : Nat), Lt i N -> KLayI N FR own i) h i hi
+theorem kl_r0 {N FR : Nat} {own : Nat -> Nat} (h : KLayout N FR own) (i : Nat) (hi : Lt i N) : Eq Nat (own (rec i)) N :=
+  @and_left (Eq Nat (own (rec i)) N) (And (Eq Nat (own (add (rec i) one)) N) (forall (j : Nat), Lt j three -> Eq Nat (own (add (kcFrm FR i) j)) N)) (kl_i h i hi)
+theorem kl_r1 {N FR : Nat} {own : Nat -> Nat} (h : KLayout N FR own) (i : Nat) (hi : Lt i N) : Eq Nat (own (add (rec i) one)) N :=
+  @and_left (Eq Nat (own (add (rec i) one)) N) (forall (j : Nat), Lt j three -> Eq Nat (own (add (kcFrm FR i) j)) N)
+    (@and_right (Eq Nat (own (rec i)) N) (And (Eq Nat (own (add (rec i) one)) N) (forall (j : Nat), Lt j three -> Eq Nat (own (add (kcFrm FR i) j)) N)) (kl_i h i hi))
+theorem kl_fr {N FR : Nat} {own : Nat -> Nat} (h : KLayout N FR own) (i : Nat) (hi : Lt i N) (j : Nat) (hj : Lt j three) : Eq Nat (own (add (kcFrm FR i) j)) N :=
+  @and_right (Eq Nat (own (add (rec i) one)) N) (forall (j : Nat), Lt j three -> Eq Nat (own (add (kcFrm FR i) j)) N)
+    (@and_right (Eq Nat (own (rec i)) N) (And (Eq Nat (own (add (rec i) one)) N) (forall (j : Nat), Lt j three -> Eq Nat (own (add (kcFrm FR i) j)) N)) (kl_i h i hi)) j hj
+
+# The frame is kernel-owned; the table is below every frame.
+theorem kc_fr {N FR : Nat} {own : Nat -> Nat} (hL : KLayout N FR own) (u : Nat) (hu : Lt u N) (a : Nat)
+    (h : Eq Bit (trInFr (kcFrm FR u) three a) yes) : Eq Nat (own a) N :=
+  ks_in (kcFrm FR u) three a h (Eq Nat (own a) N)
+    (fun (e : Eq Nat (add (kcFrm FR u) (natSub a (kcFrm FR u))) a) (l : Lt (natSub a (kcFrm FR u)) three) =>
+      @eq_subst Nat (add (kcFrm FR u) (natSub a (kcFrm FR u))) a (fun (z : Nat) => Eq Nat (own z) N) e (kl_fr hL u hu (natSub a (kcFrm FR u)) l))
+theorem kc_tab_lt {N FR : Nat} {own : Nat -> Nat} (hL : KLayout N FR own) (u i f : Nat) (hi : Lt i N) (hf : Lt f two) :
+    Lt (add (rec i) f) (kcFrm FR u) :=
+  le_trans (succ (add (rec i) f)) (rec N) (kcFrm FR u) (sk_rec_sep i N f zero hi (le_trans (succ f) two four hf decide))
+    (le_trans (rec N) FR (kcFrm FR u) (kl_le hL) (le_add_r FR (mul four u)))
+theorem kc_tab_out {N FR : Nat} {own : Nat -> Nat} (hL : KLayout N FR own) (u i f : Nat) (hi : Lt i N) (hf : Lt f two) :
+    Eq Bit (trInFr (kcFrm FR u) three (add (rec i) f)) no :=
+  @andB_no_left (leb (kcFrm FR u) (add (rec i) f)) (leb (succ (add (rec i) f)) (add (kcFrm FR u) three)) (@bn_leb_false (kcFrm FR u) (add (rec i) f) (kc_tab_lt hL u i f hi hf))
+
+# After the trap save.
+def kcS1 : Nat -> Nat -> MSt -> MSt := fun (FR u : Nat) (st : MSt) => srun (trSave (kcFrm FR u) kcSCR three) st
+theorem kc_sc3 : Le three kcSCR := decide
+theorem kc_s1m (FR u : Nat) (st : MSt) (a : Nat) :
+    Eq Nat (smem (kcS1 FR u st) a) (pick Nat (trInFr (kcFrm FR u) three a) (sregs st (natSub a (kcFrm FR u))) (smem st a)) :=
+  @and_right (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (kcS1 FR u st) j) (sregs st j))
+    (forall (a : Nat), Eq Nat (smem (kcS1 FR u st) a) (pick Nat (trInFr (kcFrm FR u) three a) (sregs st (natSub a (kcFrm FR u))) (smem st a)))
+    (tr_save_spec (kcFrm FR u) kcSCR st three kc_sc3) a
+theorem kc_s1r (FR u : Nat) (st : MSt) (j : Nat) (hj : Not (Eq Nat j kcSCR)) : Eq Nat (sregs (kcS1 FR u st) j) (sregs st j) :=
+  @and_left (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (kcS1 FR u st) j) (sregs st j))
+    (forall (a : Nat), Eq Nat (smem (kcS1 FR u st) a) (pick Nat (trInFr (kcFrm FR u) three a) (sregs st (natSub a (kcFrm FR u))) (smem st a)))
+    (tr_save_spec (kcFrm FR u) kcSCR st three kc_sc3) j hj
+theorem kc_s1 {N FR : Nat} {own : Nat -> Nat} (hL : KLayout N FR own) (u : Nat) (hu : Lt u N) (st : MSt) (a : Nat) (ha : Not (Eq Nat (own a) N)) :
+    Eq Nat (smem (kcS1 FR u st) a) (smem st a) :=
+  @eq_trans Nat (smem (kcS1 FR u st) a) (pick Nat (trInFr (kcFrm FR u) three a) (sregs st (natSub a (kcFrm FR u))) (smem st a)) (smem st a)
+    (kc_s1m FR u st a)
+    (ts_cases (trInFr (kcFrm FR u) three a) (Eq Nat (pick Nat (trInFr (kcFrm FR u) three a) (sregs st (natSub a (kcFrm FR u))) (smem st a)) (smem st a))
+      (fun (e : Eq Bit (trInFr (kcFrm FR u) three a) yes) => ha (kc_fr hL u hu a e) (Eq Nat (pick Nat (trInFr (kcFrm FR u) three a) (sregs st (natSub a (kcFrm FR u))) (smem st a)) (smem st a)))
+      (fun (e : Eq Bit (trInFr (kcFrm FR u) three a) no) => @bn_pick_no Nat (trInFr (kcFrm FR u) three a) (sregs st (natSub a (kcFrm FR u))) (smem st a) e))
+theorem kc_s1t {N FR : Nat} {own : Nat -> Nat} (hL : KLayout N FR own) (u : Nat) (st : MSt) (i f : Nat) (hi : Lt i N) (hf : Lt f two) :
+    Eq Nat (smem (kcS1 FR u st) (add (rec i) f)) (smem st (add (rec i) f)) :=
+  @eq_trans Nat (smem (kcS1 FR u st) (add (rec i) f)) (pick Nat (trInFr (kcFrm FR u) three (add (rec i) f)) (sregs st (natSub (add (rec i) f) (kcFrm FR u))) (smem st (add (rec i) f))) (smem st (add (rec i) f))
+    (kc_s1m FR u st (add (rec i) f)) (@bn_pick_no Nat (trInFr (kcFrm FR u) three (add (rec i) f)) (sregs st (natSub (add (rec i) f) (kcFrm FR u))) (smem st (add (rec i) f)) (kc_tab_out hL u i f hi hf))
+
+# The bounds loads.
+def kbR1 : Nat -> MSt -> Nat -> Nat := fun (u : Nat) (x : MSt) => upd (sregs x) kcSCR (rec u)
+def kbR2 : Nat -> MSt -> Nat -> Nat := fun (u : Nat) (x : MSt) => upd (kbR1 u x) three (smem x (kbR1 u x kcSCR))
+def kbR3 : Nat -> MSt -> Nat -> Nat := fun (u : Nat) (x : MSt) => upd (kbR2 u x) kcSCR (add (rec u) one)
+theorem kc_b_lo (u : Nat) (x : MSt) (j : Nat) (n3 : Not (Eq Nat j three)) (n4 : Not (Eq Nat j four)) (nS : Not (Eq Nat j kcSCR)) :
+    Eq Nat (sregs (srun (kcBounds u) x) j) (sregs x j) :=
+  @eq_trans Nat (sregs (srun (kcBounds u) x) j) (kbR3 u x j) (sregs x j) (sk_read_other (kbR3 u x) four (smem x (kbR3 u x kcSCR)) j n4)
+    (@eq_trans Nat (kbR3 u x j) (kbR2 u x j) (sregs x j) (sk_read_other (kbR2 u x) kcSCR (add (rec u) one) j nS)
+      (@eq_trans Nat (kbR2 u x j) (kbR1 u x j) (sregs x j) (sk_read_other (kbR1 u x) three (smem x (kbR1 u x kcSCR)) j n3)
+        (sk_read_other (sregs x) kcSCR (rec u) j nS)))
+theorem kc_b3 (u : Nat) (x : MSt) : Eq Nat (sregs (srun (kcBounds u) x) three) (smem x (rec u)) := eq_refl (smem x (rec u))
+theorem kc_b4 (u : Nat) (x : MSt) : Eq Nat (sregs (srun (kcBounds u) x) four) (smem x (add (rec u) one)) := eq_refl (smem x (add (rec u) one))
+
+# Lean step_mem_off and step_congr (tenants are Nat, decider beq).
+def kNx : (Nat -> Nat) -> Nat -> Nat -> TsOp -> TsS Nat -> TsS Nat := fun (own : Nat -> Nat) (P u : Nat) (o : TsOp) (s : TsS Nat) => tsNx Nat beq own P yes u o s
+def kRs : (Nat -> Nat) -> Nat -> Nat -> TsOp -> TsS Nat -> Nat := fun (own : Nat -> Nat) (P u : Nat) (o : TsOp) (s : TsS Nat) => fst Nat Nat (tsRes Nat beq own P yes u o s)
+def KMOff : (Nat -> Nat) -> Nat -> Nat -> TsS Nat -> Nat -> TsOp -> Prop := fun (own : Nat -> Nat) (P u : Nat) (s : TsS Nat) (a : Nat) (o : TsOp) =>
+  Eq Nat (tsMem Nat (kNx own P u o s) a) (tsMem Nat s a)
+theorem kc_off (own : Nat -> Nat) (P u : Nat) (s : TsS Nat) (a : Nat) (ha : Not (Eq Nat (own a) u)) : forall (o : TsOp), KMOff own P u s a o :=
+  tsOpInd (KMOff own P u s a)
+    (fun (b : Nat) => bitInd (fun (c : Bit) => Eq Nat (tsMem Nat (fst (TsS Nat) PNN (pick (TsR Nat) c (tsTr Nat (tsTouch Nat beq s u b) (tsMem Nat s b) (pick Nat (tsC Nat s u b) one two)) (tsTr Nat s zero one))) a) (tsMem Nat s a))
+      (eq_refl (tsMem Nat s a)) (eq_refl (tsMem Nat s a)) (beq (own b) u))
+    (fun (b v : Nat) => bitInd (fun (c : Bit) => (Eq Bit c yes -> Eq Nat (own b) u) ->
+        Eq Nat (tsMem Nat (fst (TsS Nat) PNN (pick (TsR Nat) c (tsTr Nat (mkS Nat (tsUpd (tsMem Nat s) b v) (tsC Nat s)) zero one) (tsTr Nat s zero one))) a) (tsMem Nat s a))
+      (fun (k : Eq Bit yes yes -> Eq Nat (own b) u) => sk_read_other (tsMem Nat s) b v a
+        (fun (e : Eq Nat a b) => ha (@eq_subst Nat b a (fun (z : Nat) => Eq Nat (own z) u) (@eq_symm Nat a b e) (k (eq_refl yes)))))
+      (fun (k : Eq Bit no yes -> Eq Nat (own b) u) => eq_refl (tsMem Nat s a)) (beq (own b) u) (beq_sound (own b) u))
+    (fun (i : Nat) => eq_refl (tsMem Nat s a))
+def KCong : (Nat -> Nat) -> Nat -> Nat -> Nat -> TsS Nat -> TsS Nat -> TsOp -> Prop := fun (own : Nat -> Nat) (P u N : Nat) (s s2 : TsS Nat) (o : TsOp) =>
+  And (Eq Nat (kRs own P u o s) (kRs own P u o s2))
+    (forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (tsMem Nat (kNx own P u o s) a) (tsMem Nat (kNx own P u o s2) a))
+theorem kcong_mk (own : Nat -> Nat) (P u N : Nat) (s s2 : TsS Nat) (o : TsOp) (r : Eq Nat (kRs own P u o s) (kRs own P u o s2))
+    (m : forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (tsMem Nat (kNx own P u o s) a) (tsMem Nat (kNx own P u o s2) a)) : KCong own P u N s s2 o :=
+  @and_intro (Eq Nat (kRs own P u o s) (kRs own P u o s2)) (forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (tsMem Nat (kNx own P u o s) a) (tsMem Nat (kNx own P u o s2) a)) r m
+def KAgN : (Nat -> Nat) -> Nat -> TsS Nat -> TsS Nat -> Prop := fun (own : Nat -> Nat) (N : Nat) (s s2 : TsS Nat) =>
+  forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (tsMem Nat s a) (tsMem Nat s2 a)
+def KLdR : TsS Nat -> Nat -> Nat -> Bit -> TsR Nat := fun (s : TsS Nat) (u b : Nat) (c : Bit) => pick (TsR Nat) c (tsTr Nat (tsTouch Nat beq s u b) (tsMem Nat s b) (pick Nat (tsC Nat s u b) one two)) (tsTr Nat s zero one)
+def KStR : TsS Nat -> Nat -> Nat -> Bit -> TsR Nat := fun (s : TsS Nat) (b v : Nat) (c : Bit) => pick (TsR Nat) c (tsTr Nat (mkS Nat (tsUpd (tsMem Nat s) b v) (tsC Nat s)) zero one) (tsTr Nat s zero one)
+def KCB : (Nat -> Nat) -> Nat -> TsR Nat -> TsR Nat -> Prop := fun (own : Nat -> Nat) (N : Nat) (r r2 : TsR Nat) =>
+  And (Eq Nat (fst Nat Nat (snd (TsS Nat) PNN r)) (fst Nat Nat (snd (TsS Nat) PNN r2))) (KAgN own N (fst (TsS Nat) PNN r) (fst (TsS Nat) PNN r2))
+theorem kcb_mk (own : Nat -> Nat) (N : Nat) (r r2 : TsR Nat) (x : Eq Nat (fst Nat Nat (snd (TsS Nat) PNN r)) (fst Nat Nat (snd (TsS Nat) PNN r2)))
+    (m : KAgN own N (fst (TsS Nat) PNN r) (fst (TsS Nat) PNN r2)) : KCB own N r r2 :=
+  @and_intro (Eq Nat (fst Nat Nat (snd (TsS Nat) PNN r)) (fst Nat Nat (snd (TsS Nat) PNN r2))) (KAgN own N (fst (TsS Nat) PNN r) (fst (TsS Nat) PNN r2)) x m
+theorem kc_congr (own : Nat -> Nat) (P u N : Nat) (hu : Not (Eq Nat u N)) (s s2 : TsS Nat) (h : KAgN own N s s2) : forall (o : TsOp), KCong own P u N s s2 o :=
+  have hu2 : forall (a : Nat), Eq Nat (own a) u -> Eq Nat (tsMem Nat s a) (tsMem Nat s2 a) :=
+    fun (a : Nat) (e : Eq Nat (own a) u) => h a (fun (e2 : Eq Nat (own a) N) => hu (@eq_trans Nat u (own a) N (@eq_symm Nat (own a) u e) e2));
+  tsOpInd (KCong own P u N s s2)
+    (fun (b : Nat) => bitInd (fun (c : Bit) => (Eq Bit c yes -> Eq Nat (own b) u) -> KCB own N (KLdR s u b c) (KLdR s2 u b c))
+      (fun (k : Eq Bit yes yes -> Eq Nat (own b) u) => kcb_mk own N (KLdR s u b yes) (KLdR s2 u b yes) (hu2 b (k (eq_refl yes))) h)
+      (fun (k : Eq Bit no yes -> Eq Nat (own b) u) => kcb_mk own N (KLdR s u b no) (KLdR s2 u b no) (eq_refl zero) h)
+      (beq (own b) u) (beq_sound (own b) u))
+    (fun (b v : Nat) => bitInd (fun (c : Bit) => KCB own N (KStR s b v c) (KStR s2 b v c))
+      (kcb_mk own N (KStR s b v yes) (KStR s2 b v yes) (eq_refl zero)
+        (fun (a : Nat) (ha : Not (Eq Nat (own a) N)) => @eq_congr Nat Nat (tsMem Nat s a) (tsMem Nat s2 a) (fun (z : Nat) => pick Nat (beq b a) v z) (h a ha)))
+      (kcb_mk own N (KStR s b v no) (KStR s2 b v no) (eq_refl zero) h)
+      (beq (own b) u))
+    (fun (i : Nat) => kcong_mk own P u N s s2 (tsCall i)
+      (bitInd (fun (c : Bit) => (Eq Bit c yes -> Eq Nat (own i) u) -> Eq Nat (pick Nat c (tsMem Nat s i) zero) (pick Nat c (tsMem Nat s2 i) zero))
+        (fun (k : Eq Bit yes yes -> Eq Nat (own i) u) => hu2 i (k (eq_refl yes)))
+        (fun (k : Eq Bit no yes -> Eq Nat (own i) u) => eq_refl zero)
+        (beq (own i) u) (beq_sound (own i) u))
+      h)
+
+# Lean kcall_step: one syscall, exactly.
+def KStepP : Nat -> Nat -> (Nat -> Nat) -> Nat -> Nat -> TsOp -> TsS Nat -> MSt -> MSt -> Prop :=
+  fun (N FR : Nat) (own : Nat -> Nat) (P u : Nat) (o : TsOp) (s : TsS Nat) (st st2 : MSt) =>
+    And (Eval (kcall FR u) st st2 (kcost o (beq (own (scOpAddr o)) u)))
+      (And (KRel N own (kNx own P u o s) st2) (And (Eq Nat (sregs st2 scRES) (kRs own P u o s))
+        (And (KInv N own st2) (forall (j : Nat), Lt j three -> Eq Nat (sregs st2 j) (sregs st j)))))
+def KStepG : Nat -> Nat -> (Nat -> Nat) -> Nat -> Nat -> TsOp -> TsS Nat -> MSt -> Prop :=
+  fun (N FR : Nat) (own : Nat -> Nat) (P u : Nat) (o : TsOp) (s : TsS Nat) (st : MSt) => Ex MSt (KStepP N FR own P u o s st)
+theorem kc_pack (N FR : Nat) (own : Nat -> Nat) (P u : Nat) (o : TsOp) (s : TsS Nat) (st st2 : MSt)
+    (e : Eval (kcall FR u) st st2 (kcost o (beq (own (scOpAddr o)) u))) (r : KRel N own (kNx own P u o s) st2)
+    (x : Eq Nat (sregs st2 scRES) (kRs own P u o s)) (i : KInv N own st2) (g : forall (j : Nat), Lt j three -> Eq Nat (sregs st2 j) (sregs st j)) :
+    KStepG N FR own P u o s st :=
+  @ex_intro MSt (KStepP N FR own P u o s st) st2
+    (@and_intro (Eval (kcall FR u) st st2 (kcost o (beq (own (scOpAddr o)) u))) (And (KRel N own (kNx own P u o s) st2) (And (Eq Nat (sregs st2 scRES) (kRs own P u o s))
+        (And (KInv N own st2) (forall (j : Nat), Lt j three -> Eq Nat (sregs st2 j) (sregs st j))))) e
+      (@and_intro (KRel N own (kNx own P u o s) st2) (And (Eq Nat (sregs st2 scRES) (kRs own P u o s)) (And (KInv N own st2) (forall (j : Nat), Lt j three -> Eq Nat (sregs st2 j) (sregs st j)))) r
+        (@and_intro (Eq Nat (sregs st2 scRES) (kRs own P u o s)) (And (KInv N own st2) (forall (j : Nat), Lt j three -> Eq Nat (sregs st2 j) (sregs st j))) x
+          (@and_intro (KInv N own st2) (forall (j : Nat), Lt j three -> Eq Nat (sregs st2 j) (sregs st j)) i g))))
+theorem kc_hyp (own : Nat -> Nat) (u : Nat) (o : TsOp) (st : MSt) (hown : ScOwnR Nat own u st)
+    (h0 : Eq Nat (sregs st zero) (scOpCode o)) (h1 : Eq Nat (sregs st one) (scOpAddr o)) (h2 : Eq Nat (sregs st two) (scOpVal o)) :
+    ScHyp Nat own u o (mkS Nat (smem st) (fun (v b : Nat) => no)) st :=
+  @and_intro (ScOwnR Nat own u st) (And (Eq Nat (sregs st zero) (scOpCode o)) (And (Eq Nat (sregs st one) (scOpAddr o)) (And (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (smem st))))) hown
+    (@and_intro (Eq Nat (sregs st zero) (scOpCode o)) (And (Eq Nat (sregs st one) (scOpAddr o)) (And (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (smem st)))) h0
+      (@and_intro (Eq Nat (sregs st one) (scOpAddr o)) (And (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (smem st))) h1
+        (@and_intro (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (smem st)) h2 (eq_refl (smem st)))))
+theorem kc_iff_tr (A : Prop) (x b b2 l l2 : Nat) (eb : Eq Nat b2 b) (el : Eq Nat l2 l) (h : Iff A (ScBounds b x l)) : Iff A (ScBounds b2 x l2) :=
+  @eq_subst Nat l l2 (fun (z : Nat) => Iff A (ScBounds b2 x z)) (@eq_symm Nat l2 l el)
+    (@eq_subst Nat b b2 (fun (z : Nat) => Iff A (ScBounds z x l)) (@eq_symm Nat b2 b eb) h)
+def kcS2 : Nat -> Nat -> MSt -> MSt := fun (FR u : Nat) (st : MSt) => srun (kcBounds u) (kcS1 FR u st)
+def kcSp : Nat -> Nat -> MSt -> TsS Nat := fun (FR u : Nat) (st : MSt) => mkS Nat (smem (kcS2 FR u st)) (fun (v b : Nat) => no)
+theorem kc_rlo (FR u : Nat) (st : MSt) (j : Nat) (hj : Lt j three) : Eq Nat (sregs (kcS2 FR u st) j) (sregs st j) :=
+  @eq_trans Nat (sregs (kcS2 FR u st) j) (sregs (kcS1 FR u st) j) (sregs st j)
+    (kc_b_lo u (kcS1 FR u st) j (tr_lt_le_ne j three three hj decide) (tr_lt_le_ne j three four hj decide) (tr_lt_le_ne j three kcSCR hj kc_sc3))
+    (kc_s1r FR u st j (tr_lt_le_ne j three kcSCR hj kc_sc3))
+def kcS4 : Nat -> Nat -> MSt -> MSt := fun (FR u : Nat) (st3 : MSt) => srun (trRestore (kcFrm FR u) kcSCR three) st3
+theorem kc_m4 (FR u : Nat) (st3 : MSt) (a : Nat) : Eq Nat (smem (kcS4 FR u st3) a) (smem st3 a) :=
+  @eq_congr (Nat -> Nat) Nat (smem (kcS4 FR u st3)) (smem st3) (fun (q : Nat -> Nat) => q a)
+    (@and_right (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (kcS4 FR u st3) j) (pick Nat (leb (succ j) three) (smem st3 (add (kcFrm FR u) j)) (sregs st3 j)))
+      (Eq (Nat -> Nat) (smem (kcS4 FR u st3)) (smem st3)) (tr_restore_spec (kcFrm FR u) kcSCR st3 three kc_sc3))
+theorem kc_r4 (FR u : Nat) (st3 : MSt) : Eq Nat (sregs (kcS4 FR u st3) scRES) (sregs st3 scRES) :=
+  @and_left (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (kcS4 FR u st3) j) (pick Nat (leb (succ j) three) (smem st3 (add (kcFrm FR u) j)) (sregs st3 j)))
+    (Eq (Nat -> Nat) (smem (kcS4 FR u st3)) (smem st3)) (tr_restore_spec (kcFrm FR u) kcSCR st3 three kc_sc3) scRES (sk_lt_ne scRES kcSCR decide)
+# A kernel-owned word is untouched by the syscall: back to the pre-trap value.
+theorem kc_kw (N FR P : Nat) (own : Nat -> Nat) (u : Nat) (huN : Not (Eq Nat u N)) (o : TsOp) (st st3 : MSt)
+    (m : Eq Heap (smem st3) (tsMem Nat (kNx own P u o (kcSp FR u st)))) (a : Nat) (ha : Eq Nat (own a) N) :
+    Eq Nat (smem (kcS4 FR u st3) a) (smem (kcS1 FR u st) a) :=
+  @eq_trans Nat (smem (kcS4 FR u st3) a) (smem st3 a) (smem (kcS1 FR u st) a) (kc_m4 FR u st3 a)
+    (@eq_trans Nat (smem st3 a) (tsMem Nat (kNx own P u o (kcSp FR u st)) a) (smem (kcS1 FR u st) a)
+      (@eq_congr Heap Nat (smem st3) (tsMem Nat (kNx own P u o (kcSp FR u st))) (fun (q : Heap) => q a) m)
+      (kc_off own P u (kcSp FR u st) a (fun (e : Eq Nat (own a) u) => huN (@eq_trans Nat u (own a) N (@eq_symm Nat (own a) u e) ha)) o))
+theorem kc_fin (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u : Nat) (hu : Lt u N) (o : TsOp) (s : TsS Nat) (st : MSt)
+    (hI : KInv N own st) (st3 : MSt) (ev : Eval scDispatch (kcS2 FR u st) st3 (kdcost o (beq (own (scOpAddr o)) u)))
+    (m : Eq Heap (smem st3) (tsMem Nat (kNx own P u o (kcSp FR u st)))) (x : Eq Nat (sregs st3 scRES) (kRs own P u o (kcSp FR u st)))
+    (cg : KCong own P u N s (kcSp FR u st) o) : KStepG N FR own P u o s st :=
+  have huN : Not (Eq Nat u N) := sk_lt_ne u N hu;
+  cg (KStepG N FR own P u o s st)
+    (fun (cr : Eq Nat (kRs own P u o s) (kRs own P u o (kcSp FR u st)))
+         (cm : forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (tsMem Nat (kNx own P u o s) a) (tsMem Nat (kNx own P u o (kcSp FR u st)) a)) =>
+      kc_pack N FR own P u o s st (kcS4 FR u st3)
+        (@eval_seq (sseq (sseq (trSave (kcFrm FR u) kcSCR three) (kcBounds u)) scDispatch) (trRestore (kcFrm FR u) kcSCR three) st st3 (kcS4 FR u st3)
+          (costAdd (costAdd (scost (trSave (kcFrm FR u) kcSCR three)) (scost (kcBounds u))) (kdcost o (beq (own (scOpAddr o)) u))) (scost (trRestore (kcFrm FR u) kcSCR three))
+          (@eval_seq (sseq (trSave (kcFrm FR u) kcSCR three) (kcBounds u)) scDispatch st (kcS2 FR u st) st3
+            (costAdd (scost (trSave (kcFrm FR u) kcSCR three)) (scost (kcBounds u))) (kdcost o (beq (own (scOpAddr o)) u))
+            (@eval_seq (trSave (kcFrm FR u) kcSCR three) (kcBounds u) st (kcS1 FR u st) (kcS2 FR u st) (scost (trSave (kcFrm FR u) kcSCR three)) (scost (kcBounds u))
+              (straight_eval (trSave (kcFrm FR u) kcSCR three) (tr_save_straight (kcFrm FR u) kcSCR three) st)
+              (straight_eval (kcBounds u) (eq_refl yes) (kcS1 FR u st)))
+            ev)
+          (straight_eval (trRestore (kcFrm FR u) kcSCR three) (tr_restore_straight (kcFrm FR u) kcSCR three) st3))
+        (fun (a : Nat) (ha : Not (Eq Nat (own a) N)) =>
+          @eq_trans Nat (smem (kcS4 FR u st3) a) (smem st3 a) (tsMem Nat (kNx own P u o s) a) (kc_m4 FR u st3 a)
+            (@eq_trans Nat (smem st3 a) (tsMem Nat (kNx own P u o (kcSp FR u st)) a) (tsMem Nat (kNx own P u o s) a)
+              (@eq_congr Heap Nat (smem st3) (tsMem Nat (kNx own P u o (kcSp FR u st))) (fun (q : Heap) => q a) m)
+              (@eq_symm Nat (tsMem Nat (kNx own P u o s) a) (tsMem Nat (kNx own P u o (kcSp FR u st)) a) (cm a ha))))
+        (@eq_trans Nat (sregs (kcS4 FR u st3) scRES) (sregs st3 scRES) (kRs own P u o s) (kc_r4 FR u st3)
+          (@eq_trans Nat (sregs st3 scRES) (kRs own P u o (kcSp FR u st)) (kRs own P u o s) x (@eq_symm Nat (kRs own P u o s) (kRs own P u o (kcSp FR u st)) cr)))
+        (fun (i : Nat) (hi : Lt i N) (a : Nat) =>
+          kc_iff_tr (Eq Nat (own a) i) a (smem st (rec i)) (smem (kcS4 FR u st3) (rec i)) (smem st (add (rec i) one)) (smem (kcS4 FR u st3) (add (rec i) one))
+            (@eq_trans Nat (smem (kcS4 FR u st3) (rec i)) (smem (kcS1 FR u st) (rec i)) (smem st (rec i))
+              (kc_kw N FR P own u huN o st st3 m (rec i) (kl_r0 hL i hi)) (kc_s1t hL u st i zero hi decide))
+            (@eq_trans Nat (smem (kcS4 FR u st3) (add (rec i) one)) (smem (kcS1 FR u st) (add (rec i) one)) (smem st (add (rec i) one))
+              (kc_kw N FR P own u huN o st st3 m (add (rec i) one) (kl_r1 hL i hi)) (kc_s1t hL u st i one hi decide))
+            (hI i hi a))
+        (fun (j : Nat) (hj : Lt j three) =>
+          @eq_trans Nat (sregs (kcS4 FR u st3) j) (smem st3 (add (kcFrm FR u) j)) (sregs st j)
+            (tr_restore_reg (kcFrm FR u) kcSCR st3 three kc_sc3 j hj)
+            (@eq_trans Nat (smem st3 (add (kcFrm FR u) j)) (smem (kcS4 FR u st3) (add (kcFrm FR u) j)) (sregs st j)
+              (@eq_symm Nat (smem (kcS4 FR u st3) (add (kcFrm FR u) j)) (smem st3 (add (kcFrm FR u) j)) (kc_m4 FR u st3 (add (kcFrm FR u) j)))
+              (@eq_trans Nat (smem (kcS4 FR u st3) (add (kcFrm FR u) j)) (smem (kcS1 FR u st) (add (kcFrm FR u) j)) (sregs st j)
+                (kc_kw N FR P own u huN o st st3 m (add (kcFrm FR u) j) (kl_fr hL u hu j hj))
+                (tr_save_frame (kcFrm FR u) kcSCR st three kc_sc3 j hj)))))
+theorem kc_step (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u : Nat) (hu : Lt u N)
+    (o : TsOp) (s : TsS Nat) (st : MSt) (hI : KInv N own st) (hR : KRel N own s st)
+    (h0 : Eq Nat (sregs st zero) (scOpCode o)) (h1 : Eq Nat (sregs st one) (scOpAddr o)) (h2 : Eq Nat (sregs st two) (scOpVal o)) :
+    KStepG N FR own P u o s st :=
+  have huN : Not (Eq Nat u N) := sk_lt_ne u N hu;
+  have hown : ScOwnR Nat own u (kcS2 FR u st) := fun (x : Nat) =>
+    kc_iff_tr (Eq Nat (own x) u) x (smem st (rec u)) (sregs (kcS2 FR u st) three) (smem st (add (rec u) one)) (sregs (kcS2 FR u st) four)
+      (kc_s1t hL u st u zero hu decide) (kc_s1t hL u st u one hu decide) (hI u hu x);
+  have hyp : ScHyp Nat own u o (kcSp FR u st) (kcS2 FR u st) := kc_hyp own u o (kcS2 FR u st) hown
+    (@eq_trans Nat (sregs (kcS2 FR u st) zero) (sregs st zero) (scOpCode o) (kc_rlo FR u st zero decide) h0)
+    (@eq_trans Nat (sregs (kcS2 FR u st) one) (sregs st one) (scOpAddr o) (kc_rlo FR u st one decide) h1)
+    (@eq_trans Nat (sregs (kcS2 FR u st) two) (sregs st two) (scOpVal o) (kc_rlo FR u st two decide) h2);
+  have hss : KAgN own N s (kcSp FR u st) := fun (a : Nat) (ha : Not (Eq Nat (own a) N)) =>
+    @eq_trans Nat (tsMem Nat s a) (smem st a) (smem (kcS1 FR u st) a) (@eq_symm Nat (smem st a) (tsMem Nat s a) (hR a ha))
+      (@eq_symm Nat (smem (kcS1 FR u st) a) (smem st a) (kc_s1 hL u hu st a ha));
+  have cg : KCong own P u N s (kcSp FR u st) o := kc_congr own P u N huN s (kcSp FR u st) hss o;
+  kd_exact Nat beq own P u beq_sound beq_refl o (kcSp FR u st) (kcS2 FR u st) hyp (KStepG N FR own P u o s st)
+    (fun (st3 : MSt) (pr : And (Eval scDispatch (kcS2 FR u st) st3 (kdcost o (beq (own (scOpAddr o)) u))) (KdPost Nat (kcS2 FR u st) st3 (tsStep Nat beq own P yes u o (kcSp FR u st)))) =>
+      pr (KStepG N FR own P u o s st)
+        (fun (ev : Eval scDispatch (kcS2 FR u st) st3 (kdcost o (beq (own (scOpAddr o)) u))) (post : KdPost Nat (kcS2 FR u st) st3 (tsStep Nat beq own P yes u o (kcSp FR u st))) =>
+          post (KStepG N FR own P u o s st)
+            (fun (m : Eq Heap (smem st3) (tsMem Nat (kNx own P u o (kcSp FR u st))))
+                 (rest : And (Eq Nat (sregs st3 scRES) (kRs own P u o (kcSp FR u st))) (KcKeep (kcS2 FR u st) st3)) =>
+              rest (KStepG N FR own P u o s st)
+                (fun (x : Eq Nat (sregs st3 scRES) (kRs own P u o (kcSp FR u st))) (keep : KcKeep (kcS2 FR u st) st3) =>
+                  kc_fin N FR P own hL u hu o s st hI st3 ev m x cg))))
+
+# Whole-kernel runs on the ISA image (Lean KOnly, Run, obsK, Users).
+def KEv : Type := TsEv Nat
+def KOb : Type := Prod Nat Cost
+def KSteps : Stmt -> MSt -> MSt -> Cost -> Prop := fun (code : Stmt) (st st2 : MSt) (c : Cost) =>
+  Steps (compile code) (ofNat zero) st (ofNat (ilen (compile code))) st2 c
+def KOnly : Nat -> (Nat -> Nat) -> MSt -> MSt -> Prop := fun (N : Nat) (own : Nat -> Nat) (st st2 : MSt) =>
+  And (forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (smem st2 a) (smem st a))
+    (forall (i : Nat), Lt i N -> And (Eq Nat (smem st2 (rec i)) (smem st (rec i))) (Eq Nat (smem st2 (add (rec i) one)) (smem st (add (rec i) one))))
+def kOne : Nat -> Nat -> Nat -> Cost -> List KOb := fun (v u x : Nat) (c : Cost) =>
+  pick (List KOb) (beq v u) (consL KOb (pair Nat Cost x c) (nilL KOb)) (nilL KOb)
+def KRunC : Type := List KEv -> MSt -> List KOb -> Prop
+def KNilC : (List KEv -> MSt -> List KOb -> Prop) -> Prop := fun (C : List KEv -> MSt -> List KOb -> Prop) => forall (st : MSt), C (nilL KEv) st (nilL KOb)
+def KSysC : Nat -> Nat -> (List KEv -> MSt -> List KOb -> Prop) -> Prop := fun (FR u : Nat) (C : List KEv -> MSt -> List KOb -> Prop) =>
+  forall (v : Nat) (o : TsOp) (t : List KEv) (st st2 : MSt) (c : Cost) (L : List KOb),
+    KSteps (kcall FR v) (karm o st) st2 c -> C t st2 L -> C (consL KEv (pair Nat TsOp v o) t) st (append KOb (kOne v u (sregs st2 scRES) c) L)
+def KKevC : Nat -> (Nat -> Nat) -> (List KEv -> MSt -> List KOb -> Prop) -> Prop := fun (N : Nat) (own : Nat -> Nat) (C : List KEv -> MSt -> List KOb -> Prop) =>
+  forall (t : List KEv) (st st2 : MSt) (L : List KOb) (code : Stmt) (c : Cost), KSteps code st st2 c -> KOnly N own st st2 -> C t st2 L -> C t st L
+def KRun : Nat -> Nat -> (Nat -> Nat) -> Nat -> List KEv -> MSt -> List KOb -> Prop :=
+  fun (N FR : Nat) (own : Nat -> Nat) (u : Nat) (t : List KEv) (st : MSt) (L : List KOb) =>
+    forall (C : List KEv -> MSt -> List KOb -> Prop), KNilC C -> KSysC FR u C -> KKevC N own C -> C t st L
+theorem kr_nil (N FR : Nat) (own : Nat -> Nat) (u : Nat) (st : MSt) : KRun N FR own u (nilL KEv) st (nilL KOb) :=
+  fun (C : List KEv -> MSt -> List KOb -> Prop) (hn : KNilC C) (hs : KSysC FR u C) (hk : KKevC N own C) => hn st
+theorem kr_sys (N FR : Nat) (own : Nat -> Nat) (u v : Nat) (o : TsOp) (t : List KEv) (st st2 : MSt) (c : Cost) (L : List KOb)
+    (h : KSteps (kcall FR v) (karm o st) st2 c) (r : KRun N FR own u t st2 L) :
+    KRun N FR own u (consL KEv (pair Nat TsOp v o) t) st (append KOb (kOne v u (sregs st2 scRES) c) L) :=
+  fun (C : List KEv -> MSt -> List KOb -> Prop) (hn : KNilC C) (hs : KSysC FR u C) (hk : KKevC N own C) => hs v o t st st2 c L h (r C hn hs hk)
+theorem kr_kev (N FR : Nat) (own : Nat -> Nat) (u : Nat) (t : List KEv) (st st2 : MSt) (L : List KOb) (code : Stmt) (c : Cost)
+    (h : KSteps code st st2 c) (k : KOnly N own st st2) (r : KRun N FR own u t st2 L) : KRun N FR own u t st L :=
+  fun (C : List KEv -> MSt -> List KOb -> Prop) (hn : KNilC C) (hs : KSysC FR u C) (hk : KKevC N own C) => hk t st st2 L code c h k (r C hn hs hk)
+
+def obsK : (Nat -> Nat) -> Nat -> Nat -> List KEv -> TsS Nat -> List KOb := fun (own : Nat -> Nat) (P u : Nat) (t : List KEv) =>
+  lrec KEv (fun (l : List KEv) => TsS Nat -> List KOb) (fun (s : TsS Nat) => nilL KOb)
+    (fun (p : KEv) (xs : List KEv) (r : TsS Nat -> List KOb) (s : TsS Nat) =>
+      append KOb (kOne (fst Nat TsOp p) u (kRs own P (fst Nat TsOp p) (snd Nat TsOp p) s) (kcost (snd Nat TsOp p) (beq (own (scOpAddr (snd Nat TsOp p))) (fst Nat TsOp p))))
+        (r (kNx own P (fst Nat TsOp p) (snd Nat TsOp p) s)))
+    t
+def KUsers : Nat -> List KEv -> Prop := fun (N : Nat) (t : List KEv) =>
+  lrec KEv (fun (l : List KEv) => Prop) Truth (fun (p : KEv) (xs : List KEv) (r : Prop) => And (Lt (fst Nat TsOp p) N) r) t
+
+theorem kc_app (v u x x2 : Nat) (c c2 : Cost) (L L2 : List KOb) (ex : Eq Nat x x2) (ec : Eq Cost c c2) (eL : Eq (List KOb) L L2) :
+    Eq (List KOb) (append KOb (kOne v u x c) L) (append KOb (kOne v u x2 c2) L2) :=
+  @eq_subst (List KOb) L L2 (fun (z : List KOb) => Eq (List KOb) (append KOb (kOne v u x c) L) (append KOb (kOne v u x2 c2) z)) eL
+    (@eq_subst Cost c c2 (fun (z : Cost) => Eq (List KOb) (append KOb (kOne v u x c) L) (append KOb (kOne v u x2 z) L)) ec
+      (@eq_subst Nat x x2 (fun (z : Nat) => Eq (List KOb) (append KOb (kOne v u x c) L) (append KOb (kOne v u z c) L)) ex (eq_refl (append KOb (kOne v u x c) L))))
+
+# Lean run_obs: every kernel run computes exactly the spec observations.
+def KRO : Nat -> (Nat -> Nat) -> Nat -> Nat -> List KEv -> MSt -> List KOb -> Prop := fun (N : Nat) (own : Nat -> Nat) (P u : Nat) (t : List KEv) (st : MSt) (L : List KOb) =>
+  forall (s : TsS Nat), KUsers N t -> KInv N own st -> KRel N own s st -> Eq (List KOb) L (obsK own P u t s)
+theorem kc_kev_inv (N : Nat) (own : Nat -> Nat) (st st2 : MSt) (k : KOnly N own st st2) (hI : KInv N own st) : KInv N own st2 :=
+  k (KInv N own st2) (fun (k1 : forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (smem st2 a) (smem st a))
+      (k2 : forall (i : Nat), Lt i N -> And (Eq Nat (smem st2 (rec i)) (smem st (rec i))) (Eq Nat (smem st2 (add (rec i) one)) (smem st (add (rec i) one)))) (i : Nat) (hi : Lt i N) (a : Nat) =>
+    k2 i hi (Iff (Eq Nat (own a) i) (ScBounds (smem st2 (rec i)) a (smem st2 (add (rec i) one))))
+      (fun (e0 : Eq Nat (smem st2 (rec i)) (smem st (rec i))) (e1 : Eq Nat (smem st2 (add (rec i) one)) (smem st (add (rec i) one))) =>
+        kc_iff_tr (Eq Nat (own a) i) a (smem st (rec i)) (smem st2 (rec i)) (smem st (add (rec i) one)) (smem st2 (add (rec i) one)) e0 e1 (hI i hi a)))
+theorem kc_kev_rel (N : Nat) (own : Nat -> Nat) (s : TsS Nat) (st st2 : MSt) (k : KOnly N own st st2) (hR : KRel N own s st) : KRel N own s st2 :=
+  fun (a : Nat) (ha : Not (Eq Nat (own a) N)) =>
+    @eq_trans Nat (smem st2 a) (smem st a) (tsMem Nat s a)
+      (@and_left (forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (smem st2 a) (smem st a))
+        (forall (i : Nat), Lt i N -> And (Eq Nat (smem st2 (rec i)) (smem st (rec i))) (Eq Nat (smem st2 (add (rec i) one)) (smem st (add (rec i) one)))) k a ha)
+      (hR a ha)
+theorem kc_run_sys (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u v : Nat) (o : TsOp) (t : List KEv) (st st2 : MSt) (c : Cost) (L : List KOb)
+    (hs : KSteps (kcall FR v) (karm o st) st2 c) (ih : KRO N own P u t st2 L) : KRO N own P u (consL KEv (pair Nat TsOp v o) t) st (append KOb (kOne v u (sregs st2 scRES) c) L) :=
+  fun (s : TsS Nat) (hU : And (Lt v N) (KUsers N t)) (hI : KInv N own st) (hR : KRel N own s st) =>
+    kc_step N FR P own hL v (@and_left (Lt v N) (KUsers N t) hU) o s (karm o st) hI hR (eq_refl (scOpCode o)) (eq_refl (scOpAddr o)) (eq_refl (scOpVal o))
+      (Eq (List KOb) (append KOb (kOne v u (sregs st2 scRES) c) L) (obsK own P u (consL KEv (pair Nat TsOp v o) t) s))
+      (fun (st3 : MSt) (q : KStepP N FR own P v o s (karm o st) st3) =>
+        q (Eq (List KOb) (append KOb (kOne v u (sregs st2 scRES) c) L) (obsK own P u (consL KEv (pair Nat TsOp v o) t) s))
+          (fun (ev : Eval (kcall FR v) (karm o st) st3 (kcost o (beq (own (scOpAddr o)) v)))
+               (q2 : And (KRel N own (kNx own P v o s) st3) (And (Eq Nat (sregs st3 scRES) (kRs own P v o s)) (And (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j))))) =>
+            q2 (Eq (List KOb) (append KOb (kOne v u (sregs st2 scRES) c) L) (obsK own P u (consL KEv (pair Nat TsOp v o) t) s))
+              (fun (rel : KRel N own (kNx own P v o s) st3) (q3 : And (Eq Nat (sregs st3 scRES) (kRs own P v o s)) (And (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j)))) =>
+                q3 (Eq (List KOb) (append KOb (kOne v u (sregs st2 scRES) c) L) (obsK own P u (consL KEv (pair Nat TsOp v o) t) s))
+                  (fun (xr : Eq Nat (sregs st3 scRES) (kRs own P v o s)) (q4 : And (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j))) =>
+                    @steps_det (compile (kcall FR v)) (ofNat zero) (ofNat (ilen (compile (kcall FR v)))) (karm o st) st2 st3 c (kcost o (beq (own (scOpAddr o)) v)) (fetch_end (compile (kcall FR v))) hs (compile_run ev)
+                      (Eq (List KOb) (append KOb (kOne v u (sregs st2 scRES) c) L) (obsK own P u (consL KEv (pair Nat TsOp v o) t) s))
+                      (fun (e1 : Eq MSt st2 st3) (e2 : Eq Cost c (kcost o (beq (own (scOpAddr o)) v))) =>
+                        @eq_subst MSt st3 st2 (fun (z : MSt) => KRO N own P u t z L -> Eq (List KOb) (append KOb (kOne v u (sregs z scRES) c) L) (obsK own P u (consL KEv (pair Nat TsOp v o) t) s))
+                          (@eq_symm MSt st2 st3 e1)
+                          (fun (ih3 : KRO N own P u t st3 L) =>
+                            kc_app v u (sregs st3 scRES) (kRs own P v o s) c (kcost o (beq (own (scOpAddr o)) v)) L (obsK own P u t (kNx own P v o s)) xr e2
+                              (ih3 (kNx own P v o s) (@and_right (Lt v N) (KUsers N t) hU)
+                                (@and_left (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j)) q4) rel))
+                          ih)))))
+theorem run_obs (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u : Nat) (t : List KEv) (st : MSt) (L : List KOb)
+    (hr : KRun N FR own u t st L) : KRO N own P u t st L :=
+  hr (KRO N own P u)
+    (fun (st : MSt) (s : TsS Nat) (hU : Truth) (hI : KInv N own st) (hR : KRel N own s st) => eq_refl (nilL KOb))
+    (kc_run_sys N FR P own hL u)
+    (fun (t : List KEv) (st st2 : MSt) (L : List KOb) (code : Stmt) (c : Cost) (h : KSteps code st st2 c) (k : KOnly N own st st2) (ih : KRO N own P u t st2 L)
+         (s : TsS Nat) (hU : KUsers N t) (hI : KInv N own st) (hR : KRel N own s st) =>
+      ih s hU (kc_kev_inv N own st st2 k hI) (kc_kev_rel N own s st st2 k hR))
