@@ -233,8 +233,8 @@ submitted witness or establish general Lean equivalence.
 
 Church encodings cannot compute decision procedures whose result lives in
 the encoded type itself (equality on Church `Nat` drops a universe level).
-The term kernel therefore admits a minimal family of non-indexed,
-non-parameterized inductive types. Surface syntax, all at top level with an
+The term kernel therefore admits native inductive types (parameterized and
+indexed extensions below). Surface syntax, all at top level with an
 empty context and committed immediately:
 
 ```
@@ -447,8 +447,31 @@ removing the statement conversion accepts excluded middle as
 quotient iota breaks `funext`, and removing sound's own bit drops its
 report.
 
-Open (Lean parity): mutual, nested and indexed native inductives and
-structure eta are not implemented (see the v1 limits above).
+Open (Lean parity): mutual and nested native inductives and structure
+eta are not implemented.
+
+### Indexed families
+
+`def I : forall (A1 : Type) ... (An : Type) (i1 : D1) ... (im : Dm), Type := %type`
+declares a family with n <= 8 Type parameters followed by m <= 4 indices.
+Each index domain is closed or a first-order term over the parameters and
+earlier indices (variables, globals, constructors, applications). Sorts,
+proofs, lambdas and mentions of I are rejected. A constructor's result is
+`I A1..An t1..tm`: the parameters must be exactly the bound parameters, and
+each ti passes the same first-order index check. Recursive fields
+`I A1..An u1..um` may use any indices.
+
+The recursor motive binds m indices then the major, and the count must equal
+the declared m. Each minor's hypothesis for a recursive field and its target
+use the indices from the field type and the constructor result. The major
+binds the indices, then x. Iota on `rec .. t1..tm (c A.. fields)` builds the
+hypothesis `rec .. u1'..um' r` where the field's index terms are instantiated
+with the constructor arguments by sequential beta, outermost first. Vec, Fin,
+EqT (symmetry by recursion), Le and a two-index Walk check, including
+stuck-major steps. `--eval` reduces indexed recursors. Tests:
+`scripts/test-native-inductive.py` (accept, reject, mutants for kept major
+indices, substitution order, missing index remap, unchecked result
+parameters and missing lambda rejection).
 
 
 ## Baseline rewriting

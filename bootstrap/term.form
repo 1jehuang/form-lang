@@ -1379,6 +1379,7 @@ if sub == 0 goto lazy_major_no
 p = [a + 1]
 q = [p] + 2
 q = q + [p + 2]
+q = q + [p + 3]
 if sub < q goto lazy_major_no
 # Only for a major that is one unfolding from a constructor (its value
 # is lambdas over a constructor application, like x1, or a partial
@@ -1440,6 +1441,7 @@ if [p] != 9 goto lazy_major_peek_other
 if b != 0 goto lazy_major_peek_other
 p = [p + 1]
 b = [p + 2]
+b = b + [p + 3]
 p = [p] + 2
 p = p + b
 if a >= p goto lazy_major_peek_other
@@ -1904,7 +1906,10 @@ goto rewrite
 memo_major:
 p = [p + 1]
 if [p + 2] == 0 goto memo_children
-if q != [p] + [p + 2] + 2 goto memo_children
+[9991] = [p] + [p + 2]
+[9991] = [9991] + [p + 3]
+[9991] = [9991] + 2
+if q != [9991] goto memo_children
 p = [node + 2]
 if [p + 5] != 1048576 goto memo_children
 if k >= 2499980 goto exhausted
@@ -2020,6 +2025,8 @@ if p == 14 goto projected_left
 if p == 15 goto projected_right
 if p == 16 goto iota_acc
 if p == 17 goto iota_hyp
+if p == 18 goto iota_index_substituted
+if p == 19 goto iota_index_applied
 if p == 21 goto native_value
 if p == 23 goto recursor_value
 if p == 24 goto global_typed
@@ -2412,6 +2419,7 @@ if tag == 12 goto cv_ret
 p = [b + 1]
 p = [p + 1]
 sub = [p] + [p + 2]
+sub = sub + [p + 3]
 sub = sub + 2
 if [b + 3] > sub goto eval_failed
 if [b + 3] != sub goto cv_ret
@@ -2437,6 +2445,7 @@ if [b + 3] != sub goto eval_failed
 if [p] > 16 goto eval_failed
 # Minor for constructor index j sits nctors - j cells after the major.
 sub = [q] - [p + 2]
+sub = sub + [q + 3]
 lift = [node + 2]
 cv_minor_walk:
 if sub == 0 goto cv_minor_found
@@ -2728,18 +2737,43 @@ if op == 12 goto new_recursor
 if op == 15 goto new_propext
 if op >= 16 goto new_quot
 
-# def I : (A1 : Type) -> ... -> (An : Type) -> Type := (10,0), n <= 8
-# uniform parameters. A fresh constant, sealing the active family. Row
-# word +2 holds n.
+# def I : (A1 : Type) -> ... -> (An : Type) -> (i1 : D1) -> ... ->
+# (im : Dm) -> Type := (10,0), n <= 8 uniform parameters, then m <= 4
+# indices. The parameters are the leading binders of domain Type. Each
+# index domain is a non-sort, non-proposition type over the parameters and
+# earlier indices: closed, or first-order (index_check). A fresh constant,
+# sealing the active family. Row word +2 holds n, +3 holds m; the
+# constructor rows start at row + 4.
 p = [sp - 2]
 [9950] = 0
+[9959] = 0
 type_parameter:
 if [p] != 2 goto type_sort
 q = [p + 1]
-if [q] != 0 goto reject
-if [q + 1] != 1 goto reject
+if [9959] != 0 goto type_index
+if [q] != 0 goto type_index
+if [q + 1] != 1 goto type_index
 if [9950] >= 8 goto reject
 [9950] = [9950] + 1
+p = [p + 2]
+goto type_parameter
+type_index:
+if [q] == 0 goto reject
+if [9959] >= 4 goto reject
+[9959] = [9959] + 1
+[9985] = p
+[9936] = [q + 5]
+if [9936] < 1048576 goto type_index_closed
+[9936] = [9936] - 1048576
+type_index_closed:
+if [9936] == 0 goto type_index_ok
+b = q
+a = 0
+node = 0
+[9984] = 2
+goto index_check
+type_index_ok:
+p = [9985]
 p = [p + 2]
 goto type_parameter
 type_sort:
@@ -2751,7 +2785,7 @@ a = [9925]
 [a + 1] = globals + 1
 [a + 2] = [9950]
 b = a + 4
-[a + 3] = b
+[a + 3] = [9959]
 [9925] = b
 [9920] = a
 [9921] = [9921] + 1
@@ -2892,10 +2926,25 @@ constructor_next:
 lift = lift + 1
 q = [q + 2]
 goto constructor_domain
-# Is p exactly I A1 .. An at field depth lift? Then A_i is variable
+# Is p exactly I A1 .. An s1 .. sm at field depth lift, each index s_j
+# first-order and free of I (index_check)? Then A_i is variable
 # lift + 1 + n - i. Sets [9952]; returns by [9953].
 family:
 [9952] = 0
+[9981] = [a + 3]
+family_index:
+if [9981] == 0 goto family_parameters
+if [p] != 4 goto family_done
+[9981] = [9981] - 1
+[9982] = p
+b = [p + 2]
+[9984] = 1
+goto index_check
+family_index_ok:
+p = [9982]
+p = [p + 1]
+goto family_index
+family_parameters:
 sub = lift + 1
 cut = [9950]
 family_argument:
@@ -2914,6 +2963,47 @@ if p != node goto family_done
 family_done:
 if [9953] == 1 goto constructor_result
 goto constructor_field
+# Index terms: variables, global and native type or constructor constants
+# and applications only, never I (node) or a constructor of the family
+# being declared (row a). Recursor synthesis replays them as actions. On
+# failure the family returns 'not an instance' and the index domain
+# check rejects. Uses k above its base; returns by [9984].
+index_check:
+[9983] = k
+[k] = b
+k = k + 1
+index_walk:
+if k == [9983] goto index_checked
+k = k - 1
+b = [k]
+if fuel <= [9932] goto exhausted
+fuel = fuel - 1
+if [b] == 1 goto index_walk
+if [b] == 10 goto index_walk
+if [b] == 7 goto index_type
+if [b] == 8 goto index_ctor
+if [b] == 4 goto index_app
+if [b] == 5 goto index_app
+index_bad:
+k = [9983]
+if [9984] == 2 goto reject
+goto family_done
+index_type:
+if b == node goto index_bad
+goto index_walk
+index_ctor:
+b = [b + 1]
+if b == a goto index_bad
+goto index_walk
+index_app:
+if k >= 2499990 goto exhausted
+[k] = [b + 1]
+[k + 1] = [b + 2]
+k = k + 2
+goto index_walk
+index_checked:
+if [9984] == 2 goto type_index_ok
+goto family_index_ok
 constructor_shape:
 b = [9925]
 [b] = lift
@@ -3490,7 +3580,16 @@ q = [q + 2]
 goto recursor_parameter
 recursor_motive:
 q = [q + 1]
+[9959] = 0
+recursor_motive_index:
 if [q] != 2 goto reject
+b = [q + 2]
+if [b] == 0 goto recursor_motive_last
+if [9959] >= 4 goto reject
+[9959] = [9959] + 1
+q = b
+goto recursor_motive_index
+recursor_motive_last:
 p = [q + 1]
 recursor_head:
 if [p] != 4 goto recursor_family
@@ -3500,6 +3599,7 @@ recursor_family:
 if [p] != 7 goto reject
 a = [p + 1]
 if [a + 2] != [9950] goto reject
+if [a + 3] != [9959] goto reject
 b = [q + 2]
 if [b] != 0 goto reject
 if [b + 1] > 31 goto reject
@@ -3526,30 +3626,86 @@ q = q + 4
 cut = cut + 1
 goto recursor_prefix
 recursor_motive_type:
+# (C : (i1 : D1) .. (im : Dm) -> I A1 .. An i1 .. im -> Sort s). The
+# index domains keep their variables: parameters, then earlier indices.
+[9955] = 1000000
+[9956] = 0
+[9957] = 0
+p = tag + tag + 9999
+p = [p]
+cut = [9950]
+motive_skip:
+if cut == 0 goto motive_indices
+p = [p + 2]
+cut = cut - 1
+goto motive_skip
+motive_indices:
+[9980] = 0
+motive_index:
+if [9980] == [9959] goto motive_family
+[9985] = p
+p = [p + 1]
+[9958] = 1
+goto emit_domain
+motive_index_done:
+if q >= 49960 goto exhausted
+[q] = 3
+[q + 1] = 0
+q = q + 2
+p = [9985]
+p = [p + 2]
+[9980] = [9980] + 1
+goto motive_index
+motive_family:
 [q] = 2
 [q + 1] = tag
 q = q + 2
+cut = [9950]
 motive_parameter:
-if cut == 0 goto motive_open
+if cut == 0 goto motive_index_args
+if q >= 49960 goto exhausted
 [q] = 1
-[q + 1] = cut
+[q + 1] = cut + [9959]
 [q + 2] = 6
 [q + 3] = 0
 q = q + 4
 cut = cut - 1
 goto motive_parameter
+motive_index_args:
+[9980] = [9959]
+motive_index_arg:
+if [9980] == 0 goto motive_open
+if q >= 49960 goto exhausted
+[q] = 1
+[q + 1] = [9980]
+[q + 2] = 6
+[q + 3] = 0
+q = q + 4
+[9980] = [9980] - 1
+goto motive_index_arg
 motive_open:
+if q >= 49960 goto exhausted
 [q] = 3
 [q + 1] = 0
 [q + 2] = 0
 [q + 3] = [b + 1]
 [q + 4] = 4
 [q + 5] = 0
-[q + 6] = 3
-[q + 7] = 0
-q = q + 8
+q = q + 6
+[9980] = [9959]
+motive_close:
+if [9980] == 0 goto motive_bind
+[q] = 4
+[q + 1] = 0
+q = q + 2
+[9980] = [9980] - 1
+goto motive_close
+motive_bind:
+[q] = 3
+[q + 1] = 0
+q = q + 2
 lift = 0
-p = [a + 3]
+p = a + 4
 arg = [a]
 minor:
 if arg == 0 goto major
@@ -3595,6 +3751,17 @@ q = q + 2
 [9953] = 2
 goto emit_parameters
 minor_family_done:
+# Index terms of a recursive field: variables 1..sub are earlier fields,
+# the parameters lie cut + 1 binders further out.
+[9955] = sub
+[9956] = 0
+[9957] = cut + 1
+[9988] = p
+p = a
+[9987] = 1
+goto emit_indices
+minor_indices_done:
+p = [9988]
 q = q - 2
 minor_open:
 [q + 2] = 3
@@ -3627,13 +3794,25 @@ if op != node goto minor_skip
 if q >= 49960 goto exhausted
 [q] = 1
 [q + 1] = lift + 1
-[q + 2] = 1
-[q + 3] = lift - cut - sub
-[q + 4] = 6
+q = q + 2
+# C t1' .. tm' x: field sub's index terms seen from here.
+[9955] = sub
+[9956] = lift - cut - sub
+[9957] = cut + 1
+[9988] = p
+p = [b + 1]
+[9987] = 2
+goto emit_indices
+hypothesis_indices_done:
+p = [9988]
+if q >= 49960 goto exhausted
+[q] = 1
+[q + 1] = lift - cut - sub
+[q + 2] = 6
+[q + 3] = 0
+[q + 4] = 3
 [q + 5] = 0
-[q + 6] = 3
-[q + 7] = 0
-q = q + 8
+q = q + 6
 lift = lift + 1
 minor_skip:
 sub = sub + 1
@@ -3643,9 +3822,33 @@ minor_target:
 if q >= 49960 goto exhausted
 [q] = 1
 [q + 1] = lift + 1
-[q + 2] = 2
-[q + 3] = [p + 1]
-q = q + 4
+q = q + 2
+# C s1' .. sm' (c A1 .. An x1 .. xk): the result indices over the k
+# fields, beyond them the hypotheses, then cut + 1 more binders.
+[9955] = [p]
+[9956] = lift - cut
+[9956] = [9956] - [p]
+[9957] = cut + 1
+[9988] = p
+b = [p + 1]
+b = b + b + 9999
+b = [b]
+[9954] = [9950] + [p]
+target_skip:
+if [9954] == 0 goto target_result
+b = [b + 2]
+[9954] = [9954] - 1
+goto target_skip
+target_result:
+p = b
+[9987] = 3
+goto emit_indices
+target_indices_done:
+p = [9988]
+if q >= 49960 goto exhausted
+[q] = 2
+[q + 1] = [p + 1]
+q = q + 2
 [9953] = 3
 goto emit_parameters
 minor_target_done:
@@ -3680,6 +3883,36 @@ lift = lift + 1
 p = p + 4
 goto minor
 major:
+# (i1 : D1) .. (im : Dm): earlier indices keep their variables, the
+# parameters lie past the lift minors and the motive.
+[9955] = 0
+[9956] = 0
+[9957] = lift + 1
+p = tag + tag + 9999
+p = [p]
+cut = [9950]
+major_skip:
+if cut == 0 goto major_index
+p = [p + 2]
+cut = cut - 1
+goto major_skip
+major_index:
+if [9955] == [9959] goto major_family
+[9985] = p
+p = [p + 1]
+[9958] = 3
+goto emit_domain
+major_index_done:
+if q >= 49960 goto exhausted
+[q] = 3
+[q + 1] = 0
+q = q + 2
+lift = lift + 1
+[9955] = [9955] + 1
+p = [9985]
+p = [p + 2]
+goto major_index
+major_family:
 if q >= 49960 goto exhausted
 [q] = 2
 [q + 1] = tag
@@ -3687,18 +3920,45 @@ q = q + 2
 [9953] = 4
 goto emit_parameters
 major_done:
+[9980] = [9959]
+major_index_arg:
+if [9980] == 0 goto major_open
+if q >= 49960 goto exhausted
+[q] = 1
+[q + 1] = [9980]
+[q + 2] = 6
+[q + 3] = 0
+q = q + 4
+[9980] = [9980] - 1
+goto major_index_arg
+major_open:
+# (x : I A i1 .. im) -> C i1 .. im x, with i_j at m - j + 2 under x.
 if q >= 49960 goto exhausted
 [q] = 3
 [q + 1] = 0
 [q + 2] = 1
 [q + 3] = lift + 2
-[q + 4] = 1
-[q + 5] = 1
-[q + 6] = 6
-[q + 7] = 0
-[q + 8] = 4
-[q + 9] = 0
-q = q + 10
+q = q + 4
+[9980] = [9959]
+major_motive_arg:
+if [9980] == 0 goto major_x
+if q >= 49960 goto exhausted
+[q] = 1
+[q + 1] = [9980] + 1
+[q + 2] = 6
+[q + 3] = 0
+q = q + 4
+[9980] = [9980] - 1
+goto major_motive_arg
+major_x:
+if q >= 49960 goto exhausted
+[q] = 1
+[q + 1] = 1
+[q + 2] = 6
+[q + 3] = 0
+[q + 4] = 4
+[q + 5] = 0
+q = q + 6
 major_close:
 if q >= 49960 goto exhausted
 [q] = 4
@@ -3734,6 +3994,107 @@ emit_done:
 if [9953] == 2 goto minor_family_done
 if [9953] == 3 goto minor_target_done
 goto major_done
+# Write index term p (first-order, see index_check) as actions at q,
+# mapping variable v to v + S if v <= F, else v + S + E, with F, S, E in
+# 9955..9957. emit_domain pushes a closed domain by pointer instead. The
+# stack is k above its base. Returns by [9958].
+emit_domain:
+[9936] = [p + 5]
+if [9936] < 1048576 goto emit_domain_closed
+[9936] = [9936] - 1048576
+emit_domain_closed:
+if [9936] != 0 goto emit_term
+if q >= 49960 goto exhausted
+[q] = 13
+[q + 1] = p
+q = q + 2
+goto emit_return
+emit_term:
+[9979] = k
+[k] = p
+k = k + 1
+emit_loop:
+if k == [9979] goto emit_return
+k = k - 1
+p = [k]
+if q >= 49960 goto exhausted
+if p == 0 goto emit_apply
+if [p] == 1 goto emit_variable
+if [p] == 4 goto emit_application
+if [p] == 5 goto emit_application
+if [p] == 7 goto emit_type
+if [p] == 8 goto emit_constructor
+if [p] == 10 goto emit_global
+goto reject
+emit_application:
+if k >= 2499990 goto exhausted
+[k] = 0
+[k + 1] = [p + 2]
+[k + 2] = [p + 1]
+k = k + 3
+goto emit_loop
+emit_apply:
+[q] = 6
+[q + 1] = 0
+q = q + 2
+goto emit_loop
+emit_variable:
+[q] = 1
+[q + 1] = [p + 1]
+if [p + 1] <= [9955] goto emit_near
+[q + 1] = [q + 1] + [9957]
+emit_near:
+[q + 1] = [q + 1] + [9956]
+q = q + 2
+goto emit_loop
+emit_type:
+p = [p + 1]
+goto emit_row
+emit_constructor:
+p = [p + 2]
+emit_row:
+[q] = 2
+[q + 1] = [p + 1]
+q = q + 2
+goto emit_loop
+emit_global:
+[q] = 2
+[q + 1] = [p + 1]
+q = q + 2
+goto emit_loop
+emit_return:
+if [9958] == 1 goto motive_index_done
+if [9958] == 2 goto emit_index_written
+goto major_index_done
+# Apply to the m index terms of family instance p, t1 first (the
+# innermost of the outer m arguments). Returns by [9987].
+emit_indices:
+[9989] = k
+[9990] = [9959]
+emit_index_push:
+if [9990] == 0 goto emit_index_next
+if k >= 2499990 goto exhausted
+[k] = [p + 2]
+k = k + 1
+p = [p + 1]
+[9990] = [9990] - 1
+goto emit_index_push
+emit_index_next:
+if k == [9989] goto emit_indices_return
+k = k - 1
+p = [k]
+[9958] = 2
+goto emit_term
+emit_index_written:
+if q >= 49960 goto exhausted
+[q] = 6
+[q + 1] = 0
+q = q + 2
+goto emit_index_next
+emit_indices_return:
+if [9987] == 1 goto minor_indices_done
+if [9987] == 2 goto hypothesis_indices_done
+goto target_indices_done
 synthesize:
 pc = 47402
 end = q
@@ -3862,6 +4223,7 @@ node = [q + 1]
 if node != [p + 3] goto bucket
 sub = [node] + 1
 sub = sub + [node + 2]
+sub = sub + [node + 3]
 if cut != sub goto bucket
 sub = sub - [node + 2]
 node = [q + 2]
@@ -3971,9 +4333,103 @@ iota_ignore:
 [k - 6] = node
 goto iota_next
 iota_used:
+p = [k - 2]
+p = [p + 3]
+if [p + 3] != 0 goto iota_indexed
 tag = 4
 a = [k - 5]
 b = [q + 2]
+[k] = 17
+k = k + 1
+goto intern
+# Indexed family: the hypothesis is rec A C m.. t1' .. tm' r. Each t_i
+# is the i-th index of field sub's declared domain, over the earlier
+# fields and the parameters, instantiated with the major's own arguments
+# by substitution. Frame above the iota frame: hypothesis so far, indices
+# left, r, spine start, number of substitutions, unused, field domain,
+# substitutions left.
+iota_indexed:
+cut = [p + 3]
+b = [k - 5]
+iota_strip:
+if cut == 0 goto iota_domain_of
+b = [b + 1]
+cut = cut - 1
+goto iota_strip
+iota_domain_of:
+node = [k - 2]
+lift = [node + 1]
+lift = lift + lift + 9999
+lift = [lift]
+cut = sub + [p + 2]
+iota_domain_skip:
+if cut == 0 goto iota_index_frame
+lift = [lift + 2]
+cut = cut - 1
+goto iota_domain_skip
+iota_index_frame:
+if k >= 2499980 goto exhausted
+[k] = b
+[k + 1] = [p + 3]
+[k + 2] = [q + 2]
+[k + 3] = [q + 1]
+[k + 4] = sub + [p + 2]
+[k + 5] = 0
+[k + 6] = [lift + 1]
+[k + 7] = 0
+k = k + 8
+iota_index_next:
+if [k - 7] == 0 goto iota_index_major
+cut = [k - 7] - 1
+node = [k - 2]
+iota_index_pick:
+if cut == 0 goto iota_index_term
+node = [node + 1]
+cut = cut - 1
+goto iota_index_pick
+iota_index_term:
+node = [node + 2]
+[k - 1] = [k - 4]
+# Sequential beta of lambdas over the parameters and earlier fields, the
+# outermost (first parameter) first: argument c steps down the spine
+# replaces index c + 1 under c remaining binders.
+iota_index_substitute:
+if [k - 1] == 0 goto iota_index_apply
+[k - 1] = [k - 1] - 1
+cut = [k - 1]
+p = [k - 5]
+iota_index_argument:
+if cut == 0 goto iota_index_rewrite
+p = [p + 1]
+cut = cut - 1
+goto iota_index_argument
+iota_index_rewrite:
+sub = [p + 2]
+if fuel <= [9932] goto exhausted
+fuel = fuel - 1
+cut = [k - 1]
+lift = 0
+[k] = 18
+k = k + 1
+goto rewrite
+iota_index_substituted:
+goto iota_index_substitute
+iota_index_apply:
+tag = 4
+a = [k - 8]
+b = node
+[k] = 19
+k = k + 1
+goto intern
+iota_index_applied:
+[k - 8] = node
+[k - 7] = [k - 7] - 1
+goto iota_index_next
+iota_index_major:
+tag = 4
+a = [k - 8]
+b = [k - 6]
+k = k - 8
 [k] = 17
 k = k + 1
 goto intern

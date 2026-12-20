@@ -51,7 +51,6 @@ PARAMETRIC_REJECT = {
     'list wrong iota': LEN + f'theorem t : EqN (len Nat ({TWO})) (succ zero) by term fun (P : Nat -> Prop) (h : P (len Nat ({TWO}))) => h\n',
     'prod wrong iota': PROD + 'theorem t : EqN (snd Nat Nat (pair Nat Nat zero (succ zero))) zero by term fun (P : Nat -> Prop) (h : P (snd Nat Nat (pair Nat Nat zero (succ zero)))) => h\n',
     'nine parameters': 'def P9 : ' + 'Type -> ' * 9 + 'Type := %type\n',
-    'dependent parameter': 'def D : forall (A : Type), A -> Type := %type\n',
     'large field': 'def L : Type -> Type := %type\ndef n : forall (A : Type), Type -> L A := %ctor\n',
     'large function field': LIST + 'def L : Type -> Type := %type\ndef n : forall (A : Type), (Nat -> Prop) -> L A := %ctor\n',
     'parameter domain differs': LIST + 'def bad : forall (A : Prop), List Nat := %ctor\n',
@@ -64,6 +63,38 @@ PARAMETRIC_REJECT = {
     'negative parameter field': LIST + 'def bad : forall (A : Type), (List A -> A) -> List A := %ctor\n',
     'recursor parameter count': LIST + 'def r : forall (C : List Nat -> Type), C (nil Nat) -> forall (l : List Nat), C l := %rec\n',
     'recursor wrong minor': LIST + 'def r : forall (A : Type) (C : List A -> Type), C (nil A) -> (forall (x : A) (xs : List A), C (cons A x xs)) -> forall (l : List A), C l := %rec\n',
+}
+
+# Indexed families (docs/FORM-KERNEL.md#indexed-families): n <= 8 Type
+# parameters, then m <= 4 first-order indices. Stuck-major cases fix the
+# induction hypothesis's instantiated indices exactly.
+IBASE = 'def Nat : Type := %type\ndef zero : Nat := %ctor\ndef succ : Nat -> Nat := %ctor\ndef natRec : forall (C : Nat -> Type), C zero -> (forall (n : Nat), C n -> C (succ n)) -> forall (n : Nat), C n := %rec\ndef add : Nat -> Nat -> Nat := fun (m : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) m (fun (x : Nat) (r : Nat) => succ r) n\ndef EqN : Nat -> Nat -> Prop := fun (x : Nat) (y : Nat) => forall (P : Nat -> Prop), P x -> P y\n'
+VEC = IBASE + 'def Vec : Type -> Nat -> Type := %type\ndef vnil : forall (A : Type), Vec A zero := %ctor\ndef vcons : forall (A : Type) (n : Nat), A -> Vec A n -> Vec A (succ n) := %ctor\ndef vecRec : forall (A : Type) (C : forall (n : Nat), Vec A n -> Type), C zero (vnil A) -> (forall (n : Nat) (x : A) (xs : Vec A n), C n xs -> C (succ n) (vcons A n x xs)) -> forall (n : Nat) (v : Vec A n), C n v := %rec\n'
+FIN = IBASE + 'def Fin : Nat -> Type := %type\ndef fz : forall (n : Nat), Fin (succ n) := %ctor\ndef fs : forall (n : Nat), Fin n -> Fin (succ n) := %ctor\ndef finRec : forall (C : forall (n : Nat), Fin n -> Type), (forall (n : Nat), C (succ n) (fz n)) -> (forall (n : Nat) (i : Fin n), C n i -> C (succ n) (fs n i)) -> forall (n : Nat) (i : Fin n), C n i := %rec\n'
+INDEXED_ACCEPT = {
+    'vec fin eqt by iota': 'def Nat : Type := %type\ndef zero : Nat := %ctor\ndef succ : Nat -> Nat := %ctor\ndef natRec : forall (C : Nat -> Type), C zero -> (forall (n : Nat), C n -> C (succ n)) -> forall (n : Nat), C n := %rec\ndef add : Nat -> Nat -> Nat := fun (m : Nat) (n : Nat) => natRec (fun (x : Nat) => Nat) m (fun (x : Nat) (r : Nat) => succ r) n\ndef EqN : Nat -> Nat -> Prop := fun (x : Nat) (y : Nat) => forall (P : Nat -> Prop), P x -> P y\ndef Vec : Type -> Nat -> Type := %type\ndef vnil : forall (A : Type), Vec A zero := %ctor\ndef vcons : forall (A : Type) (n : Nat), A -> Vec A n -> Vec A (succ n) := %ctor\ndef vecRec : forall (A : Type) (C : forall (n : Nat), Vec A n -> Type), C zero (vnil A) -> (forall (n : Nat) (x : A) (xs : Vec A n), C n xs -> C (succ n) (vcons A n x xs)) -> forall (n : Nat) (v : Vec A n), C n v := %rec\ndef vsum : forall (n : Nat), Vec Nat n -> Nat := fun (n : Nat) (v : Vec Nat n) => vecRec Nat (fun (n : Nat) (v : Vec Nat n) => Nat) zero (fun (n : Nat) (x : Nat) (xs : Vec Nat n) (r : Nat) => add x r) n v\ndef v2 : Vec Nat (succ (succ zero)) := vcons Nat (succ zero) (succ zero) (vcons Nat zero (succ (succ zero)) (vnil Nat))\ntheorem vsum3 : EqN (vsum (succ (succ zero)) v2) (succ (succ (succ zero)))\n  by term fun (P : Nat -> Prop) (h : P (vsum (succ (succ zero)) v2)) => h\ndef Fin : Nat -> Type := %type\ndef fz : forall (n : Nat), Fin (succ n) := %ctor\ndef fs : forall (n : Nat), Fin n -> Fin (succ n) := %ctor\ndef finRec : forall (C : forall (n : Nat), Fin n -> Type), (forall (n : Nat), C (succ n) (fz n)) -> (forall (n : Nat) (i : Fin n), C n i -> C (succ n) (fs n i)) -> forall (n : Nat) (i : Fin n), C n i := %rec\ndef fval : forall (n : Nat), Fin n -> Nat := fun (n : Nat) (i : Fin n) => finRec (fun (n : Nat) (i : Fin n) => Nat) (fun (n : Nat) => zero) (fun (n : Nat) (i : Fin n) (r : Nat) => succ r) n i\ntheorem fval2 : EqN (fval (succ (succ (succ zero))) (fs (succ (succ zero)) (fs (succ zero) (fz zero)))) (succ (succ zero))\n  by term fun (P : Nat -> Prop) (h : P (succ (succ zero))) => h\ndef EqT : forall (A : Type), A -> A -> Type := %type\ndef trefl : forall (A : Type) (x : A), EqT A x x := %ctor\ndef eqtRec : forall (A : Type) (C : forall (a : A) (b : A), EqT A a b -> Type), (forall (x : A), C x x (trefl A x)) -> forall (a : A) (b : A) (e : EqT A a b), C a b e := %rec\ndef tsymm : forall (A : Type) (a : A) (b : A), EqT A a b -> EqT A b a := fun (A : Type) (a : A) (b : A) (e : EqT A a b) => eqtRec A (fun (a : A) (b : A) (e : EqT A a b) => EqT A b a) (fun (x : A) => trefl A x) a b e\ntheorem tsymm_refl : forall (P : EqT Nat zero zero -> Prop), P (trefl Nat zero) -> P (tsymm Nat zero zero (trefl Nat zero))\n  by term fun (P : EqT Nat zero zero -> Prop) (h : P (trefl Nat zero)) => h\n',
+    'vec stuck iota': VEC + 'def vmap : forall (n : Nat), Vec Nat n -> Vec Nat n := fun (n : Nat) (v : Vec Nat n) => vecRec Nat (fun (n : Nat) (v : Vec Nat n) => Vec Nat n) (vnil Nat) (fun (n : Nat) (x : Nat) (xs : Vec Nat n) (r : Vec Nat n) => vcons Nat n (succ x) r) n v\ntheorem vmap1 : forall (P : Vec Nat (succ zero) -> Prop), P (vmap (succ zero) (vcons Nat zero zero (vnil Nat))) -> P (vcons Nat zero (succ zero) (vnil Nat))\n  by term fun (P : Vec Nat (succ zero) -> Prop) (h : P (vmap (succ zero) (vcons Nat zero zero (vnil Nat)))) => h\ndef VC : forall (n : Nat), Vec Nat n -> Type := fun (n : Nat) (v : Vec Nat n) => Nat\ntheorem vstep : forall (n : Nat) (x : Nat) (xs : Vec Nat n) (z : Nat) (s : forall (n : Nat) (x : Nat) (xs : Vec Nat n), Nat -> Nat) (P : Nat -> Prop), P (vecRec Nat VC z s (succ n) (vcons Nat n x xs)) -> P (s n x xs (vecRec Nat VC z s n xs))\n  by term fun (n : Nat) (x : Nat) (xs : Vec Nat n) (z : Nat) (s : forall (n : Nat) (x : Nat) (xs : Vec Nat n), Nat -> Nat) (P : Nat -> Prop) (h : P (vecRec Nat VC z s (succ n) (vcons Nat n x xs))) => h\n',
+    'fin stuck iota': FIN + 'def FC : forall (n : Nat), Fin n -> Type := fun (n : Nat) (i : Fin n) => Nat\ntheorem fstep : forall (n : Nat) (i : Fin n) (z : forall (n : Nat), Nat) (s : forall (n : Nat) (i : Fin n), Nat -> Nat) (P : Nat -> Prop), P (finRec FC z s (succ n) (fs n i)) -> P (s n i (finRec FC z s n i))\n  by term fun (n : Nat) (i : Fin n) (z : forall (n : Nat), Nat) (s : forall (n : Nat) (i : Fin n), Nat -> Nat) (P : Nat -> Prop) (h : P (finRec FC z s (succ n) (fs n i))) => h\n',
+    'two indices and walk': IBASE + 'def Le : Nat -> Nat -> Type := %type\ndef lrefl : forall (n : Nat), Le n n := %ctor\ndef lstep : forall (n : Nat) (m : Nat), Le n m -> Le n (succ m) := %ctor\ndef leRec : forall (C : forall (a : Nat) (b : Nat), Le a b -> Type), (forall (n : Nat), C n n (lrefl n)) -> (forall (n : Nat) (m : Nat) (h : Le n m), C n m h -> C n (succ m) (lstep n m h)) -> forall (a : Nat) (b : Nat) (h : Le a b), C a b h := %rec\ndef LC : forall (a : Nat) (b : Nat), Le a b -> Type := fun (a : Nat) (b : Nat) (h : Le a b) => Nat\ntheorem lsteq : forall (n : Nat) (m : Nat) (h : Le n m) (r : forall (n : Nat), Nat) (s : forall (n : Nat) (m : Nat) (h : Le n m), Nat -> Nat) (P : Nat -> Prop), P (leRec LC r s n (succ m) (lstep n m h)) -> P (s n m h (leRec LC r s n m h))\n  by term fun (n : Nat) (m : Nat) (h : Le n m) (r : forall (n : Nat), Nat) (s : forall (n : Nat) (m : Nat) (h : Le n m), Nat -> Nat) (P : Nat -> Prop) (q : P (leRec LC r s n (succ m) (lstep n m h))) => q\ndef Walk : forall (A : Type), A -> A -> Type := %type\ndef wnil : forall (A : Type) (x : A), Walk A x x := %ctor\ndef wstep : forall (A : Type) (x : A) (y : A) (z : A), Walk A y z -> Walk A x z := %ctor\ndef walkRec : forall (A : Type) (C : forall (a : A) (b : A), Walk A a b -> Type), (forall (x : A), C x x (wnil A x)) -> (forall (x : A) (y : A) (z : A) (w : Walk A y z), C y z w -> C x z (wstep A x y z w)) -> forall (a : A) (b : A) (w : Walk A a b), C a b w := %rec\ndef WC : forall (a : Nat) (b : Nat), Walk Nat a b -> Type := fun (a : Nat) (b : Nat) (w : Walk Nat a b) => Nat\ntheorem wsteq : forall (x : Nat) (y : Nat) (z : Nat) (w : Walk Nat y z) (r : forall (x : Nat), Nat) (s : forall (x : Nat) (y : Nat) (z : Nat) (w : Walk Nat y z), Nat -> Nat) (P : Nat -> Prop), P (walkRec Nat WC r s x z (wstep Nat x y z w)) -> P (s x y z w (walkRec Nat WC r s y z w))\n  by term fun (x : Nat) (y : Nat) (z : Nat) (w : Walk Nat y z) (r : forall (x : Nat), Nat) (s : forall (x : Nat) (y : Nat) (z : Nat) (w : Walk Nat y z), Nat -> Nat) (P : Nat -> Prop) (q : P (walkRec Nat WC r s x z (wstep Nat x y z w))) => q\ndef wlen : forall (a : Nat) (b : Nat), Walk Nat a b -> Nat := fun (a : Nat) (b : Nat) (w : Walk Nat a b) => walkRec Nat WC (fun (x : Nat) => zero) (fun (x : Nat) (y : Nat) (z : Nat) (w : Walk Nat y z) (r : Nat) => succ r) a b w\ndef w2 : Walk Nat zero zero := wstep Nat zero (succ zero) zero (wstep Nat (succ zero) zero zero (wnil Nat zero))\ntheorem wlen2 : EqN (wlen zero zero w2) (succ (succ zero))\n  by term fun (P : Nat -> Prop) (h : P (wlen zero zero w2)) => h\n',
+    'index over parameter': 'def D : forall (A : Type), A -> Type := %type\n',
+    'four indices': IBASE + 'def F4 : Nat -> Nat -> Nat -> Nat -> Type := %type\n',
+}
+FSTEP = INDEXED_ACCEPT['fin stuck iota']
+INDEXED_REJECT = {
+    'fin stuck wrong index': FSTEP.replace('P (s n i (finRec FC z s n i))', 'P (s n i (finRec FC z s (succ n) i))'),
+    'vec wrong iota': INDEXED_ACCEPT['vec fin eqt by iota'].replace('(succ (succ (succ zero)))\n  by term fun (P : Nat -> Prop) (h : P (vsum', '(succ (succ zero))\n  by term fun (P : Nat -> Prop) (h : P (vsum'),
+    'five indices': IBASE + 'def F5 : Nat -> Nat -> Nat -> Nat -> Nat -> Type := %type\n',
+    'sort index': 'def S : Prop -> Type := %type\n',
+    'proof index': 'def T : Prop := forall (P : Prop), P -> P\ndef S : T -> Type := %type\n',
+    'open higher-order index domain': 'def S : forall (A : Type), (A -> A) -> Type := %type\n',
+    'lambda index': IBASE + 'def S : (Nat -> Nat) -> Type := %type\ndef c : S (fun (x : Nat) => x) := %ctor\n',
+    'wrong result parameter': IBASE + 'def V : Type -> Nat -> Type := %type\ndef c : forall (A : Type), V Nat zero := %ctor\n',
+    'recursive field other parameter': IBASE + 'def V : Type -> Nat -> Type := %type\ndef c : forall (A : Type) (n : Nat), V Nat n -> V A (succ n) := %ctor\n',
+    'negative indexed': FIN.split('def fz')[0] + 'def bad : forall (n : Nat), (Fin n -> Nat) -> Fin (succ n) := %ctor\n',
+    'field uses field': IBASE + 'def Fin : Nat -> Type := %type\ndef fz : forall (n : Nat), Fin (succ n) := %ctor\ndef G : Type := %type\ndef g : forall (n : Nat), Fin n -> G := %ctor\n',
+    'recursor index count': FIN.split('def finRec')[0] + 'def finRec : forall (C : Fin zero -> Type), forall (i : Fin zero), C i := %rec\n',
+    'recursor wrong hypothesis index': FIN.split('def finRec')[0] + 'def finRec : forall (C : forall (n : Nat), Fin n -> Type), (forall (n : Nat), C (succ n) (fz n)) -> (forall (n : Nat) (i : Fin n), C (succ n) i -> C (succ n) (fs n i)) -> forall (n : Nat) (i : Fin n), C n i := %rec\n',
+    'recursor wrong target index': FIN.split('def finRec')[0] + 'def finRec : forall (C : forall (n : Nat), Fin n -> Type), (forall (n : Nat), C n (fz n)) -> (forall (n : Nat) (i : Fin n), C n i -> C (succ n) (fs n i)) -> forall (n : Nat) (i : Fin n), C n i := %rec\n',
 }
 
 REJECT = {
@@ -112,6 +143,16 @@ def main(binary=ROOT/'form'):
         for name, text in PARAMETRIC_REJECT.items():
             r = check(text)
             assert r.returncode == 1, (name, r)
+        for name, text in INDEXED_ACCEPT.items():
+            r = check(text)
+            assert r.returncode == 0, (name, r)
+        for name, text in INDEXED_REJECT.items():
+            r = check(text)
+            assert r.returncode == 1, (name, r)
+        # --eval reduces indexed recursors too (untrusted evaluator).
+        source.write_text(INDEXED_ACCEPT['two indices and walk'] + 'def l2 : Nat := wlen zero zero w2\n')
+        r = subprocess.run([binary, '--eval', source, 'l2'], text=True, capture_output=True, timeout=60)
+        assert r.returncode == 0 and r.stdout.strip() == '(succ (succ zero))', r
         # Far more than the old 32-family cap: 1248 families with one
         # constructor each plus Nat (3 rows) fill all 2499 rows and still check.
         many = ''.join(f'def T{i} : Type := %type\ndef c{i} : T{i} := %ctor\n'
@@ -157,6 +198,16 @@ def main(binary=ROOT/'form'):
          PARAMETRIC_REJECT['swapped parameters'], 0),
         ('iota misses recursive fields', 'cut = sub\nq = [p + 3]\ncut = cut + [q + 2]\n',
          'cut = sub\n', PARAMETRIC_ACCEPT['list length'], 1),
+        ('hypothesis keeps the major indices', 'if [p + 3] != 0 goto iota_indexed\n', '',
+         INDEXED_ACCEPT['vec stuck iota'], 1),
+        ('substitution innermost first', 'cut = [k - 1]\np = [k - 5]\n', 'cut = [k - 4]\ncut = cut - [k - 1]\ncut = cut - 1\np = [k - 5]\n',
+         INDEXED_ACCEPT['two indices and walk'], 1),
+        ('no hypothesis index remap', '[9956] = lift - cut - sub\n', '[9956] = 0\n',
+         INDEXED_ACCEPT['vec stuck iota'], 1),
+        ('result parameters unchecked', 'if [b] != 1 goto family_done\nif [b + 1] != sub goto family_done\n', '',
+         INDEXED_REJECT['wrong result parameter'], 0),
+        ('no lambda index check', 'if [b] == 5 goto index_app\nindex_bad:\n', 'if [b] == 5 goto index_app\ngoto index_walk\nindex_bad:\n',
+         INDEXED_REJECT['lambda index'], 0),
     ]
     for name, old, new, case, expect in mutants:
         with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
