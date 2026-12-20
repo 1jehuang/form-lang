@@ -135,3 +135,174 @@ theorem inv2_frz (N PO VS : Nat) (pt own M : Nat -> Nat) (st st2 : MSt) (h : for
         (@eq_trans Nat (smem st2 (add (rec i) PO)) (smem st (add (rec i) PO)) (pt i) (h (add (rec i) PO) (frzP N PO VS pt i hi)) (i2_root hI i hi))
         (fun (v : Nat) (hv : Lt v VS) =>
           @eq_trans Nat (smem st2 (add (pt i) v)) (smem st (add (pt i) v)) (M (add (pt i) v)) (h (add (pt i) v) (frzT N PO VS pt i hi v hv)) (i2_tab hI i hi v hv)))
+
+# Lean kcall2_step: one syscall through the shared handler, exactly.
+def k2S1 : Nat -> MSt -> MSt := fun (KF : Nat) (st : MSt) => srun (trSave KF kcSCR three) st
+def k2S2 : Nat -> Nat -> Nat -> MSt -> MSt := fun (KF PO VS : Nat) (st : MSt) => srun (lookup PO VS) (k2S1 KF st)
+def k2Sp : Nat -> Nat -> Nat -> MSt -> TsS Nat := fun (KF PO VS : Nat) (st : MSt) => mkS Nat (smem (k2S2 KF PO VS st)) (fun (v b : Nat) => no)
+def k2S4 : Nat -> MSt -> MSt := fun (KF : Nat) (st3 : MSt) => srun (trRestore KF kcSCR three) st3
+theorem k2_s1m (KF : Nat) (st : MSt) (a : Nat) :
+    Eq Nat (smem (k2S1 KF st) a) (pick Nat (trInFr KF three a) (sregs st (natSub a KF)) (smem st a)) :=
+  @and_right (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (k2S1 KF st) j) (sregs st j))
+    (forall (a : Nat), Eq Nat (smem (k2S1 KF st) a) (pick Nat (trInFr KF three a) (sregs st (natSub a KF)) (smem st a)))
+    (tr_save_spec KF kcSCR st three kc_sc3) a
+theorem k2_s1r (KF : Nat) (st : MSt) (j : Nat) (hj : Not (Eq Nat j kcSCR)) : Eq Nat (sregs (k2S1 KF st) j) (sregs st j) :=
+  @and_left (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (k2S1 KF st) j) (sregs st j))
+    (forall (a : Nat), Eq Nat (smem (k2S1 KF st) a) (pick Nat (trInFr KF three a) (sregs st (natSub a KF)) (smem st a)))
+    (tr_save_spec KF kcSCR st three kc_sc3) j hj
+theorem k2_s1 {N KF PO VS : Nat} {pt own : Nat -> Nat} (hL : Layout2 N KF PO VS pt own) (st : MSt) (a : Nat) (n : KFr N KF PO VS pt own a -> Falsity) :
+    Eq Nat (smem (k2S1 KF st) a) (smem st a) :=
+  @eq_trans Nat (smem (k2S1 KF st) a) (pick Nat (trInFr KF three a) (sregs st (natSub a KF)) (smem st a)) (smem st a)
+    (k2_s1m KF st a)
+    (ts_cases (trInFr KF three a) (Eq Nat (pick Nat (trInFr KF three a) (sregs st (natSub a KF)) (smem st a)) (smem st a))
+      (fun (e : Eq Bit (trInFr KF three a) yes) => n (l2_fr hL a e) (Eq Nat (pick Nat (trInFr KF three a) (sregs st (natSub a KF)) (smem st a)) (smem st a)))
+      (fun (e : Eq Bit (trInFr KF three a) no) => @bn_pick_no Nat (trInFr KF three a) (sregs st (natSub a KF)) (smem st a) e))
+theorem k2_s1o {N KF PO VS : Nat} {pt own : Nat -> Nat} (hL : Layout2 N KF PO VS pt own) (st : MSt) (a : Nat) (ha : Not (Eq Nat (own a) N)) :
+    Eq Nat (smem (k2S1 KF st) a) (smem st a) := k2_s1 hL st a (fun (k : KFr N KF PO VS pt own a) => ha (kfr_own k))
+theorem k2_s1f {N KF PO VS : Nat} {pt own : Nat -> Nat} (hL : Layout2 N KF PO VS pt own) (st : MSt) (a : Nat) (ha : Frz N PO VS pt a) :
+    Eq Nat (smem (k2S1 KF st) a) (smem st a) := k2_s1 hL st a (fun (k : KFr N KF PO VS pt own a) => kfr_nf k ha)
+theorem k2_s1c {N KF PO VS : Nat} {pt own : Nat -> Nat} (hL : Layout2 N KF PO VS pt own) (st : MSt) :
+    Eq Nat (smem (k2S1 KF st) CUR) (smem st CUR) := k2_s1 hL st CUR (fun (k : KFr N KF PO VS pt own CUR) => kfr_nc k (eq_refl CUR))
+theorem k2_m4 (KF : Nat) (st3 : MSt) (a : Nat) : Eq Nat (smem (k2S4 KF st3) a) (smem st3 a) :=
+  @eq_congr (Nat -> Nat) Nat (smem (k2S4 KF st3)) (smem st3) (fun (q : Nat -> Nat) => q a)
+    (@and_right (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (k2S4 KF st3) j) (pick Nat (leb (succ j) three) (smem st3 (add KF j)) (sregs st3 j)))
+      (Eq (Nat -> Nat) (smem (k2S4 KF st3)) (smem st3)) (tr_restore_spec KF kcSCR st3 three kc_sc3))
+theorem k2_r4 (KF : Nat) (st3 : MSt) : Eq Nat (sregs (k2S4 KF st3) scRES) (sregs st3 scRES) :=
+  @and_left (forall (j : Nat), Not (Eq Nat j kcSCR) -> Eq Nat (sregs (k2S4 KF st3) j) (pick Nat (leb (succ j) three) (smem st3 (add KF j)) (sregs st3 j)))
+    (Eq (Nat -> Nat) (smem (k2S4 KF st3)) (smem st3)) (tr_restore_spec KF kcSCR st3 three kc_sc3) scRES (sk_lt_ne scRES kcSCR decide)
+
+# The looked-up record bounds and the translated address.
+theorem k2_cur {N KF PO VS : Nat} {pt own : Nat -> Nat} (hL : Layout2 N KF PO VS pt own) (u : Nat) (st : MSt) (hc : Eq Nat (smem st CUR) (rec u)) :
+    Eq Nat (smem (k2S1 KF st) CUR) (rec u) := @eq_trans Nat (smem (k2S1 KF st) CUR) (smem st CUR) (rec u) (k2_s1c hL st) hc
+theorem k2_r1 {N KF PO VS : Nat} {pt own M : Nat -> Nat} (hL : Layout2 N KF PO VS pt own) (u : Nat) (hu : Lt u N) (o : TsOp) (st : MSt)
+    (hI : Inv2 N PO VS pt own M st) (hc : Eq Nat (smem st CUR) (rec u)) (h1 : Eq Nat (sregs st one) (scOpAddr o)) :
+    Eq Nat (sregs (k2S2 KF PO VS st) one) (scOpAddr (xo M pt VS u o)) :=
+  have hcl : Lt (clamp VS (scOpAddr o)) VS := clamp_lt VS (l2_vs hL) (scOpAddr o);
+  have base : Eq Nat (smem (k2S1 KF st) (add (pt u) (clamp VS (scOpAddr o)))) (M (add (pt u) (clamp VS (scOpAddr o)))) :=
+    @eq_trans Nat (smem (k2S1 KF st) (add (pt u) (clamp VS (scOpAddr o)))) (smem st (add (pt u) (clamp VS (scOpAddr o)))) (M (add (pt u) (clamp VS (scOpAddr o))))
+      (k2_s1f hL st (add (pt u) (clamp VS (scOpAddr o))) (frzT N PO VS pt u hu (clamp VS (scOpAddr o)) hcl)) (i2_tab hI u hu (clamp VS (scOpAddr o)) hcl);
+  have eroot : Eq Nat (smem (k2S1 KF st) (add (rec u) PO)) (pt u) :=
+    @eq_trans Nat (smem (k2S1 KF st) (add (rec u) PO)) (smem st (add (rec u) PO)) (pt u) (k2_s1f hL st (add (rec u) PO) (frzP N PO VS pt u hu)) (i2_root hI u hu);
+  have q3 : Eq Nat (smem (k2S1 KF st) (add (smem (k2S1 KF st) (add (rec u) PO)) (clamp VS (scOpAddr o)))) (M (add (pt u) (clamp VS (scOpAddr o)))) :=
+    @eq_subst Nat (pt u) (smem (k2S1 KF st) (add (rec u) PO)) (fun (z : Nat) => Eq Nat (smem (k2S1 KF st) (add z (clamp VS (scOpAddr o)))) (M (add (pt u) (clamp VS (scOpAddr o)))))
+      (@eq_symm Nat (smem (k2S1 KF st) (add (rec u) PO)) (pt u) eroot) base;
+  have q2 : Eq Nat (smem (k2S1 KF st) (add (smem (k2S1 KF st) (add (smem (k2S1 KF st) CUR) PO)) (clamp VS (scOpAddr o)))) (M (add (pt u) (clamp VS (scOpAddr o)))) :=
+    @eq_subst Nat (rec u) (smem (k2S1 KF st) CUR) (fun (z : Nat) => Eq Nat (smem (k2S1 KF st) (add (smem (k2S1 KF st) (add z PO)) (clamp VS (scOpAddr o)))) (M (add (pt u) (clamp VS (scOpAddr o)))))
+      (@eq_symm Nat (smem (k2S1 KF st) CUR) (rec u) (k2_cur hL u st hc)) q3;
+  have ea : Eq Nat (sregs (k2S1 KF st) one) (scOpAddr o) := @eq_trans Nat (sregs (k2S1 KF st) one) (sregs st one) (scOpAddr o) (k2_s1r KF st one (sk_lt_ne one kcSCR decide)) h1;
+  have q1 : Eq Nat (smem (k2S1 KF st) (add (smem (k2S1 KF st) (add (smem (k2S1 KF st) CUR) PO)) (clamp VS (sregs (k2S1 KF st) one)))) (M (add (pt u) (clamp VS (scOpAddr o)))) :=
+    @eq_subst Nat (scOpAddr o) (sregs (k2S1 KF st) one) (fun (z : Nat) => Eq Nat (smem (k2S1 KF st) (add (smem (k2S1 KF st) (add (smem (k2S1 KF st) CUR) PO)) (clamp VS z))) (M (add (pt u) (clamp VS (scOpAddr o)))))
+      (@eq_symm Nat (sregs (k2S1 KF st) one) (scOpAddr o) ea) q2;
+  @eq_trans Nat (sregs (k2S2 KF PO VS st) one) (M (add (pt u) (clamp VS (scOpAddr o)))) (scOpAddr (xo M pt VS u o)) q1
+    (@eq_symm Nat (scOpAddr (xo M pt VS u o)) (M (add (pt u) (clamp VS (scOpAddr o)))) (xop_addr (M (add (pt u) (clamp VS (scOpAddr o)))) o))
+
+def KS2Q : Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> (Nat -> Nat) -> Nat -> TsOp -> MSt -> MSt -> Prop :=
+  fun (N PO VS P : Nat) (pt own M : Nat -> Nat) (u : Nat) (o : TsOp) (st st2 : MSt) =>
+    And (Inv2 N PO VS pt own M st2) (And (forall (j : Nat), Lt j three -> Eq Nat (sregs st2 j) (sregs st j)) (Eq Nat (own CUR) N -> Eq Nat (smem st2 CUR) (smem st CUR)))
+def KS2P : Nat -> Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> (Nat -> Nat) -> Nat -> TsOp -> TsS Nat -> MSt -> MSt -> Prop :=
+  fun (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (u : Nat) (o : TsOp) (s : TsS Nat) (st st2 : MSt) =>
+    And (Eval (kcall2 KF PO VS) st st2 (kcost2 (xo M pt VS u o) (beq (own (scOpAddr (xo M pt VS u o))) u)))
+      (And (KRel N own (kNx own P u (xo M pt VS u o) s) st2) (And (Eq Nat (sregs st2 scRES) (kRs own P u (xo M pt VS u o) s)) (KS2Q N PO VS P pt own M u o st st2)))
+def KS2G : Nat -> Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> (Nat -> Nat) -> Nat -> TsOp -> TsS Nat -> MSt -> Prop :=
+  fun (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (u : Nat) (o : TsOp) (s : TsS Nat) (st : MSt) => Ex MSt (KS2P N KF PO VS P pt own M u o s st)
+
+# A kernel-owned word is untouched by the syscall: back to its value after the save.
+theorem k2_kw (N KF PO VS P : Nat) (own : Nat -> Nat) (u : Nat) (huN : Not (Eq Nat u N)) (o : TsOp) (st st3 : MSt)
+    (m : Eq Heap (smem st3) (tsMem Nat (kNx own P u o (k2Sp KF PO VS st)))) (a : Nat) (ha : Eq Nat (own a) N) :
+    Eq Nat (smem (k2S4 KF st3) a) (smem (k2S1 KF st) a) :=
+  @eq_trans Nat (smem (k2S4 KF st3) a) (smem st3 a) (smem (k2S1 KF st) a) (k2_m4 KF st3 a)
+    (@eq_trans Nat (smem st3 a) (tsMem Nat (kNx own P u o (k2Sp KF PO VS st)) a) (smem (k2S1 KF st) a)
+      (@eq_congr Heap Nat (smem st3) (tsMem Nat (kNx own P u o (k2Sp KF PO VS st))) (fun (q : Heap) => q a) m)
+      (kc_off own P u (k2Sp KF PO VS st) a (fun (e : Eq Nat (own a) u) => huN (@eq_trans Nat u (own a) N (@eq_symm Nat (own a) u e) ha)) o))
+
+theorem k2_q (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (hL : Layout2 N KF PO VS pt own) (u : Nat) (hu : Lt u N) (o : TsOp) (st : MSt)
+    (hI : Inv2 N PO VS pt own M st) (st3 : MSt) (m : Eq Heap (smem st3) (tsMem Nat (kNx own P u (xo M pt VS u o) (k2Sp KF PO VS st)))) :
+    KS2Q N PO VS P pt own M u o st (k2S4 KF st3) :=
+  have huN : Not (Eq Nat u N) := sk_lt_ne u N hu;
+  @and_intro (Inv2 N PO VS pt own M (k2S4 KF st3)) (And (forall (j : Nat), Lt j three -> Eq Nat (sregs (k2S4 KF st3) j) (sregs st j)) (Eq Nat (own CUR) N -> Eq Nat (smem (k2S4 KF st3) CUR) (smem st CUR)))
+    (inv2_frz N PO VS pt own M st (k2S4 KF st3)
+      (fun (a : Nat) (ha : Frz N PO VS pt a) =>
+        @eq_trans Nat (smem (k2S4 KF st3) a) (smem (k2S1 KF st) a) (smem st a)
+          (k2_kw N KF PO VS P own u huN (xo M pt VS u o) st st3 m a (l2_frz hL a ha)) (k2_s1f hL st a ha))
+      hI)
+    (@and_intro (forall (j : Nat), Lt j three -> Eq Nat (sregs (k2S4 KF st3) j) (sregs st j)) (Eq Nat (own CUR) N -> Eq Nat (smem (k2S4 KF st3) CUR) (smem st CUR))
+      (fun (j : Nat) (hj : Lt j three) =>
+        @eq_trans Nat (sregs (k2S4 KF st3) j) (smem st3 (add KF j)) (sregs st j)
+          (tr_restore_reg KF kcSCR st3 three kc_sc3 j hj)
+          (@eq_trans Nat (smem st3 (add KF j)) (smem (k2S4 KF st3) (add KF j)) (sregs st j)
+            (@eq_symm Nat (smem (k2S4 KF st3) (add KF j)) (smem st3 (add KF j)) (k2_m4 KF st3 (add KF j)))
+            (@eq_trans Nat (smem (k2S4 KF st3) (add KF j)) (smem (k2S1 KF st) (add KF j)) (sregs st j)
+              (k2_kw N KF PO VS P own u huN (xo M pt VS u o) st st3 m (add KF j) (kfr_own (l2_kf hL j hj)))
+              (tr_save_frame KF kcSCR st three kc_sc3 j hj))))
+      (fun (hcN : Eq Nat (own CUR) N) =>
+        @eq_trans Nat (smem (k2S4 KF st3) CUR) (smem (k2S1 KF st) CUR) (smem st CUR)
+          (k2_kw N KF PO VS P own u huN (xo M pt VS u o) st st3 m CUR hcN) (k2_s1c hL st)))
+
+theorem k2_fin (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (hL : Layout2 N KF PO VS pt own) (u : Nat) (hu : Lt u N) (o : TsOp) (s : TsS Nat) (st : MSt)
+    (hI : Inv2 N PO VS pt own M st) (st3 : MSt)
+    (ev : Eval scDispatch (k2S2 KF PO VS st) st3 (kdcost (xo M pt VS u o) (beq (own (scOpAddr (xo M pt VS u o))) u)))
+    (m : Eq Heap (smem st3) (tsMem Nat (kNx own P u (xo M pt VS u o) (k2Sp KF PO VS st))))
+    (x : Eq Nat (sregs st3 scRES) (kRs own P u (xo M pt VS u o) (k2Sp KF PO VS st)))
+    (cg : KCong own P u N s (k2Sp KF PO VS st) (xo M pt VS u o)) : KS2G N KF PO VS P pt own M u o s st :=
+  cg (KS2G N KF PO VS P pt own M u o s st)
+    (fun (cr : Eq Nat (kRs own P u (xo M pt VS u o) s) (kRs own P u (xo M pt VS u o) (k2Sp KF PO VS st)))
+         (cm : forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (tsMem Nat (kNx own P u (xo M pt VS u o) s) a) (tsMem Nat (kNx own P u (xo M pt VS u o) (k2Sp KF PO VS st)) a)) =>
+      @ex_intro MSt (KS2P N KF PO VS P pt own M u o s st) (k2S4 KF st3)
+        (@and_intro (Eval (kcall2 KF PO VS) st (k2S4 KF st3) (kcost2 (xo M pt VS u o) (beq (own (scOpAddr (xo M pt VS u o))) u)))
+          (And (KRel N own (kNx own P u (xo M pt VS u o) s) (k2S4 KF st3)) (And (Eq Nat (sregs (k2S4 KF st3) scRES) (kRs own P u (xo M pt VS u o) s)) (KS2Q N PO VS P pt own M u o st (k2S4 KF st3))))
+          (@eval_seq (sseq (sseq (trSave KF kcSCR three) (lookup PO VS)) scDispatch) (trRestore KF kcSCR three) st st3 (k2S4 KF st3)
+            (costAdd (costAdd (scost (trSave KF kcSCR three)) (scost (lookup PO VS))) (kdcost (xo M pt VS u o) (beq (own (scOpAddr (xo M pt VS u o))) u))) (scost (trRestore KF kcSCR three))
+            (@eval_seq (sseq (trSave KF kcSCR three) (lookup PO VS)) scDispatch st (k2S2 KF PO VS st) st3
+              (costAdd (scost (trSave KF kcSCR three)) (scost (lookup PO VS))) (kdcost (xo M pt VS u o) (beq (own (scOpAddr (xo M pt VS u o))) u))
+              (@eval_seq (trSave KF kcSCR three) (lookup PO VS) st (k2S1 KF st) (k2S2 KF PO VS st) (scost (trSave KF kcSCR three)) (scost (lookup PO VS))
+                (straight_eval (trSave KF kcSCR three) (tr_save_straight KF kcSCR three) st)
+                (straight_eval (lookup PO VS) (lookup_straight PO VS) (k2S1 KF st)))
+              ev)
+            (straight_eval (trRestore KF kcSCR three) (tr_restore_straight KF kcSCR three) st3))
+          (@and_intro (KRel N own (kNx own P u (xo M pt VS u o) s) (k2S4 KF st3)) (And (Eq Nat (sregs (k2S4 KF st3) scRES) (kRs own P u (xo M pt VS u o) s)) (KS2Q N PO VS P pt own M u o st (k2S4 KF st3)))
+            (fun (a : Nat) (ha : Not (Eq Nat (own a) N)) =>
+              @eq_trans Nat (smem (k2S4 KF st3) a) (smem st3 a) (tsMem Nat (kNx own P u (xo M pt VS u o) s) a) (k2_m4 KF st3 a)
+                (@eq_trans Nat (smem st3 a) (tsMem Nat (kNx own P u (xo M pt VS u o) (k2Sp KF PO VS st)) a) (tsMem Nat (kNx own P u (xo M pt VS u o) s) a)
+                  (@eq_congr Heap Nat (smem st3) (tsMem Nat (kNx own P u (xo M pt VS u o) (k2Sp KF PO VS st))) (fun (q : Heap) => q a) m)
+                  (@eq_symm Nat (tsMem Nat (kNx own P u (xo M pt VS u o) s) a) (tsMem Nat (kNx own P u (xo M pt VS u o) (k2Sp KF PO VS st)) a) (cm a ha))))
+            (@and_intro (Eq Nat (sregs (k2S4 KF st3) scRES) (kRs own P u (xo M pt VS u o) s)) (KS2Q N PO VS P pt own M u o st (k2S4 KF st3))
+              (@eq_trans Nat (sregs (k2S4 KF st3) scRES) (sregs st3 scRES) (kRs own P u (xo M pt VS u o) s) (k2_r4 KF st3)
+                (@eq_trans Nat (sregs st3 scRES) (kRs own P u (xo M pt VS u o) (k2Sp KF PO VS st)) (kRs own P u (xo M pt VS u o) s) x
+                  (@eq_symm Nat (kRs own P u (xo M pt VS u o) s) (kRs own P u (xo M pt VS u o) (k2Sp KF PO VS st)) cr)))
+              (k2_q N KF PO VS P pt own M hL u hu o st hI st3 m)))))
+
+theorem kcall2_step (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (hL : Layout2 N KF PO VS pt own) (u : Nat) (hu : Lt u N)
+    (o : TsOp) (s : TsS Nat) (st : MSt) (hI : Inv2 N PO VS pt own M st) (hR : KRel N own s st) (hc : Eq Nat (smem st CUR) (rec u))
+    (h0 : Eq Nat (sregs st zero) (scOpCode o)) (h1 : Eq Nat (sregs st one) (scOpAddr o)) (h2 : Eq Nat (sregs st two) (scOpVal o)) :
+    KS2G N KF PO VS P pt own M u o s st :=
+  have huN : Not (Eq Nat u N) := sk_lt_ne u N hu;
+  have ec : Eq Nat (smem (k2S1 KF st) CUR) (rec u) := k2_cur hL u st hc;
+  have hown : ScOwnR Nat own u (k2S2 KF PO VS st) := fun (x : Nat) =>
+    kc_iff_tr (Eq Nat (own x) u) x (smem st (rec u)) (sregs (k2S2 KF PO VS st) three) (smem st (add (rec u) one)) (sregs (k2S2 KF PO VS st) four)
+      (@eq_subst Nat (rec u) (smem (k2S1 KF st) CUR) (fun (z : Nat) => Eq Nat (smem (k2S1 KF st) z) (smem st (rec u)))
+        (@eq_symm Nat (smem (k2S1 KF st) CUR) (rec u) ec) (k2_s1f hL st (rec u) (frz0 N PO VS pt u hu)))
+      (@eq_subst Nat (rec u) (smem (k2S1 KF st) CUR) (fun (z : Nat) => Eq Nat (smem (k2S1 KF st) (add z one)) (smem st (add (rec u) one)))
+        (@eq_symm Nat (smem (k2S1 KF st) CUR) (rec u) ec) (k2_s1f hL st (add (rec u) one) (frz1 N PO VS pt u hu)))
+      (i2_k hI u hu x);
+  have hyp : ScHyp Nat own u (xo M pt VS u o) (k2Sp KF PO VS st) (k2S2 KF PO VS st) := kc_hyp own u (xo M pt VS u o) (k2S2 KF PO VS st) hown
+    (@eq_trans Nat (sregs (k2S2 KF PO VS st) zero) (scOpCode o) (scOpCode (xo M pt VS u o))
+      (@eq_trans Nat (sregs (k2S1 KF st) zero) (sregs st zero) (scOpCode o) (k2_s1r KF st zero (sk_lt_ne zero kcSCR decide)) h0)
+      (@eq_symm Nat (scOpCode (xo M pt VS u o)) (scOpCode o) (xop_code (tlWalk (pt u) (mst (fun (x : Nat) => zero) M) (clamp VS (scOpAddr o))) o)))
+    (k2_r1 hL u hu o st hI hc h1)
+    (@eq_trans Nat (sregs (k2S2 KF PO VS st) two) (scOpVal o) (scOpVal (xo M pt VS u o))
+      (@eq_trans Nat (sregs (k2S1 KF st) two) (sregs st two) (scOpVal o) (k2_s1r KF st two (sk_lt_ne two kcSCR decide)) h2)
+      (@eq_symm Nat (scOpVal (xo M pt VS u o)) (scOpVal o) (xop_val (tlWalk (pt u) (mst (fun (x : Nat) => zero) M) (clamp VS (scOpAddr o))) o)));
+  have hss : KAgN own N s (k2Sp KF PO VS st) := fun (a : Nat) (ha : Not (Eq Nat (own a) N)) =>
+    @eq_trans Nat (tsMem Nat s a) (smem st a) (smem (k2S1 KF st) a) (@eq_symm Nat (smem st a) (tsMem Nat s a) (hR a ha))
+      (@eq_symm Nat (smem (k2S1 KF st) a) (smem st a) (k2_s1o hL st a ha));
+  have cg : KCong own P u N s (k2Sp KF PO VS st) (xo M pt VS u o) := kc_congr own P u N huN s (k2Sp KF PO VS st) hss (xo M pt VS u o);
+  kd_exact Nat beq own P u beq_sound beq_refl (xo M pt VS u o) (k2Sp KF PO VS st) (k2S2 KF PO VS st) hyp (KS2G N KF PO VS P pt own M u o s st)
+    (fun (st3 : MSt) (pr : And (Eval scDispatch (k2S2 KF PO VS st) st3 (kdcost (xo M pt VS u o) (beq (own (scOpAddr (xo M pt VS u o))) u))) (KdPost Nat (k2S2 KF PO VS st) st3 (tsStep Nat beq own P yes u (xo M pt VS u o) (k2Sp KF PO VS st)))) =>
+      pr (KS2G N KF PO VS P pt own M u o s st)
+        (fun (ev : Eval scDispatch (k2S2 KF PO VS st) st3 (kdcost (xo M pt VS u o) (beq (own (scOpAddr (xo M pt VS u o))) u))) (post : KdPost Nat (k2S2 KF PO VS st) st3 (tsStep Nat beq own P yes u (xo M pt VS u o) (k2Sp KF PO VS st))) =>
+          post (KS2G N KF PO VS P pt own M u o s st)
+            (fun (m : Eq Heap (smem st3) (tsMem Nat (kNx own P u (xo M pt VS u o) (k2Sp KF PO VS st))))
+                 (rest : And (Eq Nat (sregs st3 scRES) (kRs own P u (xo M pt VS u o) (k2Sp KF PO VS st))) (KcKeep (k2S2 KF PO VS st) st3)) =>
+              rest (KS2G N KF PO VS P pt own M u o s st)
+                (fun (x : Eq Nat (sregs st3 scRES) (kRs own P u (xo M pt VS u o) (k2Sp KF PO VS st))) (keep : KcKeep (k2S2 KF PO VS st) st3) =>
+                  k2_fin N KF PO VS P pt own M hL u hu o s st hI st3 ev m x cg))))
