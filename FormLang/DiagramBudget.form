@@ -69,6 +69,57 @@ theorem d_space_iff (rs : DRows) : Iff (Holds (dExhaustive rs)) (Le (dOrderingCo
     (fun (h : Le x dn24) => le_trans (dSpace rs) x dn24
       (le_trans (dSpace rs) (dCut x) x (le_of_eq (dSpace rs) (dCut x) e) (nmin_le_r dn25 x)) h)
 
+# Count actual candidates, with multiplicity. Both flatMaps concatenate
+# constant-size blocks, but the block size occurs on opposite sides of mul.
+theorem dct_map (A : Type) (f : A -> A) : forall (xs : List A), Eq Nat (length A (map A A f xs)) (length A xs) :=
+  let Goal := fun (xs : List A) => Eq Nat (length A (map A A f xs)) (length A xs);
+  lind A Goal (eq_refl zero) (fun (x : A) (xs : List A) (ih : Goal xs) =>
+    @eq_congr Nat Nat (length A (map A A f xs)) (length A xs) succ ih)
+
+theorem dct_blocks (B : Type) (f : dorRow -> List B) (k : Nat) (size : Nat -> Nat)
+    (base : Eq Nat (size zero) zero) (step : forall (n : Nat), Eq Nat (size (succ n)) (add (size n) k)) :
+    forall (xs : List dorRow), (forall (x : dorRow), Mem dorRow x xs -> Eq Nat (length B (f x)) k) ->
+      Eq Nat (length B (flatMap dorRow B f xs)) (size (length dorRow xs)) :=
+  let Uniform := fun (xs : List dorRow) => forall (x : dorRow), Mem dorRow x xs -> Eq Nat (length B (f x)) k;
+  let Goal := fun (xs : List dorRow) => Uniform xs -> Eq Nat (length B (flatMap dorRow B f xs)) (size (length dorRow xs));
+  lind dorRow Goal (fun (h : Uniform (nilL dorRow)) => eq_symm base)
+    (fun (x : dorRow) (xs : List dorRow) (ih : Goal xs) (h : Uniform (consL dorRow x xs)) =>
+      let tail := flatMap dorRow B f xs;
+      let n := length dorRow xs;
+      have t : Eq Nat (length B tail) (size n) := ih (fun (y : dorRow) (m : Mem dorRow y xs) => h y (mem_tail dorRow y x xs m));
+      eq_trans (length_append B tail (f x)) (eq_trans (add_comm (length B (f x)) (length B tail))
+        (eq_trans (add_eq2 (length B tail) (size n) (length B (f x)) k t (h x (mem_head dorRow x xs))) (eq_symm (step n)))))
+
+theorem dct_insert (x : Nat) : forall (r : dorRow), Eq Nat (length dorRow (dorInsert x r)) (succ (length Nat r)) :=
+  lind Nat (fun (r : dorRow) => Eq Nat (length dorRow (dorInsert x r)) (succ (length Nat r))) (eq_refl one)
+    (fun (y : Nat) (r : dorRow) (ih : Eq Nat (length dorRow (dorInsert x r)) (succ (length Nat r))) =>
+      eq_congr succ (eq_trans (dct_map dorRow (consL Nat y) (dorInsert x r)) ih))
+
+# Every permutation of the tail has its original length, hence the same
+# number of slots in which the head can be inserted.
+theorem dct_perms : forall (r : dorRow), Eq Nat (length dorRow (dorPerms r)) (dctFactorial (length Nat r)) :=
+  let Goal := fun (r : dorRow) => Eq Nat (length dorRow (dorPerms r)) (dctFactorial (length Nat r));
+  lind Nat Goal (eq_refl one) (fun (x : Nat) (r : dorRow) (ih : Goal r) =>
+    let k := succ (length Nat r);
+    let size := fun (n : Nat) => mul n k;
+    have block : forall (s : dorRow), Mem dorRow s (dorPerms r) -> Eq Nat (length dorRow (dorInsert x s)) k :=
+      fun (s : dorRow) (m : Mem dorRow s (dorPerms r)) =>
+        have p : dorPerm r s := mp (Mem dorRow s (dorPerms r)) (dorPerm r s) (dor_perms_iff r s) m;
+        eq_trans (dct_insert x s) (eq_congr succ (eq_symm (dor_perm_length r s p)));
+    eq_trans (dct_blocks dorRow (dorInsert x) k size (zero_mul k) (fun (n : Nat) => succ_mul n k) (dorPerms r) block)
+      (@eq_congr Nat Nat (length dorRow (dorPerms r)) (dctFactorial (length Nat r)) size ih))
+
+theorem dct_orders_length : forall (rs : DRows), Eq Nat (length DRows (dOrders rs)) (dOrderingCount rs) :=
+  let Goal := fun (rs : DRows) => Eq Nat (length DRows (dOrders rs)) (dOrderingCount rs);
+  lind dorRow Goal (eq_refl one) (fun (r : dorRow) (rs : DRows) (ih : Goal rs) =>
+    let k := dOrderingCount rs;
+    let f := dorPrepend (dOrders rs);
+    have block : forall (s : dorRow), Mem dorRow s (dorPerms r) -> Eq Nat (length DRows (f s)) k :=
+      fun (s : dorRow) (m : Mem dorRow s (dorPerms r)) =>
+        @eq_trans Nat (length DRows (f s)) (length DRows (dOrders rs)) k (dct_map DRows (consL dorRow s) (dOrders rs)) ih;
+    eq_trans (dct_blocks DRows f k (mul k) (eq_refl zero) (fun (n : Nat) => eq_refl (mul k (succ n))) (dorPerms r) block)
+      (@eq_congr Nat Nat (length dorRow (dorPerms r)) (dctFactorial (length Nat r)) (mul k) (dct_perms r)))
+
 # 4! is included. Adding a two-element row crosses the budget without
 # either row exceeding it alone. Width six exercises the early exit.
 def dctAt : DRows := consL dorRow (dRange four) (nilL dorRow)
