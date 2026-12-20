@@ -31,6 +31,14 @@ sed -i 's/(li (add ten seven) (add (mul ten six) one))/(li (add ten seven) (add 
 if ./form --check "$mut/KProcess.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kp_act_reap failed type checking' "$mut/log"
 rm -rf -- "$mut"
+# Finish must copy the full eight-word image: a seven-word copy breaks it.
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+grep -Fq '(kpB (li two eight))' "$mut/KProcessStmt.form"
+sed -i 's/(kpB (li two eight))/(kpB (li two seven))/' "$mut/KProcessStmt.form"
+if ./form --check "$mut/KProcess.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration kp_fin_fwd failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # Legacy Lean cross-check, OPEN in Form: every relocatable (.o). All twelve
 # .bin images (proc_* here, the rest from scripts/kobj) must equal the
 # Form-evaluated ones byte for byte and are then replaced by them.
