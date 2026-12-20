@@ -1,0 +1,49 @@
+import NatCompiler
+
+# Split verbatim from NatExec.form to keep import closures small.
+
+def sskip : Stmt := sasm inil
+theorem eval_skip (st : MSt) : Eval sskip st st c0 := @eval_asm inil st st c0 (steps_refl inil (ofNat zero) st)
+def nilB : IList -> Bit := ilistRec (fun (l : IList) => Bit) yes (fun (x : Instr) (t : IList) (r : Bit) => no)
+def Straight : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit)
+  (fun (b : Basic) => yes) (fun (s t : Stmt) (a b : Bit) => andB a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => no) (fun (r : Nat) (s : Stmt) (a : Bit) => no) nilB
+def srun : Stmt -> MSt -> MSt := stmtRec (fun (s : Stmt) => MSt -> MSt)
+  (fun (b : Basic) (st : MSt) => execB b st) (fun (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => rt (rs st))
+  (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => st) (fun (r : Nat) (s : Stmt) (rs : MSt -> MSt) (st : MSt) => st)
+  (fun (D : IList) (st : MSt) => st)
+def scost : Stmt -> Cost := stmtRec (fun (s : Stmt) => Cost)
+  (fun (b : Basic) => bcost b) (fun (s t : Stmt) (a b : Cost) => costAdd a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Cost) => c0) (fun (r : Nat) (s : Stmt) (a : Cost) => c0) (fun (D : IList) => c0)
+theorem no_yes_false {X : Prop} (h : Eq Bit no yes) : X := yes_ne_no (@eq_symm Bit no yes h) X
+theorem andB_left : forall (a b : Bit), Eq Bit (andB a b) yes -> Eq Bit a yes :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Eq Bit (andB a b) yes -> Eq Bit a yes)
+    (fun (b : Bit) (h : Eq Bit b yes) => eq_refl yes) (fun (b : Bit) (h : Eq Bit no yes) => h)
+theorem andB_right : forall (a b : Bit), Eq Bit (andB a b) yes -> Eq Bit b yes :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Eq Bit (andB a b) yes -> Eq Bit b yes)
+    (fun (b : Bit) (h : Eq Bit b yes) => h) (fun (b : Bit) (h : Eq Bit no yes) => @no_yes_false (Eq Bit b yes) h)
+def StraightOk : Stmt -> Prop := fun (s : Stmt) => Eq Bit (Straight s) yes -> forall (st : MSt), Eval s st (srun s st) (scost s)
+theorem straight_eval : forall (s : Stmt), Eq Bit (Straight s) yes -> forall (st : MSt), Eval s st (srun s st) (scost s) :=
+  stmtInd StraightOk
+    (fun (b : Basic) (h : Eq Bit yes yes) (st : MSt) => eval_basic b st)
+    (fun (s t : Stmt) (hs : StraightOk s) (ht : StraightOk t) (h : Eq Bit (andB (Straight s) (Straight t)) yes) (st : MSt) =>
+      @eval_seq s t st (srun s st) (srun t (srun s st)) (scost s) (scost t)
+        (hs (andB_left (Straight s) (Straight t) h) st) (ht (andB_right (Straight s) (Straight t) h) (srun s st)))
+    (fun (r : Nat) (s t : Stmt) (hs : StraightOk s) (ht : StraightOk t) (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (sifz r s t) st st c0) h)
+    (fun (r : Nat) (s : Stmt) (hs : StraightOk s) (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (swhile r s) st st c0) h)
+    (ilistInd (fun (D : IList) => StraightOk (sasm D))
+      (fun (h : Eq Bit yes yes) (st : MSt) => eval_skip st)
+      (fun (x : Instr) (t : IList) (ih : StraightOk (sasm t)) (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (sasm (icons x t)) st st c0) h))
+def costBeq : Cost -> Cost -> Bit := fun (a b : Cost) =>
+  andB (beq (cInstr a) (cInstr b)) (andB (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))))
+theorem costBeq_sound (a b : Cost) (h : Holds (costBeq a b)) : Eq Cost a b :=
+  and_split (beq (cInstr a) (cInstr b)) (andB (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b))))) h (Eq Cost a b)
+    (fun (h1 : Holds (beq (cInstr a) (cInstr b))) (r1 : Holds (andB (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))))) =>
+      and_split (beq (cLoad a) (cLoad b)) (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))) r1 (Eq Cost a b)
+        (fun (h2 : Holds (beq (cLoad a) (cLoad b))) (r2 : Holds (andB (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b))))) =>
+          and_split (beq (cStore a) (cStore b)) (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b))) r2 (Eq Cost a b)
+            (fun (h3 : Holds (beq (cStore a) (cStore b))) (r3 : Holds (andB (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)))) =>
+              and_split (beq (cBranch a) (cBranch b)) (beq (cFlush a) (cFlush b)) r3 (Eq Cost a b)
+                (fun (h4 : Holds (beq (cBranch a) (cBranch b))) (h5 : Holds (beq (cFlush a) (cFlush b))) =>
+                  @cost_ext a b (beq_sound (cInstr a) (cInstr b) h1) (beq_sound (cLoad a) (cLoad b) h2) (beq_sound (cStore a) (cStore b) h3)
+                    (beq_sound (cBranch a) (cBranch b) h4) (beq_sound (cFlush a) (cFlush b) h5)))))
