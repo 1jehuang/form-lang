@@ -183,3 +183,32 @@ theorem kp_process_spec (i : Nat) (o : KPOp) (act : KpActOk i o) (s : MSt) : KpR
 theorem kp_process_stage (i : Nat) (s : MSt) : KpRuns (process i kpStage) s (kpResult i kpStage s) := kp_process_spec i kpStage (kp_act_stage i) s
 theorem kp_process_exit (i : Nat) (s : MSt) : KpRuns (process i kpExit) s (kpResult i kpExit s) := kp_process_spec i kpExit (kp_act_exit i) s
 theorem kp_process_reap (i : Nat) (s : MSt) : KpRuns (process i kpReap) s (kpResult i kpReap s) := kp_process_spec i kpReap (kp_act_reap i) s
+
+# Lean total and contract: the compiled code (Lean `code i o`) reaches the
+# end with a Result, and every terminating run has one (determinism).
+def KpCode : Stmt -> MSt -> MSt -> Cost -> Prop := fun (a : Stmt) (s t : MSt) (c : Cost) =>
+  Steps (compile a) (ofNat zero) s (ofNat (ilen (compile a))) t c
+theorem kp_total_of (a : Stmt) (s : MSt) (P : MSt -> Prop) (h : KpRuns a s P) :
+    Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KpCode a s t c) (P t))) :=
+  h (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KpCode a s t c) (P t))))
+    (fun (t : MSt) (e : Ex Cost (fun (c : Cost) => And (Eval a s t c) (P t))) =>
+      e (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KpCode a s t c) (P t))))
+        (fun (c : Cost) (p : And (Eval a s t c) (P t)) =>
+          ex_intro (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KpCode a s t c) (P t))) t
+            (ex_intro (fun (c : Cost) => And (KpCode a s t c) (P t)) c
+              (@and_intro (KpCode a s t c) (P t) (@compile_run a s t c (@and_left (Eval a s t c) (P t) p)) (@and_right (Eval a s t c) (P t) p)))))
+theorem kp_contract_of (a : Stmt) (s t : MSt) (c : Cost) (P : MSt -> Prop) (h : KpRuns a s P) (run : KpCode a s t c) : P t :=
+  h (P t) (fun (u : MSt) (e : Ex Cost (fun (k : Cost) => And (Eval a s u k) (P u))) =>
+    e (P t) (fun (k : Cost) (p : And (Eval a s u k) (P u)) =>
+      @steps_det (compile a) (ofNat zero) (ofNat (ilen (compile a))) s u t k c (fetch_end (compile a))
+        (@compile_run a s u k (@and_left (Eval a s u k) (P u) p)) run (P t)
+        (fun (eu : Eq MSt u t) (ek : Eq Cost k c) => @eq_subst MSt u t P eu (@and_right (Eval a s u k) (P u) p))))
+
+theorem kp_total (i : Nat) (o : KPOp) (act : KpActOk i o) (s : MSt) :
+    Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KpCode (process i o) s t c) (kpResult i o s t))) :=
+  kp_total_of (process i o) s (kpResult i o s) (kp_process_spec i o act s)
+theorem kp_contract (i : Nat) (o : KPOp) (act : KpActOk i o) (s t : MSt) (c : Cost) (run : KpCode (process i o) s t c) : kpResult i o s t :=
+  kp_contract_of (process i o) s t c (kpResult i o s) (kp_process_spec i o act s) run
+theorem kp_contract_stage (i : Nat) (s t : MSt) (c : Cost) (run : KpCode (process i kpStage) s t c) : kpResult i kpStage s t := kp_contract i kpStage (kp_act_stage i) s t c run
+theorem kp_contract_exit (i : Nat) (s t : MSt) (c : Cost) (run : KpCode (process i kpExit) s t c) : kpResult i kpExit s t := kp_contract i kpExit (kp_act_exit i) s t c run
+theorem kp_contract_reap (i : Nat) (s t : MSt) (c : Cost) (run : KpCode (process i kpReap) s t c) : kpResult i kpReap s t := kp_contract i kpReap (kp_act_reap i) s t c run
