@@ -1,0 +1,195 @@
+import DiagramSvgLiterals
+
+# Static SVG grammar. All terminals are closed, and all varying attributes
+# are numbers. Graph text appears only in dsChars inside a text element.
+def ds3 (a b c : DSvgDoc) : DSvgDoc := dsJoin a (dsJoin b c)
+def ds4 (a b c d : DSvgDoc) : DSvgDoc := dsJoin a (ds3 b c d)
+def dsAttr (key : DSvgDoc) (n : Nat) : DSvgDoc := ds3 key (dsNumber n) dsQuote
+def dsSize (w h : Nat) : DSvgDoc := dsJoin (dsAttr dsWidthAttr w) (dsAttr dsHeightAttr h)
+def dsTwice (n : Nat) : Nat := add n n
+def dsPixels (n : Nat) : Nat := dsTwice (dsTwice n)
+
+# Four pixels per grid unit. The marker uses user coordinates, so its tip
+# is at the path endpoint even on heavier strokes and reversed starts.
+def dsHeader (p : DPlan) : DSvgDoc :=
+  let w := dWidth p;
+  let h := dHeight p;
+  ds4 (dsJoin dsOpenSvg (dsSize (dsPixels w) (dsPixels h)))
+    (ds4 dsViewBox (dsNumber w) dsSpace (dsNumber h))
+    (dsJoin dsTypeFace dsTypeSize) (ds4 dsMarker dsTip dsHeadPath dsPaper)
+
+def dsStroke : DStyle -> DSvgDoc := dStyleRec (fun (s : DStyle) => DSvgDoc)
+  (dsJoin dsThin dsEndArrow) (ds3 dsThin dsDashed dsEndArrow)
+  (dsJoin dsHeavy dsEndArrow) dsThin (ds3 dsThin dsStartArrow dsEndArrow)
+def dsEdge (i : Nat) (e : DEdge) (w : DWire) : DSvgDoc :=
+  ds4 (dsAttr dsEdgeAttr i) (dsAttr dsFromAttr (dSource e)) (dsAttr dsToAttr (dTarget e))
+    (ds4 dsLineOpen (dsPoints (dPath w)) dsInk (dsJoin (dsStroke (dStyleOf e)) dsLineClose))
+
+# The text advance is measured before XML escaping. A caption and its
+# backing rectangle share a center. The tag is omitted for a bare edge.
+def dsRect (b : DRect) : DSvgDoc := ds4 dsRectOpen (dsAttr dsXAttr (dLeft b)) (dsAttr dsYAttr (dTop b))
+  (dsSize (dsTwice (dHW b)) (dsTwice (dHH b)))
+def dsText (b : DRect) (s : DText) : DSvgDoc :=
+  ds4 dsTextOpen (dsAttr dsXAttr (dCX b)) (dsAttr dsYAttr (dCY b))
+    (ds4 (dsAttr dsLengthAttr (dsTwice (dLen s))) dsCenterText (dsChars s) dsTextClose)
+def dsCaption (i : Nat) (e : DEdge) (w : DWire) : DSvgDoc :=
+  let b := dTag w;
+  pick DSvgDoc (dHasTag e)
+    (ds4 (dsAttr dsLabelAttr i) dsCaptionInk (dsJoin (dsRect b) dsTagPaint) (dsText b (dCaption e)))
+    (dsFixed dEmpty)
+
+def dsCorners (b : DRect) : List DPoint :=
+  consL DPoint (dPoint (dCX b) (dTop b)) (consL DPoint (dPoint (dRight b) (dCY b))
+    (consL DPoint (dPoint (dCX b) (dBottom b)) (consL DPoint (dPoint (dLeft b) (dCY b)) (nilL DPoint))))
+def dsShape (b : DRect) : DShape -> DSvgDoc :=
+  let box := dsRect b;
+  dShapeRec (fun (s : DShape) => DSvgDoc)
+    (dsJoin box dsBluePaint)
+    (ds3 box (dsAttr dsRadiusAttr two) dsTealPaint)
+    (ds3 dsDiamondOpen (dsPoints (dsCorners b)) dsAmberPaint)
+    (ds3 box (dsAttr dsRadiusAttr (dHH b)) dsTealPaint)
+    (ds4 dsCircleOpen (dsAttr dsCXAttr (dCX b)) (dsAttr dsCYAttr (dCY b))
+      (dsJoin (dsAttr dsRAttr (dHW b)) dsTealPaint))
+def dsNode (i : Nat) (v : DNode) (b : DRect) : DSvgDoc :=
+  ds4 (dsAttr dsNodeAttr i) dsNodeInk (dsShape b (dShapeOf v)) (dsText b (dLabel v))
+
+# Each layer is specified by graph order and random access into the plan.
+# The caption layer has a slot per edge, possibly the empty phrase. Nodes
+# are painted last. No sorting, filtering by label, or node-ID lookups.
+def dsEdges (g : DGraph) (p : DPlan) : List DSvgDoc :=
+  dEnumerate DEdge DSvgDoc (fun (i : Nat) (e : DEdge) => dsEdge i e (dWireAt p i)) (dEdges g)
+def dsCaptions (g : DGraph) (p : DPlan) : List DSvgDoc :=
+  dEnumerate DEdge DSvgDoc (fun (i : Nat) (e : DEdge) => dsCaption i e (dWireAt p i)) (dEdges g)
+def dsNodes (g : DGraph) (p : DPlan) : List DSvgDoc :=
+  dEnumerate DNode DSvgDoc (fun (i : Nat) (v : DNode) => dsNode i v (dBoxAt p i)) (dNodes g)
+def dsLayer (num : Nat -> DText) (esc : DText -> DText) : List DSvgDoc -> DText :=
+  flatMap DSvgDoc Nat (dsPhrase num esc)
+def dsDocument (g : DGraph) (p : DPlan) (num : Nat -> DText) (esc : DText -> DText) : DText :=
+  dCat (dsPhrase num esc (dsHeader p))
+    (dCat (dsLayer num esc (dsEdges g p))
+      (dCat (dsLayer num esc (dsCaptions g p))
+        (dCat (dsLayer num esc (dsNodes g p)) (dsPhrase num esc dsCloseSvg))))
+
+# Layer coverage includes both length and the phrase at every occupied
+# graph index. In particular parallel edges and repeated labels survive.
+def DSvgOrdered (A : Type) (xs : List A) (rows : List DSvgDoc) (f : Nat -> A -> DSvgDoc) : Prop :=
+  And (Eq Nat (length DSvgDoc rows) (length A xs))
+    (forall (i : Nat) (x : A), Eq (Option A) (getO A xs i) (some A x) ->
+      Eq (Option DSvgDoc) (getO DSvgDoc rows i) (some DSvgDoc (f i x)))
+def DSvgCoverage (g : DGraph) (p : DPlan) : Prop :=
+  And (DSvgOrdered DEdge (dEdges g) (dsEdges g p) (fun (i : Nat) (e : DEdge) => dsEdge i e (dWireAt p i)))
+    (And (DSvgOrdered DEdge (dEdges g) (dsCaptions g p) (fun (i : Nat) (e : DEdge) => dsCaption i e (dWireAt p i)))
+      (DSvgOrdered DNode (dNodes g) (dsNodes g p) (fun (i : Nat) (v : DNode) => dsNode i v (dBoxAt p i))))
+
+# Neither the numeral algorithm, the character table search, nor the row
+# writer occurs in this specification. It requires actual decimal place
+# values and derivations from the XML character-data productions.
+def DSvgSerialization (g : DGraph) (p : DPlan) (bs : DText) (num : Nat -> DText) (esc : DText -> DText) : Prop :=
+  And (forall (n : Nat), DSvgDecimal n (num n))
+    (And (forall (s : DText), DSvgText (map Nat Nat dsScalar s) (esc s))
+      (Eq DText bs (dsDocument g p num esc)))
+def DSvg (g : DGraph) (p : DPlan) (bs : DText) : Prop :=
+  And (DSvgCoverage g p)
+    (Ex (Nat -> DText) (fun (num : Nat -> DText) => Ex (DText -> DText) (DSvgSerialization g p bs num)))
+
+# Production path: read each plan list in lockstep with the corresponding
+# graph list. For a short plan we use the same total defaults as dWireAt
+# and dBoxAt. Validity, including plan cardinality, is a separate contract.
+def dsWriteRows (A B : Type) (base : B) (f : Nat -> A -> B -> DSvgDoc) :
+    List A -> Nat -> List B -> DSvgWriter :=
+  lrec A (fun (xs : List A) => Nat -> List B -> DSvgWriter)
+    (fun (i : Nat) (ys : List B) => dCat dEmpty)
+    (fun (x : A) (xs : List A) (r : Nat -> List B -> DSvgWriter) (i : Nat) (ys : List B) =>
+      dsSeq (dsWrite (f i x (optGet B base (headO B ys)))) (r (succ i) (tailL B ys)))
+def dsWriteSvg (g : DGraph) (p : DPlan) : DSvgWriter :=
+  dsSeq (dsWrite (dsHeader p))
+    (dsSeq (dsWriteRows DEdge DWire dBare dsEdge (dEdges g) zero (dWires p))
+      (dsSeq (dsWriteRows DEdge DWire dBare dsCaption (dEdges g) zero (dWires p))
+        (dsSeq (dsWriteRows DNode DRect dBlank dsNode (dNodes g) zero (dBoxes p)) (dsWrite dsCloseSvg))))
+def dSvg (g : DGraph) (p : DPlan) : DText := dsWriteSvg g p dEmpty
+
+# dEnumerate with the initial index exposed, for induction over a suffix.
+def dsItems (A : Type) (f : Nat -> A -> DSvgDoc) : List A -> Nat -> List DSvgDoc :=
+  lrec A (fun (xs : List A) => Nat -> List DSvgDoc) (fun (i : Nat) => nilL DSvgDoc)
+    (fun (x : A) (xs : List A) (r : Nat -> List DSvgDoc) (i : Nat) => consL DSvgDoc (f i x) (r (succ i)))
+theorem ds_items_length (A : Type) (f : Nat -> A -> DSvgDoc) : forall (xs : List A) (i : Nat),
+    Eq Nat (length DSvgDoc (dsItems A f xs i)) (length A xs) :=
+  lind A (fun (xs : List A) => forall (i : Nat), Eq Nat (length DSvgDoc (dsItems A f xs i)) (length A xs))
+    (fun (i : Nat) => eq_refl zero)
+    (fun (x : A) (xs : List A) (ih : forall (i : Nat), Eq Nat (length DSvgDoc (dsItems A f xs i)) (length A xs))
+        (i : Nat) => @eq_congr Nat Nat (length DSvgDoc (dsItems A f xs (succ i))) (length A xs) succ (ih (succ i)))
+
+def DSvgEntry (A : Type) (f : Nat -> A -> DSvgDoc) (xs : List A) (i j : Nat) (x : A) : Prop :=
+  Eq (Option A) (getO A xs j) (some A x) ->
+    Eq (Option DSvgDoc) (getO DSvgDoc (dsItems A f xs i) j) (some DSvgDoc (f (add i j) x))
+theorem ds_items_at (A : Type) (f : Nat -> A -> DSvgDoc) : forall (xs : List A) (i j : Nat) (x : A),
+    DSvgEntry A f xs i j x :=
+  lind A (fun (xs : List A) => forall (i j : Nat) (x : A), DSvgEntry A f xs i j x)
+    (fun (i j : Nat) (x : A) (h : Eq (Option A) (getO A (nilL A) j) (some A x)) =>
+      opt_none_ne_some A x (drop_nil A j (fun (l : List A) => Eq (Option A) (headO A l) (some A x)) h)
+        (Eq (Option DSvgDoc) (getO DSvgDoc (nilL DSvgDoc) j) (some DSvgDoc (f (add i j) x))))
+    (fun (a : A) (xs : List A) (ih : forall (i j : Nat) (x : A), DSvgEntry A f xs i j x)
+        (i j : Nat) (x : A) =>
+      nat_cases j (fun (k : Nat) => DSvgEntry A f (consL A a xs) i k x)
+        (fun (h : Eq (Option A) (some A a) (some A x)) =>
+          @eq_congr A (Option DSvgDoc) a x (fun (z : A) => some DSvgDoc (f i z)) (opt_some_inj A a x h))
+        (fun (k : Nat) (h : Eq (Option A) (getO A (consL A a xs) (succ k)) (some A x)) =>
+          let rows := dsItems A f xs (succ i);
+          have htail : Eq (Option A) (getO A xs k) (some A x) :=
+            nth_succ_cons A a xs k (fun (q : Option A) => Eq (Option A) q (some A x)) h;
+          @eq_trans (Option DSvgDoc) (getO DSvgDoc (consL DSvgDoc (f i a) rows) (succ k))
+            (getO DSvgDoc rows k) (some DSvgDoc (f (succ (add i k)) x)) (nth_succ_cons DSvgDoc (f i a) rows k)
+            (succ_add k i (fun (n : Nat) => Eq (Option DSvgDoc) (getO DSvgDoc rows k) (some DSvgDoc (f n x)))
+              (ih (succ i) k x htail))))
+
+theorem ds_ordered (A : Type) (f : Nat -> A -> DSvgDoc) (xs : List A) :
+    DSvgOrdered A xs (dEnumerate A DSvgDoc f xs) f :=
+  let rows := dEnumerate A DSvgDoc f xs;
+  @and_intro (Eq Nat (length DSvgDoc rows) (length A xs))
+    (forall (i : Nat) (x : A), Eq (Option A) (getO A xs i) (some A x) ->
+      Eq (Option DSvgDoc) (getO DSvgDoc rows i) (some DSvgDoc (f i x)))
+    (ds_items_length A f xs zero)
+    (fun (i : Nat) (x : A) (h : Eq (Option A) (getO A xs i) (some A x)) =>
+      zero_add i (fun (n : Nat) => Eq (Option DSvgDoc) (getO DSvgDoc rows i) (some DSvgDoc (f n x)))
+        (ds_items_at A f xs zero i x h))
+theorem d_svg_coverage (g : DGraph) (p : DPlan) : DSvgCoverage g p :=
+  and_intro (ds_ordered DEdge (fun (i : Nat) (e : DEdge) => dsEdge i e (dWireAt p i)) (dEdges g))
+    (and_intro (ds_ordered DEdge (fun (i : Nat) (e : DEdge) => dsCaption i e (dWireAt p i)) (dEdges g))
+      (ds_ordered DNode (fun (i : Nat) (v : DNode) => dsNode i v (dBoxAt p i)) (dNodes g)))
+
+# The residual geometry is exactly drop i of the original plan. In the
+# step case, headO agrees with the specification's lookup at i; tailL
+# reestablishes the invariant at i+1 even after the plan is exhausted.
+def dsIndexed (A B : Type) (base : B) (f : Nat -> A -> B -> DSvgDoc) (ys : List B) (i : Nat) (x : A) : DSvgDoc :=
+  f i x (dGet B base ys i)
+theorem ds_rows (A B : Type) (base : B) (f : Nat -> A -> B -> DSvgDoc) (ys : List B) :
+    forall (xs : List A) (i : Nat), DSvgWrites (dsWriteRows A B base f xs i (drop B i ys))
+      (dsLayer dsNumeral dsEscape (dsItems A (dsIndexed A B base f ys) xs i)) :=
+  let ix := dsIndexed A B base f ys;
+  lind A (fun (xs : List A) => forall (i : Nat), DSvgWrites (dsWriteRows A B base f xs i (drop B i ys))
+        (dsLayer dsNumeral dsEscape (dsItems A ix xs i)))
+    (fun (i : Nat) => ds_bytes dEmpty)
+    (fun (x : A) (xs : List A) (ih : forall (i : Nat), DSvgWrites (dsWriteRows A B base f xs i (drop B i ys))
+        (dsLayer dsNumeral dsEscape (dsItems A ix xs i))) (i : Nat) =>
+      ds_seq (ds_write (ix i x)) (ih (succ i)))
+
+theorem ds_document (g : DGraph) (p : DPlan) :
+    DSvgWrites (dsWriteSvg g p) (dsDocument g p dsNumeral dsEscape) :=
+  ds_seq (ds_write (dsHeader p))
+    (ds_seq (ds_rows DEdge DWire dBare dsEdge (dWires p) (dEdges g) zero)
+      (ds_seq (ds_rows DEdge DWire dBare dsCaption (dWires p) (dEdges g) zero)
+        (ds_seq (ds_rows DNode DRect dBlank dsNode (dBoxes p) (dNodes g) zero) (ds_write dsCloseSvg))))
+theorem ds_cat_empty : forall (s : DText), Eq DText (dCat s dEmpty) s :=
+  lind Nat (fun (s : DText) => Eq DText (dCat s dEmpty) s) (eq_refl dEmpty)
+    (fun (c : Nat) (s : DText) (ih : Eq DText (dCat s dEmpty) s) =>
+      @eq_congr DText DText (dCat s dEmpty) s (dPut c) ih)
+theorem d_svg_bytes (g : DGraph) (p : DPlan) : Eq DText (dSvg g p) (dsDocument g p dsNumeral dsEscape) :=
+  let s := dsDocument g p dsNumeral dsEscape;
+  @eq_trans DText (dSvg g p) (dCat s dEmpty) s (ds_document g p dEmpty) (ds_cat_empty s)
+
+theorem d_svg_exact (g : DGraph) (p : DPlan) : DSvg g p (dSvg g p) :=
+  let spec := DSvgSerialization g p (dSvg g p);
+  and_intro (d_svg_coverage g p)
+    (@ex_intro (Nat -> DText) (fun (num : Nat -> DText) => Ex (DText -> DText) (spec num)) dsNumeral
+      (@ex_intro (DText -> DText) (spec dsNumeral) dsEscape
+        (and_intro d_svg_decimal (and_intro ds_escaped (d_svg_bytes g p)))))
