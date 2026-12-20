@@ -66,6 +66,14 @@ from='(li kc17 three)'
 sed -i 's/(li kc17 three)/(li kc17 four)/' "$mut/KOwnedMapStmt.form"
 if ./form --check "$mut/KOwnedMap.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KOwnedMapStmt index bound' >&2; exit 1; fi
 grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
+# A KFork CODE mutant (alloc stores the length r19 instead of the bumped
+# heap pointer r20) must break forkProg_ok and fork_agreement.
+rm -f -- "$mut"/*.form
+cp FormLang/*.form "$mut/"
+[[ $(grep -c '^def tAllocChk .*(st g17 g20)' "$mut/KFork.form") == 1 ]]
+sed -i '/^def tAllocChk /s/(st g17 g20)/(st g17 g19)/' "$mut/KFork.form"
+if ./form --check "$mut/KFork.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KFork alloc store' >&2; exit 1; fi
+grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
 if [[ $# -ge 1 ]]; then
   python3 -B scripts/kobj/reference.py "$1"
 fi
