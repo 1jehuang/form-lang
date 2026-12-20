@@ -152,6 +152,7 @@ def main(binary=ROOT/'form'):
     imported(binary)
     shared_major(binary)
     nested_majors(binary)
+    parametric_majors(binary)
 
 
 GARBAGE = '''def gdbl : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k : Nat) (r : Nat) => succ (succ r))
@@ -406,6 +407,17 @@ def nested_majors(binary):
     print('PASS: nested closed recursor majors (mo_tab) stay within budget')
 
 
+def parametric_majors(binary):
+    """Dual of nested_majors: traversing every branch before a closed
+    parameterized major exhausted Build. A valid but non-ranked reserve
+    cannot satisfy this goal. Also check the exact concrete score."""
+    r = subprocess.run([binary, '--check', ROOT/'FormLang/DiagramSamples.form'],
+                       text=True, capture_output=True, timeout=300)
+    assert r.returncode == 0, r.stderr
+    for name in ('d_retry_score', 'd_build_score'):
+        assert f'checked {name} by term' in r.stdout.splitlines(), (name, r.stdout[-500:])
+    print('PASS: closed parametric recursors check ranked Build and Retry scores')
+
+
 if __name__ == '__main__':
     main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT/'form')
-
