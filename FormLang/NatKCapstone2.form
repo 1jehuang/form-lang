@@ -10,6 +10,11 @@ import NatTlb
 # tsStep Nat beq own P yes u o s (kNx/kRs), Lean decide (own a = u) is beq.
 # lookup is Lean's 15 instructions as a left-nested sseq (Lean folds from
 # skip; the skip compiles to nothing and costs nothing). Statements as Lean.
+# Ported: lookup_spec (lookup_r0..r4, lookup_mem), clamp_lt, inv2_frz,
+# kcall2_step, run_obs2, kernel_total2, obs2_fst/snd/ni (obs2_ni, obs2_snd),
+# purge_xlate, kernel_ni2 (as kc2_ni: kernel_ni2 names NatKCapstone's
+# instance), kernel_obs2 (as kc2_obs), tick_kev2. Instance: kc2_lay, kc2_ni_inst,
+# kc2_tick. OPEN: none.
 
 def k41 : Nat := succ kcSCR
 def k42 : Nat := succ k41
@@ -480,3 +485,188 @@ theorem run_obs2 (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (hL : Layout2 N KF
         (fun (a : Nat) (ha : Not (Eq Nat (own a) N)) =>
           @eq_trans Nat (smem st2 a) (smem st a) (tsMem Nat s a)
             (@and_left (forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (smem st2 a) (smem st a)) (forall (a : Nat), Frz N PO VS pt a -> Eq Nat (smem st2 a) (smem st a)) k a ha) (hR a ha)))
+
+# Lean kernel_total2: while CUR designates v (kernel-owned CUR, which syscalls
+# never write), the shared handler runs every trace of v's syscalls.
+def AllV : Nat -> List KEv -> Prop := fun (v : Nat) (t : List KEv) =>
+  lrec KEv (fun (l : List KEv) => Prop) Truth (fun (p : KEv) (xs : List KEv) (r : Prop) => And (Eq Nat (fst Nat TsOp p) v) r) t
+def KTot2 : Nat -> Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> (Nat -> Nat) -> Nat -> Nat -> List KEv -> Prop :=
+  fun (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (u v : Nat) (t : List KEv) =>
+    forall (st : MSt) (s : TsS Nat), AllV v t -> Eq Nat (smem st CUR) (rec v) -> Inv2 N PO VS pt own M st -> KRel N own s st ->
+      Ex (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u t st L)
+theorem kernel_total2 (N KF PO VS P : Nat) (pt own M : Nat -> Nat) (hL : Layout2 N KF PO VS pt own) (u v : Nat) (hv : Lt v N) (hcur : Eq Nat (own CUR) N) :
+    forall (t : List KEv), KTot2 N KF PO VS P pt own M u v t :=
+  lind KEv (KTot2 N KF PO VS P pt own M u v)
+    (fun (st : MSt) (s : TsS Nat) (hT : Truth) (hc : Eq Nat (smem st CUR) (rec v)) (hI : Inv2 N PO VS pt own M st) (hR : KRel N own s st) =>
+      @ex_intro (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u (nilL KEv) st L) (nilL KOb) (kr2_nil N KF PO VS pt own u st))
+    (fun (p : KEv) (xs : List KEv) (ih : KTot2 N KF PO VS P pt own M u v xs) =>
+      prodInd Nat TsOp (fun (p : KEv) => KTot2 N KF PO VS P pt own M u v (consL KEv p xs))
+        (fun (w : Nat) (o : TsOp) (st : MSt) (s : TsS Nat) (hT : And (Eq Nat w v) (AllV v xs)) (hc : Eq Nat (smem st CUR) (rec v)) (hI : Inv2 N PO VS pt own M st) (hR : KRel N own s st) =>
+          have ew : Eq Nat v w := @eq_symm Nat w v (@and_left (Eq Nat w v) (AllV v xs) hT);
+          have hcw : Eq Nat (smem st CUR) (rec w) := @eq_subst Nat v w (fun (z : Nat) => Eq Nat (smem st CUR) (rec z)) ew hc;
+          have hw : Lt w N := @eq_subst Nat v w (fun (z : Nat) => Lt z N) ew hv;
+          kcall2_step N KF PO VS P pt own M hL w hw o s (karm o st) hI hR hcw (eq_refl (scOpCode o)) (eq_refl (scOpAddr o)) (eq_refl (scOpVal o))
+            (Ex (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u (consL KEv (pair Nat TsOp w o) xs) st L))
+            (fun (st3 : MSt) (q : KS2P N KF PO VS P pt own M w o s (karm o st) st3) =>
+              q (Ex (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u (consL KEv (pair Nat TsOp w o) xs) st L))
+                (fun (ev : Eval (kcall2 KF PO VS) (karm o st) st3 (kcost2 (xo M pt VS w o) (beq (own (scOpAddr (xo M pt VS w o))) w)))
+                     (q2 : And (KRel N own (kNx own P w (xo M pt VS w o) s) st3) (And (Eq Nat (sregs st3 scRES) (kRs own P w (xo M pt VS w o) s)) (KS2Q N PO VS P pt own M w o (karm o st) st3))) =>
+                  q2 (Ex (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u (consL KEv (pair Nat TsOp w o) xs) st L))
+                    (fun (rel : KRel N own (kNx own P w (xo M pt VS w o) s) st3) (q3 : And (Eq Nat (sregs st3 scRES) (kRs own P w (xo M pt VS w o) s)) (KS2Q N PO VS P pt own M w o (karm o st) st3)) =>
+                      q3 (Ex (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u (consL KEv (pair Nat TsOp w o) xs) st L))
+                        (fun (xr : Eq Nat (sregs st3 scRES) (kRs own P w (xo M pt VS w o) s)) (q4 : KS2Q N PO VS P pt own M w o (karm o st) st3) =>
+                          q4 (Ex (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u (consL KEv (pair Nat TsOp w o) xs) st L))
+                            (fun (inv : Inv2 N PO VS pt own M st3) (q5 : And (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j)) (Eq Nat (own CUR) N -> Eq Nat (smem st3 CUR) (smem (karm o st) CUR))) =>
+                              ih st3 (kNx own P w (xo M pt VS w o) s) (@and_right (Eq Nat w v) (AllV v xs) hT)
+                                (@eq_trans Nat (smem st3 CUR) (smem st CUR) (rec v)
+                                  (@and_right (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j)) (Eq Nat (own CUR) N -> Eq Nat (smem st3 CUR) (smem (karm o st) CUR)) q5 hcur) hc)
+                                inv rel
+                                (Ex (List KOb) (fun (L : List KOb) => KRun2 N KF PO VS pt own u (consL KEv (pair Nat TsOp w o) xs) st L))
+                                (fun (L : List KOb) (r : KRun2 N KF PO VS pt own u xs st3 L) =>
+                                  @ex_intro (List KOb) (fun (L2 : List KOb) => KRun2 N KF PO VS pt own u (consL KEv (pair Nat TsOp w o) xs) st L2)
+                                    (append KOb (kOne w u (sregs st3 scRES) (kcost2 (xo M pt VS w o) (beq (own (scOpAddr (xo M pt VS w o))) w))) L)
+                                    (kr2_sys N KF PO VS pt own u w o xs st st3 (kcost2 (xo M pt VS w o) (beq (own (scOpAddr (xo M pt VS w o))) w)) L hcw (compile_run ev) r))))))))
+        p)
+
+# Lean purge_xlate.
+def KPX : (Nat -> Nat) -> (Nat -> Nat) -> Nat -> Nat -> List KEv -> Prop := fun (M pt : Nat -> Nat) (VS u : Nat) (t : List KEv) =>
+  Eq (List KEv) (kPg u (xlate M pt VS t)) (xlate M pt VS (kPg u t))
+theorem purge_xlate (M pt : Nat -> Nat) (VS u : Nat) : forall (t : List KEv), KPX M pt VS u t :=
+  lind KEv (KPX M pt VS u) (eq_refl (nilL KEv))
+    (fun (p : KEv) (xs : List KEv) (ih : KPX M pt VS u xs) =>
+      prodInd Nat TsOp (fun (p : KEv) => KPX M pt VS u (consL KEv p xs))
+        (fun (v : Nat) (o : TsOp) =>
+          ts_cases (beq v u) (KPX M pt VS u (consL KEv (pair Nat TsOp v o) xs))
+            (fun (ey : Eq Bit (beq v u) yes) =>
+              @eq_trans (List KEv) (kPg u (xlate M pt VS (consL KEv (pair Nat TsOp v o) xs))) (consL KEv (pair Nat TsOp v (xo M pt VS v o)) (kPg u (xlate M pt VS xs)))
+                (xlate M pt VS (kPg u (consL KEv (pair Nat TsOp v o) xs)))
+                (ts_purge_yes Nat beq u v (xo M pt VS v o) ey (xlate M pt VS xs))
+                (@eq_trans (List KEv) (consL KEv (pair Nat TsOp v (xo M pt VS v o)) (kPg u (xlate M pt VS xs))) (xlate M pt VS (consL KEv (pair Nat TsOp v o) (kPg u xs)))
+                  (xlate M pt VS (kPg u (consL KEv (pair Nat TsOp v o) xs)))
+                  (@eq_congr (List KEv) (List KEv) (kPg u (xlate M pt VS xs)) (xlate M pt VS (kPg u xs)) (consL KEv (pair Nat TsOp v (xo M pt VS v o))) ih)
+                  (@eq_congr (List KEv) (List KEv) (consL KEv (pair Nat TsOp v o) (kPg u xs)) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (xlate M pt VS)
+                    (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (consL KEv (pair Nat TsOp v o) (kPg u xs)) (ts_purge_yes Nat beq u v o ey xs)))))
+            (fun (en : Eq Bit (beq v u) no) =>
+              @eq_trans (List KEv) (kPg u (xlate M pt VS (consL KEv (pair Nat TsOp v o) xs))) (kPg u (xlate M pt VS xs))
+                (xlate M pt VS (kPg u (consL KEv (pair Nat TsOp v o) xs)))
+                (ts_purge_no Nat beq u v (xo M pt VS v o) en (xlate M pt VS xs))
+                (@eq_trans (List KEv) (kPg u (xlate M pt VS xs)) (xlate M pt VS (kPg u xs)) (xlate M pt VS (kPg u (consL KEv (pair Nat TsOp v o) xs))) ih
+                  (@eq_congr (List KEv) (List KEv) (kPg u xs) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (xlate M pt VS)
+                    (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (kPg u xs) (ts_purge_no Nat beq u v o en xs))))))
+        p)
+
+# Lean kernel_ni2 (named kc2_ni; kernel_ni2 is NatKCapstone's instance):
+# kernel noninterference with exact cost, shared translating handler.
+theorem kc2_ni (N KF PO VS P : Nat) (pt own : Nat -> Nat) (hL : Layout2 N KF PO VS pt own) (u : Nat) (t : List KEv) (st : MSt) (hU : KUsers N t)
+    (hI : Inv2 N PO VS pt own (smem st) st) (L L2 : List KOb)
+    (h : KRun2 N KF PO VS pt own u t st L) (h2 : KRun2 N KF PO VS pt own u (kPg u t) st L2) : Eq (List KOb) L L2 :=
+  @eq_trans (List KOb) L (obs2 own P u (xlate (smem st) pt VS t) (kS0 st)) L2
+    (run_obs2 N KF PO VS P pt own (smem st) hL u t st L h (kS0 st) hU hI (fun (a : Nat) (n : Not (Eq Nat (own a) N)) => eq_refl (smem st a)))
+    (@eq_trans (List KOb) (obs2 own P u (xlate (smem st) pt VS t) (kS0 st)) (obs2 own P u (kPg u (xlate (smem st) pt VS t)) (kS0 st)) L2
+      (obs2_ni own P u (xlate (smem st) pt VS t) (kS0 st))
+      (@eq_subst (List KEv) (xlate (smem st) pt VS (kPg u t)) (kPg u (xlate (smem st) pt VS t)) (fun (l : List KEv) => Eq (List KOb) (obs2 own P u l (kS0 st)) L2)
+        (@eq_symm (List KEv) (kPg u (xlate (smem st) pt VS t)) (xlate (smem st) pt VS (kPg u t)) (purge_xlate (smem st) pt VS u t))
+        (@eq_symm (List KOb) L2 (obs2 own P u (xlate (smem st) pt VS (kPg u t)) (kS0 st))
+          (run_obs2 N KF PO VS P pt own (smem st) hL u (kPg u t) st L2 h2 (kS0 st) (kusers_pg N u t hU) hI (fun (a : Nat) (n : Not (Eq Nat (own a) N)) => eq_refl (smem st a))))))
+
+# Lean kernel_obs2 (named kc2_obs): what u observes, the exact costs of its own translated syscalls.
+theorem kc2_obs (N KF PO VS P : Nat) (pt own : Nat -> Nat) (hL : Layout2 N KF PO VS pt own) (u : Nat) (t : List KEv) (st : MSt) (hU : KUsers N t)
+    (hI : Inv2 N PO VS pt own (smem st) st) (L : List KOb) (h : KRun2 N KF PO VS pt own u t st L) :
+    Eq (List Cost) (map KOb Cost (snd Nat Cost) L) (map KEv Cost (kcF2 u own) (kPg u (xlate (smem st) pt VS t))) :=
+  @eq_trans (List Cost) (map KOb Cost (snd Nat Cost) L) (map KOb Cost (snd Nat Cost) (obs2 own P u (xlate (smem st) pt VS t) (kS0 st))) (map KEv Cost (kcF2 u own) (kPg u (xlate (smem st) pt VS t)))
+    (@eq_congr (List KOb) (List Cost) L (obs2 own P u (xlate (smem st) pt VS t) (kS0 st)) (map KOb Cost (snd Nat Cost))
+      (run_obs2 N KF PO VS P pt own (smem st) hL u t st L h (kS0 st) hU hI (fun (a : Nat) (n : Not (Eq Nat (own a) N)) => eq_refl (smem st a))))
+    (obs2_snd own P u (xlate (smem st) pt VS t) (kS0 st))
+
+# Lean tick_kev2: the scheduler tick is a v2 kernel event when CUR and the frame
+# are kernel-owned and not frozen.
+theorem k2_nin (Q : Nat -> Prop) (a k m : Nat) (ha : forall (j : Nat), Lt j k -> Q (add a j)) (n : Q m -> Falsity) : Eq Bit (trInFr a k m) no :=
+  ts_cases (trInFr a k m) (Eq Bit (trInFr a k m) no)
+    (fun (e : Eq Bit (trInFr a k m) yes) => ks_in a k m e (Eq Bit (trInFr a k m) no)
+      (fun (e2 : Eq Nat (add a (natSub m a)) m) (l : Lt (natSub m a) k) => n (@eq_subst Nat (add a (natSub m a)) m Q e2 (ha (natSub m a) l)) (Eq Bit (trInFr a k m) no)))
+    (fun (e : Eq Bit (trInFr a k m) no) => e)
+def TickG2 : Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> Nat -> Nat -> Nat -> MSt -> Prop :=
+  fun (N PO VS : Nat) (pt own : Nat -> Nat) (a b k : Nat) (st : MSt) =>
+    And (KSteps (tick a b k) st (srun (tick a b k) st) (tickCost k)) (KOnly2 N PO VS pt own st (srun (tick a b k) st))
+theorem tick_kev2 (N PO VS : Nat) (pt own : Nat -> Nat) (a b k : Nat) (hk : Le k kcSCR) (hcur : Eq Nat (own CUR) N) (hcF : Not (Frz N PO VS pt CUR))
+    (ha : forall (j : Nat), Lt j k -> And (Eq Nat (own (add a j)) N) (Not (Frz N PO VS pt (add a j)))) (st : MSt) : TickG2 N PO VS pt own a b k st :=
+  @and_intro (KSteps (tick a b k) st (srun (tick a b k) st) (tickCost k)) (KOnly2 N PO VS pt own st (srun (tick a b k) st))
+    (@eq_subst Cost (scost (tick a b k)) (tickCost k) (fun (c : Cost) => KSteps (tick a b k) st (srun (tick a b k) st) c) (tick_cost a b k)
+      (compile_run (straight_eval (tick a b k) (tick_straight a b k) st)))
+    (@and_intro (forall (m : Nat), Not (Eq Nat (own m) N) -> Eq Nat (smem (srun (tick a b k) st) m) (smem st m))
+      (forall (m : Nat), Frz N PO VS pt m -> Eq Nat (smem (srun (tick a b k) st) m) (smem st m))
+      (fun (m : Nat) (hm : Not (Eq Nat (own m) N)) =>
+        kc_tick_keep a b k hk st m
+          (fun (e : Eq Nat m CUR) => hm (@eq_subst Nat CUR m (fun (z : Nat) => Eq Nat (own z) N) (@eq_symm Nat m CUR e) hcur))
+          (k2_nin (fun (z : Nat) => Eq Nat (own z) N) a k m (fun (j : Nat) (l : Lt j k) => @and_left (Eq Nat (own (add a j)) N) (Not (Frz N PO VS pt (add a j))) (ha j l)) hm))
+      (fun (m : Nat) (hm : Frz N PO VS pt m) =>
+        kc_tick_keep a b k hk st m
+          (fun (e : Eq Nat m CUR) => hcF (@eq_subst Nat m CUR (Frz N PO VS pt) e hm))
+          (k2_nin (fun (z : Nat) => Not (Frz N PO VS pt z)) a k m (fun (j : Nat) (l : Lt j k) => @and_right (Eq Nat (own (add a j)) N) (Not (Frz N PO VS pt (add a j))) (ha j l))
+            (fun (q : Not (Frz N PO VS pt m)) => q hm))))
+
+# The hypotheses are satisfiable: two tenants (own2 of NatKCapstone), root slots at
+# rec i + 2, four-entry tables at 84 and 89, the shared trap frame at 80.
+def k2KF : Nat := kcA2
+def k2pt : Nat -> Nat := fun (i : Nat) => add (add kcA2 four) (mul five i)
+theorem k2_ne_lt (x y : Nat) (h : Lt x y) : Not (Eq Nat x y) := fun (e : Eq Nat x y) => lt_irrefl x Falsity (@eq_subst Nat y x (fun (z : Nat) => Lt x z) (@eq_symm Nat x y e) h)
+theorem k2_ne_gt (x y : Nat) (h : Lt y x) : Not (Eq Nat x y) := fun (e : Eq Nat x y) => lt_irrefl y Falsity (@eq_subst Nat x y (fun (z : Nat) => Lt y z) e h)
+theorem k2_out_lo (p a w : Nat) (h : Lt a p) : Not (And (Le p a) (Lt a (add p w))) := kc_not_in a p w h
+theorem k2_fi_no (PO VS : Nat) (pt : Nat -> Nat) (a i : Nat) (n0 : Not (Eq Nat a (rec i))) (n1 : Not (Eq Nat a (add (rec i) one))) (n2 : Not (Eq Nat a (add (rec i) PO)))
+    (n3 : Not (And (Le (pt i) a) (Lt a (add (pt i) VS)))) : Not (FrzI PO VS pt a i) :=
+  fun (f : FrzI PO VS pt a i) => f Falsity n0 (fun (g : Or (Eq Nat a (add (rec i) one)) (Or (Eq Nat a (add (rec i) PO)) (And (Le (pt i) a) (Lt a (add (pt i) VS))))) =>
+    g Falsity n1 (fun (g2 : Or (Eq Nat a (add (rec i) PO)) (And (Le (pt i) a) (Lt a (add (pt i) VS)))) => g2 Falsity n2 n3))
+theorem k2_frz_no (PO VS : Nat) (pt : Nat -> Nat) (a : Nat) (h0 : Not (FrzI PO VS pt a zero)) (h1 : Not (FrzI PO VS pt a one)) : Not (Frz two PO VS pt a) :=
+  fun (f : Frz two PO VS pt a) => f Falsity (fun (i : Nat) (hi : And (Lt i two) (FrzI PO VS pt a i)) =>
+    kc_lt2 (fun (i : Nat) => Not (FrzI PO VS pt a i)) h0 h1 i (@and_left (Lt i two) (FrzI PO VS pt a i) hi) (@and_right (Lt i two) (FrzI PO VS pt a i) hi))
+# Between the records and the tables, and below everything.
+theorem k2_mid (a : Nat) (i : Nat) (x0 : Lt (rec i) a) (x1 : Lt (add (rec i) one) a) (x2 : Lt (add (rec i) two) a) (x3 : Lt a (k2pt i)) : Not (FrzI two four k2pt a i) :=
+  k2_fi_no two four k2pt a i (k2_ne_gt a (rec i) x0) (k2_ne_gt a (add (rec i) one) x1) (k2_ne_gt a (add (rec i) two) x2) (k2_out_lo (k2pt i) a four x3)
+theorem k2_low (a : Nat) (i : Nat) (x0 : Lt a (rec i)) (x1 : Lt a (add (rec i) one)) (x2 : Lt a (add (rec i) two)) (x3 : Lt a (k2pt i)) : Not (FrzI two four k2pt a i) :=
+  k2_fi_no two four k2pt a i (k2_ne_lt a (rec i) x0) (k2_ne_lt a (add (rec i) one) x1) (k2_ne_lt a (add (rec i) two) x2) (k2_out_lo (k2pt i) a four x3)
+theorem k2_nf_fr (j : Nat) (hj : Lt j three) : Not (Frz two two four k2pt (add k2KF j)) :=
+  kc_lt3 (fun (j : Nat) => Not (Frz two two four k2pt (add k2KF j)))
+    (k2_frz_no two four k2pt (add k2KF zero) (k2_mid (add k2KF zero) zero decide decide decide decide) (k2_mid (add k2KF zero) one decide decide decide decide))
+    (k2_frz_no two four k2pt (add k2KF one) (k2_mid (add k2KF one) zero decide decide decide decide) (k2_mid (add k2KF one) one decide decide decide decide))
+    (k2_frz_no two four k2pt (add k2KF two) (k2_mid (add k2KF two) zero decide decide decide decide) (k2_mid (add k2KF two) one decide decide decide decide))
+    j hj
+theorem k2_nf_cur : Not (Frz two two four k2pt CUR) :=
+  k2_frz_no two four k2pt CUR (k2_low CUR zero decide decide decide decide) (k2_low CUR one decide decide decide decide)
+# Frozen words lie below 100, where own2 is the kernel.
+theorem k2_own_lo (a : Nat) (h : Lt a kH) : Eq Nat (own2 a) two :=
+  @eq_trans Nat (own2 a) (pick Nat (andB (leb (mul two kH) a) (leb (succ a) (mul three kH))) one two) two
+    (@bn_pick_no Nat (andB (leb kH a) (leb (succ a) (mul two kH))) zero (pick Nat (andB (leb (mul two kH) a) (leb (succ a) (mul three kH))) one two)
+      (@andB_no_left (leb kH a) (leb (succ a) (mul two kH)) (@bn_leb_false kH a h)))
+    (@bn_pick_no Nat (andB (leb (mul two kH) a) (leb (succ a) (mul three kH))) one two
+      (@andB_no_left (leb (mul two kH) a) (leb (succ a) (mul three kH)) (@bn_leb_false (mul two kH) a (le_trans (succ a) kH (mul two kH) h decide))))
+theorem k2_fi_lt (a i : Nat) (h0 : Lt (rec i) kH) (h1 : Lt (add (rec i) one) kH) (h2 : Lt (add (rec i) two) kH) (h3 : Le (add (k2pt i) four) kH)
+    (f : FrzI two four k2pt a i) : Lt a kH :=
+  f (Lt a kH) (fun (e : Eq Nat a (rec i)) => @eq_subst Nat (rec i) a (fun (z : Nat) => Lt z kH) (@eq_symm Nat a (rec i) e) h0)
+    (fun (g : Or (Eq Nat a (add (rec i) one)) (Or (Eq Nat a (add (rec i) two)) (And (Le (k2pt i) a) (Lt a (add (k2pt i) four))))) =>
+      g (Lt a kH) (fun (e : Eq Nat a (add (rec i) one)) => @eq_subst Nat (add (rec i) one) a (fun (z : Nat) => Lt z kH) (@eq_symm Nat a (add (rec i) one) e) h1)
+        (fun (g2 : Or (Eq Nat a (add (rec i) two)) (And (Le (k2pt i) a) (Lt a (add (k2pt i) four)))) =>
+          g2 (Lt a kH) (fun (e : Eq Nat a (add (rec i) two)) => @eq_subst Nat (add (rec i) two) a (fun (z : Nat) => Lt z kH) (@eq_symm Nat a (add (rec i) two) e) h2)
+            (fun (q : And (Le (k2pt i) a) (Lt a (add (k2pt i) four))) => le_trans (succ a) (add (k2pt i) four) kH (@and_right (Le (k2pt i) a) (Lt a (add (k2pt i) four)) q) h3)))
+theorem k2_frz_own (a : Nat) (f : Frz two two four k2pt a) : Eq Nat (own2 a) two :=
+  f (Eq Nat (own2 a) two) (fun (i : Nat) (hi : And (Lt i two) (FrzI two four k2pt a i)) =>
+    kc_lt2 (fun (i : Nat) => FrzI two four k2pt a i -> Eq Nat (own2 a) two)
+      (fun (q : FrzI two four k2pt a zero) => k2_own_lo a (k2_fi_lt a zero decide decide decide decide q))
+      (fun (q : FrzI two four k2pt a one) => k2_own_lo a (k2_fi_lt a one decide decide decide decide q))
+      i (@and_left (Lt i two) (FrzI two four k2pt a i) hi) (@and_right (Lt i two) (FrzI two four k2pt a i) hi))
+theorem k2_kfr (j : Nat) (hj : Lt j three) : KFr two k2KF two four k2pt own2 (add k2KF j) :=
+  @and_intro (Eq Nat (own2 (add k2KF j)) two) (And (Not (Frz two two four k2pt (add k2KF j))) (Not (Eq Nat (add k2KF j) CUR)))
+    (kc_lt3 (fun (j : Nat) => Eq Nat (own2 (add k2KF j)) two) (eq_refl two) (eq_refl two) (eq_refl two) j hj)
+    (@and_intro (Not (Frz two two four k2pt (add k2KF j))) (Not (Eq Nat (add k2KF j) CUR)) (k2_nf_fr j hj)
+      (k2_ne_gt (add k2KF j) CUR (le_trans (succ CUR) k2KF (add k2KF j) decide (le_add_r k2KF j))))
+theorem kc2_lay : Layout2 two k2KF two four k2pt own2 :=
+  @and_intro (Lt zero four) (And (forall (a : Nat), Frz two two four k2pt a -> Eq Nat (own2 a) two) (forall (j : Nat), Lt j three -> KFr two k2KF two four k2pt own2 (add k2KF j)))
+    decide
+    (@and_intro (forall (a : Nat), Frz two two four k2pt a -> Eq Nat (own2 a) two) (forall (j : Nat), Lt j three -> KFr two k2KF two four k2pt own2 (add k2KF j)) k2_frz_own k2_kfr)
+# Concrete instances of the shared-handler NI theorem and of the tick event.
+theorem kc2_ni_inst (P u : Nat) (t : List KEv) (st : MSt) (hU : KUsers two t) (hI : Inv2 two two four k2pt own2 (smem st) st) (L L2 : List KOb)
+    (h : KRun2 two k2KF two four k2pt own2 u t st L) (h2 : KRun2 two k2KF two four k2pt own2 u (kPg u t) st L2) : Eq (List KOb) L L2 :=
+  kc2_ni two k2KF two four P k2pt own2 kc2_lay u t st hU hI L L2 h h2
+theorem kc2_tick (st : MSt) : TickG2 two two four k2pt own2 k2KF k2KF three st :=
+  tick_kev2 two two four k2pt own2 k2KF k2KF three decide (eq_refl two) k2_nf_cur
+    (fun (j : Nat) (hj : Lt j three) => @and_intro (Eq Nat (own2 (add k2KF j)) two) (Not (Frz two two four k2pt (add k2KF j)))
+      (kfr_own (k2_kfr j hj)) (k2_nf_fr j hj)) st
