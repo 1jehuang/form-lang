@@ -73,6 +73,17 @@ sed -i 's/=> pick Nat i tB tA/=> pick Nat i tA tA/' "$mut/KPartition.form"
 if ./form --check "$mut/KPartition.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kq_ingress failed type checking' "$mut/log"
 rm -rf -- "$mut"
+# Form: Lean KSerial (KSerial.form), COM1 TX: checked, ports, transmit and
+# the 88-byte Target image. Pointing the poll at THR (0x3f8) instead of LSR
+# (0x3fd) in the pinned bytes breaks ks_image.
+./form --check FormLang/KSerial.form >/dev/null
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+grep -Fq '(bscons kybfd (bscons kyb03' "$mut/KSerial.form"
+sed -i 's/(bscons kybfd (bscons kyb03/(bscons kybf8 (bscons kyb03/' "$mut/KSerial.form"
+if ./form --check "$mut/KSerial.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration ks_image failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # Form: Lean X64ServiceWire wire/resumed (KServiceWireOracle.form). Receipt
 # facts and predict are OPEN parameters. An invalid instruction must map to
 # a terminal frame: dropping it breaks sw_replies.

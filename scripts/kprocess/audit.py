@@ -36,6 +36,9 @@ PROVED = [
     ('ServiceWire.wire', 'KServiceWireOracle.form', 'sw_wire'),
     ('KSerial.Target.decoded', 'KSerial.form', 'ks_decoded'),
     ('KSerial.Target.emitted', 'KSerial.form', 'ks_emitted'),
+    ('KSerial.checked', 'KSerial.form', 'ks_checked'),
+    ('KSerial.transmit', 'KSerial.form', 'ks_transmit'),
+    ('KSerial.ports', 'KSerial.form', 'ks_ports'),
     ('KJournal.compiled_prefix', 'KJournal.form', 'kj_compiled_prefix'),
     ('KJournal.retry', 'KJournal.form', 'kj_retry'),
     ('KJournal.old_or_new', 'KJournal.form', 'kj_old_or_new'),
@@ -83,9 +86,6 @@ OPEN = [
     ('Receipt.checked_pair', 'X64ReceiptImage.form is uncommitted and does not check yet'),
     ('Receipt.checked_wire', 'transmit/sent/wire_length PROVED in X64ReceiptWire.form; composition with checked_pair waits for X64ReceiptImage.form (uncommitted, does not check yet)'),
     ('Receipt.checked_interrupt', 'X64ReceiptImage.form is uncommitted and does not check yet'),
-    ('KSerial.checked', 'no Form decl (KSerial.form header names ks_checked, which does not exist)'),
-    ('KSerial.transmit', 'no Form decl (header names ks_transmit, which does not exist)'),
-    ('KSerial.ports', 'no Form decl (header names ks_ports, which does not exist)'),
 ]
 
 
