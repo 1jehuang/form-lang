@@ -8,6 +8,9 @@ import KSnapshot
 # The decider te stands for Lean [DecidableEq Tn]; Lean `decide (own a = u)`
 # is te (own a) u. Lean exec 20 + exec_sound is replaced by the explicit
 # Eval witnesses of NatSyscall.
+# Ported: kernel_total, run_obs, obsK_ni, obsK_snd, kernel_ni, kernel_obs and
+# the two-tenant Layout instance (kc_lay2). OPEN (not yet ported, separate
+# leaf): switch_mem, tick, tick_kev, alloc_kev, freeze_kev.
 
 def kd10 : Nat := add (add four four) two
 def kd11 : Nat := succ kd10
@@ -469,3 +472,198 @@ theorem run_obs (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u : N
     (fun (t : List KEv) (st st2 : MSt) (L : List KOb) (code : Stmt) (c : Cost) (h : KSteps code st st2 c) (k : KOnly N own st st2) (ih : KRO N own P u t st2 L)
          (s : TsS Nat) (hU : KUsers N t) (hI : KInv N own st) (hR : KRel N own s st) =>
       ih s hU (kc_kev_inv N own st st2 k hI) (kc_kev_rel N own s st st2 k hR))
+
+# Lean kernel_total: the kernel runs every trace of user syscalls.
+def KTot : Nat -> Nat -> Nat -> (Nat -> Nat) -> Nat -> List KEv -> Prop := fun (N FR P : Nat) (own : Nat -> Nat) (u : Nat) (t : List KEv) =>
+  forall (st : MSt) (s : TsS Nat), KUsers N t -> KInv N own st -> KRel N own s st -> Ex (List KOb) (fun (L : List KOb) => KRun N FR own u t st L)
+theorem kernel_total (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u : Nat) : forall (t : List KEv), KTot N FR P own u t :=
+  lind KEv (KTot N FR P own u)
+    (fun (st : MSt) (s : TsS Nat) (hU : Truth) (hI : KInv N own st) (hR : KRel N own s st) =>
+      @ex_intro (List KOb) (fun (L : List KOb) => KRun N FR own u (nilL KEv) st L) (nilL KOb) (kr_nil N FR own u st))
+    (fun (p : KEv) (xs : List KEv) (ih : KTot N FR P own u xs) =>
+      prodInd Nat TsOp (fun (p : KEv) => KTot N FR P own u (consL KEv p xs))
+        (fun (v : Nat) (o : TsOp) (st : MSt) (s : TsS Nat) (hU : And (Lt v N) (KUsers N xs)) (hI : KInv N own st) (hR : KRel N own s st) =>
+          kc_step N FR P own hL v (@and_left (Lt v N) (KUsers N xs) hU) o s (karm o st) hI hR (eq_refl (scOpCode o)) (eq_refl (scOpAddr o)) (eq_refl (scOpVal o))
+            (Ex (List KOb) (fun (L : List KOb) => KRun N FR own u (consL KEv (pair Nat TsOp v o) xs) st L))
+            (fun (st3 : MSt) (q : KStepP N FR own P v o s (karm o st) st3) =>
+              q (Ex (List KOb) (fun (L : List KOb) => KRun N FR own u (consL KEv (pair Nat TsOp v o) xs) st L))
+                (fun (ev : Eval (kcall FR v) (karm o st) st3 (kcost o (beq (own (scOpAddr o)) v)))
+                     (q2 : And (KRel N own (kNx own P v o s) st3) (And (Eq Nat (sregs st3 scRES) (kRs own P v o s)) (And (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j))))) =>
+                  q2 (Ex (List KOb) (fun (L : List KOb) => KRun N FR own u (consL KEv (pair Nat TsOp v o) xs) st L))
+                    (fun (rel : KRel N own (kNx own P v o s) st3) (q3 : And (Eq Nat (sregs st3 scRES) (kRs own P v o s)) (And (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j)))) =>
+                      q3 (Ex (List KOb) (fun (L : List KOb) => KRun N FR own u (consL KEv (pair Nat TsOp v o) xs) st L))
+                        (fun (xr : Eq Nat (sregs st3 scRES) (kRs own P v o s)) (q4 : And (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j))) =>
+                          ih st3 (kNx own P v o s) (@and_right (Lt v N) (KUsers N xs) hU)
+                            (@and_left (KInv N own st3) (forall (j : Nat), Lt j three -> Eq Nat (sregs st3 j) (sregs (karm o st) j)) q4) rel
+                            (Ex (List KOb) (fun (L : List KOb) => KRun N FR own u (consL KEv (pair Nat TsOp v o) xs) st L))
+                            (fun (L : List KOb) (r : KRun N FR own u xs st3 L) =>
+                              @ex_intro (List KOb) (fun (L2 : List KOb) => KRun N FR own u (consL KEv (pair Nat TsOp v o) xs) st L2)
+                                (append KOb (kOne v u (sregs st3 scRES) (kcost o (beq (own (scOpAddr o)) v))) L)
+                                (kr_sys N FR own u v o xs st st3 (kcost o (beq (own (scOpAddr o)) v)) L (compile_run ev) r)))))))
+        p)
+
+# Lean obsK_ni, from the TenancyOps fence_ni key lemmas.
+def kPg : Nat -> List KEv -> List KEv := fun (u : Nat) (t : List KEv) => tsPurge Nat beq u t
+theorem kobs_yes (own : Nat -> Nat) (P u v : Nat) (o : TsOp) (ey : Eq Bit (beq v u) yes) (l : List KEv) (s : TsS Nat) :
+    Eq (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) l) s)
+      (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u l (kNx own P v o s))) :=
+  @eq_subst Bit yes (beq v u) (fun (z : Bit) => Eq (List KOb)
+      (append KOb (pick (List KOb) z (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (nilL KOb)) (nilL KOb)) (obsK own P u l (kNx own P v o s)))
+      (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u l (kNx own P v o s))))
+    (eq_symm ey) (eq_refl (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u l (kNx own P v o s))))
+theorem kobs_no (own : Nat -> Nat) (P u v : Nat) (o : TsOp) (en : Eq Bit (beq v u) no) (l : List KEv) (s : TsS Nat) :
+    Eq (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) l) s) (obsK own P u l (kNx own P v o s)) :=
+  @eq_subst Bit no (beq v u) (fun (z : Bit) => Eq (List KOb)
+      (append KOb (pick (List KOb) z (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (nilL KOb)) (nilL KOb)) (obsK own P u l (kNx own P v o s)))
+      (obsK own P u l (kNx own P v o s)))
+    (eq_symm en) (eq_refl (obsK own P u l (kNx own P v o s)))
+def KKey : (Nat -> Nat) -> Nat -> Nat -> List KEv -> Prop := fun (own : Nat -> Nat) (P u : Nat) (t : List KEv) =>
+  forall (s s2 : TsS Nat), TsAg Nat own u s s2 -> Eq (List KOb) (obsK own P u t s) (obsK own P u (kPg u t) s2)
+theorem kkey_cons (own : Nat -> Nat) (P u v : Nat) (o : TsOp) (xs : List KEv) (ih : KKey own P u xs) (s s2 : TsS Nat) (ag : TsAg Nat own u s s2) :
+    Eq (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s) (obsK own P u (kPg u (consL KEv (pair Nat TsOp v o) xs)) s2) :=
+  ts_cases (beq v u) (Eq (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s) (obsK own P u (kPg u (consL KEv (pair Nat TsOp v o) xs)) s2))
+    (fun (ey : Eq Bit (beq v u) yes) =>
+      (ts_own_v Nat beq own P beq_sound u v (beq_sound v u ey) s s2 ag o) (Eq (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s) (obsK own P u (kPg u (consL KEv (pair Nat TsOp v o) xs)) s2))
+        (fun (ag2 : TsAg Nat own u (tsNx Nat beq own P yes v o s) (tsNx Nat beq own P yes v o s2)) (er : Eq PNN (tsRes Nat beq own P yes v o s) (tsRes Nat beq own P yes v o s2)) =>
+          @eq_trans (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s)
+            (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u xs (kNx own P v o s)))
+            (obsK own P u (kPg u (consL KEv (pair Nat TsOp v o) xs)) s2)
+            (kobs_yes own P u v o ey xs s)
+            (@eq_subst (List KEv) (consL KEv (pair Nat TsOp v o) (kPg u xs)) (kPg u (consL KEv (pair Nat TsOp v o) xs))
+              (fun (l : List KEv) => Eq (List KOb) (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u xs (kNx own P v o s))) (obsK own P u l s2))
+              (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (consL KEv (pair Nat TsOp v o) (kPg u xs)) (ts_purge_yes Nat beq u v o ey xs))
+              (@eq_trans (List KOb) (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u xs (kNx own P v o s)))
+                (consL KOb (pair Nat Cost (kRs own P v o s2) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u (kPg u xs) (kNx own P v o s2)))
+                (obsK own P u (consL KEv (pair Nat TsOp v o) (kPg u xs)) s2)
+                (@eq_subst (List KOb) (obsK own P u xs (kNx own P v o s)) (obsK own P u (kPg u xs) (kNx own P v o s2))
+                  (fun (z : List KOb) => Eq (List KOb) (consL KOb (pair Nat Cost (kRs own P v o s) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u xs (kNx own P v o s)))
+                    (consL KOb (pair Nat Cost (kRs own P v o s2) (kcost o (beq (own (scOpAddr o)) v))) z))
+                  (ih (kNx own P v o s) (kNx own P v o s2) ag2)
+                  (@eq_congr Nat (List KOb) (kRs own P v o s) (kRs own P v o s2)
+                    (fun (z : Nat) => consL KOb (pair Nat Cost z (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u xs (kNx own P v o s)))
+                    (@eq_congr PNN Nat (tsRes Nat beq own P yes v o s) (tsRes Nat beq own P yes v o s2) (fst Nat Nat) er)))
+                (@eq_symm (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) (kPg u xs)) s2)
+                  (consL KOb (pair Nat Cost (kRs own P v o s2) (kcost o (beq (own (scOpAddr o)) v))) (obsK own P u (kPg u xs) (kNx own P v o s2)))
+                  (kobs_yes own P u v o ey (kPg u xs) s2))))))
+    (fun (en : Eq Bit (beq v u) no) =>
+      @eq_trans (List KOb) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s) (obsK own P u xs (kNx own P v o s))
+        (obsK own P u (kPg u (consL KEv (pair Nat TsOp v o) xs)) s2)
+        (kobs_no own P u v o en xs s)
+        (@eq_subst (List KEv) (kPg u xs) (kPg u (consL KEv (pair Nat TsOp v o) xs))
+          (fun (l : List KEv) => Eq (List KOb) (obsK own P u xs (kNx own P v o s)) (obsK own P u l s2))
+          (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (kPg u xs) (ts_purge_no Nat beq u v o en xs))
+          (ih (kNx own P v o s) s2
+            (ts_ag_trans Nat own u (kNx own P v o s) s s2
+              (ts_off Nat beq own P beq_sound u v
+                (fun (e : Eq Nat v u) => ts_yn (@eq_trans Bit yes (beq v u) no (@eq_symm Bit (beq v u) yes (@eq_subst Nat v u (fun (w : Nat) => Eq Bit (beq v w) yes) e (beq_refl v))) en))
+                (ts_cases (beq u v) (Eq Bit (beq u v) no)
+                  (fun (e : Eq Bit (beq u v) yes) => ts_yn (@eq_trans Bit yes (beq v u) no (@eq_symm Bit (beq v u) yes (@eq_subst Nat u v (fun (w : Nat) => Eq Bit (beq w u) yes) (beq_sound u v e) (beq_refl u))) en) (Eq Bit (beq u v) no))
+                  (fun (e : Eq Bit (beq u v) no) => e))
+                s o)
+              ag))))
+theorem kkey (own : Nat -> Nat) (P u : Nat) : forall (t : List KEv), KKey own P u t :=
+  lind KEv (KKey own P u)
+    (fun (s s2 : TsS Nat) (ag : TsAg Nat own u s s2) => eq_refl (nilL KOb))
+    (fun (p : KEv) (xs : List KEv) (ih : KKey own P u xs) =>
+      prodInd Nat TsOp (fun (p : KEv) => KKey own P u (consL KEv p xs)) (fun (v : Nat) (o : TsOp) => kkey_cons own P u v o xs ih) p)
+theorem obsK_ni (own : Nat -> Nat) (P u : Nat) (t : List KEv) (s : TsS Nat) : Eq (List KOb) (obsK own P u t s) (obsK own P u (kPg u t) s) :=
+  kkey own P u t s s (ts_ag_refl Nat own u s)
+
+# Users survive purging.
+def KUP : Nat -> Nat -> List KEv -> Prop := fun (N u : Nat) (t : List KEv) => KUsers N t -> KUsers N (kPg u t)
+theorem kusers_pg (N u : Nat) : forall (t : List KEv), KUP N u t :=
+  lind KEv (KUP N u) (fun (h : Truth) => h)
+    (fun (p : KEv) (xs : List KEv) (ih : KUP N u xs) =>
+      prodInd Nat TsOp (fun (p : KEv) => KUP N u (consL KEv p xs))
+        (fun (v : Nat) (o : TsOp) (h : And (Lt v N) (KUsers N xs)) =>
+          ts_cases (beq v u) (KUsers N (kPg u (consL KEv (pair Nat TsOp v o) xs)))
+            (fun (ey : Eq Bit (beq v u) yes) =>
+              @eq_subst (List KEv) (consL KEv (pair Nat TsOp v o) (kPg u xs)) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (KUsers N)
+                (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (consL KEv (pair Nat TsOp v o) (kPg u xs)) (ts_purge_yes Nat beq u v o ey xs))
+                (h (And (Lt v N) (KUsers N (kPg u xs))) (fun (a : Lt v N) (b : KUsers N xs) => @and_intro (Lt v N) (KUsers N (kPg u xs)) a (ih b))))
+            (fun (en : Eq Bit (beq v u) no) =>
+              @eq_subst (List KEv) (kPg u xs) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (KUsers N)
+                (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (kPg u xs) (ts_purge_no Nat beq u v o en xs))
+                (ih (@and_right (Lt v N) (KUsers N xs) h))))
+        p)
+
+# Lean kernel_ni: kernel noninterference with exact cost, on the ISA image.
+def kS0 : MSt -> TsS Nat := fun (st : MSt) => mkS Nat (smem st) (fun (x : Nat) (b : Nat) => no)
+theorem kernel_ni (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u : Nat) (t : List KEv) (st : MSt) (hU : KUsers N t) (hI : KInv N own st)
+    (L L2 : List KOb) (h : KRun N FR own u t st L) (h2 : KRun N FR own u (kPg u t) st L2) : Eq (List KOb) L L2 :=
+  @eq_trans (List KOb) L (obsK own P u t (kS0 st)) L2
+    (run_obs N FR P own hL u t st L h (kS0 st) hU hI (fun (a : Nat) (n : Not (Eq Nat (own a) N)) => eq_refl (smem st a)))
+    (@eq_trans (List KOb) (obsK own P u t (kS0 st)) (obsK own P u (kPg u t) (kS0 st)) L2
+      (obsK_ni own P u t (kS0 st))
+      (@eq_symm (List KOb) L2 (obsK own P u (kPg u t) (kS0 st))
+        (run_obs N FR P own hL u (kPg u t) st L2 h2 (kS0 st) (kusers_pg N u t hU) hI (fun (a : Nat) (n : Not (Eq Nat (own a) N)) => eq_refl (smem st a)))))
+
+# Lean obsK_snd and kernel_obs: u's observed costs are exactly its syscalls' kcost.
+def kcF : Nat -> (Nat -> Nat) -> KEv -> Cost := fun (u : Nat) (own : Nat -> Nat) (p : KEv) => kcost (snd Nat TsOp p) (beq (own (scOpAddr (snd Nat TsOp p))) u)
+def KSnd : (Nat -> Nat) -> Nat -> Nat -> List KEv -> Prop := fun (own : Nat -> Nat) (P u : Nat) (t : List KEv) =>
+  forall (s : TsS Nat), Eq (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u t s)) (map KEv Cost (kcF u own) (kPg u t))
+theorem ksnd_cons (own : Nat -> Nat) (P u v : Nat) (o : TsOp) (xs : List KEv) (ih : KSnd own P u xs) (s : TsS Nat) :
+    Eq (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s)) (map KEv Cost (kcF u own) (kPg u (consL KEv (pair Nat TsOp v o) xs))) :=
+  ts_cases (beq v u) (Eq (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s)) (map KEv Cost (kcF u own) (kPg u (consL KEv (pair Nat TsOp v o) xs))))
+    (fun (ey : Eq Bit (beq v u) yes) =>
+      @eq_subst Nat u v (fun (w : Nat) => Eq (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u (consL KEv (pair Nat TsOp w o) xs) s)) (map KEv Cost (kcF u own) (kPg u (consL KEv (pair Nat TsOp w o) xs))))
+        (@eq_symm Nat v u (beq_sound v u ey))
+        (@eq_trans (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u (consL KEv (pair Nat TsOp u o) xs) s))
+          (consL Cost (kcost o (beq (own (scOpAddr o)) u)) (map KOb Cost (snd Nat Cost) (obsK own P u xs (kNx own P u o s))))
+          (map KEv Cost (kcF u own) (kPg u (consL KEv (pair Nat TsOp u o) xs)))
+          (@eq_congr (List KOb) (List Cost) (obsK own P u (consL KEv (pair Nat TsOp u o) xs) s)
+            (consL KOb (pair Nat Cost (kRs own P u o s) (kcost o (beq (own (scOpAddr o)) u))) (obsK own P u xs (kNx own P u o s)))
+            (map KOb Cost (snd Nat Cost)) (kobs_yes own P u u o (beq_refl u) xs s))
+          (@eq_subst (List KEv) (consL KEv (pair Nat TsOp u o) (kPg u xs)) (kPg u (consL KEv (pair Nat TsOp u o) xs))
+            (fun (l : List KEv) => Eq (List Cost) (consL Cost (kcost o (beq (own (scOpAddr o)) u)) (map KOb Cost (snd Nat Cost) (obsK own P u xs (kNx own P u o s)))) (map KEv Cost (kcF u own) l))
+            (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp u o) xs)) (consL KEv (pair Nat TsOp u o) (kPg u xs)) (ts_purge_yes Nat beq u u o (beq_refl u) xs))
+            (@eq_congr (List Cost) (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u xs (kNx own P u o s))) (map KEv Cost (kcF u own) (kPg u xs))
+              (consL Cost (kcost o (beq (own (scOpAddr o)) u))) (ih (kNx own P u o s))))))
+    (fun (en : Eq Bit (beq v u) no) =>
+      @eq_trans (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s)) (map KOb Cost (snd Nat Cost) (obsK own P u xs (kNx own P v o s)))
+        (map KEv Cost (kcF u own) (kPg u (consL KEv (pair Nat TsOp v o) xs)))
+        (@eq_congr (List KOb) (List Cost) (obsK own P u (consL KEv (pair Nat TsOp v o) xs) s) (obsK own P u xs (kNx own P v o s)) (map KOb Cost (snd Nat Cost)) (kobs_no own P u v o en xs s))
+        (@eq_subst (List KEv) (kPg u xs) (kPg u (consL KEv (pair Nat TsOp v o) xs))
+          (fun (l : List KEv) => Eq (List Cost) (map KOb Cost (snd Nat Cost) (obsK own P u xs (kNx own P v o s))) (map KEv Cost (kcF u own) l))
+          (@eq_symm (List KEv) (kPg u (consL KEv (pair Nat TsOp v o) xs)) (kPg u xs) (ts_purge_no Nat beq u v o en xs))
+          (ih (kNx own P v o s))))
+theorem obsK_snd (own : Nat -> Nat) (P u : Nat) : forall (t : List KEv), KSnd own P u t :=
+  lind KEv (KSnd own P u) (fun (s : TsS Nat) => eq_refl (nilL Cost))
+    (fun (p : KEv) (xs : List KEv) (ih : KSnd own P u xs) =>
+      prodInd Nat TsOp (fun (p : KEv) => KSnd own P u (consL KEv p xs)) (fun (v : Nat) (o : TsOp) => ksnd_cons own P u v o xs ih) p)
+theorem kernel_obs (N FR P : Nat) (own : Nat -> Nat) (hL : KLayout N FR own) (u : Nat) (t : List KEv) (st : MSt) (hU : KUsers N t) (hI : KInv N own st)
+    (L : List KOb) (h : KRun N FR own u t st L) : Eq (List Cost) (map KOb Cost (snd Nat Cost) L) (map KEv Cost (kcF u own) (kPg u t)) :=
+  @eq_trans (List Cost) (map KOb Cost (snd Nat Cost) L) (map KOb Cost (snd Nat Cost) (obsK own P u t (kS0 st))) (map KEv Cost (kcF u own) (kPg u t))
+    (@eq_congr (List KOb) (List Cost) L (obsK own P u t (kS0 st)) (map KOb Cost (snd Nat Cost))
+      (run_obs N FR P own hL u t st L h (kS0 st) hU hI (fun (a : Nat) (n : Not (Eq Nat (own a) N)) => eq_refl (smem st a))))
+    (obsK_snd own P u t (kS0 st))
+
+# The hypotheses are satisfiable: Lean's two-tenant instance. Tenant 0 owns [100, 200),
+# tenant 1 owns [200, 300), the kernel (2) the rest.
+def kH : Nat := mul ten ten
+def own2 : Nat -> Nat := fun (a : Nat) =>
+  pick Nat (andB (leb kH a) (leb (succ a) (mul two kH))) zero (pick Nat (andB (leb (mul two kH) a) (leb (succ a) (mul three kH))) one two)
+theorem kc_lt2 (Q : Nat -> Prop) (h0 : Q zero) (h1 : Q one) (i : Nat) (l : Lt i two) : Q i :=
+  natInd (fun (i : Nat) => Lt i two -> Q i) (fun (x : Lt zero two) => h0)
+    (fun (i2 : Nat) (ih : Lt i2 two -> Q i2) =>
+      natInd (fun (j : Nat) => Lt (succ j) two -> Q (succ j)) (fun (x : Lt one two) => h1)
+        (fun (j : Nat) (ih2 : Lt (succ j) two -> Q (succ j)) (x : Lt (succ (succ j)) two) => x (fun (b : Bit) => pick Prop b Falsity Truth) truth (Q (succ (succ j)))) i2)
+    i l
+theorem kc_lt3 (Q : Nat -> Prop) (h0 : Q zero) (h1 : Q one) (h2 : Q two) (i : Nat) (l : Lt i three) : Q i :=
+  natInd (fun (i : Nat) => Lt i three -> Q i) (fun (x : Lt zero three) => h0)
+    (fun (i2 : Nat) (ih : Lt i2 three -> Q i2) => kc_lt2 (fun (j : Nat) => Q (succ j)) h1 h2 i2) i l
+theorem kc_lay2 : KLayout two (rec two) own2 :=
+  @and_intro (Le (rec two) (rec two)) (forall (i : Nat), Lt i two -> KLayI two (rec two) own2 i) decide
+    (kc_lt2 (KLayI two (rec two) own2)
+      (@and_intro (Eq Nat (own2 (rec zero)) two) (And (Eq Nat (own2 (add (rec zero) one)) two) (forall (j : Nat), Lt j three -> Eq Nat (own2 (add (kcFrm (rec two) zero) j)) two))
+        (eq_refl two) (@and_intro (Eq Nat (own2 (add (rec zero) one)) two) (forall (j : Nat), Lt j three -> Eq Nat (own2 (add (kcFrm (rec two) zero) j)) two) (eq_refl two)
+          (kc_lt3 (fun (j : Nat) => Eq Nat (own2 (add (kcFrm (rec two) zero) j)) two) (eq_refl two) (eq_refl two) (eq_refl two))))
+      (@and_intro (Eq Nat (own2 (rec one)) two) (And (Eq Nat (own2 (add (rec one) one)) two) (forall (j : Nat), Lt j three -> Eq Nat (own2 (add (kcFrm (rec two) one) j)) two))
+        (eq_refl two) (@and_intro (Eq Nat (own2 (add (rec one) one)) two) (forall (j : Nat), Lt j three -> Eq Nat (own2 (add (kcFrm (rec two) one) j)) two) (eq_refl two)
+          (kc_lt3 (fun (j : Nat) => Eq Nat (own2 (add (kcFrm (rec two) one) j)) two) (eq_refl two) (eq_refl two) (eq_refl two)))))
+# Tenant ownership in the instance is as stated.
+theorem kc_own2_t (z : Bit) : And (Eq Nat (own2 (add kH one)) zero) (Eq Nat (own2 (add (mul two kH) one)) one) := @and_intro (Eq Nat (own2 (add kH one)) zero) (Eq Nat (own2 (add (mul two kH) one)) one) (eq_refl zero) (eq_refl one)
+# Concrete instance of the end-to-end NI theorem.
+theorem kernel_ni2 (P u : Nat) (t : List KEv) (st : MSt) (hU : KUsers two t) (hI : KInv two own2 st)
+    (L L2 : List KOb) (h : KRun two (rec two) own2 u t st L) (h2 : KRun two (rec two) own2 u (kPg u t) st L2) : Eq (List KOb) L L2 :=
+  kernel_ni two (rec two) P own2 kc_lay2 u t st hU hI L L2 h h2
