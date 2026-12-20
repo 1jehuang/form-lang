@@ -53,6 +53,16 @@ def main(src):
         for off in (0x8000, 0x12000):
             patched[off:off+2072] = bytes(range(256))*8 + bytes(24)
         run(path, 'both inputs changed', patched)
+        # An accepting --service-wire job (tb is the sentinel 0,1,1,2), so the
+        # Form KPagesService filter runs end to end and must agree with legacy.
+        job = bytearray(original)
+        job[0x8000:0x8818] = struct.pack('<259Q', 7, 2, 2, 1, 1, *[0]*254)
+        job[0x12000:0x12818] = struct.pack('<259Q', 0, 1, 1, 2, *[0]*255)
+        path.write_bytes(job)
+        r = subprocess.run([sys.executable, HERE / 'check.py', '--service-wire', path], capture_output=True)
+        if r.returncode or not r.stdout:
+            raise RuntimeError(f'service-wire job: {r.returncode} {r.stderr!r}')
+        print(f'service-wire job: accepted, {len(r.stdout)} bytes, Form = legacy')
         for name, off, word in [
             ('A data aliases B', 0x7008, NX | 0x111007),
             ('B stack aliases A', 0x11020, NX | 0x108007),
