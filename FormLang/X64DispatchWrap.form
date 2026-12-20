@@ -1,0 +1,29 @@
+# Port of FormLang/Backend/X64DispatchWrapper.lean (in progress), toward
+# Lean native_dominates (X64DispatchPlans.lean).
+# PROVED: xs_extend (Lean `extend`).
+# OPEN: wrap, Pushed/prologue, restore, wrap_context, wrap_plan, native_dominates.
+import X64DispatchReload
+
+def XGP : XL -> XL -> Prop := fun (post P : XL) => forall (k : Nat) (i : XI), Eq OXI (xget P k) (oxsome i) -> Eq OXI (xget (xlapp P post) k) (oxsome i)
+theorem xget_ext (post : XL) : forall (P : XL), XGP post P :=
+  xlInd (XGP post)
+    (fun (k : Nat) (i : XI) (h : Eq OXI oxnone (oxsome i)) => oxnone_ne h (Eq OXI (xget (xlapp xlnil post) k) (oxsome i)))
+    (fun (x : XI) (P : XL) (ih : XGP post P) =>
+      natInd (fun (k : Nat) => forall (i : XI), Eq OXI (xget (xlcons x P) k) (oxsome i) -> Eq OXI (xget (xlapp (xlcons x P) post) k) (oxsome i))
+        (fun (i : XI) (h : Eq OXI (oxsome x) (oxsome i)) => h)
+        (fun (m : Nat) (u : forall (i : XI), Eq OXI (xget (xlcons x P) m) (oxsome i) -> Eq OXI (xget (xlapp (xlcons x P) post) m) (oxsome i)) (i : XI) (h : Eq OXI (xget P m) (oxsome i)) => ih m i h))
+def FExt : XL -> XL -> XI -> Int -> Prop := fun (P post : XL) (i : XI) (pc : Int) =>
+  Eq OXI (fetchX P pc) (oxsome i) -> Eq OXI (fetchX (xlapp P post) pc) (oxsome i)
+theorem fetch_ext (P post : XL) (i : XI) : forall (pc : Int), FExt P post i pc :=
+  intInd (FExt P post i)
+    (fun (k : Nat) (h : Eq OXI (xget P k) (oxsome i)) => xget_ext post P k i h)
+    (fun (k : Nat) (h : Eq OXI oxnone (oxsome i)) => oxnone_ne h (Eq OXI (fetchX (xlapp P post) (negSucc k)) (oxsome i)))
+def ExtM : XL -> XL -> XRel := fun (P post : XL) (a : Int) (t : XSt) (b : Int) (t2 : XSt) (n : Nat) => XSteps (xlapp P post) a t b t2 n
+theorem ext_closed (P post : XL) : XClosed P (ExtM P post) :=
+  @and_intro (XRefl (ExtM P post)) (XStepC P (ExtM P post))
+    (fun (pc : Int) (t : XSt) => xs_refl (xlapp P post) pc t)
+    (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat)
+         (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : ExtM P post pc1 (xexec1 i t) pc2 t2 n) =>
+      @xs_step (xlapp P post) pc t i pc1 pc2 t2 n (fetch_ext P post i pc hf) hn ih)
+theorem xs_extend {P : XL} {a b : Int} {t t2 : XSt} {n : Nat} (post : XL) (h : XSteps P a t b t2 n) : XSteps (xlapp P post) a t b t2 n :=
+  h (ExtM P post) (ext_closed P post)
