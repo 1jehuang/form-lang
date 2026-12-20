@@ -100,6 +100,23 @@ def check_receipt(image):
         sys.exit('FAIL: invalid paired reporting slice')
 
 
+# kpOff t 4 0 for ta and tb: the input page that PairedService.predict reads (259 words).
+INPUTS = ((0x8000, 0x8818), (0x12000, 0x12818))
+
+
+def predict(image):
+    """Print --predict output computed by FormLang/KPagesPredictFilter.form (kpPredOut)."""
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(b''.join(image[a:b] for a, b in INPUTS))
+        f.flush()
+        out = subprocess.run(['./form', '--filter', 'FormLang/KPagesPredictFilter.form', f.name],
+                             cwd=ROOT, capture_output=True)
+    if out.returncode:
+        return 1
+    sys.stdout.buffer.write(out.stdout)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
@@ -120,11 +137,16 @@ def main():
         pinned[root + 16384:root + 16384 + 2072] = bytes(2072)
     if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
+    if args.predict:
+        # Legacy cross-check for the remaining image checks (PairedImage, Placement, Shim/Exit, probes).
+        rest = subprocess.run([ROOT / '.lake/build/bin/formcheck'], cwd=ROOT, input=image, capture_output=True)
+        if rest.returncode:
+            sys.stderr.buffer.write(rest.stderr)
+            return rest.returncode
+        return predict(image)
     return subprocess.run([ROOT / '.lake/build/bin/formcheck'] +
-                          (['--service-wire'] if args.service_wire else ['--wire'] if args.wire else
-                           ['--predict'] if args.predict else []),
+                          (['--service-wire'] if args.service_wire else ['--wire'] if args.wire else []),
                           cwd=ROOT, input=image).returncode
-
 
 if __name__ == '__main__':
     sys.exit(main())
