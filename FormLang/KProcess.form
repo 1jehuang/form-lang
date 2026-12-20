@@ -212,3 +212,60 @@ theorem kp_contract (i : Nat) (o : KPOp) (act : KpActOk i o) (s t : MSt) (c : Co
 theorem kp_contract_stage (i : Nat) (s t : MSt) (c : Cost) (run : KpCode (process i kpStage) s t c) : kpResult i kpStage s t := kp_contract i kpStage (kp_act_stage i) s t c run
 theorem kp_contract_exit (i : Nat) (s t : MSt) (c : Cost) (run : KpCode (process i kpExit) s t c) : kpResult i kpExit s t := kp_contract i kpExit (kp_act_exit i) s t c run
 theorem kp_contract_reap (i : Nat) (s t : MSt) (c : Cost) (run : KpCode (process i kpReap) s t c) : kpResult i kpReap s t := kp_contract i kpReap (kp_act_reap i) s t c run
+
+# Lean frame: outside word 61, the slot record and its private image, every
+# word survives (stage, exit, reap; finish adds the image via Copied).
+theorem kp_beq_no (m n : Nat) (ne : Not (Eq Nat m n)) : Same (beq m n) no :=
+  bit_cases (beq m n) (Same (beq m n) no) (fun (hy : Same (beq m n) yes) => ne (beq_sound m n hy) (Same (beq m n) no)) (fun (hn : Same (beq m n) no) => hn)
+theorem kp_miss (n x : Heap) (p v j : Nat) (m : Heap) (e : Eq Heap n (upd x p v)) (ne : Not (Eq Nat p j)) (rest : Eq Nat (x j) (m j)) : Eq Nat (n j) (m j) :=
+  @eq_trans Nat (n j) (upd x p v j) (m j) (@eq_congr Heap Nat n (upd x p v) (fun (h : Heap) => h j) e)
+    (@eq_trans Nat (upd x p v j) (x j) (m j) (pick_f Nat (beq p j) v (x j) (kp_beq_no p j ne)) rest)
+def KpOut : Nat -> Nat -> Prop := fun (a j : Nat) => Not (And (Le a j) (Lt j (add a four)))
+theorem kp_off (a k j : Nat) (hk : Le (succ k) four) (out : KpOut a j) : Not (Eq Nat (add a k) j) :=
+  fun (e : Eq Nat (add a k) j) => out (@eq_subst Nat (add a k) j (fun (z : Nat) => And (Le a z) (Lt z (add a four))) e
+    (@and_intro (Le a (add a k)) (Lt (add a k) (add a four)) (le_add_r a k) (add_le_add_l (succ k) four a hk)))
+theorem kp_l1 : Le one four := fun (P : Bit -> Prop) (p : P yes) => p
+theorem kp_l2 : Le two four := fun (P : Bit -> Prop) (p : P yes) => p
+theorem kp_l3 : Le three four := fun (P : Bit -> Prop) (p : P yes) => p
+theorem kp_l4 : Le four four := fun (P : Bit -> Prop) (p : P yes) => p
+
+def KpFrame : Nat -> MSt -> MSt -> Prop := fun (i : Nat) (s t : MSt) => forall (j : Nat),
+  Not (Eq Nat (add (mul ten six) one) j) -> KpOut (kpBase i) j -> Eq Nat (smem t j) (smem s j)
+def KpFrameE : Nat -> KPOp -> Prop := fun (i : Nat) (o : KPOp) => forall (m : Heap) (g x ret : Nat) (n : Heap) (j : Nat),
+  kpEffect i o m g x ret n -> Not (Eq Nat (add (mul ten six) one) j) -> KpOut (kpBase i) j -> Eq Nat (n j) (m j)
+
+theorem kp_fe_stage (i : Nat) : KpFrameE i kpStage := fun (m : Heap) (g x ret : Nat) (n : Heap) (j : Nat)
+    (e : kpEffect i kpStage m g x ret n) (mail : Not (Eq Nat (add (mul ten six) one) j)) (out : KpOut (kpBase i) j) =>
+  kp_miss n (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one j m
+    (@and_right (Eq Nat ret (add g one)) (Eq Heap n (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one)) e)
+    (kp_off (kpBase i) one j kp_l2 out)
+    (pick_f Nat (beq (add (kpBase i) two) j) (add g one) (m j) (kp_beq_no (add (kpBase i) two) j (kp_off (kpBase i) two j kp_l3 out)))
+theorem kp_fe_exit (i : Nat) : KpFrameE i kpExit := fun (m : Heap) (g x ret : Nat) (n : Heap) (j : Nat)
+    (e : kpEffect i kpExit m g x ret n) (mail : Not (Eq Nat (add (mul ten six) one) j)) (out : KpOut (kpBase i) j) =>
+  kp_miss n (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three j m
+    (@and_right (Eq Nat ret one) (Eq Heap n (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three)) e)
+    (kp_off (kpBase i) one j kp_l2 out)
+    (kp_miss (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (upd m (kpBase i) zero) (add (kpBase i) three) x j m
+      (eq_refl (upd (upd m (kpBase i) zero) (add (kpBase i) three) x)) (kp_off (kpBase i) three j kp_l4 out)
+      (pick_f Nat (beq (kpBase i) j) zero (m j) (kp_beq_no (kpBase i) j (kp_off (kpBase i) zero j kp_l1 out))))
+theorem kp_fe_reap (i : Nat) : KpFrameE i kpReap := fun (m : Heap) (g x ret : Nat) (n : Heap) (j : Nat)
+    (e : kpEffect i kpReap m g x ret n) (mail : Not (Eq Nat (add (mul ten six) one) j)) (out : KpOut (kpBase i) j) =>
+  kp_miss n (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero j m
+    (@and_right (Eq Nat ret one) (Eq Heap n (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero)) e)
+    (kp_off (kpBase i) one j kp_l2 out)
+    (kp_miss (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero j m
+      (eq_refl (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero)) (kp_off (kpBase i) three j kp_l4 out)
+      (pick_f Nat (beq (add (mul ten six) one) j) (m (add (kpBase i) three)) (m j) (kp_beq_no (add (mul ten six) one) j mail)))
+
+theorem kp_frame (i : Nat) (o : KPOp) (fe : KpFrameE i o) (s t : MSt) (h : kpResult i o s t) : KpFrame i s t :=
+  fun (j : Nat) (mail : Not (Eq Nat (add (mul ten six) one) j)) (out : KpOut (kpBase i) j) =>
+    h (Eq Nat (smem t j) (smem s j))
+      (fun (p : And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) =>
+        fe (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t) j
+          (@and_right (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) p) mail out)
+      (fun (p : And (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)))) =>
+        @eq_congr Heap Nat (smem t) (smem s) (fun (h : Heap) => h j)
+          (@and_right (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)) (@and_right (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))) p)))
+theorem kp_frame_stage (i : Nat) (s t : MSt) (h : kpResult i kpStage s t) : KpFrame i s t := kp_frame i kpStage (kp_fe_stage i) s t h
+theorem kp_frame_exit (i : Nat) (s t : MSt) (h : kpResult i kpExit s t) : KpFrame i s t := kp_frame i kpExit (kp_fe_exit i) s t h
+theorem kp_frame_reap (i : Nat) (s t : MSt) (h : kpResult i kpReap s t) : KpFrame i s t := kp_frame i kpReap (kp_fe_reap i) s t h
