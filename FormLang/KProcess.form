@@ -338,3 +338,68 @@ theorem kp_fits2 : Le (add (kpDst two) eight) kpC := fun (P : Bit -> Prop) (p : 
 theorem kp_fits3 : Le (add (kpDst three) eight) kpC := fun (P : Bit -> Prop) (p : P yes) => p
 theorem kp_process_finish (i : Nat) (fits : Le (add (kpDst i) eight) kpC) (s : MSt) : KpRuns (process i kpFinish) s (kpResult i kpFinish s) := kp_process_spec i kpFinish (kp_act_finish i fits) s
 theorem kp_contract_finish (i : Nat) (fits : Le (add (kpDst i) eight) kpC) (s t : MSt) (c : Cost) (run : KpCode (process i kpFinish) s t c) : kpResult i kpFinish s t := kp_contract i kpFinish (kp_act_finish i fits) s t c run
+
+# Every operation of a slot whose image fits.
+theorem kp_act_all (i : Nat) (fits : Le (add (kpDst i) eight) kpC) : forall (o : KPOp), KpActOk i o :=
+  kpopInd (fun (o : KPOp) => KpActOk i o) (kp_act_stage i) (kp_act_finish i fits) (kp_act_exit i) (kp_act_reap i)
+theorem kp_contract_all (i : Nat) (fits : Le (add (kpDst i) eight) kpC) (o : KPOp) (s t : MSt) (c : Cost) (run : KpCode (process i o) s t c) : kpResult i o s t :=
+  kp_contract i o (kp_act_all i fits o) s t c run
+
+# Point lemmas.
+theorem kp_at (n m : Heap) (j : Nat) (e : Eq Heap n m) : Eq Nat (n j) (m j) := @eq_congr Heap Nat n m (fun (h : Heap) => h j) e
+theorem kp_hit (x : Heap) (p v : Nat) : Eq Nat (upd x p v p) v := pick_t Nat (beq p p) v (x p) (beq_refl p)
+theorem kp_mis (x : Heap) (p v j : Nat) (ne : Not (Eq Nat p j)) : Eq Nat (upd x p v j) (x j) := pick_f Nat (beq p j) v (x j) (kp_beq_no p j ne)
+theorem kp_ne_up (a k : Nat) : Not (Eq Nat a (add a (succ k))) :=
+  fun (e : Eq Nat a (add a (succ k))) => lt_irrefl a Falsity (@eq_subst Nat (add a (succ k)) a (fun (z : Nat) => Lt a z) (@eq_symm Nat a (add a (succ k)) e) (rw_le (succ a) (add (succ a) k) (succ a) (succ (add a k)) (eq_refl (succ a)) (succ_add k a) (le_add_r (succ a) k)))
+theorem kp_ne_dn (a k : Nat) : Not (Eq Nat (add a (succ k)) a) :=
+  fun (e : Eq Nat (add a (succ k)) a) => kp_ne_up a k (@eq_symm Nat (add a (succ k)) a e)
+theorem kp_ge (i k : Nat) : Le TT (add (kpBase i) k) :=
+  le_trans TT (rec i) (add (kpBase i) k) (le_add_r TT (mul i four)) (le_trans (rec i) (kpBase i) (add (kpBase i) k) (le_add_r (rec i) (add ten six)) (le_add_r (kpBase i) k))
+theorem kp_ne61 (i k : Nat) : Not (Eq Nat (add (kpBase i) k) (add (mul ten six) one)) :=
+  fun (e : Eq Nat (add (kpBase i) k) (add (mul ten six) one)) => lt_irrefl (add (mul ten six) one) Falsity
+    (@eq_subst Nat (add (kpBase i) k) (add (mul ten six) one) (fun (z : Nat) => Lt (add (mul ten six) one) z) e
+      (le_trans (succ (add (mul ten six) one)) TT (add (kpBase i) k) (fun (P : Bit -> Prop) (p : P yes) => p) (kp_ge i k)))
+theorem kp_ne61r (i k : Nat) : Not (Eq Nat (add (mul ten six) one) (add (kpBase i) k)) :=
+  fun (e : Eq Nat (add (mul ten six) one) (add (kpBase i) k)) => kp_ne61 i k (@eq_symm Nat (add (mul ten six) one) (add (kpBase i) k) e)
+theorem kp_one_nz (x : Nat) (h : Eq Nat x one) : Not (Eq Nat x zero) :=
+  fun (e : Eq Nat x zero) => succ_ne_zero zero Falsity (@eq_trans Nat one x zero (@eq_symm Nat x one h) e)
+
+# Result elimination.
+theorem kp_res_ok (i : Nat) (o : KPOp) (s t : MSt) (h : kpResult i o s t) (ok : Not (Eq Nat (sregs t (add ten six)) zero)) :
+    And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) :=
+  h (And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)))
+    (fun (p : And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) => p)
+    (fun (q : And (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)))) =>
+      ok (@and_left (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)) (@and_right (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))) q))
+        (And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))))
+theorem kp_res_eff (i : Nat) (o : KPOp) (s t : MSt) (h : kpResult i o s t) (a : kpAllowed i o s) :
+    kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t) :=
+  h (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))
+    (fun (p : And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) => @and_right (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) p)
+    (fun (q : And (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)))) =>
+      @and_left (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))) q a (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)))
+def KpNoop : MSt -> MSt -> Prop := fun (s t : MSt) => And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))
+theorem kp_res_rej (i : Nat) (o : KPOp) (s t : MSt) (h : kpResult i o s t) (na : Not (kpAllowed i o s)) : KpNoop s t :=
+  h (KpNoop s t)
+    (fun (p : And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) => na (@and_left (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) p) (KpNoop s t))
+    (fun (q : And (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)))) => @and_right (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))) q)
+
+# Lean stale: a stale expected generation changes nothing.
+theorem kp_stale (i : Nat) (fits : Le (add (kpDst i) eight) kpC) (o : KPOp) (s t : MSt) (c : Cost) (run : KpCode (process i o) s t c)
+    (old : Not (Eq Nat (sregs s zero) (smem s (add (kpBase i) two)))) : KpNoop s t :=
+  kp_res_rej i o s t (kp_contract_all i fits o s t c run)
+    (fun (a : kpAllowed i o s) => old (@eq_symm Nat (smem s (add (kpBase i) two)) (sregs s zero) (kpa_gen (kpBound o) i o s a)))
+
+# Lean eligible_spec.
+def KpValidAt : Heap -> Nat -> Prop := fun (m : Heap) (i : Nat) =>
+  And (Le (m (add (kpBase i) two)) kpLimit) (And (Le (m (succ (kpBase i))) three) (Iff (Not (Eq Nat (m (kpBase i)) zero)) (Eq Nat (m (succ (kpBase i))) two)))
+def KpValid : Heap -> Prop := fun (m : Heap) => forall (i : Nat), Lt i four -> KpValidAt m i
+theorem kp_eligible_spec (i : Nat) (hi : Lt i four) (s : MSt) (inv : KpValid (smem s)) :
+    And (KpCode (eligible i) s (srun (eligible i) s) (scost (eligible i)))
+      (And (Eq Heap (smem (srun (eligible i) s)) (smem s)) (Iff (Not (Eq Nat (sregs (srun (eligible i) s) (add ten six)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))) :=
+  @and_intro (KpCode (eligible i) s (srun (eligible i) s) (scost (eligible i))) (And (Eq Heap (smem (srun (eligible i) s)) (smem s)) (Iff (Not (Eq Nat (sregs (srun (eligible i) s) (add ten six)) zero)) (Eq Nat (smem s (succ (kpBase i))) two)))
+    (@compile_run (eligible i) s (srun (eligible i) s) (scost (eligible i)) (straight_eval (eligible i) (eq_refl yes) s))
+    (@and_intro (Eq Heap (smem (srun (eligible i) s)) (smem s)) (Iff (Not (Eq Nat (sregs (srun (eligible i) s) (add ten six)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))
+      (eq_refl (smem s))
+      (@and_right (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))
+        (@and_right (Le (smem s (add (kpBase i) two)) kpLimit) (And (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))) (inv i hi))))
