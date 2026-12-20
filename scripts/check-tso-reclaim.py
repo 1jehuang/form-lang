@@ -5,7 +5,11 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import form_eval_bll
 
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
@@ -13,6 +17,39 @@ parser.add_argument('kernel', nargs='?', type=Path,
                     default=Path(os.getenv('RUST_KERNEL', HERE.parent.parent / 'rust-kernel')))
 args = parser.parse_args()
 src = args.kernel.resolve() / 'crates/hal/src'
+
+
+def form_table(root):
+    """Decision table from FormLang/TsoReclaim.form (binary evaluators proved
+    equal to the unary blocks/mayRetire). Row = 2 block + release."""
+    chk = subprocess.run(['./form', '--check', 'FormLang/TsoReclaim.form'], cwd=root,
+                         capture_output=True, text=True)
+    if chk.returncode or 'by term' not in chk.stdout:
+        raise SystemExit('form --check TsoReclaim failed: ' + (chk.stdout + chk.stderr)[-300:])
+    r = subprocess.run(['./form', '--eval', 'FormLang/TsoReclaim.form', 'rcTable'], cwd=root,
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit('form --eval rcTable failed: ' + (r.stdout + r.stderr)[-300:])
+    b = lambda x: 'true' if x else 'false'
+    return ''.join(f'{b(v >> 1)} {b(v & 1)}\n' for v in form_eval_bll.bl(r.stdout))
+
+
+def form_mutant():
+    # DATA mutant: weaken the strict sequence test; the proof may_retire_b must reject it.
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as t:
+        root = Path(t)
+        shutil.copytree(HERE.parent / 'FormLang', root / 'FormLang', ignore=shutil.ignore_patterns('*.olean', '.lake'))
+        shutil.copy(HERE.parent / 'form', root / 'form')
+        p = root / 'FormLang/TsoReclaim.form'
+        s = p.read_text()
+        a = '(neq lroot aroot) (trLtB lseq aseq))'
+        assert s.count(a) == 1
+        p.write_text(s.replace(a, '(neq lroot aroot) (nleB lseq aseq))'))
+        r = subprocess.run(['./form', '--check', 'FormLang/TsoReclaim.form'], cwd=root,
+                           capture_output=True, text=True)
+        if r.returncode == 0 or 'may_retire_b' not in r.stdout + r.stderr:
+            raise SystemExit('Form mutant (<= for <) not rejected at may_retire_b')
+        print('rejected: form seq-le mutant at may_retire_b')
 
 
 def item(text, start):
@@ -77,11 +114,11 @@ with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         raise SystemExit(good.stderr)
     print(good.stdout.strip())
     rust = subprocess.check_output([work / 'check', 'table'], text=True)
-    lean = subprocess.check_output(['lake', 'env', 'lean', '--run', 'scripts/TsoReclaimProbe.lean'],
-                                   cwd=HERE.parent, text=True)
-    if rust != lean or len(rust.splitlines()) != 100:
-        raise SystemExit('HAL and Lean decision tables differ')
-    print('HAL and Lean agree on 100 ACK/retirement decision pairs')
+    form = form_table(HERE.parent)
+    if rust != form or len(rust.splitlines()) != 100:
+        raise SystemExit('HAL and Form decision tables differ')
+    print('HAL and Form agree on 100 ACK/retirement decision pairs')
+    form_mutant()
     for name, before, after, marker in mutants:
         path = work / (name + '.rs')
         clean = path.read_text()

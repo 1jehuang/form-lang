@@ -35,3 +35,11 @@ def bll(text):
                      lambda t, i: _spine(t, i, 'blcons', 'blnil', _nat))
     assert i == len(t)
     return rows
+
+
+def bl(text):
+    """Decode `form --eval` readback of a BL (flat list of binary N)."""
+    t = re.findall(r'[()]|[A-Za-z0-9_]+', text)
+    out, i = _spine(t, 0, 'blcons', 'blnil', _nat)
+    assert i == len(t)
+    return out

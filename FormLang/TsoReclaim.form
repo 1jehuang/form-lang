@@ -1,0 +1,103 @@
+import TsoBinBridge
+
+# Form port of the decision part of FormLang/Sys/TsoReclaim.lean that
+# scripts/check-tso-reclaim.py compares with the HAL: `mayRetire` (a TLB
+# receipt releases a stale leaf) and `blocks` (a remote CPU still holds an
+# unacknowledged shootdown generation). Unary meanings first, then binary
+# evaluators proved equal to them under `val`, then the 100 row table.
+#
+# Ported: Leaf, Receipt, mayRetire (as the Prop plus a decision proved
+# equivalent), blocks. `blocks` reads only `holds` and `ack` of the Lean
+# State, so it takes those two fields. OPEN (not ported here): State, the
+# reclaim protocol steps and the retire_safe safety theorems.
+
+# ---------------------------------------------------------------------------
+# Unary model.
+def TrLeaf : Type := %type
+def trLeaf : Nat -> Nat -> Nat -> Nat -> TrLeaf := %ctor
+def trLeafRec : forall (C : TrLeaf -> Type), (forall (root va old seq : Nat), C (trLeaf root va old seq)) -> forall (l : TrLeaf), C l := %rec
+def lfRoot (l : TrLeaf) : Nat := trLeafRec (fun (x : TrLeaf) => Nat) (fun (root va old seq : Nat) => root) l
+def lfSeq (l : TrLeaf) : Nat := trLeafRec (fun (x : TrLeaf) => Nat) (fun (root va old seq : Nat) => seq) l
+def TrReceipt : Type := %type
+def trReceipt : Nat -> Nat -> Bit -> TrReceipt := %ctor
+def trReceiptRec : forall (C : TrReceipt -> Type), (forall (root seq : Nat) (ok : Bit), C (trReceipt root seq ok)) -> forall (a : TrReceipt), C a := %rec
+def rtRoot (a : TrReceipt) : Nat := trReceiptRec (fun (x : TrReceipt) => Nat) (fun (root seq : Nat) (ok : Bit) => root) a
+def rtSeq (a : TrReceipt) : Nat := trReceiptRec (fun (x : TrReceipt) => Nat) (fun (root seq : Nat) (ok : Bit) => seq) a
+def rtOk (a : TrReceipt) : Bit := trReceiptRec (fun (x : TrReceipt) => Bit) (fun (root seq : Nat) (ok : Bit) => ok) a
+
+# Lean: a.ok = true /\ l.root = a.root /\ l.seq < a.seq.
+def MayRetire (l : TrLeaf) (a : TrReceipt) : Prop := And (Holds (rtOk a)) (And (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a)))
+def mayRetireD (l : TrLeaf) (a : TrReceipt) : Bit := andB (rtOk a) (andB (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a)))
+theorem may_retire_sound (l : TrLeaf) (a : TrReceipt) (h : Holds (mayRetireD l a)) : MayRetire l a :=
+  @and_intro (Holds (rtOk a)) (And (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a)))
+    (land_l (rtOk a) (andB (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a))) h)
+    (@and_intro (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a))
+      (beq_sound (lfRoot l) (rtRoot a) (land_l (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a)) (land_r (rtOk a) (andB (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a))) h)))
+      (land_r (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a)) (land_r (rtOk a) (andB (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a))) h)))
+theorem may_retire_complete (l : TrLeaf) (a : TrReceipt) (h : MayRetire l a) : Holds (mayRetireD l a) :=
+  tb_holds_and (rtOk a) (andB (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a)))
+    (@and_left (Holds (rtOk a)) (And (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a))) h)
+    (tb_holds_and (beq (lfRoot l) (rtRoot a)) (leb (succ (lfSeq l)) (rtSeq a))
+      (beq_complete (lfRoot l) (rtRoot a) (@and_left (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a)) (@and_right (Holds (rtOk a)) (And (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a))) h)))
+      (@and_right (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a)) (@and_right (Holds (rtOk a)) (And (Eq Nat (lfRoot l) (rtRoot a)) (Lt (lfSeq l) (rtSeq a))) h)))
+
+# Lean request : Option Nat.
+def TrOpt : Type := %type
+def trNone : TrOpt := %ctor
+def trSome : Nat -> TrOpt := %ctor
+def trORec : forall (C : TrOpt -> Type), C trNone -> (forall (g : Nat), C (trSome g)) -> forall (o : TrOpt), C o := %rec
+# Lean: i != me && s.holds && (match request with none => true | some g => s.ack < g).
+def blocks (me i : Nat) (request : TrOpt) (ack : Nat) (holds : Bit) : Bit :=
+  andB (notB (beq i me)) (andB holds (trORec (fun (o : TrOpt) => Bit) yes (fun (g : Nat) => leb (succ ack) g) request))
+
+# ---------------------------------------------------------------------------
+# Binary evaluators.
+def TrBOpt : Type := %type
+def trBNone : TrBOpt := %ctor
+def trBSome : N -> TrBOpt := %ctor
+def trBORec : forall (C : TrBOpt -> Type), C trBNone -> (forall (g : N), C (trBSome g)) -> forall (o : TrBOpt), C o := %rec
+def trOVal (o : TrBOpt) : TrOpt := trBORec (fun (x : TrBOpt) => TrOpt) trNone (fun (g : N) => trSome (val g)) o
+def trBOInd : forall (C : TrBOpt -> Prop), C trBNone -> (forall (g : N), C (trBSome g)) -> forall (o : TrBOpt), C o := %rec
+
+def trLtB (a b : N) : Bit := nleB (nadd a tbOne) b
+theorem tr_lt_b (a b : N) : Eq Bit (trLtB a b) (leb (succ (val a)) (val b)) :=
+  @eq_subst Nat (val (nadd a tbOne)) (succ (val a)) (fun (z : Nat) => Eq Bit (trLtB a b) (leb z (val b))) (nadd_sound a tbOne) (tb_nleB (nadd a tbOne) b)
+def blocksB (me i : N) (request : TrBOpt) (ack : N) (holds : Bit) : Bit :=
+  andB (notB (neq i me)) (andB holds (trBORec (fun (o : TrBOpt) => Bit) yes (fun (g : N) => trLtB ack g) request))
+theorem blocks_b (me i : N) (request : TrBOpt) (ack : N) (holds : Bit) : Eq Bit (blocksB me i request ack holds) (blocks (val me) (val i) (trOVal request) (val ack) holds) :=
+  @eq_subst Bit (neq i me) (beq (val i) (val me)) (fun (z : Bit) => Eq Bit (blocksB me i request ack holds) (andB (notB z) (andB holds (trORec (fun (o : TrOpt) => Bit) yes (fun (g : Nat) => leb (succ (val ack)) g) (trOVal request))))) (tb_neq_beq i me)
+    (trBOInd (fun (o : TrBOpt) => Eq Bit (blocksB me i o ack holds) (andB (notB (neq i me)) (andB holds (trORec (fun (x : TrOpt) => Bit) yes (fun (g : Nat) => leb (succ (val ack)) g) (trOVal o)))))
+      (eq_refl (blocksB me i trBNone ack holds))
+      (fun (g : N) => @eq_subst Bit (trLtB ack g) (leb (succ (val ack)) (val g)) (fun (z : Bit) => Eq Bit (blocksB me i (trBSome g) ack holds) (andB (notB (neq i me)) (andB holds z))) (tr_lt_b ack g) (eq_refl (blocksB me i (trBSome g) ack holds)))
+      request)
+
+def mayRetireB (lroot lseq aroot aseq : N) (ok : Bit) : Bit := andB ok (andB (neq lroot aroot) (trLtB lseq aseq))
+theorem may_retire_b (lroot va old lseq aroot aseq : N) (ok : Bit) : Eq Bit (mayRetireB lroot lseq aroot aseq ok) (mayRetireD (trLeaf (val lroot) (val va) (val old) (val lseq)) (trReceipt (val aroot) (val aseq) ok)) :=
+  @eq_subst Bit (neq lroot aroot) (beq (val lroot) (val aroot)) (fun (z : Bit) => Eq Bit (mayRetireB lroot lseq aroot aseq ok) (andB ok (andB z (leb (succ (val lseq)) (val aseq))))) (tb_neq_beq lroot aroot)
+    (@eq_subst Bit (trLtB lseq aseq) (leb (succ (val lseq)) (val aseq)) (fun (z : Bit) => Eq Bit (mayRetireB lroot lseq aroot aseq ok) (andB ok (andB (neq lroot aroot) z))) (tr_lt_b lseq aseq) (eq_refl (mayRetireB lroot lseq aroot aseq ok)))
+
+# ---------------------------------------------------------------------------
+# The probe table (scripts/TsoReclaimProbe.lean): for a, b in V, i in
+# {0, 1}, flag in {false, true}, the row
+#   blocks 0 i (some b) {ack := a, holds := flag}
+#   mayRetire {root := 4096, va := 0, old := 1, seq := a} {root := 4096 + 4096 i, seq := b, ok := flag}
+# encoded as 2 block + release.
+def rcPage : N := n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))
+def rcAll : Nat -> N := natRec (fun (k : Nat) => N) nz (fun (k : Nat) (r : N) => n1 r)
+def rcK64 : Nat := val (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))
+def rcMax : N := rcAll rcK64
+def rcMax1 : N := n0 (rcAll (pred rcK64))
+def rcVals : BL := blcons nz (blcons tbOne (blcons (n0 tbOne) (blcons rcMax1 (blcons rcMax blnil))))
+def rcRow (a b i : N) (flag : Bit) : N :=
+  nadd (pick N (blocksB nz i (trBSome b) a flag) (n0 tbOne) nz)
+    (pick N (mayRetireB rcPage a (nadd rcPage (pick N (neq i nz) nz rcPage)) b flag) tbOne nz)
+def blCat (x y : BL) : BL := blRec (fun (l : BL) => BL) y (fun (h : N) (t : BL) (r : BL) => blcons h r) x
+def rcB (a b : N) : BL :=
+  blcons (rcRow a b nz no) (blcons (rcRow a b nz yes) (blcons (rcRow a b tbOne no) (blcons (rcRow a b tbOne yes) blnil)))
+def rcOver (f : N -> BL) : BL := blRec (fun (l : BL) => BL) blnil (fun (h : N) (t : BL) (r : BL) => blCat (f h) r) rcVals
+def rcTable : BL := rcOver (fun (a : N) => rcOver (fun (b : N) => rcB a b))
+
+# Regressions: the receipt must name the leaf's root and a later sequence.
+theorem rc_reg_release : Holds (mayRetireB rcPage nz rcPage tbOne yes) by decide
+theorem rc_reg_root : Same (mayRetireB rcPage nz (n0 rcPage) tbOne yes) no := eq_refl no
+theorem rc_reg_block : Holds (blocksB nz tbOne (trBSome tbOne) nz yes) by decide
