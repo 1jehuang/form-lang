@@ -65,6 +65,77 @@ theorem d_reorder_widths : forall (layers perm : List (List Nat)), DReorder laye
           dor_perm_length x y hr (fun (n : Nat) => Eq dorRow (consL Nat (length Nat x) (dorWidths xs)) (consL Nat n (dorWidths ys)))
             (eq_congr (consL Nat (length Nat x)) (ih ys ht))))
 
+theorem d_reorder_length : forall (layers perm : List (List Nat)), DReorder layers perm ->
+    Eq Nat (length (List Nat) layers) (length (List Nat) perm) :=
+  let Goal := fun (ls : dorLayout) => forall (ps : dorLayout), DReorder ls ps -> Eq Nat (length dorRow ls) (length dorRow ps);
+  lind dorRow Goal
+    (fun (ps : dorLayout) (h : Eq dorLayout (nilL dorRow) ps) => @eq_congr dorLayout Nat (nilL dorRow) ps (length dorRow) h)
+    (fun (x : dorRow) (xs : dorLayout) (ih : Goal xs) =>
+      dor_layer_cases x xs (fun (ps : dorLayout) => Eq Nat (succ (length dorRow xs)) (length dorRow ps))
+        (fun (y : dorRow) (ys : dorLayout) (hr : dorPerm x y) (ht : DReorder xs ys) =>
+          @eq_congr Nat Nat (length dorRow xs) (length dorRow ys) succ (ih ys ht)))
+
+# Split the old and new rows at the same point. The only change to
+# membership is moving the alternative z = x from the head to the split.
+theorem dor_perm_mem (z : Nat) : forall (xs ys : dorRow), dorPerm xs ys -> Iff (Mem Nat z xs) (Mem Nat z ys) :=
+  let M := Mem Nat z;
+  let Goal := fun (xs : dorRow) => forall (ys : dorRow), dorPerm xs ys -> Iff (M xs) (M ys);
+  lind Nat Goal
+    (fun (ys : dorRow) (h : Eq dorRow (nilL Nat) ys) => h (fun (s : dorRow) => Iff Falsity (M s))
+      (iff_intro Falsity Falsity (fun (u : Falsity) => u) (fun (u : Falsity) => u)))
+    (fun (x : Nat) (xs : dorRow) (ih : Goal xs) =>
+      dor_perm_cases x xs (fun (ys : dorRow) => Iff (M (consL Nat x xs)) (M ys))
+        (fun (a b : dorRow) (h : dorPerm xs (append Nat a b)) =>
+          let E := Eq Nat z x;
+          let X := M xs;
+          let A := M a;
+          let B := M b;
+          let T := M (append Nat a b);
+          let Y := M (append Nat a (consL Nat x b));
+          let before := mem_append Nat z b a;
+          let after := mem_append Nat z (consL Nat x b) a;
+          let tail := ih (append Nat a b) h;
+          iff_intro (Or E X) Y
+            (fun (m : Or E X) => mpr Y (Or A (Or E B)) after
+              (m (Or A (Or E B))
+                (fun (e : E) => @or_inr A (Or E B) (@or_inl E B e))
+                (fun (u : X) => mp T (Or A B) before (mp X T tail u) (Or A (Or E B))
+                  (fun (v : A) => @or_inl A (Or E B) v)
+                  (fun (v : B) => @or_inr A (Or E B) (@or_inr E B v)))))
+            (fun (m : Y) => mp Y (Or A (Or E B)) after m (Or E X)
+              (fun (v : A) => @or_inr E X (mpr X T tail (mpr T (Or A B) before (@or_inl A B v))))
+              (fun (v : Or E B) => v (Or E X) (@or_inl E X)
+                (fun (u : B) => @or_inr E X (mpr X T tail (mpr T (Or A B) before (@or_inr A B u))))))))
+
+# Indexing beyond the diagram returns the empty row on both sides.
+def dorAt (ls : dorLayout) (i : Nat) : dorRow := optGet dorRow (nilL Nat) (getO dorRow ls i)
+theorem dor_perm_refl : forall (xs : dorRow), dorPerm xs xs :=
+  lind Nat (fun (xs : dorRow) => dorPerm xs xs) (eq_refl (nilL Nat))
+    (fun (x : Nat) (xs : dorRow) (ih : dorPerm xs xs) => dor_perm_intro x xs (nilL Nat) xs ih)
+
+theorem d_reorder_at : forall (layers perm : List (List Nat)), DReorder layers perm ->
+    forall (i : Nat), dorPerm (dorAt layers i) (dorAt perm i) :=
+  let At := fun (ls ps : dorLayout) (i : Nat) => dorPerm (dorAt ls i) (dorAt ps i);
+  let Goal := fun (ls : dorLayout) => forall (ps : dorLayout), DReorder ls ps -> forall (i : Nat), At ls ps i;
+  lind dorRow Goal
+    (fun (ps : dorLayout) (h : Eq dorLayout (nilL dorRow) ps) (i : Nat) =>
+      h (fun (s : dorLayout) => At (nilL dorRow) s i) (dor_perm_refl (dorAt (nilL dorRow) i)))
+    (fun (x : dorRow) (xs : dorLayout) (ih : Goal xs) =>
+      let ls := consL dorRow x xs;
+      dor_layer_cases x xs (fun (ps : dorLayout) => forall (i : Nat), At ls ps i)
+        (fun (y : dorRow) (ys : dorLayout) (hr : dorPerm x y) (ht : DReorder xs ys) =>
+          let ps := consL dorRow y ys;
+          let row := optGet dorRow (nilL Nat);
+          natInd (At ls ps) hr (fun (i : Nat) (unused : At ls ps i) =>
+            @eq_symm (Option dorRow) (getO dorRow ls (succ i)) (getO dorRow xs i) (nth_succ_cons dorRow x xs i)
+              (fun (u : Option dorRow) => dorPerm (row u) (dorAt ps (succ i)))
+              (@eq_symm (Option dorRow) (getO dorRow ps (succ i)) (getO dorRow ys i) (nth_succ_cons dorRow y ys i)
+                (fun (v : Option dorRow) => dorPerm (dorAt xs i) (row v)) (ih ys ht i)))))
+
+theorem d_reorder_mem (layers perm : List (List Nat)) (h : DReorder layers perm) (i z : Nat) :
+    Iff (Mem Nat z (dorAt layers i)) (Mem Nat z (dorAt perm i)) :=
+  dor_perm_mem z (dorAt layers i) (dorAt perm i) (d_reorder_at layers perm h i)
+
 # Enumerate insertion positions from left to right. After the first
 # position, keep the head and prepend it to each insertion in the tail.
 def dorLater (x : Nat) : dorRow -> List dorRow :=
@@ -79,6 +150,7 @@ def dorPerms : dorRow -> List dorRow :=
 
 # The empty diagram has one order. For each row order, pair it with
 # every independently chosen order of the remaining layers.
+# Positions are distinct: repeated IDs can give repeated arrangements.
 def dorPrepend (ps : List dorLayout) (y : dorRow) : List dorLayout :=
   map dorLayout dorLayout (consL dorRow y) ps
 def dOrders (layers : List (List Nat)) : List (List (List Nat)) :=
@@ -217,3 +289,25 @@ theorem d_orders_original (layers : List (List Nat)) : Mem (List (List Nat)) lay
 
 theorem d_reorder_refl (layers : List (List Nat)) : DReorder layers layers :=
   mp (Mem dorLayout layers (dOrders layers)) (DReorder layers layers) (d_orders_iff layers layers) (d_orders_original layers)
+
+# Regression: [[0,1],[2,3,4]] has 2! * 3! orders, with both rows reversed
+# in the last one. Swapping 0 and 2 preserves the widths but is not legal.
+def dorSample (x y : Nat) : dorLayout :=
+  consL dorRow (consL Nat x (consL Nat one (nilL Nat)))
+    (consL dorRow (consL Nat y (consL Nat three (consL Nat four (nilL Nat)))) (nilL dorRow))
+theorem dor_count_2x3 : Eq Nat (length dorLayout (dOrders (dorSample zero two))) (add six six) := eq_refl (add six six)
+theorem dor_last_2x3 : Eq (Option dorLayout) (getO dorLayout (dOrders (dorSample zero two)) (add six five))
+    (some dorLayout (map dorRow dorRow (reverse Nat) (dorSample zero two))) :=
+  eq_refl (some dorLayout (map dorRow dorRow (reverse Nat) (dorSample zero two)))
+theorem dor_no_exchange : Not (Mem dorLayout (dorSample two zero) (dOrders (dorSample zero two))) :=
+  let ls := dorSample zero two;
+  let ps := dorSample two zero;
+  fun (m : Mem dorLayout ps (dOrders ls)) =>
+    have h : DReorder ls ps := mp (Mem dorLayout ps (dOrders ls)) (DReorder ls ps) (d_orders_iff ls ps) m;
+    have bad : Mem Nat zero (dorAt ps zero) :=
+      mp (Mem Nat zero (dorAt ls zero)) (Mem Nat zero (dorAt ps zero)) (d_reorder_mem ls ps h zero zero)
+        (mem_head Nat zero (consL Nat one (nilL Nat)));
+    bad Falsity (zero_ne_succ one Falsity)
+      (fun (u : Mem Nat zero (consL Nat one (nilL Nat))) => u Falsity (zero_ne_succ zero Falsity) (fun (f : Falsity) => f))
+
+theorem dor_repeat : Eq Nat (length dorRow (dorPerms (consL Nat one (consL Nat one (nilL Nat))))) two := eq_refl two
