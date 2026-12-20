@@ -1,0 +1,84 @@
+import NatExec
+import BulkCopyNat
+import NatLin
+
+# Forward-reasoning combinators for Stmt programs: GP P g u says that g run
+# from u terminates in some state satisfying P. Used by the KStore, KPacket
+# and KOwnedMap behavioural ports (ported Lean proofs used `exec` + simp).
+def GP : (MSt -> Prop) -> Stmt -> MSt -> Prop := fun (P : MSt -> Prop) (g : Stmt) (u : MSt) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval g u t c) (P t)))
+
+theorem gp_intro (P : MSt -> Prop) (g : Stmt) (u t : MSt) (c : Cost) (e : Eval g u t c) (p : P t) : GP P g u :=
+  @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval g u t2 c2) (P t2))) t
+    (@ex_intro Cost (fun (c2 : Cost) => And (Eval g u t c2) (P t)) c (@and_intro (Eval g u t c) (P t) e p))
+
+# Map the continuation: GP P g u, Eval g' u t c -> Eval g u t c', P t -> Q t.
+theorem gp_map (P Q : MSt -> Prop) (g g2 : Stmt) (u u2 : MSt) (f : forall (t : MSt) (c : Cost), Eval g u t c -> Ex Cost (fun (c2 : Cost) => Eval g2 u2 t c2))
+    (q : forall (t : MSt), P t -> Q t) (k : GP P g u) : GP Q g2 u2 :=
+  k (GP Q g2 u2) (fun (t : MSt) (ht : Ex Cost (fun (c : Cost) => And (Eval g u t c) (P t))) =>
+    ht (GP Q g2 u2) (fun (c : Cost) (p : And (Eval g u t c) (P t)) =>
+      f t c (@and_left (Eval g u t c) (P t) p) (GP Q g2 u2) (fun (c2 : Cost) (e2 : Eval g2 u2 t c2) =>
+        gp_intro Q g2 u2 t c2 e2 (q t (@and_right (Eval g u t c) (P t) p)))))
+
+theorem gp_basic (P : MSt -> Prop) (x : Basic) (u : MSt) (k : P (execB x u)) : GP P (sbasic x) u :=
+  gp_intro P (sbasic x) u (execB x u) (bcost x) (eval_basic x u) k
+
+theorem gp_asm_nil (P : MSt -> Prop) (u : MSt) (k : P u) : GP P (sasm inil) u :=
+  gp_intro P (sasm inil) u u c0 (@eval_asm inil u u c0 (steps_refl inil (ofNat zero) u)) k
+
+theorem gp_seq_basic (P : MSt -> Prop) (x : Basic) (g : Stmt) (u : MSt) (k : GP P g (execB x u)) : GP P (sseq (sbasic x) g) u :=
+  gp_map P P g (sseq (sbasic x) g) (execB x u) u
+    (fun (t : MSt) (c : Cost) (e : Eval g (execB x u) t c) =>
+      @ex_intro Cost (fun (c2 : Cost) => Eval (sseq (sbasic x) g) u t c2) (costAdd (bcost x) c)
+        (@eval_seq (sbasic x) g u (execB x u) t (bcost x) c (eval_basic x u) e))
+    (fun (t : MSt) (p : P t) => p) k
+
+theorem gp_ifz_z (P : MSt -> Prop) (r : Nat) (a b : Stmt) (u : MSt) (hz : Eq Nat (sregs u r) zero) (k : GP P a u) : GP P (sifz r a b) u :=
+  gp_map P P a (sifz r a b) u u
+    (fun (t : MSt) (c : Cost) (e : Eval a u t c) =>
+      @ex_intro Cost (fun (c2 : Cost) => Eval (sifz r a b) u t c2) (costAdd brC c) (@eval_ifz_z r a b u t c hz e))
+    (fun (t : MSt) (p : P t) => p) k
+
+theorem gp_ifz_nz (P : MSt -> Prop) (r : Nat) (a b : Stmt) (u : MSt) (hn : Not (Eq Nat (sregs u r) zero)) (k : GP P b u) : GP P (sifz r a b) u :=
+  gp_map P P b (sifz r a b) u u
+    (fun (t : MSt) (c : Cost) (e : Eval b u t c) =>
+      @ex_intro Cost (fun (c2 : Cost) => Eval (sifz r a b) u t c2) (costAdd (costAdd brC c) brC) (@eval_ifz_nz r a b u t c hn e))
+    (fun (t : MSt) (p : P t) => p) k
+
+# Totality and machine-level contract from a GP proof.
+theorem gp_steps (P : MSt -> Prop) (g : Stmt) (u : MSt) (k : GP P g u) :
+    Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Steps (compile g) (ofNat zero) u (ofNat (ilen (compile g))) t c) (P t))) :=
+  k (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Steps (compile g) (ofNat zero) u (ofNat (ilen (compile g))) t c) (P t))))
+    (fun (t : MSt) (ht : Ex Cost (fun (c : Cost) => And (Eval g u t c) (P t))) =>
+      ht (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Steps (compile g) (ofNat zero) u (ofNat (ilen (compile g))) t c) (P t))))
+        (fun (c : Cost) (p : And (Eval g u t c) (P t)) =>
+          @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Steps (compile g) (ofNat zero) u (ofNat (ilen (compile g))) t2 c2) (P t2))) t
+            (@ex_intro Cost (fun (c2 : Cost) => And (Steps (compile g) (ofNat zero) u (ofNat (ilen (compile g))) t c2) (P t)) c
+              (@and_intro (Steps (compile g) (ofNat zero) u (ofNat (ilen (compile g))) t c) (P t)
+                (@compile_run g u t c (@and_left (Eval g u t c) (P t) p)) (@and_right (Eval g u t c) (P t) p)))))
+
+theorem gp_contract (P : MSt -> Prop) (g : Stmt) (u t : MSt) (c : Cost) (k : GP P g u)
+    (run : Steps (compile g) (ofNat zero) u (ofNat (ilen (compile g))) t c) : P t :=
+  k (P t) (fun (v : MSt) (hv : Ex Cost (fun (d : Cost) => And (Eval g u v d) (P v))) =>
+    hv (P t) (fun (d : Cost) (p : And (Eval g u v d) (P v)) =>
+      @eq_subst MSt v t P
+        (@eq_symm MSt t v (@and_left (Eq MSt t v) (Eq Cost c d) (@machine_eq_source g u v t d c (@and_left (Eval g u v d) (P v) p) run)))
+        (@and_right (Eval g u v d) (P v) p)))
+
+# Bit reflection for beq.
+theorem gp_beq_yes (a b : Nat) (e : Eq Nat a b) : Eq Bit (beq a b) yes :=
+  @eq_subst Nat a b (fun (z : Nat) => Eq Bit (beq a z) yes) e (beq_refl a)
+theorem gp_beq_eq (a b : Nat) (e : Eq Bit (beq a b) yes) : Eq Nat a b :=
+  bn_eq_or_ne a b (Eq Nat a b) (fun (x : Eq Nat a b) => x)
+    (fun (ne : Eq Nat a b -> Falsity) => bn_yes_no (@eq_trans Bit yes (beq a b) no (@eq_symm Bit (beq a b) yes e) (bn_beq_ne ne)) (Eq Nat a b))
+
+# Saturating difference is zero exactly at Le.
+theorem gp_sz_le (a b : Nat) (h : Eq Nat (natSub a b) zero) : Le a b :=
+  rw_le a (add (natSub a b) b) a b (eq_refl a)
+    (@eq_trans Nat (add (natSub a b) b) (add zero b) b (@eq_congr Nat Nat (natSub a b) zero (fun (z : Nat) => add z b) h) (zero_add b))
+    (le_sub_add a b)
+theorem gp_le_sz (a b : Nat) (h : Le a b) : Eq Nat (natSub a b) zero := sub_eq_zero b a h
+
+# Concrete instance.
+theorem gp_ex : GP (fun (t : MSt) => Eq Nat (sregs t one) two) (sbasic (li one two)) (mst (fun (r : Nat) => zero) (fun (a : Nat) => zero)) :=
+  gp_basic (fun (t : MSt) => Eq Nat (sregs t one) two) (li one two) (mst (fun (r : Nat) => zero) (fun (a : Nat) => zero)) (eq_refl two)

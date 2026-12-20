@@ -3,7 +3,7 @@
 # No lake: statements, image proofs and the reference .bin files are Form.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for m in KCloneStmt KClone KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
+for m in KObjGP KCloneStmt KClone KStore KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
   ./form --check "FormLang/$m.form" >/dev/null
 done
 # A DATA mutant (one wrong word in each reference table) must break the
@@ -24,6 +24,8 @@ done
 # KClone.form is generated, and must match its generator.
 python3 -B scripts/kobj/kclonegen.py "$mut/KClone.gen"
 cmp -s "$mut/KClone.gen" FormLang/KClone.form || { echo 'KClone.form is stale: rerun scripts/kobj/kclonegen.py FormLang/KClone.form' >&2; exit 1; }
+python3 -B scripts/kobj/kstoregen.py "$mut/KStore.gen"
+cmp -s "$mut/KStore.gen" FormLang/KStore.form || { echo 'KStore.form is stale' >&2; exit 1; }
 # A CODE mutant (the min(de-src, se-dst) disjointness check reads r4 instead
 # of r5) must break the clone_spec proof chain.
 rm -f -- "$mut"/*.form
