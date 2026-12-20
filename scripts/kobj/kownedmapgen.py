@@ -44,8 +44,7 @@ import KObjGP
 # Ports: Bounds/Match/Allowed/update/Result (komBounds.. komResult, generic forms
 #   komResultG), first/second (kom_first, komA6), commit (kom_gp_yes/no).
 #   total -> kom_total, contract -> kom_contract live in KOwnedMapSafe.form.
-# OPEN: guarded (Guard/GEval): ByteGEval cannot be imported next to KAdmission
-#   (both define GOk), which KOwnedMapStmt pulls in.
+# OPEN: none. Guard/guardedMap/guarded are ported in KOwnedMapGuard.form.
 # NON-PORT: Proc = Fin 4 is Nat; total/contract hold for every index.
 
 def komSlot : Nat -> Nat -> Nat := fun (i v : Nat) => add (komRoot i) v
@@ -190,6 +189,8 @@ parts=[]
 def SPLIT():
     parts.append(o[:]); o.clear()
 exec(open(__file__.replace("kownedmapgen.py","kownedmapbody.py")).read())
+SPLIT()
+exec(open(__file__.replace("kownedmapgen.py","kownedmapguard.py")).read())
 parts.append(o)
-for path, part in zip(sys.argv[1:3], parts):
+for path, part in zip(sys.argv[1:4], parts):
     open(path,"w").write("\n".join(part)+"\n")

@@ -3,7 +3,7 @@
 # No lake: statements, image proofs and the reference .bin files are Form.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for m in KObjGP KCloneStmt KClone KStore KPacket KOwnedMap KOwnedMapSafe KFork KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
+for m in KObjGP KCloneStmt KClone KStore KPacket KOwnedMap KOwnedMapSafe KOwnedMapGuard KFork KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
   ./form --check "FormLang/$m.form" >/dev/null
 done
 # A DATA mutant (one wrong word in each reference table) must break the
@@ -28,8 +28,8 @@ python3 -B scripts/kobj/kstoregen.py "$mut/KStore.gen"
 cmp -s "$mut/KStore.gen" FormLang/KStore.form || { echo 'KStore.form is stale' >&2; exit 1; }
 python3 -B scripts/kobj/kpacketgen.py "$mut/KPacket.gen"
 cmp -s "$mut/KPacket.gen" FormLang/KPacket.form || { echo 'KPacket.form is stale' >&2; exit 1; }
-python3 -B scripts/kobj/kownedmapgen.py "$mut/KOM.gen" "$mut/KOMS.gen"
-cmp -s "$mut/KOM.gen" FormLang/KOwnedMap.form && cmp -s "$mut/KOMS.gen" FormLang/KOwnedMapSafe.form || { echo 'KOwnedMap*.form is stale' >&2; exit 1; }
+python3 -B scripts/kobj/kownedmapgen.py "$mut/KOM.gen" "$mut/KOMS.gen" "$mut/KOMG.gen"
+cmp -s "$mut/KOM.gen" FormLang/KOwnedMap.form && cmp -s "$mut/KOMS.gen" FormLang/KOwnedMapSafe.form && cmp -s "$mut/KOMG.gen" FormLang/KOwnedMapGuard.form || { echo 'KOwnedMap*.form is stale' >&2; exit 1; }
 # A CODE mutant (the min(de-src, se-dst) disjointness check reads r4 instead
 # of r5) must break the clone_spec proof chain.
 rm -f -- "$mut"/*.form
@@ -65,6 +65,15 @@ from='(li kc17 three)'
 [[ $(grep -Fc "$from" "$mut/KOwnedMapStmt.form") == 1 ]]
 sed -i 's/(li kc17 three)/(li kc17 four)/' "$mut/KOwnedMapStmt.form"
 if ./form --check "$mut/KOwnedMap.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KOwnedMapStmt index bound' >&2; exit 1; fi
+grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
+# A KOwnedMap guard mutant (the epoch load reads r19 instead of the epoch
+# address r21) must break kom_guarded's chain.
+rm -f -- "$mut"/*.form
+cp FormLang/*.form "$mut/"
+from='(ld kc17 kc21)'
+[[ $(grep -Fc "$from" "$mut/KOwnedMapStmt.form") == 1 ]]
+sed -i 's/(ld kc17 kc21)/(ld kc17 kc19)/' "$mut/KOwnedMapStmt.form"
+if ./form --check "$mut/KOwnedMapGuard.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KOwnedMapStmt epoch load' >&2; exit 1; fi
 grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
 # A KFork CODE mutant (alloc stores the length r19 instead of the bumped
 # heap pointer r20) must break forkProg_ok and fork_agreement.
