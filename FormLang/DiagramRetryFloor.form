@@ -1,0 +1,290 @@
+import DiagramSpokeRoute
+import DiagramSpokeIncidence
+import DiagramSpokeSum
+import DiagramReciprocal
+
+# Topology rather than a second copy of the example. Keep the IDs, node
+# labels and all four captions as parameters. Only their effect on the
+# prescribed node extents matters to the bound.
+def drfFour (A : Type) (w x y z : A) : List A :=
+  consL A w (consL A x (consL A y (consL A z (nilL A))))
+def drfNode (g : DGraph) (i : Nat) (s : DShape) : DNode :=
+  let v := dNodeAt g i;
+  dNode (dId v) (dLabel v) s
+def drfLabel (g : DGraph) (i : Nat) : DText := dCaption (dEdgeAt g i)
+def drfGraph (g : DGraph) : DGraph :=
+  let node := drfNode g;
+  let arc := fun (i j k : Nat) => dEdge i j (drfLabel g k) dArrow;
+  dGraph dLR (drfFour DNode (node zero dRound) (node one dDiamond) (node two dBox) (node three dRound))
+    (drfFour DEdge (arc zero one zero) (arc one three one) (arc one two two) (arc two one three))
+def drfSizes (g : DGraph) : Prop :=
+  let w := fun (i : Nat) => dNodeHW (dNodeAt g i);
+  And (Eq Nat (w zero) dn12) (And (Eq Nat (w one) dn14) (And (Eq Nat (w two) dn12) (Eq Nat (w three) dn12)))
+def DRetryFamily (g : DGraph) : Prop := And (Eq DGraph (drfGraph g) g) (drfSizes g)
+
+# The score is a sum over all occurrences, not the four wires of our
+# choice. Use the actual length equality to expose exactly those wires.
+theorem drf_more (A : Type) (P : List A -> Prop) (n : Nat)
+    (step : forall (x : A) (xs : List A), Eq Nat (length A xs) n -> P (consL A x xs)) :
+    forall (l : List A), Eq Nat (length A l) (succ n) -> P l :=
+  let H := fun (l : List A) => Eq Nat (length A l) (succ n) -> P l;
+  lind A H (fun (e : Eq Nat zero (succ n)) => not_succ_le_zero n (P (nilL A))
+      (le_of_eq (succ n) zero (@eq_symm Nat zero (succ n) e)))
+    (fun (x : A) (xs : List A) (ih : H xs) (e : Eq Nat (succ (length A xs)) (succ n)) =>
+      step x xs (@eq_congr Nat Nat (succ (length A xs)) (succ n) pred e))
+
+theorem drf_end (A : Type) (P : List A -> Prop) (h : P (nilL A)) :
+    forall (l : List A), Eq Nat (length A l) zero -> P l :=
+  let H := fun (l : List A) => Eq Nat (length A l) zero -> P l;
+  lind A H (fun (e : Eq Nat zero zero) => h)
+    (fun (x : A) (xs : List A) (ih : H xs) (e : Eq Nat (succ (length A xs)) zero) =>
+      not_succ_le_zero (length A xs) (P (consL A x xs)) (le_of_eq (succ (length A xs)) zero e))
+
+theorem drf_four (A : Type) (P : List A -> Prop) (h : forall (w x y z : A), P (drfFour A w x y z)) :
+    forall (l : List A), Eq Nat (length A l) four -> P l :=
+  let more := fun (Q : List A -> Prop) (x : A) (xs : List A) => Q (consL A x xs);
+  drf_more A P three (fun (w : A) => drf_more A (more P w) two
+    (fun (x : A) => drf_more A (more (more P w) x) one
+      (fun (y : A) => drf_more A (more (more (more P w) x) y) zero
+        (fun (z : A) => drf_end A (more (more (more (more P w) x) y) z) (h w x y z)))))
+
+theorem drf_size (p : DPlan) (i : Nat) (v : DNode) (x : Nat)
+    (node : dflNode p i v) (width : Eq Nat (dNodeHW v) x) : dspSized (dBoxAt p i) x (dNodeHH v) :=
+  let b := dBoxAt p i;
+  have env : And (And (Eq Nat (dHW b) (dNodeHW v)) (Eq Nat (dHH b) (dNodeHH v)))
+      (And (And (Le (dHW b) (dCX b)) (Le (dHH b) (dCY b)))
+        (And (Le (dRight b) (dWidth p)) (Le (dBottom b) (dHeight p)))) :=
+    @and_left (dcvNodeOK p (pair DNode DRect v b)) (Mem DRect b (dBoxes p)) node;
+  have hw : Eq Nat (dHW b) x := @eq_trans Nat (dHW b) (dNodeHW v) x (and_left (and_left env)) width;
+  have hh : Eq Nat (dHH b) (dNodeHH v) := and_right (and_left env);
+  let fit := and_left (and_right env);
+  @and_intro (And (Eq Nat (dHW b) x) (Eq Nat (dHH b) (dNodeHH v))) (And (Le x (dCX b)) (Le (dNodeHH v) (dCY b)))
+    (and_intro hw hh) (@and_intro (Le x (dCX b)) (Le (dNodeHH v) (dCY b)) (hw (fun (n : Nat) => Le n (dCX b)) (and_left fit))
+    (hh (fun (n : Nat) => Le n (dCY b)) (and_right fit)))
+
+def drfRight (a b : DRect) (k : Nat) : Prop := Le (add (dRight a) k) (dLeft b)
+def drfGaps (p : DPlan) (k : Nat) : Prop :=
+  let b := dBoxAt p;
+  And (drfRight (b zero) (b one) k) (And (drfRight (b one) (b three) k) (dspGap (b one) (b two) k))
+
+theorem drf_gaps (g : DGraph) (p : DPlan) (k : Nat) (pos : Le one k)
+    (onefault : Le (dFaults DEdge (dAdvance (drfGraph g) p k) (dEdges (drfGraph g))) one) : drfGaps p k :=
+  let h := d_reciprocal (drfGraph g) p one two k pos holds_yes holds_yes onefault;
+  let rest := and_right h;
+  let diff := fun (i : Nat) (e : Eq Nat zero (succ i)) => not_succ_le_zero i Falsity
+    (le_of_eq (succ i) zero (@eq_symm Nat zero (succ i) e));
+  have left : drfRight (dBoxAt p zero) (dBoxAt p one) k := rest zero one holds_yes
+    (fun (e : And (Eq Nat zero one) (Eq Nat one two)) => diff zero (and_left e))
+    (fun (e : And (Eq Nat zero two) (Eq Nat one one)) => diff one (and_left e));
+  have right : drfRight (dBoxAt p one) (dBoxAt p three) k := rest one three holds_yes
+    (fun (e : And (Eq Nat one one) (Eq Nat three two)) => not_lt_le two two (le_of_eq three two (and_right e)) (le_refl two))
+    (fun (e : And (Eq Nat one two) (Eq Nat three one)) => not_lt_le one one
+      (le_of_eq two one (@eq_symm Nat one two (and_left e))) (le_refl one));
+  have peer : dspGap (dBoxAt p one) (dBoxAt p two) k := and_left h;
+  and_intro left (and_intro right peer)
+
+# Three padded boxes in series. The reciprocal peer can be on either
+# side of the hub. It is the *other* two peers that force this width.
+theorem drf_axis (p : DPlan) (b : DRect) (w h : Nat) (size : dspSized b w h) (pad : Holds (dPadded p b)) :
+    dsnAxis (dWidth p) (dLeft b) (dRight b) (add w w) :=
+  let l := leb dInset (dLeft b);
+  let t := leb dInset (dTop b);
+  let r := leb (add (dRight b) dInset) (dWidth p);
+  let u := leb (add (dBottom b) dInset) (dHeight p);
+  have fits : And (And (Eq Nat (dHW b) w) (Eq Nat (dHH b) h)) (And (Le w (dCX b)) (Le h (dCY b))) := size;
+  have hw : Eq Nat (dHW b) w := and_left (and_left fits);
+  @dsn_axis (dLeft b) (dRight b) (add w w) (dWidth p) (dsn_size (dCX b) (dHW b) w hw
+    (@eq_symm Nat (dHW b) w hw (fun (x : Nat) => Le x (dCX b)) (and_left (and_right fits))))
+    (land_l l t (land_l (andB l t) (andB r u) pad)) (land_l r u (land_r (andB l t) (andB r u) pad))
+
+theorem drf_width (p : DPlan) (s r t : DRect) (k : Nat)
+    (S : dspSized s dn12 six) (R : dspSized r dn14 dn10) (T : dspSized t dn12 six)
+    (left : drfRight s r k) (right : drfRight r t k)
+    (a : Holds (dPadded p s)) (b : Holds (dPadded p r)) (c : Holds (dPadded p t)) :
+    Le (dsnPad (add (add dn24 (add (add k dn28) k)) dn24)) (dWidth p) :=
+  let sa := drf_axis p s dn12 six S a;
+  let ra := drf_axis p r dn14 dn10 R b;
+  let ta := drf_axis p t dn12 six T c;
+  have h : And (Le (add dInset dn28) (dRight r)) (And (Le (add (dLeft r) dn28) (dRight r))
+    (Le (add (dRight r) dInset) (dWidth p))) := ra;
+  let gap := add (add k dn28) k;
+  @dsn_flow (dWidth p) (dLeft s) (dRight s) dn24 (dLeft t) (dRight t) dn24 sa ta gap
+    (@dsn_through (dLeft r) (dRight r) dn28 (and_left (and_right h)) (dRight s) (dLeft t) k k left right)
+
+theorem drf_arrow (g : DGraph) (p : DPlan) (ok : DLegible g p) (k i j : Nat) (label : DText) (w : DWire)
+    (e : dcvGet DEdge (dEdges g) k (dEdge i j label dArrow)) (h : dcvGet DWire (dWires p) k w)
+    (src : Mem DRect (dBoxAt p i) (dBoxes p)) :
+    darArrow (dBoxAt p i) (dBoxAt p j) (dShapeOf (dNodeAt g i)) (dShapeOf (dNodeAt g j)) w :=
+  let z := pair DEdge DWire (dEdge i j label dArrow) w;
+  dar_arrow g p ok i j label w
+    (@ex_intro Nat (fun (m : Nat) => dcvAt DEdge DWire (dEdges g) (dWires p) m z) k (and_intro e h)) src
+
+theorem drf_port (r b : DRect) (v : Bit) (k : Nat) (w : DWire) (a : DDir) (h : DSpoke r b v k w a) :
+    dprUses r a w :=
+  @and_left (dprUses r a w) (dspRate r b v k a (dqsTurns w) (dqsDistance w)) h
+
+theorem drf_sum (w x y z : DWire) (f : DWire -> Nat) :
+    Eq Nat (dsuSum f w x y z) (dqsSum DWire f (drfFour DWire w x y z)) :=
+  @eq_congr Nat Nat (f z) (add zero (f z)) (fun (n : Nat) => dspFour (f w) (f x) (f y) n)
+    (@eq_symm Nat (add zero (f z)) (f z) (zero_add (f z)))
+
+def drfBill (p : DPlan) (k : Nat) : Prop :=
+  let b := dBoxAt p;
+  let sum := fun (f : DWire -> Nat) => dqsSum DWire f (dWires p);
+  dsuBound three (dsuFee k) (sum dqsTurns) (sum dqsDistance) (dsuHeight p (b zero) (b three) (b two))
+
+theorem drf_spokes (p : DPlan) (k : Nat) (w x y z : DWire)
+    (list : Eq (List DWire) (drfFour DWire w x y z) (dWires p))
+    (clear : Eq Nat (dqsWireCount dqsOverlap (dWires p)) zero)
+    (S : dspSized (dBoxAt p zero) dn12 six) (T : dspSized (dBoxAt p three) dn12 six)
+    (U : dspSized (dBoxAt p two) dn12 six)
+    (W : Ex DDir (DSpoke (dBoxAt p one) (dBoxAt p zero) yes k w))
+    (X : Ex DDir (DSpoke (dBoxAt p one) (dBoxAt p three) yes k x))
+    (Y : Ex DDir (DSpoke (dBoxAt p one) (dBoxAt p two) no k y))
+    (Z : Ex DDir (DSpoke (dBoxAt p one) (dBoxAt p two) no k z)) : drfBill p k :=
+  let s := dBoxAt p zero;
+  let r := dBoxAt p one;
+  let u := dBoxAt p two;
+  let t := dBoxAt p three;
+  let ws := dWires p;
+  let ls := drfFour DWire w x y z;
+  let get := fun (i : Nat) (v : DWire) => list (fun (l : List DWire) => dcvGet DWire l i v);
+  let H := dsuHeight p s t u;
+  let F := fun (m n : Nat) => dsuBound three (dsuFee k) m n H;
+  let exact := fun (f : DWire -> Nat) => @eq_trans Nat (dsuSum f w x y z) (dqsSum DWire f ls)
+    (dqsSum DWire f ws) (drf_sum w x y z f) (@eq_congr (List DWire) Nat ls ws (dqsSum DWire f) list);
+  W (drfBill p k) (fun (a : DDir) (ha : DSpoke r s yes k w a) =>
+    X (drfBill p k) (fun (b : DDir) (hb : DSpoke r t yes k x b) =>
+      Y (drfBill p k) (fun (c : DDir) (hc : DSpoke r u no k y c) =>
+        Z (drfBill p k) (fun (d : DDir) (hd : DSpoke r u no k z d) =>
+          have diff : dspDistinct a b c d := dsp_distinct r ws w x y z a b c d clear
+            (get zero w (eq_refl (some DWire w))) (get one x (eq_refl (some DWire x)))
+            (get two y (eq_refl (some DWire y))) (get three z (eq_refl (some DWire z)))
+            (drf_port r s yes k w a ha) (drf_port r t yes k x b hb)
+            (drf_port r u no k y c hc) (drf_port r u no k z d hd);
+          exact dqsTurns (fun (n : Nat) => F n (dqsSum DWire dqsDistance ws))
+            (exact dqsDistance (F (dsuSum dqsTurns w x y z))
+              (d_spoke_sum p r s t u k w x y z a b c d S T U ha hb hc hd diff))))))
+
+def drfSpan (k : Nat) : Nat := add (dsnPad (add (add dn24 (add (add k dn28) k)) dn24)) dn44
+def drfFrame (p : DPlan) (k : Nat) : Prop :=
+  let b := dBoxAt p;
+  dsuHeight p (b zero) (b three) (b two) -> AllP DRect (dPadded p) (dBoxes p) ->
+    Le (drfSpan k) (add (dWidth p) (dHeight p))
+
+theorem drf_measure (g : DGraph) (p : DPlan) (k : Nat) (pos : Le one k)
+    (sizes : drfSizes (drfGraph g)) (ok : DLegible (drfGraph g) p)
+    (clear : Eq Nat (dqsWireCount dqsOverlap (dWires p)) zero)
+    (onefault : Le (dFaults DEdge (dAdvance (drfGraph g) p k) (dEdges (drfGraph g))) one) :
+    And (drfBill p k) (drfFrame p k) :=
+  let h := drfGraph g;
+  let s := dBoxAt p zero;
+  let r := dBoxAt p one;
+  let u := dBoxAt p two;
+  let t := dBoxAt p three;
+  let node := dNodeAt h;
+  have valid : DValid h p := @and_left (DValid h p) (DReadable h p) ok;
+  let read := fun (i : Nat) => dfl_node h p valid i (node i);
+  let oneNode := fun (i : Nat) (x : dflNode p i (node i)) =>
+    @and_right (dcvNodeOK p (pair DNode DRect (node i) (dBoxAt p i))) (Mem DRect (dBoxAt p i) (dBoxes p)) x;
+  let ns := read zero (eq_refl (some DNode (node zero)));
+  let nr := read one (eq_refl (some DNode (node one)));
+  let nu := read two (eq_refl (some DNode (node two)));
+  let nt := read three (eq_refl (some DNode (node three)));
+  let w := fun (i : Nat) => dNodeHW (node i);
+  have hw : And (Eq Nat (w zero) dn12) (And (Eq Nat (w one) dn14) (And (Eq Nat (w two) dn12) (Eq Nat (w three) dn12))) := sizes;
+  have S : dspSized s dn12 six := drf_size p zero (node zero) dn12 ns (and_left hw);
+  have R : dspSized r dn14 dn10 := drf_size p one (node one) dn14 nr (and_left (and_right hw));
+  have U : dspSized u dn12 six := drf_size p two (node two) dn12 nu (and_left (and_right (and_right hw)));
+  have T : dspSized t dn12 six := drf_size p three (node three) dn12 nt (and_right (and_right (and_right hw)));
+  have gaps : And (drfRight s r k) (And (drfRight r t k) (dspGap r u k)) := drf_gaps g p k pos onefault;
+  let left := and_left gaps;
+  let right := and_left (and_right gaps);
+  let both := and_right (and_right gaps);
+  have frame : drfFrame p k := fun (height : dsuHeight p s t u) (pad : AllP DRect (dPadded p) (dBoxes p)) =>
+    let a := pad s (oneNode zero ns);
+    let b := pad r (oneNode one nr);
+    let c := pad t (oneNode three nt);
+    @dsn_horizontal (dsnPad (add (add dn24 (add (add k dn28) k)) dn24)) (dWidth p) dn44 (dHeight p)
+      (drf_width p s r t k S R T left right a b c) (height a c (pad u (oneNode two nu)));
+  let ws := dWires p;
+  have len : Eq Nat (length DWire ws) four := and_right (and_left (dfl_data h p valid));
+  let F := fun (l : List DWire) => Eq (List DWire) l ws -> drfBill p k;
+  have bill : drfBill p k := drf_four DWire F (fun (w x y z : DWire) (list : Eq (List DWire) (drfFour DWire w x y z) ws) =>
+    let get := fun (i : Nat) (v : DWire) => list (fun (l : List DWire) => dcvGet DWire l i v);
+    let arc := fun (i : Nat) => eq_refl (some DEdge (dEdgeAt h i));
+    let leg := drf_arrow h p ok;
+    let label := drfLabel g;
+    drf_spokes p k w x y z list clear S T U
+      (d_spoke_in r s yes k R S pos (@or_inr (drfRight r s k) (drfRight s r k) left) w
+        (leg zero zero one (label zero) w (arc zero) (get zero w (eq_refl (some DWire w))) (oneNode zero ns)))
+      (d_spoke_out r t yes k R T pos (@or_inl (drfRight r t k) (drfRight t r k) right) x
+        (leg one one three (label one) x (arc one) (get one x (eq_refl (some DWire x))) (oneNode one nr)))
+      (d_spoke_out r u no k R U pos both y
+        (leg two one two (label two) y (arc two) (get two y (eq_refl (some DWire y))) (oneNode one nr)))
+      (d_spoke_in r u no k R U pos both z
+        (leg three two one (label three) z (arc three) (get three z (eq_refl (some DWire z))) (oneNode two nu))))
+      ws len (eq_refl ws);
+  and_intro bill frame
+
+# The order matters: the preferred gap is not a hypothesis of the turn
+# bound. First ask for strict progress (k=1). Only after tying on bends
+# and short edges may we use k=16 for length and the padded board.
+def dRetryFloor : DText :=
+  dPut one (dPut zero (dPut zero (dPut zero (dPut three (dPut one
+    (dPut dn99 (dPut zero (dPut (add dn120 dn48) dEmpty))))))))
+
+theorem drf_head (x y : Nat) (P : Prop) (low : Le x y) (next : Eq Nat x y -> P) : dlxHead x y P :=
+  @and_intro (Le x y) (Eq Nat x y -> P) low next
+theorem drf_low (x y : Nat) (P : Prop) (h : dlxHead x y P) : Le x y :=
+  @and_left (Le x y) (Eq Nat x y -> P) h
+theorem drf_next (x y : Nat) (P : Prop) (h : dlxHead x y P) : Eq Nat x y -> P :=
+  @and_right (Le x y) (Eq Nat x y -> P) h
+
+theorem drf_lex (g : DGraph) (sizes : drfSizes (drfGraph g)) : DLowerBound (drfGraph g) dRetryFloor :=
+  let h := drfGraph g;
+  fun (p : DPlan) (ok : DLegible h p) =>
+    let flow := dAgainst h p;
+    let ws := dWires p;
+    let runs := dqsWireCount dqsOverlap ws;
+    let cross := dqsWireCount dqsCross ws;
+    let turns := dqsSum DWire dqsTurns ws;
+    let pace := dShort h p;
+    let dist := dqsSum DWire dqsDistance ws;
+    let misses := dUnpadded p;
+    let total := add (dWidth p) (dHeight p);
+    let b := dBoxAt p;
+    let H := dsuHeight p (b zero) (b three) (b two);
+    let tie := fun (k : Nat) => dlxHead (dsuFee k) dist H;
+    let A := dlxHead (drfSpan dFlowGap) total Truth;
+    let B := dlxHead zero misses A;
+    let C := dlxHead dn99 dist B;
+    let D := dlxHead one pace C;
+    let E := dlxHead three turns D;
+    let F := dlxHead zero (dSharedUnits p) (dlxHead zero cross E);
+    have cyclic : Le one flow := d_cycle h one (dPut two dEmpty) holds_yes p
+      (@and_left (DValid h p) (DReadable h p) ok);
+    have short : Le one pace := le_trans one flow pace cyclic (d_flow_spacing h p);
+    drf_head one flow (dlxHead zero runs F) cyclic (fun (adv : Eq Nat one flow) =>
+      drf_head zero runs F (le_zero runs) (fun (none : Eq Nat zero runs) =>
+        let clear := @eq_symm Nat zero runs none;
+        let strict := drf_measure g p one (le_refl one) sizes ok clear
+          (le_of_eq flow one (@eq_symm Nat one flow adv));
+        let bend := drf_low three turns (tie one) (and_left strict);
+        have bound : E := drf_head three turns D bend (fun (turn : Eq Nat three turns) =>
+          drf_head one pace C short (fun (space : Eq Nat one pace) =>
+            let preferred := drf_measure g p dFlowGap (le_zero (pred dFlowGap)) sizes ok clear
+              (le_of_eq pace one (@eq_symm Nat one pace space));
+            have length : dlxHead dn99 dist H := drf_next three turns (tie dFlowGap) (and_left preferred) turn;
+            drf_head dn99 dist B (drf_low dn99 dist H length) (fun (hit : Eq Nat dn99 dist) =>
+              drf_head zero misses A (le_zero misses) (fun (inset : Eq Nat zero misses) =>
+                let pad := dcv_forward (d_no_faults DRect (dPadded p) (dBoxes p))
+                  (@eq_symm Nat zero misses inset);
+                let span := and_right preferred (drf_next dn99 dist H length hit) pad;
+                drf_head (drfSpan dFlowGap) total Truth span (fun (last : Eq Nat (drfSpan dFlowGap) total) => truth)))));
+        dfl_free (dSharedUnits p) (dfl_free cross bound)))
+
+theorem d_retry_floor (g : DGraph) (family : DRetryFamily g) : DLowerBound g dRetryFloor :=
+  let F := fun (a : DGraph) => drfSizes a -> DLowerBound a dRetryFloor;
+  family (DLowerBound g dRetryFloor) (fun (e : Eq DGraph (drfGraph g) g) (sizes : drfSizes g) =>
+    e F (drf_lex g) sizes)
