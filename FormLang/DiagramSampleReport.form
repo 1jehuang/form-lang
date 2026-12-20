@@ -1,0 +1,76 @@
+import DiagramVerified
+import DiagramSampleInputs
+
+# Test client only. Computing these concrete certificates exercises the
+# entire search, so the renderer never imports this module.
+# A sample cannot pass merely by obtaining a valid reserve. Compute one
+# report only for a successful parse AND a ranked winner. Score with the
+# independent sums over final polylines, not the search fold's cached cost.
+def dSamplePlan (g : DGraph) : Option DPlan -> Option (List Nat) :=
+  optionRec DPlan (fun (o : Option DPlan) => Option (List Nat)) (none (List Nat))
+    (fun (p : DPlan) => some (List Nat) (dPut (dOrderingCount (dLayers g)) (dObjective g p)))
+def dSampleGraph : Option DGraph -> Option (List Nat) :=
+  optionRec DGraph (fun (o : Option DGraph) => Option (List Nat)) (none (List Nat))
+    (fun (g : DGraph) => dSamplePlan g (dSolve g))
+
+def DSample (src : DText) (report : List Nat) : Prop :=
+  Ex DGraph (fun (g : DGraph) => And (DReads src g) (And (DWinner g (dPlanFor g))
+    (And (Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dObjective g (dPlanFor g))) report)
+      (DCheckedOutput src (dPaint g)))))
+
+theorem d_sample (src : DText) (report : List Nat)
+    (h : Eq (Option (List Nat)) (dSampleGraph (dParse src)) (some (List Nat) report)) : DSample src report :=
+  let O := Option (List Nat);
+  let E := fun (r : O) => Eq O r (some (List Nat) report);
+  let P := DSample src report;
+  let win := fun (g : DGraph) (p : DPlan) => And (DWinner g p)
+    (And (Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dObjective g p)) report) (DCheckedOutput src (dPaint g)));
+  d_option_cases DGraph (dParse src) P
+    (fun (e : Eq (Option DGraph) (dParse src) (none DGraph)) =>
+      opt_none_ne_some (List Nat) report (e (fun (o : Option DGraph) => E (dSampleGraph o)) h) P)
+    (fun (g : DGraph) (e : Eq (Option DGraph) (dParse src) (some DGraph g)) =>
+      have r : DReads src g := mp (Eq (Option DGraph) (dParse src) (some DGraph g)) (DReads src g) (d_parse_iff src g) e;
+      have checked : DCheckedOutput src (dPaint g) := mp (Eq O (filterMain src) (some (List Nat) (dPaint g)))
+        (DCheckedOutput src (dPaint g)) (d_checked_iff src (dPaint g)) (d_read_success src g r);
+      have a : E (dSamplePlan g (dSolve g)) := e (fun (o : Option DGraph) => E (dSampleGraph o)) h;
+      d_option_cases DPlan (dSolve g) P
+        (fun (b : Eq (Option DPlan) (dSolve g) (none DPlan)) =>
+          opt_none_ne_some (List Nat) report (b (fun (o : Option DPlan) => E (dSamplePlan g o)) a) P)
+        (fun (p : DPlan) (b : Eq (Option DPlan) (dSolve g) (some DPlan p)) =>
+          let values := dPut (dOrderingCount (dLayers g)) (dObjective g p);
+          have m : Eq (List Nat) values report := opt_some_inj (List Nat) values report
+            (b (fun (o : Option DPlan) => E (dSamplePlan g o)) a);
+          have w : DWinner g p := mp (Eq (Option DPlan) (dSolve g) (some DPlan p)) (DWinner g p) (d_solve_iff g p) b;
+          have z : Eq DPlan (dPlanFor g) p := @eq_congr (Option DPlan) DPlan (dSolve g) (some DPlan p)
+            (optGet DPlan (dWitness g)) b;
+          have x : win g p := @and_intro (DWinner g p) (And (Eq (List Nat) values report) (DCheckedOutput src (dPaint g))) w
+            (@and_intro (Eq (List Nat) values report) (DCheckedOutput src (dPaint g)) m checked);
+          @ex_intro DGraph (fun (v : DGraph) => And (DReads src v) (win v (dPlanFor v))) g
+            (@and_intro (DReads src g) (win g (dPlanFor g)) r (@eq_symm DPlan (dPlanFor g) p z (win g) x))))
+
+# Transfer the already checked winner report to every relational reading.
+# Do not ask normalization to run the search again for each new bound.
+theorem d_sample_plan (src : DText) (g : DGraph) (n : Nat) (cost : DText) (r : DReads src g)
+    (sample : DSample src (dPut n cost)) :
+    And (DLegible g (dPlanFor g)) (Eq DText (dObjective g (dPlanFor g)) cost) :=
+  let R := fun (a : DGraph) => And (DLegible a (dPlanFor a)) (Eq DText (dObjective a (dPlanFor a)) cost);
+  let W := fun (a : DGraph) => DWinner a (dPlanFor a);
+  let V := fun (a : DGraph) => dPut (dOrderingCount (dLayers a)) (dObjective a (dPlanFor a));
+  let E := fun (a : DGraph) => Eq DText (V a) (dPut n cost);
+  let C := fun (a : DGraph) => DCheckedOutput src (dPaint a);
+  sample (R g) (fun (a : DGraph) (h : And (DReads src a) (And (W a) (And (E a) (C a)))) =>
+    h (R g) (fun (s : DReads src a) (t : And (W a) (And (E a) (C a))) =>
+      let p := dPlanFor a;
+      have win : DOptimal a p := @and_left (DOptimal a p) (DFirst a p) (and_left t);
+      have ok : DLegible a p := @and_right (DAlternative a p) (DLegible a p)
+        (@and_left (DAdmissible a p) (DBest a p) win);
+      have hit : Eq DText (dObjective a p) cost := @eq_congr DText DText (V a) (dPut n cost)
+        (tailL Nat) (and_left (and_right t));
+      d_reads_unique src a g s r R (and_intro ok hit)))
+
+# The two compact orders of the feedback graph, then the nine costs.
+def dRetryReport : List Nat :=
+  dPut two (dPut one (dPut zero (dPut zero (dPut zero (dPut three (dPut one
+    (dPut dn99 (dPut zero (dPut (add dn120 dn48) dEmpty)))))))))
+theorem d_retry_score : DSample dRetryInput dRetryReport :=
+  d_sample dRetryInput dRetryReport (@eq_refl (Option (List Nat)) (some (List Nat) dRetryReport))
