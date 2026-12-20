@@ -81,8 +81,9 @@ import KObjGP
 #   terminates -> ks_terminates, contract -> ks_contract, reject -> ks_reject,
 #   read_word -> ks_read_word, write_word -> ks_write_word, frame -> ks_frame.
 # Proofs are for the generic ksSyscallG b o l w (any base b); Lean's code is
-# b = ksBase o (ksSyscall). OPEN: bounded, disjoint, write_isolation,
-# read_isolation. NON-PORT: private `execute` is replaced by ks_spec.
+# b = ksBase o (ksSyscall). Also bounded -> ks_bounded (row count n generic),
+# disjoint -> ks_disjoint, write_isolation, read_isolation. Instance: ks_valid_ex.
+# NON-PORT: private `execute` is replaced by ks_spec.
 
 def ksOkB : Nat -> Nat -> Nat -> Nat -> Bit := fun (o l s0 s1 : Nat) => andB (beq s0 o) (leb (succ s1) l)
 def ksRdB : Nat -> Bit := fun (s2 : Nat) => beq s2 zero
@@ -232,5 +233,66 @@ theorem ks_frame {IMP} (run : {RUN}) (j : Nat) (out : Not (ksGranted {Bb} l j)) 
 # Concrete instance: owner 1 (base 64), limit 4, write 8 at offset 2.
 theorem ks_valid_ex : ksValid one four (mst (upd (upd (upd (upd (fun (r : Nat) => zero) zero one) one two) two one) three eight) (fun (a : Nat) => zero)) :=
   @and_intro (Eq Nat one one) (Lt two four) (eq_refl one) decide
+""")
+D(r"""
+# Lean `Own`, `bounded`, `disjoint`. Tenants are Nat with the Fin bound as a
+# hypothesis; bounded is generic in the arena row count n (Lean: n = 256).
+def ksOwn : Nat -> Nat -> Prop := fun (j w : Nat) => And (Le (ksBase j) w) (Lt w (add (ksBase j) ks64))
+theorem ks_mul_up (a : Nat) : forall (d : Nat), Le (mul ks64 a) (mul ks64 (add a d)) :=
+  natInd (fun (d : Nat) => Le (mul ks64 a) (mul ks64 (add a d))) (le_refl (mul ks64 a))
+    (fun (d : Nat) (ih : Le (mul ks64 a) (mul ks64 (add a d))) => le_trans (mul ks64 a) (mul ks64 (add a d)) (add (mul ks64 (add a d)) ks64) ih (le_add_r (mul ks64 (add a d)) ks64))
+theorem ks_mul_mono (a b : Nat) (h : Le a b) : Le (mul ks64 a) (mul ks64 b) :=
+  @eq_subst Nat (add a (natSub b a)) b (fun (z : Nat) => Le (mul ks64 a) (mul ks64 z))
+    (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b h)) (ks_mul_up a (natSub b a))
+theorem ks_own_lt (j w k : Nat) (h : ksOwn j w) (lt : Lt j k) : Lt w (ksBase k) :=
+  le_trans (succ w) (mul ks64 (succ j)) (mul ks64 k) (@and_right (Le (ksBase j) w) (Lt w (add (ksBase j) ks64)) h) (ks_mul_mono (succ j) k lt)
+theorem ks_disjoint (j k w : Nat) (ne : Not (Eq Nat j k)) (a : ksOwn j w) : Not (ksOwn k w) :=
+  fun (b : ksOwn k w) => lt_or_le j k Falsity
+    (fun (l : Lt j k) => lt_irrefl w Falsity (le_trans (succ w) (ksBase k) w (ks_own_lt j w k a l) (@and_left (Le (ksBase k) w) (Lt w (add (ksBase k) ks64)) b)))
+    (fun (l : Le k j) => lt_or_le k j Falsity
+      (fun (l2 : Lt k j) => lt_irrefl w Falsity (le_trans (succ w) (ksBase j) w (ks_own_lt k w j b l2) (@and_left (Le (ksBase j) w) (Lt w (add (ksBase j) ks64)) a)))
+      (fun (l2 : Le j k) => ne (le_antisymm j k l2 l)))
+theorem ks_granted_own (o l w : Nat) (hl : Le l ks64) (g : ksGranted (ksBase o) l w) : ksOwn o w :=
+  @and_intro (Le (ksBase o) w) (Lt w (add (ksBase o) ks64)) (@and_left (Le (ksBase o) w) (Lt w (add (ksBase o) l)) g)
+    (le_trans (succ w) (add (ksBase o) l) (add (ksBase o) ks64) (@and_right (Le (ksBase o) w) (Lt w (add (ksBase o) l)) g) (add_le_add_l l ks64 (ksBase o) hl))
+theorem ks_bounded (o l w n : Nat) (hl : Le l ks64) (ho : Lt o n) (g : ksGranted (ksBase o) l w) : And (ksOwn o w) (Lt w (mul ks64 n)) :=
+  @and_intro (ksOwn o w) (Lt w (mul ks64 n)) (ks_granted_own o l w hl g)
+    (ks_own_lt o w n (ks_granted_own o l w hl g) ho)
+# Lean `write_isolation`: a peer tenant's word is never changed.
+theorem ks_write_isolation {o l : Nat} {w : Bit} {s t : MSt} {c : Cost} (run : (Steps (ksCode o l w) (ofNat zero) s (ofNat (ilen (ksCode o l w))) t c)) (hl : Le l ks64) (k j : Nat) (other : Not (Eq Nat k o)) (peer : ksOwn k j) : Eq Nat (smem t j) (smem s j) :=
+  ks_frame run j (fun (g : ksGranted (ksBase o) l j) => ks_disjoint o k j (fun (e : Eq Nat o k) => other (@eq_symm Nat o k e)) (ks_granted_own o l j hl g) peer)
+# Lean `read_isolation`: memory outside the grant cannot affect either reply word.
+def ksR16 : Nat -> Nat -> Bit -> Nat -> Nat -> Nat -> Nat := fun (o l : Nat) (w : Bit) (r0 r1 r2 : Nat) => pick Nat (ksOkB o l r0 r1) (pick Nat (ksRdB r2) one (pick Nat (ksWrB w r2) one zero)) zero
+def ksR2 : Nat -> Nat -> Nat -> Heap -> Nat -> Nat -> Nat -> Nat := fun (b o l : Nat) (m : Heap) (r0 r1 r2 : Nat) => pick Nat (ksOkB o l r0 r1) (pick Nat (ksRdB r2) (m (add b r1)) zero) zero
+theorem ks_args3 (f : Nat -> Nat -> Nat -> Nat) (x0 x1 x2 y0 y1 y2 : Nat) (e0 : Eq Nat x0 y0) (e1 : Eq Nat x1 y1) (e2 : Eq Nat x2 y2) : Eq Nat (f x0 x1 x2) (f y0 y1 y2) :=
+  @eq_subst Nat x0 y0 (fun (z : Nat) => Eq Nat (f x0 x1 x2) (f z y1 y2)) e0
+    (@eq_subst Nat x1 y1 (fun (z : Nat) => Eq Nat (f x0 x1 x2) (f x0 z y2)) e1
+      (@eq_subst Nat x2 y2 (fun (z : Nat) => Eq Nat (f x0 x1 x2) (f x0 x1 z)) e2 (eq_refl (f x0 x1 x2))))
+theorem ks_r2_local (b o l : Nat) (m m2 : Heap) (r0 r1 r2 : Nat) (h : Eq Bit (ksOkB o l r0 r1) yes -> Eq Nat (m (add b r1)) (m2 (add b r1))) : Eq Nat (ksR2 b o l m r0 r1 r2) (ksR2 b o l m2 r0 r1 r2) :=
+  bn_bit_cases (ksOkB o l r0 r1) (Eq Nat (ksR2 b o l m r0 r1 r2) (ksR2 b o l m2 r0 r1 r2))
+    (fun (e : Eq Bit (ksOkB o l r0 r1) yes) => @eq_subst Bit yes (ksOkB o l r0 r1) (fun (z : Bit) => Eq Nat (pick Nat z (pick Nat (ksRdB r2) (m (add b r1)) zero) zero) (pick Nat z (pick Nat (ksRdB r2) (m2 (add b r1)) zero) zero)) (@eq_symm Bit (ksOkB o l r0 r1) yes e)
+      (@eq_congr Nat Nat (m (add b r1)) (m2 (add b r1)) (fun (x : Nat) => pick Nat (ksRdB r2) x zero) (h e)))
+    (fun (e : Eq Bit (ksOkB o l r0 r1) no) => @eq_subst Bit no (ksOkB o l r0 r1) (fun (z : Bit) => Eq Nat (pick Nat z (pick Nat (ksRdB r2) (m (add b r1)) zero) zero) (pick Nat z (pick Nat (ksRdB r2) (m2 (add b r1)) zero) zero)) (@eq_symm Bit (ksOkB o l r0 r1) no e) (eq_refl zero))
+theorem ks_read_isolation {o l : Nat} {w : Bit} {s t s2 t2 : MSt} {c c2 : Cost} (run : (Steps (ksCode o l w) (ofNat zero) s (ofNat (ilen (ksCode o l w))) t c)) (run2 : (Steps (ksCode o l w) (ofNat zero) s2 (ofNat (ilen (ksCode o l w))) t2 c2))
+    (args : forall (i : Nat), Lt i four -> Eq Nat (sregs s i) (sregs s2 i)) (localEq : forall (j : Nat), ksGranted (ksBase o) l j -> Eq Nat (smem s j) (smem s2 j)) :
+    And (Eq Nat (sregs t kc16) (sregs t2 kc16)) (Eq Nat (sregs t two) (sregs t2 two)) :=
+  @and_intro (Eq Nat (sregs t kc16) (sregs t2 kc16)) (Eq Nat (sregs t two) (sregs t2 two))
+    (@eq_trans Nat (sregs t kc16) (ksR16 o l w (sregs s zero) (sregs s one) (sregs s two)) (sregs t2 kc16)
+      (@and_left (Eq Nat (sregs t kc16) (ksR16 o l w (sregs s zero) (sregs s one) (sregs s two))) (And (Eq Nat (sregs t two) (ksR2 (ksBase o) o l (smem s) (sregs s zero) (sregs s one) (sregs s two))) (Eq Heap (smem t) (pick Heap (ksOkB o l (sregs s zero) (sregs s one)) (pick Heap (ksRdB (sregs s two)) (smem s) (pick Heap (ksWrB w (sregs s two)) (upd (smem s) (add (ksBase o) (sregs s one)) (sregs s three)) (smem s))) (smem s)))) (ks_contract run))
+      (@eq_trans Nat (ksR16 o l w (sregs s zero) (sregs s one) (sregs s two)) (ksR16 o l w (sregs s2 zero) (sregs s2 one) (sregs s2 two)) (sregs t2 kc16)
+        (ks_args3 (ksR16 o l w) (sregs s zero) (sregs s one) (sregs s two) (sregs s2 zero) (sregs s2 one) (sregs s2 two) (args zero decide) (args one decide) (args two decide))
+        (@eq_symm Nat (sregs t2 kc16) (ksR16 o l w (sregs s2 zero) (sregs s2 one) (sregs s2 two))
+          (@and_left (Eq Nat (sregs t2 kc16) (ksR16 o l w (sregs s2 zero) (sregs s2 one) (sregs s2 two))) (And (Eq Nat (sregs t2 two) (ksR2 (ksBase o) o l (smem s2) (sregs s2 zero) (sregs s2 one) (sregs s2 two))) (Eq Heap (smem t2) (pick Heap (ksOkB o l (sregs s2 zero) (sregs s2 one)) (pick Heap (ksRdB (sregs s2 two)) (smem s2) (pick Heap (ksWrB w (sregs s2 two)) (upd (smem s2) (add (ksBase o) (sregs s2 one)) (sregs s2 three)) (smem s2))) (smem s2)))) (ks_contract run2)))))
+    (@eq_trans Nat (sregs t two) (ksR2 (ksBase o) o l (smem s) (sregs s zero) (sregs s one) (sregs s two)) (sregs t2 two)
+      (@and_left (Eq Nat (sregs t two) (ksR2 (ksBase o) o l (smem s) (sregs s zero) (sregs s one) (sregs s two))) (Eq Heap (smem t) (pick Heap (ksOkB o l (sregs s zero) (sregs s one)) (pick Heap (ksRdB (sregs s two)) (smem s) (pick Heap (ksWrB w (sregs s two)) (upd (smem s) (add (ksBase o) (sregs s one)) (sregs s three)) (smem s))) (smem s)))
+        (@and_right (Eq Nat (sregs t kc16) (ksR16 o l w (sregs s zero) (sregs s one) (sregs s two))) (And (Eq Nat (sregs t two) (ksR2 (ksBase o) o l (smem s) (sregs s zero) (sregs s one) (sregs s two))) (Eq Heap (smem t) (pick Heap (ksOkB o l (sregs s zero) (sregs s one)) (pick Heap (ksRdB (sregs s two)) (smem s) (pick Heap (ksWrB w (sregs s two)) (upd (smem s) (add (ksBase o) (sregs s one)) (sregs s three)) (smem s))) (smem s)))) (ks_contract run)))
+      (@eq_trans Nat (ksR2 (ksBase o) o l (smem s) (sregs s zero) (sregs s one) (sregs s two)) (ksR2 (ksBase o) o l (smem s2) (sregs s zero) (sregs s one) (sregs s two)) (sregs t2 two)
+        (ks_r2_local (ksBase o) o l (smem s) (smem s2) (sregs s zero) (sregs s one) (sregs s two)
+          (fun (e : Eq Bit (ksOkB o l (sregs s zero) (sregs s one)) yes) => localEq (add (ksBase o) (sregs s one)) (ks_inside (ksBase o) l (sregs s one) (land_r (beq (sregs s zero) o) (leb (succ (sregs s one)) l) e))))
+        (@eq_trans Nat (ksR2 (ksBase o) o l (smem s2) (sregs s zero) (sregs s one) (sregs s two)) (ksR2 (ksBase o) o l (smem s2) (sregs s2 zero) (sregs s2 one) (sregs s2 two)) (sregs t2 two)
+          (ks_args3 (ksR2 (ksBase o) o l (smem s2)) (sregs s zero) (sregs s one) (sregs s two) (sregs s2 zero) (sregs s2 one) (sregs s2 two) (args zero decide) (args one decide) (args two decide))
+          (@eq_symm Nat (sregs t2 two) (ksR2 (ksBase o) o l (smem s2) (sregs s2 zero) (sregs s2 one) (sregs s2 two))
+            (@and_left (Eq Nat (sregs t2 two) (ksR2 (ksBase o) o l (smem s2) (sregs s2 zero) (sregs s2 one) (sregs s2 two))) (Eq Heap (smem t2) (pick Heap (ksOkB o l (sregs s2 zero) (sregs s2 one)) (pick Heap (ksRdB (sregs s2 two)) (smem s2) (pick Heap (ksWrB w (sregs s2 two)) (upd (smem s2) (add (ksBase o) (sregs s2 one)) (sregs s2 three)) (smem s2))) (smem s2)))
+              (@and_right (Eq Nat (sregs t2 kc16) (ksR16 o l w (sregs s2 zero) (sregs s2 one) (sregs s2 two))) (And (Eq Nat (sregs t2 two) (ksR2 (ksBase o) o l (smem s2) (sregs s2 zero) (sregs s2 one) (sregs s2 two))) (Eq Heap (smem t2) (pick Heap (ksOkB o l (sregs s2 zero) (sregs s2 one)) (pick Heap (ksRdB (sregs s2 two)) (smem s2) (pick Heap (ksWrB w (sregs s2 two)) (upd (smem s2) (add (ksBase o) (sregs s2 one)) (sregs s2 three)) (smem s2))) (smem s2)))) (ks_contract run2)))))))
 """)
 open(sys.argv[1],"a").write("\n".join(d))

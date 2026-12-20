@@ -42,6 +42,20 @@ open(p, 'w').write(s.replace(f, f.replace('isub five three five', 'isub five thr
 PY
 if ./form --check "$mut/KClone.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KCloneStmt min check' >&2; exit 1; fi
 grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
+# A KStore CODE mutant (address offset read from r2 instead of r1) must break
+# the KStore proofs.
+rm -f -- "$mut"/*.form
+cp FormLang/*.form "$mut/"
+from='(sbasic (iadd kc18 kc18 one))'
+[[ $(grep -Fc "$from" "$mut/KStoreStmt.form") == 1 ]]
+python3 - "$mut/KStoreStmt.form" "$from" <<'PY'
+import sys
+p, f = sys.argv[1], sys.argv[2]
+s = open(p).read()
+open(p, 'w').write(s.replace(f, f.replace('kc18 one', 'kc18 two')))
+PY
+if ./form --check "$mut/KStore.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KStoreStmt address' >&2; exit 1; fi
+grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
 if [[ $# -ge 1 ]]; then
   python3 -B scripts/kobj/reference.py "$1"
 fi
