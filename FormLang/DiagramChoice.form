@@ -1,0 +1,61 @@
+import DiagramOptimal
+import DiagramWitness
+
+# The constructive drawing is a reserve, not another competitor. We may
+# use it exactly when *no* ranked alternative meets the hard conditions.
+def dPlanFor (g : DGraph) : DPlan := optGet DPlan (dWitness g) (dSolve g)
+def DWinner (g : DGraph) (p : DPlan) : Prop := And (DOptimal g p) (DFirst g p)
+def DReserve (g : DGraph) (p : DPlan) : Prop := And (DImpossible g) (Eq DPlan (dWitness g) p)
+def DChosen (g : DGraph) (p : DPlan) : Prop := Or (DWinner g p) (DReserve g p)
+
+theorem d_opt_get_cases (A : Type) (base p : A) : forall (o : Option A), Eq A (optGet A base o) p ->
+    Or (Eq (Option A) o (some A p)) (And (Eq (Option A) o (none A)) (Eq A base p)) :=
+  let X := fun (o : Option A) => Eq (Option A) o (some A p);
+  let Y := fun (o : Option A) => Eq (Option A) o (none A);
+  let Z := Eq A base p;
+  optionInd A (fun (o : Option A) => Eq A (optGet A base o) p -> Or (X o) (And (Y o) Z))
+    (fun (h : Z) => @or_inr (X (none A)) (And (Y (none A)) Z) (and_intro (eq_refl (none A)) h))
+    (fun (x : A) (h : Eq A x p) => @or_inl (X (some A x)) (And (Y (some A x)) Z)
+      (@eq_congr A (Option A) x p (some A) h))
+
+theorem d_chosen_iff (g : DGraph) (p : DPlan) : Iff (Eq DPlan (dPlanFor g) p) (DChosen g p) :=
+  let o := dSolve g;
+  let w := dWitness g;
+  let get := optGet DPlan w;
+  let E := Eq DPlan (dPlanFor g) p;
+  let X := Eq (Option DPlan) o (some DPlan p);
+  let Y := Eq (Option DPlan) o (none DPlan);
+  let Z := Eq DPlan w p;
+  let W := DWinner g p;
+  let R := DReserve g p;
+  have ok : Iff X W := d_solve_iff g p;
+  have bad : Iff Y (DImpossible g) := d_solve_none g;
+  iff_intro E (DChosen g p)
+    (fun (e : E) => d_opt_get_cases DPlan w p o e (DChosen g p)
+      (fun (x : X) => @or_inl W R (mp X W ok x))
+      (fun (t : And Y Z) => @or_inr W R (@and_intro (DImpossible g) Z
+        (mp Y (DImpossible g) bad (@and_left Y Z t)) (@and_right Y Z t))))
+    (fun (a : DChosen g p) => a E
+      (fun (v : W) => @eq_congr (Option DPlan) DPlan o (some DPlan p) get (mpr X W ok v))
+      (fun (r : R) => r E (fun (i : DImpossible g) (z : Z) =>
+        @eq_trans DPlan (get o) w p
+          (@eq_congr (Option DPlan) DPlan o (none DPlan) get (mpr Y (DImpossible g) bad i)) z)))
+
+# This guarantee also holds of the reserve. The comparison is then
+# vacuous, but validity is not: it needs the constructive witness proof.
+def DBest (g : DGraph) (p : DPlan) : Prop :=
+  forall (q : DPlan), DAdmissible g q -> DNoWorse (dMeasurements p) (dMeasurements q)
+
+theorem d_chosen_best (g : DGraph) (p : DPlan) (h : DChosen g p) : DBest g p :=
+  h (DBest g p)
+    (fun (w : DWinner g p) => @and_right (DAdmissible g p) (DBest g p)
+      (@and_left (DOptimal g p) (DFirst g p) w))
+    (fun (r : DReserve g p) (q : DPlan) (a : DAdmissible g q) =>
+      @and_left (DImpossible g) (Eq DPlan (dWitness g) p) r q a (DNoWorse (dMeasurements p) (dMeasurements q)))
+
+theorem d_chosen_valid (g : DGraph) (p : DPlan) (safe : DReadSafe g) (h : DChosen g p) : DValid g p :=
+  h (DValid g p)
+    (fun (w : DWinner g p) => @and_right (DAlternative g p) (DValid g p)
+      (@and_left (DAdmissible g p) (DBest g p) (@and_left (DOptimal g p) (DFirst g p) w)))
+    (fun (r : DReserve g p) => @and_right (DImpossible g) (Eq DPlan (dWitness g) p) r
+      (DValid g) (d_witness_valid g safe))
