@@ -1,0 +1,60 @@
+import DiagramBankFloor
+import DiagramLeading
+
+# Truncate both prices, rather than comparing a short list with a full
+# price (where a missing coordinate alone could win the comparison).
+def dlxTake : Nat -> DText -> DText :=
+  natRec (fun (n : Nat) => DText -> DText) (fun (l : DText) => dEmpty)
+    (fun (n : Nat) (tail : DText -> DText) => lrec Nat (fun (xs : DText) => DText) dEmpty
+      (fun (x : Nat) (xs skip : DText) => dPut x (tail xs)))
+
+theorem dlx_take : forall (n : Nat) (xs ys : DText), DNoWorse xs ys -> DNoWorse (dlxTake n xs) (dlxTake n ys) :=
+  let R := fun (n : Nat) (xs ys : DText) => DNoWorse xs ys -> DNoWorse (dlxTake n xs) (dlxTake n ys);
+  let H := fun (n : Nat) => forall (xs ys : DText), R n xs ys;
+  natInd H (fun (xs ys : DText) (h : DNoWorse xs ys) => truth)
+    (fun (n : Nat) (ih : H n) => dlx_cases (fun (xs : DText) => forall (ys : DText), R (succ n) xs ys)
+      (fun (ys : DText) (h : Truth) => truth)
+      (fun (x : Nat) (xs : DText) => dlx_cases (R (succ n) (dPut x xs))
+        (fun (bad : Falsity) => bad)
+        (fun (y : Nat) (ys : DText) (head : dlxHead x y (DNoWorse xs ys)) =>
+          let T := DNoWorse (dlxTake n xs) (dlxTake n ys);
+          head (dlxHead x y T) (fun (le : Le x y) (hit : Eq Nat x y -> DNoWorse xs ys) =>
+            @and_intro (Le x y) (Eq Nat x y -> T) le (fun (e : Eq Nat x y) => ih xs ys (hit e))))))
+
+def DPrefixBound (g : DGraph) (n : Nat) (cost : DText) : Prop :=
+  forall (q : DPlan), DLegible g q -> DNoWorse cost (dlxTake n (dObjective g q))
+def DPrefixOptimal (g : DGraph) (p : DPlan) (n : Nat) : Prop :=
+  And (DLegible g p) (DPrefixBound g n (dlxTake n (dObjective g p)))
+
+theorem d_prefix_back (g : DGraph) (n : Nat) (p q : DPlan) (win : DPrefixOptimal g p n)
+    (legal : DLegible g q) (better : DNoWorse (dObjective g q) (dObjective g p)) :
+    Eq DText (dlxTake n (dObjective g q)) (dlxTake n (dObjective g p)) :=
+  let v := dlxTake n (dObjective g p);
+  let w := dlxTake n (dObjective g q);
+  dlx_antisymm w v (dlx_take n (dObjective g q) (dObjective g p) better)
+    (@and_right (DLegible g p) (DPrefixBound g n v) win q legal)
+
+def dBankSix : DText := dPut one (dPut one (dPut two (dPut zero (dPut four (dPut one dEmpty)))))
+theorem d_bank_six (g : DGraph) (family : DBankFamily g) (floors : DComponentFloor g one one two zero one zero) :
+    DPrefixBound g six dBankSix :=
+  fun (q : DPlan) (ok : DLegible g q) =>
+    let against := dAgainst g q;
+    let runs := dldRuns q;
+    let ink := dSharedUnits q;
+    let cross := dldCrossings q;
+    let turns := dqsSum DWire dqsTurns (dWires q);
+    let short := dShort g q;
+    have h : And (Le one against) (And (Le one runs) (And (Le two ink)
+      (And (Le zero cross) (And (Le one short) (Le zero (dUnpadded q)))))) := floors q ok;
+    let tail := dlxHead four turns (dlxHead one short Truth);
+    let next := dlxHead zero cross tail;
+    let rest := dlxHead one runs (dlxHead two ink next);
+    @and_intro (Le one against) (Eq Nat one against -> rest) (and_left h)
+      (fun (f : Eq Nat one against) => @dld_step (dlxHead two ink next) one runs (and_left (and_right h))
+        (@and_intro (Le two ink) (Eq Nat two ink -> next) (and_left (and_right (and_right h)))
+          (fun (k : Eq Nat two ink) =>
+            let paid := d_bank_turn_floor g family q ok (le_of_eq against one (@eq_symm Nat one against f))
+              (le_of_eq ink two (@eq_symm Nat two ink k));
+            let space := and_left (and_right (and_right (and_right (and_right h))));
+            @dld_step tail zero cross (le_zero cross)
+              (@dld_step (dlxHead one short Truth) four turns paid (dld_step one short space truth)))))
