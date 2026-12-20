@@ -1,0 +1,173 @@
+# ret_det for the reset port (copied proof from X64GuestLow, prefixed rd_,
+# because X64GuestLow's import closure cannot be combined with X64ResetWords).
+# PROVED: rd_ret_det (identical to Lean ret_det), wrapped_at, reset_wrapped, survivor (Surv = the six
+#   registers [5,8,9,10,11,12] below 2^64).
+# Lean first j = (root j+4)*512 is rfirst, stack j = (root j+6)*4096+16384-176-24
+# is rstack, 1024 is n1024 = pow2 10, 11283 is add (mul c11 n1024) c19.
+# Call/Result/StackCall/StackResult are RangeCall/RangeResult at those values
+# (field for field the Lean structures; outside j a is Out (val a) (stack-48) stack).
+# KBootPagesExact must precede the X64ScrubCode chain (the other order fails to parse).
+import KBootPagesExact
+import X64ResetWords
+theorem rd_ox_inj {i j : XI} (e : Eq OXI (oxsome i) (oxsome j)) : Eq XI i j := @eq_congr OXI XI (oxsome i) (oxsome j) (oxget xret) e
+theorem rd_ret_stuck {P : XL} {pc : Int} {t : XSt} {i : XI} {pc1 : Int}
+    (stop : Eq OXI (fetchX P pc) (oxsome xret)) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) : Falsity :=
+  @oinone_ne pc1 (@rd_ox_inj i xret (@eq_trans OXI (oxsome i) (fetchX P pc) (oxsome xret) (@eq_symm OXI (fetchX P pc) (oxsome i) hf) stop)
+    (fun (j : XI) => Eq OI (next j pc t) (oisome pc1)) hn)
+
+# Inversion of XSteps (pairing the inversion with the relation itself).
+def rd_XIL : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) =>
+  And (Eq Int a b) (And (Eq XSt x z) (Eq Nat m zero))
+def rd_XIB : XL -> Int -> XSt -> Int -> XSt -> Nat -> XI -> Int -> Nat -> Prop :=
+  fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) (i : XI) (pc1 : Int) (k : Nat) =>
+  And (Eq OXI (fetchX P a) (oxsome i)) (And (Eq OI (next i a x) (oisome pc1)) (And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat m (succ k))))
+def rd_XIR : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) =>
+  Ex XI (fun (i : XI) => Ex Int (fun (pc1 : Int) => Ex Nat (fun (k : Nat) => rd_XIB P a x b z m i pc1 k)))
+def rd_XInvS : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) => Or (rd_XIL P a x b z m) (rd_XIR P a x b z m)
+def rd_XPair : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) => And (XSteps P a x b z m) (rd_XInvS P a x b z m)
+theorem rd_xinv_left (P : XL) (pc : Int) (t : XSt) : rd_XInvS P pc t pc t zero :=
+  fun (R : Prop) (l : rd_XIL P pc t pc t zero -> R) (r : rd_XIR P pc t pc t zero -> R) =>
+    l (fun (R3 : Prop) (k3 : Eq Int pc pc -> And (Eq XSt t t) (Eq Nat zero zero) -> R3) => k3 (eq_refl pc)
+      (fun (R4 : Prop) (k4 : Eq XSt t t -> Eq Nat zero zero -> R4) => k4 (eq_refl t) (eq_refl zero)))
+theorem rd_xinv_right {P : XL} {a b : Int} {x z : XSt} {i : XI} {pc1 : Int} {k : Nat}
+    (hf : Eq OXI (fetchX P a) (oxsome i)) (hn : Eq OI (next i a x) (oisome pc1)) (tl : XSteps P pc1 (xexec1 i x) b z k) : rd_XInvS P a x b z (succ k) :=
+  fun (R : Prop) (l : rd_XIL P a x b z (succ k) -> R) (r : rd_XIR P a x b z (succ k) -> R) =>
+    r (fun (R5 : Prop) (k5 : forall (i2 : XI), Ex Int (fun (q1 : Int) => Ex Nat (fun (kk : Nat) => rd_XIB P a x b z (succ k) i2 q1 kk)) -> R5) => k5 i
+      (fun (R6 : Prop) (k6 : forall (q1 : Int), Ex Nat (fun (kk : Nat) => rd_XIB P a x b z (succ k) i q1 kk) -> R6) => k6 pc1
+        (fun (R7 : Prop) (k7 : forall (kk : Nat), rd_XIB P a x b z (succ k) i pc1 kk -> R7) => k7 k
+          (fun (R8 : Prop) (k8 : Eq OXI (fetchX P a) (oxsome i) -> And (Eq OI (next i a x) (oisome pc1)) (And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat (succ k) (succ k))) -> R8) => k8 hf
+            (fun (R9 : Prop) (k9 : Eq OI (next i a x) (oisome pc1) -> And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat (succ k) (succ k)) -> R9) => k9 hn
+              (fun (R10 : Prop) (k10 : XSteps P pc1 (xexec1 i x) b z k -> Eq Nat (succ k) (succ k) -> R10) => k10 tl (eq_refl (succ k))))))))
+theorem rd_xpair_closed (P : XL) : XClosed P (rd_XPair P) :=
+  fun (Q : Prop) (kq : XRefl (rd_XPair P) -> XStepC P (rd_XPair P) -> Q) => kq
+    (fun (pc : Int) (t : XSt) (R : Prop) (k : XSteps P pc t pc t zero -> rd_XInvS P pc t pc t zero -> R) => k (xs_refl P pc t) (rd_xinv_left P pc t))
+    (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : rd_XPair P pc1 (xexec1 i t) pc2 t2 n)
+         (R : Prop) (k : XSteps P pc t pc2 t2 (succ n) -> rd_XInvS P pc t pc2 t2 (succ n) -> R) =>
+      ih R (fun (tl : XSteps P pc1 (xexec1 i t) pc2 t2 n) (iv : rd_XInvS P pc1 (xexec1 i t) pc2 t2 n) =>
+        k (@xs_step P pc t i pc1 pc2 t2 n hf hn tl) (@rd_xinv_right P pc pc2 t t2 i pc1 n hf hn tl)))
+theorem rd_xs_inv {P : XL} {a b : Int} {x z : XSt} {m : Nat} (h : XSteps P a x b z m) : rd_XInvS P a x b z m :=
+  h (rd_XPair P) (rd_xpair_closed P) (rd_XInvS P a x b z m) (fun (s1 : XSteps P a x b z m) (iv : rd_XInvS P a x b z m) => iv)
+theorem rd_xinv_elim {P : XL} {a b : Int} {x z : XSt} {m : Nat} (G : Prop) (iv : rd_XInvS P a x b z m)
+    (l : Eq Int a b -> Eq XSt x z -> Eq Nat m zero -> G)
+    (r : forall (i : XI) (pc1 : Int) (k : Nat), Eq OXI (fetchX P a) (oxsome i) -> Eq OI (next i a x) (oisome pc1) -> XSteps P pc1 (xexec1 i x) b z k -> Eq Nat m (succ k) -> G) : G :=
+  iv G (fun (la : rd_XIL P a x b z m) => la G (fun (e1 : Eq Int a b) (rest : And (Eq XSt x z) (Eq Nat m zero)) => rest G (fun (e2 : Eq XSt x z) (e3 : Eq Nat m zero) => l e1 e2 e3)))
+    (fun (ex : rd_XIR P a x b z m) => ex G (fun (i : XI) (ex2 : Ex Int (fun (pc1 : Int) => Ex Nat (fun (k : Nat) => rd_XIB P a x b z m i pc1 k))) =>
+      ex2 G (fun (pc1 : Int) (ex3 : Ex Nat (fun (k : Nat) => rd_XIB P a x b z m i pc1 k)) =>
+        ex3 G (fun (k : Nat) (a4 : rd_XIB P a x b z m i pc1 k) =>
+          a4 G (fun (hf : Eq OXI (fetchX P a) (oxsome i)) (r2 : And (Eq OI (next i a x) (oisome pc1)) (And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat m (succ k)))) =>
+            r2 G (fun (hn : Eq OI (next i a x) (oisome pc1)) (r3 : And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat m (succ k))) =>
+              r3 G (fun (tl : XSteps P pc1 (xexec1 i x) b z k) (em : Eq Nat m (succ k)) => r i pc1 k hf hn tl em)))))))
+
+# **rd_ret_det (identical).** Two machine runs from the same state to a RET site agree.
+def rd_RetD : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (y : XSt) (n : Nat) =>
+  Eq OXI (fetchX P b) (oxsome xret) -> forall (z : XSt) (m : Nat), XSteps P a x b z m -> And (Eq XSt y z) (Eq Nat n m)
+theorem rd_and2 {A B : Prop} (a : A) (b : B) : And A B := fun (R : Prop) (k : A -> B -> R) => k a b
+theorem rd_retd_closed (P : XL) : XClosed P (rd_RetD P) :=
+  fun (Q : Prop) (kq : XRefl (rd_RetD P) -> XStepC P (rd_RetD P) -> Q) => kq
+    (fun (pc : Int) (t : XSt) (stop : Eq OXI (fetchX P pc) (oxsome xret)) (z : XSt) (m : Nat) (g : XSteps P pc t pc z m) =>
+      @rd_xinv_elim P pc pc t z m (And (Eq XSt t z) (Eq Nat zero m)) (@rd_xs_inv P pc pc t z m g)
+        (fun (e1 : Eq Int pc pc) (e2 : Eq XSt t z) (e3 : Eq Nat m zero) => @rd_and2 (Eq XSt t z) (Eq Nat zero m) e2 (@eq_symm Nat m zero e3))
+        (fun (i : XI) (pc1 : Int) (k : Nat) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (tl : XSteps P pc1 (xexec1 i t) pc z k) (em : Eq Nat m (succ k)) =>
+          @rd_ret_stuck P pc t i pc1 stop hf hn (And (Eq XSt t z) (Eq Nat zero m))))
+    (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : rd_RetD P pc1 (xexec1 i t) pc2 t2 n)
+         (stop : Eq OXI (fetchX P pc2) (oxsome xret)) (z : XSt) (m : Nat) (g : XSteps P pc t pc2 z m) =>
+      @rd_xinv_elim P pc pc2 t z m (And (Eq XSt t2 z) (Eq Nat (succ n) m)) (@rd_xs_inv P pc pc2 t z m g)
+        (fun (e1 : Eq Int pc pc2) (e2 : Eq XSt t z) (e3 : Eq Nat m zero) =>
+          @rd_ret_stuck P pc t i pc1 (@eq_symm Int pc pc2 e1 (fun (q : Int) => Eq OXI (fetchX P q) (oxsome xret)) stop) hf hn (And (Eq XSt t2 z) (Eq Nat (succ n) m)))
+        (fun (i2 : XI) (q1 : Int) (k : Nat) (hf2 : Eq OXI (fetchX P pc) (oxsome i2)) (hn2 : Eq OI (next i2 pc t) (oisome q1)) (tl : XSteps P q1 (xexec1 i2 t) pc2 z k) (em : Eq Nat m (succ k)) =>
+          ih stop z k
+            (@oisome_inj q1 pc1 (@eq_trans OI (oisome q1) (next i pc t) (oisome pc1)
+                (@eq_symm OI (next i pc t) (oisome q1) (@rd_ox_inj i2 i (@eq_trans OXI (oxsome i2) (fetchX P pc) (oxsome i) (@eq_symm OXI (fetchX P pc) (oxsome i2) hf2) hf) (fun (j : XI) => Eq OI (next j pc t) (oisome q1)) hn2)) hn)
+              (fun (q : Int) => XSteps P q (xexec1 i t) pc2 z k)
+              (@rd_ox_inj i2 i (@eq_trans OXI (oxsome i2) (fetchX P pc) (oxsome i) (@eq_symm OXI (fetchX P pc) (oxsome i2) hf2) hf) (fun (j : XI) => XSteps P q1 (xexec1 j t) pc2 z k) tl))
+            (And (Eq XSt t2 z) (Eq Nat (succ n) m))
+            (fun (ey : Eq XSt t2 z) (en : Eq Nat n k) => @rd_and2 (Eq XSt t2 z) (Eq Nat (succ n) m) ey
+              (@eq_trans Nat (succ n) (succ k) m (@eq_congr Nat Nat n k succ en) (@eq_symm Nat m (succ k) em)))))
+theorem rd_ret_det {P : XL} {a b : Int} {x y z : XSt} {n m : Nat}
+    (stop : Eq OXI (fetchX P b) (oxsome xret)) (h : XSteps P a x b y n) (g : XSteps P a x b z m) : And (Eq XSt y z) (Eq Nat n m) :=
+  h (rd_RetD P) (rd_retd_closed P) stop z m g
+
+# Values: first a/b = 263*512, 273*512; stack a/b = 265*4096+16184, 275*4096+16184
+# (16384-176-24 = 16184; a+16384 >= 200 so Lean's truncated subtraction is exact).
+def N1024 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))
+def rwN8 : N := (n0 (n0 (n0 (n1 nz))))
+def N48 : N := (n0 (n0 (n0 (n0 (n1 (n1 nz))))))
+def n1024 : Nat := val N1024
+def rwF : Tenant -> N := tenantRec (fun (t : Tenant) => N) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def rwT : Tenant -> N := tenantRec (fun (t : Tenant) => N) (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))))) (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def rfirst : Tenant -> Nat := fun (j : Tenant) => val (rwF j)
+def rstack : Tenant -> Nat := fun (j : Tenant) => val (nadd (rwT j) N48)
+def RCallJ : Tenant -> XSt -> Prop := fun (j : Tenant) (x : XSt) => RangeCall (rstack j) (rfirst j) n1024 x
+def RResultJ : Tenant -> XSt -> XSt -> Prop := fun (j : Tenant) (x y : XSt) => RangeResult (rstack j) (rfirst j) n1024 x y
+def StackCall : Nat -> Tenant -> XSt -> Prop := fun (top : Nat) (j : Tenant) (x : XSt) => RangeCall top (rfirst j) n1024 x
+def StackResult : Nat -> Tenant -> XSt -> XSt -> Prop := fun (top : Nat) (j : Tenant) (x y : XSt) => RangeResult top (rfirst j) n1024 x y
+def WrapAt : Nat -> Tenant -> XSt -> XSt -> Prop := fun (top : Nat) (j : Tenant) (x y : XSt) =>
+  And (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (StackResult top j x y))
+
+# Binary comparison: xle decides Le on values.
+theorem rw_ble (a b : N) (h : Holds (xle a b)) : Le (val a) (val b) := @eq_subst Bit (xle a b) (leb (val a) (val b)) Holds (xle_val a b) h
+theorem rw_gfit (F : N) (h : Holds (xle (nadd (nadd F N1024) (n1 nz)) (pow2N kn21))) : Lt (add (val F) n1024) (pow2 u64) :=
+  le_trans (succ (add (val F) n1024)) (pow2 kn21) (pow2 u64)
+    (@eq_subst Nat (val (pow2N kn21)) (pow2 kn21) (fun (c : Nat) => Le (succ (add (val F) n1024)) c) (rx_vp2 kn21)
+      (@eq_subst Nat (val (nadd (nadd F N1024) (n1 nz))) (succ (add (val F) n1024)) (fun (c : Nat) => Le c (val (pow2N kn21)))
+        (@eq_trans Nat (val (nadd (nadd F N1024) (n1 nz))) (succ (val (nadd F N1024))) (succ (add (val F) n1024))
+          (nadd_sound (nadd F N1024) (n1 nz)) (@eq_congr Nat Nat (val (nadd F N1024)) (add (val F) n1024) succ (nadd_sound F N1024)))
+        (rw_ble (nadd (nadd F N1024) (n1 nz)) (pow2N kn21) h)))
+    (pow2_mono kn21 u64 decide)
+def rwE8 : N -> N := fun (x : N) => n0 (n0 (n0 x))
+def rwT2 : Nat -> Nat := fun (v : Nat) => twice (twice v)
+theorem rw_m1 (v : Nat) : Eq Nat (mul (twice one) v) (twice v) :=
+  @eq_trans Nat (mul (twice one) v) (twice (mul one v)) (twice v) (mul_twice_l one v)
+    (@eq_congr Nat Nat (mul one v) v twice (@eq_trans Nat (mul one v) (mul v one) v (mul_comm one v) (mul_one v)))
+theorem rw_m2 (v : Nat) : Eq Nat (mul (rwT2 one) v) (rwT2 v) :=
+  @eq_trans Nat (mul (rwT2 one) v) (twice (mul (twice one) v)) (rwT2 v) (mul_twice_l (twice one) v) (@eq_congr Nat Nat (mul (twice one) v) (twice v) twice (rw_m1 v))
+theorem rw_e8 (v : Nat) : Eq Nat (twice (rwT2 v)) (mul u8 v) :=
+  @eq_symm Nat (mul (twice (rwT2 one)) v) (twice (rwT2 v))
+    (@eq_trans Nat (mul (twice (rwT2 one)) v) (twice (mul (rwT2 one) v)) (twice (rwT2 v)) (mul_twice_l (rwT2 one) v) (@eq_congr Nat Nat (mul (rwT2 one) v) (rwT2 v) twice (rw_m2 v)))
+theorem rw_gaw (F T : N) (h : Holds (xle (rwE8 (nadd F N1024)) T)) : Le (aV (add (val F) n1024)) (natSub (val (nadd T N48)) d6) :=
+  @eq_subst Nat (val T) (natSub (val (nadd T N48)) d6) (fun (c : Nat) => Le (aV (add (val F) n1024)) c)
+    (@eq_symm Nat (natSub (val (nadd T N48)) d6) (val T)
+      (@eq_trans Nat (natSub (val (nadd T N48)) d6) (natSub (add (val T) d6) d6) (val T)
+        (@eq_congr Nat Nat (val (nadd T N48)) (add (val T) d6) (fun (c : Nat) => natSub c d6) (nadd_sound T N48)) (add_sub_cancel (val T) d6)))
+    (@eq_subst Nat (val (rwE8 (nadd F N1024))) (aV (add (val F) n1024)) (fun (c : Nat) => Le c (val T))
+      (@eq_trans Nat (val (rwE8 (nadd F N1024))) (mul u8 (val (nadd F N1024))) (aV (add (val F) n1024))
+        (rw_e8 (val (nadd F N1024))) (@eq_congr Nat Nat (val (nadd F N1024)) (add (val F) n1024) (mul u8) (nadd_sound F N1024)))
+      (rw_ble (rwE8 (nadd F N1024)) T h))
+theorem rw_gbig (T : N) : Le d6 (val (nadd T N48)) :=
+  @eq_subst Nat (add (val T) d6) (val (nadd T N48)) (fun (c : Nat) => Le d6 c) (eq_symm (nadd_sound T N48)) (le_add_l (val T) d6)
+theorem t_fitb (j : Tenant) : Holds (xle (nadd (nadd (rwF j) N1024) (n1 nz)) (pow2N kn21)) :=
+  tenantInd (fun (t : Tenant) => Holds (xle (nadd (nadd (rwF t) N1024) (n1 nz)) (pow2N kn21))) decide decide j
+theorem t_fit (j : Tenant) : Lt (add (rfirst j) n1024) (pow2 u64) := rw_gfit (rwF j) (t_fitb j)
+theorem t_big (j : Tenant) : Le d6 (rstack j) := rw_gbig (rwT j)
+theorem t_awb (j : Tenant) : Holds (xle (rwE8 (nadd (rwF j) N1024)) (rwT j)) :=
+  tenantInd (fun (t : Tenant) => Holds (xle (rwE8 (nadd (rwF t) N1024)) (rwT t))) decide decide j
+theorem t_away (j : Tenant) : Le (aV (add (rfirst j) n1024)) (natSub (rstack j) d6) := rw_gaw (rwF j) (rwT j) (t_awb j)
+theorem wrapped_at (top : Nat) (j : Tenant) (x : XSt) (h : StackCall top j x) (big : Le d6 top)
+    (away : Le (aV (add (rfirst j) n1024)) (natSub top d6)) : Ex XSt (WrapAt top j x) :=
+  range_at top (rfirst j) n1024 x h big (t_fit j) (@or_inl (Le (aV (add (rfirst j) n1024)) (natSub top d6)) (Le top (aV (rfirst j))) away)
+theorem reset_wrapped (j : Tenant) (x : XSt) (h : RCallJ j x) : Ex XSt (WrapAt (rstack j) j x) :=
+  wrapped_at (rstack j) j x h (t_big j) (t_away j)
+
+# survivor: reset clears the two loop registers, so only four need entry bounds.
+def Surv : XSt -> Prop := fun (y : XSt) => And (WLt (xr y rR5)) (And (WLt (xr y hR8)) (And (WLt (xr y hR9)) (And (WLt (xr y rR10)) (And (WLt (xr y rR11)) (WLt (xr y rR12))))))
+theorem surv_y {x v : XSt} {p n : Nat} (big : Le d6 (val (xr x RSP))) (W : RWin x) (B : LoopB scReset (tI x) p n v) (aw : Away (val (xr x RSP)) p n)
+    (s5 : WLt (xr x rR5)) (s8 : WLt (xr x hR8)) (s9 : WLt (xr x hR9)) (s12 : WLt (xr x rR12)) : Surv (yE v) :=
+  and_intro (@w_rR5 x v p n big W B aw s5) (and_intro (@w_hR8 x v p n big W B aw s8) (and_intro (@w_hR9 x v p n big W B aw s9)
+    (and_intro (@w_rR10 x v p n big W B aw) (and_intro (@w_rR11 x v p n big W B aw) (@w_rR12 x v p n big W B aw s12)))))
+theorem surv_g (x y : XSt) (p n : Nat) (h7 : Eq Nat (val (xr x rR7)) p) (h6 : Eq Nat (val (xr x rR6)) n) (D : RHits x p n) (W : RWin x)
+    (big : Le d6 (val (xr x RSP))) (fit : Lt (add p n) (pow2 u64)) (aw : Away (val (xr x RSP)) p n)
+    (path : XSteps scReset (ofNat zero) x i28 y (add (add (add six five) (lc n)) six))
+    (s5 : WLt (xr x rR5)) (s8 : WLt (xr x hR8)) (s9 : WLt (xr x hR9)) (s12 : WLt (xr x rR12)) : Surv y :=
+  reset_loop (eq_refl u64) (eq_refl W64) rx_hW n (tI x) p (f_ready x p n h7 h6 big (win_slots W))
+    (le_trans (succ n) (succ (add p n)) (pow2 u64) (le_add_l p (succ n)) fit) (f_hits x p n big (win_slots W) D)
+    (Surv y)
+    (fun (v : XSt) (B : LoopB scReset (tI x) p n v) =>
+      @eq_subst XSt (yE v) y Surv (and_left (rd_ret_det ret28 (@y_steps x v p n big W B) path)) (@surv_y x v p n big W B aw s5 s8 s9 s12))
+theorem survivor (j : Tenant) (x y : XSt) (h : RCallJ j x) (path : XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19))
+    (s5 : WLt (xr x rR5)) (s8 : WLt (xr x hR8)) (s9 : WLt (xr x hR9)) (s12 : WLt (xr x rR12)) : Surv y :=
+  @eq_subst Nat (val (xr x RSP)) (rstack j) (fun (T : Nat) => Le d6 T -> Away T (rfirst j) n1024 -> RSlots T x -> Surv y) (@rc_sp (rstack j) (rfirst j) n1024 x h)
+    (fun (big2 : Le d6 (val (xr x RSP))) (aw2 : Away (val (xr x RSP)) (rfirst j) n1024) (S2 : RSlots (val (xr x RSP)) x) =>
+      surv_g x y (rfirst j) n1024 (@rc_7 (rstack j) (rfirst j) n1024 x h) (@rc_6 (rstack j) (rfirst j) n1024 x h) (@rc_d (rstack j) (rfirst j) n1024 x h) S2 big2 (t_fit j) aw2
+        (@eq_subst Nat (add (mul c11 n1024) c19) (add (add (add six five) (lc n1024)) six) (fun (m : Nat) => XSteps scReset (ofNat zero) x i28 y m) (eq_symm (cnt_eq n1024)) path)
+        s5 s8 s9 s12)
+    (t_big j) (@or_inl (Le (aV (add (rfirst j) n1024)) (natSub (rstack j) d6)) (Le (rstack j) (aV (rfirst j))) (t_away j)) (@rc_s (rstack j) (rfirst j) n1024 x h)
