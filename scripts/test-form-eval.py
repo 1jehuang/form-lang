@@ -6,7 +6,7 @@ call-by-need machine with strict constructor fields and copying collection,
 so it can never change what --check accepts. KERNEL_DIGESTS are the outputs
 of the kernel-rewriter evaluator of commit 16858616 on the same fills; the
 machine must agree with them byte for byte and reach k=14 (16384 stores). Cases: unary and
-binary numerals, a value through imports, a binary trie fill checked against
+binary numerals, nested data and type parameters, a binary trie fill checked against
 a reference model, and failures (lambda result, unknown name, ill-typed file)
 that must exit nonzero without printing a value.
 """
@@ -37,6 +37,12 @@ def b3 : N := nadd (n1 (n1 nz)) (n1 nz)
 ILL = '''import Native
 def ev_two : Nat := succ (succ zero)
 def ev_wrong : Nat := fun (x : Nat) => x
+'''
+NESTED = '''import PList
+def ev_names : Type := List Nat
+def ev_empty : List (List Nat) := nilL (List Nat)
+def ev_some : Option ev_names := some ev_names (consL Nat one (nilL Nat))
+def ev_length : Nat := length (List Nat) (consL ev_names (nilL Nat) ev_empty)
 '''
 
 
@@ -89,6 +95,9 @@ def main(binary=ROOT / 'form'):
             (UNARY, 'ev_four', '(succ (succ (succ (succ zero))))'),
             (UNARY, 'ev_two', '(succ (succ zero))'),
             (BIN, 'b3', '(n0 (n0 (n1 nz)))'),
+            (NESTED, 'ev_empty', '(nilL (List Nat))'),
+            (NESTED, 'ev_some', '(some (List Nat) (consL Nat (succ zero) (nilL Nat)))'),
+            (NESTED, 'ev_length', '(succ zero)'),
             (fill(4), 'zev', reference_fill(4)),
             (fill(10), 'zev', reference_fill(10)),
             (fill(14), 'zev', reference_fill(14)),
@@ -109,13 +118,14 @@ def main(binary=ROOT / 'form'):
         if reference_fill(4) == reference_fill(3) or '(succ (succ zero))' == '(succ zero)':
             print('FAIL harness mutant not distinguished')
             return 1
-        bad = [(UNARY, 'ev_bad'), (UNARY, 'nosuch'), (ILL, 'ev_two')]
+        bad = [(UNARY, 'ev_bad'), (UNARY, 'nosuch'), (ILL, 'ev_two'),
+               (NESTED.replace('some ev_names', 'some (List Bit)'), 'ev_empty')]
         for src, name in bad:
             r = run(binary, tmp, src, name)
             if r.returncode == 0 or '(' in r.stdout:
                 print(f'FAIL {name}: expected failure, rc={r.returncode} out {r.stdout[:120]!r}')
                 return 1
-    print('form --eval: 6 values, 3 kernel agreements and 3 failures ok')
+    print(f'form --eval: {len(ok)} values, {len(KERNEL_DIGESTS)} kernel agreements and {len(bad)} failures ok')
     return 0
 
 

@@ -170,7 +170,9 @@ Each global's weak head normal form is computed once and cached.
 Theorems stay opaque: an iota on one fails the evaluation. Records are
 collected by a copying collector in two halves of the free kernel heap.
 Readback builds plain application nodes and reuses each shared value's
-readback. A lambda, a stuck recursor, an open term or running out of
+readback. Native type arguments can themselves be applications, as in
+`(some (List Nat) (nilL Nat))`. Only data constructors trigger iota reduction.
+A lambda, a stuck recursor, an open term or running out of
 memory or 40G steps fails without printing a value.
 
 Observed on the binary trie fill from `RamOpsBin` (2^k stores), compared
