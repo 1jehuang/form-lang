@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Only assembled Form bytes may reach .incbin. TX: Form (scripts/kserial/image.py)
-# checks KSerial.form and compares the candidate with the proved ksTxBytes.
-# RX: legacy Lean image gate (KSerialRx has no Form port yet, OPEN).
+# checks KSerialImage.form and KSerial.form and compares the candidate with
+# the proved ksTxBytes. RX: scripts/krx/image.py, the same on KSerialRx.form.
 set -euo pipefail
 case "$#:${2-}" in
     2:tx) src=scripts/kserial ;;
-    2:rx) src=scripts/krx; module=FormLang.Sys.KSerialRx ;;
+    2:rx) src=scripts/krx ;;
     *) echo "usage: $0 BUILD_DIRECTORY tx|rx" >&2; exit 2 ;;
 esac
 dir=$(cd -- "$1" && pwd -P)
@@ -28,10 +28,5 @@ if ! LC_ALL=C readelf -Wr "$work/$2.o" | grep -Fx 'There are no relocations in t
     exit 1
 fi
 objcopy -O binary -j .text "$work/$2.o" "$work/$2.bin"
-if [[ $2 == tx ]]; then
-    python3 -B scripts/kserial/image.py "$work/$2.bin"
-else
-    lake build "$module" >"$work/build.log" 2>&1 || { tail -100 "$work/build.log" >&2; exit 1; }
-    lake env lean --run "$src/Test.lean" "$work/$2.bin"
-fi
+python3 -B "$src/image.py" "$work/$2.bin"
 ln -T -- "$work/$2.bin" "$out"
