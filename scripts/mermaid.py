@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FORM = ROOT / 'form'
-MODULES = ('Native', 'TsoModel', 'BinNat', 'NatDivMod', 'NatLin', 'PList',
+MODULES = ('Native', 'TsoBase', 'BinNat', 'NatDivMod', 'NatLin', 'PList',
            'MermaidText', 'MermaidId', 'MermaidGraph', 'Mermaid', 'MermaidProof')
 SHAPES = {'box': 'mdBox', 'round': 'mdRound', 'diamond': 'mdDiamond'}
 DIRECTIONS = {'LR': 'mdLR', 'RL': 'mdRL', 'TB': 'mdTB', 'BT': 'mdBT', 'TD': 'mdTB'}
