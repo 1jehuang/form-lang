@@ -1,0 +1,306 @@
+import NatExec
+import NatLin
+import TenancyOps
+
+# Port of FormLang/Sys/Syscall.lean (legacy Lean, frozen) to Form: a syscall
+# dispatcher that refines TenancyOps' fenced step (Lean Tenancy.Spec.step
+# own P true u). Calling convention: r0 opcode (0 ld, 1 st, else call), r1
+# address/index, r2 value, r3/r4 caller's region base/limit, result in r16.
+# Ownership is checked in the code by (base - a) + (a + 1 - limit) = 0.
+# Lean `[DecidableEq Tn]` is the decider te with sound and trefl (as in
+# TenancyOps). Lean `c.get .flush` is cFlush c. Lean exec 20 + exec_sound is
+# replaced by the explicit Eval derivation of each of the six paths.
+# PROVED: sc_chk_iff (Lean chk_iff), sc_dispatch_code (dispatch_code),
+# sc_refines (dispatch_refines), sc_isa (dispatch_isa). No OPEN items.
+
+def sc16 : Nat := add (add (add four four) four) four
+def sc17 : Nat := succ sc16
+def sc18 : Nat := succ sc17
+def sc19 : Nat := succ sc18
+def sc20 : Nat := succ sc19
+def sc21 : Nat := succ sc20
+def sc22 : Nat := succ sc21
+def sc23 : Nat := succ sc22
+def sc24 : Nat := succ sc23
+def sc25 : Nat := succ sc24
+def sc26 : Nat := succ sc25
+def sc27 : Nat := succ sc26
+def sc28 : Nat := succ sc27
+def sc29 : Nat := succ sc28
+def sc30 : Nat := succ sc29
+def sc31 : Nat := succ sc30
+def sc32 : Nat := succ sc31
+def sc33 : Nat := succ sc32
+def sc34 : Nat := succ sc33
+def sc35 : Nat := succ sc34
+def sc36 : Nat := succ sc35
+def scRES : Nat := sc16
+
+# Lean chkCode d0 d1 d2 d3 d4 h.
+def scChkH : Nat -> Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (d0 d1 d2 d3 d4 : Nat) (h : Stmt) =>
+  sseq (sseq (sseq (sseq h (sbasic (li d1 one))) (sbasic (iadd d2 one d1))) (sbasic (isub d3 d2 four))) (sbasic (iadd d4 d0 d3))
+def scChk : Nat -> Nat -> Nat -> Nat -> Nat -> Stmt := fun (d0 d1 d2 d3 d4 : Nat) => scChkH d0 d1 d2 d3 d4 (sbasic (isub d0 three one))
+
+def scPre : Stmt := sseq (sbasic (li sc16 zero)) (sbasic (li sc17 zero))
+def scChkA : Stmt := scChk sc18 sc19 sc20 sc21 sc22
+def scLdA : Stmt := sseq (sbasic (ld sc23 one)) (sbasic (iadd sc16 sc23 sc17))
+def scA : Stmt := sseq scChkA (sifz sc22 scLdA (sasm inil))
+def scOp : Stmt := sseq (sbasic (li sc24 one)) (sbasic (isub sc25 zero sc24))
+def scChkS : Stmt := scChk sc26 sc27 sc28 sc29 sc30
+def scStB : Stmt := sbasic (st one two)
+def scBS : Stmt := sseq scChkS (sifz sc30 scStB (sasm inil))
+def scChkC : Stmt := scChkH sc31 sc32 sc33 sc34 sc35 (sseq (sbasic fence) (sbasic (isub sc31 three one)))
+def scLdC : Stmt := sseq (sbasic (ld sc36 one)) (sbasic (iadd sc16 sc36 sc17))
+def scBC : Stmt := sseq scChkC (sifz sc35 scLdC (sasm inil))
+def scB : Stmt := sseq scOp (sifz sc25 scBS scBC)
+
+# Lean dispatchCode, written out as in the Lean source.
+def scDispatchCode : Stmt :=
+  sseq (sseq (sbasic (li sc16 zero)) (sbasic (li sc17 zero)))
+    (sifz zero
+      (sseq (scChk sc18 sc19 sc20 sc21 sc22)
+        (sifz sc22 (sseq (sbasic (ld sc23 one)) (sbasic (iadd sc16 sc23 sc17))) (sasm inil)))
+      (sseq (sseq (sbasic (li sc24 one)) (sbasic (isub sc25 zero sc24)))
+        (sifz sc25
+          (sseq (scChk sc26 sc27 sc28 sc29 sc30) (sifz sc30 scStB (sasm inil)))
+          (sseq (scChkH sc31 sc32 sc33 sc34 sc35 (sseq (sbasic fence) (sbasic (isub sc31 three one))))
+            (sifz sc35 (sseq (sbasic (ld sc36 one)) (sbasic (iadd sc16 sc36 sc17))) (sasm inil))))))
+def scDispatch : Stmt := scDispatchCode
+theorem sc_dispatch_code : Eq Stmt scDispatch scDispatchCode := eq_refl scDispatchCode
+theorem sc_dispatch_split : Eq Stmt scDispatch (sseq scPre (sifz zero scA scB)) := eq_refl scDispatchCode
+
+# Opcode encoding.
+def scOpCode : TsOp -> Nat := tsOpRec (fun (o : TsOp) => Nat) (fun (a : Nat) => zero) (fun (a v : Nat) => one) (fun (i : Nat) => two)
+def scOpAddr : TsOp -> Nat := tsOpRec (fun (o : TsOp) => Nat) (fun (a : Nat) => a) (fun (a v : Nat) => a) (fun (i : Nat) => i)
+def scOpVal : TsOp -> Nat := tsOpRec (fun (o : TsOp) => Nat) (fun (a : Nat) => zero) (fun (a v : Nat) => v) (fun (i : Nat) => zero)
+def scFlushOf : TsOp -> Nat := tsOpRec (fun (o : TsOp) => Nat) (fun (a : Nat) => zero) (fun (a v : Nat) => zero) (fun (i : Nat) => one)
+
+# Lean chk_iff.
+def ScBounds : Nat -> Nat -> Nat -> Prop := fun (b a l : Nat) => And (Le b a) (Lt a l)
+def scChkV : Nat -> Nat -> Nat -> Nat := fun (b a l : Nat) => add (natSub b a) (natSub (add a one) l)
+theorem sc_add_eq_zero (u : Nat) : forall (v : Nat), Eq Nat (add u v) zero -> And (Eq Nat u zero) (Eq Nat v zero) :=
+  natInd (fun (v : Nat) => Eq Nat (add u v) zero -> And (Eq Nat u zero) (Eq Nat v zero))
+    (fun (h : Eq Nat u zero) => @and_intro (Eq Nat u zero) (Eq Nat zero zero) h (eq_refl zero))
+    (fun (v : Nat) (ih : Eq Nat (add u v) zero -> And (Eq Nat u zero) (Eq Nat v zero)) (h : Eq Nat (succ (add u v)) zero) =>
+      succ_ne_zero (add u v) (And (Eq Nat u zero) (Eq Nat (succ v) zero)) h)
+theorem sc_sz_le (a b : Nat) (h : Eq Nat (natSub a b) zero) : Le a b :=
+  rw_le a (add (natSub a b) b) a b (eq_refl a)
+    (@eq_trans Nat (add (natSub a b) b) (add zero b) b (@eq_congr Nat Nat (natSub a b) zero (fun (z : Nat) => add z b) h) (zero_add b))
+    (le_sub_add a b)
+theorem sc_chk_zero (b a l : Nat) (h : ScBounds b a l) : Eq Nat (scChkV b a l) zero :=
+  @eq_subst Nat zero (natSub (add a one) l) (fun (z : Nat) => Eq Nat (add (natSub b a) z) zero)
+    (@eq_symm Nat (natSub (add a one) l) zero (sub_eq_zero l (succ a) (@and_right (Le b a) (Lt a l) h)))
+    (@eq_subst Nat zero (natSub b a) (fun (z : Nat) => Eq Nat (add z zero) zero)
+      (@eq_symm Nat (natSub b a) zero (sub_eq_zero a b (@and_left (Le b a) (Lt a l) h))) (eq_refl zero))
+theorem sc_chk_bounds (b a l : Nat) (h : Eq Nat (scChkV b a l) zero) : ScBounds b a l :=
+  sc_add_eq_zero (natSub b a) (natSub (add a one) l) h (ScBounds b a l)
+    (fun (x : Eq Nat (natSub b a) zero) (y : Eq Nat (natSub (add a one) l) zero) =>
+      @and_intro (Le b a) (Lt a l) (sc_sz_le b a x) (sc_sz_le (succ a) l y))
+theorem sc_chk_iff (b a l : Nat) : Iff (Eq Nat (scChkV b a l) zero) (ScBounds b a l) :=
+  @and_intro (Eq Nat (scChkV b a l) zero -> ScBounds b a l) (ScBounds b a l -> Eq Nat (scChkV b a l) zero) (sc_chk_bounds b a l) (sc_chk_zero b a l)
+
+# The refinement statement.
+def ScPostR : forall (Tn : Type), MSt -> Cost -> TsR Tn -> Nat -> Prop := fun (Tn : Type) (st2 : MSt) (c : Cost) (r : TsR Tn) (f : Nat) =>
+  And (Eq Heap (smem st2) (tsMem Tn (fst (TsS Tn) PNN r))) (And (Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (Eq Nat (cFlush c) f))
+def ScGoal : forall (Tn : Type), (MSt -> MSt -> Cost -> Prop) -> MSt -> TsR Tn -> Nat -> Prop := fun (Tn : Type) (R : MSt -> MSt -> Cost -> Prop) (st : MSt) (r : TsR Tn) (f : Nat) =>
+  Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (R st st2 c) (ScPostR Tn st2 c r f)))
+def ScHyp : forall (Tn : Type), (Nat -> Tn) -> Tn -> TsOp -> TsS Tn -> MSt -> Prop := fun (Tn : Type) (own : Nat -> Tn) (u : Tn) (o : TsOp) (s : TsS Tn) (st : MSt) =>
+  And (forall (a : Nat), Iff (Eq Tn (own a) u) (ScBounds (sregs st three) a (sregs st four)))
+    (And (Eq Nat (sregs st zero) (scOpCode o)) (And (Eq Nat (sregs st one) (scOpAddr o)) (And (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (tsMem Tn s)))))
+
+theorem sc_pack (st2 : MSt) (c : Cost) (Tn : Type) (st : MSt) (r : TsR Tn) (f : Nat) (e : Eval scDispatch st st2 c) (q : ScPostR Tn st2 c r f) :
+    ScGoal Tn (Eval scDispatch) st r f :=
+  @ex_intro MSt (fun (st3 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval scDispatch st st3 c2) (ScPostR Tn st3 c2 r f))) st2
+    (@ex_intro Cost (fun (c2 : Cost) => And (Eval scDispatch st st2 c2) (ScPostR Tn st2 c2 r f)) c (@and_intro (Eval scDispatch st st2 c) (ScPostR Tn st2 c r f) e q))
+theorem sc_post (Tn : Type) (st2 : MSt) (c : Cost) (r : TsR Tn) (f : Nat)
+    (m : Eq Heap (smem st2) (tsMem Tn (fst (TsS Tn) PNN r))) (x : Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (k : Eq Nat (cFlush c) f) : ScPostR Tn st2 c r f :=
+  @and_intro (Eq Heap (smem st2) (tsMem Tn (fst (TsS Tn) PNN r))) (And (Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (Eq Nat (cFlush c) f)) m
+    (@and_intro (Eq Nat (sregs st2 scRES) (fst Nat Nat (snd (TsS Tn) PNN r))) (Eq Nat (cFlush c) f) x k)
+
+# Eval helpers.
+theorem sc_sl {s t : Stmt} {st2 : MSt} {c : Cost} (hs : Eq Bit (Straight s) yes) (st : MSt) (h : Eval t (srun s st) st2 c) :
+    Eval (sseq s t) st st2 (costAdd (scost s) c) :=
+  @eval_seq s t st (srun s st) st2 (scost s) c (straight_eval s hs st) h
+theorem sc_tz (r : Nat) (s t : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) (hs : Eq Bit (Straight s) yes) : Eval (sifz r s t) st (srun s st) (costAdd brC (scost s)) :=
+  @eval_ifz_z r s t st (srun s st) (scost s) hz (straight_eval s hs st)
+theorem sc_tnz (r : Nat) (s : Stmt) (st : MSt) (hz : Not (Eq Nat (sregs st r) zero)) : Eval (sifz r s (sasm inil)) st st (costAdd (costAdd brC c0) brC) :=
+  @eval_ifz_nz r s (sasm inil) st st c0 hz (eval_skip st)
+
+# Reading the memory through r1 and hm.
+theorem sc_rd (Tn : Type) (s : TsS Tn) (st : MSt) (a : Nat) (h1 : Eq Nat (sregs st one) a) (hm : Eq Heap (smem st) (tsMem Tn s)) :
+    Eq Nat (smem st (sregs st one)) (tsMem Tn s a) :=
+  @eq_trans Nat (smem st (sregs st one)) (smem st a) (tsMem Tn s a) (@eq_congr Nat Nat (sregs st one) a (smem st) h1)
+    (@eq_congr Heap Nat (smem st) (tsMem Tn s) (fun (m : Heap) => m a) hm)
+theorem sc_upd (m m2 : Heap) (a a2 v v2 : Nat) (em : Eq Heap m m2) (ea : Eq Nat a a2) (ev : Eq Nat v v2) : Eq Heap (upd m a v) (upd m2 a2 v2) :=
+  @eq_subst Nat v v2 (fun (z : Nat) => Eq Heap (upd m a v) (upd m2 a2 z)) ev
+    (@eq_subst Nat a a2 (fun (z : Nat) => Eq Heap (upd m a v) (upd m2 z v)) ea
+      (@eq_subst Heap m m2 (fun (z : Heap) => Eq Heap (upd m a v) (upd z a v)) em (eq_refl (upd m a v))))
+
+# Ownership decider facts.
+theorem sc_te_yes (Tn : Type) (te : Tn -> Tn -> Bit) (trefl : forall (x : Tn), Eq Bit (te x x) yes) (x u : Tn) (e : Eq Tn x u) : Eq Bit (te x u) yes :=
+  @eq_subst Tn u x (fun (w : Tn) => Eq Bit (te w u) yes) (@eq_symm Tn x u e) (trefl u)
+theorem sc_te_no (Tn : Type) (te : Tn -> Tn -> Bit) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (x u : Tn) (ne : Eq Tn x u -> Falsity) : Eq Bit (te x u) no :=
+  ts_cases (te x u) (Eq Bit (te x u) no) (fun (e : Eq Bit (te x u) yes) => ne (sound x u e) (Eq Bit (te x u) no)) (fun (e : Eq Bit (te x u) no) => e)
+
+# Bounds on r1 from the check register (the address in r1 is `a`).
+theorem sc_own_of (Tn : Type) (own : Nat -> Tn) (u : Tn) (st : MSt) (a : Nat) (h1 : Eq Nat (sregs st one) a)
+    (hown : forall (x : Nat), Iff (Eq Tn (own x) u) (ScBounds (sregs st three) x (sregs st four)))
+    (hz : Eq Nat (scChkV (sregs st three) (sregs st one) (sregs st four)) zero) : Eq Tn (own a) u :=
+  @and_right (Eq Tn (own a) u -> ScBounds (sregs st three) a (sregs st four)) (ScBounds (sregs st three) a (sregs st four) -> Eq Tn (own a) u) (hown a)
+    (@eq_subst Nat (sregs st one) a (fun (z : Nat) => ScBounds (sregs st three) z (sregs st four)) h1 (sc_chk_bounds (sregs st three) (sregs st one) (sregs st four) hz))
+theorem sc_not_own (Tn : Type) (own : Nat -> Tn) (u : Tn) (st : MSt) (a : Nat) (h1 : Eq Nat (sregs st one) a)
+    (hown : forall (x : Nat), Iff (Eq Tn (own x) u) (ScBounds (sregs st three) x (sregs st four)))
+    (hz : Not (Eq Nat (scChkV (sregs st three) (sregs st one) (sregs st four)) zero)) : Eq Tn (own a) u -> Falsity :=
+  fun (e : Eq Tn (own a) u) => hz (sc_chk_zero (sregs st three) (sregs st one) (sregs st four)
+    (@eq_subst Nat a (sregs st one) (fun (z : Nat) => ScBounds (sregs st three) z (sregs st four)) (@eq_symm Nat (sregs st one) a h1)
+      (@and_left (Eq Tn (own a) u -> ScBounds (sregs st three) a (sregs st four)) (ScBounds (sregs st three) a (sregs st four) -> Eq Tn (own a) u) (hown a) e))) Falsity
+
+# States along the paths.
+def scS1 : MSt -> MSt := fun (st : MSt) => srun scPre st
+def scKV : MSt -> Nat := fun (st : MSt) => scChkV (sregs st three) (sregs st one) (sregs st four)
+
+# Unpacking the hypothesis and splitting on ownership.
+def ScOwnR : forall (Tn : Type), (Nat -> Tn) -> Tn -> MSt -> Prop := fun (Tn : Type) (own : Nat -> Tn) (u : Tn) (st : MSt) =>
+  forall (x : Nat), Iff (Eq Tn (own x) u) (ScBounds (sregs st three) x (sregs st four))
+theorem sc_un (Tn : Type) (own : Nat -> Tn) (u : Tn) (o : TsOp) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u o s st) (C : Prop)
+    (k : ScOwnR Tn own u st -> Eq Nat (sregs st zero) (scOpCode o) -> Eq Nat (sregs st one) (scOpAddr o) -> Eq Nat (sregs st two) (scOpVal o) -> Eq Heap (smem st) (tsMem Tn s) -> C) : C :=
+  h C (fun (hown : ScOwnR Tn own u st) (r : And (Eq Nat (sregs st zero) (scOpCode o)) (And (Eq Nat (sregs st one) (scOpAddr o)) (And (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (tsMem Tn s))))) =>
+    r C (fun (h0 : Eq Nat (sregs st zero) (scOpCode o)) (r2 : And (Eq Nat (sregs st one) (scOpAddr o)) (And (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (tsMem Tn s)))) =>
+      r2 C (fun (h1 : Eq Nat (sregs st one) (scOpAddr o)) (r3 : And (Eq Nat (sregs st two) (scOpVal o)) (Eq Heap (smem st) (tsMem Tn s))) =>
+        r3 C (fun (h2 : Eq Nat (sregs st two) (scOpVal o)) (hm : Eq Heap (smem st) (tsMem Tn s)) => k hown h0 h1 h2 hm))))
+theorem sc_case (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (st : MSt) (a : Nat) (h1 : Eq Nat (sregs st one) a) (hown : ScOwnR Tn own u st) (C : Bit -> Prop)
+    (y : Eq Nat (scKV st) zero -> C yes) (n : Not (Eq Nat (scKV st) zero) -> C no) : C (te (own a) u) :=
+  zero_or_nz (scKV st) (C (te (own a) u))
+    (fun (hz : Eq Nat (scKV st) zero) => @eq_subst Bit yes (te (own a) u) C
+      (@eq_symm Bit (te (own a) u) yes (sc_te_yes Tn te trefl (own a) u (sc_own_of Tn own u st a h1 hown hz))) (y hz))
+    (fun (hz : Not (Eq Nat (scKV st) zero)) => @eq_subst Bit no (te (own a) u) C
+      (@eq_symm Bit (te (own a) u) no (sc_te_no Tn te sound (own a) u (sc_not_own Tn own u st a h1 hown hz))) (n hz))
+
+# Eval of the dispatcher along each opcode branch, for any tail.
+def scSkC : Cost := costAdd (costAdd brC c0) brC
+def scSA : MSt -> MSt := fun (st : MSt) => srun scChkA (scS1 st)
+def scSB : MSt -> MSt := fun (st : MSt) => srun scOp (scS1 st)
+def scSS : MSt -> MSt := fun (st : MSt) => srun scChkS (scSB st)
+def scSC : MSt -> MSt := fun (st : MSt) => srun scChkC (scSB st)
+def scCA : Cost -> Cost := fun (t : Cost) => costAdd (scost scPre) (costAdd brC (costAdd (scost scChkA) t))
+def scCB : Cost -> Cost := fun (t : Cost) => costAdd (scost scPre) (costAdd (costAdd brC (costAdd (scost scOp) t)) brC)
+def scCS : Cost -> Cost := fun (t : Cost) => scCB (costAdd brC (costAdd (scost scChkS) t))
+def scCC : Cost -> Cost := fun (t : Cost) => scCB (costAdd (costAdd brC (costAdd (scost scChkC) t)) brC)
+theorem sc_evA (st st2 : MSt) (t : Cost) (h0 : Eq Nat (sregs st zero) zero) (h : Eval (sifz sc22 scLdA (sasm inil)) (scSA st) st2 t) : Eval scDispatch st st2 (scCA t) :=
+  @sc_sl scPre (sifz zero scA scB) st2 (costAdd brC (costAdd (scost scChkA) t)) (eq_refl yes) st
+    (@eval_ifz_z zero scA scB (scS1 st) st2 (costAdd (scost scChkA) t) h0
+      (@sc_sl scChkA (sifz sc22 scLdA (sasm inil)) st2 t (eq_refl yes) (scS1 st) h))
+theorem sc_evB (st st2 : MSt) (t : Cost) (hnz : Not (Eq Nat (sregs st zero) zero)) (h : Eval (sifz sc25 scBS scBC) (scSB st) st2 t) : Eval scDispatch st st2 (scCB t) :=
+  @sc_sl scPre (sifz zero scA scB) st2 (costAdd (costAdd brC (costAdd (scost scOp) t)) brC) (eq_refl yes) st
+    (@eval_ifz_nz zero scA scB (scS1 st) st2 (costAdd (scost scOp) t) hnz
+      (@sc_sl scOp (sifz sc25 scBS scBC) st2 t (eq_refl yes) (scS1 st) h))
+theorem sc_evS (st st2 : MSt) (t : Cost) (h0 : Eq Nat (sregs st zero) one) (h : Eval (sifz sc30 scStB (sasm inil)) (scSS st) st2 t) : Eval scDispatch st st2 (scCS t) :=
+  sc_evB st st2 (costAdd brC (costAdd (scost scChkS) t))
+    (fun (e : Eq Nat (sregs st zero) zero) => succ_ne_zero zero Falsity (@eq_trans Nat one (sregs st zero) zero (@eq_symm Nat (sregs st zero) one h0) e))
+    (@eval_ifz_z sc25 scBS scBC (scSB st) st2 (costAdd (scost scChkS) t)
+      (@eq_subst Nat one (sregs st zero) (fun (z : Nat) => Eq Nat (natSub z one) zero) (@eq_symm Nat (sregs st zero) one h0) (eq_refl zero))
+      (@sc_sl scChkS (sifz sc30 scStB (sasm inil)) st2 t (eq_refl yes) (scSB st) h))
+theorem sc_evC (st st2 : MSt) (t : Cost) (h0 : Eq Nat (sregs st zero) two) (h : Eval (sifz sc35 scLdC (sasm inil)) (scSC st) st2 t) : Eval scDispatch st st2 (scCC t) :=
+  sc_evB st st2 (costAdd (costAdd brC (costAdd (scost scChkC) t)) brC)
+    (fun (e : Eq Nat (sregs st zero) zero) => succ_ne_zero one Falsity (@eq_trans Nat two (sregs st zero) zero (@eq_symm Nat (sregs st zero) two h0) e))
+    (@eval_ifz_nz sc25 scBS scBC (scSB st) st2 (costAdd (scost scChkC) t)
+      (@eq_subst Nat two (sregs st zero) (fun (z : Nat) => Not (Eq Nat (natSub z one) zero)) (@eq_symm Nat (sregs st zero) two h0) (fun (e : Eq Nat one zero) => succ_ne_zero zero Falsity e))
+      (@sc_sl scChkC (sifz sc35 scLdC (sasm inil)) st2 t (eq_refl yes) (scSB st) h))
+
+# The three opcodes (both ownership outcomes each).
+theorem sc_ld (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (a : Nat) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u (tsLd a) s st) :
+    ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u (tsLd a) s) zero :=
+  sc_un Tn own u (tsLd a) s st h (ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u (tsLd a) s) zero)
+    (fun (hown : ScOwnR Tn own u st) (h0 : Eq Nat (sregs st zero) zero) (h1 : Eq Nat (sregs st one) a) (h2 : Eq Nat (sregs st two) zero) (hm : Eq Heap (smem st) (tsMem Tn s)) =>
+      sc_case Tn te own u sound trefl st a h1 hown (fun (b : Bit) => ScGoal Tn (Eval scDispatch) st (tsLdR Tn te u a b s) zero)
+        (fun (hz : Eq Nat (scKV st) zero) => sc_pack (srun scLdA (scSA st)) (scCA (costAdd brC (scost scLdA))) Tn st (tsLdR Tn te u a yes s) zero
+          (sc_evA st (srun scLdA (scSA st)) (costAdd brC (scost scLdA)) h0 (sc_tz sc22 scLdA (sasm inil) (scSA st) hz (eq_refl yes)))
+          (sc_post Tn (srun scLdA (scSA st)) (scCA (costAdd brC (scost scLdA))) (tsLdR Tn te u a yes s) zero hm (sc_rd Tn s st a h1 hm) (eq_refl zero)))
+        (fun (hz : Not (Eq Nat (scKV st) zero)) => sc_pack (scSA st) (scCA scSkC) Tn st (tsLdR Tn te u a no s) zero
+          (sc_evA st (scSA st) scSkC h0 (sc_tnz sc22 scLdA (scSA st) hz))
+          (sc_post Tn (scSA st) (scCA scSkC) (tsLdR Tn te u a no s) zero hm (eq_refl zero) (eq_refl zero))))
+theorem sc_st (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (a v : Nat) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u (tsSt a v) s st) :
+    ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u (tsSt a v) s) zero :=
+  sc_un Tn own u (tsSt a v) s st h (ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u (tsSt a v) s) zero)
+    (fun (hown : ScOwnR Tn own u st) (h0 : Eq Nat (sregs st zero) one) (h1 : Eq Nat (sregs st one) a) (h2 : Eq Nat (sregs st two) v) (hm : Eq Heap (smem st) (tsMem Tn s)) =>
+      sc_case Tn te own u sound trefl st a h1 hown (fun (b : Bit) => ScGoal Tn (Eval scDispatch) st (tsStR Tn a v b s) zero)
+        (fun (hz : Eq Nat (scKV st) zero) => sc_pack (srun scStB (scSS st)) (scCS (costAdd brC (scost scStB))) Tn st (tsStR Tn a v yes s) zero
+          (sc_evS st (srun scStB (scSS st)) (costAdd brC (scost scStB)) h0 (sc_tz sc30 scStB (sasm inil) (scSS st) hz (eq_refl yes)))
+          (sc_post Tn (srun scStB (scSS st)) (scCS (costAdd brC (scost scStB))) (tsStR Tn a v yes s) zero
+            (sc_upd (smem st) (tsMem Tn s) (sregs st one) a (sregs st two) v hm h1 h2) (eq_refl zero) (eq_refl zero)))
+        (fun (hz : Not (Eq Nat (scKV st) zero)) => sc_pack (scSS st) (scCS scSkC) Tn st (tsStR Tn a v no s) zero
+          (sc_evS st (scSS st) scSkC h0 (sc_tnz sc30 scStB (scSS st) hz))
+          (sc_post Tn (scSS st) (scCS scSkC) (tsStR Tn a v no s) zero hm (eq_refl zero) (eq_refl zero))))
+def tsCallR : forall (Tn : Type), TsS Tn -> Nat -> Bit -> TsR Tn := fun (Tn : Type) (s : TsS Tn) (i : Nat) (b : Bit) => tsTr Tn s (pick Nat b (tsMem Tn s i) zero) two
+theorem sc_call (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (a : Nat) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u (tsCall a) s st) :
+    ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u (tsCall a) s) one :=
+  sc_un Tn own u (tsCall a) s st h (ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u (tsCall a) s) one)
+    (fun (hown : ScOwnR Tn own u st) (h0 : Eq Nat (sregs st zero) two) (h1 : Eq Nat (sregs st one) a) (h2 : Eq Nat (sregs st two) zero) (hm : Eq Heap (smem st) (tsMem Tn s)) =>
+      sc_case Tn te own u sound trefl st a h1 hown (fun (b : Bit) => ScGoal Tn (Eval scDispatch) st (tsCallR Tn s a b) one)
+        (fun (hz : Eq Nat (scKV st) zero) => sc_pack (srun scLdC (scSC st)) (scCC (costAdd brC (scost scLdC))) Tn st (tsCallR Tn s a yes) one
+          (sc_evC st (srun scLdC (scSC st)) (costAdd brC (scost scLdC)) h0 (sc_tz sc35 scLdC (sasm inil) (scSC st) hz (eq_refl yes)))
+          (sc_post Tn (srun scLdC (scSC st)) (scCC (costAdd brC (scost scLdC))) (tsCallR Tn s a yes) one hm (sc_rd Tn s st a h1 hm) (eq_refl one)))
+        (fun (hz : Not (Eq Nat (scKV st) zero)) => sc_pack (scSC st) (scCC scSkC) Tn st (tsCallR Tn s a no) one
+          (sc_evC st (scSC st) scSkC h0 (sc_tnz sc35 scLdC (scSC st) hz))
+          (sc_post Tn (scSC st) (scCC scSkC) (tsCallR Tn s a no) one hm (eq_refl zero) (eq_refl one))))
+
+# Lean dispatch_refines: every op, every matching machine state.
+theorem sc_refines (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (o : TsOp) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u o s st) :
+    ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u o s) (scFlushOf o) :=
+  tsOpInd (fun (o : TsOp) => ScHyp Tn own u o s st -> ScGoal Tn (Eval scDispatch) st (tsStep Tn te own P yes u o s) (scFlushOf o))
+    (fun (a : Nat) => sc_ld Tn te own P u sound trefl a s st)
+    (fun (a v : Nat) => sc_st Tn te own P u sound trefl a v s st)
+    (fun (i : Nat) => sc_call Tn te own P u sound trefl i s st)
+    o h
+
+# Lean dispatch_isa: the same as an ISA run of the compiled image.
+def ScRun : MSt -> MSt -> Cost -> Prop := fun (st st2 : MSt) (c : Cost) => Steps (compile scDispatch) (ofNat zero) st (ofNat (ilen (compile scDispatch))) st2 c
+theorem sc_isa (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn)
+    (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y) (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (o : TsOp) (s : TsS Tn) (st : MSt) (h : ScHyp Tn own u o s st) :
+    ScGoal Tn ScRun st (tsStep Tn te own P yes u o s) (scFlushOf o) :=
+  sc_refines Tn te own P u sound trefl o s st h (ScGoal Tn ScRun st (tsStep Tn te own P yes u o s) (scFlushOf o))
+    (fun (st2 : MSt) (h2 : Ex Cost (fun (c : Cost) => And (Eval scDispatch st st2 c) (ScPostR Tn st2 c (tsStep Tn te own P yes u o s) (scFlushOf o)))) =>
+      h2 (ScGoal Tn ScRun st (tsStep Tn te own P yes u o s) (scFlushOf o))
+        (fun (c : Cost) (h3 : And (Eval scDispatch st st2 c) (ScPostR Tn st2 c (tsStep Tn te own P yes u o s) (scFlushOf o))) =>
+          h3 (ScGoal Tn ScRun st (tsStep Tn te own P yes u o s) (scFlushOf o))
+            (fun (e : Eval scDispatch st st2 c) (q : ScPostR Tn st2 c (tsStep Tn te own P yes u o s) (scFlushOf o)) =>
+              @ex_intro MSt (fun (st3 : MSt) => Ex Cost (fun (c2 : Cost) => And (ScRun st st3 c2) (ScPostR Tn st3 c2 (tsStep Tn te own P yes u o s) (scFlushOf o)))) st2
+                (@ex_intro Cost (fun (c2 : Cost) => And (ScRun st st2 c2) (ScPostR Tn st2 c2 (tsStep Tn te own P yes u o s) (scFlushOf o))) c
+                  (@and_intro (ScRun st st2 c) (ScPostR Tn st2 c (tsStep Tn te own P yes u o s) (scFlushOf o)) (@compile_run scDispatch st st2 c e) q)))))
+
+# Concrete instance: tenant `yes` owns [0, 1) and issues `ld 0`.
+def scOwnI : Nat -> Bit := fun (x : Nat) => beq (scChkV zero x one) zero
+def scRegI : Heap := fun (r : Nat) => pick Nat (beq r four) one zero
+def scMemI : Heap := fun (x : Nat) => add four three
+def scStI : MSt := mst scRegI scMemI
+def scSI : TsS Bit := mkS Bit scMemI (fun (v : Bit) (b : Nat) => no)
+theorem sc_inst_own : ScOwnR Bit scOwnI yes scStI :=
+  fun (x : Nat) => @and_intro (Eq Bit (scOwnI x) yes -> ScBounds zero x one) (ScBounds zero x one -> Eq Bit (scOwnI x) yes)
+    (fun (e : Eq Bit (scOwnI x) yes) => sc_chk_bounds zero x one (beq_sound (scChkV zero x one) zero e))
+    (fun (b : ScBounds zero x one) => @eq_subst Nat zero (scChkV zero x one) (fun (z : Nat) => Eq Bit (beq z zero) yes)
+      (@eq_symm Nat (scChkV zero x one) zero (sc_chk_zero zero x one b)) (beq_refl zero))
+theorem sc_inst_hyp : ScHyp Bit scOwnI yes (tsLd zero) scSI scStI :=
+  @and_intro (ScOwnR Bit scOwnI yes scStI) (And (Eq Nat zero zero) (And (Eq Nat zero zero) (And (Eq Nat zero zero) (Eq Heap scMemI scMemI)))) sc_inst_own
+    (@and_intro (Eq Nat zero zero) (And (Eq Nat zero zero) (And (Eq Nat zero zero) (Eq Heap scMemI scMemI))) (eq_refl zero)
+      (@and_intro (Eq Nat zero zero) (And (Eq Nat zero zero) (Eq Heap scMemI scMemI)) (eq_refl zero)
+        (@and_intro (Eq Nat zero zero) (Eq Heap scMemI scMemI) (eq_refl zero) (eq_refl scMemI))))
+theorem sc_bb_refl : forall (z : Bit), Eq Bit (beqB z z) yes := bitInd (fun (z : Bit) => Eq Bit (beqB z z) yes) (eq_refl yes) (eq_refl yes)
+theorem sc_bb_sound : forall (x y : Bit), Eq Bit (beqB x y) yes -> Eq Bit x y :=
+  bitInd (fun (x : Bit) => forall (y : Bit), Eq Bit (beqB x y) yes -> Eq Bit x y)
+    (bitInd (fun (y : Bit) => Eq Bit (beqB yes y) yes -> Eq Bit yes y) (fun (e : Eq Bit yes yes) => eq_refl yes) (fun (e : Eq Bit no yes) => ts_yn (@eq_symm Bit no yes e) (Eq Bit yes no)))
+    (bitInd (fun (y : Bit) => Eq Bit (beqB no y) yes -> Eq Bit no y) (fun (e : Eq Bit no yes) => ts_yn (@eq_symm Bit no yes e) (Eq Bit no yes)) (fun (e : Eq Bit yes yes) => eq_refl no))
+# The compiled dispatcher returns 7 in r16 with no flush.
+theorem sc_inst : ScGoal Bit ScRun scStI (tsStep Bit beqB scOwnI zero yes yes (tsLd zero) scSI) zero :=
+  sc_isa Bit beqB scOwnI zero yes sc_bb_sound sc_bb_refl (tsLd zero) scSI scStI sc_inst_hyp
+theorem sc_inst_val : Eq Nat (fst Nat Nat (snd (TsS Bit) PNN (tsStep Bit beqB scOwnI zero yes yes (tsLd zero) scSI))) (add four three) := eq_refl (add four three)
