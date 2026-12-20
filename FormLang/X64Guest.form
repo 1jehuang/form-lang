@@ -1,0 +1,353 @@
+import NatKAccess
+import X64Sys
+
+# Port of FormLang/Backend/X64Guest.lean (ISA safety half): the compiled
+# metered guest kiG = compile kgGuest is Safe at every reachable instruction,
+# including prefixes of rejected runs, so its ISA run is a safe source run.
+#
+# Restatements (equivalent or stronger):
+# * Lean `Env` is the parameters kb gp F of X64Proof. The word width is a
+#   variable wb with hw : 2^8 <= 2^wb (stronger than Lean's fixed W = 2^64,
+#   and keeps 2^64 symbolic); guest_safe64/guest_srun64 are Lean's instance.
+# * Lean `Safe E i s` on MSt is X64SysBr.SafeM. Lean's SRun guestCode over
+#   MSt is X64Sys.GS (a safe SRun of trL kiG from every ISt related by SRel).
+# * Lean's private Inv/Local/Check are XInv wb (pc facts read through toNat pc),
+#   XLoc and the per-site table xg_0 .. xg_35 over the literal image
+#   kaG0 = kiG (NatKAccess.kag_lit). KAccess.guest_prefix is reused through
+#   its invariant GInv, carried alongside XInv (XQ).
+# * Lean's existential conclusion of guest_srun is a CPS eliminator; it also
+#   returns the ISA Steps run (stronger).
+#
+# PROVED: guest_safe, guest_srun, guest_safe64, guest_srun64 (liftPath = xg_lift, local_step = xg_local,
+# advance = xg_adv).
+# OPEN (lowering half, not yet ported): guestProgram/guest_lower, guest_compile_correct,
+# guest_retired, guest_loaded, ret_det, guest_refines.
+
+def And7 : Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop -> Prop := fun (A1 A2 A3 A4 A5 A6 A7 : Prop) =>
+  forall (R : Prop), (A1 -> A2 -> A3 -> A4 -> A5 -> A6 -> A7 -> R) -> R
+def xg1 : MSt -> Prop := fun (s : MSt) => Lt (sregs s zero) n256
+def xg2 : Nat -> MSt -> Prop := fun (m : Nat) (s : MSt) => kaP (notB (isZero m)) (Eq Nat (sregs s gr16) one)
+def xg3 : Nat -> MSt -> Prop := fun (m : Nat) (s : MSt) => kaP (leb ka2 m) (Eq Nat (sregs s gr17) gN255)
+def xg4 : Nat -> MSt -> Prop := fun (m : Nat) (s : MSt) => kaP (beq m ka4) (Eq Nat (sregs s five) zero)
+def xg5 : Nat -> Nat -> MSt -> Prop := fun (wb m : Nat) (s : MSt) => kaP (beq m ka8) (Lt (succ (sregs s one)) (pow2 wb))
+def xg6 : Nat -> MSt -> Prop := fun (m : Nat) (s : MSt) => kaP (beq m ka26) (Eq Nat (sregs s gr19) (natSub gN255 (sregs s five)))
+def xg7 : Nat -> MSt -> Prop := fun (m : Nat) (s : MSt) => kaP (beq m ka27) (Lt (sregs s five) gN255)
+# Lean's Inv: only the branch falling through pc 26 increments the
+# accumulator; the cursor increment at pc 8 inherits its bound from the load.
+def XInv : Nat -> Int -> MSt -> Prop := fun (wb : Nat) (pc : Int) (s : MSt) =>
+  And7 (xg1 s) (xg2 (toNat pc) s) (xg3 (toNat pc) s) (xg4 (toNat pc) s) (xg5 wb (toNat pc) s) (xg6 (toNat pc) s) (xg7 (toNat pc) s)
+theorem xi_mk (wb : Nat) (pc : Int) (s : MSt) (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) : XInv wb pc s :=
+  fun (R : Prop) (f : xg1 s -> xg2 (toNat pc) s -> xg3 (toNat pc) s -> xg4 (toNat pc) s -> xg5 wb (toNat pc) s -> xg6 (toNat pc) s -> xg7 (toNat pc) s -> R) => f x1 x2 x3 x4 x5 x6 x7
+theorem xi1 (wb : Nat) (pc : Int) (s : MSt) (h : XInv wb pc s) : xg1 s := h (xg1 s) (fun (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) => x1)
+theorem xi2 (wb : Nat) (pc : Int) (s : MSt) (h : XInv wb pc s) : xg2 (toNat pc) s := h (xg2 (toNat pc) s) (fun (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) => x2)
+theorem xi3 (wb : Nat) (pc : Int) (s : MSt) (h : XInv wb pc s) : xg3 (toNat pc) s := h (xg3 (toNat pc) s) (fun (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) => x3)
+theorem xi4 (wb : Nat) (pc : Int) (s : MSt) (h : XInv wb pc s) : xg4 (toNat pc) s := h (xg4 (toNat pc) s) (fun (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) => x4)
+theorem xi5 (wb : Nat) (pc : Int) (s : MSt) (h : XInv wb pc s) : xg5 wb (toNat pc) s := h (xg5 wb (toNat pc) s) (fun (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) => x5)
+theorem xi6 (wb : Nat) (pc : Int) (s : MSt) (h : XInv wb pc s) : xg6 (toNat pc) s := h (xg6 (toNat pc) s) (fun (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) => x6)
+theorem xi7 (wb : Nat) (pc : Int) (s : MSt) (h : XInv wb pc s) : xg7 (toNat pc) s := h (xg7 (toNat pc) s) (fun (x1 : xg1 s) (x2 : xg2 (toNat pc) s) (x3 : xg3 (toNat pc) s) (x4 : xg4 (toNat pc) s) (x5 : xg5 wb (toNat pc) s) (x6 : xg6 (toNat pc) s) (x7 : xg7 (toNat pc) s) => x7)
+theorem xpick (wb : Nat) (b : Bit) (x y : Int) (t : MSt) (hx : Same b yes -> XInv wb x t) (hy : Same b no -> XInv wb y t) : XInv wb (pick Int b x y) t :=
+  bit_cases b (XInv wb (pick Int b x y) t)
+    (fun (e : Same b yes) => @eq_subst Bit yes b (fun (z : Bit) => XInv wb (pick Int z x y) t) (@eq_symm Bit b yes (rc_sy b e)) (hx e))
+    (fun (e : Same b no) => @eq_subst Bit no b (fun (z : Bit) => XInv wb (pick Int z x y) t) (@eq_symm Bit b no (rc_sn b e)) (hy e))
+
+# Word-size facts over a variable width wb with 2^8 <= 2^wb (never computed).
+theorem xw2 (wb : Nat) (hw : Le n256 (pow2 wb)) : Le two (pow2 wb) := le_trans two n256 (pow2 wb) decide hw
+theorem lt_w (wb : Nat) (hw : Le n256 (pow2 wb)) (a : Nat) (h : Lt a n256) : Lt a (pow2 wb) := le_trans (succ a) n256 (pow2 wb) h hw
+theorem xs_add0 (wb : Nat) (hw : Le n256 (pow2 wb)) (a b : Nat) (hb : Eq Nat b zero) (ha : Lt a n256) : Lt (add a b) (pow2 wb) :=
+  @eq_subst Nat zero b (fun (z : Nat) => Lt (add a z) (pow2 wb)) (@eq_symm Nat b zero hb) (lt_w wb hw a ha)
+theorem xs_inc (wb : Nat) (a b : Nat) (hb : Eq Nat b one) (ha : Lt (succ a) (pow2 wb)) : Lt (add a b) (pow2 wb) :=
+  @eq_subst Nat one b (fun (z : Nat) => Lt (add a z) (pow2 wb)) (@eq_symm Nat b one hb) ha
+theorem lt255 (wb : Nat) (hw : Le n256 (pow2 wb)) (a : Nat) (h : Lt a gN255) : Lt (succ a) (pow2 wb) := lt_w wb hw (succ a) h
+theorem xsub_lt (x n r : Nat) (e : Eq Nat x (natSub n r)) (nz : Not (Eq Nat x zero)) : Lt r n :=
+  lt_or_le r n (Lt r n) (fun (l : Lt r n) => l)
+    (fun (l : Le n r) => nz (@eq_trans Nat x (natSub n r) zero e (sub_eq_zero r n l)) (Lt r n))
+# The direct-map load at a bounds the cursor increment a + 1.
+theorem win_succ (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) (a : Nat) (w : Win wb kb gp F a) : Lt (succ a) (pow2 wb) :=
+  nat_cases a (fun (x : Nat) => Lt (gaddr gp x) (pow2 wb) -> Lt (succ x) (pow2 wb))
+    (fun (l : Lt (gaddr gp zero) (pow2 wb)) => xw2 wb hw)
+    (fun (k : Nat) (l : Lt (gaddr gp (succ k)) (pow2 wb)) =>
+      le_trans (succ (succ (succ k))) (succ (gaddr gp (succ k))) (pow2 wb)
+        (le_trans k (add gp (mul u8 k)) (add (add gp (mul u8 k)) six)
+          (le_trans k (mul u8 k) (add gp (mul u8 k)) (le_mul_succ u7 k) (le_add_l gp (mul u8 k)))
+          (le_add_r (add gp (mul u8 k)) six))
+        l)
+    (@and_left (Lt (gaddr gp a) (pow2 wb)) (Not (F (natSub (gaddr gp a) (val kb))))
+      (@and_right (Le (val kb) (gaddr gp a)) (And (Lt (gaddr gp a) (pow2 wb)) (Not (F (natSub (gaddr gp a) (val kb))))) w))
+
+# Lean's Local: a site keeps Inv and is Safe, given its reads are in the window.
+def XLOut : Nat -> N -> Nat -> (Nat -> Prop) -> Int -> MSt -> Instr -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (s : MSt) (i : Instr) =>
+  And (SafeM wb kb gp F i s) (XInv wb (stepPc i pc s) (stepSt i s))
+def XLoc : Nat -> N -> Nat -> (Nat -> Prop) -> Int -> Instr -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (i : Instr) =>
+  forall (s : MSt), XInv wb pc s -> (forall (j : Nat), KaReads s i j -> Win wb kb gp F j) -> XLOut wb kb gp F pc s i
+def XLocN : Nat -> N -> Nat -> (Nat -> Prop) -> Nat -> Instr -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (m : Nat) (i : Instr) => XLoc wb kb gp F (ofNat m) i
+theorem xl_mk (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (s : MSt) (i : Instr) (a : SafeM wb kb gp F i s) (b : XInv wb (stepPc i pc s) (stepSt i s)) : XLOut wb kb gp F pc s i :=
+  @and_intro (SafeM wb kb gp F i s) (XInv wb (stepPc i pc s) (stepSt i s)) a b
+theorem xlo_safe (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (s : MSt) (i : Instr) (h : XLOut wb kb gp F pc s i) : SafeM wb kb gp F i s :=
+  @and_left (SafeM wb kb gp F i s) (XInv wb (stepPc i pc s) (stepSt i s)) h
+theorem xlo_inv (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (pc : Int) (s : MSt) (i : Instr) (h : XLOut wb kb gp F pc s i) : XInv wb (stepPc i pc s) (stepSt i s) :=
+  @and_right (SafeM wb kb gp F i s) (XInv wb (stepPc i pc s) (stepSt i s)) h
+
+# Lean's `checked`: the 36 static instruction sites (both branch successors).
+theorem xg_0 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka0 (ib (li gr16 one)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka0) s) (r : forall (j : Nat), KaReads s (ib (li gr16 one)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka0) s (ib (li gr16 one)) truth
+      (xi_mk wb (ofNat ka1) (execB (li gr16 one) s) (xi1 wb (ofNat ka0) s h) (eq_refl one) truth truth truth truth truth)
+theorem xg_1 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka1 (ib (li gr17 gN255)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka1) s) (r : forall (j : Nat), KaReads s (ib (li gr17 gN255)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka1) s (ib (li gr17 gN255)) truth
+      (xi_mk wb (ofNat ka2) (execB (li gr17 gN255) s) (xi1 wb (ofNat ka1) s h) (xi2 wb (ofNat ka1) s h) (eq_refl gN255) truth truth truth truth)
+theorem xg_2 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka2 (ib (li four one)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka2) s) (r : forall (j : Nat), KaReads s (ib (li four one)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka2) s (ib (li four one)) truth
+      (xi_mk wb (ofNat ka3) (execB (li four one) s) (xi1 wb (ofNat ka2) s h) (xi2 wb (ofNat ka2) s h) (xi3 wb (ofNat ka2) s h) truth truth truth truth)
+theorem xg_3 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka3 (ib (li five zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka3) s) (r : forall (j : Nat), KaReads s (ib (li five zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka3) s (ib (li five zero)) truth
+      (xi_mk wb (ofNat ka4) (execB (li five zero) s) (xi1 wb (ofNat ka3) s h) (xi2 wb (ofNat ka3) s h) (xi3 wb (ofNat ka3) s h) (eq_refl zero) truth truth truth)
+theorem xg_4 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka4 (ib (iadd five zero five)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka4) s) (r : forall (j : Nat), KaReads s (ib (iadd five zero five)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka4) s (ib (iadd five zero five)) (xs_add0 wb hw (sregs s zero) (sregs s five) (xi4 wb (ofNat ka4) s h) (xi1 wb (ofNat ka4) s h))
+      (xi_mk wb (ofNat ka5) (execB (iadd five zero five) s) (xi1 wb (ofNat ka4) s h) (xi2 wb (ofNat ka4) s h) (xi3 wb (ofNat ka4) s h) truth truth truth truth)
+theorem xg_5 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka5 (bz two (ofNat ka31)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka5) s) (r : forall (j : Nat), KaReads s (bz two (ofNat ka31)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka5) s (bz two (ofNat ka31)) truth
+      (xpick wb (beq (sregs s two) zero) (intAdd (ofNat ka5) (ofNat ka31)) (intAdd (ofNat ka5) ione) s (fun (e : Same (beq (sregs s two) zero) yes) => (xi_mk wb (ofNat ka36) s (xi1 wb (ofNat ka5) s h) (xi2 wb (ofNat ka5) s h) (xi3 wb (ofNat ka5) s h) truth truth truth truth)) (fun (e : Same (beq (sregs s two) zero) no) => (xi_mk wb (ofNat ka6) s (xi1 wb (ofNat ka5) s h) (xi2 wb (ofNat ka5) s h) (xi3 wb (ofNat ka5) s h) truth truth truth truth)))
+theorem xg_6 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka6 (bz three (ofNat ka26)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka6) s) (r : forall (j : Nat), KaReads s (bz three (ofNat ka26)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka6) s (bz three (ofNat ka26)) truth
+      (xpick wb (beq (sregs s three) zero) (intAdd (ofNat ka6) (ofNat ka26)) (intAdd (ofNat ka6) ione) s (fun (e : Same (beq (sregs s three) zero) yes) => (xi_mk wb (ofNat ka32) s (xi1 wb (ofNat ka6) s h) (xi2 wb (ofNat ka6) s h) (xi3 wb (ofNat ka6) s h) truth truth truth truth)) (fun (e : Same (beq (sregs s three) zero) no) => (xi_mk wb (ofNat ka7) s (xi1 wb (ofNat ka6) s h) (xi2 wb (ofNat ka6) s h) (xi3 wb (ofNat ka6) s h) truth truth truth truth)))
+theorem xg_7 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka7 (ib (ld gr18 one)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka7) s) (r : forall (j : Nat), KaReads s (ib (ld gr18 one)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka7) s (ib (ld gr18 one)) (r (sregs s one) (eq_refl (sregs s one)))
+      (xi_mk wb (ofNat ka8) (execB (ld gr18 one) s) (xi1 wb (ofNat ka7) s h) (xi2 wb (ofNat ka7) s h) (xi3 wb (ofNat ka7) s h) truth (win_succ wb hw kb gp F (sregs s one) (r (sregs s one) (eq_refl (sregs s one)))) truth truth)
+theorem xg_8 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka8 (ib (iadd one one gr16)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka8) s) (r : forall (j : Nat), KaReads s (ib (iadd one one gr16)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka8) s (ib (iadd one one gr16)) (xs_inc wb (sregs s one) (sregs s gr16) (xi2 wb (ofNat ka8) s h) (xi5 wb (ofNat ka8) s h))
+      (xi_mk wb (ofNat ka9) (execB (iadd one one gr16) s) (xi1 wb (ofNat ka8) s h) (xi2 wb (ofNat ka8) s h) (xi3 wb (ofNat ka8) s h) truth truth truth truth)
+theorem xg_9 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka9 (ib (isub two two gr16)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka9) s) (r : forall (j : Nat), KaReads s (ib (isub two two gr16)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka9) s (ib (isub two two gr16)) truth
+      (xi_mk wb (ofNat ka10) (execB (isub two two gr16) s) (xi1 wb (ofNat ka9) s h) (xi2 wb (ofNat ka9) s h) (xi3 wb (ofNat ka9) s h) truth truth truth truth)
+theorem xg_10 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka10 (ib (isub three three gr16)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka10) s) (r : forall (j : Nat), KaReads s (ib (isub three three gr16)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka10) s (ib (isub three three gr16)) truth
+      (xi_mk wb (ofNat ka11) (execB (isub three three gr16) s) (xi1 wb (ofNat ka10) s h) (xi2 wb (ofNat ka10) s h) (xi3 wb (ofNat ka10) s h) truth truth truth truth)
+theorem xg_11 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka11 (bz gr18 (ofNat ka20)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka11) s) (r : forall (j : Nat), KaReads s (bz gr18 (ofNat ka20)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka11) s (bz gr18 (ofNat ka20)) truth
+      (xpick wb (beq (sregs s gr18) zero) (intAdd (ofNat ka11) (ofNat ka20)) (intAdd (ofNat ka11) ione) s (fun (e : Same (beq (sregs s gr18) zero) yes) => (xi_mk wb (ofNat ka31) s (xi1 wb (ofNat ka11) s h) (xi2 wb (ofNat ka11) s h) (xi3 wb (ofNat ka11) s h) truth truth truth truth)) (fun (e : Same (beq (sregs s gr18) zero) no) => (xi_mk wb (ofNat ka12) s (xi1 wb (ofNat ka11) s h) (xi2 wb (ofNat ka11) s h) (xi3 wb (ofNat ka11) s h) truth truth truth truth)))
+theorem xg_12 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka12 (ib (isub gr18 gr18 gr16)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka12) s) (r : forall (j : Nat), KaReads s (ib (isub gr18 gr18 gr16)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka12) s (ib (isub gr18 gr18 gr16)) truth
+      (xi_mk wb (ofNat ka13) (execB (isub gr18 gr18 gr16) s) (xi1 wb (ofNat ka12) s h) (xi2 wb (ofNat ka12) s h) (xi3 wb (ofNat ka12) s h) truth truth truth truth)
+theorem xg_13 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka13 (bz gr18 (ofNat ka12)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka13) s) (r : forall (j : Nat), KaReads s (bz gr18 (ofNat ka12)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka13) s (bz gr18 (ofNat ka12)) truth
+      (xpick wb (beq (sregs s gr18) zero) (intAdd (ofNat ka13) (ofNat ka12)) (intAdd (ofNat ka13) ione) s (fun (e : Same (beq (sregs s gr18) zero) yes) => (xi_mk wb (ofNat ka25) s (xi1 wb (ofNat ka13) s h) (xi2 wb (ofNat ka13) s h) (xi3 wb (ofNat ka13) s h) truth truth truth truth)) (fun (e : Same (beq (sregs s gr18) zero) no) => (xi_mk wb (ofNat ka14) s (xi1 wb (ofNat ka13) s h) (xi2 wb (ofNat ka13) s h) (xi3 wb (ofNat ka13) s h) truth truth truth truth)))
+theorem xg_14 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka14 (ib (isub gr18 gr18 gr16)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka14) s) (r : forall (j : Nat), KaReads s (ib (isub gr18 gr18 gr16)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka14) s (ib (isub gr18 gr18 gr16)) truth
+      (xi_mk wb (ofNat ka15) (execB (isub gr18 gr18 gr16) s) (xi1 wb (ofNat ka14) s h) (xi2 wb (ofNat ka14) s h) (xi3 wb (ofNat ka14) s h) truth truth truth truth)
+theorem xg_15 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka15 (bz gr18 (ofNat ka5)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka15) s) (r : forall (j : Nat), KaReads s (bz gr18 (ofNat ka5)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka15) s (bz gr18 (ofNat ka5)) truth
+      (xpick wb (beq (sregs s gr18) zero) (intAdd (ofNat ka15) (ofNat ka5)) (intAdd (ofNat ka15) ione) s (fun (e : Same (beq (sregs s gr18) zero) yes) => (xi_mk wb (ofNat ka20) s (xi1 wb (ofNat ka15) s h) (xi2 wb (ofNat ka15) s h) (xi3 wb (ofNat ka15) s h) truth truth truth truth)) (fun (e : Same (beq (sregs s gr18) zero) no) => (xi_mk wb (ofNat ka16) s (xi1 wb (ofNat ka15) s h) (xi2 wb (ofNat ka15) s h) (xi3 wb (ofNat ka15) s h) truth truth truth truth)))
+theorem xg_16 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka16 (ib (li two zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka16) s) (r : forall (j : Nat), KaReads s (ib (li two zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka16) s (ib (li two zero)) truth
+      (xi_mk wb (ofNat ka17) (execB (li two zero) s) (xi1 wb (ofNat ka16) s h) (xi2 wb (ofNat ka16) s h) (xi3 wb (ofNat ka16) s h) truth truth truth truth)
+theorem xg_17 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka17 (ib (li four zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka17) s) (r : forall (j : Nat), KaReads s (ib (li four zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka17) s (ib (li four zero)) truth
+      (xi_mk wb (ofNat ka18) (execB (li four zero) s) (xi1 wb (ofNat ka17) s h) (xi2 wb (ofNat ka17) s h) (xi3 wb (ofNat ka17) s h) truth truth truth truth)
+theorem xg_18 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka18 (ib (li five zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka18) s) (r : forall (j : Nat), KaReads s (ib (li five zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka18) s (ib (li five zero)) truth
+      (xi_mk wb (ofNat ka19) (execB (li five zero) s) (xi1 wb (ofNat ka18) s h) (xi2 wb (ofNat ka18) s h) (xi3 wb (ofNat ka18) s h) truth truth truth truth)
+theorem xg_19 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka19 (jmp (ofNat ka5)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka19) s) (r : forall (j : Nat), KaReads s (jmp (ofNat ka5)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka19) s (jmp (ofNat ka5)) truth
+      (xi_mk wb (ofNat ka24) s (xi1 wb (ofNat ka19) s h) (xi2 wb (ofNat ka19) s h) (xi3 wb (ofNat ka19) s h) truth truth truth truth)
+theorem xg_20 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka20 (bz five (ofNat ka3)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka20) s) (r : forall (j : Nat), KaReads s (bz five (ofNat ka3)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka20) s (bz five (ofNat ka3)) truth
+      (xpick wb (beq (sregs s five) zero) (intAdd (ofNat ka20) (ofNat ka3)) (intAdd (ofNat ka20) ione) s (fun (e : Same (beq (sregs s five) zero) yes) => (xi_mk wb (ofNat ka23) s (xi1 wb (ofNat ka20) s h) (xi2 wb (ofNat ka20) s h) (xi3 wb (ofNat ka20) s h) truth truth truth truth)) (fun (e : Same (beq (sregs s five) zero) no) => (xi_mk wb (ofNat ka21) s (xi1 wb (ofNat ka20) s h) (xi2 wb (ofNat ka20) s h) (xi3 wb (ofNat ka20) s h) truth truth truth truth)))
+theorem xg_21 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka21 (ib (isub five five gr16)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka21) s) (r : forall (j : Nat), KaReads s (ib (isub five five gr16)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka21) s (ib (isub five five gr16)) truth
+      (xi_mk wb (ofNat ka22) (execB (isub five five gr16) s) (xi1 wb (ofNat ka21) s h) (xi2 wb (ofNat ka21) s h) (xi3 wb (ofNat ka21) s h) truth truth truth truth)
+theorem xg_22 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka22 (jmp (ofNat ka2)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka22) s) (r : forall (j : Nat), KaReads s (jmp (ofNat ka2)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka22) s (jmp (ofNat ka2)) truth
+      (xi_mk wb (ofNat ka24) s (xi1 wb (ofNat ka22) s h) (xi2 wb (ofNat ka22) s h) (xi3 wb (ofNat ka22) s h) truth truth truth truth)
+theorem xg_23 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka23 (ib (li five gN255)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka23) s) (r : forall (j : Nat), KaReads s (ib (li five gN255)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka23) s (ib (li five gN255)) truth
+      (xi_mk wb (ofNat ka24) (execB (li five gN255) s) (xi1 wb (ofNat ka23) s h) (xi2 wb (ofNat ka23) s h) (xi3 wb (ofNat ka23) s h) truth truth truth truth)
+theorem xg_24 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka24 (jmp (ofNat ka6)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka24) s) (r : forall (j : Nat), KaReads s (jmp (ofNat ka6)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka24) s (jmp (ofNat ka6)) truth
+      (xi_mk wb (ofNat ka30) s (xi1 wb (ofNat ka24) s h) (xi2 wb (ofNat ka24) s h) (xi3 wb (ofNat ka24) s h) truth truth truth truth)
+theorem xg_25 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka25 (ib (isub gr19 gr17 five)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka25) s) (r : forall (j : Nat), KaReads s (ib (isub gr19 gr17 five)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka25) s (ib (isub gr19 gr17 five)) truth
+      (xi_mk wb (ofNat ka26) (execB (isub gr19 gr17 five) s) (xi1 wb (ofNat ka25) s h) (xi2 wb (ofNat ka25) s h) (xi3 wb (ofNat ka25) s h) truth truth (@eq_congr Nat Nat (sregs s gr17) gN255 (fun (z : Nat) => natSub z (sregs s five)) (xi3 wb (ofNat ka25) s h)) truth)
+theorem xg_26 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka26 (bz gr19 (ofNat ka3)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka26) s) (r : forall (j : Nat), KaReads s (bz gr19 (ofNat ka3)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka26) s (bz gr19 (ofNat ka3)) truth
+      (xpick wb (beq (sregs s gr19) zero) (intAdd (ofNat ka26) (ofNat ka3)) (intAdd (ofNat ka26) ione) s (fun (e : Same (beq (sregs s gr19) zero) yes) => (xi_mk wb (ofNat ka29) s (xi1 wb (ofNat ka26) s h) (xi2 wb (ofNat ka26) s h) (xi3 wb (ofNat ka26) s h) truth truth truth truth)) (fun (e : Same (beq (sregs s gr19) zero) no) => (xi_mk wb (ofNat ka27) s (xi1 wb (ofNat ka26) s h) (xi2 wb (ofNat ka26) s h) (xi3 wb (ofNat ka26) s h) truth truth truth (xsub_lt (sregs s gr19) gN255 (sregs s five) (xi6 wb (ofNat ka26) s h) (ka_nz (sregs s gr19) e)))))
+theorem xg_27 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka27 (ib (iadd five five gr16)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka27) s) (r : forall (j : Nat), KaReads s (ib (iadd five five gr16)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka27) s (ib (iadd five five gr16)) (xs_inc wb (sregs s five) (sregs s gr16) (xi2 wb (ofNat ka27) s h) (lt255 wb hw (sregs s five) (xi7 wb (ofNat ka27) s h)))
+      (xi_mk wb (ofNat ka28) (execB (iadd five five gr16) s) (xi1 wb (ofNat ka27) s h) (xi2 wb (ofNat ka27) s h) (xi3 wb (ofNat ka27) s h) truth truth truth truth)
+theorem xg_28 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka28 (jmp (ofNat ka2)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka28) s) (r : forall (j : Nat), KaReads s (jmp (ofNat ka2)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka28) s (jmp (ofNat ka2)) truth
+      (xi_mk wb (ofNat ka30) s (xi1 wb (ofNat ka28) s h) (xi2 wb (ofNat ka28) s h) (xi3 wb (ofNat ka28) s h) truth truth truth truth)
+theorem xg_29 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka29 (ib (li five zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka29) s) (r : forall (j : Nat), KaReads s (ib (li five zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka29) s (ib (li five zero)) truth
+      (xi_mk wb (ofNat ka30) (execB (li five zero) s) (xi1 wb (ofNat ka29) s h) (xi2 wb (ofNat ka29) s h) (xi3 wb (ofNat ka29) s h) truth truth truth truth)
+theorem xg_30 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka30 (jmp (ofNat ka1)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka30) s) (r : forall (j : Nat), KaReads s (jmp (ofNat ka1)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka30) s (jmp (ofNat ka1)) truth
+      (xi_mk wb (ofNat ka31) s (xi1 wb (ofNat ka30) s h) (xi2 wb (ofNat ka30) s h) (xi3 wb (ofNat ka30) s h) truth truth truth truth)
+theorem xg_31 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka31 (jmp (ofNat ka4)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka31) s) (r : forall (j : Nat), KaReads s (jmp (ofNat ka4)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka31) s (jmp (ofNat ka4)) truth
+      (xi_mk wb (ofNat ka35) s (xi1 wb (ofNat ka31) s h) (xi2 wb (ofNat ka31) s h) (xi3 wb (ofNat ka31) s h) truth truth truth truth)
+theorem xg_32 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka32 (ib (li two zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka32) s) (r : forall (j : Nat), KaReads s (ib (li two zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka32) s (ib (li two zero)) truth
+      (xi_mk wb (ofNat ka33) (execB (li two zero) s) (xi1 wb (ofNat ka32) s h) (xi2 wb (ofNat ka32) s h) (xi3 wb (ofNat ka32) s h) truth truth truth truth)
+theorem xg_33 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka33 (ib (li four zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka33) s) (r : forall (j : Nat), KaReads s (ib (li four zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka33) s (ib (li four zero)) truth
+      (xi_mk wb (ofNat ka34) (execB (li four zero) s) (xi1 wb (ofNat ka33) s h) (xi2 wb (ofNat ka33) s h) (xi3 wb (ofNat ka33) s h) truth truth truth truth)
+theorem xg_34 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka34 (ib (li five zero)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka34) s) (r : forall (j : Nat), KaReads s (ib (li five zero)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka34) s (ib (li five zero)) truth
+      (xi_mk wb (ofNat ka35) (execB (li five zero) s) (xi1 wb (ofNat ka34) s h) (xi2 wb (ofNat ka34) s h) (xi3 wb (ofNat ka34) s h) truth truth truth truth)
+theorem xg_35 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : XLocN wb kb gp F ka35 (jmp (negSucc ka29)) :=
+  fun (s : MSt) (h : XInv wb (ofNat ka35) s) (r : forall (j : Nat), KaReads s (jmp (negSucc ka29)) j -> Win wb kb gp F j) =>
+    xl_mk wb kb gp F (ofNat ka35) s (jmp (negSucc ka29)) truth
+      (xi_mk wb (ofNat ka5) s (xi1 wb (ofNat ka35) s h) (xi2 wb (ofNat ka35) s h) (xi3 wb (ofNat ka35) s h) truth truth truth truth)
+theorem xg_cov0 (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : CovFrom (XLocN wb kb gp F) zero kaG0 :=
+  cov_cons (XLocN wb kb gp F) ka0 (ib (li gr16 one)) kaG1 (xg_0 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka1 (ib (li gr17 gN255)) kaG2 (xg_1 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka2 (ib (li four one)) kaG3 (xg_2 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka3 (ib (li five zero)) kaG4 (xg_3 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka4 (ib (iadd five zero five)) kaG5 (xg_4 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka5 (bz two (ofNat ka31)) kaG6 (xg_5 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka6 (bz three (ofNat ka26)) kaG7 (xg_6 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka7 (ib (ld gr18 one)) kaG8 (xg_7 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka8 (ib (iadd one one gr16)) kaG9 (xg_8 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka9 (ib (isub two two gr16)) kaG10 (xg_9 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka10 (ib (isub three three gr16)) kaG11 (xg_10 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka11 (bz gr18 (ofNat ka20)) kaG12 (xg_11 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka12 (ib (isub gr18 gr18 gr16)) kaG13 (xg_12 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka13 (bz gr18 (ofNat ka12)) kaG14 (xg_13 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka14 (ib (isub gr18 gr18 gr16)) kaG15 (xg_14 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka15 (bz gr18 (ofNat ka5)) kaG16 (xg_15 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka16 (ib (li two zero)) kaG17 (xg_16 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka17 (ib (li four zero)) kaG18 (xg_17 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka18 (ib (li five zero)) kaG19 (xg_18 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka19 (jmp (ofNat ka5)) kaG20 (xg_19 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka20 (bz five (ofNat ka3)) kaG21 (xg_20 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka21 (ib (isub five five gr16)) kaG22 (xg_21 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka22 (jmp (ofNat ka2)) kaG23 (xg_22 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka23 (ib (li five gN255)) kaG24 (xg_23 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka24 (jmp (ofNat ka6)) kaG25 (xg_24 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka25 (ib (isub gr19 gr17 five)) kaG26 (xg_25 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka26 (bz gr19 (ofNat ka3)) kaG27 (xg_26 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka27 (ib (iadd five five gr16)) kaG28 (xg_27 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka28 (jmp (ofNat ka2)) kaG29 (xg_28 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka29 (ib (li five zero)) kaG30 (xg_29 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka30 (jmp (ofNat ka1)) kaG31 (xg_30 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka31 (jmp (ofNat ka4)) kaG32 (xg_31 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka32 (ib (li two zero)) kaG33 (xg_32 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka33 (ib (li four zero)) kaG34 (xg_33 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka34 (ib (li five zero)) kaG35 (xg_34 wb hw kb gp F)
+  (cov_cons (XLocN wb kb gp F) ka35 (jmp (negSucc ka29)) kaG36 (xg_35 wb hw kb gp F)
+  (cov_nil (XLocN wb kb gp F) ka36))))))))))))))))))))))))))))))))))))
+
+
+theorem xg_cov (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) : CovFrom (XLocN wb kb gp F) zero kiG :=
+  @eq_subst IList kaG0 kiG (fun (C : IList) => CovFrom (XLocN wb kb gp F) zero C) kag_lit (xg_cov0 wb hw kb gp F)
+
+# Lean's span hypothesis and the combined invariant (KAccess GInv plus Inv).
+def Span : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) =>
+  forall (j : Nat), Lt j (nmin (sregs s two) (sregs s three)) -> Win wb kb gp F (add (sregs s one) j)
+def XQ : Nat -> MSt -> Nat -> Int -> MSt -> Prop := fun (wb : Nat) (s : MSt) (k : Nat) (pc : Int) (t : MSt) =>
+  And (GInv (sregs s one) (sregs s two) (sregs s three) k pc t) (XInv wb pc t)
+# Lean's local_step: reads at a reachable site are request words, hence in the window.
+theorem xg_local (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (span : Span wb kb gp F s) (k : Nat) (pc : Int) (t : MSt) (i : Instr)
+    (hf : Eq OInstr (fetch kiG pc) (isome i)) (q : XQ wb s k pc t) : And (XLOut wb kb gp F pc t i) (GOut (sregs s one) (sregs s two) (sregs s three) k pc t i) :=
+  q (And (XLOut wb kb gp F pc t i) (GOut (sregs s one) (sregs s two) (sregs s three) k pc t i))
+    (fun (gi : GInv (sregs s one) (sregs s two) (sregs s three) k pc t) (xi : XInv wb pc t) =>
+      (fun (go : GOut (sregs s one) (sregs s two) (sregs s three) k pc t i) =>
+        @and_intro (XLOut wb kb gp F pc t i) (GOut (sregs s one) (sregs s two) (sregs s three) k pc t i)
+          (ka_checked kiG (XLoc wb kb gp F) (xg_cov wb hw kb gp F) pc i hf t xi
+            (fun (j : Nat) (rd : KaReads t i j) =>
+              go_rd (sregs s one) (sregs s two) (sregs s three) k pc t i go j rd (Win wb kb gp F j)
+                (fun (ej : Eq Nat j (add (sregs s one) k)) (lk : And (Lt k (sregs s two)) (Lt k (sregs s three))) =>
+                  lk (Win wb kb gp F j) (fun (l2 : Lt k (sregs s two)) (l3 : Lt k (sregs s three)) =>
+                    @eq_subst Nat (add (sregs s one) k) j (fun (z : Nat) => Win wb kb gp F z) (@eq_symm Nat j (add (sregs s one) k) ej)
+                      (span k (ka_lt_min k (sregs s two) (sregs s three) l2 l3))))))
+          go)
+      (ka_checked kiG (SafeStep (sregs s one) (sregs s two) (sregs s three)) (ka_gcov (sregs s one) (sregs s two) (sregs s three)) pc i hf k t gi))
+theorem xg_next (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (span : Span wb kb gp F s) (k : Nat) (pc : Int) (t : MSt) (i : Instr)
+    (hf : Eq OInstr (fetch kiG pc) (isome i)) (q : XQ wb s k pc t) : XQ wb s (add k (cLoad (stepC i))) (stepPc i pc t) (stepSt i t) :=
+  xg_local wb hw kb gp F s span k pc t i hf q (XQ wb s (add k (cLoad (stepC i))) (stepPc i pc t) (stepSt i t))
+    (fun (xo : XLOut wb kb gp F pc t i) (go : GOut (sregs s one) (sregs s two) (sregs s three) k pc t i) =>
+      @and_intro (GInv (sregs s one) (sregs s two) (sregs s three) (add k (cLoad (stepC i))) (stepPc i pc t) (stepSt i t)) (XInv wb (stepPc i pc t) (stepSt i t))
+        (go_inv (sregs s one) (sregs s two) (sregs s three) k pc t i go) (xlo_inv wb kb gp F pc t i xo))
+theorem xg_start (wb : Nat) (s : MSt) (byte : Lt (sregs s zero) n256) : XQ wb s zero (ofNat zero) s :=
+  @and_intro (GInv (sregs s one) (sregs s two) (sregs s three) zero (ofNat zero) s) (XInv wb (ofNat zero) s) (ka_gstart s)
+    (xi_mk wb (ofNat zero) s byte truth truth truth truth truth truth)
+# Lean's advance.
+theorem xg_adv (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (span : Span wb kb gp F s) (byte : Lt (sregs s zero) n256) (pc : Int) (t : MSt) (c : Cost)
+    (path : Steps kiG (ofNat zero) s pc t c) : XQ wb s (add zero (cLoad c)) pc t :=
+  ka_propagate kiG cLoad (XQ wb s) (eq_refl zero) (fun (x y : Cost) => eq_refl (add (cLoad x) (cLoad y)))
+    (fun (j : Int) (i : Instr) (e : Eq OInstr (fetch kiG j) (isome i)) (k : Nat) (m : MSt) (h : XQ wb s k j m) => xg_next wb hw kb gp F s span k j m i e h)
+    (ofNat zero) s pc t c path zero (xg_start wb s byte)
+
+# Lean's GSafe and guest_safe: no extra one-past bound is needed.
+def GSafe : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) =>
+  forall (pc : Int) (t : MSt) (c : Cost) (i : Instr), Steps kiG (ofNat zero) s pc t c -> Eq OInstr (fetch kiG pc) (isome i) -> SafeM wb kb gp F i t
+theorem guest_safe (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (byte : Lt (sregs s zero) n256) (span : Span wb kb gp F s) : GSafe wb kb gp F s :=
+  fun (pc : Int) (t : MSt) (c : Cost) (i : Instr) (path : Steps kiG (ofNat zero) s pc t c) (hf : Eq OInstr (fetch kiG pc) (isome i)) =>
+    xg_local wb hw kb gp F s span (add zero (cLoad c)) pc t i hf (xg_adv wb hw kb gp F s span byte pc t c path) (SafeM wb kb gp F i t)
+      (fun (xo : XLOut wb kb gp F pc t i) (go : GOut (sregs s one) (sregs s two) (sregs s three) (add zero (cLoad c)) pc t i) => xlo_safe wb kb gp F pc t i xo)
+
+# Lean's liftPath: every ISA run from a reachable state is a safe source run.
+def LiftR : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (a : Int) (t : MSt) (b : Int) (u : MSt) (d : Cost) =>
+  forall (c : Cost), Steps kiG (ofNat zero) s a t c -> GS kiG wb kb gp F a t b u d
+theorem xg_lift (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (safe : GSafe wb kb gp F s) (a : Int) (t : MSt) (b : Int) (u : MSt) (d : Cost)
+    (tail : Steps kiG a t b u d) : LiftR wb kb gp F s a t b u d :=
+  tail (LiftR wb kb gp F s)
+    (fun (pc : Int) (m : MSt) (c : Cost) (p : Steps kiG (ofNat zero) s pc m c) => gs_refl kiG wb kb gp F pc m)
+    (fun (pc : Int) (m : MSt) (i : Instr) (pc2 : Int) (m2 : MSt) (c2 : Cost) (hf : Eq OInstr (fetch kiG pc) (isome i))
+        (ih : LiftR wb kb gp F s (stepPc i pc m) (stepSt i m) pc2 m2 c2) (c : Cost) (p : Steps kiG (ofNat zero) s pc m c) =>
+      @gs_trans kiG wb kb gp F pc (stepPc i pc m) pc2 m (stepSt i m) m2 (stepC i) c2 (@gs_one kiG wb kb gp F pc m i hf (safe pc m c i p hf))
+        (ih (costAdd c (costAdd (stepC i) c0))
+          (@steps_trans kiG (ofNat zero) pc (stepPc i pc m) s m (stepSt i m) c (costAdd (stepC i) c0) p (steps_step kiG pc m i (stepPc i pc m) (stepSt i m) c0 hf (steps_refl kiG (stepPc i pc m) (stepSt i m))))))
+
+# Lean's guest_srun, reusable before choosing a machine representation.
+def GSrunK : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) =>
+  forall (R : Prop), (forall (t : MSt) (c : Cost), Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c ->
+    GS kiG wb kb gp F (ofNat zero) s (ofNat (ilen kiG)) t c -> KgContract s t c -> R) -> R
+theorem guest_srun (wb : Nat) (hw : Le n256 (pow2 wb)) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (byte : Lt (sregs s zero) n256) (span : Span wb kb gp F s) : GSrunK wb kb gp F s :=
+  fun (R : Prop) (f : forall (t : MSt) (c : Cost), Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c ->
+      GS kiG wb kb gp F (ofNat zero) s (ofNat (ilen kiG)) t c -> KgContract s t c -> R) =>
+    kg_guest_isa s byte R (fun (t : MSt) (x : Ex Cost (fun (c : Cost) => And (Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c) (KgContract s t c))) =>
+      x R (fun (c : Cost) (y : And (Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c) (KgContract s t c)) =>
+        y R (fun (e : Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c) (k : KgContract s t c) =>
+          f t c e (xg_lift wb hw kb gp F s (guest_safe wb hw kb gp F s byte span) (ofNat zero) s (ofNat (ilen kiG)) t c e c0 (steps_refl kiG (ofNat zero) s)) k)))
+
+# Lean's instance: 64-bit words (2^8 <= 2^64 by monotonicity, never computed).
+theorem xw64 : Le n256 (pow2 u64) := pow2_mono u8 u64 decide
+theorem guest_safe64 (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (byte : Lt (sregs s zero) n256) (span : Span u64 kb gp F s) : GSafe u64 kb gp F s :=
+  guest_safe u64 xw64 kb gp F s byte span
+theorem guest_srun64 (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (byte : Lt (sregs s zero) n256) (span : Span u64 kb gp F s) : GSrunK u64 kb gp F s :=
+  guest_srun u64 xw64 kb gp F s byte span
