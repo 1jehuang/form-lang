@@ -1,0 +1,58 @@
+import DiagramPressureCount
+import DiagramDistance
+
+# A cardinal hub of half-extents 14,10 and a 12-high peer separated
+# horizontally by at least k. No rank, router or choice of side is fixed.
+def dspSized (b : DRect) (x y : Nat) : Prop :=
+  And (And (Eq Nat (dHW b) x) (Eq Nat (dHH b) y)) (And (Le x (dCX b)) (Le y (dCY b)))
+def dspGap (r b : DRect) (k : Nat) : Prop :=
+  Or (Le (add (dRight r) k) (dLeft b)) (Le (add (dRight b) k) (dLeft r))
+def dspShape (round : Bit) : DShape := pick DShape round dRound dBox
+
+# The two horizontal ports need no turn. The two vertical ones each
+# need a turn, a half-width of extra travel and two units before turning.
+def dspMin (d : DDir) : Nat := pick Nat (dHorizontal d) zero one
+def dspPrice (k : Nat) (d : DDir) : Nat := pick Nat (dHorizontal d) k (add k dn16)
+
+def dspDown (r b : DRect) (n : Nat) : Prop := Le (add (dCY r) n) (dBottom b)
+def dspUp (r b : DRect) (n : Nat) : Prop := Le (add (dTop b) n) (dCY r)
+def dspTall (r b : DRect) : Prop := Or (dspDown r b dn14) (dspUp r b dn14)
+def dspMiddle (r b : DRect) : Prop := And (Lt (dTop b) (dCY r)) (Lt (dCY r) (dBottom b))
+
+# A minimum-turn track fixes the side of the peer (horizontal) or forces
+# it past the equator (vertical). A round peer needs an extra unit.
+def dspStripe (r b : DRect) (round : Bit) : DDir -> Prop :=
+  let n := pick Nat round dn14 dn13;
+  dDirRec (fun (d : DDir) => Prop)
+    (dspDown r b n) (dspUp r b n)
+    (And (dspMiddle r b) (Lt (dRight r) (dLeft b)))
+    (And (dspMiddle r b) (Lt (dRight b) (dLeft r)))
+
+# Price just the first turn beyond the minimum. When it costs exactly
+# three, it must be a horizontal departure and the peer lies off-axis.
+def dspRate (r b : DRect) (round : Bit) (k : Nat) (d : DDir) (turns cost : Nat) : Prop :=
+  let t := dspMin d;
+  let c := dspPrice k d;
+  And (Le t turns)
+    (And (Eq Nat turns t -> And (dspStripe r b round d) (Le c cost))
+      (Eq Nat turns (succ t) -> And (Le (add c three) cost)
+        (Eq Nat cost (add c three) -> And (Holds (dHorizontal d)) (dspTall r b))))
+
+# Endpoints are oriented out of the hub, even when the edge is incoming.
+# k below is clearance before a bend, not the horizontal gap above.
+def dspRay (r : DRect) (d : DDir) (k : Nat) (a b : DPoint) : Prop :=
+  let x := dX a;
+  let y := dY a;
+  let X := dX b;
+  let Y := dY b;
+  dDirRec (fun (v : DDir) => Prop)
+    (And (And (Eq Nat x (dCX r)) (Eq Nat X x)) (And (Eq Nat y (dBottom r)) (Le (add y k) Y)))
+    (And (And (Eq Nat x (dCX r)) (Eq Nat X x)) (And (Eq Nat y (dTop r)) (Le (add Y k) y)))
+    (And (And (Eq Nat y (dCY r)) (Eq Nat Y y)) (And (Eq Nat x (dRight r)) (Le (add x k) X)))
+    (And (And (Eq Nat y (dCY r)) (Eq Nat Y y)) (And (Eq Nat x (dLeft r)) (Le (add X k) x))) d
+
+def dspPeer (b : DRect) (round : Bit) (k : Nat) (a z : DPoint) : Prop :=
+  dbcNormal (dspShape round) b k (pair DPoint DPoint a z)
+def dspLeg (a b : DPoint) : Nat := dqsManhattan (pair DPoint DPoint a b)
+def dspTurn (a b c : DPoint) : Prop :=
+  dsmTurns (pair dcvLeg dcvLeg (pair DPoint DPoint a b) (pair DPoint DPoint b c))

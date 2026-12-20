@@ -1,0 +1,123 @@
+import DiagramSpoke
+
+# On a peer's vertical face, even a square corner is forbidden.
+theorem dsd_between (lo mid hi t : Nat) : forall (round : Bit),
+    dbcOnSide (dspShape round) lo mid hi t -> And (Lt lo t) (Lt t hi) :=
+  let R := And (Lt lo t) (Lt t hi);
+  bitInd (fun (round : Bit) => dbcOnSide (dspShape round) lo mid hi t -> R)
+    (fun (h : And (Le (add lo two) t) (Le (add t two) hi)) => and_intro
+      (le_trans (succ lo) (add lo two) t (le_add_r (succ lo) one) (and_left h))
+      (le_trans (succ t) (add t two) hi (le_add_r (succ t) one) (and_right h)))
+    (fun (h : R) => h)
+
+def dsdInside (r : DRect) (x : Nat) : Prop := And (Le (dLeft r) x) (Le x (dRight r))
+def dsdCross (r : DRect) (y : Nat) : Prop := And (Lt (dTop r) y) (Lt y (dBottom r))
+
+theorem dsd_segment (b : DRect) (round : Bit) (z a : DPoint) (h : dspPeer b round one z a) :
+    And (dsdInside b (dX z)) (Not (Eq Nat (dX z) (dX a)) -> dsdCross b (dY z)) :=
+  let x := dX z;
+  let y := dY z;
+  let s := dspShape round;
+  let R := And (dsdInside b x) (Not (Eq Nat x (dX a)) -> dsdCross b y);
+  h R (fun (hor : And (dbcOutward one (dLeft b) (dRight b) x (dX a))
+      (And (Eq Nat y (dY a)) (dbcOnSide s (dTop b) (dCY b) (dBottom b) y))) =>
+    let K := Or (Eq Nat x (dLeft b)) (Eq Nat x (dRight b));
+    have ex : dbcOutward one (dLeft b) (dRight b) x (dX a) := and_left hor;
+    have ends : K := ex K
+      (fun (l : And (Eq Nat x (dLeft b)) (Le (succ (dX a)) (dLeft b))) =>
+        @or_inl (Eq Nat x (dLeft b)) (Eq Nat x (dRight b)) (and_left l))
+      (fun (l : And (Eq Nat x (dRight b)) (Le (succ (dRight b)) (dX a))) =>
+        @or_inr (Eq Nat x (dLeft b)) (Eq Nat x (dRight b)) (and_left l));
+    @and_intro (dsdInside b x) (Not (Eq Nat x (dX a)) -> dsdCross b y)
+      (dd_extreme (dCX b) (dHW b) x ends) (fun (ne : Not (Eq Nat x (dX a))) =>
+      dsd_between (dTop b) (dCY b) (dBottom b) y round (and_right (and_right hor))))
+    (fun (ver : And (dbcOutward one (dTop b) (dBottom b) y (dY a))
+      (And (Eq Nat x (dX a)) (dbcOnSide s (dLeft b) (dCX b) (dRight b) x))) =>
+      have u : And (Lt (dLeft b) x) (Lt x (dRight b)) := dsd_between (dLeft b) (dCX b) (dRight b) x round (and_right (and_right ver));
+      @and_intro (dsdInside b x) (Not (Eq Nat x (dX a)) -> dsdCross b y)
+        (and_intro (lt_le (dLeft b) x (and_left u)) (lt_le x (dRight b) (and_right u)))
+        (fun (ne : Not (Eq Nat x (dX a))) => ne (and_left (and_right ver)) (dsdCross b y)))
+
+theorem dsd_gap (r b : DRect) (k : Nat) (a z : DPoint) (pos : Le one k)
+    (x : And (Le (dLeft r) (dX a)) (Le (dX a) (dRight r))) (y : And (Le (dLeft b) (dX z)) (Le (dX z) (dRight b))) (gap : dspGap r b k) :
+    And (Le k (dspLeg a z)) (And (Not (Eq Nat (dX z) (dX a)))
+      (And (Le (dX a) (dX z) -> Lt (dRight r) (dLeft b)) (Le (dX z) (dX a) -> Lt (dRight b) (dLeft r)))) :=
+  let u := dX a;
+  let v := dX z;
+  let cost := dspLeg a z;
+  let D := fun (c f : DRect) => Lt (dRight c) (dLeft f);
+  let R := And (Le k cost) (And (Not (Eq Nat v u)) (And (Le u v -> D r b) (Le v u -> D b r)));
+  have sides : And (Le v (add cost u)) (Le u (add cost v)) := dd_sides u v cost (le_add_r (dqsDelta u v) (dqsDelta (dY a) (dY z)));
+  let lt := fun (c f : DRect) (h : Le (add (dRight c) k) (dLeft f)) =>
+    le_trans (succ (dRight c)) (add (dRight c) k) (dLeft f) (add_le_add_l one k (dRight c) pos) h;
+  let make := fun (price : Le k cost) (ne : Not (Eq Nat v u))
+      (left : Le u v -> D r b) (right : Le v u -> D b r) =>
+    and_intro price (and_intro ne (and_intro left right));
+  gap R (fun (h : Le (add (dRight r) k) (dLeft b)) =>
+    let l := lt r b h;
+    let bad := fun (vu : Le v u) => not_lt_le (dRight r) (dLeft b) l
+      (le_trans (dLeft b) v (dRight r) (and_left y) (le_trans v u (dRight r) vu (and_right x)));
+    make (dd_gap u v (dRight r) (dLeft b) cost k (and_right x) (and_left y) (and_left sides) h)
+      (fun (e : Eq Nat v u) => bad (le_of_eq v u e))
+        (fun (uv : Le u v) => l) (fun (vu : Le v u) => bad vu (D b r)))
+    (fun (h : Le (add (dRight b) k) (dLeft r)) =>
+      let l := lt b r h;
+      let bad := fun (uv : Le u v) => not_lt_le (dRight b) (dLeft r) l
+        (le_trans (dLeft r) u (dRight b) (and_left x) (le_trans u v (dRight b) uv (and_right y)));
+      make (dd_gap v u (dRight b) (dLeft r) cost k (and_right y) (and_left x) (and_right sides) h)
+        (fun (e : Eq Nat v u) => bad (le_of_eq u v (@eq_symm Nat v u e)))
+          (fun (uv : Le u v) => bad uv (D r b)) (fun (vu : Le v u) => l))
+
+# The hub is arbitrary in this case. No straight line can leave through
+# a vertical normal, not even a line which lands on the far side.
+theorem dsp_direct (r b : DRect) (round : Bit) (k : Nat) (d : DDir)
+    (pos : Le one k) (gap : dspGap r b k) (a z : DPoint) (ray : dspRay r d one a z)
+    (end : dspPeer b round one z a) : dspRate r b round k d zero (dspLeg a z) :=
+  let x := dX a;
+  let y := dY a;
+  let u := dX z;
+  let v := dY z;
+  let cost := dspLeg a z;
+  let R := fun (w : DDir) => dspRate r b round k w zero cost;
+  let P := fun (w : DDir) => dspRay r w one a z -> R w;
+  have touch : And (dsdInside b u) (Not (Eq Nat u x) -> dsdCross b v) := dsd_segment b round z a end;
+  let bounds := fun (inside : dsdInside r x) => dsd_gap r b k a z pos inside (and_left touch) gap;
+  let axis := fun (ax : And (Eq Nat x (dCX r)) (Eq Nat u x)) =>
+    have inside : dsdInside r (dCX r) := and_intro (sub_le (dHW r) (dCX r)) (le_add_r (dCX r) (dHW r));
+    let data := bounds (@eq_symm Nat x (dCX r) (and_left ax) (dsdInside r) inside);
+    let D := And (Le x u -> Lt (dRight r) (dLeft b)) (Le u x -> Lt (dRight b) (dLeft r));
+    @and_left (Not (Eq Nat u x)) D (@and_right (Le k cost) (And (Not (Eq Nat u x)) D) data) (and_right ax);
+  let hor := fun (w : DDir) (flat : Holds (dHorizontal w)) (stripe : dspStripe r b round w) (paid : Le k cost) =>
+    have hit : Eq Nat zero zero -> And (dspStripe r b round w) (Le k cost) := fun (e : Eq Nat zero zero) => and_intro stripe paid;
+    have plus : Eq Nat zero one -> And (Le (add k three) cost) (Eq Nat cost (add k three) -> And (Holds (dHorizontal w)) (dspTall r b)) := fun (e : Eq Nat zero one) => not_succ_le_zero zero
+      (And (Le (add k three) cost) (Eq Nat cost (add k three) -> And (Holds (dHorizontal w)) (dspTall r b)))
+      (le_of_eq one zero (@eq_symm Nat zero one e));
+    let A := fun (t c : Nat) => And (Le t zero)
+      (And (Eq Nat zero t -> And (dspStripe r b round w) (Le c cost))
+        (Eq Nat zero (succ t) -> And (Le (add c three) cost)
+          (Eq Nat cost (add c three) -> And (Holds (dHorizontal w)) (dspTall r b))));
+    @eq_symm Bit (dHorizontal w) yes flat (fun (f : Bit) => A (pick Nat f zero one) (pick Nat f k (add k dn16)))
+      (and_intro (le_zero zero) (and_intro hit plus));
+  let mid := fun (ay : And (Eq Nat y (dCY r)) (Eq Nat v y)) (ne : Not (Eq Nat u x)) =>
+    @eq_trans Nat v y (dCY r) (and_right ay) (and_left ay) (dsdCross b) (and_right touch ne);
+  dDirInd P
+    (fun (ray : And (And (Eq Nat x (dCX r)) (Eq Nat u x)) (And (Eq Nat y (dBottom r)) (Lt y v))) =>
+      axis (and_left ray) (R dTB))
+    (fun (ray : And (And (Eq Nat x (dCX r)) (Eq Nat u x)) (And (Eq Nat y (dTop r)) (Lt v y))) =>
+      axis (and_left ray) (R dBT))
+    (fun (ray : And (And (Eq Nat y (dCY r)) (Eq Nat v y)) (And (Eq Nat x (dRight r)) (Lt x u))) =>
+      have h : And (Le k cost) (And (Not (Eq Nat u x))
+          (And (Le x u -> Lt (dRight r) (dLeft b)) (Le u x -> Lt (dRight b) (dLeft r)))) :=
+        bounds (dd_extreme (dCX r) (dHW r) x (@or_inr (Eq Nat x (dLeft r)) (Eq Nat x (dRight r))
+          (and_left (and_right ray))));
+      have middle : dspMiddle r b := mid (and_left ray) (and_left (and_right h));
+      have side : Lt (dRight r) (dLeft b) := and_left (and_right (and_right h)) (lt_le x u (and_right (and_right ray)));
+      hor dLR holds_yes (and_intro middle side) (and_left h))
+    (fun (ray : And (And (Eq Nat y (dCY r)) (Eq Nat v y)) (And (Eq Nat x (dLeft r)) (Lt u x))) =>
+      have h : And (Le k cost) (And (Not (Eq Nat u x))
+          (And (Le x u -> Lt (dRight r) (dLeft b)) (Le u x -> Lt (dRight b) (dLeft r)))) :=
+        bounds (dd_extreme (dCX r) (dHW r) x (@or_inl (Eq Nat x (dLeft r)) (Eq Nat x (dRight r))
+          (and_left (and_right ray))));
+      have middle : dspMiddle r b := mid (and_left ray) (and_left (and_right h));
+      have side : Lt (dRight b) (dLeft r) := and_right (and_right (and_right h)) (lt_le u x (and_right (and_right ray)));
+      hor dRL holds_yes (and_intro middle side) (and_left h)) d ray
