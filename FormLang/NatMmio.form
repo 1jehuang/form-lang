@@ -1,0 +1,85 @@
+import NatExec
+import PList
+
+# Port of FormLang/Sys/Mmio.lean (legacy Lean, frozen) to Form: memory-mapped
+# I/O traces and the UART device contract.
+# PROVED: mm_compile_straight (Lean compile_straight: straight-line code
+# compiles to exactly its source instructions in order), mm_putc_cost,
+# mm_putc_code, mm_putc_trace (exactly one device write of c from every state),
+# mm_putc_claim. The Lean ledger `Claim` with the single `Assumption`
+# uartAssumption is stated here as an explicit hypothesis of mm_putc_claim
+# (MmUartAssumption hw), which names the same hardware contract. No OPEN items.
+
+# Lean `basics`.
+def mmBasics : Stmt -> List Basic := stmtRec (fun (s : Stmt) => List Basic)
+  (fun (b : Basic) => consL Basic b (nilL Basic))
+  (fun (s t : Stmt) (x y : List Basic) => append Basic x y)
+  (fun (r : Nat) (s t : Stmt) (x y : List Basic) => nilL Basic)
+  (fun (r : Nat) (s : Stmt) (x : List Basic) => nilL Basic)
+  (fun (D : IList) => nilL Basic)
+# Lean `(basics s).map .basic`, into the instruction list type.
+def mmIl : List Basic -> IList := lrec Basic (fun (l : List Basic) => IList) inil (fun (b : Basic) (l : List Basic) (r : IList) => icons (ib b) r)
+
+theorem mm_il_app (m : List Basic) : forall (l : List Basic), Eq IList (mmIl (append Basic l m)) (iapp (mmIl l) (mmIl m)) :=
+  lind Basic (fun (l : List Basic) => Eq IList (mmIl (append Basic l m)) (iapp (mmIl l) (mmIl m)))
+    (eq_refl (mmIl m))
+    (fun (b : Basic) (l : List Basic) (ih : Eq IList (mmIl (append Basic l m)) (iapp (mmIl l) (mmIl m))) =>
+      @eq_congr IList IList (mmIl (append Basic l m)) (iapp (mmIl l) (mmIl m)) (icons (ib b)) ih)
+
+def MmCS : Stmt -> Prop := fun (s : Stmt) => Eq Bit (Straight s) yes -> Eq IList (compile s) (mmIl (mmBasics s))
+theorem mm_ny (e : Eq Bit no yes) (X : Prop) : X := e (fun (b : Bit) => pick Prop b Falsity Truth) truth X
+theorem mm_and_l (a b : Bit) (h : Eq Bit (andB a b) yes) : Eq Bit a yes :=
+  bitInd (fun (x : Bit) => Eq Bit (andB x b) yes -> Eq Bit x yes) (fun (e : Eq Bit (andB yes b) yes) => eq_refl yes)
+    (fun (e : Eq Bit (andB no b) yes) => e) a h
+theorem mm_and_r (a b : Bit) (h : Eq Bit (andB a b) yes) : Eq Bit b yes :=
+  bitInd (fun (x : Bit) => Eq Bit (andB x b) yes -> Eq Bit b yes) (fun (e : Eq Bit (andB yes b) yes) => e)
+    (fun (e : Eq Bit (andB no b) yes) => mm_ny e (Eq Bit b yes)) a h
+theorem mm_compile_straight : forall (s : Stmt), Eq Bit (Straight s) yes -> Eq IList (compile s) (mmIl (mmBasics s)) :=
+  stmtInd MmCS
+    (fun (b : Basic) (h : Eq Bit yes yes) => eq_refl (one1 (ib b)))
+    (fun (s t : Stmt) (hs : MmCS s) (ht : MmCS t) (h : Eq Bit (andB (Straight s) (Straight t)) yes) =>
+      @eq_trans IList (iapp (compile s) (compile t)) (iapp (mmIl (mmBasics s)) (mmIl (mmBasics t))) (mmIl (append Basic (mmBasics s) (mmBasics t)))
+        (@eq_subst IList (compile t) (mmIl (mmBasics t)) (fun (z : IList) => Eq IList (iapp (compile s) (compile t)) (iapp (mmIl (mmBasics s)) z)) (ht (mm_and_r (Straight s) (Straight t) h))
+          (@eq_subst IList (compile s) (mmIl (mmBasics s)) (fun (z : IList) => Eq IList (iapp (compile s) (compile t)) (iapp z (compile t))) (hs (mm_and_l (Straight s) (Straight t) h))
+            (eq_refl (iapp (compile s) (compile t)))))
+        (@eq_symm IList (mmIl (append Basic (mmBasics s) (mmBasics t))) (iapp (mmIl (mmBasics s)) (mmIl (mmBasics t))) (mm_il_app (mmBasics t) (mmBasics s))))
+    (fun (r : Nat) (s t : Stmt) (hs : MmCS s) (ht : MmCS t) (h : Eq Bit no yes) => mm_ny h (Eq IList (compile (sifz r s t)) inil))
+    (fun (r : Nat) (s : Stmt) (hs : MmCS s) (h : Eq Bit no yes) => mm_ny h (Eq IList (compile (swhile r s)) inil))
+    (ilistInd (fun (D : IList) => MmCS (sasm D))
+      (fun (h : Eq Bit yes yes) => eq_refl inil)
+      (fun (x : Instr) (t : IList) (ih : MmCS (sasm t)) (h : Eq Bit no yes) => mm_ny h (Eq IList (icons x t) inil)))
+
+# Lean Window (base, size) and Window.mem.
+def mmMem : Nat -> Nat -> Nat -> Bit := fun (base size a : Nat) => andB (leb base a) (leb (succ a) (add base size))
+def PNN : Type := Prod Nat Nat
+def mmHere : Nat -> Nat -> Basic -> MSt -> List PNN := fun (base size : Nat) (b : Basic) (s : MSt) =>
+  basicRec (fun (x : Basic) => List PNN)
+    (fun (rd n : Nat) => nilL PNN) (fun (rd a c : Nat) => nilL PNN) (fun (rd a c : Nat) => nilL PNN) (fun (rd ra : Nat) => nilL PNN)
+    (fun (ra rs : Nat) => pick (List PNN) (mmMem base size (sregs s ra)) (consL PNN (pair Nat Nat (sregs s ra) (sregs s rs)) (nilL PNN)) (nilL PNN))
+    (nilL PNN) (fun (k : SW) (rd ra : Nat) => nilL PNN) (fun (k : SW) (ra rs : Nat) => nilL PNN) b
+# Lean mmioTrace w.
+def mmTrace : Nat -> Nat -> List Basic -> MSt -> List PNN := fun (base size : Nat) =>
+  lrec Basic (fun (l : List Basic) => MSt -> List PNN) (fun (s : MSt) => nilL PNN)
+    (fun (b : Basic) (l : List Basic) (r : MSt -> List PNN) (s : MSt) => append PNN (mmHere base size b s) (r (execB b s)))
+
+# UART at 0x1000, size 1.
+def mm16 : Nat := add (add eight four) four
+def mmUart : Nat := mul (mul mm16 mm16) mm16
+def mmPutc : Nat -> Stmt := fun (c : Nat) => sseq (sseq (sbasic (li mm16 mmUart)) (sbasic (li (succ mm16) c))) (sbasic (st mm16 (succ mm16)))
+theorem mm_putc_cost (c : Nat) : Eq Cost (scost (mmPutc c)) (mk three zero one zero zero) := eq_refl (mk three zero one zero zero)
+theorem mm_putc_code (c : Nat) : Eq Stmt (mmPutc c) (sseq (sseq (sbasic (li mm16 mmUart)) (sbasic (li (succ mm16) c))) (sbasic (st mm16 (succ mm16)))) :=
+  eq_refl (mmPutc c)
+def mmOne : Nat -> List PNN := fun (c : Nat) => consL PNN (pair Nat Nat mmUart c) (nilL PNN)
+theorem mm_putc_trace (c : Nat) (s : MSt) : Eq (List PNN) (mmTrace mmUart one (mmBasics (mmPutc c)) s) (mmOne c) := eq_refl (mmOne c)
+
+# The UART model: its state is the transmitted byte stream.
+def mmUartRun : List PNN -> List Nat := foldl PNN (List Nat) (fun (out : List Nat) (w : PNN) => append Nat out (consL Nat (snd Nat Nat w) (nilL Nat))) (nilL Nat)
+# Lean uartAssumption: the real UART behaves as the model on every trace.
+def MmUartAssumption : (List PNN -> List Nat) -> Prop := fun (hw : List PNN -> List Nat) => forall (tr : List PNN), Eq (List Nat) (hw tr) (mmUartRun tr)
+theorem mm_putc_claim (hw : List PNN -> List Nat) (c : Nat) (s : MSt) (h : MmUartAssumption hw) :
+    Eq (List Nat) (hw (mmTrace mmUart one (mmBasics (mmPutc c)) s)) (consL Nat c (nilL Nat)) :=
+  h (mmTrace mmUart one (mmBasics (mmPutc c)) s)
+
+# Concrete instance: the model UART itself, transmitting byte 7.
+theorem mm_inst : Eq (List Nat) (mmUartRun (mmTrace mmUart one (mmBasics (mmPutc seven)) (mst (fun (r : Nat) => zero) (fun (a : Nat) => zero)))) (consL Nat seven (nilL Nat)) :=
+  mm_putc_claim mmUartRun seven (mst (fun (r : Nat) => zero) (fun (a : Nat) => zero)) (fun (tr : List PNN) => eq_refl (mmUartRun tr))
