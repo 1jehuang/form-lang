@@ -149,3 +149,64 @@ theorem stable_trans {t u v : XSt} (p : Stable t u) (q : Stable u v) : Stable t 
   @stable_i t v (@eq_trans Tlb (tlb (xm v)) (tlb (xm u)) (tlb (xm t)) b1 a1) (@eq_trans N (cr3 (xm v)) (cr3 (xm u)) (cr3 (xm t)) b2 a2)
     (@eq_trans N (cpl (xm v)) (cpl (xm u)) (cpl (xm t)) b3 a3) (@eq_trans Bit (smap (xm v)) (smap (xm u)) (smap (xm t)) b4 a4)
     (@eq_trans Bit (ac (xm v)) (ac (xm u)) (ac (xm t)) b5 a5) (@eq_trans N (pkru (xm v)) (pkru (xm u)) (pkru (xm t)) b6 a6)))
+
+# Physical address of a TLB hit, as a function of the state (used by ResetMapOk).
+def phys : XMSt -> N -> N := fun (m : XMSt) (a : N) => nadd (fr (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (modP u12 a)
+def TrP : XMSt -> N -> Bit -> Prop := fun (m : XMSt) (a : N) (w : Bit) =>
+  And (Eq XR (xlate m a w) (mkXR (osn (phys m a)) (tlb m) zero (mmem m))) (NEq (phys m a) a)
+theorem hit_phys_f (m : XMSt) (a : N) (f : N) (lk : Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f)) : Eq N (phys m a) (nadd (fr f) (modP u12 a)) :=
+  @eq_subst ON (osn f) (look (tlb m) (pcid m) (vpn a)) (fun (o : ON) => Eq N (nadd (fr (ogetD o nz)) (modP u12 a)) (nadd (fr f) (modP u12 a)))
+    (@eq_symm ON (look (tlb m) (pcid m) (vpn a)) (osn f) lk) (eq_refl (nadd (fr f) (modP u12 a)))
+theorem translate_p {m : XMSt} {a : N} {w : Bit} (h : Hit m a w) : TrP m a w :=
+  h (TrP m a w) (fun (lo : Eq Bit (xle KBASE a) no) (ex : Ex N (HitF m a w)) =>
+  ex (TrP m a w) (fun (f : N) (hf : HitF m a w f) =>
+  hf (TrP m a w) (fun (lk : Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f)) (r1 : And (Eq Bit (orB (notB w) (dBit f)) yes)
+      (And (Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a))) =>
+  r1 (TrP m a w) (fun (d : Eq Bit (orB (notB w) (dBit f)) yes) (r2 : And (Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a)) =>
+  r2 (TrP m a w) (fun (al : Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) (ad : NEq (nadd (fr f) (modP u12 a)) a) =>
+  @eq_subst N (nadd (fr f) (modP u12 a)) (phys m a) (fun (p : N) => And (Eq XR (xlate m a w) (mkXR (osn p) (tlb m) zero (mmem m))) (NEq p a))
+    (@eq_symm N (phys m a) (nadd (fr f) (modP u12 a)) (hit_phys_f m a f lk))
+    (@and_intro (Eq XR (xlate m a w) (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m))) (NEq (nadd (fr f) (modP u12 a)) a)
+      (@eq_subst Bit no (xle KBASE a)
+        (fun (b : Bit) => Eq XR (pick XR b (mkXR (pick ON (isUser m) onn (osn (xsub a KBASE))) (tlb m) zero (mmem m))
+          (pick XR (hitOk m a w) (xlateHit m a w (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (xmiss m a w)))
+          (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)))
+        (@eq_symm Bit (xle KBASE a) no lo) (dl_hit_xlate m a w f lk d al))
+      ad))))))
+
+def StP : XSt -> N -> N -> N -> Prop := fun (s : XSt) (ra r a : N) =>
+  Eq XSt (xexec1 (xst ra r) s) (DlSt s a (phys (xm s) a) (xr s r))
+theorem store_p (s : XSt) (ra r a : N) (ea : Eq N (xr s ra) a) (h : Hit (xm s) a yes) : StP s ra r a :=
+  @translate_p (xm s) a yes h (StP s ra r a) (fun (e : Eq XR (xlate (xm s) a yes) (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s)))) (ne : NEq (phys (xm s) a) a) =>
+      (@eq_subst N a (xr s ra) (fun (v : N) => Eq XSt (wxm s (scS (xrRec (fun (r2 : XR) => SC) (fun (o : ON) (tl : Tlb) (w : Nat) (m : Mem) =>
+          onRec (fun (o2 : ON) => SC)
+            (mkSC (wPsc (wMmem (wTlb (xm s) tl) m) (fillPsc (xm s) v)) (cv one zero zero zero zero w zero zero))
+            (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem (xm s) (xupd m pa (mreg (xm s) r))) tl) (fillPsc (xm s) v)) (dcAcc (xm s) v pa))
+              (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss (xm s) v pa)))) o) (xlate (xm s) v yes)))) (DlSt s a (phys (xm s) a) (xr s r)))
+        (@eq_symm N (xr s ra) a ea)
+      (@eq_subst XR (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s))) (xlate (xm s) a yes)
+        (fun (R : XR) => Eq XSt (wxm s (scS (xrRec (fun (r2 : XR) => SC) (fun (o : ON) (tl : Tlb) (w : Nat) (m : Mem) =>
+          onRec (fun (o2 : ON) => SC)
+            (mkSC (wPsc (wMmem (wTlb (xm s) tl) m) (fillPsc (xm s) a)) (cv one zero zero zero zero w zero zero))
+            (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem (xm s) (xupd m pa (mreg (xm s) r))) tl) (fillPsc (xm s) a)) (dcAcc (xm s) a pa))
+              (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss (xm s) a pa)))) o) R))) (DlSt s a (phys (xm s) a) (xr s r)))
+        (@eq_symm XR (xlate (xm s) a yes) (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s))) e)
+        (eq_refl (DlSt s a (phys (xm s) a) (xr s r))))))
+def LdP : XSt -> N -> N -> N -> Prop := fun (s : XSt) (ra r a : N) =>
+  Eq XSt (xexec1 (xld r ra) s) (DlLd s a (phys (xm s) a) r)
+theorem load_p (s : XSt) (ra r a : N) (ea : Eq N (xr s ra) a) (h : Hit (xm s) a no) : LdP s ra r a :=
+  @translate_p (xm s) a no h (LdP s ra r a) (fun (e : Eq XR (xlate (xm s) a no) (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s)))) (ne : NEq (phys (xm s) a) a) =>
+      (@eq_subst N a (xr s ra) (fun (v : N) => Eq XSt (wxm s (scS (xrRec (fun (r2 : XR) => SC) (fun (o : ON) (tl : Tlb) (w : Nat) (m : Mem) =>
+          onRec (fun (o2 : ON) => SC)
+            (mkSC (wPsc (wMmem (wTlb (xm s) tl) m) (fillPsc (xm s) v)) (cv one zero zero zero zero w zero zero))
+            (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg (xm s) (xupd (mreg (xm s)) r (m pa))) tl) m) (fillPsc (xm s) v)) (dcAcc (xm s) v pa))
+              (cadd (cv one one one zero zero w zero zero) (cd (dcMiss (xm s) v pa)))) o) (xlate (xm s) v no)))) (DlLd s a (phys (xm s) a) r))
+        (@eq_symm N (xr s ra) a ea)
+      (@eq_subst XR (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s))) (xlate (xm s) a no)
+        (fun (R : XR) => Eq XSt (wxm s (scS (xrRec (fun (r2 : XR) => SC) (fun (o : ON) (tl : Tlb) (w : Nat) (m : Mem) =>
+          onRec (fun (o2 : ON) => SC)
+            (mkSC (wPsc (wMmem (wTlb (xm s) tl) m) (fillPsc (xm s) a)) (cv one zero zero zero zero w zero zero))
+            (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg (xm s) (xupd (mreg (xm s)) r (m pa))) tl) m) (fillPsc (xm s) a)) (dcAcc (xm s) a pa))
+              (cadd (cv one one one zero zero w zero zero) (cd (dcMiss (xm s) a pa)))) o) R))) (DlLd s a (phys (xm s) a) r))
+        (@eq_symm XR (xlate (xm s) a no) (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s))) e)
+        (eq_refl (DlLd s a (phys (xm s) a) r)))))
